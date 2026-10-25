@@ -15,7 +15,7 @@
 | 公开 API 表面 | 0（未统计） | 待 B4 装配面稳定后一次性导出 |
 | 协议锁定项 | 0 / 6 | 见 `01-baseline.md` 第 3 节，6 类协议面已识别未锁定 |
 | 差分语料通过率 | 0 / 13（未统计） | 13 条语料已规划，0 条已录；上游 199 个 `.v3.jsonl` 已核实可读，缺 `historicalSessionFormatCatalog` 的等价物（`C138`） |
-| 差异登记 | **201 条**（已接受 180 / 真实缺口 13 / 已解决 8） | `differences.jsonl`，`diff_register.py check` 硬错误 0 |
+| 差异登记 | **201 条**（已接受 183 / 真实缺口 10 / 已解决 8） | `differences.jsonl`，`diff_register.py check` 硬错误 0 |
 
 | 参照物锁定（行为源） | ✅ `687f282e`（clean） | `reference-lock.json` |
 | 参照物锁定（参考 A） | ✅ `108eb8c3`（clean，**只作范式**） | `reference-lock.openclaw.json` |
