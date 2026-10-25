@@ -10372,3 +10372,41 @@ AggregateException || first refused ; append seq mismatch for "second": expected
 账本 **201**：178 accepted / **15 gap** / **8 resolved**；验收表同步。
 
 ---
+
+## 124. `C150` 结案：那一支**不可达**，不是"没写判据"
+
+### 一、核实到抛出类型
+
+`ValidateStoredEvents` 的 `catch (SessionFormatUnsupportedException) { throw; }` 只包住 `Adopt(@event)`。
+`Adopt` 的全部内容是两次校验：
+
+```csharp
+SessionEventValidation.ValidateEventData(@event, …);
+SessionEventValidation.ValidateSurfaceMetadata(@event);
+```
+
+而 `SessionEventValidation.cs` 里**所有 `throw new` 都是 `InvalidOperationException`**（逐条看过）。
+**所以这个 catch 永远不会命中。**
+
+### 二、为什么上游能命中，本仓不能
+
+上游的 `adoptSessionEvent` 对 **JS 对象惰性求值**——它的测试用 `{ get data() { throw passthrough } }`，
+让格式拒绝在 adopt 期间才冒出来。本仓的事件进到这里之前**已经是类型化的 `SessionEvent`**：
+解码发生在读路径，那里的格式拒绝**已经原样透传**（h2c 的翻译点 + 后端读路径）。
+
+**这不是"移植漏了判据"，而是"这个形态在本架构里不存在"。**
+
+### 三、处置
+
+在代码处加了注释：**不可达 + 为什么不可达 + 仍保留作为前向保险**
+（若将来某个校验器开始抛格式拒绝，这里依然不会把它误包装成"日志损坏"）。
+
+账本 `C150` 从 `gap` 改判 **`accepted`**：它是**契约性保留**，两种处置（留着 / 删掉）都不影响可观察行为。
+若维护者倾向删除，那也是一次正确的清理。
+
+### 四、状态
+
+`dotnet build Dsh.slnx` 0 警告 0 错误；
+账本 **201**：**179 accepted** / **14 gap** / 8 resolved；验收表同步。
+
+---

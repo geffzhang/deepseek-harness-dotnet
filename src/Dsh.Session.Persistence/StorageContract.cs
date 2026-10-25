@@ -114,6 +114,13 @@ public static class StorageContract
             {
                 // adopt 自己也可能判"读不懂"；那种拒绝必须原样到调用方，
                 // 绝不能被重新包装成"日志损坏"。
+                //
+                // **本仓这一支目前不可达，而且在本架构下不可达**（`C150`）：上游能触发它，
+                // 是因为 `adoptSessionEvent` 对 JS 对象**惰性**求值（测试用 `get data()` 陷阱让格式拒绝
+                // 在 adopt 期间才冒出来）。本仓的事件在进这里之前**已经是类型化的 `SessionEvent`**——
+                // 解码发生在读路径上（那里抛 `SessionFormatUnsupportedException` 并已原样透传），
+                // 而 `Adopt` 只调两个校验器，它们**只抛 `InvalidOperationException`**。
+                // 保留这一支是**前向保险**：若哪天某个校验器开始抛格式拒绝，这里仍然不会把它误包装成损坏。
                 throw;
             }
             catch (Exception error)
