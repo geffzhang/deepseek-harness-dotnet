@@ -9804,3 +9804,55 @@ grep -rn "Simplify" src/ --include=*.cs    →  无输出
 账本 **201**（178 accepted / 18 gap / 5 resolved，`C143` 仍 gap 但 decision 已含 §109）。
 
 ---
+
+## 110. `C138` 的"四代整链"读清了：断言很硬，落码需要 4 个编码分支
+
+### 一、上游那条用例（`migration.spec.ts:166-197`）到底做什么
+
+`it.each([0,1,2,3])`，每个版本跑一遍同一份**逻辑**事件序列（7 条），但**编码方式随代而变**：
+
+| 代 | 物理头 | 事件行的编码 |
+|---|---|---|
+| 0/1 | `{type:'session', version, id, createdAt, delegationDepth:0, parentSession:'ancestor', **seedLength:6**}` | `rows` 直接用（`data` 是**扁平**的） |
+| 2 | `{type:'session', ...header, version, isSeeded:true, parentSession:'ancestor'}` | `rows` 直接用 |
+| 3 | 同上 | **先用 `releasedV3SessionFormatCodec.encodeEvent` 编码** |
+
+### 二、四条断言（都不是"跑得过"，是**具体数值**）
+
+```ts
+expect(artifact.header.version).toBe(4);
+expect(artifact.inheritedEventCount).toBe(8);                     // 7 条源 → 切点 8
+expect(artifact.events.filter(e => e.type === 'system/message')).toHaveLength(2);
+expect(artifact.events.at(-1)?.seq).toBe(8);
+// 再用当前编码器编回去、重新还原，必须 equals 原产物：
+expect(reopened.finish()).toEqual(artifact);
+// 且源对象没有被就地改写：
+expect(JSON.stringify({ physical, source })).toBe(before);
+```
+
+**两个 `system/message` 的来源**是 `request/header` 里 `system: 'seed prompt'` 在 v2→v3 的展开
+（本仓 `h2c`/`h2a` 已把那条迁移做完，所以这个数是可以预期的）。
+
+### 三、落码缺什么（下一步就是这一件）
+
+本仓要用共享构造器造这四份产物，必须知道**每一代的 `encodeEvent` 形状**：
+
+- v0/v1：`data` 扁平（`{id, role, source, content}` 直接在 `data` 下）；
+- v2：同一形状但头里多了 `isSeeded`、少了 `seedLength`；
+- v3：可用 `ReleasedV3SessionFormatCodec.Instance.EncodeEvent`（本仓有）——**这一条最省**。
+
+**所以下一步不是"写用例"，而是"确认 v0/v1 的 encode 入口在哪"**：
+若 `Dsh.Session.Format.V0ToV1` 里有 `EncodeEvent`，这条用例就能照搬；
+若没有（只有 decoder），那四代整链就只能"手工按各代形状写 JSON"——那又回到今天栽过的地方。
+
+### 四、为什么不这一轮就写
+
+按 §91/§103 的教训：**形状没确认就写，代价是七轮**。这一轮把上游戏义读清、把缺的那一个入口列出来，
+已经把它从"未知"变成"一条待核的入口"。
+
+### 五、状态
+
+代码零改动；`C138` 仍 `gap`；账本 **201**（178 accepted / 18 gap / 5 resolved）；
+`dotnet build` 0 警告 0 错误。
+
+---
