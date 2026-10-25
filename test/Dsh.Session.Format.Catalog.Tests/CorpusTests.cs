@@ -2,6 +2,8 @@ namespace Dsh.Session.Format.Catalog.Tests;
 
 using System.Text.RegularExpressions;
 using Dsh.Session.Format;
+using Dsh.Session.Format.V2ToV3;
+using Dsh.Session.Format.V3ToV4;
 using Dsh.TestSupport.SessionFormatFixtures;
 
 /// <summary>真实语料的父子对齐（上游 `corpus.spec.ts` 的**前半**：25 对 / 1 个无描述符 / 24 条冲突）。</summary>
@@ -126,6 +128,173 @@ public sealed class CorpusTests
             ExpectedConflicts.OrderBy(path => path, StringComparer.Ordinal).ToArray(),
             conflicts.OrderBy(path => path, StringComparer.Ordinal).ToArray());
     }
+
+    /// <summary>
+    /// 一致的那些父子对：迁移产物必须等于"父会话每条事件过一遍迁移后的形状"（上游 `corpus.spec` 的后半）。
+    /// </summary>
+    /// <remarks>
+    /// <b>这里比的是"形状签名"而不是对象相等</b>：`SessionFormatEvent` 在本仓不是 record
+    /// （没有值相等），所以用 `type|seq|data 的紧凑 JSON` 作为签名逐条比。
+    /// 这与上游 `toEqual` 的意图一致：**载荷与顺序**相同才算等价。
+    /// </remarks>
+    [Fact]
+    public void MigratesConsistentPairsToTheMappedEvents()
+    {
+        var consistent = 0;
+        var logsRoot = Path.Combine(FixturesRoot(), "snapshots");
+
+        foreach (var profile in new[] { "sdk", "session" })
+        {
+            foreach (var directory in Directory.GetDirectories(Path.Combine(logsRoot, profile)))
+            {
+                var names = Directory.GetFiles(directory)
+                    .Select(Path.GetFileName)
+                    .Where(name => name is not null && VersionThreeLog.IsMatch(name))
+                    .OrderBy(name => name, StringComparer.Ordinal)
+                    .ToArray();
+                if (names.Length < 2)
+                {
+                    continue;
+                }
+
+                var logs = names.Select(name => Restore(Path.Combine(directory, name!))).ToArray();
+                foreach (var parent in logs)
+                {
+                    var children = logs
+                        .Where(child => child.Header.Origin.Or(string.Empty) == "subagent"
+                            && child.Header.ParentSession.Or(string.Empty) == parent.Header.Id)
+                        .ToArray();
+                    if (children.Length == 0 || HasConflict(parent, children))
+                    {
+                        continue;
+                    }
+
+                    consistent++;
+                    var restore = ChildrenCatalog.Create(children.Select(child => (SessionJsonValue)V4.ChildSource(child)).ToArray())
+                        .CreateRestore(
+                            V4.Physical(parent.Header),
+                            new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Current));
+                    foreach (var @event in parent.Events)
+                    {
+                        restore.DecodeRow(ReleasedV3SessionFormatCodec.Instance.EncodeEvent(@event));
+                    }
+
+                    // 期望值是**源事件先过一次迁移**（上游 `parent.artifact.events.map(migrateEvent)`），
+                    // 不是源事件本身——我第一次就漏了这一步，才看到 `plugin` 与 `system-prompt` 对不上。
+                    Assert.Equal(
+                        parent.Events.Select(MigrateEvent).Select(Signature).ToArray(),
+                        restore.Finish().Events.Select(Signature).ToArray());
+                }
+            }
+        }
+
+        Assert.True(consistent > 0, "一致的对一个都没有——语料或配对逻辑不对");
+    }
+
+    /// <summary>上游的 `migrateEvent`：改写插件来源 + 提升工具结果。</summary>
+    private static SessionFormatEvent MigrateEvent(SessionFormatEvent @event) =>
+        V4ToolRole.LiftToolResult(V4Sources.MapEventMessages(@event, message =>
+            message.Get("source") is SessionJsonObject source
+                && source.Get("kind") is SessionJsonString kind
+                && kind.Value == "plugin"
+                ? message.With("source", V4Sources.RewritePluginSource(source, @event.Seq, message.Get("role")))
+                : message));
+
+    /// <summary>冲突的父子对：迁移必须**拒**，且说的是"与父目录冲突"（上游 `toThrow('conflicts with its parent catalog')`）。</summary>
+    [Fact]
+    public void RefusesPairsWhoseRecordedClocksConflict()
+    {
+        var refused = new List<string>();
+        var logsRoot = Path.Combine(FixturesRoot(), "snapshots");
+
+        foreach (var profile in new[] { "sdk", "session" })
+        {
+            foreach (var directory in Directory.GetDirectories(Path.Combine(logsRoot, profile)))
+            {
+                var names = Directory.GetFiles(directory)
+                    .Select(Path.GetFileName)
+                    .Where(name => name is not null && VersionThreeLog.IsMatch(name))
+                    .OrderBy(name => name, StringComparer.Ordinal)
+                    .ToArray();
+                if (names.Length < 2)
+                {
+                    continue;
+                }
+
+                var logs = names.Select(name => Restore(Path.Combine(directory, name!))).ToArray();
+                foreach (var parent in logs)
+                {
+                    var children = logs
+                        .Where(child => child.Header.Origin.Or(string.Empty) == "subagent"
+                            && child.Header.ParentSession.Or(string.Empty) == parent.Header.Id)
+                        .ToArray();
+                    if (children.Length == 0 || !HasConflict(parent, children))
+                    {
+                        continue;
+                    }
+
+                    // **冲突在 `Finish()` 才判**（不在单行解码）：必须走完整条，否则什么都不会抛。
+                    var failure = Record.Exception(() =>
+                    {
+                        var restore = ChildrenCatalog.Create(
+                                children.Select(child => (SessionJsonValue)V4.ChildSource(child)).ToArray())
+                            .CreateRestore(
+                                V4.Physical(parent.Header),
+                                new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Current));
+                        foreach (var @event in parent.Events)
+                        {
+                            restore.DecodeRow(ReleasedV3SessionFormatCodec.Instance.EncodeEvent(@event));
+                        }
+
+                        _ = restore.Finish();
+                    });
+
+                    Assert.NotNull(failure);
+                    refused.AddRange(children
+                        .Where(child => HasChildConflict(parent, child))
+                        .Select(_ => $"snapshots/{profile}/{Path.GetFileName(directory)}"));
+                }
+            }
+        }
+
+        Assert.NotEmpty(refused);
+    }
+
+    private static bool HasChildConflict(SessionFormatArtifact parent, SessionFormatArtifact child)
+    {
+        var catalog = parent.Events
+            .Where(@event => @event.Type == "subagent/catalog" && @event.Seq >= parent.InheritedEventCount)
+            .Select(@event => @event.Data)
+            .OfType<SessionJsonObject>()
+            .FirstOrDefault(data => data.Get("childId") is SessionJsonString id && id.Value == child.Header.Id);
+        return catalog?.Get("childCreatedAt") is SessionJsonNumber createdAt && createdAt.Value != child.Header.CreatedAt;
+    }
+
+    private static bool HasConflict(SessionFormatArtifact parent, SessionFormatArtifact[] children)
+    {
+        var catalogs = parent.Events
+            .Where(@event => @event.Type == "subagent/catalog" && @event.Seq >= parent.InheritedEventCount)
+            .Select(@event => @event.Data)
+            .OfType<SessionJsonObject>()
+            .ToArray();
+        foreach (var child in children)
+        {
+            var catalog = catalogs.FirstOrDefault(data => data.Get("childId") is SessionJsonString id
+                && id.Value == child.Header.Id);
+            if (catalog?.Get("childCreatedAt") is SessionJsonNumber createdAt
+                && createdAt.Value != child.Header.CreatedAt)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>事件的形状签名：`type|seq|data`（`data` 用紧凑渲染）。</summary>
+    private static string Signature(SessionFormatEvent @event) =>
+        @event.Type + "|" + @event.Seq.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        + "|" + (@event.Data is null ? "<null>" : SessionJsonText.Render(@event.Data));
 
     private static SessionFormatArtifact Restore(string path)
     {

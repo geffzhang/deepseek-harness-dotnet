@@ -10198,3 +10198,38 @@ conflicts == 上游那 24 条路径（逐条相等）
 `C138` 的语料对齐已完成，**迁移等价那半仍欠**，故仍 `gap`。
 
 ---
+
+## 119. `corpus.spec` 的判定全部复活：对齐 / 迁移等价 / 冲突拒收
+
+### 一、三条断言都跑起来了
+
+`CorpusTests` 现在 **3 条**，全部跑在**真实语料**上（199 份 v3 日志、25 对父子）：
+
+| 用例 | 断言 |
+|---|---|
+| `PairsEveryRecordedParentWithItsChildrenAndFindsEveryClockConflict` | **25 / 1 / 24**（§118） |
+| `MigratesConsistentPairsToTheMappedEvents` | 一致的对：迁移产物 == 源事件逐条过 `MapEventMessages` + `RewritePluginSource` + `LiftToolResult` |
+| `RefusesPairsWhoseRecordedClocksConflict` | 冲突的对：迁移**必须抛** |
+
+### 二、两个"我写错"的地方（都是期望值/触发点）
+
+1. **期望值忘了先过迁移**：第一次比的是**源事件**，于是第一个不一致就是
+   `source.kind` 在期望里是 `plugin`、在实际里是 `system-prompt`——**正确写法是 `parent.Events.Select(MigrateEvent)`**；
+2. **冲突在 `Finish()` 才判**：我先只 `DecodeRow` 一行就期待抛，结果 `Record.Exception` 拿到 `null`。
+   走完整条（decode 全部 + `Finish()`）才抛。
+
+两条都不是产品缺陷，是**我漏了上游用例的步骤**。它们的报错都很直白，所以各一轮就改对了。
+
+### 三、还差的一处（明确）
+
+上游还有第三个断言分支：把子会话的 `createdAt` **对齐**成父目录里记录的值后，迁移仍要成功且等于
+"产物 + version 4"。本仓没写——它需要一个"**只改时钟**的子会话变体"，用来证明**只有时钟参与冲突判定**。
+
+`C138` 仍 `gap`，但缺口现在写得很小：**aligned 变体** + `validation.spec` 里那三条无形状记录（与 `C150` 同源）。
+
+### 四、状态
+
+`Catalog.Tests` **48 / 48**（实测；我先写了 49，被测试输出纠正）；`dotnet build Dsh.slnx` 0 警告 0 错误；
+账本 **201**（178 accepted / 18 gap / 5 resolved）。
+
+---
