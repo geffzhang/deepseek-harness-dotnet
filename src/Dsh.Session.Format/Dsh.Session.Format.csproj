@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    落盘会话的**物理格式层**：版本化头、相邻迁移链编译、编解码目录（上游
+    `packages/session/session-format`，945 行 TS）。
+
+    **为什么它是独立工程，而不是 `Dsh.Session` 里的一组文件。**
+    上游这两个包是兄弟：`core/session` 是**活会话**（内存里的日志与表面），
+    `session/session-format` 是**磁盘形状**（版本号、JSON 值模型、相邻迁移）。
+    依赖方向只有一条：jsonl 持久化 → 迁移包 → 本层，`core/session` 一次都没引用它。
+    合成一个工程会让"活会话"为了几个 JSON 校验函数拉进整条迁移链，而迁移链
+    本身还要按版本切包（v0→v1 … v3→v4），那些包之间是**严格相邻**的关系。
+
+    **只引 `Dsh.Cosmokit`。** 需要 `Optional<T>`（三态：缺席 / 显式空 / 有值）与
+    `JsNumbers.Format`（调试串里的数字要照 JS 落）。不引 `Dsh.Session`：本层不认识
+    `SessionEvent` 那套具名子类，它只认识"一个带 type/seq/time/data 的 JSON 对象"——
+    这正是上游的类型边界，也是 v0 日志能被今天的代码读出来的原因。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.Format</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+  </ItemGroup>
+
+</Project>

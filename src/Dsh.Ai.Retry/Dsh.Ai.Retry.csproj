@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    B1.4：provider 路由的请求重试**执行器**（05-roadmap.md §19）。
+    上游 `packages/llm/llm-retry`：`src` 3 文件 320 行，`tests` 4 文件 1,578 行。
+
+    上游这个包是一个 **cordis 插件**：`apply(ctx)` 注册 `sessionProjections`、
+    用 `ctx.on('agent/request-error', (payload, next) => ...)` 挂进 waterfall、
+    用 `ctx.effect` 做"卸载时中止并排空在飞的等待"。
+
+    本仓切走的只有**决策**，切法是"这个函数要不要一个我此刻能测的消费者"：
+
+      在本批（纯函数，无 I/O）：
+        - `localDelay`      退避与抖动的运算顺序（差一个括号就是 1100.0000000000001）
+        - `retryPolicyKey`  / `retryStateKey`  复现 `JSON.stringify([...])` 的**字节**
+        - `recover`         整条状态机：maxRetries 门、Retry-After 上限、retryId 复用、
+                            always 模式"先问下游再兜底"的顺序
+        - 投影 `apply`      引用相等是上游断言过的可观察行为
+        - `cancellableDelay` 被取消与"等到了"是两种结局
+        - `validateConfig`  两个错误的措辞是契约（`retryPolicy` 写错层、未知键）
+
+      不在本批（需要 B3 的 `Dsh.Agent` / `Dsh.Session`）：
+        - `ctx.on('agent/request-error')` 的注册与 `next` 链
+        - `agent.session.append('llm/retry' / 'llm/retry-started')` 的落盘
+        - `sessionProjections.register(stateVersion: 1, stateSchema)` 的挂载
+        - `ctx.effect`：`lifetime.abort()` + `Promise.allSettled([...active])` 的排空
+        - `AbortSignal.any([signal, lifetime.signal])` 的双信号融合 → 本仓用
+          `CancellationTokenSource.CreateLinkedTokenSource`，但**融合点归 B3**，
+          因为 `lifetime` 是插件的生命周期，不是执行器的。
+
+    依赖方向：`Dsh.Ai`（`LlmFailure` / `ResolvedRetryPolicy` / `JsText`）+ `Dsh.Cosmokit`
+    （`JsNumbers`，复现 `JSON.stringify` 的数字落地格式）。
+    刻意**不**引 `Dsh.Cordis`（同 `Dsh.Ai.DeepSeek`：算子不是插件），
+    也**不**引 `Dsh.Schema`（`JSON.stringify([...])` 只需要数字与字符串两种转义，
+    引整条校验链是为了一个函数付一个仓库）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Ai.Retry</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Ai.Retry.Tests" />
+  </ItemGroup>
+
+</Project>

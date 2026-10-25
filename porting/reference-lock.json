@@ -1,0 +1,12 @@
+{
+  "vcs": "git",
+  "commit": "687f282e8625c6b8d11ff58211a90524be2e4317",
+  "tree_hash": "f127f0f96a815eac4dea336a2ae0d9cd0f2aa82d",
+  "commit_count": 22395,
+  "head_subject": "2026-10-17 15:22:43 +0800 Merge pull request #6408 from deepseek-harness/worktree/release-dsh-0.2.1-rc.2",
+  "dirty_files": 0,
+  "file_count": 16297,
+  "repo": "E:\\GitHub\\deepseek-harness",
+  "locked_at": "2026-10-23T06:52:39",
+  "note": "上游基线 dsh 0.2.1-rc.2 / master@687f282e"
+}

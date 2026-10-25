@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L1 环境抽象（05-roadmap.md §3）。
+
+    为什么单独一个项目而不是借宿主的 `Core`：dsh 的 boot/CLI 直接摸 process、fs、时钟，
+    把它留给宿主意味着"同一个行为在不同宿主上不一样"。这里把三样东西显式化，
+    测试就不必真的去读盘、起进程、等时间。
+
+    **假实现放在同一个程序集里**（`Fakes/`），不是另开测试包。理由：
+    判据⑥要求"假实现能覆盖时钟/文件/进程"，它是交付物的一部分而不是测试私货；
+    另开 `Dsh.Infra.Testing` 会让项目数从 17 变 18，而它没有任何独立演化理由。
+    代价是生产程序集里带着假实现——比起一个只被测试用到却假装是生产代码的项目，
+    这个代价更小也更诚实。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Infra</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+</Project>

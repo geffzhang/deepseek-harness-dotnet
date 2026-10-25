@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    v3 → v4 这一条边引前三代：v4 的物理行格式仍是 v2 的（与 v3 一样只是换个版本号），
+    而 v4 的头校验建立在 v3 之上。它**不引** `Dsh.Ai` / `Dsh.Session`（`C133` 同一条铁律）：
+    关系校验在这里是**第二份实现**（上游 v4 有自己的 relationships.ts，不复用 v2 那份）。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Dsh.Session.Format.V3ToV4</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format.V0ToV1\Dsh.Session.Format.V0ToV1.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format.V1ToV2\Dsh.Session.Format.V1ToV2.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format.V2ToV3\Dsh.Session.Format.V2ToV3.csproj" />
+  </ItemGroup>
+
+</Project>

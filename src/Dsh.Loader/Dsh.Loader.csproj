@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L4：配置加载与插件编排（05-roadmap.md §3）。上游 `vendor/loader` 1,067 行。
+
+    这一层回答一个问题：**一棵配置树里的插件，什么时候加载、什么时候重载、什么时候卸载**。
+    它不解析配置文件（那是 B4 的 `config` 子命令），也不做模块导入（见 IPluginSource 的注释）。
+
+    上游 1,067 行里有一部分在 C# 里没有对应物，逐项在 `11-loader.md` 里记：
+      - `internal.ts`（144 行）：探测 Node 内部 ESM loader，是 HMR 的地基（C020 已登记不做）
+      - `utils.ts` 的 `new Function` + `with` + `eval`：`!!js` 配置表达式（C047 gap）
+      - `unwrapExports`：ESM/CJS 的 default interop，插件不是模块就没有这一层（C036）
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Loader</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      测试要换 id 生成器才能验证"撞了就重生成"。那是内部能力：
+      公开它等于让宿主任意决定 id 格式，而 id 是配置文件里手写的东西，格式不能散。
+    -->
+    <InternalsVisibleTo Include="Dsh.Loader.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    v2 → v3 这一条边要引前一代（v2 的 dispositions、头校验、codec），因为 v3 的编解码是
+    "在 v2 之上加准入与规范化"，而不是重写一遍行格式。它**不引** `Dsh.Ai` / `Dsh.Session`：
+    格式层只认 JSON 值与事件信封（见 `porting/05-roadmap.md` §27 九与 `C131`）。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Dsh.Session.Format.V2ToV3</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format.V0ToV1\Dsh.Session.Format.V0ToV1.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format.V1ToV2\Dsh.Session.Format.V1ToV2.csproj" />
+  </ItemGroup>
+
+</Project>

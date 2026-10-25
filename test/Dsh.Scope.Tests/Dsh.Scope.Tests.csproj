@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    作用域原语与作用域层聚合的测试。
+
+    判据是上游两份 spec（`scope.spec.ts` 222 行、`store.spec.ts` 289 行）。
+    **两条用例在本仓不可表达**，都写成了"用别的断言代偿"而不是删掉：
+      ① "保留接收者自己的 Cordis 过滤器并校验接收者身份"——上游读的是接收者对象上的
+         符号键方法，本仓没有属性增强，改成一个一成员接口 `IEventReceiverFilter`
+         由接收者自己实现，于是"身份"由调用点保证而不是被断言。
+      ② "返回的正是 ctx.effect 的那个清理器"——上游用一个假 ctx 替掉 effect，
+         本仓的 `Context` 是封闭类型、没有替身缝；改断言"返回句柄的标签就是我给的标签"。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Scope.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Scope\Dsh.Scope.csproj" />
+  </ItemGroup>
+
+</Project>

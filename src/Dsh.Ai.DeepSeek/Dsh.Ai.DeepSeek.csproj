@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    B1.3：DeepSeek Messages 适配器（05-roadmap.md §18）。上游 `packages/llm/llm-deepseek` 2,865 行。
+
+    上游 25 个文件，本批只做**核心链路**那 11 个（wire / serialize / translate / sse / replay /
+    transport / adapter / defaults / model-info / models / messages-api），外加一份把 wire 形状
+    写成 JSON 的写入器。切法是"这条链路上有没有一个我此刻能测的消费者"：
+
+      在：serialize（判据④的三档 max_tokens + thinking/output_config）、translate（块序与用量累加）、
+          sse（分帧与错误路径）、transport（错误分类顺序）、replay（原生思考签名）、
+          adapter（出站头集合与 N001 的逐请求凭据）。
+      不在（各自都有"缺一个更底层的服务"的硬理由，逐条登记在 `02-differences.md`）：
+          - `config.ts`（329 行）  —— schemastery 配置面，消费者是插件/设置层；
+          - `file-store` / `files-api` / `upload-index` / `file-id` / `request-files`（1,207 行）
+                                  —— Files API，需要 `Dsh.Attachment` 与 `Dsh.Fs`（与 `C083` 同一个缺口）；
+          - `images` / `image-tokens` / `request-pricing`（379 行）
+                                  —— 图片归一化与计价，同样需要附件服务；
+          - `request-extensions`（59 行） —— 插件贡献的顶层字段，需要一个扩展点协议；
+          - `host`（65 行）        —— cordis 装配（settings / attachments / anonymous-user-id）。
+
+    **图片在这一批是显式拒绝，不是静默降级。** serialize 在拿到 `ImageBlock` 时抛
+    `INVALID_REQUEST`（上游在"请求图片没被准备好"时用的同一个码）。编造一个占位文本来
+    "先让它能跑"会让模型收到一段描述而不是图，而没有任何一层会报错。
+
+    依赖方向：`Dsh.Ai`（词表与适配器基类）+ `Dsh.Infra`（空闲看门狗的时间源）。
+    刻意**不**引 `Dsh.Cordis`：适配器是纯传输件，注册与生命周期归插件层。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Ai.DeepSeek</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Ai.DeepSeek.Tests" />
+  </ItemGroup>
+
+</Project>

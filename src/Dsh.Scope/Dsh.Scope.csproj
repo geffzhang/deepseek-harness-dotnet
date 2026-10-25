@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    作用域原语（上游 `packages/core/scope`，471 行 TS / 511 行 spec）。
+
+    **为什么它是独立项目而不是塞进 `Dsh.Cordis`。**
+    上游它是一个真包 `@deepseek-ai/dsh-scope`，`cordis` 不认识它——反过来的方向才成立：
+    它依赖 cordis 的 `Context` / `Fiber` / `effect`，而 cordis 对"作用域"一无所知。
+    塞进 `Dsh.Cordis` 会把"插件内核"和"会话路由"搅在一起，而后者只被上层
+    （`Dsh.Session` 的 `SessionStore`、后来的 agent 循环）需要。
+
+    本批落的是 `index.ts`（作用域键、父子链、上下文标签、路由载体）
+    与 `store.ts`（插入序表 + 作用域层聚合）两半，因为它们是同一个包、
+    共用一套"作用域身份"语义，拆开会让项目文件与命名空间各改两遍。
+
+    `store.ts` 的消费者（`tools` / `system-prompt` / `commands`）都还没落，
+    但 `store.spec.ts` 289 行本身就是判据——上游把它写成了规格，
+    于是"没有消费者"在这里不等于"没有对照"。这条判断记在 05-roadmap.md §24。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Scope</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Scope.Tests" />
+  </ItemGroup>
+
+</Project>

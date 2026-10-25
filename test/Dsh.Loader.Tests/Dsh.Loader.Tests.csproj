@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Loader（上游 `vendor/loader` 的配置树半边）的行为测试。
+
+    **上游同样零测试。** 所以每条断言的对象都是 `vendor/loader/src/config/*.ts` 的源码行为，
+    测试名里尽量带上"为什么这条重要"。
+
+    本批不覆盖 isolate 与 Loader 服务本身（下一批），也不覆盖 HMR（C020）与配置表达式（C047）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Loader.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Loader\Dsh.Loader.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Schema\Dsh.Schema.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+  </ItemGroup>
+
+</Project>

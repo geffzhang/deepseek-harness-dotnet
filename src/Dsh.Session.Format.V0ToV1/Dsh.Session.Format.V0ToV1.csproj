@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    **已发布 v0/v1 的物理格式与 v0→v1 归一化边**（上游 `packages/session/session-format-v0-to-v1`，
+    2,869 行 src 含测试辅助）。
+
+    **为什么这是一个独立的包而不是 `Dsh.Session.Format` 里的一组文件。**
+    上游把每个相邻边切成一个包，因为它们的**发布节奏不同**：v0→v1 冻结在"v1 发布那一天"，
+    之后再也不改；v1→v2 冻结在 v2 发布那天。合在一个工程里，改 v3→v4 会重新编译 v0 的校验，
+    而 v0 的校验必须**永远保持当年那个形状**——它要判的是"这份日志当年合法吗"，
+    不是"按今天的规则合法吗"。这条边界就是判据 ② 里"v0 日志能被今天的代码读出"的落点。
+
+    **只引 `Dsh.Session.Format`。** 不引 `Dsh.Session`：本包不认识 `SessionEvent` 那套具名子类，
+    只认识"一个带 type/seq/time/data 的 JSON 对象"，这正是上游的类型边界。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.Format.V0ToV1</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+  </ItemGroup>
+
+</Project>

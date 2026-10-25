@@ -1,0 +1,12 @@
+{
+  "vcs": "git",
+  "commit": "108eb8c321dd29ee7216ce27dd234b7401ab5a74",
+  "tree_hash": "73edb04b04efd1798838974445208d939b521a94",
+  "commit_count": 1153,
+  "head_subject": "2026-10-21 02:51:25 -0700 Merge pull request #283 from clawdotnet/codex/companion-tagline-plural",
+  "dirty_files": 0,
+  "file_count": 1836,
+  "repo": "E:\\GitHub\\openclaw.net",
+  "locked_at": "2026-10-23T07:08:52",
+  "note": "目标语言参考实现 OpenClaw.NET main@108eb8c3"
+}

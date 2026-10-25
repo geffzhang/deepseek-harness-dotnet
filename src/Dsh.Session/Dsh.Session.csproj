@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    B3.1：`Dsh.Session` 的**纯推导半边**（05-roadmap.md §20）。
+    上游 `packages/core/session/src` 3,324 行 / 10 文件，`tests` 9,538 行 —— 这是全仓最大的一个包。
+
+    B3.1 起四批（§20–§23）：
+      B3.1  位置品牌 `SessionId` / `SessionSeq` / `SessionLogOffset` + `seq-ranges` + `request-header`
+      B3.1b 事件联合 14 种 + `known-event-types` + `tool-history` + `repair`
+      B3.1c `surface.ts`：表面守卫、事件校验、折叠器、增量表面
+      B3.1d `index.ts` 的 `Session` 半边 + `fork.ts` + `preparation.ts` + 头校验 + 插件记录
+
+    B3.1e：`SessionStore`（create/prepare/enter/announce/flush/fork）—— 本包唯一的服务。
+
+    依赖方向：`Dsh.Ai`（`LlmCallConfig` / `ToolSchema` / `Message`）+ `Dsh.Cosmokit`（`DeepEqual` 与 `JsNumbers`）
+    + `Dsh.Cordis` + `Dsh.Scope`。
+
+    **`Dsh.Cordis` 是 B3.1e 才加上的，理由不再是"迟早要加"而是两条具体的事**：
+    ① `SessionStore` 是 cordis 服务（`ctx.provide('sessions')`），`create` 的挂载与卸载是
+       `ctx.effect`，于是"抛错的 `session/created` 监听器把挂载回滚"由 effect 语义承担；
+    ② `session/event` / `session/created` / `session/disposed` / `session/flush` 四条事件
+       都要经作用域过滤转发（`Dsh.Scope` 的路由载体），否则"一个 agent 只能看见自己那几个会话"
+       这条隔离就没有载体。
+    `Session` 本身仍然不引用它们：`ISessionPublication` 仍是它认识存储的唯一接口。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Scope\Dsh.Scope.csproj" />
+    <ProjectReference Include="..\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Session.Tests" />
+  </ItemGroup>
+
+</Project>

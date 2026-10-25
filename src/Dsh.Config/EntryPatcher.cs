@@ -1,0 +1,229 @@
+namespace Dsh.Config;
+
+using Dsh.Loader;
+
+/// <summary>
+/// 把补丁列表作用到一份配置行列表上（上游 <c>applyEntryPatches</c>）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>这是配置分层的唯一实现，必须只有一份。</b> 上游把这个函数导出，
+/// 让"启动时挂载"与"<c>dsh --dump-config</c> 离线打印"共用它，注释写得很直白：
+/// 一份 dump 永远不能与真正启动时跑的东西走偏。本仓把这个约束保留——
+/// 谁要应用补丁，都走 <see cref="Apply"/>，不要另写一遍"差不多"的。
+/// </para>
+/// <para>
+/// <b>入参永不被修改。</b> 上游为此先 <c>structuredClone(data)</c>，理由是
+/// "就地打补丁会把早先的补丁值烤进缓存的那份解析结果里，于是重复应用（配置热重载）
+/// 再也回退不了一条被删掉或改过的补丁"。本仓的 <see cref="EntryOptions"/> 是不可变 record，
+/// 这一条大半天然成立；<b>但组里的行列表仍是可变的</b>（插入要往它里面加东西），
+/// 所以列表本身仍然显式复制——只读 record 挡不住"往里塞一行"。
+/// </para>
+/// <para>
+/// <b>插入的行当场进索引。</b> 一次补丁列表里，后面的补丁可以打前面刚插进去的行。
+/// 分层顺序是"每个 bundle 一层 → 用户层 → <c>--patch</c> 覆盖层"，
+/// 后一层必须能配置或禁用前一层插入的行。少了这一步，被插入的行就是补丁不到的死角，
+/// 而且不报错。
+/// </para>
+/// <para>
+/// <b>插入的行与补丁里的对象不是同一个。</b> 上游把 <c>insert</c> 的元素直接 <c>push</c> 进去，
+/// 而 <c>structuredClone</c> 只作用于 <c>data</c>，于是后续补丁改这些行时会就地改到
+/// 补丁文件对象上——同一份补丁被应用两次，第二次看到的是第一次改过的值。
+/// 本仓插入时也复制，于是这件事不可能发生。这是本仓比上游严格的地方，不是缺口。
+/// </para>
+/// </remarks>
+public static class EntryPatcher
+{
+    /// <summary>应用一批补丁。</summary>
+    /// <param name="data">原始配置行（不会被修改）。</param>
+    /// <param name="patches">补丁列表，按顺序应用；为空时原样返回一份新的列表。</param>
+    /// <param name="warn">被跳过的补丁的去处；为空时不报告。</param>
+    /// <returns>应用完的配置行列表。</returns>
+    /// <remarks>
+    /// <b>空补丁列表也返回新列表，不返回入参。</b> 上游写的是 <c>[...data]</c>，
+    /// 它买的是"调用方可以随便改返回值"这件事。本仓返回的是一份新的
+    /// <see cref="List{T}"/>（以只读接口交出），语义相同：调用方拿到的不是入参那份。
+    /// </remarks>
+    public static IReadOnlyList<EntryOptions> Apply(
+        IReadOnlyList<EntryOptions> data,
+        IReadOnlyList<PatchOptions>? patches,
+        Action<PatchWarning>? warn = null)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        // 上游：`if (!patches?.length) return [...data]`
+        if (patches is null || patches.Count == 0)
+        {
+            return [.. data];
+        }
+
+        var rows = CloneRows(data);
+        var index = new Dictionary<string, Slot>(StringComparer.Ordinal);
+        IndexRange(rows, 0, index);
+
+        foreach (var patch in patches)
+        {
+            if (patch.Insert is { } insert)
+            {
+                ApplyInsert(rows, index, patch, insert, warn);
+                continue;
+            }
+
+            ApplyOverride(index, patch, warn);
+        }
+
+        return rows;
+    }
+
+    private static void ApplyInsert(
+        List<EntryOptions> rows,
+        Dictionary<string, Slot> index,
+        PatchOptions patch,
+        IReadOnlyList<EntryOptions> insert,
+        Action<PatchWarning>? warn)
+    {
+        // 复制每个元素（含它的组列表）：后面索引出来的位置必须可写，
+        // 而补丁里的 `insert` 是只读的、也不该被改写。
+        var incoming = CloneRows(insert);
+
+        if (patch.Id is not { Length: > 0 } id)
+        {
+            // 没有 id：插到根。
+            var at = rows.Count;
+            rows.AddRange(incoming);
+            IndexRange(rows, at, index);
+            return;
+        }
+
+        if (!index.TryGetValue(id, out var slot))
+        {
+            warn?.Invoke(new PatchWarning(PatchWarningKind.InsertTargetMissing, id));
+            return;
+        }
+
+        var target = slot.Value;
+        if (!target.IsGroup)
+        {
+            warn?.Invoke(new PatchWarning(PatchWarningKind.InsertTargetNotGroup, id));
+            return;
+        }
+
+        // 上游：`if (!Array.isArray(target.config)) target.config = []`，然后 push。
+        // 也就是说"config 不是列表"时**原值被丢掉**，而不是报错。照抄：
+        // 一个声明成组却把 config 写成字符串的行，本来也没有"往它里面插行"的合理语义。
+        var existing = target.Config as IReadOnlyList<EntryOptions> ?? [];
+        var merged = new List<EntryOptions>(existing.Count + incoming.Count);
+        merged.AddRange(existing);
+        merged.AddRange(incoming);
+
+        slot.Value = target with { Config = merged };
+
+        // 新插进来的行从此可被后续补丁命中。位置从 merged 的旧长度之后开始。
+        IndexRange(merged, existing.Count, index);
+    }
+
+    private static void ApplyOverride(
+        Dictionary<string, Slot> index,
+        PatchOptions patch,
+        Action<PatchWarning>? warn)
+    {
+        if (patch.Id is not { Length: > 0 } id)
+        {
+            warn?.Invoke(new PatchWarning(PatchWarningKind.MissingId, null));
+            return;
+        }
+
+        if (!index.TryGetValue(id, out var slot))
+        {
+            warn?.Invoke(new PatchWarning(PatchWarningKind.OverrideTargetMissing, id));
+            return;
+        }
+
+        var target = slot.Value;
+
+        // 名字对不上就不打。id 在别的树里指的是另一行时，静默覆盖会把那行的配置改坏。
+        if (!string.IsNullOrEmpty(patch.Name)
+            && !string.Equals(patch.Name, target.Name, StringComparison.Ordinal))
+        {
+            warn?.Invoke(new PatchWarning(PatchWarningKind.NameMismatch, id, patch.Name, target.Name));
+            return;
+        }
+
+        var overrides = patch.Overrides;
+
+        // Id 与 Name 不在覆盖范围：id 决定"打在哪"、name 决定"打得准不准"，两者都已有归属。
+        // 见 PatchOptions 的注释。
+        slot.Value = target with
+        {
+            Config = overrides.Config.HasValue ? overrides.Config.Value : target.Config,
+            Group = overrides.Group.HasValue ? overrides.Group.Value : target.Group,
+            Disabled = overrides.Disabled.HasValue ? overrides.Disabled.Value : target.Disabled,
+            DisabledExpression = overrides.DisabledExpression.HasValue
+                ? overrides.DisabledExpression.Value
+                : target.DisabledExpression,
+            Inject = overrides.Inject.HasValue ? overrides.Inject.Value : target.Inject,
+            Isolate = overrides.Isolate.HasValue ? overrides.Isolate.Value : target.Isolate,
+            Intercept = overrides.Intercept.HasValue ? overrides.Intercept.Value : target.Intercept,
+        };
+    }
+
+    /// <summary>
+    /// 从某个位置起给这一层的行建索引，并递归进组。
+    /// </summary>
+    /// <remarks>
+    /// 上游：<c>if (entry.group &amp;&amp; Array.isArray(entry.config)) buildMap(entry.config)</c>。
+    /// <b>只下钻声明成组的行</b>——普通插件的 config 里也可能恰好是对象数组，
+    /// 那些不是配置行，把它们当行索引会让补丁打到插件自己的数据上。
+    /// </remarks>
+    private static void IndexRange(IList<EntryOptions> owner, int from, Dictionary<string, Slot> index)
+    {
+        for (var position = from; position < owner.Count; position++)
+        {
+            var row = owner[position];
+            if (row.Id is { Length: > 0 } id)
+            {
+                index[id] = new Slot(owner, position);
+            }
+
+            if (row.IsGroup && row.Config is IList<EntryOptions> children)
+            {
+                IndexRange(children, 0, index);
+            }
+        }
+    }
+
+    /// <summary>复制所有会被写的行列表（组里的那些），行本身是不可变 record 可直接共享。</summary>
+    /// <remarks>
+    /// <b>不复制行、只复制列表</b>，因为补丁对行的改动只能产出新 record，
+    /// 而"往列表里加一行"是唯一会就地改的动作。上游的 <c>structuredClone</c> 更重，
+    /// 但它同时也复制了插件配置里的任意嵌套数据——那些东西补丁碰不到。
+    /// </remarks>
+    private static List<EntryOptions> CloneRows(IReadOnlyList<EntryOptions> rows)
+    {
+        var copy = new List<EntryOptions>(rows.Count);
+        foreach (var row in rows)
+        {
+            copy.Add(row.IsGroup ? row with { Config = CloneConfig(row.Config) } : row);
+        }
+
+        return copy;
+
+        static object? CloneConfig(object? config) =>
+            config is IReadOnlyList<EntryOptions> children ? CloneRows(children) : config;
+    }
+
+    /// <summary>某个 id 对应的行在它所在列表里的位置。</summary>
+    /// <remarks>
+    /// <b>必须持有列表 + 下标，不能只持有行本身。</b> 上游就地改对象，所以一个引用就够；
+    /// 本仓的 record 改一次换一个实例，父列表里那份得跟着换，
+    /// 否则"补丁生效了"只体现在索引里，写回和后续补丁看到的还是旧行。
+    /// </remarks>
+    private sealed class Slot(IList<EntryOptions> owner, int position)
+    {
+        public EntryOptions Value
+        {
+            get => owner[position];
+            set => owner[position] = value;
+        }
+    }
+}

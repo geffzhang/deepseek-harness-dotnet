@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L1 与 L2 之间：值语义工具 + 稳定配置引用（`vendor/cosmokit` 的等价物，591 行 TS）。
+
+    **为什么它要独立成一个项目，而不是塞进 `Dsh.Infra` 或 `Dsh.Schema`。**
+    上游 `vendor/cosmokit` 是一个真包，且是 `cordis` 与 `schemastery` **共同**的下层依赖：
+    cordis 只要 `isNullable` / `defineProperty`，schemastery 要 `clone` / `deepEqual` / `filterKeys` /
+    `valueMap` / `pick` / `createVolatile`，loader 要 `deepEqual` / `valueMap` / `updateVolatile` /
+    `volatileEntries`。放 `Dsh.Infra` 会和"OS 边界（时钟/文件/进程）"混在一起；
+    放 `Dsh.Schema` 会让 cordis 为了一个 `isNullable` 去依赖校验库。所以给它自己的位置：
+    `Dsh.Cosmokit`（无依赖）← `Dsh.Schema` / `Dsh.Cordis`。
+
+    **只移植有消费者的成员。** 591 行里真正被用到的是值语义那几件加整个 volatile 模块；
+    `Binary`（base64/hex）、`Time`（时间常量与解析）、`string.ts` 的大小写转换都没有消费者，
+    一并略过——没有判据的移植只会变成自说自话（这条在 §9 里已经写过一次）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Cosmokit</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+</Project>

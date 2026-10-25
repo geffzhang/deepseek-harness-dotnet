@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L3：dsh 的模型词汇与流装配（05-roadmap.md §3）。上游 `packages/llm/llm` 4,088 行。
+
+    这一层回答一个问题：**一个回合里"模型说了什么"用什么形状表达**。
+    消息、内容块、流 chunk、装配算法、失败归一化，全在这里；**没有任何 I/O**。
+
+    与上游的对应关系（本轮做的是"不依赖 I/O 也不依赖 cordis"的那半边）：
+      - types.ts / message.ts      → ContentBlocks.cs / Messages.cs / StreamChunks.cs
+      - assembler.ts               → BlockAssembler.cs（本批的核心）
+      - assistant-stream.ts        → AssistantStream.cs（压缩记录的写侧与读侧）
+      - error.ts / adapter-failure → Errors.cs / AdapterFailure.cs
+      - content.ts                 → ContentProjections.cs
+      - api-key.ts / attribution   → ApiKey.cs / Attribution.cs
+      - brand.ts                   → Ids.cs
+
+    刻意不在本批（各有理由，见 05-roadmap.md §15）：
+      - `index.ts` 的 `LlmRuntime`（1218 行）：适配器注册表 + `TypertRemoteService` RPC +
+        `llm/stream` waterfall。它要 cordis 的 waterfall 与 AbortSignal→CancellationToken 的
+        换算，是"运行时"不是"词汇"，归 B1.2。
+      - `retry-policy.ts`：依赖 schemastery；归 B1.3（与 `Dsh.Ai.Retry` 一起）。
+      - `call-config.ts`：本批没有消费者（唯一消费者是 B1.2 的 `adapterStream`）。
+
+    依赖方向：`Dsh.Ai` **零依赖**。上游这一层的依赖（brand / util-values / attachment）
+    在本仓分别收敛成 Ids.cs / 记录自身的不可变性 / Attachments.cs 的形状类型，
+    没有一个是"为了对齐 import 表"而加的。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Ai</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Ai.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    `Dsh.Ai.Retry` 的行为测试（B1.4）。
+
+    上游这个包的测试有 1,069 行，但它挂的是整条 cordis 线（会话存储、agent loop、
+    假计时器）。本批只切走了**决策**，所以这里断的是决策本身：
+    退避的运算顺序与采样次数、策略指纹的字节、预算门的边界、链身份的复用、
+    投影的引用相等、以及 always 模式"先问下游"的顺序。
+
+    上游能直接对上的断言在注释里标了它的期望值（450 / 1,100 / 3 / 2,000），
+    那几条不是"我觉得应该这样"，是从上游测试抄来的。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Ai.Retry.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Ai.Retry\Dsh.Ai.Retry.csproj" />
+  </ItemGroup>
+
+</Project>

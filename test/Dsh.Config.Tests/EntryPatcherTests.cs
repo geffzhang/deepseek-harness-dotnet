@@ -1,0 +1,386 @@
+namespace Dsh.Config.Tests;
+
+using Dsh.Cosmokit;
+using Dsh.Loader;
+
+/// <summary><see cref="EntryPatcher"/>：补丁语义的每一条分支。</summary>
+/// <remarks>
+/// <para>
+/// <b>这组测试守的是"配置分层不出错"，而分层出错从来不报错。</b> 补丁打歪了的表现是：
+/// 某一行没被禁用、某个值还是默认的、某个覆盖层在这棵树上静默失效。全都不是异常，
+/// 所以只能靠"每条分支都有一个断言"来守。
+/// </para>
+/// <para>
+/// 上游 <c>vendor/include</c> 零测试，这里每条断言都对着 <c>src/index.ts</c> 的
+/// <c>applyEntryPatches</c> 逐行读出来的行为。
+/// </para>
+/// </remarks>
+public sealed class EntryPatcherTests
+{
+    private static EntryOptions Row(string id, string name = "p", object? config = null) =>
+        new() { Id = id, Name = name, Config = config };
+
+    private static EntryOptions GroupRow(string id, params EntryOptions[] children) =>
+        new() { Id = id, Name = "cordis:group", Group = true, Config = children };
+
+    private static EntryOptionsPatch Overrides(
+        Optional<object?> config = default,
+        Optional<bool?> disabled = default,
+        Optional<bool?> group = default) => new()
+        {
+            Config = config,
+            Disabled = disabled,
+            Group = group,
+        };
+
+    private static List<PatchWarning> Collect(
+        IReadOnlyList<EntryOptions> data,
+        IReadOnlyList<PatchOptions> patches,
+        out IReadOnlyList<EntryOptions> result)
+    {
+        var warnings = new List<PatchWarning>();
+        result = EntryPatcher.Apply(data, patches, warnings.Add);
+        return warnings;
+    }
+
+    [Fact]
+    public void Apply_WhenThereAreNoPatches_ShouldReturnACopy()
+    {
+        // 上游 `return [...data]`：空补丁也要给一份新的列表。
+        // 否则调用方"改返回值"就会改到缓存的那份解析结果上。
+        var data = new List<EntryOptions> { Row("a") };
+
+        var result = EntryPatcher.Apply(data, null);
+
+        Assert.NotSame(data, result);
+        Assert.Equal("a", Assert.Single(result).Id);
+    }
+
+    [Fact]
+    public void Apply_WhenAPatchInsertsAtTheRoot_ShouldAppendToTheList()
+    {
+        var data = new List<EntryOptions> { Row("a") };
+
+        var result = EntryPatcher.Apply(data, [new PatchOptions { Insert = [Row("b")] }]);
+
+        Assert.Equal(["a", "b"], result.Select(row => row.Id));
+    }
+
+    [Fact]
+    public void Apply_WhenAPatchInsertsIntoAGroup_ShouldAppendToThatGroupsConfig()
+    {
+        var data = new List<EntryOptions> { GroupRow("g", Row("a")) };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions { Id = "g", Insert = [Row("b")] },
+        ]);
+
+        var group = Assert.Single(result);
+        var children = Assert.IsType<List<EntryOptions>>(group.Config);
+        Assert.Equal(["a", "b"], children.Select(row => row.Id));
+    }
+
+    [Fact]
+    public void Apply_WhenTheInsertTargetIsMissing_ShouldWarnAndSkip()
+    {
+        var warnings = Collect(
+            [GroupRow("g")],
+            [new PatchOptions { Id = "nope", Insert = [Row("b")] }],
+            out var result);
+
+        Assert.Equal(PatchWarningKind.InsertTargetMissing, Assert.Single(warnings).Kind);
+        Assert.Equal("nope", warnings[0].Id);
+
+        // 关键：没有插进任何地方，也没有插到根冒充"没找到就放根"。
+        Assert.Equal(["g"], result.Select(row => row.Id));
+    }
+
+    [Fact]
+    public void Apply_WhenTheInsertTargetIsNotAGroup_ShouldWarnAndSkip()
+    {
+        var warnings = Collect(
+            [Row("a")],
+            [new PatchOptions { Id = "a", Insert = [Row("b")] }],
+            out var result);
+
+        Assert.Equal(PatchWarningKind.InsertTargetNotGroup, Assert.Single(warnings).Kind);
+        Assert.Equal(["a"], result.Select(row => row.Id));
+    }
+
+    [Fact]
+    public void Apply_WhenAGroupConfigIsNotAList_ShouldReplaceItWithTheInsertedRows()
+    {
+        // 上游 `if (!Array.isArray(target.config)) target.config = []`：
+        // 原值被丢掉，不报错。一个声明成组却把 config 写成字符串的行，
+        // 本来也没有"往它里面插行"的合理语义。
+        var data = new List<EntryOptions> { GroupRow("g") with { Config = "not-a-list" } };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions { Id = "g", Insert = [Row("b")] },
+        ]);
+
+        var children = Assert.IsType<List<EntryOptions>>(Assert.Single(result).Config);
+        Assert.Equal("b", Assert.Single(children).Id);
+    }
+
+    [Fact]
+    public void Apply_WhenAPatchOverridesFields_ShouldMergeThem()
+    {
+        var data = new List<EntryOptions> { Row("a") with { Disabled = null } };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions
+            {
+                Id = "a",
+                Overrides = Overrides(
+                    config: Optional<object?>.Of("patched"),
+                    disabled: Optional<bool?>.Of(true)),
+            },
+        ]);
+
+        var row = Assert.Single(result);
+        Assert.Equal("patched", row.Config);
+        Assert.True(row.Disabled);
+    }
+
+    [Fact]
+    public void Apply_WhenAnOverrideOmitsAField_ShouldLeaveItAlone()
+    {
+        // 三态的核心：只说 config 的时候，disabled 不能被顺手清成 null。
+        // 用两态的 EntryOptions 当补丁就会出这个错，而且没有任何提示。
+        var data = new List<EntryOptions> { Row("a") with { Disabled = true, Group = null } };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions { Id = "a", Overrides = Overrides(config: Optional<object?>.Of("x")) },
+        ]);
+
+        var row = Assert.Single(result);
+        Assert.True(row.Disabled);
+        Assert.Equal("x", row.Config);
+    }
+
+    [Fact]
+    public void Apply_WhenAnOverrideHasNoId_ShouldWarn()
+    {
+        var warnings = Collect([Row("a")], [new PatchOptions { Overrides = Overrides() }], out _);
+
+        Assert.Equal(PatchWarningKind.MissingId, Assert.Single(warnings).Kind);
+    }
+
+    [Fact]
+    public void Apply_WhenTheOverrideTargetIsMissing_ShouldWarn()
+    {
+        var warnings = Collect(
+            [Row("a")],
+            [new PatchOptions { Id = "b", Overrides = Overrides() }],
+            out _);
+
+        Assert.Equal(PatchWarningKind.OverrideTargetMissing, Assert.Single(warnings).Kind);
+    }
+
+    [Fact]
+    public void Apply_WhenTheNameMatches_ShouldApplyTheOverride()
+    {
+        var data = new List<EntryOptions> { Row("a", "alpha") };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions
+            {
+                Id = "a",
+                Name = "alpha",
+                Overrides = Overrides(disabled: Optional<bool?>.Of(true)),
+            },
+        ]);
+
+        Assert.True(Assert.Single(result).Disabled);
+    }
+
+    [Fact]
+    public void Apply_WhenTheNameDoesNotMatch_ShouldSkipThatPatch()
+    {
+        // 一份跨产品线共用的补丁文件里，同一个 id 在另一棵树里可能指的是别的插件。
+        // 静默覆盖会把那行的配置改坏，所以名字对不上就整条跳过。
+        var warnings = Collect(
+            [Row("a", "alpha") with { Disabled = null }],
+            [
+                new PatchOptions
+                {
+                    Id = "a",
+                    Name = "beta",
+                    Overrides = Overrides(disabled: Optional<bool?>.Of(true)),
+                },
+            ],
+            out var result);
+
+        var warning = Assert.Single(warnings);
+        Assert.Equal(PatchWarningKind.NameMismatch, warning.Kind);
+        Assert.Equal("beta", warning.ExpectedName);
+        Assert.Equal("alpha", warning.ActualName);
+        Assert.NotEqual(true, Assert.Single(result).Disabled);
+    }
+
+    [Fact]
+    public void Apply_ShouldNotMutateTheInputRows()
+    {
+        // 上游为此 structuredClone。本仓的 record 挡住了改行，但**挡不住往组列表里塞一行**，
+        // 所以列表本身还得复制。少了这一步，热重载会看到上一轮的插入结果叠上来。
+        //
+        // 用 `List<EntryOptions>` 当组的 config：**可变的那一份**才是要防的对象，
+        // 数组本来就改不了，拿它测等于什么都没测。
+        var children = new List<EntryOptions> { Row("a") };
+        var data = new List<EntryOptions>
+        {
+            new() { Id = "g", Name = "cordis:group", Group = true, Config = children },
+        };
+        var before = children.Count;
+
+        EntryPatcher.Apply(data, [new PatchOptions { Id = "g", Insert = [Row("b")] }]);
+
+        // 调用方那份列表没被追加，入参那一行也还指着原来那份。
+        Assert.Equal(before, children.Count);
+        Assert.Same(children, data[0].Config);
+    }
+
+    [Fact]
+    public void Apply_WhenALaterPatchTargetsAnInsertedRow_ShouldFindIt()
+    {
+        // 分层顺序：bundle 层插入的行，用户层要能配置它。
+        // 少了"插入即索引"，被插入的行就是补丁不到的死角，而且不报错。
+        var data = new List<EntryOptions> { GroupRow("g") };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions { Id = "g", Insert = [Row("new") with { Disabled = null }] },
+            new PatchOptions { Id = "new", Overrides = Overrides(disabled: Optional<bool?>.Of(true)) },
+        ]);
+
+        var children = Assert.IsType<List<EntryOptions>>(Assert.Single(result).Config);
+        Assert.True(Assert.Single(children).Disabled);
+    }
+
+    [Fact]
+    public void Apply_WhenALaterPatchTargetsARowInsertedAtTheRoot_ShouldFindIt()
+    {
+        var result = EntryPatcher.Apply(
+            [Row("a")],
+            [
+                new PatchOptions { Insert = [Row("b") with { Disabled = null }] },
+                new PatchOptions { Id = "b", Overrides = Overrides(disabled: Optional<bool?>.Of(true)) },
+            ]);
+
+        Assert.True(result.Single(row => row.Id == "b").Disabled);
+    }
+
+    [Fact]
+    public void Apply_ShouldIndexRowsInsideNestedGroups()
+    {
+        // 组里还有组。上游的 buildMap 是递归的，漏了递归则深层行永远打不上补丁。
+        var data = new List<EntryOptions> { GroupRow("outer", GroupRow("inner", Row("deep"))) };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions { Id = "deep", Overrides = Overrides(disabled: Optional<bool?>.Of(true)) },
+        ]);
+
+        var outer = Assert.Single(result);
+        var inner = Assert.Single(Assert.IsType<List<EntryOptions>>(outer.Config));
+        var deep = Assert.Single(Assert.IsType<List<EntryOptions>>(inner.Config));
+        Assert.True(deep.Disabled);
+    }
+
+    [Fact]
+    public void Apply_WhenANonGroupRowHoldsAnObjectArray_ShouldNotIndexIt()
+    {
+        // 普通插件的 config 里也可能恰好是对象数组，那些不是配置行。
+        // 把它们当行索引会让补丁打到插件自己的数据上——而且能"成功"，最难查。
+        var nested = new List<EntryOptions> { Row("decoy") };
+        var data = new List<EntryOptions> { Row("a") with { Config = nested } };
+
+        var warnings = Collect(
+            data,
+            [new PatchOptions { Id = "decoy", Overrides = Overrides() }],
+            out _);
+
+        Assert.Equal(PatchWarningKind.OverrideTargetMissing, Assert.Single(warnings).Kind);
+    }
+
+    [Fact]
+    public void Apply_WhenTheOverrideAlsoCarriesAnId_ShouldIgnoreIt()
+    {
+        // id 决定"打在哪"，不是"改成什么"。允许改 id 会让后续补丁找不到目标，
+        // 上游也显式跳过了这个键。
+        var data = new List<EntryOptions> { Row("a") };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions
+            {
+                Id = "a",
+                Overrides = new EntryOptionsPatch { Id = Optional<string?>.Of("renamed") },
+            },
+        ]);
+
+        Assert.Equal("a", Assert.Single(result).Id);
+    }
+
+    [Fact]
+    public void Apply_Twice_ShouldProduceTheSameResult()
+    {
+        // 重复应用（热重载）必须稳定：第一次的插入结果若被烤进输入，第二次会插两遍。
+        var data = new List<EntryOptions> { GroupRow("g") };
+
+        var patches = new[]
+        {
+            new PatchOptions { Id = "g", Insert = [Row("b")] },
+            new PatchOptions { Id = "b", Overrides = Overrides(disabled: Optional<bool?>.Of(true)) },
+        };
+
+        var first = EntryPatcher.Apply(data, patches);
+        foreach (var row in first)
+        {
+            Assert.NotNull(row);
+        }
+
+        var second = EntryPatcher.Apply(data, patches);
+
+        var firstChildren = Assert.IsType<List<EntryOptions>>(first[0].Config);
+        var secondChildren = Assert.IsType<List<EntryOptions>>(second[0].Config);
+        Assert.Equal(["b"], firstChildren.Select(row => row.Id));
+        Assert.Equal(["b"], secondChildren.Select(row => row.Id));
+    }
+
+    [Fact]
+    public void Apply_ShouldNotShareInsertObjectsBetweenCalls()
+    {
+        // 上游直接 push insert 的元素，于是第二次应用时那些对象已经被第一次改过。
+        // 本仓插入也复制：两次应用互相看不见对方。
+        var inserted = new EntryOptions[] { Row("b") with { Disabled = null } };
+        var patches = new[]
+        {
+            new PatchOptions { Insert = inserted },
+            new PatchOptions { Id = "b", Overrides = Overrides(disabled: Optional<bool?>.Of(true)) },
+        };
+
+        var first = EntryPatcher.Apply([], patches);
+        var second = EntryPatcher.Apply([], patches);
+
+        Assert.True(first.Single(row => row.Id == "b").Disabled);
+        Assert.True(second.Single(row => row.Id == "b").Disabled);
+
+        // 补丁文件里那份不能被改。
+        Assert.NotEqual(true, inserted[0].Disabled);
+    }
+
+    [Fact]
+    public void PatchWarning_ShouldRenderLikeUpstream()
+    {
+        // 诊断文本是可观测输出（T004）：去掉着色占位符之后要和上游那句一模一样，
+        // 否则日志对不上、grep 不到。
+        Assert.Equal(
+            "patch insert: entry g not found",
+            new PatchWarning(PatchWarningKind.InsertTargetMissing, "g").ToString());
+        Assert.Equal(
+            "patch: name mismatch for a (expected b, got c), skipping",
+            new PatchWarning(PatchWarningKind.NameMismatch, "a", "b", "c").ToString());
+        Assert.Equal(
+            "patch: id is required for non-insert patches",
+            new PatchWarning(PatchWarningKind.MissingId, null).ToString());
+    }
+}

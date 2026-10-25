@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!--
+      测试基建库。三条设计约束：
+
+      1. **不引任何测试框架**（xunit / 断言库 / mock 库）。
+         参考 D 的 Thalos.NET.Testing 因为"by design"引用了 xunit + AwesomeAssertions，
+         导致它必须被排除在自己的分层规则之外（09-reference-thalos.md §3.1 提到的那处别扭）。
+         本仓不重复这个错误：契约测试基类将来放进独立的 Dsh.TestSupport.Xunit 项目。
+
+      2. **IsAotCompatible**：T 批退出判据要求新增项目全部声明并保持 trim-safe（C022）。
+         代价是不能用反射式 JSON 序列化——本项目的 JSON 层是自己写的有序树 + 手写 writer。
+
+      3. **不引 Microsoft.Agents.AI，也不引任何 Dsh.* 项目**：
+         T 批处在依赖图最底层，它不该知道 dsh 的会话模型，只知道 dsh 的 JSONL 文本形状。
+         **唯一例外是 Microsoft.Extensions.AI.Abstractions**：回放适配器的职责就是
+         "顶替供应商"，而供应商边界在 dsh 迁移后的形状就是 IChatClient。它属于 M.E.AI，
+         与 Microsoft.Agents.AI 是两个包——MAF 的层位护栏（T006）不受影响。
+    -->
+    <RootNamespace>Dsh.TestSupport</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
+  </ItemGroup>
+
+</Project>

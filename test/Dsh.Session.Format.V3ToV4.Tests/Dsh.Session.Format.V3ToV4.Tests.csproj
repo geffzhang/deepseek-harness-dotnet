@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.Format.V3ToV4.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.V3ToV4\Dsh.Session.Format.V3ToV4.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.V2ToV3\Dsh.Session.Format.V2ToV3.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.V1ToV2\Dsh.Session.Format.V1ToV2.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.V0ToV1\Dsh.Session.Format.V0ToV1.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+  </ItemGroup>
+
+</Project>

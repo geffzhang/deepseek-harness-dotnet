@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L2：Context / Service / Events / Fiber / Effect（05-roadmap.md §3）。
+
+    **它是 cordis 的行为等价重写，不是逐文件翻译。** 上游 cordis 的三大支柱在 C# 里都没有对应物：
+      - `Object.create` 的原型链上下文  → 显式的 `Context.Parent` + 作用域链
+      - `Proxy` 的属性读取拦截成服务解析 → 显式的 `GetService(name)`
+      - `ctx.on()/ctx.plugin()` 之类的混入 → `Context` 上的真实转发方法
+
+    这三处差异都是**可见的**，逐条登记在 `02-differences.md`。不能把它们当成"实现细节"：
+    它们改变了插件作者的书写方式，而行为等价只保证"同样的输入得到同样的结果"，不保证"同样的写法"。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Cordis</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+    <!--
+      配置校验契约（IConfigSchema / ConfigIssue）住在 Dsh.Schema。
+      上一版的写法是把这三个类型定义在 Cordis 里，让 Dsh.Schema 反过来引用 Cordis——
+      方向是错的（通用校验库不该认识 fiber）。上游把这份契约放在独立的
+      @standard-schema/spec 包里，两侧都只依赖它；本仓不为一页接口单开项目，让它住在低一层。
+    -->
+    <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Dsh.Loader 是 cordis 的**同层协作方**，不是普通消费者。
+
+      上游 `vendor/loader` 直接 import `{ Context, Fiber, FiberState, Inject, resolveConfig }`
+      并操作 fiber 的 raw config、registry 的 plugin 表、reflect 的 store——那是 JS 里
+      "同一个包内部"的写法，跨包也能用是因为语言没拦。C# 里只有两条路：把这些成员全设成 public，
+      或者用友元声明说清"这两个项目是一伙的"。
+
+      选后者：`Context.Reparent` 这类能力若放到 public 表面上，插件作者就能在运行期
+      随手改上下文父子关系，而 C# 没有语言级语义去约束它（上一行注释里说的"原型链"就是
+      上游语言自带的约束）。收窄在程序集边界比收窄在文档里可靠。
+    -->
+    <InternalsVisibleTo Include="Dsh.Loader" />
+  </ItemGroup>
+
+</Project>

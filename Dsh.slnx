@@ -1,0 +1,52 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Dsh.Infra/Dsh.Infra.csproj" />
+    <Project Path="src/Dsh.Cosmokit/Dsh.Cosmokit.csproj" />
+    <Project Path="src/Dsh.Schema/Dsh.Schema.csproj" />
+    <Project Path="src/Dsh.Cordis/Dsh.Cordis.csproj" />
+    <Project Path="src/Dsh.Scope/Dsh.Scope.csproj" />
+    <Project Path="src/Dsh.Loader/Dsh.Loader.csproj" />
+    <Project Path="src/Dsh.Config/Dsh.Config.csproj" />
+    <Project Path="src/Dsh.Ai/Dsh.Ai.csproj" />
+    <Project Path="src/Dsh.Llm/Dsh.Llm.csproj" />
+    <Project Path="src/Dsh.Ai.ChatClient/Dsh.Ai.ChatClient.csproj" />
+    <Project Path="src/Dsh.Ai.DeepSeek/Dsh.Ai.DeepSeek.csproj" />
+    <Project Path="src/Dsh.Ai.Retry/Dsh.Ai.Retry.csproj" />
+    <Project Path="src/Dsh.Session/Dsh.Session.csproj" />
+    <Project Path="src/Dsh.Session.Format/Dsh.Session.Format.csproj" />
+    <Project Path="src/Dsh.Session.Format.V0ToV1/Dsh.Session.Format.V0ToV1.csproj" />
+    <Project Path="src/Dsh.Session.Format.V1ToV2/Dsh.Session.Format.V1ToV2.csproj" />
+    <Project Path="src/Dsh.Session.Format.V2ToV3/Dsh.Session.Format.V2ToV3.csproj" />
+    <Project Path="src/Dsh.Session.Format.V3ToV4/Dsh.Session.Format.V3ToV4.csproj" />
+    <Project Path="src/Dsh.Session.Persistence.Jsonl/Dsh.Session.Persistence.Jsonl.csproj" />
+    <Project Path="src/Dsh.Session.Format.Catalog/Dsh.Session.Format.Catalog.csproj" />
+    <Project Path="src/Dsh.Session.Persistence/Dsh.Session.Persistence.csproj" />
+    <Project Path="src/Dsh.Session.Json/Dsh.Session.Json.csproj" />
+  </Folder>
+  <Folder Name="/test/">
+    <Project Path="test/Dsh.TestSupport/Dsh.TestSupport.csproj" />
+    <Project Path="test/Dsh.TestSupport.Tests/Dsh.TestSupport.Tests.csproj" />
+    <Project Path="test/Dsh.TestSupport.SessionSnapshot/Dsh.TestSupport.SessionSnapshot.csproj" />
+    <Project Path="test/Dsh.Cordis.Tests/Dsh.Cordis.Tests.csproj" />
+    <Project Path="test/Dsh.Scope.Tests/Dsh.Scope.Tests.csproj" />
+    <Project Path="test/Dsh.Schema.Tests/Dsh.Schema.Tests.csproj" />
+    <Project Path="test/Dsh.Cosmokit.Tests/Dsh.Cosmokit.Tests.csproj" />
+    <Project Path="test/Dsh.Loader.Tests/Dsh.Loader.Tests.csproj" />
+    <Project Path="test/Dsh.Config.Tests/Dsh.Config.Tests.csproj" />
+    <Project Path="test/Dsh.Ai.Tests/Dsh.Ai.Tests.csproj" />
+    <Project Path="test/Dsh.Llm.Tests/Dsh.Llm.Tests.csproj" />
+    <Project Path="test/Dsh.Ai.ChatClient.Tests/Dsh.Ai.ChatClient.Tests.csproj" />
+    <Project Path="test/Dsh.Ai.DeepSeek.Tests/Dsh.Ai.DeepSeek.Tests.csproj" />
+    <Project Path="test/Dsh.Ai.Retry.Tests/Dsh.Ai.Retry.Tests.csproj" />
+    <Project Path="test/Dsh.Session.Tests/Dsh.Session.Tests.csproj" />
+    <Project Path="test/Dsh.Session.Format.Tests/Dsh.Session.Format.Tests.csproj" />
+    <Project Path="test/Dsh.Session.Format.V0ToV1.Tests/Dsh.Session.Format.V0ToV1.Tests.csproj" />
+    <Project Path="test/Dsh.Session.Format.V1ToV2.Tests/Dsh.Session.Format.V1ToV2.Tests.csproj" />
+    <Project Path="test/Dsh.Session.Format.V2ToV3.Tests/Dsh.Session.Format.V2ToV3.Tests.csproj" />
+    <Project Path="test/Dsh.Session.Format.V3ToV4.Tests/Dsh.Session.Format.V3ToV4.Tests.csproj" />
+    <Project Path="test/Dsh.Session.Persistence.Jsonl.Tests/Dsh.Session.Persistence.Jsonl.Tests.csproj" />
+    <Project Path="test/Dsh.Session.Format.Catalog.Tests/Dsh.Session.Format.Catalog.Tests.csproj" />
+    <Project Path="test/Dsh.Session.Persistence.Tests/Dsh.Session.Persistence.Tests.csproj" />
+    <Project Path="test/Dsh.Session.Json.Tests/Dsh.Session.Json.Tests.csproj" />
+  </Folder>
+</Solution>

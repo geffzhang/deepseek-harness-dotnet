@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    `Dsh.Ai.DeepSeek` 的行为测试（B1.3）。
+
+    断的是四件事：**判据④**（同一条配置产出同一份请求）、流翻译的块序与用量、
+    SSE 分帧的边界、以及错误分类的顺序。线级回放走"假 HttpMessageHandler"，
+    不碰真实网络（`T009` 的落点）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Ai.DeepSeek.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Ai.DeepSeek\Dsh.Ai.DeepSeek.csproj" />
+  </ItemGroup>
+
+</Project>

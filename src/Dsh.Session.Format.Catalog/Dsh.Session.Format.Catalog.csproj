@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Session 格式迁移目录的**装配**（上游 `packages/session/session-format-catalog`，153 行
+    src + 561 行 tests）。
+
+    **为什么它是独立工程，而不是 `Dsh.Session.Format` 里的一段静态初始化。**
+    上游把它单独成包，是为了让"我这份构建能读哪些历史日志"这件事**不依赖任何已挂载的插件**：
+    静态 import 把 v0–v4 五个 codec 与四条边直接绑死，于是读旧日志不需要先启动插件系统。
+    本仓照抄这个边界，还多了一个理由——它是**唯一同时认识 `Dsh.Session.Format*` 与
+    `Dsh.Session` 的地方**：`current.ts` 要把格式层的头交给活会话校验，
+    而"格式层不许引 `Dsh.Session`"那条铁律正是靠把这一处切出来才守得住的。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.Format.Catalog</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format.V0ToV1\Dsh.Session.Format.V0ToV1.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format.V1ToV2\Dsh.Session.Format.V1ToV2.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format.V2ToV3\Dsh.Session.Format.V2ToV3.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format.V3ToV4\Dsh.Session.Format.V3ToV4.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <!-- `RestoreCurrent` 的活会话校验要把行解码成事件（§97/§98 之后才成立）。 -->
+    <ProjectReference Include="..\Dsh.Session.Json\Dsh.Session.Json.csproj" />
+    <ProjectReference Include="..\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,38 @@
+<Project>
+
+  <!--
+    本仓自建工程基线（05-roadmap.md §3）。
+
+    属性组合借自实现参考 A（openclaw.net）的 Directory.Build.props，但每一行的理由由本仓自己负责：
+    - net10.0 / LangVersion 14：与 dsh 的目标平台一致，SDK 由 global.json 固定。
+    - Nullable enable：对齐 dsh 的 strict；undefined/缺失三态用 Optional<T> 显式化（C004）。
+    - InvariantGlobalization：一切格式化与比较走 Invariant/Ordinal（C015/C016）。
+    - TreatWarningsAsErrors：全仓 0 警告是硬门槛，不设例外——包括测试项目。
+    - Deterministic：构建产物可复现。
+
+    AOT 相关属性（TrimMode / IsAotCompatible）**不放在这里**：它们逐项目声明，
+    因为测试项目引用了测试框架，贸然开 trim 分析只会得到一堆与 AOT 无关的噪声。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>14</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Deterministic>true</Deterministic>
+    <IsPackable>false</IsPackable>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+
+  <!--
+    xUnit1051：要求把 TestContext.Current.CancellationToken 传进每个异步断言。
+    本仓的测试要么纯同步、要么显式自己造 CancellationTokenSource，因此这条分析器的
+    建议不适用；压制范围限定在测试项目，不外溢到 src。
+  -->
+  <PropertyGroup Condition="$(MSBuildProjectName.EndsWith('.Tests'))">
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+  </PropertyGroup>
+
+</Project>

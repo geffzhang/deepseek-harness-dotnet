@@ -1,0 +1,71 @@
+# 差分语料
+
+命名：`<case>.input.json` / `<case>.expected.json`。
+
+- 输入约定：文件里的 `payload` 键会被序列化后送入被测程序 stdin；没有 `payload` 则整个文件原样送入
+- `.expected.json` 只能由参照实现生成：`diff_corpus.py record`
+- 每条语料的名字要说明它在守什么
+- 参照实现升级时先重录、再逐条看差异决策，不要一把 `--update` 全过
+
+## 纪律
+
+1. **禁止手写 `.expected.json`。** 手写的那一刻它就不再是语料，而是一条断言——那就该写成测试。
+2. **禁止对会话 JSONL 用 `--json-canonical`。** 该开关按 JSON 语义比较、忽略键顺序，而会话信封的**字段顺序本身是契约**（见 `S002` / `C013`）。用它会让真实缺陷静默通过。
+3. 语料只覆盖**可观察输出**：返回值、事件序列、错误文案、序列化字节。
+4. `.input.json` 里的 `note` 必须写清"这条语料在守什么"，否则半年后没人敢改。
+
+## 首批语料清单（13 条，尚未录制）
+
+| 语料 | 守护的行为 | 录制来源 | 状态 |
+|---|---|---|---|
+| `llm-text-stream` | 纯文本流的 chunk 序列与最终消息 | 上游 `assembler.spec` + `stream-json.expected.jsonl` | 待录 |
+| `llm-reasoning-stream` | reasoning 增量与 `reasoning_content` 提取位置 | `headless-profile/reasoning.stderr.expected.txt` | 待录 |
+| `llm-tool-call-stream` | 工具调用参数边生成边解析 | `goal-tools/stream-json.expected.jsonl` | 待录 |
+| `llm-truncated-tool-call` | 截断时半截 JSON **不得执行**，全部返回错误 | 需上游构造 | 待录 |
+| `session-roundtrip` | 事件写入→读出，字节与语义双向一致 | `session.expected.jsonl` | 待录 |
+| `session-unknown-required-event` | 未知必需事件 → 拒绝解释整份日志 | `current-event-admission.spec.ts` | 待录 |
+| `session-unknown-ignorable-event` | `ignorable` 事件 → 跳过但保留 | 同上 | 待录 |
+| `session-tail-corruption` | 尾部半条记录 → 丢弃尾部并报告，不猜 | 上游 `repair` 相关测试 | 待录 |
+| `session-fork-resume` | 分叉点与恢复位置 | `fork.spec.ts`、`resume.spec.ts` | 待录 |
+| `config-dump-web` | `--dump-config` 完整插件树文本（行序、缩进、id 排序） | 上游实跑 `dsh --profile web --dump-config` | 待录 |
+| `config-patch-precedence` | 四层 patch 覆盖优先级 | 上游 `app-boot` 测试 | 待录 |
+| `stdio-bom-leading` | 流首 UTF-8 BOM 剥离（`E001`） | 需上游构造 | 待录 |
+| `bom-split-across-chunks` | BOM 跨 chunk（首 chunk 仅 `0xEF`）（`E001`） | 需上游构造 | 待录 |
+
+> 前 9 条能从上游 golden 文件**免费获得**；后 4 条（截断、BOM×2、config-dump）需用参照实现现录。
+> BOM 两条是必录项：`difference-catalog` 里排名第 2 的高频事故，且 .NET `Decoder` 与 WHATWG `TextDecoder` 行为不同。
+
+## 为什么 B3.5（MAF 外壳）不新增语料
+
+语料的存在前提是"有一个参照实现能录出 `.expected.json`"。MAF 外壳**没有参照实现**——`dsh` 里根本不存在"AgentRuntime 底座"这个概念，所以录不出东西来。
+
+B3.5 改用**穿透对照**，这是语料的一个变体，但两者都是我们自己产出的，所以不能进 `corpus/`：
+
+```
+同一个 golden 场景
+    ├── 路径 A：直接调 IAgentTurnRunner（裸路径，等价性由 corpus/ 的 13 条语料保证）
+    └── 路径 B：经 DshAgent.RunStreamingAsync（MAF 外壳）
+        ↓
+    断言 A 与 B 的 session 日志 + stdout 逐字节一致
+```
+
+**判据的巧妙之处**：A 与 B 谁对不重要，重要的是**它们必须一样**。这样即使 B3.5 在 B4 之前完成，也不会把"外壳引入的行为差异"混进"与上游的行为差异"里——两类问题各自可归因。
+
+## 为什么也不借 SharpClawCode 的场景语料
+
+`SharpClawCode/tests/agent-scenarios/` 下有 4 个场景（`basic-tool-call` / `approval-required` / `unsafe-tool-blocked` / `timeout-retry-placeholder`），形状与我们的需求很像。**但它们不能进 `corpus/`**，原因是语料的唯一合法来源是**参照实现**（本项目的参照实现是 dsh）：
+
+- 这 4 个场景录的是 SharpClaw 自己的运行时行为，不是 dsh 的；
+- 拿它当语料，等于把 SharpClaw 的期望行为当成 dsh 的期望行为——这正是 `C028`–`C032`、`N008`、`T005` 七条差异要防的事。
+
+可以借的是它的**场景文件结构**（`JsonScenarioLoader` + `ScenarioOracleFactory` + `ScenarioGateEvaluator` 的拆分方式），借来之后装我们自己的期望值。**形状可以借，期望不能借。**
+
+## 用法
+
+```bash
+# 录制（只能对参照实现执行，或对已通过等价验收的 C# 实现执行）
+python <skill>/scripts/diff_corpus.py record --cmd "<运行命令>" --corpus corpus/
+
+# 逐条比对（自动归一化行尾/BOM/尾随空白；失败即列出差异）
+python <skill>/scripts/diff_corpus.py verify --cmd "<运行命令>" --corpus corpus/
+```

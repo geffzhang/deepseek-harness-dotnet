@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Cosmokit 的值语义与稳定引用测试。
+
+    对应两件事：
+      ① B0 判据⑥ 的延伸——这些工具的行为不能靠"跑真实环境"验证；
+      ② `C021` 的后半（volatile 的冻结与快照替换），上一批只做了盒子，这批做真。
+
+    **上游 `vendor/cosmokit` 同样零测试。** 所以这里每一条断言的对象都是
+    `vendor/cosmokit/src/volatile.ts` 与 `types.ts` 的源码行为，
+    包括那三条 TypeError 的原文和 `Object.freeze` 的实际效果。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Cosmokit.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+  </ItemGroup>
+
+</Project>

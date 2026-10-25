@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    JSONL 会话持久化后端的**磁盘布局层**：压缩后缀、世代文件名、项目/会话目录与
+    安全路径段（上游 `packages/session/session-persistence-jsonl/src/format.ts` 与
+    `win32.ts`，5,084 行 src）。
+
+    **为什么先切出这一层。** 上游把"磁盘上叫什么"与"怎么读写"放在同一个包里，
+    但两者判据完全不同：布局层是**纯函数**（字符串进、字符串出，零 I/O），
+    读写层才需要压缩、租约、原子发布与恢复扫描。先把布局层钉死是划算的——
+    `encodeSegment` 与 `projectKey` 若有一个字符与上游不同，磁盘上就会是**另一个目录**，
+    症状是"会话明明写成功了，下次打开却说找不到"，而所有日志都健康。
+
+    **引 `Dsh.Session.Format`、`Dsh.Session.Format.Catalog`、`Dsh.Session` 与
+    `Dsh.Session.Persistence`。** 与上游一致（`format.ts` 同时 import 了
+    `@deepseek-ai/dsh-session-format`、`…-format-catalog`、`…-session` 与
+    `…-session-persistence`）：布局层要用 `SessionFormatLogFilename.For/Parse`（世代名规则）、
+    `SessionFormats.Version`（当前落盘版本）、`sessionFormatCatalog`（建重建流、编码现在这一代头）、
+    以及 `SessionFormatUnsupportedError` / `sessionFormatVersionRefusal`（"去升级"那句话）。
+    四份都必须是**唯一**真源：世代名各写一遍是"写入方与读取方不一致"，版本号各写一遍是
+    "换个版本忘了改另一处"，拒绝文案各写一遍是"两个后端对同一份坏日志说两套话"。
+    这不破"格式层不许引 `Dsh.Session`"那条铁律：铁律约束的是 `Dsh.Session.Format*`
+    （纯物理形状，必须独立可测），而本工程是**后端**，它本来就要处理 `SessionEvent`。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.Persistence.Jsonl</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <!--
+      只有 `JsonlBackend.Install`（上游 `index.ts` 的 `install(ctx)`）需要它：把
+      `session/event` / `session/flush` / `session/disposed` 三个监听器接上 cordis 上下文。
+      后端本体（句柄、发现、物化、读侧、记账）不认识 `Context`——这条引用不扩大它们的判据面。
+    -->
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format.Catalog\Dsh.Session.Format.Catalog.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format.V3ToV4\Dsh.Session.Format.V3ToV4.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Json\Dsh.Session.Json.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+  </ItemGroup>
+
+  <!--
+    zstd 编解码（`zstd.ts`）。**这是本工程唯一的第三方依赖**，也是全仓除 YamlDotNet 之外
+    唯一的一个——理由与三条已量口径都写在 `Directory.Packages.props` 那一段注释里。
+
+    注意它落在**这一个**工程而不是 `Dsh.Session.Format`：帧容器是后端自己的存储机制
+    （"按批追加、按帧恢复"），不是会话格式的一部分。上游同样把 `zstd.ts` 放在
+    `session-persistence-jsonl` 包里，格式层一个字节都碰不到 zstd。
+  -->
+  <ItemGroup>
+    <PackageReference Include="ZstdSharp.Port" />
+  </ItemGroup>
+
+</Project>

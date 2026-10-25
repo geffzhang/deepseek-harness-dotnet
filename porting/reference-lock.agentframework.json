@@ -1,0 +1,12 @@
+{
+  "vcs": "git",
+  "commit": "a8e284ca8ce7c2a6b4a4641ef35e131d75a5cda3",
+  "tree_hash": "70516d8392dd4d2fc866dc441587c15b6fa6041f",
+  "commit_count": 3664,
+  "head_subject": "2026-10-22 16:52:20 +0000 Python: Add #9472 to 1.23.0 changelog (#9610)",
+  "dirty_files": 0,
+  "file_count": 5550,
+  "repo": "E:\\GitHub\\agent-framework",
+  "locked_at": "2026-10-23T07:25:54",
+  "note": "AgentRuntime 底座 MAF dotnet main@a8e284c；宿主实际使用 Microsoft.Agents.AI 1.10.0"
+}

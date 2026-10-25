@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Llm 的行为测试（B1.2）。上游 `packages/llm/llm` 的 vitest 用例断言的是 TS 对象，
+    不能直接当语料；这里断的是注册表原子性、解析校验、失败归一化与三处投影。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Llm.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Llm\Dsh.Llm.csproj" />
+  </ItemGroup>
+
+</Project>

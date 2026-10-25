@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L5：配置前端（05-roadmap.md §3）。上游 `vendor/include` 343 行。
+
+    这一层回答一个问题：**配置文件里的内容，怎么变成一棵能跑的配置树**。
+    上一层的 `Dsh.Loader` 只提供"树"这个结构；它刻意不碰文件系统
+    （`EntryTree.Write()` 是抽象方法，`Loader` 的实现是空操作）。
+    这个项目就是那个抽象方法的第一个真实实现，外加 patch 语义。
+
+    与上游的对应关系：
+      - `applyEntryPatches` → `EntryPatcher.Apply`（纯函数，零依赖，先做）
+      - `class Include`     → `EntryFileTree`（读 / 写 / 热重载 / 只读判定）
+      - `entryListSchema`   → 待定（`!!js` 方言，撞在 C047 的缺口上）
+
+    切法说明：**先做不依赖 YAML 的那半边**。patch 语义是 dsh 独有的东西
+    （上游 343 行里 70 行是它），而 YAML 是通用解析。先做独有的、再做通用的，
+    并且通用那一半要单独决定依赖与 AOT 影响，不混在一批里蒙过去。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Config</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Loader\Dsh.Loader.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 只用表示模型（YamlStream/YamlNode），不用反射序列化器。理由见 Directory.Packages.props。 -->
+    <PackageReference Include="YamlDotNet" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Config.Tests" />
+  </ItemGroup>
+
+</Project>

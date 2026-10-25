@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    会话持久化的**契约层**（上游 `packages/session/session-persistence`，629 行 src）。
+
+    **这一层没有 I/O。** 它定义的是"每个后端都必须遵守的那部分语义"：8 个稳定错误、
+    一个不透明的修订令牌、句柄接口、以及六个所有后端共用的校验函数。上游把这些放进一个
+    独立的包，正是为了让 jsonl / sqlite / 内存三个后端**对同一份坏输入报同一句话**——
+    校验散在各后端里，症状是同一份日志在不同后端下给出不同的拒绝理由。
+
+    **它引 `Dsh.Session` 是对的**（上游同样引 `dsh-session`）：句柄要交还 `SessionEvent`、
+    `SessionHeader`、`SessionLogOffset`。格式层那条"不许引 `Dsh.Session`"的铁律约束的是
+    `Dsh.Session.Format*`（纯物理形状），不是这里。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.Persistence</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+  </ItemGroup>
+
+</Project>

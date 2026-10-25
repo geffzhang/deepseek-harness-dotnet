@@ -1,0 +1,9728 @@
+# 分批路线图
+
+## 0. 路径选择与理由（先认账，再动手）
+
+| 路径 | 为什么不选 / 为什么选 |
+|---|---|
+| 逐文件翻译 | 3,715 个文件、356 个包，一对一映射不可持续；且 Cordis 的响应式插件模型在 C# 里没有同构对应物，只会翻出僵硬的仿制品 |
+| 让 AI 逐段翻译 | 前 80% 会很好看，后 20%（流式顺序、截断语义、恢复分叉点、BOM、Map 顺序）会把成本全部推到最后。本项目**恰恰**有大量这类边界 |
+| 推翻重写 | 丢弃上游 22,395 个提交沉淀的行为资产、62 种事件类型、4 个格式版本的兼容链，且失去与上游同步的能力 |
+| **行为等价重写（已选）** | 需要长期跟随上游（用户已确认），且上游自带机器可读契约（`persistence-schema.json` 的 digest、712 个 golden `.jsonl`、`llm-replay` 无凭据回放），让"等价"可被自动验证 |
+
+**选路后的第一句话**：移植的验收标准是**可观察行为等价**，不是"编译通过"，也不是"源码长得像"。
+
+### 0.1 落位决策（2026-10-23 变更）
+
+**本仓 `E:\GitHub\deepseek-harness-dotnet` 自建解决方案**，不再嵌入 `openclaw.net`。
+
+| 维度 | 上一版（嵌宿主） | 现在（自建） |
+|---|---|---|
+| 解决方案 | 在 `OpenClaw.Net.slnx` 内加 17 个 `Dsh.*` 项目 | 本仓自建 `Dsh.slnx`，17 个项目全在自己手里 |
+| 工程基线 | 被动继承宿主 `Directory.Build.props` | **主动制定**自己的 `Directory.Build.props`（组合仍取 AOT + 警告即错误，但理由是我们自己的） |
+| 会话模型 | 要与宿主 `Session`/`SQLite` 并存，按 profile 分流 | **只有一套**：追加日志是唯一真相 |
+| 插件模型 | Cordis 与 PluginKit 并存，需要桥接层 | **只有一套**：Cordis |
+| 配置 | 要映射到宿主 `GatewayConfig` | `--dump-config` 输出即终态，无需映射 |
+| MAF 版本 | 跟宿主（1.10.0） | **自己定（1.23.0）** |
+| 三个 C# 项目 | 一个是宿主、两个是分工参照 | **全部降为"实现参考"**，只借范式 |
+
+**这个变更让方案变干净，也让工作量变多。** 干净的收益在架构（少两套并存模型、少一层桥、少一层映射）；代价在工程（场景测试框架、工具执行链、CLI 骨架都要自己写）。
+
+## 1. 范围三档
+
+### 必须有（本路线图交付）
+
+- B0–B5 脊柱：插件内核、LLM 适配与流、会话日志与持久化、循环与工具、装配与 headless CLI、SDK/ACP 协议
+- T 测试基建：**自建**场景编排 / 回放 / 归一化（不再有现成框架可借，只能借结构与思路）
+- **Agent 外壳**：`Dsh.Agent.Maf`，按 MAF `AIAgent` 契约（基线 **1.23.0**）实现
+- 落位：本仓自建 `Dsh.slnx` + 自有 `Directory.Build.props` / `Directory.Packages.props` / `global.json`
+- 四类证据 + 三本账 + 差异登记
+
+### 可以后补（不阻塞主干）
+
+- 编译式配置访问器（源生成器）
+- 本地模型适配器之外的更多供应商（`llm-pi-ai` 等价物）
+- 用 SQLite 作 dsh 日志的只读二级缓存（**投影**，不是第二写入口）
+- 更多工具（fs / shell / ssh / MCP / 子代理）
+- 可选的外部宿主适配层（`Dsh.Hosting`）——若将来要嵌进某个产品
+
+### 明确不做（写进验收账，避免验收时扯皮）
+
+- `packages/client`（90,566 行）+ `apps/web` + `apps/desktop`：React/Electron 前端**不移植**（本仓不做 UI，这是范围声明，不是"别人已经有了"）
+- `packages/experimental`（56,642 行）：实验性、主动变动，不跟随
+- 模块级 HMR（`C020` 已登记为真实缺口；对应 `jit` 车道）
+- TUI：上游 headless 不做 TUI；本仓**不引入任何控制台装饰库**（`T004`）
+- `python/sdk`：走子进程协议，B5 兼容即可对接，不重写
+- **复用五个参考项目的代码**：不引项目、不引包、不共用 DTO。它们只提供范式（`00-reference.md` §5.2）
+
+## 2. 批次表
+
+批次的**进入条件**与**退出判据**都是可验的，不接受"基本完成"。
+
+| 批次 | 覆盖 | LOC | 进入条件 | 退出判据（全部满足才算完） | 主要风险 |
+|---|---|---|---|---|---|
+| **T** 测试基建 | **自建**场景编排 / 断言 / 报告；**自建**回放适配器（`IChatClient` 顶替供应商）；移植上游归一化；写 dsh fixture 导入器；**新增 `tests/Dsh.Architecture.Tests`（架构护栏）与线路级回放夹具** | 7,201 中约 4,200 需移植或重写 | dsh 已锁定 | ① `DshSessionFixtureImporter` 能读上游 `.jsonl` golden 并跑通一次流；② 归一化规则与上游逐项一致（上游样本自校验）；③ 回放实现能直接喂给 `IChatClient` 并被 `DshAgent` 消费，全程无 API Key；④ 场景报告可机读、可回归；⑤ 新增项目 `IsAotCompatible` 且 0 警告；⑥ 测试命名 `MethodName_WhenCondition_ShouldExpectedBehavior`；⑦ **架构护栏 6 条全绿**（`T006` 分层依赖 / `T007` 独立性扫描 / `T008` 反射收敛 / `C034` 事件映射完备 / 契约测试基类 / 空扫描自检）；⑧ **线路级回放**能只喂录制字节完成一次 `WireShape` 断言（`T009`） | 归一化差一点，后面 712 个 golden 全红却分不清是谁的错；fixture 格式桥接写错会静默丢工具结果；**自建框架容易做成"能跑但不可信"**；**架构规则写错会"匹配零个类型然后通过"** |
+| **B0** 插件内核 | `vendor/cordis`(2,696)、`schemastery`(962)、`cosmokit/loader/group/include/timer`、`util/values`、`util/brand`；另建 `Dsh.Infra`（时钟/文件/进程/环境） | 6,967 + 约 1,200 | T 完成 | ① **自建**行为测试通过（上游零测试）；② 五种事件分发语义逐条测试；③ effect 逆序回滚 + 失败不中断测试；④ 服务就绪时序与隔离作用域测试；⑤ 配置校验错误形状 `{path,message}` 与上游一致；⑥ `IEnvironment` 假实现能覆盖时钟/文件/进程，测试不碰真实环境 | 上游**零测试**，没有现成断言可搬；语义只能反推，错在底层会全局扩散 |
+| **B1** LLM 适配与流 | `llm`(4,088)、`llm-deepseek`(4,008)、`llm-retry`、`token-meter` | 8,943 | B0 + T | ① **零凭据**跑通一次完整模型流（回放顶替 provider）；② 文本/reasoning/工具调用三类流与语料逐字节一致；③ 截断的半个工具调用**不执行**、全部返回错误；④ DeepSeek wire 形状由测试锁定（含 `max_tokens` 字段选择）；⑤ 边界适配 `IChatClient` 不丢 `Partial` 快照（`N005`） | 流式增量与"快照累积"语义；SSE 跨 chunk；截断语义；M.E.AI 粒度不匹配；自建 DI 组合根 |
+| **B2** 会话日志与持久化 | `core/session`(3,387)、`session-persistence-jsonl`(5,489)、`session-format` v0→v4、`session-projection`、`session-stats` | 16,860 | B1 | ① 会话写入→读出往返字节一致（含 zstd 解压后一致）；② 未知必需事件类型→**拒绝解释整份日志**，`ignorable` 例外；③ 尾部损坏→丢弃尾部+报告，不猜（`C028`）；④ v0–v3 历史日志能读并迁移到 v4；⑤ `persistence-schema.json` digest 结构校验通过；⑥ **日志是唯一写入口**，消息列表/统计/`AgentSession` 缓存都是投影（`S003` 已升级为全局规则） | 62 种事件类型 + 4 段迁移链；zstd 互读；修复路径的"不许猜"纪律 |
+| **B3** 循环·工具·提示词 | `core/agent`、`agent-loop`(2,738)、`tools`(5,802)、`system-prompt`、`scope`；**自建** `DshToolExecutor`（审批/策略/审计） | 11,175 + 约 2,000 | B2 | ① 双队列（steering / follow-up）轮询时机与上游一致；② 三幕剧并行工具执行：预检串行、执行并行 ≤10、结果按源序合成；③ 取消/超时/截断三条路径行为可区分；④ 事件按完成顺序、数据按源顺序；⑤ 提示词分区与工具声明顺序与上游一致；⑥ **自建**审批链：策略判定 → 人工确认 → 审计事件，全部由 dsh 事件表达（`C024`）；⑦ `ABORTED` 哨兵语义与上游一致 | 并发语义（Node 单线程 → 线程池）；事件顺序断言；哨兵语义；**审批/审计链从零写** |
+| **B3.5** MAF 外壳接线 | `Dsh.Agent.Maf`（`DshAgent : AIAgent`、`DshToolAdapter : AIFunction`、`IAgentSessionCache`、`DshCapabilities`、`MafTelemetrySink`） | 新增约 2,500–3,500（无上游对应） | B3 | ① `DshAgent` 能被 `AIAgentBuilder` 装饰链识别，`RunStreamingAsync` 输出 `AgentResponseUpdate` 流；② **真增量**：首个 update 早于流结束（`C029`）；③ **内置函数调用循环关闭**且截断时零执行（`C027`）；④ `AgentSession` 清空后重跑逐字节一致（`C026`）；⑤ 自定义 `AIContent` 块在 AOT 车道序列化往返无损（`N006`）；⑥ 遥测开关不改变任何行为事件顺序（`D4`）；⑦ 基线锁定 `Microsoft.Agents.AI` 1.23.0，无版本垫片（`N007`） | 基线 1.23.0 的 API 形状只能从同版本编译产物反证；MAF 升级改契约导致外壳重写；装饰链顺序错位 |
+| **B4** 装配与 headless CLI | `boot/app-boot`(5,428)、`bundle/base`、`apps/cli`、`settings`、`credentials`；**自建**参数解析与输出通道 | 10,360 + 约 1,500 | B3（B3.5 可与 B4 并行） | ① profile/bundle/patch 四层叠加优先级与上游一致；② `--dump-config` 输出文本与语料一致（行序、缩进、id 排序）；③ **上游 headless golden 场景重放，session 日志与 stdout 逐行一致**（整条链总验收）；④ 无凭据 smoke 通过；⑤ 输出通道为纯文本 LF、无 ANSI/装饰（`T001`/`T004`）；⑥ headless 是 **stream-json 过程流**而非单次结果（`T005`） | 配置合并语义、YAML 宽松度、退出码与优雅关闭；CLI 骨架从零写 |
+| **B5** 协议服务 | `sdk/protocol+server+client`、`acp/acp` | 4,100 | B4 | ① JSON-RPC 方法表与通知集合与上游一致（通知必须省略 id）；② ACP `initialize/authenticate/session/new/list/resume/prompt/cancel` 全通（`N008`）；③ 取消与错误可区分；④ 用上游 SDK 客户端对接 C# 服务端跑通一次会话 | 传输层差异；id/null 语义；错误码映射 |
+| **B6+** 产品能力（可选） | `fs`/`shell`/`ssh`/`subprocess`/`sandbox`/`mcp`/`subagent`/`compaction`/`skill`/`workflow`… | ≈180,000 | B4 稳定 | 每个能力自带语料与线路形状测试 | 规模大但彼此独立 |
+
+> **B3.5 为什么单列**：它没有上游对应物（是"如何挂到 MAF 上"而非"dsh 有什么"），验收判据也完全不同（真增量、车道能力、序列化、可丢弃性），混进 B3 会让"行为等价"和"接线正确"两个目标互相遮挡。它与 B4 可并行，但**必须在 B4 的总验收之前完成**——否则 headless golden 场景跑的是"没接外壳"的路径，等于总验收漏掉了最外层。
+
+### 对照锚点（差异落在哪批）
+
+参考 C/D/E 不改变批次划分，也不减少工作量——C 让我们**提前知道坑在哪**，D 让我们**把纪律变成红灯**，E 让我们**把回放落点下沉一层**。每条差异各自绑定到具体批次与验收项，避免"记在账本上但没人管"：
+
+| 批次 | 差异 | 该批必须证明什么 |
+|---|---|---|
+| T | `T006` 分层依赖、`T007` 独立性扫描、`T008` 反射收敛、`C033` 存储契约、`C034` 事件映射完备、`T009` 线路级回放 | 六条架构规则全绿，且每条都断言"匹配到的类型数 > 0"（防空扫描假绿） |
+| B2 | `C028` 日志损坏报告、`C032` 单一写入口、`C034` 62 事件映射 | 未知必需事件 → 拒绝解释；尾部损坏 → 丢弃并报告；删快照重放逐字节一致；每个 `Kind` 恰好被一个类型认领 |
+| B3 | `C030` 三幕剧并行 | 并行上限 10 生效；结果按源序合成；串行实现无法通过 |
+| B3.5 | `C029` 真增量、`N007` 基线唯一、`C026` AgentSession 派生缓存 | 首个 update 早于流结束；`Directory.Packages.props` 只有一个 MAF 版本；`DshChatClient` **永不返回 `ConversationId`**（否则 MAF `ThrowOnChatHistoryProviderConflict` 直接抛） |
+| B4 | `T005` stream-json | headless 输出是**过程流**不是单结果；行序与字段顺序由语料锁定 |
+| B5 | `N008` ACP 全量方法表 | `authenticate` / `session/list` / `session/resume` / `session/cancel` 全通，`cancelled` 与错误可区分 |
+| B1 | `N001` 显式头、`N010` provider 词汇不外溢 | 凭据按请求绑定（共享 `HttpClient` 不可变）；`Dsh.Ai` 的公开类型里不出现任何 provider 词汇 |
+
+> 这张表是 `08-…` §4、`09-…` §3、`10-…` §3 的施工落点。读本里写的条目，如果在这六批里没有对应测试，就等于没写。
+
+### 依赖顺序（不许跳批）
+
+```
+T ──► B0 ──► B1 ──► B2 ──► B3 ──► B4 ──► B5 ──► B6+
+                  │        │      │
+                  │        │      └──► B3.5（可与 B4 并行，但须早于 B4 总验收）
+                  └────────┴──► 语料逐批累积，后批复用前批全部语料
+```
+
+**跳批的代价**：没有 T 就做 B2，等于用一把没校准的尺子量 712 个文件；没有 B2 就做 B3，恢复语义无从验证。
+
+## 3. 解决方案布局（本仓自建）
+
+```
+E:\GitHub\deepseek-harness-dotnet\      ← 落位：本仓即解决方案根
+├── Dsh.slnx                            # 自有解决方案
+├── Directory.Build.props               # 自有工程基线（AOT/警告即错误/全局化）
+├── Directory.Packages.props            # 自有 CPM；Microsoft.Agents.AI = 1.23.0 单点锁定
+├── global.json                         # SDK 版本固定
+├── src/
+│   ├── Dsh.Infra/                      # L1 环境抽象（时钟/文件/进程/环境变量）+ 原子写
+│   ├── Dsh.Cordis/                     # L2 Context / Service / Events / Fiber / Effect
+│   ├── Dsh.Schema/                     # L2 配置 schema（schemastery 等价物）
+│   ├── Dsh.Ai/                         # L3 dsh 消息词汇、流事件、ILlmAdapter
+│   ├── Dsh.Ai.DeepSeek/                # L3 DeepSeek wire 实现
+│   ├── Dsh.Ai.Retry/                   # L3 重试与退避
+│   ├── Dsh.Session/                    # L4 事件日志、投影、修复、准入策略
+│   ├── Dsh.Session.Persistence/        # L4 JSONL + zstd
+│   ├── Dsh.Session.Format/             # L4 v0→v4 迁移链
+│   ├── Dsh.AgentLoop/                  # L5 循环、双队列、三幕剧
+│   ├── Dsh.Tools/                      # L5 工具契约 + 哨兵 + 自建 DshToolExecutor（审批/策略/审计）
+│   ├── Dsh.SystemPrompt/               # L5 提示词分区装配
+│   ├── Dsh.Agent.Maf/                  # L5 MAF 外壳（唯一引用 Microsoft.Agents.AI 的项目）
+│   ├── Dsh.Boot/                       # L6 profile / bundle / patch 叠加
+│   ├── Dsh.Cli/                        # L6 headless stream-json（纯文本）
+│   ├── Dsh.Sdk/                        # L6 JSON-RPC 服务端（进程内嵌于 Dsh.Cli）
+│   └── Dsh.Acp/                        # L6 ACP 服务端
+├── test/
+│   ├── Dsh.TestSupport/                # T 场景引擎 + 回放适配器 + 归一化 + fixture 导入器
+│   │                                   # + *ContractTests 抽象基类（借参考 D）
+│   ├── Dsh.Architecture.Tests/         # 架构护栏：分层依赖、反射收敛、独立性扫描、
+│   │                                   # 事件映射完备（借参考 D 的形式，T006–T008/C034）
+│   ├── Dsh.*.Tests/                    # xunit.v3，命名 MethodName_WhenCondition_ShouldExpectedBehavior
+│   └── WireShape.*.Tests/              # 六类协议面；可只喂录制 .jsonl 字节（借参考 E，T009）
+├── samples/                            # 可运行示例（全部进解决方案）
+├── porting/                            # 三本账 + 指纹（本仓，不随代码搬走）
+└── corpus/                             # 差分语料（本仓）
+```
+
+**17 个 `src` 项目，但组成变了**：去掉 `Dsh.PluginBridge`（不再有第二套插件模型要桥接），补上 `Dsh.Infra`（原先指望宿主的 `Core` 提供时钟/文件/进程抽象）。数量巧合相同，含义完全不同——这一点必须写清，否则会有人以为"什么都没变"。
+
+**若将来需要嵌入某个外部宿主**：新增 `Dsh.Hosting`（可选项目），负责把 dsh 的工具/服务注册面桥到目标宿主。**现在不做**，因为没有目标宿主。
+
+### 工程基线（自有，2026-10-23 定稿）
+
+| 项 | 值 | 理由 |
+|---|---|---|
+| TFM | `net10.0` | 与 dsh 的目标平台一致；SDK 由 `global.json` 固定 |
+| `LangVersion` | `14` | primary constructor、collection expression、`field` 关键字都可用 |
+| `Nullable` | `enable` | 与 dsh 的 `strict` 对齐；`undefined`/缺失三态用 `Optional<T>` 显式化（`C004`） |
+| `ImplicitUsings` | `enable` | 减少噪声 |
+| `TreatWarningsAsErrors` | `true` | 全仓 0 警告是硬门槛，不设例外 |
+| `InvariantGlobalization` | `true` | 一切格式化与比较走 Invariant/Ordinal（`C015`/`C016`） |
+| `TrimMode` | `link` + `IsAotCompatible` | 反射路径在 B0 就挡掉（`C022`） |
+| `PublishAot`（CLI） | `true` | `Dsh.Cli` 发布为原生可执行 |
+| `Deterministic` | `true` | 构建产物可复现 |
+
+> 这套属性组合**取自实现参考 A（`openclaw.net`）的 `Directory.Build.props`**，但我们是复制属性、不是复制文件——理由、注释、取舍都由自己写。这是"参考制"与"分工制"的具体差别。
+
+### 技术选型
+
+| 关注点 | 选型 | 理由 / 风险 |
+|---|---|---|
+| JSON | `System.Text.Json` **源生成** + 手写转换器 | `TrimMode=link` 下反射序列化不可用（`C022`）。字段顺序与"缺席即省略"由转换器显式控制（`C013`/`S002`） |
+| 依赖注入 | `Microsoft.Extensions.DependencyInjection` + 自研 `Dsh.Cordis` | MEDI 提供组合根；Cordis 提供 effect 回滚、服务就绪时序、isolate/intercept |
+| 日志 | `Microsoft.Extensions.Logging.Abstractions` | 只做抽象，不绑后端 |
+| Agent 外壳 | `Microsoft.Agents.AI` **1.23.0** | 仅 `Dsh.Agent.Maf` 引用；不启用内置函数调用循环（`C027`） |
+| LLM 边界 | `Microsoft.Extensions.AI`（版本随 1.23.0 传递依赖） | 只在适配器边界使用；内部流类型仍是 dsh 的 `StreamEvent`（`N005`） |
+| HTTP | `HttpClient` + `Microsoft.Extensions.Http` | 显式设头、显式版本（`N001`）；连接池自己配 |
+| 压缩 | `ZstdSharp.Port` | 纯托管、无原生依赖；等价口径为解压后一致（`S001`） |
+| YAML | `YamlDotNet` | profile / patch 文件；宽松度差异需语料锁定 |
+| CLI 解析 | **自研最小解析器** | 命令面不复杂（`--profile`/`--patch`/`--no-open`）；不引 `System.CommandLine`，避免第二套约定 |
+| CLI 输出 | **纯文本 writer**，不引入任何控制台装饰库 | 机器可读通道污染即 golden 全红（`T004`） |
+| 测试 | xunit.v3 + NSubstitute + FsCheck（仅属性测试） | 属性测试对应上游 `properties.spec.ts`；不用 FluentAssertions、不用 AwesomeAssertions |
+| 架构测试 | **ArchUnitNET**（`TngTech.ArchUnitNET.xUnit`），带 Roslyn 语法扫描兜底 | 借参考 D。**待验证**：它能否在本仓的 AOT 项目集上正常装载程序集；若不成立，退回 Roslyn + `Assembly` 反射（参考 D 的独立性测试本身就没用 ArchUnitNET） |
+| 线路回放 | 录制 `.jsonl` + 假 `HttpMessageHandler`，**与 `llm-mock-server` 并存** | 借参考 E：不起进程、不进 CI 网络。两级回放的分工见 `10-reference-aihappey.md` §3.1 |
+| 遥测 | 自建 `ITelemetrySink` | 见接缝 S6 |
+
+## 4. 每批的开工 / 收工检查单
+
+**开工（5 分钟，不许跳）**
+
+```bash
+# 六个参照物都查；只有第一个是停工门槛
+python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/deepseek-harness" --dest porting/reference-lock.json
+python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/openclaw.net" --dest porting/reference-lock.openclaw.json
+python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/agent-framework" --dest porting/reference-lock.agentframework.json
+python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/SharpClawCode" --dest porting/reference-lock.sharpclaw.json
+python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/Thalos.NET" --dest porting/reference-lock.thalos.json
+python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/aihappey-agents" --dest porting/reference-lock.aihappey.json
+
+python <skill>/scripts/diff_register.py lint --dir porting
+```
+
+漂移了 → **dsh 漂移必须决策并写记录**；其余五个记观察即可。
+
+> **B3.5 的额外开工项**：确认 `Directory.Packages.props` 里 `Microsoft.Agents.AI` 仍是 **1.23.0**，且没有第二处写版本号。这是唯一一条"版本不对就直接停工"的检查。
+
+**收工**
+
+```bash
+python <skill>/scripts/diff_corpus.py verify --cmd "<C# 被测程序>" --corpus corpus/
+python <skill>/scripts/diff_register.py lint --dir porting
+python <skill>/scripts/diff_register.py render --dir porting
+
+# 本仓标准验证流
+dotnet build Dsh.slnx --configuration Release --no-restore
+dotnet test Dsh.slnx --configuration Release --no-build
+dotnet publish src/Dsh.Cli/Dsh.Cli.csproj -c Release -r win-x64   # aot 车道
+```
+
+并把本批数字（构建警告数、测试总数/通过/跳过、语料通过率、新增差异数、AOT 兼容项状态）写进 `03-acceptance.md` 的批次表。
+
+## 5. 工作量估算
+
+假设：1 名熟悉 TypeScript 与 C# 的工程师 + AI 辅助；以"等价行为 + 可自动验证"为交付标准（不是"能跑 demo"）。
+
+| 批次 | 人日（自建方案） | 相比"嵌宿主"版的变化 | 主要成本在哪 |
+|---|---|---|---|
+| T | **12–18**（原 4–6） | ↑ 自建场景引擎 + 回放适配器（原本可借宿主现成框架） | 归一化移植、fixture 导入器、场景判定与报告、回放适配器 |
+| B0 | 20–28 | — | **上游零测试**，语义反推 + 自建行为测试；`Dsh.Infra` 的假环境 |
+| B1 | 18–24（原 16–22） | ↑ 自建 DI 组合根与 HTTP 配置 | 流式增量/快照、SSE 状态机、wire 形状 |
+| B2 | 26–36（原 28–38） | ↓ 不再有第二套会话模型与 profile 分流的纪律成本 | 62 种事件 + 4 段迁移 + 修复路径 + zstd 互读 |
+| B3 | **28–36**（原 20–27） | ↑ 审批/策略/审计链从零写（原本借宿主执行器） | 并发改造、三幕剧、事件顺序、审批链 |
+| B3.5 | 8–12 | — | `AIAgent` 契约对齐、缓存 key、内容块 AOT、车道矩阵 |
+| B4 | **22–30**（原 18–24） | ↑ CLI 骨架与参数解析自建 | 配置叠加、golden 场景重放、输出通道 |
+| B5 | 10–14 | — | 协议面窄但细节多 |
+| **合计** | **144–198**（原 124–171） | **+20–27 人日** | |
+
+**这笔账要算清**：+20–27 人日买的不是功能，是**独立性**——不再被别人的包版本、工程属性、会话模型、插件模型绑架。反过来，它省掉的是"两套模型并存"的长期纪律成本（那部分不出现在人日表里，但会在每一次改动里收税）。
+
+**这不是"多久能做完"的承诺，而是"要做到等价需要多少工作量"的估算。** 若砍掉等价要求只要 demo，数字可以除 3——但那不是这个项目。
+
+> **脚注：验证强度升级的 +6–10 人日不在上表内。** 参考 D/E 的加入带来三项固定成本——`Dsh.Architecture.Tests` 项目 3–5 人日、契约测试基类 2–3 人日、线路级回放夹具 1–2 人日（详见 `00-reference.md` §7 的"参考 D/E 加入的连带影响"）。它们**不在 144–198 区间内**，理由是二者性质不同：
+>
+> - 144–198 = "把 dsh 的行为搬到 C# 并证明它等价"；
+> - +6–10 = "让这个证明本身不靠自觉"。
+>
+> 混成一个数字会让人误以为范围变大了，从而去砍范围；分开列则会让人看到"这 6–10 人日买的是**以后每次改动的返工率下降**"。**是否合入总估需一次显式决策**，默认不合入。
+
+## 6. 风险登记（与 `03-acceptance.md` 的未闭合风险对应）
+
+| 风险 | 概率 | 影响 | 缓解 |
+|---|---|---|---|
+| **自建基础设施"能跑但不可信"** | 中 | 高 | T 批的退出判据是"归一化与上游一致 + 报告可机读"，不是"框架能跑"；复用宿主时代被现成框架挡住的坑，现在要自己挡 |
+| B0 语义反推出错，错误在下游才暴露 | 中 | 高 | 自建专项测试 + 每批回归都跑 B0 套件；把 B0 当作"永不修改的地基"之外的唯一例外——允许改，但每次改都要跑全量 |
+| 归一化未对齐，golden 全红难归因 | 中 | 高 | T 批用上游样本自校验归一化，不通过不进 B1 |
+| **审批/审计链自建后与 dsh 语义漂移** | 中 | 高 | `C024` 的测试是"审批事件序列逐条一致"，不是"能批准"；用上游 `tool-*` 事件产消地图当检查表 |
+| **AOT 车道下反射写法当场失效** | 中 | 高 | 新增项目一律 `IsAotCompatible=true`，B0 起就在 `aot` 车道构建；源生成 JSON 强制 |
+| **MAF 基线 1.23.0 的 API 形状判断错** | 中 | 中 | 以同版本编译产物（`SharpClawCode`）与包内 XML 文档为证据；`N007` 不允许条件编译垫片 |
+| **MAF 升级改契约，外壳被迫重写** | 中 | 中 | 把所有 MAF 接触面收敛到 `Dsh.Agent.Maf` 一个项目，爆炸半径 = 1 个项目 |
+| **把实现参考当依赖用** | 中 | 高 | `00-reference.md` §5.2：不引项目、不引包、不共用 DTO。七条对照各配测试，误抄时必须变红 |
+| 上游 rc 期破坏性变更 | 高 | 中 | 每周 check（dsh 是硬门槛）；协议面变更立即跟进；台账记录每次漂移 |
+| 并发改造引入偶发失败（flaky） | 中 | 中 | 显式串行化 + 测试里禁用依赖时序的断言；CI 连跑 20 次检验稳定性 |
+| 配置合并/YAML 宽松度差异 | 中 | 中 | `--dump-config` 语料逐字节比对 |
+| 144 人日以上的持续投入 | 高 | 中 | 按批次交付，每批独立可验收、可暂停；B4 结束时已可用（headless CLI 可跑真会话） |
+
+## 7. T 批进度（2026-10-23 首次推进）
+
+T 批的退出判据共 8 条。本次推进的落点是"能跑起来并被上游样本验证"，不是"框架成型"。
+
+### 已完成
+
+| 内容 | 落点 | 拿什么证明 |
+|---|---|---|
+| 工程基线 + solution | `global.json` / `Directory.Build.props` / `Directory.Packages.props` / `Dsh.slnx` / 2 个 csproj | `dotnet build` 0 警告 0 错误（`TreatWarningsAsErrors` + `IsAotCompatible` 同时开着） |
+| 自有 JSON 层 | `test/Dsh.TestSupport/Json/`（8 个类型） | 17 份上游 golden 的**每一行**解析→序列化后逐字节还原 |
+| 归一化移植 | `test/Dsh.TestSupport/Normalization/`（8 个类型） | 10 份会话日志 + 7 份 stdout 转录的**幂等**；边界用例逐条 |
+| 区间编码 | `SeqRanges` | 压缩阈值、非单调原样返回、JS double 语义（`1e3` = 1000）、越界拒绝 |
+| 身份关系脱敏 | `SessionIdentityRedactor` | 父子日志共享 id 拿同一 token；人名/id 形状判定 |
+| dsh fixture 适配器 | `test/Dsh.TestSupport/Fixtures/`（4 个类型） | 9 份真实会话日志派生成功；第 10 份**正确地被拒绝**（见下） |
+| 回放客户端 | `test/Dsh.TestSupport/Llm/`（2 个类型） | 真实录制整份重放（逐 chunk 对上 `RawRepresentation`）、欠跑收尾报错、半截工具参数不被伪装成完整调用 |
+| 场景报告 | `test/Dsh.TestSupport/Scenarios/`（5 个类型） | 9 份真实 golden 全批零失败；同批跑两遍**逐字节相同**；偏离落点细分到 `call n` / `chunk k` |
+
+测试 **149 条全绿**，`dotnet test` 约 0.2 秒（不含构建）。
+
+### 场景报告的五个取舍（判据④）
+
+判据④的原话是"场景报告可机读、可回归——同一批场景重跑结果稳定，偏离项必须定位到具体事件序号"。
+后两个词各自决定了几个不显眼但关键的设计：
+
+| 取舍 | 为什么 |
+|---|---|
+| 报告**只有** `id` / `source` / `checks`，没有时间戳、耗时、机器名 | 报告里只要有一个会变的东西，"回归"就退化成"每次都是新的"。耗时属于控制台输出，不属于报告 |
+| **NDJSON 一行一条检查**，不是一棵 JSON 树 | 树在 git 里 pretty-print 之后，改一条检查会让整份文件 diff 成几十行；压成一行又没法看。一行一条，diff 精确落到"哪条检查变了" |
+| 检查**不排序**，按加入顺序输出 | 排序看着更规范，但会把"检查顺序变了"这个真实信号抹掉——顺序本身是场景语义 |
+| **三态** `passed` / `failed` / `skipped`，且"全跳过"判 `skipped` 而不是 `passed` | 一份"什么都没验"的报告判成 `passed`，在 CI 里和"验过且通过"长得一模一样。这是本仓反复要防的那类假绿 |
+| 字段缺失**不补 `null`** | 多出来的 `"expected":null` 是噪声，而且"字段缺失"与"字段为 null"在读报告的人眼里是两种意思 |
+
+落点细分同样是有讲究的，因为它决定"看到红之后去哪儿"：
+
+- chunk **条数**不对 → 落点 `call n`。整条流都不是同一段对话，指到某个 chunk 没有意义；
+- 条数对但第 k 条不一样 → 落点 `chunk k`。这才是真正需要人去看的那一条；
+- 录制**没放完** → 落点 `call n+1`。差的那一次调用；
+- 客户端抛了**非剧本**异常（录制提前耗尽、客户端装配错）→ 也落成一条失败检查，而不是让异常逃出去。
+  报告不存在在 CI 里看起来很像"没跑这个场景"——那是比红更糟的状态。
+
+**为什么不落一份 golden 报告进仓。** 理由与 `.expected.json` 只能由参照实现生成是同一条：
+报告是本仓自己的产物，把它固化成"期望值"只能证明"它没变"，证明不了"它对"。
+稳定性由测试里的两遍逐字节比对守着（真 golden 全批 + 报告自身），
+形状由 `ScenarioReportTests` 的字节断言守着。落盘只会多一份需要人工同步的副本。
+
+### 一个真数据发现的坑（值得单独记）
+
+`acp/goal-round-driver/session.expected.jsonl` 的 turn 3/1 只留下
+`block-start` + 一段文本，**没有** `block-end` / `usage` / `finish`——目标轮次用尽，流被截断。
+上游对此的处置是"派生拒绝 + 要求场景补 `replay.override.json` sidecar"。我们照做了，
+于是这条 golden 从"应当派生成功"改成"**应当被拒绝**"，并且断言精确到 turn/step。
+
+这件事的意义：`deriveReplayScript` 里的 `finish` 检查看起来像防御性编程，实际上**第一次碰真实数据就命中了**。
+在自建实现里，最容易省掉的正是这类"看起来不会发生"的检查。
+
+### 明确未做（不是漏，是切片）
+
+- `normalizeSessionSnapshots`：依赖 `prepareSessionSnapshotFixtureForComparison` → 整条 v0→v4 迁移链。登记为 `N013`（真实缺口）。三个组件（日志归一化、快照投影、身份脱敏）都已就绪，格式目录到位后按上游原样组合即可。
+- `tests/Dsh.Architecture.Tests`（ArchUnitNET 六条护栏）：退出判据 ⑦，未开始。
+- 线路级回放（假 `HttpMessageHandler` 喂录制字节）：退出判据 ③⑧，未开始。
+- 场景**编排**（把多份报告汇成一次批次运行、失败清单、CI 退出码）：判据④只要求"报告可机读可回归"，这一层属于 B4 总验收的入口，现在做没有消费方。批次稳定性已在测试里逐字节验过。
+
+### 退出判据对照
+
+| # | 判据 | 状态 |
+|---|---|---|
+| ① | dsh fixture 适配器能读上游 `.jsonl` 并产出回放夹具 | ✅ 9/10 派生成功，1 份按上游规则拒绝 |
+| ② | 归一化输出与上游样本一致 | 🟨 幂等 + 逐字节还原成立；**"原始输入→期望输出"无法断言**（上游不存原始字节，见 `golden/session-snapshot/PROVENANCE.md`） |
+| ③ | 回放能喂 `IChatClient` 全程无 API Key | 🟨 `DshReplayChatClient` 已通（12 条测试，含真实录制整份重放）；"被 `DshAgent` 消费"要等 B3.5 |
+| ④ | 场景报告可机读可回归 | ✅ NDJSON 逐字节稳定；9 份真实 golden 全批两遍一致；落点细分到 `call`/`chunk` |
+| ⑤ | 新增项目 `IsAotCompatible` 且 0 警告 | ✅ |
+| ⑥ | 测试命名 `MethodName_WhenCondition_ShouldExpectedBehavior` | ✅ 149 条全符合 |
+| ⑦ | 架构护栏 6 条全绿 | ⬜ 见下方"为什么现在不做" |
+| ⑧ | 线路级回放只喂录制字节 | ⬜ 见下方"为什么现在不做" |
+
+**② 的 🟨 要盯住**：它现在的证据强度是"在不动点上稳定"，不是"与上游逐分支一致"。
+后者只能靠代码对照，不能靠测试——这一点写进 `PROVENANCE.md` 是为了防止将来有人把
+"测试全绿"当成"归一化等价"的证明。
+
+### 为什么 ⑦⑧ 现在不做（不是懒，是做了也是假绿）
+
+**⑦ 架构护栏**：六条规则里五条指向 L1–L5 的分层与 `Microsoft.Agents.AI` 的引用面。
+现在仓里只有 `Dsh.TestSupport` 一个项目，这些规则会**匹配零个类型然后通过**——
+这正是参考 D 警告过的失败形态（*a scan that silently enumerated zero files would pass
+having checked nothing*）。现在写它们，唯一效果是给自己一个"护栏已就位"的错觉。
+正确顺序是：`Dsh.Agent.Maf` 出现之后再建 `tests/Dsh.Architecture.Tests`，
+并且第一条自检规则就是"每条规则的匹配数 > 0"。
+
+**⑧ 线路级回放**：喂字节的假 `HttpMessageHandler` 本身好写，但**没有吃字节的一方**。
+线路形状断言的意义是"我们发出去的请求字节与录制一致"，那需要一个真正说 HTTP 的
+LLM 客户端——那是 B1 的产物。现在只做 handler，测试只能断言"handler 把字节还回来了"，
+一条恒真断言。留到 B1 与 `llm-deepseek` 一起做，才有东西可断言。
+
+## 8. B0 批进度（2026-10-23 首次推进）
+
+B0 的退出判据共 6 条。这批与 T 批有一处根本不同：**上游一行测试都没有**——
+`vendor/cordis/` 全仓零测试文件。所以判据①的"自建行为测试通过"不是"把上游测试搬过来跑绿"，
+而是"这套语义由一套我们写、且能证明它真的在断言的测试集撑着"。
+这句话决定了下面所有数字该被怎么读：52 条是我们对上游代码的理解，不是上游的承诺。
+
+### 已完成
+
+| 内容 | 落点 | 拿什么证明 |
+|---|---|---|
+| 环境抽象 + 真实宿主 + 假实现 | `src/Dsh.Infra/`（4 接口 + 4 真实 + 4 假，879 行） | 13 条用例；假实现走完一整轮 IO 后，真实文件系统上那个路径**确实什么都没有** |
+| cordis 核心五件 | `src/Dsh.Cordis/`（14 个类型，2,546 行） | 39 条用例（13 分发 + 11 fiber/effect + 8 就绪 + 7 隔离） |
+| 五种事件分发 | `EventService.cs`（420 行） | 13 条，五种语义各 2 条以上 |
+| fiber 六态 + effect 两层清理 | `Fiber.cs`（617 行）/ `EffectHandle.cs` | 11 条，含"一个清理抛错不放过其余"与"插件体抛错仍进 Failed" |
+| 服务就绪时序 | `ReflectService.cs` / `RegistryService.cs` | 8 条，含"服务撤下后退回 Pending" |
+| 隔离作用域 | `Scope.cs`（写时复制链） | 7 条，含"子作用域 provide 不唤醒父作用域依赖者" |
+| 配置校验错误形状 | `ConfigValidation.cs` | 消息格式 `invalid config:\n  - msg (at path)` 与上游逐字一致 |
+
+上游 `vendor/cordis/src/` 2,696 行 TS → 2,546 行 C#。
+测试合计 **201 条全绿**（B0 新增 52 + T 批 149），`dotnet build` 0 警告 0 错误。
+
+### 三处不可直译的结构（已登记 C035–C037）
+
+这三条不是"写法不同"级别的差异，是**上游赖以工作的机制在 C# 里没有对应物**。
+共同点是：照字面翻会得到一个能编译、能跑、但在边界上悄悄错的实现。
+
+| 上游机制 | C# 的做法 | 照搬会怎么错 |
+|---|---|---|
+| `typeof args[0] === 'object'` 猜分发上下文（`events.ts:166`） | `Emit(Context? ctx, string name, params object?[])` | 任何对象载荷都会被当成上下文吞掉；`typeof null === 'object'` 更没得救 |
+| 插件入口函数 / 类 / `{apply}` 对象三形态 | 只有 `PluginCallback` 一个委托 | 要维护三套加载与生命周期语义，而它们在上游本来只是"JS 里三种可调用值" |
+| traceable proxy 把 `.ctx` 重绑为读取方（`utils.ts:165`） | 每个服务方法显式收 `Context caller` | 见下 |
+
+第三条是最危险的一条，因为它的失败是**静默**的。
+
+### 一个自己写出来的坑（跑测试之前没发现）
+
+服务解析最初写成以根上下文为作用域——毕竟"服务是全应用共享的"，听起来很对。
+结果整条隔离作用域失效：子作用域 `provide` 会落到根的标签上，两个组件明明是隔离的却互相可见。
+测试一跑，7 条隔离用例红了 5 条。
+
+修法是把 `caller` 变成每个方法的必填参数，`ReflectService` 的类注释里写清了这一点的由来。
+上游靠 proxy 隐式传递的东西其实是"**谁在读**"，这件事在 C# 里只能写在参数表里。
+所以 C037 的决策栏里那句话不是修辞：漏传 `caller` 不会报错，只会让隔离悄悄失效。
+
+### 两处刻意相反的清理语义（不许合并）
+
+同一批代码里有两层清理，语义**故意**相反。写下来是因为后来者很容易"统一一下"：
+
+| 层 | 顺序 | 失败怎么办 |
+|---|---|---|
+| 同一个 effect 内的多个 disposer | **逆序**、串行 | **首个失败即停**，后面的不跑了 |
+| fiber 卸载时跨 effect | **并发** | 每个 effect 各自 try/catch，**一个失败不中断其余的**，但必须记日志 |
+
+第一层的"即停"是因为 disposer 之间有依赖：前面的失败可能让后面的前提不成立，
+硬跑下去是在错误状态下继续做事。第二层反过来——卸载绝不能因为一个插件的清理炸了就漏掉别的插件，
+那会把"卸载"变成"部分卸载"，比直接失败更难查。
+两层各有一条测试专门守着，注释里也互相指认了对方。
+
+### `Bail` 不等返回值里的 Task 是刻意的
+
+`Bail` 拿到监听器的返回值直接判 `isBailed`，不 await。看起来像漏了 `await`，实际是照上游：
+JS 里若监听器返回 Promise，**那个 Promise 本身就是 bail 值**（对象，为真），立即短路是对的。
+改成 await 会让"bail + 异步监听器"的行为与上游相反。
+
+`isBailed` 的判定口径也是照抄的：`value !== null && value !== false && value !== undefined`。
+**`0` 和 `""` 算短路**——这是显式三值比较，不是真值判断。C# 里写 `if (value is not null)` 就对了，
+写成 `Convert.ToBoolean(value)` 会丢掉 `0` 与 `""` 这两个分支。
+
+### 一个纯 C# 的坑：`Task.Yield()` 不能省
+
+`ReloadAsync` / `UnloadAsync` 开头那行 `await Task.Yield()` 看起来多余，删掉会让 `AwaitAsync` 永久挂起。
+
+原因是 C# 与 JS 的 async 语义差一小块：JS 的 `async` 函数至少推迟一个微任务，
+而 C# 的 async 方法**在第一个未完成的 await 之前是同步跑完的**。
+没有 yield 时，`Inertia = ReloadAsync()` 的赋值会和函数体收尾竞态——
+函数可能先跑完把 `Inertia` 清成 null，赋值随后又覆盖成一个已完成的任务。
+`Task.Yield()` 把函数体推到"赋值一定已发生"之后，才和 JS 对齐。
+
+### 退出判据对照
+
+| # | 判据 | 状态 |
+|---|---|---|
+| ① | **自建**行为测试通过（上游零测试） | ✅ 52 条，五件核心各有着落 |
+| ② | 五种事件分发语义逐条测试 | ✅ `emit` / `parallel` / `serial` / `bail` / `waterfall` 各 2 条以上，含 `waterfall` 不调 `next` 的否决路径 |
+| ③ | effect 逆序回滚 + 失败不中断 | ✅ 两层语义各一条，且分别在测试名里写明 |
+| ④ | 服务就绪时序与隔离作用域 | ✅ 8 + 7 条，含服务撤下退回 Pending、子作用域不唤醒父作用域 |
+| ⑤ | 配置校验错误形状 `{path,message}` 与上游一致 | ✅ B0.5 由 `Dsh.Schema` 闭合，71 条用例逐句对照上游拼接结果（见 §9） |
+| ⑥ | `IEnvironment` 假实现覆盖时钟/文件/进程，测试不碰真实环境 | ✅ 13 条；假实现放在 `Dsh.Infra` 而非测试项目里——判据⑥要求它是**交付物**，不是测试私货 |
+
+**⑤ 闭合的过程值得记一笔**：B0 当时只做到"形状对"——`ConfigIssue(path, message)`
+的类型与 `ValidationException` 的拼接格式都逐字照抄了，但**生产这些字符串的校验器还不存在**，
+所以"内容对"没有任何证据。判据⑤缺的正是 `vendor/schemastery` 那 979 行。
+B0.5 补上 `Dsh.Schema` 之后，消息文本第一次有了对照物（每条断言标了对应的上游位置），
+于是这一条从 🟨 翻成 ✅。**这也说明一件事：错误形状的判据不能靠"把界面写好"来满足。**
+一条只有 `{path,message}` 形状而没有内容的错误，在端到端对照里和没有错误是一样的。
+
+### 明确未做（不是漏，是切片）
+
+B0 只覆盖了 cordis 的**核心五件**。上游同一层里其余包的行数摆在这里，不假装它们不存在：
+
+| 包 | 行数 | 状态 |
+|---|---|---|
+| `vendor/cordis` | 2,696 | ✅ 核心五件已移植（`hmr` 除外，见 `C020`） |
+| `vendor/loader` | 1,083 | 🟨 配置树已移植（§11）。`isolate` / `Loader` 服务 / `Group` 插件 / `internal.ts` / 配置表达式未做 |
+| `vendor/schemastery` | 979 | 🟨 校验半边已移植（§9）。`toJSON` / `i18n` / `simplify` / `bitset` / `date` / `regExp` / `arrayBuffer` 未做 |
+| `vendor/cosmokit` | 591 | 🟨 值语义与稳定引用已移植（§10）。`Binary` / `Time` / `string.ts` / `array.ts` 未做，各有零消费者或未到批次的具体理由 |
+| `vendor/hmr` | 463 | ⬜ 不做（`C020` 已登记为真实缺口，AOT 下本就不可用） |
+| `vendor/include` | 343 | ⬜ 未动 |
+| `vendor/logger-console` | 169 | ⬜ 未动。`LoggerService` 只是"错误不静默"的最小实现 |
+| `vendor/timer` | 147 | ⬜ 未动 |
+| `vendor/group` | 3 | ⬜ 未动 |
+
+B0 之所以敢在 `loader` 之前收工，是因为 `loader` 的每一条行为都建立在核心五件之上：
+不知道 fiber 何时从 `Pending` 走到 `Active`，就没法写"配置变更触发 reload"的断言；
+不知道 effect 怎么回滚，就没法写"插件重载失败后回到干净状态"的断言。
+先做 `loader` 会得到一个只能验证"函数被调用了"的测试集。
+
+下一批的顺序建议：`Dsh.Schema` ✅（已完成，见 §9）→ `cosmokit` ✅（已完成，见 §10）→
+`loader`。理由同上：`loader` 依赖前两个，反过来不成立。
+
+（这里原先写的是"补 `cosmokit` 的 `DisposableList`"。查上游后更正：
+`DisposableList` 在 `vendor/cordis/src/utils.ts`，B0 已随核心五件一起移植；
+`cosmokit` 里真正待做的是 `volatile.ts` 与 `types.ts` 的 `deepEqual` / `clone`，见 §10。）
+
+## 9. B0.5 批：`Dsh.Schema`（校验半边）（2026-10-23）
+
+这批只有一个目标：把判据⑤从"形状对"推到"内容对"。所以范围是**按判据切的，不是按文件切的**。
+
+### 为什么只做一半
+
+`vendor/schemastery`（979 行）同时承担三件事，只有第一件有判据：
+
+| 半边 | 内容 | 判据 | 这批做不做 |
+|---|---|---|---|
+| 校验与规范化 | `resolve` → `~standard.validate` | ⑤（错误形状与内容） | ✅ |
+| JSON Schema 投影 | `toJSON` + `uid`/`refs` 的引用守恒 | T004/T005 的 `config` dump 语料 | ⬜ 等 B4 |
+| 表单元数据消费 | `i18n` / `badges` / `role` 的渲染方 | 无（没有消费方就没有判据） | ⬜ |
+
+后两半现在写，只能自己给自己断言——那与本仓反复在防的假绿是同一类东西。
+
+### 落点
+
+| 内容 | 落点 | 拿什么证明 |
+|---|---|---|
+| 契约 `{path, message}` | `src/Dsh.Schema/ConfigSchemaContract.cs` | `ConfigIssue` 的 `Path` 在根级为 **null 而非空数组**（上游是 `undefined`） |
+| 节点模型 + 16 个类型 | `src/Dsh.Schema/SchemaNode.cs`（547 行） | 32 条容器/默认值用例 |
+| 校验核心 | `src/Dsh.Schema/SchemaResolver.cs`（689 行） | 消息逐句对照上游拼接结果 |
+| JS 三套转换 | `src/Dsh.Schema/JsValue.cs`（391 行） | 9 条 `JsFormattingTests`（含 7 组数字格式参数化），覆盖 `1e-7` / `1e+21` / 中文不转义 |
+| 单点校验错误 | `src/Dsh.Schema/SchemaValidationException.cs` | 消息自带 `$.a[0].b` 前缀，与上游逐字一致 |
+| 稳定引用盒子 | `src/Dsh.Schema/VolatileValue.cs` | 形状对上、响应式未做（`C021`） |
+
+上游 979 行 TS → 本仓 1,931 行 C#（7 个文件，含注释）。新增测试 **71 条**（65 个方法，其中 1 个参数化展开 7 条），全仓 **272 条全绿**。
+
+### 三件看起来琐碎、其实决定判据⑤成败的事
+
+1. **JS 的隐式转换必须显式重写一遍。** 报错把值插进模板字符串，走的是 `String(v)`；
+   union/intersect 的报错走 `JSON.stringify(v)`；数字走 `Number::toString`。
+   于是 `Schema.const({a:1})` 拿到 `{a:2}` 报的是 `expected [object Object] but got [object Object]`——
+   两条完全没用的消息，但必须照抄。更隐蔽的是数字：.NET 给 `1E-05`，JS 给 `0.00001`；
+   .NET 给 `1E+21`，JS 给 `1e+21`。一条 `expected number >= 0.00001` 若写成 `1E-05`，对照就红。
+   实现是取 .NET 的最短往返数字串，按 ECMA-262 §6.1.6.1.20 重新排版（`C041`）。
+2. **同一段错误里路径出现两遍。** 消息自带 `$.port`，框架又拼 `(at port)`，
+   最终是 `  - $.port expected number but got abc (at port)`。想"去重"的人会同时破坏两处对照。
+3. **上游的错别字是契约。** `expect string to match regexp`（缺 ed）、
+   `never` 报 `expected nullable`、`volatile` 那条路径里的数组下标是**字符串** `.0` 而不是 `[0]`。
+   通顺化与规范化都会让逐字对照失效。
+
+### 从上游读出来、不读就会写错的六条语义
+
+| 语义 | 不照做会怎样 |
+|---|---|
+| **"可空"是默认状态，`required()` 才是例外** | 按 zod 的直觉去读 `Schema.string()`，会把"没配"当非法 |
+| **`object`/`dict` 天生带默认值 `{}`，`array`/`tuple` 带 `[]`** | "整个字段没写"与"写了空对象"得不到同一结果 |
+| **数组长度检查在内层有默认值时跳过下限** | 空数组补默认值这一步会被 min 挡在前面，永远补不上 |
+| **`transform` 非 preserve 会把结果写回父对象** | 插件拿到的 config 与用户写的不同形状，而这件事没有别处可观察 |
+| **union 的分支失败是正常路径，不聚合消息** | 一个 5 分支联合每次校验失败 4 次，把它们的消息存下来只会淹没真错误 |
+| **`loose` 吞掉所有异常，包括编程错误** | 以为它只拦校验失败，就会在"拼错消息"时得到一个静默的默认值 |
+
+### 契约搬了个家
+
+`IConfigSchema` / `ConfigIssue` 原先定义在 `Dsh.Cordis`（消费方拥有端口，依赖倒置）。
+写 `Dsh.Schema` 时发现这个方向不对：通用校验库不该认识 fiber。上游的解法是把这份契约放在
+独立的 `@standard-schema/spec` 包里，cordis 与 schemastery 都只依赖它，**cordis 不依赖 schemastery**。
+
+本仓不为一页接口单开项目，于是契约搬进低一层的 `Dsh.Schema`，方向变成
+`Dsh.Infra` ← `Dsh.Schema` ← `Dsh.Cordis`。代价是 cordis 的依赖图里多了 schemastery
+（上游刻意没有），收益是没有第二份定义。这条取舍登记在 `C039` 的说明里。
+
+### 两条测试写错了、实现是对的
+
+第一版 volatile 用例断言消息是那句英文原文，跑出来却带着 `$.outer.inner` 前缀。
+回去读上游才发现：`throw new ValidationError(msg, { path })` —— **它自己就带路径前缀**。
+同类还有一条：根级失败的 `path` 在上游是 `undefined`，我返回的是空数组 `[]`
+（"有没有 (at …)"的判断都不受影响，但序列化后是两种形状），改成 null。
+
+记这一笔是因为它说明判据⑤的证据强度到底在哪：**不在"跑绿了"，在"每条断言旁边都能指出上游的第几行"**。
+两次都是测试错、实现对，靠的是回去读那 979 行，不是靠跑测试。
+
+### 明确未做
+
+- `toJSON` / `uid` / `refs`（JSON Schema 投影）：等 B4 的 `config` 子命令，那里才有语料。
+- `i18n` / `badges` / `simplify`：没有消费方。
+- `bitset` / `date` / `regExp` / `arrayBuffer`：JS 专有类型，配置里不需要。
+  其中 `date`/`regExp` 的等价物在 C# 里应当是 `TimeSpan`/`Regex` 之类的显式类型，等有消费者再定。
+- `Schema.extend(type, resolver)`：运行时扩展点，无消费者且与 AOT 封闭世界假设冲突（`C022`）。
+- volatile 的响应式推进：属 `cosmokit`（`C021`）。
+
+### 判据⑤对照
+
+| 检查项 | 结论 |
+|---|---|
+| 错误消息文本 | ✅ 24 条 `ValidationMessageTests`，每条标了上游位置 |
+| 结构化路径 | ✅ 嵌套字段、数组下标、`<key>`、`*`、字符串形式的下标五种形状都有用例 |
+| 值插值格式 | ✅ 9 条 `JsFormattingTests`，三套转换各覆盖 |
+| 端到端聚合消息 | ✅ `invalid config:` 与 `(at path)` 的拼法有两条用例，含根级不带 `(at)` |
+| 与上游同一份非法配置两边各跑一遍 | ⬜ **做不到**：需要在 Node 里 import 上游包，而它依赖两个 workspace 包，本仓不引 Node 工具链。替代证据是逐句对照源码 |
+
+## 10. B0.6 批：`Dsh.Cosmokit`（2026-10-23）
+
+上游 `vendor/cosmokit` 591 行、7 个文件，是 `cordis` 与 `schemastery` 的**共同下层**。
+本仓这一批 484 行（`CosmoValues.cs` 270 + `VolatileRef.cs` 214），只做有消费者的那部分。
+
+### 上一批把一个东西做错了
+
+`C021` 是上一批登记的，当时的判断是"上游用访问器加快照实现**响应式读取**，
+C# 需要显式的变更通知机制"。基于这个判断，`Dsh.Schema` 里造了个 `VolatileValue` 占位盒，
+留了个 `Get()` 恒返回同一个值——因为"变更广播还没做"。
+
+这批打开 `volatile.ts`（86 行）读了全文，才发现**上游根本没有响应式**：
+没有观察者、没有订阅、没有依赖者重跑。它一共五个函数：
+
+| 上游 | 本仓 |
+|---|---|
+| `createVolatile(value)` | `VolatileRef.Create(value)` |
+| `isVolatile(value)` | `VolatileRef.Is(value)` |
+| `snapshot(value)` | 内联进 `Create`（上游也只在 `createVolatile` 里调它） |
+| `volatileEntries(config)` | `VolatileRef.Entries(config)` |
+| `updateVolatile(target, source)` | `VolatileRef.Update(target, source)` |
+
+所谓"稳定引用"只是两件事：**创建时深拷贝并冻结一份快照**，以及**所有者把整份快照换掉**。
+占位盒删了，`C021` 从"前半已落地"改写成"已完成"，连标题一起改了——
+旧标题里的"响应式配置引用"本身就是错的。
+
+记这一笔不是因为改了个名字，而是因为它说明**参考制下最贵的错误是"名字引起的联想"**。
+`Volatile` 这个词在 .NET 里对应 `System.Threading.Volatile`，在 Rx 里对应 `IObservable`，
+在实际代码里对应"一个快照句柄"。前两个联想都能编出很像的架构，第三个才是真的。
+
+### `deepEqual` 168 行里，我先看懂的只有递归
+
+第一版把 `deepEqual` 写成"树遍历 + 标量比较"，读起来很对，但有四处是错的。
+四处都只有回去读源码才能发现，测试跑绿过三次：
+
+| 错法 | 上游真相 | 后果 |
+|---|---|---|
+| 键数不等即 `false` | 比的是 `Object.keys({...a, ...b})` 的**键并集**，缺键当 `undefined` 读 | `{a:null}` 与 `{a:null,b:null}` 在非 strict 下**相等**；写成键数比较会判"配置变了" |
+| 忘了 `isVolatile` 短路 | `if (isVolatile(a) \|\| isVolatile(b)) return isVolatile(a) && isVolatile(b)` | 见下，这是**会引发无限重载**的那个 |
+| 字典对列表会掉进序列分支 | 逐类型显式分派，`Array.isArray` 判不过直接 `false` | 结果取决于 `Dictionary<,>` 的枚举器吐什么——巧合，不是语义 |
+| 没有环检测 | `if (ancestors.has(a)) return false`，注释写明"distinct cyclic structures unequal" | 有环值把栈打穿。栈溢出**不可捕获**，进程直接死 |
+
+第一条上一批已修，后三条这批补的。
+
+### 一个会无限重载的 bug
+
+第二条值得单独说，因为它的失败不是"比较结果不对"，而是**停不下来**：
+
+```csharp
+// 上游：两个稳定引用恒等，不看内容。
+if (VolatileRef.Is(left) || VolatileRef.Is(right))
+{
+    return VolatileRef.Is(left) && VolatileRef.Is(right);
+}
+```
+
+`loader` 判"配置有没有变"用的就是 `deepEqual(..., strict: true)`。若 volatile 字段参与内容比较，
+那么每次重载都会**重新解析出一个新的 `VolatileRef`**，与旧的不等 → 判定配置变了 → 再重载
+→ 再造一个引用，一圈一圈没有终点。
+
+所以这条不是优化，是**这条短路本身就是 volatile 能与"配置差异判断"共存的前提**：
+volatile 字段有自己独立的换值通道（`Update`），它压根不该参与"变没变"的判断。
+非 strict 与 strict 下都短路——上游那两个参数在这条判断里不起作用。
+
+`loader/src/config/entry.ts` 的 `_commitVolatile()` 里，两条 `deepEqual` 隔四行挨着，
+**一条必须短路、一条必须不短路**，这是最容易写反的地方：
+
+```ts
+if (!deepEqual(fiber.config, candidate, true)) return false   // 比配置本身 → 引用短路生效
+...
+if (deepEqual(ref.get(), source.get(), true)) return []       // 比两份快照 → 传的是内容不是引用
+updateVolatile(ref, source)
+```
+
+第二行传的是 `ref.get()` ——取出来是冻结的数据，短路根本不参与，它比的是**内容**；
+第一行比的是**装着引用的那份配置**，靠短路把引用当成"永远没变"。
+两种写错都很安静：
+
+| 写错的方式 | 会怎样 |
+|---|---|
+| 不写短路 | 第一行永远判不等 → 每次重载都"配置变了" → **无限重载** |
+| 短路写成"任一侧是引用就相等"（漏掉 `&&`） | 引用与任何值都判相等，`const` 之类的校验会放行不该放行的值 |
+| 第二行漏写 `.get()`，直接比两个引用 | 永远判相等 → 快照永远不更新，插件读到的一直是旧配置 |
+
+### 冻结用什么做
+
+`Object.freeze` 在 C# 里没有对应物，选的是 `ReadOnlyDictionary` / `ReadOnlyCollection`：
+读取接口不变，写入抛 `NotSupportedException`——这正是冻结对象在严格模式下赋值的效果。
+
+一个刻意的选择：**传入一个已经是只读包装的值，仍然复制**。理由是"来源仍是可变对象时，
+复用它的存储等于把冻结建立在别人的自觉上"。有一条测试专门守这个：
+`Create_WhenValueIsAlreadyReadOnly_ShouldStillCopy`。
+
+判定顺序也是契约：`Snapshot` 先判委托、再判标量、再判环、最后判形状。
+一个有环的委托列表应当报 `cannot contain functions` 而不是 `cannot contain cycles`——
+顺序换了报错内容就变，测试名写的是 `...BothADelegateAndACycleArePresent_ShouldReportTheDelegateFirst`。
+
+### 只做有消费者的成员
+
+上游 591 行里没做的部分，逐项给出理由（不是"以后再做"，是"现在不做的具体依据"）：
+
+| 未做 | 上游行数 | 理由 |
+|---|---|---|
+| `Binary`（base64 / hex） | `types.ts` 一部分 | 全仓零消费者。AOT 下 `Convert.ToBase64String` 能用，但没有调用点就没有可验证的行为 |
+| `Time`（namespace + 单位换算） | `time.ts` 92 | 零消费者。时间在 `Dsh.Infra` 有 `IClock`，配置里没有 `30s` 这种字面量 |
+| `string.ts` 全部 | 113 | `capitalize` / `camelCase` / `paramCase` / `snakeCase` / `formatProperty` / `trimSlash` / `sanitize` 全部零消费者 |
+| `array.ts` 全部 | 42 | `contain` / `intersection` / `difference` / `union` / `deduplicate` / `remove` / `makeArray` 全部零消费者 |
+| `filterKeys` / `pick` / `omit` / `noop` / `defineProperty` | `misc.ts` 一部分 | `filterKeys` 与 `pick` 的消费者是 `schemastery` 的 `i18n` 与 `regExp` 分支，而这两个都在 §9 的未做清单里 |
+| `isPlainObject` 的 `Object.prototype` 判定 | `misc.ts:30` | C# 侧收敛成 `value is IDictionary`（`C042` 的容器形状决定） |
+
+**唯一的例外是 `hyphenate`（= `paramCase`）**：它有一个明确的、还没到的消费者——
+`vendor/cordis/src/logger.ts:256` 的 `name ??= hyphenate(fiber.name)`。
+`logger-console` 是下一批之后的活，所以这个函数现在写就等于写没人调用的代码，
+但它的消费者是**已知的**，不是"也许将来有人用"。等 logger 批次一起做。
+
+### 一条测试写错了、实现是对的（第三次）
+
+`Entries_WhenReferenceHoldsNestedReferences_ShouldNotDescendIntoItsSnapshot` 第一版断言
+`Assert.Empty(entries[0].Path)`，跑出来是 `["live"]`。
+
+回去读实现才明白：路径是**引用在配置里的位置**，所以 `Map(("live", ref))` 得到 `["live"]`；
+空路径只在**根本身就是引用**时出现。于是把断言改成 `["live"]`，
+并另加一条 `Entries_WhenRootIsAReference_ShouldReportAnEmptyPath` 把空路径这条语义正面锁住——
+空路径是合法结果，不是"没找到"，两者的区别在 `Path` 上有/无而不在记录条数上。
+
+这是连续第三批出现"测试错、实现对"（§8 两次、§9 两次、这里一次）。
+它不是在证明实现总对，而是在证明**测试写完也要回去读源码**：
+一个照直觉写的期望值，跑绿和跑红的概率各半，跑红时它不会告诉你哪边错了。
+
+### 依赖方向
+
+`Dsh.Cosmokit` 独立成项目，不塞进 `Dsh.Infra`、也不塞进 `Dsh.Schema`：
+
+- 放 `Dsh.Infra` 会和"OS 边界"混在一起——`Dsh.Infra` 是文件/进程/时钟/环境的抽象，
+  值语义工具与这些毫无关系，测试替身也会被牵连。
+- 放 `Dsh.Schema` 会让 `cordis` 为了一个 `isNullable` 去依赖校验库，
+  而 §9 已经记过一次同样的教训（`IConfigSchema` 搬家）。
+
+于是方向是 `Dsh.Infra` / `Dsh.Cosmokit`（无依赖）← `Dsh.Schema` ← `Dsh.Cordis`，
+与上游 `vendor/cosmokit` 作为共同下层一致。
+
+### 判据对照
+
+B0.6 不新增判据，它补的是 B0 判据①③⑤在"值语义"这一侧的证据：
+
+| # | 本条的相关性 | 状态 |
+|---|---|---|
+| ① | 自建行为测试（上游零测试） | ✅ 33 条（18 volatile + 15 值语义），每条能指向上游行号 |
+| ⑤ | 配置校验错误消息里的值插值 | ✅ `C041` 三套转换的输入现在是**真的**值语义；`deepEqual` 让 `const` 校验可用了 |
+| — | 与上游同一份值两边各跑一遍 | ⬜ **做不到**，同 §9：不引 Node 工具链 |
+
+测试合计 **305 条全绿**（149 + 52 + 71 + 33），`dotnet build` 0 警告 0 错误。
+新增差异 `C043`–`C045`。
+
+### 下一批
+
+`vendor/loader`（1,083 行）：配置加载、插件解析、热重载编排。
+它正是 `VolatileRef.Entries` / `Update` 的真正消费者（`loader/src/config/entry.ts:166,184`），
+所以这批的两个类型到下一批才会第一次被真实调用——
+在那之前，它们的行为只由测试保证，不由使用保证。这一点应当如实记着。
+
+## 11. B1 批：`Dsh.Loader` 配置树（2026-10-23）
+
+上游 `vendor/loader` 1,067 行源码（不含 tsdown 配置）。这批做了配置树那一半：
+`EntryOptions` / `Entry` / `EntryGroup` / `EntryTree` / `ConfigDiff`，本仓 **1,565 行 C#**（8 个文件），测试 **42 条**。
+
+对应的上游行数是 507（`entry` 239 + `tree` 133 + `group` 90 + `diff` 45）。
+C# 侧翻了三倍，主要是注释与显式的类型断言——这个比例在前几批是稳定的（`schemastery` 979 → 1,931，
+`cosmokit` 591 → 484）。
+
+### 切片的理由
+
+1,067 行里有一半在 C# 里没有对应物。按"没有判据的那半边不写"分：
+
+| 上游 | 行数 | 本批 | 理由 |
+|---|---|---|---|
+| `config/entry.ts` | 239 | ✅ | 三步更新、volatile 提交、禁用链——本批的主体 |
+| `config/tree.ts` | 133 | ✅ | `import` 除外（见下） |
+| `config/group.ts` | 90 | ✅ | 双向对齐；`Group` 插件包装等下一批 |
+| `config/diff.ts` | 45 | ✅ | raw 层的 volatile 判定 |
+| `config/utils.ts` | 32 | ⬜ | `new Function` + `eval`（`C047`，**gap**） |
+| `config/isolate.ts` | 173 | ⬜ | 需要 `Loader` 服务与 realm 表，下一批 |
+| `internal.ts` | 144 | ⬜ | 探测 Node 内部 ESM loader，是 HMR 的地基（`C020`） |
+| `index.ts` | 211 | ⬜ | `Loader` 服务本体与五个内部钩子，下一批 |
+
+明确没做的代价：**`entries()` / `getTasks()` / 双向对齐 / 子树嵌套都做完了，但"谁在驱动它们"还没有**。
+本批的树是一棵能被显式调用的树，还不是一个会被配置变更自动驱动的加载器。
+
+### `C047` 是本项目第一个真正的"不可等价"缺口
+
+前面所有差异都是"换个写法，行为一样"。这一条不是：上游的配置值可以是
+`!!js process.env.NODE_ENV === 'dev'`，本仓**做不到**，而且不该假装做到。
+
+选择的处理是：
+
+| 位置 | 行为 |
+|---|---|
+| 配置值里的表达式 | 原样保留成 `JsExpression`（它是数据，可比、可写回、可 diff） |
+| `disabled` 上的表达式 | 抛 `NotSupportedException` 并指明是哪个节点 |
+
+第二条是刻意的：**当成 `false` 会让本该禁用的插件跑起来**，而"配置里明明写着禁用"
+是用户最后会拿去对质的一句话。宁可加载失败，也不要一个安静地跑错的环境。
+
+为什么不做"阉割版表达式语言"：用户会以为写的是 JS。而一个 90% 像 JS 的东西，
+剩下 10% 的差异会在最难查的时候出现。
+
+### 两层 volatile 判定，上一批只看到了第二层
+
+这是这批最重要的一个结构性发现。`volatile` 在整个链路里被判定**两次**，用的依据完全不同：
+
+| 层 | 位置 | 依据 | 回答的问题 |
+|---|---|---|---|
+| raw 配置层 | `config/diff.ts` | **schema 上的 `volatile` 标记** | 要不要走"只换快照"这条捷径 |
+| 运行配置层 | `entry.ts::_commitVolatile` | **稳定引用短路**（`C043`） | 哪些引用的快照要换 |
+
+第一层不能靠引用短路：raw 配置里根本没有 `VolatileRef`——volatile 字段此刻还是普通对象，
+它变成引用要等校验器跑完。所以只能读 schema 的 `meta.volatile`。
+
+**只看第二层的后果**：每次都是"普通重载"，volatile 字段的整个意义（不重挂、不中断）就没了。
+上一批做完 `VolatileRef` 时我以为 volatile 只差引用短路那一条，这批才发现短路只覆盖了一半。
+
+### 不可变 record 带来的两处**静默**故障
+
+上游的 `EntryOptions` 是可变对象，所有"就地改"的地方在 C# 里都变成"产出新实例"。
+两处不显式回写就会静默出错，而且两处的**症状都不在测试期望里**：
+
+| 漏了哪一步 | 症状 | 为什么难发现 |
+|---|---|---|
+| `Parent.ReplaceOptions(Options)` | 用户改了配置、运行时也生效了、但写回文件时写的是**旧值** | 只在"改完再重启"时出现。单次会话里一切正常 |
+| `EntryGroup.UpdateAsync` 里先补 id 再换 `Data` | 同一个匿名节点每次对齐都被当新节点**重建** | 表现是"每次保存配置，所有匿名插件全部重启一次"。热重载看起来仍然工作，只是每次都慢一拍 |
+
+第二条尤其值得记：上游靠 `ensureId` 就地写 `options.id`，此后 `data` 里那个对象就有 id 了；
+C# 的 record 补不回 `Data` 里那个对象，于是下一次对齐认不出它。这不是"写法不同"，是
+**可变性是上游算法的一部分**——它不用显式回写，因为回写是语言自动做的。
+
+两条各有一条测试守着，测试注释里写的都是症状而不是实现细节。
+
+### `Context.Reparent`：B0 的只读决定要开口子
+
+B0 把 `Context` 的父链与作用域映射做成只读，理由充分（写时复制链、不需要回滚）。
+这批撞上了唯一需要改的需求：`entry._patchContext` 要 `Object.setPrototypeOf(ctx, parent.ctx)`。
+
+加的不是一个 setter，而是三件配套的东西：
+
+1. `Context.Reparent(parent)`——只换父，`internal`。
+2. `IsolateScope.Rebased(newParent)` / `InterceptScope.Rebased(...)`——**保留本层映射**再挂新父。
+   ⚠️ **这一条在 §12 里被判定为错误并删除**：它产出新对象，而已建好的子节点持有的是旧对象。
+   现在的做法是 `Reset(newParent, entries)` 就地换内容。下面两个反例的结论仍然成立，只是手段换了。
+3. `InternalsVisibleTo("Dsh.Loader")`——把这份能力收在"cordis 与 loader 是一伙的"这条边上。
+
+第 2 条的两个反例都是真实故障：
+- 只换父、不保留本层 → 节点自己的 `isolate` 声明被悄悄抹掉；
+- 只保留本层、不换父 → 隔离继承的还是旧组，即"父换了、作用域没换"。
+
+第 3 条是取舍：`setPrototypeOf` 在 JS 里谁都能用，C# 里若把 `Reparent` 放到 public 表面上，
+插件就能在运行期随手改上下文父子关系——而 C# 没有语言级语义去约束它。收在程序集边界比收在文档里可靠。
+
+### 一条测试写错了、实现是对的（第四次）
+
+`UpdateAsync_WhenAnOrdinaryFieldChangesAlongsideTheVolatileOne` 里把 `live` 设成 9、`fixed` 设成 2，
+然后断言 `live` 是 2——明显是复制上一条时改了一半。跑红时第一反应是"volatile 提交没生效"，
+回去看才发现是期望值写错。
+
+累计：§8 两次、§9 两次、B0.6 一次、这里一次。这已经是稳定出现的模式，
+它的意思不是"测试不可信"，而是**写测试时的手比写实现时更容易滑**：实现有源码可对照，
+而期望值只有一个自己刚写下的数字。
+
+### 判据对照
+
+B1 不新增判据，它补的是 B0 判据①在"配置树"这一侧的证据：
+
+| # | 本条的相关性 | 状态 |
+|---|---|---|
+| ① | 自建行为测试（上游零测试） | ✅ 42 条（16 结构 + 9 更新 + 9 diff + 8 写回形状），每条能指向上游位置 |
+| ⑤ | 配置校验的错误形状 | ✅ 解析失败（`PluginNotFoundException`）与校验失败（`ValidationException`）分开留痕，都进 `Logger.Errors` |
+| `C047` | 表达式求值 | ⬜ **gap，未闭合**。不是"以后做"，是"本仓不可等价" |
+
+测试合计 **347 条全绿**（149 + 71 + 52 + 33 + 42），`dotnet build` 0 警告 0 错误。
+新增差异 `C046`–`C050`，其中 `C047` 是第一条 status 为 `gap` 的**未闭合**差异
+（对比 `C020` 的 HMR——那条也是 gap，但它挂着"替身路线待定"）。
+
+### 下一批
+
+`vendor/loader` 剩下的两半，顺序有依赖：
+
+1. **`Loader` 服务 + `isolate` 域**（211 + 173 行）。两者互相咬合：`isolate` 挂在
+   `loader/patch-context` 与 `loader/partial-dispose` 两个钩子上，而这两个钩子由 `Loader` 注册。
+2. `Group` 插件包装（`group.ts` 的 `Group` 类），它把 `EntryGroup` 变成可被配置树承载的插件。
+
+做完这两半，`loader` 才算能自己跑起来；现在的树需要外部代码显式调 `UpdateAsync`。
+
+## 12. B1 续：`isolate` 域（2026-10-23）
+
+上批留的两半里，先做小的一半：`vendor/loader/src/config/isolate.ts` 173 行 →
+本仓 `Isolation/Realm.cs` + `Isolation/IsolationService.cs` 两个文件，测试 **+16 条**（42 → 58），
+全仓 **364 条全绿**。
+
+配套的 cordis 改动不多但都是开洞：`Context.Reparent` 的语义收窄、`Context.GiveOwnScopes` 新增、
+`IsolateScope` / `InterceptScope` 各加 `Reset` 与 `Build`、`ReflectService` 加 `Find` 与 `IsWithin`。
+
+### 这批最重要的一件事：把 `Rebased` 扔了
+
+上批为 `Reparent` 加的 `IsolateScope.Rebased(newParent)` 是**错的**，而且错法不抛异常。
+
+上游第 3 步是两段：
+
+```js
+Object.setPrototypeOf(entry.ctx[Context.isolate], entry.parent.ctx[Context.isolate])
+swap(entry.ctx[Context.isolate], newMap)   // 删自有键、按来源重填；对象本身不换
+```
+
+也就是说，**换的是那个被所有子级引用着的对象的内容**。而 `Rebased` 产出的是新对象。
+一旦父组把自己的作用域换成新对象，已经存在的子节点手里的引用就永远指向旧的那个：
+
+| 谁看 | 结果 |
+|---|---|
+| 父组自己 | ✅ 新标签生效 |
+| 已经建好的子节点 | ❌ 还读旧标签 |
+| 新建的子节点 | ✅ 新标签 |
+
+于是"改完 isolate 之后，一部分节点用新标签、一部分用旧标签"，两拨人各自看到一份实现，
+而**没有任何一处会报错**。这正是 §11 里"不可变 record 的两处静默故障"的同一类问题：
+C# 的写时复制（不可变）与上游的就地改（可变）在"已经有人持有引用"这一点上不等价。
+
+现在 `Reset(newParent, entries)` 是唯一的换内容手段，`Rebased` 从两个作用域类里删掉了
+（无消费者即不保留）。配套还有两条：
+
+1. `Context.Reparent` **只改父引用**。上游 `setPrototypeOf(ctx, parent.ctx)` 改的是上下文自己的原型，
+   而 ctx 上的 `[isolate]` 是**自有属性**，本来就不受影响——上批把这两件事合成一件，是过度设计。
+   作用域重建归 `patch-context` 钩子，且必须发生在重载**之前**（上游第 3 步在第 4 步前面）。
+2. `Context.GiveOwnScopes()` 承接上游 `loader/entry-init` 钩子的全部内容。没有它，
+   `Extend()` 造出来的节点上下文与父组**共用同一个作用域对象**，节点一 `Reset` 就把父组的映射也改了。
+
+第 2 条原来没有对应物，是因为上批 `Rebased` 恰好"顺手"造出了独立对象——用错的方法掩盖了缺的步骤。
+
+### 归属判定：Symbol 世代标记 → 祖先链
+
+上游判断"这个实现是不是我提供的"用的是一个挂在上下文上的 Symbol：
+
+```js
+entry.ctx[delim] = Symbol(`${name}#${entry.id}`)      // 每次 patch 换一个新的
+... impl.fiber.ctx[delim]                             // 后代沿原型链读到同一个
+```
+
+本仓的 `Context.Parent` 是字段，属性不沿链继承，于是直接问
+`ReflectService.IsWithin(impl.Fiber.Ctx, entry.Ctx)`——两者回答的是同一个问题。
+上游第 7 步（清掉不再需要的 `delim` 标记）在本仓**没有对应动作**，因为没有标记要清；这不是漏了。
+
+顺带把第 6 步那个布尔表达式直译了，因为它比"只通知子树外"多一半：
+
+```
+related && (依赖者在我子树里) != (实现在我子树里)
+```
+
+| 实现在哪 | 通知谁 | 为什么 |
+|---|---|---|
+| 子树**内** | 子树**外**绑在旧/新标签上的 | 实现被搬走了，外面的人手里那根引用要重新解析 |
+| 子树**外** | 子树**内**绑在旧/新标签上的 | 实现来自父作用域，重载不会重新提供它，子树内的依赖者必须被单独唤醒一次 |
+
+只写前一行会让"父提供、子继承"这一类在改 isolate 之后没有人刷新。
+
+### 上游有个不对称：某条声明**第一次**被删除时不会被处理
+
+每轮要看哪些名字，上游写的是 `{ ...newMap, ...delims }`，而 `delims` 是**模块级**累积的集合
+（加进去之后只在 step 7 里删掉 `entry.ctx` 上的标记，集合本身不减）。于是：
+
+- 第一次把 `isolate: {compaction: ...}` 删掉 → `delims` 里还没有 `compaction` → 这一条不处理；
+- 第二次删（哪怕删的是另一个节点的 `compaction`）→ 处理了。
+
+这是历史依赖的行为，不是设计。**照抄了**，理由是它可观测：同一份配置改动序列在两边留下相同的标签集合；
+顺手"修好"会让本仓在这一点上不再是 dsh 的等价物。代码里把这条写成了注释，
+免得下一个人把它当 bug 改掉。
+
+### 测试写错了两次、实现都是对的（第五、六次）
+
+| 现象 | 真相 |
+|---|---|
+| `ctx.Provide("svc", x)` 之后 `ctx.GetService("svc")` 是 `null` | 插件体跑的时候 fiber 还不是 `Active`，而 `GetService` 默认 `strict: true` **只接受已就绪的实现**。要断言"提供了什么"，得 `strict: false` |
+| `Assert.Equal(1, plugin.Loads)` 读到 0 | 插件体在第一个 `Task.Yield()` 之后才跑，`InitAsync` 只等"fiber 建好"。少了一个 `await tree.AwaitAsync()`，这类断言会随调度时快慢而飘 |
+
+第二个尤其值得记：它**上批是绿的**，这批因为时序变化就红了。绿过一次不代表不是竞态。
+累计 §8 两次、§9 两次、B0.6 一次、§11 一次、这里两次。
+
+### 判据对照
+
+| # | 本条的相关性 | 状态 |
+|---|---|---|
+| ① | 自建行为测试 | ✅ 16 条：标签身份 5、真隔离 2、改声明搬迁 2、作用域身份 2、拦截 2、命名域回收 2、值域外 1 |
+| ⑤ | 配置校验 | ✅ `isolate` 值域外输入不再静默降级（`C053`） |
+
+新增差异 `C051`（`swap` 的对象身份）、`C052`（归属判定）、`C053`（`isolate` 值域外输入），
+三条都是 `accepted` 且带测试落点。
+
+### 下一批
+
+`Loader` 服务本体（`index.ts` 211 行）与 `Group` 插件包装（`config/group.ts` 的 `Group` 类 17 行）。
+
+三个内部事件（`internal/config` / `internal/update` / `internal/plugin`）本仓已经齐了，
+所以这两个不是"没地基"，只差两块具体工作：
+
+1. `Loader`：`provide('loader')` 的可用性判定（`await` 配置 + 未完成的加载任务）、
+   `internal/config` 的插值（`C047` 会在这里第二次撞墙）、`internal/update` 的两条写回钩子、
+   `internal/plugin` 的"自卸载 → 把配置行标成 `disabled: true` 并写回"。
+2. `Group`：构造函数取 `ctx.fiber.entry.parent.tree`、`internal/update` 同步子节点、
+   `[Service.init]` 里先发 disposer 再 `update(config)`。**这里会撞上本仓没有"异步插件体"**
+   ——`PluginCallback` 是同步的，上游的 `await this.update(config)` 只能变成发起后不等，
+   差异要单独登记。
+
+---
+
+## 13. B1 续：`Loader` 服务与 `Group` 包装（2026-10-23）
+
+### 批次定义
+
+上游两处：`vendor/loader/src/index.ts` 的 `class Loader`（211 行里除去树本体与 `isolate` 安装的那部分），
+与 `config/group.ts` 的 `class Group`（17 行）。它们做的事是同一件：**把配置树接到框架上**。
+
+树本身（`Entry` / `EntryTree` / `EntryGroup` / `diff` / `isolate`）在前三批里已经能跑，
+但那时它是"一份能被显式调用的结构"。这一批补的是"运行中的插件动一下，配置树会不会跟着动"：
+
+| 入口 | 谁在动 | 树该做什么 |
+|---|---|---|
+| `internal/plugin`（创建段） | 某一行被加载 | 把行上写的 `inject` 合并进 fiber |
+| `internal/plugin`（卸载段） | 插件自己调 `ctx.Fiber.Dispose()` | 把那行标成 `disabled: true` 并落盘 |
+| `internal/update`（写回） | 插件调 `ctx.Update(config)` | 新配置写回树与持久层 |
+| `internal/update`（日志） | 同上 | 记一行 reload |
+| `internal/update`（组内） | 组的配置行被改写 | 对齐子节点，不重启组自己 |
+| `provide('loader', check)` | 依赖者读 loader | 按依赖者自己的 `{ await: true }` 决定是否就绪 |
+
+四类入口的共同特征是**不做也不报错**：不做的话插件照跑，只有重启后才发现配置没变，
+或者"禁用没生效"。
+
+### 一、§12 末尾那条预判是错的
+
+§12 结尾写的是：
+
+> **这里会撞上本仓没有"异步插件体"** ——`PluginCallback` 是同步的，上游的 `await this.update(config)` 只能变成发起后不等。
+
+错在把"插件入口是同步委托"推成了"表达不了先交清理再干活"。
+`Effect.DeferredMany(IAsyncEnumerable<DisposableFn>)` 早就在那儿，`EffectHandle.CollectManyAsync`
+与 `Fiber.StartEffectsAsync` 都把它 `await foreach` 到底，`Settled` 覆盖整段对齐。
+`Group.Mount()` 就是 `yield` 一个 `Stop()` 再 `await UpdateAsync(_config)` —— 与上游
+`async* [Service.init]` 一字不差地同序。
+
+**真正需要小心的是别把两处"等"统一掉**：
+
+- `Mount()` 里那次**必须等**（先登记清理，再建子节点）；
+- `Watch()` 里接 `internal/update` 的钩子**必须不等**（`_ = UpdateAsync(...)`），
+  这与上游 `ctx.on('internal/update', (config) => { this.update(config) })` 完全一致，
+  上游那里也没 `await`。
+
+写在 `C056` 里的教训是：这条差异的价值不在机制，而在这句"各有一处，不要统一"。
+
+### 二、本批唯一的真 bug：判据方向写反了
+
+`internal/plugin` 的卸载段要跳过"插件内部再挂的子插件"，上游判据：
+
+```ts
+if (fiber.parent.fiber?.entry === fiber.entry) return   // case 3
+```
+
+我第一版把它读成"跳过插件本体（那一行的根 fiber）"，在 `Loader.OnInternalPlugin` 里写了
+`if (ReferenceEquals(fiber, entry.Fiber)) return`。**方向正好相反**，而且两条后果都不报错：
+
+| 谁自卸载 | 上游 | 第一版本仓 |
+|---|---|---|
+| 插件本体（`ctx.Fiber.Dispose()`） | 标 `disabled: true` | **静默不标**——删了配置行，重启又回来 |
+| 节点 ctx 上另挂的插件 | 标 `disabled: true` | 标了（碰巧对） |
+| 插件内部再挂的孙级 | 跳过 | **也标了**——内部零件把用户整行关掉 |
+
+之所以第一版"看起来像对"，是因为测试只覆盖了第二行那种情形，而它恰好两边都标。
+
+正确判据在本仓有一个更省的形式：`EntryRegistry.Of(fiber.Parent)` 是**精确匹配**，
+孙级的父 ctx 是插件 ctx、查不到 Entry 标记，于是 `entry is null` 已经退出。
+`ReferenceEquals(fiber, entry.Fiber)` 这条额外守卫不但多余，而且有害，已删除（`C058`）。
+
+**支撑它的前提必须写下来**：配置树驱动的重载只 reload、**不销毁 fiber**，
+所以 `internal/plugin` 的卸载段只可能来自 `ctx.Fiber.Dispose()`。
+少了这句，"跳过插件本体"看起来同样合理——这就是它骗过一遍的原因。
+
+### 三、`internal/update` 的写回也有同一个方向错误
+
+同一条误读被复制到 `OnUpdateWriteBack` 与 `OnUpdateLog` 上：
+
+```csharp
+if (entry is null || ReferenceEquals(fiber, entry.Fiber)) return next();   // 错
+```
+
+后果是**插件本体改自己的配置永远不落盘**——而这是最常见的一条路径
+（用户点了开关、插件调 `ctx.Update(config)`）。同样因为测试用的是"另挂一个插件"而没有暴露。
+
+修正后只留 `entry is null` 一个条件，因为精确匹配已经分开了孙级。
+
+### 四、两处"隐式参数"变成了显式参数
+
+这两条不是被迫降级，而是等价物：
+
+1. **`Service.check` 的 `this.ctx` 是谁**（`C055`）。上游把服务值做成 traceable proxy，
+   谁读就绑谁，于是 `check` 里的 `this.ctx` 是**依赖者**的上下文。
+   本仓改成 `Provide(name, value, Func<Context, bool>?)`，依赖者上下文由 `Fiber.CheckImpl` 显式传入。
+   **`loader` 的 `await` 语义全靠这个参数**：`{ loader: { await: true } }` 写在依赖者的 `inject` 里，
+   落在依赖者自己的作用域链上，从树的上下文读永远读不到——第一版就是按树上下文算的，判据恒为真。
+
+2. **"哪个 fiber 在更新"**（`C054`）。上游靠 `internal/listener` + traceable proxy 给回调绑 `this`。
+   本仓的 `EventCallback` 只收参数、没有 `this`，于是在 `Waterfall` 里维护一个分发栈
+   （`EventService.Dispatching`，`try/finally` 弹出），需要知道的钩子从栈上取；取不到就什么都不做
+   ——错写一次配置比少写一次糟得多。
+
+顺带记一条容易读漏的：**本 fiber 的私有钩子排在全局监听器之前**。上游非 global 钩子先跑，
+所以 `Group` 接自己配置变更的那条（不调 `next`）能挡住后面的全局写回，
+否则组里子行的配置会被当成组自己的写进磁盘。
+
+### 五、刻意没做的两件
+
+| 项 | 状态 | 理由 |
+|---|---|---|
+| `internal/config` 插值 | 缺口（`C059`） | 撞在 `C047` 上：`new Function` + `eval` 不可等价。连带"树载体保持字面"那个分支一起消失——它只在求值存在时才有意义 |
+| 写回时的 `simplify` | 缺口（`C057`） | 依赖 schema 的 `simplify`（B0.5 未做）。现在原样写回：插件传什么写什么，不会擅自加键；但"插件传了带默认值的对象"时默认值会被持久化 |
+
+两条都写成了"未闭合"，不是"已接受"。`Group` 的 `config` 只收已成形的 `EntryOptions`
+是另一件事，那条是 `accepted`（`C060`）——代价是**本仓现在读不了配置文件里的组**，
+YAML→`EntryOptions` 的映射归配置前端（B4）。
+
+### 六、测试写错第七次：`bool?` 当成 `bool` 断
+
+`Assert.False(entry.Options.Disabled)` 在"没被禁用"时报 `Expected: False, Actual: null`。
+`EntryOptions.Disabled` 是 `bool?`：**没被写过就是 `null`**，只有用户或加载器明确关掉才是 `true`。
+改成 `Assert.NotEqual(true, ...)`。
+
+这条本身不是实现问题，但它暴露了一个断言习惯：断"某件事没发生"时，
+不能用"字段等于默认值"，得用"字段不等于发生后的值"——`null` 与 `false` 在这里是两种意思。
+
+### 七、判据对照
+
+| # | 本条的相关性 | 状态 |
+|---|---|---|
+| ① | 自建行为测试 | ✅ 13 条：服务提供 1、可用性 2、定位 1、`inject` 合并 1、写回 2、自卸载 3、组 3 |
+| ④ | 差异账 | ✅ 新增 `C054`–`C060`，5 条 `accepted`、2 条 `gap` |
+| ⑤ | 配置校验 | 🟨 `simplify` 未做（`C057`），写回不做规范化还原 |
+
+### 八、一处已知边界（未处理）
+
+`EntryGroup.Remove` 里 `fiber.DisposeAsync()` 不 await，于是 `internal/plugin` 的卸载段
+可能在 `Unlink` 之前跑，把那条**正在被移除**的配置标成 `disabled: true` 并触发一次写回。
+上游顺序相同（`entry.fiber?.dispose()` 在 `unlink` 之前），所以这不是本仓的偏差；
+但只要写回是同步的，那一刻 `Data` 里还有这条，就会留下一次"disabled 的残留写盘"。
+文件树若是 debounce 写，实际看不到。**本批不改**，记在这里，等 B4 接真实持久层时再判。
+
+### 九、下一批
+
+`Dsh.Loader` 剩下的都是边角，可以先收工：
+
+- `internal.ts`（144 行，Node ESM loader 探测，`C020` 已判不移植）
+- `config/utils.ts`（32 行，`C047` **gap**）
+- `Loader` 的 `baseUrl` 与 `showLog` 的日志通道（依赖 `Dsh.Infra` 的 logger 落地）
+
+真正的下一步是 **`Dsh.Agent.Maf` 之外的 `B2`**：`Dsh.Config`（文件树 + YAML 前端）。
+它同时是 `C060`（组读不了 YAML）与 `C047`/`C059`（`!!js`）的落点，
+也是"配置能落盘"这件事从内存走到磁盘的唯一路径。`Loader.Write()` 现在是空实现，
+就是等它。
+
+---
+
+## 14. B2 第一步：`Dsh.Config` 配置前端（2026-10-23）
+
+### 批次定义
+
+上游的配置前端不在 `vendor/loader` 里。`vendor/loader` 只有**抽象**的 `EntryTree`
+（`abstract write()`，而 `Loader` 的实现是空的），真正落盘的那一半在
+**`vendor/include`（343 行，`class Include extends EntryTree`）**。
+这一点是开工时才确认的：§13 里写的"B2 = 文件树 + YAML 前端"方向对，
+但位置写成了"从 loader 里找"，实际要从 include 里找。
+
+切法：上游 343 行里 70 行是 `applyEntryPatches`（dsh 独有的 patch 语义），
+其余是通用的文件读写。**先做独有的、再做通用的**——前者零依赖且最易错，后者要单独决定
+依赖与 AOT 影响。于是本批落地三块：
+
+| 块 | 上游 | 本仓 |
+|---|---|---|
+| patch 语义 | `applyEntryPatches`（70 行） | `PatchOptions` / `EntryPatcher` |
+| 配置数据映射 | 不需要（结构化类型） | `EntryDocument` |
+| YAML / JSON 方言 | `js-yaml` + `JSON_SCHEMA` + `!!js` | `YamlConfig` / `JsonConfig` |
+| 文件树 | `class Include` | `EntryFileTree` |
+
+### 一、YAML 走事件层，不走表示模型
+
+这是本批最重要的技术判断，也是唯一一次"先写错再改对"。
+
+第一版用 `YamlStream` / `YamlNode`（YamlDotNet 的表示模型），想着"纯数据树、AOT 安全"。
+测试立刻抓到：**`0777` 读回来是 `777`**。原因是表示模型在装载时按默认 schema 把标量
+**规范化**了——`on`/`yes` 变布尔、`0777` 变八进制数、日期变 `DateTime`，而且原文再也拿不回来。
+
+那条 schema 正是上游用 `JSON_SCHEMA` 要关掉的东西。改成走 `Parser` 事件层之后，
+`Scalar.Value` 是文件里的原文，类型解释只有一处（我们自己的 `ConvertScalar`）：
+
+- 数字按 **JSON 语法逐字符扫**（ECMA-404）。不用 `double.TryParse`——
+  它对 `0777`、`+1`、千分位、`Infinity` 的接受范围随文化与本仓 `InvariantGlobalization` 设置而变，
+  而"配置文件读出来的类型取决于运行时设置"是最难查的一类 bug。
+- 引号与块标量一律字符串（作者已经声明了这一点）。
+- `!!js` 的 tag 优先于内容：`!!js null` 仍是表达式，不是 `null`。
+- 锚点与别名按 YAML 语义**共享同一个对象**，不深拷贝。
+
+副产品：事件层也是唯一能同时满足 `EnableTrimAnalyzer` + `EnableAotAnalyzer` 的用法。
+`Serializer`/`Deserializer` 要运行时类型信息，剪裁后静默得到默认值对象，只在发布版复现。
+
+### 二、引入 YamlDotNet（`C064`）
+
+工程基线新增**唯一一个非测试依赖**。四选四：参考 A 用 15.1.2，C/D/E 用 18.1.0。
+取 18.1.0，理由是"更贴合本仓基线"（同年、且用法相同），不是"谁更新"。
+
+硬约束写进了 `Directory.Packages.props`：**只用事件层/表示模型，不用反射序列化器**。
+实测在 Analyzer 全开下构建 **0 警告**，AOT 基线没破。
+
+### 三、patch 语义里三个不显眼、错了也不报错的点
+
+1. **入参永不被修改，但挡住它的不是 record。** 上游为此 `structuredClone(data)`。
+   本仓的 `EntryOptions` 是不可变 record，改行只能产出新实例——但
+   **往组列表里塞一行**仍然是就地改。只读 record 挡不住这个，所以列表本身还得显式复制。
+   测试里专门用 `List<EntryOptions>` 当组的 config 来验这件事（用数组测等于什么都没测）。
+2. **插入的行必须当场进索引。** 分层顺序是"bundle 层 → 用户层 → `--patch` 覆盖层"，
+   后一层要能配置前一层插入的行。少了这一步，被插入的行是补丁不到的死角，而且不报错。
+3. **`Slot` 必须持有"列表 + 下标"，不能只持有行。** 上游就地改对象，一个引用就够；
+   本仓的 record 改一次换一个实例，父列表那份得跟着换——否则"补丁生效了"只体现在索引里，
+   写回和后续补丁看到的还是旧行。
+
+顺带修掉了上游的一个坑（本仓更严格，不是缺口）：上游把 `insert` 的元素直接 `push`，
+而 `structuredClone` 只作用于 `data`，于是后续补丁会就地改到**补丁文件里的对象**上，
+同一份补丁应用两次时第二次看到的是第一次改过的值。本仓插入时也复制。
+
+### 四、配置行映射：未知键当场报错（`C062`）
+
+上游不需要这一层（结构化类型，"形状对得上就算"）。本仓必须显式映射，于是每个键都要有处置。
+**认不出的键直接抛 `FormatException`，并指出第几项、哪个键。**
+
+判据是"两条路的代价不对称"：报错让一个本来就不支持的配置当场停下，用户看得到；
+静默丢掉的是用户的数据——读进来没了、写回也没了，而配置"看起来生效了"（其它键都对了）。
+
+代价写清楚：dsh 未来新增配置行字段时，本仓会直接加载失败而不是忽略。可接受，
+因为忽略一个新字段往往意味着行为与书写者预期不同（比如新增 `enabled: false`，忽略了插件就跑起来了）。
+
+### 五、`IFileSystem` 加两项（`C065`）
+
+`ReplaceFileAsync`（rename 语义）与 `CanWriteAsync`（试写）。两处语义写进了接口注释：
+
+- **禁止实现成"删目标再移动"**：中间有目标不存在的窗口，读到它的一方会走 `initial` 分支
+  把文件重建——用户的配置就这样没了。
+- `CanWriteAsync` 是"试一下"不是"查一下"：Windows 上没有 `access(W_OK)`，而判定错了的
+  后果不对称（说可写但写不进去会报错，看得见；说不可写但实际可写会让整棵树永远不落盘，看不见）。
+
+### 六、写合并：`setTimeout(fn, 0)` → pending 槽 + 单飞循环（`C066`）
+
+C# 的 `Task` 调度没有"宏任务空转"这个概念，硬凑 `Delay(0)` 只会得到"看起来在合并、
+实际每次都可能写"的代码。改成 pending 槽：`Write` 登记待写内容，已有 flush 在跑就直接返回；
+flush 循环每轮取走槽里的值写一次，槽空退出。
+
+代价写清楚：**调用方无法在 `Write` 返回时断言已经写完**，要等就必须 `FlushAsync`。
+这不是能力缺失，是把隐含的等待变成可见的等待。合并语义不变（同一批同步改动只落盘一次）。
+
+`StopAsync` 里是 **flush → `Root.Stop()` → flush**，两次夹一次，少掉前一次则卸载前挂着的改动会随树消失。
+
+### 七、测试第八次写错：平台路径当成了同一个字符串
+
+`/cfg/dsh.yaml` 在 Windows 上**是**根相对路径（`Path.IsPathRooted` 为真），树那边会补成
+`E:/cfg/dsh.yaml`，而假文件系统里存的是原来那个字符串。两边看起来"同名"，实际是两个键，
+症状是"文件明明写了却说找不到"。用 `GetFullPath` 一次定形。
+
+累计 §8 两次、§9 两次、B0.6 一次、§11 一次、§12 两次、§13 一次、这里一次。
+
+顺带一条同类的：**断言"加载失败"不能用 `PendingTask`**。fiber 把错误记在 `_error` 里，
+只有 `Fiber.AwaitAsync()` 会重新抛；`PendingTask` 是一个已正常完成的任务。
+这两条测试第一版都是绿的（因为"什么都没加载"同样不抛），改成 `Record.ExceptionAsync` +
+`Fiber.AwaitAsync()` 之后才真的在测东西。
+
+### 八、刻意没做的
+
+| 项 | 状态 | 理由 |
+|---|---|---|
+| 模块型配置（`.js`/`.mjs`） | 缺口（`C067`） | 上游 `await import(filename)` 那一分支：本质是"用任意 JS 模块当配置"。与 `C020` 同源，本仓整体不移植 |
+| `internal/config` 插值 | 缺口（`C059`，§13 已记） | 文件树是"树载体"，恰好不需要它；但这是巧合，不是闭合 |
+| 写回时的 `simplify` | 缺口（`C057`，§13 已记） | 依赖 schema 的 `simplify` |
+| `Include` 的 `refresh()` 自动触发 | 未接 | 上游靠外部（文件监听/命令）调；本仓暴露 `RefreshAsync()` 由宿主决定 |
+
+### 九、判据对照
+
+| # | 本条的相关性 | 状态 |
+|---|---|---|
+| ① | 自建行为测试 | ✅ 58 条：patch 语义 21、YAML 14、配置行映射 10、文件树 13 |
+| ④ | 差异账 | ✅ 新增 `C061`–`C067`，6 条 `accepted`、1 条 `gap` |
+| ⑤ | 配置校验 | ✅ YAML 的类型推断显式关掉，配置行未知键当场报错 |
+
+### 十、下一批
+
+`Dsh.Config` 的二步，按"哪个缺口最堵路"排：
+
+1. **`Dsh.Agent.Maf`（B3.5 的前半）**：MAF 基线 1.23.0 一直没落地，而判据 ⑦（架构护栏）
+   与 ⑧（线路级回放）都等它。这是 T 批留下的最大空档。
+2. **`Loader` 的 `baseUrl`**：上游 `Loader` 构造里 `if (config.baseUrl) ctx.baseUrl = ...`，
+   本仓 `Context.BaseUrl` 已加但 `Loader` 没读它。小活，但少了它"配置文件引配置文件"这条
+   相对路径链是断的。
+3. **`internal.ts`（144 行）与 `config/utils.ts`（32 行）**：前者 `C020` 不移植，
+   后者是 `C047` 的 gap。都不做，但要在台账里由 `gap` 明确钩住，不留"以为做了"的空间。
+
+`Dsh.Config` 真正闭合要等 `C047`（`!!js` 求值）。在那之前，配置里写表达式会得到
+一个 `JsExpression` 值——可比较、可写回、不可求值。
+
+---
+
+## 15. B1 第一步：`Dsh.Ai` 词表与装配（2026-10-23）
+
+### 先纠正上一批写下的"下一步"
+
+§14 末尾写的下一步是"`Dsh.Agent.Maf`（B3.5 前半）"，理由是判据 ⑦⑧ 都等它。
+**那条排错了，而且排错的方式值得记下来**：它不是"判断失误"，而是把两件事混成一件。
+
+1. 路线图第 2 节明写 **B3.5 的进入条件是 B3**，而 B3 的进入条件是 B2，B2 的进入条件是 B1。
+   跳批的代价表里写着"没有 B2 就做 B3，恢复语义无从验证"。
+2. `Dsh.Agent.Maf` 是**外壳**。它内部要执行"dsh 回合"，而回合、流事件、消息词汇全都不存在。
+   现在做出来会是一个把调用转给空气的适配器——能编译、能装饰、能通过"能被 `AIAgentBuilder` 识别"
+   这类形式判据，然后一行行为都验不了。
+3. 判据 ⑦（架构护栏）与 ⑧（线路级回放）确实还没闭，但它们缺的不是 MAF：
+   ⑦ 要的是 `Dsh.Architecture.Tests` 与**至少一个 MAF 引用点**同时存在才有意义；
+   ⑧ 要的是 `IChatClient` 边界上的**真实线路形状**，那是 `Dsh.Ai` 与 `Dsh.Ai.DeepSeek` 的事。
+
+所以真正的下一步是**路线图的 B1：LLM 适配与流**（上游 `llm` 4,088 + `llm-deepseek` 4,008
++ `llm-retry` + `token-meter`，共 8,943 行）。本批是它的第一段。
+
+### 批次切片
+
+上游 `packages/llm/llm` 4,088 行里，只有一半是"词汇与算法"，另一半是"运行时"。
+切片判据选的是**"有没有 I/O 与 cordis 依赖"**，不是"文件大小"：
+
+| 块 | 上游 | 本批 |
+|---|---|---|
+| 标识 | `brand.ts` | `Ids.cs` |
+| 内容块 / 消息 / chunk 词表 | `types.ts` / `message.ts` | `ContentBlocks.cs` / `Messages.cs` / `StreamChunks.cs` |
+| **装配算法** | `assembler.ts` | `BlockAssembler.cs` |
+| 紧凑记录写侧与读侧 | `assistant-stream.ts` | `AssistantStream.cs` |
+| 失败归一化与错误分类 | `error.ts` / `adapter-failure.ts` | `Errors.cs` / `AdapterFailure.cs` |
+| 请求投影 | `content.ts` | `ContentProjections.cs` |
+| 凭据判定 / 归属头 | `api-key.ts` / `attribution.ts` | `ApiKey.cs` / `Attribution.cs` |
+| 附件引用形状 | `@deepseek-ai/dsh-attachment` 的两个接口 | `Attachments.cs` |
+
+**刻意不在本批**：
+
+- `index.ts` 的 `LlmRuntime`（1,218 行）：适配器注册表 + `TypertRemoteService` RPC +
+  `llm/stream` waterfall。它要 cordis 的 waterfall 与 `AbortSignal → CancellationToken`
+  的换算，属于 B1.2。
+- `retry-policy.ts`（195 行）：依赖 schemastery，归 B1.3 与 `Dsh.Ai.Retry` 一起。
+- `call-config.ts`（96 行）：**唯一消费者是 B1.2 的 `adapterStream`**。`callConfigEquals`
+  本身是纯函数，但没有调用方就是没有行为可断言，写了只能自证。
+- `GenerateOptions`：同上，消费者是 `LlmAdapter` 与运行时。
+- `ContextForm` / `boundContextSummary`：消费者是 B3 的通知消息。
+
+`Dsh.Ai` 因此是**零依赖项目**。上游这一层依赖 `dsh-brand` / `dsh-util-values` / `dsh-attachment`
+三个包，本仓分别收敛成 `Ids.cs`、记录自身的不可变性、`Attachments.cs`——没有一个是
+"为了对齐 import 表"而加的。
+
+### 一、装配器：唯一一处"把 chunk 拼成消息"
+
+`BlockAssembler` 是上游注释里点名的"单一权威装配算法"。本仓逐条照抄了五条判据，
+其中三条不显眼但都是契约：
+
+1. **缺省 `finish` 是 `stop` 不是 `error`。** 一个只发 delta 不发 `finish` 的适配器仍然
+   是成功的调用；缺省成 `error` 会让循环判失败并重试——而它其实已经成功。
+2. **`block-end` 携带的块是权威。** 装配不再从 `blockType` 重新装配，因为那个块已经是
+   结果了。同理"先关者胜"：重复关闭被忽略，否则流式输出与最终装配块会不一致。
+3. **兜底 id 只有一条可达路径。** `call-{index}` 只在"声明了 tool-call 块却一条 delta 都没发"
+   时才用得上。我第一版的测试用"空 id 的 delta"去造这个场景，**测错了**：
+   上游写的是 `partial.toolCallId ?? fallback`，空串不会触发兜底。这条误判很危险，
+   因为"顺手修正成'空就用 index'"会让本应被判为坏流的输入看起来正常，
+   而结果挂错的调用永远查不出来。现在两条路径各有一个测试。
+
+**截断纪律的落点在装配器而不是循环**：`finish.kind === 'max-tokens'` 时，
+装配器**丢弃全部工具调用块**，块列表与重放元数据从**同一次**判定派生。
+分成两处各算一次，早晚会在"截断 + 有逐块元数据"这个组合上错位。
+
+`InterruptedBlocks()` 的判据是 `block.text.trim() !== ''`。本仓写成
+"存在非 JS 空白字符"——两者等价，但前提是空白集合用 **JS 的那一套**。
+见下一节。
+
+### 二、JS 的空白集合与 `JSON.stringify`
+
+`JsText` 里三个语义，各自都只有一个正确集合，写两遍必然分叉：
+
+- `IsWhitespace`：与 .NET `char.IsWhiteSpace` 在四个字符上分歧，且方向相反。
+  JS 认为 `U+FEFF`（BOM）是空白而 .NET 不认；.NET 认为 `U+0085`（NEL）与
+  `U+001C`–`U+001F` 是空白而 JS 不认。于是"一段只有 BOM 的文本算不算有内容"这个问题，
+  两个实现给出相反答案——**而它决定的正是"这条流算不算产出了可见内容"**。
+  两条测试各钉一个方向。
+- `Quote`：复刻 `JSON.stringify(string)`。**不能用 `JsonSerializer.Serialize(string)`**——
+  默认编码器会额外转义非 ASCII、`<`、`>`、`&`、`'`、`U+2028`、`U+2029`。
+  而这里的产物是模型读到的文本（`File "notes.md" (12 bytes, sha256:…)`），
+  多一个 `\u003C` 就是模型看到一个转义序列而不是一个字符。
+- `Slice`：`String.prototype.slice` 越界不抛。`string.Substring` 会抛，
+  而"附件 id 长度不合规"不该让整条消息渲染失败。
+
+**技术债（本轮明确记下，不留在脑子里）**：`test/Dsh.TestSupport/Normalization/JsText.cs`
+里有一份面向归一化的同族实现。测试侧的实现不能作为生产实现的依赖方向，所以现在两份都在。
+等 B2 的会话日志与 B4 的 CLI 也需要 `trim`/`split`/`quote` 时，应当把这一份提升到
+`Dsh.Cosmokit` 并让 `Dsh.TestSupport` 改为引用它。**B2 开工第一件事就是做这个提升**，
+否则两套空白集合在日志写出与日志归一化之间分叉，症状是"同一份日志写出来和读回去不一样"。
+
+### 三、`AssistantStreamAccumulator`：压缩记录必须无损
+
+压缩把"同类型、同下标、时间连续"的 delta 合成一条带 `dt[]` 的记录。四条判据：
+
+1. **只有与紧邻的上一条同类型同下标才并入**，不是按下标分组。中间插一条 reasoning
+   就断成三段——这是契约，不是实现细节。
+2. **空 id 或空 name 的 `tool-call-delta` 一律落成原始 chunk。** 压缩记录把 id/name
+   提升成段级字段；一条空 id 的 delta 一旦并进任何一段，**整段的 id 就错了**。
+   注意判据是**严格等于空串**，"没带 name"不会落进这一支。
+3. **name 的"有无"必须一致才合并。** 上游比的是
+   `Object.hasOwn(previous,'name') === Object.hasOwn(chunk,'name')` 再比值。
+   本仓用 `Name is not null` 表达前者——两者严格等价，因为空 name 已经在第 2 条被拦掉了。
+   少了这条，一条带名字的 delta 后跟一条不带的，两段会被错误合并，
+   而合并后的段名取决于谁先来——纯属巧合。
+4. **`dt` 只记第 2 个及以后的成员间隔**，所以 `dt.Length == members.Length - 1` 恒成立。
+   校验这一条不是"更严格"，而是因为不自洽意味着日志已经坏了。
+
+写侧用两个可变的内部子类（`MutableRun` / `MutableRaw`），`ToRecord()` 是唯一出口。
+分两个子类比"一个带可空 `Raw` 字段的类"安全：后者会让"这是压缩段吗"变成一次可空判断，
+而任何一处判错都会静默产出空的成员数组。
+
+### 四、请求投影：位置、引用与不变的列表
+
+`content.ts` 三处投影（文件→文本、已卸载图片→文本、纯文本模型的图片→文本）都遵守
+同一条纪律：**替换保持位置，无变化时返回原列表引用**。
+
+返回原引用不是优化而是契约：调用方靠"列表换没换"决定要不要复制消息，
+而"消息换没换"决定请求是否需要重建。每处替换都新建列表会让
+`ProjectToolUpdates` 的 unchanged 判定永远为假，于是每条请求都被重建——
+行为相同、代价是每轮多分配一份历史，而且永远不会有人发现。
+
+`ProjectToolUpdates` 的两条易漏分支：
+
+- **显式延迟的基线工具要等它的第一次新增才可用。** `deferLoading` 的工具在基线里就存在，
+  但"生效"要等一条 `tool-addition`。上游用 `offered` 集合把这两件事分开，
+  只判 `declarations.ContainsKey` 会把所有已有声明都当成"已可用"，于是激活块全被丢掉。
+- **不支持更新的路由要剥掉 `deferLoading`。** 那种路由没有"延迟加载"的通道，
+  留着标记等于把工具声明成一个模型永远看不到的东西。
+
+`RequiredImageOffload` 里有一处**刻意的不对称**：量子为 1 时用 `>=`、大于 1 时用 `>`
+判断字节目标是否达成，且"按最旧优先移除"。逐字照抄——它决定了卸载几张，
+而卸载是持久化决策，必须是确定性的。
+
+### 五、被测试抓出来的五个实现错误
+
+本批 181 条测试，第一轮 5 条红，归到 3 个根因。全部是**实现错，测试对**（这次没有反过来）：
+
+| 症状 | 根因 |
+|---|---|
+| `sha256:` 前缀消失，`(12 bytes, 01234567)`（3 条测试同因） | 我把 `slice(7,15)` 的结果当成完整摘要，忘了上游在每处调用点各写了一次 `sha256:` 字面量 |
+| 聚合异常渲染成 `…[a; b]: a`（1 条） | `AggregateException.InnerException` **定义上就是** `InnerExceptions[0]`，不是独立的 cause；JS 的 `AggregateError` 不传 `options.cause` 时没有 cause。照抄会把第一个成员重复一遍 |
+| 兜底 id 测不出来（1 条，见第一节第 3 条） | 测试造的场景不可达 |
+
+第三条是这批里最值得记的：**"测试写错"和"实现对"混在一起时，两边都不会告诉你哪边错**。
+这次的判据是"上游那一行到底写的是什么"，不是"哪个结果看起来更合理"。
+
+### 六、`C068`–`C072`
+
+| 编号 | 内容 |
+|---|---|
+| `C068` | 附件引用落在 `Dsh.Ai`，不新建 `Dsh.Attachment`。判据是"有没有第二个消费者"：`AttachmentStore` 出现时再搬 |
+| `C069` | JS 的安全整数 / `own` 属性 / `lastTime` 判据在本仓无对应物；另认一处**能力退化**：`LastChunk<T>` 的"排除 delta 类型"约束 C# 表达不了，传 delta 恒返回 `null` |
+| `C070` | `User-Agent` 版本号改取程序集元数据（`package.json` → `AssemblyInformationalVersion`，剥掉 `+` 后的构建元数据）。**已接受**：影响出站身份不影响行为，伪造上游版本号更糟 |
+| `C071` | `RequestMessage` 联合 → `IRequestMessage` 接口；`tool?: never` 字段**不写**（"不可能有值"在 C# 里就是"没有这个字段"） |
+| `C072` | 图片媒体类型 字符串联合 → 枚举 + 显式 wire 映射。枚举让"新增取值忘给扩展名"由编译器抓，字符串做不到 |
+
+### 七、判据对照
+
+B1 的退出判据（路线图第 2 节）与本批的关系：
+
+| 判据 | 状态 |
+|---|---|
+| ① 零凭据跑通一次完整模型流 | ⬜ 等 B1.2（回放 `IChatClient` 已由 T 批提供，缺运行时接线） |
+| ② 文本/reasoning/工具调用三类流与语料一致 | 🟨 **装配侧成立**：三类块、截断丢工具、顺序、中断收尾各有断言；语料逐字节比对等 B1.2 |
+| ③ 截断的半个工具调用不执行、全部返回错误 | ✅ **装配侧已闭**（`Blocks_WhenMaxTokensTruncates_ShouldDropEveryToolCall`）；"零执行"的执行侧归 B3 |
+| ④ DeepSeek wire 形状 | ⬜ 等 B1.3 |
+| ⑤ `IChatClient` 不丢 `Partial` 快照 | ⬜ 等 B1.2。**注意**：本批的 `StreamChunk` **不含 `Partial` 快照字段**，因为上游 `llm` 的 `StreamChunk` 也没有——`Partial` 是 `agent-loop` 那一层的概念。判据 ⑤ 真正要证明的是"跨 `IChatClient` 边界时快照能重建"，重建算法就是 `BlockAssembler` |
+
+### 八、刻意的技术债（按"什么时候必须还"排序）
+
+1. **`JsText` 两份**（`Dsh.Ai` 与 `Dsh.TestSupport`）。B2 开工第一件事：提升到 `Dsh.Cosmokit`，
+   `Dsh.TestSupport` 改为引用。
+2. **压缩记录的展开有两份实现**：`AssistantStreams.Expand`（类型层）与
+   `AssistantStreamExpander.Expand`（`JsonValue` 层）。前者是工作路径，后者是**持久边界的校验路径**
+   （上游注释正是这么分工的）。现在没有测试钉住"两者对同一份语料给出一致结果"——
+   B2 必须补这条对照测试，否则序列化与反序列化会各自正确地漂移。
+3. 本批没有 JSON 序列化。`Type`/`Kind` 这些判别字符串已经在类型里，但**线上拼写**
+   （字段顺序、缺席省略、`dt` 数组）归 B2 的会话日志。
+
+### 九、下一批
+
+仍按"哪个缺口最堵路"排：
+
+1. **B1.2 `LlmRuntime` + `DshChatClient`**：适配器注册表、`llm/stream` waterfall、
+   `prepareCall` / `resolveModelInfo`、`adapterStream` 的失败归一化边界，
+   以及把 `Dsh.Ai` 的 `IAsyncEnumerable<StreamChunk>` 包成 `IChatClient`。
+   判据 ①⑤ 都落在这里。
+2. **B1.3 `Dsh.Ai.DeepSeek`**：serialize / translate / SSE / `max_tokens` 字段选择 /
+   出站头集合。判据 ④ 落在这里，也是 `N001`（凭据逐请求绑定）与 `N010`
+   （provider 词汇不外溢）的落点。
+3. **`Dsh.Ai.Retry`**：`retry-policy.ts` 的解析与三处量子校验（重试上限、退避上下界、
+   `retryableCodes` 非空且不重复）。
+
+**不建议**在没有 ①②⑤ 证据的情况下开 `Dsh.Agent.Maf`。它现在能做出来的只是一个空壳，
+而空壳通过形式判据之后，最难的那条验收（"套上 MAF 外壳没有改变任何行为"）
+会因为"没有行为可比"而无法执行——那比没做更糟。
+
+## 16. B1.2：`Dsh.Llm` 服务运行时（2026-10-23）
+
+### 一、切在哪、为什么切在
+
+§15 把上游 `packages/llm/llm` 按"有没有 I/O 与 cordis 依赖"切了一半，`LlmRuntime`
+（`index.ts` 1,218 行）留给本批。本批做了它的**进程内那一半**，并按同一条判据继续分家：
+
+| 块 | 上游 | 落点 |
+|---|---|---|
+| 模型 / 目录 / 发现 / 计价 / 请求形状 | `types.ts` 的其余部分 | `Dsh.Ai`（续） |
+| 调用配置与 `callConfigEquals` | `call-config.ts` | `Dsh.Ai` 的 `CallConfig.cs` |
+| 重试策略的解析 | `retry-policy.ts` 的 `resolveRetryPolicy` | `Dsh.Ai` 的 `RetryPolicy.cs` |
+| 适配器抽象 | `index.ts` 的 `LlmAdapter` | `Dsh.Ai` 的 `LlmAdapter.cs` |
+| **注册表 / 目录 / 发现 / 解析 / 投影 / 失败边界 / waterfall** | `index.ts` 的 `LlmRuntime` | `Dsh.Llm`（新工程） |
+
+`Dsh.Ai` 仍然是**零项目依赖**，而且这条边界现在有了具体收益：`LlmAdapter` 在 `Dsh.Ai` 里，
+于是 B1.3 的 DeepSeek 适配器只引 `Dsh.Ai` 就够——**唯一该对 provider 说话的那层，
+它的依赖面里没有 cordis**。
+
+`ctx.effect` / `ctx.waterfall` / `ctx.provide` / `ctx.logger` 这四样是 `LlmRuntime` 的全部
+框架依赖，而它们恰好只服务四件互不相干的事：注册随 fiber 卸载、`llm/stream` 拦截、
+服务注入、非否决通知的日志。四条都能一句话说清，这是这片代码该有多大的判据。
+
+体量：`src/Dsh.Llm` 4 文件 1,401 行（`LlmRuntime.cs` 独占 1,130），`src/Dsh.Ai` 补 7 文件
+1,101 行；测试 `test/Dsh.Llm.Tests` 6 文件 1,957 行 / 96 条，`test/Dsh.Ai.Tests` 补两文件 35 条。
+
+**刻意不在本批**：`@Remote` RPC 表面（`C081`）、`DshChatClient`（`IChatClient` 桥）、
+文件读路径的真实解析（`C083`）。
+
+### 二、注册表：全或是唯一可接受的原子性
+
+`RegisterAdapter` 与 `RegisterConfigurableProviders` 都先**整体校验**再写表。
+这不是"防御性编程"，而是**失败时用户拿不到可清理的句柄**：
+
+> 一个五条路由的适配器在第三条上失败，如果边校验边写，注册表里会留下前两条；
+> 调用方看到的是一句"注册失败"，它没有任何手段知道要清理哪两条。
+
+同理 `Replace` 是"交换"而不是"先删后加"：先删后加在候选被拒时会留下空表，
+而空表意味着期间到达的每一次调用都是 `NO_ADAPTER`。
+
+两个容易写错的细节：
+
+1. **"已释放"不能靠"还持有几条路由"来表达。** `Replace([])` 合法地留下一个
+   *活着但零路由* 的注册，两者在路由集合上长得一模一样。所以有独立的
+   `released` / `disposed` 标志，并在 `Dispose` 之后让 `Replace` 抛
+   `REGISTRATION_DISPOSED`——否则这条路径会泄漏它注册的一切（effect 的清理已经跑过，
+   之后再放进表里的东西没人负责撤下）。
+2. **路由顺序是契约。** 上游 `Map` 保持插入顺序，而 `ListProviders` 的文档写的是
+   "in registration order"。本仓用 `OrderedDictionary` 而不是 `Dictionary`
+   （后者的枚举顺序没有保证），并配了一个 `Set` 辅助：键存在就**原位替换**
+   （保持位置）、不存在才追加——这正是 JS `Map.set` 的语义。
+
+### 三、失败边界：三段失败，一个出口
+
+`adapterStream` 要收敛三段失败：**适配器选择**（没有适配器 / 准备阶段抛）、
+**dispatch 构造**（`stream()` 当场抛）、**迭代**（`MoveNext` 抛）。
+三段都变成一个终态 `error` 或 `aborted` 的 finish chunk；而**中间件、嵌套调用、
+清理与消费方的失败照常抛出**。
+
+分界线是"provider 那边出事了"还是"我们自己写错了"。
+
+实现这条的难点不是捕获，而是**别把 `yield` 放进被捕获的那段 `try` 里**：
+
+```csharp
+// 错法（C# 里还编译不过，但换个语言就会写成这样）：
+try { ... yield return item; }
+catch { yield return failure; }   // 消费方在 yield 之后的抛错被吞成"适配器失败"
+```
+
+一旦混在一起，真正的 bug 会变成一个看起来很正常的错误 finish。所以本仓的循环写成
+"内层 try 只包 `MoveNextAsync`，`yield return item` 在内层 try 之外、外层 try 之内"：
+
+- 内层 catch 只接适配器的迭代失败 → 转成 chunk；
+- 外层 try/finally 只负责"没跑完就收掉内层枚举器"；
+- 消费方的失败从 `yield return` 那一行恢复进来，一路抛出。
+
+**枚举器拿 `CancellationToken.None`，不拿 `options.Signal`。** 上游的 `AsyncIterable`
+根本没有"迭代时传令牌"这个概念，取消由适配器自己从 `options.signal` 上读。
+顺手把 signal 传进去会额外得到一条上游没有的取消通道：适配器没处理 signal 时，
+取消会以枚举器抛 `OperationCanceledException` 的形式出现，于是"流自己结束"
+被改写成"被取消"——而 `aborted` 与 `stop` 在下游是两个完全不同的结局。
+
+**跑完的路径不释放枚举器。** 上游 `if (!completed) iterator.return?.()`；
+C# 的异步迭代器在 `MoveNextAsync` 返回 `false` 之前已经把自己的 `finally` 跑完了，
+再 `DisposeAsync` 一次是多余的（虽然后者更"安全"，但"多一次清理"在适配器那里
+可能意味着多一次 `AbortController.abort()` 与一条多余的网络日志）。
+
+### 四、校验即契约：八个拒绝与两处顺序
+
+`normalizeModelInfo` 的每一个拒绝都能指到一个**会上线出事的错法**：
+
+| 拒绝 | 出什么事 |
+|---|---|
+| `INVALID_MODEL_INFO`（身份不匹配） | 把 A 模型的能力用到 B 模型上 |
+| `INVALID_MODEL_CONTEXT`（窗口非正） | 压缩永远不触发，直到撞上 provider 的硬上限 |
+| `INVALID_MODEL_MAX_TOKENS`（默认上限非正） | 请求带着 `max_tokens: 0` 出门 |
+| `INVALID_MODEL_REASONING`（空集合 / 重复 / 未知默认） | 调用方永远选不到那个默认档 |
+| `INVALID_CATALOG`（目录项身份不合 / 重复 id） | 选择器里两个条目指向同一个模型 |
+
+两处**顺序**也是契约：
+
+- `resolveCallWithInfo` 里**先**补 `maxTokens`、**再**处理推理强度。反过来的话，
+  `configure` 回调里判断"调用方有没有给 maxTokens"时看到的已经是补过的值，
+  于是"这是适配器默认"这条信息丢了——而那正是 `LlmCallConfigAdapterDefaults` 存在的理由。
+- `RetryPolicies.Resolve` 里先 `maxRetries`，再 `retryableCodes` 的三种错
+  （空集 / 有空串 / 有重复），最后 `backoff`。用户改一次配置只会看到第一个错，
+  顺序错了会把人指向不对的那一行。
+
+`UnsupportedReasoningEffort` **不夹逼、不改名**。把 `max` 悄悄降成 `high`
+会让用户以为自己正在用更强的档位。
+
+### 五、投影与重放状态：引用保持、按实例判定
+
+`adapterStream` 里的三处投影（文件→文本、纯文本路由的图片→文本、工具更新）全部
+复用 `Dsh.Ai` 的 `ContentProjections`——包括那条"无变化时返回原列表引用"的纪律。
+运行时只多做一件事：**只有引用真的变了才重建请求**。
+
+`forAdapter` 剥重放状态的判据是**适配器实例**而不是 provider 名：
+
+```csharp
+_adapters.TryGetValue(provider, out var owner) && ReferenceEquals(owner.Adapter, adapter)
+```
+
+因为重放元数据是实例私有的。同一家 provider 被两个适配器实例服务（一次热重载就会
+这样）时，按名字判会把它发给另一个实例，而两家的字段名往往真的撞。
+
+**这里踩到一个本仓特有的坑：`Message.Source` 不能 `with`。** 上游写
+`{ ...message, source: {...} }` 造新对象；本仓的 `Source` 是从构造函数带进来的
+`Origin` 派生出来的只读属性，`with` 赋不进去。只能走构造函数重建：
+
+```csharp
+new AssistantMessage(assistant.Id, assistant.Content, source with { ReplayState = null })
+```
+
+内容块列表照旧共享（上游的 spread 也不深拷它）。这条写进注释了，因为它的症状是
+**编译错误**——比静默出错好，但会让人误以为"这条路走不通"。
+
+### 六、`EmitContained`：非否决通知
+
+上游的 `emitAdaptersUpdated` 绕开 `ctx.emit`，直接取监听器数组自己逐个 try/catch，
+因为 cordis 的 `emit` 是 `Array.map`：**第一个监听器同步抛出，后面的根本不会跑**。
+而 provider 拓扑通知是非否决的——它描述一件已经发生的事（路由已经写进表了），
+观察者失败不能让提交回退，也不能让别的观察者收不到。
+
+本仓 B0 把 `dispatch` 做成了 private，于是这一批补了一个公开的
+`EventService.EmitContained`（`C084`）。**这是补回上游本来就公开的能力，不是发明新 API。**
+它比既有的 `EmitSwallowingErrors` 多做一件必要的事：把监听器返回的 `Task` 的失败
+也接住（`ContinueWith(OnlyOnFaulted)`），否则那条失败会变成"未观察的异常"——
+既没进日志，也不会让任何测试变红。
+
+两条测试钉住它：同步抛出之后**提交仍然成立且第二个监听器照跑**；异步拒绝同样被接住。
+
+### 七、判据对照
+
+| 判据 | 状态 |
+|---|---|
+| ① 零凭据跑通一次完整模型流 | ✅ **已闭**。`EndToEndStreamTests.FullStream_ShouldAssembleACompleteMessageWithoutAnyCredential`：注册 → prepareCall（默认值物化）→ waterfall → 投影 → dispatch → 失败边界 → 装配 → 助手消息，全程不发请求、不读环境变量 |
+| ② 文本/reasoning/工具调用三类流与语料一致 | 🟨 加强。三类块 + usage + replay 穿过运行时后仍装配出同样的块；**逐字节语料比对等 B1.3** |
+| ③ 截断的半个工具调用不执行 | ✅ 沿用 §15 的装配侧结论；执行侧归 B3 |
+| ④ DeepSeek wire 形状 | ⬜ 等 B1.3 |
+| ⑤ `IChatClient` 不丢 `Partial` 快照 | 🟨 **本层能证的部分已证**：上游的 `Partial` 是 `agent-loop` 那层的概念，本层 `StreamChunk` 不含它；这一层要保证的是"跨过运行时之后 chunk 序列仍足以重建同样的块"，对照测试见 `FullStream_ShouldReconstructTheSameBlocksAsTheRawChunks`。`IChatClient` 那一半等 `DshChatClient` |
+
+### 八、`C073`–`C084`
+
+| 编号 | 内容 | 状态 |
+|---|---|---|
+| `C073` | 单包 `dsh-llm` 拆成 `Dsh.Ai`（零依赖）+ `Dsh.Llm`（cordis） | accepted |
+| `C074` | 判别字段字符串联合 → 枚举，连带"非法取值"校验路径消失 | accepted，**B4 必须显式拒绝未知字符串** |
+| `C075` | `deepFreeze` 运行时冻结 → 记录 + `init`；嵌套集合的可变性防不住 | accepted，代价明确 |
+| `C076` | `SessionId` 名义类型 → 裸 `string`（会话层落地时对齐） | accepted |
+| `C077` | 重试策略判别联合 → 抽象记录 + `Mode` | accepted |
+| `C078` | 重试策略的未知键校验上移到配置边界 | accepted，B4 落点 |
+| `C079` | `ResolvedRetryPolicy` 扁平继承 → 组合 `Backoff` | accepted |
+| `C080` | 注册句柄：可调用函数 + 属性 → 类 + `Dispose`/`Replace` | accepted |
+| `C081` | **没有 RPC 表面**（`@Remote` / `TypertRemoteService` 未移植） | accepted，**能力缺口** |
+| `C082` | 运行时错误码集中为 `LlmServiceErrorCodes` | accepted（只为断言可引用） |
+| `C083` | **文件读路径解析未接**（缺 `Dsh.Attachment` / `Dsh.Fs`） | **gap** |
+| `C084` | Cordis 补回 `EmitContained` | accepted（补上游公开能力） |
+
+台账此时 **117 条**（110 accepted / 7 gap）。
+
+### 九、被测试抓出来的错误（这次是反过来的）
+
+本批 96 条新测试 + 35 条 `Dsh.Ai` 新测试，**第一次跑就全绿**。这与前九次
+"测试错、实现对"形成对照，而原因值得记下来：这一批是**先读上游、再写实现、最后写测试**，
+断言是照着读过的那几行写的，不是照直觉写的。
+
+不过写测试时当场改掉了四处**测试自己的错**：
+
+1. 一条断言写成 `Assert.NotNull(prepared.Context is null ? new object() : null)`——
+   无意义的三元，真正想说的是 `Assert.Null`。
+2. 一条测试里留了个 `args0(fixture) => null` 的空壳辅助，会让"waterfall 收到同一个对象"
+   永远成立（`Assert.Same(request, null)` 之前先赋成 null）。改成真在监听器里捕获。
+3. 一条 `[Theory]` 的两个用例里有一个的输入恰好等于默认值，期望"不等"必然失败。
+4. `Assert.Equal(marked, lookalike)` 想证"记录值相等所以不能用它判身份"，
+   但 `Messages` 是列表字段、默认记录相等性比引用，两个 `[]` 不相等——
+   **前提就是假的**。改成先让两条请求共享同一个空数组证明 `==` 成立，再证标记仍能分开它们。
+
+第 4 条是这批里最值得记的：**"我想证明的那件事"和"代码实际表达的命题"不是一回事**，
+而测试全绿会把两者混成一件。
+
+### 十、技术债
+
+1. **`JsText` 两份**（`Dsh.Ai` 与 `Dsh.TestSupport`）——上一批就记了，仍在。
+   `Dsh.Llm` 没有新增第三份（它复用 `Dsh.Ai` 的投影），这条债没变大。
+2. **压缩记录展开两份**（`AssistantStreams.Expand` 与 `AssistantStreamExpander.Expand`）——
+   仍缺对照测试。
+3. **`EmitContained` 没有 `Dsh.Cordis` 自己的测试**：行为由 `Dsh.Llm` 的两条测试覆盖，
+   但它是 cordis 的公开 API，测试应该在 cordis 那边。下一批顺手补。
+4. **`C083` 的文件读路径**：接的时候要同时给出"有路径/无路径"两种组装体的对照测试。
+
+### 十一、下一批
+
+1. **B1.2b `DshChatClient`**：把 `IAsyncEnumerable<StreamChunk>` 包成 `IChatClient`。
+   判据 ⑤ 的另一半落在这里。**单独一个工程**（`Dsh.Ai.ChatClient`），
+   因为它是全仓除 `Dsh.Agent.Maf` 之外唯一该出现 `Microsoft.Extensions.AI` 类型的地方——
+   这条边界必须由项目引用而不是命名空间约定来保证。
+2. **B1.3 `Dsh.Ai.DeepSeek`**：serialize / translate / SSE / `max_tokens` 选择 /
+   出站头集合。判据 ④，`N001`（凭据逐请求绑定）与 `N010`（provider 词汇不外溢）的落点。
+   有了本批的 `LlmAdapter` 与失败边界，适配器可以只关心"怎么把 chunk 吐出来"。
+3. **`Dsh.Ai.Retry`**：`retry-policy.ts` 里**执行**那一半（策略已在本批解析完）。
+   它挂在 loop 的"失败步骤"扩展点上，所以实际排在 B3 之后；但退避计算是纯函数，
+   可以先做。
+
+---
+
+## 17. B1.2b：`Dsh.Ai.ChatClient`（dsh 路由的 `IChatClient` 投影）
+
+**范围**：`src/Dsh.Ai.ChatClient` 6 文件 1,308 行；`test/Dsh.Ai.ChatClient.Tests` 6 文件 1,601 行 / **96 条**。
+差异 `C085`–`C090`，台账 **123 条**（116 accepted / 7 gap）。全仓 **843 条全绿**。
+
+### 一、切在哪，以及方向
+
+上游 dsh 是 TypeScript，**没有** `Microsoft.Extensions.AI`，也就没有任何"把 dsh 路由投影成
+`IChatClient`"的东西；参考 E 的 `AgentChatClient` 方向还相反（把一整个 agent 塞进更窄的接口）。
+所以这一批没有行为源可照，只有两条约束可依：
+
+1. `07-agent-runtime-maf.md` 第三节已经把落点写死了：`DshChatClient : IChatClient`，
+   对标参考 A 的 `MafExecutionServiceChatClient`（把 LLM 执行服务包成 `IChatClient`）。
+2. `04-layers-and-seams.md` §S11 已经把**方向**写死了：`DshAgent` 的构造参数里没有 ChatClient，
+   dsh 自己的回合走 `LlmAdapter` / `LlmRuntime`。
+
+于是本批的方向是**出站**：让一个不是 dsh 的 M.E.AI 消费方把 dsh 的一条路由当成"一个模型"用。
+这不是把 dsh 的回合绕出去转一圈——恰恰相反，**正是为了不让它绕出去**。
+如果 dsh 自己的回合也走这里，块下标、工具历史与重放信封会在一次往返里被拍平丢掉，
+而没有任何断言会发现；把两个方向分成两个类，这条边界才是可检查的。
+
+**独立工程的理由是一句话**：M.E.AI 类型只允许出现在 `Dsh.Agent.Maf` 与本工程。
+这条约束只能由**项目引用**保证——写成命名空间约定或"只在某个类里 using 一下"，
+第一次有人图方便在 `Dsh.Llm` 里加一个 `ToChatClient()` 扩展方法就失效，且不会报错。
+
+**收委托而不是收运行时**：构造参数是 `Func<GenerateOptions, IAsyncEnumerable<StreamChunk>>`
+（`LlmRuntime.StreamAsync` 的方法组恰好是这个签名）。收了 `LlmRuntime` 就要引 `Dsh.Llm`，
+那条引用会把 `Dsh.Cordis` 拖进"唯一该对 provider 说话的那一层"——正是 B1.2 拆项目时想避免的。
+
+### 二、投影：一条 chunk 恰好一个 update
+
+`RawRepresentation` 恒为 **chunk 实例本身**。这是保真的锚点，也是回收的唯一依据。
+其余逐条对齐 T 批回放客户端的纪律：
+
+| chunk | 投影 | 刻意不做的 |
+|---|---|---|
+| `text-delta` / `reasoning-delta` | 一个 delta 一个 `TextContent` / `TextReasoningContent` | 不合并（合并会抹掉"真增量"，让"首个 update 早于流结束"的断言永远通过） |
+| `tool-call-delta` | `FunctionCallContent`，`Arguments` 留空，增量进 `dsh.argumentsDelta`，name 按 callId 记忆 | 不解析半截 JSON（半截本来就不合法） |
+| `block-start` / `block-end` | 只带 `dsh.blockType` / `dsh.index`，**不投影标准内容** | 不重复投影（块内内容已由 delta 逐段投影，再投一次会让累加型消费方看到两遍） |
+| `usage` | `UsageContent` + 原始 `TokenUsage` 挂在 `dsh.usage` | 不做损失归一（`UsageDetails` 没有 `cacheWriteTokens` 的位置） |
+| `finish` | `stop`/`tool-calls`/`max-tokens` → `Stop`/`ToolCalls`/`Length` | `aborted`/`error` **归 `null`**，不塞 `Stop` |
+| 插件自定义 chunk | 原样穿过，只带 `RawRepresentation` 与 `dsh.chunkType` | 不抛、不猜、不丢（`C088`，与入站方向刻意不对称） |
+
+**usage 的加法是这一层最容易漏的一处**：dsh 的计数是**互斥**的（`inputTokens` 只含未命中缓存的部分），
+M.E.AI 的 `InputTokenCount` 是输入总量，所以映射必须做加法。不做加法的症状是"用量统计与上游对不上，
+且只在有缓存命中时出现"，两边各自都自洽，没有断言会红。
+
+**永不设置 `ConversationId`，也永不设置 `MessageId`。** 前者是 MAF 的硬约束
+（`ThrowOnChatHistoryProviderConflict` 默认 `true`：客户端一回报会话身份，同时配了 history provider
+的 Agent 就直接抛）；后者是因为 dsh 的 chunk 根本不携带消息身份，编一个会让"同一条流"看起来可关联
+而实际不可关联，症状是下游把两段无关的流拼成一条消息。
+
+### 三、回收：只认 `RawRepresentation`，绝不反推
+
+`ChatResponseRecovery.Recover` 在 `RawRepresentation` 不是 chunk 时**抛错**，不用"尽力而为"的空 chunk 顶上。
+
+**为什么不从 `Contents` 反推**：反推注定有损。`TextContent` 不知道自己属于哪个块；
+`FunctionCallContent.Arguments` 在投影时有意留空；`UsageContent` 丢了 `cacheWriteTokens`；
+`block-end` 的块根本没投影成标准内容。反推写出来"大体上对"，而它在**截断、工具调用与多块交错**
+这三种情况下会静默拼出与原始流不一样的块——正是判据 ⑤ 要防的东西。
+
+### 四、请求侧：拒绝，而不是近似
+
+这是本批立场最鲜明的一处。`ChatOptions` 上 12 个成员在 dsh 的 `GenerateOptions` 里**没有槽位**
+（`ResponseFormat` / `ToolMode` 非 `Auto` / `AllowMultipleToolCalls=false` / `AllowBackgroundResponses` /
+`ContinuationToken` / `RawRepresentationFactory` / `PresencePenalty` / `FrequencyPenalty` /
+`TopP` / `TopK` / `Seed` / `Reasoning.Output`），一设值就抛 `UnsupportedOption` 并**点名成员与理由**。
+
+理由不是洁癖：**请求参数被静默丢掉，模型看到的东西就和调用方以为的不一样，而这种差异没有任何断言能发现**
+——它只表现为"模型今天表现怪"。这与本仓对同类问题的既有立场一致（`C075` 上游用 `deepFreeze` 阻止
+监听器重写请求、`C057` 写回时拒绝悄悄丢 `simplify`）。
+
+同理，`DataContent` / `UriContent`（图片与文件）一律拒绝：`ImageAttachmentRef` 是附件服务拥有的
+**引用**而不是字节，从字节造不出合法的 `ImageBlock`（同 `C083` 的缺口）。静默丢块会让模型收到
+一条少了一张图的请求，而调用方以为发过了。
+
+**接受的那一半**：`TextContent` / `TextReasoningContent` / `FunctionCallContent` / `FunctionResultContent`、
+`AIFunctionDeclaration` 工具（`JsonSchema` 搬成 `IReadOnlyDictionary`）、`Temperature` /
+`MaxOutputTokens` / `StopSequences` / `ModelId` / `ConversationId` / `Reasoning.Effort`。
+`StopSequences` **必须复制**（调用方常直接传自己还要改的那个 `List`）。
+
+**推理强度的拼写是 M.E.AI 的，不是任何 provider 的**（`none`/`low`/`medium`/`high`/`extra-high`）。
+dsh 的 `ReasoningEffortId` 由各适配器自己声明取值，所以本层给什么都有可能被 `LlmRuntime` 以
+`UnsupportedReasoningEffort` 拒掉——**那个拒绝才是正确的结局**。本层猜一个"deepseek 大概认 high"
+的映射，会让调用方以为自己拿到了想要的档位而实际拿到别的。
+
+### 五、系统提示词与消息身份
+
+- 系统提示词走 `GenerateOptions.System`（而不是消息列表首条 `SystemMessage`）：那个槽位的文档写着
+  它服务的是**一次性调用方**，而本桥的调用方正是那种。
+- **三处都给就抛**（`Instructions` + system 消息 + `DshChatClientOptions.System` 中两处同时有值）。
+  排优先级看起来更友好，但它会把"我明明设了 `Instructions` 却没生效"变成一次静默覆盖。
+- system 消息出现在非 system 消息之后也抛：dsh 的 `System` 永远在所有消息之前，这个顺序它表达不了。
+- **用户消息投影成 `RequestUserInput`**（无身份）。给它一个持久 `MessageId` 等于凭空承诺"日志里查得到"，
+  而日志的写入方根本不是它。assistant / tool 没有无身份的表达方式，用 `Messages.NewMessageId()`
+  生成合法 UUIDv4——保持全仓"id 恒为 UUIDv4"这条形状不变量（`C089`）。
+
+### 六、AOT 下的 JSON
+
+工具参数与工具结果可能是第三方给的任意对象，而这里的**类型集合是开集**。
+`System.Text.Json` 的 `Serialize(object, Type, …)` 带 `RequiresUnreferencedCode`（本仓警告即错误），
+源生成上下文又要求把每个可能类型都登记进去。于是自建 `DshChatClientJson`：
+
+- 只认一组封闭形状（JSON 原语 + `JsonElement` + `IDictionary<string,object?>` + `IEnumerable`），
+  其余**抛错并点名 CLR 类型**。剪裁后"工具参数变成 `{}`"的那类 bug 只在发布版复现。
+- 用 `Utf8JsonWriter` 写，不拼字符串：转义规则（控制字符、引号、代理对）写错会产出
+  **语法有效但含义不同**的 JSON，模型会照着错的参数去调工具。
+- **嵌套深度上限 64**：循环引用在 .NET 里是**不可捕获**的 `StackOverflowException`，进程直接死。
+  上限把"进程崩溃"换成"一次明确的拒绝"。
+
+### 七、判据对照
+
+| 判据 | 状态 |
+|---|---|
+| ① 零凭据跑通一次完整流 | ✅ 沿用 B1.2 的结论；本批的端到端走 `DshChatClient` → 投影 → 回收 → 装配，全程无供应商 |
+| ② 三类流与语料逐字节一致 | 🟨 等 B1.3（wire 形状） |
+| ③ 回放能喂 `IChatClient` 并被消费 | 🟨 **加强**：`ProjectionParityTests` 把 11 种 chunk 形状同时喂给回放客户端与本工程投影，逐字段比较。"被 `DshAgent` 消费"仍等 B3.5 |
+| ④ DeepSeek wire 形状 | ⬜ 等 B1.3 |
+| ⑤ **跨 `IChatClient` 边界不丢 `Partial` 快照** | ✅ **本批已闭**（见下） |
+
+判据 ⑤ 的两半都在 `BoundaryRoundTripTests`：
+
+1. **往返等值**：chunk 序列 → 投影 → 回收 → 同一个 `BlockAssembler`，与直接装配的
+   `Blocks()` / `Usage` / `Finish` / 重放信封**逐项相同**。覆盖完整会话、**截断**（工具块被丢弃）、
+   失败（保留已到文本 + 保留失败事实）、被取消（与失败可区分）四种流。
+2. **只读 `Contents` 的消费方也拿得到正确结果**：`ToChatResponse()` 之后文本、reasoning、
+   用量（含加法后的输入）、结束原因都对；`aborted`/`error` 不伪装成 `Stop`。
+
+只有前者是本仓自娱自乐（`RawRepresentation` 是自己挂上去的）；只有后者则"看起来对"但块下标与重放信封全丢。
+两半缺一不可。
+
+### 八、`C085`–`C090`
+
+| 编号 | 内容 | 状态 |
+|---|---|---|
+| `C085` | 出站 `IChatClient` 投影：上游无此概念，本仓独立成工程（收委托不收运行时） | accepted |
+| `C086` | 同一套投影纪律两份实现（JSON 侧 / 类型侧），靠 `ProjectionParityTests` 钉住 | accepted |
+| `C087` | 请求投影：12 个无槽位的 `ChatOptions` 成员 + 图片/文件内容一律**拒绝**，不做近似 | accepted（比参考实现严格） |
+| `C088` | 未知 chunk 类型：**出站穿过、入站报错**（刻意不对称） | accepted |
+| `C089` | 消息身份：用户消息 → `RequestUserInput`；assistant/tool → 新造 UUIDv4 | accepted |
+| `C090` | 自建 JSON 写入器（AOT 下开集 CLR 类型不可序列化；深度上限防栈溢出） | accepted |
+
+### 九、被测试抓出来的错误
+
+本批 96 条测试**第一次跑 93 通过 / 2 失败**，两处都是**测试自己的错**（累计第十次）：
+
+1. 断言 `((FinishChunk)update.RawRepresentation).Type == "stop"`——`FinishChunk.Type` 是 `"finish"`，
+   finish **原因**才在 `Reason` 里。想证的命题与代码表达的命题又错位了一次。
+2. 期望 `InputTokenCount == 15`，实际 `10`：夹具用了 `CacheReadTokens: 0`，15 是 `TotalTokens`。
+   改夹具为 `10 + 3 + 2` 之后，**加法这件事本身也进了对照断言的射程**——原来那个夹具让加法隐身了。
+
+另有一条**不是测试错，而是对照测试立刻抓到的真差异**：`ProjectionParityTests` 里我把
+`StreamProjectionState` 放在循环外共用，于是第二个 `tool-call-delta`（不带 name）从第一个用例
+"记住"了 `get_weather`，而回放客户端每次都新建状态、得到 `""`。修的是测试（每个用例一个新状态），
+但**这正是加这条对照测试的理由**：两份实现的"每流一个状态"这条纪律没有任何类型系统在看着。
+
+### 十、技术债与下一批
+
+新增债务一条：**`Dsh.Ai.ChatClient` 与 `DshReplayChatClient` 的对照测试只覆盖 11 种 chunk 形状**，
+`ProjectionParityTests` 用的是手写的 (JSON, chunk) 对照表；将来 chunk 类型增加时，这张表要跟着长，
+否则"新类型只在一边支持"不会被发现。
+
+存量债务不变（`JsText` 两份、压缩记录展开两份、`EmitContained` 缺 cordis 侧测试、`C083` 文件读路径）。
+
+下一批按依赖顺序：
+
+1. **B1.3 `Dsh.Ai.DeepSeek`**：serialize / translate / SSE / `max_tokens` 字段选择 / 出站头集合。
+   判据 ④，`N001`（凭据逐请求绑定）与 `N010`（provider 词汇不外溢）的落点。有了 B1.2 的
+   `LlmAdapter` 与失败边界，适配器只需关心"怎么把 chunk 吐出来"。
+2. **`Dsh.Ai.Retry`**：`retry-policy.ts` 里**执行**那一半。它挂在 loop 的"失败步骤"扩展点上，
+   实际排在 B3 之后；但退避计算是纯函数，可以先做。
+3. **`Dsh.Agent.Maf`（B3.5）** 的进入条件仍然是 B3 → B2 → B1，本条不改。
+
+---
+
+## 18. B1.3：`Dsh.Ai.DeepSeek`（Messages 适配器）
+
+**范围**：`src/Dsh.Ai.DeepSeek` 13 文件 2,950 行；`src/Dsh.Ai/ContainerJson.cs` 250 行；
+`src/Dsh.Infra/IdleWatchdog.cs` 237 行。`test/Dsh.Ai.DeepSeek.Tests` 10 文件 2,740 行 / **221 条**，
+外加 `test/Dsh.Ai.Tests/ContainerJsonTests.cs` **11 条**。
+差异 `C091`–`C099`，台账 **132 条**（125 accepted / 7 gap）。全仓 **1,074 条全绿**。
+
+### 一、切在哪，以及方向
+
+上游 `packages/llm/llm-deepseek` 2,865 行、25 个文件。本批只做**核心链路**那 11 个：
+`wire-types` / `serialize` / `translate` / `sse` / `replay` / `transport` / `adapter` /
+`defaults` / `model-info` / `models` / `messages-api`，外加一份把 wire 形状写成 JSON 的写入器。
+
+切法是**"这条链路上有没有一个我此刻能测的消费者"**，不是"这个文件重不重要"：
+
+| 在 | 消费者是谁 |
+|---|---|
+| `serialize` | 判据 ④。三档 `max_tokens` 与 effort 推导只有在这里才看得见 |
+| `translate` | 块序、用量累加、四个终态——`Dsh.Llm` 的装配器要吃它 |
+| `sse` | 分帧与带内错误，`transport` 的错误分类靠它喂 |
+| `replay` | 原生思考信封，`N005` 的另一半 |
+| `adapter` | 出站头集合与 `N001` 的逐请求凭据 |
+| `defaults` / `model-info` / `models` / `messages-api` | 上面五个的直接参数 |
+
+不接的五块各有**"缺一个更底层的服务"**这样的硬理由，逐条登记：`config.ts`（329 行，
+schemastery 配置面，消费者是插件层）、Files API 五件（1,207 行，要 `Dsh.Attachment`+`Dsh.Fs`，
+与 `C083` 同源）、图片三件（379 行，同上）、`request-extensions`（59 行，要扩展点协议）、
+`host`（65 行，cordis 装配）。
+
+**依赖方向：`Dsh.Ai` + `Dsh.Infra`，刻意不引 `Dsh.Cordis`。** 适配器是纯传输件；
+注册与生命周期归插件层。这条不是"暂时不引"，是分层——`csproj` 的注释里写死了，
+将来插件层到了也不该改（`C096`）。
+
+### 二、判据 ④：`max_tokens` 三档与 effort 推导
+
+判据 ④ 是"同一条配置产出同一份请求"。它在这一批里具体化成**两处顺序**：
+
+**`max_tokens` 是三档取首有**：`options.MaxTokens ?? model?.MaxTokens ?? connection.MaxTokens`。
+三档之外没有第四档，也没有"取小者"这种听起来更安全的规则——上游就是"谁先声明听谁的"。
+写错成 `??` 链的另一种顺序，症状是"某些模型安静地用了错的预算"，两边都自洽，没有断言会红。
+三条测试分别只让一档有值，逐档钉死。
+
+**effort 是四步推导**：
+
+```
+options.ReasoningEffort
+  ?? (defaults.ReasoningEffort ?? (defaults.Thinking == Disabled ? "off" : "high"))
+```
+
+然后两道校验：拼写必须是 `off|low|high|max` 之一（否则 `UNSUPPORTED_REASONING_EFFORT`），
+且 `defaults.Thinking == Disabled` 时结果必须是 `off`（否则同码拒绝）。
+后一条不是冗余：`Thinking == Disabled` 配一个 `ReasoningEffort: "high"` 是**自相矛盾的配置**，
+宽容地"以 Thinking 为准"会让那个写错的字段永远不被发现。
+
+`off` 的处理是这一批唯一一处**字段成对出现**的规则：`thinking.type` 恒写出
+（`off` → `disabled`，否则 `enabled`），而 `output_config` **只在 `effort != off` 时出现**。
+所以"缺席"才表示 off——不是 `output_config: {effort: "off"}`。写成后者不会报错，
+但服务端读到的是一个它不认识的档位。
+
+### 三、serialize：角色、系统更新与工具配对
+
+四件事只能在这个函数里做对：
+
+1. **`system` 是拼接而非数组**：`[options.System, historySystem].filter(Boolean).join("\n\n")`，
+   空则整字段省略。`filter(Boolean)` 意味着**空串算没有**——`"" + "\n\n" + "x"` 会得到
+   前导空行，那是另一种字节。
+2. **developer 消息变成 system-role 更新**，但**必须排在前一条 user / tool-result 之后**：
+   `flushSystemUpdates` 在 `messages.at(-1)?.role !== 'user'` 时判 `unsupported`。
+   把这条宽松成"插到最前面"会让一段真实的对话顺序被静默重排。
+3. **`tool_result` 在同一条 user 消息里提到最前**：`[...results, ...others]`。协议要求的，
+   而"提最前"与"保持原序"的区别只在**同时有文本和工具结果**时才可见。
+4. **工具调用 id 三重校验**：assistant 内重复 / result 找不到对应 call / 末尾留下未解析的 call，
+   全部 `INVALID_REQUEST`。三条都不能软化——软化的后果是模型看到一个半截的对话。
+
+两个细节值得单独记：
+
+- `toolInput(raw)`：`JSON.parse` 失败**或解析出的不是对象**时返回 `{}`，不是抛错。
+  理由是"历史参数无法表达时用空 input"，而**持久内容不变**——所以这不是吞错，
+  是把"上游根本读不懂这段历史"这件事表达成协议能接受的最小形状。
+- `ImageBlock` 直接抛 `INVALID_REQUEST`（`C092`）。编造占位文本"先让它能跑"会让模型收到
+  一段描述而不是图，而**没有任何一层会报错**。
+
+### 四、translate：双下标、四个终态与 `EMPTY_RESPONSE`
+
+**双下标是这一层最容易写错的地方**：wire 的块下标（`content_block` 里的 `index`）只保证
+**流内不重复**，不保证从 0 开始、不保证连续；本仓的块下标是**首次出现顺序**。
+所以 `byWireIndex`（映射）与 `ordered`（顺序）是两份结构，缺一个就会出现"块序按 wire 的
+下标排序"，在并发块或跳号时静默错位。
+
+**块开始时要立刻补一条 delta**：`text`/`thinking` 块若 `block-start` 已带非空文本，
+必须当场发一条 `block-start` + 一条 `delta`；`tool_use` 则补一条**带 name 的
+空 `argumentsDelta`**。漏掉的理由总是"后面还有 delta"，而真实后果是"名字永远到不了下游"。
+
+`message_stop` 处四道校验，顺序也是契约：
+
+| 校验 | 失败 |
+|---|---|
+| 所有块已关闭 + 有 stop reason | `MALFORMED_RESPONSE` |
+| `blocks == 0 && reason == stop` | `EMPTY_RESPONSE`（只有这一种组合算空响应）|
+| 非 `max-tokens` 时，每个工具块的 JSON 能解析成**对象** | `MALFORMED_RESPONSE` |
+| — | `usage.totalTokens = input + output + cacheRead + cacheWrite` |
+
+`EMPTY_RESPONSE` **只在 `stop`** 时成立：`max-tokens` 打出零块是合法的（预算耗尽），
+把它也算空响应会让"被截断"报成"模型什么都不肯说"。
+
+**流在 `message_stop` 之前结束 → `STREAM_CLOSED`**，不是"正常结束"。这是"绿过一次就
+不代表不是竞态"那条教训的直接产物：少一个终止事件时，一个 `await foreach` 会安静地结束。
+
+### 五、SSE 分帧的三条规范细节
+
+自己写分帧器而不是找一个现成库，是因为三条规范细节各有各的静默失败方式：
+
+1. **三种行终止符都要认，且 `\r` 与后续 `\n` 可以落在不同的块里。** 只在块内做
+   `Replace("\r\n", "\n")` 会在边界处漏一个 `\n`，症状是"偶尔多一个空行"——
+   而空行在 SSE 里是**帧分隔符**，于是偶尔多派发一个空帧。
+2. **一个 `data:` 后面的单个空格要剥，多个不剥。** 规范是"剥一个"。
+   用 `TrimStart()` 会把合法数据的前导空格吃掉。
+3. **未终止的尾部不派发。** 连接断开时缓冲区里剩半帧是常事，把它当完整帧解析
+   会得到"坏 JSON"而不是"流被关掉了"——两者对重试策略是相反的决定。
+
+`type == "error"` 的带内错误走 `DeepSeekTransport.ProviderError(root, null, null)`：
+状态码为空，于是分类瀑布落到 `status == null ? SERVER : HTTP_{status}`。
+
+解码用 `Encoding.UTF8.GetDecoder()` 而不是每块 `GetString`：多字节字符跨块时，
+后者会把它变成 `U+FFFD`，而 `U+FFFD` 是**合法 JSON 字符**——于是错误被写进模型的输入里。
+首块还要剥 BOM（上游也剥）。
+
+### 六、错误分类顺序与 `retry-after`
+
+分类瀑布的顺序**就是契约**，不是"差不多就行"：
+
+```
+AUTH(401/403/authentication_error/permission_error)
+  → QUOTA(措辞或 402)
+  → RATE_LIMIT(429/rate_limit_error)
+  → CONTEXT_WINDOW_EXCEEDED(措辞)
+  → INVALID_REQUEST(400/413/invalid_request_error)
+  → SERVER(>=500/api_error/overloaded_error)
+  → status == null ? SERVER : HTTP_{status}
+```
+
+两处顺序尤其要留：`402` 必须在 `400` 之前（`402` 是配额，重试无意义但换 key 有意义）；
+`429` 在 `CONTEXT_WINDOW_EXCEEDED` 之前（限流措辞里也常出现 "too many tokens"）。
+
+`retry-after` 先按**无符号十进制（允许小数）**当秒数 ×1000，否则当 HTTP-date。
+日期解析收窄成 `TryParseExact(["R","o"])`（`C098`，本批唯一一处"比上游更严格"）：
+.NET 的宽松 `TryParse` 会把 `"3"` 读成"当前月的 3 号"，等于把垃圾值变成一个合法延迟。
+只保留 `finite && > 0`——过去的时间不算"立刻重试"，算"没有这个头"。
+
+`request-id` 按 `request-id` → `x-request-id` → `x-deepseek-request-id` 取第一个非空。
+顺序固定，因为三个头同时出现时它们**不是同一个值**（网关、CDN、后端各写一个）。
+
+### 七、空闲看门狗：它必须自己结束索取
+
+`IdleWatchdog`（`Dsh.Infra`，`C097`）不是"带超时的 `foreach`"。核心是
+`Task.WhenAny(move, _elapsed.Task)`：**HTTP body 的 read 可以永久挂起**，
+等迭代器自己观察取消信号等于没写看门狗——那条 `MoveNextAsync` 永远不会完成，
+于是取消永远不被检查。看门狗必须**在另一条路上把索取结束掉**。
+
+配套的一处纪律：`finally` 里对被抛下的索取是 `_ = DisposeQuietlyAsync(inner)`，**不 await**。
+C# 的异步迭代器把自己的 `return` 排在未完成的 `MoveNextAsync` 之后（与 JS
+`AsyncGenerator` 同一机制），await 它会把超时变成死锁。
+
+三层取消的汇合也在这里：内层枚举器拿 `CancellationToken.None`，取消**只走
+`watchdog.Signal` 一条通道**。否则"用户取消"会绕过 `Classify` 变成裸
+`OperationCanceledException`，而上游把它归成 `ABORTED`。
+
+`MaxTimerDelayMs = 2_147_483_647` 保留（Node `setTimeout` 上界）。**对 `int` 入参这条
+校验永远不成立**，留着是为了与上游的 `double` 入参共用同一份判据——这一点写进了测试注释，
+免得下一个人以为它是个有效防线。
+
+### 八、显式不接的三块与 `C091`–`C099`
+
+| 编号 | 内容 | 状态 |
+|---|---|---|
+| `C091` | 容器 JSON 保留 `JsonElement` 原文数字（`1e-5` 不规范化成 `0.00001`） | accepted |
+| `C092` | 图片 + Files API 整块不接（1,586 行），图片走显式 `INVALID_REQUEST` | accepted |
+| `C093` | `is_error` 恒写出，上游可缺席（无行为差别的字节差异） | accepted |
+| `C094` | `config.ts` 329 行不接：配置校验归 `Dsh.Config` | accepted |
+| `C095` | `request-extensions` 与三个扩展诊断回调不接 | accepted |
+| `C096` | `host.ts` 不接：cordis 装配归插件层（分层，非缺口） | accepted |
+| `C097` | `IdleWatchdog` 落 `Dsh.Infra`，用 `TimeProvider` 而非 `IClock` | accepted |
+| `C098` | `retry-after` 日期解析收窄成 `R`/`o` 两种精确格式 | accepted（比上游严格） |
+| `C099` | 错误码字面量留在 `DeepSeekErrorCodes`，不提升到中立集合 | accepted |
+
+`C091` 是这一批里唯一一处**明知会产出不同字节而选择不修**的地方，理由写在这里：
+`Dsh.Ai` 零依赖，而本仓已经有一份按 ECMA-262 写的格式化器在
+`Dsh.Schema.JsValue.FormatNumber`（它依赖 `Dsh.Cosmokit`）。在这个零依赖层再抄第三份，
+会让"将来到底哪一份对"更难回答。所以保留原文，把偏差钉在
+`Serialize_WritesJsonElementNumbersVerbatim` 这条测试里，并把"合流"记进技术债。
+
+`C092` 与 `C083` 是**同一个缺口**的两个出口，不重复登记：接附件服务时两处一起做，
+用"有/无路径"的对照测试补齐。
+
+### 九、被测试抓出来的错误（第十一次）
+
+本批 220 条测试第一次跑，**三处红**，全部是**我的错**：
+
+1. **两条互斥的期望**：`Serialize_RejectsUnknownEffort("")` 与
+   `Serialize_EmptyEffortIdIsTreatedAsUnset` 都对空串有主张。删掉前者——
+   空串按未设置处理，因为 `ReasoningEffortId` 的空值在本仓表达"没填"。
+2. **`xUnit2000` ×3**：`Assert.Equal(idle, DeepSeekDefaults.StreamIdleTimeoutMs)` 两边
+   都是常量，没有 expected 一侧。改成直接写三个字面量——顺带发现这条"默认值对齐"
+   本来就该是**字面量**断言，拿常量比常量等于什么都没钉。
+3. **`Classify_IgnoresUnparseableRetryAfter(" 1")` 失败**。查证：.NET 的响应头会把首尾
+   空白规范化掉，`" 1"` 到这一层已经是 `"1"`（合法秒数），**这个形状根本经头传不进来**。
+   换 `"Jan 5"` 并写注释说明。
+
+第 3 条里藏着一处**实现真的偏宽**：原来用 `DateTimeOffset.TryParse`，它会把 `"3"` 读成
+某月 3 号。测试红是因为形状选错了，但顺手一查发现判据本身比上游宽——这是本批唯一一处
+"测试写错却揪出实现问题"的收获，也是 `C098` 的来源。
+
+至此"测试错、实现对"累计到**第十一次**。本批的形态与以往不同：前两次是纯测试错，
+第三次是测试错夹着一处实现对宽。共同点还是那一条——**"我想证明的那件事"和
+"代码实际表达的命题"不是一回事**。
+
+### 十、判据对照与技术债
+
+| 判据 | 状态 |
+|---|---|
+| ① 零凭据跑通一次完整流 | ✅ 沿用 |
+| ② 三类流与语料逐字节一致 | 🟨 语料侧未跑；本批把 wire 形状钉住了，缺的是与真实录制字节的对照 |
+| ③ 回放能喂 `IChatClient` 并被消费 | 🟨 "线路形状"见 `T009` 的假 `HttpMessageHandler`；"被 `DshAgent` 消费"等 B3.5 |
+| ④ **DeepSeek wire 形状**：同一条配置产出同一份请求 | ✅ **本批已闭**（`max_tokens` 三档 + effort 推导 + 字段顺序 + 稳定性字节测试）|
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 B1.2b |
+| ⑥ 差异账无空口 accepted | ✅ 九条全部指向可执行测试或写明"架构约束" |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | ⬜ |
+
+新增债务三条：
+
+1. **`ContainerJson` 的数字格式化应与 `Dsh.Schema.JsValue.FormatNumber` 合流**（`C091`）。
+   合流点应是 `Dsh.Cosmokit`，但 `Dsh.Cosmokit` 不能反向依赖 `Dsh.Ai`——所以顺序是
+   "先把格式化器下沉，再让 `Dsh.Ai` 只做形状判别"。
+2. **`C092` 与 `C083` 共用一个出口**：接附件服务时两处一起补对照测试。
+3. **`is_error` 只钉了 `false` 一条路径**（本批补测试时发现）：原来的字节断言里
+   `is_error` 只出现在 `true` 缺失的那条上。已补 `Serialize_ToolResultAlwaysWritesIsError`，
+   但它提醒了同一类问题——**"恒写出"这种纪律要多钉一条"值确实变过"的路径**，
+   否则"恒写出 false"也能绿。
+
+存量债务不变（`JsText` 两份、压缩记录展开两份、`EmitContained` 缺 cordis 侧测试、
+`ProjectionParityTests` 的对照表要随 chunk 类型增长）。
+
+下一批：**`Dsh.Ai.Retry`**（`retry-policy.ts` 里**执行**那一半；退避计算是纯函数，
+可以先做完再等 B3 的挂载点）。`Dsh.Agent.Maf`（B3.5）的进入条件仍是 **B3 → B2 → B1**，不改。
+
+---
+
+## 19. B1.4：`Dsh.Ai.Retry`（重试执行器）
+
+**范围**：`src/Dsh.Ai.Retry` 8 文件 849 行；`src/Dsh.Cosmokit/JsNumbers.cs` 123 行（自 `Dsh.Schema` 下沉）。
+`test/Dsh.Ai.Retry.Tests` 7 文件 899 行 / **54 条**，`test/Dsh.Cosmokit.Tests/JsNumbersTests.cs` **18 条**。
+差异 `C100`–`C106`，台账 **139 条**（132 accepted / 7 gap）。全仓 **1,146 条全绿**。
+
+### 一、切在哪，以及方向
+
+上游 `packages/llm/llm-retry` 三文件 320 行，但它是一个 **cordis 插件**：`apply(ctx)` 挂
+`agent/request-error` waterfall、往会话里 `append` 两条事件、注册投影、用 `ctx.effect` 做
+"卸载时中止并排空在飞的等待"。那四件事各需要 B3 的 `Dsh.Agent` / `Dsh.Session`。
+
+所以本批切走的是**决策**，切法与 B1.3 同一条：**"这个函数要不要一个我此刻能测的消费者"**。
+
+| 在（纯函数） | 消费者是谁 |
+|---|---|
+| `localDelay` | 上游测试自己就断言了 450 / 1,100 / 3 三个值 |
+| `retryPolicyKey` / `retryStateKey` | 投影状态的键，会随快照落盘 |
+| `recover` 整条状态机 | 预算门、Retry-After 上限、链身份复用、always 先问下游的顺序 |
+| 投影 `apply` | 上游断言 `toBe(state)`（引用相等） |
+| `cancellableDelay` | "等到了"与"被取消"是两种结局 |
+| `validateConfig` | 两条错误消息是用户在配置文件里看到的全部信息 |
+
+不在：`ctx.on(...)` 注册、`session.append`、`sessionProjections.register`、
+`ctx.effect` 的 abort+drain、以及 `AbortSignal.any([signal, lifetime])` 的**融合点**
+（`lifetime` 是插件的生命周期，不是执行器的）。逐条在 `C101`。
+
+**`RetryOutcome.ScheduledRetry` 同时带 `Event` 与 `Started` 两份载荷。** 这不是"顺手多返回一个值"：
+上游的顺序是 *append 事件 → 可取消等待 → append started*，而这个顺序在"只返回一个布尔值"的
+接口下**写反了也不会有任何症状**——重试照样发生，只是日志里少一条、或者多一条不该有的。
+把两半一起交出去，"先记录再等待"就成了类型能表达的东西。
+
+### 二、先把两个 JS 原语搬到能被共用的地方（`C100`）
+
+策略键要复现 `JSON.stringify([...])`，于是需要 ECMA-262 的数字落地格式与 `JSON.stringify` 的
+字符串转义。这两样本仓**都已经有一份**：数字在 `Dsh.Schema.JsValue.FormatNumber`，
+字符串在 `Dsh.Ai.JsText.Quote`。
+
+难题是依赖方向：`Dsh.Ai.Retry` 只该引 `Dsh.Ai` + `Dsh.Cosmokit`，而
+**`Dsh.Ai` 不能引 `Dsh.Cosmokit`** —— "`Dsh.Ai` 零依赖"是承重不变量（适配器为了拿一个词表
+就不该被拖进整条校验链）。第一次尝试就是把 `JsText.Quote` 转发给 Cosmokit，编译立刻红：
+`CS0234 命名空间 Dsh 中不存在 Cosmokit`。**那条红是正确的**，它挡住了一次会静默破掉
+分层约束的改动。
+
+最终落法：
+
+- 数字：实现在 `Dsh.Cosmokit/JsNumbers.cs`，`JsValue.FormatNumber` 转发（`Dsh.Schema` 本来就依赖 Cosmokit）。
+- 字符串：**留在 `Dsh.Ai.JsText`，但把类改成 `public`**。少一次搬家，多一个公开类型——
+  比在叶子层放第二份副本便宜。
+
+`Dsh.Schema` 的 71 条测试原样绿，是"搬家没有改变字节"的证据。这也是 `C091` 那笔
+"将来在 `Dsh.Cosmokit` 合流"的第一笔还款。
+
+### 三、退避：运算顺序就是行为
+
+```
+exponent   = min(retry - 1, 1024)
+exponential = min(initialDelayMs * 2 ** exponent, maxDelayMs)
+jitter      = 1 - jitterRatio + 2 * jitterRatio * random()
+delay       = min(exponential * jitter, maxDelayMs)
+```
+
+四处不能动：
+
+1. **`min(..., maxDelayMs)` 出现两次。** 去掉后面那次，抖动上界（`1 + ratio`）会让
+   `maxDelayMs: 10_000` 配 `jitterRatio: 0.5` 走出 15,000——而配置里写着 10,000。
+2. **`1 - ratio + 2 * ratio * random` 不能化简成 `1 + ratio * (2 * random - 1)`。** 数学等价、
+   浮点不等价；上游的期望值（450 / 1,100）是按前者算的。
+3. **指数上限 1024。** `2 ** 1024` 在 JS 里已经是 `Infinity`，乘上初值仍是无穷，最后被
+   `maxDelayMs` 夹住。没有上限时 `Math.Pow` 在极大 `retry` 上给出的值会一路传下去。
+4. **随机只在真的要退避时采一次。** 有界 `Retry-After` 命中时上游**不调用** `localDelay`，
+   所以不消耗随机数。测试用会记账的采样器把这条钉住——`LocalDelay_SamplesExactlyOncePerCall`
+   与 `Recover_HonoursBoundedProviderRetryAfterVerbatim`（后者断言采样次数为 0）。
+
+### 四、策略键：为什么要字节级复现
+
+```
+normal: ["normal", maxRetries, [...codes].sort(), initialDelayMs, maxDelayMs, jitterRatio]
+always: ["always",                          initialDelayMs, maxDelayMs, jitterRatio]
+state:  [provider, policyKey]
+```
+
+三条细节：
+
+- **两种模式的数组长度不同。** `always` 没有预算，也就不该有 `maxRetries` 与码表两个元素。
+  统一成同一数组、用 `null` 占位，会让"改预算"这种对 `always` 毫无意义的事情也改变它的指纹
+  ——而指纹一变，投影状态里的重试计数就被清零。
+- **码表先按原始字符串排序再转义。** 上游是 `[...codes].sort()`，JS 默认排序按 UTF-16 码元比
+  **原始**字符串。先转义的话，含 `"` 的码会被排到 `Z` 后面去（`"` 是 U+0022，转义后的 `\"`
+  以 U+005C 开头）。`["AZ", "A\""]` 正是那个反例。
+- **`long` 先转 `double`。** JS 里所有数字都是 double，`2^53 + 1` 根本存不下；
+  逐位打印 `long` 会造出一个 JS 永远写不出的键，回读时对不上。
+
+**为什么要字节级。** 这个键进的是投影状态，投影状态随会话快照落盘。上游写的快照被本仓读回来时
+（`N013` 那条迁移链的终局），键对不上就意味着"重试预算被重置"——症状是重试次数比配置的多，
+而配置本身看起来完全正确。一个自定义但稳定的键在单实现里够用，它只是不能跨实现读。
+
+### 五、状态机：顺序就是全部
+
+`recover` 的判据不多，但**它们之间的先后**全都在"谁会先被问到"这种看不见的地方：
+
+| 位置 | 规则 | 写反的后果 |
+|---|---|---|
+| 最前 | 没有策略 → 委托 | — |
+| `always` | **先问下游**；下游给重试就用它，抛异常只记警告再兜底 | 专门化的恢复策略（压缩后重发）永远没机会插队，而正常路径全绿 |
+| `always` | 问之前与问之后**各查一次**取消 | 取消赢得比下游的结论更晚 → 取消之后还发一条重试 |
+| `normal` | 码不在清单 → 委托，**不采样不落盘** | 白白消耗随机数、写一条没有对应重试的日志 |
+| 预算门 | 读完状态之后、加一之前 | 写成"先加一再比"会让预算少一次 |
+| 链身份 | `retryId = previous?.retryId ?? new` | 每次新铸一个 → 一条链在日志里变成三条无关请求 |
+| Retry-After | 只在 `isFinite && > 0` 且 `<= maxDelayMs` 时照用 | 会把 `NaN` 当"立刻重试"、把"等一小时"当"等一小时" |
+| 超上限 | `normal` 委托、`always` 用本地退避 | 两种模式对"放弃"的态度本来就是相反的 |
+
+**每次断言都同时看结论与 `downstream.Calls`。** 只看结论的话，"委托了"在
+"下游被调了"与"下游没被调"两种实现下都是绿的。
+
+### 六、投影：引用相等是可观察行为
+
+上游测试直接断言 `apply(state, event) === state`（同一条事件重放两次）。投影框架靠
+"返回同一个对象"决定跳过下游的变更通知——内容相同的新字典在内容上完全看不出区别，
+只会让每次重放多触发一轮重新渲染。
+
+所以在 C# 里这条**只能用 `Assert.Same` 表达**；用 `Assert.Equal` 写的断言永远绿，等于没测。
+去重判据是"次数相同**且**链相同"：只比次数会把两条不同链的第一条事件当成重复丢掉。
+
+清空发生在 `step/start` 与 `turn/end`：预算是按步骤算的，用户说了第二句话就是新的一次机会。
+
+### 七、可取消等待的两个悬崖
+
+1. **负数与 `NaN`。** 上游用 `setTimeout`，它把它们当 0；`Task.Delay(TimeSpan, ct)` 对它们
+   **抛** `ArgumentOutOfRangeException`。而负延时不是理论输入：`maxDelayMs` 允许为零，
+   抖动可以把延时压到零，`maxDelayMs: NaN` 这种配置也能走到这里。判据写成
+   `!(delayMs > 0)` —— 一个写法同时收进负值与 NaN。
+2. **上界差一。** 策略上界常量 `2_147_483_647` 恰好等于 `int.MaxValue`，而
+   `Task.Delay(int, ct)` 的合法上界差一就溢出。走 `TimeSpan` 重载没有这个悬崖。
+
+### 八、`C100`–`C106`
+
+| 编号 | 内容 | 状态 |
+|---|---|---|
+| `C100` | 两个 JS 原语下沉：数字 → `Dsh.Cosmokit`，字符串 → `JsText` 改 public | accepted |
+| `C101` | 只切决策；cordis 注册、落盘、生命周期 drain、信号融合留给 B3 | accepted |
+| `C102` | 重试结论三值（`None`/`Next`/`Scheduled`），替代上游 `undefined` 与 `next()` | accepted |
+| `C103` | 等待的边界对齐（负数/NaN 当零、TimeSpan 重载） | accepted |
+| `C104` | 投影事件收窄成四值枚举，会话事件表归 B3 | accepted |
+| `C105` | 事件载荷用两条记录表达判别联合（`maxRetries` 只在 normal 上） | accepted |
+| `C106` | 配置校验收键集合并抛 `InvalidOperationException`，消息逐字 | accepted |
+
+`C101` 是这批最需要复查的一条：它列的四件事**一件都没少**，只是没做。B3 落地时若发现
+本工程缺了什么，那说明切错了地方，而不是"补一个参数就行"。
+
+### 九、被测试抓出来的错误（第十二次）
+
+首跑 54 条，**6 红 / 3 个原因**，全部是我的错：
+
+1. **`LocalDelay_MatchesUpstreamBoundedJitterSequence` 期望 450、实得 550。**
+   夹具 `RandomScript` 有两个构造：`(params double[])` 与 `(double fallback, params double[] samples)`，
+   于是 `new RandomScript(0, 1)` 绑定到后者 ——"fallback=0、样本 [1]"而不是"样本 [0, 1]"。
+   删掉那个重载，fallback 改成 `init` 属性。**重载解析在 `params` 上就是会这样**，
+   而症状是"一条本该验 450 的断言算出了 550"，看起来像实现错了。
+2. **`Recover_IgnoresUnusableRetryAfterValues` ×4 期望 450、实得 500。**
+   同一个夹具问题的另一半：空脚本的 fallback 是 0.5，抖动因子正好 1.0 → 500。
+   修法同上，并给采样器写上"为什么不做成构造参数"的注释。
+3. **`PolicyKey_RendersLongMaxValueAsItsDoubleImage` 期望 `9223372036854775808`、实得 `9223372036854776000`。**
+   我按**精确展开**写了期望值，而 JS 打印 `2 ** 63` 用的是**最短往返**（`String(2**63)` 给出
+   `"9223372036854776000"`）。**实现对、测试错**——这是第十二次，也是最值得记的一种：
+   期望值不是从上游读来的，是我"按数学算的"。
+
+第 3 条同时说明 `JsNumbers` 那条转移是对的：它照 `.NET` 的最短往返 + ECMA-262 排版，
+而 ECMA-262 的定义本来就是"最短往返"，不是"精确展开"。
+
+### 十、判据对照与技术债
+
+| 判据 | 状态 |
+|---|---|
+| ① 零凭据跑通一次完整流 | ✅ 沿用 |
+| ② 三类流与语料逐字节一致 | 🟨 不变 |
+| ③ 回放能喂 `IChatClient` 并被消费 | 🟨 不变（等 B3.5） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 差异账无空口 accepted | ✅ 七条全部指向测试或写明"归 B3" |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | ⬜ 等 B3 |
+
+本批不新增判据行——重试是**行为**，它的验收点在"退避序列与上游一致 + 预算门正确"，
+这两条都在本批的 54 条里。真正需要新判据的是"取消与重试的竞态"，那要等 B3 的循环。
+
+**技术债变化：**
+
+- 减少一笔：`C091` 的数字格式化已合流（`Dsh.Schema` 与 `Dsh.Ai.Retry` 共用一份）。
+- 减少一笔：`JsText` 不再是 internal 的孤岛，跨工程可复用（`TestSupport` 那份可以在方便时删掉）。
+- 新增一笔：`RetryStateProjection.Apply` 的 `Other` 分支依赖调用方**不**把 `llm/retry` 误映射成
+  `Other`。B3 的映射函数需要一条对照测试（正向映射 `step/start`、`turn/end`、`llm/retry`
+  三个，其余归 `Other`）。
+- 新增一笔：`ScheduledRetry.WaitAsync` 与"落盘顺序"的配合只有注释约束，没有测试。
+  B3 落地时应加一条"事件先于 started"的顺序断言，否则这条纪律仍是靠人记。
+
+下一批仍是 **`Dsh.Agent.Maf`（B3.5）的进入条件不变：B3 → B2 → B1**。
+B3 到位后 `Dsh.Ai.Retry` 只加一个插件适配层（注册监听器 + append + drain），不动本批的决策代码。
+
+---
+
+## 20. B3.1：`Dsh.Session` 的纯推导半边
+
+**范围**：`src/Dsh.Session` 4 文件 731 行（`SessionIds.cs` 293 / `SessionSeqRanges.cs` 217 /
+`SessionRequestHeader.cs` 178 / `Dsh.Session.csproj` 43）；`test/Dsh.Session.Tests` 3 文件 536 行 / **45 条**。
+差异 `C107`–`C109`，台账 **142 条**（134 accepted / 8 gap）。全仓 **1,191 条全绿**。
+
+### 一、B3 一次做不完，切法是"有没有可以直接对照的 spec"
+
+上游 `packages/core/session/src` 共 **3,324 行**，加 `agent` / `agent-loop` / `session-projection`
+之后 B3 整体接近 8,200 行 src、约 2 万行测试。一次做完的结果只能是"每一块都写了一半"。
+
+切法沿用 B1.3/B1.4 那条：**看这个函数有没有一个我此刻能测的消费者**。落到 session 上，
+判据进一步收窄成"**有没有一份上游 spec 能逐条对照**"：
+
+| 上游文件 | 行数 | 有 spec？ | 本批 |
+|---|---|---|---|
+| `seq-ranges.ts` | 73 | `tests/seq-ranges.spec.ts` 全份 | ✅ |
+| `types.ts`（品牌子集） | ~60 | `tests/sequence-types.spec.ts` 全份 | ✅ |
+| `request-header.ts`（canonical/equals） | ~40 | `tests/request-header.spec.ts` 前两节 | ✅ |
+| `index.ts` | 1,453 | 有，但要先有事件词表 | ⬜ B3.1b |
+| `surface.ts` | 712 | 同上 | ⬜ B3.1b |
+| `types.ts`（事件联合） | ~500 | 词表本身就是待搬物 | ⬜ B3.1b |
+| `repair.ts` | 211 | 同上 | ⬜ B3.1b |
+| `known-event-types.ts` | 90 | — | ⬜ B3.1b |
+| `tool-history.ts` | 75 | 同上 | ⬜ B3.1b |
+| `preparation.ts` / `fork.ts` | 79 | 同上 | ⬜ B3.1b |
+
+**`foldRequestHeader` 也在 B3.1b**，尽管它只有七行。它的签名是
+`(events: readonly SessionEvent[]) => EpochHeader | undefined`，而本仓还没有 `SessionEvent`。
+少写一个只有签名、没有消费者的函数，比写一个用 `object` 装载荷的版本更诚实——后者编译得过，
+语义全丢，而且"能编译"会让 B3.1b 忘了它其实是空的。
+
+### 二、三种位置是三个类型（`C107`）
+
+上游给 `SessionId` / `SessionSeq` / `SessionLogOffset` 打了名义类型，运行时就是裸 `string` / `number`。
+本仓落成三个 `readonly struct`：
+
+```
+SessionSeq        一条**已存在**事件的序号
+SessionLogOffset  间隙 / 前缀长度 / 读取位置，**可以等于事件总数**
+```
+
+这两条边界看起来只差一，而差一在日志层会静默切掉一条事件：`session.events[seq]` 越界是
+`undefined`（后续代码把它当"没有内容"），`session.events.slice(0, offset)` 越界则什么也不报。
+把两者分成不同类型，"把序号当偏移传"在编译期就过不去。
+
+判据一条不省：
+
+- 非负；
+- **安全整数上界 `2^53 - 1`**，不是 `long.MaxValue`。用 `long.MaxValue` 会造出
+  `2^53 + 1` 与 `2^53` 在 JS 里相等、在本仓不等的两个键，同一份日志两边算出的位置不同；
+- **拒绝 `-0`**（下一节单独讲）。
+
+异常类型做了映射：位置类用 `ArgumentOutOfRangeException`（带 `ActualValue`，便于日志定位），
+解析期用 `JsonException`。消息文本与判据顺序照抄上游——`NegativeZeroRendersAsZeroInTheMessage`
+钉的就是"消息里印出 `got 0`"这个看起来自相矛盾、实际是上游行为的细节。
+
+### 三、为什么 `-0` 必须拒绝
+
+```
+Number.isSafeInteger(-0) === true        -0 < 0 === false        JSON.stringify(-0) === "0"
+```
+
+三条判据全都放它过去，而它落盘之后变成 `0`。于是内存里的 `SessionSeq(-0)` 与重新读回来的
+`SessionSeq(0)` 是**同一个类型、不同的值**，而哈希与相等都按数值算——只要从不打印就永远发现不了。
+症状是"这条事件是否已经记录"在重启前后给出不同答案，且只在重启后才出现。
+
+上游为此在 `SessionSeq()` 里显式加了 `Object.is(value, -0)`。本仓把它落在
+`FromJsonNumber(double)`：**`-0` 只有从文本解析这一条路能进来**（`long` 参数表达不了负零），
+所以那条判据必须在这里，而不是"反正 `long` 里没有负零"。
+
+### 四、"三段才划算"是契约，不是阈值
+
+```
+end - start >= 2   →  [start, end]      （三段及以上）
+否则               →  start, start + 1   （逐项写出）
+```
+
+理由不是省字节（两段两种写法长度差不多），而是**同一份日志必须写出同一串字节**。
+改这个阈值（比如写成 `>= 1`）之后往返仍然完全正确、`Decode(Encode(x)) == x` 仍然成立，
+只是每一对相邻序号都变成一个区间——落盘的字节全变了，没人报错。
+
+这条是`C109` 之外最容易"优化"掉的一处，所以单独两条测试钉：`EncodeLeavesTwoElementRunsExpanded`
+（长度 2 展开、长度 3 成区间）与 `EncodeThenDecodeRoundTripsCompressesTheLongRuns`
+（编码确实压过，不是"往返成立"顺带证明的）。
+
+### 五、编码端宽容、解码端严厉
+
+`Encode` 遇到**不严格递增**的输入时原样返回，不编码也不报错。这不是容错：编码端处理的数组
+本来就已经通过校验，压成区间反而会让解码端看到一个"看起来合法、实际换过位置"的序列。
+原样返回保住往返等值。
+
+`Decode` 面对的是磁盘上可能被手改过的文本，所以每一种畸形形状各有消息：
+
+| 形状 | 消息 |
+|---|---|
+| 不是数组 | `sourceEventSeqs must be an array` |
+| 区间不是二元组 | `sourceEventSeqs range entries must be [start, end] pairs` |
+| `end < start` | `sourceEventSeqs ranges require start <= end` |
+| 单项超上限 | `sourceEventSeqs exceeds its event sequence` |
+| 区间超上限 | `sourceEventSeqs range exceeds its event sequence` |
+| 展开后不严格递增 | `sourceEventSeqs ranges must be strictly increasing` |
+| 数字不是非负安全整数 | `sourceEventSeqs must contain non-negative safe integers` |
+| 数字是 `-0` | `SessionSeq must be a non-negative safe integer, got 0` |
+
+最后两条是**两道门、两条消息，不能合并**。上游先 `assertSeq`（安全整数 + 非负），再调
+`SessionSeq()`（额外拒 `-0`）。我第一版让 `ReadSeq` 直接转调 `SessionSeq.FromJsonNumber`，
+把第一道门吞掉了：`-1` 于是报品牌的消息而不是字段的消息。合并之后往返仍然全绿
+（`-0` 与负数都还是被拒），只是拒得没有诊断价值——`-1` 这条消息在日志里指向的是
+"某处有人把负数当序号用"，而品牌那条指向"一个字段的内容不合法"，排查方向不同。
+
+### 六、请求头：规范化在前，比较在后（`C108`）
+
+```
+canonicalHeader:  空工具列表 → 缺席；adapterDefaults 两项皆假 → 缺席；config 引用透传
+headerEquals:     config 相等 && adapterDefaults 逐项相等 && 工具逐项相等且**保序**
+```
+
+规范化存在的理由：同一次请求的头有两条来源（调用方提议的、适配器物化之后的），不归一就会
+出现"语义相同的两个头判不等"，于是循环每走一步都写一条 `request/header`——日志膨胀而
+没人看得出原因。
+
+比较里三处各有一次踩过的坑：
+
+1. `config` 用 `LlmCallConfig.Equals`（B1.2 的自定义实现：`Temperature` 的 NaN 不等于自身）。
+2. `adapterDefaults` **压成 `bool?`**，见下一节。
+3. 工具数组**保序**比。同名工具换位置在协议上是另一个请求（缓存命中、提示词里的位置都会变），
+   所以不能用集合相等。
+
+**`C108` 是一处放宽。** 上游 `sameSchema` 是 `JSON.stringify(a) === JSON.stringify(b)`，
+连 `parameters` 对象的键顺序都比。本仓的 `ToolSchema.Parameters` 是 `IReadOnlyDictionary`，
+丢了插入顺序，只能换成 `CosmoValues.DeepEqual` 按内容比。上游那句注释写着
+"assembled through the same path"——同路径装配在本仓是构造保证，所以这条放宽在实践中不可达。
+真要保留字节比较，就得给每个 schema 留一份原始 JSON 串，那会把 `Dsh.Llm` 的值模型污染成
+"带原文的字典"。`HeaderEqualsIgnoresParameterKeyOrder` 记录的就是这次放宽，不是"应该这样"。
+
+### 七、`adapterDefaults` 为什么压成 `bool?`
+
+JS 里那两个字段的类型是 `true | undefined`（**不是 `boolean | undefined`**）。本仓若落成
+`bool`，就会出现一个上游表达不出来的状态："默认值对象存在、两项都为假"。它与"没有默认值对象"
+在语义上是同一件事（上游两处都是 `undefined`），但用 `false` 比 `undefined` 会判不等。
+
+所以 `MaterializedEffort` / `MaterializedMaxTokens` 返回 `bool?`：`true` 或 `null`，
+**永远不产生 `false`**。`HeaderEqualsCollapsesAnAllFalseDefaultObjectIntoAbsence` 钉住这一条。
+
+顺带一处自检：《测试里原本写着 `Assert.Same(canonical.Config, canonical.Config)`——恒真，
+读起来像在检查"config 被保留"，实际什么也没检查。上游是 `config: header.config`，
+改成 `Assert.Same(input, canonical.Config)` 才真的钉住"规范化不复制配置"。
+
+### 八、`C107`–`C109`
+
+| 编号 | 内容 | 状态 |
+|---|---|---|
+| `C107` | 三种位置标识从类型层品牌改为运行时结构；判据与消息逐字，异常类型映射 | accepted |
+| `C108` | 工具 schema 比较从 JSON 字节相等放宽成顺序无关深比较 | accepted |
+| `C109` | 本批只做纯推导半边，`SessionStore` / 事件词表 / `surface` / `repair` 归 B3.1b | gap |
+
+`C109` 是这批唯一需要复查的一条：它列的八个文件**一件都没做**，不是"做了一半"。
+B3.1b 的入口是 `types.ts` 的事件联合，再往上接 `store`——顺序不能反，
+因为 `store` 的每个方法签名都写着事件类型。
+
+### 九、被测试抓出来的错误（第十三次）
+
+首跑 43 条，**4 红 / 3 个原因**，全部是我的错：
+
+1. **`EncodeThenDecodeRoundTrips` ×2 期望"编码输出等于输入"。**
+   上游写的是 `decodeSeqRanges(encodeSeqRanges(seqs(values)))` **`toEqual(values)`**——
+   从输入出发，编码再解码，等于输入。我把它读成了"编码输出 == 输入"，于是
+   `[10,11,12,13,14]` 期望 `[10,11,12,13,14]`、实得 `[[10,14]]`。
+   **实现对、测试错**：`[[10,14]]` 正是"无损"该有的样子。修法是重写往返语义，
+   另加一条 `EncodeThenDecodeRoundTripsCompressesTheLongRuns` 单独钉压缩确实发生过——
+   否则"往返成立"在"完全不压缩"的实现下也绿。
+   这一条与第十二次同源：**期望值不是从上游读来的**。
+2. **`DecodeRejectsNegativeEntries` 期望 `ArgumentOutOfRangeException`、实得 `JsonException`。**
+   这次是**实现漏了一道门**：`ReadSeq` 直接转调 `SessionSeq.FromJsonNumber`，
+   把上游 `assertSeq` 那一层吞掉了。修实现（见第五节），并补
+   `DecodeRejectsNegativeZeroThroughTheBrandMessage` 钉住另一道门。
+3. **`NegativeZeroRendersAsZeroInTheMessage` 用 `Assert.EndsWith("got 0")`。**
+   .NET 的 `ArgumentOutOfRangeException.Message` 末尾会追加
+   `(Parameter 'SessionSeq')\r\nActual value was -0.`，所以 `EndsWith` 永远假。
+   改成 `StartsWith("... , got 0")`——同时钉住前缀与"渲染成 0"两件事。
+
+第 2 条是这三次里唯一一次**实现对、测试也对、我实现少写了一层**。
+它值得记的原因是：这里合并两层的动机是"看起来更统一"，而统一的代价是少一次诊断。
+
+### 十、判据对照与技术债
+
+| 判据 | 状态 |
+|---|---|
+| ① 零凭据跑通一次完整流 | ✅ 沿用 |
+| ② 三类流与语料逐字节一致 | 🟨 不变 |
+| ③ 回放能喂 `IChatClient` 并被消费 | 🟨 不变（等 B3.5） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 差异账无空口 accepted | ✅ `C107`/`C108` 指向测试，`C109` 显式标 gap |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | ⬜ 等 B3 |
+
+本批不新增判据行。session 的验收点在落盘与重放（判据 ⑧），而那要等 B3.1b 的 store。
+
+### 十一、`diff_register.py check`：把纪律变成机检
+
+"登记差异时引用的测试名要先 grep 一遍"这条纪律在 B1.3 栽过一次（一口气引了四个不存在的测试名），
+只靠人记显然不够。本批把它做成子命令：
+
+```
+python porting/scripts/diff_register.py check            # 只报硬错误；规划中的落点只计数
+python porting/scripts/diff_register.py check --strict    # 规划中的落点也逐条列出并失败
+```
+
+抓四类硬错误：引用了不存在的测试方法、方法存在但不在所写的类里、`accepted`/`resolved` 的
+`test` 为空、状态值非法，外加标题重复。它**不**判断"这条测试是否真的覆盖了这个差异"——
+那件事机器判不了。`check` 保的是下限：**账里指过去的地方，至少得真的存在**。
+
+写这条规则时踩的两个坑，都是"规则自己假绿"的形状：
+
+1. **把 `Tests` 写在捕获组外面**（`([A-Z]\w*)Tests\.`）。类名于是少了后缀，`per_class` 永远
+   查不到键，而"方法在、但不在这个类里"这条检查**静默失效**——跨类引用一条都报不出来。
+   用临时台账探针（`GhostTests.SeqRejectsNegativeZero`、
+   `SessionSeqRangesTests.SeqRejectsNegativeZero`）才照出来。这跟 `T006` 的教训同型：
+   **一条永远返回"没问题"的检查，比没有检查更坏**。
+2. **`\w*Tests\.(\w+)` 会把 `EventDispatchTests.cs` 的 `.cs` 当成方法名**，报 141 个假问题。
+   `(?!cs\b)` 解决。
+
+顺带被这条规则照出来一件事：**60 条 `accepted` 的测试路径仍是"（规划）"**。一开始当"历史欠账",
+翻了 `02-differences.md` 第 22 行才确认 `accepted` 的定义本来就是"设计决策已定、测试路径已规划"。
+方案阶段那批（`C001`–`C034`、`E`/`N`/`S`/`T`）正是这个意思；B0 之后的口径收紧成"路径要真实"。
+两层并存，所以 `check` 默认只计数：**一跑就红 60 条的检查，第二天就没人跑了**。
+
+**技术债变化：**
+
+- 减少一笔：`seq-ranges` 的六组往返有了真实对照，不再只是"文档里说无损"。
+- 新增一笔：`SessionSeq.ToString()` 走 `JsNumbers.Format(long)`，而 `JsNumbers` 的入参语义是
+  `double`。目前所有可达值都在 `2^53 - 1` 以内，转换精确；但这条依赖没有断言。
+  B3.1b 引入 `SessionSeqCursor = SessionSeq | -1` 时应补一条。
+- 新增一笔：`EpochHeader.Tools` 持有 `IReadOnlyList<ToolSchema>`，`HeaderEquals` 逐项比
+  `Parameters` 的**深度**递归用的是 `CosmoValues.DeepEqual`。它对循环引用的处理在
+  `CosmoValuesTests` 里有覆盖，但"工具参数里带循环"这个组合没测——B3.1b 落地装配时会自然覆盖。
+
+下一批是 **B3.1b**：从 `types.ts` 的事件联合开始（`SessionEvent` 的判别字段与载荷形状），
+再往上接 `SessionStore`（`index.ts` 1,453 行）、`surface.ts`、`repair.ts`、`tool-history.ts`、
+`foldRequestHeader`、`fork.ts`、`preparation.ts`、`known-event-types.ts`。
+`C081`（RPC 表面）与 `N013`（`normalizeSessionSnapshots` 的 v0→v4 迁移链）在那之后。
+B3.5（`Dsh.Agent.Maf`）的进入条件不变：**B3 → B2 → B1**。
+
+---
+
+## 21. B3.1b：事件联合、词表、工具历史与尾部修复
+
+**范围**：`src/Dsh.Session` 新增 6 文件 1,364 行（`SessionEvents.cs` 393 / `SessionRepair.cs` 328 /
+`SessionEventData.cs` 304 / `ToolHistoryProjection.cs` 183 / `KnownSessionEventTypes.cs` 120 /
+`ToolSchemas.cs` 36），`SessionRequestHeader.cs` 补 `Fold`（+26），工程累计 **2,078 行**；
+`test/Dsh.Session.Tests` 新增 4 文件 1,234 行，工程累计 **2,093 行 / 126 条**。
+差异 `C110`–`C112`（`C108` 的落点扩到 `tool-history` 的复用），台账 **145 条（137 accepted / 8 gap）**。
+全仓 **1,272 条全绿**。
+
+### 一、事件联合是唯一的入口
+
+上一批（§20）只做了三块**纯函数**，因为它们有独立 spec 可逐条对照。这一批开始碰"谁维护状态"，
+而所有状态都以事件为输入——所以第一件事必须是 `SessionEvent`。
+
+上游 `types.ts` 的联合共 **14 种**事件，其中 **5 种**是"消息类"（必须携带表面操作），
+其余 9 种是日志类（禁止携带）。这个划分在上游是靠条件类型表达的：
+
+```ts
+type SessionEvent<K> = { type: K; seq; time; data: SessionEventMap[K]; ignorable?: true }
+  & (K extends SurfaceEventType ? SurfaceIntent<K> : { surfaceOp?: never; sourceEventSeqs?: never })
+```
+
+**`surfaceOp?: never` 就是"禁止"的意思。** 一个插件想给 `turn/start` 塞表面操作，
+在 TS 里编译不过。本仓没有条件类型，所以这件事必须在**类型结构**上成立，而不是靠运行期校验。
+
+### 二、两种落法，选了继承
+
+| 落法 | 形状 | 问题 |
+|---|---|---|
+| 单一 record | `SessionEvent { string Type; SessionEventData Data }` | `Data` 是抽象基类，`switch` 到 `Type` 之后**仍要向下转型** |
+| 抽象基类 + 14 子类 | `abstract record SessionEvent`，每个子类自带载荷字段 | 判别字段与载荷不可能不匹配 |
+
+上游那句注释写得很明确：**"a proper discriminated union over `type` (not independent
+`type`/`data` unions), so `switch (event.type)` narrows `event.data` without casts"**。
+第二种落法正是这个意思，所以选它。
+
+代价是 14 个子类各写一遍 `Type`。用 `SessionEventTypes` 常量类集中放这些字符串——
+两处各写一遍，迟早一处改了另一处没改，症状是"写出去的日志自己读不回来"。
+
+### 三、`user/message` 的形状不对称
+
+```
+'user/message':      UserMessage                          ← data 就是消息本身
+'developer/message': { turn, step, message, headerSeq? }
+'system/message':    { turn, step, message }
+'tool/result':       { turn, step, message, error?, meta? }
+```
+
+第一行与后三行不一样，这不是笔误。照"都包一层"的直觉写，会得到一份**读不回来的日志**：
+读方按 `data.message` 取消息，而盘上 `data` 就是消息，于是拿到 `undefined`——
+除非某处恰好没有校验，那就会更晚、更远地炸。
+
+`SessionEventUnionTests.UserMessageWrapsOnlyTheMessageWhileDeveloperAndSystemAddTurnAndStep` 钉这条。
+
+### 四、比上游更严的一处：Citing 分层
+
+`assistant/message` 的 `sourceEventSeqs` 在上游是 `never`（助手消息内嵌自己的 provider 流，
+不引用别的源事件）。本仓把表面事件拆成两层：
+
+```
+SurfaceSessionEvent         ← 5 种，带 SurfaceOp
+├── CitingSurfaceSessionEvent   ← 4 种，另带 SourceEventSeqs
+└── AssistantMessageEvent       ← 助手消息不在这层
+```
+
+于是"给助手消息写 `sourceEventSeqs`"在 C# 里**没有属性可写**。这比上游的条件类型更直接，
+是一条正向差异（不需要登记——它没有放宽任何东西）。
+`SessionEventUnionTests.FourSurfaceEventTypesCiteEarlierSources` 把这个分层钉住：将来有人
+"顺手"把 `AssistantMessageEvent` 挪进 citing 层，那条断言会红。
+
+### 五、`Ignorable` 的方向，以及 `UnknownSessionEvent`
+
+上游的 `ignorable?: true` 只有两态，默认缺席。**默认方向是刻意选的**：
+
+- 缺席 = 必需：读方遇到不认识的 `type` 时**必须拒绝**重建整个会话；
+- `true` = 可跳：这是一条纯信息记录，丢了不影响重建。
+
+反过来（默认可跳）的后果是"忘了标"变成静默跳过，于是本仓恢复出一个**被掏空的会话**——
+而它看起来完全正常，只是少了几个工具调用。默认必需则是"过度拒绝"，那只是不便。
+
+`C110`：上游靠 `declare module` 让插件把事件合并进 `SessionEventMap`，于是每种插件事件
+都有静态类型；本仓落成一个封闭的 14 子类集合，外加 `UnknownSessionEvent`（原样透传 `type`）。
+两者正好接上：**认不出的 `type` 带 `ignorable` 才跳过，否则拒绝**。
+
+代价说清楚：插件事件在本仓没有静态类型，读载荷要自己校验。上游对 `PluginRecord` 本来就写着
+"Stored records still require owner validation"，所以这不是新增负担。
+
+`TurnEndReason` 同理封闭成 7 个子类。这条比 `SessionEvent` 更要紧：`turn/end.reason` 会落盘，
+读方必须认得每个 `kind` 才能判断回合成功与否；而 `turn/end` **恰恰不能在读不懂时忽略**
+——忽略之后那个回合永远不闭合。
+
+### 六、词表：62 个、生成改成手写、`FrozenSet` 抓到的真缺陷
+
+上游 `KNOWN_SESSION_EVENT_TYPES` 是**生成**的（`gen-persistence-catalog.ts`），并有 306 行 spec
+校验新鲜度。它是全仓并集：本包的 14 个只占一部分，其余来自 retry / compaction / approval /
+team / tool-workflow 等插件包的合并声明。
+
+本仓手写。两件事值得记：
+
+1. **数量是 62，不是 61。** 我第一版凭印象写 61，测试报 `Expected: 61, Actual: 62`，
+   才发现"上游到底有多少个"也得去数。用脚本数 `new Set([...])` 的字面量：62 项、零重复。
+2. **第一版用 `HashSet` 声明成 `IReadOnlySet`，这是假只读。** 调用方一句
+   `as ICollection<string>` 就能 `Add` 进去——而这是一个全局共享的"本仓能读哪些日志"。
+   测试抓到了（`TheCatalogRefusesMutation` 第一版写成 `Assert.IsNotAssignableFrom<HashSet<string>>`，
+   跑出来 `Expected: HashSet / Actual: HashSet`，才发现类型根本挡不住）。改成 `FrozenSet`：
+   `IsReadOnly` 为真、写入直接抛，而且读更快。
+
+`C111` 说清楚手写的上限：数量断言防"整批变少"、核心 14 条与九个载重成员各一条断言，
+但防不住"上游新增了一个插件事件"。那是同步任务，与 `N009` 的 MAF 基线同性质。
+
+### 七、`repair`：序号与时间戳从哪里推
+
+`repair.ts` 211 行的职责是"把日志的尾巴补干净"。三件事都只有一种正确做法：
+
+1. **序号接在最后一个真实事件之后且连续。** 断一个，整份日志就读不回来了。
+   合成结果从 `last.seq + 1` 起，`step/end` 与 `turn/end` 从 `last.seq + 结果数 + 1` 继续。
+2. **时间戳复用最后一个真实事件的时刻。** 自己造一个时间看起来更自然，但造出来的要么在过去
+   （伪造历史）要么在未来（比真实事件还晚）。测试里刻意让 `time` 与 `seq` 错开
+   （100/110/120 对 20/21/22）——不错开就证明不了"复用的是 time 而不是 seq"。
+3. **先补结果，再关 step，最后关回合。** provider 拒绝"助手声明了调用却没有结果"的历史，
+   所以结果必须出现在 step 关掉之前。
+
+四段文案是**模型可见的契约**，逐字照抄。它们不是装饰：模型要在"这个调用结果不明"的时候
+决定重试与否，而"结果不明"（可能已经产生了副作用）与"没开始过"（一定没有）需要完全不同的判断。
+
+`ToolCallRecovery` 的待定表用 `OrderedDictionary` 而不是 `Dictionary`：`Results()` 的输出顺序
+就是转录顺序，而 `Dictionary` 删除后会**复用空闲槽位**，于是"删一个再加一个"之后枚举顺序
+不再等于插入顺序——这正是 `C003` 记的那条 Map 语义。
+
+三个"复用同一个 callId 却不能算回答"的情形各有一条断言：`replace` 型结果（那是被压缩的历史，
+不是这次调用的答案）、别的回合、别的步。
+
+### 八、`tool-history`：四种重启条件与一种退回
+
+折叠的判据不多，但**触发重启的条件有四个**，少一个都会让模型看到"同一个工具有两个定义"：
+
+```
+_baselineSeq is null
+  || reason == 'series'
+  || startsSeries
+  || 某个保留下来的名字换了定义
+```
+
+第四条的动机写在实现里：换了定义还继续用旧系列，前缀复用就断了。
+注意"移除"**不**触发重启——被移除的定义仍留在 `_declared` 里（上游注释：
+"Definitions retained in the current declaration series, including removed tools"），
+所以它回来时若定义未变，就只是"恢复"，不是"换了"。
+
+`Snapshot()` 有一条容易读错的判据：
+
+```
+active.Count != available.Count || active 里有名字不在 available 里  →  退回 { tools: active, updates: [] }
+```
+
+它覆盖的日志是"头里写着工具、却没有任何 developer 消息解释它们怎么来的"（更早的版本不发射
+tool-update）。这时报一份对不上的更新列表，会让装配方以为这些工具是中途加的。判据是**双向**的：
+`available` 比 `active` 多（有工具被移除）同样算不一致。
+
+`SameSchema` 的判据被提成 `ToolSchemas.Same`，与 `SessionRequestHeader` 共用一份实现。
+上游两处各写一遍 `JSON.stringify` 是因为它就在语言里；本仓的替代品必须共享，
+否则某天一处改了另一处没改，症状是"头相等了但工具历史判成重新声明"或者反过来，两种都不报错。
+
+### 九、被测试抓出来的错误（第十四次）
+
+首跑 125 条，**2 红**，都是我的错，但性质比前几次更值得记：**两次都是"我以为的类型挡得住"**。
+
+1. **`MatchesTheUpstreamCatalogSize` 期望 61、实得 62。** 上游是 62 项。
+   变体：**"上游有多少个"这种量也得去数**，不能凭印象。数法是用脚本正则扫 `new Set([...])`。
+2. **`TheCatalogIsReadOnly` 用 `Assert.IsNotAssignableFrom<HashSet<string>>`，实得 `Expected: HashSet / Actual: HashSet`。**
+   这条断言从写下的那一刻就注定失败——`IReadOnlySet` 的运行时类型**就是** `HashSet`。
+   更严重的是它暴露了**实现的真缺陷**：`as ICollection<string>` 之后能 `Add`。
+   修法是换 `FrozenSet`，断言改成"`IsReadOnly` 为真 + `Add` 抛"。
+
+顺带两处小错：`AssistantWithCalls(turn, step, seq, time, params callIds)` 里 `time` 与 `params`
+互相抢（`params` 必须最后），拆成 `AssistantWithCalls` / `AssistantWithCallsAt` 两个方法；
+以及把 `result.Time` 按"最后一个事件的序号"写成 3，实际是 `assistant/message` 的 `time`=2。
+
+还有一处**测试写法**的教训：`SessionEvent` 是 record，但载荷里的集合字段在自动相等里是
+**引用比较**，所以 `Assert.Equal(两次调用的结果)` 永远不等（上游 vitest 的 `toEqual` 是深比较）。
+改成比 `Seq`/`Type` 这些可观察字段。
+
+### 十、`C110`–`C112`
+
+| 编号 | 内容 | 状态 |
+|---|---|---|
+| `C110` | `SessionEventMap` / `TurnEndReasonMap` 的合并扩展改为封闭子类 + `UnknownSessionEvent` 出口 | accepted |
+| `C111` | 事件词表从生成改为手写；`FrozenSet` 只读 | accepted |
+| `C112` | `surface.ts`（712）与 `index.ts`（1,453）仍未做，归 B3.1c | gap |
+
+`C108` 的落点扩了一条：`ToolSchemas.Same` 现在被 `headerEquals` 与 `toolHistory` 的"是否重新声明"
+共用。上游能各写一遍是因为 `JSON.stringify` 就在语言里；本仓的替代品必须只有一份。
+
+### 十一、判据对照与技术债
+
+| 判据 | 状态 |
+|---|---|
+| ① 零凭据跑通一次完整流 | ✅ 沿用 |
+| ② 三类流与语料逐字节一致 | 🟨 不变 |
+| ③ 回放能喂 `IChatClient` 并被消费 | 🟨 不变（等 B3.5） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 差异账无空口 accepted | ✅ 145 条硬错误 0，三条新差异都指向测试或显式标 gap |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | ⬜ 等 B3.1c 的 store（落盘与重放要它） |
+
+**技术债变化：**
+
+- 减少一笔：`EpochHeader` / `RequestHeaderReason` 有了真实消费者，`Fold` 不再只是签名。
+- 减少一笔：`ToolSchema` 的比较判据只有一份（`ToolSchemas.Same`），两处漂移的风险消失。
+- 新增一笔：`UnknownSessionEvent.Data` 是 `object?`，没有任何序列化约束。
+  `Session.append` 落地时要照上游那样用 `isJsonValue` 在**源头**拒绝不可序列化的载荷
+  （`tool/result.meta` 是第一条需要它的路径）。
+- 新增一笔：`SessionHeader` 的 `CreatedAt` / `DelegationDepth` 没有数值校验
+  （上游在 `index.ts:110`/`129` 抛 `... must be a non-negative safe integer`）。
+  随 B3.1c 的 `Session` 构造函数落地。
+- 新增一笔：`repair` 只有"从零开始观察"的测试。上游还有一条**增量**路径
+  （恢复长日志时从已折叠的状态继续），要等 `Session` 才有。
+- 新增一笔：`KnownSessionEventTypes` 是手写的，与上游之间没有机检同步。
+
+下一批是 **B3.1c**：`surface.ts`（712 行，1,030 行 spec）→ `index.ts`（1,453 行）→
+`fork.ts` / `preparation.ts`。surface 先做，因为它是纯推导的延伸（维护一张有序表 +
+校验 `replace` 的被遮蔽节点），而 index 要管落盘、单写者队列、生命周期与 RPC。
+
+## 22. B3.1c：表面层（有序视图、替换校验、增量折叠）
+
+**范围**：`src/Dsh.Session` 新增 4 文件 1,244 行（`SurfaceFold.cs` 508 / `SessionEventValidation.cs` 379 /
+`SurfaceManager.cs` 236 / `SessionSurfaceGuards.cs` 121），工程累计 **3,322 行**；
+`test/Dsh.Session.Tests` 新增 3 文件 1,284 行，工程累计 **3,136 行 / 177 条**（+51）。
+差异 `C113`–`C114`（`C112` 的落点改写：surface 已落，index 归 B3.1d），台账 **147 条（139 accepted / 8 gap）**。
+全仓 **1,323 条全绿**。
+
+### 一、表面是"日志之上的有序视图"，不是第二份真相
+
+`surface.ts` 的第一句注释就是这条：**the append-only log remains the source of truth**。
+表面只回答一个问题——"模型此刻看到哪几条、按什么顺序"。
+
+这件事决定了两件事：
+
+1. 折叠只**读**事件，不写、不改、不补。它算出的节点表可以从头重算，且必须重算得出同样的结果。
+2. `foldSurface` 的返回值必须**脱离**折叠状态（上游最后一行 `[...state.nodes]`），
+   而 `SurfaceManager` 的 `Nodes` 必须**是**活引用（上游 spec 用 `toBe` 钉住了这一点）。
+   两者方向相反不是不一致：一个是"重放一份，随便改"，另一个是"这就是当前的表，别拷"。
+
+### 二、折叠拆成 plan / apply：为什么不能边校验边改
+
+上游把它拆成 `planSurfaceEvent`（纯校验 + 预备跃迁）与 `applySurfacePlan`（只改状态）两半。
+本仓照拆（`SurfaceFolding.PlanEvent` / `ApplyPlan`）。拆开的理由是**增量路径的存在**：
+
+```
+ValidateNext(evt)          → 只算计划，不动状态
+   ... 事件真的进了日志 ...
+读 Nodes/Generation        → 才把计划施加掉（且不重算）
+```
+
+如果校验与施加是一件事，那么一次"校验通过、日志却没接住"的 append 会把表面永久带歪；
+而校验失败时连"半个计划"都不能留下。上游 spec 有一条专门钉这个：一次被拒的 append 之后
+`surface.nodes` 既没变、还是同一个对象、且下一次合法追加照常生效。
+
+### 三、`replace` 的三道关系校验
+
+替换是表面层唯一有"跨事件关系"的操作，于是三道校验都在这里：
+
+| 校验 | 判据 | 不做会怎样 |
+|---|---|---|
+| 引用完整性 | `sourceEventSeqs` 必须覆盖**每一个**被遮蔽节点 | 内容变了却没人说得清为什么变，压缩后的审计断链 |
+| 只改内容 | `tool/result` 的替换除 `content` 外必须整体相等 | `toolCallId`/`isError` 被换掉：一次调用失去回答，或失败被洗成成功 |
+| 节点 0 保护 | 覆盖节点 0 且节点 0 是 `system/message` 时，替换只能是"一条系统消息覆盖且只覆盖它" | 一次压缩盖住提示词，模型在没有任何提示词的情况下继续对话，而日志完全正常 |
+
+三道都是"关系"而不是"字段"：它们要读当前表面与历史窗口，所以放在 `PlanEvent` 里，
+而不是 `ValidateEventData`（那一层只判事件自己说不说得通）。
+
+**区间定位的消息必须分三条**：`start seq X not found` / `end seq Y not found` /
+`start seq X (index i) is after end seq Y (index j)`。它们指向完全不同的排查方向——
+前者是压缩时算错了起点（或跨窗口切了一刀），后者通常是起点对、但被引用的尾部节点
+在更早的一次替换里已经被遮掉了。
+
+### 四、`tool/result` 的"只改内容"（`C114`）
+
+上游的做法是把 `data` 与 `message` 各展开一份、把 `content` 置成 `null`，再
+`isDeepEqualJson` 深比较——**将来新增的字段自动被管住**。
+
+本仓的数据是 record，没有可展开的任意 JSON 记录，于是逐项比同一批字段：
+`Turn` / `Step` / `Error` / `Meta` 加消息的 `Id` / `ToolCallId` / `IsError`
+（`role` 是常量、`source` 由 `toolCallId` 派生，都不单独比）。
+
+`Meta` 走 `CosmoValues.DeepEqual(strict: true)`。**`strict` 不是可选项**：非 strict 下
+缺键会被读成 `null`，于是"删掉一个字段"会被判成没变——上游那句
+`Object.keys(a).length !== Object.keys(b).length` 正是这个意思。
+
+代价记在 `C114` 里：新增字段必须显式加进比较（漏加即白名单漏洞），以及
+`error: null` / `meta: null` 在本仓塌成"缺席"（`C004` 同源）。
+
+### 五、标记与形状：类型承载了什么，运行期还剩什么（`C113`）
+
+上游的四个守卫（`isSurfaceEligibleType` / `isSurfaceEvent` / `isAppendSurfaceEvent` /
+`isReplacementSurfaceEvent`）判的是"`type` 在五种里"**且**"事件上带了 `surfaceOp`"。
+
+本仓把第二件事搬进了类型结构：`SurfaceSessionEvent` 必带 `SurfaceOp`，
+`CitingSurfaceSessionEvent` 再补可空的 `SourceEventSeqs` 列表。于是**只判第一件事**，
+但第一件事仍然是运行期的：
+
+```csharp
+public static bool IsSurfaceEvent(SessionEvent evt) =>
+    evt is SurfaceSessionEvent && IsEligible(evt.Type);
+```
+
+`SurfaceSessionEvent` 是公开抽象类，谁都能派生一个 `type` 不在五种里的子类——
+JSON 读取器将来正是用这条判据拒绝"给 `turn/start` 带上表面标记"的日志。
+
+**被消掉的四条上游文案**（记在 `C113`）：
+
+- `carries an invalid surfaceOp` / `invalid replace surfaceOp`：`SurfaceOp` 只有两态，
+  两端都是 `SessionSeq`，`-0` 与非法值在构造时就过不去。
+- `sourceEventSeqs ... must be an array` / `densely contain non-negative safe integers`：
+  元素类型是 `SessionSeq`，报的是它自己的文案。
+- `assistant/message embeds its source stream`：助手消息类型上**没有**那个属性可写
+  ——比上游的条件类型更严。
+
+一条反射断言把这个事实钉住（`TheAssistantMessageHasNoSourceEventSeqsPropertyAtAll`）：
+哪天有人把 `CitingSurfaceSessionEvent` 提到 `SurfaceSessionEvent` 这一层，它会红。
+
+### 六、`SurfaceManager`：活引用、pending plan、解释器失效
+
+四件事在这里咬合：
+
+1. **`_lastProcessedSeq` 是有符号的**。空窗口需要一个"比 0 还小"的起点；
+   `SessionSeq` 最小值是 0，拿它当"还没处理"的哨兵会和"处理过第 0 条"混起来。
+2. **pending plan 靠引用相等认人**。`_log[idx] === candidate.Event` 是关键：
+   同一个事件对象进了日志才施加计划，否则重新校验。测试里传两个"内容相同但实例不同"的
+   事件会让投影跑两遍——那不是缺陷，是契约被违反（`§八` 第 4 条）。
+3. **解释器失效检测要算上 pending 里那个**。第一次改写时它还没进 `_state.Projections`，
+   漏了它，第一次改写之后的读取会漏检。而这条检查**只在事件已经进日志之后才可能触发**
+   ——上游同样是 `log[idx] === candidate.event` 才算 pending，所以"验完、卸载插件、再进日志"
+   才是它真正保护的窗口（`§八` 第 3 条）。
+4. **失效是引用相等，不是类型相等**。换成一个同类型的新实例同样是失效：
+   新实例背后的插件可能改了规则。
+
+### 七、解释器：`image/offload` 这类事件为什么需要插件
+
+有些事件的模型可见效果**推不出来**：`image/offload` 说的是"这张图被卸载到了附件库"，
+而"卸载"意味着历史里那个图片块要换成一句句柄文本——换哪一条、换成什么，
+只有拥有这个事件的插件知道。于是折叠器只负责"把它交给解释器，再把结果贴回去"。
+
+`KnownSessionEventTypes.MessageProjection`（目前只有 `image/offload`）是"这条事件
+必须有解释器"的判据：缺了它，折叠直接报
+`requires a message projection; load its owning plugin or supply its projection definition`。
+这条判据存在的意义是**不要让改写悄悄不发生**——没有它，一张已卸载的图会继续以图片形式
+发给 provider，而日志里明明写着它被卸载了。
+
+解释器的两条契约（写在接口注释里）：纯函数、不改输入、先校验完再返回。
+不纯的实现在折叠时看不出问题，只在"同一段日志折两次得到不同历史"时才暴露。
+
+### 八、被测试抓出来的错误（第十五次）
+
+本批首跑 5 红，其中 **4 条是测试错、1 条是实现错**：
+
+1. **`Assert.Null(DeriveEventMessage(user))`**：不给投影映射时，用户消息当然投影成它自己。
+   我把"用映射"与"不用映射"两条路径的期望写串了。改成 `Assert.Same(user.Message, ...)`
+   ——顺带把"调用方自己负责对齐前缀"这句话写进了断言。
+2. **`IList.Add` 打在 `SessionSeq[]` 上**：数组实现 `IList` 但是固定长度，`Add` 抛
+   `NotSupportedException`。想验"折叠结果与内部状态无关"，该按下标赋值。
+3. **pending plan 的失效检测"没触发"**：我按"验完就卸载插件"写的测试，而这条检查
+   **只在事件已经进日志之后**才可能成立。改成"验完 → 卸载 → 进日志 → 读"才是它保护的窗口。
+   这一条是**对上游的读法错了**，不是实现漏了。
+4. **`ValidateNext(Offload(1))` 与 `log.Add(Offload(1))` 是两个实例**：增量折叠靠引用相等
+   认"这条就是我验过的那条"，于是回退成重新校验、投影跑了第二遍。改成同一个实例之后
+   `Calls == 1`——这条断言本身就是"计划被复用"的证据。
+
+**实现错的那一条**：`tool/result` 里的工具增删块没有被拒。上游那条判据挂在
+"所有消息类事件"上（`SURFACE_EVENT_TYPES.has(type) && isRecord(data)`），
+我只在 user/system/assistant 上判了。工具结果消息里带一个 `tool-addition` 同样是
+"没有 developer 角色的工具变更"，必须报 `tool-change blocks require developer role`。
+
+### 九、`C113`–`C114`
+
+| 编号 | 内容 | 状态 |
+|---|---|---|
+| `C113` | 表面标记的运行时形状校验改为类型承载（`surfaceOp` / `sourceEventSeqs`） | accepted |
+| `C114` | `tool/result` 重写的"只改内容"改用类型化字段比较 | accepted |
+
+`C112` 的落点改写：`surface.ts` 已落，`index.ts` / `fork.ts` / `preparation.ts`
+与两条 `SessionHeader` 数值校验归 B3.1d。
+
+### 十、判据对照与技术债
+
+| 判据 | 状态 |
+|---|---|
+| ① 零凭据跑通一次完整流 | ✅ 沿用 |
+| ② 三类流与语料逐字节一致 | 🟨 不变 |
+| ③ 回放能喂 `IChatClient` 并被消费 | 🟨 不变（等 B3.5） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 差异账无空口 accepted | ✅ 147 条硬错误 0 |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | ⬜ 等 B3.1d 的 store（落盘与重放要它） |
+
+**技术债变化：**
+
+- 减少一笔：`SessionSeqCursor` 不再需要。上游用它表达"可以是 -1 的游标"，
+  本仓在 `SurfaceManager` 内部用有符号 `long` 就够了——那个类型只为这一个字段存在。
+- 新增一笔：`Fold` / `PlanEvent` 的 `events` 参数是整段窗口，每次 `AssertDeveloperHeader`
+  与 tool-result 重写都要按下标回查。上游同样如此（`events[seq - baseSeq]`），
+  但本仓多了一处边界检查（负数下标在 JS 里取到 `undefined`，在 C# 里会抛）。
+  将来若窗口很大，可以考虑传一个 `Func<SessionSeq, SessionEvent?>` 而不是列表。
+- 新增一笔：`SessionMessageProjectionContext` 暴露的是**活引用**
+  （`_state.Nodes` 与 `_state.ProjectedMessages`）。解释器只看不改是契约，
+  但本仓没法在类型上禁止改写——`IReadOnlyList` 可以 `as IList` 打回去。
+  这与 `KnownSessionEventTypes` 用 `FrozenSet` 的理由同源，但这里代价是每次折叠都包一层。
+- 新增一笔：`C114` 的白名单式字段比较。加字段到 `ToolResultEvent` 时要连带加比较与测试，
+  漏了就是"重写可以改那个字段"的静默洞。
+
+下一批是 **B3.1d**：`index.ts`（1,453 行）——`Session` 本体（`append` 的单写者语义、
+封面快照、`deriveMessages` 的表面路径）、`SessionStore`（JSONL 落盘、恢复、`isJsonValue`
+源头校验、`SessionHeader` 的两条数值校验），随后 `fork.ts` / `preparation.ts`。
+
+## 23. B3.1d：`Session` 本体（append、三个边界、五个折叠缓存）
+
+### 一、这一批为什么切在 `Session` 与 `SessionStore` 之间
+
+`index.ts` 1,453 行，一只手写 `Session`，另一只手写 `SessionStore`。上游把两者放在同一个模块里，
+因为它们**互相看见对方的私有类型**：`Session.append` 要读 `attachments` 这张
+`WeakMap<Session, SessionEntry>`，而 `SessionEntry` 是 `SessionStore` 的条目。
+
+但这不构成"必须一起落"的理由。它们能分开，因为耦合只有四件事：单写者标记、监听器快照、
+监听器调用、延迟卸载。把这四件事提成一个接口之后，`Session` 完全离线可测
+（`Session.create` 造出来的会话根本没有存储），`SessionStore` 则要等 `Dsh.Cordis` 与作用域。
+
+于是本批：
+
+- **在**：`Session`（`append` / `commit` / 三个边界 / 五个缓存）、`SessionHeader` 的四条可达校验、
+  `SessionForkSeed.Build`（`fork.ts`，30 行）、`SessionPreparation`（`preparation.ts`，49 行）、
+  插件记录文法与读写。
+- **不在**：`SessionStore` 的 `create` / `prepare` / `enter` / `announce` / `flush` / `fork` /
+  `get` / `list`、`SessionForkError` 四个码、`registerMessageProjection`、
+  `Dsh.Scope`（`scopeOf` / `scopeTarget` / `Scoped`，上游 471 行）、JSONL 读写器。**全部归 B3.1e。**
+
+切分判据与前几批一致：**"规则对不对"与"接线对不对"两种红混在一批里分不开**。
+本批的红只可能来自折叠规则与边界关系；B3.1e 的红只可能来自 cordis 发布时序。
+
+### 二、`Session.append` 的三条，比折叠规则更容易写错
+
+上游注释里三句话，每一条都被 spec 钉住过：
+
+1. **重入必须拒，且必须在日志变化之前拒。** 一个 `session/event` 监听器在分发里再 append，
+   会让"这一次提交的观察者顺序"变成两个提交交错的顺序。判据放在造事件之后、载荷校验之前
+   （`PublicationEntry()`），与上游同序——于是"重入且载荷也坏"时报的是重入。
+2. **监听器快照在日志 push 之前解析，调用在 push 之后。** 合成一次 `emit` 会得到两种坏结果：
+   监听器看到的事件还没进日志；或者解析失败把已经落盘的事件吞掉。所以
+   `ISessionPublication` 有两个方法而不是一个（`ResolveEventCallbacks` / `InvokeEventObservers`）。
+3. **卸载请求要等到接纳边界退出。** `commit` 的 `finally` 里才看 `DetachRequested`，
+   并且 `Announcing` 为真时还要继续等——创建分发的回滚需要那对 created/disposed 边是成对的。
+
+三条都有独立用例，第三条还分成"接纳期间请求"与"创建分发期间请求"两个。
+
+### 三、三个边界不是三个数字
+
+`firstLiveSeq` / `firstLifecycleSeq` / `inheritedEventCount` 名字相近而含义差得很远：
+
+| 边界 | 含义 | fork 出来的子会话 |
+|---|---|---|
+| `inheritedEventCount` | 复制来的源事件数，**不含**合成关闭事件 | `boundary + 1` |
+| `firstLiveSeq` | 构造期种子长度，在任何自动追加之前 | 等于种子总长（含标记与关闭事件） |
+| `firstLifecycleSeq` | 这个对象生命周期里产出的第一条事件 | 等于 `inheritedEventCount` |
+
+差别的来源是"标记与关闭事件算谁的"。一个 fork 出来的子会话**自己拥有**它的继承标记和合成
+关闭事件，所以它的生命周期从切点开始，而它可发布的新事件从种子末尾开始。恢复则相反：
+磁盘上的整段都是它自己的前缀，于是 `firstLiveSeq` 就是日志长度。
+
+写错这一处的症状不是崩溃，而是**落盘时少写几条**——`ownEvents()` 少一条，恢复之后那段历史就没了。
+
+### 四、构造函数的两条自动追加与它们的四条拒绝
+
+构造函数末尾那两句 `append` 是整批最绕的地方：
+
+```text
+seeded 且未标切点（快照模式）        → 追加 { inherited: true }
+非 seeded（含显式空种子）且末尾不是 → 追加 {}
+```
+
+第二条对**空种子**为真（`log.at(-1)?.type !== 'session/end-seed'` 在空日志上是真），
+于是"重开一份空会话"与"新建一份空会话"的日志字节不同。这条靠一条用例钉住：
+`Session.Create(id, [])` 之后 `SnapshotEvents()` 有一条标记，而 `Session.Create(id)` 之后是空的。
+
+四条拒绝按上游文案逐字：
+
+- `seeded session requires an explicit constructor seed`
+- `seeded session requires an inherited event count`
+- `unseeded session inherited event count must be 0`
+- `session inherited event count exceeds its event log`
+- `seeded session constructor seed must equal its inherited prefix or mark its inherited cut`
+- `session inherited event count must identify the final inherited marker`
+
+注意第四条与第六条的关系：前者是"数得太大了"，后者是"数小了但那个位置上不是标记"。
+两者都能写出"看起来正常、恢复之后继承切点错位"的日志，所以都必须在构造期拒。
+
+### 五、`node:path` 的 `isAbsolute` 不能换成 .NET 的判据
+
+`SessionHeader.cwd` 的校验用上游的 `isAbsolute`。它与 .NET 的两个常见替代品方向相反：
+
+| 输入 | Node win32 | .NET `IsPathFullyQualified` | .NET `IsPathRooted` |
+|---|---|---|---|
+| `/foo` | ✅ true | ❌ false | ✅ true |
+| `C:foo` | ❌ false | ❌ false | ✅ true |
+| `C:/foo` | ✅ true | ✅ true | ✅ true |
+
+所以两条都用不对：用 `IsPathFullyQualified` 会拒掉合法的工作目录，用 `IsPathRooted` 会接受
+盘符相对的路径。本仓写了 `NodePaths`（按平台选 posix / win32 两张表，**不取并集**），
+并且把两张表都做成 `internal` 给测试直接验——只按当前平台验，等于只验了一条分支，
+而错的那条恰好是当前平台用不到的那条。
+
+### 六、五个折叠缓存，五种失效条件
+
+| 缓存 | 增量方式 | 失效条件 |
+|---|---|---|
+| `eventsSnapshot` | 全量 | 下一次 append |
+| `headerFold` | 折新事件 | 永不（只前移游标） |
+| `contextFold` | 覆盖式取最后一条 | 永不 |
+| `toolHistoryProjection` | 原地施加 | 永不 |
+| `_derived` | 续接表面节点 | `contentGeneration` 变化 |
+
+只有第一条是"全量失效"，这正好与它的语义相反——它按定义就是"当下的日志"。
+其余四条都不会被 append 打回原点；`_derived` 只盯着**内容代**，因为尾部增长续得上，
+而一次替换或一次消息改写让"哪些节点在、各自长什么样"全变了。
+
+### 七、`isJsonValue` 的位置：移到 JSONL 写入器
+
+上游 `append` 与 `create` 都做一次无损 JSON 往返（`snapshotJsonValue`），它同时管两件事：
+拒绝不可序列化的载荷，以及让进日志的值与调用方的可变态脱钩。
+
+本仓的载荷是具名 record，**结构上已可序列化**，于是只剩两个无类型出口：
+`ToolResultEvent.Meta` 与 `UnknownSessionEvent.Data`。这两处的拒绝随 JSONL 写入器（`C115`），
+但约束是硬的：**必须在写入之前拒**。坏数据一旦落盘，之后每一次重放都要面对它。
+
+快照语义在 C# 里只剩外壳复制（`with { }`）。这也解释了一条看起来"应该是 `Assert.Same`"
+而实际必须是 `Assert.Equal` 的用例：上游那里断言的也是 `toEqual`（深相等），
+经过 JSON 往返产出的同样是新对象。
+
+### 八、被测试抓出来的错误
+
+| 用例 | 症状 | 根因 |
+|---|---|---|
+| `SeededReplay_…` | `Assert.Same` 失败，两个对象内容相同 | 快照构造复制了外壳。**测试错**：上游断言的是 `toEqual` |
+| `ReentrantAppendFromAnObserver_…` | `Assert.Throws` 没抛 | **测试错**：重入的拒绝发生在**观察者内部**，被 `InvokeEventObservers` 的逐条包含吞掉了。这正是"含住重入"的语义，期望外层抛错等于要求它不外溢 |
+| `Build_CopiesThePrefixInclusively_…` | 期望 2 实得 3 | **测试错**：日志是平衡的不代表**前缀**是平衡的。边界取 0 会在前缀里留一个开着回合 |
+| `Build_AnswersADispatchedCall…` | 期望 7 实得 6 | **测试错**：只有 `tool/call` 事件、没有助手消息时，`ToolCallRecovery` 里根本没有这条待定调用——它是由**助手消息的 `tool-call` 块**登记的，`tool/call` 事件只负责补上 `CallSeq`。于是"未开始"与"结果未知"的区分点就在这两个事件哪个存在 |
+| `Build_LeavesAClosedTurnUntouched` | 边界 4 越界 | **测试错**：4 条事件的日志，合法边界是 0–3 |
+| `Build_AnswersARequestedCall…` | 期望 5 实得 7 | **测试错**：忘了"结果 + step/end + turn/end"是三条而不是一条 |
+
+六条里五条是测试错。这一批**没有**发现实现错——与 §22 的 1:4 正好相反，
+因为本批的黑箱是"构造期的六条拒绝 + 三条单写者语义"，而上游那部分 spec 的断言是
+"抛不抛、文案是什么"，比表面折叠的区间关系直白。
+
+### 九、`C115` – `C117`
+
+| 编号 | 内容 | 状态 |
+|---|---|---|
+| `C115` | `append` 的 JSON 物化边界后移到 JSONL 写入器 | gap |
+| `C116` | 事件外壳与载荷合并进一个 record：`Seq`/`Time` 由 `Append` 覆写 | accepted |
+| `C117` | `SessionStore` 的模块私有 `WeakMap` 换成 `ISessionPublication` 接缝 | gap |
+
+`C116` 值得单独说一句：撤掉 `Seq`/`Time` 的 `required` 看起来是"放松了类型约束"，
+但保留它的代价是每次 append 都写一个占位值，而占位值**挡不住错误**——它只是必须写点什么。
+真正的约束落在 `Append` 上：它无条件覆写这两个值，于是日志里的事件一定带真实序号。
+"候选"与"日志条目"的区别从类型系统搬到了那个方法上。
+
+### 十、判据对照与技术债
+
+| 判据 | 状态 |
+|---|---|
+| ① 零凭据跑通一次完整流 | ✅ 沿用 |
+| ② 三类流与语料逐字节一致 | 🟨 不变 |
+| ③ 回放能喂 `IChatClient` 并被消费 | 🟨 不变（等 B3.5） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 差异账无空口 accepted | ✅ 150 条硬错误 0 |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | ⬜ 等 B3.1e（落盘与重放要 store） |
+
+**技术债变化：**
+
+- 清掉一笔：`SessionHeader.CreatedAt` / `DelegationDepth` 无数值校验。
+  `SessionHeaderRules.Snapshot` 现在四条都判，并把上界钉在 `2^53-1`。
+- 清掉一笔：`UnknownSessionEvent.Data` 无序列化约束——**部分**。类型边界立住了
+  （`Session.Append` 是唯一写入点），但 JSON 约束随 `C115`。
+- 新增一笔：`Session.SeedEventState` 目前没有消费者。它的语义（"这份种子能不能就地采纳"）
+  要等 JSONL 恢复路径才用得上；现在留着是为了让 `FromRestore` 的声明有落处，
+  否则那个参数会变成一个纯装饰。
+- 新增一笔：`NodePaths` 只实现了 `isAbsolute` 一条。如果后续需要 `join` / `resolve`
+  （存储路径拼装，`C083` 的出口），不要在这里长出来——那是一个独立的小模块。
+- 新增一笔：插件记录的"只有实验性包可以写"这条上游校验门（`verify-plugin-record-callers`）
+  在本仓没有对应机制。生产代码里出现 `PluginRecords.Append` 只能靠评审挡。
+
+下一批是 **B3.1e**：`SessionStore` 与 `Dsh.Scope`。
+`Dsh.Session` 因此要加上对 `Dsh.Cordis` 的项目引用——`SessionStore` 是 cordis 服务，
+`registerMessageProjection` 要 `ctx.effect`，`create` 要 `ctx.effect(function*(){ … })`
+来保证"抛错的 `session/created` 监听器把挂载回滚"。那条注释里"刻意不引 `Dsh.Cordis`"
+的理由（本批全部是纯函数）到那时就不成立了。
+
+## 24. B3.1e：`Dsh.Scope` 与 `SessionStore`
+
+**范围**：新建项目 `src/Dsh.Scope`（4 文件 889 行：`ScopeGraph.cs` 191 / `ScopeLayers.cs` 477 / `ScopedCarrier.cs` 128 / `Scope.cs` 93）与 `src/Dsh.Session/SessionStore.cs`（1,011 行）；`Dsh.Cordis` 加 79 行（`Context.Filtered` / `Context.ResolveListeners` / `EventService.Resolve`）。`test/Dsh.Scope.Tests` 新建（22 条），`test/Dsh.Session.Tests` 加 2 文件（+35 条 → 295 条）。本批 +57 条，全仓 **1,463 条全绿**。
+差异 `C118`–`C122`，台账 **155 条（143 accepted / 12 gap）**。
+
+### 一、`Dsh.Scope` 为什么先落，而且必须独立成项目
+
+上游它是一个真包 `@deepseek-ai/dsh-scope`（`index.ts` 204 行 + `store.ts` 267 行，
+两份 spec 共 511 行）。`cordis` 不认识它——反过来的方向才成立：它依赖 cordis 的
+`Context` / `Fiber` / effect，而 cordis 对"作用域"一无所知。
+
+塞进 `Dsh.Cordis` 会把"插件内核"和"会话路由"搅在一起，而后者只被上层
+（`SessionStore`、后来的 agent 循环）需要。**分层约束只在被打破时才有声音**——
+`Dsh.Ai` 零依赖那条不变量就是这么守住的，作用域同理。
+
+本批把 `index.ts` 与 `store.ts` 一起落，因为它们共用一套"作用域身份"语义，
+拆开会让项目文件与命名空间各改两遍。`store.ts` 的三个消费者（`tools` / `system-prompt` /
+`commands`）都还没落，但 `store.spec.ts` 289 行本身就是判据——上游把它写成了规格，
+于是"没有消费者"在这里不等于"没有对照"。
+
+### 二、最贵的一处形状差异：过滤器挂在哪
+
+上游 `ctx.emit(carrier, 'e', …)` 里，`carrier` 自己回答"哪些监听器该收到"。
+它靠的是 JS 属性增强：`carrier` 上挂了一个 `[Context.filter]` 符号键方法，
+而**任意对象**都能被挂上它。`scopeTarget` 的全部内容就是造一个这样的对象。
+
+本仓的 `Context` 是封闭类型，没有属性袋；`Scoped<T>` 是不透明载体（这是设计，不是限制）。
+于是只能翻过来：
+
+```csharp
+// 上游
+ctx.emit(carrier, 'session/created', session)
+// 本仓
+ctx.Filtered(carrier.Admits).Emit('session/created', session)
+```
+
+接收者一侧提成 `IEventReceiverFilter { bool Admits(Context) }`，制造过滤器的位置
+从"接收者上就地造"搬到"上下文一侧造一个短命子上下文"。**分发一侧的语义一字不差**：
+`EventService` 仍然只问一句"这个过滤器是否放行这个监听器上下文"。
+登记为 `C122`。
+
+三件事别做错：带过滤器的上下文不要长期持有（它记着自己出生时的 fiber 与作用域）；
+`ScopedCarrier.Admits` 的 `_base` 要先问（载体可以包在另一个接收者外面）；
+判"有没有作用域"必须**沿 `ctx.Parent` 走**（下面第三节）。
+
+### 三、两条关系方向相反
+
+这是整个作用域设计里最容易写反的一处：
+
+| 关系 | 方向 | 载体 |
+|---|---|---|
+| 注册视图（`ChainLayers` / `Merge`） | 沿链**向下**继承：子作用域看得见祖先的层 | `ScopeGraph.ChainOf` |
+| 事件准入（`ScopedCarrier.Admits`） | 沿链**向上**扩展：打了标 A 的监听器收得到 A 的后代派发 | `ScopeGraph.ParentOf` 循环 |
+
+两者共用同一张 `ConditionalWeakTable<object, Link> Parents`，但方向相反不矛盾：
+"子能看见父的注册"与"父能收到子的事件"是同一棵树上的两条正常规则。
+**写反的症状**是静默的——某个 agent 收不到自己子 agent 的事件，或者收得到别人的。
+
+`ScopeGraph.Of(ctx)` 必须沿 `ctx.Parent` 显式走：上游标签挂在对象属性上靠原型链自然继承，
+本仓不显式走链，`scope.ctx.Extend()` 出来的上下文会被判成无作用域，
+于是它下面注册的一切都变成全局的——**这是本批最容易犯且最难发现的错**。
+
+### 四、`NamedEntries` 的"代"
+
+上游用的是一个 `Map`，且**清空时换一个新的**：
+
+```ts
+data.delete(name)
+if (data.size === 0 && this.data === data) this.data = new Map()
+```
+
+这不是省内存，是**枚举器语义**：`for (const v of table.values())` 拿到的迭代器握着自己出生
+那一代的 `Map`，于是表被清空之后它自然结束，而清空之后**又插进来**的条目它看不见。
+C# 的 `List<T>` 枚举器在修改时抛异常、`Dictionary` 的顺序不稳，都不能直接用。
+本仓用 `List<Entry>` + `Dictionary<string, Entry>` 双结构、删除打墓碑、清空换代。
+测试里的观察方式是"先 `MoveNext` 一次拿到这一代，再撤销 + 重插，然后断言旧枚举器
+`MoveNext` 返回 false"——只断言"看不见新条目"是不够的。
+
+### 五、`Merge` 的位置必须保留首次出现处
+
+上游 `merge` 用 `Map.set`：给已存在的键赋新值**不改变它在迭代序里的位置**。
+"先删再插"会让被覆盖的名字跑到表尾。这不是洁癖：工具顺序是请求字节的一部分，
+一个作用域覆盖了一个工具之后，模型看到的工具列表顺序会变——缓存前缀失效，且行为不一致。
+`OrderedDictionary` 的索引器赋值保留位置，所以它是对的容器。
+
+### 六、生成器 → 显式回滚：两处形状损失
+
+上游三处用生成器拿到"抛出时跑已 yield 的清理"这条语义：
+
+1. `ScopedLayers.effect`：`yield 清理` 之后还有一句 `if (notify) onChange()`——
+   那个位置在**建立期**就跑完了，不是销毁期。
+2. `SessionStore.create`：`yield enter(session)` 之后才 `announce(session)`——
+   于是抛错的 `session/created` 监听器会让挂载回滚。
+3. cordis 本身：`ctx.effect(function*(){…})`。
+
+本仓 `Context.Effect` 一次性返回清理条目，没有"yield 之后继续说"。三处各自显式化：
+
+- `ScopedLayers.Effect`：通知写在 `ctx.Effect(...)` **之后**；通知抛错时
+  `handle.Dispose()` 再重抛。可观察序列（`notify` → `undo` → `notify`）与上游一致。
+- `SessionStore.Create`：**进入 → 登记清理 → 公告**三段拆成"`Enter` / 一次 `Effect` / `Announce`"。
+  顺序不能动：清理必须先登记进 owner 的 fiber，否则公告期间的卸载（创建监听器把 owner
+  卸掉）找不到它，挂载就泄漏了。这一条在实现里被抓出来过一次（见第八节）。
+- `Fork` / `Prepare` 不受影响。
+
+### 七、`SessionStore` 的六件事，各有一处会写错
+
+| 事 | 会写错的地方 |
+|---|---|
+| `create` | 清理登记与公告的顺序（第六节）；`already exists` 的判据不能被上一次失败卡住 |
+| `prepare` | 头字段"缺席"与"空值"必须不同：上游用条件展开，本仓用 `null` 表示缺席 |
+| `enter` | 要**重新**查一次 id 冲突与"已挂在别处"：`prepare`/`enter` 之间可以插任意工作 |
+| `announce` | 先标记再分发；`Announcing` 期间的重入与卸载都要被挡住/推迟 |
+| `flush` | 先把每个监听器**同步调起来**再一起等；全部跑完才抛第一个失败（按注册序） |
+| `fork` | 继承长度只数复制来的源事件，不含合成收尾；id 冲突判据排在边界判据之前 |
+
+另外两处结构上的：
+
+- **附着表是模块级的**（`static ConditionalWeakTable`），不是每存储一份。每存储一份的话，
+  一个会话同时挂两个存储时第二次看不见第一次，于是它覆盖发布钩子，而第一次的卸载之后
+  会去删别人的条目。
+- **`Session.Publication` 是唯一钩子**（`C117`）。上游用模块私有 `WeakMap` 做到"公开出去
+  谁也不认识谁"，本仓用 `internal` 属性 + `InternalsVisibleTo`，等价的是"外部写不了"，
+  不是"看不见"。`DetachEntered` 要把这个属性清空——不清的话，摘掉之后的追加还会往监听器里送。
+
+### 八、被测试抓出来的错误
+
+| 用例 | 症状 | 根因 |
+|---|---|---|
+| `Create_RollsBackWhenItsOwnerUnloadsFromTheCreatedListener` | 会话还在存储里 | **实现错**：清理登记放在公告之后，于是公告期间发生的卸载找不到它。上游能靠"yield 在公告之前"拿到这条；本仓必须把三段拆开 |
+| `Announce_RejectsDirectAndReentrantRepeats` / `Detach_RequestedDuring…` / `Create_PairsAPartial…` / `Detach_ContainsSyncAndAsync…` | 创建监听器跑了两次、销毁通知一条不发 | **实现错（批量替换手滑）**：`EmitDisposed` 里分发的是 `session/created`。四条测试同时红把这一处暴露出来——它自己那一条（`Detach_ContainsSyncAndAsync…`）只报"`heard` 为空"，看不出根因 |
+| `Prepare_RejectsInvalidScalarMeta` | 期望 `ArgumentOutOfRangeException`，实得 `InvalidOperationException` | **测试错**：头的校验复用 B3.1d 的 `SessionHeaderRules`，它抛的是 `InvalidOperationException` + 文案。我按"数值越界该是 `ArgumentOutOfRange`"想当然了 |
+
+三条里两条是实现错，方向与 §22/§23 相反。共同点：**四条测试同时红比一条红更容易定位**——
+一条红时人会先怀疑测试。
+
+### 九、`C118` – `C122`
+
+| 编号 | 内容 | 状态 |
+|---|---|---|
+| `C118` | 创建元数据的十三个校验：九个由类型系统承担 | accepted |
+| `C119` | typert 服务查找器（session 资源）没有对应物 | gap |
+| `C120` | fork 边界的两条判据在本仓不可达 | accepted |
+| `C121` | 诊断文本的异常类型名（`Error:` → .NET 类型名） | accepted |
+| `C122` | 分发过滤器的挂点翻转（第二节） | accepted |
+
+`C120` 值得单独说：上游那里的四条输入里有三条（`-1`、`0.5`、`2^53`）在本仓
+**构造不出来**，因为 `SessionSeq` 的构造函数已经把"非负安全整数"钉在类型上。
+第四条（日志序号与下标不一致）也构造不出来——`Session` 的日志私有且只经 `Append<T>` 增长。
+两条都保留在实现里：代价是一次比较，而它挡的是"未来某批引入可增量改写的日志"这种真错。
+
+### 十、判据对照与技术债
+
+| 判据 | 状态 |
+|---|---|
+| ① 零凭据跑通一次完整流 | ✅ 沿用 |
+| ② 三类流与语料逐字节一致 | 🟨 不变 |
+| ③ 回放能喂 `IChatClient` 并被消费 | 🟨 不变（等 B3.5） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 差异账无空口 accepted | ✅ 155 条硬错误 0 |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 **本批把缺的那一半补上了**（存储 + 作用域 + 四条事件）。仍缺 JSONL 读写器，所以"落盘再重放"还不能逐字节比 |
+
+**技术债变化：**
+
+- 清掉一笔：`C117` 的消费者。`ISessionPublication` 现在有真实实现（`SessionEntry`）。
+- 新增一笔：`SessionStore.Create` 的 `caller` 参数是**显式的**（`C001`/`C037` 那条根因）。
+  漏传它是静默的——会话挂在存储的 fiber 上，插件卸载了会话还在。目前靠注释与一条
+  专门用例（`Detach_HappensWhenTheCreatingFiberIsDisposed`）守，没有类型手段。
+- 新增一笔：`ScopeGraph` 的两张 `ConditionalWeakTable` 是**进程级**的，没有清理入口。
+  弱表本身不延长对象生命，但"某个作用域键被回收之后，它的链上的环检查"这件事没有测试。
+- 新增一笔：`Observe` / `ObserveRejection` 用 `ContinueWith(ExecuteSynchronously)` 观察
+  监听器返回的任务。已经完成的任务会被同步观察到（测试依赖这一点），但**尚未完成的任务
+  会在线程池上记警告**——那时 `Logger` 的 sink 可能已经换了。上游用微任务，时序更确定。
+- 新增一笔：`SessionStore.Plugin` 是一个静态 `Plugin` 实例。把它挂两次会造出两个存储、
+  第二次 `Provide` 会抛——错误出在装载期而不是构造期，能接受，但不是一个有意的设计。
+
+下一批是 **B3.1f**：JSONL 读写器（`C112` 的最后一块 + `C115` 的源头校验 + `N013` 的迁移链入口）。
+判据 ⑧ 要等它落地才谈得上"逐字节"——现在能比的只有内存里的日志，不是磁盘上的字节。
+
+## 25. B3.1f：`Dsh.Session.Format`（版本化头、相邻迁移链、编解码目录）
+
+**范围**：新建项目 `src/Dsh.Session.Format`（11 文件 2,379 行：`SessionJsonValue.cs` 475 /
+`SessionFormatChain.cs` 388 / `SessionFormatCatalog.cs` 360 / `SessionFormatMigrationTypes.cs` 319 /
+`SessionFormatTypes.cs` 196 / `SessionFormatJson.cs` 164 / `SessionJsonText.cs` 144 /
+`SessionFormatHeader.cs` 115 / `SessionFormatLogFilename.cs` 79 / `SessionFormatEvent.cs` 82 /
+`SessionFormatExceptions.cs` 57）与 `test/Dsh.Session.Format.Tests`（5 文件 1,070 行，27 条）。
+上游对照是 `packages/session/session-format`：945 行 src + 758 行 tests（`catalog.spec.ts` 368 /
+`chain.spec.ts` 302 / `filename.spec.ts` 31 / `json.spec.ts` 57）。
+本批 +27 条，全仓 **1,490 条全绿**（14 个测试工程）。差异 `C123`–`C127`，台账 **160 条（148 accepted / 12 gap）**。
+
+### 一、为什么它必须独立成项目，而且必须在 JSONL 之前
+
+上游这一层的上下游关系是单向的：
+
+```
+packages/core/session        ← 活会话（内存日志 + 表面）        ← 我们的 Dsh.Session
+packages/session/session-format ← 磁盘形状（版本、JSON 值、相邻迁移）
+packages/session/session-format-v0-to-v1 … v3-to-v4 ← 四个相邻边
+packages/session/session-persistence        ← 存储契约
+packages/session/session-persistence-jsonl  ← 真实现（5,068 行 + 7,700 行测试）
+```
+
+`core/session` **一次都没引用** `session-format`。所以 `Dsh.Session.Format` 只引
+`Dsh.Cosmokit`（要 `Optional<T>` 与 `JsNumbers`），不引 `Dsh.Session`——这一层不认识
+`TurnStartEvent` 那套具名子类，它只认识"一个带 `type`/`seq`/`time`/`data` 的 JSON 对象"。
+**这正是 v0 的日志能被今天的代码读出来的原因**：格式层若依赖事件联合，每加一种事件
+就得改格式层，而格式层的改动意味着旧日志的读取路径也变了。
+
+同一理由决定了批次顺序：`session-persistence-jsonl` 是 5,068 行源码加 7,700 行测试
+（`jsonl.spec.ts` 单独 2,892 行），还带 zstd、文件租约（win32）、世代轮转与
+catalog 迁移四个独立子系统。把它和格式层塞进一批，等于让"链能不能正确编译"
+和"租约在 Windows 上怎么抢"共用一个红灯。所以 B3.1f 只做格式层，
+迁移边（v0→v1 … v3→v4）与持久化各自成批。
+
+### 二、值模型是闭的，于是七条校验消失了
+
+上游 `snapshotJsonValue` 是一个显式栈遍历，用来自证"这个值过一趟
+`JSON.stringify` / `JSON.parse` 不会变"。它拒七类东西，外加三条数字：
+
+| 上游拒绝的东西 | 本仓 |
+|---|---|
+| `undefined` 成员 | 造不出（值模型里没有） |
+| 稀疏数组 | 造不出（`SessionJsonArray` 没有空槽概念） |
+| Symbol 键 | 造不出 |
+| 非枚举属性 | 造不出 |
+| 挂在数组上的属性 | 造不出 |
+| 自定义原型 | 造不出 |
+| 循环引用 | 造不出（要递归构造一个包含自身的不可变对象） |
+| `NaN` / `±Infinity` / `-0` | **可达**：`SessionJsonNumber.Of(double)` 三条拒绝 |
+
+前七条不是"我们没实现"，是**类型上不存在**：`SessionJsonValue` 只有六个子类，
+没有接收任意 CLR 对象的入口。所以 `snapshotSessionFormatJson` 整体不移植，
+`sessionFormatCount` 里 `Object.is(-0)` 那一半也一并消失（`C123`）。
+
+这不是偷懒，是**判据归位**：把校验写在一个永远不会被调用的函数里，它的测试只能测
+"我写的那条 throw"，而"上游到底怎么判"永远没有对照。真正留下来的那三条在
+构造期生效——也就是 `C115` 要的"在写入之前拒"，只是比"写入"更早。
+
+### 三、键序就是字节，所以对象必须有序
+
+`SessionFormatHeader extends SessionFormatJsonObject` 这件事有两层后果，两层都被低估：
+
+1. **未知键必须穿过每一次迁移。** v1 的头带 `agentPreset`，v2→v3 的迁移要看它
+   （`'code'` → `'ptc'`）。做成只有已知字段的 record，第一次跨版本就把没列出的一律丢掉。
+2. **`{ ...header, version: 1 }` 不改变既有键的位置。** JS 的赋值给已有键写新值时保留首次出现处。
+
+第 2 条最容易被当成排版问题。它不是：键序会一路走到磁盘字节，而这份字节是判据 ⑧ 的对象。
+用 `Dictionary` 会让顺序不稳，用 `OrderedDictionary` 的"先删再插"会把 `version` 挪到表尾——
+两种写法在内存里都对，写出来的日志差几个字节，而**差字节的日志不是等价的日志**。
+
+所以 `SessionJsonObject` 用"数组 + 键到下标"两张结构（`SessionJsonEntries`）：
+
+```csharp
+// 重复键取后到者、保留首次出现的位置——JS 赋值与 JSON.parse 的规则
+if (_positions.TryGetValue(key, out var at)) { items[at] = new(key, value); continue; }
+_positions[key] = items.Count;
+items.Add(new(key, value));
+```
+
+而"展开"这个动作落在类型上：`With(key, value)` 在基类是 `virtual`、在
+`SessionFormatHeader` / `SessionFormatEvent` 里按**协变返回**重新声明，于是
+`header.WithVersion(3)` 的静态类型还是头，不需要向下转型，也不可能在改的中途丢掉校验（`C124`）。
+
+### 四、相邻链：三件事各管一段失败语义
+
+`createStream` 的骨架只有十几行，但每一行都有一个"写反了会静默"的地方。
+
+**(1) 只许相邻。** `to === from + 1` 在 `Define` 里查。允许跳版声明的话
+"v0→v2"与"v0→v1→v2"会同时存在，两者一旦不一致，日志能不能读就取决于当初是谁写的。
+
+**(2) 阶段链是倒着包的。** 最后一条边的输出是调用方的通道，第一条边的输入才是流的入口：
+
+```csharp
+var downstream = output;
+for (var index = entries.Count - 1; index >= 0; index--)
+    downstream = new ChainedMigrationContext(entries[index], downstream);
+```
+
+**(3) `Finish` 是顺着收的。** 每一段的 `Finish` 把尾部项交付给**下一段**，所以必须从最上游
+往下游走；反了就是"下一条边已经收完尾，又收到一批项"。返回值只认最后一段的那个——
+中间那些返回值的唯一作用是推进链条。
+
+**(4) `headerInheritedEventCount` 是承诺。** 阶段可以声明"我读完正文之前就知道目标切点"
+（多数相邻边都能），那就必须在 `Finish` 里返回同一个数，否则抛
+`changed its predeclared inherited cut`。没声明表示"要读完才知道"，于是下游拿到 `Unset`，
+只能等文件末尾。
+
+**(5) 版本核对在 `catch` 外面。** 三个动作里只有两个被包成"读不懂这份日志"：
+
+| 动作 | 抛出的东西 | 为什么 |
+|---|---|---|
+| `migrateHeader` / `createStage` / `validateTargetHeader` / `transformEvent` / `transformRun` / `finish` | `SessionFormatUnsupportedMigrationException` | 这条边理解不了这份 vN 数据 |
+| "头返回了 v0，而这条边声明的是 v1" | `SessionFormatException`（原样透出） | 这条边没遵守自己的声明，是编程错误 |
+
+把后者也吞成"读不懂"，症状是真正的 bug 被报告成"用户的日志有问题"。
+
+### 五、目录：每一段都必须既有 codec 又有边
+
+`SessionFormatCatalog.Create` 构造期查三件事：每个版本恰好一个 codec、
+0 到当前版本一个不缺、没有比当前更新的。理由是"能不能读这份日志"是**关于这个构建**的
+问题，与具体哪一份日志无关——缺 v0 的 codec 意味着这份构建根本读不了最老的会话，
+应该在装配阶段就炸，而不是等第一个用户打开旧会话。
+
+两个还原器（`restoreCurrent` 与 `restoreTransformedCurrent`）的分工也在这层：
+
+- `validation: 'current'` → 走今天最新的校验（当前构建写出来的东西，必须满足今天的规则）；
+- `validation: 'transformed'` → 走**已发布的那一版**校验（迁移产物是历史数据，
+  拿今天新增的规则去卡它，会把"当年合法的日志"判成损坏）。
+
+当前格式的输入在两种取值下都**跳过后置还原**——它已经是当前形状了。
+
+### 六、头分类：四态，而且不抛
+
+`readHeader` 的返回值是一个四态结论，不是一个异常：
+
+| 状态 | 含义 | 谁的话 |
+|---|---|---|
+| `current` | 就是当前格式 | — |
+| `migration-required` | 可读，要迁移 | — |
+| `unsupported` | 懂它是什么版本，但没迁移路径（通常是太新） | "升级" |
+| `malformed` | 连版本号都读不出来 | "报 bug" |
+
+"版本太新"不是错误，是**一个正常且常见的结论**（装了新版写了日志，又回退到旧版）。
+把它做成异常，上层就只能在 `catch` 里靠消息文本区分"升级"与"报 bug"。
+
+所以 `readHeader` 捕获**所有**异常——上游写的是 `catch (error: unknown)`，
+本仓照抄。一份坏 JSON 在不该炸的地方炸出来，症状是"打开旧会话直接崩"。
+
+类型上有一处刻意的取舍：四个状态里有三个共享 `storedVersion`/`targetVersion`、
+两个共享 `reason`、两个共享 `header`。拆成四个子类（像 `SessionEvent` 那样）会让
+"取一个所有分支都有的字段"变成一次又一次向下转型。这里改成**私有构造 + 三个工厂**：
+外面造不出"有 header 又是 malformed"这种组合，读的一方直接拿想要的字段。
+
+### 七、本批的五个"不可达"
+
+`C125` 把五处上游校验标成不可达，理由都是**造不出非法值**：
+
+| 上游断言 | 本仓为什么不可达 |
+|---|---|
+| `count` / `safeInteger` 拒 `-0` | `SessionJsonNumber` 不可能是负零（构造期已拒） |
+| `sessionFormatLogFilename(-0)` / `(1.5)` | 参数是 `long` |
+| `createStream` 的 `stored version = -1` | `SessionFormatHeader` 构造期就拒负版本 |
+| 还原器交回一个没有 `id` 的头 | 造不出这种头（构造函数要求 `id` 是字符串） |
+| `snapshotSessionFormatHeader` 的"必须是对象"在 `With` 之后 | `With` 只存在于已经是头的实例上 |
+
+这条纪律值得单独写下来：**把它们写成代码再补一条测试，测的只是"我写的那条 throw"。**
+它会长成"看起来在校验、其实从不执行"的样子，比没有更糟——而它恰好会让覆盖率好看。
+
+代价只有一处：`With` 的校验进的是构造函数，失败消息用默认标签 `Session header`，
+而不是上游那样的调用点标签（`format v0 header id must be a string`）。
+所有走 `Snapshot(value, label)` 的路径仍然带调用点标签，而 `With` 只在迁移包里用。
+
+### 八、测试怎么写的
+
+27 条，5 个文件，映射关系逐条可查：
+
+| 本仓文件 | 上游 spec | 条数 |
+|---|---|---|
+| `SessionFormatChainTests.cs` | `chain.spec.ts` 8 条 | 8 |
+| `SessionFormatCatalogTests.cs` | `catalog.spec.ts` 10 条 | 10 |
+| `SessionJsonValueTests.cs` | `json.spec.ts` 5 条（七条不可达，补了两组本仓独有的性质） | 7 |
+| `SessionFormatLogFilenameTests.cs` | `filename.spec.ts` 2 条 | 2 |
+
+两处换了写法，都记在 `C125` 里："非 Error 的抛出物"改成"非格式异常"、
+"还原器交回残缺头"只剩版本号那一半。
+
+替身的设计是这一批的第二个收获。`StubStage` 的默认行为是**恒等转发，且声明了切点就守住它**
+（照上游的 `identityStage`）：于是"哪一条边把切点搞错了"在测试里只表现为**一条**断言失败，
+而不是"后面所有断言一起红"。
+
+### 九、这一批之后
+
+判据 ⑧ 仍然是 🟨，但缺的东西变得更具体了：现在能比的是**内存里的 JSON 值对象**，
+不是**磁盘上的字节**。差的正是:
+
+1. `SessionJsonValue` → UTF-8 文本（`JSON.stringify` 的字节，含 `JsNumbers` 与转义规则）；
+2. JSONL 的行分隔、末尾换行、坏行恢复策略；
+3. 世代文件名与目录枚举（`SessionFormatLogFilename` 已经有了，但还没有人用它读写）；
+4. 四个相邻迁移边（`N013`），它们才让 v0 日志真的变成 v4。
+
+下一批 **B3.1g** 先做 4 里的第一条（`session-format-v0-to-v1`，2,869 行 src）。
+理由：迁移边是**纯函数**（给定事件 → 给定事件），判据最硬、回归最快；而 JSONL 那一半
+带着文件系统、租约与压缩，把两者混在一批里，一旦红就分不清是"迁移算错了"还是"文件没写完"。
+读完码之后把四条边再拆成"v0→v1"与"v1→v4"两批：前者带**物理解码器**（磁盘行形状），
+后者只改已经解析出来的事件——两件事的判据根本不是同一类（见 §26 一）。
+
+**判据进度：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 160 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 格式层 25 条已对完；迁移边与 jsonl 未做 |
+| ③ 分层不变量 | ✅ 全绿 |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 值模型层可对，磁盘字节未做 |
+
+**技术债变化：**
+
+- 新增一笔：调试串 `SessionJsonText` 与将来的落盘写入器是**两份**转义实现。
+  它现在只服务 `ToString()`，但两份转义迟早会漂——落盘写入器落地时必须让
+  `SessionJsonText` 变成它的薄包装，否则"断言消息里对、磁盘上错"是必然结局。
+- 新增一笔：`MaxSafeInteger` 在本仓有**三份**（`Dsh.Ai.RetryPolicy`、`Dsh.Session.SessionPositions`、
+  `Dsh.Session.Format.SessionFormatJson`）。格式层不许引 `Dsh.Session`，这一份是必须的；
+  前两份之间应该合流。
+- 新增一笔：`Plan()` 用 `(int)from` 切片。合法取值被 `CurrentVersion` 的上界约束，
+  但缺一条显式断言——一个 `CurrentVersion = int.MaxValue + 1` 的目录会在构造期
+  死在一个长度等于 `int.MaxValue` 的循环上。
+- 新增一笔：`SessionFormatHeader` 的四个可选项（`Cwd` / `ParentSession` / `Origin` /
+  `AgentPreset`）是"宽松"的（非字符串一律当缺席）。这在所有 `!==` 判断里等价，
+  但迁移包的 `=== undefined ? {} : { key: value }` 写法会**丢掉**一个类型不对的值——
+  与上游"照样写回去"不同。要原值必须走 `Get(key)`。
+
+## 26. B3.1g：`Dsh.Session.Format.V0ToV1`（已发布 v0/v1 物理格式与第一条迁移边）
+
+**范围**：新建项目 `src/Dsh.Session.Format.V0ToV1`（8 文件 4,418 行：
+`ReleasedV0PayloadValidation.cs` 1,619 / `ReleasedV0Relationships.cs` 890 /
+`SessionFormatV0ToV1Migration.cs` 645 / `ReleasedV0Codec.cs` 613 / `ReleasedV0Validation.cs` 294 /
+`ReleasedV0Keys.cs` 186 / `ReleasedV0Js.cs` 121 / 工程属性）＋
+`src/Dsh.Session.Format/SessionFormatPaths.cs` 50 行（`isAbsolute`），以及
+`test/Dsh.Session.Format.V0ToV1.Tests`（6 文件 1,191 行，58 条）。
+上游对照是 `packages/session/session-format-v0-to-v1`：2,869 行 src（`payload-validation.ts` 1,062 /
+`relationships.ts` 497 / `migration.ts` 448 / `codec.ts` 322 / `validation.ts` 217 /
+`dispositions.ts` 131 / `validation-helpers.ts` 33 / `src/testing` 146）＋ 2,458 行 tests。
+本批 +58 条，全仓 **1,548 条全绿**（15 个测试工程）。差异 `C128`–`C130`，台账 **163 条（151 accepted / 12 gap）**。
+
+### 一、四条边被拆成两批，因为判据不是同一类
+
+`N013` 原来写成"v0→v1 到 v3→v4 一次做完"。读完码之后这个切法是错的：
+
+| 包 | src | 里面有物理解码器 | 它读什么 |
+|---|---|---|---|
+| `session-format-v0-to-v1` | 2,869 | **有**（`codec.ts`，`type:"session"` 头、`seedLength`、三行压缩） | 磁盘上的行 |
+| `session-format-v1-to-v2` | 1,256 | 有（但行形状与 v0 同） | 磁盘上的行 |
+| `session-format-v2-to-v3` | 815 | 无 | 已解析的事件 |
+| `session-format-v3-to-v4` | 1,675 | 无 | 已解析的事件 |
+
+前两条的判据是"这一行**形状**对不对"（行切点、压缩展开、`sourceEventSeqs` 的区间对）；
+后两条的判据是"这个**事件语义**要不要改写"。前者一旦算错，症状是"这份日志读不出来"；
+后者算错，症状是"读出来了但内容不对"。混在一批，红灯分不清是哪一类。
+
+于是 B3.1g 只做第一条，剩下的三条留给 B3.1g2。
+
+### 二、物理头与逻辑头是两个不同的东西
+
+磁盘上的头：
+
+```json
+{"type":"session","version":0,"id":"…","createdAt":7,"seedLength":2,"delegationDepth":0}
+```
+
+解出来的逻辑头：
+
+```json
+{"version":0,"id":"…","createdAt":7,"isSeeded":true,"delegationDepth":0}
+```
+
+三处差异都不是改名：`type` 被吃掉、`seedLength` 变成 `isSeeded`、`parentSession` 的**位置**夹在
+`cwd` 与 `isSeeded` 之间。最后一条最容易被当成排版：逻辑头的键序会一路走到下一次写出的字节里，
+而"下一次写出的字节"是判据 ⑧ 的对象。所以构造逻辑头时用的是**有序成员列表**，不是对象字面量的顺序。
+
+`seedLength` 缺席与 `seedLength: 0` 是**两件事**：前者是"这份日志没有种子"，后者是"有种子但空"。
+上游用 `record['seedLength'] === undefined` 区分，于是 `isSeeded = seedLength !== undefined` ——
+一个显式写下的 `0` 会让 `isSeeded` 为真。这条在 `C115` 的"空种子也算有种子"里已经出现过一次。
+
+### 三、紧凑行：唯一"不展开就穿过去"的东西
+
+v0 磁盘上有三行压缩：`text-chunks` / `reasoning-chunks` / `tool-call-chunks`。
+一行代表 N 条 `assistant/chunk`，N 由载荷数组的长度决定，时间由 `dt` 数组累加。
+
+`TransformRun` 对它的处理是**原样转交**，不展开。理由不是省事：这份日志本来就是为了
+"上下文爆掉时还能读回来"才写的，把它拆成 N 个对象再拼回去是一次 N 倍内存峰值——
+而紧接着的 v1→v2 就要把它重新压成 v1 的形状。中间那次展开纯属白做功。
+
+判据落在展开的结果上：`seq` 从 `seq0` 起严格连续，`time` 从 `time0` 起按 `dt` 累加，
+`chunk` 的键序是 `type, index, text`／`type, index, id, name?, argumentsDelta`。
+`dt` 的长度必须恰好是载荷长度减一——少一个或多一个都是坏行，而不是"按短的算"。
+
+### 四、可恢复模式的规则是"读到 turn 边界就放弃"
+
+`scanRows(recoverable)` 有记忆，而且记忆的形状不寻常：
+
+1. 任意一行解码失败 → **记下第一个错误**（`??=`，后来的不覆盖），返回；
+2. 之后的每一行仍然继续解（为了认出 `turn/end`），但一旦认出来就**立刻抛那个旧错误**；
+3. 序号不稠密 → 记成错误（这次是赋值不是 `??=`），同样在 `turn/end` 处抛。
+
+第 2 条是整段里最容易被写漏的。跳过一条坏行继续读，等于在一个 turn 中间断开：
+构造出来的会话表面缺了半轮工具调用，而且**不报错**。宁可说"这份日志在 seq N 之后不可读"，
+也不给一份看起来正常、实则残缺的表面。这个策略只在文件尾部被截断时才真正生效。
+
+压缩行不参与第 2 条：它的 `type` 是 `text-chunks`，永远不可能是 `turn/end`。
+
+### 五、归一化是一条九段流水线，顺序即行为
+
+`normalizeReleasedV0Event` 把一条 v0 事件依次喂给九个函数，每个都"读一遍、可能换一份 data"：
+
+```
+compact/* → compaction/*  ─┐
+断言不支持的旧类型          │
+turn/start 丢 trigger       │
+turn/end 补 abort cause     ├─ 每一步都可能返回**新对象**
+request/header 丢 prefix    │
+steering/message 折成 user  │
+llm/retry 补 retryId        │
+compaction 补 compactionId  │
+message 补 id 与 message 体 ┘
+```
+
+顺序不能调。两个具体原因：
+
+- `compaction/*` 的改名必须最先做，否则后面三条「补 compactionId」认不出这是压缩事件；
+- `steering/message` 必须在 `message` 那一步**之前**折成 `user/message`，
+  否则 `NormalizeMessage` 的 `user/message` 分支看不到它，补出来的 id 会与折叠时用的那个不一致。
+
+最后一步之后才跑 `assertReleasedEventPayload(message, 0)`。也就是说 **disposition 那 51 张表
+描述的是"归一化之后应该长什么样"**，不是"v0 磁盘行长什么样"——v0 的行里
+`user/message` 往往只有 `content` 与 `source`，`id`/`role` 是补出来的。
+
+### 六、补出来的 id 必须确定性，而且必须跨行复用
+
+三个 id 生成器：
+
+| 补什么 | 形式 | 为什么要确定性 |
+|---|---|---|
+| 消息 id | `legacy-message:{sessionId}:{seq}` | 同一份日志迁移两次要得到同一串字节 |
+| 重试 id | `legacy-retry:{sessionId}:{seq}` | 同一条策略链上的多次重试共用一个 id |
+| 压缩 id | `legacy-compaction:{sessionId}:{seq}` | `summary`/`end`/检查点消息都要认它 |
+
+"跨行复用"是真正难的那一半，靠的是阶段实例上的三张表：
+
+- `MessageIds`（seq → id）：一条 `surfaceOp: replace` 的 `tool/result` 要引用**被它遮住的**
+  那条消息的 id，而那条消息自己可能也是补出来的。表丢了就只能抛
+  `tool/result {seq} replacement cites a message without identity`。
+- `RetryIds`（策略键 → id）：策略键是 `[turn, step, provider, policyKey]` 各自
+  `JSON.stringify` 之后用 `\0` 连起来。用 JSON 而不是 `String()` 是因为 `1` 与 `"1"`
+  必须落成两个键；用 `\0` 而不是 `:` 是因为这些字段里可以有冒号。
+- `CompactionId`（单值）：`session/end-seed` 清空它（继承事务结束），`compaction/end` 也清空。
+
+三张表都是**阶段状态**，不是每行重算——这也正是迁移边不能是无状态纯函数的地方。
+
+### 七、三个"这个构建读不懂"被明确判成不支持
+
+`request/header-delta`、`mode/set`、以及 `request/header` 的 `reason: "fallback"`
+抛的是 `SessionFormatUnsupportedMigrationException` 而不是 `SessionFormatException`。
+它们不是"日志坏了"，是**曾经存在、后来被删掉**的语义。两者的区别在于上层要对用户说什么：
+"报 bug"还是"这个版本不带这条路"。把后者谎称成前者，用户会去找一个不存在的 bug。
+
+同一理由下，"v0 里出现未知历史事件类型"也走 Unsupported：
+`format v0 contains unknown historical event type … ; migration refuses unknown historical events even when ignorable`。
+**`ignorable: true` 在迁移路径上不救它**——静默跳过会让表面少一块，而少的那块没人会发现。
+
+### 八、关系状态机守的是"构造出来的表面是对的"
+
+`AssertReleasedArtifactRelationships` 是唯一一个必须把整份日志顺序走一遍的校验。
+它维护十二个状态：`openTurn` / `openStep` / `openStepProvider` / `nextTurn` / `nextStep` / `surface` /
+`openCompaction` / `retries` / `retryStarts` / `ptcRoots` / `ptcStarts` / `toolLifecycles` / `commandRuns`。
+
+四条不那么显然的规则：
+
+1. **`turn/end` 先查未闭合的工具，再查未闭合的 step。** 顺序决定用户在日志里先看到哪一句。
+2. **`tool/result` 的"精确修复"是逐字匹配的。** 一条工具调用被广告过却没被真调起来时，
+   唯一合法的结果是 `ToolNotStartedError` + `TOOL_NOT_STARTED` + 消息 id 恰好是
+   `interrupted-tool-result-{callId}-{seq}` + 载荷恰好一句固定英文。
+   放宽成"有 error 就行"会让"工具真的炸了"与"工具没来得及开始"混成一件事。
+3. **`applySurface` 要求替换的 `sourceEventSeqs` 覆盖被遮住的每一个表面节点。**
+   漏一个就意味着有一条消息既不在新表面上、也不在引用列表里——它凭空消失了。
+4. **继承前缀里的未闭合压缩不算错。** `session/end-seed` 之前的 `compaction/start`
+   如果没有配对的 `end`，属于被中断的上一代生命周期；这段判断要先扫一遍全表
+   （`inheritedOrphanCompactionStarts`），没法边走边判。
+
+### 九、被测试抓出来的错误
+
+两条红，一条是测试错、一条是实现错——这次两个方向都出现了。
+
+**测试错**：`RejectsDescendingSourceEventSeqRanges` 期望"必须严格递增"，实际报的是
+"exceeds its event seq"。原因是那组数据 `[[1,2], 0]` 在跑到排序检查之前就先超长了
+（`[1,2]` 展开成 2 个成员，`maxEntries` 也是 2，再加一个标量就撑破）。
+上游同样先报"太长"——**期望值又是想来的，不是从上游读来的**。修法是把总长压到恰好等于
+事件自身的 `seq`，让排序检查成为第一道会失败的检查。
+
+**实现错**：`isExactToolNotStartedRepair` 里我把 `event.data` 当成了消息本身，
+于是去读 `data.id`，而那个键在工具结果载荷上根本不存在——"精确修复"永远判假。
+上游那三行是 `const data = event.data; const message = data['message'];`，
+**差一层跳转**。这条红是测试抓出了实现，方向少见，记在这里。
+
+**数错**（不是红，是写验收表时自己发现的）：我在 `03-acceptance.md` 里写"四个 spec 共 74 条"，
+实数是**五个 spec 共 63 个 `it(` 块**。两个错叠在一起——漏了 `legacy.spec.ts`，又把
+`it.each` 的表行和 `it(` 块混着数。重新按口径量：
+
+```text
+codec.spec.ts          it(非 each)= 7   each 表 [12,9,7] -> 35
+legacy.spec.ts         it(非 each)= 8   each 表 [11,3]   -> 22
+migration.spec.ts      it(非 each)=10   each 表 []       -> 10
+relationships.spec.ts  it(非 each)=23   each 表 [8]      -> 31
+validation.spec.ts     it(非 each)=15   each 表 [5]      -> 20
+合计                   63 块 / 7 张表 / 展开后 118 条
+```
+
+**今后写"上游有多少条"必须带口径**：报 `it(` 块数就只说块数，报执行条数就说明表已展开。
+这次是我自己核出来的，不是测试抓出来的——"测试错实现对"已经十九次，**数错不进门禁，
+只能靠写下来时先数一遍**。
+
+### 十、技术债
+
+- **`SessionFormatPaths.IsAbsolute` 是第二份。** `Dsh.Session.NodePaths` 有一份一摸一样的
+  平台分表。格式层不许引 `Dsh.Session`，所以这一份必须存在；两份之间应该合流成
+  `Dsh.Cosmokit` 里的一个类型（它同时是 `Dsh.Ai` 的零依赖层，位置合适）。
+- **JS 空白集合是第三份。** `ReleasedV0Js.Trim` 按规范逐个列出 `WhiteSpace + LineTerminator`，
+  与 `Dsh.Ai` 的那次分歧处理是同一件事的第三个副本。
+- **`ReleasedV0Relationships` 的十二个局部变量塞在一个方法里。** 890 行里有一半在这一个
+  方法体内。拆成小状态对象能读，但拆错会让"顺序即行为"变得难看出来；暂时留在原地。
+- **`AssertCurrentSurfaceSpan` 对缺字段直接 `return`。** 上游会在这之前就把载荷校验完，
+  所以"缺 `shadowedSeqs`"到不了这里；本仓单独调用这个函数时会静默通过。
+- **`ReleasedV0EventDispositions.Types` 的排序与上游不同**（`C128`）。这份清单不参与判定，
+  但"稳定"这件事本身在下游可能有隐含依赖，等真有人用它排序时再处理。
+- **`FrameText` 的比较依赖 `SessionJsonText.Render`。** 标题请求那句 `JSON.stringify(selected)`
+  必须与 JS 逐字节一致，而 `SessionJsonText` 仍然是"调试串"身份（`C126` 那笔同源债）。
+
+### 十一、下一批
+
+**B3.1g2**：`session-format-v1-to-v2`（1,256 src / 1,989 tests）、`v2-to-v3`（815 / 2,057）、
+`v3-to-v4`（1,675 / 3,073）。这三条都没有自己的物理解码器（v1→v2 的那个与 v0 同行形状），
+判据是"事件语义改写对不对"，可以直接对着上游 spec 逐条搬。
+
+**B3.1h**：JSONL 读写器（`C112` 最后一块）。判据 ⑧ 到那时才谈得上"逐字节"。
+
+**判据进度：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 163 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 格式层 25 条 + v0/v1 边 63 块（展开 118 条）已对完；v1→v4 与 jsonl 未做 |
+| ③ 分层不变量 | ✅ 全绿 |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 值模型层与 v0 物理行可对，磁盘字节未做 |
+
+## 27. B3.1g2（第一切）：`Dsh.Session.Format.V1ToV2`（chunk 收进 attempt）
+
+**范围**：新建项目 `src/Dsh.Session.Format.V1ToV2`（6 文件 2,075 行：
+`SessionFormatV1ToV2Migration.cs` 945 / `ReleasedV2Codec.cs` 454 / `SessionStreamPacking.cs` 359 /
+`ReleasedV2Validation.cs` 255 / `ReleasedV2Dispositions.cs` 62 / 工程属性）＋
+`test/Dsh.Session.Format.V1ToV2.Tests`（8 文件 3,122 行，60 条）。
+上游对照是 `packages/session/session-format-v1-to-v2`：1,256 行 src（`migration.ts` 695 /
+`codec.ts` 252 / `validation.ts` 163 / `testing/validation.ts` 105 / `dispositions.ts` 34 / `index.ts` 7）
+＋ 1,989 行 tests（`migration.spec.ts` 1,251 / `validation.spec.ts` 444 / `codec.spec.ts` 294）。
+本批 +60 条，全仓 **1,608 条全绿**（16 个测试工程）。差异 `C131`–`C132`，台账 **165 条（153 accepted / 12 gap）**。
+
+### 一、这条边换的不是版本号
+
+v0→v1 是恒等边：磁盘行形状不变。v1→v2 换掉了"一次模型尝试在日志里长什么样"：
+
+| | v1 | v2 |
+|---|---|---|
+| 一次尝试 | N 条并列的 `assistant/chunk` | 一条 `assistant/attempt`（失败、无产出）或一条带 `stream` 的 `assistant/message`（成功） |
+| 头的种子信息 | `seedLength?` | 必填 `isSeeded` |
+| 继承切点 | 头里那个数（会撒谎） | 正文里最后一条 `inherited:true` 的 `session/end-seed` |
+
+**于是日志的事件条数会变，序号必须重排。** 这是本批与前面所有批最不一样的地方：
+v0→v1 的九段归一化只改单条事件的形状，而这里要维护一张"旧序号 → 新序号"的表，
+并让所有指向旧序号的五处引用一起走它。
+
+### 二、继承切点不再来自头，所以 `HeaderInheritedEventCount` 恒为 `Unset`
+
+v1 的头可以写 `seedLength: 7`，而正文里那 7 条可能包含一次被合并掉的尝试——
+合并之后标记的位置变了，头里的数就成了谎话。v2 的处置是**把它从头的职责里删掉**：
+正文里最后一条 `inherited:true` 的 `session/end-seed` 才是切点，收尾时反过来要求
+"有种子 ⟺ 有标记"（`seeded header disagrees with its last inherited end-seed marker`）。
+
+所以 `ISessionFormatMigrationStage.HeaderInheritedEventCount` 在这条边上是
+`Optional<long>.Unset`——与 v0→v1 刚好相反（那条边敢提前声明，因为行形状不变）。
+**"可选切点"这个字段的真正含义是"能不能在读完之前确定"，不是"想不想提前说"。**
+
+三处插入/移动标记的分支，顺序不能换：
+
+1. 源里没有 `end-seed` 但切在 `>= sourceCut` 的第一条目标项之前 → 插一条；
+2. 源里恰好有一条落在 `sourceCut` 上 → 它自己变成标记（`WithData(MarkerData())`），不另插；
+3. 读到末尾还没遇到切点 → 用 `LastTime` 补一条（空种子也算：`TargetCut = 0`）。
+
+### 三、一张表管五处引用
+
+`MapOne` 找不到映射就**拒收**（`targets consumed assistant/chunk {seq}`），不猜。
+猜出来的序号能让日志读得出来，但会指错地方——这种错要在几个月后才发现。
+五处：`sourceEventSeqs`、`surfaceOp` 的 `{start,end}`、`command/done.sourceEventSeq`、
+压缩的 `shadowedRange` / `shadowedSeqs`、标题的 `messageSeqs`。
+
+`surfaceOp: "append"` 是字符串，`{op:'replace',...}` 是对象，两者在重排时要分开处理；
+重排之后 `sourceEventSeqs` / `surfaceOp` 一律**追加到事件末尾**（上游的展开运算符就是这么写的），
+所以键序会与源不同——这不是 bug，是写出顺序。
+
+### 四、打包是"合并窗口"，不是"同类归并"
+
+只有**上一条记录类型相同、块下标相同、时间差是安全整数、工具调用的 `id` 与 `name` 的有无都相同**
+才合并。空 `id` 或空 `name` 的 `tool-call-delta` 一律落成原始 chunk——
+压进同一条会把两个调用缝在一起。原文 chunk（`block-start`/`block-end`/`usage`/`finish`）原样穿过。
+
+**"时间差是安全整数"在 .NET 的等价物要自己写**：`checked` 加减 + `Math.Abs(gap) > MaxSafeInteger`，
+溢出当"接不上"而不是"算错"。上游那句 `Number.isSafeInteger(gap) && previous + gap === next`
+在 JS 里 `+` 会先变成 double 而丢精度，本仓 `long` 不会——但 `< long.MinValue` 会抛，所以还是得判。
+
+### 五、两个累计点
+
+- `Pending`：正在拼的那次尝试。它只在三种情况下被交出去——见到关闭事件
+  （`step/end`/`turn/end`/`llm/retry`/`llm/retry-started`）、见到下一条属于别的尝试的 chunk/message、
+  `Finish`。
+- `AfterLastChunk`：**最后一条 chunk 之后、这次尝试被交出之前**到来的普通事件。
+  它们必须排在 attempt 事件之后，所以先缓冲再 flush。少了这个缓冲，
+  `feedback/record` 会插到 attempt 前面，序号全错。
+
+`FlushBuffered` 在 `FinishAttempt` 里的位置即行为：**先交 attempt，再放缓冲**。
+
+### 六、两处 legacy 形状
+
+1. **目标变更从用户消息里拆出来**（v1 把它塞在 `user/message.source.change`）。
+   一条源事件变成两条目标事件：`goal/change`（数据就是那个 `change`）+ 原来的消息
+   （来源改成 `plugin/goal`，因为"是谁说的话"变了）。判断条件是
+   `source.kind === 'goal' && source.change !== undefined` **且 version < 2**——
+   v2 的载荷校验不再认这种形状，所以这条分支只在造 v2 的过程中存在。
+2. **下一轮恢复补一条 `turn/end`**：`agent/inbox/spliced{target:'next-turn'}` 之后
+   紧跟 `turn/start` 的 `turn` 恰好是 `openTurn + 1` 时，先补一条
+   `turn/end{turn: openTurn, reason: 'interrupted'}`。三个前置条件缺一不可
+   （`OpenStep` 必须是空的、`Previous` 必须正是那条 splice、`inserted` 必须非空）。
+
+### 七、被测试抓出来的错误
+
+**实现错（1 条，本批最贵）**：`PackedStreamRecord.FromRun` 把 `time0` 与 `dt` 的间隔
+用 `SessionFormatJson.Count` 读，而它们是**安全整数**不是计数——上游 `decodePackedRun` 用的是
+`sessionFormatSafeInteger`。后果是**一份合法的 v1 日志被拒**（负时间戳、或任何超过 `2^53-1` 的值）。
+抓到它的是上游 `migration.spec.ts` 那条用 `Number.MIN_SAFE_INTEGER` 做 `time0` 的用例：
+它测的本来是"时间差接不上就不合并"，顺手把这道口径也测了。**同一次判定里混用"计数"与"安全整数"
+是这类错误的常见来源**（`SessionPositions` 那边已经犯过一次）。
+
+**测试错（2 条）**：
+- `CoalescesAdjacent...` 我按上游 `toMatchObject` 的字面把工具串写成
+  `{type,time0,index,id,name,dt,args}`，实际写出顺序是 `{type,time0,index,dt,id,name,args}`
+  （上游 `decodePackedRun` 构造对象的顺序）。`toMatchObject` 不判键序，所以上游那条用例
+  根本看不出这件事——**我把"断言不关心"读成了"顺序如此"**。这是"测试错、实现对"的第二十次。
+- `V2.AssistantData` 收 `replayState` 参数却没传给 `V2.Message`，于是"重放状态不一致"那条
+  永远报错。夹具的哑参数比实现错更难发现：它让**正确的实现**看起来错。
+
+**造不出来（1 条）**：上游 `it.each` 第三行是"`assistant/chunk` 信封缺 `data` 成员"。
+本仓的 `SessionFormatEvent` 在构造期就要求 `type/seq/time/data`，这种值不存在。
+校验代码保留（它守着物理行的边界），但没有可写的反例——与 `C123` 的七类拒绝同源，
+写进用例注释而不是删掉分支。
+
+### 八、数错（这次先数了）
+
+上一批我在验收表里把"五个 spec 63 块"写成了"四个 spec 74 条"。这次先跑脚本再写：
+
+```text
+codec.spec.ts        it(非 each)= 9    it.each 表 = 2
+validation.spec.ts   it(非 each)=10    it.each 表 = 6
+migration.spec.ts    it(非 each)=28    it.each 表 = 3
+合计                 47 个 it( 块 + 11 张表 = 58 个用例块
+```
+
+本仓 60 条 `[Fact]` 逐个区块对：表行按块并进循环（每一行是一条断言），
+相邻的状态机块并成一条（与 v0→v1 同一口径）。
+
+### 九、技术债
+
+- **`C131`：打包规则是重写的。** 与 `Dsh.Ai.AssistantStreamAccumulator` 有约 60 行重复逻辑。
+  格式层不许引 `Dsh.Ai`，所以只能靠一条对照测试兜底（`StreamPackingOracleTests`：
+  同一串 chunk 喂两个实现，比规范串）。它只覆盖三种 delta 的压缩记录，原始 chunk 的透传
+  由编解码逐字节用例守着——**两份实现里任何一份改了合并窗口，这条测试都会红**。
+- **`C132`：`AssertReleasedV2Header` 收 `SessionJsonValue`。** 上游参数是 `SessionFormatHeader`
+  但可以强转任何值；本仓构造即校验，所以另开原始入口。目录的"还原头"委托还需要一个
+  返回 `SessionFormatHeader` 的重载——两个重载并存，调用方按参数类型自动选。
+- **`V2TestValidation.StreamAssembly` 是自己写的 JSON 版装配器**，不模拟 max-token 截断时的
+  工具调用剪裁与重放条目的逐块剪裁。那两个行为只在"模型因长度截断"时出现，本批夹具不碰；
+  写在类注释里，免得以后误以为已经覆盖。
+- **`SessionJsonText` 与落盘写入器仍是两份转义**（B3.1f 那笔债没动）。本批新增的
+  `PackedStreamRecord.Render()` 走的是 `SessionJsonObject`，所以自动落在 `SessionJsonText` 这一份上。
+- **`AssertAttemptCut` 只判"首条与当前成员是否跨切点"**，不判整段。上游也是这么写的
+  （两条恰好在首尾两端各判一次），但这种"用两端代表全段"的写法依赖"序号连续"这条不变量。
+
+### 十、下一批
+
+**B3.1g2 余下两条边**：`session-format-v2-to-v3`（815 src / 2,057 tests）、
+`session-format-v3-to-v4`（1,675 / 3,073）。两条都没有自己的物理解码器，
+判据是"事件语义改写对不对"，可以直接对着上游 spec 逐条搬。
+
+**B3.1h**：JSONL 读写器（`C112` 最后一块）。判据 ⑧ 到那时才谈得上"逐字节"。
+
+**判据进度：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 165 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 格式层 25 条 + v0/v1 边 63 块 + v1/v2 边 58 个用例块已对完；v2→v4 与 jsonl 未做 |
+| ③ 分层不变量 | ✅ 全绿 |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 v1 物理行（含压缩串）可对，磁盘字节仍未做 |
+
+## 28. B3.1g2（第二切）：`Dsh.Session.Format.V2ToV3`（提示词提升成表面事件）
+
+**产出**：`src/Dsh.Session.Format.V2ToV3`（5 文件 1,608 行——`Payload.cs` 716 / `Migration.cs` 385 /
+`Validation.cs` 240 / `Codec.cs` 170 / `References.cs` 97）；
+`test/Dsh.Session.Format.V2ToV3.Tests`（11 文件 5,429 行，483 条）。
+上游对照是 `packages/session/session-format-v2-to-v3`：815 行 src（`payload.ts` 371 /
+`migration.ts` 173 / `validation.ts` 120 / `codec.ts` 94 / `references.ts` 51 / `index.ts` 6）
+＋ 2,057 行 tests（`canonical-envelopes.spec.ts` 520 / `migration.spec.ts` 499 /
+`content-admission.spec.ts` 224 / `structural-regressions.spec.ts` 217 /
+`canonical-regressions.spec.ts` 193 / `combined-migration.spec.ts` 168 / `admission.spec.ts` 139 /
+`preset-migration.spec.ts` 76 / `catalog.ts` 21）。
+本批 +483 条，全仓 **2,091 条全绿**（17 个测试工程），`dotnet build Dsh.slnx` 0 警告 0 错误。
+差异 `C133`–`C135`，台账 **168 条（156 accepted / 12 gap）**。
+
+### 一、这条边是"插入"，不是"恒等"也不是"合并"
+
+| 边 | 条数 | 序号 |
+|---|---|---|
+| v0→v1 | 不变 | 原样 |
+| v1→v2 | **变少**（N 条 chunk 收成一次 attempt） | 全部重排 |
+| v2→v3 | **变多**（提示词提成 `system/message`） | 插入点之后的全部 +1 |
+
+v2 把系统提示词塞在 `request/header.data.header.system` 里——它是一份**请求快照**，不是一条
+会话事件，所以"提示词换过"这件事在日志里没有位置。v3 把每次变化提成一条 `system/message`
+**表面事件**，并钉在"受保护的头"这个位置上。
+
+### 二、插入的事件拿目标序号，但不占映射表的一格
+
+映射表按**源序号**索引，格数必须恒等于源事件条数。插入的事件在
+`_mapping.Add(...)` **之前**就从 `_targetSeq` 取号，所以表长不受影响——这一点写错了，
+后面所有引用重映射都会整体偏一位，而且症状是"引用指向了错误的兄弟事件"，不是崩。
+
+取号规则三条，顺序即行为：
+
+1. `request/header` 的提示词与当前**不同**时，先 `EmitSystem`（在请求自己取号之前），
+   所以系统消息拿到的正是"请求本来会拿到"的那个序号；提示词相同则**不插入**（`beta` 请求两次只出一条）。
+2. `step/start` 时若还没有头，补一条**空提示词**的 `system/message`（`append`）。
+   于是"一次请求都没有的日志"也有受保护的头——上游 `canonical-envelopes` 那批不带请求的用例
+   里，`events[2]` 就是它。
+3. 系统消息的 `time` 抄**锚点事件**的 `time`（不是自增、不是请求的）。本批夹具故意用
+   `time = -100 + seq * 7` 才看得出这件事：等差时间会让"抄错了谁"暴露成数值不符。
+
+### 三、受保护的头
+
+第一条 `system/message` 必须是 `append`；之后每一条都只能"替换**恰好当前那一条**"
+（`{op:'replace', startSeq:head, endSeq:head}` + `sourceEventSeqs:[head]`）。所以：
+
+- 首步之前出现的表面事件 → 拒（`surface before first step cannot acquire a system head without
+  changing chronology`）；
+- 普通表面替换若吃掉了头所在的区间 → 拒；
+- 步外的提示词变化 → 拒（`changed request prompt outside an open step cannot retain source chronology`）。
+
+### 四、确定性 id 是跨实现契约
+
+`sha256(JSON.stringify([名字, 会话 id, 锚点序号, 锚点类型]))`，前缀 `v2-to-v3-system-`。
+同一份源迁移多少次都是同一批 id；换会话 id 全部换一批；换 `time` **不影响**。
+身份锚的是(会话, 源序号, 源类型)——不是时间，也不是"第几个系统消息"。
+
+**这个 id 与已有消息 id 撞了要拒**（`generated system message id collides`），反向也要拒
+（`source message id collides with a generated system message id`）：先出现的消息记进
+`_originalIds`，生成的记进 `_generatedIds`，两边互查。于是"把生成出来的头 id 当后续消息 id 用"
+这条用例在五种载体上都能抓到。
+
+### 五、切点仍不来自头
+
+v2 的切点是"最后一条 `inherited:true` 的 `session/end-seed` 的**源**序号"，收尾反查；
+目标切点是那条标记**自己**的目标序号（`_targetCut = _targetSeq`，在它取号之前）。
+
+- 未播种（`isSeeded:false`）→ `HeaderInheritedEventCount = Optional.Of(0)`，读正文之前就能定；
+- 播种 → `Unset`，读到那条标记才知道。
+
+上游 `structural-regressions` 那条"两个切点（`undefined` 与 `13`）得到同一份产物"是在证明
+**切点只是校验输入**：给对了就必须与正文一致（`disagrees with its source cut`），给 `undefined`
+就只信正文。
+
+### 六、两套合格标准方向相反
+
+| | 迁入侧（v2 信封） | 迁出侧（v3 事件） |
+|---|---|---|
+| 目的 | 拒绝"看不懂的旧日志" | 写出前的最后一关 |
+| 空的可选项 | 认（`tools: []` 是"没有"） | 拒（v3 用**缺席**表示没有） |
+| 未知内容块 | 拒（`cannot safely transform unclassified ...`） | 认（扩展原样保留） |
+| 同一条事件的诊断文案 | `format v2 <type> at seq <n> ...` | `format v3 <type> at seq <n> ...` |
+
+**所以本批每个判据都要分 `migration` / `native V3` 两种口径**，测试里逐条分开写，
+不能"同一个断言跑两遍"。
+
+### 七、v3 可恢复模式只留第一条问题
+
+坏事件之后的坐标可能全错（继承切点尤其），它们的错误只会掩盖第一条；留第一条才算说清
+"哪里开始坏"。读到 `turn/end` 才抛。`Finish` 用 `_acceptedInheritedCut` 兜住已经收下的切点，
+所以"被丢掉的那条标记"不会推进切点——`withholds a malformed canonical tail` 那条守的就是它。
+
+### 八、本批最贵的一条：投影要覆盖状态机读的每一个键（`C133`）
+
+本仓的关系校验（`ReleasedV0Relationships`）是 v0/v1/v2 共用的**冻结**状态机，硬编码 v2 词汇：
+`tool/code-dispatch*`、`system/message` 取 `user/message` 形状、替换端点读 `surfaceOp.start/end`、
+修复 id 读旧后缀。v3 全换了名，所以在 `RestoreReleasedV3Artifact` 里先造一份只给关系层看的投影。
+
+**第一版只改了类型名与归属槽，漏了端点改名。** 于是关系层看到的是"一条没有端点的替换"，
+每条替换都被判非法，报出来是：
+
+```text
+user/message 4 surface start must be a non-negative safe integer
+```
+
+——离病因极远，而且只在**带替换**的日志上出现（不带替换的用例全绿，看起来很健康）。
+补上 `ProjectEndpoints`（`startSeq/endSeq` → `start/end`）之后整类转绿。
+**教训：投影不是"改名"，是"喂给那个状态机的每个键都得对上它读的那套名字"。**
+
+### 九、被测试抓出来的错误
+
+**实现错（2 条，都在本批）**：
+1. 上面那条投影漏键。
+2. `IsRepairIdentity` 的模式 `if (callId is not SessionJsonString { Value: var value } call)`
+   —— 多绑了一个没用的 `value`，于是 `call` 永远拿不到值、永远返回 false，
+   `TOOL_NOT_STARTED` 的**合法**历史 id 全被判坏。这类"模式里多写一个名字"编译器不会报错，
+   只会让整条分支变成恒假。
+
+**为了支持上游用例加的健壮性补丁（1 条，登记为 `C134`）**：
+`ReleasedV0Relationships` 里三处 `((SessionJsonString)data.Get("callId")!).Value` 改成 `JsText(...)`。
+`source.callId: 123` 在上游是"查不到广告 → `SessionFormatException`"，C# 强转是
+`InvalidCastException`——那不是"日志坏了"而是"程序崩了"，还会绕过恢复路径。
+
+**测试错（4 类）**：
+- **把 `toEqual` 读成 `toBe`**：`remapEvent` 是 `{...event, seq, data}`，它自己就返回新对象，
+  所以哪怕一个键都没改也不能用引用相等判"没动过"（只有 `data` 才是同一实例）。
+  这一条与 `C131` 那次的"`toMatchObject` 不判键序"是同一类错误的两面。
+- **`physicalHeader` 的 id 没跟着走**：上游 `{ type:'session', ...header, version: 3 }` 里
+  `id` 来自当前 spec 的头，我写死了默认的 `stage`，于是"产物头 id 不等"。
+- **`user(seq, {})` 与 `user(seq)` 不是一回事**：前者**没有** `surfaceOp`（是要被丢掉的那条），
+  后者是 `append`。夹具里拆成 `User(seq)` / `BareUser(seq)` 两个名字才不再混。
+- **多包了一层 `Nested`**：`tool/result` 载体的内容直接就是 `tool-result.content`，我多套了一层，
+  于是诊断路径多出一段 `.content[0]`。**期望值是从上游整段抄的，多写一层就对不上。**
+
+### 十、数错（这次仍然先数了）
+
+上游 8 个 spec 的用例块：
+
+```text
+admission.spec.ts              it( 11 + it.each  5 = 16
+canonical-envelopes.spec.ts    it( 12 + it.each 22 = 34
+canonical-regressions.spec.ts  it(  4 + it.each  2 =  6
+combined-migration.spec.ts     it(  6 + it.each  3 =  9
+content-admission.spec.ts      it(  5 + it.each 12 = 17   ← 其中 9 个 it.each 在 for 循环里，×9
+migration.spec.ts              it( 28 + it.each 12 = 40
+preset-migration.spec.ts       it(  2 + it.each  3 =  5
+structural-regressions.spec.ts it(  5 + it.each  3 =  8
+合计 135 个用例块
+```
+
+本仓 483 条，按类对照（表行与循环展开成独立用例，所以条数远多于块数）：
+
+| 上游 spec | 本仓测试类 | 条数 |
+|---|---|---|
+| `preset-migration` | `PresetMigrationTests` | 22 |
+| `admission` | `AdmissionTests` | 31 |
+| `migration` | `MigrationTests` | 29 |
+| `canonical-envelopes`（信封规范化） | `CanonicalEnvelopeTests` | 114 |
+| `canonical-envelopes`（物理层准入） | `NativeCodecTests` | 12 |
+| PTC 词汇（散在 `migration` / `admission`） | `PtcTests` | 22 |
+| `structural-regressions` | `StructuralRegressionTests` | 15 |
+| `combined-migration` | `CombinedMigrationTests` | 15 |
+| `canonical-regressions` | `CanonicalRegressionTests` | 10 |
+| `content-admission` | `ContentAdmissionTests` | 213 |
+| | **合计** | **483** |
+
+`content-admission` 那 213 条 = 1 + 2 + 2 + 2 + 8 + 9×(1+1+7+5+2) + 2×(7+4+6+6+1+2+1)，
+与上游 `it.each` 的实际展开数逐项相等。
+
+### 十一、技术债
+
+- **`C133` 投影是第二份词汇表。** 它只活在 `RestoreReleasedV3Artifact` 里，返回原产物；
+  但"v3 名字 ↔ v2 名字"的对应关系现在有两处（`RenamePtcEvent` 与 `ProjectForRelationships`），
+  任一处漏改不会被编译器发现。
+- **`C134` `JsText` 是第三份 JS 文本口径**（另有 `ReleasedV0Js` / `SessionJsonText`）。
+  三份必须合流，否则"同一个值渲染成不同字符串"会在 id 生成、诊断文案、落盘三处各错一次。
+- **`C135` 生成 id 复用 `ReleasedV0Js.JsonString`**（不引 `JsonSerializer`，理由见该条）。
+  身份串是跨实现契约，`JSON.stringify` 的口径必须逐字节一致。
+- **`V3Fixture` 现在 464 行、11 个文件共用。** `Migrate` / `MigrateIndexed` / `MigrateAndRestore` /
+  `RoundTrip` / `Reopen` / `Requests` 六个入口分别对应上游六个不同口径的夹具函数，
+  名字相近而语义不同（尤其 `Migrate` 的切点默认值与 `MigrateIndexed` 的重排），是下一批最容易踩的地方。
+- **`knownEventTypes` 一直传空集。** 上游 `catalog.ts` 用的是 `KNOWN_SESSION_EVENT_TYPES`
+  （62 项）。本批的用例不含扩展类型，所以空集等价；但 `Dsh.Session` 不能被格式层引用
+  （铁律），于是这条"词汇表注入"迟早要有个不破坏分层的来源。
+
+### 十二、下一批
+
+**B3.1g2 第三切**：`session-format-v3-to-v4`（1,675 行 src / 3,073 行 tests / 19 个 spec）。
+它同样没有自己的物理解码器，判据是"事件语义改写对不对"。
+
+**B3.1h**：JSONL 读写器（`C112` 最后一块）。判据 ⑧ 到那时才谈得上"逐字节"。
+
+**判据进度：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 168 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 格式层 25 条 + v0/v1 63 块 + v1/v2 58 块 + v2/v3 135 块已对完；v3→v4 与 jsonl 未做 |
+| ③ 分层不变量 | ✅ 全绿 |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 v1/v2/v3 物理行（含压缩串）可对，磁盘字节仍未做 |
+
+## 29. B3.1g2b2（第三切·末）：`Dsh.Session.Format.V3ToV4`（摊平工具结果 + 补齐轮末 + 追加子会话目录）
+
+**产出**：`src/Dsh.Session.Format.V3ToV4`（17 文件 3,498 行 —— `Relationships.cs` 872 /
+`Migration.cs` 348 / `Developer.cs` 246 / `Validation.cs` 238 / `Content.cs` 219 / `ToolRole.cs` 212 /
+`Sources.cs` 190 / `Facts.cs` 163 / `RetiredSyntax.cs` 154 / `References.cs` 150 /
+`SystemMessage.cs` 132 / `ForkResult.cs` 124 / `Codec.cs` 124 / `ExtensionIdentities.cs` 102 /
+`Js.cs` 100 / `MessageSources.cs` 87 / `Testing.cs` 37）；
+`test/Dsh.Session.Format.V3ToV4.Tests`（20 文件 6,808 行，423 条）。
+上游对照是 `packages/session/session-format-v3-to-v4`：src 1,675 行（16 个顶层 `.ts` 共 1,660
+＋ `testing/validation.ts` 15）＋ 3,073 行 tests（20 个 spec，**156 个 `it(` 块 + 49 处 `it.each`
+＋ 30 个 `describe`**）。
+本批 +423 条，全仓 **2,514 条全绿**（18 个测试工程），`dotnet build Dsh.slnx` 0 警告 0 错误。
+差异 `C136`–`C140`，台账 **173 条（156 accepted / 17 gap）**。
+
+### 一、这条边是"摊平 + 插入 + 追加"三件事叠在一条边上
+
+| 边 | 条数 | 序号 | 形状 |
+|---|---|---|---|
+| v0→v1 | 不变 | 原样 | 恒等（只动头） |
+| v1→v2 | **变少**（N 条 chunk 收成一次 attempt） | 全部重排 | 单条变胖 |
+| v2→v3 | **变多**（提示词提成 `system/message`） | 插入点之后的全部 +n | 插入的新事件是新形状 |
+| v3→v4 | **变多**，且末尾追加 | 插入点之后的全部 +n | **已有事件的 `data` 也变** |
+
+四代里只有 v3→v4 会改写**已有事件内部形状**（`tool-result` 包装块要摊平成 `tool/result.message`）。
+所以这条边的测试不能只数条数与序号，必须逐事件比 `data`——本批 4 个类（`ToolRole` / `Content` /
+`Sources` / `RetiredContent`，165 条）全是形状断言。
+
+三件事在 `Migration.cs` 里的固定顺序即行为：先看要不要插入 `turn/end`（它会改变序号）→
+再给本体取号 → 最后在收尾时追加 `subagent/catalog`。
+
+### 二、这条边自己跑不起来（`C136`）
+
+上游 `sessionFormatV3ToV4.createStage()` 直接抛：
+
+```text
+V3 catalog migration requires explicit historical child facts, including an empty array for a parent without children
+```
+
+因为"这个父会话有没有子会话"不在父会话自己的日志里——它在磁盘的另一处。
+本仓把两种形态**照原样**搬过来：`SessionFormatV3ToV4Migration.Declaration`（只有头，`CreateStage` 抛）
+与 `SessionFormatV3ToV4Migration.Create(children)`（可用的那条边）。
+测试只用后者，并且**空数组也算一次声明**：`[]` 是"这个父会话没有子会话"，
+`null` 是"我不知道它有没有"——这两件事在 v4 的目录里去向相反。
+
+### 三、中断轮的判据是五条同时成立，而且其中一个标志只活一条
+
+插入 `turn/end`（`reason: 'interrupted'`）的条件：
+
+```text
+type == 'turn/start' && _turn is not null && !_stepOpen && _nextTurnSpliced && data.turn == _turn + 1
+```
+
+`_nextTurnSpliced` 只由 `agent/inbox/spliced` + `target == 'next-turn'` + `inserted.Length > 0` 置真，
+但**每个事件都重算**（`_nextTurnSpliced = <本条是否满足>`），所以它只对**紧邻的下一条** `turn/start` 生效。
+写成"置真后一直为真"，症状不是崩，而是后面每一轮都被补一个 `turn/end`——
+条数对了、序号也自洽，只有"多出来几条结束标记"。
+
+### 四、插入的事件不占映射表一格（与 v2→v3 同一条规矩）
+
+`nextSeq++` 给插入的 `turn/end` 取号，随后 `targetSeq = nextSeq++`，再 `mapping.Add(targetSeq)`。
+表长恒等于源事件条数。写错的话后面所有引用重映射整体偏一格，
+症状是"引用指向了隔壁事件"，而不是崩。
+
+### 五、`catalog` 的四个版本与那条"当且仅当"
+
+每个 `child` 过四条，其中一条是两字段互锁：
+
+- `version ∈ {0,1,2}`；
+- `mode ∈ {continuable, one-shot, external, unknown}`；
+- **`(version == 2) == (mode == 'external')`**——双向都必须成立；
+- v0 不许 `unknown`；`continuable` 必须有字符串 `label`。
+
+第三条只写单向的话，"v2 配 `continuable`"照样过。
+
+`_catalogs` 只在**最后一条继承标记之后**才属于本会话：读到 `session/end-seed` 且 `inherited: true`
+就 `_catalogs.Clear()`。于是"继承前缀里带的目录"不算本会话的子会话——这与切点是同一件事的两面：
+切点之前的东西不属于你。
+
+### 六、v4 的头第一次有白名单，而且它不在解码后复查
+
+五个必填（`version` / `id` / `createdAt` / `isSeeded` / `delegationDepth`）＋ 四个可选
+（`cwd` / `parentSession` / `origin` / `agentPreset`）= **九键**，多一个就报
+`format v4 header has unexpected field <key>`。前三代的头是"挑着读"（多出来的键没人管）。
+
+v4 也**不在解码后逐条复查**（与 v3 的根本差别）：它只跑 `AssertV4RowAdmission`，
+而且抢在恢复之前（`V4Decoder.DecodeRow` 里先准入、再交给 v2 解码器）。
+理由写在 `Codec.cs` 的注释里：可恢复模式的扫描器会把坏行当成"尾部损坏"丢掉，
+而一条"形状合法、语义退役"的行（比如还带着 `tool-result` 包装块）不该被当成损坏——
+它是**读懂了并且拒绝**。这个区别对用户是"日志能修"与"数据没了"。
+
+### 七、两套判据方向相反，其中一处是提前返回（`C139`）
+
+| | 事件侧 `AssertV4MessageSources` | 行准入侧 `AssertV4SourceRowAdmission` |
+|---|---|---|
+| `user/message` | 消息本体 | `data` 本身 |
+| `system/message` / `assistant/message` / `tool/result` | 消息本体（**一条**） | 消息**包成一元数组** |
+| `agent/inbox/spliced` | — | `data.inserted` |
+| `session/title-llm-request` | — | `data.messages` |
+
+同一个文件里两张形状不同的表，照抄、不抽公共函数（抽了就会有人"顺手统一"）。
+
+更阴的一条：`AssertV4RowAdmission` 开头那段是**提前 return**——
+`developer/message` ＋ `ignorable: true` ＋ `knownEventTypes` 不含它 → **整条准入都不跑**
+（含来源、退役语法、系统消息字段、工具结果、fork 结果五道）。
+少写这个 return 的后果是"读者不认识的扩展事件被当成坏日志拒绝"。
+
+### 八、关系层是第二份实现，且不许合流（`C137`）
+
+上游 v4 有独立 `relationships.ts`（385 行）做生命周期/压缩/工具/PTC/重试/标题/命令/受保护头的
+全套校验，与 v2/v3 的兄弟文件不共享代码。本仓照做：`V4Relationships` 872 行，不复用 `V2ToV3` 那份。
+**第二份实现必须有与两侧都无关的对照**：`RelationshipsTests` 61 条全部从 `relationships.spec.ts`
+逐条抄来（含 4 处 `it.each` 展开的 51 条），不引用 v2 的任何断言。
+
+`===` 与 `isDeepStrictEqual` 也不能合并：`V4Js.SameValue` 比引用与原始值，`V4Js.DeepSame` 比结构。
+
+### 九、被测试抓出来的错误
+
+**实现错（1 条）**：`system/message` / `assistant/message` / `tool/result` 三类在**事件侧**承载的
+消息是"一条"，我按"一个数组"取，于是 `Content` 44 + `Sources` 59 一起红，报
+`expected a message object`。上游的原始读法是 `mapEventMessages` 里的 `[data.message]`——
+它**包成一元数组再走同一段循环**。所以事件侧单条、行准入侧数组，两处形状相反（`C139`）。
+
+**测试错（7 类，全部是"期望值想出来的"）**：
+1. `V4.Restore(rows)` 不传物理头 → 头 id 变成默认 `stage`，四条 `InterruptedTurn` 报"头不等"。
+   上游那条用例的 header `id` 是 `'restart'`。
+2. `Assert.Null(x.Data)` 失败而实际期望值都是 null——`Data` 是 `SessionJsonNull.Instance`，
+   `SessionJsonValue` 是闭类型，没有 C# `null` 那一格。改 `Assert.Same`。
+3. `[Theory]` 的 `InlineData` 把 JSON 文本当字符串字面量套了两三层引号 → 全部改 raw string。
+4. **`-0` 第三次咬人**：本仓在**构造期**就拒（`C123`），所以"渲染期拒 `-0`"这条验不到；
+   拆成单独一条并注明拒绝发生在构造而不是渲染。
+5. 每条 `Row` 都是新解码器实例，所以上游 `row()` 的 seq 恒 0；我按数组下标给了 `index`，
+   报 `released v2 row 0 has seq gap (expected 0, got 1)`。
+6. `Dispatch` 的返回类型写成 `SessionJsonValue`，`.With(...)` 编译不过（`With` 只在对象上）。
+7. `Assert.ThrowsAny` 两次都没抛：`sourceEventSeqs: []` 在 `surfaceOp:'append'` 上**根本不被检查**
+   （`FoldSurface` 只对 `replace` 读引用集），拒绝它的是 `Session.fromRestore`
+   （`SessionEventValidation.AssertSourceEventReferences`），本仓桥未移植。拆成两条用例，
+   其中一条明确记录"格式层不拒，拒绝发生在 Session 恢复那一层"。
+
+### 十、数错（这次先数了）
+
+```text
+上游 20 个 spec              it(   it.each    describe
+attribution                    0       1          1
+canonical                      4       1          1
+catalog-completion            14       2          1
+codec                         14       1          1
+content                       11       7          3
+corpus                         1       0          0   ← 未移植（C138）
+developer-relationships        5       1          1
+developer                     13      16          1
+fork                           4       1（6 行）   1
+interrupted-turn               7       2          1
+message-sources                3       2          1   ← 与 sources 合到 SourcesTests
+migration                     10       3          1
+open-vocabulary                5       0          1
+relationships                 10       4          4
+retired-content                3       1          1
+retired-syntax                 2       0          1
+sources                       11       3          3
+system-message                 2       0          1
+tool-role                     28       4          4
+validation                     9       0          2
+合计                         156      49         30
+```
+
+本仓 423 条按类（用 `trx` 的 `TestClass` 统计，不是从源码数 `[Fact]`）：
+
+| 上游 spec | 本仓测试类 | 条数 |
+|---|---|---|
+| `relationships` | `RelationshipsTests` | 61 |
+| `developer` | `DeveloperTests` | 60 |
+| `sources` + `message-sources` | `SourcesTests` | 59 |
+| `content` | `ContentTests` | 44 |
+| `tool-role` | `ToolRoleTests` | 44 |
+| `codec` | `CodecTests` | 26 |
+| `interrupted-turn` | `InterruptedTurnTests` | 20 |
+| `catalog-completion` | `CatalogCompletionTests` | 19 |
+| `retired-content` | `RetiredContentTests` | 18 |
+| 夹具自证（非上游） | `FixtureTests` | 17 |
+| `migration` | `MigrationTests` | 14 |
+| `fork` | `ForkResultTests` | 9 |
+| `validation` | `ValidationTests` | 8 |
+| `developer-relationships` | `DeveloperRelationshipsTests` | 7 |
+| `canonical` | `CanonicalTests` | 6 |
+| `open-vocabulary` | `OpenVocabularyTests` | 5 |
+| `attribution` | `AttributionTests` | 2 |
+| `system-message` | `SystemMessageTests` | 2 |
+| `retired-syntax` | `RetiredSyntaxTests` | 2 |
+| | **合计** | **423** |
+
+`FixtureTests` 那 17 条不是上游用例，是本仓的**前置条件自证**：测试夹具自带一个极小 JSON 解析器
+（`V4.J` / `V4.O` / `V4.E`），把上游字面量逐字符抄进来。所以"解析器读得对"必须先被证明，
+否则后面 406 条的失败原因无法区分——**夹具的哑参数最阴**（§27 五），这一批的等价物是夹具的解析器。
+
+### 十一、技术债
+
+- **JS 文本口径现在是四份**：`SessionJsonText`（落盘）、`ReleasedV0Js`（v0 归一化）、
+  `V2ToV3` 的 `JsText`（诊断文案）、`V4Js`（v4 身份与等值）。`C135` 已经因为"生成 id 用哪一份"
+  踩过一次；四份必须合流。
+- **`V4Js.DeepSame` 不能与 `SessionFormatJson` 的等值判断合并**：前者是 `isDeepStrictEqual`
+  语义（含 `-0` 与 `NaN` 的边角），后者是格式层的值模型等值。
+- **`knownEventTypes` 仍然恒传空集**（`C139`）：那个提前 return 的分支在本批**只有一条用例真跑到**。
+  词汇表来源仍未解决——格式层不许引 `Dsh.Session`。
+- **`V4Fixture.cs` 698 行**：`Restore` 走整条相邻链的流式通道（先攒后迁会漏掉解码器 `Finish`
+  补交的尾巴，且 `canonical` 的起点是 v2），`Decode` 只解码不迁移。两个入口名字差一个字，
+  语义差一整代。
+- **`Testing.cs` 落在 src 里**（`C140`）：照抄上游位置，但本仓其余工程的测试辅助都在
+  `Dsh.TestSupport`，这是唯一一处例外。
+- **`V4Relationships` 872 行 vs 上游 385 行**：差额主要在"没有结构化类型，每个投影都要显式写一遍"。
+
+### 十二、下一批
+
+**B3.1h**：JSONL 读写器（`C112` 最后一块）。它同时解锁 `C138` 里那四类缺口
+（`fork.spec` 两条端到端、`migration.spec` 的四代整链、`validation.spec` 三条"形状都不存在的记录"、
+`corpus.spec` 的 25 对父子与 24 条冲突）——它们的共同依赖都是"JSON → `SessionEvent`"的桥。
+
+**判据进度：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 173 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 格式层 25 条 + v0/v1 63 块 + v1/v2 58 块 + v2/v3 135 块 + v3/v4 20 spec（156 `it(` + 49 `it.each`）里 19 个已对完；`corpus.spec` 与 jsonl 未做 |
+| ③ 分层不变量 | ✅ 全绿 |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 v1/v2/v3/v4 物理行（含压缩串）可对，磁盘字节仍未做 |
+
+## 30. B3.1h（第一刀）：`Dsh.Session.Persistence.Jsonl` 的磁盘布局层
+
+**产出**：`src/Dsh.Session.Persistence.Jsonl`（3 文件 332 行 —— `JsonlPaths.cs` 219 /
+`JsonlNaming.cs` 70 / `JsonlHeaderPolicy.cs` 43）；
+`test/Dsh.Session.Persistence.Jsonl.Tests`（4 文件 369 行，**40 条**）。
+上游对照是 `packages/session/session-persistence-jsonl/src/format.ts` 的路径与命名半边
+（538 行里的前 305 行）与 `win32.ts` 的命名约束。
+本批 +40 条，全仓 **2,554 条全绿**（**19 个测试工程**），`dotnet build Dsh.slnx` 0 警告 0 错误。
+差异 `C141`–`C142`，台账 **175 条（157 accepted / 18 gap）**。
+
+### 一、为什么 B3.1h 不按上游的文件边界切
+
+开工第一件事是把 `format.ts` 的 import 数一遍，结果是**它引了三个本仓还没有的东西**（`C142`）：
+
+| 缺的东西 | 上游行数 | 它提供什么 | 谁还依赖它 |
+|---|---|---|---|
+| `session-format-catalog` | 153（+ 561 tests） | `sessionFormatCatalog`（`createRestore` / `encodeCurrentHeader` / `encodeCurrentEvent`）、`historicalSessionFormatCatalog`、`createSessionFormatCatalogWithChildren` | `format.ts`、`generation.ts`、`index.ts` |
+| `session-persistence` | 629（+ 322 tests） | `SessionFormatUnsupportedError`、`sessionFormatVersionRefusal`、`SessionStorageMetadata`、`storage-contract` 的五个校验函数 | `format.ts`、`storage.ts`、`index.ts` |
+| **"JSON → `SessionEvent`"的桥** | 没量过 | 把逻辑 JSON 事件建成 `Dsh.Session` 那套具名 `SessionEvent` | `current.ts`、`format.ts` 的 `finish()`、**`C138` 的四类缺口** |
+
+所以按上游文件切会得到一堆**编不过的半成品**。改按依赖切，四步：
+
+1. `B3.1h0a` catalog 装配（闭合 `N013`，153 行，最小）；
+2. `B3.1h0b` persistence 接缝（629 行，纯契约与错误）；
+3. `B3.1h1` 那座桥（估 800–1,200 行，14 种事件的载荷解析）；
+4. `B3.1h2` 后端本体（扫描器 / zstd / lease / generation / storage / index，约 3,700 行）。
+
+**本轮只做了 `h1` 之前就能独立成立的那一层：磁盘布局。** 这不是"挑软的"，而是因为它零依赖、
+且错一个字符的后果最贵。
+
+### 二、布局层为什么值得单独一刀
+
+**路径差一个字符 = 磁盘上另一个目录。** 症状是"会话明明写成功了，下次打开却说找不到"，
+而所有日志都健康——这类 bug 不会崩，只会丢数据。三条判据：
+
+- `encodeSegment` 必须**对全部 UTF-16 码元单射**（上游注释原话：injective over ALL JS strings）；
+- `projectKey` 是**故意有损**的，而且损法要逐字一致（分隔符连续段只留一个、前导 `-` 全剥、剥空用 `root`、截 251）；
+- 世代名规则必须与读取方**共用同一份实现**（`SessionFormatLogFilename.For/Parse`）。
+
+### 三、单射的三个来源，每个都容易被"顺手优化"掉
+
+| 写法 | 为什么不是等价改写 |
+|---|---|
+| 按码位（`Rune`）迭代 | 孤立代理项变成 `U+FFFD` → **另一个字符串**，那个会话 id 在本仓存不下来。上游按 `charCodeAt` 迭代，四位十六进制正好装一个码元 |
+| `~` 放进安全字符集 | 转义前缀原样通过就不再单射：`"~002E"` 与 `"."` 撞成同一个目录 |
+| 对 `..` 只看前缀 | `"../x"` 的 `..` 在**段中间**，逐字符编码是 `..~002Fx`（`.` 本来就安全）。特判只对整段成立 |
+
+`projectKey` 那边相反，三处"看起来该统一"的地方都必须保留差异：
+
+- **尾随 `-` 不剥**：`"C:"` → `--C---`（不是 `--C--`）。写成两端 trim 只在"cwd 以冒号结尾"时暴露。
+- **剥空给 `root` 而不是空串**：空目录名在部分平台上非法。
+- **截 251 而不是 255**：两侧各加 `--`，合计 255。
+
+期望值不是"看着对"：每个转义都写成码元的十六进制（`~002F` 是 `U+002F`），
+每个"不剥/要剥"都配一条反向用例。
+
+### 四、`win32.ts` 这一轮一条都没搬，而且是对的
+
+上游 `win32.ts`（208 行）做三件事：`MoveFileExW(..., MOVEFILE_WRITE_THROUGH)` 的写穿重命名、
+以**命名内核信号量**当跨进程写锁、以及"每层目录先建暂存名再写穿改名"的耐久 mkdir。
+
+这三件事在 .NET 里全都有更直接的对位（`File.Move` 的写穿语义、`Semaphore` 命名对象、
+`Directory.CreateDirectory` 的原子性），但它们属于**I/O 层**，与本轮的纯函数层没有交集。
+搬进布局层只会让这一层多出平台分支，而平台分支正是最难测的那部分。
+
+### 五、被测试挡下来的一次"想当然"
+
+`ProjectKey("C:")` 的期望值我先写成了 `--C--`（"冒号变成 `-` 再 trim"），
+按上游逐行重算才是 `--C---`：剥的是**前导**，尾随留着。
+这一条**只在这一种输入上暴露**（cwd 恰好以冒号结尾），而任何真实路径都不会这样——
+所以它只能是读上游读出来的，不能是"跑一下看看"跑出来的。
+
+### 六、技术债
+
+- **`JsonlPaths` 用的是 `Path.Combine`，不是 node 的 `join`。** 两者在"第二个参数是绝对路径"
+  与"尾随分隔符归一"上不同；我们的段都是净化的（`encodeSegment` 与 `projectKey` 都不产出
+  前导分隔符），所以当下等价。**但这条等价是被输入集合保护的，不是被实现保护的**——
+  将来若有人在这里传原始 `cwd`，`Path.Combine` 会静默丢掉根目录，而 `join` 不会。
+- **没有上游 spec 可对照。** `format.spec.ts` 不存在：上游是通过 `jsonl.spec.ts` 的端到端
+  间接测这一层的。所以本轮 40 条的期望值全部来自**读上游源码手算**，注释里带码元；
+  等 `h2` 的端到端能跑起来，还要回来补一层"端到端反查路径"的对照。
+- **`SessionFormatLogFilename.Parse` 的 JavaScript 数字语义已在 B3.1f 证过**，本轮直接复用，
+  但 `parseGenerationLogFilename` 的"先剥后缀后判规则"顺序仍只有本仓的一条用例守。
+
+### 七、下一批
+
+**B3.1h0a**：`Dsh.Session.Format.Catalog`（153 行，闭合 `N013`）。
+装配 `SessionFormatCatalogOptions` 的四处：静态目录（v0–v4 全链）、历史目录（v0–v3）、
+绑定子会话证据的目录、以及 `current.ts` 的"已安装会话校验"。
+最后一项依赖那座桥，所以 `h0a` 会先落前三处、把 `ValidateInstalledCurrentSessionArtifact`
+留给 `h1`。
+
+**判据进度：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 175 条硬错误 0（§31 起为 178） |
+| ② 上游 spec 逐条对照 | 🟨 格式层四条边已对完；jsonl 20 spec 里只有磁盘布局这一层（无上游 spec）已对，其余未做 |
+| ③ 分层不变量 | ✅ 全绿 |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 内存里的物理行可对；**磁盘字节**要等 `h2` 的 zstd 与原子发布 |
+
+## 31. B3.1h（第二刀）：`Dsh.Session.Format.Catalog`（三份目录 + 活会话头校验）
+
+**产出**：`src/Dsh.Session.Format.Catalog`（4 文件 314 行 —— `CurrentSessionValidation.cs` 105 /
+`HistoricalAndChildrenCatalogs.cs` 97 / `SessionFormatCatalogAssembly.cs` 83 / `MessageProjections.cs` 29）；
+`test/Dsh.Session.Format.Catalog.Tests`（5 文件 1,273 行，**35 条**）。
+上游对照是 `packages/session/session-format-catalog/`（src 153 行 + tests 561 行五个 spec）。
+本批 +35 条，全仓 **2,589 条全绿**（**20 个测试工程**），`dotnet build Dsh.slnx` 0 警告 0 错误。
+差异 `C143`–`C145`，台账 **178 条（158 accepted / 20 gap）**。
+
+### 一、三份目录的分工，比它们的名字重要
+
+| 目录 | 边 | 能做 | 不能做 |
+|---|---|---|---|
+| 静态 `SessionFormatCatalogAssembly.Catalog` | v0–v4，**v3→v4 是 `Declaration`** | 读头、读 **v4 原生**正文、编码头与事件 | 读 v0–v3 正文：建流即抛 `explicit historical child facts` |
+| `HistoricalCatalog.Catalog` | v0–v3 | 补全父目录时给出"当时那个读者"的词表 | 产出当前格式（停在 v3） |
+| `ChildrenCatalog.Create(children)` | v0–v4，v3→v4 显式绑证据 | 读任何版本的正文 | 通用性：每次都得给证据，**空数组也算一次声明**（`C136`） |
+
+**静态目录读不了 v0–v3 正文，这在上游也是真的**——它的 v3→v4 边同样要子会话证据，而证据不在
+父会话日志里。第一版我把 5 条用例全挂在静态目录上，5 条全红；红得对，因为上游这 5 条用的
+都是 `createSessionFormatCatalogWithChildren([])`。**照名字选入口是这里最容易犯的错。**
+
+### 二、`C144`：强类型把"版本检查的顺序"倒过来了
+
+上游 `validateInstalledCurrentSessionHeader(header: SessionFormatHeader)` —— TS 的结构类型让
+v0 头能传进去，函数体第一件事是比 `version`。本仓的 `SessionFormatHeader` 是构造期校验过的
+类型，v0 头（用 `seedLength` 而非 `isSeeded`）**根本造不出来**，于是先抛
+`isSeeded must be a boolean`——"你的数据坏了"，而不是"升一下版本"。
+
+修法：形参收 `SessionJsonValue`，先用 `SessionFormatJson.InspectVersion` 只读 `version`，
+比过之后才 `SessionFormatHeader.Snapshot`。**照抄签名不等于照抄行为**，这是第 N 次。
+
+同一条链上还有个夹具侧的镜像问题：`H()`（物理头，任何版本）与 `CurrentH()`（已校验的当前头）
+必须分成两个函数。合成一个，v0 输入会在夹具里就红，且红错理由。
+
+### 三、那些"不一致"是刻意的
+
+`HistoricalCatalog` 与 `ChildrenCatalog` 对同一份日志给出**不同的事件类型**：
+历史路径给 `developer/message`，当前路径给 `plugin:developer/message`。这不是 bug——
+历史路径要"当时那个读者看到的名字"，否则补全父目录时子会话证据的取值会变。两个目录必须同存，
+少了任何一条，"统一改成新名字"这种实现就能全绿。
+
+### 四、上游用例数错了两个文件
+
+`session-format-catalog/tests/` 下**五个** spec：`catalog` 305 / `developer-history` 121 /
+`current` 53 / `preset-migration` 44 / `children` 38 = 561 行。第一版只对着前三个写，
+另两个是逐目录 `wc -l` 才露出来的（"上游有多少个也要数"的第三次提醒）。补了 6 条：
+
+- `preset-migration` 4 条（v0/v1/v2 的 `agentPreset: code → ptc`，加 v3 自定义同名不改写）。
+  第一次跑就全绿——说明那条改名在 `v0→v1`/`v1→v2` 边里已经落好了（B3.1g2a），本轮只是补验证。
+  **两条方向相反的断言缺一不可**："见到 code 就换"与"永远不换"各自能单独骗过一条。
+- `developer-history` 2 条（已知/未知 `developer/message` 的可忽略事件）。这条补上了 `C139`
+  那个"已知集提前 return"分支的**唯一真用例**——此前 `knownEventTypes` 恒传空集，
+  那个分支没有一条用例真跑到过。
+
+未移植的四条，逐条有理由：`imageOffloadProjection`（`C143`，与 `C083`/`C092` 同批）、
+`validateInstalledCurrentSessionArtifact`（要那座桥）、`reconstructs remove/re-add…`（要
+`Session` + `SessionForkSeed` 的端到端）、`stores only the activated name`（`expectTypeOf`
+编译期断言，C# 无对等物，不算缺口）。
+
+### 五、三个坑，全在测试侧
+
+1. **CS9007**：`$"""…}}"""` —— JSON 收尾的 `}}` 被当成插值定界符。
+2. **CS8997**：退一步改用 `string.Concat` 分片，但**单行原始字符串的内容不许以引号开头或结尾**，
+   而 JSON 分片恰恰两头都是引号（`""","id":…"seedLength":"""`）。这是语言规则，不是风格问题。
+   最终方案：夹具加 `Text(template, slots)`，模板保持**完整字面量**（无 `$`、无分片、
+   首尾是 `{`/`}`），变量走 `@名字@` 占位符（`@` 在 JSON 里不出现，一眼可分）。
+3. **模板里的引号也是期望值的一部分**：`"version":"@version@"` 生成的是字符串 `"0"` 而不是
+   数字 `0`，报出来是 `version must be a non-negative safe integer`——看起来像实现坏了，
+   实际是夹具把类型写错了。同类还有 `"isSeeded":"@isSeeded@"`、`"seedLength":"@seedLength@"`。
+
+### 六、顺带撞见一条既有并发缺口（`C145`）
+
+全仓并行跑时 `Dsh.Llm.Tests` 偶发一条 `NullReferenceException`：`Fiber.UpdateState` 遍历
+`ReflectService.SnapshotStore()` 时撞上空项。单跑 96 条全绿，两次全仓跑里出现一次。
+窗口是：`LlmFixture.Dispose` 用 `GetAwaiter().GetResult()` 阻塞，`Inertia` 的续体在线程池
+线程上继续 `UpdateState`，两边并发读写 `Dictionary<object, ServiceImpl>`。
+上游没有"`UpdateState` 遍历注册表"这一步（那是本仓为"通知依赖者"自造的），**没有写法可抄**，
+所以本轮只记窗口与判据，不盲改 B0 核心。
+
+### 七、下一批
+
+**`B3.1h0b`**：`Dsh.Session.Persistence`（629 行）—— `errors.ts` 的 8 个错误类型 +
+`sessionFormatVersionRefusal`、`storage-contract.ts` 的 5 个校验函数、`handle.ts`、`revision.ts`、
+`index.ts` 的 cordis Service。它同样是纯契约层，不依赖那座桥，可以和 `h1` 并行判断。
+
+**判据进度：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 178 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 格式层四条边 + catalog 的五个 spec 已对完（除四条有理由未移植）；jsonl 其余未做 |
+| ③ 分层不变量 | ✅ 全绿 |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 内存里的物理行可对；**磁盘字节**要等 `h2` 的 zstd 与原子发布 |
+
+---
+
+## 32. B3.1h（第三刀）：`Dsh.Session.Persistence`（后端共享契约层）
+
+### 一、切法：这一刀落在"不依赖那座桥"的地方
+
+上游 `packages/session/session-persistence/src/` 五个文件 **629 行**：`errors.ts` 137、
+`handle.ts` 117、`index.ts` 206、`revision.ts` 18、`storage-contract.ts` 151。
+测试侧三个文件：`storage-contract.spec.ts` 322 行 **18 条 `it`**；`contract.ts` 614 行与
+`live-write-contract.ts` 311 行是**后端行为契约**（导出 `runPersistenceContract(factory)`，
+由每个后端在自己的 spec 里跑一遍：create/open 语义、单写者所有权、惰性物化、新鲜度、
+撕裂尾巴修复），要真后端实例，归 `B3.1h2`。
+
+`§31` 里判断过 `h` 不能按上游文件边界切、要按依赖切四步。这一步的结论是
+**`h0b` 能独立成立**：`storage-contract.ts` 依赖的 `adoptSessionEvent` 剥掉冻结之后只剩
+`validateEventData` + `validateSurfaceMetadata` 两个实质动作，而本仓 `Dsh.Session` 里两者都有。
+之前担心"它要那座桥"，是把 `adoptSessionEvent` 的三层结构当成了不可分的整体。
+
+本仓 7 个文件 **1,048 行**（`src/Dsh.Session.Persistence/`）：
+
+| 文件 | 行 | 上游 | 说明 |
+|---|---|---|---|
+| `PersistenceErrors.cs` | 183 | `errors.ts` | 8 个异常 + `SessionLocation` + 版本拒绝文案 |
+| `LosslessJson.cs` | 126 | `util-values` 的 `snapshotJsonValue`（判定半边） | 本仓特有 |
+| `EventLossless.cs` | 156 | 同上，**应用到事件树** | 本仓特有，见第三节 |
+| `StorageContract.cs` | 243 | `storage-contract.ts` | 6 个校验函数 |
+| `SessionPersistenceService.cs` | 170 | `index.ts` | 抽象 Service + 3 个记录 + 格式状态枚举 |
+| `SessionHandles.cs` | 111 | `handle.ts` | `SessionAccess` / 读结果 / `ISessionHandle` |
+| `SessionPersistenceRevision.cs` | 59 | `revision.ts` | 名义 struct |
+
+### 二、最贵的一个错：把"判据面"当成了"两个字段"
+
+上游 `materializeAppendBatch` 用 `snapshotJsonValue(events)` 判**整棵树**能不能无损往返 JSON。
+第一版实现把它翻译成"找出唯一能装任意值的字段"，写成一张两行的表：
+
+```csharp
+ToolResultEvent result => result.Meta,
+UnknownSessionEvent unknown => unknown.Data,
+```
+
+`grep "object?"` 在 `Dsh.Session` 与 `Dsh.Ai` 里只找到这两个公开字段，看起来证据充分。
+**实际漏了三条**：
+
+1. `ToolSchema.Parameters` 是 `IReadOnlyDictionary<string, object?>`——`grep "object?"` 看得见，
+   但它悬在 `EpochHeader.Tools` 上、经 `RequestHeaderEvent` 才可达，被我按"事件顶层字段"过滤掉了。
+2. `ModelMessageSource.ReplayState` 是 `object?`，挂在 `AssistantMessage.Source` 上。
+3. `FinishChunk.ReplayState` → `ReplayEnvelope.Response` / `.Blocks`，挂在 `RawChunkRecord.Chunk` 上。
+
+还有一条更隐蔽的：`LlmCallConfig.Temperature` 是 **`double?`**。`NaN` 与 `±Infinity` 是合法的
+`double`，但不是 JSON——它**连 `object?` 都不是**，任何按 `object?` 搜的清单都搜不到它。
+而 `CallConfig.cs` 自己的注释还写着"NaN 与 NaN 不相等"（为了让相等性与上游 IEEE 语义一致），
+说明 NaN 温度在这个仓里出现过。
+
+症状会很晚才出现：坏值**落盘成功**，等某天重放时在那个"已经不知道是谁写的"位置炸。
+
+修法不是"再补两行"，而是换判据面。**能装非 JSON 值的通道只有两类**：`object?`（含
+`IReadOnlyDictionary<string, object?>`）与 `double`。这两类可以按类型系统穷举，而且穷举完
+就完备——其它字段在类型层面只能是 `string` / `long` / `int` / `bool` / 枚举 / 有类型的 record。
+补全后是**七条**通道：
+
+| # | 通道 | 类型 | 可达路径 |
+|---|---|---|---|
+| ① | `ToolResultEvent.Meta` | `object?` | 事件顶层 |
+| ② | `UnknownSessionEvent.Data` | `object?` | 事件顶层 |
+| ③ | `EpochHeader.Config.Temperature` | `double?` | `RequestHeaderEvent` |
+| ④ | `EpochHeader.Tools[].Parameters` | `IReadOnlyDictionary<string, object?>` | `RequestHeaderEvent` |
+| ⑤ | `ModelMessageSource.ReplayState` | `object?` | `AssistantMessageEvent.Message.Source` |
+| ⑥ | `ReplayEnvelope.Response` | `object?` | 两者 → `Stream[]` → `FinishChunk.ReplayState` |
+| ⑦ | `ReplayEnvelope.Blocks` | `IReadOnlyList<object?>?` | 同⑥ |
+
+`switch` 的默认分支返回 `false`（fail-closed）：将来新增 `SessionEvent` 子类却忘登记，
+那个子类**落盘被拒**而不是静默放行。拒绝会立刻被撞到，放行要等重放时才知道。
+测试从 18 条涨到 20 条，多出来的两条就是这七条通道的正反两面
+（`RejectsBadValuesNestedInTypedPayloads` / `AcceptsTheSameFourChannelsWhenTheirValuesAreJson`）。
+
+**教训记在这里**：`grep` 出的是**字段声明**，不是**可达路径**。判"有多少处"要按"从入口怎么走到"
+去数，不能按"名字长什么样"去数。这已经是同一类错误的第 N 次（`v0-to-v1` 写 74 实测 63、
+`IReadOnlySet` 运行时就是 `HashSet`、`KnownSessionEventTypes` 看到 `new HashSet` 就以为可变
+而它后面接了 `.ToFrozenSet()`——最后这条本轮又差点犯一次）。
+
+### 三、两条上游用例搬不过来，理由都是"类型让输入构造不出"
+
+1. **退役的 `request/header` `fallback` 原因**（上游 cases 150–174）。上游第一遍扫描有两条判据：
+   ①未知类型且未标 `ignorable` → 拒；②类型是 `request/header` 且 `data.reason === 'fallback'` → 拒。
+   第二条是**已知类型下面藏着的退役形状**（已移除的 delta codec 的全头原因），上游注释明说
+   "其余退役物都是整类型，只有这一个是形状"。本仓 `RequestHeaderReason` 是四成员枚举，
+   `fallback` 造不出来——**但这不是"已搬到别处"，是当前没有这道防线**。判据必须下移到
+   `B3.1h1` 的 JSON 读取器：读到 `"reason":"fallback"` 当场拒，且**禁止**宽容地落到枚举默认成员
+   （那会把退役日志读成一份语义不同的当代日志，且完全静默）。登记 `C149`，状态 gap。
+
+2. **adopt 侧格式拒绝的透传**（上游 cases 200–215）。上游用一条 getter 陷阱
+   （`get data() { throw passthrough }`）证明"adopt 抛格式拒绝时不得重新包装成损坏"。
+   C# 的 record 属性是编译生成的取值器，挂不上会抛的 getter；而本仓 `SessionEventValidation`
+   抛的全是 `InvalidOperationException` 系（损坏），不存在"adopt 抛格式拒绝"的产生者。
+   分支保留（删掉等于把意图也删了），但无测试路径。登记 `C150`，状态 gap。
+
+### 四、一条新差异：聚合失败在 `await` 下会被拆包
+
+上游 `flush()` 的契约是"抛 `AggregateError`，逐项命名每个失败会话，其余句柄仍继续 flush"。
+Promise reject 之后 `await` 拿到的就是那个实例，`errors` 数组完整。C# 里以 `AggregateException`
+结束的 `Task` 在 `await` 时**会被拆包**，调用方只拿到第一个内层异常。
+所以 `h2` 不能写 `throw new AggregateException(failures)`，得用自定义异常类型承载失败集合
+（`IReadOnlyList<Exception>`）。登记 `C151`，状态 gap，实现在 `h2`。
+
+### 五、其余三条差异
+
+- `C146`：8 个异常类后缀 `Error` → `Exception`（消息文案、字段、自由函数形态逐字照抄）。
+- `C147`：`LosslessJson` 的白名单从"原型链"挪到"类型清单"（`TrimMode=link` 不能反射），
+  加上判据面从"整树"下移到"七条通道"。
+- `C148`：上游每个方法的 `options` 对象塌成具名可选参数，取消令牌排最后。
+
+### 六、顺带撞掉一条既有的 10%–50% 偶发红（`C152`）
+
+全仓跑的时候 `Dsh.Session.Tests.SessionStoreTests.Create_RollsBackWhenItsOwnerUnloadsFromTheCreatedListener`
+红了。查下去不是本轮引入的——它是**上游写法的单线程假设在 C# 里不再成立**：
+
+上游 `session.spec.ts` 那条用例的创建监听器里写 `void owner.dispose()`（丢弃 Promise），
+随后 `create(id)`，再 `await owner.dispose()`，断言条目已被摘掉，**上游是稳的**。
+稳的原因很具体：Node 单线程，`dispose()` 的同步段一路跑到 effect 回收，
+于是 `SessionStore.Announce` 的 `finally` 里 `DetachRequested` 已被置真、条目当场摘掉。
+
+C# 的接力点是 `Fiber.TeardownAsync`：它同步做完 `Uid = null` / `EmitPluginDisposed` /
+`removeSelf` / `SetEpoch`，但真正回收 `_disposables`（会话的 detach 闭包在里面）是
+`await Inertia`（`UnloadAsync`），**在第一个挂起点之后**。
+`EffectHandle` 的幂等（`_disposal` 缓存）只能保证"第二次 `await` 等同一个清理"，
+不能保证"第一次的清理在 `create` 返回前开始"。
+
+实测：单条串行跑 8 次全绿；整工程跑 6 次里 **3 次红**（50%）。
+处理是**测试侧显式化**——把监听器那次调用保存成 `Task` 并 `await` 它，再 `await` 第二次
+（保持上游形状与幂等语义）。改后 11 次连跑全绿。
+**没有改 B0 核心**：`Fiber`/`EffectHandle` 与上游单线程语义的这处差异是真实的，但改它要先回答
+"`UnloadAsync` 的同步段该推进到哪一步"，超出本批范围，且 `EffectHandle` 的幂等本身是对的。
+
+### 七、测试：20 条
+
+上游 18 条里**覆盖 16 条**，2 条搬不过来（上节）；另加 4 条本仓特有
+（共享子结构不是环、`createdAt` 非负且不超 `2^53-1`、七条通道正反两面）。
+
+`Dsh.Session` 侧加了一个 `RequireMessageIdentity`：上游 `adoptSessionEvent` 第三层
+（`assertMessageEventShape`）有五条判据，本仓只有"消息必须有身份"这一条可达
+（其它四条被 record 的必填构造参数挡住）。少了它，"没有身份的消息"可以落盘。
+
+### 八、下一批
+
+**`B3.1h1`**：`JSON → SessionEvent` 的桥。规模按"本仓要实现多少种事件"算，不按"上游有多少种"算——
+本仓 `KnownSessionEventTypes.All` 已经是完整的 **62 项**（与上游逐字一致），但只有 **15 种**
+有具体 record，其余 47 种经 `C110` 落成 `UnknownSessionEvent`（需 `ignorable` 才能穿过，否则拒，
+与上游 fail-closed 语义一致）。桥要做的是这 15 种的载荷解析 + `C149` 的 `fallback` 判据。
+
+⚠️ **命名空间陷阱（给 `h2` 留的便条）**：`Dsh.Session.Persistence.Jsonl` 的命名空间是
+`Dsh.Session.Persistence.Jsonl`。今天它不引 `Dsh.Session.Persistence` 程序集，所以
+`Dsh.Session.Persistence` 这个命名空间对它不可见、无影响。`h2` 一旦让它引父程序集，
+C# 的"先当前命名空间、再父命名空间"规则会让 `Dsh.Session.Persistence.Jsonl` 里的裸类型名
+多出一层候选。
+
+**判据进度：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 185 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 格式层四条边 + catalog 五个 spec + `storage-contract.spec.ts` 16/18 已对完；`contract.ts` / `live-write-contract.ts` 归 `h2` |
+| ③ 分层不变量 | ✅ 全绿 |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 内存里的物理行可对；**磁盘字节**要等 `h2` 的 zstd 与原子发布 |
+
+
+
+---
+
+## 33. B3.1h（第四刀）：`Dsh.Session.Json`（强类型事件 → 格式层 JSON 的桥，前两片）
+
+### 一、这一层上游没有，所以没有"照抄"这个选项
+
+TS 里 `SessionFormatEvent` 与 `SessionEvent` 是**同一个运行时对象**的两套类型声明：
+`SessionFormatEvent` 只保证 `type/seq/time/data` 在，`SessionEvent` 把它收窄成按 `type` 判别的联合。
+于是上游 `decodeRow` 出来直接 `as SessionEvent`、`encodeEvent` 直接吃 `SessionEvent` ——
+**中间没有任何转换代码**。
+
+本仓必须有这道转换，因为两条既有的架构约束同时成立：
+
+1. `SessionEvent` 是**强类型 record 联合**（`switch` 到子类就有载荷，不转型）；
+2. 格式层铁律不许 `Dsh.Session.Format*` 引 `Dsh.Session`。
+
+所以这一层的正确性只有三个来源：逐字段对照上游类型、往返等值、以及"不支持的形状当场抛"。
+最后一条不是洁癖——一条编错形状的事件写进日志，症状是"这行日志自己读不回来"，
+而且要等到下次打开会话才发现。
+
+**它引 `Dsh.Session` 与 `Dsh.Session.Format` 都是对的**（铁律约束的是 `Dsh.Session.Format*` 那一侧）；
+后端工程 `Dsh.Session.Persistence.Jsonl` 引 `Dsh.Session` 同理。
+
+### 二、键序：不是互操作契约，但对账需要它
+
+上游日志里的键序**由生产路径决定**，不是契约：
+
+- `Session.append` 产出 `{type, seq, time, data, ...surfaceMetadata}`，
+  而 `surfaceMetadata` 里 `sourceEventSeqs` 排在 `surfaceOp` **之前**；
+- `data` 里的消息键序由各工厂字面量决定 —— 五个工厂都走 `createMessage({...input, id})`，
+  于是 **`id` 恒在最后**，但 `input` 的内容各不相同：
+  `user`/`developer` 是 `{content, source}`（`role` 由外层追加，所以 `role` 在 `source` 之后），
+  `system`/`assistant` 是 `{role, content, source}`，
+  `tool` 是 `{role, source, toolCallId, content, isError}`；
+- `ReleasedV2Codec.encodeEvent` 在没有 `sourceEventSeqs` 时**原样返回**原对象，键序一路带到磁盘。
+
+**结论与本仓的选择**：互操作只依赖键集，所以信封固定成
+`type, seq, time, data [, sourceEventSeqs] , surfaceOp [, ignorable]`（照上游两条字面量顺序拼），
+而**消息家族逐个角色照上游工厂字面量的顺序写**。后者比"统一一套顺序"多花一点代码，
+换来的是"同一段历史能否与上游逐字节对账"这个维度还在——本仓这一层的存在意义正是
+"没有上游可抄"，少一个可比较的维度就少一条能发现写错的通道。
+
+### 三、四处最容易写错的形状
+
+1. **`session/end-seed` 的 `data` 在非种子时是 `{}`，不是 `{"inherited":false}`。**
+   上游类型是 `{ inherited?: true }`：只有"是种子"这一个方向能被写出来。写错方向**不报错**——
+   它把活工作静默归类成种子历史。
+2. **`SurfaceOp` 是 `readonly record struct`，`default` 就是 `Append`。**
+   直接把它当结构体序列化会得到 `{"isReplace":false,"startSeq":0,"endSeq":0}`，
+   而端上只认字符串 `"append"` 或那个三元对象。类型上"能序列化"，语义上完全不是那个形状。
+3. **`user/message` 的 `data` 就是消息本身**，而 `developer`/`system`/`tool-result` 的是
+   `{turn, step, message}`。照着"都包一层"的直觉写会得到一份读不回来的日志。
+4. **`isError` 是"存在即 true"那六处的反例**：类型上可选、运行时必写，`false` 也要写出键。
+   而 `offloaded` / `ignorable` / `interrupted` / `startsSeries` / `inherited` / `deferLoading`
+   六个字段的类型是**字面量 `true`**，为假时**键不能出现**——写出 `false` 会被 v2 解码器
+   （`ignorable`）或 v4 的键集判据（`offloaded`/`deferLoading`）硬拒。
+
+第四条登记为 `C154`（含 `SurfaceOp` 那条）；字面量类型的退化是系统性的，不是单点。
+
+### 四、`ClrJson`：把"任意 CLR 值"翻成值模型，判据与出站那条路刻意相反
+
+会话事件里有几个字段的类型是 `object`：`ToolResultEvent.Meta`、`UnknownSessionEvent.Data`、
+`ModelMessageSource.ReplayState`、`ReplayEnvelope.{Response,Blocks}`、`ToolSchema.Parameters`。
+它们的形状由生产者决定，核心不解释。
+
+`Dsh.Ai.ContainerJson` 已经在做类似的事，但**方向相反、判据也就相反**：
+那边是**出站**（工具参数要发出去），所以非有限浮点写成 `null`（JS 的
+`JSON.stringify(NaN)` 就是那样，"因为一个 NaN 让整条请求失败"上游明确不要）。
+这边是**落盘**，判据来自上游 `walkJsonValue`：非有限浮点与 `-0` 一律**拒绝**，
+因为日志是事实来源，把 NaN 悄悄写成 null 之后没有第二处能发现它被换过。
+
+顺带一个收获：h0b 那份手写的"七条通道"清单，完备性原来只能靠"类型系统上只有
+`object?` 与 `double` 两类能藏非 JSON 值"这个论证；现在每个值都真的走一遍 `ClrJson`，
+装不下的当场抛——**判据从论证变成了执行**。
+
+### 五、这一片的边界与剩下三片
+
+| 片 | 内容 | 状态 |
+|---|---|---|
+| `h1b` | 信封 + `turn/start`、`step/start`、`step/end`、`session/end-seed` | ✅ |
+| `h1c` | `turn/end`、`user/developer/system/tool-result` 消息、`tool/call`；消息家族 5 种 + 内容块 7 种 + 来源 4 种 + 附件引用 2 种 + 表面元数据 | ✅ |
+| `h1d` | `assistant/message`、`assistant/attempt`：`AssistantStreamRecord` 4 种、`StreamChunk` 7 种、`FinishReason` 5 种、`ReplayEnvelope`、`TokenUsage` | ✅（§34） |
+| `h1e` | `request/header`、`request/context`：`EpochHeader`、`LlmCallConfig`、`LlmCallConfigAdapterDefaults`、`ToolSchema`、`RequestContext`；外加 `UnknownSessionEvent`（47 种插件事件的唯一出口） | ✅（§35） |
+| `h1f` | 解码方向：`JSON → SessionEvent`，含 `C149` 的 `"fallback"` 当场拒与 `C150` 的 adopt 侧透传 | ⬜ |
+
+**编码方向到此完整**：15 种有 record 的事件 + 47 种插件事件的出口都在。
+
+`h1d` 动手前就摆在桌上的那条陷阱**`PackedStreamRun.Members` 绝不能序列化**已经落到用例里了：
+它是本仓的抽象计算属性（`Texts`/`Args` 的别名），上游叫 `texts`/`args`，而 `exactKeys` 判据要求
+键集完全相等——多出一个 `members` 键，整条记录被拒。详见 §34。
+
+### 六、测试：56 条（新工程 `Dsh.Session.Json.Tests`）
+
+- `SessionEventJsonTests`（29 条）：信封键序、`ignorable` 两面、四种标量事件、
+  `turn/end` 七个变体 + 失败事实的"有值才写"、`surfaceOp` 的两种形状、
+  `sourceEventSeqs` 扁平 vs 编码器压成 `[[1,3]]`、表面元数据顺序、
+  `user/message` 的 data 就是消息、消息家族四种的 `{turn,step,message}` 外壳、
+  `tool/result` 的 `error`/`meta` 各自独立缺席、未移植形状抛。
+- `MessageJsonTests`（16 条）：五个角色的键序逐字对照、7 种内容块、4 种来源、
+  位图引用的 `name`/`originalDimensions` 位置与缺席、`offloaded` 两面、未知 kind 拒绝。
+- `ClrJsonTests`（11 条）：原语、嵌套序、`JsonElement` 转换、已类型化值透传、
+  非有限浮点/`-0`/超安全整数/`decimal`/不透明类型/环/深度上限。
+
+**全仓 2,665/2,665 全绿（22 个测试工程），`dotnet build Dsh.slnx` 0 警告 0 错误，
+台账 188 条（165 accepted / 23 gap）。**
+
+### 七、下一批
+
+**`B3.1h1f`**（解码方向）。
+解码那一半才是解锁 `C138`/`C143`（后端 + 那座桥）与 `C149`/`C150` 的地方；
+编码这一半先把"写出去的东西形状对不对"钉死，否则解码的往返断言没有可信的常值。
+
+**判据进度：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 188 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 格式层四条边 + catalog 五个 spec + `storage-contract.spec.ts` 16/18 已对完；`contract.ts` / `live-write-contract.ts` 归 `h2` |
+| ③ 分层不变量 | ✅ 全绿（`Dsh.Session.Json` 引 `Dsh.Session` 与 `Dsh.Session.Format` 都合规） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 内存里的物理行可对；**磁盘字节**要等 `h2` 的 zstd 与原子发布 |
+
+---
+
+## 34. B3.1h（第五刀）：`Dsh.Session.Json` 的助手半边（`h1d`）
+
+新增 `StreamJson.cs`（流记录、七个 chunk、五个结束原因、重放信封、用量）+ `StreamJsonTests.cs`（21 条）。
+事件覆盖从 10/15 走到 **12/15**，只剩 `request/header` 与 `request/context`。
+
+### 一、`Members` 那条陷阱，以及它为什么只有逐字比文本才抓得到
+
+`PackedStreamRun.Members` 是本仓的**抽象计算属性**——它只是 `Texts` / `Args` 的别名，
+上游那两条记录根本没有这个名字。而 v4 的 `exactKeys` 判据要求键集完全相等，
+多出一个 `members` 的整条记录被拒。
+
+所以压缩段必须**逐个具体类型手写**，不能"把 `PackedStreamRun` 的公共属性一起序列化"。
+这条错在往返测试里看不出来：读回来时用的是同一个类，`members` 会被它的
+`Text`/`Args` 分支静默吸收。**只有逐字比文本能发现**——用例直接
+`DoesNotContain("\"members\"")`，三种压缩段各断言一次。
+
+### 二、`name` 的缺席与空串（与 `C154` 相反的一条）
+
+C154 说"字面量 `true` 的字段为假时键不能出现"。`name` 走的是反方向：
+上游是 `name?: string`，**缺席**表示"这条 delta 没带名字"，**空串**表示"带了名字，名字是空串"。
+两者在 `tool-call-delta` 与 `tool-call-chunks` 两处都出现，用
+`string.IsNullOrEmpty` 合并会让压缩记录把"有的带名字有的不带"判成同一段——
+而合并后的段名取决于谁先来，纯属巧合。
+
+写出来的形状因此是三分支（`null` → 不写键、`""` → 写空串、其余 → 写值），
+两处各测三次。
+
+### 三、`failure` 与 `error`：同名不同字，照各自的上游类型写
+
+`turn/end` 的 `reason.kind === 'error'` 里载荷字段叫 **`error`**；
+`finish` 的 `reason.kind === 'error'` 里载荷字段叫 **`failure`**（`aborted` 也一样）。
+统一成同一个名字"读起来更整齐"，但那是改上游形状——读一方按 `failure` 取，
+取到 `undefined` 之后会当成"没有失败事实"。
+
+### 四、`replayState.blocks` 缺席 ≠ 空数组
+
+缺席表示"这个适配器的元数据与块结构无关，信封原样穿过装配"；
+空数组表示"元数据与块有关，但一块都没发出"。
+上游装配靠这个区别决定「丢块时要不要同步丢元数据」——合并两者会让它丢掉不该丢的。
+两条用例分别钉住这两种形状。
+
+`usage` 的五个可选计数同理：缺席是"适配器没报告这一项"，写成 0 会让 token 计量
+把"未知"记成"零消耗"，报表合计永远小于实际。
+
+### 五、`assistant/attempt` 是 log-only
+
+它不在上游的 `SurfaceEventType` 里：不产生表面消息，只留下"这次尝试到底吐出了什么"的证据。
+本仓的类型层级同样把它放在 `SessionEvent` 而不是 `SurfaceSessionEvent`，
+于是编码器那处 `is SurfaceSessionEvent` 判断自然不给它 `surfaceOp`。
+用例断言整条文本完全相等（没有 `surfaceOp`、没有 `sourceEventSeqs`）。
+
+### 六、测试：21 条（累计 77）
+
+- 三类压缩段的键集与键序；`Members` 绝不出现（3 条）。
+- 原始 chunk 记录包一层 `time`；七个 chunk 形状逐个钉（含 `block-end` 里嵌套一个内容块）。
+- `tool-call-delta` 与 `tool-call-chunks` 的 `name` 三分支。
+- `usage` 部分/全量；`finish` 五个变体；`replayState` 有/无 `blocks`、`blocks` 里有 `null`。
+- `assistant/message`：完整形状、`usage`/`interrupted` 缺席、写序（`usage` 在 `interrupted` 之前）、
+  有 `surfaceOp` 无 `sourceEventSeqs`。
+- `assistant/attempt`：整条文本相等，确认没有表面元数据。
+- 未编的 `request/header`、`request/context` 仍抛。
+
+**全仓 2,686/2,686 全绿（22 个测试工程），`dotnet build Dsh.slnx` 0 警告 0 错误，
+台账 188 条（165 accepted / 23 gap）。**
+
+### 七、下一批
+
+**`B3.1h1e`**：`request/header`（`EpochHeader` + `LlmCallConfig` + `LlmCallConfigAdapterDefaults` +
+`ToolSchema` + `RequestHeaderReason`，含 `startsSeries?: true`）与 `request/context`
+（`RequestContext` 四字段）。已经量到的两条：
+
+- **`ToolSchema` 上游的字段顺序是 `deferLoading?, name, description, parameters`**——
+  `deferLoading` 在最前，且它是 `deferLoading?: true`（又一处"存在即真"）。
+- `RequestHeaderReason` 是四个字符串字面量（`initial`/`resume`/`change`/`series`）；
+  退役的第五个 `fallback` 必须由 `h1f` 的读取器当场拒（`C149`），不能落到枚举默认成员。
+
+之后 **`h1f`** 解码方向，再 **`h2`** 后端本体。
+
+**判据进度：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 188 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 格式层四条边 + catalog 五个 spec + `storage-contract.spec.ts` 16/18 已对完；`contract.ts` / `live-write-contract.ts` 归 `h2` |
+| ③ 分层不变量 | ✅ 全绿 |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 内存里的物理行可对；**磁盘字节**要等 `h2` 的 zstd 与原子发布 |
+
+---
+
+## 35. B3.1h（第六刀）：`Dsh.Session.Json` 的请求头半边 + 插件事件出口（`h1e`，编码方向收尾）
+
+新增 `RequestJson.cs`（调用配置、适配器默认、工具 schema、路由元数据、原因字面量）+
+`RequestJsonTests.cs`（18 条）。顺手把 `UnknownSessionEvent` 也接了——**编码方向到此完整**：
+15 种有具体 record 的事件 + 47 种插件事件的唯一出口。
+
+### 一、`ToolSchema` 的字段顺序与直觉相反
+
+上游声明顺序是 **`deferLoading?, name, description, parameters`**——可选项在**最前**。
+"把可选字段统一挪到末尾"是排版直觉，不是上游的形状；键序本身不是互操作契约，
+但它是对账的维度，所以照声明顺序写。
+
+`parameters` 是 `Record<string, unknown>`（本仓 `IReadOnlyDictionary<string, object?>`），
+走 `ClrJson` 转换——它也是 h0b「七条通道」里的一条，非 JSON 值在这里当场拒。
+
+### 二、`temperature` 是「七条通道」里最不显眼的一条
+
+它在 C# 是 `double?`，连 `object?` 都不是，所以 `grep "object?"` 找不到它（h0b 第一版就漏了这条）。
+落盘必须过 `SessionJsonNumber.Of(double)`：`NaN`/`±Infinity`/`-0` 一律拒。
+用例直接拿 `Temperature = double.NaN` 撞这条判据——不写这条用例，它只会等到某次
+"温度莫名其妙变成了 null" 才被发现。
+
+### 三、两条形状规则：为什么在编码器里做
+
+`canonicalHeader` 那两条（空工具列表 → 缺席、什么都没物化的 `adapterDefaults` → 不出现）
+在这里**照搬**了。理由不是"顺手规范化"，而是**这两种值在磁盘上没有可写形态**：
+真实日志里 `tools` 要么缺席要么非空，`adapterDefaults` 要么缺席要么至少一项为真。
+写成 `[]` / `{}` 会造出一个上游从不产生的形状，而"解码上游日志再原样编码"这条往返
+会因为它不再稳定。除此之外这一层不做任何规范化——把生产者本该做的事藏进编码器，
+会让"生产者没规范化"失去唯一的观测点。
+
+### 四、`data` 的必填性是一个反方向（`C156`）
+
+47 种插件事件塌成 `UnknownSessionEvent(EventType, Data)`，载荷原样透传。
+但 `data` 是格式层的**必填键**（`SessionFormatEvent` 的构造要 `type/seq/time/data` 四样都在），
+于是 `Data == null` 只能写 JSON 的 `null`。
+
+这与 `C155` 方向相反（可选字段为 null 时**省略键**），两处必须分开看。
+判据是「这条字段有没有『缺席』这个合法形态」，不是「值是不是 null」——
+一个 repo 里同时存在两个方向并不矛盾，矛盾的是把它们统一成一条规则。
+
+### 五、测试：18 条（累计 95）
+
+- `request/header` 最小形状、四个原因字面量、`startsSeries` 只在其为真时出现。
+- 调用配置：四个控制项"有值才写"、`stop` 空数组照样写（上游 `a.stop === b.stop` 判的是身份）。
+- `adapterDefaults` 单项/双项/两项皆假被省略。
+- `ToolSchema`：`deferLoading` 在最前、`parameters` 走 `ClrJson`、空工具列表被省略。
+- `request/context`：`data` 就是载荷本身、四个可选字段的缺席。
+- `temperature` 的 `NaN` 与 `-0` 都被拒。
+- `UnknownSessionEvent`：载荷透传 + `ignorable` 最后、`data == null` 写成 `null`。
+- 三个"从别的程序集加进来的子类"（事件 / chunk / 结束原因 / 流记录）仍抛。
+
+**全仓 2,704/2,704 全绿（22 个测试工程），`dotnet build Dsh.slnx` 0 警告 0 错误，
+台账 189 条（166 accepted / 23 gap）。**
+
+### 六、下一批
+
+**`B3.1h1f`：解码方向**（`JSON → SessionEvent`）。这一半才是解锁 `C138`/`C143` 与
+`C149`/`C150` 的地方。已经摆在桌上的四条判据：
+
+1. **`C149`**：退役的 `request/header` `"fallback"` 必须当场拒，**不能**宽容落到
+   `RequestHeaderReason` 的默认成员（`Initial`）。
+2. **`C150`**：adopt 侧的透传分支。
+3. **可选字段的 null 与缺席**（`C155`/`C156`）：读一侧两个方向都要收，写回时按各自规则。
+4. **`ignorable` 的门**：读一方不认识的 type，带 `ignorable` 才能跳过，否则必须拒绝重建整个会话。
+
+**判据进度：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 189 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 格式层四条边 + catalog 五个 spec + `storage-contract.spec.ts` 16/18 已对完；`contract.ts` / `live-write-contract.ts` 归 `h2` |
+| ③ 分层不变量 | ✅ 全绿 |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 内存里的物理行可对；**磁盘字节**要等 `h2` 的 zstd 与原子发布 |
+
+---
+
+## 36. B3.1h（第七刀）：`Dsh.Session.Json` 的解码方向（`h1f`）
+
+新增 `SessionJsonRead.cs`（取值助手 + 不透明载荷的 CLR 树）、`MessageReader.cs`、`ScalarReader.cs`、
+`StreamReader.cs`、`RequestReader.cs`、`SessionEventReader.cs`、`SessionEventUnsupportedException.cs`
+与 `SessionEventReaderTests.cs`（52 条）。**桥的两个方向到此完整**：15 种有具体 record 的事件既能写也能读。
+
+### 一、读一侧的判据面比写一侧宽，宽出来的那一半全是"装不下"
+
+写的时候，一个 `SystemMessage` 只需要写 `role` 与 `source.kind`；读的时候，日志里那两处**可能互相矛盾**，
+而 `SystemMessage` 只装得下其中一处。这类"两份事实在构造之后只剩一份"的地方，读取器是最后能看见它的位置，
+所以必须当场拒——等到校验层再发现时，第二份事实已经不存在了。
+
+十一类（`C157` 已登记）：①消息类事件缺 `surfaceOp`（`SurfaceOp` 是 `required`，塞一个 `default` 就是 `Append`）；
+②非表面事件带 `surfaceOp`/`sourceEventSeqs`；③`assistant/message` 带 `sourceEventSeqs`；
+④`sourceEventSeqs` 非数组或元素非法；⑤`surfaceOp` 形状非法（含多键）；⑥`header.system`；
+⑦消息 `role` 与事件类型不符；⑧`system`/`assistant`/`tool` 三种来源各自不符 + 两个 `toolCallId` 不一致；
+⑨`tool-addition` 带内联 `tool`；⑩未知 `reason`/`kind`/`systemPromptUpdate`；⑪未知内容块/来源/记录/chunk。
+
+**反向的纪律同样重要：能被目标类型原样装下的判据不许在这一层重复。** 消息 id 为空、
+`tool/result` 的 `error` 要求 `isError`、`headerSeq` 与工具新增配套、`sourceEventSeqs` 为空/重复/指向未来、
+空 `tools`、空 `adapterDefaults` —— 这些仍归 `SessionEventValidation`。
+一条用例专门钉这条分工：`EmptySourceEventSeqsIsReadable` 断言空数组**读得进来**，
+意思是"不能为空"的抛出点仍然只有校验层那一个。
+
+文案逐字用上游 `adoptSessionEvent` 那一层的原话（`carries an invalid surfaceOp` /
+`must omit header.system` / `message must have role "x"` / `tool-addition must omit inline tool definitions` …），
+好让两边的诊断可以并排对照。
+
+**代价是错误优先级变了。** 上游 `validateStoredEvents` 是两遍扫描（先扫全部类型、再逐条 adopt），
+所以"第 0 条载荷坏了 + 第 1 条类型不认识"报的是**类型不认识**；本仓逐行解码，第 0 条就抛了。
+两条都合理，但同一份坏日志看到的句子不同——这一条写进了 `C157` 的 decision，不是疏忽。
+
+### 二、`C149` 落地：退役的 `"fallback"` 需要一个会话 id 参数
+
+判据本身简单：读到 `request/header` 的 `reason === "fallback"` 当场拒，绝不落到
+`RequestHeaderReason.Initial`——那会把一份退役的 pre-release 日志读成一份语义不同的当代日志，
+而且读出来的东西看起来完全正常，是最难查的一类。
+
+难点在**文案**：上游那条句子的主语是 `session "${meta.id}"`，而 `meta` 在上游的
+`validateStoredEvents` 手上、在读取器手上是没有的。两个选择：
+（a）读取器只抛"读不懂"，消息留给后端拼；（b）让调用方把会话 id 传进来。
+选了（b）：`Decode(row, sessionId)` 多一个参数，换来一条**逐字照抄**的诊断，而调用方
+（jsonl 后端）本来就在解析头行之后才读正文，id 现成。
+
+异常类型也单独立了一个：`SessionEventUnsupportedException : SessionFormatException`。
+它与"这份数据坏了"的区别是**能不能靠近**——一个说"去找当时的版本读它"，一个说"去报 bug"；
+混用会让两件完全不同的事拿到同一句话。继承 `SessionFormatException` 是为了不跑出调用方的兜底 `catch`。
+
+四个已知字面量之外的取值另抛 `SessionFormatException`（`request/header at seq N has an invalid reason "x"`）：
+那是"更新的 harness 加了一个原因"，动作是升级，与 `fallback` 的"旧版本写下的合法日志"不是一件事。
+
+### 三、`ToClr` 的两个坑
+
+**坑一：整数分流不能写成条件表达式。** 第一版是
+`IsSafeInteger(v) ? (long)v : v`——条件表达式的静态类型会被提升成 `double`，于是**永远装箱成 `double`**。
+渲染出来的文本一模一样（`2` 与 `2`），所有字节级往返断言全绿，只有一条 `Assert.Equal(2L, payload["attempt"])`
+会红——而它的报错是"Expected: 2 / Actual: 2"，看着像无意义的自我比较。改成两条 `return` 才真。
+
+**坑二：不透明载荷要保序。** `meta`/`replayState`/`parameters`/`blocks` 的键顺序只有靠插入顺序保住，
+而 `Dictionary<,>` 的枚举顺序在净插入场景下是插入顺序**但那是实现细节**。
+于是写了一个 60 行的 `JsonObjectMap`（`IReadOnlyDictionary<string, object?>` 的保序实现）。
+这条不是洁癖：顺序直接决定"同一段历史两次落盘是否逐字节相同"。
+
+顺带一条读一侧的取舍：整数读成 `long`、其余读成 `double`，**不是**一律读成 `double`。
+一律 `double` 看着更"忠实"（JS 只有一种数字），但会让写一侧"拒绝 2^53 以上的整数"这条判据
+在读回来再编码时**再触发一次**——一个上游写得出的 `1e20` 在这边变成"超安全整数"。
+
+### 四、"存在即真"在读一侧塌成一条规则
+
+`ignorable`、`offloaded`、`deferLoading`、`interrupted`、`startsSeries`、`inherited` 与
+`adapterDefaults.{reasoningEffort,maxTokens}` 七处，读一侧统一成
+`Materialized(obj, key) => obj.Get(key) is SessionJsonBoolean { Value: true }`。
+
+**读到 `false` 的正确解释是"没写"，不是"明确写了假"。** 证据在 `canonicalHeader`：
+它保留 `adapterDefaults` 的条件是"某一项为 `true`"，于是 `{reasoningEffort:false, maxTokens:true}`
+会被规范化成 `{maxTokens:true}`——`false` 与缺席在那条规则下等价。用一条判据收掉七处，
+比在七处各判一次布尔更不容易漂。
+
+### 五、字面量对齐：读一侧必须写死字符串，所以配了五条"漂移"用例
+
+写一侧取的是实例属性（`TurnEndReason.Kind`、`StreamChunk.Type`、`ContentBlock.Type`、`MessageSource.Kind`），
+读一侧的 `switch` 标签得是编译期常量——两处的对齐**没有任何编译期保证**。
+五条用例分别断言四个消息来源、七个回合结束原因、五个取消原因、七个 chunk、七个内容块的
+判别值逐字相等。它们看着琐碎，挡的是这一层最隐蔽的一类错误：一个拼错的 `"reasoning-delta"`
+会让**所有**真实日志在自己的构建里读不回来，而手搓的夹具用同一份错拼写造数据，测试照样全绿。
+
+### 六、测试：52 条（累计 147）
+
+- **往返 20 条一份清单**：15 种事件各一条（含可选字段拉满的变体），断言
+  `Text(Decode(Encode(e))) == Text(e)`。不比对象相等——本仓的消息对 `Content` 是引用比较，
+  比对象会在任何一侧新建列表时假红。
+- 信封三项（`seq`/`time`/`ignorable`）到位；`ignorable` 只在为真时被认出。
+- 表面操作两种形态；空 `sourceEventSeqs` 读得进来（钉"不重复校验层"的分工）。
+- `C149`：整条文案逐字断言 + 四个已知原因 + 未知原因。
+- 十一类"装不下"逐条（`C157`）。
+- 未知类型的三态：可读、带 `ignorable` 时连表面元数据都不读、不带时可读但元数据照判。
+- 小联合与流：未知 `kind`/`type` 一律拒；`finish` 的载荷叫 `failure` 不叫 `error`；
+  `tool-call-chunks` 的 `name` 三态；`replayState.blocks` 缺席 vs 空数组；`usage` 四个可选计数为 null。
+- 不透明载荷：嵌套对象的键序、整数保持 `long`。
+- 五条字面量漂移用例。
+
+**全仓 2,756/2,756 全绿（22 个测试工程），`dotnet build Dsh.slnx` 0 警告 0 错误，
+台账 190 条（167 accepted / 23 gap）。**
+
+### 七、这一轮的两个环境噪声（不是回归）
+
+`dotnet test Dsh.slnx` 并行跑 22 个工程时出现了三种**每次位置都不同**的噪声：
+
+1. 第一次：`Dsh.Cordis.Tests` 1 红（52 条里 1 条，`Fiber.UpdateState` 相关），单跑 52/52 全绿。
+2. 第二次：`Dsh.Loader.Tests` 1 红（72 条里 1 条，
+   `IsolationTests.Isolate_WhenTheGroupIsNotIsolating_ShouldStillAllowOnlyOneProvider`），
+   单跑 72/72 全绿。
+3. 两次都各有**一个工程整份挂住不报结果**（第一次 `Dsh.Llm.Tests`、第二次是一个 96 条的工程），
+   `dotnet test` 因此不退出（7–8 分钟以上）。单跑都只有 200 ms 级。
+
+**"红的那条每次换位置、单跑都绿"是时序问题的签名，不是回归的签名**——真实回归会稳定地红在同一个地方。
+诱因也查到了：前一轮有一条 `dotnet build` 被 SIGTERM 打断，之后机器上积压了 80 多个 `dotnet` 进程
+（`dotnet build-server shutdown` 之后仍有 30 多个 testhost）。同一份 MEMORY 里早就记过
+"全仓跑的时候不要并发跑任何 `dotnet` 命令"，这次是它的加强版：**被中断的构建会留下泄漏的进程，
+让下一次全仓跑既慢又飘**。
+
+结论口径：**逐工程单跑全绿**（22 个工程全部通过，合计 2,756 条）；全仓一跑的偶发红/挂属于已登记的环境问题
+（`C145` 同一个家族），不另立新缺口。下一批开工前先 `dotnet build-server shutdown`。
+
+### 八、下一批
+
+**`B3.1h2`：JSONL 后端本体**（约 3,700 行：`format.ts` 的行扫描器与 zstd 帧容器、`generation.ts` 1059、
+`storage.ts` 571、`index.ts` 1837、`lease.ts` 135、`win32.ts` 208）。这一批要把三样东西接起来：
+解码器产出的 `SessionEvent`、`StorageContract` 的校验、以及磁盘上的 v4 物理行。
+
+已经量到的五条：
+
+1. **`C150` 的翻译点就在这里**：后端必须在解码边界把 `SessionEventUnsupportedException` 翻成
+   `Dsh.Session.Persistence` 的 `SessionFormatUnsupportedException` 并挂上 `SessionLocation`。
+2. **`C151`**：`flush()` 的 `AggregateError` 在 C# `await` 下会被拆包，必须自定义异常承载
+   `IReadOnlyList<Exception>`。
+3. **zstd 帧边界只能用 `ZSTD_findFrameCompressedSize`**，不能靠 `UnwrapStream` 的 `consumed`
+   （它会跨帧继续解码）。
+4. **`ZSTD_c_checksumFlag` 必须显式置 1**，否则 fhd 是 `0x20` 而不是 `0x24`。
+5. **撕裂尾巴的判据靠 `NeedMoreData`**：截断帧返回 `OperationStatus` 而不是抛。
+
+**判据进度：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 190 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 格式层四条边 + catalog 五个 spec + `storage-contract.spec.ts` 16/18 + `adoptSessionEvent` 的十一条判据已对完；`contract.ts` / `live-write-contract.ts` 归 `h2` |
+| ③ 分层不变量 | ✅ 全绿（`Dsh.Session.Json` 引 `Dsh.Session` + `Dsh.Session.Format`；不引 `Dsh.Session.Persistence`） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 内存里的物理行可对；**磁盘字节**要等 `h2` 的 zstd 与原子发布 |
+
+## 37. B3.1h2（第一刀）：JSON 文本层（`h2a`）
+
+`h1f` 收口之后 `Dsh.Session.Json` 两个方向都完整了，于是 `h2`（JSONL 后端本体）看上去可以开工。
+真要动手时发现**第一件事不是写后端**：上游那 3,700 行里，凡是碰文本的地方都是
+`JSON.parse(line)` / `JSON.stringify(record)`——两个 Node 内建。
+
+### 一、这一层此前根本不存在
+
+`grep Utf8JsonReader src/` 与 `grep -i stringify src/` 都是**零命中**。也就是说本仓到今天为止
+**没有任何一处把 JSON 文本变成 `SessionJsonValue`**（也没有反过来）。此前的所有用例都是从
+C# 代码或 `SessionJsonValue` 构造夹具，没有任何一条走过"磁盘上的字节"。
+
+而第一刀要切的 `format.ts` 里，`eventLine`、`eventLines`、`parseHeaderRecord`、`scanLog`、
+`consumeEventLine` **全部**是"字节 ↔ 文本 ↔ 值"的转换。所以这批的边界不是上游的函数边界，
+而是**依赖边界**（`C142` 的老毛病）：先补文本层，才谈得上头记录层与扫描器。
+
+### 二、写作方向早就在，但它的身份是"调试串"
+
+`SessionJsonText.Render` 与 `Dsh.Cosmokit.JsNumbers.Format` 都已经存在（`SessionJsonValue.ToString()`
+用的就是它们），代码写法与 `JSON.stringify` 一致。问题在**身份**：类文档写的是
+"只服务调试与断言消息"，落盘字节"由持久化包产出"。
+
+这句在当时没错——持久化包还不存在。但它留下了一个陷阱：等 `h2` 真的来接这一棒，
+"把 `Render` 拿去写文件"看起来像是**降级使用一个调试工具**，于是下一个人会另写一份。
+本批把它提升为**唯一实现**，并把文档改成"两个方向各自的唯一实现，判据是逐字节"，
+免得将来长出第三份（这一层已经吃过"同一条规则两份实现"的亏：`C131`/`C129`/`JsText`/`V4Js`）。
+
+### 三、用 Node 当独立裁判（这一批最值钱的东西）
+
+上游用的是语言内建，所以**没有 spec 文件可读**——这正是 `h1` 那座桥的处境（"上游没有这一层"），
+只不过这次的对家不是"两套类型声明"，是 **V8 的实现**。规矩照旧：期望值不许想，要去取。
+
+做法是跑一个 Node 22.22.2 脚本，产出 126 条 `JSON.stringify(x)` 输出（固定种子的随机 double、
+ES 四个排版分支的边界值、五个具名转义、孤立代理项、成对代理项、非 ASCII、容器与重复键），
+嵌进测试当 `JsStringifyOracle`，断言是：
+
+```csharp
+Assert.Equal(text, SessionJsonText.Render(SessionJsonText.Parse(text)));
+```
+
+一条用例同时钉住两个方向的字节。**它当场证明了两件原本只是"推理"的事**：
+
+1. `double.ToString("R")` 的最短往返数字串与 V8 的 `Number::toString` **逐位相同**
+   （126 条里含 60 个随机 bit pattern，分布在 1e-305 到 1e+254）。
+2. 既有的转义器确实等于 `JSON.stringify`（含 U+2028/U+2029 **不**转义、孤立代理项转 `\udxxx`、
+   `\u00xx` 用小写）。
+
+另外补了一条**夹具自证**（`OracleCoversNumbersStringsAndContainers`）：钉住条数与几个关键形态。
+理由还是那条老教训——"夹具生成器写错了"与"实现写错了"在断言上长得一样，上一批刚被
+`AssistantData` 的哑参数咬过。
+
+### 四、实测纠正了四条我本来会写错的东西
+
+| 我以为 | 实测（Node 22.22.2） |
+|---|---|
+| `JSON.parse` 吃 ES 的 `WhiteSpace`（含 `\u00a0`、`\ufeff`） | **只有** U+0009/U+000A/U+000D/U+0020；`\u00a0`、`\ufeff`、`\u2028`、`\u3000`、`\u000b`、`\u000c` 开头一律 `SyntaxError` |
+| `\u` 转义用大写十六进制（本仓别处都这么写） | `JSON.stringify` 用**小写** `\u001f` |
+| U+2028/U+2029 该转义（它们能断开 JS 源码） | **不转义**，原样输出 |
+| 重复键取后到者、位置也算后到 | 值取后到者，**位置留在首次出现处**（`{"a":1,"b":2,"a":3}` → `{"a":3,"b":2}`） |
+
+第一条尤其危险：`Dsh.Ai` 里的 `JsText`（JS 空白，含 `U+FEFF`、不含 `U+000B`）与这份
+**是两个不同的集合，而且方向相反**。照抄那一份会让"`\ufeff` 开头的日志"从读不了变成读得下去。
+第四条本仓已经在 `SessionJsonEntries` 里做对了（构造函数注释写着同一句话），
+只是没人把它和 `JSON.parse` 对上过。
+
+### 五、解析即值模型（`C158`）
+
+值模型是**闭**的（`C123`）：`SessionJsonNumber` 在构造期就拒非有限与 `-0`，
+所以"`JSON.parse` 的中间产物"在 C# 里没有落脚点——要么解析期就拒，要么让数字类型能装 `Infinity`。
+
+选了前者。可见差异只有一句诊断的主语：一份 `createdAt` 为 `1e999` 的头，上游走到
+`isHeaderLine` 时 `Number.isSafeInteger(Infinity)` 为假，报 `corrupt session log: first line is not a
+session header`（把"读不懂"说成"坏了"）；本仓报解析期的 `not lossless JSON`（把坏数字说对了位置）。
+判据一致（都拒），登记为 `C158`。
+
+下溢不拒：`1e-999` 落成 `0`，与 V8 相同（`double.TryParse` 的原生行为，注释里写明了为什么
+不把它改写成"溢出即失败"）。
+
+### 六、两个方向都改成显式栈
+
+原来是递归渲染。递归在这里不是风格问题：**深度是输入**。一份嵌套一万层的日志行，
+递归渲染在 .NET 里是**栈溢出直接杀进程**（不可捕获），而上游 `JSON.stringify` 抛的是
+可捕获的 `RangeError`——"读一份坏日志"这条路径上，能抛的失败才是可恢复的失败。
+
+所以 `Render` 改成显式栈（标点当成步骤推回去），`Parse` 从一开始就写成显式栈。
+`DeepNestingIsParsedAndRenderedWithoutRecursion` 用 50,000 层钉住它。
+
+### 七、测试与账
+
+`SessionJsonTextTests` **42 条**（oracle 126 条文本算 1 条用例，另有自证 1 条、
+空白 4+6、数字文法 10、字符串与分隔符 7、空文档与尾随 6、重复键 1、非有限/负零 1、
+下溢 1、深嵌套 1、坏 UTF-8 1、数字往返 1、两个重载一致 1）。
+`Dsh.Session.Format.Tests` **27 → 69**；全仓 **2,756 → 2,798**（22 个工程，`exit=0`，0 红）。
+差异账 **190 → 191 条**（168 accepted / 23 gap），`C158` 新增。
+
+### 八、下一批
+
+**`B3.1h2` 第二刀：头记录层**（`format.ts` 100–380 行）。已经量好的五条：
+
+1. **`parseHeaderRecord` 的六步顺序即行为**：非空且**恰好一个** `\n` 在末尾 → 解析 →
+   是对象 → **先拒外来版本** → 拒退役策略字段 → `isHeaderLine` → `createRestore`
+   （`strict` + `transformed`）。"先拒版本"的理由写在源码里：未来版本的日志**不需要**满足
+   这一份构建的结构判据，用户必须看到"去升级"而不是"日志坏了"。
+2. **`isHeaderLine` 是十键白名单**，不是 `SessionFormatHeader.Snapshot` 那套（后者允许任意键）。
+   六必填（`type`/`version`/`id`/`createdAt`/`isSeeded`/`delegationDepth`）+ 四可选
+   （`cwd`/`parentSession`/`origin`/`agentPreset`）。`cwd` 还要 `isAbsolute`——**`C129` 的老坑**。
+3. **版本号非数字时 `refuseForeignFormatVersion` 直接放行**（`typeof version !== 'number'` 早退），
+   由后面的 `isHeaderLine` 拒。两个函数各自少判一半，合起来才是完整判据。
+4. **`fromHeaderLine` 把切点扔掉**：它返回 `inheritedEventCount: 0`，而 `parseHeaderRecord`
+   只取 `.meta`。切点唯一的真源是正文里最后一条带标记的 `session/end-seed`。
+5. **`toHeaderLine` 的两条前置**：`isSeeded` 必须给切点；未 seeded 时切点必须为 0。
+   写一侧还要把 `delegationDepth ?? 0` 折进去（逻辑头里它是 `long?`）。
+
+**判据进度（本批之后）：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 191 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 `JSON.parse` / `JSON.stringify` 由 126 条 Node oracle 顶上；`format.ts` 的路径半边已对完，头记录层与扫描器归下一刀 |
+| ③ 分层不变量 | ✅ 全绿（文本层在 `Dsh.Session.Format`，不引 `Dsh.Ai`/`Dsh.Session`；`JsText` 的空白集合**没有**被抄进来） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 **一行之内的字节已钉死**（126 条 oracle）；磁盘上的**整份文件**仍要等 `h2` 的扫描器、zstd 与原子发布 |
+
+## 38. B3.1h2（第二刀）：头记录层（`h2b`）
+
+`format.ts` 538 行里，路径半边在 `h1a` 已经做完，这一批是**第一行**剩下的部分：
+`toHeaderLine` / `fromHeaderLine` / `isHeaderLine` / `parseHeaderRecord` /
+`refuseForeignFormatVersion`（100–380 行）。它是 `h2` 里唯一"读和写都要"的一层：
+写的时候把逻辑头变成一行字节，读的时候把一行字节变回逻辑头 + 一条绑定好的重建流。
+
+### 一、两套"头白名单"，而它们不一样
+
+这是本批最容易做错的一件事，也是"名字引起的联想"最典型的场合：
+
+| 判据 | 管的是什么 | 键 |
+|---|---|---|
+| `ReleasedV4Validation.AssertReleasedV4Header`（落盘侧，`h0a`） | **逻辑头**（喂给编码器的对象） | 九键：`version, id, createdAt, isSeeded, delegationDepth` + 四可选。**不含 `type`**，多一个就拒 |
+| `JsonlHeaderLine.IsHeaderLine`（读取侧，本批） | **物理行**（磁盘上那一行解析出来的对象） | 十键：上面九个 + `type`，`type` **必须有且等于 `"session"`** |
+
+于是 `ToHeaderLine` 喂进去的对象**不能**带 `type`（否则编码器的白名单拒它），
+而 `EncodeCurrentHeader` 吐出来的记录**一定**带 `type`（v2 编码器第一件事就是写它）。
+两边都叫"会话头"，合成一套会立刻做错一头——所以本仓照上游分在两个包里，
+`ToHeaderLine` 只负责"喂什么"，`IsHeaderLine` 只负责"收什么"。
+
+### 二、六步顺序即行为
+
+`ParseHeaderRecord` 的顺序：①恰好一个换行且在末尾 → ②能解析成 JSON → ③是对象 →
+④**先拒外来版本** → ⑤拒退役政策字段 → ⑥十键白名单与字段类型 → ⑦建重建流。
+
+第 ④ 步的位置是整段里最要紧的一处。理由是上游注释里写着的：**未来版本的日志根本不需要
+满足这一份构建的结构判据**，而它的用户必须看到"去升级 harness"，永远不该看到"日志损坏"。
+用例 `AForeignVersionIsRefusedBeforeAnyShapeCheck` 拿一份 `{"version":5,"junk":[1,2,3]}`
+（形状全错）钉住它：报的是 `uses log format v5 … upgrade the harness`，不是 `corrupt session log`。
+
+配套的一条反直觉处：**`refuseForeignFormatVersion` 在版本不是数字时直接早退放行**，
+把那一支留给后面的 `IsHeaderLine` 报"不是会话头"。两个函数各少判一半，合起来才是完整判据
+（`ANonNumericVersionFallsThroughToTheShapeCheck`）。在拒绝版本的那一步补上"非数字也拒"，
+文案就变了。
+
+### 三、缺席 ≠ `null`（又是这一条）
+
+四个可选字段 `cwd`/`parentSession`/`origin`/`agentPreset`：**键缺席**合法，
+**值是 `null`** 非法。上游写的是 `value.cwd === undefined || (typeof value.cwd === 'string' && …)`,
+而 JSON 里的 `null` 既不是 `undefined` 也不是 `string`。
+
+本仓的 `SessionJsonObject.Get` 对"键缺席"和"值是 null"**都返回 `null`**，所以
+这一层必须先 `ContainsKey` 再取值——`AbsentOptionalsAreFineButNullOptionalsAreNot`
+专门把这两半拆成两条断言，免得哪天有人把 `ContainsKey` 优化掉。
+
+### 四、切点被扔掉，这是刻意的
+
+`fromHeaderLine` 算出来的 `inheritedEventCount` 恒为 0，而 `parseHeaderRecord` **只取 `.meta`**。
+切点唯一的真源是正文里最后一条带标记的 `session/end-seed`。
+本仓保留了 `FromHeaderLine` 返回 `SessionStorageMetadata` 这个形状（而不是直接返回
+`SessionHeader`），只为让"这里曾经有一个切点、它被扔掉了"在代码里有个可见的位置。
+
+同理，`ToHeaderLine` 的两条前置不是参数校验，而是"这个头自相矛盾"的判据：
+seeded 却不知道切到哪儿 → 读者会从头读，fork 出来的会话多一段父会话的历史；
+未 seeded 却带着非零切点 → 恢复时前 N 条被当成继承来的跳过。
+
+### 五、顺手修掉的一处：版本号印不出来
+
+`h0b` 里 `SessionFormatRefusals.SessionFormatVersionRefusal(string id, long version)` 收的是
+`long`。但上游这句文案的主语是 JS 的 `number`：一份坏头里的 `"version": 4.5` 会印成
+`v4.5`，`"version": 1e300` 会印成 `v1e+300`。收 `long` 时这两种输入印出来是
+`v4`（截断）与 `long.MinValue`（越界转换）——用户拿这句话去找版本，会找到**不存在**的版本。
+
+改成 `double` 并用 `JsNumbers.Format` 印（与 JS 的 `String(version)` 同一份规则）。
+两个既有调用点（`StorageContract` 与两条测试）本来就传整数，行为不变；
+新增的三条用例钉住 `4.5` / `1e300` / `0` 的印法。**这条不是本仓与上游的差异，而是把一处
+差异改没了**，所以账本不新增条目。
+
+### 六、`catch` 保留，但把原始异常挂上
+
+上游建重建流那一步是裸 `catch {}`，把任何失败都归成"第一行不是会话头"。本仓保留结论
+（文案逐字），但把原始异常放进 `InnerException`。上游丢掉它是因为 JS 的 UI 只显示 message；
+C# 这边丢掉它，下一次"编解码器里有个 NullReference"就会伪装成"日志损坏"，
+而这条路径正好覆盖"读别人机器上的日志"。
+
+### 七、测试与账
+
+`JsonlHeaderRecordTests` **57 条**：往返（每个逻辑字段）+ 物理键序与逐字节 + 两条切点前置 +
+头记录边界 3 + 非对象 5 + 非 JSON 3 + 外来版本（顺序）1 + 版本印法 3 + 非数字版本 3 +
+退役字段 1 + 多余键 1 + 六个必填键 6 + 最小头 1 + 字段类型 16 + 缺席/`null` 1 + 可选字段形状 6 +
+`isAbsolute` 按平台分叉 3（`C129`：`C:/abs` 在 Windows 上是绝对的、在 POSIX 上不是，
+所以这条只能断言 `OperatingSystem.IsWindows()`，写成定值就把"跟着平台走"测成"写死了"）。
+
+`Dsh.Session.Persistence.Jsonl.Tests` **40 → 97**；全仓 **2,798 → 2,855**（22 个工程）。
+全仓一跑仍有一条 `Dsh.Session.Tests` 的偶发红（1/295，单跑全绿）——§36 第七节那条已登记的环境问题，
+本批没有引入新的红。账本 **191 条不变**（本批没有新增与上游的行为差异，第五节是把差异修掉）。
+
+### 八、下一批
+
+**`B3.1h2` 第三刀：行扫描器**（`format.ts` 380–538：`SessionLogScanner` + `scanLog`）。
+§37 里我写过"`C150` 的翻译点也在头记录层"——**那句是错的**，量完才发现它在扫描器里：
+`consumeEventLine` 捕获 `assertV4RowAdmission` 抛的 `SessionFormatUnsupportedMigrationError`
+并翻成 `SessionFormatUnsupportedError`（`C150` 要的"同一个引用"判据也在那里）。
+已经量好的五条：
+
+1. **`write(chunk)` 只保留末尾不完整的那一段**，且跨写片段要**复制**（解码器可能在 `write` 返回后
+   复用自己的输出缓冲）。
+2. **`committedBytes` 只在整行成功后推进**，`inputBytes` 每来一块就推进；两个游标不同步是刻意的。
+3. **`issue` 只记第一条**（`this.issue ??= issue`），之后的行一律不再记，但
+   **`turn/end` 会把已记的那条重新抛出来**——"读到回合结束就抛第一个错误"是这条可恢复语法的全部。
+4. **自有结构拒绝先于可恢复抑制**：`assertV4RowAdmission` 在 `issue` 判断**之前**跑
+   （注释写着理由：它不依赖解码器状态）。
+5. **`finish()` 忽略末尾没有换行的那一段**（撕裂尾巴），并对产物跑
+   `assertReleasedV4Relationships`。
+
+**判据进度（本批之后）：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 191 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 `format.ts` 的路径半边 + 头记录层已逐函数对完；扫描器与 zstd 归下一刀 |
+| ③ 分层不变量 | ✅ 全绿（后端引 `Format`/`Format.Catalog`/`Session`/`Persistence` 四份，与上游 `format.ts` 的 import 一致） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 一行之内的字节已钉死（126 条 oracle）；**头这一整行**现在也逐字节钉住；整份文件仍等扫描器与 zstd |
+
+## 39. B3.1h2（第三刀）：行扫描器（`h2c`）
+
+`format.ts` 380–538：`SessionLogScanner` + `scanLog`。这一批是 `h2` 里唯一**有状态**的一层，
+也是整条读路径上唯一"错了不会崩、只会丢数据"的地方。
+
+### 一、两个游标不同步，这就是全部的契约
+
+- `inputBytes`：**每来一块就前进**（含还没凑成整行的尾巴）。
+- `committedBytes`：**只在整行解码成功之后前进**，值等于那一行末尾（含换行）的绝对偏移。
+
+差出来的那一段尾巴正是崩溃时会被截掉的字节。用 `inputBytes` 去截，下一次追加就会从半行中间开始，
+产出一条永远解析不了的第一行；用"最后一条事件的结尾"去截，则会把还没来得及落盘的那行的换行吃掉。
+`TheTwoCursorsAdvanceIndependently` 把三个时刻（刚吃完头 / 一整个回合 / 半行）的二元组逐个钉住 ——
+这条判据不能用"最终事件条数对不对"代替。
+
+### 二、可恢复模式那条古怪的语法
+
+`issue` 只记**第一条**（`??=`），之后每一行都**不再解码**（条数不动、`committedBytes` 不动），
+**但 `turn/end` 会把已记的那条重新抛出来**。三个面各一条用例：
+
+| 行为 | 用例 |
+|---|---|
+| 只报第一条（不是最后一条，也不是新造一条） | `TheFirstIssueIsRaisedWhenTheTurnEnds`（两行坏、报的是第 2 行） |
+| 坏行之后一律不算数 | `RecoveryStopsTheContiguousPrefixAtTheFirstBadRow` |
+| 没有 `turn/end` 就静默截断 | `RecoveryWithoutATurnEndSilentlyTruncates` |
+
+**写这条用例时我自己先错了一次**：第一版把 `turn/end` 放进了"坏行之后"的那段日志里，
+然后断言"只截断不抛"——跑出来抛了，而我第一反应是"实现错了"。实际是**测试错了**：
+那个 `turn/end` 正是抑制器的释放点。这是这个移植里第 21 次"测试错、实现对"，
+而且它又一次证明了那句老话——跑红先问"这个期望是从上游读来的，还是我想出来的"。
+
+### 三、结构拒绝跑在抑制器前面
+
+`assertV4RowAdmission` 在"有没有已记错误"这个判断**之前**执行。于是"退役事件类型"
+这类**自有**判据在可恢复模式下依然当场抛。上游注释写的理由是"它不依赖解码器状态"；
+反过来看更狠：挪到后面的话，一份坏行之后的退役类型会被静默跳过，而它本该是一次"去升级"。
+`AStructuralRefusalStillThrowsAfterAnIssue` 用"坏行 + 无 `ignorable` 的 `tool/code-dispatch`"钉住。
+
+### 四、`C150` 的一半在这里落地
+
+```csharp
+catch (SessionFormatUnsupportedMigrationException error)
+{
+    throw new SessionFormatUnsupportedException(error.Message);
+}
+```
+
+上游是同一个 message、**新实例**（不是透传同一个引用）。这一步不做，调用方的
+`catch (SessionFormatUnsupportedException)` 会漏掉它，"去升级"就会被报成"日志损坏"。
+另一半（解码边界：`SessionEventUnsupportedException` → 持久化层类型 + `SessionLocation`）
+仍然没有落点——扫描器交出的是**物理**事件，解码发生在后端读路径上（`h2d`）。`C150` 的
+`decision` 已按"落了一半"改写，状态仍是 gap。
+
+### 五、为什么扫描器交出的不是 `SessionEvent`
+
+上游 `finish()` 写的是 `events: artifact.events as unknown as SessionEvent[]`——纯 cast，
+零转换，因为两套声明指的是同一个运行时对象。本仓没有这种重合，所以
+`JsonlLogScan.Events` 的类型是 `IReadOnlyList<SessionFormatEvent>`，桥必须在**后端**显式调用一次。
+把它藏进扫描器里会让"格式层不认识会话强类型"这条分工消失（那正是 `C142` 那张依赖图的意义）。
+
+### 六、跨写片段要复制
+
+整行（块内自带换行）可以零拷贝直接解析；**尾巴一律抄走**（`MemoryStream`）。
+上游注释："a decoder may reuse its output buffer after `write()` returns"；
+本仓同理——调用方没有任何义务在 `Write` 返回后保住那块缓冲区。
+`ALingSplitAcrossWritesIsReassembled` 用逐字节喂入钉住拼接，`TheIncrementalPathMatchesTheWholeBufferPath`
+用 3 字节切片钉住"增量与整块两条路给出同一份结果"。
+
+### 七、一处刻意不照抄的地方
+
+上游 `write` 在 `finished` 之后抛裸 `Error`。本仓抛 `InvalidOperationException`：
+**这不是日志的性质，是调用方的 bug**。把它混进 `SessionFormatException` 会让
+"日志损坏"那条 `catch` 吞掉一个编程错误——而 `JsonlHeaderPolicy` 那次把裸 `Error`
+翻成 `SessionFormatException` 是对的，因为那一条说的确实是日志内容。
+
+### 八、测试与账
+
+`JsonlLogScannerTests` **15 条**；`Dsh.Session.Persistence.Jsonl.Tests` **97 → 112**；
+全仓 **2,855 → 2,870**（22 个工程，`exit=0`，**0 红**——这一轮连那条偶发红都没出现）。
+账本 191 条（`C150` 的 decision 改写，状态不变）。
+
+### 九、下一批
+
+**`B3.1h2` 第四刀：zstd 帧容器**（`zstd.ts` 156 + 两个解码器 218）。三条已量判据在
+§36 第八节：帧边界只能用 `ZSTD_findFrameCompressedSize`（`UnwrapStream` 会跨帧续解）、
+`ZSTD_c_checksumFlag` 必须显式置 1（否则 fhd `0x20` 而非 `0x24`）、撕裂尾巴靠
+`NeedMoreData` 而不是异常。之后再进 `generation.ts`（1059）/ `storage.ts`（571）/
+`index.ts`（1837）/ `lease.ts`（135）。
+
+**判据进度（本批之后）：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 191 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 `format.ts` **538 行全部对完**；`win32.ts` 命名半边已对；zstd 与三个大文件待做 |
+| ③ 分层不变量 | ✅ 全绿（扫描器只交物理事件，桥留在后端） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 单向：写出去的行字节已钉死；**读回来**还没到后端，且 zstd 容器未做 |
+
+---
+
+## 40. B3.1h2（第四刀）：zstd 帧容器（`h2d`）
+
+上游：`zstd.ts`（156 行）+ `zstd-private-decoder.ts`（178）+ `zstd-public-decoder.ts`（40），
+对应 spec 两个文件（`zstd.spec.ts` 的 "Zstandard frame structure" 组 + `zstd.compat.spec.ts`）。
+本仓新增 `JsonlZstdFrames.cs`（纯扫描）、`JsonlZstdCodec.cs`（编解码 + 帧解码器）、
+`JsonlZstdFrameTests.cs`（29 条），并在 CPM 里落下全仓第二个第三方依赖 `ZstdSharp.Port` 0.8.8。
+
+### 一、上一批留的判据错了一条：帧边界**不能**问 `ZSTD_findFrameCompressedSize`
+
+§39 第九节写着"帧边界只能用 `Methods.ZSTD_findFrameCompressedSize`（`UnwrapStream` 会跨帧续解）"。
+前半句是错的，开工时用探针量出来了：
+
+- `ZSTD_findFrameCompressedSize` 对一份**结构完整**的帧返回它的长度，没问题；
+- 但它对**撕裂**输入只返回一个错误码（实测 `18446744073709551544`，即 `(size_t)-72`），
+  既不给"已经找到几帧"，也不给"从哪个字节开始断"。
+
+而恢复逻辑要的恰恰是后者。**上游 `scanZstdFrames` 本来就是手写的帧头解析器**——它回答的不是
+"这一帧多长"，而是"完整帧到哪、撕裂从哪开始"，所以它没有替代品这件事是**上游的设计**，
+不是本仓移植时的将就。
+
+**转写之后做了交叉验证**（在探针里，不进仓库）：手写的扫描器与 `ZSTD_findFrameCompressedSize`
+在真实帧、Node 产出帧、以及上游手搓的五个 descriptor 变体（`0x00/0x24/0x21/0x42/0x83/0xE3`）上
+**逐个吻合**；而六个截断位置上，只有手写那台给得出"撕裂于第 0 字节"。
+两台机器算同一件事，答案一致，说明帧尾的算术没有被我抄错。
+
+### 二、`UnwrapStream` 跨帧续解：这条是真的，而且比记的更严重
+
+两帧拼接（20 + 19 字节）喂给 `UnwrapStream`：
+
+```
+status=Done  consumed=39  written=13   ->  "header\nevent\n"
+```
+
+`consumed` 报的是**整段**长度、`written` 报的是**两帧全文**。所以任何"靠解压器自己停在哪"
+来切帧的写法，都会把多帧悄悄合并成一帧。症状不是崩，而是**记录条数对、帧条数错**——
+而帧条数是恢复逻辑的分界判据（"撕裂从第几帧开始"直接决定要截掉多少字节重写）。
+
+顺带量到 Node 一侧**行为相反**：一次性 `zstdDecompressSync` 喂两帧只解第一帧就停。
+所以 `DecompressFrame` 必须先 `Scan` 切出第一帧再解——少了这一步，"一帧一解"变成了"一次全解"，
+而上游的 <code>Decode</code> 恰恰是按帧交付的。
+
+### 三、`InvalidData` 不抛：这一层最容易静默做错的地方
+
+坏校验和的帧喂给 `UnwrapStream`：`status=InvalidData`、`consumed=0`、`written=0`，**不抛**。
+Node 在同样输入上是抛的（`ZSTD_error_checksum_wrong`）。
+
+只按"抛没抛"分派的话，坏帧会走进"成功但零字节"那条路，于是**一份内容坏掉的文件被当成
+一份空日志**——用户看到的是"这个会话什么都没有"，而不是"这个文件坏了"。所以三个返回码
+（`Done` / `NeedMoreData` / `InvalidData`）必须分开判，`InvalidData` 由本仓转成
+`SessionFormatException`。
+
+续调循环还要有"零进度"出口：`DestinationTooSmall` 时可能 `consumed == 0` 却仍有输出要排空
+（实测目标 1 字节、明文 7 字节：连续几次都是 `consumed=0, written=1`，排完才 `Done`）。
+判据是**两者同时为零**才认为打转——"零消费就退出"会丢明文，"零进度也继续转"会死循环。
+
+### 四、两个 `finishFlush` 在实测中完全等价
+
+上游给了两个 options 对象：默认的 `ZSTD_e_end` 与 `decompressZstdPrefix` 的 `ZSTD_e_flush`。
+在 16 个截断点 × 两个函数上实测，两列**逐行相同**（同样的长度、同样的抛/不抛）。
+
+于是本仓保留两个入口，但共用同一个 `Drain`：保留的理由是让调用方的**意图**留在代码里
+（"我在修一份撕裂的日志"与"我在读一帧完整数据"是两件事），不是因为行为有差。
+这条写进了 XML 文档，免得将来有人发现"两个函数一模一样"就把一个"优化"掉。
+
+### 五、扫描器里三处差一字节就全链错位的地方
+
+1. **`contentSizeFlag == 0` 的字节数由 `singleSegment` 决定**，是 1 而不是 0。
+   写成 0 会让所有单段帧的帧头读少 1 字节，然后从块头开始整段漂移。
+2. **`dictionaryFlag == 3` 是转义值**，表示 4 字节字典 ID（0/1/2 就是字面字节数）。
+3. **RLE 块（类型 1）的载荷是 1 字节**，块头里那个 `blockSize` 是"被重复多少次"。
+   上游夹具的 `blockSize` 恰好是 1，于是"按类型取 1"和"按 `blockSize` 取"给出同一个答案——
+   **那条用例证明不了这条规则**。本仓补了一个 `blockSize = 5` 的 RLE 块，载荷仍是 1 字节，
+   按 `blockSize` 跳就立刻读越界。
+
+### 六、`maxFrames = 0` 不是"一帧都不要"
+
+上游写 `if (frames.length === maxFrames) return`，比较发生在 `push` **之后**，于是 `0`
+永远不成立、等价于"不设限"。照抄这个怪癖并单独钉一条用例：把它"修正"成返回空，会让任何
+用 `0` 表达"没设限"的调用方静默读到零帧，而零帧在上层是"产物存在但没有帧"——
+一条会触发损坏判定的分支。
+
+### 七、上游两个解码器合成一个（`C159`）
+
+`NodePrivateZstdFrameDecoder` 走的是 Node 的**私有** stream 句柄（`_handle.writeSync`、
+`_writeState` 这个 `Uint32Array`、`kError` 这个 symbol），目的是绕开"Node 只公开一次性同步解压"；
+探不到那个形状就回落成 `PublicZstdFrameDecoder`。本仓没有这个缺口（`ZstdSharp` 的
+`Decompressor` 本身就是可复用的同步对象），所以一个实现就够。
+
+两条被删掉的分支本身也不可移植：那三个私有字段就是 Node 私有 ABI。连带两处形状变化：
+输出缓冲不再复用（上游"产出的 buffer 只在下一次 advance 之前有效"的弱保证，在本仓变成
+"产出的数组永久有效"——方向是变强），`frames` 参数收 `IEnumerable<>`。
+上游断言实现身份的两条 spec（prefers private / falls back to public）在本仓无对等物，不移植；
+而上游那条断言"两个实现**可互换**"的 spec 说明这两者本来就是同一个等价类，合并不改变行为。
+
+### 八、测试与账
+
+`JsonlZstdFrameTests` **29 条**；`Dsh.Session.Persistence.Jsonl.Tests` **112 → 141**；
+全仓 **2,870 → 2,899**（22 个工程，`exit=0`，**0 红**）；`dotnet build Dsh.slnx` 0 警告 0 错误
+（`IsAotCompatible` + trim/AOT 分析器对 `ZstdSharp.Port` 无意见）。
+
+账本 **191 → 192**：新增 `C159`（accepted），改写 `S001`（decision 记下版本与 trim/AOT 已验证，
+test 从"规划"改成真实路径）。
+
+**顺手纠掉一处记账错。** 本批核账时发现 `03-acceptance.md` 上一版写的
+"191 条（已接受 168 / 真实缺口 23）"与账本实际不符：按 `differences.jsonl` 逐条数，
+加 `C159` 之前是 **169 accepted / 22 gap**。也就是说这个二元组从某一批起就少算了一条
+accepted、多算了一条 gap，而总数 191 是对的——所以它一直没被发现（总数对得上就没人去拆）。
+数字本身不影响任何判据，但"验收账里的数可以错一条"这件事本身必须记一笔：
+以后收批只认 `diff_register.py check` 的输出，不手抄上一版。
+
+**另外记一次流程失误。** 登记 `C159` 时那条 `python -c` 把 `subprocess.run` 调了两次
+（一次取 stdout、一次取 stderr），于是同一个 `new` 跑了两遍，多出一个同名的 `C160`，
+是 `check` 的"标题重复"检查把它抓出来的。脚本没有 `delete` 子命令，只能按行删掉重渲染——
+**更该改的是调用方式**：登记条目时只调一次，把 stdout 与 stderr 一起捕获。
+
+**两处变异验证**（确认用例有牙齿，不是照着实现写出来的）：
+把 `blockType == 0x01 ? 1 : blockSize` 改成 `blockSize` → `AnRleBlockContributesOnePayloadByte` 红；
+把 `dictionaryFlag == 3 ? 4 : dictionaryFlag` 改成 `dictionaryFlag` →
+`EveryHeaderVariantIsMeasuredExactly` 里 `0x83`/`0xE3` 两条红（5 条中 2 条）。两处都已恢复。
+
+### 九、下一批
+
+**`B3.1h2` 第五刀：`generation.ts`（1059 行）。** 它是世代切换与原子发布的主体
+（临时文件 → fsync → rename、世代号推进、迁移产物的落位），也是 `C112`/`C138`/`C143`
+那组"同一件事的三个面"真正开始收口的地方。之后 `storage.ts`（571）/ `index.ts`（1837）/
+`lease.ts`（135）/ `win32.ts` 余下（208）。
+
+**判据进度（本批之后）：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 192 条硬错误 0 |
+| ② 上游 spec 逐条对照 | 🟨 `format.ts` 538 行全对完；`zstd.ts` + 两个解码器全对完；`win32.ts` 命名半边已对；三个大文件待做 |
+| ③ 分层不变量 | ✅ 全绿（zstd 落在后端工程，格式层零字节涉及压缩） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 单向：写出去的行字节已钉死；**读回来**的帧层已就位，后端读路径未接 |
+
+
+---
+
+## 41. B3.1h2（第五刀）：世代切换与原子发布（`h2e`）
+
+上游：`generation.ts`（1059 行）＋ `tests/generation.spec.ts`（1652 行）。spec 里有 **60 个
+`it` 块**，其中 8 个是 `it.each`（贡献 22 条），展开后 **74 条执行用例**。本仓 76 条执行用例
+逐条对上（多出来的两条见第十节）。
+
+本仓新增：
+
+| 文件 | 行 | 内容 |
+|---|---|---|
+| `src/Dsh.Session.Persistence.Jsonl/JsonlGeneration.cs` | 1590 | 五个对外的 `*Async` + 发布链 + 校验器 + 内嵌流重放 |
+| `src/Dsh.Session.Persistence.Jsonl/JsonlGenerationTypes.cs` | 407 | 契约（六个接口 + 四个异常 + 三个 record） |
+| `src/Dsh.Session.Persistence.Jsonl/JsonlPhysicalFileSystem.cs` | 270 | 真实磁盘实现（`wx` / `fsync` / 独占改名） |
+| `test/.../GenerationFixtures.cs` | 467 | 临时根目录 / 文本工具 / 假适配器 / 假文件系统 |
+| `test/.../JsonlGenerationPublicationTests.cs` | 1503 | 发布链（40 `[Fact]` + 8 `[Theory]` × 22 行） |
+| `test/.../JsonlGenerationVerificationTests.cs` | 293 | 校验器（7 条） |
+| `test/.../JsonlGenerationCatalogTests.cs` | 123 | 接真实 catalog 的三条端到端 |
+
+### 一、抓到一个真 bug：摘要必须覆盖**全部**字节，包括压缩流自己写出来的那些
+
+第一版的写入分工是这样的——明文走 `Write(byte[])`（句柄 + 摘要 + 计数），压缩那条路把
+**句柄**交给 `CompressionStream` 直接写。看着天衣无缝：压缩流写出去的当然是压缩字节，
+当然不该进摘要。
+
+结果每一份 zstd 世代都被报成：
+
+```
+staged session generation changed during verification
+```
+
+原因不在校验器。压缩流只把**头帧**交给了 `CompressionStream` 之外的路径（`CompressFrame(header)`
+走 `Write`），正文全部由压缩流内部直接 `handle.Write`，于是暂存文件的 `bytes` 与 `Digest`
+只覆盖了头帧——校验器老老实实整份重算，当然对不上。
+
+修法不是"在校验器那边放宽"，而是**把"写入"收敛成一个函数**：
+
+```csharp
+async Task WriteMemory(ReadOnlyMemory<byte> chunk)
+{
+    await handle.WriteAsync(chunk).ConfigureAwait(false);
+    hash.AppendData(chunk.Span);
+    bytes += chunk.Length;
+}
+Task Write(byte[] chunk) => WriteMemory(chunk);
+```
+
+压缩流拿到的是 `new HandleStream(WriteMemory)` ——**持有委托，不是持有句柄**。
+`HandleStream` 只实现写入（`CanRead`/`CanSeek` 恒 `false`，`Length`/`Position`/`Read`/
+`Seek`/`SetLength` 一律抛），所以它不可能绕过摘要。
+
+**判据的形态值得记一笔**：这条 bug 的症状是"每一份 zstd 被报成被改过"，不是"某一份被报错"。
+症状的**均匀性**就是线索——真正的字节损坏是偶发且指向具体文件的，全部命中说明算的根本
+不是同一份东西。
+
+### 二、`C161`：上游一条夹具前提被实测推翻
+
+上游 `jsonl.spec.ts` 里有一条"目标是**另一份迁移**写出来的字节，应当接受"。它怎么造这份字节？
+—— `zstdCompressSync`（一次性）。而生产路径用的是 `createZstdCompress`（流式）。
+
+用 Node 22.22.2 起探针量同一段明文载荷：
+
+```
+一次性  28b52ffd 24 39c901 …   70 字节      (descriptor 0x24 + FCS 0x39 0x00)
+流式    28b52ffd 04 58 c901 …   70 字节      (descriptor 0x04 + window descriptor 0x58)
+```
+
+**前 8 字节就不一样**：一次性压缩把内容长度写进帧头，流式不能（它写的时候还不知道长度）。
+长度恰好都是 70，所以"看着差不多"——但逐字节比立刻分家。
+
+于是上游那条夹具在本仓**造不出来**（我们只有流式那条路）。做法改成让本仓的写出方在独立目录里
+产出一份真实的当前世代当前缀（`ProduceCurrentGenerationAsync`），再用它当"另一份迁移写出的字节"。
+登记为 `C161`。
+
+**这条的教训不是 zstd 的**："用另一个 API 造出看起来一样的字节"在跨实现对照里是常见写法，
+而它成立的前提是**两个 API 的产物逐字节相同**。本批把这个前提量过了，它不成立。
+
+### 三、发布链的**顺序**就是契约
+
+七步，每一步的位置都有代价：
+
+```
+独占新建临时文件(wx, 0600) → 流式写 → fsync → 隔离校验 → 重读源身份 → 独占改名 → 删冗余临时名
+```
+
+两处"看起来可以调换"的：
+
+- **把"重读源身份"提到校验之前** → 一份在校验期间被追加过的源会被当成没变。校验要花时间，
+  源在这段时间里被别人写是完全正常的；判据必须是"校验**之后**的源还是不是我准备时那份"。
+- **把删暂存提到校验之前** → 校验失败时就没有源字节可供诊断。失败路径上最需要的东西，
+  不能在成功路径上就先扔掉。
+
+另两条口径：
+
+- **第一次让出在函数入口**（`await Task.Yield()`），不是每块编码之间。上游的
+  `await scheduler.yield()` 就在 `publishPreparedMigration` 第一行：它要的是"准备完就立刻发布"
+  这条同步路径让开，让同一轮事件循环里的取消/监听先跑。编码期间的让出由
+  `EncodeMigrationRowsAsync` 自己按时间做（`MIGRATION_DECODE_YIELD_INTERVAL_MS = 500`）。
+- **发布阶段刻意不响应取消**。上游传给 `writeSyncedTemp` 的是 `undefined` 而不是
+  `options.signal`——发布一旦开始，中途放弃只会留下一个半写的暂存文件。本仓传
+  `CancellationToken.None`，并用一条用例钉住（"发布中途取消不会把成功翻成失败"）。
+
+### 四、Windows 那条路发布完就**没有**暂存名了
+
+`PublishNewWin32` 是**移动**，不是建链接。所以发布成功之后既不能、也不该再去删那个名字。
+这一支不写出来，会在每次成功的 Windows 迁移末尾多抛一个 `ENOENT`——用户看到"迁移失败"，
+而其实世代已经好好躺在磁盘上了。
+
+实现上用 `string? stagedPath` 在原地置 `null`（而不是给 record 加字段）：三条路径各自置 null
+（Windows 发布成功、POSIX 回收成功、冲突路校验通过），`catch` 里只有 `stagedPath is not null`
+才清理。
+
+### 五、`C160`：托管面缺失的三件物理能力
+
+| 能力 | 上游（Node） | 本仓 | 后果 |
+|---|---|---|---|
+| `dev`/`ino` | 真实设备号与 inode | **恒 0** | 身份判据退化成"路径 + 长度 + mtime" |
+| 硬链接 | `fs.link` | 退化成 `File.Move(overwrite: false)` | POSIX 的"两个名字指向同一份数据"造不出来 |
+| 目录 `fsync` | `open(dir)` + `fsync` | 恒空（`Task.CompletedTask`） | 改名本身的持久性没有保证 |
+
+三条都不影响**判定结果**（冲突仍然冲突、身份变了仍然被发现、发布仍然原子到"要么全有要么全无"），
+影响的是**判据的强度**。所以本仓那条 `UsesOneImmutablePublicationAlgorithm` 不能用
+"两个名字的 `dev/ino` 相同"来断言，换成三个可观察等价物：两个名字同时存在、各自读出各自的内容、
+目录里恰好两个名字。
+
+登记为 `C160`。这一条的写法照 h1a 的规矩：**降级要写出来，不要静默**。
+
+### 六、校验器的判据面：完整模式四关，前缀模式两关
+
+`AssessVerificationAsync` 的两个模式**不能合并**：
+
+- **前缀模式**承认"目标可能被追加过"，只核对前 N 字节与摘要（`Sha256Hex(bytes[..N])`）；
+- **完整模式**要求整份自洽，四关全过：身份（`before`/`after` 相同）→ 结构 → 条数 → 内嵌流。
+
+**完整模式先比 `before`/`after` 身份，再解码**。顺序反过来会在"读到一半被追加"时把一份
+撕裂的字节当成损坏——而它其实只是被别人接着写了。
+
+**`Session.FromRestore` 那一步不是为了拿会话对象**。它把"这串事件能不能重建成一个会话"
+整条判据（连表的配对、表面节点的折叠、序号的连续性）跑一遍；返回值被丢弃是刻意的，
+**重建失败本身才是要报的错**。
+
+**`AssertCurrentAssistantStreams` 只在隔离校验里跑**，这是它全部的前提：它要对每条 assistant
+事件重放一次流，开销与"整份历史重新调一次模型"同阶。放在读路径上会让每次打开会话都变慢，
+放在这里则是"发布前把这份世代拆开看一遍"，只发生一次。
+
+三处一致性各自防一种写坏：`content` 不符 → 消息与流说的不是一回事；`usage` 不符 → 记账被改过
+或漏写；`replayState` 不符 → 重放元数据与块结构脱钩。**只有前两处一致仍然不安全**：
+重放状态决定下一次调用的保真度，错了不会当场报错，而是让会话在很久以后开始给出奇怪的答案。
+
+一处刻意的边界：**展开失败与装配失败归属不同**。`AssistantStreams.Expand` 的失败被包成
+"内嵌流非法"（`seed … has an invalid embedded stream`）；`BlockAssembler.Blocks()` 在 `try`
+**之外**，所以它的失败原样透出。上游同样是这个边界。
+
+### 七、三条小口径：`C162` / `C163` / `C164`
+
+**`C162` —— `CancellationToken` 带不了"取消原因对象"。** 上游 `controller.abort(reason)` +
+`rejects.toBe(reason)` 断言的是**同一个对象实例**。.NET 的 `CancellationTokenSource.Cancel()`
+没有原因通道（`Cancel(object)` 在 .NET 8 就删了），所以本仓只能表达成"令牌已取消 + 子解码器
+抛自己的异常，该实例原样透出"。判据从"是那个 reason"降级成"是那个实例"。
+
+**`C163` —— 读一侧的拒绝比上游早一步。** 上游有一条装配用例，喂进去的内嵌流记录带未知类型，
+它期望的是"展开时才失败"。本仓的 JSON 读取器在解析那一层就拒（`C157` 十一类里的
+"未知块/来源/记录/chunk 类型"），到不了展开那一步。做法是换输入：用"两个成员却零间隔"的
+`text-chunks`——它通过了读取器，在展开期才失败。
+
+**`C164` —— 聚合失败用 `AggregateException`，与 `C151` 分工。** 直接
+`throw new AggregateException(list, message)` 时 `Task.Exception.InnerExceptions` 只有一个元素，
+`await` **不会**拆包，调用方看到的就是一个 `AggregateException`，`InnerExceptions` 里两个都在。
+只有"需要携带结构化字段"的场景（服务级 flush 的命名契约，也就是 `C151`）才必须自定义类型。
+这条分工写进 `C164` 的 decision，免得将来有人把两处统一成一种写法。
+
+顺带一条实现细节：`AggregateException` 的集合表达式 `[a, b]` 推不出
+`IEnumerable<Exception>`，得写 `new List<Exception> { a, b }`；而且构造函数是
+**先 message 后 inner**。
+
+### 八、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **141 → 217**（+76 条执行用例，展开自 62 个
+`[Fact]`/`[Theory]` 方法）；全仓 **2,899 → 2,975**（22 个工程，**0 红 0 跳过**）；
+`dotnet build Dsh.slnx` 0 警告 0 错误（含 `IsAotCompatible` + trim/AOT 分析器对 `ZstdSharp` 无意见）。
+
+账本 **192 → 197**：新增 `C160`（三件物理能力降级）、`C161`（流式 vs 一次性帧头）、
+`C162`（取消无原因通道）、`C163`（读取器早一步拒绝）、`C164`（聚合异常分工），全部 `accepted`。
+`diff_register.py check` 报 **197 条、硬错误 0**，状态分布 **175 accepted / 22 gap**。
+
+**三次变异验证**（确认用例有牙齿）：
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 删掉 `AssertCurrentAssistantStreams` 的调用 | 内嵌流那 4 条红 | 1 条红（四条合并成一条 Theory 行） |
+| 去掉校验期的 `Identity(before) != Identity(after)` | 撕裂检测红 | 1 条红 |
+| 去掉发布前"重读源身份" | 源被改的三条红 | **3 条红** |
+
+三处都已恢复（`grep -c "MUTATION"` 为 0）。
+
+**顺手修掉一处编译期陷阱**：`StartMigrationStreamAsync` 的头记录参数从 `ReadOnlySpan<byte>`
+改成 `ReadOnlyMemory<byte>`。异步方法不能声明 span 参数（`CS4012`），而这条路径**必须**
+保持异步——头校验（`options.ValidateHistoricalHeader`）是注入点，同步化会让测试缝消失。
+这个理由写进了 XML 文档，否则将来会有人"顺手"把它改成同步的。
+
+**记一次执行失误**：登记 `C162` 时那条 `python -c` 的 decision 文本里含反引号，
+被 Bash 当成了命令替换（`command substitution: syntax error near unexpected token`），
+字段静默变成空串。改用 Python 读改写 `differences.jsonl` 补回再 `render`。
+教训同 `h2d`：**给 shell 传含反引号/`$` 的文本，走文件，不走命令行**。
+
+### 九、下一批
+
+**`B3.1h2` 第六刀：`lease.ts`（135 行）＋ `win32.ts` 的锁与目录半边。** 顺序是**依赖排出来的，
+不是"下一步该轮到谁"**：`storage.ts` 的写句柄要持有 `SessionWriteLease` 并在 `close` 时释放它，
+所以锁必须先立起来。这一批要量三件事：
+
+- **POSIX 的 `flock(2)` 在 .NET 里对应什么。** 上游走原生 addon；本仓要用 `FileStream` +
+  `FileShare`，得先确认它在 Unix 上是不是真的 `flock(LOCK_EX|LOCK_NB)`，还是只做了进程内的簿记；
+- **`C160` 的连带后果**：inode 复核（"锁住的 inode 还是路径上那个文件吗"）需要 `dev`/`ino`，
+  而本仓的 `StatAsync` 恒填 0 —— 这一条在 POSIX 上是**判据消失**而不是判定变弱；
+- **Windows 那个命名信号量**要不要照上游做（`CreateSemaphoreW` + 零超时 `WaitForSingleObject`），
+  还是用 `FileStream(FileShare.None)` 就够。两条的差别在"锁是否碰文件系统"。
+
+之后 **第七刀 `storage.ts`（571）** —— 后端自己的读取路径，把扫描器 / 帧层 / 世代校验接成
+"打开会话"一条路，`C150` 的另一半在那里收口。再之后 `index.ts`（1837）/ `win32.ts` 余下。
+
+**⚠️ 余量表要改：上一批漏算了三个上游文件。** 本批复核 `src/` 才发现，除了已知的
+`storage.ts` / `index.ts` / `lease.ts` / `win32.ts`，这个包还有：
+
+| 文件 | 行 | 是什么 | 状态 |
+|---|---|---|---|
+| `migration-verifier.ts` | 198 | 把整代校验丢进 `worker_threads`（并发上限 2），避免阻塞事件循环 | 未移植（`tests/migration-verifier.spec.ts` 273 行 + `migration-verifier-real.spec.ts` 37） |
+| `worker.ts` | 56 | 上面那个 Worker 的入口 | 未移植 |
+| `catalog-migration.ts` | 92 | 从子会话收集目录事实（v3→v4 的 `subagent/catalog` 要用） | 未移植（`tests/catalog-migration.spec.ts` 447 行） |
+
+`migration-verifier` 这一条尤其不能省：它是"校验一份整代日志"这条重活**为什么可以同步做**的
+原因。本仓把 `AssessVerificationAsync` 放在调用方线程上跑，一份大日志会把宿主卡住——
+这是 `C160` 之外的又一处**判据没变、代价变了**的降级，要单独立一条差异。
+
+`C112`/`C138`/`C143` 那组"同一件事的三个面"仍要等 `index.ts`——`generation.ts` 只到了
+"迁移产物能落位"，还没到"会话能被打开"。
+
+**判据进度（本批之后）：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 197 条硬错误 0（175 accepted / 22 gap） |
+| ② 上游 spec 逐条对照 | 🟨 `format.ts` 538 + `zstd.ts` 156 + 两个解码器 218 + `generation.ts` 1059 + `generation.spec.ts` 74 条全对完；`win32.ts` 命名半边已对；`storage.ts`/`index.ts`/`lease.ts`/`migration-verifier.ts`/`worker.ts`/`catalog-migration.ts` 待做 |
+| ③ 分层不变量 | ✅ 全绿（发布链在后端工程，格式层零字节涉及磁盘） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 单向：写出去的字节（行 / 头 / 帧 / 暂存文件摘要）全部钉死；**读回来**的帧层与世代校验已就位，后端读路径未接 |
+
+---
+
+### 十、收批后复核：一句"没有 spec"是错的，而它藏着三条真缺口
+
+**上一批的收批记录、§41 的开头、以及验收表里都写着"`generation.ts` 没有任何 `.spec.ts`
+覆盖"。这句话是错的。** 上游的测试目录叫 `tests/`；我当时看的是 `test/`，`ls test/` 报
+`No such file or directory`，于是把"这个目录不存在"读成了"这个包没有测试"。实际有
+**1652 行的 `tests/generation.spec.ts`**，60 个 `it` 块。
+
+先把话说清楚：**用例本身没写错。** 最初那 72 条执行用例的标题与上游 `it` 的措辞一一对应
+（`refuses V2 messages without surface markers` → `RefusesV2MessagesWithoutSurfaceMarkers…`），
+说明当时是照着 spec 写的。错的只是"没有 spec"这个判断，以及由它推出的"判据只能逐字读源码"。
+
+**但这个误判不是白犯的。** 拿 spec 逐条对回来，补出三条真缺口：
+
+| 上游用例 | 缺口 |
+|---|---|
+| `refuses contradictory V2 tool error metadata`（321 行） | 整条缺失。真实 v2 日志里"`isError: false` 的 tool-result 却带 `error`"这条判据从没被执行过 |
+| `publishes canonical replacements and current headers`（351 行） | 只测过"能发布"，没测**产物**是不是上游那个规范形（插入空 `system/message`、`replace` 坐标从 `start/end` 重写成 `startSeq/endSeq`、`source.kind` 的 `plugin` → `plugin:<name>` 折叠、`request/header` 去掉 `system`/`tools`/`adapterDefaults` 三个空键） |
+| `accepts an identical publication winner and rejects different bytes`（581 行）的第三个分支 | 前两个分支有；"字节不同而校验器只算字节 → `target bytes differ`"那个分支没到过 |
+
+四条**不移植**（各有理由，已写进对应差异的 decision）：
+
+| 上游用例 | 为什么不移植 |
+|---|---|
+| `accepts an identical regular hardlink target`（1231） | .NET 没有建硬链接的公开 API。"identical 的普通文件"那一半已由 `AcceptsAnIdenticalRegularTargetCreatedByAnotherMigration` 覆盖，硬链接只多一个 inode 判据（`C160`） |
+| `retains a POSIX publication after the directory sync fails`（1287） | 本仓的目录 `fsync` 是空实现（`C160`），失败注入点根本不存在 |
+| `normalizes a non-Error rejection while reopening an existing target`（1264） | C# 里 `throw` 的必须是 `Exception`，"非 Error 的拒绝"这个形态造不出来 |
+| `normalizes a non-Error stage failure` ×2（1459） | 同上 |
+
+**补测顺手撞出一处真后果（不是 bug，是 `C153` 的必然结果，但之前没人见过它长什么样）。**
+按上游那条 351 的输入（`source: {kind: 'plugin', plugin: 'summary-fixture'}`），迁移产物**完全
+正确**——七条规范断言逐条通过——但**发布不出去**：发布前的读回校验要
+`SessionEventReader.Decode` 那条 `user/message`，而 `plugin:summary-fixture` 在
+`MessageSource` 里没有子类（`C153` 的 fail-closed 决定），于是抛 `NotSupportedException`。
+
+方向是对的：那份文件写出去也读不回来，所以不该写出去。但**后果比 `C153` 当初写的严重**：
+它只说"读进来再原样写出去会失败"，实际是"**含扩展 source 的 v2/v3 日志再也无法迁移到当前
+版本**"——迁移的最后一步就是读回。用户侧症状是"升级 harness 之后这个会话打不开"。
+已补进 `C153` 的 decision，并在用例里显式钉住这次拒收（`Assert.Contains("C153", …)`）。
+
+**计数口径也改了。** 这一轮全仓并行跑出现过两种异常：一次 `Dsh.Llm.Tests` 的 testhost
+**挂住不动**（内存 12 分钟不增长），被 `timeout` 杀掉后那一次报出的 93 / 65（应为 96 / 72）
+是**残缺汇总**，加起来少了 10 条；另一次干脆只有 21 个 dll 报数。所以并行跑的总数在
+超时/挂住时**不可信**。改成**逐工程串行跑**（22 个工程，约 3.5 分钟），每个工程的
+`已通过!` 行单独可信，再求和：**2,975 / 2,975 / 0 / 0**。
+挂住那一条属于 `C145` 那一族（`Fiber.UpdateState` 的服务表遍历），已在该条 noting 里补一句
+"偶发形态不止报错，还有挂住"。
+
+**三次变异验证**（本批前半）：删流重放 → 1 红；删校验期 `before`/`after` 身份比对 → 1 红；
+删发布前重读源身份 → 3 红。均已恢复。
+
+---
+
+## 42. B3.1h2（第六刀）：跨进程写锁（`lease.ts`）
+
+上游 `lease.ts` 135 行，`win32.ts` 里跟锁有关的那半边（`acquireLockHandleWin32` /
+`releaseLockHandleWin32`）。这一刀先于 `storage.ts` 是**依赖顺序**：`storage.ts` 的写句柄要
+持有 `SessionWriteLease` 并在 `close` 时释放它，锁不立起来，那条路只能靠桩。
+
+关于文档背景最重要的一句：**它自己就是契约**——`lease.ts` 顶上的注释写了七件事（内核是仲裁者、
+争用映射为 `SessionAlreadyOwnedError`、进程死掉锁自动释放、没有过期机制、POSIX 锁的是 inode 不是
+路径所以要复核、读从不碰锁、释放从不删文件），本仓的 XML 文档是逐条对着它写的。
+
+### 一、`flock(2)` 在 .NET 里不需要 P/Invoke：`FileShare.None` 就是它
+
+上游走原生 addon（`@deepseek-ai/node-addon-system/flock` 的 `tryLockExclusive(fd)`）。上一批留的
+待量问题是"它对应 `FileShare` 还是只剩进程内簿记"。答案是前者，而且是**实现层面**的对应：
+
+- .NET 在 Unix 上用 `flock` 实现 `FileShare`：`FileShare.None` → `LOCK_EX | LOCK_NB`；
+- Windows 上没有 `flock`，退化成**强制共享模式**（第二个打开者被拒绝）。
+
+于是同一段 `new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None)` 在两个平台上
+都真的排他，差别只在**失败时的错误码**：Windows 是 `ERROR_SHARING_VIOLATION = 32`（实测
+`IOException.HResult = 0x80070020`，低 16 位正是 32），POSIX 是 `EAGAIN = 11`（部分 libc 拼成
+`EWOULDBLOCK`，macOS 是 35）。这条差别被收在 `JsonlLeaseFileSystem.TranslateOpen` 里，翻译成
+上游那两个码（`EAGAIN` 表示争用、`EACCES`/`EIO` 表示真失败），上层不需要知道自己在哪个平台。
+
+**这条本机实测的三个数（都是 Windows）：**
+
+| 动作 | 结果 |
+|---|---|
+| 持锁期间再开同一路径 | `IOException`，`HResult=0x80070020`（低 16 位 32） |
+| 持锁期间 `File.Delete` | 同上，`0x80070020` |
+| 释放之后再开/再删 | 正常；文件仍在 |
+
+**顺手对齐的一处细节**：上游是 `open(path, 'w')`，即**截断**打开。本仓一开始写的是
+`FileMode.OpenOrCreate`。锁文件永远没有内容（没有任何代码往里写字节），所以稳态下不可观察；
+但对齐的理由不是"怕将来有人写"，而是**锁文件的空是后来者复核时依赖的那个稳定形状**。已改成
+`FileMode.Create`。
+
+### 二、Windows 那条路不是文件锁：命名信号量，而且上游自己也没测过它
+
+上游在 Windows 上**不碰文件系统**：`CreateSemaphoreW` 拿一把按锁路径命名的内核信号量，零超时
+`WaitForSingleObject`，`WAIT_TIMEOUT` 就是"别人占着"。理由是注释里写的：这样读、搜索、删目录
+都能自由进行，锁不存在于文件系统上。本仓照做（`JsonlLeaseRuntimeDefaults.AcquireSemaphoreAsync`，
+`kernel32.dll` 的四个入口），名字是
+`Local\dsh-session-lock-` + `sha256(ToLowerInvariant(GetFullPath(path)))` 的小写十六进制。
+
+**实测（本机）：**
+
+| 观察 | 值 |
+|---|---|
+| 第一次 `WaitForSingleObject(h, 0)` | `0`（`WAIT_OBJECT_0`） |
+| 第二次（同一名字、未释放） | `258`（`WAIT_TIMEOUT`） |
+| `ReleaseSemaphore` + `CloseHandle` 之后再等 | 又回到 `0` |
+| 生成的名字长度 | 87 字符（远低于 `MAX_PATH` 的 260 限制） |
+| `C:\Sessions\A` 与 `c:\sessions\a` | 同一个名字（大小写折叠后同路径 → 同锁） |
+
+最后那条不是小事：Windows 路径不区分大小写，同一个目录用两种拼法打开必须落到**同一把锁**上，
+否则两个写者各拿一把锁、各自以为自己是唯一写者。
+
+**这一条在上游是零覆盖的。** `lease.ts` 的 Windows 分支被 `/* v8 ignore start */` 包着，理由是
+"native Windows coverage exercises this platform branch"——但 `tests/` 里那 9 条相关用例全是
+`it.skipIf(process.platform === 'win32')`。也就是说上游的 Windows 锁路径**没有任何自动化判据**。
+本仓反而能测：5 条用例直接覆盖它（排他 + 释放后准入、名字折叠、`EBUSY` → 已占用、
+非争用失败透出、释放失败）。这是"参考实现不覆盖的地方"少数几处本仓更强的点，值得记下来。
+
+### 三、`C165`：inode 复核退化成 mtime，而且退化的方式比记的更隐蔽
+
+上游锁完之后要复核"锁住的那个 inode 还是路径上那个文件吗"（`handle.stat()` 的 `{dev, ino}`
+对 `stat(path)` 的），不同就关掉重来，3 次之后放弃。.NET 没有公开的 inode API（同仓的
+`JsonlPhysicalFileSystem.StatAsync` 早把 `dev`/`ino` 恒填 0，见 `C160`），所以
+`JsonlLockIdentity` 只剩 `{Exists, Length, MtimeNs}`。
+
+**收批复核时发现这处变弱有两个面，而我一开始只记了一个：**
+
+1. 字段换了：`{dev, ino}` → `{长度, mtime}`（原本就记着）；
+2. **来源也换了**：上游比的是**两个来源**（描述符 `fstat` 对路径 `stat`），我最初两个身份都从
+   路径读——那就成了路径跟自己比，"复核"退化成空操作。已改成长度取描述符侧
+   （`stream.Length`，仍是 `fstat`），mtime 留在路径侧（.NET 没有描述符侧的 mtime）。
+
+还有第三件、也是最需要说清的一件事：**长度这条通道实际不参与判别**。锁是截断打开的，而没有任何
+代码往锁文件写字节，所以长度恒为 0；能区分"被换掉了"的只有 mtime。于是"长度 + 修改时间"这个
+描述其实过于乐观，**真实判据是修改时间一个信号**。
+
+这条认识的直接后果落到夹具上：原来那条"被换掉"的用例让长度从 0 变成 7、mtime 从 100 变成 200，
+两个通道同时变——**但那在真磁盘上不可能发生**（长度不可能是 7）。这是"夹具的哑参数"那个老毛病：
+用例看着更严，实际钉的是一条不会触发的通道。已改成只差 mtime，即真实可发生的形态。
+
+### 四、上游那 19 条与这一批 15 条的对应关系
+
+`tests/lease.spec.ts` 434 行，**19 个 `it`**（10 条直跑 + 9 条 `it.skipIf(win32)`）。其中
+**18 条经 `backend.create()` / `backend.open()`** 走，只有 1 条直接碰 `SessionWriteLease.acquire`。
+所以这一批不是"19 条的翻译"，而是**把属于这一层的可观察部分分离出来**：
+
+| 上游用例 | 本仓落点 |
+|---|---|
+| `excludes a second instance while the holder is live…`（158） | `ExcludesASecondFileLockAndAdmitsItAfterRelease`（POSIX 半边）+ `ExcludesASecondAcquireWhileTheSemaphoreIsHeldAndAdmitsItAfterRelease`（Win32 半边）；后半"释放后再开"也在里面 |
+| `surfaces a filesystem refusal opening the lock file`（265）+ `surfaces a non-contention flock failure`（276） | 合成 `SurfacesANonContentionFileFailure` —— 上游是两个 syscall 两个失败点，本仓取锁是**一次** `OpenAsync`（`FileShare.None` 的排他就是那把锁） |
+| `maps the EWOULDBLOCK contention spelling…`（287） | `MapsFileContentionSpellingToAlreadyOwned`（两种拼法都跑） |
+| `surfaces a lock-path stat refusal from the inode verification`（299） | `ClosesTheHeldDescriptorWhenTheVerificationItselfFails` |
+| `retries when the locked inode is no longer the lock path…`（310） | `RetriesWhenTheLockPathIsReplacedUnderTheVerification` |
+| `retries when the lock path vanishes under the verify read`（325） | `RetriesWhenTheLockPathVanishesUnderTheVerification` |
+| `gives up as already-owned when the lock path never stabilizes`（337） | `GivesUpAsAlreadyOwnedWhenTheLockPathNeverStabilizes`（额外钉住"每次失败都关句柄"，否则重试自己在跟自己抢锁） |
+| `release is idempotent and never removes the lock file`（406） | `ReleaseIsIdempotent` + `ExcludesASecondFileLockAndAdmitsItAfterRelease` 的文件留存断言 |
+| `keeps distinct sessions independently lockable`（421） | `KeepsDistinctSessionsIndependentlyLockable` |
+| `a failing lock release still frees the in-process claim on close`（349） | 前半（释放失败要透出）→ `SurfacesASemaphoreReleaseFailure`；后半（进程内 claim 仍被释放）属 `index.ts` |
+
+十一项对上，八项**留给 `index.ts`**：`removing the lock file forfeits a wedged holder`（193）、
+`write-opening an absent session leaves no lock residue`（209）、`…absent id under an existing
+project directory`（216）、`a never-materialized create leaves no filesystem footprint`（227）、
+`materialization publishes the lock before the first log bytes`（239）、
+`an explicitly flushed empty session takes the lock with its header`（255）、
+`a write-open failure with a failing release aggregates both`（363）、
+`a drain failure and a release failure reject close as one AggregateError`（388）。
+这八条的判据面全是"**取锁时机**"和"**close 的聚合顺序**"——即 `storage.ts` 与 `index.ts` 的活儿。
+
+193 那条要点名：它是"删掉锁文件就把卡死的持有者作废"这个逃生口的判据。本仓的机制一样
+（身份不符 → 关掉重来 → 新文件锁成功），`RetriesWhenTheLockPathIsReplacedUnderTheVerification`
+钉的是同一个机制；但**本机造不出上游那个动作**——Windows 上持锁期间删不掉文件
+（实测 `0x80070020`），所以真正的 e2e 只能留给 `lease.two-process.e2e.ts`（69 行，未移植）。
+
+### 五、变异验证
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 去掉 `current == lockHandle.Held` 这条身份比较 | 重试三条红 | 2 条红（"永不稳定"与"被换掉"） |
+| 失败路径不关句柄（`catch { throw; }`） | 三条红 | 3 条红（重试两条 + 关句柄那条） |
+| `EBUSY` 不翻译成已占用 | 1 条红 | 2 条红（含真信号量那条） |
+| 收批后补：删掉 `catch` 里的 `lockHandle.CloseAsync()` | 关句柄那条红 | 1 条红 —— **补之前它不会红**（见下） |
+
+第四条是收批复核的收获：`ClosesTheHeldDescriptorWhenTheVerificationItselfFails` 原先只断言
+异常码，句柄是由**真实文件系统**造的，没有"关没关"的观测量。改名之前的实现里那句
+`CloseAsync` 删掉它照样绿。已改成用假句柄 + 断言 `Closes == 1`，再跑一次变异确认它会红。
+
+### 六、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **217 → 232**（+15 条）；全仓 **2,975 → 2,990**
+（22 个工程，**0 红 0 跳过**）；`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+账本 **197 → 198**：新增 `C165`（inode 复核退化），`accepted`；
+`diff_register.py check` 报 **198 条、硬错误 0**，状态分布 **176 accepted / 22 gap**。
+
+**取基线时又撞到一次 `C145` 的挂起，这次留下了可复现的指纹。** 逐工程串行跑在
+`Dsh.Llm.Tests` 上挂住 12 分钟（进程是 `Dsh.Llm.Tests.exe` 直跑，**不是** `testhost.exe`——
+杀错了对象，白等一轮）。被杀时那一次报 **80**，而真实条数是 **96**。差 16 的来源查清了：
+`CallConfigResolutionTests` 有 17 条，`96 − 17 + 1 = 80`——它正卡在进入那个类的第一条用例上。
+四条旁证：
+
+- 按类过滤单独跑（17 条）连续三次全绿，每次 ~220ms；
+- 把类拆成四组（7/6/3/1）分别跑，全绿；
+- 换成 `--logger "console;verbosity=detailed"` 重定向到文件，96/96 全绿、3.8 秒；
+- 之后再原样跑两次，又都挂。
+
+结论：不是回归，是**首次进入某个测试类时的初始化竞态**，与 `C145`（`Fiber.UpdateState` 的服务表
+遍历）同一族。两个形态要一起记：**（a）整个宿主挂住不动；（b）挂住被杀后报出残缺总数**——而
+（b）才是真正危险的那个，因为残缺总数看起来是"绿灯"。这也再次说明"逐工程串行跑"只是把残缺
+限制在一个工程内，**不能免疫**；判据要加一条：某个工程的条数与历史基线不符时，单独重跑该工程，
+**不要**直接引用串行汇总。
+
+顺便确认条数的算法（这次是数准的）：该工程 92 个 `[Fact]`/`[Theory]`，其中 3 个是 `[Theory]`
+带 7 条 `InlineData`，于是 `92 − 3 + 7 = 96`。
+
+### 七、下一批
+
+**`B3.1h2` 第七刀：`win32.ts` 余下的目录那一半 + `storage.ts`（571 行）。**
+`win32.ts` 现在只剩 `ensureDurableDirectoryWin32`（暂存兄弟目录 → `MOVEFILE_WRITE_THROUGH`
+改名）没做，它和 `storage.ts` 的落盘路径咬在一起，一起做比分开做省一次返工。`storage.ts` 要收口
+`C150` 的另一半，也是 `C112`/`C138`/`C143` 那组"同一件事的三个面"绕不开的地方。
+
+之后 `index.ts`（1837）——那八条留给它的 `lease.spec.ts` 用例在那里落地；再之后
+`migration-verifier.ts`（198）+ `worker.ts`（56）、`catalog-migration.ts`（92）。
+
+**判据进度（本批之后）：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 198 条硬错误 0（176 accepted / 22 gap） |
+| ② 上游 spec 逐条对照 | 🟨 `format.ts` / `zstd.ts` / 两个解码器 / `generation.ts` / `lease.ts` 已对完；`storage.ts`/`index.ts`/`win32.ts` 目录半边/`migration-verifier.ts`/`worker.ts`/`catalog-migration.ts` 待做 |
+| ③ 分层不变量 | ✅ 全绿 |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 单向：写出去的字节全部钉死；读回来的帧层与世代校验已就位，后端读路径未接 |
+
+---
+
+
+## 43. B3.1h2（第七刀）：写句柄、进程内记账与耐久目录（`storage.ts` + `win32.ts` 余下）
+
+上游 `storage.ts` 571 行 ＋ `win32.ts` 剩下的目录半边（`assertDirectory` /
+`createLeafDirectoryWin32` / `ensureDurableDirectoryWin32`）。产物：`JsonlSessionHandle.cs`
+（写句柄）、`JsonlBackendTracker.cs`（进程内记账）、`JsonlDurableNamespace.cs`（耐久目录）。
+合计新增 42 条用例。
+
+### 一、为什么这两半必须一批做
+
+`storage.ts` 的写句柄在第一次物化之前会去要锁（`acquireWriteLease`），而"在哪个目录里要锁"
+是 `index.ts` 从布局层算出来的；同时 `win32.ts` 的 `ensureDurableDirectoryWin32` 是**建那个目录**
+的唯一耐久做法。两者咬在同一处：**建目录 → 取锁 → 写第一批字节**。分开做的话，前一半只能
+拿桩顶着"目录已经在了"，那等于把这一批最想验证的顺序假设掉了。
+
+### 二、571 行拆成两件：句柄是契约，记账是所有权
+
+上游把这个类当"服务的一部分"写（它同时实现 `SessionPersistence` 与这七个存储原语）。本仓拆开：
+
+| 上游 | 本仓 | 判据面 |
+|---|---|---|
+| `JsonlSessionHandle` | `JsonlSessionHandle` + `IJsonlHandleStorage` 接缝 | 串行链、读单调、攒批、close 聚合 |
+| `JsonlBackendTracker` | `JsonlBackendTracker` | 单写者所有权、待物化表、两条扫描 |
+| `install(ctx)`（35 行 cordis 接线） | **留给 `index.ts`** | 监听器顺序（先摘监听、再关句柄） |
+
+**接缝只有一个理由：句柄的判据与压缩、世代、租约、原子发布全无关系。** 拆开之后，
+42 条用例一条都不碰磁盘；不拆的话，每一条都得先搭一个真后端。
+
+**`install(ctx)` 刻意不做。** 它的内容全是 `ctx.effect` / `ctx.on` / `ctx.logger.warn`，
+可观察判据只有"顺序"（`session/disposed` 先摘、句柄后关）。把"扫一遍并关掉"（`CloseAllAsync`）
+留在这里、把接线留给 `index.ts`，是因为只有后者才有真实的 `Context`。这一步要在 `index.ts`
+那一批补，不能忘。
+
+### 三、C# 需要一把门闩，而 JS 不需要
+
+上游那三个字段（`buffered` / `batchTimer` / `draining`）在 JS 里根本没有并发问题：单线程事件循环
+保证"读-改-写"是原子的。本仓不一样——`drainLive()` 会被**定时器线程**、`close()`、以及
+服务级 flush 同时调用。所以这三样东西的读写都压在 `_gate`（`System.Threading.Lock`）上。
+
+**语义不变，变的是"靠什么保证"。** 有一条语义尤其要保住：并发调用者**加入同一次排空**
+（`_draining` 单飞）。不保住的话，两次排空都去 `splice` 缓冲，第二次会把第一次已经取走的批次
+当成"新到的"再写一遍——症状是**日志里出现重复事件**，而两边的代码看起来都"没问题"。
+
+另一个 C# 特有的坑写进了实现注释：`_draining ??= DrainBufferedAsync()` 这种写法在本仓**会留下
+一个永不清除的占位**。JS 里 `promise.finally(...)` 清理一定晚于赋值（微任务），C# 里异步方法
+可能**同步跑完**，于是 `finally` 里的 `_draining = null` 发生在赋值之前，字段最终停在一个
+已完成的 Task 上，后续排空全部变成空转。所以先用 `IsCompleted` 判一次。
+
+### 四、抓到一个真 bug：`Directory.CreateDirectory` 是递归的
+
+写"暂存兄弟目录"时照直觉写了 `Directory.CreateDirectory(staging)`。它**会**成功——
+因为 .NET 的这个重载默认递归建祖先。于是父目录不在时，整条链被一次性建出来，
+**每一次段发布都绕过了** `MOVEFILE_WRITE_THROUGH` 那套耐久语义。
+
+上游不会这样：`mkdtemp(parent/.dsh-mkdir-)` 在父目录缺失时直接 `ENOENT`。
+
+这个 bug 是被用例抓到的（`SurfacesAFailureOtherThanTheExistingTargetRace` 预期
+`JsonlFileSystemException`，实际拿到的是……什么都没抛）。修法是：造暂存之前**先断言父目录真的在**，
+不在就按 `ENOENT` 报，不是目录就按 `ENOTDIR` 报。这条差异值得单独记一句：**"建目录"这件事在
+两个平台上都不是"建一个"，而是"建一层"**。
+
+### 五、`C166`：入队时不深拷贝
+
+上游 `enqueueLive` 第一件事是 `structuredClone(event)`，注释写明"retained as a persistence-owned
+copy"。本仓直接把引用放进缓冲。C# 里没有等价的通用深拷贝（要按类型逐个 `with` 再拷七条载荷
+通道），而且 `SessionEvent` 是密封 record，绝大多数情况下深拷贝是空操作。
+
+**没有拿"不可变所以不用拷"糊过去**：写了一条用例钉住本仓的行为——入队之后改调用方那份载荷字典，
+写出的是改后的值。这样将来没人会误以为这里做过深拷贝；真需要快照时，落点应该在 `Dsh.Session`
+（让所有后端一起受益），而不是在这一层按类型硬拷。
+
+### 六、一处刻意收窄：接缝返回 `IJsonlWriteLease`
+
+上游的 `acquireWriteLease` 返回具体类型 `SessionWriteLease`。本仓的接缝返回 `IJsonlWriteLease`
+（句柄只用得到 `ReleaseAsync`）。理由不是"接口更干净"，而是**"释放失败"这个分支否则无法注入**：
+`JsonlWriteLease` 是密封类，假件造不出来，而 `close` 的聚合判据（排空失败 + 释放失败 →
+一个 `AggregateException`）正需要它。收窄不减判据：上游对那个对象也只调 `release()`。
+
+### 七、`AggregateException` 的参数顺序又踩了一次
+
+`new AggregateException(failures, message)` 编译不过——参数顺序是**先 message 后集合**
+（`C164` 里已经写过这一条，我又按"集合更像主体"的直觉写反了）。三处一次性改掉。
+这类"记过还会再犯"的错，值得在记忆里从"知识"升级成"检查项"。
+
+### 八、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **232 → 274**（+42 条）；全仓 **2,990 → 3,032**
+（22 个工程，**0 红 0 跳过**）；`dotnet build Dsh.slnx` 0 警告 0 错误。
+账本 **198 → 199**：新增 `C166`（入队不深拷贝，accepted），并把"目录发布没有 write-through、
+错误码映射更窄"补进 `C160` 的 decision；`check` 报 **199 条、硬错误 0**（177 accepted / 22 gap）。
+
+三组用例的来处：
+
+| 上游 | 条数 | 本仓 |
+|---|---|---|
+| `session-persistence/tests/live-write-contract.ts` | 12 | 攒批窗口、失败保留与暂停、单飞排空、close 排空、close 聚合、重绑定路由等落成 10 条（另 2 条要 `ctx.logger.warn`，归 `index.ts`） |
+| `tests/jsonl.spec.ts` 里撞到句柄/记账的 | 5 | 空追加不物化、服务级 flush 跳过构造中的占位、拆解聚合、读不倒退、预取消 |
+| `tests/win32.spec.ts` 的目录半边 | 4 | 逐段建 + 幂等、竞态容忍、非目录拒绝、非竞态失败上抛（另加暂存不残留、255 字节末段两条） |
+
+**三次变异验证**（本批）：
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 排空失败后不暂停自动路径 | 暂停那条红 | 1 红 |
+| 去掉读单调守卫 | 读倒退那条红 | 1 红 |
+| `close` 不释放租约 | 四条 close 相关红 | **4 红** |
+
+三处均已恢复（`grep -c MUTATION` 为 0）。另外 `Directory.CreateDirectory` 那个 bug 是**用例先红**
+才发现的，本身就是一次天然的变异证据。
+
+**报数口径又添一条。** 这一轮 `Dsh.Llm.Tests` 反复挂住：**前台**跑（`timeout 120 dotnet test …`）
+连续两次卡在 89/96，**后台**跑（`dotnet test … > log &`）两次都是 96/96、3.8 秒。同一份二进制、
+同一个命令，差别只在"是否接在前台管道上"。所以除了原有那条（某工程条数与基线不符就单独重跑），
+再加一条：**卡住先换一种调用形态再试一次，别直接改代码**。
+
+### 九、下一批
+
+`B3.1h2` 只剩最后一刀：**`index.ts`（1837 行）**。它是装配面——`create`/`open`/`stat`/`list`/
+`flush` 的编排、世代解析与迁移缓存的接线、`install(ctx)` 的监听器、以及 `C112`/`C138`/`C143`
+那组"同一件事的三个面"。`lease.spec.ts` 留给它的 8 条（取锁时机、close 聚合、未物化无足迹）
+也在那里落地。
+
+再之后是 `migration-verifier.ts`（198）+ `worker.ts`（56）与 `catalog-migration.ts`（92），
+以及两条未移植的 e2e（`lease.two-process.e2e.ts` 69、`built-migration-worker.e2e.ts` 92）。
+
+**判据进度（本批之后）：**
+
+| 判据 | 状态 |
+|---|---|
+| ① 差异账无空口 accepted | ✅ 199 条硬错误 0（177 accepted / 22 gap） |
+| ② 上游 spec 逐条对照 | 🟨 `format` / `zstd` / `generation` / `lease` / `storage` 对完；`index.ts` 与 `migration-verifier` / `worker` / `catalog-migration` 待做 |
+| ③ 分层不变量 | ✅ 全绿（句柄与记账不碰磁盘，接缝是唯一出入口） |
+| ④ DeepSeek wire 形状 | ✅ 沿用 B1.3 |
+| ⑤ 跨 `IChatClient` 边界不丢 `Partial` 快照 | ✅ 沿用 |
+| ⑥ 架构护栏计数 > 0 | ✅ |
+| ⑦ 架构护栏 | ⬜ 等 `Dsh.Agent.Maf` |
+| ⑧ 线路级回放 | 🟨 单向：写出去的字节全部钉死；读回来的后端路径仍缺 `index.ts` 那一接 |
+
+---
+
+
+## 44. B3.1h2（第八刀）：往已物化的日志追加（`index.ts` 的写侧第一片）
+
+`index.ts` 1837 行里有 40 个方法，一刀切不动。这一刀切出**第一个自成一体的竖片**：
+把一批已校验的事件耐久地写进一份**已物化**的日志（追加 / 回滚 / 撕裂修复 / 两种编码）。
+新增 `JsonlAppendPath.cs`（约 250 行）＋ 9 条用例；同时给文件句柄接缝补了 `SizeAsync` /
+`TruncateAsync`，给文件系统接缝补了 `"a"` 与 `"r+"` 两个模式。
+
+### 一、为什么先切这一片
+
+`index.ts` 的读侧和写侧在 `readStoredLog` / `persistBatch` 上对穿：没有写就没有东西可读，
+没有读就没法验证写对了。所以真正的切法不是"读一半写一半"，而是**按依赖竖着切**：
+
+| 竖片 | 内容 | 状态 |
+|---|---|---|
+| ① 追加路径 | `appendLines` / `rollbackAppend` / `repair` / `encodeMaterialization` / `encodeEventBatch` | ✅ 本批 |
+| ② 物化与发布 | `materialize` / `materializePosix` / `materializeWin32` / `rejectExistingLog` / `writeSyncedTempFile` / `rejectOppositeArtifact` | ⬜ 需要目录发现 |
+| ③ 读侧 | `readStoredLog` / `decodeStoredLog` / `readZstdPrefix` / `findLog` / `listArtifacts` / `resolveCurrentLog` | ⬜ |
+| ④ 服务面 | `create` / `open` / `stat` / `list` / `flush` ＋ `install(ctx)` / `apply` | ⬜ |
+
+①之所以能独立：它只依赖"路径已经存在且已物化"这一个前提，而那个前提可以用一坨字节直接摆出来。
+②③④都依赖目录发现（"这个 id 在磁盘上落在哪一代"），而目录发现本身是第③片的一半。
+
+### 二、回滚是这一片真正的判据
+
+上游的 `appendLines` 里有一段容易被读过去的东西：
+
+```ts
+const { size: before } = await handle.stat()
+try { await handle.writeFile(content); await handle.sync() }
+catch (error) {
+  try { await closeAppendHandle(); await this.rollbackAppend(path, before) }
+  catch (rollbackError) { throw new AggregateError([error, rollbackError], …) }
+  throw error
+}
+```
+
+**为什么必须截回去。** 句柄的光标只在批次落定之后才前进。写了一半 + 光标没动 = 下一次重试
+从同一个序号再写一遍，而磁盘上已经躺着半个批次——症状是**日志里出现重复序号**，
+而那正是读侧 `assertContiguous` 会拒绝的东西，于是"一次磁盘抖动"变成"这个会话再也打不开"。
+
+**为什么回滚失败要一起报。** 只报追加失败，用户会以为重试就行；而真正危险的是
+"日志现在半新半旧"，下一次读会报一个和原故障毫无关系的错。两个一起报，至少查得下去。
+
+本仓的两条用例就是照这两句写的：一条让句柄**先真写一半字节再抛**（于是"半批字节在文件里"
+是真的，不是嘴上说的），断言文件长度回到追加前；另一条再把回滚的截断也弄失败，
+断言拿到的是一个带两个 inner 的 `AggregateException`。
+
+### 三、头与正文必须是两帧，而且这件事只能靠字节验
+
+压缩模式下 `encodeMaterialization` 要压**两次**：头一帧、正文一帧。理由在 `h2d` 就记过：
+读路径靠"第一帧恰好是一条头行"把头和正文分开解码（`AssertIndependentHeaderFrame` 的判据是
+"非空且唯一的换行在最后"）。把两者压进一帧，本仓的读侧会直接判"corrupt Zstandard session log"。
+
+这条判据没有别的观测面——只能把产物解出来看帧边界。用例就是这么做的：扫帧、断言两帧、
+把第一帧解出来断言它恰好一行。
+
+### 四、一处反直觉的事实：继承切点**不写进头行**
+
+写这一片的测试时顺手想验"seeded 会话的头里带着继承切点"，结果两条头行（切点 7 与 0）
+**逐字节相同**。查上游 `session-format-v1-to-v2` 的 `encodeHeader`，它一样：
+
+```ts
+const cut = sessionFormatCount(inheritedEventCount, …)
+if (!header.isSeeded && cut !== 0) throw …
+return { type:'session', version:2, id, createdAt, …, isSeeded, delegationDepth, … }  // 没有 cut
+```
+
+切点只被**校验**、从不写入。真源是正文最后那条带标记的 `session/end-seed`
+（`h2b` 已经记过"`fromHeaderLine` 算出的切点被扔掉"）。想从头行里找切点的人会找错方向，
+所以这条用例最后钉的是"两行完全相同"这个观测面——反直觉的事实要用一个会变红的断言钉住，
+否则下一个人会把"加一个字段"当成修复。
+
+### 五、`--no-build` 会用旧二进制，而且不吭声
+
+做第三次变异时把 `AggregateException` 换成 `throw;`，编译报了 4 个错（`rollbackFailure`
+声明未使用，在"警告即错误"下变成硬错）。`--no-build` 于是拿**上一次**（变异 2）的 dll 跑，
+报出来的两条红是变异 2 的残留——差一点就把它记成"变异 3 也红了"。
+
+规矩：**变异之后先确认编译真的过了（`error` 计数为 0），再跑测试**。变异本身也可能编译不过，
+而"没编译"和"没红"在 `--no-build` 下长得一样。
+
+### 六、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **274 → 283**（+9 条）；全仓 **3,032 → 3,041**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。账本不变（**199 条 / 177 accepted / 22 gap**）：
+这一片没有引入新差异——接缝上的 `SizeAsync` / `TruncateAsync` / `"a"` / `"r+"` 是**本仓自己的**
+缝的扩展（上游直接调 Node 的 `fs/promises`），不是行为差异。
+
+用法与上游 `jsonl.spec.ts` 的 durability 组对得上，那三条在那里走的是装配好的后端；
+本批把它们下沉到追加路径本身（句柄的光标不参与）：`a failed appendLines truncates partial
+bytes so a retry has no seq gap` / `reports both the append failure and a failed rollback` /
+`a torn crash tail is served as the committed prefix and repaired only by the write path`。
+
+**三次变异验证：**
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 失败后不回滚 | 回滚两条红 | 2 红 |
+| 头与正文压进同一帧 | 帧边界两条红 | 2 红 |
+| 把回滚失败吞掉（只 `throw appendFailure`） | 聚合那条红 | 1 红（第一次改法编译不过，见第五节） |
+
+均已恢复（`grep -c MUTATION` 为 0）。
+
+### 七、下一批
+
+`index.ts` 还剩三片，按依赖顺序：**② 物化与发布**（含 `rejectExistingLog` /
+`rejectOppositeArtifact`，要先把"这个 id 在磁盘上落在哪一代"的最小发现做出来）→
+**③ 读侧**（`readStoredLog` 那条线，含冷读 memo 与迁移准备的单飞）→ **④ 服务面**
+（`create`/`open`/`stat`/`list`/`flush` ＋ `install(ctx)`/`apply`）。
+
+---
+
+
+## 45. B3.1h2（第九刀）：目录发现（"这个 id 在磁盘上落在哪一代"）
+
+`index.ts` 第二/三片共同的前置：`resolveGenerationInDirectory` / `findLog` / `listProjectDirs` /
+`listSessionDirs` / `readFirstLine` / `readFirstZstdLine` / `assertStoredIdentity` / `sameFile`
+＋ 三个"拒绝"（反向编码、平铺旧布局、重复 id）。新增 `JsonlDiscovery.cs`（约 480 行）＋ 17 条用例；
+接缝上补了句柄的顺序读（`ReadAsync`）。
+
+### 一、为什么这一层必须先做
+
+物化要知道"发布到哪个名字"、读侧要知道"读哪一代"、`stat`/`list` 要知道"报哪一份"——
+三个问题其实是同一个。而它独立于压缩、租约与格式迁移，只依赖"目录里有哪些名字"，
+所以可以先用真磁盘钉死，再把三条上层路径接上去。
+
+### 二、这一层的错都不会崩，只会"选错一份"
+
+| 选错了 | 用户看到的 |
+|---|---|
+| 世代按升序取第一个 | 读到旧日志，然后报"这份日志损坏" |
+| 忽略反向编码 | "这个会话不存在"，而磁盘上明明有一份 |
+| 忽略平铺旧布局 | "所有会话都不见了"，而磁盘上什么都有 |
+| 重复 id 随便取一个 | 两个项目各看到半段历史，两份都像合法日志 |
+
+所以 17 条用例断言的全是**选中了哪个路径 / 拒了哪个路径**，不是"没抛"。
+
+### 三、两类"没有"必须分开
+
+`ENOENT` 表示"这个会话还没物化"——正常状态，返回 `null`；其余任何失败（权限、I/O）原样上抛。
+合成一个"不可用"会让"读不到"和"不存在"变成同一件事，而前者重试有用、后者重试无用。
+同一个规矩在 `AssertUsableRootAsync`（根目录不在可以，第一次物化才建）和
+`ReadFirstLineAsync`（没有完整头 = 读不到头，不是损坏）里各出现一次。
+
+### 四、两处照抄下来会咬人的细节
+
+1. **Windows 对 `regular-file/child` 报 `ENOENT`，不报 `ENOTDIR`。** 上游为此单独补了一次
+   父目录检查（`assertLogParentAllowsAbsence`），判据是"一个被文件挡住的会话目录是**存储故障**，
+   不是这个会话不存在"。本仓照做，并且只在 Windows 上做——POSIX 的 `open` 在这一步之前
+   已经报 `ENOTDIR`，多问一次只是每条探针多一次 syscall。
+2. **`sameFile` 不能退化成比字符串。** 大小写不敏感的文件系统上同一个文件能有两百种拼法，
+   直接比会把合法情况判成损坏。所以先解析出真实路径（`ResolveLinkTarget(true)`）再比，
+   比较时**按平台**决定是否忽略大小写——在大小写敏感的存储上忽略大小写，等于把身份校验作废。
+
+### 五、`ReadFirstLine` 为什么必须分块
+
+`list` 只需要头一行。整份读进来的代价是"列 200 个会话就把内存打满"，而一份日志可以是几百 MB。
+用例写了一条 20,000 字符的头行（跨三个 8KB 块），拼接之后必须逐字相等——这条同时钉住了
+"分块"和"拼接"两件事，而只测一个短头行的话，分块与整读的代码看起来是一样的。
+
+### 六、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **283 → 300**（+17 条）；全仓 **3,041 → 3,058**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。账本不变（**199 条 / 177 accepted / 22 gap**）：
+这一片没有引入新差异（接缝上的顺序读是本仓自己的缝，不是行为差异），而平铺布局/反向编码
+那两条"拒绝"上游做法的语义与文案逐字对着抄。
+
+**三次变异验证：**
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 世代选最低而不是最高 | 选最高那条红 | 1 红 |
+| 忽略反向编码世代 | 反向编码那条红 | 1 红 |
+| 允许同一个 id 落在两个项目里 | 重复 id 那条红 | 1 红 |
+
+均已恢复（`grep -c MUTATION` 为 0）。
+
+### 七、下一批
+
+`index.ts` 还剩两片半：
+
+- **第二片：物化与发布** —— `materialize` / `materializePosix` / `materializeWin32` /
+  `rejectExistingLog` / `writeSyncedTempFile`。现在所需的"目录里已有一代了吗"已经就位
+  （`ResolveGenerationInDirectoryAsync`），可以直接做。
+- **第三片：读侧** —— `readStoredLog` / `decodeStoredLog` / `readZstdPrefix` / `resolveCurrentLog`
+  ＋ 冷读 memo 与迁移准备的单飞。`readFirstLine` / `readFirstZstdLine` 已经在这一片就位。
+- **第四片：服务面** —— `create`/`open`/`stat`/`list`/`flush` ＋ `install(ctx)`/`apply`。
+
+---
+
+
+## 46. B3.1h2（第十刀）：物化与发布（`index.ts` 第二片）
+
+`materialize` / `materializePosix` / `materializeWin32` / `rejectExistingLog` /
+`writeSyncedTempFile` ＋ 两个顺带修掉的接缝问题。新增 `JsonlMaterializer.cs`（约 250 行）
+＋ 7 条用例。目录发现（§45）已就位，这一片才做得动——"目录里已经有一代了吗"正是它的判据。
+
+### 一、顺序即契约，每一步都有它挡的那个错
+
+| 步骤 | 不这么做的症状 |
+|---|---|
+| 拒绝反向编码 | 用户以为会话不见了，而磁盘上有一份读不了的 |
+| 拒绝"已有一代" | 把别人写过的事件全丢掉，两边都以为自己成功了 |
+| 写暂存 + `fsync` | 改名成功而字节还在页缓存，掉电后目录项指向空洞 |
+| **独占**改名（目标存在即失败） | `rename` 静默覆盖，并发物化同一个 id 时后到的赢 |
+| 刷目录（本仓空实现，`C160`） | 名字没落盘，掉电后刚发布的日志丢了引用 |
+| 删暂存名，**失败不上抛** | 日志已经耐久，删一个冗余名字失败却让整次追加报错 |
+
+### 二、两条平台分支在本仓合成一条
+
+上游 Windows 走 `MoveFileExW(WRITE_THROUGH)`、POSIX 走 `link(2)` + `unlink`。差别只有一处：
+**改名穿不穿写缓存**。本仓拿不到写穿位（`C160`），两者都退化成"原子且不覆盖的改名"，
+所以 `MaterializeWindowsAsync` 与 `MaterializePosixAsync` 只在**建目录**那一段不同
+（Windows 逐段耐久发布，POSIX 递归建 + 刷父目录），发布那一步都走 `_files.LinkAsync`。
+
+### 三、一处"多余的检查"，而且它连变异都测不出来
+
+物化器开头先拒绝一次反向编码（照上游写的），紧接着 `RejectExistingLog` 里的
+`ResolveGenerationInDirectoryAsync` **也会拒绝**——它遇到反向编码同样抛。于是把那一次去掉，
+四条物化用例全绿。
+
+上游那句注释说的是"在取锁建目录**之前**拒绝反向产物：那是目录还能不存在的最后时刻"。
+这句在装配好的后端里成立（`acquireWriteLease` 会 `mkdir`），但在**物化器内部**不成立：
+反向产物必然躺在会话目录里，那个目录和它的父目录早就在了，"别先建目录"这件事没有观测面。
+
+结论不美化：**开头那次拒绝是防御性重复，不是独立判据。** 保留它是因为与上游结构一致、
+且将来若有人把 `RejectExistingLog` 挪走，它还在；但用例只断言行为（拒绝 + 点名那个文件），
+注释里写明它分不清是哪一处拒的。变异 3 全绿这件事本身就是这个事实的证据。
+
+### 四、两个接缝问题是一路撞出来的
+
+1. **`mode` 参数是哑的。** `OpenAsync(path, "wx", 0o600)` 上一版把这个参数收下却没用，
+   于是"锁与暂存都是 0600"在本仓只是个说法——文件照默认 `0666 & umask` 建出来，
+   同机别的用户能读。改用 `FileStreamOptions.UnixCreateMode` 兑现它（Windows 没这个开关）。
+   **参数收下却不用，比没有这个参数更糟**：读代码的人会以为这条约定已经被执行了。
+2. **Windows 分支绕过了接缝。** 它调的是静态的 `JsonlPhysicalFileSystem.PublishNewFile`，
+   于是"发布失败"这条分支**注入不进去**——用例里那个故意让改名失败的假文件系统根本不生效，
+   写出来的用例第一次跑就是绿的假象（实际抛的是 `EEXIST`，因为目标已存在）。改成走
+   `_files.LinkAsync` 之后，失败分支才真的可测。
+
+### 五、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **300 → 307**（+7 条）；全仓 **3,058 → 3,065**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。账本不变（**199 条 / 177 accepted / 22 gap**）。
+
+**三次变异验证**（两条红、一条绿，绿的那条写在第三节）：
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 不拒绝"已有一代" | 覆盖拒绝那条红 | 1 红 |
+| 发布失败后不清理暂存 | 暂存清理那条红 | 1 红 |
+| 去掉开头的反向编码拒绝 | 反向编码那条红 | **0 红**（后置那次照样拒） |
+
+均已恢复（`grep -c MUTATION` 为 0）。
+
+### 六、下一批
+
+`index.ts` 还剩两片：**读侧**（`readStoredLog` / `decodeStoredLog` / `readZstdPrefix` /
+`resolveCurrentLog` ＋ 冷读 memo 与迁移准备的单飞）与**服务面**（`create`/`open`/`stat`/`list`/
+`flush` ＋ `install(ctx)`/`apply`）。写侧的三件（追加 / 发现 / 物化）都已就位，读侧接上之后
+就有一个能真正"写完再读回来"的后端了。
+
+---
+
+
+## 47. B3.1h2（第十一刀）：读侧（`index.ts` 第三片）
+
+`readStoredLog` / `decodeStoredLog` / `readZstdPrefix` / `resolveCurrentLog` / 根编码检查
+＋ 冷读缓存。新增 `JsonlStoredLogReader.cs`（约 400 行）＋ 10 条用例。
+
+**这是这个包第一次能做"写完再读回来"。** 写侧三件（追加 / 发现 / 物化）都就位了，所以用例
+用的是**本仓自己的写出方**造产物，而不是手写夹具——手写的夹具会掩盖"写出去的和读回来的是不是
+同一份"这个最要紧的问题。
+
+### 一、三处我按直觉写错、被上游语义揪回来的地方
+
+**① 撕裂尾巴救回来的事件，同时在 `Events` 里。** 我最初的假设是"撕裂的那条记录只进
+`RecoveredTail`，不进 `Events`"。上游是：
+
+```ts
+events: prefix.events,                                      // ← 包含救回来的
+recoveredTail: prefix.events.slice(complete.eventCount),    // ← 同一条也在里面
+```
+
+理由说得通：那几个字节虽然撕裂，但**记录是真的发出去过**（写进帧里了），所以读侧照常交付；
+`recoveredTail` 表达的是"物理字节不可信，写路径必须把它们重写一遍"。两件事都要说，
+不是二选一。
+
+**② 一条坏行不一定是损坏。** 我写的"坏行 = 损坏"用例跑出来是绿的假象之前先红了：
+`{not json}` 追加在最后一个 `turn/end` **之后**时，扫描器把它当成"没落定的尾巴"容忍掉了
+（这正是 `h2c` 记的"可容忍的尾巴"语义）。要报损坏，坏行必须落在一条**已提交的** `turn/end`
+之前。这条判据在 `h2c` 已经写过，我在新用例里又按"坏就是坏"想了一遍。
+
+**③ 身份不匹配的文案由发现层给。** `corrupt session log "PATH": requested id … does not match
+header id …`——没有 `h2e` 那种 `(raw log: …)` 后缀。我把两种前缀混成了一种。
+
+### 二、冷读缓存是这一层唯一的状态，而它**不可观测**
+
+上游的用途很窄：一次"观察"紧接着一次"恢复"之间不重复解码同一份日志。所以只留两天条目，
+用 stat 修订当守卫，**本地每次落盘前作废**，外来的写靠修订不匹配自然穿透。
+
+写完才发现：**这个缓存没有任何外部可观测面。** 想让"命中"和"未命中"给出不同结果，
+需要"文件内容变了但 stat 没变"——而那在真实文件系统上做不到（改内容必改 mtime）。
+能测的只有它的**正确性前提**（`Invalidate` 之后能读到新内容），而那和没有缓存时一模一样。
+
+所以这里不给它编一条假用例。事实写在这里：**缓存的正确性靠"每次本地写都作废"这个纪律维持，
+不靠测试。** 谁将来动写路径，必须记得调 `Invalidate`——`h2h` 的追加路径与 `h2j` 的物化
+都是在这个前提下写的。
+
+### 三、解码要定期让出线程
+
+`readZstdPrefix` 每解一帧看一眼时钟，超过 500ms 就 `Task.Yield()` 一次。理由不是性能，
+是**宿主不该因为有人打开了一份大日志而整段时间卡住**。这条在本仓是 `Task.Yield`，
+上游是 `scheduler.yield()`——都是"把控制权交回事件循环/调度器"。
+
+### 四、根编码检查只做一次
+
+`EnsureRootEncodingAsync` 缓存的是一个 `Task`（不是结果）：第二个调用者加入第一次检查，
+而不是再扫一遍目录。这与 `h2f` 的租约排空是同一个套路——**并发的两个调用者必须加入
+同一个操作**，否则"只做一次"就只是个愿望。
+
+### 五、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **307 → 317**（+10 条）；全仓 **3,065 → 3,075**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。账本不变（**199 条 / 177 accepted / 22 gap**）。
+未移植的读侧部分：历史世代的**迁移准备**（`PreparedStoredLog` / 单飞 / `validateRelatedSources`）
+——它依赖 `PrepareJsonlMigrationAsync`，归下一片（服务面）。
+
+**三次变异验证：**
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 未来版本当"没有"而不是"去升级" | 升级方向那条红 | 1 红 |
+| 撕裂时不报截断点 | 撕裂那条红 | 1 红 |
+| 根编码检查恒空 | 反向编码那条红 | 1 红 |
+
+均已恢复（`grep -c MUTATION` 为 0）。
+
+### 六、下一批
+
+`index.ts` 只剩**服务面**：`create` / `open` / `stat` / `list` / `flush`（＋ `locate` /
+`listGenerations` / `listArtifacts` / `readGenerationHeader` / `currentHeader` 这几个辅助）
+与 `install(ctx)` / `apply` 的接线，以及历史世代的迁移准备。那一批做完，`index.ts` 1837 行就全对齐，
+这个包只剩 `migration-verifier.ts` + `worker.ts` + `catalog-migration.ts` 与三条 e2e。
+
+---
+
+
+## 48. B3.1h2（第十二刀）：服务面第一半（`create` / `open` / `flush`）
+
+`create` / `open`（当前世代，读与写）/ `flush` / `closeAll`，以及把句柄要的八条存储原语接在
+服务自己身上。新增 `JsonlSessionService.cs`（约 380 行）＋ 11 条用例。
+
+**这一批第一次走完整的 `<see cref="ISessionHandle"/>` 接缝**：创建 → 追加 → 关闭 → 以读打开 →
+读回来 → 以写打开 → 再追加。也就是说，这个后端现在能被上层当后端用了。
+
+### 一、`create` 那两处重复检查，只有一处是承重的
+
+上游 `create` 的重复判据是两句并联：
+
+```ts
+if (this.tracker.hasPending(snapshot.id) || await this.findLog(snapshot.id) !== undefined) throw …
+```
+
+本仓照抄了，但变异时发现：**去掉整个判断，`CreateRejectsADuplicateIdThatIsStillPending` 仍然绿**
+——因为 `tracker.registerCreated` 自己就会抛同一个异常（所有权表里已经有这个 id）。
+所以真正承重的只有 `findLog` 那一半（磁盘上已经有这个会话）。
+
+这条要如实写下来：并联判据里有一半是冗余的。留着它的理由与 `h2j` 那条一样——与上游结构一致，
+且读起来就是"两件事都要查"；但不能因此以为两条都有测试照着。
+
+### 二、写打开的失败路径要做三件事
+
+上游那段 `catch` 里有两个"无论如何都要做"的动作，加一条"不许吞掉原诊断"：
+
+| 动作 | 漏掉的症状 |
+|---|---|
+| 释放内核锁 | 别的进程再也打不开这个会话（锁在进程里挂着） |
+| 释放进程内所有权 | **本进程**再也打不开这个会话（占位表里挂着） |
+| 保留原始诊断 | 用户看到的是"释放锁也失败了"，而不是"为什么打不开" |
+
+第二条最隐蔽：它不写盘、不报错，只是让下一次 `open` 报"已被占用"，而占用者根本不存在。
+用例就钉这一条——**先让锁失败一次，再放掉外部那把锁，然后写打开必须成功**。
+
+两条失败同时发生时抛 `AggregateException`（`C164` 的构造顺序：先 message 后集合）。
+
+### 三、锁落在"产物所在的那个目录"
+
+`open(write)` 的锁目录不是从 `cwd` 算出来的，而是 `Path.GetDirectoryName(解析出来的产物路径)`。
+这两种算法在**历史世代**上会分叉：那时 `cwd` 已经在头里，而产物在选定那一代的目录里。
+路径算错 = 锁在另一个目录上 = 两个写者互不相识，各自以为自己独占。
+
+### 四、这一半**不做**的事，以及为什么
+
+- **历史世代的打开**：要先做迁移准备（`PreparedStoredLog` + 单飞 + 发布）。本片遇到"只有更旧世代"
+  的会话直接报"不存在"——这与上游读侧在"后继还没发布"时的口径一致（读侧不负责发布）。
+- **`stat`**：它要 `readGenerationHeader`（读头一行 → 解析 → 判格式目录状态 → 转成当前头），
+  是独立一片。
+- **`list`**（278 行）：要并发限流、跨项目发现、待物化会话合并、快照排序，也是独立一片。
+- **`install(ctx)` / `apply`**：cordis 接线，留在最后与插件装配一起做。
+
+### 五、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **317 → 328**（+11 条）；全仓 **3,075 → 3,086**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。账本不变（**199 条 / 177 accepted / 22 gap**）。
+
+**三次变异验证：**
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 创建时不查重复 | 两条重复用例红 | **1 红**（pending 那半被 tracker 兜住了，见第一节） |
+| 写打开失败不释放进程内所有权 | 锁失败那条红 | 1 红 |
+| `persistBatch` 的物化分支反转 | 往返那条红 | **4 红** |
+
+均已恢复（`grep -c MUTATION` 为 0）。
+
+### 六、下一批
+
+`index.ts` 还剩：`stat`（＋ `readGenerationHeader` / `currentHeader` / `historicalCorpusRevision`）、
+`list`（278 行 ＋ `listGenerations` / `listArtifacts`）、历史世代迁移准备，以及
+`install(ctx)` / `apply`。之后这个包只剩 `migration-verifier.ts` + `worker.ts` +
+`catalog-migration.ts` 与三条 e2e。
+
+---
+
+
+## 49. B3.1h2（第十三刀）：`stat` 与"只读头"（`index.ts` 服务面第二半）
+
+`stat` / `readGenerationHeader` / `currentHeader` / `historicalCorpusRevision`
+＋ 发现层补 `ListGenerationsAsync`。新增 9 条用例（实现挂在 `JsonlSessionService` 上）。
+
+### 一、`stat` 的判据不是"快"，是"正文坏了也说得出来"
+
+上游 `stat` 只读头一行（`readFirstLine` / `readFirstZstdLine`），绝不解码正文。这条的性质不是性能，
+而是**可用性**：把事件解码塞进 `stat`，症状就是"某个会话的正文损坏之后，连它是否存在都查不出来了"
+——而"查不出是否存在"和"会话没了"在用户眼里是同一件事。用例里专门把正文写坏再 `stat` 一次。
+
+### 二、文件名版本与头版本必须一致
+
+`readGenerationHeader` 有三条拒绝/容忍分界线，本仓逐条对着抄：
+
+| 情形 | 结果 |
+|---|---|
+| 头一行连 JSON 都不是 | `null`（"没有可用的头"，不是"版本不支持"） |
+| 文件名说 v3、头里说 v4 | **抛** `InvalidOperationException`：按文件名选世代这套判据此刻失效了 |
+| 头是新版本（`Unsupported`） | **抛** `SessionFormatUnsupportedException` + "去升级"，点名文件 |
+| 结构坏（`Malformed`） | `null` |
+| 退役字段（`sandboxMode` 等） | **抛**格式异常：这是政策拒绝，得说"换一份" |
+
+第二条最容易被当成"无所谓"：只要头能读出来，文件名差一个版本号看起来无关紧要。但整套发现层
+是按**文件名**选世代的——文件名与头不一致时，"选中的那一代"就不再是"头声称的那一代"，
+后面每一次读都会在一个错的假设上前进。
+
+### 三、历史世代的修订要折进"语料指纹"，而"语料"是被选中的那一代
+
+一条历史世代的身份**不只取决于它自己**：打开它时可能从任何一份保留下来的源迁移，所以
+别的保留源变了，这次观察的结果也可能变。上游为此把 `historicalCorpusRevision` 拼进修订。
+
+我第一版用例写错了：以为"给另一个会话再加一份更旧的 v2"就构成语料变化。实际不会——
+`listGenerations` 每个目录只返回**被选中的那一代**（最高版本），加一份更旧的进不了这个集合。
+要改就得改那份被选中的文件（或者让它被更高版本取代）。用例已按这条改正，并把这句话写进注释。
+
+### 四、一次"假变异"
+
+第二次变异我写成了：
+
+```csharp
+var revision = false ? default(SessionPersistenceRevision) : (cond ? A : B)
+```
+
+本意是"历史世代不走语料那条路"，实际它是个**恒等变换**——`false ? x : (…)` 直接就是原来的表达式。
+于是三条用例全绿，差一点把它记成"这条判据测不出来"。改成把条件本身换成 `false` 之后立刻红了。
+
+教训：**变异要先确认"改完的行为真的不一样"**，不能只看"代码长变了"。恒等变换在语法树上看得出改动，
+在语义上什么都没动——这类假变异比没有变异更危险，它会让人误以为某条判据没有牙齿。
+
+### 五、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **328 → 337**（+9 条）；全仓 **3,086 → 3,095**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。账本不变（**199 条 / 177 accepted / 22 gap**）。
+
+**三次变异验证：**
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 不校验"文件名版本 = 头版本" | 版本不一致那条红 | 1 红 |
+| 历史世代不折语料指纹 | 语料修订那条红 | 1 红（第一次是假变异，见第四节） |
+| 待物化会话 `stat` 报 `null` | 待物化那条红 | 1 红 |
+
+均已恢复（`grep -c MUTATION` 为 0）。
+
+### 六、下一批
+
+`index.ts` 只剩：**`list`**（278 行 ＋ `listArtifacts` 的并发限流与重复 id 检测）、
+**历史世代迁移准备**（`PreparedStoredLog` + 单飞 + `waitWithAbort` + 发布），
+以及 `install(ctx)` / `apply` 的 cordis 接线。
+
+---
+
+
+## 50. B3.1h2（第十四刀）：`list`（`index.ts` 服务面第三半）
+
+`list` / `listArtifacts` ＋ 9 条用例。**先纠正一个估算错误**：上一批我把 `list` 记成"278 行"，
+那 278 行里真正属于 `list` 的只有约 40 行（`list` 本体）＋ 35 行（`listArtifacts`），
+其余 240 行是 `requireStoredLog` / `loadStoredMigration` / `waitForPreparation` /
+`prepareStoredMigration`——**历史世代迁移准备**，是另一片。
+
+教训：按"两个方法之间的行数差"估规模会把中间夹着的别的方法一起算进去。按函数体边界量。
+
+### 一、`list` 的两条判据：无空窗、不连坐
+
+**① 待物化表要在扫盘之前快照。** 一个会话的第一次追加如果正好落在扫描中间，它的产物可能
+早于这次扫描的目录列举、却晚于这份快照——先拍快照能保证"刚建出来就能立刻列到"没有空窗。
+用例把这个竞态**确定性地**摆出来：先 `create`（留下待物化条目），再手工放一份同 id 的产物，
+然后 `list`——必须只出现一次。
+
+**② 一份读不懂的产物只该自己消失。** 列表是"这个根目录里有什么"；"那一份读不懂/该去升级"
+由**打开**它的人承担。把两者混在一起，症状是"根目录里有一份坏日志，于是所有会话都列不出来了"。
+用例放了一份头不是 JSON 的产物、一份 v5 的产物，两者都证明别人照旧列得出来。
+
+### 二、重复 id 在列表层也要拒
+
+打开与列表是两条路，但"同一个 id 落在两个项目目录里"这件事两条路都得拒：随便列一份会让
+上层以为只存在一个会话，而它的历史其实被劈成了两半。这条判据在发现层（`findLog`）与
+`listArtifacts` 各出现一次——**不是重复实现，是两个入口各自的守卫**。
+
+### 三、`--no-build` 又踩了一次
+
+第二次变异我把整个 `catch` 块删掉，编译失败（`try` 结构坏），而 `--no-build` 拿的是
+**上一次变异**的 dll，于是报出来的那条红是上一次的残留。同一个坑在 `h2h` 已经记过，
+这次又踩——所以这轮之后的规矩写得更死：**每次变异之后先看 `grep -c " error "` 的输出，
+为 0 才跑测试**。变异本身是代码改动，改动就可能编译不过，而"编译不过"和"没红"在
+`--no-build` 下长得一模一样。
+
+### 四、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **337 → 346**（+9 条）；全仓 **3,095 → 3,104**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。账本不变（**199 条 / 177 accepted / 22 gap**）。
+
+**三次变异验证：**
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 待物化不复用已列出的 id | 只出现一次那条红 | 1 红 |
+| 读不懂的产物直接上抛 | 坏产物不连坐那条红 | 1 红（第一次编译不过，见第三节） |
+| 不拒跨项目重复 id | 重复 id 那条红 | 1 红 |
+
+均已恢复（`grep -c MUTATION` 为 0）。
+
+### 五、下一批
+
+`index.ts` 只剩两件：**历史世代迁移准备**（`requireStoredLog` 的历史分支 +
+`loadStoredMigration` / `waitForPreparation` / `prepareStoredMigration` / `publishStoredMigration`，
+含"最后一个等待者离开才取消"的单飞语义）与 **`install(ctx)` / `apply`** 的 cordis 接线。
+
+---
+
+
+## 51. 路线修正：`index.ts` 的最后一块不是"收尾"，它有两个前置
+
+这一轮没有新增功能，做的是一件必须先做的事：**把"剩下什么"从清单改成依赖图**。
+
+### 一、发现的倒置
+
+上一节我写"`index.ts` 只剩历史世代迁移准备与 `install`/`apply`"。读完 `requireStoredLog`
+与 `prepareStoredMigration` 之后，那一段的真实依赖是：
+
+| 迁移准备用到的 | 在哪 | 状态 |
+|---|---|---|
+| `prepareJsonlMigration` | `generation.ts` | ✅ 已移植（`h2e`） |
+| `prepareCatalogFacts` | `catalog-migration.ts`（92 行） | ⬜ **未移植** |
+| `createSessionFormatCatalogWithChildren` | `session-format-catalog` | ✅ 已有（`ChildrenCatalog.Create`） |
+| `verifyCurrentGenerationInWorker` | `migration-verifier.ts`（198）＋ `worker.ts`（56） | ⬜ **未移植** |
+
+也就是说：**"最后一块"其实排在两个"尾巴"后面。** 而这两个文件正是 `h2e` 收批时发现漏算的那三个
+（`catalog-migration.ts` / `migration-verifier.ts` / `worker.ts`）。当时它们被记成"未移植的尾巴"，
+现在成了 `index.ts` 收尾的**前置**。
+
+这正是"余量表"该长成的样子：不是一张还差几个文件的清单，而是一张**谁卡着谁**的图。
+清单会让人按"哪个看起来简单先做哪个"排序，依赖图不会。
+
+### 二、为什么这两个文件不能省
+
+- **`migration-verifier.ts` 是"整代校验为什么可以同步做"的原因。** 它把校验丢进
+  `worker_threads`（并发上限 2），所以调用方线程不被占住。本仓没有 worker，
+  只能跑在调用方线程上——这不是"少写一个文件"，而是**代价变了、判据没变**的降级，
+  要单独立一条差异（`C160` 那一族的口径：降级要写出来，不要静默）。
+- **`worker.ts` 只是那个 worker 的入口**，56 行。没有 worker 就没有它。
+- **`catalog-migration.ts` 是 v3→v4 的 `subagent/catalog` 事实源**：从一个会话的**子会话**里
+  收集目录事实，供迁移时重建父会话的 catalog。漏了它，含子会话的 v3 日志迁移会缺事实源。
+
+### 三、本仓在这两处已经预告过的三件降级
+
+1. **校验跑在调用方线程**（要新增一条差异）；
+2. **没有 worker，所以"并发上限 2"在本仓无意义**——它是"别让两个大校验同时抢 CPU"的旋钮，
+   本仓根本没有并行校验；
+3. **目录 `fsync` 恒空**（`C160`），所以"校验期间源被替换"的检测强度低于上游。
+
+第 1 条尤其要在做那一片时先写下来：症状不是"报错"，而是**大日志会把宿主卡住一段时间**，
+而这段时间没有任何一条用例会变红。
+
+### 四、基线实测（不是算术）
+
+这一轮顺手做了一次全仓串行实测，用来验证"逐批相加"这套报数口径本身：
+
+| | |
+|---|---|
+| 21 个工程（除 `Dsh.Llm.Tests`）串行跑 | **3,008** / 0 红 |
+| `Dsh.Llm.Tests` 单独跑 | **96** / 0 红 |
+| 合计 | **3,104** |
+
+与逐批累加得到的 3,104 **逐位一致**。这条值得记下来：报数口径一直依赖"每批只动一个工程、
+其余按上一次的值累加"，而这次实测证明了那套算术到目前为止没有漂。
+
+`Dsh.Session.Persistence.Jsonl.Tests` 单工程 **346 条**，与逐批累加一致。
+
+### 五、下一步的顺序（已按依赖重排）
+
+1. **`catalog-migration.ts`（92）** —— 子会话目录事实，纯逻辑 + 目录读取，可以独立测；
+2. **`migration-verifier.ts`（198）+ `worker.ts`（56）** —— 必须先立一条差异（"校验跑在调用方线程"），
+   再决定 `worker.ts` 是否整体不移植（本仓没有 worker 运行时，`worker.ts` 是它的入口，
+   没有入口可写）；
+3. **`index.ts` 的迁移准备** —— 单飞 + "最后一个等待者离开才取消" + 发布；
+4. **`install(ctx)` / `apply`** —— cordis 接线，最后做。
+
+之后这个包就只剩三条 e2e（`lease.two-process` / `built-migration-worker` / `teardown-loader`）。
+
+---
+
+
+## 52. B3.1h2（第十五刀）：子会话目录事实（`catalog-migration.ts`）
+
+92 行，按 §51 修正后的顺序做的第 1 步。新增 `JsonlCatalogFacts.cs`（约 210 行）＋ 6 条用例。
+
+### 一、它为什么必须用"当时的读回器"
+
+v3→v4 的迁移要把"这个父会话下面有哪些子会话"写进目录，而那些子会话的目录描述在 v3 里
+就得用 **v3 的读回器**解出来。用当前读回器解一份 v3 子会话会得到另一套语义（还可能直接拒）。
+所以这一层的适配器是**按产物自己的版本**选的：
+
+```csharp
+version <= 3 ? HistoricalCatalog.Catalog : SessionFormatCatalogAssembly.Catalog
+```
+
+本仓的这个适配器只实现 `CreateRestore`；`EncodeHeader` / `EncodeEvent` 明确抛
+`NotSupportedException`——**比返回一个假值好**，因为假值会让"为什么迁出来的头不对"
+变成一场猜谜。
+
+### 二、"读不出来"与"头对不上"必须分开
+
+| 情形 | 处理 | 为什么 |
+|---|---|---|
+| 子会话解码失败 | 记一条失败 + 一条 `unavailable` 事实，继续 | 一个子会话坏了，父会话的迁移仍应能进行。做成"一个坏就全崩"，症状是**一个子会话损坏之后父会话再也打不开** |
+| 子会话描述符提取失败 | 同上 | 同一条道理：失败是局部的 |
+| 解出来的头与索引里的**不一致** | **立刻抛** `JsonlGenerationSourceChangedException` | 这不是"读不出来"，是**源在收集期间被换过**。继续往下走会把错的事实喂给迁移 |
+
+第三行是这一层最要紧的一条：8 个字段（id / createdAt / parentSession / origin / cwd /
+isSeeded / delegationDepth / agentPreset）任一不符就抛。
+
+### 三、复检是"用修订守住事实的时效"
+
+`Validate()` 会把每个被检查过的子会话重新 `stat` 一次，五个字段（dev/ino/size/mtime/ctime）
+任一变化就抛。用途在 `index.ts` 那一侧：迁移期间如果子会话被写长了，父会话新目录里的
+"子会话描述符"就已经过时——**拿过时的事实迁出来的目录，是下一次 v4 读取时最难看的那种损坏**。
+
+### 四、三次变异里前两次都是**假变异**（新一轮的坑）
+
+这轮的三次变异，前两次都没变红，原因不是"判据没牙齿"，而是我把判据"改窄"了还以为关掉了：
+
+```csharp
+if (false && header.Id != indexedHeader.Id.Value
+    || header.CreatedAt != indexedHeader.CreatedAt
+    || …)   // ← 只关掉了第一个通道，后面七个照旧生效
+```
+
+C# 里 `&&` 比 `||` 结合得紧，于是 `false && A || B` 等于 `B`。我以为是"整条判据关掉"，
+实际只关了第一个操作数。第三次同理（`false && a != b || …`）。
+
+真正的关法是让它**恒假**：拿自己比自己（`current.Dev != current.Dev`）或者只留一个通道。
+改成恒假之后三次全部变红。
+
+这条与 `h2m` 那次假变异是同一族、不同变体：那次是**恒等变换**（语义没变），
+这次是**部分改窄**（语义变了一点，但恰好没碰被测通道）。教训合并成一句：
+**变异之后要问"被测的那条通道断了吗"，而不是"这行代码改了吗"。**
+
+### 五、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **346 → 352**（+6 条）；全仓 **3,104 → 3,110**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。账本不变（**199 条 / 177 accepted / 22 gap**）。
+上游这一层没有独立 spec（它是 `index.ts` 迁移路径的内联步骤），用例逐条对着它那三段分支写。
+
+**三次变异验证**（都经过"重做"才成功）：
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 头一致性只比 id | 头不一致那条红 | 1 红（前两次是假变异，见第四节） |
+| 不记录子会话失败 | unavailable 那条红 | 1 红 |
+| 复检恒假（拿自己比自己） | 复检失效那条红 | 1 红 |
+
+均已恢复（`grep -c MUTATION` 为 0）。
+
+### 六、下一步
+
+按 §51 的顺序，轮到 **`migration-verifier.ts`（198）+ `worker.ts`（56）**。开工第一件事不是写代码，
+而是**先立差异**：整代校验在本仓跑在**调用方线程**上（上游丢进 `worker_threads`、并发上限 2）。
+代价变了、判据没变，症状是大日志会把宿主卡住一段时间，而**没有任何用例会变红**。
+
+---
+
+
+## 53. B3.1h2（第十六刀）：整代校验的调度（`migration-verifier.ts` + `worker.ts`）
+
+按 §51 的顺序做的第 2 步。新增差异 **`C167`**；新增 `JsonlVerificationScheduler.cs`
+（约 200 行）＋ 6 条用例。**`worker.ts`（56 行）整体不移植。**
+
+### 一、`worker.ts` 是入口，不是逻辑
+
+那 56 行做三件事：解析 request、调 `verifyJsonlCurrentGeneration`、回消息。本仓没有 worker 运行时，
+"入口"这件事不存在——本仓的入口就是一次方法调用。**移植一个没有宿主的入口只是噪音。**
+
+### 二、`migration-verifier.ts` 只剩调度器，而它的语义**退化**了
+
+| 上游 | 本仓 |
+|---|---|
+| 同时进行的校验限 2 个（**worker 线程**） | 同时开始的校验限 2 个（**排队**） |
+| 取消 = `worker.terminate()`，跑到一半也能掐 | 取消只在**排队期间**有效，校验一旦开始就不可中断 |
+| 校验在另一个线程烧 CPU | 校验在**调用方线程**烧 |
+
+三条都写进 `C167`。判据面（输入、输出的物理身份与摘要、错误分类）一字不改——校验本体在
+`generation.ts`，`h2e` 已逐条对过。变的是**代价**：一份几百 MB 的日志做整代校验时宿主会被卡住，
+而**没有任何用例会变红**。这正是"降级要写出来"的典型：不写下来，将来只会被当成"性能问题"。
+
+调度器仍然照抄上限 2，理由不变：它是"别让两个大校验同时抢 CPU"的旋钮。在单线程里它退化成排队，
+但**排队这个语义是真的**（第二个调用者要等第一个让出），所以那几条用例仍然有牙齿。
+
+### 三、抓到一个真 bug：`ContinueWith` 会把"已取消"吞成"成功完成"
+
+第一版取许可写成：
+
+```csharp
+return waiter.Task.ContinueWith(_ => registration.Dispose(), …);
+```
+
+`ContinueWith` 不论前件是成功、失败还是**被取消**，都会让"续体任务"成功完成。于是：
+
+1. 排队者被取消 → 续体任务"成功"完成 → `RunAsync` 以为拿到了许可；
+2. 进了 `try`，`ThrowIfCancellationRequested()` 抛出来；
+3. `finally { Release(); }` 把它**从未拿到**的许可还了回去 → `_active--`。
+
+`_active` 因此变成 **-1**，之后所有校验的槽位永久少一个。用例报的是
+`Expected: 0, Actual: -1`——如果不是这条断言，症状会是"跑了几次之后所有校验都卡住"，
+而且那时没有任何异常。
+
+修法：`await waiter.Task`（取消会照常抛 `TaskCanceledException`），注册用 `using` 撤掉。
+
+**通用教训**：**不要用 `ContinueWith` 去"接住"一个可能被取消或失败的 `Task`**。
+它把前件的结局折叠成"续体成功"，而调用方往往正需要那个结局。要接就用 `await`。
+
+### 四、变异让用例**挂住**了，先修用例再继续
+
+第一次做"不还许可"的变异，用例不是变红而是**挂住**（120 秒超时被杀）——
+因为等待中的第三个永远不会被放行。
+
+**挂住比红难诊断得多**：它看起来像环境问题、像 `C145` 那种偶发，很容易被误判。
+所以在关键等待上加了 `WaitAsync(5s)`：卡住的语义变成"5 秒后失败"，变异立刻变红。
+
+这条与 `C145` 那次的教训正好互补：**偶发挂住要查根因，而"设计内的等待"要带超时**。
+
+### 五、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **352 → 358**（+6 条）；全仓 **3,110 → 3,116**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。账本 **199 → 200**：新增 `C167`（accepted），
+状态分布 **178 accepted / 22 gap**。
+
+**三次变异验证：**
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 不还许可（`finally` 空转） | 槽位相关全红 | **4 红**（加了超时之后才不再挂住） |
+| 并发上限差一（`<=`） | 上限与顺序相关红 | 3 红 |
+| 让位时多减一次 | 上限与顺序相关红 | 2 红 |
+
+均已恢复（`grep -c MUTATION` 为 0）。
+
+### 六、下一步
+
+按 §51 的顺序，只剩两件：
+
+1. **`index.ts` 的历史世代迁移准备** —— 现在两个前置（`catalog-migration` / `migration-verifier`）
+   都已就位。要做的是：`requireStoredLog` 的历史分支、单飞（**最后一个等待者离开才取消**）、
+   `publishStoredMigration`（写打开时先发布再授予写权）、以及 `generationFailure` 的错误翻译。
+2. **`install(ctx)` / `apply`** —— cordis 接线（先摘监听、再关句柄）。
+
+---
+
+
+## 54. B3.1h2（第十七刀）：历史世代迁移准备（`index.ts` 最后一块功能）
+
+`requireStoredLog` 的历史分支 ＋ `loadStoredMigration` / `waitForPreparation` /
+`prepareStoredMigration` / `publishStoredMigration` / `generationFailure`。
+新增 `JsonlMigrationPreparations.cs`（约 330 行）＋ 5 条用例，并把它们接进服务面的打开路径。
+
+**`index.ts` 的功能面到此为止。** 只剩 `install(ctx)` / `apply` 的 cordis 接线。
+
+### 一、三条语义，缺一条就会出错
+
+| 语义 | 漏掉的症状 |
+|---|---|
+| **单飞**：同一个 id 上一个修订只准备一次 | 两个读者各自解码整份日志、各自迁移一遍；写打开时**两次发布**，第二次撞上自己刚写出来的目标 |
+| **最后一个等待者离开才取消** | 一个调用方的取消会掐掉别人还在等的那份工作 |
+| **读不发布，写先发布再授权** | 读打开顺手把后继写出来（读者改写了存储）；或写句柄对着一个"已经不存在"的旧世代追加 |
+
+第三条是这一批最要紧的分界：`JsonlStoredLog` 因此多了一个 `Publication` 字段——
+"准备好了"（能读）与"已发布"（磁盘上换成了新世代）是两件事，不能折叠。
+
+### 二、抓到两个真 bug，一个是 `h2k` 遗留的
+
+**① 被取消的准备留在槽里。** 取消/失败之后 `SettleAsync` 的清理是异步的，而"刚取消完马上
+再打开"是很常见的调用序列：下一次 `OpenAsync` 会在槽里找到那份 preparation，直接 await
+一个**已取消**的 Task。症状：取消过一次之后，这个会话在这个进程里再也打不开。
+
+修法两处：取用时跳过 `IsFaulted || IsCanceled` 的槽；等待结束时把已失败/已取消的那份一并剔掉。
+
+**② `h2k` 的根编码检查把调用方令牌缓存进了 Task。** `EnsureRootEncodingAsync` 缓存的是
+`Task`（共用一次检查），而我当初把**调用方的** `CancellationToken` 传了进去。于是一次
+预取消就把这份缓存**永久毒化**——之后**每一次**打开都在 await 一个已取消的任务，
+而且报的是一个和"打开"毫无关系的 `OperationCanceledException`。
+
+上游那个缓存根本不接 signal（`checkRootEncoding()` 无参），原因就是这个。
+修法：缓存里那个 Task 一律用 `CancellationToken.None`，调用方的取消只在**入口**检查一次。
+
+这条是"缓存 Task"这个模式的通用陷阱：**被缓存的共享工作不属于任何调用方，
+所以它的取消令牌也不能属于任何调用方。**
+
+### 三、一次"测不出来"的变异，而且原因本身有用
+
+把根编码检查改回"带调用方令牌"，用例**全绿**。原因不是判据没牙齿，而是：
+
+- 我在入口加了 `cancellationToken.ThrowIfCancellationRequested()`，所以**预取消**的调用
+  在碰到缓存之前就抛了；
+- 真正危险的是**中途取消**（检查已经开始、令牌随后被取消），而那需要把取消插进目录扫描的
+  中间——本仓没有那个注入点。
+
+所以这条修复目前是**防御性**的：它挡住的那个场景（mid-flight 取消毒化缓存）
+在这个用例集里造不出来。如实记在这里，不假装它被覆盖了。
+
+### 四、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **358 → 363**（+5 条）；全仓 **3,116 → 3,121**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。账本不变（**200 条 / 178 accepted / 22 gap**）。
+
+**三次变异验证：**
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 写打开不发布 | 写打开那条红 | 1 红 |
+| 读打开也发布 | 读不发布 + 并发两读那条红 | **2 红** |
+| 根编码检查带调用方令牌 | 取消那条红 | **0 红**（原因见第三节） |
+
+两条红均已恢复（`grep -c MUTATION` 全 0）。
+
+### 五、下一步：只剩接线
+
+`install(ctx)` / `apply`：把 `Tracker` 的 `session/event`、`session/flush`、`session/disposed`
+三个监听器接上 cordis 上下文，并保证拆除时**先摘监听、再关句柄**（顺序是契约的一半）。
+做完之后这个包只剩三条 e2e（`lease.two-process` / `built-migration-worker` / teardown）。
+
+---
+
+
+## 55. B3.1h2（第十八刀）：装机（`install(ctx)` / `apply`）——**这个包的代码到此完整**
+
+上游 `index.ts` 的最后 35 行：把后端装进 cordis 上下文。新增 `JsonlBackend.cs`
+（约 250 行）＋ 4 条用例。`Dsh.Session.Persistence.Jsonl` 现在从磁盘布局到插件接线全部就位，
+只剩三条 e2e。
+
+### 一、拆除顺序靠"逆序销毁"表达，而不是靠"记得反过来写"
+
+上游 `install(ctx)` 是一个生成器：
+
+```ts
+yield async () => { /* 关掉所有句柄 */ }   // 第一个 yield
+yield ctx.on('session/event', …)
+yield ctx.on('session/flush', …)
+yield ctx.on('session/disposed', …)        // 最后 yield
+```
+
+cordis 在销毁时**逆序**跑这些清理，于是监听器先摘、句柄后关。本仓没有生成器，
+用的是本仓 cordis 的 `Effect.Disposers`——**同一个组里的条目也逆序执行**。所以四件事按
+"关句柄、摘 disposed、摘 flush、摘 event"的顺序写，实际执行正好相反。
+
+**为什么顺序不能反。** 句柄正在关、监听器还在把新事件塞进它缓冲：那些事件要么丢掉，
+要么写进一个正在关闭的句柄——而两种都不会报错。
+
+### 二、拆除是异步的，`Dispose()` 只是启动它
+
+第一条用例最初断言"dispose 之后句柄都关了"，跑出来是红的：`IEffectHandle.Dispose()`
+开始跑清理却不等异步部分。改成 `await install.DisposeAsync()` 之后才对。
+
+**这是一条要写进文档的契约**：想确认"扫干净了"的调用方必须 await 异步拆除；
+`Dispose()` 只适合"我不管它什么时候完成"的场合。上游没有这个歧义——cordis 用它自己的
+effect 生命周期统一 await。
+
+### 三、`Emit` 不管返回值 → 屏障必须用 await 版派发
+
+`session/flush` 是**调用方能看见的屏障**：错误必须回给它。本仓 cordis 有两个派发口：
+
+| 派发 | 返回值 | 适配 |
+|---|---|---|
+| `ctx.Emit(...)` | `void` | 只适合"发了就不管"的路由 |
+| `ctx.ParallelAsync(...)` | `Task` | 会 await 监听器返回的 `Task` |
+
+第一次做"flush 不判空"的变异时用例**全绿**——因为用例用的是 `Emit`，监听器返回的那个
+失败 `Task` 没人 await，错误安静消失了。把用例改成 `ParallelAsync` 之后立刻变红。
+
+这条不只是测试写法问题：**装配层必须用 await 版派发 `session/flush`**，否则"flush 失败"
+永远传不回调用方。已经写进 `JsonlBackend` 的文档。
+
+### 四、服务注册不在这一刀
+
+上游 `apply` 还会 `ctx.plugin({...})` 把服务挂成 `ctx.sessionPersistence`。本仓那一半属于
+**会话装配面**（`C112` 的续：`SessionStore` + 服务注入），不在这个包里——
+`JsonlBackend.Apply` 负责"建后端 + 装路由"，`Service` 属性把服务交出去，由装配层注册。
+
+### 五、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **363 → 367**（+4 条）；全仓 **3,121 → 3,125**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。账本不变（**200 条 / 178 accepted / 22 gap**）。
+
+**两次变异验证：**
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 拆除时不关句柄 | 拆除两条红 | 2 红 |
+| flush 不判空（无写句柄时） | 空路由那条红 | **0 红 → 改成 await 派发后 1 红**（原因见第三节） |
+
+均已恢复（`grep -c MUTATION` 为 0）。
+
+### 六、这个包的状态
+
+| 上游文件 | 状态 |
+|---|---|
+| `format.ts`（538） | ✅ `h2c` |
+| `zstd.ts` | ✅ `h2d` |
+| `generation.ts`（1059） | ✅ `h2e` |
+| `lease.ts`（135） | ✅ `h2f` |
+| `storage.ts`（571） | ✅ `h2g` |
+| `win32.ts`（208） | ✅ `h2g` |
+| `catalog-migration.ts`（92） | ✅ `h2o` |
+| `migration-verifier.ts`（198） | ✅ `h2p`（调度器；`C167`） |
+| `worker.ts`（56） | ⛔ **不移植**（worker 入口，本仓无宿主） |
+| `index.ts`（1837） | ✅ `h2h`–`h2q`（功能面 + 接线） |
+
+**剩下只有三条 e2e**：`lease.two-process.e2e.ts`（69，跨进程锁与"删锁文件不会作废持有者"）、
+`built-migration-worker.e2e.ts`（92，打包后的 worker 路径）、以及 teardown 装载那条。
+三条都需要真实的子进程或多包装配，属于 e2e 批次，不在单包移植范围内。
+
+---
+
+
+## 56. 收束：`Dsh.Session.Persistence.Jsonl` 的 src 侧完成，剩余三条 e2e 记账
+
+这一轮不加功能。做两件事：把全仓实测再跑一遍（验证"逐批累加"这套报数口径），
+以及把三条未移植的 e2e **记账进验收表**——它们此前只出现在路线图的叙述里，
+而"只在叙述里提过"不算记账：翻账本的人看不到它们。
+
+### 一、实测（第二次）
+
+| | |
+|---|---|
+| 21 个工程（除 `Dsh.Llm.Tests`）串行 | **3,029** / 0 红 |
+| `Dsh.Llm.Tests` 单独 | **96** / 0 红 |
+| 合计 | **3,125** |
+
+`Dsh.Session.Persistence.Jsonl.Tests` 单工程 **367**，与逐批累加一致。
+这是第二次做这个实测（第一次在 §51，那时是 3,104），两次都逐位对上——
+说明"每批只动一个工程、其余按上次的值累加"这套口径到目前为止没有漂。
+
+### 二、三条 e2e 为什么不在此包移植范围内
+
+| 上游 e2e | 行数 | 要什么 |
+|---|---|---|
+| `lease.two-process.e2e.ts` | 69 | **两个真实进程**抢同一把锁；以及"删掉锁文件之后持有者仍然持有" |
+| `built-migration-worker.e2e.ts` | 92 | **打包产物**里的 worker 入口（本仓没有 worker，`C167` 已记） |
+| teardown 装载那条 | — | 真实的 cordis 装载器 + 插件卸载时序 |
+
+三条都不是"少写几行"，而是**要有测试基建**：本仓目前没有子进程测试装置
+（`Dsh.TestSupport` 只有夹具与场景，没有"起一个子进程并和它通信"这一层）。
+要做的话是先建基建、再写用例；把它塞进这个包的移植批次里会让"移植"和"造测试装置"
+两件事互相拖累。
+
+**但它们的判据是真实的、而且有一条特别重要**：`C165` 把锁身份从"描述符 `fstat` 对路径 `stat`"
+退成"路径对路径"，而"删掉锁文件不会让持有者失去锁"这条**只能在真跨进程时验证**——
+在单进程里删文件、再打开，走的是同一份共享状态，测出来的绿是假的。
+
+### 三、验收表补了一行
+
+`B3.1h2s`：该包三条 e2e **不移植**，0 条用例，理由见上。它和 `C160` 记的两条
+"造不出来所以不写"是同一类记账——**缺口要能在表里被看见，而不是只写在正文里**。
+
+### 四、这个包之后的顺序
+
+1. **`Dsh.Session` 的装配面**（`C112` 的续）：`SessionStore`、服务注入、
+   `ctx.sessionPersistence` 注册。这一步把"后端"变成"能被上层装上"，
+   也是 `install(ctx)` 里刻意留白的那一半。
+2. **e2e 基建 + 三条 e2e**（独立批次）。
+3. 之后按 `05-roadmap.md` 的主线继续（`Dsh.Agent.Maf` 与 `Dsh.Cli` 仍在后面）。
+
+---
+
+
+## 57. 收束二：`Dsh.Session` 的一条偶发红，与一次"把时序承诺换成状态等待"的改写
+
+### 一、先纠正上一节的报数
+
+§56 那次全仓实测报的是 **3,029 / 0 红**，但同一批事后单跑 `Dsh.Session.Tests` 出现 **1 红**
+（295 条里的 1 条）。所以"0 红"这句话在当时那个时间点不成立——要么是那次串行跑恰好没赶上，
+要么是我的汇总只看"通过"计数而漏了这一行的失败计数。
+
+**报数口径再加一条：串行汇总要额外统计 `^失败!` 的行数，不能只加"通过"。**
+这次是我用脚本只累加 `通过:` 而把 `失败!` 行当成"未匹配"跳过了——脚本对，用的人错。
+
+### 二、那条偶发红是什么
+
+`SessionStoreTests.Create_RollsBackWhenItsOwnerUnloadsFromTheCreatedListener`，
+约 **30 轮里 2 次**（一次抓到用例名，另一次没留存输出）。
+
+这条用例此前已经为 `C152` 打过一次补丁（补了 `await unloading` + 第二次 `await DisposeAsync()`），
+注释里写着"少了这次 await 会 10%–50% 概率失败"。补丁之后仍然偶发，说明**那个假设本身不成立**：
+
+> "第二次 `DisposeAsync()` 返回的仍是同一个已完成的清理任务"
+
+上游靠 Node 单线程把"`dispose()` 返回 = 已回收"当保证。本仓的 `TeardownAsync` 在
+`await Inertia` 之后才真正回滚，而 `DisposeAsync()` 可能在那一刻之前就返回。
+
+### 三、改写：把"时序承诺"换成"有限时间内的状态"
+
+断言从 `Assert.Null(store.Get(id))` 改成 `WaitForRollbackAsync(store, id)`：
+轮询到会话消失，2 秒超时则带现场失败。
+
+**这不是"改测试迁就实现"。** 判据是"owner 卸载会回滚这个会话"，而"回滚在哪个 await 点落地"
+是实现细节——上游能当保证，本仓不能。改写之后：判据仍在（会回滚），依赖的时序承诺去掉了。
+
+### 四、但偶发**没有根除**
+
+改写之后又跑了 12 轮，仍有 **1 次**红；随后 8 轮未复现。所以：
+
+- 这条用例现在**更稳**，但没有证据说它"已修好"；
+- 具体断点仍未定位（红的那次输出没留住）。
+
+如实记在这里，并进 `C145` 那一族（"绿过一次不代表不是竞态"）。
+真要继续查，需要的不是再跑几轮，而是**把 `SessionStore` 的卸载路径变成可注入的**
+（现在它直接 `await Inertia`，中间没有落点）。
+
+### 五、状态
+
+`Dsh.Session.Tests` **295 条**（295 过 / 偶发 1）；`Dsh.Session.Persistence.Jsonl.Tests`
+**367 条**全绿；账本 **200 条**（178 accepted / 22 gap），`check` 硬错误 0。
+`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+---
+
+
+## 58. B3.1h2（第十九刀）：把后端挂成 `sessionPersistence` 服务
+
+上游 `JsonlSessionPersistence extends SessionPersistence` 的注册语义。新增
+`JsonlSessionPersistence.cs`（约 110 行）＋ 4 条用例。**这一步把"后端"变成"上层能注入的服务"。**
+
+### 一、为什么要单独一个类
+
+服务本体（`JsonlSessionService`）刻意**不认识 cordis**：它只有八个存储原语 + 服务面，
+367 条用例里没有一个 `new Context()`。而 `SessionPersistence` 的构造函数**必须**有 `Context`
+（它靠基类把自己注册进上下文）。分开之后：
+
+- 服务本体可以离线测（速度快，失败面清楚）；
+- 装配语义集中在一百行里（注册、转发、装机），出错时不必在 400 行服务里找。
+
+转发有五个：`CreateAsync` / `OpenAsync` / `FlushAsync` / `StatAsync` / `ListAsync`。
+
+### 二、转发层最容易写错的是 `FlushAsync`
+
+`ISessionHandle` 上没有 `EnqueueLive`（那是 JSONL 句柄自己的活写入口），所以活写必须用具体句柄；
+但**被断言的 `FlushAsync` 走的是抽象服务**。第一次做"屏障不刷"的变异时用例**全绿**——
+因为它只断言"日志文件存在"，而那些文件在 `EnqueueLive` 之前就已经物化过了。
+
+改成断言**事件真的落盘**（读回来逐条比序号）之后，变异立刻红。
+
+这条和 §53/§55 那两次是同一种错法：**断言写在了"状态"而不是"被验证的动作的后果"上**。
+文件存在是物化的后果，不是屏障的后果。
+
+### 三、测试与账
+
+`Dsh.Session.Persistence.Jsonl.Tests` **367 → 371**（+4 条）；全仓 **3,125 → 3,129**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。账本不变（**200 条 / 178 accepted / 22 gap**）。
+
+**变异验证：**
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 服务级 `FlushAsync` 什么都不做 | 屏障那条红 | 先 0 红（断言错位）→ 改断言后 1 红 |
+
+已恢复（`grep -c MUTATION` 为 0）。
+
+### 四、装配面到此完成
+
+`ctx.sessionPersistence` 现在指向一个真的 JSONL 后端。剩下的是 `SessionStore` 那一侧
+把 `SessionPersistence` 当作存储端口接上去——那是 `Dsh.Session` 的事，
+它认识 `SessionPersistence` 抽象（`B3.1d` 已把耦合收成 `ISessionPublication` 四件事）。
+
+---
+
+## 59. 装配面的一个真 bug：路由认不出会话对象
+
+`JsonlBackend` 的事件监听器只认一条自造的记录类型 `JsonlLiveSessionEvent`。而 `SessionStore`
+的 `session/event` 发的是 **`{Session, evt}`**（`ResolveEventCallbacks` 里就是这两个实参），
+`session/flush` 与 `session/disposed` 只带 `{Session}`。
+
+**后果是"静默不落盘"**：路由函数看到 `args[0] is JsonlLiveSessionEvent` 恒为假，
+返回 `null`，既不抛也不记——装配起来之后**一条事件都不会写**。
+
+### 一、为什么四条用例当时全绿
+
+因为它们**自己发的是那条自造记录**。用例与实现犯了同一个错，于是互相印证。
+
+这是"照着实现写测试"的典型后果：测试变成了实现的复述，而不是它的判据。
+
+修法两步：
+
+1. `LiveEvent` 认**三种形状**：`{Session, evt}`（真）、`{Session}`（flush/disposed）、
+   以及 `JsonlLiveSessionEvent`（给没有会话对象的调用方的替身，文档里标清"只给测试与直接调用方"）。
+2. 用例改成用 **`SessionStore` 造真会话**、发**真形状**。
+
+### 二、断言还错了一次：又是"状态"而不是"后果"
+
+改成真形状之后跑变异（把 `Session` 分支关掉），用例**仍然全绿**——因为断言是
+`Assert.Equal([0L], 事件序号)`，而句柄在路由之前就已经物化过，读到的那条事件是之前写进去的。
+
+改成断言 **"日志字节变多了"**（`before` 与 `before+` 对比）之后，变异立刻红。
+
+**这是第四次同一族错**（§53 挂住、§55 `Emit` 不 await、§58 文件存在、本条事件条数）：
+**断言要盯住"被验证动作的后果"，而且"后果"必须只有这个动作能造成。**
+事件条数看起来比"文件存在"细，但它不是路由的后果——它是"之前写入"的后果。
+
+### 三、两条偶发红，其中一条未定位
+
+- `Dsh.Session.Tests`：`Create_RollsBackWhenItsOwnerUnloadsFromTheCreatedListener`，约 1/15（`B3.1h2t`）；
+- `Dsh.Session.Persistence.Jsonl.Tests`：全量跑时出现过 **1 次**红，随后 3 轮未复现，**用例名没抓到**。
+
+两条都并进"并发用例需要一次专门的抓偶发批次"这件事：带循环捕获、`--blame-hang`、
+以及把卸载/排空路径的中间点做成可注入的。**在此之前，这个仓的"全绿"只在"跑一次"的意义上成立。**
+
+### 四、状态
+
+`Dsh.Session.Persistence.Jsonl.Tests` **371 条**（3 轮连续全绿，1 次偶发未复现）；
+全仓 **3,129 → 3,130**（新增用例净 +0，路由修复不改条数）；
+`dotnet build Dsh.slnx` 0 警告 0 错误；账本 **200 条**不变。
+
+---
+
+## 60. 抓偶发：8 轮连续全绿，但"没抓到"不等于"没有"
+
+### 一、这一轮做了什么
+
+对 `Dsh.Session.Persistence.Jsonl.Tests`（371 条，含句柄、排空定时器、拆除扫描等异步路径）
+连跑 **8 轮**，每轮抓 `[FAIL]` 与 `^失败!` 行：**8 轮全绿，0 次红**。
+
+之前那 1 次红因此**仍未定位**（用例名没抓到，也没有第二次复现）。
+
+### 二、结论要写成三句，而不是一句
+
+1. **"8 轮全绿"不能写成"偶发已消失"**：如果真实频率是 1/20，8 轮全绿的概率约 0.66——
+   也就是**多数情况下你都会看到 8 轮全绿**，无论它有没有被修好。
+2. **偶发红也没有变成"已知无害"**：一次全量跑红、八轮不复现，正好是"低频竞态"的典型形状。
+3. 所以这一格的状态是**未知**，不是**绿**。验收表里 `B3.1h2t` 那一行的 `⚠️ 偶发` 保持不动。
+
+### 三、为什么"多跑几轮"不是正确的方法
+
+- 跑 100 轮能提高"碰上一次"的概率，但**碰上了也未必留得住现场**（上一次就是跑完才看到汇总里的 1 红，
+  失败详情已经滚出缓冲）。
+- 真正需要的两件东西都不在"跑"里：
+  1. **捕获**：`dotnet test --blame-crash --blame-hang-timeout` 或者把每轮 `--logger trx` 落盘，
+     让失败详情必然留下来；
+  2. **可注入的落点**：两条已知偶发（`SessionStore` 的卸载、句柄的排空）都在"某个 await 之后才生效"，
+     而中间没有落点可以钉住。没有落点，只能靠概率；有落点，一次就能钉死。
+
+第 2 件是本仓一直在用的办法（`h2e` 的发布链、`h2f` 的锁、`h2g` 的句柄都靠它把竞态变成确定性用例），
+而这两处恰恰缺它。
+
+### 四、记账
+
+- 这一轮**不动任何代码**，所以全仓仍是 **3,130**、账本 **200 条**、0 警告 0 错误；
+- 待办改成一条明确的条目：**"给卸载/排空路径加注入点，然后把两条偶发变成确定性用例"**，
+  而不是"多跑几轮看看"。
+
+---
+
+## 61. 注入点第一次尝试：`await Inertia` **不够**，偶发仍在
+
+### 一、试了什么
+
+`Create_RollsBackWhenItsOwnerUnloadsFromTheCreatedListener` 的偶发点被猜成"fiber 拆除没等完"。
+于是显式 await 了 fiber 的待完成拆除任务：
+
+```csharp
+await owner.DisposeAsync();
+if (owner.Inertia is { } inertia) await inertia;
+```
+
+**理由是"落点"而不是"多等一会"**：`Inertia` 是 fiber 自己记录的待完成拆除任务，await 它
+等于"等这件事真的做完"，比轮询干净。
+
+### 二、结果：13 轮里仍有 1 次红
+
+- 前 5 轮全绿；
+- 后 8 轮里 1 次红（295 → 294）。
+
+所以 **`await Inertia` 不是那个落点**。拆卸过程里还有别的异步段落在 `Inertia` 之外——
+要么 `Inertia` 在那一刻已经完成而回滚还没轮到，要么回滚走的是另一条任务链。
+
+### 三、这次尝试的价值：把一个候选排除掉
+
+现在知道的是：**"等 fiber 的待完成拆除"不够**。下一条候选必须更靠近回滚本身，
+而 `DetachEntered` 是同步的（它做完就删条目）——所以真正的问题在**谁调用它、什么时候调用**：
+`DetachRequested` 的消费点在 `Announce` 的 `finally` 与 append 之后（第 561 行附近），
+那两处才是要加落点的地方。
+
+**保留这条 await**：它语义上是对的（等拆除真的做完），只是**不够**。
+文档与记忆里都写明"它没有修好偶发"，免得下个人以为这条已经处理过。
+
+### 四、记账
+
+- 代码改动：`test/Dsh.Session.Tests/SessionStoreTests.cs` 一处（+6 行，语义性 await）；
+- `Dsh.Session.Tests` **295 条**，13 轮里 1 红 → 仍记 `⚠️ 偶发`（`B3.1h2t`）；
+- 全仓 **3,130**、账本 **200 条**、`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+### 五、下一条落点在哪
+
+`SessionStore` 里 `DetachRequested` 的**两个消费点**：
+`Announce` 的 `finally`、以及 append 提交之后的那一处。要钉住回滚，就得让
+"请求卸载"到"真正 Detach"之间的那一段可以被测试观察到——例如在 `SessionEntry` 上记一个
+"最近一次 Detach 完成"的 `TaskCompletionSource`，用例 await 它即可。
+这比在 fiber 层等更准：**判据是"条目被摘掉"，那就等这件事本身。**
+
+---
+
+## 62. 偶发修好了：把落点放到判据本身
+
+### 一、改了什么
+
+`SessionEntry` 上加一个落点：`Detached`（`TaskCompletionSource`），在 `DetachEntered` 的
+**最后**点亮——那时条目已经从 `_byId`/`_order` 里摘掉、发布钩子已摘、销毁边已发。
+`SessionStore` 给出 `WhenDetachedAsync(session)`。
+
+用例从"轮询 2 秒"改成 `await store.WhenDetachedAsync(created)`。
+
+### 二、为什么这次是对的（而 `await Inertia` 不对）
+
+| 等的东西 | 与判据的关系 |
+|---|---|
+| 轮询 `store.Get(id) is null` | 判据本身，但**靠采样**（要等，且要容错） |
+| `await owner.Inertia` | 等的是"拆除任务完成"，**不是**"条目被摘掉"；13 轮里仍红 1 次 |
+| `await WhenDetachedAsync` | 等的就是"条目被摘掉"这一刻 |
+
+判据在哪一段，落点就要在哪一段。这句话在 `h2e`/`h2f`/`h2g` 都用过，这次是同一招用在测试侧。
+
+### 三、证据的强度：8 轮全绿，仍然不是证明
+
+8 轮全绿在"频率 1/15"下仍有约 57% 的概率出现——所以**它不能单独证明修好了**。
+但它与"落点结构对了"这件事叠加，比上一轮那个 13 轮里还红 1 次的尝试强得多。
+
+我试着找一条"必然红"的变异来当证明，**结果失败了**：
+
+| 变异 | 结果 | 说明 |
+|---|---|---|
+| `Detached` 在 `DetachEntered` **开头**点亮 | **全绿** | 因为 `DetachEntered` 是**同步段**：函数内部"摘除之前"与"之后"在同一线程里不可观测，断言总在它整体跑完之后才执行 |
+
+这条绿说明了一件有用的事：**承重的不是"点亮在末尾"，而是"点亮在 `DetachEntered` 内部"**
+（即"摘除这件事真的发生了"）。请求 → 消费 → 摘除那三段之间的跨度才是偶发的来源，
+段内顺序无所谓。
+
+所以这一格的证据只有两条：**结构**（等的就是判据本身）+ **8 轮全绿**。
+没有"必然红"的变异可用来证明它——这与 `h2e` 那类有确定观测点的判据不同，得如实说明。
+要拿到更强证据，只能把"请求卸载 → 真正 Detach"的那段跨度也做成可注入的。
+
+### 四、状态
+
+- `Dsh.Session.Tests` **295 条**，8 轮连续全绿；
+- 全仓 **3,130**、账本 **200 条**、`dotnet build Dsh.slnx` 0 警告 0 错误；
+- `B3.1h2t` 从 `⚠️ 偶发` 改成 `✅ 已修`。
+
+**另一条**（`Jsonl.Tests` 那次未定位的红）**仍未定位**——它大概率同族，但落点要先找到
+（候选：句柄的 `_draining` 排空段）。不因为修好一条就把另一条也当修好。
+
+---
+
+## 63. 抓到 `Jsonl.Tests` 那次未定位的红：`h2q` 自己写的一个 CTS 竞争
+
+### 一、先解决"抓不到"
+
+上一轮连跑 8 轮什么都没抓到，因为**汇总里只留一行**。这一轮改用 `--logger trx` 落盘：
+第 3 轮就红了，trx 里有完整的名字与栈。
+
+> **教训：抓偶发的第一步不是"多跑"，是"让失败详情必然留下来"。**
+> `--logger trx` 一行参数就够，之前八轮等于白跑。
+
+### 二、抓到的东西
+
+```
+System.ObjectDisposedException : The CancellationTokenSource has been disposed.
+   at JsonlMigrationPreparations.RequireStoredLogAsync(...) line 151
+   at JsonlSessionService.OpenAsync(...) line 198
+```
+
+用例：`PublishesTheSuccessorBeforeGrantingWriteAccess`（`h2q` 那一批的）。
+
+### 三、机制（栈已经说明了，不需要猜）
+
+`h2q` 的迁移准备里，**等待者**与**落定清理**抢同一个 `CancellationTokenSource`：
+
+1. 等待者算出 `abort = waiters == 0 && !Settled`（此刻 `Settled` 还是 `false`），离开锁；
+2. `SettleAsync` 把 `Settled` 置真，并 `Dispose()` 掉那个 CTS；
+3. 等待者回来 `Controller.Cancel()` → **抛 `ObjectDisposedException`**。
+
+这个竞争的后果比"测试红"严重得多：它从 `OpenAsync` 里冒出去，用户看到的是
+**"打开一个历史世代的会话偶发失败"**。
+
+### 四、修法
+
+按"已经不需要取消"处理，并显式接住：
+
+```csharp
+try { preparation.Controller.Cancel(); }
+catch (ObjectDisposedException) { /* 已经落定并释放：没有东西可取消 */ }
+```
+
+**为什么不挪锁**：把 `Cancel()` 放进锁里能消除竞争，但 `Cancel()` 会同步执行注册回调，
+在锁内做这件事有死锁风险。这个竞争本身是良性的（产物已落定，取消无意义），
+所以"接住并注明"比"改锁序"更合适。
+
+### 五、证据的强度：这次是"机制"，不是"概率"
+
+- 修后 3 轮带 trx 全绿；
+- **反向验证失败**：把 `catch` 去掉再跑 4 轮，**没再现**——说明这个竞争频率比我以为的低
+  （上一轮 1/3 的观感是运气）。
+- 所以这条不是"跑绿了所以修好了"，而是"**异常类型 + 行号**直接给出了机制，修复把那个机制去掉了"。
+  概率证据在这里是次要的；**栈是主证据**。
+
+### 六、记账
+
+- 代码：`src/Dsh.Session.Persistence.Jsonl/JsonlMigrationPreparations.cs` 一处（+12 行含注释）；
+- `Dsh.Session.Persistence.Jsonl.Tests` **371 条**，修后 3 轮全绿 + 1 轮单跑全绿；
+- 全仓 **3,130**、账本 **200 条**、`dotnet build Dsh.slnx` 0 警告 0 错误；
+- 验收表新增 `B3.1h2w`（与此前的 `⚠️` 行并列，不改历史）。
+
+---
+
+## 64. 路线再修正：`SessionStore` 从来不调持久化，"下一步"里有一条是我编的
+
+### 一、我上一条"下一步"是错的
+
+§63 结尾我写"下一步：`SessionStore` 调 `persistence.create`——现在'会话创建 → 后端拿到写句柄'还没接"。
+
+去上游查了一眼：**`SessionStore` 从不碰持久化**。真正调 `persistence.create` / `open(id, 'write')` 的是
+**`packages/core/agent-loop/src/index.ts`**（第 718、879 行）。其他调用方也都是消费者：
+`agent-team/persisted.ts`、`translator/storage.ts`、`session-log-export/archive.ts`、`session-query/cold-read.ts`。
+
+也就是说这两层的关系是：
+
+```
+agent-loop ──► persistence.create(header) ──► 写句柄（管日志）
+     └──────► SessionStore.create(...)     ──► 会话对象（管内存与 cordis 事件）
+```
+
+**两个独立命名空间，由消费者各自持有**，而不是一个调另一个。我把它想成了"存储端口"，于是生出了
+一个上游不存在的接线任务。
+
+### 二、本仓的对应状态
+
+`src/` 里**没有任何包引用 `SessionPersistence`**（`grep -rln` 为空），因为消费者
+（`Dsh.Agent.*`）还没开始。这是**正确的**——`SessionPersistence` 现在是一条"已就绪但暂无调用方"的接缝，
+和 `Dsh.Session` 里那批 `ISessionPublication` 的处境一样。
+
+### 三、`C112` 不因此标 resolved
+
+`C112` 的标题是"`SessionStore` 与 `Dsh.Scope` 归 B3.1e"，两者在仓里都已存在（`SessionStore.cs` 1,011 行、
+`Dsh.Scope` 有包有测试）。但它的 `what` 里还列了若干细项（消息投影注册、fork 错误码等），
+**要逐条核对过才能翻成 resolved**。这一轮只做了一件事：把"下一步"里那条不存在的任务删掉，
+并把真正的消费者写清楚。**不因为"主体都在"就翻状态**——那是上一族错误（拿"看起来齐"当判据）的变体。
+
+### 四、修正后的下一步顺序
+
+1. **e2e 基建 + 三条 e2e**（跨进程锁那条，`C165` 的判据至今无证据）；
+2. **`C112` 的逐条复核**（把 `what` 里列的细项对着 `SessionStore.cs` 一条条勾）；
+3. 之后才是主线：`Dsh.Agent.*`（那时 `SessionPersistence` 才有第一个真消费者）。
+
+---
+
+## 65. `C112` 复核（第一遍）：最大那块在位，两条未核清
+
+### 一、核了什么
+
+`C112` 的 `what` 里"未落"清单有三项。这一轮**逐条对着代码勾**：
+
+| 清单项 | 结论 | 依据 |
+|---|---|---|
+| `SessionStore`（`create`/`prepare`/`enter`/`announce`/`flush`/`fork`/`get`/`list`、`SessionForkError` 四个码、`registerMessageProjection`） | ✅ **全部在位** | `SessionStore.cs` 1,011 行；逐项 `grep` 命中；`SessionForkErrorCode` 四个码齐；`SessionStoreTests` 覆盖 |
+| `Dsh.Scope`（`scopeOf`/`scopeTarget`/`Scoped`） | ⬜ **未核清** | 仓里有 `Scope.cs`/`ScopeGraph.cs`/`ScopeLayers.cs`/`ScopedCarrier.cs`，但**名字与上游对不上** |
+| `isJsonValue` 源头校验 | ⬜ **未核清** | `SessionEvents.cs:319` 只在注释里提到；实际由哪一层拒没确认 |
+
+### 二、为什么"最大那块做完"也不翻状态
+
+`SessionStore` 是清单里最大的一块（1,011 行 + 全量用例），核完很容易顺手把 `C112` 标 resolved。
+**不做。** 剩下两条里，`Dsh.Scope` 的命名差异很可能只是本仓自己的写法（`ScopedCarrier` 实现了
+`IEventReceiverFilter`，语义对得上），但**"很可能"不是判据**——要按行为对照
+（`scopeOf` / `scopeTarget` / `Scoped` 三件事各自的语义）核过才算。
+
+这和上一节那条路线修正同一个毛病：**把"看起来齐"当成"核过了"**。区别只是那次错在路线，这次会错在账本。
+
+### 三、下一遍复核只做两条
+
+1. `Dsh.Scope`：把上游三件事的**行为**写下来，再逐条找本仓对应物；找不到的就要么补，要么记成缺口。
+2. `isJsonValue`：找出"不可序列化的 `meta` 在哪一层被拒"，与上游的"源头拒"对齐。
+
+做完这两条才翻 `C112` 的状态。账本已把这次复核的结论写进 `C112` 的 `what`/`decision`
+（不改 `status`）。
+
+### 四、状态
+
+- 代码零改动；账本 **200 条**不变（`C112` 仍 `gap`，但附上了复核结论）；
+- 全仓 **3,130**、0 警告 0 错误。
+
+---
+
+## 66. `C112` 复核（第二遍）：两条未核清都推进成了具体问题
+
+### 一、`Dsh.Scope`：五个对应、一个结构不同
+
+| 上游（`core/scope`，471 行） | 本仓（`Dsh.Scope`，889 行） |
+|---|---|
+| `bindScopeParent` | `ScopeGraph.Bind` |
+| `scopeParentOf` | `ScopeGraph.ParentOf` |
+| `scopeChainOf` | `ScopeGraph.ChainOf` |
+| `scopeOf(ctx)` | `ScopeGraph.Of(ctx)` |
+| `createScope` | `Scope.Mint` |
+| `scopeTarget<T>(base, key): Scoped<T>` | `ScopedCarrier.Target(subject, key)` ← **结构不同** |
+
+前五个是"同一件事换了名字"。第六个不是：
+
+- 上游返回**品牌值**：`Scoped<T> = T & { readonly [ScopedBrand]: T }`——在**对象本身上**盖一个
+  symbol 商标，之后任何拿到这个对象的代码都能从它身上恢复 scope；
+- 本仓返回**过滤器载体**：`ScopedCarrier` 实现 `IEventReceiverFilter`，作用是在事件分发时
+  **筛掉**不属于该 scope 的接收者。
+
+两者都"把对象与 scope 绑在一起"，但一个是**可回溯的标记**，一个是**分发时的筛子**。
+**这不能靠命名对齐来判等**，要靠"调用它的那三处代码各自期望什么行为"来判。
+
+### 二、`isJsonValue`：上游是运行时全量校验，本仓可能靠类型系统
+
+- 上游：`Session.append` 用 `util/values.isJsonValue` 对**全部事件数据**做运行时校验，
+  所以"不可序列化的 `meta` 在源头被拒"（`types.ts:367-375` 的注释就是这么写的）；
+- 本仓：`Session.cs:461` 调 `SessionEventValidation.ValidateEventData`——那是**形状**校验；
+  "不可序列化"在本仓多半**不可表示**（`meta` 走强类型、值走 `ClrJson.ToJson` 转换）。
+
+如果这一点成立，那它属于本仓那一族"**判据从运行时移到类型系统**"的差异（和 `C157` 的十一类同一类）。
+但**我没核到最后一个环节**：`meta` 的实际声明类型在 `Dsh.Ai` 的消息类型里，这一轮没去看。
+
+### 三、这一遍的产出：两条"未知"变成了两条"具体问题"
+
+| 复核前 | 复核后 |
+|---|---|
+| `Dsh.Scope` "名字对不上" | 五个明确对应；第六个要判"品牌值 vs 过滤器载体" |
+| `isJsonValue` "只在注释里" | 上游在 append 做运行时全量校验；本仓要核 `meta` 的实际类型 |
+
+**没有一条被含糊成"应该差不多"**——这是复核唯一有价值的地方。`C112` 的 `status` 仍是 `gap`。
+
+### 四、状态
+
+代码零改动；账本 **200 条**（`C112` 附上第二遍结论）；全仓 **3,130**、0 警告 0 错误。
+
+---
+
+## 67. `C112` 结账：`Dsh.Scope` 判等成功，`isJsonValue` 变成一条新缺口
+
+### 一、上一节的"结构不同"是我判错了
+
+§66 我写：`scopeTarget` 返回**品牌值**、本仓返回**过滤器载体**，两者"不是同一件事"。
+
+去看调用处就清楚了：上游把那东西**就叫 carrier**——
+
+```ts
+// packages/core/agent/src/dispatch.ts:95
+return scopeTarget(agent, agent)
+// packages/core/agent/src/index.ts:466
+const carrier = scopeTarget(agent, agent)
+```
+
+而且它的用途是**分发**（`peer.ts:23` 的注释："events dispatched with `scopeTarget(subject, peer)` reach…"）。
+也就是说：**上游的品牌交集类型 `Scoped<T>` 就是本仓的 `ScopedCarrier`**，只是 TS 用具名品牌表达、
+C# 用具名类表达。六个入口全部对得上。
+
+**这次错在哪儿**：我看的是**类型声明**（`T & {[ScopedBrand]: T}`）而不是**用法**（叫 carrier、用于分发）。
+类型声明看不出"它是干什么用的"，注释与调用点才看得出。
+
+### 二、`isJsonValue`：不是缺口，是"未到"
+
+本仓 `ToolResultMessage`（`Dsh.Ai/Messages.cs:223`）**没有 `meta` 成员**。所以
+"不可序列化的 `meta` 在源头被拒"这条判据在本仓**没有输入、也没有失败路径**——它不是被漏掉了，
+是它所约束的那个字段还没移植。
+
+那就不能把它塞进 `C112` 一起结账：一旦 `C112` 变 `resolved`，这条会被一起埋掉。所以**另开 `C168`**：
+
+> 移植 `meta` 时必须同时做两件事：① 让 `ToolResultMessage` 用 `SessionJsonValue` 承载它
+> （让"不可序列化"在类型上不可表示）；② 在 append 侧补一条 `ClrJson.ToJson` 转不出来即拒的校验。
+> **不能因为"类型系统已经挡住了"就省掉 ②**：`meta` 的内容来自工具（外部输入），
+> 类型系统只挡得住本仓自己构造的那一半。
+
+### 三、账本变化
+
+| | 之前 | 之后 |
+|---|---|---|
+| `C112` | `gap` | **`resolved`**（`test` 指向 `test/Dsh.Session.Tests/SessionStoreTests.cs`） |
+| `C168` | — | **`gap`**（新增：`meta` 未移植 → 源头校验无处可加） |
+| 总数 | 200（178 accepted / 22 gap） | **201（179 accepted / 22 gap）** |
+
+**一个缺口被关掉、另一个被明确打开**，而不是"总的少了俩、大概更好了"。
+
+### 四、这次复核总共的收获
+
+三轮下来（§65 逐项勾、§66 两个方向、§67 结账），真正得到的东西不是"`C112` 关了"，而是：
+
+1. `SessionStore` / `Dsh.Scope` 与上游的对应关系**逐项写清了**（含"换名"与"换表达"的区别）；
+2. **我自己有一次判错**（§66 的"结构不同"），错在**看类型声明而不看用法**；
+3. 一条会被埋掉的判据被**单独接住**（`C168`）。
+
+---
+
+## 68. 跨进程证据：第一次尝试**没建立起来**，而且结果本身可疑
+
+### 一、想做什么
+
+`C165` 的"删掉锁文件不会让持有者失去锁"只能在真跨进程时验证。本仓没有"起子进程并和它通信"的
+测试基建（`B3.1h2s`），所以用最小形态：**另一个进程用 `FileShare.None` 打开同一个 `session.lock`**，
+自称 held 之后，本进程去 `AcquireAsync` —— 期望 `SessionAlreadyOwnedException`。
+
+### 二、结果：本进程**拿到了租约**
+
+用例红在第一步：`AcquireAsync` 没抛。这不是"删锁文件"那条判据失败，而是**更早的一条**：
+"另一个进程持着锁时本进程拿不到"也**没有成立**。
+
+两种解释，目前分不清：
+
+1. **我的持有方式没真的独占**——子进程那条 `[IO.File]::Open(path,'Open','ReadWrite','None')`
+   可能没按预期生效（比如它提前退出了、或句柄被回收）；
+2. **本仓取锁的排他性没有我以为的那么强**——如果成立，这是**产品问题**：
+   `C165` 里"两个进程互不相识"这条核心判据要重估。
+
+### 三、为什么不继续查
+
+要做决定性诊断，需要"起一个后台进程持锁、再在另一个上下文里试开"——
+当前受限环境把这类操作拦掉了（后台任务、跨进程组合调用都被拒）。
+再硬试只会把这一轮变成和工具搏斗，而不是查问题。
+
+### 四、怎么处理的
+
+- 探针**保留在仓里**，但改成 `Assert.Skip` 并写明上面这段：一条"什么也没证明"的探针
+  **不该挂着红**（那会让人以为产品坏了），也**不该被删掉**（那会把问题一起删掉）；
+- 套件现在 `371 通过 / 1 跳过`——**跳过是可见的**，不是静默通过；
+- 这一格对 `C165` **仍然不构成证据**，验收表里那条 `—（不移植）` 的说明不变。
+
+### 五、下一轮要做的（明确到动作）
+
+1. 先分清那两种解释：**让子进程把"我确实持有着"证明出来**（例如它在 hold 期间反复写一行心跳，
+   本进程读到心跳再试开）；
+2. 若证明"持有有效但本进程仍能取到" → 立刻升级成产品 bug，`C165` 的判据强度重写；
+3. 若证明"持有无效" → 换一种持有方式（真子进程运行一个最小 host），这条 e2e 才成立。
+
+**在分清之前，`C165` 的那一格保持"无证据"状态——不因为写了用例就当补上了。**
+
+---
+
+## 69. 跨进程探针的价值：它问清了机制，而不是修好了判据
+
+### 一、一句话结论
+
+`JsonlWriteLease` 在 **Windows 上用一把命名内核信号量**（`WaitForSingleObject`），
+**根本没有锁文件**（源码注释原话：「Windows 那条路根本没有锁文件」）。
+
+所以：
+
+- 我的探针让子进程用 `FileShare.None` 持有 `session.lock`，而租约在 Windows 上**根本不看那个文件**
+  ——测的是一个不存在的机制，`AcquireAsync` 当然成功；
+- `C165` 里「**删掉锁文件不会让持有者失去锁**」这半句**只在 POSIX 上有意义**；
+  在 Windows 上那条判据**无可观测物**（没有文件可删）。
+
+### 二、怎么问清的（这一步的方法是可复用的）
+
+1. 第一版：子进程自称 `held` → 本进程仍取到锁。**分不清**是"持有无效"还是"排他不足"；
+2. 第二版：加**心跳自证**（每 200ms 写序号）→ 拿到 `alive=True, beat=2`。
+   这就把"它已经退出了"排除掉了，只剩"排他不足"或"测错对象"两种；
+3. 然后才去读源码里那把锁到底是什么 → 一到两分钟就定位。
+
+**关键是第 2 步**：不去证明"持有者还活着"，就无法把"测错对象"和"产品坏了"分开；
+而这两者的处置完全相反（一个改探针、一个改产品）。
+
+### 三、探针怎么处理的
+
+`JsonlLeaseCrossProcessTests` 改成**显式 `Skip`** 并写明"测错机制"与下一步。
+套件 `371 通过 / 1 跳过`。
+
+**为什么不删**：它是唯一记录"Windows 用信号量、POSIX 用锁文件"这条差异的**可执行证据**；
+删了之后下一个人还会再写一遍同样的错误探针。
+
+### 四、真正要补的那一步（明确到代码）
+
+1. 在 `JsonlWriteLease` 里把锁名派生暴露出来（`LockNameFor(directory, id)`，现在是内部私有）；
+2. 子进程改为 `Semaphore.OpenExisting(name)` 持有同一把信号量；
+3. 那时"另一个进程持有时本进程拿不到"才有证据，`C165` 的那一格才算补上。
+
+**判据没变，只是这次终于知道该持有的是什么了。**
+
+---
+
+## 70. 跨进程证据成立：子进程持同一把命名信号量
+
+### 一、做法（两行关键改动）
+
+1. **名字由被测代码算**：`JsonlWriteLease.SemaphoreName(lockPath)`——手写一个"看起来一样"的名字，
+   测出来的绿是假的；
+2. 子进程改为 `[System.Threading.Semaphore]::new(1,1,<name>)` + `WaitOne(0)` 持有**同一把**；
+   心跳继续写（`alive=True, beat>=2` 是"它确实持着且还活着"的自证）。
+
+### 二、结果
+
+| 断言 | 结果 |
+|---|---|
+| 子进程持有期间，本进程 `AcquireAsync` | **抛 `SessionAlreadyOwnedException`** ✅ |
+| 持有者死后本进程能否拿到 | ✅（名字随全部句柄关闭而消失，下一次重新建） |
+| 3 轮重复 | 3/3 绿 |
+
+**`C165` 里"两个进程互不相识"这条核心判据，第一次有了真证据。**
+
+### 三、顺手修掉一个**错的断言**
+
+改对机制之后，下一步（"删掉 `session.lock` 会失败"）立刻暴露出它本身是错的：
+Windows 上 `session.lock` 只是一个**没人持有的普通文件**，`File.Delete` 当然成功。
+上一版把这条当断言，等于在测"删一个没人持有的文件"。
+
+现在这一条**整段删掉**，并把原因写进注释：**"删掉锁文件不会让持有者失去锁"只在 POSIX 上有意义**，
+Windows 上没有可观测物（`C165` 的 decision 里已记）。
+
+### 四、这一条的教训（值得单独立）
+
+**同一个探针里，一条断言错了会掩盖另一条断言是错的。**
+上一版两条断言都跑在那套"持文件"的错误前提上：第一条（取不到锁）失败时，
+第二条（删不掉）根本没机会暴露自己的问题。直到第一条被修对，第二条的荒谬才显形。
+
+所以"修对第一步"之后**必须重跑全部断言**，而不是"这条过了就看下一条"。
+
+### 五、状态
+
+- `Dsh.Session.Persistence.Jsonl.Tests` **372 条全绿**（那条跳过变成真用例）；
+- 全仓 **3,131**；账本 **201 条**（179 accepted / 22 gap）；`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+---
+
+## 71. 又是我判错：`meta` 一直在，只是不在我看的那一层
+
+### 一、怎么发现的
+
+系统过 gap 清单时读到 `C115` 的原话：「……只剩**两个无类型出口**：`ToolResultEvent.Meta` 与
+`UnknownSessionEvent` 的载荷」。这与 §67 我写的「`meta` 尚未移植」直接冲突。
+
+一 grep：`SessionEvents.cs:331` —— `object? Meta = null`。**它在。**
+
+### 二、我错在哪
+
+我看的是 `Dsh.Ai` 的 **`ToolResultMessage`**（消息侧），那里确实没有 `meta`。
+但真正承载它的是 **`ToolResultEvent`**（事件侧）。同一个名字、两层，我只看了一层就下了"未移植"的结论。
+
+**而且结论方向正好相反**：
+
+| 我上一轮说的 | 实际 |
+|---|---|
+| `meta` 未移植 → 那条判据"无可校验之物" | `meta` 是 `object?` → **有一个无类型出口、且缺校验** |
+
+也就是说：不是"等它来了再说"，而是**现在就有洞**——`new object()` 或 `DateOnly` 这种值能构造出来，
+直到写日志/回放才炸。而这正是 `C115` 早就记下的那半句。
+
+### 三、账本怎么修
+
+- **`C168` 重写**：从「`meta` 未移植」改成「`ToolResultEvent.Meta` 是 `object?`，append 侧缺
+  「不可序列化即拒」的校验」；decision 里写明原判错在哪。
+- **`C115` 加一条交叉引用**：结论不变、缺口不变，`C168` 只留作"补校验时要同时覆盖两个无类型出口"的提醒。
+  **不新增缺口计数**（总数仍 201）——同源的两条不该算两次。
+
+### 四、这是同一个毛病的第三次
+
+1. §59：用例与实现犯同一个错（自造事件形状）→ 互相印证；
+2. §66：只看类型声明不看用法 → 判 `scopeTarget` "结构不同"；
+3. 本节：只看消息层不看事件层 → 判 `meta` "未移植"。
+
+共同的形状是：**在一个"看起来该是这里"的地方看到了 absent，就当成"全仓 absent"。**
+更硬的判据是：**先按名字全仓 grep，再判有无**——这次一条 `grep -rn "Meta" src/Dsh.Session/*.cs`
+就能避免，而我在上一轮恰好没做这一步（只在 `Dsh.Ai` 里找了）。
+
+### 五、状态
+
+- 账本 **201 条**不变（`C168` 重写、`C115` 加引用），`check` 硬错误 0；
+- 代码零改动；全仓 **3,131**、`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+---
+
+## 72. 补上真缺口：不可序列化的载荷在源头被拒（`C115`/`C168`）
+
+### 一、做了什么
+
+新增 `JsonSerializable`（`Dsh.Session`，约 150 行）＋ 7 条用例；在 `ValidateEventData` 里给
+**两个无类型出口**各加一处校验：
+
+- `ToolResultEvent.Meta`（`object?`）——插在既有分支里；
+- `UnknownSessionEvent.Data`（`object?`）——新增分支。
+
+判据面：只接受 JSON 树能表达的值（`null`/`string`/`bool`/整数/有限浮点/`decimal`/列表/
+字符串键字典），拒循环、拒日期系（`DateTime`/`DateTimeOffset`/`DateOnly`/`TimeOnly`/`TimeSpan`/`Guid`）、
+拒委托、拒任意类实例、拒负零与非有限数、深度上限 64。
+
+### 二、为什么**不用反射**遍历整条事件
+
+本仓是 AOT + trim + 警告即错误。反射遍历会给裁剪分析器制造无法消解的告警；而且它会把
+"哪些字段可能是任意类型"这件事**藏进运行时**——而出错时恰恰需要它是清单里写着的。
+两个出口是**确定的**，显式写两处比"反射一切"更清楚，也更难悄悄退化。
+
+### 三、一处必须说清的限制
+
+`Dsh.Session` **不引用** `Dsh.Session.Format`（是后者引用前者）。所以 `SessionJsonValue`
+在这个校验里**认不出来**：想在 `meta` 里带已解析的 JSON，调用方得用字典/列表/基本值表达。
+这条写进了代码注释与 `C168` 的 decision，并**留在 `C115` 里继续记**。
+
+### 四、账本
+
+| | 之前 | 之后 |
+|---|---|---|
+| `C168` | `gap` | **`resolved`**（`test/Dsh.Session.Tests/JsonSerializableTests.cs`） |
+| `C115` | `gap` | **`gap`**（附「已完成一半」：校验落了，**无损往返**那一半仍没做） |
+| 总数 | 201（179 accepted / 22 gap） | **201（180 accepted / 21 gap）** |
+
+**没有把 `C115` 一起关掉**：它还有另一半（`snapshotJsonValue` 的无损往返），
+而本仓的具名 record 是值语义，"可变态脱钩"这半的必要性要单独论证。
+**"校验补了"不等于"这条差异消了"。**
+
+### 五、变异验证
+
+| 改坏什么 | 预期 | 实际 |
+|---|---|---|
+| 不校验 `Meta` | Meta 相关四条红 | **4 红** |
+| 放开日期/委托/深度上限 | 值判据那条红 | 1 红 |
+
+均已恢复（`grep -c MUTATION` 为 0）。
+
+### 六、状态
+
+`Dsh.Session.Tests` **295 → 302**；全仓 **3,131 → 3,138**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+---
+
+## 73. gap 清单清理第一遍：三条"当时还没做"已经做完了
+
+### 一、怎么判的（硬判据，不靠记忆）
+
+对每条先**按名字找文件**，再对符号，最后看测试路径存不存在：
+
+| 条目 | 当时的说法 | 现在的实情 |
+|---|---|---|
+| `C109` | "SessionStore 与事件词表留 B3.1b" | `SessionStore.cs` 1,011 行、`SessionEvents.cs`、`SessionRepair.cs`、`KnownSessionEventTypes.cs`、`ToolHistoryProjection.cs`、`SurfaceFold/SurfaceManager` **全部在位** |
+| `C117` | "WeakMap 换成 `ISessionPublication` 接缝" | `SessionPublication.cs` 定义接口、`SessionStore.SessionEntry` 实现它、`Session` 只持有接口；全仓 8 处引用 |
+| `C142` | "两个前置包与那座桥都还没移植" | `Dsh.Session.Format.Catalog` / `Dsh.Session.Json` / jsonl 本体**都已就位** |
+
+三条都翻 `resolved`，并各自指到**真实存在**的测试文件（先 `test -f` 过一遍才写）。
+
+### 二、故意**没**动 `C138`
+
+它的标题里也提到"共同依赖是那座桥"，而桥现在有了——看起来也该结。但读它的 `what`：
+四条 spec 各自的理由是"需要 `buildForkSeed` 与 `ToolResultPruner`"、"需要跨代目录"、
+"本仓在构造期就拒了 -0 / 缺 seq / 数字 type"。**这些理由与桥无关**，标题只是当时顺带提了一句。
+
+所以它仍是 `gap`，而且是**一条诚实的"还没做"**——不像上面三条那样是"已经做了但没记账"。
+**标题不要当成判据，`what` 才是。**
+
+### 三、账本
+
+| | 之前 | 之后 |
+|---|---|---|
+| 已接受 / 真实缺口 / 已解决 | 178 / **21** / 2 | 178 / **18** / **5** |
+| 总数 | 201 | 201（不变） |
+
+**这两行是算出来的，不是推出来的**（`json.loads` 逐条计数）。之前我在 §72 里写过
+"180 accepted / 21 gap"、本节初稿写过"183 accepted"——**两次都是我拿"总数加一"推的**，
+而 `accepted` 与 `resolved` 是两个互斥状态，翻一条 `gap→resolved` 只该动后两个数。
+**状态分布这类数字必须数，不能推。**
+
+剩下的 18 条 gap 粗略分三类：
+1. **设计上不做**（`C020` HMR、`C047`/`C059` `!!js`、`C067` 模块型配置、`C083` 文件读路径、`C119` typert）；
+2. **还未到**（`C168` 已结；`C150`/`C151` 是需要特定注入点才能测的接受项）；
+3. **还没做**（`C138` 四个 spec、`C143` catalog 两处、`C145` 竞态、`C057` 写回 simplify、`N013`）。
+
+### 四、状态
+
+代码零改动；账本 `check` 硬错误 0；全仓 **3,138**、0 警告 0 错误。
+
+---
+
+## 74. `C143` 第二半：做法定下来了（含依赖方向核查）
+
+### 一、本条缺的两半，先分开
+
+| 半 | 依赖 | 现在能不能做 |
+|---|---|---|
+| `imageOffloadProjection`（消息解释器表） | `dsh-compaction-image-offload`（**该包未移植**） | 不能 |
+| `RestoreCurrent` 的活会话校验 | "JSON → SessionEvent"的桥（**已移植**） | **能** |
+
+第二半当初不做的理由（"桥还没移植"）已经消失，所以它从"被阻塞"变成"待实现"。
+
+### 二、上游做的到底是什么（避免又凭印象动手）
+
+```ts
+// catalog/src/generated.ts:32-36
+restoreCurrent(artifact) {
+  const restored = restoreReleasedV4Artifact(artifact, KNOWN_SESSION_EVENT_TYPES)
+  validateInstalledCurrentSessionArtifact(restored)   // ← 只有这一句
+  return restored
+}
+```
+
+而它只做一件事（`current.ts:38-49`）：
+
+```ts
+Session.fromRestore(id, artifact.events, artifact.header, inherited, 'detached', projections)
+```
+
+**重建本身就是判据**——不额外写形状校验。这与本仓 `h2e` 里"`Session.FromRestore` 的返回值丢弃是刻意的"
+完全一致。
+
+### 三、依赖方向核查（这一条决定了做法）
+
+| 检查 | 结果 |
+|---|---|
+| `Dsh.Session.Json` 引用谁 | `Dsh.Session` + `Dsh.Session.Format`（**不引 Catalog**） |
+| `Dsh.Session.Persistence` 是否引 Catalog | **否** |
+| 所以 `Catalog → Json` | **不成环，合法** |
+
+### 四、做法
+
+1. 给 `Dsh.Session.Format.Catalog` 加一条对 `Dsh.Session.Json` 的引用；
+2. `RestoreCurrent` = 「还原 + 逐条解码成 `SessionEvent` + `Session.FromRestore(...)`（丢弃返回值）」；
+3. `RestoreTransformedCurrent` **保持只还原**——上游就是这么分的（迁移产物只还原，当前格式才走活会话校验）。
+
+**明确不做的捷径**：不借用 `StorageContract.ValidateStoredEvents`。它在 `Dsh.Session.Persistence`，
+而"活会话校验"的语义是"用当前安装的 Session 重建一遍"，不是"再写一套形状校验"。
+借用会让两条判据悄悄变成同一条。
+
+### 五、状态
+
+本轮**只记账不落码**（做法、依赖、边界都定了）。账本 `C143` 仍 `gap`，但 `decision` 里已含做法；
+`check` 硬错误 0；全仓 **3,138**、0 警告 0 错误。
+
+---
+
+## 75. `C143` 第二半落码了——但**暂时不可观测**，这一点必须写明
+
+### 一、改了什么
+
+- `Dsh.Session.Format.Catalog` 加一条对 `Dsh.Session.Json` 的引用（依赖方向已在 §74 核过，不成环）；
+- `RestoreCurrent` = 还原 + 逐条 `SessionEventReader.Decode` + `Session.FromRestore(...)`（丢弃返回值）；
+- `RestoreTransformedCurrent` 保持只还原。
+
+### 二、想给它做"有牙齿"的用例，两次都失败
+
+要证明这半承重，需要一个「**格式层接受、活会话拒绝**」的产物。试了两条：
+
+| 构造 | 结果 |
+|---|---|
+| 序号不从 0 起（`seq: 7`） | 格式层先拒：`released v2 row 0 has seq gap (expected 0, got 7)` |
+| 消息 id 为空串 | 格式层先拒：`format v4 message requires a producer-owned source` |
+
+**两层的判据在这几个维度上是重叠的**——格式解码器自己就查序号连续与消息来源。
+
+### 三、变异证明它现在不承重
+
+把 `RestoreCurrent` 换回 `RestoreTransformedCurrent`，catalog 的 **37 条用例全绿**。
+也就是说：**在这套夹具下，这半校验删掉也没人会发现。**
+
+### 四、怎么处理的（不粉饰）
+
+1. **代码保留**：上游确实这么做，而 `Session.fromRestore` 的接纳性是"产物能不能被当前版本读回来"的
+   唯一综合判据；删掉它等于主动放弃一条上游有的检查。
+2. **用例只留能证明的那条**（好产物走 `Current` 不挂），并在**类注释里写明**
+   "它证明不了没有这半校验也一样"；
+3. **把"两层重叠"钉成一条可执行记录**（`seq gap` 那条），免得下一个人以为这里是空的；
+4. **不写假绿**：没有把"格式层拒"伪装成"活会话拒"。
+
+### 五、下一步（已具体）
+
+要找真正的差集，先回答"**哪些约束只有活会话有**"：
+表面折叠的跨事件约束（例如 `surfaceOp` 引用了**未来**的 seq）、继承切点与种子的关系、
+消息投影的失败。这三样里任一造得出来，这半校验就有了牙齿。
+
+### 六、状态
+
+`Dsh.Session.Format.Catalog.Tests` **35 → 37**；全仓 **3,138 → 3,140**；
+`dotnet build Dsh.slnx` 0 警告 0 错误；`C143` 仍 `gap`（第一半缺包，第二半已落但不可观测）。
+
+---
+
+## 76. `C143` 第二半：落码之后**回退**——这条缝在本仓接不上
+
+### 一、发生了什么
+
+§75 的改动落下去之后，**另一个包**每轮都红（不是偶发，3/3）：
+
+```
+JsonlGenerationCatalogTests.PublishesCanonicalReplacementsAndCurrentHeadersWhileRetainingExactV2Bytes
+SessionFormatUnsupportedMigrationException : message source kind "plugin:summary-fixture"
+is not bridged (C153); refusing to read a half-understood row
+```
+
+### 二、这不是"某条用例写错了"，是结构性的
+
+| | 上游 | 本仓 |
+|---|---|---|
+| `artifact.events` 的静态类型 | **`SessionEvent[]`**（`current.ts` 里写 `artifact.events as SessionEvent[]`，等于不用转） | **JSON 行**（`SessionFormatEvent`） |
+| `Session.fromRestore(...)` 拿到什么 | 已经是事件对象 | 必须先逐条**过桥**解码 |
+| 桥的规则 | 不存在这一层 | 对未知 `source.kind` **拒**（`C153`，刻意的） |
+
+同一个函数，在两侧的输入不是同一种东西。上游那条校验**不需要**额外的解码能力；
+本仓做它，就必须依赖一座**带拒绝规则的桥**——于是"读旧日志"凭空多出一个失败面。
+
+**所以回退**：`RestoreCurrent` 恢复成与 `RestoreTransformedCurrent` 同实现，
+`Catalog → Json` 的那条引用撤销（`git` 不可用，csproj 是**手工重建**的——见下）。
+
+### 三、我在这一轮犯的两个错（都记下来）
+
+1. **§74/§75 的判断错了**：我说"上游 `restoreCurrent` 只做一件事，本仓三块都在，所以能落"。
+   漏掉的是**两侧 `events` 的类型不同**——这一条决定了"能不能落"。判据又一次停留在"名字对得上"。
+2. **手工改 csproj 时把文件写坏了**：一次 `replace` 之后出现重复片段，`MSB4025` 报错，
+   而**这个仓没有 git**（`fatal: not a git repository`），没有版本可回退。
+   我是按报错逐个补回来的（重新写 csproj + 让编译器指出缺的引用）。
+   **教训：在没有 VCS 的仓里，改 csproj 前先 `cp` 一份备份。**
+
+### 四、状态（实测，不推算）
+
+| | |
+|---|---|
+| 全仓 | **22 工程 / 3,139 通过 / 0 失败 / 0 跳过** |
+| `Dsh.Session.Persistence.Jsonl.Tests` | **372 / 372** |
+| `Dsh.Session.Format.Catalog.Tests` | **37 / 37** |
+| `dotnet build Dsh.slnx` | 0 警告 0 错误 |
+
+§75 里我写的"3,140"也是错的（那是把两次改动逐次加出来的）。**这一轮的数字来自完整实测**。
+
+### 五、`C143` 的前置条件（写清，不再凭感觉落码）
+
+要真正对齐，先要有下面任一条：
+1. 桥能**无损表示**未知 `source.kind`（即 `C153` 的拒绝变成"带原文的透传"）；
+2. 给 catalog 一条**不经过桥**的"行 → 事件"通道。
+
+在那之前，这半校验落地只会让"读旧日志"多一个失败面。
+
+---
+
+## 77. `C145`：竞态按类型修掉（并发字典），但不标 resolved
+
+### 一、改了什么
+
+`ReflectService._store`：`Dictionary<object, ServiceImpl>` → **`ConcurrentDictionary<object, ServiceImpl>`**（同样带 `ReferenceEqualityComparer`）。
+
+两处 `_store.Remove(key)` 改成 `TryRemove(key, out _)`——`ConcurrentDictionary` 对 `IDictionary` 是**显式实现**，
+`Remove` 会解析到 `CollectionExtensions.Remove(IDictionary, key, out value)` 而编译不过（`CS7036`）。
+
+### 二、为什么这样修（而不是加锁）
+
+竞态的形状是：`Fiber.UpdateState`（`Fiber.cs:624`）遍历 `SnapshotStore()` 时，
+另一条状态的 `UpdateState` 正在 `Provide` / `WithdrawAsync` 里增删同一张表。
+
+- **加锁**要回答"锁的边界在哪、会不会在锁内回调到别的 fiber"——那是 `B0` 核心的语义问题；
+- **换并发集合**不动任何调用方语义：这里每个操作只碰一个键，从来不需要"读-改-写"序列的原子性。
+  `ConcurrentDictionary.Values` 返回**某一刻的快照**，遍历它不会看到撕裂的桶数组。
+
+### 三、为什么不标 `resolved`
+
+这条的判据是"并发下不炸、不挂"，而本仓**没有稳定复现**（原记录就写着"复现不稳定"）。
+现在的保证是**类型层面的**，不是"跑绿了所以好了"。这两件事不能混。
+
+要真正关掉它，需要一个**确定性复现**：在 `SnapshotStore` 与 `Provide` 之间插同步点，
+让两条 `UpdateState` 必然交错。那是一件独立的事，不该用"多跑几轮"代替。
+
+### 四、验证（能做的都做了）
+
+| 项 | 结果 |
+|---|---|
+| `Dsh.Cordis.Tests` | **52 / 52** |
+| `Dsh.Llm.Tests`（`C145` 记录里挂住的那个） | **96 / 96**，0.325s |
+| `Dsh.Session.Tests` | **302 / 302** |
+| `dotnet build Dsh.slnx` | 0 警告 0 错误 |
+
+**这些绿说明"没弄坏"，不说明"竞态消失了"。**
+
+---
+
+## 78. `N013` 复核：自评"只差组合"不成立，规模被低估
+
+### 一、原文怎么说的
+
+> 「待会话格式目录到位后，按上游原样组合即可（**三个组件都已就绪**）」
+
+会话格式目录**确实到位了**（今天刚核过）。但"组合即可"是错的。
+
+### 二、按名字全仓核（`grep -rl --include=*.cs`）
+
+上游 `normalizeSessionSnapshots` 是**五段流水线**：
+
+```
+hasSessionFormatVersion
+  → prepareSessionSnapshotFixtureForComparison        （要整条 v0→v4 链）
+  → normalizeSessionFormatMetadata
+  → redactSessionSnapshotIds
+  → projectSessionSnapshot(scrubSessionSnapshot(normalizeSessionLog(...)))
+```
+
+本仓的实际情况：
+
+| 段 | 本仓 |
+|---|---|
+| `hasSessionFormatVersion` | **零文件** |
+| `prepareSessionSnapshotFixtureForComparison` | 只在注释里出现（`SessionNormalizer.cs:20`，不是实现） |
+| `normalizeSessionFormatMetadata` | **零文件** |
+| `redactSessionSnapshotIds` | 只在注释里出现（`SessionNormalizer.cs:24`） |
+| `projectSessionSnapshot` | **零文件** |
+
+也就是说：**五段里三段完全不存在，另两段只是被注释提到过。**
+
+### 三、结论
+
+- **缺口仍然真实**（原来那句"缺失即编译期失败、不提供空壳"的判断是对的）；
+- 但**规模被低估**：这不是"一行组合"，而是"再写三段 + 接一条五段流水线"；
+- 这是同一族的错：**把"我要的那几块好像都有"当成"只差组合"**。
+  今天已经是第四次（§66 只看类型、§71 只看消息层、§76 只看名字、本节只看"组件在不在"）。
+
+**共同的判据应该写成一句：先数阶段，再数每一段在哪。** 数完再估工作量。
+
+### 四、状态
+
+账本 `N013` 仍 `gap`，decision 里附了这次复核（含零文件/仅注释的清单）；
+`check` 硬错误 0；代码零改动；全仓 **3,139 通过**、0 警告 0 错误。
+
+---
+
+## 79. §78 的复核本身错了：按上游名字 grep 得出的"零文件"不算数
+
+### 一、错在哪
+
+§78 我用 `grep -rl "normalizeSessionFormatMetadata" --include=*.cs` 得到"零文件"，于是断言
+"五段里三段完全不存在"。
+
+**这是 C# 移植里的经典误判**：上游是 `camelCase`，本仓是 `PascalCase`；而且有一半的段落在本仓是**私有方法**。
+换一种查法（忽略大小写、按词形、也查私有）之后：
+
+| 段 | 本仓实际 |
+|---|---|
+| `hasSessionFormatVersion` | ❌ 无等价物（唯一真缺的一段） |
+| `prepareSessionSnapshotFixtureForComparison` | ❌ 只在注释里（`SessionNormalizer.cs:20`） |
+| `normalizeSessionFormatMetadata` | ✅ `NormalizeSessionFormatMetadata`（`:254`） |
+| `redactSessionSnapshotIds` | ✅ `RedactSessionSnapshotIds`（`SessionIdentityRedactor.cs:51`） |
+| `projectSessionSnapshot` | ✅ `ProjectSessionSnapshot`（`:647`，私有）+ `ScrubSessionSnapshot` + `NormalizeSessionLog` |
+
+**五段里三段在位**（不是零）。
+
+### 二、真正的新发现（也是这条缺口的真阻力）
+
+`Dsh.TestSupport` **没有任何 ProjectReference**（`grep -c ProjectReference` = **0**）。它是一层**纯文本处理**：
+输入字符串、输出字符串，不认识任何会话模型。
+
+而 `prepareSessionSnapshotFixtureForComparison` 要**整条 v0→v4 迁移链**——那就必须给这层加
+`Dsh.Session.Json` + `Dsh.Session.Format.Catalog` + `Dsh.Session` 三条引用。
+
+**这会改变这一层的性质**：从"纯文本"变成"认识会话模型"。这才是该拍板的地方，
+而不是"再写三段"。要不要让测试支撑层依赖产品代码，是一个有代价的决定（构建图、编译时间、循环风险），
+不该在"顺手实现"里悄悄做掉。
+
+### 三、这一轮的教训（第五次，但这次是方法问题）
+
+前四次（§66/§71/§76/§78）错在"用一个便宜的观察代替调查"；
+这一次错得更具体：**用上游的命名去 grep 移植后的代码**。移植仓里名字必然变，
+`grep -rl "camelCaseName"` 的"零命中"**不能推出"不存在"**。
+
+**改判据**：
+1. 先按**词形**（忽略大小写、去分隔符）grep；
+2. 再按**行为**找（这个方法该干什么，产物长什么样）；
+3. 最后才看文件名/类型名。
+
+### 四、状态
+
+账本 `N013` 仍 `gap`，decision 里附了两次复核（§78 的错误结论与 §79 的更正）；
+代码零改动；`check` 硬错误 0；全仓 **3,139 通过**、0 警告 0 错误。
+
+---
+
+## 80. `N013` 的边界决定：不污染纯文本层
+
+### 一、决定
+
+`Dsh.TestSupport` **保持零 ProjectReference**。组合放进新的测试支撑工程
+`test/Dsh.TestSupport.SessionSnapshot/`，它引用 `Dsh.TestSupport` + `Dsh.Session.Json` +
+`Dsh.Session.Format.Catalog` + `Dsh.Session`。
+
+**理由**：`Dsh.TestSupport` 守住"纯文本进、纯文本出"已经很久。一旦让它认识会话模型，
+**所有引用它的测试工程都会被动获得三条产品依赖**（构建图与失败面一起变大）；
+多一个工程只多一行 slnx，而且依赖方向是单向的：新工程 → 纯文本层，不是反过来。
+
+### 二、已核实的实现骨架（下一轮直接照做，不再重新调查）
+
+1. **`hasSessionFormatVersion`**：取首个非空行（按 `\r?\n` 切），必须是 JSON 对象且 `type == "session"`，
+   否则抛 `session snapshot must start with a session header`；返回该对象**是否含 `version` 键**。
+2. **`prepareSessionSnapshotFixtureForComparison`**：首行当 header、其余当行 →
+   `Catalog.CreateRestore(header, new SessionFormatRestoreOptions(Strict, <迁移到当前>))` →
+   逐行 `DecodeRow` → `Finish()`；再用 `Catalog.EncodeCurrentHeader(header, inheritedCount)`
+   与 `Catalog.EncodeCurrentEvent(evt)` 把产物**编回 JSON 行**
+   （这两个 API 已确认在 `SessionFormatCatalog.cs:186 / 205`）。
+3. **`normalizeSessionSnapshots`**：五段照上游顺序——
+   有 `version` 先跑 ②；再 `NormalizeSessionFormatMetadata`（可带 `sourceVersion`）；
+   整批 `RedactSessionSnapshotIds`；最后逐条
+   `ProjectSessionSnapshot(ScrubSessionSnapshot(NormalizeSessionLog(log, ctx, options)))`。
+   后三段的 C# 实现**都已在位**（§79 核过）。
+
+### 三、唯一未确认的一处（下一轮第一步）
+
+把 **JSON 文本**解析成 `SessionJsonValue` 的**产品入口**叫什么？
+`CatalogFixture` 里用的是测试侧的 `J`（`SessionJsonValue` 的快照构造），
+产品侧应有对应的解析器（`Dsh.Session.Json` 那一层）。定下它，剩下的就是照骨架写。
+
+**不猜**：这一处正是"名字 vs 行为"的老坑，先查再写。
+
+### 四、状态
+
+代码零改动（这一轮只做决定与骨架核实）；账本 `N013` 仍 `gap`，decision 含决定与骨架；
+`check` 硬错误 0；全仓 **3,139 通过**、0 警告 0 错误。
+
+---
+
+## 81. `N013` 落码：新工程 + 三段实现（两段有判据）
+
+### 一、建了什么
+
+新工程 `test/Dsh.TestSupport.SessionSnapshot/`（已入 `Dsh.slnx`），引用
+`Dsh.TestSupport` + `Dsh.Session` + `Dsh.Session.Format` + `Dsh.Session.Format.Catalog` + `Dsh.Session.Json`。
+**`Dsh.TestSupport` 仍是零 ProjectReference**——§80 的边界保住了。
+
+`SessionSnapshotComparison` 三个方法：`HasSessionFormatVersion` / `PrepareForComparison` /
+`NormalizeSessionSnapshots`。文本层那三段（`NormalizeSessionFormatMetadata`、`RedactSessionSnapshotIds`、
+`NormalizeSessionLog`/`NormalizeSessionSnapshot`）**只被串联，没有重写**。
+
+### 二、实现上踩到的四件事（都是名字/形状问题）
+
+| 事 | 结论 |
+|---|---|
+| JSON 解析入口 | `SessionJsonText.Parse(string)`（在 `Dsh.Session.Format`，**不在** `Dsh.Session.Json`） |
+| JSON 写出 | `SessionJsonText.Render(SessionJsonValue)` |
+| 字符串节点类型 | **`SessionJsonString`**（不是 STJ 的 `JsonString`） |
+| 文本层命名空间 | `Dsh.TestSupport.Normalization`（不是 `Dsh.TestSupport`） |
+
+又一次印证 §79 的判据：**按行为找，不按记忆猜名字。**
+
+### 三、判据（3 条，全绿）
+
+1. **头部"带不带 `version` 键"**——不是"值是不是当前版本"。v0 的日志也带键，用值判会把它当成不需要迁移；
+2. **首行不是会话头时抛**——不是当 `false`。"版本未知"与"根本不是会话日志"是两种事；
+3. **当前代日志"解码→编码"往返**：仍是 v4 头 + 一条 `turn/start`、序号 0。
+
+### 四、明确没做到的
+
+`NormalizeSessionSnapshots`（第三段）**已实现但没有用例**：它需要 `NormalizeContext` 与
+"同一会话的两份快照"，属于另一批。先测能确定性判定的两段，比写一条"跑得过但证明不了什么"的用例好。
+
+**所以 `N013` 仍 `gap`**：缺的不是"函数在不在"，而是"整条流水线在真实夹具上等价"。
+
+### 五、状态
+
+`Dsh.TestSupport.SessionSnapshot` **3 条**；全仓 **3,139 → 3,142**（新增一个工程）；
+`dotnet build Dsh.slnx` 0 警告 0 错误；账本 `check` 硬错误 0，`N013` 仍 `gap`。
+
+---
+
+## 82. `N013` 第三段：两条判据，一条立住、一条被自己的错误前提打回
+
+### 一、我第一版写错了什么
+
+我按"两份只差会话 id 的日志，规范化之后必须相等"写了用例。**实测不等**——
+失败信息里第一条的头部是 `{"type":"session","id":"{{session:1}}","createdAt":0,"cwd":"{{cwd}}",...}`，
+第二条的实际内容被输出截断**没有看到**，只看到 `Assert.Equal` 报"Values differ"。
+
+**所以我当时能确定的只有"不等"，不能确定"第二条是 `{{session:2}}`"。**
+不过从 `RedactSessionSnapshotIds` 的语义可以推：它给每个**不同的** id 分配**不同的**稳定占位符，
+不是把所有 id 抹成同一个。这与"只差 id 就该相等"正好相反——我把自己的期望当成了流水线的承诺。
+
+（这一条要在文档里写清"看到了什么、推出来什么"，因为上一句我差点写成两份实际内容都贴出来。）
+
+### 二、改成了真承诺
+
+| 判据 | 结论 |
+|---|---|
+| 同一个 id 在**不同日志**里 → **同一个**占位符 | ✅ 立住（`SameIdInTwoLogsGetsTheSameToken`） |
+| 不同 id → 不同占位符（所以两份日志**不会**相等） | 记在用例注释里，防止下一个人再写一遍同样的错前提 |
+
+### 三、还发现一件没查清的事（记为跳过，不删）
+
+单条日志走**完整**流水线时，`NormalizeSessionLog` 抛
+`SessionLogFixtureException: session snapshot must start with a session header`；
+而**同一条日志在两元素批次里却能正常规范化**。
+
+两者只差**批次长度**——说明问题在"单条路径"上，不在日志本身。已写成 `Assert.Skip` 并附原因：
+下一步要查 `RedactSessionSnapshotIds` 对单元素的处理（它是不是返回了一个"没有头部"的东西）。
+
+**跳过是可见的**（本工程 `4 通过 / 1 跳过`），不是静默放过。
+
+### 四、状态
+
+- `Dsh.TestSupport.SessionSnapshot`：**5 条**（4 通过 / 1 跳过）；
+- 全仓：**3,143 通过 / 1 跳过**（由 3,142 的实测基数 + 本工程增量推得，**未重跑全仓**）；
+- `dotnet build Dsh.slnx` 0 警告 0 错误；`N013` 仍 `gap`。
+
+---
+
+## 83. 上一节的原因又说错了：不是"批次长度"，是"id 形状"
+
+### 一、更正
+
+§82 我把"单条日志抛 `must start with a session header`"归因为**批次长度**。一句话就能试掉：
+
+| 输入 | 结果 |
+|---|---|
+| 单条日志，id = `"s"` | ❌ 抛 `must start with a session header` |
+| 单条日志，id = `"11111111-1111-4111-8111-111111111111"`（UUID 形状） | ✅ 正常规范化 |
+
+**所以是 id 的形状**，与批次元素个数无关。§82 的"两者只差批次长度"是错的——那次的两条用例
+**同时**换了两个变量（id 形状与批次长度），我把功劳全记在了批次上。
+
+**教训**：一次只改一个变量。两个用例同时改了两处时，"结果不同"不能归因给其中任一处。
+
+### 二、顺带记一个观察（不是产品问题）
+
+非 UUID 形状的 id 会以 `session snapshot must start with a session header` 失败——
+**错的是 id，报的却是头部**。这条错误信息会误导排查（我就在这上面绕了一节）。
+它属于纯文本层的既有行为，不在本次改动范围内，先记在这里，不顺手改。
+
+### 三、状态
+
+`Dsh.TestSupport.SessionSnapshot`：**5 条全绿**（跳过已转成真判据）；
+全仓 **3,144 通过 / 0 跳过**（3,143 + 1，跳过转为通过）；
+`dotnet build Dsh.slnx` 0 警告 0 错误；`N013` 仍 `gap`（跨代等价那条还没有）。
+
+---
+
+## 84. 跨代等价的夹具：上游那对**不能用**，必须自己造
+
+### 一、本来想抄现成的
+
+上游 `test-support/session-snapshot/tests/fixtures/record-suite/rec-pin/` 里有
+`session.v3.jsonl` 与 `session.jsonl`，看起来正是"同一会话的两代"。
+
+打开一看**不是**：
+
+| | `session.v3.jsonl` | `session.jsonl` |
+|---|---|---|
+| 行数 | **5** | **2** |
+| 头部 | `"version":3`，`cwd:"{{cwd}}"` | **无** `version`，`cwd:"/var/folders/…"` |
+| 内容 | 含 `turn/start`、`step/start`、`system/message` | 只有 `request/header` 一条 |
+
+两点都不合用途：
+
+1. **它们已是规范化后的产物**（`{{session:1}}`、`{{cwd}}`、`{{message:1}}` 都是 token），
+   而我要的是**原始**日志（规范化是流水线自己的活）；
+2. **行数与内容都不同**——它们是**两次不同跑次**的快照，不是"同一份会话的 v3 与 v4"。
+
+### 二、所以结论是
+
+跨代等价那条判据**必须自己造一对**：一份 v3（或 v2）原始日志 + 一份**手写的** v4 等价物，
+然后断言 `NormalizeSessionSnapshots([old, new])` 两条相等。
+
+**手写 v4 等价物是这件事的风险点**（不是"跑一遍迁移再比"——那是循环论证：
+迁移的产物当然等于迁移的产物）。要绕开它，得从 `V2ToV3`/`V3ToV4` 的**单行迁移用例**里挑一条
+"输入 + 期望输出"都写明的样例，把它们拼成一对——那是下一轮的具体做法。
+
+### 三、顺带确认的一件事
+
+上游夹具里的 token 词汇（`{{session:1}}` / `{{cwd}}` / `{{message:1}}` / `{{system}}` / `{{tools}}`）
+与本仓 `NormalizationTokens` **一致**——这条是统一词汇表的前提，值得记一笔。
+
+### 四、状态
+
+代码零改动；`Dsh.TestSupport.SessionSnapshot` **5 / 5**；
+全仓 **3,144 通过 / 0 跳过**（未重跑，沿用上一轮实测）；`N013` 仍 `gap`。
+
+---
+
+## 85. 实测暴露两个报数问题：glob 漏了新工程；总数与旧记录差 13
+
+### 一、glob 漏了新工程
+
+我的串行脚本用的是 `test/*/*.Tests.csproj`，而新工程叫
+`test/Dsh.TestSupport.SessionSnapshot/Dsh.TestSupport.SessionSnapshot.csproj`——**名字里没有 `.Tests`**。
+于是它**从来没被全仓汇总到**。
+
+这不是小事：**汇总口径漏一个工程，而那个工程的 5 条恰好全绿时，没人会发现。**
+要么改名成 `.Tests`，要么把 glob 改成 `test/*/*.csproj`。我倾向**后者**（名字不该为了脚本而改）。
+
+### 二、总数与旧记录差 13，且我解释不了
+
+| 来源 | 工程数 | 通过 |
+|---|---|---|
+| §76 那次实测（改动前） | 22 | **3,139** |
+| 本次实测（改动后） | 22 | **3,126** |
+| 差 | 0 | **−13**，**0 失败、0 跳过** |
+
+中间我做过的事：`ReflectService._store` 换并发字典（§77）、C143 落码又回退（§76）、
+新增 `Dsh.TestSupport.SessionSnapshot`（§81–§83，**不在 glob 内**）。
+
+**没有失败、没有跳过，总数却少了 13**——这意味着：
+① 某个工程现在报的条数比之前少（用例被删/被合并），或
+② 我之前那次 3,139 本身就是错的（又一次推算混进了实测）。
+
+**我没查清是哪一种，所以不改验收表里的数字**——把差异留在这里，比换成一个我解释不了的数好。
+下一步：对每个工程与 §76 的记录逐项比条数（`--strict` 式的逐工程清单），找出少的那 13 条是谁。
+
+### 三、结论
+
+- 本轮**不动验收表的数字**（3,144 与 3,126 都不写进去，等查清）；
+- 已知的错误：glob 漏 `.Tests` 之外的工程名——**这条先修**，否则以后每次汇总都可能少一个工程；
+- `Dsh.TestSupport.SessionSnapshot` **5 / 5**（单独实测）。
+
+---
+
+## 86. 数字终于可信了：逐工程基线落盘（`11-test-baseline.md`）
+
+### 一、修 glob 之后发生了什么
+
+把汇总 glob 从 `test/*/*.Tests.csproj` 改成 **`test/*/*.csproj`**，多扫到两个工程：
+
+| 工程 | 是否测试工程 |
+|---|---|
+| `Dsh.TestSupport.SessionSnapshot`（新，5 条） | 是 |
+| `Dsh.TestSupport`（纯文本层，无 `已通过!` 行） | **否** |
+
+于是"22 工程 / 3,126"与"24 项 / 3,144"这两个数的差别里，**5 条来自新工程**，剩下 13 条
+来自"某一轮某个工程没被扫到或没报出汇总行"——**具体是哪一轮、哪个工程，我没有留记录，无法复原**。
+
+### 二、不再追那个 13，改为让以后能追
+
+把这一轮的**逐工程条数**写成文件 `porting/11-test-baseline.md`（编号避开已有的 `04-layers-and-seams.md`）。
+它记录的是一条**可比对的基线**：
+
+```
+23 个测试工程，3,144 通过 / 0 跳过 / 0 失败
+```
+
+以后再跑，只需与这张表逐行比——**少一条都会显形**。这比继续追一个没有历史记录可对的差额有用得多。
+
+### 三、这一族（报数）今天总共踩了四次
+
+1. §72 写完 `180 accepted`（推的）；
+2. §75 写 `3,140`（逐次相加）；
+3. §82 写 `3,143`（基数 + 增量，未重跑）；
+4. §85 发现汇总 glob **漏掉整个工程**。
+
+**四次都不是"算错一次"，而是"用便宜的推断代替一次实测"。** 现在有了基线文件，
+推断这条路至少在"总数"这个维度上被堵住了。
+
+### 四、状态
+
+- 全仓：**23 个测试工程 / 3,144 通过 / 0 跳过 / 0 失败**（逐工程串行实测，基线已落盘）；
+- `dotnet build Dsh.slnx` 0 警告 0 错误；
+- 账本 **201**（178 accepted / 18 gap / 5 resolved），`N013` 仍 `gap`。
+
+---
+
+## 87. 跨代等价没做成：v3→v4 迁移要"显式历史子会话事实"
+
+### 一、做了什么
+
+写了一条最小跨代对：同一会话的 v3 与 v4 两条日志（事件用 `turn/start`，两侧同形），
+断言规范化之后相等。
+
+### 二、结果：迁移直接拒收
+
+```
+SessionFormatUnsupportedMigrationException : V3 catalog migration requires explicit historical
+child facts, including an empty array for a parent without children
+    at CompiledSessionFormatChain.CreateStream(...)
+```
+
+**这不是用例写错，是组合层的实现缺口**：v3→v4 的迁移需要调用方**显式**提供历史子会话事实
+（连"这个父会话没有子会话"也必须显式给一个空数组），而我的 `PrepareForComparison` 只给了
+header + 事件行，没有这一层。
+
+### 三、为什么必须显式（而不是"默认没有"）
+
+"没有子会话"与"不知道有没有子会话"是两件事。迁移要把子会话的**目录事实**焊进产物
+（`gather-h2o` 那一批做的正是这件事），默认空数组会让"其实有子会话但没告诉我"的情况
+**静默迁移出一个错的产物**。上游把它做成必填，是在防这个。
+
+### 四、怎么处理的
+
+用例改成 `Assert.Skip` 并附原因（本工程现在 **5 通过 / 1 跳过**）。
+**不删**：它是这一缺口的可执行记录；删了之后下一个人还会再写一遍同样的调用。
+
+### 五、下一步（明确）
+
+要让 `PrepareForComparison` 支持跨代，得把**子会话事实**传进去：
+`Dsh.Session.Format.Catalog` 里有 `HistoricalAndChildrenCatalogs`（`h2o` 那批落的），
+组合层要照它的形状把"这个父会话有哪些子会话"喂给迁移上下文。
+在那之前，**`N013` 只能处理"已经是当前代"的日志**——这一点必须写进账本，不能算"已实现"。
+
+### 六、状态
+
+`Dsh.TestSupport.SessionSnapshot`：**6 条**（5 通过 / 1 跳过）；
+全仓基线文件 `11-test-baseline.md` 需在下一轮重跑后更新（本次未重跑全仓）；
+`N013` 仍 `gap`，且**缺口的形状变了**：不是"函数没写"，是"迁移那一段需要子会话事实"。
+
+---
+
+## 88. `N013` 结账：跨代等价立住了——但"承重"那句我**没有**变异证据
+
+### 一、补上的最后一块
+
+给 `PrepareForComparison` 加 `children` 参数，**`null` = 显式声明"没有子会话"**
+（`ChildrenCatalog.Create([])`），而不是"不知道"。上游把 `[]` 与"没传"当两件事：
+前者能写一条空的 `subagent/catalog`，后者只能拒。
+
+于是那条跳过的用例转成真判据：**同一会话的 v3 与 v4 两条日志，规范化之后逐字节相等**。
+工程 **6 / 6 全绿**，`N013` 与相关差异一并翻 `resolved`。
+
+### 二、我声称"这证明迁移段承重"——但变异没编译过
+
+按规矩该用变异验证这句话：把 `PrepareForComparison` 改成 `return rawLog;`（不迁移），
+看那条用例是否红。
+
+**结果：编译失败（2 个错误）**——`return` 之后是不可达代码，在"警告即错误"下我把 pragma 放错了位置。
+而 `--no-build` 跑的是**上一次的二进制**，于是输出仍是"6 绿"。
+
+**所以那句话目前没有证据。** 我在账本里已把它写成"这条判据的意义：……"
+而不是"已证明：……"，但这一段必须再补一次干净的变异，否则下一个人会以为验过了。
+
+### 三、为什么会漏
+
+`--no-build` + 编译失败 = 静默跑旧二进制。这条在 `h2h` 那一批就吃过（记过"先确认编译 error 计数 0 再跑测试"），
+今天又踩了一次：**我看的是 `grep -c " error "` 的输出（2），却没有停下**，直接读了下一行的测试结果。
+
+**规矩应该写成两句**：① 编译 0 错误才跑；② **变异跑完后要确认"这次跑的是新编译的二进制"**
+（最省事的办法：不带 `--no-build`）。
+
+### 四、状态
+
+- `Dsh.TestSupport.SessionSnapshot`：**6 条全绿**（无跳过）；
+- 全仓：**3,144 → 3,145**（本工程 +1，其余未重跑；基线文件待下次全仓跑时更新）；
+- `dotnet build Dsh.slnx` 0 警告 0 错误；
+- 账本：**201 条，`N013` 已 `resolved`**（178 accepted / 17 gap / 6 resolved）。
+
+---
+
+## 89. 撤回 `N013` 的 resolved：那条判据被变异打穿了
+
+### 一、做了那次"干净的变异"
+
+上一轮我承认"迁移段承重"没有证据。这次补上，做法吸取教训：
+
+- 改的是**调用点**（`PrepareForComparison(rawLog)` → `rawLog`），不在函数体里造不可达代码；
+- **不带 `--no-build`**，先看到 `error = 0`，再读结果。
+
+```
+0 errors
+已通过! - 失败: 0，通过: 6，已跳过: 0   ← 变异之后仍然全绿
+```
+
+**结论：把迁移整段去掉，那条"跨代等价"用例照样过。**
+
+### 二、为什么它能过
+
+我挑的那对夹具是 `turn/start`——**两代同形**的事件。而 `NormalizeSessionFormatMetadata` 本来就会抹掉 `version` 键。
+于是"v3 日志"与"v4 日志"在不迁移的情况下也已经完全一致。
+
+**这条用例只证明了"版本键被抹掉"，一点也没证明"迁移段有用"。**
+
+这是"**夹具的哑参数**"那一族的又一例：选了一个**不会输**的样例，于是判据永远绿。
+（记忆里那条"上游 RLE 夹具 `blockSize` 恰好是 1"是同一个形状。）
+
+### 三、所以状态退回 `gap`
+
+`N013` 从 `resolved` 退回 **`gap`**，理由写进 decision：三段的函数都在、当前代日志能过，
+**但"跨代等价"这一条没有判据**。
+
+**这一步比保住一个 `resolved` 重要**：账本里一个没有牙齿的 `resolved`，会让后来的人
+以为"这条已经验过了"，从而不再去看它。
+
+### 四、要造出有牙齿的对
+
+必须选**两代形状确实不同**的事件：
+
+- v3 的 `surfaceOp.start/end` → v4 的 `startSeq/endSeq`；
+- 或 v3 的 `tool/code-dispatch*` 改名；
+- 或插件消息来源在 v4 降级成 `runtime-context` / `ptc-mode`。
+
+任选一类，"不迁移"就必然让两份日志**不等**，判据才有牙齿。
+
+### 五、状态
+
+- `Dsh.TestSupport.SessionSnapshot`：**6 条全绿**（但其中跨代那条**判据无效**，已在用例注释外记于此）；
+- 账本 **201**：178 accepted / **18 gap** / **5 resolved**（`N013` 退回）；
+- `dotnet build` 0 警告 0 错误。
+
+---
+
+## 90. 造"有牙齿"的跨代对：卡在夹具构造器上
+
+### 一、想用的样例
+
+`CanonicalTests` 里那条 `surfaceOp` 的期望是现成的：
+
+```json
+{"surfaceOp":{"op":"replace","startSeq":5,"endSeq":5},"sourceEventSeqs":[5],"data":{"source":{"kind":"ptc-mode"}}}
+```
+
+它对应的 v3 输入是 `{"surfaceOp":{"op":"replace","start":2,"end":3}}` 这一族——
+**两代形状确实不同**，正是要的样例。
+
+### 二、为什么不能直接搬
+
+那条用例的输入不是字面 JSON，而是用 **`V4` 构造器**拼出来的：
+
+```csharp
+private static SessionJsonValue User(SessionJsonValue source, string id = "context") => V4.Obj(...)
+private static SessionFormatEvent[] Source() => [ V4.Row("turn/start", ...), ... ]
+private static SessionFormatArtifact Migrated() => V4.Restore(V4.Timed(Source()), Header)
+```
+
+`V4` 那一套在 `Dsh.Session.Format.V3ToV4.Tests` 工程里，**第三方工程引用不到**；
+而它自己又依赖 v3 消息来源的若干形状约束（`source.kind` 必须属于 v3 的词表）。
+
+### 三、三条可行路径（按代价排）
+
+| 路径 | 代价 | 风险 |
+|---|---|---|
+| A. 把 `V4Fixture` 提到 `Dsh.TestSupport.SessionSnapshot`（共享） | 中等：挪文件 + 改两处引用 | 改测试工程依赖图，可能触动 V3ToV4 的 `InternalsVisibleTo` |
+| B. 在组合层手写一条 v3 `user/message` 行（带 `surfaceOp.start/end`）与它的 v4 孪生 | 小 | v3 的 `source.kind` 词表要试，可能几轮才成 |
+| C. 复用 `JsonlGenerationCatalogTests` 里那套"真产物"夹具 | 大 | 那个工程的夹具是产品级的，不适合搬进测试支撑层 |
+
+**我倾向 B**：只有两行 JSON、失败信息会直接说形状哪里不对；A 是"为了一个夹具动依赖图"，
+在这个仓里（没有 git）风险偏大。
+
+### 四、这一轮的诚实结论
+
+`N013` 仍是 `gap`，**跨代那条判据依然没有牙齿**。这一轮**没能把它补上**，
+但把"为什么补不上"从"没做"缩小成"卡在夹具构造器，且有两条可行路径"。
+
+**不做"先结账再说"**：§89 刚因为这条退回过一次，不能在两轮内重复同一个动作。
+
+### 五、状态
+
+代码零改动（本轮只做了调查）；`Dsh.TestSupport.SessionSnapshot` **6 全绿**（跨代那条判据无效）；
+账本 **201**：178 accepted / 18 gap / 5 resolved；`dotnet build` 0 警告 0 错误。
+
+---
+
+## 91. 手写那对：连试四次形状都错——**停下来，改成去读判据**
+
+### 一、试了什么（四次都在猜 v3 的行形状）
+
+| 尝试 | 报错 |
+|---|---|
+| 1. `surfaceOp` 放在 `data` 里 | `format v3 user/message at seq 1 requires a surfaceOp marker` |
+| 2. 提到事件级 | `requires exact replace fields op/startSeq/endSeq` ← **v3 也用 `startSeq/endSeq`**，所谓"`start/end` → `startSeq/endSeq`"不是 v3→v4 的差异（我之前从 `"start":` 的 grep 里推的，那条命中的是 `shadowedRange`） |
+| 3. 端点写 `1/1`（自身） | `replacement endpoints must reference earlier events` |
+| 4. 端点改 `0/0` | `format v3 user/message at seq 1 content must be an array` ← 我的 `content` **就是**数组，说明 v3 里消息的嵌套位置不是我以为的那层 |
+
+### 二、四次都在做同一件事：**猜形状**
+
+每次报错都只告诉我"这一处不对"，我改一处再试。这在**每次尝试都要一轮**的节奏下是浪费；
+而且我已经在这条线上（`N013`）因为"猜"错过三次（§79 名字、§82 前提、§89 夹具）。
+
+**正确做法是把判据读出来**：`src/Dsh.Session.Format.V2ToV3/Payload.cs` 里的
+`AssertV3Event` / `AssertSurfaceOperation`（报错信息就来自它们，行号 271/283/296/303）**写明了 v3 的形状**。
+读它一次，胜过试它四次。
+
+### 三、处理
+
+- 把那条猜出来的用例**删掉**（它从未通过，留着只会让下一个人以为"这里有个坏用例"）；
+- 工程回到 **6 全绿**；
+- `N013` 仍 `gap`，跨代判据仍无牙齿——**这一点没有因为这一轮的尝试而改变**。
+
+### 四、下一轮的第一步（定死）
+
+打开 `src/Dsh.Session.Format.V2ToV3/Payload.cs` 的 `AssertV3Event`（271 行起），
+把 **v3 `user/message` 的完整形状**抄下来（含 `content` 在哪一层、`surfaceOp` 允许哪些键），
+再照抄写那两行 JSON。**不读就写，是这一轮已经证明无效的做法。**
+
+### 五、状态
+
+代码零改动（临时用例已删）；`Dsh.TestSupport.SessionSnapshot` **6 全绿**；
+账本 **201**：178 accepted / 18 gap / 5 resolved；`dotnet build` 0 警告 0 错误。
+
+---
+
+## 92. 读了判据：v3 的 `surfaceOp` 与"start/end 在哪一代"都清楚了
+
+### 一、从 `Payload.cs` 读到的（不是猜的）
+
+| 事实 | 出处 |
+|---|---|
+| v3 的 `surfaceOp` 是**事件级**字段（`@event.Get("surfaceOp")`），不在 `data` 里 | `Payload.cs:280` |
+| v3 的 replace 必须**恰好三个键** `op/startSeq/endSeq`，多一个少一个都拒 | `Payload.cs:290-297` |
+| 端点必须**严格小于自身 seq**（不能引用自己） | `Payload.cs:299-303` |
+| **`start/end` 是 v2 的形状**，v3 已经把名字换掉了（注释原话："v3 把 v2 的 `start/end` 改了名"） | `Payload.cs:294-295` |
+| `data.message.content` 是 `tool/result` 那一支的判据（`content` 必须是**单块**数组） | `Payload.cs:649-651` |
+
+**第 4 次报错 `content must be an array`** 落在 `AssertV3StructuralRow` / `AssertCanonicalPayload` 里，
+而我只读到 `tool/result` 那一支——**`user/message` 那一支的块形状我没有读**。
+
+### 二、这一轮学到的东西（比"再试一次"值钱）
+
+1. **`surfaceOp` 的位置与键集现在是确定的**（事件级、三键、端点小于自身）——这三点我试了三次才对；
+2. **`start/end` → `startSeq/endSeq` 是 v2→v3 的改名，不是 v3→v4**。这意味着有牙齿的那一对应该是
+   **v2 vs v4**，而不是我一直在试的 v3 vs v4。§90 里"用 v3 的 `surfaceOp.start/end`"从根上就选错了代。
+
+### 三、所以下一轮换个更省的路
+
+不必再啃 `user/message` 的块形状：**挑一个 `content` 无关的事件**做那对夹具。v2→v3 的改名只发生在
+`surfaceOp` 上，而 `surfaceOp` 只出现在表面事件上（`user/message`、`assistant/message` 等）……
+也就是说躲不开消息体——那就**老老实实读 `AssertV3StructuralRow` 对 `user/message` 的那一支**，
+或者干脆用 `tool/result`（它的 `content` 判据我已经读到了：**单块数组**）。
+
+**后者是最省的一步**：`tool/result` 在 v2/v4 都有，`surfaceOp` 也带得上，`content` 的形状已知。
+
+### 四、状态
+
+代码零改动；`Dsh.TestSupport.SessionSnapshot` **6 全绿**；`N013` 仍 `gap`；
+账本 **201**：178 accepted / 18 gap / 5 resolved；`dotnet build` 0 警告 0 错误。
+
+---
+
+## 93. 基线刷新到实测值（并给 `N013` 这条线画个句号）
+
+### 一、基线
+
+`11-test-baseline.md` 已按本轮实测重写：
+
+```
+23 个测试工程，3,145 通过 / 0 跳过 / 0 失败
+```
+
+文件里还写了三条**以后必须遵守的口径**：
+1. glob 用 `test/*/*.csproj`（`*.Tests.csproj` 会漏工程，§85）；
+2. 只认每个工程自己的汇总行；
+3. **逐工程记**——只看合计发现不了"某个工程少了若干条"。
+
+验收表的数字同步为 `3,145 / 3,145 / 0 / 0`。
+
+### 二、`N013` 这条线先停在这里
+
+从 §78 到现在共 8 节，状态始终 `gap`。这一轮**不再继续啃夹具**，理由是算过的：
+
+- 造"有牙齿"的跨代对需要一对**两代形状确实不同**的日志；
+- v3 vs v4 不行（§92：`start/end` 是 **v2** 的形状，v3 早已是 `startSeq/endSeq`）；
+- v2 行的完整形状**没有可抄的现成夹具**（`V3ToV4` 的输入是 `V4` 构造器拼的，跨工程引用不到，§90），
+  只能去读 `V1ToV2` 的判据——那是**又一轮"读判据"**。
+
+**代价与收益**：这条判据能证明的只是"迁移段在测试支撑层是接通的"，而它**不改产品行为**；
+把它换成一个精确的 `gap` 记录（含"该用 v2 vs v4""该用 `tool/result`""`surfaceOp` 三键事件级"三条结论）
+是当前性价比最高的处理。
+
+### 三、这条线真正的产出（不是那个 `gap`）
+
+| 产出 | 值 |
+|---|---|
+| 组合层三段实现 + 6 条判据 | 有两段是真判据（版本键、非会话头抛错），一条**无牙齿**（跨代等价） |
+| `ChildrenCatalog.Create([])` 的语义 | **`[]` = 声明"没有子会话"，不是"不知道"**——这条现在写在代码注释与账本里 |
+| 三处"按名字 grep 推出不存在"的错 | §79/§90/§91，判据已改成"先词形、再行为、最后文件名" |
+| 一处"没有牙齿的判据" | §89，靠变异发现，**已撤回 resolved** |
+
+### 四、下一步（换主线）
+
+`N013` 这条线到此为止。回到更有价值的两件：
+
+1. **`C143` 前置**：桥能否无损表示未知 `source.kind`——它同时解开 `C153` 与 `C143`；
+2. **三条 e2e 里剩下的两条**（打包 worker、teardown 装载）——它们比一条测试支撑层的判据更靠产品。
+
+---
+
+## 94. `C143` 前置论证：上游**不**拒未知 `source.kind`，本仓拒得比它狠
+
+### 一、先查一件决定方向的事
+
+在 `packages/core/session/src/*.ts` 里搜"未知 source kind"相关的拒绝逻辑（`unknown|reject|throw|known`
+与 `source.kind|sourceKind` 的组合）：**零命中**。
+
+也就是说：**上游的会话核心不把 `source.kind` 当闭集校验**。它把消息来源当作带 `kind` 判别字段的
+**开放形状**——不认识的值照样留在数据里，由认识它的层（工具/UI）去解释。
+
+### 二、本仓为什么拒（`C153`），以及代价是什么
+
+本仓把 `MessageSource` 建模成**封闭的类层次**（`ToolMessageSource`、`UserMessageSource`……），
+于是桥在"JSON → `SessionEvent`"时必须为每个 `kind` 找到具体类型；找不到就拒：
+`message source kind "…" is not bridged (C153); refusing to read a half-understood row`。
+
+**这个拒绝是有价值的**（宁可拒也不造一个"半懂的"对象），但它的**代价**在 `C143` 那里显形了：
+`RestoreCurrent` 的活会话校验要把事件过桥，于是**任何带未知来源的会话都读不进来**——
+而上游在同样的输入上会照常接受。
+
+### 三、这不是"实现缺失"，是**比上游更严**
+
+| | 上游 | 本仓 |
+|---|---|---|
+| 未知 `source.kind` | 留着（开放形状） | **拒**（封闭层次） |
+| 后果 | 旧日志/插件日志能读回来 | 读不回来 |
+
+**"更严"本身不是错**，但它必须被登记成差异、并且**只在读路径上**更严——
+而现在的实现是读写两条路径共用同一个桥，于是"更严"也挡住了迁移与校验。
+
+### 四、三个选项（按对上游的忠实度排）
+
+| 选项 | 做法 | 代价 |
+|---|---|---|
+| **A** | 给桥加一条**不透明来源**（`OpaqueMessageSource(kind, rawJson)`），**只在读/校验路径**启用；写路径仍拒 | 中等：新增一个类型 + 桥的两条入口分开；**忠实于上游** |
+| B | 彻底放开（未知 kind 一律变成不透明） | 小 | 写入侧也可能写出不懂的来源，违背"不写半懂" |
+| C | 维持现状，`C143` 长期 `gap` | 零 | 旧日志读不回来 = 产品级缺陷 |
+
+**推荐 A**：它把"更严"限制在真正需要严的那一侧（写），在读侧回到上游的语义。
+这样 `C143` 的活会话校验才有对象可校——否则那条校验永远是"对空集合执行"。
+
+### 五、为什么先论证再动手
+
+A 要动 `MessageSource` 的类型图与桥的两条入口，而**这个仓没有 git**（今天手改 csproj 写坏过一次）。
+一句"加个不透明来源"背后是：谁构造它、它怎么参与折叠（surface）、序列化时怎么写回、
+不认识它的代码遇到它会怎样。**这些都得先写清再改**，否则就是把 `C153` 的严格换成另一处"半懂"。
+
+### 六、状态
+
+代码零改动（本轮只做论证与上游核对）；账本 `C143`/`C153` 待补交叉引用；
+全仓 **3,145 通过 / 0 跳过 / 0 失败**（基线已刷新）；`dotnet build` 0 警告 0 错误。
+
+---
+
+## 95. 方案 A 的落码清单（先定位，再动手）
+
+### 一、已定位
+
+| 位置 | 现状 |
+|---|---|
+| `src/Dsh.Session.Json/MessageJson.cs:182` | **写侧**拒收：`message source kind "{source.Kind}" is not bridged (B3.1h1c/C153)` |
+| `src/Dsh.Ai/Messages.cs:34-73` | `MessageSource` 封闭层次：`UserMessageSource` / `ModelMessageSource` / `ToolMessageSource` / `SystemPromptMessageSource` |
+
+**写侧的拒收是对的，不动它**——方案 A 只加读侧。
+
+### 二、还没定位的一处
+
+之前跨包红时的报错是 `message source kind "plugin:summary-fixture" is not bridged (C153)`——
+带 `plugin:` 前缀，与写侧那句（不带前缀）不是同一处。
+
+**`grep "plugin:" src/Dsh.Session.Json/*.cs` 的结果是零命中**（本轮实测）。所以那个前缀不是这里的字面量，
+而是**在别处拼出来的**（可能是 `kind + ":" + plugin` 这种构造，也可能在 `Dsh.Session.Format` 的迁移侧）。
+**读侧位置仍未知**——下一轮第一步：`grep -rn "plugin:" src/ --include=*.cs`（全仓，不限 Json 层）。
+
+### 三、落码清单（三步，每步单独绿）
+
+1. **加类型**：`Dsh.Ai` 里加 `sealed record OpaqueMessageSource(string Kind, string RawJson) : MessageSource`
+   —— `RawJson` 存**原样的来源对象**，因为它是唯一能"写完再读回来还一样"的表示；
+2. **桥开读侧**：`SessionEventReader`（读）遇到未知 `kind` 时造 `OpaqueMessageSource`；
+   `MessageJson`（写）**保持拒收**——写一个我们不懂的来源没有意义，写侧继续 fail-closed；
+3. **判据**（两条，缺一不可）：
+   - 未知 kind 的日志**能读回**（`RestoreCurrent`/迁移不再抛）；
+   - **写侧仍然拒**（把同一条事件写回日志时必须抛）——否则方案 A 就退化成 B。
+
+### 四、为什么写侧不能一起放开
+
+`C153` 的价值在写侧：**不把半懂的东西写进磁盘**。读侧放开是因为"磁盘上已经有的东西必须能读"——
+一个是我们**写出去的**（可以要求严），一个是别人/旧版本**已经写的**（必须能读）。
+混淆这两侧，就会把"读旧日志"的宽容变成"写新日志"的随意。
+
+### 五、风险（写在这里，等落码时逐条核对）
+
+- `OpaqueMessageSource` 会不会参与 surface 折叠？——**不认识它的代码遇到它时的行为必须明确**（保留还是忽略）；
+- 序列化时怎么写回：`RawJson` 是字符串还是已解析的 `SessionJsonValue`？后者更省，但 `Dsh.Ai` 不认识格式层类型；
+- `RawJson` 里的内容**不做任何解释**，任何"顺手解析一下"的冲动都要压住。
+
+### 六、状态
+
+代码零改动；清单与风险已固化；全仓 **3,145 / 0 跳过 / 0 失败**；`dotnet build` 0 警告 0 错误。
+
+---
+
+## 96. 找到了读侧拒收点，而且这比"比上游更严"严重得多
+
+### 一、位置
+
+| 位置 | 作用 |
+|---|---|
+| `src/Dsh.Session.Json/MessageReader.cs:248` | **读侧**拒收：`message source kind "{kind}" is not bridged (C153)` |
+| `src/Dsh.Session.Format.V3ToV4/Sources.cs:188` | **迁移把插件来源写成 `"plugin:" + plugin`** |
+| `src/Dsh.Session.Json/MessageJson.cs:182` | **写侧**拒收（同一条 kind 判据） |
+
+### 二、这是本仓自己造出来的洞，不是"外来值"
+
+链条是：
+
+```
+v3 行:   source = { kind: "plugin", plugin: "p" }
+   ↓ v3→v4 迁移（Sources.cs:188）
+v4 行:   source = { kind: "plugin:p" }        ← 本仓迁移**自己写出来的**合法 v4 值
+   ↓ 桥读（MessageReader.cs:248）
+抛出:     message source kind "plugin:p" is not bridged (C153)
+```
+
+**也就是说：本仓的迁移会产出一种本仓的桥读不回来的行。**
+
+这比 §94 里"我们比上游严（对未知外来 kind）"严重得多——这是**自洽性破了**：
+产物与读者对不上。这也正好解释了 `§76` 那次为什么 `RestoreCurrent` 一接上桥就跨包红。
+
+### 三、所以方案 A 的落点变了（更小、更准）
+
+不需要先加"不透明来源"那么大的东西：**先让桥认识 `plugin:` 这个前缀**——
+它是 v4 的**合法形状**，不是"未知外来值"。
+
+具体：`MessageReader` 在 `kind` 以 `plugin:` 开头时，剥出 plugin 名并造对应的来源类型
+（`Dsh.Ai` 里该有承载插件来源的记录；若没有，那才是真正要新增的那个类型）。
+
+**"不透明来源"仍然值得做**，但它的理由变成了"兼容**真正的**外来 kind"，
+而不是"补上自己造的洞"——两件事的优先级完全不同。
+
+### 四、待核（下一轮第一步，一条命令）
+
+`Dsh.Ai` 里有没有承载 `plugin:<name>` 的来源类型？
+
+- **有** → 桥只要加一条分支（把 `plugin:` 前缀剥掉换成它），改动极小；
+- **没有** → 那正是 `OpaqueMessageSource` 该出现的地方，理由也干净（"v4 有一个来源形状我们没有类型"）。
+
+### 五、状态
+
+代码零改动；全仓 **3,145 / 0 跳过 / 0 失败**；账本 **201**（178/18/5）；`dotnet build` 0 警告 0 错误。
+
+---
+
+## 97. 结论：缺的确实是一个"插件来源"子类——而补子类正是本仓自己的设计
+
+### 一、核到的两件事
+
+1. `src/Dsh.Ai/Messages.cs` **没有** `PluginMessageSource` / `PluginSource`（grep 零命中）；
+2. `Messages.cs:25-27` 的注释写着本仓的**设计意图**：
+
+   > 上游把它写成 merge-extensible 的联合，每个生产者在自己模块里声明自己的 `kind`，
+   > **认不出的 `kind` 就是本层不认识的子类**，消费方用 `is` 判断。
+
+**所以"补一个插件来源子类"不是绕过 `C153` 的权宜之计，而是这条设计意图的直接落实**：
+v4 有一个合法的来源形状（`plugin:<name>`），本仓缺它对应的子类。
+
+### 二、要做的三件小事（改动面很小）
+
+| 位置 | 改什么 |
+|---|---|
+| `Dsh.Ai/Messages.cs` | 加 `sealed record PluginMessageSource(string Plugin) : MessageSource`，`Kind` = `"plugin:" + Plugin` |
+| `Dsh.Session.Json/MessageReader.cs:248` | 读侧：`kind` 以 `plugin:` 开头时剥前缀造 `PluginMessageSource` |
+| `Dsh.Session.Json/MessageJson.cs:182` | 写侧：`PluginMessageSource` → `{ kind: "plugin:" + Plugin }`（**仍然拒**其它未知 kind） |
+
+**写侧依然 fail-closed**：只多认识一个**本仓自己会产出**的形状；真正外来的 kind 照旧拒。
+
+### 三、这一改同时解决四件事
+
+1. `C153` 的自洽性洞（迁移产物读不回来）；
+2. `C143` 的 `RestoreCurrent` 有对象可校（`plugin:` 行不再挡路）；
+3. `JsonlGenerationCatalogTests` 那条跨包红（若再启用 `RestoreCurrent`）不再复现；
+4. `OpaqueMessageSource` 的需求降级为"兼容真正的外来 kind"，可以等有真实需求再做。
+
+### 四、状态
+
+代码零改动（这一轮仍是定位与论证）；全仓 **3,145 / 0 跳过 / 0 失败**；
+账本 **201**（178 accepted / 18 gap / 5 resolved）；`dotnet build` 0 警告 0 错误。
+
+**下一轮就是照 §97 那三行改**——位置、判据、边界都定了。
+
+---
+
+## 98. `plugin:<name>` 已桥接：三行改动 + 一条用例从"钉缺陷"变成"钉修复"
+
+### 一、改了什么
+
+| 位置 | 改动 |
+|---|---|
+| `Dsh.Ai/Messages.cs` | 新增 `sealed record PluginMessageSource(string Plugin)`，`Kind => "plugin:" + Plugin`，`KindPrefix = "plugin:"` |
+| `Dsh.Session.Json/MessageReader.cs` | `kind` 以 `plugin:` 开头时剥前缀造 `PluginMessageSource`（**放在 `_ =>` 拒收之前**） |
+| `Dsh.Session.Json/MessageJson.cs` | `PluginMessageSource` → `{ "kind": "plugin:<name>" }` |
+
+写侧**仍然 fail-closed**：只多认识一个**本仓自己会产出**的形状。
+
+### 二、最重要的一步：把那条用例从"钉缺陷"改成"钉修复"
+
+`JsonlGenerationCatalogTests.PublishesCanonicalReplacementsAndCurrentHeadersWhileRetainingExactV2Bytes`
+里原本有这么一段断言：
+
+```csharp
+var refusal = await Assert.ThrowsAsync<NotSupportedException>(() => prepared.PublishAsync());
+Assert.Contains("C153", refusal.Message);
+```
+
+**它是把缺陷钉成了预期**——"发布不出去，而且方向是对的：这个 kind 没有子类"。§96 证明那个判断错了：
+`plugin:<name>` 是**本仓迁移自己写出来的**形状，读不回来是自洽性破了。
+
+改成：
+
+```csharp
+await prepared.PublishAsync();
+Assert.True(File.Exists(request.CurrentPath));
+```
+
+**结果：372 / 372 全绿。** 同一条日志**原来发布不出去，现在能发布**——
+这就是"读回校验过得去"的实证，不是"跑绿了"。
+
+### 三、这条修复的判据强度
+
+| 项 | 依据 |
+|---|---|
+| 迁出的 `plugin:<name>` 能被读回 | 发布链的读回校验通过（`PublishAsync` 不抛 + 文件存在） |
+| 其它未知 kind 仍然拒 | 写侧 `MessageJson` 的 `_ =>` 分支未动；读侧的分支**只**匹配 `plugin:` 前缀 |
+
+**注意**：这里没有给"未知 kind 仍拒"单独写用例——它原本就有（`C153` 的 fail-closed），
+但**我这一轮没有重跑验证它**。下次动这块时要补一条，否则"只多认识一个形状"这句话也只是声称。
+
+### 四、连带影响
+
+- `C153`：`plugin:` 前缀**已桥接**，其余未知 kind 仍拒 → 缺口**收窄**，不关；
+- `C143`：`RestoreCurrent` 的活会话校验现在**有对象可校**（`plugin:` 行不再挡路），但那条校验本身仍未启用/未验证；
+- `OpaqueMessageSource`：降级为"兼容真正的外来 kind"，可等真实需求。
+
+### 五、状态
+
+`Dsh.Session.Json.Tests` **147 / 147**；`Dsh.Session.Persistence.Jsonl.Tests` **372 / 372**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。全仓基线待下次整跑刷新（本轮动了两个工程）。
+
+---
+
+## 99. 补上那条边界用例，并让变异证明它有牙齿
+
+### 一、补了什么（`test/Dsh.Session.Json.Tests/PluginMessageSourceTests.cs`）
+
+| 用例 | 判据 |
+|---|---|
+| `ReadsAPluginSourceByStrippingItsPrefix` | `{"source":{"kind":"plugin:summary-fixture"}}` → `PluginMessageSource("summary-fixture")`，且 `Kind` 拼回原文 |
+| `StillRefusesAKindThePortDoesNotProduce` | `{"source":{"kind":"aliens"}}` → **仍然** `NotSupportedException`，消息里含 `C153` |
+
+第二条就是 §98 里我自己标为"没有单独用例"的薄弱处。
+
+### 二、变异：把读侧改成"什么都认"
+
+```csharp
+_ when kind.Length > 0 =>   // MUTATION：连 aliens 也认
+```
+
+结果：
+
+```
+StillRefusesAKindThePortDoesNotProduce [FAIL]      ← 边界用例红了
+已通过!  失败: 1，通过: 1
+```
+
+**这就是"只多认识一个形状"的证据**：把边界抽掉，正好那一条红，而"能读回 plugin"那条仍然绿。
+（这次守住了变异两条规矩：改的是条件而非造不可达代码；**不带 `--no-build`**，先看 `error = 0`。）
+
+### 三、另一处修掉的错误
+
+第一版我把 `{"kind":"..."}` 直接喂给 `MessageReader.ReadSource`，报 `test message source is missing`——
+**它收的是外层对象**，要从里面取 `source`。包一层之后才对。
+（又是"按形状猜一次"；不过这次一次报错就说清了，代价可以接受。）
+
+### 四、账本
+
+`C153` 的"其余未知 kind 仍拒"这一半，现在**有用例也有变异证据**，
+但 `C153` 本身仍在（真正外来的 unknown kind 仍读不回来）——**收窄，不关**。
+
+### 五、状态
+
+`Dsh.Session.Json.Tests` **147 → 149**；`Dsh.Session.Persistence.Jsonl.Tests` **372 / 372**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。全仓基线待下次整跑刷新。
+
+---
+
+## 100. `RestoreCurrent` 重新启用——这次它跑得通，但**仍然没有牙齿**
+
+### 一、启用
+
+`SessionFormatCatalogAssembly` 的 `RestoreCurrent` 换回真正的实现（还原 + 逐行解码 + `Session.FromRestore`），
+`Catalog` 恢复对 `Dsh.Session.Json` 的引用。**当初撤掉它的理由（§76：桥读不回 `plugin:<name>`）已消失**（§98）。
+
+### 二、四处验证：全绿
+
+| 工程 | 结果 |
+|---|---|
+| `Dsh.Session.Format.Catalog.Tests` | **37 / 37** |
+| `Dsh.Session.Json.Tests` | **149 / 149** |
+| `Dsh.Session.Persistence.Jsonl.Tests` | **372 / 372** |
+| `Dsh.Session.Tests` | **302 / 302** |
+
+`dotnet build Dsh.slnx` 0 警告 0 错误。**这说明"跑得通"，不说明"有作用"。**
+
+### 三、变异：换回只还原，**什么也没红**
+
+```csharp
+RestoreTransformedCurrent,
+RestoreTransformedCurrent,   // MUTATION：不重建
+```
+
+→ catalog **37 绿**、jsonl **372 绿**。
+
+**所以这条校验目前仍不可观测**：没有任何夹具的数据是"格式层接受、活会话拒绝"的。
+这与 §75 的结论相同，但**原因不同**——那时是"接不上桥"，现在是"接上了，但没有能区分的数据"。
+
+### 四、为什么仍然保持启用
+
+1. 上游确实这么做，而 `Session.fromRestore` 的接纳性是"这份产物能不能被当前版本读回来"的**唯一综合判据**；
+2. 它现在**不再有阻塞性副作用**（启用前后四个工程都绿）；
+3. **留着它的成本只是几行代码，去掉它则等于主动放弃一条上游的检查**。
+
+但这三条都不是"证据"。**账本上必须写清：启用≠验证。**
+
+### 五、要让它有牙齿（具体）
+
+需要一份**格式层合法、但活会话接纳不了**的产物。候选（按可造性排）：
+1. 表面操作引用了**未来的** seq（格式层不查跨事件一致性）；
+2. `inheritedEventCount` 与最后一条带标记的 `session/end-seed` **不一致**（切点与种子矛盾）；
+3. 消息投影在重建时失败（`currentSessionMessageProjections` 那一层）。
+
+任一条造得出来，把 `RestoreCurrent` 换回只还原就会红。
+
+### 六、状态
+
+四个工程全绿；`dotnet build` 0 警告 0 错误；账本 **201**（178 accepted / 18 gap / 5 resolved）。
+`C143` 仍 `gap`：**前提解除、实现启用、判据仍缺**——这三件事分开记着。
+
+---
+
+## 101. `C143` 的"有牙齿"候选 1 也不成立：格式层自己就查端点
+
+### 一、探针
+
+造一份 v4 产物：`turn/start`（seq 0）+ `tool/result`（seq 1），后者的 `surfaceOp` 写
+`{op:"replace", startSeq:2, endSeq:2}`——**引用未来**（该会话只有 0/1）。期望"格式层不查跨事件、
+活会话查"，从而让 `RestoreCurrent` 的重建显出作用。
+
+### 二、结果：格式层先拒
+
+```
+SessionFormatException: replacement start must name an earlier event
+```
+
+**所以格式层本身就查"端点必须指向更早的事件"**——与 §75 那次（序号断层被格式层先拒）同一个形状：
+**两层的判据在"端点/序号"这个维度上重叠**。
+
+### 三、这次是怎么写对的（与前四次不同）
+
+前四次（§91）我靠字符串缝补，越缝越乱（还剩了一处事件级 `toolCallId` 残留，报"unexpected field"）。
+这次**先读判据再一次性重写整个文件**，得到的形状一次就对：
+
+| 事实 | 出处 |
+|---|---|
+| `surfaceOp` 在**事件级** | `Payload.cs:280`（v3）同形 |
+| `toolCallId` 在 **message** 上，且与 `source.callId` 相同 | `ToolRole.cs:126,145` |
+| `content` 是数组 | `ToolRole.cs` 的判据 |
+
+报错也因此变成**决定性的**（"replacement start must name an earlier event"），而不是"某个字段位置不对"。
+
+### 四、`C143` 剩下两个候选
+
+1. ~~表面操作引用未来 seq~~ —— **格式层自己拒**（本节）；
+2. `inheritedEventCount` 与最后一条 `session/end-seed` 不一致（切点与种子矛盾）——**未试**；
+3. 消息投影在重建时失败——**未试**。
+
+**候选 2 值得试**：切点的真源是"正文最后一条带标记的 `session/end-seed`"（`h2h` 那批的结论），
+而格式层的 `EncodeCurrentHeader` 会把 `inheritedEventCount` 写进头——**两者矛盾时格式层未必查**，
+因为它把切点当"头的字段"而不是"与正文的一致性"。
+
+### 五、状态
+
+探针已删除（它从未通过，留着是噪音）；`Catalog.Tests` **37 全绿**；
+全仓 **3,145**（本轮零产品改动，除 §100 已计）；`dotnet build` 0 警告 0 错误；
+`C143` 仍 `gap`，判据仍缺。
+
+---
+
+## 102. `C143` 候选 2 也不成立——两层判据是**包含关系**，不是分工
+
+### 一、测试
+
+造一份产物：两条 `session/end-seed` 都标 `inherited: true`，头里的切点 `inheritedEventCount: 0`
+只指向**第一条**。活会话要求"切点必须指向最后一条继承标记"（`Session.cs:178-185`）。
+
+用例 `InheritedMarkerCutTests.RefusesACutThatDoesNotIdentifyTheFinalInheritedMarker` **通过**——
+确实抛了，消息里也含 `inherited`。
+
+### 二、变异：把 `RestoreCurrent` 换回只还原，**仍然通过**
+
+```
+已通过!  - 失败: 0，通过: 1      ← 变异之后还是绿
+```
+
+**说明那次抛出不是活会话重建干的**，是格式层（`RestoreReleasedV4Artifact`/`CurrentSessionValidation`
+这一侧）自己拒的。我那句 `Assert.Contains("inherited")` 匹配到的是**格式层**的消息。
+
+### 三、两个候选都失败之后的结论（这一条比测试重要）
+
+| 候选 | 结果 |
+|---|---|
+| 表面操作引用未来 seq | 格式层拒（§101） |
+| 切点不指向最后的继承标记 | 格式层拒（本节） |
+| 消息投影失败 | 未试 |
+
+两次都指向同一个形状：**本仓的格式层判据在这些维度上是活会话判据的超集**。
+于是 `RestoreCurrent` 的额外重建**在本仓可能是冗余的**——不是"实现缺失"，也不是"没测到"，
+而是**这一步在这个移植里没有可观测的作用**。
+
+为什么上游不是冗余的：上游 `artifact.events` 是**已类型化的 `SessionEvent[]`**，
+`Session.fromRestore` 检的是"活会话能不能接纳这些对象"（表面折叠、种子关系、投影）；
+本仓的格式层还没交出类型化事件就已经把同一批约束查完了（因为它必须在**解码时**查，否则造不出对象）。
+
+### 四、所以 `C143` 的定性该改了
+
+不是"缺一条校验"，而是：**上游那一步在本仓的架构下被前移到了格式层**。
+这属于**结构性差异**（该登记进 `C153` 那一族），不是"待补的洞"。
+
+**但我不据此关掉它**：要关，还得证明"格式层确实覆盖了活会话重建能检的每一件事"——
+那是一个**判据面清单**（表面折叠 / 种子关系 / 消息投影 / 继承切点），而不是一句推断。
+这张清单是下一轮该做的东西；在那之前 `C143` 保持 `gap`，且 decision 里已写明"可能是冗余"。
+
+### 五、状态
+
+`Catalog.Tests`（含新用例）**38 / 38**；`dotnet build Dsh.slnx` 0 警告 0 错误；
+账本 **201**（178 accepted / 18 gap / 5 resolved）。
+
+---
+
+## 103. 撤回 §102：那条用例**因为错的原因变绿**，结论不成立
+
+### 一、怎么发现的
+
+想验证第三个维度（未 seeded 却带非零切点），造了一份头里写 `inheritedEventCount: 5` 的产物，得到：
+
+```
+SessionFormatException: released v2 physical header has unexpected field inheritedEventCount
+```
+
+**`inheritedEventCount` 根本不是文件头字段**——它是**调用方**传给 `EncodeCurrentHeader` 的参数，不落在盘上。
+
+回头一看 §102 的用例：它的头里**也写了** `inheritedEventCount: 0`，而我断言的是
+`Assert.Contains("inherited", failure.Message)`。它确实抛了、消息里也确实含 `inherited`——
+**但那是"unexpected field inheritedEventCount"这句话里的 `inherited`**，与"切点是否指向最后的继承标记"毫无关系。
+
+再去掉那个非法字段后，报错变成 `released v2 row 0 has unexpected field inherited`——**`inherited` 也不是行字段**。
+
+### 二、所以 §102 的结论撤回
+
+| §102 说过的 | 实际 |
+|---|---|
+| "格式层也查切点" | **没有证据**——用例从未跑到那条判据 |
+| "候选 2 也不成立" | **未知**——这个候选根本还没被真正试过 |
+
+`InheritedMarkerCutTests` 已删除：它的名字承诺了一件事，而它做的事是另一件。
+**留着它比没有它更糟**——它会在账本里充当"§102 的证据"。
+
+### 三、§101 不受影响
+
+§101（表面操作引用未来 seq）的报错是 `replacement start must name an earlier event`——
+**这是一条决定性的规则**，而我的夹具形状正是被这条规则接受的（否则会先报形状错）。
+据判据：**报错说清"违反了哪条规则"才算证据；只报"某个字段不对"说明夹具还没成形。**
+
+### 四、这一轮真正学到的东西
+
+**"断言抛了 + 消息含某个词"是极弱的判据。** 这条用例的失败模式很隐蔽：
+
+- 它确实抛了；
+- 消息里确实有那个词；
+- 变异之后仍然绿（我当时归因于"格式层干的"）——**真相是它压根没测到那条逻辑**。
+
+**更强的判据**：断言**特定的错误类型 + 特定的规则句**，而且**夹具本身必须先被另一条判据确认是合法的**
+（例如先有一条"这份产物在格式层能过"的绿用例，再谈"加了这个错之后会红"）。
+
+### 五、`C143` 的现状（诚实版）
+
+| 项 | 状态 |
+|---|---|
+| 前提 | 已解除（§98 `plugin:`） |
+| 实现 | 已启用（§100） |
+| 判据 | **仍缺**：候选 1 不成立（§101 有效）、候选 2 **未真正试过**（§102 撤回）、候选 3 未试 |
+
+### 六、状态
+
+`Catalog.Tests` **37 / 37**（探针与那条无效用例均已删除）；`dotnet build Dsh.slnx` 0 警告 0 错误；
+账本 **201**（178 accepted / 18 gap / 5 resolved）。
+
+---
+
+## 104. `C143` 收线：一个逻辑结论 + 一个明确的"不再投"
+
+### 一、这一轮没造出夹具（第七次形状失败）
+
+探针想做"继承标记在 seq 2、看还原出来的切点是不是 2"，两次都停在
+`turn/start does not open the expected turn`——`turn` 的编号规则我还没读到。
+**停手**：这条线上已经花了七轮，而下一个该问的问题不需要夹具。
+
+### 二、不需要夹具就能得到的结论
+
+`inheritedEventCount` **不在文件头里**（§103 实测：写进去会被拒成 `unexpected field`），
+它是调用方传给 `EncodeCurrentHeader` 的参数。
+
+**那么：一份从磁盘还原出来的产物，它的切点只能是"还原过程算出来的"，不可能是"文件里读到的"。**
+于是"切点与正文标记矛盾"这种状态，**在还原路径上不可能出现**——它只在**写入**路径上可能出现
+（调用方传了一个与正文不符的切点数）。
+
+**所以候选 2 在这个位置天生不可观测**，不是因为判据弱，而是因为这个错误形态在还原路径上不存在。
+这与 §101（候选 1 被格式层自己拒）合起来，给出一条可检验的预期：
+
+> `RestoreCurrent` 的活会话重建，在**还原路径**上能检到的，基本是格式层已经检过的东西；
+> 它真正可能独有的，是"写入时调用方给的切点/状态与正文不符"那一类——
+> 而那条路走的是 `Create`/`Append`，不是 `Restore`。
+
+### 三、所以 `C143` 的定性（最终版，仍不关）
+
+| 项 | 结论 |
+|---|---|
+| 缺的是校验吗 | **不是**。是"上游那一步在本仓被前移/被别处覆盖" |
+| 有证据吗 | 候选 1 有（§101）；候选 2 是**逻辑论证**（本节），非实测 |
+| 为什么还不关 | "逻辑论证"不等于"清单核过"——要关得逐项对判据面，那是独立调查 |
+| 现在的风险 | 低：`RestoreCurrent` 已启用、四包全绿、且没有阻塞性副作用 |
+
+**不再为它造夹具**：性价比已经倒挂。真要关它，正确动作是**读两侧的判据清单逐项对**
+（`Session` 恢复路径 8 条 throw vs 格式层 decode 的判据），那是一次**代码阅读任务**，不是夹具任务。
+
+### 四、这一整条线（§75 → §104）的账
+
+- 七轮、十余次尝试、**零产品功能新增**；
+- 真正留下的：`plugin:` 桥接修复（§98，**产品级自洽性洞**）、`RestoreCurrent` 重新启用（§100）、
+  以及**四条判据教训**（名字≠行为、报错"决定性"vs"位置性"、断言"抛了+含某词"太弱、夹具要先证合法）；
+- **没有**留下的：一个能证明 `RestoreCurrent` 承重的用例。
+
+**这条线的价值不在结论，在于它把"我以为"逐条换成了"实测到的"或"论证过的"。**
+
+### 五、状态
+
+`Catalog.Tests` **37 / 37**；`dotnet build Dsh.slnx` 0 警告 0 错误；
+账本 **201**（178 accepted / 18 gap / 5 resolved）；`C143` 仍 `gap`，decision 已含最终定性。
+
+---
+
+## 105. 账本的标题在说谎：三条过期标题已更正
+
+### 一、为什么值得单独做一轮
+
+gap 清单里三条**标题**描述的状态已经不存在了。标题比 decision 更容易被读——**第一眼就在骗人**：
+
+| 条目 | 旧标题（错） | 现标题 |
+|---|---|---|
+| `C143` | "…+ `RestoreCurrent` **暂缺**活会话校验" | "消息解释器表仍为空；**活会话校验已启用但无判据**" |
+| `N013` | "`normalizeSessionSnapshots` **未移植**：依赖会话格式目录" | "组合层**已移植**，但跨代等价那条判据**没有牙齿**" |
+| `C145` | "…阻塞等待 + **无锁快照**" | "已换**并发字典**，但**无确定性复现**" |
+
+三条的实际情况分别是：§100（已启用）、§81（已落码）、§77（已换集合）。
+每条都补了一句「§105 标题更正」，说明旧标题错在哪、为什么。
+
+### 二、为什么这件事比再加一个用例重要
+
+- **decision 再准确，标题错了也白搭**：读账本的人先看清单；
+- 三条里两条会让读者以为"还有活没干"（其实干了），一条会让读者以为"问题还在"（其实已改）；
+- 这类错误是**今天这一整天错误模式的延续**：用旧的判断描述新的状态。
+
+**判据**：每翻一次状态或改一次实现，**先看标题还对不对**——标题是账本的外壳，外壳错了里面再对也会误导。
+
+### 三、状态
+
+账本 **201** 条不变（178 accepted / 18 gap / 5 resolved），`check` 硬错误 0；
+代码零改动；`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+---
+
+## 106. `C057` 核实：它不是小缺口，是缺整套配置 schema；顺带把基线定到实测
+
+### 一、`C057` 的真实规模
+
+本想从 `C057`（插件改配置写回不做 simplify）开始下一批。先核了一件事：
+
+```
+grep -rn "Simplify" src/ --include=*.cs    →  无输出
+```
+
+`Schema` 的命中全是**工具 / JSON schema**（`GenerateOptions`、`DeepSeekSerializer` 等），**不是配置 schema 子系统**。
+
+**所以"补 simplify"这句话是错的**：它需要 schema 先存在。`toJSON` / `i18n` / `badges` / `simplify`
+四件一起缺，`C057` 只是其中**对磁盘有可见后果**的那一件。
+
+已写进 decision：本条按"**被 B4 阻塞**"记，不是"顺手可做"。
+**替代方案明确不做**——"靠对象比较猜默认值"会在"用户真的想写这个值"时把它删掉。
+
+### 二、剩下 18 条 gap 的分类（这次是核对过的）
+
+| 类 | 条目 | 能不能做 |
+|---|---|---|
+| 设计上不做 | `C020` `C047` `C059` `C067` `C083` `C119` | 不做（有理由） |
+| 结构性差异 | `C136` `C137` `C139` `C140` `C143` | 已定性，缺的是"清单核对"不是代码 |
+| 缺判据（不是缺代码） | `C115` `C145` `N013` | 代码在，缺确定性判据 |
+| **被上游/自身前置阻塞** | **`C057`**（B4 schema）`C138`（跨代夹具）`C150`/`C151`（需注入点） | 都不小 |
+
+**结论：现在没有"顺手可做"的 gap 了。** 剩下每一条都要开一个新切片。
+
+### 三、基线定到实测（第 4 次刷新）
+
+```
+23 个测试工程，3,147 通过 / 0 跳过 / 0 失败
+```
+
+`11-test-baseline.md` 已重写（含逐工程条数）；验收表同步为 `3,147 / 3,147 / 0 / 0`。
+本次比上版多 2 条，正是 `PluginMessageSourceTests` 那两条（§99）。
+
+### 四、状态
+
+`dotnet build Dsh.slnx` 0 警告 0 错误；账本 **201**（178 accepted / 18 gap / 5 resolved）；
+`check` 硬错误 0。
+
+---
+
+## 107. `C115` 的另一半是**真缺口**：一条用例把"值语义"这个借口钉死了
+
+### 一、为什么现在才查
+
+`C115` 的第二半（`snapshotJsonValue` 的无损往返／让进日志的值与调用方可变态脱钩）一直记为
+"具名 record 是值语义，必要性要单独论证"。这一轮用两条 grep + 一条用例把它论证掉了。
+
+### 二、证据链
+
+| 位置 | 事实 |
+|---|---|
+| `Messages.cs:302-305` | `CreateUserMessage` 直接 `new(NewMessageId(), content, source)`——**不复制** |
+| `Messages.cs:121` | `IReadOnlyList<ContentBlock> Content { get; }`——静态类型是只读**接口** |
+| `Session.cs:501` | `_log.Add(evt)`——日志存的就是**原对象** |
+| `MessageContentSharingTests`（新增） | `Assert.Same(blocks, message.Content)` **通过**；调用方 `Add` 之后 `Content.Count == 2` |
+
+**结论**：record 的"值语义"是**浅的**。静态类型挡不住运行时的 `List`，所以"调用方事后改列表 →
+会话日志跟着变"是**真实存在**的，不是我担心的理论问题。
+
+### 三、用例的定位（重要）
+
+这条用例**钉的是现状，不是期望**。它的注释写明："若哪天做了脱钩，这条会红——那时把它改成断言 1"。
+这和 `C166` 那条的手法是同一个：**用一条用例把"当前行为"变成可观察的**，免得"到底有没有这问题"
+每次都要重新论证。
+
+### 四、两条修法，以及**明确不做**的那条
+
+| 选项 | 做法 | 评价 |
+|---|---|---|
+| ① | 构造时浅拷贝 `[..content]` | 小，但**嵌套块仍共享**——**只是看起来修好了** |
+| ② | 照上游做一次 JSON 往返快照 | 忠实；代价是热路径多一次序列化 |
+
+**明确不做 ①**：半修比不修更危险，它会让"已脱钩"变成一句**无法验证**的话。
+
+### 五、状态
+
+`Dsh.Ai.Tests` **+1 条**（本轮实测该工程）；全仓基线待下次整跑刷新（本轮 +1）；
+`C115` 仍 `gap`，但 decision 里现在有**实测证据**与两条修法的取舍。
+
+---

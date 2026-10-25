@@ -1,0 +1,696 @@
+using EffectType = Dsh.Cordis.Effect;
+
+namespace Dsh.Cordis;
+
+using System.Runtime.ExceptionServices;
+
+/// <summary>可被 fiber 统一销毁的一个条目。</summary>
+internal interface IDisposalSlot : IAsyncDisposable;
+
+/// <summary>只有一个清理动作的槽位（插件体直接返回一个清理函数时用它）。</summary>
+internal sealed class DisposerSlot(DisposableFn dispose) : IDisposalSlot
+{
+    public ValueTask DisposeAsync() => dispose();
+}
+
+/// <summary>
+/// 一个插件运行时实例。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 它承担三件事：<b>依赖就绪判定</b>（inject 全部就绪才加载）、<b>生命周期状态机</b>、
+/// <b>清理责任的归属</b>（所有 effect 都挂在它身上，卸载时统一回收）。
+/// </para>
+/// <para>
+/// <b>非线程安全。</b> 状态迁移由 <see cref="Inertia"/> 串起来，但没有锁。
+/// 这与上游一致（Node 单线程）；C# 里要真并发，调用方必须自己串行化。
+/// 加锁会改变 <c>emit</c> 的同步语义（监听器里重入会死锁），代价比约束调用方更大。
+/// </para>
+/// </remarks>
+public sealed class Fiber
+{
+    /// <summary>epoch 的"未激活"哨兵值。与上游同名同义。</summary>
+    private const string EpochInactive = "__INACTIVE__";
+
+    private readonly DisposableList<IDisposalSlot> _disposables = new();
+    private readonly Dictionary<string, ServiceImpl> _store = new(StringComparer.Ordinal);
+    private Runner _runner;
+    private IEffectHandle? _disposeHandle;
+    private Exception? _error;
+
+    /// <summary>创建 fiber。插件作者一般通过 <see cref="RegistryService.Plugin"/> 间接得到它。</summary>
+    /// <param name="parent">加载它的上下文。</param>
+    /// <param name="config">原始配置（每次激活前重新解析）。</param>
+    /// <param name="inject">依赖声明：服务名 → 拦截配置（可为 <see langword="null"/>）。</param>
+    /// <param name="runtime">共享的插件运行时记录；根 fiber 传 <see langword="null"/>。</param>
+    internal Fiber(
+        Context parent,
+        object? config,
+        IReadOnlyDictionary<string, object?> inject,
+        PluginRuntime? runtime)
+    {
+        Parent = parent;
+        RawConfig = config;
+        _injectMutable = new Dictionary<string, object?>(inject, StringComparer.Ordinal);
+        Runtime = runtime;
+
+        if (runtime is null)
+        {
+            // 根 fiber：它就是应用本身。没有插件体、没有依赖、不能卸载。
+            Uid = 0;
+            Ctx = parent;
+            State = FiberState.Active;
+            StoreMutable = new Dictionary<string, ServiceImpl>(StringComparer.Ordinal);
+            _runner = new Runner(string.Empty, () => EffectType.None.Instance);
+            return;
+        }
+
+        Uid = parent.Registry.Counter;
+
+        var intercept = inject.Count == 0
+            ? parent.InterceptMap
+            : parent.InterceptMap.Merged(inject.Where(entry => entry.Value is not null));
+        Ctx = parent.CreateChild(this, parent.IsolateMap, intercept, filter: null);
+
+        _runner = new Runner(EpochInactive, () => runtime.Callback(Ctx, Config));
+
+        _disposeHandle = parent.Fiber.Effect(
+            () =>
+            {
+                var removeSelf = runtime.Fibers.Push(this);
+                return new EffectType.Disposer(() => new ValueTask(TeardownAsync(removeSelf)));
+            },
+            "ctx.plugin()");
+
+        try
+        {
+            // 先把"自己出现了"这件事说出去：观察者可能同步地销毁自己或父级，
+            // 所以这条通知必须在 disposer 已完全就位之后才发。
+            Ctx.Events.Emit(null, "internal/plugin", this);
+        }
+        catch (Exception)
+        {
+            // 发布失败：disposer 负责把本 fiber 从父级与 runtime 里摘掉，然后原样抛出。
+            _ = DisposeQuietlyAsync();
+            throw;
+        }
+
+        // 保留首帧通知里的 PENDING 视图；依赖解析放在发布之后，
+        // 因为观察者可能在这条通知里往 inject 上追加声明。
+        if (Uid is not null && parent.Fiber.State != FiberState.Unloading)
+        {
+            foreach (var name in inject.Keys)
+            {
+                CheckImpl(name);
+            }
+
+            Refresh();
+        }
+    }
+
+    /// <summary>registry 内唯一编号；根 fiber 为 0，销毁后为 <see langword="null"/>。</summary>
+    public int? Uid { get; private set; }
+
+    /// <summary>本 fiber 的插件运行所在的上下文。</summary>
+    public Context Ctx { get; }
+
+    /// <summary>加载本 fiber 的上下文。</summary>
+    public Context Parent { get; }
+
+    /// <summary>解析后的配置。</summary>
+    public object? Config { get; private set; }
+
+    /// <summary>原始配置；每次激活前重新解析。</summary>
+    public object? RawConfig { get; private set; }
+
+    /// <summary>当前生命周期的状态。</summary>
+    public FiberState State { get; private set; } = FiberState.Pending;
+
+    /// <summary>依赖声明：服务名 → 拦截配置。</summary>
+    /// <remarks>
+    /// <b>底层是可变的。</b> 配置行上的 <c>inject</c> 要合并进插件自己声明的那一份
+    /// （上游 <c>Inject.resolve</c> 的第二参数），而合并动作发生在 <c>internal/plugin</c> 通知里——
+    /// 此时 fiber 已经建好、还没解析依赖。对外只暴露只读视图。
+    /// </remarks>
+    public IReadOnlyDictionary<string, object?> Inject => _injectMutable;
+
+    private readonly Dictionary<string, object?> _injectMutable;
+
+    /// <summary>把配置行上的依赖声明合并进本 fiber 的依赖表（行上的覆盖插件声明的）。</summary>
+    /// <param name="inject">要合并的声明。</param>
+    /// <remarks>
+    /// <b>行覆盖插件，而不是反过来。</b> 配置行上的 <c>inject</c> 是使用者对这个节点的要求，
+    /// 插件里的那份是默认值。合并方向搞反，使用者就永远改不掉插件自带的依赖声明。
+    /// </remarks>
+    internal void MergeInject(IReadOnlyDictionary<string, object?> inject)
+    {
+        foreach (var (name, value) in inject)
+        {
+            _injectMutable[name] = value;
+        }
+    }
+
+    /// <summary>共享的插件运行时记录；根 fiber 为 <see langword="null"/>。</summary>
+    public PluginRuntime? Runtime { get; }
+
+    /// <summary>已加载时必需依赖的实现快照；未加载时为 <see langword="null"/>。</summary>
+    public IReadOnlyDictionary<string, ServiceImpl>? Store => StoreMutable;
+
+    /// <summary>可变的那一份（服务注册要往这里写）。</summary>
+    internal Dictionary<string, ServiceImpl>? StoreMutable { get; private set; }
+
+    /// <summary>正在进行的加载/卸载迁移；没有则为 <see langword="null"/>。</summary>
+    public Task? Inertia { get; private set; }
+
+    /// <summary>插件显示名：取最近的具名祖先，否则 <c>root</c>。</summary>
+    public string Name
+    {
+        get
+        {
+            var fiber = this;
+            while (true)
+            {
+                if (!string.IsNullOrEmpty(fiber.Runtime?.Name))
+                {
+                    return fiber.Runtime!.Name!;
+                }
+
+                var parent = fiber.Parent.Fiber;
+                if (ReferenceEquals(parent, fiber))
+                {
+                    return "root";
+                }
+
+                fiber = parent;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 本 fiber 私有的 <c>internal/update</c> 钩子链（上游 <c>fiber._hooks['internal/update']</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么需要一份"每 fiber"的钩子。</b> <c>internal/update</c> 是"某个 fiber 的配置要变了"这件事，
+    /// 只有那个 fiber 自己才该处理——loader 的 <c>Group</c> 就是这样把"组的配置换了一批行"
+    /// 接到 <c>EntryGroup.UpdateAsync</c> 上的。全局监听器做不到这一点：它拿不到"是哪个 fiber 在更新"。
+    /// </para>
+    /// <para>
+    /// 上游把它实现成"<c>internal/listener</c> 钩子把非 global 的更新监听器收进注册方 fiber"，
+    /// 而注册方上下文是靠 traceable proxy 重绑 <c>this.ctx</c> 拿到的。本仓没有 proxy，
+    /// 所以由 <see cref="EventService.On"/> 直接用调用方上下文完成同一件事（见那里的注释）。
+    /// </para>
+    /// </remarks>
+    private Dictionary<string, List<EventCallback>>? _hooks;
+
+    /// <summary>取某个事件的每 fiber 钩子列表（没有就建）。</summary>
+    /// <param name="name">事件名。</param>
+    /// <returns>钩子列表。</returns>
+    internal List<EventCallback> HookList(string name)
+    {
+        _hooks ??= new Dictionary<string, List<EventCallback>>(StringComparer.Ordinal);
+        if (!_hooks.TryGetValue(name, out var list))
+        {
+            _hooks[name] = list = [];
+        }
+
+        return list;
+    }
+
+    /// <summary>取某个事件的每 fiber 钩子快照（分发时用，避免回调里注册导致枚举失效）。</summary>
+    /// <param name="name">事件名。</param>
+    /// <returns>钩子快照；没有时为 <see langword="null"/>。</returns>
+    internal IReadOnlyList<EventCallback>? SnapshotHooks(string name) =>
+        _hooks is not null && _hooks.TryGetValue(name, out var list) ? [.. list] : null;
+
+    internal Dictionary<string, ServiceImpl> StoreOrThrow() =>
+        StoreMutable ?? throw new InvalidOperationException(
+            $"fiber '{Name}' has no active store; ctx.provide() must run while the fiber is loading");
+
+    /// <summary>若已销毁则抛出。</summary>
+    /// <exception cref="CordisException">fiber 已销毁。</exception>
+    public void AssertActive()
+    {
+        if (Uid is null)
+        {
+            throw new CordisException(CordisErrorCode.InactiveEffect);
+        }
+    }
+
+    /// <summary>
+    /// 在 fiber 上注册一个带清理的 effect。
+    /// </summary>
+    /// <param name="execute">effect 体；立即执行，产出的清理条目被收集。</param>
+    /// <param name="label">诊断标签。</param>
+    /// <returns>可单独销毁的句柄（也会随 fiber 卸载被销毁）。</returns>
+    /// <exception cref="CordisException">fiber 已销毁或正在卸载。</exception>
+    public IEffectHandle Effect(Func<Effect> execute, string label = "anonymous")
+    {
+        ArgumentNullException.ThrowIfNull(execute);
+
+        AssertActive();
+        if (State == FiberState.Unloading)
+        {
+            throw new CordisException(CordisErrorCode.InactiveEffect);
+        }
+
+        var handle = new EffectHandle(this, execute, label);
+        _disposables.Push(handle);
+
+        try
+        {
+            handle.Start();
+        }
+        catch (Exception)
+        {
+            // 上游在同一处回滚已收集的清理，且**不等**清理完成就重抛原始异常（原始错误更重要）。
+            _ = RollbackAsync(handle);
+            throw;
+        }
+
+        return handle;
+    }
+
+    /// <summary>等待当前生命周期迁移完成；有启动错误则抛出。</summary>
+    /// <returns>本 fiber。</returns>
+    public async Task<Fiber> AwaitAsync()
+    {
+        while (Inertia is { } waiting)
+        {
+            await waiting.ConfigureAwait(false);
+        }
+
+        if (_error is not null)
+        {
+            ExceptionDispatchInfo.Capture(_error).Throw();
+        }
+
+        return this;
+    }
+
+    /// <summary>销毁并立即用当前配置重新加载。</summary>
+    /// <returns>重新加载完成。</returns>
+    public async Task RestartAsync()
+    {
+        AssertActive();
+        SetEpoch(EpochInactive);
+        Refresh();
+        await AwaitAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>校验并应用新配置，然后重启。</summary>
+    /// <param name="config">新的原始配置。</param>
+    /// <param name="noSave">给持久化钩子的提示：不要回写这次变更。</param>
+    public void Update(object? config, bool noSave = false)
+    {
+        AssertActive();
+        RawConfig = config;
+
+        if (State != FiberState.Active)
+        {
+            // 配置解析可能要读注入的服务，所以推迟到能激活的时候再做。
+            _error = null;
+            SetEpoch(EpochInactive);
+            Refresh();
+            return;
+        }
+
+        var resolved = ResolveConfig(config);
+
+        // 分发上下文传自己（上游传的是 fiber 本身）。本仓的分发上下文是 <see cref="Context"/>，
+        // 传 <see cref="Ctx"/> 才能让每 fiber 的更新钩子拿到"是哪个 fiber 在更新"。
+        Ctx.Events.Waterfall(
+            Ctx,
+            "internal/update",
+            [resolved, noSave],
+            () =>
+            {
+                Config = resolved;
+                _error = null;
+                return RestartAsync();
+            });
+    }
+
+    /// <summary>销毁本 fiber 并等待清理完成。</summary>
+    /// <returns>清理完成。</returns>
+    public async Task DisposeAsync()
+    {
+        if (Runtime is null)
+        {
+            await RestartAsync().ConfigureAwait(false);
+            return;
+        }
+
+        if (_disposeHandle is { } handle)
+        {
+            await handle.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>重新评估一个依赖的实现，并更新本 fiber 的依赖快照。</summary>
+    /// <param name="name">服务名。</param>
+    internal void CheckImpl(string name)
+    {
+        var impl = Ctx.Reflect.GetImpl(Ctx, name, strict: true);
+        if (impl is null)
+        {
+            _store.Remove(name);
+            return;
+        }
+
+        try
+        {
+            if (impl.Check is not null && !impl.Check(Ctx))
+            {
+                _store.Remove(name);
+                return;
+            }
+        }
+        catch (Exception error)
+        {
+            impl.Fiber.Ctx.Logger.Error(error);
+            _store.Remove(name);
+            return;
+        }
+
+        _store[name] = impl;
+    }
+
+    /// <summary>按当前依赖快照重算 epoch，并驱动加载/卸载。</summary>
+    internal void Refresh()
+    {
+        var epoch = string.Empty;
+        foreach (var name in Inject.Keys)
+        {
+            if (!_store.TryGetValue(name, out var impl))
+            {
+                epoch = EpochInactive;
+                break;
+            }
+
+            epoch += ":" + impl.Fiber.Uid;
+        }
+
+        SetEpoch(epoch);
+    }
+
+    /// <summary>切换 epoch；变化时驱动一次加载或卸载。</summary>
+    private void SetEpoch(string epoch)
+    {
+        var oldEpoch = _runner.Epoch;
+        if (string.Equals(epoch, oldEpoch, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _runner.Epoch = epoch;
+
+        // 已有一个迁移在跑：改 epoch 就够了，由它结束时统一判定下一步。
+        if (Inertia is not null)
+        {
+            return;
+        }
+
+        UpdateState(() =>
+        {
+            if (!string.Equals(epoch, EpochInactive, StringComparison.Ordinal)
+                && string.Equals(oldEpoch, EpochInactive, StringComparison.Ordinal))
+            {
+                Inertia = ReloadAsync();
+                return FiberState.Loading;
+            }
+
+            Inertia = UnloadAsync();
+            return FiberState.Unloading;
+        });
+    }
+
+    /// <summary>把原始配置换成新的，但**不重启**。</summary>
+    /// <param name="config">新的原始配置。</param>
+    /// <remarks>
+    /// <b>只给 loader 的 volatile-only 更新用。</b> 那条路径的前提是"有效值没变、只有稳定引用的内容变了"，
+    /// 所以不能走 <see cref="Update"/>——那会校验并重启，而重启正是要避免的事。
+    /// 新旧两份 raw config 在 schema 意义上等价（由 <c>ConfigDiff.EqualExceptVolatile</c> 判过），
+    /// 把新的记下来只是为了让下一次读取看到用户真正写的那份。
+    /// </remarks>
+    internal void SetRawConfig(object? config) => RawConfig = config;
+
+    /// <summary>校验并规范化一份原始配置（含 <c>internal/config</c> 求值链）。</summary>
+    /// <param name="config">原始配置。</param>
+    /// <returns>规范化后的值。</returns>
+    /// <exception cref="ValidationException">校验不通过。</exception>
+    /// <remarks>
+    /// 原本是 private。loader 提交 volatile 值时需要"只算一遍候选值"，而不重启 fiber，
+    /// 所以放开到 internal：两条路径必须用同一套求值 + 校验，各写一份必然会走偏。
+    /// </remarks>
+    internal object? ResolveConfig(object? config)
+    {
+        var resolved = Ctx.Events.Waterfall(null, "internal/config", [config], () => config);
+
+        if (Runtime?.Config is not { } schema)
+        {
+            return resolved;
+        }
+
+        var result = schema.Validate(resolved);
+        if (result.Issues is { Count: > 0 } issues)
+        {
+            throw new ValidationException(issues);
+        }
+
+        return result.Value;
+    }
+
+    private async Task ReloadAsync()
+    {
+        // 快照必须在第一个挂起点之前拍，否则期间的 provide 会被漏掉。
+        StoreMutable = new Dictionary<string, ServiceImpl>(_store, StringComparer.Ordinal);
+        var oldEpoch = _runner.Epoch;
+
+        try
+        {
+            // 这一行**不能省**。C# 的 async 方法在第一个未完成的 await 之前会同步跑完，
+            // 而 JS 的 async 函数至少推迟一个微任务。省掉它，本方法可能在
+            // `Inertia = ReloadAsync()` 赋值之前就跑完并把 Inertia 清成 null，
+            // 赋值随后又把它覆盖成一个已完成的任务——AwaitAsync 会永远等下去。
+            await Task.Yield();
+
+            // 在本检查点之前排队的清理可能已经让这次加载失效。epoch 过期就不再跑插件代码，
+            // 收尾的状态更新会把 PENDING 期间收集到的 effect 一并清掉。
+            if (string.Equals(_runner.Epoch, oldEpoch, StringComparison.Ordinal))
+            {
+                Config = ResolveConfig(RawConfig);
+                await CollectBodyAsync(_runner.Execute()).ConfigureAwait(false);
+                _error = null;
+            }
+        }
+        catch (Exception error)
+        {
+            Ctx.Logger.Error(error);
+            _error = error;
+            _runner.Epoch = EpochInactive;
+        }
+
+        UpdateState(() =>
+        {
+            if (string.Equals(_runner.Epoch, oldEpoch, StringComparison.Ordinal))
+            {
+                Inertia = null;
+                return null;
+            }
+
+            Inertia = UnloadAsync();
+            return FiberState.Unloading;
+        });
+    }
+
+    private async Task UnloadAsync()
+    {
+        // 同 ReloadAsync：不 yield 就可能同步跑完，Inertia 的赋值被函数体收尾覆盖。
+        await Task.Yield();
+
+        // **跨 effect 并发、且失败不中断**：一个插件卸载时炸掉，不能让同 fiber 上其它插件的清理
+        // 也跟着不跑——那会把"一个组件有 bug"升级成"整个应用卸不干净"。
+        var snapshot = _disposables.Clear();
+        await Task.WhenAll(snapshot.Select(async slot =>
+        {
+            try
+            {
+                await slot.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                Ctx.Logger.Error(error);
+            }
+        })).ConfigureAwait(false);
+
+        StoreMutable = null;
+
+        UpdateState(() =>
+        {
+            if (string.Equals(_runner.Epoch, EpochInactive, StringComparison.Ordinal))
+            {
+                Inertia = null;
+                return null;
+            }
+
+            Inertia = ReloadAsync();
+            return FiberState.Loading;
+        });
+    }
+
+    /// <summary>执行插件体并把它产出的清理条目平铺到 fiber 上。</summary>
+    /// <remarks>
+    /// <b>平铺而不是分组</b>：上游把插件体返回的每个清理条目直接推进 fiber 的清理表，
+    /// 卸载时它们彼此<b>并发</b>；只有 <see cref="Effect"/> 这种显式分组（<c>ctx.on</c> 之类）
+    /// 才在组内逆序串行。这里照做，否则卸载顺序与并发度都会变。
+    /// </remarks>
+    private async Task CollectBodyAsync(Effect effect)
+    {
+        switch (effect)
+        {
+            case EffectType.None:
+                return;
+
+            case EffectType.Disposer single:
+                _disposables.Push(new DisposerSlot(single.Fn));
+                return;
+
+            case EffectType.Disposers many:
+                foreach (var fn in many.Items)
+                {
+                    _disposables.Push(new DisposerSlot(fn));
+                }
+
+                return;
+
+            case EffectType.Deferred deferred:
+                _disposables.Push(new DisposerSlot(await deferred.Task.ConfigureAwait(false)));
+                return;
+
+            case EffectType.DeferredMany streamed:
+                await foreach (var fn in streamed.Items.ConfigureAwait(false))
+                {
+                    _disposables.Push(new DisposerSlot(fn));
+                }
+
+                return;
+
+            default:
+                throw new InvalidOperationException($"unknown effect shape: {effect.GetType().Name}");
+        }
+    }
+
+    private async Task TeardownAsync(Action removeSelf)
+    {
+        Uid = null;
+        EmitPluginDisposed();
+
+        var runtime = Runtime!;
+        if (Ctx.Registry.Has(runtime.Callback))
+        {
+            removeSelf();
+            if (runtime.Fibers.Count == 0)
+            {
+                Ctx.Registry.Delete(runtime.Callback);
+            }
+        }
+
+        SetEpoch(EpochInactive);
+
+        // PENDING 的 fiber 可能已经持有 effect（观察者在 internal/plugin 里注册的）。
+        // 它的 epoch 仍是 INACTIVE，_setEpoch 没有迁移可驱动，所以这里显式卸一次。
+        if (Inertia is null)
+        {
+            UpdateState(() =>
+            {
+                Inertia = UnloadAsync();
+                return FiberState.Unloading;
+            });
+        }
+
+        while (Inertia is { } waiting)
+        {
+            await waiting.ConfigureAwait(false);
+        }
+    }
+
+    private void EmitPluginDisposed()
+    {
+        // 通知观察者"我要没了"，但不允许任何一个观察者把清理流程带崩。
+        Ctx.Events.EmitSwallowingErrors("internal/plugin", this);
+    }
+
+    private void UpdateState(Func<FiberState?> callback)
+    {
+        var oldState = State;
+        State = callback() ?? ComputeState();
+        if (oldState == State)
+        {
+            return;
+        }
+
+        Ctx.Events.Emit(null, "internal/status", this, oldState);
+
+        // 只在 ACTIVE 与 非 ACTIVE 之间切换时才唤醒依赖者：
+        // PENDING→LOADING 这类中间态对依赖者没有意义，通知了也只会引发空转。
+        if (oldState != FiberState.Active && State != FiberState.Active)
+        {
+            return;
+        }
+
+        foreach (var impl in Ctx.Reflect.SnapshotStore())
+        {
+            if (!ReferenceEquals(impl.Fiber, this))
+            {
+                continue;
+            }
+
+            Ctx.Reflect.Notify(Ctx, [impl.Name]);
+        }
+    }
+
+    private FiberState ComputeState()
+    {
+        if (Uid is null)
+        {
+            return FiberState.Disposed;
+        }
+
+        if (_error is not null)
+        {
+            return FiberState.Failed;
+        }
+
+        return string.Equals(_runner.Epoch, EpochInactive, StringComparison.Ordinal)
+            ? FiberState.Pending
+            : FiberState.Active;
+    }
+
+    private async Task RollbackAsync(EffectHandle handle)
+    {
+        try
+        {
+            await handle.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            Ctx.Logger.Error(error);
+        }
+    }
+
+    private Task DisposeQuietlyAsync() =>
+        DisposeAsync().ContinueWith(
+            task => Ctx.Logger.Error(task.Exception!),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted,
+            TaskScheduler.Default);
+
+    /// <summary>epoch 与插件体的组合（可变的 epoch 是关键：它决定"是否该重新加载"）。</summary>
+    private sealed class Runner(string epoch, Func<Effect> execute)
+    {
+        public string Epoch { get; set; } = epoch;
+
+        public Func<Effect> Execute { get; } = execute;
+    }
+}

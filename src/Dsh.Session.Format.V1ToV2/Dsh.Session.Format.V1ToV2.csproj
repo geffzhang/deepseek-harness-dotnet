@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    **已发布 v2 的物理格式与 v1→v2 迁移边**（上游 `packages/session/session-format-v1-to-v2`，
+    1,256 行 src / 1,989 行 tests）。
+
+    **为什么与 v0→v1 分两个包。** 上游每个相邻边一个包，冻结时点各不相同：v0→v1 冻在
+    "v1 发布那天"，v1→v2 冻在 v2 发布那天。合在一起，改 v2 的校验会重新编译 v0 的校验，
+    而 v0 的校验必须永远保持当年那个形状。
+
+    **这一条边与 v0→v1 的差别不是"又一条边"，而是判据换了。** v0→v1 是**恒等**的：
+    磁盘行形状不变，只改版本号与少量语义。v1→v2 换了三件东西：物理头从 `seedLength?`
+    变成必填 `isSeeded`、顶层 `assistant/chunk` 三行压缩被收进 `assistant/attempt` 的
+    `stream` 里、`sourceEventSeqs` 的解码多出"去重且必须更早"一条。于是同一条日志
+    在 v1 与 v2 上是**两种行**，而不只是两个版本号。
+
+    **只引 `Dsh.Session.Format` 与 `Dsh.Session.Format.V0ToV1`。** 不引 `Dsh.Ai`：
+    上游把 chunk 当结构化的 `StreamChunk` 直接塞进 `AssistantStreamAccumulator`，
+    那是 JS 的结构类型红利；本仓的值模型是闭类型，走类型化累加器要先写一整套
+    `ContentBlock`/`TokenUsage`/`FinishReason` 的 JSON 桥——那是**类型化事件层**的活，
+    放到格式层会把依赖方向倒过来（见 `C131`）。打包规则本身按上游逐行搬（`AssistantStreamPacking`）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.Format.V1ToV2</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format.V0ToV1\Dsh.Session.Format.V0ToV1.csproj" />
+  </ItemGroup>
+
+</Project>

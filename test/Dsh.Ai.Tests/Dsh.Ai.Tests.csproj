@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Ai 的行为测试。上游 `packages/llm/llm` 有测试，但它们跑在 vitest + Node 上，
+    断言的对象是 TS 对象；本仓的断言对象是 `src/` 里的类型与被移植的算法本身。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Ai.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    B1.2b：dsh 路由的 `IChatClient` 投影（05-roadmap.md §17）。
+
+    **为什么必须是独立工程**：本仓除 `Dsh.Agent.Maf` 之外，只有这里允许出现
+    `Microsoft.Extensions.AI` 的类型。这条边界只能由**项目引用**保证——
+    写成"命名空间约定"或"只在某个类里 using 一下"，第一次有人图方便
+    在 `Dsh.Llm` 里加一个 `ToChatClient()` 扩展方法就会失效，
+    而且那时没有任何东西会报错。B3.5 的架构测试（`T006`）扫的正是
+    "哪些项目引了它"，独立工程让那条断言有一个具体名字可以指。
+
+    它与 `Dsh.TestSupport` 的区别（两份实现不是重复，是方向不同）：
+      - `Dsh.TestSupport` 的 `DshReplayChatClient` 从**录制的 JSON** 出发，
+        它是**入站**的：顶替一个不存在的供应商。T 批的约束是它不得引用任何 `Dsh.*` 项目。
+      - 本工程的 `DshChatClient` 从**真实的 `StreamChunk`** 出发，它是**出站**的：
+        让任何 M.E.AI/MAF 消费方把一条 dsh 路由当成"一个模型"用。
+    两者共享同一套投影纪律，靠 §17 的对照测试锁定（`C086`）。
+
+    **刻意不在本批**：
+      - `ChatOptions.Tools` 之外的工具能力（`DeferLoading` / `ToolHistory`）：
+        外部消费方没有对应词汇，缺省就是"每条请求发完整声明"。
+      - 图片与文件内容块：`ImageAttachmentRef` 是附件服务拥有的**引用**，
+        不是字节；从 `DataContent` 造不出合法的 `ImageBlock`（同 `C083` 的缺口）。
+        这类输入一律抛 `UnsupportedContent`，绝不静默丢块。
+      - 反向投影（`GenerateOptions` 侧的 `ToolHistory` 折叠）：那是 B3 的 loop 的事。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Ai.ChatClient</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Ai.ChatClient.Tests" />
+  </ItemGroup>
+
+</Project>

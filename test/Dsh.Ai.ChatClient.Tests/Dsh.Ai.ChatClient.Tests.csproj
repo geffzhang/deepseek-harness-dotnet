@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    `Dsh.Ai.ChatClient` 的行为测试（B1.2b）。
+
+    断的是三件事：请求投影的接受/拒绝边界、响应投影的逐条纪律、
+    以及**判据 ⑤**——跨过 `IChatClient` 边界之后，chunk 序列仍足以重建同样的块。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Ai.ChatClient.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Ai.ChatClient\Dsh.Ai.ChatClient.csproj" />
+    <!--
+      只为了 C086 的对照测试：同一套投影纪律在 `Dsh.TestSupport`（吃录制的 JSON）
+      与本工程（吃活的对象）各有一份实现，靠这条测试把它们钉在一起。
+    -->
+    <ProjectReference Include="..\Dsh.TestSupport\Dsh.TestSupport.csproj" />
+  </ItemGroup>
+
+</Project>

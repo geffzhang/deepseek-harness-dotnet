@@ -1,0 +1,91 @@
+<Project>
+
+  <!--
+    自有 CPM。纪律（05-roadmap.md §3、N007）：
+    - 所有版本只在本文件出现一次；项目内不写版本号、不用 VersionOverride、不用浮动版本。
+    - Microsoft.Agents.AI 基线 1.23.0 单点锁定——本阶段（T 批）尚未引入，留注释占位，
+      引入时在 B3.5 一次性放开，不做条件编译垫片。
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+
+  <ItemGroup Label="测试栈（与参考 A 一致：xunit.v3 + NSubstitute）">
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
+    <PackageVersion Include="xunit.v3" Version="3.2.2" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageVersion Include="NSubstitute" Version="5.3.0" />
+  </ItemGroup>
+
+  <ItemGroup Label="LLM 边界">
+    <!--
+      IChatClient 所在的包。T 批的回放适配器要"顶替供应商"，边界就是 IChatClient，
+      所以这一个包必须引；它是 Microsoft.Extensions.AI.Abstractions，**不是** Microsoft.Agents.AI，
+      因此 T006 的 "MAF 只被 Dsh.Agent.Maf 引用" 仍然成立。
+
+      版本 10.10.1 不是随手挑的：它是 Microsoft.Agents.AI 1.23.0 的 nuspec 里声明的
+      精确依赖版本。回放适配器与未来 B3.5 的外壳共享同一份抽象，两边版本必须一致，
+      否则 AIContent / ChatResponseUpdate 会形成两套身份，症状是"类型看起来一样但转换失败"。
+    -->
+    <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.10.1" />
+  </ItemGroup>
+
+  <!--
+    配置前端（B2 / Dsh.Config）。
+
+    YAML 是 dsh 配置文件的主流格式，没法绕开：`vendor/include` 用 js-yaml 的
+    JSON_SCHEMA 加一个 `!!js` tag 读它。C# 这边唯一的现实选择是 YamlDotNet——
+    参考 A（15.1.2）、C、D（18.1.0）、E（18.1.0）都用它，四选四。
+
+    版本取 18.1.0 而不是参考 A 的 15.1.2：参考制下不判"谁赢"，只判"哪个更贴合本仓基线"，
+    而 D/E 与本仓同年、且它们的用法正是我们要的那一种（见下）。
+
+    **关键约束：只用表示模型（YamlStream / YamlNode），不用 Serializer/Deserializer。**
+    后者走反射 + 类型推断，会把 trim 基线打穿（`IsAotCompatible` 直接报警告）；
+    前者是纯数据树遍历，与上游 `yaml.load` 返回 plain object 的用法一一对应。
+    这也正好绕开 YAML 1.1 的类型推断陷阱（`on`/`yes` 变 bool、日期变 DateTime）：
+    上游显式用 JSON_SCHEMA 关掉它，本仓在转换层显式只认 null/bool/int/float/string。
+  -->
+  <ItemGroup Label="配置前端">
+    <PackageVersion Include="YamlDotNet" Version="18.1.0" />
+  </ItemGroup>
+
+  <!--
+    压缩（`B3.1h2d` / JSONL 后端的 zstd 帧容器）。
+
+    **这是全仓唯一一个"上游用 Node 内建、本仓只能靠第三方"的能力。** 上游在
+    `zstd.ts` 里 import 的是 `node:zlib`（`zstdCompress` / `zstdDecompress` 与
+    `createZstdDecompress`），.NET 的 BCL 没有 zstd 编解码器（`ZLibStream` 只有 deflate），
+    所以这一步必须选一个实现。用户 2026-10-24 拍板：只引纯托管实现，不用 P/Invoke 去绑
+    `libzstd`——原生库绑定会把 `TrimMode=link` + AOT 基线打穿（每个 RID 一份 `.so`/`.dll`
+    要进 single-file，且 `LibraryImport` 需要 `DisableRuntimeMarshalling` 之外的额外开关）。
+
+    **为什么是 `ZstdSharp.Port` 0.8.8。** 它是 libzstd 的逐行 C# 移植（不是另写一个压缩器），
+    因此帧格式与错误码都和上游用的那份 libzstd 同源；参考项目里 A/C/D 也用它。
+    版本 0.8.8 是本地缓存里最新的一个，且 `net8.0` 目标可用于 `net10.0`。
+
+    **三条已实测的口径（见 `05-roadmap.md` §40 判据表，探针在 `h2d` 开工时跑过）：**
+    ① 必须显式 `SetParameter(ZSTD_c_checksumFlag, 1)`，否则帧头 descriptor 是 `0x20`
+    而不是 `0x24`（上游 `CHECKSUM_OPTIONS` 要的就是后者）；
+    ② `Decompressor.UnwrapStream` 会**跨帧续解**——两帧拼接喂进去 `consumed` 报整段长度、
+    `written` 报两帧全文，所以帧边界只能用本仓自己的 `scanZstdFrames` 转写版算出来，
+    不能靠 `consumed` 切；`ZSTD_findFrameCompressedSize` 也不行，它对撕裂输入只返回一个
+    错误码、给不出长度（这正是上游手写扫描器的原因）；
+    ③ `UnwrapStream` 在坏校验上返回 `InvalidData` 而**不抛**，在撕裂输入上返回
+    `NeedMoreData`——两种都得自己判，不能指望异常。
+  -->
+  <ItemGroup Label="压缩（JSONL 后端唯一获准的第三方依赖）">
+    <PackageVersion Include="ZstdSharp.Port" Version="0.8.8" />
+  </ItemGroup>
+
+  <!--
+    显式不引入（各有理由，写入 05-roadmap.md 技术选型表）：
+    FluentAssertions / AwesomeAssertions  → 断言风格分裂，只用 xunit 内置断言
+    Spectre.Console                        → 机器可读通道必须纯文本（T001/T004）
+    System.CommandLine                     → 自研最小解析器，避免第二套约定
+    Sqlite                                 → 无 SQLite 需求
+    ZeroAlloc.* / ArchUnitNET              → 参考 D 的依赖生态，一个都不引
+    Microsoft.Agents.AI                    → 基线 1.23.0，只在 B3.5 由 Dsh.Agent.Maf 引一次（N007）
+  -->
+</Project>

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L2：配置 schema 的校验语义（`vendor/schemastery` 的等价物，979 行 TS）。
+
+    **只移植校验半边。** 上游这个包同时承担三件事：
+      - 校验与规范化（`resolve` → `~standard.validate`）        ← 本批做这个
+      - JSON Schema 投影（`toJSON` + `uid`/`refs` 的引用守恒）  ← 不做，属于 B4 的 config dump
+      - 表单 UI 元数据消费（`i18n` / `badges` / `role` 的渲染方）← 不做，没有消费方
+
+    分界线不是"难不难"，而是"有没有判据"。校验半边有 `{path,message}` 这个可对照的形状（判据⑤）；
+    后两半在本仓里既没有上游语料也没有消费方，现在写只能自己给自己断言。
+
+    **上游最核心的形状差异**：`Schema` 是一个**可调用的函数对象**，`Schema.prototype = Object.create(Function.prototype)`。
+    所以 `Schema.string()` 返回的东西既能当函数调（`schema(data)` 就是校验），又挂着 20 多个 builder 方法，
+    而 `Schema(this)` 这个"把某个 schema 当参数调"的写法其实是**克隆**。
+    C# 里没有这种东西，也**不该有**：它们被拆成静态工厂（`SchemaNode.String()`）+ 实例 builder（`.Default(x)` 返回新实例）。
+    这一条登记在 `02-differences.md`（`C038`）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Schema</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 值语义（DeepEqual / Clone）与稳定引用来自 Dsh.Cosmokit：上游里这两件事也都在 cosmokit，
+         而且 schemastery 与 loader 共用同一份 volatile 协议——各写一份就会有两套冻结语义。 -->
+    <ProjectReference Include="..\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+  </ItemGroup>
+
+</Project>

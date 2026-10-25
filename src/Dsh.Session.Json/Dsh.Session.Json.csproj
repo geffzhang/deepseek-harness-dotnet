@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    强类型会话事件 ↔ 格式层 JSON 记录的**桥**。
+
+    上游没有这一层：TS 里 `SessionFormatEvent` 与 `SessionEvent` 是**同一个运行时对象**，
+    只是两套类型声明（`SessionFormatEvent` 只保证 type/seq/time/data 在，
+    `SessionEvent` 把它收窄成按 type 判别的联合）。所以上游 `decodeRow` 出来后
+    直接 `as SessionEvent`，`encodeEvent` 直接吃 `SessionEvent`——
+    中间没有任何转换代码，也就没有"桥"这个概念。
+
+    本仓必须造这座桥，原因是两条既有的架构约束同时成立：
+    ① `SessionEvent` 是**强类型 record 联合**（`switch` 到子类就有载荷，不转型）；
+    ② 格式层铁律不许 `Dsh.Session.Format*` 引 `Dsh.Session`。
+    于是"JSON 形状"与"强类型事件"之间必然有一道显式转换，而它没有上游对照物——
+    正确性只能靠两侧逐字段对照 + 往返等值，**不能靠照抄**。
+
+    **键序的真相（写在这里免得后人再查一遍）**：上游日志里的键序不是契约，是
+    生产路径的副产品。`Session.append` 产出 `{type, seq, time, data, ...surfaceMetadata}`，
+    而 `surfaceMetadata` 里 `sourceEventSeqs` 排在 `surfaceOp` 之前；但 `data` 里的
+    消息对象键序由各自的工厂字面量决定（`createMessage` 是 `{...input, id}`，
+    所以 user 是 `content, source, role, id`，system 是 `role, content, source, id`）。
+    由于 `ReleasedV2Codec.encodeEvent` 在没有 `sourceEventSeqs` 时**原样返回**原对象，
+    键序就一直带到了磁盘上。结论：**互操作只依赖键集，逐字节对账只能限定在同一生产路径**。
+    本仓选一套固定键序（见 `SessionEventJson`），并在文档里把它当作规范形态。
+
+    **它引 `Dsh.Session` 与 `Dsh.Session.Format` 都是对的**：桥的存在意义就是站在两者之间。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.Json</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 桥的三个零件（消息家族、标量载荷、CLR 值转换）都是 internal：
+         它们是"怎么拼"的实现，不是对外契约（对外只有 SessionEventJson.Encode）。
+         但测试要逐字段钉住它们的形状，否则每一条断言都得绕一圈事件信封。 -->
+    <InternalsVisibleTo Include="Dsh.Session.Json.Tests" />
+  </ItemGroup>
+
+</Project>

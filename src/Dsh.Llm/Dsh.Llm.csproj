@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    B1.2：`llm` 服务运行时（05-roadmap.md §16）。上游 `packages/llm/llm/src/index.ts` 1,218 行。
+
+    上游只有一个包 `@deepseek-ai/dsh-llm`，本仓拆成两个：
+      - `Dsh.Ai`   词表与算法，**零依赖**（B1 第一步，181 条测试）
+      - `Dsh.Llm`  服务运行时，依赖 `Dsh.Ai` + `Dsh.Cordis`（本批）
+
+    切法是"有没有 cordis 依赖"，不是文件大小。`LlmRuntime` 需要
+    `ctx.effect`（注册随 fiber 卸载）、`ctx.waterfall`（`llm/stream`）、
+    `ctx.provide`（`llm` 服务）与 `ctx.logger`，这四样都在 cordis 里。
+    把它们塞进 `Dsh.Ai` 会让 B1.3 的适配器为了拿一个词表而拖进整个 cordis。
+
+    刻意不在本批：
+      - `@Remote` / `TypertRemoteService`：RPC 载具尚未移植，B1.2 只做进程内方法。
+      - `DshChatClient`（`IChatClient` 桥）：单独一批，因为它要把整个
+        `Microsoft.Extensions.AI.Abstractions` 引进依赖图，而这一层必须保持中立。
+      - `fileReadPath` 的真实路径解析：它要 `ctx.get('attachments')` 与
+        `ctx.get('fs')` 两个还没移植的服务。缺省走"没有路径"那一条。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Llm</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Llm.Tests" />
+  </ItemGroup>
+
+</Project>

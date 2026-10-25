@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    `normalizeSessionSnapshots` 的组合层（上游 `test-support/session-snapshot/src/normalize.ts:483`）。
+
+    **为什么是独立工程，而不是塞进 `Dsh.TestSupport`。**
+    后者是**纯文本层**（零 ProjectReference：字符串进、字符串出）。而这条流水线要走 v0→v4 迁移，
+    必须认识会话模型；塞进去会让**所有引用它的测试工程**被动获得三条产品依赖。
+    依赖方向保持单向：本工程 → 纯文本层 + 产品代码，反过来没有。
+
+    **为什么实现与自己的用例同在一个工程。**
+    这里只有三个方法，而且它们的判据就是"给定一段日志，输出某种形状"——为一个类拆两个工程、
+    改两处 slnx 不划算。测试工程里放少量测试支撑代码，本仓已有先例（`Dsh.TestSupport` 与它的 `.Tests` 是一对，
+    这里只是把那一对合成一个）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.TestSupport.SessionSnapshot</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.TestSupport\Dsh.TestSupport.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.Catalog\Dsh.Session.Format.Catalog.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Json\Dsh.Session.Json.csproj" />
+  </ItemGroup>
+
+</Project>
