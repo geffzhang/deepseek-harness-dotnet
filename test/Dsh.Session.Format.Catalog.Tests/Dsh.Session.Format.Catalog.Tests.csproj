@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dsh.Session.Format.Catalog\Dsh.Session.Format.Catalog.csproj" />
+    <ProjectReference Include="..\Dsh.TestSupport.SessionFormatFixtures\Dsh.TestSupport.SessionFormatFixtures.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Format\Dsh.Session.Format.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
   </ItemGroup>

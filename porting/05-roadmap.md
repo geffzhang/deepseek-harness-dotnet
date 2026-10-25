@@ -9726,3 +9726,81 @@ grep -rn "Simplify" src/ --include=*.cs    →  无输出
 `C115` 仍 `gap`，但 decision 里现在有**实测证据**与两条修法的取舍。
 
 ---
+
+## 108. `V4Fixture` 搬到共享工程：构造器只有一份（仓库有 VCS 之后的第一件事）
+
+### 一、为什么是这件事
+
+§90/§91/§101–§104 那一串失败，根因不是"想不出夹具"，而是**构造器锁在别的工程里**：
+`V4Fixture.cs`（698 行）在 `Dsh.Session.Format.V3ToV4.Tests` 里且是 `internal`，
+于是任何别的工程要造一份"合法 v3/v4 产物"，只能照着猜——那天为此绕了七轮。
+
+**仓库有了 git 之后，这件事才敢做**（§76 那次手改 csproj 写坏的教训）。
+
+### 二、做了什么
+
+| 项 | 内容 |
+|---|---|
+| 新工程 | `test/Dsh.TestSupport.SessionFormatFixtures/`（`IsTestProject=false`） |
+| 搬移 | `git mv` `V4Fixture.cs`，`internal static class V4` → `public static class V4`，**33 处成员同步公开** |
+| 依赖 | `xunit.v3.extensibility.core` + `xunit.v3.assert`（**库不能用 `xunit.v3`：它要求工程是 Exe**） |
+| CPM | `Directory.Packages.props` 加两条 `PackageVersion` |
+| 接线 | `V3ToV4.Tests` 加工程引用 + 新建 `GlobalUsings.cs` 放 `global using Dsh.TestSupport.SessionFormatFixtures;` |
+| 解决方案 | `Dsh.slnx` 加入新工程 |
+
+### 三、踩到的一个坑（值得记）
+
+`xunit.v3` 的 targets 直接拒绝非 Exe 工程：
+`xUnit.net v3 test projects must be executable`。**测试支撑库要引 `extensibility.core` + `assert` 两个包**，
+只引前者会缺 `Assert`（`CS0103`）。这条以后再建同类工程能省一轮。
+
+### 四、验证
+
+- `Dsh.Session.Format.V3ToV4.Tests` **423 / 423**（**重新编译后**跑的——中途有一次编译失败时
+  我差点读到旧二进制的 423，§88 的坑，这次当场避开了）；
+- `dotnet build Dsh.slnx` **0 警告 0 错误**（6 分钟，含两个新包还原）；
+- 已提交：`c03dc51`。
+
+### 五、下一步就能做的事（这个搬移解开的东西）
+
+`C138` 的四个 spec、`C143` 的"有牙齿"候选，现在都能**直接引用同一份构造器**造产物，
+不必再靠字符串缝补或猜形状。**这才是这一轮真正的产出——不是多了个工程，是少了一整族猜。**
+
+---
+
+## 109. 切点是推导的：把 §104 的论证变成实测（共享构造器的第一个红利）
+
+### 一、写了什么
+
+`Dsh.Session.Format.Catalog.Tests/CutDerivationTests.cs`（2 条）：
+
+| 用例 | 断言 |
+|---|---|
+| `ACutFollowsTheMarkerPosition` | 继承标记在 **seq 0** → `InheritedEventCount == 0` |
+| `ACutFollowsTheMarkerPositionWhenItIsLater` | 标记在 **seq 1** → `InheritedEventCount == 1` |
+
+**两条都通过。** 也就是说：还原出来的切点**随着标记位置走**——它是**算出来的**，不是从文件里读的。
+§104 用来收掉候选 2 的那个逻辑论证，现在有了实测对照物。
+
+### 二、为什么这一轮只花了两次尝试（而不是七次）
+
+用了 §108 搬出来的共享构造器：`V4.Header(isSeeded: true, version: 3)` + `V4.Row(...)` + `V4.Timed(...)`。
+
+唯一踩的坑：**`V4.Row` 不排 seq**，要用 `V4.Timed(rows)` 包一层（它按顺序补倒 `seq`/`time`）。
+报错 `released v2 row 1 has seq gap (expected 1, got 0)` 直接指了出来——**一次就改对**。
+
+对比 §91 那四次：那时没有构造器，只能手写 JSON，每次报"某个字段不对"，改了还是不对。
+**这就是"夹具共享"的收益，量得出来：7 次 → 2 次。**
+
+### 三、这条用例在本条线里的位置
+
+- 它是 `C143` 候选 2 的**结案材料**：候选 2 不可观测不是判据弱，而是**这个错误形态在还原路径上不存在**；
+- 它也是 `RestoreCurrent` 那条"活会话重建"**仍然没有牙齿**的旁证：既然切点总是与标记一致，
+  活会话那 8 条 throw 里与切点相关的几条，在还原路径上永远触发不了。
+
+### 四、状态
+
+`Dsh.Session.Format.Catalog.Tests` **37 → 39**（实测）；`dotnet build` 0 警告 0 错误；
+账本 **201**（178 accepted / 18 gap / 5 resolved，`C143` 仍 gap 但 decision 已含 §109）。
+
+---
