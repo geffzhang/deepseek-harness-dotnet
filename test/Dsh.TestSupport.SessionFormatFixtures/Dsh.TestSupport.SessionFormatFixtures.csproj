@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    v3/v4 逻辑产物的夹具构造器（原 `Dsh.Session.Format.V3ToV4.Tests/V4Fixture.cs`）。
+
+    **为什么单独成工程，而不是只放在那个测试工程里。**
+    它原来锁在 `Dsh.Session.Format.V3ToV4.Tests` 里，于是**任何别的工程想造一份"合法 v3/v4 产物"
+    都只能照着猜**——2026-10-25 那天在 `C138`/`C143` 上为此绕了七轮（`05-roadmap.md` §91–§104）。
+    搬到一个独立的测试支撑工程，引用方向是单向的：谁需要谁引用，构造器只有一份。
+
+    **它引用 xunit。** 文件里带了 `V4.Partial`（`toMatchObject` 语义）这类断言辅助，
+    所以它是"测试支撑库"而不是普通库；这与 `Dsh.TestSupport.SessionSnapshot` 的定位一致。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.TestSupport.SessionFormatFixtures</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.extensibility.core" />
+    <PackageReference Include="xunit.v3.assert" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.V0ToV1\Dsh.Session.Format.V0ToV1.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.V1ToV2\Dsh.Session.Format.V1ToV2.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.V2ToV3\Dsh.Session.Format.V2ToV3.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.V3ToV4\Dsh.Session.Format.V3ToV4.csproj" />
+  </ItemGroup>
+
+</Project>

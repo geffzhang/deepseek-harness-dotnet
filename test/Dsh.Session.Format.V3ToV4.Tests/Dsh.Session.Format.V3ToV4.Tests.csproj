@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Dsh.TestSupport.SessionFormatFixtures\Dsh.TestSupport.SessionFormatFixtures.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Format.V3ToV4\Dsh.Session.Format.V3ToV4.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Format.V2ToV3\Dsh.Session.Format.V2ToV3.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Format.V1ToV2\Dsh.Session.Format.V1ToV2.csproj" />

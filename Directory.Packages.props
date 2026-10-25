@@ -14,6 +14,9 @@
   <ItemGroup Label="测试栈（与参考 A 一致：xunit.v3 + NSubstitute）">
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
     <PackageVersion Include="xunit.v3" Version="3.2.2" />
+    <!-- 测试**支撑库**（非测试工程）引用它来用断言 API：`xunit.v3` 要求工程是 Exe，库只能引这个。 -->
+    <PackageVersion Include="xunit.v3.extensibility.core" Version="3.2.2" />
+    <PackageVersion Include="xunit.v3.assert" Version="3.2.2" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
     <PackageVersion Include="NSubstitute" Version="5.3.0" />
   </ItemGroup>

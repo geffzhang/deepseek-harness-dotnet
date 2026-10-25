@@ -1,4 +1,4 @@
-namespace Dsh.Session.Format.V3ToV4.Tests;
+namespace Dsh.TestSupport.SessionFormatFixtures;
 
 using System.Globalization;
 using System.Text;
@@ -24,10 +24,10 @@ using Xunit;
 /// 再渲染成文本必须与原文一致。它一旦出错，那一条会先红。
 /// </para>
 /// </remarks>
-internal static class V4
+public static class V4
 {
     /// <summary>造一条逻辑事件（时间取 <c>seq + 1</c>）。</summary>
-    internal static SessionFormatEvent Event(string type, long seq, SessionJsonValue? data) =>
+    public static SessionFormatEvent Event(string type, long seq, SessionJsonValue? data) =>
         new(
         [
             new("type", Str(type)),
@@ -37,7 +37,7 @@ internal static class V4
         ]);
 
     /// <summary>造一条逻辑事件，并追加额外信封字段。</summary>
-    internal static SessionFormatEvent Event(
+    public static SessionFormatEvent Event(
         string type,
         long seq,
         SessionJsonValue? data,
@@ -45,7 +45,7 @@ internal static class V4
         Event(type, seq, seq + 1, data, extra);
 
     /// <summary>造一条逻辑事件，指定时间。</summary>
-    internal static SessionFormatEvent Event(
+    public static SessionFormatEvent Event(
         string type,
         long seq,
         long time,
@@ -68,28 +68,28 @@ internal static class V4
     }
 
     /// <summary>表面操作：追加。</summary>
-    internal static (string, SessionJsonValue) Append() => ("surfaceOp", Str("append"));
+    public static (string, SessionJsonValue) Append() => ("surfaceOp", Str("append"));
 
     /// <summary>追加一个信封字段。</summary>
-    internal static (string, SessionJsonValue) Extra(string key, SessionJsonValue value) => (key, value);
+    public static (string, SessionJsonValue) Extra(string key, SessionJsonValue value) => (key, value);
 
-    internal static SessionJsonObject Obj(params (string Key, SessionJsonValue Value)[] entries) =>
+    public static SessionJsonObject Obj(params (string Key, SessionJsonValue Value)[] entries) =>
         SessionJson.Object(entries);
 
-    internal static SessionJsonArray Arr(params SessionJsonValue[] items) => SessionJson.Array(items);
+    public static SessionJsonArray Arr(params SessionJsonValue[] items) => SessionJson.Array(items);
 
-    internal static SessionJsonString Str(string value) => new(value);
+    public static SessionJsonString Str(string value) => new(value);
 
-    internal static SessionJsonNumber Num(long value) => SessionJsonNumber.Of(value);
+    public static SessionJsonNumber Num(long value) => SessionJsonNumber.Of(value);
 
-    internal static SessionJsonNumber Num(double value) => SessionJsonNumber.Of(value);
+    public static SessionJsonNumber Num(double value) => SessionJsonNumber.Of(value);
 
-    internal static SessionJsonBoolean Bool(bool value) => SessionJsonBoolean.Of(value);
+    public static SessionJsonBoolean Bool(bool value) => SessionJsonBoolean.Of(value);
 
-    internal static SessionJsonValue Null => SessionJsonNull.Instance;
+    public static SessionJsonValue Null => SessionJsonNull.Instance;
 
     /// <summary>解析一段 JSON 字面量（测试夹具专用）。</summary>
-    internal static SessionJsonValue J(string json)
+    public static SessionJsonValue J(string json)
     {
         var parser = new Parser(json);
         var value = parser.ParseValue();
@@ -103,13 +103,13 @@ internal static class V4
     }
 
     /// <summary>把 JSON 字面量解析成对象。</summary>
-    internal static SessionJsonObject O(string json) => (SessionJsonObject)J(json);
+    public static SessionJsonObject O(string json) => (SessionJsonObject)J(json);
 
     /// <summary>把 JSON 字面量解析成事件。</summary>
-    internal static SessionFormatEvent E(string json) => SessionFormatEvent.Snapshot(J(json));
+    public static SessionFormatEvent E(string json) => SessionFormatEvent.Snapshot(J(json));
 
     /// <summary>一个 v4 逻辑头。</summary>
-    internal static SessionFormatHeader Header(
+    public static SessionFormatHeader Header(
         string id = "v4-session",
         long createdAt = 1,
         bool isSeeded = false,
@@ -133,7 +133,7 @@ internal static class V4
     }
 
     /// <summary>一个 v3 逻辑头。</summary>
-    internal static SessionFormatHeader Source(
+    public static SessionFormatHeader Source(
         string id = "stage",
         long createdAt = 1,
         bool isSeeded = false,
@@ -141,7 +141,7 @@ internal static class V4
         Header(id, createdAt, isSeeded, parent, version: 3);
 
     /// <summary>物理头记录。</summary>
-    internal static SessionJsonObject Physical(SessionFormatHeader header)
+    public static SessionJsonObject Physical(SessionFormatHeader header)
     {
         var entries = new List<KeyValuePair<string, SessionJsonValue>> { new("type", Str("session")) };
         foreach (var (key, value) in header.Entries)
@@ -153,21 +153,21 @@ internal static class V4
     }
 
     /// <summary>物理头记录，版本号单独给（用来造旧日志）。</summary>
-    internal static SessionJsonObject Physical(SessionFormatHeader header, long version)
+    public static SessionJsonObject Physical(SessionFormatHeader header, long version)
     {
         var physical = Physical(header);
         return physical.With("version", Num(version));
     }
 
     /// <summary>一份逻辑产物。</summary>
-    internal static SessionFormatArtifact Artifact(
+    public static SessionFormatArtifact Artifact(
         IReadOnlyList<SessionFormatEvent> events,
         SessionFormatHeader? header = null,
         long inheritedEventCount = 0) =>
         new(header ?? Header(), inheritedEventCount, events);
 
     /// <summary>按下标重排序号（上游多处 <c>map((row, seq) =&gt; ({...row, seq}))</c>）。</summary>
-    internal static IReadOnlyList<SessionFormatEvent> Dense(IEnumerable<SessionFormatEvent> events)
+    public static IReadOnlyList<SessionFormatEvent> Dense(IEnumerable<SessionFormatEvent> events)
     {
         ArgumentNullException.ThrowIfNull(events);
         var output = new List<SessionFormatEvent>();
@@ -180,7 +180,7 @@ internal static class V4
     }
 
     /// <summary>直接拿到 v3→v4 的正文阶段与收集器。</summary>
-    internal static (ISessionFormatMigrationStage Stage, SessionFormatEventCollector Collector) Start(
+    public static (ISessionFormatMigrationStage Stage, SessionFormatEventCollector Collector) Start(
         SessionFormatHeader? source = null,
         long? sourceCut = 0,
         params SessionJsonValue[] children)
@@ -197,7 +197,7 @@ internal static class V4
     }
 
     /// <summary>跑一遍正文阶段。</summary>
-    internal static (IReadOnlyList<SessionFormatEvent> Events, long Cut) Migrate(
+    public static (IReadOnlyList<SessionFormatEvent> Events, long Cut) Migrate(
         IEnumerable<SessionFormatEvent> rows,
         SessionFormatHeader? source = null,
         long? sourceCut = 0,
@@ -213,7 +213,7 @@ internal static class V4
     }
 
     /// <summary>把一份 v4 产物过一遍编解码，再原样还原。</summary>
-    internal static SessionFormatArtifact RoundTrip(SessionFormatArtifact artifact)
+    public static SessionFormatArtifact RoundTrip(SessionFormatArtifact artifact)
     {
         var codec = ReleasedV4SessionFormatCodec.Instance;
         var decoder = codec.CreateDecoder(
@@ -229,7 +229,7 @@ internal static class V4
     }
 
     /// <summary>造一条还没编号的行：序号与时刻由 <see cref="Timed"/> 决定。</summary>
-    internal static SessionFormatEvent Row(
+    public static SessionFormatEvent Row(
         string type,
         SessionJsonValue? data,
         params (string Key, SessionJsonValue Value)[] extra) =>
@@ -245,7 +245,7 @@ internal static class V4
     /// <c>time: seq</c>。时刻本身不参与任何断言，但把它抄成同一个值等于**悄悄抹掉**
     /// "上游这两处不同"这个事实——而这一代里"位置"处处是契约。
     /// </remarks>
-    internal static IReadOnlyList<SessionFormatEvent> Timed(IReadOnlyList<SessionFormatEvent> rows, long offset = 10)
+    public static IReadOnlyList<SessionFormatEvent> Timed(IReadOnlyList<SessionFormatEvent> rows, long offset = 10)
     {
         ArgumentNullException.ThrowIfNull(rows);
         var output = new SessionFormatEvent[rows.Count];
@@ -263,7 +263,7 @@ internal static class V4
     /// <param name="rows">逻辑事件。</param>
     /// <param name="physical">物理头。</param>
     /// <returns>源格式的产物。</returns>
-    internal static SessionFormatArtifact Decode(IReadOnlyList<SessionFormatEvent> rows, SessionFormatHeader physical)
+    public static SessionFormatArtifact Decode(IReadOnlyList<SessionFormatEvent> rows, SessionFormatHeader physical)
     {
         ArgumentNullException.ThrowIfNull(rows);
         var decoder = OpenDecoder(physical);
@@ -295,7 +295,7 @@ internal static class V4
     /// <c>Finish</c> 里补交的尾巴也会经过迁移；先攒后迁会漏掉那一批。
     /// </para>
     /// </remarks>
-    internal static SessionFormatArtifact Restore(
+    public static SessionFormatArtifact Restore(
         IReadOnlyList<SessionFormatEvent> rows,
         SessionFormatHeader? physical = null,
         params SessionJsonValue[] children)
@@ -381,7 +381,7 @@ internal static class V4
     /// <see cref="SessionJsonValue.DeepEquals"/> 恰好是同一个口径：对象比键并集，数组比下标。
     /// 失败消息里才渲染成文本，因为那是给人看的。
     /// </remarks>
-    internal static void SameEvents(
+    public static void SameEvents(
         IReadOnlyList<SessionFormatEvent> expected,
         IReadOnlyList<SessionFormatEvent> actual)
     {
@@ -397,7 +397,7 @@ internal static class V4
     }
 
     /// <summary>按值比较两个 JSON 值（<c>toEqual</c> 口径，失败时渲染两侧）。</summary>
-    internal static void SameValue(SessionJsonValue? expected, SessionJsonValue? actual, string subject)
+    public static void SameValue(SessionJsonValue? expected, SessionJsonValue? actual, string subject)
     {
         if (expected is null)
         {
@@ -420,7 +420,7 @@ internal static class V4
     /// 对象里没写的键不参与比较，但数组必须等长且逐下标匹配——否则"三条系统消息"里的
     /// 每一条都用同一份期望去套，套到多余的元素也不会红。
     /// </remarks>
-    internal static void Partial(SessionJsonValue expected, SessionJsonValue? actual, string subject)
+    public static void Partial(SessionJsonValue expected, SessionJsonValue? actual, string subject)
     {
         ArgumentNullException.ThrowIfNull(expected);
         Assert.True(
@@ -482,7 +482,7 @@ internal static class V4
     }
 
     /// <summary>v4 的全部事件类型（这一代读者认识的东西）。</summary>
-    internal static HashSet<string> KnownTypes(params string[] extra)
+    public static HashSet<string> KnownTypes(params string[] extra)
     {
         var known = new HashSet<string>(V4ExtensionIdentities.ReleasedV3EventTypes, StringComparer.Ordinal)
         {
@@ -493,7 +493,7 @@ internal static class V4
     }
 
     /// <summary>事件自己用到的类型集合（上游 <c>new Set(events.map(e =&gt; e.type))</c>）。</summary>
-    internal static HashSet<string> TypesOf(IEnumerable<SessionFormatEvent> events) =>
+    public static HashSet<string> TypesOf(IEnumerable<SessionFormatEvent> events) =>
         new(events.Select(@event => @event.Type), StringComparer.Ordinal);
 
     private sealed class Parser(string text)
