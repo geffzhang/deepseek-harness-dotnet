@@ -10026,3 +10026,42 @@ catalog migration requires historical child identity and descriptor evidence
 validation 三条无形状记录）未动，本条仍 `gap`。
 
 ---
+
+## 115. `C138` 的缺口精确到**一条用例**；基线第 6 次刷新
+
+### 一、"四个 spec 未移植"的说法过时了
+
+按文件名核对：
+
+| | 数量 |
+|---|---|
+| 上游 `session-format-v3-to-v4/tests/*.spec.ts` | **20** |
+| 本仓 `test/Dsh.Session.Format.V3ToV4.Tests/*Tests.cs` | **19** |
+
+缺的是 **`corpus.spec.ts`**（118 行、**1 条** `it`）：
+"refuses recorded parent/child clock conflicts and migrates consistent copies including failed startup"。
+
+而 `catalog-completion` 与 `migration` 的关键用例本轮已覆盖（§111/§113/§114），
+`fork`/`validation` 各自有 `ForkResultTests.cs` / `ValidationTests.cs`。
+
+**所以真正的剩余只有两件**：
+1. `corpus.spec` 的那 **1 条**（父子时钟冲突）；
+2. `validation.spec` 里"三条无形状记录"那一部分——与 `C150` 同源，**要能注入拒绝才测得到**。
+
+账本 `C138` 的标题已同步改掉（§105 那条规矩：**标题比 decision 更常被读**）。
+
+### 二、基线第 6 次刷新（实测）
+
+```
+23 个测试工程，3,156 通过 / 0 跳过 / 0 失败
+```
+
+比第 5 次（3,153 + 1 跳过）多 3：v3 那格由跳过转为通过（+1），`ChildFactsTests` 两条（+2）。
+**增量推算与逐工程相加再次一致。**
+
+### 三、状态
+
+`Catalog.Tests` **45**；`dotnet build Dsh.slnx` 0 警告 0 错误；
+账本 **201**（178 accepted / 18 gap / 5 resolved）。
+
+---

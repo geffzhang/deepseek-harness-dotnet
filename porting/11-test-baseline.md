@@ -18,7 +18,7 @@
 | 72 | 0 | `Dsh.Loader.Tests` |
 | 71 | 0 | `Dsh.Schema.Tests` |
 | 22 | 0 | `Dsh.Scope.Tests` |
-| 42 | 1 | `Dsh.Session.Format.Catalog.Tests` |
+| 45 | 0 | `Dsh.Session.Format.Catalog.Tests` |
 | 69 | 0 | `Dsh.Session.Format.Tests` |
 | 58 | 0 | `Dsh.Session.Format.V0ToV1.Tests` |
 | 60 | 0 | `Dsh.Session.Format.V1ToV2.Tests` |
@@ -33,6 +33,6 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：23 个测试工程，**3153 通过 / 1 跳过 / 0 失败**。
+**合计**：23 个测试工程，**3156 通过 / 0 跳过 / 0 失败**。
 
-记录时间：2026-10-25（第 5 次刷新；§85 那次 glob 漏工程，§86 起固定口径）
+记录时间：2026-10-25（第 6 次刷新；§85 那次 glob 漏工程，§86 起固定口径）
