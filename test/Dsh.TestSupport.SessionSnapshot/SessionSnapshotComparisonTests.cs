@@ -1,5 +1,9 @@
 namespace Dsh.TestSupport.SessionSnapshot;
 
+using Dsh.Session.Format;
+using Dsh.Session.Format.Catalog;
+using Dsh.Session.Json;
+
 using Dsh.TestSupport.Normalization;
 
 /// <summary>
@@ -98,6 +102,72 @@ public sealed class SessionSnapshotComparisonTests
 
         Assert.Equal(2, normalized.Count);
         Assert.Equal(normalized[0], normalized[1], StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// **真正跨代的等价**（`N013`）：v2 日志手写，v4 孪生**由当前目录的编码器生成**，两者归一后必须相等。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么 v4 那侧必须生成而不是手写。</b> §127 试过手写：v4 行对 `source` 有"生产者所有"的校验、
+    /// 还要求消息在 `step/start` 之后——手写要同时猜中四五个约定。编码器知道全部约定。
+    /// </para>
+    /// <para>
+    /// <b>它为什么有牙齿。</b> v2 那侧的形状（消息直挂 `data`）与 v4（收进 `data.message`）**真的不同**，
+    /// 所以只有 `PrepareForComparison` 里的迁移生效，两条才可能相等；把迁移去掉，v2 侧会停在旧形，立刻不等。
+    /// 这与原来那条"两侧同形"的最小会话不同——那种一对，去掉迁移也不会红。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void AV2LogAndItsEncoderGeneratedV4TwinNormalizeEqual()
+    {
+        const string id = "33333333-3333-4333-8333-333333333333";
+
+        // v2：消息**直挂 `data`**（v2 的形状）。
+        const string v2UserMessage =
+            "{\"type\":\"user/message\",\"seq\":2,\"time\":3,\"surfaceOp\":\"append\","
+            + "\"data\":{\"id\":\"u1\",\"role\":\"user\",\"source\":{\"kind\":\"user\"},"
+            + "\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}";
+        var v2 = HeaderOfGeneration(id, 2) + "\n" + TurnStart + "\n" + StepStart + "\n" + v2UserMessage;
+
+        // v4：同一份日志**过一遍当前目录**，再按当前格式编回文本。
+        var v4 = EncodeAsCurrent(v2);
+
+        var normalized = SessionSnapshotComparison.NormalizeSessionSnapshots(
+            [v2, v4],
+            NormalizeContext.ForCwd("/work"));
+
+        Assert.Equal(2, normalized.Count);
+        Assert.Equal(normalized[0], normalized[1], StringComparer.Ordinal);
+    }
+
+    private const string StepStart =
+        "{\"type\":\"step/start\",\"seq\":1,\"time\":2,\"data\":{\"turn\":1,\"step\":1}}";
+
+    /// <summary>把一份日志过一遍当前目录，再按当前格式编回文本（就是"v4 孪生"）。</summary>
+    private static string EncodeAsCurrent(string log)
+    {
+        var lines = log.Split('\n');
+        var catalog = ChildrenCatalog.Create([]);
+        var restore = catalog.CreateRestore(
+            SessionJsonText.Parse(lines[0]),
+            new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Current));
+        for (var index = 1; index < lines.Length; index++)
+        {
+            restore.DecodeRow(SessionJsonText.Parse(lines[index]));
+        }
+
+        var artifact = restore.Finish();
+        var encoder = SessionFormatCatalogAssembly.Catalog;
+        var text = new System.Text.StringBuilder();
+        text.Append(SessionJsonText.Render(
+            encoder.EncodeCurrentHeader(artifact.Header, artifact.InheritedEventCount))).Append('\n');
+        foreach (var @event in artifact.Events)
+        {
+            text.Append(SessionJsonText.Render(encoder.EncodeCurrentEvent(@event))).Append('\n');
+        }
+
+        return text.ToString().TrimEnd('\n');
     }
 
     private static string HeaderOfGeneration(string id, int version) =>

@@ -10518,3 +10518,40 @@ v4 那一侧对 `source` 有"生产者所有"的校验，而这条校验的触�
 `dotnet build` 0 警告 0 错误；账本不变 **201**（183 accepted / 10 gap / 8 resolved）。
 
 ---
+
+## 128. `N013` 的牙齿到位：v2 手写 + **v4 由编码器生成**，变异只红这一条
+
+### 一、做法
+
+```csharp
+var v2 = HeaderOfGeneration(id, 2) + "\n" + TurnStart + "\n" + StepStart + "\n" + v2UserMessage;  // 手写
+var v4 = EncodeAsCurrent(v2);   // 过一遍当前目录 → 再用 EncodeCurrentHeader/EncodeCurrentEvent 编回文本
+Assert.Equal(normalized[0], normalized[1], StringComparer.Ordinal);
+```
+
+`v2UserMessage` 是 **v2 形状**：消息字段直挂 `data`；v4 那一侧由编码器产出 `data.message`。
+
+### 二、变异（§89 的洞就在这里被补上）
+
+把 `NormalizeSessionSnapshots` 里的 `PrepareForComparison(rawLog)` 换成 `rawLog`（**跳过迁移**）：
+
+```
+AV2LogAndItsEncoderGeneratedV4TwinNormalizeEqual [FAIL]   ← 新用例红
+失败! - 失败: 1，通过: 6                                  ← 旧那条"两侧同形"和其余 5 条全绿
+```
+
+**「只有这条红」正是"有牙齿"的定义**：旧用例的同形夹具去掉迁移也不会红（§89 记过），
+新用例挑的是一对**形状真的不同**的日志。
+
+### 三、为什么 v4 那侧必须生成
+
+§127 手写 v4 撞了四次：`replace` 换掉 `turn/start`、消息必须在 `step/start` 之后、
+**v4 的 `source` 还有"生产者所有"的校验**。**编码器知道全部约定，手写要同时猜中四五个。**
+
+### 四、状态
+
+`Dsh.TestSupport.SessionSnapshot` **6 → 7 全绿**；
+账本 **201**：183 accepted / **9 gap** / **9 resolved**；验收表同步；
+`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+---
