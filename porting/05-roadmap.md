@@ -10112,3 +10112,46 @@ expect(conflicts.sort()).toEqual(EXPECTED_CONFLICTS)   // 24 条硬编码路径
 账本 **201**（178 accepted / 18 gap / 5 resolved）；`C138` 仍 `gap` 但性质已改写。
 
 ---
+
+## 117. 语料已导入（199 份 / 1.8 MB），落码所需四个等价物也都在
+
+### 一、先量，再决定
+
+| 项 | 数值 |
+|---|---|
+| `snapshots/` 下 `.v3.jsonl` | **199** 份 |
+| 这些文件的总字节 | **1.8 MB**（落盘 2.3 MB） |
+| 含本地绝对路径（`var/folders` / `C:/`）的文件 | **0** |
+
+**0 份含本地路径**是关键：`cwd` 之类早已被 token 成 `{{cwd}}`（上游 `restoreFixture` 里那段
+`cwd.startsWith('{{cwd}}')` 的改写正是在处理它）。所以导入**不引入隐私问题**，体积也小。
+
+已导入到 `test/Dsh.Session.Format.Catalog.Tests/fixtures/snapshots/**`（保持相对路径）。
+
+### 二、落码需要的四个等价物：本仓都有
+
+| 上游 | 本仓位置 |
+|---|---|
+| `mapEventMessages` | `Dsh.Session.Format.V3ToV4/Content.cs`、`MessageSources.cs` |
+| `rewritePluginSource` | `V3ToV4/Sources.cs` |
+| `liftToolResult` | `V3ToV4/ToolRole.cs`、`Migration.cs` |
+| `childCatalogFact` | `V3ToV4/Facts.cs`、`Migration.cs` |
+
+还缺**唯一一个**：`historicalChildCatalogSource(artifact)`（12 行：要求 `origin==='subagent'` 且
+`parentSession` 存在，取切点之后的 `subagent/descriptor`，产出 `{childId, childCreatedAt, descriptorCount, descriptor}`）。
+本仓的 `ChildrenCatalog.Create` 收的正是这个形状，所以把它写出来是**照抄**，不是设计。
+
+### 三、下一步（明确到函数）
+
+1. 写 `historicalChildCatalogSource` 等价物（放进 `Dsh.TestSupport.SessionFormatFixtures`，它已经有 `V4`）；
+2. 写 `CorpusTests`：遍历 `fixtures/snapshots/{sdk,session}/**`，按 `origin`/`parentSession` 配父子，
+   断言 `pairs == 25`、`withoutDescriptor == 1`、冲突路径等于上游那 24 条；
+3. 注意**访问性**：那四个等价物可能是 `internal`，`Catalog.Tests` 未必有 `InternalsVisibleTo`——
+   若没有，这条要么放进 `V3ToV4.Tests`（本来就认识它们），要么开可见性。**这一步先查，别猜。**
+
+### 四、状态
+
+语料已导入（199 份，随本次提交入库）；代码零改动；`dotnet build` 待验证（fixtures 不参与编译）；
+账本 **201**（178 accepted / 18 gap / 5 resolved）；`C138` 的标题待第 2 步完成后才能改。
+
+---
