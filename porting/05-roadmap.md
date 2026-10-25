@@ -10065,3 +10065,50 @@ validation 三条无形状记录）未动，本条仍 `gap`。
 账本 **201**（178 accepted / 18 gap / 5 resolved）。
 
 ---
+
+## 116. `corpus.spec` 是**语料扫描**，不是一条用例——`C138` 的缺口性质变了
+
+### 一、它到底做什么
+
+```ts
+for (const profile of ['sdk', 'session'])
+  for (const dir of readdirSync(`snapshots/${profile}`))
+    const names = readdirSync(...).filter(n => /^session(?:\.\d+)?\.v3\.jsonl$/.test(n))
+    ...
+    const children = logs.filter(c => c.artifact.header.origin === 'subagent'
+                                   && c.artifact.header.parentSession === parent.id)
+expect(pairs).toBe(25)
+expect(withoutDescriptor).toBe(1)
+expect(conflicts.sort()).toEqual(EXPECTED_CONFLICTS)   // 24 条硬编码路径
+```
+
+**它遍历仓库里的真实快照语料**，配出 25 对父子会话，然后断言：
+- 时钟冲突的 **24 条**路径（硬编码清单）必须**被拒**（`conflicts with its parent catalog`）；
+- 其余必须迁移成功，且产物等于"把每条事件过一遍 `migrateEvent`"的结果。
+
+### 二、本仓缺的是语料，不是代码
+
+上游 `snapshots/` 下 `.v3.jsonl` 共 **199** 份；本仓**一份也没有**。
+
+**所以这一条不是"再写一个用例"**：它要先把那份语料导进来。而导入是一个**决定**（体积、许可、
+是否接受把真实日志放进仓），不是移植工作。
+
+### 三、为什么不用合成日志"假装覆盖"
+
+上游那三个数（25 对、1 个无描述符、24 条冲突）**正是真实语料的性质**。用合成日志写一个"看起来一样"的用例，
+只能证明"我造的日志能被拒/能迁移"，**证明不了"真实语料里那 24 条真的冲突"**——
+那恰恰是这条用例存在的理由（它是回归防线，不是形状检查）。
+
+### 四、结论
+
+`C138` 的标题已改：**"需先导入 `snapshots/` 语料（199 份 v3 日志），非代码缺口"**。
+
+这与今天早些时候 `C143` 的结论形态相同：**缺口从"没写代码"变成了"前置条件不满足"**。
+两者都不是"待办清单上少划一格"，而是**需要拍板的事**。
+
+### 五、状态
+
+代码零改动；`dotnet build Dsh.slnx` 0 警告 0 错误；
+账本 **201**（178 accepted / 18 gap / 5 resolved）；`C138` 仍 `gap` 但性质已改写。
+
+---
