@@ -118,9 +118,12 @@ public sealed class Session
         {
             for (var index = 0; index < seed.Count; index++)
             {
-                // 恢复：种子已被声明为独占或深冻结，就地采纳。快照：借来的种子要脱钩——
-                // 本仓目前只脱钩外壳（`with { }`），嵌套集合的脱钩随 JSON 边界（`C115`）。
-                var snapshot = restore ? seed[index] : seed[index] with { };
+                // 恢复：种子已被声明为独占或深冻结，就地采纳（上游 `adoptSessionEvent` 的
+                // 前提）。快照：借来的种子要脱钩——连嵌套集合一起，见
+                // `SessionEventSnapshot`。上游在同一步做的是 `snapshotJsonValue(source)`。
+                var snapshot = restore
+                    ? seed[index]
+                    : SessionEventSnapshot.Capture(seed[index], $"seed event at index {index}");
 
                 if (snapshot.Seq.Value != index)
                 {
@@ -458,10 +461,16 @@ public sealed class Session
         // 重入判据比载荷判据更早，与上游一致。
         var publication = PublicationEntry();
 
-        SessionEventValidation.ValidateEventData(evt, $"session event \"{evt.Type}\" at seq {evt.Seq}");
+        var subject = $"session event \"{evt.Type}\" at seq {evt.Seq}";
+        SessionEventValidation.ValidateEventData(evt, subject);
 
-        Commit(evt, publication);
-        return evt;
+        // 进日志之前脱钩：调用方手上那几份可变容器（内容列表、流列表、源事件引用、
+        // 无类型载荷）都不能与日志共享。上游在 `append` 里用一次 `snapshotJsonValue`
+        // 同时做校验与脱钩；本仓载荷已具名，校验在前、复制在后，两者的判据面是同一张清单。
+        var snapshot = SessionEventSnapshot.Capture(evt, subject);
+
+        Commit(snapshot, publication);
+        return snapshot;
     }
 
     /// <summary>读一次发布接缝，并拒绝"上一次接纳/发布还没退出就再进来"。</summary>

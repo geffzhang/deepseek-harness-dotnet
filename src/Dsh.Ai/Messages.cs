@@ -166,6 +166,72 @@ public abstract record Message : IRequestMessage
 
     /// <summary>构造期传入的来源，供子类以收窄后的类型暴露。</summary>
     protected MessageSource Origin { get; }
+
+    /// <summary>复制一份与调用方**不共享可变对象**的等价消息。</summary>
+    /// <returns>同类型、同身份、同值的消息；内容列表与来源里的列表都是新的实例。</returns>
+    /// <exception cref="InvalidOperationException">出现没有脱钩规则的子类。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>这是上游 <c>snapshotJsonValue</c> 在消息上的那一半。</b> 上游 <c>Session.append</c>
+    /// 对整份事件数据做一次无损 JSON 往返：既校验可序列化，又让进日志的值与调用方的可变态
+    /// 脱钩。本仓的载荷是具名 record，值语义**是浅的**——<see cref="Content"/> 的静态类型是
+    /// <see cref="IReadOnlyList{T}"/>，运行时却可能是调用方的 <see cref="List{T}"/>，
+    /// 于是"调用方事后 <c>Add</c> 一个块，会话日志跟着变"。
+    /// </para>
+    /// <para>
+    /// <b>为什么不是只做 <c>[.. Content]</c>。</b> 那确实把列表换成了自己的数组，
+    /// 但来源里的 <see cref="ModelMessageSource.ReplayState"/> 还挂着 provider 的原始块列表；
+    /// 只换一层会让人以为"已经脱钩"，而它只是搬走了最容易看见的那一半。
+    /// 这里把来源也重建（见 <see cref="DetachSource"/>）。
+    /// </para>
+    /// <para>
+    /// <b>为什么默认分支抛。</b> 新增一个消息子类时，如果它带来新的可变面而这里静默返回原对象，
+    /// 脱钩就悄悄失效且**没有任何用例会红**。fail-closed 让"忘了给规则"变成构造期错误。
+    /// </para>
+    /// <para>
+    /// <b>相等性会跟着变。</b> <see cref="Message"/> 的相等性是引用级的（见类注释），
+    /// 所以"脱钩后的消息 != 原消息"。这正是想要的：它们**不再共享同一个内容列表**，
+    /// 而"内容列表换没换过"是请求投影要判断的事。
+    /// </para>
+    /// </remarks>
+    public Message Detach() => this switch
+    {
+        SystemMessage message => new SystemMessage(message.Id, CopyContent(message.Content)),
+        DeveloperMessage message => new DeveloperMessage(
+            message.Id, CopyContent(message.Content), DetachSource(message.Origin)),
+        UserMessage message => new UserMessage(
+            message.Id, CopyContent(message.Content), DetachSource(message.Origin)),
+        AssistantMessage message => new AssistantMessage(
+            message.Id, CopyContent(message.Content), (ModelMessageSource)DetachSource(message.Origin)),
+        ToolResultMessage message => new ToolResultMessage(
+            message.Id, CopyContent(message.Content), message.ToolCallId, message.IsError),
+        _ => throw new InvalidOperationException(
+            $"message subtype \"{GetType().FullName}\" has no detach rule; add one so a caller's "
+            + "mutable content cannot reach the session log"),
+    };
+
+    private static ContentBlock[] CopyContent(IReadOnlyList<ContentBlock> content) => [.. content];
+
+    /// <summary>复制来源；<see cref="ReplayEnvelope"/> 的块列表也换一份。</summary>
+    /// <param name="source">原来源。</param>
+    /// <returns>不共享列表的来源。</returns>
+    /// <remarks>
+    /// <b><see cref="ReplayEnvelope.Response"/> 与 <see cref="ReplayEnvelope.Blocks"/> 的元素仍是共享的。</b>
+    /// 它们的静态类型都是 <see cref="object"/>，逐层复制需要知道"这是不是一棵 JSON 树"，
+    /// 而那个判据在 <c>Dsh.Session</c>（依赖方向是它引用本层，不是反过来）。
+    /// 这条剩余面登记在 <c>C115</c>。
+    /// </remarks>
+    private static MessageSource DetachSource(MessageSource source) => source switch
+    {
+        ModelMessageSource { ReplayState: ReplayEnvelope envelope } model => model with
+        {
+            ReplayState = envelope with
+            {
+                Blocks = envelope.Blocks is null ? null : [.. envelope.Blocks],
+            },
+        },
+        _ => source,
+    };
 }
 
 /// <summary>承载渲染后系统提示词的系统角色消息；空内容表示"不发系统提示词"。</summary>

@@ -52,16 +52,56 @@ internal static class JsonSerializable
         ArgumentNullException.ThrowIfNull(subject);
         ArgumentNullException.ThrowIfNull(field);
 
-        if (!Walk(value, 0, []))
+        if (!Copy(value, 0, [], out _))
         {
-            throw new InvalidOperationException(
-                $"{subject}: {field} must be JSON-serializable (value of type "
-                + $"{value?.GetType().FullName ?? "null"} is not)");
+            throw NotSerializable(value, subject, field);
         }
     }
 
-    private static bool Walk(object? value, int depth, HashSet<object> ancestors)
+    /// <summary>校验并<b>复制</b>一棵 JSON 树——上游 <c>snapshotJsonValue</c> 的等价物。</summary>
+    /// <param name="value">候选值。</param>
+    /// <param name="subject">出错时点名的前缀（事件与序号）。</param>
+    /// <param name="field">出错时点名的字段。</param>
+    /// <returns>一棵与原树逐值相同、**不与调用方共享任何可变容器**的新树。</returns>
+    /// <exception cref="InvalidOperationException">值不是 JSON 树的一部分。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么"校验"与"复制"必须是同一次遍历。</b> 上游 <c>snapshotJsonValue</c> 返回
+    /// <c>undefined</c> 表示"不是 JSON 值"，否则返回拷贝——两个结论来自同一趟递归。
+    /// 分成两趟的话，第二趟遍历的已经可能是第一趟之后被别的线程改过的树。
+    /// </para>
+    /// <para>
+    /// <b>容器一律换成 <see cref="Dictionary{TKey,TValue}"/> 与 <see cref="List{T}"/>。</b>
+    /// 调用方给的可能是只读包装、可能是 <see cref="System.Collections.Hashtable"/>、
+    /// 也可能是它自己还要改的 <see cref="List{T}"/>；进日志的那一份只能是本层新建的。
+    /// 键序按遍历顺序保留——它决定写盘的字节序，而字节序是判据。
+    /// </para>
+    /// <para>
+    /// <b>标量原样返回。</b> 它们不可变（<see cref="string"/>、装箱整数、<see cref="bool"/>、
+    /// <see cref="decimal"/>、枚举），复制没有意义。
+    /// </para>
+    /// </remarks>
+    public static object? Capture(object? value, string subject, string field)
     {
+        ArgumentNullException.ThrowIfNull(subject);
+        ArgumentNullException.ThrowIfNull(field);
+
+        if (Copy(value, 0, [], out var copy))
+        {
+            return copy;
+        }
+
+        throw NotSerializable(value, subject, field);
+    }
+
+    private static InvalidOperationException NotSerializable(object? value, string subject, string field) =>
+        new($"{subject}: {field} must be JSON-serializable (value of type "
+            + $"{value?.GetType().FullName ?? "null"} is not)");
+
+    private static bool Copy(object? value, int depth, HashSet<object> ancestors, out object? copy)
+    {
+        copy = value;
+
         if (depth > MaxDepth)
         {
             return false;
@@ -115,27 +155,40 @@ internal static class JsonSerializable
             switch (value)
             {
                 case System.Collections.IDictionary dictionary:
+                {
+                    var copied = new Dictionary<string, object?>(dictionary.Count, StringComparer.Ordinal);
                     foreach (System.Collections.DictionaryEntry entry in dictionary)
                     {
-                        if (entry.Key is not string key || !Walk(entry.Value, depth + 1, ancestors))
+                        if (entry.Key is not string key
+                            || !Copy(entry.Value, depth + 1, ancestors, out var item))
                         {
                             return false;
                         }
 
-                        _ = key;
+                        copied[key] = item;
                     }
 
+                    copy = copied;
                     return true;
+                }
+
                 case System.Collections.IEnumerable sequence:
+                {
+                    var copied = new List<object?>();
                     foreach (var item in sequence)
                     {
-                        if (!Walk(item, depth + 1, ancestors))
+                        if (!Copy(item, depth + 1, ancestors, out var element))
                         {
                             return false;
                         }
+
+                        copied.Add(element);
                     }
 
+                    copy = copied;
                     return true;
+                }
+
                 default:
                     // 任意类实例（POCO、匿名对象、集合包装器）都不接受：它们的序列化形状由
                     // 某个第三方决定，而日志要的是"我这一版写什么、那一版就读什么"。

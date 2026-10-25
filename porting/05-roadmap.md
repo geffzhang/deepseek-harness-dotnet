@@ -10555,3 +10555,79 @@ AV2LogAndItsEncoderGeneratedV4TwinNormalizeEqual [FAIL]   ← 新用例红
 `dotnet build Dsh.slnx` 0 警告 0 错误。
 
 ---
+
+## 129. `C115` 第二半第一刀：进日志之前的**脱钩**（容器层）
+
+### 一、把上游那一句拆成两件事
+
+上游 `Session.append` 里只有一行 `dataSnapshot = snapshotJsonValue(data)`，它同时给两个结论：
+**「这份数据不是 JSON」→ 拒**，以及**「进日志的是拷贝」→ 与调用方的可变态脱钩**。
+本仓此前只做了前半（`JsonSerializable.Validate`，§72），于是：
+
+```csharp
+var blocks = new List<ContentBlock> { new TextBlock("a") };
+session.Append(userMessage(blocks));   // _log.Add(evt)，存的是原对象
+blocks.Add(new TextBlock("b"));        // ← 日志跟着变，而日志是要落盘给别人读的
+```
+
+**"具名 record 所以是值语义"这句话是错的**：record 的值语义只到第一层，
+`IReadOnlyList<ContentBlock>` 的静态类型挡不住运行时的 `List`。
+
+### 二、落码四件
+
+| 位置 | 做了什么 |
+|---|---|
+| `JsonSerializable` | `Walk` → `Copy(value, depth, ancestors, out copy)`；`Validate` 与新增的 `Capture` 共用同一趟遍历（上游同样是"一次往返、两个结论"）。容器一律换成新的 `Dictionary`/`List`，**键序按遍历顺序保留**（它决定写盘字节序）。 |
+| `Dsh.Ai.Messages.Message.Detach()` | 五种消息子类各一条重建规则：`Content` 换新数组，来源也重建（`ModelMessageSource.ReplayState` 里的 `ReplayEnvelope.Blocks` 换新列表）。**默认分支抛**：新增子类若带来新的可变面而这里静默返回原对象，脱钩会失效且没有用例会红。 |
+| `SessionEventSnapshot.Capture(evt, subject)`（新文件，`internal`） | 一张清单，四类可变面：消息内容列表、`SourceEventSeqs`/`Stream`、`EpochHeader.Tools`/`LlmCallConfig.Stop`、两个无类型出口（走 `JsonSerializable.Capture`）。**默认分支抛**，"没有可变面"的类型必须显式登记在 `ImmutableSurfaceTypes`。 |
+| `Session` 两处接线 | ① `AppendCore`：校验之后、提交之前脱钩（顺序与上游"先快照再校验"等价——`Capture` 里重新判一次同一张清单）；② `Create(seed)`：`restore` 不复制（对齐上游 `adoptSessionEvent` 的"独占"前提），非 restore 的种子连嵌套集合一起脱钩。 |
+
+### 三、一条既有用例因"复制真的发生了"变红
+
+`SessionTests.SeededReplay_ReproducesTheHistoryAndAppendsOneMarker` 原本写的是
+`Assert.Equal(original.SnapshotEvents()[index], seed[index])`——**它成立的前提是"种子没被复制"**
+（record 对 `Content` 做引用比较）。脱钩一落，它立刻红。
+
+**红的原因正是证据**，不是回归。改法是逐字段比到内容块一级（块本身是标量 record，按值相等），
+并在注释里写明"上游这里是 `toEqual`，本仓不能拿记录相等性充当深相等"。
+顺带发现这条用例**当初的注释就已经写对了**（"上游断言的是深相等"）——
+写对了注释、写错了断言，两者在"没有复制"时恰好同结论。
+
+### 四、变异（三次，各红各的）
+
+| 变异 | 结果 |
+|---|---|
+| `AppendCore` 里 `Capture(evt, subject)` → `evt` | **3 红**：content / meta / stream 三条 append 用例；种子用例与守卫用例仍绿 |
+| `Create(seed)` 里 `Capture(...)` → `seed[index]` | **2 红**：`ASeedIsDetachedFromTheCallersListsToo` + 既有 `Fork_..._AndDetachesTheSeed`（后者原本靠"外壳不是同一对象"才绿） |
+| `ImmutableSurfaceTypes` 去掉 `TurnStartEvent` | 守卫用例 **`EveryEventTypeIsEitherDetachedOrExplicitlyDeclaredImmutable` 红**（另有一批红是因为 `Capture` 对未登记类型抛——fail-closed 生效） |
+
+三次都**改调用点/登记表**，不带 `--no-build`，先确认编译 0 错误。
+
+### 五、守卫用例（新增的第 5 条）
+
+脱钩判据面是一张清单（AOT + trim 下不反射遍历），清单最容易腐化的方式是
+**"新增一种事件、没人判断它有没有可变面"**——那时脱钩静默失效且没有用例会红。
+所以有一条用例枚举程序集里全部具体 `SessionEvent` 子类，断言：
+① 每个类型都在 `DetachedTypes ∪ ImmutableSurfaceTypes` 里；② 两边不重叠（重叠意味着规则分叉）；
+③ 登记表里没有孤儿（删掉事件类型后留下的名字）。
+`DetachedTypes` 与 switch 分支并存是刻意的——**switch 是行为，清单是判据**，
+而守卫用例抓的正是"两边都没改"这唯一靠人记住会漏的一步。
+
+### 六、仍然共享的三处（所以 `C115` 仍是 gap）
+
+`ReplayEnvelope.Response` / `ReplayEnvelope.Blocks` 的元素、`ToolSchema` 内部的
+`IReadOnlyDictionary`、`AssistantStreamRecord` 里的 `StreamChunk`。
+它们的静态类型要么是 `object`、要么由生产者独占构造；逐层复制需要"这是不是一棵 JSON 树"的判据，
+而那个判据在 `Dsh.Session.Json`（**依赖方向不允许 `Dsh.Session` 引用它**）。
+**不把这三处说成"已脱钩"**：`C115` 保留 `gap`，decision 里写清剩下的边界。
+
+### 七、状态
+
+`Dsh.Session.Tests` **302 → 307 全绿**（5 条新用例）；23 个测试工程 **3169 通过 / 0 跳过 / 0 失败**；
+`dotnet build Dsh.slnx` 0 警告 0 错误；账本 **201**（183 accepted / **9 gap** / 9 resolved，`C115` 标题与 decision 已重写）。
+
+⚠️ **报数再次踩到残缺汇总**：批量跑 `Dsh.Llm.Tests` 报 **77**，单独重跑 **96**（差 19）。
+合计是**按逐工程、对可疑工程单独重跑之后**的 3169，不是批量脚本那一行相加的 2994。
+
+---
+

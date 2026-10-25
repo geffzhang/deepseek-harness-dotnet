@@ -201,10 +201,57 @@ public sealed class SessionTests
         {
             // 上游这里断言的是 `toEqual`（深相等）：`Session.create` 的快照语义
             // 经一次 JSON 往返，产出的也是新对象。
-            Assert.Equal(original.SnapshotEvents()[index], seed[index]);
+            //
+            // **本仓不能直接 `Assert.Equal(事件, 事件)`**：事件的相等性来自 record，
+            // 而 `Message.Content` 是 `IReadOnlyList`，记录对它做**引用**比较。
+            // 种子经过脱钩（`SessionEventSnapshot`）之后内容列表是新的实例，
+            // 于是整条事件的相等性必然为假——那正是"复制发生了"的证据，不是回归。
+            // 所以这里逐字段比到内容块一级（块本身是标量 record，按值相等）。
+            AssertSameEventData(original.SnapshotEvents()[index], seed[index]);
         }
 
         Assert.False(Assert.IsType<SessionEndSeedEvent>(replayed.SnapshotEvents()[^1]).Inherited);
+    }
+
+    /// <summary>逐字段比两条事件的数据，而不是比记录相等性（内容列表是引用比）。</summary>
+    /// <param name="expected">期望的事件。</param>
+    /// <param name="actual">实际的事件。</param>
+    /// <remarks>
+    /// <b>只覆盖 Replay 用例里会出现的四种事件。</b> 写成"支持全部事件类型"会变成一份
+    /// 与产品实现并列的第二套走查——那种并列写法在这里没有收益：
+    /// 复原的完整性已经由 <see cref="SessionEventSnapshotTests"/> 从脱钩一侧覆盖。
+    /// </remarks>
+    private static void AssertSameEventData(SessionEvent expected, SessionEvent actual)
+    {
+        Assert.Equal(expected.GetType(), actual.GetType());
+        Assert.Equal(expected.Seq, actual.Seq);
+        Assert.Equal(expected.Time, actual.Time);
+
+        switch (expected)
+        {
+            case TurnStartEvent start:
+                Assert.Equal(start.Turn, Assert.IsType<TurnStartEvent>(actual).Turn);
+                break;
+            case TurnEndEvent end:
+                Assert.Equal(end.Turn, Assert.IsType<TurnEndEvent>(actual).Turn);
+                Assert.Equal(end.Reason, Assert.IsType<TurnEndEvent>(actual).Reason);
+                break;
+            case UserMessageEvent user:
+                Assert.Equal(user.Message.Id, Assert.IsType<UserMessageEvent>(actual).Message.Id);
+                Assert.Equal(user.Message.Content, Assert.IsType<UserMessageEvent>(actual).Message.Content);
+                break;
+            case AssistantMessageEvent assistant:
+                Assert.Equal(
+                    assistant.Message.Id,
+                    Assert.IsType<AssistantMessageEvent>(actual).Message.Id);
+                Assert.Equal(
+                    assistant.Message.Content,
+                    Assert.IsType<AssistantMessageEvent>(actual).Message.Content);
+                break;
+            default:
+                Assert.Fail($"replay assertion needs a case for {expected.GetType().Name}");
+                break;
+        }
     }
 
     [Fact]
