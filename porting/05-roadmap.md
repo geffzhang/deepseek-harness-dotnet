@@ -9986,3 +9986,43 @@ return reader.finish()
 `C138` 的第一条 spec 完成（其余三条未动，本条仍 `gap`）。
 
 ---
+
+## 114. 子会话事实：`subagent/catalog` 被确定性地追加（`catalog-completion.spec.ts:38`）
+
+### 一、写了什么
+
+`ChildFactsTests`（2 条）：
+
+| 用例 | 断言 |
+|---|---|
+| `AppendsChildFactsAfterTheSourceEvents` | 源事件仍是第一条（`feedback/record`，seq 0）；**第二条是 `subagent/catalog`**（seq 1）且带 `childId` |
+| `AppendingChildFactsIsDeterministic` | 同输入两次 → 追加那条的 `data` **渲染结果逐字相同** |
+
+### 二、关键：传进去的是"描述符证据"，不是"原始事实"
+
+上游 `migrate(...)` 先做一次 `catalogFact(value)` 映射，把**原始事实**
+（`{version, childId, childCreatedAt, mode, label}`）变成**描述符证据**
+（`{childId, childCreatedAt, descriptorCount:1, descriptor:{version:3, provider:'spawn', mode, label}}`），
+再交给迁移。
+
+我第一次照原始事实传，得到：
+
+```
+catalog migration requires historical child identity and descriptor evidence
+```
+
+**方向是反的**：原始事实是**产出**（追加那条 `subagent/catalog` 的 `data`），不是**输入**。
+改成描述符证据后两条都过。
+
+### 三、本仓做不到的那条断言（已说明）
+
+上游还断言 `result.events[0]` 与源事件**引用相等**（`toBe`）。本仓在还原路径上解出来的是新行，
+引用相等不可能成立。所以本仓断言**形状与内容**，并把理由写进用例注释——
+**不是悄悄放宽，是明确说明为什么这条判据只能是内容级。**
+
+### 四、状态
+
+`Catalog.Tests` **45 / 45**；`C138` 四条 spec 里第 1、4 条已有覆盖，其余两条（fork 端到端、
+validation 三条无形状记录）未动，本条仍 `gap`。
+
+---
