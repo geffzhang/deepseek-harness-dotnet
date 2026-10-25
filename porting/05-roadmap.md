@@ -10479,3 +10479,42 @@ C020  C047  C057  C059  C067  C083  C115  C119  C143  N013
 `dotnet build Dsh.slnx` 0 警告 0 错误。
 
 ---
+
+## 127. `N013` 的牙齿：手写 v4 行这条路走不通，改走"用编码器生成孪生"
+
+### 一、这一轮试了什么
+
+按 §92 定的方向（该用 **v2 vs v4**），在 `SessionSnapshotComparisonTests` 里加了
+`AV2LogAndItsV4TwinNormalizeEqual`：两条日志都是**手写 JSON 串**，差别在
+**`user/message` 的挂载位置**（v2 直挂 `data`、v4 收进 `data.message`）。
+
+### 二、四次失败（每次都由格式层指名规则）
+
+| 报错 | 含义 |
+|---|---|
+| `format v2 surface before first step cannot acquire a system head…` | `replace` 把 `turn/start` 换掉了 |
+| 同上（改 `append` 后） | 消息在 `step/start` **之前**——v2 不允许 |
+| `format v4 message requires a producer-owned source kind` | **v4 手写行对 `source` 有额外要求** |
+
+（中间还有两次是我自己的字符串拼接把 C# 字面量弄坏的，与产品无关。）
+
+### 三、结论：**手写 v4 行不是可靠路径**
+
+v4 那一侧对 `source` 有"生产者所有"的校验，而这条校验的触发条件与 v2/v3 的源形不同——
+**手写一串 v4 JSON 要同时猜中四五个约定，成本已经超过用编码器生成**。
+
+正确路径（下一轮）：**v4 孪生用本仓的编码器生成**（`V4.Row` + 当前目录的 `EncodeCurrentEvent`，
+或者干脆用 `V4.Restore` 造产物再逐行编码），**只手写 v2 那一侧**——v2 的形我已经能一次写对
+（这一轮它先过了）。
+
+### 四、诚实记账
+
+- 改动已**全部回滚**（`git checkout`），`Dsh.TestSupport.SessionSnapshot` 回到 **6 / 6 全绿**；
+- `N013` 仍 `gap`，decision 里补上"手写 v4 行此路不通 + 下一轮走编码器"；
+- **没有留下任何红用例或半成品**。
+
+### 五、状态
+
+`dotnet build` 0 警告 0 错误；账本不变 **201**（183 accepted / 10 gap / 8 resolved）。
+
+---
