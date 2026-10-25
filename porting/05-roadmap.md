@@ -9907,3 +9907,32 @@ format v3 request/header rejects retired header.system
 `dotnet build Dsh.slnx` 0 警告 0 错误。
 
 ---
+
+## 112. 基线第 5 次刷新（含本轮 6 条新判据）
+
+### 一、实测
+
+```
+23 个测试工程，3,153 通过 / 1 跳过 / 0 失败
+```
+
+比上一版（3,147）多 **6 条**，正是本轮新增：
+
+| 来源 | 条数 |
+|---|---|
+| `CutDerivationTests`（§109） | +2 |
+| `FourGenerationChainTests`（§111，v0/v1/v2 通过） | +3 |
+| `FourGenerationChainTests` 的 v3 一格 | +1（**跳过**） |
+
+`3,147 + 6 = 3,153`，与逐工程相加一致——**这次不是推算，是两条独立路径对上了**。
+
+### 二、验收表
+
+`3,153 / 3,153 / 0 / 1`（1 = v3 那格，原因写在用例里与 §111）。
+
+### 三、状态
+
+`dotnet build Dsh.slnx` 0 警告 0 错误；账本 **201**（178 accepted / 18 gap / 5 resolved）；
+`check` 硬错误 0。
+
+---
