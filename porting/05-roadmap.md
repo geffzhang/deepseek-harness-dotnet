@@ -10336,3 +10336,39 @@ AggregateException || first refused ; append seq mismatch for "second": expected
 `dotnet build Dsh.slnx` 0 警告 0 错误。
 
 ---
+
+## 123. `C145` 结账：竞态修好之后，"复现"不再是可用的判据
+
+### 一、为什么不能靠复现
+
+原缺口：销毁期遍历服务表是竞态的（阻塞等待 + 无锁快照）。换成 `ConcurrentDictionary` 之后，
+`InvalidOperationException: collection modified` **在构造上不可能再发生**——所以"复现它"这条路永远走不通。
+
+**能确定性判的是它的替代保证**：`SnapshotStore()` 返回**拷贝**。
+
+### 二、两条用例（`ReflectSnapshotTests`）
+
+| 用例 | 判据 |
+|---|---|
+| `SnapshotIsACopyThatLaterWritesCannotChange` | 取快照 → 注册 → **再取一次** → 第一份仍是 1 条 |
+| `EnumeratingWhileOtherFibersRegisterDoesNotThrow` | 持续注册 + 2000 轮整份遍历快照，不抛 |
+
+### 三、变异（第一版没红——这条教训比结果重要）
+
+第一版只查"注册之后第一份没变"。变异（改成复用同一个 `List` 的活视图）**没有红**：
+因为活视图是在**第二次调用 `SnapshotStore()`** 时才被清空重填的，而第一版没有在第二次调用之后再回头看第一份。
+
+**改成"再取一次快照之后再断言第一份"**，变异立刻红（另一条仍绿）。这正是今天反复出现的形状：
+**判据必须断言"那个具体的坏结果"，而不是一个近似的相关现象。**
+
+### 四、附带
+
+`ReflectService` 加了 `InternalsVisibleTo("Dsh.Cordis.Tests")`——`SnapshotStore` 是 internal 的拆除期原语，
+不开放可见性就只能测代理指标。
+
+### 五、状态
+
+`Dsh.Cordis.Tests` **52 → 54**；`dotnet build Dsh.slnx` 0 警告 0 错误；
+账本 **201**：178 accepted / **15 gap** / **8 resolved**；验收表同步。
+
+---

@@ -43,6 +43,8 @@
       上游语言自带的约束）。收窄在程序集边界比收窄在文档里可靠。
     -->
     <InternalsVisibleTo Include="Dsh.Loader" />
+    <!-- `SnapshotStore` 是拆除期的原语，测试要直接验证"它是拷贝"（C145）。 -->
+    <InternalsVisibleTo Include="Dsh.Cordis.Tests" />
   </ItemGroup>
 
 </Project>
