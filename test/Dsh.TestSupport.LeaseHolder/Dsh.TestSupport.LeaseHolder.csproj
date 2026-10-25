@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    跨进程 e2e 的**持锁进程**（上游 `tests/fixtures/lease-holder.mjs` 的等价物，05-roadmap.md §130）。
+
+    它不是测试工程：没有 xunit、没有汇总行、不进 `11-test-baseline.md` 的条数。
+    它是"另一个进程"，唯一的职责是**用产品自己的服务**在一个 root 上建一个会话、
+    写下两条事件、然后把写锁**握在自己手里**直到被父进程杀掉。
+
+    为什么必须跑产品而不是假扮机制：上游 holder 跑的是打包后的产品（`ctx.plugin(JsonlSessionPersistence)`）。
+    本仓上一版用 PowerShell 直接持命名信号量——那测的是"Windows 用信号量"这条实现细节，
+    而不是"产品级的第二个进程拿不到写所有权"。两者的失效方式完全不同：
+    产品哪天把锁挪到别的机制上，假扮的 holder 仍然绿。
+
+    为什么不需要 AOT/trim 属性：那是逐项目声明的（见 `Directory.Build.props` 的注释），
+    这个夹具只被测试进程按路径拉起，不发布。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>false</IsTestProject>
+    <RootNamespace>Dsh.TestSupport.LeaseHolder</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Session.Persistence.Jsonl\Dsh.Session.Persistence.Jsonl.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.Catalog\Dsh.Session.Format.Catalog.csproj" />
+  </ItemGroup>
+
+</Project>

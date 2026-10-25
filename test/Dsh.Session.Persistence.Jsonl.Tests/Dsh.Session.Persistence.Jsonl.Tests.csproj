@@ -19,6 +19,13 @@
     <ProjectReference Include="..\..\src\Dsh.Session.Format\Dsh.Session.Format.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Format.V3ToV4\Dsh.Session.Format.V3ToV4.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+    <!--
+      跨进程 e2e 的持锁夹具（05-roadmap.md §130）：
+      **只要构建顺序，不要程序集引用**——它是另一个进程，不是本进程要调用的代码。
+    -->
+    <ProjectReference
+      Include="..\Dsh.TestSupport.LeaseHolder\Dsh.TestSupport.LeaseHolder.csproj"
+      ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

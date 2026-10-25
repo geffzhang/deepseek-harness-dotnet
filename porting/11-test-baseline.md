@@ -26,16 +26,18 @@
 | 483 | 0 | `Dsh.Session.Format.V2ToV3.Tests` |
 | 423 | 0 | `Dsh.Session.Format.V3ToV4.Tests` |
 | 149 | 0 | `Dsh.Session.Json.Tests` |
-| 373 | 0 | `Dsh.Session.Persistence.Jsonl.Tests` |
+| 374 | 0 | `Dsh.Session.Persistence.Jsonl.Tests` |
 | 20 | 0 | `Dsh.Session.Persistence.Tests` |
 | 307 | 0 | `Dsh.Session.Tests` |
 | — | — | `Dsh.TestSupport.SessionFormatFixtures`（非测试工程，无汇总行） |
+| — | — | `Dsh.TestSupport.LeaseHolder`（非测试工程：跨进程 e2e 的持锁夹具，§130） |
 | 7 | 0 | `Dsh.TestSupport.SessionSnapshot` |
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：23 个测试工程，**3169 通过 / 0 跳过 / 0 失败**。
+**合计**：23 个测试工程，**3170 通过 / 0 跳过 / 0 失败**。
 
-记录时间：2026-10-25（第 7 次刷新）。相对第 6 次：`Dsh.Session` 302→307（§129）、
-`Cordis` 52→54（§123/§128）、`Catalog` 45→49（§117–§120）、`Jsonl` 372→373（§122）、
-`SessionSnapshot` 6→7（§128）。
+记录时间：2026-10-26（第 8 次刷新）。相对第 7 次：`Jsonl` 373→374（§130 跨进程 e2e），
+并新增非测试工程 `Dsh.TestSupport.LeaseHolder`（不进条数）。第 7 次（2026-10-25）相对第 6 次：
+`Dsh.Session` 302→307（§129）、`Cordis` 52→54（§123/§128）、`Catalog` 45→49（§117–§120）、
+`Jsonl` 372→373（§122）、`SessionSnapshot` 6→7（§128）。

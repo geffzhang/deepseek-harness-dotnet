@@ -28,6 +28,7 @@
     <Project Path="test/Dsh.TestSupport.Tests/Dsh.TestSupport.Tests.csproj" />
     <Project Path="test/Dsh.TestSupport.SessionSnapshot/Dsh.TestSupport.SessionSnapshot.csproj" />
     <Project Path="test/Dsh.TestSupport.SessionFormatFixtures/Dsh.TestSupport.SessionFormatFixtures.csproj" />
+    <Project Path="test/Dsh.TestSupport.LeaseHolder/Dsh.TestSupport.LeaseHolder.csproj" />
     <Project Path="test/Dsh.Cordis.Tests/Dsh.Cordis.Tests.csproj" />
     <Project Path="test/Dsh.Scope.Tests/Dsh.Scope.Tests.csproj" />
     <Project Path="test/Dsh.Schema.Tests/Dsh.Schema.Tests.csproj" />

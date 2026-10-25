@@ -10631,3 +10631,84 @@ blocks.Add(new TextBlock("b"));        // ← 日志跟着变，而日志是要�
 
 ---
 
+## 130. 跨进程 e2e 基建 + 第一条**真两进程**用例（`lease.two-process`）
+
+### 一、为什么现在做，以及为什么只做一条
+
+`B3.1h2s` 当初把三条 e2e 一起判成"不移植"，理由是它们都要测试基建：
+① 真实双进程；② 打包产物里的 worker 入口；③ 真实装载器与卸载时序。
+三条代价不同：②在本仓根本没有对象（没有 worker，`C167`），③要等 B4 的装载器落地，
+**只有①是今天就能做、而且做了立刻能补上一个判据空洞的**。
+
+那个空洞很具体：`C165` 把锁身份从"描述符 `fstat` 对路径 `stat`"退成"路径对路径"，
+而"**跨进程**排他"这条**在任何进程内用例里都不可能验证**——同一个进程里两次打开走的是
+同一份共享状态，绿不代表任何事。既有那条 `JsonlLeaseCrossProcessTests` 用 PowerShell
+假扮持有者，它证明的是"Windows 那条实现用的是命名信号量"这个**实现细节**：
+产品哪天把锁挪到别的机制上，那条用例**仍然绿**。
+
+### 二、夹具：一个真的跑产品的第二个进程
+
+新增 `test/Dsh.TestSupport.LeaseHolder`（Exe，非测试工程，不进条数统计）：
+
+```csharp
+var service = new JsonlSessionService(JsonlPhysicalFileSystem.Instance, args[0], JsonlCompression.None,
+                                      new HolderFormatAdapter());
+var handle = await service.CreateAsync(header);
+await handle.AppendAsync([ turn/start(seq 0), turn/end(seq 1) ]);
+await handle.FlushAsync();
+Console.Out.WriteLine("holding");   // ← 父进程等的是这一行，不是一段时间
+await Task.Delay(Timeout.Infinite); // ← 永不关闭句柄，直到被杀
+```
+
+对上游 `tests/fixtures/lease-holder.mjs` 的对应关系是逐句的：`ctx.plugin(...)` + `create` +
+`append` + `write('holding\n')` + `setInterval`。差别只有一处：本仓的生产接线（B4 装载器）
+还没移植，所以格式适配器由夹具自己提供——`IJsonlGenerationFormatAdapter` 本来就该由
+**创建后端的人**给，这不违反"不要第二份实现"。
+
+### 三、用例四步（`JsonlTwoProcessServiceTests`）
+
+| 步骤 | 断言 |
+|---|---|
+| ① | holder 活着时 `OpenAsync(Write)` 抛 `SessionAlreadyOwnedException` |
+| ② | `OpenAsync(Read)` 不受影响，读到 `[0, 1]` |
+| ③ | `Assert.False(holder.HasExited)`——否则 ① 可能只是"它已经退出了" |
+| ④ | `Kill()`（`TerminateProcess` / `SIGKILL`）后**立即**写打开成功，追加 seq 2，读回 `[0, 1, 2]` |
+
+**①与④互为对照**：只看①，任何原因造成的同一个异常（包括我们自己进程里没清干净的记账）
+都能让它绿；④走同一条代码路径、同样的调用形态，结论却相反，于是①的拒绝只能归因到
+"另一个进程此刻持有"。**不断言"多快"**：上游措辞是 "no waiting period"，观测量是
+"能不能接管"，加毫秒上限会把用例变成机器负载的测量。
+
+### 四、变异（两次，第二次推翻了我自己写的注释）
+
+| 变异 | 结果 |
+|---|---|
+| 夹具在打印 `holding` **之前** `CloseAsync()`（等于不持锁） | ①红——**有牙齿**，而且红的是"服务面"而不是"夹具没跑起来" |
+| 夹具去掉 `FlushAsync` | **仍然全绿** |
+
+第二条是这一轮最有价值的发现：我在夹具与用例的注释里都写了"必须 flush 才能跨进程可见"，
+**那是猜的**。实测这个后端的 append 落定就物化，`[0, 1]` 读得到。
+处理方式不是删掉 flush，而是**改口**：flush 留着，理由换成契约——
+`ISessionHandle.AppendAsync` 明确允许"后端在 Append 背后缓冲或攒批物理写"，
+那时跨进程可见性只能由 flush 承诺，去掉它等于把判据挂在一个可以合法改变的实现细节上。
+**"注释里的因果"和"跑出来的因果"是两件事**，这一条只能靠变异分出来。
+
+### 五、定位与拆解（都踩过）
+
+- **夹具路径**从测试自己的输出目录向上找 `Dsh.slnx`，再拼
+  `test/Dsh.TestSupport.LeaseHolder/bin/<配置>/net10.0/`；配置从 `AppContext.BaseDirectory` 里取，
+  `-c Release` 也能找到。不用 `..\..\..\`——点的个数随输出目录深度变化，改一次结构就静默指向别处。
+- **测试工程对它只加 `ReferenceOutputAssembly="false"` 的 ProjectReference**：只要构建顺序，
+  不要程序集引用（它是另一个进程，不是本进程要调用的代码）。
+- 拆解时 `Kill(entireProcessTree: true)` + 30 秒上限，且**拆不掉不改变用例结论**。
+
+### 六、状态
+
+`Dsh.Session.Persistence.Jsonl.Tests` **373 → 374 全绿**；新工程进 `Dsh.slnx`
+（非测试工程，基线表记 `—`，条数不变）；23 个测试工程 **3170 通过 / 0 跳过 / 0 失败**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。
+`C165` 的判据 ③ 从此有**产品级**跨进程证据；另两条 e2e **仍不移植**，理由不变（`B3.1h2s`）。
+
+---
+
+
