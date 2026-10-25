@@ -237,6 +237,7 @@ public static class V4
 
     /// <summary>把一份子会话产物压成"描述符证据"（上游 <c>historicalChildCatalogSource</c>）。</summary>
     /// <param name="artifact">子会话产物。</param>
+    /// <param name="childCreatedAt">覆盖时钟；省略时用产物头里的 <c>createdAt</c>。</param>
     /// <returns>`{childId, childCreatedAt, descriptorCount, descriptor}`。</returns>
     /// <exception cref="SessionFormatUnsupportedMigrationException">不是带直接父会话的子会话产物。</exception>
     /// <remarks>
@@ -245,7 +246,7 @@ public static class V4
     /// 没有描述符时 <c>descriptor</c> 是 **JSON null**（不是缺键，也不是空数组）——
     /// 上游 `descriptors[0]?.data ?? null` 就是这个意思，`ChildCatalogFact` 会校验它。
     /// </remarks>
-    public static SessionJsonObject ChildSource(SessionFormatArtifact artifact)
+    public static SessionJsonObject ChildSource(SessionFormatArtifact artifact, long? childCreatedAt = null)
     {
         ArgumentNullException.ThrowIfNull(artifact);
         var header = artifact.Header;
@@ -260,7 +261,7 @@ public static class V4
             .ToArray();
         var source = Obj(
             ("childId", Str(header.Id)),
-            ("childCreatedAt", Num(header.CreatedAt)),
+            ("childCreatedAt", Num(childCreatedAt ?? header.CreatedAt)),
             ("descriptorCount", Num(descriptors.Length)),
             ("descriptor", descriptors.Length == 0 ? SessionJsonNull.Instance : descriptors[0].Data));
         V4Facts.ChildCatalogFact(source);

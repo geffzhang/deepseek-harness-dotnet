@@ -260,6 +260,79 @@ public sealed class CorpusTests
         Assert.NotEmpty(refused);
     }
 
+    /// <summary>
+    /// 把子会话的时钟**对齐**成父目录里记录的值之后，冲突对也必须迁移成功（上游 `aligned` 那一支）。
+    /// </summary>
+    /// <remarks>
+    /// <b>它证明"只有时钟参与冲突判定"</b>：同一份语料、同一批事件，只把 `childCreatedAt` 换成目录里的值，
+    /// 拒收就变成成功，且产物等于"父事件过一遍迁移"。若别处也藏着参与判定的字段，这条就会红。
+    /// </remarks>
+    [Fact]
+    public void AlignedClocksMigrateEvenWhenTheRecordedCopyConflicts()
+    {
+        var aligned = 0;
+        var logsRoot = Path.Combine(FixturesRoot(), "snapshots");
+
+        foreach (var profile in new[] { "sdk", "session" })
+        {
+            foreach (var directory in Directory.GetDirectories(Path.Combine(logsRoot, profile)))
+            {
+                var names = Directory.GetFiles(directory)
+                    .Select(Path.GetFileName)
+                    .Where(name => name is not null && VersionThreeLog.IsMatch(name))
+                    .OrderBy(name => name, StringComparer.Ordinal)
+                    .ToArray();
+                if (names.Length < 2)
+                {
+                    continue;
+                }
+
+                var logs = names.Select(name => Restore(Path.Combine(directory, name!))).ToArray();
+                foreach (var parent in logs)
+                {
+                    var children = logs
+                        .Where(child => child.Header.Origin.Or(string.Empty) == "subagent"
+                            && child.Header.ParentSession.Or(string.Empty) == parent.Header.Id)
+                        .ToArray();
+                    if (children.Length == 0 || !HasConflict(parent, children))
+                    {
+                        continue;
+                    }
+
+                    var sources = children.Select(child => (SessionJsonValue)V4.ChildSource(
+                        child,
+                        CatalogCreatedAt(parent, child) ?? child.Header.CreatedAt)).ToArray();
+                    var restore = ChildrenCatalog.Create(sources).CreateRestore(
+                        V4.Physical(parent.Header),
+                        new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Current));
+                    foreach (var @event in parent.Events)
+                    {
+                        restore.DecodeRow(ReleasedV3SessionFormatCodec.Instance.EncodeEvent(@event));
+                    }
+
+                    var artifact = restore.Finish();
+                    Assert.Equal(4, artifact.Header.Version);
+                    Assert.Equal(
+                        parent.Events.Select(MigrateEvent).Select(Signature).ToArray(),
+                        artifact.Events.Select(Signature).ToArray());
+                    aligned++;
+                }
+            }
+        }
+
+        Assert.True(aligned > 0, "一个冲突对都没走到——与 '25/1/24' 那条的前提矛盾");
+    }
+
+    private static long? CatalogCreatedAt(SessionFormatArtifact parent, SessionFormatArtifact child)
+    {
+        var catalog = parent.Events
+            .Where(@event => @event.Type == "subagent/catalog" && @event.Seq >= parent.InheritedEventCount)
+            .Select(@event => @event.Data)
+            .OfType<SessionJsonObject>()
+            .FirstOrDefault(data => data.Get("childId") is SessionJsonString id && id.Value == child.Header.Id);
+        return catalog?.Get("childCreatedAt") is SessionJsonNumber createdAt ? (long)createdAt.Value : null;
+    }
+
     private static bool HasChildConflict(SessionFormatArtifact parent, SessionFormatArtifact child)
     {
         var catalog = parent.Events

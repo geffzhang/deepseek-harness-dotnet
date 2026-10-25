@@ -10233,3 +10233,41 @@ conflicts == 上游那 24 条路径（逐条相等）
 账本 **201**（178 accepted / 18 gap / 5 resolved）。
 
 ---
+
+## 120. `corpus.spec` 完整移植（四条判定）；`C138` 只剩一条
+
+### 一、补上 aligned 变体
+
+`AlignedClocksMigrateEvenWhenTheRecordedCopyConflicts`：把冲突子会话的时钟**对齐**成父目录里记录的值，
+迁移必须**成功**，且产物等于"父事件过一遍迁移"、头升到 v4。
+
+**它证明"只有时钟参与冲突判定"**：同一份语料、同一批事件，只换时钟这一个值，拒收就变成功。
+若别处还藏着参与判定的字段，这条会红。
+
+实现上给 `V4.ChildSource` 加了个 `childCreatedAt` 覆盖参数（省略时仍取产物头的值）。
+
+### 二、`corpus.spec` 现在四条判定全在
+
+| # | 判定 |
+|---|---|
+| 1 | 对齐与冲突：**25 / 1 / 24** |
+| 2 | 一致的对 → 迁移等价 |
+| 3 | 冲突的对 → 必须抛 |
+| 4 | **时钟对齐后 → 必须成功** |
+
+`CorpusTests` 4 条，全部跑在**199 份真实日志 / 25 对父子**上。
+
+### 三、`C138` 的剩余缩到一条
+
+四条 spec 的现状：`migration` ✓（§111/§113）、`catalog-completion` ✓（§114）、`corpus` ✓（§118–§120）、
+`fork` 有 `ForkResultTests.cs`、`validation` 有 `ValidationTests.cs`。
+
+**只剩 `validation.spec` 里"三条无形状记录"那一部分**——它与 `C150` 同源：**要能注入"拒绝"才测得到**。
+那不是夹具问题，是**注入点**问题。
+
+### 四、状态
+
+`Catalog.Tests` **49 / 49**（实测）；账本 `C138` 标题已改为只剩那一条；
+`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+---
