@@ -10300,3 +10300,39 @@ conflicts == 上游那 24 条路径（逐条相等）
 `Catalog.Tests` **49 / 49**；`dotnet build Dsh.slnx` 0 警告 0 错误。
 
 ---
+
+## 122. `C151` 结账：那条"C# 会拆包"的判断**是错的**
+
+### 一、先做一个决定性实验
+
+`C151` 说："以 `AggregateException` 结束的 Task 在 await 时会被拆包，调用方只拿到第一层内层异常，errors 集合丢失。"
+
+新用例 `TwoSimultaneousFailuresSurfaceTheWholeAggregate`：让**两个**句柄同时失败，看 `await` 交出什么。
+
+```
+AggregateException || first refused ; append seq mismatch for "second": expected 0 at index 0, got 1
+```
+
+**两条都在。** 集合没丢。
+
+### 二、机制（为什么原判断错了）
+
+`TaskAwaiter.GetResult` 只在任务里**恰好一个**内层异常时把它拆出来；而 **async 方法里显式 `throw` 的
+`AggregateException`** 会被任务再包一层，于是"唯一的内层"正是那个聚合本身——拆出来的结果就是它，
+`InnerExceptions` 原样保留。
+
+旁证：相邻的单失败用例（`ServiceFlushAggregatesFailures...`）本来就断言 `AggregateException` 并一直通过；
+如果原判断成立，它在单失败时就该拿到 `IOException` 而失败。
+
+### 三、前提什么时候会重新成立（写清，免得将来误判）
+
+若实现改用 `Task.WhenAll`：它的聚合在**单失败**时会被拆成内层异常。那时"调用方 `catch (AggregateException)`
+抓不到"才成立——**但也只影响异常类型，不丢信息**。
+
+### 四、状态
+
+`Dsh.Session.Persistence.Jsonl.Tests` **372 → 373**；
+账本 **201**：178 accepted / **16 gap** / **7 resolved**；验收表同步；
+`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+---

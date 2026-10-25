@@ -162,6 +162,44 @@ public sealed class JsonlBackendTrackerTests
         Assert.Single(failingStorage.Log);
     }
 
+    /// <summary>
+    /// 决定性实验：**两个**句柄同时失败时，`await` 交出的到底是聚合还是被拆开的第一个（`C151`）。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么必须两个。</b> C# 的 `await` 只在**恰好一个**内层异常时把它拆出来；
+    /// 多个时抛出的是那个 `AggregateException` 本身。所以"一个失败"证明不了聚合契约，
+    /// 而现有相邻用例恰好只造一个失败——它们能过，不代表 `C151` 不存在。
+    /// </remarks>
+    [Fact]
+    public async Task TwoSimultaneousFailuresSurfaceTheWholeAggregate()
+    {
+        var tracker = new JsonlBackendTracker("jsonl");
+        var first = new HandleStorageFake();
+        var second = new HandleStorageFake();
+        var firstHandle = tracker.Adopt(Handle(first, "first"));
+        var secondHandle = tracker.Adopt(Handle(second, "second"));
+        await firstHandle.FlushAsync();
+        await secondHandle.FlushAsync();
+
+        var firstError = new IOException("first refused");
+        var secondError = new IOException("second refused");
+        first.OnPersistBatch = (_, _, _) => throw firstError;
+        second.OnPersistBatch = (_, _, _) => throw secondError;
+        firstHandle.EnqueueLive(TurnStart(0), _ => { });
+        secondHandle.EnqueueLive(TurnStart(1), _ => { });
+
+        var failure = await Assert.ThrowsAsync<AggregateException>(() => tracker.FlushAllAsync());
+
+        // **两个失败、两条都在**：`await` 没有把它们拆成一个。这直接推翻了 `C151` 的前提——
+        // C# 只在"任务里只有一个内层异常"时拆包，而 async 方法里显式抛出的 `AggregateException`
+        // 会被任务再包一层，于是拆出来的正是那个聚合本身，`InnerExceptions` 原样保留。
+        Assert.Equal(2, failure.InnerExceptions.Count);
+        Assert.Contains(failure.InnerExceptions, inner => ReferenceEquals(inner, firstError));
+        Assert.Contains(failure.InnerExceptions, inner => inner.Message.Contains("seq mismatch", StringComparison.Ordinal));
+        Assert.Empty(first.Log);
+        Assert.Empty(second.Log);
+    }
+
     [Fact]
     public async Task ServiceFlushTreatsAHandleClosedDuringTheSweepAsFlushed()
     {
