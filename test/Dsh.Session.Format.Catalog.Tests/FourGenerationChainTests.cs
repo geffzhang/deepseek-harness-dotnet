@@ -26,15 +26,6 @@ public sealed class FourGenerationChainTests
     [InlineData(3L)]
     public void RestoresASeededChainOfEveryGeneration(long version)
     {
-        if (version == 3)
-        {
-            // ⚠️ **v3 这一格还没通**：上游的源行来自 `restoreHistorical(rows, {version:2})`，
-            // 它顺带把 `system` 消息的来源改写成 v3 要的形状；我这里做的中间还原没有那一步，
-            // 于是 v3 编解码器报 `system message requires plugin source`。
-            // 记成跳过而不是删掉：它是一项**明确的**待办（补齐中间还原的来源改写），不是"想不到"。
-            Assert.Skip("v3 的中间还原缺 system 来源改写（上游 restoreHistorical 有）；见 roadmap §111");
-        }
-
         var rows = V4.Timed(
             [
                 V4.Row("turn/start", V4.Obj(("turn", V4.Num(1)))),
@@ -65,12 +56,14 @@ public sealed class FourGenerationChainTests
         // v3→v4 那条边要**显式**的子会话事实（空数组 = "这个父会话没有子会话"），见 §88。
         // **v3 的源行要先按 v2 还原一遍**（上游 `restoreHistorical(rows, {version:2})`）：
         // v3 已经把 `header.system` 退休成独立的 `system/message`，直接编会让 v3 拒收。
-        // 中间那次还原用的是 **v2 的头**（上游 `{...header, version: 2, isSeeded: true}`），不是 v3 的。
+        // **中间那次还原用的是历史目录**（上游 `historicalSessionFormatCatalog`，current = v3），
+        // 不是当前目录：它按 v3 的口径改写 system 消息来源，而当前目录会直接做到 v4。
         var source = version == 3
             ? Restore(
                 V4.Physical(V4.Header(id: "chain", createdAt: 1, isSeeded: true, parent: "ancestor", version: 2)),
                 rows,
-                v2: true).Events
+                v2: true,
+                historical: true).Events
             : rows;
 
         var artifact = Restore(physical, source, v2: version != 3);
@@ -84,9 +77,11 @@ public sealed class FourGenerationChainTests
     private static Dsh.Session.Format.SessionFormatArtifact Restore(
         SessionJsonValue physical,
         IReadOnlyList<SessionFormatEvent> rows,
-        bool v2)
+        bool v2,
+        bool historical = false)
     {
-        var restore = ChildrenCatalog.Create([]).CreateRestore(
+        var catalog = historical ? HistoricalCatalog.Catalog : ChildrenCatalog.Create([]);
+        var restore = catalog.CreateRestore(
             physical,
             new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Current));
         foreach (var row in rows)

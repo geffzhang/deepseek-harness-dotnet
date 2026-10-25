@@ -9936,3 +9936,53 @@ format v3 request/header rejects retired header.system
 `check` 硬错误 0。
 
 ---
+
+## 113. 四代整链**全通**了——而 §111 给 v3 记的原因是错的
+
+### 一、真正的修法（一行）
+
+```csharp
+var catalog = historical ? HistoricalCatalog.Catalog : ChildrenCatalog.Create([]);
+```
+
+中间的"先按 v2 还原一遍"必须走**历史目录**（current = v3），对应上游的
+`historicalSessionFormatCatalog`——**不是**当前目录。
+
+### 二、§111 记错了什么
+
+我在 §111 写：v3 差的是"上游 `restoreHistorical` 顺带**改写 system 消息来源**，我这里没那一步"。
+
+**没有那一步。** `restoreHistorical` 的全部实现是：
+
+```ts
+const reader = historicalSessionFormatCatalog.createRestore({type:'session', ...sourceHeader},
+                                                           {recovery:'strict', validation:'current'})
+for (const event of events) reader.decodeRow(event)
+return reader.finish()
+```
+
+它**只做一件事：用历史目录还原**。"来源被改写"是那次还原的**结果**，不是它额外做的一步。
+我拿当前目录去还原，得到的是 v4 口径的事件，再编成 v3 行自然过不去。
+
+**教训（与今天的 §92/§102 同族）**：报错 `system message requires plugin source` 让我以为是"缺一步改写"，
+而真相是"**选错了工具**"。**报错的措辞会把人引向"补一个动作"，而正确的问法常常是"我是不是用错了东西"。**
+
+### 三、结果
+
+| 代 | 结果 |
+|---|---|
+| v0 | ✅ |
+| v1 | ✅ |
+| v2 | ✅ |
+| v3 | ✅ |
+
+`FourGenerationChainTests` **4 / 4**；`Catalog.Tests` 整工程待跑（本条写完即跑）。
+
+上游四条断言全部成立：还原成 v4、切点 8、两条 `system/message`、末条 seq 8。
+
+### 四、状态
+
+`Catalog.Tests` **43**（42 通过 + v3 那格由跳过转为通过 = **43 全绿**）；
+`C138` 的第一条 spec 完成（其余三条未动，本条仍 `gap`）。
+
+---
