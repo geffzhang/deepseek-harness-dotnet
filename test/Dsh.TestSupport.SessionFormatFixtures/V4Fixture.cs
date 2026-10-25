@@ -235,6 +235,38 @@ public static class V4
         params (string Key, SessionJsonValue Value)[] extra) =>
         Event(type, 0, 0, data, extra);
 
+    /// <summary>把一份子会话产物压成"描述符证据"（上游 <c>historicalChildCatalogSource</c>）。</summary>
+    /// <param name="artifact">子会话产物。</param>
+    /// <returns>`{childId, childCreatedAt, descriptorCount, descriptor}`。</returns>
+    /// <exception cref="SessionFormatUnsupportedMigrationException">不是带直接父会话的子会话产物。</exception>
+    /// <remarks>
+    /// <b>这是 `ChildrenCatalog.Create` 唯一接受的形状。</b> 描述符只取**切点之后**的
+    /// <c>subagent/descriptor</c>：切点之前的是祖先的，不是这个子会话自己的。
+    /// 没有描述符时 <c>descriptor</c> 是 **JSON null**（不是缺键，也不是空数组）——
+    /// 上游 `descriptors[0]?.data ?? null` 就是这个意思，`ChildCatalogFact` 会校验它。
+    /// </remarks>
+    public static SessionJsonObject ChildSource(SessionFormatArtifact artifact)
+    {
+        ArgumentNullException.ThrowIfNull(artifact);
+        var header = artifact.Header;
+        if (header.Origin.Or(string.Empty) != "subagent" || !header.ParentSession.HasValue)
+        {
+            throw new SessionFormatUnsupportedMigrationException(
+                "catalog migration requires a subagent child with a direct parent");
+        }
+
+        var descriptors = artifact.Events
+            .Where(@event => @event.Type == "subagent/descriptor" && @event.Seq >= artifact.InheritedEventCount)
+            .ToArray();
+        var source = Obj(
+            ("childId", Str(header.Id)),
+            ("childCreatedAt", Num(header.CreatedAt)),
+            ("descriptorCount", Num(descriptors.Length)),
+            ("descriptor", descriptors.Length == 0 ? SessionJsonNull.Instance : descriptors[0].Data));
+        V4Facts.ChildCatalogFact(source);
+        return source;
+    }
+
     /// <summary>按下标给 <c>seq</c>，时刻取 <c>seq + offset</c>。</summary>
     /// <param name="rows">还没编号的行。</param>
     /// <param name="offset">时刻相对序号的偏移。</param>

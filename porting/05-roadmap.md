@@ -10155,3 +10155,46 @@ expect(conflicts.sort()).toEqual(EXPECTED_CONFLICTS)   // 24 条硬编码路径
 账本 **201**（178 accepted / 18 gap / 5 resolved）；`C138` 的标题待第 2 步完成后才能改。
 
 ---
+
+## 118. 真实语料对齐：25 对 / 1 个无描述符 / 24 条冲突——**一次对上**
+
+### 一、写了什么
+
+`CorpusTests`（`Dsh.Session.Format.Catalog.Tests`）：遍历导入的 `fixtures/snapshots/{sdk,session}/**`，
+按 `origin === "subagent"` + `parentSession === 父.id` 配父子，从父会话切点之后的 `subagent/catalog`
+取 `childCreatedAt` 与子会话自己的 `createdAt` 比对。
+
+**三条断言，全部按上游原值**：
+
+```
+pairs == 25
+withoutDescriptor == 1
+conflicts == 上游那 24 条路径（逐条相等）
+```
+
+**一次通过。** 这说明本仓对 199 份真实 v3 日志的**解码结果与上游一致**——
+`origin`/`parentSession`/`subagent/catalog`/`subagent/descriptor`/切点这些字段全部对得上。
+
+### 二、为什么先只写这半（不跑迁移）
+
+上游那条用例做两件事：①配父子并收集冲突；②对一致的那些跑迁移再验一遍。
+
+**①本身是完全独立的判据**（不经过 v3→v4 迁移），而且它的三个数是**语料的性质**。
+先钉住这半，等于先证明"本仓读得懂这批真实日志"；②（迁移等价）再单独加，
+失败时就不会分不清是"读不懂"还是"迁不对"。
+
+### 三、机械修复四处（都不是设计问题）
+
+| 报错 | 修法 |
+|---|---|
+| `SessionJsonObject` 无 `Set` | 用 `With(key, value)`（不可变对象） |
+| `released v2 row 0 lacks required field seq` | 上游 `restoreFixture` 会给缺 `seq`/`time` 的行**补默认值**；照做 |
+| `SessionJsonNull` 无无参构造 | `SessionJsonNull.Instance` |
+| `CS0136` 局部变量重名 | 改名为 `fields`/`stamped` |
+
+### 四、状态
+
+`Catalog.Tests` **46 / 46**；全仓基线待下次刷新（本轮 +1）；
+`C138` 的语料对齐已完成，**迁移等价那半仍欠**，故仍 `gap`。
+
+---
