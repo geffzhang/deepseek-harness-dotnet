@@ -12,6 +12,7 @@
 | 221 | 0 | `Dsh.Ai.DeepSeek.Tests` |
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
 | 231 | 0 | `Dsh.Ai.Tests` |
+| 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
 | 58 | 0 | `Dsh.Config.Tests` |
 | 54 | 0 | `Dsh.Cordis.Tests` |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
@@ -35,7 +36,9 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：23 个测试工程，**3198 通过 / 0 跳过 / 0 失败**。
+**合计**：24 个测试工程，**3642 通过 / 0 跳过 / 0 失败**。
+
+记录时间：2026-10-26（第 12 次刷新）。相对第 11 次：**新增一个测试工程** `Dsh.Cmdline.Tests`（444 条，§134 的 B4.1a 启动器参数解析），其余 23 个工程条数与第 11 次逐位一致（`Session` 312 / `Ai` 231 / `Json` 163 / `Catalog` 54 / `Jsonl` 374 / `Llm` 96 …）。**第 12 次是一次完整重跑**：24 个工程全部 `--no-build` 逐工程串行跑过，`已通过!` 行相加 **3642**、`失败!` 行 **0** 条、`已跳过:` 相加 **0**（`Dsh.Llm.Tests` 本次单独跑报 **96**，没有出现残缺汇总）。`dotnet build Dsh.slnx` 0 警告 0 错误。
 
 记录时间：2026-10-26（第 11 次刷新）。相对第 10 次：**只动一个工程**——`Session` 308→312（§133 的 `C115` 三处深拷贝：replay envelope / tool schema / stream records / `ContentBlock` 守清单）。**第 11 次也是一次完整重跑**：23 个工程全部 `--no-build` 逐工程串行跑过，`已通过!` 行相加 **3198**、`失败!` 行 0 条；除 `Session` 外每个工程的条数都与本文件第 10 次记录逐位一致（`Ai` 231 / `Json` 163 / `Catalog` 54 / `Jsonl` 374 / `Llm` 96 等），所以不需要单独重跑任何工程。
 

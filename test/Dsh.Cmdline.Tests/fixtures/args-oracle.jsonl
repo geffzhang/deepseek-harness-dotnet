@@ -1,0 +1,443 @@
+{"_note": "上游 apps/cli/src/args.ts 的 parseDshArgs 实跑生成，禁止手改。", "_source": "E:/GitHub/deepseek-harness @ 687f282e, apps/cli/src/args.ts", "_how": "commander 15.0.0；node 22.22.2 --experimental-strip-types；parseDshArgs(argv, '1.2.3', manage)，mock process.exit / stdout / stderr", "_fields": "argv=参数数组；manage=是否允许 Desktop 管理插件（只对 plugin 分支有效）；exit+stdout+stderr=直接退出；invocation=解析出的调用"}
+{"argv": ["--profile", "tui"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": []}}
+{"argv": ["--profile", "tui", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["--profile", "rescue", "--from-default-profile", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "rescue", "fromDefaultProfile": "web", "patches": [], "args": []}}
+{"argv": ["web"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": []}}
+{"argv": ["web", "--patch", "web.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": ["web.yml"], "args": []}}
+{"argv": ["--profile", "tui", "--resume", "abc"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["--resume", "abc"]}}
+{"argv": ["--profile", "web", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["-h"]}}
+{"argv": ["web", "--host", "127.0.0.1", "--port", "8080", "--no-open", "--future-web-flag"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["--host", "127.0.0.1", "--port", "8080", "--no-open", "--future-web-flag"]}}
+{"argv": ["--profile", "headless", "run", "the", "tests"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["run", "the", "tests"]}}
+{"argv": ["--profile", "tui", "--patch", "a.yml", "--resume", "b", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": ["a.yml"], "args": ["--resume", "b", "--patch", "late.yml"]}}
+{"argv": ["--profile", "rescue", "--resume", "abc", "--from-default-profile", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "rescue", "patches": [], "args": ["--resume", "abc", "--from-default-profile", "web"]}}
+{"argv": ["web", "--from-default-profile", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "fromDefaultProfile": "web", "patches": [], "args": []}}
+{"argv": ["web"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": []}}
+{"argv": ["--profile", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": []}}
+{"argv": ["web", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["task", "words"]}}
+{"argv": ["--profile", "web", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["task", "words"]}}
+{"argv": ["web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["web", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["-h"]}}
+{"argv": ["--profile", "web", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["-h"]}}
+{"argv": ["web", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["web"]}}
+{"argv": ["--profile", "web", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["web"]}}
+{"argv": ["web", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["--profile", "web", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["web", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "web", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["web", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "web", "defaultOnly": false, "patches": []}}
+{"argv": ["--profile", "web", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "web", "defaultOnly": false, "patches": []}}
+{"argv": ["web", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "web", "defaultOnly": true, "patches": []}}
+{"argv": ["--profile", "web", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "web", "defaultOnly": true, "patches": []}}
+{"argv": ["web", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "web", "patches": []}}
+{"argv": ["--profile", "web", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "web", "patches": []}}
+{"argv": ["web", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["--profile", "web", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["web", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "web", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["web", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["--", "task"]}}
+{"argv": ["--profile", "web", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["--", "task"]}}
+{"argv": ["web", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "web", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["plugin"]}}
+{"argv": ["web", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "web", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["plugin"]}}
+{"argv": ["headless"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": []}}
+{"argv": ["--profile", "headless"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": []}}
+{"argv": ["headless", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["task", "words"]}}
+{"argv": ["--profile", "headless", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["task", "words"]}}
+{"argv": ["headless", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "headless", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["--help"]}}
+{"argv": ["headless", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["-h"]}}
+{"argv": ["--profile", "headless", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["-h"]}}
+{"argv": ["headless", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["web"]}}
+{"argv": ["--profile", "headless", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["web"]}}
+{"argv": ["headless", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["--profile", "headless", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["headless", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "headless", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["headless", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "headless", "defaultOnly": false, "patches": []}}
+{"argv": ["--profile", "headless", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "headless", "defaultOnly": false, "patches": []}}
+{"argv": ["headless", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "headless", "defaultOnly": true, "patches": []}}
+{"argv": ["--profile", "headless", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "headless", "defaultOnly": true, "patches": []}}
+{"argv": ["headless", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "headless", "patches": []}}
+{"argv": ["--profile", "headless", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "headless", "patches": []}}
+{"argv": ["headless", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["--profile", "headless", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["headless", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "headless", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["--help"]}}
+{"argv": ["headless", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["--", "task"]}}
+{"argv": ["--profile", "headless", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["--", "task"]}}
+{"argv": ["headless", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "headless", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["plugin"]}}
+{"argv": ["headless", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "headless", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["plugin"]}}
+{"argv": ["sdk"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": []}}
+{"argv": ["--profile", "sdk"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": []}}
+{"argv": ["sdk", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["task", "words"]}}
+{"argv": ["--profile", "sdk", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["task", "words"]}}
+{"argv": ["sdk", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "sdk", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["--help"]}}
+{"argv": ["sdk", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["-h"]}}
+{"argv": ["--profile", "sdk", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["-h"]}}
+{"argv": ["sdk", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["web"]}}
+{"argv": ["--profile", "sdk", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["web"]}}
+{"argv": ["sdk", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["--profile", "sdk", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["sdk", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "sdk", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["sdk", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "sdk", "defaultOnly": false, "patches": []}}
+{"argv": ["--profile", "sdk", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "sdk", "defaultOnly": false, "patches": []}}
+{"argv": ["sdk", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "sdk", "defaultOnly": true, "patches": []}}
+{"argv": ["--profile", "sdk", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "sdk", "defaultOnly": true, "patches": []}}
+{"argv": ["sdk", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "sdk", "patches": []}}
+{"argv": ["--profile", "sdk", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "sdk", "patches": []}}
+{"argv": ["sdk", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["--profile", "sdk", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["sdk", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "sdk", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["--help"]}}
+{"argv": ["sdk", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["--", "task"]}}
+{"argv": ["--profile", "sdk", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["--", "task"]}}
+{"argv": ["sdk", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "sdk", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["plugin"]}}
+{"argv": ["sdk", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "sdk", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk", "patches": [], "args": ["plugin"]}}
+{"argv": ["sdk-minimal"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": []}}
+{"argv": ["--profile", "sdk-minimal"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": []}}
+{"argv": ["sdk-minimal", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["task", "words"]}}
+{"argv": ["--profile", "sdk-minimal", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["task", "words"]}}
+{"argv": ["sdk-minimal", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "sdk-minimal", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["--help"]}}
+{"argv": ["sdk-minimal", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["-h"]}}
+{"argv": ["--profile", "sdk-minimal", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["-h"]}}
+{"argv": ["sdk-minimal", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["web"]}}
+{"argv": ["--profile", "sdk-minimal", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["web"]}}
+{"argv": ["sdk-minimal", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["--profile", "sdk-minimal", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["sdk-minimal", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "sdk-minimal", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["sdk-minimal", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "sdk-minimal", "defaultOnly": false, "patches": []}}
+{"argv": ["--profile", "sdk-minimal", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "sdk-minimal", "defaultOnly": false, "patches": []}}
+{"argv": ["sdk-minimal", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "sdk-minimal", "defaultOnly": true, "patches": []}}
+{"argv": ["--profile", "sdk-minimal", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "sdk-minimal", "defaultOnly": true, "patches": []}}
+{"argv": ["sdk-minimal", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "sdk-minimal", "patches": []}}
+{"argv": ["--profile", "sdk-minimal", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "sdk-minimal", "patches": []}}
+{"argv": ["sdk-minimal", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["--profile", "sdk-minimal", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["sdk-minimal", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "sdk-minimal", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["--help"]}}
+{"argv": ["sdk-minimal", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["--", "task"]}}
+{"argv": ["--profile", "sdk-minimal", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["--", "task"]}}
+{"argv": ["sdk-minimal", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "sdk-minimal", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["plugin"]}}
+{"argv": ["sdk-minimal", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "sdk-minimal", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "sdk-minimal", "patches": [], "args": ["plugin"]}}
+{"argv": ["acp"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": []}}
+{"argv": ["--profile", "acp"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": []}}
+{"argv": ["acp", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["task", "words"]}}
+{"argv": ["--profile", "acp", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["task", "words"]}}
+{"argv": ["acp", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "acp", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["--help"]}}
+{"argv": ["acp", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["-h"]}}
+{"argv": ["--profile", "acp", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["-h"]}}
+{"argv": ["acp", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["web"]}}
+{"argv": ["--profile", "acp", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["web"]}}
+{"argv": ["acp", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["--profile", "acp", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["acp", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "acp", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["acp", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "acp", "defaultOnly": false, "patches": []}}
+{"argv": ["--profile", "acp", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "acp", "defaultOnly": false, "patches": []}}
+{"argv": ["acp", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "acp", "defaultOnly": true, "patches": []}}
+{"argv": ["--profile", "acp", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "acp", "defaultOnly": true, "patches": []}}
+{"argv": ["acp", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "acp", "patches": []}}
+{"argv": ["--profile", "acp", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "acp", "patches": []}}
+{"argv": ["acp", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["--profile", "acp", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["acp", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "acp", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["--help"]}}
+{"argv": ["acp", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["--", "task"]}}
+{"argv": ["--profile", "acp", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["--", "task"]}}
+{"argv": ["acp", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "acp", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["plugin"]}}
+{"argv": ["acp", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "acp", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "acp", "patches": [], "args": ["plugin"]}}
+{"argv": ["tui"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": []}}
+{"argv": ["--profile", "tui"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": []}}
+{"argv": ["tui", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["task", "words"]}}
+{"argv": ["--profile", "tui", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["task", "words"]}}
+{"argv": ["tui", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "tui", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["--help"]}}
+{"argv": ["tui", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["-h"]}}
+{"argv": ["--profile", "tui", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["-h"]}}
+{"argv": ["tui", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["web"]}}
+{"argv": ["--profile", "tui", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["web"]}}
+{"argv": ["tui", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["--profile", "tui", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["tui", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "tui", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["tui", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "tui", "defaultOnly": false, "patches": []}}
+{"argv": ["--profile", "tui", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "tui", "defaultOnly": false, "patches": []}}
+{"argv": ["tui", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "tui", "defaultOnly": true, "patches": []}}
+{"argv": ["--profile", "tui", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "tui", "defaultOnly": true, "patches": []}}
+{"argv": ["tui", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "tui", "patches": []}}
+{"argv": ["--profile", "tui", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "tui", "patches": []}}
+{"argv": ["tui", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["--profile", "tui", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["tui", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "tui", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["--help"]}}
+{"argv": ["tui", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["--", "task"]}}
+{"argv": ["--profile", "tui", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["--", "task"]}}
+{"argv": ["tui", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "tui", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["plugin"]}}
+{"argv": ["tui", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "tui", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["plugin"]}}
+{"argv": ["custom"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": []}}
+{"argv": ["--profile", "custom"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": []}}
+{"argv": ["custom", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["task", "words"]}}
+{"argv": ["--profile", "custom", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["task", "words"]}}
+{"argv": ["custom", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "custom", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["--help"]}}
+{"argv": ["custom", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["-h"]}}
+{"argv": ["--profile", "custom", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["-h"]}}
+{"argv": ["custom", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["web"]}}
+{"argv": ["--profile", "custom", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["web"]}}
+{"argv": ["custom", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["--profile", "custom", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["custom", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "custom", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["custom", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "custom", "defaultOnly": false, "patches": []}}
+{"argv": ["--profile", "custom", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "custom", "defaultOnly": false, "patches": []}}
+{"argv": ["custom", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "custom", "defaultOnly": true, "patches": []}}
+{"argv": ["--profile", "custom", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "custom", "defaultOnly": true, "patches": []}}
+{"argv": ["custom", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "custom", "patches": []}}
+{"argv": ["--profile", "custom", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "custom", "patches": []}}
+{"argv": ["custom", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["--profile", "custom", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["custom", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "custom", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["--help"]}}
+{"argv": ["custom", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["--", "task"]}}
+{"argv": ["--profile", "custom", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["--", "task"]}}
+{"argv": ["custom", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "custom", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["plugin"]}}
+{"argv": ["custom", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "custom", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["plugin"]}}
+{"argv": ["run"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": []}}
+{"argv": ["--profile", "run"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": []}}
+{"argv": ["run", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["task", "words"]}}
+{"argv": ["--profile", "run", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["task", "words"]}}
+{"argv": ["run", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "run", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["--help"]}}
+{"argv": ["run", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["-h"]}}
+{"argv": ["--profile", "run", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["-h"]}}
+{"argv": ["run", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["web"]}}
+{"argv": ["--profile", "run", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["web"]}}
+{"argv": ["run", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["--profile", "run", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["run", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "run", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["run", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "run", "defaultOnly": false, "patches": []}}
+{"argv": ["--profile", "run", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "run", "defaultOnly": false, "patches": []}}
+{"argv": ["run", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "run", "defaultOnly": true, "patches": []}}
+{"argv": ["--profile", "run", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "run", "defaultOnly": true, "patches": []}}
+{"argv": ["run", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "run", "patches": []}}
+{"argv": ["--profile", "run", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "run", "patches": []}}
+{"argv": ["run", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["--profile", "run", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["run", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "run", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["--help"]}}
+{"argv": ["run", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["--", "task"]}}
+{"argv": ["--profile", "run", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["--", "task"]}}
+{"argv": ["run", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "run", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["plugin"]}}
+{"argv": ["run", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "run", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "run", "patches": [], "args": ["plugin"]}}
+{"argv": ["help"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": []}}
+{"argv": ["--profile", "help"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": []}}
+{"argv": ["help", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["task", "words"]}}
+{"argv": ["--profile", "help", "task", "words"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["task", "words"]}}
+{"argv": ["help", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "help", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["--help"]}}
+{"argv": ["help", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["-h"]}}
+{"argv": ["--profile", "help", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["-h"]}}
+{"argv": ["help", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["web"]}}
+{"argv": ["--profile", "help", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["web"]}}
+{"argv": ["help", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["--profile", "help", "--patch", "a.yml", "--patch", "b.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": ["a.yml", "b.yml"], "args": []}}
+{"argv": ["help", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "help", "--from-default-profile", "web", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "fromDefaultProfile": "web", "patches": [], "args": ["--help"]}}
+{"argv": ["help", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "help", "defaultOnly": false, "patches": []}}
+{"argv": ["--profile", "help", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "help", "defaultOnly": false, "patches": []}}
+{"argv": ["help", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "help", "defaultOnly": true, "patches": []}}
+{"argv": ["--profile", "help", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "help", "defaultOnly": true, "patches": []}}
+{"argv": ["help", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "help", "patches": []}}
+{"argv": ["--profile", "help", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "help", "patches": []}}
+{"argv": ["help", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["--profile", "help", "--patch", "a.yml", "--resume", "id", "--patch", "late.yml"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": ["a.yml"], "args": ["--resume", "id", "--patch", "late.yml"]}}
+{"argv": ["help", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["--help"]}}
+{"argv": ["--profile", "help", "--", "--help"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["--help"]}}
+{"argv": ["help", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["--", "task"]}}
+{"argv": ["--profile", "help", "--", "--", "task"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["--", "task"]}}
+{"argv": ["help", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "help", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["plugin"]}}
+{"argv": ["help", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "help", "--", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "help", "patches": [], "args": ["plugin"]}}
+{"argv": ["--profile", "plugin"], "manage": false, "invocation": {"mode": "profile", "profile": "plugin", "patches": [], "args": []}}
+{"argv": ["--profile", "x", "plugin", "add", "y"], "manage": false, "invocation": {"mode": "profile", "profile": "x", "patches": [], "args": ["plugin", "add", "y"]}}
+{"argv": ["headless", "web"], "manage": false, "invocation": {"mode": "profile", "profile": "headless", "patches": [], "args": ["web"]}}
+{"argv": ["--patch", "a.yml", "tui"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile <name> is required\n"}
+{"argv": ["--", "tui"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile <name> is required\n"}
+{"argv": [""], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile needs a name\n"}
+{"argv": ["desktop"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["Desktop"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["DESKTOP"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["custom", "--patch="], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --patch needs a path\n"}
+{"argv": ["custom", "--from-default-profile="], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --from-default-profile needs a name\n"}
+{"argv": ["custom", "--dump-config", "--dump-default-config"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-config, --dump-default-config, and --dump-config-schema are mutually exclusive\n"}
+{"argv": ["custom", "--dump-default-config", "--patch", "a.yml"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-default-config prints the bundle layers and takes no --patch\n"}
+{"argv": ["custom", "--dump-config", "task"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"task\"\n"}
+{"argv": ["custom", "-V"], "manage": false, "exit": 0, "stdout": "1.2.3\n", "stderr": ""}
+{"argv": ["custom", "task", "-V"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["task", "-V"]}}
+{"argv": ["custom", "--version"], "manage": false, "exit": 0, "stdout": "1.2.3\n", "stderr": ""}
+{"argv": ["custom", "task", "--version"], "manage": false, "invocation": {"mode": "profile", "profile": "custom", "patches": [], "args": ["task", "--version"]}}
+{"argv": ["web", "--profile", "tui"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: option '--profile <name>' argument 'tui' is invalid. select a profile only once\n"}
+{"argv": ["--profile", "web", "--profile", "tui"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: option '--profile <name>' argument 'tui' is invalid. select a profile only once\n"}
+{"argv": ["--profile=web", "--profile=web"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: option '--profile <name>' argument 'web' is invalid. select a profile only once\n"}
+{"argv": ["plugin", "--profile", "web", "--profile", "tui", "add", "x"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: option '--profile <name>' argument 'tui' is invalid. select a profile only once\n"}
+{"argv": ["web", "task", "--profile", "tui"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["task", "--profile", "tui"]}}
+{"argv": ["plugin", "--profile", "tui", "add", "turtle-ui"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["add", "turtle-ui"]}}
+{"argv": ["plugin", "--profile", "tui", "remove", "turtle-ui"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["remove", "turtle-ui"]}}
+{"argv": ["plugin", "--profile", "tui", "why", "@deepseek-ai/cordis"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["why", "@deepseek-ai/cordis"]}}
+{"argv": ["plugin", "--profile", "tui", "add", "--save-dev", "x"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["add", "--save-dev", "x"]}}
+{"argv": ["plugin", "--profile", "tui", "add", "--help"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["add", "--help"]}}
+{"argv": ["plugin", "--profile", "tui", "add", "-h", "--profile", "x"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["add", "-h", "--profile", "x"]}}
+{"argv": ["plugin", "--profile", "tui", "--filter", "x", "--profile", "y", "add", "z"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["--filter", "x", "--profile", "y", "add", "z"]}}
+{"argv": ["plugin", "add", "x", "--profile", "tui"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: required option '--profile <name>' not specified\n"}
+{"argv": ["plugin", "--filter", "x", "add", "--profile", "tui"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: required option '--profile <name>' not specified\n"}
+{"argv": ["plugin", "--help"], "manage": false, "exit": 0, "stdout": "Usage: dsh plugin [options] [args...]\n\nmanage a profile's plugins by forwarding the remaining arguments to pnpm in the\nprofile directory\n\nArguments:\n  args              pnpm arguments, forwarded verbatim (add <pkg>, remove <pkg>,\n                    why <pkg>, ...)\n\nOptions:\n  --profile <name>  the profile whose plugins to manage (initialized on first\n                    use)\n  -h, --help        show this help\n", "stderr": ""}
+{"argv": ["plugin", "-h"], "manage": false, "exit": 0, "stdout": "Usage: dsh plugin [options] [args...]\n\nmanage a profile's plugins by forwarding the remaining arguments to pnpm in the\nprofile directory\n\nArguments:\n  args              pnpm arguments, forwarded verbatim (add <pkg>, remove <pkg>,\n                    why <pkg>, ...)\n\nOptions:\n  --profile <name>  the profile whose plugins to manage (initialized on first\n                    use)\n  -h, --help        show this help\n", "stderr": ""}
+{"argv": ["plugin", "--profile", "tui", "--help"], "manage": false, "exit": 0, "stdout": "Usage: dsh plugin [options] [args...]\n\nmanage a profile's plugins by forwarding the remaining arguments to pnpm in the\nprofile directory\n\nArguments:\n  args              pnpm arguments, forwarded verbatim (add <pkg>, remove <pkg>,\n                    why <pkg>, ...)\n\nOptions:\n  --profile <name>  the profile whose plugins to manage (initialized on first\n                    use)\n  -h, --help        show this help\n", "stderr": ""}
+{"argv": ["plugin", "--profile", "tui", "--filter", "x", "add", "--help"], "manage": false, "exit": 0, "stdout": "Usage: dsh plugin [options] [args...]\n\nmanage a profile's plugins by forwarding the remaining arguments to pnpm in the\nprofile directory\n\nArguments:\n  args              pnpm arguments, forwarded verbatim (add <pkg>, remove <pkg>,\n                    why <pkg>, ...)\n\nOptions:\n  --profile <name>  the profile whose plugins to manage (initialized on first\n                    use)\n  -h, --help        show this help\n", "stderr": ""}
+{"argv": ["plugin", "--profile", "desktop", "add", "example-plugin"], "manage": true, "invocation": {"mode": "plugin", "profile": "desktop", "args": ["add", "example-plugin"]}}
+{"argv": ["plugin", "--profile", "desktop", "add", "example-plugin"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["plugin", "--profile", "Desktop", "add", "example-plugin"], "manage": true, "invocation": {"mode": "plugin", "profile": "desktop", "args": ["add", "example-plugin"]}}
+{"argv": ["plugin", "--profile", "Desktop", "add", "example-plugin"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["plugin", "--profile", "DESKTOP", "add", "example-plugin"], "manage": true, "invocation": {"mode": "plugin", "profile": "desktop", "args": ["add", "example-plugin"]}}
+{"argv": ["plugin", "--profile", "DESKTOP", "add", "example-plugin"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["desktop"], "manage": true, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["--profile", "Desktop"], "manage": true, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["desktop", "--dump-config"], "manage": true, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["DESKTOP", "--dump-default-config"], "manage": true, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["desktop", "--dump-config-schema"], "manage": true, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["--profile", "web", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "web", "defaultOnly": false, "patches": []}}
+{"argv": ["--profile", "web", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "web", "defaultOnly": true, "patches": []}}
+{"argv": ["--profile", "rescue", "--from-default-profile", "web", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "rescue", "fromDefaultProfile": "web", "defaultOnly": false, "patches": []}}
+{"argv": ["--profile", "tui", "--dump-config", "--patch", "x.yml"], "manage": false, "invocation": {"mode": "dump-config", "profile": "tui", "defaultOnly": false, "patches": ["x.yml"]}}
+{"argv": ["web", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "web", "defaultOnly": false, "patches": []}}
+{"argv": ["web", "--dump-default-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "web", "defaultOnly": true, "patches": []}}
+{"argv": ["--profile", "web", "--dump-config-schema"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "web", "patches": []}}
+{"argv": ["rescue", "--from-default-profile", "web", "--patch", "first.yml", "--dump-config-schema", "--patch", "second.json"], "manage": false, "invocation": {"mode": "dump-config-schema", "profile": "rescue", "fromDefaultProfile": "web", "patches": ["first.yml", "second.json"]}}
+{"argv": ["web", "--port", "8080", "--dump-config-schema"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": ["--port", "8080", "--dump-config-schema"]}}
+{"argv": ["web", "--dump-config", "--dump-default-config"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-config, --dump-default-config, and --dump-config-schema are mutually exclusive\n"}
+{"argv": ["--profile", "web", "--dump-default-config", "--dump-config"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-config, --dump-default-config, and --dump-config-schema are mutually exclusive\n"}
+{"argv": ["web", "--dump-config", "--dump-config-schema"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-config, --dump-default-config, and --dump-config-schema are mutually exclusive\n"}
+{"argv": ["--profile", "web", "--dump-config-schema", "--dump-config"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-config, --dump-default-config, and --dump-config-schema are mutually exclusive\n"}
+{"argv": ["web", "--dump-default-config", "--dump-config-schema"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-config, --dump-default-config, and --dump-config-schema are mutually exclusive\n"}
+{"argv": ["--profile", "web", "--dump-config-schema", "--dump-default-config"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-config, --dump-default-config, and --dump-config-schema are mutually exclusive\n"}
+{"argv": ["web", "--dump-config", "--dump-default-config", "--dump-config-schema"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-config, --dump-default-config, and --dump-config-schema are mutually exclusive\n"}
+{"argv": ["--profile", "web", "--dump-config-schema", "--dump-default-config", "--dump-config"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-config, --dump-default-config, and --dump-config-schema are mutually exclusive\n"}
+{"argv": ["--dump-config-schema"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile <name> is required\n"}
+{"argv": ["desktop", "--dump-config-schema"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["--profile", "Desktop", "--dump-config-schema"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["web", "--dump-config-schema", "task"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"task\"\n"}
+{"argv": ["web", "--dump-config-schema", "--port", "8080"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"--port\" \"8080\"\n"}
+{"argv": ["web", "--dump-config-schema", "--help"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"--help\"\n"}
+{"argv": ["web", "--dump-config-schema", "--", "--patch", "late.yml"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"--patch\" \"late.yml\"\n"}
+{"argv": ["web", "--dump-config-schema", "--patch="], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --patch needs a path\n"}
+{"argv": ["rescue", "--dump-config-schema", "--from-default-profile="], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --from-default-profile needs a name\n"}
+{"argv": [], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile <name> is required\n"}
+{"argv": ["--config", "c.yml"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile <name> is required\n"}
+{"argv": ["-p", "task"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile <name> is required\n"}
+{"argv": ["--profile", ""], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile needs a name\n"}
+{"argv": ["--profile", "x", "--from-default-profile="], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --from-default-profile needs a name\n"}
+{"argv": ["--profile", "x", "--from-default-profile"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: option '--from-default-profile <name>' argument missing\n"}
+{"argv": ["--profile", "x", "--patch="], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --patch needs a path\n"}
+{"argv": ["--dump-config"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile <name> is required\n"}
+{"argv": ["--profile", "x", "--dump-config", "--dump-default-config"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-config, --dump-default-config, and --dump-config-schema are mutually exclusive\n"}
+{"argv": ["--profile", "x", "--dump-default-config", "--patch", "p.yml"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-default-config prints the bundle layers and takes no --patch\n"}
+{"argv": ["--profile", "x", "--dump-config", "task"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"task\"\n"}
+{"argv": ["--bogus"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile <name> is required\n"}
+{"argv": ["web", "--dump-config", "--dump-default-config"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-config, --dump-default-config, and --dump-config-schema are mutually exclusive\n"}
+{"argv": ["web", "--dump-default-config", "--patch", "w.yml"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --dump-default-config prints the bundle layers and takes no --patch\n"}
+{"argv": ["web", "--patch="], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --patch needs a path\n"}
+{"argv": ["web", "--dump-config", "--port", "8080"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"--port\" \"8080\"\n"}
+{"argv": ["--profile", "web", "--dump-config", "-h"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"-h\"\n"}
+{"argv": ["plugin", "add", "x"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: required option '--profile <name>' not specified\n"}
+{"argv": ["plugin", "--profile", "tui"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: plugin needs pnpm arguments to forward (e.g. add <package>)\n"}
+{"argv": ["plugin", "--profile", ""], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile needs a name\n"}
+{"argv": ["--profile", "desktop"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["--profile", "Desktop"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["--profile", "DESKTOP"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["--profile", "desktop", "--dump-config"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["plugin", "--profile", "desktop", "add", "x"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["plugin", "--profile", "Desktop", "add", "x"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: profile \"desktop\" is managed exclusively by the Electron application\n"}
+{"argv": ["--from-default-profile", "web", "plugin", "--profile", "x", "add", "y"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile <name> is required\n"}
+{"argv": ["--help"], "manage": false, "exit": 0, "stdout": "Usage: dsh [--profile] <name> [options] [app-args...]\n       dsh plugin --profile <name> <pnpm-args...>\n\ndsh: boot a DeepSeek Harness profile — an ordered stack of plugin-bundle patch\nlayers under your own overrides.\n\nArguments:\n  args                           arguments for the booted profile's app (see:\n                                 dsh --profile <name> --help)\n\nOptions:\n  -V, --version                  output the version number\n  --profile <name>               the profile under $DSH_HOME/profiles to boot\n  --from-default-profile <name>  replace a custom profile with a fresh copy of a\n                                 shipped profile template\n  --patch <path>                 extra patch-list overlay applied after the\n                                 profile layer (repeatable)\n  --dump-config                  print the composed profile tree and exit\n  --dump-config-schema           print JSON Schema for profile entries and\n                                 patches without mounting\n  --dump-default-config          print the profile tree without its user layer\n                                 or --patch overlays and exit\n\nExamples:\n  dsh web                                   boot the web profile (same as: dsh --profile web)\n  dsh rescue --from-default-profile web\n                                            recreate rescue from the shipped web template, then boot it\n  dsh headless \"run the tests\"              answer one task, print the result, and exit\n  dsh tui --patch ./extra.yml               boot a custom profile with one extra overlay\n  dsh tui --resume <session>                arguments after the launcher flags reach the app\n  dsh web --help                            the web app's own flags and help\n  dsh plugin --profile tui add <package>    install a plugin into the tui profile\n\n", "stderr": ""}
+{"argv": ["-h"], "manage": false, "exit": 0, "stdout": "Usage: dsh [--profile] <name> [options] [app-args...]\n       dsh plugin --profile <name> <pnpm-args...>\n\ndsh: boot a DeepSeek Harness profile — an ordered stack of plugin-bundle patch\nlayers under your own overrides.\n\nArguments:\n  args                           arguments for the booted profile's app (see:\n                                 dsh --profile <name> --help)\n\nOptions:\n  -V, --version                  output the version number\n  --profile <name>               the profile under $DSH_HOME/profiles to boot\n  --from-default-profile <name>  replace a custom profile with a fresh copy of a\n                                 shipped profile template\n  --patch <path>                 extra patch-list overlay applied after the\n                                 profile layer (repeatable)\n  --dump-config                  print the composed profile tree and exit\n  --dump-config-schema           print JSON Schema for profile entries and\n                                 patches without mounting\n  --dump-default-config          print the profile tree without its user layer\n                                 or --patch overlays and exit\n\nExamples:\n  dsh web                                   boot the web profile (same as: dsh --profile web)\n  dsh rescue --from-default-profile web\n                                            recreate rescue from the shipped web template, then boot it\n  dsh headless \"run the tests\"              answer one task, print the result, and exit\n  dsh tui --patch ./extra.yml               boot a custom profile with one extra overlay\n  dsh tui --resume <session>                arguments after the launcher flags reach the app\n  dsh web --help                            the web app's own flags and help\n  dsh plugin --profile tui add <package>    install a plugin into the tui profile\n\n", "stderr": ""}
+{"argv": ["--version"], "manage": false, "exit": 0, "stdout": "1.2.3\n", "stderr": ""}
+{"argv": ["--profile=web"], "manage": false, "invocation": {"mode": "profile", "profile": "web", "patches": [], "args": []}}
+{"argv": ["--profile"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: option '--profile <name>' argument missing\n"}
+{"argv": ["--profile", "tui", "--"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": []}}
+{"argv": ["--profile", "tui", "--", "--resume", "x"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["--resume", "x"]}}
+{"argv": ["--profile", "tui", "--patch"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: option '--patch <path>' argument missing\n"}
+{"argv": ["--patch=a.yml", "tui"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile <name> is required\n"}
+{"argv": ["--profile", "tui", "--dump-config", "--"], "manage": false, "invocation": {"mode": "dump-config", "profile": "tui", "defaultOnly": false, "patches": []}}
+{"argv": ["--profile", "tui", "--from-default-profile", "web", "--from-default-profile", "x"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "fromDefaultProfile": "x", "patches": [], "args": []}}
+{"argv": ["--profile", "tui", "--dump-config", "--dump-config"], "manage": false, "invocation": {"mode": "dump-config", "profile": "tui", "defaultOnly": false, "patches": []}}
+{"argv": ["plugin"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: required option '--profile <name>' not specified\n"}
+{"argv": ["plugin", "--profile"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: option '--profile <name>' argument missing\n"}
+{"argv": ["plugin", "--profile=tui", "add", "x"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["add", "x"]}}
+{"argv": ["--profile", "tui", "-V", "--resume"], "manage": false, "exit": 0, "stdout": "1.2.3\n", "stderr": ""}
+{"argv": ["web", "-V"], "manage": false, "exit": 0, "stdout": "1.2.3\n", "stderr": ""}
+{"argv": ["-h", "web"], "manage": false, "exit": 0, "stdout": "Usage: dsh [--profile] <name> [options] [app-args...]\n       dsh plugin --profile <name> <pnpm-args...>\n\ndsh: boot a DeepSeek Harness profile — an ordered stack of plugin-bundle patch\nlayers under your own overrides.\n\nArguments:\n  args                           arguments for the booted profile's app (see:\n                                 dsh --profile <name> --help)\n\nOptions:\n  -V, --version                  output the version number\n  --profile <name>               the profile under $DSH_HOME/profiles to boot\n  --from-default-profile <name>  replace a custom profile with a fresh copy of a\n                                 shipped profile template\n  --patch <path>                 extra patch-list overlay applied after the\n                                 profile layer (repeatable)\n  --dump-config                  print the composed profile tree and exit\n  --dump-config-schema           print JSON Schema for profile entries and\n                                 patches without mounting\n  --dump-default-config          print the profile tree without its user layer\n                                 or --patch overlays and exit\n\nExamples:\n  dsh web                                   boot the web profile (same as: dsh --profile web)\n  dsh rescue --from-default-profile web\n                                            recreate rescue from the shipped web template, then boot it\n  dsh headless \"run the tests\"              answer one task, print the result, and exit\n  dsh tui --patch ./extra.yml               boot a custom profile with one extra overlay\n  dsh tui --resume <session>                arguments after the launcher flags reach the app\n  dsh web --help                            the web app's own flags and help\n  dsh plugin --profile tui add <package>    install a plugin into the tui profile\n\n", "stderr": ""}
+{"argv": ["--profile", "tui", "--version", "x"], "manage": false, "exit": 0, "stdout": "1.2.3\n", "stderr": ""}
+{"argv": ["--profile", "tui", "--", "-h"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "patches": [], "args": ["-h"]}}
+{"argv": ["--profile", "tui", "--patch", "a.yml", "--patch"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: option '--patch <path>' argument missing\n"}
+{"argv": ["--dump-config", "web"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile <name> is required\n"}
+{"argv": ["--profile", "tui", "--from-default-profile=web"], "manage": false, "invocation": {"mode": "profile", "profile": "tui", "fromDefaultProfile": "web", "patches": [], "args": []}}
+{"argv": ["", "web"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile needs a name\n"}
+{"argv": ["--profile", "tui", "--patch", ""], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --patch needs a path\n"}
+{"argv": ["--profile", "x", "--dump-config", "--"], "manage": false, "invocation": {"mode": "dump-config", "profile": "x", "defaultOnly": false, "patches": []}}
+{"argv": ["plugin", "--profile", "tui", "add"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["add"]}}
+{"argv": ["plugin", "--profile", "tui", "--", "add"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["add"]}}
+{"argv": ["plugin", "-V"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: required option '--profile <name>' not specified\n"}
+{"argv": ["plugin", "--version"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: required option '--profile <name>' not specified\n"}
+{"argv": ["--profile", "tui", "-V"], "manage": false, "exit": 0, "stdout": "1.2.3\n", "stderr": ""}
+{"argv": ["-V"], "manage": false, "exit": 0, "stdout": "1.2.3\n", "stderr": ""}
+{"argv": ["--", "--help"], "manage": false, "exit": 0, "stdout": "Usage: dsh [--profile] <name> [options] [app-args...]\n       dsh plugin --profile <name> <pnpm-args...>\n\ndsh: boot a DeepSeek Harness profile — an ordered stack of plugin-bundle patch\nlayers under your own overrides.\n\nArguments:\n  args                           arguments for the booted profile's app (see:\n                                 dsh --profile <name> --help)\n\nOptions:\n  -V, --version                  output the version number\n  --profile <name>               the profile under $DSH_HOME/profiles to boot\n  --from-default-profile <name>  replace a custom profile with a fresh copy of a\n                                 shipped profile template\n  --patch <path>                 extra patch-list overlay applied after the\n                                 profile layer (repeatable)\n  --dump-config                  print the composed profile tree and exit\n  --dump-config-schema           print JSON Schema for profile entries and\n                                 patches without mounting\n  --dump-default-config          print the profile tree without its user layer\n                                 or --patch overlays and exit\n\nExamples:\n  dsh web                                   boot the web profile (same as: dsh --profile web)\n  dsh rescue --from-default-profile web\n                                            recreate rescue from the shipped web template, then boot it\n  dsh headless \"run the tests\"              answer one task, print the result, and exit\n  dsh tui --patch ./extra.yml               boot a custom profile with one extra overlay\n  dsh tui --resume <session>                arguments after the launcher flags reach the app\n  dsh web --help                            the web app's own flags and help\n  dsh plugin --profile tui add <package>    install a plugin into the tui profile\n\n", "stderr": ""}
+{"argv": ["--profile", "x", "--dump-config", "a\"b"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"a\\\"b\"\n"}
+{"argv": ["--profile", "x", "--dump-config", "a\\b"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"a\\\\b\"\n"}
+{"argv": ["--profile", "x", "--dump-config", "a\tb"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"a\\tb\"\n"}
+{"argv": ["--profile", "x", "--dump-config", "a\nb"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"a\\nb\"\n"}
+{"argv": ["--profile", "x", "--dump-config", "a\rb"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"a\\rb\"\n"}
+{"argv": ["--profile", "x", "--dump-config", "a\bb"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"a\\bb\"\n"}
+{"argv": ["--profile", "x", "--dump-config", "a\fb"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"a\\fb\"\n"}
+{"argv": ["--profile", "x", "--dump-config", "a\u0001b"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"a\\u0001b\"\n"}
+{"argv": ["--profile", "x", "--dump-config", "a\u001fb"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"a\\u001fb\"\n"}
+{"argv": ["--profile", "x", "--dump-config", "a b"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"a b\"\n"}
+{"argv": ["--profile", "x", "--dump-config", " "], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \" \"\n"}
+{"argv": ["--profile", "x", "--dump-config", "—"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"—\"\n"}
+{"argv": ["--profile", "x", "--dump-config", "it's"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"it's\"\n"}
+{"argv": ["--profile", "x", "--dump-config", "a\"b", "c\\d", "", "e f"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: config dumps take no app arguments, got \"a\\\"b\" \"c\\\\d\" \"\" \"e f\"\n"}
+{"argv": ["plugin", "--profile", "tui", "-5", "-h"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["-5", "-h"]}}
+{"argv": ["plugin", "--profile", "tui", "-1.5e3", "--help"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["-1.5e3", "--help"]}}
+{"argv": ["plugin", "--profile", "tui", "-.5", "-h"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["-.5", "-h"]}}
+{"argv": ["plugin", "--profile", "tui", "-5.", "-h"], "manage": false, "exit": 0, "stdout": "Usage: dsh plugin [options] [args...]\n\nmanage a profile's plugins by forwarding the remaining arguments to pnpm in the\nprofile directory\n\nArguments:\n  args              pnpm arguments, forwarded verbatim (add <pkg>, remove <pkg>,\n                    why <pkg>, ...)\n\nOptions:\n  --profile <name>  the profile whose plugins to manage (initialized on first\n                    use)\n  -h, --help        show this help\n", "stderr": ""}
+{"argv": ["plugin", "--profile", "tui", "-x", "-h"], "manage": false, "exit": 0, "stdout": "Usage: dsh plugin [options] [args...]\n\nmanage a profile's plugins by forwarding the remaining arguments to pnpm in the\nprofile directory\n\nArguments:\n  args              pnpm arguments, forwarded verbatim (add <pkg>, remove <pkg>,\n                    why <pkg>, ...)\n\nOptions:\n  --profile <name>  the profile whose plugins to manage (initialized on first\n                    use)\n  -h, --help        show this help\n", "stderr": ""}
+{"argv": ["plugin", "--profile", "tui", "--", "-h"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["-h"]}}
+{"argv": ["plugin", "--profile", "tui", "-1e", "-h"], "manage": false, "exit": 0, "stdout": "Usage: dsh plugin [options] [args...]\n\nmanage a profile's plugins by forwarding the remaining arguments to pnpm in the\nprofile directory\n\nArguments:\n  args              pnpm arguments, forwarded verbatim (add <pkg>, remove <pkg>,\n                    why <pkg>, ...)\n\nOptions:\n  --profile <name>  the profile whose plugins to manage (initialized on first\n                    use)\n  -h, --help        show this help\n", "stderr": ""}
+{"argv": ["-hx"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: --profile <name> is required\n"}
+{"argv": ["-Vx"], "manage": false, "exit": 0, "stdout": "1.2.3\n", "stderr": ""}
+{"argv": ["plugin", "-hx"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: required option '--profile <name>' not specified\n"}
+{"argv": ["plugin", "--profile", "tui", "-hx"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["-hx"]}}
+{"argv": ["plugin", "--profile", "tui", "-Vx"], "manage": false, "invocation": {"mode": "plugin", "profile": "tui", "args": ["-Vx"]}}
+{"argv": ["plugin", "-v"], "manage": false, "exit": 1, "stdout": "", "stderr": "error: required option '--profile <name>' not specified\n"}

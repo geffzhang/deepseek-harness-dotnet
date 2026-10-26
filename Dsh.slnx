@@ -22,6 +22,7 @@
     <Project Path="src/Dsh.Session.Format.Catalog/Dsh.Session.Format.Catalog.csproj" />
     <Project Path="src/Dsh.Session.Persistence/Dsh.Session.Persistence.csproj" />
     <Project Path="src/Dsh.Session.Json/Dsh.Session.Json.csproj" />
+    <Project Path="src/Dsh.Cmdline/Dsh.Cmdline.csproj" />
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Dsh.TestSupport/Dsh.TestSupport.csproj" />
@@ -50,5 +51,6 @@
     <Project Path="test/Dsh.Session.Format.Catalog.Tests/Dsh.Session.Format.Catalog.Tests.csproj" />
     <Project Path="test/Dsh.Session.Persistence.Tests/Dsh.Session.Persistence.Tests.csproj" />
     <Project Path="test/Dsh.Session.Json.Tests/Dsh.Session.Json.Tests.csproj" />
+    <Project Path="test/Dsh.Cmdline.Tests/Dsh.Cmdline.Tests.csproj" />
   </Folder>
 </Solution>

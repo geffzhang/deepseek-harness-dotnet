@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L5：启动器的命令行解析（05-roadmap.md §3 的 B4 第一片）。上游 `apps/cli/src/args.ts` 216 行。
+
+    这一层回答一个问题：**argv 里的哪些 token 属于启动器，其余原样交给被启动的应用**。
+    上游靠 commander 的四条开关组合（`allowUnknownOption` + `passThroughOptions` +
+    `enablePositionalOptions` + `helpOption(false)`）表达"启动器的选项在前、遇到第一个不认识的
+    token 就停"；本仓禁用 System.CommandLine 与任何第三方解析器，所以这套语义**自建**，
+    判据不是"与 commander 行为一致"而是**逐条 argv 的实测结果**——
+    语料 `fixtures/args-oracle.jsonl` 由上游 `parseDshArgs` 真跑生成（见该文件的 `_note`）。
+
+    刻意不在本片（各有理由）：
+      - `plugin` 子命令（转发 pnpm 参数）：它的 `短名与长名两个帮助选项` 检测与 passthrough 的交互，
+        实测结果与三种读法都不符，需要更多探针才能钉死。登记在 `C170`。
+      - `dump-config` 的**输出**（配置树文本）：那是 B4 的下一片（`Dsh.Config` 的消费者）。
+
+    依赖方向：零依赖。这一层只做字符串分类，不读文件、不认识 profile。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Cmdline</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Cmdline.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -11058,3 +11058,121 @@ MessageSources.FormOf(source) => source switch {
 `C115` 仍是 `gap`，但标题与 decision 都改成"只剩 `BlockEndChunk.Block`"。
 
 ---
+
+## §134 启动器参数解析：把 commander 的合成行为从源码读出来，再用上游实跑语料判
+
+### 一、这一片做什么、不做什么
+
+上游 `apps/cli/src/args.ts`（216 行）＋ `args.spec.ts`（257 行）是启动器唯一的参数层：
+它只解析"启动哪个 profile、叠哪些 patch、要不要导出配置"，**第一个它不认识的 token 起全部原样交付**
+给被启动的应用（所以 `dsh web -h` 打的是 web 应用自己的帮助）。
+
+本片范围：
+
+| 做 | 不做（留给下一片） |
+|---|---|
+| 新建 `src/Dsh.Cmdline`（零依赖） | `packages/boot/cmdline`（239 行，应用侧旗标家族） |
+| `DshInvocation`（四种调用）＋ `DshParseResult`（调用 / 退出） | `apps/cli` 的接线（真读 profile、真装载、真 `Environment.Exit`） |
+| 根命令与 `plugin` 子命令的完整扫描 | pnpm 的真正转发（本层只产出"该转发什么"） |
+| 两段帮助正文固化为常量 | 帮助文本的排版器（刻意不写，见 `C170`） |
+
+### 二、语料怎么来的（可重录）
+
+语料 `test/Dsh.Cmdline.Tests/fixtures/args-oracle.jsonl` 由**上游真跑**生成，不是手写：
+临时目录装 `commander@15.0.0`，用 `node 22.22.2 --experimental-strip-types` 直接跑上游的 `args.ts`，
+把 `process.exit` / `stdout` / `stderr` 换成记账函数，逐条记下 `{argv, manage, exit, stdout, stderr}` 或
+`{argv, manage, invocation}`。首行是 `_note` 元数据（来源 commit、运行方式、字段说明）。
+
+录制脚本分两半不是随意的：
+
+- `run.mjs` 生成 385 条主网格；
+- `probes.mjs` 读回 `oracle.json` 再**追加**探针（去重键是 `[argv, manage]`）。
+
+后补的探针一律追加在末尾，于是每次重录都能做一条硬检查：**既有行逐字节相同、位置不动**。
+第一轮 415 条、扩到 442 条，三次重录这条检查都是绿的——否则"补语料"会变成"悄悄改期望值"。
+
+**脚本已入库**（`test/Dsh.Cmdline.Tests/fixtures/oracle/`：`run.mjs` / `probes.mjs` / `to-jsonl.py` / `README.md`）。
+不入库的话"可重录"只是一句话，语料与手写期望值就没区别了。三重验证：
+
+1. 从**干净目录**（只有上游 `args.ts` ＋ 两个 `.mjs` ＋ `node_modules`）重放一遍，
+   `to-jsonl.py` 报 `existing_rows_unchanged: True (442 rows)` —— 语料与脚本自洽；
+2. 故意篡改一条 argv 再转，`to-jsonl.py` 打印第 6 行的新旧差异并**退 2、拒绝写文件** —— 守卫有牙齿；
+3. 由此"手改语料"失去动机：改了下次重录就对不上。
+
+### 三、从 commander 源码读出来的六条规则
+
+这一层的规则不能靠"看着像"推——推错过。全部逐条读 `node_modules/commander/lib/command.js` 得到：
+
+| 规则 | 出处 | 反直觉点 |
+|---|---|---|
+| 选项的值就是下一个 token | `option.required` 的 `args[i++]` | `--profile --dump-config` 的 profile 名是 `"--dump-config"`；"缺值"只在末尾没有下一个 token 时发生 |
+| `--` 截断，`--` 自己不进交付段 | `if (arg === '--') { … dest.push(...args.slice(i)); break }` | 若 unknown 桶已开，`--` 会连自己一起进去（本支不可达，已在代码注明） |
+| `plugin` 是子命令，且 `passThroughOptions` ＋ `allowUnknownOption` ＋ 重新打开的 `helpOption` | `args.ts` 的 `program.command('plugin')` 链 | 第一个操作数、或第一个未知选项之后，剩下的全部进转发 |
+| **帮助只在 `unknown` 桶里触发** | `_outputHelpIfRequested(parsed.unknown)` | `plugin … add --help` 不打印（进了操作数桶，转给 pnpm）；`plugin … --filter x add --help` 打印（`--filter` 先把 unknown 桶打开） |
+| 负数不是未知选项 | `negativeNumberArg`，前置条件 `this.commands.length === 0` | 所以**只有** `plugin` 分支有这条；根命令挂了子命令，`-5` 在根命令上是未知选项 |
+| 短选项分组只认出表里的短名 | combo 分支 `this._findOption('-' + arg[1])` | `-Vx` 打印版本（`-V` 在 `command.options` 里）；`-hx` **不**打印帮助——help 存在 `_helpOption`，**不在那张表里** |
+
+最后两条都是"语料说了算"：`-hx`／`-Vx` 这一对如果不是实跑，谁都会把它写成"`-` 开头一律算未知选项"。
+
+### 四、语料第一次跑就抓到一个真 bug
+
+`Expand`（`dsh <name>` → `--profile <name>`）造的数组长度写成 `argv.Count + 2`，实际只需要 `+ 1`：
+末尾多出一格 `null`，`dsh tui --x` 一进扫描就 `NullReferenceException`。
+**首轮 177 条红，其中一大片是这个 NRE**——它只在"第一个 token 是简写、后面还有参数"时出现，
+而我自己手写的第一批探针恰好都是 `--profile` 开头的。
+
+这正是语料比"想几条用例"强的地方：用例写的是我以为会错的地方，语料覆盖的是**所有**组合。
+
+### 五、语料里六条"看起来矛盾"的行
+
+`plugin --profile desktop add example-plugin` 出现了两次，一次是调用、一次是退 1 报
+"profile desktop is managed exclusively by the Electron application"。第一反应是"语料坏了"。
+
+实际是上游的**第三个参数** `manageDesktopProfile`（Desktop 的安装载体可以管理那个保留 profile），
+录制时对每条用例跑了 `manage` 的两个取值。语料每行都带 `manage` 字段，是我的 `Oracle.Case` 一开始把它丢了。
+
+教训与 §59 同族：**判"语料坏了"之前先读录制脚本**。数据看起来自相矛盾时，先假设"少看了一维"。
+
+### 六、补录三批判据（"跑绿"不等于"被判过"）
+
+第一版 415 条全绿之后，逐个函数问"它有没有被任何一条语料约束到"，发现 `Quote`
+（错误文案里对参数做 `JSON.stringify`）**一条覆盖都没有**——语料里没有一个带引号或控制字符的参数。
+补了三批：
+
+| 批次 | 条数 | 覆盖的规则 |
+|---|---|---|
+| 转义 | 14 | `"` `\` `\t` `\n` `\r` `\b` `\f` U+0001 U+001F U+2028 U+2029 em dash `'`，以及"多参数逐个引号" |
+| 负数 | 7 | `-5` `-1.5e3` `-.5`（是负数）／`-5.` `-1e` `-x`（不是）／`--` 之后 |
+| 短选项分组 | 6 | `-hx` `-Vx` `plugin -hx` `plugin … -hx` `plugin … -Vx` `plugin -v` |
+
+顺带验证了一个文件层假设：语料里真的有**裸 U+2028/U+2029**（`JSON.stringify` 不转义它们），
+而 `File.ReadAllLines` 只按 `\r`/`\n` 切、**不**按 Unicode 行分隔符切——否则那两行会被劈开、
+`JsonDocument.Parse` 直接抛。这条假设现在由"442 条条数断言"顺手兜着。
+
+### 七、变异七次，各红各的
+
+| 变异（改调用点，先确认编译 error=0） | 结果 |
+|---|---|
+| `TryTake` 的 `name + "="` 改成 `"=="`（`--profile=tui` 认不出） | **11 红** |
+| `plugin` 不再从 unknown 桶里认 `--help` | 1 红（`… --filter x add --help`） |
+| `plugin` 把操作数桶里的 `--help` 也当帮助 | 3 红（`… add --help`、`… add -h --profile x`、以及上面那条） |
+| `Quote` 用大写十六进制 | 1 红（`a\u001fb` 那一行——只有它含 `a`–`f` 位） |
+| `plugin` 不规范化 `desktop` 大小写 | 2 红（`--profile Desktop` / `DESKTOP`） |
+| 根命令不再把 `-h` 归自己 | 7 红 |
+| 去掉负数例外（`-` 开头一律算未知选项） | 3 红（三条合法负数） |
+| 去掉短选项分组（`-Vx`） | 1 红 |
+
+`Quote` 那条值得单独记：**大小写这种细节只有专门的语料才能判**。第一版 415 条语料对它是完全瞎的。
+
+### 八、状态
+
+新工程 `test/Dsh.Cmdline.Tests`：**444 条**（442 条语料各一条理论用例 ＋ 两条跨语料的用例：
+"输出通道是纯 LF 且无 ANSI"、"语料条数与分支分布没被削掉"）。
+全仓 **24 个测试工程 / 3,642 通过 / 0 跳过 / 0 失败**；`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+新增差异两条：`C170`（不引入 commander：手写扫描器 + 固化帮助文本）、
+`C171`（解析结局是返回值而不是 `process.exit`）。**没有新增 `gap`**——这一层上游有的规则都落了。
+
+B4 仍未完成：`packages/boot/cmdline`（应用侧旗标家族）、`apps/cli` 的接线、以及 loader 的装载面。
+
+---

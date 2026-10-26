@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Cmdline 的行为测试。上游 `apps/cli/tests/args.spec.ts` 257 行。
+
+    判据有两个来源，分工明确：
+      - `fixtures/args-oracle.jsonl`：上游 `parseDshArgs` **实跑**出来的 415 条（含两段帮助文本、
+        19 种错误文案、退出码）。这是主体——它与 spec 的区别是"spec 是断言，语料是实测结果"，
+        所以 spec 没写的边界（选项后面紧跟另一个选项名会被当成它的值）也在里面。
+      - spec 里的**语义**（为什么这条 argv 该成这样）：写不进语料的判断只能靠读 spec，
+        这里以用例名与注释留存。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Cmdline.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Cmdline\Dsh.Cmdline.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
