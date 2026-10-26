@@ -163,6 +163,37 @@ public sealed class PatchDocumentTests : IDisposable
         Assert.DoesNotContain("..", child.Name, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void LeavesAReplacementConfigsChildNamesLiteralButStillHandsThemToThePatcherAsRows()
+    {
+        // 两件事被同一条用例钉住：
+        //
+        // ① **锚定是"插入"独有的特权。** 上游 `anchorInsertedPluginNames` 只走
+        //    `for (const patch of patches) patch.insert?.forEach(visit)`——覆盖用的 `config`
+        //    不在其中，那里面的 `./child.mjs` 原样留着。照抄（看起来像漏了，但不是）。
+        // ② 这段 config 经 `EntryPatcher` 之后必须变成**行**（`C179`），否则往这个组
+        //    再插入一次时，替换进来的子行会被静默丢掉。
+        var dir = NewRoot();
+        var path = WritePatch(dir, [
+            "- id: nested",
+            "  config:",
+            "    - id: child",
+            "      name: ./child.mjs",
+            string.Empty,
+        ]);
+
+        var patches = PatchDocument.LoadOptional(Name, path)!;
+        var raw = Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<object?>>(patches[0].Overrides.Config.Value));
+        Assert.Equal("./child.mjs", Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(raw)["name"]);
+
+        var rows = EntryPatcher.Apply(
+            [new EntryOptions { Id = "nested", Name = "cordis:group", Group = true }],
+            patches);
+
+        var children = Assert.IsAssignableFrom<IReadOnlyList<EntryOptions>>(Assert.Single(rows).Config);
+        Assert.Equal("./child.mjs", Assert.Single(children).Name);
+    }
+
     // ── 上游第 5 条 ────────────────────────────────────────────────────────────
 
     [Fact]

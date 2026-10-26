@@ -31,6 +31,14 @@ using Dsh.Loader;
 /// 补丁文件对象上——同一份补丁被应用两次，第二次看到的是第一次改过的值。
 /// 本仓插入时也复制，于是这件事不可能发生。这是本仓比上游严格的地方，不是缺口。
 /// </para>
+/// <para>
+/// <b>补丁换掉一个组的 <c>config</c> 时，那段数据要读成行（<c>C179</c>）。</b>
+/// 上游靠结构化类型免掉这一步；本仓不做就只剩"一堆字典"，而"一堆字典"在下一轮插入里
+/// 会被当成空的（见 <c>ApplyOverride</c> 的注释）。同时<b>这些新行不进 id 索引</b>——
+/// 上游的 <c>buildMap</c> 只在开头和插入后跑，替换进来的子行从来不在 <c>entryMap</c> 里，
+/// 于是后一层补丁按 id 打它们是 "not found"（上游 <c>renderConfigDump</c> 的注释把这句写明了）。
+/// 这条本仓照抄：不是缺口，是上游的单遍索引如此。
+/// </para>
 /// </remarks>
 public static class EntryPatcher
 {
@@ -151,12 +159,30 @@ public static class EntryPatcher
 
         var overrides = patch.Overrides;
 
+        // **组的 `config` 要读成行（`C179`）。** 上游那行是 `target[key] = value`，而
+        // `EntryOptions` 在 JS 里是结构化类型：补丁文件里 `config: [{ id: child }]` 赋进去
+        // 就已经是"一串行"，不需要转换。本仓从 YAML 拿到的是"字典的列表"，不转换的后果
+        // 不是报错，而是**静默丢行**——后面任何一次往这个组插入，`ApplyInsert` 里那句
+        // `as IReadOnlyList<EntryOptions> ?? []` 都会把它们当空的。
+        //
+        // 判据只能在这里：补丁自己不知道目标是不是组（上游夹具里换子行的那条补丁**不写**
+        // `group`），所以 `PatchDocument` 无从判断。
+        //
+        // **不能无条件转。** 普通插件的 config 里也常有对象数组（见 `IndexRange` 的注释），
+        // 那些不是配置行；把它们转成行等于让"改插件自己的数据"变成"改配置树"。
+        var group = overrides.Group.HasValue ? overrides.Group.Value : target.Group;
+        var config = overrides.Config.HasValue ? overrides.Config.Value : target.Config;
+        if (group is true)
+        {
+            config = EntryDocument.TryRows(config) ?? config;
+        }
+
         // Id 与 Name 不在覆盖范围：id 决定"打在哪"、name 决定"打得准不准"，两者都已有归属。
         // 见 PatchOptions 的注释。
         slot.Value = target with
         {
-            Config = overrides.Config.HasValue ? overrides.Config.Value : target.Config,
-            Group = overrides.Group.HasValue ? overrides.Group.Value : target.Group,
+            Config = config,
+            Group = group,
             Disabled = overrides.Disabled.HasValue ? overrides.Disabled.Value : target.Disabled,
             DisabledExpression = overrides.DisabledExpression.HasValue
                 ? overrides.DisabledExpression.Value

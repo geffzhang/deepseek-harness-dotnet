@@ -11760,3 +11760,105 @@ URL 一模一样——`new Uri(...)` 自己就会压掉 `.`/`..` 段。那会是
 
 ---
 
+## §140 `C179` 收口：转换的闸门只能开在 `ApplyOverride`，而"新行进不进索引"是另一件事
+
+上一节结尾留了两条路：`profile.ts` 的文件层，或者先修 `C179`。选了后者——它小、已交付、
+而且是**静默丢行**（不报错、不告警、树上少几行）。这一节只讲"为什么修法只能是这一处"，
+以及一条看起来该一起修、其实不该动的行为。
+
+### 一、病灶两处，只有一处是病灶
+
+`C179` 登记时写的是"两处受影响"：
+
+1. `ApplyInsert` 里的 `target.Config as IReadOnlyList<EntryOptions> ?? []` ——
+   往组里插入时**把刚被补丁换上去的子行当空的**。
+2. `IndexRange` 里的 `row.Config is IList<EntryOptions>` —— 后续补丁打不到那些子行。
+
+第 1 条是病灶：丢数据、无提示。第 2 条**不是**——它是上游的行为。上游 `applyEntryPatches` 里
+`buildMap` 只在**开头**和**每次 insert 之后**跑（`buildMap(insert)`），覆盖换进来的行
+从来不进 `entryMap`。上游 `renderConfigDump` 的注释把这句写在明面上：
+
+> even patch-visibility corner cases (a later layer targeting a group child a plain config
+> replacement introduced, **which the single-pass id index never sees**) compose identically
+
+所以"打不到"要照抄，否则 `--dump-config` 打出来的层级 diff 会与真正启动时不同。
+**登记时把两处并列，是没读那句注释**；这一节把它拆开。
+
+### 二、为什么闸门只能开在 `ApplyOverride`
+
+补丁文件里那条补丁**不写** `group: true`：
+
+```yaml
+- id: nested
+  config:
+    - id: child
+      name: ./child.mjs
+```
+
+它在 JS 里能成立，是因为 `EntryOptions` 是**结构化类型**：`target.config = value` 赋进去，
+那串字典就已经是"一串行"。本仓要从 `Dictionary` 变成 `EntryOptions`，就必须知道
+**目标行是不是组**——而这个信息在 `PatchDocument` 里没有（补丁自己不说，目标行在别的文件里）。
+只有 `ApplyOverride` 同时握着"目标行"和"补丁"。
+
+闸门取的是**改完之后**的 `group`：`overrides.Group ?? target.Group`。
+写 `target.IsGroup` 会漏掉"这一批里前一条把普通行提升成组、后一条往里插"那一支
+（变异 M3 专打这一条）。反过来放宽成"除非明确不是组"（`is not false`）会把
+**普通插件 config 里的对象数组**也读成行——那是插件自己的数据，不是配置树（M2）。
+
+### 三、`TryRows`：不抛，且认不出的键**丢掉**
+
+`EntryPatcher` 的契约是"从不因数据抛异常"（一份打歪的补丁只该换来一条告警）。
+所以 `EntryDocument.TryRows` 读不动就返回 `null`，调用方留住原值：
+
+- `config: [1, 2]` —— 元素不是映射 → `null` → 原样留着（上游也当不透明数据留着）。
+- 某个已知键类型不对（`name: 5`）—— 同样 `null`。
+
+**认不出的键在这里不报错**，与配置文件行那边（`C061`：报错）相反。理由是本仓
+`EntryOptions` 字段固定：**丢掉一个键 vs 丢掉整段子行**，前者损失小得多。
+上游两边都留着（`[key: string]: any`），这两条都写进 `C179` 而不是藏着。
+
+### 四、六条变异，各打一条通道
+
+| 变异 | 结局 | 打的是 |
+|---|---|---|
+| M1 转换整个删掉 | 6 红 | 回到 `C179` 之前（症状本体） |
+| M2 闸门放宽成 `is not false` | 1 红 | 非组行的对象数组不该被读成行 |
+| M3 闸门只看 `target.IsGroup` | 1 红 | "先提升成组、再插入"那一支 |
+| M4 宽容位翻成严格 | 1 红 | 补丁行多一个键就整段放弃 |
+| M5 把 `FormatException` 抛回去 | 1 红 | `EntryPatcher` 不抛异常的契约 |
+| M6 转换完顺手 `IndexRange` | 2 红 | 替换进来的行**不该**进索引（连带 `ConfigDumpTests` 那条） |
+
+M6 连带红了 `ConfigDumpTests.ComposesAllLayersAsOneFlattenedPatchListExactlyLikeBoot`——
+说明"单遍索引看不见替换来的子行"在 dump 层本来就有判据，§138 那次写它时没想到会在这里复用。
+
+**刻意不写的一条**：`TryRows` 开头那句"已经是行就原样交回"没有变异。去掉之后
+`List<EntryOptions>` 与 `EntryOptions[]` 都会走 `ParseRows`，要么抛了被吞、要么交回原实例，
+**两条路径最终都交回同一个实例**——红不了。同 §139 那条（`Resolve` 是否规范化），
+红不了只说明判据读的东西不在那一层。
+
+### 五、覆盖与状态
+
+8 条新用例（`EntryPatcherTests` 7 ＋ `PatchDocumentTests` 1 条端到端，钉住"替换用的
+`config` 里子行名**不**锚定"——锚定是 `insert` 独有的特权），`Dsh.Config.Tests` 81 → **89**，
+全绿零跳过。六条变异全红、各打各的通道；`RESTORE BUILD: ok`、`RESTORE TEST: 89 通过`。
+
+全仓 27 个测试工程 / 总计 **3,740**（3,739 通过 / 1 跳过）/ 0 失败；
+`dotnet build Dsh.slnx` 0 警告 0 错误。台账 **212 条（193 accepted / 10 resolved / 9 gap）**，
+`C179` 由 gap 改 accepted，check 硬错误 0。
+
+⚠️ 这次跑基线时 `Dsh.Session.Tests` 在批量串行里**挂了 10 分钟**没有汇总行
+（§130 同族；这次 `Dsh.Llm.Tests` 反而正常报 96）。掐掉单独跑 312 通过 / 255 ms。
+另外中途把工具返回值的 `chars=0-3004`（**输出字符数**）当成了"前 24 个工程的合计"，
+白算了一轮 3472 —— 教训写进 `11-test-baseline.md` 第 18 次的注记里。
+
+**下一步建议**：`profile.ts` 的文件层（`resolveProfileDir` / `PROFILE_TEMPLATES` / `initProfile` /
+`loadProfileDirectory` / `loadProfile` / `readProfilePatches`），仍**跳过**运行时解析
+（`createRuntimeResolution` / 符号链接投影，要真 `node_modules` 与 Node 的解析器）。
+`profile-boot.ts` 依然不建议碰：它的 12 个依赖全在 app-boot 上，而 app-boot 的
+`boot()` 装配（含 cordis 容器）一件都还没移植。
+另一个够小、够独立的口子：`app-boot` 的 `installFailLoud`（未捕获异常/未处理拒绝的出口），
+判据是"进程退出码 + 打了一行什么"，不需要 cordis。
+
+---
+
+

@@ -302,6 +302,163 @@ public sealed class EntryPatcherTests
         Assert.Equal(PatchWarningKind.OverrideTargetMissing, Assert.Single(warnings).Kind);
     }
 
+    /// <summary>补丁文件里那段 <c>config</c> 读进来是什么样：一串字典。</summary>
+    private static List<object?> RawRows(params string[] ids)
+    {
+        var rows = new List<object?>(ids.Length);
+        foreach (var id in ids)
+        {
+            rows.Add(new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["id"] = id,
+                ["name"] = "./" + id + ".mjs",
+            });
+        }
+
+        return rows;
+    }
+
+    [Fact]
+    public void Apply_WhenAPatchReplacesAGroupConfigWithRows_ShouldReadThemAsRows()
+    {
+        // 上游 `target.config = value`：JS 里那串字典本来就是行（结构化类型）。
+        // 本仓不转换的话它只是"一堆字典"——不报错，但下游没有任何一处认它（`C179`）。
+        var data = new List<EntryOptions> { GroupRow("g") };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions { Id = "g", Overrides = Overrides(config: Optional<object?>.Of(RawRows("a", "b"))) },
+        ]);
+
+        var children = Assert.IsAssignableFrom<IReadOnlyList<EntryOptions>>(Assert.Single(result).Config);
+        Assert.Equal(["a", "b"], children.Select(row => row.Id));
+        Assert.Equal("./a.mjs", children[0].Name);
+    }
+
+    [Fact]
+    public void Apply_WhenALaterInsertTargetsAGroupWhoseConfigAPatchReplaced_ShouldKeepTheReplacedRows()
+    {
+        // **这条就是 `C179` 的症状。** `ApplyInsert` 里那句
+        // `target.Config as IReadOnlyList<EntryOptions> ?? []` 在"config 是字典"时把**已有的行当空的**，
+        // 于是补丁刚换上去的子行被静默丢掉，只留下插入的那一条——
+        // 结局是一棵少了几行的树，而全程没有一条告警。
+        //
+        // 上游：`if (!Array.isArray(target.config)) target.config = []` 之后 push，
+        // 而补丁换上去的 config **是**数组，于是 a、b 都在。
+        var data = new List<EntryOptions> { GroupRow("g") };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions { Id = "g", Overrides = Overrides(config: Optional<object?>.Of(RawRows("a", "b"))) },
+            new PatchOptions { Id = "g", Insert = [Row("c")] },
+        ]);
+
+        var children = Assert.IsAssignableFrom<IReadOnlyList<EntryOptions>>(Assert.Single(result).Config);
+        Assert.Equal(["a", "b", "c"], children.Select(row => row.Id));
+    }
+
+    [Fact]
+    public void Apply_WhenAPatchReplacesAGroupConfigWithRows_ShouldNotIndexThem()
+    {
+        // **替换进来的子行不进 id 索引。** 上游的 `buildMap` 只在开头和 `insert` 之后跑，
+        // 被"覆盖"换进来的行从来不在 `entryMap` 里，于是后一层补丁按 id 打它们得到 "not found"。
+        // 上游 `renderConfigDump` 的注释把这句写明了（"which the single-pass id index never sees"）。
+        // 看起来像缺陷，但它是上游的行为，本仓照抄——否则 dump 的层级 diff 会与真正启动时不同。
+        var data = new List<EntryOptions> { GroupRow("g") };
+
+        var warnings = Collect(
+            data,
+            [
+                new PatchOptions { Id = "g", Overrides = Overrides(config: Optional<object?>.Of(RawRows("a"))) },
+                new PatchOptions { Id = "a", Overrides = Overrides(disabled: Optional<bool?>.Of(true)) },
+            ],
+            out var result);
+
+        Assert.Equal(PatchWarningKind.OverrideTargetMissing, Assert.Single(warnings).Kind);
+        Assert.Equal("a", warnings[0].Id);
+
+        // 行还在，只是没被打上。
+        var children = Assert.IsAssignableFrom<IReadOnlyList<EntryOptions>>(Assert.Single(result).Config);
+        Assert.NotEqual(true, Assert.Single(children).Disabled);
+    }
+
+    [Fact]
+    public void Apply_WhenAPatchReplacesANonGroupConfigWithRowShapedData_ShouldKeepItOpaque()
+    {
+        // **转换的闸门是"目标是不是组"，不是"数据长得像不像行"。**
+        // 普通插件的 config 里也常有对象数组（`patches:` 之类），转成行就等于让
+        // "改插件自己的数据"变成"改配置树"——而且能"成功"，最难查。
+        var data = new List<EntryOptions> { Row("p") };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions { Id = "p", Overrides = Overrides(config: Optional<object?>.Of(RawRows("a"))) },
+        ]);
+
+        Assert.IsNotAssignableFrom<IReadOnlyList<EntryOptions>>(Assert.Single(result).Config);
+        Assert.IsAssignableFrom<IReadOnlyList<object?>>(Assert.Single(result).Config);
+    }
+
+    [Fact]
+    public void Apply_WhenAPatchPromotesARowToAGroup_ShouldReadItsConfigAsRows()
+    {
+        // 同一批里前一条把行改成组、后一条往这个组插行：转换必须看**改完之后**的 group，
+        // 只看 `target.IsGroup`（改之前）就漏了这一支。
+        var data = new List<EntryOptions> { Row("g") };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions
+            {
+                Id = "g",
+                Overrides = Overrides(
+                    config: Optional<object?>.Of(RawRows("a")),
+                    group: Optional<bool?>.Of(true)),
+            },
+            new PatchOptions { Id = "g", Insert = [Row("b")] },
+        ]);
+
+        var children = Assert.IsAssignableFrom<IReadOnlyList<EntryOptions>>(Assert.Single(result).Config);
+        Assert.Equal(["a", "b"], children.Select(row => row.Id));
+    }
+
+    [Fact]
+    public void Apply_WhenAPatchReplacesAGroupConfigWithNonRowData_ShouldKeepItVerbatim()
+    {
+        // 组配置被写成 `[1, 2]`：没有任何"配置行"的语义。上游当不透明数据留着，
+        // 本仓照做（`TryRows` 返回 null，原值不动）——**不抛**，因为 `EntryPatcher`
+        // 的契约是"从不因数据抛异常"。
+        //
+        // ⚠️ 这里有一条**已知**残留差（`C179`）：上游随后往这个组插入时，
+        // `Array.isArray` 为真，于是 push 成 `[1, 2, 行]`（一个谁也读不了的大杂烩）；
+        // 本仓只留插入的那条。两边都没有可用的结局，差别只在"碎成什么样"。
+        var opaque = new List<object?> { 1, 2 };
+        var data = new List<EntryOptions> { GroupRow("g") };
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions { Id = "g", Overrides = Overrides(config: Optional<object?>.Of(opaque)) },
+            new PatchOptions { Id = "g", Insert = [Row("b")] },
+        ]);
+
+        var children = Assert.IsAssignableFrom<IReadOnlyList<EntryOptions>>(Assert.Single(result).Config);
+        Assert.Equal(["b"], children.Select(row => row.Id));
+    }
+
+    [Fact]
+    public void Apply_WhenAPatchedGroupChildHasAnUnknownKey_ShouldStillReadItAsARow()
+    {
+        // 补丁行与配置文件行的"认不出的键"规则相反：配置行**报错**（`C061`），
+        // 补丁行**丢掉那个键**。理由是本仓 `EntryOptions` 字段固定，而
+        // "丢一个键"比"丢整段子行"损失小得多；上游两边都留着（`[key: string]: any`）。
+        var data = new List<EntryOptions> { GroupRow("g") };
+        var rows = RawRows("a");
+        ((Dictionary<string, object?>)rows[0]!)["future"] = "whatever";
+
+        var result = EntryPatcher.Apply(data, [
+            new PatchOptions { Id = "g", Overrides = Overrides(config: Optional<object?>.Of(rows)) },
+            new PatchOptions { Id = "g", Insert = [Row("b")] },
+        ]);
+
+        var children = Assert.IsAssignableFrom<IReadOnlyList<EntryOptions>>(Assert.Single(result).Config);
+        Assert.Equal(["a", "b"], children.Select(row => row.Id));
+    }
+
     [Fact]
     public void Apply_WhenTheOverrideAlsoCarriesAnId_ShouldIgnoreIt()
     {

@@ -65,8 +65,51 @@ public static class EntryDocument
         return ParseRows(rows, prefix: null);
     }
 
+    /// <summary>把"可能是一段行"的数据读成行；读不动时返回 <see langword="null"/>，绝不上抛。</summary>
+    /// <param name="data">候选数据（补丁给出的替换值，或任何来路不明的一段 <c>config</c>）。</param>
+    /// <returns>行；不是"每个元素都长得像行"的数组时返回 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>存在的理由：补丁给组换子行（<c>C179</c>）。</b> 上游的补丁对象是结构化类型，
+    /// 补丁文件里写 <c>config: [{ id: child }]</c> 在 JS 里就是一串 <see cref="EntryOptions"/>；
+    /// 本仓从 YAML 解析出来是"字典的列表"，而 <see cref="EntryPatcher"/> 下钻成组只认
+    /// <see cref="EntryOptions"/>。不转换的后果不是报错，而是<b>静默丢行</b>——
+    /// 下一次往这个组插入时，那句 <c>as IReadOnlyList&lt;EntryOptions&gt; ?? []</c> 会把它们当空的。
+    /// </para>
+    /// <para>
+    /// <b>为什么不抛：</b> 唯一的调用方是 <see cref="EntryPatcher"/>，它的契约是"从不因数据抛异常"
+    /// （一份打歪的补丁只该换来一条告警）。补丁把组配置写成 <c>[1, 2]</c> 这种形状时，
+    /// 上游把它当不透明数据留着，本仓照做——返回 <see langword="null"/>，调用方留住原值。
+    /// </para>
+    /// <para>
+    /// <b>认不出的键在这里不报错（与 <see cref="Parse"/> 相反）。</b> 上游的补丁行带
+    /// <c>[key: string]: any</c>，多出来的键会随行一起留下；本仓 <see cref="EntryOptions"/> 字段固定，
+    /// 只能丢掉。丢了键 vs 丢了整段子行，前者损失小得多。两条都登记在 <c>C179</c>。
+    /// </para>
+    /// </remarks>
+    internal static IReadOnlyList<EntryOptions>? TryRows(object? data)
+    {
+        // 已经是行就原样交回：`EntryPatcher` 每次跑都会走这条路（绝大多数补丁不动 config）。
+        if (data is IReadOnlyList<EntryOptions> rows) return rows;
+        if (data is not IReadOnlyList<object?> raw) return null;
+
+        try
+        {
+            return ParseRows(raw, prefix: null, allowUnknownKeys: true);
+        }
+        catch (FormatException)
+        {
+            // 元素不是映射（`[1, 2]` / `["a"]`）、或者某个已知键的类型不对。
+            // 这类形状在补丁里没有任何"配置行"的语义，原样留着比硬读成行安全。
+            return null;
+        }
+    }
+
     /// <summary>把一段行数据读成行；<paramref name="prefix"/> 只在组里非空，用来写"第几点几点"。</summary>
-    private static List<EntryOptions> ParseRows(IReadOnlyList<object?> rows, string? prefix)
+    private static List<EntryOptions> ParseRows(
+        IReadOnlyList<object?> rows,
+        string? prefix,
+        bool allowUnknownKeys = false)
     {
         var result = new List<EntryOptions>(rows.Count);
         for (var index = 0; index < rows.Count; index++)
@@ -74,7 +117,7 @@ public static class EntryDocument
             var path = prefix is null
                 ? (index + 1).ToString(CultureInfo.InvariantCulture)
                 : $"{prefix}.{(index + 1).ToString(CultureInfo.InvariantCulture)}";
-            result.Add(ParseRow(rows[index], path));
+            result.Add(ParseRow(rows[index], path, allowUnknownKeys));
         }
 
         return result;
@@ -96,7 +139,7 @@ public static class EntryDocument
         return list;
     }
 
-    private static EntryOptions ParseRow(object? item, string path)
+    private static EntryOptions ParseRow(object? item, string path, bool allowUnknownKeys)
     {
         if (item is not IReadOnlyDictionary<string, object?> map)
         {
@@ -119,7 +162,7 @@ public static class EntryDocument
             // 这条与上面"认不出的键直接报错"同源：不转换就等于两个地方各自猜一遍。
             // 只对声明成组的行做：普通插件的 config 里也常有对象数组，那些不是行。
             config = group == true && rawConfig is IReadOnlyList<object?> children
-                ? ParseRows(children, path)
+                ? ParseRows(children, path, allowUnknownKeys)
                 : rawConfig;
         }
 
@@ -130,7 +173,7 @@ public static class EntryDocument
 
         foreach (var key in map.Keys)
         {
-            if (key is not (IdKey or NameKey or ConfigKey or GroupKey or DisabledKey
+            if (!allowUnknownKeys && key is not (IdKey or NameKey or ConfigKey or GroupKey or DisabledKey
                 or InjectKey or IsolateKey or InterceptKey))
             {
                 throw new FormatException($"config entry {path} has an unknown key '{key}'");
