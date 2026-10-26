@@ -11291,4 +11291,6 @@ M1/M2 第一轮报的是 `fragment occurs 0 times`——快照类 `CmdlineArgsSn
 B4 仍未完成：`apps/cli` 的接线（真读 profile、真装载、真 `Environment.Exit`）与 loader 的装载面。
 `CmdlineInternals.Stdin` 的默认值就是留给前者的接口——它必须在那里被装上，否则 stdio 应用永远等不到 EOF。
 
+---
+
 
