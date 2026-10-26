@@ -17,6 +17,7 @@
 | 58 | 0 | `Dsh.Config.Tests` |
 | 54 | 0 | `Dsh.Cordis.Tests` |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
+| 25 | 1 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；跳过 1 条是本机建不了符号链接，见下） |
 | 96 | 0 | `Dsh.Llm.Tests`（批量跑曾报 77，单独重跑 96） |
 | 72 | 0 | `Dsh.Loader.Tests` |
 | 71 | 0 | `Dsh.Schema.Tests` |
@@ -37,7 +38,11 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：25 个测试工程，**3668 通过 / 0 跳过 / 0 失败**。
+**合计**：26 个测试工程，**3693 通过 / 1 跳过 / 0 失败**（总计 3694）。
+
+记录时间：2026-10-26（第 14 次刷新）。相对第 13 次：**新增一个测试工程** `Dsh.HomePaths.Tests`（26 条，§136 的 B4.2 `packages/util/home-paths`），其余 25 个工程条数与第 13 次**逐位一致**。**第 14 次是一次完整重跑**：26 个工程全部 `--no-build` 逐工程串行跑过，`已通过!` 行相加 **3693**、`^失败!` 行 **0** 条、`已跳过:` 相加 **1**、`总计:` 相加 **3694**（`Dsh.Llm.Tests` 本次批量跑就报 **96**，没有出现残缺汇总）。`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+⚠️ 唯一的 1 条跳过：`ResolvesAnAliasedAncestorToItsTarget`（`WatchPathTests`）。本机没有 `SeCreateSymbolicLinkPrivilege`，`Directory.CreateSymbolicLink` **不抛异常但什么也没创建**，用例先 `Directory.Exists` 确认链接真的存在，不成立就 `Assert.Skip` 并附原因。这不是"没写判据"，是**这条判据在本机无法成立**；有链接权限的机器上它会真跑。相应地 §136 的变异 M9（把 `ResolveLinkTarget` 换成"不解析"）在本机**故意报绿**——脚本里写明理由，不当成"变异没引起红灯"。
 
 记录时间：2026-10-26（第 13 次刷新）。相对第 12 次：**新增一个测试工程** `Dsh.Boot.Cmdline.Tests`（26 条，§135 的 B4.1b `packages/boot/cmdline`），其余 24 个工程条数与第 12 次**逐位一致**。**第 13 次是一次完整重跑**：25 个工程全部 `--no-build` 逐工程串行跑过，`已通过!` 行相加 **3668**、`^失败!` 行 **0** 条、`已跳过:` 相加 **0**（`Dsh.Llm.Tests` 本次批量跑就报 **96**，没有出现残缺汇总）。`dotnet build Dsh.slnx` 0 警告 0 错误。
 

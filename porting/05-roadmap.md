@@ -11293,4 +11293,87 @@ B4 仍未完成：`apps/cli` 的接线（真读 profile、真装载、真 `Envir
 
 ---
 
+## §136 `packages/util/home-paths`：一个绝对路径、两套空值态度、三处平台差
+
+### 一、为什么先做它
+
+上游 197 行，一个模块只回答一个问题：**用户的 dsh 数据在哪儿**。三级优先级（显式路径 &gt; 环境变量 &gt; 默认值）、
+两个互不继承的根（`~/.dsh` 与 `~/.agents`）、两种符号化显示（`~/.dsh` / `$DSH_HOME`），
+外加一个为文件监视器服务的规范化函数。
+
+选它当 B4 的第三片，是因为 `apps/cli` 剩下的东西全都压在它身上：`startup-diagnostics` 要把报告写进
+`$DSH_HOME/logs`，`profile-boot` 要先知道 profile 目录在哪。而它零依赖、有 spec、判据能自己站稳——
+先把地基量准，再谈接线。
+
+### 二、三级优先级里，"空值"有两套相反的态度
+
+| 输入 | 上游行为 | 为什么 |
+|---|---|---|
+| 显式 `configured = ""` | **算"给了"** → `resolve('')` → 当前工作目录 | `??` 只判 `undefined` |
+| `DSH_HOME = ""` 或 `"   "` | **算未设** → 落 `~/.dsh` | `trim().length > 0` |
+
+两条处置方向相反，而实现只差一个 `??` 与一个 `trim()`。上游只测了第二条；
+本仓补了 `AnExplicitEmptyRootResolvesToTheWorkingDirectory`——它顺带证明了**我们不能偷懒直接调
+`Path.GetFullPath`**（那个 API 对空串直接抛，而 Node 的 `resolve('')` 给当前目录）。
+
+### 三、三处平台差，每处一条代码
+
+| 差异 | Node | .NET | 不处理会怎样 |
+|---|---|---|---|
+| 空路径 | `resolve('')` → 当前目录 | `GetFullPath("")` 抛 `ArgumentException` | 显式空根直接崩 |
+| 尾部分隔符 | `join` / `resolve` 会削 | `Join` / `GetFullPath` **可能留着** | 路径按字符串比的地方全错位：监视器匹配不上、缓存键分成两个、日志里多一个斜杠 |
+| `realpath` | 一次解到最终目标 | `ResolveLinkTarget` 只回答"这条路径本身是不是链接" | 链接在**祖先**上时漏解（`alias/later/config.yml`），症状是"事件永远匹配不到我的路径"，且只在配了软链接的机器上出现 |
+
+第四条不那么显眼：**两端 errno 名字不同**（`ENOTDIR` / `ERROR_DIRECTORY`），而 .NET 不把 errno 暴露成稳定契约。
+所以判据从"异常码是不是 ENOTDIR"改成**"不是 `DirectoryNotFoundException`"**——把"存在但不是目录"
+报成"不存在"，调用方会去建一个与现有文件同名的目录，然后永远失败。
+
+### 四、`Directory.CreateSymbolicLink` 不抛异常，但什么也没创建
+
+本轮最该记住的一条。写链接那条用例时，我把"API 没抛"当成了"链接建成了"，于是它在
+`Assert.Equal` 上红成一句看不出原因的话（期望 `...\target`，实际 `...\alias`）。
+
+用 `Get-ChildItem` 一看：目录里只有 `target`，`alias` 根本不存在。这台机器（未开发者模式 / 无
+`SeCreateSymbolicLinkPrivilege`）上，`Directory.CreateSymbolicLink` **静默地什么都不做**。
+
+于是用例多了一步：建完之后**先确认链接真的存在**（`Directory.Exists(alias) && LinkTarget is not null`），
+不成立就 `Assert.Skip` 并写明原因。**判据要落在后果上，连"夹具准备好了没有"也一样**——
+否则"跳过了"会看起来像"跑绿了"。
+
+### 五、九条变异：八红一绿，绿的那条是诚实记录
+
+| 变异 | 结果 |
+|---|---|
+| M1 忽略显式环境映射、总是读进程环境 | 4 红 |
+| M2 空环境变量不再当未设 | 3 红 |
+| M3 显式空串被当作未设 | 1 红 |
+| M4 不认 `~\` 前缀 | 1 红 |
+| M5 显示形式永远给默认标签 | 3 红 |
+| M6 不检查存在祖先是不是可枚举目录 | 1 红 |
+| M7 不削尾部分隔符 | **第一轮绿** → 见下 |
+| M8 `cache` 忽略显式根 | 1 红 |
+| M9 不做任何规范化 | **绿**（预期，见下） |
+
+**M7 第一轮为什么绿**：断言写的是 `DshHomePath("") == Path.Join(home, "normalized")`——
+而 `Path.Join(root, "")` 本来就等于 `root`，去掉 `Normalize` 照样绿。
+真正会产生尾部斜杠的是"段自己带斜杠"，换成 `DshHomePath("a/")` 才红。
+与 §135 的 M9 同族：**断言落在"输入本来就等于输出"的地方，等于没断言**。
+
+**M9 为什么该绿**：链接解析那条用例在本机 `Assert.Skip` 了，于是"什么都不做"也能通过
+缺失后缀与相对路径两条。这一条变异留在脚本里（不删），因为它记的是**零覆盖的事实**：
+`CanonicalizeExisting` 的解链循环目前没有任何判据，换到有权限的环境（Linux CI / 开发者模式）才会显形。
+
+### 六、覆盖与状态
+
+上游 17 条执行用例（12 个 `it` ＋ 一张 5 行的 `it.each`）全部对上，另加 4 条自有：
+显式空串、进程环境读法、两个根互不继承、显示不泄漏绝对路径。
+
+新工程 `test/Dsh.HomePaths.Tests`：**26 条**（25 通过 / 1 跳过）。
+全仓 **26 个测试工程 / 3,694 通过 / 1 跳过 / 0 失败**；`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+新增差异一条：`C174`（环境变量读法、空路径、尾部分隔符、`realpath` 换逐段解链）。**没有新增 `gap`**。
+
+---
+
+
 

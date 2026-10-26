@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L5 的用户数据根路径（05-roadmap.md §3 的 B4 前置片）。上游 `packages/util/home-paths/src/index.ts` 197 行。
+
+    这一层回答一个问题：**"用户的 dsh 数据在哪儿"**——一个显式路径、一个环境变量、一个默认值，
+    三者按固定优先级合成一个绝对路径，另外还负责把路径显示成 `~/.dsh` / `$DSH_HOME`。
+
+    为什么不并进 `Dsh.Infra`：`Dsh.Infra` 是**接缝**（时钟、文件系统、进程、环境），
+    而这里是**策略**（谁赢、怎么显示、怎么规范化）。上游也把它们分成两个包；
+    并在一起会让"换掉时钟"和"换掉 dsh home"这两件毫不相干的事共享一个项目边界。
+
+    三处刻意留的差别（都登记在 `C174`）：
+      1. 环境变量用显式映射参数而不是读进程环境——但省略时仍读进程环境（与上游默认值一致）；
+      2. 显式 `configured` 为空串时上游 `path.resolve('')` 给出**当前工作目录**，而 .NET 的
+         `Path.GetFullPath("")` 会抛，所以这里显式把空串当归一化的 `"."`；
+      3. `canonicalizeWatchPath` 上游靠 `realpath` 抛 ENOENT 来爬升，本仓靠"存不存在"探针爬升，
+         然后把"存在但不是目录"显式判出来（两端 errno 名字不同，语义一致）。
+
+    依赖方向：零依赖（只用 BCL）。不引 `Dsh.Infra`——这一层的所有输入都是参数，唯一碰盘的是
+    `CanonicalizeWatchPathAsync`，它按定义就是在问真实文件系统。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.HomePaths</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.HomePaths 的行为测试。上游 `packages/util/home-paths/tests/home-paths.spec.ts` 135 行：
+    12 个 `it` ＋ 一张 5 行的 `it.each` 表 = 17 条执行用例。
+
+    三条自己补的（上游没有，但缺了就等于没测）：
+      - `AnExplicitEmptyRootResolvesToTheWorkingDirectory`：上游 `??` 把空串当"给了"，
+        而空**环境变量**当未设。两条路对空值态度相反，而 .NET 的 `Path.GetFullPath("")` 会抛——
+        所以这一条既是行为判据，也是"我们不能偷懒直接调它"的证据。
+      - `ReadsTheProcessEnvironmentWhenNoMappingIsSupplied`：显式映射与进程环境的大小写语义不同。
+      - `CanonicalizeWatchPath` 的两条（缺失后缀 / 文件当祖先）不依赖符号链接权限；
+        链接那条在拿不到权限时 `Assert.Skip` 而不是假装没这回事。
+
+    ⚠️ 若干用例要改进程环境变量，所以整类放在一个 `DisableParallelization` 的集合里——
+    否则同程序集里另一个类读到的是本类刚设的值（症状是"断言拿到别人的家目录"）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.HomePaths.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.HomePaths\Dsh.HomePaths.csproj" />
+  </ItemGroup>
+
+</Project>
