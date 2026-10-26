@@ -1,4 +1,4 @@
-"""§143 的变异测试：`plugin-compatibility` / `profile-compatibility` 的读/判定面。
+"""§143 / §145 的变异测试：`plugin-compatibility` / `profile-compatibility`。
 
 模板照 §135–§142 那几份，四条硬要求原样保留：pristine 且**校验基线全绿**、还原用整文件复制
 ＋ `utime`、片段次数≠1 记 `INVALID`、`timeout` ＋ 单实例锁。
@@ -6,7 +6,8 @@
 这一批动两个工程（`src/Dsh.Boot.AppBoot` 与 `src/Dsh.Config`），每条指定跑哪个测试工程。
 除 M19 外全跑 `Dsh.Boot.AppBoot.Tests`（它编译时会连带编译 `Dsh.Config`）。
 
-十九条，每条打一条通道（括号里是应当变红的那条用例）：
+M1–M19 是 §143 的读/判定面；M20–M29 是 §145 的写侧（`setProfileVersionExemption`）。
+每条打一条通道（括号里是应当变红的那条用例）：
 
   M1  空范围闸门失效（`''` / `' '` 被 semver 当成 `*`）        FailsClosedForAnIncompatibleOrMalformedRange
   M2  预发布不参与范围匹配                                    IncludesPrereleasesInSupportedSemverRanges
@@ -28,12 +29,27 @@
   M18 版本列表只要求是字符串、不要求是精确版本                  AuthorizesNothingForMalformedPermissions…
   M19 `JsonConfig.Dump(null)` 退回归零（顶层 null 又变 NRE）    WritesTopLevelNullAsTheJsonNullLiteral（跑 Config.Tests）
 
+§145 写侧（十条）：
+
+  M20 风险确认闸门反了                                        RequiresExplicitRiskAcknowledgement…
+  M21 运行时新鲜度闸门去掉                                    RequiresExplicitRiskAcknowledgement…
+  M22 撤销也要求点名当前运行时                                PersistsGrantsOwnerOnly…
+  M23 `rewritable` 闸门去掉（改写读者拒收过的文件）             CreatesTheProfileDirectoryForAFirstGrant…
+  M24 重复授权不去重                                          PersistsGrantsOwnerOnly…
+  M25 撤光仍留空记录                                          PersistsGrantsOwnerOnly…
+  M26 写回不加末尾换行                                        PersistsGrantsOwnerOnly…
+  M27 值没走 `object` 树（列表被 ToString）                     PersistsGrantsOwnerOnly…
+  M28 建目录不走接缝（顺序判据就看不见 mkdir）                  WritesThroughTheLockAndARandomSuffixSibling
+  M29 写侧不校验身份（上游那 12 条一条都判不到）                RejectsANoncanonicalIdentityBeforeAnythingIsWritten
+
 两条刻意的取舍：
 
   - **不给"豁免键用 `Satisfies` 比"单独写一条**：M10 已经把"命中即放行"这条通道打断了，
     再写一条同族的只会重复证明同一个位置。
   - **不给 `Describe` 的尾巴（`undefined` / `null`）写变异**：上游用例也只断言前缀，
     尾巴对不上不会变红——写一条不会红的变异等于自欺。
+  - **不给 `0600` 权限位写变异**（§145）：那条断言上游与本题都写成「非 Windows 才判」，
+    开发机是 Windows，改权限位在那台机器上**一条都不会红**。它不是「不重要」，是「这里量不到」。
 """
 
 import os
@@ -231,6 +247,92 @@ MUTATIONS = [
         ["WritesTopLevelNullAsTheJsonNullLiteral"],
         CONFIG_TESTS,
     ),
+    # ---- §145：写侧（`setProfileVersionExemption`）----
+    (
+        "M20 风险确认闸门反了",
+        PROFILE,
+        "        if (enabled && !acceptRisk)\n",
+        "        if (enabled && acceptRisk)\n",
+        ["RequiresExplicitRiskAcknowledgementAndTheRunningRuntimeForAGrant"],
+        APPBOOT_TESTS,
+    ),
+    (
+        "M21 运行时新鲜度闸门去掉",
+        PROFILE,
+        "        if (enabled && !string.Equals(runtimeVersion, currentRuntimeVersion, StringComparison.Ordinal))\n",
+        # 恒假但**不是编译期常量**，而且两个参数都还被用到（只留一个 `Length < 0` 会让另一个
+        # 变成"未使用参数"，风格分析可能直接判 BUILD-FAILED 而不是红灯）。
+        "        if (enabled && runtimeVersion.Length < 0 && currentRuntimeVersion.Length < 0)\n",
+        ["RequiresExplicitRiskAcknowledgementAndTheRunningRuntimeForAGrant"],
+        APPBOOT_TESTS,
+    ),
+    (
+        "M22 撤销也要求点名当前运行时",
+        PROFILE,
+        "        if (enabled && !string.Equals(runtimeVersion, currentRuntimeVersion, StringComparison.Ordinal))\n",
+        "        if (!string.Equals(runtimeVersion, currentRuntimeVersion, StringComparison.Ordinal))\n",
+        ["PersistsGrantsOwnerOnlyAndRevokesOneRuntimeWithoutLosingTheOthers"],
+        APPBOOT_TESTS,
+    ),
+    (
+        "M23 rewritable 闸门去掉",
+        PROFILE,
+        "                if (!current.Rewritable)\n",
+        "                if (current.Warnings.Count < 0)\n",
+        ["CreatesTheProfileDirectoryForAFirstGrantAndRefusesToWidenMalformedPermissions"],
+        APPBOOT_TESTS,
+    ),
+    (
+        "M24 重复授权不去重",
+        PROFILE,
+        "                    if (!next.Contains(runtimeVersion, StringComparer.Ordinal)) next.Add(runtimeVersion);\n",
+        "                    next.Add(runtimeVersion);\n",
+        ["PersistsGrantsOwnerOnlyAndRevokesOneRuntimeWithoutLosingTheOthers"],
+        APPBOOT_TESTS,
+    ),
+    (
+        "M25 撤光仍留空记录",
+        PROFILE,
+        "                    if (retained.Count == 0) exemptions.Remove(packageVersion);\n"
+        "                    else exemptions[packageVersion] = retained;\n",
+        "                    exemptions[packageVersion] = retained;\n",
+        ["PersistsGrantsOwnerOnlyAndRevokesOneRuntimeWithoutLosingTheOthers"],
+        APPBOOT_TESTS,
+    ),
+    (
+        "M26 写回不加末尾换行",
+        PROFILE,
+        '        return JsonConfig.Dump(tree) + "\\n";\n',
+        "        return JsonConfig.Dump(tree);\n",
+        ["PersistsGrantsOwnerOnlyAndRevokesOneRuntimeWithoutLosingTheOthers"],
+        APPBOOT_TESTS,
+    ),
+    (
+        "M27 值没走 object 树",
+        PROFILE,
+        "            tree[key] = new List<string>(versions);\n",
+        # 把列表本身 `ToString()` 进去：`key` 与 `versions` 都还在用（不触发未使用告警），
+        # 而写出来的是 `"System.Collections.Generic.List..."`。
+        "            tree[key] = versions.ToString();\n",
+        ["PersistsGrantsOwnerOnlyAndRevokesOneRuntimeWithoutLosingTheOthers"],
+        APPBOOT_TESTS,
+    ),
+    (
+        "M28 建目录不走接缝",
+        PROFILE,
+        "        (fileSystem ?? PhysicalFileSystem.Instance).CreateDirectory(profileDir, mode: null);\n",
+        "        _ = Directory.CreateDirectory(profileDir);\n",
+        ["WritesThroughTheLockAndARandomSuffixSibling"],
+        APPBOOT_TESTS,
+    ),
+    (
+        "M29 写侧不校验身份",
+        PROFILE,
+        "        ValidateVersionExemption(packageVersion, runtimeVersion);\n",
+        "        if (packageVersion.Length < 0) ValidateVersionExemption(packageVersion, runtimeVersion);\n",
+        ["RejectsANoncanonicalIdentityBeforeAnythingIsWritten"],
+        APPBOOT_TESTS,
+    ),
 ]
 
 
@@ -320,15 +422,23 @@ def run_all():
         subprocess.run(["taskkill", "/F", "/IM", image], capture_output=True)
     subprocess.run(["dotnet", "build-server", "shutdown"], capture_output=True)
 
-    restore()
+    # **先丢旧快照再拍新的**，不能先 restore：上一次运行留下的 pristine 是**上一轮**的源码，
+    # 用它去还原会把这一轮刚写的代码盖掉（§145 实测踩到：基线编不过，报的却是
+    # 「SetVersionExemptionAsync 未定义」——它被上一轮的快照覆盖了）。
+    if PRISTINE.exists():
+        shutil.rmtree(PRISTINE)
     snapshot()
     print(f"pristine snapshot: {len(list(PRISTINE.glob('*.cs')))} files", flush=True)
 
     if not baseline():
         return 3
 
+    wanted = [arg.upper() for arg in sys.argv[1:]]
+    chosen = [m for m in MUTATIONS if not wanted or m[0].split()[0] in wanted]
+    print(f"selected {len(chosen)}/{len(MUTATIONS)} mutations", flush=True)
+
     verdicts = []
-    for label, (directory, filename), old, new, expected, tests in MUTATIONS:
+    for label, (directory, filename), old, new, expected, tests in chosen:
         restore()
         target = directory / filename
         text = target.read_text(encoding="utf-8")
@@ -359,6 +469,9 @@ def run_all():
         print(f"{label}: {state} | failed={reds[:4]} | expected-hit={landed}", flush=True)
         verdicts.append((label, state, reds))
 
+    restore()
+    shutil.rmtree(PRISTINE, ignore_errors=True)
+    snapshot()
     restore()
     for tests in (APPBOOT_TESTS, CONFIG_TESTS):
         code, _ = run(["dotnet", "build", str(REPO / tests), "-v", "q", "--nologo"])

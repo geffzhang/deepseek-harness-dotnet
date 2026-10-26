@@ -322,7 +322,11 @@ def run_all():
         subprocess.run(["taskkill", "/F", "/IM", image], capture_output=True)
     subprocess.run(["dotnet", "build-server", "shutdown"], capture_output=True)
 
-    restore()
+    # **先丢旧快照再拍新的**，不能先 restore：上一次运行留下的 pristine 是**上一轮**的源码，
+    # 用它去还原会把这一轮刚写的代码盖掉（§145 实测踩到：基线编不过，报的却是
+    # 「SetVersionExemptionAsync 未定义」——它被上一轮的快照覆盖了）。
+    if PRISTINE.exists():
+        shutil.rmtree(PRISTINE)
     snapshot()
     print(f"pristine snapshot: {len(list(PRISTINE.glob('*.cs')))} files", flush=True)
 
@@ -366,6 +370,8 @@ def run_all():
         verdicts.append((label, state, reds))
 
     restore()
+    shutil.rmtree(PRISTINE, ignore_errors=True)
+    snapshot()
     code, _ = run(["dotnet", "build", str(REPO / TESTS), "-v", "q", "--nologo"])
     print(f"RESTORE BUILD: {'ok' if code == 0 else 'FAILED'}", flush=True)
     code, out = run(["dotnet", "test", str(REPO / TESTS), "--no-build", "--nologo"])

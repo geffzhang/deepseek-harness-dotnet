@@ -12374,3 +12374,120 @@ pid 是本进程，`HolderExited` 的自我检查不许任何人接管，于是�
 ＋ 实验性导入钩子）。难得多，但没有它 `apps/cli` 的接线一步也走不了。
 ③ **`installFailLoud`**：卡在 `util.inspect` 子集上（§137 起就在），可以先用"只做我们真正输出的那几种形状"切开。
 按"能判的先做"，建议先做 ①。
+
+## §145 `setProfileVersionExemption`：写侧的三条顺序契约，和两件在真磁盘上看不到的事
+
+### 一、这一片是 §143 特意切开的另一半
+
+§143 只做了 `profile-compatibility.ts` 的读/判定面，把写侧的 4 条 `it` 挂在 `@deepseek-ai/dsh-atomic-write`
+上；§144 把 `atomic-write` 落了地，这一片就是把它接上去。上游函数体只有 28 行，
+但**每一行都是一条顺序契约**，而四条用例里有三条在判"拒绝的时候磁盘上发生了什么"。
+
+签名比上游多一个参数：`currentRuntimeVersion`。上游在函数里调 `getDshRuntimeVersion()`（读模块自己旁边的
+`package.json`），本仓没有与上游同步的版本号（`C183` 的老账，同 `C070`）。于是写侧**同时有两个版本**：
+`runtimeVersion` 是这次要授权/撤销的那个，`currentRuntimeVersion` 是应用正在跑的。它们不是一回事——
+这正是下面第二条。
+
+### 二、四条顺序契约
+
+1. **校验在建目录与取锁之前。** 身份 → 风险 → 新鲜度，三道闸门全在 `CreateDirectory` 之前。
+   挪到后面，一次"没承认风险"的调用会先建出目录、再抢一次锁、最后才拒绝：外面看到的还是同一个异常，
+   但磁盘上多了一个空目录。判据用 `Directory.GetFileSystemEntries(dir)` 是空的（上游只断言"读回来是空的"，
+   那对一个先建目录再校验的实现同样成立）。
+2. **读取必须在锁里面。** 授权是"读 → 合并 → 原子替换"，读在锁外就等于拿一份可能过期的快照覆盖别人的写入。
+   这一条在 `withFileLock` 的回调第一行，看着是缩进决定的对错。
+3. **撤销允许点历史版本，授权必须点当前运行时。** 撤销老版本上的授权是清理动作；而授权一个"不是当前运行时"
+   的版本等于给一个从没验证过的版本扩权。所以新鲜度闸门上是 `enabled &&`——少了这个前缀，
+   `PersistsGrantsOwnerOnly…` 里那条"撤销 `0.0.1`"就会抛。
+4. **撤光了要删整条记录，不是留空列表。** 空列表在**读**的时候是合法的（"批准过、后来撤光了"，
+   §143 的 `AcceptsAnEmptyPermissionListAsAuthorizingNothing` 就判这个），所以写侧必须把最后一条删掉，
+   否则文件里会堆一堆"被批准过"的空壳。
+
+### 三、两件在真磁盘上看不到的事 ⇒ 一个记录调用顺序的接缝
+
+"落盘走写锁"的后果是**并发下不丢授权**，"落盘是随机后缀兄弟 ＋ 改名"的后果是**不留半份文件**。
+两件都要么需要真并发（概率红）、要么需要在写的半途杀进程（不可移植）才观察得到。
+上游的处置是 `vi.mock('node:fs/promises')` 记调用；本仓照做：`RecordingFileSystem` **转发给真磁盘**、
+只记录动作名，断言的是**顺序**——
+
+```
+mkdir <profileDir>  →  write compatibility.json.lock  →  write compatibility.json.<hex>.tmp
+                    →  rename compatibility.json.<hex>.tmp compatibility.json  →  delete compatibility.json.lock
+```
+
+只记录不伪造：同一个用例还能接着断言文件里到底是什么字节，因为每一次动作都真的落到了磁盘。
+（`mutation` M28 把 mkdir 改回 BCL 直调，这条顺序判据立刻红——那正是"接缝看不见的动作等于没发生"。）
+
+### 四、三条上游判不到、本仓补上的
+
+1. **写侧的身份闸门**：上游把 `validatePluginVersionExemption` 单独测（6 条 `it`），
+   `setProfileVersionExemption` 开头那次调用**一条判据都没有**。去掉它，上游 12 条 `it` 一条都不红。
+   而后果很具体：`plugin@^1.0.0` 被写进文件后，读者会把它当坏记录拒收，下一次整个 profile 的豁免面
+   就变成"不可改写"。补一条 `RejectsANoncanonicalIdentityBeforeAnythingIsWritten`。
+2. **空表的渲染形状**：撤销一条从未授权过的记录不是错误（清理动作必须幂等），但它照样原子写一次文件，
+   于是 `{}` 被创建出来。写成 `null` 或空串会让下一次 `Read` 报"must map exact package@version keys"。
+   补一条 `RewritesAnEmptyTableWhenRevokingARecordThatWasNeverGranted`。
+3. **写回的文本逐字节**：上游只比 `JSON.parse`，那对缩进、换行、末尾换行一无所知——
+   `C180` 那条 `JsonConfig.NewLine`（Windows 上写 CRLF）就是靠"能读回来"活下来的。
+   这里把 `{\n  "k": [\n    "v"\n  ]\n}\n` 整个钉住，M26（去末尾换行）与 M27（值不走 `object` 树）各红一次。
+
+### 五、十条变异（M20–M29），和一条刻意不写的
+
+| 变异 | 应当变红 |
+|---|---|
+| M20 风险确认闸门反了 | `RequiresExplicitRiskAcknowledgement…`（连红 5 条） |
+| M21 运行时新鲜度闸门去掉 | 同上 |
+| M22 撤销也要求点名当前运行时 | `PersistsGrantsOwnerOnly…` |
+| M23 `rewritable` 闸门去掉 | `CreatesTheProfileDirectoryForAFirstGrant…` / `StillRevokes…` |
+| M24 重复授权不去重 | `PersistsGrantsOwnerOnly…` |
+| M25 撤光仍留空记录 | `PersistsGrantsOwnerOnly…` / `RewritesAnEmptyTable…` |
+| M26 写回不加末尾换行 | 同上两条 |
+| M27 值没走 `object` 树 | `PersistsGrantsOwnerOnly…` / `CreatesTheProfileDirectory…` |
+| M28 建目录不走接缝 | `WritesThroughTheLockAndARandomSuffixSibling` |
+| M29 写侧不校验身份 | `RejectsANoncanonicalIdentityBeforeAnythingIsWritten` |
+
+**十条全红**（M21 与 M29 的恒假条件都写成 `x.Length < 0 && y.Length < 0`：
+只留一半会让另一个参数变成"未使用"，风格分析可能直接判 `BUILD-FAILED` 而不是红灯——这是同一类第四次）。
+
+**刻意不写一条**：`0600` 权限位。上游与本题都把那条断言写成"非 Windows 才判"，开发机是 Windows——
+改权限位在那台机器上一条都不会红。它不是"不重要"，是"这里量不到"（`C185` 的老账同族）。
+
+### 六、顺手修掉一条工具缺陷：变异脚本的旧快照会吃掉新代码
+
+跑第十条时基线直接编不过，报的是 `SetVersionExemptionAsync 未定义`。原因是
+`mutate_compat.py` 的 `run_all()` 先是 `restore()` 再 `snapshot()`——而 `restore()` 用的是**上一轮**的
+pristine 快照，于是它把这一轮刚写的代码盖掉了，然后对着被盖掉的源码拍了一张新快照。
+正确顺序是**先删快照再拍**，结尾再拍一张给下一轮用。`mutate_atomic_write.py` 有同一个坑，一并修了。
+这条是本轮代价最大的一处：一次「基线编不过」看起来像产品 bug，其实是脚本在改产品源码。
+
+### 七、覆盖与状态
+
+上游 `profile-compatibility.ts` 的写侧 28 行；`profile-compatibility.spec.ts` 里被 §143 切开的 4 条 `it`
+对成 4 条（风险确认与运行时新鲜度合在 `RequiresExplicitRiskAcknowledgementAndTheRunningRuntimeForAGrant`），
+另补 **3 条自有**（落盘顺序 / 写侧身份闸门 / 撤销一条从未授权过的记录）。
+`Dsh.Boot.AppBoot.Tests` **59 → 66**（+7，全通过、零跳过），该工程新引 `Dsh.AtomicWrite`（原先只在
+`csproj` 注释里写着"「写侧不含」"）。
+
+全仓 **30 个测试工程 / 总计 4,219（4,216 通过 / 3 跳过）/ 0 失败**；`dotnet build Dsh.slnx` 0 警告 0 错误。
+台账 **221 条（202 accepted / 10 resolved / 9 gap）**，`C183` 由"写侧切开"改成"写侧已补上，两个版本参数"，
+check 硬错误 0、规划 60（与 §144 持平）。十条变异全红，还原后 66 全绿。
+
+**这一轮的报数又撞上了那个家族，而且这次只来了一位**：`Dsh.Session.Tests` 批量跑给 **289 / 904 秒**
+（自报「持续时间 239 ms」），单独重跑 **312 / 11 秒**；而 §144 那一轮闹过的 `Llm`（96）与
+`Loader`（72）这次都正常。脚本自己的 `通过合计` 打出来是 **4193**，与基线 **4216** 差 **23**——
+差额全在那一个工程上。**"上一轮没出事"不是通行证**：闸门只能逐工程比条数。
+
+顺手更正一处旧账：验收表 B4.9 行的「通过」那一格当时是拿「上一格 ＋ 新增」算出来的 **4,211**，
+而基线文件第 22 次记的实测是 **4,209**（4,212 总计含 3 跳过）。本轮把它改回 4,209，
+同一列的 B4.10 直接写实测值 4,216。
+
+**下一步建议**（按"能判的先做"排序）：
+
+① **`loadProfileDirectory` / `loadProfile`**：判定侧（§143）与写侧（§145）都齐了，这一片现在**只缺**
+`createRuntimeResolution`——Node 的 ESM/CJS 解析器 ＋ 实验性导入钩子。它一封口，`apps/cli` 的接线
+（真读 profile / 真装载 / 真退进程）才有东西可接。难，但已经没有任何"能不能判"的疑问了。
+② **`apps/cli` 的接线本身**：`Dsh.Cli`（§137）与 `Dsh.Boot.AppBoot`（§141/§143/§145）两半都在，
+中间少的是"谁来调、按什么顺序调"。这一片判据密度不低（进程退出码 ＋ 装配顺序），但会依赖 ①。
+③ **`installFailLoud`**：从 §137 起就卡在 `util.inspect` 子集上。可以先只做我们真正输出的那几种形状，
+把其余形状**当场抛**而不是猜——同 `C181` 里 `bundles` 非列表的处理方式。
+`dump-config-schema` 仍等 `generateConfigSchema`（zod → JSON Schema），不在这三条里。

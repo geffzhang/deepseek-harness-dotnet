@@ -11,12 +11,12 @@
     落地，§143 于是把 `plugin-compatibility.ts` 与 `profile-compatibility.ts` 的**读/判定**一侧
     补上（见下）；那两个 load 函数仍缺 `createRuntimeResolution`。
     同样不含：`createRuntimeResolution`（要 Node 的 ESM/CJS 解析器）、`removeLinkProjections`
-    （要真符号链接，本机建不了）、`setProfileVersionExemption`（要
-    `@deepseek-ai/dsh-atomic-write` 的 `withFileLock` + `writeFileAtomic`，还没移植）。
+    （要真符号链接，本机建不了）。§144 把 `@deepseek-ai/dsh-atomic-write` 落了地，
+    于是 §145 补上了 `setProfileVersionExemption`（`withFileLock` ＋ `writeFileAtomic(mode: 0o600)`）。
 
     依赖方向：`Dsh.Config`（补丁合成 `EntryPatcher` / `PatchOptions`、JSON 读写 `JsonConfig`、
     JS 字符串字面量 `JsJsonText`）、`Dsh.Loader`（`EntryOptions`）、`Dsh.HomePaths`（home 默认值）、
-    `Dsh.Semver`（版本解析与范围判定）。
+    `Dsh.Semver`（版本解析与范围判定）、`Dsh.AtomicWrite`（豁免文件的原子写与写锁）。
     不认识 Cordis、不认识 Loader 之外的运行时。
   -->
   <PropertyGroup>
@@ -33,6 +33,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Dsh.AtomicWrite\Dsh.AtomicWrite.csproj" />
     <ProjectReference Include="..\Dsh.Config\Dsh.Config.csproj" />
     <ProjectReference Include="..\Dsh.HomePaths\Dsh.HomePaths.csproj" />
     <ProjectReference Include="..\Dsh.Loader\Dsh.Loader.csproj" />

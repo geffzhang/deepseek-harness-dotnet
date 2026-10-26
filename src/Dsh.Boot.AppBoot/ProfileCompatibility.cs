@@ -1,6 +1,8 @@
 namespace Dsh.Boot.AppBoot;
 
+using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using Dsh.AtomicWrite;
 using Dsh.Config;
 using Dsh.Semver;
 
@@ -194,6 +196,139 @@ public static partial class ProfileCompatibility
     /// <returns>精确 <c>包名@版本</c> → 允许的 DSH 版本。</returns>
     public static System.Collections.Generic.OrderedDictionary<string, IReadOnlyList<string>> ReadVersionExemptions(
         string profileDir) => Read(profileDir).Exemptions;
+
+    /// <summary>写入用的权限位：只有属主可读写（上游 <c>mode: 0o600</c>）。</summary>
+    private const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+    /// <summary>
+    /// 落盘一次「知情授权」或「撤销」（上游 <c>setProfileVersionExemption</c>）。
+    /// </summary>
+    /// <param name="profileDir">profile 目录；本函数不创建也不改写任何清单。</param>
+    /// <param name="packageVersion">精确的清单 <c>包名@版本</c>。</param>
+    /// <param name="runtimeVersion">精确的 DSH 版本；**授权**必须点名当前运行时，撤销可以点名历史版本。</param>
+    /// <param name="enabled">授权（<see langword="true"/>）还是撤销。</param>
+    /// <param name="acceptRisk">授权必须显式承认真实风险（<c>--accept-risk</c>）。</param>
+    /// <param name="currentRuntimeVersion">这个应用**正在跑的** DSH 版本。
+    /// 上游是 <c>getDshRuntimeVersion()</c>（读模块旁边的 <c>package.json</c>）；本仓没有与上游同步的版本号，
+    /// 所以由调用方给（同 <see cref="PluginCompatibility.Evaluate"/>，见 <c>C183</c>）。</param>
+    /// <param name="fileSystem">文件系统接缝；省略用真实磁盘。</param>
+    /// <returns>原子写完成的时候。已有的插件实例不会被这次调用重新加载。</returns>
+    /// <exception cref="InvalidOperationException">身份不规范、没有明确承认风险、运行时过期，
+    /// 或者读者拒收过这个文件（那种情况下改写会把用户手写的内容抹掉，只能让用户自己修）。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>校验全部发生在建目录与取锁之前。</b> 顺序即契约：先身份、再风险、再运行时新鲜度。
+    /// 把它们挪到锁里面，一次"没承认风险"的调用会先建出目录、再抢一次锁，最后才拒绝——
+    /// 外面看到的还是同一个异常，但磁盘上多了一个空 profile 目录和一个刚被删掉的锁文件。
+    /// </para>
+    /// <para>
+    /// <b>读取必须发生在锁里面。</b> 授权是"读当前状态 → 合并 → 原子替换"，读在锁外就等于
+    /// 用一份可能已经过期的快照覆盖别人的写入——两个并发授权会丢掉其中一个。
+    /// </para>
+    /// <para>
+    /// <b>撤销允许点历史版本，授权不允许。</b> 撤销一条老版本上的授权是清理动作，
+    /// 它不需要那个版本还在跑；而授权一条**不是当前运行时**的版本等于悄悄扩大适用范围
+    /// （那个版本上从没验证过），所以只有它是"必须点名当前运行时"。
+    /// </para>
+    /// </remarks>
+    public static async Task SetVersionExemptionAsync(
+        string profileDir,
+        string packageVersion,
+        string runtimeVersion,
+        bool enabled,
+        bool acceptRisk,
+        string currentRuntimeVersion,
+        IAtomicFileSystem? fileSystem = null)
+    {
+        ValidateVersionExemption(packageVersion, runtimeVersion);
+
+        if (enabled && !acceptRisk)
+        {
+            throw new InvalidOperationException(
+                "Incompatible plugins may cause crashes or data loss. To grant this exact-version exemption, "
+                + "explicitly acknowledge the risk with --accept-risk (acceptRisk: true).");
+        }
+
+        if (enabled && !string.Equals(runtimeVersion, currentRuntimeVersion, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Cannot approve DSH {runtimeVersion}: this application runs DSH {currentRuntimeVersion}. "
+                + $"Use --dsh-version {currentRuntimeVersion}.");
+        }
+
+        ArgumentException.ThrowIfNullOrEmpty(profileDir);
+
+        // 建目录也要走接缝：锁文件在目录里，所以这一步必须发生在取锁之前——
+        // 而"发生在取锁之前"只有让接缝看见 mkdir 才判得出来（`Dsh.AtomicWrite` 的接缝原则）。
+        (fileSystem ?? PhysicalFileSystem.Instance).CreateDirectory(profileDir, mode: null);
+
+        var filename = Path.Join(profileDir, FileName);
+
+        // 锁是 `compatibility.json.lock`：锁的是**这份文件**，不是目录。
+        _ = await AtomicFile.WithFileLockAsync(
+            filename,
+            async () =>
+            {
+                var current = Read(profileDir);
+                if (!current.Rewritable)
+                {
+                    // 改写会把用户手写、而读者没看懂的那些内容抹掉。这里唯一正当的处置是拒绝，
+                    // 并把"要修什么"原样带出去。
+                    throw new InvalidOperationException(
+                        $"{FileName} must be repaired before exemptions change:\n{string.Join('\n', current.Warnings)}");
+                }
+
+                var exemptions = current.Exemptions;
+                var versions = exemptions.TryGetValue(packageVersion, out var existing) ? existing : [];
+                if (enabled)
+                {
+                    // `[...new Set([...versions, runtimeVersion])]`：保留原有顺序、**不重复**追加。
+                    var next = new List<string>(versions.Count + 1);
+                    foreach (var version in versions) next.Add(version);
+                    if (!next.Contains(runtimeVersion, StringComparer.Ordinal)) next.Add(runtimeVersion);
+                    exemptions[packageVersion] = next;
+                }
+                else
+                {
+                    var retained = new List<string>(versions.Count);
+                    foreach (var version in versions)
+                    {
+                        if (!string.Equals(version, runtimeVersion, StringComparison.Ordinal)) retained.Add(version);
+                    }
+
+                    // 撤光了就删掉整条记录：留着空列表等于宣称"这个插件被批准过"。
+                    if (retained.Count == 0) exemptions.Remove(packageVersion);
+                    else exemptions[packageVersion] = retained;
+                }
+
+                await AtomicFile
+                    .WriteFileAtomicAsync(
+                        filename, Render(exemptions), new WriteFileOptions { Mode = OwnerOnly }, fileSystem)
+                    .ConfigureAwait(false);
+
+                return true;
+            },
+            fileSystem: fileSystem).ConfigureAwait(false);
+    }
+
+    /// <summary>把豁免表渲染成 <c>JSON.stringify(exemptions, undefined, 2) + '\n'</c>。</summary>
+    /// <remarks>
+    /// 值是 <see cref="object"/> 树而不是 <c>IReadOnlyList&lt;string&gt;</c>：<see cref="JsonConfig.Dump"/>
+    /// 只认 <c>IEnumerable&lt;KeyValuePair&lt;string, object?&gt;&gt;</c>（`KeyValuePair` 不能协变），
+    /// 直接丢一个 <c>OrderedDictionary&lt;string, IReadOnlyList&lt;string&gt;&gt;</c> 进去会被当成
+    /// 普通序列、每个条目走 <c>ToString()</c>——写出来是一堆 `[key, value]` 的字符串。
+    /// </remarks>
+    private static string Render(System.Collections.Generic.OrderedDictionary<string, IReadOnlyList<string>> exemptions)
+    {
+        var tree = new OrderedDictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (key, versions) in exemptions)
+        {
+            tree[key] = new List<string>(versions);
+        }
+
+        // 换行是 `\n` 且**末尾带一个**（上游 `+ '\n'`）：`JsonConfig.Dump` 内部已固定 `NewLine = "\n"`。
+        return JsonConfig.Dump(tree) + "\n";
+    }
 
     private static bool IsVersionList(object? value, out IReadOnlyList<string> versions)
     {
