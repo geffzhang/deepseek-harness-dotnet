@@ -13,6 +13,7 @@
 | 221 | 0 | `Dsh.Ai.DeepSeek.Tests` |
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
 | 231 | 0 | `Dsh.Ai.Tests` |
+| 32 | 2 | `Dsh.AtomicWrite.Tests`（§144：`packages/util/atomic-write` 的 `writeFileAtomic` ＋ `withFileLock`；上游 28 条 `it` / 36 次执行 → 8 ＋ 23 次，另补 5 条自有。跳过 2 条：符号链接创建权限、Windows 上真探针判不了「进程真退出」） |
 | 59 | 0 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8） |
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
@@ -21,8 +22,8 @@
 | 54 | 0 | `Dsh.Cordis.Tests` |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
 | 25 | 1 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；跳过 1 条是本机建不了符号链接，见下） |
-| 96 | 0 | `Dsh.Llm.Tests`（批量跑曾报 77，单独重跑 96） |
-| 72 | 0 | `Dsh.Loader.Tests` |
+| 96 | 0 | `Dsh.Llm.Tests`（批量跑曾报 77 / 81 / 83 / 93 / **76**，单独重跑都是 96） |
+| 72 | 0 | `Dsh.Loader.Tests`（§144 那次批量跑报 **70** 并挂住 681 秒，单独重跑 72 / 9 秒） |
 | 71 | 0 | `Dsh.Schema.Tests` |
 | 22 | 0 | `Dsh.Scope.Tests` |
 | 373 | 0 | `Dsh.Semver.Tests`（§142：SemVer 子集；期望值由真 `semver@7.8.5` 算出的对照表，脚本入库） |
@@ -42,7 +43,11 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：29 个测试工程，**4177 通过 / 1 跳过 / 0 失败**（总计 4178）。
+**合计**：30 个测试工程，**4209 通过 / 3 跳过 / 0 失败**（总计 4212）。
+
+记录时间：2026-10-26（第 22 次刷新）。相对第 21 次：**新增一个测试工程** `Dsh.AtomicWrite.Tests`（**32 通过 / 2 跳过 / 34 总计**，§144 的 `@deepseek-ai/dsh-atomic-write`），其余 29 个工程条数与第 21 次**逐位一致**。完整重跑：`test/*/*.csproj` 共 33 个，减去 3 个非测试工程＝30 个，全部 `--no-build` 逐工程串行跑过。
+**这一轮「批量跑残缺汇总」家族多了一个成员，而且症状扩展了**：`Dsh.Llm.Tests` 批量跑给 **76**（905 秒），`Dsh.Loader.Tests` 批量跑给 **70**（681 秒——而且要等我手动 `taskkill` 掉那个 `Dsh.Loader.Tests.exe` 之后它才吐汇总行），两个单独重跑都是 96 / 72、**各 9 秒**。到目前为止这个家族的成员是 `Llm` / `Session` / `Loader`，共同症状是「无失败 ＋ 条数偏少 ＋ 耗时几百秒 ＋ 自报持续时间十几毫秒」，**只看 `失败: 0` 一定会放过去**。所以闸门只有一个：**每个工程的条数与上一张表逐位比，不等就单独重跑那一个**。
+⚠️ `Dsh.Loader.Tests` 那次顺手验证了第 21 次记的那条：`timeout 900` 到点只杀 `dotnet`，`.Tests.exe` 孙进程仍握着 `out=$(...)` 的管道。手动 `taskkill /F /PID <那个 .Tests.exe>` 之后汇总行立刻出现——所以 681 秒是「我掐掉它的时刻」，不是它自己算出来的。
 
 记录时间：2026-10-26（第 21 次刷新）。相对第 20 次：**没有新增工程**，`Dsh.Boot.AppBoot.Tests` 24→**59**（§143 兼容性判定 35 条），`Dsh.Config.Tests` 94→**95**（`JsonConfig.Dump(null)`，`C184`），其余 27 个工程条数与第 20 次**逐位一致**。**这一轮把那个「残缺汇总」家族的两条通道都撞上了，两条都必须单独重跑才对得上**：`Dsh.Llm.Tests` 批量跑给 **93**（基线与单独重跑都是 **96**，耗时 **907 秒**）；`Dsh.Session.Tests` 批量跑给 **289**（基线与单独重跑都是 **312**，耗时 **932 秒**，自报「持续时间 234 ms」——残缺汇总连持续时间一起残缺）。两次都是「无失败、条数偏少」，只看 `失败: 0` 会直接放过去。**下一次别再用「总数对不对」当唯一闸门**：`Dsh.Llm.Tests` 与 `Dsh.Session.Tests` 的条数要和上表**逐位**比，不等就单独重跑。
 

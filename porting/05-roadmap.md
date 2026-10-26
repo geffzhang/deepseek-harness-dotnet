@@ -12217,3 +12217,160 @@ xunit v3 的测试工程本身就是可执行文件，`dotnet` 死了孙进程�
 （Node 的 ESM/CJS 解析器 ＋ 实验性导入钩子）——那一块比 `atomic-write` 难得多，但没有它
 `apps/cli` 的接线一步也走不了。
 按"能判的先做、判据密度优先"的老规矩，建议先做 ①。
+
+## §144 `@deepseek-ai/dsh-atomic-write`：一条真缺陷、两处「看着对」的错，和 .NET 里根本没有的那几个 errno
+
+### 一、为什么是这一片
+
+它是 `plugin-manager` 写 `compatibility.json`、profile 装载写 `profile.json` 的共同前置，
+也是 §143 特意切开的写侧。273 行源码、510 行测试、**28 条 `it`（`it.each` 展开后 36 次执行）**，
+判据密度是全仓最高的：**每一条都在问"文件系统上真的发生了什么"**，没有一条在问"字符串拼得对不对"。
+
+整套东西只有一句话在支撑：**改名是原子的**。读者从不加锁（看到的永远是完整的旧内容或完整的新内容），
+写者靠 `<file>.lock` 的独占创建排队，锁的持有者死了靠"证明不了就等"来兜。所以这一片的价值不在
+功能多，而在**每一条不变式都能被一个真实文件系统动作否掉**。
+
+本仓落了四个源文件：`AtomicFile`（协议）、`IAtomicFileSystem`（接缝）、`PhysicalFileSystem`
+（真实磁盘 ＋ errno 翻译）、`AtomicFileSystemException`（分类）。接缝是必要的，不是为了好测：
+**平台判断也走接缝**（`IsWindows` 是成员而不是 `OperatingSystem.IsWindows()`），
+否则"非 Windows 不重试"那条用例在 Linux 上天然成立、什么也没判（`§130` 的老账）。
+
+### 二、上游这 5 条自有契约（别处没有，抄不到）
+
+1. **临时文件名是随机后缀的兄弟**（`.{6 字节 hex}.tmp`），所以改名不跨文件系统、才可能原子。
+2. **`wx` 独占创建**：临时文件与锁文件都是。少这一位，两个写者会互相覆盖对方的临时文件，
+   而改名提交会把别人的内容当成自己的。
+3. **改名覆盖，不走 chmod**：权限位跟着新 inode 走，所以"把 0644 换成 0600"没有中间窗口。
+4. **死锁接管要一个 claim**：claim 名 = **记录内容的 SHA-256 前 16 位**，进 claim 之后**重读**
+   记录并要求逐字相同、pid 仍不在，才动手删。少了这层，第二个清理者会删掉第一个刚拿到的新锁。
+5. **Windows 改名重试是 9 次尝试 / 8 次退避**（20/40/80/160/200/200/200/200），
+   且**只在 Windows 上重试**。
+
+### 三、一条真缺陷：`FileShare.Delete`（十次红六次，报的是超时不是重叠）
+
+八路竞争者接管同一个死者的锁（`AdmitsOneContenderAtATimeWhenSeveralTakeOverTheSameExitedHolder`，
+上游原样有这一条）在本仓**十次红六次**，而且是**偶发**的。抓偶发的第一步是让详情必然留下，
+于是先加了一段临时诊断（事后撤掉），拿到决定性的一行：
+
+```
+[PROBE attempts=698 last=AlreadyExists reads=36432]
+```
+
+`reads=` 恒等于**自己的 pid**、`AlreadyExists` 连续 700 次——也就是说锁文件一直在，而记录里的
+pid 是本进程，`HolderExited` 的自我检查不许任何人接管，于是其余写者全部等满 10 秒。
+
+根因不在协议里，在**共享位**：上游走 libuv，`open(2)` 在 Windows 上默认带
+`FILE_SHARE_READ|WRITE|DELETE`，所以"别人正读着，持有者照样能删"；而 .NET 的
+`File.ReadAllText` 默认只带 `FileShare.Read`（**不许删**）。一读一删撞上，`finally` 里的
+`File.Delete` 抛共享冲突——而锁记录里是本进程 pid，**谁也接管不了**，锁就成了孤儿。
+
+修法是照 libuv 的默认值写：`TryReadTextAsync` 与 `WriteNewAsync` 都显式
+`FileShare.ReadWrite | FileShare.Delete`。改完连跑八遍全绿。
+
+这条**不写进变异表**：把共享位改回 `FileShare.Read` 之后，判据只有约六成概率变红——
+一条靠概率变红的变异等于在表里放一个假绿。它记在 `C186`，判据仍靠那条并发用例。
+
+### 四、两处「看着对」的错
+
+**`>= options.Wait`**：`FileLockOptions.Wait` 是 `TimeSpan?`，直接拿去比较走的是**提升比较**，
+右边是 null 时结果恒 `false` ⇒ **"没给上限"变成"永远不超时"**。上游那一侧是
+`options?.waitMs ?? DEFAULT_LOCK_WAIT_MS`。这个缺口**任何一条用例都判不到**（它们全给了 `Wait`），
+是本轮顺手看出来的；补了一条 `WaitsForTheDefaultLimitWhenTheCallerStatesNone`，它同时钉住
+"默认值 2 秒"和"上限真的被用上"（拿 5 秒哨兵赛跑，回归时不会把整轮挂住）。
+
+**`^[0-9]+\n$`**：.NET 的 `$` 还匹配"末尾换行之前"（JS 的 `$` 只认串尾），于是 `"12\n\n"`
+**通过**校验、被当成 pid 12 的记录、探针说 12 不在、锁被误删。上游八条记录用例里
+**没有任何一条的正文带两个换行**，所以那边判不出来 ⇒ 本仓补了第九例。
+（另一半 `\d` → `[0-9]` 在本仓是**惰性的**：`long.TryParse` 随后也会拒 Unicode 数字。
+写它只是不留一处"看着对"。）
+
+### 五、.NET 里根本没有的那几个 errno（`C185` / `C188`）
+
+上游直接吃 errno 字符串（`EEXIST`/`EPERM`/`EACCES`/`EBUSY`/`ENOTDIR`/`ESRCH`）。
+.NET 不给这些名字，于是这一层必须自己翻译，而翻译错了**不会崩、只会错**：
+
+- `EEXIST`：主判据是实测的 `HResult == 0x80070050`（`ERROR_FILE_EXISTS`）。
+  量这一条的办法是写个十行的探针程序真去撞一次——**不量就写，只能靠消息文本**，
+  而中文 Windows 写的是"文件已存在"。
+- 同名**目录**挡路在 Windows 上给的是 `UnauthorizedAccessException` ＋ `0x80070005`（也是实测），
+  它走上层"权限错误 + 路径存在 ⇒ 争用"那条分支，行为仍然对、但分类不是 `AlreadyExists`。
+- 兜底是"失败后那条路还在不在"。**这个探针有竞态**，而且是协议自己制造的（一方独占创建失败的
+  那一刻另一方可能刚删掉锁）——八路竞争者那条用例最初就是被它弄红的（分类落到 `Other`，
+  上层把一次正常争用当真错误抛出去）。所以它只配当兜底，不许当主判据。
+- `ENOTDIR` 只能靠消息里 `Not a directory` 嗅探；`EBUSY` 在 Windows 上是
+  `UnauthorizedAccessException` 的一种 ⇒ **改名的三码重试在真磁盘上几乎观察不到**，
+  那几条判据全靠注入，不靠真磁盘（`C185`）。
+- 进程探针从 `process.kill(pid, 0)` 换成 `Process.GetProcessById`：`ArgumentException` /
+  `InvalidOperationException` → 不在，`Win32Exception` → 在（别的用户的进程，对应上游的 `EPERM`）。
+  加上"pid 0 与超过 int32 一律不算死"和"自己的 pid 一律不算死"两条前置（`C188`）。
+
+### 六、二十三条变异，和两条刻意不写的
+
+每条打一条通道（跑 `porting/scripts/mutate_atomic_write.py`，可带 `M20` 这样的参数只跑几条）：
+
+| 变异 | 应当变红 |
+|---|---|
+| M1 记录锚点 `\z` → `$` | `WaitsForTheLockOfEveryRecord…`（第九例） |
+| M2 不拒 pid 0 | 同上（"进程组"那一例） |
+| M3 不拒自己的 pid | `KeepsItsOwnLockWhenTheRuntimeCannotProbeItself` |
+| M4 探针结论无视 | 同上 ＋ `WaitsForAHolderWhoseProcessExistsUnderAnotherUser` |
+| M5 去掉 int32 上限 | `WaitsForTheLockOfEveryRecord…` |
+| M6 重试上限 8 → 7 | `LeavesNoTempSiblingAfterBoundedWindowsRetriesExpire`（断言 9 次） |
+| M7 瞬时集合丢 `Busy` | `RetriesTransientWindowsRenameInterference` |
+| M8 退避不翻倍 | 同上（断言 20/40/80） |
+| M9 退避上限 200 → 2000 | `LeavesNoTempSibling…`（断言尾巴 4×200） |
+| M10 平台判断取反 | `DoesNotRetryRenamePermissionFailuresOutsideWindows` |
+| M11 失败不删临时文件 | `LeavesNoTempSibling…`（断言无 `*.tmp`） |
+| M12 `AlreadyExists` 不算争用 | `TakesOverALockWhoseHolderExited`（连红 16 条） |
+| M13 `EPERM` 一律算争用 | `PreservesPersistentEpermWhenNoLockPathExists` |
+| M14 未确认 `EPERM` 无限原谅 | 同上 |
+| M15 接管后不 `continue` | `TakesOverALockWhoseHolderExited` |
+| M16 接管前不重读记录 | `KeepsALockThatAnotherContenderAcquired…` |
+| M17 接管不复核持锁者 | `KeepsALockWhoseHolderReusedTheExitedPid…` |
+| M18 claim 名字与记录无关 | `LeavesAnExitedHoldersLockToTheContenderThatClaimedItsRecord` |
+| M19 claim 的 `EPERM` 不算争用 | `RetriesAfterAClaimIsRefusedWithEperm` |
+| M20 claim 的其他错返回 false | `SurfacesAClaimFailureThatIsNotContention` |
+| M21 claim 删不掉就抛 | `RunsTheOperationWhenItsClaimCannotBeRemovedAfterwards` |
+| M22 `finally` 又吞掉删锁失败 | `SurfacesAnUnreleasableLockAfterRunningTheOperation` |
+| M23 没给上限就永不超时 | `WaitsForTheDefaultLimitWhenTheCallerStatesNone` |
+
+**二十三条全红**（M20 第一版编不过：`return false` 会让 catch 变量变成未使用 ⇒ `CS0168`；
+加一句 `_ = error;` 才是能编译的变异——这是 §142 M7、§143 M7 之后第三次踩同一类）。
+
+两条刻意不写的：**共享位**（概率变红，见第三节）、**`RandomSuffix` 的长度**（没有用例判它）。
+
+### 七、还有三条本仓自己补的判据（上游那一侧没有对应物）
+
+- `ClassifiesARealExclusiveCreateCollisionAsContention`：真磁盘撞一次，钉住 `HResult` 那条实测。
+- `ClassifiesADirectoryInTheWayAsPermissionOnWindows`：钉住"目录给的是拒绝访问不是已存在"（Unix 上 `Assert.Skip`）。
+- `SurfacesAnUnreleasableLockAfterRunningTheOperation`：钉住"`finally` 删锁失败**不许吞**"。
+  上游那一侧是一句裸的 `rm(lockPath, { force: true })`——本仓第一版把它吞了，理由是
+  "别让清理失败盖掉成功"，读起来很合理，而它意味着**锁没释放这件事彻底无声**：
+  记录里是本进程 pid，本进程还活着 ⇒ 后面每个写者都等到超时。
+
+### 八、覆盖与状态
+
+`Dsh.AtomicWrite` 四个源文件（`AtomicFile` 394 行 / `PhysicalFileSystem` 276 / `IAtomicFileSystem` 85 /
+`AtomicFileSystemException` 66，共 821 行），测试一个工程五个文件。
+上游 28 条 `it`（36 次执行）里 **29 次对上**：`writeFileAtomic` 8 条全对；`withFileLock` 20 条里 19 条对上
+（八行记录用例收成一条表驱动、`it.each` 的平台两例摊成 `[Theory]`），另有 **5 条本仓自有**
+（`PhysicalFileSystemTests` 3 ＋ 默认上限 1 ＋ `finally` 不吞 1）。
+
+全仓 **30 个测试工程 / 总计 4,212（4,209 通过 / 3 跳过）/ 0 失败**；`dotnet build Dsh.slnx` 0 警告 0 错误。
+台账 **221 条（202 accepted / 10 resolved / 9 gap）**，新增 `C185`–`C188`，check 硬错误 0、规划 60（与上一节持平）。
+二十三条变异全红，还原后 32 通过 / 2 跳过 / 34 总计。
+
+本轮基线又踩了那个「批量跑残缺汇总」家族：`Dsh.Llm.Tests` 报 **76**（905 秒）、
+`Dsh.Loader.Tests` 报 **70** 并且**挂住**（681 秒，手动 `taskkill` 掉那个 `.Tests.exe` 才吐汇总行），
+两个单独重跑都是 96 / 72、各 9 秒。症状从两个工程扩到三个（`Llm` / `Session` / `Loader`），
+共同点是「无失败 ＋ 条数偏少 ＋ 耗时几百秒 ＋ 自报持续时间十几毫秒」。
+**闸门因此只有一个：每个工程的条数与上一张表逐位比。** 只看 `失败: 0` 一定会放过去。
+
+**下一步建议**（三条路，按判据密度排序）：
+① **`setProfileVersionExemption`**（`profile-compatibility.ts` 剩下的写侧 4 条 `it`）：前置全部就位——
+`withFileLock` 与 `writeFileAtomic(mode: 0o600)` 都在了，只需把 §143 已接受的读侧接上去。判据密度最高的一步，
+而且它一封口，`plugin-manager` 的兼容性面就齐了。
+② **`loadProfileDirectory` / `loadProfile`**：判定侧齐了，缺 `createRuntimeResolution`（Node 的 ESM/CJS 解析器
+＋ 实验性导入钩子）。难得多，但没有它 `apps/cli` 的接线一步也走不了。
+③ **`installFailLoud`**：卡在 `util.inspect` 子集上（§137 起就在），可以先用"只做我们真正输出的那几种形状"切开。
+按"能判的先做"，建议先做 ①。

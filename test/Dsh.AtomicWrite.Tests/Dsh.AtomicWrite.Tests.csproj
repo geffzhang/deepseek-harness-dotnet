@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.AtomicWrite 的行为测试。上游 `packages/util/atomic-write/tests/atomic-write.spec.ts` 510 行
+    / **28 条 `it`**（`it.each` 展开后 33 次执行），逐条对上。
+
+    ⚠️ 上游那 510 行里**有 20 条用例**靠 `vi.mock('node:fs/promises')` 注入 errno。本仓不用 mock 框架，
+    而是让 `IAtomicFileSystem` 成为真接缝，测试侧 `FaultyFileSystem` 包住真实实现、只拦指定的动作——
+    与上游"拦两个函数、其余走真的"是同一个形状，但不需要运行时代理。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.AtomicWrite.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.AtomicWrite\Dsh.AtomicWrite.csproj" />
+  </ItemGroup>
+
+</Project>

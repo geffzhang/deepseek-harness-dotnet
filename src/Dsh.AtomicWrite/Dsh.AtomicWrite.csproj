@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L1 工具层：`vendor` 之外的第一个 util 包（上游 `packages/util/atomic-write`，273 行 ＋ 510 行测试）。
+
+    两件事，两件都必须「真的发生了什么」才算对：
+      * `WriteFileAtomicAsync`：写一个随机后缀的兄弟文件（独占创建），再改名盖过去。
+        读者要么看到旧的完整内容，要么看到新的完整内容；改完的那个 inode 是**新**的，
+        所以权限位是本次声明的那一份，不会出现「先写宽权限、再 chmod」的窗口。
+      * `WithFileLockAsync`：靠 `wx` 创建的 `<file>.lock` 兄弟把**跨进程**的写者串起来，
+        配合改名提交，读者完全不用加锁。持锁进程已经死掉的锁会被接管。
+
+    ⚠️ 这一片**不含** fsync：上游自己写着 `TODO(settings-atomic-durability)`，
+    「崩了以后还在不在」这一条它没做，本仓也不假装做了。
+
+    依赖方向：零 ProjectReference（`Dsh.Infrastructure` 之类一个都不引）。判据要能注入
+    rename / rm / write 的 errno 与平台，所以文件系统走接缝（`IAtomicFileSystem`）——
+    「平台分支不许调静态方法绕过接缝」这条在 §130 已经因为 `OperatingSystem.IsWindows()`
+    藏在实现里吃过一次亏。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.AtomicWrite</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 上游的 `renameAtomicTemp` / `takeOverExitedLock` / `holderExited` 是模块私有函数。
+         本仓把它们做成 internal 并开放给测试：判据要能直接打「重试 9 次」与「接管只在
+         记录仍然成立时发生」这两条通道，而不是绕着整个 `withFileLock` 间接观察。 -->
+    <InternalsVisibleTo Include="Dsh.AtomicWrite.Tests" />
+  </ItemGroup>
+
+</Project>

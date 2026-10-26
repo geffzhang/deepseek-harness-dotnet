@@ -28,6 +28,7 @@
     <Project Path="src/Dsh.Boot.AppBoot/Dsh.Boot.AppBoot.csproj" />
     <Project Path="src/Dsh.Semver/Dsh.Semver.csproj" />
     <Project Path="src/Dsh.Cli/Dsh.Cli.csproj" />
+    <Project Path="src/Dsh.AtomicWrite/Dsh.AtomicWrite.csproj" />
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Dsh.TestSupport/Dsh.TestSupport.csproj" />
@@ -62,5 +63,6 @@
     <Project Path="test/Dsh.Boot.AppBoot.Tests/Dsh.Boot.AppBoot.Tests.csproj" />
     <Project Path="test/Dsh.Semver.Tests/Dsh.Semver.Tests.csproj" />
     <Project Path="test/Dsh.Cli.Tests/Dsh.Cli.Tests.csproj" />
+    <Project Path="test/Dsh.AtomicWrite.Tests/Dsh.AtomicWrite.Tests.csproj" />
   </Folder>
 </Solution>
