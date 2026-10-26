@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Semver 的行为测试。**期望值全部来自真正的 `semver`**，不是手写也不是按数学推的：
+    `golden/semver-7.8.5.json` 由同目录的 `generate-golden.mjs` 用 `semver@7.8.5`（上游
+    `app-boot/package.json` 声明的 `^7.8.5` 解析到的那一个）算出，脚本入库、可重放。
+
+    为什么非要这样：`exact` 那一列复刻的是 `profile-compatibility.ts` 的 `isExactPluginVersion`，
+    它的边界是「`parse` 成功 **但** 原串等于规范写法」——而 `semver.parse('v1.2.3')` 是**成功**的。
+    这种差靠人眼对不出来，靠直觉写必然写成 `^v` 也能过。
+
+    三条自己补的（上游没有对照物，但缺了就等于没测）：
+      - `TreatsAnEmptyRangeAsAny`：上游 `plugin-compatibility.ts` 那句 `range.trim() !== ''`
+        是**调用方**的闸门，semver 自己的语义是「空范围 = `*`」；这一层不许替它判。
+      - `StopsAtTheUpstreamMaxSafeIntegerBoundary`：`9007199254740991.0.0` 合法、
+        `...992.0.0` 不合法——实测出来的边界，不是「Int64 溢出」这种近似说法。
+      - `KeepsTheRawSpellingBesideTheNormalizedVersion`：`v1.2.3` / `" 1.2.3 "` 都能解析，
+        但 `Raw` 与 `Version` 不相等——这是 `isExactPluginVersion` 赖以成立的那个差。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Semver.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Semver\Dsh.Semver.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="golden\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

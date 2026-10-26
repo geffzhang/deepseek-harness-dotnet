@@ -11972,4 +11972,114 @@ M6 连带红了 `ConfigDumpTests.ComposesAllLayersAsOneFlattenedPatchListExactly
 
 ---
 
+## §142 SemVer 子集：判据不许手写一行
 
+上一节结尾给的路口是"先做 node-semver 的子集"。这一节记录它为什么必须先做、判据从哪来，
+以及三处**只有真 semver 才判得出来**的实现错。
+
+### 一、为什么是这一片
+
+`app-boot` 有四块都依赖 npm 的 `semver@^7.8.5`：`loadProfileDirectory` / `loadProfile`（装载面）、
+`plugin-compatibility.ts`（117 行，判插件的 dsh 要求）、`profile-compatibility.ts`（141 行，判
+"精确版本豁免"）。全仓 `grep -rn semver src/` 此前**零命中**，所以这四块一起卡着——
+上一节把 `loadProfileDirectory` / `loadProfile` 留在未移植一侧，理由正是这个。
+
+按上游实际调用面，只需要三件：`valid`（`semver.valid(x) !== null`）、`parse`（要 `.version` 与 `.build`
+两段）、`satisfies`（要 `{ includePrerelease: true }`）。其余（`Range.set` / `minVersion` /
+`validRange` / `rcompare` / `gt` / `gte` / `prerelease`）B4 用不到，写进 csproj 注释里明说，免得下次再猜。
+
+**两个 `includePrerelease` 模式都实现了**。上游这四块只传 `true`，但 `false` 那一档另有一条
+「预发布只匹配同 version tuple」的规则（`1.0.0-alpha` 不满足 `^1.0.0`）。它便宜（十几行），
+而写成"恒通过"的接缝就是**一条永远绿的判据**——§141 已经在 `evaluatePluginCompatibility` 上
+拒绝过一次这种做法。
+
+### 二、判据的来源：真的 `semver@7.8.5` 算出来的表
+
+这一层最大的风险不是实现难，而是**期望值写不出来**。手写等于凭直觉，而直觉在这里必错：
+`semver.parse('v1.2.3')` 是**成功**的，`semver.satisfies('0.1.7-alpha.1', '>=0.1.7')` 是**假**，
+`semver.satisfies('1.2.3', '')` 是**真**——三条都跟"看着像"相反。
+
+所以这一层的期望值一行都不手写：`test/Dsh.Semver.Tests/generate-golden.mjs` 用真 `semver@7.8.5`
+算出一张表（42 个版本 + 124 组顺序 + **2,720** 组范围），产物 `golden/semver-7.8.5.json` 随工程入库，
+作为 `Content` 拷到输出目录。**脚本入库**这一条是老纪律：语料要能被重放，否则别人只能信我的结论。
+
+表的形状也有讲究：
+- 版本表同时给 `valid` / `version` / `build` / `exact` 四项——`exact` 复刻的是 `profile-compatibility.ts`
+  的 `isExactPluginVersion`（`parse` 非空 **且** 原串逐字等于规范写法）。
+- 顺序表把 SemVer 2.0.0 那条优先级链全部两两比一遍（11×11），再加三组构建元数据的对照。
+- 范围表按「80 个范围 × 2 个模式 × 17 个版本」生成，C# 侧聚成 160 条用例（每条用例内逐版本比，
+  失败消息里带上是哪个版本不对）。
+
+### 三、三处实现错，全是"看着像"写反的
+
+第一版 333 条用例、**3 红**，全在范围脱糖上：
+
+1. **`^1.2.3` 的下界不该带 `-0`**。我按"`includePrerelease` 为真就都带"写成了
+   `>=1.2.3-0 <2.0.0-0`，于是 `0.2.0-0` 满足了 `^0.2.0`——而上游是**不满足**。
+   读 `replaceCaret` 才看清：`z` 只出现在两个 X 分支，三段齐全那一支不带。
+2. **`~1.2` 的下界反而要带 `-0`**。上游注释写得很直白：「让 `~1.2` 与 `1.2.x` 等价」。
+   我按"tilde 从不带 `z`"写，于是 `1.2.0-alpha` 不满足 `~1.2`——上游是**满足**。
+3. **数字段的上限是 `MAX_SAFE_INTEGER`，不是 Int64**。我原先按"超出 Int64 判非法"写，
+   而 golden 里的 `observations` 直接给出答案：`9007199254740991.0.0` 合法、`...992.0.0` 不合法。
+   上游 `new SemVer` 里那句 `if (this.major > MAX_SAFE_INTEGER) throw` 才是真边界。
+   这一条**不构成差异**（两边一致），但它长得像"溢出保护"，必须写进账本免得下次又按 Int64 写。
+
+三处都不是逻辑难，是**规则反直觉**。这也正是"拿真东西算表"的价值：三次红都只花了一分钟定位。
+
+另有一处不是实现错、而是**边界归属**：空串范围在 semver 里是合法的 `*`（`satisfies(v, '')` 给 true）。
+上游 `plugin-compatibility.ts` 那句 `range.trim() !== ''` 是**调用方**的闸门——空串要算"不满足"。
+把它焊进库里等于把调用方的策略当成语言规则，所以这一层保留 `*` 语义，并有一条用例
+（`TreatsAnEmptyRangeAsAnyBecauseTheCallersGuardIsNotThisLibrarysJob`）把这件事钉在明面上。
+
+### 四、十五条变异
+
+| 变异 | 结果 | 打的是哪条通道 |
+|---|---|---|
+| M1 `^` 三段下界复用 `-0` | 1 红 | `0.2.0-0` / `^0.2.0` |
+| M2 `~` 部分版本丢 `-0` | 1 红 | `1.2.0-alpha` / `~1.2` |
+| M3 `>*` `<*` 退化成 ANY | 1 红 | 「什么都不允许」 |
+| M4 `<=` 次版本进位偏一档 | 1 红 | `<=1.2` 的上界 |
+| M5 连字符下界丢 `-0` | 1 红 | `1.2.3-alpha` / `1.2.3 - 1.2.3` |
+| M6 去掉不带预发布模式的 tuple 规则 | 1 红 | `includePrerelease=false` |
+| M7 去掉 `MAX_SAFE_INTEGER` 检查 | 3 红 | 版本表 + 边界用例 |
+| M8 去掉长度上限 | 1 红 | 257 字符的版本 |
+| M9 解析前不 trim | 2 红 | `" 1.2.3 "` |
+| M10 比较子 `<` 放宽成 `<=` | 1 红 | 下界 |
+| M11 预发布里「数字 < 字母数字」翻转 | 1 红 | `alpha.1` vs `alpha.beta` |
+| M12 正式版与预发布改成相等 | 2 红 | `rc.1` vs `1.0.0` |
+| M13 X 次序检查失效 | 1 红 | `1.x.3` |
+| M14 空备选不再是 ANY | 2 红 | 空范围 |
+| M15 `Satisfies` 不再吞非法范围 | 2 红 | `broken` / `file:../dsh` |
+
+**刻意不写的一条**：连字符上界 `<=to` 与 `<to+1-0` 在现有版本集合上结论**完全相同**
+（`<=2.3.4` 与 `<2.3.5-0` 对 `2.3.4` / `2.3.5-alpha` 都给同一边）。改它跑不出红，只说明那个变异
+不改变可观测行为——写一条假的还不如不写，把理由写进脚本头注。
+
+M7 的写法也踩了一次：第一版把三行比较整段删掉，`major`/`minor`/`patch` 变成"赋值未使用"
+（`CS0219`，而本仓警告即错误）→ `BUILD-FAILED`。改成 `major > long.MaxValue`（语义恒假、
+不是编译期常量、仍保留变量的使用）才对。
+
+还有一处顺手修掉的**既有漂移**：`02-differences.md` 里 `C179`/`C180`/`C181` 三行是上一节**手写**的，
+与 `differences.jsonl` 已经不一致（手写版短、jsonl 版全）。跑一次 `diff_register.py render`
+把它拉回来——这也说明"登记表不得手改"那条纪律不是形式主义：手写一次就开始漂，而表格比 decision
+更常被人读。
+
+### 五、覆盖与状态
+
+新工程 `Dsh.Semver`（2 个源文件：`SemVer` 值 ＋ `SemVerRange` 范围；三个入口 `Valid` / `TryParse` / `Satisfies` 挂在 `SemVer` 上，不另立 facade 类——`Dsh.Semver.Semver` 这种「命名空间段与类同名」的写法会把调用方的 `using` 搞成歧义）＋ `Dsh.Semver.Tests` **373 条**：
+版本表 42 × 2 判（解析 / 精确）、顺序表 124、范围表 160（行内 17 个版本）、边界 5。
+
+全仓 **29 个测试工程 / 总计 4,142（4,141 通过 / 1 跳过）/ 0 失败**；`dotnet build Dsh.slnx` 0 警告 0 错误。
+台账 **215 条（196 accepted / 10 resolved / 9 gap）**，新增 `C182`，check 硬错误 0。
+十五条变异全红，`RESTORE TEST: 373 通过`。
+
+**下一步建议**：前置已经清空，`app-boot` 的装载面可以一次推进两块——
+① `evaluatePluginCompatibility` / `pluginCompatibilityWarning`（`plugin-compatibility.ts` 117 行，
+上游 **14 条 `it`**，判据是"返回了哪几个未满足项 + 豁免是否命中"），顺带 `getDshRuntimeVersion`
+（要读 `package.json`，本仓已有 `ProfileManifest` 那套读法）；
+② 然后是 `loadProfileDirectory` / `loadProfile`（`profile.spec.ts` 剩的 **13 次执行**，要 Node 解析器——
+上一节已经把 `resolveBundleDir` 的候选拼法做完，但 `createRuntimeResolution` 仍是空的）。
+`installFailLoud` 仍然不建议碰：它要 `util.inspect(err, { depth: 4, maxArrayLength: 50 })` 的等价物，
+与 `startup-diagnostics` 是同一道坎，值得单独一片来做。
+
+---

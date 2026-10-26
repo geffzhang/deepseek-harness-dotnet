@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L2 的 SemVer 子集（05-roadmap.md §142 的 B4 前置片）。上游用 `semver@^7.8.5` 这个 npm 包，
+    本仓没有等价物，而 `app-boot` 有四块（`loadProfileDirectory` / `loadProfile` /
+    `plugin-compatibility.ts` / `profile-compatibility.ts`）都要它，所以先做这一层。
+
+    只做 dsh 真正调用到的三件东西：
+      - `valid`（`plugin-compatibility.ts` 用它校验运行时版本）；
+      - `parse`（`profile-compatibility.ts` 用它判「是不是规范写法的精确版本」）；
+      - `satisfies`（`plugin-compatibility.ts` 判插件要求）。
+    刻意**不做**的（上游别处用到、B4 用不到，写在这里免得下次又去猜）：
+      `Range.set` / `minVersion`（`plugin-market-generator`）、`validRange` / `rcompare`
+      （`plugin-market-index`）、`gt` / `gte` / `prerelease`（desktop 与 `plugin-market`）。
+
+    三条口径上的取舍：
+      1. **两个模式都实现**。上游那四块只传 `{ includePrerelease: true }`，但
+         `includePrerelease` 为假时另有一条「预发布只匹配同 version tuple」的规则，
+         它便宜（十几行）且下游（`plugin-market`）会用到，所以一并做——不留「恒通过」的接缝。
+      2. **`satisfies` 吞掉非法范围与非法版本，都返回 false**（上游 `Range.test` 与
+         `satisfies` 各自 try/catch）。注意**空串范围是合法的 `*`**：上游那句
+         `range.trim() !== ''` 是调用方的闸门，不是 semver 的语义，所以不放在这一层。
+      3. **major/minor/patch 用 `long` 承载，超出 Int64 判非法**。上游 JS 用 double，
+         `99999999999999999999.0.0` 在那边能过（并失去精度），本仓判非法——登记在 `C182`。
+         prerelease 里的数字标识符**不用**数值承载：没有前导零时「先比长度、再按序数比」
+        与按数值比等价，且不怕溢出。
+
+    依赖方向：零依赖（只用 BCL + 源生成正则）。不引 `Dsh.Infra`——这里没有时钟、没有盘。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Semver</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+</Project>

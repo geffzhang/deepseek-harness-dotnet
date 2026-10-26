@@ -25,6 +25,7 @@
 | 72 | 0 | `Dsh.Loader.Tests` |
 | 71 | 0 | `Dsh.Schema.Tests` |
 | 22 | 0 | `Dsh.Scope.Tests` |
+| 373 | 0 | `Dsh.Semver.Tests`（§142：SemVer 子集；期望值由真 `semver@7.8.5` 算出的对照表，脚本入库） |
 | 54 | 0 | `Dsh.Session.Format.Catalog.Tests` |
 | 69 | 0 | `Dsh.Session.Format.Tests` |
 | 58 | 0 | `Dsh.Session.Format.V0ToV1.Tests` |
@@ -41,7 +42,9 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：28 个测试工程，**3768 通过 / 1 跳过 / 0 失败**（总计 3769）。
+**合计**：29 个测试工程，**4141 通过 / 1 跳过 / 0 失败**（总计 4142）。
+
+记录时间：2026-10-26（第 20 次刷新）。相对第 19 次：**新增一个测试工程** `Dsh.Semver.Tests`（**373** 条，§142 的 B4.7 SemVer 子集），其余 28 个工程条数与第 19 次**逐位一致**。**第 20 次是完整重跑**：`test/*/*.csproj` 共 30 个，减去 3 个非测试工程（`Dsh.TestSupport` / `.SessionFormatFixtures` / `.LeaseHolder`）＝ 29 个，全部 `--no-build` 逐工程串行跑过；`已通过!` 行逐行相加 **4141**、`^失败!` 行 **0** 条、`已跳过:` 相加 **1**、`总计:` 相加 **4142**。这次 `Dsh.Llm.Tests` 与 `Dsh.Session.Tests` 都正常（96 / 312），没有复现前面几次的挂死。`dotnet build Dsh.slnx` 0 警告 0 错误。
 
 记录时间：2026-10-26（第 19 次刷新）。相对第 18 次：**新增一个测试工程** `Dsh.Boot.AppBoot.Tests`（24 条，§141 的 B4.6 profile 文件层），`Dsh.Config.Tests` 89→**94**（`JsonConfig` 5 条，§141 的 `C180`），其余 26 个工程条数与第 18 次**逐位一致**。**第 19 次是一次完整重跑**：28 个测试工程（`test/*/*.csproj` 共 30 个，减去 3 个非测试工程）全部 `--no-build` 逐工程串行跑过，`已通过!` 行逐行相加 **3768**、`^失败!` 行 **0** 条、`已跳过:` 相加 **1**、`总计:` 相加 **3769**。这次给每个工程加了 **150 秒 `timeout`**，`Dsh.Session.Tests` 表现正常（312 通过 / 237 ms，没有出现 §140 那次的挂死）。`dotnet build Dsh.slnx` 0 警告 0 错误。
 
