@@ -272,7 +272,9 @@ public sealed class CatalogChainTests
             E("""{"type":"turn/end","seq":9,"time":17,"data":{"turn":1,"reason":{"kind":"completed"}}}"""),
         ];
 
-        var artifact = Restore(ChildrenCatalog.Create([]), header, rows);
+        // 断言的是**迁移与往返的值**，用已发布校验。这份产物带 `ptc-mode` 消息来源，
+        // 活会话重建读不到它——桥的 `form` 面与插件自定义 kind 还没移植（`C169`）。
+        var artifact = Restore(ChildrenCatalog.Create([]), header, rows, SessionFormatValidation.Transformed);
 
         Assert.Equal(4, artifact.Header.Version);
         Assert.Equal("tools-code-mode:session", artifact.Header.Id);
@@ -315,7 +317,8 @@ public sealed class CatalogChainTests
         var reopened = Restore(
             SessionFormatCatalogAssembly.Catalog,
             SessionFormatHeader.Snapshot(currentHeader),
-            currentRows);
+            currentRows,
+            SessionFormatValidation.Transformed);
 
         Assert.Equal(artifact.Header.Version, reopened.Header.Version);
         Assert.Equal(artifact.Header.Id, reopened.Header.Id);

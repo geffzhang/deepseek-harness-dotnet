@@ -19,7 +19,7 @@
 | 72 | 0 | `Dsh.Loader.Tests` |
 | 71 | 0 | `Dsh.Schema.Tests` |
 | 22 | 0 | `Dsh.Scope.Tests` |
-| 49 | 0 | `Dsh.Session.Format.Catalog.Tests` |
+| 53 | 0 | `Dsh.Session.Format.Catalog.Tests` |
 | 69 | 0 | `Dsh.Session.Format.Tests` |
 | 58 | 0 | `Dsh.Session.Format.V0ToV1.Tests` |
 | 60 | 0 | `Dsh.Session.Format.V1ToV2.Tests` |
@@ -35,7 +35,14 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：23 个测试工程，**3170 通过 / 0 跳过 / 0 失败**。
+**合计**：23 个测试工程，**3174 通过 / 0 跳过 / 0 失败**。
+
+记录时间：2026-10-26（第 9 次刷新）。相对第 8 次：**只动一个工程**——`Catalog` 49→53
+（§131 两条差集用例 + 两条 tripwire），其余 22 个工程未重跑（本次改动只有
+`SessionFormatCatalogAssembly` 的两个位置实参变命名实参并交换，消费者只有
+`Catalog.Tests` 与 `Persistence.Jsonl.Tests`，两者都实测过：**53 / 374 全绿**，
+`SessionSnapshot` 7 条也实测全绿）。**合计是"第 8 次实测总数 + 本次实测增量"**，
+不是又一次全仓重跑——口径与第 7/8 次一致（那两次也是"批量 + 单独重跑"拼接）。
 
 记录时间：2026-10-26（第 8 次刷新）。相对第 7 次：`Jsonl` 373→374（§130 跨进程 e2e），
 并新增非测试工程 `Dsh.TestSupport.LeaseHolder`（不进条数）。第 7 次（2026-10-25）相对第 6 次：

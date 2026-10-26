@@ -10712,3 +10712,129 @@ await Task.Delay(Timeout.Infinite); // ← 永不关闭句柄，直到被杀
 ---
 
 
+## §131 目录装配的位置参数接反：`RestoreCurrent` 从未执行（`C143` 的差集终于造出来了）
+
+### 一、起点：§104 留下的任务
+
+`C143` 的定性是"上游那一步在本仓被前移"——**逻辑论证成立、判据面没核过**，所以一直是 `gap`。
+§104 写下的下一个动作是"读两侧判据清单逐项对"。这一轮就是从那里开始的：
+把活会话恢复路径的 throw 与格式层 decode 的判据并排看，找出"只有活会话有"的那一格。
+
+### 二、先证伪一条：序号空洞这条差集**不成立**
+
+第一版探针用"行序号不从 0 起"。结果两层报**同一句**：
+`released v2 row 1 has seq gap (expected 1, got 2)`——因为 v4 编解码器复用 v2 的行扫描器，
+格式层在解码阶段就拒了，走不到重建。探针删除，结论记进 §103 那一族
+（**"两层都报同一句"就是"这条缝不存在"的直接证据**）。
+
+### 三、真差集在 `Relationships.cs` 的一处提前 return
+
+`Dsh.Session.Format.V3ToV4/Relationships.cs` 的 `Tool(...)` 开头：
+
+```csharp
+if (@event.Type == "tool/result" && @event.Get("surfaceOp") is not SessionJsonString { Value: "append" })
+{
+    RequireTurn(@event.Type);
+    return;
+}
+```
+
+即"非 append 的 `tool/result`"在格式层**只查"此刻有开着的轮次"**就返回了。
+而活会话的 `SurfaceFolding.AssertToolResultRewrite` 对同一件事查三条：
+**必须只替换一个当前节点**、**被替换的必须是工具结果**、**除内容之外不许改**。
+`grep` 那三句错误文案，全仓只命中 `Dsh.Session`——格式层没有任何对应判据。
+
+于是夹具很清楚：表面走到 `[1:a, 2:b]`，第四条用 `replace(1..2)` 把**两个节点**换成一个工具结果。
+格式层放行，活会话必须拒（`shadowed.Count != 1`）。
+
+### 四、用例写好了却**不红**——病灶不在夹具
+
+`ToolResultReplacementParityTests` 的第一版红在"`validation: 'current'` 那一遍没抛"。
+探针三步取证（§9 的做法：先让形状暴露，别猜）：
+
+1. `tool/result` 那行编解码往返后的形状 —— `op=replace(1..2) src=1,2`，**完全正确**；
+2. 直接把解码出来的四条事件喂 `SurfaceFolding.Fold` —— **抛了**，而且正是那句
+   `must rewrite exactly one current node`；
+3. 剩下的差别只在"谁调用了它"。
+
+读 `SessionFormatCatalogAssembly.Options`：
+
+```csharp
+RestoreCurrentHeader,
+RestoreTransformedCurrent,   // ← 第 5 个位置，类型是 Func<SessionFormatArtifact,…>
+RestoreCurrent,              // ← 第 6 个位置
+```
+
+而 `SessionFormatCatalogOptions` 的声明顺序是
+`RestoreCurrentHeader, RestoreCurrent, RestoreTransformedCurrent, CurrentEncoder`。
+**第 5/6 个实参互换了。** 上游 `generated.ts` 是对象字面量（键名匹配、顺序无关），
+C# 是位置记录——"逐字照抄上游的书写顺序"在这里正好把两个同型委托装反。
+
+后果比"少一条校验"更难受：
+
+| 调用方给的 | 实际执行的 |
+|---|---|
+| `validation: 'current'` | 只还原（`ReleasedV4Validation`）——**活会话重建一行没跑** |
+| `validation: 'transformed'` | 还原 **+ 重建**（多跑了一步，方向相反） |
+
+两条路都能读到东西，所以**没有任何用例会红**。§100 记的"已启用、无副作用"两句都不准：
+它一行都没执行过，而它有副作用——**会拒迁移语料**（这一点在修好之后立刻显形，见第六节）。
+
+### 五、修法与两次变异
+
+改成命名实参，并把成因写在调用点上方（同型实参靠顺序传，是这一族错误的土壤）：
+
+```csharp
+RestoreCurrent: RestoreCurrent,
+RestoreTransformedCurrent: RestoreTransformedCurrent,
+```
+
+| 变异 | 结果 |
+|---|---|
+| 换回接反的两个实参 | 差集用例**红**（`Assert.Throws` 没抛）——**接线本身有牙齿** |
+| 拆掉 `SurfaceFolding` 里那句 `AssertToolResultRewrite(...)` 调用 | 同一处**红**——证明红的是**那三条规则**，不是别的检查先抛 |
+
+用例两侧都断：`ReleasedV4Validation.RestoreReleasedV4Artifact` **放行 4 条**（格式层真的看过它），
+`Restore(Current)` **抛**且断言到具体规则句。只断"抛了"证明不了活会话是唯一裁判——
+格式层也可能先抛（§103 那次就是被这条绊倒的）。
+⚠️ 还有一处差点写成假判据：对 **v4** 产物走 `validation: 'transformed'` 是 `identityArtifact`
+（`SessionFormatCatalog.cs:159-167`，与上游 `catalog.ts:134-140` 一致），
+拿它当"格式层接受"等于什么都没断言。所以"格式层放行"这半边**直接调校验器**，不经那条 identity 路径。
+
+### 六、修好之后立刻顶出一个真缺陷：`C169`
+
+六份 v0/v1/v2 语料（`CorpusTests` 两条、`CatalogChainTests` 的 PTC 链式用例 0/1/2 三档）全部转红：
+
+```
+System.NotSupportedException : message source kind "runtime-context" is not bridged (C153)
+System.NotSupportedException : message source kind "ptc-mode" is not bridged (C153)
+```
+
+这不是新引入的，是**被接反的接线盖住的**。两类来源两种缺法：
+
+- `runtime-context` 是**核心自己**产出的 kind，带上游 `ContextFormed` 整套 `form` 面
+  （`instructions` / `catalog` / `snapshot`+`sections` / `notice`+`summary` / `relay` / `recall`）。
+  本仓 `MessageSource` 按 §15 只做了 `kind`；
+- `ptc-mode` 是**插件**用上游开放的 `MessageSourceMap` 声明的私有 kind，本仓把层次建成封闭的，只能拒（`C153` 那一族）。
+
+处置（登记为 `C169`，`gap`）：
+
+- 六处断言的是**迁移出来的值**，改用 `Transformed` 口径——上游自己的迁移子套件就是
+  `restoreTransformedCurrent`（`session-format-v2-to-v3/tests/catalog.ts:16`）。行为与"修之前"**逐位相同**，
+  只是不再假装自己验过重建。
+- 新增 `UnbridgedSourceTests`：一条真观测——两个 kind 现在**确实读不回来**，且拒在哪个名字上。
+  它是 **tripwire**：桥落地那天它会红，届时翻成"放行"并把 `C169` 改 `resolved`。
+  **不写成 `Skip`**（跳过会静默躺在那里），**也不写成"缺陷即预期"的 `Assert.Throws` 了事**——
+  断言里带上 kind 名，桥一接上就必然对不上。
+
+### 七、状态
+
+`Catalog.Tests` **49 → 53**（2 条差集/tripwire + 2 条 tripwire 参数化），
+23 个测试工程 **3174 通过 / 0 跳过 / 0 失败**；`Persistence.Jsonl` 374、`SessionSnapshot` 7 均实测全绿；
+`dotnet build Dsh.slnx` 0 警告 0 错误。台账 **202 条（183 accepted / 10 gap / 9 resolved）**。
+
+`C143` 仍 `gap`，但性质变了：**它现在有判据**，而判据证明的恰好是
+"本仓的活会话重建读不全迁移产物"——缺口挂在 `C169` 上，`C143` 自己只剩第一半
+（`imageOffloadProjection`，依赖未移植的 `dsh-compaction-image-offload`）。
+
+---

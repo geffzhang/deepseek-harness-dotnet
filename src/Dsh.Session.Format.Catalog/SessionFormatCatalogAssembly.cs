@@ -45,9 +45,13 @@ public static class SessionFormatCatalogAssembly
             SessionFormatV2ToV3Migration.Instance,
             SessionFormatV3ToV4Migration.Declaration,
         ],
-        RestoreCurrentHeader,
-        RestoreTransformedCurrent,
-        RestoreCurrent,
+        RestoreCurrentHeader: RestoreCurrentHeader,
+        // 上游是对象字面量（键名匹配、顺序无关）；这里是位置参数，而这两个方法的**名字**
+        // 与**位置**几乎一模一样，第 5/6 个实参曾经就是接反的——症状是
+        // "Validation.Current 从来没跑过活会话重建"，而 Transformed 反而跑了。
+        // 所以下面两个**必须写名字**，别再靠顺序。
+        RestoreCurrent: RestoreCurrent,
+        RestoreTransformedCurrent: RestoreTransformedCurrent,
         ReleasedV4SessionFormatCodec.Instance);
 
     /// <summary>物理分派与完整相邻链，不依赖任何已挂载的插件（上游 <c>sessionFormatCatalog</c>）。</summary>

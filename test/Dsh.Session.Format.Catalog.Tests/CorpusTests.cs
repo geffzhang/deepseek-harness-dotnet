@@ -170,10 +170,15 @@ public sealed class CorpusTests
                     }
 
                     consistent++;
+                    // 这条断言的是**迁移出来的值**，所以用已发布校验（上游迁移子套件同样用
+                    // `restoreTransformedCurrent`）。活会话重建（`Current`）读不了这些语料：
+                    // 它们带 `runtime-context` / `ptc-mode` 这类消息来源，本仓的桥还没移植
+                    // `form` 面与插件自定义 kind（`C169`）。§131 之前这里写 `Current` 却从来没
+                    // 跑过重建——目录的两个位置参数接反了。
                     var restore = ChildrenCatalog.Create(children.Select(child => (SessionJsonValue)V4.ChildSource(child)).ToArray())
                         .CreateRestore(
                             V4.Physical(parent.Header),
-                            new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Current));
+                            new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Transformed));
                     foreach (var @event in parent.Events)
                     {
                         restore.DecodeRow(ReleasedV3SessionFormatCodec.Instance.EncodeEvent(@event));
@@ -302,9 +307,10 @@ public sealed class CorpusTests
                     var sources = children.Select(child => (SessionJsonValue)V4.ChildSource(
                         child,
                         CatalogCreatedAt(parent, child) ?? child.Header.CreatedAt)).ToArray();
+                    // 同上：断言的是对齐之后的**值**，不是"活会话能不能接纳"（`C169`）。
                     var restore = ChildrenCatalog.Create(sources).CreateRestore(
                         V4.Physical(parent.Header),
-                        new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Current));
+                        new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Transformed));
                     foreach (var @event in parent.Events)
                     {
                         restore.DecodeRow(ReleasedV3SessionFormatCodec.Instance.EncodeEvent(@event));
