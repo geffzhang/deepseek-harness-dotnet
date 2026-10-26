@@ -13,10 +13,11 @@
 | 221 | 0 | `Dsh.Ai.DeepSeek.Tests` |
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
 | 231 | 0 | `Dsh.Ai.Tests` |
+| 24 | 0 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有） |
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
 | 15 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有） |
-| 89 | 0 | `Dsh.Config.Tests`（§138 `ConfigDump` 9 条；§139 `PatchDocument` 14 条；§140 `C179` 8 条） |
+| 94 | 0 | `Dsh.Config.Tests`（§138 `ConfigDump` 9 条；§139 `PatchDocument` 14 条；§140 `C179` 8 条；§141 `JsonConfig` 5 条） |
 | 54 | 0 | `Dsh.Cordis.Tests` |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
 | 25 | 1 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；跳过 1 条是本机建不了符号链接，见下） |
@@ -40,7 +41,9 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：27 个测试工程，**3739 通过 / 1 跳过 / 0 失败**（总计 3740）。
+**合计**：28 个测试工程，**3768 通过 / 1 跳过 / 0 失败**（总计 3769）。
+
+记录时间：2026-10-26（第 19 次刷新）。相对第 18 次：**新增一个测试工程** `Dsh.Boot.AppBoot.Tests`（24 条，§141 的 B4.6 profile 文件层），`Dsh.Config.Tests` 89→**94**（`JsonConfig` 5 条，§141 的 `C180`），其余 26 个工程条数与第 18 次**逐位一致**。**第 19 次是一次完整重跑**：28 个测试工程（`test/*/*.csproj` 共 30 个，减去 3 个非测试工程）全部 `--no-build` 逐工程串行跑过，`已通过!` 行逐行相加 **3768**、`^失败!` 行 **0** 条、`已跳过:` 相加 **1**、`总计:` 相加 **3769**。这次给每个工程加了 **150 秒 `timeout`**，`Dsh.Session.Tests` 表现正常（312 通过 / 237 ms，没有出现 §140 那次的挂死）。`dotnet build Dsh.slnx` 0 警告 0 错误。
 
 记录时间：2026-10-26（第 18 次刷新）。相对第 17 次：**只动一个工程**——`Dsh.Config.Tests` 81→**89**（§140 的 `B4.5a`：`C179` 收口，7 条 `EntryPatcher` ＋ 1 条 `PatchDocument` 端到端），其余 26 个工程条数与第 17 次**逐位一致**。**第 18 次是"批量 + 单独重跑"两段拼出来的**（与第 7/8 次同口径）：`Dsh.Session.Tests` 在批量串行里**又挂住**——前 24 个工程跑完后，它卡了 **10 分钟**没有汇总行，掐掉后单独跑 **312 通过 / 255 ms**（§130 同族；这次连 `Dsh.Llm.Tests` 都正常报了 96，所以挂的是这一个）。前 24 个工程 `已通过!` 逐行相加 **3271**（96 221 54 231 26 15 444 89 54 51 25 96 72 71 22 54 69 58 60 483 423 163 374 20），加单独重跑的 `Session` 312 ＋ `SessionSnapshot` 7 ＋ `TestSupport.Tests` 149 = **3739**；`^失败!` 行 **0** 条、`已跳过:` 相加 **1**、`总计:` 相加 **3740**。`dotnet build Dsh.slnx` 0 警告 0 错误。
 

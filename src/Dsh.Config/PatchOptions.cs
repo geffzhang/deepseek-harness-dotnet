@@ -1,6 +1,5 @@
 namespace Dsh.Config;
 
-using System.Globalization;
 using Dsh.Loader;
 
 /// <summary>
@@ -119,42 +118,10 @@ public sealed record PatchWarning(
 
     /// <summary>一个字符串的 <c>JSON.stringify</c> 形式（<c>undefined</c> 写作 <c>null</c>）。</summary>
     /// <remarks>
-    /// 只做 <c>JSON.stringify</c> 做的那些事：转义 <c>"</c> 与 <c>\</c>、给控制字符用短形式
-    /// （<c>\b \f \n \r \t</c>）或小写四位 <c>\u00XX</c>、其余字符（含非 ASCII、U+2028/U+2029、
-    /// <c>&lt;</c>、<c>&amp;</c>）**原样输出**。
+    /// <b>实现在 <see cref="JsJsonText.Quote"/>。</b> §141 把它公开出来：第二个消费者是
+    /// <c>Dsh.Boot.AppBoot</c> 的 profile 诊断（`invalid profile name "a/b"` 这类消息里的引号
+    /// 就是 <c>JSON.stringify</c> 的引号），而那个工程引着 <c>Dsh.Config</c>——再抄一份
+    /// 等于让"JSON 字符串长什么样"有两个真源。
     /// </remarks>
-    private static string Quote(string? text)
-    {
-        if (text is null) return "null";
-
-        var builder = new System.Text.StringBuilder(text.Length + 2);
-        builder.Append('"');
-        foreach (var character in text)
-        {
-            switch (character)
-            {
-                case '"': builder.Append("\\\""); break;
-                case '\\': builder.Append("\\\\"); break;
-                case '\b': builder.Append("\\b"); break;
-                case '\f': builder.Append("\\f"); break;
-                case '\n': builder.Append("\\n"); break;
-                case '\r': builder.Append("\\r"); break;
-                case '\t': builder.Append("\\t"); break;
-                default:
-                    if (character < 0x20)
-                    {
-                        builder.Append("\\u").Append(((int)character).ToString("x4", CultureInfo.InvariantCulture));
-                    }
-                    else
-                    {
-                        builder.Append(character);
-                    }
-
-                    break;
-            }
-        }
-
-        builder.Append('"');
-        return builder.ToString();
-    }
+    private static string Quote(string? text) => JsJsonText.Quote(text);
 }

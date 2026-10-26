@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L6：`dsh` 的 profile 目录层（05-roadmap.md §141 的 B4.6）。
+    上游 `packages/boot/app-boot/src/profile.ts` 823 行里的**文件层**：目录解析、初始化模板、
+    package.json 清单读写、bundle 的补丁文件列表、两个锚点的 bundle 目录解析、空根合成。
+
+    ⚠️ 这一片**不含** `loadProfileDirectory` / `loadProfile`：那两个函数的循环里有一句
+    `evaluatePluginCompatibility(...)`，它要 node-semver 的 `satisfies(range, { includePrerelease: true })`。
+    全仓现在没有 semver（`grep -rn semver src/` 零命中），把兼容性判定写成"恒通过"的接缝
+    就是假绿——宁可让这两个函数留在未移植一侧，等 semver 那一片一起做。
+    同样不含：`createRuntimeResolution`（要 Node 的 ESM/CJS 解析器）与 `removeLinkProjections`
+    （要真符号链接，本机建不了）。
+
+    依赖方向：`Dsh.Config`（补丁合成 `EntryPatcher` / `PatchOptions`、JSON 读写 `JsonConfig`、
+    JS 字符串字面量 `JsJsonText`）、`Dsh.Loader`（`EntryOptions`）、`Dsh.HomePaths`（home 默认值）。
+    不认识 Cordis、不认识 Loader 之外的运行时。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Boot.AppBoot</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- `NodeModulePaths` / `PackageDirFromAnchor` 是 internal：它们是**实现细节**，
+         但判据（"祖先里只有一次 node_modules"、"锚点不需要存在"）必须打在它们身上。 -->
+    <InternalsVisibleTo Include="Dsh.Boot.AppBoot.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Config\Dsh.Config.csproj" />
+    <ProjectReference Include="..\Dsh.HomePaths\Dsh.HomePaths.csproj" />
+    <ProjectReference Include="..\Dsh.Loader\Dsh.Loader.csproj" />
+  </ItemGroup>
+
+</Project>

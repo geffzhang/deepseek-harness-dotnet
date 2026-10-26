@@ -11862,3 +11862,114 @@ M6 连带红了 `ConfigDumpTests.ComposesAllLayersAsOneFlattenedPatchListExactly
 ---
 
 
+## §141 `app-boot` 的 profile 文件层：六次执行、五处差，和一个零判据的 `JsonConfig`
+
+上一节结尾给的路口是"`profile.ts` 的文件层"。这一节记录它到底能切出多少、什么切不动，
+以及顺手抓到的一个从 B 批就在、全仓零红的写回缺陷。
+
+### 一、823 行里能切出来的那一半
+
+`profile.ts` 有三簇东西，前置条件完全不同：
+
+| 簇 | 什么 | 为什么能/不能做 |
+|---|---|---|
+| 文件层 | `resolveProfileDir` / `initProfile` / 清单读写 / bundle 的补丁文件列表 / 两个锚点的目录解析 / `composeEntries` | **能做**：纯路径与文件，判据是"写出去的字节"与"解析到哪个目录" |
+| 装载层 | `loadProfileDirectory` / `loadProfile` | **做不了**：循环里有一句 `evaluatePluginCompatibility(...)`，要 node-semver 的 `satisfies(range, { includePrerelease: true })`；全仓 `grep -rn semver src/` 零命中 |
+| 运行时解析 | `createRuntimeResolution` / `ProfileRuntimeResolution` / `removeLinkProjections` | **做不了**：要 Node 的 ESM/CJS 解析器与真符号链接 |
+
+第二簇最诱人——它是 `bin.ts` 真正调用的东西。但把兼容性判定写成"恒通过"的接缝，
+就是"一条永远绿的判据"：装了不兼容 bundle 的 profile 在本仓会照常启动，而上游会跳过它并
+写进 `skippedBundles`。**所以宁可让这两个函数留在未移植一侧**，并在 `csproj` 注释里写明理由，
+而不是给一个看起来能跑的空壳。
+
+`profile.spec.ts` 814 行 29 条 `it` 里，**只有 6 次执行**落在这一簇：
+`resolveProfileDir` 1、`initProfile` 1、manifest round-trip 1、`resolveBundleDir` 2、`composeEntries` 1。
+其余 23 次分别归装载层（13）、运行时解析（9）、`removeLinkProjections`（3）。
+
+### 二、五处差
+
+1. **`basename` 与 `Path.GetFileName` 差尾分隔符。** `basename("C:/a/b/")` 是 `b`，
+   `Path.GetFileName("C:/a/b/")` 是**空串**。清单名从这里出，漏了就是 `dsh-profile-`。
+   `resolveProfileDir` 拼出来的路径不带尾分隔符，所以上游没有能红的判据——本仓补了一条
+   （把带尾分隔符的目录直接交给 `initProfile`）。
+2. **两个锚点的顺序是契约。** 安装在前、profile 在后：出厂 bundle 必须来自与运行中的 dsh
+   同一份安装，否则一次 `pnpm add` 就能让插件与宿主拿两个不同的 cordis。上游的三向分支用例
+   里两个名字各只在一侧存在，**顺序反过来也不会红**——补了一条同名双份的。
+3. **`dsh.profile.bundles` 上游不校验类型。** 写成字符串时 `for (const x of bundles)` 会
+   **逐字符迭代**，然后在某处炸得莫名其妙。本仓当场抛，说清楚是哪一段。
+4. **`resolve.paths` 末尾还拼 Node 的全局目录**（`$HOME/.node_modules`、`$PREFIX/lib/node`）。
+   不拼：每个候选都要"该目录下有 `package.json`"才算命中，那几个目录在本场景不存在。
+5. **清单在 JS 里是对象。** 多余字段随 `{...manifest}` 一起写回；本仓若用强类型对象就会
+   **吃掉**用户手写的 `scripts` / `private`。所以清单在内存里是 `Dictionary<string, object?>` 数据树，
+   并有一条用例专门判"认不出的字段还在"。
+
+另外两处**照抄**（看着像 bug，但是上游的行为）：`Read` 里 JSON 解析失败**不加** `<bin>:` 前缀
+（上游让 `JSON.parse` 的 SyntaxError 原样冒出去）；`bundlePatchFiles` 的 `patch` 缺席与
+`patch: [1]` 是同一条错误文本。
+
+### 三、顺手抓到的：`JsonConfig` 一直在 Windows 上写 CRLF，而且零判据
+
+写字节级判据（`initProfile` 写出来的 `package.json` 必须与 `JSON.stringify(…, 2) + '\n'` 逐字节相同）
+第一次跑就红了：期望 `\n`、实际 `\r\n`。
+
+根因是 `JsonSerializerOptions.NewLine` 的默认值就是 `Environment.NewLine`——**在 Windows 上是 `\r\n`**。
+这条从 B 批就在：`EntryFileTree` 的 JSON 写回一直带着 CRLF。为什么全仓没红？
+
+> **`JsonConfig` 一条判据都没有。** 十五个配置层用例读的都是"读回来对不对"，
+> 没有一个读"写出去的字节长什么样"。
+
+`JsonConfig.Dump` 的调用方只有 `EntryFileTree` 与（新加的）profile 写回，两边都没有字节级判据。
+修法是一行 `NewLine = "\n"`，另补 5 条 `JsonConfigTests`（形状、数值类型、拒绝注释与尾逗号、
+非 ASCII 转义的**已知差**、`!!js` 写成 `__jsExpr` 对象）。
+
+非 ASCII 那一条**不修**：`System.Text.Json` 把非 ASCII 转成 `\uXXXX`，`JSON.stringify` 原样输出；
+换 `UnsafeRelaxedJsonEscaping` 会在 trim/AOT 下牵进反射路径。用例把**当前**行为钉住——
+谁哪天改对了，那条会红，逼着他来改 `C180` 而不是悄悄改掉。
+
+### 四、十一条变异
+
+| 变异 | 结局 | 打的是 |
+|---|---|---|
+| M1 名字校验丢掉 `node_modules` | 1 红 | Node 的保留名 |
+| M2 名字校验丢掉 `..` | 1 红 | 穿透形状 |
+| M3 `initProfile` 无条件重写清单 | 1 红 | "已有文件永不覆盖" |
+| M4 `NewLine` 拿掉 | 2 红 | JSON 写回的换行（字节级） |
+| M5 `BaseName` 不削尾分隔符 | 1 红 | `basename` 与 `GetFileName` 的差 |
+| M6 两个锚点顺序反过来 | 1 红 | 安装优先 |
+| M7 不跳过 `node_modules` 段 | 1 红 | Node 的查找顺序 |
+| M8 精确元组放宽成前缀 | 1 红 | 归一化只认逐位相等 |
+| M9 没事也写回清单 | 1 红 | "删到了才写回" |
+| M10 字符串形态的 `patch` 不被接受 | 1 红 | 一个文件 vs 一组文件 |
+| M11 层序反了 | 1 红 | 后一层覆盖前一层 |
+
+跨两个源码工程（`Dsh.Config` / `Dsh.Boot.AppBoot`）与两个测试工程，所以脚本里每个变异
+自带"该跑哪个测试工程"——跑全部两个会让 11 条变异变成 22 次往返，而每条只可能在一个工程里红。
+
+**刻意不写的一条**：把 `composeEntries` 的默认告警汇从 `null` 换成 `warning => { }` 是**同义改写**，
+两种写法都吞掉告警——红不了不说明判据没牙齿，只说明那个变异根本不改变行为。
+要判"静默"只能拿真 boot 的重复告警去比，那是装载面的事。
+
+### 五、覆盖与状态
+
+新工程 `Dsh.Boot.AppBoot`（4 个源文件）＋ `Dsh.Boot.AppBoot.Tests` **24 条**
+（`ProfileLayoutTests` 6 / `ProfileManifestTests` 8 / `BundleResolverTests` 5 / `EntryCompositionTests` 3
+＋ 临时目录夹具），`Dsh.Config.Tests` 89 → **94**（`JsonConfigTests` 5 条），共 **+29**。
+十一条变异全红、各打各的通道；`RESTORE TEST` 两个工程都回到 94 / 24。
+
+全仓 **28 个测试工程 / 总计 3,769（3,768 通过 / 1 跳过）/ 0 失败**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。台账 **214 条（195 accepted / 10 resolved / 9 gap）**，
+新增 `C180`（`JsonConfig` 的换行与非 ASCII）与 `C181`（profile 文件层的四处差），check 硬错误 0。
+
+这次给每个工程加了 **150 秒 `timeout`**：`Dsh.Session.Tests` 表现正常（312 通过 / 237 ms），
+没有复现 §140 那次的挂死——但它是偶发，不是已修。
+
+**下一步建议**：**先做 node-semver 的子集**（`satisfies` ＋ `valid`，`includePrerelease` 语义），
+它是 `loadProfileDirectory` / `loadProfile` / `plugin-compatibility.ts`（117 行）/
+`profile-compatibility.ts`（141 行）四块的共同前置，一次能打开 13 次上游执行；范围要卡死
+（只做 dsh 自己用到的范围语法：`^` `~` `>=` `<` `*` 与 `||`），并把 node-semver 的边界
+（`0.x` 的 `^` 行为、预发布只匹配同 version tuple）逐条对。另一条更小、更独立：
+`app-boot` 的 `installFailLoud`（未捕获异常/未处理拒绝的出口，判据是进程退出码 + 打了一行什么）。
+
+---
+
+

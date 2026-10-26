@@ -25,7 +25,18 @@ using System.Text.Json.Nodes;
 /// </remarks>
 public static class JsonConfig
 {
-    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions Indented = new()
+    {
+        WriteIndented = true,
+
+        // **换行必须是 `\n`，不能跟着平台走。** 上游写的是 `JSON.stringify(x, null, 2)`，
+        // 它**只**产出 `\n`；而 `System.Text.Json` 的 `NewLine` 默认是 `Environment.NewLine`，
+        // 在 Windows 上就是 `\r\n`。不写这一行，同一份 profile 清单在 Windows 上写出来
+        // 与在 macOS/Linux 上写出来**字节不同**，版本控制里每次换个机器提交都是一整片改动。
+        // 这是 §141 抓到的既有缺陷（`C180`）：`EntryFileTree` 的 JSON 写回一直带着 CRLF，
+        // 只是没有任何判据读那个换行符。
+        NewLine = "\n",
+    };
 
     private static readonly JsonDocumentOptions ReaderOptions = new()
     {

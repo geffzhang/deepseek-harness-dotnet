@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Boot.AppBoot 的行为测试。上游 `packages/boot/app-boot/tests/profile.spec.ts` 814 行 / 29 条 `it`
+    —— 其中**只有 6 次执行**落在这一片（`resolveProfileDir` 1、`initProfile` 1、
+    manifest round-trip 1、`resolveBundleDir` 2、`composeEntries` 1）。
+
+    ⚠️ 剩下 23 次执行**不在这里**，而且不是"懒得写"：
+      - `loadProfile` / `loadProfileDirectory` 那 13 次要 `evaluatePluginCompatibility`（node-semver）；
+      - `createRuntimeResolution` 那 9 次要 Node 的 ESM/CJS 解析器与实验性的导入钩子；
+      - `removeLinkProjections` 那 3 次要真符号链接（本机没有 `SeCreateSymbolicLinkPrivilege`）。
+    这三块各自有前置条件，写不出来的判据不在这里假装。
+
+    另有 6 条自有：`DropRetiredBundles` / `NormalizeShippedProfile` / `BundlePatchFiles` 三处
+    上游只通过 `loadProfile` 间接覆盖，本仓把它们直接暴露出来单独判（比上游更容易弄红）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Boot.AppBoot.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Boot.AppBoot\Dsh.Boot.AppBoot.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Config\Dsh.Config.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Loader\Dsh.Loader.csproj" />
+  </ItemGroup>
+
+</Project>
