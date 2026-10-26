@@ -165,7 +165,17 @@ internal static class MessageJson
 
         // `plugin:<name>` 是本仓迁移产出的合法 v4 形状（`V3ToV4/Sources.cs`），必须能写回。
         PluginMessageSource plugin => SessionJson.Object(
-            ("kind", new SessionJsonString(plugin.Kind))),
+            [("kind", new SessionJsonString(plugin.Kind)), .. FormEntries(plugin.Form)]),
+
+        RuntimeContextMessageSource runtime => SessionJson.Object(
+            [("kind", new SessionJsonString(runtime.Kind)), .. FormEntries(runtime.Form)]),
+
+        // 不透明的来源**原样写回**：解析它自己那段文本，不重新拼字段。
+        // 重新拼就意味着"本仓少认识的键会被悄悄丢掉"，而那正是 `OpaqueMessageSource` 要避免的。
+        OpaqueMessageSource opaque => SessionJsonText.Parse(opaque.RawJson) is SessionJsonObject preserved
+            ? preserved
+            : throw new SessionFormatException(
+                $"opaque message source \"{opaque.Kind}\" must be a JSON object"),
 
         ToolMessageSource tool => SessionJson.Object(
             ("kind", new SessionJsonString(tool.Kind)),
@@ -184,6 +194,42 @@ internal static class MessageJson
 
         _ => throw new NotSupportedException(
             $"message source kind \"{source.Kind}\" is not bridged (B3.1h1c/C153); refusing to write a half-encoded row"),
+    };
+
+    /// <summary>把 <c>form</c> 与它要求的字段摊成"排在 <c>kind</c> 之后"的键值对。</summary>
+    /// <param name="form">声明的 form；<see langword="null"/> 时返回空。</param>
+    /// <returns>要追加的条目，顺序即写出顺序。</returns>
+    /// <exception cref="NotSupportedException">出现了本层不认识的 form 子类。</exception>
+    /// <remarks>
+    /// <b>顺序是判据的一部分。</b> 往返（编码再解码）要逐字节相等，所以 <c>form</c> 必须
+    /// 紧跟 <c>kind</c>、<c>sections</c>/<c>summary</c> 跟在 <c>form</c> 后面——与上游生产者
+    /// 构造对象的顺序一致，也与 v0/v1 校验器里 `["kind","form","sections"]` 的白名单顺序一致。
+    /// </remarks>
+    private static (string Key, SessionJsonValue Value)[] FormEntries(MessageSourceForm? form) => form switch
+    {
+        null => [],
+
+        InstructionsMessageSourceForm => [("form", new SessionJsonString("instructions"))],
+        CatalogMessageSourceForm => [("form", new SessionJsonString("catalog"))],
+        RelayMessageSourceForm => [("form", new SessionJsonString("relay"))],
+        RecallMessageSourceForm => [("form", new SessionJsonString("recall"))],
+
+        SnapshotMessageSourceForm snapshot =>
+        [
+            ("form", new SessionJsonString("snapshot")),
+            ("sections", SessionJson.Array([.. snapshot.Sections.Select(section => (SessionJsonValue)SessionJson.Object(
+                ("name", new SessionJsonString(section.Name)),
+                ("text", new SessionJsonString(section.Text))))])),
+        ],
+
+        NoticeMessageSourceForm notice =>
+        [
+            ("form", new SessionJsonString("notice")),
+            ("summary", new SessionJsonString(notice.Summary)),
+        ],
+
+        _ => throw new NotSupportedException(
+            $"context form \"{form.Kind}\" is not bridged; refusing to write a half-encoded row"),
     };
 
     /// <summary>编一张持久位图引用。</summary>

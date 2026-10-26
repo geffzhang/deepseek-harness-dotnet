@@ -11,7 +11,7 @@
 | 96 | 0 | `Dsh.Ai.ChatClient.Tests` |
 | 221 | 0 | `Dsh.Ai.DeepSeek.Tests` |
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
-| 227 | 0 | `Dsh.Ai.Tests` |
+| 231 | 0 | `Dsh.Ai.Tests` |
 | 58 | 0 | `Dsh.Config.Tests` |
 | 54 | 0 | `Dsh.Cordis.Tests` |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
@@ -19,23 +19,29 @@
 | 72 | 0 | `Dsh.Loader.Tests` |
 | 71 | 0 | `Dsh.Schema.Tests` |
 | 22 | 0 | `Dsh.Scope.Tests` |
-| 53 | 0 | `Dsh.Session.Format.Catalog.Tests` |
+| 54 | 0 | `Dsh.Session.Format.Catalog.Tests` |
 | 69 | 0 | `Dsh.Session.Format.Tests` |
 | 58 | 0 | `Dsh.Session.Format.V0ToV1.Tests` |
 | 60 | 0 | `Dsh.Session.Format.V1ToV2.Tests` |
 | 483 | 0 | `Dsh.Session.Format.V2ToV3.Tests` |
 | 423 | 0 | `Dsh.Session.Format.V3ToV4.Tests` |
-| 149 | 0 | `Dsh.Session.Json.Tests` |
+| 163 | 0 | `Dsh.Session.Json.Tests` |
 | 374 | 0 | `Dsh.Session.Persistence.Jsonl.Tests` |
 | 20 | 0 | `Dsh.Session.Persistence.Tests` |
-| 307 | 0 | `Dsh.Session.Tests` |
+| 308 | 0 | `Dsh.Session.Tests` |
 | — | — | `Dsh.TestSupport.SessionFormatFixtures`（非测试工程，无汇总行） |
 | — | — | `Dsh.TestSupport.LeaseHolder`（非测试工程：跨进程 e2e 的持锁夹具，§130） |
 | 7 | 0 | `Dsh.TestSupport.SessionSnapshot` |
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：23 个测试工程，**3174 通过 / 0 跳过 / 0 失败**。
+**合计**：23 个测试工程，**3194 通过 / 0 跳过 / 0 失败**。
+
+记录时间：2026-10-26（第 10 次刷新）。相对第 9 次：`Ai` 227→231（`ContextSummaryTests` 4 条）、
+`Session` 307→308（`sections` 脱钩 1 条）、`Json` 149→163（`form` 面 14 条）、`Catalog` 53→54。
+**第 10 次是一次完整重跑**：23 个工程全部 `--no-build` 串行跑过（合计 **3189**）；随后 `Dsh.Ai` 又加了
+`ContextSummaries.Bound` 与 `DetachSource` 的 sections 脱钩（+4 与 +1），重建后单独复跑
+`Ai` 231 / `Session` 308 / `Json` 163 / `Catalog` 54 / `Jsonl` 374 五项全绿，**3189 + 5 = 3194**。
 
 记录时间：2026-10-26（第 9 次刷新）。相对第 8 次：**只动一个工程**——`Catalog` 49→53
 （§131 两条差集用例 + 两条 tripwire），其余 22 个工程未重跑（本次改动只有

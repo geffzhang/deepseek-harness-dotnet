@@ -170,15 +170,10 @@ public sealed class CorpusTests
                     }
 
                     consistent++;
-                    // 这条断言的是**迁移出来的值**，所以用已发布校验（上游迁移子套件同样用
-                    // `restoreTransformedCurrent`）。活会话重建（`Current`）读不了这些语料：
-                    // 它们带 `runtime-context` / `ptc-mode` 这类消息来源，本仓的桥还没移植
-                    // `form` 面与插件自定义 kind（`C169`）。§131 之前这里写 `Current` 却从来没
-                    // 跑过重建——目录的两个位置参数接反了。
                     var restore = ChildrenCatalog.Create(children.Select(child => (SessionJsonValue)V4.ChildSource(child)).ToArray())
                         .CreateRestore(
                             V4.Physical(parent.Header),
-                            new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Transformed));
+                            new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Current));
                     foreach (var @event in parent.Events)
                     {
                         restore.DecodeRow(ReleasedV3SessionFormatCodec.Instance.EncodeEvent(@event));
@@ -307,10 +302,9 @@ public sealed class CorpusTests
                     var sources = children.Select(child => (SessionJsonValue)V4.ChildSource(
                         child,
                         CatalogCreatedAt(parent, child) ?? child.Header.CreatedAt)).ToArray();
-                    // 同上：断言的是对齐之后的**值**，不是"活会话能不能接纳"（`C169`）。
                     var restore = ChildrenCatalog.Create(sources).CreateRestore(
                         V4.Physical(parent.Header),
-                        new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Transformed));
+                        new SessionFormatRestoreOptions(SessionFormatRecovery.Strict, SessionFormatValidation.Current));
                     foreach (var @event in parent.Events)
                     {
                         restore.DecodeRow(ReleasedV3SessionFormatCodec.Instance.EncodeEvent(@event));
@@ -393,7 +387,7 @@ public sealed class CorpusTests
         {
             // 上游 `restoreFixture` 会给**缺 seq/time 的行补默认值**（`seq: record.seq ?? 序号, time: record.time ?? 0`）：
             // 快照语料里有的行确实不写这两个字段，语料本身是合法的。
-            var row = SessionJsonText.Parse(lines[index]);
+            var row = NormalizeRequestHeader(SessionJsonText.Parse(lines[index]));
             if (row is SessionJsonObject fields)
             {
                 if (!fields.ContainsKey("seq"))
@@ -413,9 +407,54 @@ public sealed class CorpusTests
         return restore.Finish();
     }
 
-    private static string FixturesRoot()
+    /// <summary>上游 `restoreFixture` 对 <c>request/header</c> 的两条规范化。</summary>
+    /// <param name="row">一行语料。</param>
+    /// <returns>规范化之后的行。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>语料里的工具表是**占位符**，不是数据。</b> 快照为了脱敏把工具表写成字符串
+    /// <c>"{{tools}}"</c>；上游遇到它就**删掉整个键**（`corpus.spec.ts:21`），
+    /// 遇到"名字数组"那种更老的形状则补成 v4 的 schema 对象。
+    /// </para>
+    /// <para>
+    /// <b>这一步以前被漏了，没红是因为 `validation: 'current'` 从没跑到重建</b>（§131 的接线接反）。
+    /// 漏掉的后果很具体：请求头里躺着 `"tools": "{{tools}}"`，`RequestReader` 报
+    /// <c>request header tools must be an array</c>——**语料不合规，不是产品不认**。
+    /// </para>
+    /// </remarks>
+    private static SessionJsonValue NormalizeRequestHeader(SessionJsonValue row)
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        if (row is not SessionJsonObject record
+            || record.Get("type") is not SessionJsonString { Value: "request/header" }
+            || record.Get("data") is not SessionJsonObject data
+            || data.Get("header") is not SessionJsonObject header)
+        {
+            return row;
+        }
+
+        SessionJsonObject patched;
+        if (header.Get("tools") is SessionJsonString { Value: "{{tools}}" })
+        {
+            patched = new SessionJsonObject(header.Entries.Where(entry => entry.Key != "tools"));
+        }
+        else if (header.Get("tools") is SessionJsonArray tools
+            && tools.Items.All(item => item is SessionJsonString))
+        {
+            patched = header.With("tools", SessionJson.Array([.. tools.Items.Select(name => (SessionJsonValue)SessionJson.Object(
+                ("name", name),
+                ("description", V4.Str(string.Empty)),
+                ("parameters", SessionJson.Object())))]));
+        }
+        else
+        {
+            return row;
+        }
+
+        return record.With("data", data.With("header", patched));
+    }
+
+    private static string FixturesRoot()
+    {        var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Dsh.slnx")))
         {
             directory = directory.Parent;

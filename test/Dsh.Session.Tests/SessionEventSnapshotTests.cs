@@ -52,6 +52,31 @@ public sealed class SessionEventSnapshotTests
         Assert.Equal("a", Assert.IsType<TextBlock>(Assert.Single(logged.Message.Content)).Text);
     }
 
+    /// <summary>`form: snapshot` 的 sections 也是调用方列表——`ContextFormed` 面同样要脱钩。</summary>
+    /// <remarks>
+    /// 这一条是 `C115` 那一族的**第四次**：容器换了、容器里装着列表的地方没换。
+    /// 现场是 `RuntimeContextMessageSource` 的 `SnapshotMessageSourceForm.Sections`——
+    /// 它不像 `content` 那样一眼可见（它藏在来源里），所以更容易漏。
+    /// </remarks>
+    [Fact]
+    public void MutatingTheCallersSnapshotSectionsAfterAppendDoesNotChangeTheLog()
+    {
+        var session = NewSession("detach-sections");
+        var sections = new List<ContextSnapshotSection> { new("time", "2026-10-26") };
+        var message = Messages.CreateUserMessage(
+            [new TextBlock("ctx")],
+            new RuntimeContextMessageSource { Form = new SnapshotMessageSourceForm(sections) });
+
+        session.Append(new UserMessageEvent(message) { SurfaceOp = SurfaceOp.Append });
+
+        sections.Add(new ContextSnapshotSection("cwd", "/later"));
+
+        var logged = Assert.IsType<UserMessageEvent>(session.SnapshotEvents()[^1]);
+        var form = Assert.IsType<SnapshotMessageSourceForm>(
+            Assert.IsType<RuntimeContextMessageSource>(logged.Message.Source).Form);
+        Assert.Equal("time", Assert.Single(form.Sections).Name);
+    }
+
     [Fact]
     public void MutatingTheCallersMetaTreeAfterAppendDoesNotChangeTheLog()
     {

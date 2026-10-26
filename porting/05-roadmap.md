@@ -10838,3 +10838,117 @@ System.NotSupportedException : message source kind "ptc-mode" is not bridged (C1
 （`imageOffloadProjection`，依赖未移植的 `dsh-compaction-image-offload`）。
 
 ---
+## §132 消息来源的 `form` 面与开放 kind：桥从"只认五个"改成"认得就建模、认不得就原样留着"（`C169` 收口）
+
+### 一、为什么必须动这一层
+
+§131 修好目录接线之后，六份 v0/v1/v2 语料 + PTC 链式夹具立刻报
+`message source kind "runtime-context"/"ptc-mode" is not bridged`。
+继续"拒"下去意味着**迁移语料一份都读不回来**，而 `RestoreCurrent` 也永远只能看着格式层干活。
+所以这不是"多加两个 kind"，是**换一条政策**。
+
+### 二、读了一遍上游才看清的事：`MessageSourceMap` 是开放的
+
+`interface MessageSourceMap { user, model, tool, 'system-prompt' }` 只是**基础映射表**。
+二十来个包各自 `declare module '@deepseek-ai/dsh-llm' { interface MessageSourceMap { … } }`
+往里加私有 kind：
+
+| 包 | kind |
+|---|---|
+| `core/agent-loop` | `runtime-context` |
+| `core/tools` / `ptc` | `tool-call` / `ptc-mode` |
+| `context/agent-instructions` | `agent-instructions` |
+| `context/session-reference` | `session-reference` |
+| `goal/goal` | `goal` |
+| `experimental/webhook` | `webhook` |
+| … | 还有十来个 |
+
+所以"核心只产出四种来源"这句话**只对基础表成立**；`runtime-context` 是核心自己产出的。
+逐个建成封闭子类不可能（那要移植二十个包），而把字段丢掉等于抹掉"这条日志带过什么"。
+
+### 三、政策：两条轴分开处理
+
+- **`kind` 与 `form` 是两个判别面，都精确解析。** `form` 是上游的 `ContextFormed` mixin，
+  六个形态：`instructions` / `catalog` / `snapshot`(带 `sections`) / `notice`(带 `summary`) /
+  `relay` / `recall`。`fields` 才是不解释的部分。
+- **建模的**：`runtime-context`（核心 kind，`form` 面齐全）、`plugin:<name>`（迁移自己产出的）。
+- **不透明的**：其余一律 `OpaqueMessageSource(kind, rawJson)`——**整段原样留着**，写回时原样交出去。
+
+**"不透明"不等于"什么都认"。** 字段一个都不解释，但一个字节都不丢；判据因此从"抛不抛"
+变成**"往返之后字节相等"**。半懂指的是"读了一半、剩下的扔了"，这里没有这个动作。
+
+### 四、`form` 为什么不在基础类上
+
+上游把 `ContextFormed` 只混进声明了它的来源类型。本仓照做：`Form` 只出现在
+`PluginMessageSource` / `RuntimeContextMessageSource` / `OpaqueMessageSource` 上。
+理由具体到两个类型：`UserMessageSource` 与 `SystemPromptMessageSource` 是**无字段单例**，
+给基础类加一个 `init` 字段，"唯一实例"就不再成立（`with { Form = … }` 会造出第二个）。
+
+代价是"对任意来源取 form"不再是一次属性访问，于是有一个集中判别：
+
+```csharp
+MessageSources.FormOf(source) => source switch {
+    PluginMessageSource p => p.Form, RuntimeContextMessageSource r => r.Form,
+    OpaqueMessageSource o => o.Form, _ => null };
+```
+
+⚠️ 这里踩了一次 C# 语法：`public override X? Form { get; init; }` **不成立**——
+重写不能给 get-only 的基成员添一个 `init` 访问器（`CS0546`）。把 `init` 放到基类又会
+放开那两个单例。这也是"`Form` 只在子类上"的第二个理由。
+
+### 五、写出的顺序就是判据
+
+`EncodeSource` 现在按 `kind` → `form` → (`sections` | `summary`) 的顺序写出，与上游生产者
+构造对象的顺序、以及 v0/v1 校验器里 `["kind","form","sections"]` 的白名单顺序一致。
+往返（编码再解码）要逐字节相等，顺序差一格就不等——所以这一条有判据兜着，不是靠自觉。
+
+`OpaqueMessageSource` 的写回是**解析它自己那段文本**，不重新拼字段：
+重拼就意味着"本仓少认识的键会被悄悄丢掉"。
+
+### 六、顺手补上的两处
+
+1. **`ContextSummaries.Bound`**（上游 `CONTEXT_SUMMARY_MAX_CHARS` / `boundContextSummary`）：
+   120 码元上限，超出时**省略号占掉最后一个位置**（`slice(0, 119) + '…'`）。
+   口径按 UTF-16 码元，所以**截断点可能落在代理对中间**，本仓照抄这个口径——
+   这条字符串要落盘，与上游逐字节可比比"好看"重要。
+   ⚠️ 写这条用例时第一版期望值算错了（把切点写在两码元字符前面，切不出孤立代理），
+   按码元数重新数才对——**期望值不许按直觉写**，这一族已经记过很多次了。
+2. **`C115` 那一族的第四次**：`SnapshotMessageSourceForm.Sections` 是**调用方给的列表**，
+   而 `Message.Detach()` 只换了 `Content` 和 `ReplayState.Blocks`。补进 `DetachSource`：
+   两个带 `snapshot` form 的来源各自 `with { Form = new([.. Sections]) }`。
+   这一处尤其容易漏——它藏在来源里，不像 `content` 那样一眼看见。
+
+### 七、判据与变异
+
+| 判据 | 落点 |
+|---|---|
+| 六个 form 往返**逐字节**相等 | `MessageSourceFormTests.RoundTripsEveryContextFormByteForByte`（6 条） |
+| `sections`/`summary` 该在不在 | 四条：snapshot 缺 sections、notice 缺 summary、非 snapshot 带 sections、非 notice 带 summary |
+| `form` 词汇表是闭的 | `RejectsAnUnknownForm` |
+| 基础四种来源不许带 form | `RejectsAFormOnASourceThatCannotCarryOne` |
+| 不透明来源**一个字段都不丢** | `MessageSourceBridgeTests.PreservesAnUnmodelledSourceVerbatim`（往返字节） |
+| 不透明来源也能读出 `form` | `ReadsTheFormOutOfAnUnmodelledSource` |
+| 活会话重建能读这两类来源 | `SourceBridgeRebuildTests`（`runtime-context` / `ptc-mode`，**两侧都断**：格式层放行 + `Current` 放行） |
+| 六份迁移语料**真的**跑重建 | `CorpusTests` 两处 + `CatalogChainTests` 的 PTC 用例 0/1/2 已从 `Transformed` 翻回 `Current` |
+
+| 变异 | 结果 |
+|---|---|
+| 去掉不透明分支（未知 kind 仍拒） | **8 红**（Catalog 6 + Json 2） |
+| `snapshot` 写出时丢掉 `sections` | 1 红（往返字节那条；读侧那条仍绿——输入里还有 sections，正是"只判读"会漏的方向） |
+| `DetachSource` 去掉 sections 脱钩 | 1 红（`MutatingTheCallersSnapshotSectionsAfterAppendDoesNotChangeTheLog`） |
+
+### 八、还漏了一个夹具步骤（不是产品问题）
+
+`CorpusTests` 的加载器只补 `seq`/`time`，漏了上游 `restoreFixture` 的另一段：
+`request/header` 里 `tools: "{{tools}}"` 是**脱敏占位符**，上游遇到它就**删掉整个键**；
+更老的"名字数组"形状则补成 v4 的 schema 对象。补上之后语料才合规——
+之前报 `request header tools must be an array` 是**语料不合规**，不是产品不认。
+又一次：**漏掉的这一步之所以一直没被需要，是因为 `Current` 从没跑过。**
+
+### 九、状态
+
+`Ai.Tests` **227 → 231**、`Session.Tests` **307 → 308**、`Json.Tests` **149 → 163**、
+`Catalog.Tests` **49 → 54**；23 个测试工程 **3194 通过 / 0 跳过 / 0 失败**（逐工程串行实测）；
+`dotnet build Dsh.slnx` 0 警告 0 错误。`C169` 改 `resolved`；`C153` 的政策随之收窄（decision 已更新）。
+
+---

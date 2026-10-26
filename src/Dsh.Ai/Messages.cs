@@ -27,15 +27,103 @@ public static class MessageRoles
 /// 认不出的 <c>kind</c> 就是本层不认识的子类，消费方用 <c>is</c> 判断。
 /// </para>
 /// <para>
-/// <c>kind</c> 回答"谁产出的"，不是"这是什么内容"。后者（上游的 <c>form</c>）在本批不做——
-/// 它的消费者是 B3 的通知消息，届时再加（见 <c>05-roadmap.md</c> §15）。
+/// <c>kind</c> 回答"谁产出的"，<c>form</c> 回答"这是哪一类内容"——**两条轴独立**：
+/// 多个生产者共用一个 <c>form</c>，一个生产者在一次会话里也可能产多个 <c>form</c>。
+/// 上游把 <c>form</c> 作为 mixin（<c>ContextFormed</c>）只混进声明了它的来源类型；
+/// 本仓同样用"按类型决定"而不是"基础类上一个字段"——<see cref="UserMessageSource"/> 与
+/// <see cref="SystemPromptMessageSource"/> 是**无字段单例**，给它们开口子会破坏那个不变量。
+/// 所以 <c>Form</c> 只出现在**声明了它**的子类上，要"对任意来源取 form"用
+/// <see cref="MessageSources.FormOf"/>——那是个 <c>switch</c>，不认识就是 <see langword="null"/>。
 /// </para>
+/// </remarks>
 /// </remarks>
 public abstract record MessageSource
 {
     /// <summary>来源的 <c>kind</c> 标签（线上的判别字段）。</summary>
     public abstract string Kind { get; }
+
 }
+
+/// <summary>生产者声明的 <c>form</c>：内容**是**什么，与"谁产出的"（<c>kind</c>）正交。</summary>
+/// <remarks>
+/// <para>
+/// <b>词汇是语义的，不是视觉的。</b> 一个值说明"这段内容是一份文件的说明"还是"一份可用项清单"，
+/// 展示方式由消费方自己决定。所以这里没有 "card"/"banner" 这类形状名。
+/// </para>
+/// <para>
+/// <b>按 <c>form</c> 判别，于是"选了一个 form 却给不出它要的字段"在类型上就不成立</b>：
+/// <c>snapshot</c> 必须带 <c>sections</c>、<c>notice</c> 必须带 <c>summary</c>——
+/// 这两个是构造参数，其余四个是无字段单例。不声明 <c>form</c> 仍然合法（<see langword="null"/>），
+/// 那是文档写明的默认。
+/// </para>
+/// </remarks>
+public abstract record MessageSourceForm
+{
+    /// <summary>线上的判别字段值。</summary>
+    public abstract string Kind { get; }
+}
+
+/// <summary>一份文件的说明（上游 <c>form: 'instructions'</c>）。</summary>
+public sealed record InstructionsMessageSourceForm : MessageSourceForm
+{
+    /// <summary>唯一实例。</summary>
+    public static readonly InstructionsMessageSourceForm Instance = new();
+
+    /// <inheritdoc />
+    public override string Kind => "instructions";
+}
+
+/// <summary>一份可用项清单（上游 <c>form: 'catalog'</c>）。</summary>
+public sealed record CatalogMessageSourceForm : MessageSourceForm
+{
+    /// <summary>唯一实例。</summary>
+    public static readonly CatalogMessageSourceForm Instance = new();
+
+    /// <inheritdoc />
+    public override string Kind => "catalog";
+}
+
+/// <summary>一次动态上下文快照（上游 <c>form: 'snapshot'</c>）。</summary>
+/// <param name="Sections">这次快照按顺序装配的具名贡献。</param>
+public sealed record SnapshotMessageSourceForm(IReadOnlyList<ContextSnapshotSection> Sections)
+    : MessageSourceForm
+{
+    /// <inheritdoc />
+    public override string Kind => "snapshot";
+}
+
+/// <summary>一行说明"刚刚发生了什么"（上游 <c>form: 'notice'</c>）。</summary>
+/// <param name="Summary">不展开这一行也能读懂的那句话。</param>
+public sealed record NoticeMessageSourceForm(string Summary) : MessageSourceForm
+{
+    /// <inheritdoc />
+    public override string Kind => "notice";
+}
+
+/// <summary>从别的会话转发过来的内容（上游 <c>form: 'relay'</c>）。</summary>
+public sealed record RelayMessageSourceForm : MessageSourceForm
+{
+    /// <summary>唯一实例。</summary>
+    public static readonly RelayMessageSourceForm Instance = new();
+
+    /// <inheritdoc />
+    public override string Kind => "relay";
+}
+
+/// <summary>召回的历史内容（上游 <c>form: 'recall'</c>）。</summary>
+public sealed record RecallMessageSourceForm : MessageSourceForm
+{
+    /// <summary>唯一实例。</summary>
+    public static readonly RecallMessageSourceForm Instance = new();
+
+    /// <inheritdoc />
+    public override string Kind => "recall";
+}
+
+/// <summary>一次快照里的一个具名贡献。</summary>
+/// <param name="Name">贡献方（子系统）的名字。</param>
+/// <param name="Text">那个贡献面朝向模型的文本，**就是装配时的原样**。</param>
+public sealed record ContextSnapshotSection(string Name, string Text);
 
 /// <summary>用户产出的消息来源。</summary>
 public sealed record UserMessageSource : MessageSource
@@ -101,6 +189,58 @@ public sealed record PluginMessageSource(string Plugin) : MessageSource
 
     /// <inheritdoc />
     public override string Kind => KindPrefix + Plugin;
+
+    /// <summary>生产者声明的内容类别；没声明时为 <see langword="null"/>。</summary>
+    public MessageSourceForm? Form { get; init; }
+}
+
+/// <summary>系统提示词插件产出的**动态运行时上下文快照**来源（上游 <c>runtime-context</c>）。</summary>
+/// <remarks>
+/// <b>这是核心自己产出的 kind，不是插件 kind。</b> 上游 <c>agent-loop/runtime-context.ts</c>
+/// 用 <c>declare module</c> 把它混进 <c>MessageSourceMap</c>，所以"核心只产出四种来源"
+/// 的判断不成立——<see cref="UserMessageSource"/> 之类的四个只是**基础映射表**的成员。
+/// 没有这个子类，凡带运行时上下文的迁移产物都读不回来（`C169`）。
+/// </remarks>
+public sealed record RuntimeContextMessageSource : MessageSource
+{
+    /// <summary>线上的判别字段值。</summary>
+    public const string KindValue = "runtime-context";
+
+    /// <inheritdoc />
+    public override string Kind => KindValue;
+
+    /// <summary>声明的内容类别；不声明也合法（上游 <c>form?: never</c> 那一支）。</summary>
+    public MessageSourceForm? Form { get; init; }
+}
+
+/// <summary>本仓**不建模**的来源：保留原始 JSON 文本，只读不再解读。</summary>
+/// <param name="SourceKind">线上的判别字段值。</param>
+/// <param name="RawJson">这个来源对象的原始 JSON 文本（含 <c>kind</c> 本身）。</param>
+/// <remarks>
+/// <para>
+/// <b>为什么"不透明"不等于"忽略"。</b> 上游 <c>MessageSourceMap</c> 是开放接口，二十来个包
+/// 各自声明私有 kind（<c>ptc-mode</c>、<c>goal</c>、<c>webhook</c>…）。本仓把它们逐个建成
+/// 封闭子类是不可能的；而**丢掉这个对象的字段**等于抹掉"这条日志曾经带过什么"。
+/// 折中是：**整段原样留着**，只解析出 <c>kind</c> 与 <c>form</c> 两个判别面。
+/// </para>
+/// <para>
+/// <b>为什么存文本而不是 JSON 值。</b> <see cref="MessageSource"/> 在 <c>Dsh.Ai</c>，
+/// 而 <c>SessionJsonValue</c> 在 <c>Dsh.Session.Format</c>——依赖方向不允许引过来。
+/// 存文本是**无损**的（写回时原样解析），也没有把"这是不是一棵合法 JSON 树"的判据搬进本层。
+/// </para>
+/// <para>
+/// <b>写回是允许的，而且必须允许。</b> 迁移与往返都会重编码旧行；拒写会让"读过一份带插件来源的
+/// 日志"变成"这份日志再也写不回去"。写回时把 <see cref="RawJson"/> 解析成 JSON 值即可——
+/// 不重新拼字段，所以不会因为本仓少认识一个键而丢字节。
+/// </para>
+/// </remarks>
+public sealed record OpaqueMessageSource(string SourceKind, string RawJson) : MessageSource
+{
+    /// <inheritdoc />
+    public override string Kind => SourceKind;
+
+    /// <summary>从这个对象里读出的 <c>form</c>；没有则为 <see langword="null"/>。</summary>
+    public MessageSourceForm? Form { get; init; }
 }
 
 /// <summary>一次请求里可以出现的消息形状（持久消息，或只用于本次请求的用户输入）。</summary>
@@ -230,8 +370,20 @@ public abstract record Message : IRequestMessage
                 Blocks = envelope.Blocks is null ? null : [.. envelope.Blocks],
             },
         },
+
+        // `snapshot` 的 sections 是**调用方给的列表**：不换一份，调用方事后 Add 一条，
+        // 日志里那张快照就跟着变（`C115` 那一族，第四次出现）。
+        PluginMessageSource { Form: SnapshotMessageSourceForm form } plugin =>
+            plugin with { Form = CopySections(form) },
+
+        RuntimeContextMessageSource { Form: SnapshotMessageSourceForm form } runtime =>
+            runtime with { Form = CopySections(form) },
+
         _ => source,
     };
+
+    private static SnapshotMessageSourceForm CopySections(SnapshotMessageSourceForm form) =>
+        new([.. form.Sections]);
 }
 
 /// <summary>承载渲染后系统提示词的系统角色消息；空内容表示"不发系统提示词"。</summary>
@@ -417,4 +569,61 @@ public static class Messages
         IReadOnlyList<ContentBlock> content,
         bool isError) =>
         new(NewMessageId(), content, toolCallId, isError);
+}
+
+/// <summary><c>notice</c> 那句话的长度上限与截断规则（上游 <c>CONTEXT_SUMMARY_MAX_CHARS</c> / <c>boundContextSummary</c>）。</summary>
+/// <remarks>
+/// <para>
+/// <b>上限存在的原因：输入是调用方文本。</b> 任务标签、目标描述、工具参数都可能有任意长度，
+/// 而这一行要落进**持久日志**、并且不展开就能读。
+/// </para>
+/// <para>
+/// <b>长度按 UTF-16 码元算，截断点可能落在代理对中间。</b> 上游是 JS，<c>summary.length</c> 就是码元数，
+/// <c>slice</c> 也可能切出孤立代理——本仓**照抄这个口径**，不"修好"它：这条字符串最终要写进日志，
+/// 而日志要与上游逐字节可比。截断点落在代理对中间时得到孤立代理，序列化之后是 <c>\udXXX</c> 转义，
+/// 这正是上游会写出的字节。要"更好看"就得同时改两侧，那是另一条差异（不是这一层能单方面决定的）。
+/// </para>
+/// </remarks>
+public static class ContextSummaries
+{
+    /// <summary>一句话说明的长度上限（码元）。</summary>
+    public const int SummaryMaxChars = 120;
+
+    /// <summary>把一句话截到上限，超出时用省略号占掉最后一个位置。</summary>
+    /// <param name="summary">生产者写的那句话，长度任意。</param>
+    /// <returns>不超过 <see cref="SummaryMaxChars"/> 个码元的字符串。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="summary"/> 为 <see langword="null"/>。</exception>
+    public static string Bound(string summary)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        return summary.Length <= SummaryMaxChars
+            ? summary
+            : string.Concat(summary.AsSpan(0, SummaryMaxChars - 1), "…");
+    }
+}
+
+/// <summary>来源上"横着看"的读法：本层不认识的来源没有 <c>form</c>。</summary>
+/// <remarks>
+/// <b>为什么需要这个 <c>switch</c>。</b> <c>Form</c> 只声明在真正带 <c>form</c> 的子类上
+/// （上游把 <c>ContextFormed</c> 只混进那些类型），所以"对任意来源取 form"不是一次属性访问，
+/// 而是**按类型判别**——不认识就 <see langword="null"/>，不抛。把它集中在这里，
+/// 免得每个消费方各写一遍 <c>is PluginMessageSource p ? p.Form : …</c>。
+/// </remarks>
+public static class MessageSources
+{
+    /// <summary>取这个来源声明的 <c>form</c>；它本就不带 form 或没声明时返回 <see langword="null"/>。</summary>
+    /// <param name="source">来源。</param>
+    /// <returns>声明的 form，或 <see langword="null"/>。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> 为 <see langword="null"/>。</exception>
+    public static MessageSourceForm? FormOf(MessageSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return source switch
+        {
+            PluginMessageSource plugin => plugin.Form,
+            RuntimeContextMessageSource runtime => runtime.Form,
+            OpaqueMessageSource opaque => opaque.Form,
+            _ => null,
+        };
+    }
 }

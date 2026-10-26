@@ -226,11 +226,19 @@ internal static class MessageReader
         var kind = SessionJsonRead.Text(
             SessionJsonRead.Required(declared, "kind", subject + " message source"),
             subject + " message source kind");
+        var form = ReadForm(declared, subject);
 
         return kind switch
         {
-            Kinds.User => UserMessageSource.Instance,
-            Kinds.SystemPrompt => SystemPromptMessageSource.Instance,
+            Kinds.User => form is null
+                ? UserMessageSource.Instance
+                : throw new SessionFormatException(
+                    $"{subject} user message source cannot carry a form"),
+
+            Kinds.SystemPrompt => form is null
+                ? SystemPromptMessageSource.Instance
+                : throw new SessionFormatException(
+                    $"{subject} system-prompt message source cannot carry a form"),
 
             Kinds.Tool => new ToolMessageSource(new ToolCallId(
                 SessionJsonRead.Text(
@@ -244,13 +252,87 @@ internal static class MessageReader
                     ? SessionJsonRead.ToClr(replayState)
                     : null),
 
+            // **核心自己产出的 kind**（上游 `agent-loop/runtime-context.ts` 用 `declare module`
+            // 混进 MessageSourceMap）。它的字段面就是 `form` + 该 form 要的字段，没有别的。
+            RuntimeContextMessageSource.KindValue => new RuntimeContextMessageSource { Form = form },
+
             // **本仓自己会产出的形状**（v4 的 `plugin:<name>`）：剥前缀造子类，不是"外来 kind"。
             _ when kind.StartsWith(PluginMessageSource.KindPrefix, StringComparison.Ordinal) =>
-                new PluginMessageSource(kind[PluginMessageSource.KindPrefix.Length..]),
+                new PluginMessageSource(kind[PluginMessageSource.KindPrefix.Length..]) { Form = form },
 
-            _ => throw new NotSupportedException(
-                $"message source kind \"{kind}\" is not bridged (C153); refusing to read a half-understood row"),
+            // 上游 MessageSourceMap 是**开放**接口，二十来个包各自声明私有 kind。本仓不逐个建模，
+            // 但也不丢：整段对象原样留着（见 `OpaqueMessageSource`）。`kind` 与 `form` 仍然精确，
+            // 所以消费方的 `source.Kind == "goal"` 这类判断照样成立。
+            _ => new OpaqueMessageSource(kind, SessionJsonText.Render(declared)) { Form = form },
         };
+    }
+
+    /// <summary>读生产者声明的 <c>form</c> 与它要求的字段。</summary>
+    /// <param name="declared">来源对象。</param>
+    /// <param name="subject">诊断主语。</param>
+    /// <returns>声明的 form；没有声明时为 <see langword="null"/>。</returns>
+    /// <exception cref="SessionFormatException">form 不在词汇表里，或它要的字段缺失/多余。</exception>
+    /// <remarks>
+    /// <b><c>sections</c> 与 <c>summary</c> 的"该在不在、不该在却在"在这里判，而不是靠调用方自觉。</b>
+    /// 少了它们，模型就只能表达"这是个 snapshot"却丢掉了那张快照——那正是"半懂的日志"。
+    /// </remarks>
+    private static MessageSourceForm? ReadForm(SessionJsonObject declared, string subject)
+    {
+        if (SessionJsonRead.Optional(declared, "form") is not { } value)
+        {
+            return null;
+        }
+
+        var form = SessionJsonRead.Text(value, subject + " message source form");
+        var sections = SessionJsonRead.Present(declared, "sections");
+        var summary = SessionJsonRead.Present(declared, "summary");
+
+        if (form != "snapshot" && sections)
+        {
+            throw new SessionFormatException(
+                $"{subject} message source sections require snapshot form");
+        }
+
+        if (form != "notice" && summary)
+        {
+            throw new SessionFormatException(
+                $"{subject} message source summary requires notice form");
+        }
+
+        return form switch
+        {
+            "instructions" => InstructionsMessageSourceForm.Instance,
+            "catalog" => CatalogMessageSourceForm.Instance,
+            "relay" => RelayMessageSourceForm.Instance,
+            "recall" => RecallMessageSourceForm.Instance,
+            "snapshot" => new SnapshotMessageSourceForm(ReadSections(declared, subject)),
+            "notice" => new NoticeMessageSourceForm(
+                SessionJsonRead.Text(
+                    SessionJsonRead.Required(declared, "summary", subject + " message source"),
+                    subject + " message source summary")),
+            _ => throw new SessionFormatException(
+                $"{subject} message source form \"{form}\" is not a known context form"),
+        };
+    }
+
+    private static IReadOnlyList<ContextSnapshotSection> ReadSections(
+        SessionJsonObject declared,
+        string subject)
+    {
+        var sections = SessionJsonRead.Array(
+            SessionJsonRead.Required(declared, "sections", subject + " message source"),
+            subject + " message source sections");
+        var result = new List<ContextSnapshotSection>(sections.Count);
+        for (var index = 0; index < sections.Count; index++)
+        {
+            var label = $"{subject} message source sections[{index}]";
+            var section = SessionJsonRead.Object(sections[index], label);
+            result.Add(new ContextSnapshotSection(
+                SessionJsonRead.Text(SessionJsonRead.Required(section, "name", label), label + " name"),
+                SessionJsonRead.Text(SessionJsonRead.Required(section, "text", label), label + " text")));
+        }
+
+        return result;
     }
 
     private static ToolAdditionBlock ReadToolAddition(SessionJsonObject source, string subject)
