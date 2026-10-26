@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Boot.Cmdline 的行为测试。上游 `packages/boot/cmdline/tests/cmdline.spec.ts` 371 行 / 20 条。
+
+    ⚠️ **上游有四条用例的判据落在 `!!js` 配置表达式上**（行的 `config: { port: !!js ctx.demoStartup.port ?? 3080 }`
+    在注入就绪后才求值）。本仓 `!!js` 只解析不求值（`C047`，设计不做），所以那四条只剩
+    "动作发布服务 → 另一行通过 inject 看见"这半边——那才是 `parseCmdline` 自己的行为；
+    `!!js` 那半边在 `C047` 里，不在这里假装。
+
+    依赖 `Dsh.Loader` 只为一条集成用例：证明"宿主上下文上提供的服务，行能通过 inject 看见"、
+    以及"在动作里发布的服务，同一次挂载里另一行就能注入到"。不是顺手引的。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Boot.Cmdline.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Boot.Cmdline\Dsh.Boot.Cmdline.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Loader\Dsh.Loader.csproj" />
+  </ItemGroup>
+
+</Project>

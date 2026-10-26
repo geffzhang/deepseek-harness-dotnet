@@ -11,9 +11,8 @@
     语料 `fixtures/args-oracle.jsonl` 由上游 `parseDshArgs` 真跑生成（见该文件的 `_note`）。
 
     刻意不在本片（各有理由）：
-      - `plugin` 子命令（转发 pnpm 参数）：它的 `短名与长名两个帮助选项` 检测与 passthrough 的交互，
-        实测结果与三种读法都不符，需要更多探针才能钉死。登记在 `C170`。
       - `dump-config` 的**输出**（配置树文本）：那是 B4 的下一片（`Dsh.Config` 的消费者）。
+      - 真正 spawn pnpm（`plugin` 分支只产出"该转发什么"，见 §134）。
 
     依赖方向：零依赖。这一层只做字符串分类，不读文件、不认识 profile。
   -->

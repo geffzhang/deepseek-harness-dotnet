@@ -12,6 +12,7 @@
 | 221 | 0 | `Dsh.Ai.DeepSeek.Tests` |
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
 | 231 | 0 | `Dsh.Ai.Tests` |
+| 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
 | 58 | 0 | `Dsh.Config.Tests` |
 | 54 | 0 | `Dsh.Cordis.Tests` |
@@ -36,7 +37,11 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：24 个测试工程，**3642 通过 / 0 跳过 / 0 失败**。
+**合计**：25 个测试工程，**3668 通过 / 0 跳过 / 0 失败**。
+
+记录时间：2026-10-26（第 13 次刷新）。相对第 12 次：**新增一个测试工程** `Dsh.Boot.Cmdline.Tests`（26 条，§135 的 B4.1b `packages/boot/cmdline`），其余 24 个工程条数与第 12 次**逐位一致**。**第 13 次是一次完整重跑**：25 个工程全部 `--no-build` 逐工程串行跑过，`已通过!` 行相加 **3668**、`^失败!` 行 **0** 条、`已跳过:` 相加 **0**（`Dsh.Llm.Tests` 本次批量跑就报 **96**，没有出现残缺汇总）。`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+⚠️ 本次重跑前踩到一个会伪造结论的坑：变异脚本用 `shutil.copy2` 还原源码会**保留旧 mtime**，`.cs` 比 `bin/` 产物还旧 → MSBuild 跳过编译 → "还原后仍红"。凡是用脚本改源码的地方，还原后必须 `os.utime` 或 `touch`。
 
 记录时间：2026-10-26（第 12 次刷新）。相对第 11 次：**新增一个测试工程** `Dsh.Cmdline.Tests`（444 条，§134 的 B4.1a 启动器参数解析），其余 23 个工程条数与第 11 次逐位一致（`Session` 312 / `Ai` 231 / `Json` 163 / `Catalog` 54 / `Jsonl` 374 / `Llm` 96 …）。**第 12 次是一次完整重跑**：24 个工程全部 `--no-build` 逐工程串行跑过，`已通过!` 行相加 **3642**、`失败!` 行 **0** 条、`已跳过:` 相加 **0**（`Dsh.Llm.Tests` 本次单独跑报 **96**，没有出现残缺汇总）。`dotnet build Dsh.slnx` 0 警告 0 错误。
 

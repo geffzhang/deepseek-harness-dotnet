@@ -11176,3 +11176,119 @@ MessageSources.FormOf(source) => source switch {
 B4 仍未完成：`packages/boot/cmdline`（应用侧旗标家族）、`apps/cli` 的接线、以及 loader 的装载面。
 
 ---
+
+## §135 B4.1b `packages/boot/cmdline`：三个自由函数、两条接缝，和一条"没有牙齿"的用例
+
+### 一、这一片是什么
+
+上游 `packages/boot/cmdline/src/index.ts`（239 行）是启动器交给应用的**那一层**：
+`provideCmdline` 把三样事实（内层参数、有界退出请求、启动就绪信号）放到宿主上下文上，
+`parseCmdline` 用应用自己的旗标家族解析它们，`exitOnStdinEnd` 把 stdio 应用的寿命绑到 stdin 的 EOF 上。
+三个都是模块级自由函数，落在 `@deepseek-ai/dsh-cmdline` 包里，**不含任何 profile / Loader / 配置知识**。
+
+C# 没有模块级自由函数，而这三者的共同点正是"都作用在同一组服务上"，所以收在一个静态类 `Cmdline` 里：
+
+| 上游 | 本仓 |
+|---|---|
+| `provideCmdline(ctx, host)` | `Cmdline.Provide(Context, CmdlineHost)` |
+| `parseCmdline(ctx, program: Command)` | `Cmdline.Parse(Context, IAppProgram)` |
+| `exitOnStdinEnd(ctx, label)` | `Cmdline.ExitOnStdinEnd(Context, string)` |
+| `internals = { stdin, stdout, stderr }` | `CmdlineInternals`（三个接缝 ＋ `Schedule`） |
+| `AppStdin` / `AppReady` / `AppExit` / `CmdlineArgs` | `IAppStdin` / `IAppReady` / `AppExit` / `ICmdlineArgs` |
+
+**不做的那一半**：上游注释里"普通行用 `port: !!js ctx.webStartup.port ?? 3080` 读到服务"这条链路，
+在本仓不可移植（`C047`：`!!js` 只解析不求值）。保留的是它的另一半——动作里发布服务、另一行 inject 看见，
+由 `LoaderIntegrationTests` 两条判。
+
+### 二、两条接缝：不是"顺手能测"，是"没有别的入口"
+
+**`stdin` 默认空，是这一层最不显然的决定。** 上游默认 `process.stdin`。.NET 没有等价的"EOF 事件"：
+观察 `Console.OpenStandardInput()` 的结束**必须读它**，而这一层的契约恰恰是"不读、输入属于协议传输"。
+所以 `CmdlineInternals.Stdin` 默认 `null`、由宿主（`apps/cli`，B4 剩余）安装；没装就抛一句能读懂的话。
+给一个"能用"的默认值，症状是**"EOF 永远不来"只在发布版出现**。
+
+**`Schedule` 替代 `queueMicrotask`。** C# 没有对应物，等价的只有"稍后再跑"，而具体是线程池还是别的
+会直接影响"刚绑上就被拆掉"那条竞态的时序。做成接缝之后，`DisposalBeforeTheDeferredCheckWins`
+能把"绑定 → 拆卸 → 再跑那次检查"这个顺序**确定地**摆出来，而不是靠 sleep 赌。
+
+接缝化还让一条判据变强了：上游用 `readableFlowing !== true` 证明"绑定寿命没把流打开"，
+而本仓的 `IAppStdin` 上只有 `ReadableEnded` / `OnceEnd` / `OffEnd` 三样，**类型上读不了**。
+于是判据换成更硬的一条——EOF 之前写进缓冲的字节一个都没少（`TheBindingLeavesBufferedInputForTheTransport`）。
+
+### 三、十条变异：先要修的是脚本，不是产品
+
+这轮变异跑了两遍，第一遍**十条全部 BUILD FAILED，且都报同一行** `Cmdline.cs(147,17) CS8183`。
+原因不是产品：上一轮前台运行时被 SIGTERM 打断，把 M10 的变异留在了工作树里
+（`stdin.OffEnd(OnEnd);` 被换成 `_ = OnEnd;` —— 方法组赋给弃元）。第二遍才是我以为在做的事。
+
+同一个坑还有第二个形态，更阴：`shutil.copy2` **保留 pristine 的旧 mtime**，还原后的 `.cs` 比 `bin/` 里的产物还旧，
+MSBuild 判定"无需重编"，那句 `RESTORE BUILD: ok` **什么都没做**，紧接着的测试跑的是上一次变异的二进制——
+于是"还原后仍复现 M10 的红"看起来像偶发。**变异脚本的三条硬要求**（已落进脚本注释）：
+
+1. 开跑前先建 pristine 快照，**并校验基线全绿**；基线是红的，后面的十条全是零信息；
+2. 还原**整文件复制**，不要"反向字符串替换"（M10 的逆操作就是上面那条 `_ = OnEnd;`）；
+3. 还原后**把 mtime 推到新的**（`os.utime`），否则增量编译让你对着旧二进制判决。
+
+| 变异（改调用点） | 结果 |
+|---|---|
+| M1 快照改成共享引用（不复制） | 1 红：`TheSnapshotIgnoresALaterMutationOfTheHostsList` |
+| M2 快照直接返回裸数组 | 1 红：`TheSnapshotCannotBeMutatedThroughACast` |
+| M3 吞掉非退出异常 | 1 红：`AFailureThatIsNotAnExitRequestIsRethrown` |
+| M4 去掉「要有动作」的前置检查 | 1 红：`AProgramWithoutAnActionIsRefusedBeforeItParsesAnything` |
+| M5 缺服务时不报错、直接返回 | 2 红：`ParseFailsLoudWithoutTheLauncherValues` ＋ 只给参数那一条 |
+| M6 EOF 到了就退、不等启动提交 | 2 红：`ExitWaitsForTheLauncherToCommitStartup` ＋ `ASingleEof…` |
+| M7 不做「已经结束」的延迟检查 | 2 红：`AnAlreadyEndedStreamIsCaughtByTheDeferredCheck` ＋ `DisposalBeforeTheDeferredCheckWins` |
+| M8 拆卸后仍认迟到的 EOF | 1 红：`DisposalBeforeTheDeferredCheckWins` |
+| M9 不挡重复 EOF | **第一轮全绿** → 见下一节；补用例后 2 红 |
+| M10 拆卸时不摘监听器 | 1 红：`EofRequestsExitZeroAndDisposalStopsListening` |
+
+M1/M2 第一轮报的是 `fragment occurs 0 times`——快照类 `CmdlineArgsSnapshot` 在 `CmdlineHost.cs`，不在 `Cmdline.cs`，
+是我把文件名写错了。**这条 `INVALID` 分支本身是上一版缺的闸**：上一版会在"片段找不到"时静默什么都不做，
+然后把它记成"变异没引起红灯"。
+
+### 四、M9 全绿：那条用例在测夹具，不在测产品
+
+`ASingleEofRequestsExitOnlyOnce` 的名字承诺"有的流会连着报两次 EOF，第二次不该再挂就绪回调"。
+但 `FakeStdin.End()` 是**先摘监听器再调**一次——第二次 EOF 根本到不了 `OnEnd`，
+所以把 `ended = true` 改成 `false`（那道闸彻底失效）仍然全绿。
+
+这正是第 24 条教训的又一次现场：**"跑绿"不等于"被判过"**，而这次连"用例名承诺了动作"都没兜住——
+名字承诺的动作**在夹具里就没发生过**。补了两样：
+
+- `FakeStdin.EndTwice()`：同一个监听器连调两次（`once` 是订阅语义，不是"只被调一次"的保证），
+  `ASingleEofRequestsExitOnlyOnce` 改用它；
+- `AnEndAndTheDeferredCheckOnTheSameStreamRegisterOnlyOnce`：**这才是 `ended` 真正挡的那条路**——
+  绑定之前 EOF 就已经发生过（`ReadableEnded` 已真），于是补了一次延迟检查，而 `once('end')` 的监听器
+  也可能同时被调到；两条路都过 `OnEnd`，后到的必须什么都不做，否则一次 EOF 换来两次退出请求。
+
+补完 M9 红在两条上。
+
+### 五、覆盖：20 个上游块、15 块对上、5 条逐条写明理由
+
+上游 `tests/cmdline.spec.ts` 371 行、**20 个 `it`**（`parseCmdline` 8 ／ `provideCmdline` 5 ／ `exitOnStdinEnd` 7）。
+本仓 26 条用例里 16 条与上游一一对应（"快照不可改"那条拆成"改调用方的列表"与"转型也改不动"两条），10 条是本仓自有。
+**没对上的 5 条不是我偷懒，各有确切理由**：
+
+| 上游用例 | 为什么不行 |
+|---|---|
+| `lets a row read the flag value the app resolved` | 靠 `port: !!js ctx.webStartup.port ?? 3080` 这种配置表达式读到服务；`C047`：`!!js` 只解析不求值 |
+| `leaves a row on the value written beside the expression when no flag names one` | 同上（同一个配置表达式家族的"没给旗标"分支） |
+| `recognizes the Loader object form of a provider-service injection` | 同上（`{ inject: … }` 对象形式那一半） |
+| `rethrows a thrown value that is not an object at all` | C# 只能抛 `Exception` 派生类型，**造不出**"抛了个字符串"这种值 |
+| `routes a pre-registered subcommand rejection through the launcher exit request` | 本仓没有子命令树——`IAppProgram` 是接缝，上游 `configureExitAndOutput` 那段递归无处安放（`C173`） |
+
+前三条保留的那一半（动作里发布服务、另一行 inject 看见）由 `LoaderIntegrationTests` 两条判，不是整条丢掉。
+
+### 六、状态
+
+新工程 `test/Dsh.Boot.Cmdline.Tests`：**26 条**（`ParseTests` 9 ／ `ProvideTests` 5 ／ `ExitOnStdinEndTests` 10 ／
+`LoaderIntegrationTests` 2）。全仓 **25 个测试工程 / 3,668 通过 / 0 跳过 / 0 失败**（逐工程串行实测，
+其余 24 个工程条数与第 12 次逐位一致）；`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+新增差异两条：`C172`（stdio 接缝与"可等待 EOF"）、`C173`（`parseCmdline` 的参数换成 `IAppProgram` 接缝）。
+**没有新增 `gap`**——这一层上游有的规则都落了，其中三条落在 `C047` / `C173` 已登记的政策上。
+
+B4 仍未完成：`apps/cli` 的接线（真读 profile、真装载、真 `Environment.Exit`）与 loader 的装载面。
+`CmdlineInternals.Stdin` 的默认值就是留给前者的接口——它必须在那里被装上，否则 stdio 应用永远等不到 EOF。
+
+

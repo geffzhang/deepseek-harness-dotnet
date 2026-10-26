@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L5：启动器交给被启动应用的命令行（05-roadmap.md §135 的 B4.1b）。上游 `packages/boot/cmdline/src/index.ts` 239 行。
+
+    这一层的三件事都是**给应用插件用**的，不是启动器自己用：
+      - `Provide` 把"内层参数 / 有界退出 / 启动就绪"三个事实放到宿主上下文上；
+      - `Parse` 用应用自己的旗标家族解析那段参数，帮助/版本/用法错误一律变成"请求退出"；
+      - `ExitOnStdinEnd` 把 stdin EOF 接到"启动成功之后再有界退出"的链上。
+
+    ⚠️ 与上游最大的一处结构差异：上游的 `parseCmdline(ctx, program: commander#Command)` 拿的是**别人的
+    类型**（commander），本仓禁用 commander，所以中间换成接缝 `IAppProgram`（见 `C172`）。
+    换成接缝之后有两条判据反而**变强**（不是变弱）：输出路由与 stdin 读取
+    "从'调用方应该不这么做'变成'接缝上根本没有那个能力'"。
+
+    依赖方向：只引 `Dsh.Cordis`（三个事实都是 cordis 服务）。不认识 Loader、不认识 profile。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Boot.Cmdline</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+  </ItemGroup>
+
+</Project>
