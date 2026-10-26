@@ -31,12 +31,26 @@ using Dsh.Ai;
 /// 必须显式登记在 <see cref="ImmutableSurfaceTypes"/> 里，否则构造期就报错。
 /// </para>
 /// <para>
-/// <b>仍然共享的三处（如实登记在 <c>C115</c>）：</b>
+/// <b>三个"不透明的 JSON 子树"出口也在这里收口</b>（<c>C115</c> 的最后一面）：
 /// <see cref="ReplayEnvelope.Response"/> / <see cref="ReplayEnvelope.Blocks"/> 的元素、
-/// <see cref="ToolSchema"/> 内部（其 <c>parameters</c> 是 <c>IReadOnlyDictionary</c>）、
-/// 以及 <see cref="AssistantStreamRecord"/> 里的 <see cref="StreamChunk"/>。它们要么静态类型是
-/// <see cref="object"/>、要么由生产者独占构造；逐层复制需要"这是不是一棵 JSON 树"的判据，
-/// 而那层判据在 <c>Dsh.Session.Json</c>（依赖方向不允许本包引用它）。
+/// <see cref="ToolSchema.Parameters"/> 的内部、以及 <see cref="AssistantStreamRecord"/> 里的
+/// <see cref="StreamChunk"/>。三处都用同一个判据——<see cref="JsonSerializable.Capture"/>，
+/// 也就是本层对 <see cref="ToolResultEvent.Meta"/> / <see cref="UnknownSessionEvent.Data"/>
+/// 已经在用的那一个。**不是新写一份**：多一份判据就多一个"哪一份对"的问题。
+/// </para>
+/// <para>
+/// <b>它们此前被记成"判据在 <c>Dsh.Session.Json</c>，依赖方向不允许"——那个理由是错的。</b>
+/// 落盘裁判确实在 <c>Dsh.Session.Json</c>（<c>ClrJson</c>），但 append 期的裁判一直就在本包
+/// （<c>JsonSerializable</c>），两者只差"<see cref="decimal"/> 该不该收"这类细节。
+/// 所以这一面从来不是"够不着"，是"没人接上去"。
+/// </para>
+/// <para>
+/// <b>仍然共享的一处（留在 <c>C115</c> 里）：</b>
+/// <see cref="BlockEndChunk.Block"/> 的 <see cref="ContentBlock"/>。
+/// 本层七个具体子类的字段全是标量或标量记录，但 <see cref="ContentBlock"/> 是**开放**的
+/// （插件可以加一个带列表的子类），而"抄一遍七个类型名再 throw"会把插件块变成 append 失败。
+/// 判据落在 <c>Dsh.Session.Tests</c> 的 `EveryContentBlockSubtypeIsOneTheLogShares`：
+/// 子类型集合一变，那条用例就红并指向这里。
 /// </para>
 /// </remarks>
 internal static class SessionEventSnapshot
@@ -110,16 +124,16 @@ internal static class SessionEventSnapshot
             },
             AssistantMessageEvent assistant => assistant with
             {
-                Message = (AssistantMessage)assistant.Message.Detach(),
-                Stream = [.. assistant.Stream],
+                Message = DetachAssistantMessage(assistant.Message, subject),
+                Stream = DetachStream(assistant.Stream, subject, "data.message.stream"),
             },
             AssistantAttemptEvent attempt => attempt with
             {
-                Stream = [.. attempt.Stream],
+                Stream = DetachStream(attempt.Stream, subject, "data.stream"),
             },
             RequestHeaderEvent header => header with
             {
-                Header = CopyHeader(header.Header),
+                Header = CopyHeader(header.Header, subject),
             },
             UnknownSessionEvent unknown => unknown with
             {
@@ -135,21 +149,151 @@ internal static class SessionEventSnapshot
     private static SessionSeq[]? CopySeqList(IReadOnlyList<SessionSeq>? seqs) =>
         seqs is null ? null : [.. seqs];
 
+    /// <summary>复制助手消息：内容、来源里的列表，以及 <see cref="ReplayEnvelope"/> 的那棵 JSON 树。</summary>
+    /// <param name="message">原消息。</param>
+    /// <param name="subject">出错时点名的前缀（事件与序号）。</param>
+    /// <returns>不共享任何可变容器的消息。</returns>
+    /// <remarks>
+    /// <b>为什么要在这里重建而不是让 <see cref="Dsh.Ai"/> 自己做完。</b>
+    /// <see cref="Message.Detach"/> 能换新内容列表与来源里的列表，但它**看不到**
+    /// "这是不是一棵 JSON 树"的判据——那份判据在本包（<see cref="JsonSerializable"/>）。
+    /// 所以在它交出的结果上再走一遍：只补 <see cref="ModelMessageSource.ReplayState"/> 的深拷贝。
+    /// </remarks>
+    private static AssistantMessage DetachAssistantMessage(AssistantMessage message, string subject)
+    {
+        var detached = (AssistantMessage)message.Detach();
+        return detached.Source is { ReplayState: ReplayEnvelope envelope }
+            ? new AssistantMessage(
+                detached.Id,
+                detached.Content,
+                detached.Source with
+                {
+                    ReplayState = DetachEnvelope(
+                        envelope, subject, "data.message.source.replayState"),
+                })
+            : detached;
+    }
+
+    /// <summary>深拷贝一个重放信封的两半。</summary>
+    /// <param name="envelope">原信封。</param>
+    /// <param name="subject">出错时点名的前缀（事件与序号）。</param>
+    /// <param name="field">出错时点名的字段前缀。</param>
+    /// <returns>两半都与调用方脱钩的信封。</returns>
+    /// <remarks>
+    /// <b>只换一层是不够的。</b> 上一版把 <c>Blocks</c> 换成了新数组，元素仍是调用方的字典——
+    /// 症状与"没换"完全一样：适配器事后改自己那个响应对象，日志跟着变。
+    /// 这也是本条（<c>C115</c>）第五次以同一形态出现：**容器换了、容器里的东西没换**。
+    /// </remarks>
+    private static ReplayEnvelope DetachEnvelope(ReplayEnvelope envelope, string subject, string field) =>
+        new(
+            JsonSerializable.Capture(envelope.Response, subject, $"{field}.response"),
+            envelope.Blocks is null
+                ? null
+                : [.. envelope.Blocks.Select((block, index) =>
+                    JsonSerializable.Capture(block, subject, $"{field}.blocks[{index}]"))]);
+
+    /// <summary>深拷贝一条紧凑助手流：记录的成员列表与原始 chunk 都换新。</summary>
+    /// <param name="stream">记录列表。</param>
+    /// <param name="subject">出错时点名的前缀（事件与序号）。</param>
+    /// <param name="field">出错时点名的字段前缀。</param>
+    /// <returns>与调用方不共享任何容器的记录数组。</returns>
+    /// <exception cref="InvalidOperationException">出现没有脱钩规则的记录子类。</exception>
+    /// <remarks>
+    /// <b>默认分支抛。</b> <see cref="AssistantStreamRecord"/> 是公开的抽象记录，插件可以加子类；
+    /// 加了而这里静默返回原对象，脱钩就悄悄失效且没有用例会红。fail-closed 让"忘了给规则"
+    /// 变成 append 期错误——与 <see cref="Capture"/> 对事件子类的处置一致。
+    /// </remarks>
+    private static AssistantStreamRecord[] DetachStream(
+        IReadOnlyList<AssistantStreamRecord> stream,
+        string subject,
+        string field)
+    {
+        var records = new AssistantStreamRecord[stream.Count];
+        for (var index = 0; index < stream.Count; index++)
+        {
+            records[index] = DetachRecord(stream[index], subject, $"{field}[{index}]");
+        }
+
+        return records;
+    }
+
+    private static AssistantStreamRecord DetachRecord(
+        AssistantStreamRecord record,
+        string subject,
+        string field) => record switch
+    {
+        TextChunksRecord run => run with { Dt = [.. run.Dt], Texts = [.. run.Texts] },
+        ReasoningChunksRecord run => run with { Dt = [.. run.Dt], Texts = [.. run.Texts] },
+        ToolCallChunksRecord run => run with { Dt = [.. run.Dt], Args = [.. run.Args] },
+        RawChunkRecord raw => raw with { Chunk = DetachChunk(raw.Chunk, subject, field) },
+        _ => throw new InvalidOperationException(
+            $"{subject}: assistant stream record type \"{record.GetType().Name}\" at {field} "
+            + "has no detach rule; detach its mutable fields or stop putting it in the log"),
+    };
+
+    /// <summary>深拷贝一个原始 chunk（只有 <see cref="FinishChunk"/> 带可变的 JSON 树）。</summary>
+    /// <param name="chunk">原 chunk。</param>
+    /// <param name="subject">出错时点名的前缀（事件与序号）。</param>
+    /// <param name="field">出错时点名的字段前缀。</param>
+    /// <returns>与调用方脱钩的 chunk。</returns>
+    /// <exception cref="InvalidOperationException">出现没有脱钩规则的 chunk 子类。</exception>
+    private static StreamChunk DetachChunk(StreamChunk chunk, string subject, string field) => chunk switch
+    {
+        FinishChunk { ReplayState: ReplayEnvelope envelope } finish => finish with
+        {
+            ReplayState = DetachEnvelope(envelope, subject, $"{field}.chunk.replayState"),
+        },
+
+        // 其余六种的字段全是标量与标量记录（`BlockEndChunk.Block` 见类型注释里的那一处保留面），
+        // 所以"共享同一个实例"是判过的结论，不是省事。
+        BlockStartChunk or TextDeltaChunk or ReasoningDeltaChunk or ToolCallDeltaChunk
+            or BlockEndChunk or UsageChunk or FinishChunk => chunk,
+
+        _ => throw new InvalidOperationException(
+            $"{subject}: stream chunk type \"{chunk.GetType().Name}\" at {field} has no detach rule"),
+    };
+
     /// <summary>复制请求头的两个列表（工具 schema 与停止序列）。</summary>
     /// <param name="header">原请求头。</param>
-    /// <returns>列表都是新实例的请求头。</returns>
+    /// <param name="subject">出错时点名的前缀（事件与序号）。</param>
+    /// <returns>列表都是新实例、schema 内部也脱钩的请求头。</returns>
     /// <remarks>
-    /// <b>元素本身不复制。</b> <see cref="ToolSchema"/> 的 <c>parameters</c> 是
-    /// <c>IReadOnlyDictionary</c>，逐层复制同样需要 JSON 树的判据；这条剩余面登记在 <c>C115</c>。
+    /// <b>元素不再共享。</b> 上一版只把 <c>Tools</c> 换成新数组，每个
+    /// <see cref="ToolSchema"/> 的 <c>Parameters</c> 仍是调用方的字典——
+    /// 调用方（工具注册表）事后往 schema 里加一个字段，日志里的请求头跟着变。
     /// <see cref="LlmCallConfig"/> 的相等性按 <c>Stop</c> 的**元素**比较（见其
     /// <c>Equals</c>），所以换一份列表不影响"配置变没变"的判定。
     /// </remarks>
-    private static EpochHeader CopyHeader(EpochHeader header) => header with
+    private static EpochHeader CopyHeader(EpochHeader header, string subject) => header with
     {
         Config = header.Config with
         {
             Stop = header.Config.Stop is null ? null : [.. header.Config.Stop],
         },
-        Tools = header.Tools is null ? null : [.. header.Tools],
+        Tools = header.Tools is null
+            ? null
+            : [.. header.Tools.Select(tool => CopyToolSchema(tool, subject))],
     };
+
+    /// <summary>深拷贝一个工具 schema：<c>parameters</c> 这棵 JSON 树换成新容器。</summary>
+    /// <param name="tool">原 schema。</param>
+    /// <param name="subject">出错时点名的前缀（事件与序号）。</param>
+    /// <returns>不共享 <c>parameters</c> 的 schema。</returns>
+    /// <remarks>
+    /// <b>逐值用同一个判据。</b> 顶层自己建 <see cref="Dictionary{TKey,TValue}"/> 是为了保住
+    /// <see cref="ToolSchema.Parameters"/> 的类型（<see cref="JsonSerializable.Capture"/>
+    /// 返回的是 <see cref="object"/>），键序按遍历顺序保留——它决定写盘字节序。
+    /// </remarks>
+    private static ToolSchema CopyToolSchema(ToolSchema tool, string subject)
+    {
+        var parameters = new Dictionary<string, object?>(tool.Parameters.Count, StringComparer.Ordinal);
+        foreach (var pair in tool.Parameters)
+        {
+            parameters[pair.Key] = JsonSerializable.Capture(
+                pair.Value, subject, "data.header.tools[].parameters." + pair.Key);
+        }
+
+        return tool with { Parameters = parameters };
+    }
 }
+

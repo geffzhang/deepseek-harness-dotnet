@@ -10952,3 +10952,109 @@ MessageSources.FormOf(source) => source switch {
 `dotnet build Dsh.slnx` 0 警告 0 错误。`C169` 改 `resolved`；`C153` 的政策随之收窄（decision 已更新）。
 
 ---
+## §133 `C115` 剩下的三处：判据一直在同一层，只是没人接上去
+
+### 一、先纠一条记错的理由
+
+`C115` 从 §129 起就写着："三处仍共享——`ReplayEnvelope.Response` 与 `.Blocks` 的元素、
+`ToolSchema` 内部的 `IReadOnlyDictionary`、`AssistantStreamRecord` 里的 `StreamChunk`。
+逐层复制需要'这是不是一棵 JSON 树'的判据，**而那层判据在 `Dsh.Session.Json`
+（依赖方向不允许 `Dsh.Session` 引用它）**。"
+
+这句话看着合理，实际是错的，而且错得很典型：**我用"某一层的裁判够不着"替代了"这一层有没有裁判"**。
+
+- 落盘裁判确实在 `Dsh.Session.Json`（`ClrJson.ToJson`，上游 `walkJsonValue`），够不着，对。
+- 但 **append 期的裁判一直就在 `Dsh.Session` 自己身上**：`JsonSerializable.Capture`——
+  §71/§72 就为 `meta` 与 `data` 写的，它做的就是"校验与深拷贝同一趟"，
+  容器一律换成新的 `Dictionary`/`List`。这与上游 `snapshotJsonValue` 是**同一个函数的两半**，
+  也正是脱钩需要的那个东西。
+
+所以这一面从来不是"够不着"，是"没人接上去"。三处的收口全部落在同一层、
+用同一个判据、**没有新写第二份**——这本来就是最省的做法，只是我先写了一个更贵的方案（把判据下移或引入接缝）。
+
+### 二、接线的四处
+
+`SessionEventSnapshot`（`Dsh.Session`，internal）里新增四个私有函数：
+
+| 位置 | 之前 | 现在 |
+|---|---|---|
+| `DetachEnvelope` | `Blocks` 换新数组，**元素仍是调用方的字典** | `Response` 与每个 `Blocks[i]` 都过 `JsonSerializable.Capture` |
+| `CopyToolSchema` | `Tools` 换新数组，**每个 schema 的 `parameters` 仍是调用方的字典** | 顶层新建 `Dictionary`（保住 `ToolSchema.Parameters` 的类型与键序），每个值过 `Capture` |
+| `DetachStream` / `DetachRecord` | `Stream = [.. stream]`，**记录的成员列表仍是调用方的** | 三种压缩段各重建（`Dt`/`Texts`/`Args` 换新数组），`RawChunkRecord` 递归到 chunk |
+| `DetachChunk` | 整个 chunk 原样共享 | `FinishChunk` 的 `ReplayState` 走 `DetachEnvelope`；其余六种判过是标量后共享 |
+
+目标分支一律**默认抛**（`_ => throw new InvalidOperationException`）：
+`AssistantStreamRecord` / `StreamChunk` 都是公开的抽象记录，插件可以加子类；
+加了子类而这里静默返回原对象，脱钩就悄悄失效且**没有用例会红**——
+与 `Capture` 对事件子类的处置保持一致。
+
+一处需要重建消息：`AssistantMessage` 的 `Source` 是抽象只读成员，`with` 改不了它。
+做法是先拿 `Message.Detach()` 的结果（它换新了内容列表与来源里的列表），
+再用构造函数 `new AssistantMessage(id, content, source with { ReplayState = ... })` 补深拷贝。
+`Dsh.Ai` 那边的注释也改了：`Message.Detach` 现在明确写着"本层只换容器，
+深拷贝由 `SessionEventSnapshot.Capture` 接着做完"——**不写清就会有人以为它已经全脱钩了**。
+
+### 三、`C115` 第六次以同一形态出现
+
+这是同一个错误的第六次：**容器换了，容器里的东西没换。**
+前五次分别是消息 `Content`、`SourceEventSeqs`、`EpochHeader.Tools`/`Stop`、
+`ReplayEnvelope.Blocks`、`SnapshotMessageSourceForm.Sections`。
+共同点每一次都一样：**外层换新之后所有用例都绿**，因为没人去改"里面那个元素"。
+
+所以这轮的判据不是"再补一条用例"，是**每条用例都把断言下到最里层那个键**：
+
+- `MutatingTheCallersReplayEnvelopeAfterAppendDoesNotChangeTheLog` —— 断言 `response["id"]` 与 `blocks[0]["signature"]`（不是"列表长度"）；
+- `MutatingTheCallersToolSchemaAfterAppendDoesNotChangeTheLog` —— 同时改顶层 `parameters` 与**嵌套的 `properties`**，两层都断；
+- `MutatingTheCallersStreamRecordsAfterAppendDoesNotChangeTheLog` —— 压缩段的 `Texts`/`Dt`/`Args` 与 `finish` chunk 里的信封各断一处。
+
+### 四、变异四次，各红各的
+
+| 变异（改调用点，不带 `--no-build`，先确认编译 0 错） | 结果 |
+|---|---|
+| `DetachEnvelope` 的 `Response` 不深拷贝 | **2 红**（两条都经过这个函数：消息来源那条与流里 `finish` 那条） |
+| `CopyHeader` 改回 `[.. header.Tools]` | 1 红（`...ToolSchemaAfterAppend...`） |
+| `DetachRecord` 的 `TextChunksRecord` 分支改回共享 | 1 红（`...StreamRecordsAfterAppend...`） |
+| `DetachChunk` 的 `FinishChunk` 分支改回共享 | 1 红（同一条用例的另一半断言） |
+
+最后两条各自只红同一条用例的两半，这正是"一条用例覆盖两种记录"的代价；
+换来的好处是"记录分支断没断"与"chunk 分支断没断"都能被单独观察到——
+如果拆成两条用例，变异第一条时会有两条红，反而分不清是谁的通道断了。
+
+### 五、唯一留下的共享面：`BlockEndChunk.Block`
+
+`DetachChunk` 对 `BlockEndChunk` 只换 chunk 本身，`Block` 那个 `ContentBlock` 仍共享。
+理由：本层七个具体子类的字段全是标量或标量记录（`ImageBlock` 里的 `ImageAttachmentRef`
+也是全标量）。但 `ContentBlock` 是**开放**的——插件可以加一个带 `IReadOnlyList` 的子类，
+那时这条共享就变成漏洞，而没有任何用例会红。
+
+两条候选处置都不好：
+
+- 抄一份七个类型名，其余 `throw`：插件块会让 append 直接失败，把"扩展点"变成"拒绝点"；
+- 递归反射判字段：AOT + trim 下要么告警要么靠猜。
+
+所以改成**看守清单**：`EveryContentBlockSubtypeIsOneTheLogShares` 断言
+`Dsh.Ai` 里 `ContentBlock` 的具体子类型集合**恰好**是那七个。
+集合一变就红，且报错文字直接说"重新判断 `C115` 还共享的那一面（`BlockEndChunk.Block`）"。
+变异：从期望清单里删掉 `ToolCallBlock` → 红，报错文字与预期一致。
+
+**这一处如实留在 `C115` 里，不标 `resolved`。** 收窄的是措辞，不是状态。
+
+### 六、一个测试自己的错（第四次同型）
+
+`MutatingTheCallersReplayEnvelopeAfterAppendDoesNotChangeTheLog` 第一版红在
+`Assert.IsType<List<object?>>(envelope.Blocks)`：实际类型是 `<>z__ReadOnlyList<object>`。
+产品是对的——`enum.Blocks is null ? null : [.. ...]` 的目标类型是 `IReadOnlyList<object?>?`，
+集合表达式因此产出只读包装。
+
+**又是"期望值按直觉写"**：我写 `List<object?>` 是因为脑子里那个容器是 `List`。
+改成断言 `Assert.Single(envelope.Blocks!)` 里那个字典的键，并把这句写进注释——
+集合的**运行时类型**从来不是这条判据要的东西。
+
+### 七、状态
+
+`Dsh.Session.Tests` **308 → 312**（4 条新用例：replay / tools / stream records / `ContentBlock` 守清单）；
+23 个测试工程**逐工程串行**实测 **3198 通过 / 0 跳过 / 0 失败**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。
+`C115` 仍是 `gap`，但标题与 decision 都改成"只剩 `BlockEndChunk.Block`"。
+
+---

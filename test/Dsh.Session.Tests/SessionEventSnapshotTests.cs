@@ -111,6 +111,118 @@ public sealed class SessionEventSnapshotTests
         Assert.Empty(logged.Stream);
     }
 
+    /// <summary>`ReplayEnvelope` 的两半是适配器私有的 JSON 树，日志那一份不许跟着适配器走。</summary>
+    /// <remarks>
+    /// 上一版只把 <c>Blocks</c> 换成新数组，元素还是调用方那个字典——症状与"没换"一模一样。
+    /// 所以断言落在**字典里的那个键**上，而不是"列表长度没变"。
+    /// </remarks>
+    [Fact]
+    public void MutatingTheCallersReplayEnvelopeAfterAppendDoesNotChangeTheLog()
+    {
+        var session = NewSession("detach-replay");
+        var response = new Dictionary<string, object?>(StringComparer.Ordinal) { ["id"] = "resp_1" };
+        var block = new Dictionary<string, object?>(StringComparer.Ordinal) { ["signature"] = "sig" };
+        var blocks = new List<object?> { block };
+        var message = new AssistantMessage(
+            new MessageId("m-1"),
+            [new TextBlock("hi")],
+            new ModelMessageSource("mock", "mock", new ReplayEnvelope(response, blocks)));
+
+        session.Append(new AssistantMessageEvent(1, 1, message, []) { SurfaceOp = SurfaceOp.Append });
+
+        response["id"] = "resp_2";
+        block["signature"] = "tampered";
+        blocks.Add(new Dictionary<string, object?>(StringComparer.Ordinal));
+
+        var logged = Assert.IsType<AssistantMessageEvent>(session.SnapshotEvents()[^1]);
+        var envelope = Assert.IsType<ReplayEnvelope>(logged.Message.Source.ReplayState);
+        Assert.Equal(
+            "resp_1",
+            Assert.IsType<Dictionary<string, object?>>(envelope.Response)["id"]);
+
+        // 断言落在 blocks 里那个字典的键上；集合的**运行时类型**不是判据
+        // （`IReadOnlyList` 的目标类型让它变成一个只读包装，上一版在这里
+        // 写成 `List<object?>` 才红——那是期望值按直觉写，不是产品错）。
+        Assert.Equal(
+            "sig",
+            Assert.IsType<Dictionary<string, object?>>(Assert.Single(envelope.Blocks!))["signature"]);
+    }
+
+    /// <summary>工具 schema 的 `parameters` 是注册表手里的字典，同样不许共享。</summary>
+    /// <remarks>
+    /// 这条同时钉两层：顶层 <c>parameters</c> 换新，**嵌套的 <c>properties</c> 也换新**。
+    /// 只断言顶层的话，"复制一层"与"复制两层"都绿。
+    /// </remarks>
+    [Fact]
+    public void MutatingTheCallersToolSchemaAfterAppendDoesNotChangeTheLog()
+    {
+        var session = NewSession("detach-tools");
+        var properties = new Dictionary<string, object?>(StringComparer.Ordinal) { ["path"] = "string" };
+        var parameters = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["type"] = "object",
+            ["properties"] = properties,
+        };
+        var tools = new List<ToolSchema> { new("read", "read a file", parameters) };
+
+        session.Append(new RequestHeaderEvent(
+            new EpochHeader
+            {
+                Config = new LlmCallConfig { Provider = "mock", Model = "mock" },
+                Tools = tools,
+            },
+            RequestHeaderReason.Initial));
+
+        parameters["type"] = "tampered";
+        properties["extra"] = "number";
+
+        var logged = Assert.IsType<RequestHeaderEvent>(session.SnapshotEvents()[^1]);
+        var tool = Assert.Single(logged.Header.Tools!);
+        Assert.Equal("object", tool.Parameters["type"]);
+        Assert.False(
+            Assert.IsType<Dictionary<string, object?>>(tool.Parameters["properties"]).ContainsKey("extra"));
+    }
+
+    /// <summary>紧凑流记录的成员列表与 `finish` chunk 里的重放信封都要换新。</summary>
+    /// <remarks>
+    /// <b>三种记录子类各走一条分支</b>（压缩段三条、原始 chunk 一条），而 <c>finish</c> 里的
+    /// 信封只能从 <see cref="RawChunkRecord"/> 那条够到——所以这一条用例同时是
+    /// "记录分支接上了"与"chunk 分支接上了"的证据。
+    /// </remarks>
+    [Fact]
+    public void MutatingTheCallersStreamRecordsAfterAppendDoesNotChangeTheLog()
+    {
+        var session = NewSession("detach-stream-records");
+        var dt = new List<long> { 5 };
+        var texts = new List<string> { "a", "b" };
+        var replay = new Dictionary<string, object?>(StringComparer.Ordinal) { ["id"] = "resp_1" };
+        var args = new List<string> { "{" };
+        var stream = new List<AssistantStreamRecord>
+        {
+            new TextChunksRecord(0, 0, dt, texts),
+            new ToolCallChunksRecord(0, 1, [], new ToolCallId("call-1"), "read", args),
+            new RawChunkRecord(0, new FinishChunk(StopFinish.Instance, new ReplayEnvelope(replay))),
+        };
+
+        session.Append(new AssistantAttemptEvent(1, 1, stream));
+
+        texts.Add("late");
+        dt.Add(99);
+        args.Add("}");
+        replay["id"] = "resp_2";
+
+        var logged = Assert.IsType<AssistantAttemptEvent>(session.SnapshotEvents()[^1]);
+        Assert.Equal(2, Assert.IsType<TextChunksRecord>(logged.Stream[0]).Texts.Count);
+        Assert.Single(Assert.IsType<TextChunksRecord>(logged.Stream[0]).Dt);
+        Assert.Single(Assert.IsType<ToolCallChunksRecord>(logged.Stream[1]).Args);
+
+        var finish = Assert.IsType<FinishChunk>(
+            Assert.IsType<RawChunkRecord>(logged.Stream[2]).Chunk);
+        Assert.Equal(
+            "resp_1",
+            Assert.IsType<Dictionary<string, object?>>(finish.ReplayState!.Response)["id"]);
+    }
+
     [Fact]
     public void ASeedIsDetachedFromTheCallersListsToo()
     {
@@ -164,5 +276,44 @@ public sealed class SessionEventSnapshotTests
         var stale = registered.Where(type => !concrete.Contains(type)).ToArray();
         Assert.True(stale.Length == 0, "stale snapshot registrations: "
             + string.Join(", ", stale.Select(type => type.Name)));
+    }
+
+    /// <summary>`BlockEndChunk.Block` 是 `C115` 里**唯一保留**的共享面，靠这张清单看守。</summary>
+    /// <remarks>
+    /// <para>
+    /// 脱钩时 <see cref="BlockEndChunk.Block"/> 与调用方共享同一个 <see cref="ContentBlock"/>——
+    /// 判过的理由是"七个具体子类的字段全是标量或标量记录"。理由会腐化：有人加一个带
+    /// <c>IReadOnlyList</c> 的子类，那条共享就变成漏洞，而**没有任何用例会红**。
+    /// </para>
+    /// <para>
+    /// <b>为什么是清单而不是反射遍历字段。</b> 要判"一个 record 的字段是不是标量"得递归反射，
+    /// 那在 AOT + trim 下要么告警要么靠猜；而"子类型集合变了"是个精确、便宜、不会误报的信号。
+    /// 红了就去重新判断，别直接改这里的期望。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void EveryContentBlockSubtypeIsOneTheLogShares()
+    {
+        var concrete = typeof(ContentBlock).Assembly.GetTypes()
+            .Where(type => typeof(ContentBlock).IsAssignableFrom(type) && !type.IsAbstract)
+            .Select(type => type.Name)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+
+        string[] expected =
+        [
+            "FileBlock",
+            "ImageBlock",
+            "ReasoningBlock",
+            "TextBlock",
+            "ToolAdditionBlock",
+            "ToolCallBlock",
+            "ToolRemovalBlock",
+        ];
+
+        Assert.True(
+            concrete.SequenceEqual(expected),
+            "ContentBlock subtypes changed; re-judge the one surface C115 still shares "
+            + "(BlockEndChunk.Block). Now: " + string.Join(", ", concrete));
     }
 }

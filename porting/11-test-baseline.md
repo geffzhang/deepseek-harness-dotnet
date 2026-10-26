@@ -28,14 +28,16 @@
 | 163 | 0 | `Dsh.Session.Json.Tests` |
 | 374 | 0 | `Dsh.Session.Persistence.Jsonl.Tests` |
 | 20 | 0 | `Dsh.Session.Persistence.Tests` |
-| 308 | 0 | `Dsh.Session.Tests` |
+| 312 | 0 | `Dsh.Session.Tests` |
 | — | — | `Dsh.TestSupport.SessionFormatFixtures`（非测试工程，无汇总行） |
 | — | — | `Dsh.TestSupport.LeaseHolder`（非测试工程：跨进程 e2e 的持锁夹具，§130） |
 | 7 | 0 | `Dsh.TestSupport.SessionSnapshot` |
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：23 个测试工程，**3194 通过 / 0 跳过 / 0 失败**。
+**合计**：23 个测试工程，**3198 通过 / 0 跳过 / 0 失败**。
+
+记录时间：2026-10-26（第 11 次刷新）。相对第 10 次：**只动一个工程**——`Session` 308→312（§133 的 `C115` 三处深拷贝：replay envelope / tool schema / stream records / `ContentBlock` 守清单）。**第 11 次也是一次完整重跑**：23 个工程全部 `--no-build` 逐工程串行跑过，`已通过!` 行相加 **3198**、`失败!` 行 0 条；除 `Session` 外每个工程的条数都与本文件第 10 次记录逐位一致（`Ai` 231 / `Json` 163 / `Catalog` 54 / `Jsonl` 374 / `Llm` 96 等），所以不需要单独重跑任何工程。
 
 记录时间：2026-10-26（第 10 次刷新）。相对第 9 次：`Ai` 227→231（`ContextSummaryTests` 4 条）、
 `Session` 307→308（`sections` 脱钩 1 条）、`Json` 149→163（`form` 面 14 条）、`Catalog` 53→54。

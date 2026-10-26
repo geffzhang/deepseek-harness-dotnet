@@ -356,10 +356,15 @@ public abstract record Message : IRequestMessage
     /// <param name="source">原来源。</param>
     /// <returns>不共享列表的来源。</returns>
     /// <remarks>
-    /// <b><see cref="ReplayEnvelope.Response"/> 与 <see cref="ReplayEnvelope.Blocks"/> 的元素仍是共享的。</b>
-    /// 它们的静态类型都是 <see cref="object"/>，逐层复制需要知道"这是不是一棵 JSON 树"，
-    /// 而那个判据在 <c>Dsh.Session</c>（依赖方向是它引用本层，不是反过来）。
-    /// 这条剩余面登记在 <c>C115</c>。
+    /// <b>这里只换容器，不换容器里的东西——而那不是遗漏。</b>
+    /// <see cref="ReplayEnvelope.Response"/> 与 <see cref="ReplayEnvelope.Blocks"/> 的元素是
+    /// 不透明的 JSON 子树，深拷贝必须先判"这是不是一棵能落盘的 JSON 树"。本层的
+    /// <see cref="ContainerJson"/> 判的是**出站编码**（非有限浮点写成 <c>null</c>，
+    /// 因为 JS 的 <c>JSON.stringify(NaN)</c> 就是这样），拿它来脱钩会顺手把日志的判据
+    /// 也换掉——那是另一件事，且方向相反（日志要拒，请求要发）。
+    /// 所以深拷贝由 `Dsh.Session` 的 `SessionEventSnapshot.Capture` 在拿到这条消息之后接着做完，
+    /// 用的是那一层已经对 <c>meta</c>/<c>data</c> 用惯的同一个判据。
+    /// 只看本方法就断言"消息已完全脱钩"会漏掉那一半——这条仍登记在 <c>C115</c> 里。
     /// </remarks>
     private static MessageSource DetachSource(MessageSource source) => source switch
     {
