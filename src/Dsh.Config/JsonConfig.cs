@@ -69,7 +69,14 @@ public static class JsonConfig
     /// <summary>把配置数据写成 JSON。</summary>
     /// <param name="value">配置数据。</param>
     /// <returns>JSON 文本。</returns>
-    public static string Dump(object? value) => Format(value).ToJsonString(Indented);
+    /// <remarks>
+    /// <b>顶层 <see langword="null"/> 要单独处理。</b> <see cref="JsonNode"/> 用"节点为
+    /// <see langword="null"/> 引用"表示"没有这个节点"，而不是"这里是一个 JSON null"，
+    /// 于是 <c>Format(null).ToJsonString()</c> 是**空引用**而不是 <c>"null"</c>。
+    /// 嵌套位置的 null 不受影响（给它赋 <c>null</c> 就是 JSON null），所以这个坑只在顶层
+    /// ——§143 之前没有任何判据把 <c>null</c> 交给 <see cref="Dump"/>（`C184`）。
+    /// </remarks>
+    public static string Dump(object? value) => value is null ? "null" : Format(value).ToJsonString(Indented);
 
     private static object? Convert(JsonNode? node)
     {

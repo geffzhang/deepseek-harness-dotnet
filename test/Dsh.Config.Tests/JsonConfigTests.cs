@@ -80,6 +80,25 @@ public sealed class JsonConfigTests
     }
 
     [Fact]
+    public void WritesTopLevelNullAsTheJsonNullLiteral()
+    {
+        // **`JsonNode` 的 null 是"没有节点"，不是"JSON null"。** 于是顶层 `null` 一旦走
+        // `Format(null).ToJsonString()` 就是空引用（§143 抓到，`C184`）——而这个缺陷从 B 批
+        // 一直活到现在，因为从来没有判据把 `null` 交给 `Dump`。
+        // 上游 `JSON.stringify(null)` 是 `"null"`。
+        Assert.True(JsonConfig.Dump(null) == "null", "顶层 null 应当写成 null 字面量");
+
+        // 嵌套的 null 一直是对的（给 JsonObject 的槽赋值 null 就是 JSON null），
+        // 这两条是对照组：把顶层的修法误推广到嵌套就会红。
+        Assert.True(JsonConfig.Dump(new List<object?> { null }) == "[\n  null\n]");
+        Assert.True(JsonConfig.Dump(
+            new Dictionary<string, object?>(StringComparer.Ordinal) { ["a"] = null }) == "{\n  \"a\": null\n}");
+
+        // 读回来也是 null（而不是抛）：`JSON.parse("null")` 同样给 null。
+        Assert.Null(JsonConfig.Load("null"));
+    }
+
+    [Fact]
     public void WritesAJsonExpressionAsAnObjectNotABareString()
     {
         // 表达式（`!!js`）在 JSON 里没有 tag 机制，只能是一个约定形状的对象。

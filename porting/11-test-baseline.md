@@ -13,11 +13,11 @@
 | 221 | 0 | `Dsh.Ai.DeepSeek.Tests` |
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
 | 231 | 0 | `Dsh.Ai.Tests` |
-| 24 | 0 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有） |
+| 59 | 0 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8） |
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
 | 15 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有） |
-| 94 | 0 | `Dsh.Config.Tests`（§138 `ConfigDump` 9 条；§139 `PatchDocument` 14 条；§140 `C179` 8 条；§141 `JsonConfig` 5 条） |
+| 95 | 0 | `Dsh.Config.Tests`（§138 `ConfigDump` 9 条；§139 `PatchDocument` 14 条；§140 `C179` 8 条；§141 `JsonConfig` 5 条；§143 `JsonConfig.Dump(null)` 1 条） |
 | 54 | 0 | `Dsh.Cordis.Tests` |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
 | 25 | 1 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；跳过 1 条是本机建不了符号链接，见下） |
@@ -42,7 +42,11 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：29 个测试工程，**4141 通过 / 1 跳过 / 0 失败**（总计 4142）。
+**合计**：29 个测试工程，**4177 通过 / 1 跳过 / 0 失败**（总计 4178）。
+
+记录时间：2026-10-26（第 21 次刷新）。相对第 20 次：**没有新增工程**，`Dsh.Boot.AppBoot.Tests` 24→**59**（§143 兼容性判定 35 条），`Dsh.Config.Tests` 94→**95**（`JsonConfig.Dump(null)`，`C184`），其余 27 个工程条数与第 20 次**逐位一致**。**这一轮把那个「残缺汇总」家族的两条通道都撞上了，两条都必须单独重跑才对得上**：`Dsh.Llm.Tests` 批量跑给 **93**（基线与单独重跑都是 **96**，耗时 **907 秒**）；`Dsh.Session.Tests` 批量跑给 **289**（基线与单独重跑都是 **312**，耗时 **932 秒**，自报「持续时间 234 ms」——残缺汇总连持续时间一起残缺）。两次都是「无失败、条数偏少」，只看 `失败: 0` 会直接放过去。**下一次别再用「总数对不对」当唯一闸门**：`Dsh.Llm.Tests` 与 `Dsh.Session.Tests` 的条数要和上表**逐位**比，不等就单独重跑。
+
+⚠️ 顺带记一条真踩到的坑：`timeout 900 dotnet test ...` **杀不掉挂住的测试进程**。xunit v3 的测试工程本身就是可执行文件（`Dsh.Session.Tests.exe`），`dotnet` 被 SIGTERM 之后孙进程仍然握着 stdout 管道，于是 `out=$(...)` 的命令替换**永远等不完**——外面看到的是「脚本卡死」，里面早就没有 `dotnet` 了。这次 `Dsh.Session.Tests` 自己撑到 932 秒才吐汇总，正好躲过；下次要么用 `--logger trx` 落盘异步收结果，要么在 `timeout` 之外**显式 `taskkill` 那个 `.Tests.exe`**。
 
 记录时间：2026-10-26（第 20 次刷新）。相对第 19 次：**新增一个测试工程** `Dsh.Semver.Tests`（**373** 条，§142 的 B4.7 SemVer 子集），其余 28 个工程条数与第 19 次**逐位一致**。**第 20 次是完整重跑**：`test/*/*.csproj` 共 30 个，减去 3 个非测试工程（`Dsh.TestSupport` / `.SessionFormatFixtures` / `.LeaseHolder`）＝ 29 个，全部 `--no-build` 逐工程串行跑过；`已通过!` 行逐行相加 **4141**、`^失败!` 行 **0** 条、`已跳过:` 相加 **1**、`总计:` 相加 **4142**。这次 `Dsh.Llm.Tests` 与 `Dsh.Session.Tests` 都正常（96 / 312），没有复现前面几次的挂死。`dotnet build Dsh.slnx` 0 警告 0 错误。
 

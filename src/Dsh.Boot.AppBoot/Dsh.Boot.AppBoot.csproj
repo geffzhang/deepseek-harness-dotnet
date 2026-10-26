@@ -5,15 +5,18 @@
     上游 `packages/boot/app-boot/src/profile.ts` 823 行里的**文件层**：目录解析、初始化模板、
     package.json 清单读写、bundle 的补丁文件列表、两个锚点的 bundle 目录解析、空根合成。
 
-    ⚠️ 这一片**不含** `loadProfileDirectory` / `loadProfile`：那两个函数的循环里有一句
+    ⚠️ B4.6 那一片**不含** `loadProfileDirectory` / `loadProfile`：那两个函数的循环里有一句
     `evaluatePluginCompatibility(...)`，它要 node-semver 的 `satisfies(range, { includePrerelease: true })`。
-    全仓现在没有 semver（`grep -rn semver src/` 零命中），把兼容性判定写成"恒通过"的接缝
-    就是假绿——宁可让这两个函数留在未移植一侧，等 semver 那一片一起做。
-    同样不含：`createRuntimeResolution`（要 Node 的 ESM/CJS 解析器）与 `removeLinkProjections`
-    （要真符号链接，本机建不了）。
+    当时全仓没有 semver，把兼容性判定写成"恒通过"的接缝就是假绿。§142 已经把 `Dsh.Semver`
+    落地，§143 于是把 `plugin-compatibility.ts` 与 `profile-compatibility.ts` 的**读/判定**一侧
+    补上（见下）；那两个 load 函数仍缺 `createRuntimeResolution`。
+    同样不含：`createRuntimeResolution`（要 Node 的 ESM/CJS 解析器）、`removeLinkProjections`
+    （要真符号链接，本机建不了）、`setProfileVersionExemption`（要
+    `@deepseek-ai/dsh-atomic-write` 的 `withFileLock` + `writeFileAtomic`，还没移植）。
 
     依赖方向：`Dsh.Config`（补丁合成 `EntryPatcher` / `PatchOptions`、JSON 读写 `JsonConfig`、
-    JS 字符串字面量 `JsJsonText`）、`Dsh.Loader`（`EntryOptions`）、`Dsh.HomePaths`（home 默认值）。
+    JS 字符串字面量 `JsJsonText`）、`Dsh.Loader`（`EntryOptions`）、`Dsh.HomePaths`（home 默认值）、
+    `Dsh.Semver`（版本解析与范围判定）。
     不认识 Cordis、不认识 Loader 之外的运行时。
   -->
   <PropertyGroup>
@@ -33,6 +36,7 @@
     <ProjectReference Include="..\Dsh.Config\Dsh.Config.csproj" />
     <ProjectReference Include="..\Dsh.HomePaths\Dsh.HomePaths.csproj" />
     <ProjectReference Include="..\Dsh.Loader\Dsh.Loader.csproj" />
+    <ProjectReference Include="..\Dsh.Semver\Dsh.Semver.csproj" />
   </ItemGroup>
 
 </Project>

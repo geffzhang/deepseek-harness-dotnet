@@ -12083,3 +12083,137 @@ M7 的写法也踩了一次：第一版把三行比较整段删掉，`major`/`mi
 与 `startup-diagnostics` 是同一道坎，值得单独一片来做。
 
 ---
+
+## §143 兼容性判定的读/判定面：三个「看着像」的地方，和一个零判据的顶层 `null`
+
+上一节结尾给的路口是"`evaluatePluginCompatibility` 与 `getDshRuntimeVersion`"。这一节把它和
+`profile-compatibility.ts` 的读侧一起做完，并记下**为什么写侧要切开**、以及三处"看着像这样、实际不是"。
+
+### 一、为什么是这一片，以及为什么只做一半
+
+`plugin-compatibility.ts`（117 行）与 `profile-compatibility.ts`（141 行）是同一个前置的第二个消费者：
+两块都只用 `semver` 的 `valid` / `parse` / `satisfies`，§142 已经把这三件做完了，所以上一节说
+"前置已经清空"就是冲它们说的。
+
+但两块都**只做了一半**。`profile-compatibility.ts` 的后半（`setProfileVersionExemption`，4 条上游用例）
+要 `withFileLock` ＋ `writeFileAtomic(mode: 0o600)`，也就是 `@deepseek-ai/dsh-atomic-write`——
+273 行源码 ＋ 510 行测试，里面有一整套不该被糊过去的契约：随机后缀的临时兄弟文件、`wx` 独占创建、
+改名覆盖、**持锁进程已死时的锁接管**、Windows 上 `EACCES`/`EBUSY`/`EPERM` 的指数退避重试。
+把锁写成"直接写文件"能让那 4 条用例全绿，而绿的那个东西不是原子写。
+
+所以这一节交付的是**判定**：`PluginCompatibility.Evaluate` / `Warning` / `ReadRuntimeVersion`、
+`ProfileCompatibility.Read` / `ReadVersionExemptions` / `IsExactVersion` / `ValidateVersionExemption`。
+写侧整块留给下一片，`csproj` 注释里写明。上游两份 spec 共 41 条 `it`，这里覆盖 **37 条**。
+
+### 二、上游用例的对照：哪几条换了形状，以及为什么不能照抄
+
+`plugin-compatibility.spec.ts` 是 **29 条 `it` / 87 次执行**（`it.each` 展开后的次数比条目数大三倍，
+按"条数"记会严重低估），`profile-compatibility.spec.ts` 是 **12 条 / 27 次执行**。
+
+三类在这边换形状：
+
+**① 原型链那三条 → 不写。** 上游拿 `Object.create(...)` 造"继承来的" `peerDependencies`、
+`engines`、豁免表，判的是 `Object.hasOwn`。C# 的字典**没有继承来的成员**，这条性质不可表达。
+可以写一条"恒真"的用例让它绿——那正是假绿。改成让**名字过滤**承担同一件事
+（只认 `@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-*`），并把 `constructor` / `hasOwnProperty` /
+`__proto__` 三个名字留成一条"没有后门"的用例：它们既能当身份，也能当豁免键。
+
+**② `undefined` → 合并进"键缺席"。** JSON 里没有 `undefined`，C# 也没有。上游
+`{ [field]: undefined }` 与"键不存在"在这边是同一件事，判定结果相同（都抛）。唯一受影响的是
+诊断尾巴（`null` 对 `undefined`），所以 `ReadRuntimeVersion` 里留了一个 `Missing` 哨兵专门把它写成
+`undefined`——文案不同，而文案是用户唯一能看到的东西。
+
+**③ `getDshRuntimeVersion()` 的默认参数 → 变成必填参数 ＋ 一个读文件的函数。**
+上游读的是相对自身模块的 `../package.json`，那个地方在 npm 包里确实是我们自己的清单；
+本仓不是那个包，没有与之同步的版本号（同 `C070` 的取舍）。硬造一个默认路径会让"运行时版本"
+变成随部署形态变化、谁也不知道从哪来的隐藏全局。于是：
+`ReadRuntimeVersion(path)` 承担上游那 4 条读文件用例（清单非对象、`version` 缺失/非法、读失败、坏 JSON），
+`Evaluate(manifest, exemptions, runtimeVersion)` 里版本是**必填**。
+
+### 三、三处"看着像这样、实际不是"
+
+**① 空范围是"不满足"，不是"什么都要"。** `semver` 自己把 `''` 当 `*`：范围表里 `Parse("")` 合法、
+`ToString()` 是 `*`。所以上游那句 `range.trim() !== '' && semver.satisfies(...)` 是**调用方**的闸门，
+不是库语义。写成"交给 semver 判"会让一个写着空范围的插件永远兼容——一个不知道自己想要什么的插件
+被放行，正是这条判定要防的那类静默放行。判据把 `''` / `' '` / `'broken'` 与 `'^0.2.0'` 放进同一张表：
+前三个是"这一层"的事，后一个是 semver 的事，混在一起才分得清哪条通道断了。
+
+**② 豁免表里写的是版本，不是范围。** `isExactPluginVersion` 与 `Evaluate` 的 `exempted` 都是
+**逐字相等**。判据特意放进去 `*` 与 `^0.1.0`：如果实现拿 `Satisfies` 去比对，这两个会命中，
+于是"用户按下的那个精确授权"变成了"对所有版本都生效"。这类漏洞在文件里看上去一切正常。
+
+**③ .NET 的 `$` 还匹配"末尾换行之前"。** 上游包名正则是
+`^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$`（JS，无 `m` 标志，`$` 只匹配串尾）。
+原样搬到 .NET，`"plugin\n"` 会**通过**——一个尾部换行就能把非法包名混进豁免表。
+改成 `\A...\z`，并补一条只有本仓会犯的用例（`plugin\n@1.2.3` 必须抛）。
+
+### 四、十九条变异
+
+| 变异 | 结果 | 打的是哪条通道 |
+|---|---|---|
+| M1 空范围闸门失效 | 2 红 | `''` / `' '` |
+| M2 预发布不参与匹配 | 5 红 | `^0.1.0` 对 `0.1.7-alpha.1` |
+| M3 `engines` 满足时仍看 peers | 5 红 | 两字段"独占" |
+| M4 `engines` 判完不短路 | 1 红 | 同上另一侧 |
+| M5 名字过滤只剩精确包名 | 3 红 | `@deepseek-ai/dsh-session` |
+| M6 满足的 peer 也算未满足 | 12 红 | "只返回未满足项" |
+| M7 `engines.dsh` 为 `null` 放行 | 1 红 | 非字符串 |
+| M8 运行时版本校验被跳过 | 1 红 | 校验顺序 |
+| M9 身份字段不判全空白 | 1 红 | `" "` |
+| M10 豁免命中即放行 | 2 红 | 精确相等 |
+| M11 豁免状态措辞互换 | 1 红 | 告警文案 |
+| M12 `workspace:` 不再等于运行时 | 1 红 | 三个协议值 |
+| M13 `IsExactVersion` 拿 `Raw` 比 | 2 红 | `v1.2.3` |
+| M14 包名锚点换成 `^ $` | 1 红 | 尾部换行 |
+| M15 读不了的文件当成没有 | 1 红 | ENOENT 与非 ENOENT |
+| M16 `rewritable` 恒为 true | 2 红 | 有坏记录不许改写 |
+| M17 形状错误静默返回 | 1 红 | 文件级告警 |
+| M18 版本列表不判精确 | 1 红 | `["^1.2.3"]` |
+| M19 顶层 `null` 退回归零 | 1 红 | `JsonConfig.Dump(null)` |
+
+两处过程记录：
+
+- **M7 第一版编不过**（`CS0165`：`text` 可能未赋值）。上一节 M7 撞的是 `CS0219`（赋值未使用），
+  这一节撞的是同族的另一半（模式匹配出来的变量在某个分支上没有值）。两条都指向同一件事：
+  **变异也得是能编译的代码**，删掉/挪走一个 `if` 之前先想清楚它顺带承担了什么。
+- **M5 的期望落点第一版写错**。我以为打断"名字过滤"会让 `IgnoresUnrelatedNames…` 变红，
+  实测红的是 `ReturnsOnlyTheMismatches…`——因为那条用例里的 `@deepseek-ai/dshx`、`dsh`、`constructor`
+  无论带不带前缀都过不了过滤。**变异的期望落点也要求实测**，顺手写等于把变异降级成装饰。
+
+### 五、顺手抓到的一条既有缺陷：`JsonConfig.Dump(null)`
+
+写 `Describe` 之前想当然地觉得"`JsonConfig.Dump` 能渲染任意值"，实测直接
+`NullReferenceException`：`JsonNode` 用"节点是 null 引用"表示"没有这个节点"，
+不是"这里是一个 JSON null"，于是 `Format(null).ToJsonString()` 是空引用。
+嵌套位置一直是对的（给 `JsonObject` 的槽赋 `null` 就是 JSON null），所以这个缺口**只在顶层**——
+而 §141 之前 `JsonConfig` 一条判据都没有，`C180` 就是这么长出来的，现在 `C184` 是第二条。
+
+修法一行，判据三面：顶层 `null`、数组里的 `null`、对象里的 `null`。后两条是对照组：
+把顶层的修法误推广到嵌套（比如让 `Format` 返回字符串 `"null"`）会让它们红。
+
+### 六、覆盖与状态
+
+`Dsh.Boot.AppBoot` 新增 `PluginCompatibility` / `ProfileCompatibility` 两个源文件，
+`Dsh.Config.JsJsonText` 新增 `Record`（`JSON.stringify(record)` 的等价物，紧凑、有序——
+顺序是契约，因为这条文本会原样出现在用户看到的不兼容告警里）。
+测试 35 条：`PluginCompatibilityTests` 27、`ProfileCompatibilityTests` 8；
+`it.each` 的展开用表驱动循环，逐例把上下文写进断言消息。
+
+全仓 **29 个测试工程 / 总计 4,178（4,177 通过 / 1 跳过）/ 0 失败**；`dotnet build Dsh.slnx` 0 警告 0 错误。
+台账 **217 条（198 accepted / 10 resolved / 9 gap）**，新增 `C183`、`C184`，check 硬错误 0、规划 60（与上一节持平）。
+十九条变异全红，还原后 59 / 95 全绿。
+
+本轮基线有两条**必须单独重跑**才对齐：`Dsh.Llm.Tests` 批量跑给 93（单独 96）、
+`Dsh.Session.Tests` 批量跑给 289（单独 312），两次都耗时约 15 分钟且"无失败"。
+顺手记进了 `11-test-baseline.md`：`timeout 900 dotnet test` **杀不掉挂住的进程**，
+xunit v3 的测试工程本身就是可执行文件，`dotnet` 死了孙进程还握着 stdout 管道，
+`out=$(...)` 就永远等不完——外面看到的是脚本卡死。
+
+**下一步建议**（两条路，都不需要再做前置）：
+① **`setProfileVersionExemption` 与 `@deepseek-ai/dsh-atomic-write`**：273 行源码、510 行测试、
+5 条自有契约（随机后缀 ＋ `wx` 独占创建 ＋ 改名覆盖 ＋ 死锁接管 ＋ Windows 改名退避）。
+它是 `plugin-manager` 与 profile 装载的共同前置，而且**判据密度最高**（每条都是"文件系统上真的发生了什么"）。
+② **`loadProfileDirectory` / `loadProfile`**：判定侧已经齐了，缺的是 `createRuntimeResolution`
+（Node 的 ESM/CJS 解析器 ＋ 实验性导入钩子）——那一块比 `atomic-write` 难得多，但没有它
+`apps/cli` 的接线一步也走不了。
+按"能判的先做、判据密度优先"的老规矩，建议先做 ①。
