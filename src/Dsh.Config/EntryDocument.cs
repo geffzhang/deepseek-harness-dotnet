@@ -174,7 +174,7 @@ public static class EntryDocument
         };
     }
 
-    private static string? OptionalString(IReadOnlyDictionary<string, object?> map, string key) =>
+    internal static string? OptionalString(IReadOnlyDictionary<string, object?> map, string key) =>
         map.TryGetValue(key, out var value)
             ? value switch
             {
@@ -184,7 +184,7 @@ public static class EntryDocument
             }
             : null;
 
-    private static bool? OptionalBool(IReadOnlyDictionary<string, object?> map, string key) =>
+    internal static bool? OptionalBool(IReadOnlyDictionary<string, object?> map, string key) =>
         map.TryGetValue(key, out var value)
             ? value switch
             {
@@ -194,7 +194,7 @@ public static class EntryDocument
             }
             : null;
 
-    private static IReadOnlyDictionary<string, object?>? OptionalMap(
+    internal static IReadOnlyDictionary<string, object?>? OptionalMap(
         IReadOnlyDictionary<string, object?> map,
         string key) =>
         map.TryGetValue(key, out var value)
@@ -206,7 +206,7 @@ public static class EntryDocument
             }
             : null;
 
-    private static (bool? Value, string? Expression) ParseDisabled(IReadOnlyDictionary<string, object?> map)
+    internal static (bool? Value, string? Expression) ParseDisabled(IReadOnlyDictionary<string, object?> map)
     {
         if (!map.TryGetValue(DisabledKey, out var value))
         {

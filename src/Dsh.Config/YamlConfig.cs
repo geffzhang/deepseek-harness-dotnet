@@ -221,6 +221,16 @@ public static class YamlConfig
             && !scalar.Tag.IsNonSpecific
             && string.Equals(scalar.Tag.Value, ExpressionTag, StringComparison.Ordinal))
         {
+            // **`!!js` 后面什么都没有是错误，不是空表达式**（§139）。上游 tag 的 resolve 是
+            // `data => typeof data === 'string'`，而 `a: !!js` 的标量正文"没有"，于是 resolve
+            // 失败、js-yaml 抛"无法解析这个显式标签"——`user-patches.spec.ts` 有一条用例正等着它抛。
+            // 区分靠 **Style**：`a: !!js ""` 是作者明确写了空串（DoubleQuoted），合法的空表达式；
+            // `a: !!js` 是 Plain 空标量，那是没写正文。
+            if (scalar.Value.Length == 0 && scalar.Style == ScalarStyle.Plain)
+            {
+                throw new FormatException("!!js requires an expression body");
+            }
+
             return new JsExpression(scalar.Value);
         }
 

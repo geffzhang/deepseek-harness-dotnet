@@ -187,26 +187,23 @@ public sealed class ConfigDumpTests : IDisposable
         var dir = NewRoot();
         var basePath = WriteBase(dir);
 
-        var overlay = new ConfigDump.Layer("overlay.yml", [
-            new PatchOptions
-            {
-                Id = "only-on-another-surface",
-                Overrides = new EntryOptionsPatch
-                {
-                    Config = Optional<object?>.Of(YamlConfig.Load("value: ignored\n")),
-                },
-            },
-            new PatchOptions
-            {
-                Id = "shared",
-                Overrides = new EntryOptionsPatch
-                {
-                    Config = Optional<object?>.Of(YamlConfig.Load("value: patched\n")),
-                },
-            },
-        ]);
+        // 这一条走**真加载器**（上游也是 `loadOverlayPatches(NAME, overlay.yml)`）：
+        // §138 时它还没移植，夹具只能直接构造 `PatchOptions`，于是"文件 → 补丁"这段没被判过。
+        // §139 把 `PatchDocument` 落下来之后，这里改成写一份真的 overlay 文件——
+        // 顺带把 `C176` 那条"不经 loadOverlayPatches"的保留条款关掉。
+        var overlayPath = Path.Join(dir, "overlay.yml");
+        File.WriteAllText(overlayPath, string.Join("\n", [
+            "- id: only-on-another-surface",
+            "  config:",
+            "    value: ignored",
+            "- id: shared",
+            "  config:",
+            "    value: patched",
+            string.Empty,
+        ]));
 
         var warnings = new List<string>();
+        var overlay = new ConfigDump.Layer("overlay.yml", PatchDocument.LoadOverlay(Name, overlayPath));
         var dump = ConfigDump.Render(Name, basePath, [overlay], warnings.Add);
 
         Assert.Equal($"{Name}: [overlay.yml] patch: entry \"only-on-another-surface\" not found", Assert.Single(warnings));

@@ -11620,3 +11620,143 @@ record 对集合字段是**引用比较**，而补丁每次产出新字典——
 
 ---
 
+## §139 `app-boot` 的补丁文件层：三条写法会被锚定、两条不会，和一条空 `!!js` 规则
+
+### 一、为什么不是 `profile-boot.ts`（上批建议它）
+
+§138 结尾建议下一步做 `apps/cli/src/profile-boot.ts`（353 行），理由是"它是 `bin.ts` 唯一的实质依赖"。
+读了它的 import 清单就停住了：**它从 `@deepseek-ai/dsh-app-boot` 取了 12 个符号**——
+`boot` / `createRuntimeResolution` / `initProfile` / `installFailLoud` / `loadOverlayPatches` /
+`loadProfile` / `reportSkippedBundles` / `PluginPackages` / `PROFILE_PATCH_FILENAME` /
+`PROFILE_TEMPLATES` / `resolveProfileDir` / `ProfileContext` / `Profile` / `RuntimeResolution`，
+而那个包是 **3,025 行**、一行都没移植。353 行是这个文件的长度，不是这一片的长度。
+
+于是从 app-boot 里挑**唯一不需要 cordis 的那一层**：补丁文件的读取与解析
+（`loadOptionalPatches` / `loadOverlayPatches` / `parsePatchList` / `anchorInsertedPluginNames`，
+约 80 行）。它有两个好处：`profile.ts` 与 `profile-boot.ts` 都要用它；而且它正好关掉
+`C176` 里那句保留条款——§138 的 dump 夹具当时只能手搓 `PatchOptions`，因为"文件 → 补丁"这段没移植。
+
+上游 spec 是 `user-patches.spec.ts`（480 行、5 个 `describe`），但**只有第一个 `describe` 属这一层**
+（`loadOptionalPatches`，6 条 `it`，其中一条 `it.each` 跑两遍 = 8 次执行）；其余四组都要真
+`boot()` ＋ 真 Loader ＋ 真插件文件，属于装载面。
+
+### 二、"跳过"与"抛"的分界（这一层的主判据）
+
+| 情形 | 可选层（`cordis.patch.yml`） | 覆盖层（`--patch` / bundle 补丁） |
+|---|---|---|
+| 文件不存在 | **返回 null**（"没有这一层"） | **抛** `failed to read overlay`（调用方点了名） |
+| 文件在，但读不动（同名的目录 / 权限） | 抛 | 抛 |
+| YAML 解析不了 | 抛 | 抛 |
+| 顶层不是数组 | 抛 | 抛 |
+| 条目不是映射 | 抛（且说出"第几条、哪个文件"） | 抛 |
+
+上游注释把理由写得很直白：*"a present patch file that cannot apply is a misconfiguration and must
+fail loud at boot, never be silently skipped"*。**只有 ENOENT 算缺席**——所以"同名的是个目录"
+那条用例（Windows 上抛 `UnauthorizedAccessException`）必须走到"抛"那一侧，而不是被吞掉。
+
+### 三、锚定：三条写法会被改写，两条"看起来该改写"的不会
+
+`insert` 里的插件名会被改写成 file URL——**基准是补丁文件所在目录**，不是当前工作目录：
+
+| 写法 | 结果 | 为什么 |
+|---|---|---|
+| `C:/abs/rule.mjs` | 改写 | `isAbsolute` |
+| `./rule.mjs` | 改写 | 字符串前缀 `./` |
+| `../child.mjs` | 改写（锚到父目录） | 字符串前缀 `../` |
+| `.\rule.mjs` | **不改写** | 上游判的是 `'./'`，反斜杠不在其列 |
+| `C:rule.mjs` | **不改写** | `path.win32.isAbsolute('C:foo')` 是 **false** |
+| `@scope/pkg` / `cordis:group` | 不改写 | 既非绝对也无相对前缀 |
+| 补丁自己的 `name` | **不改写** | 那是"打得准不准"的断言名，改写会让它与目标行对不上 |
+
+后两条"不改写"是这一片最容易写错的地方：一个把它当"相对路径"顺手改掉，一个拿
+`Path.IsPathRooted` 去判（它对 `C:foo` 答 true）。组子行要**递归**改写，递归条件照抄上游：
+`entry.group && Array.isArray(entry.config)`。
+
+### 四、五处平台差（`C178`）
+
+| # | 上游 | 本仓 | 坑 |
+|---|---|---|---|
+| ① | `error.code === 'ENOENT'` | 只认 `FileNotFoundException` / `DirectoryNotFoundException` | .NET 的异常类型比 errno 粗，其余 IO 必须继续上抛 |
+| ② | `path.isAbsolute` | 照 Node 规则**手写** | `Path.IsPathRooted("C:foo")` 是 true（Node false）；`Path.IsPathFullyQualified("/foo")` 是 false（Node true）——**两个 BCL 函数各差一处** |
+| ③ | `pathToFileURL` | `new Uri(path).AbsoluteUri` | 空格 / `#` / `%` 必须百分号转义；拼字符串会在 `#` 处截断 |
+| ④ | `resolve(base, name)` | `Path.GetFullPath(Path.Join(...))` | JS 那边相对名靠 `resolve` 规范化 |
+| ⑤ | 空 `!!js` 抛 | `YamlConfig` 抛 | 见下节 |
+
+②的非 Windows 那一支在本机**零判据**（同 `C174` 的 M9），照 POSIX 规则如实写着并在注释里标了。
+
+### 五、"空 `!!js` 该抛"这条规则是怎么定下来的
+
+上游 `user-patches.spec.ts` 有一条用例同时喂两种坏文件，其中一种是 `a: !!js`（**没有正文**），
+期望 `failed to parse patches`。js-yaml 那边的路径是：tag 定的是
+`resolve: data => typeof data === 'string'`，而"没有正文"的标量让 resolve 拿不到字符串，
+于是报"无法解析这个显式标签"。
+
+**本仓原先不会抛**——`YamlConfig.ConvertScalar` 见了 js 标签就直接 `new JsExpression(scalar.Value)`，
+空正文变成空表达式。把它补成规则时，判据必须落在 **Style** 上，而不是"值是不是空"：
+
+- `a: !!js` —— Plain 空标量，**没写正文** → 抛；
+- `a: !!js ""` —— DoubleQuoted，**作者明确给了空串** → 合法的空表达式。
+
+所以那条用例里放了**对照组**。没有它，这条规则就分不清是在判"没正文"还是"值为空"——
+而这两种情况在同一行代码上只差一对引号。变异 M13（去掉 Style 判断）就是冲着这处差别去的。
+
+### 六、两个被用例当场抓到的实现错
+
+1. **`Optional.Of(null)` 是"有值、值为 null"**，不是"没有值"。解析 `disabled` 时我无条件写了
+   `Disabled = Optional<bool?>.Of(disabled)`，于是**表达式型**的那条补丁同时宣称"把 disabled 清空"
+   （`HasValue` 为 true、值为 null）。用例 `ReadsDisabledAsEitherABooleanOrAnExpression` 的第二半
+   当场红。修法不是加判断，是让两副面孔**结构上互斥**：表达式只设 `DisabledExpression`，布尔只设 `Disabled`。
+   （变异 M15 把这一步退回去，红灯复现。）
+2. **M4 第一版是 `throw;`** —— 于是 `catch (FormatException error)` 里的 `error` 成了"声明但从未使用"，
+   `CS0168` 被警告即错误拦下，结局是 `BUILD-FAILED`。**编译不过既不是红也不是绿**，
+   改法是保留"丢掉前缀"这个语义、但让 `error` 真被用到：`throw new FormatException(error.Message, error);`。
+
+### 七、十七条变异，和一条刻意不写的
+
+| 变异 | 结果 | 打在哪 |
+|---|---|---|
+| M1 可选层把缺席读成错误 | 1 红 | "没有这一层" |
+| M2 可选层吞掉一切读失败 | 1 红 | 同名目录必须抛 |
+| M3 覆盖层把缺席读成没有这一层 | 1 红 | 调用方点了名 |
+| M4 解析失败丢掉前缀 | 1 红 | 诊断前缀 |
+| M5 非数组的尾巴少两个词 | 2 红 | 文案尾巴 |
+| M6 条目序号差一 | 1 红 | "第几条" |
+| M7 锚定基准用当前目录 | 1 红 | 基准目录 |
+| M8 `../` 不再锚定 | 1 红 | 前缀集合 |
+| M9 反斜杠相对写法也锚定 | 1 红 | 前缀集合（反面） |
+| M10 用 `Path.IsPathRooted` | 1 红 | `C:foo` |
+| M11 不递归锚定组子行 | 2 红 | 递归条件 |
+| M12 补丁自己的 `name` 也被锚定 | 2 红 | 断言名不受影响 |
+| M13 空 `!!js` 丢掉 Style 判断 | 1 红 | Plain vs DoubleQuoted |
+| M14 空 `!!js` 规则整个删掉 | 1 红 | 同上 |
+| M15 `disabled` 的两副面孔合并 | 1 红 | §六.1 |
+| M16 `insert` 不是列表时静默跳过 | 1 红 | 形状校验 |
+| M17 认不出的键改成报错 | 1 红 | `C061` 的取舍 |
+
+**刻意不写的一条**：不给"`Resolve` 是否规范化"写变异。把 `Path.GetFullPath` 删掉之后
+URL 一模一样——`new Uri(...)` 自己就会压掉 `.`/`..` 段。那会是一个**红不了的变异**，
+而红不了并不说明代码没问题，只说明那条判据读的东西不在那一层。写进脚本注释，免得下次再试。
+
+### 八、覆盖与状态
+
+上游 8 次执行 → 本仓 **14 条**（8 条对应 ＋ 6 条自有：反斜杠相对名、驱动器相对名、
+覆盖层的措辞与缺席、认不出的键丢弃、`disabled` 两副面孔、`insert` 非列表），
+`Dsh.Config.Tests` 从 **67** 涨到 **81**，全绿零跳过。十七条变异全红、各打各的通道；
+`RESTORE BUILD: ok`、`RESTORE TEST: 81 通过`。
+
+全仓 27 个测试工程 / 总计 3,732（3,731 通过 / 1 跳过）/ 0 失败；
+`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+新增差异两条：`C178`（五处平台差 ＋ 空 `!!js` 规则）——accepted；
+`C179`（**补丁文件里把组的 `config` 换成一串行，本仓拿到的是原始字典**，之后 insert 进该组会被
+静默丢掉）——**gap**。这条是这一片唯一"看见了但没修"的洞，修法只有一处（在 `EntryPatcher` 里按
+目标行是不是组来决定要不要把新 `config` 解析成行），且会改它"从不因数据抛异常"的契约，留给单独一批。
+
+**下一步建议**：`profile.ts` 的文件层（`resolveProfileDir` / `PROFILE_TEMPLATES` / `initProfile` /
+`loadProfileDirectory` / `loadProfile` / `readProfilePatches`），仍**跳过**它的运行时解析
+（`createRuntimeResolution` / 符号链接投影，要真 `node_modules` 与 Node 的解析器）。
+或者先修掉 `C179`（小，但动的是已交付的 `EntryPatcher`）——两者都比 `profile-boot.ts` 更靠得住，
+因为那个文件的一半依赖在 `boot()` 上。
+
+---
+
