@@ -14,7 +14,7 @@
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
 | 231 | 0 | `Dsh.Ai.Tests` |
 | 32 | 2 | `Dsh.AtomicWrite.Tests`（§144：`packages/util/atomic-write` 的 `writeFileAtomic` ＋ `withFileLock`；上游 28 条 `it` / 36 次执行 → 8 ＋ 23 次，另补 5 条自有。跳过 2 条：符号链接创建权限、Windows 上真探针判不了「进程真退出」） |
-| 81 | 1 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；跳过 1 条是链接投影那半，本机建不了符号链接） |
+| 92 | 1 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；跳过 1 条是链接投影那半（用的是 `Directory.CreateSymbolicLink`，静默空转；§147 起同一工程的链接判据改走 junction，那条还没换）。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有） |
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
 | 15 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有） |
@@ -44,6 +44,8 @@
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
 **合计**：30 个测试工程，**4231 通过 / 4 跳过 / 0 失败**（总计 4235）。
+
+记录时间：2026-10-26（第 25 次刷新）。相对第 24 次：**只动一个工程**——`Boot.AppBoot` 81→92（§147 的包表层：7 个方法 / 11 次执行）。**第 25 次是一次完整重跑**：30 个测试工程全部 `--no-build` 逐工程串行跑过，`已通过!` 行相加 **4214**、`失败!` 行 0 条、`跳过` 合计 4；其中**两个工程报了残缺汇总**（同一家族，这一轮同时闹两个）：`Dsh.Llm.Tests` 报 **91 / 903 秒**、`Dsh.Session.Tests` 报 **289 / 904 秒**（自报持续时间分别 195 ms / 221 ms）。各自单独重跑 → `Llm` **96 / 11 秒**、`Session` **312 / 251 ms**。**4214 + 5 + 23 = 4242 通过**，加 4 条跳过 = **4,246 总计**。除这两个以外每个工程的条数都与第 24 次逐位一致。
 
 记录时间：2026-10-26（第 24 次刷新）。相对第 23 次：**只动一个工程**——`Dsh.Boot.AppBoot.Tests` 66→**82**（81 通过 / 1 跳过，§146 的 profile 装载层 16 次执行），其余 29 个工程条数与第 23 次**逐位一致**。完整重跑：33 个 `test/*/*.csproj` 减去 3 个非测试工程＝30 个，全部 `--no-build` 逐工程串行跑过。
 **「批量跑残缺汇总」这次换了个人**：`Dsh.Loader.Tests` 报 **71 / 904 秒**（自报「持续时间 160 ms」），单独重跑 **72 / 11 秒**；而第 23 次闹过的 `Dsh.Session.Tests` 这次给了全数 **312 / 11 秒**。脚本自己的 `通过合计` 是 **4230**，加上那一个工程差的 1 条才是 4231。三个成员（`Llm` / `Session` / `Loader`）到现在为止**没有一轮是三个一起闹**，也没有一轮能预测谁闹 —— 闸门只能是逐工程比条数。

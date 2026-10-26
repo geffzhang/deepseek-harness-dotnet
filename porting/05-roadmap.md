@@ -12617,3 +12617,140 @@ check 硬错误 0、规划 60（与 §144 持平）。十条变异全红，还�
 
 ③ **`installFailLoud`**：从 §137 起就卡在 `util.inspect` 子集上。仍建议只做我们真正输出的那几种形状、
 其余当场抛（同 `C181` 里 `bundles` 非列表的处理方式）。
+
+## §147 `createRuntimeResolution`：一张会被两个东西同时读的表，和一条在零判据下活了第三片的 `Path.Join`
+
+### 一、开工前先数清楚「这十来条 `it` 属哪个文件」
+
+上一片的结尾语是「做之前先数清楚这十来个 `it` 分属哪几个文件，别再把一整块当成一个依赖」。
+这次照做了，结论是 **5 / 5**：
+
+| 属哪儿 | 条数 | 内容 |
+|---|---|---|
+| `profile.ts`（本片） | **5**（4 个 `it`，其中一条 `it.each` 跑 2 遍） | 收集 app 与 bundle 依赖 / bundle 闭包是 profile 范围的 / 链接 bundle 的真实路径旁找依赖 / 显式 bundle 根都要遍历 |
+| `profile-resolution/resolver.ts` | **5** | `import-only exports` / 条件子路径 / legacy `index` / 无扩展名 `main` / 原生 ESM 报错 |
+
+后五条要**真的 import 一个模块**（`importFromResolution` 借 `node-addon-require-builtin` 拿到 ESM loader）。
+`profile-resolution/` 四个文件共 1265 行（`resolver.ts` 1072 / `service.ts` 148 / `legacy-links.ts` 33 /
+`worker-bootstrap.ts` 12）——本仓的拦截走 `Dsh.Loader`，这块不移植。**不移植的理由不是"太难"，
+是"这一层在我们的架构里不存在"**：上游要自己劫持 Node 的模块解析，是因为它的插件是 ESM 模块；
+本仓的入口是一棵补丁树，解析由 `Dsh.Loader` 承担。
+
+顺带一句：`realModuleFile`（`legacy-links.ts` 的第 29 行）只被 `resolver.ts` 用，所以本仓也没有它。
+
+### 二、算法本身：visited 集合就是结果表，而"撞名的显式根"必须继续走
+
+`createRuntimeResolution` 去掉注释只有五步，**顺序是契约**：
+
+1. 读 profile 那份**可选**清单（同时喂给 `localPackageNames` 与 profile 范围两处——读两次会得到两份不同的东西）；
+2. 安装范围：从安装锚点 BFS 一遍依赖 ＋ peers；
+3. `localPackageNames`：profile 自己的 `node_modules` 里真的装着的直接依赖；
+4. profile 范围：选中的 bundle 带进来、而安装范围**没有**供给的那些包；
+5. 链接根：profile 的 `node_modules` 里指向外部的那些链接。
+
+前两步里各有一个"visited 集合就是 links 自己"的写法（先解析到的胜出，等于 Node 的 `nearest-wins`）。
+它有个不显眼但**必须保留**的后果：**一个名字已经被占住时，仍然要遍历它自己的依赖**。
+上游那条 `traverses every explicit bundle root even when a nested package has the same name` 就是
+专门为它写的——`bundle-a` 的 `node_modules` 里也有一份 `bundle-b`（依赖更浅、先被解析到），
+于是表里的 `bundle-b` 指向嵌套那份；但如果因为"already visited"就不再走显式的
+`root/bundle-b`，那棵树里的 `explicit-only` 会整个消失。
+
+另一个容易写反的地方：`collectProfileScopePackages` 最后要把**每个选中 bundle 自己**从结果里删掉。
+它不是"由 profile 供给的依赖"——它要么已经在安装范围里，要么本身就是这一层。
+
+### 三、顺手抓到第三处 `Path.Join` 不归一化（`C191`）
+
+`BundleResolver.PackageDirFromAnchor` 里那行 `Path.Join(searchPath, packageName)`，
+包名带 scope 时返回 `<dir>\node_modules\@scope/pkg`——**同一个路径里两种分隔符**。
+它从 §141 就在，活过了 §146，这一片才现形：因为 `RuntimeResolutionEntry.PackageDir` 把它端到了判据面前。
+
+在此之前它为什么抓不到：这个值的消费者一直是 `File.Exists` 与 `BundlePatchPaths`，
+Windows 容忍混用，**打开文件永远成功**。`C189` 是同一个洞的第一处（补丁文件路径），
+这一处是第二处。两处的修法一致：`Path.GetFullPath(Path.Join(...))`——`join` 在 Node 那边
+既归一化分隔符又折叠 `..`，所以 `GetFullPath` 比手工 `Replace` 更接近上游。
+
+### 四、链接这一半终于判得动了：junction
+
+§146 与 `C189` 都写着「链接解析在本机零判据」，理由是 `Directory.CreateSymbolicLink` 在这台机器上是
+**静默空操作**（没有 `SeCreateSymbolicLinkPrivilege`）。这一片换了一条路：上游那条用例在 Windows 上
+用的本来就是 `symlinkSync(..., 'junction')`，而 **junction 不需要特权**。
+
+新增 `test/Dsh.Boot.AppBoot.Tests/DirectoryLinks.cs`，借一次
+`New-Item -ItemType Junction`（与 `JsonlLeaseCrossProcessTests` 借 powershell 持信号量同一套办法）。
+四条语义都**实测过**（在 PowerShell 里直接调 .NET API，不是想来的）：
+
+| 实测项 | 结果 | 用途 |
+|---|---|---|
+| `DirectoryInfo.LinkTarget` | 非空 | `ProfileLoader.SymlinksUnder` 认它 |
+| `ResolveLinkTarget(true)` | 给出真实目标 | `HomePath.CanonicalizeWatchPath` 认它 |
+| `Directory.Delete(link)`（非递归） | 只删链接，目标里的文件不动 | 用例自己拆链接 |
+| `Directory.Delete(root, recursive: true)` 遇 junction | 抛 `UnauthorizedAccessException`，**什么都没删** | 所以 `TempRoots.Dispose` 多收了一种异常 |
+
+顺带把 `TempRoots.NewRoot` 的一句文档变成事实：它写着「已 realpath，与上游
+`realpathSync.native(mkdtempSync(...))` 同」，但实现只有 `Path.GetFullPath`——**那不是 realpath**。
+这一片的判据要拿 `Path.GetFullPath(<根下面的路径>)` 当期望值，那个等式只有在根自己已经是规范形式时才成立，
+所以必须先真的 realpath 一次。
+
+结果是两条原本零判据的规则现在各有一组判据：
+`DiscoversDependenciesBesideASymlinkedBundleRealPath`（链接 bundle 的依赖必须按真实目录解析）
+与 `ExcludesLinksThatPointIntoTheProfilesTreeOrTheProfileItself`（五个排除项各钉一条规则）。
+
+### 五、十三条变异，一条编译失败、一条第一轮是绿
+
+| 变异 | 落点 | 结果 |
+|---|---|---|
+| M1 `RealModuleDirectory` 不解析链接 | 退化成 `Path.GetFullPath` | RED（两条） |
+| M2 被跳过的 bundle 整个不进表 | BFS 的 `ContainsKey` 闸门多认一个条件 | RED |
+| M3 闭包只走第一个显式 bundle 根 | `anchors.Take(1)` | RED |
+| M4 闭包的保留集不喂给 `visited` | 安装范围被 profile 顶掉 | RED |
+| M5 profile 范围不删选中 bundle 自己 | 删掉 `Remove` 那一行 | RED（两条） |
+| M6 `readOptionalProfileManifest` 读错文件 | 等价于永远返回 null | RED |
+| M7 `installedProfilePackageNames` 去重 | 加 `Distinct` | RED |
+| M8 链接根的排除判定恒假 | 语义恒假（不是 `=> false`） | RED |
+| M9 链接根不排序 | 删 `Sort` | RED |
+| M10 链接名不归一化分隔符 | 直接返回 `GetRelativePath` | RED |
+| M11 表里的顺序被反掉 | `entries.Reverse()` | RED（三条） |
+| M12 `InsideExcludedTree` 丢掉"相等"那一支 | 只留 `StartsWith` | RED |
+| M13 `PackageDirFromAnchor` 退回归零 | 裸 `Path.Join` | RED |
+
+两次返工都记在这里：
+
+- **M6 第一版是 `if (profile is not null) return null;` → BUILD-FAILED**（`CS8602`）。
+  编译器据此认定下游那个 `manifest` 恒为 null，于是"变异"变成"编译不过"。**编译不过既不是红也不是绿**
+  （§146 M4 的同一类）。改成"读一个不存在的文件名"，副作用等价、可编译。
+- **M12 第一版是绿的**。原因不是判据没牙齿，而是**我以为它该红的那个链接被另一条规则兜住了**：
+  `self` 指向 profile 目录，而 profile 目录本来就在 `<home>/profiles/` 下面，
+  `StartsWith` 那一支先命中了。真正只能用"相等"那一支排除的是**指向 `profiles` 树自己**的链接
+  （`<home>/profiles` 不以 `<home>/profiles/` 开头）。补第六条链接 `at-profiles` 后才红。
+  ——这是 §146「两道闸门互相兜底」的第二种形态：不是两道闸门，是**一条判据被我错配给了另一条规则**。
+
+四条刻意不写（都在脚本头注里）：`RealModuleDirectory` 的存在性闸门（后一句
+`!Directory.Exists(realPath)` 会把它兜住，且 junction 不支持悬空目标，造不出"悬空但父目录还在"
+的形状）、`home` 的默认值（每条用例都显式传）、`RuntimeResolution` 的只读包装（没有用例去改入参）、
+以及 `skippedBundles ? readProfileManifest : readPackageManifest` 那个三元（两种形状下落点相同）。
+
+### 六、覆盖与状态
+
+`ProfileResolutionTests.cs`：**7 个方法 / 11 次执行**。
+
+- 上游属 `profile.ts` 的 5 次执行 → 4 次（`it.each` 的两遍合成一遍，因为 `C190` 里 `process.pkg`
+  只有一个载体；另一半"真实目录旁找依赖"用 junction 真跑了）；
+- `describe('loadProfile')` 里那条 `it.each` 的 5 次执行，装载那半在 §146 已判，这一片搬"包表"那半
+  （`SkipsBundlesTheLoaderCouldNotLoad`，五种坏法逐行钉住**条目在不在表里**）；
+- 2 条自有：`localPackageNames` 的形状（含上游那个**故意不去重**的重复项）、链接根的五个排除项。
+
+`Dsh.Boot.AppBoot.Tests`：82 → **93**（92 通过 / 1 跳过），跳过仍是 §146 那条
+（`Directory.CreateSymbolicLink` 静默空转——它用的是 `TryCreateLink`，还没换成 junction）。
+
+**下一步建议**：
+
+① **`apps/cli` 的接线**：`profile-boot.ts` 的 12 个依赖到这一片**全部齐了**（最后一个是
+`createRuntimeResolution`）。这一片之后 `ResolvedProfileBoot` 才有东西可接：真读 profile、
+真装载、真退进程。这是 B4 收口的最后一大块。
+
+② **把 `ProfileLoaderTests` 里那条跳过换成 junction**：`DirectoryLinks` 已经在了，
+`RemovesOnlyLinksThatPointIntoTheLinkProjectionTree` 的四条链接（外指 / 进投影树 / scope 里进投影树 / 悬空）
+里只有"悬空"那一条 junction 建不出来（`New-Item -ItemType Junction` 要目标存在），
+其余三条可以直接解锁——顺带让 §146 的 M4（多片段变异）变成有判据的变异。
+
+③ **`installFailLoud`**：仍卡 `util.inspect` 子集。建议只做我们真正输出的那几种形状、其余当场抛。

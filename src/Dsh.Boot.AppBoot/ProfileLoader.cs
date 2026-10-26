@@ -386,7 +386,12 @@ public static class ProfileLoader
     private static string Describe(Exception error) => $"Error: {error.Message}";
 
     /// <summary>一个 <c>node_modules</c> 下面顶层与 scope 目录里的链接。</summary>
-    private static List<string> SymlinksUnder(string modules)
+    /// <remarks>
+    /// <b>它不是"这一层的私有细节"：</b> <see cref="ProfileResolution"/> 算链接根时用的是同一份
+    /// 枚举（上游两个函数在同一个模块里直接共用 <c>symlinksUnder</c>）。拷一份就会有两个
+    /// "什么算链接"的答案，而清理与上报必须对同一批对象成立。
+    /// </remarks>
+    internal static List<string> SymlinksUnder(string modules)
     {
         var links = new List<string>();
         if (!Directory.Exists(modules)) return links;

@@ -59,6 +59,14 @@ public static class BundleResolver
     /// <param name="anchor">锚点文件路径（**不需要存在**：这里只做路径运算）。</param>
     /// <param name="packageName">包名（可以带 scope，如 <c>@scope/pkg</c>）。</param>
     /// <returns>包目录；找不到为 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// <b>带 scope 的包名必须归一化（<c>C191</c>）。</b> <c>Path.Join</c> 只拼接、不归一化：
+    /// <c>Path.Join(@"C:\a\node_modules", "@scope/pkg")</c> 得到
+    /// <c>C:\a\node_modules\@scope/pkg</c>——**两种分隔符混在一个路径里**。打开文件不会因此失败
+    /// （Windows 容忍混用），但它的返回值是要**外露**的（进 <c>ProfileLayer.PackageDir</c>、
+    /// 进 <c>RuntimeResolutionEntry.PackageDir</c>、进而进诊断与判据），混合分隔符就是同一个
+    /// 目录的第二种拼法。Node 的 <c>join</c> 会归一化，所以上游没有这个问题。
+    /// </remarks>
     internal static string? PackageDirFromAnchor(string anchor, string packageName)
     {
         var start = Path.GetDirectoryName(Path.GetFullPath(anchor));
@@ -66,7 +74,9 @@ public static class BundleResolver
 
         foreach (var searchPath in NodeModulePaths(start))
         {
-            var candidate = Path.Join(searchPath, packageName);
+            // `GetFullPath` 而不是裸 `Join`：前者与 Node 的 `join` 一样既归一化分隔符、
+            // 又折叠 `..`（`packageName` 来自清单，是外部输入）。
+            var candidate = Path.GetFullPath(Path.Join(searchPath, packageName));
             if (File.Exists(Path.Join(candidate, ProfileLayout.ManifestFileName))) return candidate;
         }
 

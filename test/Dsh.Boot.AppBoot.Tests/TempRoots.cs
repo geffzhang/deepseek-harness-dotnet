@@ -17,8 +17,14 @@ public abstract class TempRoots : IDisposable
         // 上游对 mkdtemp 的结果再 realpath 一次：临时目录在某些系统上是符号链接
         // （macOS 的 `/var` → `/private/var`），不解析的话"解析出来的目录"与"写进去的目录"
         // 会以两种拼法出现，`toContain` 之类的断言就会莫明其妙地失败。
+        //
+        // ⚠️ `Path.GetFullPath` **不是** realpath：它只归一点段与分隔符，不解链接。
+        // 原先这里只有 GetFullPath，于是"根已被 realpath"这句话只是文档里的愿望。
+        // 本文件的判据现在会拿 `Path.GetFullPath(<根下面的某条路径>)` 当期望值——
+        // 那个等式只有在根自己已经是规范形式时才成立。
         var root = Path.GetFullPath(Path.Join(Path.GetTempPath(), "dsh-profile-" + Guid.NewGuid().ToString("n")));
         Directory.CreateDirectory(root);
+        root = Dsh.HomePaths.HomePath.CanonicalizeWatchPath(root);
         _roots.Add(root);
         return root;
     }
@@ -45,6 +51,12 @@ public abstract class TempRoots : IDisposable
             catch (IOException)
             {
                 // 删不掉不参与判据。
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // 根目录里还留着一条 junction 时，`Directory.Delete(recursive: true)` 会抛这个
+                // 并且**什么都没删**（目标的文件也没丢，实测过）。它照样不参与判据——
+                // 建链接的用例必须自己在用例体内拆掉链接，这里只是不让"没拆干净"变成一次失败。
             }
         }
 
