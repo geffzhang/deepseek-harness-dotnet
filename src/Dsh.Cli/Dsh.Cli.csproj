@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CLI 进程表面的关闭序列（05-roadmap.md §137 的 B4.3 片）。上游 `apps/cli/src/process-shutdown.ts` 77 行。
+
+    这一层只回答一个问题：**进程要退出了，谁来决定"先体面地拆、多久没拆完就强退"**。
+    它不认识 profile、不认识插件、也不认识 stdout——`dispose` 是外面塞进来的，
+    `forceExit` / `complete` 也是。77 行里没有一处碰盘或碰网。
+
+    为什么不并进 `Dsh.Boot.Cmdline`：那一层是"命令行旗标怎么解析、EOF 要不要退出"，
+    与"退出时怎么收尾"是两件事；上游也分在两个目录（`packages/boot/cmdline` vs `apps/cli`）。
+    并在一起会让"参数解析"和"进程生命周期"共享一个项目边界，而它们的判据完全不相交。
+
+    四处刻意留的差别（都登记在 `C175`）：
+      1. `Promise.resolve().then(dispose)` 的"稍后再跑"改成接缝 `CliInternals.Schedule`——
+         生产用线程池，用例换成自己控制的队列，否则"还没进 dispose"这条判据只能靠 sleep 赌；
+      2. `setTimeout` / `clearTimeout` 改成接缝 `CliInternals.Timer`——用例要能断言
+         "4999 ms 不触发、5000 ms 才触发"，真等 5 秒不行，`IClock.DelayAsync` 的假实现又立即返回；
+      3. 上游单线程免锁，C# 里定时器回调在别的线程上 → 状态机加一把门闩，
+         回调**在锁外**调用（否则 `Environment.Exit` 期间持锁）；
+      4. `pending` 先赋值再进 `dispose`：上游靠"微任务晚一轮"顺带成立，本仓**显式**保证，
+         因为它承重——`dispose` 内部再调 `ShutdownAsync` 必须汇入同一个任务，而不是开第二遍拆除。
+
+    依赖方向：零依赖（只用 BCL）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Cli</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+</Project>

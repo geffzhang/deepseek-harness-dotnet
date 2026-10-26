@@ -11369,11 +11369,132 @@ B4 仍未完成：`apps/cli` 的接线（真读 profile、真装载、真 `Envir
 显式空串、进程环境读法、两个根互不继承、显示不泄漏绝对路径。
 
 新工程 `test/Dsh.HomePaths.Tests`：**26 条**（25 通过 / 1 跳过）。
-全仓 **26 个测试工程 / 3,694 通过 / 1 跳过 / 0 失败**；`dotnet build Dsh.slnx` 0 警告 0 错误。
+全仓 **26 个测试工程 / 总计 3,694（3,693 通过 / 1 跳过）/ 0 失败**；`dotnet build Dsh.slnx` 0 警告 0 错误。
+（**更正**：这里原先写成"3,694 通过 / 1 跳过"，把总计当成了通过——§137 收批时发现并改掉。）
 
 新增差异一条：`C174`（环境变量读法、空路径、尾部分隔符、`realpath` 换逐段解链）。**没有新增 `gap`**。
 
 ---
 
 
+
+## §137 `apps/cli/process-shutdown`：一个"谁说了算"的裁决，和三条不靠运气的保证
+
+### 一、为什么是它，而不是接着做 `startup-diagnostics`
+
+§136 结尾建议下一步做 `apps/cli` 的 `startup-diagnostics`。读了它的依赖就停下了：
+
+- `import type { StartupError } from '@deepseek-ai/dsh-app-boot'`，而那个包 **3,025 行**
+  （`index.ts` 1,266 ＋ `profile.ts` 823 ＋ 七个其余文件）；
+- 报告正文靠 `util.inspect` 的**七个选项**（`depth: null` / `maxArrayLength: null` /
+  `maxStringLength: null` / `showHidden` / `customInspect: false` / `getters: false` / `colors: false`），
+  那是 Node 一个两千行模块的子集，而且判据是"渲染出来的字符串"——键对齐、换行阈值、
+  `[Getter]` / `[Circular *1]` / `42n` / `Symbol(x)` 的写法全要逐字对。
+
+两件前置都不小，且都不是 `apps/cli` 自己的东西。`process-shutdown.ts` 相反：**77 行、零 import、
+零平台依赖**，spec 179 行 9 条，判据全落在状态机上。先把不需要前置的那片做掉。
+
+### 二、这 77 行其实在裁决三件事
+
+| 问题 | 上游的答案 | 反直觉之处 |
+|---|---|---|
+| 拆除能不能跑两遍？ | 不能：`pending` 一赋就不再改 | 但"再要一次"不是错误，是**汇合**：`second === first` |
+| 退出码谁定？ | **第一次**调用定 | 后到的 `shutdown(1)` 的 1 被丢弃；信号先起头时，拆除完成后用的仍是信号的码（143），不是后来那个 0 |
+| 已经"自然结束"了，信号还能强退吗？ | **能** | `complete` 只记退出码，进程还活着（还有别的句柄）；强退是最后手段 |
+
+第二条最容易看漏，也是本批最有价值的一条判据（`ForcesExitAfterDisposalStartedByASignal`）：
+`interrupt(143)` 先起头、`shutdown(0)` 后到，最后强退用的是 **143**。这不是 bug——
+"信号 = 用户要立刻走"，"0 = 正常结束"，两个意图冲突时信号优先。
+
+### 三、三条"不靠运气"
+
+上游是单线程 JS，三处"顺带就对了"：
+
+1. **拆除不在调用栈上跑**：`Promise.resolve().then(dispose)` 让 `dispose` 晚一轮微任务；
+   于是 `shutdown()` 返回之后 `dispose` 还没进去。
+2. **`pending` 先赋值**：因为 `.then()` 的回调晚一轮，赋值与"进 dispose"天然隔开。
+   **这一轮是承重的**——`dispose` 里再调 `shutdown` 时，`pending` 必须已经在字段上，否则会开第二遍拆除。
+3. **没有锁**：定时器回调与拆除完成回调都在同一个线程上。
+
+本仓三处全部显式化：`CliInternals.Schedule`（生产线程池、用例手动开闸）、
+`_pending` **在排拆除之前**赋值（注释里写明这是判据不是风格）、一把 `Lock`。
+
+### 四、`Lock` 为什么必须有：三路调度器
+
+| 情形 | 上游 | 本仓 |
+|---|---|---|
+| 宽限期到点 | `setTimeout` 回调（同一线程） | `System.Threading.Timer` 回调（**别的线程**） |
+| 拆除完成 | 微任务 | `await` 续体（线程池） |
+| 信号 | `process.on('SIGINT')` | 宿主线程 |
+
+三路都能改 `_forceExited` / `_completed` / `_timeout`。没有锁时症状不是崩溃，而是**两次强退**或
+**强退之后又"自然结束"**——两条都只在真跑起来、恰好撞上时出现。
+规矩只有一条：**状态转移在锁内、外部回调在锁外**（默认 `forceExit` 是 `Environment.Exit`，
+不能持锁进进程终止）。
+
+### 五、五条本仓才有的用例
+
+| 用例 | 为什么上游没有 |
+|---|---|
+| `TheGraceTimeoutForcesWithTheCodeTheRunStartedWith` | 上游那条边界用例用码 **0**——0 是"没赋值"与"赋成 0"的同一个答案，判不出定时器回调捕获错了码 |
+| `CancellingTheGraceTimeoutPreventsALateForce` | 上游只判"到点强退一次"，没判"拆除提前完成之后句柄被撤掉"；`clearTimeout` 撤没撤，`vi` 的假定时器看不出来 |
+| `AssignsTheSharedTaskBeforeDisposalCanReenter` | 上游没有重入用例：它靠微任务**顺带**成立，而本仓得显式保住 |
+| `DoesNotEnterDisposalUntilTheScheduledTurn` | 上游用 `await Promise.resolve()` 隐式依赖"晚一轮"，本仓要把它变成可判的 |
+| `ForcesExitWhenDisposalThrowsSynchronously` | `Func<Task>` 同步抛是 C# 独有通道；JS 的 `.then` 把它折进拒绝，所以上游一条用例覆盖两个入口 |
+
+### 六、十三条变异：M9 走到第三代才红
+
+| 变异 | 结果 |
+|---|---|
+| M1 已启动时 `interrupt` 不强退 | 3 红 |
+| M2 信号起头的拆除不再强退 | 1 红 |
+| M3 重复调用不返回同一个任务 | 3 红 |
+| M4 宽限期常量改短 | 1 红 |
+| M5 自然结束后不撤宽限句柄 | 1 红 |
+| M6 已强退仍允许自然结束 | 2 红 |
+| M7 强退不再只发生一次 | 1 红 |
+| M8 拆除在调用栈上跑 | 2 红 |
+| M9 `pending` 晚一轮才赋值 | **三代才红**，见下 |
+| M10 拆除失败不强退 | 2 红 |
+| M11 信号起头的拆除完成后当成自然结束 | 1 红 |
+| M12 默认的收尾不写进程退出码 | 1 红 |
+| M13 定时器回调捕获错码 | 1 红 |
+
+**M9 的三代，每一代都不是产品的问题：**
+
+1. **第一代 → 脚本编译失败**：删掉 `_pending` 的赋值，`CS0649`（字段从未赋值）。
+   `BUILD-FAILED` 被单列成一类，就是因为"编译不过"最容易被读成"变异没引起红灯"。
+2. **第二代 → 脚本挂住**：改成 `_pending = null`，于是 `DrainsOnTheFirstSignal…` 里第三次
+   `ShutdownAsync` 拿到一个**永远没人完成**的任务，用例等到天荒地老。
+   挂住既不是红也不是绿；更糟的是我只杀了它派生的进程，**python 脚本活着**继续跑 M10–M13，
+   而我同时在手工还原 + 构建 → 两次运行竞写同一个 `bin/` → "基线红"看起来像产品 bug。
+   现在 `run()` 带 `timeout=240`、把这种结局记成 `TIMEOUT`、并 `taskkill` 掉
+   **`Dsh.Cli.Tests.exe`**（xunit v3 的测试工程本身就是可执行文件，不是 v2 的 `testhost.exe`），
+   `main()` 再加一把 `O_CREAT|O_EXCL` 的单实例锁。
+3. **第三代 → 判据没牙齿**：两处替换（把赋值挪进延后调用的 lambda 末尾）后编译通过、也不挂，
+   但**重入用例仍然是绿的**。原因是夹具：`ManualSchedule.RunPending` 会把**排队期间新排进来**的动作
+   也跑掉，于是 M9 下真的开了第二遍拆除，而第二遍读到的 `pending` 恰好已经赋值好了，
+   把 `inner` **覆写**成"同一个任务"——断言在测第二次调用。
+   补两条才红：`inner ??=`（只记第一次）＋ `Assert.Equal(1, disposeCalls)`（二次进入就是这一层要防的故障本身）。
+
+这是 §135 的 M9（"名字承诺的动作在夹具里没发生"）的同族，但换了一层：
+**判据读的是一个会被夹具自己覆写的槽**。造夹具时要问："我这个 helper 会不会把被测的那条通道
+变成不可达，或者变成另一条通道？"
+
+### 七、覆盖与状态
+
+上游 9 条 `it` → 本仓 **10 条**（第 1 条"拆成功/拆失败"拆成两个判据）＋ **5 条**自有 = **15 条**，全绿、零跳过。
+
+新工程 `test/Dsh.Cli.Tests`：**15 条**。全仓 **27 个测试工程 / 总计 3,709（3,708 通过 / 1 跳过）/ 0 失败**；
+`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+新增差异一条：`C175`（微任务与定时器换成接缝、单线程状态机在 C# 要一把门闩）。**没有新增 `gap`**。
+
+`apps/cli` 还剩：`bin.ts` 接线（真读 profile / 真装载 / 真退进程）、`profile-boot.ts`（353 行）、
+`startup-diagnostics.ts`（前置：`app-boot` 3,025 行 ＋ `util.inspect` 子集）、`plugin.ts`、
+`dump-config*.ts`。**下一步建议**：`profile-boot` 规模最大但依赖也最多；
+先做 `dump-config` 的两件（48 ＋ 76 行）能把"配置叠加 + 文本输出"这条判据线接上，
+而它正好是验收表里 ② 那一条（`--dump-config` 输出文本与语料一致）。
+
+---
 

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Cli 的行为测试。上游 `apps/cli/tests/process-shutdown.spec.ts` 179 行 / 9 条。
+
+    ⚠️ 上游用 `vi.useFakeTimers()` 换掉全局定时器、用 `await Promise.resolve()` 等一轮微任务；
+    本仓两者都没有可换的全局物，所以走 `CliInternals` 的两个接缝（`C175`）。
+    这不是"为了测试改产品"，是因为**真等 5 秒**既慢又证明不了边界（"4999 ms 时还没退"）。
+
+    ⚠️ 所有用例在同一个禁用并行的集合里：`CliInternals` 是静态面，
+    并行的另一个类会读到本类刚装的假定时器——症状是"某些用例莫名挂住"。
+
+    零 ProjectReference 之外的依赖：只引 `Dsh.Cli` 本身。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Cli.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Cli\Dsh.Cli.csproj" />
+  </ItemGroup>
+
+</Project>
