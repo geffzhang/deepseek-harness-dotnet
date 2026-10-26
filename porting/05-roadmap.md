@@ -12491,3 +12491,129 @@ check 硬错误 0、规划 60（与 §144 持平）。十条变异全红，还�
 ③ **`installFailLoud`**：从 §137 起就卡在 `util.inspect` 子集上。可以先只做我们真正输出的那几种形状，
 把其余形状**当场抛**而不是猜——同 `C181` 里 `bundles` 非列表的处理方式。
 `dump-config-schema` 仍等 `generateConfigSchema`（zod → JSON Schema），不在这三条里。
+
+## §146 `loadProfileDirectory` / `loadProfile`：三种失败的去处，和一条在零判据下活了两片的旧缺陷
+
+### 一、为什么现在就能做：它一个算法都没有
+
+上一片收尾时把 B4 的剩余项写成「`loadProfileDirectory` / `loadProfile`（缺 `createRuntimeResolution`）」。
+这次打开上游一读，这句话是**把一个整块当成一个依赖**：`createRuntimeResolution` 在
+`ProfileRuntimeResolution.computeLatestResolution` 里才用到（那是"从同一批输入再算下一代"），
+而装载这一半一行都不碰它。
+
+`loadProfileDirectory` 73 行、`loadProfile` 18 行，去掉注释与别名，实际只有四件编排：
+
+1. `dsh.profile.bundles` 的每一项 → "两个锚点里先命中的那个包目录"（`BundleResolver`，§141）；
+2. 包声明的补丁文件 → 补丁列表（`PatchDocument.LoadOverlay`，§139）；
+3. 用 profile **自己的**豁免表判它能不能跑（`PluginCompatibility` ＋ `ProfileCompatibility`，§143/§145）；
+4. 失败的那些**收进数据**（`SkippedBundles`），不是抛出去。
+
+外加两条归一化（退役 bundle、安装方拥有的 headless 元组，§141）与一个清理动作
+（`removeLinkProjections`，删 0.1.5 那几版留下的链接投影）。**每一件的前置都在**——
+所以这一片是接线，不是发明。
+
+### 二、三种失败的去处不一样，这是本层最容易改错的地方
+
+| 坏的是什么 | 处置 | 为什么 |
+|---|---|---|
+| 某个 bundle：解析不到 / 清单坏 / 不是 bundle / 补丁读不了或解析不了 / 兼容性不满足 | **跳过它**，理由进 `SkippedBundles` | 一个第三方包装坏了，不该让整个 profile 起不来 |
+| profile **自己的**清单 | 抛 | 没有清单就没有 profile |
+| profile **自己的**补丁文件 | 抛 | 用户手写的东西出错必须让他知道 |
+
+把后两种也收进 `SkippedBundles` 是个很短的一步：`catch` 就在旁边。后果是
+"清单是 `{`"变成"这个 profile 什么都没有"，而启动器会带着一棵**空树**继续跑——
+所有插件都不在了，日志里只有一行 "skipping"。
+
+配套的两条：`userLayer: false`（给只关心 bundle 的消费者，一份坏的用户层不该让
+`--dump-default-config` 全盘失败）；**加载一个字都不打印**，报告是单独一次动作
+（同一个 profile 一次启动会被加载多次）。本仓把报告的去处做成 `TextWriter` 参数，
+顺带让判据不必去抢 `Console.Error`。
+
+### 三、顺手抓到一条既有缺陷：`BundlePatchPaths` 不归一化（`C189`）
+
+上游那行是 `bundlePatchFiles(bundle).map(file => join(packageDir, file))`——Node 的 `join`
+会把 `./` 与 `../` 一起吃掉。§141 写的是 `Path.Join(packageDir, file)`，**只拼接、不归一化**，
+于是包声明的 `./cordis.patch.yml` 变成 `<dir>\./cordis.patch.yml`。
+
+它为什么能活两个切片：**打开文件不会因此失败**（两端都容忍 `./`），而在此之前没有任何判据
+读过 `ProfileLayer.patchPaths` 的值，也没有判据断言过"读不了补丁"那条诊断里的路径。
+一个值只被用来 `File.ReadAllText` 的时候，两种拼法是同一件事。
+
+现形方式是拿上游夹具一跑三条同时红（变异 M11）：新用例的 `patchPaths` 全等断言、
+`failed to read overlay <path>` 的诊断路径、以及既有那条 `ReadsABundlePatchDeclaration…`。
+
+**而既有那条断言本身就是同义反复**：它把期望写成 `Path.Join("pkg", "./first.patch.yml")`——
+与实现同一个表达式，实现错了断言照样绿。改成独立写出的字面值，并顺手把"基目录必须是绝对路径"
+变成显式契约（上游容忍相对基目录，但真实调用点上的 `packageDir` 永远来自"解析到的包目录"；
+要求绝对，是为了不让"归一化"只在一半输入上成立）。
+
+### 四、十二条变异，和一条「两个闸门互相兜底」
+
+| 变异 | 应当变红 |
+|---|---|
+| M1 退役 bundle 用**旧**清单（`DropRetiredBundles` 的返回被丢掉） | `RemovesARetiredBundle…` |
+| M2 跳过分支只收 `InvalidOperationException`（漏 `FormatException`） | `SkipsABundleWithAFailure…` |
+| M3 `userLayer` 闸门失效（永远读用户层） | `StillRejectsInvalidProfileManifests…` |
+| M4 投影目录的两道闸门一起拆掉 | `LeavesAProfileWithoutTheProjectionDirectory…`（连红 7 条） |
+| M5 豁免过的也被跳过 | `SkipsABundleWhoseOwnDshPeers…` |
+| M6 兼容性判定结果被丢掉（从不跳过） | 同上 |
+| M7 归一化拿空名字（永不归一化） | `NormalizesOnlyTheExactInstallationOwned…` |
+| M8 `Describe` 去掉 `Error: ` 前缀 | `AppliesABundlePatchList…`（连红 3 条） |
+| M9 报告少一层引号 | `SkipsABundleWithAFailure…` |
+| M10 一层的清单读成 **profile 的** 清单 | `AppliesABundlePatchList…`（连红 6 条） |
+| M11 `BundlePatchPaths` 退回归零 | `AppliesABundlePatchList…` ＋ `ReadsABundlePatchDeclaration…` |
+| M12 `DropRetiredBundles` 不写回 | `RemovesARetiredBundle…`（两条同名用例各在各自工程） |
+
+**十二条全红。而 M4 第一版是绿的，原因值得单独记**：它只拆了 `RemoveLinkProjections` 开头那句
+`if (!Directory.Exists(owned)) return;`，而末尾那次删除外面还套着 `if (Directory.Exists(owned))`
+——**两道闸门互相兜底，单拆任一个都不会改变任何行为**。改成"两道一起拆"才是"没有闸门"，
+于是红（连红 7 条：`LoadProfile` 每次都调它）。为此给脚本加了**多片段**支持：一次变更多段代码，
+每段都要求恰好命中一次。这是"变异要动真正承重的那一处"的第五例——前四例是哑参数。
+
+**四条刻意不写**（都写在脚本头注里，因为它们比假变异有用）：
+
+- **零 bundle 时短路读豁免**：去掉短路只是多读一次可能不存在的文件，读侧对缺席返回空表，红不了。
+- **`LoadProfile` 里的 `userLayer` 透传**：本地没有一条用例从这一侧传 `userLayer: false`（那条用例
+  直接调 `LoadProfileDirectory`），删掉透传仍然全绿。要判它得先补用例——下一片。
+- **`SymlinksUnder` 的 scope 层 / `PointsInto` 的"父目录还在不在"**：链接那条用例在本机
+  `Assert.Skip`（`Directory.CreateSymbolicLink` 静默空转），两处都红不了（`C189`）。
+- **`removeLinkProjections` 在 `LoadProfile` 里的调用点**：同上，本机造不出需要摘的链接。
+
+### 五、覆盖与状态
+
+`ProfileLoader.cs` 459 行（`Profile` / `ProfileLayer` / `SkippedBundle` 三个类型 ＋
+`LoadProfileDirectory` / `LoadProfile` / `ReportSkippedBundles` / `RemoveLinkProjections` 四个函数），
+测试 `ProfileLoaderTests.cs` 594 行。上游 `profile.spec.ts` 的
+`describe('loadProfile')` 12 次执行（8 条 `it`，其中一条 `it.each` 跑 5 遍）＋
+`describe('removeLinkProjections')` 3 次，全部对上，共 16 次执行（投影第 2 条在本地拆成两条）。
+
+`Dsh.Boot.AppBoot.Tests` **66 → 82**（81 通过 / 1 跳过：链接投影那一半，本机
+`Directory.CreateSymbolicLink` 静默空转）。另修掉 `ProfileManifest.BundlePatchPaths` 的一处既有缺陷
+（`C189`）——那条路径零判据活了 `C181` 与 `C183`–`C188` 两个切片。
+
+全仓 **30 个测试工程 / 总计 4,235（4,231 通过 / 4 跳过）/ 0 失败**；`dotnet build Dsh.slnx` 0 警告 0 错误。
+台账 **222 条（203 accepted / 10 resolved / 9 gap）**，新增 `C189`，check 硬错误 0、规划 60（与 §145 持平）。
+十二条变异全红，还原后 81 通过 / 1 跳过 / 82 总计。
+
+上报数又撞了一回那个家族，这次换人：`Dsh.Loader.Tests` 报 **71 / 904 秒**（自报 160 ms），
+单独重跑 **72 / 11 秒**；而上一轮塌过的 `Dsh.Session.Tests` 这次给了全数 **312**。脚本的
+`通过合计` 是 **4230**，差的那 1 条就在 `Loader` 上。三个成员到现在没有一轮是一起闹的——
+所以「上一轮谁闹的」也不能当线索，只能逐工程比。
+
+**下一步建议**：
+
+① **`createRuntimeResolution`**：`profile.ts` 的最后一块，也是这一片**明确切开**的另一半。
+它要的是"包表"：从安装锚点 BFS 一遍依赖＋peers（`packageDirFromAnchor` 已在 `BundleResolver` 里）、
+再把 profile 自己 `node_modules` 里装着的那些并进来、算出链接根（`linkedProfileRoots`）、
+最后包成不可变的 `ProfileRuntimeResolution`。这一片最难的不是遍历，是**它要跑在 Node 的解析器上**
+（`createRequire(anchor).resolve.paths`），而本仓的等价物只做到"探 `<dir>/package.json`"。
+上游 `describe('createRuntimeResolution')` 里有五条（`import-only exports` / 条件子路径 / legacy index /
+无扩展名 main / 原生 ESM 报错）**根本不在 profile.ts 里**，那是 `profile-resolution/resolver.ts` 的事——
+做之前先数清楚这十来个 `it` 分属哪几个文件，别再把一整块当成一个依赖。
+
+② **`apps/cli` 的接线**：`Dsh.Cli`（§137）与 `Dsh.Boot.AppBoot`（§141–§146）两半都在，
+中间少的是"谁来调、按什么顺序调"。`profile-boot.ts` 的 12 个依赖里有 11 个已经落地，
+只剩 `createRuntimeResolution`——所以顺序上 ① 必须在前。
+
+③ **`installFailLoud`**：从 §137 起就卡在 `util.inspect` 子集上。仍建议只做我们真正输出的那几种形状、
+其余当场抛（同 `C181` 里 `bundles` 非列表的处理方式）。

@@ -194,10 +194,16 @@ public sealed class ProfileManifestTests : TempRoots
         };
         Assert.Equal(["./first.patch.yml", "./layers/second.patch.yml"], ProfileManifest.BundlePatchFiles(list));
 
-        // 路径相对**包目录**拼，顺序不变。
+        // 路径相对**包目录**拼，顺序不变；`./` 被吃掉（上游是 Node 的 `join`，不是字符串拼接）。
+        // ⚠️ 这里的期望值必须**独立**写出来：§146 之前它是 `Path.Join("pkg", "./first.patch.yml")`，
+        // 与实现同一个表达式 ⇒ 实现错成"不归一化"时断言照样绿（`C189`）。
+        var packageDir = NewRoot();
         Assert.Equal(
-            [Path.Join("pkg", "./first.patch.yml"), Path.Join("pkg", "./layers/second.patch.yml")],
-            ProfileManifest.BundlePatchPaths("pkg", list));
+            [Path.Join(packageDir, "first.patch.yml"), Path.Join(packageDir, "layers", "second.patch.yml")],
+            ProfileManifest.BundlePatchPaths(packageDir, list));
+
+        // 相对基目录直接拒收：真实调用点上的 packageDir 永远来自"解析到的包目录"。
+        Assert.Throws<ArgumentException>(() => ProfileManifest.BundlePatchPaths("pkg", list));
 
         // 上游那条 `broken` 夹具：`patch: [1]` 只该让这个 bundle 被跳过（消息逐字对上）。
         var broken = new Dictionary<string, object?>(StringComparer.Ordinal) { ["patch"] = new List<object?> { 1L } };

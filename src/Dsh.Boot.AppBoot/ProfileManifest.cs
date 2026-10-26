@@ -219,15 +219,31 @@ public static class ProfileManifest
     /// <param name="packageDir">bundle 包的绝对目录。</param>
     /// <param name="bundle">bundle 的 <c>dsh.bundle</c> 声明。</param>
     /// <returns>绝对路径，按应用顺序。</returns>
+    /// <remarks>
+    /// <b>必须归一化，不能只用 <see cref="Path.Join(string?, string?)"/>。</b>
+    /// 上游用的是 Node 的 <c>join</c>，它会把 <c>./</c> 与 <c>../</c> 一起吃掉；而 <c>Path.Join</c>
+    /// 只拼接、不归一化，于是包声明的 <c>./cordis.patch.yml</c> 会变成
+    /// <c>&lt;dir&gt;\./cordis.patch.yml</c>。这个值是要**外露**的（它进 <c>ProfileLayer.patchPaths</c>，
+    /// 也会出现在"读不了补丁"的诊断里），差一个 <c>./</c> 就是两种拼法。
+    /// 打开文件不会因此失败（两端都容忍 <c>./</c>），所以这条缺陷曾经在**零判据**下活了两个切片
+    /// ——§146 拿上游夹具一跑就现形（<c>C189</c>）。
+    /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="packageDir"/> 不是绝对路径。</exception>
     public static IReadOnlyList<string> BundlePatchPaths(string packageDir, IReadOnlyDictionary<string, object?> bundle)
     {
         ArgumentException.ThrowIfNullOrEmpty(packageDir);
+        if (!Path.IsPathFullyQualified(packageDir))
+        {
+            // 上游容忍相对基目录（结果也是相对的），但真实调用点上的 packageDir 永远来自
+            // "解析到的包目录"。要求绝对，是为了不让"归一化"这件事只在一半输入上成立。
+            throw new ArgumentException($"packageDir must be an absolute path: {packageDir}", nameof(packageDir));
+        }
 
         var files = BundlePatchFiles(bundle);
         var paths = new List<string>(files.Count);
         foreach (var file in files)
         {
-            paths.Add(Path.Join(packageDir, file));
+            paths.Add(Path.GetFullPath(Path.Join(packageDir, file), packageDir));
         }
 
         return paths;
