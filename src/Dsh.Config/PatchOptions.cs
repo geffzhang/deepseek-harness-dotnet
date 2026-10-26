@@ -1,5 +1,6 @@
 namespace Dsh.Config;
 
+using System.Globalization;
 using Dsh.Loader;
 
 /// <summary>
@@ -87,16 +88,73 @@ public sealed record PatchWarning(
     string? ExpectedName = null,
     string? ActualName = null)
 {
-    /// <summary>渲染成一行给人看的文本（与上游的 printf 模板同形，去掉着色占位符）。</summary>
+    /// <summary>渲染成一行诊断文本，与上游那行逐字一致。</summary>
     /// <returns>诊断文本。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>参数带引号，不带引号是错的。</b> 上游这些模板是 cordis 的 printf 风格日志
+    /// （<c>'patch: entry %C not found'</c>），<c>%C</c> 的渲染是 <c>JSON.stringify</c>——
+    /// 所以真跑起来那一行是 <c>patch: entry "child" not found</c>。
+    /// 本仓最早写成了不带引号的版本，并用一条"和上游一模一样"的用例钉住了它；
+    /// <c>config-dump.spec.ts</c> 里 <c>expect(warnings).toEqual([`… patch: entry "child" not found`])</c>
+    /// 是反证，§138 改掉并换了那条判据。
+    /// </para>
+    /// <para>
+    /// <b>为什么不借用别处的 JSON 字符串转义器。</b> 这一层需要的只是"一个字符串的 JSON 形式"，
+    /// 而 <c>System.Text.Json</c> 的默认编码器会把非 ASCII 转成 <c>\uXXXX</c>，
+    /// 与 <c>JSON.stringify</c>（原样输出非 ASCII）不同；换 <c>UnsafeRelaxedJsonEscaping</c>
+    /// 又会在 trim/AOT 下牵进反射路径。二十行的本地实现反而最短，且语义可逐条对。
+    /// </para>
+    /// </remarks>
     public override string ToString() => Kind switch
     {
-        PatchWarningKind.InsertTargetMissing => $"patch insert: entry {Id} not found",
-        PatchWarningKind.InsertTargetNotGroup => $"patch insert: entry {Id} is not a group",
+        PatchWarningKind.InsertTargetMissing => $"patch insert: entry {Quote(Id)} not found",
+        PatchWarningKind.InsertTargetNotGroup => $"patch insert: entry {Quote(Id)} is not a group",
         PatchWarningKind.MissingId => "patch: id is required for non-insert patches",
-        PatchWarningKind.OverrideTargetMissing => $"patch: entry {Id} not found",
+        PatchWarningKind.OverrideTargetMissing => $"patch: entry {Quote(Id)} not found",
         PatchWarningKind.NameMismatch =>
-            $"patch: name mismatch for {Id} (expected {ExpectedName}, got {ActualName}), skipping",
+            $"patch: name mismatch for {Quote(Id)} (expected {Quote(ExpectedName)}, got {Quote(ActualName)}), skipping",
         _ => Kind.ToString(),
     };
+
+    /// <summary>一个字符串的 <c>JSON.stringify</c> 形式（<c>undefined</c> 写作 <c>null</c>）。</summary>
+    /// <remarks>
+    /// 只做 <c>JSON.stringify</c> 做的那些事：转义 <c>"</c> 与 <c>\</c>、给控制字符用短形式
+    /// （<c>\b \f \n \r \t</c>）或小写四位 <c>\u00XX</c>、其余字符（含非 ASCII、U+2028/U+2029、
+    /// <c>&lt;</c>、<c>&amp;</c>）**原样输出**。
+    /// </remarks>
+    private static string Quote(string? text)
+    {
+        if (text is null) return "null";
+
+        var builder = new System.Text.StringBuilder(text.Length + 2);
+        builder.Append('"');
+        foreach (var character in text)
+        {
+            switch (character)
+            {
+                case '"': builder.Append("\\\""); break;
+                case '\\': builder.Append("\\\\"); break;
+                case '\b': builder.Append("\\b"); break;
+                case '\f': builder.Append("\\f"); break;
+                case '\n': builder.Append("\\n"); break;
+                case '\r': builder.Append("\\r"); break;
+                case '\t': builder.Append("\\t"); break;
+                default:
+                    if (character < 0x20)
+                    {
+                        builder.Append("\\u").Append(((int)character).ToString("x4", CultureInfo.InvariantCulture));
+                    }
+                    else
+                    {
+                        builder.Append(character);
+                    }
+
+                    break;
+            }
+        }
+
+        builder.Append('"');
+        return builder.ToString();
+    }
 }

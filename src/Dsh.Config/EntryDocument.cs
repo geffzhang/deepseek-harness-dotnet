@@ -1,5 +1,7 @@
 namespace Dsh.Config;
 
+using System.Globalization;
+
 using Dsh.Loader;
 
 /// <summary>
@@ -60,10 +62,19 @@ public static class EntryDocument
             throw new FormatException("config file must be a top-level array of entries");
         }
 
+        return ParseRows(rows, prefix: null);
+    }
+
+    /// <summary>把一段行数据读成行；<paramref name="prefix"/> 只在组里非空，用来写"第几点几点"。</summary>
+    private static List<EntryOptions> ParseRows(IReadOnlyList<object?> rows, string? prefix)
+    {
         var result = new List<EntryOptions>(rows.Count);
         for (var index = 0; index < rows.Count; index++)
         {
-            result.Add(ParseRow(rows[index], index));
+            var path = prefix is null
+                ? (index + 1).ToString(CultureInfo.InvariantCulture)
+                : $"{prefix}.{(index + 1).ToString(CultureInfo.InvariantCulture)}";
+            result.Add(ParseRow(rows[index], path));
         }
 
         return result;
@@ -85,23 +96,33 @@ public static class EntryDocument
         return list;
     }
 
-    private static EntryOptions ParseRow(object? item, int index)
+    private static EntryOptions ParseRow(object? item, string path)
     {
         if (item is not IReadOnlyDictionary<string, object?> map)
         {
-            throw new FormatException($"config entry {index + 1} must be a mapping (a loader entry)");
+            throw new FormatException($"config entry {path} must be a mapping (a loader entry)");
         }
 
         var id = OptionalString(map, IdKey);
         var name = OptionalString(map, NameKey) ?? string.Empty;
 
+        // **组的判定必须在解析 config 之前**：config 那段要不要当成"子行数组"完全取决于
+        // `group` 是不是 true。放在后面读（初版就是）会让 config 分支引到一个还没声明的值。
+        var group = OptionalBool(map, GroupKey);
+
         object? config = null;
         if (map.TryGetValue(ConfigKey, out var rawConfig))
         {
-            config = rawConfig;
+            // **组里的子行必须读成行。** 上游的 `EntryOptions` 是结构化类型，文件里那段数组
+            // 原样就能当"子行数组"用；本仓的 `EntryOptions` 是名义类型，不转换就只是一堆字典——
+            // 而 `EntryPatcher` 下钻成组只认 `IList<EntryOptions>`，于是**按 id 打子行会静默不命中**。
+            // 这条与上面"认不出的键直接报错"同源：不转换就等于两个地方各自猜一遍。
+            // 只对声明成组的行做：普通插件的 config 里也常有对象数组，那些不是行。
+            config = group == true && rawConfig is IReadOnlyList<object?> children
+                ? ParseRows(children, path)
+                : rawConfig;
         }
 
-        var group = OptionalBool(map, GroupKey);
         var (disabled, disabledExpression) = ParseDisabled(map);
         var inject = OptionalMap(map, InjectKey);
         var isolate = OptionalMap(map, IsolateKey);
@@ -112,7 +133,7 @@ public static class EntryDocument
             if (key is not (IdKey or NameKey or ConfigKey or GroupKey or DisabledKey
                 or InjectKey or IsolateKey or InterceptKey))
             {
-                throw new FormatException($"config entry {index + 1} has an unknown key '{key}'");
+                throw new FormatException($"config entry {path} has an unknown key '{key}'");
             }
         }
 
@@ -136,10 +157,21 @@ public static class EntryDocument
         var map = new Dictionary<string, object?>(pairs.Count, StringComparer.Ordinal);
         foreach (var (key, value) in pairs)
         {
-            map[key] = value;
+            // **组的子行必须递归成行**。上游的 `yaml.dump` 直接把普通对象序列化下去，
+            // 于是"一行的 config 是另一批行"这件事在 JS 里不需要显式处理；C# 里
+            // `EntryOptions` 是 record，序列化器不认识它，会退化成 `ToString()`——
+            // 写进文件的是 `EntryOptions { Id = child, ... }` 这种垃圾，而下一次读回直接失败。
+            // 这条漏了整整一版：`ConfigDump` 一接上就露出来（§138），修在这里而不是在 dump 里。
+            map[key] = key == ConfigKey ? FormatConfig(value) : value;
         }
 
         return map;
+
+        static object? FormatConfig(object? config) => config switch
+        {
+            IReadOnlyList<EntryOptions> children => Format(children),
+            _ => config,
+        };
     }
 
     private static string? OptionalString(IReadOnlyDictionary<string, object?> map, string key) =>

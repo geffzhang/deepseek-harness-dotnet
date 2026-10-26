@@ -373,14 +373,33 @@ public sealed class EntryPatcherTests
     {
         // 诊断文本是可观测输出（T004）：去掉着色占位符之后要和上游那句一模一样，
         // 否则日志对不上、grep 不到。
+        //
+        // ⚠️ **这条判据在 §138 被改过一次，原来钉的是错的。** 上游的模板是 cordis 的
+        // printf 风格（`patch: entry %C not found`），`%C` 的渲染是 `JSON.stringify`，
+        // 所以真跑起来参数是**带引号**的。反证在 `app-boot/tests/config-dump.spec.ts:142`：
+        // `expect(warnings).toEqual([`${NAME}: [b.yml] patch: entry "child" not found`])`。
+        // 原来那条断言写成不带引号，还注释着"和上游一模一样"——两句话，一句错。
         Assert.Equal(
-            "patch insert: entry g not found",
+            "patch insert: entry \"g\" not found",
             new PatchWarning(PatchWarningKind.InsertTargetMissing, "g").ToString());
         Assert.Equal(
-            "patch: name mismatch for a (expected b, got c), skipping",
+            "patch: name mismatch for \"a\" (expected \"b\", got \"c\"), skipping",
             new PatchWarning(PatchWarningKind.NameMismatch, "a", "b", "c").ToString());
         Assert.Equal(
             "patch: id is required for non-insert patches",
             new PatchWarning(PatchWarningKind.MissingId, null).ToString());
+
+        // JSON.stringify 不做的那几件事，这里也不做：非 ASCII、`<`、U+2028 原样输出；
+        // 只转义引号、反斜杠与控制字符（短形式优先，其余 `\u00xx` 小写）。
+        //
+        // ⚠️ **两个控制字符不是凑数。** 只放 `\u0001` 时，`x4` 与 `X4` 的输出**一模一样**
+        // （`0001` 全是数字），这条断言对"十六进制大小写"没有牙齿——§138 的变异 M13 就是
+        // 这样绿过去的。`\u001f` 带一个字母，才真的判得住。
+        Assert.Equal(
+            "patch: entry \"中文 <ké>\" not found",
+            new PatchWarning(PatchWarningKind.OverrideTargetMissing, "中文 <ké>").ToString());
+        Assert.Equal(
+            "patch: entry \"a\\\"b\\\\c\\td\\u0001\\u001f\" not found",
+            new PatchWarning(PatchWarningKind.OverrideTargetMissing, "a\"b\\c\td\u0001\u001f").ToString());
     }
 }
