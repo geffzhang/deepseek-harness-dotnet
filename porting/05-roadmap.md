@@ -13473,3 +13473,181 @@ row with { Disabled = true, Group = row.IsGroup ? false : row.Group };
    `inactiveEntries`）。它同时解掉 `C196` 与 `installFailLoud` 唯一缺的那条 `it`。
 2. `mountRootInclude` 与 `boot` 放在同一片做，因为它们的接缝是同一个（`ctx.baseUrl` 的两次赋值 ＋ Loader 服务的取用）。
 3. `dump-config-schema` 仍然等 `generateConfigSchema`，不要为了凑 B4 提前动它。
+
+## §152 启动审计：一个"读状态"的函数，和一条被 BCL 悄悄改写的消息
+
+### 一、这一片先回答"审计该放哪"
+
+`Dsh.Boot.AppBoot` 的 csproj 上写着"不认识 Cordis、不认识 Loader 之外的运行时"，而
+`inactiveEntries` 要读的正是 fiber 状态（`fiber.state` / `fiber.inject` / `fiber.ctx.get` / `fiber.await`）。
+三条路摆在这儿：
+
+| 走法 | 代价 |
+|---|---|
+| ① 给 `Dsh.Boot.AppBoot` 加一个 `Dsh.Cordis` 引用 | 违背记下来的边界，且这一层从此离不开运行时 |
+| ② 把审计放进 `Dsh.Loader` | `requiredStartupEntryIds` 与 `binName` 是**应用**的策略，放进装载层是层次倒置 |
+| ③ 审计读一个接缝（`IActivationAuditSource`） | 投影层可能说谎——除非**真对象自己实现它** |
+
+选了 ③，并且**不做投影**：接口落在 `Dsh.Loader`，`Entry` 与 `EntryTree` 自己实现
+（`ActivationAudit.AsAuditSource()` 只把两者接起来）。这样"读状态"这件事没有第二份实现，
+转发错了必有一条真树判据红。
+
+**接口不是我发明的形状。** 上游那份 spec 自己的夹具就是鸭子类型的：
+
+```ts
+const ctxWith = (entries: FakeEntry[]): Context => ({ loader: { entries: () => entries.values() } }) as unknown as Context
+```
+
+`FakeEntry` 只有七个成员：`fiber?` / `disabled?` / `options{id,name}` / `parent.tree.import`，
+而 `fiber` 只有 `state` / `inject` / `ctx.get` / `await`。照这七个成员写接口，就是把上游
+"实际用到的那一面"明文化。
+
+⚠️ 一条**没有**照抄的东西：上游的 `Context` 是 `any`，本仓的接缝是真的接口。所以
+"审计忘了读某个字段"在这里编译不过；上游那边只会静默拿到 `undefined`。
+
+### 二、`formatActivationError`：两个渲染器，同一份输入，两种输出
+
+这一片顺带把 `formatActivationError`（29 行）也搬了。它与 §150 的 `FailLoudDiagnostic`
+读起来像同一件事，实际有三处必须分开：
+
+| | `FailLoudDiagnostic`（§150） | `ActivationText.Describe`（这一片） |
+|---|---|---|
+| 上游对应物 | `util.inspect` 的子集 | `String(value)` ＋ `value.stack` |
+| 字符串值 | 加**单引号**（`'abc'`） | **不加引号**（`abc`） |
+| 结构 | 头 → 栈 → `Data` → `[cause]:` 递归 | 本身 → `cause` → 聚合成员，**每个异常只出现一次** |
+| 用途 | 一行，进 stderr 后 `exit(1)` | 多行，进启动诊断／重载文本 |
+
+两条判据把差别钉住：`DescribeRendersANonExceptionValueWithoutQuotes`（不加引号）与
+`FailLoudDiagnosticTests` 里那条加引号的。**同一份输入两个输出，两个都是照上游抄的。**
+
+### 三、被 BCL 改写的那句话（这一片最贵的一行）
+
+`StartupError` 的 cause 是"把所有失败值收成一条链"，上游写的是
+`new AggregateError(failures, 'Plugin activation failures')`。照字面译成
+`new AggregateException("Plugin activation failures", exceptions)`，然后：
+
+```
+new AggregateException("activation failed", leaf, leaf).Message
+  ⇒ "activation failed (leaf failure) (leaf failure)"
+```
+
+**带消息的 `AggregateException` 会把每个内层消息括号追加进自己的 `Message`。** 后果有三：
+① 用户看得见的那段诊断里凭空多出几个括号；② 诊断里"同一个失败只出现一次"这条判据
+数出三份（`RetainsNestedAndSharedErrorsInAFatalDiagnosticWithoutDuplicatingThem` 第一次跑就红，
+`Count == 3`）；③ 这个改写在**类型名**上看不出来——`Exception.Message` 是 `virtual`，
+上游没有这道坑，所以照抄上游的写法在本仓必然踩到。
+
+处置：`ActivationAggregateException : AggregateException`，覆盖 `Message` 返回构造时那一句，
+并给它配一条判据（`AggregatesItsOwnMessageInsteadOfAppendingTheMembers` 两侧都断：
+BCL 原样的 `"activation failed (leaf failure) (leaf failure)"` 与我们的 `"activation failed"`）。
+
+### 四、三处"造不出来"的输入，如实记
+
+上游那份 spec 有三行在本仓**造不出来**，都不是"没做"，是语言差异：
+
+1. **栈可以被删掉**（`delete error.stack`）。C# 里 `StackTrace` 只读，而异常一旦穿过
+   `await`（`Task.FromException` → `await`）**一定**会有栈。所以"没有栈"这一支只能由
+   `Describe(new Exception(...))`（没抛过）来判，而复合判据里一律**先剥掉栈帧再比**
+   （`WithoutFrames`）。剥的是运行时噪声，不是契约。
+2. **cause 可以是一个字符串**（`cause: 'plain cause'`）。`Exception.InnerException` 只装异常，
+   于是那一支在复合判据里走的是"异常 cause"；非异常值的渲染规则另有一条
+   （`DescribeRendersANonExceptionValueWithoutQuotes`）。能落到 `StartupOutcome.Error`
+   上的非异常值只有我们自己产生的字符串（`failed to import` / `fiber state N`）。
+3. **`error.stack` 自带 `Error: ` 前缀**（`"Error: msg\n    at …"`，消息与栈在同一段）。
+   C# 的 `StackTrace` **不含消息**，于是有栈那一支拼成 `类型名: 消息` ↵ 栈；没栈时**只剩消息**
+   （照 `stack ?? message` 的形状）。栈里的换行另归一成 `\n`——不归一的话，
+   `Startup` 按 `\n` 切开之后每行末尾都留一个 `\r`。
+
+### 五、`required` 集合为什么按引用
+
+上游是 `new Set<Entry>`，JS 对象相等＝同一个对象。本仓的必需集合也在比"这一行是不是必需的那一行"，
+而 **id 可以撞**：组内子行与顶层行写同一个 `id` 是完全合法的配置。按值相等会把两行合成一行，
+症状是"必需标记打在错的那一行上、另一行显示成可选"——不会崩，只会误导。
+
+### 六、判据与变异
+
+`describe('auditStartupEntries')` 一共 **9 条 `it` ＋ 2 条 `it.each`（2 行）＋ 1 条 `it.each`（8 个必需 id）
+＝ 20 次执行**，本仓对上 20 次；另补 9 次自有执行（渲染规则 6 条 ＋ `disposed` fiber、`importNow: false`、
+bootstrap Include 各 1 条）＝ **29 次**。
+
+自有那 9 条各自守一件事，都不是"凑数"：
+
+- `DescribeWithoutAStackKeepsOnlyTheMessage` / `DescribePrefixedWithTheTypeNameOnceAnErrorCarriesAStack`
+  / `DescribeWithStacksFalseUsesTheHeadOnly`：三条把 §四.3 那个格式契约**两侧**钉住。
+- `DescribeRendersANonExceptionValueWithoutQuotes`：与 `FailLoudDiagnostic` 的差别。
+- `ReloadTextDropsTheStack`：`reloadDiagnostic` 走 `stacks: false`，它会被 Web UI 与 agent 读。
+- `PendingListsServicesAndSaysUnknownWhenThereAreNone`：`|| 'unknown'` 那一句。
+- `TreatsADisposedFiberAsInactive`：上游把"销毁过的 fiber"与"根本没有 fiber"分开处置。
+- `SkipsTheImportProbeWhenTheCallerAsksItTo`：`importNow: false`（唯一能看到它的入口是 `InactiveAsync`）。
+- `RejectsTheBootstrapIncludeEvenWhenItsIdIsNotInTheGlobalList`：**那条接缝唯一的判据**——
+  同一个失败，给了 `bootstrapInclude` 就致命，不给就只是一条告警。
+
+另有三条真树判据在 `Dsh.Loader.Tests`（`ActivationAuditTests`），守的是"接缝读得对"：
+Active 的行读成 `2`、声明了却没人提供的服务出现在 `Inject` 里且 `GetService` 给 null、
+禁用的行**仍然在枚举里**（审计要自己跳过它——转发层替它跳过，"必需的条目被禁用"就再没人判得到）、
+解析不到的名字 `HasFiber` 为假且 `ImportAsync` 抛 `PluginNotFoundException`。
+
+**25 条变异全红**（`porting/scripts/mutate_audit.py`，M1–M27 去掉 M22/M26 两条被证伪的）。
+每一条都打在"用户看得见的那句话"或"抛不抛"上，落点是它该红的那条用例：
+
+| # | 变异 | 落点 |
+|---|---|---|
+| M1 | 禁用的行也照判 | `IgnoresActiveDisabledAndAbsentRequiredEntries` |
+| M2 | 禁用表达式失败时不写阶段 | `ReportsAThrowingDisabledExpression` |
+| M3 | Active 的行也当未激活 | `IgnoresActiveDisabledAndAbsentRequiredEntries` |
+| M4 | 失败态不 await（失败根本不进诊断） | `WarnsOnceForImportApplyAndDependencyFailures` |
+| M5 | 缺的服务算反了（`is not null`） | `WarnsOnceForImportApplyAndDependencyFailures` |
+| M6 | 销毁的 fiber 与"没有 fiber"不分 | `TreatsADisposedFiberAsInactive` |
+| M7 | `importNow` 用反 | `SkipsTheImportProbeWhenTheCallerAsksItTo` |
+| M8 | 必需 id 拿模块名去比 | `CombinesRequiredAndOptionalFailuresWithoutASeparateWarning` |
+| M9 | bootstrap Include 不算必需 | `RejectsTheBootstrapIncludeEvenWhenItsIdIsNotInTheGlobalList` |
+| M10 | 告警的单复数不分 | `ReportsAThrowingDisabledExpression` |
+| M11 | 缺服务的单复数不分 | `WarnsOnceForImportApplyAndDependencyFailures` |
+| M12 | 等服务那张表列宽少一格 | `GroupsOriginalFailureStacksAndPendingServicesInOneStartupDiagnostic` |
+| M13 | 等服务的顺序不排 | 同上（夹具里可选那条**故意排在最前**） |
+| M14 | 必需标记不打印 | 同上 |
+| M15 | 失败的阶段前缀不打印 | `ReportsAThrowingDisabledExpression` / `TreatsADisposedFiberAsInactive` |
+| M16 | 同一个异常重复出现 | `RetainsNestedAndSharedErrorsInAFatalDiagnosticWithoutDuplicatingThem` |
+| M17 | 聚合成员不展开 | `PreservesNestedActivationCauses` |
+| M18 | cause 链不走 | `PreservesNestedActivationCauses` |
+| M19 | 有栈也不打印栈 | `DescribePrefixedWithTheTypeNameOnceAnErrorCarriesAStack` 等四条 |
+| M20 | 布尔按 .NET 写（`True`） | `DescribeRendersANonExceptionValueWithoutQuotes` |
+| M21 | 聚合消息不钉住 | `AggregatesItsOwnMessageInsteadOfAppendingTheMembers` 等三条 |
+| M23 | 失败值不进 cause | `CombinesRequiredAndOptionalFailuresWithoutASeparateWarning` |
+| M24 | 少一条必需 id（`web-runtime`） | 同上的 8 行 `[InlineData]` 里那一行 |
+| M25 | 诊断里不写模块名 | `WarnsOnceForImportApplyAndDependencyFailures` 等四条 |
+| M27 | 转发层把 Module 报成 Id | `ProjectsAnActiveEntryOntoTheAuditShape`（`Dsh.Loader.Tests`） |
+
+三条绿，各自的结论不同：
+
+- **M7 第一轮是假绿。** 第一版把编译与跑测试合成一句 `dotnet test`（让它自己决定要不要编译），
+  M7 报绿；手工把同一条变异贴上去再跑同一条用例是红的（`Assert.Null() Failure: Actual "failed to import"`）。
+  根因是**增量编译**在"上一轮刚 restore 过、mtimes 挤在同一秒"时把变异吃掉了。
+  改成 `dotnet build --no-incremental` ＋ `dotnet test --no-build` 之后 25/25 全红。
+  这是 §150"变异脚本会造假结论"的第三个来源：前两个是 SIGTERM 留下变异、`copy2` 保留旧 mtime。
+- **M22「等服务也进 cause」是同义改写**，已删。`StartupOutcome` 的两个工厂互斥（pending 的
+  `Error` 恒为 `null`），所以 `!IsPending &&` 那个前置判断不改变任何结果。守卫留着（写的是意图）。
+- **M26「转发层把没有 fiber 报成 Pending」不可观测**，已删。审计只在 `HasFiber` 为真时才读
+  `FiberState`，所以"没有 fiber 时那一位是什么"根本没人读——给它写判据就是给实现细节写判据。
+
+一条**刻意不写**：必需的集合换成"值相等"比较。`EntryAudit` 是普通类、没有值相等，
+两种比较器在这条路径上结论相同 ⇒ 改它跑不出红。真风险（"组内子行与顶层行撞 id"被当成同一行）
+由 `CombinesRequiredAndOptionalFailuresWithoutASeparateWarning` 的两位 `Required` 承担。
+
+### 七、数字（实测，逐工程串行）
+
+| 工程 | 之前 | 现在 | 差 |
+|---|---|---|---|
+| `Dsh.Boot.AppBoot.Tests` | 164 | **193** | ＋29（本片 20 次上游 ＋ 9 次自有） |
+| `Dsh.Loader.Tests` | 72 | **76** | ＋4（转发层的真树判据） |
+
+**全仓**：30 个测试工程 / **4,376 总计（4,374 通过 / 2 跳过）/ 0 失败**，
+逐工程串行跑并与 `11-test-baseline.md` 逐位比过，其余 28 个工程一条没动
+（`Dsh.Llm.Tests` 这一轮批量跑给了全数 96，没闹）。
+
+### 八、下一步
+
+`boot` 还差三块：`mountRootInclude`（`bootstrapIncludes` 那张影子表就是它建的，接上之后
+`AuditAsync` 的 `bootstrapInclude` 参数才有人传）、`bareModuleBaseUrl` 的 import 策略、
+`StartupError.startup` 那一页（`C202`）。`installFailLoud` 唯一缺的那条 `it`
+（"审计已收的拒绝不再报一次"）仍然要 `C196` 的那张影子表，而本仓没有"进程拒绝检查点"这一层。
