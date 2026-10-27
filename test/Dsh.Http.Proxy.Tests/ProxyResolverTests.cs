@@ -7,7 +7,8 @@ namespace Dsh.Http.Proxy.Tests;
 /// <para>
 /// <b>这一层的判据全落在"那个字符串/那个布尔"上。</b> 上游 <c>policy.spec.ts</c> 56 次执行、
 /// <c>matcher-parity.spec.ts</c> 9 行语料，本仓逐条对上。它没有"接上去之后会怎样"这一面——
-/// 那是 <c>install.ts</c> 的，本仓还没做（`C208`）。
+/// 那一面在 <see cref="PolicyWebProxyTests"/>（B4.20 起接到 <c>IWebProxy</c> 上），
+/// 而"装到进程级 dispatcher"仍然没有对应物（`C208`）。
 /// </para>
 /// <para>
 /// <b>期望值全部从上游读来，不是算来的。</b> 尤其 <c>noProxy</c> 那几串：

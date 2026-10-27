@@ -42,6 +42,8 @@ public sealed class SystemProcessRunner : IProcessRunner
         {
             foreach (var (name, value) in environment)
             {
+                // `ProcessStartInfo.Environment` 的索引器就是"设值/删除"两用：值给 null 表示
+                // 让子进程看不见这个名字。所以这里不需要分支——分支反而会把"删除"悄悄变成"设成空串"。
                 startInfo.Environment[name] = value;
             }
         }

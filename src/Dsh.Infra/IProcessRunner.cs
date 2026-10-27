@@ -4,18 +4,26 @@ namespace Dsh.Infra;
 /// <param name="FileName">可执行文件路径或名字（由 <see cref="IProcessRunner"/> 实现解析 PATH）。</param>
 /// <param name="Arguments">参数列表。<b>逐项传递，不拼字符串</b>。</param>
 /// <param name="WorkingDirectory">工作目录；为空表示继承当前目录。</param>
-/// <param name="Environment">追加/覆盖的环境变量；为空表示继承。</param>
+/// <param name="Environment">追加/覆盖的环境变量；为空表示继承。<b>值为 <see langword="null"/> 表示把这个名字从继承来的环境里删掉</b>（与空串不是一回事）。</param>
 /// <param name="StandardInput">写入 stdin 的内容；<see langword="null"/> 表示不写。</param>
 /// <remarks>
+/// <para>
 /// <paramref name="Arguments"/> 是列表而不是字符串，这一点是刻意的：
 /// 拼字符串就必须处理引号转义，而引号转义规则在 Windows 与 POSIX 上不同。
 /// 逐项传递把这件事交给平台，本仓不重新发明一遍。
+/// </para>
+/// <para>
+/// <b><paramref name="Environment"/> 的值可空，是为了"删除"这件事有处可放。</b>
+/// 上游的 <c>clearedProxyEnv()</c> 要的是"让子进程看不见这个变量"，而"设成空串"与"没有它"
+/// 在 curl / git 眼里并不一样。`ProcessStartInfo.Environment` 本身就用 <see langword="null"/>
+/// 表达删除，所以这里放宽到可空就够，不需要另一张"要删哪些名字"的表（<c>C212</c>）。
+/// </para>
 /// </remarks>
 public sealed record ProcessRequest(
     string FileName,
     IReadOnlyList<string> Arguments,
     string? WorkingDirectory = null,
-    IReadOnlyDictionary<string, string>? Environment = null,
+    IReadOnlyDictionary<string, string?>? Environment = null,
     string? StandardInput = null)
 {
     /// <summary>只有可执行文件、没有参数的便捷构造。</summary>

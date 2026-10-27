@@ -19,10 +19,10 @@
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
 | 41 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有。§148：`profile-boot` 不碰运行时的那五件，上游 `profile-initialization.spec.ts` **20 次执行** ＋ 6 条自有 = 26 条） |
 | 95 | 0 | `Dsh.Config.Tests`（§138 `ConfigDump` 9 条；§139 `PatchDocument` 14 条；§140 `C179` 8 条；§141 `JsonConfig` 5 条；§143 `JsonConfig.Dump(null)` 1 条） |
-| 54 | 0 | `Dsh.Cordis.Tests` |
+| 55 | 0 | `Dsh.Cordis.Tests`（§155：`ProcessRequest.Environment` 的可空值 = 删除，一条真进程判据） |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
 | 26 | 0 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；§150 起那条符号链接用例**在本机真的跑起来了**，不再跳过） |
-| 62 | 0 | `Dsh.Http.Proxy.Tests`（§154：`packages/util/http-proxy/src/policy.ts` **343 行 / 10 个函数**；上游 `policy.spec.ts` 的 31 个 `it`（含 `.each` 语料共 **56 次执行**）全部对上，另加 `matcher-parity.spec.ts` 那 9 行绕过语料并成一条 `[Theory]`。**`install.ts`（315 行）不在本工程**——它要 undici 的全局 dispatcher，登记 `C208` gap） |
+| 86 | 0 | `Dsh.Http.Proxy.Tests`（§154：`packages/util/http-proxy/src/policy.ts` **343 行 / 10 个函数**；上游 `policy.spec.ts` 的 31 个 `it`（含 `.each` 语料共 **56 次执行**）全部对上，另加 `matcher-parity.spec.ts` 那 9 行绕过语料并成一条 `[Theory]`。**`install.ts` 的函数不全在本工程**：§155 接上 `PolicyWebProxy`（`proxyRouteFor` / `createPolicyDispatcher`）与 `ChildEnvironment`（`proxyEnvironmentForChild` / `clearedProxyEnv`）＋24 次执行；只剩进程级安装那一层是没有对应物的 gap（`C208`）） |
 | 96 | 0 | `Dsh.Llm.Tests`（批量跑曾报 77 / 81 / 83 / 93 / **76**，单独重跑都是 96） |
 | 76 | 0 | `Dsh.Loader.Tests`（§144 那次批量跑报 **70** 并挂住 681 秒，单独重跑 72 / 9 秒。§152：`ActivationAuditTests` 4 条真树判据——审计那一面的接缝转发） |
 | 71 | 0 | `Dsh.Schema.Tests` |
@@ -45,7 +45,16 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：31 个测试工程，**4454 通过 / 2 跳过 / 0 失败**（总计 4456）。
+**合计**：31 个测试工程，**4479 通过 / 2 跳过 / 0 失败**（总计 4481）。
+
+记录时间：2026-10-27（第 33 次刷新）。相对第 32 次：**动两个工程**——
+`Dsh.Http.Proxy.Tests` 62→**86**（§155：`PolicyWebProxy` 15 次执行 ＋ `ChildEnvironment` 9 条）、
+`Dsh.Cordis.Tests` 54→**55**（同片的 `ProcessRequest.Environment` 删除语义，一条真进程判据），
+跳过总数仍是 **2**，其余 29 个工程条数与第 32 次**逐位一致**，合计 4454 ＋ 25 = **4479**。
+
+⚠️ 这一轮是**完整重跑**（31 个测试工程逐工程串行，3 分 16 秒）。「批量跑残缺汇总」那个家族
+这一轮一个都没闹（`Llm` 96、`Session` 312、`Loader` 76、`Boot.Cmdline` 26 都给了全数）。
+**"这一轮没闹"依旧不是下一轮的通行证**——闸门仍然是逐工程比条数。
 
 记录时间：2026-10-27（第 32 次刷新）。相对第 31 次：**只多一个工程**——
 新增 `Dsh.Http.Proxy.Tests` **62** 条（§154 的出站代理策略），其余 30 个工程条数与第 31 次

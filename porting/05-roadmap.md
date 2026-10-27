@@ -13924,3 +13924,162 @@ host `:` port `1`。本仓自己的 `SplitHostPort` 恰好一个冒号才切，�
 - ⚠️ 新工程自己写 `GlobalUsings.cs`；`Assert.Equal(string,string,string)` 被 `IEnumerable<char>` 抢走 ⇒ 用 `Assert.True(x==y,msg)`；`TheoryData<…>` 不能按索引访问；csproj 的 XML 注释不能含 `--`；`Dsh.slnx` 手工插两处；改 `Console.SetError` 的用例不许并行；`Assert.SkipUnless` 不存在；`[Overlay(yaml)]` 会变成"列表的列表"。
 - 形状事实（其余靠 grep）：`YamlConfig` 整数是 **long**；`SessionJsonObject` 用 `With`（无 `Set`）；`SessionJsonNumber.Value` 是 **double**；`V4.Row` 不排 seq（要 `V4.Timed`）；`user/message` 必须带 `surfaceOp:append`；冲突在 `Finish()` 才判。
 - `InternalsVisibleTo`：`Dsh.Ai`/`Dsh.Cmdline`/`Dsh.Boot.AppBoot` → 各自 `.Tests`；`Dsh.Session` 的 internal 由 `Dsh.Session.Tests` 测；⚠️ **跨产品工程**也有一条：`Dsh.Config` → `Dsh.Boot.AppBoot`；§154 又加一条 `Dsh.Http.Proxy` → `Dsh.Http.Proxy.Tests`（为 `SplitHostPort` 的形状判据）。
+
+## §155 `install.ts` 的另一半：一条被我数错五片的边界，和三个搬得动的函数
+
+### 一、`C208` 当初登记成"整份 gap"，是我又数错了
+
+§154 收尾时写着「`install.ts` 315 行整份为了 `setGlobalDispatcher`，在 .NET 没有对应物」。那句话
+**把一个函数的问题记成了整个文件的问题**——和 §151 那条「`Dsh.Loader` 只到补丁合成为止」是同一个
+毛病（教训 16：写"缺"的时候要写到符号）。
+
+`install.ts` 有九个函数：
+
+| 函数 | 依赖 | 本仓 |
+|---|---|---|
+| `proxyRouteFor` | 模块级 `active` / `installed` ＋ `Dispatcher` | → `PolicyWebProxy`（`C209`） |
+| `applyPolicyEnv` / `snapshotProxyEnv` / `writeProxyEnv` | 写 `process.env` | 不做（`C210`） |
+| `createPolicyDispatcher` | undici `Agent` / `Pool` / `ProxyAgent` 工厂 | → `PolicyWebProxy`（同一个载体差） |
+| `installGlobalProxy` | 全局 dispatcher 的挂载/恢复/关闭 | **真 gap**（`C208` 收窄到这一层） |
+| `proxyEnvironmentForChild` | 模块级状态（读） | → `ChildEnvironment`（纯函数） |
+| `installProxyFromEnvironment` | 解析 ＋ 报告 ＋ 安装 | 前两步在 B4.19，安装那步归 `C208` |
+| `clearedProxyEnv` | 无 | → `ChildEnvironment`（纯数据） |
+
+按**文件**数是"整份做不了"，按**函数**数是"三个搬得动、三个不做、一个真 gap"。
+
+### 二、`proxyRouteFor` 的对应物是 `IWebProxy`
+
+上游要一个"按 origin 造连接"的 `Agent` 工厂；.NET 的 `SocketsHttpHandler` 直接问
+`IWebProxy.GetProxy(uri)`，而且**每次请求问一次**——天生 per-origin，不需要工厂。所以
+`createPolicyDispatcher` 与 `proxyRouteFor` 两件事在 .NET 合成一个类：`PolicyWebProxy`，
+两个方法各调一次 `ProxyResolver.ProxyForUrl`。
+
+**它必须显式装上去，这一点与上游同构、但后果更重。** 上游说得很清楚：装上去的 dispatcher 与
+`dsh-web-fetch-http` 问同一个判定，所以一个 URL 不会一边被钉在解析出的地址上、另一边又被隧道出去。
+本仓的版本是：**不装 `PolicyWebProxy` 不等于"没有代理"**——`HttpClient` 会退回
+`HttpClient.DefaultProxy`，而它自己读一遍环境变量（不认 `ALL_PROXY`，`NO_PROXY` 的分隔符与
+IPv4 段规则也不一样）。那正是"两份匹配器"的病，只不过这一次第二份是 BCL 自带、用户看不见。
+所以这条写进了 csproj 注释与类注释两处。
+
+两处细节值得记：
+
+- **直连时 `GetProxy` 返回 `null` 而不是 `destination`。** `WebProxy` 的约定是"绕过了就把目标原样
+  返回"，但 `SocketsHttpHandler` 的调用顺序是先问 `IsBypassed`、绕过就不再看 `GetProxy`；
+  单独调 `GetProxy` 拿到 `null` 也表示直连。两种读法都通，而 `null` 不会让一个直连地址被误当成
+  代理端点。
+- **凭据是载体差。** 上游 `ProxyAgent({ uri })` 从 URI 里取 userinfo；.NET 的 handler 只认
+  `PolicyWebProxy.Credentials`，默认 `null`（匿名）。判据两侧都断：默认是 null，而 userinfo 仍留在
+  返回的 URI 上（调用方要看得到它才好决定）。
+
+### 三、"写回进程环境"这一半不做（`C210`）
+
+上游在安装时把规范化后的策略写进 `process.env`（两种大小写都写），处置时按一份"写之前"的快照
+恢复；嵌套安装时只有最外层记"用户原本写了什么"。它的消费者是 `node:http` 的 `proxyEnv` 与每一个
+spawn 出来的子进程。
+
+本仓三个理由都不成立那条前提：所有环境读走**只读**的 `IEnvironment`；进程内没有第二个读环境变量的
+HTTP 栈（`HttpClient` 由调用方拥有，用的是我们给的 `PolicyWebProxy`）；写回真实环境会让
+`FakeEnvironment` 的隔离失效——而那个隔离是 `IEnvironment` 存在的全部理由。
+
+三条判据随它一起消失（`publishes the policy through the proxy environment`、`the published
+environment`、`the environment while a direct policy is layered over a proxied one`，共 4 次执行）。
+其中一条的**知识点**值得留在库里：`writeProxyEnv` 必须在写任何一个名字之前先拍快照，因为
+Windows 折叠大小写——写完小写再读大写，读回来的是刚写进去的值，于是"恢复"会把策略恢复回去。
+
+### 四、`NODE_USE_ENV_PROXY` 没有读者（`C211`）
+
+上游给它写 `1`，让 Node 22.21+/24+ 在读变量之前先解析 `HTTP_PROXY`/`HTTPS_PROXY`；如果这两个名字
+里有一个是本包拒收的值（SOCKS、`ftp:`、畸形），就把这个标志位撤掉——否则子进程 Node 会在跑程序
+之前退出（上游那条 `it.each` 是**实测**的：真 spawn 一个 Node 看它起没起来）。
+
+本仓不 spawn Node（`IProcessRunner` 的消费者是非 Node 程序或测试脚本），所以这个键没有读者。
+判据是"这个键根本不出现"，不是"它的值为空"——空值会让后来者以为这里只是填了空。
+
+### 五、"删除"这件事需要一个接缝（`C212`）
+
+`clearedProxyEnv()` 返回 `{ 名字: undefined }`，spawn 时 `undefined` 表示"把这个继承来的变量删掉"。
+本仓的 `ProcessRequest.Environment` 原来是 `IReadOnlyDictionary<string, string>`——**没有"删除"这一位**。
+而"设成空串"与"让它不存在"对 curl / git 不是一回事：空值的 `HTTP_PROXY` 会被当成"代理配成了空"。
+
+修法不是加一张"要删哪些名字"的表，而是把值放宽到 `string?`——`ProcessStartInfo.Environment`
+本身就用 `null` 表达删除。`SystemProcessRunner` 里因此**不能写分支**：索引器赋值 `null` 就是删除，
+写一个 `if (value is null) Remove(...) else ...` 反而会在某天把删除悄悄变成设空。
+
+⚠️ 真进程判据有两条坑，都是我自己踩的：
+
+1. **观测方式不能是 `echo [%X%]`。** cmd 对**未定义**变量的行为是把 `%X%` 原样留着，对**空串**
+   才展开成空——两种结果确实不同，但读输出的人会以为"那个名字没传进去"。改用
+   `if defined X`，直接问"它在不在"。
+2. **不能拿"空串"当第二个对照。** Windows 上 `SetEnvironmentVariable(name, "")` 本身就等于删除，
+   所以空串在这条路径上与 `null` 不可区分——判它等于判平台，不是判我们的实现。"空串≠删除"这条
+   语义由 `ChildEnvironment` 的值域表达，不靠真进程判据。
+
+### 六、判据与变异（15 条全红）
+
+上游 `install.spec.ts` 24 次执行按 **`it` 归属**分成三块，本仓对上第三块：
+
+| 上游 | 次 | 本仓 |
+|---|---|---|
+| 装到全局 dispatcher 上、真 `fetch` 走一遍 | 9 | **做不了**（`C208`） |
+| 写回 / 恢复 `process.env` | 4 | **不做**（`C210`） |
+| `proxyRouteFor` | 3 | `PolicyWebProxyTests` 15 次（9 条 `[Fact]` ＋ 1 条 `[Theory]` 的 6 行） |
+| `proxyEnvironmentForChild` | 4 ＋ `it.each` 3 行 | `ChildEnvironmentTests` 7 条 |
+| `clearedProxyEnv` | 1 | 同上 1 条 |
+| （新增接缝） | — | `Dsh.Cordis.Tests` 1 条真进程判据（`C212`） |
+
+15 条变异全部红（`mutate_proxysurface.py`，跨两个源文件）：
+
+| # | 变异 | 红的用例 |
+|---|---|---|
+| M1 | `GetProxy` 直连时返回 `destination` | `IsDirectForABypassedUrl` |
+| M2 | `GetProxy` 不看判定，直接取策略里的代理 | `NeverBorrowsTheOtherSchemesProxy` |
+| M3 | `IsBypassed` 恒 false | `IsDirectForABypassedUrl` |
+| M4 | `IsBypassed` 恒 true | `AgreesWithItselfOnWhetherAUrlIsProxied` |
+| M5 | `IsBypassed` 只看绕过列表（漏掉环回） | `IsDirectForALoopbackUrlUnderAPolicyThatProxiesEverything` |
+| M6 | `Credentials` 默认给系统凭据 | `LeavesCredentialsUnsetWhileKeepingTheUserInfoOnTheUri` |
+| M8 | `named` 恒 false | `HandsTheChildTheUsersOwnValue…` 等两条 |
+| M9 | `named` 恒 true | `FillsASchemeTheUserNamedInNeitherCasing` |
+| M10 | `noProxy` 也按"用户命名过"算 | `HandsTheChildTheUsersOwnValue…` |
+| M11 | 未命名的大小写写成空串 | `RemovesTheCasingTheUserDidNotName…` |
+| M12 | 不判 `Source == None` | `AddsNothingWhenThePolicyProxiesNothing` |
+| M13 | `Resolved` 的 `noProxy` 取错格 | 两条 |
+| M14 | `ClearedProxyEnv` 只覆盖 6 个策略名 | `ClearedProxyEnvNamesEveryProxyVariableForRemoval` |
+| M15 | `ClearedProxyEnv` 的值给空串 | 同上 |
+| M16 | 多写一个 `NODE_USE_ENV_PROXY` | `WritesNoNodeOnlyFlag` |
+
+一条**跑绿、已删**：`M7 GetProxy 不拒空目标`（去掉 `ArgumentNullException.ThrowIfNull(destination)`）。
+`ProxyResolver.ProxyForUrl` 自己第一句就是 `ThrowIfNull(url)`，所以外层删掉之后
+`RejectsAMissingDestination` 照样过——**这道闸门被另一道兜底了**。行为不变 ⇒ 没有判据读得到那一行。
+外层检查留着（公开方法显式拒绝 null 是意图），但不拿它当变异。
+
+三处**我自己写错**的判据（都在跑红之后才发现，值得记）：
+
+1. `HandsBothCasingsTheSameValueWhenTheSnapshotFolds` 第一版用 `https_proxy = socks` 造策略，
+   而 SOCKS 会被拒 ⇒ 策略其实是 `Direct` ⇒ 返回空表、取键抛 `KeyNotFoundException`。**"被拒的值
+   不能拿来造非空策略"**。
+2. `ClearedProxyEnv` 的期望值我按上游 `PROXY_ENV_NAMES` 的顺序写，而判据是排序后比较 ⇒ 红。
+3. 改成序数序之后**又红了一次**：`HTTPS_PROXY` 在 `HTTP_PROXY` **之前**（`'S'`0x53 < `'_'`0x5F），
+   但小写 `http_proxy` 在 `https_proxy` **之前**（`'_'`0x5F < `'s'`0x73）——**同一个分隔符夹在
+   大写与小写字母之间，两半方向相反**。这条已经写进用例注释，下次不用再错一遍。
+
+### 七、数字（实测，逐工程串行）
+
+| 工程 | 之前 | 现在 | 差 |
+|---|---|---|---|
+| `Dsh.Http.Proxy.Tests` | 62 | **86** | ＋24（`PolicyWebProxy` 15 次 ＋ `ChildEnvironment` 9 条） |
+| `Dsh.Cordis.Tests` | 54 | **55** | ＋1（`ProcessRequest.Environment` 的删除语义，真进程） |
+
+**全仓**：31 个测试工程 / **4,481 总计（4,479 通过 / 2 跳过）/ 0 失败**，
+逐工程串行跑，其余 29 个工程条数与 `11-test-baseline.md` 第 32 次**逐位一致**
+（`Boot.Cmdline` 这一轮 26 / 192 ms）。
+
+### 八、下一步
+
+`http-proxy` 到此只剩 `C208` 那一层（进程级安装），它需要一个调用方先决定"handler 在哪里造"——
+在那之前本仓能给的已经是全部：判定（`ProxyResolver`）、路由（`PolicyWebProxy`）、
+子进程环境（`ChildEnvironment`）。
+
+`apps/cli` 接线的后半仍在队里：`runProfile` 按**函数**数还缺四个具名依赖
+（`boot` / `PluginPackages` / `LaunchEnvironment` / `installProxyFromEnvironment` 的调用点——
+最后一个现在有东西可装了，但装的落点还是 `C208`）、`StartupError.startup`（`C202`）、
+`dump-config-schema`（等 `generateConfigSchema`）。

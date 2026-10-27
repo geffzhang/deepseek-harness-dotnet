@@ -1,18 +1,29 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Dsh.Http.Proxy 的行为测试。上游两份 spec：
+    Dsh.Http.Proxy 的行为测试。上游三份 spec：
       - `packages/util/http-proxy/tests/policy.spec.ts` 242 行 —— 4 个 `describe`、56 次执行，全部对上；
       - `packages/util/http-proxy/tests/matcher-parity.spec.ts` 75 行 —— 9 行 `it.each`，那 9 行的
-        **语料**照搬（只判 `proxyForUrl` 这一侧），另 9 次执行。
+        **语料**照搬（只判 `proxyForUrl` 这一侧），另 9 次执行；
+      - `packages/util/http-proxy/tests/install.spec.ts` 460 行 —— 22 个 `it` ＋ 1 条 `it.each`（3 行），
+        本仓对上**能对上的那一半**（见下）。
 
-    ⚠️ parity 那份 spec 的**另一半做不了**：它起一个真代理服务器、让真 `fetch` 走一遍、再比对
-    「我们说的」与「实际走没走」。那要 `install.ts`（undici 全局 dispatcher）——本仓没有对应物，
-    见 `C208`。语料搬过来的意义是：那 9 种写法是"绕过词汇表"的正式清单，判定那一侧照样能判。
+    ⚠️ **`install.spec.ts` 按 `it` 数会数错。** 24 次执行分属三块东西：
+      1. 装到 undici 全局 dispatcher 上、让真 `fetch` 走一遍（`routes the built-in global fetch`、
+         `installing over an existing installation`、`stops proxying…` 等）—— **本仓没有对应物**
+         （`C208`：.NET 没有进程级 dispatcher，`HttpClient` 由调用方拥有），做不了；
+      2. 把策略写回 `process.env` 并恢复（`publishes the policy through the proxy environment`、
+         `the published environment`、`the environment while a direct policy is layered`）——
+         本仓不做（`C210`）：环境读全是只读的 `IEnvironment`，写回没有消费者；
+      3. **纯判定与纯数据**（`proxyRouteFor` 3 条、`proxyEnvironmentForChild` 4 条 ＋ `it.each` 3 行、
+         `clearedProxyEnv` 1 条）—— 搬得动，落在 `PolicyWebProxyTests` 与 `ChildEnvironmentTests`。
+    parity 那份的**另一半**同理做不了：它真起一个代理服务器比对"我们说的"与"实际走没走"。
 
     ⚠️ 上游有一条 `it('prefers the lowercase name')` 按平台分支（`FOLDS_ENV_CASE`）。
     本仓把它拆成两条：不折叠的环境（小写赢）与折叠的环境（后写的赢），各判一次——
-    「折叠与否」是**实现方**的自由，藏在接口后面，两侧都断才说得清。
+    「折叠与否」是**实现方**的自由，藏在接口后面，两侧都断才说得清。`ChildEnvironmentTests`
+    里那条 `HandsBothCasingsTheSameValueWhenTheSnapshotFolds` 是同一个道理的另一面：
+    上游只能写 `toContain`（Windows 折叠），本仓把折叠过的快照当实参，可以逐字断言。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.Http.Proxy.Tests</RootNamespace>

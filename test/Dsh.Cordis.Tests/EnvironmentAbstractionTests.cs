@@ -2,6 +2,7 @@ namespace Dsh.Cordis.Tests;
 
 using Dsh.Infra;
 using Dsh.Infra.Fakes;
+using Dsh.Infra.Host;
 
 /// <summary>
 /// 环境抽象的假实现（判据⑥）。
@@ -189,5 +190,62 @@ public sealed class EnvironmentAbstractionTests
         // 环境必须是"按名可依赖的服务"：这样插件能声明它、测试能换掉它，
         // 而不是每个需要时间的组件各自静态引用系统时钟。
         Assert.Same(environment, resolved);
+    }
+
+    /// <summary>
+    /// <c>ProcessRequest.Environment</c> 里的 <see langword="null"/> 是"删掉继承来的这个名字"，
+    /// 不是"设成空串"。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这条是 <c>C212</c> 的判据。</b> 上游的 <c>clearedProxyEnv()</c> 要子进程看不见几个代理变量，
+    /// 而"看不见"与"看见一个空值"对 curl / git 不是一回事——空值的 <c>HTTP_PROXY</c> 会被当成
+    /// "代理配成了空"，那是一次真实的错配（请求可能直接失败，而不是直连）。
+    /// </para>
+    /// <para>
+    /// <b>两侧都断</b>：<see langword="null"/> 之后"未定义"，覆盖之后"已定义"。
+    /// 只断前者的话，命令写错了名字、或者平台分支走错了，输出同样是"未定义"，判据照绿。
+    /// </para>
+    /// <para>
+    /// ⚠️ <b>不拿"空串"当第二个对照</b>：Windows 上 <c>SetEnvironmentVariable(name, "")</c> 本身
+    /// 就等于删除，所以空串在这条路径上与 <see langword="null"/> 不可区分——判它等于判平台，
+    /// 不是判我们的实现。"空串≠删除"这条语义由 <c>ChildEnvironment</c> 的值域表达
+    /// （<see langword="null"/> 才是删除），不靠这条真进程判据。
+    /// </para>
+    /// <para>
+    /// 真进程是必需的：这条判的是 <c>ProcessStartInfo.Environment</c> 的行为，
+    /// 而它是 BCL 的，假执行器不可能替它作答。<c>SystemProcessRunner</c> 本身就是真实现，
+    /// 判它就得真跑——与 §150 那条"链接判据要真建"同一类。
+    /// </para>
+    /// <para>
+    /// ⚠️ 观测方式不能是 <c>echo [%X%]</c>：cmd 对**未定义**变量是把 <c>%X%</c> 原样留着，
+    /// 对**空串**才是展开成空——两种结果确实不同，但读的人会以为输出里那个名字是"没传进去"。
+    /// 用 <c>if defined</c> 直接问"它在不在"。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task SystemProcessRunner_WhenAValueIsNull_ShouldRemoveTheInheritedName()
+    {
+        const string name = "DSH_TEST_DELETE_INHERITED_PROBE";
+        var (fileName, arguments) = OperatingSystem.IsWindows()
+            ? ("cmd.exe", new[] { "/c", $"if defined {name} (echo defined) else (echo undefined)" })
+            : ("sh", new[] { "-c", $"if [ -n \"${{{name}+x}}\" ]; then echo defined; else echo undefined; fi" });
+
+        var inherited = Environment.GetEnvironmentVariable(name);
+        Environment.SetEnvironmentVariable(name, "inherited");
+        try
+        {
+            async Task<string> RunWith(string? value) =>
+                (await SystemProcessRunner.Instance.RunAsync(
+                    new ProcessRequest(fileName, arguments, Environment: new Dictionary<string, string?> { [name] = value })))
+                .StandardOutput.Trim();
+
+            Assert.Equal("undefined", await RunWith(null));
+            Assert.Equal("defined", await RunWith("override"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, inherited);
+        }
     }
 }

@@ -1,24 +1,34 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    L4 的出站代理策略（05-roadmap.md §154 的 B4.19）。上游 `packages/util/http-proxy/src/policy.ts`
-    343 行 / 10 个函数。
+    出站代理策略（05-roadmap.md §154 的 B4.19 与 B4.20）。上游 `packages/util/http-proxy/src/`
+    两个文件：`policy.ts`（343 行 / 10 个函数）与 `install.ts`（315 行 / 9 个函数）。
 
-    **这个工程只放"纯的那一半"。** 上游那个包有两半：`policy.ts` 把启动环境变成一个
-    `ProxyPolicy` 并回答"这个 URL 走不走代理"；`install.ts` 315 行把它装到 Node 的
-    `undici` 全局 dispatcher 上。后者的整套机制（`setGlobalDispatcher` / `Agent` 覆盖 /
-    `EnvHttpProxyAgent`）在 .NET 里没有对应物——本仓的 HTTP 客户端是 `HttpMessageHandler`——
-    所以那一半要单独设计接缝，不在这里假装。
+    **这个包按文件数会数错。** 按文件数是"整包一起做"或"整包做不了（要 undici）"；按**函数**数
+    才是三块：
+      1. `policy.ts` 全部 10 个函数 —— B4.19，纯判定，一个 `undici` 都没 import（上游特意如此：
+         `dsh-web-fetch-http` 要在浏览器 worker 里求值它）；
+      2. `install.ts` 里**不碰传输栈**的三个 —— B4.20：`proxyRouteFor`（→ `PolicyWebProxy`，
+         接到 .NET 的 `IWebProxy` 上）、`proxyEnvironmentForChild` 与 `clearedProxyEnv`
+         （→ `ChildEnvironment`，纯数据）；
+      3. 剩下的 `installGlobalProxy` / `installProxyFromEnvironment` 的**安装动作** —— 真 gap
+         （`C208`）：undici 有一个进程级可替换的 dispatcher，.NET 没有；本仓的 `HttpClient`
+         由调用方拥有（见 `Dsh.Ai.DeepSeek` 的 `Client` 注释），所以"装"这件事没有唯一落点。
 
-    上游注释也是这么切的两半：`policy.ts` 特意不 import `undici`，为的是能在浏览器 worker
-    里被求值。本仓照抄这个边界，于是这个工程**零依赖**（只用 BCL）。
+    ⚠️ **不装 `PolicyWebProxy` 不等于没有代理**：`HttpClient` 会退回 `HttpClient.DefaultProxy`，
+    而它自己读一遍环境变量——那套读法与本包不同（不认 `ALL_PROXY`，`NO_PROXY` 的分隔符与
+    IPv4 段规则也不一样）。两份匹配器就是两个会分叉的答案，这正是上游注释点名的病。
 
-    两处载体差（`C207`）：
-      1. `EnvLookup` 是结构化类型（`{ get(name) }`），本仓落成一个 `IProxyEnvironment` 接口；
-      2. 上游用 `URL.parse` 判"这个代理 URL 能不能用"，本仓用 `Uri.TryCreate`——两者对
-         `host:port` 这种没有 scheme 的写法结论相反（JS 把它读成 scheme `host:` 然后被
-         `SUPPORTED_PROTOCOLS` 拒，.NET 直接解析失败），但两条路都落到"拒收 + invalid"，
-         差别只在诊断消息，判据钉 kind 不钉消息。
+    载体差（每条都在 `differences.jsonl` 里有 decision）：
+      - `C206` `EnvLookup` 是结构化类型，本仓落成 `IProxyEnvironment` 接口；
+      - `C207` `URL.parse` → `Uri.TryCreate`、`parsed.protocol` 带冒号而 `Uri.Scheme` 不带、
+        `url.port` 空串而 `Uri.Port` 给 `-1`；
+      - `C209` undici 的 `Agent` 工厂 → `IWebProxy`（天生按请求问，不需要工厂）；代价是
+        代理 URL 里的 userinfo 不自动用于认证，要显式设 `PolicyWebProxy.Credentials`；
+      - `C210` 上游"把策略写回进程环境"（`applyPolicyEnv` / `writeProxyEnv`）本仓不做：
+        所有环境读都走只读的 `IEnvironment`，写回没有消费者，还会破坏 `FakeEnvironment` 的隔离；
+      - `C211` `NODE_USE_ENV_PROXY` 不写（Node 专有；本仓不 spawn Node）；
+      - `C212` 子进程环境的"删除"由 `ProcessRequest.Environment` 的可空值表达（上游是 `undefined`）。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.Http.Proxy</RootNamespace>
