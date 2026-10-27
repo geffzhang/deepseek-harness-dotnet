@@ -59,15 +59,49 @@ public interface IActivationAuditEntry
 public static class ActivationAudit
 {
     /// <summary>把一棵树当成审计源。</summary>
-    public static IActivationAuditSource AsAuditSource(this EntryTree tree) => new TreeAuditSource(tree);
+    /// <returns>
+    /// 一个**有身份**的投影器：同一个 <see cref="Entry"/> 在它里面永远对应同一个审计条目
+    /// （见 <see cref="TreeAuditSource.For"/>）。
+    /// </returns>
+    public static TreeAuditSource AsAuditSource(this EntryTree tree) => new(tree);
 }
 
 /// <summary>树 → 审计源。</summary>
-internal sealed class TreeAuditSource(EntryTree tree) : IActivationAuditSource
+/// <remarks>
+/// <para>
+/// <b>投影必须按条目缓存，不能每次现造。</b> 审计里有一处判"这一行是不是承载根配置的那个
+/// Include"，用的是**引用相等**（id 不能拿来判：组内子行与顶层行可以撞 id）。
+/// 如果每次枚举都 <c>new EntryAudit(entry)</c>，那么调用方手里的那个投影与枚举出来的那个
+/// 必然不是同一个对象，于是那条判据**恒为假**——被 <c>bootstrapInclude</c> 标成必需的行
+/// 会静静地退化成"可选"。
+/// </para>
+/// <para>
+/// 这个坑在假源上测不出来：夹具是把同一个假条目既放进源又当参数传的，引用自然相同。
+/// 只有真树能暴露它，所以守它的是 <c>Dsh.Loader.Tests</c> 里那条真树判据。
+/// </para>
+/// </remarks>
+public sealed class TreeAuditSource(EntryTree tree) : IActivationAuditSource
 {
+    private readonly Dictionary<Entry, EntryAudit> _projections = [];
+
     /// <inheritdoc />
-    public IEnumerable<IActivationAuditEntry> AuditEntries() =>
-        tree.Entries().Select(entry => (IActivationAuditEntry)new EntryAudit(entry));
+    public IEnumerable<IActivationAuditEntry> AuditEntries() => tree.Entries().Select(For);
+
+    /// <summary>取某个条目的审计投影。</summary>
+    /// <param name="entry">树里的一个条目。</param>
+    /// <returns>它的投影；<b>同一个条目永远返回同一个实例</b>。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="entry"/> 为 <see langword="null"/>。</exception>
+    public IActivationAuditEntry For(Entry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+
+        if (!_projections.TryGetValue(entry, out var projection))
+        {
+            _projections[entry] = projection = new EntryAudit(entry);
+        }
+
+        return projection;
+    }
 }
 
 /// <summary>真条目 → 审计条目。每一行都是一句转发，没有判断。</summary>

@@ -86,4 +86,31 @@ public sealed class ActivationAuditTests
         Assert.False(row.HasFiber);
         await Assert.ThrowsAsync<PluginNotFoundException>(row.ImportAsync);
     }
+
+    [Fact]
+    public async Task GivesTheSameProjectionForTheSameEntryEveryTime()
+    {
+        // **这是"承载根配置的那一行必须起来"那条判据的前提。**
+        // 审计认那一行靠**引用相等**（id 会撞，不能拿来判）。若这个投影器每次枚举都现造一个
+        // 包装，调用方手里的那个与被枚举出来的那个必然不是同一个对象，那条判据就**恒为假**——
+        // 于是根配置读不出来会被静静地降级成"一个可选插件没起来"，启动**假装成功**。
+        //
+        // 假条目上测不出这件事：假源是把同一个对象既放进源又当参数传的。只有真树能暴露。
+        var table = Table().Register("alpha", static (_, _) => Effect.None.Instance);
+        var tree = TestSetup.Tree(TestSetup.Root(), table);
+
+        var id = await tree.CreateAsync(new EntryOptions { Id = "a", Name = "alpha" });
+        var source = tree.AsAuditSource();
+
+        var fromEnumeration = Assert.Single(source.AuditEntries());
+        var fromEnumerationAgain = Assert.Single(source.AuditEntries());
+
+        // 条目本身（不是它的投影）也要拿得到同一个投影——`boot` 手里只有 `Entry`。
+        var entry = Assert.Single(tree.Entries());
+        var byEntry = source.For(entry);
+
+        Assert.Same(fromEnumeration, fromEnumerationAgain);
+        Assert.Same(fromEnumeration, byEntry);
+        Assert.Equal(id, byEntry.Id);
+    }
 }

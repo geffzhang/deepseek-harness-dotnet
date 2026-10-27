@@ -424,6 +424,13 @@ public sealed class LoggerService
 {
     private const int MaxRetainedErrors = 256;
 
+    // **这把锁是"拆树是真并发"换来的。** 上游的 logger 跑在单线程事件循环上，一个数组上同时
+    // append 与 remove 是不可能的；本仓每个 fiber 的清理各跑各的 continuation，可能落在不同
+    // 线程上，而它们全都往这里写。没有锁时的症状不是崩溃而是**偶发**：`List.RemoveAt(0)` 撞上
+    // 别人刚删空 → `ArgumentOutOfRange`；`ToArray()` 撞上 `Remove` → 撕裂的数组。
+    // §156 的十连跑里它表现为"测试主机进程不再退出"（约每五次一次）。
+    private readonly Lock _gate = new();
+
     private readonly List<LogEntry> _entries = [];
     private readonly List<ILogSink> _sinks = [];
     private int _dropped;
@@ -434,10 +441,57 @@ public sealed class LoggerService
     public Context Ctx { get; }
 
     /// <summary>保留的错误记录（最多 256 条）。</summary>
-    public IReadOnlyList<LogEntry> Errors => _entries;
+    /// <remarks>
+    /// <b>它是一份快照，不是活视图。</b> 每次读都复制一份：调用方（测试、诊断报告）都是
+    /// "事情做完之后回头看一眼"，没有一个需要"边写边看"。而活视图会让遍历撞上另一个线程的
+    /// append——那正是 `DisposableList` 那条注释里说的同一个病。
+    /// </remarks>
+    public IReadOnlyList<LogEntry> Errors
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _entries];
+            }
+        }
+    }
 
     /// <summary>因为超出上限而被丢弃的条数。</summary>
-    public int Dropped => _dropped;
+    public int Dropped
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _dropped;
+            }
+        }
+    }
+
+    /// <summary>当前挂着的输出去处个数。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这个数字是判据要用的观测面，不是给人看的统计。</b> 上游的启动器挂一个
+    /// <c>logger.exporter</c> 收集告警，靠"成功之后处理器的条数少一"来证明它<b>摘掉了</b>
+    /// （<c>logger.exporters.size</c>）。本仓的 <see cref="AddSink"/> 返回一个移除动作，
+    /// 于是"摘没摘"只能从计数上看出来——没有这个属性，那条判据就只能改成"看后续还有没有
+    /// 日志进来"，而那是<b>另一件事</b>（它证明的是过滤，不是解绑）。
+    /// </para>
+    /// <para>
+    /// 它不参与任何生产逻辑：多一个去处少一个去处都不该改变谁来读这个数。
+    /// </para>
+    /// </remarks>
+    public int SinkCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _sinks.Count;
+            }
+        }
+    }
 
     /// <summary>加一个输出去处。</summary>
     /// <param name="sink">去处。</param>
@@ -445,8 +499,19 @@ public sealed class LoggerService
     public Action AddSink(ILogSink sink)
     {
         ArgumentNullException.ThrowIfNull(sink);
-        _sinks.Add(sink);
-        return () => _sinks.Remove(sink);
+
+        lock (_gate)
+        {
+            _sinks.Add(sink);
+        }
+
+        return () =>
+        {
+            lock (_gate)
+            {
+                _sinks.Remove(sink);
+            }
+        };
     }
 
     /// <summary>记一条错误。</summary>
@@ -464,15 +529,23 @@ public sealed class LoggerService
 
     private void Write(LogEntry entry)
     {
-        if (_entries.Count >= MaxRetainedErrors)
+        ILogSink[] targets;
+
+        lock (_gate)
         {
-            _entries.RemoveAt(0);
-            _dropped++;
+            if (_entries.Count >= MaxRetainedErrors)
+            {
+                _entries.RemoveAt(0);
+                _dropped++;
+            }
+
+            _entries.Add(entry);
+            targets = [.. _sinks];
         }
 
-        _entries.Add(entry);
-
-        foreach (var sink in _sinks.ToArray())
+        // **派发在锁外。** 一个 sink 可能回头再写日志（诊断类 sink 常这么干），
+        // 在锁里派发就把"写日志要不要重入"这个问题留给了别人。
+        foreach (var sink in targets)
         {
             try
             {
@@ -482,7 +555,10 @@ public sealed class LoggerService
             {
                 // sink 自己炸了不能再引发一次日志——那会变成无限递归。
                 // 唯一能做的就是把这条记下来，然后继续。
-                _dropped++;
+                lock (_gate)
+                {
+                    _dropped++;
+                }
             }
         }
     }

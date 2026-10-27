@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Boot.Host 的行为判据。上游 `packages/boot/app-boot/tests/app-boot.spec.ts` 的
+    `describe('boot')` 是 **17 个 `it` 声明 / 26 次执行**（14 个普通 `it` 加三个 `it.each`：
+    3 + 7 + 2）。按"要不要真模块加载"分是 12/14，按**函数**分才是三堆：
+
+      · 错误包装与最深原因（`Wrap` / `Deepest` / `Render` / `AggregateStack`）—— 7 次；
+      · 时序与提前返回（`prepare` 的位置、`loader.await()` 前后两次问服务）—— 4 次；
+      · 诊断收集器与 `StartupError.Startup`（`StartupLogSink` ＋ `finally` 摘 sink）—— 3 次；
+      · 树装载与失败元数据（`RootInclude` ＋ `AuditAsync` 的接线）—— 12 次。
+
+    ⚠️ 有三次执行**搬不过来**，理由不是"懒得写"：
+      1. `rejects and disposes when an error cause is cyclic`（2 次）：上游靠给 `cause` 装 getter
+         造自指链；C# 的 `Exception.InnerException` 构造时定格、之后只读，**环不可表达**。
+      2. `reports a non-Error rejection from host preparation`（1 次）：上游 `throw 'host refused'`；
+         C# 的 `throw` 只接 `Exception`，`Prepare` 的类型签名就不允许。
+      3. `returns when disposal completes before root entry creation returns`（1 次）：
+         上游 `vi.spyOn(ctx.loader, 'create')`；本仓 `EntryTree.CreateAsync` 不是 virtual，
+         为一个判据把生产类型开一个可替换点不值得（要开的接缝比判据本身更宽）。
+
+    `C047` 还让两次执行换了形状：`config expression` 与 `disabled expression` 那两条要求
+    `!!js` 求值，本仓按 `C047` 不求值（disabled 上直接拒）。这一对连同"表达式能读到
+    `dshHomePath`"一起，改成判**被提供出去的那个东西**本身。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Boot.Host.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Boot.Host\Dsh.Boot.Host.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Boot.AppBoot\Dsh.Boot.AppBoot.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Config\Dsh.Config.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Loader\Dsh.Loader.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.HomePaths\Dsh.HomePaths.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Infra\Dsh.Infra.csproj" />
+  </ItemGroup>
+
+</Project>

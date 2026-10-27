@@ -58,6 +58,22 @@ public sealed class LoaderTests
     }
 
     [Fact]
+    public async Task Loader_WhenItsContextIsDisposed_ShouldNoLongerBeInTheServiceTable()
+    {
+        var tree = Build(new PluginTable());
+        await tree.CreateAsync(new EntryOptions { Id = "a", Name = "noop" });
+
+        Assert.Same(tree, tree.Context.GetService(Loader.ServiceName));
+
+        await tree.Context.Fiber.DisposeAsync();
+
+        // 服务是挂在**提供方 fiber** 上的 effect：fiber 拆了槽就空了。
+        // `boot` 判"还要不要往下审计"读的就是这一格，所以这一条是那边那条判据的前提
+        // （拆树 ⇒ 服务消失归这里判；服务不在 ⇒ 返回归 `Dsh.Boot.Host.Tests` 判）。
+        Assert.Null(tree.Context.GetService(Loader.ServiceName, strict: false));
+    }
+
+    [Fact]
     public async Task IsAvailable_WhenNobodyAsksToAwait_ShouldBeTrueEvenWithPendingTasks()
     {
         // 反面对照：默认可用。否则任何一个读 loader 的插件在整棵树加载完之前都是"未就绪"，

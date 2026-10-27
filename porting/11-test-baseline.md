@@ -5,7 +5,7 @@
 **glob 必须用 `test/*/*.csproj`**（`*.Tests.csproj` 会漏 `Dsh.TestSupport.SessionSnapshot`，§85）。
 **为什么逐工程记**：只看合计发现不了"某个工程少了若干条"（2026-10-25 在这上面绕过两轮）。
 ⚠️ **`Dsh.Llm.Tests` 会报残缺汇总**：§129 批量跑报 **77**、§130 报 **81**、§138 报 **83**，单独重跑都是 **96**。条数与下表不符就单独重跑该工程。§130 那次还把 `Dsh.Session.Tests` 卡到 15 分钟超时（同一个挂起家族，单独跑 264 ms 全绿）。§138 那次更直接：批量跑里这个工程跑了 **37 分钟**（单核 100%，`CPU 1738s / 墙钟 2200s`），掐掉进程后它才吐出一行「83 通过、197 ms」——**残缺汇总的"持续时间"也一起残缺**，看到 197 ms 就别信那个数。单独重跑 9 秒 96 通过。**这一条仍未查明根因**，只知道症状稳定在"批量跑"这一侧。
-⚠️ **同一族还有 `Dsh.Session.Tests`**：§130 卡过一次，§140 又卡了一次（批量串行里 10 分钟没有汇总行，掐掉后单独跑 312 通过 / 255 ms），§145 报 **289 / 904 秒**（单独 312 / 11 秒）。两个工程都按"批量跑出怪数就单独重跑"处理，别在批量输出上找根因。**这个家族不出事的轮次也是随机的**：§145 那一轮 `Llm` 与 `Loader` 都正常给了全数，只有 `Session` 塌了；§146 反过来——`Session` 正常，`Loader` 报 71 / 904 秒。**§153 又多一个成员**：`Dsh.Boot.Cmdline.Tests` 串行里跑满 **901 秒**（无汇总行），单独重跑 **26 通过 / 4 秒**，连跑三遍都稳。所以判据只能是「单独重跑对不对得上」，不能是「它在不在名单上」——名单是人记的，家族不是。
+⚠️ **同一族还有 `Dsh.Session.Tests`**：§130 卡过一次，§140 又卡了一次（批量串行里 10 分钟没有汇总行，掐掉后单独跑 312 通过 / 255 ms），§145 报 **289 / 904 秒**（单独 312 / 11 秒）。两个工程都按"批量跑出怪数就单独重跑"处理，别在批量输出上找根因。**这个家族不出事的轮次也是随机的**：§145 那一轮 `Llm` 与 `Loader` 都正常给了全数，只有 `Session` 塌了；§146 反过来——`Session` 正常，`Loader` 报 71 / 904 秒。**§153 又多一个成员**：`Dsh.Boot.Cmdline.Tests` 串行里跑满 **901 秒**（无汇总行），单独重跑 **26 通过 / 4 秒**，连跑三遍都稳。所以判据只能是「单独重跑对不对得上」，不能是「它在不在名单上」——名单是人记的，家族不是。**§156 的最新成员是 `Dsh.Boot.Host.Tests`**（整套连跑 15 次里 4 次主机不退出，串行化后 12 次里 1 次；见下面第 34 次那一段）。
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
@@ -16,6 +16,7 @@
 | 32 | 2 | `Dsh.AtomicWrite.Tests`（§144：`packages/util/atomic-write` 的 `writeFileAtomic` ＋ `withFileLock`；上游 28 条 `it` / 36 次执行 → 8 ＋ 23 次，另补 5 条自有。跳过 2 条：符号链接创建权限、Windows 上真探针判不了「进程真退出」） |
 | 211 | 0 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；那一度跳过的链接投影判据在 §150 起改走 junction，真跑且通过。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有。§149：`ProfileContext` 五层叠放 15 次执行——9 条 `[Fact]` ＋ 1 条 `[Theory]` 的 6 行 `[InlineData]`，上游 1 条顶层 `it` 拆六句 ＋ 4 条自有。§150：`installFailLoud` 15 次执行 ＋ 链接目标解析 2 条。§151：兼容性准入层 39 次执行——26 条 `[Fact]` ＋ 1 条 `[Theory]` 的 13 行 `[InlineData]`（上游 `describe('manifest resolution')` 13 次里对上 12 次，另补自有）。§152：启动审计 29 次执行——上游 `describe('auditStartupEntries')` 的 20 次全部对上，另补 9 次自有。§153：根 include 那一行 18 次执行——6 条形状判据 ＋ 2 条 `[Theory]`（4 ＋ 3 行，装饰器的四支委派）＋ 5 条真装配；上游 `mountRootInclude` **零直接用例**（在 `app-boot/tests/` 下 grep 零命中，只被 `boot()` 间接走到），18 条全是按函数分支补的） |
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
+| 31 | 0 | `Dsh.Boot.Host.Tests`（§156：上游 `app-boot/tests/` 的 `describe('boot')` **17 个 `it` 声明 / 26 次执行**（14 条普通 `it` ＋ 三条 `it.each`：3 ＋ 7 ＋ 2）；本仓对上 **21 次**，另补 10 条自有 = 31。`Dsh.Boot.Host` 这个工程的第一批用例，理由与五条差额见 `05-roadmap.md` §156） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
 | 41 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有。§148：`profile-boot` 不碰运行时的那五件，上游 `profile-initialization.spec.ts` **20 次执行** ＋ 6 条自有 = 26 条） |
 | 95 | 0 | `Dsh.Config.Tests`（§138 `ConfigDump` 9 条；§139 `PatchDocument` 14 条；§140 `C179` 8 条；§141 `JsonConfig` 5 条；§143 `JsonConfig.Dump(null)` 1 条） |
@@ -24,7 +25,7 @@
 | 26 | 0 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；§150 起那条符号链接用例**在本机真的跑起来了**，不再跳过） |
 | 86 | 0 | `Dsh.Http.Proxy.Tests`（§154：`packages/util/http-proxy/src/policy.ts` **343 行 / 10 个函数**；上游 `policy.spec.ts` 的 31 个 `it`（含 `.each` 语料共 **56 次执行**）全部对上，另加 `matcher-parity.spec.ts` 那 9 行绕过语料并成一条 `[Theory]`。**`install.ts` 的函数不全在本工程**：§155 接上 `PolicyWebProxy`（`proxyRouteFor` / `createPolicyDispatcher`）与 `ChildEnvironment`（`proxyEnvironmentForChild` / `clearedProxyEnv`）＋24 次执行；只剩进程级安装那一层是没有对应物的 gap（`C208`）） |
 | 96 | 0 | `Dsh.Llm.Tests`（批量跑曾报 77 / 81 / 83 / 93 / **76**，单独重跑都是 96） |
-| 76 | 0 | `Dsh.Loader.Tests`（§144 那次批量跑报 **70** 并挂住 681 秒，单独重跑 72 / 9 秒。§152：`ActivationAuditTests` 4 条真树判据——审计那一面的接缝转发） |
+| 78 | 0 | `Dsh.Loader.Tests`（§144 那次批量跑报 **70** 并挂住 681 秒，单独重跑 72 / 9 秒。§152：`ActivationAuditTests` 4 条真树判据——审计那一面的接缝转发。§156：＋2 条——`GivesTheSameProjectionForTheSameEntryEveryTime`（`C216` 的投影同一性，**真树**才红）与 `Loader_WhenItsContextIsDisposed_ShouldNoLongerBeInTheServiceTable`） |
 | 71 | 0 | `Dsh.Schema.Tests` |
 | 22 | 0 | `Dsh.Scope.Tests` |
 | 373 | 0 | `Dsh.Semver.Tests`（§142：SemVer 子集；期望值由真 `semver@7.8.5` 算出的对照表，脚本入库） |
@@ -45,7 +46,22 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：31 个测试工程，**4479 通过 / 2 跳过 / 0 失败**（总计 4481）。
+**合计**：32 个测试工程，**4512 通过 / 2 跳过 / 0 失败**（总计 4514）。
+
+记录时间：2026-10-27（第 34 次刷新）。相对第 33 次：**多一个工程、动一个工程**——
+新增 `Dsh.Boot.Host.Tests` **31** 条（§156：上游 `describe('boot')` 26 次执行对上 21 次，
+另补 10 条自有 = 31），`Dsh.Loader.Tests` 76→**78**（同片的投影同一性 ＋ 服务表摘除），
+跳过总数仍是 **2**，其余 30 个工程条数与第 33 次**逐位一致**，合计 4479 ＋ 31 ＋ 2 = **4512**。
+
+⚠️ 这一轮是**完整重跑**（32 个测试工程逐工程串行），32 个工程都给出了汇总行（没有
+`BROKEN`/`NO-SUMMARY`），4 个 `NO-SUMMARY` 仍是那四个非测试工程。
+
+⚠️ **`Dsh.Boot.Host.Tests` 是「主机不退出」那个家族的新成员**（§156）：整套连跑 **15 次里 4 次**
+测试主机不再退出（被外层 `timeout` 掐掉，自报"持续时间"几百毫秒），把本工程的测试类串行化后
+降到 **12 次里 1 次**，把新用例临时跳过仍然是 12 次里 1 次，任意单条用例单跑 8 次一次不挂。
+查它要一份进程 dump，本轮没做 ⇒ **别把它当成"已修"**；它的条数若对不上（少于 31），
+先单独重跑这个工程。同族的 `DisposableList` / `LoggerService` 并发增删已经修掉了（两处都是生产代码），
+但那条偶发中止**没修好**。
 
 记录时间：2026-10-27（第 33 次刷新）。相对第 32 次：**动两个工程**——
 `Dsh.Http.Proxy.Tests` 62→**86**（§155：`PolicyWebProxy` 15 次执行 ＋ `ChildEnvironment` 9 条）、

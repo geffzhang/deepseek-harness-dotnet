@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L7：把装载树真正立起来的那一层（05-roadmap.md §156 的 B4.21）。
+
+    上游 `packages/boot/app-boot/src/index.ts` 1266 行里的 `boot()`（1200-1266）。
+    它与同文件的 `auditStartupEntries`（§152 已迁）、`mountRootInclude`（§153 已迁）
+    在上游是**一个文件**，本仓被依赖方向劈成两半：
+
+      · `Dsh.Boot.AppBoot` 是**策略与渲染**，刻意不认 Cordis（`C199` / `C201` 的原委）；
+      · 本项目是**应用层**——`new Context()`、装 `Loader`、`provide('dshHomePath')`、
+        接 `internal/update`、`Fiber.DisposeAsync()`，每一句都要 Cordis。
+
+    ⚠️ 所以"为什么不能直接把 `boot` 放进 `Dsh.Boot.AppBoot`"的答案是**一个类型都不行**：
+    `Context` 就在第一行。反过来把它塞进 `Dsh.Loader` 会让 Loader 反向依赖 AppBoot。
+
+    `boot` 这一层的四件事，缺一件就不成立：
+      ① **诊断收集器要活过整棵树**：它挂在共享的 `LoggerService` 上，`finally` 才摘；
+      ② **两个失败标签的顺序**：`prepare` 在配置树任何条目挂载之前 ⇒ 宿主准备失败；
+      ③ **拆树之后再挂 `StartupError.Startup`**：拆树期间插件的异步清理还会写日志；
+      ④ **两处"树已经被 surface 拆了"的提前返回**：`loader.await()` 之后问一次服务在不在。
+
+    依赖方向：`Dsh.Cordis`（上下文与 fiber）、`Dsh.Boot.AppBoot`（根 include、审计、
+    启动失败类型）、`Dsh.Loader`（`Loader` 插件本体与插件源接缝）、`Dsh.HomePaths`
+    （`dshHomePath`）、`Dsh.Config`（`PatchOptions`）、`Dsh.Infra`（文件与时钟接缝）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Boot.Host</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- `StartupLogSink` 是收集器的实现：判据要能单独把"它只收告警与错误"这一条钉住，
+         而不是从 `boot` 的行为里反推。 -->
+    <InternalsVisibleTo Include="Dsh.Boot.Host.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Boot.AppBoot\Dsh.Boot.AppBoot.csproj" />
+    <ProjectReference Include="..\Dsh.Loader\Dsh.Loader.csproj" />
+    <ProjectReference Include="..\Dsh.HomePaths\Dsh.HomePaths.csproj" />
+    <ProjectReference Include="..\Dsh.Config\Dsh.Config.csproj" />
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+  </ItemGroup>
+
+</Project>

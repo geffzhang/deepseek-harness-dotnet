@@ -14083,3 +14083,198 @@ Windows 折叠大小写——写完小写再读大写，读回来的是刚写进
 （`boot` / `PluginPackages` / `LaunchEnvironment` / `installProxyFromEnvironment` 的调用点——
 最后一个现在有东西可装了，但装的落点还是 `C208`）、`StartupError.startup`（`C202`）、
 `dump-config-schema`（等 `generateConfigSchema`）。
+
+## §156 `boot` 那一行：一个新工程的理由，和一条让二十条判据一起假绿的投影
+
+### 一、为什么必须新开一个工程
+
+`boot` 的**第一行**是 `const ctx = new Context()`，最后一行是 `await auditStartupEntries(ctx, …)`——
+一个位置同时要认 Cordis 与 AppBoot。而 `Dsh.Boot.AppBoot` 的 csproj 上明写着"不引 Cordis"
+（`C199`/`C201` 两条差异的来源），`Dsh.Cli` 也不引，于是这个函数**在本仓无处可放**。
+新工程 `Dsh.Boot.Host`（命名空间同名，入口 `Boot.RunAsync`，不叫 `Boot.Boot`）：
+
+```
+Dsh.Boot.Host  →  Cordis / Boot.AppBoot / Loader / HomePaths / Config / Infra
+```
+
+依赖方向单向，反过来一个都不许——这条写在 csproj 头注里，因为它是这个工程存在的**唯一**
+理由；哪天有人把 Cordis 从 `AppBoot` 的引用里摘掉、再把这个工程并回去，那条注释就是判据。
+
+`BootOptions` 十一项，其中四项上游没有：`Files` / `Clock` / `Plugins` / `HostPlugins`。
+上游在这个函数里直接用 Node 的 `fs`、`Date` 与动态 `import()`，本仓这三样都是接缝。
+**这不是"设计得更好"，是同一个行为在两种语言里的最少依赖集不同**——判据只能打在
+"给了这份文件内容，它怎么走"上。
+
+`Plugins` 收的是 `PluginTable` 而不是 `IPluginSource`：`RootInclude.MountAsync` 要往表里
+注册两个内置插件（`cordis:include` / `cordis:group`），传只读源进去会运行期抛
+`root include requires a writable plugin table`——那是一个**编译期就该拦住**的错（`C205`）。
+
+### 二、26 次上游执行 → 21 次，五条在语言层面写不出来
+
+`describe('boot')` 是 **17 个 `it` 声明 / 26 次执行**（14 条普通 `it` ＋ 三条 `it.each`：
+3 ＋ 7 ＋ 2）。⚠️ 上一轮我在笔记里记的是"14 个"——那只是普通 `it` 的个数，
+**又是"数错上游条数"这个复发毛病**，靠 `awk` 把两条 `it.each` 的数据源数出来才纠正。
+
+| 上游 | 次 | 本仓 |
+|---|---|---|
+| retains import errors and inactive-entry metadata after disposing the startup tree | 1 | `RetainsImportErrors…` |
+| retains warnings and errors from asynchronous failed-startup cleanup | 1 | `RetainsWarnings…`（两侧都断：告警与错误） |
+| stops collecting startup diagnostics after a successful boot | 1 | `StopsCollecting…`（读 `SinkCount`） |
+| boots a leaf config through the real Loader and settles the tree | 1 | `BootsALeafConfig…` |
+| **can resolve bare plugins from the harness when the config project shadows their package name** | 1 | `ResolvesBarePluginNamesFromTheHost…`（**第一轮漏了**，见下） |
+| runs host preparation before the Loader tree mounts | 1 | `RunsHostPreparationBefore…`（两侧：loader 已在、条目还空） |
+| exposes dshHomePath to Loader config expressions | 1 | `ProvidesTheDshHomePath…`（不求值表达式，见 ④） |
+| returns instead of asserting over a tree a surface disposed mid-startup | 1 | `ReturnsInsteadOfAsserting…`（造法见 §八） |
+| returns when disposal completes before root entry creation returns | 1 | **搬不了**：要 `vi.spyOn(ctx.loader, 'create')`，而 `EntryTree.CreateAsync` 不是 virtual |
+| keeps successful entries and warns about optional import, config, disabled, sync apply, async apply, and dependency failures | 1 | `KeepsSuccessfulEntries…` |
+| `it.each` rejects a %s root configuration | 3 | `RejectsARootConfigurationThatCannotBeRead` 3 行 |
+| `it.each` disposes startup after a required %s failure | 7 | `DisposesStartupAfterARequiredEntryFailure` **6 行**（`config expression` 那行搬不了，`C047`） |
+| disposes successful entries and rejects when a required entry fails | 1 | `DisposesSuccessfulEntries…` |
+| falls back to the deepest cause message when its stack was erased | 1 | `FallsBackToTheDeepestCauseMessage…` |
+| reports a non-Error rejection from host preparation | 1 | **搬不了**：`throw` 只接 `Exception`，而 `Prepare` 的签名是 `Func<Context, Task>` |
+| `it.each` rejects and disposes when an error cause is cyclic | 2 | **搬不了**：`InnerException` 构造时定格，环不可表达 |
+| expands a stackless aggregate at the deepest activation cause | 1 | `ExpandsAStacklessAggregate…` |
+
+21 ＋ 10 条自有 = **31 次执行**。差额 5 次＝三条"搬不了"（`CreateAsync` 非 virtual、
+`throw` 只接异常、异常链造不出环＝1＋1＋2 次）＋ 七行 `it.each` 里的 `config expression`
+那一行（`C047`）。逐条理由写在 `Dsh.Boot.Host.Tests.csproj` 的头注里。
+
+⚠️ **`can resolve bare plugins from the harness…` 这一条我第一轮没移植、也没登记。**
+它是 `boot` 第五个参数（`bareModuleBaseUrl` → `HostPlugins`）唯一的直接判据，也是
+`HostResolvedPlugins`（§153）唯一的调用方判据——漏掉它，那条接缝在 `boot` 这一层等于没判过。
+发现方式是**把 17 个 `it` 逐个往本仓对**（不是"看着差不多"）：26 次执行对到 21 次，
+差额 5 次里有 4 次已经有书面理由，剩下那 1 次就是它。
+
+事后补的那条判据**两侧都断**：给了宿主源 ⇒ 裸名由宿主回答、配置项目里那份同名插件不再加载；
+**并且** `.` 开头的相对名仍走配置项目。只判前半句的话，"宿主源把一切都接过去"的实现照样绿
+（在宿主表里也注册一份相对名就查得到）。绝对路径那一条判的是 `HostResolvedPlugins` 里最容易抄错
+的那句：绝对路径不以 `.` 开头 ⇒ 走宿主。
+
+### 三、`C202` 的另一半：`StartupError.Startup` 在拆树之后挂
+
+上游 `cause.startup = { configurationPath, messages: startupLogs }` 在 `await ctx.fiber.dispose()`
+之后；本仓同一位置填 `StartupDiagnostic`（`Dsh.Boot.AppBoot/StartupLogs.cs`）。
+两个记录各有一处载体差：
+
+- **`StartupLogRecord` 没有 `name`**（`C213`）。上游的 `name` 是 logger 实例名；本仓的日志服务是
+  上下文上的单一实例，没有"这个 logger 叫什么"这一维。凭空造一个常量名字，等于在诊断里多一句
+  谁也没设定过的话。
+- **栈段是 `message\nstackTrace`**（`C214`）。V8 的 `err.stack` 自带 `Name: message` 头，.NET 的
+  `StackTrace` 只有帧；`Render` 因此拼上消息，没栈时退回消息本身（一个从来没被 `throw` 过的异常
+  在 C# 里 `StackTrace` 就是 `null`——上游要显式 `delete error.stack` 才拿得到的状态）。
+
+⚠️ **`catch` 里那个顺序（先拆、再挂）在本仓不可观测。** `StartupDiagnostic` 拿的是同一个 `List`
+实例（按引用），先挂后挂最后都是同一份内容；上游 `<app-boot>/src/index.ts:1248` 的
+`messages: startupLogs` 也是按引用挂的。第一版注释写着"先挂 `Startup` 等于把清理日志切在门外"——
+**那句话在两种语言里都不成立**，变异 M5 跑绿就是证据。注释已改成"照上游写，读起来更清楚，
+不是契约"，真正把守"清理日志留得住"的是 `finally` 里那次 `removeLogSink()`（M4）。
+
+### 四、一条让二十条判据一起假绿的投影（`C216`）
+
+`AuditAsync(source, binName, warn, bootstrapInclude)` 认"承载根配置的那一行"用的是**引用相等**
+（id 不能拿来判：组内子行与顶层行可以撞 id）。第一版的 `TreeAuditSource.AuditEntries()` 每次
+`new EntryAudit(entry)`，而 `Boot` 又对 `include` 调了一次 `source.For(entry)` 造**另一个**——
+两个投影永远不是同一个对象，于是：
+
+> 根配置读不出来 ⇒ 那一行没被当成必需 ⇒ 降级成"一个可选插件没起来"的告警 ⇒ **启动假装成功**。
+
+三条"根配置读不出来"的判据当场从"成功"变红（它们本来就该红）。修法是给投影器一张
+`Dictionary<Entry, EntryAudit>`，`For` 与 `AuditEntries` 都走它。
+
+**为什么 §152 那 20 条判据没抓到。** 它们的夹具是把同一个假条目**既放进源、又当参数传**，
+引用自然相同——假源上这个 bug 不可见。所以守它的必须是**真树**判据，落在
+`Dsh.Loader.Tests` 的 `GivesTheSameProjectionForTheSameEntryEveryTime`（变异 M23）。
+
+### 五、收集器要活过整棵树：一个观测面与一个真线程安全问题
+
+上游的 `diagnostics` 是**独立 Context、logger 指同一对象**，`finally` 里
+`await diagnostics.fiber.dispose()` 把 exporter 一起摘掉。本仓 `Context` 的子实例共享父
+`LoggerService`（`Context.cs:62`），而 `AddSink` 返回一个手动移除的 `Action`——**没有
+`exporters.size` 那样的观测面**，于是"启动结束后不再收集"这条判据无处可读。
+补 `LoggerService.SinkCount` 就是为了这个（M22 判它）。
+
+**另一个是我在十连跑里撞上的生产缺陷：** `StartupLogSink` 往一个 `List<T>` 里 `Add`，而拆树是
+**并发**的（每个 fiber 的清理各跑各的，`RollbackAsync` 之类还会从别的线程写日志）。
+`List<T>.Add` 不是线程安全的，症状**不是崩溃而是偶尔少一条**：某次失败的启动里少了一句清理告警，
+判据就成了偶发红（条数在 30/25/26/27/18 之间跳，`--logger trx` 才留下详情）。加 `Lock` 之后
+十连跑稳定 30/30。上游是单线程事件循环，不需要这把锁——**这不是"抄漏了"，是宿主模型的差**。
+
+### 六、`plugin tree failed to load` 在本仓不可达（`C215`）
+
+上游能到那个标签，是因为 `mountRootInclude` 里有**同步**抛出的位置（`import()`）。
+本仓三条路都不抛：配置读取发生在条目 fiber 里（→ `StartupError`）、准入拒收是**丢行**、
+`AwaitAsync` 吞异常。实测删掉那行赋值**没有任何判据会红** ⇒ 保留结构（忠实上游）、
+不开判据、登记成 gap。这是"跑绿 ≠ 被判过"的反面用法：**判不了的东西要写成 gap，不能写成绿**。
+
+### 七、三条"不可观测"，两条改注释、一条换变异
+
+1. **先挂 `Startup` 再拆树**（原 M5，**删**）：按引用挂，顺序不可观测。见 §三。
+2. **去掉 `OnlyOnFaulted`**（原 M16，**换**）：此时续体在非 faulted 任务上取 `task.Exception`
+   （null），`LoggerService.Error` 会 `ThrowIfNull`，那异常死在一个没人观察的 `ContinueWith` 里；
+   .NET 不因未观察的任务异常终止进程，日志也不多一条 ⇒ **两种实现不可区分**。
+   换成的 M15 挑的是一个**兄弟枚举成员**（`OnlyOnRanToCompletion`），那一个能红。
+3. **提前返回那条守卫**（原 M14，**判据没判住**）：第一版用例只断言
+   `Assert.Null(ctx.GetService(Loader.ServiceName, strict: false))`——把守卫删掉改成读局部
+   `loader`，服务表照样是空的，断言照样过（实测跑绿）。改成在配置里放**一个必需且会失败的条目**
+   之后，两种实现的**返回值**就分开了：越过守卫 ⇒ 审计 ⇒ 抛 `StartupError`；提前返回 ⇒ 拿到上下文。
+   所以那个"会失败的必需条目"不是凑数，它是这条判据的另一半。
+
+### 八、`Reflect.Set` 那个造法，和一条被它引出来的真事
+
+"树在启动途中被拆掉"在测试里怎么造？第一版试的是**在 `prepare` 里拆根 fiber**——不能用：
+拆掉之后 `boot` 还要在那棵废树上跑 `MountAsync`，留下的任务**永不完成**，于是测试 exe 不退出、
+锁住 `bin` 里的 dll，下一次编译直接 `MSB3027`（症状是"条数偏少"＋"文件被锁"）。
+改成把那个槽置空（`host.Reflect.Set(host, Loader.ServiceName, null)`，`prepare` 与装载器同 fiber
+才不抛），观察上等价、且没有悬挂任务；"真拆树 ⇒ 服务就没了"下沉到 `Dsh.Loader.Tests` 的
+`Loader_WhenItsContextIsDisposed_ShouldNoLongerBeInTheServiceTable`。两段合起来才是完整场景。
+
+### 九、判据与变异（23 条全红）
+
+`mutate_boothost.py` 跨**两个**测试工程（每条变异自带"该看哪个工程"，否则 `Loader` 那条投影身份判据永远看不到）。23 条全部红：
+
+| # | 变异 | 红的用例 |
+|---|---|---|
+| M1 | `stage` 初值直接给"树装载失败" | `LabelsAHostPreparationFailure…` ＋ 两条 `Wrap` 的 |
+| M2 | `dshHomePath` 服务名写错 | `ProvidesTheDshHomePath…` |
+| M3 | 提供的委托不拼 home | 同上 |
+| M4 | `finally` 不摘收集器 | `StopsCollecting…` ＋ `RetainsWarnings…` |
+| M5 | `catch` 里不拆树 | `RetainsWarnings…` ＋ `DisposesStartupAfterARequiredEntryFailure` |
+| M6 | 不挂 `Startup` 那一页 | `RetainsImportErrors…` ＋ `IgnoresLevels…` ＋ `RetainsWarnings…` |
+| M7 | `Startup` 的配置路径写空 | `RetainsImportErrors…` |
+| M8 | `Deepest` 不特判聚合 | `ExpandsAStacklessAggregate…` |
+| M9 | `Deepest` 不沿 cause 链走 | `FallsBack…` ＋ 另两条 |
+| M10 | `Render` 不看 `StackTrace` | `KeepsTheDeepestCauseStack…` |
+| M11 | `Wrap` 的 detail 取最深 | `FallsBack…` ＋ `ExpandsAStacklessAggregate…` |
+| M12 | 提前返回改判局部变量 | `ReturnsInsteadOfAsserting…` |
+| M13 | `RestartObserver` 透传 `next()` 的结果 | `LeavesTheWaterfallAlone` |
+| M14 | 把 `OnlyOnFaulted` 挑成 `OnlyOnRanToCompletion` | `ReportsAFaultedRestart…` |
+| M15 | `RestartObserver` 不调 `next()` | `LeavesTheWaterfallAlone` ＋ `ReportsAFaultedRestart…` |
+| M16 | `StartupLogSink` 连信息级也收 | `IgnoresLevelsNobodyReadsBackFromAStartupReport` |
+| M17 | `StartupLogSink` 的级别词恒 `warn` | `RetainsWarnings…` |
+| M18 | `StartupLogSink` 把异常摊成消息 | `RetainsImportErrors…` ＋ `RetainsWarnings…` |
+| M19 | `Boot` 不设 `BaseUrl` | `SetsTheBaseUrl…` |
+| M20 | `provide` 挪到 `prepare` 之后 | `ProvidesTheDshHomePath…` |
+| M21 | `SinkCount` 恒 0 | `StopsCollectingStartupDiagnostics…` |
+| M22 | `TreeAuditSource.For` 不缓存 | `GivesTheSameProjectionForTheSameEntryEveryTime`（`Loader.Tests`） |
+| M23 | 不把宿主插件源传给根 include | `ResolvesBarePluginNamesFromTheHost…` |
+
+三条**没列**（行为不可达）＋ 一条**删掉**（跑绿且绿得对）：见脚本头注，逐条写了理由——`plugin tree failed to load` 那次赋值（`C215`）、`AwaitAsync` 外面那道守卫、`AggregateStack` 不展开成员（BCL 已经把成员消息括号追加进 `Message`）、以及"先挂 `Startup` 再拆树"（按引用，不可观测）。
+
+**这一轮脚本自己有三处假绿，都是我改出来的**：
+
+1. **`| tail -45` 吞掉进度**：整批跑五十分钟时看不到跑到哪，卡住了也不知道。改成 `> log`。
+2. **没有汇总行被记成 GREEN**：`probe()` 里 `code != 0 and " error " in out` 那一支之外，编译失败但输出里没有 `" error "` 的（或测试进程根本没起来）会拿**编译输出**去数失败用例，数出零个 ⇒ "没跑起来"记成"跑绿"。M11/M12/M13 第一轮就是这么绿的三条。现在先判"有没有 `已通过!`/`失败!` 汇总行"，没有就记 `BROKEN`。
+3. **`subprocess.run(timeout=…)` 的超时形同虚设**：它超时后只 kill 直接子进程，而 MSBuild 的**孙节点**仍握着 stdout 管道，内部那次收尾 `communicate()` 没有超时参数 ⇒ 永久阻塞（M6 上卡了十五分钟）。改成 `Popen` ＋ `taskkill /T` 杀整棵树 ＋ 带三十秒上限的收尾。顺带试过"输出落文件"，**不行**：`dotnet test` 在非控制台句柄下什么都不写。
+
+另外两处工程性闸门：**基线先验、快照后拍**（脏树会让基线直接红，而不是被吃成 pristine），以及**SIGTERM 处理函数**（前台被杀时 `finally` 不一定跑完，脚本退出前还原工作树）。
+
+### 十、两处真并发缺陷（`DisposableList` / `LoggerService`），和一件没修好的事
+
+十连跑不稳，查下去发现两处集合在多线程上被并发增删——**都是生产代码，不是测试问题**：
+
+- `DisposableList<T>`（装 fiber 的 effect 句柄与 Runtime 下所有活着的 fiber）：枚举只做了"取键快照"，但底下的 `Dictionary`/`List` 本身不是线程安全的。拆树时 A 线程在遍历某个 Runtime 的 fiber 列表，B 线程正把自己从里面摘掉 ⇒ `InvalidOperationException`。上游不需要锁（单线程事件循环），本仓需要。
+- `LoggerService` 的 `_entries` / `_sinks`：同上。`if (Count >= Max) RemoveAt(0)` 撞上别人刚删空就是 `ArgumentOutOfRange`；`_sinks.ToArray()` 撞上 `AddSink` 的移除动作就是撕裂的数组。
+
+两处都加了 `Lock`，`Write` 的派发挪到锁外（sink 可能回头再写日志），`Errors` 改成返回快照（调用方都是"事后回头看一眼"，没有一个要活视图）。
+
+⚠️ **加锁没有把偶发中止消掉。** 剩下的症状是**测试主机不再退出**（由外层 `timeout` 掐掉，自报"持续时间"几百毫秒）：整套跑十五次里四次，串行化之后十二次里一次，把本片新增的用例临时跳过仍然十二次里一次，任意单条用例单跑八次一次不挂。**查这件事要一份进程 dump**，本轮没做——它记在这里，不写成"已修"。同一族症状在 §145/§146 的 `Llm`/`Session`/`Loader` 与 §153 的 `Boot.Cmdline` 上都出现过，所以操作规则不变：**逐工程比条数，对不上就单独重跑**。

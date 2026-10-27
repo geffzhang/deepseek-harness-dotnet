@@ -64,8 +64,9 @@ public sealed record StartupEntryDiagnostic(
 /// 判据就写在"<see cref="ToString"/> 里没有 <see cref="Entries"/> 的内容"上，而不是写成恒真。
 /// </para>
 /// <para>
-/// 上游还有一页 <c>startup</c>（根配置路径 ＋ 启动日志），由 <c>boot</c> 在拆树之后挂上来；
-/// 那一页属 <c>boot</c> 那一片（<c>C202</c>）。
+/// 上游还有一页 <c>startup</c>（根配置路径 ＋ 启动日志），由 <c>boot</c> 在<b>拆树之后</b>挂上来。
+/// 那条顺序是契约：拆树期间插件的异步清理还会写日志，先挂就等于把这些记录切掉
+/// （<see cref="Startup"/> 的 remarks）。
 /// </para>
 /// </remarks>
 public sealed class StartupError : Exception
@@ -76,6 +77,20 @@ public sealed class StartupError : Exception
 
     /// <summary>每个未激活条目的元数据。</summary>
     public IReadOnlyList<StartupEntryDiagnostic> Entries { get; }
+
+    /// <summary>根配置路径与本次启动收集到的告警/错误；由启动器在拆树之后挂上来。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>可写且可空，是因为它只在 <c>boot</c> 的 <c>catch</c> 里才有值。</b> 上游把它声明成
+    /// 可选属性（<c>startup?: {...}</c>），把"填它"这一步留给启动器；构造时不可能知道
+    /// 根配置路径，也不知道这次启动攒了哪些日志。
+    /// </para>
+    /// <para>
+    /// <b>不参与 <see cref="Exception.ToString"/>。</b> 与 <see cref="Entries"/> 同理：
+    /// 普通检查打不出它，只有诊断工具显式读它。
+    /// </para>
+    /// </remarks>
+    public StartupDiagnostic? Startup { get; set; }
 
     /// <summary>把失败值收成一条 cause 链；没有失败值时为 <see langword="null"/>。</summary>
     /// <remarks>
