@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    启动期环境快照（05-roadmap.md §159 的 B4.22c）。上游
+    `packages/util/launch-environment/src/index.ts` 137 行 ＋ 87 行 spec（15 次执行）。
+
+    这一层回答两个问题：**"这个变量是哪一层给的"** 与 **"它到底值多少"**。上游的取向是
+    "每一层都记着来源"，因为同一个名字可能在三层里各有一份，而"谁赢"是安全相关的决定
+    （`SSH_CONNECTION` 只有进程层算数——项目目录里的 `.env` 可以写任何东西，`launchedThroughSsh`
+    用它决定要不要信远端）。
+
+    **为什么是独立工程而不是并进 `Dsh.HomePaths` 或 `Dsh.Cli`。** 消费者横跨两侧：
+    `Dsh.Cli` 负责**提供**（`runProfile` 在任何条目挂载之前 `provide` 进去），应用插件负责**读**
+    （`launchEnvironmentOf(ctx)`）。并进 `Dsh.Cli` 会让插件为了读一个环境快照去依赖启动器；
+    并进 `Dsh.HomePaths` 则是把"环境分层"和"家目录在哪"两件无关的事绑在一起（上游也分成两个包）。
+
+    依赖方向：只引 `Dsh.Cordis`（`launchEnvironmentOf` 要查服务表）。不引 `Dsh.Http.Proxy`——
+    "代理策略从哪读"是那个包的事，本仓在这边不反向依赖。
+
+    载体差（`C218`）：上游读 `process.env` 得到**活**的对象；本仓的进程环境只有一次性快照
+    （`Environment.GetEnvironmentVariables()`），而"之后改了环境变量还能看见"这件事在上游也只是
+    假象（`fs` 与子进程读到的是另一份）。判据打在"快照里是什么"上，不打在"活不活"上。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.LaunchEnvironment</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+  </ItemGroup>
+
+</Project>

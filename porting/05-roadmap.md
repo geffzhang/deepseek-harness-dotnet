@@ -14486,3 +14486,86 @@ undici 的 dispatcher 管住进程里每一个 `fetch`；`HttpClient.DefaultProx
 `runProfile` 的具名依赖从三个降到**两个**（`LaunchEnvironment` 一个字都没有、`PluginPackages` 落在
 未移植的 `profile-resolution/`，见 §157 第一节）。信号那半边（`SIGTERM` → 0 / `SIGINT` → 130、
 清理聚合、`state === ACTIVE` 且 loader 在才 `commit`）仍是这一行的主体。
+
+> **续（§159）：** `LaunchEnvironment` 已经落地（`src/Dsh.LaunchEnvironment`），
+> 于是 `runProfile` 的具名依赖只剩**一个**：`PluginPackages`。
+
+## §159 `launch-environment`：一个分层快照的小包，和三条只能靠常量兜住的契约（B4.22c）
+
+### 一、上游 137 行 ＋ 15 次执行，为什么值得单独一个工程
+
+按 §156 那条纪律先问"这个类型在本仓无处可放吗"。两个候选都不成立：
+
+- **并进 `Dsh.Cli`**：那是**提供**方（`runProfile` 在任何条目挂载之前 `provide`）。并进去之后，
+  任何要读一个环境变量的插件都得引用启动器——依赖方向反了。
+- **并进 `Dsh.HomePaths`**：那个包回答"用户数据在哪"，这个包回答"这个值是哪一层给的"。上游也分成两个包，
+  合在一起会让"换一个家目录"和"换一套环境分层"共享一个项目边界。
+
+于是 `src/Dsh.LaunchEnvironment`：只引 `Dsh.Cordis`（`Of(ctx)` 要查服务表），**不引 `Dsh.Http.Proxy`**
+（"代理从哪读环境"是那个包的事，不能反向依赖）。
+
+### 二、五个会静默做错的分支
+
+1. **信任顺序是常量，不是入参顺序。** 上游的层数组可以按任意顺序给，解析一律
+   process → project-env → user-env。按入参顺序走会让"先给 user-env"变成"用户那份最可信"，
+   而值是**对的形状、错的来源**——没有任何报错。
+2. **`GetFrom` 的意义是"够不到"，不是"换个顺序"。** 上游注释点名：一个不该来自项目目录的路由字段，
+   只能靠**不列它**来排除。判据必须两半都断——只断"没列的读不到"放过了"根本不过滤"，
+   只断"重排不影响"放过了"按入参顺序取"（变异 M2 / M3 各红一半，正是这个原因）。
+3. **每层要复制。** 上游注释那句"nothing mutates it afterwards"是这一层的全部理由：
+   之后的 `chdir`、切工作区、恢复会话读到的都得是启动那一刻的值。判据改两件事（改一个值 ＋ 加一个键）——
+   只改值的话，"加了键查不到"会放过"值被就地改掉"。
+4. **空串是"有值"。** 这一层不许替调用方判"空串就是没设"：遥测开关（任何非空即禁用）、代理变量、
+   SSH 标记对空串的态度各不相同（§149 / §154 / 这里是第三处）。统一成"没有"会让那三处的判据一起失真。
+5. **Windows 上名字折叠，其它平台逐字。** 折叠发生在**存**的时候，查的时候同样折一次；
+   同一层里 `PATH` 与 `Path` 各存一份会让优先级被拆成两半。用 `ToUpperInvariant` 而不是当前文化的
+   `ToUpper`——JS 的 `toUpperCase` 不走区域设置，跟着文化走会让土耳其语环境把 `i` 折成 `İ`。
+
+### 三、SSH 那条为什么只看进程层
+
+`launchedThroughSsh` 决定"要不要信远端连接"。项目目录里那份 `.env` 谁都能写，它说"我在 SSH 里"
+不能成为理由——所以传进 `GetFrom` 的层是 `[Process]`，不是"所有层"。再加一条："存在"不够，
+必须**非空**（有些工具把标记清成空串而不是删掉）。两条各有一条变异（M7 / M8）。
+
+### 四、三条只能靠常量兜住的契约
+
+- **`C218` 快照是 sealed 类，不是接口。** 上游的 `LaunchEnvironmentSnapshot` 是 interface，
+  配合模块增强，任何形状对得上的对象都能通过；本仓按**具体类型**从服务表取，于是只有
+  `Create(layers)` 一个入口。代价写在条目里：宿主想给一份计算出来的快照，只能先摊平成层。
+- **`C219` 服务键是字面量常量。** 上游靠 `declare module` 让 `ctx.get('launchEnviroment')` 在
+  类型检查时就红；本仓没有模块增强。键写歪一个字时**两边都不报错**，`Of` 永远走"宿主没给"那条回落，
+  所有开关读到的都是进程环境。唯一的兜法是**给那个字面量一条判据**（`UsesTheUpstreamServiceKey`）——
+  一行字，但它挡的是一种没有症状的错。
+- **`C217` 的第三次应用**：`process.env` 没有"活对象"的对应物，只取得到一次性快照；而这条在两边
+  其实同形（上游的子进程与 `fs` 读的是另一份），判据只打"快照里是什么"。
+
+### 五、11 条变异全红，一条**故意不写**
+
+| # | 变异 | 红在哪 |
+|---|---|---|
+| M1 | 信任顺序倒过来 | `ResolvesAcrossEveryLayer…` |
+| M2 | 不过滤 `sources` | `FiltersLayers…` ＋ 两条 SSH |
+| M3 | 按调用方顺序遍历 | `FiltersLayers…` |
+| M4 | 层不复制 | `CopiesEachLayer…` ＋ `FoldsNames…` |
+| M5 | 空串当缺席 | `KeepsAnEmptyValue…` |
+| M6 | 名字不折叠 | `FoldsNamesOnWindows…` |
+| M7 | SSH 标记看所有层 | 两条 SSH |
+| M8 | SSH 标记只看存在 | `KeepsAbsentOrEmpty…` |
+| M9 | 退回空快照 | `FallsBackToTheInheritedEnvironment…` |
+| M10 | 同层两次变成合并 | `ReplacesAWholeLayer…` |
+| M11 | 只认 `SSH_CONNECTION` | `ClassifiesSshMarkers…` |
+
+**不写的那一条**：`KeyOf` 无条件折叠（POSIX 上也折）。本机是 Windows，那个分支在这里是死代码，
+写了就是一条永远绿的变异——它属于"判据在这一层读不到"，不是"判据没判住"。POSIX 那半边的判据写在
+`FoldsNamesOnWindowsAndKeepsThemExactElsewhere` 的后半段，但在 Windows 上**那一支不是判据**，
+真要在 POSIX 上判得在那边跑一次。这条写进脚本头注，不留在代码里当装饰。
+
+⚠️ 顺带记一次自己踩的坑：变异跑完之后我用了一句打错的 `dotnet build`（多写了个 `Server=0`），
+命令没生效，`--no-build` 于是跑的是**最后一条变异留下的二进制**，看到"17 条里 1 条红"。
+症状与 §5 那条"增量编译吃掉变异"同族：**变异之后不重建就跑，读到的可能不是你以为的那份代码**。
+
+### 六、下一步
+
+`runProfile` 本体。具名依赖剩**一个**真缺口：`PluginPackages`（落在未移植的 `profile-resolution/`）。
+信号那半边要一个新接缝——`PosixSignalRegistration` 不能真发（测试里发 SIGTERM 会把测试主机打死），
+所以注册与回调都得可注入。

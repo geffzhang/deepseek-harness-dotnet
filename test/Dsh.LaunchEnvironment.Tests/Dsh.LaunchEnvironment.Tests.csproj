@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.LaunchEnvironment 的行为测试。上游 `packages/util/launch-environment/tests/launch-environment.spec.ts`
+    87 行：三条 `describe` 共 **15 次执行**（`launchedThroughSsh` 的 6 ＋ 2 行两张 `it.each`、
+    `createLaunchEnvironmentSnapshot` 5 条、`launchEnvironmentOf` 2 条），本仓对上全部 15 次，
+    另补 3 条自有 = **18 条**（见测试文件头注）。
+
+    ⚠️ 有一条用例要改进程环境变量，所以整类放进一个 `DisableParallelization` 的集合——
+    否则同程序集里别的类会读到本类刚设的值（与 `Dsh.HomePaths.Tests` 同一个理由）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.LaunchEnvironment.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.LaunchEnvironment\Dsh.LaunchEnvironment.csproj" />
+  </ItemGroup>
+
+</Project>

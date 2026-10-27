@@ -24,7 +24,8 @@
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
 | 26 | 0 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；§150 起那条符号链接用例**在本机真的跑起来了**，不再跳过） |
 | 96 | 0 | `Dsh.Http.Proxy.Tests`（§154：`packages/util/http-proxy/src/policy.ts` **343 行 / 10 个函数**；上游 `policy.spec.ts` 的 31 个 `it`（含 `.each` 语料共 **56 次执行**）全部对上，另加 `matcher-parity.spec.ts` 那 9 行绕过语料并成一条 `[Theory]`。**`install.ts` 的函数不全在本工程**：§155 接上 `PolicyWebProxy`（`proxyRouteFor` / `createPolicyDispatcher`）与 `ChildEnvironment`（`proxyEnvironmentForChild` / `clearedProxyEnv`）＋24 次执行；§158 补上进程级安装那一层 ＋10 次执行——`DefaultProxyTests` 5 条（`HttpClient.DefaultProxy` 的五条实测语义，`C208` 的落点就是靠它们定的）＋ `ProcessProxyInstallTests` 5 条） |
-| 96 | 0 | `Dsh.Llm.Tests`（批量跑曾报 77 / 81 / 83 / 93 / **76**，单独重跑都是 96） |
+| 18 | 0 | `Dsh.LaunchEnvironment.Tests`（§159：`packages/util/launch-environment/src/index.ts` **137 行 / 4 个函数**；上游 spec 的 **15 次执行**（`launchedThroughSsh` 的 6 ＋ 2 行两张 `it.each`、`createLaunchEnvironmentSnapshot` 5 条、`launchEnvironmentOf` 2 条）全部对上，另补 3 条自有：名字折叠的两支、同层两次整份替换、服务键字面量） |
+| 96 | 0 | `Dsh.Llm.Tests`（批量跑曾报 77 / 81 / 83 / 93 / **76** / **95**，单独重跑都是 96） |
 | 78 | 0 | `Dsh.Loader.Tests`（§144 那次批量跑报 **70** 并挂住 681 秒，单独重跑 72 / 9 秒。§152：`ActivationAuditTests` 4 条真树判据——审计那一面的接缝转发。§156：＋2 条——`GivesTheSameProjectionForTheSameEntryEveryTime`（`C216` 的投影同一性，**真树**才红）与 `Loader_WhenItsContextIsDisposed_ShouldNoLongerBeInTheServiceTable`） |
 | 71 | 0 | `Dsh.Schema.Tests` |
 | 22 | 0 | `Dsh.Scope.Tests` |
@@ -46,7 +47,18 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：32 个测试工程，**4536 通过 / 2 跳过 / 0 失败**（总计 4538）。
+**合计**：33 个测试工程，**4554 通过 / 2 跳过 / 0 失败**（总计 4556）。
+
+记录时间：2026-10-27（第 37 次刷新）。相对第 36 次：**新增一个工程**——
+`Dsh.LaunchEnvironment.Tests`（§159，**18** 条），其余 32 个工程的条数与第 36 次**逐位一致**，
+合计 4536 ＋ 18 = **4554**。
+
+⚠️ 这一轮闹的是 `Dsh.Llm.Tests`：串行里跑了 **901 秒**、报「**95** 通过 / 自报 **176 ms**」——
+真实 **96**。单独重跑两次都是 96（189 / 190 ms）。**这次只少 1 条**，比前几轮少十几条更像噪声，
+但它仍然是同一个家族的症状：几百秒 vs 毫秒级的自报耗时。
+⚠️ 另一条操作教训：变异脚本跑完之后我用了一句打错的构建命令（多写了一个 `Server=0`），
+命令没生效，`--no-build` 于是跑的是**最后一条变异留下的二进制**，看到"17 条里 1 条红"。
+**变异之后不重建就跑，读到的可能不是你以为的那份代码**（与 §5 那条"增量编译吃掉变异"同族）。
 
 记录时间：2026-10-27（第 36 次刷新）。相对第 35 次：**只动一个工程**——
 `Dsh.Http.Proxy.Tests` 86→**96**（§158：`DefaultProxyTests` 5 条 ＋ `ProcessProxyInstallTests` 5 条），
