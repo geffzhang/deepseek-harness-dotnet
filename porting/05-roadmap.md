@@ -12754,3 +12754,151 @@ Windows 容忍混用，**打开文件永远成功**。`C189` 是同一个洞的�
 其余三条可以直接解锁——顺带让 §146 的 M4（多片段变异）变成有判据的变异。
 
 ③ **`installFailLoud`**：仍卡 `util.inspect` 子集。建议只做我们真正输出的那几种形状、其余当场抛。
+
+## §148 `apps/cli` 的 `profile-boot` 接线（前半）：五件不碰运行时的事，和一条只有注释没有判据的契约
+
+### 一、先把 353 行切成两半：`runProfile` 到底还缺几个东西
+
+上一片的结尾写的是「`profile-boot.ts` 的 12 个依赖**全部就位**」。这句话**只对 `composeProfile` 成立**。
+按**函数**数一遍（§146「按函数数依赖，不按文件」的第二次应用）之后，`runProfile` 还缺 **7 个**具名依赖：
+
+| 依赖 | 本仓状态 |
+|---|---|
+| `installProxyFromEnvironment` | 缺（`Dsh.HttpProxy` 还没建） |
+| `installFailLoud` | 缺（卡 `util.inspect` 子集） |
+| `boot` | 缺（loader 的装载面） |
+| `readProfilePatches` | 缺（与 `boot` 同一条线） |
+| `PluginPackages` | 缺 |
+| `DSH_LAUNCH_ENVIRONMENT_KEY` / `LaunchEnvironmentSnapshot` | 缺（`Dsh.LaunchEnvironment`） |
+| `ProfileContext`（类型） | 缺 |
+
+**不碰 cordis 运行时的五件落进本片**：`PROFILE_ROOT_CONFIG` / `PROFILE_ROOT_FILENAME` /
+`homePatchPath` / `initializeProfileFromDefault` / `prepareProfile`。它们的全部输入是
+"一个字符串名 ＋ 一个 home 目录 ＋ 一个安装锚点"，输出是磁盘上的文件，不装载任何东西。
+`createAppReady`（20 行，只被 `runProfile` 用）与 `composeProfile`（要 `createRuntimeResolution` 的
+异步壳）留在 `runProfile` 那一片。
+
+顺带纠正上一片那句"12 个依赖"：它是按 **import 语句**数的，而 import 里有 `node:fs`、
+有三个只是类型的东西。**按函数数才是能开工的口径**。
+
+### 二、落在哪：`Dsh.Cli` 多了第一条工程引用
+
+上游 `apps/cli` 本来就 import `@deepseek-ai/dsh-app-boot`（`loadProfile` / `initProfile` /
+`createRuntimeResolution` / `reportSkippedBundles` 全在那边）。本仓照目录划分把 `ProfileBoot`
+放进 `Dsh.Cli`，于是 `Dsh.Cli.csproj` 从「零依赖」变成引 `Dsh.Boot.AppBoot`。
+
+那句话要改口径：**「零依赖」说的是 `process-shutdown` 那一片，不是这个项目**——
+它不认识 profile、不认识插件、也不认识 stdout，那是 §137 的验收点，现在仍然成立
+（`ProcessShutdown.cs` 一行都没动）。csproj 顶部注释里把这条界线写清楚了，免得下一个人
+看到引用就以为 §137 的结论过期。
+
+### 三、根配置每次重写：一条只有注释、没有判据的契约
+
+`prepareProfile` 最后一句是 `writeFileSync(join(profile.dir, 'cordis.yml'), PROFILE_ROOT_CONFIG)`——
+**无条件覆盖，不是"缺失才创建"**。上游在注释里给了因果：整个组合都是补丁层，这个文件之所以
+必须在盘上存在，只是因为 vendored Loader 需要一个真实的 include 根把 `baseUrl` 锚在 profile 目录上；
+而 Loader 的树回写（某个插件自拆除时会把当前树持久化）会把**组合后的行烤进这个文件**，
+于是下一次启动每个 bundle 的 insert 就重复一遍。
+
+这条因果**上游一条判据都没有**（`cordis.yml` 只在 e2e 的配置文件里出现）。按 §141 立的规矩，
+本仓自己补：`RewritesTheEmptyRootConfigOnEveryLoad` 先装载一次、把根文件改写成一行组合后的条目、
+再装载一次，然后断言文件逐字节回到 `[]`。这不是"顺手加一条"——它是**不会崩、只会错**的那一类：
+第一次启动完全正常，用户第二次启动才发现插件挂了两遍。
+
+这条判据的期望值取自同一个常量（`ProfileBoot.ProfileRootConfig`），所以它只钉住"每次都写"，
+钉不住"写的字对不对"。后者用另一次核对补：把上游那个模板字面量与本仓四段拼接逐字节比过，
+**223 字节完全相同**（含第一行那个 em dash `—`——它在编辑器里被换成相近字符看不出，
+而 `Assert.Equal` 两边都取自同一个常量，比的是它自己）。这一段文本是**用户会打开读**的说明书，
+值得单独核一次。
+
+另外两条自有判据也都是"上游没有、而这层必须有人守"的：
+- `SkipsTheUserLayerWhenAskedTo`：`userLayer: false` 是 `--dump-default-config` 那条路，
+  它存在的理由就是"一份坏的用户补丁不该让默认配置也出不来"；
+- `ReportsSkippedBundlesToTheGivenSink`：跳过是**数据**不是日志，去处是参数
+  （§146 已经这么做了，`prepareProfile` 只是把它接出来）。
+
+### 四、四次盘面动作、三种失败结局
+
+`initializeProfileFromDefault` 的顺序就是契约：
+
+1. 在 `<profiles>/` 下造 `.<name>.staging-*` 暂存目录（**必须与目标同父**，两次改名才在同一个卷上）；
+2. 在暂存里把 `new/<name>` 造好（`initProfile`）；
+3. 旧目标改名进 `previous`（**不存在算正常**，其余错误照抛）；
+4. 新的改名到目标位置。
+
+只有在 ④ 成功之后才删暂存——旧目标连同它的依赖与用户补丁，是随暂存一起消失的。
+④ 失败时按**目标现在在不在**分成两种结局：在 ⇒ 有人中途重建了它，**他赢**（删掉 `previous`、报
+`was recreated concurrently`）；不在 ⇒ 把 `previous` 搬回去，搬不回去才抛 `AggregateException`
+（旧 profile 留在暂存里，消息里给出路径，用户还能自己捞）。上游注释点明了为什么不能看错误码：
+Windows 对"目标被占用"报 `EPERM` 而不是 `EEXIST`/`ENOTEMPTY`。
+
+并发那条判据是**真进程**跑的：新增 `test/Dsh.TestSupport.ProfileInitRacer`（与 `LeaseHolder` 同一套
+办法——按路径拉起、只要构建顺序不要程序集引用），两个子进程先写 ready 标记、再等 gate 文件。
+手工复现过一次以确认那条分支**真的可达**（不是"跑绿了就当它在"）：两个进程同时放行，
+一个 `rc=0`，另一个 `rc=127` 且 stderr 上是
+`dsh: profile "rescue" was recreated concurrently at …`，内层是
+`IOException: Cannot create '…\profiles\rescue' because a file or directory with the same name already exists`。
+两边都成功也是允许的（先到的建、后到的替换），所以判据是"至少一个成功 ＋ 失败的那一边必须说清
+自己是输给并发 ＋ 最后盘上只剩一份完整拷贝"，与上游一致。
+
+一处**照字面直译会静默出错**的地方：`mkdtempSync` 是独占创建，撞名会重试；
+`Directory.CreateDirectory` 撞名**静默成功**。直译过来，两个进程的暂存会合到同一个目录，
+于是"并发"那条判据变成两个进程互相删对方的 `previous`——而它**最终仍然是绿的**（盘上确实只剩一份）。
+所以这里先看名字在不在再建，尾巴是 8 位十六进制，重试 64 次仍撞名才抛。
+
+### 五、十三条变异全红，一次返工都没有
+
+| 变异 | 落点 | 结果 |
+|---|---|---|
+| M1 候选名改成倒序 | 消息里那串名单不再排序 | RED（自有那条） |
+| M2 出厂名按序数比较 | `Web` 不再被认成 `web` | RED |
+| M3 未知模板退回去用默认 bundles | 删掉那个 `throw` | RED（两条） |
+| M4 目标被并发重建时当成"搬不回去" | 语义恒假（`dir.Length < 0`，不是 `false`） | RED |
+| M5 认了并发却不作废旧目标 | 删掉 `RemoveDirectory(previous)` | RED（暂存留下） |
+| M6 替换成功后不删暂存 | `RemoveDirectory(staging)` → `_ = staging;` | RED（两条 ＋ 竞争） |
+| M7 旧目标搬不回去时也删暂存 | 外层 catch 的条件去掉 | RED |
+| M8 "源不存在"放宽成"什么都算" | `error is not null` | RED（自有那条） |
+| M9 根配置只在缺失时创建 | `if (!File.Exists(...))` | RED（自有那条） |
+| M10 忽略 `userLayer` | 永远传 `true` | RED |
+| M11 跳过报告不写进传入的去处 | 换成 `TextWriter.Null` | RED |
+| M12 home 级补丁路径缓存一次 | 加一个 `static` 字段 | RED |
+| M13 忽略显式给的 `home` | `home is null ? A : B`（参数仍被用） | RED |
+
+两条形状上的讲究，都写进脚本头注了：
+
+- **M6 不是"删掉那一行"**。第一版真的把 `RemoveDirectory(staging);` 删了，编译通过、运行也红，
+  但那段代码变成 `try { } catch`——**空 try 块合法**，于是 diff 里看不出"这段还在、只是不删"。
+  改成 `_ = staging;` 让变异的面目在 diff 里是可见的。
+- **M13 不许造成未使用参数**。第一版直接把方法体换成 `Path.Join(HomePath.ResolveDshHome(), …)`，
+  `home` 于是没人用；`EnforceCodeStyleInBuild` 下若 IDE0060 被配成警告，那就是 BUILD-FAILED
+  而不是红灯（§147 M6 的同一类）。改成 `home is null ? A : B`——参数仍被使用，语义却是"忽略它"。
+
+### 六、覆盖与状态
+
+`ProfileBootTests.cs`：**17 个方法 / 26 次执行**。
+
+| 来源 | 次数 |
+|---|---|
+| 上游 `profile-initialization.spec.ts` | **20**（5 模板逐个拷贝 ＋ 7 单项 ＋ 5 出厂名逐个 ＋ 2 未知模板逐个 ＋ 1 两进程竞争） |
+| 本仓自有 | **6**（候选名排序、根配置每次重写、`userLayer: false`、跳过报告的去处、非 ENOENT 的改名失败、home 补丁路径每次重算） |
+
+⚠️ **这一份的上游次数先被记错过一次**：开工前的笔记写"14 次执行"，实际是 **20**。
+原因只数了 `it(` 的个数（10 个），把三处 `it.each` 各算成 1。**带 `.each` 的必须按数据源数，
+而数据源本身还要数**（`PROFILE_TEMPLATES` 是 5 个键）。这是"数错上游条数"的第六次，
+和前五次一样：错的不是判断，是**数数的方式**。
+
+`Dsh.Cli.Tests`：**15 → 41**（26 条新增，零跳过）。`dotnet build Dsh.slnx` 0 警告 0 错误。
+
+**全仓**：30 个测试工程 / **4,272 总计（4,268 通过 / 4 跳过）/ 0 失败**，逐工程串行跑，
+`通过合计 4268`。这一轮 30 个工程**逐个与基线表命中了同一条数**（没有出现"批量跑残缺汇总"，
+那个家族这轮没闹）——但按老规矩，条数仍是一个工程一个工程对的，没看合计就签字。
+
+**下一次的两条建议**：
+
+① **`installFailLoud`**：它现在是 `runProfile` 最短的一块（`app-boot/src/index.ts` 第 884 行起，
+几十行），但卡在 `util.inspect` 子集上。建议只做我们真正会打印的那几种形状（字符串 / Error /
+带 `cause` 的 Error / 对象的一层键），其余当场抛"这一层不支持"——**不许**写一个"尽力而为"的
+inspect，那会把"值的形状对不对"变成猜。
+② **`boot` / `readProfilePatches` / `PluginPackages` / `ProfileContext` 是一整条线**：它们都要
+cordis 的 `Context` 与 loader 装载面。开工前先按函数数一遍各自碰什么，别再把这四个当一件事——
+`ProfileContext` 只是**一个字段包**，`readProfilePatches` 只读它，两者都不需要真装载。

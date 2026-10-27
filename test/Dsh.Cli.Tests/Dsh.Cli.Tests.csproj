@@ -7,10 +7,14 @@
     本仓两者都没有可换的全局物，所以走 `CliInternals` 的两个接缝（`C175`）。
     这不是"为了测试改产品"，是因为**真等 5 秒**既慢又证明不了边界（"4999 ms 时还没退"）。
 
-    ⚠️ 所有用例在同一个禁用并行的集合里：`CliInternals` 是静态面，
-    并行的另一个类会读到本类刚装的假定时器——症状是"某些用例莫名挂住"。
+    ⚠️ 所有用例在同一个禁用并行的集合里：`CliInternals` / `ProfileBootInternals` 都是静态面，
+    并行的另一个类会读到本类刚装的假定时器或改名 hook——症状是"某些用例莫名挂住或改名失败"。
 
     零 ProjectReference 之外的依赖：只引 `Dsh.Cli` 本身。
+
+    唯一的例外是 `Dsh.TestSupport.ProfileInitRacer`：**只要构建顺序，不要程序集引用**
+    ——它是另一个进程，不是本进程要调用的代码（与 `Dsh.Session.Persistence.Jsonl.Tests`
+    引 `LeaseHolder` 同一套办法）。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.Cli.Tests</RootNamespace>
@@ -28,6 +32,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dsh.Cli\Dsh.Cli.csproj" />
+    <!-- 只要构建顺序，不要程序集引用：它是被按路径拉起的另一个进程。 -->
+    <ProjectReference
+      Include="..\Dsh.TestSupport.ProfileInitRacer\Dsh.TestSupport.ProfileInitRacer.csproj"
+      ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    两个进程同时替换同一个 profile 的**竞争进程**（上游
+    `apps/cli/tests/fixtures/initialize-profile-from-default.ts` 的等价物，05-roadmap.md §148）。
+
+    它不是测试工程：没有 xunit、没有汇总行、不进 `11-test-baseline.md` 的条数。
+    它的职责只有三步：写下 ready 标记 → 等 gate 文件出现 → 调产品自己的
+    `ProfileBoot.InitializeProfileFromDefault` 然后退出。
+
+    为什么必须跑产品而不是假扮流程：上游这条判据（
+    `leaves one complete template copy after two synchronized processes replace the target`）
+    要证明的是"两个**真的进程**同时做这件事之后，盘上只剩一份完整拷贝"。
+    如果夹具自己手写一遍"造暂存 → 两次改名"，那么产品哪天把暂存挪到别处、
+    或者少了一次改名，夹具仍然绿——它测的是夹具。
+
+    为什么不用 `Thread`/`Task` 在同一个测试进程里并发：产品用的是
+    `Directory.Move` 与"目标在不在"这个**盘面状态**，同进程两条线程共享 .NET 的
+    文件系统缓存与进程内状态，撞不出跨进程那几种失败（尤其是 Windows 上
+    "目标被占用报 EPERM"那一支）。
+
+    为什么不需要 AOT/trim 属性：那是逐项目声明的（见 `Directory.Build.props` 的注释），
+    这个夹具只被测试进程按路径拉起，不发布。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>false</IsTestProject>
+    <RootNamespace>Dsh.TestSupport.ProfileInitRacer</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Cli\Dsh.Cli.csproj" />
+  </ItemGroup>
+
+</Project>

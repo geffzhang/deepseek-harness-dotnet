@@ -17,7 +17,7 @@
 | 92 | 1 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；跳过 1 条是链接投影那半（用的是 `Directory.CreateSymbolicLink`，静默空转；§147 起同一工程的链接判据改走 junction，那条还没换）。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有） |
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
-| 15 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有） |
+| 41 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有。§148：`profile-boot` 不碰运行时的那五件，上游 `profile-initialization.spec.ts` **20 次执行** ＋ 6 条自有 = 26 条） |
 | 95 | 0 | `Dsh.Config.Tests`（§138 `ConfigDump` 9 条；§139 `PatchDocument` 14 条；§140 `C179` 8 条；§141 `JsonConfig` 5 条；§143 `JsonConfig.Dump(null)` 1 条） |
 | 54 | 0 | `Dsh.Cordis.Tests` |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
@@ -39,11 +39,26 @@
 | 312 | 0 | `Dsh.Session.Tests` |
 | — | — | `Dsh.TestSupport.SessionFormatFixtures`（非测试工程，无汇总行） |
 | — | — | `Dsh.TestSupport.LeaseHolder`（非测试工程：跨进程 e2e 的持锁夹具，§130） |
+| — | — | `Dsh.TestSupport.ProfileInitRacer`（非测试工程：两进程同时替换同一个 profile 的竞争夹具，§148） |
 | 7 | 0 | `Dsh.TestSupport.SessionSnapshot` |
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：30 个测试工程，**4231 通过 / 4 跳过 / 0 失败**（总计 4235）。
+**合计**：30 个测试工程，**4268 通过 / 4 跳过 / 0 失败**（总计 4272）。
+
+记录时间：2026-10-27（第 26 次刷新）。相对第 25 次：**只动一个工程**——`Dsh.Cli.Tests` 15→**41**
+（§148 的 B4.13：`profile-boot` 不碰 cordis 运行时的那五件，26 条新增），其余 29 个工程条数与
+第 25 次**逐位一致**。**第 26 次是完整重跑**：`bash porting/scripts/run-tests-serially.sh` 串行跑完
+30 个测试工程（另 4 个 `NO-SUMMARY` 的非测试工程不计条数），合计行本身给出的
+`通过合计 4268 / 跳过合计 4 / 失败合计 0` 与逐工程相加一致。⚠️ 这一轮「批量跑残缺汇总」那个家族
+**没闹**（`Llm` 96、`Loader` 72、`Session` 312 都命中），但口径不变：条数是逐工程对表对的，
+不是看合计签的字。
+
+⚠️ **顺手更正第 25 次漏掉的那个数字**：上面那一行「合计」在 B4.12 落地后没有刷新（写着
+`4231 通过 / 4 跳过 / 0 失败（总计 4235）`），而 `Boot.AppBoot` 那一格已经改成 92 ＋ 1 跳过。
+按逐工程相加，第 25 次的合计应当是 **4242 通过 / 4 跳过（总计 4246）**——与 `05-roadmap.md` §147
+结尾那句「4,246 总计（4,242 通过 / 4 跳过）」一致。**表里的合计行是这个文件里最常被引用的一个数**，
+它过期一次，下游所有引用都会跟着错一次。
 
 记录时间：2026-10-26（第 25 次刷新）。相对第 24 次：**只动一个工程**——`Boot.AppBoot` 81→92（§147 的包表层：7 个方法 / 11 次执行）。**第 25 次是一次完整重跑**：30 个测试工程全部 `--no-build` 逐工程串行跑过，`已通过!` 行相加 **4214**、`失败!` 行 0 条、`跳过` 合计 4；其中**两个工程报了残缺汇总**（同一家族，这一轮同时闹两个）：`Dsh.Llm.Tests` 报 **91 / 903 秒**、`Dsh.Session.Tests` 报 **289 / 904 秒**（自报持续时间分别 195 ms / 221 ms）。各自单独重跑 → `Llm` **96 / 11 秒**、`Session` **312 / 251 ms**。**4214 + 5 + 23 = 4242 通过**，加 4 条跳过 = **4,246 总计**。除这两个以外每个工程的条数都与第 24 次逐位一致。
 

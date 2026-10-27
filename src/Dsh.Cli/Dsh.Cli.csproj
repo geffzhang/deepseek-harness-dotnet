@@ -21,8 +21,15 @@
       4. `pending` 先赋值再进 `dispose`：上游靠"微任务晚一轮"顺带成立，本仓**显式**保证，
          因为它承重——`dispose` 内部再调 `ShutdownAsync` 必须汇入同一个任务，而不是开第二遍拆除。
 
-    依赖方向：零依赖（只用 BCL）。
+    依赖方向：`process-shutdown` 那一片**零依赖**（只用 BCL），这是刻意的——它不认识 profile、
+    不认识插件、也不认识 stdout。§148 起本项目多了 `Dsh.Boot.AppBoot` 这一条引用：
+    上游 `apps/cli` 本来就 import `@deepseek-ai/dsh-app-boot`（`profile-boot.ts` 的 12 个依赖里
+    9 个来自它），把它塞进 `Dsh.Boot.AppBoot` 就跟上游的目录划分对不上了。
+    引用只被 `ProfileBoot` 用；`ProcessShutdown` 仍然一行都不碰它。
   -->
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Boot.AppBoot\Dsh.Boot.AppBoot.csproj" />
+  </ItemGroup>
   <PropertyGroup>
     <RootNamespace>Dsh.Cli</RootNamespace>
     <IsAotCompatible>true</IsAotCompatible>
