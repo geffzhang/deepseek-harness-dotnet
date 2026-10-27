@@ -11,11 +11,11 @@ using Dsh.HomePaths;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>这一片只接"能单独落地"的那半边。</b> 上游 353 行的导出面分两类：
-/// ① 不碰 cordis 运行时的（本文这一组）——它们只读写磁盘上的 profile 目录；
-/// ② <c>composeProfile</c> / <c>runProfile</c>——要 <c>boot</c>、<c>readProfilePatches</c>、
-/// <c>installFailLoud</c>、<c>PluginPackages</c>、<c>ProfileContext</c> 五个**本仓还没有**的东西
-/// （见 <c>05-roadmap.md</c> §148）。把一整块当成一个依赖就会挡掉可做的半边，
+/// <b>这一片只接"能单独落地"的那半边，剩下的按依赖继续切。</b> 上游 353 行的导出面分两类：
+/// ① 不碰 cordis 运行时的（本文这一组 ＋ <see cref="ComposeProfile"/>）——它们只读写磁盘上的
+/// profile 目录与 argv 里的路径；② <c>runProfile</c>——要 <c>PluginPackages</c>、
+/// <c>LaunchEnvironment</c> 与 <c>installProxyFromEnvironment</c> 三个**本仓还没有**的东西
+/// （见 <c>05-roadmap.md</c> §148 与 §156）。把一整块当成一个依赖就会挡掉可做的半边，
 /// 这正是 §146 那条教训的第二次应用。
 /// </para>
 /// <para>
@@ -26,7 +26,7 @@ using Dsh.HomePaths;
 /// 塞进 <c>static readonly</c> 字段是同一个陷阱，而且是**静态构造一次就永久错**。
 /// </para>
 /// </remarks>
-public static class ProfileBoot
+public static partial class ProfileBoot
 {
     /// <summary>诊断行前缀（上游 <c>const NAME = 'dsh'</c>）。</summary>
     public const string BinName = "dsh";

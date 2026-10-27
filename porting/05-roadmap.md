@@ -14278,3 +14278,120 @@ Dsh.Boot.Host  →  Cordis / Boot.AppBoot / Loader / HomePaths / Config / Infra
 两处都加了 `Lock`，`Write` 的派发挪到锁外（sink 可能回头再写日志），`Errors` 改成返回快照（调用方都是"事后回头看一眼"，没有一个要活视图）。
 
 ⚠️ **加锁没有把偶发中止消掉。** 剩下的症状是**测试主机不再退出**（由外层 `timeout` 掐掉，自报"持续时间"几百毫秒）：整套跑十五次里四次，串行化之后十二次里一次，把本片新增的用例临时跳过仍然十二次里一次，任意单条用例单跑八次一次不挂。**查这件事要一份进程 dump**，本轮没做——它记在这里，不写成"已修"。同一族症状在 §145/§146 的 `Llm`/`Session`/`Loader` 与 §153 的 `Boot.Cmdline` 上都出现过，所以操作规则不变：**逐工程比条数，对不上就单独重跑**。
+
+## §157 `composeProfile` 与就绪闩：一条"进程全局换参数"的边界，和一条改了两版才编译的变异（B4.22a）
+
+### 一、为什么这一片只有两个函数
+
+`apps/cli/src/profile-boot.ts` 剩下的面按**函数**数是三块：`composeProfile`（约 20 行）、
+`createAppReady`（约 18 行）、`runProfile`（约 110 行）。前两块**不碰进程信号**，
+第三块通篇是信号、清理聚合与"提交只在成功之后"——而它的三个依赖各有各的问题：
+
+| 依赖 | 本仓状态 |
+|---|---|
+| `installProxyFromEnvironment` | `C208`：.NET 没有进程级 dispatcher，"装到哪"这个落点还没定 |
+| `LaunchEnvironment`（`DSH_LAUNCH_ENVIRONMENT_KEY`） | 本仓**一个字都没有** |
+| `PluginPackages` | 落在**未移植的** `profile-resolution/` 1265 行里（`service.ts` 148 行，核心是 Node 模块解析拦截） |
+
+所以切在这里：**能整片做实的那一半先做**，`runProfile` 等这三个依赖。
+
+⚠️ 顺带记一条**数法**：`PluginPackages` 那 148 行**不能**按"再写一个服务"去做。它的核心是
+`installRuntimeInterception` / `registerWorkerResolution`——Node 的模块解析拦截；本仓靠
+`ProfileContext` 把包表当**数据**传下去，拦截那一层不存在。所以 `runProfile` 里
+`hostCtx.plugin(PluginPackages, { resolution })` 那一行，落地时大概是"新登记一条 gap ＋ 写明
+没有消费者"，不是"补一个同名的类"。
+
+### 二、`composeProfile` 的五个分支
+
+上游这个函数只有五行，但它同时管五件事，每件都是一个**会静默做错**的分支：
+
+1. **给了应用自有 profile 时绕过具名装载**（`resolvedProfile?.profile ?? prepareProfile(...)`）。
+   走错的症状是"顺手把那个具名 profile 建出来了"——而具名不是出厂模板名时它直接抛
+   `profile does not exist`，看起来像"用户配置写错了"。判据读的是**目录有没有被建出来**。
+2. **应用自有那一路要补写根配置**。具名那一路由 `PrepareProfile` 写；绕过它之后没人写。
+   漏掉不报错：那份文件会被 Loader 的树回写烤进**组合后的行**，下一次启动每个 bundle 的
+   `insert` 就重复一遍。判据先把坏内容写进去，再读回来逐字比 `ProfileRootConfig`。
+3. **安装锚点的两个来源有优先级**：`resolvedProfile?.installAnchor ?? INSTALL_ANCHOR`。
+   拿错一方的症状是"包表里每个包都指向别人的 `node_modules`"，而那份表照常算得出来。
+   判据要**两侧都断**：只判"用了应用那份"会让"两份都读"的实现照样绿。
+4. **覆盖层按 argv 顺序拼**（`patchFiles.flatMap(...)`）。判据用"传参顺序与文件名顺序相反"，
+   按名字排的实现会给出另一组 id。
+5. **路径先归一再读**（`resolve(file)`）。⚠️ 这一条是 API 的选择题：对应物是
+   `Path.GetFullPath(file, baseDir)`，**不是** `Path.Join(baseDir, file)`——后者在第二段是
+   绝对路径时会把两段拼起来（`E:\a` ＋ `E:\b` ⇒ `E:\a\E:\b`），于是 `--patch E:\x.yml`
+   永远读不到，而相对路径一条都不受影响。变异 M3 就是这一条，它一次红三条用例。
+
+### 三、两个进程全局换成参数（`C217`）
+
+上游读两个进程全局：`INSTALL_ANCHOR`（模块加载时算的"这份 dsh 装在哪"）与 `process.cwd()`
+（相对覆盖层路径的基目录）。本仓两样都不可移植——前者在运行时没有"安装位置"这个概念
+（`C193` 已登记为 gap，这里把它变成必填参数），后者是进程级状态（`Directory.SetCurrentDirectory`
+是全局副作用，并行用例互相影响，改不回来还污染整轮）。
+
+于是 `installAnchor` 必填、`cwd` 可选（为空时现取）。**这不是"设计得更好"**，与 §148 的
+`runtimeVersion` 是同一件事：同一个行为在两种语言里的最少依赖集不同，判据只能打在
+"给了这两个值，结果对不对"上。
+
+### 四、`createAppReady` → `AppReadyLatch` 的五个可观测时刻
+
+上游那个闭包只有两个方法，但它的**时序**是契约：
+
+| 时刻 | 上游行为 | 本仓判据 |
+|---|---|---|
+| 提交之前注册 | 攒着 | `RunsListenersRegisteredBeforeCommitExactlyOnce` 前半 |
+| 提交 | 各跑一次，按注册序 | 同上后半 |
+| 再提交一次 | 空操作 | 同上末尾 |
+| 提交之后注册 | **立刻**跑，返回 `() => {}` | `RunsALateListenerImmediatelyWithAnInertHandle` |
+| 在提交里再注册 | 那一个只跑一次（靠 `ready` 已为真，不靠遍历） | `RunsAListenerRegisteredDuringCommitExactlyOnce` |
+
+⚠️ **"在提交里再注册"这一条是快照与活视图的分水岭。** 上游取的是 `[...listeners]`；
+若换成活视图，那一个会跑**两遍**（`onReady` 里立即执行 ＋ 活视图又遍历到）。C# 里活视图还会
+直接抛 `InvalidOperationException`（`HashSet` 在枚举期间被改），所以 `[.. _listeners]` 既是
+忠实也是必需——变异 M10（把 `_ready = true` 挪到循环之后）红的正是这条用例。
+
+同族的一条：**在提交里摘掉同批的另一个，摘不掉**（快照已经取走）。这也写了一条用例
+（`StillRunsEveryListenerInTheBatchWhenOneIsDisposedDuringCommit`）。
+
+**加锁的理由是"两处可能在不同线程上"**（`Commit` 在启动流程的续体上，`OnReady` 在正在挂载的
+插件里）。这一条**本仓没有判据**——造不出稳定的交错。写在这里是因为它决定了"为什么有锁"，
+不是因为测过；把它当判据说就是假绿。
+
+### 五、判据与变异（12 条全红）
+
+| # | 变异 | 红的用例 |
+|---|---|---|
+| M1 | 覆盖层倒序 | `ComposesOverlaysInArgvOrder` |
+| M2 | 只读第一个覆盖层 | 同上 |
+| M3 | `Path.Join` 代替 `GetFullPath(path, base)` | 同上 ＋ `KeepsAnAbsoluteOverlayPathUnchanged` ＋ `PropagatesAMissingOverlayAsAFailure`（三条） |
+| M4 | cwd 用进程的 | `ResolvesARelativeOverlayAgainstTheGivenBaseDirectory` |
+| M5 | 不重写应用自有 profile 的根配置 | `RewritesTheRootConfigOfAnApplicationOwnedProfile` |
+| M6 | 总是走具名装载 | `BypassesNamedProfileLoading…` ＋ 另两条 |
+| M7 | 安装锚点用参数那份 | `TakesTheInstallAnchorFromTheApplicationOwnedProfileOnly` |
+| M8 | `userLayer: false` | `ReadsTheProfilesOwnUserLayer` |
+| M9 | 覆盖层诊断前缀恒 `dsh` | `PropagatesAMissingOverlayAsAFailure` |
+| M10 | 提交时先跑监听器再置 ready | `RunsAListenerRegisteredDuringCommitExactlyOnce` |
+| M11 | 已提交的监听器不立即跑 | `RunsALateListenerImmediatelyWithAnInertHandle` ＋ 上一条 |
+| M12 | 注册句柄摘不掉 | `DoesNotRunADisposedListener` |
+
+**一条没列**：删掉 `Commit` 里那句 `_listeners.Clear()`。它**不可观测**——提交之后 `_ready`
+已为真，`OnReady` 走"立即执行"那条路、`Commit` 直接早退，那个集合再也不会被读到。写了就是
+一条永远绿的变异，等于装饰。
+
+**M12 改了两版才编译得过，两次都是"变异本身没编译"**：
+
+1. `_ = owner;` ⇒ 主构造函数的 `listener` 参数变成"未读"，`CS9113`。
+2. `if (listener is null) owner.Unsubscribe(listener);` ⇒ 流分析把 `listener` 窄成 null，
+   `CS8604`（本仓警告即错误）。
+
+最终用"语义恒假且不窄化"的形状：`if (Volatile.Read(ref _disposed) < 0) owner.Unsubscribe(listener);`
+——`_disposed` 只会被置成 1，那个比较永远为假，而两个参数都被读到。
+
+两次都被脚本记成 `BROKEN`（没有汇总行就不许判），**这道闸门是对的**：第一版根本没跑起来，
+若按"失败用例数为 0"去判，它会记成一条绿的变异，而这正是 §156 里 M11/M12/M13 三条假绿的来源。
+
+### 六、下一步
+
+`runProfile` 本体：信号（`SIGTERM` → 0、`SIGINT` → 130）、清理聚合（先拆树后拆代理，两件都
+失败才聚合）、`signalShutdown` 与"boot 之后还要 `state === ACTIVE` 且 loader 在"才 `commit`。
+三个依赖的处理方式已在第一节记下；`installProxyFromEnvironment` 要先把 `C208` 的落点定下来
+（"把 `PolicyWebProxy` 交给谁"），否则那一片只能先接成"不装代理"——而那是行为变化，不是载体差。

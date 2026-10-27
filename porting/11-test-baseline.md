@@ -18,7 +18,7 @@
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 31 | 0 | `Dsh.Boot.Host.Tests`（§156：上游 `app-boot/tests/` 的 `describe('boot')` **17 个 `it` 声明 / 26 次执行**（14 条普通 `it` ＋ 三条 `it.each`：3 ＋ 7 ＋ 2）；本仓对上 **21 次**，另补 10 条自有 = 31。`Dsh.Boot.Host` 这个工程的第一批用例，理由与五条差额见 `05-roadmap.md` §156） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
-| 41 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有。§148：`profile-boot` 不碰运行时的那五件，上游 `profile-initialization.spec.ts` **20 次执行** ＋ 6 条自有 = 26 条） |
+| 55 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有。§148：`profile-boot` 不碰运行时的那五件，上游 `profile-initialization.spec.ts` **20 次执行** ＋ 6 条自有 = 26 条。§157：`ComposeProfile` **8** 条（五个分支 ＋ 收尾）＋ `AppReadyLatch` **6** 条（五个可观测时刻 ＋ 空表提交）；这两个函数上游**没有 spec**，判据按分支补） |
 | 95 | 0 | `Dsh.Config.Tests`（§138 `ConfigDump` 9 条；§139 `PatchDocument` 14 条；§140 `C179` 8 条；§141 `JsonConfig` 5 条；§143 `JsonConfig.Dump(null)` 1 条） |
 | 55 | 0 | `Dsh.Cordis.Tests`（§155：`ProcessRequest.Environment` 的可空值 = 删除，一条真进程判据） |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
@@ -46,7 +46,16 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：32 个测试工程，**4512 通过 / 2 跳过 / 0 失败**（总计 4514）。
+**合计**：32 个测试工程，**4526 通过 / 2 跳过 / 0 失败**（总计 4528）。
+
+记录时间：2026-10-27（第 35 次刷新）。相对第 34 次：**只动一个工程**——
+`Dsh.Cli.Tests` 41→**55**（§157：`ComposeProfile` 8 条 ＋ `AppReadyLatch` 6 条），
+跳过总数仍是 **2**，其余 31 个工程条数与第 34 次**逐位一致**，合计 4512 ＋ 14 = **4526**。
+
+⚠️ 这一轮是**完整重跑**（32 个测试工程逐工程串行，3 分 00 秒），32 个工程都给出了汇总行，
+4 个 `NO-SUMMARY` 仍是那四个非测试工程。「主机不退出」那个家族这一轮一个都没闹
+（`Llm` 96 / `Session` 312 / `Loader` 78 / `Boot.Cmdline` 26 / `Boot.Host` 31 都给了全数）——
+**"这一轮没闹"依旧不是下一轮的通行证**，闸门仍然是逐工程比条数。
 
 记录时间：2026-10-27（第 34 次刷新）。相对第 33 次：**多一个工程、动一个工程**——
 新增 `Dsh.Boot.Host.Tests` **31** 条（§156：上游 `describe('boot')` 26 次执行对上 21 次，

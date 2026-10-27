@@ -25,10 +25,15 @@
     不认识插件、也不认识 stdout。§148 起本项目多了 `Dsh.Boot.AppBoot` 这一条引用：
     上游 `apps/cli` 本来就 import `@deepseek-ai/dsh-app-boot`（`profile-boot.ts` 的 12 个依赖里
     9 个来自它），把它塞进 `Dsh.Boot.AppBoot` 就跟上游的目录划分对不上了。
-    引用只被 `ProfileBoot` 用；`ProcessShutdown` 仍然一行都不碰它。
+    §157 又多了 `Dsh.Boot.Cmdline`：`AppReadyLatch` 实现的是那一层的 `IAppReady`
+    （上游 `profile-boot.ts` 同样从 `@deepseek-ai/dsh-cmdline` import `AppReady` 类型）。
+    引用只被 `ProfileBoot` / `ProfileComposition` / `AppReadyLatch` 用；
+    `ProcessShutdown` 仍然一行都不碰它们——三者判据不相交：一个是"退出时怎么收尾"，
+    一个是"启动成功的信号长什么样"。
   -->
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Boot.AppBoot\Dsh.Boot.AppBoot.csproj" />
+    <ProjectReference Include="..\Dsh.Boot.Cmdline\Dsh.Boot.Cmdline.csproj" />
   </ItemGroup>
   <PropertyGroup>
     <RootNamespace>Dsh.Cli</RootNamespace>
