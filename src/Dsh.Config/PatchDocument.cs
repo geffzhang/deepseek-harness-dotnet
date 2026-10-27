@@ -117,6 +117,45 @@ public static class PatchDocument
         return patches;
     }
 
+    /// <summary>把**已经解析好的数据**读成补丁列表（不是从文件正文）。</summary>
+    /// <param name="data">数据树（YAML/JSON 读出来的样子）。</param>
+    /// <param name="anchorFile">相对插件名相对于哪个文件锚定。</param>
+    /// <returns>补丁列表。</returns>
+    /// <exception cref="FormatException">不是数组、条目不是映射、或某个字段形状不对。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>与 <see cref="Parse"/> 的唯一差别是"正文从哪来"。</b> 补丁不一定来自一份补丁文件：
+    /// 一个 <c>cordis:include</c> 行的 <c>config.patches</c> 就是一段**内联**的补丁数据，
+    /// 它已经在配置树里了，没有文件可读。上游那条路是把它原样交给 <c>applyEntryPatches</c>
+    /// （JS 里那些对象本来就是 <c>PatchOptions</c>）；本仓必须过一遍同一个读法，
+    /// 否则"配置里的补丁"与"文件里的补丁"会变成两套解析——第二套迟早少一个字段。
+    /// </para>
+    /// <para>
+    /// <b>锚定基准是 <paramref name="anchorFile"/> 所在目录。</b> 上游对内联补丁不做锚定
+    /// （相对名原样交给装载器），本仓在这里补上"相对于写它的那个文件"——
+    /// 因为 <see cref="PatchOptions"/> 的读法本来就有这条契约，而少锚定一次会让
+    /// 相对名相对于进程当前目录解析，那是最难查的一类环境相关失败。
+    /// </para>
+    /// </remarks>
+    public static IReadOnlyList<PatchOptions> FromData(object? data, string anchorFile)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(anchorFile);
+
+        if (data is not IReadOnlyList<object?> rows)
+        {
+            throw new FormatException($"{anchorFile}: patches must be a top-level array of loader patch entries");
+        }
+
+        var baseDir = Path.GetDirectoryName(Path.GetFullPath(anchorFile)) ?? Directory.GetCurrentDirectory();
+        var patches = new List<PatchOptions>(rows.Count);
+        for (var index = 0; index < rows.Count; index++)
+        {
+            patches.Add(ParsePatch(rows[index], "dsh", anchorFile, PatchesLabel, index, baseDir));
+        }
+
+        return patches;
+    }
+
     /// <summary>把一段插件名解析成绝对路径的 file URL（上游 <c>pathToFileURL(resolve(base, name))</c>）。</summary>
     /// <param name="patchFile">补丁文件路径。</param>
     /// <param name="name">条目里写的插件名。</param>

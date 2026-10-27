@@ -35,6 +35,10 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Dsh.Config.Tests" />
+    <!-- `EntryDocument.TryRows`：`cordis:include` 的准入走查要判"这一行的 config 是不是一串行"，
+         而那段转换的唯一实现就在那儿（C179 的三种形状都在里面）。再抄一份等于让"什么算配置行"
+         有两个真源。 -->
+    <InternalsVisibleTo Include="Dsh.Boot.AppBoot" />
   </ItemGroup>
 
 </Project>

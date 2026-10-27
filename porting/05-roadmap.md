@@ -13263,3 +13263,213 @@ var resolved = Path.GetFullPath(Path.Join(Path.GetDirectoryName(link) ?? ".", ta
 ⚠️ **这也是"跳过"这件事的真实代价**：一条带着原因的 `Assert.Skip` 让一个真缺陷在四片里
 （§146→§150）一直是绿的。跳过要留痕是对的，但**留了痕之后还得有人问"这条能不能换个跑得动的形状"**。
 这一片之后本机的两个跳过变成零个（`HomePaths` 那条也真跑起来了，它通过）。
+
+## §151 `compatibility-preflight` 的准入层：先数"差的是接缝还是整层"，和一条把相对模块名放行的缺陷
+
+### 一、先把 §150 留下的那个问题回答掉：整层早就在了
+
+§150 结尾的建议①原话：
+
+> `boot` 那一片先数 `Context` 的用法面，别按 import 数。它要的是 loader 的装载面
+> （`ctx.plugin` / `ctx.effect` / 树回写），而本仓的 `Dsh.Loader` 只到"补丁合成"为止
+> ——先确认差的是接缝还是整层。
+
+按**函数**数下来（`app-boot/src/index.ts:1200-1266` 的 `boot` 与 `743-790` 的 `mountRootInclude`）：
+
+| 上游用法 | 本仓对应物 | 状态 |
+|---|---|---|
+| `new Context()` / `ctx.baseUrl` / `ctx.provide` / `ctx.on(…, {global, prepend})` / `ctx.plugin` / `ctx.get` / `ctx.fiber.dispose` | `Context` / `Context.BaseUrl`（有 setter）/ `Provide` / `On` / `Plugin` / `GetService` / `Fiber.DisposeAsync` | **有** |
+| `ctx.loader.create` / `.resolve` / `.await` / `.entries()` | `EntryTree.CreateAsync` / `Resolve` / `AwaitAsync` / `Entries` | **有** |
+| `ctx.loader.builtins.group = Group` | `PluginTable.Register(Group.PluginName, Group.Define())` | **有** |
+| `ctx.loader.builtins.include = Include`（可子类化改写 `import`） | `EntryFileTree`（`vendor/include` 的 `class Include` 本体）＋ `IPluginSource` | **有**（形状不同，见 `C022`） |
+| `applyEntryPatches` / `entryListSchema` | `EntryPatcher.Apply` / `YamlConfig` + `JsExpression` | **有** |
+| `prepareProfilePatches` | 无 | **缺 ← 这一片** |
+| `auditStartupEntries` 家族（6 个函数） | 无 | 缺（`C196`） |
+| `StartupError` | 无 | 缺 |
+| `logger.exporter({levels})` | `LoggerService.AddSink(ILogSink)`（无按等级过滤） | 形状不同 |
+
+**所以答案是"接缝 ＋ 两个小块"，不是整层。** 而且记录里那句「本仓的 `Dsh.Loader` 只到'补丁合成'为止」
+**是过期的**：`src/Dsh.Loader/Loader.cs` 262 行接的是三个内部事件（`internal/plugin` 的注入与外卸载标记、
+`internal/update` 的树回写与 reload 日志）、`EntryTree.cs` 316 行有 `CreateAsync/Resolve/AwaitAsync/Entries`、
+`Group.cs` 是 `cordis:group` 的运行时形态、`src/Dsh.Config/EntryFileTree.cs` 就是 `class Include`、
+`EntryPatcher` 就是 `applyEntryPatches`。`mountRootInclude` 真正缺的是**两条接缝**：
+`bareModuleBaseUrl` 那套 import 策略（上游靠 `class HostResolvedRootInclude extends Include` 重写 `import`，
+本仓是换一个 `IPluginSource`）与 `bootstrapIncludes` 那个 `WeakMap`（本仓 `ConditionalWeakTable`）。
+
+⚠️ **一次记录过期要当场改掉。** 上面这句从 §146 起就在 `MEMORY.md` 里，它让"先确认差的是接缝还是整层"
+这个动作看起来像是在赌——而实际上装载层五片前就齐了。教训不是"当时别写那一句"，
+而是**"某层只到 X 为止"这类判断必须带一个可复查的落点**（这里应该是"数 `EntryTree` 公开成员"），
+否则它会一直按当时的样子被读下去。
+
+### 二、真正缺的按函数数：`compatibility-preflight.ts` 六个函数
+
+| 函数 | 行 | 本仓 |
+|---|---|---|
+| `readManifest` | 3 | 新增（`Walk.ReadManifest`） |
+| `patchWarning(ctx)` | 6 | 不需要（`PatchWarning.ToString()` 早就是 `%C` 渲染的 `JSON.stringify` 形状，见 §138） |
+| `manifestOf(ctx, name, parentURL)` | 33 | 新增，三条 Node 模块解析路径里**只有一条**能原样搬 |
+| `prepareProfileEntries` | 11 | 新增 |
+| `preflight` | 81 | 新增（`Walk`：`Check` / `Denial` / `Deny` / `IncludedConflict`） |
+| `prepareProfilePatches` | 8 | 新增 |
+
+`resolvePluginResource` 与 `readPluginMeta`（`package-meta.ts` 200 行 / 10 函数）**没有**进来：
+前者要 Node 内部的 ESM 解析器（`ModuleLoader.fromInternal().resolveSync`），后者是给 CLI 列插件用的
+显示元数据，不在 `boot` 的关键路径上。
+
+### 三、`manifestOf` 的三条路径：一条搬不了，一条是接缝，一条是纯文件系统
+
+| 上游分支 | 本仓 |
+|---|---|
+| ① `#alias` → `resolvePluginResource`（读 `imports` ＋ 条件导出） | **搬不了**（`C198`）⇒ 没有意见 |
+| ② `ctx.get('pluginPackages').packageOf(specifier, parentURL)` | 接缝 `PackageManifestLookup`（委托，见 `C199`） |
+| ③ `createRequire(parentURL).resolve.paths(bare)` 逐个试 `node_modules/<bare>/package.json` | 目录扫描（那就是它在"只找 package.json"这个用途下的全部行为） |
+| ④ `!isAbsolute && !'.' && !'file:'` ⇒ 没有意见 | 同（`IsPathShaped`） |
+| ⑤ `realpathSync` 后从目录往上找 `package.json` | 同（`RealPath` ＋ `ScanAncestors`） |
+
+**第 ② 条的那个"问不到也不能收工"是这一片唯一一处被变异逼出来的真偏差。** 第一版写成
+
+```csharp
+if (manifests is not null) { var path = manifests(name, parentUrl); return path is null ? null : ReadManifest(path); }
+```
+
+而上游是 `const pkg = packages?.packageOf(...); if (pkg !== undefined) return readManifest(...)`——**没有 return**。
+差别落在一处：装了包表的宿主遇到一个**相对模块名**（`./node_modules/x/index.mjs`），
+上游照样走 ⑤ 的路径走查，本仓提前收工 ⇒ 那一行永远是"没有意见"（放行）。
+`WalksThePathEvenWhenThePackageTableDoesNotKnowTheName` 与变异 M26 就是这条。
+
+**⑤ 的三种失败去处不同，`RealPath` 不能笼统 catch。** 实测（探针程序，非推断）：
+
+| 情形 | `FileInfo.LinkTarget` | `ResolveLinkTarget(true)` | 上游 | 本仓 |
+|---|---|---|---|---|
+| 不存在 | `null` | 抛 `FileNotFoundException` | ENOENT ⇒ 无意见 | 抛 `FileNotFoundException` ⇒ 无意见 |
+| 自指符号链接 | 非空 | 抛 **`IOException`** | ELOOP ⇒ 拒收 | 抛 `IOException` ⇒ 拒收 |
+| 两个目录链接互指 | 非空 | 抛 **`IOException`** | 同上 | 同 |
+| `package.json` 是个目录 | `null`（`file.Exists` 假、`dir.Exists` 真） | `null` | EISDIR ⇒ … | 返回路径本身，随后 `ReadAllText` 抛 `UnauthorizedAccessException` ⇒ 拒收 |
+
+最后一行是与上游的**实质差别**，但方向对：上游 `realpathSync` 对目录是成功的，之后 `dirname` 走上一级，
+于是"`package.json` 是目录"要等到 `readManifest` 的 `readFileSync` 才炸（EISDIR ⇒ 拒收）；
+本仓在 `ReadManifest` 处炸（`UnauthorizedAccessException` ⇒ 拒收）。**判据落在"拒收"上，机制不同。**
+
+### 四、`deny` 的两个字段各有各的必要性
+
+```csharp
+row with { Disabled = true, Group = row.IsGroup ? false : row.Group };
+```
+
+`disabled` 不用解释。**清 `group` 是必需的**：一个被禁用的组若还留着 `group: true`，装载器会照旧把它当
+树载体挂上去，于是它里面的子行照样被加载——"禁用"变成只禁用外壳。变异 M1 打的就是这一句
+（清掉之后 `DeniesAGroupShapedRowAndClearsItsGroupFlag` 与 `SkipsAnAlreadyDisabledRowButKeepsJudgingADisabledGroup` 都红）。
+
+### 五、"读不出来"与"找不到"是两个方向（这一片最要紧的一条）
+
+| 情形 | 上游 | 本仓 |
+|---|---|---|
+| 模块/文件不存在（ENOENT） | 没有意见 ⇒ **留给装载器报 import 失败** | 同 |
+| 不是包名也不是路径形状 | 没有意见 | 同（`IsPathShaped`） |
+| 清单读不出来（EISDIR / 坏 JSON / 坏 peer 形状） | **拒收** | 同（`Denial` 的 catch ⇒ `cannot be validated`） |
+| 兼容性冲突（`engines.dsh` / peer 不满足、无豁免） | **拒收** | 同 |
+
+把第一条也做成拒收，会让一个拼错的模块名伪装成一次兼容性拒收——用户于是去升级一个根本没装上的插件。
+所以 `LeavesARowWithNoResolvableManifestToTheLoader` 与 `RefusesARowWhoseManifestCannotBeRead` 是**一对**，
+两条一起才钉住这个方向；变异 M4（把 catch 改成放行）红的是后者，M22/M25（把走查改成"什么都不判"）红的是前者。
+
+### 六、Include 的三道闸
+
+1. **扩展名**：只有 `.yml` / `.yaml` / `.json`（大小写敏感，`extname` 就是敏感的）。
+   指向 `.mjs` 之类的 Include 由 Include 插件自己动态决定装什么，这条走查没有意见。
+2. **环**：`_includes` 集合在进栈时 `Add`、出栈时 `Remove`；已经在栈上的文件直接"没有意见"。
+   两个 Include 互相指向是合法配置，而走查必须停。
+3. **`initial`**：只有 **ENOENT** 才退回 `initial`（或"文件不存在"）。一个存在但内容坏掉的文件
+   必须带着自己的解析错误炸出去，不能被当成"还没物化"进而被 `initial` 覆盖——与 §141 同一条纪律。
+
+还有一个位置契约：**子行的解析基准是那个文件的 URL，不是它的目录**。
+`new URL('./x.mjs', 'file:///a/b.yml')` 解出来是 `file:///a/x.mjs`，与本仓 `Path.GetFullPath(x, dirname)` 等价。
+
+### 七、`structuredClone` 在 C# 只剩一半，而那半也得判
+
+上游 `structuredClone(entries)`。本仓的行是不可变 record，"改一个字段"天然产出新实例；
+**但组的 `config` 是一份可变的列表**，而拒收要往它里面替换元素。所以 `CloneRows` 只复制列表、不复制行
+（与 `EntryPatcher.CloneRows` 同一条理由）。判据是 `ReturnsADetachedCopyOfTheRows`：**值与入参相同、
+列表是另外一些**。
+
+### 八、一条"内联补丁"的读法：`PatchDocument.FromData`
+
+`config.patches` 在 JS 里本来就是 `PatchOptions[]`，本仓必须先读。新增的 `PatchDocument.FromData`
+内部就是 `ParsePatch`（同一个函数、同一份校验），于是"文件里的补丁"与"配置里的补丁"不会变成两套解析。
+差别（`C200`）：① 锚定基准是 include 文件所在目录（上游不锚定）；② 形状坏掉的内联补丁在这里就抛，
+而不是留到挂载阶段才炸。
+
+### 九、变异：22 条全红，四次返工
+
+| 变异 | 打的是什么 | 结果 |
+|---|---|---|
+| M1 / M2 | 拒收不清 `group` / 已禁用的组也跳过 | RED（2 / 1） |
+| M3 | 拒收不置 `disabled` | RED（10） |
+| M4 / M5 | 判不了时放行 / 不看豁免标记 | RED（2 / 1） |
+| M6 | 组递归了但不认结果 | RED（1） |
+| M7 | 不筛 Include 扩展名 | RED（1） |
+| M9 | 环保护写成"第一次就判没意见" | RED（3） |
+| M10 / M11 / M12 | 非行列表也拒收 / 内联补丁不应用 / Include 里被拒的行不上报 | RED（1 / 1 / 2） |
+| M13 / M14 | 返回原补丁层 / 空组合也返回插入补丁 | RED（1 / 1） |
+| M15 / M16 | 不校验解析基准 / 非 profile 也去读 profile | RED（1 / 1） |
+| M18 | scoped 包名切到第一个斜杠 | RED（1） |
+| M19 | 不解析符号链接 | RED（1） |
+| M20 / M22 | node_modules 从父目录开始 / 有裸包名也不扫 | RED（9 / 9） |
+| M21 | 行列表不复制 | RED（1） |
+| M25 | "不是路径形状就放行"去掉 | RED（1） |
+| M26 | 包表问不到就收工 | RED（1） |
+
+**四次返工，四次都是"判据打不到"。**
+
+1. `ReturnsADetachedCopyOfTheRows` 的原形是 `KeepsTheSameChildListWhenNothingIsDenied`，
+   它断言"没有拒收时组的 `config` 还是原来那一份"。**那条断言的前提就是错的**：上游先
+   `structuredClone(entries)`，进入判定时那份 `config` 已经是副本，于是"引用还相等"永远不成立。
+   改成"返回的是脱离的副本"才是这一层真有的性质。这是"判据读的东西在不在这一层"的第 N 次。
+2. **M13 第一轮绿**：入参只有一层插入补丁时，"返回原补丁层"与"返回那一条插入补丁"长得一模一样
+   （都是 1 条、都没有 id）。给入参加一层按 id 覆盖的补丁之后才分得开。
+3. **M7 第一轮绿**：指向一个**不存在**的 `.mjs` 时，"筛扩展名"与"不筛"结局一样（都读不到 ⇒ 没有意见）。
+   改成让那个 `.mjs` 真的存在、内容真的是一串被拒的行。
+4. **M25 第一轮绿**：`node:fs` 不管筛不筛都解析不到文件。换成一条"旁边确实有同名文件、
+   确实有清单、但没有 `./` 前缀"的行才判得出来。
+
+**一条被变异证明是死代码的**：`BaseDirectoryOf` 原先写的是
+`parentUrl.EndsWith('/') ? local : Path.GetDirectoryName(local) ?? local`，原来的 M17（把三元去掉）
+跑出绿色——因为 `Path.GetDirectoryName(@"E:\a\b\")` 给的就是 `E:\a\b`（目录本身），
+`GetDirectoryName(@"E:\a\b.yml")` 给 `E:\a`。**两种形状本来就都对**，那个分支已删掉。
+判据 `ResolvesAgainstADirectoryUrlAndAFileUrlEach` 留着，守的是"两种基准都要解对"。
+
+**一次编译不过**：M15 第一版 `CS8604`（`parentUrl is null && parentUrl is not null` 之后
+可空流分析认定 `walk.Check(rows, parentUrl)` 拿到 null）。改成"不抛、退回空串"才既编译又红。
+§150 M10 / §148 M13 / §147 M6 同族：**变异本身也得能编译**。
+
+### 十、数字
+
+`Dsh.Boot.AppBoot.Tests`：**125 → 164 总计**（125 → 164 通过，跳过 0），新增 **39 次执行**：
+**26 条 `[Fact]` ＋ 2 条 `[Theory]` 的 13 行 `[InlineData]`**。
+
+- 上游 `compatibility-preflight.spec.ts` 一共 **28 次执行**：顶层 11 条 `it` ＋ 1 条 `it.each` 的 4 行
+  ＋ `describe('manifest resolution')` 的 11 条 `it` ＋ 1 条 `it.each` 的 2 行。
+- 本仓对上的是 `describe('manifest resolution')` 那 **13 次里的 12 次**：第 13 次
+  （`denies through the mounted package service`）要 `PluginPackages` 服务，本仓没有。
+- 顶层那 **15 次全部没做**：它们走的是**真启动**（`boot(...)` → 真 Loader → 真 `import` 一个 `.mjs`
+  并检查 `effects` 文件里有没有 `import:` / `apply:` 那一行），而那要 §152 之后的 `boot`。
+  写不出来的判据不在这里假装。
+- 自有的 **24 次执行**：14 条 `[Fact]`（peer 判定、豁免三种对不上、权限文件坏掉、组内子行、脱胎副本、
+  入参不变、已禁用的行与组、Include 整行拒收、`mystery.mjs` 那一行、包表问不到照样走查、
+  存在的 `.mjs`、一条插入补丁、两种基准）+ `SplitsAModuleName…` 的 10 行 `[InlineData]`。
+
+**全仓**：30 个测试工程 / **4,343 总计（4,341 通过 / 2 跳过）/ 0 失败**，
+逐工程串行跑并逐个与 `11-test-baseline.md` 比条数；`Dsh.Boot.AppBoot.Tests` 从 125 到 164
+正好是这一片的 39 次执行，其余 29 个工程与基线逐位相同。
+
+### 十一、下一步
+
+`mountRootInclude` 现在只差两样：`bareModuleBaseUrl` 的 import 策略（换一个 `IPluginSource`）与
+`bootstrapIncludes` 那张表——**准入层已经就位**（`prepareProfilePatches` 是它内部的第二句）。
+`boot` 本身还差 `auditStartupEntries` 家族（`C196`）与 `StartupError`，那两块都是"要真树、要真 fiber 状态"
+的活，与 `installFailLoud` 的第 4 条 `it` 是同一件东西。所以建议下一次按这个顺序：
+
+1. **`auditStartupEntries` 那一族先数 `FiberState` 的用法面**（6 个函数里 4 个只是渲染诊断，真正读状态的是
+   `inactiveEntries`）。它同时解掉 `C196` 与 `installFailLoud` 唯一缺的那条 `it`。
+2. `mountRootInclude` 与 `boot` 放在同一片做，因为它们的接缝是同一个（`ctx.baseUrl` 的两次赋值 ＋ Loader 服务的取用）。
+3. `dump-config-schema` 仍然等 `generateConfigSchema`，不要为了凑 B4 提前动它。

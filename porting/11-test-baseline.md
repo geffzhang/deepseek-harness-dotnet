@@ -14,7 +14,7 @@
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
 | 231 | 0 | `Dsh.Ai.Tests` |
 | 32 | 2 | `Dsh.AtomicWrite.Tests`（§144：`packages/util/atomic-write` 的 `writeFileAtomic` ＋ `withFileLock`；上游 28 条 `it` / 36 次执行 → 8 ＋ 23 次，另补 5 条自有。跳过 2 条：符号链接创建权限、Windows 上真探针判不了「进程真退出」） |
-| 125 | 0 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；跳过 1 条是链接投影那半（用的是 `Directory.CreateSymbolicLink`，静默空转；§147 起同一工程的链接判据改走 junction，那条还没换）。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有。§149：`ProfileContext` 五层叠放 15 次执行——9 条 `[Fact]` ＋ 1 条 `[Theory]` 的 6 行 `[InlineData]`，上游 1 条顶层 `it` 拆六句 ＋ 4 条自有） |
+| 164 | 0 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；那一度跳过的链接投影判据在 §150 起改走 junction，真跑且通过。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有。§149：`ProfileContext` 五层叠放 15 次执行——9 条 `[Fact]` ＋ 1 条 `[Theory]` 的 6 行 `[InlineData]`，上游 1 条顶层 `it` 拆六句 ＋ 4 条自有。§150：`installFailLoud` 15 次执行 ＋ 链接目标解析 2 条。§151：兼容性准入层 39 次执行——26 条 `[Fact]` ＋ 1 条 `[Theory]` 的 13 行 `[InlineData]`（上游 `describe('manifest resolution')` 13 次里对上 12 次，另补自有）） |
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
 | 41 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有。§148：`profile-boot` 不碰运行时的那五件，上游 `profile-initialization.spec.ts` **20 次执行** ＋ 6 条自有 = 26 条） |
@@ -44,7 +44,16 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：30 个测试工程，**4302 通过 / 2 跳过 / 0 失败**（总计 4304）。
+**合计**：30 个测试工程，**4341 通过 / 2 跳过 / 0 失败**（总计 4343）。
+
+记录时间：2026-10-27（第 29 次刷新）。相对第 28 次：**只动一个工程**——
+`Dsh.Boot.AppBoot.Tests` 125→**164**（§151 的兼容性准入层：上游 `compatibility-preflight.spec.ts`
+28 次执行对上 12 次，另补 24 次自有执行，合计 39），跳过总数仍是 **2**，其余 29 个工程条数与
+第 28 次**逐位一致**。
+
+⚠️ **`Dsh.Llm.Tests` 这一轮又闹了一次**：批量跑报 **78 / 158 秒**（自报 188 ms），
+单独重跑 **96 / 217 毫秒**，合计行用的是 **96**。同族的 `Dsh.Session.Tests`（312）与
+`Dsh.Loader.Tests`（72）这一轮都给了全数——**"上一轮没出事"依旧不能当下一轮的通行证**。
 
 记录时间：2026-10-27（第 28 次刷新）。相对第 27 次：**动两个工程**——
 `Dsh.Boot.AppBoot.Tests` 107→**125**（§150 的 `installFailLoud` 15 次执行 ＋ 链接目标解析 2 条，
