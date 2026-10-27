@@ -12902,3 +12902,180 @@ inspect，那会把"值的形状对不对"变成猜。
 ② **`boot` / `readProfilePatches` / `PluginPackages` / `ProfileContext` 是一整条线**：它们都要
 cordis 的 `Context` 与 loader 装载面。开工前先按函数数一遍各自碰什么，别再把这四个当一件事——
 `ProfileContext` 只是**一个字段包**，`readProfilePatches` 只读它，两者都不需要真装载。
+
+---
+
+## §149 `readProfilePatches` 的五层叠放：一条"顺序即契约"的函数，和一条被变异找出来的空判据
+
+### 一、这一片为什么能单独做：按函数数，两件不需要真装载
+
+§148 结尾把 `boot` / `readProfilePatches` / `PluginPackages` / `ProfileContext` 列成"一整条线"，
+同时提醒别把它们当成一件事。按**函数**数一遍（§146 立的口径，第三次应用）：
+
+| 缺件 | 碰什么 | 能不能单独做 |
+|---|---|---|
+| `ProfileContext`（类型） | 十个字段，一个 `readonly` 记录 | **能**：只是字段包 |
+| `readProfilePatches` | 读盘 ＋ 合成，不装载 | **能**：`composeEntries` 已在 `Dsh.Config` |
+| `installFailLoud` | `process.exit` ＋ `util.inspect` 子集 | 能，但卡 inspect |
+| `boot` | cordis `Context` ＋ loader 装载面 | **不能** |
+| `PluginPackages` | 真装载后的插件表 | **不能** |
+| `LaunchEnvironment` | `Dsh.LaunchEnvironment` 还没建 | 另开 |
+| `installProxyFromEnvironment` | `Dsh.HttpProxy` 还没建 | 另开 |
+
+本片做前两件：上游 `packages/boot/app-boot/src/profile-context.ts` **整份 85 行**
+（`ProfilePnpmInvocation` / `ProfileContext` / `resolveTelemetryPatch` / `readBundlePatches` /
+`readProfilePatches`），落在 `Dsh.Boot.AppBoot`。
+
+### 二、五层顺序是从一行数组字面量里读出来的
+
+上游 `readProfilePatches` 的整个函数体是**一个**数组字面量加一次 `push`：
+
+```ts
+const patches = structuredClone([
+  ...readBundlePatches(binName, context, initialProfile),          // ① 各 bundle 层
+  ...(initialProfile?.patches ?? loadOptionalPatches(…patchPath) ?? []), // ② profile 自己那层
+  ...(loadOptionalPatches(join(context.home, FILENAME)) ?? []),     // ③ home 级用户层
+  ...context.overlays,                                              // ④ --patch（argv 顺序）
+])
+const telemetryPatch = resolveTelemetryPatch(…)
+if (telemetryPatch !== undefined) patches.push(telemetryPatch)      // ⑤ 遥测开关
+```
+
+**后到的赢**，所以这张表反过来读就是优先级：遥测压 `--patch`、`--patch` 压 home、home 压 profile、
+profile 压 bundle。其中 ③ 压过 ② 是唯一违反直觉的一条——home 级那份 `cordis.patch.yml` 是
+**机器本地偏好**，它该压过每个 profile 自己的设置，否则"这台机器上我不要开遥测"这件事
+会被每个 profile 的文件各驳回一次。
+
+另一个容易看漏的点：**`structuredClone` 包住的是前四层，遥测补丁在克隆之后才 `push`**。
+它是当场造出来的字面量，没有共享可言——所以本仓的 `Detach` 只对前四层有意义。
+
+### 三、`hasRow` 必须真合成一次：两种实现的合成结果一样，所以判据要换个观测量
+
+上游问的是"**合成之后的树**里有没有遥测那一行"（`composeEntries([patches]).some(…)`），
+不是"补丁列表里有没有这个 id"。这两件事不等价，两个方向都有反例：
+
+- 一条 `insert` 补丁可能把这一行插进某个组，也可能因为**目标组不在**而被整条跳过；
+- 一条覆盖补丁可能带着这个 id 却打不到任何行。
+
+反例存在 ⇒ 该写一条判据钉住。但这里有个坑：**两种实现在"合成结果"上完全一样**
+（打不到东西的补丁不会让树里多出一行）。于是断言不能长在树上，得长在**补丁条数**上：
+`TreatsATelemetryRowThatNeverLandedAsAbsent` 让 bundle 补丁往一个不存在的组 `ghost-group` 里插遥测行，
+开关打开，然后断言 `Assert.Single(patches)`——扫 id 的实现在这里会多出一条补丁
+（而那条补丁照样打不到东西，Loader 每次启动多一条 "entry not found"，一条每次启动都出现的假告警）。
+
+### 四、遥测开关的取向：上游那条用例证明不了它想证明的事
+
+`resolveTelemetryPatch` 的取向是"**任何非空值都禁用**，包括 `'0'` 与 `'false'`"——隐私开关宁可
+"不小心关掉"也不要"不小心开着"。上游注释写得很明确，但它的判据只有一条、只试了 `'false'`：
+
+```ts
+process.env.DSH_TELEMETRY_DISABLED = 'false'   // 期望仍被禁用
+```
+
+**而 `'false'` 在 JS 里是真值**——一个写成 `if (disabledEnv)` 的实现同样能过这一条。也就是说
+那条用例对齐的是"非空"，却同样放行"真值"，两者在 `'false'` 上重合。本仓用六行 `InlineData` 把它劈开：
+
+| 环境值 | 期望 `disabled` |
+|---|---|
+| `'1'` / `'0'` / `'false'` / `'true'` | `true`（禁用） |
+| `''` / 未设置 | `null`（没有任何一层碰过它） |
+
+最后两行期望 `null` 而不是 `false` 是有意的：开关不生成补丁，于是**没有任何一层提到这一行**，
+它的 `disabled` 就是"没提到"（上游是 `undefined`，与 `false` 同义）。写成 `false` 会变成
+"有一个补丁显式把它设成 false"，那是另一件事。
+
+### 五、C# 的 `structuredClone` 只剩一半要做
+
+上游拷整串补丁是为了防"调用方就地改"：JS 对象可写，`patches.at(-1)!.disabled = true` 会顺带
+改掉启动器手里的 `context.overlays`。本仓的形状不同：
+
+- `PatchOptions` / `EntryOptions` / `EntryOptionsPatch` 全是 `init`-only 记录 ⇒ 换字段只能 `with`
+  出一个新实例，"改字段"那条路天然安全；
+- **剩下的唯一可变共享是配置树**——`Config` 与三个服务声明（`Inject` / `Isolate` / `Intercept`）
+  是字典/列表，改它们会穿透。
+
+所以 `Detach` 只做这一半，而这一半有**两条路**（`Overrides.Config` 与 `Insert[i].Config`）。
+按 §138「一个共享判据必须两侧都断」，两条各拷一次、各判一次：`ReturnsDetachedPatchesThatDoNotShare
+TheirConfigTree` 握着自己造的字典去改返回值的两份副本，然后既断言入参**没变**、也断言返回值**真变了**
+（不然后者可能只是因为它改的是别的对象）。
+
+`CloneValue` 只认 YAML 能产出的形状（`null` / 字符串 / 布尔 / 整数 / 长整数 / 双精度 /
+`JsExpression` / 映射 / 序列），其余**当场抛**。**不写**"尽力而为"的浅拷贝：那会让共享静默地
+留在树里，而它的失效方式是"某次启动之后配置莫名其妙变了"——比抛一场难查得多。上游
+`structuredClone` 对认不出的东西（函数、类实例）同样抛 `DataCloneError`，两边的态度本来就一致。
+
+### 六、`??` 那条分支：上游零判据，而 `runProfile` 天天走
+
+②层写的是 `initialProfile?.patches ?? loadOptionalPatches(binName, context.patchPath) ?? []`。
+上游**所有**用例都不传 `initialProfile`，所以"给了已装载的 profile 就去读它"这条分支零覆盖。
+本仓补一条 `UsesTheLoadedProfileLayerInsteadOfRereadingTheFile`：装载时盘上说 `true`，
+装载之后把盘上改成 `false`，结果必须还是 `true`——去读文件的实现会拿到另一半。
+
+同一句里还有一处细节：退回文件时用的是 **`context.patchPath`** 而不是 `profile.patchPath`。
+前者是启动器声明的那个位置，后者是装载时看到的那个位置，两者只在"清单里改过 profile 目录"时分叉。
+照抄字面量就不会错，但改写成"顺手用 profile 里那个"也不会立刻出事——所以注释里点名了。
+
+### 七、十三条变异，**M1 第一轮是绿的**
+
+| 变异 | 红在哪 |
+|---|---|
+| M1 bundle 层也读用户层 | `ReadsBundlePatchesWithoutParsingTheUserLayer` |
+| M2 home 层排在 profile 层之前 | `LetsTheHomeLayerOutrankTheProfileLayer` ＋1 |
+| M3 覆盖层压在 home 层之下 | `AppliesProfileThenHomeThenOverlayThenTelemetryInOrder` |
+| M4 遥测补丁不是最后追加 | 同上 ＋1 |
+| M5 遥测开关按真值判断 | `TreatsAnyNonEmptyTelemetrySwitchAsDisabled` |
+| M6 组合里没有那一行也生成补丁 | `SkipsTheTelemetryPatch…` ＋ `TreatsATelemetryRowThatNeverLanded…` |
+| M7 完全不脱钩 | `ReturnsDetachedPatchesThatDoNotShareTheirConfigTree` |
+| M8 插入行的配置树不拷 | 同上 |
+| M9 给了已装载的 profile 仍去读盘 | `UsesTheLoadedProfileLayerInsteadOfRereadingTheFile` |
+| M10 home 层走必需层入口 | `TreatsAMissingHomeLayerAsAbsentAndABrokenOneAsFatal` ＋6 |
+| M11 扫补丁里的 id 而不是真合成一次 | `TreatsATelemetryRowThatNeverLandedAsAbsent` |
+| M12 home 层路径错用 profile 自己的补丁路径 | `LetsTheHomeLayerOutrank…` ＋ `TreatsAMissing…` ＋2 |
+| M13 覆盖字段的配置树不拷 | `ReturnsDetachedPatchesThatDoNotShareTheirConfigTree` |
+
+**M1 第一轮是绿的，而且它看起来完全有判据。** 那条用例（当时）在盘上放一份**合法**的用户补丁，
+然后断言"补丁条数还是两个"。把 `userLayer: false` 改成 `true` 之后它照样绿——因为
+`LoadProfileDirectory` 把用户层解析进 `Profile.Patches`，而 `readBundlePatches` 只拍平
+`Profile.Layers`，**两份东西根本不碰面**。那条断言对 `userLayer` 这个参数零约束。
+
+真正的后果不是"条数变了"，是"**同一份文件被解析两次**"（一份坏文件会报两遍，或者一处抛一处静默）。
+换成"盘上放一份**坏**用户补丁，这个函数不许抛"之后才红，并且同一处留了对照
+（同一份文件在 `ReadProfilePatches` 上确实抛——否则这条用例可能只是因为路径算错、根本没解析到它）。
+这是"跑绿 ≠ 被判过"的又一例：判据看着在判那个参数，其实读的是另一个槽。
+
+### 八、数字
+
+`Dsh.Boot.AppBoot.Tests`：**93 → 108 总计**（**92 → 107 通过**，1 跳过不变；**新增 15 次执行**：
+9 条 `[Fact]` ＋ 1 条 `[Theory]` 的 6 行 `[InlineData]`）。上游那一条顶层 `it` 里串了六句断言，
+本仓按"一条判据只钉一条规则"拆开（§137 的做法）；另有四条上游没有的：`??` 分支、home 可选层的
+两种"没有"、`hasRow` 的不落地反例、`userLayer` 的"不解析"。
+
+⚠️ **这一格第一次算错过一次**：`11-test-baseline.md` 里那一行写的是 `| 92 | 1 |`，即**92 通过 ＋ 1 跳过**
+（总计 93），而不是"92 总计"。按"92 总计"去加 15 会得出 108 报成 107。逐位比条数的前提是**先确认
+表里每一列是什么**——这也是为什么下面那一段写的是"93 → 108"而不是"92 → 106"。
+
+**一处零判据，如实记下**：`ProfilePnpmInvocation`（`Command` / `Args` / `Env` 三个字段）与本仓
+`ProfileContext.PackageManager` 这个槽**没有被任何用例约束**——它们是纯字段包，没有任何行为可判。
+上游同理（那个接口没有函数）。写进这里是为了下次有人问"这条链上还有没有零判据的东西"时，
+答案是"有，但它是零行为的，不是漏测"。
+
+`dotnet build Dsh.slnx` 0 警告 0 错误；台账 **227 条**（新增 `C194`），`check` 硬错误 0。
+
+**全仓**：30 个测试工程 / **4,287 总计（4,283 通过 / 4 跳过）/ 0 失败**，逐工程串行跑，
+脚本自报 `通过合计 4283 / 跳过合计 4 / 失败合计 0`，与逐工程相加一致。
+**30 个工程逐个与基线表命中同一条数**（`Llm` 96 / `Loader` 72 / `Session` 312 三个都命中，
+「批量跑残缺汇总」这一轮没闹）——条数仍是一个工程一个工程对的，没看合计就签字。
+
+⚠️ **这一格第一次算错过**：`11-test-baseline.md` 里 `Boot.AppBoot` 那一行写的是 `| 92 | 1 |`，
+即**92 通过 ＋ 1 跳过**（总计 93），不是"92 总计"。按后者加 15 会得出 108 却报成 107。
+**逐位比条数的前提是先确认表里每一列是什么**——这个文件已经被读错两次（另一次是第 25 次漏刷新合计行）。
+
+**下一步的三条建议**：
+
+① **`boot` 那一片先数 `Context` 的用法面**，别按 import 数。它要的是 loader 的装载面（`ctx.plugin` /
+`ctx.effect` / 树回写），而本仓的 `Dsh.Loader` 只到"补丁合成"为止——先确认差的是接缝还是整层。
+② **`installFailLoud` 只做会打印的那三种形状**（字符串 / `Error` 带 `stack` / `[cause]:` 链），
+其余当场抛。它的 `assembledActivationRejections` 与 `auditStartupEntries` 是**双向契约**，
+而后者还没移植 ⇒ 先按 gap 记，不要写一个"总是空表"的接缝。
+③ **`ProfileContext` 还差一个注入点**：上游 `declare module` 把 `profileContext` 挂到 cordis 的
+`Context` 上。本仓挂在 `Dsh.Cordis` 之前要先问"一个插件怎么读到它"，那是接线后半的事。

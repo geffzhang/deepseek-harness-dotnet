@@ -14,7 +14,7 @@
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
 | 231 | 0 | `Dsh.Ai.Tests` |
 | 32 | 2 | `Dsh.AtomicWrite.Tests`（§144：`packages/util/atomic-write` 的 `writeFileAtomic` ＋ `withFileLock`；上游 28 条 `it` / 36 次执行 → 8 ＋ 23 次，另补 5 条自有。跳过 2 条：符号链接创建权限、Windows 上真探针判不了「进程真退出」） |
-| 92 | 1 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；跳过 1 条是链接投影那半（用的是 `Directory.CreateSymbolicLink`，静默空转；§147 起同一工程的链接判据改走 junction，那条还没换）。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有） |
+| 107 | 1 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；跳过 1 条是链接投影那半（用的是 `Directory.CreateSymbolicLink`，静默空转；§147 起同一工程的链接判据改走 junction，那条还没换）。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有。§149：`ProfileContext` 五层叠放 15 次执行——9 条 `[Fact]` ＋ 1 条 `[Theory]` 的 6 行 `[InlineData]`，上游 1 条顶层 `it` 拆六句 ＋ 4 条自有） |
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
 | 41 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有。§148：`profile-boot` 不碰运行时的那五件，上游 `profile-initialization.spec.ts` **20 次执行** ＋ 6 条自有 = 26 条） |
@@ -44,7 +44,17 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：30 个测试工程，**4268 通过 / 4 跳过 / 0 失败**（总计 4272）。
+**合计**：30 个测试工程，**4283 通过 / 4 跳过 / 0 失败**（总计 4287）。
+
+记录时间：2026-10-27（第 27 次刷新）。相对第 26 次：**只动一个工程**——`Dsh.Boot.AppBoot.Tests`
+92→**107** 通过（§149 的 `ProfileContext` 五层叠放，15 次执行），跳过仍是 1，其余 29 个工程条数与
+第 26 次**逐位一致**（`Dsh.Llm.Tests` 96、`Dsh.Loader.Tests` 72、`Dsh.Session.Tests` 312 三个都命中，
+「批量跑残缺汇总」这一轮没闹）。**第 27 次是完整重跑**：`bash porting/scripts/run-tests-serially.sh`
+串行跑完 34 个 `test/*/*.csproj`（30 个测试工程 ＋ 4 个 `NO-SUMMARY` 的非测试工程），脚本自己给的
+`通过合计 4283 / 跳过合计 4 / 失败合计 0` 与逐工程相加一致。
+⚠️ **这一轮的 `92` 差点被当成「92 总计」**：那一格是「92 通过 ＋ 1 跳过」，按「92 总计」加 15 会
+算出 108 总数却报成 107。**逐位比条数之前先确认每一列是什么**——这个文件已经被读错两次了
+（另一次是第 25 次漏刷新合计行）。
 
 记录时间：2026-10-27（第 26 次刷新）。相对第 25 次：**只动一个工程**——`Dsh.Cli.Tests` 15→**41**
 （§148 的 B4.13：`profile-boot` 不碰 cordis 运行时的那五件，26 条新增），其余 29 个工程条数与
