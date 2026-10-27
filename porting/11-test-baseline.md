@@ -22,6 +22,7 @@
 | 54 | 0 | `Dsh.Cordis.Tests` |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
 | 26 | 0 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；§150 起那条符号链接用例**在本机真的跑起来了**，不再跳过） |
+| 62 | 0 | `Dsh.Http.Proxy.Tests`（§154：`packages/util/http-proxy/src/policy.ts` **343 行 / 10 个函数**；上游 `policy.spec.ts` 的 31 个 `it`（含 `.each` 语料共 **56 次执行**）全部对上，另加 `matcher-parity.spec.ts` 那 9 行绕过语料并成一条 `[Theory]`。**`install.ts`（315 行）不在本工程**——它要 undici 的全局 dispatcher，登记 `C208` gap） |
 | 96 | 0 | `Dsh.Llm.Tests`（批量跑曾报 77 / 81 / 83 / 93 / **76**，单独重跑都是 96） |
 | 76 | 0 | `Dsh.Loader.Tests`（§144 那次批量跑报 **70** 并挂住 681 秒，单独重跑 72 / 9 秒。§152：`ActivationAuditTests` 4 条真树判据——审计那一面的接缝转发） |
 | 71 | 0 | `Dsh.Schema.Tests` |
@@ -44,7 +45,15 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：30 个测试工程，**4392 通过 / 2 跳过 / 0 失败**（总计 4394）。
+**合计**：31 个测试工程，**4454 通过 / 2 跳过 / 0 失败**（总计 4456）。
+
+记录时间：2026-10-27（第 32 次刷新）。相对第 31 次：**只多一个工程**——
+新增 `Dsh.Http.Proxy.Tests` **62** 条（§154 的出站代理策略），其余 30 个工程条数与第 31 次
+**逐位一致**，跳过总数仍是 **2**，合计 4392 ＋ 62 = **4454**。
+
+⚠️ 这一轮是**完整重跑**（31 个测试工程逐工程串行，3 分 29 秒）。上一轮闹过的
+`Dsh.Boot.Cmdline.Tests` 这一轮给了全数 **26 / 192 ms**；`Llm` 96、`Session` 312、`Loader` 76
+也都正常。**"这一轮没闹"依旧不是下一轮的通行证**——闸门仍然是逐工程比条数。
 
 记录时间：2026-10-27（第 31 次刷新）。相对第 30 次：**只动一个工程**——
 `Dsh.Boot.AppBoot.Tests` 193→**211**（§153 的根 include：6 条形状 ＋ 2 条 `[Theory]` 的 7 行

@@ -13781,3 +13781,146 @@ Active 的行读成 `2`、声明了却没人提供的服务出现在 `Inject` �
 dispose 一棵树）、`runProfile` 的五个具名依赖、`dump-config-schema`（等 `generateConfigSchema`）。
 `mountRootInclude` 接上之后，`AuditAsync` 的 `bootstrapInclude` 参数第一次有调用方传，
 `installFailLoud` 缺的那条 `it` 仍然卡在 `C196`（本仓没有"进程拒绝检查点"这一层）。
+
+## §154 出站代理策略：343 行里的两半，和一条"分不开就别假装分开"的边界
+
+### 一、开工前先数：一个包，两个依赖面
+
+`packages/util/http-proxy/src/` 下只有两个文件。**按文件数**会得出"整包一起做"；**按 import 数**
+会得出"做不了，它要 undici"。按**函数**数是两件可以分开交付的东西：
+
+- `policy.ts`（343 行，10 个函数）里**没有一个 import `undici`**——上游是特意这么写的，注释写明
+  理由：`dsh-web-fetch-http` 在浏览器 worker 运行时里求值这个模块，那里没有 Node 传输。
+- `install.ts`（315 行）整份的存在就是为了 `setGlobalDispatcher(new EnvHttpProxyAgent(...))`。
+
+于是这一片交付 `policy.ts`，落成新工程 `Dsh.Http.Proxy`（零依赖，`InternalsVisibleTo` 只为了让
+`SplitHostPort` 那条形状判据够得着）；`install.ts` 登记 `C208` gap，理由写在 csproj 注释里：
+`setGlobalDispatcher` / `Agent` 覆盖 / `EnvHttpProxyAgent` 这一整套机制在 .NET 里没有对应物——
+本仓的 HTTP 客户端是 `HttpMessageHandler`——要让那一半落地得先设计接缝，不在这里假装。
+
+十个函数一个不多一个不少：`readEnv`、`acceptProxyUrl`、`isSupportedProxyUrl`、`resolveScheme`、
+`withLoopback`、`splitHostPort`、`isLoopbackHost`、`bypassesProxy`、`resolveProxyPolicy`、
+`proxyForUrl`。两条常量表（`POLICY_ENV_NAMES` / `PROXY_ENV_NAMES`）＋ 两条策略常量
+（`LOOPBACK_NO_PROXY` / `DIRECT_POLICY`）作为 `static` 属性照搬。
+
+### 二、两半必须真的分开，理由是上游自己写的
+
+上游注释原话：装上去的 dispatcher 与 `dsh-web-fetch-http` 都问**同一个**判定，于是一个 URL 不会
+一边被钉在解析出的地址上、另一边又被隧道出去。**两份匹配器就是两个会分叉的答案。**
+
+本仓跟着这条约束，`Dsh.Http.Proxy` 里只有"判定"、没有"安装"：`ProxyForUrl` 是唯一出口，
+`ResolveProxyPolicy` 只产出一份 `ProxyPolicy` 数据。将来接 `HttpMessageHandler` 时也必须回来调这两个
+函数，而不是在 handler 里照着环境变量再写一遍——那正是上游点名的那个分叉。
+
+### 三、`URL` 与 `URI` 的三处语义差（`C207`）
+
+1. **scheme 带不带冒号。** 上游 `parsed.protocol` 是 `'http:'`，`SUPPORTED_PROTOCOLS` 里就写带冒号的；
+   `Uri.Scheme` 是去掉冒号的小写，本仓集合里写 `"http"` / `"https"`。写错的症状很安静：**每一个**
+   代理 URL 都落进"不支持 scheme"那一支，而诊断会说
+   `uses the unsupported http:// scheme`——同一句话里 URL 和 scheme 都写着 `http`，看不出是多了个冒号。
+2. **`URL.port` 是空串，`Uri.Port` 是 `-1`。** `bypassesProxy` 要算"有效端口"：
+   `url.port !== '' ? url.port : url.protocol === 'https:' ? '443' : '80'`。`Uri.Port` 对**不认识的
+   scheme**（`ws:`）给 `-1`、同时 `IsDefaultPort` 为真，两者都不能直接当端口用 ⇒ 手写 `PortOf`，
+   按 `IsDefaultPort || Port < 0` 判，再按 `https` / 其它给 443 / 80。判错的症状是一条带端口的
+   绕过条目在两条路上得出相反结论，而两边都"看起来在正常工作"。
+3. **`URL.parse` 与 `Uri.TryCreate` 在畸形输入上不完全重合。** `URL.parse('host:port')` 成功——
+   它把这个字符串读成 scheme `host:`，随后被支持集拒掉；`Uri.TryCreate` 直接失败。两条路都落到
+   "rejected ＋ invalid 诊断"，**行为一致、只有消息文本可能不同**（前者的消息里会带 `host://`）。
+   所以这一条登记为载体差而不是缺陷：没有判据读得到它，也不该有——除非哪天要逐字对齐诊断文案。
+
+（`URL.parse('not a url')` 与 `Uri.TryCreate` 同结论：null / false。这一条不需要差异号。）
+
+### 四、"被拒"与"空缺"必须分开
+
+`ProxyCandidate` 是三个 `kind`（accepted / rejected / absent），不是一个 `string?`。理由上游写了，
+值得再抄一遍：**用户为那个 scheme 指名了一个代理、而这个包不认它；此时退回另一个 scheme 的代理
+会把请求送到他从没要求过的地方，而诊断还在说"它直连了"。**
+
+`ResolveScheme` 因此有两道早退：accepted 直接给值，rejected 直接给 `null`，只有 absent 才走
+`fallbacks`。`httpsProxy = ResolveScheme(envHttps, allValue, httpProxy)` —— HTTPS 最后才退到 HTTP
+代理，但**绝不越过**"用户为 HTTPS 指名了、本包拒了"这一格。
+
+两条判据守着它：`KeepsASchemeDirectWhenItsOwnValueWasRefused`（SOCKS 被拒，`ALL_PROXY` 还在）、
+`KeepsASchemeDirectWhenItsOwnValueWasMalformedPastAllProxyToo`（畸形值被拒，`ALL_PROXY` 还在）。
+
+### 五、环回是独立于绕过列表的一条规则
+
+`ProxyForUrl` 的顺序是**先按 scheme 取代理 → 再看环回 → 最后看绕过列表**。环回在绕过列表之前，
+所以用户写了一份不含环回的 `NO_PROXY` 并不能让本机流量走上代理。
+
+`IsLoopbackHost` 单独成一条函数，而不是靠 `LOOPBACK_NO_PROXY` 那四个字面条目去匹配：只匹配字面
+条目会漏掉 `127.0.0.2`、整个 `127.0.0.0/8`、`.localhost` 后缀、以及 IPv4 映射的两种写法
+（`::ffff:127.0.0.1` 与 `::ffff:7f00:1` 是同一个地址）。整个 8 位段用一条生成式正则
+（`OCTET` 三份），否则 `127.999.1.1` 会被读成环回。
+
+⚠️ `LOOPBACK_NO_PROXY` 里 `::1` 与 `[::1]` **两个都要列**，理由与"本仓的匹配器不犯这个错"并不冲突：
+拼出来的字符串要交给**下游**的匹配器（`install.ts` 那一半、undici），而它把裸 `::1` 读成
+host `:` port `1`。本仓自己的 `SplitHostPort` 恰好一个冒号才切，所以两条路都在，两个写法都得留。
+
+### 六、判据与变异（19 条，全红）
+
+上游 `policy.spec.ts` 的 31 个 `it`（含 `.each` 语料共 **56 次执行**）全部对上，
+另加 `matcher-parity.spec.ts` 那 9 行绕过语料并成一条 `[Theory]`。本仓 `ProxyResolverTests` **62 条**：
+
+| 面 | 条数 | 说明 |
+|---|---|---|
+| 环回判定 | 10 ＋ 5 ＋ 2 | 环回 10 行、非本机 5 行、越界八位组与映射写法各 1 |
+| 策略解析 | 13 | 无代理 / 两 scheme / 大小写折叠 / 空白算未设 / 只设 https / ALL_PROXY / 盖过 ALL_PROXY / https 退回 / `*` 原样 / 环回去重 / 两条"被拒不兜底" / 三条诊断 |
+| 绕过列表 | 14 ＋ 5 ＋ 1 | 语料 14 行、IPv6 三条 ＋ CIDR ＋ 空条目、`SplitHostPort` 形状 |
+| `ProxyForUrl` | 6 | 两个 scheme、被绕过的、环回、非 http scheme、直连策略 |
+| 与文档词汇表一致 | 9 | `matcher-parity` 的语料 |
+
+19 条变异全部红（`mutate_httpproxy.py`，`M14` 编号跳过，因为那条在写脚本时就被自己否掉了）：
+
+| # | 变异 | 红的用例 |
+|---|---|---|
+| M1 | `ReadEnv` 只读小写 | `FoldsTheNamesWhenTheEnvironmentDoes` 等三条 |
+| M2 | `ReadEnv` 把空白当成给了 | `TreatsABlankLowercaseValueAsUnset` |
+| M3 | 不拒 SOCKS | `ReportsASocksProxyInsteadOfSilentlyIgnoringIt` |
+| M4 | 支持集判反 | 同上 ＋ `RoutesEachSchemeThroughItsOwnProxy` 等 |
+| M5 | 被拒的格子也走兜底 | 两条 `KeepsASchemeDirect…` |
+| M6 | HTTPS 不退回 HTTP 代理 | `FallsHttpsBackToTheHttpProxyLast` |
+| M7 | `ALL_PROXY` 不接受 | `BacksBothSchemesWithAllProxy` 等 |
+| M8 | 绕过列表里的 `*` 不被原样保留 | `KeepsABypassListOfEveryHostUnchanged` |
+| M9 | 环回条目不去重 | `DoesNotRepeatALoopbackEntryTheUserAlreadyListed` |
+| M10 | 绕过条目上的端口不判 | `DecidesWhetherABypassListExemptsAUrl` |
+| M11 | 不剥前导点 | 同上 ＋ `AgreesWithTheDocumentedBypassVocabulary` |
+| M12 | 不认子域 | `DecidesWhetherABypassListExemptsAUrl` |
+| M13 | 语料里的 `*` 条目不被认 | 同上 ＋ 词汇表那条 |
+| M15 | `127` 前缀也算环回 | `RejectsAnOutOfRangeOctetInsteadOfReadingItAsLoopback` |
+| M16 | `0.0.0.0` 不算本机 | `NeverRoutesALoopbackHostThroughAProxy` |
+| M17 | IPv4 映射的十六进制写法不算本机 | `ReadsAnIpv4MappedAddressInEitherSpelling` |
+| M18 | `.localhost` 后缀不算本机 | `NeverRoutesALoopbackHostThroughAProxy` |
+| M19 | `ProxyForUrl` 不看环回 | 同上 |
+| M20 | scheme 取错字段 | `RoutesEachSchemeThroughItsOwnProxy` 等三条 |
+
+这一片**没有假绿要解释**：62 条判据是随实现一起写的、一次全绿，19 条变异一次全红。
+唯一值得记的是 `M14` 被删在写脚本之前：原打算把 `PortOf` 换回裸 `Uri.Port`，但
+`Uri.Port` 对 `http://host:8080` 给的就是 `8080`，只有"不认识的 scheme"才暴露——而
+`bypassesProxy` 在 `ws:` 上根本没有入口（`ProxyForUrl` 只收 http/https）。要让它红就得造一条
+只经过 `bypassesProxy` 的 `ws:` 用例，那是**给实现细节写判据**，不是给行为写。删掉。
+
+### 七、数字（实测，逐工程串行）
+
+| 工程 | 之前 | 现在 | 差 |
+|---|---|---|---|
+| `Dsh.Http.Proxy.Tests` | —（新工程） | **62** | ＋62 |
+
+**全仓**：31 个测试工程 / **4,456 总计（4,454 通过 / 2 跳过）/ 0 失败**，
+逐工程串行跑，其余 30 个工程条数与 `11-test-baseline.md` 第 31 次**逐位一致**。
+
+### 八、下一步
+
+`http-proxy` 的另一半（`install.ts`）卡在 `C208`：它要的是"把一份 `ProxyPolicy` 接到
+`HttpMessageHandler` 上"，而本仓还没有那个接缝。接缝一旦定下来，这一半的正确做法是**回来调
+`ProxyForUrl`**，不是照环境变量再写一遍（见第二节）。
+
+除此之外还在队里的：`runProfile` 剩下的四个具名依赖、`config-schema`（24 个函数 / 35 次执行，
+两处依赖 `ajv` / `regexpp`）、`StartupError.startup`（`C202`）、`dump-config-schema`。
+
+## 附：测试工程规约（从仓外 MEMORY.md 迁入，§154）
+
+- 测试支撑库**不能用 `xunit.v3`**（要求工程是 Exe）→ 引 `xunit.v3.extensibility.core` ＋ `xunit.v3.assert`；`Dsh.TestSupport` 零 ProjectReference。
+- ⚠️ 新工程自己写 `GlobalUsings.cs`；`Assert.Equal(string,string,string)` 被 `IEnumerable<char>` 抢走 ⇒ 用 `Assert.True(x==y,msg)`；`TheoryData<…>` 不能按索引访问；csproj 的 XML 注释不能含 `--`；`Dsh.slnx` 手工插两处；改 `Console.SetError` 的用例不许并行；`Assert.SkipUnless` 不存在；`[Overlay(yaml)]` 会变成"列表的列表"。
+- 形状事实（其余靠 grep）：`YamlConfig` 整数是 **long**；`SessionJsonObject` 用 `With`（无 `Set`）；`SessionJsonNumber.Value` 是 **double**；`V4.Row` 不排 seq（要 `V4.Timed`）；`user/message` 必须带 `surfaceOp:append`；冲突在 `Finish()` 才判。
+- `InternalsVisibleTo`：`Dsh.Ai`/`Dsh.Cmdline`/`Dsh.Boot.AppBoot` → 各自 `.Tests`；`Dsh.Session` 的 internal 由 `Dsh.Session.Tests` 测；⚠️ **跨产品工程**也有一条：`Dsh.Config` → `Dsh.Boot.AppBoot`；§154 又加一条 `Dsh.Http.Proxy` → `Dsh.Http.Proxy.Tests`（为 `SplitHostPort` 的形状判据）。

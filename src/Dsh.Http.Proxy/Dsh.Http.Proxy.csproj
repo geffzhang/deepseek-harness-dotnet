@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    L4 的出站代理策略（05-roadmap.md §154 的 B4.19）。上游 `packages/util/http-proxy/src/policy.ts`
+    343 行 / 10 个函数。
+
+    **这个工程只放"纯的那一半"。** 上游那个包有两半：`policy.ts` 把启动环境变成一个
+    `ProxyPolicy` 并回答"这个 URL 走不走代理"；`install.ts` 315 行把它装到 Node 的
+    `undici` 全局 dispatcher 上。后者的整套机制（`setGlobalDispatcher` / `Agent` 覆盖 /
+    `EnvHttpProxyAgent`）在 .NET 里没有对应物——本仓的 HTTP 客户端是 `HttpMessageHandler`——
+    所以那一半要单独设计接缝，不在这里假装。
+
+    上游注释也是这么切的两半：`policy.ts` 特意不 import `undici`，为的是能在浏览器 worker
+    里被求值。本仓照抄这个边界，于是这个工程**零依赖**（只用 BCL）。
+
+    两处载体差（`C207`）：
+      1. `EnvLookup` 是结构化类型（`{ get(name) }`），本仓落成一个 `IProxyEnvironment` 接口；
+      2. 上游用 `URL.parse` 判"这个代理 URL 能不能用"，本仓用 `Uri.TryCreate`——两者对
+         `host:port` 这种没有 scheme 的写法结论相反（JS 把它读成 scheme `host:` 然后被
+         `SUPPORTED_PROTOCOLS` 拒，.NET 直接解析失败），但两条路都落到"拒收 + invalid"，
+         差别只在诊断消息，判据钉 kind 不钉消息。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Http.Proxy</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- `IsLoopbackHost` / `BypassesProxy` 的细节各自有判据，但它们已经是 public——
+         这里开给测试的是 `SplitHostPort`：它判错的表现是"`::1` 被读成 host `:` port `1`"，
+         而那正是上游注释里点名的那个坑，必须在函数本身上判。 -->
+    <InternalsVisibleTo Include="Dsh.Http.Proxy.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Http.Proxy 的行为测试。上游两份 spec：
+      - `packages/util/http-proxy/tests/policy.spec.ts` 242 行 —— 4 个 `describe`、56 次执行，全部对上；
+      - `packages/util/http-proxy/tests/matcher-parity.spec.ts` 75 行 —— 9 行 `it.each`，那 9 行的
+        **语料**照搬（只判 `proxyForUrl` 这一侧），另 9 次执行。
+
+    ⚠️ parity 那份 spec 的**另一半做不了**：它起一个真代理服务器、让真 `fetch` 走一遍、再比对
+    「我们说的」与「实际走没走」。那要 `install.ts`（undici 全局 dispatcher）——本仓没有对应物，
+    见 `C208`。语料搬过来的意义是：那 9 种写法是"绕过词汇表"的正式清单，判定那一侧照样能判。
+
+    ⚠️ 上游有一条 `it('prefers the lowercase name')` 按平台分支（`FOLDS_ENV_CASE`）。
+    本仓把它拆成两条：不折叠的环境（小写赢）与折叠的环境（后写的赢），各判一次——
+    「折叠与否」是**实现方**的自由，藏在接口后面，两侧都断才说得清。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Http.Proxy.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Http.Proxy\Dsh.Http.Proxy.csproj" />
+  </ItemGroup>
+
+</Project>
