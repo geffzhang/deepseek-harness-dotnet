@@ -13079,3 +13079,187 @@ TheirConfigTree` 握着自己造的字典去改返回值的两份副本，然后
 而后者还没移植 ⇒ 先按 gap 记，不要写一个"总是空表"的接缝。
 ③ **`ProfileContext` 还差一个注入点**：上游 `declare module` 把 `profileContext` 挂到 cordis 的
 `Context` 上。本仓挂在 `Dsh.Cordis` 之前要先问"一个插件怎么读到它"，那是接线后半的事。
+
+---
+
+## §150 `installFailLoud`：一行诊断、一次退出，和两件"看着能照抄、其实照抄不了"的东西
+
+### 一、这一片的位置：`runProfile` 剩下最短的一块
+
+§149 之后 `runProfile` 缺 6 个具名依赖。`installFailLoud` 是其中代码量最小的一个
+（上游 `app-boot/src/index.ts` 第 838–933 行，95 行里还有一半是注释），所以先做它。
+上游 `describe('installFailLoud')` **10 条 `it`**，本仓对上 **9 条**——第 4 条
+（`does not report an activation rejection shared by entries in the boot audit`）要
+`auditStartupEntries` ＋ 真 `Context` ＋ 真 Loader，本仓一件都没有。
+
+### 二、诊断不是 `err.stack`（这一句决定了整个实现）
+
+上游类型注释把理由写死了：
+> The diagnostic is `util.inspect(err)`, not `err.stack`: a `node:fs` error's `code`, `syscall`,
+> and `path` and any `cause` chain are enumerable properties that the stack line omits, and they
+> are what a crash report needs. **Once a handler is installed Node prints nothing of its own, so
+> this line is the only record of the failure.**
+
+三件事连在一起：处理函数一装上，Node 自带的报告就没了 ⇒ 这一行是**唯一**记录 ⇒ 它必须带上
+`stack` 里没有的那些属性。所以上游那条"uncaught exception"的用例断言的是
+`syscall: 'open'` 与 `path: '/tmp/...'`，而不是只断言栈。
+
+`.NET` 这边的载体很自然：可枚举属性 → `Exception.Data`（它本来就是给诊断用的那个袋子），
+`cause` 链 → `Exception.InnerException`。两者都是 .NET 里"给人看的附加信息"的正规去处，
+不是硬凑。
+
+### 三、`util.inspect` 只做三种形状，其余**承认**
+
+§148 结尾的建议原话是"不许写一个尽力而为的 inspect"。这一片照它做，并且把"不写"变成一条判据：
+
+| 形状 | 本仓的写法 |
+|---|---|
+| 字符串 | 单引号（`util.inspect` 的规矩；上游断言的是 `syscall: 'open'`，引号是判据的一部分） |
+| 异常 | `类型名: 消息` ＋ 栈 ＋ `Data` 里的键值 ＋ `[cause]: …`（递归） |
+| 一层映射 / 序列 | `{ k: v }` / `[ a, b ]` |
+| 其余 | 一行 `<undiagnosable value of type X: this layer does not describe it>`，**照常 exit(1)** |
+
+最后一行是这一片自己的判据（上游没有）。它守的是"丢掉诊断可以、丢掉退出不行"：
+一个"尽力而为"的近似打印会把"值的形状对不对"变成猜，而这里猜错没人能发现——
+但**退出不能因此丢掉**，否则一个崩溃会变成一次"运行完成"。
+
+### 四、两道"不许"：不许报第二份，也不许摘处理函数
+
+`exiting` 闩（`Interlocked.Exchange`）保证**第一个失败才是被报告的那个**；而处理函数在释放期间
+**保持挂着**。第二条容易被当成多余——它防的是一个具体的坏结局：摘掉之后，第二个并发失败会变成
+"没人接"，Node 于是直接杀进程，而这时终端正被拆到一半。那恰好是 `release` 存在的理由。
+两条合成一条判据：`ReportsOnlyTheFirstFailureAndKeepsHandlingLaterOnesDuringTheRelease`
+既断言"只写了一行"，也断言"处理函数还是 2 个"。
+
+顺序也有讲究：**诊断先打印，再跑释放**。反过来，一个挂住或自己抛掉的拆除动作会把真正的原因吞掉。
+
+### 五、释放钩子：要等它，但不能被它绑住
+
+`FAIL_LOUD_RELEASE_TIMEOUT_MS = 2000`。上游那个定时器**保持引用**是有理由的：
+不 settle 的 disposer 会让 Node 的事件循环空下来，于是进程以 **0** 退出——一次崩溃变成一次
+"运行完成"。本仓没有"事件循环空了就退出"这回事，等价物是**无论如何都走到 `Exit(1)`**。
+
+**这一片第一版写错的就是这里**：
+
+```csharp
+await Task.WhenAny(running, Task.Delay(ReleaseTimeoutMs));
+if (!running.IsCompleted) running = ObserveOnly(running);   // 返回的还是同一个任务
+await running;                                                // ← 把超时又等回去了
+```
+
+`ObserveOnly` 只是挂一个"观察异常"的尾巴，**它不改变任务的完成状态**。于是"释放永不 settle"
+这一支变成"进程也永不退出"——正好把这条机制要防的事做出来。症状会是挂住而不是变红，
+所以用例里除了"最终退出了"还断言了**耗时**（`>= 1800ms` 且 `< 9000ms`）。
+
+顺带记一条：释放钩子自己的异常必须被收成"完成"。它失败意味着"终端没还回去"，
+而即将发生的 `Exit(1)` 才是结局；让它冒出去只会多一条没人看的噪声，
+或者在 `UnhandledException` 那一支上把进程打死在诊断之前。
+
+### 六、一个真 bug 被用例当场抓到：委托不是引用相等
+
+第一版 `Install` 把处理函数写成**本地函数**，`uninstall` 里再把它转成委托传给 `Off`。
+C# 里"方法组 / 本地函数 → 委托"**每次转换都是新实例**，于是按 `ReferenceEquals` 判的
+`Off` 一个都找不到，`uninstall()` 静默地什么都没摘。用例 `ReturnsAnUninstallerThatRemovesBothHandlers`
+当场红了（`Expected: 0, Actual: 2`）。
+
+JS 里这不成问题：闭包是稳定对象，同一个函数永远 `===` 自己，所以上游的 `off` 用引用判是对的。
+照抄那个**判断方式**就错了。修法两件一起：`Install` 把委托存进局部变量（保证同一实例），
+两侧的"找到"改成 `Delegate.Equals`（同一个方法 ＋ 同一个 target）。
+
+### 七、两处载体差 ＋ 一条 gap
+
+- **`C195`（accepted）**：`util.inspect` 只在子集里等价；两条事件换成
+  `TaskScheduler.UnobservedTaskException`（它在**终结器收走任务**时才触发，不是拒绝的那一刻）
+  与 `AppDomain.UnhandledException`；`process.listenerCount` 没有对应物 ⇒ 上游那条"挂上一条、
+  摘掉回到原值"的半条判据不可移植，本仓只判"能挂能摘不抛"，**不留一条假装在数的断言**；
+  释放超时用真时间（一条用例真的等 2 秒），因为 .NET 没有内建假时钟。
+- **`C196`（gap）**：`assembledActivationRejections` 那张影子表没有生产者
+  （`auditStartupEntries` 未移植）。**不写"总是空表"的接缝**——一道永远不发动的闸门比没有闸门
+  更糟，因为它看起来守着什么。当前行为如实是"每一个拒绝都致命"，等 `boot` 那一片一并接，
+  届时要补**双向**判据（审计期间不报、审计之后同一个拒绝要报）。
+
+### 八、十五条变异，M10 第一版编译不过
+
+| 变异 | 红在哪 |
+|---|---|
+| M1 闩去掉 | `ReportsOnlyTheFirstFailure…` |
+| M2 卸载空转 | `ReturnsAnUninstaller…` |
+| M3 先退出再释放 | `AwaitsTheReleaseHookBeforeExiting` ＋4 |
+| M4 释放异常不吞 | `StillExitsWhenTheReleaseHookRejects` |
+| M5 不等释放 | `ExitsWithoutWaiting…` ＋2 |
+| M6 超时 2000→500 | `ExitsWithoutWaiting…` |
+| M7 标签互换 | `TurnsAnUncaughtException…` ＋1 |
+| M8 字符串不加引号 | `RendersTheScalarShapes…` ＋2 |
+| M9 不印属性 | `TurnsAnUncaughtException…` |
+| M10 不印原因链 | `IncludesTheCauseChain…` |
+| M11 不印栈 | `WritesOneLabelledLine…` ＋1 |
+| M12 描述不了时不让路 | `AdmitsWhenItCannotDescribeTheValue` |
+| M13 退出码 0 | `AwaitsTheReleaseHookBeforeExiting` ＋4 |
+| M14 省略进程面时不接真进程 | `ReturnsAnUninstaller…` |
+| M15 链接目标的解析退回 `Path.Join` | `ResolvesAnAbsoluteLinkTargetToItself` ＋ 那条链接投影用例 |
+
+**M10 第一版是 `BUILD-FAILED`（`CS8604`）**：条件写成
+`error.InnerException is not null && error.InnerException is null`，可空流分析于是认定下一行
+`DescribeException(error.InnerException)` 拿到 null。改成 `… && error.Data.Count < 0`
+（语义恒假、不干扰流分析）才既编译又变红。编译不过既不是红也不是绿（§147 M6 / §148 M13 同族）。
+
+### 九、数字
+
+`Dsh.Boot.AppBoot.Tests`：**108 → 125 总计**（107 → 125 通过，跳过 1 → 0；**新增 17 次执行**：
+11 条 `[Fact]` ＋ 1 条 `[Theory]` 的 4 行 `[InlineData]`（`installFailLoud` 那 15 条），
+另加 2 条不需要文件系统的链接目标解析判据；**加上那条不再跳过的链接投影用例**，
+所以是"新增 17 ＋ 解冻 1"）。上游 10 条 `it` 对上 9 条，第 4 条归 `C196` 的 gap；
+另补 1 条上游没有的（`AdmitsWhenItCannotDescribeTheValue`）。
+
+`Dsh.HomePaths.Tests`：**25 → 26 通过**（那条符号链接用例不再跳过，它通过）。
+
+**全仓**：30 个测试工程 / **4,304 总计（4,302 通过 / 2 跳过）/ 0 失败**，逐工程串行跑；
+`Dsh.Llm.Tests` 批量跑报了两次残缺汇总（85 / 874 秒、84 / 106 秒），单独重跑 **96 / 5 秒**，
+合计用 96。跳过只剩 `Dsh.AtomicWrite.Tests` 的两条权限位用例。
+
+一处**零行为**的东西如实记下：`FailLoudProcess.CreateSystem` 里那段包装/摘除的**真进程**路径，
+本仓只能判到"挂上再摘掉不抛"（见 `C195` 第三条）；它在真进程上的效果（装上去之后 Node 不再自己
+打印）没有判据，而且是**判不了**的——那要一次真崩溃，而测试进程不能退出。
+
+### 十、同一轮里抓到一条潜伏了四片的缺陷：`Path.Join` 不处理"第二个参数是绝对路径"
+
+这一轮的全仓重跑里，`Dsh.Boot.AppBoot.Tests` 报了一条**红**，而它不是这一片写的代码：
+
+```
+Assert.False() Failure  Expected: False  Actual: True
+  at ProfileLoaderTests.RemovesOnlyLinksThatPointIntoTheLinkProjectionTree() line 566
+```
+
+那条用例从 §146 起就带着 `Assert.Skip("this machine cannot create directory links …")`——
+本机建不了符号链接，它一直自跳。**这一轮符号链接建成了**（环境变了，见下），于是它真的跑了，
+当场红：投影链接 `node_modules/bridge` 摘不掉。
+
+根因在 `PointsInto` 里求绝对路径的那一句：
+
+```csharp
+var resolved = Path.GetFullPath(Path.Join(Path.GetDirectoryName(link) ?? ".", target));
+```
+
+上游写的是 **`path.resolve(dirname(link), target)`**，而 `path.resolve` 在第二个参数是绝对路径时
+**直接返回它**；`Path.Join` 不这么干。实测（PowerShell）：
+
+| 表达式 | 结果 |
+|---|---|
+| `[IO.Path]::Join('E:\a\b', 'E:\c\d')` | `E:\a\b\E:\c\d` ← 垃圾 |
+| `[IO.Path]::Combine('E:\a\b', 'E:\c\d')` | `E:\c\d` |
+| `[IO.Path]::GetFullPath('E:\c\d', 'E:\a\b')` | `E:\c\d` |
+
+而 `Directory.CreateSymbolicLink` 存下的 `LinkTarget` **正是绝对路径** ⇒ 拼出来的父目录不存在
+⇒ 这个函数恒定返回 false ⇒ 一条投影链接都摘不掉（每次启动都留着上次的链接）。
+好在错的方向是"不删"：它不会删错东西，只是该删的没删。
+
+**修法**：`Path.GetFullPath(target, Path.GetDirectoryName(link) ?? ".")`（语义正好是 `path.resolve`）。
+
+**更要紧的是判据。** 原来这条逻辑只有一个"要链接权限"的判据，等于**在不能建链接的机器上零覆盖**——
+跳过的判据不算判据。所以顺手把那段纯路径逻辑抽成 `ProfileLoader.ResolveLinkTarget(link, target)`
+（`internal`），补两条**不需要文件系统**的用例：绝对目标解析成它自己、相对目标按链接目录解析。
+于是这个缺陷现在在任何机器上都判得动，M15 就是打它的。
+
+⚠️ **这也是"跳过"这件事的真实代价**：一条带着原因的 `Assert.Skip` 让一个真缺陷在四片里
+（§146→§150）一直是绿的。跳过要留痕是对的，但**留了痕之后还得有人问"这条能不能换个跑得动的形状"**。
+这一片之后本机的两个跳过变成零个（`HomePaths` 那条也真跑起来了，它通过）。

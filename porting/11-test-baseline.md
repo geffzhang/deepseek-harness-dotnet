@@ -14,14 +14,14 @@
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
 | 231 | 0 | `Dsh.Ai.Tests` |
 | 32 | 2 | `Dsh.AtomicWrite.Tests`（§144：`packages/util/atomic-write` 的 `writeFileAtomic` ＋ `withFileLock`；上游 28 条 `it` / 36 次执行 → 8 ＋ 23 次，另补 5 条自有。跳过 2 条：符号链接创建权限、Windows 上真探针判不了「进程真退出」） |
-| 107 | 1 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；跳过 1 条是链接投影那半（用的是 `Directory.CreateSymbolicLink`，静默空转；§147 起同一工程的链接判据改走 junction，那条还没换）。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有。§149：`ProfileContext` 五层叠放 15 次执行——9 条 `[Fact]` ＋ 1 条 `[Theory]` 的 6 行 `[InlineData]`，上游 1 条顶层 `it` 拆六句 ＋ 4 条自有） |
+| 125 | 0 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；跳过 1 条是链接投影那半（用的是 `Directory.CreateSymbolicLink`，静默空转；§147 起同一工程的链接判据改走 junction，那条还没换）。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有。§149：`ProfileContext` 五层叠放 15 次执行——9 条 `[Fact]` ＋ 1 条 `[Theory]` 的 6 行 `[InlineData]`，上游 1 条顶层 `it` 拆六句 ＋ 4 条自有） |
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
 | 41 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有。§148：`profile-boot` 不碰运行时的那五件，上游 `profile-initialization.spec.ts` **20 次执行** ＋ 6 条自有 = 26 条） |
 | 95 | 0 | `Dsh.Config.Tests`（§138 `ConfigDump` 9 条；§139 `PatchDocument` 14 条；§140 `C179` 8 条；§141 `JsonConfig` 5 条；§143 `JsonConfig.Dump(null)` 1 条） |
 | 54 | 0 | `Dsh.Cordis.Tests` |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
-| 25 | 1 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；跳过 1 条是本机建不了符号链接，见下） |
+| 26 | 0 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；§150 起那条符号链接用例**在本机真的跑起来了**，不再跳过） |
 | 96 | 0 | `Dsh.Llm.Tests`（批量跑曾报 77 / 81 / 83 / 93 / **76**，单独重跑都是 96） |
 | 72 | 0 | `Dsh.Loader.Tests`（§144 那次批量跑报 **70** 并挂住 681 秒，单独重跑 72 / 9 秒） |
 | 71 | 0 | `Dsh.Schema.Tests` |
@@ -44,7 +44,25 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：30 个测试工程，**4283 通过 / 4 跳过 / 0 失败**（总计 4287）。
+**合计**：30 个测试工程，**4302 通过 / 2 跳过 / 0 失败**（总计 4304）。
+
+记录时间：2026-10-27（第 28 次刷新）。相对第 27 次：**动两个工程**——
+`Dsh.Boot.AppBoot.Tests` 107→**125**（§150 的 `installFailLoud` 15 次执行 ＋ 链接目标解析 2 条，
+另加**那条一直跳过的链接投影用例真的跑起来了**：108→125 是 +17）、
+`Dsh.HomePaths.Tests` 25→**26**（同样是那条符号链接用例不再跳过）。跳过总数 4→**2**
+（只剩 `Dsh.AtomicWrite.Tests` 的两条权限位用例），其余 28 个工程条数与第 27 次逐位一致。
+
+⚠️ **本机的符号链接能力变了**：第 27 次为止 `Directory.CreateSymbolicLink` 一直是静默空操作
+（`HomePaths` 与 `AppBoot` 各有一条 `Assert.Skip`），这一轮它**真的建成了链接**。于是两条一直
+自跳的判据第一次真的执行——其中 `RemovesOnlyLinksThatPointIntoTheLinkProjectionTree` **当场红了**，
+暴露出一条从 §146 活到 §150 的缺陷（`PointsInto` 用 `Path.Join` 求绝对目标，见 `C197`）。
+修好之后两条都绿，其中那条纯路径逻辑另补了两条**不需要文件系统**的判据（`ResolveLinkTarget`），
+所以它以后在任何机器上都判得动。**这是"跳过的判据不算判据"最贵的一次账单。**
+
+⚠️ **`Dsh.Llm.Tests` 这一轮批量跑又闹了，而且这次两次都是它**：第一次报 **85 / 874 秒**、
+第二次（杀掉挂住的进程后）报 **84 / 106 秒**，自报持续时间分别是 199 ms / 185 ms。
+单独重跑 **96 / 5 秒**，与基线逐位一致。合计行里的 4302 用的是 **96**（4290 − 84 ＋ 96）。
+「哪一轮闹、闹几个」依旧是随机的；这一轮两个批次都闹了同一个工程，说明**同一个工程可以连着闹**。
 
 记录时间：2026-10-27（第 27 次刷新）。相对第 26 次：**只动一个工程**——`Dsh.Boot.AppBoot.Tests`
 92→**107** 通过（§149 的 `ProfileContext` 五层叠放，15 次执行），跳过仍是 1，其余 29 个工程条数与

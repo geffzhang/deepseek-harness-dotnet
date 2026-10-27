@@ -574,9 +574,46 @@ public sealed class ProfileLoaderTests : TempRoots
         Assert.True(LinkExists(Path.Join(modules, "dangling")));
     }
 
-    /// <summary>建一条目录链接；建完真的验一下（本机可能是静默空操作）。</summary>
-    private static bool TryCreateLink(string target, string path)
+    /// <summary>
+    /// 链接里存的绝对目标**解析成它自己**，而不是"链接目录 ＋ 它"。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这条判据之所以存在，是因为上面那条用例红过一次。</b> 那条要
+    /// <c>SeCreateSymbolicLinkPrivilege</c>（本机很长一段时间建不了链接，它一直自跳），
+    /// 而缺陷恰好只在那条路能跑的时候才现形：<c>PointsInto</c> 里用
+    /// <c>Path.Join(dirname(link), target)</c> 求绝对路径，于是
+    /// <c>Path.Join(@"E:\a", @"E:\c")</c> 拼成 <c>E:\a\E:\c</c>，父目录不存在 ⇒ 判"不是我们的投影"
+    /// ⇒ 投影链接一条都摘不掉。上游那句是 <c>path.resolve</c>，绝对路径直接胜出。
+    /// </para>
+    /// <para>
+    /// <b>抽成纯路径函数之后，这条判据在任何机器上都跑得动</b>——不再依赖能不能建链接。
+    /// 这是"判据下到能跑的那一层"的第 N 次：跳过的判据不算判据。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void ResolvesAnAbsoluteLinkTargetToItself()
     {
+        var modules = Path.Join(Path.GetTempPath(), "some-home", "profiles", "web", "node_modules");
+        var target = Path.Join(
+            Path.GetTempPath(), "some-home", "profiles", "web", ".dsh-module-fallback", "node_modules", "bridge");
+
+        Assert.Equal(target, ProfileLoader.ResolveLinkTarget(Path.Join(modules, "bridge"), target));
+    }
+
+    /// <summary>相对目标按**链接所在目录**解析。</summary>
+    [Fact]
+    public void ResolvesARelativeLinkTargetAgainstTheLinksDirectory()
+    {
+        var modules = Path.Join(Path.GetTempPath(), "some-home", "profiles", "web", "node_modules");
+
+        Assert.Equal(
+            Path.Join(modules, "target"),
+            ProfileLoader.ResolveLinkTarget(Path.Join(modules, "bridge"), "target"));
+    }
+
+    /// <summary>建一条目录链接；建完真的验一下（本机可能是静默空操作）。</summary>
+    private static bool TryCreateLink(string target, string path)    {
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
         try
         {

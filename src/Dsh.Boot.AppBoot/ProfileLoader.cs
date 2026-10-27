@@ -422,8 +422,14 @@ public static class ProfileLoader
         var target = new DirectoryInfo(link).LinkTarget;
         if (target is null) return false;
 
-        var resolved = Path.GetFullPath(
-            Path.Join(Path.GetDirectoryName(link) ?? ".", target));
+        // ⚠️ **不能用 `Path.Join`**：它对"第二个参数是绝对路径"不做处理，
+        // `Path.Join(@"E:\a", @"E:\c")` 会拼成 `E:\a\E:\c` 这种垃圾，于是 `parent` 不存在、
+        // 这里恒定返回 false（链接永远摘不掉）。上游那句是 `path.resolve(dirname(link), target)`，
+        // 而 `path.resolve` 在第二个参数是绝对路径时**直接返回它**；等价的 BCL 是
+        // `Path.GetFullPath(path, basePath)`（`Path.Combine` 也行，但这一个的语义正好是 resolve）。
+        // 这条缺陷从 §146 一直潜伏到 §150：本机此前建不了符号链接，那条判据一直自跳，
+        // 链接一旦真建得出来就当场红了。
+        var resolved = ResolveLinkTarget(link, target);
         var parent = Path.GetDirectoryName(resolved);
         if (parent is null) return false;
 
@@ -446,6 +452,28 @@ public static class ProfileLoader
             return false;
         }
     }
+
+    /// <summary>把链接存的目标解析成绝对路径（上游 <c>path.resolve(dirname(link), target)</c>）。</summary>
+    /// <param name="link">链接自己的绝对路径。</param>
+    /// <param name="target">链接里存的目标（可能是相对，也可能是绝对）。</param>
+    /// <returns>绝对路径。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>单独抽出来是为了让判据不依赖"这台机器能不能建链接"。</b> 原来这段逻辑长在
+    /// <see cref="PointsInto"/> 里，而它的唯一判据是一条需要
+    /// <c>SeCreateSymbolicLinkPrivilege</c> 的用例——本机建不了链接的那些日子里它一直
+    /// <see cref="Assert.Skip"/>，缺陷于是从 §146 活到 §150（链接真的建得出来那天当场红了）。
+    /// 抽成纯路径函数之后，两条用例在任何机器上都跑得动。
+    /// </para>
+    /// <para>
+    /// <b>用 <see cref="Path.GetFullPath(string, string)"/> 而不是 <see cref="Path.Join(string, string)"/>。</b>
+    /// 后者对"第二个参数是绝对路径"不做任何处理：<c>Path.Join(@"E:\a", @"E:\c")</c> 给
+    /// <c>E:\a\E:\c</c>。而 <c>path.resolve</c> 遇到绝对路径会**直接返回它**，
+    /// <c>Path.GetFullPath(path, basePath)</c> 正是这个语义。
+    /// </para>
+    /// </remarks>
+    internal static string ResolveLinkTarget(string link, string target) =>
+        Path.GetFullPath(target, Path.GetDirectoryName(link) ?? ".");
 
     /// <summary>删掉链接本身（不是它指向的东西）。</summary>
     private static void DeleteLink(string link)
