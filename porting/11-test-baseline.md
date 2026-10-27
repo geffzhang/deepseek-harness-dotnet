@@ -23,7 +23,7 @@
 | 55 | 0 | `Dsh.Cordis.Tests`（§155：`ProcessRequest.Environment` 的可空值 = 删除，一条真进程判据） |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
 | 26 | 0 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；§150 起那条符号链接用例**在本机真的跑起来了**，不再跳过） |
-| 86 | 0 | `Dsh.Http.Proxy.Tests`（§154：`packages/util/http-proxy/src/policy.ts` **343 行 / 10 个函数**；上游 `policy.spec.ts` 的 31 个 `it`（含 `.each` 语料共 **56 次执行**）全部对上，另加 `matcher-parity.spec.ts` 那 9 行绕过语料并成一条 `[Theory]`。**`install.ts` 的函数不全在本工程**：§155 接上 `PolicyWebProxy`（`proxyRouteFor` / `createPolicyDispatcher`）与 `ChildEnvironment`（`proxyEnvironmentForChild` / `clearedProxyEnv`）＋24 次执行；只剩进程级安装那一层是没有对应物的 gap（`C208`）） |
+| 96 | 0 | `Dsh.Http.Proxy.Tests`（§154：`packages/util/http-proxy/src/policy.ts` **343 行 / 10 个函数**；上游 `policy.spec.ts` 的 31 个 `it`（含 `.each` 语料共 **56 次执行**）全部对上，另加 `matcher-parity.spec.ts` 那 9 行绕过语料并成一条 `[Theory]`。**`install.ts` 的函数不全在本工程**：§155 接上 `PolicyWebProxy`（`proxyRouteFor` / `createPolicyDispatcher`）与 `ChildEnvironment`（`proxyEnvironmentForChild` / `clearedProxyEnv`）＋24 次执行；§158 补上进程级安装那一层 ＋10 次执行——`DefaultProxyTests` 5 条（`HttpClient.DefaultProxy` 的五条实测语义，`C208` 的落点就是靠它们定的）＋ `ProcessProxyInstallTests` 5 条） |
 | 96 | 0 | `Dsh.Llm.Tests`（批量跑曾报 77 / 81 / 83 / 93 / **76**，单独重跑都是 96） |
 | 78 | 0 | `Dsh.Loader.Tests`（§144 那次批量跑报 **70** 并挂住 681 秒，单独重跑 72 / 9 秒。§152：`ActivationAuditTests` 4 条真树判据——审计那一面的接缝转发。§156：＋2 条——`GivesTheSameProjectionForTheSameEntryEveryTime`（`C216` 的投影同一性，**真树**才红）与 `Loader_WhenItsContextIsDisposed_ShouldNoLongerBeInTheServiceTable`） |
 | 71 | 0 | `Dsh.Schema.Tests` |
@@ -46,7 +46,22 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：32 个测试工程，**4526 通过 / 2 跳过 / 0 失败**（总计 4528）。
+**合计**：32 个测试工程，**4536 通过 / 2 跳过 / 0 失败**（总计 4538）。
+
+记录时间：2026-10-27（第 36 次刷新）。相对第 35 次：**只动一个工程**——
+`Dsh.Http.Proxy.Tests` 86→**96**（§158：`DefaultProxyTests` 5 条 ＋ `ProcessProxyInstallTests` 5 条），
+跳过总数仍是 **2**，其余 31 个工程条数与第 35 次**逐位一致**，合计 4526 ＋ 10 = **4536**。
+
+⚠️ 这一轮**又是那个家族**，而且症状比前几轮更完整：`Dsh.Boot.Host.Tests` 在串行里跑了
+**453 秒**、给出一行「**15** 通过、284 ms」——真实是 **31**。看着像"无失败、通过"，只是少了 16 条，
+**自报的持续时间（284 ms）也跟着残缺**。掐掉那个 `.Tests.exe` 之后脚本才往下走（`timeout` 杀不掉它：
+孙进程仍握着 stdout，命令替换会一直等管道关闭）。处理照旧：单独重跑该工程 **3 次全是 31**
+（356 / 361 / 362 ms），其余 31 个工程条数与第 35 次逐位一致。**"15 通过、失败 0"这种行是最危险的一种**：
+它有两个数字看起来都对（0 失败、条数不为零），只有跟基线比才露。
+
+⚠️ 同时记一条操作口径：串行日志里出现「耗时几百秒 ＋ 自报几十/几百毫秒」的组合时，
+不要等 `timeout 900` 自己收工——它收不掉，脚本会卡在命令替换上。直接 `Stop-Process` 那个
+`<Name>.Tests` 进程，日志里会补上一行残缺汇总，然后**单独重跑**并与基线比条数。
 
 记录时间：2026-10-27（第 35 次刷新）。相对第 34 次：**只动一个工程**——
 `Dsh.Cli.Tests` 41→**55**（§157：`ComposeProfile` 8 条 ＋ `AppReadyLatch` 6 条），

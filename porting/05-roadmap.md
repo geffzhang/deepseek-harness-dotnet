@@ -14395,3 +14395,94 @@ Dsh.Boot.Host  →  Cordis / Boot.AppBoot / Loader / HomePaths / Config / Infra
 失败才聚合）、`signalShutdown` 与"boot 之后还要 `state === ACTIVE` 且 loader 在"才 `commit`。
 三个依赖的处理方式已在第一节记下；`installProxyFromEnvironment` 要先把 `C208` 的落点定下来
 （"把 `PolicyWebProxy` 交给谁"），否则那一片只能先接成"不装代理"——而那是行为变化，不是载体差。
+
+> **续（§158）：** 这条落点已经定下来了——`HttpClient.DefaultProxy`，`C208` gap → accepted。
+> 于是 `runProfile` 的具名依赖是**两个**，不是三个。
+
+## §158 `install.ts` 的落点：一次"没量过就登记"的翻案（B4.22b）
+
+### 一、`C208` 那句"没有对应物"是怎么来的，又是怎么被推翻的
+
+上一版的 `C208` 写着：`.NET 没有进程级 dispatcher，这一层只能 gap`。那是一个**没量过的结论**——
+它把"没有同名的东西"当成了"没有同形的东西"。上游 `installGlobalProxy` 做的是
+`setGlobalDispatcher(new ProxyAgent(...))`：一个**可写的进程全局**，管住"没自己指定代理"的
+所有出站请求。.NET 里形状相同的那个东西叫 `HttpClient.DefaultProxy`。
+
+先写探针（`DefaultProxyProbeTests`，五条跑完之后**删掉**，结论升级进 `DefaultProxyTests`），
+五条各问一件事：
+
+| 问 | 实测 |
+|---|---|
+| 显式给 handler 的 `Proxy` 生效吗（对照组：假代理自己是不是活的） | 生效 |
+| `new HttpClient()`（默认 handler）取得到进程默认吗 | 取到 |
+| `new HttpClient(new SocketsHttpHandler())`（消费者最常这么 new）取得到吗 | **取到** |
+| `UseProxy = false` 能绕开它吗 | 绕开 |
+| 把进程默认换成一个直连策略，隧道真停吗 | 真停 |
+
+第三条是这次翻案的关键：消费者普遍自己 new 一个 handler 来设超时与连接池。若它们取不到进程默认，
+"进程级安装"就只对 `new HttpClient()` 生效，覆盖范围会小到没有意义。
+
+于是 `C208` 从 **gap → accepted**，落点就是 `HttpClient.DefaultProxy`；载体是
+`ProcessProxyInstall.FromEnvironment`（上游 `installProxyFromEnvironment`）＋ `.Install`
+（上游 `installGlobalProxy`）。
+
+### 二、覆盖范围窄一格，这是登记的代价不是缺陷
+
+undici 的 dispatcher 管住进程里每一个 `fetch`；`HttpClient.DefaultProxy` 只管**走默认代理解析**的
+`HttpClient`。上一个表格的后两条就是这条边界的落点。"装了代理"与"每个请求都走代理"是两句话，
+写进差异条目而不是含糊过去。
+
+⚠️ **同一件事的反面也有一条**：**不装它不等于直连**。`HttpClient.DefaultProxy` 的初值是 BCL
+自己读一遍环境变量算出来的（不认 `ALL_PROXY`、`NO_PROXY` 规则也不同）。所以"本包没装"的用户可见
+含义是"退回 BCL 那套规则"，而不是"没有代理"——这句已在 §154 记过一次，这里是它的第二次出场，
+因为"决定装不装"的那个 if 就在这一层。
+
+### 三、两条分支都是契约，早退那条不是优化
+
+1. **直连策略且什么都没装** ⇒ 进程默认**一个字都不动**。没有要停的隧道；换掉的代价是"明明没配代理，
+   进程默认却被替成了我们自己造的直连对象"，用户之后自己设 `DefaultProxy` 会被我们释放时覆盖回去。
+2. **直连策略装在已装的一层之上** ⇒ 换上一份**直连策略对象**。上游注释点名的
+   `mode: 'off'` 不能是静默空操作：只改一个自己记的变量，`fetch()` 继续走代理而 `proxyForUrl()`
+   报直连，两份答案相反。变异 M2 就是"只记策略不换对象"，判据读的是**请求有没有到代理**。
+
+### 四、报告先于安装
+
+诊断说的是"这个变量我没认"；先装再报的话，用户看到警告时策略已经在生效了——他会以为那次请求没走代理。
+判据（`ReportsEveryDiagnosticBeforeAnythingIsInstalled`）在回调里读 `HttpClient.DefaultProxy`，
+与调用前比必须是同一个对象。
+
+### 五、判据的形状：假代理 ＋ 永不解析的目标域
+
+"把静态属性设上去了"不等于"请求真的走了代理"，所以要真发请求。`LocalProxy` 是一个 `TcpListener`
+加一次 accept（记下请求行、回 `hello`），目标用 `probe.invalid`——它永不解析，于是两个方向都可断：
+**走代理 ⇒ 拿到 `hello`；直连 ⇒ `HttpRequestException`**。若把目标写成 `127.0.0.1`，走不走代理都能
+连上，判据就分不开两侧了。
+
+⚠️ `HttpClient.DefaultProxy` 是**进程级静态**：两个碰它的测试类并行会互相看到对方的策略，症状是
+随机的红与随机的绿。所以两个类都进 `[CollectionDefinition(DisableParallelization = true)]` 的
+`ProcessProxyCollection`（与 `Dsh.Cli.Tests` 的 `ProcessStateCollection` 同一个理由）。
+
+### 六、七条变异，以及一条先绿后红的
+
+| # | 变异 | 红在哪 |
+|---|---|---|
+| M1 | "什么都没装"那条早退永不成立 | `ADirectPolicyWithNothingInstalledLeavesTheProcessDefaultAlone` |
+| M2 | 直连 over 已装只记策略、不换对象 | `ADirectPolicyOverAnInstalledOneStopsProxyingAndRestoresIt` |
+| M3 | 释放不还原进程默认 | 三条 |
+| M4 | 先装后报 | `ReportsEveryDiagnosticBeforeAnythingIsInstalled` |
+| M5 | 只报第一条诊断 | 同上（**第一次跑是绿的**，见下） |
+| M6 | 重复释放抛 | 四条 |
+| M7 | 装上去的永远是直连 | 两条 |
+
+**M5 第一次跑绿，原因是夹具而不是实现。** 那个用例的环境只有一个坏变量
+（`HTTPS_PROXY=socks5://…`）⇒ 解析器只产出**一条**诊断 ⇒ "只报第一条"与"每条都报"在观测上同形。
+而 `expected` 是从**被测的同一个解析器**算出来的：它能证明"转出去的东西与解析器给的一样"，
+**证明不了"解析器应该给几条"**——上游从同一个常量算出期望值那句话没有判据（§148），这里常量
+藏在夹具里，同一个错换了件衣服。修法两步：夹具再加一个坏变量（`ALL_PROXY=socks4://…`）让诊断变成
+两条，并把条数写成字面量 `Assert.Equal(2, expected.Count)`。改完 M5 当场红，七条重跑仍全红。
+
+### 七、下一步
+
+`runProfile` 的具名依赖从三个降到**两个**（`LaunchEnvironment` 一个字都没有、`PluginPackages` 落在
+未移植的 `profile-resolution/`，见 §157 第一节）。信号那半边（`SIGTERM` → 0 / `SIGINT` → 130、
+清理聚合、`state === ACTIVE` 且 loader 在才 `commit`）仍是这一行的主体。
