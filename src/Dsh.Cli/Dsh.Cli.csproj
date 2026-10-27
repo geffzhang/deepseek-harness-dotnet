@@ -34,6 +34,9 @@
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Boot.AppBoot\Dsh.Boot.AppBoot.csproj" />
     <ProjectReference Include="..\Dsh.Boot.Cmdline\Dsh.Boot.Cmdline.csproj" />
+    <ProjectReference Include="..\Dsh.Boot.Host\Dsh.Boot.Host.csproj" />
+    <ProjectReference Include="..\Dsh.Http.Proxy\Dsh.Http.Proxy.csproj" />
+    <ProjectReference Include="..\Dsh.LaunchEnvironment\Dsh.LaunchEnvironment.csproj" />
   </ItemGroup>
   <PropertyGroup>
     <RootNamespace>Dsh.Cli</RootNamespace>

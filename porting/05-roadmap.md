@@ -14569,3 +14569,103 @@ undici 的 dispatcher 管住进程里每一个 `fetch`；`HttpClient.DefaultProx
 `runProfile` 本体。具名依赖剩**一个**真缺口：`PluginPackages`（落在未移植的 `profile-resolution/`）。
 信号那半边要一个新接缝——`PosixSignalRegistration` 不能真发（测试里发 SIGTERM 会把测试主机打死），
 所以注册与回调都得可注入。
+
+## §160 `runProfile` 本体：三个条件的"与"，和一条被另一道闸门兜住的绿（B4.22d）
+
+### 一、这一片为什么没有上游 spec 可对
+
+`apps/cli/src/profile-boot.ts` 的 `runProfile`（**110 行**）整条路径只在 `bin.ts` 里被真进程
+间接走到，`apps/cli/tests/` 下没有 `profile-boot.spec.ts`。所以判据**按分支补**，一条分支一条，
+不为凑数拆句：代理先于挂载、清理的顺序与两条失败路径、两个信号两个退出码、就绪闩三个条件、
+宿主准备阶段的三样服务、遥测开关只认进程层、诊断前缀、安装锚点的优先级、bundle 名的顺序。
+
+### 二、四处顺序契约，每一处都"写反了不报错"
+
+1. **代理先于任何条目挂载。** Node 的 `fetch` 自己不看代理环境，晚一步就有一批请求直连出去。
+   判据是两条记录的顺序（`InstallsTheProxyBeforeTheTreeIsComposed`）——所以那条变异必须
+   **把安装挪到 `boot` 之后**才叫"顺序变了"（`M1` 是两处替换：删一处、插一处）。
+2. **信号从启动窗口一开始就接管**，不是等 `boot()` 回来才装：一个先起来的 provider 可能在
+   兄弟行还没挂完时就把消息发出去。这条在 C# 上多一层：`PosixSignalRegistration` 的回调里
+   **必须 `context.Cancel = true`**，否则回调返回后进程立刻死，体面拆除一次都跑不到。
+3. **就绪闩的三个条件是"与"**（未取消 ＋ 根 fiber `Active` ＋ loader 还在服务表里）。
+4. **清理先拆树、后拆代理**：拆树时插件的清理还可能要发请求（flush 遥测、交还会话），
+   那些请求必须还走在代理上。两件都不抛，所以把顺序写反**不会报错**，只会让这一小段流量
+   绕过代理——`M2`（`ReleasesTheTreeBeforeTheProxy`）是这一片唯一为它加的用例。
+
+### 三、接缝：三样东西必须可换，默认值必须是产品路径
+
+真发 `SIGTERM` 会打死测试主机、真 `Environment.Exit` 会终结测试进程、真 `boot` 要一整棵配置树。
+于是 `RunProfileSeams` 里 `Signals` / `ForceExit` / `Complete` / `Boot` / `InstallProxy` 都可换，
+**默认值一律接真实现**——把默认值写成"什么都不做"会让产品在测试之外静默空转，而那是这一层
+最坏的失效方式（还是绿的）。
+
+`FakeSignals` 让"收到信号之后不许提交"变成**可跑**的用例；不换信号，这条判据只能靠真发信号，
+而那在测试进程里做不到。
+
+### 四、M8 第一次是绿的：判据被另一道闸门兜住了
+
+`DoesNotCommitWhenASignalArrivesDuringStartup` 最初只 `Fire` 信号、**没有提供 `loader`**。
+删掉信号那一半条件（`M8`）之后它照样绿——因为第三个条件本来就不成立，"没提交"跟信号无关。
+这就是"三种绿"的第二种：**不是实现不可观测，也不是判据没判住，而是同一件事有另一道闸门
+兜底**，于是判据读到的是另一条规则的后果。
+
+修法不是改变异，是**改夹具**：让三个条件在夹具里同时成立（`ctx.Provide(Loader.ServiceName, …)`），
+之后 `M8` 当场红。**与条件为"与"的判据，夹具必须让每一条都成立**，否则判住的是最弱的那个。
+
+同族但方向相反的一条：就绪闩的第二个条件 `ctx.Fiber.State == FiberState.Active` **本仓造不出来**
+——拆根 fiber 会连带摘掉它提供的服务，于是"fiber 不是 Active 但 loader 还在"这个状态在测试里
+不存在，删掉这个条件后三条用例全绿。它属于"条件不可达"，写进脚本头注，不当判据。
+
+### 五、聚合消息必须钉住（`C222`）
+
+上游两处都是 `new AggregateError(failures, '…')`，`message` 就是那一句。C# 的
+`new AggregateException(message, …)` 会把每个内层消息**括号追加**进 `Message`：
+`dsh: profile startup and cleanup failed (tree blew up) (proxy release failed)`。这句话会跟着
+fail-loud 打进 stderr，成为用户看到的头条。于是有 `ProfileAggregateException`（子类，覆盖
+`Message`），与 `C202` 的 `ActivationAggregateException` 同因同法、落点不同。
+
+⚠️ 这条变异（`M5`）当时**第一版写不出来**：把 `_message` 换成 `base.Message` 之后
+`_message` 成了"赋值但从不读"的私有字段 ⇒ 本仓警告即错误 ⇒ `CS0414` ⇒ 脚本记 `BROKEN`。
+第二版写成 `_message is null ? "" : base.Message`（仍读一次、仍返回 `base.Message`）才编译得过。
+**变异自己也得能编译**，这是第五次踩。
+
+### 六、`C220` 那一行是缺的，不是省的
+
+上游 `prepare` 回调里还有一句 `await hostCtx.plugin(PluginPackages, { resolution })`。
+`composeProfile` 算得出 `ComposedProfile.Resolution`，但**没人读它**——那个服务是未移植的
+`profile-resolution/` 包的入口。登记成 `gap`（构造上少一个服务），不登记成"省略"。
+
+### 七、17 条变异全红，两条**故意不写**
+
+| # | 变异 | 红在哪 |
+|---|---|---|
+| M1 | 代理挪到 `boot` 之后 | `InstallsTheProxyBeforeTheTreeIsComposed`（另带两条） |
+| M2 | 清理顺序反过来 | `ReleasesTheTreeBeforeTheProxy` |
+| M3 | 单件清理失败被吞 | `AggregatesBothTheStartupAndTheCleanupFailure` |
+| M4 | 聚合只带清理那条 | 同上 |
+| M5 | 聚合消息不钉 | 同上 |
+| M6 | `SIGTERM` 的码写成 130 | `DoesNotCommitWhenASignalArrivesDuringStartup` |
+| M7 | `SIGINT` 的码写成 0 | 同上 |
+| M8 | 信号掐过照样提交 | 同上（**改夹具之后**才红，见第四节） |
+| M9 | loader 不在也提交 | `DoesNotCommitWhenTheTreeHasNoLoader` ＋ `CommitsReadiness…` |
+| M10 | 上下文交给树的是另造的一份 | `TakesTheInstallAnchorFromTheApplicationOwnedProfile` |
+| M11 | 安装锚点不看应用自有 profile | 同上 |
+| M12 | 启动环境快照换成空的 | `ProvidesTheProfileContextTheSnapshotAndTheCmdline…` |
+| M13 | 命令行参数换成空的 | 同上 |
+| M14 | 遥测开关看所有层 | `ReadsTheTelemetrySwitchFromTheProcessLayerOnly` |
+| M15 | 诊断行不带 `dsh: ` 前缀 | `PrefixesEveryProxyDiagnosticWithTheBinName` |
+| M16 | bundle 名倒序进上下文 | `CarriesTheStartedBundleOrderIntoTheProfileContext` |
+| M17 | 快照视图读不到值 | `UsesTheLaunchSnapshotAsTheSingleSourceForTheProcessProxy` |
+
+**不写的两条**：就绪闩的 `Active` 条件（条件不可达，见第四节）、`Cancel()` 与 `Interrupt()` 的
+先后（两个动作之后都能观察到"已取消"与"请求过退出"，中间的窗口没有观测量）。
+
+`M13` 第一次记 `INVALID`（片段 0 次）：上游那句在本仓是**跨行**的（`new CmdlineHost(` 后面
+另起一行才是 `options.Args,`），我按单行写的片段匹配不到。**别按记忆写片段，按文件里的换行写。**
+
+### 八、下一步
+
+`runProfile` 到此交付完毕（`C220` 那一行登记为 gap）。B4 面上剩 `dump-config-schema`
+（前置 `generateConfigSchema`）与 `startup-diagnostics`（前置：`util.inspect` 子集），
+然后是 B3 的循环与工具、B3.5 的 MAF 适配、B5。
+

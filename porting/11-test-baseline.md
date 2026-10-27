@@ -18,7 +18,7 @@
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 31 | 0 | `Dsh.Boot.Host.Tests`（§156：上游 `app-boot/tests/` 的 `describe('boot')` **17 个 `it` 声明 / 26 次执行**（14 条普通 `it` ＋ 三条 `it.each`：3 ＋ 7 ＋ 2）；本仓对上 **21 次**，另补 10 条自有 = 31。`Dsh.Boot.Host` 这个工程的第一批用例，理由与五条差额见 `05-roadmap.md` §156） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
-| 55 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有。§148：`profile-boot` 不碰运行时的那五件，上游 `profile-initialization.spec.ts` **20 次执行** ＋ 6 条自有 = 26 条。§157：`ComposeProfile` **8** 条（五个分支 ＋ 收尾）＋ `AppReadyLatch` **6** 条（五个可观测时刻 ＋ 空表提交）；这两个函数上游**没有 spec**，判据按分支补） |
+| 70 | 0 | `Dsh.Cli.Tests`（§137：`apps/cli` 的 `process-shutdown`；上游 9 条 `it` → 10 条 ＋ 5 条自有。§148：`profile-boot` 不碰运行时的那五件，上游 `profile-initialization.spec.ts` **20 次执行** ＋ 6 条自有 = 26 条。§157：`ComposeProfile` **8** 条（五个分支 ＋ 收尾）＋ `AppReadyLatch` **6** 条（五个可观测时刻 ＋ 空表提交）；这两个函数上游**没有 spec**，判据按分支补。§160：`runProfile` **15 次执行**——11 条 `[Fact]` ＋ 2 条 `[Theory]` 各 2 行；上游 `runProfile` 110 行同样**没有 spec**，整条路径只在 `bin.ts` 里被真进程间接走到） |
 | 95 | 0 | `Dsh.Config.Tests`（§138 `ConfigDump` 9 条；§139 `PatchDocument` 14 条；§140 `C179` 8 条；§141 `JsonConfig` 5 条；§143 `JsonConfig.Dump(null)` 1 条） |
 | 55 | 0 | `Dsh.Cordis.Tests`（§155：`ProcessRequest.Environment` 的可空值 = 删除，一条真进程判据） |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
@@ -47,7 +47,16 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：33 个测试工程，**4554 通过 / 2 跳过 / 0 失败**（总计 4556）。
+**合计**：33 个测试工程，**4569 通过 / 2 跳过 / 0 失败**（总计 4571）。
+
+记录时间：2026-10-27（第 38 次刷新）。相对第 37 次：**只动一个工程**——
+`Dsh.Cli.Tests` 55→**70**（§160：`runProfile` 本体 **15 次执行**），跳过总数仍是 **2**，
+其余 32 个工程与第 37 次**逐位一致**，合计 4554 ＋ 15 = **4569**。
+
+这一轮**没有**闹那个家族：37 个目录逐个给了汇总行或"非测试工程"的 `exit=0`，
+最长的一个是 `Dsh.Boot.AppBoot.Tests` 11 秒。⚠️ 顺带记一条读法：脚本的"工程数"是 **37**，
+而基线写 **33**——差的那 4 个是 `Dsh.TestSupport*` 里没有测试的夹具 exe（三份 `NO-SUMMARY(exit=0)`
+＋ 一份有 7 条）。**报数时两个数都要对得上自己的口径**，别拿 37 去比 33。
 
 记录时间：2026-10-27（第 37 次刷新）。相对第 36 次：**新增一个工程**——
 `Dsh.LaunchEnvironment.Tests`（§159，**18** 条），其余 32 个工程的条数与第 36 次**逐位一致**，
