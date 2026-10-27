@@ -119,9 +119,23 @@ public sealed class EntryFileTree : EntryTree
     /// <summary>一个可以直接注册进插件表（<c>PluginTable.Register("cordis:include", ...)</c>）的声明。</summary>
     /// <param name="files">文件系统。</param>
     /// <param name="clock">时钟。</param>
+    /// <param name="plugins">
+    /// 解析<b>本树的子行</b>用的插件源；为空表示用宿主 <c>loader</c> 服务上那张表。
+    /// </param>
     /// <returns>插件声明。</returns>
-    public static Plugin Define(IFileSystem files, IClock clock) =>
-        new((ctx, config) => Create(ctx, config, files, clock), PluginName);
+    /// <remarks>
+    /// <b><paramref name="plugins"/> 是上游 <c>HostResolvedRootInclude</c> 的那条接缝。</b>
+    /// 上游让子类覆盖 <c>import()</c>，于是"这棵树解析子行时用哪张表"变成类级策略；本仓的
+    /// <see cref="EntryTree.Plugins"/> 就是那个 <c>import()</c>，所以同一件事在这里是"建树时换一个源"。
+    /// <para>
+    /// <b>注意作用范围：它是<b>整张内置插件表</b>的一条，不是"根那一行"的属性。</b>
+    /// 上游换的是 <c>ctx.loader.builtins.include</c>，子类里没有"我是不是根"的判断，
+    /// 所以<b>每一棵</b> include 树（含嵌套的）都按同一个策略解析裸名。
+    /// 默认（空）表示取宿主 <c>loader</c> 服务上那张表。
+    /// </para>
+    /// </remarks>
+    public static Plugin Define(IFileSystem files, IClock clock, IPluginSource? plugins = null) =>
+        new((ctx, config) => Create(ctx, config, files, clock, plugins), PluginName);
 
     /// <summary>把配置规范成 <see cref="EntryFileTreeOptions"/>。</summary>
     /// <param name="config">配置值。</param>
@@ -241,12 +255,20 @@ public sealed class EntryFileTree : EntryTree
         }
     }
 
-    private static Effect Create(Context ctx, object? config, IFileSystem files, IClock clock)
+    private static Effect Create(
+        Context ctx,
+        object? config,
+        IFileSystem files,
+        IClock clock,
+        IPluginSource? plugins)
     {
-        var loader = ctx.Get<Loader>(Loader.ServiceName, strict: false)
+        // 传了覆盖源就不必问上下文要 loader：**这正是根 include 需要的形状**——上游让
+        // `HostResolvedRootInclude` 继承 `Include` 并覆盖 `import()`，于是"这棵树用哪张表解析
+        // 子行"变成构造参数；本仓把它做成显式参数，而不是让 `EntryFileTree` 认识"宿主基址"。
+        var source = plugins ?? ctx.Get<Loader>(Loader.ServiceName, strict: false)?.Plugins
             ?? throw new InvalidOperationException($"{PluginName} requires the loader service");
 
-        var tree = new EntryFileTree(ctx, loader.Plugins, files, clock, ParseConfig(config));
+        var tree = new EntryFileTree(ctx, source, files, clock, ParseConfig(config));
 
         // 与 Group 同序：先交清理、再干活。加载到一半被卸载时，不然会留下半组建好的子节点。
         return new Effect.DeferredMany(tree.Mount());
@@ -451,7 +473,16 @@ public sealed class EntryFileTree : EntryTree
         return System.IO.Path.GetFullPath(System.IO.Path.Combine(baseUrl, path));
     }
 
-    private static string ToBaseUrl(string? directory)
+    /// <summary>把一个目录变成 <c>baseUrl</c>（上游 <c>pathToFileURL(dir).href + '/'</c>）。</summary>
+    /// <param name="directory">目录；为空表示当前目录。</param>
+    /// <returns>以分隔符结尾的 file URL。</returns>
+    /// <remarks>
+    /// <b>尾分隔符不是装饰。</b> <see cref="Context.BaseUrl"/> 既是 <see cref="ResolveFileName"/> 的基址，
+    /// 也是根 include 算准入 <c>parentUrl</c> 时用的那个值：少了它，<c>new Uri(base, "a.yml")</c>
+    /// 会把最后一段当文件名替换掉（<c>E:\a\b</c> ＋ <c>a.yml</c> 给 <c>E:\a\a.yml</c>）。
+    /// 上游那句 <c>+ '/'</c> 就是这个意思，所以两边都用同一个函数算、不各写一份。
+    /// </remarks>
+    internal static string ToBaseUrl(string? directory)
     {
         var full = System.IO.Path.GetFullPath(directory ?? ".");
         var separator = System.IO.Path.DirectorySeparatorChar;

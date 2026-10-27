@@ -13651,3 +13651,133 @@ Active 的行读成 `2`、声明了却没人提供的服务出现在 `Inject` �
 `AuditAsync` 的 `bootstrapInclude` 参数才有人传）、`bareModuleBaseUrl` 的 import 策略、
 `StartupError.startup` 那一页（`C202`）。`installFailLoud` 唯一缺的那条 `it`
 （"审计已收的拒绝不再报一次"）仍然要 `C196` 的那张影子表，而本仓没有"进程拒绝检查点"这一层。
+
+## §153 根 include 那一行：一条零直接用例的函数，和一条"想来的"判据
+
+### 一、开工前先数：这一片到底有几件事
+
+`mountRootInclude` 只有 26 行（`index.ts:743-790`），但里面是四件各在各处的事：
+
+1. **换两个内置插件**（`ctx.loader.builtins.include` / `.group`）；
+2. **算准入**（`prepareProfilePatches`，§151 已交付——**这一片给了它第一个真调用方**，
+   在此之前它只在测试里有调用者）；
+3. **建那一行**（`ctx.loader.create`）；
+4. **记影子表**（`bootstrapIncludes.set`）。
+
+还有两个"参数名承诺、函数不校验"的东西：`absoluteConfigPath`（名字说绝对，函数不 `resolve`）
+与 `binName`（默认 `dsh`）。
+
+**上游没有直接对照物**：在 `packages/boot/app-boot/tests/` 下 grep `mountRootInclude` 与
+`bareModuleBaseUrl`，**零命中**——它只被 `boot()` 间接走到。所以这一片的判据不是"照上游 spec 抄"，
+而是按函数里**每个分支**各补一条（这是 §148 那条"上游没有能红的用例时本仓自己补一条"的正面用法）。
+
+### 二、`HostResolvedRootInclude` 在 C# 里长什么样
+
+上游是个匿名子类，覆盖 `Include` 的 `import()`。而 `EntryTree.import()` 在本仓就是
+`EntryTree.Plugins`（`IPluginSource`）——所以"覆盖 import"＝"建树时换一个源"，
+做成 `EntryFileTree.Define(files, clock, plugins)` 的第三个参数，源本身是装饰器
+`HostResolvedPlugins(ambient, host)`。
+
+三个容易抄错的点，各配一条变异：
+
+| 容易写成 | 上游其实是什么 | 变异 |
+|---|---|---|
+| 绝对路径走树自己的表 | 判定用**原始名**（`name.startsWith('.')`），绝对路径不以 `.` 开头 ⇒ **走宿主**，只是先转成 file URL | M11 |
+| `cordis:` 也问宿主 | 两个内置插件从来没有磁盘上的包，问宿主必然问不到 | M10 / M9 |
+| `startsWith` 大小写不敏感 | 上游逐字比较，`CORdis:group` 不是内置插件 | M12 |
+
+`bareModuleBaseUrl` 在 .NET 里**不是一个 URL**：上游的 `internal.import(spec, base, {})` 是
+"按安装宿主的模块解析规则去找"，对应物是"宿主提供的另一个 `IPluginSource`"。
+上游还有一条兜底 `if (internal === undefined) return super.import(...)`——本仓**不写这条**：
+没有宿主源就根本不装装饰器（装一个永远退回的装饰器与不装行为一样，只多一个要维护的分支）。
+
+### 三、一条"想来的"判据（这一片唯一一次返工）
+
+第一版判据叫 `HandsTheHostSourceToTheRootIncludeOnly`，断言嵌套的 `cordis:include` 拿到的
+**还是原表**。红了，而且红得对：**上游换的是整个内置插件类**（`builtins.include = class extends Include`），
+子类里没有一处"我是不是根"的判断，所以**每一棵** include 树都按同一个策略解析裸名。
+
+函数名里的 `root` 说的是"它挂的是根那一行"，**不是**"覆盖只作用在根"。判据改名成
+`HandsTheHostSourceToEveryIncludeRow`，结论写进 `EntryFileTree.Define` 的 remarks 与
+`RootInclude` 的类注释。这是"跑红先问期望值哪来的"的第 N 次复现——而且这次连红都是我自己造的。
+
+### 四、影子表不建
+
+上游用 `bootstrapIncludes: WeakMap<Context, Entry>` 记住那条 entry，因为 HMR 要"从上下文把它取回来"。
+本仓不建这张表：`MountAsync` 的**返回值**就是它，调用方拿着往下传（`AuditAsync` 的
+`bootstrapInclude` 参数就是这么来的）。
+
+理由不是"省事"：多一份影子表就多一个会不同步的地方；而"以 `Context` 为键反查"在 C# 里还要先
+回答"键是可释放对象怎么办"（`ConditionalWeakTable` 能答，但那是给**确实**需要反查的场景）。
+等 HMR 那一片真需要反查时再建，那时才知道它该键什么。
+
+### 五、`config.path`：上游 file URL，本仓绝对路径（`C203`）
+
+上游把 `pathToFileURL(absoluteConfigPath).href` 塞进 `Include.Config.path`；本仓塞
+`Path.GetFullPath(...)`。`EntryFileTreeOptions.Path` 的主支本来就是路径（配置里手写的相对路径
+也走这一支），`ResolveFileName` 两种形态都收、落到 `FileName` 之后完全相同——所以这个差只在
+"谁去读 `config.path`"的地方可见（HMR 那一页）。
+
+但那句 `pathToFileURL` 顺手做了**归一化**，这一半不能丢：这个值参与"HMR 时配置变了没有"的比对，
+两次启动写进去的字符串形态不同（`./a/../b.yml` 与 `E:\b.yml`）会让它每次都判"变了"。
+所以 `Build` 里先 `GetFullPath`，判据是 `NormalizesTheConfigPath`（M5 红）。
+
+### 六、判据与变异（19 条，全红）
+
+| 变异 | 打的是 | 命中的判据 |
+|---|---|---|
+| M1 | 根行的 id 不钉死 | `PinsTheRootIncludeIdAndPluginName` |
+| M2 | 插件名换成 `include` | 同上 |
+| M3 | 空补丁也带 `patches` 键（空表而非缺席） | `LeavesThePatchesKeyAbsentWhenThereIsNothingToPatch` |
+| M5 | `config.path` 不归一 | `NormalizesTheConfigPath` |
+| M6 | `config.path` 写成 file URL | 同上（`C203` 的形态由它钉住） |
+| M7 | baseUrl 用配置文件本身 | `ComputesTheSameBaseUrlTheTreeUsesForItself` |
+| M8 | baseUrl 去掉尾分隔符 | `EndsTheBaseUrlAtTheConfigDirectory` |
+| M9 / M10 | 相对名 / `cordis:` 名也走宿主 | `SendsRelativeAndBuiltinNamesToTheTreesOwnTable` |
+| M11 / M12 | 绝对路径走树自己 / 前缀大小写不敏感 | `SendsBareAndAbsoluteNamesToTheHostSource` |
+| M13 | 不注册 `cordis:group` | `RegistersBothBuiltinsBeforeCreatingTheRow` |
+| M14 | include 的注册顶到 `group` 这个名字上 | 同上（`create` 直接 `PluginNotFound`） |
+| M15 | 建树时先问上下文要 `loader`（忽略传入的源） | `HandsTheHostSourceToEveryIncludeRow` |
+| M16 | 没有宿主源也装装饰器 | `LeavesTheRootIncludeOnItsOwnTableWithoutAHostSource` |
+| M17 | 算好的补丁层不进根 include | `AppliesThePreparedPatchLayersToTheRootInclude` |
+| M18 | 插件表不可写也放行（顶一张临时表） | `RejectsAPluginSourceItCannotRegisterInto` |
+| M19 | `MountAsync` 恒返回 `null` | `RegistersBothBuiltinsBeforeCreatingTheRow` 等四条 |
+| M20 | 装饰器的 ambient 与 host 颠倒 | `HandsTheHostSourceToEveryIncludeRow` |
+
+两条**跑出绿、已删**，原因不同，都值得记：
+
+- **M4「`patches` 复制一份」**（`prepared` → `[.. prepared]`）跑绿，而且根因在我自己的判据上：
+  复制的是**列表**、元素引用不变，`Assert.Same(layer, Assert.Single(options.Patches!))` 于是照样过。
+  那条断言旁边还写着"不是复制一份"——**注释在说一件判据没在判的事**。而"复制"本身也不可观测
+  （`EntryFileTree` 只读它，两种写法行为一样）⇒ 变异删掉，判据改成"层数与原样"。
+- **「`parentUrl` 传路径而不是 baseUrl」**没有判据读得到：`Profile` 为空时
+  `PrepareProfilePatches` 原样返回补丁、根本不看 `parentUrl`；`Profile` 非空时又要补丁里有相对
+  模块名才可能产生可观测输出。真风险（准入判的目录与实际加载的目录分叉）改由
+  `ComputesTheSameBaseUrlTheTreeUsesForItself` 从另一侧面承担——它钉住"`RootInclude.BaseUrl`
+  与树自己算的是同一个值"，而 `MountAsync` 只从这一个函数取 `parentUrl`。
+
+一条**顺序契约没有判据，因为它在 C# 里写不出来**：上游"准入必须在根 include import 任何东西
+之前"是一条时间顺序，本仓 `prepared` 是 `Build(...)` 的入参 ⇒ "先 create 再 prepare" 编译不过。
+这不算偷懒，是**判据读不到东西**（同 §152 M22 那一类）。真正要守的那半仍然守住了：
+两个内置插件必须在 `create` 之前注册（M13 / M14）。
+
+### 七、数字（实测，逐工程串行）
+
+| 工程 | 之前 | 现在 | 差 |
+|---|---|---|---|
+| `Dsh.Boot.AppBoot.Tests` | 193 | **211** | ＋18（6 条形状 ＋ 2 条 `[Theory]` 的 7 行 ＋ 5 条真装配） |
+
+**全仓**：30 个测试工程 / **4,394 总计（4,392 通过 / 2 跳过）/ 0 失败**，
+逐工程串行跑，其余 29 个工程条数与 `11-test-baseline.md` 第 30 次**逐位一致**。
+
+⚠️ 这一轮串行里**新出现一个挂住的**：`Dsh.Boot.Cmdline.Tests` 跑满 **901 秒**（`timeout 900` 到点、
+没有汇总行），单独重跑 **26 通过 / 4 秒**，连跑三遍都是 **26 / 4 秒**。它不在
+`Llm` / `Session` / `Loader` 那三个的老名单里——**名单是人记的，家族不是**。合计行里的 4,392
+＝ 逐工程 4,366 ＋ 这一个的 26。
+
+### 八、下一步
+
+`boot` 的装配面只剩三块：`StartupError.startup` 那一页（`C202`——它在拆树之后才挂，要真
+dispose 一棵树）、`runProfile` 的五个具名依赖、`dump-config-schema`（等 `generateConfigSchema`）。
+`mountRootInclude` 接上之后，`AuditAsync` 的 `bootstrapInclude` 参数第一次有调用方传，
+`installFailLoud` 缺的那条 `it` 仍然卡在 `C196`（本仓没有"进程拒绝检查点"这一层）。
