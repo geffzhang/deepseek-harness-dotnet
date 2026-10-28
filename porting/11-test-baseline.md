@@ -14,7 +14,7 @@
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
 | 231 | 0 | `Dsh.Ai.Tests` |
 | 32 | 2 | `Dsh.AtomicWrite.Tests`（§144：`packages/util/atomic-write` 的 `writeFileAtomic` ＋ `withFileLock`；上游 28 条 `it` / 36 次执行 → 8 ＋ 23 次，另补 5 条自有。跳过 2 条：符号链接创建权限、Windows 上真探针判不了「进程真退出」） |
-| 211 | 0 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；那一度跳过的链接投影判据在 §150 起改走 junction，真跑且通过。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有。§149：`ProfileContext` 五层叠放 15 次执行——9 条 `[Fact]` ＋ 1 条 `[Theory]` 的 6 行 `[InlineData]`，上游 1 条顶层 `it` 拆六句 ＋ 4 条自有。§150：`installFailLoud` 15 次执行 ＋ 链接目标解析 2 条。§151：兼容性准入层 39 次执行——26 条 `[Fact]` ＋ 1 条 `[Theory]` 的 13 行 `[InlineData]`（上游 `describe('manifest resolution')` 13 次里对上 12 次，另补自有）。§152：启动审计 29 次执行——上游 `describe('auditStartupEntries')` 的 20 次全部对上，另补 9 次自有。§153：根 include 那一行 18 次执行——6 条形状判据 ＋ 2 条 `[Theory]`（4 ＋ 3 行，装饰器的四支委派）＋ 5 条真装配；上游 `mountRootInclude` **零直接用例**（在 `app-boot/tests/` 下 grep 零命中，只被 `boot()` 间接走到），18 条全是按函数分支补的） |
+| 236 | 2 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；那一度跳过的链接投影判据在 §150 起改走 junction，真跑且通过。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有。§149：`ProfileContext` 五层叠放 15 次执行——9 条 `[Fact]` ＋ 1 条 `[Theory]` 的 6 行 `[InlineData]`，上游 1 条顶层 `it` 拆六句 ＋ 4 条自有。§150：`installFailLoud` 15 次执行 ＋ 链接目标解析 2 条。§151：兼容性准入层 39 次执行——26 条 `[Fact]` ＋ 1 条 `[Theory]` 的 13 行 `[InlineData]`（上游 `describe('manifest resolution')` 13 次里对上 12 次，另补自有）。§152：启动审计 29 次执行——上游 `describe('auditStartupEntries')` 的 20 次全部对上，另补 9 次自有。§153：根 include 那一行 18 次执行——6 条形状判据 ＋ 2 条 `[Theory]`（4 ＋ 3 行，装饰器的四支委派）＋ 5 条真装配；上游 `mountRootInclude` **零直接用例**（在 `app-boot/tests/` 下 grep 零命中，只被 `boot()` 间接走到），18 条全是按函数分支补的。§161：正则可移植性 **27 次执行**——3 条 `[Theory]`（3 ＋ 3 ＋ 2 行）＋ 8 条 `[Fact]`；上游 `config-schema/pattern.ts` 62 行**零用例**（`config-schema.spec.ts` 601 行与 `dump-config-schema.expected.e2e.ts` 420 行里 `pattern` 一次都没出现），期望值全部按算法反推。**跳过 2 条是环境相关的**（文件链接／目录链接建不出来就 `Assert.Skip`），第 38 次那轮它们没跳） |
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 31 | 0 | `Dsh.Boot.Host.Tests`（§156：上游 `app-boot/tests/` 的 `describe('boot')` **17 个 `it` 声明 / 26 次执行**（14 条普通 `it` ＋ 三条 `it.each`：3 ＋ 7 ＋ 2）；本仓对上 **21 次**，另补 10 条自有 = 31。`Dsh.Boot.Host` 这个工程的第一批用例，理由与五条差额见 `05-roadmap.md` §156） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
@@ -22,7 +22,7 @@
 | 95 | 0 | `Dsh.Config.Tests`（§138 `ConfigDump` 9 条；§139 `PatchDocument` 14 条；§140 `C179` 8 条；§141 `JsonConfig` 5 条；§143 `JsonConfig.Dump(null)` 1 条） |
 | 55 | 0 | `Dsh.Cordis.Tests`（§155：`ProcessRequest.Environment` 的可空值 = 删除，一条真进程判据） |
 | 51 | 0 | `Dsh.Cosmokit.Tests` |
-| 26 | 0 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；§150 起那条符号链接用例**在本机真的跑起来了**，不再跳过） |
+| 25 | 1 | `Dsh.HomePaths.Tests`（§136：`packages/util/home-paths`；§150 起那条符号链接用例**在本机真的跑起来了**，不再跳过——但它是**环境相关**的：第 39 次这轮又跳了，于是 `通过` 少 1、`跳过` 多 1） |
 | 96 | 0 | `Dsh.Http.Proxy.Tests`（§154：`packages/util/http-proxy/src/policy.ts` **343 行 / 10 个函数**；上游 `policy.spec.ts` 的 31 个 `it`（含 `.each` 语料共 **56 次执行**）全部对上，另加 `matcher-parity.spec.ts` 那 9 行绕过语料并成一条 `[Theory]`。**`install.ts` 的函数不全在本工程**：§155 接上 `PolicyWebProxy`（`proxyRouteFor` / `createPolicyDispatcher`）与 `ChildEnvironment`（`proxyEnvironmentForChild` / `clearedProxyEnv`）＋24 次执行；§158 补上进程级安装那一层 ＋10 次执行——`DefaultProxyTests` 5 条（`HttpClient.DefaultProxy` 的五条实测语义，`C208` 的落点就是靠它们定的）＋ `ProcessProxyInstallTests` 5 条） |
 | 18 | 0 | `Dsh.LaunchEnvironment.Tests`（§159：`packages/util/launch-environment/src/index.ts` **137 行 / 4 个函数**；上游 spec 的 **15 次执行**（`launchedThroughSsh` 的 6 ＋ 2 行两张 `it.each`、`createLaunchEnvironmentSnapshot` 5 条、`launchEnvironmentOf` 2 条）全部对上，另补 3 条自有：名字折叠的两支、同层两次整份替换、服务键字面量） |
 | 96 | 0 | `Dsh.Llm.Tests`（批量跑曾报 77 / 81 / 83 / 93 / **76** / **95**，单独重跑都是 96） |
@@ -47,7 +47,20 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：33 个测试工程，**4569 通过 / 2 跳过 / 0 失败**（总计 4571）。
+**合计**：33 个测试工程，**4593 通过 / 5 跳过 / 0 失败**（总计 4598）。
+
+记录时间：2026-10-28（第 39 次刷新）。相对第 38 次：**只动一个工程**的条数——
+`Dsh.Boot.AppBoot.Tests` 211→**236**（§161：正则可移植性 **27 次执行**，上游零用例）。
+
+⚠️ **这一轮的 `跳过` 从 2 变成 5，不是新增用例造成的**，别去 `PatternPortabilityTests`
+里找：三个工程的**链接类判据**（`AtomicWrite` 2、`AppBoot` 2、`HomePaths` 1）
+在建不出链接时走 `Assert.Skip`。它们**上一次没跳**，于是 `AppBoot` 的 `通过` 只涨了
+**25**（27 条新用例 − 2 条转跳过）、`HomePaths` 跌了 1，合计 4569 ＋ 25 − 1 = **4593**。
+**`跳过` 这一列是环境相关的**，逐位比对时要连它一起对，否则会得出"少了两条"的错结论。
+
+这一轮**又**闹了那个家族，而且是两个：`Dsh.Boot.Cmdline.Tests` 跑满 **900 秒**报 **1**
+（真实 26）、`Dsh.Llm.Tests` 同样 900 秒报 **86**（真实 96），单独重跑都是几百毫秒全绿。
+加上这两个的差额（＋25 ＋10）之后才得到上面的 4593。
 
 记录时间：2026-10-27（第 38 次刷新）。相对第 37 次：**只动一个工程**——
 `Dsh.Cli.Tests` 55→**70**（§160：`runProfile` 本体 **15 次执行**），跳过总数仍是 **2**，

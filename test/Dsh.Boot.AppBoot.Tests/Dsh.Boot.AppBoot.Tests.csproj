@@ -32,6 +32,7 @@
     <ProjectReference Include="..\..\src\Dsh.Boot.AppBoot\Dsh.Boot.AppBoot.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Config\Dsh.Config.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Loader\Dsh.Loader.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Schema\Dsh.Schema.csproj" />
   </ItemGroup>
 
 </Project>

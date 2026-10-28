@@ -37,6 +37,7 @@
     <ProjectReference Include="..\Dsh.Config\Dsh.Config.csproj" />
     <ProjectReference Include="..\Dsh.HomePaths\Dsh.HomePaths.csproj" />
     <ProjectReference Include="..\Dsh.Loader\Dsh.Loader.csproj" />
+    <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
     <ProjectReference Include="..\Dsh.Semver\Dsh.Semver.csproj" />
   </ItemGroup>
 

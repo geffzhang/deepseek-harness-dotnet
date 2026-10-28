@@ -14669,3 +14669,134 @@ fail-loud 打进 stderr，成为用户看到的头条。于是有 `ProfileAggreg
 （前置 `generateConfigSchema`）与 `startup-diagnostics`（前置：`util.inspect` 子集），
 然后是 B3 的循环与工具、B3.5 的 MAF 适配、B5。
 
+**`dump-config-schema` 那一整条按依赖自底向上切成四片**（上游 `config-schema/` 六份
+1,905 行 ＋ `apps/cli/src/dump-config-schema.ts` 48 行）：
+
+| 片 | 上游 | 本仓 | 外部依赖 |
+|---|---|---|---|
+| a | `pattern.ts` 62 行 | `PatternPortability` | `@eslint-community/regexpp` ⇒ **自建** |
+| b | `projector.ts` 455 行 | `SchemaProjector` | `ajv` ⇒ **自建子集校验器** |
+| c | `document.ts` 169 行 | `ConfigSchemaDocument` | — |
+| d | `collect.ts` 249 行 ＋ `index.ts` 36 行 ＋ CLI 壳 48 行 | `ConfigSchemaCollector` ＋ `dump-config-schema` | Node `ModuleLoader` ⇒ `IPluginSource`（已存在） |
+
+先做 a 的理由不是"它小"，而是**它决定了 b 写出来是什么形状**：`projector` 里
+`core.pattern = source` 与那条 `regular-expression syntax or Unicode semantics require
+native validation` limitation 二选一，而 `complete` 与退出码跟着它走。
+
+
+## §161 正则可移植性：一条上游零覆盖的判据，和两个"永远到不了"的分支（B4.23a）
+
+### 一、这一片上游一条用例都没有
+
+`config-schema/pattern.ts` 62 行，回答的是"插件在 `Schema.string().pattern(/re/)` 里写的
+那条正则，能不能原样写进 JSON Schema 的 `pattern` 关键字"。
+
+**判据是零**：`app-boot/tests/config-schema.spec.ts` 601 行里 `pattern` 一次都没出现，
+`apps/cli/tests/dump-config-schema.expected.e2e.ts` 420 行里也没有。上游只靠真进程
+（`dsh --dump-config-schema`）间接着跑它。所以本仓这 **27 次执行全部是按 `pattern.ts`
+的算法反推出来的**，反推过程写进了每条用例的备注——不是"照实现读一遍"。
+
+> 这一条与 §148 是同一族：**常量藏在夹具里**的变体。上游既没有期望值也没有语料，
+> 唯一的裁决者是 `pattern.ts` 那 62 行本身。凡这种地方，备注里必须写清"这个值是怎么来的"，
+> 否则后来的人（包括我）只能反过来读实现，判据就成了装饰。
+
+### 二、它到底在判什么：一个不对称的代价
+
+JSON Schema 的 `pattern` 是 **ECMA-262 带 `u` 标志**的语义；插件写的正则可能**不带 `u`**。
+两者在星文平面（astral）字符上分岔：不带 `u` 时 `😀` 是**两个**字符（高低代理各一），
+带 `u` 时是**一个**码点。于是 `^.$` 在两种语义下接受的输入不同——把它原样写进 JSON Schema
+等于**替插件改了它的接受集**。
+
+判不下来时该往哪边倒，是这个函数的全部选择：
+
+- 判**不可移植** ⇒ 多一条 limitation ⇒ `partial` ⇒ `complete: false` ⇒ 退出码 1。
+  用户看得到，也查得到（诊断里带 path 与原因）。
+- 判**可移植**而实际不是 ⇒ 一份**会说谎的 schema**：它声称某个值合法，而插件自己不认。
+
+两条路的代价不对称，所以拿不准的一律往"不可移植"倒。这条写进了类备注，
+也写进了 `C223` 的 cause 里。
+
+### 三、`.NET` 没有正则 AST，于是自带一个（`C223`）
+
+上游 `await import('@eslint-community/regexpp')` 拿的是正则的**语法树**。
+.NET 的 `System.Text.RegularExpressions` 只给匹配器、不给语法树（`RegexParser` 是 internal），
+而本仓的第三方依赖只有 `ZstdSharp.Port` 一个。于是自带一个递归下降解析器：
+
+能解析：字面量（按码点／按码元两种走法）、`\xHH` `\uHHHH` `\u{…}` `\cX` `\0` `\f\n\r\t\v`、
+字符类与区间、量词（含惰性与 `{n}` `{n,}` `{n,m}`）、`^ $ \b \B`、分组与选择。
+
+判不可移植：`\p{…}` `\P{…}`、反向引用 `\1`、命名分组 `(?<x>a)`、命名反向引用 `\k<x>`、
+前瞻后顾。**三条结论与上游不同**（`\p{L}` 带 `u` 时上游给 true，本仓给 false），
+登记在 `C223`，用例备注里也标了"上游会给什么"。
+
+### 四、两个"永远到不了"的分支，删掉而不是照抄
+
+**① 不带 `u` 时 `{` / `}` / `]` 可以当字面量**（Annex B 的宽容规则）。
+我一开始照抄了，还写了一条用例钉它（`TreatsStrayBracesAsLiteralsOnlyWithoutTheUnicodeFlag`，
+期望 `a{` 不带 `u` 时**可移植**）。**那条用例第一次就红了**——判据是对的，我的期望值错了。
+
+拿 Node 实测一遍才看清：
+
+```
+"a{"   u:ERR  plain:ok        "]  "   u:ERR  plain:ok
+"}  "   u:ERR  plain:ok        "\a "   u:ERR  plain:ok
+"a{2,1}" u:ERR plain:ERR      "("     u:ERR  plain:ERR
+```
+
+关键是**顺序**：上游先做带 `u` 的解析，语法错当场 `return false`，**根本轮不到**
+后面那次解析与指纹比较。所以"只有不带 `u` 才接受"的构造**一律**不可移植，与标志无关。
+
+既然如此，实现里那段"不带 `u` 时把 `{` 当字面量"的回退就是**永远到不了**的——
+照抄它只会多一段死代码。删掉，并把理由写进代码注释。
+
+> 同族的第二例是 §158 的 `C215`（`plugin tree failed to load`）：一个永远到不了的分支，
+> 判据只能恒真。**判据跑不到的分支不该留在实现里假装被覆盖。**
+
+**② `signature(native) === signature(unicode)` 那半句保留，但它不是一条判据。**
+本仓没有实现 Annex B，于是两种解析一旦不同，差异必然落在 astral 码点或代理块上——
+而那两者 `bmpOnly` 也都判 false。换句话说这条比较在当前实现里是**冗余**的。
+保留它是照抄上游的顺序与形状（哪天补了 Annex B，`\u{1F600}` 不带 `u` 会变成
+"字面量 u ＋一串字符"——全是 BMP——那时它才真正起作用），但**不给它配变异**——
+一条永远绿的变异比没有更糟，它会让人以为这里被判住了。
+
+### 五、三条必须成对钉的"分岔"
+
+| 分岔 | 一侧 | 另一侧 | 只写一侧会怎样 |
+|---|---|---|---|
+| 孤零零的宽集合 | `.` ⇒ 可移植 | `^.$` ⇒ 不可移植 | `.*` 还能靠宽集合量词那条路通过 ⇒ "删了特例"也绿 |
+| 标志 | `(a)` ⇒ 不可移植 | `(a)`＋`u` ⇒ 可移植 | 删掉 `if (flags === 'u') return true` 照样绿 |
+| 宽集合量词的次数 | `\D*` ⇒ 可移植 | `\D*\W*` ⇒ 不可移植 | 与"词边界"那条共用一行代码，删任一条都有另一条仍红 |
+
+第三行那条尤其阴：`broadRepetitions` 与 `wordAssertion` 是**同一个 `if` 的两个条件**，
+只写一条用例的话，判住的是最弱的那一半（§160 的 M8 是同一个形状的错误）。
+
+### 六、12 条变异全红，三条**故意不写**
+
+```
+M1  标志位不挡                      M7  BroadSet 认成不取反的那三个
+M2  删掉带 u 的那条捷径             M8  区间不查代理块
+M3  字符类取反也放行                M9  单个字符不查代理块
+M4  宽集合量词不限次数              M10 SchemaPattern 重载读错字段
+M5  宽集合量词不管词边界            M11 解析不过时返回"可移植"
+M6  删掉孤零零宽集合那条特例        M12 量词区间不查顺序
+```
+
+**不写**：① 指纹比较（第四节）；② Annex B 的字面量回退（实现里没有那段代码）；
+③ `\p{L}` / `(?<x>a)` / `(a)\1` 的"可移植"那一侧（本仓不存在那一侧，
+改变异只会把已经红的弄得更红）。
+
+`M10` 值得单独说一句：它改的是 `IsPortable(SchemaPattern)` 那个重载读的**字段**
+（`pattern.Source, pattern.Flags` → `pattern.Flags, pattern.Source`）。
+只测字符串重载的话，"适配层读错了字段"永远不会被发现——而 `SchemaPattern`
+就是上游 `meta.pattern` 的形状（`{source, flags}`），投影时读的就是它。
+
+### 七、下一步
+
+**B4.23b：`projector.ts`（455 行）** —— 把一棵 `SchemaNode` 投影成 JSON Schema。
+`Dsh.Schema.SchemaNode` 就是上游那个 Schemastery 图的完整对应物（`meta` 的
+`role`/`extra`/`hidden`/`disabled`/`collapse`/`link`/`comment`/`required`/`volatile`/
+`default`/`min`/`max`/`step`/`pattern`/`description`/`loose` 一个不缺），
+所以这一片是**可移植**的。第二个外部依赖是 `ajv`（`validator.validate(core, fallback.value)`，
+拿生成的 schema 去校验字面默认值）——同样要自建，但它是个封闭子集
+（`type` / `const` / `properties` / `items` / `anyOf` / `not` …），比正则解析器好办。
+**缺 `badges`**（上游 `copy('badges', meta.badges)`，本仓 `SchemaMeta` 没有这个字段）⇒ 那条不动。
