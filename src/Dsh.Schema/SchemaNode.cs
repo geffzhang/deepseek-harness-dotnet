@@ -510,7 +510,17 @@ public sealed class SchemaNode : IConfigSchema
     /// </remarks>
     internal void Memoize(SchemaNode built) => (Inner, Meta) = (built, MergeMeta(Meta, built.Meta));
 
-    private static SchemaMeta MergeMeta(SchemaMeta outer, SchemaMeta inner) => outer with
+    /// <summary>按"内层优先"合并两份 meta。</summary>
+    /// <param name="outer">外层 meta。</param>
+    /// <param name="inner">内层 meta。</param>
+    /// <returns>合并结果。</returns>
+    /// <remarks>
+    /// <b>为什么是 <c>internal</c> 而不是 <c>private</c>：</b> <c>Dsh.Boot.AppBoot</c> 的
+    /// <c>SchemaProjector</c> 要照上游 <c>{ ...meta, ...next.meta }</c> 合并 lazy 的元数据。
+    /// 同一条规则写两份，迟早一份改了一份没改——而这两处合并的<b>方向必须一致</b>，
+    /// 否则"投影出来的 <c>required</c>"与"校验时的 <c>required</c>"会各说各话。
+    /// </remarks>
+    internal static SchemaMeta MergeMeta(SchemaMeta outer, SchemaMeta inner) => outer with
     {
         Default = inner.Default ?? outer.Default,
         Required = inner.Required || outer.Required,

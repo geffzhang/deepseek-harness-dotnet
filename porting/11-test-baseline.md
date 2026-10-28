@@ -14,7 +14,7 @@
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
 | 231 | 0 | `Dsh.Ai.Tests` |
 | 32 | 2 | `Dsh.AtomicWrite.Tests`（§144：`packages/util/atomic-write` 的 `writeFileAtomic` ＋ `withFileLock`；上游 28 条 `it` / 36 次执行 → 8 ＋ 23 次，另补 5 条自有。跳过 2 条：符号链接创建权限、Windows 上真探针判不了「进程真退出」） |
-| 236 | 2 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；那一度跳过的链接投影判据在 §150 起改走 junction，真跑且通过。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有。§149：`ProfileContext` 五层叠放 15 次执行——9 条 `[Fact]` ＋ 1 条 `[Theory]` 的 6 行 `[InlineData]`，上游 1 条顶层 `it` 拆六句 ＋ 4 条自有。§150：`installFailLoud` 15 次执行 ＋ 链接目标解析 2 条。§151：兼容性准入层 39 次执行——26 条 `[Fact]` ＋ 1 条 `[Theory]` 的 13 行 `[InlineData]`（上游 `describe('manifest resolution')` 13 次里对上 12 次，另补自有）。§152：启动审计 29 次执行——上游 `describe('auditStartupEntries')` 的 20 次全部对上，另补 9 次自有。§153：根 include 那一行 18 次执行——6 条形状判据 ＋ 2 条 `[Theory]`（4 ＋ 3 行，装饰器的四支委派）＋ 5 条真装配；上游 `mountRootInclude` **零直接用例**（在 `app-boot/tests/` 下 grep 零命中，只被 `boot()` 间接走到），18 条全是按函数分支补的。§161：正则可移植性 **27 次执行**——3 条 `[Theory]`（3 ＋ 3 ＋ 2 行）＋ 8 条 `[Fact]`；上游 `config-schema/pattern.ts` 62 行**零用例**（`config-schema.spec.ts` 601 行与 `dump-config-schema.expected.e2e.ts` 420 行里 `pattern` 一次都没出现），期望值全部按算法反推。**跳过 2 条是环境相关的**（文件链接／目录链接建不出来就 `Assert.Skip`），第 38 次那轮它们没跳） |
+| 303 | 2 | `Dsh.Boot.AppBoot.Tests`（§141：`app-boot` 的 profile 文件层；上游 `profile.spec.ts` 的 6 次执行 ＋ 18 条自有。§143：兼容性判定 35 条——`PluginCompatibilityTests` 27 ＋ `ProfileCompatibilityTests` 8。§145：豁免写侧 7 条——上游 4 条 `it` ＋ 3 条自有。§146：装载层 16 次执行——上游 `loadProfile` 12 ＋ `removeLinkProjections` 3，另拆一条；那一度跳过的链接投影判据在 §150 起改走 junction，真跑且通过。§147：包表层 11 次执行——上游属 `profile.ts` 的 5 次对 4 次 ＋ `describe('loadProfile')` 的 `it.each` 搬「包表」那半 5 次 ＋ 2 条自有。§149：`ProfileContext` 五层叠放 15 次执行——9 条 `[Fact]` ＋ 1 条 `[Theory]` 的 6 行 `[InlineData]`，上游 1 条顶层 `it` 拆六句 ＋ 4 条自有。§150：`installFailLoud` 15 次执行 ＋ 链接目标解析 2 条。§151：兼容性准入层 39 次执行——26 条 `[Fact]` ＋ 1 条 `[Theory]` 的 13 行 `[InlineData]`（上游 `describe('manifest resolution')` 13 次里对上 12 次，另补自有）。§152：启动审计 29 次执行——上游 `describe('auditStartupEntries')` 的 20 次全部对上，另补 9 次自有。§153：根 include 那一行 18 次执行——6 条形状判据 ＋ 2 条 `[Theory]`（4 ＋ 3 行，装饰器的四支委派）＋ 5 条真装配；上游 `mountRootInclude` **零直接用例**（在 `app-boot/tests/` 下 grep 零命中，只被 `boot()` 间接走到），18 条全是按函数分支补的。§161：正则可移植性 **27 次执行**——3 条 `[Theory]`（3 ＋ 3 ＋ 2 行）＋ 8 条 `[Fact]`；上游 `config-schema/pattern.ts` 62 行**零用例**（`config-schema.spec.ts` 601 行与 `dump-config-schema.expected.e2e.ts` 420 行里 `pattern` 一次都没出现），期望值全部按算法反推。§162：JSON Schema 投影 **67 次执行**——两个自建前置件（`JsonMap` 8 条、`JsonSchemaMatch` 14 条）＋ `SchemaProjector` 45 条；上游 `schemastery-json-schema.spec.ts` 564 行 / 47 个 `it`，其中 **7 个在本仓无法表达**（`C224`：本地化 description / badges / role 参数 / `extra('default',…)` / JS undefined / 抛非 Error 的 getter / 残缺原生节点），逐条在判据文件类备注里列了落点。**跳过 2 条是环境相关的**（文件链接／目录链接建不出来就 `Assert.Skip`），第 38 次那轮它们没跳） |
 | 26 | 0 | `Dsh.Boot.Cmdline.Tests`（§135：`packages/boot/cmdline` 三个自由函数的等价物 ＋ 两条接缝） |
 | 31 | 0 | `Dsh.Boot.Host.Tests`（§156：上游 `app-boot/tests/` 的 `describe('boot')` **17 个 `it` 声明 / 26 次执行**（14 条普通 `it` ＋ 三条 `it.each`：3 ＋ 7 ＋ 2）；本仓对上 **21 次**，另补 10 条自有 = 31。`Dsh.Boot.Host` 这个工程的第一批用例，理由与五条差额见 `05-roadmap.md` §156） |
 | 444 | 0 | `Dsh.Cmdline.Tests`（442 条上游实跑语料，每条一行理论用例 ＋ 2 条跨语料用例） |
@@ -47,7 +47,23 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：33 个测试工程，**4593 通过 / 5 跳过 / 0 失败**（总计 4598）。
+**合计**：33 个测试工程，**4660 通过 / 5 跳过 / 0 失败**（总计 4665）。
+
+记录时间：2026-10-28（第 40 次刷新）。相对第 39 次：**只动一个工程**的条数——
+`Dsh.Boot.AppBoot.Tests` 236→**303**（§162：JSON Schema 投影 **67 次执行**：`JsonMap` 8 ＋
+`JsonSchemaMatch` 14 ＋ `SchemaProjector` 45），跳过仍是 **2**，其余 32 个工程与第 39 次**逐位一致**，
+合计 4593 ＋ 67 = **4660**。
+
+⚠️ 这一轮又闹了那个家族，而且是**换了成员**：`Dsh.Boot.Host.Tests` 在串行里跑满 **900 秒**、
+报「10 通过 / 303 ms」（真实 **31**）。**单独重跑两次也挂住**——`dotnet test` 一次、直接跑
+`Dsh.Boot.Host.Tests.exe` 一次，都停在 `Starting:` 不动；换成 `./Dsh.Boot.Host.Tests.exe -parallel none`
+**0.475 秒**跑完（`Total: 31, Failed: 0`）。所以这一次的机制是**并行执行**，不是用例内容：
+判据是「同一份二进制，`-parallel none` 与默认并发给出两个结果」。
+这条改写了家族的处理办法——**先试 `-parallel none`**，比"换一种 dotnet 调用形态"更直接
+（前面几轮的形态切换只是碰巧绕开了并发）。
+
+不加这 21 条，串行汇总会得出 **4639**（= 4660 − 21）；这个差值与第 39 次那两个
+（`Boot.Cmdline` 少 25、`Llm` 少 10）是同一个错误的三种面孔。
 
 记录时间：2026-10-28（第 39 次刷新）。相对第 38 次：**只动一个工程**的条数——
 `Dsh.Boot.AppBoot.Tests` 211→**236**（§161：正则可移植性 **27 次执行**，上游零用例）。

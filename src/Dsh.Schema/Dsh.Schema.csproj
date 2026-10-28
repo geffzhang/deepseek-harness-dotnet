@@ -30,4 +30,10 @@
     <ProjectReference Include="..\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- `SchemaNode.MergeMeta` 给 JSON Schema 投影器复用（B4.23b）：lazy 的元数据合并方向
+         必须与校验那一侧逐字一致，写两份迟早一份改了一份没改。理由同 Dsh.Config → AppBoot 那条。 -->
+    <InternalsVisibleTo Include="Dsh.Boot.AppBoot" />
+  </ItemGroup>
+
 </Project>

@@ -14800,3 +14800,137 @@ M6  删掉孤零零宽集合那条特例        M12 量词区间不查顺序
 拿生成的 schema 去校验字面默认值）——同样要自建，但它是个封闭子集
 （`type` / `const` / `properties` / `items` / `anyOf` / `not` …），比正则解析器好办。
 **缺 `badges`**（上游 `copy('badges', meta.badges)`，本仓 `SchemaMeta` 没有这个字段）⇒ 那条不动。
+
+---
+
+## §162 B4.23b `projector.ts`：三个保守标志、两个自建前置件，和两条被自己的判据抓到的真 bug
+
+上游 `packages/boot/app-boot/src/config-schema/projector.ts`（**455 行**）把一棵
+ScheMastery 图投影成 JSON Schema 2020-12。它**不执行**任何原生逻辑：不跑 `transform`
+回调、不填默认值、不做类型转换、不调插件自己的校验器。它只回答一个问题——
+**这条原生约束能不能用 JSON Schema 如实表达**；不能就在 `limitations` 里明说"这段得跑原生校验"。
+
+本片落 `Dsh.Boot.AppBoot`：`SchemaProjector` ＋ `ConfigProjection`（`MissingAcceptance` /
+`ConfigProjection` 两个类型），判据落 `Dsh.Boot.AppBoot.Tests`（**45 条**）。
+
+### 一、先造两个轮子，因为上游有两个外部依赖
+
+上游这一片 import 了三样东西，只有第一样在 C# 里有对应物：
+
+| 上游 | 本仓 | 结论 |
+|---|---|---|
+| `@deepseek-ai/schemastery` 的图 | `Dsh.Schema.SchemaNode` | **可移植**（`meta` 一个字段不缺的做法在 B4.23a 已验证） |
+| `ajv/dist/2020.js` | `JsonSchemaMatch`（自建，2020-12 子集） | 封闭子集，比正则解析器好办 |
+| （JSON 值模型） | `JsonMap`（自建，有序可共享） | 不能用 `System.Text.Json.Nodes.JsonObject` |
+
+**`JsonObject` 为什么不行**：它要求一个节点只能有一个父亲。而投影里同一个子 schema
+会被两个字段共用（递归定义、`properties` 与 `additionalProperties` 指向同一个），
+`DeepClone` 也不行——那会把"共用"变成"两份"，`$ref` 的复用就没了。
+`JsonMap` 是"有序 ＋ 可共享 ＋ 浅拷贝"的最小对象模型：`Set` 是 upsert（**位置不动**）、
+`Copy` 是浅拷贝（子对象共用）、`TryGet` 能分出"键存在且值为 null"与"键不存在"
+（`Object.hasOwn` 那条判据要靠它）。
+⚠️ **`Dictionary` 的"恰好保序"不是契约**：删键留空槽、下次插入复用槽位，
+于是"删 b 再加 b"会落在原位置而不是末尾——所以 `JsonMap` 自己维护 `List` ＋ 槽位表，
+不用 `Dictionary` 的枚举顺序。
+
+**`JsonSchemaMatch` 必须先有自己的判据**（13 条）：它在投影器里承担
+`acceptsMissing` 的判定（上游 `validator.validate(core, fallback.value)`），
+在测试里又承担"投影出来的 schema 认不认某个输入"。**它错了，投影器的判据会跟着一起错**。
+它按规范办，有四处容易写反：关键字只约束类型对得上的实例（`{minimum:3}` 对字符串通过）；
+`minLength` 数**码点**；`pattern` **非锚定**；`if` 本身从不拒（只决定走哪一支——
+写成"不成立就拒"会让 `document.ts` 那条"按插件名选 schema"把所有别的插件都挡掉）。
+
+### 二、三个保守标志，判错的代价都不对称
+
+| 标志 | 含义 | 谁在读它 |
+|---|---|---|
+| `exact` | 这个节点的 schema 与原生语义**完全**一致 | 自己的 `acceptsMissing`；父节点的 `required` |
+| `effectful` | 可能跑回调／归一／是不认识的原生类型 | 父节点的 `exact`；"容器里的 effectful 子节点" |
+| `mutating` | 可能把改过的值**写回输入** | `union` 会不会退回 `true` |
+
+`mutating` 与 `effectful` 差的那一格是全片最微妙的地方：**只有容器写得回输入**。
+一个裸的 `transform(string)` 改的是自己的返回值，写不回去，于是 `union` 里的 `anyOf` 照旧成立；
+而 `transform(object({x: transform(string)}))` 能——前一个分支一旦失败并改了输入，
+后面分支看到的就是另一份数据，静态 `anyOf` 会说谎，只能退回 `true` 并报一条 limitation。
+两种情况**都必须有判据**：只写"能改写"那一侧时，把 `Mutating` 换成 `Effectful` 的变异照样绿
+（M4 证明现在不是这样）。
+
+### 三、两个真 bug，都是判据先红、代码后改
+
+**① 可枚举的对象被当成数组。** `JsonMap` 实现了
+`IEnumerable<KeyValuePair<string, object?>>`（为了按键序序列化），于是认数组的那个
+`switch` 末尾的 `case IEnumerable` 把它收了进去——`type: "array"` 认下了一个 JSON 对象。
+上游用 `type` 区分 `tuple` 与 `dict`/`object`，判错这一格会把对象当元组校验。
+**现有用例挡不住**：`JsonSchemaMatchTests` 里那条 `items: false` 对空对象**修复前后都通过**，
+只是原因不同——修之前是"元素个数为 0"，修之后是"不是数组"。两种实现合成同一个结果，
+判据就只剩装饰（§149 的同一形状）。于是补了一条**专门为这个 bug** 的用例
+（`TreatsAnEnumerableObjectAsAnObjectRatherThanAnArray`），把"两种原因"写进备注。
+
+**② 对象节点的隐式默认值不是 JSON。** `SchemaNode.Object()` / `Dict()` 的
+`Meta.Default` 是 `Dictionary<string, object?>`（上游是 `{}`），而 `ValidateJson` 只认
+`JsonMap` 与 `List<object?>`。后果不是崩，是**静默降级**：每个对象节点丢掉 `default`、
+`acceptsMissing` 变成 `unknown`、父对象的 `required` 跟着全空——症状是
+**一份缺字段的配置被放过去了**。一次红了 5 条（`PreservesOmissionAndNullAcceptance` /
+`DerivesRequiredParentFieldsFromFallbackValidation` / `PreservesEffectiveCachedLazyMetadata` /
+`KeepsDescendantLimitationsAtTheirOwningField` / `RetainsVolatileMetadata`），
+改法是让"JSON 形状"认 `IDictionary` 与 `IEnumerable`（`Children()` 一处收口）。
+
+### 四、递归：`active` 里必须是**原始节点**
+
+上游的递归检测靠"回到 `active` 集合里那个对象"。lazy 会让这件事变得隐蔽：
+`visit(lazyNode)` 把 **lazy 节点自己**放进 `active`，然后 `visit({...inner, meta})` 用的是
+**新对象**（所以它不在 `active` 里），于是子树走到那个 lazy 时命中的是**原始** lazy 节点 ⇒
+递归成立。本仓用两种缓存键复现这个形状：严格模式一个（每个节点一个不透明 token，
+避免与普通模式串味），带 `meta` 覆盖的访问一个（每次新建 token，等于上游的 `{...node}`）。
+把这两者混成一个键，症状是 `builder` 被无限调用（递归 schema 直接爆栈）。
+
+⚠️ **`Set` 的写时复制会让上游那条用例在本仓"写不出来"**：上游 `recursive.set('left', recursive)`
+是**就地**改共享的 `dict`，所以 `recursive` 随后真的指向自己；本仓 `Set` 返回克隆（`C040`），
+`recursive` 永远还是空对象。判据必须改成"先把字段表交给节点、再往里塞"。
+**红的是判据的写法，不是实现**——但如果不假思索地照抄上游那两行，得到的是
+"`definitions` 空着"这种看起来像实现 bug 的现象。
+
+### 五、`SchemaMeta` 的账（`C224`）与 `ajv` 的原型链（`C225`）
+
+**`C224`（gap）**：上游的 `meta` 是开放对象，键只在被写过之后才存在；本仓是固定字段的
+record，`null` 表示"没写"。`projector.ts` 至少五处靠这个区分。退化四处：本地化
+`description`（`{en,zh}`）、`badges`、`role` 的第二个参数、`default: null` 与
+`default: undefined` 的区别。另两处是推出的近似，方向都往保守倒：lazy 的元数据合并
+（内层非默认优先）、`PropagatesMetadata`（外层非默认、内层还是默认 ⇒ 多报一条 limitation）。
+上游对应**七条 `it` 在本仓无法表达**，逐条在判据文件类备注里列了落点，**不写"等价替代"**。
+
+**`C225`（accepted）**：上游 `accepts()` 用 `ajv` 默认配置（`ownProperties: false`），
+它校验 `properties` 时走**原型链**：`{}` 的 `toString` 继承自 `Object.prototype`、不是
+`undefined`，于是 `const({toString:null})` 把 `{}` 判成不通过。JSON Schema 只说
+"实例里出现该成员时校验"。**按规范判**，并把这一格写进用例备注（上游要 false，本仓给 true）。
+上游自己也踩到过：同一条用例里为了判 `__proto__` 那一格另开了
+`new Ajv2020({strict:false, ownProperties:true})`。
+
+### 六、15 条变异全红，两条**故意不写**
+
+```
+M1  没有默认值时不再判可缺席        M9  正则可移植性闸门被短路
+M2  type 里无限去重（null 写两遍）  M10 lazy 元数据传播只认内外都写了
+M3  父对象 required 由"可缺席"推出  M11 volatile 的位置检查反过来
+M4  联合分支用 effectful 顶替 mutating  M12 exact 不看本节点的 limitation
+M5  元组下限取全部位                M13 字典严格模式只认 strict
+M6  数组忽略元素自带的默认值        M14 默认值不再拿去跑校验
+M7  对象常量 required 不排除 null 值成员  M15 委托被当成 JSON 值
+M8  对象常量的额外成员写成 string
+```
+
+**不写**：① 注解成环那条（删掉 `active.Add` 的检查 ⇒ **栈溢出**，进程直接没了，
+既不是 RED 也不是 BROKEN，是一条会把整轮跑废的假结论）；② `expressions` 的
+`valuePosition=false` 两条（`not` 与 `propertyNames`）——本仓现有用例都不在这些位置
+放表达式，改了没有观测量，得等 `document.ts` 把整份文档拼起来才有那个位置。
+
+⚠️ 跑完变异的**第一个动作是重建**：脚本会还原源码但不会重建，紧接着 `dotnet test --no-build`
+读到的是最后一条变异（M15）的二进制。这次因此先 `dotnet build --no-incremental` 再跑，
+实测 `303 通过 / 2 跳过 / 305 总计`（= 基线 236 + 22 个基础件 + 45 条投影器）。
+
+### 七、下一步
+
+`document.ts`（169 行）：把若干 `ConfigProjection` 拼成一份带 `$schema` / `$defs` /
+`x-cordis` 的文档，并放一次 `loaderExpression` 定义。它要**合并 `$defs` 并检测命名冲突**
+（每个投影前缀不同，但 `x-cordis.entries[].configRef` 要指对），
+另外 `complete` 的算法在这里（`limitations` 非空 ⇒ 该条 `partial` ⇒ `complete: false`）。
