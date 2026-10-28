@@ -14934,3 +14934,150 @@ M8  对象常量的额外成员写成 string
 `x-cordis` 的文档，并放一次 `loaderExpression` 定义。它要**合并 `$defs` 并检测命名冲突**
 （每个投影前缀不同，但 `x-cordis.entries[].configRef` 要指对），
 另外 `complete` 的算法在这里（`limitations` 非空 ⇒ 该条 `partial` ⇒ `complete: false`）。
+
+## §163 B4.23c `document.ts`：一份能读懂自己局限的 schema，和一个"静默通过"的真 bug
+
+**这一片交付**：`src/Dsh.Boot.AppBoot/ConfigSchemaDocument.cs`（`ConfigSchemaDocument` ＋
+`ConfigSchemaEntry` / `ConfigSchemaDiagnostic` / `ConfigSchemaDump` 四个类型），判据落
+`test/Dsh.Boot.AppBoot.Tests/ConfigSchemaDocumentTests.cs`（**20 条**），变异脚本
+`porting/scripts/mutate_document.py`（**22 条全红**）。上游是 `config-schema/document.ts` **169 行**。
+
+### 一、这一层没有自己的 `describe`
+
+`config-schema.spec.ts` 601 行只有两个 `describe`：`generateConfigSchema`（2 个 `it`）与
+`collectConfigSchemas`（40 多个 `it`）。**`buildConfigSchemaDocument` 只在文件头被 `import` 一次，
+直接被调用的地方只有 4 处**（第 491 / 556 / 571 / 581 行）。也就是说这一层的判据**散在整条链上**：
+绝大多数 `it` 是 `collect → document` 走到底再看 `x-cordis`。
+
+这正是那条老教训的又一例——**"一条 `describe` 不是一个面"**：按 `describe` 数依赖会把这一层
+数成 0 条，按 `it` 数又会把它数成 40 多条（其中大半属于收集期）。本片的切法是**按函数**：
+
+| 属于本片（文档决定） | 属于下一片（收集决定） |
+|---|---|
+| `$defs` 的键序与内容、`entry`/`patch` 的规则表、`dormant` 分支、`complete`、诊断重排与渲染、`unknownConfig` 的回落 | 发现树的遍历、include 展开与补丁索引、`status` 的初值、limitation 文字、`native` 从哪儿来 |
+
+所以判据用**手搭的条目**（`Entry("/0", "server", native: …)`）重现左列，右列留给 `collect.ts`。
+
+### 二、`$defs` 的键序是契约，对照物是黄金输出
+
+上游的 `definitions` 是普通对象，插入顺序就是输出顺序，而 `--dump-config-schema` **逐字节打印**它。
+顺序是：固定七条（`loaderExpression` / `entryMetadata` / `entryList` / `patchList` / `unknownConfig` /
+`includeConfig` / `includePatch`）→ 每份投影的 `configN` 及其递归定义 → `entry` → `patch`。
+
+这一条**不是从实现里读出来的**，是从上游 `apps/cli/tests/expected/dump-config-schema.json` 里
+读出来的（`$defs` 键列表、`x-cordis` 五键、顶层八键、`entryMetadata` 的八项、`includeConfig` 与
+`includePatch` 的键序都在那份文件里能逐字看到）。`x-cordis.entries[]` 的键序同理——
+`path, id?, name?, status, configRef`——但 **`tree` 的位置那一格是推的**：黄金输出里没有带 `tree` 的行，
+而 `collect.ts` 是在 `{ path, id?, name?, status }` 之后补 `entry.tree`、文档层再补 `configRef`，
+所以 `tree` 在 `configRef` **之前**。备注里写明了这一点，不把它说成"实测"。
+
+### 三、三张规则表，各有各的"两侧"
+
+**① `entry`**：每个插件名一条 `if { properties: { name: { const: X } }, required: ['name'] }`。
+同名有多种解析时，`config` 的判据是 `anyOf` 里那几条 `$ref` 的**并**——模块解析取决于条目所在的树，
+文档层不知道哪一份会被用上，所以既不随便挑一个，也不要求全满足，并让整份文档 `complete: false`。
+规则里还嵌了一条 `dormant`：
+
+```
+then: { if: { properties: { disabled: { anyOf: [{const:true}, $ref loaderExpression] },
+                           group: { not: { const: true } } },
+             required: ['disabled'] },
+        else: { …config 的 anyOf…, required: ['config'] },
+        then: …同一个 validated… }
+```
+
+三个名字（普通插件 / `cordis:group` / `cordis:include`）**都要打**：只判普通插件时，
+「休眠的容器不建子节点 ⇒ 子节点的声明也不校验」那半条（`if (!choices.All(trees.Contains)) then.then = validated`）
+根本走不到。反过来还要一条**"不拒绝缺席的投影不产生 `dormant` 分支"**——少了它，
+把 `requiredConfigs` 写成恒真也能让前者全绿。
+
+**② `patch`**：对**根树当前索引**里的每个 id 生成一条规则，三条件缺一不可：id 相等、**不是 insert**、
+**name 为空或等于原名**。第三条是"改名补丁按新名字走"，否则一份改了名的补丁会被按旧 schema 判死。
+索引里有一条目标、但收集结果里没有它（`outputByEntry` 查不到）时回落到 `unknownConfig`；
+目标条目**没有字面插件名**时干脆不生成规则——留着旧约束同样错。
+
+**③ `complete`** 是三段 `&&`：没有 error 级诊断、没有 `partial`/`unsupported`/`error` 条目、
+没有同名多解析。§160 M8 的同形（"与"条件的判据必须让每一条都成立），所以三条**分别**打一遍，
+另加两条对照：只有 warning 不算缺陷、`absent` 不算缺陷（否则"这个插件没声明 Config"会被当成坏消息）。
+
+诊断最后按条目位置**稳定**重排（无 `path` 的排最前，上游给它们位置 `-1`）。这里有一个夹具坑：
+**同一个循环推出来的诊断本来就跟条目同序**，于是"删掉排序"读不出差别——第一版夹具就是这样，
+排序其实没被判。改成往调用方的诊断里塞一条**带 `path` 的**（它先于循环推入、却属于后面那个条目），
+排序才有观测量。
+
+### 四、一个真 bug：两套引用表示一混，就是一条"静默通过"
+
+第一轮跑下来 19 条里红了 9 条。探针（把 `$ref` / `anyOf` / `else` 分支逐层拿去求值）一路 True，
+只在**整条规则**上 False——于是把规则打印出来看，`$ref` 是：
+
+```json
+{ "$ref": "#/$defs/#/$defs/entryList" }
+```
+
+`Ref(name)` 收的是**裸名字**（`Ref("entryList")` → `#/$defs/entryList`），而 `choices` 里存的是
+**完整引用**（`#/$defs/entryList` 本身）；两处一混就把前缀拼了两遍。上游那里恰好不会错，因为
+`ref()` 只收裸名字、而 `choices.map(reference => ({ $ref: reference }))` 是**直接**塞引用——两套表示
+在源码里长得不一样，混不起来；本仓把它们都写成了 `Ref(...)`，看着一样了，语义却相反。
+
+**为什么这个 bug 特别值得记**：悬空 `$ref` 在 JSON Schema 里**不是错误**，是**静默通过**（本仓的
+`JsonSchemaMatch` 也这么实现：解析不到就 `return false`，只是拒绝，不抛）。如果判据只判"文档长得对不对"，
+这条永远绿；判据必须是"拿一份真值去跑"。同一族的还有"递归投影的 `$defs` 没并进文档"——那更隐蔽，
+因为根值本身就是一条 `$ref`，所以判据要拿一份嵌套值真的跑一遍，不能只数 `$defs` 的键。
+
+### 五、`C226`：载体差，不是行为差
+
+`buildConfigSchemaDocument` 上游是 `async`（`await import('ajv')` ＋ `await createPatternCheck()`）、
+条目是**就地改写**（`const { native, ...output } = entry` 之后给 `output.status` / `output.configRef` 赋值）、
+缓存是 JS `Map`（按引用认键）。本仓：`Build` **同步**（投影器由调用方传入，不给就 `new`，与上游
+"每次生成一份独立投影状态"一致）、条目是 `class` ＋ `init` 属性另造输出对象、
+`outputByEntry` **显式**用 `ReferenceEqualityComparer.Instance`。最后这一项不能省：
+换成值相等会在"两行结构一样"时把补丁约束挂错行——上游靠的是 `Map` 的身份语义，
+而 C# 里 `class` 的默认相等恰好也是引用（这一点**侥幸**，写下来才不是侥幸）。
+
+### 六、22 条变异全红，两条不写，一条判红了却不作数
+
+```
+M1  完整引用又走一遍 Ref（本片真发生过的 bug）  M12 诊断不按位置重排
+M2  补丁 config 引用走 Ref                    M13 诊断 path 缺席也写 null
+M3  树身份写反                                M14 诊断级别恒 warning
+M4  无 native 回落成 entry 而不是 unknownConfig M15 投影失败不改条目状态
+M5  名字表不看有没有名字                      M16 投影自带的 $defs 不并
+M6  acceptsMissing 判反                       M17 补丁规则不看 insert
+M7  缺席即拒不进 requiredConfigs              M18 tree 排到 configRef 之后
+M8  非容器才加 then 那半条去掉                M19 entryMetadata 少一个键
+M9  多解析的 warning 不推                     M20 unknownConfig 文案改一个字
+M10 complete 不看 error 诊断                  M21 patchList 的 items 指向 entry
+M11 complete 不看条目状态
+```
+
+**不写**：① `targets` 里跳过"没有名字"的目标——删掉它只会生成一条 `enum ['', null]` 的规则，
+而"未知配置"本身就接受一切，判据读不出差别（要有观测量得先有一条"名字缺失 + 已知 config"的落点，
+上游也没有）；② `positions` 取"最后一次出现"而不是第一次——只有两条条目共用同一个 `path` 时才分得出来，
+而上游的 `path` 由发现树保证唯一。
+
+**判红了却不作数的那条**：想把"不改写调用方列表"变异掉，于是把
+`new List<…>(initialDiagnostics)` 换成硬转 `(List<…>)initialDiagnostics`。结果 **19 条用例红了**——
+但红的是 `InvalidCastException`（夹具传进来的集合表达式是数组，不是 `List`），**不是判据在判**。
+按纪律作废并记进脚本头注：这条不变式由**参数类型** `IReadOnlyList<>` 保证，本仓代码里没有可变异的分支。
+
+**这一轮还踩了一个新坑（第五个"假结论来源"的变种）**：变异脚本跑到一半被硬杀（`taskkill /F` 让 SIGTERM
+处理器跑不到），源码停在某条变异上，而我只删了锁文件、没还原——下一轮验基线时红了 1 条，那条红是
+**上一轮的 M14 留下的**，不是判据坏了。修法：`run_all()` 在验基线**之前**先从 `PRISTINE` 还原
+（pristine 才是"本来该有的样子"），并在头注里写明为什么。
+
+还有一处**预测错了**：§162 末尾写"`document.ts` 要合并 `$defs` 并检测命名冲突"。实际**不需要检测**——
+每个投影的前缀是 `config<N>`（`N` 是已投影的份数），它自己的定义再带 `<prefix>Recursive<N>`，
+天然不撞。照那句预测去写会多一段永远走不到的分支（§161 那种"永远到不了"的第二个例子）。
+
+### 七、下一步
+
+`collect.ts`（249 行）：发现树 `walk` / `walkInclude`、`carrier` 的三种身份判定（`Group` / `Include` /
+`EntryGroup.key`）、模块 import、`ancestors` 环检测、`applyEntryPatches` 的告警转发、末尾的
+`indexTargets`（根树补丁索引，后到覆盖先到）。**它是这条线最后一块有难度的**——上游
+`describe('collectConfigSchemas')` 那 40 多个 `it` 几乎全部落在它身上。之后 `index.ts`（36 行，
+`generateConfigSchema`：profile bundle 诊断 ＋ `composeEntries` ＋ `createRuntimeResolution`）与
+`--dump-config-schema` 的 CLI 壳（48 行）就只剩接线。
+
+⚠️ 报数时注意：这一轮临时写的扫描脚本用了 `ls */bin/**/*.Tests.exe`，而
+`Dsh.TestSupport.SessionSnapshot` 的 exe **没有 `.Tests` 后缀** ⇒ 整份被跳过、合计少 7 条。
+枚举**产物**和枚举**工程**是两件事，都得按 csproj 走（`11-test-baseline.md` 第 41 次那一段记了判据）。
