@@ -15533,3 +15533,206 @@ CLI 判据证明不了用户的任何一件事。
 （`C229` 与 `C220` 同族：都是"那个服务在仓内还没有消费者/实现"）。
 之后是架构护栏 0/6、B3 循环与工具、B3.5 MAF、B5。
 
+## §167 `util.inspect` 子集：三条只有实测才知道的规则，和一个被 AOT 逼出来的设计（B4.23g）
+
+**这一片交付**：`src/Dsh.Boot.AppBoot/JsInspect.cs`（`IDiagnosticMembers` ＋ `IDiagnosticObject` ＋
+`JsInspect`，上游 `startup-diagnostics.ts` 前半那 14 行 `inspect` 调用的等价物）、
+`StartupError` 补上 `IDiagnosticMembers`（`[startup]` / `[entries]` 那两页）、
+`StartupReport` ＋ `StartupReport.IsoTimestamp`（报告顶层七个键）；判据落
+`test/Dsh.Boot.AppBoot.Tests/JsInspectTests.cs`（**8 个 `[Fact]` / 8 次执行**），
+变异脚本 `porting/scripts/mutate_inspect.py`（**18 条**）。差异登记 `C230`（已接受，见第四节）。
+
+### 一、切片：68 行里"写成什么"和"放不放得进盘"是两件事
+
+上游那个文件 68 行，做的是两件事：用 `inspect` 把报告写成一段文本，然后把它写进
+`$DSH_HOME/logs/startup-<时刻>-<uuid>.log`（`0o700` 目录、`0o600` 文件、`flag: 'wx'`、
+失败就整份打到 stderr）。这一片只做前半。
+
+分开的理由不是"太大"，是**红了要能一眼看出是哪一半坏了**：上游那条用例两头都断
+（它读回文件再逐个子串判），文件读不出来与格式化坏了在它那里都是 `Failed: 1`。
+这个问题在本仓已经踩过两次（§166 那条一次断六件事的 `it`、§165 的"一条 `describe` 不是一个面"）。
+
+落地那一半（写文件、权限、`wx`、回落、`writeStderr` 的完成握手）在下一片 `reportStartupFailure`。
+
+### 二、`getters: false` 在 C# 里等于"根本不反射"，而这是编译器逼出来的
+
+上游这一组选项里有一条容易看漏：`getters: false`。Node 的行为是"**不调用** getter，但仍然知道
+有个 getter"，于是打成 `lazy: [Getter]` 占位。本仓第一版照"读隐藏属性"的直觉写：
+
+```csharp
+error.GetType().GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+```
+
+`EnableTrimAnalyzer` 当场给 `error IL2075`：`Exception.GetType()` 的返回值没有 `PublicProperties`
+注解。**这个错误是好消息**——它说的是"你在反射一个运行时才确定的类型"，而 AOT 下那条路本来就不该走；
+就算能走，反射一个公共属性**就是调用它的 getter**，与 `getters: false` 正相反。
+
+于是设计改成**让类型自己说**：
+
+| 上游那个选项的意思 | 本仓 |
+|---|---|
+| `showHidden: true`（不可枚举属性也打） | `IDiagnosticMembers`（异常上带方括号的成员） ＋ `Exception.Data`（`C195` 定的普通成员载体） |
+| `customInspect: false`（不认 `util.inspect.custom`） | `IDiagnosticObject`——**只认声明过的那一种视图**，其余一律 `<类型全名>` |
+| `getters: false` | 根本不反射 ⇒ 连 `[Getter]` 都不知道（`C230` ①） |
+
+顺手**删掉了一支代码**："getter 抛了就写 `[Throws]`"。它本来就是反射的产物，不反射就不存在——
+留下的活代码只有"认不出的形状写类型名"这一句，而它有自己的判据（喂一个 getter 会炸的类型，
+整句必须等于 `<…+Explosive>`：反射了就红，不反射才绿）。
+
+### 三、三条只有实测才知道的规则
+
+上游那一条用例断言了 `[Circular`，但没断言**编号是什么**、`<ref>` 长什么样、
+"同一个对象出现在兄弟位置"算不算环。这三件都不能从代码读出来（`util.inspect` 的实现不在这份上游里），
+只能拿 Node 跑同一组选项量。
+
+**量出来三条，第一版三条全错。**
+
+| 规则 | Node 实测 | 第一版 |
+|---|---|---|
+| 重访标记 | 每一处出现都写 `<ref *N> 本体`（不是只在定义处写一次） | 没有 `<ref>`，`[Circular *2]` 成了悬空引用 |
+| 编号口径 | 按**成环先后**从 1 编 | 按"第几个被打开" |
+| 判环范围 | **祖先链**（兄弟位置共享同一个对象不算环，两处都完整展开） | 全局"见过没有" |
+
+第一条与第三条的输入在实测里是这样：
+
+```
+{ X: <ref *2> { child: <ref *1> { self: [Circular *1] }, back: [Circular *2] }, Y: <ref *1> { self: [Circular *1] } }
+{ x: { v: 1 }, y: { v: 1 } }
+```
+
+第二行是"共享但不是环"：两处都完整展开、都不带 `<ref>`。第一行的 `X` 是 `*2` 而不是 `*1`——
+`X` 先生出来，但 `Y` 先成环。
+
+⚠️ **"按打开顺序"那条的错法特别隐蔽**：换成最简单的 `{ a: { self: a }, b: { self: b } }`，
+两种口径都给 `a`=1、`b`=2，看不出区别。必须是"先打开的对象后成环"那个形状才暴露——
+这就是"造夹具先问换个输入结论会不会变"（`C228` 那片的同一条），只不过这次要换的输入是**形状**
+而不是参数。
+
+**实现是"一趟渲染 ＋ 末尾替换"**：渲染时在每处容器前埋占位符（`\u0001R<编号>\u0002`），
+`State.Finish` 再统一决定换成 `<ref *N> ` 还是空串、把 `[Circular]` 换成带编号的。
+理由是第 2 条：编号要到整棵树走完才知道，而 `<ref *N>` 得写在**第一次**出现的地方。
+若改成"先扫一遍找环、再渲染一遍"，两遍的走法就有走岔的余地（同一份逻辑写两处，本仓已经为这个
+付过几次账）。
+
+### 四、`showHidden` 的等价物，和它覆盖不到的四格
+
+上游那条用例的断言列表里，有六格与"看不见的东西"有关：`[hiddenDetail]`、`[Getter]`、
+`Symbol(diagnostic-field)`、`42n`、`[Circular`、`transport: 'closed'`。本仓的落点：
+
+| 上游 | 本仓 | 判据 |
+|---|---|---|
+| `[hiddenDetail]`（`defineProperty` 的非枚举数据属性） | `IDiagnosticMembers` 的 `[Key]` | `[HiddenDetail]: 'non-enumerable detail'` |
+| `42n` 的 `bigint` | `BigInteger` | `count: 42n` |
+| `[Circular` | `[Circular *N]` ＋ `<ref *N>` | 整句相等（第三节） |
+| `transport: 'closed'` | 普通对象 | `transport:` 与 `closed` |
+| `Symbol(diagnostic-field)` | **打不出来** | — |
+| `[Getter]` | **打不出来** | — |
+
+后两格的性质不同：`symbol` 是本仓**没有这个东西**（`Exception.Data` 的非字符串键按 `ToString`
+打成普通键，这是有意的——见 `C230`）；`[Getter]` 是**能力缺口**：Node 不调用 getter 但仍然知道有它，
+本仓不反射连"有它"都不知道。**类型可以自己声明**（`yield return new("lazy", "[Getter]")`），
+只是自动发现做不到。这一句写在这里，是为了下次有人拿两份报告逐行对时知道该看 `C230` 而不是去加反射。
+
+另外两格是排版，不是内容：折行阈值取 **80**（Node 默认 128，且 Node 按终端宽度算）——
+本仓没有"终端宽度"这个概念，挑一个能读的数并写明，比假装逐字节一样诚实；序列**一行一个元素**
+（Node 把短元素摆成四列，`values` 那 105 个元素在它那里是 27 行、这里是 105 行）。
+
+### 五、`[cause]` 与 `[errors]` 是成员，不是段落
+
+第一版把两者写成成员块**之后**的两段（`\n[cause]: …`）。实测 Node 是这样：
+
+```
+  error: StartupError: dsh: startup failed: … {
+    [stack]: [Getter/Setter],
+    [message]: '…',
+    [cause]: AggregateError: Plugin activation failures
+        at … {
+      [errors]: [ … ]
+    },
+    [startup]: { … },
+    [entries]: [ … ]
+  }
+```
+
+`[cause]`、`[errors]`、`[startup]`、`[entries]` **在同一个块里**，缩进一致——因为它们本来就是
+Error 的非枚举属性，`showHidden` 把它们当成员打。差别不只是缩进：`{` 跟头同一行、`}` 与头对齐，
+把 `[cause]` 挪出去会让整个形状变样。
+
+三件事跟着定下来：
+
+1. **成员里的键名不过引号规则**。`[startup]` 里的方括号不是标识符字符，按普通规则会被写成
+   `'[startup]'`。但**不能**在 `Key()` 里判"以方括号包起来就当成品"——用户的 `Data` 里可以真有一个
+   叫 `[foo]` 的键。这件事只能在造这一格的地方说清楚，于是有了 `Member(Key, Value, Verbatim)`。
+   判据是 `DoesNotContain("'[")`：报告里出现任何一个带引号的方括号键都算错。
+2. **`[cause]` 与 `[errors][0]` 常常是同一个异常，两处都打**。上游就是这样
+   （`AggregateError(x, m, { cause: x })` 在报告里出现两次），而 `<ref *N>` 让"这两处是同一个"读得出来。
+   本仓的 `ActivationAggregateException` 也一样（`InnerException` 就是第一个成员）。
+3. **`[startup]` 在 `[entries]` 之前**，且 `Startup` 缺席时整页不写。前者照实测，后者是因为
+   `Startup` 只在 `boot` 的 `catch` 里才挂上——写一个 `null` 会让读者以为"这一页是空的"。
+
+### 六、报告顶层七个键，和一个叫 `nodeVersion` 的位置
+
+`reportStartupFailure` 里那句是 `inspect({ timestamp, dshVersion, nodeVersion, platform, arch, profile, error })`——
+**七个字面量键**，顺序也写死。本仓做成 `StartupReport`（`IDiagnosticObject`），值由调用方给
+（`home`、profile 名、版本号是启动器的事，这一层只管排版；把取值塞进来它就要认识 `DSH_HOME` 了）。
+
+两处要注意：
+
+- **`timestamp` 必须先转 UTC**。`ToString("…Z")` 打的是"这个钟面时间"，把 `+08:00` 的时刻直接写进去
+  是一句**差八小时、而且看起来完全正常**的谎话。格式是 `yyyy-MM-dd'T'HH:mm:ss.fff'Z'`
+  （上游 `toISOString()` 的等价物），日志文件名也用它（上游把冒号换成短横）——所以它只能有一个实现。
+- **键叫 `nodeVersion`，值放运行时版本**。改键名会让两份报告无法逐行对照，改属性名会让读代码的人
+  以为这里真有 Node。折中是 `RuntimeVersion` 属性、`nodeVersion` 键（`C230` ⑤）。
+
+### 七、变异：18 条，覆盖 8 条用例的每条断言簇
+
+| 通道 | 打到的判据 |
+|---|---|
+| M1 | 编号按"第几个被打开"而不是成环先后 |
+| M2 | 不打 `<ref *N>` 前缀 |
+| M3 | 判环用"见过"而不是祖先链 |
+| M4 / M16 | 方括号键被引号规则改写成 `'[…]'`（`DoesNotContain("'[")`） |
+| M5 | 栈少补那一格缩进 |
+| M6 / M7 | `[cause]` 不带方括号 / `[errors]` 整条不打 |
+| M8 / M18 | 时刻不转 UTC / 格式漏毫秒 |
+| M9 | 报告七键里 `platform` 与 `arch` 互换 |
+| M10 | `[startup]` 与 `[entries]` 互换 |
+| M11 / M12 | 键一律不加引号 / `-0` 打成 `0` |
+| M13 / M14 | 数组截断到 100 / 字符串截断到 1000 |
+| M15 | 认不出的形状不带尖括号 |
+| M17 | 序列写成 `[a,b]` |
+
+**每条用例被谁约束**：`Keeps…` 由 M2/M6/M7/M10/M13/M14/M16/M17，`WritesReportHeader…` 由 M9/M18，
+`WritesTimestamps…` 由 M8/M18，`NumbersCycles…` 由 M1/M2，`ExpandsShared…` 由 M3，
+`NamesUnrecognized…` 由 M15，`QuotesKeys…` 由 M11/M12，`IndentsStack…` 由 M5。**八条都有变异约束。**
+
+⚠️ **M1 第一次写错了两件事**，值得记下来：为了"按打开顺序编号"，第一版写成
+`foreach (var pair in _ids) numbers[pair.Value] = pair.Value + 1;`——它同时把"哪些对象该打
+`<ref>`"也改了（`numbers` 里现在有全部编号），于是打红了 5 条。变异也要一次只改一个变量：
+改成 `_circular[index] + 1`（成员资格不变、只改编号值）之后才只打那两条该红的。
+**打红得多不是覆盖好**，是变异自己夹带了第二个改动。
+
+⚠️ **没有给"折行阈值"写变异**：把 80 改成 128 只会让某些行合并，没有任何判据读行数——
+"改不动的东西不该有变异"。给它写一条只会得到一条永远绿的记录。
+
+### 八、写不出来的三条（不是忘了写）
+
+1. **`[Getter]` / `Symbol(…)` / `[length]` 的"不存在"**：可以写 `DoesNotContain("[Getter]")`，
+   但那是恒真——唯一能让它变红的动作是"加反射"，而反射正是这一层的设计要挡掉的。判据要能被
+   **正当的改动**弄红，不能只被"违反设计"弄红。
+2. **栈里出现造夹具的函数名**（上游 `at startupError`）：上游断言得到是因为 V8 的 `stack` 在
+   `new Error()` 时就填好了；.NET 的 `Exception.StackTrace` 在"构造了但没抛"时是 `null`。
+   这一格不是差异，是**夹具形状不同**——本仓那条用例因此自己抛一次，断的是"栈被缩进到该在的列"
+   （M5），而不是"栈里有某个函数名"。
+3. **逐行的折行位置**：要一致就得把 Node 的 128 抄进来，而 Node 那个数还与终端宽度有关。
+   抄 128 只会让每一行都超出本仓任何一处的可读宽度（第四节）。
+
+### 九、下一步
+
+`startup-diagnostics.ts` 的后半：`reportStartupFailure` 本体（`logs/` 目录 `0o700`、文件 `0o600`、
+`flag: 'wx'`、文件名用 `IsoTimestamp` 加 `randomUUID`、写失败就整份打回 stderr、`writeStderr` 的完成握手
+——上游另外三条 `it` 断的就是这三件事：并发两个失败得到两个文件、目录建不出来时打完整报告、
+`write` 的回调不完成就不 resolve）。
+
+之后 `--dump-config-schema` 的 CLI 壳等包加载器（`C229`），再往后是架构护栏 0/6、B3 循环与工具、
+B3.5 MAF、B5。

@@ -10,7 +10,7 @@ namespace Dsh.Boot.AppBoot;
 /// 上游这里装的是 fiber 抛出的任意值（可能是字符串、可能是 <c>42</c>），
 /// 而渲染器对非异常值的处理是 <c>String(value)</c>——把它收窄成异常会丢掉一整类输入。
 /// </remarks>
-public sealed class StartupOutcome
+public sealed class StartupOutcome : IDiagnosticObject
 {
     private StartupOutcome(bool pending, object? error, string? phase, IReadOnlyList<string> missing)
     {
@@ -37,6 +37,24 @@ public sealed class StartupOutcome
 
     /// <summary>在等服务。</summary>
     public static StartupOutcome Pending(IReadOnlyList<string> missing) => new(true, null, null, missing);
+
+    /// <summary>诊断里的样子：两种形态各自只带自己那几个键（上游 <c>{ kind, error }</c> / <c>{ kind, missing }</c>）。</summary>
+    IEnumerable<KeyValuePair<string, object?>> IDiagnosticObject.DiagnosticObject
+    {
+        get
+        {
+            yield return new("kind", IsPending ? "pending" : "failed");
+            if (Phase is not null) yield return new("phase", Phase);
+            if (IsPending)
+            {
+                yield return new("missing", Missing);
+            }
+            else
+            {
+                yield return new("error", Error);
+            }
+        }
+    }
 }
 
 /// <summary>一个没有激活的条目。</summary>
@@ -52,7 +70,21 @@ public sealed record StartupEntryDiagnostic(
     string Module,
     bool Required,
     int? FiberState,
-    StartupOutcome Outcome);
+    StartupOutcome Outcome) : IDiagnosticObject
+{
+    /// <summary>诊断里的样子；<c>fiberState</c> 没取到时**不写这个键**（上游那个字段恒有值）。</summary>
+    IEnumerable<KeyValuePair<string, object?>> IDiagnosticObject.DiagnosticObject
+    {
+        get
+        {
+            yield return new("id", Id);
+            yield return new("module", Module);
+            yield return new("required", Required);
+            if (FiberState is { } state) yield return new("fiberState", state);
+            yield return new("outcome", Outcome);
+        }
+    }
+}
 
 /// <summary>启动审计失败。</summary>
 /// <remarks>
@@ -68,8 +100,14 @@ public sealed record StartupEntryDiagnostic(
 /// 那条顺序是契约：拆树期间插件的异步清理还会写日志，先挂就等于把这些记录切掉
 /// （<see cref="Startup"/> 的 remarks）。
 /// </para>
+/// <para>
+/// <b>两页在诊断里都带方括号。</b> 上游把 <c>entries</c> 与 <c>startup</c> 定义成不可枚举属性，
+/// <c>util.inspect</c> 于是把它们写成 <c>[entries]</c> / <c>[startup]</c>（**小写**——那两页的名字
+/// 就是属性名）。本仓由 <see cref="IDiagnosticMembers"/> 承担同一件事，<b>下标顺序照 Node 实测</b>：
+/// <c>[startup]</c> 在 <c>[entries]</c> 之前。
+/// </para>
 /// </remarks>
-public sealed class StartupError : Exception
+public sealed class StartupError : Exception, IDiagnosticMembers
 {
     /// <summary>建一个启动失败。</summary>
     public StartupError(string message, IReadOnlyList<StartupEntryDiagnostic> entries)
@@ -91,6 +129,20 @@ public sealed class StartupError : Exception
     /// </para>
     /// </remarks>
     public StartupDiagnostic? Startup { get; set; }
+
+    /// <summary>诊断里那两页（<c>[startup]</c> 在前，与上游实测同）。</summary>
+    /// <remarks>
+    /// <b><c>Startup</c> 缺席时整页不写</b>：它在 <c>boot</c> 的 <c>catch</c> 里才被挂上，
+    /// 有些失败根本没有走到那一步。写一个 <c>null</c> 会让读者以为"这一页是空的"。
+    /// </remarks>
+    IEnumerable<KeyValuePair<string, object?>> IDiagnosticMembers.DiagnosticMembers
+    {
+        get
+        {
+            if (Startup is not null) yield return new("startup", Startup);
+            yield return new("entries", Entries);
+        }
+    }
 
     /// <summary>把失败值收成一条 cause 链；没有失败值时为 <see langword="null"/>。</summary>
     /// <remarks>
