@@ -15401,3 +15401,135 @@ M18 去掉 `ReferenceEqualityComparer.Instance` ⇒ 红。
 "失败不开始收集"那一半要换成"解析源抛 ⇒ 一条诊断都不产生"的等价形状，**别照抄**。
 
 之后是 `startup-diagnostics`（前置：`util.inspect` 子集）、架构护栏 0/6、B3 循环与工具、B3.5 MAF、B5。
+
+## §166 `generateConfigSchema`：两条诊断的两级，和一件本仓还没有的东西（B4.23f）
+
+**这一片交付**：`src/Dsh.Boot.AppBoot/ConfigSchemaGeneration.cs`（`ConfigSchemaGenerator` ＋
+`ConfigSchemaGenerationSeams`，上游 `config-schema/index.ts` **36 行**），判据落
+`test/Dsh.Boot.AppBoot.Tests/ConfigSchemaGeneratorTests.cs`（**5 个方法 / 5 次执行**），
+变异脚本 `porting/scripts/mutate_generation.py`（**16 条，16/16 全红**，只动一个文件）。
+差异登记 `C229`（**gap**：插件源必填，因为仓内没有「包表 → 插件源」的实现），见第七节。
+
+### 一、切片：36 行里有三行是「别人的」
+
+上游这个函数只有两个 `it`（`owns ordered composition, skipped-bundle diagnostics, and runtime
+resolution without mutating layers` 与 `propagates resolution setup failure without starting collection`），
+36 行里真正属于它的只有四件事：
+
+| 上游那几行 | 本仓 | 状态 |
+|---|---|---|
+| `for (const { packageName } of profile.skippedBundles)` → error 诊断 | `GenerateAsync` 前半 | ✅ 本片 |
+| `composeEntries(layers, message => diagnostics.push({level:'warning', …}))` | `EntryComposition.Compose` | ✅ §138 已有 |
+| `await createRuntimeResolution({ installAnchor, profile })` | 接缝（默认接 `ProfileResolution.CreateRuntimeResolution`） | ✅ 本片 |
+| `collectConfigSchemas(profile, entries, resolution, diagnostics)` | `ConfigSchemaCollector` | ✅ §165 已有 |
+
+**上游两条 `it`，本仓 5 次执行。** 第一条一次断了六件事，本仓按「失败时要能一眼看出是哪一件」拆成四条：
+合成与诊断（A）、包表那一次调用（C）、层不被改写（D）、以及一条**本仓自己补的**「不读 `profile.layers`」（B）。
+第二条是 E（包表失败 ⇒ 一个插件源都不打开）。**拆开不是加分**：一条 `it` 里六个断言，红了以后
+`Failed: 1` 只告诉你有问题，不告诉你是哪一件；上一片（§165）那条「一条 `describe` 不是一个面」
+说的是同一件事的另一半。
+
+### 二、两条诊断的级别不同，顺序也是契约
+
+同一份 `diagnostics` 里混着两种来源，**级别不同、追加时机不同**：
+
+- **被跳过的 bundle ⇒ `error`**，而且**没有 `path`**。它不属于任何一行（那是"这个 bundle 没装上"），
+  所以进不了按条目位置的重排（`path` 缺席的诊断排在 `-1`）；它让整份文档 `complete: false`——
+  一个 bundle 没装上，这份 schema 就确实少了一块。
+- **合成期的告警 ⇒ `warning`**，同样没有 `path`（那是补丁自己的事）。少打一条补丁会让 schema 少一条约束，
+  但其余部分仍然成立，所以它**不能**把 `complete` 拉下来。
+
+**顺序**：bundle 的 error 在 `composeEntries` **之前**追加，于是用户先看到"缺了一个包"、再看到
+"某条补丁没打到"。两条都没有 `path`，末尾那趟稳定排序不会换它们，顺序全靠追加时机——
+M3（不报 bundle）与 M4（丢掉告警）各打一侧，红的是同一个用例的不同断言。
+
+⚠️ **包名要过 `JSON.stringify`**（本仓 `JsJsonText.Quote`）：名字里带引号或反斜杠时，
+整句话仍然得是**一句**可读的话，而不是被名字里的引号截断。M1（去掉 Quote）与 M15（少一个句点）
+一起把这条消息钉成**整句相等**——上一片那条「`StartsWith` 允许后面追加」的假绿就是这么来的（§164）。
+
+### 三、包表在收集之前算，而它的失败只有一种观测量
+
+上游那条 `propagates resolution setup failure without starting collection` 断的是
+`expect(installRuntimeInterception).not.toHaveBeenCalled()`——也就是「一个插件都还没开始加载」。
+本仓没有那个拦截器（`C227` ①），**等价的可观测面是"插件源有没有被打开"**：
+
+```csharp
+var resolution = _seams.CreateRuntimeResolution(installAnchor, runtimeVersion, profile, home);
+var plugins = _seams.OpenPlugins(resolution);   // 包表抛出去就到这里为止
+```
+
+所以 `OpenPlugins` 不是"顺手加的一个接缝"，它是 E 的**唯一**落点：M16 把它挪到包表之前
+（并且拿 `null!` 喂它）⇒ E 红（`OpenedResolutions` 非空）、C 同时红（拿到的不是那一份）。
+
+**顺序的另一半不可观测，所以不写判据**：`composeEntries` 与"算包表"谁在前，成功时结果一样，
+失败时都不产出文档。上游的顺序在这一层没有观测量——给不可观测的先后编一条用例，只会得到一条
+永远绿的装饰。
+
+### 四、`layers` 是参数，不是从 profile 里读的（本仓补的一条）
+
+这条是本片唯一**不来自上游**的判据（B）。上游夹具虽然给 `profile.layers` 塞了一层，但那一层的
+`patches` 是空的，于是「生成器读 `layers` 还是读 `profile.layers`」两边结果一样——**那一格不可观测**。
+
+而这不是吹毛求疵：`profile.layers` 只有 bundle 那几层，用户层 / home 层 / `--patch` 覆盖
+**都不在里面**（`profile.patches` 只装用户层）。读错的那一版会**少掉用户写的所有行而不报错**——
+schema 里那些行一条都不在，用户看不到任何异常。M12 把 `layers` 换成
+`[.. profile.Layers.Select(layer => layer.Patches)]` ⇒ B 红（诱饵行出现了），A 也一起红（条目变三条）。
+
+### 五、三条不写
+
+- **`expect(dispose).toHaveBeenCalledOnce()`**（拦截器释放）：收集期在本仓不装模块解析拦截
+  （`C227` ①），没有可释放的东西。写一句「没有东西要释放」是绿装饰。
+- **`composeEntries` 与「算包表」的先后**：理由见第三节，不可观测。
+- **「调用方给的层不被改写」（D）**：断言照抄了（它是上游那条用例的六分之一），但它是**护栏**，
+  不是被变异约束的判据。上游必须先 `structuredClone` 是因为它的 `applyEntryPatches` 会**就地**往
+  目标行的 `config` 数组里 push；本仓 `EntryPatcher` 用 `row with { Config = merged }` 换对象，
+  天生不改输入 ⇒ **删掉其中任何一行都不会让 D 变红**，只有把它改写回就地 push 才会。
+  所以 D 不计入"每条判据都被变异约束"的账——**账要平**，别在全红的报数里把它算进去。
+
+### 六、变异：16 条，16/16 全红（单文件）
+
+| 通道 | 打到的判据 |
+|---|---|
+| M1 / M15 | 被跳过 bundle 那条消息（引号、整句） |
+| M2 | 那条诊断的级别：error → warning |
+| M3 / M6 | 根本不报 bundle；生成器攒的诊断不交给收集器 |
+| M4 / M5 | 合成告警丢掉 / 记成 error |
+| M7 / M8 | 包表的两个输入（锚点、版本） |
+| M9 / M14 | 包表算两遍；插件源打开两遍 |
+| M10 | 插件源从**另一份**包表打开 |
+| M11 | 交给收集器的 profile 名写成安装锚点 |
+| M12 | 合成用 `profile.layers`（B，同时带红 A） |
+| M13 | 那条诊断带上 `path`（空串） |
+| M16 | 先开插件源再算包表（E） |
+
+**每条用例被谁约束**：A 由 M1–M6/M11–M13/M15，B 由 M12，C 由 M7–M10/M14/M16，E 由 M16；
+**D 没有任何变异**（第五节）。
+
+### 七、`C229`：CLI 壳还差什么（顺带纠正 §165 九 的一句）
+
+§165 第九节写的是「`index.ts` ＋ `--dump-config-schema` 的 CLI 壳只剩接线」。**这一半错了**，做下来才发现：
+
+上游 `dump-config-schema.ts` 48 行里，除了 `prepareProfile`（本仓有）与本片这个生成器，还要两样东西：
+
+1. **`collectConfigDumpLayers(loaded, false, patches)`**——它属于 `dump-config.ts`，把 bundle 层、
+   用户层、home 层、argv 覆盖拼成一个**带标签**的层数组。本仓 §138 只移植了渲染器
+   （`Dsh.Config.ConfigDump`），这个"层从哪来"的函数**没有**；`--dump-config` 的 CLI 包装同样没有
+   （`ConfigDump.Render` 至今只有用例在调）。
+2. **一个真的插件源**：上游 `createRuntimeResolution()` 返回的对象自带 `ModuleLoader`，所以
+   `generateConfigSchema` 的签名里没有"插件源"。本仓的 `RuntimeResolution` 是纯数据，
+   「按包表加载出一个 `Plugin`」这件事仓内**没有实现**（`C036` 只定了 `IPluginSource` 这个形状，
+   `C204`/`C205` 只覆盖根 include 那一路）。于是这里的 `OpenPlugins` 只能**必填**。
+
+**为什么不给它一个默认值**：默认值等于假装这件事已经做完了，而症状会是「每个裸包名都解析不到」的
+一份 schema——满屏 `unknownConfig`、`complete: false` 但**看起来生成了**。那是绿色的错。
+所以 `C229` 登记成 **gap**，`--dump-config-schema` 的 CLI 壳**不做**：一条只能靠假插件源跑通的
+CLI 判据证明不了用户的任何一件事。
+
+### 八、下一步
+
+`C229` 的两个前置（包加载器 ＋ `collectConfigDumpLayers`）都不是小活，而 B4 面上还剩
+`startup-diagnostics`（前置：`util.inspect` 子集，`C195` 已给出"只做三种形状"的先例）。
+按依赖，下一步走 `startup-diagnostics`；`--dump-config-schema` 的 CLI 壳等包加载器移植完再收口
+（`C229` 与 `C220` 同族：都是"那个服务在仓内还没有消费者/实现"）。
+之后是架构护栏 0/6、B3 循环与工具、B3.5 MAF、B5。
+
