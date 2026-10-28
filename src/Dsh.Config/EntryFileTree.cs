@@ -135,7 +135,12 @@ public sealed class EntryFileTree : EntryTree
     /// </para>
     /// </remarks>
     public static Plugin Define(IFileSystem files, IClock clock, IPluginSource? plugins = null) =>
-        new((ctx, config) => Create(ctx, config, files, clock, plugins), PluginName);
+        new((ctx, config) => Create(ctx, config, files, clock, plugins), PluginName)
+        {
+            // 上游 `static readonly [EntryGroup.key] = true`：这个标记是收集层认出"它是载体"的唯一依据。
+            // 名字（`cordis:include`）不算依据——一行写成别的名字、解析到同一个声明时，它照样是载体。
+            Carrier = TreeCarrier.Include,
+        };
 
     /// <summary>把配置规范成 <see cref="EntryFileTreeOptions"/>。</summary>
     /// <param name="config">配置值。</param>

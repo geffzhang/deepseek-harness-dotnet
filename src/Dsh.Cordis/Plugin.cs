@@ -13,6 +13,40 @@ using Dsh.Schema;
 /// </remarks>
 public delegate Effect PluginCallback(Context ctx, object? config);
 
+/// <summary>
+/// 这个插件是不是 Loader 树的载体，以及是哪一种（上游 <c>EntryGroup.key</c> 标记 ＋ <c>plugin === Group</c> 两判）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>为什么要一个枚举，而不是"看名字"。</b> 一行配置写着 <c>name: 'some-package'</c> 时，
+/// 那是不是一个容器取决于<b>它解析出来的那个声明</b>，不取决于名字怎么写——上游那条用例
+/// （<c>walks native groups but not ordinary plugin config arrays</c>）里，一个名字叫
+/// <c>group-package</c> 的插件就是原样的 <c>Group</c> 类，于是它的 <c>config</c> 要被当成子行。
+/// 按名字判会漏掉这种别名，而漏掉的后果是"子树里的行一条都不在 schema 里"，不报错。
+/// </para>
+/// <para>
+/// <b><see cref="Unrecognized"/> 是"标了是真、但不是这两种"。</b> 上游那里是一条
+/// <c>throw new Error('unrecognized Loader tree carrier; …')</c>：它的
+/// <c>[EntryGroup.key]</c> 标记可以被任意子类继承，而只有两个原生类认得出。本仓的插件是委托
+/// （<c>C036</c>），没有"继承载体基类"这条自动路径，于是这一格只能由声明方自己写。
+/// <b>不写就等于 <see cref="None"/></b>，症状与上游忘了写标记一样：子树静默不收集。
+/// </para>
+/// </remarks>
+public enum TreeCarrier
+{
+    /// <summary>不是载体；它的 <c>config</c> 是插件自己的配置，不是子行。</summary>
+    None,
+
+    /// <summary>组（上游 <c>cordis:group</c>）：<c>config</c> 是一批子行。</summary>
+    Group,
+
+    /// <summary>包含（上游 <c>cordis:include</c>）：<c>config</c> 是一个文件名 ＋ 可选初始行。</summary>
+    Include,
+
+    /// <summary>是载体，但不是这两种原生载体（上游那条"认不出"的分支）。</summary>
+    Unrecognized,
+}
+
 /// <summary>一个插件的声明。</summary>
 public sealed class Plugin
 {
@@ -50,6 +84,16 @@ public sealed class Plugin
 
     /// <summary>配置校验器。</summary>
     public IConfigSchema? Config { get; }
+
+    /// <summary>
+    /// 它是 Loader 树的载体吗（上游 <c>static readonly [EntryGroup.key] = true</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>写在声明上，不是写在名字上。</b> 只有 <c>Group.Define()</c> 与
+    /// <c>EntryFileTree.Define(…)</c> 会设前两个值；写自定义载体的人应当设
+    /// <see cref="TreeCarrier.Unrecognized"/>，让"收集层认不出它的子行"这件事至少被说出来。
+    /// </remarks>
+    public TreeCarrier Carrier { get; init; }
 }
 
 /// <summary>同一个插件回调的共享运行时记录。</summary>

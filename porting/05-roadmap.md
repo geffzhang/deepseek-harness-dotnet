@@ -15177,8 +15177,227 @@ schema 不执行它"，一句是"这棵树看不见了"。本片照这个切分�
 
 ### 七、下一步
 
-`walk`（55 行）：`carrier` 的三种身份（本仓只剩两种——引用等于表里的 `cordis:group` / `cordis:include`，
-"未识别载体"那条分支在上游是抛错、在本仓**不可表达**，属 `C227` 那一类"永远到不了"，不写）、
+`walk`（55 行）：`carrier` 的三种身份（**当时预判**本仓只剩两种：引用等于表里的 `cordis:group` /
+`cordis:include`，而"未识别载体"那条分支在上游是抛错、在本仓不可表达。**§165 实测下来这个预判错了一半**：
+载体标记必须自己做，而"认不出"那一格跟着一起变得可表达了——见 §165 第二节）、
 `status` 的五态与 `absent` 初值、`entryList(config)` 的组递归、`dormant` 那条"禁用且非容器 ⇒ config 可缺席"、
 `indexTargets`（根树 id 索引，后到覆盖先到，读不到的 id 要 **delete**），最后接
 `ConfigSchemaDocument.Build`。之后 `index.ts`（36 行）与 `--dump-config-schema` 的 CLI 壳（48 行）只剩接线。
+
+## §165 B4.23e `walk`：载体身份必须自己做，和一条弄不红的判据
+
+**这一片交付**：`src/Dsh.Boot.AppBoot/ConfigSchemaCollection.cs`（`ConfigSchemaCollector` ＋ 私有的 `Run`，
+上游 `collect.ts` 的 `walk` 55 行 ＋ `indexTargets` 11 行 ＋ 收集入口那几行），判据落
+`test/Dsh.Boot.AppBoot.Tests/ConfigSchemaCollectionTests.cs`（**16 个方法 / 18 次执行**：15 条 `[Fact]`
+＋ 1 条 `[Theory]` 的 3 行），变异脚本 `porting/scripts/mutate_collection.py`（**24 条，24/24 全红**，
+且**跨三个文件**）。顺手给 `Dsh.Cordis.Plugin` 加了 `Carrier`（`TreeCarrier` 四态），
+`Group.Define()` 与 `EntryFileTree.Define(…)` 各设一个值。差异登记 `C228`（**gap**，见第六节）。
+
+### 一、切片：`collect.ts` 只剩三块，这一块最大
+
+上游 `describe('collectConfigSchemas')` 是 **39 个 `it` 块**（`it.each` 展开后 50 次左右），
+这一片吃 **15 个块**（另有一条只取它由收集层决定的那一半）。按**函数**数的结果：
+
+| 函数 | 行数 | 落点 |
+|---|---|---|
+| `carrier` ＋ 两个校验器 ＋ `walkInclude` | ~78 | ✅ §164（`IncludeInspector`） |
+| `walk` ＋ `indexTargets` ＋ 入口 | ~66 | ✅ 本片 |
+| `buildConfigSchemaDocument` | 169 | ✅ §163 |
+
+**9 个块在本仓不可表达**，逐条都在判据文件类备注或脚本头注里写明：`does not invoke native validation…`
+（`SchemaNode` 没有 `toJSON`/resolve 钩子可挂）、`reports non-Error lazy builder failures…`（C# 异常都是对象）、
+`recognizes external canonical Include/Group…` 两条（跨副本，`C227`）、`keeps valid siblings…` 与
+`keeps healthy group and include siblings after malformed child rows` 两条（畸形行，`C227` ③）、
+`does not validate contents of an insertion that Loader skips`（`insert` 是强类型列表）、
+`does not retain a stale patch constraint after an invalid duplicate-id row`（同上）、
+`releases interception…`（无拦截）。**不写它们不是偷懒**：写了也只能写成"本仓不会有这个输入"，
+那是一种永远绿的装饰。
+
+### 二、载体身份：§164 的预判错了一半
+
+上一节末尾我写过"`carrier` 的三种身份在本仓只剩两种，'未识别载体'那条分支不可表达，不写"。
+**实际做下来：载体标记必须自己做，而"认不出"那一格跟着一起变得可表达。**
+
+上游的判定是三步：`plugin === Group` / `plugin === Include`（**引用相等**，比的是模块导出那个类对象）
+⇒ 否则看 `plugin[EntryGroup.key]`（`Symbol.for('cordis.group')`，`Group`/`Include` 两个类上都写着
+`static readonly [EntryGroup.key] = true`）⇒ 有标记但两个都不是 ⇒ **抛**"unrecognized Loader tree carrier"。
+
+本仓的两步都塌了：
+
+**① 引用相等不成立。** `Group.Define()` 每次调用都 `new Plugin(...)`——它不像 JS 那样"模块只实例化
+一次、导出就是那个唯一的类对象"。于是"这个插件是不是组"**不可能**用 `ReferenceEquals` 判：
+表里注册的那份与行里解析出来的那份是**同一个对象**（`IPluginSource` 从表里取），
+可一旦宿主用两个不同的 `Define()` 结果注册了两个名字（上游那条 `group-package` 别名用例正是这个形状），
+引用相等就判不出来。
+
+**② 但没有标记就只剩名字，而名字不是身份。** 上游那条用例
+`walks native groups but not ordinary plugin config arrays` 里，一个**名字叫 `group-package`** 的插件
+就是原样的 `Group` 类 ⇒ 它的 `config` 要被当成子行。按名字判（`name is "cordis:group"`）会漏掉这种别名，
+而漏掉的后果是"子树里的行一条都不在 schema 里"，**不报错**。
+
+所以标记落到 `Plugin` 上：
+
+```csharp
+public enum TreeCarrier { None, Group, Include, Unrecognized }
+public TreeCarrier Carrier { get; init; }   // Plugin 上，默认 None
+```
+
+`Group.Define()` 设 `Group`，`EntryFileTree.Define(…)` 设 `Include`。这两处是本仓唯一会自动带上标记的地方，
+对应上游那两行 `static readonly [EntryGroup.key] = true`。
+
+**③ `Unrecognized` 这个值不是凑数。** 它是"标了是载体、但不是这两种"——上游那条 `throw` 的落点。
+本仓的插件是委托（`C036`），没有"继承载体基类就自动带标记"这条路径，于是这一格只能由**声明方自己写**。
+写自定义载体的人不写它，症状与上游忘了写 `static [EntryGroup.key]` 一模一样：子树静默不收集。
+写了它，收集层就报一句 `unrecognized Loader tree carrier; use cordis:group or cordis:include for native
+child collection`——**判据钉的就是这一句**（`ReportsUnrecognizedCarriersInsteadOfOmittingTheirChildren`）。
+
+顺带一个位置问题：`TreeCarrier` 只能住在 `Dsh.Cordis`（`Plugin` 在那儿），而它读起来像
+`Dsh.Loader` 的概念。分层的方向没被破坏（`Plugin` 是声明的形状），代价是这个名字出现在低一层，
+类备注里写明了它对应的上游标记。
+
+### 三、三种失败的去处不同，第三条不许改 `status`
+
+这是本文件最容易做错的一处，因为它**看起来不一致**：
+
+| 失败 | `status` | 诊断 | 上游依据 |
+|---|---|---|---|
+| 解析声明失败（不认识的插件名 / 源自己炸了） | `error` | error，带 path | `catch` 里两个都写 |
+| 声明了 `Config` 但不是原生节点 | `unsupported` | error，带 path | `entry.status = 'unsupported'` ＋ `report` |
+| **载体认不出 / 子行读不出来** | **不动**（`absent` 或 `schema`） | error，带 path | **`carrier()` 那个 try 不碰 `entry.status`** |
+
+第三条是上游的原样行为，也是它的道理：那一行的**声明**是好的（它可能连 `Config` 都没有），
+坏的是"它下面那些行看不见了"。写进 `status` 会让"这个插件没声明 Config"与"这棵树读不动"
+变成同一个词，而 `x-cordis.complete` 的三个条件里这两个的处置并不相同。
+
+判据把它当**两件事**分别钉：M12 让载体失败的 `catch` 顺手把 `status` 改成 `error`（红在
+`ReportsUnrecognizedCarriers…` 的 `Assert.Equal(Absent, entry.Status)`），M13 让"认不出"不抛
+（红在同一个用例的 `Assert.Single(diagnostics)`）。**两条各打一侧**，只写一侧删判断照样绿。
+
+### 四、`dormant` 的四个条件
+
+```csharp
+row.Config is null && row.Group is not true && (row.Disabled is true || row.DisabledExpression is not null)
+```
+
+四个条件对应四句不同的话，**写反任何一个都不报错**（只是少报或多报一条诊断）：
+
+- **`row.Config is null`**：没写 config。写了 config 的行永远要往下走（哪怕它被禁用——上游照样读它）。
+- **`row.Group is not true`**：`group: true` **强制**它被初始化。上游 loader 的 `get disabled()`
+  第一行就是 `if (this.options.group) return false`——容器恒为启用，于是"禁用"在它身上不成立，
+  config 就不能缺。这一条是 `dormant` 里唯一"反直觉"的：一个被禁用的组**仍然**要求 config。
+- **`Disabled is true`** 与 **`DisabledExpression is not null`**：表达式求不出值 ⇒ **不能保证**它会被
+  初始化 ⇒ 也就不该要求 config。把它当成"没禁用"会要求 config，于是一条
+  `disabled: !!js …` 的组行会被报"config 缺了"，而它其实可以不写。
+
+`RecordsDormantCarriersAsChildlessTreesAndNamesTheMissingConfigOtherwise` 一次判四条（M5/M6/M7/M8
+各红其中一条），并且**两句消息分别钉住**：`entry list config is missing` 与
+`include config is missing`——缺的是一个组的子行，还是一个 include 的文件名，用户要往两个地方补。
+
+### 五、`indexTargets`：后到覆盖、读不到要删、按引用认行
+
+三句话，每句一个判据：
+
+**① 后到覆盖先到。** 同一个 id 出现两次时，补丁约束指向**最后一个**。
+判据不读 `$ref` 字符串（那会变成"我生成的东西与我期望的字符串相同"），而是**拿生成的文档当校验器**
+真跑一遍：`same` 落在 `/1`（string）身上 ⇒ `{id:'same', config:'value'}` 通过、`config:3` 被拒。
+M20 把 `_targets[id] = entry` 改成 `TryAdd`（先到先得）⇒ `config:3` 变通过 ⇒ 红。
+
+**② 读不到的 id 要删。** 一个 `group: true` 但**不是载体**的组：索引会走进它的 `config`（用户以为
+那里的 id 存在），而 `walk` 不会——那是"用户以为存在的 id"与"实际收集到的行"之间唯一的裂缝，
+所以 `else _ = _targets.Remove(id)`（M17 把它改成 `ContainsKey` ⇒ 红）。
+
+**③ 按引用认行，不是按值。** `EntryOptions` 是 `record`，默认相等是**值相等**。而 `_byOptions`
+是从"行"到"条目"的桥：`walk` 里写进去的是**那一行对象**，`indexTargets` 读的是同一批对象。
+换成值相等，一个**结构完全一样、但从没被走过**的子行会被认成别处那个走过它——补丁于是留下一条
+指向早已走不到的路径的约束。判据故意让那个子行与 `/0` 逐字段相同（`{id:'same', name:'number'}`），
+M18 去掉 `ReferenceEqualityComparer.Instance` ⇒ 红。
+
+⚠️ 这一条与 §163 的 `outputByEntry` 是同一条纪律的两个落点（那边按引用认**条目**，这边按引用认**行**），
+而两处都只有"让两份结构一模一样"才判得出来。
+
+### 六、`C228`：`group: true` 这个窄口
+
+写夹具时撞出来的：上游的行是结构化类型，`{ name: 'cordis:group', config: [{ name: 'x' }] }` 里那段
+`config` **天然**就是一批 `EntryOptions`，所以"这一行是不是容器"只取决于解析出来的插件。
+本仓的 `EntryDocument.ParseRow` 只在行上写着 `group: true` 时才把 `config` 那段数组读成
+`EntryOptions`——于是 `cordis:group` 不写这个键，`config` 就还是"字典的列表"：
+
+- 启动期 `Group.ParseConfig` 只收 `IReadOnlyList<EntryOptions>` ⇒ 抛；
+- 收集期 `EntryList` 只收同一个类型 ⇒ 报 `expected a literal entry list; config expressions are not evaluated`，子行不展开。
+
+两个入口**一致**，这是好消息；与上游不同，这是坏消息，所以登记成 **gap**（`C228`），不登记成"已接受"。
+修法不是猜（"config 是一段映射数组就当成行"会把普通插件的对象数组读成子行），而是把"要不要按行读"
+从配置文件前端挪到"先解析插件、再由载体决定"——`Dsh.Config` 与 `Dsh.Loader` 的接缝，需要单独一片。
+判据 `ReportsAGroupWhoseChildrenWereNeverReadAsRows` 钉住现状，**改那一处的人会撞到它**。
+
+顺带一句：`group: true` 在上游还有两个别的用途（容器恒为启用、config 变化必定重建），所以这个键
+本来就该写——问题只在"不写就整段读不出来"这一格。
+
+### 七、一条**弄不红**的判据
+
+`UsesTheLastRootTreeIdAndKeepsIncludeLocalIdsOutOfTheIndex` 里那条
+`Assert.False(config: true)`（boolean 是 include 内部那个 `same`，不许进根树索引）**任何变异都弄不红**。
+理由是结构性的：include 子行的 `config` 不是一份行列表（它是文件名 ＋ initial），所以
+`indexTargets` 那段 `row.IsGroup && row.Config is IReadOnlyList<EntryOptions>` **够不到**它们。
+没有可改的代码 ⇒ 没有可写的变异。
+
+它是**给将来改动留的护栏**（有人把 include 的子行也塞进 `_byOptions` 就会红），不是给现在这段代码的判据。
+写在这里是因为账要平：24 条变异覆盖不到它，别在报"全红"的时候把它算进去。
+
+### 八、变异：24 条，24/24 全红（跨三个文件）
+
+| 通道 | 打到的判据 |
+|---|---|
+| M1 / M23 | 组行认出来却不往下走、`Group.Define()` 丢标记（各红 5 条） |
+| M2 | 组的子行基址重置成 profile 根 |
+| M3 / M4 | 组与 include 的段名（`/config` 与 `/include`） |
+| M5 / M6 / M7 / M8 | `dormant` 的四个条件各打一条 |
+| M9 / M10 / M11 | `absent` / `unsupported` / 那句话 |
+| M12 / M13 | 载体失败改不改 `status`、认不出的载体抛不抛（同一用例的两侧） |
+| M14 / M15 | 空名字进文档、缺 id 写成空串 |
+| M16 / M20 | 行→条目那张表不收、索引先到先得 |
+| M17 / M18 / M19 | 索引不删、按值认行、索引不进组（三条都红在同一个用例上） |
+| M21 | 诊断列表别名调用方那个（判据是**入参长度**，不是返回値——`Build` 反正会重排出一个新列表） |
+| M22 | 子行的失败被吞掉（红 6 条） |
+| M24 | `EntryFileTree.Define(…)` 丢标记（红 7 条） |
+
+**五条不写**，都在脚本头注里逐条写了理由：跨副本载体（`C227`）、畸形行那四个失败分支＋
+`if (!record(row)) continue`（名义类型）、"include 内部 id 不进索引"（第七节，没有可改的代码）、
+`interception.dispose()`（无对应物）、`_ancestors` 改成每次新建（红的方式是**栈溢出**，不是断言失败）。
+
+**M22 / M23 / M24 分别红了 6 / 5 / 7 条**，这在本片是好事：它们打的是"结构性的一句话"（失败被吞 / 标记丢了），
+而每一处都有一条用例在等它。反过来看**每条用例至少被一条变异约束**：18 次执行里，
+只有第二节那条 `ReportsAGroupWhoseChildrenWereNeverReadAsRows` 仅由 M1/M22/M23 顺手带上——
+它是 `C228` 的现状钉子，不是新行为。
+
+### 九、一次不明原因的单条失败（记账，不是结论）
+
+收批复验的**第一次**跑（紧跟在 `dotnet build Dsh.slnx --no-incremental` 之后、变异脚本刚跑完的同一棵树里）
+报 `Total: 374, Failed: 1`。**详情没留下**——我当时只 `tail -3` 取了汇总行，`[FAIL]` 那一段没进日志。
+这是流程错误，不是运气问题：抓偶发的前提是"让详情必然留下"（`--logger trx` 或整份输出落文件），
+我照抄了以前只看汇总行的习惯。
+
+之后同一棵工作树、同一份二进制连跑 **20 次全绿**（`Failed: 0`，每次 `Total: 374 / Skipped: 2`）：
+
+- 紧接重建后 3 次；
+- 再 5 ＋ 10 次（每次整份输出留档）；
+- **重建该工程 → 立即跑** 两轮（专门试"刚写完二进制就跑"这个条件）。
+
+能想到的三种解释都**没能复现**：① 变异脚本的 `restore()` 只还原 `.cs`、不重建，重建后应该干净
+（`git status` 也只显示本片自己的改动）；② 那条用例依赖前一次跑剩下的临时目录——`TempRoots`
+每次 `NewRoot()` 都是新的 GUID 目录，`-parallel none` 也没有并发互踩；③ 文件链接／junction 那条
+（`Skip` 仍是 2，说明没翻面）。
+
+**结论：查不到根因，按"未查到"记账。** 不计入基线（基线的 374 来自 20 次全绿的实测），
+也不写"已修复"。下次它再出现时**先把整份输出留下来**再谈。
+
+### 十、下一步
+
+`collect.ts` 只剩 `index.ts`（36 行）与 `--dump-config-schema` 的 CLI 壳（48 行）：前者是
+`generateConfigSchema`（`skippedBundles` 的 error 诊断 ＋ `composeEntries` ＋ `createRuntimeResolution`
+＋ 调本片这个收集器），后者是 `apps/cli` 里那几十行接线。`index.ts` 的判据是上游
+`describe('generateConfigSchema')` 那 **2 个 `it`**（ordered composition / resolution 失败时不开始收集），
+落点应当在 `Dsh.Boot.AppBoot.Tests`（`ConfigSchemaGenerator`）——本仓没有 `installRuntimeInterception`，
+"失败不开始收集"那一半要换成"解析源抛 ⇒ 一条诊断都不产生"的等价形状，**别照抄**。
+
+之后是 `startup-diagnostics`（前置：`util.inspect` 子集）、架构护栏 0/6、B3 循环与工具、B3.5 MAF、B5。

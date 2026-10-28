@@ -37,7 +37,7 @@ public sealed class Group : EntryGroup
 
     /// <summary>一个可以直接注册进插件表（<c>PluginTable.Register("cordis:group", ...)</c>）的声明。</summary>
     /// <returns>插件声明。</returns>
-    public static Plugin Define() => new(Create, PluginName);
+    public static Plugin Define() => new(Create, PluginName) { Carrier = TreeCarrier.Group };
 
     /// <summary>把 <c>config</c> 规范成一批配置行。</summary>
     /// <param name="config">配置值。</param>
