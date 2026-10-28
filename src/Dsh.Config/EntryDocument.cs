@@ -77,9 +77,15 @@ public static class EntryDocument
     /// 下一次往这个组插入时，那句 <c>as IReadOnlyList&lt;EntryOptions&gt; ?? []</c> 会把它们当空的。
     /// </para>
     /// <para>
-    /// <b>为什么不抛：</b> 唯一的调用方是 <see cref="EntryPatcher"/>，它的契约是"从不因数据抛异常"
-    /// （一份打歪的补丁只该换来一条告警）。补丁把组配置写成 <c>[1, 2]</c> 这种形状时，
-    /// 上游把它当不透明数据留着，本仓照做——返回 <see langword="null"/>，调用方留住原值。
+    /// <b>第二个调用方是收集层（<c>IncludeInspector</c>）。</b> include 文件里的行同样只有
+    /// "字典的列表"这一种形态，而它既不能走 <see cref="Parse"/>（那会把一个畸形行变成
+    /// 整份配置的失败）也不能另写一份读法。两处共用一个入口，是"配置文件长相"只有一个真源的前提。
+    /// </para>
+    /// <para>
+    /// <b>为什么不抛：</b> 两个调用方的契约都是"从不因数据抛异常"——<see cref="EntryPatcher"/>
+    /// 的是一份打歪的补丁只该换来一条告警，收集层的是"一行读不出来只该让这条 include 不可用"。
+    /// 补丁把组配置写成 <c>[1, 2]</c> 这种形状时，上游把它当不透明数据留着，本仓照做——
+    /// 返回 <see langword="null"/>，调用方留住原值。
     /// </para>
     /// <para>
     /// <b>认不出的键在这里不报错（与 <see cref="Parse"/> 相反）。</b> 上游的补丁行带
@@ -87,7 +93,7 @@ public static class EntryDocument
     /// 只能丢掉。丢了键 vs 丢了整段子行，前者损失小得多。两条都登记在 <c>C179</c>。
     /// </para>
     /// </remarks>
-    internal static IReadOnlyList<EntryOptions>? TryRows(object? data)
+    public static IReadOnlyList<EntryOptions>? TryRows(object? data)
     {
         // 已经是行就原样交回：`EntryPatcher` 每次跑都会走这条路（绝大多数补丁不动 config）。
         if (data is IReadOnlyList<EntryOptions> rows) return rows;

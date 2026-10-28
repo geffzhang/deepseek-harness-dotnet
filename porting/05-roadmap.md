@@ -15081,3 +15081,104 @@ M11 complete 不看条目状态
 ⚠️ 报数时注意：这一轮临时写的扫描脚本用了 `ls */bin/**/*.Tests.exe`，而
 `Dsh.TestSupport.SessionSnapshot` 的 exe **没有 `.Tests` 后缀** ⇒ 整份被跳过、合计少 7 条。
 枚举**产物**和枚举**工程**是两件事，都得按 csproj 走（`11-test-baseline.md` 第 41 次那一段记了判据）。
+
+## §164 B4.23d `walkInclude`：一份文件的两个读者，和一条"以它开头"的假绿
+
+**这一片交付**：`src/Dsh.Boot.AppBoot/IncludeInspection.cs`（`IncludeInspector`，上游 `collect.ts`
+里的 `walkInclude` ＋ `includePatches` / `entryList` 两个校验器），判据落
+`test/Dsh.Boot.AppBoot.Tests/IncludeInspectionTests.cs`（**14 个方法 / 31 次执行**），变异脚本
+`porting/scripts/mutate_include_inspection.py`（**20 条，20/20 全红**）。差异登记 `C227`。
+顺手把 `EntryDocument.TryRows` 从 `internal` 提到 `public`（第二个调用方就是这里）。
+
+### 一、为什么先切 `walkInclude` 而不是 `walk`
+
+`collect.ts` 249 行只有一个函数对外（`collectConfigSchemas`），里面是五个闭包：`carrier`、
+`walkInclude`、`walk`、`indexTargets`、`report`/`warn`。按**函数**数依赖，`walkInclude` 只依赖
+`includePatches` ＋ `entryList` ＋ `applyEntryPatches`（都已在仓），反过来 `walk` 依赖 `walkInclude`
+（`kind === 'include'` 时调它）——所以展开器先落地，`walk` 之后接上时不必回头改它。
+
+上游落在这两个校验器与 `walkInclude` 上的 `it` 一共 **11 条 ＋ 1 条共用**（`it.each` 展开后
+**26 次执行**）：读文件 1、initial 1、环/缺文件/坏正文 1、坏正文不漏值 2、读失败 2、环（链接）1、
+非字面量配置 7、动态补丁结构 6、`group: null` 1、合成失败 3、被跳过的插入 1，另外
+"畸形子行保留兄弟"那 1 条一半在这边。本片钉住 **24 次**，明确不做 2 次（链接环 / interception），
+理由在 `C227` 与脚本头注里。
+
+### 二、它是"第二个读者"，所以必须有与两侧无关的对照
+
+启动路径上读同一份文件的是 `EntryFileTree`（`Dsh.Config`），它建树、会写盘、还会热重载；本类不建不写。
+两份实现读同一个格式，是本仓自己那条纪律的例外——**"同一条规则两处实现时，第二份要配一条不依赖任何
+一侧的判据"**。这里那条判据是 `ReadsTheSameRowsAsTheBootTree`：同一个文件分别过 `EntryFileTree` 那条
+读法（`JsonConfig`/`YamlConfig` ＋ `EntryDocument.Parse`）和本类，逐字段比对行。任一边少读一个键
+（比如看见 `group: true` 却没把子行读成行）都会在那一格露出来。
+
+两条实现真正的分歧只有一条，且是刻意的：**文件缺席时上游的插件会把 `initial` 写出去，本类只在内存里展开**。
+上游为这条专门写了一个用例名（`expands initial entries in memory without writing missing include files`），
+判据也照它写：展开完再 `File.Exists` 一次，必须是 `false`。
+
+### 三、四件容易做错、错了不报错的事
+
+**① 子行的基址是 include 文件自己的目录。** 上游 `new URL('.', pathToFileURL(filename)).href`；
+本仓 `Path.GetDirectoryName(filename)`。用父目录会得到一个只在嵌套两层以上才暴露的静默错误（M2 一次红 3 条）。
+
+**② 环检测的集合必须 `try/finally`。** "同一个文件被两处 include"是合法的，只有"自己包含自己"是环。
+少了 `finally` 里的删除，一次失败会让那个文件在本次收集里永远被当成环——上游 `ancestors.add/delete`
+就是为这条写的（M3）。
+
+**③ 路径解析不能用 `Path.Join`。** 它不处理"第二个参数是绝对路径"（给 `E:/a/E:/c`），而 include 的
+`path` 完全可以是绝对的。对应物是 `Path.GetFullPath(path, baseDirectory)`（M9）。
+
+**④ `initial` 的缺席与 `null` 是两句不同的话。** 缺席 ⇒ `include file not found: …`；写了 `null` ⇒
+`expected a literal entry list; …`。本仓用一个私有哨兵 `Absent` 把两者分开（`null` 表示"写了空"）。
+上游靠 `=== undefined` 天然分开，本仓的 `object?` 不行，这条得自己补（M6 与 M15 各打一侧）。
+
+### 四、两趟校验：字面量归字面量，合成归合成
+
+`includePatches` 只拦"是不是字面量"（列表、映射、`id`/`name`/`group` 的字面量性、`insert` 是数组），
+元素内容读不出来是 `applyEntryPatches` 的事。两句话对用户的意义完全不同：一句是"你写了个表达式，
+schema 不执行它"，一句是"这棵树看不见了"。本片照这个切分：`ValidatePatches`（前一趟，在文件读到之前
+不跑）与 `Compose`（后一趟，`FromData` ＋ `Apply` 都在里面）。
+
+**表达式必须拦在第一趟**，因为第二趟的报告里有键名与值，而表达式源里可能写着用户的秘密——
+上游用例名就是 `without printing its expression`。判据也因此有两半：消息逐字相等 ＋
+`DoesNotContain("PRIVATE_CONFIG_SECRET")`。
+
+### 五、`M7` 的一次假绿：判据写成"以它开头"
+
+"解析器的原话不进诊断"这条判据第一版写的是
+`Assert.StartsWith("invalid YAML include ", message)`。变异把消息改成
+`invalid YAML include <file>: {error.Message}` 之后**它照样绿**——"以它开头"允许后面追加任何东西。
+改成**逐字相等**才红。
+
+这一条值得单独记：**用户可见的那句话要整句钉住**（§148 的老账），而"前缀"是一种看起来钉住了、
+其实只钉了左边界的写法。顺带一个反直觉的收获：`YamlConfig` / `JsonConfig` 的解析器原话**本来就不含**
+配置值（YamlDotNet 只说行列、`System.Text.Json` 只给位置），所以"秘密外泄"那条断言在本仓
+**永远是绿的装饰**——它挡不住任何变异，真正判住这件事的是那句逐字相等。
+
+### 六、变异：20 条，20 条全红
+
+| 通道 | 打到的判据 |
+|---|---|
+| M1 / M13 / M18 | 配置缺席的消息、补丁列表的形状、后缀消息里的 JSON 引号 |
+| M2 | 子行基址（一次红 3 条：嵌套、绝对路径、相对路径） |
+| M3 / M4 | 环集合的删除、环消息里的文件名 |
+| M5 | 读失败的过滤条件（权限错误混成"文件不存在"） |
+| M6 / M15 | `initial` 的两侧：`null` 当成缺席、缺席当成 `null` |
+| M7 | 解析器原话进诊断（改判据之后才红，见第五节） |
+| M8 | 后缀白名单（一次红 13 条，因为夹具全用 `.yml`） |
+| M9 | `Path.Join` 代替 `GetFullPath(path, base)` |
+| M10 / M17 | 补丁告警不转发、原始补丁整体不应用 |
+| M11 / M12 / M14 | `group` / `id` / `insert` 元素的字面量性 |
+| M16 / M20 | 合成失败消息的后半句、源不是数组当成空表 |
+| M19 | 已成形 `EntryFileTreeOptions` 被拒 |
+
+**三条不写**（"本仓造不出差别"，不是"判据没判住"）：目录链接造成的环（没有 `realpath`）、
+`interception.dispose()`（没有拦截可释放）、"插到不存在的 id 上、于是畸形插入元素根本没被看过"
+（本仓的 `insert` 是强类型列表，门口就拒）。三条都在 `C227` 与脚本头注里写明。
+
+### 七、下一步
+
+`walk`（55 行）：`carrier` 的三种身份（本仓只剩两种——引用等于表里的 `cordis:group` / `cordis:include`，
+"未识别载体"那条分支在上游是抛错、在本仓**不可表达**，属 `C227` 那一类"永远到不了"，不写）、
+`status` 的五态与 `absent` 初值、`entryList(config)` 的组递归、`dormant` 那条"禁用且非容器 ⇒ config 可缺席"、
+`indexTargets`（根树 id 索引，后到覆盖先到，读不到的 id 要 **delete**），最后接
+`ConfigSchemaDocument.Build`。之后 `index.ts`（36 行）与 `--dump-config-schema` 的 CLI 壳（48 行）只剩接线。
