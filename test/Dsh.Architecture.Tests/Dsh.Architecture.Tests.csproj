@@ -61,6 +61,7 @@
     <ProjectReference Include="..\..\src\Dsh.Session.Json\Dsh.Session.Json.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Persistence.Jsonl\Dsh.Session.Persistence.Jsonl.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
   </ItemGroup>
 

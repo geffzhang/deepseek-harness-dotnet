@@ -22,6 +22,7 @@
     <Project Path="src/Dsh.Session.Format.Catalog/Dsh.Session.Format.Catalog.csproj" />
     <Project Path="src/Dsh.Session.Persistence/Dsh.Session.Persistence.csproj" />
     <Project Path="src/Dsh.Session.Json/Dsh.Session.Json.csproj" />
+    <Project Path="src/Dsh.Session.Projection/Dsh.Session.Projection.csproj" />
     <Project Path="src/Dsh.Cmdline/Dsh.Cmdline.csproj" />
     <Project Path="src/Dsh.HomePaths/Dsh.HomePaths.csproj" />
     <Project Path="src/Dsh.Boot.Cmdline/Dsh.Boot.Cmdline.csproj" />

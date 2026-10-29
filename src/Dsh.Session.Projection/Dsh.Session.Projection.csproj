@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    会话投影注册表（上游 `packages/session/session-projection`，739 行 TS / 793 行 spec）。
+
+    **为什么它是独立项目。** 上游它是一个真包 `@deepseek-ai/dsh-session-projection`，
+    依赖 `dsh-session`（`Session` / 事件）与 `cordis`（`Context` / `effect`），而 `dsh-session`
+    对它一无所知——依赖方向只有一条：会话 → 投影，不是反过来。塞进 `Dsh.Session` 会把
+    "日志与持久化"和"派生状态注册表"搅在一起，而后者只被上层（`agent-loop` 的 `inbox` /
+    `runtime-context`、客户端表面）需要。
+
+    **这一片只落"活驱动"半边**（`register` / `onChanged` / `stateOf` / `snapshot` /
+    `cachedSnapshot` / `checkpoint` / `restoreFloor` 与它们背后的 cell 机器）。
+    持久化读阶梯（`viewCheckpoint` / `restore` / `hydrate`）是 B3.1j，理由写在
+    `05-roadmap.md` §170：那三个方法共用一套"行可用性"判定，和上一半的 cell 生命周期
+    是两套不同的状态机，混在一片里变异会互相兜底。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.Projection</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Session.Projection.Tests" />
+  </ItemGroup>
+
+</Project>

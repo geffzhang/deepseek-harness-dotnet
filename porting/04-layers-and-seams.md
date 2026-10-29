@@ -17,6 +17,7 @@
 │              Dsh.Agent.Maf（MAF 接线，唯一出口）               │  ← AIAgent 外壳
 ├──────────────────────────────────────────────────────────────┤
 │ L4 会话层  Dsh.Session / Dsh.Session.Persistence /            │  事件日志、投影、恢复
+│            Dsh.Session.Projection                             │
 │            Dsh.Session.Format（v0→v4）                        │
 ├──────────────────────────────────────────────────────────────┤
 │ L3 AI 层  Dsh.Ai / Dsh.Ai.DeepSeek / Dsh.Ai.Retry /           │  消息词汇、流事件、适配器

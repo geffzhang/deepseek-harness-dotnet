@@ -16034,3 +16034,194 @@ M2 / M9 有另一类风险：把条件改成 `return trimmed;` 会让后面三�
 
 `apps/cli` 只剩 `--dump-config-schema` 的 CLI 壳，等 `C229` 的包加载器与 `collectConfigDumpLayers`。
 再往后是 B3 循环与工具、B3.5 MAF、B5 协议服务。
+
+## §170 `sessionProjections` 活驱动：`Object.is` 的三档、960 个场景，和一个"静默少一条通知"的真 bug（B3.1i）
+
+### 一、切片：B3 第一片的依赖链先把 B2 遗留的 `session-projection` 补上
+
+B3 的候选有五块：`agent-loop`（2,478 行 src / 14,168 行 spec）、`tools`（5,782 行）、`system-prompt`
+（691 ＋ 927 行）、`session-projection`（715 ＋ 793 行）、`inbox` ＋ `runtime-context`（408 ＋ 329 行）。
+先量一遍再看依赖：`inbox` 与 `runtime-context` 都读 `ctx.sessionProjections`，而本仓只有 B2 落的
+session/format/persistence —— **投影注册表这一层还没移植**。于是 B3 的第一片不是"循环"，而是补这一层
+（`B3.1i`）。
+
+`packages/session/session-projection/tests/registry.spec.ts` 有 **29 个 `it`**。本片吃 **22 个**：
+活驱动 10（含 960 场景矩阵）、注册生命周期 6（含 fiber 归属）、快照取舍 4、检查点写侧 2。
+剩 7 条的下落写清楚：**1 条**是 generator effect（`yield` 出来的 disposer 在 composite 里继续活着，
+C# 没有对应形状 ⇒ `B3.1i2`），**6 条**是持久化读阶梯（`restore` / `viewCheckpoint` / `hydrate`
+⇒ `B3.1j`）。`restoreFloor` 属于写侧（决定"读多少"），本片先落。
+
+两个新工程：`src/Dsh.Session.Projection`（`ProjectionUnit.cs` 214 行 ＋ `SessionProjectionRegistry.cs`
+634 行）、`test/Dsh.Session.Projection.Tests`（1,358 行 / **31 条用例**）。测试工程数 34 → **35**。
+
+### 二、`Object.is` 的三档，和数字那一档的两种背书（本片唯一的真 bug）
+
+上游拿 `Object.is` 判两件事：**状态**变没变（决定算不算视图）、**视图**变没变（决定发不发通知）。
+JS 的规则是三档：对象比引用；数字比值，且 `NaN` 等于自己、`+0` **不**等于 `-0`；其余按值。
+本仓状态收窄成 `JsonNode`，三档照抄成：同引用 ⇒ 相等；两个都是 `JsonValueKind.Number` ⇒ 比值；
+其余 ⇒ 不等。
+
+**数字那一档踩了一个只有实测才看得见的坑。** 第一版写：
+
+```
+node is JsonValue value && value.TryGetValue<double>(out var number) ? number : double.NaN
+```
+
+`JsonValue.TryGetValue<T>` 是**精确类型**匹配，不是数值提升。而本仓的 `JsonValue` 至少有两种背书：
+`JsonValue.Create(1L)` 给 `long`、`JsonNode.Parse("1")` 给 `JsonElement`——**两种都读不出来**，
+一律退化成 `NaN`。后果不是报错，是 `Same(1L, 2L)` ⇒ `SameNumber(NaN, NaN)` ⇒ **`true`**：
+两个不同的整数被判成"没变"，于是**静默少一条通知**。
+
+为什么注册表那 26 条用例一条都没抓到：整值单元与矩阵单元的状态都是**对象**，走的是引用那一档；
+整值状态（`CountingUnit`）恰好是个纯宿主单元（没有视图）⇒ 状态变了也不会通知，少不多都看不出来。
+抓它的是新加的 `ProjectionIdentityTests.NumbersCompareByValueAcrossBothBackings`：四条断言里
+"相等"与"不相等"两个方向都要有——只判"相等"时，把数字一律读成 `NaN` 也照样绿（`NaN` 等于 `NaN`）。
+同一条用例里还把 `Create(3L)` 与 `Parse("3")` 交叉成 2×2 矩阵，两种背书与两个方向一起钉住。
+
+修法是把四种背书都读一遍（`double` / `long` / `decimal` / `JsonElement`）。⚠️ `decimal` 与
+`JsonElement` 两支今天在 `src` 里都没有真实用户，但少一支就是"某天某个单元把状态从 `Parse` 里取来、
+于是它的通知开始丢"——这类洞不值得留着赌。
+
+### 三、960 个场景：期望值按同一套规则重算一遍
+
+上游有一条用例把"4 条状态的身份序列 × 每个状态的视图身份序列 × 初始基线已知/未知 × 三段监听器开关"
+枚举成 **960** 个场景，期望值在循环里**按同一套规则重算**再比对。它抓的是"视图缓冲轮转"这一整族错误：
+少轮转一次、多留一格、把"没算"当成"没变"——每一种都只在某些序列上红。
+
+本仓的构造差有两处，都是"状态是 `JsonNode`"逼出来的：
+
+1. 上游用 `Map<state, view>`（对象身份当键）；`JsonNode` 不能当字典键（相等是引用相等、哈希是实现细节）
+   ⇒ 换成两张下标表：`事件下标 → 状态下标`、`状态下标 → 视图身份下标`。
+2. **初始状态必须是另一个节点。** 上游的 `initialState` 不属于那张状态表，于是第一条事件一定算"变了"。
+   本仓第一版让 `Init` 返回 `states[0]`（同一引用）——于是当序列以状态 0 开头时，第一条事件被判成"没变"，
+   随后每一格的"上一格"都是空的。差别在 960 格里有 **404 格**对不上。
+
+`checked == 960` 这一格本身也是判据：枚举生成器写错（少一种受限增长串）时条数先变，而不是让 960 个
+场景悄悄少跑几个、然后"零不一致"通过。
+
+### 四、夹具把"要判的事"抹掉了两次
+
+两条都是同一类错误的两个方向，值得单独记：
+
+1. **`StableViewUnit` 第一版把两条事件都写成"换 token"。** 上游的构造是：`turn/start` 只加 `revision`
+   （`value` 的引用**不变**），`test/mark` 换 `value`（引用**变**）。我照"事件名"随手映射成
+   `StepStartEvent → "step-N"`、`TurnStartEvent → 保留`，正好反了 ⇒ "同引用被压掉"那格的期望值永远对不上。
+   **判据没错，是夹具把要判的那件事本身抹掉了。**
+2. **`BadViewUnit` 第一版 `Apply` 返回同一引用。** 视图只在"状态变了"之后才算，于是那条用例根本走不到
+   `parse`——"通知路径校验不校验"这一格永远是绿的。修成每次真的推进状态之后，才轮到 `parse` 决定红不红。
+
+### 五、`ctx.effect` 的归属：cordis 的"服务按访问上下文重绑"在 C# 里没有对应物
+
+上游的注册是 `this.ctx.effect(...)`，而 `inner.sessionProjections.register(...)` 里的 `this.ctx`
+**是 `inner`**——cordis 的取服务会按"谁在访问"重绑 `this.ctx`。C# 没有这层重绑，于是"注册归哪条 fiber"
+必须由调用方递进来：
+
+```
+public Action Register(ProjectionUnit unit, Context? caller = null)
+public Action OnChanged(ProjectionChangeListener listener, Context? caller = null)
+```
+
+形式与 `SessionStore.Create(Context? caller = null)` 一致。归错 fiber 是**静默**的：键还在、
+客户端继续读到一个本不该存在的值，而单会话用例全绿。判据 `RegistrationsAndListenersFollowTheOwningFiber`
+必须**两件事都判**——卸载 fiber 之后既不通知（监听器 effect 摘掉了）、快照里也没有这个键
+（注册 effect 摘掉了）。只看一件时，另一件写错照样绿。
+
+### 六、两条"本片注定弄不红"的判据（明写，不计入覆盖账）
+
+1. **`AdvanceCell` 里的视图缓冲轮转。** 它的触发条件是"cell 落后于会话"，而活驱动保证每一条已提交事件
+   都过一遍每个已注册单元 ⇒ cell 永远不落后。第一个能让它跑起来的是 `hydrate`（从检查点水位建 cell）
+   ⇒ `B3.1j`。M9 就是这条：**绿**。
+2. **`CachedSnapshot` 的 `asOfSeq` 取最小值。** 要判它得有两个水位不同的 cell，而本片造不出来
+   （同上一条：活驱动让所有 cell 同步）。现有那条用例只有一个已物化的 cell，`min` 与 `max` 给出同一个数。
+
+### 七、`WeakMap<Session, UnitCell>` → `ConditionalWeakTable<Session, UnitCell>`
+
+cell 是"挂在会话对象上的隐藏字段"，不该延长会话的生命。`ConditionalWeakTable` 语义对得上，但 API 少两块：
+**没有 `ContainsKey`、没有索引器**，只有 `TryGetValue` / `Add`。后果是"过一遍所有 cell"这种路径在本仓
+只能按会话查——与上游一致（上游同样只能逐会话 `get`），所以这不是妥协，而是同一个形状。
+
+### 八、变异：25 条，**24 红 / 1 绿**
+
+脚本 `porting/scripts/mutate_session_projection.py`（本片变异改的是 `src/`，与 §169 相反）：
+
+| # | 变异 | 落点 |
+|---|---|---|
+| M1 | 负 `stateVersion` 不拒 | `RejectsANegativeStateVersionAtRegisterTime` |
+| M2 | 版本不符仍共享 | `RefusesToShareAKeyAcrossAStateVersionChange` |
+| M3 | 释放时不减引用计数 | `KeepsTheUnitUntilTheLastRegistrantReleasesIt` ＋ `RegisterDisposer…` |
+| M4 | 归零仍不摘键 | 同上两条 |
+| M5 | 状态没变也算视图 | `UpdatesHostOnly…` ＋ 960 矩阵 |
+| M6 | 没有监听器也算视图 | `DoesNotComputeAViewWhileNoChangeListenerExists` ＋ 2 |
+| M7 | 视图缓冲不轮转 | `PublishesTheFirstObservedView…` ＋ 960 矩阵 |
+| M8 | `Promote` 不清当前格 | `PublishesTheFirstViewAfterAnUnobservedStateChange` ＋ 960 矩阵 |
+| M9 | `AdvanceCell` 不轮转 | **绿**（见第六节） |
+| M10 | 空日志的 `asOfSeq` 不是 -1 | `ServesInitDerivedStateAndAsOfSeqMinusOneForAnEmptyLog` |
+| M11 | 快照不按键子集过滤 | `SnapshotAcceptsAKeySubset…` ＋ `SnapshotMaterialises…` |
+| M12 | 快照不物化全部状态 | `SnapshotMaterialisesEveryStateEvenForUnselectedKeys` |
+| M13 | 检查点给活动引用 | `CheckpointStatesAreDetachedClones` |
+| M14 | 检查点版本写 0 | `CheckpointsEveryUnitWithItsStateVersionAndWatermark` |
+| M15 | `restoreFloor` 不减一 | `RestoreFloorAnchorsOneBelowTheLowestUsableWatermark` |
+| M16 | `restoreFloor` 不看版本 | 同上 |
+| M17 | `ViewCell` 不校验视图 | `FailsLoudWhenAUnitViewViolatesItsOwnSchema` |
+| M18 | 通知路径不校验视图 | `KeepsAnInvalidViewAwayFromTheChangeFeedWithoutLosingTheEvent` |
+| M19 | 数字档退化成引用比较 | `NumbersCompareByValueAcrossBothBackings` ＋ `PositiveAndNegativeZero…` |
+| M20 | `Number` 只认 double 背书 | 同上两条（第二节那个真 bug） |
+| M21 | `±0` 判成相等 | `PositiveAndNegativeZeroAreNotIdentical` |
+| M22 | 未注册的键返回 true | `RegisterDisposer…` 等三条 |
+| M23 | `CachedSnapshot` 缺 cell 时去折历史 | `CachedSnapshotServesOnlyMaterialisedCellsAndOmitsMissingOnes` |
+| M24 | 纯宿主单元也进快照 | `UpdatesHostOnlyUnitsWithoutPublishingThemToWireListeners` |
+| M25 | effect 挂在注册表自己的 fiber 上 | `RegistrationsAndListenersFollowTheOwningFiber` |
+
+四条跑出来才发现要改的（都记在脚本注释里）：
+
+- **M5 的落点与用例名不一致。** 我以为会打 `NotifiesOnChanged…SkipsSameReferenceApplies`，实际没红——
+  因为"无关事件不通知"被**两道独立守卫**各挡一次：状态身份（`changed`）与视图身份（`Same(prev, current)`）。
+  去掉前一道，后一道仍然把通知挡住（`WholeValueUnit` 的视图就是状态本身，同引用）⇒ 这族变异只打得到
+  `UpdatesHostOnly…`（它判的是"无关事件一条通知都没有"）与 960 矩阵。
+- **M12 第一版是绿的。** 单元注册在事件**之前**时，活驱动顺手就把 cell 建好了，"快照物化"这一格不起作用。
+  把第二个单元挪到事件**之后**才红——"注册时机"是这条判据的载重条件，不写在夹具里等于没判。
+- **M24 第一版 INVALID。** `if (registration.Unit.Wire is null) { continue; }` 在 `Snapshot` 与
+  `CachedSnapshot` 里各有一份，片段不唯一 ⇒ 连带前面 `foreach` 那一行与后面 `CellFor` 那一句，才唯一。
+- **M3 / M4 打同两条用例**：一个判"计数减了"、一个判"归零才摘"，是同一枚硬币的两面。这类重叠不算浪费，
+  但覆盖账要按**用例**数，不能按变异条数数（§169 那条教训的延续）。
+
+### 九、一个与上游无关的坑：测试进程输出接管道时偶发不退出
+
+跑第 1 轮 25 条变异时，M2 与 M12 各报 **600 秒 TIMEOUT**（无输出、无汇总行），而它们单独重跑都正常变红。
+顺着查下去发现一件与移植无关、但会毒化每次基线的问题：
+
+- 同一个测试二进制，`out=$(exe … | grep …)` 这种**接管道**的跑法：**30 次里 2 次**整个进程不退出；
+- 改成 `> file 2>&1` 的**文件重定向**：连跑 **60 次**一次也没有。
+
+不是某条用例挂住：加 `-longRunning 5 -diagnostics` 抓到的是一条**正常**用例被报"已跑 9/14/…/55 秒"
+（两次捕获到的用例不同，一次是 `CheckpointsEveryUnitWithItsStateVersionAndWatermark`），
+而那条用例单独跑 20 次全在 0.4 秒内完成。症状是"测试都跑完了、进程不退出"。
+
+处置：两处脚本改成文件重定向——`mutate_session_projection.py` 的 `run()`（原来是
+`capture_output=True`，等价于管道）与 `run-tests-serially.sh`（原来是 `out=$(timeout 900 dotnet test … 2>&1)`）。
+后者的历史记录里有两次"**901 秒**残缺汇总"，症状与这条同形，很可能就是同一个东西。
+**根因未查明**（疑在 xunit v3 的 reporter 写管道那条路径），能确定的只有规避手段。
+
+### 十、验收点
+
+1. `Dsh.Session.Projection` 只被 `Dsh.Cordis` / `Dsh.Schema` / `Dsh.Session` 依赖，AOT ＋ trim 干净；
+2. 活驱动把每条已提交事件过每个已注册单元，cell 惰性建立（晚注册、老会话、hydrate 后首次读三条路）；
+3. `Object.is` 三档逐条判据（同引用 / 数字两种背书 / `±0` / 数字与非数字）；
+4. 变化通知只在**状态变了且有监听器**时算视图，只在**视图引用变了**时发；没监听器时一次都不算；
+5. 注册与订阅归调用方递进来的 fiber，fiber 卸载后键与监听器一起消失；
+6. 快照按 `keys` 取舍但**物化全量**；缓存快照只给已物化的 cell；
+7. 检查点给深拷贝 ＋ `stateVersion` ＋ 水位；`restoreFloor` 锚在最低可用水位、不可用落 0、无单元返回 `null`；
+8. 上面的变异全红（M9 例外，已明写）。
+
+### 十一、差异 `C233`
+
+四处载体差：状态收窄成 `JsonNode`；`TryGetState` 的 `out` 布尔取代 `undefined`；`CachedSnapshot` 用
+`null`；`Object.is` 落在 `ProjectionIdentity.Same`（数字那一档要读得出四种背书）。另附两条：
+`Register`/`OnChanged` 的 `Context? caller`、以及 `WeakMap → ConditionalWeakTable` 的 API 缺口。
+
+### 十二、状态与下一步
+
+B3 第一片落地：上游 29 个 `it` 里 **22 个**。接下来按依赖顺序：`B3.1j` 读阶梯（6 条 `it`：`restore` /
+`viewCheckpoint` / `hydrate`），然后是 `inbox`（244 行 / 278 行 spec）与 `runtime-context`（164 / 51）——
+它们是 `agent-loop` 的两个入参，`agent-loop/index.ts` 本身 929 行，之后才是 `tools`（5,782 行）与
+`system-prompt`（691 行）。B4 那边剩的两条护栏（`T006` / `T009`）仍等 B3.5 与 B5。

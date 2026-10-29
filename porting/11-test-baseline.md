@@ -45,10 +45,20 @@
 | — | — | `Dsh.TestSupport.LeaseHolder`（非测试工程：跨进程 e2e 的持锁夹具，§130） |
 | — | — | `Dsh.TestSupport.ProfileInitRacer`（非测试工程：两进程同时替换同一个 profile 的竞争夹具，§148） |
 | 7 | 0 | `Dsh.TestSupport.SessionSnapshot` |
+| 31 | 0 | `Dsh.Session.Projection.Tests`（§170，B3.1i：`ctx.sessionProjections` 的活驱动半边；**26 条** `[Fact]` ＋ `ProjectionIdentityTests` **5 条**。上游 `registry.spec.ts` 29 个 `it` 里对 **22 个**，另有 6 条自有（`Object.is` 三档 5 条 ＋ 快照物化/通知路径校验/fiber 归属各 1 条）。⚠️ 这一片有两个「注定弄不红」的判据已明写：`AdvanceCell` 的视图缓冲轮转与 `CachedSnapshot` 的 `asOfSeq` 取最小——触发条件是「cell 落后于会话」，而活驱动保证它永远不落后，第一个能让它跑起来的是 `B3.1j` 的 `hydrate`） |
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：34 个测试工程，**4786 通过 / 2 跳过 / 0 失败**（总计 4788）。
+**合计**：35 个测试工程，**4817 通过 / 2 跳过 / 0 失败**（总计 4819）。
+
+记录时间：2026-10-29（第 48 次刷新）。相对第 47 次：**新增一个测试工程** `Dsh.Session.Projection.Tests`（**31 条**，§170 的 B3.1i），其余 34 个工程条数与第 47 次**逐位一致**（`AppBoot` **401 / 0 跳过**、`HomePaths` **26 / 0 跳过**、`AtomicWrite` **32 / 2 跳过**，跳过仍是 2、全部来自 `AtomicWrite`）。合计 4786 ＋ 31 = **4817 通过 / 2 跳过（总计 4819）**。
+
+**这一轮撞了两件事，两件都值得记**：
+
+1. **架构护栏真的抓到了本片**（`Dsh.Architecture.Tests` 报 **2 失败**，其余 25 绿）：`TheGuardSeesExactlyTheSourceProjects` 说"护栏看不见 `Dsh.Session.Projection`（漏了 `ProjectReference`？）"，`OnlyTheAllowedSourceAssembliesUseReflection` 报 `FileNotFoundException: Dsh.Session.Projection.dll`（没有引用 ⇒ 不进输出目录）。补一行 `ProjectReference` 后 **27 条全绿**。**这就是 §169 想要的牙齿**：新加一个 `src` 工程忘了更新护栏，不会静默空扫描，而是当场红。
+2. **`Dsh.Llm.Tests` 又跑满 901 秒、报 79（基线 96）** —— 那个挂住的家族仍在（`C145`），单独重跑 **96 / 219 ms**。所以本轮合计是 **4798（串行原样）− 79 ＋ 96 ＋ 2**（两条被护栏拦下的用例补引用后通过）= **4817**。
+
+**顺带修掉一个与上游无关、但会毒化每次基线的东西**：测试进程的 stdout/stderr **接管道**时偶发不退出——同一个投影测试二进制，`out=$(exe … | grep …)` 这种跑法 **30 次里 2 次**没有汇总行、进程挂住；改成 `> file 2>&1` 之后连跑 **60 次**一次也没有。加 `-longRunning 5 -diagnostics` 抓到的是一条**正常**用例被报"已跑 9/14/…/55 秒"（两次捕获到的用例不同），而它单独跑 20 次都在 0.4 秒内 ⇒ 症状是"测试都跑完了、进程不退出"。`run-tests-serially.sh` 与 `mutate_session_projection.py` 都已改成**文件重定向**。第 47 次那两条"901 秒残缺汇总"与本轮 `Llm` 这一次，症状与这条同形；**根因仍未查明**，但 `Dsh.Cli.Tests` 这次给出了**真实的 70**（历史上串行里只报 9），这是改法有效的第一个证据。
 
 记录时间：2026-10-29（第 47 次刷新）。相对第 46 次：**新增一个测试工程** `Dsh.Architecture.Tests`（27 条，§169 的 B4.24 架构护栏 `T007` ＋ `T008`），其余 33 个工程条数与第 46 次**逐位一致**（`AppBoot` **401 / 0 跳过**、`HomePaths` **26 / 0 跳过** —— 那三条链接用例这一轮都真跑起来了；**跳过仍是 2，全部来自 `AtomicWrite`**（符号链接创建权限与 Windows 上判不了「进程真退出」的探针），与第 46 次同形）。合计 4759 ＋ 27 = **4786 通过 / 2 跳过（总计 4788）**。
 

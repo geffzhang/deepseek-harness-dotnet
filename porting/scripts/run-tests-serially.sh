@@ -10,10 +10,15 @@ dotnet build-server shutdown >/dev/null 2>&1
 for project in test/*/*.csproj; do
   name=$(basename "$(dirname "$project")")
   start=$(date +%s)
-  out=$(timeout 900 dotnet test "$project" --no-build --nologo 2>&1)
+  # ⚠️ 输出落到**文件**，不要用 `out=$(...)` 那种命令替换（那是管道）。
+  # 实测（§170）：同一个测试二进制，stdout/stderr 接管道时 30 次里有 2 次整个进程不退出
+  # （无汇总行、无输出、耗时几百秒），改成文件重定向之后连跑 60 次一次也没有。
+  # 这里以前报过两次"901 秒残缺汇总"，与这个症状同形。
+  raw="$(dirname "$LOG")/dsh-tests-$name.txt"
+  timeout 900 dotnet test "$project" --no-build --nologo > "$raw" 2>&1
   status=$?
   elapsed=$(( $(date +%s) - start ))
-  line=$(printf '%s\n' "$out" | grep -E '^(已通过!|失败!)' | tail -1)
+  line=$(grep -E '^(已通过!|失败!)' "$raw" | tail -1)
   if [ -z "$line" ]; then
     if [ "$status" -eq 124 ]; then
       line="TIMEOUT"
