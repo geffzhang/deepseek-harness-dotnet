@@ -1,0 +1,12 @@
+{
+  "vcs": "git",
+  "commit": "177ddd5dbd63573794ae5b3ee0c30eb990f07a9e",
+  "tree_hash": "1b2d444beaf11eb290bb074cad29447b06084b20",
+  "commit_count": 59,
+  "head_subject": "Refresh bilingual authoring guides and package documentation (#30)",
+  "dirty_files": 0,
+  "file_count": 792,
+  "repo": "E:\\GitHub\\Cordis.NET",
+  "locked_at": "2026-10-29T15:53:13",
+  "note": "实现参考 F：DSH 维护的 cordis 运行时的 C# 移植（gentt1024/Cordis.NET）。它的 upstream.lock.json 锁的是 harness commit 687f282e —— 与本仓 reference-lock.json 同一个基线、同一 vendor/cordis 4.0.4、同一 release 0.2.1-rc.2。工程基线同代：net10.0 / LangVersion 14 / nullable / TreatWarningsAsErrors。"
+}

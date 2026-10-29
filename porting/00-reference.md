@@ -1,4 +1,4 @@
-# 参照物锁定（一源五参考）
+# 参照物锁定（一源六参考）
 
 - 项目：**DeepSeek Harness .NET**
 - 方向：`typescript (Node.js / Cordis)` → `csharp (net10.0 / Microsoft Agent Framework)`
@@ -6,7 +6,7 @@
 - 建立日期：2026-10-23
 - 移植路径：**行为等价重写**（见 `05-roadmap.md` 第 0 节）
 
-## 零、一个行为源，五个实现参考
+## 零、一个行为源，六个实现参考
 
 | 参照物 | 角色 | 有裁决权吗 | 指纹文件 |
 |---|---|---|---|
@@ -16,16 +16,17 @@
 | `SharpClawCode` | **实现参考 C**：同类 C# 编码 Agent 的既成形状、MAF 1.23.0 的实际用法与已踩的坑 | ❌ 只提供旁证 | `reference-lock.sharpclaw.json` |
 | **`Thalos.NET`** | **实现参考 D**：**架构护栏与契约测试怎么写**——分层/反射/依赖规则变成会红的测试，存储实现的可继承契约测试，错误码纪律 | ❌ 只提供验证形式 | `reference-lock.thalos.json` |
 | **`aihappey-agents`** | **实现参考 E**：**HTTP 边界的回放落点**、agent 投影方向、凭据隔离纪律 | ❌ 只提供方法旁证 | `reference-lock.aihappey.json` |
+| **`Cordis.NET`** | **实现参考 F**：**同一份上游 cordis 的第二个 C# 移植**（锁在**同一个** upstream commit `687f282e`）——`Cordis.Core` 的 C# 排布、`Cordis.Clr` 的插件加载形态、`docs/compatibility.md` 的适配线索 | ❌ 只提供写法与线索（两边都可能译错；`Cordis.Composition` ≠ 本仓 `ProfileContext`） | `reference-lock.cordisnet.json` |
 
-**一句话**：**行为只照 dsh；写法与验证方式从五个参考里挑，由本项目自己的工程基线定稿。**
+**一句话**：**行为只照 dsh；写法与验证方式从六个参考里挑，由本项目自己的工程基线定稿。**
 
 > **这句话与上一版的区别，必须记清楚。** 上一版是"行为照 dsh，写法照 OpenClaw.NET，Agent 外壳照 MAF，坑照 SharpClawCode"——那是**分工制**：三个参照物各管一段，各段内它说了算。
 >
-> 现在是**参考制**：五个 C# 项目都只是可选素材，任何一条写法决策的最终依据是**本项目的工程基线**（`Directory.Build.props` + `05-roadmap.md` 技术选型表）与**dsh 的行为要求**。参考项目之间打架时，不再需要"谁赢了"，只需要"哪个更贴合我们的基线"。
+> 现在是**参考制**：六个 C# 项目都只是可选素材，任何一条写法决策的最终依据是**本项目的工程基线**（`Directory.Build.props` + `05-roadmap.md` 技术选型表）与**dsh 的行为要求**。参考项目之间打架时，不再需要"谁赢了"，只需要"哪个更贴合我们的基线"。
 >
 > 这个转变的现实收益：**不再被别人的包版本、工程属性、会话模型、插件模型绑架**。现实代价：**所有基础设施都要自己写一遍**（见第 7 节的连带影响，估算回升 20–27 人日）。
 
-### 五个参考的分工（各自"不重叠的那一份"）
+### 六个参考的分工（各自"不重叠的那一份"）
 
 | 参考 | 唯一能提供的东西 | 明确不提供 |
 |---|---|---|
@@ -34,6 +35,25 @@
 | C `SharpClawCode` | **同版本（1.23.0）的 API 形状活证据** + 七处已踩的坑 | 工程基线（C# 13 / 无 AOT / xunit 2.9.3） |
 | D `Thalos.NET` | **怎么让架构约束不靠自觉**（ArchUnitNET + Roslyn 扫描 + 契约测试基类） | 行为、依赖生态（ZeroAlloc 全家）、TFM（`net8.0;net10.0`） |
 | E `aihappey-agents` | **回放该落在 HTTP/线路层**；一个"方向刚好相反"的校准样本 | 行为、可运行性（**不能独立构建**）、TFM（`net11.0` rc） |
+| F `Cordis.NET` | **同一段 cordis 语义在 C# 里的第二种译法**；`docs/compatibility.md` 里"这段在 C# 里会撞什么"；"把上游原测试拉下来跑"的门禁思路 | 行为裁决权；`app-boot` / `profile-boot` / `apps/cli`（**它不覆盖**）；组合语义（`Cordis.Composition` ≠ 本仓 `ProfileContext`） |
+
+> **F 的加入改变了什么、没改变什么。**
+>
+> 改变：**多了一份"独立第二译本"**。本仓的期望值历来只有两列来源（上游 TS 的字面量、Node 实测），
+> 判据能变红只证明"实现被改坏"，**不证明"实现本来就对"**；F 提供了第三列的候选。
+> 另有一处方法论缺口被它指出来：它用 `scripts/verify.py --dsh … --origin …` **把上游 TS 的原测试拉下来跑**，
+> 而本仓 e2e 目前只有"读代码 + Node 实测"，**没有"跑上游原测试"这一层**。
+>
+> 没改变：**裁决权仍然只属于 dsh**。F 与本仓锁在**同一个** upstream commit `687f282e` 上，
+> 这是罕见的有利条件，但它给的仍然是"另一种译法"——
+> 它自己的 `upstream.lock.json` 就写着 `"purpose": "Pinned behavior baseline; not by itself evidence of conformance"`。
+>
+> ⚠️ **F 不得升级为生产依赖**：`Dsh.Cordis` 已被 **20 个工程、74 个 `.cs` 文件**引用（B1–B4 全建在上面），
+> 换内核等于推倒已完成的批次；而 cordis 只占上游 2,696 行 / 9 个 TS 文件，
+> **它覆盖不到 dsh 的主体**（`packages/` 646,340 行与 `apps/cli`），
+> 本仓 B4 整批（10,360 行）都在它射程之外。
+> **将来若要利用它，唯一可接受的形态是测试侧对拍**（只进 `test/`、只作 `PackageReference`、`src/` 一律不碰），
+> 那是一次**显式决策**，按 MAF 基线那套流程走——见 `12-reference-cordisnet.md` 第九节。
 
 > **D 与 E 的加入改变了什么、没改变什么。**
 >
@@ -60,27 +80,28 @@
 
 ## 二、实现参考指纹
 
-| 项 | `openclaw.net` | `agent-framework/dotnet` | `SharpClawCode` | `Thalos.NET` | `aihappey-agents` |
-|---|---|---|---|---|---|
-| 角色 | 实现参考 A | 实现参考 B | 实现参考 C | 实现参考 D | 实现参考 E |
-| 锁定版本 | `108eb8c321dd29ee7216ce27dd234b7401ab5a74` | `a8e284ca8ce7c2a6b4a4641ef35e131d75a5cda3` | `4ee795ef0b96c361b5b80447da1ccedf4e0789b7` | `89d4bffa4d7c91bb43f17c2c3ca64449368b7d69` | `4263d835e9d4ed7ea1fd3a991176902e7e749b82` |
-| 提交数 / 文件数 | 1,153 / 1,836 | 3,664 / 5,550 | 91 / 953 | 443 / 680 | 248 / 164 |
-| tree hash | 见指纹文件 | `70516d8392dd4d2fc866dc441587c15b6fa6041f` | `21e3b04973f96c7770636100769ce43e1961986c` | `1b81f96dfe706cc061cd3e4df9528cdba9fb55e2` | `8f1c6b72e98e7c95c0adf2dc168e168a85d3ab96` |
-| TFM | `net10.0` | —（库） | 见仓库 | `net8.0;net10.0` | `net11.0`（SDK 11 rc） |
-| `LangVersion` | 14 | —（库） | 13 | 13 | 未指定 |
-| AOT | `TrimMode=link` + `IsAotCompatible` | 库侧不强制 | 未声明 | **未全局声明**（仅 `Sandbox.Host` + 一个 NativeAOT 冒烟项目） | 未声明 |
-| 钉的 MAF 包 | `Microsoft.Agents.AI` **1.10.0** | —（它就是 MAF） | **1.23.0** | **1.25.0**（M.E.AI 10.11.0） | **1.25.0**（M.E.AI 10.11.0） |
-| 测试栈 | xunit.v3 + NSubstitute | — | xunit 2.9.3 + FluentAssertions | xunit 2.9.3 + AwesomeAssertions + NSubstitute 6.2 + **ArchUnitNET** | xunit 2.9.3（无断言库） |
-| 规模 | 见仓库 | 见仓库 | 793 `.cs` / 63,370 行 | **593 `.cs` / 93,172 行** | **119 `.cs` / 23,508 行** |
-| 可构建性 | 可 | 可 | 可 | 可（本机 SDK 需匹配 `10.0.100`+`latestFeature`） | **不可独立构建**（缺 `E:\GitHub\aihappey-ai`） |
-| 许可证 | 见上游 `LICENSE` | MIT | MIT | MIT | 见上游 `LICENSE` |
+| 项 | `openclaw.net` | `agent-framework/dotnet` | `SharpClawCode` | `Thalos.NET` | `aihappey-agents` | **`Cordis.NET`** |
+|---|---|---|---|---|---|---|
+| 角色 | 实现参考 A | 实现参考 B | 实现参考 C | 实现参考 D | 实现参考 E | **实现参考 F** |
+| 锁定版本 | `108eb8c321dd29ee7216ce27dd234b7401ab5a74` | `a8e284ca8ce7c2a6b4a4641ef35e131d75a5cda3` | `4ee795ef0b96c361b5b80447da1ccedf4e0789b7` | `89d4bffa4d7c91bb43f17c2c3ca64449368b7d69` | `4263d835e9d4ed7ea1fd3a991176902e7e749b82` | `177ddd5dbd63573794ae5b3ee0c30eb990f07a9e` |
+| 提交数 / 文件数 | 1,153 / 1,836 | 3,664 / 5,550 | 91 / 953 | 443 / 680 | 248 / 164 | **59 / 792** |
+| tree hash | 见指纹文件 | `70516d8392dd4d2fc866dc441587c15b6fa6041f` | `21e3b04973f96c7770636100769ce43e1961986c` | `1b81f96dfe706cc061cd3e4df9528cdba9fb55e2` | `8f1c6b72e98e7c95c0adf2dc168e168a85d3ab96` | `1b2d444beaf11eb290bb074cad29447b06084b20` |
+| **钉的上游 dsh commit** | — | — | — | — | — | **`687f282e8625c6b8d11ff58211a90524be2e4317`**（**与本仓 `reference-lock.json` 同一 commit**；`vendor/cordis` 4.0.4、release `0.2.1-rc.2`） |
+| TFM | `net10.0` | —（库） | 见仓库 | `net8.0;net10.0` | `net11.0`（SDK 11 rc） | `net10.0`（SDK `10.0.111`，`rollForward: disable`） |
+| `LangVersion` | 14 | —（库） | 13 | 13 | 未指定 | **14.0** |
+| AOT | `TrimMode=link` + `IsAotCompatible` | 库侧不强制 | 未声明 | **未全局声明**（仅 `Sandbox.Host` + 一个 NativeAOT 冒烟项目） | 未声明 | **部分支持**：`Core`/`Composition` 声明 `IsAotCompatible=true`；`Clr` 明确 `IsAotCompatible=false` + `IsTrimmable=false` |
+| 钉的 MAF 包 | `Microsoft.Agents.AI` **1.10.0** | —（它就是 MAF） | **1.23.0** | **1.25.0**（M.E.AI 10.11.0） | **1.25.0**（M.E.AI 10.11.0） | **不适用**（它不依赖 MAF） |
+| 测试栈 | xunit.v3 + NSubstitute | — | xunit 2.9.3 + FluentAssertions | xunit 2.9.3 + AwesomeAssertions + NSubstitute 6.2 + **ArchUnitNET** | xunit 2.9.3（无断言库） | xunit 2.9.3 + xunit.runner.visualstudio |
+| 规模 | 见仓库 | 见仓库 | 793 `.cs` / 63,370 行 | **593 `.cs` / 93,172 行** | **119 `.cs` / 23,508 行** | **343 `.cs` / 92,243 行** |
+| 可构建性 | 可 | 可 | 可 | 可（本机 SDK 需匹配 `10.0.100`+`latestFeature`） | **不可独立构建**（缺 `E:\GitHub\aihappey-ai`） | 可 |
+| 许可证 | 见上游 `LICENSE` | MIT | MIT | MIT | 见上游 `LICENSE` | **MIT** |
 
 ### MAF 基线：`Microsoft.Agents.AI` **1.23.0**（已定，单点锁定）
 
 | 项 | 值 |
 |---|---|
 | 本项目基线 | **1.23.0**，写在根 `Directory.Packages.props`，全仓唯一出处 |
-| 为何是 1.23.0 而不是更新的 1.25.0 | 五个参考里出现了**三个版本**：1.10.0（A）/ 1.23.0（C）/ 1.25.0（D、E）。取 1.23.0 的理由是：① 它是**唯一有"同版本可编译证据 + 同一品类实现"双重支撑**的版本（`SharpClawCode` 直接实现 `AIAgent`）；② D、E 的 1.25.0 都是"产品框架"，**没有任何一个是逐字节等价实现**，它们的用法回答不了"外壳能不能不改写回合语义"这个我们最关心的问题；③ 1.25.0 的两条证据里，E 甚至靠 `NoWarn MAAIW001;MAAI001` 使用实验性 API，不能作为基线依据 |
+| 为何是 1.23.0 而不是更新的 1.25.0 | 六个参考里出现了**三个 MAF 版本**：1.10.0（A）/ 1.23.0（C）/ 1.25.0（D、E）——**F 不依赖 MAF**，不参与这个分歧。取 1.23.0 的理由是：① 它是**唯一有"同版本可编译证据 + 同一品类实现"双重支撑**的版本（`SharpClawCode` 直接实现 `AIAgent`）；② D、E 的 1.25.0 都是"产品框架"，**没有任何一个是逐字节等价实现**，它们的用法回答不了"外壳能不能不改写回合语义"这个我们最关心的问题；③ 1.25.0 的两条证据里，E 甚至靠 `NoWarn MAAIW001;MAAI001` 使用实验性 API，不能作为基线依据 |
 | 1.23.0 的 API 活证据 | `SharpClawCode` 的 `SharpClawFrameworkAgent : AIAgent` + `SharpClawAgentSession : AgentSession`（`base(AgentSessionStateBag)`）——**这是同版本的真实编译产物，比读源码猜签名可靠** |
 | 1.10.0 / 1.25.0 的位置 | 都是**对照**，不构成约束（`N007`）；1.25.0 另记一条版本漂移观察（`N009`） |
 | 升级纪律 | 升级即换基线：改 `Directory.Packages.props` 一处 + 重跑 B3.5 验收表 + 记一行包版本变更。**不写条件编译垫片，不追求多版本兼容** |
@@ -155,7 +176,7 @@
 
 ### 5.2 实现参考提供的范式（可借形状，不可借代码）
 
-落位变更后，这五份参考的资产全部降级为**范式**：它们不在本仓，不能 `ProjectReference`，不能共用类型。
+落位变更后，这六份参考的资产全部降级为**范式**：它们不在本仓，不能 `ProjectReference`，不能共用类型。
 
 | 范式 | 来自 | 借法 | 详见 |
 |---|---|---|---|
@@ -177,10 +198,16 @@
 | **线路级回放** | **E** `aihappey-agents` | 录 provider 原始 `.jsonl` 字节 + 假 `HttpMessageHandler` 喂回，同时断言出站 body 形状 | `10-…` §3.1 |
 | **凭据按请求绑定** | **E** | 共享 `HttpClient` 不可变；凭据/身份逐请求叠加；专门的凭据隔离测试 | `10-…` §3.3 |
 | **能力关闭的形状** | **E** | `Disabled*` 实现（明确拒绝）而非 `null` 或静默降级 | `10-…` §3.4 |
+| **第二译本并排读** | **F** `Cordis.NET` | 同一段 cordis 语义在两种 C# 写法里并排读，找"我漏了哪条分支"——**两边都可能译错 ⇒ 只当线索，不当答案** | `12-reference-cordisnet.md` §3.1 |
+| **C# 适配日志** | **F** | `docs/compatibility.md`（522 行）逐条记着"这段语义在 C# 里会撞什么" | `12-…` §3.3 |
+| **上游原测试当门禁** | **F** | `scripts/verify.py --dsh … --origin …` 把**上游 TS 的原测试**拉下来跑（本仓目前缺这一层） | `12-…` §3.4 |
+| **CLR 插件加载形态** | **F** | `Cordis.Clr` 的"按一张表加载出一个插件"的组织方式（本仓 `C229` 的写法参考，**只借形态**） | `12-…` §3.2 |
 
 > **不借清单**：`ContentBlock`、`RuntimeEvent`、`ProtocolJsonContext` 一律不作共用 DTO。`Protocol` 项目（4,945 行，全仓最大）的字段顺序与枚举字符串名**本身就是线路契约**，借来会静默替换 dsh 的线路形状，且测试全绿。参考 D 的 `ZeroAlloc.*` 家族与 `AwesomeAssertions`、参考 E 的 provider 词汇内部模型与 `net11.0`，同样在不可借之列（各见 `09-…` §4、`10-…` §4）。
+> **参考 F 追加四条**（详见 `12-…` 第四节）：① **不借 `Cordis.NET.*` 的包/项目引用**（`Dsh.slnx` 永不含参考项目名——`T007` 红线）；② **不借 `Cordis.*` 命名空间与类型名**（`Cordis.Core` 与本仓 `Dsh.Cordis` 的 `Fiber`/`Plugin`/`Context` **同名**，混编未必编译失败）；③ **不借 `Cordis.Composition` 的组合语义**（本仓 `ProfileContext` 照的是上游 dsh 的 `profile-boot`，**同名不同事**）；④ **不借 Jint**（`Cordis.NET.JavaScript` 用 Jint 求值配置表达式，本仓走上游 TS 那条路）。
 
-> **五份参考的"可借性"排序**：C（同版本 + 同品类）> A（同工程基线）> D（同验证诉求）> B（契约源）> E（方法旁证）。E 最低不是因为质量，而是因为**它不能独立构建**——任何"它的行为已经验证过"的说法在它身上都不成立。
+> **六份参考的"可借性"排序**：F（同上游 commit + 同基线 + 同品类，**但有域限制**、只覆盖 cordis 内核）≈ C（同版本 + 同品类）> A（同工程基线）> D（同验证诉求）> B（契约源）> E（方法旁证）。E 最低不是因为质量，而是因为**它不能独立构建**——任何"它的行为已经验证过"的说法在它身上都不成立。
+> **F 为什么没排第一**：它的价值集中在 B0（cordis 内核），而 B0 早就做完了；**B1–B4 它基本覆盖不到**（它不覆盖 `app-boot`/`profile-boot`/`apps/cli`）。**排序不是"谁质量高"，是"当前缺口在哪"。**
 
 ## 六、同步策略
 
@@ -194,12 +221,13 @@
 | `SharpClawCode`（参考 C） | 每 **月** | 不影响编译与行为；但它**预告 MAF 版本迁移**（同版本跟进者） | ❌ 参考 |
 | `Thalos.NET`（参考 D） | 每 **月** | 不影响编译与行为；它换 MAF 版本是**第三个版本信号** | ❌ 参考 |
 | `aihappey-agents`（参考 E） | 每 **季** | 不影响编译与行为；且**不可独立构建**，漂移几乎没有可执行含义 | ❌ 参考（最低优先级） |
+| `Cordis.NET`（参考 F） | 每 **月** | 不影响编译与行为；它跟的是**同一个上游 commit**，所以"上游动了 ⇒ 它动"是最省心的跟进方式。⚠️ **它一旦与本仓 `reference-lock.json` 分叉，它的参考价值就要降级**（变成"另一个版本的 cordis 的 C# 译法"） | ❌ 参考 |
 
-- [x] dsh 每周、MAF 每周（只为判断基线是否该动）、参考 A/C/D 每月、参考 E 每季
-- [x] 每次动工前跑**六个** `check`，但只有第一个是停工门槛
-- [x] 每个批次收尾时，记录本批次对齐的六个 commit
+- [x] dsh 每周、MAF 每周（只为判断基线是否该动）、参考 A/C/D/F 每月、参考 E 每季
+- [x] 每次动工前跑**七个** `check`，但只有第一个是停工门槛
+- [x] 每个批次收尾时，记录本批次对齐的七个 commit
 
-> **落位变更之后，纪律反而更简单**：只有一条真正的门槛——**dsh 漂移就决策**。其余五个的漂移只是"参考书出新版了"，读不读看需要。
+> **落位变更之后，纪律反而更简单**：只有一条真正的门槛——**dsh 漂移就决策**。其余六个的漂移只是"参考书出新版了"，读不读看需要。
 
 ### 漂移处置规程（漂移不等于立即跟进）
 
@@ -208,7 +236,7 @@
    - **dsh 协议面**（事件名、持久化 schema、wire 字段、JSON-RPC 方法）→ **必须跟进**；
    - **dsh 实现内部** → 记入观察，批次边界再跟进；
    - **参考项目漂移** → 默认忽略；只有当我们正卡在某处、需要新素材时才读；
-3. 明确"本次跟进到哪个 commit"（六份参照物分别记），写成一行漂移记录；
+3. 明确"本次跟进到哪个 commit"（七份参照物分别记），写成一行漂移记录；
 4. 列出受影响的语义范围（事件类型 / schema digest / 接缝签名 / MAF 契约）；
 5. 逐项回审已写实现，**统一混用之处**——半旧半新的代码比全旧更危险。
 
@@ -250,6 +278,9 @@
 | **D 的 `SessionStoreChatHistoryProvider.cs`** | MAF 历史提供者接管法是否有新陷阱（`ThrowOnChatHistoryProviderConflict` 一类） |
 | **D/E 的 `Directory.Packages.props` / `AiAgents.Core.csproj`** | MAF **1.25.0** 的第三个与第四个消费信号；若两者都回退或重写，说明 1.25 线有问题 |
 | **E 的 `Fixtures/*/raw/*.jsonl`** | 新 provider / 新 reasoning 表达出现在流里的形状（提示，非语料） |
+| **F 的 `upstream.lock.json`** | 它的 harness commit 是否还与本仓 `reference-lock.json` **同一个**（分叉 ⇒ F 的参考价值降级） |
+| **F 的 `docs/compatibility.md`** | 新增的"这段语义在 C# 里会撞什么"条目（**线索，不是结论**） |
+| **F 的 `scripts/verify.py` / `reference/`** | 它的"跑上游原测试"门禁形态是否演化（本仓 e2e 缺这一层，是可借鉴方向） |
 
 ## 七、决策与漂移记录
 
@@ -265,6 +296,7 @@
 | **2026-10-23** | **参考数量** | 四个（一源三参考） | **六个（一源五参考）** | 同步频率、动工前 `check` 数（4→6）、验收的对照审计 | 新增 D `Thalos.NET` @`89d4bffa`、E `aihappey-agents` @`4263d835`；见下 |
 | **2026-10-23** | **架构纪律的落实方式** | `grep` 手工清单 + 自觉 | **`tests/Dsh.Architecture.Tests` 里会红的规则**（借 D） | `04-…` 自查项、`06-…` 引用约束表、`README.md` 动工前必做、`T` 批工作量 | 见下 |
 | **2026-10-23** | **线路形状测试的回放落点** | 起 `llm-mock-server` 进程 | **可并用：录制 `.jsonl` + 假 `HttpMessageHandler`**（借 E） | `WireShape.*.Tests`、T 批退出判据 | 见下 |
+| **2026-10-29** | **参考数量** | 六个（一源五参考） | **七个（一源六参考）** | 同步频率、动工前 `check` 数（6→7）、`T007` 独立性扫描名单、`Dsh.slnx` 红线 | 新增 F `Cordis.NET` @`177ddd5d`（**与本仓同一 upstream commit `687f282e`**）；见 `12-reference-cordisnet.md`。⚠️ **F 登记为"读本"，不登记为依赖**：它不覆盖 `app-boot`/`profile-boot`/`apps/cli`，且 `Dsh.Cordis` 已被 20 个工程、74 个 `.cs` 文件引用 ⇒ **不得升级为生产依赖**；将来唯一可接受的形态是**测试侧对拍**（只进 `test/`），那是一次显式决策 |
 
 ### 落位变更的连带影响（逐条认账）
 
@@ -315,7 +347,7 @@
 
 ## 八、纪律
 
-> **每次动工前先跑四个 `check`。只有 dsh 漂移需要停工决策。**
+> **每次动工前先跑七个 `check`。只有 dsh 漂移需要停工决策。**
 
 ```bash
 python <skill>/scripts/reference_lock.py check \
@@ -333,6 +365,18 @@ python <skill>/scripts/reference_lock.py check \
 python <skill>/scripts/reference_lock.py check \
   --repo "E:/GitHub/SharpClawCode" \
   --dest porting/reference-lock.sharpclaw.json
+
+python <skill>/scripts/reference_lock.py check \
+  --repo "E:/GitHub/Thalos.NET" \
+  --dest porting/reference-lock.thalos.json
+
+python <skill>/scripts/reference_lock.py check \
+  --repo "E:/GitHub/aihappey-agents" \
+  --dest porting/reference-lock.aihappey.json
+
+python <skill>/scripts/reference_lock.py check \
+  --repo "E:/GitHub/Cordis.NET" \
+  --dest porting/reference-lock.cordisnet.json
 ```
 
 `check` 失败时不要 `lock --force` 覆盖——那是把事故写成了基线。

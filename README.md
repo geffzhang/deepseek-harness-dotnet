@@ -1,10 +1,10 @@
 # DeepSeek Harness .NET
 
-把 [`deepseek-harness`](https://github.com/deepseek-ai/deepseek-harness)（`dsh`，TypeScript / Node.js）**行为等价地**重写为 C# / .NET 10，落位在**本仓**（`E:\GitHub\deepseek-harness-dotnet`，自建 `Dsh.slnx`）。Agent 外壳由 [`Microsoft Agent Framework`](https://github.com/microsoft/agent-framework) 承担（基线 `Microsoft.Agents.AI` **1.23.0**）；[`openclaw.net`](https://github.com/clawdotnet/openclaw.net)、[`SharpClawCode`](https://github.com/clawdotnet/SharpClawCode)、[`Thalos.NET`](https://github.com/MarcelRoozekrans/Thalos.NET)、`aihappey-agents` 是**实现参考**，一律不进依赖图。
+把 [`deepseek-harness`](https://github.com/deepseek-ai/deepseek-harness)（`dsh`，TypeScript / Node.js）**行为等价地**重写为 C# / .NET 10，落位在**本仓**（`E:\GitHub\deepseek-harness-dotnet`，自建 `Dsh.slnx`）。Agent 外壳由 [`Microsoft Agent Framework`](https://github.com/microsoft/agent-framework) 承担（基线 `Microsoft.Agents.AI` **1.23.0**）；[`openclaw.net`](https://github.com/clawdotnet/openclaw.net)、[`SharpClawCode`](https://github.com/clawdotnet/SharpClawCode)、[`Thalos.NET`](https://github.com/MarcelRoozekrans/Thalos.NET)、`aihappey-agents`、[`Cordis.NET`](https://github.com/gentt1024/Cordis.NET) 是**实现参考**，一律不进依赖图。
 
-> 当前状态：**方案与台账阶段，尚无实现代码。** 本仓只包含 `porting/`（三本账、分层接缝设计、分批路线图）与 `corpus/`（差分语料目录）。
+> 当前状态：**B0–B4 实施中**（B4.23g `util.inspect` 子集已交付）。本仓含 `src/`（**32 个工程 / 295 个 `.cs` / 75,053 行**）、`test/`（**37 个工程 / 332 个 `.cs` / 79,521 行**）、`porting/`（五本账）与 `corpus/`（差分语料目录）。实测 **4,742 通过 / 5 跳过 / 0 失败（4,747）**。
 
-## 一源五参考
+## 一源六参考
 
 | 参照物 | 角色 | 锁定的 commit | 冲突时谁说了算 |
 |---|---|---|---|
@@ -14,12 +14,13 @@
 | `SharpClawCode` | **实现参考 C**：同品类同语言同版本已成型的写法与已踩的坑 | `4ee795ef` | **不算**——只作旁证，不作依据 |
 | `Thalos.NET` | **实现参考 D**：**架构护栏与契约测试怎么写**（分层/反射规则变成会红的测试） | `89d4bffa` | 只在"怎么验证"上说了算 |
 | `aihappey-agents` | **实现参考 E**：线路级回放落点、agent 投影方向、凭据隔离 | `4263d835` | 只在"验证落在哪一层"上说了算 |
+| `Cordis.NET` | **实现参考 F**：**同一份上游 cordis 的第二个 C# 移植**（**锁在同一个 upstream commit `687f282e`**）——第二译本、C# 适配线索、"跑上游原测试"的门禁思路 | `177ddd5d` | **不算**——只作线索，没有裁决权（`N014`） |
 
-一句话：**行为只照 dsh；写法与验证方式从五个参考里挑，由本项目自己的工程基线定稿。**
+一句话：**行为只照 dsh；写法与验证方式从六个参考里挑，由本项目自己的工程基线定稿。**
 
-> 五个 C# 参考互相打架时，不需要判断"谁赢"，只需判断"哪个更贴合本项目基线"——这是参考制与分工制的根本差别：**参考制下没有权威，只有候选。**
+> 六个 C# 参考互相打架时，不需要判断"谁赢"，只需判断"哪个更贴合本项目基线"——这是参考制与分工制的根本差别：**参考制下没有权威，只有候选。**
 
-**五个参考各提供"不重叠的那一份"：**
+**六个参考各提供"不重叠的那一份"：**
 
 | 参考 | 唯一能提供的 | 明确不提供 |
 |---|---|---|
@@ -28,25 +29,29 @@
 | C `SharpClawCode` | **同版本（1.23.0）的 API 形状活证据** + 七处已踩的坑 | 工程基线（C# 13 / 无 AOT / xunit 2.9.3） |
 | D `Thalos.NET` | **让架构约束不靠自觉**（ArchUnitNET + Roslyn 扫描 + 契约测试基类） | 行为、依赖生态（ZeroAlloc 全家）、TFM |
 | E `aihappey-agents` | **回放该落在 HTTP/线路层**；一个方向刚好相反的校准样本 | 行为、**可运行性（不能独立构建）**、TFM（`net11.0` rc） |
+| F `Cordis.NET` | **同一段 cordis 语义在 C# 里的第二种译法**；"这段在 C# 里会撞什么"的适配日志；**把上游 TS 原测试拉下来跑**的门禁思路 | 行为裁决权；`app-boot`/`profile-boot`/`apps/cli`（**它不覆盖**）；`Cordis.Composition` ≠ 本仓 `ProfileContext` |
 
 - 与 OpenClaw.NET 的**三个语义冲突已随落位变更退役**（会话模型、插件模型、配置映射），五个取舍仍在 → `porting/06-target-reference.md`
 - 与 MAF 的**六条决策 D1–D6** 与六条差异 → `porting/07-agent-runtime-maf.md`
 - 与 SharpClawCode 的**七处"看起来能复用、其实不能"** → `porting/08-peer-implementation-sharpclaw.md`
 - 与 Thalos.NET 的**七处不能借** + 会话权威第三种解法 → `porting/09-reference-thalos.md`
 - 与 aihappey-agents 的**五处不能借** + 两级回放 → `porting/10-reference-aihappey.md`
+- 与 Cordis.NET 的**三借三不借** + 引入形态决策（读本 / 生产依赖 / 测试侧对拍） → `porting/12-reference-cordisnet.md`
 
 > **四个必须知道的判断**
 >
 > 1. **MAF 基线自己定，不是跟宿主。** 上一版跟 `openclaw.net` 的 **1.10.0**；现在落位自建，基线改为 **1.23.0**（与同族的 `SharpClawCode` 一致）。好处是可以用同版本仓库当活证据；代价是**失去了"有一个已经跑着的宿主当锚"**，所以签名判断必须交叉验证（包内 XML → `SharpClawCode` 调用点 → 仓库 `main`）。
-> 2. **基线唯一，且不追最新**（`N007` / `N009`）。五个参考里出现了**三个 MAF 版本**：1.10.0（A）/ 1.23.0（C）/ **1.25.0（D、E）**。本仓仍取 1.23.0——因为它是**唯一有"同版本可编译证据 + 同品类实现"双重支撑**的版本，而 D、E 都是产品框架、都不做逐字节等价。1.25.0 只作漂移观察点。
-> 3. **五个 C# 参考都不进依赖图。** 不引项目、不引包、不共用 DTO。`Dsh.slnx` 里出现任何 `OpenClaw.*` / `SharpClaw.*` / `Thalos.*` / `AgentHappey.*` 引用即为违规（`04-layers-and-seams.md` 自查项）。
-> 4. **D 与 E 提供的是"怎么验证"，不是"验证什么"。** 它们加进来让 6 条纪律从"文档约束"变成"会红的测试"（架构分层、反射收敛、事件映射完备、独立性扫描、存储契约、线路级回放），**但没有提供任何一条行为决策**。若哪天它们开始影响"dsh 应该输出什么"，就是参考制失控的信号。
+> 2. **基线唯一，且不追最新**（`N007` / `N009`）。六个参考里出现了**三个 MAF 版本**：1.10.0（A）/ 1.23.0（C）/ **1.25.0（D、E）**——**F 不依赖 MAF**，不参与这个分歧。本仓仍取 1.23.0——因为它是**唯一有"同版本可编译证据 + 同品类实现"双重支撑**的版本，而 D、E 都是产品框架、都不做逐字节等价。1.25.0 只作漂移观察点。
+> 3. **六个 C# 参考都不进依赖图。** 不引项目、不引包、不共用 DTO。`Dsh.slnx` 里出现任何 `OpenClaw.*` / `SharpClaw.*` / `Thalos.*` / `AgentHappey.*` / `Cordis.NET.*` / `Cordis.` 引用即为违规（`04-layers-and-seams.md` 自查项）。
+> 4. **D、E、F 提供的是"怎么验证"，不是"验证什么"。** 它们加进来让 6 条纪律从"文档约束"变成"会红的测试"（架构分层、反射收敛、事件映射完备、独立性扫描、存储契约、线路级回放），**但没有提供任何一条行为决策**。若哪天它们开始影响"dsh 应该输出什么"，就是参考制失控的信号。
 
-> **五个 C# 参考都是读本，不是依赖。** 它们不引项目、不引包、不共用 DTO，`Dsh.slnx` 里出现任何一个即为违规。
+> **六个 C# 参考都是读本，不是依赖。** 它们不引项目、不引包、不共用 DTO，`Dsh.slnx` 里出现任何一个即为违规。
 >
 > 其中 `SharpClawCode` 最危险：它与我们同品类、同语言、几乎同量级（63,370 行 vs 脊柱 65,606 行），因此最容易诱发"直接拿来用"。但它的目标是"够用的编码 Agent"，我们的是"可被逐字节验证的协议实现"——它的每一处务实简化，在我们的验收标准下都是一条差异。**而且它与我们的工程基线冲突**（C# 13 / 无 AOT 声明 / xunit 2.9.3）。
 >
 > `Thalos.NET` 与 `aihappey-agents` 的危险方向相反：它们会让你**以为验证方式可以随便换**。前者的 `ZeroAlloc` 全家与 `net8.0;net10.0`、后者的 `net11.0` rc 与 provider 词汇内部模型，都不能进本仓。
+>
+> `Cordis.NET` 的危险方向又是一种：**它锁在与我们同一个 upstream commit 上**，看起来像"同题的答案"，而且 `Cordis.NET.Core` 已经在 nuget.org 上发布（`0.2.1-alpha.1`），技术上可以直接引。但它**不覆盖** `app-boot`/`profile-boot`/`apps/cli`（本仓 B4 整批都在它射程外），而 `Dsh.Cordis` 已被本仓 **20 个工程、74 个 `.cs` 文件**引用——换内核等于推倒已完成的批次。更要紧的是：引依赖会把期望值的来源从"上游 TS"换成"另一个人的翻译"，**"行为等价于 dsh"就被偷换成"行为等价于 Cordis.NET"**。⇒ 登记为只作读本；将来唯一可接受的形态是**测试侧对拍**（`N014`）。
 
 ## 为什么是"行为等价重写"
 
@@ -65,11 +70,11 @@
 
 ```
 porting/
-├── 00-reference.md                一源五参考 + 规模指纹 + 决策漂移记录 + 同步策略
+├── 00-reference.md                一源六参考 + 规模指纹 + 决策漂移记录 + 同步策略
 ├── 01-baseline.md                 行为基线账（四类证据的施工图）
 ├── 02-differences.md              差异登记账（由 differences.jsonl 渲染）
-├── differences.jsonl              差异机器可读源（64 条，lint 通过）
-├── 03-acceptance.md               验收账（体检报告模板 + 五参考对照审计 + 未闭合风险）
+├── differences.jsonl              差异机器可读源（264 条，lint 通过）
+├── 03-acceptance.md               验收账（体检报告模板 + 六参考对照审计 + 未闭合风险）
 ├── 04-layers-and-seams.md         分层、12 个接缝、Cordis→C# 映射、架构护栏
 ├── 05-roadmap.md                  批次表（含 B3.5）、对照锚点、技术选型、工作量估算
 ├── 06-target-reference.md         实现参考 A（OpenClaw.NET）：可借的形状、三个退役冲突、五个取舍
@@ -77,12 +82,14 @@ porting/
 ├── 08-peer-implementation-sharpclaw.md  参考 C：可借的十种形状、不可借的七处
 ├── 09-reference-thalos.md         参考 D：架构护栏、契约测试、错误码纪律、会话权威第三解
 ├── 10-reference-aihappey.md       参考 E：HTTP 边界回放、投影方向、凭据隔离
+├── 12-reference-cordisnet.md      参考 F：cordis 内核的第二译本、C# 适配线索、引入形态决策
 ├── reference-lock.json            行为源指纹
 ├── reference-lock.openclaw.json   参考 A 指纹
 ├── reference-lock.agentframework.json  参考 B 指纹
 ├── reference-lock.sharpclaw.json  参考 C 指纹
 ├── reference-lock.thalos.json     参考 D 指纹
 ├── reference-lock.aihappey.json   参考 E 指纹
+├── reference-lock.cordisnet.json 参考 F 指纹
 └── scripts/count-scale.py         规模指纹复算
 corpus/                            差分语料（13 条已规划，0 条已录）
 ```
@@ -92,7 +99,7 @@ corpus/                            差分语料（13 条已规划，0 条已录�
 1. **要判断这个项目值不值得做** → `porting/05-roadmap.md` 第 0、1 节（路径选择与范围三档）
 2. **要知道代码往哪写** → `porting/05-roadmap.md` 第 3 节（`Dsh.slnx` 布局）+ `porting/04-layers-and-seams.md`
 3. **要知道 Agent 怎么挂到 MAF 上** → `porting/07-agent-runtime-maf.md`
-4. **要知道五个参考各借什么、不借什么** → `porting/06-…` 第二节、`08-…` 第四节、`09-…` 第四节、`10-…` 第四节
+4. **要知道六个参考各借什么、不借什么** → `porting/06-…` 第二节、`08-…` 第四节、`09-…` 第四节、`10-…` 第四节、`12-…` 第四、六节
 5. **要接手写代码** → `porting/04-layers-and-seams.md`（分层与接缝）、`porting/05-roadmap.md` 第 2 节（批次退出判据 + 对照锚点）
 6. **要验收** → `porting/03-acceptance.md`
 7. **要知道哪些地方"看起来一样其实不一样"** → `porting/02-differences.md`
@@ -101,7 +108,7 @@ corpus/                            差分语料（13 条已规划，0 条已录�
 ## 动工前必做
 
 ```bash
-# 1. 六个参照物是否漂移（只有第一个是停工门槛，其余五个只影响"借的形状/验证方式是否还成立"）
+# 1. 七个参照物是否漂移（只有第一个是停工门槛，其余六个只影响"借的形状/验证方式是否还成立"）
 python <skill>/scripts/reference_lock.py check \
   --repo "E:/GitHub/deepseek-harness" --dest porting/reference-lock.json
 python <skill>/scripts/reference_lock.py check \
@@ -114,6 +121,8 @@ python <skill>/scripts/reference_lock.py check \
   --repo "E:/GitHub/Thalos.NET" --dest porting/reference-lock.thalos.json
 python <skill>/scripts/reference_lock.py check \
   --repo "E:/GitHub/aihappey-agents" --dest porting/reference-lock.aihappey.json
+python <skill>/scripts/reference_lock.py check \
+  --repo "E:/GitHub/Cordis.NET" --dest porting/reference-lock.cordisnet.json
 
 # 2. 差异台账是否合规
 python <skill>/scripts/diff_register.py lint --dir porting
@@ -123,7 +132,7 @@ python porting/scripts/count-scale.py --repo "E:/GitHub/deepseek-harness"
 
 # 4. 参考制的执法检查 —— T 批之后由 tests/Dsh.Architecture.Tests 接替（T006–T008）
 #    在架构测试就位之前，先手工跑这两条
-grep -r "OpenClaw\.\|SharpClaw\.\|Thalos\.\|AgentHappey" Dsh.slnx src/*/*.csproj   # 应为空
+grep -r "OpenClaw\.\|SharpClaw\.\|Thalos\.\|AgentHappey\|Cordis\." Dsh.slnx src/*/*.csproj   # 应为空
 grep -rl "Microsoft.Agents.AI" src/                                               # 只应命中 Dsh.Agent.Maf
 ```
 
@@ -131,7 +140,7 @@ grep -rl "Microsoft.Agents.AI" src/                                             
 
 - 脊柱（B0–B5）+ 测试基建 = **65,606 行**，占行为源全仓 **10.2%** —— 这是本项目的实际范围
 - UI（React + Electron）**168,434 行不移植**（本仓不做 UI，这是范围声明）
-- 落位方式：本仓自建 `Dsh.slnx`，**17 个 `src` 项目全部自己写**
+- 落位方式：本仓自建 `Dsh.slnx`，**32 个 `src` 项目全部自己写**（`src/` 295 个 `.cs` / 75,053 行；`test/` 37 个工程 / 332 个 `.cs` / 79,521 行）
 - T 批**自建**场景框架 + 回放 + 归一化，**12–18 人日**（不是复用红利，是从零写）
 - MAF 外壳单列 **B3.5**，**8–12 人日**（接线成本）
 - 自建 `DshToolExecutor`（审批/策略/审计）并入 B3，B3 升至 **28–36 人日**
@@ -141,4 +150,4 @@ grep -rl "Microsoft.Agents.AI" src/                                             
 
 ## 许可证
 
-六份参照物均为 MIT（`aihappey-agents` 的许可见其上游 `LICENSE`）。本项目为行为兼容重写，不复制上游源码，但协议、事件名与持久化格式源自 `dsh`，工程基线属性组合参考 `openclaw.net`，Agent 外壳契约来自 MAF，架构护栏与契约测试形式参考 `Thalos.NET`，线路回放落点参考 `aihappey-agents`，须保留 MIT 声明与来源说明（见 `porting/03-acceptance.md` 未闭合风险）。五个 C# 参考项目只作设计参考，不复制其代码。
+七份参照物均为 MIT（`aihappey-agents` 的许可见其上游 `LICENSE`）。本项目为行为兼容重写，不复制上游源码，但协议、事件名与持久化格式源自 `dsh`，工程基线属性组合参考 `openclaw.net`，Agent 外壳契约来自 MAF，架构护栏与契约测试形式参考 `Thalos.NET`，线路回放落点参考 `aihappey-agents`，cordis 内核的第二译本与 C# 适配线索参考 `Cordis.NET`，须保留 MIT 声明与来源说明（见 `porting/03-acceptance.md` 未闭合风险）。六个 C# 参考项目只作设计参考，不复制其代码。

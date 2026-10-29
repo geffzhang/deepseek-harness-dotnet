@@ -21,9 +21,9 @@
 
 上游测试文件总量：**2,004**（`packages/` + `apps/`，含 `.e2e.ts`）；全仓 2,155。脊柱批次（B0–B5）覆盖其中 **310** 个，测试基建（T）另有 **12** 个。
 
-### 1.0 T 测试基建 —— 自建，只在形状上参照五个参考
+### 1.0 T 测试基建 —— 自建，只在形状上参照六个参考
 
-落位变更后，`Dsh.TestSupport` 是**本仓自建**项目，不进 `OpenClaw.Net.slnx`、不引 `OpenClaw.Testing`、不引 `SharpClaw.*` / `Thalos.*` / `AgentHappey.*`。五个参考项目在这里**只提供形状**，不提供代码、不提供依赖。
+落位变更后，`Dsh.TestSupport` 是**本仓自建**项目，不进 `OpenClaw.Net.slnx`、不引 `OpenClaw.Testing`、不引 `SharpClaw.*` / `Thalos.*` / `AgentHappey.*` / `Cordis.NET.*`。六个参考项目在这里**只提供形状**，不提供代码、不提供依赖。
 
 | 上游资产 | 参考在本仓对应物上的投影 | 本仓做法 | 说明 |
 |---|---|---|---|
@@ -31,7 +31,7 @@
 | 模型流回放 | OpenClaw `TrajectoryReplay : IChatClient`（含 `_diverged` 偏离检测） | **自建** | 形状借它：一个 `IChatClient` 假后端 + 偏离即报。实现要按 dsh 的 chunk 语义重写 |
 | 回放 fixture | OpenClaw `TrajectoryReplayFixture`（schema v1：`Prompt` + `Responses[].ToolCalls[]`） | **自建** | 与 dsh 会话 JSONL **不同格式**；`DshSessionFixtureImporter` 是本仓自己的类型 |
 | 回放导入器边界校验 | OpenClaw `TrajectoryReplayImporter.cs`（大小/条数上限、脱敏管道） | **自建，借范式** | 照它的上限策略与脱敏顺序写 dsh 版 |
-| 归一化规则 | 上游 `session-snapshot` 的 `normalizeSessionLog` / `normalizeStdout` / `scrubModelRequestBulk` | **自建，逐条移植** | 五个参考**都没有等价物**；这是 T 批真正的工作量 |
+| 归一化规则 | 上游 `session-snapshot` 的 `normalizeSessionLog` / `normalizeStdout` / `scrubModelRequestBulk` | **自建，逐条移植** | 六个参考**都没有等价物**；这是 T 批真正的工作量 |
 | 场景/判定/报告三段切分 | SharpClawCode `ScenarioOracleFactory` 与 `ScenarioGateEvaluator` 分离 | **自建，借切法** | 它把"场景是数据、判定是插件、报告是产物"切得比 OpenClaw 更清楚 |
 | **可继承的契约测试基类** | Thalos.NET `src/Thalos.NET.Testing/*ContractTests.cs`（6 个抽象基类 + `FakeTimeProvider` 注入 + "转换恰好一次"） | **自建，借形式** | 用在"三个存储后端必须满足同一套会话日志契约"上（`C033`）；**不借**它的 `SessionState` 状态机 |
 | **架构护栏项目** | Thalos.NET `tests/Thalos.NET.Tests.Architecture/*`（ArchUnitNET + Roslyn 扫描，含"空扫描通过"自检） | **自建，借形式** | `tests/Dsh.Architecture.Tests`：分层依赖、反射收敛、独立性扫描、事件映射完备（`T006`–`T008`、`C034`） |

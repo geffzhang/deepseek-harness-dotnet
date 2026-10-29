@@ -93,7 +93,7 @@ S1–S9 关住的是"外部世界的变化"（供应商、存储、传输、沙�
 | S1 | LLM 调用入口 | L3 `ILlmAdapter` | 调哪家、密钥从哪来、用哪个 SDK、HTTP 还是回放 | ✅ 自建 `ReplayLlmAdapter` | **自建**；回放适配器参照 A 的 `TrajectoryReplay : IChatClient` 思路自写 |
 | S2 | 会话存储 | L4 `ISessionStore` | 内存 / JSONL / 只读 SQLite 缓存 / 远端日志 | ✅ 内存实现 | **自建**；只有一套会话模型，单写者纪律升级为全局规则（`S003`） |
 | S3 | 传输 | L6 `ITransport` | stdio / HTTP / 进程内 | ✅ 进程内 | 新增 |
-| S4 | 脚本引擎（PTC） | L5 `IScriptEngine` | 用哪个 JS 引擎、要不要沙箱 | ✅ 假引擎 | **自建**（五份参考里 C 与 D 都有沙箱概念，但都是"在容器里跑代码"，不是 dsh 的 PTC 语义；只借"沙箱是独立层"这个判断） |
+| S4 | 脚本引擎（PTC） | L5 `IScriptEngine` | 用哪个 JS 引擎、要不要沙箱 | ✅ 假引擎 | **自建**（六份参考里 C 与 D 都有沙箱概念，但都是"在容器里跑代码"，不是 dsh 的 PTC 语义；只借"沙箱是独立层"这个判断。⚠️ 参考 F 用 **Jint** 求值配置表达式，**不借**——本仓走上游 TS 那条路） |
 | S5 | 权限与沙箱策略 | L5 `IApprovalPolicy` / `ISandboxPolicy` | 自动批准 / 人工确认 / 只读模式 | ✅ 脚本化策略 | **自建**；借 C 的"策略判定与人工确认分离"结构。审批事件是 dsh 行为契约（`C024`） |
 | S6 | 遥测 | 全局 `ITelemetrySink` | OTel / 云厂商 / 自研 / 丢弃 | ✅ 内存 sink | **自建** `ITelemetrySink`；OTel 作为可选后端，不绑死 |
 | S7 | 环境 | L1 `IEnvironment` | 时钟、随机数、文件系统、环境变量、进程启动 | ✅ 假时钟/假文件系统 | **自建**薄抽象（`Dsh.Infra`）；原先指望宿主提供，现在自己拥有 |
@@ -330,7 +330,7 @@ public interface IPluginHandle : IAsyncDisposable
 | 1 | 每一层的"不该知道什么"写得出来（第一节表格） | 🟨 | 人读；但每一行都要能翻译成第 3、4 条的机器规则 |
 | 2 | 每个接缝都能替换成无凭据的脚本化实现（S1–S9、S11–S12 全部标注 ✅；S10 已退役） | 🟨 | 人读 + 回放测试证伪 |
 | 3 | `Microsoft.Agents.AI` 只被 `Dsh.Agent.Maf` 引用（L2–L4 程序集不出现 `AIAgent`） | ⬜ `T006` | ArchUnitNET：`Types().That().Are(L2toL4).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching("^Microsoft\\.Agents\\.AI(\\.|$)")` |
-| 4 | `OpenClaw.*` / `SharpClaw.*` / `Thalos.*` / `AgentHappey.*` 不出现在 `Dsh.slnx` 的任何引用里（五个参考都是读本，不是依赖） | ⬜ `T007` | Roslyn + `XDocument` 全仓扫描；**区分"引用"与"提及"**（文档里提到名字不算违规）；断言扫描到的文件数 > 0 |
+| 4 | `OpenClaw.*` / `SharpClaw.*` / `Thalos.*` / `AgentHappey.*` / `Cordis.NET.*` / `Cordis.` 不出现在 `Dsh.slnx` 的任何引用里（六个参考都是读本，不是依赖） | ⬜ `T007` | Roslyn + `XDocument` 全仓扫描；**区分"引用"与"提及"**（文档里提到名字不算违规）；断言扫描到的文件数 > 0。⚠️ `Cordis.Core` 与本仓 `Dsh.Cordis` 的 `Fiber`/`Plugin`/`Context` **同名** ⇒ 混编未必编译失败，这条比前四条更严 |
 | 5 | 七处"看起来像 dsh 但不是"的实现（`C028`–`C032`、`N005`/`N008`/`T005`）各自有测试，且测试会在误抄时变红 | 🟨 | 人读 + 逐条测试；这七条**不可机检**（它们判的是语义，不是结构） |
 | 6 | MAF 的任何配置项都不能改变"何时执行工具"或"事件先后顺序"（S11 第 1、4 条约束） | 🟨 | 人读 + B3.5 的真增量测试（`C029`） |
 | 7 | `AgentSession` 可清空重算（S12 可丢弃性测试） | ⬜ B3.5 | 结构性断言（`C026`） |

@@ -52,7 +52,7 @@
 - 模块级 HMR（`C020` 已登记为真实缺口；对应 `jit` 车道）
 - TUI：上游 headless 不做 TUI；本仓**不引入任何控制台装饰库**（`T004`）
 - `python/sdk`：走子进程协议，B5 兼容即可对接，不重写
-- **复用五个参考项目的代码**：不引项目、不引包、不共用 DTO。它们只提供范式（`00-reference.md` §5.2）
+- **复用六个参考项目的代码**：不引项目、不引包、不共用 DTO。它们只提供范式（`00-reference.md` §5.2）
 
 ## 2. 批次表
 
@@ -181,18 +181,19 @@ E:\GitHub\deepseek-harness-dotnet\      ← 落位：本仓即解决方案根
 **开工（5 分钟，不许跳）**
 
 ```bash
-# 六个参照物都查；只有第一个是停工门槛
+# 七个参照物都查；只有第一个是停工门槛
 python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/deepseek-harness" --dest porting/reference-lock.json
 python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/openclaw.net" --dest porting/reference-lock.openclaw.json
 python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/agent-framework" --dest porting/reference-lock.agentframework.json
 python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/SharpClawCode" --dest porting/reference-lock.sharpclaw.json
 python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/Thalos.NET" --dest porting/reference-lock.thalos.json
 python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/aihappey-agents" --dest porting/reference-lock.aihappey.json
+python <skill>/scripts/reference_lock.py check --repo "E:/GitHub/Cordis.NET" --dest porting/reference-lock.cordisnet.json
 
 python <skill>/scripts/diff_register.py lint --dir porting
 ```
 
-漂移了 → **dsh 漂移必须决策并写记录**；其余五个记观察即可。
+漂移了 → **dsh 漂移必须决策并写记录**；其余六个记观察即可。
 
 > **B3.5 的额外开工项**：确认 `Directory.Packages.props` 里 `Microsoft.Agents.AI` 仍是 **1.23.0**，且没有第二处写版本号。这是唯一一条"版本不对就直接停工"的检查。
 
