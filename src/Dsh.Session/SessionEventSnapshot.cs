@@ -71,6 +71,7 @@ internal static class SessionEventSnapshot
         typeof(AssistantAttemptEvent),
         typeof(RequestHeaderEvent),
         typeof(UnknownSessionEvent),
+        typeof(AgentInboxSplicedEvent),
     }.ToFrozenSet();
 
     /// <summary>没有可变面的事件类型：它们的全部字段都是标量或不可变记录。</summary>
@@ -138,6 +139,12 @@ internal static class SessionEventSnapshot
             UnknownSessionEvent unknown => unknown with
             {
                 Data = JsonSerializable.Capture(unknown.Data, subject, "data"),
+            },
+            // 待处理输入的改动带一条消息列表（`inserted`），脱钩方式与上面的消息事件同一套：
+            // 逐条 `Detach()`。**不能只换外层数组**——那样内容块与来源里的列表仍与调用方共享。
+            AgentInboxSplicedEvent splice => splice with
+            {
+                Inserted = [.. splice.Inserted.Select(static message => (UserMessage)message.Detach())],
             },
             _ when ImmutableSurfaceTypes.Contains(evt.GetType()) => evt,
             _ => throw new InvalidOperationException(

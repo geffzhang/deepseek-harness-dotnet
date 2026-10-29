@@ -8,7 +8,7 @@ namespace Dsh.Architecture.Tests;
 /// 这条不是元规则，它是前两条规则的地基。`04-layers-and-seams.md` 自查纪律第 2 条的原话是：
 /// *ArchUnitNET 只认识交给 <c>LoadAssemblies</c> 的程序集——规则指向一个未装载的程序集时匹配零个
 /// 类型然后通过。* 本仓不用 ArchUnitNET，但同一个陷阱一模一样：<c>Dsh.Architecture.Tests.csproj</c>
-/// 里那 32 行 <c>ProjectReference</c> 就是"装载集合"，**新加一个 src 工程而忘了加这一行，
+/// 里那 34 行 <c>ProjectReference</c> 就是"装载集合"，**新加一个 src 工程而忘了加这一行，
 /// 那个工程就永远不被规则看见，而且没有任何东西会红**。
 /// </para>
 /// <para>

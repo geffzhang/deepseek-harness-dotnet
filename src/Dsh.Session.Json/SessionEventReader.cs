@@ -1,5 +1,6 @@
 namespace Dsh.Session.Json;
 
+using Dsh.Ai;
 using Dsh.Session;
 using Dsh.Session.Format;
 
@@ -391,9 +392,66 @@ public static class SessionEventReader
                 return new SessionEndSeedEvent(
                     SessionJsonRead.Materialized(RequireData(row, subject), "inherited"));
 
+            // 本仓唯一一个"事件在 L4、但语义属于 L5"的类型（`C236`）。
+            case SessionEventTypes.AgentInboxSpliced:
+            {
+                var data = RequireData(row, subject);
+                var declaredTarget = SessionJsonRead.Text(
+                    SessionJsonRead.Required(data, "target", subject), subject + " target");
+                if (!InboxTarget.TryParse(declaredTarget, out var inboxTarget))
+                {
+                    throw new SessionFormatException(
+                        $"{subject} target \"{declaredTarget}\" is not a known inbox target");
+                }
+
+                var inserted = new List<UserMessage>();
+                foreach (var item in SessionJsonRead.Array(
+                    SessionJsonRead.Required(data, "inserted", subject), subject + " inserted"))
+                {
+                    inserted.Add(MessageReader.ReadUser(item, subject));
+                }
+
+                return new AgentInboxSplicedEvent(
+                    inboxTarget,
+                    SessionJsonRead.Integer(SessionJsonRead.Required(data, "start", subject), subject + " start"),
+                    inserted)
+                {
+                    RemovedCount = SessionJsonRead.OptionalInteger(data, "removedCount", subject),
+                    Canceled = ReadInboxOutcome(data, subject),
+                };
+            }
+
             default:
                 return new UnknownSessionEvent(row.Type, SessionJsonRead.ToClr(row.Data));
         }
+    }
+
+    /// <summary>读 <c>agent/inbox/spliced</c> 的 <c>outcome</c>。</summary>
+    /// <param name="data">载荷对象。</param>
+    /// <param name="subject">诊断主语。</param>
+    /// <returns>这次改动是不是一次取消。</returns>
+    /// <exception cref="SessionFormatException">取值不是那个唯一的字面量。</exception>
+    /// <remarks>
+    /// <b>认不出的取值直接拒，不降级成"不是取消"。</b> 上游的类型是字面量 <c>'canceled'</c>，
+    /// 换一个词只可能意味着"更新的一版往这里写了别的语义"；把那种日志读成"普通改动"，
+    /// 症状是取消通知静默消失——而通知消失这件事本身没有任何痕迹。
+    /// </remarks>
+    private static bool ReadInboxOutcome(SessionJsonObject data, string subject)
+    {
+        if (!SessionJsonRead.Present(data, "outcome"))
+        {
+            return false;
+        }
+
+        var declared = SessionJsonRead.Text(
+            SessionJsonRead.Required(data, "outcome", subject), subject + " outcome");
+        if (!string.Equals(declared, InboxSpliceOutcomes.Canceled, StringComparison.Ordinal))
+        {
+            throw new SessionFormatException(
+                $"{subject} outcome \"{declared}\" is not a known inbox splice outcome");
+        }
+
+        return true;
     }
 
     /// <summary>要求 <c>data</c> 是一个对象。</summary>

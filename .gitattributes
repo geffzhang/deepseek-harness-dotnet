@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Shell scripts must be LF on checkout: core.autocrlf=true would otherwise hand
+# bash a CRLF script, which fails with `$'\r': command not found`.
+*.sh text eol=lf

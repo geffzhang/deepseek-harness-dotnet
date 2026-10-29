@@ -20,12 +20,13 @@ using Dsh.Session.Format;
 /// `ignorable` 照 `#appendRecord` 的写法排在最后。
 /// </para>
 /// <para>
-/// <b>15 种有具体 record 的事件全部已移植</b>（`B3.1h1b`–`h1e`）：<c>turn/start</c>、<c>turn/end</c>、
+/// <b>16 种有具体 record 的事件全部已移植</b>（`B3.1h1b`–`h1e`）：<c>turn/start</c>、<c>turn/end</c>、
 /// <c>step/start</c>、<c>step/end</c>、<c>session/end-seed</c>、消息家族的
 /// <c>user/message</c>、<c>developer/message</c>、<c>system/message</c>、<c>tool/result</c>、
 /// <c>tool/call</c>、助手那半边 <c>assistant/message</c>、<c>assistant/attempt</c>，
-/// 以及请求头那半边 <c>request/header</c>、<c>request/context</c>。
-/// 剩下 47 种走 <c>UnknownSessionEvent</c>（上游可合并扩展的插件事件，`C110`）：
+/// 以及请求头那半边 <c>request/header</c>、<c>request/context</c>，再加 B3.2 的
+/// <c>agent/inbox/spliced</c>（事件声明在 L4、语义属于 L5，`C236`）。
+/// 剩下 46 种走 <c>UnknownSessionEvent</c>（上游可合并扩展的插件事件，`C110`）：
 /// 载荷原样透传，只有"读一方不认识这个 type"那条纪律要求它们带 <c>ignorable</c>。
 /// 不支持的形状**当场抛**，不放行半成品——一条编错形状的事件写进日志，
 /// 症状是"这行日志自己读不回来"，而且要等到下次打开会话才发现。
@@ -174,6 +175,8 @@ public static class SessionEventJson
             ? SessionJson.Object(("inherited", SessionJsonBoolean.True))
             : SessionJson.Object(),
 
+        AgentInboxSplicedEvent splice => EncodeInboxSplice(splice),
+
         // 剩下 47 种插件事件走这里。载荷是"本仓没有子类"的原样 JSON（C110），
         // 所以 data 直接透传；它必须是**必填键**（格式层要求 data 存在），
         // 于是 null 写成 JSON 的 null 而不是省略——与 C155 那条"可选字段按缺席写"
@@ -185,6 +188,46 @@ public static class SessionEventJson
         _ => throw new NotSupportedException(
             "session event \"" + @event.Type + "\" is not a bridged type; refusing to write a half-encoded row"),
     };
+
+    /// <summary>编 <c>agent/inbox/spliced</c> 的载荷。</summary>
+    /// <param name="splice">事件。</param>
+    /// <returns>载荷对象。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>键序照上游字面量：<c>target</c>、<c>start</c>、<c>removedCount</c>、
+    /// <c>inserted</c>、<c>outcome</c>。</b> <c>removedCount</c> 排在 <c>inserted</c>
+    /// **之前**是容易记反的一处：直觉会先写"插了什么"再写"删了几条"，
+    /// 而上游的 <c>mutate</c> 是先 <c>removedCount</c>（展开条件）后 <c>inserted</c>（`C237`）。
+    /// </para>
+    /// <para>
+    /// <b>两个可选键"身上有才写"。</b> 这一层不替生产者归一化：
+    /// <c>RemovedCount</c> 显式写成 0 的日志（上游手写 append 造得出来）在校验与折叠里
+    /// 与缺席同义，但重编码时保留 0，否则"读进来再写出去"会改掉别人的字节。
+    /// 归一化归 <c>ReactLoopInbox</c> 那层干（它只在真删了东西时才带这个键）。
+    /// </para>
+    /// </remarks>
+    private static SessionJsonValue EncodeInboxSplice(AgentInboxSplicedEvent splice)
+    {
+        var entries = new List<(string Key, SessionJsonValue Value)>(5)
+        {
+            ("target", new SessionJsonString(splice.Target.Value)),
+            ("start", SessionJsonNumber.Of(splice.Start)),
+        };
+
+        if (splice.RemovedCount is { } removedCount)
+        {
+            entries.Add(("removedCount", SessionJsonNumber.Of(removedCount)));
+        }
+
+        entries.Add(("inserted", new SessionJsonArray(splice.Inserted.Select(MessageJson.Encode))));
+
+        if (splice.Canceled)
+        {
+            entries.Add(("outcome", new SessionJsonString(InboxSpliceOutcomes.Canceled)));
+        }
+
+        return SessionJson.Object([.. entries]);
+    }
 
     /// <summary>编 <c>request/header</c> 的载荷。</summary>
     /// <param name="request">事件。</param>

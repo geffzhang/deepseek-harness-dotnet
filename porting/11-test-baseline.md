@@ -9,6 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
+| 18 | 0 | `Dsh.AgentLoop.Tests`（§173，B3.2：上游 `agent-loop/src/inbox.ts` **244 行 / `inbox.spec.ts` 278 行 / 7 个 `it`**；**15 个方法 / 18 次执行**——14 条 `[Fact]` ＋ 1 条 4 行的 `[Theory]`（坐标守卫那四支）。上游 7 个 `it` 全部落地，另补 8 条自有：`claim` 的三位、两条列表的扫描顺序、空操作不落事件、坐标守卫其余四支、「丢弃先于插入」、`inserted` 与调用方脱钩、一个监听器抛错不拖累别人、wire schema 的规范化。33 条变异 **32 红 / 1 绿并明写不可观测**（M4 与第四个合取项重复）） |
 | 96 | 0 | `Dsh.Ai.ChatClient.Tests` |
 | 221 | 0 | `Dsh.Ai.DeepSeek.Tests` |
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
@@ -37,7 +38,7 @@
 | 60 | 0 | `Dsh.Session.Format.V1ToV2.Tests` |
 | 483 | 0 | `Dsh.Session.Format.V2ToV3.Tests` |
 | 423 | 0 | `Dsh.Session.Format.V3ToV4.Tests` |
-| 163 | 0 | `Dsh.Session.Json.Tests` |
+| 169 | 0 | `Dsh.Session.Json.Tests`（§173：`InboxSpliceJsonTests` **6 条**——载荷键序、两个可选键缺席、三种形状的逐字节往返（含显式 `removedCount: 0`）、未知 `target`、未知 `outcome`、`inserted` 里不是消息的元素。**这一片是 `inbox` 那 18 条判据唯一读不到的地方**：那边走的全是强类型事件，`SessionEventReader` 一次都不会被调到；M32 / M33 就是它的牙齿） |
 | 374 | 0 | `Dsh.Session.Persistence.Jsonl.Tests` |
 | 20 | 0 | `Dsh.Session.Persistence.Tests` |
 | 312 | 0 | `Dsh.Session.Tests` |
@@ -49,8 +50,11 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：35 个测试工程，**4822 通过 / 5 跳过 / 0 失败**（总计 4827）。⚠️ 这张表第一次做到"逐行相加 = 合计"：上一行那个 4,824 与表内相加（4,810）差 14，差的就是 `Dsh.Boot.AppBoot.Tests` 那一格没跟着 §168 刷新。
+**合计**：**36** 个测试工程，**4846 通过 / 5 跳过 / 0 失败**（总计 4851）。第 51 次仍然做到"逐行相加 = 合计"（4,846 ＋ 5 ＝ 4,851）。
 
+记录时间：2026-10-30（第 51 次刷新）。相对第 50 次：**新增一个测试工程** `Dsh.AgentLoop.Tests`（**18 条**，§173 的 B3.2）＋ `Dsh.Session.Json.Tests` 163→**169**（§173 读侧 6 条）。其余 34 个工程与第 50 次**逐位一致**（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**——跳过仍是 **5**，全部环境相关）。合计 `4822 ＋ 18 ＋ 6 =` **4846 通过 / 5 跳过（总计 4851）**。
+
+**这一轮也没有撞上那个挂住的家族**，40 行全部给了汇总行（36 个测试工程 ＋ 4 个 `Dsh.TestSupport*` 夹具 exe 报 `NO-SUMMARY`）；`dotnet build Dsh.slnx` 0 警告 0 错误（2 分 15 秒）。⚠️ 记录方式换了一次：一次跑完 40 个工程会超过工具的前台超时，而那条命令链被 SIGTERM 打断时 `run-tests-serially.sh` 的循环会一起死掉（实测：日志 0 行、只有第一个工程的半截输出）。于是加了 `porting/scripts/run-tests-range.sh`（区间分批、**追加**不 truncate），1–10 / 11–20 / 21–30 / 31–40 四批跑完再逐位相加——**分批不改变口径**（每批仍只认各工程自己的汇总行），但**合计是人相加的，不是脚本算的**，所以这一格以后要按"四批逐位相加"复核。
 记录时间：2026-10-29（第 50 次刷新）。相对第 49 次：**条数只动一个工程**——`Dsh.Session.Projection.Tests` 38→**39**（§172 的 B3.1i2：generator effect 那 1 条）。⚠️ **但 `通过` 反而少了 2**：本轮 3 条**符号链接相关**的用例跳了（`Dsh.Boot.AppBoot.Tests` 2 ＋ `Dsh.HomePaths.Tests` 1，第 49 次它们都真跑），于是 `4824 ＋ 1 − 3 = 4822`、`跳过 2 ＋ 3 = 5`、总计 `4826 ＋ 1 = 4827`。跳过**全部是环境相关**的，不是新加的 `Assert.Skip`。
 
 **这一轮没有撞上那个挂住的家族**，39 行全部给了汇总行（35 个测试工程 ＋ 4 个 `Dsh.TestSupport*` 夹具 exe 报 `NO-SUMMARY`）；`dotnet build Dsh.slnx` 0 警告 0 错误（22.6 秒），串行脚本自己算出的 `通过合计: 4822 / 跳过合计: 5 / 失败合计: 0` 与本表逐行相加**逐位一致**。最长的一个工程 12 秒。⚠️ 顺带记一条：`Dsh.Boot.AppBoot.Tests` 那格的 387 是**从 §168 起就没刷新**的老数（387 ＋ §168 的 14 = 401），本轮按它自己的汇总行改成 **399 / 2**——**表里"最常被引用"和"最容易过期"的都是这一类格子**。

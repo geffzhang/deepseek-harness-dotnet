@@ -51,6 +51,14 @@ public static class SessionEventTypes
 
     /// <summary>把继承/恢复来的历史与之后的活工作分开。</summary>
     public const string SessionEndSeed = "session/end-seed";
+
+    /// <summary>一次对代理待处理输入列表的规范化改动。</summary>
+    /// <remarks>
+    /// <b>它不在上游本包的事件表里，而在 <c>dsh-agent</c> 的模块增强里</b>（`C236`）：
+    /// 上游让插件包往 <c>SessionEventMap</c> 里合并声明，本仓没有跨程序集类型合并，
+    /// 于是事件与判别值一起落在这里，JSON 桥才有东西可编。
+    /// </remarks>
+    public const string AgentInboxSpliced = "agent/inbox/spliced";
 }
 
 /// <summary>一条日志条目为什么算"消息类事件"——它产生 LLM 消息、能进有序表面。</summary>

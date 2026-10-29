@@ -16471,3 +16471,155 @@ M16 同一批 disposer 改成正序 → RED | failed=[KeepsAYieldedRegistrationL
 接下来按依赖顺序：`inbox`（244 行 src / 278 行 spec）与 `runtime-context`（164 / 51）——
 它们是 `agent-loop` 的两个入参；`agent-loop/index.ts` 929 行，之后才是 `tools`（5,782 行）与
 `system-prompt`（691 行）。B4 剩的两条护栏（`T006` / `T009`）仍等 B3.5 与 B5。
+
+## §173 `B3.2`：`inbox` —— 一次"全绿但每一步都在抛"，和一次写反的扫描顺序
+
+### 一、这一片要判什么
+
+上游 `packages/core/agent-loop/src/inbox.ts` **244 行**、`tests/inbox.spec.ts` **278 行 / 7 个 `it`**。
+它其实是三件事挤在一个文件里：
+
+1. **折叠**（`inboxProjectionDefinition`）：把 `agent/inbox/spliced` 折成两条待处理队列，
+   并在**重建时**拒掉说不通的坐标与跨列表重复的身份；
+2. **门面**（`ReactLoopInbox`）：`clear` / `claim` / `append` / `prepend` / `replace` / `remove` / `splice`，
+   每一次改动都归一化坐标、落一条事件、再发通知；
+3. **通知**：`agent/inbox/{inserted,discarded,claimed}`，**不可拦截**，一个监听器抛错不许影响别人。
+
+三件事的失败形态完全不同：折叠错了的症状是"昨天的日志今天读不回来"；门面错了的症状是
+"用户看到自己发出去的话被吞了"或"取消通知静默消失"；通知错了的症状是"监听器之间互相拖累"。
+
+### 二、分层：不为四个类型新开工程，但事件载荷必须落在 L4
+
+上游把 `InboxTarget` / `InboxState` / `Inbox` / `AgentEventDispatch` 四个契约放在 `packages/core/agent`，
+事件映射用模块增强声明进 `SessionEventMap`。本仓没有跨程序集的类型合并（`C110`），于是：
+
+- **契约类型与实现一起落在 `Dsh.AgentLoop`**（`04-layers-and-seams.md` 的 L5 那一格写的就是它）。
+  新建第二个工程去装四个类型不是分层，是把上游的目录结构照搬。
+- **`agent/inbox/spliced` 的强类型 record 落在 L4 的 `Dsh.Session`**。理由是依赖方向：
+  `Dsh.Session.Json`（L4 桥层）要能编解码它，而让 L4 反向认识 L5 会当场打破方向。
+  代价是 L4 认识"inbox"这个词 ⇒ `C236`。
+- **消息 ↔ `JsonNode` 的桥**（`SessionMessageNode`）落在 `Dsh.Session.Json`：投影状态必须是
+  JSON 纯值，而消息的落盘形状只有那一层知道。实现是"渲染成文本再解析"——慢，但形状的
+  **唯一真源**留在 `MessageJson` / `MessageReader`（`C238`）。
+
+`Dsh.AgentLoop` 的引用面是 `Dsh.Ai` / `Dsh.Session` / `Dsh.Session.Json` / `Dsh.Session.Projection`，
+**没有 `Dsh.Cordis`**：`ReactLoopInbox` 不认识 `Context`，通知只经 `IAgentEventDispatch` 出去
+（真正的实现在 `AgentEventDispatch`，它才需要上下文）。
+
+### 三、⚠️ 第一条接缝漏了：每次 append 都在抛
+
+第一批 12 条判据写完就跑，结果是**红**，而且红得很奇怪：日志里每一条失败带的都是**同一句话**
+
+```
+session event "agent/inbox/spliced" at seq 0: event type "AgentInboxSplicedEvent"
+has no snapshot rule; either detach its mutable fields or register it as having none
+```
+
+`Session.append` 对每条事件走 `SessionEventSnapshot.Capture`，那张表要求"要么有脱钩规则、
+要么显式登记为没有可变面"，否则构造期抛。我给这个新事件**一样都没做**，
+于是每条用例的第一次 append 就炸了。补上规则（`Inserted` 逐条 `Detach()`）之后 12 条一次全绿。
+
+⚠️ 那次的日志被 SIGTERM 截断，所以这里不报"几条失败"这种数；能确证的是**失败消息只有这一句**
+（`grep -c "no snapshot rule"` 与失败行数相等）。**"每一条都因为同一句话红"意味着问题在被测代码
+之外的那层接缝上**，而不是判据写法——顺着这句话查，比逐条改断言快得多。
+
+补规则之后还有两件事跟着来，都不是可选的：
+① `AgentInboxSplicedEvent.Inserted` 必须是 `init`（脱钩靠 `with` 表达式）；
+② 才可能有 M27（`Inserted = splice.Inserted`，即"引用不复制"）这条变异，也才有
+`DetachesTheInsertedListFromTheCaller` 这条判据。**后者只能从 `splice` 这一路看得见**——
+门面自己的 `append` 每次都造新列表，判断"调用方共享"这件事在那一路上永远不成立。
+
+### 四、扫描顺序：注释和实现一起写反了
+
+折叠与门面各有一处"跨两条列表查重复身份"。我按"**被改的那条在前、另一条在后**"写了实现，
+注释也照着写了。上游不是这个规则：
+
+```ts
+target === 'next-turn' ? [...next, ...state['next-step']] : [...state['next-turn'], ...next]
+```
+
+两支**都是 `next-turn` 在前**（就是整份状态的自然顺序，与这次改的是哪一条无关）。
+`mutate` 里那两支同理。报错文案取"先撞上的那个 id"，所以顺序不是排版——
+两条列表各撞一次时，换顺序会报出另一个 id。
+
+这条**上游没有判据**，于是本仓自己补了一条，夹具必须让两条列表**各撞一次**：
+`next-turn = [queued]`、`next-step = [step]`，往 `next-step` 插 `[queued, step]`。
+自然顺序先扫到 `queued`（与 `next-turn` 撞）；按"被改的那条在前"扫会先撞上 `step`。
+**写侧与折叠侧各判一次**——两处是两份实现，只判一处的话另一处写反仍然全绿。
+
+### 五、变异 33 条：32 红 / 1 绿并明写不可观测
+
+脚本 `porting/scripts/mutate_inbox.py`，**两条通道**（`inbox` 18 条判据 / `json` 169 条）。
+覆盖：折叠的四个坐标分支与两处身份检查、外层文案与内层原因、写侧归一化的四支、
+`removedCount` / `outcome` 的缺席条件、`clear` 的顺序与条数、`claim` 的三位、
+通知的先后与载荷、`append` 的位置、"注册没了"的那两半、编码器的键序、
+append 期的脱钩、wire schema 的三支、通知的逐条隔离、读侧的两处拒收。
+
+唯一绿的是 **M4**（把 `splice.Start > inbox.Count` 放宽 5 格）：查因不是判据弱，而是那一支
+**与第四个合取项逻辑重复**——`removedCount >= 0` 时 `start > count` ⇒ `start + removedCount > count`，
+而 `removedCount < 0` 被第三个合取项先拒。上游那句 `start > len || start + removedCount > len`
+有同样的冗余，本仓照抄不删（删了一个结果也不改），并在脚本里明写"这一支不配变异"（§161 的同一条纪律）。
+
+另外两条是从"变异跑不成"里改出来的：M8 第一版只删 `, error);`，结果 CS0168
+（`error` 声明未用）⇒ **变异自己编不过**；本仓警告即错误，得补一句 `_ = error;`。
+M32/M33 是读侧的，必须换工程跑——见下一节。
+
+### 六、上游没判的地方，本仓补了 8 条
+
+`inbox.spec.ts` 那 7 个 `it` 一次都没碰 `claim`（唯一真的**消费**队列的方法），也没有判过：
+
+| 自补判据 | 不判会怎样 |
+| --- | --- |
+| `claim` 的顺序 / 不丢弃 / 带回合号 | 模型先看下回合提示再看本步插话；用户以为消息被吞 |
+| 两条列表的扫描顺序 | 报出另一个 id（见 §四） |
+| 空操作不落事件 | 日志每次多一条空 splice，投影不变，没有任何东西会红 |
+| 坐标守卫其余四支 | 只断言外层抓不住（内层换成越界异常，外层仍是同一句） |
+| 同一次改动里"丢弃先于插入" | 监听器先看见新消息、后看见它替换掉的那条 |
+| `inserted` 与调用方脱钩 | 日志在 append 之后自己变长 |
+| 一个监听器抛错不拖累别人 | 后续监听器全被饿死，而通知"消失"没有痕迹 |
+| wire schema 的规范化（剥未知键、元素不校验） | 检查点里存进上游不会存的东西；或拒掉上游读得下去的日志 |
+
+### 七、读侧是另一个工程在判
+
+`inbox` 那 18 条走的全是**强类型事件**：会话在内存里存 record，折叠拿到的也是 record，
+`SessionEventReader` **一次都不会被调到**。于是编解码那半边单独落在
+`test/Dsh.Session.Json.Tests/InboxSpliceJsonTests.cs`（6 条）：键序、可选键缺席、两种形状的
+逐字节往返、未知 `target`、未知 `outcome`、`inserted` 里不是消息的元素。M32 / M33 就是它的牙齿。
+
+⚠️ 顺手记一个猜错的形状：第一版断言写成 `"inserted":[{"role":"user"`，实测消息的键序是
+`content` / `source` / `role` / `id`（用户消息的 `role` 在**第三位**）。断言猜形状这种事，
+这一片又中了一次。
+
+### 八、差异 `C236`–`C239`
+
+- **`C236`** 事件类型与 `InboxTarget` 落在 L4 `Dsh.Session`（上游落在 `core/agent`）——
+  理由是 `Dsh.Session.Json` 不能反向依赖 L5；
+- **`C237`** 载荷键序 `target, start, removedCount?, inserted, outcome?`：`removedCount` 在
+  `inserted` **之前**，而两个可选键"生产者写了才写"（编码器不替生产者归一化，显式 `0` 原样保留）；
+- **`C238`** 三处载体差：① 每次读都解码一份新快照（上游给的是活对象）⇒ 别在热路径上每步读整份；
+  ② `Math.trunc` / `NaN→0` 两支在 C# 表达不出（参数是 `int`），`splice(NaN, NaN, …)` 那条
+  上游用例只能传 `0`，**同一件事的结果、少了那条守卫**；③ `JsonNode` 不能有两个父节点 ⇒
+  折叠里每次都要 `DeepClone` 留下的元素（上游 `toSpliced` 共享引用），代价 O(列表长度)；
+- **`C239`** 通知载荷只送"消息 ＋ 可选回合号"（上游带 `agent` 主体并按 carrier 过滤），
+  `IAgentEventDispatch` 只暴露 `emit`（`serial`/`waterfall` 留给后面、现在暴露等于给两个
+  没有调用点的方法留下"已经接好"的假象），且 `threw` / `rejected` 合并成一句 `failed`
+  ——`EmitContained` 的回调对两种情况都只给 `Exception`，分不出来的是"同步抛还是异步拒"。
+
+### 九、验收点
+
+1. 上游 7 个 `it` **全部落地（7 / 7）**，另补 8 条自判据（`Dsh.AgentLoop.Tests` **18 条**）；
+2. 读侧另开 6 条（`Dsh.Session.Json.Tests` 163 → **169**），并有 M32 / M33 两条牙齿；
+3. **判据能被弄红**：33 条变异 **32 红 / 1 绿并明写不可观测**（M4 与第四个合取项重复）；
+4. 三条判据是从"绿得可疑"里挖出来的：缺脱钩规则（§三）、扫描顺序（§四）、
+   坐标守卫"只断外层抓不住"（§六）；
+5. 新工程同时进了 `Dsh.slnx` 与 `Dsh.Architecture.Tests` 的装载集合（护栏那次是**当场红**的）；
+6. 全仓实测重跑（第 51 次）：**4,846 通过 / 5 跳过 / 0 失败（总计 4,851）**，40 个工程（36 个真测试工程 ＋ 4 个 `TestSupport*` 夹具 exe 报 `NO-SUMMARY`），逐位与基线表对账、表内逐行相加仍等于合计。
+
+### 十、状态与下一步
+
+`inbox` **收完**（上游 7 / 7）。`Dsh.AgentLoop` 开张（第 34 个 src 工程），
+`Dsh.AgentLoop.Tests` 是第 40 个测试工程。
+
+接下来仍是 `agent-loop` 的另一个入参 `runtime-context`（164 行 / 51 行 spec），
+然后 `agent-loop/index.ts`（929 行）、`tools`（5,782 行）、`system-prompt`（691 行）、
+`agent`（1,656 行）。B4 的两条护栏（`T006` / `T009`）仍等 B3.5 与 B5。

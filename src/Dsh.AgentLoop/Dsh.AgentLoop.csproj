@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    代理循环（上游 `packages/core/agent-loop`）。**这一片只落 `inbox.ts`**
+    （244 行 TS / 278 行 spec），`runtime-context.ts`、`index.ts` 与
+    `packages/core/agent` 的其余部分留到后面的切片。
+
+    **为什么先落这里、而不是先落 `packages/core/agent`。** `inbox.ts` 是
+    `agent-loop` 里唯一不依赖循环本体的文件：它只读一个投影单元、往会话日志追加
+    事件、发三条通知。而 `inbox` 的契约类型（`InboxTarget` / `InboxState`）上游放在
+    `dsh-agent`，本仓按 `04-layers-and-seams.md` 的 L5 归并成这一个工程（那一格写的就是
+    `Dsh.AgentLoop` ↔ `packages/core/{agent,agent-loop}`）。**新建第二个工程去装四个类型
+    不是分层，是把上游的目录结构照搬**。
+
+    依赖：会话（日志与 `Session`）、投影注册表（读状态）、`Dsh.Session.Json`
+    （消息 ↔ JSON 树的桥，投影状态必须过它）。没有 `Dsh.Cordis`：`ReactLoopInbox`
+    不认识 `Context`，通知只经 `IAgentEventDispatch` 出去。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.AgentLoop</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Json\Dsh.Session.Json.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.AgentLoop.Tests" />
+  </ItemGroup>
+
+</Project>

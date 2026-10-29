@@ -33,6 +33,7 @@
     <Project Path="src/Dsh.AtomicWrite/Dsh.AtomicWrite.csproj" />
     <Project Path="src/Dsh.Http.Proxy/Dsh.Http.Proxy.csproj" />
     <Project Path="src/Dsh.LaunchEnvironment/Dsh.LaunchEnvironment.csproj" />
+    <Project Path="src/Dsh.AgentLoop/Dsh.AgentLoop.csproj" />
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Dsh.Architecture.Tests/Dsh.Architecture.Tests.csproj" />
@@ -63,6 +64,7 @@
     <Project Path="test/Dsh.Session.Format.Catalog.Tests/Dsh.Session.Format.Catalog.Tests.csproj" />
     <Project Path="test/Dsh.Session.Persistence.Tests/Dsh.Session.Persistence.Tests.csproj" />
     <Project Path="test/Dsh.Session.Json.Tests/Dsh.Session.Json.Tests.csproj" />
+    <Project Path="test/Dsh.Session.Projection.Tests/Dsh.Session.Projection.Tests.csproj" />
     <Project Path="test/Dsh.Cmdline.Tests/Dsh.Cmdline.Tests.csproj" />
     <Project Path="test/Dsh.HomePaths.Tests/Dsh.HomePaths.Tests.csproj" />
     <Project Path="test/Dsh.Http.Proxy.Tests/Dsh.Http.Proxy.Tests.csproj" />
@@ -73,5 +75,6 @@
     <Project Path="test/Dsh.Semver.Tests/Dsh.Semver.Tests.csproj" />
     <Project Path="test/Dsh.Cli.Tests/Dsh.Cli.Tests.csproj" />
     <Project Path="test/Dsh.AtomicWrite.Tests/Dsh.AtomicWrite.Tests.csproj" />
+    <Project Path="test/Dsh.AgentLoop.Tests/Dsh.AgentLoop.Tests.csproj" />
   </Folder>
 </Solution>
