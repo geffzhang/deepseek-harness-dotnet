@@ -15737,3 +15737,138 @@ Error 的非枚举属性，`showHidden` 把它们当成员打。差别不只是�
 
 之后 `--dump-config-schema` 的 CLI 壳等包加载器（`C229`），再往后是架构护栏 0/6、B3 循环与工具、
 B3.5 MAF、B5。
+
+## §168 `reportStartupFailure` 本体：四步的顺序、一次读钟，和一个被平台顺手判掉的变异（B4.23h）
+
+### 一、切片：68 行的后半，和它头上那三条 `it`
+
+§167 写了 `startup-diagnostics.ts`（68 行）分两半：**写成什么**与**放不放得进盘**。前半（那一次
+`inspect` 调用的七个选项 ＋ 报告顶层七键）在 B4.23g 交付。这一片是后半：
+
+- `src/Dsh.Boot.AppBoot/StartupReporting.cs`（**285 行**）：`ReportStartupFailureAsync` 本体 ＋
+  `WriteStderrAsync` ＋ 三个纯函数（`RuntimeVersion` / `PlatformName` / `ArchName`）＋
+  `StartupDiagnosticContext` / `StartupReportingSeams` 两个 record。
+- `test/Dsh.Boot.AppBoot.Tests/StartupReportingTests.cs`：**14 条**（13 条在 `StartupReportingTests`，
+  1 条在 `StartupReportingStderrTests`，后者禁并行——它换掉的是全局 `Console.Error`）。
+
+上游那个文件上的六条 `it`，B4.23g 吃了三条（内容、环、隐藏成员），这一片吃另外三条：
+「并发两个失败得到两个文件」「目录建不出来就把整份报告打回终端」「`write` 的回调不完成就不 resolve」。
+另补五条自有：权限位、**交下去的模式**、路径归一、文件名与 `timestamp` 同一时刻、独占创建不覆盖。
+
+### 二、四步的顺序是契约，而写反哪一步都不报错
+
+上游 `reportStartupFailure` 只做四件事：① 先把错误那一句话打到终端；② 算七键报告；
+③ `mkdir(recursive, 0o700)` ＋ `writeFile(flag: 'wx', mode: 0o600)`；④ 成功说
+`Full diagnostics: {path}`、失败把整份报告打回来。
+
+**这四步没有一步会因为顺序变了而报错**，变的只是用户看到的东西：先写盘后说话 ⇒ 目录建不出来时
+终端上一句话都没有；回落时不打完整报告 ⇒ 用户拿着 `could not write startup diagnostics` 却再也
+看不到那份诊断。
+
+还有一处差一个字符的契约：成功是 `Full diagnostics: {path}`（冒号后**一个空格**），失败是
+`Full diagnostics:\n{report}`（冒号后**直接换行**）。上游那条用例正是靠
+`not.toContain('Full diagnostics: ')` 区分两者，本仓照抄——用户看到的差别是"后面跟着路径"还是
+"后面跟着整份报告"。
+
+### 三、① 在 `try` 之外：判据既不是"抛了"也不是"目录没建"
+
+上游把第一句 `await write(...)` 放在 `try` **之前**，理由写在语法里：终端写不出去必须**上抛**，
+不能被当成"写盘失败"再触发一次注定也失败的回落写。
+
+第一版判据是两条：`Assert.ThrowsAsync<IOException>` ＋ `Assert.False(Directory.Exists(logs))`。
+跑 M2（把 ① 挪进 `try`）**是绿的**——异常被 `catch` 接住、被当成"写盘失败"，于是回落那句再打一次
+终端（第二次照样抛），异常同样上抛、目录同样没建。**前两句全绿。**
+
+⚠️ 更糟的是用例的备注原本写着"把第一次 `write` 挪进 `try` 之后，异常会被当成写盘失败，
+于是目录建了、盘也写了"——**那句话是错的**，实测目录没建、盘也没写。这正是那条纪律的又一例：
+注释里可能写着判据没在判的事，而"没实测过的因果"作者自己也会照着它去设计判据。
+
+补上第三条断言「**终端只被调了一次**」（把 `_ => throw …` 换成记 attempts 的块 lambda）之后 M2 才红；
+而"① 挪到写盘**之后**"这个方向由「目录不存在」那句判（M3）。**两条判据各管一个方向，
+缺一条就有一种错法彻底看不见。**
+
+### 四、一次读钟，两处用；而真时钟下这条判据等于没有
+
+`const now = new Date()` 之后 `timestamp` 键与文件名各用一次，**必须是同一个值**。两次 `GetUtcNow()`
+的差值只有几毫秒，报告仍然能读、文件名仍然合法，"看起来完全正常"。
+
+第一版夹具是**恒定时钟**（永远返回同一个时刻）——那等于把这条判据关掉：实现读两次也照样吻合。
+换成 `TickingTimeProvider`（**第一次**给固定时刻，之后每读一次走 1 ms）之后，M6（文件名再读一次钟）
+立刻红。**夹具的"稳定"容易把判据一起稳定掉。**
+
+### 五、把"本机走不到的分支"提到参数上
+
+`PlatformName(bool isWindows, bool isMacOs)` 与 `ArchName(Architecture)` 都是**纯函数**，理由与
+§161 的 `PatternPortability`、§166 的 `layers` 同一条：直接在方法体里问 `OperatingSystem` /
+`RuntimeInformation`，本机（Windows / x64）只能走到一条分支，剩下"永远到不了"——**删掉 `darwin`
+那一格或把 `ia32` 改成 `x86`，不会有任何用例变红**。参数化之后 M11 / M12 各红一条。
+
+`process.arch` 的十一个取值**逐字来自 Node 文档**，不是按 .NET 枚举名想出来的；其中四处不一一对应：
+`X86` → `ia32`（不是 `x86`）、`LoongArch64` → `loong64`、`Ppc64le` → `ppc64`（Node 不分大小端）、
+`Armv6` → `arm`（Node 不区分 ARM 版本）。`Wasm` / `Mips64` 走回落——一个 Node 二进制编译不到它们上，
+所以"值不同"在 Node 侧没有对照物。
+
+### 六、`C231`：四处载体差与一处有意收紧
+
+写盘失败那句是 `String(writeError)`：JS 给 `"Error: message"`，本仓给 `"IOException: message"`
+（同形状、名字更具体），**绝不用 `Exception.ToString()`**——那会把整段栈贴进"正在看最后几行输出"
+的人的屏幕。另外三处是载体差（`process.version` 不带 `v`、`freebsd`/`aix`/`sunos` 一律报 `linux`、
+Windows 上 0600/0700 不起作用），一处是有意收紧（`catch` 不吃 `OperationCanceledException`）。
+逐条落点见 `C231`。
+
+⚠️ **`ToString()` 这种错法是"信息更多"的那一类**，看起来不像错：M10 第一次跑是 **GREEN**。
+补的判据是落回那一段的**行结构**——`chunks[1].Split('\n')[2]` 必须是 `Full diagnostics:`。
+换成 `ToString()` 之后那一格是栈帧，"失败原因压在一行里"这件事才被判住。
+
+### 七、变异：19 条，19/19 全红
+
+| 通道 | 打到的判据 |
+|---|---|
+| M1 | ① 不 `await` |
+| M2 | ① 挪进 `try`（回落再接一次） |
+| M3 | ① 挪到写盘之后 |
+| M4 | 成功那句去掉前导换行 |
+| M5 | 回落那句"冒号换行"写成"冒号空格" |
+| M6 | 读两次钟 |
+| M7 | 文件名里的冒号不换连字符 |
+| M8 | `Path.Join` 取代 `Path.GetFullPath` |
+| M9 / M19 | 文件权限加 `GroupRead` / 目录权限漏掉执行位 |
+| M10 | 失败原因用 `Exception.ToString()` |
+| M11 | `X86` 报 `x86` |
+| M12 | `darwin` 那一格没了 |
+| M13 | 运行时版本加 `v` |
+| M14 / M15 | 回落不带整份报告 / 回落后不 `return` |
+| M16 | 报告不带开头那句警告 |
+| M17 | 文件名不用接缝给的编号 |
+| M18 | 默认去处从 stderr 换成 stdout |
+
+**每条用例被谁约束**：`PrintsTheSummaryThenTheSavedPath` ← M4/M7/M16；`WaitsForTheSink…` ← M1；
+`PropagatesSinkFailure…` ← M2/M3；`PrintsTheWholeReport…` ← M3/M5/M10/M14/M15；
+`GivesConcurrentFailuresDistinctFiles` ← M7；`RefusesToOverwrite…` ← M5/M14/M15/M17；
+`NamesTheFile…` ← M6/M7/M17；`CollapsesDotSegments…` ← M4/M7/M8；`PassesOwnerOnlyModes…` ← M9/M19；
+`NamesTheThreePlatforms…` ← M12；`TranslatesEveryArchitecture…` ← M11；`ReadsTheRealRuntimeFacts` ← M13；
+`WritesSummaryAndPathToStandardErrorByDefault` ← M18。**十四条都有变异约束**（两处附加说明见第八节）。
+
+⚠️ **M18 / M19 是跑完第一轮（17 条）之后补的**，补的理由是逐条问"它被哪条用例约束"时发现两个空档：
+`WritesSummary…` 只被 M7 间接打红过（写盘全坏 ⇒ 走回落 ⇒ 文本形状变了），那不是"默认值"这条判据
+在判；目录 `0o700` 那一格只有 M9 动文件、没有变异动它。**"17/17 全红"不等于"每条断言都有变异"**
+——覆盖账要按断言逐条问，不能按条数看。
+
+### 八、两处"打红了，但不是判据在判"
+
+1. **M7 在 Windows 上红 8 条**。文件名里的 `:` 让每一次 `writeFile` 都失败 ⇒ 全部走回落 ⇒
+   `Assert.Single(Directory.GetFiles(…))` 一起炸。那不是"名字里不许有冒号"这条判据在判，
+   是**平台顺手替我们判的**；同一个变异在 Linux 上只会红两条。这类红可以记账，不能算覆盖。
+2. **`RestrictsReportPermissionsToTheOwner` 在 Windows 上只判住"文件存在"那半句**，权限位本身
+   **没有任何变异约束**（M9/M19 红的都是替身那条）。这就是它写 `if (!OperatingSystem.IsWindows())`
+   而不写 `Assert.Skip` 的代价：不跳，但也判不动——补它的是 `PassesOwnerOnlyModesToTheFileSystem`
+   （只看交下去的是什么，不看内核有没有照做）。两条缺一条都留洞，而**在 Windows 上真正闭合的只有后一条**。
+
+### 九、下一步
+
+`startup-diagnostics.ts` 的 68 行**到此两份全落地**（前半 §167 / 后半本节）。`apps/cli` 这条线上
+只剩 `--dump-config-schema` 的 CLI 壳，而它等两件东西：包加载器（`C229`）与 `collectConfigDumpLayers`
+（`dump-config.ts` 那一半还没移植）。
+
+再往后：架构护栏 0/6（`Dsh.Architecture.Tests` 工程还不存在）、B3 循环与工具、B3.5 MAF、B5 协议服务。
+

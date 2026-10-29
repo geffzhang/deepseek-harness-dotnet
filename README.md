@@ -2,7 +2,7 @@
 
 把 [`deepseek-harness`](https://github.com/deepseek-ai/deepseek-harness)（`dsh`，TypeScript / Node.js）**行为等价地**重写为 C# / .NET 10，落位在**本仓**（`E:\GitHub\deepseek-harness-dotnet`，自建 `Dsh.slnx`）。Agent 外壳由 [`Microsoft Agent Framework`](https://github.com/microsoft/agent-framework) 承担（基线 `Microsoft.Agents.AI` **1.23.0**）；[`openclaw.net`](https://github.com/clawdotnet/openclaw.net)、[`SharpClawCode`](https://github.com/clawdotnet/SharpClawCode)、[`Thalos.NET`](https://github.com/MarcelRoozekrans/Thalos.NET)、`aihappey-agents`、[`Cordis.NET`](https://github.com/gentt1024/Cordis.NET) 是**实现参考**，一律不进依赖图。
 
-> 当前状态：**B0–B4 实施中**（B4.23g `util.inspect` 子集已交付）。本仓含 `src/`（**32 个工程 / 295 个 `.cs` / 75,053 行**）、`test/`（**37 个工程 / 332 个 `.cs` / 79,521 行**）、`porting/`（五本账）与 `corpus/`（差分语料目录）。实测 **4,742 通过 / 5 跳过 / 0 失败（4,747）**。
+> 当前状态：**B0–B4 实施中**（B4.23h `startup-diagnostics` 整份已交付）。本仓含 `src/`（**32 个工程 / 296 个 `.cs` / 75,356 行**）、`test/`（**37 个工程 / 333 个 `.cs` / 80,240 行**）、`porting/`（五本账）与 `corpus/`（差分语料目录）。实测 **4,759 通过 / 2 跳过 / 0 失败（4,761）**。
 
 ## 一源六参考
 
@@ -73,7 +73,7 @@ porting/
 ├── 00-reference.md                一源六参考 + 规模指纹 + 决策漂移记录 + 同步策略
 ├── 01-baseline.md                 行为基线账（四类证据的施工图）
 ├── 02-differences.md              差异登记账（由 differences.jsonl 渲染）
-├── differences.jsonl              差异机器可读源（264 条，lint 通过）
+├── differences.jsonl              差异机器可读源（265 条，lint 通过）
 ├── 03-acceptance.md               验收账（体检报告模板 + 六参考对照审计 + 未闭合风险）
 ├── 04-layers-and-seams.md         分层、12 个接缝、Cordis→C# 映射、架构护栏
 ├── 05-roadmap.md                  批次表（含 B3.5）、对照锚点、技术选型、工作量估算
