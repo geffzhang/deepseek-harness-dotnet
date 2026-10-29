@@ -2,7 +2,7 @@
 
 把 [`deepseek-harness`](https://github.com/deepseek-ai/deepseek-harness)（`dsh`，TypeScript / Node.js）**行为等价地**重写为 C# / .NET 10，落位在**本仓**（`E:\GitHub\deepseek-harness-dotnet`，自建 `Dsh.slnx`）。Agent 外壳由 [`Microsoft Agent Framework`](https://github.com/microsoft/agent-framework) 承担（基线 `Microsoft.Agents.AI` **1.23.0**）；[`openclaw.net`](https://github.com/clawdotnet/openclaw.net)、[`SharpClawCode`](https://github.com/clawdotnet/SharpClawCode)、[`Thalos.NET`](https://github.com/MarcelRoozekrans/Thalos.NET)、`aihappey-agents`、[`Cordis.NET`](https://github.com/gentt1024/Cordis.NET) 是**实现参考**，一律不进依赖图。
 
-> 当前状态：**B0–B4 实施中**（B4.24 架构护栏 `T007` ＋ `T008` 已交付，护栏 **2 / 6**；B3 第一片 `Dsh.Session.Projection` 的活驱动半边与读阶梯都已交付（上游 `registry.spec.ts` 29 个 `it` 落地 28 个））。本仓含 `src/`（**33 个工程 / 298 个 `.cs` / 76,479 行**）、`test/`（**39 个工程 / 344 个 `.cs` / 82,770 行**）、`porting/`（五本账）与 `corpus/`（差分语料目录）。实测 **4,824 通过 / 2 跳过 / 0 失败（4,826）**。
+> 当前状态：**B0–B4 实施中**（B4.24 架构护栏 `T007` ＋ `T008` 已交付，护栏 **2 / 6**；B3 第一片 `Dsh.Session.Projection` **收完**——上游 `registry.spec.ts` 29 个 `it` **落地 29 个**）。本仓含 `src/`（**33 个工程 / 298 个 `.cs` / 76,479 行**）、`test/`（**39 个工程 / 344 个 `.cs` / 82,833 行**）、`porting/`（五本账）与 `corpus/`（差分语料目录）。实测 **4,822 通过 / 5 跳过 / 0 失败（4,827）**（5 条跳过全部是环境相关的符号链接用例）。
 
 ## 一源六参考
 
@@ -140,7 +140,7 @@ grep -rl "Microsoft.Agents.AI" src/                                             
 
 - 脊柱（B0–B5）+ 测试基建 = **65,606 行**，占行为源全仓 **10.2%** —— 这是本项目的实际范围
 - UI（React + Electron）**168,434 行不移植**（本仓不做 UI，这是范围声明）
-- 落位方式：本仓自建 `Dsh.slnx`，**33 个 `src` 项目全部自己写**（`src/` 298 个 `.cs` / 76,479 行；`test/` 39 个工程 / 344 个 `.cs` / 82,770 行）
+- 落位方式：本仓自建 `Dsh.slnx`，**33 个 `src` 项目全部自己写**（`src/` 298 个 `.cs` / 76,479 行；`test/` 39 个工程 / 344 个 `.cs` / 82,833 行）
 - T 批**自建**场景框架 + 回放 + 归一化，**12–18 人日**（不是复用红利，是从零写）
 - MAF 外壳单列 **B3.5**，**8–12 人日**（接线成本）
 - 自建 `DshToolExecutor`（审批/策略/审计）并入 B3，B3 升至 **28–36 人日**

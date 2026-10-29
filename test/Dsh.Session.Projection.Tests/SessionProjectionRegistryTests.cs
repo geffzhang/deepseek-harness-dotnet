@@ -551,6 +551,69 @@ public sealed class SessionProjectionRegistryTests
         Assert.Empty(rig.Projections.Snapshot(rig.Session).Values);
     }
 
+    /// <summary>复合体里 yield 出来的清理，在复合体自己用完之前不会把注册摘掉。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>上游这一条是 <c>inner.effect(function* () { yield register(...); yield () =&gt; 观察 })</c>。</b>
+    /// 要判的是<b>顺序</b>：观察那一格必须还在注册活着的时候跑，而卸载跑完之后注册必须已经没了。
+    /// </para>
+    /// <para>
+    /// <b>本仓为什么能直接照搬（而不是像 <c>C233</c> 原先猜的"没有对应形状"）：</b>
+    /// 插件体返回的清理条目由 <c>CollectBodyAsync</c> 收集，而那一步发生在 <b>body 返回之后</b>
+    /// ⇒ 它们比 body 执行期间建的 effect 更靠 <c>_disposables</c> 的栈顶，于是先被拆。
+    /// 观察者恰好在这一批里，而 <c>register</c> 的句柄在下一批 ⇒ 观察者看得到活值。
+    /// 这不是"碰巧"：入栈序由两段代码的位置决定（<c>Fiber.Effect</c> 里 <c>Push</c> 在 body 之前，
+    /// <c>CollectBodyAsync</c> 在 body 之后），连跑 15 次结果一致。
+    /// </para>
+    /// <para>
+    /// <b>同一批内部也是逆序，但走的不是 <c>EffectHandle</c>。</b> 插件体这一路里
+    /// <c>CollectBodyAsync</c> 对 <c>Effect.Disposers</c> 是<b>逐条</b> <c>Push(new DisposerSlot(fn))</c>，
+    /// 一个 <c>EffectHandle</c> 都不建；逆序来自 <c>DisposableList.Clear()</c> 返回<b>逆序快照</b>，
+    /// 加上 <c>UnloadAsync</c> 的 <c>Task.WhenAll</c> 按快照序同步启动那些全同步的条目。
+    /// 于是"后写的先跑"——正是上游 <c>yield</c> 的语义。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 这条的牙齿挂在哪一层，是我先判错一次的。</b> 第一版变异照着"看起来最像"的那层把
+    /// <c>EffectHandle</c> 的倒序循环改成正序，<b>跑绿</b>——因为这条路里没有任何 <c>EffectHandle</c>
+    /// 装着两条以上（<c>register</c> 的句柄永远只有一条）。改成 <c>DisposableList.Clear()</c> 之后
+    /// 才红（§172 的 M16 / M17 是这一对）。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task KeepsAYieldedRegistrationLiveUntilTheCompositeFinishesUsingIt()
+    {
+        var rig = await Harness.StartAsync();
+        string? observed = null;
+
+        var fiber = rig.Ctx.Plugin(new Plugin((inner, _) =>
+        {
+            var release = rig.Projections.Register(new WholeValueUnit(), inner);
+            return new Effect.Disposers(
+            [
+                // 第一个 yield：注册的清理。
+                () =>
+                {
+                    release();
+                    return ValueTask.CompletedTask;
+                },
+                // 第二个 yield：观察者。逆序执行 ⇒ 它先跑，注册还在。
+                () =>
+                {
+                    _ = rig.Projections.TryGetState(rig.Session, "test/marks", out var state);
+                    observed = Harness.Text(state);
+                    return ValueTask.CompletedTask;
+                },
+            ]);
+        }, "projection-yield"));
+        await fiber.AwaitAsync();
+
+        Harness.Mark(rig.Session, 1);
+        await fiber.DisposeAsync();
+
+        Assert.Equal("""{"marks":["1"]}""", observed);
+        Assert.False(rig.Projections.TryGetState(rig.Session, "test/marks", out _));
+    }
+
     /// <summary>监听的 disposer 之后不再收到通知。</summary>
     [Fact]
     public async Task ListenerDisposerStopsNotifications()

@@ -20,6 +20,17 @@
   M12 `cachedSnapshot` 的共享水位取最大而不是最小 —— **本片不可观测**，见 §171
   M13 `advanceCell` 变化时不轮转视图缓冲 —— **本片不可观测**，见 §170 / §171
   M14 `hydrate` 允许把已经更靠前的 cell 退回去
+  M15 `restore` 的可用判定漏掉版本
+  M16 `DisposableList.Clear()` 改成正序 —— B3.1i2 那条用例真正依赖的顺序
+  M17 `EffectHandle` 内部改成正序 —— **本片不可观测**，见 §172（插件体返回的
+      `Effect.Disposers` 不走 `EffectHandle`，`CollectBodyAsync` 逐条 `Push` 进 fiber）
+
+⚠️ M16 / M17 是全脚本唯一两条改 `src/Dsh.Cordis` 的，而且它们是**一对**：
+先按"看起来最像的那层"挑了 `EffectHandle`（M17），跑绿；才查出插件体那条路
+根本不经过 `EffectHandle`，真机制是 `Fiber._disposables` 的"后进先出"（`Clear()`
+返回逆序快照）＋ `CollectBodyAsync` 逐条 `Push`。**顺序本身另有判据**
+（`Dsh.Cordis.Tests` 的 `Effect_WhenDisposed_ShouldRunDisposersInReverseOrder`，
+本脚本不跑那个工程）；M16 红了只证明"这条用例依赖那个顺序"，不证明"顺序有人在看"。
 
 用法：
 
@@ -35,7 +46,10 @@ import sys
 from pathlib import Path
 
 REPO = Path(r"E:\GitHub\deepseek-harness-dotnet")
-SOURCE = REPO / "src" / "Dsh.Session.Projection"
+SOURCES = {
+    "proj": REPO / "src" / "Dsh.Session.Projection",
+    "cordis": REPO / "src" / "Dsh.Cordis",
+}
 TEST = REPO / "test" / "Dsh.Session.Projection.Tests" / "Dsh.Session.Projection.Tests.csproj"
 RUNNER = REPO / "test" / "Dsh.Session.Projection.Tests" / "bin" / "Debug" / "net10.0" / "Dsh.Session.Projection.Tests.exe"
 PRISTINE = Path(r"C:\Users\geffz\AppData\Local\Temp\mut-read-ladder-pristine")
@@ -44,6 +58,8 @@ LOCK = PRISTINE.parent / "mut-read-ladder.lock"
 ONLY = {name.upper() for name in sys.argv[1:]}
 
 REG = "SessionProjectionRegistry.cs"
+EFFECT = "cordis:EffectHandle.cs"
+CLEAR = "cordis:DisposableList.cs"
 
 MUTATIONS = [
     (
@@ -196,6 +212,20 @@ MUTATIONS = [
         [(REG, "                && row.Ver == unit.StateVersion", "                && row.Ver >= 0")],
         ["RestoreFoldsTheTailPastEachUsableRowAndRefoldsFromInitOnVersionMismatch"],
     ),
+    (
+        "M16 同一批 disposer 改成正序",
+        [(CLEAR,
+          "            for (var index = _order.Count - 1; index >= 0; index--)",
+          "            for (var index = 0; index < _order.Count; index++)")],
+        ["KeepsAYieldedRegistrationLiveUntilTheCompositeFinishesUsingIt"],
+    ),
+    (
+        "M17 EffectHandle 内部改成正序（本片不可观测）",
+        [(EFFECT,
+          "        for (var index = snapshot.Length - 1; index >= 0; index--)",
+          "        for (var index = 0; index < snapshot.Length; index++)")],
+        [],
+    ),
 ]
 
 
@@ -220,19 +250,28 @@ def run(cmd, timeout=None, cwd=None):
     return done.returncode, out_path.read_text(encoding="utf-8", errors="replace")
 
 
+def target_of(filename):
+    """`"SessionProjectionRegistry.cs"` → `src/Dsh.Session.Projection/…`；`"cordis:X.cs"` → `src/Dsh.Cordis/…`。"""
+    tag, sep, name = filename.partition(":")
+    return SOURCES[tag] / name if sep else SOURCES["proj"] / tag
+
+
 def snapshot():
     if PRISTINE.exists():
         shutil.rmtree(PRISTINE)
-    PRISTINE.mkdir(parents=True)
-    for path in SOURCE.glob("*.cs"):
-        shutil.copy2(path, PRISTINE / path.name)
+    for tag, source in SOURCES.items():
+        bucket = PRISTINE / tag
+        bucket.mkdir(parents=True)
+        for path in source.glob("*.cs"):
+            shutil.copy2(path, bucket / path.name)
 
 
 def restore():
-    for path in PRISTINE.iterdir():
-        target = SOURCE / path.name
-        shutil.copyfile(path, target)
-        os.utime(target, None)
+    for tag, source in SOURCES.items():
+        for path in (PRISTINE / tag).iterdir():
+            target = source / path.name
+            shutil.copyfile(path, target)
+            os.utime(target, None)
 
 
 def failed_tests(output):
@@ -273,7 +312,8 @@ def run_all():
     subprocess.run(["dotnet", "build-server", "shutdown"], capture_output=True)
 
     snapshot()
-    print(f"pristine snapshot: {len(list(PRISTINE.iterdir()))} files", flush=True)
+    total = sum(1 for tag in SOURCES for _ in (PRISTINE / tag).iterdir())
+    print(f"pristine snapshot: {total} files over {len(SOURCES)} dirs", flush=True)
 
     code, out = run(["dotnet", "build", str(TEST), "--nologo", "--no-incremental"])
     if code != 0 or "error" in out:
@@ -297,7 +337,7 @@ def run_all():
 
         bad = None
         for filename, old, new in patches:
-            target = SOURCE / filename
+            target = target_of(filename)
             text = target.read_text(encoding="utf-8")
             count = text.count(old)
             if count != 1:

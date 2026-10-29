@@ -16047,9 +16047,10 @@ session/format/persistence —— **投影注册表这一层还没移植**。于
 
 `packages/session/session-projection/tests/registry.spec.ts` 有 **29 个 `it`**。本片吃 **22 个**：
 活驱动 10（含 960 场景矩阵）、注册生命周期 6（含 fiber 归属）、快照取舍 4、检查点写侧 2。
-剩 7 条的下落写清楚：**1 条**是 generator effect（`yield` 出来的 disposer 在 composite 里继续活着，
-C# 没有对应形状 ⇒ `B3.1i2`），**6 条**是持久化读阶梯（`restore` / `viewCheckpoint` / `hydrate`
-⇒ `B3.1j`）。`restoreFloor` 属于写侧（决定"读多少"），本片先落。
+剩 7 条的下落写清楚：**1 条**是 generator effect（`yield` 出来的 disposer 在 composite 里继续活着
+⇒ `B3.1i2`）。⚠️ **这一句当时后面跟着的"C# 没有对应形状"是错的**：`B3.1i2` 实测有对应形状，
+机制是"入栈序"而不是 `EffectHandle`；判据落在 `KeepsAYieldedRegistrationLiveUntilTheCompositeFinishesUsingIt`，
+来龙去脉见 §172。**6 条**是持久化读阶梯（`restore` / `viewCheckpoint` / `hydrate` ⇒ `B3.1j`）。`restoreFloor` 属于写侧（决定"读多少"），本片先落。
 
 两个新工程：`src/Dsh.Session.Projection`（`ProjectionUnit.cs` 214 行 ＋ `SessionProjectionRegistry.cs`
 634 行）、`test/Dsh.Session.Projection.Tests`（1,358 行 / **31 条用例**）。测试工程数 34 → **35**。
@@ -16358,6 +16359,115 @@ B3 第一片落地：上游 29 个 `it` 里 **22 个**。接下来按依赖顺�
 ### 十一、状态与下一步
 
 `session-projection` 上游 29 个 `it`：**28 个落地**，剩 1 条 generator effect（`B3.1i2`）。
+接下来按依赖顺序：`inbox`（244 行 src / 278 行 spec）与 `runtime-context`（164 / 51）——
+它们是 `agent-loop` 的两个入参；`agent-loop/index.ts` 929 行，之后才是 `tools`（5,782 行）与
+`system-prompt`（691 行）。B4 剩的两条护栏（`T006` / `T009`）仍等 B3.5 与 B5。
+（**§172 之后这一句要读成 29 / 29**：剩下那 1 条已落地。）
+
+## §172 `B3.1i2`：`session-projection` 收尾的一条，和一次打在错层上的变异
+
+### 一、这一条要判什么
+
+上游 `packages/session/session-projection/tests/registry.spec.ts` 第 533 行，29 个 `it` 的最后一条：
+
+```ts
+inner.effect(function* () {
+  yield inner.sessionProjections.register(marksUnit())
+  yield () => { observed = inner.sessionProjections.stateOf(session, 'test/marks') }
+})
+```
+
+跑完两句断言：观察者读到的 `observed` 是 `{ marks: ['live'] }`（**注册还活着**），
+而 `stateOf` 已经是 `undefined`（**卸完已摘**）。真正要判的第一件事是
+**这一批内部"后 yield 的先跑"**——另两句只判"顺序生效了没有"。
+
+### 二、`C233` 那句"没有对应形状"是错的
+
+本仓的形状是插件体**返回** `Effect.Disposers([release, observe])`。先前判"没有对应形状"的理由是
+"`yield` 出来的 disposer 在 composite 里继续活着"听着像生成器独有的能力。**探针推翻了它**：
+断言故意写 `"PROBE"` 看实测值，得到 `{"marks":["1"]}`，**连跑 15 次一致**。
+
+机制不是巧合，是两段代码的位置决定的：
+
+- `Fiber.Effect`（`register` 走这条）在 body **之前** `_disposables.Push(handle)`；
+- `CollectBodyAsync(_runner.Execute())`（插件体返回的那批）在 body **之后** 逐条 `Push`。
+
+⇒ 插件体的条目更靠栈顶、先被拆；`register` 的句柄在下面一层、后拆 ⇒ 观察者读到活值。
+上游 `yield` 的语义正是"后 yield 的先跑"，两边对得上。
+
+### 三、⚠️ 第一次变异打在 `EffectHandle` 上，跑绿
+
+第一版把 `EffectHandle.DisposeCoreAsync` 的倒序循环改成正序
+（`for (var index = 0; index < snapshot.Length; index++)`），期望 `KeepsAYielded…` 红。**结果绿**，
+而且 DLL 确实是新编的（单独 `--no-incremental` 重建后又手工跑了一遍整个工程，39 条全过）。
+
+查因：**插件体这一路根本不建 `EffectHandle`**。
+
+```csharp
+case EffectType.Disposers many:
+    foreach (var fn in many.Items) { _disposables.Push(new DisposerSlot(fn)); }
+```
+
+一条一个 `DisposerSlot`，直接压在 fiber 的 `DisposableList` 上；而 `register` 建的 `EffectHandle`
+**永远只有一条**（`Fiber.Effect` 的 body 只 `return` 一个 `Effect.Disposer`）⇒ 倒序与正序在长度 1 上同义。
+这一条变异挑的东西**本来就观测不到**——与 §169 删 `Dsh.Scope` 的 `ProjectReference` 是同一个形状：
+"变异没红"的第二种原因是**它没落在被判的路径上**，不是判据没判住。
+
+### 四、真机制在 `DisposableList.Clear()`
+
+`Clear()` 的 remarks 里写着契约：**返回逆序快照**；`UnloadAsync` 拿这个快照跑
+`Task.WhenAll(snapshot.Select(...))`，而这一批条目全是同步的 ⇒ `WhenAll` 按快照序**同步启动、同步跑完**。
+所以"后写的先跑"由 `Clear()` 提供，与 `EffectHandle` 无关。把 `Clear()` 的循环改成正序：
+
+```
+M16 同一批 disposer 改成正序 → RED | failed=[KeepsAYieldedRegistrationLiveUntilTheCompositeFinishesUsingIt]
+```
+
+**只红这一条**，没有连带。两条并排记：
+
+| 变异 | 打在哪 | 结果 |
+|---|---|---|
+| M16 `DisposableList.Clear()` 正序 | 真机制 | **RED**，命中且只命中这一条 |
+| M17 `EffectHandle.DisposeCoreAsync` 正序 | 看起来最像的那层 | **GREEN**，本片不可观测（`register` 的句柄只有一条） |
+
+脚本为这两条多支持了一个源目录（`src/Dsh.Cordis`）：`snapshot()` / `restore()` 改成按目录桶走，
+补丁的源文件写作 `cordis:EffectHandle.cs`。⚠️ 这一对是**唯一**改 `src/Dsh.Cordis` 的变异，
+而它红了**只说明"这条用例依赖那个顺序"**（下一节）。
+
+### 五、顺序本身另有判据，M16 不替它作证
+
+`Dsh.Cordis.Tests` 里有一条 `Effect_WhenDisposed_ShouldRunDisposersInReverseOrder`（本脚本不跑那个工程）。
+所以 M16 红证明的是"**这条用例依赖那个顺序**"，**不证明"顺序有人在看"**——两件事不能合并记账，
+否则删掉 `Clear()` 的逆序只会在本工程留一条红，而 `Dsh.Cordis.Tests` 的那条才是主判据。
+
+### 六、判据的 remarks 跟着改
+
+第一版 remarks 写着"同一批内部是逆序（`EffectHandle` 从尾到头跑），把这一批改成正序这条就红"——
+**两句都错**（机制错、变异落点错）。现在写的是实测过的那条链：逐条 `Push` → `Clear()` 逆序快照 →
+`Task.WhenAll` 按快照序同步启动，并把"M17 绿、M16 红"这一对直接写进 remarks。
+这正是本仓的老毛病：**注释里写着一个没验证过的因果，比不写更糟**——它会把下一个人的变异引到错层上。
+
+### 七、差异 `C235`
+
+`generator effect` 的载体：边 yield 边登记 ⇒ 插件体返回清单。两条边界写进条目：
+① 同一批内部的逆序与 `EffectHandle` 无关（M16 / M17 就是它的判据）；
+② 清单要等 body **返回**才交出去 ⇒ body 中途抛错时这一批一条都不跑（结构化事实）；
+上游生成器在这一支跑不跑已 yield 的条目**未实测**，故不作对比结论。
+
+### 八、验收点
+
+1. 上游第 29 个 `it` 落地，`registry.spec.ts` **29 / 29**；
+2. 探针先跑（故意断言 `"PROBE"` 看实测值）→ 连跑 15 次确认不是偶发 → 才落正式用例；
+3. 机制读到位（`Fiber.Effect` 的 `Push` 位置 / `CollectBodyAsync` / `DisposableList.Clear` /
+   `UnloadAsync`），remarks 里不写没实测的因果；
+4. **判据能被弄红**：M16 红且只红这一条，M17 绿并明写不可观测；
+5. 顺序契约另有判据，不并入本片的账；
+6. 全仓实测重跑（第 50 次）与基线表逐位对上，且**表内逐行相加第一次等于合计**
+   （4,822 ＋ 5 ＝ 4,827；`AppBoot` 那一格原来是 387 的老数）。
+
+### 九、状态与下一步
+
+`session-projection` **收完**：上游 29 个 `it` 全部落地，工程 **39 条**用例。
 接下来按依赖顺序：`inbox`（244 行 src / 278 行 spec）与 `runtime-context`（164 / 51）——
 它们是 `agent-loop` 的两个入参；`agent-loop/index.ts` 929 行，之后才是 `tools`（5,782 行）与
 `system-prompt`（691 行）。B4 剩的两条护栏（`T006` / `T009`）仍等 B3.5 与 B5。
