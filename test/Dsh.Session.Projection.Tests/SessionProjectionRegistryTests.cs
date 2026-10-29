@@ -10,10 +10,12 @@ using Dsh.Schema;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>上游 31 个 <c>it</c>，这一片吃 20 个。</b> 另 11 个的下落：7 个是持久化读阶梯
-/// （<c>viewCheckpoint</c> / <c>restore</c> / <c>hydrate</c>）⇒ B3.1j；
-/// 4 个在本仓不可表达，理由逐条写在 <c>C233</c> 里（`test/mark` 这种自定义事件类型、
-/// <c>ctx.effect</c> 的归属 fiber、generator effect 的"用完再释放"）。
+/// <b>上游 29 个 <c>it</c>（一个 <c>describe</c>），B3.1i 吃 22 个、落成这里的 26 条用例。</b>
+/// 多出来的 4 条是本仓自己补的判据（通知路径也要校验视图、快照的键子集、
+/// <c>cachedSnapshot</c> 只读已物化的 cell、监听器的 disposer）——上游那 4 件事没有独立用例，
+/// 而它们各自有一条能静默错的路径。剩 7 条：<b>6 条</b>持久化读阶梯
+/// （<c>viewCheckpoint</c> / <c>restore</c> / <c>hydrate</c>）⇒ 本片后半（`B3.1j`），
+/// <b>1 条</b> generator effect（<c>yield</c> 出来的 disposer 在 composite 里继续活着）⇒ `B3.1i2`。
 /// </para>
 /// <para>
 /// <b>上游用 <c>test/mark</c> 当整值事件，本仓用 <c>turn/start</c> 的 <c>Turn</c>。</b>
@@ -80,13 +82,15 @@ public sealed class SessionProjectionRegistryTests
         Assert.Equal("""{"marks":[]}""", Harness.Text(snapshot.Values["test/marks"]));
     }
 
-    /// <summary>精确的 fork 继承切口会喂进 <c>init</c>（活驱动侧）。</summary>
+    /// <summary>精确的 fork 继承切口会喂进 <c>init</c>（活驱动、<c>restore</c>、<c>hydrate</c> 三条路）。</summary>
     /// <remarks>
-    /// 上游这一条同时判 <c>stateOf</c> / <c>restore</c> / <c>hydrate</c> 三条路径拿到同一个切口。
-    /// 本仓这一片只判活驱动那条；另两条随 B3.1j 的读阶梯一起判，落点写在 §170。
+    /// <b>三条路各走一次，是因为它们是三处独立的 <c>Init</c> 调用点。</b>
+    /// 活驱动在 <c>BuildCell</c> 里给、<c>Restore</c> 在"行不可用"那一支给、<c>Hydrate</c> 走的是
+    /// <c>Restore</c> 那条（自己不调 <c>init</c>）——但只要有人把 <c>Hydrate</c> 改成"从零折"，
+    /// 第三格就会露出来。少了后两条，这个参数被读错只会在"重启之后投影少了一段"里出现。
     /// </remarks>
     [Fact]
-    public async Task SuppliesTheExactInheritedCutToLiveProjectionInitialization()
+    public async Task SuppliesTheExactInheritedCutToLiveRestoredAndHydratedProjectionInitialization()
     {
         var rig = await Harness.StartAsync();
         rig.Projections.Register(new InheritedCutUnit());
@@ -105,8 +109,29 @@ public sealed class SessionProjectionRegistryTests
                 Meta = new SessionCreationMeta { IsSeeded = true },
             });
 
+        // ① 活驱动：cell 是惰性折出来的。
         Assert.True(rig.Projections.TryGetState(session, "test/cut", out var state));
         Assert.Equal(inherited.Length, state!.GetValue<long>());
+
+        // ② 冷读：空检查点 + 整份日志，继承切口必须原样传下去。
+        var restored = rig.Projections.Restore(
+            ProjectionCheckpoint.Empty,
+            inherited,
+            new SessionLogOffset(0),
+            session.Header,
+            session.InheritedEventCount);
+        Assert.Equal(inherited.Length, restored.Checkpoint.Row("test/cut")!.Value!.GetValue<long>());
+
+        // ③ 装载：一个准备好的会话（不是存储公告出来的），装完再读。
+        var prepared = Session.Create(
+            new SessionId("projection-cut-prepared"),
+            inherited,
+            session.Header with { Id = new SessionId("projection-cut-prepared") },
+            session.InheritedEventCount);
+        Assert.Equal(1L, rig.Projections.Hydrate(
+            prepared, ProjectionCheckpoint.Empty, inherited, new SessionLogOffset(0)).AsOfSeq);
+        Assert.True(rig.Projections.TryGetState(prepared, "test/cut", out var hydrated));
+        Assert.Equal(inherited.Length, hydrated!.GetValue<long>());
     }
 
     /// <summary>同一个单元在两个会话上各有各的水位（cell 是与会话一一对应的）。</summary>
@@ -728,6 +753,318 @@ public sealed class SessionProjectionRegistryTests
         Assert.Equal(0L, rig.Projections.RestoreFloor(Checkpoint(("test/marks", 1, -1), ("test/count", 1, -1)))!.Value.Value);
     }
 
+    // ---- 读阶梯：viewCheckpoint / restore / hydrate --------------------------
+
+    /// <summary>尾部读：能行起步的从行起步，行不可用的键在 <c>baseSeq &gt; 0</c> 时拒绝而不是静默重折。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>"拒绝"这一格是整条阶梯的安全阀。</b> 从 <c>init</c> 重折只在整份日志上成立；
+    /// 从尾巴重折等于把前缀丢掉，而丢前缀既不会报错也不会让水位对不上——它只会给出一个偏小的值。
+    /// 所以行不可用 + 中途起读必须抛，让调用方改从 0 读。
+    /// </para>
+    /// <para>
+    /// 后半段判的是另一件事：<b>整份重读时那两个键走的是两条不同的路</b>
+    /// （marks 从行起步、count 版本不符从 <c>init</c> 起步），最后落到同一个切点 4 上。
+    /// 只判"不抛"会让"两行都被当成可用"（于是 count 从 3 接着数出 5 而碰巧也是 5）与
+    /// "两行都被丢掉"（marks 从 init 折出 ["4"]，也是 ["4"]）都绿——所以这里两个键的
+    /// <b>刷新后行</b>都要断，而 count 的 5 只能由"从 0 折了 5 条"得到。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task RestoreFoldsTheTailPastEachUsableRowAndRefoldsFromInitOnVersionMismatch()
+    {
+        var rig = await Harness.StartAsync();
+        rig.Projections.Register(new WholeValueUnit());
+        rig.Projections.Register(new CountingUnit());
+
+        var tail = new SessionEvent[] { Turn(4, 3), Step(4) };
+
+        // count 那行的状态故意写成 99：万一实现忽略了版本号、把它当可用行接着折，
+        // 得到的会是 99 + 2 = 101 而不是重折出来的 5——这样"版本"这一条才有判据。
+        var rows = Rows(
+            ("test/marks", 1, 2, WholeValueUnit.Marks(2)),
+            ("test/count", 99, 2, JsonValue.Create(99L)));
+
+        var refused = Assert.Throws<InvalidOperationException>(
+            () => rig.Projections.Restore(rows, tail, new SessionLogOffset(3), RestoreHeader, new SessionLogOffset(0)));
+        Assert.Contains("re-read from seq 0", refused.Message, StringComparison.Ordinal);
+
+        var full = new SessionEvent[] { Turn(1, 0), Turn(2, 1), Turn(3, 2), Turn(4, 3), Step(4) };
+        var restored = rig.Projections.Restore(rows, full, new SessionLogOffset(0), RestoreHeader, new SessionLogOffset(0));
+
+        Assert.Equal(4L, restored.Snapshot.AsOfSeq);
+        Assert.Equal("""{"marks":["4"]}""", Harness.Text(restored.Snapshot.Values["test/marks"]));
+        Assert.False(restored.Snapshot.Values.ContainsKey("test/count"));
+
+        // 中间缺一条事件：供给的那段日志不完整，必须抛而不是默默跳过。
+        // （上游没有这条用例，但那段代码带着一条独立的规则，没判据就等于没有。
+        //  两个行都必须可用，否则先抛的是"重读"那句，这条就判不到缺号。）
+        var gap = Assert.Throws<InvalidOperationException>(
+            () => rig.Projections.Restore(
+                Rows(("test/marks", 1, 2, WholeValueUnit.Marks(2)), ("test/count", 1, 2, JsonValue.Create(3L))),
+                [Turn(4, 3), Step(5)],
+                new SessionLogOffset(3),
+                RestoreHeader,
+                new SessionLogOffset(0)));
+        Assert.Contains("missing seq 4", gap.Message, StringComparison.Ordinal);
+
+        // 刷新后的行落在被服务的那个切点上，可以直接写回磁盘。
+        var marksRow = restored.Checkpoint.Row("test/marks")!;
+        Assert.Equal(1, marksRow.Ver);
+        Assert.Equal(4L, marksRow.Seq);
+        Assert.Equal("""{"marks":["4"]}""", Harness.Text(marksRow.Value));
+
+        var countRow = restored.Checkpoint.Row("test/count")!;
+        Assert.Equal(1, countRow.Ver);
+        Assert.Equal(4L, countRow.Seq);
+        Assert.Equal("5", Harness.Text(countRow.Value));
+    }
+
+    /// <summary>后缀读只在自己那一行水位之上折；空尾部给出 <c>baseSeq - 1</c> 这个精确切点。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>seq 3 故意用一条会改整值的事件。</b> 上游这里放的是 <c>turn/start</c>（对整值单元是个
+    /// 空操作），于是"起点算成 0、把已经覆盖过的事件再折一遍"与"起点算对、一次都不折"
+    /// 给出同一个 marks——那一格没有牙齿。换成本仓的 <c>TurnStartEvent(7)</c> 之后，
+    /// 起点算错会让 marks 变成 <c>["7"]</c>，这条当场红。
+    /// </para>
+    /// <para>
+    /// <b>空尾部那一格判的是切点本身。</b> <c>asOfSeq</c> 写成 <c>baseSeq</c> 或"最后一条事件的
+    /// 序号"在非空尾部上一样，只有空尾部能分开：它必须是 <c>baseSeq - 1</c>。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task RestoreOverASuffixFoldsOnlyPastEachRowWatermarkAndServesAnExactEmptyTailCut()
+    {
+        var rig = await Harness.StartAsync();
+        rig.Projections.Register(new WholeValueUnit());
+        rig.Projections.Register(new CountingUnit());
+
+        var rows = Rows(
+            ("test/marks", 1, 4, WholeValueUnit.Marks(9)),
+            ("test/count", 1, 2, JsonValue.Create(3L)));
+        var tail = new SessionEvent[] { Turn(7, 3), Step(4) };
+
+        var restored = rig.Projections.Restore(rows, tail, new SessionLogOffset(3), RestoreHeader, new SessionLogOffset(0));
+        Assert.Equal(4L, restored.Snapshot.AsOfSeq);
+
+        // marks 的水位已经是 4：一个事件都不该再折。
+        Assert.Equal("""{"marks":["9"]}""", Harness.Text(restored.Snapshot.Values["test/marks"]));
+
+        // count 恰好折 seq 3、4 两条（3 + 2 = 5），而它依旧只属于宿主。
+        var countRow = restored.Checkpoint.Row("test/count")!;
+        Assert.Equal(1, countRow.Ver);
+        Assert.Equal(4L, countRow.Seq);
+        Assert.Equal("5", Harness.Text(countRow.Value));
+        Assert.False(restored.Snapshot.Values.ContainsKey("test/count"));
+
+        // 空尾部（检查点就是当前）：切点落在 baseSeq - 1。
+        var current = rig.Projections.Restore(
+            Rows(("test/marks", 1, 4, WholeValueUnit.Marks(9)), ("test/count", 1, 4, JsonValue.Create(5L))),
+            [],
+            new SessionLogOffset(5),
+            RestoreHeader,
+            new SessionLogOffset(0));
+
+        Assert.Equal(4L, current.Snapshot.AsOfSeq);
+        Assert.False(current.Snapshot.Values.ContainsKey("test/count"));
+        Assert.Equal("5", Harness.Text(current.Checkpoint.Row("test/count")!.Value));
+
+        // 行比锚点还老（水位在供给的那段之前）：同样不可用，同样要整份重读。
+        // 这一格与"越过末端"是两个方向，只判一个方向时另一个方向的守卫删了不会红。
+        var older = Assert.Throws<InvalidOperationException>(
+            () => rig.Projections.Restore(
+                Rows(("test/marks", 1, 0, WholeValueUnit.Marks(9)), ("test/count", 1, 0, JsonValue.Create(5L))),
+                tail,
+                new SessionLogOffset(3),
+                RestoreHeader,
+                new SessionLogOffset(0)));
+        Assert.Contains("re-read from seq 0", older.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>零 I/O 那一级：版本对得上的行直接给视图，版本不符的键缺席。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>空检查点那一格不是凑数。</b> "一个键都没有"必须给出<b>空表</b>而不是
+    /// "每个键都没值"或抛错——冷启动的消费者靠这个区别决定"等一会儿"还是"这个能力没装"。
+    /// </para>
+    /// <para>
+    /// <b>那行版本不符的必须是**有视图**的单元。</b> 第一版把版本不符的那格放在纯宿主单元上，
+    /// 于是它在"没有 wire 就跳过"那一步就走了——版本判定被删掉这条照样绿（实测 M1 就绿在这里）。
+    /// 判据必须让被删的那条规则成为**唯一**能造成"键缺席"的原因。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task ViewCheckpointServesVersionMatchingRowsWithoutAnyLog()
+    {
+        var rig = await Harness.StartAsync();
+        rig.Projections.Register(new WholeValueUnit());
+        rig.Projections.Register(new StableViewUnit());
+
+        var values = rig.Projections.ViewCheckpoint(Rows(
+            ("test/marks", 1, 4, WholeValueUnit.Marks(9)),
+            ("test/stable-view", 99, 4, new JsonObject { ["revision"] = 0L, ["token"] = null })));
+
+        var only = Assert.Single(values);
+        Assert.Equal("test/marks", only.Key);
+        Assert.Equal("""{"marks":["9"]}""", Harness.Text(only.Value));
+
+        Assert.Empty(rig.Projections.ViewCheckpoint(ProjectionCheckpoint.Empty));
+    }
+
+    /// <summary>纯宿主状态两个方向都被排除在视图之外，但它的检查点行照旧保留。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>两个方向要分开判：</b>"值里没有它"与"行还在"是两句不同的话。
+    /// 只判前者的话，把 <c>wire</c> 的判据错加在写侧（于是纯宿主单元干脆不被检查点）
+    /// 这条照样绿——而那种错会让宿主状态每次冷启动都从零重折。
+    /// </para>
+    /// <para>
+    /// 这里 <c>restore</c> 走的是空尾部：行可用、一个事件都不折，于是"排除"这件事
+    /// 只可能来自 <c>wire</c> 那条分界，与折叠无关。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task ViewCheckpointAndRestoreExcludeHostOnlyStateWhileRetainingItsCheckpoint()
+    {
+        var rig = await Harness.StartAsync();
+        rig.Projections.Register(new WholeValueUnit());
+        rig.Projections.Register(new CountingUnit());
+
+        var rows = Rows(
+            ("test/marks", 1, 4, WholeValueUnit.Marks(9)),
+            ("test/count", 1, 4, JsonValue.Create(5L)));
+
+        var only = Assert.Single(rig.Projections.ViewCheckpoint(rows));
+        Assert.Equal("test/marks", only.Key);
+
+        var restored = rig.Projections.Restore(rows, [], new SessionLogOffset(5), RestoreHeader, new SessionLogOffset(0));
+        var served = Assert.Single(restored.Snapshot.Values);
+        Assert.Equal("test/marks", served.Key);
+        Assert.Equal("""{"marks":["9"]}""", Harness.Text(served.Value));
+
+        var countRow = restored.Checkpoint.Row("test/count")!;
+        Assert.Equal(4L, countRow.Seq);
+        Assert.Equal("5", Harness.Text(countRow.Value));
+    }
+
+    /// <summary>版本对得上但状态已经不合约的行：零 I/O 那一级跳过，冷读那边炸出来。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>同一个坏行在两级上的去处不同，这不是不一致。</b> 零 I/O 那一级的契约是
+    /// "旧但永远不错"⇒ 跳过；冷读的契约是"折出来的就是当前值"⇒ 它没有别的选择，
+    /// 只能抛（跳过会得到一个与日志无关的值，那比抛更糟）。
+    /// </para>
+    /// <para>
+    /// <b>这里必须挑一个"状态合约比视图合约更严"的单元。</b> 整值单元（<c>WholeValueUnit</c>）
+    /// 的视图合约恰好覆盖它的状态合约，于是"状态校验被删掉"与"把状态直接丢给视图校验"
+    /// 会抛出同一句话——那种夹具下这条用例判不出是哪一个 <c>parse</c> 在起作用。
+    /// <c>StableViewUnit</c> 的状态带着 <c>revision</c>（负数不合法），而它的视图对
+    /// <c>revision</c> 一无所知：状态校验被跳过时视图照样合格，于是"该抛没抛"当场露出来。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task RejectsVersionMatchingRowsWhoseStateNoLongerMatchesTheSchema()
+    {
+        var rig = await Harness.StartAsync();
+        rig.Projections.Register(new StableViewUnit());
+
+        var drifted = Rows((
+            "test/stable-view",
+            1,
+            2,
+            new JsonObject { ["revision"] = -1L, ["token"] = null }));
+
+        Assert.Empty(rig.Projections.ViewCheckpoint(drifted));
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => rig.Projections.Restore(drifted, [], new SessionLogOffset(3), RestoreHeader, new SessionLogOffset(0)));
+        Assert.Contains("failed its schema", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>行声称的事件数超过供给的末端（日志被截短）⇒ 拒绝，让调用方整份重读。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这是"锚点比自己低一条"唯一被用到的地方。</b> 从锚点读回来的空尾部会让末端落在
+    /// 水位之下，于是"日志被崩溃修复截短到某行水位以下"与"日志刚好在这里结束"才分得开。
+    /// 三格连起来判：完好日志（行可用、值不动）、截短后的空尾部（拒绝）、整份重读（丢行重折）。
+    /// </para>
+    /// <para>
+    /// 中间那格必须断言"拒绝"而<b>不是</b>"值不对"：如果实现把越界的行当可用，
+    /// 它会照样给出 10 并且一切看起来正常——那是这条用例存在的全部理由。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task RestoreRejectsARowClaimingEventsPastTheSuppliedLogEnd()
+    {
+        var rig = await Harness.StartAsync();
+        rig.Projections.Register(new CountingUnit());
+        var rows = Rows(("test/count", 1, 9, JsonValue.Create(10L)));
+
+        // 锚点就落在水位上：完好的日志必须还能给出 seq 9。
+        Assert.Equal(9L, rig.Projections.RestoreFloor(rows)!.Value.Value);
+
+        var anchored = rig.Projections.Restore(
+            rows, [Step(9)], new SessionLogOffset(9), RestoreHeader, new SessionLogOffset(0));
+        Assert.Empty(anchored.Snapshot.Values);
+        Assert.Equal("10", Harness.Text(anchored.Checkpoint.Row("test/count")!.Value));
+
+        // 截短到更少事件 ⇒ 空尾部 ⇒ 行越过被证明的末端 ⇒ 拒绝。
+        var refused = Assert.Throws<InvalidOperationException>(
+            () => rig.Projections.Restore(rows, [], new SessionLogOffset(9), RestoreHeader, new SessionLogOffset(0)));
+        Assert.Contains("re-read from seq 0", refused.Message, StringComparison.Ordinal);
+
+        // 整份重读：丢掉越界的行，从 init 重折。
+        var reread = rig.Projections.Restore(
+            rows, [Turn(1, 0), Step(1)], new SessionLogOffset(0), RestoreHeader, new SessionLogOffset(0));
+        Assert.Equal(1L, reread.Snapshot.AsOfSeq);
+        Assert.Empty(reread.Snapshot.Values);
+
+        var countRow = reread.Checkpoint.Row("test/count")!;
+        Assert.Equal(1L, countRow.Seq);
+        Assert.Equal("2", Harness.Text(countRow.Value));
+    }
+
+    /// <summary>装载不许把已经更靠前的 cell 退回去。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这一格只能靠 <c>cachedSnapshot</c> 判。</b> <c>TryGetState</c> 会先把 cell 推进到会话游标，
+    /// 于是"退回去又被重新推进"与"根本没退"给出同一个值——两种实现合成结果一样时，
+    /// 观测量必须换成中间产物（这里就是 cell 自己的水位）。
+    /// </para>
+    /// <para>
+    /// 上游有同样的守卫，但没有用例（它只在"并发路径下发布先跑了一步"时才起作用）；
+    /// 没有判据的守卫就是可以被删掉的守卫。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task HydrateNeverRollsAnAlreadyFurtherCellBack()
+    {
+        var rig = await Harness.StartAsync();
+        rig.Projections.Register(new WholeValueUnit());
+
+        var events = new SessionEvent[] { Turn(1, 0), Turn(2, 1) };
+        var prepared = Session.Create(
+            new SessionId("projection-hydrate-back"),
+            events,
+            RestoreHeader with { Id = new SessionId("projection-hydrate-back") },
+            new SessionLogOffset(0));
+
+        // 先装到末端。
+        Assert.Equal(1L, rig.Projections.Hydrate(
+            prepared, ProjectionCheckpoint.Empty, events, new SessionLogOffset(0)).AsOfSeq);
+        var cached = rig.Projections.CachedSnapshot(prepared)!;
+        Assert.Equal(1L, cached.AsOfSeq);
+        Assert.Equal("""{"marks":["2"]}""", Harness.Text(cached.Values["test/marks"]));
+
+        // 再装一次更早的切点：装载给的是那个切点上的值，但 cell 已经更靠前，不许被覆盖。
+        Assert.Equal(0L, rig.Projections.Hydrate(
+            prepared, ProjectionCheckpoint.Empty, [events[0]], new SessionLogOffset(0)).AsOfSeq);
+        var after = rig.Projections.CachedSnapshot(prepared)!;
+        Assert.Equal(1L, after.AsOfSeq);
+        Assert.Equal("""{"marks":["2"]}""", Harness.Text(after.Values["test/marks"]));
+    }
+
     /// <summary>视图违反自己的 schema 时炸出来，而不是静默变成"没有这个键"。</summary>
     /// <remarks>
     /// <b>这是"两种完全不同的故障"。</b> "键没有值"意味着这个能力不存在（客户端该退化成降级界面），
@@ -780,6 +1117,9 @@ public sealed class SessionProjectionRegistryTests
 
     // ---- 夹具 ---------------------------------------------------------------
 
+    /// <summary>造一份检查点（行里的值随序号造，只够 <c>restoreFloor</c> 那种只看序号的判据用）。</summary>
+    /// <param name="rows">键、版本、序号。</param>
+    /// <returns>检查点。</returns>
     private static ProjectionCheckpoint Checkpoint(params (string Key, int Ver, long Seq)[] rows)
     {
         var map = new Dictionary<string, ProjectionCheckpointRow>(StringComparer.Ordinal);
@@ -790,6 +1130,41 @@ public sealed class SessionProjectionRegistryTests
 
         return new ProjectionCheckpoint(map);
     }
+
+    /// <summary>造一份带真实状态的检查点（读阶梯用）。</summary>
+    /// <param name="rows">键、版本、序号、状态。</param>
+    /// <returns>检查点。</returns>
+    private static ProjectionCheckpoint Rows(params (string Key, int Ver, long Seq, JsonNode? Value)[] rows)
+    {
+        var map = new Dictionary<string, ProjectionCheckpointRow>(StringComparer.Ordinal);
+        foreach (var (key, ver, seq, value) in rows)
+        {
+            map[key] = new ProjectionCheckpointRow(ver, seq, value);
+        }
+
+        return new ProjectionCheckpoint(map);
+    }
+
+    /// <summary>冷读用的会话头（上游 <c>RESTORE_HEADER</c>）。</summary>
+    private static SessionHeader RestoreHeader { get; } = new()
+    {
+        Id = new SessionId("projection-restore"),
+        CreatedAt = 0,
+        IsSeeded = false,
+    };
+
+    /// <summary>一条"整值"事件（<c>turn/start</c>，整值单元认它）。</summary>
+    /// <param name="turn">整值。</param>
+    /// <param name="seq">序号。</param>
+    /// <returns>事件。</returns>
+    private static TurnStartEvent Turn(long turn, long seq) =>
+        new(turn) { Seq = new SessionSeq(seq), Time = seq };
+
+    /// <summary>一条"与整值无关"的事件（<c>step/start</c>，整值单元返回同一个引用）。</summary>
+    /// <param name="seq">序号。</param>
+    /// <returns>事件。</returns>
+    private static StepStartEvent Step(long seq) =>
+        new(0, seq) { Seq = new SessionSeq(seq), Time = seq };
 
     /// <summary>受限增长串：长度 <paramref name="length"/>、每项不超过"已出现最大值 + 1"。</summary>
     /// <param name="length">长度（含固定的首项 0）。</param>

@@ -108,6 +108,20 @@ public sealed record ProjectionCheckpoint(IReadOnlyDictionary<string, Projection
         Rows.TryGetValue(key, out var row) ? row : null;
 }
 
+/// <summary>一次冷读的结果：某个切点上的快照，加上可以写回磁盘的刷新后检查点。</summary>
+/// <param name="Snapshot">按 <paramref name="Checkpoint"/> 折出来的那个切点上的视图。</param>
+/// <param name="Checkpoint">每个已注册键在同一个切点上的新行（就地可写回）。</param>
+/// <remarks>
+/// <para>
+/// <b>两半必须来自同一次折叠。</b> 分开算会让"写回的行"与"这一帧的值"差一个水位，
+/// 下次还原就从那个偏了一格的水位接着折——于是某个键永远少一条事件，而所有单点用例全绿。
+/// </para>
+/// <para>
+/// 上游这里返回匿名对象字面量；本仓给它一个名字，是为了让调用方拿不到"只有一半"的东西。
+/// </para>
+/// </remarks>
+public sealed record ProjectionRestoreResult(ProjectionSnapshot Snapshot, ProjectionCheckpoint Checkpoint);
+
 /// <summary>变化通知的监听器（上游 <c>ProjectionChangeListener</c>）。</summary>
 /// <param name="Session">值变了的会话。</param>
 /// <param name="Key">变了的投影键。</param>

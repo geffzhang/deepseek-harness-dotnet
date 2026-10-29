@@ -327,6 +327,242 @@ public sealed class SessionProjectionRegistry
         return floor is null ? null : new SessionLogOffset(Math.Max(floor.Value - 1, 0));
     }
 
+    /// <summary>完全不读日志，只看一份检查点能给出哪些客户端视图。</summary>
+    /// <param name="checkpoint">某个会话的持久化行（可能过期、可能为空）。</param>
+    /// <param name="keys">可选的客户端可见键；<see langword="null"/> 表示全要。</param>
+    /// <returns>每个"行可用"的键一个整值；一个都没有时是空表。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="checkpoint"/> 为 <see langword="null"/>。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>读阶梯的零 I/O 那一级。</b> 值有多旧就有多旧，但**永远不会错**：行缺席、版本不符、
+    /// 或状态自身不再通过 <c>stateSchema</c> 的键直接缺席——冷启动或列表型消费者把它当
+    /// "还没准备好"，更全的那一级（<see cref="Restore"/>）会把它重折一遍。
+    /// </para>
+    /// <para>
+    /// <b>状态校验失败要"跳过"，视图校验失败要"抛出"。</b> 前者是数据的事（磁盘上那行老了），
+    /// 后者是代码的事（单元的视图写错了）——与 <see cref="Snapshot"/> 同一条分界，
+    /// 而两种故障对消费者意味着完全不同的东西。
+    /// </para>
+    /// <para>
+    /// <b>纯宿主单元不出现。</b> 它们的行照样在检查点里（写侧不看 <c>wire</c>），
+    /// 但这一级只服务客户端可见的那半边。
+    /// </para>
+    /// </remarks>
+    public IReadOnlyDictionary<string, JsonNode?> ViewCheckpoint(
+        ProjectionCheckpoint checkpoint,
+        IReadOnlyCollection<string>? keys = null)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+
+        var values = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+        foreach (var registration in _registrations.Values)
+        {
+            var wire = registration.Unit.Wire;
+            if (wire is null)
+            {
+                continue;
+            }
+
+            if (keys is not null && !keys.Contains(registration.Unit.Key))
+            {
+                continue;
+            }
+
+            var row = checkpoint.Row(registration.Unit.Key);
+            if (row is null || row.Ver != registration.Unit.StateVersion)
+            {
+                continue;
+            }
+
+            if (!TryParse(registration.Unit.StateSchema, row.Value, out var state))
+            {
+                continue;
+            }
+
+            values[registration.Unit.Key] = Parse(wire.ViewSchema, wire.View(state));
+        }
+
+        return values;
+    }
+
+    /// <summary>冷读：把每个持久化单元折过一段存储日志，能从检查点行起步的从行起步。</summary>
+    /// <param name="checkpoint">某个会话的持久化行（可能过期、可能为空）。</param>
+    /// <param name="events">存储里 <c>seq &gt;= baseSeq</c> 的事件，按序号递增。</param>
+    /// <param name="baseSeq"><paramref name="events"/> 的起始序号。</param>
+    /// <param name="header">被还原会话的不可变元数据。</param>
+    /// <param name="inheritedEventCount">喂给单元初始化的 fork 继承前缀确切长度。</param>
+    /// <returns>供给末端切点上的快照（含 <c>AsOfSeq</c>）与同一批刷新后的检查点行。</returns>
+    /// <exception cref="ArgumentNullException">任一引用参数为空。</exception>
+    /// <exception cref="InvalidOperationException">
+    /// 行不可用却要从中途还原（<paramref name="baseSeq"/> 大于零）、跨过缺失的序号，
+    /// 或可用行的状态不再通过 <c>stateSchema</c>。
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// <b>一行的可用与否看三件事，缺一条就得从 <c>init</c> 重折：</b>版本对得上、
+    /// 不早于 <c>baseSeq - 1</c>（否则它声称的水位在供给的事件之前，折进来会重复计数）、
+    /// 不越过供给的末端（否则它声称的事件数超过了日志还剩下的量）。
+    /// </para>
+    /// <para>
+    /// <b>要重折的键在 <paramref name="baseSeq"/> 大于零时不许静默重折，必须抛。</b>
+    /// 从 <c>init</c> 重折只在整份日志上才成立：中途开始折等于把前缀丢了，
+    /// 而丢前缀不会报错，只会给出一个偏小的值。抛出去让调用方改从 0 读
+    /// （崩溃修复把日志截短到某行水位以下，就是这条路径唯一的真实触发点）。
+    /// </para>
+    /// <para>
+    /// <b>序号必须逐条对上。</b> 供给的事件是"事后从磁盘读的一段"，中间少一条就意味着
+    /// 那段日志不完整；不检查的话缺的那条事件被默默跳过，状态与水位却都往前走了。
+    /// </para>
+    /// <para>
+    /// 刷新后的行 <b>不脱钩</b>（与 <see cref="Checkpoint"/> 相反）：它们只用于写回，
+    /// 而且上游同样直接给出折叠中的那个状态对象——脱钩会在每次冷读上多抄一份整值。
+    /// </para>
+    /// </remarks>
+    public ProjectionRestoreResult Restore(
+        ProjectionCheckpoint checkpoint,
+        IReadOnlyList<SessionEvent> events,
+        SessionLogOffset baseSeq,
+        SessionHeader header,
+        SessionLogOffset inheritedEventCount)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(header);
+
+        var endSeq = events.Count > 0 ? events[^1].Seq.Value : CursorBefore(baseSeq);
+        var beforeBase = CursorBefore(baseSeq);
+        var values = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+        var refreshed = new Dictionary<string, ProjectionCheckpointRow>(StringComparer.Ordinal);
+
+        foreach (var registration in _registrations.Values)
+        {
+            var unit = registration.Unit;
+            var row = checkpoint.Row(unit.Key);
+            var usable = row is not null
+                && row.Ver == unit.StateVersion
+                && row.Seq >= beforeBase
+                && row.Seq <= endSeq;
+
+            if (!usable && baseSeq.Value > 0)
+            {
+                throw new InvalidOperationException(
+                    $"session projection {Quote(unit.Key)} cannot restore from seq {baseSeq.Value}: "
+                    + "its checkpoint row is missing, version-mismatched, or beyond the supplied log end; "
+                    + "re-read from seq 0");
+            }
+
+            var state = usable ? Parse(unit.StateSchema, row!.Value) : unit.Init(header, inheritedEventCount);
+            var from = usable ? row!.Seq : beforeBase;
+
+            // 起点是 `from` 之后那一条在 `events` 里的下标；行已覆盖整段时循环一次都不进。
+            for (var index = from - baseSeq.Value + 1; index < events.Count; index++)
+            {
+                var expectedSeq = baseSeq.Value + index;
+                var sessionEvent = events[(int)index];
+                if (sessionEvent is null || sessionEvent.Seq.Value != expectedSeq)
+                {
+                    throw new InvalidOperationException(
+                        $"session projection {Quote(unit.Key)} cannot restore across missing seq {expectedSeq}");
+                }
+
+                state = unit.Apply(state, sessionEvent);
+            }
+
+            if (unit.Wire is { } wire)
+            {
+                values[unit.Key] = Parse(wire.ViewSchema, wire.View(state));
+            }
+
+            refreshed[unit.Key] = new ProjectionCheckpointRow(unit.StateVersion, endSeq, state);
+        }
+
+        return new ProjectionRestoreResult(
+            new ProjectionSnapshot(endSeq, values),
+            new ProjectionCheckpoint(refreshed));
+    }
+
+    /// <summary>把一个精确切点上的状态装进准备好的会话；之后的活动读与驱动只推进后缀。</summary>
+    /// <param name="session">拥有被还原日志前缀的那个准备好的会话。</param>
+    /// <param name="checkpoint">这个会话生命周期的持久化行。</param>
+    /// <param name="events">观察切点上的确切事件。</param>
+    /// <param name="baseSeq">供给的第一条事件序号。</param>
+    /// <returns>供给切点上的全部投影值。</returns>
+    /// <exception cref="ArgumentNullException">任一引用参数为空。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>先把"已经完整"这一档单独走掉。</b> 每个注册项的 cell 水位都已经等于末端时，
+    /// 再折一遍是纯浪费——这一档只把客户端视图算出来。它也是"发布之后又 hydrate 一次"的路径：
+    /// 此时 cell 是发布时建的，水位正好落在末端。
+    /// </para>
+    /// <para>
+    /// <b>装载时不许把已经更靠前的 cell 退回去。</b> 冷读给出的是切点上的状态；如果某个 cell
+    /// 的水位已经超过它（并发路径下发布先跑了一步），用旧状态覆盖就是**把值往回退**，
+    /// 而"退回去"在日志里看不出任何痕迹——所以那一格直接跳过。
+    /// </para>
+    /// <para>
+    /// 装进去的 cell 拿一份**空的视图缓冲**：上一格与当前格都是空，于是下一条真的变化
+    /// 一定会通知（"装载出来的第一份视图"与"什么都没算过"是同一件事）。
+    /// </para>
+    /// </remarks>
+    public ProjectionSnapshot Hydrate(
+        Session session,
+        ProjectionCheckpoint checkpoint,
+        IReadOnlyList<SessionEvent> events,
+        SessionLogOffset baseSeq)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        ArgumentNullException.ThrowIfNull(events);
+
+        var endSeq = events.Count > 0 ? events[^1].Seq.Value : CursorBefore(baseSeq);
+
+        var complete = true;
+        foreach (var registration in _registrations.Values)
+        {
+            if (!registration.Cells.TryGetValue(session, out var current) || current.ObservedSeq != endSeq)
+            {
+                complete = false;
+                break;
+            }
+        }
+
+        if (complete)
+        {
+            var current = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+            foreach (var registration in _registrations.Values)
+            {
+                if (registration.Unit.Wire is null)
+                {
+                    continue;
+                }
+
+                _ = registration.Cells.TryGetValue(session, out var cell);
+                current[registration.Unit.Key] = ViewCell(registration, cell!);
+            }
+
+            return new ProjectionSnapshot(endSeq, current);
+        }
+
+        var restored = Restore(checkpoint, events, baseSeq, session.Header, session.InheritedEventCount);
+        foreach (var registration in _registrations.Values)
+        {
+            var row = restored.Checkpoint.Row(registration.Unit.Key);
+            if (row is null)
+            {
+                continue;
+            }
+
+            if (registration.Cells.TryGetValue(session, out var cell) && cell.ObservedSeq > row.Seq)
+            {
+                continue;
+            }
+
+            registration.Cells.AddOrUpdate(session, new UnitCell(row.Value, row.Seq, new ViewBuffer()));
+        }
+
+        return restored.Snapshot;
+    }
+
     /// <summary>把日志偏移换成它前面那个闭区间游标。</summary>
     /// <param name="offset">日志偏移（事件条数）。</param>
     /// <returns>游标；空日志是 <c>-1</c>。</returns>
@@ -562,15 +798,40 @@ public sealed class SessionProjectionRegistry
                 string.Join("; ", issues.Select(static issue => issue.Message)));
         }
 
-        return result.Value switch
-        {
-            null => null,
-            JsonNode node => node,
-            _ => throw new InvalidOperationException(
-                "session projection schemas must normalise to JSON values; the schema returned " +
-                result.Value.GetType().Name),
-        };
+        return Normalize(result.Value);
     }
+
+    /// <summary>校验一个值，不合格时报 <see langword="false"/> 而不是抛。</summary>
+    /// <param name="schema">校验器。</param>
+    /// <param name="value">值。</param>
+    /// <param name="parsed">校验并规范化后的值；不合格时是 <see langword="null"/>。</param>
+    /// <returns>是否合格。</returns>
+    /// <remarks>
+    /// <b>只有"数据不合格"这一种情形返回 <see langword="false"/>。</b>
+    /// 校验器规范化出一个非 JSON 的东西是**代码**的事（单元写错了），照旧抛——
+    /// 把它并进"跳过"会让一个写错的单元伪装成"磁盘上那行老了"。
+    /// </remarks>
+    private static bool TryParse(IConfigSchema schema, JsonNode? value, out JsonNode? parsed)
+    {
+        var result = schema.Validate(value);
+        if (result.Issues is { Count: > 0 })
+        {
+            parsed = null;
+            return false;
+        }
+
+        parsed = Normalize(result.Value);
+        return true;
+    }
+
+    private static JsonNode? Normalize(object? value) => value switch
+    {
+        null => null,
+        JsonNode node => node,
+        var other => throw new InvalidOperationException(
+            "session projection schemas must normalise to JSON values; the schema returned " +
+            other.GetType().Name),
+    };
 
     private static string Quote(string key) => '"' + key + '"';
 

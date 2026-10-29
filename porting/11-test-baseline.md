@@ -45,11 +45,15 @@
 | — | — | `Dsh.TestSupport.LeaseHolder`（非测试工程：跨进程 e2e 的持锁夹具，§130） |
 | — | — | `Dsh.TestSupport.ProfileInitRacer`（非测试工程：两进程同时替换同一个 profile 的竞争夹具，§148） |
 | 7 | 0 | `Dsh.TestSupport.SessionSnapshot` |
-| 31 | 0 | `Dsh.Session.Projection.Tests`（§170，B3.1i：`ctx.sessionProjections` 的活驱动半边；**26 条** `[Fact]` ＋ `ProjectionIdentityTests` **5 条**。上游 `registry.spec.ts` 29 个 `it` 里对 **22 个**，另有 6 条自有（`Object.is` 三档 5 条 ＋ 快照物化/通知路径校验/fiber 归属各 1 条）。⚠️ 这一片有两个「注定弄不红」的判据已明写：`AdvanceCell` 的视图缓冲轮转与 `CachedSnapshot` 的 `asOfSeq` 取最小——触发条件是「cell 落后于会话」，而活驱动保证它永远不落后，第一个能让它跑起来的是 `B3.1j` 的 `hydrate`） |
+| 38 | 0 | `Dsh.Session.Projection.Tests`（§170 ＋ §171：`ctx.sessionProjections` 的活驱动半边与读阶梯；**33 条** `[Fact]` ＋ `ProjectionIdentityTests` **5 条**。上游 `registry.spec.ts` 29 个 `it` 里对 **28 个**（B3.1i 的 22 个 ＋ B3.1j 的 6 个），另剩 1 条 generator effect 归 `B3.1i2`；自有判据 7 条：`Object.is` 三档 5 条、快照物化/键子集、通知路径校验视图、fiber 归属、`hydrate` 不许倒退、缺号、行比锚点还老）。⚠️ 两条「注定弄不红」的判据已明写：`AdvanceCell` 的视图缓冲轮转（触发条件是「cell 落后于会话」，而活驱动保证它永远不落后）与 `CachedSnapshot` 的 `asOfSeq` 取最小（所有 cell 的水位由 `Drive` 统一步进 ⇒ 恒等） |
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：35 个测试工程，**4817 通过 / 2 跳过 / 0 失败**（总计 4819）。
+**合计**：35 个测试工程，**4824 通过 / 2 跳过 / 0 失败**（总计 4826）。
+
+记录时间：2026-10-29（第 49 次刷新）。相对第 48 次：**条数只动一个工程**——`Dsh.Session.Projection.Tests` 31→**38**（§171 的 B3.1j：读阶梯 6 条上游用例 ＋ 1 条自有），其余 34 个工程与第 48 次**逐位一致**（`AppBoot` **401 / 0 跳过**、`HomePaths` **26 / 0 跳过**、`AtomicWrite` **32 / 2 跳过**，跳过仍是 2 且全来自 `AtomicWrite`）。合计 4817 ＋ 7 = **4824 通过 / 2 跳过（总计 4826）**。
+
+**这一轮那个挂住的家族又闹了两位，其中一位是新的、而且只少一条**：`dotnet build Dsh.slnx` 0 警告 0 错误（80.9 秒）之后 `test/*/*.csproj` **39 行**逐工程串行（35 个测试工程 ＋ 4 个 `Dsh.TestSupport*` 夹具 exe 报 `NO-SUMMARY`）。串行汇总打出来 `通过合计: 4810`，两个工程**跑满 901 秒**：`Dsh.Llm.Tests` 报 **83**（基线 **96**，单独重跑 96 / 270 ms）、**`Dsh.Scope.Tests` 报 21**（基线 **22**，单独重跑 22 / 157 ms）。4810 ＋ 13 ＋ 1 = **4824**。⚠️ **`Dsh.Scope.Tests` 是这一族的新成员，而且是最阴的那种：只少一条**（`Dsh.Llm.Tests` 少 13 条还会有人起疑，少 1 条与"某个用例被删了"长得一模一样）。⚠️ 两位都**打了汇总行、都写着 `失败: 0`** ⇒ 只看失败数会直接放过去；唯一的闸门仍是"逐工程与基线比条数"。
 
 记录时间：2026-10-29（第 48 次刷新）。相对第 47 次：**新增一个测试工程** `Dsh.Session.Projection.Tests`（**31 条**，§170 的 B3.1i），其余 34 个工程条数与第 47 次**逐位一致**（`AppBoot` **401 / 0 跳过**、`HomePaths` **26 / 0 跳过**、`AtomicWrite` **32 / 2 跳过**，跳过仍是 2、全部来自 `AtomicWrite`）。合计 4786 ＋ 31 = **4817 通过 / 2 跳过（总计 4819）**。
 
