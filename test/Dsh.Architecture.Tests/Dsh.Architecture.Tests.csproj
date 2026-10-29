@@ -1,0 +1,67 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    架构护栏（`04-layers-and-seams.md` 第六节里标 ⬜ 的条目）。
+
+    **为什么把 32 个 `src` 工程全引一遍。** 这一层要判的是"哪些程序集里出现了什么"，
+    而它只能看见**装载集合**里的东西：规则指向一个未装载的程序集时，匹配零个类型然后**通过**
+    （参考 D 的原话：*"A scan that silently enumerated zero files would pass having checked nothing."*）。
+    所以"程序集清单"和"规则列表"必须从同一个数组派生——这里的 32 行 `ProjectReference` 就是那份清单，
+    而 `GuardInventoryTests.TheGuardSeesExactlyTheSourceProjects` 拿 `src/*/*.csproj` 反查它：
+    少列一个工程、或多列一个，都红。**这样"忘了更新护栏"不会变成静默的空扫描。**
+
+    引用它们的第二个好处是**配置对得上**：`AppContext.BaseDirectory` 里那份 dll 就是当前配置构建的那份，
+    不用去猜 `bin/Debug` 还是 `bin/Release`。
+
+    判据不引用 `Dsh.TestSupport*`：那一族是夹具 exe，不是被测对象。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Architecture.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Ai.ChatClient\Dsh.Ai.ChatClient.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Ai.DeepSeek\Dsh.Ai.DeepSeek.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Ai.Retry\Dsh.Ai.Retry.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.AtomicWrite\Dsh.AtomicWrite.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Boot.AppBoot\Dsh.Boot.AppBoot.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Boot.Cmdline\Dsh.Boot.Cmdline.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Boot.Host\Dsh.Boot.Host.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cli\Dsh.Cli.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cmdline\Dsh.Cmdline.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Config\Dsh.Config.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.HomePaths\Dsh.HomePaths.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Http.Proxy\Dsh.Http.Proxy.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Infra\Dsh.Infra.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.LaunchEnvironment\Dsh.LaunchEnvironment.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Llm\Dsh.Llm.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Loader\Dsh.Loader.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Schema\Dsh.Schema.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Scope\Dsh.Scope.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Semver\Dsh.Semver.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.Catalog\Dsh.Session.Format.Catalog.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.V0ToV1\Dsh.Session.Format.V0ToV1.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.V1ToV2\Dsh.Session.Format.V1ToV2.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.V2ToV3\Dsh.Session.Format.V2ToV3.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format.V3ToV4\Dsh.Session.Format.V3ToV4.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Json\Dsh.Session.Json.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Persistence.Jsonl\Dsh.Session.Persistence.Jsonl.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+  </ItemGroup>
+
+</Project>

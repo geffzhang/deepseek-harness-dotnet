@@ -15872,3 +15872,165 @@ Windows 上 0600/0700 不起作用），一处是有意收紧（`catch` 不吃 `
 
 再往后：架构护栏 0/6（`Dsh.Architecture.Tests` 工程还不存在）、B3 循环与工具、B3.5 MAF、B5 协议服务。
 
+## §169 架构护栏（`T007` ＋ `T008`）：把"零匹配通过"变成可证明的红（B4.24）
+
+### 一、切片：六条规则里今天能动的只有两条
+
+`03-acceptance.md` 那一格是 `0 / 6`，六条是 `T006`（MAF 只被 `Dsh.Agent.Maf` 引用）、`T007`（六个参考
+项目不出现在任何构建引用里）、`T008`（反射只出现在工具发现与策略查找）、`C033`（三后端会话日志契约
+基类）、`C034`（62 种会话事件 `Kind` 与类型一一对应）、`T009`（录制 `.jsonl` ＋ 假 `HttpMessageHandler`）。
+
+四条被未开工的批次卡住：`T006` 等 B3.5 引入 MAF；`T009` 等 B5 的协议面；`C033`/`C034` 等 `Dsh.Session`
+的三个存储后端与事件 `Kind` 的反序列化。**没有落点的规则写不出判据**——写了也只是"扫零个然后通过"。
+所以这一片只做 `T007` ＋ `T008`：**2 / 6**。
+
+新工程 `test/Dsh.Architecture.Tests`：**7 个 `.cs` / 797 行** ＋ 67 行 csproj，**13 个方法 / 27 次执行**
+（9 条 `[Fact]` ＋ 4 条 `[Theory]`，行数 6 / 5 / 4 / 3）。测试工程数 33 → **34**。
+
+### 二、不引 ArchUnitNET：判在元数据上
+
+`Directory.Packages.props` 有一句硬纪律："参考 D 的依赖生态，一个都不引"。ArchUnitNET 就是参考 D 的
+依赖 ⇒ `T008` 改用 BCL 自带的 `System.Reflection.Metadata` ＋ `System.Reflection.PortableExecutable`
+（`Microsoft.NETCore.App.Ref/10.0.12/ref/net10.0/` 里就有）：零新包、不碰 CPM、不撞 `N007`。
+
+判在元数据上而不是源码文本上，理由在本仓就有两个方向都错的例子：
+
+- `grep "GetProperty("` 命中 `Dsh.Ai.DeepSeek/DeepSeekTranslator.cs:49` 的 `node.GetProperty("type")`
+  ——那是 `JsonElement`，父类型不是 `System.Type`；
+- `grep "using System.Reflection"` 命中 `obj/` 里每个程序集生成的 `*.AssemblyInfo.cs`。
+
+`MetadataReader` 读的是**编译后真正留下的引用**：父类型解析到 `System.Type` 才算反射，解析到
+`JsonElement` 就不算——**这一层区分只有元数据做得到**，也正是"文本匹配会判错、元数据能判对"的活证据。
+
+### 三、`PEReader` 的两条硬约束（都只有实测才知道）
+
+1. **`MetadataReader` 不许活着离开 `PEReader` 的作用域。** 它读的是 PEReader 持有的那块非托管内存；
+   PEReader 一释放，再读得到的是 `AccessViolationException`——**不是**能 catch 的异常，整个测试进程
+   直接死，只剩 xunit 的栈。第一版写成 `using var reader = new PEReader(...); return reader.GetMetadataReader();`，
+   症状是"跑一半进程没了"。⇒ 三条查询统一走 `Inspect<TResult>(Stream, Func<MetadataReader, TResult>, TResult)`，
+   把读取关在作用域里。
+2. **`PEStreamOptions.LeaveOpen` 只保证不关流，不保证回卷。** PEReader 读的时候推进流位置，同一份流上
+   第二次建 PEReader 从上次停的地方开始读 ⇒ `BadImageFormatException: Unknown file format`。症状极具
+   欺骗性：单次调用一切正常，`Offending`（两句各读一次）必炸。⇒ `Inspect` 进来先 `pe.Position = 0`
+   （M12 就是把这个回卷去掉）。
+
+### 四、`GetType().Name` 编译到 `MemberInfo.get_Name`：8 个程序集假红
+
+第一版 `T008` 红 8 个程序集（`Dsh.Cli` / `Dsh.Config` / `Dsh.Cordis` / `Dsh.Loader` / `Dsh.Schema` /
+`Dsh.Session` / `Dsh.Session.Format` / `Dsh.Session.Json`）。写了个临时探针把 MemberRef 表打出来才看清：
+它们的"反射"只有一处 `MemberInfo.get_Name`。而源码里根本没有 `MemberInfo`——`System.Type` 继承
+`MemberInfo` 且 `Name` 是对它的 `override`，编译器把虚调用绑到**最基**声明。**读一次 `Type.Name` 不是
+"反射发现东西"**，trim 下也是安全的；不排除则规则对 `GetType().Name` 这种到处都是的写法恒红。
+
+两处排除，一处载重一处留洞：
+
+- **`*Attribute`（载重）**：SDK 给**每个**程序集生成 `[assembly: AssemblyInformationalVersion]` ⇒ 不排除
+  则 32 个程序集恒红。**这条排除必须有正对照**：`Dsh.Ai` 用的是 `CustomAttributeExtensions`（不以
+  `Attribute` 结尾），排除之后仍被看见 ⇒"排除"与"看得见"同时被钉住（`AttributeTypesAloneDoNotCount`
+  断两件事：`ReflectionTypeReferences` **非空**、`OffendingTypes` **为空**；少了前半句，排不排除都看不出来）。
+- **`MemberInfo`（留洞）**：从别处拿一个 `MemberInfo` 再在它上面取属性（`member.GetCustomAttributes(...)`）
+  不会被看见。但拿到那个 `MemberInfo` 基本都得走 `System.Type` 的发现家族，第二句判据会先红。
+  **洞写在注释里，不假装没有。**
+
+粒度是**程序集**，不是类型：TypeRef/MemberRef 表不告诉你"是哪个类型用的"。这条规则的允许列表本来就按
+程序集写，粒度正好够；要逐类型归因就得解 IL 逐个扫 `call`/`newobj` 的 token，工作量与收益不成比例。
+
+### 五、规则代码住在测试工程里 ⇒ 这一片变异的是"判据自己"
+
+前 22 片的变异都改 `src/` 里的实现。这一片的被测实现**就是判据本身**（`IndependenceScanner` /
+`ReflectionScanner` 住在 `test/` 下），于是"全仓今天恰好干净"完全证不了规则会不会红：**规则写松了，
+真扫一遍照样绿。** 补三件东西：
+
+1. **合成输入**：每条禁令各喂一份 csproj（6 行）；每种元素形状各喂一份（`ProjectReference` / `Using` /
+   slnx 的 `Project`）。
+2. **正对照**：`Dsh.Ai` 必须扫出 `System.Reflection.CustomAttributeExtensions`；**本工程自己**必须扫出
+   `System.Type.GetProperty`。
+3. **钉住事实**：`ReflectiveAssembliesToday = ["Dsh.Ai"]`。允许列表表达"意图"，这一行表达"事实"，两者
+   都要对——将来 `Dsh.Ai.ChatClient` 用了反射，意图允许它（前缀命中）而事实变了 ⇒ 红，逼出一次显式决定。
+
+⚠️ 第二句判据（`System.Type` 上的发现家族）**在本仓 `src` 里今天没有真实用户**：没有任何
+`typeof(X).GetProperty(...)`，唯一的 `GetProperty` 是 `JsonElement` 的。**一条没有正对照的判据等于没写**
+——把第二句整个删掉，全仓扫描仍然全绿。所以正对照只能由测试工程自己提供：
+`SelfCheckProperty() => typeof(DshRepository).GetProperty("Binder")?.Name`，并断 `Assert.Null(...)`。
+第一版写的是 `Assert.Equal(nameof(DshRepository.Root), …)`，红了一次才明白：`Root` 是 `internal`，而
+`GetProperty` 默认只查 public——**正对照不必"找到东西"，只需要"元数据里留下了这次调用"**。
+
+### 六、两条会把规则弄死、然后被人关掉的错法
+
+- **子串匹配**：禁令里有 `Cordis.`，本仓自己的工程叫 `Dsh.Cordis` / `Dsh.Cordis.Tests` ⇒ 上线第一天
+  全红。**一条会被关掉的规则比没有更糟。** 所以比 `StartsWith`（M3 把它换成 `Contains`）。
+- **整串比前缀**：`ProjectReference` 写成 `..\..\..\openclaw.net\src\OpenClaw.Core\OpenClaw.Core.csproj`
+  时"永远不中"，而**"永远不中"看起来和"没有违规"一模一样**。所以路径型引用先取最后一段、去掉
+  `.csproj` 再比（M2）。⚠️ 只在**含分隔符**时走这条路：包名的点（`Microsoft.Agents.AI`）会被
+  `Path.GetFileNameWithoutExtension` 当成扩展名吃掉。
+- 反向同理：**"提及"不是"引用"**。`Description`、注释、`NoWarn` 里到处是这些名字，规则要是连提及都判，
+  第一天就全红。只认六个能建立依赖的元素：`ProjectReference` / `PackageReference` /
+  `GlobalPackageReference` / `Reference` / `Using` / slnx 的 `Project`。
+
+### 七、装载集合是唯一真源（`GuardInventoryTests`）
+
+`src` 里新加一个工程、护栏忘了加那一行 ⇒ 那个工程永远不被看见，**而且没有任何东西会红**。所以判据双向：
+`src/*/*.csproj` 每一个都要在 `AppContext.BaseDirectory` 找得到（少了 ⇒ 护栏对它是瞎的），输出目录里每
+一个 `Dsh.*.dll` 也要能反查到 `src`（多了 ⇒ 有人绕过 `src` 引了别处的东西）。那份 32 行
+`ProjectReference` 就是清单，`DshRepository.SourceAssemblyNames()` 与 `Dsh.slnx` 之外的全仓构建文件互相
+反查——**"忘了更新护栏"于是不会变成静默的空扫描**。
+
+不引用 `Dsh.TestSupport*`：那一族是夹具 exe，不是被测对象。
+
+### 八、变异：15 条，15/15 全红
+
+| 通道 | 打到的判据 |
+|---|---|
+| M1 | 少一条禁令（`Cordis.`） |
+| M2 | 路径型引用不取文件名 |
+| M3 | 前缀匹配退化成子串 |
+| M4 / M5 / M6 | `ProjectReference` / `Using` / slnx `Project` 不在引用面里 |
+| M7 / M8 | 去掉 `*Attribute` 排除 / 去掉 `MemberInfo` 排除 |
+| M9 | `System.Type` 的发现家族清单空掉 |
+| M10 / M11 | 允许列表少 `Dsh.Ai` / 钉住的名单多一格 |
+| M12 | `Inspect` 不回卷流位置 |
+| M13 | 工程文件少引一个 `src` 工程 |
+| M14 | 反射命名空间只认 `System.Reflection.Emit` |
+| M15 | 禁令表多一条 `Microsoft.` |
+
+**每条判据被谁约束**：`TheRepositoryReferencesNoneOfTheSixReferenceProjects` ← M3/M15；
+`EveryBanHasATeethOnPackageReferences` ← M1；`LegalPackagesAreNotReported` ← M15；
+`OursOwnProjectNamesAreNotReported` ← M3；`PathShapedProjectReferencesAreResolvedToTheirFileName` ← M2/M4；
+`UsingDirectivesArePartOfTheReferenceSurface` ← M5；`SolutionEntriesArePartOfTheReferenceSurface` ← M6；
+`OnlyTheAllowedSourceAssembliesUseReflection` ← M7–M13；`TheScannerSeesTypeLevelReflectionWhereItDefinitelyExists`
+← M14；`TheScannerSeesDiscoveryMembersOnSystemType` ← M9；`AttributeTypesAloneDoNotCount` ← M7/M12/M14；
+`TheGuardSeesExactlyTheSourceProjects` ← M13。**13 条判据里 12 条有变异约束。**
+
+M14 / M15 是第一轮 13 条全红**之后**补的：逐条问"它被谁约束"时发现两个空档——正对照 ① 与防误报那半边
+都没有约束。**"13/13 全红"不等于"每条判据都被约束"**，与 §168 的 M18/M19 是同一个教训，这次在同一轮里
+就补上了。
+
+⚠️ **剩下那一条弄不红，明写**：`MentionsOutsideAReferenceElementAreNotViolations` 的任何**单一**变异都
+打不到——元素名过滤与 `StartsWith` 是两道各自独立的守卫，要让它红必须同时犯三个错（去掉元素名过滤 ＋
+取 `element.Value` ＋ 改子串匹配）。它防的是"整份文件当文本扫"这种一次性重写，**是护栏不是判据，不计入
+覆盖账**（同 §165 的 `indexTargets` 那条、§166 的 `LeavesTheSuppliedLayersUntouched`）。
+
+### 九、变异自己也会挑错：M13 的"没红"
+
+M13 第一版删的是 `Dsh.Scope` 的 `ProjectReference`——**跑出来是绿的**。原因不是判据漏了：`Dsh.Scope`
+被 `Dsh.Session` 引用，删掉这行之后 dll 照样从传递依赖进输出目录，`missing` 是空的。改成 `Dsh.Cli`
+（没有任何工程引用它）才红。**"变异没红"有两种：一种是判据没判住，一种是变异挑的东西本来就观测不到。**
+
+M2 / M9 有另一类风险：把条件改成 `return trimmed;` 会让后面三行变成不可达代码（CS0162），
+`DiscoveryMembers.Count < 0` 会让 `member` 只赋不用（IDE0059）——本仓**警告即错误**，那样的变异死在编译
+上，红是红的，但**不是判据把它抓住的**。⇒ 两条都改用"语义恒真／恒假但非常量"的写法
+（`trimmed.Length >= 0`、`… && member.Length < 0`）。
+
+### 十、`C232`：粒度与两处排除
+
+三处与"理想形态"的差距登记为 `C232`（已接受；台账按 `C` 号自动分配，不是预想的 `N` 号）：① 粒度是程序集不是类型；② 排除 `*Attribute`；
+③ 排除 `MemberInfo`，并留下"先拿 `MemberInfo` 再取属性看不见"的洞。三条都有实测理由，也都有对应的
+正对照 —— 这是"能读懂自己局限的规则"，不是"漏了一条"。
+
+### 十一、下一步
+
+护栏 **2 / 6**。剩下四条：`T006`（等 B3.5 引入 MAF）、`T009`（等 B5 协议面）、`C033`/`C034`（等会话
+存储三后端与事件 `Kind` 反序列化）。
+
+`apps/cli` 只剩 `--dump-config-schema` 的 CLI 壳，等 `C229` 的包加载器与 `collectConfigDumpLayers`。
+再往后是 B3 循环与工具、B3.5 MAF、B5 协议服务。

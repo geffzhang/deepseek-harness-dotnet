@@ -330,7 +330,7 @@ public interface IPluginHandle : IAsyncDisposable
 | 1 | 每一层的"不该知道什么"写得出来（第一节表格） | 🟨 | 人读；但每一行都要能翻译成第 3、4 条的机器规则 |
 | 2 | 每个接缝都能替换成无凭据的脚本化实现（S1–S9、S11–S12 全部标注 ✅；S10 已退役） | 🟨 | 人读 + 回放测试证伪 |
 | 3 | `Microsoft.Agents.AI` 只被 `Dsh.Agent.Maf` 引用（L2–L4 程序集不出现 `AIAgent`） | ⬜ `T006` | ArchUnitNET：`Types().That().Are(L2toL4).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching("^Microsoft\\.Agents\\.AI(\\.|$)")` |
-| 4 | `OpenClaw.*` / `SharpClaw.*` / `Thalos.*` / `AgentHappey.*` / `Cordis.NET.*` / `Cordis.` 不出现在 `Dsh.slnx` 的任何引用里（六个参考都是读本，不是依赖） | ⬜ `T007` | Roslyn + `XDocument` 全仓扫描；**区分"引用"与"提及"**（文档里提到名字不算违规）；断言扫描到的文件数 > 0。⚠️ `Cordis.Core` 与本仓 `Dsh.Cordis` 的 `Fiber`/`Plugin`/`Context` **同名** ⇒ 混编未必编译失败，这条比前四条更严 |
+| 4 | `OpenClaw.*` / `SharpClaw.*` / `Thalos.*` / `AgentHappey.*` / `Cordis.NET.*` / `Cordis.` 不出现在 `Dsh.slnx` 的任何引用里（六个参考都是读本，不是依赖） | ✅ `T007` | `XDocument` 全仓扫描（§169）：扫 `Dsh.slnx` ＋ 全部 `*.csproj` / `*.props` / `*.targets`，只认六个能建立依赖的元素（`ProjectReference` / `PackageReference` / `GlobalPackageReference` / `Reference` / `Using` / slnx 的 `Project`）——**区分"引用"与"提及"**，`Description`/注释/`NoWarn` 里的名字不算违规。**比前缀不比子串**（禁令含 `Cordis.`，本仓有 `Dsh.Cordis`）；**路径型引用先取文件名**（整串比前缀"永远不中"，而"永远不中"看起来和"没有违规"一样）。⚠️ `Cordis.Core` 与本仓 `Dsh.Cordis` 的 `Fiber`/`Plugin`/`Context` **同名** ⇒ 混编未必编译失败，这条比前四条更严 |
 | 5 | 七处"看起来像 dsh 但不是"的实现（`C028`–`C032`、`N005`/`N008`/`T005`）各自有测试，且测试会在误抄时变红 | 🟨 | 人读 + 逐条测试；这七条**不可机检**（它们判的是语义，不是结构） |
 | 6 | MAF 的任何配置项都不能改变"何时执行工具"或"事件先后顺序"（S11 第 1、4 条约束） | 🟨 | 人读 + B3.5 的真增量测试（`C029`） |
 | 7 | `AgentSession` 可清空重算（S12 可丢弃性测试） | ⬜ B3.5 | 结构性断言（`C026`） |
@@ -340,7 +340,7 @@ public interface IPluginHandle : IAsyncDisposable
 | 11 | 派生数据没有被存成第二份真相（第四节"派生视图"列） | ⬜ `C033` | 同第 9 条 |
 | 12 | 能力曝光分层（direct / model-only / codemode / deferred / hidden），不为不常用能力付长期 prompt 房租 | 🟨 | 人读 + 提示词语料 |
 | 13 | 信任边界写进文档（第五节） | 🟨 | 人读 |
-| 14 | **反射只出现在工具发现与策略查找**（`C022` 的 AOT 前提） | ⬜ `T008` | ArchUnitNET：`MethodBody` 里对 `System.Reflection` 的依赖限定在两个命名空间内 |
+| 14 | **反射只出现在工具发现与策略查找**（`C022` 的 AOT 前提） | ✅ `T008` | **不引 ArchUnitNET**（本仓不引参考 D 的依赖生态）⇒ 读 PE 元数据（BCL 自带的 `System.Reflection.Metadata`，§169）：① TypeRef 表里出现 `System.Reflection*` 的类型（排除 `*Attribute` 与 `MemberInfo`，`C232`）；② MemberRef 表里父类型是 `System.Type` 且成员名在"发现家族"里。**判在元数据上而不是源码文本上**：`grep GetProperty(` 会命中 `JsonElement`、`grep "using System.Reflection"` 会命中 `obj/` 里的生成文件。粒度是程序集不是类型（`C232`） |
 | 15 | **62 种会话事件的 `Kind` 与类型一一对应** | ⬜ `C034` | 反射扫描：每个 `Kind` 常量恰好被一个事件类型认领，且 `KindOf` 与实例类型一致 |
 | 16 | **线路形状测试不依赖运行中的 mock server** | ⬜ `T009` | 录制 `.jsonl` + 假 `HttpMessageHandler`（`10-…` §3.1） |
 
