@@ -2,7 +2,7 @@
 
 把 [`deepseek-harness`](https://github.com/deepseek-ai/deepseek-harness)（`dsh`，TypeScript / Node.js）**行为等价地**重写为 C# / .NET 10，落位在**本仓**（`E:\GitHub\deepseek-harness-dotnet`，自建 `Dsh.slnx`）。Agent 外壳由 [`Microsoft Agent Framework`](https://github.com/microsoft/agent-framework) 承担（基线 `Microsoft.Agents.AI` **1.23.0**）；[`openclaw.net`](https://github.com/clawdotnet/openclaw.net)、[`SharpClawCode`](https://github.com/clawdotnet/SharpClawCode)、[`Thalos.NET`](https://github.com/MarcelRoozekrans/Thalos.NET)、`aihappey-agents`、[`Cordis.NET`](https://github.com/gentt1024/Cordis.NET) 是**实现参考**，一律不进依赖图。
 
-> 当前状态：**B0–B4 实施中**（B4.24 架构护栏 `T007` ＋ `T008` 已交付，护栏 **2 / 6**；B3 前三片收完：`Dsh.Session.Projection`（上游 `registry.spec.ts` **29 个 `it` 全部落地**）、`Dsh.AgentLoop` 的 `inbox` ＋ `runtime-context`（上游 `inbox.spec.ts` **7 个 `it`** 与两处投影的 **9 个 `it`** 全部落地），以及 `Dsh.SystemPrompt` 的**渲染层**（上游 `system-prompt` 三个 spec 共 79 个 `it` 里的 **12 个**：`renderPrompt` / `renderContextSections` / `joinContextSections` / 插值器 ＋ 两张位置表））。本仓含 `src/`（**35 个工程 / 309 个 `.cs` / 78,505 行**）、`test/`（**41 个工程 / 351 个 `.cs` / 85,097 行**）、`porting/`（五本账）与 `corpus/`（差分语料目录）。实测 **4,888 通过 / 5 跳过 / 0 失败（4,893）**（5 条跳过全部是环境相关的符号链接用例）。
+> 当前状态：**B0–B4 实施中**（B4.24 架构护栏 `T007` ＋ `T008` 已交付，护栏 **2 / 6**；B3 收完 `Dsh.Session.Projection`（上游 `registry.spec.ts` **29 个 `it` 全部落地**）、`Dsh.AgentLoop` 的 `inbox` ＋ `runtime-context`（上游 `inbox.spec.ts` **7 个 `it`** 与两处投影的 **9 个 `it`** 全部落地），以及 `Dsh.SystemPrompt` 的**渲染层＋服务本体**（上游 `system-prompt` 三个 spec 共 79 个 `it` 里的 **48 个**：渲染四件套与两张位置表、`assemble`、五个注册方法、`toolOrder` 校验与排序、`complete` 分区还原、`system-prompt/assemble` 瀑布接线；只剩 `refreshContext` 与 `scoped.spec.ts`））。本仓含 `src/`（**35 个工程 / 313 个 `.cs` / 79,262 行**）、`test/`（**41 个工程 / 353 个 `.cs` / 86,404 行**）、`porting/`（五本账）与 `corpus/`（差分语料目录）。实测 **4,948 通过 / 5 跳过 / 0 失败（4,953）**（5 条跳过全部是环境相关的符号链接用例）。
 
 ## 一源六参考
 
@@ -140,7 +140,7 @@ grep -rl "Microsoft.Agents.AI" src/                                             
 
 - 脊柱（B0–B5）+ 测试基建 = **65,606 行**，占行为源全仓 **10.2%** —— 这是本项目的实际范围
 - UI（React + Electron）**168,434 行不移植**（本仓不做 UI，这是范围声明）
-- 落位方式：本仓自建 `Dsh.slnx`，**35 个 `src` 项目全部自己写**（`src/` 309 个 `.cs` / 78,505 行；`test/` 41 个工程 / 351 个 `.cs` / 85,097 行）
+- 落位方式：本仓自建 `Dsh.slnx`，**35 个 `src` 项目全部自己写**（`src/` 313 个 `.cs` / 79,262 行；`test/` 41 个工程 / 353 个 `.cs` / 86,404 行）
 - T 批**自建**场景框架 + 回放 + 归一化，**12–18 人日**（不是复用红利，是从零写）
 - MAF 外壳单列 **B3.5**，**8–12 人日**（接线成本）
 - 自建 `DshToolExecutor`（审批/策略/审计）并入 B3，B3 升至 **28–36 人日**

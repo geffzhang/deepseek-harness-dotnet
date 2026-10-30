@@ -35,8 +35,10 @@ public class AssembleContext
 /// （上游 <c>string | ((context) =&gt; string)</c>）。
 /// </summary>
 /// <remarks>
-/// 上游用联合类型表达，本仓用带隐式转换的只读结构体——调用点仍是
-/// <c>Text = "Be precise."</c> 与 <c>Text = context =&gt; …</c> 两种写法，读起来与上游一样。
+/// 上游用联合类型表达，本仓用带隐式转换的只读结构体：常量那一侧调用点仍是
+/// <c>Text = "Be precise."</c>。**提供者那一侧不能靠隐式转换**——C# 不允许 lambda
+/// 作为用户定义转换的源（`Text = context =&gt; …` 编译不过，B3.4a 的注释当初写错了），
+/// 所以提供者写成 <see cref="Dynamic"/>。
 /// 用结构体而不是"两个可空字段"，是为了让"既没有常量也没有提供者"在类型上就不可能出现。
 /// </remarks>
 public readonly struct PromptText
@@ -63,6 +65,17 @@ public readonly struct PromptText
     /// <param name="provider">提供者。</param>
     public static implicit operator PromptText(Func<AssembleContext, string> provider) =>
         new(null, provider ?? throw new ArgumentNullException(nameof(provider)));
+
+    /// <summary>用一个按装配上下文求值的提供者构造（lambda 的显式入口）。</summary>
+    /// <param name="provider">提供者。</param>
+    /// <returns>提供者形态的正文。</returns>
+    /// <remarks>
+    /// <b>这个工厂不是多余的。</b> 上面的隐式转换只对 <see cref="Func{T,TResult}"/> 型的
+    /// **变量**生效：写 <c>Text = context =&gt; "x"</c> 时源是 lambda 表达式，而 C# 不允许
+    /// lambda 直接走用户定义转换（要先有委托类型，委托类型的隐式转换又不在候选里）。
+    /// 于是调用点分两种写法：常量用隐式转换、提供者用本方法。
+    /// </remarks>
+    public static PromptText Dynamic(Func<AssembleContext, string> provider) => provider;
 
     /// <summary>按当前装配上下文求出正文。</summary>
     /// <param name="context">本次装配的上下文。</param>

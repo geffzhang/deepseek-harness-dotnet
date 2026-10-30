@@ -16904,6 +16904,11 @@ B3 的 11,175 可分解为 `agent`(1,656) ＋ `agent-default-model`(97) ＋ `age
 `ptc.ts` 792 行与两份类型表 1,151 行），而 B0 的 6,967 行里 `vendor/cordis` 只有 2,696 行
 却依赖 351 个包。**按行数算进度会系统性低估难点批次。**
 
+⚠️ **上表是 §175 当时的快照（B3.3 收完时）**。B3.4a / B3.4b 之后 `Dsh.SystemPrompt` 已落下 48 个上游 `it`，
+但按本节的**整文件口径**，`system-prompt`（691 行）要等 B3.4c 收完 `refreshContext` 与 `scoped.spec.ts`
+才计入分子——所以**这三个读数没有跟着搬**，别把它们当成"今天的进度"。重算的口径与算式都在本节，
+下一个整文件收完时按同样的三行重算一次即可。
+
 ### 五、B3 还剩多少
 
 **10,296 行**：`agent-loop` 本体 2,070（`index.ts` 929 / `agent.ts` 705 / `tool-calls.ts` 290 /
@@ -17013,3 +17018,74 @@ B3 的 11,175 可分解为 `agent`(1,656) ＋ `agent-default-model`(97) ＋ `age
 
 B3.4b（服务本体）→ B3.4c（`refreshContext` ＋ `scoped.spec.ts`）→ `agent.ts`（1,656 行）
 → `agent-loop/index.ts`（929 行）。B4 的两条护栏（`T006` / `T009`）仍等 B3.5 与 B5。
+
+## §177 `B3.4b`：`system-prompt` 的服务本体 —— 四条"上游用例判不到"的判据缺口
+
+### 一、这一片是什么
+
+`system-prompt` 的服务本体：`Assemble`、五个注册方法（`Section` / `Context` /
+`SuppressRuntimeContext` / `Tools` / `Variable`）、`toolOrder` 的校验与排序、
+`complete` 分区的还原、以及把装配挂上 `system-prompt/assemble` 瀑布。
+
+判据吃了上游两个 spec：`system-prompt.spec.ts` 里**要真服务**的 **36 个 `it`**（39 次执行，
+其中那张四行的 `it.each` 占 4 次）与 `tool-order.spec.ts` 的**全部 12 个 `it`（15 次执行）**。
+`scoped.spec.ts` 的 14 个与 `refreshContext` 那 4 个（5 次执行）留给 B3.4c。
+
+### 二、三处必须先定的载体
+
+**① `assemble` 同步化。** 上游是 `async`，`await` 的唯一对象是 `ctx.waterfall`；
+源码那一行自己写了理由：*Keep configuration failures on the declared asynchronous error path*。
+C# 没有"同步抛出 vs rejection"这条分界，`Context.Waterfall` 也是同步的，于是
+`Assemble` 返回 `PromptAssembly`、监听器最后收到 `Func<object?> next`。**刻意不加
+`WaterfallAsync`**：没有第二个消费者，加它等于给一个没有判据的分支造 API（`C246`）。
+
+**② 注册方法多收 `Context? caller`。** 上游五个方法都用 `this.ctx`，而 cordis 的 `this.ctx`
+是**按访问上下文重绑**的。本仓没有这层重绑，于是 `Section(section, caller)` 之类多一个参数，
+缺省退回服务自己的上下文（`C247`）。取错这一格**不报错**——注册还在，只是从"跟着插件卸载"
+变成"跟着服务活着"。
+
+**③ 四小处载体差**（`C248`）：`structuredClone` → 手写 JSON 纯值快照；
+`JSON.stringify` → 手写 `PromptQuote`（不转义非 ASCII）；`Array.prototype.sort` 的稳定性
+→ 补收集下标当第二排序键；`Error` / `TypeError` → `InvalidOperationException` /
+`ArgumentOutOfRangeException`。
+
+### 三、四条"上游用例判不到"的判据缺口
+
+28 条变异第一轮跑出 **5 条 GREEN**。逐条查下来，**四条是判据缺口**（不是实现不可观测），
+一条是平台不可观测。这四条正是这一片主要的收获：
+
+| 缺口 | 上游为什么判不到 | 补的判据 |
+|---|---|---|
+| **抑制器的撤销动作** | "装配时按抑制过滤"这一侧上游**一条用例都没有**；`refreshContext` 那批（B3.4c）会用 `restore()`，但它判的是刷新不是装配 | `LiftsSuppressionWhenTheSuppressorIsDisposed`：注册前有、抑制时没有、**释放后又有** |
+| **瀑布值即返回值** | 上游的 `return transformed` 只被判过"值对不对"，没被判过"**是不是同一个实例**" | `ReturnsTheWaterfallValueItselfWhenNothingNeedsRestoring`：短路返回自己造的装配，断言 `Assert.Same` |
+| **排序稳定性** | 上游那条同名用例只有 3 条工具——`List.Sort` 在 16 条以下走插入排序（恰好稳定），夹具的**规模**把判据一起稳定掉了 | `KeepsCollectionOrderForManyToolsThatShareAName`：24 条交替同名，期望值由 `Enumerable.OrderBy`（保证稳定）算出 |
+| **参数快照** | 上游 525 的提供者**每次现造一个** `parameters: {}`，于是"没拷参数"在全套上游用例里都看不出来 | `CopiesParametersSoAListenerMutationDoesNotReachTheProvider`：提供者复用同一张表（真实提供者的写法），并配**正对照**（监听器确实改到了自己那份） |
+
+第五条 GREEN 是 **M15**：第一版把 `CompareOrdinal` 换成 `CurrentCulture`，实测仍然全绿——
+本仓 `InvariantGlobalization=true`，文化排序退化成序数排序，两者逐位相同。
+这不是判据没牙齿，是**这一支在本仓不可观测**；于是改打**方向**（降序）而不是改判据。
+**"改了变异而不是改判据"要写清楚理由**，否则下一次有人会把那条不可观测的写法当成"已经被判过"。
+
+⚠️ 另外两条第一轮就红的变异值得记一笔，因为它们是"红对了地方"的反例教材：
+**M14**（瀑布的 `next` 给一份空装配）红了 **35 条**——那不是判据弱，是这条变异本身就打在
+所有走 `next()` 的路径上；**M9**（多条 complete 不再报错）额外红了
+`QuotesActiveCompleteSectionNamesAsJsonLiterals`，因为那条用例也走"两条 complete"这条路。
+
+### 四、三个必须分开打的判断
+
+`complete` 那段的末尾逻辑里有三个独立判断，任何一条写成恒假，另外两条都会让大部分用例保持绿：
+
+- **M9** 多于一条 complete ⇒ 抛（判据 `RejectsMultipleEffectiveCompleteSections`）；
+- **M10** 存的是**装配前**的副本（监听器把正文改成 `mutated` 之后还原的必须是原文）；
+- **M11** 装配之后把 complete 还原成唯一分区（同时把瀑布加进来的分区丢掉）；
+- **M17** 没有要还原的东西就**原样返回**（判的是对象同一性，见上表）。
+
+### 五、落地
+
+- `src/Dsh.SystemPrompt` 新增四个文件：`SystemPrompt.cs`（服务本体）、`PromptLayer.cs`
+  （五张表 + 两种重名诊断）、`ToolOrder.cs`（校验、排序、参数快照、诊断引号）、
+  `SystemPromptConfig.cs`；引用面加上 `Dsh.Cordis` 与 `Dsh.Scope`（B3.4a 只引 `Dsh.Ai`）。
+- `test/Dsh.SystemPrompt.Tests` 新增 `SystemPromptServiceTests.cs` 与 `ToolOrderTests.cs`。
+- ⚠️ B3.4a 的注释里写着"调用点仍是 `Text = context => …`"——**那是错的**：
+  C# 不允许 lambda 走用户定义转换，`Text = context => "x"` 编译不过。这一片补了
+  `PromptText.Dynamic(…)` 并把注释改成实测事实。

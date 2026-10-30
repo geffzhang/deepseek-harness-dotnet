@@ -55,6 +55,19 @@ public static partial class PromptRender
     /// </remarks>
     private const string VariableNameSyntax = "/^[a-z][a-z0-9_]*$/";
 
+    /// <summary>变量名语法的<b>人读形式</b>（供注册侧的错误文案复用）。</summary>
+    /// <remarks>
+    /// <b>这是第二份，不是一个"顺便导出的实现细节"。</b> 注册侧（<c>SystemPrompt.variable</c>）
+    /// 与渲染侧（插值器）用的是同一条语法，但两处文案不同、该指的方向也不同，
+    /// 所以只共享这句文本、不共享"要不要抛"的判断。`C244` 记的就是这一格。
+    /// </remarks>
+    internal static string VariableNameSyntaxText => VariableNameSyntax;
+
+    /// <summary>判断一个名字是不是合法的变量名。</summary>
+    /// <param name="name">要判的名字。</param>
+    /// <returns>合法为真。</returns>
+    internal static bool IsVariableName(string name) => VariableName().IsMatch(name);
+
     /// <summary>渲染系统提示词：插值、丢掉空分区、其余用空行连接。</summary>
     /// <param name="assembly">要渲染的装配。</param>
     /// <returns>渲染结果；所有分区都为空时是空串。</returns>

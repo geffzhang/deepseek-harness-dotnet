@@ -11,10 +11,11 @@
     **纯函数**：输入一个 assembly、输出一段字符串，期望值可以逐字写下来。判据能先立住的
     那一半先落，服务本体随 `B3.4b` 一起（`05-roadmap.md` §176）。
 
-    **依赖面比上游窄一格。** 上游 `index.ts` 还依赖 `dsh-scope` 与 `dsh-llm`；这一片
-    一个都用不到——`ToolSchema` 来自 `Dsh.Ai`（本仓把上游 `dsh-llm` 的流/声明词汇
-    放在 L3 的 `Dsh.Ai`），而 `ScopedLayers` 只在服务本体里出现。**引用面按片长，不按包长**，
-    与 `Dsh.AgentLoop` 的注释同一条纪律。
+    **依赖面按片长，不按包长。** B3.4a（渲染层）只用到 `ToolSchema`（来自 `Dsh.Ai`，本仓把
+    上游 `dsh-llm` 的流/声明词汇放在 L3 的 `Dsh.Ai`），所以当时一条 `Dsh.Scope` 都不引。
+    B3.4b（服务本体）需要三样：`ScopedLayers`（`Dsh.Scope`）、`Context`/`Effect`/`JsonText`
+    （`Dsh.Cordis`）、工具声明（`Dsh.Ai`）。**`Dsh.Scope` 与 `Dsh.Cordis` 是这一片才加的**，
+    与 `Dsh.AgentLoop` 的注释同一条纪律：片切到哪里，引用面就长到哪里。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.SystemPrompt</RootNamespace>
@@ -25,6 +26,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Scope\Dsh.Scope.csproj" />
   </ItemGroup>
 
   <ItemGroup>

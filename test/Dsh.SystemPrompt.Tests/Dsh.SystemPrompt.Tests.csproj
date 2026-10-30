@@ -1,15 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    `Dsh.SystemPrompt` 的渲染层（B3.4a，上游 `packages/core/system-prompt`）。
+    `Dsh.SystemPrompt`（上游 `packages/core/system-prompt`，691 行单文件 / 三个 spec 共 79 个 `it`）。
 
-    **判据来源**：`tests/system-prompt.spec.ts`（812 行 / 53 个 `it`）里那批**直接对
-    `renderPrompt({...})` / `renderContextSnapshot({...})` 断言**的用例——它们不挂 `ctx`、
-    不注册任何东西，期望值就是一段写死的字符串。上游另外两个 spec（`tool-order.spec.ts`
-    12 个、`scoped.spec.ts` 14 个）都要真服务，属 `B3.4b` / `B3.4c`。
+    判据分三片落：
+    - **B3.4a（渲染层）**：`system-prompt.spec.ts` 里那批**直接对 `renderPrompt({...})` 断言**的
+      用例，不挂 `ctx`、期望值是一段写死的字符串 —— 12 个 `it`（13 次执行），自补 9 条；
+    - **B3.4b（服务本体，本文件）**：`system-prompt.spec.ts` 里要真 `Context` + 真服务的
+      那批（注册、装配、瀑布、complete、变量），加 `tool-order.spec.ts` 全部 12 个 `it`；
+    - **B3.4c**：`refreshContext` 那批（4 个 `it` / 5 次执行）与 `scoped.spec.ts` 的 14 个。
 
-    **这一片落了上游 12 个 `it`（13 次执行），自补 8 条。** 自补的每一条都在
-    `05-roadmap.md` §176 里写了"上游为什么没有它"。
+    **依赖面**：`Dsh.Cordis`（`Context` / `Effect`）与 `Dsh.Scope` 是 B3.4b 才加的——
+    上游那批用例每条都 `new Context()` 再 `ctx.plugin(SystemPrompt)`。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.SystemPrompt.Tests</RootNamespace>
@@ -31,6 +33,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Scope\Dsh.Scope.csproj" />
     <ProjectReference Include="..\..\src\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
   </ItemGroup>
 
