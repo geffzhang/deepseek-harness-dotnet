@@ -17801,3 +17801,194 @@ B3 剩下的：`tools`（5,782）、`agent`（1,656）、`agent-default-model`�
 **这是 B3 里第一条"跨包装配"的路径**，不是单文件。
 
 B3 剩下的：`tools`（5,782）、`agent-loop` 本体 2,070、`agent` 510、`agent-default-model`（97）。
+
+## §183 B3.4g：`agent-loop/index.ts` 的工厂外壳（55 次执行）——两处 `Task`/`Promise` 的语义差，和一次"读到的是真值、但那个 0 不是判据"
+
+### 一、这一片收什么
+
+上游 `packages/core/agent-loop/src/index.ts` **929 行**，本片收 **第 1–340 行减去 210–259**：
+
+- **收**：`INACTIVE_STATES`、`turnBoundaryProjectionSchema` ＋ `turnBoundaryProjectionDefinition`、
+  `throwCollectedFailures`、`FactoryOwnership`（整类）、`raceAbort`、`raceAbortCall`、
+  `assertAgentOptions`、`DEFAULT_MAX_PARALLEL_TOOL_CALLS`、`LauncherAgentIdentity` /
+  `ConfiguredAgentIdentities` / `CONFIGURED_AGENT_IDENTITIES_KEY` / `applyLauncherIdentities`、
+  `Config`、`validateConfiguredAgents`。
+- **不收**：210–259 那一段——`StoredSession` / `PreparedAgent` 两个接口与那条 `declare module`
+  （`agent-loop/config-start-failed` 事件名的落点）。它们的消费者是 `prepare` 与 `create`。
+  **空接口声明不是判据**：先落下去只会在下一片造一个"已经在用"的假象。
+- **切法**：这一整段全是"**造出代理之前**"的东西——没有一处需要 `ReactLoopAgent` /
+  `SessionPreparation` / `SessionPersistence`。所以本片能在 `class AgentLoop`（第 341 行）之前收口，
+  而那 **589** 行（341–929）连构造函数都还没动。
+
+| 文件 | 行数 | 用例 |
+|---|---:|---:|
+| `src/Dsh.AgentLoop/AbortSignal.cs`（新） | 107 | — |
+| `src/Dsh.AgentLoop/AbortRaces.cs`（新） | 177 | — |
+| `src/Dsh.AgentLoop/AgentLoopFailures.cs`（新） | 65 | — |
+| `src/Dsh.AgentLoop/FactoryOwnership.cs`（新） | 258 | — |
+| `src/Dsh.AgentLoop/AgentLoopConfig.cs`（新） | 201 | — |
+| `src/Dsh.AgentLoop/TurnBoundaryProjection.cs`（新） | 306 | — |
+| `test/Dsh.AgentLoop.Tests/AbortRacesTests.cs`（新） | 214 | **10** |
+| `test/Dsh.AgentLoop.Tests/AgentLoopAdmissionTests.cs`（新） | 193 | **12** |
+| `test/Dsh.AgentLoop.Tests/FactoryOwnershipTests.cs`（新） | 245 | **13** |
+| `test/Dsh.AgentLoop.Tests/TurnBoundaryProjectionTests.cs`（新） | 235 | **20** |
+
+`Dsh.AgentLoop.Tests` **92 → 147**（＋**55 次执行** = 44 条 `[Fact]` ＋ 3 条 `[Theory]` 的 2 ＋ 2 ＋ 7 行）。
+
+**上游对照面**：`tests/config-session-id.spec.ts` **541 行 / 16 个 `it` 声明 / 17 次执行**
+（`describe('config-driven session id')` 15 个，其中 `it.each(['resolve','reject'])` 两行；
+`describe('startup reporting after factory teardown')` 1 个）。本片只吃"构造之前"的**三条**：
+第 1 条（启动器身份怎么盖）、第 3 条的**否定半条**（两键互斥）、第 4 条（重复身份）。
+第 2 条（`sessionId: ''` 被 `expected string length >= 1` 拒）**不在这一层**——它是
+`static Config` 上那条 zod `min(1)` 的活，跟构造函数一起落下一片。
+`FactoryOwnership` 与 `turnBoundary` 上游**没有一条判据只判它们**（前者只经注册表／作用域／
+会话句柄间接走到，后者夹在 `resource-lifecycle.spec.ts` 里）⇒ 判据按分支补，与 §182 同一处置：
+**上游没有能红的用例时，本仓自己补一条**。
+
+### 二、六处设计决定
+
+1. **`CancellationToken` 放不下"原因"，所以自建一对类型**（`C262`）。上游这一族每条判据比的都是
+   **那个实例**（`rejects.toBe(reason)`），而 `Task.WaitAsync(token)` 抛的永远是
+   `OperationCanceledException`。于是 `AbortController` / `AbortSignal` 是一对自有类型，原因存
+   `object?`，**令牌只作底层原语**（`IsAborted` 以令牌为准，不以"有没有原因"为准）。
+   **顺序是契约**：`Abort(reason)` 先 `Interlocked.CompareExchange` 抢首发、**再** `Cancel()`；
+   写反了，挂在令牌上的回调读到 `null`（`M12` 红 5 条）。`M13`（后来的中止覆盖原因）只红 1 条——
+   **只有首发算数**这半句只有一条用例在判。
+2. **取消的任务不算拆解失败**（`C262` 后半）。JS 里被取消也是 rejected，`Promise.allSettled` 会把
+   它算进失败；.NET 把 `Task.IsCanceled` 与 `Task.IsFaulted` 分开 ⇒ 本仓只认后者。
+   **这条方向是"更宽"**，写进登记表，不当作遗漏。
+3. **三类工作分开收**（`FactoryOwnership`）：`Track`（活代理的拆除动作，拆解时**调用**）、
+   `TrackStartup`（代理之前就开始了的启动工作，拆解时**等**）、`TrackWrapper`（公开 create/resume
+   的续体，**等但失败不算**——调用方早就拿到那个拒绝了）。三者混成一个集合，最直接的后果就是
+   `M31`，而它**只红 1 条**：别的用例判不到"这是谁的失败"。
+4. **撤销按条目身份删，不按委托相等删。** 上游 `Set` 的 `delete(dispose)` 是**引用相等**；
+   C# 里两个 `Func<Task>` 只要目标与方法相同就**相等**，`List.Remove` 会把两份并成一份 ⇒
+   同一个方法登记两次会少一条（`M23`：`TrackingTheSameMethodTwiceKeepsTwoEntries`）。
+5. **`turnBoundary` 是纯宿主投影**：`wire = null`；四类事件（`turn/start`、`turn/end`、`step/start`、
+   `step/end`）改它，其余**返回同一引用**（`M36`）。`StateVersion = 2` **不是"第二版"**，
+   是上游**已经发出去的那个号**（`M33`）——写成 1 不会报错，只会让下一版读错旧行。
+6. **schema 的"键缺席"与"键是 `null`"是两件事。** `JsonNode` 的索引器把缺席读成 `null` ⇒
+   少一个 `lastTurn` 的状态能过校验，下次折叠时悄悄补 0（`M38` / `M39`，症状是"重启后这个会话的
+   步起点变成第 0 步"）。另加**两种数字背书**：`JsonValue.Create(1L)` 给 `long`、
+   `JsonNode.Parse("1")` 给 `JsonElement` ⇒ 只认 `long` 会把上游读得下去的检查点拒掉（`M41`）。
+
+### 三、两处换判法
+
+| 上游的写法 | 本仓 | 为什么必须改 |
+|---|---|---|
+| `Promise.race([operation, aborted])` | `Task.WhenAny` **之后 `await` 赢家** | `WhenAny` **只告诉你谁先完成、不替你取结果**。直接 `await` 它，操作失败会被读成"等待成功返回了那个任务"，异常就那样被丢掉（`M32` 只红 `WaitingSurfacesTheJobFailure` 一条）。⚠️ 另一处**有意不判**：落败那一半后来失败时，C# 的未观察任务异常默认不进崩溃路径（`Promise.race` 给两支都挂了处理函数）——**这条差异在本仓不可观测**，所以改判据是假动作，理由写进 `AbortRaces` 的类备注 |
+| `void pending.then(releaseAbandoned, () => undefined)` | `_ = ReleaseAsync(pending, release)` | 语义照抄（只吞"操作失败"那一支、回收函数自己的异常不吞）。**判据这边有两个坑**：① **不能 `await` 那条回收任务**——真出现"没人回收"时它会**挂住**，而挂住既不是红也不是绿（整个测试进程一起停在那儿）⇒ `AValueThatArrivesAfterCancellationIsReleasedExactlyOnce` 让 `released` 跑一场 `WhenAny(released, Delay(10s))` 再断言；② **不能"写完就立刻读计数"**，见第四节 M18 |
+
+### 四、42 条变异：42 红 / 0 绿 / 0 编译失败
+
+快照覆盖整个 `src/Dsh.AgentLoop/*.cs`（六个文件）。第一轮有 3 条 TIMEOUT、2 条 BUILD-FAILED、
+2 条绿；逐条处置后**全部红**。
+
+| M | 打的是什么 | 红 | M | 打的是什么 | 红 |
+|---|---|---:|---|---|---:|
+| M1 | 启动器身份只填不清（fresh 支） | 1 | M22 | 非活跃写成 `!Active` | 2 |
+| M2 | 启动器身份只填不清（resume 支） | 1 | M23 | 撤销摘掉全部条目 | 1 |
+| M3 | 未命中也返回新对象 | 1 | M24 | 拆除动作倒序调用 | 2 |
+| M4 | 没有启动器身份时返回空表 | 1 | M25 | 拆解不中止信号 | 1 |
+| M5 | 不判两键互斥 | 1 | M26 | 拆解不叫醒等待者 | 1 |
+| M6 | 空串的 resume 也算身份 | 1 | M27 | 拆解不等启动工作 | 1 |
+| M7 | 空串的 session 不算身份 | 1 | M28 | 拆解不收集失败 | 2 |
+| M8 | 重复身份后到覆盖先到 | 2 | M29 | 单条失败也聚合 | 1 |
+| M9 | 重复报错的两个名字反过来 | 2 | M30 | 聚合消息交给 BCL 改写 | 1 |
+| M10 | 输出上限放过 0 | 1 | M31 | 包装续体的失败也算拆解失败 | 1 |
+| M11 | `maxTokens` 消息被 `paramName` 污染 | 1 | M32 | 等待只看 `WhenAny` 不 `await` 赢家 | 1 |
+| M12 | 先取消再写原因 | 5 | M33 | 状态版本写成 1 | 1 |
+| M13 | 后来的中止覆盖原因 | 1 | M34 | `turn/end` 顺手清掉步起点 | 2 |
+| M14 | 中止错误总是包一层 | 4 | M35 | `step/end` 也写步起点 | 1 |
+| M15 | 包一层时丢掉原因 | 1 | M36 | 无关事件也造新树 | 1 |
+| M16 | 已中止也照样起操作 | 1 | M37 | 复制不深拷贝 | 6 |
+| M17 | 中止之后不回收产物 | 1 | M38 | schema 用索引器读（缺席当 `null`） | 1 |
+| M18 | 失败的操作也回收（用默认值） | 1 | M39 | schema 不要求 `lastTurn` 存在 | 1 |
+| M19 | 同步抛被吞成默认值 | 1 | M40 | 内层边界对象不剥键 | 2 |
+| M20 | `IsActive` 不看 `accepting` | 1 | M41 | 数字只认 `long` 背书 | 1 |
+| M21 | `IsActive` 不看 fiber 状态 | 1 | M42 | 小数不判（截断成整数） | 1 |
+
+五个值得单独记的：
+
+- **M18 第一版是绿的，而那个绿是真的读数、不是判据。** 变异是"操作自己失败时也调回收函数"，
+  预期红 `AFailedOperationIsNotReleasedJustBecauseItWasAbandoned`。第一版判据在
+  `gate.TrySetException(...)` 之后**立刻** `Assert.Equal(0, released)` ——它读到 0，因为
+  `ReleaseAsync` 是一条**没人等的续体**、那一刻还没跑。**那个 0 是真值，但它不构成判据**
+  （变异改的东西还没落地）。修法不是放宽判据，是给判据一个**确定的落地点**：先
+  `await Assert.ThrowsAsync(() => gate.Task)`（让完成状态真的传播），再给 50 ms 窗口。
+  这一条正对着本仓那句老话——**跑绿先问"期望值哪来的"**，这次的答案是"来自一个还没发生的事件"。
+- **M41 的牙齿只在一格上。** 预期原先写了 `TheStateSchemaAcceptsNumbersParsedFromText`，
+  实跑**没红**：那棵树里的数字是整数字面量，`TryGetValue<long>` 本来就认。double 那一支的牙齿
+  只在"**整数值但写成小数**"（`2.0`）上 ⇒ 补一条
+  `TheStateSchemaAcceptsAnIntegralNumberWrittenWithAFraction` 并把预期收窄到它。
+  **"漏红"看起来像判据没牙齿，其实是预期写宽了**——这两种要分开处置。
+- **M19 / M20 第一版编译不过**：只改一行留下未使用的 `error`（**CS0168**）、把 `_accepting`
+  变成只写字段（**CS0414**）⇒ M19 改整块 `catch`、M20 改成块体并显式 `_ = _accepting;`。
+  **变异自己也得能编译**，BUILD-FAILED 什么都不能说明。
+- **M6 / M24 / M29 第一轮 TIMEOUT**（各跑满 300 s），单独重跑**三条全红**——撞上的是本仓那个
+  "挂住的家族"，不是判据问题。`taskkill //F //IM testhost.exe` 之后单跑即可。
+- **M42 多红了一条**（`extra`）：删掉 `Math.Floor(real) != real` 之后连"状态里塞了小数"那条
+  也红——它本来就该红，是**预期清单漏写**，不记作误伤。
+
+### 五、三条差异
+
+- **`C262` 取消原因在 `CancellationToken` 上不可表达**（accepted）。两件事写进同一条：
+  原因是 `object`、是异常时**原样抛那个实例**；`DisposeAsync` 收集失败时**取消不算失败**
+  （方向更宽，理由见第二节第 2 条）。落点 `AbortRacesTests.cs`（10 条）。
+- **`C263` `maxTokens` 的"安全整数"那半句在 `int` 上不可表达**（accepted）。方向**更严**：
+  上游拒掉的 `1e300` 在本仓编译不过。消息逐字照抄且**不给 `paramName`**——
+  `ArgumentException(message, paramName)` 会把 ` (Parameter 'options')` 追加进 `Message`，
+  而那句话是被整句断言的（`M11` 就红在这里）。落点 `AgentLoopAdmissionTests.cs`。
+- **`C264` `AgentLoop` 配置的范围校验还没落到加载层**（**gap**）。⚠️ 这条**有真实后果**：
+  `sessionId: ""` 今天能进构造函数，而它在 `validateConfiguredAgents` 里被当成一个**精确身份**
+  ——两条空串报"重复身份"，一条空串则一路走到建会话那一步才炸。等 B4 的插件装载管线
+  （`static Config` 那条 zod `min(1)` 的等价物在那儿）。
+
+### 六、报数与验收（第 60 次）
+
+`dotnet build Dsh.slnx` **0 警告 0 错误**（1 分 58 秒）之后分四批跑，
+**41 行** ＝ **37** 个测试工程 ＋ 4 个 `Dsh.TestSupport*` 夹具 exe（`NO-SUMMARY`）。
+
+| | 通过 | 跳过 | 总计 |
+|---|---:|---:|---:|
+| 第 59 次（§182 收尾） | 5,023 | 5 | 5,028 |
+| **第 60 次（本片）** | **5,078** | **5** | **5,083** |
+
+**逐工程与基线表逐位比对，只有一格动**：`Dsh.AgentLoop.Tests` 92 → **147**（＋55），
+其余 36 个工程与第 59 次**逐位一致**。基线表**逐行相加 = 5,023 / 5**，与 `5,023 ＋ 55 = 5,078`
+**逐位相等**（两处都验了）。
+
+⚠️ **日志原样相加是 5,062，差 16 条，两处都要单独重跑**：`Dsh.AtomicWrite.Tests` 批量里
+**失败 1 条**（`AdmitsOneContenderAtATimeWhenSeveralTakeOverTheSameExitedHolder`，
+`Access to the path … is denied`）＋ 通过 31 ⇒ 单独重跑 **32 / 2 / 0（34）**；
+`Dsh.Llm.Tests` 批量里报 **81** ⇒ 单独重跑 **96 / 0（96）**。两处都是"批量跑出怪数就单跑"
+那一族的常规处置（`Llm` 是老的，`AtomicWrite` 这次是**并发抢锁**——它判的正是"同一时刻只放一个
+接手者"，批量里有别的 testhost 在跑就会撞）。
+⚠️ **顺手修掉一处账本错**：`11-test-baseline.md` 的 **合计** 那一行还写着第 58 次的 `5,009`，
+而它的**逐行相加已经是 5,023**（§182 把格子改成了 92、漏了改这一行）。这是"格尾对≠这一格对"
+的**反面**：这次格子是对的、合计落后了——而它刚好能被"逐行相加对撞合计"抓出来。已改成本轮的 5,078。
+
+**规模**：`src/` **35** 工程 / **327** 个 `.cs` / **82,507** 行；`test/` **41** 工程 / **366** 个 `.cs` /
+**90,332** 行（已排除 `obj/` `bin/`）。相对 §182：`src` ＋6 文件 ＋1,114 行、`test` ＋4 文件 ＋887 行。
+
+**差异登记**：**298 条（accepted 268 / gap 20 / resolved 10）**，本片新增 `C262` / `C263`（accepted）
+与 `C264`（gap）⇒ 295 → 298、266 → 268、19 → 20。`diff_register.py check` 硬错误 0。
+
+**进度**：三个读数按**整文件口径不动**（脊柱 **76.5 %** / B3 自身 **14.0 %** / 相对全仓 **6.9 %**）
+——`index.ts` 还剩 639 行，这一片**不进分子**；"已收完的文件"那套读数（77.7 / 20.2 / 7.0）同理不更新。
+B3 剩 **8,624 行**（`tools` 5,782 ＋ `agent-loop` 本体 **1,780**（其中 `index.ts` 剩 **639**）＋
+`agent` 510 ＋ `agent-default-model` 97 ＋ 四小片 455）。
+
+### 七、下一步
+
+`index.ts` 剩下的 **589 行**（341–929）：构造函数（投影 effect ＋ `setFactory` ＋ 两个
+`systemPrompt.variable` ＋ 配置启动）、`prepare`、`create` / `createStoredSession` /
+`appendUnstoredSuffix` / `createAgent` / `setupAndPublish` / `initializeAgent` / `resume` / `resumeWith`，
+外加 210–259 那两个接口与 `agent-loop/config-start-failed` 事件名。
+
+它们的判据全都要等**真代理**（`ReactLoopAgent` 那一侧），所以下一片从"构造函数之前的最后一步"
+切进去：`static Config` 的 zod 面——`sessionId` / `resumeSessionId` 的 `min(1)`、
+`maxParallelToolCalls` 的整数范围。那一段还有**一条上游判据在等它**（`config-session-id.spec.ts`
+的第 2 条），也是 `C264` 那个 gap 在加载层的落点。
+
+B3 剩下的：`tools`（5,782）、`agent-loop` 本体 1,780、`agent` 510、`agent-default-model`（97）。
