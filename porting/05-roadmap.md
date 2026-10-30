@@ -17517,3 +17517,136 @@ C# 没有跨程序集的声明合并（`C110`），做成封闭结构体就只�
 之后才是 `agent-loop/index.ts`（929 行，第一句就 `import` 渲染三件套）。
 B3 剩下的：`tools`（5,782）、`agent`（1,656，已吃掉 455）、`agent-default-model`（97）、
 `agent-loop` 本体 2,070。
+
+---
+
+## §181 B3.4f 第一片：`agent` 的发起者作用域（12 条）
+
+### 一、这一片收什么
+
+上游 `packages/core/agent/tests/agent-initiator.spec.ts` **265 行 / 12 个 `it`**，被测的源不是单独的文件，
+而是 `src/index.ts` 里 `AgentRegistry` 的 initiator 那半（约 208–353 与 604–688 行）。
+
+**为什么要先切这一片。** `agent` 还剩 24 条：`index.ts` 14 条（注册表 9 ＋ 工厂接缝 4 ＋ 取消契约 1）
+与发起者 12 条。它们**判的东西不同**：注册表那 14 条判"登记与生命周期"（条目、公告、回滚、延迟摘除），
+发起者这 12 条判"**因果归属**"（谁发起了这条异步链）。后者只要一条 `AsyncLocal<T>` 加一个三态机，
+**一条判据都不需要条目表**——按 §179/§180 的切法（边界看"判据能不能先立住"，不看行数），它先立。
+
+新文件 `src/Dsh.AgentLoop/AgentRegistry.cs`（**354 行**，只有发起者那半；注册表本体随后补进同一个类）
+与 `test/Dsh.AgentLoop.Tests/AgentInitiatorTests.cs`（**438 行 / 12 条**）。
+`Dsh.AgentLoop.Tests` **66 → 78**。
+
+### 二、`AsyncLocalStorage` → `AsyncLocal<T>`：三个原语各对应什么
+
+| 上游 | 本仓 | 注意 |
+|---|---|---|
+| `store.run(value, fn)` | 存旧值 → 设新值 → `finally` 还原 | **还原必须在同步段** |
+| `store.run(undefined, fn)` | 同一条路传 `null` | `null` 与"没值"共用一格 |
+| `store.disable()` | **没有对应物**（`C255`） | 改成三态机 ＋ 读路径守门 |
+
+- **`run` 的还原时机是这一片最容易写错的一处。** 留到"任务完成"再还原就晚了：那时调用方早已继续往下跑，
+  读到的会是内层的发起者。上游 `AsyncLocalStorage.run()` 的退出语义就是**同步 finally**；而续体不是靠
+  存储活着，是靠 `await` 那一刻捕获的执行上下文自己带着走——所以同步段还原**不会**让内层续体丢掉归属。
+  `PreservesExactSynchronousAndTaskReturnIdentitiesAcrossAwait` 里 `await Task.Yield()` 之后那句
+  `RequireInitiator()` 判的就是这件事。
+- **`InitiatorRun` 的链只服务"重入摘除"，不服务恢复。** 恢复靠 `finally` 里的局部变量；
+  把恢复目标记在 `InitiatorRun` 上的话，"排空时把链摘掉"会连调用方的恢复目标一起摘掉。
+- **`Promise.withResolvers<void>` → `TaskCompletionSource`**（`RunContinuationsAsynchronously`），
+  **计数用 `Interlocked`、状态迁移用 `volatile`**：上游单线程，本仓会有真并发，两个重叠边界本来就是要并行的。
+- **`Service` 基类与 `ctx.inject(['typert'])` 不在这一片。** 本仓没有 `Service` 基类（服务就是
+  `ctx.Provide` ＋ 一个静态 `Plugin`），也没有 typert——那块留给注册表那 14 条。
+
+### 三、三条方向改动（上游机制在本仓不存在）
+
+| 上游用例 | 它真正判的 | 本仓改判成 | 为什么不可观测 |
+|---|---|---|---|
+| `tracks a branded Promise without calling its overridable then property` | 不调 `result.then` | 排空等的是**任务结算**，不是"调用返回了" | `Task` 上**没有可覆写的观察者入口**：`ContinueWith`/`GetAwaiter` 都不是虚方法 |
+| `preserves a settled branded Promise when its species blocks observer construction` | 物种构造失败也要放掉边界 | 已结算的边界**当场放且只放一次**（＋正对照） | `Task` 没有 `Symbol.species`，挂观察者不会因"构造派生对象"失败 |
+| `drains cross-realm Promise boundaries before disposal` | 品牌检测跨 realm | 归属**跟着执行上下文流过线程池** | C# 没有 realm，`is Task` 天然跨一切 |
+
+⚠️ **第一条是本片最容易写成假绿的地方**：如果照抄"不调 `then`"，本仓根本写不出那条断言——
+`Task` 上没有 `then` 可调。改成"等结算"之后它才有牙齿，`M4`（排空不等）红 5 条里就有它。
+
+**另外补了一句上游没判过的**：`StopsNewBoundaries…` 里断言**排空中读仍然可用**。
+上游只断言过"销毁之后读会抛"，从没断言过"关闭中读不抛"——而那正是 `Closing` 与 `Disposed`
+分成两格的理由。把 `AssertInitiatorsReadable` 放宽成"非 `Active` 就抛"会让这条红（`M6` 那一族）。
+
+### 四、11 条变异：9 红 / 2 绿
+
+| M | 打的是什么 | 结果 | 说明 |
+|---|---|---|---|
+| M1 | 同步段不还原发起者 | 红 5 | 身份、嵌套、抛出、重叠、卸载五条都靠它 |
+| M2 | `WithoutInitiator` 变成"继承父" | 红 1 | 只有嵌套那条判"清空" |
+| M3 | 排空时不摘自己的边界链 | 红 3 | 三条自死锁用例全红（`Promptly` 让"挂住"变成失败断言） |
+| M4 | 排空不等还活着的边界 | 红 5 | |
+| M5 | 排空完成不置 `Disposed` | 红 6 | `C255` 的牙齿 |
+| M6 | 关闭中仍接受新边界 | 红 1 | 只有 `StopsNewBoundaries…` 判这一格 |
+| M7 | 已结算的边界不再释放 | 红 **1** | 已结算那条路**只有一条用例在判** |
+| M8 | 同步段也放一次 | 红 4 | 预判绿、实际红——见下 |
+| M9 | 删掉幂等守卫 | **绿** | 当前没有双放路径 |
+| M10 | M8 ＋ M9 合打 | 红 11 | 计数变负 ⇒ 全灭 |
+| M11 | 排空函数里不关作用域 | **绿** | 另一个清理条目兜底 |
+
+五个值得单独记的：
+
+- **第一版 M7 是哑的。** 我把条件改成 `result is Task task && !task.IsCompleted`，以为"已结算的不释放"——
+  可条件不成立时**仍然落到下面的 `else`** 去释放，两路等价 ⇒ 什么都没改（§173 M4 的原样复发）。
+  改成"已结算就提前 `return`"之后才红，而且**只红 1 条**。
+- **M8 的预判是错的。** 我以为"同步段也放一次"会被幂等守卫吃掉（绿），实际它**直接取消了排空**：
+  边界在 `operation()` 返回的那一刻就被放掉，`dispose` 不再等 ⇒ 四条"dispose 必须等"的用例红。
+  守卫吃掉的是另一件事（M9 那半：已结算路径上的双放）。**预判的理由错了，结论也错了**——
+  这正是"先跑变异再写结论"的理由。
+- **M9 绿说明幂等守卫当前是防御性的**：代码里没有"同一个 run 被两条路同时碰到"的现成路径，
+  所以删掉它什么都不变。它是为 M10 那种合成错准备的——**两枪合打红 11 条**，而 11 条里只有 1 条
+  是它真正判的（`ReleasesASettledBoundaryExactlyOnce`）⇒ **"红了"不等于"判住了"** 再现一次。
+- **M11 绿是"另一道闸门兜底"**：`Fiber.UnloadAsync` 用 `Task.WhenAll` **并发**跑组内清理条目，
+  所以 `Effect.Disposers` 里那条 `CloseInitiators()` 和 `DisposeInitiatorsCoreAsync` 第一句
+  各关一次，删掉任何一处都还有另一处。上游也写了两次（`yield` 的逆序 ＋ 函数体第一句），
+  但上游那份**逆序是保证的**、本仓不是 ⇒ 顺序契约必须落在函数体里，不能依赖调度器。
+- **三条自死锁用例（M3）全部以"失败的断言"结束，没有一条挂住**：`Promptly` 把"到点没完成"
+  变成 `Assert.Same(task, winner)` 红。这是 §171 那条"超时之后不许再 await 那个不完成的任务"的落地。
+
+### 五、三条差异
+
+- **`C255` 发起者存储没有 `disable()`**（accepted）。上游 `disable()` 禁的是**读**不是值——
+  已经流进旧续体的那份上下文清不到。本仓用状态守门达到同一可观测效果，判据仍是上游那条
+  `invalidates retained references`。
+- **`C256` 边界按类型识别，不按品牌**（gap）。上游 `isPromise` 认任意 thenable（跨 realm 也认），
+  本仓只认 `Task`：返回 `ValueTask` 或自定义 awaitable 的边界**不会被排空**。
+- **`C257` `internal/status` 的"祖先卸载提前关闭"未移植**（accepted）。本仓那条事件由状态变化的
+  fiber 自己的上下文分发、向上冒泡，子上下文听不到祖先；而子 fiber 随父一起卸载，关闭仍会发生。
+
+### 六、报数与验收（第 58 次）
+
+`dotnet build Dsh.slnx` **0 警告 0 错误**（1 分 48 秒），分四批跑（1–10 / 11–20 / 21–30 / 31–41），
+**41 行**＝ **37** 个测试工程 ＋ 4 个 `Dsh.TestSupport*` 夹具 exe（`NO-SUMMARY`）。
+
+| | 通过 | 跳过 | 总计 |
+|---|---:|---:|---:|
+| 第 57 次（§180 收尾） | 4,997 | 5 | 5,002 |
+| **第 58 次（本片）** | **5,009** | **5** | **5,014** |
+
+⚠️ **这一轮那个挂住的家族又闹了一次**：`Dsh.Session.Projection.Tests` 串行里跑满 **901 秒**、
+报了汇总行、写着 `失败: 0`，条数是 **34**（基线 **39**）。先 `taskkill //F //IM testhost.exe`
+再单独重跑得 **39 / 0 / 39（330 ms）**。所以**日志原样相加是 5,004，补上这 5 条才是 5,009**——
+只对"合计"的话，这个数看起来完整、其实少 5 条。跳过仍是 **5**（`AtomicWrite` 2 ＋ `AppBoot` 2 ＋ `HomePaths` 1）。
+
+**规模**：`src/` **35** 工程 / **320** 个 `.cs` / **80,863** 行；`test/` **41** 工程 / **361** 个 `.cs` /
+**88,739** 行（行数已排除 `obj/` `bin/`）。相对 §180：`src` ＋1 文件 ＋354 行、`test` ＋1 文件 ＋438 行。
+
+**差异登记**：**291 条（accepted 263 / gap 18 / resolved 10）**，本片新增 `C255`–`C257`。
+
+**进度三个读数仍不动**（脊柱 **76.5 %** / B3 自身 **14.0 %** / 相对全仓 **6.9 %**）：`agent` 1,656 行
+累计吃掉 455 ＋ 354（`AgentRegistry.cs`），**整文件口径下仍不进分子**；B3 剩的 **9,605 行**照旧。
+
+### 七、下一步
+
+`packages/core/agent` 只剩 `index.ts` 的 **14 条**（注册表 9 ＋ 工厂接缝 4 ＋ 取消契约 1，
+最后那条是纯类型断言）。⚠️ **第一条整条建立在 `ctx.inject(['typert'])` 上**
+（`contributes Agent lookup and scoped Context providers while Typert is live`），本仓没有 typert ⇒
+按 §177 M15 / §179 第五节的纪律**改打方向并把理由写进代码注释**，不写成判据。
+其余判"条目表"（`enter`/`announce`/`detach` 的推迟与回滚）、`roots()`、`setFactory` 的重复注册与
+`symbols.original` 规范化——那些都要 `AgentRegistry` 的条目表立起来，正好接在本文这个类后面。
+
+之后才是 `agent-loop/index.ts`（929 行，第一句就 `import` 渲染三件套）。
+B3 剩下的：`tools`（5,782）、`agent`（1,656）、`agent-default-model`（97）、`agent-loop` 本体 2,070。
