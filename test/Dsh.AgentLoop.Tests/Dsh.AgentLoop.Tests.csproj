@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    `Dsh.AgentLoop` 的判据。已收三批：
+    `Dsh.AgentLoop` 的判据。已收六批：
 
     1. `inbox` 半边（B3.2，上游 `packages/core/agent-loop/tests/inbox.spec.ts`）。
     **上游 7 个 `it` 全部落地（7/7）**，另外本仓自己补 8 条：上游那份 spec 一次都没碰
