@@ -170,6 +170,12 @@ internal static class MessageJson
         RuntimeContextMessageSource runtime => SessionJson.Object(
             [("kind", new SessionJsonString(runtime.Kind)), .. FormEntries(runtime.Form)]),
 
+        // 同 reason：另一个核心自己产出的 kind（`agent/model-selection.ts`）。它的字段面同样
+        // 只有 `form` 与该 form 要的字段。**没有这一支，切模型那句通知根本写不进日志**
+        // ——`Session.append` 会在编码时抛，而那条路径只在这句通知真的要落盘时才走到。
+        ModelSelectionMessageSource selection => SessionJson.Object(
+            [("kind", new SessionJsonString(selection.Kind)), .. FormEntries(selection.Form)]),
+
         // 不透明的来源**原样写回**：解析它自己那段文本，不重新拼字段。
         // 重新拼就意味着"本仓少认识的键会被悄悄丢掉"，而那正是 `OpaqueMessageSource` 要避免的。
         OpaqueMessageSource opaque => SessionJsonText.Parse(opaque.RawJson) is SessionJsonObject preserved

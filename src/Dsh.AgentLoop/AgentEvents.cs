@@ -1,0 +1,335 @@
+namespace Dsh.AgentLoop;
+
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Scope;
+
+/// <summary>代理作主体的事件名（上游 <c>Events</c> 里那几条的生命周期与钩子）。</summary>
+/// <remarks>
+/// <para>
+/// <b>这里只写这一片真的会发的那几条。</b> 上游一共十一条代理主体事件；本仓现在落地的是
+/// <c>agent/status</c>、<c>agent/turn-stopping</c>、<c>agent/pre-step</c> 与 <c>agent/request</c>
+/// ——前两条这一片就有判据（分发器自己的两条用例），后两条是模型选择要挂的三个监听器里的两个。
+/// 把剩下七条也写成常量，等于给不存在监听器的事件名留一个"已经接好了"的假象。
+/// </para>
+/// <para>
+/// <c>agent/inbox/*</c> 那三条不在这里：它们在 <see cref="AgentInboxEvents"/>，走的是
+/// <see cref="IAgentEventDispatch"/> 那条**还没有主体**的窄缝（`C239`）。
+/// </para>
+/// </remarks>
+public static class AgentEventNames
+{
+    /// <summary>代理状态变了。</summary>
+    public const string Status = "agent/status";
+
+    /// <summary>这一回合要收了，通知挂在回合上的东西。</summary>
+    public const string TurnStopping = "agent/turn-stopping";
+
+    /// <summary>驱动器提议一步，监听器可以否决或改写。</summary>
+    public const string PreStep = "agent/pre-step";
+
+    /// <summary>驱动器要发一次模型请求，监听器可以改写配置。</summary>
+    public const string Request = "agent/request";
+}
+
+/// <summary>一条代理主体事件共有的部分：主体本身。</summary>
+/// <remarks>
+/// <b>载荷里那个 <c>agent</c> 是本仓自己填的，调用方填不了。</b> 上游把这个字段从
+/// <c>emit</c> 的参数类型里 <c>Omit</c> 掉，运行时再用 <c>{ ...payload, agent }</c> 把它盖上去；
+/// 那个"先展开再覆盖"的写法就是为了让一个结构上带着 <c>agent</c> 的载荷盖不掉主体。
+/// 本仓把这条**从类型上拿掉**（`C250`）：载荷由分发器的强类型方法自己造，
+/// 于是"载荷里的主体与派发键不一致"在这层不可能发生，而不是"发生了也盖得回去"。
+/// </remarks>
+public abstract record AgentEventPayload
+{
+    /// <summary>这次派发的主体，同时是作用域路由键。</summary>
+    public required IAgent Agent { get; init; }
+}
+
+/// <summary>状态迁移的载荷。</summary>
+public sealed record AgentStatusPayload : AgentEventPayload
+{
+    /// <summary>刚进入的那个状态（迁移的终点，不是起点）。</summary>
+    public required AgentStatus Status { get; init; }
+}
+
+/// <summary>回合收尾通知的载荷。</summary>
+public sealed record AgentTurnStoppingPayload : AgentEventPayload
+{
+    /// <summary>要收的那个回合。</summary>
+    public required long Turn { get; init; }
+
+    /// <summary>这个回合的控制信号。</summary>
+    public required CancellationToken Signal { get; init; }
+}
+
+/// <summary>一次前步提议的载荷。</summary>
+public sealed record AgentPreStepPayload : AgentEventPayload
+{
+    /// <summary>提议属于哪个回合。</summary>
+    public required long Turn { get; init; }
+
+    /// <summary>提议的是第几步。</summary>
+    public required long Step { get; init; }
+
+    /// <summary>边界这一趟打算送进去的消息（监听器可以整批换掉）。</summary>
+    public required IReadOnlyList<UserMessage> Messages { get; init; }
+
+    /// <summary>这个回合的控制信号。</summary>
+    public required CancellationToken Signal { get; init; }
+}
+
+/// <summary>一次模型请求的载荷。</summary>
+public sealed record AgentRequestPayload : AgentEventPayload
+{
+    /// <summary>请求属于哪个回合。</summary>
+    public required long Turn { get; init; }
+
+    /// <summary>请求是第几步。</summary>
+    public required long Step { get; init; }
+
+    /// <summary>这个回合的控制信号。</summary>
+    public required CancellationToken Signal { get; init; }
+}
+
+/// <summary>
+/// 把代理主体与它的作用域路由键绑在一起的分发器（上游 <c>agentEvents()</c>）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>为什么不是"每次分发传一个 carrier"。</b> 上游把主体与派发键做成同一个参数的两面，
+/// 于是"派发键是 A、载荷里的主体是 B"这种错**写不出来**。本仓的
+/// <see cref="ScopedCarrier.Target"/> 也能做到，但每个调用点各写一次就有写错的机会，
+/// 于是收进这个对象：构造时把 carrier 算一次，之后的每次分发都走它。
+/// </para>
+/// <para>
+/// <b>通知（<c>emit</c>）的失败逐条隔离，这是上游写死的行为。</b> cordis 的 <c>emit</c> 用
+/// <c>Array.map</c>，一个同步抛错会饿死后面的监听器，返回的 promise 又被丢掉；而"代理级通知"
+/// 是非否决的，所以上游自己取回监听器数组逐条 try/catch。本仓照抄，并且**把两种失败分开写**：
+/// 同步抛是 <c>threw</c>、返回的任务失败是 <c>rejected</c>——那句话对读者唯一的用处就是这个区分
+/// （<see cref="EventService.EmitContained"/> 把两者合并了，所以这里没用它，`C251`）。
+/// </para>
+/// </remarks>
+public sealed class AgentEvents
+{
+    private readonly Context _filtered;
+    private readonly IAgent _agent;
+
+    private AgentEvents(Context filtered, IAgent agent)
+    {
+        _filtered = filtered;
+        _agent = agent;
+    }
+
+    /// <summary>给一个代理造路由载体（上游 <c>agentCarrier</c>）。</summary>
+    /// <param name="agent">主体，同时是作用域键。</param>
+    /// <returns>可以重复使用的载体。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="agent"/> 为 <see langword="null"/>。</exception>
+    /// <remarks>
+    /// <b>重复分发的调用方（驱动器）应当自己留一份。</b> 载体是无状态的，每次重建只是白分配；
+    /// 而它同时是"这个代理"的路由身份，两处各造一个也不会不同——它没有身份，只有键。
+    /// </remarks>
+    public static ScopedCarrier Carrier(IAgent agent)
+    {
+        ArgumentNullException.ThrowIfNull(agent);
+        return ScopedCarrier.Target(agent, agent);
+    }
+
+    /// <summary>造一个往 <paramref name="ctx"/> 分发的融合分发器。</summary>
+    /// <param name="ctx">任何一层上下文；过滤在它之上再叠一层。</param>
+    /// <param name="agent">主体，同时是作用域键。</param>
+    /// <param name="carrier">已经算好的载体；省略时按 <paramref name="agent"/> 现算。</param>
+    /// <returns>分发器。</returns>
+    /// <exception cref="ArgumentNullException">任一参数为 <see langword="null"/>。</exception>
+    public static AgentEvents For(Context ctx, IAgent agent, ScopedCarrier? carrier = null)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        ArgumentNullException.ThrowIfNull(agent);
+
+        return new AgentEvents(ctx.Filtered((carrier ?? Carrier(agent)).Admits), agent);
+    }
+
+    /// <summary>发一条状态迁移通知。</summary>
+    /// <param name="status">刚进入的状态。</param>
+    public void EmitStatus(AgentStatus status) =>
+        Emit(AgentEventNames.Status, new AgentStatusPayload { Agent = _agent, Status = status });
+
+    /// <summary>串行发一条回合收尾通知，逐个等待监听器。</summary>
+    /// <param name="turn">要收的回合。</param>
+    /// <param name="signal">这个回合的控制信号。</param>
+    /// <returns>整条串行链跑完。</returns>
+    /// <remarks>
+    /// <b>它可被拦截，但拦截没有返回值。</b> 上游给这条事件声明的返回是
+    /// <c>Promise&lt;void&gt; | void</c>，所以"bail" 在这里只意味着<b>后面的监听器不跑了</b>——
+    /// 收尾这件事本身不会因此不发生。返回值丢掉是刻意的：拿它当"已收尾"的凭据会把
+    /// 一条通知读成一次提交。
+    /// </remarks>
+    public Task SerialTurnStoppingAsync(long turn, CancellationToken signal)
+    {
+        object?[] args = [new AgentTurnStoppingPayload { Agent = _agent, Turn = turn, Signal = signal }];
+        return _filtered.SerialAsync(AgentEventNames.TurnStopping, args);
+    }
+
+    /// <summary>环绕分发一次前步提议。</summary>
+    /// <param name="turn">回合。</param>
+    /// <param name="step">步号。</param>
+    /// <param name="messages">边界这一趟打算送进去的消息。</param>
+    /// <param name="signal">回合的控制信号。</param>
+    /// <param name="next">最内层行为，即"没人改就照原样进入"。</param>
+    /// <returns>整条瀑布合成之后的决定。</returns>
+    /// <remarks>
+    /// <b><paramref name="next"/> 不放进监听器参数里。</b> 本仓的
+    /// <see cref="Context.Waterfall"/> 自己把 <c>next</c> 追加成最后一个参数，
+    /// 与上游"调用点显式传 <c>next</c>、监听器声明里它是最后一个形参"是同一件事的两头。
+    /// </remarks>
+    public Task<PreStepDecision> PreStepAsync(
+        long turn,
+        long step,
+        IReadOnlyList<UserMessage> messages,
+        CancellationToken signal,
+        Func<Task<PreStepDecision>> next)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        ArgumentNullException.ThrowIfNull(next);
+
+        object?[] args =
+        [
+            new AgentPreStepPayload
+            {
+                Agent = _agent,
+                Turn = turn,
+                Step = step,
+                Messages = messages,
+                Signal = signal,
+            },
+        ];
+
+        return SettleAsync<PreStepDecision>(
+            _filtered.Waterfall(AgentEventNames.PreStep, args, () => next()));
+    }
+
+    /// <summary>环绕分发一次模型请求。</summary>
+    /// <param name="turn">回合。</param>
+    /// <param name="step">步号。</param>
+    /// <param name="signal">回合的控制信号。</param>
+    /// <param name="next">最内层行为，即"没人改就用这份配置"。</param>
+    /// <returns>整条瀑布合成之后的配置。</returns>
+    /// <remarks>
+    /// <b>整份配置进、整份配置出。</b> 上游的监听器返回的是一个新的 <c>LlmCallConfig</c>，
+    /// 不是补丁；这里照抄，于是"谁最后写谁赢"这件事只在瀑布顺序里，而不在合并语义里。
+    /// </remarks>
+    public Task<LlmCallConfig> RequestAsync(
+        long turn,
+        long step,
+        CancellationToken signal,
+        Func<Task<LlmCallConfig>> next)
+    {
+        ArgumentNullException.ThrowIfNull(next);
+
+        object?[] args =
+        [
+            new AgentRequestPayload { Agent = _agent, Turn = turn, Step = step, Signal = signal },
+        ];
+
+        return SettleAsync<LlmCallConfig>(
+            _filtered.Waterfall(AgentEventNames.Request, args, () => next()));
+    }
+
+    /// <summary>把一条瀑布的返回值摊成强类型结果。</summary>
+    /// <typeparam name="T">结果类型。</typeparam>
+    /// <param name="value">最外层监听器的返回值。</param>
+    /// <returns>摊平之后的结果。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 这里必须有三个分支，不是洁癖。</b> 监听器的返回类型是 <see cref="object"/>，
+    /// 于是"异步监听器"在 C# 里落地成 <c>Task&lt;object&gt;</c>，而最内层的行为返回的是
+    /// <c>Task&lt;T&gt;</c>——**两者不协变、互相转不过去**。只写 `(Task&lt;T&gt;)value` 会在
+    /// "这一条瀑布上恰好有一个异步监听器"时炸掉，而那正是最常见的情形。
+    /// </para>
+    /// <para>
+    /// <b>同步返回值也要认。</b> 一个不 await 就直接返回决定的监听器是合法的
+    /// （上游那边它就是"返回一个值而不是 promise"），落到这里是 <typeparamref name="T"/> 本身。
+    /// </para>
+    /// <para>
+    /// <b>它是 <see langword="public"/> 的，因为每个中间监听器都要它。</b> 一个挂在中间的监听器
+    /// （`model-selection` 的前步那条就是）同样拿不准内层交回来的是哪一种任务形状——
+    /// 让每处各写一遍 `switch` 的结果是"第一个写的人漏掉一个分支，而那条路径平时不经过"。
+    /// </para>
+    /// </remarks>
+    public static async Task<T> SettleAsync<T>(object? value)
+    {
+        switch (value)
+        {
+            case Task<T> typed:
+                return await typed.ConfigureAwait(false);
+            case Task<object> boxed:
+                return (T)(await boxed.ConfigureAwait(false))!;
+            case T direct:
+                return direct;
+            case Task other:
+                await other.ConfigureAwait(false);
+                throw new InvalidOperationException(
+                    $"a waterfall listener for this agent event returned a task without a value, not a {typeof(T).Name}");
+            default:
+                throw new InvalidOperationException(
+                    $"a waterfall listener for this agent event returned {value?.GetType().Name ?? "null"}, not a {typeof(T).Name}");
+        }
+    }
+
+    /// <summary>把一份载荷发给所有放行的监听器，逐条隔离失败。</summary>
+    /// <param name="name">事件名。</param>
+    /// <param name="payload">载荷（主体已填好）。</param>
+    /// <remarks>
+    /// <b>先取快照、再逐条调用，与上游一致。</b> 上游写的是
+    /// <c>const callbacks = ctx.events.dispatch('emit', args)</c> 然后遍历；
+    /// 一个在回调里新注册的监听器**不会**参与这次派发。
+    /// </remarks>
+    private void Emit(string name, AgentEventPayload payload)
+    {
+        var args = new object?[] { payload };
+        foreach (var callback in _filtered.ResolveListeners(name, args))
+        {
+            try
+            {
+                if (callback(args) is Task pending)
+                {
+                    _ = pending.ContinueWith(
+                        task => Warn($"agent event \"{name}\" listener rejected: {Describe(task.Exception)}"),
+                        CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
+            }
+            catch (Exception error)
+            {
+                Warn($"agent event \"{name}\" listener threw: {Describe(error)}");
+            }
+        }
+    }
+
+    private void Warn(string message) => _filtered.Logger.Log(LogLevel.Warning, message);
+
+    /// <summary>把一份异常写成上游 <c>String(error)</c> 的样子。</summary>
+    /// <param name="error">异常；聚合异常取它的第一个内层。</param>
+    /// <returns><c>Error: 消息</c>。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么硬写 <c>Error:</c> 而不是 <c>error.ToString()</c>。</b> JS 的
+    /// <c>String(new Error('x'))</c> 就是 <c>Error: x</c>，而 .NET 的
+    /// <c>ToString()</c> 会带上类型名与整个调用栈——一行日志变成十几行，且混进了
+    /// 与上游不可比的行号。这条消息只用来告诉人"哪个监听器坏了、为什么"。
+    /// </para>
+    /// <para>
+    /// <b>代价是丢掉了 .NET 的类型名。</b> 在 C# 里那个信息不是没有用的
+    /// （<c>NullReferenceException</c> 与自定义异常的消息可能一模一样），所以
+    /// <see cref="EventService.EmitContained"/> 那条路上的调用方仍是
+    /// <c>Logger.Error(exception)</c> 兜住全量（`C251`）。
+    /// </para>
+    /// </remarks>
+    private static string Describe(Exception? error) => error switch
+    {
+        null => "Error",
+        AggregateException { InnerException: { } inner } => $"Error: {inner.Message}",
+        _ => $"Error: {error.Message}",
+    };
+}

@@ -1,13 +1,22 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    `Dsh.AgentLoop` 的 `inbox` 半边（B3.2，上游 `packages/core/agent-loop/tests/inbox.spec.ts`）。
+    `Dsh.AgentLoop` 的判据。已收三批：
 
+    1. `inbox` 半边（B3.2，上游 `packages/core/agent-loop/tests/inbox.spec.ts`）。
     **上游 7 个 `it` 全部落地（7/7）**，另外本仓自己补 8 条：上游那份 spec 一次都没碰
     `claim`（它是这一片里唯一真的**消费**队列的方法）、也没判过两条列表的**扫描顺序**、
     "空操作不落事件"、坐标守卫的其余分支、"丢弃先于插入"、插入列表的**脱钩**、
     "一个监听器抛错不拖累别人"，以及 wire schema 的规范化。那几件事各有一条能静默错的路径，
     理由写在 `05-roadmap.md` §173 与 `C238`。
+
+    2. `runtime-context` 的投影（B3.3，§174）。
+
+    3. `packages/core/agent` 的三片（B3.4d，§179）：`foldConsumedWork`（上游
+    `consumed-work.spec.ts` 11 条）、`agentEvents` 的分发器（`agent.spec.ts` 里
+    `describe('agentEvents()')` 那 3 条）、`installModelSelection`（`model-selection.spec.ts`
+    4 条）。`agent.spec.ts` 其余 14 条属于注册表本体，`agent-initiator.spec.ts` 12 条与
+    `archive-admission.spec.ts` 3 条同理，都留给下一片。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.AgentLoop.Tests</RootNamespace>
@@ -28,10 +37,12 @@
     <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Schema\Dsh.Schema.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Scope\Dsh.Scope.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Format\Dsh.Session.Format.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Json\Dsh.Session.Json.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
   </ItemGroup>
 
 </Project>

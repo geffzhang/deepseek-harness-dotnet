@@ -17183,3 +17183,185 @@ C# 没有"同步抛出 vs rejection"这条分界，`Context.Waterfall` 也是同
 `system-prompt` 整块收完（79 / 79 个 `it`）。下一片是 `agent.ts`（**1,656 行**）→ 然后才是
 `agent-loop/index.ts`（929 行，第一句就 `import` 渲染三件套）。B3 剩下的：`tools`（5,782）、
 `agent`（1,656）、`agent-default-model`（97）、`agent-loop` 本体 2,070。
+
+---
+
+## §179 `B3.4d`：`packages/core/agent` 的前三片 —— 一条"红了但不是预判那三条"，和两处"只有走到底才发作"的缺口
+
+### 一、这一片是什么
+
+上游 `packages/core/agent` 共 **1,656 行 `src` / 47 个行为 `it`**（另有 `verify-export-jsdoc.spec.ts`
+41 条，是导出 JSDoc 的校验器，不是行为判据）。按"判据能不能先立住"切成两片：
+
+| 片 | 上游文件 | 行 | `it` | 判据能不能独立立住 |
+|---|---|---|---|---|
+| **B3.4d（本片）** | `consumed-work.ts` / `dispatch.ts` / `model-selection.ts` | 109 / 176 / 132 | 11 / 3 / 4 | **能**：只要 `Session`、`SystemPrompt`、作用域载体，全都不碰注册表 |
+| **B3.4e（下一片）** | `index.ts`（`AgentRegistry`）/ `archive-admission.ts` / `agent-initiator.spec.ts` | 691 / 38 / — | 9 / 3 / 12 | 都要注册表立着才谈得上 |
+| — | `types.ts` / `runtime-types.ts` / `projection.ts` | 104 / 395 / 11 | — | 类型词汇，随用它的那一片走 |
+
+本片总计 **18 个上游 `it` 全部落地**（其中 1 条按"改方向而不是改判据"处理，见第五节）**＋ 5 条自有 = 23 条**，
+`Dsh.AgentLoop.Tests` **38 → 61**。
+
+**为什么不按行数切。** `index.ts` 691 行看着是最大的一块，但它那 24 条判据（注册表 9 ＋ 发起者 12 ＋
+归档准入 3）**每一条都要 `AgentRegistry` 先立着**；而 `consumed-work` 一条都不要。先把能立住的三片吃掉，
+B3.4e 就只是"一个注册表 + 三条准入"，不再是一个 691 行的整块。
+
+**一片工程不多开。** 三个文件都落进已有的 `Dsh.AgentLoop`（`04-layers-and-seams.md` 的 L5 那一格写的就是
+`Dsh.AgentLoop` ↔ `packages/core/{agent,agent-loop}`）。这一片给它加了两条引用：`Dsh.Scope`（作用域载体）
+与 `Dsh.SystemPrompt`（装配结果的变量通道）——都不是"顺手加的"，第二节与第四节的缺口都长在这两条边上。
+
+### 二、`foldConsumedWork`：一张"回合 × 结束方式"的表
+
+上游那句注释把问题说得很清楚：**一个走到第一步之前就停下来的回合，留下的 `turn/end` 与"拒绝"、"空认领"
+产生的平衡空回合形状完全一样。** 只看回合，要么把被砍短的活记成做完了，要么把每一个空操作都判成有罪。
+缺的那个事实在 inbox 自己的记录里。于是判据只能按"这一格靠什么区分"来排，不能按用例标题排：
+
+| 判据 | 钉的是什么 | 换个实现会怎样 |
+|---|---|---|
+| `ReportsTheLatestTurnThatEnteredAModelStep` | 走进过一步的回合**无条件**算交代（不看认领） | 把 `stepped` 那一支删掉，`max-tokens` 这种结束就没人认 |
+| `ReportsATurnThatClaimedItsInputAndThen…Failed / …Stopped` | 领过输入 + `error` / `aborted` 算交代 | 见第三节：这三条**互相兜底**，牙齿其实长在别处 |
+| `ReportsATurnWhoseClaimedInputAPreStepRejectionDiscarded` | `blocked` 也算——否决丢掉了领到的消息 | 把 `blocked` 排除，那份活永远没人认 |
+| `IgnoresAClaimItsOwnTurnEmptied` | `completed` **不算**——认领被改写过 | 把 `completed` 也算上，每个空操作都成了有罪 |
+| `IgnoresATurnStoppedFailedOrRejectedWithoutTakingAnyInput` | 没领过输入 = 没消耗活 | 认领那一位写松，这个回合就被冤枉 |
+| `ReportsWorkCancelledOutOfTheInboxAfterTheLastAccountingTurn` | 取消出队是"没有回合能交代"的那一半 | 只看回合，这份活彻底消失 |
+| `KeepsAReplacementPendingRatherThanCountingItAsDropped` | `canceled` + 留下替换 ≠ 丢下 | 不看 `inserted`，替换也记成丢弃 |
+| `LetsALaterAccountingTurnAbsorbAnEarlierDrop` | 交代回合**吸收**更早的丢弃 | 不重置，一次旧丢弃挂到天荒地老 |
+| `IgnoresAnEnqueueInsideATurnEvenWhenTheTurnThenFails`（**自有**） | 只插不删的拼接不是认领 | 见下文 |
+
+⚠️ **最后那条是本仓补的，因为上游那 11 条一条都判不到它。** 上游第一句就是
+`if (removedCount === undefined) break`，我把它删掉跑了一遍：**11 条全绿**——它们里面没有一条
+在**开着的回合内部**入队。差别是真的而且静默：一个监听器在回合中间往队列追加一条输入、那个回合随后被
+否决，没有这道守卫时那次入队被当成认领，于是这个回合成了"消耗过活的回合"，而它什么都没领（M1 专治这一条）。
+
+### 三、M3 红了，但不是我预判的那三条 —— 夹具互相抵消
+
+`foldConsumedWork` 最容易错的不是那七个分支，是**认领记给哪个回合**。变异 M3 把
+`claimed.Add(turn)` 改成 `claimed.Add(turn + 1)`，我预判第三节那三条"领了输入"的用例会红。
+
+实测：**那三条全绿**，红的是 `IgnoresATurnStoppedFailedOrRejectedWithoutTakingAnyInput` 与
+`CreditsAClaimWithNoOpenTurnToNoTurnAtAll`。
+
+原因是夹具自己把错误吸收了。`SteppedTurn(turn)` 的形状是"开回合 → 认领 → 一步 → 关回合"：
+- 回合 1 的认领被记成 **2**；
+- 回合 2 的认领被记成 **3**，但 `claimed` 里**还留着 1 号回合漏下来的 2**；
+- 于是"回合 2 领了输入然后失败"这条用例，`claimed.Remove(2)` 命中的是**上一回合漏下来的那个号**，
+  结论照样正确。
+
+这条发现的价值不在 `foldConsumedWork`，在**读用例的方式**：`it` 的标题写的是场景，判的是那个场景
+**与别的用例的差集**。三条"领了输入"的用例真正判的是"领过 + 某种结束 ⇒ 有交代"，**判不出"认领记给谁"**；
+"记给谁"由另外两条判——一条问"没领过算不算"，一条问"没有开着的回合算不算"。把这两条删掉，
+M3 就真的无处可红。
+
+这与 §171 的"两枪"同族但方向相反：那次是**一条 `it` 里的两个错各自都让同一条用例红**，这次是
+**一条用例的错误被另一条用例的夹具兜住**。两者都只有跑变异才看得见——按标题推覆盖，两次都会推错。
+
+⚠️ 顺带一条更硬的：**M6（`||` → `&&`）红了 8 条**。把"走进过一步"与"认领过且交代"改成"两者都要成立"
+之后，几乎所有用例都红——这说明这条判断不是一个窄分支，而是一条**合取**；也说明"红的面大"不等于
+"判据强"，它只说明这条路径被八条用例共用。
+
+### 四、`Task<T>` 与 `Task<object>` 不协变：三个分支缺一即炸
+
+`agentEvents` 的那条 `waterfall` 在本仓落地时撞上一个 TS 那边不存在的问题。监听器委托的返回类型是
+`object?`，于是：
+- 一个 `async` 监听器落地成 `Task<object>`；
+- 最内层行为是 `Task<PreStepDecision>`；
+- **两者不协变，互相转不过去。**
+
+第一次写的是单分支 `(Task<PreStepDecision>)value`，四条上游用例**全绿**——因为只有一个监听器时
+最外层就是最内层。真正把它炸出来的是我自己补的那条"通知排在被改写之后"的用例：它挂了两个监听器，
+内层是异步的，于是转型当场抛 `InvalidCastException`。
+
+修法是 `AgentEvents.SettleAsync<T>` 的三个分支（`Task<T>` / `Task<object>` / 同步值），
+**并且它是 `public` 的**：每个挂在中间的监听器（`model-selection` 的前步那条就是）都会遇到同一个问题，
+让每处各写一遍 `switch` 的结果是"第一个写的人漏掉一个分支，而那条路径平时不经过"。
+变异 M12 删掉 `Task<object>` 那一支，红的正好是"内层有异步监听器"或"请求瀑布"的两条——另两条仍然绿，
+因为它们那条路径上只有 `Task<T>`。**三种形状各自要有一条路径真的走过去。**
+
+### 五、上游那条"注入的主体赢"在本仓没有对应物 —— 改方向，不改判据
+
+`agent.spec.ts` 的第三条：载荷里混进一个 `agent` 字段，派发器注入的那个必须赢。它之所以需要判，
+是因为上游用 `{ ...payload, agent }` 的展开顺序来保证它。
+
+本仓的载荷由 `AgentEvents` 的**强类型方法自己造**（`EmitStatus` / `SerialTurnStoppingAsync` /
+`PreStepAsync` / `RequestAsync`），调用方**没有地方**塞一个 `agent` 进去。"盖不掉"于是变成了一句
+结构上就不成立的话——这不是"判据没牙齿"，是**这一支在本仓不可观测**（§177 M15 同族）。
+
+按第五节那条纪律处理：**改打方向，并把理由写进代码注释**。换成判同一件事的真需求——主体与派发键必须是
+同一个代理：两个代理各铸一个作用域、各挂一个监听器，对一个发通知，另一个不该听见，而听见的那一条
+看到的载荷主体必须是发的那一个（`DeliversEachAgentEventOnlyToListenersInsideItsOwnScope`，两侧都断，
+全局监听器作正对照）。M8（不过滤）与 M9（载体丢键）各自红这一条。
+
+### 六、判据里没有的那一格：那句话要能**落盘**
+
+`model-selection` 的通知是**耐久**的（写进会话日志、被模型读到）。上游那边"能产出"就等于"能落盘"：
+来源的 `kind` 只是 `MessageSourceMap` 上的一个键，编解码器认识整张表。本仓的桥是**逐个类型的 `switch`**，
+`MessageJson.EncodeSource` 认不出的来源类型直接抛 `NotSupportedException`（`C153` 那一族）。
+
+**这是一个只有走到底才发作的缺口**：十四条用例全绿、`dotnet build Dsh.slnx` 0 警告，
+然后第一次真的切模型、那句通知要落盘时当场抛。补法照 `C169` 的先例：
+`Dsh.Ai` 加 `ModelSelectionMessageSource`（封闭子类 + `Form`），再补三处
+——`MessageSources.FormOf`、`MessageJson.EncodeSource`、`MessageReader.ReadSource`。
+
+⚠️ **三处里读侧那一处更安静。** 少了它日志照旧往返，回来的是不透明来源：字节没丢，
+但"这是一条切模型通知"没了，任何 `is ModelSelectionMessageSource` 静默变假。
+所以补了一条**回环判据** `RoundTripsTheSwitchNoticeThroughTheSessionJsonBridge`（写出去 → 读回来 →
+类型/`Kind`/summary/正文四项都比），M23 / M24 各红这一条。
+
+（`Dsh.Session.Json.Tests` 不在这条通道里——那条回环判据有意住在 `Dsh.AgentLoop.Tests`：
+"这句话是耐久的"是**生产者**的性质，不是桥的性质。）
+
+### 七、24＋2 条变异：两组"必须分开打"
+
+**26 条全红 / 0 绿 / 0 编译失败**，两个通道（`Dsh.AgentLoop` 24 条、`Dsh.Session.Json` 2 条）。
+必须分开打的有两组：
+
+- **M4 / M5** 打的是同一行 `AccountsForClaim(…) => reason is not CompletedTurnEnd` 的两个方向
+  （"`completed` 算不算"与"`blocked` 算不算"）。任一侧写成恒真/恒假，另一侧的用例会一起变红——
+  合起来打就分不出是哪一半坏了。
+- **M8 / M9** 打的是路由的两半（"过不过滤"与"带不带键"）。M9（载体丢键）之后**未打标的监听器仍然全局收得到**，
+  只有"另一个 agent 的作用域不该听见"那半掉；M8（完全不过滤）两半一起掉。红在同一条用例上，**方向相反**。
+
+三条值得单独记的：
+
+- **M3 红了 2 条，但不是预判的三条**（第三节）；
+- **M6 红 8 条**：合取条件的典型形状，"红得多"不代表判据窄；
+- **M12 只红 2 条**（预判 3 条）：`Task<object>` 那一支只有"内层是异步监听器"或"请求瀑布"才走到（第四节）。
+
+### 八、报数与验收（第 56 次）
+
+`dotnet build Dsh.slnx` **0 警告 0 错误**（1 分 52 秒），然后分四批跑（1–14 / 15–28 / 29–35 / 36–41），
+**41 行**＝ **37** 个测试工程 ＋ 4 个 `Dsh.TestSupport*` 夹具 exe（`NO-SUMMARY`）。
+
+| | 通过 | 跳过 | 总计 |
+|---|---:|---:|---:|
+| 第 55 次（§178 收尾） | 4,969 | 5 | 4,974 |
+| **第 56 次（本片）** | **4,992** | **5** | **4,997** |
+
+逐工程与基线表比对，报「实测工程数 37 / 基线工程数 37，**唯一差异 `Dsh.AgentLoop.Tests` 38→61**，
+基线里有而实测没有：空」；表内逐行相加 4,969 ＋ 23 = 4,992 与实测逐位一致（4,992 ＋ 5 = 4,997）。
+
+⚠️ **这一轮没有撞上那个挂住的家族。** `Llm` 96 / `Session` 312 / `Loader` 78 / `Boot.Host` 31 /
+`Boot.Cmdline` 26 全部与表一致，最长的工程 8 秒（`AppBoot`）。跳过仍是 **5**（`AtomicWrite` 2 ＋
+`AppBoot` 2 ＋ `HomePaths` 1），全部环境相关。
+
+**规模**：`src/` **35** 工程 / **317** 个 `.cs` / **80,303** 行；`test/` **41** 工程 / **359** 个 `.cs` /
+**88,067** 行（行数已排除 `obj/` `bin/`）。相对 §178：`src` ＋4 文件 ＋937 行、`test` ＋4 文件 ＋935 行。
+
+**进度三个读数这一轮不动**（脊柱 **76.5 %** / B3 自身 **14.0 %** / 相对全仓 **6.9 %**）：`agent` 1,656 行只吃掉
+417 行，**整文件口径下不进分子**（§175 的规矩是"整份收完才进"，§177 那次就是这么守住 75.4 % 的）。
+B3 剩的 **9,605 行**也照旧——**保守记法**：没整份收完的文件不减账。
+
+**差异登记**：**287 条（accepted 260 / gap 17 / resolved 10）**，本片新增四条——`C250`（融合分发的强类型载荷）、
+`C251`（失败日志写成 `Error: 消息`）、`C252`（`ModelSelectionMessageSource` ＋桥的两支）、
+`C253`（`IAgent` 合成一个接口）；`C239` 同时收窄成"只剩循环那一片要收的窄缝"。
+
+### 九、下一步
+
+`packages/core/agent` 还剩 **B3.4e**：`AgentRegistry`（`index.ts` 691 行 / 9 条）＋
+`agent-initiator.spec.ts`（12 条，`AsyncLocalStorage` → `AsyncLocal<T>`）＋ `archive-admission.ts`
+（38 行 / 3 条）。合计 **24 个 `it`**，其中发起者那 12 条判的是"因果归属"（谁发起的这条异步链），
+与注册表的生命周期是两条线，可能还要再切一次。
+
+之后才是 `agent-loop/index.ts`（929 行，第一句就 `import` 渲染三件套，不能先做）。
+B3 剩下的：`tools`（5,782）、`agent`（1,656，本片吃掉 417）、`agent-default-model`（97）、
+`agent-loop` 本体 2,070。

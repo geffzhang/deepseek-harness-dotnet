@@ -1,16 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    代理循环（上游 `packages/core/agent-loop`）。**这一片收了 `inbox.ts`
-    与 `runtime-context.ts`**，`index.ts`、`tool-calls.ts`、`assistant-stream.ts`
-    与 `packages/core/agent` 的其余部分留到后面的切片。
+    代理循环（上游 `packages/core/agent-loop`）。**已收：`inbox.ts`、
+    `runtime-context.ts`（§174），以及 `packages/core/agent` 里不碰注册表的那三片
+    ——`dispatch.ts`、`model-selection.ts`、`consumed-work.ts`（§179，B3.4d）**。
+    注册表本体（`agent/index.ts` 的 `AgentRegistry`）、`archive-admission.ts`、
+    `runtime-types.ts` 里的其余事件、`agent-loop/index.ts`、`tool-calls.ts` 与
+    `assistant-stream.ts` 留到后面的切片。
 
     **为什么先落这里、而不是先落 `packages/core/agent`。** `inbox.ts` 是
     `agent-loop` 里唯一不依赖循环本体的文件：它只读一个投影单元、往会话日志追加
     事件、发三条通知。而 `inbox` 的契约类型（`InboxTarget` / `InboxState`）上游放在
     `dsh-agent`，本仓按 `04-layers-and-seams.md` 的 L5 归并成这一个工程（那一格写的就是
     `Dsh.AgentLoop` ↔ `packages/core/{agent,agent-loop}`）。**新建第二个工程去装四个类型
-    不是分层，是把上游的目录结构照搬**。`runtime-context.ts` 同理由此归位。
+    不是分层，是把上游的目录结构照搬**。`runtime-context.ts` 同理由此归位，
+    B3.4d 那三片同理：它们都不碰 `AgentRegistry`，判据却全部立得起来。
 
     依赖：会话（日志与 `Session`）、投影注册表（读状态）、`Dsh.Session.Json`
     （消息 ↔ JSON 树的桥，投影状态必须过它）、以及 `Dsh.Cordis`。
@@ -18,6 +22,12 @@
     构造函数要 `ctx.on('session/event')` 才能跟着权威事件走。`inbox.ts` 自己不认识
     `Context`（通知只经 `IAgentEventDispatch` 出去），所以这一条引用**不属于 inbox**——
     两片各自的依赖面在 `05-roadmap.md` §174 里分开写着。
+
+    **B3.4d 又带进来两条引用，各有各的理由。** `Dsh.Scope`：上游的"代理主体事件按作用域
+    路由"靠 `scopeTarget(agent, agent)` 造载体，本仓对应 `ScopedCarrier`。
+    `Dsh.SystemPrompt`：`model-selection` 要读写装配结果的变量通道与 `AssembleContext`
+    （上游那两条 `import type` 就是这条边）。两条都不是"顺手加的"——
+    没有作用域载体，"作用域里的监听器只收自己那份事件"根本无从表达。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.AgentLoop</RootNamespace>
@@ -29,9 +39,11 @@
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
     <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Scope\Dsh.Scope.csproj" />
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
     <ProjectReference Include="..\Dsh.Session.Json\Dsh.Session.Json.csproj" />
     <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
+    <ProjectReference Include="..\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
   </ItemGroup>
 
   <ItemGroup>

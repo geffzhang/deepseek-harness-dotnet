@@ -256,6 +256,11 @@ internal static class MessageReader
             // 混进 MessageSourceMap）。它的字段面就是 `form` + 该 form 要的字段，没有别的。
             RuntimeContextMessageSource.KindValue => new RuntimeContextMessageSource { Form = form },
 
+            // 同上：核心自己产出的 kind，字段面就是 `form` + 该 form 要的字段。
+            // 少了这一支它会被读成不透明来源——字节还在，但"这是一条切模型通知"就没了，
+            // 而读侧的 `is ModelSelectionMessageSource` 会静默变成假。
+            ModelSelectionMessageSource.KindValue => new ModelSelectionMessageSource { Form = form },
+
             // **本仓自己会产出的形状**（v4 的 `plugin:<name>`）：剥前缀造子类，不是"外来 kind"。
             _ when kind.StartsWith(PluginMessageSource.KindPrefix, StringComparison.Ordinal) =>
                 new PluginMessageSource(kind[PluginMessageSource.KindPrefix.Length..]) { Form = form },

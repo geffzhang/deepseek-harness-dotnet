@@ -213,6 +213,31 @@ public sealed record RuntimeContextMessageSource : MessageSource
     public MessageSourceForm? Form { get; init; }
 }
 
+/// <summary>代理侧模型选择写出的通知来源（上游 <c>model-selection</c>）。</summary>
+/// <remarks>
+/// <para>
+/// <b>又一个"核心自己产出的 kind"。</b> 上游 <c>agent/model-selection.ts</c> 用
+/// <c>declare module</c> 把它混进 <c>MessageSourceMap</c>，与 <c>runtime-context</c> 同一手法；
+/// 本仓没有跨程序集的类型合并，于是同样落成一个封闭子类（`C169` 的邻居，`C252`）。
+/// </para>
+/// <para>
+/// <b>它必须能声明 <c>form: 'notice'</c>。</b> 那句话要写进日志、并且不展开就能读懂，
+/// 于是它的 <c>form</c> 是 <see cref="NoticeMessageSourceForm"/>（带那句 summary）。
+/// 没有这个子类，切模型那句通知会退化成不透明来源，读者能看见文本、看不见"这是一条通知"。
+/// </para>
+/// </remarks>
+public sealed record ModelSelectionMessageSource : MessageSource
+{
+    /// <summary>线上的判别字段值。</summary>
+    public const string KindValue = "model-selection";
+
+    /// <inheritdoc />
+    public override string Kind => KindValue;
+
+    /// <summary>声明的内容类别；不声明也合法（上游 <c>form?: never</c> 那一支）。</summary>
+    public MessageSourceForm? Form { get; init; }
+}
+
 /// <summary>本仓**不建模**的来源：保留原始 JSON 文本，只读不再解读。</summary>
 /// <param name="SourceKind">线上的判别字段值。</param>
 /// <param name="RawJson">这个来源对象的原始 JSON 文本（含 <c>kind</c> 本身）。</param>
@@ -627,6 +652,7 @@ public static class MessageSources
         {
             PluginMessageSource plugin => plugin.Form,
             RuntimeContextMessageSource runtime => runtime.Form,
+            ModelSelectionMessageSource selection => selection.Form,
             OpaqueMessageSource opaque => opaque.Form,
             _ => null,
         };
