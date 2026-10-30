@@ -7,10 +7,10 @@ using Dsh.Scope;
 /// <summary>代理作主体的事件名（上游 <c>Events</c> 里那几条的生命周期与钩子）。</summary>
 /// <remarks>
 /// <para>
-/// <b>这里只写这一片真的会发的那几条。</b> 上游一共十一条代理主体事件；本仓现在落地的是
-/// <c>agent/status</c>、<c>agent/turn-stopping</c>、<c>agent/pre-step</c> 与 <c>agent/request</c>
-/// ——前两条这一片就有判据（分发器自己的两条用例），后两条是模型选择要挂的三个监听器里的两个。
-/// 把剩下七条也写成常量，等于给不存在监听器的事件名留一个"已经接好了"的假象。
+/// <b>这里只写真的会发的那几条。</b> 上游一共十一条代理主体事件；本仓现在落地六条：
+/// 注册表发的 <c>agent/created</c>／<c>agent/disposed</c>，驱动器发的 <c>agent/status</c>、
+/// <c>agent/turn-stopping</c>、<c>agent/pre-step</c> 与 <c>agent/request</c>。
+/// 把剩下五条也写成常量，等于给不存在监听器的事件名留一个"已经接好了"的假象。
 /// </para>
 /// <para>
 /// <c>agent/inbox/*</c> 那三条不在这里：它们在 <see cref="AgentInboxEvents"/>，走的是
@@ -19,6 +19,12 @@ using Dsh.Scope;
 /// </remarks>
 public static class AgentEventNames
 {
+    /// <summary>注册表登记完成、开始公告的那一对中的前一半。</summary>
+    public const string Created = "agent/created";
+
+    /// <summary>代理从注册表里被摘掉（成对的后一半）。</summary>
+    public const string Disposed = "agent/disposed";
+
     /// <summary>代理状态变了。</summary>
     public const string Status = "agent/status";
 
@@ -52,6 +58,30 @@ public sealed record AgentStatusPayload : AgentEventPayload
     /// <summary>刚进入的那个状态（迁移的终点，不是起点）。</summary>
     public required AgentStatus Status { get; init; }
 }
+
+/// <summary>创建公告的载荷（<c>agent/created</c>，串行分发、监听器抛错会让创建失败）。</summary>
+/// <remarks>
+/// <b>它和下面那条不走 <see cref="AgentEvents"/>。</b> 那两条是<b>注册表</b>发的生命周期边，
+/// 由 <see cref="AgentRegistry"/> 自己按作用域载体分发；<see cref="AgentEvents"/> 是"代理主体 +
+/// 派发键"的融合分发器，专供驱动器发它自己那些钩子。两者的路由规则一样、分发模式不一样
+/// （这里是 <c>serial</c>，失败会让创建回滚），所以没有合成一处。
+/// </remarks>
+public sealed record AgentCreatedPayload : AgentEventPayload
+{
+    /// <summary>这次创建属于哪一种会话起点。</summary>
+    public required SessionStartSource Source { get; init; }
+
+    /// <summary>工厂初始化期的取消信号；没有就是 <see langword="null"/>。</summary>
+    /// <remarks>
+    /// 上游在载荷里<b>省略这个键</b>而不写 <c>undefined</c>（<c>...signal === undefined ? {} : { signal }</c>），
+    /// 靠"C# 里可空属性恒在"表达不出"键缺席"。这条不可观测——载荷不进日志、不过线，
+    /// 而且上游这 12 条判据里一次都没传过 signal。
+    /// </remarks>
+    public CancellationToken? Signal { get; init; }
+}
+
+/// <summary>销毁公告的载荷（<c>agent/disposed</c>，逐条隔离失败、不否决）。</summary>
+public sealed record AgentDisposedPayload : AgentEventPayload;
 
 /// <summary>回合收尾通知的载荷。</summary>
 public sealed record AgentTurnStoppingPayload : AgentEventPayload

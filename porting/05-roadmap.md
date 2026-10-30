@@ -17650,3 +17650,154 @@ B3 剩下的：`tools`（5,782）、`agent`（1,656，已吃掉 455）、`agent-
 
 之后才是 `agent-loop/index.ts`（929 行，第一句就 `import` 渲染三件套）。
 B3 剩下的：`tools`（5,782）、`agent`（1,656）、`agent-default-model`（97）、`agent-loop` 本体 2,070。
+
+## §182 B3.4f 第二片：`agent` 的注册表本体（14 条）——一条"判据没有牙齿"的实测，和一次全红都落在预判处的变异
+
+### 一、这一片收什么
+
+上游 `packages/core/agent/tests/agent.spec.ts` 剩下的 **14 个 `it`**：`describe('AgentRegistry')` **9** ＋
+`describe('AgentRegistry factory seam')` **4** ＋ `describe('explicit cancellation contract')` **1**（纯类型断言）。
+被测的源与 §181 是**同一份文件的另外半边**（`src/index.ts`，691 行）。
+
+| 文件 | 变化 |
+|---|---|
+| `src/Dsh.AgentLoop/AgentRegistry.cs` | 354 → **740 行**（＋386：条目表、工厂槽、`AgentEntry`） |
+| `src/Dsh.AgentLoop/AgentFactory.cs` | **新**，114 行（`SessionStartSource` / 两组选项 / `AgentHandle` / `AgentFactory`） |
+| `src/Dsh.AgentLoop/AgentEvents.cs` | ＋38 行（两条事件名 ＋ 两个载荷） |
+| `test/Dsh.AgentLoop.Tests/AgentRegistryTests.cs` | **新**，700 行 / **14 条** |
+
+`Dsh.AgentLoop.Tests` **78 → 92**。"判据先立"的切法到这里收尾：发起者那 12 条不需要条目表，
+条目表这 14 条不需要发起者状态，两半只共享一个"谁在跑"的查询。
+
+### 二、条目表：四个"写反也不报错"的顺序契约
+
+- **标记写在分发之前。** `announced` 与 `announcing` 在 `announce` 一开始就置真。于是
+  ① 创建监听器里重入 `announce` 当场拒（`already announced`）；
+  ② 一条**只交付了一半**的创建仍然被成对的 `agent/disposed` 配平（`M2` / `M5`）。
+  把标记挪到分发之后，①会被 `announcing` 兜住、②会被"根本没交付"的假设吃掉——
+  两道闸门互为兜底，所以**只打其中一条会绿**（与 §181 M11 同型，本片没有重复造这一枪）。
+- **撤下推迟到分发收尾。** 分发期间要求撤下只置 `DetachRequested`，真正的删除与销毁在
+  `finally` 里做。写反的症状不是报错，是"下一个创建监听器看不见这个代理"（`M3` / `M4` 各红 1 条）。
+- **未公告的插入不发销毁。** 那是一条不可能的边：没有外部观察者见过它（`M2` 红 1 条）。
+- **回滚必须自己写。** `Effect.Deferred` 在失败时**不回滚**——它连清理条目都还没产出来。
+  于是 `RegisterCoreAsync` 里必须有 `try { await Announce } catch { detach(); throw; }`，
+  少了它就是"表里留着一个创建失败的代理，而且声明出去的那条边没有配对"（`M6` 红 2 条）。
+
+### 三、三处换判法（不是"判不了就跳过"）
+
+| 上游用例 | 它真正判的 | 本仓改判成 | 为什么不可观测 |
+|---|---|---|---|
+| `contributes Agent lookup and scoped Context providers while Typert is live` | 两条 typert 查找器（`agent` 的 lookup ＋ context host）随注册表活、随条目撤 | 同一条活条目查询的**三个相位**：有条目 → 撤下 → owner 卸载，两次查找同时变空 | 本仓没有 typert 协议（`C081` / `C119` 同一族的**第二处**，那次缺的是 `session` 查找器），两个查找器连对象都不存在 |
+| `canonicalizes an already traced Service before tracing it for the caller` | 折回 `symbols.original`，不叠两层代理 | 登记的就是**那一个实例**、调到的只可能是它、撤下之后槽是真空的 | 没有 tracker／proxy 层（`C260`），"折回"这件事写不出来 |
+| `exposes the closed typed cancellation cause at the Agent seam` | 编译期 `Parameters<Agent['cancel']>[0]` 等于那个封闭联合 | `IAgent.Cancel` 的**元数据**：两个参数、第一个是 `AgentCancelCause`、第二个可选 | 编译期类型相等在 C# 没有运行期载体；会悄悄退步的只有"参数被放宽"与"插了第三个位置参数"两处（`M19`） |
+
+⚠️ **第一条的牙齿在"三个相位"上，不在"两条查找"上。** 本仓只有一张 `_store`，判不出
+"有没有第二个真源"——那句写进代码注释，不当判据用（与 §181 记 `C245` 那类"恒真"条目同一处置）。
+
+**另外补了两处上游只在注释里写的事**：①"未公告的插入不发销毁"（上游那行是 `v8 ignore next`，
+由第 8 条的替代者钉住）；②`register` / `setFactory` 的 effect 归属（`C261`）——上游靠 cordis 的
+`this.ctx` 重绑，本仓显式收 `caller`，而**取错这一格不报错**，所以必须有一条真插件 fiber 的用例。
+
+### 四、19 条变异：18 红 / 1 绿（绿的是诊断，而它说明一件事）
+
+| M | 打的是什么 | 结果 | 说明 |
+|---|---|---|---|
+| M1 | 过期撤下按 id 删 | **绿** | 见下：那条路走不到 |
+| M2 | 未公告也发销毁 | 红 1 | 第 8 条的生命周期列表 |
+| M3 | 分发期间不推迟撤下 | 红 1 | 只有第 9 条判推迟 |
+| M4 | 不写 `Announcing` 标记 | 红 1 | 同上（重入 announce 那条另有 `announced` 兜底） |
+| M5 | 撤下不发销毁边 | 红 **5** | 四条生命周期判据 ＋ 第 9 条（它也断言 `disposed`） |
+| M6 | 创建失败不回滚 | 红 2 | 部分交付 ＋ 异步拒绝 |
+| M7 | 重复 id 不拒 | 红 1 | |
+| M8 | 不校验代理/会话身份 | 红 1 | |
+| M9 | `roots()` 反过来取 | 红 2 | `Roots()` 在两条用例里被读 |
+| M10 | `isOwnedBy` 不看 owner | 红 1 | |
+| M11 | 创建公告发完就走 | 红 2 | 另有一条**没红**，见下 |
+| M12 | 工厂槽销毁时不清空 | 红 2 | HMR ＋"槽里没有幽灵" |
+| M13 | 第二个工厂不拒 | 红 1 | |
+| M14 | `announce` 不校验是不是那一个 | 红 1 | |
+| M15 | `register` 忽略调用方上下文 | 红 1 | `C261` 的第一条判据 |
+| M16 | `setFactory` 忽略调用方上下文 | 红 1 | `C261` 的第二条判据 |
+| M17 | `threw` 写成 `rejected` | 红 1 | 两句话的区分只有一条用例在判 |
+| M18 | 销毁失败不再逐条隔离 | 红 1 | |
+| M19 | 取消契约多一个位置参数 | 红 1 | **必须同时改接口与唯一的实现者**，只改一边是 BUILD-FAILED |
+
+五个值得单独记的：
+
+- **M1 绿是本片最有价值的一条实测。** 上游那条用例的名字叫
+  `stale/idempotent detach cannot remove a replacement`，做法是"撤下第一条 → 插进替代者 →
+  **再撤一次第一条**"。可那个撤下闭包是**单发**的（`entered` 翻成假就再进不去），
+  第三次调用**到不了** `DetachEntered` ⇒ 把条目身份判定换成"按 id 删"，全套 14 条**照样全绿**。
+  上游自己也把那行标成 `v8 ignore next`（注释："`enter()` 在单发能力还活着时会拒掉替代者"）。
+  结论：**那半句名字没有判据在管它**，它是防御性护栏。已在用例的 remarks 里改写成
+  "这条判据真正的牙齿在①~④"，并把这个变异永久登记为**诊断变异（预期绿）**。
+  ——这不是"判据写弱了"，是**上游那条用例本身就判不到它自己名字里的那半件事**。
+- **M11 少红一条，是"预判错在红在哪"**（与 §181 M8 同类）。我以为"发完就走"会让
+  `RollsBackTheEntryAndPairs…` 也红，实际没有：那个监听器是**同步抛**，
+  `Emit` 里照样把异常抛出来，回滚与配对照旧发生。真正只靠"逐个等待"才成立的是
+  ①第二个监听器排在第一个收尾之后（`AwaitsEachCreationListener…`）②**返回失败任务的**创建被拒
+  （`RollsBackAnAsynchronous…`）。**预判清单写宽了，实现是对的**。
+- **三条 extra 不是红错了地方。** M5 多红第 9 条（它也断言 `disposed`）、M9 多红第 2 条
+  （它两次读 `Roots()`）、M12 多红"槽里没有幽灵"（撤下后再登记本该成）——三条都真的在判那一格，
+  所以记作"预期清单漏写"，不记作误伤。
+- **M19 必须一次改两个文件。** `IAgent.Cancel` 加一个位置参数，`TestAgent` 那个唯一实现者就得跟；
+  只改接口是 **BUILD-FAILED**（而 BUILD-FAILED 什么都不能说明）。脚本因此把快照扩到
+  `AgentStubs.cs`——这是本片第一处与 §181 模板的结构性差别。
+- **第一轮基线被脚本自己判成红。** 直接跑测试 exe 打的汇总行是**英文**
+  （`Total: 92, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0`），只有 `dotnet test` 才打中文那句；
+  `summary()` 第一版只认中文 ⇒ 绿的基线被读成 `BASELINE IS RED -- aborting`，
+  而紧跟着打印的那行明明写着 `Failed: 0`。**"红了"与"判住了"之间还隔着一层"判据读的东西对不对"**。
+
+### 五、四条差异
+
+- **`C258` 创建/恢复选项只到"身份 ＋ 运行时父"两格**（**gap**）。上游还有 `meta` /
+  `inheritedEventCount` / `seed` / `agentOptions` / `signal` / `setup`，全是工厂那一侧的组装输入，
+  注册表这 14 条一条都不碰——等 `agent-loop` 那片真要用时再补，那时每格有自己的判据。
+- **`C259` `register` / `setFactory` 返回 `IEffectHandle` 而不是清理函数本体**（accepted）。
+  代价要写清：上游 `await ctx.agents.register(x)` 是**被拒的 Promise**，本仓是 `handle.Settled` **故障**
+  ——不 await 它的人看不到创建失败，而 `EffectHandle.DisposeCoreAsync` 还会把那个故障吞掉（只负责收尸）。
+- **`C260` 工厂接缝没有 traced proxy 可折回**（accepted）。`symbols.original` / `getTraceable` /
+  `Reflect.apply` 三件都没有对应物，判据换成"登记的就是那一个实例、槽里没有幽灵"。
+- **`C261` `register` / `setFactory` 多收调用方上下文**（accepted）。与 `C247` 同族、同代价：
+  默认值把"忘了传 `caller`"变成静默错误。两条判据都走真插件 fiber（`M15` / `M16` 各自红）。
+
+### 六、报数与验收（第 59 次）
+
+`dotnet build Dsh.slnx` **0 警告 0 错误**（1 分 39 秒），分四批跑（1–10 / 11–20 / 21–30 / 31–41），
+**41 行** ＝ **37** 个测试工程 ＋ 4 个 `Dsh.TestSupport*` 夹具 exe（`NO-SUMMARY`）。
+
+| | 通过 | 跳过 | 总计 |
+|---|---:|---:|---:|
+| 第 58 次（§181 收尾） | 5,009 | 5 | 5,014 |
+| **第 59 次（本片）** | **5,023** | **5** | **5,028** |
+
+**逐工程与基线表逐位比对，只有一格动**：`Dsh.AgentLoop.Tests` 78 → **92**（＋14），
+其余 36 个工程与第 58 次**逐位一致**（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**、
+`Loader` **78 / 0**、`Llm` **96 / 0**、`Session` **312 / 0**、`SystemPrompt` **103 / 0**、`Projection` **39 / 0**），
+`5,009 ＋ 14 = 5,023`。基线表**逐行相加 = 5,023 / 5**，与实测合计**逐位相等**（这一次两处都验了）。
+⚠️ **这一轮没有撞上那个挂住的家族**（最慢 `Dsh.Boot.AppBoot.Tests` 16 秒、第二慢 `AtomicWrite` / `Cli` /
+`Session.Persistence.Jsonl` 各 10 秒），但**上一轮刚被它咬过**——逐工程比条数这一步不能省。
+
+**规模**：`src/` **35** 工程 / **321** 个 `.cs` / **81,393** 行；`test/` **41** 工程 / **362** 个 `.cs` /
+**89,445** 行（行数已排除 `obj/` `bin/`）。相对 §181：`src` ＋1 文件 ＋530 行、`test` ＋1 文件 ＋706 行。
+
+**差异登记**：**295 条（accepted 266 / gap 19 / resolved 10）**，本片新增 `C258`（gap）与 `C259`–`C261`（accepted）。
+
+**进度**：`agent` 这个包 1,656 行，本片把 `index.ts`（691 行）**整份收完**（注册表两半都落地）。
+⚠️ **三个读数按既有记法仍不动**（脊柱 **76.5 %** / B3 自身 **14.0 %** / 相对全仓 **6.9 %**）：
+那份记法是"整文件口径"，而 `agent` 还有三个纯声明文件没进分子（`runtime-types.ts` 395 / `types.ts` 104 /
+`projection.ts` 11 = **510 行**）。**若改按"已收完的文件"计**，`agent` 已收 38 ＋ 109 ＋ 176 ＋ 132 ＋ 691 = **1,146 行**，
+读数会变成脊柱 **77.7 %**（45,391 / 58,405）、B3 自身 **20.2 %**（2,261 / 11,175）、相对全仓 **7.0 %**
+——**两套数都写出来，因为换口径不叫"进度涨了"**（§175 的同一条教训）。B3 剩 **8,914 行**
+（`tools` 5,782 ＋ `agent-loop` 本体 2,070 ＋ `agent` 510 ＋ `agent-default-model` 97 ＋ 455 的四小片按保守记法不动）。
+
+### 七、下一步
+
+`packages/core/agent` 只剩 **510 行 / 三个纯声明文件**：`runtime-types.ts`（395）、`types.ts`（104）、
+`projection.ts`（11）。它们没有自己的 spec，落点跟着**消费者**走：`runtime-types` 里的驱动器输入要等
+`agent-loop/index.ts` 那一片，`types.ts` 已经随 `IAgent` 收进来了（`C253`）。
+所以下一片直接进 **`packages/core/agent-loop/src/index.ts`（929 行）**——第一句就 `import` 渲染三件套，
+要先把 `system-prompt` / `model-selection` / `inbox` 的接缝在同一个上下文里串起来，
+**这是 B3 里第一条"跨包装配"的路径**，不是单文件。
+
+B3 剩下的：`tools`（5,782）、`agent-loop` 本体 2,070、`agent` 510、`agent-default-model`（97）。

@@ -1,16 +1,19 @@
 namespace Dsh.AgentLoop;
 
 using Dsh.Cordis;
+using Dsh.Scope;
+using Dsh.Session;
 
 /// <summary>
 /// <c>agents</c> 服务：活代理表 ＋ 一条<b>进程内的因果归属链</b>。
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>本文件只有发起者作用域那一半（<c>B3.4f</c> 第一片）。</b>注册表本体（<c>enter</c> /
-/// <c>announce</c> / <c>detach</c> / 工厂接缝）在上游同一个类里，但那 14 条判据一条都不需要
-/// 发起者状态，而发起者这 12 条一条都不需要条目表——两半只共享一个"谁在跑"的查询。
-/// 按 §179/§180 的切法先立判据，条目表随后补进同一个类。
+/// <b>判据分两片立（按"能不能先立住"，不按行数）。</b><c>B3.4f</c> 第一片只做发起者作用域那一半
+/// （上游 <c>agent-initiator.spec.ts</c> 的 12 条），第二片补上条目表（<c>enter</c> /
+/// <c>announce</c> / <c>detach</c> / 工厂接缝，上游 <c>agent.spec.ts</c> 的 14 条）。
+/// 两半只共享一个"谁在跑"的查询：发起者那 12 条一条都不需要条目表，条目表这 14 条
+/// 一条都不需要发起者状态。
 /// </para>
 /// <para>
 /// <b>因果归属只是"同一个进程里谁发起的"，不是活性证明，也不是授权。</b>
@@ -56,6 +59,9 @@ public sealed class AgentRegistry
     /// </remarks>
     public const string DisposedInitiatorMessage = "agent initiator scope is disposed";
 
+    /// <summary>没有登记工厂时的拒绝文案（上游 <c>NO_FACTORY_MESSAGE</c>）。</summary>
+    public const string NoFactoryMessage = "no agent factory registered (load an agent-loop plugin)";
+
     /// <summary>作为 cordis 插件加载：造一个注册表并注册成 <c>agents</c> 服务。</summary>
     public static readonly Plugin Plugin =
         new(static (ctx, _) =>
@@ -65,6 +71,17 @@ public sealed class AgentRegistry
         }, ServiceName);
 
     private readonly Context _ctx;
+
+    /// <summary>活条目表，<b>键序就是登记顺序</b>（<see cref="List"/> 与 <see cref="Roots"/> 由此取序）。</summary>
+    /// <remarks>
+    /// <b>用有序字典不是为了好看。</b> 上游是 <c>Map</c>，而 <c>list()</c>／<c>roots()</c> 的返回顺序
+    /// 是它们的契约（判据直接按数组比）。换成普通 <see cref="Dictionary{TKey,TValue}"/> 在
+    /// 元素少时**恰好**也能按插入序枚举，于是"顺序错了"这件事在小夹具上测不出来——
+    /// 那正是 §173 记过的那个坑（`List.Sort` 在 ≤16 条时恰好稳定）。
+    /// </remarks>
+    private readonly OrderedDictionary<SessionId, AgentEntry> _store = [];
+
+    private AgentFactory? _factory;
 
     /// <summary>当前的发起者。没有边界或边界显式清空时都是 <see langword="null"/>。</summary>
     /// <remarks>
@@ -324,6 +341,375 @@ public sealed class AgentRegistry
         }
 
         drain?.TrySetResult();
+    }
+
+    // ── 注册表 ──────────────────────────────────────────────────────────────
+
+    /// <summary>登记一个已经在跑的代理（来源 <see cref="SessionStartSource.Startup"/>）。</summary>
+    /// <param name="agent">已经构造好的代理。</param>
+    /// <param name="caller">调用方上下文：条目跟着它的 fiber 一起撤下；省略时用注册表自己的（<c>C261</c>）。</param>
+    /// <returns>这次登记的 effect 句柄：等 <see cref="IEffectHandle.Settled"/> 拿到公告结果，销毁它撤下条目。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>条目先立住、公告后走完。</b> 上游写的是 <c>ctx.effect(async function*(){ yield enter(…); await announce(…) })</c>：
+    /// 生成器第一次 <c>yield</c> 时条目已经可见，而 effect 体要等公告结束才返回。
+    /// 本仓的 <see cref="Effect.Deferred"/> 是同一个形状（"异步产出一个清理条目"），
+    /// 但**失败时不回滚**——它连清理条目都还没产出来。所以回滚必须自己写在
+    /// <see cref="RegisterCoreAsync"/> 里：公告抛了就 <c>detach()</c> 再原样重抛，
+    /// 于是"部分交付的创建"被成对的 <c>agent/disposed</c> 配平（下游那条真缺口正是这里）。
+    /// </para>
+    /// <para>
+    /// <b>effect 归<b>访问 <c>agents</c> 的那个上下文</b>的 fiber（<c>C261</c>）。</b>
+    /// 上游 <c>this.ctx</c> 按访问上下文重绑，于是 <c>agent.ctx.agents.register(agent)</c> 的条目
+    /// 跟着那个作用域卸载；本仓没有这层重绑，只能显式收 <paramref name="caller"/>。
+    /// 取错这一格<b>不报错</b>：登记还在，只是从"跟着插件卸载"变成"跟着服务活着"——
+    /// 症状是 HMR 之后一个本该消失的代理还留在表里（与 <c>C247</c> 同一族，默认值是它的代价）。
+    /// </para>
+    /// </remarks>
+    public IEffectHandle Register(IAgent agent, Context? caller = null)
+    {
+        ArgumentNullException.ThrowIfNull(agent);
+        return (caller ?? _ctx).Effect(
+            () => new Effect.Deferred(RegisterCoreAsync(agent)),
+            "agents.register()");
+    }
+
+    private async Task<DisposableFn> RegisterCoreAsync(IAgent agent)
+    {
+        var detach = Enter(agent, owner: null);
+        try
+        {
+            await AnnounceAsync(agent, SessionStartSource.Startup).ConfigureAwait(false);
+        }
+        catch
+        {
+            detach();
+            throw;
+        }
+
+        return () =>
+        {
+            detach();
+            return ValueTask.CompletedTask;
+        };
+    }
+
+    /// <summary>把一个已经构造好的代理插进表里，<b>不公告</b>。</summary>
+    /// <param name="agent">准备好的、还没公开的代理。</param>
+    /// <param name="owner">显式给的运行时拥有者；<see langword="null"/> 表示顶层根代理。</param>
+    /// <returns>幂等的撤下动作：删掉这一条并（若已公告）发 <c>agent/disposed</c>。</returns>
+    /// <exception cref="InvalidOperationException">
+    /// 代理 id 与会话 id 不一致，或这个 id 已经有活条目。
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// <b>这是"有序生命周期"的原语，普通调用方用 <see cref="Register"/>。</b> 异步工厂先在不公开的
+    /// 状态下把 setup 做完，再把这个撤下动作塞进它预先装好的复合收尾里，最后才
+    /// <see cref="AnnounceAsync"/>——这样观察者永远看不到半个世界。
+    /// </para>
+    /// <para>
+    /// <b>"id 已存在"是唯一的碰撞边界。</b> 上游把这句话写在注释里：并发的 create/resume
+    /// 可以都准备到一半，但只有一个能发布。查表与写入之间没有 await，所以这条在这一层是原子的。
+    /// </para>
+    /// </remarks>
+    public Action Enter(IAgent agent, IAgent? owner)
+    {
+        ArgumentNullException.ThrowIfNull(agent);
+
+        var id = agent.Id;
+        var sessionId = agent.Session.Id;
+        if (!id.Equals(sessionId))
+        {
+            throw new InvalidOperationException(
+                $"agent id \"{id}\" does not match session id \"{sessionId}\"");
+        }
+
+        var carrier = AgentEvents.Carrier(agent);
+        if (_store.ContainsKey(id))
+        {
+            throw new InvalidOperationException($"agent \"{id}\" is already registered");
+        }
+
+        var entry = new AgentEntry(id, agent, owner, carrier);
+        _store[id] = entry;
+
+        var entered = true;
+        return () =>
+        {
+            if (!entered)
+            {
+                return;
+            }
+
+            entered = false;
+
+            // **创建分发里的每一次回调都必须看见同一条活条目，而且销毁必须排在创建之后。**
+            // 一个监听器可能拿着这个"高级撤下能力"，所以把顺序做成结构性的：
+            // 可见性与成对的销毁都推迟到 announce 的串行分发收尾。
+            if (entry.Announcing)
+            {
+                entry.DetachRequested = true;
+                return;
+            }
+
+            DetachEntered(entry);
+        };
+    }
+
+    /// <summary>公告一个先经 <see cref="Enter"/> 插进来的代理。</summary>
+    /// <param name="agent">要公告的活代理。</param>
+    /// <param name="source">会话起点。</param>
+    /// <param name="signal">可选的工厂初始化取消信号，原样交给监听器。</param>
+    /// <returns>串行创建监听器全部走完；任一监听器失败则抛出。</returns>
+    /// <exception cref="InvalidOperationException">
+    /// 这个代理不是本表里的**那一个**活条目，或它的创建公告已经开过（含监听器里的重入）。
+    /// </exception>
+    /// <remarks>
+    /// <b>标记写在分发之前。</b> 这样监听器没法递归造出第二条生命周期边；
+    /// 而"撤下"仍然能配平一条**只交付了一半**的边——因为 <c>announced</c> 已经为真。
+    /// </remarks>
+    public async Task AnnounceAsync(IAgent agent, SessionStartSource source, CancellationToken? signal = null)
+    {
+        ArgumentNullException.ThrowIfNull(agent);
+
+        if (!_store.TryGetValue(agent.Id, out var entry) || !ReferenceEquals(entry.Agent, agent))
+        {
+            throw new InvalidOperationException($"agent \"{agent.Id}\" is not live in this registry");
+        }
+
+        if (entry.Announced || entry.Announcing)
+        {
+            throw new InvalidOperationException($"agent \"{entry.Id}\" was already announced");
+        }
+
+        entry.Announcing = true;
+        entry.Announced = true;
+
+        try
+        {
+            await _ctx
+                .Filtered(entry.Carrier.Admits)
+                .SerialAsync(
+                    AgentEventNames.Created,
+                    new AgentCreatedPayload
+                    {
+                        Agent = entry.Agent,
+                        Source = source,
+                        Signal = signal,
+                    })
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            entry.Announcing = false;
+            if (entry.DetachRequested)
+            {
+                DetachEntered(entry);
+            }
+        }
+    }
+
+    /// <summary>查一个活代理。</summary>
+    /// <param name="id">共用的代理／会话 id。</param>
+    /// <returns>代理；没有活条目时为 <see langword="null"/>。</returns>
+    public IAgent? Get(SessionId id) => _store.TryGetValue(id, out var entry) ? entry.Agent : null;
+
+    /// <summary>这个活代理是不是通过<b>那一个</b>父代理的作用域创建的。</summary>
+    /// <param name="id">候选子代理的 id。</param>
+    /// <param name="owner">期望的运行时创建者。</param>
+    /// <returns>只有"那一条子条目仍然活着、且它的拥有者就是它"时为真。</returns>
+    /// <remarks>
+    /// <b>运行时所有权与持久化的会话谱系无关。</b> 一个恢复出来的分叉可能仍然是根；
+    /// 而"无关的提供方复用了同一个 id"时，这条也仍然不含糊——因为比的是条目上记的那一个对象。
+    /// </remarks>
+    public bool IsOwnedBy(SessionId id, IAgent owner) =>
+        _store.TryGetValue(id, out var entry) && ReferenceEquals(entry.Owner, owner);
+
+    /// <summary>所有活代理，按登记顺序。</summary>
+    /// <returns>新数组；改它不影响注册表。</returns>
+    public IReadOnlyList<IAgent> List() => [.. _store.Values.Select(static entry => entry.Agent)];
+
+    /// <summary>所有顶层活代理，按登记顺序。</summary>
+    /// <returns>新数组；改它不影响注册表。</returns>
+    /// <remarks>
+    /// <b>顶层是"没有运行时拥有者"，不是"没有持久化父会话"。</b> 两者在恢复出来的分叉上会分叉。
+    /// </remarks>
+    public IReadOnlyList<IAgent> Roots() =>
+        [.. _store.Values.Where(static entry => entry.Owner is null).Select(static entry => entry.Agent)];
+
+    /// <summary>登记一个工厂（驱动那一侧在构造时调，effect 作用域内）。</summary>
+    /// <param name="factory">循环实现提供的工厂。</param>
+    /// <param name="caller">调用方上下文：工厂槽跟着它的 fiber 一起清空；省略时用注册表自己的（<c>C261</c>）。</param>
+    /// <returns>销毁句柄：销毁时清空工厂槽。</returns>
+    /// <exception cref="InvalidOperationException">已经登记过工厂。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>重复登记直接抛，不做"后到的赢"。</b> 两个循环插件同时活着时，后到的那个静默接管会让
+    /// 前者的句柄指向别人的工厂——症状是"创建出来的代理归错了 owner"，而那不报错。
+    /// </para>
+    /// <para>
+    /// <b>与上游的三处载体差。</b> ① 上游在这里把"已经是 traced proxy 的服务"折回原对象
+    /// （<c>symbols.original</c>），本仓没有 traced proxy（<c>C260</c>）；② 上游返回的是**那个**
+    /// effect 清理函数（生成器 effect 可以 <c>yield</c> 它来定序），本仓返回
+    /// <see cref="IEffectHandle"/>——要定序就把它包成一个 <see cref="Effect.Disposer"/> 再返回给
+    /// 外层 effect（<c>C259</c>，与 <c>C235</c> 同一族）；③ effect 归<b>访问上下文</b>的 fiber
+    /// （<c>C261</c>），所以槽的寿命跟着那个插件——这正是上游 <c>HMR</c> 那条用例判的事。
+    /// </para>
+    /// </remarks>
+    public IEffectHandle SetFactory(AgentFactory factory, Context? caller = null)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+
+        return (caller ?? _ctx).Effect(
+            () =>
+            {
+                if (_factory is not null)
+                {
+                    throw new InvalidOperationException("an agent factory is already registered");
+                }
+
+                _factory = factory;
+                return new Effect.Disposer(() =>
+                {
+                    _factory = null;
+                    return ValueTask.CompletedTask;
+                });
+            },
+            "agents.setFactory()");
+    }
+
+    /// <summary>通过登记的工厂创建一个代理。</summary>
+    /// <param name="ownerCtx">调用方的上下文；事务与活句柄都归它。</param>
+    /// <param name="options">身份与可选的运行时父。</param>
+    /// <returns>两次创建公告都完成之后的活句柄。</returns>
+    /// <exception cref="InvalidOperationException">还没有登记工厂。</exception>
+    /// <remarks>
+    /// <b>为什么要显式收 <paramref name="ownerCtx"/>（<c>C247</c>）。</b> 上游在这里读 <c>this.ctx</c>，
+    /// 而 cordis 的 <c>this.ctx</c> 会**按访问它的那个上下文重绑**——所以 `ctx.agents.create()` 里的
+    /// <c>this.ctx</c> 是发起调用的那一层。本仓没有这层重绑，服务就是它自己的对象，
+    /// 于是把调用方上下文改成显式参数：**归错 owner 在两边都是静默的**，只能靠判据钉住。
+    /// </remarks>
+    public async Task<AgentHandle> CreateAsync(Context ownerCtx, CreateAgentOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(ownerCtx);
+        ArgumentNullException.ThrowIfNull(options);
+
+        // **"没有工厂"走被拒的任务，不是同步抛。** 上游 `async create()` 的形状就是这个：
+        // 调用方在 `try { await … }` 里两边写法都能接住，但"不 await 就调用"的差别是实打实的
+        // ——同步抛会从调用点冒出来，而被拒的任务只有等它的人才看得见。
+        return await RequireFactory().CreateAgentAsync(ownerCtx, options).ConfigureAwait(false);
+    }
+
+    /// <summary>通过登记的工厂在一个已持久化的会话上恢复代理。</summary>
+    /// <param name="ownerCtx">调用方的上下文。</param>
+    /// <param name="options">持久化身份与可选的运行时父。</param>
+    /// <returns>两次创建公告都完成之后的活句柄。</returns>
+    /// <exception cref="InvalidOperationException">还没有登记工厂。</exception>
+    public async Task<AgentHandle> ResumeAsync(Context ownerCtx, ResumeAgentOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(ownerCtx);
+        ArgumentNullException.ThrowIfNull(options);
+
+        return await RequireFactory().ResumeAsync(ownerCtx, options).ConfigureAwait(false);
+    }
+
+    private AgentFactory RequireFactory() =>
+        _factory ?? throw new InvalidOperationException(NoFactoryMessage);
+
+    /// <summary>摘掉一条确切的已登记条目，已公告的成对发销毁。</summary>
+    private void DetachEntered(AgentEntry entry)
+    {
+        entry.DetachRequested = false;
+
+        // **一张过期的撤下能力永远删不掉后来同 id 的那条生命周期。** 条目身份就是最终边界。
+        if (!_store.TryGetValue(entry.Id, out var current) || !ReferenceEquals(current, entry))
+        {
+            return;
+        }
+
+        _store.Remove(entry.Id);
+
+        // 在公告之前就回滚掉的插入从来没有被外部创建过，发销毁会造出一条不可能的边。
+        // 标记在创建分发之前就写好了：如果后面的某个创建监听器抛错，早先的监听器
+        // 可能已经看见过它，那就必须再看见销毁。
+        if (!entry.Announced)
+        {
+            return;
+        }
+
+        EmitDisposed(entry);
+    }
+
+    /// <summary>通过条目那个稳定的载体发成对的销毁边。</summary>
+    private void EmitDisposed(AgentEntry entry)
+    {
+        var payload = new AgentDisposedPayload { Agent = entry.Agent };
+        foreach (var callback in _ctx
+                     .Filtered(entry.Carrier.Admits)
+                     .ResolveListeners(AgentEventNames.Disposed, payload))
+        {
+            try
+            {
+                if (callback([payload]) is Task task)
+                {
+                    _ = ObserveRejectionAsync(task, entry);
+                }
+            }
+            catch (Exception error)
+            {
+                Warn(entry, "threw", error);
+            }
+        }
+    }
+
+    private async Task ObserveRejectionAsync(Task task, AgentEntry entry)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            Warn(entry, "rejected", error);
+        }
+    }
+
+    /// <summary>记一条"销毁监听器失败了"。</summary>
+    /// <remarks>
+    /// <b><c>threw</c> 与 <c>rejected</c> 分开写。</b> 上游这两句话就是分开的，
+    /// 而它们的全部用处就在这个区分上：同步抛是监听器写错了，返回的任务失败是它自己的异步逻辑错了。
+    /// 上游那句 <c>String(error)</c> 对 <c>Error</c> 给出 <c>Error: 消息</c>，
+    /// 本仓照这个形状写（`C251` 定的口径）。
+    /// </remarks>
+    private void Warn(AgentEntry entry, string how, Exception error) =>
+        _ctx.Logger.Log(
+            LogLevel.Warning,
+            $"agent \"{entry.Id}\": agent/disposed listener {how}: Error: {error.Message}");
+
+    /// <summary>一个条目上的全部可变生命周期状态（上游 <c>AgentEntry</c>）。</summary>
+    /// <remarks>
+    /// <b>不可变的那几格是身份，可变的那几格是相位。</b> <see cref="Carrier"/> 只在
+    /// <see cref="Enter"/> 里算一次：它是这个代理的**路由身份**，每次重建虽然等价，
+    /// 但"条目换了载体"会让已经在监听器手里那份载体认不出新条目。
+    /// </remarks>
+    private sealed class AgentEntry(SessionId id, IAgent agent, IAgent? owner, ScopedCarrier carrier)
+    {
+        public SessionId Id { get; } = id;
+
+        public IAgent Agent { get; } = agent;
+
+        public IAgent? Owner { get; } = owner;
+
+        public ScopedCarrier Carrier { get; } = carrier;
+
+        /// <summary>创建公告已经开始过（含"只交付了一半"）。</summary>
+        public bool Announced { get; set; }
+
+        /// <summary>创建分发正在跑：撤下要推迟到它收尾。</summary>
+        public bool Announcing { get; set; }
+
+        /// <summary>分发期间有人要求撤下。</summary>
+        public bool DetachRequested { get; set; }
     }
 
     /// <summary>一次被跟踪的边界，加上它继承的嵌套链。</summary>

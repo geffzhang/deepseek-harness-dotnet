@@ -24,13 +24,21 @@
     （上游从没断言过，把两个监听器合成一个能让它那三条全绿）。
 
     ⚠️ `agent.spec.ts` 其余 **14** 条属于注册表本体（注册表 9 ＋ 工厂接缝 4 ＋ 取消契约 1，
-    最后那条是纯类型断言），留给下一片。
+    最后那条是纯类型断言），当时留给下一片——**第 6 批已经补上**。
     §179 第一版把这 14 条数成 9、把剩下三块写成 24 条——归档准入那 3 条其实不要注册表。
 
     5. 发起者作用域（B3.4f 第一片，§181）：`agent-initiator.spec.ts` 的 12 条。它们只要
     `AsyncLocal<T>` 加一个三态机，一条都不需要条目表，所以先立。其中三条**改了方向**
     （可覆写的 `then`、`Symbol.species`、跨 realm Promise 在 C# 都没有对应物，见 `C256` 同族），
     另补一句上游没判过的"排空中读仍然可用"。同批还把 `C255`–`C257` 登记进差异账。
+
+    6. 注册表本体（B3.4f 第二片，§182）：`agent.spec.ts` 剩下的 14 条（注册表 9 ＋ 工厂接缝 4
+    ＋ 取消契约 1），`AgentRegistryTests.cs`。三条换了判法：第 1 条建立在 `ctx.inject(['typert'])`
+    上（本仓没有 typert ⇒ 改判"两条查找的三个相位"）、工厂接缝第 4 条建立在 `symbols.original`
+    （本仓没有 traced proxy ⇒ 改判"登记的就是那一个实例、槽里没有幽灵"）、取消契约那条是编译期
+    类型相等（落成 `IAgent.Cancel` 的元数据判据）。同批把 `C258`–`C261` 登记进差异账，
+    并给 `Register` / `SetFactory` 补上 `Context? caller`——上游这两个方法靠 cordis 的 `this.ctx`
+    重绑，本仓只能显式收，而**取错这一格不报错**。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.AgentLoop.Tests</RootNamespace>

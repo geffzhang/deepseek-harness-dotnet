@@ -22,12 +22,18 @@ internal sealed class TestAgent : IAgent
     private readonly List<(AgentCancelCause Cause, CancelOptions? Options)> _cancels = [];
 
     /// <summary>造一个空闲的代理替身。</summary>
-    /// <param name="rawId">会话 id 的原始字符串（代理 id 与它同值）。</param>
+    /// <param name="rawId">代理 id 的原始字符串。</param>
     /// <param name="ctx">代理级上下文；省略时新建一个。</param>
-    public TestAgent(string rawId, Context? ctx = null)
+    /// <param name="sessionId">会话 id 的原始字符串；省略时与 <paramref name="rawId"/> 同值。</param>
+    /// <remarks>
+    /// <b>两个 id 之所以能分开给，是因为注册表有一条判据专门判它们不一致。</b>
+    /// 只给一个参数的话，那条"身份对不上就拒收"的用例只能自己再写一个替身——
+    /// 而那份替身会把这个替身里"id 与 session 同源"这个唯一重要的关系漏掉。
+    /// </remarks>
+    public TestAgent(string rawId, Context? ctx = null, string? sessionId = null)
     {
         Id = new SessionId(rawId);
-        Session = Session.Create(Id);
+        Session = Session.Create(new SessionId(sessionId ?? rawId));
         Ctx = ctx ?? new Context();
     }
 
