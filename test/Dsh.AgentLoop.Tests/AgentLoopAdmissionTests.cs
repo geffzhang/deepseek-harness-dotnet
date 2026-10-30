@@ -14,8 +14,9 @@ using Dsh.Session;
 /// 它整体是端到端的：<c>expect.poll(() =&gt; ctx.agents.get(id))</c>、<c>resumeSessionId</c> 恢复、
 /// 重挂载重叠，全都要求真的造出一个 <c>ReactLoopAgent</c>。这里只收**在造任何东西之前**就决定结局的
 /// 三条：启动器身份怎么盖（第 1 条）、互斥与重复怎么拒（第 3 条的否定半条、第 4 条）。
-/// 第 2 条（<c>sessionId: ''</c> 被 <c>expected string length &gt;= 1</c> 拒掉）不是这层的活——
-/// 它是 <c>static Config</c> 上那条 zod <c>min(1)</c> 的判据，跟着构造函数一起落下一片。
+/// 第 2 条（<c>sessionId: ''</c> 被 <c>expected string length &gt;= 1</c> 拒掉）是 <c>static Config</c>
+/// 上那条 zod <c>min(1)</c> 的判据，已随 schema 面落在
+/// <see cref="AgentLoopConfigSchemaTests.AnEmptySessionIdIsRejectedBeforeTheConstructorSeesIt"/>。
 /// 其余留给造得出代理的那一片。
 /// </para>
 /// <para>

@@ -17993,3 +17993,77 @@ B3 剩 **8,624 行**（`tools` 5,782 ＋ `agent-loop` 本体 **1,780**（其中 
 的第 2 条），也是 `C264` 那个 gap 在加载层的落点。
 
 B3 剩下的：`tools`（5,782）、`agent-loop` 本体 1,780、`agent` 510、`agent-default-model`（97）。
+
+## §184 B3.4h：`static Config` 的 schemastery 面（16 条）——schema 收得下、类型装不下的另一半，和"两颗缺省常量"这颗双闸门
+
+### 一、这一片收什么
+
+上游 `index.ts` **第 344–356 行**（13 行）：`class AgentLoop` 的 `static Config` 声明本体。
+它不碰注册表、不碰构造函数——但它是 341–929 那段里**唯一能在没有任何真代理之前立住判据的东西**：
+`config-session-id.spec.ts` 第 2 条（`sessionId: ''` 被 `expected string length >= 1` 拒）
+等的就是这一层，`C264` 的 gap 也只有这一半今天就收得了。
+
+| 文件 | 行数 | 用例 |
+|---|---:|---:|
+| `src/Dsh.AgentLoop/AgentLoopConfigSchema.cs`（新） | 150 | — |
+| `test/Dsh.AgentLoop.Tests/AgentLoopConfigSchemaTests.cs`（新） | 244 | 16 |
+| `porting/scripts/mutate_config_schema.py`（新） | 345 | — |
+| `src/Dsh.AgentLoop/AgentLoopConfig.cs`（改备注） | — | — |
+| `src/Dsh.AgentLoop/Dsh.AgentLoop.csproj`（＋`Dsh.Schema` 引用） | — | — |
+
+### 二、四处设计决定
+
+1. **公共入口不新造**：`SchemaNode.Validate` 已经是 standard-schema 的 `~standard.validate`，
+   `Parse` 直接调它——上游 `schema(data)` 是公共 API，本仓的对应物是"声明 ＋ 解析"两个成员，
+   不给 `SchemaResolver`（internal）另开一扇门。
+2. **缺省 10 写两遍是刻意的**：schema 的 `.Default(10)`（缺键时补）与
+   `AgentLoopConfig.MaxParallelToolCalls` 的属性初始化器（record 直接构造时生效）是两条
+   不同的进入路径——同一规则写两遍＝双闸门，`TheSameDefaultConstantSurvivesEitherCopyBeingRemoved`
+   判 record 层那份，`AMissingParallelCountFallsToTheSchemaDefaultThroughTheVolatileWrap`
+   判 schema 层那份，变异 M3 与 M12 分别打掉。
+3. **空串 resume 原样进结构体**：schema 故意没有 `min(1)`（上游两句不对称的判据在
+   `validateConfiguredAgents` 的备注里），所以 `AnEmptyResumeIdIsAcceptedByTheSchema`
+   判的是 schema 层**接受**这半边——准入判据（§182）只判过"等于没写"的后果。
+4. **缺席键不进结果字典**：resolver 对缺席的可选键不给条目（上游是 `undefined` 不是
+   显式 null），`ReadAgents` 一律 `TryGetValue`——第一次跑 9 条红全在这（`KeyNotFoundException`）。
+
+### 三、一处换判法（消息断言）
+
+resolver 的错误消息带 JSON 路径前缀（`$.agents[0].sessionId expected string length >= 1 but got 0`），
+而上游加载路径里路径也在消息里——判据改成 `Contains` 切片而不是整句 `Equal`，
+六个消息断言全部如此。**"路径前缀"本身没有单独判据**：它属于渲染格式，等 B4 接上加载路径时
+那条 `invalid config:` 前缀的整句断言会一起落。
+
+### 四、12 条变异：12 红 / 0 绿 / 0 编译失败
+
+M1/M2/M3/M4 打 `maxParallelToolCalls` 的 min/step/default/volatile；M5/M6/M9 打
+`sessionId` 的 min、`id` 的 required、`reasoningEffort` 的 min；M7/M8 打 `maxTokens` 的
+max/step；M10 打 VolatileRef 解包、M11 打 int32 守卫阈值（提到 `long.MaxValue`）、
+M12 打 record 层缺省常量。两处 TIMEOUT（M1/M10）都是批量里的残留 testhost——
+`taskkill` 后单跑全红，与 §183 的 M6/M24/M29 同症。
+
+### 五、两条差异
+
+- **C265（accepted）**：超过 `int.MaxValue` 但 schema 收得下的整数（`maxTokens` 到 2^53−1）
+  在解析入口显式拒（`exceeds int32 range`），不是静默截断。C263 的另一半：那边判
+  "上游拒的这边编译不过"，这边判"上游收的这边 int 装不下"。判据分两半——schema 层接受
+  （对照）与 Parse 拒（守卫），M7 与 M11 各打一边。
+- **C264（gap 收窄）**：schema 声明与解析入口已落、16 条判据直接驱动；gap 只剩
+  "装载层还没调用 `Parse`"——B4 接上时收账。
+
+### 六、报数与验收（第 61 次）
+
+全仓 **5,094 通过 / 5 跳过 / 0 失败（5,099）**、37 个测试工程（41 行，4 个 `NO-SUMMARY` 夹具 exe）；
+唯一动格 `Dsh.AgentLoop.Tests` 147 → **163**（＋16），与基线逐位对撞吻合，表内逐行相加＝合计。
+差异 **299 条（269/20/10）**。规模：`src/` 35 工程 / 328 `.cs` / 82,657 行；`test/` 41 / 367 / 90,579 行。
+进度两套口径不动（`index.ts` 没写完 ⇒ 不进分子）。
+
+### 七、下一步
+
+`index.ts` 剩 **576 行**（341–929 减去本片 13 行）＋ 210–259 两个接口。判据要等真代理的部分
+只能整片等；下一片从构造函数可观测的两件事切：**投影 effect 的注册/回收顺序**（§183 已落
+`FactoryOwnership` 与投影单元，构造函数只是把它们接上）与 `agent-loop/config-start-failed`
+事件名（210–259 的落点）。`agents` 启动循环里 `resumeSessionId === ''` 那半句
+（"空串 resume 等于没写"在启动分支上的落点）也在那一片。
+
+B3 剩下的：`tools`（5,782）、`agent-loop` 本体 1,767、`agent` 510、`agent-default-model`（97）。

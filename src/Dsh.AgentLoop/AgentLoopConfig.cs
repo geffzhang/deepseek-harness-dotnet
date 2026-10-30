@@ -49,11 +49,15 @@ public sealed record ConfiguredAgent
 
 /// <summary>代理循环插件的配置（上游 <c>Config</c>）。</summary>
 /// <remarks>
-/// <b>形状是全部，校验不在这里。</b> 上游的数值范围（<c>maxParallelToolCalls</c> 的
-/// <c>step(1)</c>/<c>min(1)</c>、<c>sessionId</c> 的 <c>min(1)</c>）挂在 schemastery 声明上，
-/// 加载时先过 schema 再进构造函数。本仓的配置 schema 那一层随装载器（B4）落，
-/// 所以这里只留形状，**并在差异账里记成 <c>gap</c>**——现在写一条自己的范围检查，
-/// 会让"加载时报错"与"构造时报错"这两个时机的差别静默消失。
+/// <para>
+/// <b>形状是全部，校验在 <see cref="AgentLoopConfigSchema"/> 上。</b> 上游的数值范围
+/// （<c>maxParallelToolCalls</c> 的 <c>step(1)</c>/<c>min(1)</c>、<c>sessionId</c> 的
+/// <c>min(1)</c>）挂在 schemastery 声明上；本仓的声明与解析入口在
+/// <see cref="AgentLoopConfigSchema"/>（B3.4h），判据直接驱动它。
+/// 「装载层还没调用 <see cref="AgentLoopConfigSchema.Parse"/>」那半句仍记在差异账的
+/// <c>gap</c>（C264）里——B4 的插件装载管线把它接进加载路径。
+/// </para>
+/// </remarks>
 /// </remarks>
 public sealed record AgentLoopConfig
 {

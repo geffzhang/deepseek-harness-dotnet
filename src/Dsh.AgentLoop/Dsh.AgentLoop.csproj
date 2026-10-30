@@ -40,6 +40,7 @@
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
     <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
     <ProjectReference Include="..\Dsh.Scope\Dsh.Scope.csproj" />
+    <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
     <ProjectReference Include="..\Dsh.Session.Json\Dsh.Session.Json.csproj" />
     <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
