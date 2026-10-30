@@ -17196,15 +17196,22 @@ C# 没有"同步抛出 vs rejection"这条分界，`Context.Waterfall` 也是同
 | 片 | 上游文件 | 行 | `it` | 判据能不能独立立住 |
 |---|---|---|---|---|
 | **B3.4d（本片）** | `consumed-work.ts` / `dispatch.ts` / `model-selection.ts` | 109 / 176 / 132 | 11 / 3 / 4 | **能**：只要 `Session`、`SystemPrompt`、作用域载体，全都不碰注册表 |
-| **B3.4e（下一片）** | `index.ts`（`AgentRegistry`）/ `archive-admission.ts` / `agent-initiator.spec.ts` | 691 / 38 / — | 9 / 3 / 12 | 都要注册表立着才谈得上 |
+| **B3.4e（下一片）** | `index.ts`（`AgentRegistry`）/ `archive-admission.ts` / `agent-initiator.spec.ts` | 691 / 38 / — | **14** / 3 / 12 | `archive-admission` **不要**（它收一个查询委托）；其余 **26** 条都要注册表立着 |
 | — | `types.ts` / `runtime-types.ts` / `projection.ts` | 104 / 395 / 11 | — | 类型词汇，随用它的那一片走 |
+
+⚠️ **`index.ts` 是 14 条，不是 9 条。** 第一版把它数成 9，只数了 `describe('AgentRegistry')` 那一块；同一个文件里还有 `describe('AgentRegistry factory seam')` 的 **4** 条（`setFactory` / `create` / `resume` 的接缝）与 `describe('explicit cancellation contract')` 的 **1** 条（`expectTypeOf` 判 `cancel` 的形参类型，**纯类型断言、运行时无对应物**，按 `C245` 的先例当钉子不当判据）。于是 `packages/core/agent` 剩下的不是 24 条而是 **29** 条（14 ＋ 12 ＋ 3），47 = 18（本片）＋ 29。**"一个源文件也不只有一个 spec"这条又犯了一次**（第二节）。
 
 本片总计 **18 个上游 `it` 全部落地**（其中 1 条按"改方向而不是改判据"处理，见第五节）**＋ 5 条自有 = 23 条**，
 `Dsh.AgentLoop.Tests` **38 → 61**。
 
-**为什么不按行数切。** `index.ts` 691 行看着是最大的一块，但它那 24 条判据（注册表 9 ＋ 发起者 12 ＋
-归档准入 3）**每一条都要 `AgentRegistry` 先立着**；而 `consumed-work` 一条都不要。先把能立住的三片吃掉，
-B3.4e 就只是"一个注册表 + 三条准入"，不再是一个 691 行的整块。
+**为什么不按行数切。** `index.ts` 691 行看着是最大的一块，但它的 **14** 条判据（注册表 9 ＋
+工厂接缝 4 ＋ 取消契约 1）**每一条都要 `AgentRegistry` 先立着**；而 `consumed-work` 一条都不要。
+先把能立住的三片吃掉，B3.4e 就只剩下"一个注册表 ＋ 发起者"。
+
+⚠️ **这一格返工过一次：第一版写的是"注册表 9 ＋ 发起者 12 ＋ 归档准入 3 = 24"，两处都错。**
+`index.ts` 是 **14** 条（漏了工厂接缝那 4 条与取消契约那 1 条）；而归档准入那 3 条**根本不要注册表**——
+`installTurnArchiveAdmission(ctx, lookup)` 收的就是一个查询委托，给它一个字典就能立判据。
+于是"剩下 24 条"实际是 **29 条**（14 ＋ 12 ＋ 3），47 = 18 ＋ 29。
 
 **一片工程不多开。** 三个文件都落进已有的 `Dsh.AgentLoop`（`04-layers-and-seams.md` 的 L5 那一格写的就是
 `Dsh.AgentLoop` ↔ `packages/core/{agent,agent-loop}`）。这一片给它加了两条引用：`Dsh.Scope`（作用域载体）
@@ -17357,11 +17364,156 @@ B3 剩的 **9,605 行**也照旧——**保守记法**：没整份收完的文�
 
 ### 九、下一步
 
-`packages/core/agent` 还剩 **B3.4e**：`AgentRegistry`（`index.ts` 691 行 / 9 条）＋
-`agent-initiator.spec.ts`（12 条，`AsyncLocalStorage` → `AsyncLocal<T>`）＋ `archive-admission.ts`
-（38 行 / 3 条）。合计 **24 个 `it`**，其中发起者那 12 条判的是"因果归属"（谁发起的这条异步链），
-与注册表的生命周期是两条线，可能还要再切一次。
+`packages/core/agent` 还剩 **29 个 `it`**（不是 24——见第一节的更正）：`index.ts` **14** 条
+（注册表 9 ＋ 工厂接缝 4 ＋ 取消契约 1）＋ `agent-initiator.spec.ts` **12** 条
+（`AsyncLocalStorage` → `AsyncLocal<T>`）＋ `archive-admission.ts` **3** 条（38 行）。
+
+再按"判据能不能先立住"切一次：归档准入那 3 条**只要一个查询委托**（本片已经证明——
+`InstallTurnArchiveAdmission` 收的就是 `Func<SessionId, IAgent?>`），发起者那 12 条判的是
+"因果归属"（谁发起的这条异步链），与注册表本体的生命周期是两条线。
 
 之后才是 `agent-loop/index.ts`（929 行，第一句就 `import` 渲染三件套，不能先做）。
 B3 剩下的：`tools`（5,782）、`agent`（1,656，本片吃掉 417）、`agent-default-model`（97）、
+`agent-loop` 本体 2,070。
+
+---
+
+## §180 `B3.4e`：归档准入 —— 一片"只要一个查询委托"的切法，和两条判据补上的两个静默错
+
+### 一、这一片是什么
+
+上游 `packages/core/agent/src/archive-admission.ts` **38 行**、`tests/archive-admission.spec.ts` **92 行 / 3 个 `it`**。
+它就是两个监听器：
+
+| 事件 | 模式 | 这一族做什么 |
+|---|---|---|
+| `workspace/session-activity` | 瀑布 | 代理在跑 ⇒ 把 `{ kind: 'turn' }` **前置**到 `next()` 的结果之前 |
+| `workspace/session-stop` | 并行 | 代理在跑 ⇒ `cancel({ kind: 'user' })`，**不传 `keepInbox`** |
+
+**为什么它能在`AgentRegistry`之前单独切出来。** 上游的签名是
+`installTurnArchiveAdmission(ctx, lookup: (sessionId) => Agent | undefined)`——它收的是一个**查询委托**，
+不是一个注册表。给一个字典就能立判据。这也是 §179 那张表返工的原因：那里把三块写成
+「注册表 9 ＋ 发起者 12 ＋ 归档准入 3 = 24，全要注册表先立着」，而 **`index.ts` 实际是 14 条**
+（注册表 9 ＋ 工厂接缝 4 ＋ 取消契约 1），归档准入那 3 条**一条都不要注册表** ⇒ 剩下是 **29** 条。
+更正写在 §179 第一节。
+
+本片 **3 条上游全部落地 ＋ 2 条自有 = 5 条**，`Dsh.AgentLoop.Tests` **61 → 66**。
+
+⚠️ **上游那三条都是经过注册表走的**（`await ctx.plugin(AgentRegistry)` 之后 `ctx.agents.register(...)` 铺场景）。
+本仓这一片把它们改成直接喂查询委托——判的每一件事（报不报、在不在最前、停不停、fiber 拆了还答不答）
+都只跟这个函数有关，注册表只是它的装配者。注册表本体那 14 条在下一片。
+
+### 二、两件事方向相反，而它们不是一件事
+
+`session-activity` 问的是"**还能不能归档**"，`session-stop` 收的是"**已经决定归档，连活一起停**"。
+上游把这两件事分成两条事件，而不是给一条事件加一个 `stop` 参数——理由是它们**回答方式**不同：
+前者有返回值（一组活动），后者没有；前者可能被调用方**忽略**（用户取消归档），后者一发生就发生了。
+
+这个区分不是洁癖，它是一条**判据缺口**：上游那 3 条里**没有一条**断言"答一次不动手"。
+把两个监听器合成一个（答的时候顺手按停止键）能让那 3 条全绿。补的
+`AskingWhatRunsNeverStopsAnything` 就是这条：问四次（跑着的两次、空闲的一次、查不到的一次），
+两个代理的取消记录必须都是空；**末尾真的停一次**是正对照——只断言"问完没有取消"会让一个
+根本没接上停止监听器的实现通过。变异 M10 红这一条（外加 `StopsAnsweringOnceTheRegisteringFiberIsDisposed`
+的最后一句）。
+
+### 三、`const running = …` 为什么排在 `await next()` 前面
+
+上游写的是：
+
+```ts
+const running = lookup(sessionId)?.status === 'running'
+const rest = await next()
+if (!running) return rest
+return [own, ...rest]
+```
+
+这个顺序不是随手写的。**内层提供方跑起来的时候状态可能已经变了**（它自己可能就是把那个回合收掉的人），
+而这次答复讲的是"**问到这一刻**还有什么在跑"。把查询挪到 `next()` 之后，答案随内层实现漂移——
+不报错，只是偶尔少报一条。
+
+⚠️ **上游那 3 条判不到它**：三条用例里没有一个内层提供方会改状态。补的
+`AnswersWithTheStatusSnapshotTakenBeforeTheInnerProvidersRun` 让内层提供方在跑的时候把代理翻成空闲：
+快照在前 ⇒ 答复里仍有 `turn`；快照在后 ⇒ 空表。变异 M1 只红这一条——**没有它，这个顺序零约束**。
+
+另一半点在 `if (!running) return rest`：**不跑的时候也要 `await next()`**。早返回会让内层提供方的条目
+整批消失，于是"这个会话没有代理在跑"被读成"这个会话什么在跑都没有"——而它的任务可能正在跑
+（`job` / `subagent` / `schedule` 那几族各有自己的提供方）。上游第 1 条里 `ask(quiet) == [{kind:'probe'}]`
+就是这么判的；M6（早返回一张空表）红同一格。
+
+### 四、词汇落在哪一层（`C254`）
+
+上游把 `SessionActivity` 与两条事件名放在 `packages/workspace/workspace`。本仓**还没有那个工程**，
+而这两个事件名的两端（发布方是 Workspace 注册表、订阅方是代理注册表）都必须认识它们。
+
+放进 L5 的 `Dsh.AgentLoop` 会让将来那个注册表反向依赖 L5。于是照 `C236` 的先例落到 L4 的 `Dsh.Session`——
+**同因不同果**：那一次是**落盘**逼的（`InboxTarget` 要能被 `Dsh.Session.Json` 编解码），
+这一次是**依赖方向**逼的。
+
+⚠️ **`Kind` 用开放字符串，刻意不抄 `InboxTarget` 那一套封闭结构体。** `InboxTarget.Value` 要求逐字节钉住，
+是因为它会原样落进 `agent/inbox/spliced`；这一组值只活在进程内的一次瀑布答复里，不写日志、不过线，
+**没有线格式契约**。把没有契约的东西做成有契约的形状，代价是多一份"必须同步"的常量表。
+
+上游那个 `SessionActivityKindMap` 是**空的 interface**，由各提供方 `declare module` 各自合并；
+C# 没有跨程序集的声明合并（`C110`），做成封闭结构体就只能装今天有的 `turn`，
+`job` 一进来要么改结构体要么绕开它——两种都比开放字符串差。
+
+### 五、11 条变异：三组"必须分开打"
+
+**11 条全红 / 0 绿 / 0 编译失败**（`RESTORE TEST: Total: 66, Errors: 0, Failed: 0, Skipped: 0`）。
+
+必须分开打的三组：
+
+- **M2 / M3** 打的是同一行判断的两个方向（"在跑"恒真 / 恒假）。任一侧写死，另一侧的用例会一起变红。
+- **M4 / M5** 打的是同一段合成的两半（自己的条目接在后面 / 把内层整批丢掉）。两半都只红同一条用例，
+  但**红法不同**：M4 是顺序错，M5 是少一条。合起来打就分不出是哪一半。
+- **M7 / M8 / M9** 打的是同一条停止监听器的三个字段（`keepInbox` / 原因 / 判不判状态）。
+  三个都只红 `CancelsARunningTurn…` 那一条——**一条用例同时钉住三个字段**，
+  所以那一条里三个断言都不能省（`Assert.Null(cancel.Options)` 不能省成"取消发生了"）。
+
+三条值得单独记的：
+
+- **M1 只红 1 条**（`AnswersWithTheStatusSnapshotTakenBeforeTheInnerProvidersRun`）——
+  上游 3 条对"快照位置"零约束，这条自有判据是它唯一的牙齿；
+- **M3 红 3 条、M2 红 1 条**：恒假把"跑着也不报"变成全灭（三条都要求报 `turn`），
+  恒真只打掉"不跑就不报"那一半。**同一个合取的两侧不对称**，所以两侧要各打一次；
+- **M10 红 2 条**（预判 1 条）：顺手按停止键还顺带弄红了 `StopsAnsweringOnceTheRegisteringFiberIsDisposed`
+  的最后一句（拆 fiber 之前那次"问"已经取消了 watched）。**一条错的实现被两条判据同时抓住**是好事，
+  但它也说明"红的面大"不构成覆盖证据。
+
+### 六、报数与验收（第 57 次）
+
+`dotnet build Dsh.slnx` **0 警告 0 错误**（1 分 54 秒），分四批跑（1–14 / 15–28 / 29–35 / 36–41），
+**41 行**＝ **37** 个测试工程 ＋ 4 个 `Dsh.TestSupport*` 夹具 exe（`NO-SUMMARY`）。
+
+| | 通过 | 跳过 | 总计 |
+|---|---:|---:|---:|
+| 第 56 次（§179 收尾） | 4,992 | 5 | 4,997 |
+| **第 57 次（本片）** | **4,997** | **5** | **5,002** |
+
+逐工程与基线表比对，报「实测工程数 37 / 基线工程数 37，**唯一差异 `Dsh.AgentLoop.Tests` 61→66**，
+基线里有而实测没有：空」；表内逐行相加 4,992 ＋ 5 = 4,997 与实测逐位一致（4,997 ＋ 5 = 5,002）。
+
+⚠️ **这一轮也没有撞上那个挂住的家族**（37 个工程全部给了汇总行）。跳过仍是 **5**（`AtomicWrite` 2 ＋
+`AppBoot` 2 ＋ `HomePaths` 1，全部环境相关）。
+
+**规模**：`src/` **35** 工程 / **319** 个 `.cs` / **80,509** 行；`test/` **41** 工程 / **360** 个 `.cs` /
+**88,301** 行（行数已排除 `obj/` `bin/`）。相对 §179：`src` ＋2 文件 ＋206 行、`test` ＋1 文件 ＋234 行。
+
+**差异登记**：**288 条（accepted 261 / gap 17 / resolved 10）**，本片新增一条 `C254`（归档准入的词汇载体）。
+
+**进度三个读数仍不动**（脊柱 **76.5 %** / B3 自身 **14.0 %** / 相对全仓 **6.9 %**）：`agent` 1,656 行累计吃掉
+455（417 ＋ 38），**整文件口径下不进分子**；B3 剩的 **9,605 行**照旧（保守记法：没整份收完的文件不减账）。
+
+
+### 七、下一步
+
+`packages/core/agent` 还剩 **24 个 `it`**：`index.ts` **14** 条
+（注册表 9 ＋ 工厂接缝 4 ＋ 取消契约 1）＋ `agent-initiator.spec.ts` **12** 条。
+这两块都要 `AgentRegistry` 立着，但**判的东西不同**：注册表那 14 条判"登记与生命周期"
+（条目、公告、回滚、延迟摘除），发起者那 12 条判"**因果归属**"（谁发起的这条异步链，
+`AsyncLocalStorage` → `AsyncLocal<T>`）——后者是进程内的环境传播，与注册表只共享一个 `lookup`。
+按 §179/§180 的切法，它们多半还要再切一次。
+
+之后才是 `agent-loop/index.ts`（929 行，第一句就 `import` 渲染三件套）。
+B3 剩下的：`tools`（5,782）、`agent`（1,656，已吃掉 455）、`agent-default-model`（97）、
 `agent-loop` 本体 2,070。

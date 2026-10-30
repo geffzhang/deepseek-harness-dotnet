@@ -15,8 +15,17 @@
     3. `packages/core/agent` 的三片（B3.4d，§179）：`foldConsumedWork`（上游
     `consumed-work.spec.ts` 11 条）、`agentEvents` 的分发器（`agent.spec.ts` 里
     `describe('agentEvents()')` 那 3 条）、`installModelSelection`（`model-selection.spec.ts`
-    4 条）。`agent.spec.ts` 其余 14 条属于注册表本体，`agent-initiator.spec.ts` 12 条与
-    `archive-admission.spec.ts` 3 条同理，都留给下一片。
+    4 条）。
+
+    4. 归档准入（B3.4e，§180）：`archive-admission.spec.ts` 的 3 条 ＋ 本仓补 2 条。
+    上游那三条经注册表铺场景，这里改成直接喂一个查询委托——`installTurnArchiveAdmission`
+    收的就是 `(sessionId) => Agent | undefined`，给它一个字典就能立判据。补的两条判的是
+    上游判不到的两件事："状态快照在读 `next()` 之前"（M1 只红那一条）与"问的时候不按停止键"
+    （上游从没断言过，把两个监听器合成一个能让它那三条全绿）。
+
+    ⚠️ `agent.spec.ts` 其余 **14** 条属于注册表本体（注册表 9 ＋ 工厂接缝 4 ＋ 取消契约 1，
+    最后那条是纯类型断言），`agent-initiator.spec.ts` 12 条同理，都留给下一片。
+    §179 第一版把这 14 条数成 9、把剩下三块写成 24 条——归档准入那 3 条其实不要注册表。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.AgentLoop.Tests</RootNamespace>

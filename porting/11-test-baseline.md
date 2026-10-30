@@ -9,7 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
-| 61 | 0 | `Dsh.AgentLoop.Tests`（§179，B3.4d：`packages/core/agent` 的前三片——`consumed-work.ts` **109 行 / 11 个 `it`**、`dispatch.ts` **176 行 / `describe('agentEvents()')` 3 个**、`model-selection.ts` **132 行 / 4 个 `it`**；**18 个上游 `it` 全部落地**，其中"注入的主体赢"那条按"改方向而不是改判据"换成了"两个代理各铸一个作用域、互相不该听见"（§177 M15 同族：这一支在本仓不可观测）；另补 5 条自有 ＝ `ConsumedWorkTests` 12 ＋ `AgentEventsTests` 3 ＋ `ModelSelectionTests` 8 = **23 条**。26 条变异（`Dsh.AgentLoop` 24 ＋ `Dsh.Session.Json` 2）**全红 / 0 绿 / 0 编译失败**。⚠️ 本片补上的真缺口：`ModelSelectionMessageSource` 原本没进 `MessageJson.EncodeSource` / `MessageReader.ReadSource` 两个 `switch` —— 切模型那句通知**在真的要落盘那一刻**才抛 `NotSupportedException`，切片内 14 条用例全绿、整仓 0 警告（`C252`）。§174，B3.3 把 `runtime-context` 的两处投影收进同一个工程：**12 ＋ 8 = 20 条**——`SystemPromptProjectionTests` 12（上游 `system-prompt-projection.spec.ts` 8 个 `it` ＋ 自有 4）与 `RuntimeContextProjectionTests` 8（上游 `runtime-context.spec.ts` 1 个 `it` ＋ 自有 7）。上游那 9 个 `it` 全部落地；23 条变异 **22 红 / 1 绿并明写不可观测**（M22 先订阅再恢复）。§173，B3.2：上游 `agent-loop/src/inbox.ts` **244 行 / `inbox.spec.ts` 278 行 / 7 个 `it`**；**15 个方法 / 18 次执行**——14 条 `[Fact]` ＋ 1 条 4 行的 `[Theory]`（坐标守卫那四支）。上游 7 个 `it` 全部落地，另补 8 条自有：`claim` 的三位、两条列表的扫描顺序、空操作不落事件、坐标守卫其余四支、「丢弃先于插入」、`inserted` 与调用方脱钩、一个监听器抛错不拖累别人、wire schema 的规范化。33 条变异 **32 红 / 1 绿并明写不可观测**（M4 与第四个合取项重复）） |
+| 66 | 0 | `Dsh.AgentLoop.Tests`（§180，B3.4e：`packages/core/agent/src/archive-admission.ts` **38 行** / `tests/archive-admission.spec.ts` **92 行 / 3 个 `it`**，**3 / 3 落地**，另补 2 条自有 = **5 条**。上游那三条经注册表铺场景，本仓改成直接喂一个查询委托（`InstallTurnArchiveAdmission` 收的就是 `Func<SessionId, IAgent?>`）——这一片因此能从注册表里先切出来。补的两条判上游判不到的两件事："状态快照在读 `next()` 之前"（上游三条里没有内层提供方会改状态 ⇒ M1 只红这一条）与"问的时候不按停止键"（把两个监听器合成一个能让上游三条全绿）。**11 条变异全红 / 0 绿 / 0 编译失败**。`C254`：`SessionActivity` 与两条 `workspace/*` 事件名落在 L4 `Dsh.Session`（本仓还没有 `Dsh.Workspace`，放进 L5 会让将来的 Workspace 注册表反向依赖 L5；`Kind` 是开放字符串，因为它不进日志、没有线格式契约）。§179，B3.4d：`packages/core/agent` 的前三片——`consumed-work.ts` **109 行 / 11 个 `it`**、`dispatch.ts` **176 行 / `describe('agentEvents()')` 3 个**、`model-selection.ts` **132 行 / 4 个 `it`**；**18 个上游 `it` 全部落地**，其中"注入的主体赢"那条按"改方向而不是改判据"换成了"两个代理各铸一个作用域、互相不该听见"（§177 M15 同族：这一支在本仓不可观测）；另补 5 条自有 ＝ `ConsumedWorkTests` 12 ＋ `AgentEventsTests` 3 ＋ `ModelSelectionTests` 8 = **23 条**。26 条变异（`Dsh.AgentLoop` 24 ＋ `Dsh.Session.Json` 2）**全红 / 0 绿 / 0 编译失败**。⚠️ 本片补上的真缺口：`ModelSelectionMessageSource` 原本没进 `MessageJson.EncodeSource` / `MessageReader.ReadSource` 两个 `switch` —— 切模型那句通知**在真的要落盘那一刻**才抛 `NotSupportedException`，切片内 14 条用例全绿、整仓 0 警告（`C252`）。§174，B3.3 把 `runtime-context` 的两处投影收进同一个工程：**12 ＋ 8 = 20 条**——`SystemPromptProjectionTests` 12（上游 `system-prompt-projection.spec.ts` 8 个 `it` ＋ 自有 4）与 `RuntimeContextProjectionTests` 8（上游 `runtime-context.spec.ts` 1 个 `it` ＋ 自有 7）。上游那 9 个 `it` 全部落地；23 条变异 **22 红 / 1 绿并明写不可观测**（M22 先订阅再恢复）。§173，B3.2：上游 `agent-loop/src/inbox.ts` **244 行 / `inbox.spec.ts` 278 行 / 7 个 `it`**；**15 个方法 / 18 次执行**——14 条 `[Fact]` ＋ 1 条 4 行的 `[Theory]`（坐标守卫那四支）。上游 7 个 `it` 全部落地，另补 8 条自有：`claim` 的三位、两条列表的扫描顺序、空操作不落事件、坐标守卫其余四支、「丢弃先于插入」、`inserted` 与调用方脱钩、一个监听器抛错不拖累别人、wire schema 的规范化。33 条变异 **32 红 / 1 绿并明写不可观测**（M4 与第四个合取项重复）） |
 | 96 | 0 | `Dsh.Ai.ChatClient.Tests` |
 | 221 | 0 | `Dsh.Ai.DeepSeek.Tests` |
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
@@ -51,7 +51,13 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：**37** 个测试工程，**4992 通过 / 5 跳过 / 0 失败**（总计 4997）。第 56 次仍然做到"逐行相加 = 合计"（4,992 ＋ 5 ＝ 4,997，脚本对着表逐行加也是这两个数）。
+**合计**：**37** 个测试工程，**4997 通过 / 5 跳过 / 0 失败**（总计 5002）。第 57 次仍然做到"逐行相加 = 合计"（4,997 ＋ 5 ＝ 5,002，脚本对着表逐行加也是这两个数）。
+
+记录时间：2026-10-30（第 57 次刷新）。相对第 56 次：**条数只动一个工程**——`Dsh.AgentLoop.Tests` 61→**66**（§180 的 B3.4e，**+5**）。其余 36 个工程与第 56 次**逐位一致**（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**、`Loader` **78 / 0**、`Llm` **96 / 0**、`Session` **312 / 0**、`SystemPrompt` **103 / 0**）。合计 `4992 ＋ 5 =` **4997 通过 / 5 跳过（总计 5002）**。
+
+**这一轮也没有撞上那个挂住的家族**：37 个工程全部给了汇总行。跳过仍是 **5**（`AtomicWrite` 2 ＋ `AppBoot` 2 ＋ `HomePaths` 1，全部环境相关）。
+
+`dotnet build Dsh.slnx` 0 警告 0 错误（**1 分 54 秒**）之后分四批跑（1–14 / 15–28 / 29–35 / 36–41），**41 行**＝ 37 个测试工程 ＋ 4 个 `Dsh.TestSupport*` 夹具 exe（`NO-SUMMARY`）。比对脚本对着上一版表逐工程比条数，报「实测工程数 37 / 基线工程数 37，**唯一差异 `Dsh.AgentLoop.Tests` 61→66**，基线里有而实测没有：空」。
 
 记录时间：2026-10-30（第 56 次刷新）。相对第 55 次：**条数只动一个工程**——`Dsh.AgentLoop.Tests` 38→**61**（§179 的 B3.4d，**+23**）。其余 36 个工程与第 55 次**逐位一致**（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**、`Loader` **78 / 0**、`Scope` **22 / 0**、`Schema` **71 / 0**、`Llm` **96 / 0**、`Session` **312 / 0**）。合计 `4969 ＋ 23 =` **4992 通过 / 5 跳过（总计 4997）**。
 
