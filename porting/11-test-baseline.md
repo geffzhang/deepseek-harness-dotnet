@@ -42,7 +42,7 @@
 | 374 | 0 | `Dsh.Session.Persistence.Jsonl.Tests` |
 | 20 | 0 | `Dsh.Session.Persistence.Tests` |
 | 312 | 0 | `Dsh.Session.Tests` |
-| 82 | 0 | `Dsh.SystemPrompt.Tests`（§176 ＋ §177：`packages/core/system-prompt/src/index.ts` **691 行**，判据分在**三个** spec（`system-prompt.spec.ts` 812 行 / 53 个 `it`、`scoped.spec.ts` 247 行 / 14 个 `it`、`tool-order.spec.ts` 115 行 / 12 个 `it`），两片吃完 **22 ＋ 60 = 82**，只剩 `refreshContext` 与 `scoped.spec.ts`（B3.4c）。**B3.4a**（§176，渲染层）22 条：`renderPrompt` / `renderContextSections` / `joinContextSections` / 插值器 ＋ 两张位置表，吃上游 12 个 `it`（13 次执行）＋ 9 条自有，22 条变异全红。**B3.4b**（§177，服务本体）**60 条**：吃 `system-prompt.spec.ts` 里要真服务的 36 个 `it`（39 次执行）＋ `tool-order.spec.ts` 全部 12 个 `it`（15 次执行），另补 6 条自有（`LetsAKnownButRestrictedNameBeAbsentFromTheAssembly`、`KeepsCollectionOrderForManyToolsThatShareAName`、`LiftsSuppressionWhenTheSuppressorIsDisposed`、`CopiesParametersSoAListenerMutationDoesNotReachTheProvider`、`ReturnsTheWaterfallValueItselfWhenNothingNeedsRestoring`、`QuotesActiveCompleteSectionNamesAsJsonLiterals`）＝ `ToolOrderTests` 17 ＋ `SystemPromptServiceTests` 43。28 条变异第二轮**全红**（第一轮 5 绿：4 条补判据、1 条改为打方向并明写不可观测）） |
+| 103 | 0 | `Dsh.SystemPrompt.Tests`（§176 ＋ §177 ＋ §178：`packages/core/system-prompt/src/index.ts` **691 行**，判据分在**三个** spec（`system-prompt.spec.ts` 812 行 / 53 个 `it`、`scoped.spec.ts` 247 行 / 14 个 `it`、`tool-order.spec.ts` 115 行 / 12 个 `it`），**79 个 `it` 全部落地**，三片 22 ＋ 60 ＋ 21 = **103**。**B3.4a**（§176，渲染层）22 条：`renderPrompt` / `renderContextSections` / `joinContextSections` / 插值器 ＋ 两张位置表，上游 12 个 `it`（13 次执行）＋ 9 条自有，22 条变异全红。**B3.4b**（§177，服务本体）60 条：`assemble` ＋ 五个注册方法 ＋ `toolOrder` 校验与排序 ＋ `complete` 还原 ＋ 瀑布接线，上游 36 个 `it`（39 次执行）＋ `tool-order.spec.ts` 12 个 `it`（15 次执行）＋ 6 条自有＝ `ToolOrderTests` 17 ＋ `SystemPromptServiceTests` 43；28 条变异第二轮全红（第一轮 5 绿：4 条补判据、1 条改打方向并明写不可观测）。**B3.4c**（§178，刷新与作用域）21 条：`refreshContext`（上游 3 个 `it` / 4 次执行）＋ `scoped.spec.ts` 全部 14 个 `it`，另补 3 条自有（`InsertsAMissingRequiredContextAfterAnEntryWithTheSameOrder` 守 `>` 与 `>=` 的一字符之差、`InsertsMissingRequiredContextsBetweenExistingEntriesByOrder`、`DoesNotMutateTheAcceptedContextListInPlace`）＝ `SystemPromptRefreshTests` 7 ＋ `SystemPromptScopeTests` 14；16 条变异全红。⚠️ B3.4c 才补上的缺口：装配瀑布原先直接 `_ctx.Waterfall(...)`，注册在某个作用域上的监听器会对**全局**装配也生效（`C249`）） |
 | — | — | `Dsh.TestSupport.SessionFormatFixtures`（非测试工程，无汇总行） |
 | — | — | `Dsh.TestSupport.LeaseHolder`（非测试工程：跨进程 e2e 的持锁夹具，§130） |
 | — | — | `Dsh.TestSupport.ProfileInitRacer`（非测试工程：两进程同时替换同一个 profile 的竞争夹具，§148） |
@@ -51,7 +51,13 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：**37** 个测试工程，**4948 通过 / 5 跳过 / 0 失败**（总计 4953）。第 54 次仍然做到"逐行相加 = 合计"（4,948 ＋ 5 ＝ 4,953，脚本对着表逐行加也是这两个数）。
+**合计**：**37** 个测试工程，**4969 通过 / 5 跳过 / 0 失败**（总计 4974）。第 55 次仍然做到"逐行相加 = 合计"（4,969 ＋ 5 ＝ 4,974，脚本对着表逐行加也是这两个数）。
+
+记录时间：2026-10-30（第 55 次刷新）。相对第 54 次：**条数只动一个工程**——`Dsh.SystemPrompt.Tests` 82→**103**（§178 的 B3.4c，**+21**）。其余 36 个工程与第 54 次**逐位一致**（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**、`Loader` **78 / 0**、`Scope` **22 / 0**、`Schema` **71 / 0**、`Llm` **96 / 0**）。合计 `4948 ＋ 21 =` **4969 通过 / 5 跳过（总计 4974）**。
+
+⚠️ 这一轮那个挂住的家族闹了**三次**，两次是我自己的操作造出来的假数：`Dsh.Llm.Tests` 在批量里跑满 901 秒报 **90**、`timeout 300` 单跑报 **86**、再跑一次才是 **96**（三次都带 `[FATAL ERROR] Xunit.Sdk.TestPipelineException`）。⚠️ 更值得记的是**日志里出现了同一批工程的第二遍**（两次运行的耗时字段不同：一次 `Llm` 6 秒 96 条，一次 901 秒 90 条），于是"日志原样相加"这一格这一轮**不能用**——做法改成逐工程取汇总行、对不上的那一位单独重跑，再拿本表逐行相加对撞（4,948 ＋ 21 = 4,969，两侧一致）。
+
+`dotnet build Dsh.slnx` 0 警告 0 错误（**1 分 09 秒**）之后分四批跑（1–14 / 15–28 / 29–35 / 36–41），**41 行**＝ 37 个测试工程 ＋ 4 个 `Dsh.TestSupport*` 夹具 exe（`NO-SUMMARY`）。比对脚本对着上一版表逐工程比条数，报「实测工程数 37 / 基线工程数 37，**唯一差异 `Dsh.SystemPrompt.Tests` 82→103**，基线里有而实测没有：空」。
 
 记录时间：2026-10-30（第 54 次刷新）。相对第 53 次：**条数只动一个工程**——`Dsh.SystemPrompt.Tests` 22→**82**（§177 的 B3.4b 服务本体，**+60**）。其余 36 个工程与第 53 次**逐位一致**（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**、`Loader` **78 / 0**、`Scope` **22 / 0**、`Schema` **71 / 0**）。合计 `4888 ＋ 60 =` **4948 通过 / 5 跳过（总计 4953）**。
 

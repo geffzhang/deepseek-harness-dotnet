@@ -326,7 +326,7 @@ public sealed class SystemPrompt
             Variables = variables,
         };
 
-        if (_ctx.Waterfall(AssembleEvent, [assembly, context], () => assembly) is not PromptAssembly transformed)
+        if (Dispatch(context).Waterfall(AssembleEvent, [assembly, context], () => assembly) is not PromptAssembly transformed)
         {
             throw new InvalidOperationException(
                 "the system-prompt/assemble waterfall returned no assembly (a waterfall listener must call next() or return one)");
@@ -350,6 +350,110 @@ public sealed class SystemPrompt
             Tools = transformed.Tools,
             Variables = transformed.Variables,
         };
+    }
+
+    /// <summary>
+    /// 刷新一次**已接受装配**里的运行时上下文（上游 <c>refreshContext</c>）。
+    /// </summary>
+    /// <param name="assembly">这一作用域、这一步已经接受的装配。</param>
+    /// <param name="context">同一个作用域与当前的插件自定义装配字段。</param>
+    /// <returns>上下文按当前提供者重新求值之后、其余三条通道原样沿用的装配。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="assembly"/> 为 <see langword="null"/>。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>它只动一条通道。</b> 分区、工具、变量都保持已接受的样子——它们的提供者与装配瀑布
+    /// **不重跑**（这是它和 <see cref="Assemble"/> 的全部区别，也是它存在的理由：
+    /// 请求准入时需要"最新的事实"，但不需要"重算一遍提示词"）。于是返回的装配与入参
+    /// <b>共享分区、工具、变量三个列表实例</b>，只有 <see cref="PromptAssembly.Contexts"/> 是新的。
+    /// </para>
+    /// <para>
+    /// <b>三条规则各自都有一个不报错的错法。</b>
+    /// </para>
+    /// <list type="number">
+    /// <item><b>只由瀑布加进来的上下文保留原值</b>（当前没有同名提供者 ⇒ 原样放进结果）。
+    /// 写成"凡是不在提供者表里的就丢掉"，会把插件在装配瀑布里追加的上下文静默清空。</item>
+    /// <item><b>当前抑制只摘可选条目，且可选提供者根本不求值。</b> 先求值再过滤同样"结果对"，
+    /// 但会让一个在抑制期不该被读的提供者照常跑一次——判据是"抛没抛",不是"在不在结果里"。</item>
+    /// <item><b>缺席的必需条目按位置插回去，插在第一个位置更大的现有条目之前。</b>
+    /// 直接追加到末尾会让"必需"这个语义在顺序上失效，而顺序是请求字节的一部分。</item>
+    /// </list>
+    /// <para>
+    /// 上游第 3 条用 `providers.get(entry.name)` 找插入点，所以**未注册的条目永远不是插入点**——
+    /// 一个瀑布加进来的上下文不会把必需条目挤到它前面。
+    /// </para>
+    /// </remarks>
+    public PromptAssembly RefreshContext(PromptAssembly assembly, AssembleContext? context = null)
+    {
+        ArgumentNullException.ThrowIfNull(assembly);
+        context ??= new AssembleContext();
+
+        var providers = _layers.Merge(context.Scope, layer => layer.Contexts);
+        var suppressed = !_layers.Global.RuntimeContextSuppressors.IsEmpty
+            || _layers.ChainLayers(context.Scope).Any(layer => !layer.RuntimeContextSuppressors.IsEmpty);
+
+        // 当前在册的必需条目；被上面那一轮"命中"过的名字从这里划掉（见循环里的 Remove）。
+        var required = new OrderedDictionary<string, PromptContext>(StringComparer.Ordinal);
+        foreach (var entry in providers)
+        {
+            if (entry.Value.Required == true)
+            {
+                required[entry.Key] = entry.Value;
+            }
+        }
+
+        var contexts = new List<AssembledContext>(assembly.Contexts.Count);
+        foreach (var accepted in assembly.Contexts)
+        {
+            providers.TryGetValue(accepted.Name, out var provider);
+
+            // 这一条已经被接受过了——哪怕它现在因为"被抑制"要被摘掉，也不再补一遍。
+            required.Remove(accepted.Name);
+
+            if (suppressed && provider?.Required != true)
+            {
+                continue;
+            }
+
+            contexts.Add(provider is null ? accepted : ResolveContext(provider, context));
+        }
+
+        foreach (var provider in required.Values)
+        {
+            var index = contexts.FindIndex(entry =>
+                providers.TryGetValue(entry.Name, out var next) && next.Order > provider.Order);
+
+            contexts.Insert(index < 0 ? contexts.Count : index, ResolveContext(provider, context));
+        }
+
+        return new PromptAssembly
+        {
+            Sections = assembly.Sections,
+            Contexts = contexts,
+            Tools = assembly.Tools,
+            Variables = assembly.Variables,
+        };
+    }
+
+    /// <summary>装配瀑布的分发上下文：按作用域路由监听器。</summary>
+    /// <param name="context">本次装配的调用方上下文。</param>
+    /// <returns>带着准入过滤的上下文。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>上游把这一步藏在 <c>waterfall(scopeTarget(this, scope), …)</c> 的接收者里。</b>
+    /// `scopeTarget` 造的是一个"路由身份 + 准入判定"的载体：未打标的监听器**全局**收得到，
+    /// 打了标的只在"它就是派发键或派发键的祖先"时收得到。本仓的载体是
+    /// <see cref="ScopedCarrier"/>，过滤器要显式挂到分发上下文上（`C249`）。
+    /// </para>
+    /// <para>
+    /// <b>作用域为空时也要过滤。</b> 一条注册在某个作用域里的监听器不该看见
+    /// "无作用域"的装配——写成"没作用域就不过滤"会让每个 agent 的监听器都掺进全局装配，
+    /// 而那正是"每个 agent 各自整形自己的提示词"这件事失效的样子。
+    /// </para>
+    /// </remarks>
+    private Context Dispatch(AssembleContext context)
+    {
+        var carrier = ScopedCarrier.Target(_ctx, context.Scope);
+        return _ctx.Filtered(carrier.Admits);
     }
 
     /// <summary>把一条注册的运行时上下文求值成装配条目。</summary>

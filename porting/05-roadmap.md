@@ -16881,7 +16881,7 @@ C240 就是靠这条新参数改回的 `2026-10-30`。
 | 批次 | 状态 | 分子（行） |
 |---|---|---|
 | B0 / B1 / B2 / B4 | 已完成 | 6,967 ＋ 8,943 ＋ 16,860 ＋ 10,360 = **43,130** |
-| B3 | 已完成 `core/scope`（471）＋ `agent-loop/inbox.ts`（244）＋ `agent-loop/runtime-context.ts`（164） | **879** |
+| B3 | 已完成 `core/scope`（471）＋ `agent-loop/inbox.ts`（244）＋ `agent-loop/runtime-context.ts`（164）＋ `core/system-prompt`（691） | **1,570** |
 | B5 | 未开工 | 0 |
 
 B3 的 11,175 可分解为 `agent`(1,656) ＋ `agent-default-model`(97) ＋ `agent-loop`(2,478) ＋
@@ -16892,10 +16892,10 @@ B3 的 11,175 可分解为 `agent`(1,656) ＋ `agent-default-model`(97) ＋ `age
 
 | 口径 | 算式 | 结果 |
 |---|---|---|
-| **按脊柱行数**（推荐） | 44,009 / 58,405 | **75.4 %** |
-| 按批次数（等权，B3 折算 7.9 %） | (4 ＋ 0.079) / 6 | 68.0 % |
-| 相对全仓生产源码 | 44,009 / 646,340 | 6.8 % |
-| 若把 T 测试基建计进分母与分子 | 51,210 / 65,606 | 78.1 % |
+| **按脊柱行数**（推荐） | 44,700 / 58,405 | **76.5 %** |
+| 按批次数（等权，B3 折算 14.0 %） | (4 ＋ 0.140) / 6 | 69.0 % |
+| 相对全仓生产源码 | 44,700 / 646,340 | 6.9 % |
+| 若把 T 测试基建计进分母与分子 | 51,901 / 65,606 | 79.1 % |
 
 **口径差异的全部来源**：① `U 产品 UI`（168,434 行 / 26.1 %）与 `其余`（580,734 行，含
 `experimental/*` 的 `inspector` 16,086、`webworker-runtime` 14,155）**不在首批范围**，
@@ -16904,20 +16904,21 @@ B3 的 11,175 可分解为 `agent`(1,656) ＋ `agent-default-model`(97) ＋ `age
 `ptc.ts` 792 行与两份类型表 1,151 行），而 B0 的 6,967 行里 `vendor/cordis` 只有 2,696 行
 却依赖 351 个包。**按行数算进度会系统性低估难点批次。**
 
-⚠️ **上表是 §175 当时的快照（B3.3 收完时）**。B3.4a / B3.4b 之后 `Dsh.SystemPrompt` 已落下 48 个上游 `it`，
-但按本节的**整文件口径**，`system-prompt`（691 行）要等 B3.4c 收完 `refreshContext` 与 `scoped.spec.ts`
-才计入分子——所以**这三个读数没有跟着搬**，别把它们当成"今天的进度"。重算的口径与算式都在本节，
-下一个整文件收完时按同样的三行重算一次即可。
+⚠️ **上表每收完一个"整文件"重算一次。** §177 收尾时它还是 B3.3 的快照（75.4 %），因为 `system-prompt` 的 691 行
+按整文件口径没落完；§178 收完 `refreshContext` 与 `scoped.spec.ts` 之后，`system-prompt`（691）正式进分子，
+于是 B3 的分子从 879 变成 **1,570**、脊柱读数从 75.4 % 变成 **76.5 %**（B3 自身 7.9 % → **14.0 %**）。
+**这不是"进度涨了两个点"，是同一批代码换了个记法**——下一片 `agent.ts`（1,656）同样要等它整份收完才进分子。
 
 ### 五、B3 还剩多少
 
-**10,296 行**：`agent-loop` 本体 2,070（`index.ts` 929 / `agent.ts` 705 / `tool-calls.ts` 290 /
-`assistant-stream.ts` 140 / `constants.ts` 6）、`tools` 5,782、`system-prompt` 691、
-`agent` 1,656、`agent-default-model` 97。
+**9,605 行**：`agent-loop` 本体 2,070（`index.ts` 929 / `agent.ts` 705 / `tool-calls.ts` 290 /
+`assistant-stream.ts` 140 / `constants.ts` 6）、`tools` 5,782、
+`agent` 1,656、`agent-default-model` 97。（`system-prompt` 691 行已在 §178 收完，从这份清单里划掉；
+验算：11,175 − 1,570 = 9,605。）
 
 ### 六、一句话
 
-**脊柱 75.4 %、B3 自身 7.9 %、相对全仓 6.8 %** —— 三个数都对，取决于分母。
+**脊柱 76.5 %、B3 自身 14.0 %、相对全仓 6.9 %** —— 三个数都对，取决于分母。
 对外只报第一个时，必须带上"不含 UI 与 experimental"这半句。
 
 ## §176 `B3.4a`：`system-prompt` 的渲染层 —— 一片"只收纯函数"的切法，和一次红错了对象的变异
@@ -17089,3 +17090,96 @@ C# 没有"同步抛出 vs rejection"这条分界，`Context.Waterfall` 也是同
 - ⚠️ B3.4a 的注释里写着"调用点仍是 `Text = context => …`"——**那是错的**：
   C# 不允许 lambda 走用户定义转换，`Text = context => "x"` 编译不过。这一片补了
   `PromptText.Dynamic(…)` 并把注释改成实测事实。
+
+## §178 `B3.4c`：`system-prompt` 收尾 —— 一个"按作用域路由"的缺口，和上游自己说反的一句话
+
+### 一、这一片是什么
+
+`system-prompt` 691 行的最后一片：`refreshContext`（上游 3 个 `it`，其中一个两行 `it.each`，
+共 **4 次执行**）与 `scoped.spec.ts` **全部 14 个 `it`**。加上 B3.4a 的 12 个与 B3.4b 的 48 个，
+上游三个 spec 的 **79 个 `it` 全部落地**，`Dsh.SystemPrompt.Tests` 22 → 82 → **103** 条。
+
+### 二、刷新只动一条通道——"没变"怎么写才不是废话
+
+`refreshContext` 的契约是"上下文按当前提供者重新求值，其余三条通道保持已接受的样子"（请求准入
+要的是最新事实，不要重算提示词）。于是它最容易写成一组**永远成立**的断言：分区还在、工具还在、
+变量还在——一个"再装配一次再把上下文覆盖回去"的实现同样满足这三句。
+
+四条判据各自钉一件事，且都配了能变化的对照：
+
+| 判据 | 钉的是什么 | 对照 |
+|---|---|---|
+| `RefreshesContextWithoutReassemblingSectionsToolsVariablesOrWaterfallAdditions` | 三条通道**是同一个实例**（`Assert.Same`），工具**正文**停在 `before` | 上下文那条的正文确实从 `before` 变成了 `after` |
+| 同上，四个计数器 | 装配瀑布、工具提供者、变量提供者各**只跑一次** | 刷新跑第二遍会变成 2 |
+| `DoesNotMutateTheAcceptedContextListInPlace` | 入参的**清单**是空的、返回的清单不是它 | 返回的清单里有一条 |
+| `InsertsMissingRequiredContextsBetweenExistingEntriesByOrder` | 缺席的必需条目按**位置**插进去 | 按注册顺序追加会得到 `[a, b]` 而不是 `[b, a]` |
+
+⚠️ **`>` 还是 `>=` 只差一个字符，而它只被一条用例判。** 上游用严格大于判插入点，
+`InsertsAMissingRequiredContextAfterAnEntryWithTheSameOrder` 用一个"位置相同"的夹具把它分开——
+没有这一条时，M6 会把 `>` 改成 `>=` 而全仓仍然全绿（其余两条用例的插入点位置都严格更大）。
+**"同位置"在真实部署里少见到没人写用例，所以这个字符只能靠一条专门的夹具守住。**
+
+### 三、真正的缺口：装配瀑布没有按作用域路由
+
+`scoped.spec.ts` 最后一条：`an agent.ctx assemble listener shapes only its own scope's assemblies`。
+上游 `assemble` 分发瀑布时传的不是 `this`，而是 `scopeTarget(this, scope)` —— 一个在自身上挂
+`[Context.filter]` 的接收者；cordis 分发时逐个监听器上下文问"放不放行"。
+
+**本仓的 `Assemble` 直接 `_ctx.Waterfall(...)`，等于没有路由。** 症状不是报错：注册在某个作用域
+上的监听器会**对全局装配也生效**，于是"每个 agent 各自整形自己的提示词"静默失效——所有 agent
+看到的是最后一个监听器的整形结果。判据 `AnAgentCtxAssembleListenerShapesOnlyItsOwnScopesAssemblies`
+两侧都断（作用域装配里有它、全局装配里没有），并数**被调用的次数**（恰好 1）——
+只判前一句的话，一个"把监听器接到全局"的实现通过；只判后一句的话，一个**根本没接上**的实现通过。
+
+修法是把已有的 `Dsh.Scope.ScopedCarrier`（"路由身份 + 准入判定"）挂到分发上下文上：
+`_ctx.Filtered(carrier.Admits)`。**作用域为空时也要过滤**——否则未打标的装配会把打了标的监听器
+一起收进来，那正好是把上一条错法换了个方向。载体差记在 `C249`。
+
+### 四、上游 spec 自己的注释与代码说的不是一件事
+
+`scoped.spec.ts` 那条变量的用例，注释写着 *Re-minting a scope with the SAME key starts clean*，
+代码却铸的是另一个名字（`child2`）。两件事不是一回事：换名字重铸干净，可能只是"新键没有旧内容"；
+**同键重铸干净**才证明"层被回收了"。本仓两条都判，并在用例备注里写明这处不一致——
+`SameLayerVariableDuplicatesThrowAndTheLayerIsCleanAfterDisposal` 的后半段就是上游注释声称、
+而代码没测的那一半。
+
+### 五、变异（16 条）
+
+一条通道、只动新代码（`RefreshContext` 与 `Dispatch`）：**16 条全红 / 0 绿 / 0 编译失败**。
+
+值得记的是三组"必须分开打"的：
+
+- **M3 / M4** 打在同一个 `if` 的两半：`suppressed`（抑制生效时跳过）与 `provider?.Required != true`
+  （这条是不是必需）。任何一半写成恒假，另一半都会让其余用例保持绿。
+- **M15 / M16** 打在路由的两半：载体**带不带键**、分发**过不过滤**。前者丢了键 ⇒ 作用域监听器
+  哪次都收不到（"没接上"），后者不过滤 ⇒ 全局也被整形（"接错了"）。两条红在同一条用例上，
+  但红的**方向相反**——这正是那条用例两侧都断的意义。
+- **M8 / M9 / M10** 是三条通道各一份"不再共享实例"。**"N/N 变异全红"不等于覆盖**：
+  这三条之所以都写，是因为一个只把 `Sections` 换成拷贝的实现，`Assert.Same` 那三句里只红一句，
+  而它到底是"漏了工具"还是"漏了变量"从红的条数上看不出来。
+
+⚠️ **M11 红了 7 条**（`Contexts = contexts` → `Contexts = assembly.Contexts`）。这不是判据弱，
+是这条变异**删多了**：它把整条新清单丢掉，于是每一条断言上下文的用例都红。同族事故的另一头是
+"一条都没红"，两者都不知道自己测的是哪一句。
+
+### 六、落地与报数（第 55 次实测）
+
+- `src/Dsh.SystemPrompt` 加 `RefreshContext` ＋ `Dispatch`（`ScopedCarrier` 路由），
+  引用面不变（`Dsh.Scope` 在 B3.4b 已经在）；
+- `test/Dsh.SystemPrompt.Tests` 加 `SystemPromptRefreshTests.cs`（7 条：上游 3 个 `it` / 4 次执行
+  ＋ 3 条自有）与 `SystemPromptScopeTests.cs`（14 条，上游 `scoped.spec.ts` 全部）；
+- `dotnet build Dsh.slnx` 0 警告 0 错误（**1 分 09 秒**）；41 行逐工程串行分四批，
+  **4,969 通过 / 5 跳过 / 0 失败（4,974）**；
+- 逐工程比对：**唯一差异 `Dsh.SystemPrompt.Tests` 82 → 103**，其余 36 个工程逐位一致；
+- ⚠️ **那个挂住的家族这一轮闹了三次，其中两次是我自己的操作造成的假数**：`Dsh.Llm.Tests` 在批量里
+  报 **90**（901 秒被杀）、重跑一次报 **86**（300 秒被杀）、再跑一次才对 **96**。
+  `[FATAL ERROR] Xunit.Sdk.TestPipelineException` 三次都在。
+  ⚠️ 更值得记一笔的是**日志里出现了同一批工程的第二遍**（两次运行的耗时字段不同：一次
+  `Llm` 6 秒 96 条，一次 901 秒 90 条）——`合计不许手算两次`。做法是**逐工程取汇总行、
+  对不上的那一位单独重跑**，再拿基线表逐行相加对撞（4,948 ＋ 21 = 4,969，两侧一致）。
+
+### 七、下一步
+
+`system-prompt` 整块收完（79 / 79 个 `it`）。下一片是 `agent.ts`（**1,656 行**）→ 然后才是
+`agent-loop/index.ts`（929 行，第一句就 `import` 渲染三件套）。B3 剩下的：`tools`（5,782）、
+`agent`（1,656）、`agent-default-model`（97）、`agent-loop` 本体 2,070。
