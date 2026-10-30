@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import re
 import sys
@@ -149,7 +150,7 @@ def cmd_update(args: argparse.Namespace) -> int:
     if target is None:
         raise SystemExit(f"找不到 {args.id}")
 
-    for field in ("title", "what", "cause", "decision", "test", "status"):
+    for field in ("title", "what", "cause", "decision", "test", "status", "created"):
         value = getattr(args, field, None)
         if value is not None:
             target[field] = value
@@ -314,12 +315,16 @@ def main(argv: list[str]) -> int:
     new.add_argument("--decision", required=True)
     new.add_argument("--test", default="")
     new.add_argument("--status", default="gap", choices=sorted(STATUS_LABEL))
-    new.add_argument("--created", default="2026-10-23")
+    # ⚠️ 以前这里写死 `"2026-10-23"`，于是每一次 `new` 都静默记成那一天：
+    # 台账里"最近加的条目"看起来比老的还早，而没有任何东西会红。改成取当天。
+    new.add_argument("--created", default=datetime.date.today().isoformat())
     new.set_defaults(func=cmd_new)
 
     update = sub.add_parser("update")
     update.add_argument("id")
-    for field in ("title", "what", "cause", "decision", "test", "status"):
+    # `created` 也在可改之列：一条写错日期的条目除了删号重登没有别的办法，
+    # 而重登会换掉编号——编号正是别处引用的东西。
+    for field in ("title", "what", "cause", "decision", "test", "status", "created"):
         update.add_argument(f"--{field}", default=None)
     update.set_defaults(func=cmd_update)
 

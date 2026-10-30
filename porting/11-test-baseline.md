@@ -9,7 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
-| 18 | 0 | `Dsh.AgentLoop.Tests`（§173，B3.2：上游 `agent-loop/src/inbox.ts` **244 行 / `inbox.spec.ts` 278 行 / 7 个 `it`**；**15 个方法 / 18 次执行**——14 条 `[Fact]` ＋ 1 条 4 行的 `[Theory]`（坐标守卫那四支）。上游 7 个 `it` 全部落地，另补 8 条自有：`claim` 的三位、两条列表的扫描顺序、空操作不落事件、坐标守卫其余四支、「丢弃先于插入」、`inserted` 与调用方脱钩、一个监听器抛错不拖累别人、wire schema 的规范化。33 条变异 **32 红 / 1 绿并明写不可观测**（M4 与第四个合取项重复）） |
+| 38 | 0 | `Dsh.AgentLoop.Tests`（§174，B3.3 把 `runtime-context` 的两处投影收进同一个工程：**12 ＋ 8 = 20 条**——`SystemPromptProjectionTests` 12（上游 `system-prompt-projection.spec.ts` 8 个 `it` ＋ 自有 4）与 `RuntimeContextProjectionTests` 8（上游 `runtime-context.spec.ts` 1 个 `it` ＋ 自有 7）。上游那 9 个 `it` 全部落地；23 条变异 **22 红 / 1 绿并明写不可观测**（M22 先订阅再恢复）。§173，B3.2：上游 `agent-loop/src/inbox.ts` **244 行 / `inbox.spec.ts` 278 行 / 7 个 `it`**；**15 个方法 / 18 次执行**——14 条 `[Fact]` ＋ 1 条 4 行的 `[Theory]`（坐标守卫那四支）。上游 7 个 `it` 全部落地，另补 8 条自有：`claim` 的三位、两条列表的扫描顺序、空操作不落事件、坐标守卫其余四支、「丢弃先于插入」、`inserted` 与调用方脱钩、一个监听器抛错不拖累别人、wire schema 的规范化。33 条变异 **32 红 / 1 绿并明写不可观测**（M4 与第四个合取项重复）） |
 | 96 | 0 | `Dsh.Ai.ChatClient.Tests` |
 | 221 | 0 | `Dsh.Ai.DeepSeek.Tests` |
 | 54 | 0 | `Dsh.Ai.Retry.Tests` |
@@ -28,7 +28,7 @@
 | 96 | 0 | `Dsh.Http.Proxy.Tests`（§154：`packages/util/http-proxy/src/policy.ts` **343 行 / 10 个函数**；上游 `policy.spec.ts` 的 31 个 `it`（含 `.each` 语料共 **56 次执行**）全部对上，另加 `matcher-parity.spec.ts` 那 9 行绕过语料并成一条 `[Theory]`。**`install.ts` 的函数不全在本工程**：§155 接上 `PolicyWebProxy`（`proxyRouteFor` / `createPolicyDispatcher`）与 `ChildEnvironment`（`proxyEnvironmentForChild` / `clearedProxyEnv`）＋24 次执行；§158 补上进程级安装那一层 ＋10 次执行——`DefaultProxyTests` 5 条（`HttpClient.DefaultProxy` 的五条实测语义，`C208` 的落点就是靠它们定的）＋ `ProcessProxyInstallTests` 5 条） |
 | 18 | 0 | `Dsh.LaunchEnvironment.Tests`（§159：`packages/util/launch-environment/src/index.ts` **137 行 / 4 个函数**；上游 spec 的 **15 次执行**（`launchedThroughSsh` 的 6 ＋ 2 行两张 `it.each`、`createLaunchEnvironmentSnapshot` 5 条、`launchEnvironmentOf` 2 条）全部对上，另补 3 条自有：名字折叠的两支、同层两次整份替换、服务键字面量） |
 | 96 | 0 | `Dsh.Llm.Tests`（批量跑曾报 77 / 81 / 83 / 93 / **76** / **95**，单独重跑都是 96） |
-| 78 | 0 | `Dsh.Loader.Tests`（§144 那次批量跑报 **70** 并挂住 681 秒，单独重跑 72 / 9 秒。§152：`ActivationAuditTests` 4 条真树判据——审计那一面的接缝转发。§156：＋2 条——`GivesTheSameProjectionForTheSameEntryEveryTime`（`C216` 的投影同一性，**真树**才红）与 `Loader_WhenItsContextIsDisposed_ShouldNoLongerBeInTheServiceTable`） |
+| 78 | 0 | `Dsh.Loader.Tests`（§144 那次批量跑报 **70** 并挂住 681 秒，单独重跑 72 / 9 秒；§174 那次（第 52 次）**挂住 901 秒报 77**，单独重跑 78 / 279 ms。§152：`ActivationAuditTests` 4 条真树判据——审计那一面的接缝转发。§156：＋2 条——`GivesTheSameProjectionForTheSameEntryEveryTime`（`C216` 的投影同一性，**真树**才红）与 `Loader_WhenItsContextIsDisposed_ShouldNoLongerBeInTheServiceTable`） |
 | 71 | 0 | `Dsh.Schema.Tests` |
 | 22 | 0 | `Dsh.Scope.Tests` |
 | 373 | 0 | `Dsh.Semver.Tests`（§142：SemVer 子集；期望值由真 `semver@7.8.5` 算出的对照表，脚本入库） |
@@ -50,7 +50,11 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：**36** 个测试工程，**4846 通过 / 5 跳过 / 0 失败**（总计 4851）。第 51 次仍然做到"逐行相加 = 合计"（4,846 ＋ 5 ＝ 4,851）。
+**合计**：**36** 个测试工程，**4866 通过 / 5 跳过 / 0 失败**（总计 4871）。第 52 次仍然做到"逐行相加 = 合计"（4,866 ＋ 5 ＝ 4,871）。
+
+记录时间：2026-10-30（第 52 次刷新）。相对第 51 次：**只动一个工程**——`Dsh.AgentLoop.Tests` 18→**38**（§174 的 B3.3：`SystemPromptProjection` 12 ＋ `RuntimeContextProjection` 8）。其余 35 个工程与第 51 次**逐位一致**（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**——跳过仍是 **5**，全部环境相关）。合计 `4846 ＋ 20 =` **4866 通过 / 5 跳过（总计 4871）**。
+
+**这一轮那个挂住的家族又闹了一位，而且只少一条**：`dotnet build Dsh.slnx` 0 警告 0 错误（1 分 38 秒）之后按区间分批跑（1–10 / 10–11 / 12–21 / 23–31 / 32–40），**`Dsh.Loader.Tests` 跑了 901 秒、报 77**（基线 **78**，单独重跑 **78 / 279 ms**）。⚠️ 它**打了汇总行、写着 `失败: 0`**，与"某个用例被删了"长得一模一样——这一族的第二个"只少一条"成员（第一个是 §171 的 `Dsh.Scope.Tests` 21/22）。⚠️ `timeout 900` 杀了 `dotnet` 但**杀不掉 `testhost.exe`**：那次是 `taskkill /F /IM testhost.exe` 之后脚本才继续往下走（顺手记：`Dsh.Scope.Tests` 因为批次区间从 23 起被整块跳过，是**事后补跑**的 22 / 0——**分批的代价是"某一段整块漏跑"，而漏掉的那一段不会自己报错**，逐工程与表比对才是唯一闸门）。
 
 记录时间：2026-10-30（第 51 次刷新）。相对第 50 次：**新增一个测试工程** `Dsh.AgentLoop.Tests`（**18 条**，§173 的 B3.2）＋ `Dsh.Session.Json.Tests` 163→**169**（§173 读侧 6 条）。其余 34 个工程与第 50 次**逐位一致**（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**——跳过仍是 **5**，全部环境相关）。合计 `4822 ＋ 18 ＋ 6 =` **4846 通过 / 5 跳过（总计 4851）**。
 

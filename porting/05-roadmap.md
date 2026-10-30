@@ -16505,6 +16505,8 @@ M16 同一批 disposer 改成正序 → RED | failed=[KeepsAYieldedRegistrationL
 `Dsh.AgentLoop` 的引用面是 `Dsh.Ai` / `Dsh.Session` / `Dsh.Session.Json` / `Dsh.Session.Projection`，
 **没有 `Dsh.Cordis`**：`ReactLoopInbox` 不认识 `Context`，通知只经 `IAgentEventDispatch` 出去
 （真正的实现在 `AgentEventDispatch`，它才需要上下文）。
+（这是 `B3.2` 那时的引用面。`B3.3` 为 `runtime-context.ts` 的 `ctx.on('session/event')` 加了
+`Dsh.Cordis`——**是另一个文件带进来的，不是 inbox 需要它**，见 §174 第二节。）
 
 ### 三、⚠️ 第一条接缝漏了：每次 append 都在抛
 
@@ -16623,3 +16625,220 @@ M32/M33 是读侧的，必须换工程跑——见下一节。
 接下来仍是 `agent-loop` 的另一个入参 `runtime-context`（164 行 / 51 行 spec），
 然后 `agent-loop/index.ts`（929 行）、`tools`（5,782 行）、`system-prompt`（691 行）、
 `agent`（1,656 行）。B4 的两条护栏（`T006` / `T009`）仍等 B3.5 与 B5。
+
+⚠️ 那句"51 行 spec"是**错的**：只数到了 `runtime-context.spec.ts` 一个文件，
+`system-prompt-projection.spec.ts`（222 行 / 8 个 `it`）也判这个文件——见 §174 第一节。
+
+## §174 `B3.3`：`runtime-context` —— 一个"判不了自己名字"的 spec，和一次被 shell 吃掉的登记
+
+### 一、这一片要判什么，以及上一片把它数错了
+
+上游 `packages/core/agent-loop/src/runtime-context.ts` **164 行**，里面是**两个类**：
+
+- `SystemPromptProjection`（107 行）：决定渲染好的系统提示词怎么落到会话表面上——追加还是替换头、
+  要不要把还活着的尾节点清空；它**只算不提交**；
+- `RuntimeContextProjection`（50 行）：跟着"最后一条留存的运行时上下文快照"走，恢复一次、
+  然后订阅 `session/event`；同样只算不提交。
+
+§173 的第十节写着"接下来是 `runtime-context`（164 行 / 51 行 spec）"。**那个 51 行只数到了一个文件。**
+按 `it` 数依赖：
+
+| spec 文件 | 行数 | `it` |
+| --- | ---: | ---: |
+| `tests/runtime-context.spec.ts` | 51 | **1** |
+| `tests/system-prompt-projection.spec.ts` | 222 | **8** |
+
+第二条 `grep SystemPromptProjection` 一次就查到，落在 `tests/system-prompt-projection.spec.ts`——
+它直接 `new SystemPromptProjection(session)`，是这个类**唯一**的判据。若照 51 行那份动手，
+**107 行里三分之二的代码一条判据都不会有**，而"覆盖率"看上去还挺正常。
+
+这是同一条教训的第二次：**按函数/`it` 数依赖，不按文件名数**。§173 里它表现为"一条 `describe` 不是一个面"，
+这里表现为"一个源文件不只有一个 spec"。
+
+### 二、落位与依赖面：`Dsh.Cordis` 是另一个文件带进来的
+
+两个类都住 `src/Dsh.AgentLoop/`（L5，上游同在 `@deepseek-ai/dsh-agent-loop`），不新建工程。
+代价是 `Dsh.AgentLoop.csproj` 多了一条 `Dsh.Cordis` 引用——因为 `RuntimeContextProjection`
+的构造函数要 `ctx.On(SessionStore.EventEvent, …)` 才能跟着权威事件走。
+
+⚠️ **这条引用不属于 `inbox`。** §173 第二节写着"`Dsh.AgentLoop` 的引用面…没有 `Dsh.Cordis`"，
+那句话当时是对的（`ReactLoopInbox` 不认识 `Context`），现在整句话过期了。改法不是删掉它，
+而是把它标成**那一片的事实**、并指向本节——**一个工程的引用面会随文件多起来而变，"某一片当时的引用面"
+不是永久真理**。
+
+`SystemPromptProjection` **不碰 `Context`**：它每次调用都重读一遍会话表面，没有任何状态要跟。
+
+### 三、⚠️ 上游那 1 个 `it` 判不了它名字里的两件事
+
+`runtime-context.spec.ts` 那一条的名字是 *"restores the latest visible owned snapshot and ignores other sessions"*。
+逐字读它，会以为"最新"和"忽略别的会话"都被判住了。实际两件都没判住：
+
+**① "最新"分不出来。** 那个用例追加了两条快照（`retained`、`shadowed`），但**第二条被压缩遮蔽了**，
+于是恢复时表面上只有一条可见快照。**"新到旧找第一条"与"旧到新找第一条"给出同一个答案。**
+本仓补的 `RestoresTheNewestVisibleSnapshotNotTheOldest` 让两条都可见，方向写反就会挑中老那条
+（变异 M10 实测红）。
+
+**② "忽略别的会话"是没有正对照的否定断言。** 那一格断言的是"另一个会话写了一条快照，本会话的
+`project('retained')` 仍返回 `undefined`"。一个**压根没订阅**的实现（构造里那个 `ctx.on` 删掉、
+或句柄没交出去）给出同一个结果——它绿得毫无信息。本仓补的 `FollowsANewSnapshotOnTheSameSession`
+才是正对照：同会话来了新快照，`project(同一段文本)` 必须返回 `undefined`（认下了）；
+没认下就返回一条消息（变异 M13 / M19 都打在这里）。
+
+这是本仓第四次遇到"否定断言要有正对照"（前三次：`off()` 的引用相等、通知路径的"没被调用"、
+护栏里"载重的排除必须配正对照"）。**否定断言的反面必须有人证明它是可达的**，否则它只是在
+描述"什么都不会发生"。
+
+### 四、系统提示词的三个细节：三态的 `text`、最新而不是头、返回顺序
+
+**① 一个系统节点的 `text` 是三态（不是两态）。**
+
+```ts
+const text = content.length === 0 ? '' : textOf(event.data.message)
+// textOf: 恰好一个块且是文本块 ⇒ 那句话；否则 undefined
+```
+
+- `''` —— 内容块列表为空 ⇒ **休眠**（不提供有效文本，也不要求反复替换）；
+- `undefined` —— 活着但**读不出一句话**（多块、或唯一那块不是文本）⇒ **必须被归一化**；
+- 非空串 —— 就是那句话。
+
+把 `undefined` 也算休眠，多块提示词和推理块节点就会永远留在表面上——而它们派生成
+"内容奇怪或没有内容"的消息，模型每次请求都看得见。上游第 1 个 `it` 判的就是这件事。
+
+反过来，**"多块"也不等于"第一块"**：把 `textOf` 简化成"找第一个文本块"，
+"渲染结果恰好等于第一块"的那一次会被判成没变 ⇒ 那个节点永远归一化不了。**上游 8 条没有一条判这个**，
+本仓补了 `DoesNotTreatTheFirstBlockOfAMultiblockNodeAsItsText`（变异 M9 打在这里）。
+
+**② 有效提示词是"最后一个还活着的节点"，不是头。**
+
+```ts
+const latest = nodes.findLast(node => node.text !== '') ?? head
+if (latest.text === rendered) return []
+```
+
+连续序列第一次改提示词是**追加**：表面上变成 `[v1, user, v2]`，此时头是 `v1`、有效的是 `v2`。
+拿头去比新文本，`v1 !== v2` ⇒ 每次请求都再追加一个系统节点。上游第 6 个 `it` 的
+"`Project('v2') == []`"那一格判的就是它（变异 M4）。
+
+**③ 归一化那一支的返回顺序是契约。**
+
+```ts
+const updates = nodes.slice(1).filter(node => node.text !== '')
+  .map(node => this.replace(node.seq, ''))
+if (head.text !== rendered) updates.push(this.replace(head.seq, rendered))
+```
+
+先清**每一条**还活着的尾（自头往后），**最后**替换头。两条替换互不重叠 ⇒ 顺序在功能上没差别，
+但日志里的先后与上游就不一样了；而"只清最新那条"会让中间那版提示词留在表面上，
+下一次"能读历史"的路由恢复时它又成了"有效提示词"——模型看到的是**中间那一版**。
+上游第 7 / 8 个 `it` 判到了"头 ＋ 一条尾"的两格，本仓补的 `EmptiesEveryActiveTailNotJustTheLatest`
+把它扩到"两条尾 ＋ 顺序"。
+
+另有一个**不写出来就一定会写错**的地方：`head.text !== rendered` 里左边是 `string | undefined`。
+C# 写成 `head.Text == rendered` 会走字符串的**序数相等**（`null != "v1"` 为真），这一支是对的；
+但写成 `head.Text ?? "" == rendered` 就把 `null` 当成空串 ⇒ 多块头永远归一化不了（变异 M2）。
+
+### 五、变异：23 条 22 红，一条绿是"不可观测"、一条是"变异自己编不过"
+
+脚本 `porting/scripts/mutate_runtimecontext.py`：一个源目录（`src/Dsh.AgentLoop`）、
+一条通道（`Dsh.AgentLoop.Tests`）。逐条红线：
+
+| 变异 | 打的判据 |
+| --- | --- |
+| M1 休眠的尾也清 / M6 去掉"渲染为空" / M8 空内容读成 `null` | `EmptiesAllActiveNodesWhenClearingAnInHistoryPrompt` 等 |
+| M2 头文本 `null` 当空串 / M9 多块取第一块 | `ClearsMultiblock…` / `DoesNotTreatTheFirstBlock…` |
+| M3 尾扫描从 0 起 / M5 尾扫描倒序 / M7 路由能力判反 | 顺序与分支那几条 |
+| M4 "最后一个活着的"退化成头 | `AppendsAChangedPromptAfterCachedHistory…` |
+| M10 恢复从旧到新 | `RestoresTheNewestVisibleSnapshotNotTheOldest` |
+| M11 "标记有过"挪进可见性判断 | `DistinguishesNeverExistedFromNoneRetained` |
+| M12 不判"归本投影管" / M13 不判会话身份 / M14 不看 `sourceEventSeqs` / M15 遮蔽也不清 | 订阅那四条 |
+| M16 三态压成一态 / M17 不写那句"没有" / M18 清空也带 `form` / M19 只比存在性 | 三态与清空那两条 |
+| M20 `Dispose` 空实现 / M21 恢复不看表面 / M23 替换不带被遮蔽节点 | 卸载、恢复、表面层 |
+
+**M22（先订阅再恢复）实测绿。** 查因不是"判据没牙"：恢复阶段**一条事件都不产生**，
+两条顺序给出同一份状态。上游把它写成先恢复，本仓照抄——但源码里那句
+"恢复必须在订阅之前，否则会把刚收到的那条覆盖掉"是**没实测过的因果**，已按实测改写成
+"顺序照上游、本仓测不出差别、不当判据用"。**照抄与判得住是两件事，注释里不能混着写。**
+
+**M16 第一版 BUILD FAILED（CS0414）。** 第一版直接把 `!_seen &&` 删掉，于是 `_seen`
+赋值后再没被读过——本仓警告即错误。留下的写法让 `_seen` 被读一次、条件恒等于 `current.Length == 0`。
+与 §173 的 M8（CS0168）同族：**变异自己也得先能编译**，否则"红"是编译失败的红。
+
+### 六、上游没判的地方，本仓补了 11 条
+
+`system-prompt-projection.spec.ts` 的 8 条 ＋ `runtime-context.spec.ts` 的 1 条，一共 9 个 `it`。
+补的 11 条（4 ＋ 7）一条一格：
+
+| 自补判据 | 不判会怎样 |
+| --- | --- |
+| `DoesNotTreatTheFirstBlockOfAMultiblockNodeAsItsText` | 多块节点的"文本"被当成第一块 ⇒ 永远归一化不了 |
+| `ProjectsWithoutOwningTheCommit` | 顺手把事件也追加了 ⇒ 连跑三次写三条，而九条上游用例一条都不管这个 |
+| `KeepsTheHeadWhenNormalizingAnAlreadyMatchingPrompt` | 每个新序列多写一条"v1→v1"，头节点序号静默换人 |
+| `EmptiesEveryActiveTailNotJustTheLatest` | 中间那版提示词留在表面上，恢复后它就是"有效提示词" |
+| `FollowsANewSnapshotOnTheSameSession` | 没订阅也能让"忽略别的会话"绿（§三 ② 的正对照） |
+| `ClearsTheRetainedNodeWhenAReplacementCitesIt` | 压缩之后快照永久消失，而日志里"写过"的记录还在 |
+| `KeepsTheRetainedNodeWhenAReplacementCitesSomethingElse` | 把"引用了留存节点"这层判断去掉 ⇒ 每次压缩都丢快照 |
+| `DistinguishesNeverExistedFromNoneRetained` | 新会话收到"更早的快照不再生效"——它从没被告知过 |
+| `WritesTheClearedMarkerWithoutContributions` | 清空那句带上空的 `sections`，读侧以为"由零个贡献方装配" |
+| `RestoresTheNewestVisibleSnapshotNotTheOldest` | 用老那版快照判"已写过"（§三 ①） |
+| `StopsFollowingAfterDispose` | `Dispose` 空实现 ⇒ 监听器永不摘、对象泄漏，而长驻进程里没人发现 |
+
+⚠️ 有一条**不配判据**：`TextOf` 对"多块快照"返回 `null` 而不是 `""`。清空时渲染结果换成那句
+`Current runtime context: none…`（非空），于是 `null` 与 `""` 都不等于它——**两条路写出同一件事**。
+（同一个 `null`／`""` 在 `SystemPromptProjection` 那边就**必须**分得开：`""` 是休眠、`null` 是活着。）
+判"不可观测"而不是"判据弱"，与 §161 / §173 M4 同一条纪律。
+
+### 七、⚠️ 两条工具上的坑，都是"静默"的
+
+**① `diff_register.py new` 的参数里有反引号，被 shell 吃掉了。**
+第一次登记 `C240` 时直接敲在命令行上，于是 `ctx.on('session/event', …)` 变成了空串、
+`` `IEffectHandle` `` / `` `IDisposable` `` / `` `_subscription` ``全部消失，而脚本**照常打印"已登记 C240"**。
+存储层没有任何东西会红——一条正文残缺的条目与一条正文完整的条目长得一样。
+修法：把参数写进一个 `.py` 文件，用 `subprocess.run(argv 列表)` 调脚本（不经 shell）。
+**含反引号或 `$` 的文本给 shell 必须走文件 ＋ python 拼接**——这条教训已经写进 `MEMORY.md`，
+这次是它第一次以"工具自己的参数"形式复现。
+
+**② `--created` 的默认值写死成 `2026-10-23`。**
+于是每一次 `new` 都记成那一天：台账里"最近加的条目"看起来比老的（`2026-10-27`）还早，
+而 `check` 只校验测试路径，不管日期。已改成 `datetime.date.today().isoformat()`；
+`update` 也补上了 `--created`（否则一条写错日期的条目只能删号重登，而**编号正是别处引用的东西**）。
+C240 就是靠这条新参数改回的 `2026-10-30`。
+
+### 八、差异 `C240`、`C241`
+
+- **`C240`**：上游 `ctx.on(...)` 的 effect 归*调用方的 agent 级 fiber*，谁也不用记住那个句柄；
+  本仓 `Context.On` 同样返回 `IEffectHandle`，但没有东西替调用方持有它 ⇒
+  `RuntimeContextProjection` 实现 `IDisposable` 并把句柄存进 `_subscription`。
+  与 `SessionPreparation` 同法（C# 的 `using` 就是上游"随 fiber 卸载"）。
+- **`C241`**：两处契约类型的载体差。① 上游 `intent: SurfaceIntent<'system/message'>` 是**条件类型**
+  ⇒ "追加却带了 `sourceEventSeqs`"在编译期就不成立；本仓拆成 `SurfaceOp` ＋ 可空的
+  `SourceEventSeqs`，"替换才有值"成了约定，配套关系交给表面层（`Session.Append` 要求
+  `replace` 的 `sourceEventSeqs` 覆盖全部被遮蔽节点——变异 M23 就是被那一层抓红的）。
+  ② 上游 `SystemPromptDecisionInput` 是 interface，本仓是 `readonly record struct`；
+  `default` 恰好等于上游的 `REPLACING` 常量（两个 `false`）。
+
+### 九、验收点
+
+1. 两个 spec 文件的 **9 个 `it` 全部落地（9 / 9）**：`SystemPromptProjectionTests` **12 条** ＋
+   `RuntimeContextProjectionTests` **8 条**（`Dsh.AgentLoop.Tests` 18 → **38**）；
+2. **判据能被弄红**：23 条变异 **22 红 / 1 绿并明写不可观测**（M22），另有一条第一版 **BUILD FAILED**（CS0414）；
+3. 三条判据是从"绿得可疑"里挖出来的：上游那 1 个 `it` 的"最新"（§三 ①）、"忽略别的会话"缺正对照（§三 ②）、
+   多块 ≠ 第一块（§四 ①）；
+4. 一处**注释与实测不符**已改：`RuntimeContextProjection` 构造里"恢复必须先于订阅"那句因果
+   （不可观测 ⇒ 改成"照抄上游、不当判据用"）；
+5. `Dsh.AgentLoop` 的引用面多了 `Dsh.Cordis`，§173 第二节那句过期描述已就地标注并指向本节；
+6. 全仓实测重跑（第 52 次）：**4,866 通过 / 5 跳过 / 0 失败（总计 4,871）**，36 个测试工程
+   （40 个 `test/*/*.csproj`，4 个 `Dsh.TestSupport*` 夹具报 `NO-SUMMARY`），
+   与基线表逐位比对**不一致 0 处**、表内逐行相加等于实测合计。
+
+### 十、状态与下一步
+
+`runtime-context` **收完**（上游 9 / 9）。`Dsh.AgentLoop` 到此为止有 `inbox` 与两处投影，
+共 **38 条**判据。
+
+接下来是 `agent-loop` 的本体：`index.ts`（929 行）、`tool-calls.ts`（290 行）、
+`assistant-stream.ts`（140 行）、`tools`（5,782 行）、`system-prompt`（691 行）、
+`agent`（1,656 行）。B4 的两条护栏（`T006` / `T009`）仍等 B3.5 与 B5。
+
+⚠️ 报数这一轮又见那个挂住的家族，而且**只少一条**：`Dsh.Loader.Tests` 901 秒报 77（真实 78）。
+另记一条新的漏法：**分批跑会整块漏掉某一段**（`Dsh.Scope.Tests` 因区间从 23 起被跳过，
+事后补跑 22 / 0），而漏掉的那一段**不会自己报错**——逐工程与表比对才是唯一闸门。
