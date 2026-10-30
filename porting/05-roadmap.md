@@ -16914,3 +16914,102 @@ B3 的 11,175 可分解为 `agent`(1,656) ＋ `agent-default-model`(97) ＋ `age
 
 **脊柱 75.4 %、B3 自身 7.9 %、相对全仓 6.8 %** —— 三个数都对，取决于分母。
 对外只报第一个时，必须带上"不含 UI 与 experimental"这半句。
+
+## §176 `B3.4a`：`system-prompt` 的渲染层 —— 一片"只收纯函数"的切法，和一次红错了对象的变异
+
+### 一、为什么先切这一片
+
+`packages/core/system-prompt/src/index.ts` 是**单文件 691 行**。按"一个文件一片"的惯例它该是一整片，
+但它的判据分在**三个** spec 里：
+
+| spec | 行数 | `it` 数 | 展开执行 |
+|---|---:|---:|---:|
+| `tests/system-prompt.spec.ts` | 812 | 53 | 含 `.each` |
+| `tests/scoped.spec.ts` | 247 | 14 | — |
+| `tests/tool-order.spec.ts` | 115 | 12 | 15 |
+
+**79 个 `it` / 约 95 次执行**，一次收不完。于是切分的依据从"文件"改成
+**"判据能不能先立住"**：
+
+- **B3.4a（本节）**：纯函数那半 —— `renderPrompt` / `renderContextSections` /
+  `joinContextSections` / 插值器，＋ `SectionOrder`（32 项）/ `ContextOrder`（7 项）两张位置表；
+- **B3.4b**：服务本体 —— `assemble` ＋ `section` / `context` / `suppressRuntimeContext` /
+  `tools` / `variable` 五个注册方法 ＋ `toolOrder` 的校验与 `orderTools` ＋ `complete` 分区还原
+  ＋ `ctx.waterfall` 接线；
+- **B3.4c**：`refreshContext` ＋ `scoped.spec.ts`。
+
+**⚠️ 下一片不能是 `agent-loop/index.ts`（929 行）**，尽管它更"整"。依赖顺序是
+`system-prompt` → `agent.ts` → `agent-loop/index.ts`：`index.ts` 的 `prepare()` 直接
+`new ReactLoopAgent(...)`，而 `agent.ts` 第 32 行
+`import { joinContextSections, renderContextSections, renderPrompt } from '@deepseek-ai/dsh-system-prompt'`。
+渲染层不先立住，那 929 行会在第一句就卡死。
+
+**引用面按片长，不按包长**：`Dsh.SystemPrompt.csproj` 只引 `..\Dsh.Ai`（`ToolSchema` 用它），
+**不引** `Dsh.Scope` —— `ScopedLayers` 只出现在服务本体里，那是 B3.4c 的事。
+
+### 二、上游留的三个空档
+
+**① `interpolate: false` 在"分区"那侧一条 `it` 都没有。** 它只在 `assemble()` 的 `it.each`
+里被间接覆盖（属 B3.4b）。自补 `KeepsALiteralSectionUninterpolated`，并把两处
+`interpolate: false` 拆成**两条变异**（M13 / M14：分区那处、上下文那处）——两条各自红，
+证明这是**两个独立判断**，不是一处开关。
+
+**② "值里的 `{{b}}` 不再被扫"那条缺正对照。** 一个把替换结果当结尾的实现同样通过它。
+补 `SubstitutesAdjacentReferences`（相邻两个引用）与 `KeepsScanningTheLiteralAfterASubstitution`
+（替换之后再出现的引用要接着扫）——指针前进量写错的两个方向各一条。
+
+**③ 分区表那条 `it` 自己的清单就漏了两项**（`TOOL_COMPUTER_USE`、`MCP_SERVERS`）。
+本仓那条判**全表 32 项**，并在 remarks 里明写上游清单的漏项。
+
+### 三、`.NET` 的 `$` 第二次咬人
+
+上游 `VARIABLE_NAME = /^[a-z][a-z0-9_]*$/`。照抄成 `^…$` 在本仓**不会红**，但会把
+`{{a\n}}` 从"malformed"挪到"unknown"这条路上——**两条路都抛，上游零用例会红**，
+于是这个偏差可以一路躺到 B4。必须 `\A…\z`（登记 `C244`）。
+第一次是 `C183` ⑤ 的包名锚点，同一个坑。
+
+配套的钉子：`{{constructor}}` 被拒在**本仓结构上恒真**——`OrderedDictionary.TryGetValue`
+没有继承来的成员可找，JS 那边的原型链问题在这里不存在（`C245`）。**记下来当钉子，不当判据用**：
+一条永远绿且永远绿得对的断言，写进判据会让覆盖率账本虚高。
+
+`C242`（`AssembleContext` 的可扩展性：上游靠声明合并，本仓派生一层）与
+`C243`（位置表名字：上游编译期 `keyof` → 本仓运行期抛 `ArgumentOutOfRangeException`）
+都是载体差，都 accepted。
+
+### 四、22 条变异：一条红错了对象
+
+`porting/scripts/mutate_promptrender.py` 22 条，**全红 / 0 绿 / 0 编译失败**。
+其中 M2 第一版**红了但不是它名字里的那件事**：
+
+```
+第一版：整块删掉  if (text.Length > 0) { rendered.Add(text); }
+         → 7 条红，含 SubstitutesAdjacentReferences 等无关项
+        （实际测的是"一个分区都不加"）
+
+改成：只去掉 if (text.Length > 0)，保留 rendered.Add(text);
+         → 红 DropsEmptySectionsWithoutLeavingExtraSeparators
+            ＋ FiltersOutEmptySectionTextFromRenderPrompt，expected-hit 两条全中
+```
+
+**"红了"不等于"判据判住了"**——红一片无关项和一个都没红，在这个意义上是一类事故：
+都不知道自己测的是哪一句。
+
+另有一条老纪律再次适用：**变异自己也得能编译**。M10 删掉 `if` 会让 `value` 变成未使用
+（CS0219 / CS8602），于是写成 `variables.Count < 0 && value is null` —— 条件恒假但变量在用。
+
+### 五、落地与报数（第 53 次实测）
+
+- 新工程 `src/Dsh.SystemPrompt`（35 个 src 工程之一）＋ `test/Dsh.SystemPrompt.Tests` **22 条**
+  （上游 13 次执行 ＋ 9 条自有）；
+- `Dsh.slnx` 与 `test/Dsh.Architecture.Tests.csproj` **同时改**——加 `src` 工程不进护栏的
+  `ProjectReference` 会当场两条红（§169）；
+- `dotnet build Dsh.slnx` 0 警告 0 错误（1 分 30 秒）；41 行逐工程串行，
+  **4,888 通过 / 5 跳过 / 0 失败（4,893）**；
+- 比对脚本对着上一版表逐工程比条数：**不一致 0 处**，新增工程 22 / 0。
+  区间从**实测名单**里切，跑完再与 `test/*/*.csproj` 做差集（0 处）——
+  §173 那次「区间从 23 起、`Dsh.Scope.Tests` 22 条整块漏跑」的教训还在表里。
+
+### 六、下一步
+
+B3.4b（服务本体）→ B3.4c（`refreshContext` ＋ `scoped.spec.ts`）→ `agent.ts`（1,656 行）
+→ `agent-loop/index.ts`（929 行）。B4 的两条护栏（`T006` / `T009`）仍等 B3.5 与 B5。

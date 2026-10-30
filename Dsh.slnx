@@ -34,6 +34,7 @@
     <Project Path="src/Dsh.Http.Proxy/Dsh.Http.Proxy.csproj" />
     <Project Path="src/Dsh.LaunchEnvironment/Dsh.LaunchEnvironment.csproj" />
     <Project Path="src/Dsh.AgentLoop/Dsh.AgentLoop.csproj" />
+    <Project Path="src/Dsh.SystemPrompt/Dsh.SystemPrompt.csproj" />
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Dsh.Architecture.Tests/Dsh.Architecture.Tests.csproj" />
@@ -76,5 +77,6 @@
     <Project Path="test/Dsh.Cli.Tests/Dsh.Cli.Tests.csproj" />
     <Project Path="test/Dsh.AtomicWrite.Tests/Dsh.AtomicWrite.Tests.csproj" />
     <Project Path="test/Dsh.AgentLoop.Tests/Dsh.AgentLoop.Tests.csproj" />
+    <Project Path="test/Dsh.SystemPrompt.Tests/Dsh.SystemPrompt.Tests.csproj" />
   </Folder>
 </Solution>

@@ -64,6 +64,7 @@
     <ProjectReference Include="..\..\src\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
   </ItemGroup>
 
 </Project>

@@ -42,6 +42,7 @@
 | 374 | 0 | `Dsh.Session.Persistence.Jsonl.Tests` |
 | 20 | 0 | `Dsh.Session.Persistence.Tests` |
 | 312 | 0 | `Dsh.Session.Tests` |
+| 22 | 0 | `Dsh.SystemPrompt.Tests`（§176，B3.4a：`packages/core/system-prompt/src/index.ts` **691 行**的**纯函数那半**——`renderPrompt` / `renderContextSections` / `joinContextSections` / 插值器 ＋ 两张位置表。上游判据分在**三个** spec（`system-prompt.spec.ts` 812 行 / 53 个 `it`、`scoped.spec.ts` 247 行 / 14 个 `it`、`tool-order.spec.ts` 115 行 / 12 个 `it`），本片只吃**渲染层**那 12 个 `it`（13 次执行）＋ 9 条自有 = 22。22 条变异**全红**。服务本体（`assemble` ＋ 五个注册方法 ＋ `toolOrder`）与 `refreshContext` 分在 B3.4b / B3.4c） |
 | — | — | `Dsh.TestSupport.SessionFormatFixtures`（非测试工程，无汇总行） |
 | — | — | `Dsh.TestSupport.LeaseHolder`（非测试工程：跨进程 e2e 的持锁夹具，§130） |
 | — | — | `Dsh.TestSupport.ProfileInitRacer`（非测试工程：两进程同时替换同一个 profile 的竞争夹具，§148） |
@@ -50,9 +51,11 @@
 | 149 | 0 | `Dsh.TestSupport.Tests` |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：**36** 个测试工程，**4866 通过 / 5 跳过 / 0 失败**（总计 4871）。第 52 次仍然做到"逐行相加 = 合计"（4,866 ＋ 5 ＝ 4,871）。
+**合计**：**37** 个测试工程，**4888 通过 / 5 跳过 / 0 失败**（总计 4893）。第 53 次仍然做到"逐行相加 = 合计"（4,888 ＋ 5 ＝ 4,893）。
 
-记录时间：2026-10-30（第 52 次刷新）。相对第 51 次：**只动一个工程**——`Dsh.AgentLoop.Tests` 18→**38**（§174 的 B3.3：`SystemPromptProjection` 12 ＋ `RuntimeContextProjection` 8）。其余 35 个工程与第 51 次**逐位一致**（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**——跳过仍是 **5**，全部环境相关）。合计 `4846 ＋ 20 =` **4866 通过 / 5 跳过（总计 4871）**。
+记录时间：2026-10-30（第 53 次刷新）。相对第 52 次：**只多一个工程**——`Dsh.SystemPrompt.Tests`（**22 条**，§176 的 B3.4a）。其余 36 个工程与第 52 次**逐位一致**（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**、`Loader` **78 / 0**——这一轮**没撞上那个挂住的家族**，40 行全给了汇总行）。合计 `4866 ＋ 22 =` **4888 通过 / 5 跳过（总计 4893）**。
+
+`dotnet build Dsh.slnx` 0 警告 0 错误（**1 分 30 秒**）之后按区间分批跑（1–10 / 11–20 / 21–30 / 31–41），**41 行**＝ 37 个测试工程 ＋ 4 个 `Dsh.TestSupport*` 夹具 exe（`NO-SUMMARY`）。比对脚本对着上一版表逐工程比条数，报「**不一致 0 处**、新增 `Dsh.SystemPrompt.Tests` 22 通过 / 0 跳过」。⚠️ 这一次的批次划分是从 `for p in test/*/*.csproj` 的**实测名单**里切的，跑完又拿实测名单与 `test/*/*.csproj` 做了差集（0 处）——§173 那次「批次区间从 23 起，`Dsh.Scope.Tests` 22 条整块漏跑」的教训还在表里。
 
 **这一轮那个挂住的家族又闹了一位，而且只少一条**：`dotnet build Dsh.slnx` 0 警告 0 错误（1 分 38 秒）之后按区间分批跑（1–10 / 10–11 / 12–21 / 23–31 / 32–40），**`Dsh.Loader.Tests` 跑了 901 秒、报 77**（基线 **78**，单独重跑 **78 / 279 ms**）。⚠️ 它**打了汇总行、写着 `失败: 0`**，与"某个用例被删了"长得一模一样——这一族的第二个"只少一条"成员（第一个是 §171 的 `Dsh.Scope.Tests` 21/22）。⚠️ `timeout 900` 杀了 `dotnet` 但**杀不掉 `testhost.exe`**：那次是 `taskkill /F /IM testhost.exe` 之后脚本才继续往下走（顺手记：`Dsh.Scope.Tests` 因为批次区间从 23 起被整块跳过，是**事后补跑**的 22 / 0——**分批的代价是"某一段整块漏跑"，而漏掉的那一段不会自己报错**，逐工程与表比对才是唯一闸门）。
 
