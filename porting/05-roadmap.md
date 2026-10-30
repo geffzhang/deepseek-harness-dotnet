@@ -17829,7 +17829,7 @@ B3 剩下的：`tools`（5,782）、`agent-loop` 本体 2,070、`agent` 510、`a
 | `src/Dsh.AgentLoop/AgentLoopConfig.cs`（新） | 201 | — |
 | `src/Dsh.AgentLoop/TurnBoundaryProjection.cs`（新） | 306 | — |
 | `test/Dsh.AgentLoop.Tests/AbortRacesTests.cs`（新） | 214 | **10** |
-| `test/Dsh.AgentLoop.Tests/AgentLoopAdmissionTests.cs`（新） | 193 | **12** |
+| `test/Dsh.AgentLoop.Tests/AgentLoopAdmissionTests.cs`（新） | 196 | **12** |
 | `test/Dsh.AgentLoop.Tests/FactoryOwnershipTests.cs`（新） | 245 | **13** |
 | `test/Dsh.AgentLoop.Tests/TurnBoundaryProjectionTests.cs`（新） | 235 | **20** |
 
@@ -17927,8 +17927,9 @@ B3 剩下的：`tools`（5,782）、`agent-loop` 本体 2,070、`agent` 510、`a
   **变异自己也得能编译**，BUILD-FAILED 什么都不能说明。
 - **M6 / M24 / M29 第一轮 TIMEOUT**（各跑满 300 s），单独重跑**三条全红**——撞上的是本仓那个
   "挂住的家族"，不是判据问题。`taskkill //F //IM testhost.exe` 之后单跑即可。
-- **M42 多红了一条**（`extra`）：删掉 `Math.Floor(real) != real` 之后连"状态里塞了小数"那条
-  也红——它本来就该红，是**预期清单漏写**，不记作误伤。
+- **M41 与 M42 是一对，各打一个方向**（`missed` / `extra` 都是空）：M41（只认 `long` 背书）红的是
+  "整数值写成小数"那条**接受**路径（`FRACTION`）；M42（不判小数）红的是同一批数据里"小数被接受"
+  那条（`BADSHAPE`）。只打一条会剩下另一半没被约束——这是"否定断言必须配正对照"在 schema 上的形状。
 
 ### 五、三条差异
 
@@ -17969,7 +17970,7 @@ B3 剩下的：`tools`（5,782）、`agent-loop` 本体 2,070、`agent` 510、`a
 的**反面**：这次格子是对的、合计落后了——而它刚好能被"逐行相加对撞合计"抓出来。已改成本轮的 5,078。
 
 **规模**：`src/` **35** 工程 / **327** 个 `.cs` / **82,507** 行；`test/` **41** 工程 / **366** 个 `.cs` /
-**90,332** 行（已排除 `obj/` `bin/`）。相对 §182：`src` ＋6 文件 ＋1,114 行、`test` ＋4 文件 ＋887 行。
+**90,335** 行（已排除 `obj/` `bin/`）。相对 §182：`src` ＋6 文件 ＋1,114 行、`test` ＋4 文件 ＋890 行。
 
 **差异登记**：**298 条（accepted 268 / gap 20 / resolved 10）**，本片新增 `C262` / `C263`（accepted）
 与 `C264`（gap）⇒ 295 → 298、266 → 268、19 → 20。`diff_register.py check` 硬错误 0。
