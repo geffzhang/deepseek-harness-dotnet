@@ -483,7 +483,7 @@ public static class JsonSchemaGuard
     private static IReadOnlyDictionary<string, object?> AsRecord(object? value) =>
         (IReadOnlyDictionary<string, object?>)value!;
 
-    private static bool TryReadArray(object? value, out IReadOnlyList<object?> items)
+    internal static bool TryReadArray(object? value, out IReadOnlyList<object?> items)
     {
         if (value is IReadOnlyList<object?> readOnly)
         {
@@ -508,7 +508,12 @@ public static class JsonSchemaGuard
     }
 
     /// <summary>无损的有限 JSON 数字，不含负零（上游 <c>isJsonNumber</c>）。</summary>
-    private static bool IsJsonNumber(object? value) => value switch
+    /// <remarks>
+    /// <b><c>internal</c> 是因为值校验的 <c>number</c> 那一条要问同一个问题。</b>
+    /// 上游两侧各写一遍 <c>isJsonNumber</c> 的调用，但函数只有一份；本仓若各写一份，
+    /// "负零算不算无损"这条就会在某个下午被改在一侧。
+    /// </remarks>
+    internal static bool IsJsonNumber(object? value) => value switch
     {
         double number => double.IsFinite(number) && !(number == 0 && double.IsNegative(number)),
         float single => float.IsFinite(single) && !(single == 0 && float.IsNegative(single)),
@@ -528,7 +533,27 @@ public static class JsonSchemaGuard
         _ => false,
     };
 
-    private static bool IsIntegral(object? value) => value switch
+    /// <summary>值是不是一个 JS 的 <c>number</c>（对应上游 <c>typeof v === 'number'</c>）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>它和 <see cref="IsJsonNumber"/> 是两个问题。</b> 值校验的 <c>number</c> 那一条要
+    /// 分开报两种违规：不是数（<c>"value" must be a number</c>）与是数但不能无损表示
+    /// （<c>"value" must be a finite JSON number</c>）。合成一个谓词就会把两条文案压成一条，
+    /// 而调用方（PTC 生成器、工具执行器）读的是整句。
+    /// </para>
+    /// <para>
+    /// <b>"JS 的 number"在本仓是一个盒子集合，不是一个类型。</b> 上游只有 <c>double</c> 一种数，
+    /// 本仓的 <c>1</c> 可能是 <c>int</c> / <c>1L</c> / <c>1.0</c> / <c>1m</c>
+    /// ——它们全都是 <c>typeof 'number'</c>。反过来 <c>char</c> / <c>nint</c> 不在集合里：
+    /// 它们在 JSON 字母表里本来也没有位置（`C042`）。
+    /// </para>
+    /// </remarks>
+    internal static bool IsNumericBox(object? value) =>
+        value is double or float or decimal or sbyte or byte or short or ushort or int or uint or long or ulong;
+
+    /// <summary>一个数值盒子是不是整数（上游 <c>Number.isInteger</c>）。</summary>
+    /// <remarks><c>internal</c> 的理由同 <see cref="IsJsonNumber"/>：值校验的 <c>integer</c> 那一条要问同一句话。</remarks>
+    internal static bool IsIntegral(object? value) => value switch
     {
         double number => Math.Truncate(number) == number,
         float single => MathF.Truncate(single) == single,
@@ -544,8 +569,12 @@ public static class JsonSchemaGuard
     /// <c>1L</c>、<c>1.0</c> 三种盒子，直接 <c>Equals</c> 会让"同一个数"被判成两个，
     /// 于是合法的 <c>{ type: 'integer', enum: [1], const: 1L }</c> 报出
     /// <c>const must be one of enum</c>——一条看起来完全无解的诊断。
+    /// <para>
+    /// <b><c>internal</c> 的理由同 <see cref="IsJsonNumber"/>。</b> 值校验要判"这个值在不在
+    /// <c>enum</c> 里、等不等于 <c>const</c>"——那是同一个问题：本仓一个数有几种盒子。
+    /// </para>
     /// </remarks>
-    private static bool ScalarEquals(object? left, object? right)
+    internal static bool ScalarEquals(object? left, object? right)
     {
         if (left is null || right is null)
         {

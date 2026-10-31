@@ -1,9 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    工具层（上游 `packages/core/tools`，14,684 行）。**本片只落 `src/json-schema.ts`
-    的前半**：受支持子集的判定与两个断言入口（上游 `describe('the enforced raw JSON Schema
-    subset')` 那 13 个 `it`）。
+    工具层（上游 `packages/core/tools`，14,684 行）。**`src/json-schema.ts` 已经整份落地**
+    （656 行）：前半是受支持子集的判定与两个断言入口（`describe('the enforced raw JSON Schema
+    subset')` 那 13 个 `it`，§187），后半是按同一棵 schema 校验候选值
+    （`describe('validateJsonSchemaValue')` 那 13 个 `it`，§191）。两半共用
+    `JsonSchemaNode` 这层壳与一批谓词（`IsJsonNumber` / `IsIntegral` / `ScalarEquals`），
+    所以它们是同一个文件里的两个类，不是两个工程。
 
     **为什么先落这一半、而不是先落 `index.ts`。** `index.ts`（1,993 行）是工具注册表与执行器，
     它的判据全要一个真的 `Context`、一个真的会话日志、以及一个能记账的审批面——那是后面几片的
@@ -20,7 +23,9 @@
     在场语义压掉（`properties: undefined` 与"缺席"在 `bool?` 里同形），而上游的违规文案
     正是按在场与否分岔的。
 
-    依赖面目前只有 `Dsh.Ai`：`JsonSchemaError` 继承 `HarnessError`，路由靠 `Code`。
+    依赖面目前只有 `Dsh.Ai` ＋ `Dsh.Cosmokit`：`JsonSchemaError` 继承 `HarnessError`，路由靠 `Code`；
+    违规文案里的数字要走 `ECMA-262` 的 `Number::toString`，那件事只该有一份实现（`JsNumbers`），
+    复制一份到工具层就会在某个下午分成两种"1e+21"。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.Tools</RootNamespace>
@@ -31,6 +36,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
   </ItemGroup>
 
 </Project>

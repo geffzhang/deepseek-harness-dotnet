@@ -18672,3 +18672,132 @@ error CS9385: 联合类型必须至少包含一个联合创建成员。
    如实写进注释比假装它是一条有牙齿的护栏更有用。
 4. **判定比改写贵。** 本片真正的产出不是那 3 个 `union`，而是 `C272` 里那 31 条"为什么不换"——
    没有它，下一个人会在同一个地方重来一遍，而且很可能换错一个（`PreStepDecision` 就是最像的那个）。
+
+
+## §191 B3.6b：`json-schema.ts` 的值校验半边（判据 +18，变异 27 条 26 红）
+
+§187 把 `json-schema.ts` 切成了两半：**守卫**回答"这棵 schema 能不能用"，**值校验**回答"这个值
+符不符合那棵 schema"。前半在 B3.6a 落下（13 个 `it`），这一片收后半
+（`describe('validateJsonSchemaValue')`，**12 个 `it`**）。落成 `src/Dsh.Tools/JsonSchemaValueValidation.cs`
+（622 行）＋ 判据 `test/Dsh.Tools.Tests/JsonSchemaValueValidationTests.cs`（561 行 / 18 条）。
+
+### 一、为什么接这一半，而不是回头去啃 `agent-loop` 的 `create` 族
+
+上一片收尾时留了两条路：开 `create` 族的接缝，或按"整块等"切 `tools`。`create` 族（`prepare` /
+`createAgent` / `setupAndPublish` / `initializeAgent` / `resume` / `resumeWith`，上游 497–929）
+**每一句都要一个真的 `ReactLoopAgent`、一个真的会话写句柄、一个真的注册表公告**——
+那三样本仓都还没有，于是"接缝"只能切成"给未来的代理写一堆假接口"，判据全是自证。
+
+`json-schema.ts` 的后半不一样：输入是一棵**已经断言过**的 schema ＋ 一个任意 CLR 值，输出是
+一串带路径的违规文案。**它是一个纯函数**，判据不依赖任何子系统，而 `Dsh.Tools` 已经在前半
+建好了 `JsonSchemaNode` 那层壳与一批谓词。同一个包里"判据自立"的那一半先吃完，是 §186 定的切法。
+
+### 二、三条翻译决定（都不是风格问题）
+
+**① 帧不是 `union`——这是对 §190 判定标准的一次"反向使用"。** 值校验的走法是上游那张
+`ValueFrame` 栈：同一帧先处于 `Start`（读关键字）、再处于 `Children`（跑孩子），两种相位
+**共享**同一份聚合状态（已收的违规、已匹配的分支数、还没跑的孩子）。而异常处理要求
+"往上找到最近一个会接的帧"——那是一个**按栈同形扫描**的动作。把帧拆成三种类型再联合，
+相位切换就得搬状态，异常扫描还得对每一支各写一遍。缺的**不是判别集，是一个可变记录**
+（`ValueFrame` ＋ `FramePhase` / `FrameKind` 两个 enum）。`UnionShapeTests` 的禁用名单不需要动：
+新增的不是联合。
+
+**② `catches` 的判据是"这一层没有认不出的 `type`"，不是"这一层是容器"。** 上游写的是
+`!(nodeType !== undefined && !SCHEMA_TYPES.includes(nodeType))`。它挡的是这样一件事：
+一个**伪造的**节点（`{ type: 'tuple' }`，`JsonSchemaNode.FromRaw` 那条故意不设防的通道）
+抛出的"走不到的分支"**不许**被值校验的 `catch` 咽成一条"这个值不是无损 JSON"——
+那会把"本仓的 bug"降级成"调用方给的值不合法"，而上游的 `assertNever` 兜底判据正是为了让
+前者响亮地抛。两条变异分别打两边：M20（`catches` 恒真）红在伪造那条，M19（恒假）红在
+"会抛的容器"那条。
+
+**③ 文案里的值走 `JSON.stringify`，于是 `Dsh.Tools` 多了一条 `Dsh.Cosmokit` 引用。**
+`must be one of ["a","b"]` 与 `must be 1e+21` 都是判据：字符串要 `JSON.stringify` 的转义集合
+（`JsText.Quote` 已经在 `Dsh.Ai` 里），数字要 ECMA-262 的 `Number::toString`（`JsNumbers.Format`
+在 `Dsh.Cosmokit` 里，`Dsh.Ai` 零依赖所以拿不到）。**不复制第三份**是 `C268` 那条账的直接后果
+——同一个渲染写两遍，某天就会分成两种 `1e+21`。渲染器本身是显式栈：伪造的节点可以把任意深
+的容器塞进 `enum`。
+
+### 三、判据：18 条（对上游 12 个 `it`）
+
+| 上游 `it` | 本仓判据 | 处置 |
+|---|---|---|
+| validates scalar, array, object, and null roots | `ValidatesScalarArrayObjectAndNullRoots` | 1:1（7 个根） |
+| rejects wrong scalar types and lossy numbers | `RejectsWrongScalarTypesAndLossyNumbers` | 1:1（含 `NaN` 与 `-0.0`） |
+| enforces scalar enum and const together | `EnforcesScalarEnumAndConstTogether` | 1:1（`const` 在 `enum` 之后判） |
+| validates object requiredness, nested values, and raw open defaults | `ValidatesObjectRequirednessNestedValuesAndRawOpenDefaults` | 1:1（5 条，顺序也钉） |
+| treats present undefined as missing when required, then rejects other lossy objects | `TreatsAPresentNullAsMissingWhenRequiredThenAcceptsItOnAnOpenObject` | **前半变宽、后半反向**（`C273`），另补一条把"lossless 对象"闸门留住 |
+| returns a violation instead of throwing for a container with a hostile getter | `ReturnsAViolationInsteadOfThrowingForAContainerWithAHostileGetter` | 1:1（夹具改成"读某个键就抛"的字典；抛在**下标器**上，因为上游炸在 `frame.value[key]`） |
+| validates dense arrays per index and rejects lossy arrays | `ValidatesDenseArraysPerIndexAndRejectsLossyArrays` | 4 行留 4 行，"稀疏"换成"元素装不进 JSON"（本仓数组天然稠密，`C270`） |
+| validates exact-one oneOf semantics, including overlap | `ValidatesExactOneOfSemanticsIncludingOverlap` | 1:1（`matched 0` / `matched 2` 两句都钉） |
+| validates deeply nested exact-one unions without using the JS call stack | `ValidatesDeeplyNestedExactOneUnionsWithoutUsingTheCallStack` | 1:1，深度同为 5,000 |
+| an unconstrained schema accepts only lossless JSON values | `AnUnconstrainedSchemaAcceptsOnlyLosslessJsonValues` | 6 接受 ＋ 5 拒绝；`undefined` 一项消失（`C273`），`Map` 换成 `Dictionary<string,string>` |
+| uses own properties for requiredness, recursion, and closed-object checks | `UsesOwnPropertiesForRequirednessRecursionAndClosedObjectChecks` | 1:1（`toString` / `constructor`），原型继承换成"说不在、读得出"的字典 |
+| keeps assertNever as a forged-schema backstop | `KeepsUnreachableVariantAsAForgedSchemaBackstop` | 1:1，且**钉整句 ＋ `Code`**（`C274`） |
+
+自有 6 条：`LabelsTheImplicitRootAsArguments`（空串是"匿名根"哨兵 ⇒ `arguments`，而**路径里不换**）、
+`OmitsTheLeadingDotForPropertiesAtAnImplicitRoot`（隐式根下不加前导点，只影响第一段）、
+`ComparesScalarLiteralsAcrossNumericBoxes`（`enum: [1]` 与 `1.0` 是同一个数）、
+`RendersEnumAndConstWithJsonStringifyText`（`["a"]` 与 `1e+21`）、
+`AcceptsEveryListImplementationAsAnArray`（值类型数组也是数组，反方向：只实现 `IEnumerable` 的不是）、
+`ReportsRequiredViolationsThenChildrenThenUndeclaredProperties`（三段顺序）。
+
+**后两条自有的来历值得记**：写变异时才发现的空档。`{type:'object'}` 收尾那句"must be a lossless
+JSON object"在上游由 `{ x: undefined }` 触发，而本仓把那条用例反向了（`null` 是合法 JSON）⇒
+**那句话一度没有任何判据**（M10 会绿）。三段顺序同理：上游每条对象用例只触发一段，没有一条
+同时触发三段（M7 会绿）。两条都是"判据名字里那件事没人管"的老毛病，靠变异扫描抓出来。
+
+### 四、变异：27 条，26 红 / 1 绿 / 0 编译失败
+
+`porting/scripts/mutate_json_schema_values.py`。M1 oneOf 下限；M2 不报命中数；M3 required 不判 null；
+M4 缺项路径不用 `PropertyPath`；M5 诊断路径不回落到 `arguments`；M6 多余属性不报；M7 多余属性插到最前；
+M8 `additionalProperties` 反向；M9/M10 两句"对象"文案互换；M11 `const` 不判；M12/M13 相等退回 `Equals`；
+M14 负零放行；M15 `number` 两句话合并；M16 `integer` 不要求整数；M17 数组不点下标；M18 无约束不判无损；
+M19 `catches` 恒假；M20 `catches` 恒真；M21 伪造类型不抛；M22 数字不用 `Number::toString`；
+M23 字符串不带引号；M24 属性路径总加点；M25 数组只认 `List<object?>`；M26 oneOf 把"有违规"也算命中；
+M27 `SafelyIsLossless` 不接异常。
+
+- **M21 第一版 BUILD-FAILED（`CS8070`）**：把 `throw` 换成 `Finish([])` 之后，`default:` 是最后一个
+  标签、后面没有 `break`，编译器不让控制流离开 switch。**变异自己得能编译**——这是这一族第三次
+  （§185 `CS1524`、§187 `CS9385`）⇒ 改成 `Finish([]); break;`，红在伪造那条。
+- **M27 是故意留的绿**：`SafelyIsLossless` 自己 `try` 一次、外面那圈帧的 `catch` 再兜一次，
+  拆任一道都产出**同一句**违规（同一个路径、同一个文案）⇒ 绿。这不是"判据没牙齿"，是同一后果
+  的两个实现位置；本仓看不到"谁接住的"，所以没有判据能分开打掉它们。**如实记账，不当覆盖算。**
+- **M14 / M25 会红到 §187 的判据**（`RequiresTypeCorrectScalarEnumAndConstValues` /
+  `RecognisesTheJsonAlphabetThroughTheThreeShapeGuards`）：它们打的是**共享谓词**
+  （`IsJsonNumber` / `TryReadArray`）。这正是"一处实现、两侧消费"的代价，也是它的证据。
+
+**刻意不写的两条**：① 5,000 层那条没有对应变异——把显式帧改成递归等于重写走法，而递归的失败
+形态是**测试宿主整个消失**（.NET 栈溢出不可捕获），只能靠代码结构守；② `switch (typeName)`
+少一支不是联合、没有 `CS8509`，它的红点是 M21。
+
+### 五、第 65 次报数：5,150 / 5,145 / 0 / 5（38 个测试工程）
+
+37 个工程与第 64 次**逐位一致**，唯一差异是本片的 `Dsh.Tools.Tests` 17 → **35**（+18）。
+两条独立验算同数：实测逐项 `5,114 ＋ 31（Boot.Host 沿用基线）= 5,145`；基线 `5,127 ＋ 18 = 5,145`。
+
+这一轮报数本身出了一件值得记的事：
+
+**① "被 `timeout` 掐断但已经吐出汇总行"也算残缺汇总。** `Dsh.Cordis.Tests` 跑了 **77 秒**，
+日志里有一行漂亮的 `已通过! … 通过: 54`——而收集脚本的 `timeout 75` 已经返回 124，只是
+**汇总行先写进了文件**，脚本按"有汇总行就算数"把它收了进来（基线 55，差 1 条）。串行跑测试
+exe 一次拿回 **55 / 40 秒 / exit=0**。⇒ 判据应该是"耗时该小于上限"，不是"有没有汇总行"。
+
+**② 串行不是"一次就成"，是"这一种跑法能成"。** `Dsh.Llm.Tests` 批量报 55；串行第一次
+**150 秒挂住、无汇总行**，第二次 **96 / 0.5 秒 / exit=0**。§189 那句"先试串行"要再补一格：
+同一个 exe 连跑两次是常规动作。
+
+**③ 沙箱重试会把同一批追加两遍。** 中途一次命令被沙箱拦下后重跑，`LOG` 里因此出现两遍
+15–28 号工程（且**两遍的 Llm 数不同**：43 / 55，都是残缺汇总）。合计一口气多出 1,400 多条，
+"逐位比条数"当场发现 ⇒ **去重要按序号取最后一次**，否则"合计对不上"会指向错误的方向。
+
+### 六、这一片的教训
+
+1. **"这个期望值是哪个函数产的"再记一次。** `{type:'boolean', const:true}` 校验 `false` 时，
+   文案里是**声明的那个值**（`must be true`）而不是传进来的那个——我第一版按直觉写了 `must be false`，
+   一条判据当场红。上游没有这条用例（它的 `const` 都是字符串）。
+2. **判据名字里那件事可能真没人管。** 那两句"lossless 对象"与三段顺序都是写变异时才发现的空档；
+   如果只按上游 12 个 `it` 抄一遍就收工，覆盖率看起来一样，牙齿少两颗。
+3. **"同一后果两道闸门"要如实记绿。** M27 绿不是失败，是这一层有两个实现位置；把它写成"已覆盖"
+   才是失败。
+4. **切法比进度重要。** 这一片的价值不在那 622 行，而在"为什么帧不是联合"那段注释——它是 §190
+   判定标准的**反面用例**，下一个人读到 `union` 三个字时才不会顺手把状态机也换掉。

@@ -2,11 +2,19 @@ namespace Dsh.Tools;
 
 using Dsh.Ai;
 
-/// <summary>受支持子集之外的稳定失败码。</summary>
+/// <summary>schema 层的稳定失败码。</summary>
 public static class JsonSchemaErrorCodes
 {
     /// <summary>原始 schema 落在这个模块强制的子集之外。</summary>
     public const string UnsupportedSchema = "UNSUPPORTED_SCHEMA";
+
+    /// <summary>一个**伪造的**节点里出现了七种之外的类型（正常路径走不到）。</summary>
+    /// <remarks>
+    /// <b>它与 <see cref="UnsupportedSchema"/> 是两个方向。</b> 前者是"调用方给的 schema 不合规"
+    /// ——要上报、要能让作者改；后者是"本仓的断言层被绕过了"（<c>JsonSchemaNode.FromRaw</c>）
+    /// ——那是程序错误，吞掉它会让兜底判据失去落点。
+    /// </remarks>
+    public const string UnreachableVariant = "UNREACHABLE_VARIANT";
 }
 
 /// <summary>一棵原始 JSON Schema 落在受支持子集之外。</summary>

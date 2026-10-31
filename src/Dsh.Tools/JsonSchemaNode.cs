@@ -84,9 +84,36 @@ public sealed class JsonSchemaNode
     /// 是两件事。C# 的字典里没有"有键但值为 null"以外的第三种状态，所以这条判断就是
     /// <c>ContainsKey</c>——与 <c>!= null</c> **不等价**，这是本仓最容易写错的一格。
     /// </remarks>
-    public bool Has(string keyword)
+    public bool Has(string keyword) => TryRead(keyword, out _);
+
+    /// <summary>读一个关键字的原始值；**在场**为真，缺席为假（值本身可以是 <see langword="null"/>）。</summary>
+    /// <param name="keyword">关键字名。</param>
+    /// <param name="value">在场的原始值；缺席时为 <see langword="null"/>。</param>
+    /// <returns>在场为真。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>"在场"与"有值"是两件事，所以返回的是一个布尔、值走 <c>out</c>。</b>
+    /// 上游一个表达式就能表达（<c>Object.hasOwn(n,'k') ? n.k : undefined</c>），C# 若只给
+    /// "读出来是 null 就当缺席"的入口，那么 <c>{ additionalProperties: false }</c> 与
+    /// <c>{ additionalProperties: null }</c> 会被读成同一件事——而值校验里前者打开封闭检查、
+    /// 后者不打开，差一条违规。
+    /// </para>
+    /// <para>
+    /// <b>缺席 ⇒ <see langword="false"/> ＋ <c>null</c>。</b> 这是 <c>C004</c> 那条
+    /// "JS 的 <c>undefined</c> 与 <c>null</c> 在本仓同形"的直接后果：调用方读到的
+    /// <c>null</c> 既可能是"没有这个键"，也可能是"键在那儿、值是 null"，要靠返回值分辨。
+    /// </para>
+    /// </remarks>
+    public bool TryRead(string keyword, out object? value)
     {
         ArgumentNullException.ThrowIfNull(keyword);
-        return Raw is IReadOnlyDictionary<string, object?> record && record.ContainsKey(keyword);
+        if (Raw is IReadOnlyDictionary<string, object?> record && record.ContainsKey(keyword))
+        {
+            value = record[keyword];
+            return true;
+        }
+
+        value = null;
+        return false;
     }
 }
