@@ -56,14 +56,17 @@ public sealed class ArgsOracleTests
 
         if (expected.TryGetProperty("exit", out var exitCode))
         {
-            var exit = Assert.IsType<DshParseResult.Exit>(result);
+            // 读 <c>Value</c> 而不是 <c>result</c> 本身：<see cref="DshParseResult"/> 是联合
+            // （值类型），装箱之后类型恒为 <c>DshParseResult</c>，直接 IsType 会红在"包装"上
+            // 而不是"哪一支"上。读 Value 才是那条"必须是这一支"的判据。
+            var exit = Assert.IsType<DshParseResult.Exit>(result.Value);
             Assert.Equal(exitCode.GetInt32(), exit.Code);
             Assert.Equal(expected.GetProperty("stdout").GetString(), standard);
             Assert.Equal(expected.GetProperty("stderr").GetString(), error);
             return;
         }
 
-        var invocation = Assert.IsType<DshParseResult.Invocation>(result).Value;
+        var invocation = Assert.IsType<DshParseResult.Invocation>(result.Value).Value;
         AssertInvocation(invocation, expected.GetProperty("invocation"), item);
         Assert.Equal(string.Empty, standard);
         Assert.Equal(string.Empty, error);
@@ -152,8 +155,12 @@ public sealed class ArgsOracleTests
                 Assert.Equal(Oracle.Strings(expected, "args"), plugin.Args);
                 break;
 
-            default:
-                Assert.Fail($"{item.Describe()}: unexpected invocation subtype {invocation.GetType().Name}");
+            // 原来这里是 `default:` —— 联合**没有**第五种子类可接，那个分支只是把
+            // "以后有人加一支忘了改这里"变成静默跳过。现在漏一支会先在 ModeOf/ProfileOf
+            // 那三个 switch **表达式**上报 CS8509（表达式才有穷尽性检查），所以这条臂
+            // 只留住唯一还能走的空内容情形。
+            case null:
+                Assert.Fail($"{item.Describe()}: invocation has no content");
                 break;
         }
     }
@@ -164,7 +171,7 @@ public sealed class ArgsOracleTests
         DshInvocation.ConfigDump => "dump-config",
         DshInvocation.ConfigSchemaDump => "dump-config-schema",
         DshInvocation.PluginForward => "plugin",
-        _ => "unknown",
+        null => "unknown",
     };
 
     private static string ProfileOf(DshInvocation invocation) => invocation switch
@@ -173,7 +180,7 @@ public sealed class ArgsOracleTests
         DshInvocation.ConfigDump dump => dump.Profile,
         DshInvocation.ConfigSchemaDump schema => schema.Profile,
         DshInvocation.PluginForward plugin => plugin.Profile,
-        _ => string.Empty,
+        null => string.Empty,
     };
 
     private static string? FromDefaultProfileOf(DshInvocation invocation) => invocation switch
@@ -181,6 +188,9 @@ public sealed class ArgsOracleTests
         DshInvocation.ProfileBoot boot => boot.FromDefaultProfile,
         DshInvocation.ConfigDump dump => dump.FromDefaultProfile,
         DshInvocation.ConfigSchemaDump schema => schema.FromDefaultProfile,
-        _ => null,
+        null => null,
+        // `PluginForward` 没有这个字段：它是唯一一支在上游的 `mode` 里不带
+        // `fromDefaultProfile` 的形态，因此显式丢弃而不是塞进 `null =>`。
+        DshInvocation.PluginForward => null,
     };
 }

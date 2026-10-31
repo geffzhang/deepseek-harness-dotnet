@@ -1,0 +1,157 @@
+namespace Dsh.Architecture.Tests;
+
+/// <summary>钉住"哪些判别集必须写成 C# 15 的 <c>union</c>"，以及"哪些类型明确不许写成联合"。</summary>
+/// <remarks>
+/// <para>
+/// <b>为什么这条护栏存在。</b> 把一组"只能取其中一个形态"的类型写成 <c>abstract record</c> 层次，
+/// 编译期只能靠 `CS8509` 的**表达式**穷尽性拦住一半，其余全靠人记得写 <c>default</c>；
+/// 写成 <c>union</c> 之后，漏一支就是编译错误，而且事例类型是**封闭集**——这正是本仓要的。
+/// 但反过来也有一半类型**不能**换，理由各不相同（有的是插件扩展点、有的跨 <c>object?</c> 边界）：
+/// 那些理由写在 <c>porting/differences.jsonl</c> 的 <c>C271</c> 里，这里把它们变成可执行的断言。
+/// </para>
+/// <para>
+/// <b>判据读的是元数据，不是源码文本</b>（<see cref="UnionScanner"/>）：注释里出现
+/// <c>union</c> 这个词的地方本仓有很多，把它们算进来这条护栏会立刻恒红。
+/// </para>
+/// <para>
+/// <b>两面都要钉，否则两个方向各剩一种绿。</b> 只钉"该是的都已经是" ⇒ 有人把第十个类型也改成联合，
+/// 没有任何判据会问一句"凭什么"；只钉"不该是的都不是" ⇒ 有人把 <c>DshParseResult</c>
+/// 改回抽象记录，全绿。两边都写，任何一次挪动都会迫使一次显式决定。
+/// </para>
+/// </remarks>
+public sealed class UnionShapeTests
+{
+    /// <summary>今天真正写成联合的类型（全名与元数据一致：嵌套类型用 <c>+</c>）。</summary>
+    /// <remarks>
+    /// 只有四个，而且每一个都有独立理由：
+    /// <list type="bullet">
+    /// <item><description><c>Dsh.Cmdline.DshParseResult</c> —— 两种结局，消费方按结局分派后再也不看它。</description></item>
+    /// <item><description><c>Dsh.Cmdline.DshInvocation</c> —— 四种调用形态，启动器必须逐支处理。</description></item>
+    /// <item><description><c>Dsh.Session.SurfacePlan</c> —— 三种表面跃迁，internal，只在本工程内分派。</description></item>
+    /// <item><description><c>Dsh.Tools.JsonSchemaGuard+SchemaWalkTask</c> —— §187 的 B3.6a 里就写成了联合。</description></item>
+    /// </list>
+    /// </remarks>
+    private static readonly string[] UnionsToday =
+    [
+        "Dsh.Cmdline.DshInvocation",
+        "Dsh.Cmdline.DshParseResult",
+        "Dsh.Session.SurfacePlan",
+        "Dsh.Tools.JsonSchemaGuard+SchemaWalkTask",
+    ];
+
+    /// <summary>明确**不许**写成联合的类型，每条都带着"为什么"。空集合会让这条判据变成哑的。</summary>
+    /// <remarks>
+    /// <b>这些不是"还没改"，是"不能改"。</b> 三条主要理由：
+    /// ① <b>插件扩展点</b>——上游是 merge-extensible，本仓靠"继承这个基类"表达"插件加一种"；
+    /// 联合是封闭集，改了就没有扩展点。<c>ContentBlock</c>／<c>StreamChunk</c>／<c>FinishReason</c>／
+    /// <c>MessageSource</c>／<c>MessageSourceForm</c>／<c>ProjectionUnit</c> 属于这一族，而且
+    /// <c>TurnEndReason</c> 有**真判据**在守这件事
+    /// （<c>StorageContractTests.AdoptsAMergeExtendedTurnEndReasonOutsideTheClosedBuiltInSet</c>）。
+    /// ② <b>跨 <c>object?</c> 边界的协议值</b>——<c>PreStepDecision</c>：前步监听器的返回值是
+    /// <c>object?</c>，联合事例不是子类，装箱的事例过不了 <c>case T</c>，实测抛
+    /// <c>InvalidCastException: Unable to cast object of type 'EnterPreStep' to type 'PreStepDecision'</c>
+    /// （<c>AgentEvents.SettleAsync</c>）。
+    /// ③ <b>有共享成员或身份语义</b>——<c>RetryOutcome</c> 的单例是为了 <c>Assert.Same</c> 与引用比较；
+    /// <c>ResolvedRetryPolicy</c>／<c>RetryPolicyConfig</c>／<c>LlmRetryEventData</c> 是带共享字段的载体；
+    /// <c>SessionEvent</c>／<c>SessionJsonValue</c> 是落盘载体。
+    /// </remarks>
+    private static readonly string[] MustNotBeUnions =
+    [
+        "Dsh.AgentLoop.AgentEventPayload",
+        "Dsh.AgentLoop.PreStepDecision",
+        "Dsh.Ai.ContentBlock",
+        "Dsh.Ai.FinishReason",
+        "Dsh.Ai.MessageSource",
+        "Dsh.Ai.MessageSourceForm",
+        "Dsh.Ai.StreamChunk",
+        "Dsh.Ai.RetryPolicyConfig",
+        "Dsh.Ai.ResolvedRetryPolicy",
+        "Dsh.Ai.Retry.RetryOutcome",
+        "Dsh.Session.SessionEvent",
+        "Dsh.Session.TurnEndReason",
+        "Dsh.Session.AgentCancelCause",
+        "Dsh.Session.Projection.ProjectionUnit",
+    ];
+
+    /// <summary>该是联合的都已经是，而且不多不少。</summary>
+    [Fact]
+    public void TheDiscriminatedSetsThatShouldBeUnionsAreUnions()
+    {
+        var (unions, typeCount) = ScanAll();
+
+        Assert.True(
+            typeCount >= 500,
+            $"只读到 {typeCount} 个类型定义 —— 扫描器没看见东西，这条判据等于没写。");
+
+        Assert.True(
+            unions.Select(static union => union.Name).SequenceEqual(UnionsToday, StringComparer.Ordinal),
+            "联合清单与钉住的那一份不同："
+            + Environment.NewLine + "实测：" + string.Join(", ", unions.Select(static union => union.Name))
+            + Environment.NewLine + "钉住：" + string.Join(", ", UnionsToday));
+    }
+
+    /// <summary>每一个联合都真的带齐三个痕迹——只贴一个特性和手抄一份标记不算。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 这一条弄不红，写在这里免得以后有人以为它在守什么。</b> 试过的那个变异
+    /// （手写一个只贴 <c>[Union]</c> 的 <c>struct</c>）**编译不过**：
+    /// <c>CS9385: 联合类型必须至少包含一个联合创建成员</c> —— 缺创建成员/缺 <c>Value</c> 的"假联合"
+    /// 到不了运行期，编译器先拦住了。所以本方法是一行**记录**（三个痕迹缺一不可），
+    /// 不计入覆盖账，与 <c>GuardInventoryTests</c> 里那条"任何单一变异都弄不红"的先例同族。
+    /// </para>
+    /// <para>
+    /// 留着它的理由：它把"联合该有什么"写成了可执行的形式，改这份护栏的人跑一遍就知道
+    /// 自己读的字段是不是还在。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void EveryUnionCarriesTheRuntimeMarkers()
+    {
+        var (unions, _) = ScanAll();
+
+        Assert.NotEmpty(unions);
+        foreach (var union in unions)
+        {
+            Assert.True(union.ImplementsIUnion, $"{union.Name} 是联合，但没有实现 IUnion");
+            Assert.True(union.HasValueProperty, $"{union.Name} 是联合，但没有 Value 属性");
+        }
+    }
+
+    /// <summary>明确不许是联合的那批，一个都不是。</summary>
+    /// <remarks>
+    /// <b>这条会在有人把其中一个改成联合时红</b>，而且必须红——那些理由各自都有一条判据或一段
+    /// 注释在背书，改之前得先推翻它（比如 <c>TurnEndReason</c> 要先让 <c>PluginTurnEnd</c> 那条
+    /// 用例消失，而那本身就说明"扩展点没了"）。
+    /// 同时它也充当扫描器的**负对照**：正对照只证明"看得见联合"，这一句证明"不会把抽象记录误认成联合"。
+    /// </remarks>
+    [Fact]
+    public void TheTypesThatMustStayAbstractRecordsAreNotUnions()
+    {
+        var (unions, _) = ScanAll();
+        var names = unions.Select(static union => union.Name).ToHashSet(StringComparer.Ordinal);
+
+        var violated = MustNotBeUnions.Where(names.Contains).ToArray();
+        Assert.True(
+            violated.Length == 0,
+            "这些类型被改成了联合，但它们的理由还没被推翻：" + string.Join(", ", violated));
+    }
+
+    private static (IReadOnlyList<UnionScanner.UnionType> Unions, int TypeCount) ScanAll()
+    {
+        var unions = new List<UnionScanner.UnionType>();
+        var typeCount = 0;
+        var assemblies = DshRepository.SourceAssemblyNames();
+        Assert.True(assemblies.Count >= 32, $"只看到 {assemblies.Count} 个 src 工程 —— 护栏看不见东西。");
+
+        foreach (var assembly in assemblies)
+        {
+            using var stream = File.OpenRead(Path.Combine(AppContext.BaseDirectory, assembly + ".dll"));
+            var (found, count) = UnionScanner.Scan(stream);
+            unions.AddRange(found);
+            typeCount += count;
+        }
+
+        unions.Sort(static (left, right) => string.CompareOrdinal(left.Name, right.Name));
+        return (unions, typeCount);
+    }
+}

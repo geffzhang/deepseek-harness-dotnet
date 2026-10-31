@@ -144,11 +144,17 @@ internal sealed class SurfaceFoldState
 }
 
 /// <summary>一个已校验、尚未改动折叠状态的表面跃迁（上游 <c>SurfacePlan</c>）。</summary>
-internal abstract record SurfacePlan
+/// <remarks>
+/// <b>这里是 <c>union</c>。</b> 三种跃迁没有任何共享行为、不跨程序集、也不进日志，
+/// 存在的唯一理由就是让 <see cref="ApplyPlan"/> 按形状分派。换成联合之后，
+/// 那个 <c>switch</c> 里少写一支在**表达式**形式下是编译错误；这里仍然是语句形式
+/// （要靠 <c>default</c> 接 <see langword="null"/>），所以那一支的穷尽性由 <c>PlanEvent</c> 三个返回点守着。
+/// </remarks>
+internal union SurfacePlan(SurfacePlan.Append, SurfacePlan.Replace, SurfacePlan.Project)
 {
     /// <summary>追加一个节点到表尾。</summary>
     /// <param name="Seq">被追加的事件序号。</param>
-    internal sealed record Append(SessionSeq Seq) : SurfacePlan;
+    internal sealed record Append(SessionSeq Seq);
 
     /// <summary>用一条事件替换掉一段表面。</summary>
     /// <param name="Seq">做出替换的事件序号。</param>
@@ -163,14 +169,14 @@ internal abstract record SurfacePlan
         SessionSeq End,
         int StartIndex,
         int EndIndex,
-        IReadOnlyList<SessionSeq> Shadowed) : SurfacePlan;
+        IReadOnlyList<SessionSeq> Shadowed);
 
     /// <summary>把一次插件改写贴到既有消息上。</summary>
     /// <param name="Projection">做出这次改写的解释器。</param>
     /// <param name="Messages">改写成什么。</param>
     internal sealed record Project(
         ISessionMessageProjection Projection,
-        IReadOnlyDictionary<SessionSeq, Message> Messages) : SurfacePlan;
+        IReadOnlyDictionary<SessionSeq, Message> Messages);
 }
 
 /// <summary>表面的规范折叠（上游 <c>surface.ts</c> 的 <c>foldSurface</c> 与它的校验回合）。</summary>

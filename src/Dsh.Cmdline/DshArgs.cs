@@ -2,20 +2,35 @@ namespace Dsh.Cmdline;
 
 /// <summary>解析的两类结局：一个有意义的调用，或者"打印过东西、该退出了"。</summary>
 /// <remarks>
+/// <para>
 /// <b>退出码是返回值，不是 <see cref="Environment.Exit(int)"/>。</b> 上游是
 /// <c>return process.exit(code)</c>；本仓若照抄，解析器就无法被用例驱动——
 /// 一次"期望它退 1"的断言会把测试进程杀掉。所以把结局做成返回值，
 /// 由启动器决定要不要真的退（B4 的 `apps/cli` 那一层）。
+/// </para>
+/// <para>
+/// <b>这里是 <c>union</c>，不是 <c>abstract record</c>。</b> 本类型没有任何成员、没有共享行为，
+/// 存在的唯一目的就是"把这三种结局分组，让消费方按情形分别处理"——正是 C# 15 联合文档里那句
+/// "如果只用接口或抽象类来分组类型进行模式匹配，联合会给你穷尽检查"所指的场合。
+/// 换成联合之后，漏掉一支的 <c>switch</c> **表达式**是编译错误（<c>CS8509</c>），
+/// 而不再是运行期才发现的 `default` 分支。清单本身由
+/// <c>Dsh.Architecture.Tests.UnionShapeTests</c> 按元数据钉住。
+/// </para>
+/// <para>
+/// <b>代价一条，写在这里：</b> 联合是值类型，<c>default</c> 的 <see cref="Value"/> 是
+/// <see langword="null"/>。所以每个 <c>switch</c> 表达式都要有 <c>null</c> 臂
+/// （写 <c>null</c> 而不是 <c>_</c>——丢弃臂会把"以后新增一种结局"的报警一起丢掉）。
+/// </para>
 /// </remarks>
-public abstract record DshParseResult
+public union DshParseResult(DshParseResult.Invocation, DshParseResult.Exit)
 {
     /// <summary>解析出的一次调用。</summary>
     /// <param name="Value">调用本身。</param>
-    public sealed record Invocation(DshInvocation Value) : DshParseResult;
+    public sealed record Invocation(DshInvocation Value);
 
     /// <summary>已经把该打印的东西打印完了，进程应当以这个码退出。</summary>
     /// <param name="Code">退出码。</param>
-    public sealed record Exit(int Code) : DshParseResult;
+    public sealed record Exit(int Code);
 }
 
 /// <summary>解析器唯一的输出通道（帮助、版本、错误文案都从这里出去）。</summary>
