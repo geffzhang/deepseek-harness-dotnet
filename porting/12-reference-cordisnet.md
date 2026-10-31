@@ -109,7 +109,7 @@ vitest 用例，**在 TS 侧跑一遍**是比"读上游代码推语义"强得多
 
 ## 五、工程基线冲突（不能混编）
 
-**基线本身不冲突**（net10.0 / LangVersion 14 / nullable / 警告即错误 —— 与本仓一致），
+**基线原本不冲突**（net10.0 / LangVersion 14 / nullable / 警告即错误 —— 与本仓当时一致；本仓 2026-10-31 升到 net11.0 / LangVersion 15，见 §186，差别只在 TFM 与语言版本，四条纪律不变），
 但**独立性红线要加一条**：
 
 - `Dsh.slnx` / `*.csproj` / `*.props` / `*.targets` **禁止** `Cordis.NET.*` 的包/项目引用；

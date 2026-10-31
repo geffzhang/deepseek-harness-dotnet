@@ -6,7 +6,7 @@
     格式层只认 JSON 值与事件信封（见 `porting/05-roadmap.md` §27 九与 `C131`）。
   -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>Dsh.Session.Format.V2ToV3</RootNamespace>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>

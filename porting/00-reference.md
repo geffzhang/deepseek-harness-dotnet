@@ -1,7 +1,7 @@
 # 参照物锁定（一源六参考）
 
 - 项目：**DeepSeek Harness .NET**
-- 方向：`typescript (Node.js / Cordis)` → `csharp (net10.0 / Microsoft Agent Framework)`
+- 方向：`typescript (Node.js / Cordis)` → `csharp (net11.0 / Microsoft Agent Framework)`
 - **落位（2026-10-23 变更）**：`E:\GitHub\deepseek-harness-dotnet` —— **本仓自建解决方案**，不再嵌入任何既有宿主
 - 建立日期：2026-10-23
 - 移植路径：**行为等价重写**（见 `05-roadmap.md` 第 0 节）
@@ -87,8 +87,8 @@
 | 提交数 / 文件数 | 1,153 / 1,836 | 3,664 / 5,550 | 91 / 953 | 443 / 680 | 248 / 164 | **59 / 792** |
 | tree hash | 见指纹文件 | `70516d8392dd4d2fc866dc441587c15b6fa6041f` | `21e3b04973f96c7770636100769ce43e1961986c` | `1b81f96dfe706cc061cd3e4df9528cdba9fb55e2` | `8f1c6b72e98e7c95c0adf2dc168e168a85d3ab96` | `1b2d444beaf11eb290bb074cad29447b06084b20` |
 | **钉的上游 dsh commit** | — | — | — | — | — | **`687f282e8625c6b8d11ff58211a90524be2e4317`**（**与本仓 `reference-lock.json` 同一 commit**；`vendor/cordis` 4.0.4、release `0.2.1-rc.2`） |
-| TFM | `net10.0` | —（库） | 见仓库 | `net8.0;net10.0` | `net11.0`（SDK 11 rc） | `net10.0`（SDK `10.0.111`，`rollForward: disable`） |
-| `LangVersion` | 14 | —（库） | 13 | 13 | 未指定 | **14.0** |
+| TFM | `net11.0`（SDK `11.0.100-rc.3.26522.148`，RC） | —（库） | 见仓库 | `net8.0;net10.0` | `net11.0`（SDK 11 rc） | `net10.0`（SDK `10.0.111`，`rollForward: disable`） |
+| `LangVersion` | 15 | —（库） | 13 | 13 | 未指定 | **14.0** |
 | AOT | `TrimMode=link` + `IsAotCompatible` | 库侧不强制 | 未声明 | **未全局声明**（仅 `Sandbox.Host` + 一个 NativeAOT 冒烟项目） | 未声明 | **部分支持**：`Core`/`Composition` 声明 `IsAotCompatible=true`；`Clr` 明确 `IsAotCompatible=false` + `IsTrimmable=false` |
 | 钉的 MAF 包 | `Microsoft.Agents.AI` **1.10.0** | —（它就是 MAF） | **1.23.0** | **1.25.0**（M.E.AI 10.11.0） | **1.25.0**（M.E.AI 10.11.0） | **不适用**（它不依赖 MAF） |
 | 测试栈 | xunit.v3 + NSubstitute | — | xunit 2.9.3 + FluentAssertions | xunit 2.9.3 + AwesomeAssertions + NSubstitute 6.2 + **ArchUnitNET** | xunit 2.9.3（无断言库） | xunit 2.9.3 + xunit.runner.visualstudio |

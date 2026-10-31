@@ -114,7 +114,7 @@ public void EnsureHeaders()
 
 | # | 它的东西 | 为什么不能借 |
 |---|---|---|
-| E1 | **`net11.0` + SDK 11.0.100-rc.1（预发布、`rollForward: disable`）** | 本仓 `net10.0` + 稳定 SDK（`global.json` 固定）。跟预发布 SDK 意味着构建可复现性交给 rc 渠道 |
+| E1 | **`net11.0` + SDK 11.0.100-rc.1（预发布、`rollForward: disable`）** | **部分采纳（2026-10-31）**：本仓升到 `net11.0` + SDK `11.0.100-rc.3.26522.148`，但**不是**照它的做法——`rollForward: latestPatch`（它 `disable`）、退回去只改两行、且这次升级是用户指令而非「跟预发布渠道能拿到好处」。它把构建可复现性交给 rc 渠道这件事仍**不借** |
 | E2 | **无 CPM、版本内联、无 `Directory.Build.props`** | 本仓 CPM + 单一版本源（`N007` 还依赖这一点：`Microsoft.Agents.AI` 必须全局只出现一次）。它每个 csproj 各写一遍版本 |
 | E3 | **`NoWarn=OPENAI001;SKEXP0001;MAAIW001;MAAI001`** | `MAAIW001` / `MAAI001` 是 **MAF 的实验性 API 警告**。它靠关警告来用实验面；本仓 `TreatWarningsAsErrors=true` 下这条路不存在。**这是一条真实的差异，不是风格分歧**：它用的 API 我们可能根本不打算用 |
 | E4 | **provider 词汇当内部契约**：`Agent` 模型的字段是 `model` / `models` / `instructions` / `owned_by` / `responseFormat` / `tags`，`/v1/responses` 是唯一对外面 | 与 `N005` **正面冲突**。dsh 的内部词汇是 7 类 `ContentBlock` + `StreamEvent`（含 `Partial` 快照与 `index`），M.E.AI 词汇只在适配器边界出现；把 OpenAI Responses 的形状当内部模型，等于**丢掉 dsh 的增量语义**（Responses API 没有 tool-add/remove 块，也没有"每个 chunk 带完整快照"） |
@@ -147,7 +147,7 @@ public void EnsureHeaders()
 
 **不借**
 
-1. **不借 TFM / SDK / 打包方式**：`net10.0` + 稳定 SDK + CPM 不变。
+1. **不借 TFM / SDK / 打包方式**：本仓已升到 `net11.0`（§186），但**理由不是它**——它的 E1 是「跟预发布 SDK 换新语法」，本仓是用户指令，且落地方式是单点锁定 + 可一行回退；CPM 与打包方式仍不变。
 2. **不借内部词汇**：provider 词汇只允许出现在 `Dsh.Ai.DeepSeek` 的 wire 层与 `Dsh.Sdk` 的对外映射，**不得进入 L2–L4 的任何类型**（`N005`）。
 3. **不借它的流式与工具循环实现**：截断纪律与三幕剧没有对应物（`C027` / `C030`）。
 

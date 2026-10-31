@@ -41,7 +41,7 @@ from pathlib import Path
 REPO = Path(r"E:\GitHub\deepseek-harness-dotnet")
 SOURCES = {"prompt": REPO / "src" / "Dsh.SystemPrompt"}
 TEST = REPO / "test" / "Dsh.SystemPrompt.Tests" / "Dsh.SystemPrompt.Tests.csproj"
-RUNNER = REPO / "test" / "Dsh.SystemPrompt.Tests" / "bin" / "Debug" / "net10.0" / "Dsh.SystemPrompt.Tests.exe"
+RUNNER = REPO / "test" / "Dsh.SystemPrompt.Tests" / "bin" / "Debug" / "net11.0" / "Dsh.SystemPrompt.Tests.exe"
 PRISTINE = Path(os.environ.get("TEMP", r"C:\Windows\Temp")) / "mut-promptscope-pristine"
 LOCK = PRISTINE.parent / "mut-promptscope.lock"
 OUT = Path(os.environ.get("TEMP", r"C:\Windows\Temp")) / "mut-promptscope-run.txt"

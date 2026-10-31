@@ -51,7 +51,7 @@ from pathlib import Path
 REPO = Path(r"E:\GitHub\deepseek-harness-dotnet")
 SOURCE = REPO / "src" / "Dsh.Boot.AppBoot"
 TEST = REPO / "test" / "Dsh.Boot.AppBoot.Tests" / "Dsh.Boot.AppBoot.Tests.csproj"
-RUNNER = REPO / "test" / "Dsh.Boot.AppBoot.Tests" / "bin" / "Debug" / "net10.0" / "Dsh.Boot.AppBoot.Tests.exe"
+RUNNER = REPO / "test" / "Dsh.Boot.AppBoot.Tests" / "bin" / "Debug" / "net11.0" / "Dsh.Boot.AppBoot.Tests.exe"
 PRISTINE = Path(r"C:\Users\geffz\AppData\Local\Temp\mut-inspect-pristine")
 LOCK = PRISTINE.parent / "mut-inspect.lock"
 

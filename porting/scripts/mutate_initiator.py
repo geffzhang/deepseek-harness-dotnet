@@ -43,7 +43,7 @@ from pathlib import Path
 REPO = Path(r"E:\GitHub\deepseek-harness-dotnet")
 SOURCE = REPO / "src" / "Dsh.AgentLoop"
 TEST = REPO / "test" / "Dsh.AgentLoop.Tests" / "Dsh.AgentLoop.Tests.csproj"
-RUNNER = REPO / "test" / "Dsh.AgentLoop.Tests" / "bin" / "Debug" / "net10.0" / "Dsh.AgentLoop.Tests.exe"
+RUNNER = REPO / "test" / "Dsh.AgentLoop.Tests" / "bin" / "Debug" / "net11.0" / "Dsh.AgentLoop.Tests.exe"
 PRISTINE = Path(os.environ.get("TEMP", r"C:\Windows\Temp")) / "mut-initiator-pristine"
 LOCK = PRISTINE.parent / "mut-initiator.lock"
 OUT = Path(os.environ.get("TEMP", r"C:\Windows\Temp")) / "mut-initiator-run.txt"

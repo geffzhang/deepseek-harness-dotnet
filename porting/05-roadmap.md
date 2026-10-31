@@ -145,7 +145,7 @@ E:\GitHub\deepseek-harness-dotnet\      ← 落位：本仓即解决方案根
 
 | 项 | 值 | 理由 |
 |---|---|---|
-| TFM | `net10.0` | 与 dsh 的目标平台一致；SDK 由 `global.json` 固定 |
+| TFM | `net11.0` / `LangVersion 15` | 2026-10-31 用户拍板升到 .NET 11 RC3（§186）；SDK 由 `global.json` 单点固定，退回去只改这一行与 `global.json`——代码里没有 `#if NET10_0` |
 | `LangVersion` | `14` | primary constructor、collection expression、`field` 关键字都可用 |
 | `Nullable` | `enable` | 与 dsh 的 `strict` 对齐；`undefined`/缺失三态用 `Optional<T>` 显式化（`C004`） |
 | `ImplicitUsings` | `enable` | 减少噪声 |
@@ -18147,3 +18147,389 @@ M9 载荷原因写 null；M10 先派发后写警告；M11 监听器警告丢配�
 所以下一片要么开始收 `create` 一族的接缝，要么按"整块等"记一笔再切 `tools`（5,782 行，判据自立）。
 
 B3 剩下的：`tools`（5,782）、`agent-loop` 本体 1,731、`agent` 510、`agent-default-model`（97）。
+
+---
+
+## §186 工具链基线：`net10.0` / C# 14 → `net11.0` / C# 15（.NET 11 RC3，用户指令 2026-10-31）
+
+### 一、为什么动
+
+用户两句指令（原话）：**「.NET 11 有C# 声明，升级到.NET 11 RC3」**，并附了
+`dotnet/core/whats-new/dotnet-11/overview` 与 `csharp/whats-new/csharp-15#union-types` 两条链接。
+落成两件事：工具链升到 `net11.0` / `LangVersion 15`；本片新写的工具层用 C# 15 的 `union` 声明
+（用法与探针见 §187 四）。
+
+**这不是"跟参考项目"**：六个参考里只有 E（aihappey-agents）用 `net11.0`，而它的做法是
+`rollForward: disable` + 追预发布渠道。本仓这次是用户拍板，落地方式是**单点锁定 + 可一行回退**。
+
+### 二、本机实况（先量再动）
+
+- `dotnet --list-sdks` 只有 `10.0.401`（`sdk-manifests` 只有 `10.0.100`），没有 11 的 runtime。
+- 探针工程（`net11.0` + `LangVersion 15`）在旧 SDK 上直接：
+  `error NETSDK1045: 当前 .NET SDK 不支持面向 .NET 11.0。`
+- 版本核对（release-metadata）：RC3 = SDK `11.0.100-rc.3.26522.148`、runtime
+  `11.0.0-rc.3.26522.148`、C# `15.0`、`win-x64` zip 约 321 MB。
+
+### 三、装法（三条路里前两条都不通）
+
+1. `dotnet-install.sh` 在 Git Bash 下直接失败：
+   `dotnet_install: Error: OS name could not be detected: UName = MINGW64_NT-10.0-26200`。
+2. 下官方 zip 后 `tar -xf` 不认：`This does not look like a tar archive`。
+3. `Expand-Archive` 报"完成"，但 **`dotnet.exe` 没被解出来**——zip 根上确实有（共 5,467 条目），
+   用 `python zipfile.extractall` 才补齐。
+
+装在 **`~/.dotnet`**（用户级，不动 `C:\Program Files\dotnet`，也不需要管理员）。
+**代价必须写下来**：从此刻起本机是两个 dotnet root，跑构建要
+`export DOTNET_ROOT="$HOME/.dotnet"; export PATH="$HOME/.dotnet:$PATH"`，
+否则看到的是"SDK 11 没装"（`global.json` 找不到 `11.0.100-rc.3`）。这条同时写进 `README.md`
+与仓外 `MEMORY.md`。
+
+### 四、改了哪些（逐条实测过）
+
+| 位置 | 改动 |
+|---|---|
+| `global.json` | `10.0.401` → `11.0.100-rc.3.26522.148`（`rollForward: latestPatch`） |
+| `Directory.Build.props` | `net10.0` → `net11.0`；`LangVersion 14` → `15`（理由段重写成"记住它是 RC、可一行退回"） |
+| `Dsh.Session.Format.V2ToV3` / `V3ToV4` 的 csproj | 这两个工程显式写了 `TargetFramework`，一并改 |
+| 17 个 `porting/scripts/mutate_*.py` | `RUNNER` 的 `bin/Debug/net10.0` → `net11.0`（TFM 字面量散在 17 个脚本里，本身是一笔维护税，记在这里） |
+| `00-reference` / `03-acceptance` / `05-roadmap` §3 / `06-target-reference` / `09-reference-thalos` / `10-reference-aihappey` / `12-reference-cordisnet` | 13 处**现状陈述**（脚本 `_retarget_net11.py` 逐条 `count==1`）。参考项目自己的 TFM 行**不改**——那是它们的事实 |
+
+**全仓没有一处 `#if NET10_0`**：退回 10.0 只需改 `global.json` 与 `Directory.Build.props` 两行。
+
+### 五、结果
+
+`dotnet build Dsh.slnx`（76 工程全量重建，7 分钟）：**0 警告 / 0 错误**。
+`TreatWarningsAsErrors` 下这条比数字本身重要——C# 15 的编译器没有在既有 5,000+ 条代码上新增一条诊断。
+
+### 六、C# 15 里"用到的"与"不用的"
+
+用到：`union`（§187 四，`SchemaWalkTask`）。
+
+不用的，各自理由：
+
+- **`closed` 层次结构**：本仓的几个联合（`StreamChunk`、`SessionEvent`）是**跨工程**封闭的，
+  而 `closed` 只封到"声明程序集内"，套上去反而把派生限制写在了错的边界上。
+- **集合表达式参数 `[with(capacity: …)]`**：只在"给集合构造器传参"时需要，本片没有那种点；
+  现有 `[..]` 写法一处都不用改。
+- **标号 `break` / `continue`**：走法已经是显式栈，没有嵌套循环要穿。
+- **内存安全预览**（`updated-memory-safety-rules`）：要 `LangVersion preview` + 特性开关，
+  而本仓**零 `unsafe`**，这条路用不上。
+
+### 七、顺带发现（**不做**，另开一片）
+
+.NET 11 的 `System.IO.Compression` 内置了 Zstandard。本仓唯一第三方依赖 `ZstdSharp.Port`
+因此第一次有了退役路径。**但不许顺手换**：§40 那三条实测口径（必须显式 `checksumFlag=1`、
+`UnwrapStream` 会跨帧续解、坏校验返回 `InvalidData` 而撕裂输入返回 `NeedMoreData`）全部绑在
+现在这份实现的返回码上；换 BCL 要重测那三条，还要重跑 `h2d` 的帧扫描器判据。记为后续候选。
+
+---
+
+## §187 B3.6a：`tools` 的 JSON Schema 受支持子集（新工程 `Dsh.Tools`，17 条）
+
+### 一、切法：包里也有"判据自立"与"要真代理"两半
+
+§185 八的判断是：`agent-loop/index.ts` 剩 540 行里能"先立住"的只剩构造函数那几行投影 effect 的
+注册/回收顺序（要 `AgentLoop` 类本身），其余全部要真代理。于是按"整块等"切
+`packages/core/tools`（5,782 行）。
+
+包里同样不能整块吃：`index.ts`（1,993）是工具注册表与执行器，判据要真 `Context`、真会话日志、
+会记账的审批面；而 `json-schema.ts`（656）是**纯函数**——输入一棵外来 JSON 树，输出一串带路径的
+违规文案，不依赖本仓任何子系统。第一片只吃它的前半：上游
+`describe('the enforced raw JSON Schema subset')` 那 **13 个 `it`**。
+
+### 二、`unknown` 的对应物是"原始容器树"，不是另造一棵类型树
+
+上游 `JsonSchemaNode` 的注释原话是 *"The optional fields express the external wire schema"*——
+它是**线上形状**，而 `assertSupportedJsonSchema` 是 `asserts` 谓词（运行期零动作、值不变）。
+本仓照这个关系办：
+
+- 原始树 = `IReadOnlyDictionary<string, object?>`（`C042`，与 `ToolSchema.Parameters` 同一约定）；
+- `JsonSchemaNode` 是**薄壳**（`Raw` 就是那棵树、同一个引用），拿不到句柄就等于没断言过（`C269`）。
+
+**为什么不改成强类型 record**（这是本片唯一一次真正的设计取舍）：上游一整批判据靠
+`Object.hasOwn` 分岔——`{ properties: undefined }` 与 `{ }` 是两件事，`{ type: undefined }` 与
+`{ enum: undefined }` 也是；压成 `bool?` / `X?` 就把"在场"与"缺席"合成一个值，而那正是违规文案
+按什么分岔的依据。代价是类型系统帮不上忙（`Raw` 是 `object?`），收益是**每个 `ContainsKey` 都能
+逐条对着上游的 `hasOwn` 读**。
+
+### 三、违规顺序是判据（尾任务）
+
+上游用任务栈而不是递归，并且**尾任务的违规排在子节点之后**：
+
+```
+{ type: 'object', properties: undefined, required: ['missing'] }
+⇒ ["schema.properties must be an object of schemas",
+   "schema.required names \"missing\" which is not in properties"]
+```
+
+照抄这个顺序不是洁癖：`violations[0]` 是调用方最常读的那一条，而 `required` 那条说的是
+"名字不在 `properties` 里"——先看到它会把作者引到"去补 properties 的名字"，实际错的是
+`properties` 本身不是个对象。判据 `FormatsTheRejectionWithTheUpstreamWordingAndCode` 与
+`ValidatesObjectPropertiesRequiredNamesAndOpenness` 两侧都钉住这个顺序（变异 M18 打它）。
+
+### 四、`union` 声明：把"上游多一种 kind"变成**编译错误**
+
+上游 `SchemaWalkTask` 本来就是可辨识联合（四种 `kind`）。C# 15 的 `union` 是它的对应物：
+
+```csharp
+private union SchemaWalkTask(EnterTask, LeaveTask, OneOfTailTask, ObjectTailTask);
+```
+
+**探针实测**：给 union 加第五种事例类型、但不加分支 ⇒
+
+```
+error CS8509: switch 表达式不处理其输入类型的所有可能的值(它不是穷举)。
+              例如，模式“Dsh.Tools.JsonSchemaGuard.ProbeTask”未包含在内。
+```
+
+这正是选它、而不是选抽象基类的理由：基类的类型集合是开放的，漏一个分支只会表现为
+"那条违规没被报出来"——一条永远红不了的静默缺口。
+
+两个必须写下来的细节：
+
+1. **只有 `switch` 表达式有穷尽性检查，`switch` 语句没有。** 所以走法写成表达式，四个分支各
+   返回一个**没人读的 `bool`**；注释里写明这是为穷尽性付的价，不假装它有语义。
+2. **union 的默认值是"没有内容"**，所以补 `null => throw` 而不是 `_`——`_` 会把将来新增的
+   事例类型一起接受掉（官方文档的原话就是"首选 `null` 手臂而不是 `var` 丢弃臂"）。
+
+### 五、判据：17 条（对上游 13 个 `it`）
+
+| 上游 `it` | 本仓判据 | 处置 |
+|---|---|---|
+| accepts every JSON root and every supported node | `AcceptsEveryJsonRootAndEverySupportedNode` | 1:1（9 个根） |
+| retains an object-root guard only at consumers that need it | `RetainsAnObjectRootGuardOnlyAtConsumersThatNeedIt` | 1:1，另加"句柄就是同一棵树" |
+| rejects non-schema nodes, unknown types, and type arrays | `RejectsNonSchemaNodesUnknownTypesAndTypeArrays` | 1:1（`[]` 改 `object?[0]`） |
+| enforces oneOf vocabulary and its minimum branch count | `EnforcesOneOfVocabularyAndItsMinimumBranchCount` | 6 行留 6 行；稀疏/补偿稀疏/`ExoticBranches`/`Proxy` 4 行不成立 |
+| rejects unknown and misplaced keywords… | `RejectsUnknownAndMisplacedKeywordsInsteadOfAcceptingThem` | 1:1（六个关键字的**顺序**也钉住） |
+| reports every independent schema violation | `ReportsEveryIndependentSchemaViolation` | 1:1（只判条数 3） |
+| validates object properties, required names, and openness | `ValidatesObjectPropertiesRequiredNamesAndOpenness` | 7 行留 6 行（稀疏 `required` 不成立） |
+| requires type-correct scalar enum and const values | `RequiresTypeCorrectScalarEnumAndConstValues` | 9 行留 8 行（稀疏 `enum` 不成立）＋ 数值盒子一条自有 |
+| validates annotation types and lossless JSON payloads | `ValidatesAnnotationTypesAndLosslessJsonPayloads` | **反方向一条**：上游 `default: undefined` 要拒，本仓 `default: null` 要**过**（`C004`） |
+| accepts lossless annotation containers from another JavaScript realm | `AcceptsAnnotationContainersOfAnyConcreteDictionaryType` | **换方向**：本仓的对应物是"换了具体实现类的字典"（`ReadOnlyDictionary`） |
+| rejects cyclic/exotic… but permits sibling reuse | `RejectsCyclicStructureButPermitsSiblingReuse` | 11 行留 4 行（原型伪造/吊销代理/无构造器原型/不可枚举键/symbol 键/两个 `Proxy` 陷阱不成立） |
+| asserts deeply nested raw unions without using the call stack | `AssertsDeeplyNestedRawUnionsWithoutUsingTheCallStack` | 1:1，深度同为 5,000 |
+| uses own-property semantics for required declarations | `UsesOwnKeySemanticsForRequiredDeclarations` | 1:1（`toString`） |
+
+自有 4 条：`RejectsANullUnionBranchWithItsBranchPath`（换成"某一支是 null"，路径要点到下标）、
+`ReportsAThrowingAnnotationContainerAsALossyPayload`（会抛的字典 ⇒ 异常变违规）、
+`FormatsTheRejectionWithTheUpstreamWordingAndCode`（整句 + `Code` + `Name` + `; ` 连接）、
+`RecognisesTheJsonAlphabetThroughTheThreeShapeGuards`（三个守卫的正面，含值类型数组）。
+
+**三条处置的理由都写在测试工程的 csproj 头注里**：不成立（C# 构造不出来）、反了方向（`C004`）、
+少了（`C270`）。
+
+### 六、变异：24 条，全红
+
+`porting/scripts/mutate_json_schema.py`。M1 oneOf 下限 2→1；M2 类型数组走错那条文案；
+M3 对象根守卫去掉；M4 不认识的键只 `continue`；M5 关键字放错位置不再拒；M6 同级关键字顺序颠倒；
+M7 `properties` 文案改一句；M8 `required` 混非字符串放行；M9 `required` 名字不再查；
+M10 `additionalProperties` 非布尔放行；M11 空 `enum` 合法；M12 负零当合法数字；
+M13 数值相等退回 `Equals`；M14 `const` 不在 `enum` 里放行；M15 `description` 不比类型；
+M16 注解的 `try/catch` 去掉；M17 环检测去掉；M18 尾任务提前；M19 分支路径不点下标；
+M20 数组只认 `IReadOnlyList`；M21 记录只认具体 `Dictionary`；M22 多条用 `, ` 连接；
+M23 注解关键字少一个；M24 非有限数放行。
+
+**24 红 / 0 绿 / 0 编译失败**，还原后 17/17。几处值得一提：
+
+- **M18 红 3 条**（顺序一坏，凡是断言整句的判据一起红）——逐条核对都落在预期集合内，不是"删多了"。
+- **M23 红 3 条**：`default` 从不认识的注解键掉进"不支持的键"，连 `AcceptsEveryJsonRoot…` 都红
+  （它的第 9 个根就带 `default`）。这说明"关键字表"与"接受面"是同一件事的两面。
+- **M13 只红 1 条**：数值盒子身份只被"`enum: [1]` + `const: 1L`"那一句判到。写这句之前它是空的。
+
+**刻意不写的两条**（写进脚本头注）：① 深度 5,000 那条没有对应变异——把它改成递归等于重写整个走法，
+改出来的东西已经不是这份实现；它守的是"不许改成递归"，而改成递归的失败形态是**测试宿主整个消失**
+（.NET 栈溢出不可捕获），只能靠代码结构守。② `SchemaWalkTask` 少一个分支是**编译错误**（CS8509），
+不是能红的变异——探针那一次就是证据。
+
+### 七、两处实测纠正
+
+1. **`object?` 在运行期被擦除。** 原先在注释里写"`Dictionary<string, object>`（值非 nullable）会被拒"，
+   并配了一条反面判据。**实测是通过的**：可空引用类型只是注解，`object?` 与 `object` 是同一个 CLR 类型，
+   `is` 判类型不判注解。⇒ 注释重写、反面判据换成 `Dictionary<string, string>`（`IReadOnlyDictionary<,>`
+   对值参数**不**协变），并补一条正对照（`Dictionary<string, object>` 确实通过）。
+   这正是"注释里没实测过的因果不许写"那条纪律的现场版。
+2. **"会抛的容器"要抛在枚举上，不能抛在下标器上。** 上游那两条判的是 `Proxy` 的 `ownKeys` 陷阱
+   （遍历键时炸）。第一版把夹具写成"下标器抛"，结果异常在别处先被读到，判据退化成"哪一处先读"
+   ——那不是契约。改成 `GetEnumerator()` 抛之后，异常才真的落在 `Is(record[keyword])` 那一句上。
+
+### 八、三条差异
+
+`C268`（accepted）：`isJsonValue` 在本仓有两份（事件载荷 / schema 注解），合并条件写着。
+`C269`（accepted）：断言函数没有对应物 ⇒ 入口返回句柄，`FromRaw` 是公开的伪造通道（上游靠
+`as unknown as JsonSchemaNode`）。`C270`（accepted）：三个形状守卫里一半判据在本仓无可判之物，
+外加 `object?` 擦除那条实测更正。
+
+### 九、报数（第 63 次）
+
+`dotnet build Dsh.slnx` **0 警告 / 0 错误（1 分 06 秒）**；`test/*/*.csproj` **42 行**逐工程串行
+（**38 个测试工程** ＋ 4 个 `Dsh.TestSupport*` 夹具 exe 报 `NO-SUMMARY`）。
+
+**5,124 通过 / 5 跳过 / 0 失败（总计 5,129），38 个测试工程。** 基线（第 62 次）是 `5,107 / 5`，
+加上 `Dsh.Tools.Tests` 的 **17** 条正好 `5,124`；**表内逐行相加与实测合计逐位相等**。
+
+⚠️ **这一轮那个挂住的家族闹了三位，而且比以前顽固**：`Dsh.Boot.Host.Tests` 串行里跑满
+**901 秒**报 **4**（单跑 **31 / 1 秒**）、`Dsh.Loader.Tests` 901 秒报 **76**（单跑 **78 / 202 ms**）、
+`Dsh.Llm.Tests` 901 秒报 **70**（单跑 **也没能稳定恢复**，另立 §189）。日志原样相加是 **5,069**，
+补 `27 + 2 + 26 = 55` 才是 **5,124**——**只看合计不会报错，只有逐工程与基线表比条数才看得出来**。
+
+⚠️ **报数方式这一轮换了**：第一次整套 `run-tests-serially.sh` 跑到第 16 分钟被工具掐断（循环一起死，
+`testhost.exe` 成了孤儿继续占着管道），于是前 9 个用它跑、其余改成 `run-tests-range.sh`
+分 10–18 / 19–27 / 28–35 / 36–42 四段（**追加**不 truncate）。**口径没变**（每段仍只认各工程自己的
+`已通过!` / `失败!`），但**合计是人逐段相加再与基线表逐行对撞的**。
+
+⚠️ **第一次跑到第 8 个工程（`Dsh.Boot.AppBoot.Tests`）就红了 2 条**（397 / 2），而实现一个字没动——
+那不是升级弄坏了产品，是两条判据把"释放钩子还在飞"赌在 `Task.Yield` 上，见 **§188**（已修，改后
+批量里也是 399 / 2 / 0 / 401）。
+
+## §188 第 63 次报数里 AppBoot 的两条红：把"还在飞"赌在 `Task.Yield` 上（判据修好，实现没动）
+
+### 一、现象：397 / 2，而实现一个字都没动
+
+第 63 次报数（工具链刚升到 `net11.0` / C# 15，§186）第一遍跑到 `Dsh.Boot.AppBoot.Tests` 就红了：
+`失败: 2，通过: 397，已跳过: 2，总计: 401`——它自己的基线是 **399 / 2 / 0**。两条：
+
+```
+FailLoudTests.AwaitsTheReleaseHookBeforeExiting            FailLoudTests.cs:117
+FailLoudTests.AwaitsTheReleaseHookForAnUncaughtException   FailLoudTests.cs:257
+Assert.Empty() Failure: Collection was not empty.  Collection: [1]
+```
+
+两处都是"这一刻退出还不该兑现"的那一句读到了已兑现的 `[1]`。`src/Dsh.Boot.AppBoot/FailLoud.cs`
+一行没改。
+
+### 二、"10 次 10 红"说明不了任何事
+
+`--filter AwaitsTheReleaseHook` 连跑 10 次，**10 次都红、每次 ~100 ms**。但"次次都输的竞态"与
+"确定性变了"在重复次数上长得一模一样：判据里赌的是"线程池的续体比测试线程慢"，两种成因都能让
+它每次都红。要量的是**时刻与线程**，不是次数。
+
+### 三、探针：9 ms 与 0.7 ms
+
+临时探针（`ITestOutputHelper` ＋ `Interlocked` 序号，跑完即删）记下每一次回调的时刻与线程：
+
+```
+#1 @ 1.595 ms t6 主线程：即将调用 handler（t6）
+#2 @ 5.848 ms t6 WriteStderr
+#3 @ 7.831 ms t6 release 体：进入
+#4 @ 8.552 ms t4 release 续体：Yield 之后      ← 释放钩子跑在**另一个**线程上
+#5 @10.283 ms t6 Exit(1)   <-- 兑现
+#6 @10.320 ms t6 主线程：handler 已返回
+```
+
+三件事，逐条都有落点：
+
+1. **释放钩子确实是异步的**：`Task.Yield` 的续体在 t4 上跑，不是测试线程；
+2. **它跑得比 `Rejection` 返回还快**：序号 #4（8.552）与 #5（10.283）都排在 #6（10.320）之前
+   ⇒ "释放跑完 ＋ 退出兑现"发生在 `handler(...)` **返回之前**；
+3. **量级差得太多**：`handler(...)` 那一次调用本身要 **~9 ms**（首调 JIT ＋ 拼诊断行 ＋
+   `DescribeException`），而 `Task.Yield` 的续体只要一次线程池跳 **~0.7 ms**。
+
+所以那句 `Assert.Empty(proc.Exits)` 不是"运气不好"，是**对这个夹具不成立**：它断言"释放还没跑完"，
+而 `Task.Yield` 的释放永远比触发它的那次调用先结束。换夹具再验一次（同一探针，释放换成闸门）：
+
+```
+#3 @12.562 ms t6 handler 已返回；此刻 exits = []   ← 闸关着，退出确实没有兑现
+#4 @12.900 ms t6 release 完成
+#5 @13.460 ms t6 Exit(1)   <-- 兑现
+#6 @13.495 ms t6 开闸之后立刻（同一句里）
+```
+
+同一个实现、只换夹具，"退出不许兑现"就是**确定**成立的 ⇒ 红的是判据，不是产品。这与另外两条
+既有事实也一致：`FailLoud.ExitAfterReleaseAsync` 的注释里早写着"超时那一支不能再 await 它"，
+而 `ExitsWithoutWaitingWhenAReleaseHookNeverSettles`（夹具是**永不完成**的
+`TaskCompletionSource`）一直绿。
+
+### 四、改法：闸门 ＋ 顺序 ＋ "等的是释放不是定时器"
+
+两条用例的夹具从 `Task.Yield` 换成 `TaskCompletionSource`：
+
+- 闸关着时 `Assert.Empty(proc.Exits)` 是**确定成立**的前置，不再是赌；
+- `gate.SetResult()` 之后才等退出，再判 `Assert.Equal([1], proc.Exits)` 与
+  `Assert.Equal(["released"], order)`——**顺序**（先释放、后退出）第一次真的被判住；
+- 另加一条"开闸到退出的耗时必须小于 `ReleaseTimeoutMs`"：只判"最终退出了"的话，一个改成
+  "不管有没有释放都先睡满 2 秒"的实现照样能过，而这条以前没有任何判据。
+
+改后两条连跑 10 次 **10 绿**（95–114 ms），整工程 **399 / 2 / 0 / 401**（9 s），逐位等于基线；
+重新报数时批量里也是 399 / 2 / 0 / 401。
+
+⚠️ **那句断言的两处注释本来就自相矛盾，而两处都写得很自信**：用例里写着"这一句是『等』这件事的
+判据本身"，`mutate_failloud.py` 的注意事项里写着"靠它判不出来（异步路径还没跑）"——真正的判据
+是紧接着的 `order`。§182 M1 的同族：**判据名字里那件事也可能没人管**，而且"没人管"这件事当时
+已经被写下来过一次，却没有回头改判据。
+
+### 五、变异：15 红 / 0 绿，M3 的落点前移了
+
+`mutate_failloud.py` 的 15 条**全红 / 0 绿 / 0 编译失败**，还原后 **399 / 2 / 0 / 401**。命中面与
+§150 记的**逐位一致**（M3 五条、M5 三条），变的只有 M3 红在哪一行：
+
+- **M3（先退出再跑释放）**：旧夹具下只能红在 `Assert.Equal(["released"], order)`；闸门版下
+  `Assert.Empty(proc.Exits)` 先看到 `[1]`（M3 是在 `Report` 里同步 `Exit(1)`，时序上没有余地）
+  ⇒ 落点前移到这句，`order` 那一句在同一轮里**不会被执行**（断言当场终止）。
+- **M5（不等释放、超时被绕过）**：三条（`ExitsWithoutWaitingWhenAReleaseHookNeverSettles` 的耗时
+  ＋ 两条闸门用例同样先红在 `Assert.Empty`）。
+
+⚠️ **闸门顺手带出的两条新判据目前还没有对应的变异**：`Assert.Equal(["released"], order)` 与
+"开闸到退出的耗时上限"在现有 15 条里都只能陪着别人红。下一轮补 **M16**：把
+`var running = RunReleaseAsync(release);` 换成 `var running = Task.Delay(ReleaseTimeoutMs);`
+（**释放钩子从不被调用、只等满超时**）——那时 `order` 为空、耗时也超界，两条新判据各有一次单独命中。
+先记在这里，不当成"已验证"。
+
+⚠️ 另一条只有"手验"才知道的事：`Assert.Empty(proc.Exits)` 在**永不完成**的夹具下是绿的
+（`ExitsWithoutWaitingWhenAReleaseHookNeverSettles` 到现在还过），所以三条"等释放"用例里只有两条
+需要改；第三条（`ReportsOnlyTheFirstFailureAndKeepsHandlingLaterOnesDuringTheRelease`）也吃
+`Task.Yield`，但它没有在触发之后立刻断言退出，因此既没红、也不需要改。
+
+### 六、教训
+
+1. **"10 次 10 红"既不是竞态的证据，也不是确定性的证据。** 分清这两者只能靠时刻与线程：这一次
+   是 `ITestOutputHelper` ＋ `Interlocked` 序号把"谁在什么时刻、在哪个线程上"钉出来的。
+2. **判据里的"还没"必须有个确定的落地点。** "还在飞"这种前提只能由**夹具**提供（闸门），不能由
+   一个"大概要过一会儿"的 `await Task.Yield()` 提供——后者在时间上是 0.7 ms，比它要守的那段代码
+   短一个数量级。
+3. **升级工具链之前，先问"这条判据赌的是什么"。** 这次的红与 .NET 11 的语义无关（`Task.Yield`、
+   `Task.WhenAny` 的行为都没变），变的是那 9 ms 与 0.7 ms 的比例——而判据从一开始就建立在这个
+   比例上。**把时序运气写进判据，等于给未来埋一次"升级就红"。**
+
+## §189 `Dsh.Llm.Tests` 的挂住：并行与串行都会挂在半路（未查明，只记实测）
+
+### 一、现象
+
+第 63 次报数里 `Dsh.Llm.Tests` 在批量串行里跑满 **901 秒**、报 **70**（基线 96）、且写着
+`失败: 0`。按老办法单跑——**这次单跑也回不来**：连续 7 次尝试分别报 57 / 67 / 70 / 74 / 78 /
+83 / 87 / 92 条后不再退出（`timeout` 掐掉，`exit=124`）。**这个家族以前是"批量怪数、单跑就好"，
+这一轮起不成立了。**
+
+### 二、拿到的实测
+
+- **关并行也不是稳定绿**：`./Dsh.Llm.Tests.exe -parallel none` 四次里两次
+  `Total: 96, Failed: 0`（0.5 秒）、两次挂住；`-maxThreads 4` 两次都挂。
+- **96 条用例本身是对的**：能跑通的那两次都是 `Total: 96, Errors: 0, Failed: 0, Skipped: 0`。
+- **`--blame-hang --blame-hang-timeout 45s` 点到三条"当时正在跑"的用例**：
+  `CallConfigResolutionTests.PreparedStream_ShouldDispatchThroughTheCapturedGeneration`、
+  `AdapterStreamTests.Stream_WhenTheRouteDoesNotSupportToolUpdates_ShouldDropDeveloperMessages`、
+  `RegistrationTests.AdaptersUpdated_WhenAListenerRejectsAsynchronously_ShouldBeContained`。
+  三条**各自单跑都过**（各 1 条、几百毫秒）。
+- **二分到一个必然复现的组合**：`ModelInfoTests` ＋ `RegistrationTests` 两个类**并行必挂**
+  （连开三次三次都挂）；而 `EndToEndStreamTests` ＋ `ModelInfoTests`、`EndToEndStreamTests` ＋
+  `RegistrationTests` 都过；`CallConfigResolutionTests` ＋ `AdapterStreamTests` ＋
+  `RegistrationTests` 三类的 58 条也过。两个类各自单跑同样过。
+- **夹具有一处 sync-over-async**：`LlmFixture.Dispose()` 是
+  `Context.Fiber.DisposeAsync().GetAwaiter().GetResult()`，它的注释写着"清理全是同步的 Disposer，
+  所以不会死锁"。插桩实测：**38 次 Dispose 里有 28 次 `DisposeAsync()` 返回时还没完成**——
+  "清理全是同步的"这个前提至少不总成立。
+
+### 三、试过但**没有**解决的改法（已还原）
+
+把阻塞等待挪到另一条线程上（`Task.Run(() => pending.AsTask()).GetAwaiter().GetResult()`）：
+那一对从"3/3 挂"变成"2/3 过"，但**整套并行仍然 3/3 挂** ⇒ 不是根因，改动已还原
+（不留一个自称修好、实际没修的改动）。
+
+### 四、结论与影响
+
+**根因未查明**。能确定的只有：一棵全新的 `Context`、单线程、同一条用例，单独跑得过、与另一条
+用例同进程跑就挂——说明挂的不在"某个函数算错了"，而在"某处等的东西没人来"。
+
+**这一格怎么记**：按能跑通的那次记 **96 / 0**，同时在验收账里明写"**这一格不是稳定绿**"
+（第 63 次起）。下一次不要再用"二分到用例"这种手段往下推——已经二分到了两条各自都能过的用例，
+再往下没有信息量；该拿**托管栈**（`dotnet-dump` / `dotnet-stack` 看那个 hang dump 里线程都堵在
+哪一行），或者先把 `LlmFixture.Dispose` 改成 `IAsyncDisposable` ＋ `await using` 再复测。

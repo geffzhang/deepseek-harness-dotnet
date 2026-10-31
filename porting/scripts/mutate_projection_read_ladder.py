@@ -51,7 +51,7 @@ SOURCES = {
     "cordis": REPO / "src" / "Dsh.Cordis",
 }
 TEST = REPO / "test" / "Dsh.Session.Projection.Tests" / "Dsh.Session.Projection.Tests.csproj"
-RUNNER = REPO / "test" / "Dsh.Session.Projection.Tests" / "bin" / "Debug" / "net10.0" / "Dsh.Session.Projection.Tests.exe"
+RUNNER = REPO / "test" / "Dsh.Session.Projection.Tests" / "bin" / "Debug" / "net11.0" / "Dsh.Session.Projection.Tests.exe"
 PRISTINE = Path(r"C:\Users\geffz\AppData\Local\Temp\mut-read-ladder-pristine")
 LOCK = PRISTINE.parent / "mut-read-ladder.lock"
 

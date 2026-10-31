@@ -59,7 +59,7 @@ SOURCES = {
     "json": REPO / "src" / "Dsh.Session.Json",
 }
 TEST = REPO / "test" / "Dsh.AgentLoop.Tests" / "Dsh.AgentLoop.Tests.csproj"
-RUNNER = REPO / "test" / "Dsh.AgentLoop.Tests" / "bin" / "Debug" / "net10.0" / "Dsh.AgentLoop.Tests.exe"
+RUNNER = REPO / "test" / "Dsh.AgentLoop.Tests" / "bin" / "Debug" / "net11.0" / "Dsh.AgentLoop.Tests.exe"
 PRISTINE = Path(os.environ.get("TEMP", r"C:\Windows\Temp")) / "mut-agentglue-pristine"
 LOCK = PRISTINE.parent / "mut-agentglue.lock"
 OUT = Path(os.environ.get("TEMP", r"C:\Windows\Temp")) / "mut-agentglue-run.txt"

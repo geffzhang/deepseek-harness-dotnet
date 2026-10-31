@@ -45,7 +45,7 @@ from pathlib import Path
 REPO = Path(r"E:\GitHub\deepseek-harness-dotnet")
 SOURCE = REPO / "test" / "Dsh.Architecture.Tests"
 TEST = SOURCE / "Dsh.Architecture.Tests.csproj"
-RUNNER = SOURCE / "bin" / "Debug" / "net10.0" / "Dsh.Architecture.Tests.exe"
+RUNNER = SOURCE / "bin" / "Debug" / "net11.0" / "Dsh.Architecture.Tests.exe"
 PRISTINE = Path(r"C:\Users\geffz\AppData\Local\Temp\mut-architecture-pristine")
 LOCK = PRISTINE.parent / "mut-architecture.lock"
 

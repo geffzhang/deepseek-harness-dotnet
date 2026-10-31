@@ -40,7 +40,7 @@
 
 | 项 | 它的值 | 本仓怎么办 | 对移植的强制后果 |
 |---|---|---|---|
-| TFM | `net10.0` | **沿用** | 一致，无需多目标 |
+| TFM | `net11.0` | **沿用** | 一致，无需多目标（本仓 2026-10-31 由 `net10.0` 升到 `net11.0`，§186） |
 | LangVersion | `14` | **沿用** | 可用 primary constructor、collection expression |
 | `Nullable` | `enable` | **沿用** | dsh 的 `undefined/null/缺失` 三态必须显式建模（`C004`），不能靠 `?` 糊 |
 | `TreatWarningsAsErrors` | `true` | **沿用** | 任何一条警告即构建失败；移植期的"临时警告"策略不成立 |

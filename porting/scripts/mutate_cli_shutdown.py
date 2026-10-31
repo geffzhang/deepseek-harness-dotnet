@@ -267,7 +267,7 @@ def main():
 
 
 def run_all():
-    # 残留进程会锁住 `bin/Debug/net10.0/Dsh.Cli.dll` → 构建报 MSB3027，
+    # 残留进程会锁住 `bin/Debug/net11.0/Dsh.Cli.dll` → 构建报 MSB3027，
     # 看起来像"环境问题"，实际是上一次被杀了一半的运行留下的。
     for image in ("Dsh.Cli.Tests.exe", "testhost.exe"):
         subprocess.run(["taskkill", "/F", "/IM", image], capture_output=True)

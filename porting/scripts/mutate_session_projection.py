@@ -48,7 +48,7 @@ from pathlib import Path
 REPO = Path(r"E:\GitHub\deepseek-harness-dotnet")
 SOURCE = REPO / "src" / "Dsh.Session.Projection"
 TEST = REPO / "test" / "Dsh.Session.Projection.Tests" / "Dsh.Session.Projection.Tests.csproj"
-RUNNER = REPO / "test" / "Dsh.Session.Projection.Tests" / "bin" / "Debug" / "net10.0" / "Dsh.Session.Projection.Tests.exe"
+RUNNER = REPO / "test" / "Dsh.Session.Projection.Tests" / "bin" / "Debug" / "net11.0" / "Dsh.Session.Projection.Tests.exe"
 PRISTINE = Path(r"C:\Users\geffz\AppData\Local\Temp\mut-projection-pristine")
 LOCK = PRISTINE.parent / "mut-projection.lock"
 

@@ -39,7 +39,7 @@ SOURCES = {
     "session": REPO / "src" / "Dsh.Session",
 }
 TEST = REPO / "test" / "Dsh.AgentLoop.Tests" / "Dsh.AgentLoop.Tests.csproj"
-RUNNER = REPO / "test" / "Dsh.AgentLoop.Tests" / "bin" / "Debug" / "net10.0" / "Dsh.AgentLoop.Tests.exe"
+RUNNER = REPO / "test" / "Dsh.AgentLoop.Tests" / "bin" / "Debug" / "net11.0" / "Dsh.AgentLoop.Tests.exe"
 PRISTINE = Path(os.environ.get("TEMP", r"C:\Windows\Temp")) / "mut-archive-pristine"
 LOCK = PRISTINE.parent / "mut-archive.lock"
 OUT = Path(os.environ.get("TEMP", r"C:\Windows\Temp")) / "mut-archive-run.txt"

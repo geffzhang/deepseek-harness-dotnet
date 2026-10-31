@@ -99,26 +99,53 @@ public sealed class FailLoudTests
     }
 
     /// <summary>退出要等释放钩子跑完（终端持有者用它把终端还回去）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>"还没兑现"这句话只能靠一道闸，不能靠 <c>Task.Yield</c>。</b> 第一版把释放钩子写成
+    /// <c>async () => { await Task.Yield(); … }</c>，再在触发之后立刻断言
+    /// <c>Assert.Empty(proc.Exits)</c>——那不是判据，是赌测试线程比线程池快。升到 .NET 11
+    /// 之后这两条当场红了（<c>Collection: [1]</c>，连跑 10 次 10 红），而实现一个字都没动。
+    /// 探针量到的是：<b>触发那一次调用本身要 ~9 ms</b>（首调 JIT ＋ 拼诊断行），而
+    /// <c>Task.Yield</c> 的续体只要一次线程池跳（~0.7 ms，落在另一个线程上）⇒
+    /// "释放跑完＋退出兑现"必然发生在 <c>Rejection</c> 返回<b>之前</b>（探针序号：续体 #4、
+    /// 退出 #5、handler 返回 #6），所以这句断言对这个夹具**不可能**成立，不是"偶尔运气不好"。
+    /// 闸关着时"退出不许兑现"是确定的，开闸之后才允许来——这句话到这里才第一次真的被判住。
+    /// </para>
+    /// <para>
+    /// <b>顺手把"等的是释放而不是那个 2 秒定时器"也钉住。</b> 只判"最终退出了"的话，
+    /// 一个改成"无论如何先睡满超时再退"的实现照样能过；开闸到退出的耗时必须在超时之内。
+    /// </para>
+    /// </remarks>
     [Fact]
     public async Task AwaitsTheReleaseHookBeforeExiting()
     {
         var proc = new FakeProcess();
         var order = new List<string>();
+        var gate = new TaskCompletionSource();
         _ = FailLoud.Install(BinName, proc.Process, async () =>
         {
-            await Task.Yield();
+            await gate.Task;
             order.Add("released");
         });
 
         proc.Rejection(Thrown(new Exception("sibling entry rejected")));
 
         Assert.Contains($"{BinName}: {LoadLabel}: ", proc.Written[0]);
-        // 释放还在飞：退出还没兑现。这一句是"等"这件事的判据本身。
+        // 闸还关着：释放没跑完，退出就不许兑现。这一句是"等"这件事的判据本身。
         Assert.Empty(proc.Exits);
 
+        var opened = System.Diagnostics.Stopwatch.GetTimestamp();
+        gate.SetResult();
+
         Assert.True(await WaitForAsync(() => proc.Exits.Count > 0), "exit never committed");
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(opened);
+
         Assert.Equal([1], proc.Exits);
+        // 顺序：先释放、后退出。"先退出再跑释放"在这两句上各红一次。
         Assert.Equal(["released"], order);
+        Assert.True(
+            elapsed < TimeSpan.FromMilliseconds(FailLoud.ReleaseTimeoutMs - 200),
+            $"exit followed the timeout, not the release ({elapsed.TotalMilliseconds:F0} ms)");
     }
 
     /// <summary>释放钩子自己失败时照样退出 1。</summary>
@@ -240,14 +267,16 @@ public sealed class FailLoudTests
     }
 
     /// <summary>未捕获异常也一样先等释放。</summary>
+    /// <remarks>用闸门而不是 <c>Task.Yield</c>：理由见 <see cref="AwaitsTheReleaseHookBeforeExiting"/>。</remarks>
     [Fact]
     public async Task AwaitsTheReleaseHookForAnUncaughtException()
     {
         var proc = new FakeProcess();
+        var gate = new TaskCompletionSource();
         var released = false;
         _ = FailLoud.Install(BinName, proc.Process, async () =>
         {
-            await Task.Yield();
+            await gate.Task;
             released = true;
         });
 
@@ -255,6 +284,8 @@ public sealed class FailLoudTests
 
         Assert.Contains(UncaughtLabel, proc.Written[0]);
         Assert.Empty(proc.Exits);
+
+        gate.SetResult();
 
         Assert.True(await WaitForAsync(() => proc.Exits.Count > 0), "exit never committed");
         Assert.True(released, "release hook never ran");

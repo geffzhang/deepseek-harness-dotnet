@@ -73,7 +73,7 @@ SOURCES = {
     "cordis": REPO / "src" / "Dsh.Cordis",
 }
 TEST = REPO / "test" / "Dsh.AgentLoop.Tests" / "Dsh.AgentLoop.Tests.csproj"
-RUNNER = REPO / "test" / "Dsh.AgentLoop.Tests" / "bin" / "Debug" / "net10.0" / "Dsh.AgentLoop.Tests.exe"
+RUNNER = REPO / "test" / "Dsh.AgentLoop.Tests" / "bin" / "Debug" / "net11.0" / "Dsh.AgentLoop.Tests.exe"
 
 # 两条通道：`inbox`（折叠与门面）与 `json`（编解码）。**读侧只被后一个工程判**——
 # `inbox` 那些用例走的全是强类型事件，`SessionEventReader` 一次都不会被调到。
@@ -81,7 +81,7 @@ RUNNERS = {
     "inbox": (TEST, RUNNER),
     "json": (
         REPO / "test" / "Dsh.Session.Json.Tests" / "Dsh.Session.Json.Tests.csproj",
-        REPO / "test" / "Dsh.Session.Json.Tests" / "bin" / "Debug" / "net10.0" / "Dsh.Session.Json.Tests.exe",
+        REPO / "test" / "Dsh.Session.Json.Tests" / "bin" / "Debug" / "net11.0" / "Dsh.Session.Json.Tests.exe",
     ),
 }
 PRISTINE = Path(os.environ.get("TEMP", r"C:\Windows\Temp")) / "mut-inbox-pristine"

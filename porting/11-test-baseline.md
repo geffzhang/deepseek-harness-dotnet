@@ -49,10 +49,17 @@
 | 7 | 0 | `Dsh.TestSupport.SessionSnapshot` |
 | 39 | 0 | `Dsh.Session.Projection.Tests`（§170 ＋ §171 ＋ §172：`ctx.sessionProjections` 的活驱动半边、读阶梯与 generator effect 收尾；**34 条** `[Fact]` ＋ `ProjectionIdentityTests` **5 条**。上游 `registry.spec.ts` 29 个 `it` **全部对上**（B3.1i 的 22 个 ＋ B3.1j 的 6 个 ＋ B3.1i2 的 1 个），自有判据 7 条：`Object.is` 三档 5 条、快照物化/键子集、通知路径校验视图、fiber 归属、`hydrate` 不许倒退、缺号、行比锚点还老）。⚠️ 两条「注定弄不红」的判据已明写：`AdvanceCell` 的视图缓冲轮转（触发条件是「cell 落后于会话」，而活驱动保证它永远不落后）与 `CachedSnapshot` 的 `asOfSeq` 取最小（所有 cell 的水位由 `Drive` 统一步进 ⇒ 恒等）。另一条**只能弄红一次**的已查明：`KeepsAYieldedRegistrationLive…` 的牙齿挂在 `DisposableList.Clear()` 上，不挂在 `EffectHandle` 上（§172） |
 | 149 | 0 | `Dsh.TestSupport.Tests` |
+| 17 | 0 | `Dsh.Tools.Tests`（§187，B3.6a：`packages/core/tools/src/json-schema.ts`（656 行）的**受支持子集 ＋ 两个断言入口**这半边——上游 `describe('the enforced raw JSON Schema subset')` 那 **13 个 `it`** 全部对上，另补 4 条自有（`null` 的 `oneOf` 分支带分支路径、抛在 `GetEnumerator()` 上的注解容器被当成有损载荷、拒绝文案与 `UNSUPPORTED_SCHEMA` 逐字、三个形状守卫认 JSON 字母表）＝ **17 条 `[Fact]`**。**24 条变异 24 红 / 0 绿 / 0 编译失败**。⚠️ 新工程没补 `GlobalUsings` 时首轮 **34 个 `CS0246`**（`FactAttribute` 找不到）——照 `Dsh.AgentLoop.Tests` 的约定加 `global using Xunit;`。⚠️ 一处把注释打红了的实测更正：`object?` 在运行期被 CLR **擦除**，`Dictionary<string, object>` 也匹配 `IReadOnlyDictionary<string, object?>`；真正被拒的是 `Dictionary<string, string>`（`IReadOnlyDictionary<,>` 对值参数不协变）） |
 | — | — | `Dsh.TestSupport`（非测试工程，无汇总行） |
 
-**合计**：**37** 个测试工程，**5,107 通过 / 5 跳过 / 0 失败**（总计 5,112）。第 62 次仍然做到"逐行相加 = 合计"（5,107 ＋ 5 ＝ 5,112，脚本对着表逐行加也是这两个数）。
+**合计**：**38** 个测试工程，**5,124 通过 / 5 跳过 / 0 失败**（总计 5,129）。第 63 次做到"逐行相加 = 合计"（5,124 ＋ 5 ＝ 5,129）；相对第 62 次的 `5,107 / 5` 只多 `Dsh.Tools.Tests` 那 **17** 条。
 ⚠️ **第 59 次那一版这一行是错的，本轮回填**：格子改成了 `Dsh.AgentLoop.Tests` 92、合计却还写着第 58 次的 `5,009`（而逐行相加那时已经是 5,023）。**"格尾对≠这一格对"的反面**——这次是**格子对、合计落后**，而它刚好能被"逐行相加对撞合计"抓出来 ⇒ 这一行以后每次按实测重抄，不沿用手改。
+
+记录时间：2026-10-31（第 63 次刷新；**工具链升到 `net11.0` / C# 15 后的第一次全量**）。相对第 62 次：**新增一个测试工程** `Dsh.Tools.Tests`（**17 / 0**，§187 的 B3.6a）；其余 37 个工程**逐位一致**（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**、`Loader` **78 / 0**、`Session` **312 / 0**、`SystemPrompt` **103 / 0**、`Projection` **39 / 0**、`Schema` **71 / 0**、`AgentLoop` **176 / 0**）。合计 `5,107 ＋ 17 =` **5,124 通过 / 5 跳过（总计 5,129）**。`dotnet build Dsh.slnx` 0 警告 0 错误（1 分 06 秒）。
+⚠️ **这一轮那个挂住的家族三位，而且第一次出现"单跑也回不来"**：`Dsh.Boot.Host.Tests` 901 秒报 **4**（单跑 **31 / 1 秒**）、`Dsh.Loader.Tests` 901 秒报 **76**（单跑 **78 / 202 ms**）、`Dsh.Llm.Tests` 901 秒报 **70**（单跑 7 次尝试 57–92 条、`-parallel none` 四次里两次 96 两次挂）。日志原样相加是 **5,069**，补 `27 ＋ 2 ＋ 26 = 55` 才是 5,124。⚠️ **`Dsh.Llm.Tests` 这一格从第 63 次起"不是稳定绿"**（根因未查明，见 §189）：`96` 是能跑通那一次的数，别再当成"单跑就好"。
+⚠️ 报数改成分区段（10–18 / 19–27 / 28–35 / 36–42 **追加**；前 9 个由 `run-tests-serially.sh` 跑完）：第一次整套跑到第 16 分钟被工具掐断，`testhost.exe` 成孤儿继续占着管道。**口径没变**，合计是人逐段相加再与表逐行对撞的。
+⚠️ 第一次跑到 `Dsh.Boot.AppBoot.Tests` 红了两条（**397 / 2**），而实现一行没动 ⇒ 判据把"释放还在飞"赌在 `Task.Yield` 上，换成闸门后回到 **399 / 2 / 0 / 401**（§188）。
+⚠️ 顺带一并说清 `lint` 的现状：`diff_register.py lint` 报 **5 处 NG**（`C119` / `C196` / `C198` / `C220` / `C256`），全部是既有 **gap** 条目没有 `test` 路径——不是本轮引入的，新增的 `C268`–`C270` 干净。
 
 记录时间：2026-10-31（第 62 次刷新）。相对第 61 次：**条数只动一个工程**——`Dsh.AgentLoop.Tests` 163→**176**（§185 的 B3.4i 启动失败上报，**+13**）。其余 36 个工程与第 61 次**逐位一致**（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**、`Loader` **78 / 0**、`Session` **312 / 0**、`SystemPrompt` **103 / 0**、`Projection` **39 / 0**、`Schema` **71 / 0**）。合计 `5,094 ＋ 13 =` **5107 通过 / 5 跳过（总计 5112）**。`dotnet build Dsh.slnx` 0 警告 0 错误（1 分 08 秒）。
 

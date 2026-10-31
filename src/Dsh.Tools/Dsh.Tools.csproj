@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    工具层（上游 `packages/core/tools`，14,684 行）。**本片只落 `src/json-schema.ts`
+    的前半**：受支持子集的判定与两个断言入口（上游 `describe('the enforced raw JSON Schema
+    subset')` 那 13 个 `it`）。
+
+    **为什么先落这一半、而不是先落 `index.ts`。** `index.ts`（1,993 行）是工具注册表与执行器，
+    它的判据全要一个真的 `Context`、一个真的会话日志、以及一个能记账的审批面——那是后面几片的
+    事。`json-schema.ts` 不一样：它是**纯函数**，输入是一棵外来 JSON 树、输出是一串带路径的
+    违规文案，判据不依赖本仓任何其它子系统。同一个包里"判据自立"与"要真代理"两半的比重，
+    决定了切法（§186）。
+
+    **为什么 `JsonSchemaNode` 是一层薄壳，不是一棵强类型树。** 上游的 `JsonSchemaNode` 是
+    **外部 wire schema 的原始形状**（注释原话："The optional fields express the external wire
+    schema"），`assertSupportedJsonSchema` 是一个 `asserts` 谓词——它**不改变值**，只让编译器
+    从此信任它。本仓照这个关系办：原始树是 `IReadOnlyDictionary<string, object?>`
+    （与 `ToolSchema.Parameters` 同一个容器约定，`C042`），`JsonSchemaNode` 只是断言之后
+    的**具名句柄**，`Raw` 就是那棵树本身。改成强类型 record 会把 `Object.hasOwn` 的
+    在场语义压掉（`properties: undefined` 与"缺席"在 `bool?` 里同形），而上游的违规文案
+    正是按在场与否分岔的。
+
+    依赖面目前只有 `Dsh.Ai`：`JsonSchemaError` 继承 `HarnessError`，路由靠 `Code`。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Tools</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+  </ItemGroup>
+
+</Project>

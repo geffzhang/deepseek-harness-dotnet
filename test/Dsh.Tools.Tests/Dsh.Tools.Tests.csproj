@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    `Dsh.Tools` 的判据。第一片只覆盖 `json-schema.ts` 的受支持子集半边（B3.6a / §186）：
+    上游 `describe('the enforced raw JSON Schema subset')` 那 **13 个 `it`**。
+
+    三条处理方式写明在这里，因为它们是"判据数目为什么不是 13"的全部原因：
+
+    1. **不成立**：跨 realm 的原型伪造、`Proxy` 的 `ownKeys` / `getPrototypeOf` 陷阱、
+       稀疏数组与带装饰的数组、symbol 键、不可枚举属性——C# 里**构造不出来**。
+       它们各自的对应物（不同具体实现的字典、会抛的字典、值类型数组、非 nullable 值的字典）
+       在新判据里各有一条，见 `JsonSchemaSubsetTests` 的 `AcceptsAnnotationContainers…`、
+       `ReportsAThrowingAnnotationContainer…`、`RejectsANullUnionBranchWithItsBranchPath`。
+
+    2. **反了方向**：上游 `<c>['default', undefined]</c> 必须被拒`——本仓的 `null` 就是合法
+       JSON（`C004`：C# 的 null 同时覆盖 JS 的 null 与 undefined），所以那一条在这里**正相反**：
+       `default: null` 必须通过。判据落在 `ValidatesAnnotationTypes…` 的第一句。
+
+    3. **少了**：`isPlainJsonArray` 的"稠密"那一半（本仓数组天然稠密）、
+       `hasOnlyEnumerableStringKeys` 那一半（本仓字典只有字符串键且全部可枚举）。
+       两条都登记在 `C270`。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Tools.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Tools\Dsh.Tools.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -49,7 +49,7 @@ Thalos.NET.Testing          ← ScriptedChatClient、6 个抽象契约测试基�
 | 上游 | 无（原创框架） | dsh（逐字节等价） |
 | 会话权威 | 可变记录 `AgentSessionRecord` + 状态机 | 追加事件日志 |
 | 错误模型 | `Result<T, AgentError>` + 稳定错误码 | 失败编码为数据（同向，dsh 亦如此） |
-| 目标框架 | `net8.0;net10.0` 多目标 | `net10.0` 单目标 |
+| 目标框架 | `net8.0;net10.0` 多目标 | `net11.0` 单目标 |
 | AOT | **仅一个项目声明 + 一个 NativeAOT 冒烟测试** | 全项目 `IsAotCompatible` |
 | 对外契约 | 自己的 Ports | dsh 的 JSON-RPC / ACP |
 
@@ -124,7 +124,7 @@ Thalos.NET.Testing          ← ScriptedChatClient、6 个抽象契约测试基�
 | # | 它的东西 | 为什么不能借 |
 |---|---|---|
 | D1 | **ZeroAlloc 家族 11 个包**（Results / ValueObjects / Mediator / Authorization / AsyncEvents / StateMachine / Telemetry / Validation / Inject / ORM / Outbox） | 它的"零分配"是一整套生态。本仓引入等于把依赖策略、序列化策略、DI 策略全交给第三方；且 ZeroAlloc 的 AOT/trim 声明不明（它自己只有 Sandbox.Host 声明了 `IsAotCompatible`）。**本仓只用 BCL + 选定的少数 NuGet**（`05-roadmap.md` 技术选型） |
-| D2 | **`net8.0;net10.0` 多目标** | 本仓单目标 `net10.0`。多目标会让每个 API 都被"这个 TFM 有没有"绑架（它自己就因为 net8 没有 `System.Threading.Lock` 而全局 `NoWarn MA0158`） |
+| D2 | **`net8.0;net10.0` 多目标** | 本仓单目标 `net11.0`。多目标会让每个 API 都被"这个 TFM 有没有"绑架（它自己就因为 net8 没有 `System.Threading.Lock` 而全局 `NoWarn MA0158`） |
 | D3 | **`LangVersion 13.0`** | 本仓 14。C# 13 写法的代码拿进来能编译，但会拖住 `field` 关键字之类的能力 |
 | D4 | **xunit 2.9.3 + AwesomeAssertions** | 本仓 xunit.v3 + NSubstitute。注意 `AwesomeAssertions` 是 FluentAssertions 的社区 fork——**同样不引**（`05-roadmap.md` 技术选型已明确） |
 | D5 | **`Result<T, AgentError>` 的 ZeroAlloc.Results 实现** | 借"错误即数据"这个形状（dsh 本来就要求），**不借那个类型**。本仓用自己的 `ToolExecutionResult` / `AgentResult` 形状，且必须能映射到 dsh 的哨兵语义 |
@@ -135,7 +135,7 @@ Thalos.NET.Testing          ← ScriptedChatClient、6 个抽象契约测试基�
 
 | 项 | `Thalos.NET` | 本仓 | 取谁 |
 |---|---|---|---|
-| TFM | `net8.0;net10.0` | `net10.0` | **本仓** |
+| TFM | `net8.0;net10.0` | `net11.0` | **本仓** |
 | `LangVersion` | `13.0` | `14` | **本仓**（同参考 A） |
 | `TreatWarningsAsErrors` | `true` | `true` | 一致 |
 | `Nullable` / `ImplicitUsings` | `enable` / `enable` | `enable` / `enable` | 一致 |
@@ -159,7 +159,7 @@ Thalos.NET.Testing          ← ScriptedChatClient、6 个抽象契约测试基�
 **不借**
 
 1. **不借依赖生态**：ZeroAlloc 家族一个都不引；`AwesomeAssertions` 不引。
-2. **不借 TFM 与语言版本**：单目标 `net10.0`、LangVersion 14 不变。
+2. **不借 TFM 与语言版本**：单目标 `net11.0`、LangVersion 15 —— **但这条现在不是「不借」而是「自己升的」**：2026-10-31 用户拍板升到 .NET 11 RC3（§186），与 Thalos 的多目标毫无关系；本仓仍单目标、仍不用 `NoWarn MA0158`（它为了 net8 的 `System.Threading.Lock` 全局压制，本仓没有 net8 目标）。
 3. **不借它的业务抽象与会话状态机**：`Dsh.Session` 仍是追加日志，不加状态机。
 
 > **ArchUnitNET 的引入决策（独立于本文）**：它是一个测试期依赖，不改变运行时形状，但要新增一个 `tests/Dsh.Architecture.Tests` 项目。建议在 T 批末尾评估：**若它能在 AOT 项目集上正常装载程序集并给出非空匹配**，就采用；否则退回 Roslyn 语法扫描 + 手写 `Assembly` 反射（Thalos 的 `DaedalusIndependenceTests` 本身就没用 ArchUnitNET，只用 Roslyn + `XDocument`——**最小可用版本不依赖任何架构测试库**）。
