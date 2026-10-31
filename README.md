@@ -73,7 +73,7 @@ porting/
 ├── 00-reference.md                一源六参考 + 规模指纹 + 决策漂移记录 + 同步策略
 ├── 01-baseline.md                 行为基线账（四类证据的施工图）
 ├── 02-differences.md              差异登记账（由 differences.jsonl 渲染）
-├── differences.jsonl              差异机器可读源（308 条）
+├── differences.jsonl              差异机器可读源（311 条）
 ├── 03-acceptance.md               验收账（体检报告模板 + 六参考对照审计 + 未闭合风险）
 ├── 04-layers-and-seams.md         分层、12 个接缝、Cordis→C# 映射、架构护栏
 ├── 05-roadmap.md                  批次表（含 B3.5）、对照锚点、技术选型、工作量估算
@@ -140,9 +140,9 @@ grep -rl "Microsoft.Agents.AI" src/                                             
 
 - 脊柱（B0–B5）+ 测试基建 = **65,606 行**，占行为源全仓 **10.2%** —— 这是本项目的实际范围
 - UI（React + Electron）**168,434 行不移植**（本仓不做 UI，这是范围声明）
-- 落位方式：本仓自建 `Dsh.slnx`，**36 个 `src` 项目全部自己写**（`src/` 334 个 `.cs` / 84,378 行；`test/` 42 个工程 / 373 个 `.cs` / 92,279 行）
+- 落位方式：本仓自建 `Dsh.slnx`，**36 个 `src` 项目全部自己写**（`src/` 335 个 `.cs` / 85,099 行；`test/` 42 个工程 / 374 个 `.cs` / 92,782 行）
 - 工具链：**`net11.0` / C# 15**（SDK `11.0.100-rc.3.26522.148`，2026-10-31 由 `net10.0` / C# 14 升上来，动机是 C# 15 的 `union` 声明）。⚠️ 它是 **RC**：退回只需改 `Directory.Build.props` 的一行与 `global.json`（代码里没有 `#if NET10_0`）。SDK 装在用户级 `~/.dotnet`，构建前要 `export DOTNET_ROOT="$HOME/.dotnet"; export PATH="$HOME/.dotnet:$PATH"`
-- 测试：全仓 **5,145 通过 / 5 跳过 / 0 失败（总计 5,150）**，**38 个测试工程**，逐工程数字见 `porting/11-test-baseline.md` 第 65 次。⚠️ `Dsh.Boot.Host.Tests` 那 31 条本轮**仍没测到**（`dotnet test` 75 秒被掐、串行 exe 停在 `Starting:`），沿用基线——该测试工程的 csproj 既不引 `Dsh.Tools` 也不引 `Dsh.Cosmokit`，本片改动到不了它。⚠️ 并行跑会撞上"挂住"的那一族：`Loader` / `Scope` / `Llm` 用 `-parallel none` 跑测试 exe 才能拿到基线（`Dsh.Llm.Tests` 得连跑两次：第一次挂、第二次 96）；⚠️ **"被 `timeout` 掐断但已经吐出汇总行"也算残缺汇总**（`Dsh.Cordis.Tests` 77 秒报 54，串行 55）。细节见 `05-roadmap.md` §189 / §190 / §191
+- 测试：全仓 **5,157 通过 / 5 跳过 / 0 失败（总计 5,162）**，**38 个测试工程**，逐工程数字见 `porting/11-test-baseline.md` 第 66 次。⚠️ `Dsh.Boot.Host.Tests` 那 31 条与 `Dsh.Llm.Tests` 那 96 条仍是**沿用基线**（前者三次没测到；后者本轮连跑三次 exe 都停在 `Starting:`），两个工程的 csproj 都不引 `Dsh.Tools` / `Dsh.Cosmokit`，本片改动到不了它们。⚠️ 挂住的那一族这一轮换了形态：**`dotnet test` 的收尾会挂、直接跑 exe 不会**（`Dsh.Cordis.Tests` exe 2.2 秒 55 / `dotnet test` 101 秒 54）；⚠️ **"被 `timeout` 掐断但已经吐出汇总行"也算残缺汇总**（`Boot.Host` 101 秒报 6、`Cordis` 101 秒报 54、`Llm` 101 秒报 86 —— 判据是**耗时该小于上限**）。细节见 `05-roadmap.md` §189 / §190 / §191 / §192
 - T 批**自建**场景框架 + 回放 + 归一化，**12–18 人日**（不是复用红利，是从零写）
 - MAF 外壳单列 **B3.5**，**8–12 人日**（接线成本）
 - 自建 `DshToolExecutor`（审批/策略/审计）并入 B3，B3 升至 **28–36 人日**

@@ -23,19 +23,29 @@ public sealed class UnionShapeTests
 {
     /// <summary>今天真正写成联合的类型（全名与元数据一致：嵌套类型用 <c>+</c>）。</summary>
     /// <remarks>
-    /// 只有四个，而且每一个都有独立理由：
+    /// 只有七个，而且每一个都有独立理由：
     /// <list type="bullet">
     /// <item><description><c>Dsh.Cmdline.DshParseResult</c> —— 两种结局，消费方按结局分派后再也不看它。</description></item>
     /// <item><description><c>Dsh.Cmdline.DshInvocation</c> —— 四种调用形态，启动器必须逐支处理。</description></item>
     /// <item><description><c>Dsh.Session.SurfacePlan</c> —— 三种表面跃迁，internal，只在本工程内分派。</description></item>
     /// <item><description><c>Dsh.Tools.JsonSchemaGuard+SchemaWalkTask</c> —— §187 的 B3.6a 里就写成了联合。</description></item>
+    /// <item><description><c>Dsh.Tools.AuthorSchema+NodeDestination</c>（4 支）／<c>+PropertyMapDestination</c>（2 支）／<c>+CompileTask</c>（5 支）—— §192 落的三条，都是"一个值属于封闭的一组事例"，只在本文件内分派、没有共享成员。</description></item>
     /// </list>
+    /// <para>
+    /// <b>同一份代码里还有一台状态机没换（<c>JsonSchemaValueValidation.ValueFrame</c>）。</b>
+    /// 它**不是**联合，理由见 §191：同一帧跨相位共享聚合状态，而且异常扫描要求所有帧同形。
+    /// 这份清单只收"判别集"，不收"状态机的一步"——两者在语法上都能写成一组类型，
+    /// 在语义上差得很远。
+    /// </para>
     /// </remarks>
     private static readonly string[] UnionsToday =
     [
         "Dsh.Cmdline.DshInvocation",
         "Dsh.Cmdline.DshParseResult",
         "Dsh.Session.SurfacePlan",
+        "Dsh.Tools.AuthorSchema+CompileTask",
+        "Dsh.Tools.AuthorSchema+NodeDestination",
+        "Dsh.Tools.AuthorSchema+PropertyMapDestination",
         "Dsh.Tools.JsonSchemaGuard+SchemaWalkTask",
     ];
 

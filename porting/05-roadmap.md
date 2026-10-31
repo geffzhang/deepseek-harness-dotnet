@@ -18801,3 +18801,149 @@ exe 一次拿回 **55 / 40 秒 / exit=0**。⇒ 判据应该是"耗时该小于�
    才是失败。
 4. **切法比进度重要。** 这一片的价值不在那 622 行，而在"为什么帧不是联合"那段注释——它是 §190
    判定标准的**反面用例**，下一个人读到 `union` 三个字时才不会顺手把状态机也换掉。
+
+## §192 B3.6c：`schema.ts` 的编译层（判据 +12，变异 28 条 26 红 / 1 挂住 / 1 预期编译失败）
+
+`schema.ts`（632 行）在 §186 的切法里被分成四块：①类型面（1–175，`ValueSchemaSpec` 九个接口
+＋ `InferValue` / `InferArgs` 那族推理）；②**编译器**（177–475：词表、`authorError`、
+`copyAnnotations`、`assertAuthorKeys`、三个判别集、`runSchemaCompiler`、两个入口）；③
+`ToolArgsError` ＋ `validateArgs`（460–480）；④`DefineToolOptions` / `defineTool`（482–632）。
+这一片收 ②③，落成 `src/Dsh.Tools/AuthorSchema.cs`（721 行）＋ 判据
+`test/Dsh.Tools.Tests/AuthorSchemaTests.cs`（493 行 / **12 条**）；④ 与 `index.ts` 一起
+「整块等」——`defineTool` 的每一句要 `ToolDefinition` / `ContentBlock` / `ToolCallView` /
+`ToolExecution`，那四样都在还没落的文件里。
+
+### 一、切点：编译层是"纯翻译"，判定留给守卫
+
+上游的编译层**不判**"`enum` 的值类型对不对""`const` 在不在 `enum` 里""`oneOf` 至少两支"——
+这三条都留给 `assertSupportedJsonSchema`。本片照这个分工办，理由不是洁癖：值校验也吃原始
+schema（PTC 生成器直接构造一棵，不经过作者面），编译层若顺手判一遍，同一个约束就会有两份
+判据，而某天只会有一处被改。于是 `CompileValueSpec` / `CompileParameterSpec` 的最后一步就是
+`JsonSchemaGuard.AssertSupportedJsonSchema(...)` —— 编译层把"作者写的东西"翻成"一棵原始树"，
+守卫再判这棵树上不上得了台面。
+
+### 二、三条翻译决定（都不是风格问题）
+
+**① 三个判别集写成 C# 15 的 `union`。** `NodeDestination`（4 支：root / property / item /
+one-of）、`PropertyMapDestination`（2 支）、`CompileTask`（5 支：value / property-map /
+property / property-map-tail / leave）都是「一个值属于封闭的一组事例」：没有共享成员、没有身份
+语义、不落盘、不跨 `object?` 协议边界，`switch` 只在本文件内分派。落成联合之后"上游多一种
+`kind`、本仓漏一个分支"变成 `CS8509`。`UnionShapeTests.UnionsToday` 4 → **7**，
+`MustNotBeUnions` 不动。
+**这与 §191 的值校验帧恰好互补**：那里的帧是"一台状态机的一步"（同一帧先 `Start` 后
+`Children`，两相位共享聚合状态，异常扫描要求所有帧同形），所以它是可变记录。同一张判据的两面：
+**"一个值属于封闭的一组事例" ⇒ 联合；"一台状态机的一步" ⇒ 可变记录。**
+
+**② 槽里装的是原始树，不是句柄。** 上游 `CompileRoot<JsonSchemaNode>` 的 `JsonSchemaNode`
+就是那棵树本身；本仓的 `JsonSchemaNode` 是断言之后的**具名句柄**（`JsonSchemaNode.cs` 的类
+注释写着"它不是校验结果，也不复制任何东西"）。若把句柄塞进槽里，树里就会藏一层包装，而
+`AssertSupportedJsonSchema` 收到的必须是**原始容器**（它按 `IReadOnlyDictionary<string, object?>`
+判形状）。于是 `CompileHolder<Dictionary<string, object?>>` 装原始树，句柄只在出口包一次。
+
+**③ 编译器是显式栈，且 `seen` 是"当前路径"而不是"全局已见"。** 上游用任务栈是为了 5,000 层
+嵌套的 `oneOf` 不爆调用栈（.NET 的栈溢出**不可捕获**，症状是测试宿主整个消失）；由于是同一张
+栈，它顺带给出两条容易被实现丢掉的语义：**进一层加一个、出那一层摘掉**（兄弟复用同一个子
+schema 是合法的），以及**尾任务排在所有属性之后**（`required` 一定在 `properties` 之后装）。
+两条各有一条判据：`SharesARepeatedSubSchemaWithoutReportingItAsCircular`、
+`CollectsRequiredNamesInDeclarationOrderAndOmitsTheKeywordWhenEmpty`。
+
+### 三、判据：12 条（对上游 10 个 `it`）
+
+| 上游 `it` | 本仓判据 | 处置 |
+|---|---|---|
+| compiles every value root and the author-only json node | `CompilesEveryValueRootAndTheAuthorOnlyJsonNode` | 1:1（9 个根；`json` → 空 schema 是关键一格） |
+| keeps the implicit parameter root open while preserving explicit object openness | `KeepsTheImplicitParameterRootOpenWhilePreservingExplicitObjectOpenness` | 1:1 ＋ 补一句"根**不**声明 `additionalProperties`" |
+| rejects runtime-forged author forms rather than compiling them lossily | `RejectsRuntimeForgedAuthorFormsRatherThanCompilingThemLossily` | 14 → 13 ＋ 1 条反向正对照（`C277`）；**且逐条钉住"恰好那一条"违规** |
+| rejects cyclic author schemas | `RejectsCyclicAuthorSchemas` | 1:1（两句整句，不是 `Contains("circular")`） |
+| compiles deeply nested author unions without using the JS call stack | `CompilesDeeplyNestedAuthorUnionsWithoutUsingTheCallStack` | 1:1，深度同为 5,000 |
+| preserves a property literally named `__proto__` as schema data | `KeepsAPropertyLiterallyNamedProtoAsSchemaData` | **天然成立、补判据钉住**（`C276`） |
+| infers scalar literals…（类型级） | — | 不成立（`C275`） |
+| bounds inference…（类型级） | — | 不成立（`C275`） |
+| infers required and optional parameter keys（类型级） | — | 不成立（`C275`） |
+| makes invalid author forms compile-time errors（类型级） | — | 不成立（`C275`） |
+
+自有 6 条：`CopiesTheFourAnnotationKeysVerbatim`（四个注解键、`default: null` 在场即拷）、
+`RejectsEveryKeyOutsideTheDeclaredVocabulary`（词表按形态收窄，8 条拒绝 ＋ 正对照）、
+`CollectsRequiredNamesInDeclarationOrder…`（**声明序**不是字典序；全可选时**没有** `required`
+键）、`SharesARepeatedSubSchema…`、`ValidateArgsLabelsTheImplicitRootAsAnAnonymousRoot`（空 path
+是匿名根哨兵）、`BuildsToolArgsErrorWithTheJoinedViolations`（`"; "` 拼接 ＋ `INVALID_ARGS`
+＋ `Name`）。
+
+**比上游多钉的一格**：上游对 14 种伪造形式只判 `toThrow(JsonSchemaError)`——只要抛了就过，
+哪怕抛的是**另一条**规则。作者面与子集面的措辞本来就不同（`… is not supported by the value
+schema DSL` vs `… must be explicitly true or false`），于是"拒绝的理由"也能成为判据，本仓逐条钉住。
+
+### 四、变异：28 条，26 红 / 1 挂住 / 1 预期编译失败 / 0 绿
+
+`porting/scripts/mutate_author_schema.py`（一条通道 `Dsh.Tools.Tests`，只动
+`AuthorSchema.cs`）。M1 词表不检查；M2 `required` 不判 true-or-absent；M3 `required` 不收集；
+M4 尾任务恒写 `required`；M5 尾任务不装到对象节点；M6 `leave` 不摘 `seen`；M7/M8 两个方向的
+循环检测恒通过；M9/M10 注解只拷一个 / `null` 不拷；M11 `additionalProperties` 判定反向；
+M12 不写进节点；M13 `items` 不编译；M14 `oneOf` 不挂分支表；M15 `oneOf` 分支允许 `required`；
+M16 去掉 `type`／`oneOf` 互斥；M17/M18 `enum`／`const` 不落地；M19 `json` 把 `type` 也写进输出；
+M20 分支表不预铺 `null`；M21 收集序反向；M22 参数根不装 `required`；M23 `ValidateArgs` 传
+`"value"`；M24/M25 `ToolArgsError` 的拼接与失败码；M26 属性路径不带键名；M27 property 只挡
+`null`；M28 union 多一支。
+
+- **M20 是本片最值钱的一条**：C# 的 `List` **按下标赋值不会增长**（JS 的数组会），上游那句
+  `target[index] = node` 在空数组上合法，照抄到这里是 `ArgumentOutOfRangeException`——判据当场
+  一次性红了 3 条。改成"先按分支数铺满 `null`"之后才绿。这是 BCL 与 JS 差异清单的**新一类**：
+  前面记的是"默认值／两种表示／它改写你给的字／正则锚点"，这一条是**同一写法两种语义**。
+- **M8 的判定是 TIMEOUT 不是红。** 去掉值节点的环形检测之后编译层**不再终止**
+  （`{type:'array', items: self}` 一轮一轮往栈上压任务），`RejectsCyclicAuthorSchemas` 永远
+  等不到结果。判据的价值不只在"能红"，也在"红不了就挂住"——挂住与绿在这份账里是两件事。
+- **M11 第一版是"形状不对"的变异**：只去掉 `!input.TryGetValue(...)` 的那个 `!`，`||` 于是
+  变成"有键就抛"，红在 6 条**合法**对象用例上、期望的那一条一条都没中（`expected-hit=[]`）。
+  改成 `&&`（"缺键才放行"）之后才红在伪造那条。**`expected-hit` 是判据**：红了一堆无关判据
+  不等于打中了目标。
+- **M28 是预期 BUILD-FAILED**：往 `PropertyMapDestination` 的联合里加一支而 `switch` 没有
+  对应臂 ⇒ 编译错误。它证明的正是"漏一支在联合上是编译错误"（抽象记录层次上只是一次静默
+  跳过），同族先例是 §187 的 `CS9385`。**这一格不计入红账。**
+- **M15 有一条判据是写变异时才补的**：上游伪造清单里没有"`oneOf` 分支带 `required`"这一条，
+  于是 `AllowRequired: false` 那个参数**没有任何判据看着它** ⇒ 补进词表判据之后才红。
+  "判据名字里那件事可能没人管"的第 N 次复现。
+
+刻意不写：5,000 层那条没有对应变异（改成递归＝重写走法，失败形态是宿主消失）；
+`switch (rawType)` 少一支不是联合、没有 `CS8509`，它的落点是 `default:` 兜底那句。
+
+### 五、第 66 次报数：5,162 / 5,157 / 0 / 5（38 个测试工程）
+
+条数只动一个工程：`Dsh.Tools.Tests` 35 → **47**（+12）。两条独立验算同数：
+实测逐项 `5,062 ＋ 31（Boot.Host 沿用基线）＋ 96（Llm 沿用基线）－ 86 － 6` 与
+基线 `5,145 ＋ 12 = 5,157` 都指向 **5,157**。
+
+这一轮撞上了三次同一个家族的三种形态：
+
+**① "被 `timeout` 掐断但汇总行先写进文件"又来了，这回抓它的是耗时。** 分批脚本给每个工程
+`timeout 100`（§189 记的：脚本内 `timeout 900` 会把工具调用一起拖死），于是：
+`Dsh.Boot.Host.Tests` **101 秒报 6**（基线 31）、`Dsh.Cordis.Tests` **101 秒报 54**（基线 55）、
+`Dsh.Llm.Tests` **101 秒报 86**（基线 96）。三条都写着"通过"、都带漂亮的汇总行——
+**判据只能是"耗时该小于上限"**，不是"有没有汇总行"。
+
+**② 同一个 exe，`dotnet test` 挂住而直接跑不挂。** `Dsh.Cordis.Tests` 直接跑 exe
+**2.2 秒 / 55 / exit=0**，而 `dotnet test` 那次跑满 100 秒只报 54。同一批里它还出现过一次
+**4 秒 / 55**（沙箱重试把 13–18 号追加了两遍，两遍的数不同）——**这不再是"某个工程慢"，而是
+`dotnet test` 的收尾会挂。**
+
+**③ `Dsh.Llm.Tests` 这一轮三次都挂住**（直接跑 exe 3 次都停在 `Starting:`，200 秒）。
+§189／§191 记的是"串行第一次挂、第二次成"，这一轮不是：**同一个 exe 连跑三次没成**。
+所以它的 96 仍然**沿用基线**。`Dsh.Boot.Host.Tests` 同理（第 64、65、66 三次都没测到，
+第 64 次做过"回滚到 HEAD 再跑"的对照）。两个工程沿用基线是**有判据的**，不是图省事：
+两个 csproj 的 `ProjectReference` 里都**没有** `Dsh.Tools`（也没有 `Dsh.Cosmokit`），本片改动的
+两个工程到不了它们。
+
+⚠️ 这一轮还复现了 §191 记的"重跑追加两遍"：13–18 号那批被沙箱拦下后重试，日志里因此有两份，
+**两遍的 Cordis 数还不同**（4 秒 55 / 101 秒 54）⇒ 去重按序号取最后一次，再拿基线表逐位对撞。
+合计一次会多出 370 条，正是"逐位比条数"当场发现的。
+
+### 六、这一片的教训
+
+1. **"照抄上游写法"要按 BCL 的语义读一遍。** `List` 不是 JS 数组（按下标赋值不增长）、
+   `Dictionary` 不是 JS 对象（没有原型链 ⇒ `__proto__` 那条威胁**自动不存在**，但仍值得留一条
+   判据钉住"当前容器"）。同一份上游代码，一处在 C# 会炸（M20），一处天然就更安全（`C276`）。
+2. **变异自己也得是"那件事"的变异。** M11 第一版红 6 条、期望 0 中——那不是"判据有牙齿"，
+   是"变异打歪了"。`expected-hit=[]` 要当红灯看。
+3. **"红不了"有两种**：判据没牙齿（要补判据），或者失败形态是挂住（要如实记 TIMEOUT）。
+   M8 是后者；把它写成"已覆盖"才是错。
+4. **切法的价值还是大于行数。** 这一片真正的产出是那两段注释——"三个判别集为什么是联合"
+   与"槽里为什么装原始树"，它们是 §190／§191 那张判据的第三、第四个落点。
