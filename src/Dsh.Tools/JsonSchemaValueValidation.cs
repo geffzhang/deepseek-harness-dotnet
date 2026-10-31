@@ -3,7 +3,6 @@ namespace Dsh.Tools;
 using System.Collections;
 using System.Text;
 using Dsh.Ai;
-using Dsh.Cosmokit;
 
 /// <summary>按一棵**已被断言**的原始 schema 校验候选值（上游 <c>validateJsonSchemaValue</c>）。</summary>
 /// <remarks>
@@ -476,14 +475,14 @@ public static class JsonSchemaValueValidation
         }
     }
 
-    /// <summary>把值渲染成 <c>JSON.stringify</c> 的文本（只用于违规文案）。</summary>
+    /// <summary>把值渲染成 <c>JSON.stringify</c> 的文本（违规文案用；标量那四个分支走守卫里的同一份渲染器）。</summary>
     /// <remarks>
     /// <para>
     /// <b>为什么不能直接用 <c>ToString</c>。</b> 文案是判据：<c>enum: ['a','b']</c> 在违规里
     /// 必须是 <c>["a","b"]</c>（含引号、无空格），<c>const: 1</c> 必须是 <c>1</c> 而不是 <c>1.0</c>。
-    /// 数字走 <see cref="JsNumbers.Format"/>（<c>ECMA-262</c> 的 <c>Number::toString</c>），
-    /// 字符串走 <see cref="JsText.Quote"/>（<c>JSON.stringify</c> 的转义集合），
-    /// 两者都已经在别的片里被逐字钉过。
+    /// 标量交给 <see cref="JsonSchemaGuard.RenderJsonScalar"/>——PTC 的 TS 投影要拼
+    /// <c>const</c> / <c>enum</c> 的类型字面量，问的是同一个问题，于是它只有一份实现。
+    /// 这里只负责容器：<c>{…}</c> 与 <c>[…]</c> 的拼装与分隔符。
     /// </para>
     /// <para>
     /// <b>显式栈而不是递归</b>：伪造的节点可以把任意深的容器塞进 <c>enum</c>。虽然断言的
@@ -507,23 +506,11 @@ public static class JsonSchemaValueValidation
 
             switch (payload)
             {
-                case null:
-                    builder.Append("null");
-                    break;
-
-                case bool flag:
-                    builder.Append(flag ? "true" : "false");
-                    break;
-
-                case string text:
-                    builder.Append(JsText.Quote(text));
-                    break;
-
-                case double or float or decimal or sbyte or byte or short or ushort or int or uint or long or ulong:
-                    // JSON.stringify 把 NaN / ±Infinity 写成 null，这里照抄。
-                    builder.Append(JsonSchemaGuard.IsJsonNumber(payload) && TryToDouble(payload, out var number)
-                        ? JsNumbers.Format(number)
-                        : "null");
+                // 四种标量（含 null）走守卫里的**唯一**一份标量渲染器：TS 投影的
+                // `const` / `enum` 字面量读的也是它，于是"数字怎么写成文本"只有一种答案。
+                case null or bool or string or double or float or decimal
+                     or sbyte or byte or short or ushort or int or uint or long or ulong:
+                    builder.Append(JsonSchemaGuard.RenderJsonScalar(payload));
                     break;
 
                 case IReadOnlyDictionary<string, object?> map:
@@ -570,25 +557,6 @@ public static class JsonSchemaValueValidation
         }
 
         return builder.ToString();
-    }
-
-    private static bool TryToDouble(object value, out double number)
-    {
-        switch (value)
-        {
-            case double boxed:
-                number = boxed;
-                return true;
-            case float single:
-                number = single;
-                return true;
-            case decimal wide:
-                number = (double)wide;
-                return true;
-            default:
-                number = Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
-                return true;
-        }
     }
 }
 

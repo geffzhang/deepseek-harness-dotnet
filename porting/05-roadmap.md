@@ -18947,3 +18947,142 @@ M20 分支表不预铺 `null`；M21 收集序反向；M22 参数根不装 `requi
    M8 是后者；把它写成"已覆盖"才是错。
 4. **切法的价值还是大于行数。** 这一片真正的产出是那两段注释——"三个判别集为什么是联合"
    与"槽里为什么装原始树"，它们是 §190／§191 那张判据的第三、第四个落点。
+
+## §193 B3.6d：`ts-types.ts` 的 TypeScript SDK 投影（判据 +17，变异 29 条 28 红 / 1 预期编译失败）
+
+`ts-types.ts`（334 行）是 PTC 模式的代码生成：把注册的工具 schema 投影成模型编程所依据的那份
+TypeScript SDK 文本（`tools:sdk` 提示词段）。上游模块头注把这一层的关系说得最直——`schemas()`
+（原生 function calling）与本模块（生成的 `declare const tools` API）是**同一份存储的两种投影**：
+"这个工具的参数长什么样"只有一处定义，两种投放方式各自把它渲染成自己那一侧要的形式。
+这一片落成 `src/Dsh.Tools/TsTypes.cs` ＋ 判据 `test/Dsh.Tools.Tests/TsTypesTests.cs`（**17 条**）。
+
+上游 `tests/ts-types.spec.ts` **13 个 `it`** 全部 1:1 落地。这一片没有一条"按不成立处置"的用例：
+它是纯投影，判据不依赖本仓任何其它子系统（依赖面只有 `ToolSchema` / `assertSupportedJsonSchema` /
+`JsonSchemaNode`），所以上一个文件里"四条纯类型级没有对应物"那种事在这里一条也不会有。
+
+### 一、三条翻译决定
+
+**① 文档树里的 `string | TypeDocument` 是联合；渲染帧不是——同一张判据的两面第一次同处一文件。**
+
+`DocumentPart`（2 支）落成 `union`：一段类型文本要么是**字面量**、要么是**嵌套文档**，展平函数
+必须逐支处理，多一支就是 `CS8509`。而 `SchemaRenderFrame` 是**一台状态机的一步**：同一帧先处于
+`FramePhase.Start`、再处于 `Children`，两相位共享同一份聚合状态（排好的孩子、跑到第几个、已收到
+的孩子文档、对象的属性清单）。改成三种帧类型的联合就得在相位切换时搬状态，而搬错一格的表现是
+"少了一个属性"或"缩进多两层"——都是绿着的错。这与 §191 的 `ValueFrame` 同族、与 §192 的三个
+`NodeDestination` 恰好相反。`UnionShapeTests.UnionsToday` 7 → **8**。
+
+**② 键名判定用逐字符扫描，不用正则**（`C278`）。上游是 `/^[A-Za-z_$][A-Za-z0-9_$]*$/`；照抄到
+.NET 会中一个隐蔽的招：**.NET 的 `$` 还匹配末尾换行之前的位置**（JS 的不），于是 `"glob\n"` 会被
+判成合法标识符、裸写成一个跨行的键——产出非法 TS，症状是模型侧一句看不懂的语法错。写成扫描之后
+这一格在结构上不存在，顺带也不必在 AOT 下解释正则。
+
+**③ 排序必须稳定**（`C280`）。上游 `[...schemas].sort(…)` 在 V8 里稳定（ES2019 起规范要求），
+于是"同名不同 schema"的两条按**入参顺序**渲染；本仓用 `OrderBy` 而不是 `List<T>.Sort`——后者
+是不稳定排序，而它在 **≤16 个元素**时走插入排序、**恰好**不显形。这正是"夹具的默认规模把问题
+绕过"的那一族。
+
+一处**顺手做掉的去重**：`const` / `enum` 的标量渲染收进 `JsonSchemaGuard.RenderJsonScalar`。
+值校验的违规文案（§191）与这一层的类型字面量问的是同一个问题（"一个 JSON 标量写成什么文本"），
+各写一份就会在某个下午分成"`1e-5` 还是 `0.00001`"两种答案。数字经 `double`，于是 `long` 超出
+2^53 时静默丢低位——那不是本仓退步，是**上游没有这个值**（登记在 `C278`）。
+
+### 二、判据 17 条 = 上游 13 个 `it` 1:1 ＋ 4 条自有
+
+| # | 上游 `it` | 本仓判据 |
+|---:|---|---|
+| 1 | maps every unified schema construct | 21 行表格逐行照抄（含 `const` 压过 `enum`、联合做数组元素加括号） |
+| 2 | renders objects with required/optional keys, nested shapes, and per-property docs | 1:1，且**走作者面编译**（`CompileParameterSpec`）——判的是"`required: true` 与 `description` 一路活到生成的接口里" |
+| 3 | is total: unsupported or hostile constructs degrade to unknown, never throw | 1:1，并把"**没抛**"与"返回 `unknown`"分开判（两个正对照） |
+| 4 | escapes a comment-closer inside a description | 1:1，夹具里放**两处** `*/` ⇒ 顺带钉住"替换是全局的" |
+| 5 | renders deeply nested unions without using the JavaScript call stack | 1:1，5,000 层；长度那一句是"真的走完全部层数"的唯一证据 |
+| 6 | declares every tool in lexicographic order with quoted keys | 1:1（见下面那条补强的判据） |
+| 7 | lists the program before its description | 1:1 |
+| 8 | keeps generated bindings inside a run_code program | 1:1（含那句逐字的 `run_code({…})`） |
+| 9 | keeps REPL output syntax distinct from function bodies | 1:1 |
+| 10 | only shows a bash example accepted by the declared binding | 1:1（6 条拒绝 ＋ 1 条正对照） |
+| 11 | uses a returned result in function-body mode | 1:1 |
+| 12 | is deterministic: byte-identical regardless of input order | **只留前半句**（见下） |
+| 13 | renders an empty declaration for an empty tool set | 1:1，另判"不许留空行" |
+
+**⚠️ 上游第 12 条的后半句在本仓是哑的。** 它写的是 `renderToolsSdk([bash, bash])` 连调两次比相等
+——同一份输入走同一段代码，除非它读时钟，否则恒等。本仓把那一格换成**有牙齿**的形式：
+`KeepsEqualNamesInArgumentOrderBecauseTheSortIsStable` 用 **20 条**同名不同描述的工具，判
+"描述出现的先后"而不是"有没有出现"（两种排序下集合相同，只有顺序不同）。这一格也是本片唯一
+**赌算法**的变异（M13），实测见第四节。
+
+四条自有：
+
+- `RendersKeysBareOnlyWhenTheyAreRealIdentifiers` —— 10 条键名（`bash` / `_private` / `$element` /
+  `a1` / `9lives` / `""` / `a b` / `my-mcp.tool` / `中文` / **`glob\n`**），**正反对成对**：
+  既判"该引号的引号了"，也判"裸写形态（真的换行）不在输出里"。
+- `KeepsEqualNamesInArgumentOrderBecauseTheSortIsStable` —— 20 条同名（> 16）。
+- `CollapsesADescriptionToOneLineBeforeEscapingTheCommentCloser` —— 折叠**真的**发生、首尾空白
+  **真的**没了、逃逸在折叠**之后**（顺序反了会让 `*/` 被拆成两段而漏掉）。上游只钉了逃逸那一半。
+- `DegradesOneUnsupportedToolInsteadOfThrowingTheWholeSection` —— 一个工具的参数落在子集之外时
+  只有它退化成 `unknown`，其余照常渲染。**它钉的是 `.Raw` 必须取**：把断言的句柄直接喂给
+  `JsonSchemaToTs`，会让**每个**工具的参数静默变成 `unknown`（全绿，而模型拿到的 SDK 里一个
+  参数都没有）。
+
+### 三、变异 29 条：28 红 / 1 预期编译失败 / 0 绿 / 0 挂住
+
+一条通道（`Dsh.Tools.Tests`），只动 `TsTypes.cs`。逐条红了之后**从 pristine 还原并重建**，
+还原后 **64 / 0**。
+
+- **M29 是"预期编译失败"，不是事故**：往 `DocumentPart` 的联合里加一支（`FrameKind`）而两处
+  `switch` 表达式没有对应臂 ⇒ **`CS8509` ×2**（`TypeDocumentFrom` 与 `FlattenTypeDocument`）。
+  它证明的正是 §190／§193 想要的东西：**漏一支在联合上是编译错误**（抽象记录层次上只是一次
+  静默跳过）。同族先例：§187 的 `CS9385`（手写假联合编不出来）、§192 的 M28。
+- **M13 是本片唯一"赌算法"的变异**，而它这次赢了：`OrderBy` → `List.Sort` 在 20 条同名工具上
+  **当场红在 `KeepsEqualNamesInArgumentOrder…`**（内省排序在 n > 16 时走分治、分区步不稳定）。
+  ⚠️ 但"20 条一定翻车"仍然是对实现细节的假设，不是语言保证——如实写在脚本头注里，不把它当成
+  "稳定性已被语言保证"的证据。
+- 故意不写两条（都写在脚本头注）：深度 5,000 那条没有对应变异（改成递归的失败形态是**测试宿主
+  整个消失**）；入口那个 `catch (Exception)` 没有对应变异（改成只接 `JsonSchemaError` 在正常
+  输入下结论不变，是哑变异——它的价值由判据 3 的两个正对照承担）。
+
+### 四、第 67 次报数：5,174 / 5 / 0（5,179），38 个测试工程
+
+**条数只动一个工程**：`Dsh.Tools.Tests` 47 → **64**（**+17**），其余 37 个工程**逐位一致**；
+`5,157 ＋ 17 ＝ 5,174`。两条独立验算同数（实测逐项相加 5,174；基线 `5,157 ＋ 17 = 5,174`）。
+
+⚠️ **这一轮四个工程撞上"挂住/被掐断"的家族，处置各不相同，都不是"信汇总行"**：
+
+| 工程 | `dotnet test`（75 秒硬上限） | 直接跑 exe | 采信 |
+|---|---|---|---|
+| `Dsh.Boot.Host.Tests` | **75 秒**，报 13（第一遍 76 秒报 22） | **75 秒、无汇总行** | 基线 **31** |
+| `Dsh.Llm.Tests` | **76 秒**，报 84 | 101 / 60 / 56 秒三次全停在 `Starting:` | 基线 **96** |
+| `Dsh.Cli.Tests` | **75 秒**，报 16 | **5 秒 / 70 / exit=0** | 实测 **70** |
+| `Dsh.Loader.Tests` | **76 秒**，报 64 | **1 秒 / 78 / exit=0** | 实测 **78** |
+
+**判据仍旧是"耗时该小于上限"**，不是"有没有汇总行"——上面四个全都**写了汇总行**，四行里有两行
+是残缺的。两处沿用基线**有判据**：`Dsh.Boot.Host.Tests` 与 `Dsh.Llm.Tests` 的 csproj（及其传递
+依赖 `Dsh.Llm` / `Dsh.Boot.Host` / `Dsh.Boot.AppBoot`）**都不引用** `Dsh.Tools` 或 `Dsh.Cosmokit`。
+
+⚠️ **同一批被追加了两遍**：日志里 10–17 号出现了两次（两遍的 `Boot.Host` 分别是 22 / 13、
+`Cli` 分别是 70 / 16）。这与 §192 记的"沙箱重试把同一批追加两遍"同族——**去重按序号取最后一次
+再逐位对撞**，否则合计一次多出几百条，而"合计对不上"会指向错误的方向。
+
+### 五、四条教训
+
+**① "判据名字里那件事"复发的第三例，而且它当场绿着。** `DeclaresEvery…` 当时对参数面只有一句
+`text.IndexOf("bash: {") > 0`，可是**bash 的输出本身就是对象** ⇒ `ToolOutputMap` 里也有 `bash: {`
+这两个词。于是 M15（参数渲染不取 `.Raw`，每个参数退化成 `unknown`）在这条断言下**看不见**，
+落到的是 `Degrades…`（单独判参数面）与 `Collapses…`（属性上的 JSDoc 没了）。处置是**补判据**
+而不是改期望：加一条只可能由 `ToolArgsMap` 产出的整行断言 ＋ 一条 `DoesNotContain("  bash: unknown;")`。
+**同一个字面量出现在两处输出里时，"判它出现了"是双闸门。**
+
+**② 预期写宽写窄各一次，实测按命中回填。** M2 原以为会红 `RendersObjects…`——那份夹具的对象
+**全是开放的**，加后缀的变化看不见；M7 原以为会红 `Collapses…`——它判的是 JSDoc 的**内容**不是
+缩进；M4／M6／M23 反过来写窄了。**`expected-hit` 与实跑 `failed=` 对不上时，先问"是不是这条
+判据根本读不到那一层"，再问"是不是变异打歪了"。**
+
+**③ 三处判据是"判据自己写错"，不是实现错。** 两条（`MapsEvery…` 的 21 行表、`Bash()` 夹具）都
+红在**作者面不等于原始 JSON Schema**：作者面的对象节点里 `required` 是**属性级布尔**
+（`("required", true)`），写成原始那一层的名字数组会被作者面词表拒掉
+（`schema.required is not supported by the value schema DSL`）。第三处是注释闭合符：夹具里
+`packages/*/tool-*/` 有**两处** `*/`，期望值只逃了后一处。三处都按"上游那句话到底读的是哪一层"
+改夹具/期望，没有改实现。
+
+**④ 一处"看起来该红却没红"最终被解释清楚了，靠的是把兜底找出来。** M15 第一轮 not-in-DECLARE
+的原因不是判据没牙齿，而是**同一个字面量在另一份输出里也有**。这条与 §184 的"删多了红一堆无关"
+是同一枚硬币的另一面：**红的集合要能逐条解释，绿的也要。**

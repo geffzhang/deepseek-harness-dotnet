@@ -1,6 +1,8 @@
 namespace Dsh.Tools;
 
 using System.Collections;
+using Dsh.Ai;
+using Dsh.Cosmokit;
 
 /// <summary>受支持子集的判定：一棵外来 JSON 树能不能当 schema 用。</summary>
 /// <remarks>
@@ -560,6 +562,40 @@ public static class JsonSchemaGuard
         decimal number => decimal.Truncate(number) == number,
         sbyte or byte or short or ushort or int or uint or long or ulong => true,
         _ => false,
+    };
+
+    /// <summary>把一个 JSON 标量渲染成 <c>JSON.stringify(value)</c> 的文本。</summary>
+    /// <param name="value">标量：<see langword="null"/>、布尔、字符串或任意数值盒子。</param>
+    /// <returns>JS 会产出的文本。</returns>
+    /// <exception cref="InvalidOperationException">不是 JSON 标量（容器、或本仓字母表外的形状）。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>它住在守卫里，因为"一个 JSON 标量长成什么文本"是共享词汇，不是某个消费者的私有事。</b>
+    /// 现在有两个消费者：值校验拼 <c>enum</c> / <c>const</c> 的违规文案，PTC 的 TS 投影拼
+    /// <c>const</c> / <c>enum</c> 的类型字面量。两者问的是同一个问题，各写一份就会在某个下午
+    /// 分成"<c>1e-5</c> 还是 <c>0.00001</c>"两种答案。
+    /// </para>
+    /// <para>
+    /// <b>三条规则，逐条对应 <c>JSON.stringify</c>。</b> 字符串走 <see cref="JsText.Quote"/>
+    /// （转义集合）；数字走 <see cref="JsNumbers.Format"/>（ECMA-262 <c>Number::toString</c>）；
+    /// 非有限值与非负零写成 <c>null</c>／<c>0</c>——那是**序列化器**的规则，不是格式化器的规则，
+    /// 所以这一层必须自己判（见 <see cref="JsNumbers.Format"/> 的备注）。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 整型盒子先转 <see cref="double"/> 是忠实的，但只在 2⁵³ 以内。</b>
+    /// 上游只有 float64 一种数，<c>2**53 + 1</c> 在那边根本存不住；本仓的 <c>long</c> 存得住，
+    /// 转过去会静默丢掉低位。这条路只在"schema 作者把这种大整数写进 <c>const</c>"时才会走到，
+    /// 而那种 schema 在 JS 侧本来也写不出来——登记见 <c>C278</c>。
+    /// </para>
+    /// </remarks>
+    internal static string RenderJsonScalar(object? value) => value switch
+    {
+        null => "null",
+        string text => JsText.Quote(text),
+        bool flag => flag ? "true" : "false",
+        double or float or decimal or sbyte or byte or short or ushort or int or uint or long or ulong =>
+            IsJsonNumber(value) ? JsNumbers.Format(ToDouble(value)) : "null",
+        _ => throw new InvalidOperationException("value is not a JSON scalar"),
     };
 
     /// <summary>标量相等：两种数值表示算同一个数，其余按各自的值语义。</summary>
