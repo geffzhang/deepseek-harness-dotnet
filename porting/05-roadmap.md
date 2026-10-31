@@ -18067,3 +18067,83 @@ M12 打 record 层缺省常量。两处 TIMEOUT（M1/M10）都是批量里的残
 （"空串 resume 等于没写"在启动分支上的落点）也在那一片。
 
 B3 剩下的：`tools`（5,782）、`agent-loop` 本体 1,767、`agent` 510、`agent-default-model`（97）。
+
+## §185 B3.4i：配置启动失败的上报 ＋ `agent-loop/config-start-failed`（13 条）——两个渲染器被当成一个，和"基线红了才拍快照"
+
+### 一、这一片收什么
+
+上游 `index.ts` 的 **`reportConfiguredStartupFailure`（424–447，24 行）**＋ `declare module` 里那条
+**事件声明**（约 239–249 行）。它是 341–929 那一段里第二块**不需要真代理**的东西：输入只有
+配置标签、动作（`restore` / `resume`）、精确身份、失败原因；其余是"写一句日志 + 派发一次事件"。
+`config-session-id.spec.ts` 里"失败的启动要通知按身份等的消费者"那半条端到端判据，
+等的就是这一层能被单独判住。
+
+| 文件 | 行数 | 用例 |
+|---|---:|---:|
+| `src/Dsh.AgentLoop/AgentLoopStartup.cs`（新） | 161 | — |
+| `test/Dsh.AgentLoop.Tests/AgentLoopStartupTests.cs`（新） | 242 | 13 |
+| `porting/scripts/mutate_startup_report.py`（新） | 369 | — |
+
+### 二、四处设计决定
+
+1. **事件名是常量、载荷是记录**（`C266`）：上游靠 `declare module` 给 `Events` 加带类型签名，
+   本仓没有声明合并 ⇒ 名字拼错一个字母<b>两边都不报错、只是永远没人收到</b>，所以
+   `UsesTheUpstreamEventName` 判的就是那个字面量；载荷字段 `required`，少填编译不过（更严的一半）。
+2. **派发自己写循环，不用 `ctx.Emit`**：上游是 `ctx.events.dispatch('emit', args)` 之后自己遍历——
+   一条坏监听器不能拖累别人、也不能把异常抛回一条本来就在收尾的路径。本仓用
+   `ResolveListeners` 取快照再逐条调用，顺带得到"派发期间新注册的监听器不参与这次派发"。
+3. **所有权闸门在最前面**（`if (!IsActive()) return;`）：拆解期间被取消的启动尝试<b>一条日志都不留</b>，
+   否则正常停机在日志里会读成一串故障。判据带正对照（同一上报器换一份活着的所有权 ⇒ 两样都发生）。
+4. **`error: unknown` → `object?`，`null` 渲染成 `undefined`**（`C267`）：上游 `String(undefined)` 是
+   `undefined`，而本仓的 `RenderChain(null)` 会给 `null`。这句话是日志里唯一能区分
+   "这次没带原因"与"原因就是字符串 null"的地方。
+
+### 三、一次判据先红、实现没错：`errorChain` ≠ `String(error)`
+
+第一版五条判据把消息写成 `failed: Error: boom`。实测渲染出来是 `failed: boom`——
+上游这里用的是 **`errorChain`**（普通 `Error('boom')` 渲染成 `boom`，<b>不带</b>前缀），
+而 `AgentEvents.Describe` 那条路走的是 `String(error)`，前缀是它的一部分。
+**两个渲染器被当成一个**：这不是实现错，是判据把"另一个函数的输出"当成了期望值。
+改的是期望值，实现里补了一条备注把两者的差别钉住（含变异 M3/M4 把消息改坏时的落点）。
+
+### 四、12 条变异：12 红 / 0 绿 / 0 编译失败
+
+M1 事件名拼错；M2 去所有权闸门；M3 restore 写成 resume；M4 丢配置标签；M5 同步监听器不再被隔离；
+M6 不再观察返回任务的失败；M7 `rejected`/`threw` 互换；M8 不再把 null 渲染成 `undefined`；
+M9 载荷原因写 null；M10 先派发后写警告；M11 监听器警告丢配置标签；M12 不再拆 `AggregateException`。
+
+三处处置：**M5 第一版 BUILD-FAILED**——只删 `catch` 会留下没有 `catch/finally` 的 `try`（CS1524），
+改成整块换掉；**M8 第一轮 TIMEOUT**（残留 testhost，单跑红）；**M3/M4 红得多**
+（消息一坏，凡是断言整句的判据一起红），核对每条都落在预期集合内。
+
+### 五、两处新的踩坑记录
+
+- **被 SIGTERM 打断的那一轮会把脏源码拍进 pristine**：`finally` 没跑、源码留在变异态，
+  下一轮若先 `snapshot()`，"还原"就把变异当原样（这正是 MEMORY 第 5 条"旧 pristine 吃新代码"的
+  **反面**：脏源码被新 pristine 吃进去）。处置：脚本顺序改成**基线绿了才拍快照**，且基线红时
+  pristine 保持上一份干净源码；这次的 5 条红就是基线自检抓住的。
+- **锁文件同理**：中断留下的 `mut-startup.lock` 让下一轮直接 `ANOTHER RUN IN PROGRESS`。
+
+### 六、两条差异
+
+- **C266（accepted）**：事件名与载荷是显式常量/记录，不是声明合并；代价是静默，判据钉字面量。
+- **C267（accepted）**：`error: unknown` → `object?`，`null` 渲染成 `undefined`；并记明
+  `errorChain` 与 `String(error)` 是两个渲染器。
+
+### 七、报数与验收（第 62 次）
+
+全仓 **5,107 通过 / 5 跳过 / 0 失败（5,112）**、37 个测试工程（41 行，4 个 `NO-SUMMARY` 夹具 exe）；
+唯一动格 `Dsh.AgentLoop.Tests` 163 → **176**（＋13）。
+⚠️ **这一轮 `Dsh.Llm.Tests` 又撞上挂住的家族**：跑满 901 秒、报 **92**（基线 96）、且写着 `失败: 0`
+⇒ `taskkill` 后单跑 **96 / 186 ms**，`5,103 ＋ 4 = 5,107`。**逐位比条数才看得出来**——只看合计会以为少跑了几条。
+差异 **301 条（271/20/10）**。规模：`src/` 35 工程 / 329 `.cs` / 82,822 行；`test/` 41 / 368 / 90,822 行。
+进度两套口径不动（`index.ts` 没写完 ⇒ 不进分子）。
+
+### 八、下一步
+
+`index.ts` 剩 **540 行**（341–929 减去 §184 的 13 行、本片的 24 行 `reportConfiguredStartupFailure` 与 12 行 `interface Events` 声明）＋ 210–259 那两个接口。
+剩下能"先立住"的只有构造函数的**投影 effect 注册/回收顺序**（要 `AgentLoop` 类本身，等 `create`
+一族）；其余全部要真代理（`ReactLoopAgent` / `SessionPreparation` / `SessionPersistence`）。
+所以下一片要么开始收 `create` 一族的接缝，要么按"整块等"记一笔再切 `tools`（5,782 行，判据自立）。
+
+B3 剩下的：`tools`（5,782）、`agent-loop` 本体 1,731、`agent` 510、`agent-default-model`（97）。
