@@ -59,11 +59,11 @@ public sealed class ReferenceIndependenceTests
 
         Assert.True(
             violations.Length == 0,
-            "六个参考项目不许变成依赖，但扫到了：" + Environment.NewLine +
+            "七个参考项目不许变成依赖，但扫到了：" + Environment.NewLine +
             string.Join(Environment.NewLine, violations.Select(static violation => violation.ToString())));
     }
 
-    /// <summary>每条禁令各喂一份合成 csproj，六条都要真的报出来。</summary>
+    /// <summary>每条禁令各喂一份合成 csproj，八条都要真的报出来。</summary>
     /// <param name="package">包名。</param>
     /// <param name="expected">应当报出的那条禁令。</param>
     [Theory]
@@ -73,6 +73,8 @@ public sealed class ReferenceIndependenceTests
     [InlineData("AgentHappey.Agents", "AgentHappey.")]
     [InlineData("Cordis.NET.Core", "Cordis.NET.")]
     [InlineData("Cordis.Core", "Cordis.")]
+    [InlineData("Microsoft.JavaScript.NodeApi", "Microsoft.JavaScript.NodeApi")]
+    [InlineData("NodeApi.DotNetHost", "NodeApi")]
     public void EveryBanHasATeethOnPackageReferences(string package, string expected)
     {
         var violations = IndependenceScanner.Scan("synthetic.csproj", Csproj("PackageReference", package));

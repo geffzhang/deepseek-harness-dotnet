@@ -37,13 +37,25 @@ internal sealed record ReferenceViolation(string File, string Element, string Re
 /// </remarks>
 internal static class IndependenceScanner
 {
-    /// <summary>六个参考项目的包/工程名前缀。</summary>
+    /// <summary>七个参考项目的包/工程名前缀。</summary>
     /// <remarks>
+    /// <para>
     /// <c>Cordis.</c> 与 <c>Cordis.NET.</c> 都在里面：后者是前者的特例，但两条都要留——
     /// 删掉 <c>Cordis.NET.</c> 之后命中的是 <c>Cordis.</c>，报告里指向的那条禁令就不再精确了。
+    /// </para>
+    /// <para>
+    /// <b>G 要两条，而且都不带尾点。</b> 它的包名/程序集名是 <c>Microsoft.JavaScript.NodeApi</c>
+    /// （`src/NodeApi.csproj` 的 <c>AssemblyName</c>），工程名却是裸的 <c>NodeApi</c> /
+    /// <c>NodeApi.DotNetHost</c> / <c>NodeApi.Generator</c>——一套前缀盖不住两边。
+    /// <b>不带尾点是有意的</b>：判据是 <c>StartsWith</c>，写成 <c>…NodeApi.</c> 就恰好漏掉
+    /// **最可能被误引用那个精确包名**，而"漏掉"在报告里和"没有违规"长得一模一样。
+    /// </para>
     /// </remarks>
     internal static readonly IReadOnlyList<string> BannedPrefixes =
-        ["OpenClaw.", "SharpClaw.", "Thalos.", "AgentHappey.", "Cordis.NET.", "Cordis."];
+    [
+        "OpenClaw.", "SharpClaw.", "Thalos.", "AgentHappey.", "Cordis.NET.", "Cordis.",
+        "Microsoft.JavaScript.NodeApi", "NodeApi",
+    ];
 
     /// <summary>元素名 → 装引用的那个属性名。</summary>
     private static readonly IReadOnlyDictionary<string, string> ReferencingElements =

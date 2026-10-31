@@ -1,0 +1,11 @@
+{
+  "vcs": "git",
+  "commit": "0483aa01a76e88ccb8f9de0b3a89202b538ae41e",
+  "tree_hash": "d3d62ad4e8ff910bcf5bd4d111820f90ac72e73f",
+  "commit_count": 270,
+  "head_subject": "2026-10-30 16:41:19 -0700 Null-terminate PooledBuffer and Utf8StringArray UTF-8 strings (#510)",
+  "dirty_files": 0,
+  "file_count": 458,
+  "repo": "E:\\GitHub\\node-api-dotnet",
+  "locked_at": "2026-11-01T07:45:00"
+}

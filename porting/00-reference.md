@@ -1,4 +1,4 @@
-# 参照物锁定（一源六参考）
+# 参照物锁定（一源七参考）
 
 - 项目：**DeepSeek Harness .NET**
 - 方向：`typescript (Node.js / Cordis)` → `csharp (net11.0 / Microsoft Agent Framework)`
@@ -6,7 +6,7 @@
 - 建立日期：2026-10-23
 - 移植路径：**行为等价重写**（见 `05-roadmap.md` 第 0 节）
 
-## 零、一个行为源，六个实现参考
+## 零、一个行为源，七个实现参考
 
 | 参照物 | 角色 | 有裁决权吗 | 指纹文件 |
 |---|---|---|---|
@@ -17,8 +17,9 @@
 | **`Thalos.NET`** | **实现参考 D**：**架构护栏与契约测试怎么写**——分层/反射/依赖规则变成会红的测试，存储实现的可继承契约测试，错误码纪律 | ❌ 只提供验证形式 | `reference-lock.thalos.json` |
 | **`aihappey-agents`** | **实现参考 E**：**HTTP 边界的回放落点**、agent 投影方向、凭据隔离纪律 | ❌ 只提供方法旁证 | `reference-lock.aihappey.json` |
 | **`Cordis.NET`** | **实现参考 F**：**同一份上游 cordis 的第二个 C# 移植**（锁在**同一个** upstream commit `687f282e`）——`Cordis.Core` 的 C# 排布、`Cordis.Clr` 的插件加载形态、`docs/compatibility.md` 的适配线索 | ❌ 只提供写法与线索（两边都可能译错；`Cordis.Composition` ≠ 本仓 `ProfileContext`） | `reference-lock.cordisnet.json` |
+| **`node-api-dotnet`** | **实现参考 G**：**C# 侧对 JS 值语义的完整建模**——`JSValueType` 把 `Undefined` / `Null` 拆成两个成员、`Number` 与 `BigInt` 分开、`JSValue.ToObject()` 的降级表；以及"微软自家仓库的工程基线组合"（`Directory.Packages.props` ＋ 源生成器 ＋ AOT 目标框架按 SDK 探测切换） | ❌ 只提供 JS 值语义的**第三列对照**（它面对的是活的 V8，本仓面对的是 JSON 树）；**不提供 XID/Unicode 标识符表**（`src/` 里零命中）；不提供任何 dsh 语义 | `reference-lock.nodeapidotnet.json` |
 
-**一句话**：**行为只照 dsh；写法与验证方式从六个参考里挑，由本项目自己的工程基线定稿。**
+**一句话**：**行为只照 dsh；写法与验证方式从七个参考里挑，由本项目自己的工程基线定稿。**
 
 > **这句话与上一版的区别，必须记清楚。** 上一版是"行为照 dsh，写法照 OpenClaw.NET，Agent 外壳照 MAF，坑照 SharpClawCode"——那是**分工制**：三个参照物各管一段，各段内它说了算。
 >
@@ -26,7 +27,7 @@
 >
 > 这个转变的现实收益：**不再被别人的包版本、工程属性、会话模型、插件模型绑架**。现实代价：**所有基础设施都要自己写一遍**（见第 7 节的连带影响，估算回升 20–27 人日）。
 
-### 六个参考的分工（各自"不重叠的那一份"）
+### 七个参考的分工（各自"不重叠的那一份"）
 
 | 参考 | 唯一能提供的东西 | 明确不提供 |
 |---|---|---|
@@ -36,6 +37,7 @@
 | D `Thalos.NET` | **怎么让架构约束不靠自觉**（ArchUnitNET + Roslyn 扫描 + 契约测试基类） | 行为、依赖生态（ZeroAlloc 全家）、TFM（`net8.0;net10.0`） |
 | E `aihappey-agents` | **回放该落在 HTTP/线路层**；一个"方向刚好相反"的校准样本 | 行为、可运行性（**不能独立构建**）、TFM（`net11.0` rc） |
 | F `Cordis.NET` | **同一段 cordis 语义在 C# 里的第二种译法**；`docs/compatibility.md` 里"这段在 C# 里会撞什么"；"把上游原测试拉下来跑"的门禁思路 | 行为裁决权；`app-boot` / `profile-boot` / `apps/cli`（**它不覆盖**）；组合语义（`Cordis.Composition` ≠ 本仓 `ProfileContext`） |
+| G `node-api-dotnet` | **`undefined` 与 `null` 在 C# 侧可以怎样分开建模**（`JSValueType.Undefined` / `.Null` 两个成员）、`Number` 与 `BigInt` 分开的边界、以及微软自家仓库"按 SDK 探测切 AOT 目标框架"的写法 | 行为裁决权；**Unicode / XID 标识符**（`src/` 零命中 —— 本仓 XID 表只能从引擎生成）；我们的 JSON 树契约（它是活的 V8 桥，`undefined` 是真实值，我们是反序列化后的树） |
 
 > **F 的加入改变了什么、没改变什么。**
 >
@@ -54,6 +56,19 @@
 > 本仓 B4 整批（10,360 行）都在它射程之外。
 > **将来若要利用它，唯一可接受的形态是测试侧对拍**（只进 `test/`、只作 `PackageReference`、`src/` 一律不碰），
 > 那是一次**显式决策**，按 MAF 基线那套流程走——见 `12-reference-cordisnet.md` 第九节。
+
+> **G 的加入改变了什么、没改变什么。**
+>
+> 改变：**`C004`（"`undefined` 与 `null` 在本仓同形"）多了一个第三方对照**。G 把二者拆成
+> `JSValueType.Undefined` 与 `JSValueType.Null` 两个成员——但**这不是"G 证明本仓错了"**：
+> G 面对的是**活的 V8**（`undefined` 是一个真实存在的值，`ToObject()` 要能原样往返），
+> 本仓面对的是**反序列化之后的 JSON 树**（`undefined` 在 JSON 里根本不存在，它只剩"这个键不在场"）。
+> 同一组 JS 语义在两种承载下**可以且应该**不同，所以 `C004` 维持原判；G 提供的是"如果要保留这个区分，
+> 该长什么样"的现成形状。**判据仍由 `JsonSchemaNode.TryRead` 的"在场/有值"两个返回值承担。**
+>
+> 没改变：**裁决权仍然只属于 dsh**；`Dsh.slnx` 永不含 `NodeApi.*`；**它不提供 XID 表**——
+> `py-types.ts`（B3.6e）需要的 `XID_Start` / `XID_Continue` 在 G 的 `src/` 里零命中，
+> 那两个属性只能从引擎生成（`porting/scripts/gen_xid_tables.mjs`）。
 
 > **D 与 E 的加入改变了什么、没改变什么。**
 >
@@ -101,7 +116,7 @@
 | 项 | 值 |
 |---|---|
 | 本项目基线 | **1.23.0**，写在根 `Directory.Packages.props`，全仓唯一出处 |
-| 为何是 1.23.0 而不是更新的 1.25.0 | 六个参考里出现了**三个 MAF 版本**：1.10.0（A）/ 1.23.0（C）/ 1.25.0（D、E）——**F 不依赖 MAF**，不参与这个分歧。取 1.23.0 的理由是：① 它是**唯一有"同版本可编译证据 + 同一品类实现"双重支撑**的版本（`SharpClawCode` 直接实现 `AIAgent`）；② D、E 的 1.25.0 都是"产品框架"，**没有任何一个是逐字节等价实现**，它们的用法回答不了"外壳能不能不改写回合语义"这个我们最关心的问题；③ 1.25.0 的两条证据里，E 甚至靠 `NoWarn MAAIW001;MAAI001` 使用实验性 API，不能作为基线依据 |
+| 为何是 1.23.0 而不是更新的 1.25.0 | 七个参考里出现了**三个 MAF 版本**：1.10.0（A）/ 1.23.0（C）/ 1.25.0（D、E）——**F 不依赖 MAF**，不参与这个分歧。取 1.23.0 的理由是：① 它是**唯一有"同版本可编译证据 + 同一品类实现"双重支撑**的版本（`SharpClawCode` 直接实现 `AIAgent`）；② D、E 的 1.25.0 都是"产品框架"，**没有任何一个是逐字节等价实现**，它们的用法回答不了"外壳能不能不改写回合语义"这个我们最关心的问题；③ 1.25.0 的两条证据里，E 甚至靠 `NoWarn MAAIW001;MAAI001` 使用实验性 API，不能作为基线依据 |
 | 1.23.0 的 API 活证据 | `SharpClawCode` 的 `SharpClawFrameworkAgent : AIAgent` + `SharpClawAgentSession : AgentSession`（`base(AgentSessionStateBag)`）——**这是同版本的真实编译产物，比读源码猜签名可靠** |
 | 1.10.0 / 1.25.0 的位置 | 都是**对照**，不构成约束（`N007`）；1.25.0 另记一条版本漂移观察（`N009`） |
 | 升级纪律 | 升级即换基线：改 `Directory.Packages.props` 一处 + 重跑 B3.5 验收表 + 记一行包版本变更。**不写条件编译垫片，不追求多版本兼容** |
@@ -297,6 +312,7 @@
 | **2026-10-23** | **架构纪律的落实方式** | `grep` 手工清单 + 自觉 | **`tests/Dsh.Architecture.Tests` 里会红的规则**（借 D） | `04-…` 自查项、`06-…` 引用约束表、`README.md` 动工前必做、`T` 批工作量 | 见下 |
 | **2026-10-23** | **线路形状测试的回放落点** | 起 `llm-mock-server` 进程 | **可并用：录制 `.jsonl` + 假 `HttpMessageHandler`**（借 E） | `WireShape.*.Tests`、T 批退出判据 | 见下 |
 | **2026-10-29** | **参考数量** | 六个（一源五参考） | **七个（一源六参考）** | 同步频率、动工前 `check` 数（6→7）、`T007` 独立性扫描名单、`Dsh.slnx` 红线 | 新增 F `Cordis.NET` @`177ddd5d`（**与本仓同一 upstream commit `687f282e`**）；见 `12-reference-cordisnet.md`。⚠️ **F 登记为"读本"，不登记为依赖**：它不覆盖 `app-boot`/`profile-boot`/`apps/cli`，且 `Dsh.Cordis` 已被 20 个工程、74 个 `.cs` 文件引用 ⇒ **不得升级为生产依赖**；将来唯一可接受的形态是**测试侧对拍**（只进 `test/`），那是一次显式决策 |
+| **2026-11-01** | **参考数量** | 七个（一源六参考） | **八个（一源七参考）** | 同步频率、动工前 `check` 数（7→8）、`T007` 独立性扫描名单、`Dsh.slnx` 红线 | 新增 G `node-api-dotnet` @`0483aa0`（微软的 Node-API .NET 绑定，47,751 行 / MIT / `net9.0;net8.0;netstandard2.0`）。⚠️ **登记为"读本"**：它解决的是"活的 V8 ↔ CLR"，本仓是"反序列化后的 JSON 树 ↔ CLR"，`undefined` 在后者里根本不存在 ⇒ `C004` 不改。**它的 `src/` 里没有 XID/Unicode 标识符表**（零命中），B3.6e 需要的 `XID_Start`/`XID_Continue` 只能从引擎生成 |
 
 ### 落位变更的连带影响（逐条认账）
 

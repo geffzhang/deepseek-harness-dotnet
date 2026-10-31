@@ -39,4 +39,17 @@
     <ProjectReference Include="..\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
   </ItemGroup>
 
+  <!--
+    **为什么这里要开 `InternalsVisibleTo`（`Dsh.Ai` / `Dsh.AgentLoop` 之外的第三个）。**
+    上游 `py-types.ts` 的判断依据是**引擎的 Unicode 表**，而 .NET 没有 `\p{XID_Start}` 正则属性，
+    只能自己提供区间表（`XidTables`，生成）＋ 二分查找（`XidProperties`，手写）。这一层没有
+    公开入口可测：它的两个消费者（`isBareIdentifier` 与 `camelCase`）都在渲染器内部，
+    而渲染器的输出会把 Unicode 判断**与缩进、类名分配、TypedDict 组装混在一起**——
+    从那里反推"U+200C 在尾部合法、在头部不合法"这种判据，红起来分不清是谓词错了还是渲染错了。
+    所以谓词按 `internal` 保留，由 `Dsh.Tools.Tests` 直接判。
+  -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Tools.Tests" />
+  </ItemGroup>
+
 </Project>

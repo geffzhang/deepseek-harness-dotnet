@@ -1,6 +1,6 @@
 # 实现参考 E：aihappey-agents（协议投影与 HTTP 边界回放）
 
-> 六个参考里它最小（23,508 行），也最"反向"：它把一个 agent 运行时**投影成 OpenAI 兼容的 HTTP API**，并把 agent 定义写成 provider 词汇的 JSON。dsh 恰好相反——把运行时投影成自己的 JSON-RPC / ACP 协议，配置是插件树。
+> 七个参考里它最小（23,508 行），也最"反向"：它把一个 agent 运行时**投影成 OpenAI 兼容的 HTTP API**，并把 agent 定义写成 provider 词汇的 JSON。dsh 恰好相反——把运行时投影成自己的 JSON-RPC / ACP 协议，配置是插件树。
 >
 > 所以它对本仓的价值不在"照着做"，而在两个地方：**① 它的回放落在 HTTP 边界而不是 `IChatClient` 边界，这对我们锁线路形状更严；② 它是一个"看起来很像、方向刚好相反"的样本，正好用来校准"我们为什么不这么做"。**
 
