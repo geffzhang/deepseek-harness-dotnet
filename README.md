@@ -73,7 +73,7 @@ porting/
 ├── 00-reference.md                一源六参考 + 规模指纹 + 决策漂移记录 + 同步策略
 ├── 01-baseline.md                 行为基线账（四类证据的施工图）
 ├── 02-differences.md              差异登记账（由 differences.jsonl 渲染）
-├── differences.jsonl              差异机器可读源（304 条）
+├── differences.jsonl              差异机器可读源（306 条）
 ├── 03-acceptance.md               验收账（体检报告模板 + 六参考对照审计 + 未闭合风险）
 ├── 04-layers-and-seams.md         分层、12 个接缝、Cordis→C# 映射、架构护栏
 ├── 05-roadmap.md                  批次表（含 B3.5）、对照锚点、技术选型、工作量估算
@@ -140,9 +140,9 @@ grep -rl "Microsoft.Agents.AI" src/                                             
 
 - 脊柱（B0–B5）+ 测试基建 = **65,606 行**，占行为源全仓 **10.2%** —— 这是本项目的实际范围
 - UI（React + Electron）**168,434 行不移植**（本仓不做 UI，这是范围声明）
-- 落位方式：本仓自建 `Dsh.slnx`，**36 个 `src` 项目全部自己写**（`src/` 333 个 `.cs` / 83,660 行；`test/` 42 个工程 / 370 个 `.cs` / 91,378 行）
+- 落位方式：本仓自建 `Dsh.slnx`，**36 个 `src` 项目全部自己写**（`src/` 333 个 `.cs` / 83,692 行；`test/` 42 个工程 / 372 个 `.cs` / 91,718 行）
 - 工具链：**`net11.0` / C# 15**（SDK `11.0.100-rc.3.26522.148`，2026-10-31 由 `net10.0` / C# 14 升上来，动机是 C# 15 的 `union` 声明）。⚠️ 它是 **RC**：退回只需改 `Directory.Build.props` 的一行与 `global.json`（代码里没有 `#if NET10_0`）。SDK 装在用户级 `~/.dotnet`，构建前要 `export DOTNET_ROOT="$HOME/.dotnet"; export PATH="$HOME/.dotnet:$PATH"`
-- 测试：全仓 **5,124 通过 / 5 跳过 / 0 失败（总计 5,129）**，**38 个测试工程**，逐工程数字见 `porting/11-test-baseline.md` 第 63 次。⚠️ `Dsh.Llm.Tests` 那一格**不是稳定绿**（并行与串行都会挂在半路，根因未查明，`05-roadmap.md` §189），96 是能跑通那一次的数
+- 测试：全仓 **5,127 通过 / 5 跳过 / 0 失败（总计 5,132）**，**38 个测试工程**，逐工程数字见 `porting/11-test-baseline.md` 第 64 次。⚠️ `Dsh.Boot.Host.Tests` 那 31 条本轮**没测到**（`dotnet test` 与 `-parallel none` 都拿不到汇总行，回滚到 HEAD 同样挂）⇒ 沿用基线。⚠️ 并行跑会撞上"挂住"的那一族：`Loader` / `Scope` / `Llm` 用 `-parallel none` 跑测试 exe 才能一次拿到基线（而且那一条也是 `Dsh.Llm.Tests` 唯一稳定复现 96 的方式），细节见 `05-roadmap.md` §189 / §190
 - T 批**自建**场景框架 + 回放 + 归一化，**12–18 人日**（不是复用红利，是从零写）
 - MAF 外壳单列 **B3.5**，**8–12 人日**（接线成本）
 - 自建 `DshToolExecutor`（审批/策略/审计）并入 B3，B3 升至 **28–36 人日**

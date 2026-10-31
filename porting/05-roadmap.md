@@ -18533,3 +18533,142 @@ Assert.Empty() Failure: Collection was not empty.  Collection: [1]
 （第 63 次起）。下一次不要再用"二分到用例"这种手段往下推——已经二分到了两条各自都能过的用例，
 再往下没有信息量；该拿**托管栈**（`dotnet-dump` / `dotnet-stack` 看那个 hang dump 里线程都堵在
 哪一行），或者先把 `LlmFixture.Dispose` 改成 `IAsyncDisposable` ＋ `await using` 再复测。
+
+## §190 B3.7：把"需要用联合表达"的地方改写成 C# 15 的 `union`（改 3 处、不换 31 处、判据 +3）
+
+**用户指令**（2026-10-31，附语言参考 `csharp-15#union-types`）：*"对照现有代码仓库中 需要用联合表达 的代码
+都重构成用 c# 15 支持的联合"*。这一片的工作量**不在改代码，在判定**：本仓有 34 个抽象类型，
+真正"需要用联合表达"的只有 3 个，其余 31 个各有不能换的理由，而**这些理由必须能被下一个人复核**。
+
+### 一、先立判定标准（否则这条指令会退化成"见 `switch` 就换"）
+
+判据本体就是文档那句：*"如果只用接口或抽象类来分组类型进行模式匹配，联合会给你穷尽检查"*。
+反过来三条排除，**每一条都在本仓有活体**：
+
+1. **序列化载体**（落盘 / 过线 / 有 wire 契约）。联合是值类型、事例不是子类，JSON 层的类型分派
+   （`SessionEventJson` / `ScalarJson` / `StreamJson`）全部要重写，收益为负。`SessionEvent`
+   （**269 处引用 / 65 个文件**）、`SessionJsonValue`、`DeepSeekWireBlock` 属这一族。
+2. **插件扩展点**。联合是**封闭集**，改了就没有"插件加一种"。`ContentBlock` / `StreamChunk` /
+   `FinishReason` / `MessageSource` / `MessageSourceForm` / `ProjectionUnit` / `AgentEventPayload`
+   的注释里明写着 merge-extensible（"插件加一个 provider 特有原因"）。
+3. **有共享成员 / 有身份语义 / 有行为**。`RetryOutcome` 的单例是为了 `Assert.Same` 与引用比较
+   （注释里写着）；`ResolvedRetryPolicy` / `RetryPolicyConfig` / `LlmRetryEventData` 带共享字段；
+   `MutableRecord` / `Node` / `Effect` 有行为。
+
+还有一条是这一轮**实测**出来的，写不进直觉里（见第四节）：**跨 `object?` 边界的协议值**。
+
+### 二、普查：34 个抽象类型 → 改 3 个
+
+改的三个，共同点是"**事例集封闭、无成员、无共享行为、不跨程序集、不落盘，唯一用途就是分组后按形态分派**"：
+
+| 类型 | 位置 | 事例 |
+|---|---|---|
+| `DshParseResult` | `src/Dsh.Cmdline/DshArgs.cs:25` | `Invocation` / `Exit`（2） |
+| `DshInvocation` | `src/Dsh.Cmdline/DshInvocation.cs:25` | `ProfileBoot` / `ConfigDump` / `ConfigSchemaDump` / `PluginForward`（4） |
+| `SurfacePlan`（internal） | `src/Dsh.Session/SurfaceFold.cs:147` | `Append` / `Replace` / `Project`（3） |
+
+不换的 31 个按上一节三族分完，余下两个单列：`PreStepDecision`（跨 `object?` 边界，实测否掉）、
+`TurnEndReason` / `AgentCancelCause`（**有真判据在守"集合要开放"**——`StorageContractTests` 里
+`AdoptsAMergeExtendedTurnEndReasonOutsideTheClosedBuiltInSet` 与它的替身 `PluginTurnEnd : TurnEndReason`；
+改成联合那条用例**连编译都过不去**，而那正是"扩展点没了"的证据）。
+
+### 三、三处改写，以及两处**被迫**改的判据
+
+事例类型仍嵌在同一名字下（`DshParseResult.Invocation` 这些名字一个没变），
+`new DshParseResult.Exit(code)` 靠**隐式联合转换**照旧成立，`switch` 里的 `case DshInvocation.ProfileBoot boot:`
+也照旧——联合的模式匹配测的是 `Value`，不是实例类型。
+
+被迫改的是判据，而且两处都不是风格问题：
+
+1. **`Assert.IsType<DshParseResult.Exit>(result)` 必须读 `result.Value`。** 联合是值类型，装箱之后
+   类型恒为 `DshParseResult` ⇒ 直接 IsType 报的是
+   `Expected: typeof(DshParseResult+Exit) / Actual: typeof(DshParseResult)`，**一次红 442 条**，
+   而红的原因和"哪一支"毫无关系。改读 `Value` 之后那条"必须是这一支"的严格性一点没减。
+2. **`switch` 表达式里的 `_ =>` 必须写成 `null =>`。** 丢弃臂会让"以后新增一支"**不再报警**；
+   而联合的 `default` 值是"没有内容"，`null` 臂恰好就是那个要显式处理的情形。这一改在
+   `ArgsOracleTests.ModeOf` / `ProfileOf` / `FromDefaultProfileOf` 三处各留一条注释。
+
+`DshInvocation` 里还顺手把 `_ => null` 拆明白了：`PluginForward` 显式一支，因为它是唯一不带
+`fromDefaultProfile` 的形态——原来那个 `_` 把它和别人糊在一起。
+
+### 四、两次实测：一次否掉一个类型，一次否掉一条判据
+
+**① `PreStepDecision` 不能用联合（实测）。** 它只有两个事例、没有成员，看着是最合格的候选。
+改成联合之后：
+
+```
+System.InvalidCastException : Unable to cast object of type 'Dsh.AgentLoop.EnterPreStep' to type 'Dsh.AgentLoop.PreStepDecision'.
+   at Dsh.AgentLoop.AgentEvents.SettleAsync[T](Object value) in ...\AgentEvents.cs:line 296
+```
+
+原因是**这套 API 的协议值是 `object?`**：前步监听器的返回值类型是 `object?`（`SettleAsync<T>` 要同时认
+`Task<T>`、`Task<object>` 与直接值三种形状），而 `case T direct` 是**类型测试**不是转换——
+**事例不是子类，装箱的事例过不了 `is T`**，随后 `(T)(await boxed)` 直接炸。
+要让它工作只有两条路：每个监听器手写一次显式转换（等于在扩展点上埋一个静默陷阱），
+或者在 `SettleAsync` 里加反射（本仓反射只许出现在允许列表里）。**两条都比"2 个事例的穷尽性"贵** ⇒ 回滚。
+这一条同时解释了判定标准里那条"跨 `object?` 边界的协议值不能换"是怎么来的——**跑出来的，不是想出来的**。
+
+**② "假联合"编不出来（CS9385）。** 想给"三件齐"那条判据做变异：手写一个只贴 `[Union]` 的 `struct`。
+结果 BUILD-FAILED：
+
+```
+error CS9385: 联合类型必须至少包含一个联合创建成员。
+```
+
+也就是说**编译器自己**就要求创建成员（以及随之而来的 `Value`），所以"缺一件的联合"到不了运行期。
+这条如实记进判据注释：**那条判据弄不红，不计入覆盖账**——与 `GuardInventoryTests` 里那条
+"任何单一变异都弄不红"的先例同族。
+
+### 五、新护栏：`UnionScanner` ＋ `UnionShapeTests`（+3 条，架构工程 27 → 30）
+
+判据住在 `test/Dsh.Architecture.Tests`，**读元数据不读源码文本**（`UnionScanner.cs` 173 行：
+`PEReader` → `MetadataReader` → ①类型上的 `[System.Runtime.CompilerServices.Union]`、②实现的
+`System.Runtime.CompilerServices.IUnion`、③名为 `Value` 的属性）。文本匹配在这一格会两个方向都错：
+`JsonSchemaGuard.cs` 的注释里就有好几处 `union` 这个词，而一个声明可能跨行写。
+
+三条判据**两面都钉**，缺一面就剩一种绿：
+
+1. `TheDiscriminatedSetsThatShouldBeUnionsAreUnions`——该是联合的清单**恰好**是那四个
+   （含 §187 已有的 `SchemaWalkTask`）。只钉这一面的话，有人把第十个类型也改成联合，没有任何判据会问一句"凭什么"。
+2. `EveryUnionCarriesTheRuntimeMarkers`——三件齐。**这条弄不红**（第四节②），注释里写明。
+3. `TheTypesThatMustStayAbstractRecordsAreNotUnions`——**14 个"明确不许"的类型**一个都不是联合，
+   每条在注释里带着理由。它在两个方向上都干活：有人翻案时红；同时它是扫描器的**负对照**
+   （正对照只证明"看得见联合"，这一句证明"不会把抽象记录误认成联合"）。
+
+变异三条：**M1**（`DshParseResult` 改回抽象记录）红，诊断把"实测 / 钉住"两行并排列出来；
+**M3**（把真联合塞进禁用名单）红，报出名字；**M2**（假联合）BUILD-FAILED `CS9385`。
+
+### 六、第 64 次报数：5,132 / 5,127 / 0 / 5（38 个测试工程）
+
+37 个工程**逐位与第 63 次一致**，唯一的差异就是本片的 `Dsh.Architecture.Tests` 27 → **30**。
+两条独立验算走出同一个数：实测逐项相加 `5,096 ＋ 31（Boot.Host 沿用基线）= 5,127`，
+基线合计 `5,124 ＋ 3 = 5,127`。
+
+这一轮有两件与代码无关、但值得记的事：
+
+**① `Dsh.Boot.Host.Tests` 一格没拿到，先做了对照再下结论。** 它报 **20 / 11**（都带
+`TestPipelineException`、进程不退出），`-parallel none` 直接跑 exe 停在 `Starting:` 之前。
+在本仓，"某个工程报了个怪数"有两种可能，而**猜哪一种都是错的**：于是把本轮四个文件回滚到 HEAD
+再跑两次——**同样挂（6 / 22）** ⇒ 与本次改动无关 ⇒ 这一格沿用基线 31，并在验收账里写明"本轮未测"。
+
+**② `-parallel none` 是这一轮确认的处置手法。** `Dsh.Loader.Tests`（`dotnet test` 两次 74 / 76、
+进程不退出、报残缺汇总）、`Dsh.Scope.Tests`（21 / 14）、`Dsh.Llm.Tests` 三个，在串行跑测试 exe 时
+**一次拿到基线且 `exit=0`**（78 / 22 / 96）。§189 里"二分到两条各自都能过的用例，再往下没有信息量"
+这句可以往下挪一格：**先试串行，串行还挂才值得拿托管栈**。但串行不是万能的——`Boot.Host` 串行同样挂。
+
+**③ `timeout` 会把我自己掐了。** 脚本内 `timeout 900` 把我这一侧的调用拖过工具上限，跑到
+`Loader` / `Llm` 那两段时 shell 直接 SIGTERM、日志 0 行。改成"逐项目 ＋ `timeout 75` 硬上限 ＋
+只认汇总行"，先跑完能跑的，挂住的最后单独用 `-parallel none` 收——这与 §63/64 记的
+"掐断的批量跑会留孤儿 testhost"是同一族问题的两半。
+
+### 七、这一片的教训
+
+1. **`git checkout -- <file>` 吃掉了未提交的改动。** 做 `PreStepDecision` 的变异实验时用它回滚，
+   把同一文件里**本片刚改的 union 一起还原了**——白改一遍，重贴。**回滚实验一律先 `cp` 副本，
+   不动 `git`。**（这与 §183 记的"被 SIGTERM 打断的轮次把脏源码拍进 pristine"同族：都是拿版本控制当备份。）
+2. **联合的三条硬规矩**（都已写进类型注释）：`Assert.IsType` 要读 `Value`；`_ =>` 要写成 `null =>`；
+   值类型意味着 `default` 的 `Value` 是 `null`，每个 `switch` **表达式**都要有 `null` 臂。
+3. **"编译器能拦的，判据就弄不红"**——不是判据设计得不好，是这一格不需要判据。
+   如实写进注释比假装它是一条有牙齿的护栏更有用。
+4. **判定比改写贵。** 本片真正的产出不是那 3 个 `union`，而是 `C272` 里那 31 条"为什么不换"——
+   没有它，下一个人会在同一个地方重来一遍，而且很可能换错一个（`PreStepDecision` 就是最像的那个）。
