@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    PTC 服务定义的契约测试。上游对应 `packages/ptc-runtime/ptc-runtime`（`src` 334 行，
+    spec **150 行 / 9 个 `it`**，两组：`seam-owned portable identifier exclusions` 4、
+    `PtcRuntime service seam` 5）。
+
+    **为什么单独开一个工程。** 这个包没有 provider，它的判据分两半：一半是四个排除集合
+    （纯词表，谁都不依赖），另一半是"抽象服务被注册/被卸载/被重复注册"——那三条判的是
+    **服务接缝**，与 `Dsh.Cordis` 的 `Provide` 语义直接相关。塞进任何既有工程都会让那个
+    工程反向依赖这个还没有消费者的包。
+
+    **`StubRuntime` 是夹具，不是被测物。** 上游同理：服务定义包不发 provider，契约只能通过
+    "最小的那个子类"来走。所以它在这里 `internal`，且**只实现两件事**——解析、跑绑定。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Ptc.Runtime.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cosmokit\Dsh.Cosmokit.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Infra\Dsh.Infra.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Ptc.Runtime\Dsh.Ptc.Runtime.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+  </ItemGroup>
+
+</Project>

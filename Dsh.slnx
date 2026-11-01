@@ -40,6 +40,7 @@
     <Project Path="src/Dsh.Sandbox.Policy/Dsh.Sandbox.Policy.csproj" />
     <Project Path="src/Dsh.Guard.TimeoutPolicy/Dsh.Guard.TimeoutPolicy.csproj" />
     <Project Path="src/Dsh.Session.CheckpointPolicy/Dsh.Session.CheckpointPolicy.csproj" />
+    <Project Path="src/Dsh.Ptc.Runtime/Dsh.Ptc.Runtime.csproj" />
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Dsh.Architecture.Tests/Dsh.Architecture.Tests.csproj" />
@@ -89,5 +90,6 @@
     <Project Path="test/Dsh.Tools.Tests/Dsh.Tools.Tests.csproj" />
     <Project Path="test/Dsh.Guard.TimeoutPolicy.Tests/Dsh.Guard.TimeoutPolicy.Tests.csproj" />
     <Project Path="test/Dsh.Session.CheckpointPolicy.Tests/Dsh.Session.CheckpointPolicy.Tests.csproj" />
+    <Project Path="test/Dsh.Ptc.Runtime.Tests/Dsh.Ptc.Runtime.Tests.csproj" />
   </Folder>
 </Solution>

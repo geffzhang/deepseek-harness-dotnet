@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    PTC（programmatic tool calling）执行能力的**服务定义**（上游
+    `packages/ptc-runtime/ptc-runtime`，`src/index.ts` 165 行 ＋ `src/types.ts` 169 行、
+    spec 150 行 / 9 个 `it`）。
+
+    **这个包不含任何 provider。** 上游原话："Runtimes know nothing about tools or sessions;
+    consumers own those concerns." 于是它只有三件东西：一个抽象服务（`ctx.ptcRuntime`）、
+    一套"调用方递进来什么、拿回去什么"的词表、以及**所有后端共用的一份**可移植标识符排除集合
+    （`RESERVED_BINDING_GLOBALS` / `RESERVED_ERROR_MEMBERS` / `DUNDER_MEMBER` /
+    `PORTABLE_RESERVED_WORDS`）。真正跑代码的实现（上游 `ptc-runtime-node` 6,253 行、
+    `ptc-runtime-python` 10,335 行）属于执行侧，本仓 B6+ 才有。
+
+    **为什么它是 L4，而不是与 `Dsh.Tools` 并列的 L5。** 上游 `dsh-tools` 依赖
+    `dsh-ptc-runtime`（`ptc.ts` 拿 `PtcRuntime` 的类型生成 `run_code` 的 schema），而本仓的
+    分层图里**同层横向边没有位置**（§195 把 `AbortSignal` 从 L5 下移到 L1 就是这个理由）。
+    `Dsh.Tools` 是 L5 ⇒ 这个包必须是 L4。它引的 `Dsh.Session`（`SandboxMode` /
+    `SandboxEnforcement`）也在 L4，是兄弟包之间的正常引用（`Dsh.Session.Persistence` 同形）。
+
+    **一处刻意不落：`PtcRunRequest.SandboxPolicy` 是 `object?`。** 上游那一格是
+    `SandboxExecutionPolicy`（来自 `dsh-sandbox`，与 `SandboxMode` 同包）。本仓把执行策略
+    落在 L5 的 `Dsh.Sandbox.Policy`（`C293` 记了理由：放进沙箱执行包会反向依赖），L4 的服务
+    定义包引不到它。今天这一格**没有任何消费者**——上游那 9 条判据一条都不传 `sandboxPolicy`，
+    真正读它的是 `ptc-runtime-node`/`python` 这些还没移植的 provider ⇒ 收窄留给第一个 provider
+    落地的那一片（`C313` gap），现在收窄只能靠猜。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Ptc.Runtime</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Ptc.Runtime.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -34,6 +34,30 @@ public enum SandboxMode
     DangerFullAccess,
 }
 
+/// <summary>执行侧对自己那份文件约束的**完整度**自报（上游 <c>SandboxEnforcement</c> 的两值联合）。</summary>
+/// <remarks>
+/// <para>
+/// <b>这是自报，不是证明。</b> 上游把它定义成 <c>'full' | 'partial'</c>，并在文档里把界限写死了：
+/// 它是"所选后端自报的完整度"，**不是**"策略被执行的证据"；<see langword="null"/>（缺省）表示
+/// 完全放开——那时没有任何东西被限制，也就无所谓完整不完整。
+/// </para>
+/// <para>
+/// <b>为什么它与 <see cref="SandboxMode"/> 一起住在 L4。</b> 上游这两个类型都在
+/// <c>packages/sandbox</c>，因为那个包是"谁来执行"的家；本仓还没有执行侧（B6+），而这两个词
+/// **今天就有消费者**：PTC 的运行结果要用它们回答"这次执行受什么约束、后端自报做到了多少"
+/// （<c>dsh-ptc-runtime</c> 的 <c>PtcRunSandbox</c>）。词表跟着消费者走，而不是跟着还没落地的
+/// 执行包走——这也是 <see cref="SandboxMode"/> 住在这里的同一个理由。
+/// </para>
+/// </remarks>
+public enum SandboxEnforcement
+{
+    /// <summary>后端自报完整执行了所选模式。</summary>
+    Full,
+
+    /// <summary>后端自报只能部分执行（它自己知道缺口在哪）。</summary>
+    Partial,
+}
+
 /// <summary><see cref="SandboxMode"/> 的落盘拼法与解析（上游 <c>SANDBOX_MODES</c> 那一格的等价物）。</summary>
 /// <remarks>
 /// <b>解析是严格的。</b> 认不出的拼法**抛**而不是落回默认值：落回默认值等于把"日志里有第四种模式"

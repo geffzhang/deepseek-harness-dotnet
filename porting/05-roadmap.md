@@ -21023,3 +21023,172 @@ for d in test/*/; do grep -q "test/$(basename $d)/" Dsh.slnx || echo 漏; done
 - **`agent-loop` 本体 1,731 行 / `agent` 剩 510 行 / `agent-default-model` 97 行**——以及本条
   挂账的那 2 条 e2e 要等它。
 - **B3.5 MAF 外壳 / B4 收尾（credentials、settings、CLI 输出面）/ B5 协议服务。**
+
+## §207 B3.9e：`ptc-runtime` 的服务定义面（判据 14 条、变异 14 条 14 红、`C313`）
+
+### 一、切法：为什么现在能切这一片
+
+上游 `packages/ptc-runtime/ptc-runtime`：`src/types.ts` **169 行** ＋ `src/index.ts` **165 行**；
+判据 `tests/reserved.spec.ts` **57 行 / 4 个 `it`** ＋ `tests/service.spec.ts` **93 行 / 5 个 `it`**
+（两个 `describe`，**9 个 `it` 全部 1:1**）。
+
+选它是 §198 那张装配清单的**最后一道**：`ToolRuntime` 的四道 `ctx.get`（`workingDirectory` /
+`approval` / `sandboxPolicy` / `ptcRuntime`）已经落了三道，只剩 `ptcRuntime`。而它的 spec
+**不启 agent loop**——`service.spec.ts` 的 `setup()` 只有 `new Context()` ＋ `ctx.plugin(StubRuntime)`，
+夹具是一个**最小子类**（上游注释：*"the Service Definition package ships no provider, so the
+contract is exercised through the smallest subclass that honors it"*）。这正是 §198 那条判据：
+**能不能自立看 spec 的夹具**，不看包名、不看行数、更不看账本里的猜测。
+
+**它落的是"服务定义"，不是 provider。** 上游把实现分散在 `ptc-runtime-node`（6,253 行）与实验性的
+`ptc-runtime-python`（10,335 行）里，两者都没移植（B6+）。今天这一层存在的全部意义是：`ptc.ts`
+（792 行）的 schema 生成与派发桥能对着**一个类型**写，而不是对着一个还没定的形状猜。
+
+落成 `src/Dsh.Ptc.Runtime` 三个文件 **638 行**（`PtcTypes.cs` 325 / `PtcRuntime.cs` 174 /
+`PortableIdentifiers.cs` 139）＋ `test/Dsh.Ptc.Runtime.Tests`（`PtcRuntimeTests.cs` 265 ＋
+`Stubs.cs` 84 ＋ `GlobalUsings.cs` 1）。判据 **14 条 = 上游 9 条 1:1 ＋ 自有 5 条**。
+
+### 二、五处实质判断
+
+1. **八个失败分类是枚举，不是 C# 15 的联合**（同 `C279` 对 `programFormat` 的处置）。八格
+   **都没有自己的载荷**，变体之间唯一的区别是"哪一类"，文字说明统一在 `Message` 一格上；包成
+   八个空 record 只多出八次装箱与一次入参判定。**但"能折叠"只到这一层为止**：上游注释那句话
+   很硬——*"a budget expiry is not an exception, an abort is not a timeout, and a substrate death
+   is neither"*——超时／取消／底座死掉三者互不包含，每一格要求调用方换一个下一步（加预算 /
+   什么都不做 / 换执行底座）。所以**不能**先折成"成功/失败"两态再补一个原因。
+2. **`PtcRunSpec` 组合而非继承**（`C302` 同一个取舍）。上游是 `interface PtcRunSpec extends
+   PtcRunRequest`，只把 `cwd` 与 `timeoutMs` 变必填；C# 记录的"继承"要付一份重复字段声明（同一份
+   属性两处真相）。组合之后"收窄"由类型自己说清（`Cwd` 非空、`TimeoutMs` 已解析），代价是读的人
+   多写一层 `spec.Request.Program`。**"run 从不自己补一个缺的工作目录或缺的死线选择"** 这句上游
+   注释是这条取舍的正当性：到了 `RunAsync` 这一层，这两格必须已经是答案。
+3. **`TimeoutMs` 必须是三态**（`C004`）。上游 `timeoutMs?: number | null`：**省略**＝用 provider
+   默认、**显式 null**＝这次不要死线、数字＝就这么多。`double?` 只能表达后两种，而"省略"被读成
+   "没有死线"的症状是**一次本该被掐掉的程序跑到天荒地老**；反过来把两种都读成"用默认"，症状是
+   取消不了。
+4. **新增一张拼法表 `ToWire` / `TryParse`，上游没有。** 上游的 `kind` 是字面量联合，没有运行期
+   拼法表——但 `ptc.ts` 把 `kind` **渲染进给模型看的那句话**里，所以模型读到的是 `worker-exit`
+   这种小写连字符，不是枚举名。**解析是严格的**：认不出的拼法**抛**而不是落回 `Exception`
+   ——落回去等于把"某个 provider 报了个新类别"静默改写成"程序抛错了"，而这两种结论对模型意味着
+   完全不同的下一步。
+5. **`SandboxEnforcement` 这个两值联合落在 L4 的 `Dsh.Session`，不跟着 `Dsh.Ptc.Runtime`。**
+   上游它与 `SandboxMode` 同在 `packages/sandbox`（"谁来执行"的家）；本仓还没有执行侧（B6+），
+   但这两个词**今天就有消费者**：`PtcRunSandbox` 要用它们回答"这次执行受什么约束、后端自报做到了
+   多少"。**词表跟着消费者走，而不是跟着还没落地的执行包走**——这也是 `SandboxMode` 当初住在
+   `Dsh.Session` 的同一个理由。语义边界写进了类型备注：**这是自报，不是证明**（上游原话是
+   "the completeness the chosen backend reports"，并明写它**不是**策略被执行的证据）；缺省
+   `null` 表示完全放开——那时没有任何东西被限制，也就无所谓完整不完整。
+
+### 三、判据账：14 条（上游 9 条 1:1 ＋ 自有 5 条）
+
+| 组 | 上游 | 本仓 | 说明 |
+|---|---|---|---|
+| `seam-owned portable identifier exclusions`（四个排除集合） | 4 | **4** | 逐字 1:1，含上游那几条正对照（`tools` 不在两个集合里、`code` 不是协议成员） |
+| `PtcRuntime service seam`（注册 / 失败是字段 / 预中止 / 卸载 / 重名） | 5 | **5** | 逐字 1:1 |
+| 自有：集合与默认值上**上游没断过**的那几格 | — | **5** | 见下 |
+| **合计** | **9** | **14** | 4 ＋ 5 ＋ 5 = 14 |
+
+**逐格相加 4 ＋ 5 ＋ 5 = 14**，与实测 `Total: 14` 和抬头三处同数。
+
+**5 条自有，各钉一片上游没断过的东西：**
+
+1. `DunderMemberDoesNotAcceptATrailingNewline`——上游写 `/^__.+__$/`，JS 的 `$`（无 `m`）只匹配
+   串尾，.NET 的 `$` 还匹配**末尾换行之前**。照抄 `$` 会让 `"__x__\n"` 被判成 dunder 形式
+   （`C244` 那条老坑的同族；锚点一律 `\A…\z`）。配一条正对照：同一个名字去掉换行是匹配的
+   ——否则这条在"正则永远不匹配"时也绿。
+2. `DoesNotReserveTheHostLanguageKeywords`——上游 `PORTABLE_RESERVED_WORDS` 的注释写了"并集 =
+   每个**目标语言**的保留字"，但**没有一个 `it` 判过"宿主语言的关键字不在里面"**。这是最容易发生的
+   一次"善意修改"：顺手把 `namespace` / `record` / `partial` 加进去，症状是一份在两个后端上都合法的
+   绑定表被一个只与实现语言有关的理由拒掉。正对照：`class` 仍在。
+3. `DefaultsTheCapabilitiesUpstreamNeverAsserts`——上游那 5 条只判了 `language` / `isolation` /
+   `sandboxMode` / `programFormat` 与"`release` 不抛"这五格，**`executionInstructions` 与
+   `timeout` 删掉一条判据都不会红**。两个默认值（空串、`null`）各有一个"读成别的意思"的错法：
+   空串是"谁最懂这个底座谁写"，`null` 是"我这一格没有选项可给"而不是"默认零"。
+4. `FailureKindsRoundTripTheirWireSpellings`——8 个分类全过一遍往返 ＋ 逐字钉住两个最容易写错的
+   （`worker-exit` / `sandbox-unavailable`）＋ 认不出的拼法不落回 `Exception`。
+5. `RejectsAFailureKindOutsideTheVocabulary`——"类型正确、词表之外"的合法 C# 值
+   （`(PtcFailureKind)99`）要抛，而不是猜一个拼法。**这一格在 JS 里不存在**（字面量联合之外的值
+   编译期就进不来），是本仓独有的一格。
+
+**一处量出来的数字（不是抄的）**：四个集合与上游是否逐字一致，用脚本核对过——上游那块注释里也
+写着 `'type'` 与 `'_'`（*"'type' and '_' are soft keywords…"*），naive 正则会多抓 2 个
+（73 vs 71）⇒ **71 才是真值**，本仓也是 71，两个方向的差集都为空。**"逐字照抄"这句话只有在
+量过之后才成立。**
+
+### 四、14 条变异：14 红 / 0 绿 / 0 编译失败 / 0 挂住
+
+| # | 变异 | 命中 |
+|---|---|---|
+| T1 | 绑定全局集合少 `__debug__` | `ReservedBindingGlobalsCoversEachBackendOwnedSlot` |
+| T2 | 错误成员集合多 `code` | `ReservedErrorMembersCoversTheJsErrorAndPythonExceptionProtocolMembers` |
+| T3 | dunder 正则允许空中间（`.*`） | `DunderMemberMatchesDunderFormNamesOnly` |
+| T4 | dunder 正则用 `$` 而不是 `\z` | `DunderMemberDoesNotAcceptATrailingNewline` |
+| T5 | 保留字集合少 `lambda` | `ReservedWordsIsTheUnionOfEcmaScriptAndPythonReservedWords` |
+| T6 | 保留字集合多 `namespace` | `DoesNotReserveTheHostLanguageKeywords` |
+| T7 | 基类构造不注册服务 | **5 条同时红**（见下） |
+| T8 | `ReleaseAsync` 默认实现改成抛 | `RegistersAsPtcRuntimeAndServesTheAbstractApi` |
+| T9 | `ProgramFormat` 默认改成 `repl` | 同上 |
+| T10 | `ExecutionInstructions` 默认不是空串 | `DefaultsTheCapabilitiesUpstreamNeverAsserts` |
+| T11 | `Timeout` 默认不是 `null` | 同上 |
+| T12 | `worker-exit` 拼写成 `worker_exit` | `FailureKindsRoundTripTheirWireSpellings` |
+| T13 | 词表之外的枚举值不抛、猜一个拼法 | `RejectsAFailureKindOutsideTheVocabulary` |
+| T14 | `TryParse` 对认不出的拼法返回真 | `FailureKindsRoundTripTheirWireSpellings` |
+
+**按去重后的判据名数：14 / 14**——14 条判据每一条都被至少一条变异打红。**但"唯一因"只有 12 个**，
+这个差别必须写清楚，否则覆盖账会显得比实际强：
+
+- **T7 一个因打红 5 条**：服务根本没注册，于是"能取到""卸载后消失""第二次注册被拒"
+  "失败是结果字段""预中止 ⇒ abort 结论"五条**同时失去前提**。后两条（对外宣称的判据 6/7）是本片
+  **唯一没有自己那个因**的判据——它们判的是 **provider 侧**的行为（失败要落在 `result.Error`
+  上而不是 `RunAsync` 的拒绝、预中止要给出 `Abort` 结论并带上那条原因），而本仓一个 provider 都
+  没有，那个错法只能写在夹具里（改夹具不叫变异，同 §195 对 `AbortSignal.Any` 的处置）。它们今天是
+  **形状钉子**：等执行侧那片落地之后，它们的变异才存在。
+- **T8 / T9 都只红 `RegistersAsPtcRuntimeAndServesTheAbstractApi`**：那一格判的是**整句**
+  （5 个默认值 ＋ `release` 不抛 ＋ 一次真派发），于是三个不同变量落在同一条判据上。这是"整句断言"
+  换来的，代价是三条变异共用一格——**不是覆盖虚报，是三个变量只有这一格看得见**。
+
+**一处与上游一样没被断过的地方**：`Resolve` 是**同步**方法，上游那句
+`@throws When an explicit choice is invalid or unsupported by this provider` 只写在注释里，
+**9 条判据一条都不判它**（"显式给了预算却被静默换成默认值"是这个 provider 才会犯的错，
+而本仓一个 provider 都没有）。所以本仓也没有一条变异能打"解析失败要抛"这句契约——
+如实记账，不计覆盖。
+
+### 五、报数（第 78 次）
+
+`dotnet build Dsh.slnx` **0 警告 0 错误（1 分 29 秒）**；**44 个测试工程 / 5,488 通过 / 5 跳过 /
+0 失败（5,493）**。相对第 77 次**只多一个新工程** `Dsh.Ptc.Runtime.Tests` **14 / 0**，其余 43 格
+**逐位一致**。
+
+两条路同数：`5,034（39 个有汇总行的工程，`report_196.py` 自己验算）＋ 454（五格降级
+179 ＋ 31 ＋ 70 ＋ 96 ＋ 78）= 5,488`；`5,474 ＋ 14 = 5,488`。跳过仍是 **5**（`AtomicWrite` 2 ＋
+`AppBoot` 2 ＋ `HomePaths` 1）。
+
+⚠️ **这一轮撞 90 秒上限的是五个**（`AgentLoop` / `Boot.Host` / `Cli` / `Llm` / `Loader`），比上一轮
+多两个：`AgentLoop` 与 `Cli` 平时是 0 秒与 1 秒，这次整份跑都停在 `Starting:`。单独重跑：
+`AgentLoop` 第一遍 0.67 秒得 **179**，`Cli` 第二遍 5.7 秒得 **70**；另外三个走降级链。
+降级链里 `Llm` 的 `AdapterStreamTests`（类级挂 ⇒ 逐方法 20）与 `Loader` 的 `IsolationTests`
+（类级挂 ⇒ 逐方法 17）又一次**只有逐方法**才拿到数 ⇒ **"降到类级"仍然不是终点保证**（§197 那条
+第二次显形），判据只剩一条：**这一格的数等于基线**。
+
+⚠️ 收尾对了一次工程数：`grep -c '<Project' Dsh.slnx` = **89**，`src` 41 ＋ `test` 48 = 89 ✓
+（§206 那处流程缺口这次没有复发：新测试工程与 `src` 工程都在写判据之前就进了 slnx，
+`Architecture.Tests` 的 `ProjectReference` 只对 `src` 工程需要）。
+
+### 六、一处新差异（`C313`），其余归已有条目
+
+差异账 **346 → 347 条（`C 313`）**。新号只有一处：`PtcRunRequest.SandboxPolicy` 是 `object?`
+——上游是 `SandboxExecutionPolicy`（与 `SandboxMode` 同包），本仓那个记录在 **L5** 的
+`Dsh.Sandbox.Policy`（`C293` 记了理由），而服务定义包按分层必须在 **L4**（`Dsh.Tools` 要引它，
+本仓不允许同层横向边）⇒ **L4 引不到 L5**。记 **gap** 而不记 accepted，因为今天这一格**没有
+消费者**：上游 9 条判据一条都不传 `sandboxPolicy`，真正读它的是两个还没移植的 provider。
+等第一个 provider 落地时只有两条路：把 `SandboxExecutionPolicy` 下移到 L4，或在
+`Dsh.Ptc.Runtime` 里定义一个只含 `Mode` 的最小契约让消费者投影。**现在收窄只能靠猜。**
+
+归已有条目的三处：`Optional<double?>` 三态 → `C004`；`SandboxEnforcement` 与 `SandboxMode` 同住
+L4 → 跟着 `C293` 的词表安置理由走；`PtcRunSpec` 组合而非继承 → `C302` 同一个取舍。
+`diff_register.py check`：347 条，硬错误 **0**。
+
+### 七、留给下一片的
+
+- **`ptc.ts`（792 行）**：PTC 传输与 SDK 投影。前置件**这次齐了两件**——`ctx.ptcRuntime` 的类型面
+  （本片）与注册表的 `PresentAs` / PTC 折叠判别（§203）；缺的是**折叠两段提示词**与派发桥。
+- **`agent-loop` 本体 1,731 行 / `agent` 剩 510 行**——以及 §206 挂账的那 2 条 `SIGKILL` e2e。
+- **B3.5 MAF 外壳 / B4 收尾（credentials、settings、CLI 输出面）/ B5 协议服务。**
