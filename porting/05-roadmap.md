@@ -20106,3 +20106,80 @@ else
 所以 `guard/timeout-policy`（81 行 / 7 个 `it`）**仍只差** `tools/execute` 的 waterfall 与
 `ctx.tools.get(name, agent)?.timeoutMs` 两样，`ptc.ts`（792）与 `agent-loop` 本体（1,731）仍是"整块等"。
 ⇒ 下一步要么动装配层，要么按 §198 的做法**先读 spec 的夹具**再挑片——**别按包名、也别按行数猜**。
+
+## §200 候选实测：`interaction/user-approval` 是下一个自立片（只量不动手）
+
+§199 收尾时账本写着"要么动装配层、要么先读 spec 的夹具再挑片"。这一节按后半句做：
+**只量，不落代码**，把下一片的形状、缺口与风险先钉死。
+
+### 一、`interaction` 五个包逐个量夹具
+
+| 包 | src | spec | `it` 块 | 夹具（spec 顶部那几行） | 结论 |
+|---|---:|---:|---:|---|---|
+| **`user-approval`** | 403（310 ＋ 93） | 520 | **32** | `new Context()` ＋ `ctx.plugin(ApprovalService)`；agent 是手搭桩，只用到 `session.append` / `seq` / `eventAt`；policy 那半边用**真 `Session`** | **自立** ✅ |
+| `permission-presets` | 554 | 669 | 32 ＋ 11 | 要 `SessionStore` ＋ `SessionProjectionRegistry`，且 `approvalDefault?: ApprovalPolicy` **值导入 approval** | 在 approval **之后** |
+| `tool-ask-user` | 208＋ | 681 | — | 要工具注册（`ctx.tools.*`） | 等 `ToolRuntime` |
+| `user-questions` | 2,236 | 903＋108 | — | 要 projection ＋ `timed-wait` | 更后 |
+| `commands` | 1,368 | 676 | — | 要 `CommandRuntime` | 等装配层 |
+
+⇒ **`user-approval` 先做**，而且它正好是 `ToolRuntime` 四道 `ctx.get` 的**第二道**（`approval`）——
+本仓今天在 `C024` 里是**自建**的。这一片的意义是：把一个"自建决定"换成"有 32 条上游判据的移植"。
+
+### 二、上游面（32 条分两摊）
+
+- `describe('ApprovalService.request')` **21 条**：开回合前置条件（2）、fail-closed 与审计对（2）、
+  借用同一个 request 对象（1）、append 之后观察者抛错要容纳（2）、append 失败要抛（1）、
+  单决策槽与 `next()` 委派（2）、作用域派发（2）、抛错/非词表返回值归一（2）、
+  取消四态（4）、每请求新 id（1）、HMR 摘监听器（1）、以及几条策略闸门。
+- `describe('approval policy (the approval/policy fold)')` **11 条**：折叠、词表拒绝（在 append 之前）、
+  无 schema 构造默认 `ask`、同步抛的 answerer 也归一、`never` 不咨询任何人、
+  **`never` 在服务之前 prepend 的 answerer 面前也不可绕过**、会话覆盖双向压过部署默认、
+  切换策略要排一条给下一步的模型可见消息、两条缓存安全上下文、随服务卸载。
+
+几条最狠的（写实现时按这几条对）：
+
+1. `borrows the exact readonly request for scoped dispatch and audit` —— 同一个对象既派发又记账，
+   不是"复制一份字段"。
+2. `contains an approval/asked observer throw after append and still completes the pair` ——
+   **append 之后**的观察者抛错不能毁掉这一对（本仓 `Session.Append` 是否也这么宽容，要实测）。
+3. `the gate decides FIRST even against an answerer registered BEFORE the service (prepend)` 与
+   `never is unbypassable even by an answerer PREPENDED after the service mounts` —— 上游把这两条
+   写在注释里："监听器形状的闸门做不到，只有服务自己的 request 路径能"。
+4. `discards a late REJECTION after abort without an unhandled rejection` —— 取消之后**晚到的拒绝**
+   不能变成未观察异常。
+
+### 三、本仓缺口清单（逐项核到文件/行）
+
+| 需要 | 现状 |
+|---|---|
+| `ApprovalPolicy` / `ApprovalOutcome` / `ApprovalRequestId` | **无** ⇒ 按 `SandboxMode` 的先例落 L4（`src/Dsh.Session/SandboxMode.cs` 就是模板：进日志的封闭词表落 L4） |
+| 三条事件记录 | `KnownSessionEventTypes` 已登记 `approval/asked|decided|policy`，`format-v0-to-v1` 的 `ReleasedV0Keys` 也已按线格式校验，但**没有类型化 `record`** ⇒ 补三支 |
+| 线格式编解码 | `Dsh.Session.Json` 里 `approval` **零命中** ⇒ 两个方向各加一支（不登记就"真落盘那一刻"才抛，`C252` 的形状） |
+| `session.append` / `seq` / `eventAt` | 有：`Session.Append<T>` / `Seq: SessionLogOffset` / `EventAt(SessionSeq)` |
+| `agent.inject(msg)` | 映射到 `IInbox.Append(InboxTarget, UserMessage)`（`InboxContract.cs:70`）——**选哪个 target 必须由判据钉住** |
+| `scopeTarget(agent, agent)` | 有 `ScopedCarrier`（`C249`），调用点显式 `_ctx.Filtered(carrier.Admits)` |
+| `ctx.waterfall(…)` | `EventService.Waterfall(Context? dispatch, name, args, next)` |
+| `signal.addEventListener('abort', …)` | **没有**：本仓 `AbortSignal` 只有 `Token` / `IsAborted` / `Reason` / `ThrowIfAborted` ⇒ 用 `Token.Register`，并登记语言差异 |
+| `systemPrompt.context({ name, order, text })` | `PromptService.Context(PromptContext, caller)`；`PromptOrders` 里 **`APPROVAL_POLICY = 115` 早就留好了** |
+| `assemble({ agent })` 读 `contexts` | 有（`AssembleContext.Agent` 就是 §199 补的那格） |
+| 消息来源 `{ kind: 'user-approval' }` | **要新登记**：`MessageJson.EncodeSource` / `ReadSource` 两个 `switch` 各一支（不登记 = 只有真落盘那一步才炸，`C252` 已咬过两次） |
+| `extends Service` | 本仓没有 `Service` 基类 ⇒ 用 `Plugin` ＋ `Provide`（§199 已走通的那套） |
+
+### 四、下一片的实现顺序
+
+1. **L4 词表 ＋ 三条事件记录 ＋ 线格式**（`Dsh.Session` / `Dsh.Session.Json`）——先把"折叠"那 11 条的地基铺好。
+2. **`src/Dsh.Approval`**：`ApprovalService`（`Plugin` ＋ `Provide`）、`Request` / `SetPolicy` /
+   `OverrideOf` / `EffectivePolicy` / `Decide`。
+3. **提示词贡献**：`approval:policy`，order 115，无会话时正文为空字符串（不是"不贡献"）。
+4. **判据 32 条** ＋ 自有若干（`Token.Register` 的取消语义、`InboxTarget` 的选择、`Append` 的观察者宽容度）。
+5. **变异 15 条起**，必打的三条：`callId` / `reason` 缺席时**不进载荷**（上游用条件展开而不是写 `null`）、
+   `never` 闸门的位置（挪到派发之后）、取消竞速里"晚到的答案要丢弃"。
+
+### 五、两条已知风险（先写在这里，免得落码时忘记）
+
+1. **`agent.inject` 的落点**：上游是"排进下一步的模型可见输入"。本仓要选 `InboxTarget`——
+   选错**不会红**，只会让切换通知出现在下一回合而不是下一步 ⇒ 必须有判据直接钉 target 的值。
+2. **`never` 的不可绕过性**：上游的注释说明它只能由服务自己的 request 路径实现（监听器形状的闸门
+   会被 `prepend: true` 的监听器排到前面）。两条判据（服务前/服务后各 prepend 一个 answerer）要**分别**打。
+
+**报数不变**：这一节没有代码改动，全仓仍是 **5,339 / 5 / 0（5,344）**、40 个测试工程、差异 329 条。
