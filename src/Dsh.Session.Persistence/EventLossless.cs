@@ -75,9 +75,10 @@ internal static class EventLossless
             MessageCanStore(assistant.Message) && StreamCanStore(assistant.Stream),
         AssistantAttemptEvent attempt => StreamCanStore(attempt.Stream),
 
-        // 剩下七种事件的每个字段都是 string / long / bool / 枚举 / 有类型的 record / 元素类型确定的列表。
+        // 剩下八种事件的每个字段都是 string / long / bool / 枚举 / 有类型的 record / 元素类型确定的列表。
         TurnStartEvent or TurnEndEvent or StepStartEvent or StepEndEvent
-            or ToolCallEvent or RequestContextEvent or SessionEndSeedEvent => true,
+            or ToolCallEvent or RequestContextEvent or SessionEndSeedEvent
+            or SandboxModeEvent => true,
 
         _ => false,
     };

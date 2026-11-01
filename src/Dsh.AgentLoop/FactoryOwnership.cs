@@ -1,6 +1,7 @@
 namespace Dsh.AgentLoop;
 
 using Dsh.Cordis;
+using Dsh.Infra;
 
 /// <summary>不能拥有、也不能服务一个新生命周期的 fiber 状态（上游 <c>INACTIVE_STATES</c>）。</summary>
 /// <remarks>

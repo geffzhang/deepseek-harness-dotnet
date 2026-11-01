@@ -52,6 +52,9 @@ public static class SessionEventTypes
     /// <summary>把继承/恢复来的历史与之后的活工作分开。</summary>
     public const string SessionEndSeed = "session/end-seed";
 
+    /// <summary>会话的沙箱模式被切换过（只进日志，不进模型可见表面）。</summary>
+    public const string SandboxMode = "sandbox/mode";
+
     /// <summary>一次对代理待处理输入列表的规范化改动。</summary>
     /// <remarks>
     /// <b>它不在上游本包的事件表里，而在 <c>dsh-agent</c> 的模块增强里</b>（`C236`）：
@@ -391,6 +394,31 @@ public sealed record SessionEndSeedEvent(bool Inherited = false) : SessionEvent
 {
     /// <inheritdoc />
     public override string Type => SessionEventTypes.SessionEndSeed;
+}
+
+/// <summary>会话的沙箱模式被切成 <paramref name="Mode"/>。</summary>
+/// <param name="Mode">切换之后的模式。</param>
+/// <param name="IsDelegation">
+/// 这条覆盖是不是**派发时种进子会话**的（上游 <c>source?: 'delegation'</c>）。
+/// </param>
+/// <remarks>
+/// <para>
+/// <b>只进日志，不进模型可见表面</b>（与 <c>approval/*</c> 同一类）：它不带表面操作，也不
+/// 出现在对话记录里。最后一条这种事件就是会话的覆盖值——"有效模式 = 覆盖值 ?? 部署默认值"，
+/// 于是覆盖值靠重放就能活过重启，两个会话也永远看不到对方的状态，不需要任何外部配置存储。
+/// </para>
+/// <para>
+/// <b><see cref="IsDelegation"/> 是布尔，不是可空字符串。</b> 上游的类型是
+/// <c>source?: 'delegation'</c>——**只有一个合法值**，写别的值根本编译不过。照抄成
+/// <c>string?</c> 会让"日志里有个 <c>source: "manual"</c>"变成一次静默的语义漂移
+/// （谁也没定义 manual 是什么意思，但读出来的那一侧会当成"不是派发"）。这里把它压成
+/// "在不在场"这一件事，落盘时在场就写 <c>"source": "delegation"</c>、不在场就没有这个键。
+/// </para>
+/// </remarks>
+public sealed record SandboxModeEvent(SandboxMode Mode, bool IsDelegation = false) : SessionEvent
+{
+    /// <inheritdoc />
+    public override string Type => SessionEventTypes.SandboxMode;
 }
 
 /// <summary>本仓不认识的事件类型：插件写入或更新版本写下的记录。</summary>

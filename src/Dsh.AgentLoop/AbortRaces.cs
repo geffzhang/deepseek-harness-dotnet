@@ -1,5 +1,6 @@
 namespace Dsh.AgentLoop;
 
+using Dsh.Infra;
 using Dsh.Session;
 
 /// <summary>一个取消原因不是异常时，给"创建被中止"包的那一层（上游 <c>new Error(msg, { cause })</c>）。</summary>

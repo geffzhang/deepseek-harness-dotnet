@@ -20,7 +20,7 @@ using Dsh.Session.Format;
 /// </remarks>
 public sealed class SessionEventReaderTests
 {
-    /// <summary>15 种已移植事件各一条，覆盖各自的可选字段。</summary>
+    /// <summary>16 种已移植事件各一条，覆盖各自的可选字段。</summary>
     /// <returns>事件列表。</returns>
     private static IReadOnlyList<SessionEvent> EveryBridgedEvent() =>
     [
@@ -32,6 +32,8 @@ public sealed class SessionEventReaderTests
         Bridge.StepEnd(),
         Bridge.EndSeed(inherited: true),
         Bridge.EndSeed(),
+        Bridge.SandboxModeChange(),
+        Bridge.SandboxModeChange(SandboxMode.DangerFullAccess, delegation: true),
         Bridge.UserMessage(content: [new TextBlock("hi"), new ReasoningBlock("hmm"), new ImageBlock(Bridge.Image("a.png", new ImageDimensions(1280, 960)), Offloaded: true)]),
         Bridge.DeveloperMessage(headerSeq: new SessionSeq(1)),
         Bridge.SystemMessage(),
@@ -58,6 +60,41 @@ public sealed class SessionEventReaderTests
                 string.Equals(written, actual, StringComparison.Ordinal),
                 $"{@event.Type} did not round-trip\n  written: {written}\n  read back and re-encoded: {actual}");
         }
+    }
+
+    /// <summary><c>sandbox/mode</c>：认不出的模式与认不出的来源各拒一次。</summary>
+    /// <remarks>
+    /// <b>两处都必须抛，不能落回默认值。</b> 落回 <c>read-only</c> 会把"日志里有第四种模式"
+    /// 这件事故静默改写成"它是只读"——重放出来的会话看起来完全正常，而它跑出来的东西不一样。
+    /// 两条判据各钉一个分支：只有模式那一支会被"用一个已知模式"绕过，只有来源那一支会被
+    /// "省略 source"绕过。
+    /// </remarks>
+    [Fact]
+    public void UnknownSandboxModeAndSourceAreRefused()
+    {
+        var modeRow = Rows.Raw(
+            ("type", "sandbox/mode"),
+            ("seq", 3L),
+            ("time", 4L),
+            ("data", SessionJson.Object(("mode", new SessionJsonString("invented")))));
+
+        var modeError = Assert.Throws<SessionFormatException>(() => Rows.Decode(modeRow));
+        Assert.Equal(
+            "session event at seq 3 sandbox mode \"invented\" is not a known mode",
+            modeError.Message);
+
+        var sourceRow = Rows.Raw(
+            ("type", "sandbox/mode"),
+            ("seq", 3L),
+            ("time", 4L),
+            ("data", SessionJson.Object(
+                ("mode", new SessionJsonString("read-only")),
+                ("source", new SessionJsonString("operator")))));
+
+        var sourceError = Assert.Throws<SessionFormatException>(() => Rows.Decode(sourceRow));
+        Assert.Equal(
+            "session event at seq 3 sandbox mode source \"operator\" is not a known source",
+            sourceError.Message);
     }
 
     /// <summary>信封上的三项原样搬到事件上。</summary>

@@ -175,6 +175,13 @@ public static class SessionEventJson
             ? SessionJson.Object(("inherited", SessionJsonBoolean.True))
             : SessionJson.Object(),
 
+        // source 只有一个合法值，所以它按**在不在场**写：在场就带键、不在场就没有这个键。
+        SandboxModeEvent sandbox => sandbox.IsDelegation
+            ? SessionJson.Object(
+                ("mode", new SessionJsonString(SandboxModes.ToWire(sandbox.Mode))),
+                ("source", new SessionJsonString(SandboxModes.DelegationSource)))
+            : SessionJson.Object(("mode", new SessionJsonString(SandboxModes.ToWire(sandbox.Mode)))),
+
         AgentInboxSplicedEvent splice => EncodeInboxSplice(splice),
 
         // 剩下 47 种插件事件走这里。载荷是"本仓没有子类"的原样 JSON（C110），

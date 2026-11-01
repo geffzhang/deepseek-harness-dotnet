@@ -38,6 +38,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
     <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
     <ProjectReference Include="..\Dsh.Scope\Dsh.Scope.csproj" />
     <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />

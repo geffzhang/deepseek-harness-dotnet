@@ -60,6 +60,27 @@ public sealed class SessionEventJsonTests
             Bridge.Text(Bridge.EndSeed(inherited: true)));
     }
 
+    /// <summary><c>sandbox/mode</c> 的两个形态：委派标记按**在不在场**写，而不是写成布尔。</summary>
+    /// <remarks>
+    /// 上游的类型是 <c>source?: 'delegation'</c>——只有一个合法值，所以它只有"在"与"不在"两种
+    /// 形态。写成 <c>{"source":true}</c> 是本仓唯一可能犯的错（把"只有一个值的枚举"折成布尔时
+    /// 很容易顺手写出去），而它的后果不是报错，是**跨版本重放**时被判成认不出的 source。
+    /// 三个模式的拼法也在这一条里一起钉住：落盘拼法是契约，写歪一个字符，日志自己读不回来。
+    /// </remarks>
+    [Fact]
+    public void Encode_SandboxModeWritesTheWireSpellingAndOnlyTheDelegationMarker()
+    {
+        Assert.Equal(
+            "{\"type\":\"sandbox/mode\",\"seq\":3,\"time\":4,\"data\":{\"mode\":\"read-only\"}}",
+            Bridge.Text(Bridge.SandboxModeChange(SandboxMode.ReadOnly)));
+        Assert.Equal(
+            "{\"type\":\"sandbox/mode\",\"seq\":3,\"time\":4,\"data\":{\"mode\":\"workspace-write\",\"source\":\"delegation\"}}",
+            Bridge.Text(Bridge.SandboxModeChange(SandboxMode.WorkspaceWrite, delegation: true)));
+        Assert.Equal(
+            "{\"type\":\"sandbox/mode\",\"seq\":3,\"time\":4,\"data\":{\"mode\":\"danger-full-access\"}}",
+            Bridge.Text(Bridge.SandboxModeChange(SandboxMode.DangerFullAccess)));
+    }
+
     [Fact]
     public void Encode_TurnEndCompletedHasOnlyKind()
     {

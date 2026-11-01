@@ -392,6 +392,29 @@ public static class SessionEventReader
                 return new SessionEndSeedEvent(
                     SessionJsonRead.Materialized(RequireData(row, subject), "inherited"));
 
+            case SessionEventTypes.SandboxMode:
+            {
+                var data = RequireData(row, subject);
+                var declaredMode = SessionJsonRead.Text(
+                    SessionJsonRead.Required(data, "mode", subject), subject + " sandbox mode");
+                if (!SandboxModes.TryParse(declaredMode, out var mode))
+                {
+                    throw new SessionFormatException(
+                        $"{subject} sandbox mode \"{declaredMode}\" is not a known mode");
+                }
+
+                var declaredSource = SessionJsonRead.Optional(data, "source") is { } sourceValue
+                    ? SessionJsonRead.Text(sourceValue, subject + " sandbox mode source")
+                    : null;
+                if (declaredSource is not null && declaredSource != SandboxModes.DelegationSource)
+                {
+                    throw new SessionFormatException(
+                        $"{subject} sandbox mode source \"{declaredSource}\" is not a known source");
+                }
+
+                return new SandboxModeEvent(mode, declaredSource is not null);
+            }
+
             // 本仓唯一一个"事件在 L4、但语义属于 L5"的类型（`C236`）。
             case SessionEventTypes.AgentInboxSpliced:
             {

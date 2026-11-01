@@ -60,6 +60,15 @@ internal static class Bridge
     internal static SessionEndSeedEvent EndSeed(bool inherited = false) =>
         new(inherited) { Seq = Seq, Time = 4 };
 
+    /// <summary>一条 <c>sandbox/mode</c>。</summary>
+    /// <param name="mode">模式。</param>
+    /// <param name="delegation">是否来自委派（<c>source: 'delegation'</c>）。</param>
+    /// <returns>事件。</returns>
+    internal static SandboxModeEvent SandboxModeChange(
+        SandboxMode mode = SandboxMode.ReadOnly,
+        bool delegation = false) =>
+        new(mode, delegation) { Seq = Seq, Time = 4 };
+
     /// <summary>一条 <c>user/message</c>。</summary>
     /// <param name="content">内容块；省略为一个文本块。</param>
     /// <param name="sourceSeqs">引用的源事件序号。</param>

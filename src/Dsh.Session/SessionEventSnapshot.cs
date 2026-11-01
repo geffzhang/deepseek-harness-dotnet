@@ -84,6 +84,9 @@ internal static class SessionEventSnapshot
         typeof(ToolCallEvent),
         typeof(RequestContextEvent),
         typeof(SessionEndSeedEvent),
+        // 一个枚举加一个布尔：没有可共享的容器。它不是 Ignorable 的插件位，所以不能走
+        // `UnknownSessionEvent` 那条"整棵 JSON 树复制"的路。
+        typeof(SandboxModeEvent),
     }.ToFrozenSet();
 
     /// <summary>复制一条事件，使它与调用方不共享任何可变容器。</summary>

@@ -19297,3 +19297,217 @@ ConsString，本仓必须显式做这件事**，否则每深一层就多一次�
 留着（下一次直接 `ANOTHER RUN IN PROGRESS`）。而 `git status` **帮不上忙**：本片的新文件都还是
 未跟踪状态，`M` 只出现在改过的旧文件上。处置是删锁 ＋ 拿 pristine 逐文件 `diff -q` 对撞后覆盖，
 **不要** `git checkout --`（本仓教训 17）。
+
+## §195 B3.6f：`ptc-calls.ts` 的取消与结算（判据 +13，变异 16 条 15 红 / 1 绿）
+
+`ptc-calls.ts` 只有 **64 行**，是 B3 里最小的一片；它守的东西也只有一句话：
+**换了沙箱策略之后，新调用不许和它取消掉的那些前驱重叠。** 上游 `tests/ptc-calls.spec.ts`
+**4 个 `it`** 全部 1:1 落地，落成 `src/Dsh.Tools/PtcCalls.cs`（226 行含注释）＋
+`test/Dsh.Tools.Tests/PtcCallsTests.cs`（**8 条**：上游 4 ＋ 自有 4）。
+
+这一片真正的工作量不在那 64 行，而在它的**两个前提**：取消原语（原本住在同为 L5 的
+`Dsh.AgentLoop`）和 `sandbox/mode` 事件（L4 上多了一种事件类型、就要多承认四处登记）。
+所以本片的判据散在三个工程里：`Dsh.Tools.Tests` **8**、`Dsh.AgentLoop.Tests` **+3**、
+`Dsh.Session.Json.Tests` **+2**。
+
+### 一、为什么"重叠"必须由一个注册表来挡：它在日志里看不出来
+
+两个不同策略的调用同时落在文件系统上，**日志里完全正常**——两条 `tool/call` 各自成功、
+各自的 `tool/result` 都对，只有某一次写盘的结果不对。所以这条不变量只能在**放行的那一刻**
+守：一句"把 mode 改成只读"必须让在飞的那些调用停下来，而新调用要等到它们**连清理都做完**。
+
+四处顺序各自有对应的红（变异 M2/M3/M5/M7/M8/M9 各打一处）：
+
+1. **先等前驱、再读模式、再登记。** 反过来（先读模式再等）会让新调用带着**切换之前**的模式
+   起跑，而 `call.mode` 唯一的用途就是"后面这次变更要不要取消我"。⚠️ 这个顺序**在返回值上
+   看不出来**——上游那条判据返回的是当时现读的 `mode()`，两种写法同结果；抓它的是本仓自有的
+   `ReadsTheModeAtAdmissionSoLaterChangesToThatValueDoNotCancel`（等待期间改到 X，准入之后
+   再写一次 X：正确实现读到 X、同值不取消；读了旧值的会把自己取消）。
+2. **结算写在 `finally` 里，不是"成功之后"。** 失败的调用不结算就会永远留在册上，于是下一次
+   "等前驱"等的是一个早就结束的调用——症状是**永远不返回**。
+3. **先摘条目、再 `done.SetResult()`。** 顺序对调会让被放行的等待者读到"它还在"。
+4. **"等前驱"是 `for (;;)` 而不是一次 `await`。** 每轮醒来重扫一遍，直到没有"已取消但未结算"
+   的为止。
+
+⚠️ **本仓的第二轮复查不可达，这是结论而不是"大概"。** 任何调用只有在"没有已取消未结算的
+前驱"时才被放进来，而一次 `sandbox/mode` 会把这一会话下**所有模式不同的**在飞调用一起取消；
+能被"同模式"留下的一批必然与那次改模式无关 ⇒ **"已取消集合"一旦非空就等于整个集合**，
+等待期间不可能出现"快照里没有"的条目。所以那句循环写的是这条不变量本身，**别为它编判据**——
+上游 §194 的 M18 就是"判据名对、够不着"。真正有牙齿的是自有的
+`WaitsForEveryCanceledPredecessorNotJustTheFirst`：一次事件取消**两个**，继任者要等两个。
+
+另外三处不是照抄、而是 C# 逼出来的：
+
+- **`Call` 是 class 不是 record。** 它按**身份**进集合、也按身份被摘。写成 record 会拿到值相等，
+  两次同模式的调用就"相等"了，`Remove` 会摘错那一个（§179 记过同族的坑）。
+- **`OnSessionEvent` 先拍快照再中止。** 上游直接遍历那个 `Set`（Node 单线程、回调排微任务）；
+  本仓的 `AbortController.Abort` **同步**跑挂在令牌上的回调，被中止的一侧可能就在回调里把
+  条目摘掉 ⇒ 边遍历边改抛 `Collection was modified`。拍一份数组是唯一能保命的写法，
+  且不改变可观测行为（决策用的仍是"当时在册的那些"）。
+- **`global: true` 的订阅**照抄上游：注册表面向**所有会话**的 `sandbox/mode`。这条在本仓
+  **不可观测**（判据里两个会话共用一个 `Context`），如实记在变异 M10 那一格。
+
+### 二、取消原语上移到 L1：一次真实的依赖方向决定
+
+`PtcCalls` 落在 L5 的 `Dsh.Tools`，而它需要的一切取消语义（原因存在信号上、`abort(reason)`、
+`throwIfAborted`、两路合成）原本住在 `Dsh.AgentLoop` ——**同为 L5**。于是只有两条路：造一条
+L5→L5 的横向边，或者复制一份。两条都不能要（横向边在分层图里没有位置；复制是"同一概念两种
+表示"的教科书案例）。`AbortSignal.cs` 整体搬到 L1 `Dsh.Infra`，两个 L5 工程各引一条**向下**的边。
+
+搬的同时补了两格（都登记了差异号）：
+
+| 新格 | 上游 | 本仓 | 差异 |
+|---|---|---|---|
+| `ThrowIfAborted()` | 抛 `reason` 原值（可以是字符串） | 是 `Exception` 就**原样抛那个实例**，不是就包一层 | `C284` |
+| `Any(a, b)` | `AbortSignal.any([...])`，丢弃即可（规范对源是**弱**引用） | 返回 `AbortSignalLink`（`readonly struct` ＋ `IDisposable`），调用方 `using` | `C285` |
+
+`C285` 的理由不是洁癖：`CancellationToken.Register(Action)` 是**强**引用，源活得比合成信号久时
+每次合成都会在源上留一个永不摘下的回调——一次会话里几千次工具调用就是几千个回调，而
+**没有任何行为差异**能让判据看出来。
+
+判据 **+3**（`AbortRacesTests` 10 → 13）：`Same` 判实例（不是比 message——上游那条
+`rejects.toThrow('caller canceled')` **包一层照样绿**）、包装分支真的抛、合成信号三件事
+（已中止的一侧直接传过来 / 任一侧中止就中止（**两侧各判一次**，防"只注册一侧"）/ 释放之后
+不再跟随）。
+
+⚠️ **一条"删不掉"的分支**：`Any` 里"已经中止的一侧立刻传过去"删了结果相同——`Register` 在
+已取消的令牌上会**同步**回调。它是性能细节，所以没有对应变异；理由写进实现，不造假变异。
+
+### 三、`sandbox/mode` 三层打通：一种事件类型要承认四处
+
+上游这个事件早就存在（`Dsh.Session.Format.V0ToV1` 的键表、`V3ToV4` 的扩展身份、
+`KnownSessionEventTypes.All` 的 62 个里都有 `sandbox/mode`），但本仓一直没有**它的载荷类型**。
+本片补齐：
+
+1. **词表（L4）**：`SandboxMode` **枚举**，不是 `union`——判据沿用 `programFormat` 那一条
+   （"一个开关只可能取三个值"不是判别集，没有载荷、没有事例类型）。落盘拼法只写一遍
+   （`ToWire` / `TryParse`），解析**严格**：认不出就抛，不落回默认值（落回只会把"日志里有第四种
+   模式"静默改写成"它是只读"，重放出来的会话看起来完全正常）。
+2. **事件**：`SandboxModeEvent(SandboxMode Mode, bool IsDelegation)`。`IsDelegation` 是布尔而不是
+   三值枚举，因为上游的 `source?: 'delegation'` 只有**一个**合法值 ⇒ 它只有"在"与"不在"两态。
+3. **编解码**：写一侧按"在不在场"写 `source`；读一侧认不出的 `mode` / `source` 各抛一次。
+4. **两本清单**：`EventLossless` 从七种变八种；`SessionEventSnapshot.ImmutableSurfaceTypes`
+   加一格（一个枚举加一个布尔，没有可共享的容器）。
+
+⚠️ **第 4 条漏了会当场红，而不是静默。** `Dsh.Session.Tests` 的守卫
+`EveryEventTypeIsEitherDetachedOrExplicitlyDeclaredImmutable` 反射枚举全部具体事件类型，
+要求每一个都在"有脱钩规则"或"已声明没有可变面"两张表之一。本片第一次跑它就红了，点了
+`SandboxModeEvent` 的名——**这条护栏第二次真的咬到人**（第一次是 §194 的 `UnionShapeTests`）。
+
+### 四、判据 8 条（上游 4 ＋ 自有 4）＋ 另外两个工程的 5 条
+
+| # | 判据 | 来源 | 钉的是什么 |
+|---|---|---|---|
+| 1 | `CommitsPolicyImmediatelyCancelsExistingCallsAndWaitsForCleanupBeforeReadingTheMode` | 上游 it 1 | 同模式不取消、别的会话不算、新调用读到**等完之后**的模式 |
+| 2 | `ReleasesFailedCallsAndAllowsSamePolicyCallsToOverlap` | 上游 it 2 | 失败要释放；同模式可以重叠在飞 |
+| 3 | `HonorsCancellationWhileWaitingForACanceledPredecessor` | 上游 it 3 | 等前驱期间调用方取消 ⇒ 抛**那条 message**，且一次都不进 |
+| 4 | `UnloadsTheRegistryOnlyAfterCallsStopAndRefusesLateAdmission` | 上游 it 4 | 中止真的到了在飞调用；置位之后迟到的调用也拒 |
+| 5 | `WaitsForEveryCanceledPredecessorNotJustTheFirst` | 自有 | 一次事件取消两个，继任者等**全部**（杀 `WhenAny`） |
+| 6 | `ReleasesACanceledCallThatFailsSoSuccessorsAreNotBlockedForever` | 自有 | 被取消的调用**失败**时也要结算（上游那条失败调用没被取消，杀不到结算） |
+| 7 | `ForwardsCallerCancellationIntoTheSignalHandedToTheCall` | 自有 | 交出去的是两路合成，原因取**先到**的那一个（`Same` 实例） |
+| 8 | `ReadsTheModeAtAdmissionSoLaterChangesToThatValueDoNotCancel` | 自有 | 模式是**准入那一刻**读的（顺序写反的唯一可观测症状） |
+
+第 6、7 条是这一片最值得记的：**它们各自补上了上游判据的一个盲区。**
+上游 `releases failed calls` 的失败调用**没有被取消**，于是它根本不在"已取消未结算"的集合里
+——把 `finally` 里的 `done.SetResult()` 整句删掉，那一条照样绿（M5 实测：它红了 6 条，而
+`expected-hit` 里只有第 6 条是**因为它**才该红的）。第 7 条同理：只把策略那一路交出去时，
+上游四条全绿——因为它们要么在等前驱、要么由拆解来中止。
+
+另外两个工程：`AbortSignal` 的三条（见第二节）与 `sandbox/mode` 的两条
+（`Encode_SandboxModeWritesTheWireSpellingAndOnlyTheDelegationMarker`、
+`UnknownSandboxModeAndSourceAreRefused`）。
+
+### 五、变异 16 条：15 红 / 1 绿（不可观测）/ 0 编译失败
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | 等前驱改成"只等一次、且只等最先完成的那一个"（整段循环换掉） | 红 1：`WaitsForEveryCanceledPredecessorNotJustTheFirst` |
+| 2 | 准入不看调用方取消 | 红 1：`HonorsCancellationWhileWaitingForACanceledPredecessor` |
+| 3 | 拿到合成信号之前就读模式 | 红 1：`ReadsTheModeAtAdmissionSoLaterChangesToThatValueDoNotCancel` |
+| 4 | 交给调用的信号只跟随策略变更 | 红 1：`ForwardsCallerCancellationIntoTheSignalHandedToTheCall` |
+| 5 | 失败不结算（删 `done.SetResult()`） | 红 6（含 `ReleasesACanceledCallThatFails…`） |
+| 6 | 取消判据反过来（`!=` → `==`） | 红 3（含 `CommitsPolicy…`） |
+| 7 | 拆解之后仍然放行 | 红 1：`UnloadsTheRegistryOnlyAfterCallsStopAndRefusesLateAdmission` |
+| 8 | 拆解不置位 | 红 1：同上 |
+| 9 | 拆解只等不取消 | 红 1：同上 |
+| 10 | 订阅只在本作用域（`global: false`） | **绿（预期：本仓不可观测）** |
+| 11 | `throwIfAborted` 未中止时也抛 | 红 1：`ThrowIfAbortedDoesNothingUntilAbortedAndThenThrowsTheReasonItself` |
+| 12 | `throwIfAborted` 抛一个新异常 | 红 1：同上（**第一轮 TIMEOUT**，见下） |
+| 13 | 合成的 `Dispose` 什么都不做 | 红 1：`AnyForwardsAnAbortedSideAndStopsFollowingAfterDisposal` |
+| 14 | 合成只注册一侧 | 红 1：同上 |
+| 15 | 认不出的模式落回只读 | 红 1：`UnknownSandboxModeAndSourceAreRefused` |
+| 16 | 编码器把委派标记反过来 | 红 2：`Encode_SandboxMode…` ＋ 往返 |
+
+**M1 第一轮绿，`expected-hit=[]`——变异自己不是那件事。** 第一版只把
+`Task.WhenAll(pending)` 换成 `Task.WhenAny(pending)`，而它**留在 `for (;;)` 里**：最先完成的那个
+结算之后循环醒来、重扫一遍、发现另一个还没结算、接着等。**同一个行为。** 把整段循环换成
+"只扫一次 ＋ 一次 `WhenAny`" 才红。`expected-hit=[]` 一律当红灯看（§194 的 M23 同族）：
+要么变异打歪了、要么判据没牙齿，**两种都要处理，不能记"红不了"了事**。
+
+**M12 第一轮 TIMEOUT，处置是缩小判据面。** 它改的是 `ThrowIfAborted` 的**异常类型**，而
+`throwIfAborted` 在本仓别处也会被调到 ⇒ 整个 `Dsh.AgentLoop.Tests` 的失败形态是**挂住**
+（180 秒无汇总行），不是变红。脚本因此支持 `suite` 写成 `base#ClassName`：基线**与变异**用
+同一条 `-class AbortRacesTests` 命令，红 1 且命中。**"挂住"既不是红也不是绿**，但它不该让一条
+真变异作废——缩小到那一类之后，结论是干净的。
+
+**M10 绿，而且本仓不可观测——理由是硬的。** `global: false` 只把监听器的可见范围收窄到本作用域
+的载体，而判据里两个会话共用同一个 `Context`（上游夹具也是），于是"另一个会话改模式不取消"
+那一条在两种写法下同结果。**不当覆盖算**，与 §194 的 M11 同族。
+
+### 六、第 69 次报数：5,278 / 5 / 0（5,283），38 个测试工程
+
+**条数只动三个工程**：`Dsh.Tools.Tests` 153 → **161**（`PtcCalls` **+8**）、
+`Dsh.AgentLoop.Tests` 176 → **179**（`AbortRacesTests` **+3**）、
+`Dsh.Session.Json.Tests` 169 → **171**（编解码 **+2**），其余 35 个工程**逐位一致**。
+两条独立验算同数：实测逐行相加 **5,278**；基线 `5,265 ＋ 13 = 5,278`（总计 5,283 ＝ 通过 5,278 ＋ 跳过 5）。`跳过` 仍是 **5**
+（`AtomicWrite` 2 ＋ `Boot.AppBoot` 2 ＋ `HomePaths` 1，全部环境相关）。
+
+⚠️ **这一轮改成"逐工程直接跑 exe"，不跑 `dotnet test`**（§192 第 22 条的教训：
+`dotnet test` 的收尾会挂、直接跑 exe 不会），并把 `cwd` 钉在**仓库根**（本节教训⑤）。
+四个工程撞上 45 秒上限（`AT-CAP`）：
+
+| 工程 | 批量 | 真值来源 | 采信 |
+|---|---|---|---|
+| `Dsh.AgentLoop.Tests` | 46 秒、无汇总行 | 手工连跑 **179 / 0.65–1.5 秒 / exit=0**（多次） | 实测 179 |
+| `Dsh.Loader.Tests` | 46 秒、无汇总行 | 早前单跑 **78 / 202 ms** | 实测 78 |
+| `Dsh.Llm.Tests` | 46 秒、无汇总行 | 第 68 次单跑 **96 / 0.295 秒** | 沿用 96 |
+| `Dsh.Boot.Host.Tests` | 46 秒、无汇总行 | 单跑仍无汇总行 | 沿用基线 31（**有判据**：该 csproj 与传递依赖都不引本片改动的四个工程） |
+
+⚠️ **`Dsh.AgentLoop.Tests` 这一格是本片"挂住家族"的新成员，而且是唯一有复现链的一个**：
+见教训⑤⑥（cwd 与"构建后第一跑"两个变量）。它的 179 是**逐类跑**（15 个 `-class`，合计 179）
+与手工全量多遍一起对出来的，不是"单跑一次碰巧好了"。
+
+⚠️ **两个 42 行里没有汇总行的**照旧：`Dsh.TestSupport` 与 `Dsh.TestSupport.SessionFormatFixtures`
+是夹具 exe，`NO-EXE` / 无汇总行属正常。
+
+### 七、七条教训
+
+**① 上游判据的"失败调用"根本没被取消——所以它叫 `releases failed calls`，却不判结算。**
+把 `finally` 里的 `done.SetResult()` 删掉，上游那一条照样绿；本仓补的第 6 条（先取消、再抛）
+才落到结算上。这是"**判据名字里那件事可能没人管**"的第四次（§179／§180／§182／§194 M18），
+而这次它藏在**上游**的判据里。
+
+**② 一次红六条不等于覆盖六处。** M5 红 6，而只有一条是**为它**准备的；其余五条是"结算没写 ⇒
+所有等待永远不返回"的连锁。**"N 条红"说的是影响面，"命中哪一条"说的是判据面**——两个都要记。
+
+**③ 变异必须换掉"那件事"，不是换掉一行看着像的代码。** M1 的 `WhenAll → WhenAny` 在循环里
+等价；M12 的"抛一个新异常"会先撞上别处的挂住。`expected-hit=[]` 是红灯，不是结论。
+
+**④ 失败形态是挂住时，缩小判据面而不是放弃变异。** `-class` 过滤让 M12 从 TIMEOUT 变成
+"红 1 且命中"；同理，报数时"单独重跑对不对得上"仍是唯一判据（第 52 次起的规矩没变）。
+
+**⑤ 跑测试的目录也是变量。** 同一个 `Dsh.AgentLoop.Tests.exe`、同一份二进制：
+从**仓库根**跑 **179 / 0.65 秒**；从 `bin/Debug/net11.0` 里跑**停在 `Starting:`**（180 秒无输出；
+`-parallel none` 与默认 `collections` 都挂，`-parallel assemblies` 不挂），而 15 个 `-class`
+逐类在 bin 目录下**全过**（合计 179）。⇒ 是**跨类**的相互作用、且与 cwd 有关。根因未查明，
+按 §189 的处置先记实测；脚本的处置是把 `cwd` 钉在仓库根。
+
+**⑥ 刚 `--no-incremental` 构建完的第一跑，有一半概率挂在 `Starting:`。** 复现链：
+`taskkill` ＋ `dotnet build-server shutdown` ＋ `--no-incremental` 构建 ＋ 立刻跑 ⇒ 第 1 跑挂
+（60 秒超时）、第 2 跑 **1.09 秒 / 179**。所以变异脚本的基线**连跑两遍**是这一族的常规动作，
+不是对判据放宽。
+
+**⑦ 带反斜杠的脚本别走 heredoc。** 本片报数脚本用 heredoc 写进 `/tmp`，`\s` 与 `\d` 被转成了
+`/s` 与 `/d`（`C:\Users` 也变成 `C:/Users`）⇒ 42 个工程全部报 `None`、`TOTAL passed=0`，而
+**exit 仍是 0、耗时看着都正常**。代价是一次 10 分钟的报数白跑。处置：带正则/反斜杠的脚本一律
+用文件写入，别拼进命令行。

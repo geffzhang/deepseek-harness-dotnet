@@ -1,6 +1,7 @@
 namespace Dsh.AgentLoop.Tests;
 
 using Dsh.AgentLoop;
+using Dsh.Infra;
 using Dsh.Session;
 
 /// <summary>
@@ -210,5 +211,90 @@ public sealed class AbortRacesTests
             _ => Assert.Fail("没有中止就不该回收"));
 
         Assert.Equal("value", value);
+    }
+
+    /// <summary>
+    /// <c>throwIfAborted()</c>：没中止时什么都不做，中止时抛**那个原因本身**。
+    /// </summary>
+    /// <remarks>
+    /// 这条判据的存在理由与上面几条不同：它是 <c>PtcCalls</c> 准入那一格唯一读原因的地方
+    /// （§195），而上游的判据是 <c>rejects.toThrow('caller canceled')</c>——读的是 message，
+    /// 所以"抛了但抛的是包装"照样红。
+    /// </remarks>
+    [Fact]
+    public void ThrowIfAbortedDoesNothingUntilAbortedAndThenThrowsTheReasonItself()
+    {
+        var controller = new AbortController();
+
+        // 没中止：什么都不做——**不是**抛一个空的 OperationCanceledException。
+        controller.Signal.ThrowIfAborted();
+
+        var reason = new InvalidOperationException("never");
+        controller.Abort(reason);
+
+        Assert.Same(reason, Assert.Throws<InvalidOperationException>(controller.Signal.ThrowIfAborted));
+    }
+
+    /// <summary>原因不是异常时只能包一层，而包出来的那一层必须自报身份（`C284`）。</summary>
+    [Fact]
+    public void ThrowIfAbortedWrapsAReasonThatIsNotAnException()
+    {
+        var controller = new AbortController();
+        controller.Abort("plain cancellation reason");
+
+        var error = Assert.Throws<InvalidOperationException>(controller.Signal.ThrowIfAborted);
+
+        // 上游在这里抛出的是字符串本身；C# 抛不出非异常，于是这一格与上游**不同**。
+        // 判据钉两件事：① 真的抛了（不能静默吞掉取消）；② 那句话里能读到原值。
+        Assert.Contains("plain cancellation reason", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>合成信号的三种情形：已中止的一侧直接传过来、任一侧中止就中止、释放之后不再跟随。</summary>
+    /// <remarks>
+    /// 第三条是本仓**独有**的（上游 <c>AbortSignal.any</c> 靠弱引用自动摘注册，本仓用
+    /// <see cref="AbortSignalLink"/> 把它变成一次显式动作）。它也是唯一能判住 <c>Dispose</c> 的
+    /// 那条路：不释放的话，源上那个回调会一直挂到一个永不完成的合成信号上——一次会话里几千次
+    /// 工具调用就是几千个回调，而**没有任何行为差异**能让别的判据看出来。
+    /// </remarks>
+    [Fact]
+    public void AnyForwardsAnAbortedSideAndStopsFollowingAfterDisposal()
+    {
+        var aborted = new AbortController();
+        var other = new AbortController();
+        var reason = new InvalidOperationException("already aborted");
+        aborted.Abort(reason);
+
+        var alreadyAborted = AbortSignal.Any(aborted.Signal, other.Signal);
+        Assert.True(alreadyAborted.Signal.IsAborted);
+        Assert.Same(reason, alreadyAborted.Signal.Reason);
+        alreadyAborted.Dispose();
+
+        var first = new AbortController();
+        var second = new AbortController();
+        var live = AbortSignal.Any(first.Signal, second.Signal);
+        Assert.False(live.Signal.IsAborted);
+
+        second.Abort(new InvalidOperationException("second side"));
+        Assert.True(live.Signal.IsAborted);
+        live.Dispose();
+
+        // 另一侧也要判：只注册一侧的实现（`Any` 里漏掉一个 Register）在上面那半仍然绿。
+        var mirroredFirst = new AbortController();
+        var mirroredSecond = new AbortController();
+        var mirrored = AbortSignal.Any(mirroredFirst.Signal, mirroredSecond.Signal);
+        mirroredFirst.Abort(new InvalidOperationException("first side"));
+        Assert.True(mirrored.Signal.IsAborted);
+        mirrored.Dispose();
+
+        var detachingFirst = new AbortController();
+        var detachingSecond = new AbortController();
+        var detached = AbortSignal.Any(detachingFirst.Signal, detachingSecond.Signal);
+        detached.Dispose();
+
+        detachingFirst.Abort(new InvalidOperationException("after disposal"));
+
+        // 注册已经摘掉：合成信号不跟随。**注意这不是"更正确"**——上游靠 GC 决定这件事，
+        // 本仓把它变成调用方的一句话；判据只是钉住"那句话真的起作用"。
+        Assert.False(detached.Signal.IsAborted);
     }
 }

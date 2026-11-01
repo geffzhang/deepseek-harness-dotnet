@@ -140,9 +140,9 @@ grep -rl "Microsoft.Agents.AI" src/                                             
 
 - 脊柱（B0–B5）+ 测试基建 = **65,606 行**，占行为源全仓 **10.2%** —— 这是本项目的实际范围
 - UI（React + Electron）**168,434 行不移植**（本仓不做 UI，这是范围声明）
-- 落位方式：本仓自建 `Dsh.slnx`，**36 个 `src` 项目全部自己写**（`src/` **343** 个 `.cs` / **89,329** 行；`test/` 42 个工程 / **379** 个 `.cs` / **95,251** 行）
+- 落位方式：本仓自建 `Dsh.slnx`，**36 个 `src` 项目全部自己写**（`src/` **345** 个 `.cs` / **89,832** 行；`test/` 42 个工程 / **380** 个 `.cs` / **95,975** 行）
 - 工具链：**`net11.0` / C# 15**（SDK `11.0.100-rc.3.26522.148`，2026-10-31 由 `net10.0` / C# 14 升上来，动机是 C# 15 的 `union` 声明）。⚠️ 它是 **RC**：退回只需改 `Directory.Build.props` 的一行与 `global.json`（代码里没有 `#if NET10_0`）。SDK 装在用户级 `~/.dotnet`，构建前要 `export DOTNET_ROOT="$HOME/.dotnet"; export PATH="$HOME/.dotnet:$PATH"`
-- 测试：全仓 **5,265 通过 / 5 跳过 / 0 失败（总计 5,270）**，**38 个测试工程**，逐工程数字见 `porting/11-test-baseline.md` 第 68 次。⚠️ 只有 `Dsh.Boot.Host.Tests` 那 31 条是**沿用基线**（`dotnet test` 75 秒报 13、直接跑 exe 75 / 80 秒两次都无汇总行），沿用**有判据**：该工程的 csproj 与传递依赖都不引 `Dsh.Tools`，本片改动到不了它。⚠️ **`Dsh.Llm.Tests` 这一轮拿回真值了**（单独跑 exe **96 / 0.295 秒 / exit=0**）：同一批里 `Cordis` / `Scope` / `Llm` 三个都撞了 90–91 秒的上限、**单独重跑全部 0.2–0.4 秒全绿**——**判据只能是"单独重跑对不对得上"**，不是"它在不在那份名单上"。⚠️ **`Dsh.Architecture.Tests` 这一轮真红了一条而且红得对**：`UnionShapeTests` 报"实测比钉住的多一个 `Dsh.Tools.PyTypes+TypeText`"——新落第九个联合却忘了改清单，补进去后 **32 / 0**。细节见 `05-roadmap.md` §194
+- 测试：全仓 **5,278 通过 / 5 跳过 / 0 失败（总计 5,283）**，**38 个测试工程**，逐工程数字见 `porting/11-test-baseline.md` 第 69 次。本片（§195 的 `ptc-calls.ts`）只动三个工程：`Dsh.Tools.Tests` 153 → **161**、`Dsh.AgentLoop.Tests` 176 → **179**、`Dsh.Session.Json.Tests` 169 → **171**（**+13**），其余 35 个逐位一致。⚠️ 两格**沿用基线**：`Dsh.Boot.Host.Tests` **31**（第 64–69 共六次没测到）与 `Dsh.Llm.Tests` **96**（本轮撞 45 秒上限），沿用**有判据**：两个 csproj 与传递依赖都不引本片改动的四个工程。⚠️ **`Dsh.AgentLoop.Tests` 从这次起进"挂住家族"，但它有复现链**：同一个 exe 从 `bin/Debug/net11.0` 里跑停在 `Starting:`、从仓库根跑 **179 / 0.65 秒**；刚 `--no-incremental` 构建完的第一跑约一半概率挂（第 1 跑挂、第 2 跑 1.09 秒）⇒ 报数一律"cwd 钉仓库根 ＋ 连跑两遍"，根因未查明。细节见 `05-roadmap.md` §195
 - T 批**自建**场景框架 + 回放 + 归一化，**12–18 人日**（不是复用红利，是从零写）
 - MAF 外壳单列 **B3.5**，**8–12 人日**（接线成本）
 - 自建 `DshToolExecutor`（审批/策略/审计）并入 B3，B3 升至 **28–36 人日**
