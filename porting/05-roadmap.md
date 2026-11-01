@@ -19098,7 +19098,7 @@ TypeScript SDK 文本（`tools:sdk` 提示词段）。上游模块头注把这�
 没有一条"按不成立处置"。
 
 落成 `src/Dsh.Tools/PyTypes.cs`（**1,069 行**）＋ 三张自带的表（见第二节）＋
-判据 `PyTypesTests.cs`（**1,489 行 / 53 条**）、`NfkcTests.cs`（**8 条**）、`JsCaseTests.cs`（**5 条**）。
+判据 `PyTypesTests.cs`（**1,523 行 / 54 条**）、`NfkcTests.cs`（**8 条**）、`JsCaseTests.cs`（**5 条**）。
 
 ### 一、这一片真正花时间的地方不是渲染，是"Python 到底接受什么名字"
 
