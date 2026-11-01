@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    模型请求、顶层工具派发与已完成回合的语义耐久检查点（上游
+    `packages/session/session-checkpoint-policy`，`src/index.ts` 83 行、spec 260 行 / 12 个 `it`）。
+
+    **为什么它是一个独立工程，而不是四个边界里某一个的一段。** 上游这个包的名字就是它的立场：
+    它**同时**挂在 `llm/stream`、`tools/execute` 与 `agent/pre-step` 三条瀑布上，唯一的动作是
+    `ctx.sessions.flush(agent.session)`。把任何一半塞进被它保护的边界里，就等于让"模型适配器"
+    或"工具注册表"自己决定"什么时候该落盘"——而那正是它不该知道的事。
+
+    **依赖面宽是这个插件的定义，不是懒散。** 上游的 `inject = ['llm', 'sessionPersistence',
+    'sessions', 'tools']` 说的就是"它是这四个服务之间的接缝"：`Dsh.Llm` 给事件名、`Dsh.Tools` 给
+    执行身份与"未派发就取消"的规范结论、`Dsh.Session.Persistence` 给服务名、`Dsh.Session` 给
+    会话与检查点入口；`Dsh.AgentLoop` 只给 `agent/pre-step` 的载荷类型（上游同样只是
+    `import type`）；`Dsh.SystemPrompt` 给 `IPromptSubject`——`exec.agent` 在本仓是
+    `object?`（`C309` 的反向边所迫），而这个插件需要的不是"一个代理"，只是"一个能给出会话的主体"。
+
+    **不引 `Dsh.Boot` / `Dsh.Loader`。** 上游那条 real-load-path 判据测的是 ESM 的默认导出陷阱
+    （`C036` / `C050`），本仓的插件是声明对象，那个形状构造不出来。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.CheckpointPolicy</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Llm\Dsh.Llm.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
+    <ProjectReference Include="..\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
+    <ProjectReference Include="..\Dsh.Tools\Dsh.Tools.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Session.CheckpointPolicy.Tests" />
+  </ItemGroup>
+
+</Project>

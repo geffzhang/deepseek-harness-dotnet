@@ -20857,3 +20857,169 @@ T2 的预期从 4 条改成 6 条：`Boots…` 与 `RemovesItsExecuteListener…
 - **`agent-loop` 本体 1,731 行 / `agent` 剩 510 行 / `agent-default-model` 97 行**。
 - **B3.5 MAF 外壳 / B4 收尾（credentials、settings、CLI 输出面）/ B5 协议服务。**
 
+
+---
+
+## §206 B3.9d：`session-checkpoint-policy` 的语义耐久检查点
+
+### 一、它只做一件事，但要在四个服务之间挑三个位置
+
+上游 `packages/session/session-checkpoint-policy/src/index.ts` **83 行**、spec **260 行 / 11 个 `it`**。
+模块注释第一句就把立场写清楚了：*"Semantic durability checkpoints for model requests, top-level tool
+dispatch, and completed agent steps."* 三条监听器加起来只有一个动作
+（`await ctx.sessions.flush(session)`），真正的设计问题是**在哪一刻等**、以及**等不到的时候谁不许被调用**。
+
+1. **模型请求边界（`llm/stream`）。** 上游那句 *"Delay construction of the downstream model stream
+   until the complete logged request prefix is durable"*——检查点的拒绝必须让适配器**一次都不被请求**。
+   实现形态是异步生成器：`await flush(...); yield* next()`，函数体要到第一次被拉取才跑。
+2. **顶层工具派发边界（`tools/execute`）。** 只对 `agent !== undefined && parent === undefined` 生效：
+   嵌套派发复用外层那次已经做过的检查点。落盘之后**必须重新读一次信号**——等待是异步的，
+   调用方可能正好在这一段里放弃；不看一眼就派发，会让一次已经放弃的调用照样跑出副作用。
+3. **步骤边界（`agent/pre-step`）。** 每次请求之前把上一步提交的那批落盘；第一步那次是刻意的空操作。
+
+落成 `src/Dsh.Session.CheckpointPolicy/CheckpointPolicy.cs`（**280 行**）＋
+`test/Dsh.Session.CheckpointPolicy.Tests`（`CheckpointPolicyTests.cs` 527 ＋ `Stubs.cs` 145 ＋ 1）。
+**四条实现决定**：
+
+- **依赖表里是四个服务，一个不少**（上游 `inject = ['llm','sessionPersistence','sessions','tools']`）。
+  但构造函数**只取 `sessions` 一次**：另外三个是监听点（事件名来自它们的包），不是要读的对象。
+  把它们也 `Get` 一遍的后果是"某个服务被替换成第二个实例"这种本该无声的事，变成一条启动期异常。
+- **`exec.agent` 下转型收窄到 `IPromptSubject`**（`C312`）。上游 `agent.session` 由类型保证；本仓
+  `ToolExecution.Agent` 是 `object?`。这里要的不是"一个代理"，只是"一个能给出会话的主体"，
+  于是收窄到最小契约——将来任何能驱动会话的主体都能当 `exec.agent`，实现侧不必实现半个代理。
+- **"未派发就取消"用 `ToolOutcomes.AbortedBeforeDispatch()`，不另拼一份。** 上游那个函数逐字拼
+  `AbortError` / `ABORTED_BEFORE_DISPATCH` 与 `Error: ` 信封；同一份东西 §204 已经落在注册表里。
+  在这里另拼一份的后果是两份文案慢慢分岔，而模型看到的是同一种失败。
+- **检查点自己抛错时什么都不额外做。** 这条瀑布的派发段把监听器异常收敛成
+  `ToolOutcomes.Failure(error)`（判据 8 断言 `Error: disk unavailable` 且工具体没跑），
+  那正是上游"不跑体、给一条错误结论"的形状；再包一层 `try` 会让"注册表怎么收敛"与
+  "这条策略怎么收敛"变成两个答案。
+
+### 二、判据账：14 条（上游 11 条 1:1 ＋ 自有 3 条）
+
+| 组 | 上游 | 本仓 |
+|---|---|---|
+| request boundary（延迟拉取 / chunk 透传 / 无会话 / 脱离的会话 / 拒绝不派发） | 4 | **5**（4 ＋ 自有 1） |
+| tool boundary（顶层 / 取消落在门里 / 拒绝成错误结论 / 嵌套复用 / **没有主体** / **非会话主体**） | 4 | **6**（4 ＋ 自有 2） |
+| step boundary（前步） | 1 | **1** |
+| lifecycle（fiber 卸载 / Loader 形状） | 2 | **2**（1:1 ＋ 改判 1） |
+| **合计** | **11** | **14** |
+
+**逐格相加：上游 4＋4＋1＋2 = 11；本仓 5＋6＋1＋2 = 14。** 上游 spec 的三组是 request 4 ／
+tool and step **5** ／ lifecycle 2，这里把 tool 与 step 拆成两行（本仓 tool 组多了两条自有）。
+
+⚠️ **这张表第一版错了两格、合计差 1**（request 写 4、lifecycle 写 1、自有单列 3 ⇒ 相加 13，
+而抬头与实测都是 14）：`PassesTheDownstreamChunksThroughUnchanged` 被算进"自有"却没算进
+request 组，于是**同一条判据在表里被减掉了一次**。处置不是把数字凑到 14，是**把自有按组归位**
+（3 条自有分别住在 request 1 条、tool 2 条），"自有"不再单列一行——单列就会与组内计数重复。
+这是 §205 收尾自查补的那条纪律（**表格刷完做一次"逐格相加＝合计"**）在**第二天就复发**的一次。
+
+**一处改判：第 11 条那个陷阱在本仓不存在。** 上游判的是 ESM 的默认导出（`{ default: module }` 让
+加载器丢掉 `name` / `inject`）；本仓插件是声明对象（`C036`，`C050` 已把 `unwrapExports` 收敛掉）。
+改成两半：**声明里写着什么**（名字 ＋ 四个服务名的集合）与**声明真的在拦人**（服务齐了判
+`FiberState.Active`；抽掉 `tools` 判 `Pending`，且同一个会话推一次请求**一次检查点都不发生**）。
+注意这里的正对照与上一片不同：本片构造函数只取 `sessions`，所以**"直接 new 会抛"不是正对照**
+——能证明"没激活"的只有 `Pending` ＋ "监听器确实没挂上"这两条一起。
+
+**3 条自有各钉一个上游没断过的口子**（按组归位：request 组 1 条、tool 组 2 条）：
+
+1. `PassesTheDownstreamChunksThroughUnchanged`——上游那个 `drain()` **把每个 chunk 都丢掉**，
+   于是"包裹层把 chunk 吞了"在它 11 条里一条都不红。而这是最贵的缺陷：检查点对了、顺序也对了，
+   模型收到一条空回复。判两半：终态 chunk 到得了，而且**就是下游那一份**（`Assert.Same` 那个单例）。
+2. `ATopLevelCallWithoutAnAgentDelegatesWithoutCheckpointing`——上游条件是
+   `agent === undefined || parent !== undefined`，但只有 `parent` 那半有判据（第 8 条）。
+   "没有主体"这半是"一次没有会话可检查的调用"的**唯一**入口（脚本引擎直呼、宿主补发结果）。
+3. `TreatsANonSubjectAgentAsAProgrammingError`（`C312`）：本仓独有的一格。
+
+### 三、15 条变异：15 红 / 0 绿 / 0 编译失败 / 0 挂住
+
+| # | 变异 | 命中 |
+|---|---|---|
+| T1 | 没有会话 id 也去查一次（守卫删掉） | `DelegatesARequestWithoutALiveSession…`（红在异常） |
+| T2 | 会话已脱离也照样包（`session is null` 那半删掉） | `DelegatesAnAlreadyDetachedSessionId…` |
+| T3 | 下游流在检查点**之前**被拉完 | `AwaitsTheLiveSessionCheckpoint…` ＋ `DoesNotDispatchTheAdapter…` |
+| T4 | 检查点拒绝被吞掉 | `DoesNotDispatchTheAdapterWhenTheCheckpointRejects` |
+| T5 | 包裹层把 chunk 全吞了 | `PassesTheDownstreamChunksThroughUnchanged` |
+| T6 | 嵌套派发也做检查点 | `ReusesTheOuterCheckpointForANestedToolDispatch` |
+| T7 | 没有主体也做检查点 | `ATopLevelCallWithoutAnAgent…` |
+| T8 | 检查点之后不复查信号 | `DoesNotDispatchWhenCancellationLands…` |
+| T9 | 取消码换成"已派发后取消"那个 | 同上 |
+| T10 | `exec.agent` 不是主体时静默放行 | `TreatsANonSubjectAgentAsAProgrammingError` |
+| T11 | 步骤边界不等检查点 | `CheckpointsDuringPreStepProcessing` |
+| T12 | 步骤边界不摊平内层 | 同上 |
+| T13 | 工具边界不等检查点（删掉那句 `FlushAsync`） | `AwaitsTheCheckpointBeforeATopLevelToolBody`（**另 3 条跟着红**，见下） |
+| T14 | 工具检查点拒绝被吞（`try` / `catch`） | `TurnsARejectedCheckpointIntoAnErrorResult…`（**另 1 条跟着红**） |
+| T15 | 声明里少一个服务依赖（`tools` 那格删掉） | `KeepsTheLoaderSafeDeclarationShape` |
+
+**一条判据、一处落点。** 去重之后 **15 条变异打到 13 条判据**，14 − 13 = 1 条没有变异。
+
+**两处落点不唯一，都是真事实、不是脚本噪声**：
+
+- **T13 红了 4 条**：删掉工具边界那句落盘，等于拆掉了那 4 条的共同前置——取消（判据 7）、
+  非主体（判据 14）、拒绝成结论（判据 8）的夹具都用「落盘进行中」这个窗口造时机。它们的红是
+  **同一个因**，所以 `expected-hit` 只写最小集 `K_TOOL`，另 3 条如实记在这里。
+- **T14 红了 2 条**：`try` 包住的正是 `FlushAsync(SessionOf(execution.Agent!))` 这一整句，
+  于是「会话主体下转型失败」抛出的 `InvalidOperationException` 也被同一个 `catch` 吞掉 ⇒
+  判据 14（非主体就抛）跟着红。要只打判据 8，得把 `SessionOf(...)` 提到 `try` 外面——那已经
+  不是"拒绝被吞"这一个变量了，**一次只改一个变量**这条更硬，所以保留现状并记明。
+
+**一处无变异可打**：判据 11（监听器随 fiber 卸载）要红的错法是"注册到活得比 fiber 久的静态
+服务上"，而 `Context.On` **只**提供 fiber 作用域这一条路（`global:` 管的是上下文过滤，不是
+生命周期）⇒ 如实记账，不计覆盖。
+
+⚠️ **这张表原本只有 12 行**，而 `03-acceptance.md` 的收尾格当时写着「14 条判据里 **13 条可打红**」
+——**那句话在写下的那一刻不成立**：12 条变异只打到 **10 条**判据（判据 6、8、12 三次没有变异，
+再加上已论证的判据 11）。它是收尾复查时逐条对数发现的，处置是**补变异**（T13/T14/T15）而不是
+把结论改小：三条都打得动，说明缺的是脚本不是判据。补完之后 13 条才真的成立。
+
+### 四、第一轮的两处 GREEN——两条都不是失败，都是信息
+
+1. **"把 `next()` 提到 `await flush` 之前"是哑变异，而且上游也会绿。** `next()` 只是取回一个生成器
+   对象，函数体要到第一次 `MoveNextAsync` 才跑 ⇒ **"构造"这个时刻在 JS 和 C# 里都不可观测**。
+   上游注释那句 *delay construction of the downstream model stream* 实际约束的是**拉取**。
+   改成"先 `await foreach` 收进缓冲、再检查点"之后 T3 才红。
+   **教训：读上游的注释要先问"这句话在它的语言里可观测吗"。**
+2. **"检查点之后不复查信号"被另一道闸门兜底。** 注册表在 `DispatchBodyAsync` 开头就有
+   `signal.IsAborted ⇒ AbortedBeforeDispatch`，删掉策略那一句，**结论与事件顺序都不变**。
+   处置不是删判据、也不是删代码（代码与上游 1:1），而是给判据补一条能分出两者的断言：
+   **内层包装器一次都没被叫**——策略自己拦住时它不运行，注册表兜底时它已经运行过。
+   §204 的 M7 是同一个家族（取消的结算写了两遍），这是它的第二次显形。
+
+### 五、那 2 条 e2e 为什么收不了
+
+上游另有 `tests/crash-recovery.e2e.ts`（120 行 ＋ 60 行子进程脚本）：起一个子进程挂上**整个
+agent loop**（`ctx.agents.create` ＋ `followup`），在 failpoint 上 `SIGKILL` 掉它，然后读回
+持久日志判"请求前缀完整"与"工具结果被修成 `unknown`"。**收不了的理由有两层**：① 它需要
+`agent-loop` 本体，而那一片还没做（B3 剩余）；② 上游自己在 Windows 上就是
+`describe.skipIf(process.platform === 'win32')`。所以这一片**不假装**有这两条判据：
+它们记在这里，等 agent loop 落地之后再连着 `SIGKILL` 的编排一起做。
+
+### 六、一处新差异（`C312`），其余归已有条目
+
+差异账 **345 → 346 条（`C 312`）**。新号只有一处：`exec.agent` 是不透明 `object?`，这个插件是
+把那个载荷还原成语义对象的**第二个**消费者，而且处置与 `C309` **相反**（那里降级成
+`Unavailable`，这里抛）——因为静默跳过等于丢掉一次耐久检查点，症状只在硬杀重放时可见。
+ESM 的默认导出／`unwrapExports` → `C050`；插件入口形态 → `C036`；`object?` 这条反向边本身 → `C309`。
+
+### 七、收尾量出来的一处流程缺口：新测试工程没进 `Dsh.slnx`
+
+这一片的 `Dsh.slnx` 只加了 `src/Dsh.Session.CheckpointPolicy`，**忘了加
+`test/Dsh.Session.CheckpointPolicy.Tests`**。它没被发现的原因是**报数不走 slnx**：判据是逐工程
+直接跑 exe（`bin/` 里那份单独构建过、跑得出 14 / 0），于是"整份 `dotnet build Dsh.slnx` 0 警告
+0 错误"这句话虽然是真的，却**没有编译到那个新工程**。用两条命令才量出来：
+
+```
+grep -c '<Project' Dsh.slnx                 → 86，而 src 40 ＋ test 47 = 87
+for d in test/*/; do grep -q "test/$(basename $d)/" Dsh.slnx || echo 漏; done
+```
+
+补上之后 87 = 40 ＋ 47。**纪律**：新增工程要改**三处**——slnx 条目、`Architecture.Tests` 的
+`ProjectReference`（`src` 工程才需要）、以及这一片的构建/报数口径；前两处任一漏掉时
+**测试照样能绿**，这就是它比"判据不红"更难发现的地方。
+
+### 八、留给下一片的
+
+- **`ptc.ts`（792 行）**：PTC 传输与 SDK 投影，要 `ctx.ptcRuntime` 与折叠两段提示词。
+- **`agent-loop` 本体 1,731 行 / `agent` 剩 510 行 / `agent-default-model` 97 行**——以及本条
+  挂账的那 2 条 e2e 要等它。
+- **B3.5 MAF 外壳 / B4 收尾（credentials、settings、CLI 输出面）/ B5 协议服务。**

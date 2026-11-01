@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    语义耐久检查点的行为测试。上游对应 `packages/session/session-checkpoint-policy`：
+    `src/index.ts` 83 行，spec 260 行 / **11 个 `it`**（request boundary 4、
+    tool and step boundaries 5、lifecycle 2），另有 `tests/crash-recovery.e2e.ts` 的 2 条。
+
+    **为什么单独开一个工程。** 它判的东西横跨四条边界（`llm/stream`、`tools/execute`、
+    `agent/pre-step`、`session/flush`），塞进任何一个被它保护的工程都会让那个工程
+    为了测"别人在它前面插了一刀"而反向依赖这个插件。
+
+    **那 2 条 e2e 不在这里。** 上游的 `crash-recovery.e2e.ts` 起一个子进程跑**整个 agent loop**
+    （`ctx.agents.create` + `followup`）再 `SIGKILL` 掉它；本仓的 agent loop 本体尚未移植，
+    而且上游自己在这个平台上也是 `describe.skipIf(process.platform === 'win32')`。
+    挂账写在 `05-roadmap.md` §206，不在这里假装有一条判据。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.CheckpointPolicy.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Llm\Dsh.Llm.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.CheckpointPolicy\Dsh.Session.CheckpointPolicy.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Tools\Dsh.Tools.csproj" />
+    <ProjectReference Include="..\Dsh.TestSupport\Dsh.TestSupport.csproj" />
+  </ItemGroup>
+
+</Project>
