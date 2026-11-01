@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    审批接缝的行为测试。上游对应 `packages/interaction/user-approval`（`src` 13,582 ＋ 3,435 字节，
+    spec 520 行 / **32 个 `it`**：`describe('ApprovalService.request')` 20 条 ＋
+    `describe('approval policy (the approval/policy fold)')` 12 条，没有 `skipIf`、没有 `it.each`）。
+
+    为什么单独开一个工程：这个服务是**装配层的第三个真实使用者**（前两个是 `util/timeout` 与
+    `sandbox/sandbox-policy`），而它比前两个多出两件事——一对必须被回合包住的审计事件，
+    以及一条"闸门必须在派发之前、不能做成监听器"的排序承诺。把这两件事塞进任何一个已有测试工程
+    都只能是借住。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Approval.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Approval\Dsh.Approval.csproj" />
+  </ItemGroup>
+
+</Project>

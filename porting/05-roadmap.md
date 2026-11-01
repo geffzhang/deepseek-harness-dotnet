@@ -20216,5 +20216,188 @@ else
 
 ### 还差什么
 
-判据 **32 条**（上游两个 `describe` 的 21 ＋ 11，全部 1:1）、变异 **15 条起**、三本账的报数。
+判据 **32 条**（上游两个 `describe` 的 ~~21 ＋ 11~~ **20 ＋ 12**，全部 1:1——分项数 §202 已更正，总数 32 不变）、变异 **15 条起**、三本账的报数。
 按 §200 的风险清单，两条必须打：`callId`/`reason` 缺席不进载荷；`never` 闸门在派发之前（服务前/服务后各 prepend 一个应答者）。
+
+## §202 B3.8c 第二步：`user-approval` 的判据 39 条、线格式 18 条、变异 20 条（片收）
+
+§201 落的代码这一节补齐牙齿。结论先说：**32 条上游判据全部 1:1 落地、7 条自有、18 条线格式、
+20 条变异 20 红 / 0 绿 / 0 编译失败 / 0 挂住**，`Dsh.Approval.Tests` **39 / 0**、
+`Dsh.Session.Json.Tests` 171 → **189**。片收。
+
+### 一、先纠一个记了三节的分项数
+
+§200 与 §201 一路把上游两个 `describe` 记成 **21 ＋ 11**。真值是 **20 ＋ 12**（总数 32 没错）。
+
+```bash
+# 错的口径：总数对，分项错
+grep -cE "^\s*it(\.skipIf|\.each|)?\(" tests/approval.spec.ts        # 32
+# 对的口径：按 describe 分组各自数
+awk '/^describe\(/{name=$0} /^\s*it(\.skipIf|\.each|)?\(/{count[name]++} END{for(n in count) print count[n], n}' tests/approval.spec.ts
+#   12 describe('approval policy (the approval/policy fold)')
+#   20 describe('ApprovalService.request')
+```
+
+**教训：总数对不代表分项对。** 21 ＋ 11 与 20 ＋ 12 都是 32，任何"合计等于 32"的自检都抓不出来；
+只有按 `describe` 分组重数一次才露。以后凡是要在文档里写分项（判据归哪个 `describe`、哪一片吃了几个 `it`），
+**必须按分组数，不能拿总数减去记下来的另一项**。
+
+落成：
+
+| 文件 | 行数 | 判据 | 构成 |
+|---|---:|---:|---|
+| `test/Dsh.Approval.Tests/ApprovalRequestTests.cs` | 695 | **23** | 上游 `describe('ApprovalService.request')` **20 条 1:1** ＋ 3 条自有 |
+| `test/Dsh.Approval.Tests/ApprovalPolicyTests.cs` | 430 | **16** | 上游 `describe('approval policy …')` **12 条 1:1** ＋ 4 条自有 |
+| `test/Dsh.Approval.Tests/Harness.cs` | 300 | — | 假代理 ＋ 装配 ＋ 审计读取 |
+| `test/Dsh.Approval.Tests/GlobalUsings.cs` | 1 | — | `global using Xunit;` |
+| `test/Dsh.Session.Json.Tests/ApprovalEventJsonTests.cs` | 221 | **18** | 11 个方法（两张 `[Theory]`） |
+
+### 二、7 条自有判据各自钉住哪个实现分支
+
+上游没有它们，不是因为上游漏了，而是**那个差别在 JS 里构造不出来**。逐条写清楚是哪一行：
+
+| 判据 | 钉的实现分支 | 上游为什么没有 |
+|---|---|---|
+| `Request_AcceptsASynchronousOutcomeFromAnAnswerer` | `SettleAsync` 的 `case ApprovalOutcome direct:` | JS 的 `waterfall` 返回值可以是**裸值**，不需要那一支 |
+| `Request_AcceptsAnOutcomeBoxedInsideATaskOfObject` | `Task<object?>` 的解箱那一句 | 上游 `await` 自动穿透 Promise，`Promise<Promise<T>>` 摊平成一层 |
+| `Request_NormalizesACastEnumerationOutsideTheVocabulary` | `Normalize` 的 `ApprovalOutcomes.All.Contains(outcome)` | **`(ApprovalOutcome)7` 是"类型正确、词表之外"的合法 C# 值**，JS 里连"类型正确"这半都不存在 |
+| `SetPolicy_StatesBothDirectionsInTheSwitchNotice` | 通知正文按方向取 `never→ask` / `ask→never` 两条 | 上游只判了一个方向 |
+| `SetPolicy_WritesNoPolicyEventWhenTheValueIsUnchanged` | `SetPolicy` 开头"值没变就返回" | 上游没判幂等 |
+| `Context_ContributesEvenWhenThePromptServiceArrivesAfterTheService` | `C294` 的**反方向**（提示词服务后挂 ⇒ 延迟注入那条 fiber 也得贡献） | 上游 cordis 的 `inject` 连后代一起等，不存在这个窗口 |
+| `Request_AnAlreadyAbortedSignalOutranksTheNeverPolicy` | 两个提前返回的**先后**（`signal.IsAborted` 在 `never` 之前） | 上游没有"策略 ＋ 信号"同时到场那条 |
+
+前三条是同一件事的三个面：**JS 的值只有一个"是什么"，C# 的值有三个"装在什么里"**（裸值 / `Task` / 装箱）。
+第三条尤其值得记——它比上游多出一种越界方式，而多出来的那种恰恰是**唯一不需要撒谎就能构造出来的**。
+
+### 三、线格式那 18 条为什么住在 `Dsh.Session.Json.Tests`
+
+上游那条判据（`describe('ApprovalService.request')` 的第 4 个 `it`："可选键缺席时不进载荷"）
+判的是**写出去的字节**。本仓如果只在强类型事件上判，`callId` / `reason` 的缺席**永远读不到**——
+`ApprovalAskedEvent(null, null)` 和"键在、值是 null"在 C# 里是同一个对象。
+
+于是三条变异各自落在不同层，缺一层就有一条打不出来：
+
+- **M3**（`ApprovalService` 构造事件时不传 `CallId`/`Reason`）⇒ 值丢了，`R_FAIL_CLOSED` / `R_BORROW` 红；
+- **W1**（`SessionEventJson` 无条件写两个键）⇒ 值没丢，键多了，只有 `Encode_AskedWritesIdAndToolNameAndOmitsTheAbsentOptionals` 红；
+- **W2**（把 `reason` 写在 `callId` 前面）⇒ 键集合一模一样，只有 **顺序** 变了 ⇒ 只有 `Encode_AskedWritesTheOptionalsInTheUpstreamOrder` 红。
+
+W2 那一条是本片唯一"判据判的是字节顺序"的地方：上游的字段顺序就是契约（`C295` 的转义之外，
+位置也是），而它在 C# 里没有任何类型层面的表达。
+
+**18 次执行 = 11 个方法**，其中两张 `[Theory]`：结局四值、策略两值。
+
+### 四、夹具：`Session` 是封闭类型，假会话造不出来
+
+上游 spec 的 `fakeAgent` 自己拼一个 `{ seq, eventAt, append }` 字面量，连 `Session` 都不需要。
+本仓 `Session` 是封闭类型 ⇒ 夹具只能给**真会话**。两处因此改了路子：
+
+1. **"观察者抛错"与"append 失败"必须走 `SessionStore.Create`。** 只有经存储出来的会话才挂发布钩子；
+   裸 `Session.Create` 的 `Append` 不会调监听器 ⇒ 那两条判据在裸会话上是**哑的**（绿而没牙齿）。
+   为此 `Harness.StoreMountedAsync()` 与 `TestAgent(rawId, session, seed)` 第二个构造才存在。
+2. **"append 在提交点之前失败"只能用重入守卫造。** 上游用磁盘写失败；本仓审批载荷没有可失败的校验。
+   做法是在 `session/event` 分发里再 `RequestAsync` 一次 ⇒ `Session` 在日志增长之前抛 `cannot reenter`。
+   判据同时判两件事：**抛了**，且**日志里没有半边**（`Assert.Empty(Harness.Audit(session, 1))`）。
+   后一半才是牙齿——只判"抛了"的话，一个"先写 asked 再抛"的实现在同一条断言下是绿的。
+
+`C299` 记的就是这一条：**失败面是造出来的，不是遇上的**。造出来的失败面要额外证明"它落在提交点之前"，
+否则整条判据只是在判"我造的那个失败"。
+
+### 五、20 条变异的判决表
+
+两个源目录（`src/Dsh.Approval` ＋ `src/Dsh.Session.Json`）、两个 suite
+（`approval` 39 条 / `wire` 189 条）。先基线绿，再拍 pristine，改完 `--no-incremental` 重建，跑重建出来的那个 exe，
+输出重定向到文件。
+
+| 变异 | expected-hit | 判决 |
+|---|---|---|
+| M1 `RequestAsync` 删掉"必须在打开的回合里" | `R_THROW_IDLE` `R_THROW_CLOSED` | RED |
+| M2 `HasOpenTurn` 忘掉 `turn/end` 分支 | `R_THROW_CLOSED` | RED |
+| M3 asked 事件不带 `callId`/`reason` | `R_FAIL_CLOSED` `R_BORROW` | RED |
+| M4 decided 事件用新 id（配对断掉） | 4 条 | RED |
+| M5 `never` 闸门挪到派发之后 | `P_NEVER` `P_PREPEND` | RED |
+| M6 已中止信号的提前返回删掉 | `R_ABORTED` `P_ABORTED_NEVER` | RED |
+| M7 信号赢了之后结算成 `rejected` | `R_MID_ABORT` `R_LATE_REJECT` | RED |
+| M8 `SettleAsync` 的"同步结局"分支删掉 | `R_SYNC_OUTCOME` | RED |
+| M9 `Task<object?>` 一律当"没有决定" | `R_BOXED_OUTCOME` | RED（第一遍 TIMEOUT，单跑复现） |
+| M10 `Normalize` 恒等 | `R_CAST_ENUM` | RED（同上） |
+| M11 派发处的同步抛不接 | `P_SYNC_THROW` | RED |
+| M12 作用域载体的键用 `agent.Id` | `R_BORROW` `R_SCOPES` `R_KEYED` | RED |
+| M13 派发不过作用域过滤器 | `R_SCOPES` `R_KEYED` | RED |
+| M14 `SetPolicy` 去掉"值没变就返回" | `P_NOTICE` `P_IDEMPOTENT` | RED |
+| M15 `OverrideOf` 改成第一条赢 | `P_FOLD` `P_OVERRIDE` | RED |
+| M16 上下文恒渲染 `ask` 正文 | `P_COMPLETE` `P_LATEST` | RED |
+| M17 无装配主体时渲染 `ask` 正文 | `P_COMPLETE` | RED |
+| W1 编 asked 时无条件写两个可选键 | `W_ABSENT` | RED |
+| W2 编 asked 时先写 `reason` 再写 `callId` | `W_ORDER` | RED |
+| W3 读 decided 时越界结局落回 `unavailable` | `W_DECODE_OUTCOME` | RED |
+
+**两处"判据写错、实现没错"：**
+
+1. **M7 的 `expected-hit` 第一版是猜的（4 条），实测只命中 2 条。** 已中止的信号在 `DecideAsync` 开头就返回了，
+   根本走不到竞速那一行 ⇒ 那两条靠 M6 打。处置是**把 expected 改成实测的 2 条并写明理由**，
+   不是删掉那两条预期、也不是为了"命中数好看"放过。`expected-hit` 是猜测、`failed` 是事实，不等就要当场解释。
+2. **M9 / M10 第一遍报 TIMEOUT。** 单跑各自 RED、有汇总行、`expected-hit` 非空 ⇒ 不是判据的问题，
+   是 `subprocess.run(timeout=)` 只结束 python 这一侧看到的句柄，**孤儿 `testhost.exe` 占着文件**
+   让**下一条**变异也拿不到汇总行。脚本 TIMEOUT 分支补 `taskkill /F /IM testhost.exe` 收尸。
+   这正是"挂住会传染"的老账（§195 M12 那一族），这一片第一次把它写进脚本而不是靠人肉善后。
+
+**两条故意不写的**（写进脚本头，免得下次有人以为是漏了）：
+
+- **取消竞速里 `TrySetResult` 换成 `SetResult`。** `settled.Task` 在 abort 时已经完成，`SetResult` 抛在
+  `ContinueWith` 的续体里并被丢弃 ⇒ **一条判据都不会红**。"晚到的答案被丢弃"在这个承载物上由构造保证，
+  可观察的那一半改成 M7（结算成什么）与 M6（要不要先看信号）。
+- **`MessageJson` 删掉 `user-approval` 那一支。** 它会落进 `_` 默认臂并**抛**，那条判据必然红——
+  这不是"判据有牙齿"的证据，是"根本没编出来"。写进表只会记一条噪音。
+
+### 六、登号 C296–C301
+
+| 编号 | 事由 | 判据落点 |
+|---|---|---|
+| `C296` | 上游的 `ApprovalRequestEvent` 与 `ApprovalRequest` 合成一个：本仓没有跨进程审批面 | `ApprovalRequestTests.cs` |
+| `C297` | 越界策略抛 `ArgumentOutOfRangeException` 而不是 `TypeError`，但那句话仍要判据钉住 | `ApprovalPolicyTests.cs` |
+| `C298` | `IAgent.Inject` 今天没有真实现者：那半契约只有假代理能记录 | `ApprovalPolicyTests.cs` |
+| `C299` | "append 在提交点之前失败"只能用重入守卫构造 | `ApprovalRequestTests.cs` |
+| `C300` | 监听器读不到分发载体：作用域键的判据改判**后果** | `ApprovalRequestTests.cs` |
+| `C301` | "unhandled rejection"在 .NET 没有对等物 | `ApprovalRequestTests.cs` |
+
+`C300` 值得单独说一句：上游 `carrierKeyOf(this) === agent` 判的是**分发载体本身**，本仓的 `EventCallback`
+只收参数数组、读不到载体 ⇒ 改成判键的**后果**：自己收得到、祖先收得到、**同一个 id 的另一个代理收不到**。
+最后一格才是牙齿（M12 把键换成 `agent.Id` 时正是它红）。
+
+`C301` 同理：一条没人 `await` 的失败任务只在 GC 时触发 `TaskScheduler.UnobservedTaskException`，
+既不崩也观测不到 ⇒ 该判据只判可观测的一半（结局仍 `cancelled`、审计仍一对）。
+
+### 七、报数（第 73 次）
+
+`dotnet build Dsh.slnx` **0 警告 0 错误（1 分 36 秒）**。
+
+逐工程直接跑 exe、`cwd` 钉仓库根、输出重定向到文件、超时按镜像名 `taskkill`：
+
+- **38 格一次拿到汇总行**：`Total 5,252 / Failed 0 / Skipped 5`；
+- 三个撞上限的按降级链补回：`Dsh.Llm.Tests` 类级 **6 类一次过**（20＋17＋18＋3＋17＋21 = **96**）、
+  `Dsh.Scope.Tests` 类级 2 类（11＋11 = **22**）、`Dsh.Boot.Host.Tests` 类级 4＋9＋4＋4 再降
+  `BootTreeTests` 逐方法 = **31**；
+- 两个夹具 exe（`LeaseHolder` / `ProfileInitRacer`）照旧 `NO-SUMMARY(exit=2)`。
+
+`5,247 ＋ 96 ＋ 22 ＋ 31 = 5,396`；**41 个测试工程 / 5,396 通过 / 5 跳过 / 0 失败（5,401）**。
+与第 72 次对撞：**只动两格** —— `Dsh.Approval.Tests` **39 / 0**（新工程）、`Dsh.Session.Json.Tests`
+171 → **189**，其余 39 格逐位一致（`AppBoot` **399 / 2**、`HomePaths` **25 / 1**、`AtomicWrite` **32 / 2**、
+`AgentLoop` **179 / 0**、`Tools` **178 / 0**、`SystemPrompt` **103 / 0**、`Architecture` **32 / 0**、
+`Cordis` **55 / 0**、`Loader` **78 / 0**、`Sandbox.Policy` **20 / 0**）。
+
+⚠️ **这一轮的新事实：有汇总行、数字也可以是错的。** `Dsh.Boot.Host.Tests` 整份跑**当场**给了
+`Total: 20, Failed: 0, Skipped: 0`（基线 31），exit=0、没有 TIMEOUT、没有残缺的痕迹——
+**唯一能判它的是"这一格的数不等于基线"**。这是这一族第五种形态：整份挂住 → 逐类挂住 → 逐方法挂住 →
+重试第二遍就好 → **给了一个小一号的数**。四连不够，判据只有一条：**每格等于基线**。
+
+⚠️ **降级链的脚本自己错过一次**：第一版按"四个空格开头"过滤 `-list classes` 的输出，
+而 xunit v3 的 `-list` **没有缩进、行尾带 `\r`** ⇒ 拿到 0 个类、整条降级链空转（打印"降到类级：0 个类"
+然后相加得 0）。**`-list` 能跑通说明发现阶段是好的**，但"能跑通"与"解析出东西"是两件事——
+循环里要断言单位数 > 0。
+
+### 还差什么
+
+B3.8c 收。B3 的脊柱上只剩三块整的：`tools/index.ts`（`ToolRuntime` 1,185 行，要真 `Context`、会话日志与审批面）、
+`ptc.ts`（792 行，无计划）、`agent-loop` 的 `create` 族（只差 `ReactLoopAgent`）。
+**`approval` 这一片两端都齐了**（请求侧 `RequestAsync`、决策侧 `DecideAsync`、策略侧 `SetPolicy` ＋ 上下文贡献），
+缺的是"**谁在生产请求**"——那件事长在 `ToolRuntime` 上，等它那一片接。

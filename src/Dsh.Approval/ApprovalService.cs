@@ -117,6 +117,8 @@ public sealed class ApprovalService
     /// <b>先拒再写，而且拒的那一侧抛的是上游那句原话。</b> 越界的值只可能从强转进来
     /// （C# 的枚举没有封闭性），所以这个守卫是活的；而它的文案把词表又写了一遍
     /// （<c>"ask" or "never"</c>），于是那句话只能由判据钉住（`C244` 的形状）。
+    /// 异常类型本身是另一处载体差：上游抛 <c>TypeError</c>，本仓抛
+    /// <see cref="ArgumentOutOfRangeException"/>（`C297`）。
     /// </remarks>
     public static void SetApprovalPolicy(Session session, ApprovalPolicy policy)
     {
@@ -142,7 +144,7 @@ public sealed class ApprovalService
     /// 上游的 <c>inject</c> 就是 <c>send(msg, 'next-step', /* wake */ false)</c>——正在跑的驱动器
     /// 在最近的步边界取走它，空闲的驱动器**不会**被它吵醒（那是 <c>steer</c> 与 <c>followup</c> 的差别）。
     /// 本仓 <see cref="IAgent.Inject"/> 的契约同文，但**它今天还没有真实现者**（`ReactLoopAgent` 未落）
-    /// ⇒ "进了 next-step 那一队且不唤醒"这半只有假的代理能记录，真实现的判据随那一片补。
+    /// ⇒ "进了 next-step 那一队且不唤醒"这半只有假的代理能记录，真实现的判据随那一片补（`C298`）。
     /// </para>
     /// </remarks>
     public void SetPolicy(IAgent agent, ApprovalPolicy policy)
@@ -178,6 +180,7 @@ public sealed class ApprovalService
     /// <b>提交点之前的失败要抛，提交点之后的观察者失败要吞。</b> 前者是"这条审计没记上"，
     /// 返回一个没被记下的决定会破坏这一对；后者由 <see cref="Session.Append"/> 自己隔离
     /// （观察者抛错不影响日志增长），于是这里的 <c>Append</c> 调用不需要额外保护。
+    /// 上游用"磁盘写失败"造前者的判据；本仓造不出那种失败面，改由重入守卫造（`C299`）。
     /// </para>
     /// </remarks>
     public async Task<ApprovalOutcome> RequestAsync(ApprovalRequest request)
@@ -281,6 +284,8 @@ public sealed class ApprovalService
         // 答案与信号竞速：先到的那一个赢。信号赢了之后这次结算就是一次"已结算的 no-op"，
         // 晚到的答案按构造被丢弃；`answer` 本身永不抛（它内部已经全部容纳），
         // 这里的 `t.Exception` 仍然读一次，免得将来有人改坏了内部容纳却没人看见。
+        // ⚠️ 上游还有一条判据要求"晚到的拒绝不许漏成 unhandled rejection"——.NET 没有那个
+        // 致命后果（未观测异常只是诊断），所以判据只判可观测的那一半（`C301`）。
         _ = answer.ContinueWith(
             completed =>
             {
@@ -309,7 +314,9 @@ public sealed class ApprovalService
     /// <b>派发用 <see cref="ScopedCarrier"/> 把"这是哪个代理的提问"挂在分发上下文上。</b>
     /// 上游写的是 <c>scopeTarget(req.agent, req.agent)</c>：未打标的监听器全局收得到，
     /// 打了标的只在"它就是派发键或其祖先"时收得到。本仓的载体是 <see cref="ScopedCarrier"/>
-    /// （`C249`），过滤器必须**显式**挂到分发上下文上。
+    /// （`C249`），过滤器必须**显式**挂到分发上下文上。代价是监听器里读不到这个键
+    /// （上游有 <c>carrierKeyOf(this)</c>，本仓的 <see cref="EventCallback"/> 只收参数数组），
+    /// 于是"键是哪个对象"只能由它的后果判（`C300`）。
     /// </para>
     /// <para>
     /// <b>同步抛与异步抛走同一条容纳路径。</b> 上游为此特意把调用放进

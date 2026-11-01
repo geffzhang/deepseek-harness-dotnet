@@ -176,8 +176,9 @@ internal static class MessageJson
         ModelSelectionMessageSource selection => SessionJson.Object(
             [("kind", new SessionJsonString(selection.Kind)), .. FormEntries(selection.Form)]),
 
-        // 同 reason（`C29x`）：审批策略切换那句通知的来源。没有这一支，
-        // 那句通知写不进日志——`Session.append` 在编码时抛，而它只在那句真落盘时才走到。
+        // 同 reason：审批策略切换那句通知的来源（`user-approval`，核心自己产出的 kind）。
+        // 没有这一支，那句通知写不进日志——`Session.append` 在编码时抛，而它只在那句真落盘时才走到。
+        // 判据：`test/Dsh.Session.Json.Tests/ApprovalEventJsonTests.cs`。
         UserApprovalMessageSource approval => SessionJson.Object(
             [("kind", new SessionJsonString(approval.Kind)), .. FormEntries(approval.Form)]),
 
