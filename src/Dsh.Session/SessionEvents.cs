@@ -55,6 +55,15 @@ public static class SessionEventTypes
     /// <summary>会话的沙箱模式被切换过（只进日志，不进模型可见表面）。</summary>
     public const string SandboxMode = "sandbox/mode";
 
+    /// <summary>一次审批提问被记下来（只进日志，不进模型可见表面；与它后面的 <see cref="ApprovalDecided"/> 配成一对）。</summary>
+    public const string ApprovalAsked = "approval/asked";
+
+    /// <summary>一次审批提问的结局（与 <see cref="ApprovalAsked"/> 同一个 id）。</summary>
+    public const string ApprovalDecided = "approval/decided";
+
+    /// <summary>会话的审批策略被切换过（只进日志，不进模型可见表面）。</summary>
+    public const string ApprovalPolicy = "approval/policy";
+
     /// <summary>一次对代理待处理输入列表的规范化改动。</summary>
     /// <remarks>
     /// <b>它不在上游本包的事件表里，而在 <c>dsh-agent</c> 的模块增强里</b>（`C236`）：
@@ -419,6 +428,70 @@ public sealed record SandboxModeEvent(SandboxMode Mode, bool IsDelegation = fals
 {
     /// <inheritdoc />
     public override string Type => SessionEventTypes.SandboxMode;
+}
+
+/// <summary>一次审批提问：把问题本身记进日志，供它与随后的 <see cref="ApprovalDecidedEvent"/> 配成一对。</summary>
+/// <param name="Id">服务发的配对标识（一次提问一个）。</param>
+/// <param name="ToolName">提问针对的工具。</param>
+/// <param name="CallId">提问方手上有这个工具调用时，那个调用的 id。</param>
+/// <param name="Reason">提问方给的人读原因（例如某条 hook 判"要问"的理由）。</param>
+/// <remarks>
+/// <para>
+/// <b>只进日志，不进模型可见表面</b>（与 <c>hook/*</c> 同一类）：它不带表面操作，
+/// 也不出现在对话记录里。它和对面的 <c>approval/decided</c> 是**审计**，不是"模型知道了什么"。
+/// </para>
+/// <para>
+/// <b><see cref="CallId"/> 与 <see cref="Reason"/> 的"缺席"不是 <see langword="null"/>。</b>
+/// 上游用条件展开写这两个键（<c>...req.callId !== undefined ? { callId } : {}</c>），于是
+/// "提问方没有工具调用"在日志里是**这个键不存在**，而不是 <c>"callId": null</c>。
+/// 两者的区别不在读出来的这一侧（本仓两个都读成 <see langword="null"/>），而在
+/// **写出去的那份字节**：重放一段 <c>null</c> 的日志会让"当时有没有 callId"这个问题
+/// 永远只有一个答案。这条只能由判据钉在落盘产物上。
+/// </para>
+/// </remarks>
+public sealed record ApprovalAskedEvent(
+    ApprovalRequestId Id,
+    string ToolName,
+    ToolCallId? CallId = null,
+    string? Reason = null) : SessionEvent
+{
+    /// <inheritdoc />
+    public override string Type => SessionEventTypes.ApprovalAsked;
+}
+
+/// <summary>上一次提问的结局（与它同一个 <see cref="Id"/>）。</summary>
+/// <param name="Id">配对标识。</param>
+/// <param name="Outcome">封闭的结局词表。</param>
+/// <remarks>
+/// <para>
+/// <b>每次提问恰好一条。</b> 决策、取消、以及失败关闭的 <see cref="ApprovalOutcome.Unavailable"/>
+/// 都写在这里——那三种在调用方看来是不同处置，在日志里必须长得一样"有结局"，
+/// 否则重放时无法区分"还没定"与"没人应答"。
+/// </para>
+/// <para>
+/// <b>它缺席就意味着日志里有一对断掉的半边。</b> 本仓不设"补齐"路径：补一条假的 <c>unavailable</c>
+/// 会让审计说"当时没人应答"，而真相是"进程在提问中途死了"——两件事在事后排障时完全不同。
+/// </para>
+/// </remarks>
+public sealed record ApprovalDecidedEvent(ApprovalRequestId Id, ApprovalOutcome Outcome) : SessionEvent
+{
+    /// <inheritdoc />
+    public override string Type => SessionEventTypes.ApprovalDecided;
+}
+
+/// <summary>会话的审批策略被切换过（只进日志，不进模型可见表面）。</summary>
+/// <param name="Policy">切换之后的策略。</param>
+/// <param name="IsDelegation">这条覆盖是不是**派发时种进子会话**的（上游 <c>source?: 'delegation'</c>）。</param>
+/// <remarks>
+/// <b>与 <see cref="SandboxModeEvent"/> 逐条同构</b>（同一族：只进日志、可重放、覆盖值靠重放活过重启、
+/// <see cref="IsDelegation"/> 压成"在不在场"一件事而不是一个可空字符串）。
+/// 差别只有一处值得写下来：**模型是通过运行时上下文快照与切换通知得知策略的**，
+/// 而这两条路都不读日志——所以这条事件改了也不会重写系统提示词的缓存前缀。
+/// </remarks>
+public sealed record ApprovalPolicyEvent(ApprovalPolicy Policy, bool IsDelegation = false) : SessionEvent
+{
+    /// <inheritdoc />
+    public override string Type => SessionEventTypes.ApprovalPolicy;
 }
 
 /// <summary>本仓不认识的事件类型：插件写入或更新版本写下的记录。</summary>

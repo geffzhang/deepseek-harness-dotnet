@@ -261,6 +261,9 @@ internal static class MessageReader
             // 而读侧的 `is ModelSelectionMessageSource` 会静默变成假。
             ModelSelectionMessageSource.KindValue => new ModelSelectionMessageSource { Form = form },
 
+            // 同上：`user-approval` 也是核心自己产出的 kind，字段面就是 `form` + 该 form 要的字段。
+            UserApprovalMessageSource.KindValue => new UserApprovalMessageSource { Form = form },
+
             // **本仓自己会产出的形状**（v4 的 `plugin:<name>`）：剥前缀造子类，不是"外来 kind"。
             _ when kind.StartsWith(PluginMessageSource.KindPrefix, StringComparison.Ordinal) =>
                 new PluginMessageSource(kind[PluginMessageSource.KindPrefix.Length..]) { Form = form },

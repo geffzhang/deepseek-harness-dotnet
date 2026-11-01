@@ -415,6 +415,62 @@ public static class SessionEventReader
                 return new SandboxModeEvent(mode, declaredSource is not null);
             }
 
+            case SessionEventTypes.ApprovalAsked:
+            {
+                var data = RequireData(row, subject);
+                var id = SessionJsonRead.Text(
+                    SessionJsonRead.Required(data, "id", subject), subject + " approval id");
+                var toolName = SessionJsonRead.Text(
+                    SessionJsonRead.Required(data, "toolName", subject), subject + " approval tool name");
+                var callId = SessionJsonRead.Optional(data, "callId") is { } callValue
+                    ? new ToolCallId(SessionJsonRead.Text(callValue, subject + " approval call id"))
+                    : (ToolCallId?)null;
+                var reason = SessionJsonRead.Optional(data, "reason") is { } reasonValue
+                    ? SessionJsonRead.Text(reasonValue, subject + " approval reason")
+                    : null;
+
+                return new ApprovalAskedEvent(new ApprovalRequestId(id), toolName, callId, reason);
+            }
+
+            case SessionEventTypes.ApprovalDecided:
+            {
+                var data = RequireData(row, subject);
+                var id = SessionJsonRead.Text(
+                    SessionJsonRead.Required(data, "id", subject), subject + " approval id");
+                var declaredOutcome = SessionJsonRead.Text(
+                    SessionJsonRead.Required(data, "outcome", subject), subject + " approval outcome");
+                if (!ApprovalOutcomes.TryParse(declaredOutcome, out var outcome))
+                {
+                    throw new SessionFormatException(
+                        $"{subject} approval outcome \"{declaredOutcome}\" is not a known outcome");
+                }
+
+                return new ApprovalDecidedEvent(new ApprovalRequestId(id), outcome);
+            }
+
+            case SessionEventTypes.ApprovalPolicy:
+            {
+                var data = RequireData(row, subject);
+                var declaredPolicy = SessionJsonRead.Text(
+                    SessionJsonRead.Required(data, "policy", subject), subject + " approval policy");
+                if (!ApprovalPolicies.TryParse(declaredPolicy, out var policy))
+                {
+                    throw new SessionFormatException(
+                        $"{subject} approval policy \"{declaredPolicy}\" is not a known policy");
+                }
+
+                var declaredSource = SessionJsonRead.Optional(data, "source") is { } sourceValue
+                    ? SessionJsonRead.Text(sourceValue, subject + " approval policy source")
+                    : null;
+                if (declaredSource is not null && declaredSource != ApprovalPolicies.DelegationSource)
+                {
+                    throw new SessionFormatException(
+                        $"{subject} approval policy source \"{declaredSource}\" is not a known source");
+                }
+
+                return new ApprovalPolicyEvent(policy, declaredSource is not null);
+            }
+
             // 本仓唯一一个"事件在 L4、但语义属于 L5"的类型（`C236`）。
             case SessionEventTypes.AgentInboxSpliced:
             {

@@ -35,6 +35,7 @@
     <ProjectReference Include="..\..\src\Dsh.Ai.DeepSeek\Dsh.Ai.DeepSeek.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Ai.Retry\Dsh.Ai.Retry.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Approval\Dsh.Approval.csproj" />
     <ProjectReference Include="..\..\src\Dsh.AtomicWrite\Dsh.AtomicWrite.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Boot.AppBoot\Dsh.Boot.AppBoot.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Boot.Cmdline\Dsh.Boot.Cmdline.csproj" />

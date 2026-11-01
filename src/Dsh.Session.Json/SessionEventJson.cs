@@ -184,6 +184,20 @@ public static class SessionEventJson
 
         AgentInboxSplicedEvent splice => EncodeInboxSplice(splice),
 
+        // 两个可选键按**缺席**写（上游用条件展开，不是写 null）：见记录上的备注。
+        ApprovalAskedEvent asked => EncodeApprovalAsked(asked),
+
+        ApprovalDecidedEvent decided => SessionJson.Object(
+            ("id", new SessionJsonString(decided.Id.Value)),
+            ("outcome", new SessionJsonString(ApprovalOutcomes.ToWire(decided.Outcome)))),
+
+        // 与 sandbox/mode 同构：source 只有一个合法值，按在不在场写。
+        ApprovalPolicyEvent policy => policy.IsDelegation
+            ? SessionJson.Object(
+                ("policy", new SessionJsonString(ApprovalPolicies.ToWire(policy.Policy))),
+                ("source", new SessionJsonString(ApprovalPolicies.DelegationSource)))
+            : SessionJson.Object(("policy", new SessionJsonString(ApprovalPolicies.ToWire(policy.Policy)))),
+
         // 剩下 47 种插件事件走这里。载荷是"本仓没有子类"的原样 JSON（C110），
         // 所以 data 直接透传；它必须是**必填键**（格式层要求 data 存在），
         // 于是 null 写成 JSON 的 null 而不是省略——与 C155 那条"可选字段按缺席写"
@@ -317,6 +331,37 @@ public static class SessionEventJson
         if (result.Meta is { } meta)
         {
             entries.Add(new("meta", ClrJson.ToJson(meta)));
+        }
+
+        return new SessionJsonObject(entries);
+    }
+
+    /// <summary>编 <c>approval/asked</c> 的载荷。</summary>
+    /// <param name="asked">事件。</param>
+    /// <returns>载荷对象。</returns>
+    /// <remarks>
+    /// <b><c>callId</c> 与 <c>reason</c> 各自独立缺席，而且"缺席"不等于写 <c>null</c>。</b>
+    /// 上游对这两个键用的是条件展开（<c>...req.callId !== undefined ? { callId } : {}</c>），
+    /// 于是"提问方当时没有工具调用"在字节上是**这个键不存在**。本仓的读侧两种都收成
+    /// <see langword="null"/>，所以这条差别**只有落盘产物上的判据**能钉住——而它值得钉：
+    /// 一段写满 <c>"callId": null</c> 的日志，事后无法回答"当时到底有没有 callId"。
+    /// </remarks>
+    private static SessionJsonValue EncodeApprovalAsked(ApprovalAskedEvent asked)
+    {
+        List<KeyValuePair<string, SessionJsonValue>> entries =
+        [
+            new("id", new SessionJsonString(asked.Id.Value)),
+            new("toolName", new SessionJsonString(asked.ToolName)),
+        ];
+
+        if (asked.CallId is { } callId)
+        {
+            entries.Add(new("callId", new SessionJsonString(callId.Value)));
+        }
+
+        if (asked.Reason is { } reason)
+        {
+            entries.Add(new("reason", new SessionJsonString(reason)));
         }
 
         return new SessionJsonObject(entries);

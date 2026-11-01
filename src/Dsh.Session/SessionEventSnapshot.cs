@@ -87,6 +87,11 @@ internal static class SessionEventSnapshot
         // 一个枚举加一个布尔：没有可共享的容器。它不是 Ignorable 的插件位，所以不能走
         // `UnknownSessionEvent` 那条"整棵 JSON 树复制"的路。
         typeof(SandboxModeEvent),
+        // 审批那一对审计事件：一个名义 id ＋ 字符串 ＋ 可空的名义 id，没有可共享的容器。
+        typeof(ApprovalAskedEvent),
+        typeof(ApprovalDecidedEvent),
+        // 与 SandboxModeEvent 同构：一个枚举加一个布尔。
+        typeof(ApprovalPolicyEvent),
     }.ToFrozenSet();
 
     /// <summary>复制一条事件，使它与调用方不共享任何可变容器。</summary>

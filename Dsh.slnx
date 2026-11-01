@@ -8,6 +8,7 @@
     <Project Path="src/Dsh.Loader/Dsh.Loader.csproj" />
     <Project Path="src/Dsh.Config/Dsh.Config.csproj" />
     <Project Path="src/Dsh.Ai/Dsh.Ai.csproj" />
+    <Project Path="src/Dsh.Approval/Dsh.Approval.csproj" />
     <Project Path="src/Dsh.Llm/Dsh.Llm.csproj" />
     <Project Path="src/Dsh.Ai.ChatClient/Dsh.Ai.ChatClient.csproj" />
     <Project Path="src/Dsh.Ai.DeepSeek/Dsh.Ai.DeepSeek.csproj" />

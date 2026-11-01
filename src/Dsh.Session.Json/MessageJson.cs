@@ -176,6 +176,11 @@ internal static class MessageJson
         ModelSelectionMessageSource selection => SessionJson.Object(
             [("kind", new SessionJsonString(selection.Kind)), .. FormEntries(selection.Form)]),
 
+        // 同 reason（`C29x`）：审批策略切换那句通知的来源。没有这一支，
+        // 那句通知写不进日志——`Session.append` 在编码时抛，而它只在那句真落盘时才走到。
+        UserApprovalMessageSource approval => SessionJson.Object(
+            [("kind", new SessionJsonString(approval.Kind)), .. FormEntries(approval.Form)]),
+
         // 不透明的来源**原样写回**：解析它自己那段文本，不重新拼字段。
         // 重新拼就意味着"本仓少认识的键会被悄悄丢掉"，而那正是 `OpaqueMessageSource` 要避免的。
         OpaqueMessageSource opaque => SessionJsonText.Parse(opaque.RawJson) is SessionJsonObject preserved

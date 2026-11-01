@@ -20183,3 +20183,38 @@ else
    会被 `prepend: true` 的监听器排到前面）。两条判据（服务前/服务后各 prepend 一个 answerer）要**分别**打。
 
 **报数不变**：这一节没有代码改动，全仓仍是 **5,339 / 5 / 0（5,344）**、40 个测试工程、差异 329 条。
+
+## §201 B3.8c 第一步：`user-approval` 的词表、事件、线格式与服务本体（判据与变异待补）
+
+按 §200 的实现顺序走完第 1–3 步，**判据与变异还没写**，所以这一节不宣布"片完成"，只记落成与两处实测。
+
+### 落成
+
+| 文件 | 行数 | 内容 |
+|---|---:|---|
+| `src/Dsh.Session/ApprovalVocabulary.cs` | 268 | `ApprovalRequestId`（名义 id）、`ApprovalOutcome` 四值 ＋ 落盘拼法、`ApprovalPolicy` 两值 ＋ 落盘拼法（照 `SandboxMode.cs` 的先例落 L4） |
+| `src/Dsh.Session/SessionEvents.cs` | +78 | 三个事件名常量 ＋ `ApprovalAskedEvent` / `ApprovalDecidedEvent` / `ApprovalPolicyEvent` |
+| `src/Dsh.Session/SessionEventSnapshot.cs` | +4 | 三条登记进 `ImmutableSurfaceTypes` |
+| `src/Dsh.Session.Json/SessionEventJson.cs` / `SessionEventReader.cs` | +96 | 编解码各三支（`callId`/`reason` 按**缺席**写；`source` 按在不在场写） |
+| `src/Dsh.Ai/Messages.cs` | +30 | `UserApprovalMessageSource`（`kind = user-approval`）＋ `MessageSources.FormOf` 一支 |
+| `src/Dsh.Session.Json/MessageJson.cs` / `MessageReader.cs` | +8 | 来源的编解码各一支（不登记 ⇒ 策略切换那句通知在落盘那一刻才炸，`C252`） |
+| `src/Dsh.Approval/ApprovalService.cs` | 421 | 插件声明（`Provide("approval")`）、`RequestAsync`、`SetPolicy`、`OverrideOf`、`EffectivePolicy`、静态 `SetApprovalPolicy`、`DecideAsync` 的竞速与容纳、`approval:policy` 上下文贡献 |
+| `src/Dsh.Approval/ApprovalConfig.cs` / `ApprovalRequest.cs` | 96 ＋ 62 | 配置 schema 与请求载荷 |
+
+`dotnet build Dsh.slnx` **0 警告 0 错误**；受影响的四个判据工程全绿（`Architecture` **32**、`Session.Json` **171**、`Session` **312**、`Persistence.Jsonl` **374**）。
+
+### 两处实测（都不是设计，是发现）
+
+1. **`Dsh.Session.Tests` 当场红了一条，而且红得对**：`EveryEventTypeIsEitherDetachedOrExplicitlyDeclaredImmutable`
+   报 `ApprovalAskedEvent, ApprovalDecidedEvent, ApprovalPolicyEvent` **没有快照决定**。这正是那条护栏的用途——
+   新增事件类型不登记，"脱钩静默失效且没有用例会红"。三个类型都是名义 id ＋ 字符串 ＋ 布尔的封闭记录，
+   登记进 `ImmutableSurfaceTypes` 而不是补脱钩分支。
+2. **`IAgent.Inject` 在本仓已经有了**（`AgentContract.cs:178`，契约同上游的"排进下一次前步、不唤醒"）。
+   §200 写的"映射到 `IInbox.Append(NextStep, …)`"因此不必落地——但**它今天没有真实现者**
+   （`ReactLoopAgent` 未落）⇒ "进了 next-step 且不唤醒"这半只有假代理能记录，真实现的判据随那一片补。
+   这条记进 `C297`。
+
+### 还差什么
+
+判据 **32 条**（上游两个 `describe` 的 21 ＋ 11，全部 1:1）、变异 **15 条起**、三本账的报数。
+按 §200 的风险清单，两条必须打：`callId`/`reason` 缺席不进载荷；`never` 闸门在派发之前（服务前/服务后各 prepend 一个应答者）。

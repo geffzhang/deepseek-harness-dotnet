@@ -238,6 +238,32 @@ public sealed record ModelSelectionMessageSource : MessageSource
     public MessageSourceForm? Form { get; init; }
 }
 
+/// <summary>审批策略切换通知的来源（上游 <c>user-approval</c> 那个 <c>MessageSourceMap</c> 条目）。</summary>
+/// <remarks>
+/// <para>
+/// <b>它存在是因为"策略变了"必须让模型看见。</b> 切换策略是一条只进日志的事件
+/// （<c>approval/policy</c>），而模型不读日志——所以服务另外排一条用户角色的通知，
+/// 这条通知的来源就是它。少了这一支，那句通知**写不进日志**：<c>Session.append</c> 会在编码时抛，
+/// 而那条路径只在这句通知真的要落盘时才走到（`C252` 咬过两次的形状）。
+/// </para>
+/// <para>
+/// <b>与 <see cref="ModelSelectionMessageSource"/> 同构</b>：上游这个条目也混进了
+/// <c>ContextFormed</c>，所以读侧接受一个可选的 <c>form</c>。本仓今天没有任何写入方声明它，
+/// 但读侧必须收得下——否则一条上游写下的日志会在这里被读成"格式错误"。
+/// </para>
+/// </remarks>
+public sealed record UserApprovalMessageSource : MessageSource
+{
+    /// <summary>线上的判别字段值。</summary>
+    public const string KindValue = "user-approval";
+
+    /// <inheritdoc />
+    public override string Kind => KindValue;
+
+    /// <summary>声明的内容类别；不声明也合法。</summary>
+    public MessageSourceForm? Form { get; init; }
+}
+
 /// <summary>本仓**不建模**的来源：保留原始 JSON 文本，只读不再解读。</summary>
 /// <param name="SourceKind">线上的判别字段值。</param>
 /// <param name="RawJson">这个来源对象的原始 JSON 文本（含 <c>kind</c> 本身）。</param>
@@ -653,6 +679,7 @@ public static class MessageSources
             PluginMessageSource plugin => plugin.Form,
             RuntimeContextMessageSource runtime => runtime.Form,
             ModelSelectionMessageSource selection => selection.Form,
+            UserApprovalMessageSource approval => approval.Form,
             OpaqueMessageSource opaque => opaque.Form,
             _ => null,
         };
