@@ -19867,3 +19867,91 @@ waterfall 事件与 `ctx.tools.get(name, agent)?.timeoutMs`，两样都长在 `T
 真正解锁它的仍是装配层（`Context` ＋ 会话日志 ＋ 审批面）。另一条不依赖它的路是
 `guard/repeat-tool-reminder`（240 行 / 409 行 spec）——它只读会话事件，不需要工具注册表，
 值得下一片先量一遍它的事件依赖。
+
+## §198 候选实测：B3 剩余没有自立片，闸门的精确形状（只量不动手）
+
+**这一节不落代码。** 因为 §197 收尾时账本留了一条**猜测**——"`guard/repeat-tool-reminder` 只读会话事件、
+不要工具注册表，可能是这条路上第一个真能动的"——而实测证明它**不成立**。三处测量如下。
+
+### 一、`guard/repeat-tool-reminder`（240 行 / 409 行 spec / 20 个 `it`）：不自立，比估计更差
+
+spec 顶部的夹具就是答案：
+
+```ts
+const ctx = new Context()
+await mountAgentLoopTestDependencies(ctx)
+await ctx.plugin(AgentLoop, { agents: [] })
+await ctx.plugin(RepeatToolGuard, config)
+ctx.tools.register(defineContentToolFixture({ name: 'probe', … }))
+```
+
+**20 个 `it` 全部**经这条链路（连"`thresholds` 必须 ≥ 2"那五条也在 `await ctx.plugin(...)` 里抛）。
+它自己还缺两块类型面：
+
+| 缺的东西 | 本仓现状 | 为什么卡死 |
+|---|---|---|
+| `PostToolDecision` | `grep` **0 命中** | `tools/post-execute` 是它的宿主事件；没有 decision 就没有 `kind: 'block'` 可折叠 |
+| `ToolExecution.Agent` | `C286` 已登记为缺口 | `observe()` 第一句是 `if (!exec.agent) return undefined`——**链的键就是 agent**（`WeakMap<Agent, Chain>`）|
+
+⇒ 账本原话"只读会话事件、不要工具注册表"**反了**：它读的正是 `tools/post-execute`（由
+`ToolRuntime.execute` 逐条喂进去，**连被拒的调用也走这条路**——上游注释写明"hammering a denied call
+is exactly the loop worth breaking"），键在 `exec.agent` 上。
+
+### 二、系统性扫描：脊柱上没有剩下自立的片
+
+按上游全部 `packages/*/*/tests/*.spec.ts` 扫（`src` ≤ 450 行 ＋ 判 spec 是否 `mountAgentLoopTestDependencies`
+或导入 `dsh-agent-loop`）：
+
+| 候选 | src | `it` | 启 loop | 结论 |
+|---|---|---|---|---|
+| `util/deque` | 95 | 7 | 否 | **完全自立**，但消费者只有 `packages/api/*`（gateway / session-controller / terminal-controller），**不在脊柱** |
+| `util/code-language` | 233 | 14 | 否 | 按包名 `grep` 全仓 **0 个消费者**（同包内相对导入）⇒ 后补 |
+| `util/workspace-path` | 236 | 7 | 否 | 同上 |
+| `util/crypto` | 41 | 4 | 否 | 同上 |
+| `util/chunked-list` | 58 | 4 | 否 | 依赖 `zod` 的 `chunkedListSchema` ⇒ 要连带 |
+| `session/session-checkpoint-policy` | 83 | 11 | 否 | `new Context()` ＋ `ToolRuntime` ＋ `LlmRuntime` ＋ `SessionStore` ＋ `Loader` |
+| `compaction/command-compact` | 108 | 5 | 否 | `CommandRuntime`（本仓无）|
+| `context/file-reference` | 113 | 1 | 否 | 只有 1 个 `it`，值导入 `FileReferenceService`（本仓无）|
+| `preset/persona` | 75 | 10 | 否 | 要 `preset` 装配面 |
+| `session/working-directory` | 225 | **0** | 是 | **spec 里一个 `it` 都没有**——整份靠 loop 驱动，无从搬判据 |
+
+⇒ **结论：脊柱（B0–B5）上再没有"判据自立"的片了。** 剩下的不是"整块等装配层"，就是
+"不在范围里"（`util/*` 的后补物、`packages/api/*` 的前端侧）。
+
+### 三、闸门的精确形状：`ToolRuntime` 要 `Context` 的哪几样
+
+`src/index.ts`（1,993 行）里 `ctx.*` 的用量：`get`(8) / `systemPrompt`(7) / `waterfall`(4) /
+`ptcRuntime`(3) / `logger`(2) / `emit`(1) / `effect`(1) / `tools`(1) / `events`(1)。
+
+其中 **`ctx.get(name)` 的四个名字就是装配层的清单**，一次列清比逐片猜省事：
+
+| `ctx.get(…)` | 上游来源 | 本仓 | 判据可搬性 |
+|---|---|---|---|
+| `workingDirectory` | `session/working-directory` 225 行 | 无 | **0 个 `it`** ⇒ 无判据可搬，只能自建 |
+| `approval` | `interaction/user-approval` 403 行 / 32 `it` | 无 | `C024` 已写死为本仓**自建件**（不照抄）|
+| `sandboxPolicy` | `sandbox/sandbox-policy` **183 行 / 15 `it`** | 无 | ✅ **不启 loop**，`inject: ['sessionProjections']` |
+| `ptcRuntime` | `ptc-runtime` 334 行 / 4 `it` | 无 | 上游包在 `porting/` **无移植计划** |
+
+另外四样**本仓已有**：`Dsh.Cordis` 的 `Context.Provide` / `Fiber.Inject` / `EventService` /
+`Effect`，`Dsh.SystemPrompt` 的 `PromptRender.RenderPrompt`、`RenderContextSnapshot`，
+`Dsh.Session.Projection` 的 `SessionProjectionRegistry.ServiceName == "sessionProjections"`（已核对）。
+
+### 四、因此下一片：`sandbox/sandbox-policy`（183 行 / 15 个 `it`）
+
+选它的三条理由，按重要性排：
+
+1. **它是四个服务里唯一"上游有判据、且判据不启 loop"的一个**——另三个分别是"没判据"、
+   "本仓自建"、"无计划"。
+2. **它是 `ToolRuntime` 的第一道 `ctx.get`**（`peekApprover`/`sandboxPolicy` 在 `execute` 的闸门里），
+   落它就是往"解锁 `ToolRuntime`"这条路上走一步，而不是绕。
+3. **它是装配层的第一次真实使用**：一个 `Plugin` ＋ `Provide("sandboxPolicy")` ＋
+   `Inject("sessionProjections")`，把 `Dsh.Cordis` 的插件生命周期从"判据里造过"变成"真插件用过"。
+   这一步的价值**不在那 183 行**，而在"插件装配这条路第一次被走通"。
+
+三处接缝已核对（不再留悬念）：`sessionProjections` 服务名在 `Dsh.Session.Projection` 里是常量；
+`RenderPrompt`/`RenderContextSnapshot` 在 `Dsh.SystemPrompt.PromptRender`；上游 spec 用
+`symlinkSync` 造"符号链接逃出工作区"，本仓 `test/Dsh.Boot.AppBoot/DirectoryLinks.cs` 已有
+Windows 侧的同类夹具可照。
+
+⚠️ **要当场量的**：`SandboxPolicyService` 的 `Config` 是 `zod` schema（`SANDBOX_MODES` 三值），
+本仓 `Dsh.Schema` 有没有对应写法；若没有，按 `C288` 的先例登记"联合/枚举不可表达"而不是现造一个。
