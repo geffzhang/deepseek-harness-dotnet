@@ -153,18 +153,58 @@ public static class JsonSchemaGuard
 
     // ── 内部：走法 ────────────────────────────────────────────────────────────
 
+    /// <summary>走法上的一条**惰性**路径：只在真要报违规时才拼成文本。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这不是提前优化，是同一件事在两种语言里代价不同。</b> 上游把路径当字符串一路拼下去：
+    /// 在 V8 里那是 ConsString，构造是 O(1)、只有被读时才物化——而"被读"只发生在产生违规时，
+    /// 所以一条 10 万层的深链在这条路上几乎不花钱。C# 的字符串插值**当场物化**，照抄就是
+    /// 每层一次 <c>path + ".oneOf[0]"</c>，总代价 Θ(depth²)：10 万层约 100 亿个字符，
+    /// 实测直接把测试跑死（那是 <c>py-types.spec.ts</c> 里"深 <c>oneOf</c> 链线性"那条用例）。
+    /// </para>
+    /// <para>
+    /// <b>可观测行为不变。</b> <see cref="ToString"/> 拼出来的文本与原来逐字一致
+    /// （第一段是根名 <c>schema</c>，之后每段自带前导点），而 <c>violations[0]</c> 是调用方
+    /// 最常读的那一条——顺序与文本都得照旧。
+    /// </para>
+    /// </remarks>
+    private sealed class SchemaPath(SchemaPath? parent, string segment)
+    {
+        private readonly SchemaPath? _parent = parent;
+
+        private readonly string _segment = segment;
+
+        /// <summary>派生下一段（每段自带前导点，与上游的插值写法一致）。</summary>
+        /// <param name="segment">这一段。</param>
+        /// <returns>子路径。</returns>
+        internal SchemaPath Child(string segment) => new(this, segment);
+
+        /// <inheritdoc/>
+        public override string ToString()
+        {
+            var segments = new List<string>();
+            for (var node = this; node is not null; node = node._parent)
+            {
+                segments.Add(node._segment);
+            }
+
+            segments.Reverse();
+            return string.Concat(segments);
+        }
+    }
+
     /// <summary>一趟走法里的一件待办（上游 <c>SchemaWalkTask</c> 的四种 <c>kind</c>）。</summary>
     private union SchemaWalkTask(EnterTask, LeaveTask, OneOfTailTask, ObjectTailTask);
 
-    private sealed record EnterTask(object? Node, string Path);
+    private sealed record EnterTask(object? Node, SchemaPath Path);
 
     private sealed record LeaveTask(object Node);
 
-    private sealed record OneOfTailTask(IReadOnlyDictionary<string, object?> Node, string Path);
+    private sealed record OneOfTailTask(IReadOnlyDictionary<string, object?> Node, SchemaPath Path);
 
     private sealed record ObjectTailTask(
         IReadOnlyDictionary<string, object?> Node,
-        string Path,
+        SchemaPath Path,
         object? Properties);
 
     /// <summary>收集一棵原始 schema 树的全部违规，不使用调用栈。</summary>
@@ -179,7 +219,7 @@ public static class JsonSchemaGuard
         HashSet<object> seen)
     {
         var tasks = new Stack<SchemaWalkTask>();
-        tasks.Push(new EnterTask(root, rootPath));
+        tasks.Push(new EnterTask(root, new SchemaPath(null, rootPath)));
 
         while (tasks.Count > 0)
         {
@@ -228,7 +268,7 @@ public static class JsonSchemaGuard
 
     private static bool VisitNode(
         object? node,
-        string path,
+        SchemaPath path,
         Stack<SchemaWalkTask> tasks,
         List<string> violations,
         HashSet<object> seen)
@@ -325,7 +365,7 @@ public static class JsonSchemaGuard
                 // 倒着压栈 => 正着出栈 => 违规顺序是声明顺序。
                 for (var index = branches.Count - 1; index >= 0; index--)
                 {
-                    tasks.Push(new EnterTask(branches[index], $"{path}.oneOf[{index}]"));
+                    tasks.Push(new EnterTask(branches[index], path.Child($".oneOf[{index}]")));
                 }
             }
 
@@ -372,7 +412,7 @@ public static class JsonSchemaGuard
                         for (var index = names.Count - 1; index >= 0; index--)
                         {
                             var name = names[index];
-                            tasks.Push(new EnterTask(declared[name], $"{path}.properties.{name}"));
+                            tasks.Push(new EnterTask(declared[name], path.Child(".properties." + name)));
                         }
                     }
                 }
@@ -383,7 +423,7 @@ public static class JsonSchemaGuard
             case JsonSchemaTypes.Array:
                 if (record.ContainsKey("items"))
                 {
-                    tasks.Push(new EnterTask(record["items"], $"{path}.items"));
+                    tasks.Push(new EnterTask(record["items"], path.Child(".items")));
                 }
 
                 break;
@@ -403,7 +443,7 @@ public static class JsonSchemaGuard
     /// <summary>对象根的两条尾巴：<c>required</c> 的名字必须真在 <c>properties</c> 里，<c>additionalProperties</c> 必须是布尔。</summary>
     private static bool CheckObjectSchemaTail(
         IReadOnlyDictionary<string, object?> record,
-        string path,
+        SchemaPath path,
         object? properties,
         List<string> violations)
     {
@@ -446,7 +486,7 @@ public static class JsonSchemaGuard
     /// <summary>标量节点上的 <c>enum</c> / <c>const</c>：类型必须与 <c>type</c> 一致，且 <c>const</c> 要在 <c>enum</c> 里。</summary>
     private static void CheckScalarKeywords(
         IReadOnlyDictionary<string, object?> record,
-        string path,
+        SchemaPath path,
         string typeName,
         List<string> violations)
     {

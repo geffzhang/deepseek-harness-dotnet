@@ -19086,3 +19086,214 @@ TypeScript SDK 文本（`tools:sdk` 提示词段）。上游模块头注把这�
 **④ 一处"看起来该红却没红"最终被解释清楚了，靠的是把兜底找出来。** M15 第一轮 not-in-DECLARE
 的原因不是判据没牙齿，而是**同一个字面量在另一份输出里也有**。这条与 §184 的"删多了红一堆无关"
 是同一枚硬币的另一面：**红的集合要能逐条解释，绿的也要。**
+
+## §194 B3.6e：`py-types.ts` 的 Python SDK 投影（判据 +56，变异 35 条 33 红 / 1 绿 / 1 预期编译失败）
+
+`py-types.ts`（**817 行**）是 PTC 模式在 Python 那一侧的同一件事：把注册的工具 schema 投影成
+模型编程所依据的那份 Python SDK 文本。它有两个导出——`jsonSchemaToPy`（单个 schema → 一个 Python
+类型注解，全函数、失败退化 `Any`）与 `renderToolsSdkPy`（整段 SDK：`import` 行、
+`class …TypedDict` 声明、`async def` 方法、`tools[...]` 下标访问），同 §193 的 `ts-types.ts`
+是**同一份存储的两种投影**。上游 `tests/py-types.spec.ts` **1,170 行 / 53 个 `it`**
+（`describe('jsonSchemaToPy')` 5 个 ＋ `describe('renderToolsSdkPy')` 48 个）**全部 1:1 落地**，
+没有一条"按不成立处置"。
+
+落成 `src/Dsh.Tools/PyTypes.cs`（**1,069 行**）＋ 三张自带的表（见第二节）＋
+判据 `PyTypesTests.cs`（**1,489 行 / 53 条**）、`NfkcTests.cs`（**8 条**）、`JsCaseTests.cs`（**5 条**）。
+
+### 一、这一片真正花时间的地方不是渲染，是"Python 到底接受什么名字"
+
+53 条 `it` 里**有 12 条**只问一件事：某个字段名/工具名到底能不能裸写。上游为此写了三层谓词
+（`isBareIdentifier` 的 XID 判定、`isLegalAttribute` 的改名改编与 `__debug__` 判定、软关键字放行），
+它们全都建立在 **JavaScript 引擎自带的 Unicode 数据库**上。本仓在 B3.6e 的前两片先补了这一层：
+
+- `XidTables.g.cs` ＋ `XidProperties`（**22 条判据**）——`XID_Start` / `XID_Continue` 两张生成表
+  与二分查询。**为什么不问 BCL**：.NET 没有 XID 谓词，`char.IsLetter` 与 `Rune.GetUnicodeCategory`
+  都不是 XID（`Other_ID_Start`／`Other_ID_Continue` 那一族在类别上分散），按类别拼出来的谓词
+  会在 `·`（U+00B7）与 `U+2118` 这类字符上与引擎分岔——而这几格恰好是 C 系语言里最常见的"看起来
+  像标点却是标识符字符"。
+- `Nfkc.cs` ＋ `NfkcTables.g.cs`（**8 条判据**）与 `JsCase.cs` ＋ `JsCaseTables.g.cs`（**5 条判据**）
+  ——第二节展开。
+
+**三张表同一个姿态**：从**上游判据跑的那个引擎**（Node 22.22.2 / Unicode 17.0）逐码位枚举生成，
+生成器入库（`porting/scripts/gen_xid_tables.mjs` / `gen_nfkc_tables.mjs` / `gen_case_tables.mjs`），
+**表是产物、不是手写常量**。这与 §187 的 `JsText` 表、§142 的 SemVer 对照表是同一条纪律：
+判据的期望值来自引擎，表也必须来自同一个引擎，否则"表和判据一起错"是双绿灯。
+
+### 二、三条语言差异——每一条的表现都不是"报错"，而是"静默发出错的代码"
+
+**① `InvariantGlobalization` 让 `string.Normalize` 变成空操作**（`C281`）。
+
+本仓开着 `InvariantGlobalization`（`C015`／`C016` 的决定，为的是 ICU 版本不随宿主漂），代价是
+**`string.Normalize(FormKC)` 把入参原样返回**。上游有三处读 NFKC：`isBareIdentifier` 的
+"归一后不变"判据、`camelCase` 的拼接归一、`childClassName` 的接缝归一。照抄的后果实测如下：
+`"\uFB01eld"`（连字 `ﬁ` 开头）被判成"NFKC 稳定"⇒ `ﬁeld: str` 当成合法 TypedDict 字段发出，
+而 CPython 编译出来的是 `field`——**SDK 用一个 harness 从不接受的拼法公布了那个键**。
+它不抛、不改长度、只在判定那一格放行，所以 53 条里那些"看起来无关"的用例（接缝归一、类名
+join、折叠碰撞）才是唯一会红的地方。
+
+自带表：3,728 个单码位映射压成 676 段 ＋ 1,237 个多码位展开 ＋ 693 个合成对（Hangul 走算术，
+11,172 个音节不进表）。**已登记的缺口**：算法省掉 ccc 正规排序与阻断规则（.NET 在 invariant
+模式下不提供 ccc，Node 也不暴露），于是"同一基字上多个组合记号且书写顺序不规范"这一类输入会与
+引擎不同；两种结果都是合法标识符，`DoesNotReorderCombiningMarksWithinOneBase` 钉的是当前行为。
+
+**② JS 的 `toUpperCase` 是全量映射，.NET 只有简单映射**（`C282`）。
+
+`char.ToUpperInvariant('ﬁ')` 是 `ﬁ` 本身、`"ﬁnd".ToUpperInvariant()` 是 `ﬁND`，而 JS 给
+`FI`／`FI`+`nd`。方向比上一格更容易搞错：全量映射**改变长度**，简单映射不会 ⇒ 照抄的差不是
+"差一个字母"而是"差一个字符数"，于是上游 `ﬁnd` 的类名基 `FInd` 变成 `find`，而分配器从不产出
+小写开头的名字。`JsCase.ToUpper` 只查表（1,171 个单字符映射压成 676 段 ＋ 102 个多字符展开），
+**一次也不落回 BCL**。顺带闭合一条旧差异：`U+019B` 在 .NET 10 上映射为自身，.NET 11 的 ICU
+已到 Unicode 16、这一格自动对齐；换成本表之后两类都不再依赖 BCL 的 Unicode 版本。
+
+**③ 两处 Θ(depth²)：上游靠 V8 的 ConsString，C# 的插值/拼接当场物化**（`C283`）。
+
+- `RenderType` 的联合拼接：10 万层的 `oneOf` 链上，每层一次 `string.Join` 就是每层一次全量拷贝。
+  落成 **`union TypeText`（`LeafText` / `PrefixText` / `JoinText`）＋ 显式栈 `Materialize`**：
+  先搭骨架、只在最后物化一次。`UnionShapeTests.UnionsToday` 8 → **9**——它与 `DocumentPart`
+  同一张判据（"一个值属于封闭的一组事例"），多出的一支 `PrefixText` 是"一元前缀套子"，
+  叶子的前缀恒空。
+- 校验器的诊断路径：`$"{path}.oneOf[{index}]"` 在 V8 里是 ConsString（构造 O(1)、只在报违规时
+  物化），C# 的插值当场拼 ⇒ 10 万层约 100 亿字符。落成私有 `SchemaPath` 父指针链，`Child` 只挂
+  一段、`ToString` 才拼。**可观测行为逐字不变**，`JsonSchemaSubsetTests` 一条没改、全绿——那
+  17 条断言违规文本与顺序的判据就是它的回归网。
+
+⚠️ **这条差异的失败形态是"宿主消失"，不是"变红"**：本片实测 `Dsh.Tools.Tests` 从 3.8 秒变成
+跑不完（被 SIGTERM）。所以"跑不完"要当红看，而且必须能解释到是哪一层——它现在是 3.86 秒。
+
+### 三、判据 53 条 = 上游 53 个 `it` 1:1，另加 14 条自有（本片净增 56）
+
+`PyTypesTests` 原 11 条 → **54 条**（**+43**），`NfkcTests` **8** ＋ `JsCaseTests` **5**（**+13**），
+`Dsh.Tools.Tests` 97 → **153**（**+56**）。第 54 条是变异跑完之后**补出来**的（见第四节 M18）。
+
+**为什么这 13 条不能省**：三张表都是"从渲染器反推会分不清是表错还是渲染错"的东西。与
+`XidPropertiesTests` 同族——`NfkcTests` 判 `Apply` 本身（ASCII 快路径、孤立代理不被换成
+`U+FFFD`、Hangul 算术合成、多码位展开、三张表升序），`JsCaseTests` 判 `ToUpper` 本身
+（单字符表、多字符展开、代理项原样、`U+019B → U+A7DC` 这一格"表来自引擎"）。判据名一律写成
+"表的哪一格"，不写"渲染成什么"。
+
+⚠️ **三条上游用例的期望值必须抄字面量、不许按"应该"写**：`EscapesQuotesAndBackslashesInDescriptions`
+那一格的期望里有 `"""` 包 `\\` 再包 `"""`（三引号三个、反斜杠两个），第一版我数成了四个引号。
+改成构造写法 `new string('"', 3) + … + new string('\\', 2) + new string('"', 3)` 之后，
+"数引号"这类手误在结构上不存在了。同族：`EmitsExactDigitsForABeyondSafeRangeIntegerLiteral`
+（`BigInteger` 的十进制展开）、`PassesNelAndTheLineAndParagraphSeparatorsThroughRaw`（U+0085 /
+U+2028 / U+2029 原样过去，CPython 不把它们当行终结符）。
+
+### 四、变异 35 条：33 红 / 1 绿（不可观测）/ 1 预期编译失败 / 0 挂住
+
+一片三条通道（`PyTypes.cs` / `Nfkc.cs` / `JsCase.cs`），判据跑同一个 exe。逐条红了之后**从
+pristine 还原并重建**，还原后 **153 / 0**。片段校验 `--check` 先过一遍（35 条、0 问题）；
+`expected-hit` 与实际 `failed=` 逐条对撞，**对不上的每一格都要有一个解释**。
+
+| M | 变异 | 结果（红在哪条判据上） |
+|---:|---|---|
+| 1 | `camelCase` 重复拼接（本片那个真 bug 的还原） | 红 17 条 |
+| 2 | 永不加 `Tool` 前缀 | 红 3 条 |
+| 3 | 加前缀之后不再归一 | 红 1（`NormalizesTheSeam…`） |
+| 4 | `IsBareIdentifier` 去掉 NFKC 稳定条件 | 红 2 |
+| 5 | 首字符判据用 `XID_Continue` | 红 2 |
+| 6 | 软关键字进 `Reserved` | 红 1 |
+| 7 | 去掉"改名改编"判据 | 红 1 |
+| 8 | `Reserved` 去掉 `__debug__` | 红 1 |
+| 9 | 方法形态去掉"下划线开头"判据 | 红 1 |
+| 10 | `Pad` 一级两个空格 | 红 19 条 |
+| 11 | `IsClosed` 放宽成"读出来不是 `true`" | **绿（不可观测，见下）** |
+| 12 | 封闭空对象退化成任意 dict | 红 2 |
+| 13 | 开放空对象也声明成 TypedDict | 红 6 |
+| 14 | `MaxListNesting` 180 → 200 | 红 2 |
+| 15 | `MaxClassNameBase` 120 → 4000（等于不封顶） | 红 4（含 4,000 层那条） |
+| 16 | 截断时不丢落单的代理半 | 红 1 |
+| 17 | `childClassName` 不归一 | 红 2 |
+| 18 | 碰撞扫描不跳过已占用的序号（`while` → `if`） | 第一轮绿 ⇒ **补判据后红 1** |
+| 19 | `oneOf` 分支名不带序号 | 红 2 |
+| 20 | `const` 不渲染 | 红 5 |
+| 21 | 大整数不走 `BigInteger` | 红 1 |
+| 22 | 字符串字面量不走 `JsText.Quote` | 第一版 **BUILD-FAILED** ⇒ 修好替换串后红 1 |
+| 23 | docstring 不做反斜杠/引号转义 | 红 3 |
+| 24 | 不转义控制字符 | 红 1 |
+| 25 | 不转义孤立代理 | 红 1 |
+| 26 | `IsEcmaWhitespace` 换成 `char.IsWhiteSpace` | 红 1 |
+| 27 | docstring 放到签名之前 | 红 1 |
+| 28 | 恒补 `pass` | 红 1 |
+| 29 | 排序整段去掉 | 红 2 |
+| 30 | `typing` 行恒列全部符号 | 红 3 |
+| 31 | 联合分隔符不带空格 | 红 6 |
+| 32 | `Nfkc` 不看多码位展开表 | 红 3 |
+| 33 | `Nfkc` 去掉 Hangul 的 L＋V 合成 | 红 3 |
+| 34 | `JsCase` 不看多字符展开表 | 红 2 |
+| 35 | `TypeText` 联合多一支 | **BUILD-FAILED（预期）**：`CS8509` |
+
+**M18 第一轮绿着——判据名字对，判据够不着。** 上游那条
+`skips an already-taken counter suffix when a sibling object occupies it` 的夹具只占掉**一个**
+后缀（`phase` / `phase2` / `Phase`），而 `while` 跳一格与 `if` 只跳一格在**恰好一次碰撞**下给出
+同一个名字。补的判据 `CountsPastSeveralTakenSuffixesInsteadOfSkippingOne` 让三个兄弟占掉
+`…Phase` / `…Phase2` / `…Phase3`，第四次分配必须从 2 数到 **4**；写成 `if` 会**发出两个同名类**
+——后一个覆盖前一个，模型看到的字段表少一半。这与 §189 的"夹具的默认规模把问题绕过"是同一族，
+只是这次的默认规模藏在**上游的夹具**里，不是本仓的。
+
+**M11 绿，而且本仓不可观测——理由是硬的，不是"没测"。** `value is false` 与 `value is not true`
+只在 `additionalProperties` 取 `null`／数字／对象形时给出不同结论，而受支持子集守卫**要求它
+必须是布尔**（`JsonSchemaGuard`：`is not bool` ⇒ 违规），生产路径上能进 `IsClosed` 的节点都已经
+断言过。两侧都不可达 ⇒ **不当覆盖算**，与 §191 的 M27（同一后果两道闸门）同族。
+
+**M22 第一版是"变异自己编不过"的第三次复发。** 替换串写成了 `$"\"{text}\","`（少了收尾引号），
+报 `CS1039 字符串未终止`——**变异也得能编译**，与 §185 的 `CS1524`、§192 的 `M21 CS8070` 同族；
+而且两次都是"引号/反斜杠的层数"这类手误。修好后只红了 `LeansOnJsonStringify…`（1 条），
+`expected-hit` 里的 `QuotesAToolNameThroughTheSameJsonStringify…` **没红**——因为工具名那条走的
+是另一处调用点（`renderToolsSdkPy` 里那句 `JsText.Quote(schema.Name)`），M22 只改了 `PyScalar`
+那一处。**预期写宽了**，与 §193 的 M2 / M7 同族，按实测回填而不是改判据。
+
+**M15 那格是这一轮最值得记的"红对了"。** 改之前我最不确定它会不会真红：`MaxClassNameBase`
+120 → 4000 在 4,000 层的单字段链上意味着每层名字长一个字段、所有名字之和 Θ(depth²)——赌的其实是
+"4,000 层足够让 Θ(n²) 显形"，那是对**规模**的假设，不是语言保证。实测红了 **4 条**——4,000 层的
+`CapsClassNameLengthSoADeepSingleFieldChainStaysLinear`、6 万层的
+`NamesADeepOneOfObjectChainInLinearTime`、`CapsTheClassNameForAToolWhoseNameExceedsTheBaseLimit`
+与 `DropsASurrogateHalf…`——但这仍然是"当前夹具规模下会红"，不是"永不会绿"。
+
+### 五、第 68 次报数：5,265 / 5 / 0（5,270），38 个测试工程
+
+**条数只动一个工程**：`Dsh.Tools.Tests` 97 → **153**（**+56**），其余 37 个工程**逐位一致**；
+两条独立验算同数（实测逐行相加 5,265；基线 `5,209 ＋ 56 = 5,265`）。
+
+⚠️ **那个挂住的家族这一轮四位同时撞上限（90 / 91 秒、无汇总行），其中三位单独重跑拿回真值**：
+
+| 工程 | 批量 | 单独跑 exe | 采信 |
+|---|---|---|---|
+| `Dsh.Cordis.Tests` | 91 秒、无汇总行 | **0.42 秒 / 55 / exit=0** | 实测 55 |
+| `Dsh.Scope.Tests` | 91 秒、无汇总行 | **0.24 秒 / 22 / exit=0** | 实测 22 |
+| `Dsh.Llm.Tests` | 91 秒、无汇总行 | **0.295 秒 / 96 / exit=0** | 实测 96 |
+| `Dsh.Boot.Host.Tests` | 90 秒、无汇总行 | 80 秒仍无汇总行 | 基线 31 |
+
+**`Dsh.Llm.Tests` 是这一族里第一个从"连跑三次都不成"翻回 0.3 秒全绿的**——所以"它在不在那份
+名单上"从来不是判据，**"单独重跑对不对得上"才是**。`Dsh.Boot.Host.Tests` 沿用基线**有判据**：
+该 csproj 与传递依赖都不引 `Dsh.Tools`。
+
+⚠️ **`Dsh.Architecture.Tests` 这一轮真红了一条，而它红得对**：`UnionShapeTests` 报"实测比钉住的
+多一个 `Dsh.Tools.PyTypes+TypeText`"——落了第九个联合却忘了改钉住的那份清单。这条护栏（§190 立的）
+就是想逼出这一次显式决定：补进清单 ＋ 写一行理由（3 支，多出的 `PrefixText` 是一元前缀套子，
+叶子的前缀恒空），随后 **32 / 0**。**护栏第一次真的咬到人，而且咬的是自己人。**
+
+### 六、六条教训
+
+**① "判据名字里那件事"这一族第四次复发，而这次它藏在上游的夹具里。** M18 的判据名写着
+"跳过已被占用的后缀"，可它的夹具只造出**一次**碰撞 ⇒ `while` 与 `if` 同结果。三次的处置都一样：
+**补判据**（不是改期望），而且补的那条要能把"连续"这件事判出来。
+
+**② "绿"要分两种，判据是"能不能指出不可达的那条路"。** M11 绿，但能说清"两个谓词只在守卫拒掉的
+输入上分岔"；M27（§191）绿，但能说清"同一后果两道闸门"。说不清的绿一律当"没牙齿"处理。
+
+**③ 变异自己得能编译——第三次因为引号层数翻车。** `$"\"{text}\","` 少一个收尾引号就是
+`CS1039`。这类手误在论文里是笔误、在脚本里是"变异作废"，**只有 `--check` 与真编译能抓**。
+
+**④ 一个 bug 只被"离它很远"的那条判据抓住，是判据集合的正常形态。** NFKC 合成对按**合成结果
+序**发出、二分却按 (first, second) 找 ⇒ 症状是"某个组合记号不合"，而它唯一的症状落在
+`NormalizesTheSeamTheToolPrefixCreates`（"加前缀之后要再归一一次"）上。**没有这条判据，表错和
+渲染错无法区分**——这也是三张表各配自有判据的真正理由。
+
+**⑤ "跑不完"要当红看，而且必须能解释到哪一层。** 校验器诊断路径的 Θ(depth²) 不改变任何输出
+文本，只让 `Dsh.Tools.Tests` 从 3.8 秒变成跑不完（被 SIGTERM）。它不是优化：**上游靠 V8 的
+ConsString，本仓必须显式做这件事**，否则每深一层就多一次全量拷贝。
+
+**⑥ 被 `timeout` 打断会把源码留在变异态。** `finally` 不跑 ⇒ 源码停在 M22 的变异体上、锁文件
+留着（下一次直接 `ANOTHER RUN IN PROGRESS`）。而 `git status` **帮不上忙**：本片的新文件都还是
+未跟踪状态，`M` 只出现在改过的旧文件上。处置是删锁 ＋ 拿 pristine 逐文件 `diff -q` 对撞后覆盖，
+**不要** `git checkout --`（本仓教训 17）。
