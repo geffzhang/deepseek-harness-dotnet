@@ -38,6 +38,7 @@
     <Project Path="src/Dsh.SystemPrompt/Dsh.SystemPrompt.csproj" />
     <Project Path="src/Dsh.Tools/Dsh.Tools.csproj" />
     <Project Path="src/Dsh.Sandbox.Policy/Dsh.Sandbox.Policy.csproj" />
+    <Project Path="src/Dsh.Guard.TimeoutPolicy/Dsh.Guard.TimeoutPolicy.csproj" />
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Dsh.Architecture.Tests/Dsh.Architecture.Tests.csproj" />
@@ -85,5 +86,6 @@
     <Project Path="test/Dsh.AgentLoop.Tests/Dsh.AgentLoop.Tests.csproj" />
     <Project Path="test/Dsh.SystemPrompt.Tests/Dsh.SystemPrompt.Tests.csproj" />
     <Project Path="test/Dsh.Tools.Tests/Dsh.Tools.Tests.csproj" />
+    <Project Path="test/Dsh.Guard.TimeoutPolicy.Tests/Dsh.Guard.TimeoutPolicy.Tests.csproj" />
   </Folder>
 </Solution>

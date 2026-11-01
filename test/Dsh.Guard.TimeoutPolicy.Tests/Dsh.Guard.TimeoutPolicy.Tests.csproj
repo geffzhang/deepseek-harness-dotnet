@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    超时执行者的行为测试。上游对应 `packages/guard/timeout-policy`（`src` 81 行，
+    spec 244 行 / **12 个 `it`**，六组：delegation 3、signal restoration 1、
+    TOOL_TIMEOUT replacement 4、contract 1、disposal 1、real-load-path 2）。
+
+    **为什么单独开一个工程。** 它判的是"注册表在派发期间换上去的那条信号"，而这条信号
+    是注册表与这个插件**共同**拥有的东西（`DispatchBodyAsync` / `FuseSignals` 在
+    `Dsh.Tools` 里）。塞进 `Dsh.Tools.Tests` 会让那个工程反向依赖一个包装器工程；
+    塞进任何一个都不是它的家。
+
+    **`TimeProvider` 替身在 `Dsh.TestSupport.Time.ManualTime`。** 上游靠 `vi.useFakeTimers()`
+    替换全局计时器，两处判据（`util/timeout` 与这里）共用同一个夹具；本仓的等价接缝是
+    构造参数，于是那份"能拨的表"同样必须只有一份。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Guard.TimeoutPolicy.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Guard.TimeoutPolicy\Dsh.Guard.TimeoutPolicy.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Infra\Dsh.Infra.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Tools\Dsh.Tools.csproj" />
+    <ProjectReference Include="..\Dsh.TestSupport\Dsh.TestSupport.csproj" />
+  </ItemGroup>
+
+</Project>

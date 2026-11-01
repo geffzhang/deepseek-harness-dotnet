@@ -586,7 +586,106 @@ public sealed class ToolRuntimePipelineTests
         Assert.Equal("ran:echo", Text(nested));
     }
 
+    // ── 派发体的信号所有权（§205 补：B3.9b 留下的那两格） ─────────────────────
+
+    [Fact]
+    public async Task ACallerAbortStillReachesTheBodyWhenTheWrapperSignalDoesNotCarryIt()
+    {
+        var ctx = await MountedAsync();
+        var runtime = Runtime(ctx);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bodySawAbort = false;
+        runtime.At(ctx).Register(DefineTool.Create(new DefineToolOptions
+        {
+            Name = "slow",
+            Description = "tool slow",
+            Parameters = new Dictionary<string, object?>(StringComparer.Ordinal),
+            Output = new ToolOutputSpec(
+                new Dictionary<string, object?>(StringComparer.Ordinal) { ["type"] = "string" },
+                (_, value) => [new TextBlock((string)value!)]),
+            Execute = async (_, run) =>
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                bodySawAbort = run.Signal.IsAborted;
+                return "done";
+            },
+        }));
+
+        // 包装器换上一条**与调用方毫无关系**的信号（不转发它）——这正是融合存在的理由。
+        var own = new AbortController().Signal;
+        _ = ctx.On(ToolEvents.Execute, args =>
+        {
+            var execution = (ToolExecution)args[0]!;
+            return AroundAsync(execution, (Func<object?>)args[^1]!, own, _ => { });
+        });
+
+        var caller = new AbortController();
+        var pending = runtime.ExecuteAsync(new ToolExecutionInput(
+            new ToolCallId("c1"), "slow", new Dictionary<string, object?>(StringComparer.Ordinal), caller.Signal));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        _ = caller.Abort("user cancelled");
+        release.TrySetResult();
+        _ = await pending.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // 删掉 `FuseSignals` 的融合（直接把包装器那条递下去），工具体收到的是一条永不中止的信号，
+        // 于是"调用方已经放弃"对工具不可见——这一条立刻红。
+        Assert.True(bodySawAbort);
+    }
+
+    [Fact]
+    public async Task AnAroundWrapperStillSeesItsOwnSignalOnTheExecutionAfterTheBodyRan()
+    {
+        var ctx = await MountedAsync();
+        var runtime = Runtime(ctx);
+        runtime.At(ctx).Register(Tool("t"));
+        var own = new AbortController().Signal;
+        AbortSignal? afterNext = null;
+
+        _ = ctx.On(ToolEvents.Execute, args =>
+        {
+            var execution = (ToolExecution)args[0]!;
+            var next = (Func<object?>)args[^1]!;
+            return AroundAsync(execution, next, own, signal => afterNext = signal);
+        });
+
+        Assert.Equal("ran:t", await RunAsync(runtime, "t"));
+
+        // 注册表在调体之前把调用方信号**融合**进 `exec.signal`，跑完必须换回"包装器给的那条"——
+        // 因为包装器在 `next()` 之后还要读自己的信号（它会以为那个字段还是它写的：超时包装器
+        // 就是靠这条判"我的计时器响过没有"）。这里删掉 `DispatchBodyAsync` 的 `finally`
+        // 里那句还原，`exec.signal` 停在融合出来的那条上，这一条立刻红。
+        Assert.Same(own, afterNext);
+    }
+
     // ── 夹具 ────────────────────────────────────────────────────────────────
+
+    /// <summary>一个换上自己信号、委派、读回字段、再还原的环绕包装器。</summary>
+    /// <param name="execution">这次调用的执行身份。</param>
+    /// <param name="next">瀑布的下一段。</param>
+    /// <param name="own">包装器要换上去的那条信号。</param>
+    /// <param name="observe">在 <c>next()</c> 交回之后读到的字段值（还原之前那一眼）。</param>
+    /// <returns>派发结论。</returns>
+    private static async Task<object?> AroundAsync(
+        ToolExecution execution,
+        Func<object?> next,
+        AbortSignal own,
+        Action<AbortSignal> observe)
+    {
+        var upstream = execution.Signal;
+        execution.Signal = own;
+        try
+        {
+            var result = await ToolOutcomes.SettleResultAsync(next()).ConfigureAwait(false);
+            observe(execution.Signal);
+            return result;
+        }
+        finally
+        {
+            execution.Signal = upstream;
+        }
+    }
 
     private static async Task<Context> MountedAsync()
     {

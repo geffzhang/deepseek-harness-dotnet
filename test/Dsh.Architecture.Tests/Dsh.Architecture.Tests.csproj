@@ -68,6 +68,7 @@
     <ProjectReference Include="..\..\src\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Tools\Dsh.Tools.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Sandbox.Policy\Dsh.Sandbox.Policy.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Guard.TimeoutPolicy\Dsh.Guard.TimeoutPolicy.csproj" />
   </ItemGroup>
 
 </Project>

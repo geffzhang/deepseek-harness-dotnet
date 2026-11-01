@@ -20726,3 +20726,134 @@ Assert.Equal([ToolOutcomes.AbortedBeforeDispatchCode], postCodes);
 - **`presentAs` 的 PTC 分支**（要 `ctx.ptcRuntime`、SDK 与折叠两段提示词）、`reachableFrom` 文案。
 - 剩下整块：`ptc.ts`(792) ＋ `agent-loop` 本体 1,731 / `agent` 510 / `agent-default-model` 97 ＋
   `guard/timeout-policy`(81，只差 `tools/execute`)。
+
+---
+
+## §205 B3.9c：`guard/timeout-policy` 的协作式工具超时（判据 13 条、变异 12 条 12 红、零新差异）
+
+B3 的最后一块自立片。上游 `packages/guard/timeout-policy`：`src/index.ts` **81 行**，
+`tests/timeout-policy.spec.ts` **244 行 / 12 个 `it`**（六组：delegation 3、signal restoration 1、
+TOOL_TIMEOUT replacement 4、contract 1、disposal 1、real-load-path 2）。
+
+### 一、它做的事只有一件，但边界值是两层的
+
+摘要是上游自己写的：*"arms that deadline and maps its own expiry to `TOOL_TIMEOUT` without racing
+or abandoning the tool promise"*。三句话拆开：
+
+1. **不竞赛**。工具声明了 `timeoutMs`，就等于承诺会把 `exec.signal` 转发给一个"取消后能到达静默"的实现。
+   于是这里**不**用 `Task.WhenAny` 去抢——抢出来的"超时"会留下一个还在写文件的工具体，
+   而模型已经拿到失败。判据 8 钉的正是这件事：死线先赢、调用方随后也中止、工具最后交回一条
+   **成功**（`cleanup complete`），结论仍然是超时——判定发生在"工具跑到静默"的那一刻。
+2. **只改一个码**。`TOOL_TIMEOUT` 同时是内部死线的**分类码**与替换结论上的 `error.code`。
+   回收原因时带码（`TimeoutOf(signal, TOOL_TIMEOUT)`），于是外层另一条包装器的死线先响时读成
+   "普通上游取消"而不是自己的超时。
+3. **环绕点只能是 `tools/execute`**。`pre-execute` 上只能拒绝、不能替换；只有瀑布里 `next()` 之后的
+   返回点，才知道工具已经跑到静默，也才有权力把结论换掉。
+
+新建 ``src/Dsh.Guard.TimeoutPolicy``（`TimeoutPolicy.cs`，含注释 196 行）＋
+``test/Dsh.Guard.TimeoutPolicy.Tests``（`TimeoutPolicyTests.cs` ＋ `GlobalUsings.cs`）。
+四条实现决定：
+
+- **插件是"类 ＋ 静态声明"**（照 `ToolRuntime` 的形状）：`Plugin` 声明带 `inject = { tools }`，
+  工厂里 `new TimeoutPolicy(ctx)`；类持有 `ToolRuntime` 与 `TimeProvider`。**时间源是构造参数**——
+  上游靠 `vi.useFakeTimers()` 替换全局计时器，本仓的等价接缝就是它。
+- **没有声明预算的工具原样放行，一个字都不改**（不换信号、不造死线、不判结论）。给它造一条
+  "永不中止"的死线在行为上几乎一样，但它会让"这条路径上没有计时器"从**事实**变成**推断**。
+- **还原写进 `finally`，还原的是"进来时读到的那条"**，不是某个记下来的调用方信号——外面还可能有
+  别的包装器，它换上去的那条才是这个位置的上游。不还原的话，`post-execute` 看到的是一条
+  **可能已经中止**的超时信号，"调用方有没有放弃"就被一个过期的计时器污染了（判据 4）。
+- **替换结论走 `ToolOutcomes.Failure(message, info)`**：内容自动带 `Error: ` 信封、`ToolFailure.Message`
+  不带——上游那一份文本有两个消费者，写成一个常量就会让日志里出现只有模型才该看到的信封。
+
+顺带把 `ToolRuntime` 的私有 `SettleResultAsync` 提到 `ToolOutcomes` 上（public）：**环绕包装器自己
+也要摊平内层**（它拿到 `next()` 之后必须先把"内层交回来的那个东西"摊开才能读），留在注册表里当私有方法
+的话，每个包装器都会各写一份三支判断——而三支判断**漏一支的症状是运行期炸**，不是编译期。
+
+### 二、判据账：13 条（上游 12 条 1:1 ＋ 自有 1 条）
+
+| 组 | 上游 | 本仓 |
+|---|---|---|
+| delegation（unconfigured / fast / derived signal） | 3 | 3 |
+| signal restoration | 1 | 1 |
+| TOOL_TIMEOUT replacement（死线赢 / provider 自己的错 / 取消先到 / 超时先到） | 4 | 4 |
+| contract（`TOOL_TIMEOUT` 常量） | 1 | 1 |
+| disposal（HMR 安全） | 1 | 1 |
+| real-load-path（无默认导出 ／ 经加载器起得来） | 2 | 1（合并） |
+| **自有** | — | **1** |
+
+**两处改判，理由是同一条：那个陷阱在本仓不存在。** 上游第 11／12 条判的是 ESM 的
+`{ default: module }` —— 加载器的 `unwrapExports` 会把 `name` / `inject` 丢掉，于是"声明还在、
+规则不见了"。本仓的插件是**声明对象**（`C036`：没有 default 与具名导出之分，`C050` 已把
+`unwrapExports` 整块收敛掉），那个形状**构造不出来**。能构造、也确实是同一件事的是
+**依赖表在不在**：少了 `tools` 那一格，插件会在一个没有注册表的进程里激活、然后从构造函数里抛。
+正对照是同一只 ctx 上**直接构造会抛** —— 于是那次"没抛"只可能是 fiber 根本没激活
+（判到 `FiberState.Pending`，与第 12 条判到的 `Active` 成对）。第 12 条本身保留：
+`ctx.Plugin(TimeoutPolicy.Plugin)` 起得来、并且真的包住了一个有预算的工具。
+
+**自有那一条钉的是上游"写了注释却没判过"的事。** `timeoutOf` 按码限定这件事，上游的文档注释
+说得非常清楚（*"keeps a nested outer deadline … from being misread as this plugin's own timeout"*），
+但它的 12 个 `it` 里**没有一条构造得出来**——第 7 条那位调用方给的原因是字符串 `'user cancelled'`，
+不是 `TimeoutReason`，所以"带不带码"读出来都是 `null`。
+`KeepsTheRegistryOutcomeWhenAnOuterDeadlineFiredFirst` 把那条注释变成判据：外层装一个自己的
+100ms 死线（码 `OUTER_TIMEOUT`）、内层预算 500ms 不会响；拨到 150ms 之后，结论必须停在注册表
+的 `ABORTED` 上，**不能**是 `TOOL_TIMEOUT`。变异 T4（去掉那个码参数）只红这一条，别的全绿。
+
+### 三、12 条变异：12 红 / 0 绿 / 0 编译失败 / 0 挂住
+
+脚本 `porting/scripts/mutate_timeoutpolicy.py`，`--check` 12 条 0 problems。
+**两个源目录**（`Dsh.Guard.TimeoutPolicy` ＋ `Dsh.Tools`）、**两个判据工程**：这个包装器的行为
+一半在它自己、一半在注册表，而 §204 明确把那两句挂账到本片。
+
+| # | 变异 | 实测红 |
+|---|---|---|
+| T1 | 没声明预算的工具也补一条默认死线（`?? (int?)60_000`） | 1（`…NoDeclaredBudget…`） |
+| T2 | 不换信号（`exec.signal` 上不去死线） | 6（derived / cooperative / abort-throwing / timeout-first / boots / disposal） |
+| T3 | `finally` 里不还原调用方信号 | 1（`Restores…`） |
+| T4 | 回收原因时不带自己的码 | 1（`KeepsTheRegistryOutcome…`） |
+| T5 | 无论死线响没响都替换结论 | 4（fast / caller-abort / boots / outer） |
+| T6 | 超时文案里的数字翻倍 | 3（cooperative / abort-throwing / timeout-first） |
+| T7 | 替换结论的错误类名换掉 | 2（cooperative / abort-throwing） |
+| T8 | 码常量的**值**换掉（`TIMEOUT`） | 1（contract） |
+| T9 | 依赖表里去掉 `tools` | 1（declaration） |
+| T10 | 插件体不构造那个类 | 2（disposal / boots） |
+| D1 | 注册表不融合调用方信号 | 1（`ACallerAbortStillReachesTheBody…`，装在 `Dsh.Tools.Tests`） |
+| D2 | 派发体跑完不把包装器那条换回去 | 1（`AnAroundWrapperStillSeesItsOwnSignal…`） |
+
+**两条第一轮不对，都不是"变异不够狠"，是判据/期望写错**：
+
+1. **T1 第一版 BUILD-FAILED。** `?.TimeoutMs ?? 60_000` 让 `timeoutMs` 变成**非空** `int`，
+   于是 `if (timeoutMs is null)` 报 `CS0037`、`timeoutMs.Value` 报 `CS1061`。改成 `?? (int?)60_000` 之后
+   红得干净 —— 顺带说明一件事：**变异自己要能编译**，否则那是"编译失败"，不是"判住了"。
+2. **D1 第一版 GREEN，而且这个绿是信息。** 删掉 `FuseSignals` 的融合，`PreservesRegistryAborted…`
+   照样绿——因为**本仓的死线自己就装着调用方信号**（`Timeouts.Deadline` 把上游融进合成信号），
+   调用方的中止经由死线照样到达工具体。融合只在"包装器换上一条**与调用方无关**的信号"时才可观测，
+   而那需要一个自定义包装器 ⇒ 补 `ACallerAbortStillReachesTheBodyWhenTheWrapperSignalDoesNotCarryIt`
+   （装在本片的 `Dsh.Tools.Tests` 里，因为夹具都在那儿）。**这条是这一片最值钱的发现**：上游那句
+   "融合回调用方那条"在真实插件面前是**冗余**的，它的必要性要单独构造。
+
+T2 的预期从 4 条改成 6 条：`Boots…` 与 `RemovesItsExecuteListener…` 同样在断言"工具体看到的是哪条
+信号"，我一开始只数了 4 条读 `NotSame` 的判据。
+
+### 四、最贵的两课
+
+- **"死线自带上游"让上游的一半逻辑不可观测。** §204 收尾时写着"删掉 `FuseSignals` 的融合、
+  或删掉 `finally` 里的还原，本片一条都不红"——前半句在本片**仍然不红**（除非专门构造包装器），
+  后半句由 D2 红在 `AnAroundWrapperStillSeesItsOwnSignal…`。教训：**"这句代码属于哪一片"与
+  "哪一片的判据打得动它"是两件事**；写交接时要说的是后者。
+- **"按码回收"是这一层唯一的细活，而它只在嵌套时显形。** 上游 12 条判据全都跑在单层死线上，
+  带码与不带码**读出来一样**。判据的价值不在"覆盖实现"，在"覆盖注释里那句为什么"。
+
+### 五、零新差异
+
+本片**没有新增 `C` 号**，三处都归已有条目：ESM 的默认导出／`unwrapExports` → `C050`；
+`timeoutMs` 的可表达范围（`int?` vs `number`，`MAX_TIMER_DELAY_MS` 恰等于 `int.MaxValue`）→ `C288` / `C290`；
+插件入口只有委托一种形态 → `C036`。差异账仍是 **345 条（C 311）**。
+
+### 六、留给下一片的
+
+- **`tools/execute` 包装器的第三个用户**：`packages/session/session-checkpoint-policy` 也挂在这个
+  瀑布上（"工具跑完就落一个 checkpoint"）。它与本片共用同一套"换信号 / 不换信号"的接缝。
+- **`ptc.ts`（792 行）**：PTC 传输与 SDK 投影，要 `ctx.ptcRuntime` 与折叠两段提示词。
+- **`agent-loop` 本体 1,731 行 / `agent` 剩 510 行 / `agent-default-model` 97 行**。
+- **B3.5 MAF 外壳 / B4 收尾（credentials、settings、CLI 输出面）/ B5 协议服务。**
+

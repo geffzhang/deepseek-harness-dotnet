@@ -201,6 +201,55 @@ public static class ToolOutcomes
             ToolExecutionResult.Failure failure => failure with { AdditionalContexts = contexts },
             _ => throw new InvalidOperationException("unknown tool execution result case"),
         };
+
+    /// <summary>把一条 <c>tools/execute</c> 瀑布的返回值摊成一条结论。</summary>
+    /// <param name="value">最外层监听器的返回值。</param>
+    /// <returns>摊平之后的结论。</returns>
+    /// <exception cref="InvalidOperationException">返回值不是一条工具结论。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么要专门一个，而不是复用 <c>SettleAsync</c>。</b>
+    /// <see cref="ToolExecutionResult"/> 是 <c>union</c>，而环绕包装器手写一条结论时交回来的是
+    /// **事例**（<c>Success</c> / <c>Failure</c>，它们是事例记录，不是联合的子类）——于是
+    /// <c>case T direct</c> 接不住它。这里把三支都认：已经是联合、装的是成功事例、装的是失败事例。
+    /// </para>
+    /// <para>
+    /// <b>它是公开的，因为包装器自己也要摊平内层。</b> 一个挂在 <c>tools/execute</c> 上的环绕
+    /// 包装器拿到 <c>next()</c> 之后必须先把"内层交回来的那个东西"摊开才能读它（超时包装器要判
+    /// 结论是不是错误、取消包装器要保留附加上下文）。留在注册表里当私有方法的话，每个包装器都会
+    /// 各写一份三支判断——而三支判断**漏一支的症状是运行期炸**，不是编译期。
+    /// </para>
+    /// </remarks>
+    public static async Task<ToolExecutionResult> SettleResultAsync(object? value)
+    {
+        object? settled;
+        switch (value)
+        {
+            case Task<ToolExecutionResult> typed:
+                settled = await typed.ConfigureAwait(false);
+                break;
+            case Task<object> boxed:
+                settled = await boxed.ConfigureAwait(false);
+                break;
+            case Task other:
+                await other.ConfigureAwait(false);
+                throw new InvalidOperationException(
+                    "a tools/execute listener returned a task without a value");
+            default:
+                settled = value;
+                break;
+        }
+
+        return settled switch
+        {
+            ToolExecutionResult result => result,
+            ToolExecutionResult.Success success => success,
+            ToolExecutionResult.Failure failure => failure,
+            _ => throw new InvalidOperationException(
+                $"a tools/execute listener returned {settled?.GetType().Name ?? "null"}, not a tool execution result"),
+        };
+    }
+
     /// <summary>一条异常的可路由身份。</summary>
     /// <param name="error">捕获到的异常。</param>
     /// <returns>harness 错误带类名与分类；其它异常没有结构化身份。</returns>

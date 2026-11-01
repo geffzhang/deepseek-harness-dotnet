@@ -1,5 +1,7 @@
 namespace Dsh.Infra.Tests;
 
+using Dsh.TestSupport.Time;
+
 /// <summary>
 /// 共享超时算术的判据。对应上游 `packages/util/timeout/tests/timeout.spec.ts` 的
 /// **21 个 `it`**（`TimeoutReason` 1 ＋ `clampTimeout` 6 ＋ `deadline` 三组 10 ＋
@@ -334,116 +336,5 @@ public sealed class TimeoutTests
         time.Advance(TimeSpan.FromMilliseconds(100));
 
         Assert.IsType<TimeoutReason>(Timeouts.TimeoutOf(deadline.Signal));
-    }
-
-
-    /// <summary>一个能手动拨动的 <see cref="TimeProvider"/>：只有拨表才会触发计时器。</summary>
-    /// <remarks>
-    /// <b>为什么不引 `Microsoft.Extensions.TimeProvider.Testing`。</b> 本仓的第三方包纪律是
-    /// "只有 `ZstdSharp.Port`"；而这里要的东西只有二十来行——一个按到期时间排序的待触发表。
-    /// 自己写还有一个好处：<see cref="Advance"/> 会在**回调之前**把 <see cref="GetUtcNow"/>
-    /// 推到触发时刻，于是"回调里读到的时间"与上游 fake timer 的语义一致。
-    /// </remarks>
-    private sealed class ManualTime : TimeProvider
-    {
-        private readonly List<ManualTimer> _timers = [];
-        private DateTimeOffset _now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-
-        /// <summary>当前时刻（每拨一次前进一次）。</summary>
-        public override DateTimeOffset GetUtcNow() => _now;
-
-        /// <summary>造一个受本夹具控制的计时器；它只在 <see cref="Advance"/> 里被触发。</summary>
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            var timer = new ManualTimer(this, callback, state, dueTime);
-            _timers.Add(timer);
-            return timer;
-        }
-
-        /// <summary>把时间往前拨，按到期顺序同步触发所有落在区间内的计时器。</summary>
-        /// <param name="delta">前进的时长。</param>
-        public void Advance(TimeSpan delta)
-        {
-            var target = _now + delta;
-            while (true)
-            {
-                ManualTimer? next = null;
-                foreach (var timer in _timers)
-                {
-                    if (!timer.Armed || timer.DueAt > target)
-                    {
-                        continue;
-                    }
-
-                    if (next is null || timer.DueAt < next.DueAt)
-                    {
-                        next = timer;
-                    }
-                }
-
-                if (next is null)
-                {
-                    break;
-                }
-
-                // 时间先走到触发点，再回调：回调里读 `GetUtcNow()` 要看到触发时刻。
-                _now = next.DueAt;
-                next.Fire();
-            }
-
-            _now = target;
-        }
-
-        private sealed class ManualTimer : ITimer
-        {
-            private readonly ManualTime _owner;
-            private readonly TimerCallback _callback;
-            private readonly object? _state;
-
-            internal ManualTimer(ManualTime owner, TimerCallback callback, object? state, TimeSpan dueTime)
-            {
-                _owner = owner;
-                _callback = callback;
-                _state = state;
-                DueAt = owner._now + dueTime;
-                Armed = dueTime != Timeout.InfiniteTimeSpan;
-            }
-
-            /// <summary>到期的绝对时刻。</summary>
-            internal DateTimeOffset DueAt { get; private set; }
-
-            /// <summary>是否还武装着（处置或触发之后为假）。</summary>
-            internal bool Armed { get; private set; }
-
-            /// <summary>触发一次：先解除武装，再回调。</summary>
-            internal void Fire()
-            {
-                if (!Armed)
-                {
-                    return;
-                }
-
-                Armed = false;
-                _callback(_state);
-            }
-
-            /// <summary>重设到期时间；本夹具只支持单次触发，因此拒绝任何周期。</summary>
-            public bool Change(TimeSpan dueTime, TimeSpan period)
-            {
-                DueAt = _owner._now + dueTime;
-                Armed = dueTime != Timeout.InfiniteTimeSpan;
-                return true;
-            }
-
-            /// <summary>解除武装；之后再拨表也不会触发。</summary>
-            public void Dispose() => Armed = false;
-
-            /// <summary>同步处置的异步壳。</summary>
-            public ValueTask DisposeAsync()
-            {
-                Dispose();
-                return ValueTask.CompletedTask;
-            }
-        }
     }
 }

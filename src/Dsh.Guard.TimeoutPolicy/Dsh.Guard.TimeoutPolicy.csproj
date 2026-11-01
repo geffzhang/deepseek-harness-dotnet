@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    协作式工具调用超时的执行者（上游 `packages/guard/timeout-policy`，`src/index.ts` 81 行、
+    spec 244 行 / 12 个 `it`）。
+
+    **为什么它是一个独立工程，而不是 `Dsh.Tools` 里的一段。** 上游的工具注册表**不**自带超时：
+    `ToolRuntime` 只负责在派发期间把 `exec.signal` 换成包装器给的那条，再融合回调用方那条
+    （`DispatchBodyAsync` / `FuseSignals`）；"那条被换上去的信号是什么、到期之后结论怎么改"
+    全部由这个包决定。把两者合进一个工程，等于让注册表认识 `TOOL_TIMEOUT` 这个它不该拥有的码。
+
+    **依赖面只有三格。** `Dsh.Cordis` 提供插件与事件；`Dsh.Tools` 提供事件名、执行身份与结论词汇；
+    `Dsh.Infra` 提供 `Timeouts.Deadline` / `Timeouts.TimeoutOf`（§197 已落，`TimeoutReason` 的文案
+    `TOOL_TIMEOUT after 100ms` 就在那里）。**不引 `Dsh.AgentLoop`**：上游只用它做类型合并。
+
+    **`TimeProvider` 是构造参数，不是静态。** 上游那 4 条"死线赢了"的判据靠 `vi.useFakeTimers()`
+    替换全局 `setTimeout`；本仓的等价接缝就是这个参数——判据要判"到点前没有中止、到点后已经中止"
+    两侧，而由真实时间提供的"还没"是时序运气。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Guard.TimeoutPolicy</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+    <ProjectReference Include="..\Dsh.Tools\Dsh.Tools.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Guard.TimeoutPolicy.Tests" />
+  </ItemGroup>
+
+</Project>

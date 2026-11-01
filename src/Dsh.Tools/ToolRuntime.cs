@@ -653,7 +653,7 @@ public sealed class ToolRuntime
     {
         try
         {
-            var result = await SettleResultAsync(
+            var result = await ToolOutcomes.SettleResultAsync(
                 DispatchTo(ToolEvents.Execute, run, [run.Execution], () => DispatchBodyAsync(run))).ConfigureAwait(false);
 
             var normalized = NormalizeDispatchResult(run, result);
@@ -1111,45 +1111,6 @@ public sealed class ToolRuntime
     {
         var carrier = ScopedCarrier.Target(this, run.Execution.Agent);
         return _ctx.Filtered(carrier.Admits).Waterfall(name, args, next);
-    }
-
-    /// <summary>把 <c>tools/execute</c> 瀑布的返回值摊成一条结论。</summary>
-    /// <param name="value">最外层监听器的返回值。</param>
-    /// <returns>摊平之后的结论。</returns>
-    /// <remarks>
-    /// <b>为什么要专门一个，而不是复用 <see cref="SettleAsync"/>。</b>
-    /// <see cref="ToolExecutionResult"/> 是 <c>union</c>，而环绕包装器手写一条结论时交回来的是
-    /// **事例**（<c>Success</c> / <c>Failure</c>，它们是事例记录，不是联合的子类）——于是
-    /// <c>case T direct</c> 接不住它。这里把三支都认：已经是联合、装的是成功事例、装的是失败事例。
-    /// </remarks>
-    private static async Task<ToolExecutionResult> SettleResultAsync(object? value)
-    {
-        object? settled;
-        switch (value)
-        {
-            case Task<ToolExecutionResult> typed:
-                settled = await typed.ConfigureAwait(false);
-                break;
-            case Task<object> boxed:
-                settled = await boxed.ConfigureAwait(false);
-                break;
-            case Task other:
-                await other.ConfigureAwait(false);
-                throw new InvalidOperationException(
-                    "a tools/execute listener returned a task without a value");
-            default:
-                settled = value;
-                break;
-        }
-
-        return settled switch
-        {
-            ToolExecutionResult result => result,
-            ToolExecutionResult.Success success => success,
-            ToolExecutionResult.Failure failure => failure,
-            _ => throw new InvalidOperationException(
-                $"a tools/execute listener returned {settled?.GetType().Name ?? "null"}, not a tool execution result"),
-        };
     }
 
     /// <summary>把一条瀑布的返回值摊成强类型决定。</summary>
