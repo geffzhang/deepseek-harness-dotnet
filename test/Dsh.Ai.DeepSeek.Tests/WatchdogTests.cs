@@ -44,7 +44,7 @@ public sealed class WatchdogTests
     {
         using var watchdog = IdleWatchdog.Create(CancellationToken.None, 40, "MESSAGES_IDLE");
 
-        var error = await Assert.ThrowsAsync<IdleTimeoutException>(() => watchdog.NextAsync(Hanging()).AsTask());
+        var error = await Assert.ThrowsAsync<TimeoutReason>(() => watchdog.NextAsync(Hanging()).AsTask());
 
         Assert.Equal("MESSAGES_IDLE", error.Code);
         Assert.Equal(40, error.TimeoutMs);
@@ -130,13 +130,13 @@ public sealed class WatchdogTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => watchdog.NextAsync(enumerator).AsTask());
 
         // 让第一次索取以超时收场，避免留下一条无人观察的故障任务。
-        await Assert.ThrowsAsync<IdleTimeoutException>(() => first);
+        await Assert.ThrowsAsync<TimeoutReason>(() => first);
     }
 
     [Fact]
     public void TimeoutException_DescribesItself()
     {
-        var error = new IdleTimeoutException("MESSAGES_IDLE", 300_000);
+        var error = new TimeoutReason("MESSAGES_IDLE", 300_000);
 
         Assert.Equal("MESSAGES_IDLE after 300000ms", error.Message);
     }

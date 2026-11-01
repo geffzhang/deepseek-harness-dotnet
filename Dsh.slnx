@@ -39,6 +39,7 @@
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Dsh.Architecture.Tests/Dsh.Architecture.Tests.csproj" />
+    <Project Path="test/Dsh.Infra.Tests/Dsh.Infra.Tests.csproj" />
     <Project Path="test/Dsh.TestSupport/Dsh.TestSupport.csproj" />
     <Project Path="test/Dsh.TestSupport.Tests/Dsh.TestSupport.Tests.csproj" />
     <Project Path="test/Dsh.TestSupport.SessionSnapshot/Dsh.TestSupport.SessionSnapshot.csproj" />

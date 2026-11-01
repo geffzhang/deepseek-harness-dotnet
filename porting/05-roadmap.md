@@ -19703,3 +19703,167 @@ schema 与第一次相等，行为逐字相同，任何判据都读不出来；�
 **⑥ `UnionShapeTests` 第二次咬人，咬的时候照做。** 三个新联合（`ToolCallView` /
 `ToolResultView` / `ToolExecutionResult`）一次全被点名，处置是补清单 ＋ 每一条一句理由。
 它要的从来不是"别加联合"，是"**加联合必须是一次显式决定**"。
+
+---
+
+## §197 B3.8a：`util/timeout` 的共享超时算术（判据 24 次执行，变异 15 条 15 红）
+
+**这一片是从"下一步没什么可动的"里挖出来的。** §196 收尾时账本写着"`tools` 里判据自立的都落完了，
+下一个可动片要么补装配层、要么转 `agent`"。逐条实测之后，前两个候选都被否掉：
+
+| 候选 | 行数 | 实测为什么不成 |
+|---|---|---|
+| `core/agent-default-model` | 97 | `Service` 子类 ＋ `fiber.entry` ＋ `configEditor` ＋ `settings.configure` 四处接缝，本仓一处都没有 |
+| `core/agent-tool-presentation` | 72 | 它调的 `ctx.tools.presentAs()` 属于 `ToolRuntime`（1,185 行，整块等） |
+| `core/agent` 剩下的 510 行 | — | 基本就是 `AgentRegistry extends Service`（245–691） |
+| **`guard/timeout-policy`** | 81 | 它要 `util/timeout` 的 `deadline` / `timeoutOf` —— **而那一半还没落** |
+
+于是这一片落在 `packages/util/timeout/src/index.ts`（**212 行**）**还没落的那一半**上：
+`idleWatchdog` 早就在 `src/Dsh.Infra/IdleWatchdog.cs` 里（`C097`），但同一份文件里的
+`TimeoutReason` / `clampTimeout` / `deadline` / `timeoutOf` **四样都不在**。上游 spec
+**306 行 / 26 个 `it`**，其中新半边 **21 个**。
+
+落成两个文件（**268 行**）：
+
+| 文件 | 行数 | 内容 |
+|---|---|---|
+| `src/Dsh.Infra/Timeouts.cs` | 209 | `Deadline`（句柄）＋ 静态类 `Timeouts`：`MaxTimerDelayMs` / `ClampTimeout` / `Deadline` / `TimeoutOf` / `TimeoutOfReason` |
+| `src/Dsh.Infra/TimeoutReason.cs` | 59 | `TimeoutReason`（**从 `IdleTimeoutException` 改名并接管**）＋ 它的两条文档理由 |
+
+判据在**新工程** `test/Dsh.Infra.Tests`（`TimeoutTests.cs` 449 行 / **23 个方法 / 24 次执行**）：
+上游 21 个 `it` 里 **20 个 1:1 落地**（第 21 个是 `clampTimeout(NaN)` 与 `clampTimeout(Infinity)`，
+在本仓的 `long` 上不可表达，同 `C288`），另补 4 条自有。
+
+### 一、`MAX_TIMER_DELAY_MS` 恰好等于 `int.MaxValue`，所以参数必须是 `long`（`C290`）
+
+上游 `assertTimerDelay` 拒三样：`!Number.isFinite(x)`、`x <= 0`、`x > MAX_TIMER_DELAY_MS`
+（**2,147,483,647**）。第三样是这一片的第一个发现：
+
+> **2,147,483,647 就是 `int.MaxValue`。** 用 `int` 做预算参数，"超过上界"这个状态
+> **根本不存在**——那个 `if` 是死代码，把它整段删掉**一条判据都不会红**。
+
+判据不是"守卫写没写"，是"**那个状态能不能被构造出来**"。上游是 JS 的 `number`，`MAX + 1`
+与 `Infinity` 都能构造，两条拒绝判据都跑得起来；本仓用 `long` 之后 `MAX + 1` 重新可表示，
+守卫重新变成一条能被判住的规则（M10 删掉它 ⇒ `RejectsDelaysThatNodeWouldClampToOneMillisecond` 红）。
+`NaN` / `Infinity` 仍然不可表达——那是 `C288` 同一个事实的第二个落点，**不重复登号**。
+
+`IdleWatchdog` 的公开面保留 `int`（它的预算参数一直是 `int`，改它没有收益），
+但它的 `MaxTimerDelayMs` 改成 `(int)Timeouts.MaxTimerDelayMs`：编译期常量可以互相赋值，
+于是同一个数字仍然只有一个来源。另有一处**合法副本**：`Dsh.Ai.RetryPolicy.MaxTimerDelayMs`
+——`Dsh.Ai` 的契约是零依赖，引 `Dsh.Infra` 会破掉它，代价是改上界要改两处，已写在常量注释里。
+
+### 二、`TimeoutReason` 是一个类型、两个用户：`IdleTimeoutException` 并回来
+
+上游 `deadline`（整条调用的死线）与 `idleWatchdog`（一次流读取的空闲间隔）盖的是**同一个**
+`TimeoutReason`。本仓原先只有后者一个用户，于是名字叫 `IdleTimeoutException`。现在有了第二个
+用户，两个名字并存会让 `timeoutOf` 出现**两个返回类型**——而 `timeoutOf` 的全部价值就是
+`instanceof` 一次判"这条中止原因是超时"。
+
+改动面很小（`IdleWatchdog.cs` 4 处、`WatchdogTests.cs` 3 处），但它是一次**去重复**
+而不是改名：`Timeouts.TimeoutOf` 现在对两条路造出来的原因一视同仁。
+判据 `SharesOneReasonTypeWithTheIdleWatchdog` 钉住"同一个类型名"与"deadline 造的原因
+能被 `TimeoutOf` 认出来"。
+
+### 三、`Deadline` 的三件事，每一件都有替代写法在别处看不出差别
+
+**① `timeoutMs <= 0` 是"不设超时"的哨兵，而且它不造合成信号。** 没有计时器就没有要融合的
+第二方：有上游就把上游**原样交回**（`Assert.Same`，同一个实例），没有上游就给一条永不中止的信号。
+包一层新的在行为上几乎一样，但它让"这条路径上没有计时器"变成**不可观测**——而这句话正是这一格的
+全部内容（M9 只改这一处，红两条）。
+
+**② 融合必须保留链接句柄。** 上游 `AbortSignal.any` 对源是弱引用；本仓的
+`CancellationToken.Register` 是强引用（`C285`）。`AbortSignal.Any` 返回的 `AbortSignalLink`
+必须活到 `Deadline.Dispose`，否则每造一条死线就在上游信号上留一个永不摘下的回调。
+⚠️ 这一条**本仓不可观测**（合成信号已经没人持有，摘不掉也看不出来）⇒ `Dispose` 里那句
+`_link.Dispose()` 列进"故意不造假变异"清单。
+
+**③ "先到的那个赢"不靠 `Deadline` 判，靠 `AbortController.Abort` 的幂等。** 第二次 `Abort`
+在已有原因时什么都不做，于是"取消先到、计时器后响"留下的是取消，"计时器先到、取消后响"
+留下的是超时。这两条各自有一条判据，而且它们的**失败形态是反的**：写反了会把
+`TOOL_TIMEOUT` 伪造给一个被用户取消的调用。
+
+### 四、`ClampTimeout` 的上界对"默认值"也生效——这条最容易写出哑夹具
+
+上游是 `Math.min(requested ?? def, max)`。天真的写法是
+`requested is null ? def : Math.Min(requested, max)`，两者在**四条上游用例里的三条**上
+结果完全相同，只有"默认值自己超过上界"那一条分岔（配错的后端默认值 900000 配 600000 的上界，
+必须是 600000，而不是"调用方没给提示就放行"）。M6（去掉 `Min`）与 M3（丢掉 `fallback`）
+从两个方向各打一次，命中集合**不同**：M3 只红一条，M6 红两条。
+
+### 五、15 条变异：**15 红 / 0 绿 / 0 编译失败 / 0 挂住**
+
+`porting/scripts/mutate_timeouts.py`（约 430 行）。模板照 §196 那份，五条硬要求原样保留。
+这一片的判据全靠夹具拨表（`ManualTime`，一个手写的 `TimeProvider`），所以每条变异跑不满 1 秒，
+**没有 `TIMEOUT` 这一族**。
+
+| # | 变异 | 命中 |
+|---|---|---|
+| M1 | `TimeoutReason` 文案少 ` after ` | `CarriesTheCode…`（**整句相等**才抓得住） |
+| M2 | `TimeoutReason` 的 code 被改写（`code + "!"`） | `CarriesTheCode…` ＋ `MatchesOnlyTheRequestedCode…` ＋ `DoesNotMisclassify…` |
+| M3 | `ClampTimeout` 丢掉 fallback（`requested ?? max`） | `FillsTheDefaultWhenTheHintIsAbsent` |
+| M4 | `ClampTimeout` 完全不看非正数 | `RejectsANonPositiveHint…` |
+| M5 | `ClampTimeout` 放行 0（`<= 0` → `< 0`） | 同上（**只有 0 那一行**） |
+| M6 | `ClampTimeout` 不上夹 | `CapsTheHintAtMax` ＋ `CapsTheDefaultItself…` |
+| M7 | 文案把 `name` 写死成 `timeoutMs` | `RejectsANonPositiveHint…`（**自定义名字那一行**） |
+| M8 | `Deadline` 去掉 `<= 0` 早返回 | `ArmsNoTimer…` ＋ `ForwardsTheUpstreamSignalItself…` ＋ `TreatsANegativeTimeout…` |
+| M9 | `<= 0` 时不交回上游信号本身 | `ForwardsTheUpstreamSignalItself…` ＋ `ArmsNoTimer…` |
+| M10 | 去掉上界守卫 | `RejectsDelaysThatNodeWouldClampToOneMillisecond` |
+| M11 | 不造计时器（`handle` 恒为 null） | `AbortsOnTimeout…` ＋ `TimeoutWins…` ＋ `SharesOneReasonType…` |
+| M12 | 不与上游融合（只用自己的计时器信号） | **4 条**：`AbortsOnUpstreamCancellation…` / `CancelWins…` / `ForwardsAPreAborted…` / `DoesNotMisclassify…` |
+| M13 | `TimeoutOf` 忽略 `code` | `MatchesOnlyTheRequestedCode…` ＋ `DoesNotMisclassify…` |
+| M14 | `TimeoutOfReason` 把任意异常都当超时 | **6 条**（含 `ReturnsNullForANonTimeoutReason`） |
+| M15 | `Deadline.Dispose` 不清计时器 | `DisposeClearsTheTimerSoNoAbortFiresAfterwards` |
+
+**三条读法**：
+
+① **`expected-hit` 是我写的猜测，`failed` 才是事实，两者不等要当场解释。** M8 我猜四条，
+实际三条——`ReturnsANeverAbortingSignal…` **合法地**不红：它在拨表**之前**就 `Dispose()` 了，
+计时器清掉了，于是"有没有武装过"在这条路径上观察不到。**这不是缺口，是我猜错了**；
+真正把"0 也去武装计时器"钉住的是另外三条。
+
+② **M13 第一轮只红了一条，说明判据有一半没走公共入口。** `MatchesOnlyTheRequestedCode…`
+原本只调内部入口 `TimeoutOfReason(reason, code)`，而 `TimeoutOf(signal, code)` 那一层薄壳
+**没有任何判据直接走它**——把壳上的 `code` 参数吞掉，只有嵌套死线那条会红。
+处置：在那条判据里补上"信号那条路"两句，M13 重新命中两条。**"判据名字里那件事"与
+"判据实际走的那条路"可以是两件事**（§182 的老坑，这一片第二次踩）。
+
+③ **没有一条靠真实时间。** 每条判据都先把表拨到"差一毫秒"、判"还没中止"，再拨到整点。
+用 `Task.Delay` 写的话，"实现提前中止"这个缺陷会**和正确实现一样绿**——因为 await 之后
+读到的都是"已中止"（教训 12 的同一条，这次落在超时上）。
+
+### 六、三条教训
+
+**① "常量恰好等于类型上界"是一种会静默吃掉守卫的巧合。** `2_147_483_647` 在 JS 里是一个普通
+数字，在 C# 里是 `int.MaxValue`。同一个字面量换个语言就从"上界"变成"类型的边界"，
+于是 `> MAX` 永远为假。**判据是"那个状态能不能被构造出来"**；能想到的检查只有一条：
+把守卫删掉跑一遍，看有没有判据红。这一片的 M10 就是那条检查，而它本来会**绿**。
+
+**② 一行"薄壳"要么有判据直接走它，要么别写。** `TimeoutOf` 的实现只有一句
+`TimeoutOfReason(signal?.Reason, code)`，正因为只有一句，很容易觉得"底层判过了就行"。
+但**被吞掉的是壳上的参数**，底层收不到它，也就判不出来。
+
+**③ 判据要判"先到的那一个"，因为失败形态是反的。** 合成信号的两个来源（取消 / 超时）
+谁先到决定 `TimeoutOf` 返回什么。写反了不会崩，只会把一条 `TOOL_TIMEOUT` 伪造给一个
+被用户取消的调用——下游按 `code` 路由的重试与审计会全部走错分支。
+
+### 七、报数与下一步
+
+`dotnet build Dsh.slnx` **0 警告 0 错误**。第 71 次全量报数（41 个 exe，9 分 13 秒）：批量里 **35 个给了汇总行**
+（**5,092 / 5 / 0**），撞 120 秒上限的 4 个换成了 `Boot.Host` / `Llm` / `Loader` / **`Scope`**
+（`Cordis` 这次 35 秒一次过），按"整份不行就跑逐类/逐方法"补回 **22 ＋ 78 ＋ 96 ＋ 31 = 227** ⇒
+`5,092 ＋ 227 = 5,319`，与本表逐行相加同数（＋5 跳过 = **5,324**）。新工程 `Dsh.Infra.Tests`
+**24 / 0 / 0**（0.229 秒），受重命名影响的 `Dsh.Ai.DeepSeek.Tests` 仍是 **221 / 0**，
+`Dsh.Architecture.Tests` 仍是 **32 / 0**。
+
+⚠️ **这一轮补出一个新事实：逐类跑也会间歇性挂。** `Dsh.Loader.Tests` 的 `IsolationTests`（17）与
+`LoaderTests`（14）在逐类循环里**第一次都跑满 60 秒上限、一个字都没有**，各自重试第二遍 1 秒内
+拿到基线数。所以"降到类级"不是终点保证——**判据是"每一格都拿到汇总行且等于基线"**，
+处置是把"每个单位最多两次"写进循环。同时"家族成员"名单再次证明不是判据：第 70 次是 `Cordis`，
+这次换成 `Scope`。
+
+**下一步**：`guard/timeout-policy`（81 行 / 7 个 `it`）现在只差两样——`tools/execute` 的
+waterfall 事件与 `ctx.tools.get(name, agent)?.timeoutMs`，两样都长在 `ToolRuntime` 上
+（`index.ts` 808–1993）。所以它**仍然不自立**，只是从"差三样"变成"差一样"。
+真正解锁它的仍是装配层（`Context` ＋ 会话日志 ＋ 审批面）。另一条不依赖它的路是
+`guard/repeat-tool-reminder`（240 行 / 409 行 spec）——它只读会话事件，不需要工具注册表，
+值得下一片先量一遍它的事件依赖。

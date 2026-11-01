@@ -73,7 +73,7 @@ porting/
 ├── 00-reference.md                一源七参考 + 规模指纹 + 决策漂移记录 + 同步策略
 ├── 01-baseline.md                 行为基线账（四类证据的施工图）
 ├── 02-differences.md              差异登记账（由 differences.jsonl 渲染）
-├── differences.jsonl              差异机器可读源（323 条）
+├── differences.jsonl              差异机器可读源（325 条）
 ├── 03-acceptance.md               验收账（体检报告模板 + 七参考对照审计 + 未闭合风险）
 ├── 04-layers-and-seams.md         分层、12 个接缝、Cordis→C# 映射、架构护栏
 ├── 05-roadmap.md                  批次表（含 B3.5）、对照锚点、技术选型、工作量估算
@@ -140,9 +140,9 @@ grep -rl "Microsoft.Agents.AI" src/                                             
 
 - 脊柱（B0–B5）+ 测试基建 = **65,606 行**，占行为源全仓 **10.2%** —— 这是本项目的实际范围
 - UI（React + Electron）**168,434 行不移植**（本仓不做 UI，这是范围声明）
-- 落位方式：本仓自建 `Dsh.slnx`，**36 个 `src` 项目全部自己写**（`src/` **348** 个 `.cs` / **90,576** 行；`test/` 42 个工程 / **381** 个 `.cs` / **96,348** 行）
+- 落位方式：本仓自建 `Dsh.slnx`，**36 个 `src` 项目全部自己写**（`src/` **350** 个 `.cs` / **90,822** 行；`test/` 43 个工程 / **383** 个 `.cs` / **96,798** 行）
 - 工具链：**`net11.0` / C# 15**（SDK `11.0.100-rc.3.26522.148`，2026-10-31 由 `net10.0` / C# 14 升上来，动机是 C# 15 的 `union` 声明）。⚠️ 它是 **RC**：退回只需改 `Directory.Build.props` 的一行与 `global.json`（代码里没有 `#if NET10_0`）。SDK 装在用户级 `~/.dotnet`，构建前要 `export DOTNET_ROOT="$HOME/.dotnet"; export PATH="$HOME/.dotnet:$PATH"`
-- 测试：全仓 **5,295 通过 / 5 跳过 / 0 失败（总计 5,300）**，**38 个测试工程**，逐工程数字见 `porting/11-test-baseline.md` 第 70 次。本片（§196 的 `defineTool` ＋ 工具定义类型面）**只动一个工程**：`Dsh.Tools.Tests` 161 → **178**（**+17**），其余 37 个逐位一致。⚠️ **四个工程这次不是"沿用基线"而是换了判法**：`Dsh.Boot.Host.Tests` **31**、`Dsh.Cordis.Tests` **55**、`Dsh.Llm.Tests` **96**、`Dsh.Loader.Tests` **78** —— 四个 exe **整份跑都卡在 `Starting:`**（120 秒上限全 `TIMEOUT`），改**逐类/逐方法跑再把汇总行相加**，三份相加逐位等于基线；`-parallel none` 不管用（`Loader` 照样卡 150 秒）⇒ 挂住的降级终点是**"有汇总行的最小单位"**。细节见 `05-roadmap.md` §196 第六节
+- 测试：全仓 **5,319 通过 / 5 跳过 / 0 失败（总计 5,324）**，**39 个测试工程**，逐工程数字见 `porting/11-test-baseline.md` 第 71 次。本片（§197 的 `util/timeout` 共享超时算术）**新增一个测试工程** `Dsh.Infra.Tests`（**24 / 0**），其余 38 个逐位一致。⚠️ 这一片最重要的一条不是代码而是**度量**：`MAX_TIMER_DELAY_MS` 恰好等于 `int.MaxValue`，用 `int` 做预算参数会让上界守卫**永远不可达**（删掉它一条判据都不会红）⇒ 一律 `long`（`C290`）；`TimeoutReason` 从 `IdleTimeoutException` 改名并接管（上游是一个类型两个用户，两个名字会让 `timeoutOf` 出现两个返回类型）。**15 条变异 15 红 / 0 绿 / 0 编译失败 / 0 挂住**，判据全靠手写的 `ManualTime` 拨表、**没有一条靠真实时间**。细节见 `05-roadmap.md` §197
 - T 批**自建**场景框架 + 回放 + 归一化，**12–18 人日**（不是复用红利，是从零写）
 - MAF 外壳单列 **B3.5**，**8–12 人日**（接线成本）
 - 自建 `DshToolExecutor`（审批/策略/审计）并入 B3，B3 升至 **28–36 人日**

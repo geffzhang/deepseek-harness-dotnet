@@ -1,39 +1,9 @@
 namespace Dsh.Infra;
 
-/// <summary>一次"空闲超时"的完整事实：能力自有的码，加上耗尽的那个截止时间。</summary>
-/// <remarks>
-/// <para>
-/// <b>为什么是一个专门的异常类型而不是 <see cref="TimeoutException"/>：</b>
-/// 这里发生的超时**不是"某个操作慢了"**，而是"provider 在一次流读取里超过
-/// <c>streamIdleTimeoutMs</c> 一个字节都没发"。后者是可重试的传输层事实
-/// （<c>TIMEOUT</c> 在默认可重试集合里），而前者可能是本地 CPU 慢。
-/// 用同一个类型会让适配器在 <c>catch</c> 里分不清该归成 <c>TIMEOUT</c> 还是 <c>TRANSPORT</c>。
-/// </para>
-/// <para>
-/// <b><see cref="Code"/> 必须由能力自己给。</b> 上游的 <c>timeoutOf(x, code)</c> 要求
-/// 码精确匹配才认——这是为了区分"我这一层的超时"与"嵌套的某一层更早声明的超时"。
-/// 本仓把码放进异常本身，判据从"查信号的 reason 再比对"变成"<c>is</c> 加字符串比较"。
-/// </para>
-/// </remarks>
-public sealed class IdleTimeoutException : Exception
-{
-    /// <summary>构造一次空闲超时。</summary>
-    /// <param name="code">声明这个截止时间的那个能力自有的码（例如 <c>MESSAGES_IDLE</c>）。</param>
-    /// <param name="timeoutMs">耗尽的空闲间隔。</param>
-    public IdleTimeoutException(string code, int timeoutMs)
-        : base($"{code} after {timeoutMs}ms")
-    {
-        ArgumentNullException.ThrowIfNull(code);
-        Code = code;
-        TimeoutMs = timeoutMs;
-    }
-
-    /// <summary>声明这个截止时间的那个能力自有的码。</summary>
-    public string Code { get; }
-
-    /// <summary>耗尽的空闲间隔（毫秒）。</summary>
-    public int TimeoutMs { get; }
-}
+// 空闲超时的原因类型与"整条调用的死线"共用同一个 <see cref="TimeoutReason"/>（Type 定义在
+// TimeoutReason.cs）——上游 `dsh-timeout` 就是这么设计的，理由是 `timeoutOf(x, code)` 要能
+// 用一个 `instanceof` 判"这条中止原因是超时"。本仓原先叫 `IdleTimeoutException`（那时只有
+// 本类一个用户），§197 并入上游的名字：两个类型并存会让 `Timeouts.TimeoutOf` 出现两个返回类型。
 
 /// <summary>
 /// 围绕"一次未完成的迭代器索取"可重新计时的空闲看门狗。
@@ -70,11 +40,19 @@ public sealed class IdleWatchdog : IDisposable
 {
     /// <summary>Node 的 <c>setTimeout</c> 在不被夹到 1 毫秒的前提下能接受的最大延迟。</summary>
     /// <remarks>
+    /// <para>
     /// 上游是 Node 进程，超过这个值 <c>setTimeout</c> 会**悄悄**变成 1 毫秒——
     /// 那不是"等很久"，那是"立刻超时"，而且没有任何报错。本仓的时间源没有这个缺陷，
     /// 但上界照抄：它是一个配置值的合法性判据，两个实现应当在同一个地方拒绝同一个输入。
+    /// </para>
+    /// <para>
+    /// <b>这里只是上游同一个常量的窄化视图。</b> 真正的定义在 <see cref="Timeouts.MaxTimerDelayMs"/>
+    /// （<see cref="long"/>），本类保留一格 <see cref="int"/> 是因为本类的预算参数就是 <see cref="int"/>
+    /// ——同一个数字两处声明会各自漂，所以写成从那一格赋值（编译期常量可以互相赋值，
+    /// 仍是单一来源）。
+    /// </para>
     /// </remarks>
-    public const int MaxTimerDelayMs = 2_147_483_647;
+    public const int MaxTimerDelayMs = (int)Timeouts.MaxTimerDelayMs;
 
     private readonly int _timeoutMs;
     private readonly TimeProvider _time;
@@ -95,10 +73,10 @@ public sealed class IdleWatchdog : IDisposable
         _ = _timeout.Token.Register(
             static state =>
             {
-                var (watchdog, reason) = ((IdleWatchdog, IdleTimeoutException))state!;
+                var (watchdog, reason) = ((IdleWatchdog, TimeoutReason))state!;
                 watchdog._elapsed.TrySetException(reason);
             },
-            (this, new IdleTimeoutException(code, timeoutMs)),
+            (this, new TimeoutReason(code, timeoutMs)),
             useSynchronizationContext: false);
 
         // 超时与"迭代器恰好同时完成"会赛出 move 胜的那一支，那时没有任何人 await
@@ -151,7 +129,7 @@ public sealed class IdleWatchdog : IDisposable
     /// <typeparam name="T">元素类型。</typeparam>
     /// <param name="iterator">代表 provider 进展的迭代器。</param>
     /// <returns>迭代器的下一个结果。</returns>
-    /// <exception cref="IdleTimeoutException">空闲间隔先耗尽。</exception>
+    /// <exception cref="TimeoutReason">空闲间隔先耗尽。</exception>
     /// <exception cref="ObjectDisposedException">看门狗已处置。</exception>
     /// <exception cref="InvalidOperationException">上一次索取还没结束。</exception>
     /// <remarks>

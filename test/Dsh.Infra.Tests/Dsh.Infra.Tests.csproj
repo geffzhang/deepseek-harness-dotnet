@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Infra 的行为测试。上游对应 `packages/util/timeout`（212 行 / 21 个 `it` 的新半边）。
+
+    为什么单独开一个工程而不是塞进某个已有测试工程：这一层的两个类型
+    （`Timeouts` / `Deadline`）没有别的归属——`IdleWatchdog` 的判据暂时还住在
+    `Dsh.Ai.DeepSeek.Tests` 里（它是第一个用户），但 `deadline` 的用户面横跨
+    工具执行、web 抓取、shell 与所有 `guard/*` 插件，塞进任何一个都是"借住"。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Infra.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Infra\Dsh.Infra.csproj" />
+  </ItemGroup>
+
+</Project>
