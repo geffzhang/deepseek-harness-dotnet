@@ -19511,3 +19511,195 @@ L5→L5 的横向边，或者复制一份。两条都不能要（横向边在分
 `/s` 与 `/d`（`C:\Users` 也变成 `C:/Users`）⇒ 42 个工程全部报 `None`、`TOTAL passed=0`，而
 **exit 仍是 0、耗时看着都正常**。代价是一次 10 分钟的报数白跑。处置：带正则/反斜杠的脚本一律
 用文件写入，别拼进命令行。
+
+## §196 B3.6g：`defineTool` 与"工具定义"类型面（判据 17 条）
+
+**本片的切法是被上一片的账推翻之后重新算出来的。** 账本原写"下一片 `ptc.ts`（792，判据自立）"；
+实测它的 import 块：**值导入**有 `./index.ts` 的 `TOOL_RUNTIME_SCHEDULER`、`dsh-sandbox` 的
+`approveEscalation` / `ESCALATION_TARGETS` / `validateEscalationArgs`、`dsh-ptc-runtime` 的
+`PtcRuntime` 基类，**类型导入**有 `ToolDefinition` / `ToolRunContext` / `ToolExecutionResult` /
+`PtcDispatchLog`。而 `dsh-sandbox`、`dsh-ptc-runtime`、`dsh-user-approval` 这三个包
+**在 `porting/` 里一次都没出现过**——批次表把审批/策略写成"自建 `DshToolExecutor`"（`C024`），
+`ptc-runtime` 连名字都没有。⇒ **`ptc.ts` 不是判据自立**：它要 `index.ts`（1,993 行）＋两个
+本仓没打算照抄的上游包。上游 `ptc.spec.ts` 有 **2,528 行 / 100 个 `it`**，也是 B3 里最大的一份。
+
+于是下一片只能落在那三件东西的**共同前提**上：`defineTool` / `presentation.ts` / `ptc.ts`
+都要一个 `ToolDefinition`，而 `defineTool` 自己就是那个定义的唯一生产者。本片落三个文件
+（共 744 行含注释）：
+
+| 文件 | 行数 | 对应上游 | 内容 |
+|---|---|---|---|
+| `src/Dsh.Tools/Presentation.cs` | 335 | `presentation.ts`（389） | 渲染意图词表：`ToolCallKind` 枚举 ＋ **两个联合**（`ToolCallView` 3 支、`ToolResultView` **8** 支）＋ 七个小记录 |
+| `src/Dsh.Tools/ToolDefinition.cs` | 241 | `index.ts` 的声明段（113–807）子集 | `ToolDefinition` / `ToolOutputDefinition` / `ToolResult` / `ToolExecution` / `ToolRunContext` / `ToolExecutionResult`（联合 2 支）/ `ToolErrorInfo` / `ToolFailure` |
+| `src/Dsh.Tools/DefineTool.cs` | 168 | `schema.ts` 的 461–632 | `DefineToolOptions` / `ToolOutputSpec` / `DefineTool.Create` |
+
+判据在 `test/Dsh.Tools.Tests/DefineToolTests.cs`（368 行 / **17 条**）：上游 `tools.spec.ts` 里
+`defineTool` 段的 **6 个 `it`** 中 5 条 1:1 落地（第 6 条在本仓不成立，见 `C288`）＋ **11 条自有**。
+`Dsh.Tools.Tests` 161 → **178**。
+
+### 一、为什么先落"类型面"而不是先落注册表
+
+`index.ts` 其实是**两个半边**：113–807 是纯声明（约 700 行，`ToolDefinition` / `ToolExecution` /
+`ToolExecutionResult` / 两个决策联合 / `Config`），808–1993 是 `ToolRuntime`（1,185 行）。
+注册表那一半要三样本仓还没有的东西：一个真的 `Context` 装配、一份真的会话日志、一个**能记账的
+审批面**（批次表把这条写成自建）；再加 `PtcRuntime` 这个上游包连移植计划都没有。
+
+而声明那一半的**消费者是明确的**：`defineTool` 造 `ToolDefinition`、`presentation.ts` 供
+`presentCall` / `presentResult` 的返回类型。有消费者的类型才落，没有消费者的 API 不造
+（§184 对 `WaterfallAsync` 的处置，此处同一把尺子）。代价如实记：`ToolExecution` 少三格
+（`C289`），其中 `agent` 那一格又牵出"`IAgent` 住哪一层"的老问题——`Dsh.Tools` 与
+`Dsh.AgentLoop` 同为 L5，横向边在分层图里没有位置（§195 那次是取消原语上移 L1）。
+
+### 二、`ToolDefinition` 为什么是组合：TS 的接口继承在 C# 没有对应物（`C286`）
+
+上游 `ToolDefinition extends ToolSchema`，读起来是"一个工具定义**就是**一份工具声明再多几格"。
+本仓的 `Dsh.Ai.ToolSchema` 是 `sealed record`——**不能继承**，而且那个 `sealed` 是那一层故意的
+选择（它是线格式载体，派生一份会改变相等语义：两条原本相等的声明会因为多出来的执行函数而不等）。
+
+剩下两条路：复制四个字段，或者持有一份。复制是"同一份声明有两处可以各自漂的存放处"——
+`Name` 在一处改了、`schema()` 读的是另一处，症状是模型看到的工具名和日志里的不一样。
+于是落成 `ToolDefinition(ToolSchema Schema, …)`，`DeferLoading` 也只有 `Schema` 上那一处。
+
+⚠️ **这条的代价写在条目里而不是藏着**：若日后有人把 `Name` 复制到 `ToolDefinition` 上，
+本片那条判据（`CarriesNameDescriptionAndDeferLoadingOntoTheSchema`）**不会红**——它读的是
+`Schema`。真正会红的是 `index.ts` 那一片的"注册表读哪一份"，归那时补。
+
+### 三、`ToolResultView` 的嵌套联合必须展平；而"`Card` 留不留"要有一条可复用的规矩（`C287`）
+
+上游是 `Generic | Terminal | Diff | SearchResultView | Read | WebResultView`，后两条各自还是
+一层联合。TS 的联合在类型层面**自动展平**，C# 15 的 `union` **不能把另一个联合当事例**（事例
+必须是具体类型），于是本仓直接列八支。要保留那层别名只能给子联合造一个包装记录——那是把
+"两种检索"变成"一个有两种的容器"，消费者得拆两次才拿得到 `files` 或 `paths`。
+
+判别字段的处置本片第一次需要一条**可复用的**规矩，而不是逐个凭感觉：
+
+> **比事例类型粗就保留，一一对应就去掉。**
+
+`card` 有六个值对八个事例（两个检索共用 `search`、两个 web 共用 `web`），UI 可以合法地
+"把两种检索当一类画" ⇒ 它是真信息，保留，而且写成**常量属性**（`=> "search"`）而不是构造
+参数——常量属性没法被构造错，于是"字符串与事例不一致"这个状态不存在。
+`shape: 'matches' | 'paths'` 与 `kind: 'search' | 'fetch'` 各自与事例一一对应 ⇒ 去掉，
+写出来只是把同一件事说两遍（§180 的"双闸门"）。
+
+同一条规矩用到 `ToolCallView` 上就得到相反的结果：三支与 `card` 一一对应 ⇒ 那边**一个判别
+字段都不留**。于是本仓第一次出现"同一个类型族里两种判别方式并存"，理由写在两个类型上，
+避免下一个人把它们"统一"掉。判据 `SharesOneCardValueAcrossTheTwoVariantsOfOneFamily`。
+
+### 四、`defineTool` 的四件事，各自可红
+
+① **两棵 schema 在定义时编译**（参数一棵、输出一棵），编译失败原样抛——作者得改；
+② `Execute` 先校验再进工具体，参数不合法抛 `ToolArgsError` 而**不是**让工具体自己发现；
+③ 三个"只给人看"的回调（`PresentCall` / `PresentResult` / `IsConcurrencySafe`）在参数不合法时
+**退化**（`null` / `null` / `false`），**绝不抛**——它们会跑在**会话日志重放**上，拿到的是任意
+历史参数（可能来自一个更老的 schema），抛出去等于一次重放把 UI 打死；
+④ 七个可选项只在给了的时候才挂（上游靠 `Object.hasOwn`，本仓靠可空委托：可空委托**就是**
+那个差别本身，不存在"挂了但值是 null"这种状态）。
+
+**"只编译一次"不可观测，所以不造假变异。** 每次重编译出来的 schema 与第一次相等，行为逐字
+相同，任何判据都读不出来。它存在的理由不是"能测出来"，而是"校验用的 schema 与交给模型的
+schema 是同一棵树"这件事只该有一个来源。同 §195 对 `AbortSignal.Any` 里"已中止一侧立刻传过去"
+的处置：**说不清的绿不写进覆盖账**。
+
+### 五、18 条变异：**18 红 / 0 绿 / 0 编译失败 / 0 挂住**
+
+`porting/scripts/mutate_define_tool.py`（475 行）。模板照 §195 那份，五条硬要求原样保留
+（先 `rmtree` 再 `snapshot()`、`--no-incremental` 重建、跑重建出来的那个 exe、输出走文件重定向、
+末尾从 pristine 还原并重建），基线绿了才拍快照，`cwd` 钉仓库根、基线连跑两遍。
+
+| # | 变异 | 命中 |
+|---|---|---|
+| M1 | `timeoutMs` 守卫从 `<= 0` 改成 `< 0`（0 放行） | `RejectsAZeroOrNegativeTimeout` |
+| M2 | 整个守卫删掉 | 同上 |
+| M3 | 文案 `positive finite` → `positive` | 同上（**整句相等**才抓得住） |
+| M4 | `Execute` 不校验就进工具体 | `RejectsMalformedArgumentsBeforeTheBodyRuns` |
+| M5 | 校验失败抛 `InvalidOperationException` 而不是 `ToolArgsError` | 同上 |
+| M6 | `presentCall` 不做软校验 | `ValidatesPresenterArgumentsSoftlySoReplayNeverThrows` |
+| M7 | `presentResult` 不做软校验 | 同上 |
+| M8 | `isConcurrencySafe` 不做软校验 | `TreatsAnInvalidConcurrencyProbeAsExclusiveWithoutThrowing` |
+| M9 | 软校验反向（合法参数反而互斥） | 同上 |
+| M10 | 枚举把 `Other` 挪出 0 位（需要两个片段：先删首位、再补到末尾） | `DefaultsTheCallKindToOther` |
+| M11 | `SearchPathsCard.Card` 写成 `paths` | `SharesOneCardValueAcrossTheTwoVariantsOfOneFamily` |
+| M12 | `Success.IsError` 反成 `true` | `ReportsTheErrorFlagFromTheResultVariantNotFromAField` |
+| M13 | 参数 schema 不编译（原样当 schema 用） | **4 条**：`CompilesTheParameterRoot…` ＋ 三条连锁（校验器对"逐属性 map"下手，拒绝与软校验一起塌） |
+| M14 | 输出 schema 不编译 | `CompilesTheOutputRootSoTheAuthorOnlyJsonNodeLosesItsType` |
+| M15 | `DeferLoading` 恒真 | `CarriesNameDescriptionAndDeferLoadingOntoTheSchema` |
+| M16 | `DeferContext` 不记录 | `CollectsDeferredContextsInCallOrder` |
+| M17 | `ConcludeTurn` 不置位（`= true` → `= false`，保留赋值否则 `CS0649`） | `ConcludesTheTurnOnlyWhenAsked` |
+| M18 | 工具体拿到 `null` 而不是入参 | `RunsTheBodyWithTheArgumentsItValidated` |
+
+**三条读法**：
+
+① **每一条的 `expected-hit` 都非空**，本轮没有出现"红了但没打中"（§195 的 M1 那种）。
+M13 红 4 条不是"覆盖 4 处"——只有第一条是**为它**准备的，另外三条是"校验器拿到一棵不是 schema
+的树"的连锁。**"N 条红"说的是影响面，"命中哪一条"说的是判据面**，两个都要记（§195 教训 ②）。
+
+② **M3 与 M17 是"看起来只改一个字"的那一类，但都落在判据上**：M3 之所以能红，是因为那条
+判据判的是**整句**而不是 `toThrow(/positive/)`；M17 之所以能编译，是因为 `= false` 保留了赋值
+（写 `_ = _concludesTurn;` 会让字段变成"从未赋值"⇒ `CS0649`，本仓警告即错误）。
+
+③ **两条故意不写**（理由在脚本头注里，不在覆盖账里）：把"只编译一次"提到闭包外——重编译出来的
+schema 与第一次相等，行为逐字相同，任何判据都读不出来；以及 `ParametersOf` 里那次强转——编译
+出来的根**一定**是对象根，去掉它只会变成编译错误，`?? throw` 那一支没有可构造的输入。
+
+
+### 六、第 70 次报数：34 个汇总行 ＋ 4 个"降到类/方法才测得出来"的工程
+
+`run_tests_exe_196.py`（逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**、**不接管道**、
+超时按该 exe 自己的镜像名 `taskkill`）跑了 **9 分 06 秒 / 40 个 exe**：
+
+- **34 个给了汇总行**：5,035 通过 / 5 跳过 / 0 失败；
+- **2 个夹具 exe** 报 `NO-SUMMARY(exit=2)`（`TestSupport.LeaseHolder` / `TestSupport.ProfileInitRacer`，无汇总行属正常）；
+- **4 个跑满 120 秒仍停在 `Starting:`**：`Boot.Host` / `Cordis` / `Llm` / `Loader`。
+
+四个撞上限的**换了判法**（**不是沿用基线**）：`Cordis` 单独跑 **68 秒 / 55 / exit=0**；另三个
+**逐类跑再把汇总行相加**——`Loader` 5+9+8+16+9+17+14 = **78**，`Llm` 20+17+18+3+17+21 = **96**，
+`Boot.Host` 4+9+4+4+10 = **31**（`BootTreeTests` 类级必卡，逐方法跑：1 ＋ 理论 **6** 行 ＋ 1 ＋ 1 ＋ 1）。
+三份相加**逐位等于基线**，于是 `5,035 ＋ 260 = 5,295`（＋5 跳过 = **5,300**），与"逐行相加 5,295"
+同数。本片条数只动一个工程：`Dsh.Tools.Tests` 161 → **178**（**+17**）。
+
+**四条读法**：① **"整份挂住"与"每条都过"可以同时成立**（`Loader` 整份 150 秒零输出、7 个类 2 秒
+跑完 78 条）⇒ "它在挂住家族里"**不构成**"数字只能沿用"；② **`-parallel none` 这次不管用**
+（`Loader` 照样卡 150 秒）——它省的是并发，不是"进程不退出"；③ **类级挂住要继续降到方法级**
+（`BootTreeTests` 整类 100 秒无输出、逐方法 2 秒全绿），降级的终点是**"有汇总行的最小单位"**；
+④ **`-list classes` / `-list methods` 先得能跑通**——两个都在 60 秒内出清单，说明坏在**执行或退出**，
+不在发现；连 `-list` 都挂就是另一类问题，别往下拆。
+
+⚠️ **两个脚本自己各出过一次错，两次都值得记**：① `report_196.py` 的英文汇总正则被 shell 写成
+`Total://s*(?P<total>//d+)`（`\s`／`\d` 转义成 `//s`／`//d`）⇒ **34 行全报"无汇总行"、脚本还
+`exit=0`**——教训 ⑦（heredoc 写正则）第二次，受害的是"直接跑 exe 只有英文汇总"这一侧。处置：
+正则一律经 `Write`/`Edit` 落盘，**落盘后 `grep '//s\|//d'` 自查**。② 新加的
+`compare_baseline_196.py` 先打「实测抓到几个 vs 表里有几个」，它当场抓出**合计行落后 17 条**
+（表里 `Dsh.Tools.Tests` 已是 178、合计还写着 5,278）——第 59 次那个"格子对、合计落后"的老坑
+第三次出现 ⇒ **合计行必须由逐行相加得出，而这需要一个脚本，不是一双眼睛**。
+
+### 七、六条教训
+
+**① "下一片"的账也会算错，而判据是"值导入"不是"行数"。** 账本把 `ptc.ts` 写成"792 行、判据自立"，
+它确实只 `import type` 了三个类型——**但它还值导入了三样东西**：`./index.ts` 的
+`TOOL_RUNTIME_SCHEDULER`（`unique symbol`）、`dsh-sandbox` 的 `approveEscalation`、
+`dsh-ptc-runtime` 的 `PtcRuntime`（要 `extends` 的基类）。**`import type` 的比例不是可移植性的
+度量，"我要调用谁的代码"才是。** 处置：`grep -n "^import"` 之后逐个看有没有 `type` 前缀，
+别只数行数。
+
+**② 类型面可以单独成一片，但前提是消费者在同一片。** `ToolDefinition` 的三组消费者——
+`defineTool`（生产者）、`presentCall` / `presentResult` 的返回类型（`presentation.ts`）、
+`PtcCalls` 的兄弟 `ptc.ts`——前两个都在这片里。注册表那一半（1,185 行 `ToolRuntime`）等到
+有审批面再落，否则就是"给没有判据的分支造 API"。
+
+**③ `Assert.IsType<T>` 对联合要先读 `.Value`（第二次踩，§190 的后半）。** 第一轮红在
+`Value is not the exact type — Expected GenericCard, Actual ToolCallView`：联合是**值类型**，
+装箱之后类型恒为联合本身。
+
+**④ `Nullable<联合>` 让 `Assert.Null` / `Assert.NotNull` 没有落点（xUnit2002）。** 于是
+"没有呈现意图"要判 `HasValue`，而 `Assert.True(x.HasValue)` **不会**把流分析收窄到 `.Value`
+（CS8629）⇒ 夹具里补一个 `Require<T>(T?, what)`：判 `HasValue`、再 `GetValueOrDefault()`。
+这是"联合是值类型"这条事实第三次以不同形状咬人（前两次是 `Assert.IsType` 与 `null =>` 臂）。
+
+**⑤ 期望值又一次来自自己的头而不是验证器。** 我按"根有名字"把拒绝文案写成
+`missing required property "arguments.path"`；真值是 `"path"`——空 path 是"匿名根"哨兵，
+**属性名在根这一层是裸写的**（§192 的注释里写着，我没读）。两条一起钉才抓得住：
+先判"与 `AuthorSchema.ValidateArgs` 逐条相等"（证明走的同一个校验器），再判整句（钉格式）。
+
+**⑥ `UnionShapeTests` 第二次咬人，咬的时候照做。** 三个新联合（`ToolCallView` /
+`ToolResultView` / `ToolExecutionResult`）一次全被点名，处置是补清单 ＋ 每一条一句理由。
+它要的从来不是"别加联合"，是"**加联合必须是一次显式决定**"。

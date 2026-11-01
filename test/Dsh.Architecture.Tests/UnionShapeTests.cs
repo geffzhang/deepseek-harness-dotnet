@@ -23,7 +23,7 @@ public sealed class UnionShapeTests
 {
     /// <summary>今天真正写成联合的类型（全名与元数据一致：嵌套类型用 <c>+</c>）。</summary>
     /// <remarks>
-    /// 只有九个，而且每一个都有独立理由：
+    /// 只有十二个，而且每一个都有独立理由：
     /// <list type="bullet">
     /// <item><description><c>Dsh.Cmdline.DshParseResult</c> —— 两种结局，消费方按结局分派后再也不看它。</description></item>
     /// <item><description><c>Dsh.Cmdline.DshInvocation</c> —— 四种调用形态，启动器必须逐支处理。</description></item>
@@ -32,6 +32,8 @@ public sealed class UnionShapeTests
     /// <item><description><c>Dsh.Tools.AuthorSchema+NodeDestination</c>（4 支）／<c>+PropertyMapDestination</c>（2 支）／<c>+CompileTask</c>（5 支）—— §192 落的三条，都是"一个值属于封闭的一组事例"，只在本文件内分派、没有共享成员。</description></item>
     /// <item><description><c>Dsh.Tools.TsTypes+DocumentPart</c>（2 支）—— §193 落的那条：一段类型文本要么是字面量、要么是嵌套文档，展平函数必须逐支处理。</description></item>
     /// <item><description><c>Dsh.Tools.PyTypes+TypeText</c>（3 支）—— §194 落的那条，与 <c>DocumentPart</c> 判据相同但多一支：<c>PrefixText</c> 只有联合才用得上（一元前缀套子），叶子的 <c>Prefix</c> 恒空。</description></item>
+    /// <item><description><c>Dsh.Tools.ToolCallView</c>（3 支）／<c>ToolResultView</c>（8 支）—— §196 落的渲染意图词表：上游 <c>card</c> 是判别字符串，本仓的判别是事例类型。结果侧那八支是**展平**的（上游把 <c>SearchResultView</c>／<c>WebResultView</c> 嵌在联合里，TS 会自动展平，C# 不能把联合当事例），所以 <c>Card</c> 留在记录上——它比事例类型**粗**（两个检索共用一个 <c>search</c>），不是同一件事写两遍。</description></item>
+    /// <item><description><c>Dsh.Tools.ToolExecutionResult</c>（2 支）—— §196 落的那条：成功与失败的 <c>value</c>／<c>error</c> 互斥（上游写成 <c>?: never</c>），一条记录加可空字段会造出"失败却带成功值"这个状态。</description></item>
     /// </list>
     /// <para>
     /// <b>同一份代码里还有两台状态机没换（<c>JsonSchemaValueValidation.ValueFrame</c> 与
@@ -50,6 +52,9 @@ public sealed class UnionShapeTests
         "Dsh.Tools.AuthorSchema+PropertyMapDestination",
         "Dsh.Tools.JsonSchemaGuard+SchemaWalkTask",
         "Dsh.Tools.PyTypes+TypeText",
+        "Dsh.Tools.ToolCallView",
+        "Dsh.Tools.ToolExecutionResult",
+        "Dsh.Tools.ToolResultView",
         "Dsh.Tools.TsTypes+DocumentPart",
     ];
 

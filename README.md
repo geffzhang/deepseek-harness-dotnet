@@ -73,7 +73,7 @@ porting/
 ├── 00-reference.md                一源七参考 + 规模指纹 + 决策漂移记录 + 同步策略
 ├── 01-baseline.md                 行为基线账（四类证据的施工图）
 ├── 02-differences.md              差异登记账（由 differences.jsonl 渲染）
-├── differences.jsonl              差异机器可读源（314 条）
+├── differences.jsonl              差异机器可读源（323 条）
 ├── 03-acceptance.md               验收账（体检报告模板 + 七参考对照审计 + 未闭合风险）
 ├── 04-layers-and-seams.md         分层、12 个接缝、Cordis→C# 映射、架构护栏
 ├── 05-roadmap.md                  批次表（含 B3.5）、对照锚点、技术选型、工作量估算
@@ -140,9 +140,9 @@ grep -rl "Microsoft.Agents.AI" src/                                             
 
 - 脊柱（B0–B5）+ 测试基建 = **65,606 行**，占行为源全仓 **10.2%** —— 这是本项目的实际范围
 - UI（React + Electron）**168,434 行不移植**（本仓不做 UI，这是范围声明）
-- 落位方式：本仓自建 `Dsh.slnx`，**36 个 `src` 项目全部自己写**（`src/` **345** 个 `.cs` / **89,832** 行；`test/` 42 个工程 / **380** 个 `.cs` / **95,975** 行）
+- 落位方式：本仓自建 `Dsh.slnx`，**36 个 `src` 项目全部自己写**（`src/` **348** 个 `.cs` / **90,576** 行；`test/` 42 个工程 / **381** 个 `.cs` / **96,348** 行）
 - 工具链：**`net11.0` / C# 15**（SDK `11.0.100-rc.3.26522.148`，2026-10-31 由 `net10.0` / C# 14 升上来，动机是 C# 15 的 `union` 声明）。⚠️ 它是 **RC**：退回只需改 `Directory.Build.props` 的一行与 `global.json`（代码里没有 `#if NET10_0`）。SDK 装在用户级 `~/.dotnet`，构建前要 `export DOTNET_ROOT="$HOME/.dotnet"; export PATH="$HOME/.dotnet:$PATH"`
-- 测试：全仓 **5,278 通过 / 5 跳过 / 0 失败（总计 5,283）**，**38 个测试工程**，逐工程数字见 `porting/11-test-baseline.md` 第 69 次。本片（§195 的 `ptc-calls.ts`）只动三个工程：`Dsh.Tools.Tests` 153 → **161**、`Dsh.AgentLoop.Tests` 176 → **179**、`Dsh.Session.Json.Tests` 169 → **171**（**+13**），其余 35 个逐位一致。⚠️ 两格**沿用基线**：`Dsh.Boot.Host.Tests` **31**（第 64–69 共六次没测到）与 `Dsh.Llm.Tests` **96**（本轮撞 45 秒上限），沿用**有判据**：两个 csproj 与传递依赖都不引本片改动的四个工程。⚠️ **`Dsh.AgentLoop.Tests` 从这次起进"挂住家族"，但它有复现链**：同一个 exe 从 `bin/Debug/net11.0` 里跑停在 `Starting:`、从仓库根跑 **179 / 0.65 秒**；刚 `--no-incremental` 构建完的第一跑约一半概率挂（第 1 跑挂、第 2 跑 1.09 秒）⇒ 报数一律"cwd 钉仓库根 ＋ 连跑两遍"，根因未查明。细节见 `05-roadmap.md` §195
+- 测试：全仓 **5,295 通过 / 5 跳过 / 0 失败（总计 5,300）**，**38 个测试工程**，逐工程数字见 `porting/11-test-baseline.md` 第 70 次。本片（§196 的 `defineTool` ＋ 工具定义类型面）**只动一个工程**：`Dsh.Tools.Tests` 161 → **178**（**+17**），其余 37 个逐位一致。⚠️ **四个工程这次不是"沿用基线"而是换了判法**：`Dsh.Boot.Host.Tests` **31**、`Dsh.Cordis.Tests` **55**、`Dsh.Llm.Tests` **96**、`Dsh.Loader.Tests` **78** —— 四个 exe **整份跑都卡在 `Starting:`**（120 秒上限全 `TIMEOUT`），改**逐类/逐方法跑再把汇总行相加**，三份相加逐位等于基线；`-parallel none` 不管用（`Loader` 照样卡 150 秒）⇒ 挂住的降级终点是**"有汇总行的最小单位"**。细节见 `05-roadmap.md` §196 第六节
 - T 批**自建**场景框架 + 回放 + 归一化，**12–18 人日**（不是复用红利，是从零写）
 - MAF 外壳单列 **B3.5**，**8–12 人日**（接线成本）
 - 自建 `DshToolExecutor`（审批/策略/审计）并入 B3，B3 升至 **28–36 人日**
