@@ -20750,7 +20750,7 @@ or abandoning the tool promise"*。三句话拆开：
 3. **环绕点只能是 `tools/execute`**。`pre-execute` 上只能拒绝、不能替换；只有瀑布里 `next()` 之后的
    返回点，才知道工具已经跑到静默，也才有权力把结论换掉。
 
-新建 ``src/Dsh.Guard.TimeoutPolicy``（`TimeoutPolicy.cs`，含注释 196 行）＋
+新建 ``src/Dsh.Guard.TimeoutPolicy``（`TimeoutPolicy.cs`，含注释 153 行）＋
 ``test/Dsh.Guard.TimeoutPolicy.Tests``（`TimeoutPolicyTests.cs` ＋ `GlobalUsings.cs`）。
 四条实现决定：
 
@@ -20778,7 +20778,7 @@ or abandoning the tool promise"*。三句话拆开：
 | TOOL_TIMEOUT replacement（死线赢 / provider 自己的错 / 取消先到 / 超时先到） | 4 | 4 |
 | contract（`TOOL_TIMEOUT` 常量） | 1 | 1 |
 | disposal（HMR 安全） | 1 | 1 |
-| real-load-path（无默认导出 ／ 经加载器起得来） | 2 | 1（合并） |
+| real-load-path（无默认导出 ／ 经加载器起得来） | 2 | 2（均改判） |
 | **自有** | — | **1** |
 
 **两处改判，理由是同一条：那个陷阱在本仓不存在。** 上游第 11／12 条判的是 ESM 的

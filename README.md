@@ -142,7 +142,7 @@ grep -rl "Microsoft.Agents.AI" src/                                             
 - UI（React + Electron）**168,434 行不移植**（本仓不做 UI，这是范围声明）
 - 落位方式：本仓自建 `Dsh.slnx`，**39 个 `src` 项目全部自己写**（`src/` **367** 个 `.cs` / **95,041** 行；`test/` 46 个工程 / **398** 个 `.cs` / **100,906** 行）
 - 工具链：**`net11.0` / C# 15**（SDK `11.0.100-rc.3.26522.148`，2026-10-31 由 `net10.0` / C# 14 升上来，动机是 C# 15 的 `union` 声明）。⚠️ 它是 **RC**：退回只需改 `Directory.Build.props` 的一行与 `global.json`（代码里没有 `#if NET10_0`）。SDK 装在用户级 `~/.dotnet`，构建前要 `export DOTNET_ROOT="$HOME/.dotnet"; export PATH="$HOME/.dotnet:$PATH"`
-- 测试：全仓 **5,460 通过 / 5 跳过 / 0 失败（总计 5,465）**，**42 个测试工程**，逐工程数字见 `porting/11-test-baseline.md` 第 76 次。本片（§205 的 `guard/timeout-policy`）**新增一个测试工程** `Dsh.Guard.TimeoutPolicy.Tests`（**13 / 0**）＋ `Dsh.Tools.Tests` 227 → **229**（**+2**：`FuseSignals` 的融合与 `DispatchBodyAsync` 的 `finally` 还原，§204 明写"留给下一片"），**12 条变异 12 红 / 0 绿 / 0 编译失败 / 0 挂住**。⚠️ 这一轮撞 120 秒上限的只剩两个工程（`Boot.Host` / `Llm`；`Cordis` 31 秒、`Loader` 一次过 78），降级后 **31 ＋ 96** 逐位等于基线。细节见 `05-roadmap.md` §205
+- 测试：全仓 **5,460 通过 / 5 跳过 / 0 失败（总计 5,465）**，**42 个测试工程**（逐工程有汇总行的那些；`test/` 下另外 4 个 `Dsh.TestSupport.*` 辅助工程只提供夹具、不跑用例，合起来是 46 个），逐工程数字见 `porting/11-test-baseline.md` 第 76 次。本片（§205 的 `guard/timeout-policy`）**新增一个测试工程** `Dsh.Guard.TimeoutPolicy.Tests`（**13 / 0**）＋ `Dsh.Tools.Tests` 227 → **229**（**+2**：`FuseSignals` 的融合与 `DispatchBodyAsync` 的 `finally` 还原，§204 明写"留给下一片"），**12 条变异 12 红 / 0 绿 / 0 编译失败 / 0 挂住**。⚠️ 这一轮撞 120 秒上限的只剩两个工程（`Boot.Host` / `Llm`；`Cordis` 31 秒、`Loader` 一次过 78），降级后 **31 ＋ 96** 逐位等于基线。细节见 `05-roadmap.md` §205
 - T 批**自建**场景框架 + 回放 + 归一化，**12–18 人日**（不是复用红利，是从零写）
 - MAF 外壳单列 **B3.5**，**8–12 人日**（接线成本）
 - 自建 `DshToolExecutor`（审批/策略/审计）并入 B3，B3 升至 **28–36 人日**
