@@ -68,7 +68,38 @@ public sealed record ToolExecution(
     ToolCallId RootCallId,
     string Name,
     object? Arguments,
-    AbortSignal Signal);
+    AbortSignal Signal,
+    object? Agent = null,
+    object? Parent = null);
+
+/// <summary>发起一次调用的输入（上游 <c>ToolExecutionInput</c>）：注册表在派发前补齐身份。</summary>
+/// <param name="CallId">模型请求的那次调用 id；同时是默认的根 id。</param>
+/// <param name="Name">被调用的工具名。</param>
+/// <param name="Arguments">模型给的参数（本片不校验，校验在工具自己的 schema 里）。</param>
+/// <param name="Signal">调用方拥有的取消信号。</param>
+/// <param name="RootCallId">拥有这棵执行树的根调用 id；省略表示这就是根。</param>
+/// <param name="Agent">发起调用的代理（作用域键）；省略表示没有主体。</param>
+/// <param name="Parent">PTC 子派发的外层令牌；省略表示这不是嵌套派发。</param>
+/// <remarks>
+/// <b><paramref name="Agent"/> 与 <paramref name="Parent"/> 是本片补上的两格</b>（`C286` 收窄）：
+/// 它们改变的是**注册表怎么解析这个调用**——可见性按 <paramref name="Agent"/> 的作用域算，
+/// 而 <c>ptc</c> 的折叠只对"模型直呼、且不是嵌套派发"成立。少了任一格，
+/// 一个受限代理或一次 SDK 子派发都会被当成全局直呼。
+/// </remarks>
+public sealed record ToolExecutionInput(
+    ToolCallId CallId,
+    string Name,
+    object? Arguments,
+    AbortSignal Signal,
+    ToolCallId? RootCallId = null,
+    object? Agent = null,
+    object? Parent = null)
+{
+    /// <summary>转成执行视图，并补上根调用 id 的缺省。</summary>
+    /// <returns>注册表内部使用的只读执行身份。</returns>
+    public ToolExecution ToExecution() =>
+        new(CallId, RootCallId ?? CallId, Name, Arguments, Signal, Agent, Parent);
+}
 
 /// <summary>注册表接受一次执行之后交给工具实现的运行上下文（上游 <c>ToolRunContext</c>）。</summary>
 /// <param name="Execution">这次执行的只读身份。</param>
@@ -238,4 +269,14 @@ public sealed record ToolDefinition(
     int? TimeoutMs = null,
     Func<object?, bool>? IsConcurrencySafe = null,
     Func<object?, ToolCallView?>? PresentCall = null,
-    Func<object?, ToolResult, ToolResultView?>? PresentResult = null);
+    Func<object?, ToolResult, ToolResultView?>? PresentResult = null)
+{
+    /// <summary>工具名；**唯一来源是 <see cref="Schema"/> 里那一份**。</summary>
+    /// <remarks>
+    /// 上游写 <c>definition.name</c>（`ToolDefinition extends ToolSchema`），所以名字只有一个位置。
+    /// 本仓不继承（`ToolSchema` 是 <see langword="sealed"/> 记录，派生会改相等语义，`C286`），
+    /// 于是这里**转发**而不是复制一份——复制一份就会有两个"工具叫什么"的答案，
+    /// 而注册表的去重、撤销与查找全都只认其中一份。
+    /// </remarks>
+    public string Name => Schema.Name;
+}

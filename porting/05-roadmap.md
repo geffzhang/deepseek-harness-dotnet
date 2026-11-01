@@ -20401,3 +20401,158 @@ B3.8c 收。B3 的脊柱上只剩三块整的：`tools/index.ts`（`ToolRuntime`
 `ptc.ts`（792 行，无计划）、`agent-loop` 的 `create` 族（只差 `ReactLoopAgent`）。
 **`approval` 这一片两端都齐了**（请求侧 `RequestAsync`、决策侧 `DecideAsync`、策略侧 `SetPolicy` ＋ 上下文贡献），
 缺的是"**谁在生产请求**"——那件事长在 `ToolRuntime` 上，等它那一片接。
+
+## §203 B3.9a：`ToolRuntime` 的注册表半边（判据 30 条、变异 17 条 17 红、`C302`–`C306`）
+
+§202 收尾时把"下一片"缩到一个名字上：审批那一片缺的不是实现，而是「**谁在生产请求**」——那件事长在
+`ToolRuntime` 上。这一节落它的**前半**：注册表视图 ＋ 执行的第一步。
+
+结论先说：`Dsh.Tools.Tests` 178 → **208 / 0**（本片 **+30**），上游两条 spec 的 18 条 1:1 落地、
+`tools.spec.ts` 6 条 1:1、`ptc.spec.ts` 2 条提前落、**自有 4 条**；**17 条变异 17 红 / 0 绿 /
+0 编译失败 / 0 挂住**，每条 `expected-hit` 非空。片未收——管线那半在后片（`C304`）。
+
+### 一、为什么能先切一半：读夹具定界，不按行数猜
+
+上游 `packages/core/tools/src/index.ts` **1,993 行**。切法不是按包名（只有一个包）、也不是按行数，
+而是读两条 spec 顶部的夹具：
+
+```ts
+async function mount(): Promise<Context> {
+  const ctx = new Context()
+  await ctx.plugin(SystemPrompt, {})
+  await ctx.plugin(ToolRuntime)
+  return ctx
+}
+```
+
+两步。没有代理循环、没有会话日志、没有审批面。而执行管线的判据（`describe('scoped execution dispatch')` 13 条）
+要「策略 ＋ 审批 ＋ 沙箱 ＋ 调度器」四样同时在场。**同一个文件里有两条自立门槛不同的半边**，
+按行数或包名都切不出来，只有读夹具能——这条读法 §198 已经用过一次，这次是它的正例。
+
+### 二、`caller` 这一刀：cordis 的服务是代理，CLR 的实例不是（`C303`）
+
+这一片唯一一处「结构上不得不与上游不同」的地方，也是首跑 16 红里 10 条的共同原因。
+
+上游 `class ToolRuntime extends Service`，`super(ctx, 'tools')` 在 cordis 里装的是一层**代理**：
+
+```ts
+// vendor/cordis/src/service.ts
+const tracker: Tracker = { associate: name, property: 'ctx' }
+self.ctx = ctx
+defineProperty(self, symbols.tracker, tracker)
+```
+
+tracker 声明的就是「`ctx` 这个属性按**访问者**替换」——同一个实例被任何上下文取到，方法体里的
+`this.ctx` 都是**那个取它的**上下文。于是 `scope.ctx.tools.register(...)` 里的 `this.ctx` 自动是作用域的 ctx，
+注册自然落进那一层，`scopeOf(this.ctx)` 也读得到作用域键。
+
+本仓 `Provide` 的是**单实例**（状态必须共享，否则作用域里的注册谁也看不见），而 CLR 上没有「按访问者换属性」。
+于是「落哪一层」只能由调用方点名 ⇒ 四个写入口收一个**必填**的 `Context caller`，另加
+`ToolScope At(Context)` 提供上游 `ctx.tools` 形状的转发视图（四个一行薄壳，校验全在被转发的那一侧）。
+
+**不给默认值，这一条是踩出来的。** 第一版写 `Context? caller = null`，于是 `caller ?? _ctx` 在漏传时
+**静默落进全局层**——首跑 16 红里有 10 条就是这么红的（症状：作用域注册被全局视图看见、
+作用域上的 `restrict` 报「要求在作用域里」）。现在这条由 **M1** 钉住：把 `caller` 换成 `_ctx`，
+**13 条判据同时红**。
+
+### 三、判据账（按 `describe` 分组各数一遍）
+
+| 上游 spec | `describe` | 上游 | 本片 1:1 | 处置 |
+|---|---|---:|---:|---|
+| `scoped.spec.ts` | `scoped tool registration` | 5 | **4** | 1 条类型级 |
+| `scoped.spec.ts` | `restrict()` | 5 | **5** | — |
+| `scoped.spec.ts` | `restrict() over an inherited scope layer` | 3 | **3** | — |
+| `scoped.spec.ts` | `scoped execution dispatch` | 13 | **0** | 整段管线，后片（`C304`） |
+| `execution-mode.spec.ts` | `ToolRuntime.executionMode` | 10 | **6** | 4 条各自的理由见下 |
+| `tools.spec.ts` | `ToolRuntime.get` | 2 | **2** | — |
+| `tools.spec.ts` | `ToolRuntime` | 89 | **4** | `preserves deferred loading…`／`registers tools, exposes schemas…`／`returns isError results for unknown tools and throwing tools`（**一拆二**） |
+| `ptc.spec.ts` | — | — | **2** | 保留名注册拒绝（370–371）／`resolveMaxParallelSubCalls` 守卫（1996），**提前落** |
+
+**自有 4 条**：`RegisterRejectsANonPositiveTimeout`（注册表自己的守卫，与 `defineTool` 那层的文案不同）、
+`SchemasDetachTheParametersTheyHandOut`（`C302` 的替换，见第四节）、
+`AScopedProjectionOnlySeesThatScopesSurface`（作用域投影的**正对照**）、
+`ADeploymentDefaultOfPtcCollapsesModelDirectCallsButNotNestedOnes`（折叠的两个方向）。
+
+**`executionMode` 那 4 条不成立的四条各不相同**，不能混成一句"类型级"：
+
+1. `keeps final-result observers synchronous`（`scoped` 5 条之一）：判的是 `Events['tools/result']`
+   的回调返回类型是 `undefined` 而不是 `Promise`。本仓 `EventCallback` 的返回类型本来就不是 `Task` ⇒ **结构上恒真**。
+2. `ToolExecutionMode is the object-tagged union`：`{kind:'parallel'} | {kind:'exclusive'}` 两个事例都不带载荷
+   ⇒ 本仓用枚举（先例：`InboxTarget`、`programFormat`）。
+3. `treats a truthy non-boolean raw result as exclusive`：`'yes'` 这个中间态在 `Func<object?, bool>` 上**不可表达**（`C305`）。
+4. `isConcurrencySafe never reaches the model-facing schemas() projection`：由**组合**保证（`C302`），
+   换成参数表脱钩那条自有判据。
+5. （第 5 条）`classifies invalid … arguments as exclusive without throwing`：等价物在 `DefineTool.Create`
+   的包装里（`Validate(args).Count == 0 && concurrencySafe(args)`），本片不重复；它的在场有旁证——
+   M11（`classify(null)`）会连带让 `ReturnsParallelOnlyForAnExplicitTrueClassifier` 红，因为 `Validate(null)` 抛。
+
+### 四、`schemas()` 交出去的必须是**脱钩**的参数表
+
+上游 `schemaOf(definition, detachParameters)` 两个消费者给的答案不同：`schemas()` / `sdkSchemas()` 传 `true`，
+提示词提供者传 `false`（装配那一侧自己会再拷一次）。本仓照搬这个分叉，而且它**不是可省的**：
+
+- `defineTool` 在创建时快照参数（`C305`），**裸注册不会**——上游
+  `it('requires every raw registration to declare its canonical output')` 说明裸注册是一等路径。
+- 所以判据只能用**裸注册**做：`Tool("raw") with { Schema = new ToolSchema(..., 参数表) }`，
+  取一份 `Schemas()`，再改内层那个字典，断言**交出去那份没变**、且**注册表里那份变了**（正对照）。
+  M14（`detach: false`）与 M15（深拷贝退化成浅拷贝）各打一边，都只红这一条。
+
+深拷贝本身搬了家：`Dsh.SystemPrompt.ToolParameters.Snapshot` → `Dsh.Ai.JsonValues.Snapshot`（`C306`）。
+两个消费者分居 `Dsh.Tools` 与 `Dsh.SystemPrompt`，**共同的唯一**项目引用是 `Dsh.Ai`（`ToolSchema` 就在那儿）；
+写第二份会让"深拷贝到什么深度"有两个答案。
+
+### 五、17 条变异的判决表
+
+两个源目录（`src/Dsh.Tools` ＋ `src/Dsh.Ai`）、一个 suite（`tools`，208 条）。先基线绿，再拍 pristine，
+改完 `--no-incremental` 重建，跑重建出来的那个 exe，输出重定向到文件。
+
+| 变异 | 打在哪儿 | 实测红 |
+|---|---|---|
+| M1 `Layered` 落回 `_ctx` | 层的归属 | **13 条**（作用域注册／遮蔽／撤销／五个 `restrict`／继承层／作用域投影） |
+| M2 自己的注册也过过滤 | `ToolBuild` 的 own 分支 | 3（`KeepsTheChildsOwn…`、`RestrictMasks…`、`RestrictAppliesToTheLive…`） |
+| M4 一层多条过滤只看第一条 | `ToolLayer.Admits` | 1（`RestrictionsIntersect…`） |
+| M5 保留名不拒 | `Register` | 1 |
+| M6 `timeoutMs` 非正数不拒 | `Register` | 1 |
+| M7 重名文案两级对调 | `ToolLayer` 构造器 | 1 |
+| M8 折叠判别式写成 `nested` | `Collapses` | 1 |
+| M10 `executionMode` 不接分类器的抛 | `try/catch` | 1 |
+| M11 `executionMode` 不给分类器参数 | `classify(exec.Arguments)` | 3 |
+| M12 未知工具的错误码换掉 | `ToolNotFoundError` | 1 |
+| M13 失败内容不带 `Error: ` 信封 | `Fail` | 2 |
+| M14 `schemas()` 不脱钩 | `SchemaOf(detach:)` | 1 |
+| M15 深拷贝退化成浅拷贝 | `JsonValues` | 1 |
+| M16 投影时丢掉 `deferLoading` | `SchemaOf` | 1 |
+| M17 `maxParallelSubCalls` 守卫删掉 | 构造函数 | 1 |
+| M18 注册句柄不撤销 | `Layered` 的返回值 | 1 |
+| M19 可命名集合换成全部已知名字 | `ToolViewBuilder` 的返回 | 1 |
+
+**两处 `expected-hit` 比实测少一格**（按纪律记事实，不改预期去凑）：
+M2 多红了 `RestrictAppliesToTheLiveGlobalRegistry…`（自己那一层的注册被过滤 ⇒ 它那两条 `*-local` 消失）、
+M11 多红了 `ReturnsParallelOnlyForAnExplicitTrueClassifier`（`Validate(null)` 抛 ⇒ 一律独占）。
+
+**故意不写的**（`mutate_toolruntime.py` 文件头逐条写了理由）：
+① `presentAs` 与 `guard` **一条判据都打不到**——上游它们的裁决在 `scoped execution dispatch`（守卫在管线里才被裁决）
+与 PTC 传输那半边，本片不落 ⇒ 删掉 `presentAs` 的冲突检查、`Guard` 的 `notify: false`、
+`ToolLayer.IsEmpty` 里的 `Mode is null`，一条都不红。这是「本仓此刻不可观测」，记 GREEN、不计覆盖。
+② `ToolNotFoundError` 的 `reachableFrom` 文案同理（只有 PTC 折叠才产出）。
+③ `compiles the readonly filter values at registration` 与 `applies snapshotted filters to the live global registry`
+两条**没有变异**：要改 `CompiledToolRestriction` 的语义才红，那不是一行替换，判据留着但本表不假装覆盖。
+
+### 六、缺口登记（`C302`–`C306`）
+
+| 号 | 一句话 |
+|---|---|
+| `C302` | 继承 → 组合：`ToolDefinition` 持有 `ToolSchema` 一份，`Name` 是转发属性 |
+| `C303` | cordis 服务是「按访问上下文换 `this.ctx` 的代理」；本仓单实例 ⇒ 写入口必须显式 `caller` |
+| `C304` | 本片只落注册表半边：管线 13 条、`presentAs` 非 native 分支、`reachableFrom` 文案整段缺席 |
+| `C305` | 「真值但不是布尔」的分类器结果不可表达 ⇒ 一条上游判据无落点 |
+| `C306` | `snapshotJsonValue` 落进 `Dsh.Ai`（两个消费者唯一的共同引用） |
+
+### 七、这一片留给下一片的
+
+- **`ExecuteAsync` 的六段管线**（pre / guard / around / post / finalize / result）＋ 六种规范化：`C304` 的主体，
+  上游 `tools.spec.ts` 那 89 条里的绝大多数、`scoped.spec.ts` 的 13 条都在这里。
+- **`guard` 的注册语义**已经落了（`ToolLayer.GuardReason`、`notify: false`），但没有一条判据 —— 裁决点全在管线。
+- **`presentAs` 的 PTC 分支**：要 `ctx.ptcRuntime`、SDK 与折叠两段提示词。
+- 剩下整块：`ptc.ts`(792)、`agent-loop` 本体 1,731 / `agent` 510 / `agent-default-model` 97 /
+  `guard/timeout-policy`(81，只差 `tools/execute`)。

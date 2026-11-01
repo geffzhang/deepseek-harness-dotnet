@@ -144,50 +144,6 @@ internal static class ToolOrder
     }
 }
 
-/// <summary>把工具声明的参数深拷贝一次（上游 <c>structuredClone(parameters)</c>）。</summary>
-/// <remarks>
-/// <para>
-/// <b>为什么必须拷贝。</b> 提供者通常把同一份参数表放在自己的模块级常量里；装配结果会被
-/// 监听器改写（`system-prompt/assemble` 的监听器拿到的就是可变对象），不拷贝就等于
-/// 让一次请求的改动写回提供者，下一次装配跟着变。上游用 <c>structuredClone</c> 断掉这条别名，
-/// 本仓没有等价物（AOT 下不许反射克隆），于是按 JSON 纯值的形状手写一遍。
-/// </para>
-/// <para>
-/// <b>只认四类形状，其余原样返回。</b> <c>structuredClone</c> 能克隆函数以外的几乎任何东西；
-/// 参数表按协议只该有 JSON 纯值（字典、数组、字符串、数字、布尔、空），所以其余类型
-/// 原样带过——**它是共享的还是拷贝的，在这里没有判据**，写成"尽力深拷贝"反而会假装覆盖了它。
-/// </para>
-/// </remarks>
-internal static class ToolParameters
-{
-    /// <summary>深拷贝一张参数表。</summary>
-    /// <param name="parameters">要拷贝的参数表。</param>
-    /// <returns>与输入同形的新表。</returns>
-    public static IReadOnlyDictionary<string, object?> Snapshot(IReadOnlyDictionary<string, object?> parameters)
-    {
-        ArgumentNullException.ThrowIfNull(parameters);
-
-        var copy = new Dictionary<string, object?>(parameters.Count, StringComparer.Ordinal);
-        foreach (var (key, value) in parameters)
-        {
-            copy[key] = SnapshotValue(value);
-        }
-
-        return copy;
-    }
-
-    private static object? SnapshotValue(object? value) => value switch
-    {
-        null => null,
-        string => value,
-        bool or int or long or double or decimal => value,
-        IReadOnlyDictionary<string, object?> map => Snapshot(map),
-        IEnumerable<object?> list => list.Select(SnapshotValue).ToList(),
-        System.Text.Json.Nodes.JsonNode node => node.DeepClone(),
-        _ => value,
-    };
-}
-
 /// <summary>把一段文字包成 JSON 字符串字面量（上游 <c>JSON.stringify(name)</c> 的等价物）。</summary>
 /// <remarks>
 /// <para>

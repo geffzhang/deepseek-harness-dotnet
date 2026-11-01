@@ -45,6 +45,14 @@
     -->
     <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <!--
+      B3.9a 新增的两条边，都只为注册表那一半：`ScopedLayers`/`NamedEntries`/`AnonymousEntries`
+      在 `Dsh.Scope`（作用域遮蔽与撤销的语义全在那里），`ctx.systemPrompt.tools(...)` 在
+      `Dsh.SystemPrompt`。方向与上游一致（`tools` imports `dsh-scope` 与 `dsh-system-prompt`），
+      且 `Dsh.SystemPrompt` **不**引 `Dsh.Tools`，不成环。
+    -->
+    <ProjectReference Include="..\Dsh.Scope\Dsh.Scope.csproj" />
+    <ProjectReference Include="..\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
   </ItemGroup>
 
   <!--

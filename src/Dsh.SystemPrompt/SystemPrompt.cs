@@ -269,7 +269,7 @@ public sealed class SystemPrompt
                 .Select(schema => new ToolSchema(
                     schema.Name,
                     schema.Description,
-                    ToolParameters.Snapshot(schema.Parameters),
+                    JsonValues.Snapshot(schema.Parameters),
                     schema.DeferLoading))
                 .ToList();
             collected.AddRange(schemas);
