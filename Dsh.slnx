@@ -36,6 +36,7 @@
     <Project Path="src/Dsh.AgentLoop/Dsh.AgentLoop.csproj" />
     <Project Path="src/Dsh.SystemPrompt/Dsh.SystemPrompt.csproj" />
     <Project Path="src/Dsh.Tools/Dsh.Tools.csproj" />
+    <Project Path="src/Dsh.Sandbox.Policy/Dsh.Sandbox.Policy.csproj" />
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Dsh.Architecture.Tests/Dsh.Architecture.Tests.csproj" />
@@ -68,6 +69,7 @@
     <Project Path="test/Dsh.Session.Persistence.Tests/Dsh.Session.Persistence.Tests.csproj" />
     <Project Path="test/Dsh.Session.Json.Tests/Dsh.Session.Json.Tests.csproj" />
     <Project Path="test/Dsh.Session.Projection.Tests/Dsh.Session.Projection.Tests.csproj" />
+    <Project Path="test/Dsh.Sandbox.Policy.Tests/Dsh.Sandbox.Policy.Tests.csproj" />
     <Project Path="test/Dsh.Cmdline.Tests/Dsh.Cmdline.Tests.csproj" />
     <Project Path="test/Dsh.HomePaths.Tests/Dsh.HomePaths.Tests.csproj" />
     <Project Path="test/Dsh.Http.Proxy.Tests/Dsh.Http.Proxy.Tests.csproj" />

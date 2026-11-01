@@ -19936,7 +19936,9 @@ is exactly the loop worth breaking"），键在 `exec.agent` 上。
 `Effect`，`Dsh.SystemPrompt` 的 `PromptRender.RenderPrompt`、`RenderContextSnapshot`，
 `Dsh.Session.Projection` 的 `SessionProjectionRegistry.ServiceName == "sessionProjections"`（已核对）。
 
-### 四、因此下一片：`sandbox/sandbox-policy`（183 行 / 15 个 `it`）
+### 四、因此下一片：`sandbox/sandbox-policy`（183 行 / 15 个 `it`）⚠️
+
+> **这一节的"15 个 `it`"是漏数**：真值是 **17 个块 / 19 次执行**（`grep -c "  it("` 不匹配 `it.skipIf(...)` 与 `it.each(...)`）。当场更正记在 §199 第一节。
 
 选它的三条理由，按重要性排：
 
@@ -19955,3 +19957,152 @@ Windows 侧的同类夹具可照。
 
 ⚠️ **要当场量的**：`SandboxPolicyService` 的 `Config` 是 `zod` schema（`SANDBOX_MODES` 三值），
 本仓 `Dsh.Schema` 有没有对应写法；若没有，按 `C288` 的先例登记"联合/枚举不可表达"而不是现造一个。
+
+## §199 B3.8b：`sandbox/sandbox-policy` 的执行策略面（判据 20 次执行，变异 16 条 16 红）
+
+**这一片是 §198 的结论直接派生的，没有再挑一轮。** §198 把"B3 脊柱上还有没有自立片"扫了一遍，
+结论是没有；`sandbox/sandbox-policy` 是四个待办服务里**唯一"上游有判据、且判据不启 agent loop"**的一个
+（`inject: ['sessionProjections']`，`new Context()` 就能起），于是它同时满足三个条件：
+
+| 条件 | 为什么是它 |
+|---|---|
+| 上游有能红的判据 | `tests/policy.spec.ts` **251 行 / 17 个 `it` 块 / 19 次执行**，一条都不需要真 agent |
+| 是闸门的第一道 | `ToolRuntime` 的 `ctx.get` 只有四个名字：`workingDirectory` / `approval` / **`sandboxPolicy`** / `ptcRuntime` |
+| 是装配层的第一次真实使用 | `Plugin` 的 `inject` 声明、`Provide`、`ctx.Inject` 三件**第一次由真插件**（而不是测试手搭的上下文）走通 |
+
+### 一、上游形状（并纠正 §198 的一个计数）
+
+| 上游文件 | 行数 | 内容 |
+|---|---:|---|
+| `packages/sandbox/sandbox-policy/src/index.ts` | 183 | `Config`（`SANDBOX_MODES` 三值 ＋ `workspaceRoot`）、`resolve`、`overrideOf`、`setSandboxMode`、`render`、`resolveWorkspaceRoot`、服务与上下文注册 |
+| `packages/sandbox/sandbox-policy/src/session-mode.ts` | 55 | `SANDBOX_MODES` 与 `sandboxMode` 投影单元 ＋ `sandbox/mode` 事件的包装 |
+| `packages/sandbox/sandbox-policy/tests/policy.spec.ts` | 251 | `describe('SandboxPolicyService')` **10**；`describe('sandbox:policy request context')` **4 块 / 6 次**（其中一条 `it.each` 三值）；`describe('the sandbox/mode session kit')` **3** |
+
+⚠️ **§198 写的"183 行 / 15 个 `it`"是漏数的口径**：`grep -c "  it("` 既不匹配 `it.skipIf(...)` 也不匹配
+`it.each(...)`。真值是 **17 个块 / 19 次执行**——漏掉的正是两条最需要看见的：一条 **`it.skipIf(platform === 'win32')`**
+（"保留符号链接敏感的会话 cwd"）和一条 **`it.each`**（三个模式的渲染）。**数上游判据的判据是
+`^\s*it(\.skipIf|\.each|)\(`，`it.each` 还要按行数展开**；少报的后果是"以为已经全覆盖"。
+
+### 二、落成（5 个文件 609 行 ＋ 判据 508 行）
+
+| 文件 | 行数 | 内容 |
+|---|---:|---|
+| `src/Dsh.Sandbox.Policy/SandboxPolicyService.cs` | 256 | 插件声明（`inject: ['sessionProjections']`）＋ 构造期两条触发路径 ＋ `Resolve` 的三级优先级 ＋ `OverrideOf` ＋ 静态 `SetSandboxMode` ＋ `ResolveWorkspaceRoot` |
+| `src/Dsh.Sandbox.Policy/SandboxPolicyPrompt.cs` | 139 | `render` 的三段逐字正文 ＋ 手写 `Quote`（`JSON.stringify` 的转义语义） |
+| `src/Dsh.Sandbox.Policy/SandboxPolicyConfig.cs` | 98 | 配置记录 ＋ schema（`mode` 是三个 `SchemaNode.Const` 的 `Union`，`workspaceRoot` 刻意**没有** `.Default`）＋ `Parse` |
+| `src/Dsh.Sandbox.Policy/SandboxModeProjection.cs` | 74 | `ProjectionUnit`：`Key = "sandboxMode"`、`StateVersion = 1`、`Init => null`、`Apply` 只在 `SandboxModeEvent` 上换新值（最后一条赢），**其余事件返回同一个引用** |
+| `src/Dsh.Sandbox.Policy/SandboxExecutionPolicy.cs` | 42 | `SandboxExecutionPolicy`（模式 ＋ 根 ＋ 可空 `SessionId`）与 `SandboxPolicyRequest`（`C293` 的落点） |
+
+判据侧：`test/Dsh.Sandbox.Policy.Tests` —— `Harness.cs` 126 / `SandboxPolicyServiceTests.cs` 169 /
+`SandboxPolicyContextTests.cs` 153 / `SandboxModeKitTests.cs` 59 ＝ **18 个方法 / 20 次执行**
+（上游 19 次全部 1:1 ＋ 1 条自有 `EscapesArgumentsLikeJsonStringify`）。
+
+### 三、四处实质判断
+
+**① `await ctx.Plugin(...).AwaitAsync()` 在本仓只等自己那个 fiber，不等它 `ctx.Inject` 出来的子 fiber。**
+上游 cordis 的 await plugin 会把后代一起等。所以同一份"构造期 `ctx.inject` 一条运行时上下文"的写法，
+在本仓存在一个**可观察的时序窗口**：基线第一跑 `RendersTheExactPolicy…(DangerFullAccess)` 拿到 `Actual: null`，
+第二跑绿、连跑四遍都绿。处置不是"多跑几次"，而是让**一个动作有两条触发路径**：
+
+```csharp
+if (ctx.Get<PromptService>(PromptService.ServiceName, strict: false) is not null)
+{
+    ContributeToPrompt(ctx);            // 依赖在场：同步贡献
+}
+else
+{
+    _ = ctx.Inject(…, (scope, _) => { ContributeToPrompt(scope); return Effect.None.Instance; }, "sandbox-policy/system-prompt");
+}
+```
+
+这正是上游 `ctx.inject` 在依赖已满足时的行为，注册只发生一次。**判定依据是"修完之后冷构建首跑即绿"**，
+不是"多跑几次总能过"——后者会把一个真缺口稳定成"抖动"（`C294`）。
+
+**② 低层消费者也要读"本次装配属于哪个会话"，而基类向上收窄是唯一不出环的写法。**
+上游靠 `declare module` 让 `dsh-agent` 往 `AssembleContext` 里补 `agent?: Agent`；本仓按 `C242` 只有
+可继承基类，而 `sandbox:policy` 的运行时上下文要读会话、让 `Dsh.SystemPrompt` 引 `Dsh.AgentLoop` 会成环
+⇒ 基类收窄成 `IPromptSubject`（只有 `Session` 一格），`IAgent : IPromptSubject`（`C292`）。
+**继承一个已有成员时不能再声明一遍**（`CS0108`），加 `new` 更糟——那会把同一件事变成两个槽位。
+
+**③ `JSON.stringify` 的字符转义既过不了 AOT，也不等价于任一 .NET 编码器。**
+`JsonSerializer.Serialize<T>(value, options)` 带 `RequiresUnreferencedCode` / `RequiresDynamicCode`，
+本仓"警告即错误"，冷构建当场两条 `IL2026`/`IL3050`；退到现成编码器也不成——默认编码器把非 ASCII 全转
+`\uXXXX`（`JSON.stringify` 原样保留），宽松编码器保留非 ASCII 但把孤立代理项换成 U+FFFD
+（`JSON.stringify` 按 ES2019 well-formed 写 `\udXXX`）⇒ 手写 20 行扫描（`C295`）。四条规则：
+`"` / `\` 加反斜杠；`\b \f \n \r \t` 用短转义；`< 0x20` 与孤立代理项写小写 `\uXXXX`；合法代理对原样。
+
+**④ 绝对性判定别用 `Path.IsPathFullyQualified`。** 它在 Windows 上把 `/ws/x` 判成**非**绝对，
+而 JS `path.isAbsolute` 判成绝对；上游"保留绝对执行世界根"那条判据用的正是 `/ws/../ws/./sub`，
+也就是**只判绝对性、不做归一化**（`..`/`.` 原样留着，归一化属于执行侧主机）⇒ 复用 `SessionFormatPaths.IsAbsolute`
+（`C129` 的产物）。变异 **M9**（换成 `Path.IsPathFullyQualified`）与 **M8**（补一次归一化）各红一条，
+两条打的是同一句的两个不同半句——这是这一片"复用既有判据"的代价：它是复用，但**必须有变异钉住它**。
+
+**两处小判据的由来**：`ProjectionUnit.Apply` 不关心的事件必须返回**同一个引用**（`ReferenceEquals`）——
+视图计算、变更通知与 checkpoint 脏标记全挂在这条上（M1/M2/M3 打的是这条）；枚举可以被强转进来，
+所以 `switch` 的兜底臂在 C# **是真守卫**（上游 `const mode: never` 那一支被 v8 忽略），本仓印数字而不是拼法。
+
+### 四、一处"量过、不必登记"的缺口
+
+`SandboxPolicyConfig` 的 schema 里 `mode` 是三个 `SchemaNode.Const` 的 `Union`（`SANDBOX_MODES` 三值），
+`Dsh.Schema` **有**对应写法 ⇒ 不需要按 `C288` 记"不可表达"。`workspaceRoot` **刻意没有** `.Default`：
+缺席就该被要求，不能悄悄拿部署默认顶替。另有一处**"同一个目录"与"两段文本相同"要分开**——
+`DefaultsToReadOnlyUnderTheProcessDirectory` 两侧都过 `Path.GetFullPath` 再比，因为本仓**故意**不归一化存储的根。
+
+### 五、16 条变异：16 红 / 0 绿 / 0 编译失败 / 0 挂住
+
+| # | 变异 | 打的是哪一句 |
+|---|---|---|
+| M1 | `Apply` 只在状态为空时折叠 | 投影单元"最后一条赢" |
+| M2 | `Apply` 忽略 `sandbox/mode` | 同上（反方向：永不折叠） |
+| M3 | `Init` 返回 read-only | "没有切换过就是 null" |
+| M4 | `Resolve` 丢掉批准覆盖 | 三级优先级的**第一级** |
+| M5 | `Resolve` 丢掉会话覆盖 | 三级优先级的**第二级** |
+| M6 | `Resolve` 让配置的根压过会话 cwd | 根的来源次序 |
+| M7 | `ResolveWorkspaceRoot` 不校验绝对性 | 加载期拒绝 |
+| M8 | `ResolveWorkspaceRoot` 做归一化 | "只判绝对性、不改字" |
+| M9 | 用 `Path.IsPathFullyQualified` 判绝对 | `C129` 的复用是否承重（Windows 上的分岔） |
+| M10 | read-only 正文少句末句号 | 逐字正文（判据判整句） |
+| M11 | workspace-write 正文不引用根 | 根确实进了正文 |
+| M12 | `Quote` 不转义反斜杠 | 转义规则 1 |
+| M13 | `Quote` 不转义孤立代理项 | 转义规则 3 |
+| M14 | 配置缺省模式改成 workspace-write | schema 的 `.Default` |
+| M15 | 无主体时仍渲染部署默认策略 | "没有会话就没有诊断" |
+| M16 | 上下文注册到全局层 | 贡献挂在 `caller`（子 fiber）而不是全局 |
+
+三条读法：
+
+1. **M16 的牙齿在 `caller` 参数上**（`caller);` → `null);`）。它红的是 HMR 那条——
+   `DisposesTheServiceAndContextContributionFromAChildFiber`。这条也是"注册到全局层"这个错误
+   在本仓**唯一可观测**的形态：不传 `caller` 时插件照样工作，只是卸载之后贡献还在。
+2. **M4 与 M5 必须分开**：三级优先级写成 `request.Mode ?? OverrideOf(session) ?? DefaultMode`，
+   一个变异只打一级，红的是不同的判据（批准覆盖那条 / 逐会话那条）。把三级写成一行 `??` 链的
+   风险正是"少一级也全绿"——除非每一级都有判据。
+3. **M10/M11 能红是因为判据判整句**，不是判 `Contains("workspace-write")`。上游那三条 `it.each`
+   断言的是**完整正文**，本仓照抄这个形状，所以少一个句号也会红。
+
+### 六、这一片新学到的四条
+
+1. **数上游判据的判据是 `^\s*it(\.skipIf|\.each|)\(`**，`it.each` 按行数展开。`grep -c "  it("`
+   会同时漏掉 `it.skipIf` 与 `it.each`——§198 的"15 个"就是这么来的，而**少报的方向是"以为已全覆盖"**。
+2. **`AwaitAsync` 不等子 fiber**（`C294`）：症状是冷构建首跑红、第二跑绿。这类"只在第一跑出现"的
+   失败**不能**用"重跑一次就好"处置——判定依据只能是"改完之后冷构建首跑即绿"。
+3. **AOT 警告会把"照抄上游"的最后一层遮掉**：`JSON.stringify` 的等价物在本仓不存在，是两条
+   `IL2026`/`IL3050` 逼出来的手写实现（`C295`）。上游 API 名对得上，不等于语义对得上。
+4. **Windows 上 `it.skipIf` 的那条不能被当绿**：上游"保留符号链接敏感的会话 cwd"在 Windows 上是**跳过**，
+   本仓改成不碰磁盘的等价物（`/tmp/dsh-policy/lexical/link/..`），三个平台都真跑。
+
+### 七、报数（第 72 次）与下一步
+
+`dotnet build Dsh.slnx` **0 警告 0 错误（1 分 00 秒）**；受影响的四个工程全绿
+（`Sandbox.Policy` **20 / 0**、`Architecture` **32 / 0**、`SystemPrompt` **103 / 0**、`AgentLoop` **179 / 0**）。
+全仓 **5,339 通过 / 5 跳过 / 0 失败（5,344）**，**40 个测试工程**；批量 37 个工程 **5,134 / 5**，
+撞 90 秒上限的 `Boot.Host` / `Llm` / `Loader` 按逐类/逐方法补回 **205**（31 ＋ 96 ＋ 78）；
+本轮新事实：**`Boot.Host` 的 `BootTreeTests` 在类级拿到 0 条**（有汇总行、数字为 0），逐方法才拿到那 10 条
+⇒ 这一族到此四连：整份 → 逐类 → 逐方法 → 同一条命令重试第二遍。规模 `src/` 37 工程 / **355** `.cs` / **91,471** 行、
+`test/` 44 / **388** / **97,306** 行。
+
+`ToolRuntime` 的四道 `ctx.get` 补齐了一道（`sandboxPolicy`），剩三道——`workingDirectory`（本仓有
+`workspace/*` 事件但**没有判据可搬**）、`approval`（`C024` 自建）、`ptcRuntime`（无移植计划）。
+所以 `guard/timeout-policy`（81 行 / 7 个 `it`）**仍只差** `tools/execute` 的 waterfall 与
+`ctx.tools.get(name, agent)?.timeoutMs` 两样，`ptc.ts`（792）与 `agent-loop` 本体（1,731）仍是"整块等"。
+⇒ 下一步要么动装配层，要么按 §198 的做法**先读 spec 的夹具**再挑片——**别按包名、也别按行数猜**。

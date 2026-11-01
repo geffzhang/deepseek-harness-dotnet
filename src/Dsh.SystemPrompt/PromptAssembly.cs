@@ -3,6 +3,29 @@ namespace Dsh.SystemPrompt;
 using System.Collections.Generic;
 
 using Dsh.Ai;
+using Dsh.Session;
+
+/// <summary>
+/// 本次装配的装配主体：只回答"这一装配属于哪个会话"（上游由 `dsh-agent` 合并进
+/// <see cref="AssembleContext"/> 的 `agent?: Agent` 那一格，收窄后的形状）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>为什么是一个只有一格的接口，而不是把 <c>Agent</c> 整个搬进来。</b>
+/// 上游的文本提供者只用到 <c>context.agent?.session</c> 这一个成员；把完整代理接口搬进
+/// <c>Dsh.SystemPrompt</c> 会让这个**底层**包反过来依赖 <c>Dsh.AgentLoop</c>，而后者正依赖
+/// 它——成环。收窄到"会话"这一格既够用、又让依赖方向保持向下（`C292`）。
+/// </para>
+/// <para>
+/// <b>它的实现方是 <c>IAgent</c>（`Dsh.AgentLoop`）。</b> 那个接口的 <c>Session</c> 成员形状
+/// 与本接口一致，于是"代理参与装配"这件事在类型上就成立，不需要运行期强转或鸭子类型。
+/// </para>
+/// </remarks>
+public interface IPromptSubject
+{
+    /// <summary>这个主体驱动的活会话；它的日志是耐久真源。</summary>
+    Session Session { get; }
+}
 
 /// <summary>
 /// 一次提示词装配的调用方上下文（上游 <c>AssembleContext</c>）。
@@ -15,6 +38,12 @@ using Dsh.Ai;
 /// 而不是往同一个类型上"再声明一次"。
 /// </para>
 /// <para>
+/// <b>唯一破例的那一格是 <see cref="Agent"/>，理由不是"它常用"而是"它必须向下看"。</b>
+/// 会话模式的运行时上下文（<c>sandbox:policy</c>）这类**低层**消费者也要读"本次装配属于哪个会话"，
+/// 它们不可能派生一个属于 `Dsh.AgentLoop` 的上下文类。于是这一格以
+/// <see cref="IPromptSubject"/> 的形状进基类，其余字段照 `C242` 走派生（`C292`）。
+/// </para>
+/// <para>
 /// <b><see cref="Signal"/> 只是「这一次显式装配请求」的控制信号。</b> 上游把这句话写进事件注释：
 /// 不许留着它去控制后续回合。空值与「有不取消的信号」是两件事，所以用可空
 /// <see cref="CancellationToken"/> 而不是默认值——默认值那个 `None` 恰好是"永不取消"，
@@ -25,6 +54,15 @@ public class AssembleContext
 {
     /// <summary>参与本次装配的作用域；为空时只有全局注册与无主体监听器参与。</summary>
     public object? Scope { get; init; }
+
+    /// <summary>本次装配的装配主体；为空表示这次装配不属于任何代理。</summary>
+    /// <remarks>
+    /// <b>它影响的是"提供者能看到什么"，不是"谁参与装配"。</b> 参与方由 <see cref="Scope"/>
+    /// 决定：没有主体时全局提供者与无主体监听器照样跑（上游原话："When absent, only global providers
+    /// and subject-less listeners participate"）。所以 <c>sandbox:policy</c> 在没有代理时
+    /// 贡献空串，而不是整条上下文消失——判据 `OmitsDiagnosticsWithoutAnAgent` 判的就是这个区别。
+    /// </remarks>
+    public IPromptSubject? Agent { get; init; }
 
     /// <summary>请求本次装配的那个回合的控制信号；没有就为空。</summary>
     public CancellationToken? Signal { get; init; }

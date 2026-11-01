@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    沙箱策略的行为测试。上游对应 `packages/sandbox/sandbox-policy`（`src` 183 ＋ 61 行，
+    spec 251 行 / 15 个 `it`，其中一条是 `it.each` 三模式 = 19 次执行；另有 `it.skipIf(win32)`
+    一条在 Windows 上不跑）。
+
+    为什么单独开一个工程：这个包的服务面（`ctx.sandboxPolicy`）横跨三份底层契约
+    （会话投影、提示词装配、cordis 装配），塞进任何一个已有测试工程都是"借住"——
+    而它是**装配层的第一次真实使用**，那件事本身值得一个自己的工程。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Sandbox.Policy.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Sandbox.Policy\Dsh.Sandbox.Policy.csproj" />
+  </ItemGroup>
+
+</Project>

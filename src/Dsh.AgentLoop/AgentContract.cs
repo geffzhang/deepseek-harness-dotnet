@@ -3,6 +3,7 @@ namespace Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Session;
+using Dsh.SystemPrompt;
 
 /// <summary>代理的生命周期状态（上游 <c>'idle' | 'running'</c>）。</summary>
 /// <remarks>
@@ -109,7 +110,7 @@ public sealed record EnterPreStep(IReadOnlyList<UserMessage> Messages) : PreStep
 /// <c>agent/status</c> 的镜像，两者都不该由外部写。
 /// </para>
 /// </remarks>
-public interface IAgent
+public interface IAgent : IPromptSubject
 {
     /// <summary>会话支撑的代理身份（与 <see cref="Session"/> 的 id 同一个值）。</summary>
     SessionId Id { get; }
@@ -117,8 +118,9 @@ public interface IAgent
     /// <summary>这个代理的请求用的 provider 路由与模型。</summary>
     AgentOptions Options { get; }
 
-    /// <summary>这个代理驱动的活会话；它的日志是耐久真源。</summary>
-    Session Session { get; }
+    // `Session` 不在这里再声明一遍：它来自 IPromptSubject（`C292`），而"这个代理驱动的活会话；
+    // 它的日志是耐久真源"这条契约写在那个接口上。重复声明会让 C# 报 CS0108（隐藏继承成员），
+    // 而加 `new` 更糟——它会把同一件事变成两个槽位，实现方得同时满足两个签名。
 
     /// <summary>代理侧对耐久待处理输入的访问。</summary>
     IInbox Inbox { get; }

@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    沙箱**策略**的家（上游 `packages/sandbox/sandbox-policy`，`src/index.ts` 183 行 ＋
+    `src/session-mode.ts` 61 行）。
+
+    **为什么它先于执行侧落地。** 上游这个包的消费者是 `ctx.get('sandboxPolicy')` ——工具运行时
+    的第一道闸门，也是本仓 `ToolRuntime`（1,993 行）还欠的四个服务里**唯一**"上游有判据、
+    判据不启 agent loop"的一个（`05-roadmap.md` §198 的实测表）。执行侧（`packages/sandbox/sandbox`
+    的 providers / roots / escalation）仍然没有移植计划，所以这里只落"策略解析"，不落"谁来执行"。
+
+    **依赖面按片长，不按包长。** `Dsh.Session` 提供 `SandboxMode` 词表与 `SandboxModeEvent`
+    （它们早就在 L4，因为 `sandbox/mode` 事件的载荷跟着事件走）；`Dsh.Session.Format` 提供
+    `SessionFormatPaths.IsAbsolute`（JS `path.isAbsolute` 的对等物，见 `C129`）；`Dsh.Session.Projection`
+    提供投影注册表；`Dsh.SystemPrompt` 提供 `sandbox:policy` 这条运行时上下文；`Dsh.Schema`
+    提供配置 schema。**不引 `Dsh.AgentLoop`**：上游只用它做类型合并（`declare module` 往
+    `AssembleContext` 里补 `agent`），本仓把那一格收窄进 `Dsh.SystemPrompt` 的 `IPromptSubject`（`C292`）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Sandbox.Policy</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
+    <ProjectReference Include="..\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Sandbox.Policy.Tests" />
+  </ItemGroup>
+
+</Project>
