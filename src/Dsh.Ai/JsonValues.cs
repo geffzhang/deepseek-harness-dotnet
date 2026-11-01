@@ -34,7 +34,91 @@ public static class JsonValues
         return copy;
     }
 
-    private static object? SnapshotValue(object? value) => value switch
+    /// <summary>按 JSON 纯值的形状深拷贝一个值；不是纯值时报告失败。</summary>
+    /// <param name="value">要拷贝的值。</param>
+    /// <param name="snapshot">拷贝结果；失败时为 <see langword="null"/>。</param>
+    /// <returns>整棵值都是 JSON 纯值时为 <see langword="true"/>。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>与 <see cref="SnapshotValue"/> 的差别只有一处，但那一处是语义。</b> 后者是"参数表用"
+    /// 的宽松版：不认识的形状**原样带过**，因为它面对的是部署自己的 schema，多出来的东西
+    /// 不属于它管。这里是"跨无损边界"的那条严格版：工具参数与工具返回值都必须过得了
+    /// <c>JSON.stringify</c> 那一关，过不了就要变成一条失败——否则会话日志里存下来的东西
+    /// 与真正跑过的东西会分岔。
+    /// </para>
+    /// <para>
+    /// <b>失败是"整棵"的，不是"这一格"的。</b> 上游 <c>snapshotJsonValue</c> 遇到函数会返回
+    /// <c>undefined</c>，于是**整棵树**都算失败；把不可序列化的那一格悄悄丢掉会让
+    /// "参数里有一个回调"从一条失败变成一次静默的改参。
+    /// </para>
+    /// </remarks>
+    public static bool TrySnapshot(object? value, out object? snapshot)
+    {
+        switch (value)
+        {
+            case null:
+                snapshot = null;
+                return true;
+
+            case string or bool or int or long or double or decimal:
+                snapshot = value;
+                return true;
+
+            case IReadOnlyDictionary<string, object?> map:
+            {
+                var copy = new Dictionary<string, object?>(map.Count, StringComparer.Ordinal);
+                foreach (var (key, item) in map)
+                {
+                    if (!TrySnapshot(item, out var child))
+                    {
+                        snapshot = null;
+                        return false;
+                    }
+
+                    copy[key] = child;
+                }
+
+                snapshot = copy;
+                return true;
+            }
+
+            case IEnumerable<object?> list:
+            {
+                var copy = new List<object?>();
+                foreach (var item in list)
+                {
+                    if (!TrySnapshot(item, out var child))
+                    {
+                        snapshot = null;
+                        return false;
+                    }
+
+                    copy.Add(child);
+                }
+
+                snapshot = copy;
+                return true;
+            }
+
+            case System.Text.Json.Nodes.JsonNode node:
+                snapshot = node.DeepClone();
+                return true;
+
+            default:
+                snapshot = null;
+                return false;
+        }
+    }
+
+    /// <summary>按 JSON 纯值的形状深拷贝一个值（上游 <c>snapshotJsonValue</c> 的本体）。</summary>
+    /// <param name="value">要拷贝的值。</param>
+    /// <returns>与输入同形的拷贝；不认识的形状原样返回。</returns>
+    /// <remarks>
+    /// <b>宽松是有意的，与 <see cref="TrySnapshot"/> 分工。</b> 这一条服务"参数表的深拷贝"：
+    /// schema 里混进什么形状是部署自己的事，多出来的东西原样带过；它**不**回答"这份值过不过得了
+    /// 无损边界"。要那个答案的调用方（工具参数、工具返回值、结论元数据）走严格版。
+    /// </remarks>
+    public static object? SnapshotValue(object? value) => value switch
     {
         null => null,
         string => value,

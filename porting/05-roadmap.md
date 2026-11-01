@@ -20556,3 +20556,173 @@ M11 多红了 `ReturnsParallelOnlyForAnExplicitTrueClassifier`（`Validate(null)
 - **`presentAs` 的 PTC 分支**：要 `ctx.ptcRuntime`、SDK 与折叠两段提示词。
 - 剩下整块：`ptc.ts`(792)、`agent-loop` 本体 1,731 / `agent` 510 / `agent-default-model` 97 /
   `guard/timeout-policy`(81，只差 `tools/execute`)。
+
+## §204 B3.9b：`ToolRuntime` 的执行管线六段（判据 19 条、变异 15 条 15 红、`C307`–`C311`）
+
+§203 收尾时把"下一片"写死在 `C304`：管线那半边不是可选项，审批那片缺的"谁在生产请求"就长在这里。
+这一节落它。
+
+结论先说：`Dsh.Tools.Tests` 208 → **227 / 0**（本片 **+19**），**15 条变异 15 红 / 0 绿 /
+0 编译失败 / 0 挂住**。片**未收**：`finalizeContent` 与 `projectContent` 两条能力面没有判据能装
+（第六节），`presentAs` 的 PTC 分支、`tools/execute` 包装器换信号仍留给超时策略那片。
+
+### 一、六段折成四步，但"下一步是什么"必须显式
+
+上游 `execute()` 的顺序是：`pre-execute` → 审批 `ask` → 守卫 → `dispatch`（环绕 ＋ 工具体）→
+`post-execute` → 收尾（投影 ＋ `finalizeContent` ＋ 物化）→ 通知 `tools/result`。它把
+`prepare` 的产物做成一个联合：`ready` / `dispatch` / `post-result` / `final-result`，`execute`
+按它 switch。本仓照搬这个形状：
+
+```csharp
+private enum StepKind { Ready, Dispatch, PostResult, FinalResult }
+private sealed record ScheduledStep(StepKind Kind, ToolRunContext Run, ToolExecutionResult? Result);
+```
+
+于是 `ExecuteAsync` 只有四行形状：
+
+```csharp
+var prepared = await PrepareExecutionAsync(exec);
+switch (prepared.Kind)
+{
+    case StepKind.Dispatch:
+    {
+        var dispatched = await DispatchExecutionAsync(prepared.Run);
+        return dispatched.NeedsPostExecute
+            ? await FinalizeExecutionAsync(prepared.Run, dispatched.Result)
+            : FinishExecution(prepared.Run, dispatched.Result);
+    }
+    case StepKind.PostResult: return await FinalizeExecutionAsync(prepared.Run, prepared.Result ?? throw MissingResult());
+    default:                   return FinishExecution(prepared.Run, prepared.Result ?? throw MissingResult());
+}
+```
+
+**为什么值得照搬这个"绕"的形状**：它是"这条调用走到哪一步"的唯一可陈述答案。写成一串 `await`
+之后，"策略瀑布自己抛 ⇒ 跳过 post-execute"（`NeedsPostExecute: false`）这个分支就只能藏在
+`try/finally` 的嵌套里，而它恰恰是本片**唯一**一条"两种失败必须分开"的语义（见第三节）。
+
+**取消检查出现三次**，位置各有理由，写进注释而不是让读者猜：进闸门之前（工具体从没跑过 ⇒
+`ABORTED_BEFORE_DISPATCH`）、审批回来之后（审批被撤回等于这次调用被撤回）、守卫之后（策略跑得久，
+期间调用方可能已经放弃）。**已经开始的工具体不放弃**：跑到静默再换结论，`finally` 里既摘信号注册、
+又把包装器给的那条信号换回去（环绕包装器在 `next()` 之后还会以为自己写的那个字段是自己写的）。
+
+### 二、两个决定不能是联合，一个联合不能当约束（`C307` / `C308`）
+
+**`PreToolDecision` / `PostToolDecision` 第一版是按联合写的，一条判据都过不了。** 两级瀑布的监听器
+签名是 `Func<object?[], object?>`——决定要**穿过 `object?` 边界**回到运行时。联合是值类型、靠隐式
+转换进出，装箱之后只剩 `Value` 与标签，`case PreToolDecision.Deny deny` 不命中（事例不是子类）。
+上游 `instanceof` 的能力前提是"事例是子类或对象身份"，联合两条都不满足 ⇒ 落成 `abstract record`
+＋ `sealed record` 派生事例，并登记进 `UnionShapeTests.MustNotBeUnions`（加联合是一次显式决定，
+**加进"不许是联合"也必须是一次显式决定**，否则下一个人会以为是漏改）。
+
+**`MarkCanonical<T>(T result) where T : ToolExecutionResult` 报 `CS0701`**——联合不能作泛型约束。
+去掉约束之后撞第二层：`case T direct` 对判据里**手写**的 `ToolExecutionResult.Success` 不命中
+（编译器由隐式转换生成的那一支才是"联合值"）。处置：`MarkCanonical(object, object)` ＋
+`ConditionalWeakTable` 按引用记账，另加 `SettleResultAsync` 认三支（联合值 / `Success` 事例 /
+`Failure` 事例）各走各的物化。
+
+### 三、判据账（19 条）
+
+| 组 | 条数 | 内容 |
+|---|---:|---|
+| `pre-execute` 的作用域过滤与守卫顺序 | **5** | 作用域只闸自己的代理（`seen == ["a"]`）／守卫在瀑布之后且重复注册各自撤销／全局守卫单调复合／先注册的守卫能被迭代到／作用域守卫替换"同一代最后一条"要延后一轮 |
+| 身份与参数 | **2** | 一条管线里令牌与物化参数只算一次／非无损 JSON 参数在**策略之前**失败且只发一次作用域结论 |
+| `post-execute` 的三支 | **5** | 抛错的工具仍进 post 与最终观察者／`block` 变错误并丢掉工具攒的上下文／`block` 只暴露它自己给的上下文／替换值要走工具自己的输出契约／替换值违约变 `INVALID_TOOL_OUTPUT` |
+| `ask` 与审批接缝 | **2** | 没有审批服务时的降级文案／四批复各映射一个决定 |
+| 取消 | **4** | 派发前取消选 `ABORTED_BEFORE_DISPATCH` 且策略一圈没看见／工具体开跑之后取消换结论但保留上下文／**包装器不调 next 自造结论**仍按派发前结算／**取消不覆盖工具自己的失败结论** |
+| 折叠 | **1** | PTC 模式下模型直呼在策略之前终止（正对照：嵌套派发照常过策略） |
+
+上游对应：`scoped.spec.ts` 的 `describe('scoped execution dispatch')` 那 **13 条**里 **9 条**按字面搬
+（pre 5 ＋ 取消 2 ＋ 身份/参数 2），另 **4 条测的是 JS 的属性取值器**（`get arguments() { reads += 1; throw }`、
+"值中途漂移"、"读了几次"）——本仓 `ToolExecutionInput` 是记录，那些状态**构造不出来**（`C311`）。
+`tools.spec.ts` 的执行段搬了 6 条（抛错 / `block` / 替换值 / 替换违约 / `ask` 两条）。
+**自有 4 条**各自消除一处双闸门或哑变异，理由写在第四节。
+
+### 四、这一片最贵的三课
+
+**① 双闸门：上游自己写了两遍同一件事，判据必须判"事件在哪儿发生"。**
+取消的结算在派发段末尾（`callerCancelled && !isError` ⇒ `cancellationResult`）与收尾段末尾各有一道，
+**上游也是两道**。于是"M7 删掉派发段那一道"第一轮**绿**——收尾段会把同一个成功结论再换一次，最终
+结论看起来一模一样。处置不是删一处，而是把判据钉在**分发点上**：
+
+```csharp
+_ = ctx.On(ToolEvents.PostExecute, args =>
+{
+    postCodes.Add((((ToolExecutionResult)args[1]!).Value as ToolExecutionResult.Failure)?.Error.Info?.Code);
+    return ((Func<object?>)args[^1]!)();
+});
+…
+Assert.Equal([ToolOutcomes.AbortedBeforeDispatchCode], postCodes);
+```
+
+同理 `block` 那条：原本只有"没给上下文 ⇒ 一个都没有"，而"把工具攒的也漏出来"在两支上产出**完全
+相同**的结论 ⇒ 哑判据。补一条"block 自带一条上下文 ⇒ 结论里只有那一条"，M10 才咬得住。
+
+**② 哑变异：换参数结论不变，等于没变异。** M10 第一版是
+`block.AdditionalContexts is { Count: > 0 } ? [.. block.AdditionalContexts] : null` →
+`block.AdditionalContexts`：对非空输入两者同形，**绿**。改成"合并工具那条"才红。
+这是老教训的第二次显形（§194 M18），这次把它写进脚本头的判据：**先问"这两种写法在哪些输入上分岔"**。
+
+**③ 判据会挂住，而挂住比红更贵。** M2（把 `pre-execute` 的最内层翻成拒绝）第一轮是 `TIMEOUT`：
+`ACallCancelledAfterTheBodyStarted…` 的 `await started.Task` 在"工具体永不执行"时永远不完成，
+**整份 17 条判据一起没有汇总行**。上游那条判据是裸 `await`，本仓改成
+`WaitAsync(TimeSpan.FromSeconds(10))`——不是为了放宽语义（10 秒比正常耗时大三个数量级），是为了让
+"工具体一次都没开跑"**红**，而不是把判决表变成一片 TIMEOUT。改完 M2 红 13 条。
+
+还有一条**不是新教训、但我又踩了**：作用域键按**引用**索引（§203 的 `MintAgentScope` 注释写明了）。
+新判据第一版自己 `new AgentKey("a")` 铸了个值相等的替身 ⇒ 作用域监听器静默不跑，`wrapperCalls == 0`。
+症状不是红，是"夹具看起来对、判据绿得可疑"。改成用 `Mint` 返回的**同一个实例**。
+
+### 五、15 条变异的判决表
+
+一个 suite（`tools#ToolRuntimePipelineTests`，227 条里的 19 条）。先基线绿，再拍 pristine，
+改完 `--no-incremental` 重建，跑重建出来的那个 exe，输出重定向到文件。
+
+| 变异 | 打在哪儿 | 实测红 |
+|---|---|---|
+| M1 守卫删掉 | `PrepareExecutionAsync` 的 allow 分支 | **5**（预期 4，多 `OneTokenAnd…`——它的夹具也装了守卫） |
+| M2 最内层翻成拒绝 | `pre-execute` 的默认决定 | **13**（预期 6，多 7 条：折叠／三条守卫／替换违约／失败保留——工具体一律不跑） |
+| M3 非无损参数不拒 | `CreateExecution` 的 `TrySnapshot` | 1 |
+| M4 令牌每次读都新建 | `ToolExecution.Token` | 1 |
+| M5 折叠调用也交给策略 | `!collapsed` 短路 | 1（`ACollapsedModelDirectCall…`） |
+| M6 取消恒选"派发前" | `CancellationResult` 的 `BodyInvoked` | 1（`AnAroundWrapper…`） |
+| M7 取消不替换成功结论 | 派发段末尾那一道 | 1（同上） |
+| M8 派发结论不进 post-execute | `NeedsPostExecute` | **6**（预期 5，多 `AnAroundWrapper…`——它判 post 看见什么） |
+| M9 工具上下文不合并 | `DispatchExecutionAsync` 的 `withContexts` | 2 |
+| M10 拦截把工具攒的上下文也带出来 | `PostExecuteAsync` 的 block 分支 | **2**（预期 1，多原 `ABlockDecisionTurns…`——它的 `Assert.Null` 不再成立） |
+| M11 替换值被忽略 | `CreateSuccessResult(run, tool, accept.Value)` | 1 |
+| M12 无审批服务时默认放行 | `AskAsync` 的降级分支 | 1 |
+| M13 审批被拒文案换掉 | `ApprovalOutcome.Rejected` 那一支 | 1 |
+| M14 `tools/result` 不带过滤器 | `NotifyResult` 的分发上下文 | 1 |
+| M15 取消连失败结论一起替换 | `&& !ToolOutcomes.IsError(...)` | 1 |
+
+**四处 `expected-hit` 比实测少**（按纪律记事实、不改预期去凑）：M1 ＋1、M2 ＋7、M8 ＋1、M10 ＋1；
+四处都是"变异打得太宽，连带把邻接判据的正常路径也切断了"，不是覆盖变多。
+
+**故意不写的五条**（脚本头逐条写了理由）：① `finalizeContent` 恰好一次——本仓没有一条判据装过这个
+回调，删掉不红；② `Materialize` 的两层兜底构造不出失败面（`C310`）；③ `projectContent` 的"用一次就丢"
+只有裸注册挂得上；④ `tools/execute` 包装器换信号与融合还原属超时策略那片；⑤ 渲染器异常归一要有
+一个会抛的渲染器。
+
+### 六、缺口登记（`C307`–`C311`）
+
+| 号 | 一句话 |
+|---|---|
+| `C307` | 两个决定是「抽象记录 ＋ 派生事例」，不是联合：它们要过 `object?` 边界 |
+| `C308` | 联合不能作泛型约束（`CS0701`），`case T` 也接不住手写事例 ⇒ `MarkCanonical` 非泛型 ＋ `SettleResultAsync` 认三支 |
+| `C309` | 审批接缝收 `object` 而不是 `IAgent`：把 `Dsh.Tools → Dsh.AgentLoop` 的反向边掰直 |
+| `C310` | `Materialize` 的两层兜底在本仓构造不出失败面（不计覆盖） |
+| `C311` | 四条上游管线判据测的是 JS 的属性取值器，记录类型没有那个状态（不计覆盖） |
+
+另有两处**能力面已落、判据未落**，如实记在这里：
+
+- `FinalizeContent`（每条规范结局在物化之前恰好一次）：`DefineTool.Create` 那条构造路径不暴露它，
+  本仓没有任何工具声明过 ⇒ 删掉 `FinishExecution` 里那一次调用，一条判据都不红。
+- `ProjectContent` 的"用一次就丢"：只有裸注册能挂 `ProjectContent`，本片判据都走 `DefineTool.Create`。
+
+### 七、这一片留给下一片的
+
+- **`ToolRuntime` 的 `tools/execute` 包装器半边**：超时策略要按名字包一层，靠的正是
+  `execution.Signal` 那一格可写 ＋ `FuseSignals` 的融合与 `finally` 还原。这两件已落地，无判据。
+- **`presentAs` 的 PTC 分支**（要 `ctx.ptcRuntime`、SDK 与折叠两段提示词）、`reachableFrom` 文案。
+- 剩下整块：`ptc.ts`(792) ＋ `agent-loop` 本体 1,731 / `agent` 510 / `agent-default-model` 97 ＋
+  `guard/timeout-policy`(81，只差 `tools/execute`)。

@@ -41,36 +41,73 @@ public sealed record ToolErrorInfo(string Name, string Code, string? Reason = nu
 public sealed record ToolFailure(string Message, ToolErrorInfo? Info = null);
 
 /// <summary>
-/// 一次调用在执行管线里的只读身份（上游 <c>ToolExecution</c> 去掉注册表自有的 <c>token</c>）。
+/// 一次调用在执行管线里的身份（上游 <c>ToolExecution</c>）。
 /// </summary>
 /// <param name="CallId">模型请求的那次调用 id。</param>
-/// <param name="RootCallId">拥有这棵执行树的根调用 id；根执行时等于 <paramref name="CallId"/>。</param>
+/// <param name="RootCallId">拥有这棵执行树的根调用 id；根执行时等于 <paramref name="callId"/>。</param>
 /// <param name="Name">被调用的工具名。</param>
 /// <param name="Arguments">已无损快照、已冻结的模型参数（工具自己校验自己的 schema）。</param>
-/// <param name="Signal">调用方拥有的取消信号。</param>
+/// <param name="signal">调用方拥有的取消信号；派发期间可被环绕包装器**替换**，见 <see cref="Signal"/>。</param>
+/// <param name="Agent">发起调用的代理（作用域键）；省略表示没有主体。</param>
+/// <param name="Parent">PTC 子派发的外层令牌；省略表示这不是嵌套派发。</param>
 /// <remarks>
 /// <para>
-/// <b><c>token</c> / <c>parent</c> / <c>agent</c> 三格还没落，是缺口不是遗漏。</b>
-/// <c>token</c> 是**注册表分配的**身份（上游原话："Registry-assigned identity"），
-/// <c>parent</c> 是 PTC 子派发才有的外层令牌，<c>agent</c> 是发起调用的代理——
-/// 三格都由注册表在派发时装配，而注册表（`index.ts`，1,993 行）本片还没落。
-/// 现在先落一份可构造的只读视图，等注册表落地时补这三格并**同时**补它们的判据，
-/// 而不是先画一个没人填的字段（登记在 `C286`）。
+/// <b>为什么从 <c>record</c> 改成 <c>class</c>。</b> 上游的 <c>exec</c> 是**同一只可变对象**：
+/// 环绕包装器（超时、重试）拿到它之后可以把 <c>signal</c> 换成自己的，注册表在调体之前
+/// 再把调用方那条**融合**回去，跑完还原。记录不是不行——但记录的位置参数生成只读属性，
+/// 想开一个可写属性就得把整个位置参数表拆掉。这里选的是"一个显式构造 + 只读属性 +
+/// 一格可写信号"，形状与上游一一对应，代价是失去值相等（本仓没有一处按值比较执行身份，
+/// 身份是 <see cref="Token"/>）。
 /// </para>
 /// <para>
-/// <b><c>Readonly&lt;T&gt;</c> 在这里不需要对应物。</b> 上游把 <c>Readonly&lt;ToolExecution&gt;</c>
-/// 传给投影回调，是因为 TS 的接口默认可变、只是类型层面加了只读视图；本仓的记录本身
-/// 不可变，只读视图就是类型本身。
+/// <b>可写的只有 <see cref="Signal"/> 一格。</b> 上游原话是"包装器只能改 <c>exec.signal</c>，
+/// 调用身份不可变"：改名字或改参数会让"日志里那一份"与"真正跑的那一份"分岔，而改信号
+/// 只是把"这次调用什么时候可以被放弃"讲得更细。守卫与策略看到的是同一条可写信号。
 /// </para>
 /// </remarks>
-public sealed record ToolExecution(
-    ToolCallId CallId,
-    ToolCallId RootCallId,
-    string Name,
-    object? Arguments,
-    AbortSignal Signal,
-    object? Agent = null,
-    object? Parent = null);
+public sealed class ToolExecution(
+    ToolCallId callId,
+    ToolCallId rootCallId,
+    string name,
+    object? arguments,
+    AbortSignal signal,
+    object? agent = null,
+    object? parent = null)
+{
+    /// <summary>模型请求的那次调用 id。</summary>
+    public ToolCallId CallId { get; } = callId;
+
+    /// <summary>拥有这棵执行树的根调用 id。</summary>
+    public ToolCallId RootCallId { get; } = rootCallId;
+
+    /// <summary>被调用的工具名。</summary>
+    public string Name { get; } = name;
+
+    /// <summary>已无损快照的模型参数。</summary>
+    public object? Arguments { get; } = arguments;
+
+    /// <summary>调用方拥有的取消信号。</summary>
+    /// <remarks>
+    /// <b>这一格可写，且只有这一格。</b> 环绕包装器在它委派的那一段里换掉它；注册表调体前
+    /// 把调用方信号融合进去，跑完在 <c>finally</c> 里换回包装器给的那条。
+    /// </remarks>
+    public AbortSignal Signal { get; set; } = signal;
+
+    /// <summary>发起调用的代理（作用域键）；<see langword="null"/> 表示没有主体。</summary>
+    public object? Agent { get; } = agent;
+
+    /// <summary>PTC 子派发的外层令牌；<see langword="null"/> 表示这不是嵌套派发。</summary>
+    public object? Parent { get; } = parent;
+
+    /// <summary>注册表分配的相关性令牌：同一次调用的每一段拿到的都是它。</summary>
+    /// <remarks>
+    /// <b>为什么它不是 <see cref="ToolExecution"/> 本身。</b> 上游用的是
+    /// <c>Symbol('dsh.tool.execution')</c>：一个**只能被比较、不能被解释**的值。把执行对象
+    /// 本身当令牌会让监听器顺手从令牌上读可变状态（信号），于是"身份"和"当前状态"混成一个东西。
+    /// 本仓用一个不透明的 <see cref="object"/> 实例，判据只判 <c>ReferenceEquals</c>。
+    /// </remarks>
+    public object Token { get; } = new();
+}
 
 /// <summary>发起一次调用的输入（上游 <c>ToolExecutionInput</c>）：注册表在派发前补齐身份。</summary>
 /// <param name="CallId">模型请求的那次调用 id；同时是默认的根 id。</param>
@@ -168,6 +205,29 @@ public sealed class ToolRunContext(ToolExecution execution)
 
     /// <summary>是否已经要求结束本回合。</summary>
     public bool ConcludesTurn => _concludesTurn;
+
+    /// <summary>调用方原本那条信号（派发期间会被环绕包装器替换，这条不变）。</summary>
+    /// <remarks>
+    /// <b>它必须与 <see cref="Execution"/> 上那条分开存。</b> <see cref="ToolExecution.Signal"/> 在
+    /// 派发期间是"包装器给的那条"，而"调用方能不能放弃这次调用"只由这条决定——
+    /// 取消判据、取消结局、以及派发前的最后一道检查都读它。
+    /// </remarks>
+    internal AbortSignal CallerSignal { get; init; } = null!;
+
+    /// <summary>工具体是否已经开始执行；取消结局选中哪一支由它决定。</summary>
+    internal bool BodyInvoked { get; set; }
+
+    /// <summary>这次调用开始时快照下来的内容收尾回调。</summary>
+    /// <remarks>
+    /// <b>上游把它存在注册表的 <c>WeakMap</c> 里，本仓存在这里，理由是"谁能改它"变了。</b>
+    /// 上游那只 <c>exec</c> 对象同时被监听器与守卫持有，所以"回调属于哪次执行"的外挂账
+    /// 必须由注册表拿着；本仓给监听器的是 <see cref="Execution"/>（一个没有这两格的类型），
+    /// 于是快照放在运行上下文上就够了——但**快照时机不变**：调用一开始就取，之后不再读注册表。
+    /// </remarks>
+    internal Func<ToolExecution, ToolExecutionResult, IReadOnlyList<ContentBlock>?>? FinalizeContent { get; set; }
+
+    /// <summary>这次调用开始时快照下来的内容投影回调（被折叠取消时为空）。</summary>
+    internal Func<ToolExecution, ToolExecutionResult, IReadOnlyList<ContentBlock>?>? ProjectContent { get; set; }
 }
 
 /// <summary>一次工具调用的判别式、执行局部的结局（上游 <c>ToolExecutionResult</c>）。</summary>

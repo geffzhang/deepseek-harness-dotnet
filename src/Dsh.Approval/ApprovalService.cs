@@ -7,6 +7,7 @@ using Dsh.Infra;
 using Dsh.Scope;
 using Dsh.Session;
 using Dsh.SystemPrompt;
+using Dsh.Tools;
 
 /// <summary>审批接缝：提问、取消、审计，以及逐会话的策略。缺应答者一律失败关闭。</summary>
 /// <remarks>
@@ -20,7 +21,7 @@ using Dsh.SystemPrompt;
 /// 的第一件事不是记账，而是拒绝"当前不在一个打开的回合里"。
 /// </para>
 /// </remarks>
-public sealed class ApprovalService
+public sealed class ApprovalService : IToolApprovalSeam
 {
     /// <summary>服务表里的名字（上游 <c>super(ctx, 'approval')</c>）。</summary>
     public const string ServiceName = "approval";
@@ -428,5 +429,51 @@ public sealed class ApprovalService
                     : string.Empty),
             },
             scope);
+    }
+
+    /// <summary>把注册表那次"要问人"的调用转成一次审批提问（<see cref="IToolApprovalSeam"/>）。</summary>
+    /// <param name="agent">发起调用的代理（作用域键）。</param>
+    /// <param name="toolName">要跑的工具名。</param>
+    /// <param name="callId">这次调用的 id。</param>
+    /// <param name="reason">提问理由。</param>
+    /// <param name="signal">这次调用的取消信号。</param>
+    /// <returns>审批结局。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么要有这一层适配。</b> 上游的注册表 <c>ctx.get('approval')</c> 直接拿到服务本体，
+    /// 因为那边 <c>Agent</c> 是一个到处都认识的具体类型；本仓的 <c>IAgent</c> 住在
+    /// <c>Dsh.AgentLoop</c>，而它不认识工具层——于是注册表只能拿一个 <c>object</c> 键
+    /// （`C309`）。这一格就是把那个键还原成 <c>IAgent</c> 的地方。
+    /// </para>
+    /// <para>
+    /// <b>键不是 <see cref="IAgent"/> 时按 <see cref="ApprovalOutcome.Unavailable"/> 失败关闭。</b>
+    /// 这不是"沉默放行"，而是"没有可路由的对象"——与"没有应答者"是同一件事的两种来源。
+    /// 上游构造不出这种输入（它的键就是 <c>Agent</c>），本仓构造得出，因为作用域键本来就是
+    /// 任意对象。
+    /// </para>
+    /// </remarks>
+    async Task<ApprovalOutcome> IToolApprovalSeam.RequestToolApprovalAsync(
+        object agent,
+        string toolName,
+        ToolCallId? callId,
+        string? reason,
+        AbortSignal? signal)
+    {
+        ArgumentNullException.ThrowIfNull(agent);
+        ArgumentNullException.ThrowIfNull(toolName);
+
+        if (agent is not IAgent subject)
+        {
+            return ApprovalOutcome.Unavailable;
+        }
+
+        return await RequestAsync(new ApprovalRequest
+        {
+            Agent = subject,
+            ToolName = toolName,
+            CallId = callId,
+            Reason = reason,
+            Signal = signal,
+        }).ConfigureAwait(false);
     }
 }

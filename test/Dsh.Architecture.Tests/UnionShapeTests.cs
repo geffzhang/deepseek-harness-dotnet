@@ -66,10 +66,12 @@ public sealed class UnionShapeTests
     /// <c>MessageSource</c>／<c>MessageSourceForm</c>／<c>ProjectionUnit</c> 属于这一族，而且
     /// <c>TurnEndReason</c> 有**真判据**在守这件事
     /// （<c>StorageContractTests.AdoptsAMergeExtendedTurnEndReasonOutsideTheClosedBuiltInSet</c>）。
-    /// ② <b>跨 <c>object?</c> 边界的协议值</b>——<c>PreStepDecision</c>：前步监听器的返回值是
-    /// <c>object?</c>，联合事例不是子类，装箱的事例过不了 <c>case T</c>，实测抛
+    /// ② <b>跨 <c>object?</c> 边界的协议值</b>——<c>PreStepDecision</c>／<c>PreToolDecision</c>／
+    /// <c>PostToolDecision</c>：瀑布监听器的返回值是 <c>object?</c>，联合事例不是子类，
+    /// 装箱的事例过不了 <c>case T</c>，实测抛
     /// <c>InvalidCastException: Unable to cast object of type 'EnterPreStep' to type 'PreStepDecision'</c>
-    /// （<c>AgentEvents.SettleAsync</c>）。
+    /// （<c>AgentEvents.SettleAsync</c>；工具那两条在 §204 落管线时撞了同一面墙）。
+    /// 于是它们写成"抽象记录 + 派生事例"，而**不是**联合。
     /// ③ <b>有共享成员或身份语义</b>——<c>RetryOutcome</c> 的单例是为了 <c>Assert.Same</c> 与引用比较；
     /// <c>ResolvedRetryPolicy</c>／<c>RetryPolicyConfig</c>／<c>LlmRetryEventData</c> 是带共享字段的载体；
     /// <c>SessionEvent</c>／<c>SessionJsonValue</c> 是落盘载体。
@@ -86,6 +88,8 @@ public sealed class UnionShapeTests
         "Dsh.Ai.RetryPolicyConfig",
         "Dsh.Ai.ResolvedRetryPolicy",
         "Dsh.Ai.Retry.RetryOutcome",
+        "Dsh.Tools.PostToolDecision",
+        "Dsh.Tools.PreToolDecision",
         "Dsh.Session.SessionEvent",
         "Dsh.Session.TurnEndReason",
         "Dsh.Session.AgentCancelCause",

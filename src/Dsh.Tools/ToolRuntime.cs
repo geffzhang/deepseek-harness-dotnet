@@ -1,8 +1,11 @@
 namespace Dsh.Tools;
 
+using System.Runtime.CompilerServices;
 using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Infra;
 using Dsh.Scope;
+using Dsh.Session;
 using Dsh.SystemPrompt;
 
 using PromptService = Dsh.SystemPrompt.SystemPrompt;
@@ -46,6 +49,9 @@ public sealed class ToolRuntime
     /// <summary>PTC 模式保留的传输工具名（上游 <c>RUN_CODE_NAME</c>）。</summary>
     public const string RunCodeName = "run_code";
 
+    /// <summary>审批服务的服务名（上游 <c>ctx.get('approval')</c> 那个名字）。</summary>
+    public const string ApprovalServiceName = "approval";
+
     /// <summary>作为 cordis 插件加载。</summary>
     public static readonly Plugin Plugin = new(
         static (ctx, config) =>
@@ -63,6 +69,14 @@ public sealed class ToolRuntime
     private readonly ScopeLayers<ToolLayer> _layers;
     private readonly ToolPresentationMode _defaultMode;
     private readonly int _maxParallelSubCalls;
+
+    /// <summary>哪些结论是注册表自己校验过的，以及它们属于哪一次派发。</summary>
+    /// <remarks>
+    /// <b>用引用键的弱表，不用值相等。</b> 本仓的结论是记录：两条内容相同的结论会是
+    /// <c>Equals</c> 相等的不同实例，而这里要回答的是"**这一条**是不是我造的"。
+    /// 弱表同时保证这张账不会把结论留到进程结束。
+    /// </remarks>
+    private readonly ConditionalWeakTable<object, object> _canonicalResults = new();
 
     /// <summary>造注册表、把自己提供成服务，并挂上工具声明提供者。</summary>
     /// <param name="ctx">挂载上下文。</param>
@@ -91,7 +105,7 @@ public sealed class ToolRuntime
         _maxParallelSubCalls = config.MaxParallelSubCalls;
         _layers = new ScopeLayers<ToolLayer>(
             scope => new ToolLayer(scope),
-            () => ctx.Emit("tools/change"));
+            () => ctx.Emit(ToolEvents.Change));
 
         ctx.Provide(ServiceName, this);
 
@@ -390,57 +404,801 @@ public sealed class ToolRuntime
         }
     }
 
-    /// <summary>跑一次调用：查表 → 调体 → 渲染内容。</summary>
-    /// <param name="exec">已定型的一次调用。</param>
-    /// <returns>物化的最终结局；工具与监听器的失败都变成失败结果，不往上抛。</returns>
+    /// <summary>跑一次调用：走完 pre → guard → around → post → 收尾 → 通知六段。</summary>
+    /// <param name="exec">已定型的调用输入；注册表在策略开始之前给它分配相关性令牌。</param>
+    /// <returns>物化之后的最终结论；工具与监听器的失败都变成失败结果，不往上抛。</returns>
     /// <exception cref="ArgumentNullException"><paramref name="exec"/> 为 <see langword="null"/>。</exception>
     /// <remarks>
     /// <para>
-    /// <b>⚠️ 这是"第一步"，不是管线。</b> 上游 <c>execute</c> 有六段：<c>tools/pre-execute</c>
-    /// 瀑布、单调守卫、around 派发（含审批与沙箱）、<c>tools/post-execute</c>、定义自己的内容收尾、
-    /// 最终通知。本片只落**查表 ＋ 调体 ＋ 投影内容**——够钉住"可见即可执行 / 不可见即
-    /// 与不存在同形"这条判据，但**没有任何策略、审批、沙箱、超时与调度**。
-    /// 登记在 `C304`：谁把它当完成的执行器用，谁的失败面就是错的。
+    /// <b>六段的顺序是语义，不是实现。</b> <c>pre-execute</c> 瀑布（可扩展）→ 单调守卫（不可绕过）→
+    /// <c>execute</c> 瀑布与工具体 → <c>post-execute</c> 瀑布 → 定义自己的内容收尾 → <c>result</c> 通知。
+    /// 两条边界值得单独记住：守卫排在瀑布**之后**（一个后注册、prepend 到最前的监听器能改
+    /// 可扩展决定，但改不动守卫）；内容收尾排在 post-execute **之后**且**不可被替换**
+    /// （策略替换仍然权威，收尾只在它之上做最后一程）。
     /// </para>
     /// <para>
-    /// <b>失败一律物化成结果，不往上抛。</b> 未知工具是 <c>UNKNOWN_TOOL</c> 的可路由失败，
-    /// 工具体抛错是它自己的失败——两条都带着模型能读的内容与机器能路由的 <see cref="ToolErrorInfo"/>。
+    /// <b>取消可能发生在任何一段之间，而"开始跑了没有"决定取消结局。</b> 已经调体之后被取消，
+    /// 成功结局被换成 <c>ABORTED</c>；还没调体就被取消，是 <c>ABORTED_BEFORE_DISPATCH</c>。
+    /// 后者**不会**跳过 <c>post-execute</c>（策略仍看得见这次调用），前者也一样——
+    /// 但两者都不会把一整条管线失败递给策略。
+    /// </para>
+    /// <para>
+    /// <b>失败分成两种，走的路不同。</b> 工具自己抛、未知工具、输出违约 ⇒ 一条**派发结论**，
+    /// 仍要经过 <c>post-execute</c>（策略有权把它改成别的）；策略瀑布自己抛 ⇒ 管线失败，
+    /// 直接物化成失败，跳过 <c>post-execute</c> 也跳过内容收尾。
     /// </para>
     /// </remarks>
     public async Task<ToolExecutionResult> ExecuteAsync(ToolExecutionInput exec)
     {
         ArgumentNullException.ThrowIfNull(exec);
 
-        var execution = exec.ToExecution();
-        var definition = ResolveExecution(exec.Name, exec.Agent, exec.Parent is not null);
-        if (definition is null)
+        var prepared = await PrepareExecutionAsync(exec).ConfigureAwait(false);
+        switch (prepared.Kind)
         {
-            var missing = new ToolNotFoundError(exec.Name);
-            return Fail(missing.Message, new ToolErrorInfo(missing.Name, missing.Code));
-        }
+            case StepKind.Dispatch:
+            {
+                var dispatched = await DispatchExecutionAsync(prepared.Run).ConfigureAwait(false);
+                return dispatched.NeedsPostExecute
+                    ? await FinalizeExecutionAsync(prepared.Run, dispatched.Result).ConfigureAwait(false)
+                    : FinishExecution(prepared.Run, dispatched.Result);
+            }
 
-        object? value;
-        try
-        {
-            value = await definition.Execute(exec.Arguments, new ToolRunContext(execution)).ConfigureAwait(false);
-        }
-        catch (Exception error)
-        {
-            return Fail(MessageOf(error), InfoOf(error));
-        }
+            case StepKind.PostResult:
+                return await FinalizeExecutionAsync(prepared.Run, prepared.Result ?? throw MissingResult()).ConfigureAwait(false);
 
-        IReadOnlyList<ContentBlock> content;
-        try
-        {
-            content = definition.Output.Render(exec.Arguments, value);
+            default:
+                return FinishExecution(prepared.Run, prepared.Result ?? throw MissingResult());
         }
-        catch (Exception error)
-        {
-            return Fail(MessageOf(error), InfoOf(error));
-        }
-
-        return new ToolExecutionResult.Success(value, content);
     }
+
+    /// <summary>管线接下来该走哪一段（上游 <c>ScheduledToolPreparation</c> 的判别式）。</summary>
+    /// <remarks>
+    /// <b>这是一台状态机的一步，不是"一个值属于封闭的一组事例"</b>——所以这里是枚举而不是联合
+    /// （同一个判断在本仓已经做过两次：<c>SchemaRenderFrame</c> 与 <c>CompileTask</c> 的分野）。
+    /// 上游写成 <c>{kind: 'ready' | 'dispatch' | 'post-result' | 'final-result'}</c> 的联合，
+    /// 但四支共用同一份"执行 + 可选结论"，没有一支需要不同类型的载荷。
+    /// </remarks>
+    private enum StepKind
+    {
+        /// <summary>派发前的闸门全过了，可以派发。</summary>
+        Ready,
+
+        /// <summary>走 around 派发与工具体。</summary>
+        Dispatch,
+
+        /// <summary>结论已定，但仍要给 <c>post-execute</c> 看。</summary>
+        PostResult,
+
+        /// <summary>结论已定且是终局（管线失败）。</summary>
+        FinalResult,
+    }
+
+    /// <summary>一次准备好的执行，以及它接下来要走的那一段。</summary>
+    /// <param name="Kind">接下来那一段。</param>
+    /// <param name="Run">这次执行的运行上下文。</param>
+    /// <param name="Result">已定的结论；<see cref="StepKind.Ready"/> / <see cref="StepKind.Dispatch"/> 时为空。</param>
+    private sealed record ScheduledStep(StepKind Kind, ToolRunContext Run, ToolExecutionResult? Result = null);
+
+    /// <summary>派发段的结果，以及它还需不需要 <c>post-execute</c>。</summary>
+    /// <param name="NeedsPostExecute">要不要进收尾段；管线失败时是 <see langword="false"/>。</param>
+    /// <param name="Result">派发产出的结论。</param>
+    private sealed record DispatchOutcome(bool NeedsPostExecute, ToolExecutionResult Result);
+
+    /// <summary>造执行身份、物化参数、并决定"要不要让策略看见这次调用"。</summary>
+    /// <param name="input">调用方给的输入。</param>
+    /// <returns>准备好的那一步。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>折叠的调用在策略之前就终止。</b> 一个 <c>ptc</c> 作用域里模型直呼了 <c>run_code</c>
+    /// 以外的工具：它确实可见，但注定跑不了。让它进 <c>pre-execute</c> 等于给监听器一次
+    /// "批准一件不可能发生的事"的机会，而批准之后唯一的结果还是失败。未知工具则相反——
+    /// 它照旧走派发段的 <c>UNKNOWN_TOOL</c>，于是策略监听器仍能看见每一个到过注册表的名字。
+    /// </para>
+    /// <para>
+    /// <b>收尾回调在参数物化**之前**取。</b> 上游为这件事写了整整一段注释（参数访问器能在
+    /// 物化期间换掉注册表里的回调）。本仓的参数是记录上的一格只读属性，没有访问器，
+    /// 于是这个危险**构造不出来**（`C311`）——先取后取在结果上不可分辨，这里仍然照上游的顺序写，
+    /// 因为"顺序契约"不该依赖"本仓恰好没有访问器"这件事。
+    /// </para>
+    /// </remarks>
+    private ScheduledStep CreateExecution(ToolExecutionInput input)
+    {
+        var visible = Get(input.Name, input.Agent);
+        var collapsed = visible is not null && Collapses(input.Name, input.Agent, input.Parent is not null);
+        var capturedFinalizer = visible?.FinalizeContent;
+        var capturedProjector = visible?.ProjectContent;
+
+        // 折叠的调用只在**已经取消**时保留收尾回调：取消结局要经过它（上游的取消契约），
+        // 而"注定跑不了"的拒绝不该给它机会改写内容。
+        var finalizer = collapsed && !input.Signal.IsAborted ? null : capturedFinalizer;
+
+        object? detached;
+        try
+        {
+            if (!JsonValues.TrySnapshot(input.Arguments, out detached))
+            {
+                throw new ArgumentException("tool execution arguments must be losslessly JSON-serializable");
+            }
+        }
+        catch (Exception error)
+        {
+            var failed = RunOf(input, arguments: null, finalizer, projector: null);
+            return new ScheduledStep(StepKind.FinalResult, failed, ToolOutcomes.Failure(error));
+        }
+
+        var run = RunOf(input, detached, finalizer, collapsed ? null : capturedProjector);
+        if (!collapsed)
+        {
+            return new ScheduledStep(StepKind.Ready, run);
+        }
+
+        return new ScheduledStep(
+            StepKind.FinalResult,
+            run,
+            input.Signal.IsAborted
+                ? ToolOutcomes.AbortedBeforeDispatch()
+                : ToolOutcomes.Failure(new ToolNotFoundError(
+                    input.Name,
+                    $"only `{RunCodeName}` is callable directly — call `{input.Name}` from inside a `{RunCodeName}` program instead")));
+    }
+
+    private static ToolRunContext RunOf(
+        ToolExecutionInput input,
+        object? arguments,
+        Func<ToolExecution, ToolExecutionResult, IReadOnlyList<ContentBlock>?>? finalizer,
+        Func<ToolExecution, ToolExecutionResult, IReadOnlyList<ContentBlock>?>? projector)
+    {
+        var execution = new ToolExecution(
+            input.CallId,
+            input.RootCallId ?? input.CallId,
+            input.Name,
+            arguments,
+            input.Signal,
+            input.Agent,
+            input.Parent);
+
+        return new ToolRunContext(execution)
+        {
+            CallerSignal = input.Signal,
+            FinalizeContent = finalizer,
+            ProjectContent = projector,
+        };
+    }
+
+    /// <summary>派发前的闸门：取消 → <c>pre-execute</c> → 审批 → 守卫 → 取消。</summary>
+    /// <param name="input">调用方给的输入。</param>
+    /// <returns>准备好的那一步。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>取消检查出现了三次，每次的位置都有理由。</b> 进闸门之前（工具体从没跑过，必须是
+    /// <c>ABORTED_BEFORE_DISPATCH</c>）、审批回来之后（审批被撤回等于这次调用被撤回）、
+    /// 守卫之后（策略跑得久，期间调用方可能已经放弃）。
+    /// </para>
+    /// <para>
+    /// <b>瀑布自己抛 ⇒ 管线失败，跳过 <c>post-execute</c>。</b> 这条例外不能省：一个坏监听器
+    /// 让策略看不见这次调用是可惜的，但把它递给"下一圈策略"会让同一个坏监听器被再问一遍。
+    /// </para>
+    /// </remarks>
+    private async Task<ScheduledStep> PrepareExecutionAsync(ToolExecutionInput input)
+    {
+        var created = CreateExecution(input);
+        if (created.Kind != StepKind.Ready)
+        {
+            return created;
+        }
+
+        var run = created.Run;
+        if (CallerCancelled(run))
+        {
+            return new ScheduledStep(StepKind.FinalResult, run, ToolOutcomes.AbortedBeforeDispatch());
+        }
+
+        try
+        {
+            var gate = await SettleAsync<PreToolDecision>(DispatchTo(ToolEvents.PreExecute, run, [run.Execution], static () => Task.FromResult<object?>(PreToolDecisions.Allow)))
+                .ConfigureAwait(false);
+            var (decision, approvalCancelled) = gate is PreToolDecision.Ask ask
+                ? await AskAsync(run, ask).ConfigureAwait(false)
+                : (gate, false);
+
+            if (CallerCancelled(run) && approvalCancelled)
+            {
+                return new ScheduledStep(StepKind.PostResult, run, ToolOutcomes.AbortedBeforeDispatch());
+            }
+
+            switch (decision)
+            {
+                case PreToolDecision.Cancel:
+                    return new ScheduledStep(StepKind.PostResult, run, ToolOutcomes.AbortedBeforeDispatch());
+
+                case PreToolDecision.Deny deny:
+                    return new ScheduledStep(
+                        StepKind.PostResult,
+                        run,
+                        ToolOutcomes.Materialize(ToolOutcomes.Failure(deny.Reason, deny.Info)));
+
+                case PreToolDecision.Allow:
+                    if (GuardReason(run.Execution) is { } reason)
+                    {
+                        return new ScheduledStep(
+                            StepKind.PostResult,
+                            run,
+                            ToolOutcomes.Materialize(ToolOutcomes.Failure(reason)));
+                    }
+
+                    break;
+
+                default:
+                    throw new InvalidOperationException("unknown pre-execute decision case");
+            }
+
+            return CallerCancelled(run)
+                ? new ScheduledStep(StepKind.PostResult, run, ToolOutcomes.AbortedBeforeDispatch())
+                : new ScheduledStep(StepKind.Dispatch, run);
+        }
+        catch (Exception error)
+        {
+            return new ScheduledStep(StepKind.FinalResult, run, ToolOutcomes.Failure(error));
+        }
+    }
+
+    /// <summary>环绕派发 ＋ 工具体，然后把结论归一化。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <returns>派发产物，以及它还要不要进 <c>post-execute</c>。</returns>
+    /// <remarks>
+    /// <b>这里有两种失败，区别是"策略还看不看得见"。</b> 瀑布里抛出的（一个坏包装器）是管线失败；
+    /// 工具体抛出的、未知工具的、输出违约的，都是**派发结论**，仍要过 <c>post-execute</c>。
+    /// </remarks>
+    private async Task<DispatchOutcome> DispatchExecutionAsync(ToolRunContext run)
+    {
+        try
+        {
+            var result = await SettleResultAsync(
+                DispatchTo(ToolEvents.Execute, run, [run.Execution], () => DispatchBodyAsync(run))).ConfigureAwait(false);
+
+            var normalized = NormalizeDispatchResult(run, result);
+            var withContexts = run.DeferredContexts.Count == 0
+                ? normalized
+                : MarkCanonical(run, ToolOutcomes.WithContexts(normalized, MergeContexts(run.DeferredContexts, ToolOutcomes.ContextsOf(normalized))));
+
+            return new DispatchOutcome(
+                true,
+                CallerCancelled(run) && !ToolOutcomes.IsError(withContexts)
+                    ? CancellationResult(run, withContexts)
+                    : withContexts);
+        }
+        catch (Exception error)
+        {
+            return new DispatchOutcome(false, ToolOutcomes.Failure(error));
+        }
+    }
+
+    /// <summary>调工具体，并把调用方那条信号融回包装器替换后的信号。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <returns>派发结论。</returns>
+    /// <remarks>
+    /// <b>取消不会放弃工具体。</b> 已经开始的 promise 要跑到静默再让结论变成 <c>ABORTED</c>；
+    /// <c>finally</c> 里既摘注册、又把包装器给的那条信号换回去——后者是因为环绕包装器在
+    /// <c>next()</c> 之后可能还要读自己的信号（它会以为那个字段还是它写的）。
+    /// </remarks>
+    private async Task<ToolExecutionResult> DispatchBodyAsync(ToolRunContext run)
+    {
+        var execution = run.Execution;
+        var wrapperSignal = execution.Signal;
+        var (signal, dispose) = FuseSignals(run.CallerSignal, wrapperSignal);
+        try
+        {
+            if (signal.IsAborted)
+            {
+                return ToolOutcomes.AbortedBeforeDispatch();
+            }
+
+            execution.Signal = signal;
+            var tool = ResolveExecution(execution.Name, execution.Agent, execution.Parent is not null)
+                ?? throw new ToolNotFoundError(execution.Name);
+
+            run.BodyInvoked = true;
+            var returned = await tool.Execute(execution.Arguments, run).ConfigureAwait(false);
+            var result = CreateSuccessResult(run, tool, returned);
+            return signal.IsAborted
+                ? ToolOutcomes.Aborted(ToolOutcomes.ContextsOf(result))
+                : result;
+        }
+        catch (Exception error)
+        {
+            return ToolOutcomes.Failure(error);
+        }
+        finally
+        {
+            dispose();
+            execution.Signal = wrapperSignal;
+        }
+    }
+
+    /// <summary>把包装器自造的成功结论过一遍工具自己的输出契约。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <param name="result">环绕包装器交回来的结论。</param>
+    /// <returns>归一化之后的结论。</returns>
+    /// <remarks>
+    /// <b>"已经是注册表自己造的那一份"要能认出来。</b> 上游用一个 <c>WeakMap&lt;result, token&gt;</c>
+    /// 记住"这条结论是哪次派发校验过的"。少了它，一个把 <c>next()</c> 的返回值原样交回来的
+    /// 包装器会让同一份值被**再校验、再渲染一次**——渲染器是纯函数，所以结果一样，但
+    /// "一次调用渲染一次"这条契约就不再成立了。
+    /// </remarks>
+    private ToolExecutionResult NormalizeDispatchResult(ToolRunContext run, ToolExecutionResult result)
+    {
+        if (IsCanonical(run, result))
+        {
+            return result;
+        }
+
+        if (ToolOutcomes.IsError(result))
+        {
+            return MarkCanonical(run, ToolOutcomes.Materialize(result));
+        }
+
+        var tool = ResolveExecution(run.Execution.Name, run.Execution.Agent, run.Execution.Parent is not null)
+            ?? throw new ToolNotFoundError(run.Execution.Name);
+
+        var normalized = CreateSuccessResult(run, tool, ToolOutcomes.ValueOf(result));
+        return MarkCanonical(run, ToolOutcomes.WithContexts(normalized, ToolOutcomes.ContextsOf(result)));
+    }
+
+    /// <summary>把一个成功值快照、校验、渲染、可选投影成一条成功结论。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <param name="tool">真正跑的那个定义。</param>
+    /// <param name="candidate">工具体交回来的候选值。</param>
+    /// <returns>已物化的成功结论。</returns>
+    /// <remarks>
+    /// <b>三个投影器各有各的失败类型，但都归一成 <c>INVALID_TOOL_OUTPUT</c>。</b> 上游把
+    /// 渲染与元数据投影的异常包成同一条输出违约，因为对模型来说"这个工具的输出不合声明"是
+    /// 同一件事——而三个不同的错误类只会让路由多出三种没人处理的分支。
+    /// </remarks>
+    private ToolExecutionResult CreateSuccessResult(ToolRunContext run, ToolDefinition tool, object? candidate)
+    {
+        if (!JsonValues.TrySnapshot(candidate, out var detached))
+        {
+            throw new ToolOutputError(tool.Name, ["value is not lossless JSON"]);
+        }
+
+        var violations = JsonSchemaValueValidation.Validate(tool.Output.Schema, detached, "value");
+        if (violations.Count > 0)
+        {
+            throw new ToolOutputError(tool.Name, violations);
+        }
+
+        IReadOnlyList<ContentBlock> rendered;
+        try
+        {
+            rendered = tool.Output.Render(run.Execution.Arguments, detached);
+        }
+        catch (Exception error)
+        {
+            throw ToolOutputError.Projection(tool.Name, "render", error);
+        }
+
+        object? meta = null;
+        if (tool.Output.PresentationMeta is { } projector)
+        {
+            object? projected;
+            try
+            {
+                projected = projector(run.Execution.Arguments, detached);
+            }
+            catch (Exception error)
+            {
+                throw ToolOutputError.Projection(tool.Name, "presentationMeta", error);
+            }
+
+            if (!JsonValues.TrySnapshot(projected, out var snapshot))
+            {
+                throw new ToolOutputError(tool.Name, ["output.presentationMeta returned non-lossless JSON"]);
+            }
+
+            meta = snapshot;
+        }
+
+        return MarkCanonical(run, new ToolExecutionResult.Success(
+            detached,
+            [.. rendered],
+            meta,
+            ConcludesTurn: run.ConcludesTurn));
+    }
+
+    /// <summary>派发之后：先让工具收尾一次内容，再走 <c>post-execute</c>，最后物化并通知。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <param name="result">还要过策略的那条结论。</param>
+    /// <returns>最终结论。</returns>
+    /// <remarks>
+    /// <b>内容投影排在 <c>post-execute</c> 之前，且用一次就丢。</b> 上游原话是"执行期准备好的内容
+    /// 装在策略之前"，于是策略看到的是装好之后的那一份；而"用一次"是它的语义本身——
+    /// 同一个回调在一条调用的管线上只会跑一次。
+    /// </remarks>
+    private async Task<ToolExecutionResult> FinalizeExecutionAsync(ToolRunContext run, ToolExecutionResult result)
+    {
+        try
+        {
+            var project = run.ProjectContent;
+            run.ProjectContent = null;
+            var content = project?.Invoke(run.Execution, result);
+            var projected = content is null
+                ? result
+                : MarkCanonical(run, ToolOutcomes.Materialize(ToolOutcomes.WithContent(result, content)));
+
+            var post = await PostExecuteAsync(run, projected).ConfigureAwait(false);
+            return FinishExecution(
+                run,
+                CallerCancelled(run) && !ToolOutcomes.IsError(post) ? CancellationResult(run, post) : post);
+        }
+        catch (Exception error)
+        {
+            return FinishExecution(run, ToolOutcomes.Failure(error));
+        }
+    }
+
+    /// <summary>跑 <c>post-execute</c> 瀑布，并把它的决定应用到结论上。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <param name="result">派发产物。</param>
+    /// <returns>策略之后的那条结论。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>三支各改一处，谁都不许改判别式的另一半。</b> <see cref="PostToolDecision.AcceptContent"/>
+    /// 只换模型读到的那几块；<see cref="PostToolDecision.AcceptValue"/> 换值之后**重新走一遍**
+    /// 输出契约；<see cref="PostToolDecision.Block"/> 把纠错反馈变成失败，并且**丢掉**工具体
+    /// 攒下的上下文（只留拦截决定自己带的那几条）。
+    /// </para>
+    /// <para>
+    /// <b>被拦下的结论不带原来的上下文，这不是疏忽。</b> 工具体攒的上下文是"这次成功看见了什么"，
+    /// 而这次调用被策略判成了失败——把上下文递给下一圈模型，等于让它按一次没发生过的观测行动。
+    /// </para>
+    /// </remarks>
+    private async Task<ToolExecutionResult> PostExecuteAsync(ToolRunContext run, ToolExecutionResult result)
+    {
+        var decision = await SettleAsync<PostToolDecision>(
+            DispatchTo(ToolEvents.PostExecute, run, [run.Execution, result], static () => Task.FromResult<object?>(PostToolDecisions.Accept())))
+            .ConfigureAwait(false);
+
+        switch (decision)
+        {
+            case PostToolDecision.Block block:
+                return MarkCanonical(run, new ToolExecutionResult.Failure(
+                    new ToolFailure(ToolOutcomes.FailureMessage(block.Feedback)),
+                    [.. block.Feedback],
+                    AdditionalContexts: block.AdditionalContexts is { Count: > 0 } ? [.. block.AdditionalContexts] : null));
+
+            case PostToolDecision.AcceptValue accept:
+            {
+                if (ToolOutcomes.IsError(result))
+                {
+                    throw new InvalidOperationException("tools/post-execute cannot replace the value of a failed result");
+                }
+
+                var tool = ResolveExecution(run.Execution.Name, run.Execution.Agent, run.Execution.Parent is not null)
+                    ?? throw new ToolNotFoundError(run.Execution.Name);
+
+                var replaced = CreateSuccessResult(run, tool, accept.Value);
+                return MarkCanonical(run, ToolOutcomes.WithContexts(
+                    replaced,
+                    MergeContexts(ToolOutcomes.ContextsOf(result), accept.AdditionalContexts)));
+            }
+
+            case PostToolDecision.AcceptContent accept:
+            {
+                var content = accept.Content ?? ToolOutcomes.ContentOf(result);
+                return MarkCanonical(
+                    run,
+                    ToolOutcomes.WithContexts(
+                        ToolOutcomes.WithContent(result, content),
+                        MergeContexts(ToolOutcomes.ContextsOf(result), accept.AdditionalContexts)));
+            }
+
+            default:
+                throw new InvalidOperationException("unknown post-execute decision case");
+        }
+    }
+
+    /// <summary>把 <c>ask</c> 交给人：审批服务在场就问，不在场就按"要审批的一律拒绝"降级。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <param name="ask">那条要问人的决定。</param>
+    /// <returns>归一化之后的决定，以及"这次是审批被撤回"这个事实。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>四种批复一对一映射，没有默认分支。</b> <c>allowed-once</c> 放行；其余三种都拒绝，
+    /// 但**理由各不相同**——模型要靠这三句话分清"人说了不"、"事儿被撤回了"、"这里根本没有
+    /// 审批通道"。压成一句"需要审批"会让模型在第三种情况下反复重试一件永远不可能成功的事。
+    /// </para>
+    /// <para>
+    /// <b>接缝是机会式消费的。</b> 上游 <c>ctx.get('approval')</c>：这个部署没装审批服务就用
+    /// 降级路径，装了一半（没有 agent 可路由）同样降级。本仓把那一格提成一个接口（`C309`）——
+    /// 依赖方向因此仍是"审批 → 工具"。
+    /// </para>
+    /// </remarks>
+    private async Task<(PreToolDecision Decision, bool ApprovalCancelled)> AskAsync(
+        ToolRunContext run,
+        PreToolDecision.Ask ask)
+    {
+        var execution = run.Execution;
+        if (_ctx.Get<IToolApprovalSeam>(ApprovalServiceName, strict: false) is not { } approval)
+        {
+            return (new PreToolDecision.Deny(
+                ask.Reason ?? $"tool \"{execution.Name}\" requires approval (not yet supported)"), false);
+        }
+
+        if (execution.Agent is null)
+        {
+            return (new PreToolDecision.Deny(
+                $"tool \"{execution.Name}\" requires approval, but the call has no agent to route it through"), false);
+        }
+
+        var outcome = await approval
+            .RequestToolApprovalAsync(execution.Agent, execution.Name, execution.CallId, ask.Reason, execution.Signal)
+            .ConfigureAwait(false);
+
+        return outcome switch
+        {
+            ApprovalOutcome.AllowedOnce => (new PreToolDecision.Allow(), false),
+            ApprovalOutcome.Rejected => (new PreToolDecision.Deny($"the user rejected tool \"{execution.Name}\""), false),
+            ApprovalOutcome.Cancelled => (new PreToolDecision.Deny($"approval for tool \"{execution.Name}\" was cancelled"), true),
+            ApprovalOutcome.Unavailable => (new PreToolDecision.Deny(
+                $"tool \"{execution.Name}\" requires approval, but no approval channel is available"), false),
+            _ => throw new InvalidOperationException("unknown approval outcome"),
+        };
+    }
+
+    /// <summary>物化候选结论 → 应用工具自己的内容收尾 → 再物化 → 通知观察者。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <param name="result">候选结论。</param>
+    /// <returns>权威结论。</returns>
+    /// <remarks>
+    /// <b>两次物化之间夹着收尾回调，而收尾自己也可能抛。</b> 上游为此写了两层 <c>try</c>：
+    /// 物化失败要用"失败结论再物化一次"兜住（否则连失败都交不出去），收尾失败同样。
+    /// 收尾是"必须是全函数且不许抛"的回调——但"必须是"不等于"一定是"，所以兜底仍在。
+    /// </remarks>
+    private ToolExecutionResult FinishExecution(ToolRunContext run, ToolExecutionResult result)
+    {
+        ToolExecutionResult materialized;
+        try
+        {
+            materialized = ToolOutcomes.Materialize(result);
+        }
+        catch (Exception error)
+        {
+            materialized = ToolOutcomes.Materialize(ToolOutcomes.Failure(error));
+        }
+
+        ToolExecutionResult final;
+        try
+        {
+            final = ToolOutcomes.Materialize(ApplyFinalContent(run, materialized));
+        }
+        catch (Exception error)
+        {
+            final = ToolOutcomes.Materialize(ToolOutcomes.Failure(error));
+        }
+
+        NotifyResult(run.Execution, final);
+        return final;
+    }
+
+    /// <summary>应用快照下来的内容收尾回调；它返回 <see langword="null"/> 表示不改。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <param name="result">已物化的结论。</param>
+    /// <returns>换过内容的结论。</returns>
+    private static ToolExecutionResult ApplyFinalContent(ToolRunContext run, ToolExecutionResult result) =>
+        run.FinalizeContent is { } finalize && finalize(run.Execution, result) is { } content
+            ? ToolOutcomes.WithContent(result, content)
+            : result;
+
+    /// <summary>通知 <c>tools/result</c> 的观察者；观察者失败只进日志。</summary>
+    /// <param name="execution">走过整条管线的那次执行。</param>
+    /// <param name="result">权威结论。</param>
+    /// <remarks>
+    /// <para>
+    /// <b>观察者没有回传通道。</b> 上游用一条同步 <c>emit</c> 拿到回调数组自己逐个调，
+    /// 每个失败都只 <c>logger.warn</c>：一条通知不允许改写权威结论，也不允许拖停后面的观察者。
+    /// 本仓 <see cref="Context.EmitContained"/> 就是为这件事补的（它同时兜住同步抛与异步拒绝）。
+    /// </para>
+    /// <para>
+    /// <b>上游在这里 <c>Object.freeze(exec)</c>，本仓没有对应物</b>（`C310`）：冻结的是那只
+    /// 可写信号的执行对象，而观察者拿到的类型本来就没有写入口。
+    /// </para>
+    /// </remarks>
+    private void NotifyResult(ToolExecution execution, ToolExecutionResult result)
+    {
+        var name = execution.Name;
+        var callId = execution.CallId;
+        var carrier = ScopedCarrier.Target(this, execution.Agent);
+
+        // 过滤挂在**分发上下文**上（`Dispatch` 读的是 `dispatchContext.EventFilter`），
+        // 所以这里必须把那个带过滤器的子上下文交进去，而不是 `null`。
+        var scoped = _ctx.Filtered(carrier.Admits);
+        scoped.Events.EmitContained(
+            scoped,
+            ToolEvents.Result,
+            error => _ctx.Logger.Error(new InvalidOperationException(
+                $"tool \"{name}\" ({callId}): tools/result observer failed: {error.Message}", error)),
+            execution,
+            result);
+    }
+
+    /// <summary>调度器不变量被破坏：该有结论的那一步没有结论。</summary>
+    /// <returns>永远不会返回。</returns>
+    /// <remarks>
+    /// <b>上游用 <c>assertNever</c> 表达"这一支不可达"。</b> 本仓的形状是枚举加一个可空结论，
+    /// 于是"不可达"要写成一条抛出：它只在有人改坏了 <see cref="StepKind"/> 与结论的搭配时才会响。
+    /// </remarks>
+    private static InvalidOperationException MissingResult() =>
+        new("tool registry scheduler invariant violated: the step carries no result");
+
+    /// <summary>取消结局由"工具体跑起来了没有"选一支。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <param name="prior">被取代的结论；它的附加上下文会被保留。</param>
+    /// <returns>规范取消失败。</returns>
+    private static ToolExecutionResult CancellationResult(ToolRunContext run, ToolExecutionResult prior) =>
+        run.BodyInvoked
+            ? ToolOutcomes.Aborted(ToolOutcomes.ContextsOf(prior))
+            : ToolOutcomes.AbortedBeforeDispatch(ToolOutcomes.ContextsOf(prior));
+
+    /// <summary>调用方那条信号是不是已经中止。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <returns>已中止为 <see langword="true"/>。</returns>
+    /// <remarks>
+    /// <b>读的是调用方那条，不是派发期间被替换的那条。</b> 包装器换信号是为了给自己的委派期
+    /// 加一个截止时间；它换进来的那条被中止**不**代表调用方放弃了这次调用。
+    /// </remarks>
+    private static bool CallerCancelled(ToolRunContext run) => run.CallerSignal.IsAborted;
+
+    /// <summary>把调用方信号与包装器信号融合成一条。</summary>
+    /// <param name="caller">调用方那条。</param>
+    /// <param name="wrapper">当前环绕包装器给的那条。</param>
+    /// <returns>融合后的信号与一次性的撤销动作。</returns>
+    /// <remarks>
+    /// <b>同一条信号就不包一层。</b> 上游同一句：包装器多半原样把 <c>next()</c> 交回来的那条
+    /// 传下去，这时再 <c>AbortSignal.any</c> 会白造一个控制器并且多两个注册。
+    /// </remarks>
+    private static (AbortSignal Signal, Action Dispose) FuseSignals(AbortSignal caller, AbortSignal wrapper)
+    {
+        if (ReferenceEquals(caller, wrapper))
+        {
+            return (caller, static () => { });
+        }
+
+        var link = AbortSignal.Any(caller, wrapper);
+        return (link.Signal, link.Dispose);
+    }
+
+    /// <summary>把两条上下文列表按"先内后外"接起来。</summary>
+    /// <param name="first">先到的那一批。</param>
+    /// <param name="second">后到的那一批；可为 <see langword="null"/>。</param>
+    /// <returns>接起来的列表；两批都空时为 <see langword="null"/>。</returns>
+    private static IReadOnlyList<UserMessage>? MergeContexts(
+        IReadOnlyList<UserMessage>? first,
+        IReadOnlyList<UserMessage>? second)
+    {
+        var total = (first?.Count ?? 0) + (second?.Count ?? 0);
+        if (total == 0)
+        {
+            return null;
+        }
+
+        var merged = new List<UserMessage>(total);
+        if (first is not null)
+        {
+            merged.AddRange(first);
+        }
+
+        if (second is not null)
+        {
+            merged.AddRange(second);
+        }
+
+        return merged;
+    }
+
+    /// <summary>从这次执行的观察作用域上派发一条瀑布。</summary>
+    /// <param name="name">事件名。</param>
+    /// <param name="run">这次执行的运行上下文（作用域键取自它的 <c>Agent</c>）。</param>
+    /// <param name="args">参数。</param>
+    /// <param name="next">最内层行为。</param>
+    /// <returns>最外层监听器的返回值（可能是任务）。</returns>
+    /// <remarks>
+    /// <b>作用域过滤靠载体，而载体是一次性的。</b> 上游把 <c>scopeTarget(this, exec.agent)</c>
+    /// 塞进参数数组最前面；本仓没有"接收者在参数里"这一层，于是把它的准入判定挂到
+    /// <see cref="Context.Filtered"/> 上——语义一样：未打标的监听器都收得到，打标的只在
+    /// "它就是这次派发的键或其祖先"时收得到（`C300` 的同族）。
+    /// </remarks>
+    private object? DispatchTo(string name, ToolRunContext run, object?[] args, Func<object?> next)
+    {
+        var carrier = ScopedCarrier.Target(this, run.Execution.Agent);
+        return _ctx.Filtered(carrier.Admits).Waterfall(name, args, next);
+    }
+
+    /// <summary>把 <c>tools/execute</c> 瀑布的返回值摊成一条结论。</summary>
+    /// <param name="value">最外层监听器的返回值。</param>
+    /// <returns>摊平之后的结论。</returns>
+    /// <remarks>
+    /// <b>为什么要专门一个，而不是复用 <see cref="SettleAsync"/>。</b>
+    /// <see cref="ToolExecutionResult"/> 是 <c>union</c>，而环绕包装器手写一条结论时交回来的是
+    /// **事例**（<c>Success</c> / <c>Failure</c>，它们是事例记录，不是联合的子类）——于是
+    /// <c>case T direct</c> 接不住它。这里把三支都认：已经是联合、装的是成功事例、装的是失败事例。
+    /// </remarks>
+    private static async Task<ToolExecutionResult> SettleResultAsync(object? value)
+    {
+        object? settled;
+        switch (value)
+        {
+            case Task<ToolExecutionResult> typed:
+                settled = await typed.ConfigureAwait(false);
+                break;
+            case Task<object> boxed:
+                settled = await boxed.ConfigureAwait(false);
+                break;
+            case Task other:
+                await other.ConfigureAwait(false);
+                throw new InvalidOperationException(
+                    "a tools/execute listener returned a task without a value");
+            default:
+                settled = value;
+                break;
+        }
+
+        return settled switch
+        {
+            ToolExecutionResult result => result,
+            ToolExecutionResult.Success success => success,
+            ToolExecutionResult.Failure failure => failure,
+            _ => throw new InvalidOperationException(
+                $"a tools/execute listener returned {settled?.GetType().Name ?? "null"}, not a tool execution result"),
+        };
+    }
+
+    /// <summary>把一条瀑布的返回值摊成强类型决定。</summary>
+    /// <typeparam name="T">决定类型。</typeparam>
+    /// <param name="value">最外层监听器的返回值。</param>
+    /// <returns>摊平之后的结果。</returns>
+    /// <remarks>
+    /// <b>三种形状都要认。</b> 异步监听器在 C# 里落地成 <c>Task&lt;object&gt;</c>，最内层返回
+    /// <c>Task&lt;T&gt;</c>，而同步监听器直接返回 <c>T</c>；<c>Task&lt;T&gt;</c> 与 <c>Task&lt;object&gt;</c>
+    /// **不协变**，只写一种会在"这条瀑布上恰好有一个异步监听器"时炸掉。与
+    /// <c>AgentEvents.SettleAsync</c> 同一族理由，但这里是**工具事件**的错，所以不复用
+    /// （复用会让一条工具事件上的类型错报成 agent 事件的错）。
+    /// </remarks>
+    private static async Task<T> SettleAsync<T>(object? value)
+    {
+        switch (value)
+        {
+            case Task<T> typed:
+                return await typed.ConfigureAwait(false);
+            case Task<object> boxed:
+                return (T)(await boxed.ConfigureAwait(false))!;
+            case T direct:
+                return direct;
+            case Task other:
+                await other.ConfigureAwait(false);
+                throw new InvalidOperationException(
+                    $"a tools/ listener for {typeof(T).Name} returned a task without a value");
+            default:
+                throw new InvalidOperationException(
+                    $"a tools/ listener for {typeof(T).Name} returned {value?.GetType().Name ?? "null"}");
+        }
+    }
+
+    /// <summary>记下"这条结论是这次派发校验过的"。</summary>
+    /// <param name="run">这次执行的运行上下文（令牌来源）。</param>
+    /// <param name="result">要记住的结论。</param>
+    /// <returns>原样返回那个结论。</returns>
+    /// <remarks>
+    /// <b>不做成泛型。</b> 联合是值类型，不能当约束用（<c>CS0701</c>）；而调用方要的
+    /// 从来不是"记住之后还是那个事例"，只是"这条结论算注册表造的"。
+    /// </remarks>
+    private ToolExecutionResult MarkCanonical(ToolRunContext run, ToolExecutionResult result)
+    {
+        _canonicalResults.AddOrUpdate(result, run.Execution.Token);
+        return result;
+    }
+
+    private bool IsCanonical(ToolRunContext run, ToolExecutionResult result) =>
+        _canonicalResults.TryGetValue(result, out var token) && ReferenceEquals(token, run.Execution.Token);
 
     /// <summary>第一个单调拒绝：全局层优先，再沿执行主体的作用域链（远祖先在前）。</summary>
     /// <param name="execution">这次调用的执行视图。</param>
@@ -572,19 +1330,6 @@ public sealed class ToolRuntime
     private static bool Named(ToolRestriction filter, string name) =>
         (filter.Allow?.Contains(name, StringComparer.Ordinal) ?? false)
         || (filter.Deny?.Contains(name, StringComparer.Ordinal) ?? false);
-
-    private static ToolExecutionResult Fail(string message, ToolErrorInfo? info) =>
-        new ToolExecutionResult.Failure(
-            new ToolFailure(message, info),
-            [new TextBlock($"Error: {message}")]);
-
-    private static string MessageOf(Exception error) => error.Message;
-
-    private static ToolErrorInfo? InfoOf(Exception error) => error switch
-    {
-        HarnessError harness => new ToolErrorInfo(harness.Name, harness.Code),
-        _ => null,
-    };
 
     private static string Render(ToolPresentationMode mode) =>
         mode == ToolPresentationMode.Native ? "native" : "ptc";

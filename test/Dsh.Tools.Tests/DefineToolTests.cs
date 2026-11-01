@@ -332,7 +332,7 @@ public sealed class DefineToolTests
         });
 
     private static ToolRunContext Context() => new(new ToolExecution(
-        new ToolCallId("c1"), new ToolCallId("c1"), "echo", Arguments: null, new AbortController().Signal));
+        new ToolCallId("c1"), new ToolCallId("c1"), "echo", null, new AbortController().Signal));
 
     private static UserMessage User(string id, string text) =>
         new(new MessageId(id), [new TextBlock(text)], UserMessageSource.Instance);
