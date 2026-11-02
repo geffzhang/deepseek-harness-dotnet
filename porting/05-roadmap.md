@@ -21275,3 +21275,193 @@ registry 侧实现、以闭包 `resolveWorkingDirectory` 交给桥的。上游�
 从 **B3.9f** 开始。它没有上游判据，所以它的验收标准要自己写死：**staged 接口的四个动作各有一条
 "少做一步就红"的判据**（尤其 `CommitAsync` 的提交顺序与 `Abandon` 的"排队未启动不记 start"），
 以及 dispatch-log 瀑布的**收敛**（监听器抛了就用原内容，同 §204 对 `tools/result` 的处置）。
+
+## §209 B3.9f：`run_code` 桥的三件前置（判据 18 条、变异 18 条 18 红、`C314`–`C316`）
+
+§208 把 `ptc.ts` 切成四片，这一片是其中的**前置片**：定义面（B3.9g）、桥本体（B3.9h）与收口
+（B3.9i）都要先有它。上游**没有判据可用**（`index.ts` 的调度四步与两个闭包都是 `private`，
+`ptc.spec.ts` 那 111 次执行一条都没直接打过它们），所以本片 16 条判据全部自建，钉的是
+**"桥少调用一步、多调用一步、或者落到错的事件上就红"**；另 2 条是可见性护栏（第六节）。
+
+### 一、先纠一处草拟：上游那个接口是四个方法，而且**没有** `Abandon`
+
+§208 第三节按注释草拟成 `StartAsync` / `Classify` / `Abandon` / `CommitAsync` 四件。读到真接口
+（`index.ts` 466–482）之后是三件不同的事实：
+
+| 草拟 | 上游实际 | 处置 |
+|---|---|---|
+| `StartAsync` | `prepare(exec)` → `ScheduledToolPreparation` | 落成 `PrepareStagedAsync`（闸门全段 ＋ "下一步走哪一段"） |
+| （未写） | `dispatch(exec)` → `ScheduledToolDispatch` | 落成 `DispatchStagedAsync`（只跑环绕派发 ＋ 体） |
+| `Classify` | **不存在**：`executionMode(exec)` 是**公开**方法（§203 已落），桥在派发前自己读一次 | 不新增；桥直接用 `ExecutionMode` |
+| `Abandon` | **不存在** | 不新增。"排队未启动被放弃"是**桥的记账**（不记 `tool/ptc-dispatch-start`），归 B3.9h |
+| `CommitAsync` | `finalize` 与 `finish` **两个**方法 | 落成 `FinalizeStagedAsync` 与 `FinishStaged`（差一条 `post-execute`，见第三节） |
+
+两条纪律在这里各起一次作用：**"行为只照上游"**（草拟顺从读到的事实）与 **"一个布尔参数会把
+类型换成参数"**（`finalize`/`finish` 分成两个入口，而不是 `Commit(result, postExecute: false)`）。
+
+### 二、staged 接口：六个 `internal` 门面，能力面不多不少
+
+上游用 `TOOL_RUNTIME_SCHEDULER`（一个 `unique symbol`）把这一组能力只交给同包的 `ptc.ts`，并在
+注释里写死了它的身份：*"Ordinary callers use `ToolRuntime.execute`; this is **not** a plugin
+extension point"*。本仓没有 symbol-keyed 成员，而 **`private` 是 per-class 不是 per-assembly**
+（§208 量的），于是这条边只能显式 `internal`：
+
+| 上游 | 本仓（`ToolRuntime` 上的 `internal`） | 它做什么 | 判据 |
+|---|---|---|---|
+| `prepare` | `PrepareStagedAsync` | 造执行身份 → 取消 → `pre-execute` → 审批 → 守卫 → 取消，返回三个出口之一 | S2 / S6 / S7 / S8 |
+| `dispatch` | `DispatchStagedAsync` | 只跑环绕派发 ＋ 工具体，再把结论归一化 | S3 |
+| `finalize` | `FinalizeStagedAsync` | `post-execute` ＋ 内容收尾 ＋ `tools/result` 通知 | S4 / S7 |
+| `finish` | `FinishStaged` | 同上但**不**跑 `post-execute` | S4 |
+| `shapeDispatchLog`（`private`，经闭包交出） | `ShapeDispatchLogAsync` | 跑 `tools/ptc-dispatch-log` 瀑布并收敛 | D1–D5 |
+| `resolveWorkingDirectory`（同上） | `ResolveWorkingDirectoryAsync` | 三条分支算出 `cwd` | C1–C3 |
+
+**三个出口的语义就是桥要的判别式**：`Dispatch`（闸门全过，可以派发）、`PostResult`（结论已定，
+但策略还看得见）、`FinalResult`（结论已定且是终局）。四类输入落在哪一支：
+
+| 输入 | 出口 | 为什么 |
+|---|---|---|
+| 闸门放行 | `Dispatch` | 只有这一段可以并发 |
+| 被否决 / 被取消 / 被守卫拦下 | `PostResult` | 策略仍有权解释这次判定 |
+| 派发前就已被放弃 | `FinalResult` | 一次没启动的调用不该惊动策略 |
+| 闸门里抛了（坏监听器） | `FinalResult` | 管线失败，不是派发结论 |
+
+**三支里有两个"看起来像终局"的差别是成对钉的**（S6 与 S7）：把任一方向改成"非 Dispatch 就是
+终局"，另一条会红。S8 单独钉"坏监听器不得被递进策略"。
+
+**S1 判的是"分段的总和等于一次跑完"**：同样的事件序列、同样的结论。⚠️ 它**看不见阶段边界挪动**
+——M1（prepare 顺手派发）让它绿着，变的只是"哪一段在哪个门面里跑"（实测，见第六节）。
+
+**S5 判的是"门面自己不排序"**：两个子派发交错，第二个先跑完，按提交序收尾 ⇒ `post-execute`
+看见提交序；正对照把提交序倒过来，看见的顺序也跟着倒过来。⚠️ 这一条最初写成"先两次
+`PrepareStagedAsync` 再派发"，于是 M1 让它在 prepare 上**挂住**（TIMEOUT，不计覆盖）⇒ 整段套了
+20 秒的界，挂住变成一次明确的失败（纪律："判据会挂住 ⇒ 给有界等待让它变红"）。
+
+### 三、`tools/ptc-dispatch-log`：一条只改"日志里那一份"的瀑布
+
+事件名是常量 `ToolEvents.PtcDispatchLog`（`ToolEvents` 从"五个事件"改成"六个"），载荷是本仓的
+`PtcDispatchLog` 记录。四件事各有一条判据：
+
+1. **没有监听器就是原内容，而且是同一份**（D1）。不是"重新投影一份等价内容"——上游返回的就是
+   那个数组本身，投影一份会让下游的 `Assert.Same` 一类观察失去意义。
+2. **换掉的只是日志那份**（D2）：返回值变了，事件载荷里那份没变。上游注释写死了
+   *"Only the logged copy is affected"*：程序已经拿到完整值，模型看到的是 `run_code` 的外层结论，
+   两者都不经过这里。
+3. **监听器抛了就落回原内容，且这次派发不失败**（D3）。收敛不是容错，是语义：一个坏监听器让整条
+   路径抛的症状是**这次子派发干脆不落盘**，日志少一条、几周后才显形。
+4. **路由键是外层调用的主体**（D4）：子调用没有自己的代理。三个方向都钉：同主体收得到、别的主体
+   收不到、没有主体时打标的监听器也收不到。正对照是全局监听器三次都听见了。
+
+外加一条**分家判据**（D5）：这条瀑布**不是** `tools/result`。把 `spill` 一类的东西挂到 `Result`
+上看起来更省事，代价是"它们会开始改写原生工具结果"——上游恰好没让它们改。D5 两个方向都判：
+原生调用时 dispatch-log 一次不被叫，跑瀑布时 `tools/result` 一次不被叫。
+
+⚠️ **一处刻意的不同**：上游记日志用 `logger.warn`、文案是 `tools: ptc-dispatch-log listener
+failed for <name>: …`；本仓用 `Logger.Error` 并把子调用 id 写进去
+（`tool "<name>" (<subCallId>): tools/ptc-dispatch-log listener failed: …; logging the original
+settled content`）。日志文案不是线格式契约，而子调用 id 是排障时唯一能把一条记录对回某次程序运行
+的东西。**收敛的结论与文案的后半句逐字照抄。**
+
+### 四、cwd：三条分支照抄，接缝只开被消费的那一格（`C315`）
+
+§208 要求"这一格必须在 B3.9f 定下来"，因为 `run_code` 的 `cwd` 是程序唯一能看见的目录。落法：
+
+| 分支 | 行为 | 判据 |
+|---|---|---|
+| 没有主体（原生部署 / 没人认领的程序） | 返回 `null`，**连服务都不问** | C1 |
+| 有主体、部署里没有 `workingDirectory` | 抛 `dsh-tools: run_code with an Agent requires workingDirectory` | C2 |
+| 有主体、服务在场 | 问 `ensure(agent, signal)`，信号是**本次运行**那条（不是外层的） | C3 |
+
+**接缝只开一格**：上游那个服务是 `{ defaultDirectory, get(session), ensure(agent, signal) }`，
+而 `core/tools` 全文只读 `ensure` 一次 ⇒ `IWorkingDirectorySeam.EnsureAsync(agent, signal)` 声明在
+`Dsh.Tools`（依赖方向 = 服务 → 工具，同 `C309` 的审批接缝），服务名沿用上游字面量
+`workingDirectory`。另两格属于那个包自己：在这里照抄等于把"默认目录怎么算"与"会话 header 的 cwd
+怎么取"的第二个答案写进工具层。**缺口只到"服务本体未移植"为止**（`C315`），闭包与文案不再打折。
+
+⚠️ C2 那条判据断言的是**整句文案**，所以 M13（把 `workingDirectory` 改成 `a working directory`）
+就是它的牙齿：一个字都不能漂。⚠️ C3 断言"收到的信号是 `call` 那条"，而夹具里执行的信号是另一条
+——M14（换成 `run.Execution.Signal`）正是靠这一格分岔。
+
+**这一片还顺手做了 §208 记的那件实证**：`src/Dsh.Tools/Dsh.Tools.csproj` 补上
+`ProjectReference ..\Dsh.Ptc.Runtime\…`（此前 7 条里没有它）。于是"`Dsh.Ptc.Runtime` 落 L4 是因为
+`Dsh.Tools`（L5）要引它"这句话**第一次有了引用**；方向向下、且 `Dsh.Ptc.Runtime` 不引
+`Dsh.Tools`，架构护栏 34 条全绿。
+
+### 五、第四件（`run_code` 的保留名占位）：决定**不造占位工具**
+
+§208 第四件是"保留名占位收口"。这一件的结论是**什么都不做，但把为什么写下来**：
+
+- **不造占位**：一个名为 `run_code` 的假定义会向模型宣告一个跑不起来的工具（`mode: ptc` 的可见面
+  里它是唯一的可调用工具）。上游的传输件是 `createRunCodeTool(...)`——完整的那一个，
+  建在第一次被需要时（`requirePtcTransport`）。
+- **名字的四面墙已经在 §203 落齐**：`Register`（全局与 `At(...)` 作用域同一条路径）、
+  `restrict` 的 allow 与 deny 两个方向。判据是 `RegisterRejectsTheReservedTransportName` 与
+  `RestrictFailsLoudOnAnUnscopedCallAnEmptyFilterAndNamesItDoesNotInherit`，§203 的 M5 打红。
+- **"占位者"那一半归 B3.9h**：上游那条用例（`ptc.spec.ts` 381–387）的后半段要求的正是
+  **传输件恰好一条、描述里含 `Execute a TypeScript program`、`get(RUN_CODE_NAME, agent)` 与
+  `get(RUN_CODE_NAME)` 是同一个实例**。今天没有主体可判——把它写进 B3.9f 只会得到一条
+  "断言此刻不存在"的判据，而那类判据在桥落地那一刻必须被删掉。
+
+### 六、可见性护栏：`internal` 一旦变 `public`，什么都不会红
+
+`ToolRuntime.ExecuteAsync` 是公开的单次语义入口；那六个门面是**桥的**，不是插件扩展点。但把
+`internal` 改成 `public` 之后：编译过、16 条判据全绿、18 条变异全红——**没有任何东西会响**。
+于是 `Dsh.Architecture.Tests` 加了两条**读元数据**的判据（`ToolSeamVisibilityTests`）：
+
+| 判据 | 钉什么 |
+|---|---|
+| V1 | `ToolRuntime` 上的 `internal` 方法**恰好**是那六个；每一个都 `IsAssembly` 且非 `IsPublic` |
+| V2 | `StagedStep` 与 `ToolStage` 两个形状类型 `IsNotPublic` |
+
+两个方向都钉：只钉"这六个是 internal" ⇒ 有人加第七个分片没人问；只钉"没有多出来的" ⇒ 改成
+public 照样绿。**清单恰好相等 ＋ 逐个 `IsAssembly`**，任何一次挪动都要显式改那份清单。
+
+### 七、判据账（16 ＋ 2）与 18 条变异
+
+`Dsh.Tools.Tests` **229 → 245**（＋16）、`Dsh.Architecture.Tests` **32 → 34**（＋2）。
+分项按 `describe` 式分组各数一遍：staged **8**、dispatch-log **5**、cwd **3**、元数据 **2** ＝ 18。
+
+| 变异 | 打在哪儿 | 实测红 | 计数 |
+|---|---|---|---:|
+| M1 prepare 顺手派发 | `PrepareStagedAsync` 的 `Dispatch` 支 | S2 / S3 / S5 | 3 |
+| M2 dispatch 一律终局 | `NeedsPostExecute` 被丢掉 | S1 / S3 / S4 | 3 |
+| M3 finalize 不跑 post-execute | `FinalizeStagedAsync` → `FinishExecution` | S1 / S4 / S5 / S7 | 4 |
+| M4 finish 也过策略 | `FinishStaged` → `FinalizeExecutionAsync` | S4 | 1 |
+| M5 prepare 把否决归一成终局 | `StepKind.PostResult` 支 | S7 | 1 |
+| M6 放弃当成还有一圈 | `CallerCancelled` 那支 | S6 | 1 |
+| M7 闸门里抛出的不兜住 | `PrepareExecutionAsync` 的 catch | S8 | 1 |
+| M8 瀑布的返回值被丢掉 | `ShapeDispatchLogAsync` 的返回 | D2 | 1 |
+| M9 监听器抛了不收敛 | 那个 `catch` 加一条恒假的 `when` | D3 | 1 |
+| M10 瀑布不按主体过滤 | 去掉 `_ctx.Filtered(carrier.Admits)` | D4 | 1 |
+| M11 瀑布挂到 `tools/result` 上 | 事件名换成 `ToolEvents.Result` | D2 / D4 / D5 | 3 |
+| M12a 无主体也问服务 | 删掉 `Agent is not { }` 的短路 | C1 | 1 |
+| M12b 谁都不问工作目录 | 整个方法直接返回 `null` | C2 / C3 | 2 |
+| M13 文案改一个词 | `requires workingDirectory` → `requires a working directory` | C2 | 1 |
+| M14 ensure 收到的不是本次运行的信号 | `signal` → `run.Execution.Signal` | C3 | 1 |
+| M15 落盘的是重新投影的一份 | 默认 `next` 换成 `new List<…>(content)` | D1 | 1 |
+| M16 门面改成 public | `ShapeDispatchLogAsync` 的 `internal` → `public` | V1 | 1 |
+| M17 形状类型改成 public | `ToolStage` ＋ `StagedStep` 成对放宽 | V2 | 1 |
+
+**18 条变异 18 红 / 0 绿 / 0 挂住 / 0 编译失败**（终跑：一次基线绿 → 逐条重建 → 跑类过滤器 →
+末尾还原后再绿）。**覆盖按去重后的判据名数：18 / 18**，唯一因 18 个——没有哪两条变异共用同一个因，
+也没有哪条判据只靠别人顺带绿。
+
+**三处实测修正（都是信息，不改判据去凑）**：
+
+1. **M1 的预判多算了一条**：以为 S1 也会红，实测绿。原因是 M1 只是把"哪一段在哪个门面里跑"挪了，
+   事件序列与结论**逐位相同** ⇒ S1 判得到"总和等于一次跑完"，判不到"边界挪动"。预期改成
+   S2/S3/S5，并把这句话写进 M1 的注释。
+2. **M16 第一版 BUILD-FAILED**（`CS0050`：`Task<StagedStep>` 的可访问性低于方法）。这条本身是
+   发现：**两个返回 `StagedStep` 的门面，编译器不让它们变 public**——除非连形状一起公开。于是
+   M16 改打 `ShapeDispatchLogAsync`（签名全是公开类型），那四个才是**只能靠人守**的一半。
+3. **M17 第一版也是 BUILD-FAILED**（`CS0051`：`StagedStep` 的构造与 `Deconstruct` 参数类型
+   `ToolStage` 可访问性更低）⇒ 必须**成对**放宽两个类型才能编译。这条同样是发现：V2 那条判据
+   的牙齿只在"一次放松一整道边"的改法上——而那恰好是最可能发生的那种改法。
+
+⚠️ **一处仍然没有变异的判据**：V2 之外的第二条"清单恰好相等"与"逐个 `IsAssembly`"是**同一个
+判据里的两个断言**（V1 一个名字），M16 一次打红它整条；它们不各自记账。
+
+### 八、下一步
+
+**B3.9g**（`run_code` 的定义面：flavor 表、`controlParameters`、`escalationGuidance`、
+`resolveFlavor`、`jsonNormalizeArgs`、`renderValue`、`CodeRunFailedError`）的前置已经齐了。
+它的判据是 `mode-aware wire contribution` **26** ＋ `per-program execution controls` **13**。

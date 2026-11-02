@@ -53,6 +53,14 @@
     -->
     <ProjectReference Include="..\Dsh.Scope\Dsh.Scope.csproj" />
     <ProjectReference Include="..\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
+    <!--
+      B3.9f 新增的一条向下边（L5 → L4），只为 `run_code` 桥：桥要 `PtcRuntime` 的类型面
+      （`requireRuntime` / `peekRuntime` 两个闭包的静态类型）。`Dsh.Ptc.Runtime` 是 §207 落在
+      **L4** 的服务定义包，理由正是"`Dsh.Tools`（L5）要引它"——而那条引用直到这一行才真正存在
+      （§208 量出来的：当时的 7 条 `ProjectReference` 里没有它）。方向与上游一致
+      （`packages/core/tools` 引 `dsh-ptc-runtime`），且 `Dsh.Ptc.Runtime` **不**引 `Dsh.Tools`。
+    -->
+    <ProjectReference Include="..\Dsh.Ptc.Runtime\Dsh.Ptc.Runtime.csproj" />
   </ItemGroup>
 
   <!--

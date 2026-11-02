@@ -52,6 +52,9 @@ public sealed class ToolRuntime
     /// <summary>审批服务的服务名（上游 <c>ctx.get('approval')</c> 那个名字）。</summary>
     public const string ApprovalServiceName = "approval";
 
+    /// <summary>工作目录服务的服务名（上游 <c>ctx.get('workingDirectory')</c> 那个名字）。</summary>
+    public const string WorkingDirectoryServiceName = "workingDirectory";
+
     /// <summary>作为 cordis 插件加载。</summary>
     public static readonly Plugin Plugin = new(
         static (ctx, config) =>
@@ -449,6 +452,184 @@ public sealed class ToolRuntime
             default:
                 return FinishExecution(prepared.Run, prepared.Result ?? throw MissingResult());
         }
+    }
+
+    /// <summary>
+    /// staged 接口第 1 步：造执行身份、过闸门（取消 → <c>pre-execute</c> → 审批 → 守卫 → 取消）。
+    /// </summary>
+    /// <param name="input">调用方给的输入。</param>
+    /// <returns>下一步该走哪一段；<see cref="ToolStage.Dispatch"/> 时结论为空。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="input"/> 为 <see langword="null"/>。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>这是上游 <c>TOOL_RUNTIME_SCHEDULER.prepare</c> 的等价物，只开给 <c>run_code</c> 桥。</b>
+    /// 上游用 <c>unique symbol</c> 把同一组能力只交给同包的 `ptc.ts`；本仓的 <c>private</c> 是
+    /// per-class 不是 per-assembly（§208），所以只能显式 <c>internal</c>。四个门面的签名与语义
+    /// 与上游那四个一一对应，**能力面不多不少**。
+    /// </para>
+    /// <para>
+    /// <b>为什么桥不能直接调 <see cref="ExecuteAsync"/>。</b> 一次 <c>run_code</c> 里可能并发几十个子
+    /// 调用，而它们的**有序阶段**（记 start、pre-execute、post-execute、落盘）必须串行、只有
+    /// "环绕派发 ＋ 工具体"那一段可以重叠。整条管线一次跑完就没有"只跑前半段、把结论先交回去、
+    /// 再按提交序收尾"的落点——而"程序拿到值"与"日志写进去"必须是两个时刻（慢速落盘的后端
+    /// 不该占着派发槽位跑不动）。
+    /// </para>
+    /// </remarks>
+    internal async Task<StagedStep> PrepareStagedAsync(ToolExecutionInput input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+
+        var prepared = await PrepareExecutionAsync(input).ConfigureAwait(false);
+        return prepared.Kind switch
+        {
+            StepKind.Dispatch => new StagedStep(ToolStage.Dispatch, prepared.Run),
+            StepKind.PostResult => new StagedStep(ToolStage.PostResult, prepared.Run, prepared.Result ?? throw MissingResult()),
+            StepKind.FinalResult => new StagedStep(ToolStage.FinalResult, prepared.Run, prepared.Result ?? throw MissingResult()),
+
+            // `Ready` 是管线内部的中间态（"闸门还没过完"），它逃出 `PrepareExecutionAsync`
+            // 只可能是有人改坏了那台状态机——与 `MissingResult` 同一族的不变量。
+            _ => throw MissingResult(),
+        };
+    }
+
+    /// <summary>staged 接口第 2 步：环绕派发 ＋ 工具体，然后把结论归一化。</summary>
+    /// <param name="run">第 1 步交出来的运行上下文。</param>
+    /// <returns>下一步该走哪一段：策略还看得见就是 <see cref="ToolStage.PostResult"/>。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="run"/> 为 <see langword="null"/>。</exception>
+    /// <remarks>
+    /// <b>这一步的分支不是"成功/失败"，而是"策略还看不看得见"。</b> 工具自己抛、未知工具、
+    /// 输出违约都是**派发结论**，仍要过 <c>post-execute</c>；而瀑布里抛出的（一个坏包装器）是
+    /// 管线失败，直接终局。上游那个 <c>{kind:'post-result'|'final-result'}</c> 表达的就是这件事，
+    /// 本仓的 <c>NeedsPostExecute</c> 布尔是它的等价物。
+    /// </remarks>
+    internal async Task<StagedStep> DispatchStagedAsync(ToolRunContext run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+
+        var dispatched = await DispatchExecutionAsync(run).ConfigureAwait(false);
+        return dispatched.NeedsPostExecute
+            ? new StagedStep(ToolStage.PostResult, run, dispatched.Result)
+            : new StagedStep(ToolStage.FinalResult, run, dispatched.Result);
+    }
+
+    /// <summary>staged 接口第 3 步（<see cref="ToolStage.PostResult"/> 那一支）：给策略看，然后收尾。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <param name="result">派发段定下的结论。</param>
+    /// <returns>物化之后的最终结论。</returns>
+    /// <remarks>
+    /// <b>提交序由调用方保证，不由这里保证。</b> 桥的驱动道按**提交顺序**逐个调它，于是
+    /// <c>post-execute</c> 的顺序与"程序提交的顺序"一致，而不是"谁先跑完"。把顺序做进这一层
+    /// 是没有意义的：这里只看得见一次调用。
+    /// </remarks>
+    internal Task<ToolExecutionResult> FinalizeStagedAsync(ToolRunContext run, ToolExecutionResult result) =>
+        FinalizeExecutionAsync(run, result);
+
+    /// <summary>staged 接口第 3 步（<see cref="ToolStage.FinalResult"/> 那一支）：直接收尾，不惊动策略。</summary>
+    /// <param name="run">这次执行的运行上下文。</param>
+    /// <param name="result">已定的终局结论。</param>
+    /// <returns>物化之后的最终结论。</returns>
+    /// <remarks>
+    /// <b>与上一条的差别只有"要不要跑 <c>post-execute</c>"，但它必须是一个独立入口。</b> 合成
+    /// 一个带布尔的 <c>Commit(run, result, postExecute: false)</c> 看起来更省，代价是"这条结论
+    /// 是管线失败"变成一个**参数**而不是一个类型——调用点可以把 <see langword="false"/> 传成
+    /// <see langword="true"/>，而症状是"坏监听器的异常被递给了下一圈策略"（§204 的老坑）。
+    /// </remarks>
+    internal ToolExecutionResult FinishStaged(ToolRunContext run, ToolExecutionResult result) =>
+        FinishExecution(run, result);
+
+    /// <summary>
+    /// 把一条已落定的子派发过一遍 <c>tools/ptc-dispatch-log</c> 瀑布，交回该写进日志的内容。
+    /// </summary>
+    /// <param name="dispatch">外层执行、子调用身份，以及要落盘的那份内容。</param>
+    /// <returns>监听器改写之后的落盘内容；没有监听器时就是原内容。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="dispatch"/> 为 <see langword="null"/>。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>收敛是这一格的语义，不是容错。</b> 上游在事件声明里写死了："A throwing listener is
+    /// contained: the bridge falls back to logging the original settled content." 一个坏监听器
+    /// 若让整条路径抛，症状是**这次子派发干脆不落盘**——日志里少一条记录，而它在几周后才显形。
+    /// </para>
+    /// <para>
+    /// <b>作用域路由键是**外层调用**的主体</b>（<see cref="PtcDispatchLog.Agent"/>）。子调用没有
+    /// 自己的代理：它由外层程序派发，归属者就是外层那一次调用的主体。打标的监听器只在"它就是
+    /// 这次派发的键或其祖先"时收得到（同 <see cref="NotifyResult"/> 的 <c>ScopedCarrier</c>）。
+    /// </para>
+    /// <para>
+    /// <b>私有能力的形态：这里开放的是"跑一次瀑布"，不是"加一个扩展点"。</b> 扩展点是那条瀑布
+    /// 本身；这个门面只可能被 `run_code` 桥调用，所以它是 <c>internal</c> 而不是 public——上游把
+    /// 同一件事写成 <c>private</c>，并注明它的唯一消费者就是注册表自己构造的那个桥。
+    /// </para>
+    /// </remarks>
+    internal async Task<IReadOnlyList<ContentBlock>> ShapeDispatchLogAsync(PtcDispatchLog dispatch)
+    {
+        ArgumentNullException.ThrowIfNull(dispatch);
+
+        var carrier = ScopedCarrier.Target(this, dispatch.Agent);
+        try
+        {
+            var value = _ctx.Filtered(carrier.Admits).Waterfall(
+                ToolEvents.PtcDispatchLog,
+                [dispatch],
+                () => Task.FromResult<object?>(dispatch.Content));
+
+            return await SettleAsync<IReadOnlyList<ContentBlock>>(value).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            _ctx.Logger.Error(new InvalidOperationException(
+                $"tool \"{dispatch.Name}\" ({dispatch.SubCallId}): tools/ptc-dispatch-log listener failed: {error.Message}; logging the original settled content",
+                error));
+
+            return dispatch.Content;
+        }
+    }
+
+    /// <summary>
+    /// 算出一次 `run_code` 该在哪个目录里跑（上游 <c>requirePtcTransport</c> 交下来的
+    /// <c>resolveWorkingDirectory</c> 闭包）。
+    /// </summary>
+    /// <param name="run">外层那次 <c>run_code</c> 的运行上下文。</param>
+    /// <param name="signal">本次程序运行自己的信号（上游用 <c>callSignal</c> 覆盖外层那条）。</param>
+    /// <returns>目录；没有主体时为 <see langword="null"/>。</returns>
+    /// <exception cref="InvalidOperationException">有主体但部署里没有工作目录服务。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>三条分支，一条都不能省——它们是上游 <c>index.ts</c> 第 949–956 行的原文。</b>
+    /// 没有主体的调用（原生部署、或一次没人认领的程序）**不需要**目录状态，于是这一格是
+    /// 空的；有主体就必须问服务要一个"确保存在的"目录，问不到就**响亮失败**而不是退回
+    /// 进程 cwd——退回 cwd 会让一次 `run_code` 在它没被允许的目录里读写，而且失败现场
+    /// 看起来完全正常。
+    /// </para>
+    /// <para>
+    /// <b>这一格是 §208 要求"在 B3.9f 定下来"的那个决策，落法如下。</b> 上游那个
+    /// <c>workingDirectory</c> 服务（<c>defaultDirectory</c> / <c>get(session)</c> /
+    /// <c>ensure(agent, signal)</c> 三格）**在本仓还没有对应的包**，而 <c>run_code</c> 只消费
+    /// 其中一格 ⇒ 接缝按"被消费的那一格"开（<see cref="IWorkingDirectorySeam"/>），
+    /// 名字沿用上游的服务名，服务缺席时走上面那条响亮失败。**不另造一个目录服务**：
+    /// 那个包的另外两格（默认目录与会话 header 的 cwd）在本仓的等价物是
+    /// <c>PtcRunRequest.Cwd</c> 与会话 header，等它被移植时再接。
+    /// </para>
+    /// <para>
+    /// <b>为什么它现在还只被判据调用。</b> 唯一的生产消费者是 `run_code` 桥（B3.9h），
+    /// 而桥要等定义面（B3.9g）落地。这一格先落在这里，是因为它是**桥的入参**：
+    /// 桥写出来的时候不应该再回头决定"cwd 从哪儿来"。
+    /// </para>
+    /// </remarks>
+    internal async Task<string?> ResolveWorkingDirectoryAsync(ToolRunContext run, AbortSignal signal)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(signal);
+
+        if (run.Execution.Agent is not { } agent)
+        {
+            return null;
+        }
+
+        var directories = _ctx.Get<IWorkingDirectorySeam>(WorkingDirectoryServiceName)
+            ?? throw new InvalidOperationException(
+                "dsh-tools: run_code with an Agent requires workingDirectory");
+
+        return await directories.EnsureAsync(agent, signal).ConfigureAwait(false);
     }
 
     /// <summary>管线接下来该走哪一段（上游 <c>ScheduledToolPreparation</c> 的判别式）。</summary>
