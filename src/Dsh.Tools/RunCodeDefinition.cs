@@ -766,6 +766,20 @@ public static class RunCode
             Parameters = StaticParameters(),
             Output = new ToolOutputSpec(OutputSchema(), (args, value) => Render(args, value, peek)),
             Execute = execute,
+            // 模型写的 description 是这次调用**永远可见**的 UI 标签（bash 的 description 先例），
+            // 程序本体走 `RawInput`。上游 `presentCall: args => ({card:'generic', title: args.description,
+            // kind:'execute', rawInput: args.code})` 就这四格。
+            // ⚠️ **故意没有 presentResult**：通用卡片回退会保留这个标题、直接渲染结论内容，
+            // 于是不必把一大段原始结果再塞进一次宿主视图。这句"故意"是有判据的（上游 1668／1687／1703
+            // 三条都判 `'presentResult' in tool === false`），不是省事。
+            PresentCall = args =>
+            {
+                var table = (IReadOnlyDictionary<string, object?>)args!;
+                return new ToolCallView.GenericCard(
+                    (string)table["description"]!,
+                    ToolCallKind.Execute,
+                    table["code"]);
+            },
         });
 
         return definition with { EmitSchema = () => Shape(peek) };

@@ -22910,3 +22910,149 @@ NoSdkSectionNeedingNoRuntime` 只钉住了投影面。两条链各自都有实�
 - **脚本的能力决定结论的对错。** 上一版脚本一条变异只允许一个片段，双闸门只能拆成两条来跑，
   两条都绿 ⇒ 会得出"这条判据没牙齿"。**给脚本加"多片段、可跨文件"不是为了省事，是为了让
   "一个因、全部落点一起删"这件事在物理上做得出来**（§219 就吃过这个亏，这一片才补上）。
+
+## §221 B3.9h 缺口片：呈现面——卡片标题与结论内容（判据 9 例、变异 9 条 9 红、无新差异号）
+
+§220 之后 h 那本账还剩 15 条，这一片吃「呈现六条」（上游 1648／1661／1668 的四支／1687／1703／1721），
+**六条 `it` 写出来是九次执行**。它们判的是同一次调用的两面：**待执行**那一面（卡片标题是模型自己写的
+`description`、程序本体走 `rawInput`），以及**完成**那一面（结论里到底是什么字）。
+
+这一片与 §219／§220 不同：它**第一次动 `src`**——上游的 `presentCall` 在本仓连一格都没有。
+
+### 一、开工先撞的仍是"面缺口"：`presentCall` 根本不存在
+
+`RunCodeDefinition.Create` 只给了 `Output` 与 `Execute` 两格。上游那四行
+
+```ts
+presentCall: args => ({ card: 'generic', title: args.description, kind: 'execute', rawInput: args.code })
+```
+
+在本仓没有任何落点，判据连写都写不出来（和 §218 的 `ToolExecutionInput.schema` 同型）。
+补的落点只有一处、十四行，但有两件事值得记：
+
+- **`rawInput` 是程序本体那个字符串，不是整张参数表。** 上游注释写着 "the program itself rides
+  rawInput"；一个把 `args` 整个塞进去的实现，在 UI 上会把 `description` 也当成程序的一部分显示两遍。
+  M1 就是这一格。
+- **`card:'generic'` 这一格在本仓不是一个字段。** 调用视图的联合里一个事例对应一张卡，判别字段写出来
+  只是把同一件事说两遍（`C287` 的那条规矩）——于是 `Assert.IsType<GenericCard>` **就是**那句
+  `card:'generic'`。这条不是"少判了一格"，是那一格在本仓不存在。
+
+顺带把 §196 就已确立的软校验接上：`DefineTool.Create` 的 `PresentCall` 包装是
+`Validate(args).Count == 0 ? presentCall(args) : null`，与上游 `schema.ts:614` 那段逐字对应
+（呈现跑在**重放任意历史参数**的路上，绝不能抛）。所以新加的这十四行**只管四格内容**，
+不重复写"参数不合法怎么办"。
+
+### 二、判据 9 例（`Dsh.Tools.Tests` 324 → 333）
+
+| # | 上游 | 判据 | 观察面 |
+|---|---|---|---|
+| 1 | 1648 | `PresentsTheModelAuthoredDescriptionAsTheExecuteCardTitle` | `Title` == 模型写的描述、`Kind` == `Execute`、`RawInput` == **程序本体字符串** |
+| 2 | 1661 | `RejectsAWhitespaceOnlyDescription` | 只有空白的描述 ⇒ `Error: invalid description: expected a non-empty string` |
+| 3–6 | 1668（四支） | `KeepsTheDurableContentWithoutAResultPresenter` | 日志／返回值／两者／都没有（`(run_code completed with no output)`）四段字 ＋ **没有结果 presenter** |
+| 7 | 1687 | `KeepsAPostPolicySpillPreviewInTheDurableContent` | 溢出预览**原样**成为结论内容 ＋ 没有结果 presenter |
+| 8 | 1703 | `KeepsCanonicalFailureContentDurable` | `Error: code run failed (output-limit): …\nCaptured output:\n…` 整句 ＋ 没有结果 presenter |
+| 9 | 1721 | `LogsTheCompleteSubResultContentVerbatim` | 外层结论是 `mixed-value`，派发日志里是**两块**（300 字长文本 ＋ 推理块） |
+
+**上游三条反复判 `'presentResult' in tool === false`，这不是顺手写的。** 有 presenter 时宿主帧会把原始
+结果再带一遍；`run_code` 的结果可能是一大段日志，于是同一份内容在协议上出现两次。"故意不给结果
+presenter"是一条**要被钉住的实现决定**，不是"还没做"——所以第 3–8 条每条都带这一格（M6 一个变异
+同时打红六条）。
+
+**1661 上游只判 `toContain('invalid description')`，本仓判整句。** 那条消息由
+`RunCodeExecuteAsync` 的第一句抛出、被管线包上 `Error: ` 信封；判整句比判子串硬——把"空串"与
+"只有空白"两种输入的文案合成一句，子串照样绿（M5 正是把这两个输入合并的变异）。
+
+### 三、变异 9 条：9 红 / 0 绿 / 0 挂住
+
+| # | 变异 | 结果 |
+|---|---|---|
+| M1 | 卡片把整张参数表当 `rawInput`（description 也进了程序区） | 红 1：目标 |
+| M2 | 卡片类别不是 `execute` | 红 1：目标 |
+| M3 | 删掉"什么都没输出"那句占位 | 红 1：1668 的**空输出那一支** |
+| M4 | 段与段之间不再换行 | 红 2：1668 的**两支都有那一支** ＋ `BridgesTheCallsAndLogsOneEventPerDispatch` |
+| M5 | 空白描述放行（与空串合并成一个判断） | 红 1：目标 |
+| M6 | 给 `run_code` 挂一个结果 presenter | 红 6：1668 的四支 ＋ 1687 ＋ 1703（**一个因、六个落点**） |
+| M7 | 失败文本丢掉 `Captured output:` 那一段 | 红 2：目标 ＋ §216 的 `ConvertsAFailedRunIntoTheStructuredFailureText`（**同一个因**） |
+| M8 | 派发日志只留第一块（推理块丢掉） | 红 1：目标 |
+| M9 | `post-execute` 换上的内容被丢掉（回落到派发产物） | 红 1：目标 |
+
+**目标是 6 条判据名（9 次执行），9 条变异全部打中自己点名的那一条。** 被打红的不同判据名 **8 个**
+（多出的两个是 §204／§216 的老判据，都属同一个因）。
+
+**M3 第一轮是 BUILD-FAIL，原因是脚本自己写坏了。** M3 的 `new` 片段在 Python 三引号里写了
+`"\n"`，于是落进源文件的是**真换行**（`string.Join("` 换行 `", parts)`）⇒ `CS1003`。变异脚本的
+片段一律用 `r"""…"""`——这一条在 §218 就记过（heredoc 与三引号已炸四次），这是第五次，
+只是这次炸在变异脚本而不是文档脚本上。
+
+**M9 是本片最有信息量的一条：它跨四个类只红了一条。** 一开始只跑三个类（本片 ＋ 桥 ＋ 线格式），
+红一条不足为奇；把 §204 的 `ToolRuntimePipelineTests` 也加进来重跑，**仍然只红这一条**。查下去是
+`PostToolDecision.AcceptContent` 带**非空内容**的用法全仓只有两处：本片这条判据，和桥里那条
+（`content` 传 `null`、只用 `AdditionalContexts`）。也就是说 **§204 的"post-execute 换内容"这一支
+当时一条判据都没有**——`ReplaceValue`（换值、重投影）有三条判据，换内容一条也没有。本片那条 1687
+是它目前唯一的判据。这条记进缺口表。
+
+### 四、这一片吃掉的行号（逐行点过）
+
+| 上游行 | 判据原文 | 本仓对上的断言 |
+|---|---|---|
+| 1648 | `presents the model-authored description as the execute-card title over the program input` | 四格逐字（`card` 由事例类型承载） |
+| 1661 | `rejects a whitespace-only description with a structured isError` | 整句 `Error: invalid description: …`（上游只判子串） |
+| 1668 | `keeps %s in durable content without a result presenter`（4 支） | 四段字逐字 ＋ `Assert.Null(PresentResult)` |
+| 1687 | `keeps a post-policy spill preview in durable content without a result presenter` | 预览原样 ＋ `Assert.Null(PresentResult)` |
+| 1703 | `keeps canonical failure content durable without a result presenter` | 整句三段 ＋ `Assert.Null(PresentResult)` |
+| 1721 | `logs the complete sub-result content verbatim, non-text blocks and long text included` | 派发日志两块（`text` 300 字 ＋ `reasoning`）逐字 |
+
+桥组计数：45 条里已吃 **36 条**（§218 的 22 ＋ §219 的 3 ＋ §220 的 5 ＋ 本片 6）⇒ 剩 **9 条**。
+
+### 五、缺口表（剩 9 条）
+
+| # | 上游行 | 缺什么 | 归哪一片 |
+|---|---|---|---|
+| 1 | 1141 | 背压的**正面**：日志写不动时程序照样拿得到值 | 日志接缝片 |
+| 2–3 | 1343 ／ 1754 | 非无损 JSON 的四种形状 | 记"形状钉子"，不排片（`C322`） |
+| 4–5 | 1446 ／ 1479 | 嵌套 `post-execute` 移除图像后**不该**延迟；运行失败后上下文**仍要**保留 | 图像／上下文片 |
+| 6 | 1610 | 缺运行时是**结构化 isError**，不是崩溃 | 一条即可 |
+| 7 | 1786 | 比结构化克隆调用栈更深的参数树 | 参数边界片 |
+| 8–9 | 1884 ／ 1907 | 渲染面：非字符串根走 pretty JSON、深嵌套不递归也不二次方缩进 | 渲染片 |
+
+外加 §218／§219／§220 那几处自己挖的洞（`C324` 的日志面、`C322` 的 NaN／−0、`C327` 的工具入参可写性、
+三道串联的闸门、1972 那道闸门有一半在类型里），本片**新增一处**：
+
+| 洞 | 说明 |
+|---|---|
+| `post-execute` 的换内容支没有判据 | `PostToolDecision.AcceptContent` 带非空内容的用法全仓只有本片那条判据一处真正在用。M9 跨四个类只红一条 —— 这不是"判据太少"，是**这一支从来没有过判据**：`ReplaceValue`（换值）有三条，换内容零条。§204 那张表把"三支各改一处"写进了注释，但只有两支有牙齿 |
+
+### 六、这一片的实测
+
+- **判据**：`Dsh.Tools.Tests` **324 → 333**（新文件 `RunCodePresentationTests.cs` **234 行**含注释，
+  6 个方法 / 9 次执行，其中一条是四支的 `[Theory]`）。
+- **`src`**：`RunCodeDefinition.cs` **+14 / −0**——只补 `PresentCall` 那一格。**这是 §219／§220 之后
+  第一次动 `src`**，也是"面缺口"的第三次（§218 的 `Schema`、§197 那次 `EmitSchema`、这一处）。
+- **变异**：9 条 **9 红 / 0 绿 / 0 挂住**；目标是 6 条判据名（9 次执行），整轮被打红的**不同判据名 8 个**
+  （多出的两个同因）。**第一轮 M3 是 BUILD-FAIL**（脚本的三引号把 `\n` 落成真换行），改成 raw 字符串后红。
+- **整份第 89 次**：**45 个测试工程 / 5,612 通过 / 5 跳过 / 0 失败**（总计 5,617）。41 格当场给
+  汇总行，**四格**撞 120 秒上限（`Boot.Host` / `Cli` / `Llm` / `Loader`——第 88 次撞的是
+  `Boot.Cmdline` / `Boot.Host` / `Llm` / `Loader`，**每轮换人**；`Cli` 是第一次进这张名单），
+  走 `degrade_retry.py` 逐类重试补回 **31 / 70 / 96 / 78**，四格相加 **275**，
+  `5,337 ＋ 275 =` **5,612**，逐格等于基线（`compare_baseline_196.py` 只报 `Dsh.Tools.Tests` 一行）；
+  另一条路同数：`5,603 − 324 ＋ 333 = 5,612`。
+- **构建**：`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 51 秒）**；`grep -c '<Project' Dsh.slnx` = **91**
+  = `src` **42** ＋ `test` **49** ✓（没开新工程）。
+- **差异号**：**+0**。这一片补的是"上游有、本仓没有"的**面**，不是语言差异；`card:'generic'` 那一格
+  归约成事例类型，是 `C287` 早已登记的那条规矩的应用。
+
+### 七、教训
+
+- **"面缺口"会挑最像已实现的地方出现。** `run_code` 有定义、有输出渲染、有 schema 投影，唯独没有
+  呈现；而呈现恰恰是"模型看不见、人看得见"的那一层——没有判据就没人会发现它缺席。三次面缺口
+  （`Schema`、`EmitSchema`、`PresentCall`）都在同一族文件上，说明**判据是照行为写的、面是照上游抄的**，
+  抄漏一格不会有人喊。
+- **"故意没有 X"也要有判据。** 上游三条用例都在判 `'presentResult' in tool === false`。这不是防回归，
+  是防"顺手补一个 presenter 让 UI 更好看"——那会让同一份原始内容在协议上出现两次。把"没有"写成
+  断言值一格，比写在注释里强。
+- **一条变异跨几个类都只红一条，先别高兴。** M9 起初只跑三个类就红了目标，看起来"有牙齿"；把 §204
+  的类加进来重跑，**还是只红一条**——这才说明 §204 那一支本来就没有判据。**"红了一条"与"这条规则
+  只有一条判据"是两件事**，多跑一个类是最便宜的区分手段。
+- **脚本自己的语法错误会伪装成"变异没牙齿"。** M3 的 `\n` 在 Python 三引号里变成真换行，构建直接挂；
+  如果不看那行 `CS1003`，很容易读成"删掉占位符也不红"。**BUILD-FAIL 必须与 GREEN 分开记**，
+  而且必须先排除"片段写坏了"这一种。
