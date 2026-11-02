@@ -783,7 +783,8 @@ public sealed class ToolRuntime
             arguments,
             input.Signal,
             input.Agent,
-            input.Parent);
+            input.Parent,
+            input.Schema);
 
         return new ToolRunContext(execution)
         {

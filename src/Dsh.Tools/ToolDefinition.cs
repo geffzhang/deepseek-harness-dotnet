@@ -50,6 +50,7 @@ public sealed record ToolFailure(string Message, ToolErrorInfo? Info = null);
 /// <param name="signal">调用方拥有的取消信号；派发期间可被环绕包装器**替换**，见 <see cref="Signal"/>。</param>
 /// <param name="Agent">发起调用的代理（作用域键）；省略表示没有主体。</param>
 /// <param name="Parent">PTC 子派发的外层令牌；省略表示这不是嵌套派发。</param>
+/// <param name="schema">绑定期声明：只有 PTC 内层派发带，见 <see cref="Schema"/>。</param>
 /// <remarks>
 /// <para>
 /// <b>为什么从 <c>record</c> 改成 <c>class</c>。</b> 上游的 <c>exec</c> 是**同一只可变对象**：
@@ -72,7 +73,8 @@ public sealed class ToolExecution(
     object? arguments,
     AbortSignal signal,
     object? agent = null,
-    object? parent = null)
+    object? parent = null,
+    ToolSchema? schema = null)
 {
     /// <summary>模型请求的那次调用 id。</summary>
     public ToolCallId CallId { get; } = callId;
@@ -99,6 +101,21 @@ public sealed class ToolExecution(
     /// <summary>PTC 子派发的外层令牌；<see langword="null"/> 表示这不是嵌套派发。</summary>
     public object? Parent { get; } = parent;
 
+    /// <summary>这次内层派发**绑定时**那一份工具声明；<see langword="null"/> 表示不是嵌套派发。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>它是快照，不是引用。</b> 程序启动时 <c>registry.schemas(agent)</c> 给出一份，之后
+    /// 注册表再被改动也不影响这次运行里已经绑定好的那一份——两条并发的运行因此各自读到自己
+    /// 那一份（上游 938 判的就是这件事，实现见 <c>PtcRunBridge.Bindings</c> 只在建绑定表时读一次）。
+    /// </para>
+    /// <para>
+    /// <b>它永不落盘。</b> <c>tool/ptc-dispatch-start</c> 与 <c>tool/ptc-dispatch</c> 都不得带
+    /// <c>schema</c>／<c>description</c>／<c>parameters</c> 三个键：声明是**调用方**的可见集，
+    /// 一旦写进会话日志，回放时会看到当时并不存在的工具面。
+    /// </para>
+    /// </remarks>
+    public ToolSchema? Schema { get; } = schema;
+
     /// <summary>注册表分配的相关性令牌：同一次调用的每一段拿到的都是它。</summary>
     /// <remarks>
     /// <b>为什么它不是 <see cref="ToolExecution"/> 本身。</b> 上游用的是
@@ -117,11 +134,30 @@ public sealed class ToolExecution(
 /// <param name="RootCallId">拥有这棵执行树的根调用 id；省略表示这就是根。</param>
 /// <param name="Agent">发起调用的代理（作用域键）；省略表示没有主体。</param>
 /// <param name="Parent">PTC 子派发的外层令牌；省略表示这不是嵌套派发。</param>
+/// <param name="Schema">
+/// **绑定期**的工具声明：只有 PTC 内层派发才带，**永不落盘**。策略层读它，是为了在
+/// 参数已经进过会话日志、已经给用户看过卡片之后，仍然能知道自己正在拦的是哪一份声明。
+/// </param>
 /// <remarks>
+/// <para>
 /// <b><paramref name="Agent"/> 与 <paramref name="Parent"/> 是本片补上的两格</b>（`C286` 收窄）：
 /// 它们改变的是**注册表怎么解析这个调用**——可见性按 <paramref name="Agent"/> 的作用域算，
 /// 而 <c>ptc</c> 的折叠只对"模型直呼、且不是嵌套派发"成立。少了任一格，
 /// 一个受限代理或一次 SDK 子派发都会被当成全局直呼。
+/// </para>
+/// <para>
+/// <b><paramref name="Schema"/> 是 §218 补的第三格。</b> 上游把它写在 <c>name</c> 后面、
+/// 注释只有一句"binding-time tool schema for a PTC inner call; frozen by its producer and
+/// never logged"。§216 移植桥时**漏了这一格**，于是 <c>tools/pre-execute</c> 的监听器
+/// 在嵌套派发上看不到声明——上游 938／1224 两条判据正是读它。本仓的 <see cref="ToolSchema"/>
+/// 是不可变记录（没有 <c>Object.freeze</c>，`C011`／`C075`），所以"冻结"在这里由类型兑现。
+/// </para>
+/// <para>
+/// <b>没有 <c>ToExecution()</c> 了（§218 删）。</b> §215 留过一个"转成执行视图"的便利方法，
+/// 全仓零调用，而且它把 <paramref name="Arguments"/> **原样**交出去——真正的路径
+/// （<c>ToolRuntime.RunOf</c>）必须先过 <c>JsonValues.TrySnapshot</c> 才能造身份。
+/// 一个"看起来能做这件事、实际会跳过快照"的方法比没有更危险。
+/// </para>
 /// </remarks>
 public sealed record ToolExecutionInput(
     ToolCallId CallId,
@@ -130,13 +166,8 @@ public sealed record ToolExecutionInput(
     AbortSignal Signal,
     ToolCallId? RootCallId = null,
     object? Agent = null,
-    object? Parent = null)
-{
-    /// <summary>转成执行视图，并补上根调用 id 的缺省。</summary>
-    /// <returns>注册表内部使用的只读执行身份。</returns>
-    public ToolExecution ToExecution() =>
-        new(CallId, RootCallId ?? CallId, Name, Arguments, Signal, Agent, Parent);
-}
+    object? Parent = null,
+    ToolSchema? Schema = null);
 
 /// <summary>注册表接受一次执行之后交给工具实现的运行上下文（上游 <c>ToolRunContext</c>）。</summary>
 /// <param name="Execution">这次执行的只读身份。</param>

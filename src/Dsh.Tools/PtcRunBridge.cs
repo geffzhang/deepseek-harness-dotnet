@@ -278,7 +278,8 @@ internal sealed class PtcRunBridge
             _runController.Signal,
             RootCallId: _outer.RootCallId,
             Agent: _outer.Execution.Agent,
-            Parent: _outer.Execution.Token);
+            Parent: _outer.Execution.Token,
+            Schema: schema);
 
         var entry = new PendingDispatch(this, schema, input, logged, subCallId);
         _pending.Add(entry);

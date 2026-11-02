@@ -95,6 +95,7 @@ StyleCopReport.xml
 # 变异脚本的临时件：pristine 副本与上一轮的输出（每一轮都会重写）
 .mut_ptc_run_bridge.*
 .mut_run_code_calls.*
+.mut_run_code_pre_execute.*
 *.tlog
 *.vspscc
 *.vssscc

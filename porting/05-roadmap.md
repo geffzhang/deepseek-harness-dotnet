@@ -22473,3 +22473,142 @@ M9 报了两轮 GREEN 才红，两层都不是"判据没牙齿"这么简单：
   ＋ 新判据文件 ＋ 变异脚本。`PtcCalls.cs` **一行没改**——它本来就对，缺的是下游。
 - **差异号**：**无新增**。这一片用的两条换向早就在账上：`C284`（`ThrowIfAborted` 只能抛 `Exception`）、
   `C285`（`AbortSignal.any` 的注册要显式撤销）。
+
+## §218 B3.9h 缺口片：派发前决定的三条路（判据 6 例、变异 8 条 8 红、无新差异号）
+
+§217 之后 h 那本账还剩 26 条（§216 第六节的表）。这一片吃掉最集中的一组：`tools/pre-execute`
+的四条（上游 1193／1224／1280／1315）＋ 派发入口上那一格**绑定期声明**（938）。开工第一件事
+就撞上一处**移植漏掉的字段**——它不是判据缺口，是**面缺口**。
+
+### 一、缺口：`exec.schema` 根本不存在
+
+上游 `ToolExecutionInput.schema` 的注释只有一句：「Binding-time tool schema for a PTC inner
+call; frozen by its producer and never logged.」它只有两个消费者（`index.ts:1426` 把它搬进
+`ToolRunContext`，判据 938／1224 读它），所以 §216 移植桥时没带、也没红。
+
+**这是"没有下游"的第三种形态。** `PtcCalls` 是「8 条判据全绿、没有调用方」；这一格是
+「上游有、本仓连字段都没有」——共同点是**上游判据没被移植时，缺口不会自己喊**。这一次是
+判据先写：1224 编译不过，才发现 `execution.Schema` 不存在。**判据写不出来的地方就是缺口，
+比"判据绿了"更值得记。**
+
+补的落点三处，都很小：`ToolExecutionInput` 与 `ToolExecution` 各一格（`Parent` 之后，默认
+`null`）、`ToolRuntime.RunOf` 转发、桥里那一句 `Schema: schema`。
+
+**顺手删掉一个陷阱。** §215 在输入记录上留过 `ToExecution()`（"转成执行视图"），全仓零调用；
+这一片给它补 `Schema` 转发之后发现它更要命：它把 `Arguments` **原样**交出去，而真正的路径
+必须先过 `JsonValues.TrySnapshot` 才能造身份。一个"看起来能做这件事、实际会跳过快照"的
+便利方法比没有更危险，所以删了——不是补一条判据去走它。
+
+### 二、判据 6 例（`Dsh.Tools.Tests` 310 → 316）
+
+| 上游行 | 判据 | 判的是 |
+|---|---|---|
+| 938 | `KeepsEachConcurrentRunBoundToItsOwnImmutableSchemaSnapshot` | 两条**并发**运行各自绑定自己那一份：`seen` 的顺序是倒的（第二条先派发），参数树内层也各自分开 |
+| 自有 | `KeepsTheBoundSnapshotDetachedFromTheToolDeclaration` | **就地**改工具声明，已绑定的运行看不到（上游靠 `Object.freeze`，本仓靠 `Schemas()` 的 detach） |
+| 1193 | `SettlesTheSubCallWhenAPreExecuteListenerThrows` | 监听器抛错 ⇒ 程序拿到那句消息、工具体没跑、`post-execute` **没被问** |
+| 1224 | `DeliversAPreExecuteDenyAsABindingRejection` | 拒绝到底是以**绑定拒绝**回到程序的；日志带 `AutoReviewDeniedError` ／ 原样 `reason`（含前后空格与换行）；start 与 settle 都**不带** `schema`／`description`／`parameters` |
+| 1280 | `FailsTheProgramOnAnUncaughtPreExecuteDeny` | 程序不接 ⇒ 运行失败，但外层 `info?.code` **不是** `AUTO_REVIEW_DENIED`（身份没被冒名顶替） |
+| 1315 | `MapsAPreExecuteCancellationToTheCanonicalBindingRejection` | `cancel` 走的是规范取消结局：固定文案 ＋ `AbortError` ／ `ABORTED_BEFORE_DISPATCH`，不是一条策略拒绝 |
+
+**938 与"自有"那条是一对，缺一不可。** 只留 938，"把声明原对象交出去"一路绿（它只证明
+绑定在派发之前）；只留"自有"那条，"派发时才读注册表"一路绿。两条的变异也是正交的（M3／M8，
+见下表）——这正是 §216 第五节记过的"语义等价不算覆盖"的反面：**同一句话的两种错法要两条判据**。
+
+两条 1:1 的地方照抄字面量：拒绝理由是整句 `not on my watch`、取消文案是整句
+`tool call aborted before dispatch`、身份是 `AutoReviewDeniedError` / `AUTO_REVIEW_DENIED` /
+`AbortError` / `ABORTED_BEFORE_DISPATCH`。**取消那条的文案尤其不能改成 `Contains`**：它证明的
+是"取消没有理由"——一次把 `Cancel` 折成 `Deny` 的实现会让这句变成策略给的话。
+
+### 三、变异 8 条：8 红 / 0 绿 / 0 挂住
+
+落点是**三个文件**（`ToolRuntime.cs` 三条、`PtcRunBridge.cs` 三条、`ToolDefinition.cs` 两条走
+`RunOf`），所以脚本每条自带文件名，`--check`／`--restore` 按文件各查一遍。范围是**三个类**各跑
+一次（`RunCodePreExecuteTests` 六条 ＋ `PtcRunBridgeTests` 十六条 ＋ `ToolRuntimeStagedTests`
+十六条）：后两个不是目标，它们的作用是让"改一处、别处也红"看得见。
+
+| # | 变异 | 结果 |
+|---|---|---|
+| M1 | 桥不把声明交给内层派发（`Schema: null`） | 红 3：938 ／ detach ／ 1224 |
+| M2 | 造执行身份时丢掉声明（`RunOf` 不转发） | 红 3：同上（**同一个因的第二个落点**） |
+| M3 | 声明改成**派发时**读注册表 | 红 2：938 ／ detach |
+| M4 | `pre-execute` 抛错之后仍然过 `post-execute` | 红 2：1193 ＋ §209 的旧判据 |
+| M5 | 取消折成一条策略拒绝 | 红 1：1315 |
+| M6 | 拒绝丢掉结构化身份（`info` 不进失败结果） | 红 2：1224 ／ 1280 |
+| M7 | 日志里的 `reason` 被丢掉（只留 `{name, code}`） | 红 2：1224 ／ 1280 |
+| M8 | 投影时不 detach（快照与工具声明共享参数容器） | 红 1：detach 那条 |
+
+**复现一次**：M3 第一轮是 `BUILD-FAIL`（`static` 匿名函数捕获局部变量，`CS8820`），修掉之后
+整份重跑，8 条结论与第一轮那 7 条逐条相同。`--check` 只查片段唯一性、**不查类型**——"变异自己
+要能编译"这条纪律，唯一可靠的验证方式是真编译。
+
+四点值得记：
+
+- **M1／M2 一个因打红三条**：声明缺了，938 的 `Assert.NotNull`、detach 那条的取值、1224 的
+  `seen.Name` 全塌。**两条落点都要有变异**：只测桥那一句，"造身份时丢声明"照样绿——今天
+  真出过事的正是后面这一句（§216 漏的就是转发链）。
+- **M3 是这一片唯一"只有本片判据能杀"的变异**：其余五条判据与"绑定时还是派发时读"无关，
+  只有 938 与 detach 分得开。反过来说，**这两条判据守的东西在别处一条判据都没有**。
+- **M4 的第二条红是 §209 的 `AThrowingPreExecuteListenerIsAPipelineFailureThatPostExecuteNeverSees`**：
+  同一件事在注册表层早有一条判据。本片这条**不是重复**——它多判了"程序侧看见什么"（那句
+  `gate exploded` 回到 Promise 里）与"settle 事件在册"，但"跳过 post-execute"那一半确实是旧的
+  兜住的。交接时该写清"哪一半是新钉子、哪一半是旧钉子"。
+- **M8 只红一条，而且只有在"就地改声明"这个输入上分岔**：重新赋值（上游 938 的手法）两种写法
+  同值。所以那条自有的判据不是"多写一条保险"，它守的是一个**没有它就没有观察面**的错法。
+
+### 四、这一片吃掉的行号（逐行点过，不是减法）
+
+§216 第六节的表按行求和是 **29**（标题写 28）；这一片按上游 `^\s*it(\.skipIf|\.each|)?\(`
+在 `describe('the run_code dispatch bridge')`（937–2062 行）里逐行点：**45 条**。已吃：
+
+| 片 | 行号 | 条数 |
+|---|---|---|
+| §215 | 1620 | 1 |
+| §216 | 985 ／ 1016 ／ 1043 ／ 1083 ／ 1121 ／ 1178 ／ 1361＋1837 ／ 1376 ／ 1412 ／ 1508 ／ 1523 ／ 1529 ／ 1563 ／ 1598 ／ 1861 | 16 |
+| §218 | 938 ／ 1193 ／ 1224 ／ 1280 ／ 1315 | 5 |
+| **合计** | | **22** |
+
+⇒ 桥组**剩 23 条**（见第六节的表，逐条列了行号与"为什么今天判不了"）。
+
+### 五、缺口表（桥组剩 23 条 ＋ 三处自己挖出来的洞）
+
+| # | 上游行 | 缺什么 | 为什么今天判不了 | 归哪一片 |
+|---|---|---|---|---|
+| 1 | 1141 | 背压的**正面**：日志写不动时程序照样拿得到值 | `RecordAsync` 走会话 append，没有可卡住的后端接缝 | 日志接缝片 |
+| 2–3 | 1343 ／ 1754 | 非无损 JSON 的四种形状（`undefined`、getter 抛、Proxy、`BigInt`） | CLR 上构造不出（`C322`）——`JsonNode` 本身保证了这个前提 | 记"形状钉子"，不排片 |
+| 4–5 | 1446 ／ 1479 | 1412 的两个反面：嵌套 `post-execute` 移除图像后**不该**延迟；运行失败后上下文**仍要**保留 | 1412 只判了正例 | 图像／上下文片 |
+| 6 | 1610 | 缺运行时是**结构化 isError**，不是崩溃 | §211 判过 schema 投影那一半，执行面这条没判 | 一条即可 |
+| 7–12 | 1648 ／ 1661 ／ 1668（4 例）／ 1687 ／ 1703 ／ 1721 | 呈现六条：execute-card 标题、纯空白描述、无 presenter 的四例耐久内容、spill 预览、canonical 失败内容、完整子结果逐字 | 需要呈现层（`PresentAs`／result presenter） | 呈现片 |
+| 13 | 1786 | 比结构化克隆调用栈更深的参数树 | 可判（5,000 层数组），只是还没做 | 参数边界片 |
+| 14–15 | 1884 ／ 1907 | 渲染面：非字符串根走 pretty JSON、深嵌套不递归也不二次方缩进 | §215 的 `Render` 只判到"逐条 `RenderValue`" | 渲染片 |
+| 16–18 | 1928 ／ 1952 ／ 2037 | 取消三条：**运行前**就中止要短路到运行时之前、迟到的绑定拒绝仍报取消、折叠调用走 `ABORTED_BEFORE_DISPATCH` | 本片判的是"派发前决定"，这三条判的是另外三个入口 | 取消面片 |
+| 19–23 | 1972 ／ 1991 ／ 1999 ／ 2007 ／ 2016 | 事件与模式五条：dispatch 事件不派生模型消息、`maxParallelSubCalls` 非正数拒绝、默认值、默认 native、native 下 `UNKNOWN_TOOL` | 都是 `create` 一族的构造面 | 模式片 |
+
+外加三处自己挖出来的洞（都登了号）：
+
+| 洞 | 说明 |
+|---|---|
+| `C324` 的日志面 | `WatchAsync` 的 catch 分支没有判据：`MountedAsync` 里没有可记录的日志接缝。这条分支的**后果**（收敛）有判据，**报告**没有 |
+| `C322` 的 NaN／−0 | `NumberOrThrow` 挡掉的三个值（NaN、±Infinity、−0）没有直接判据，只有间接覆盖 |
+| `C327` 的工具入参可写性 | 与上游不同（工具改自己那份会成功），但这一格没有模型可见后果，判据只钉"日志那份不变" |
+
+§215 留的 `ToolExecutionInput.ToExecution()`（薄壳、零调用、且会跳过快照）本片**删掉**，不再
+占一行缺口。
+
+### 六、这一片的实测
+
+- **判据**：`Dsh.Tools.Tests` **310 → 316**（新文件 `RunCodePreExecuteTests.cs` **629 行**含注释，
+  6 个方法 / 6 次执行，第 1 条与第 5 条是"同一句话的两种错法"那一对）。
+- **变异**：8 条 **8 红 / 0 绿 / 0 挂住**，落点去重 **5 条**判据名（每条都打中自己点名的那一条；
+  M1／M2 多打的两条与 M6／M7 多打的那条，都是**同一个因**）。
+- **整份第 86 次**：**45 个测试工程 / 5,595 通过 / 5 跳过 / 0 失败**（总计 5,600）。41 格当场给汇总行，
+  **四格**撞 120 秒上限（`AgentLoop` / `Approval` / `Llm` / `Loader`——第 85 次是 `Boot.Host` / `Llm`，
+  **撞上限的成员每轮换人**）走 `degrade_retry.py` 逐类重试补回 **179 / 39 / 96 / 78**，四格相加
+  **392**，`5,203 ＋ 392 = 5,595`，逐格等于基线。唯一变动就是 `Dsh.Tools.Tests` 那一格（310 → 316）。
+- **构建**：`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 50 秒）**；`grep -c '<Project' Dsh.slnx` = **91**
+  = `src` **42** ＋ `test` **49** ✓（没开新工程）。
+- **改动面**：`src` 三个文件 —— `ToolDefinition.cs` **+39 / −8**（两格新字段 ＋ 删掉 `ToExecution()`）、
+  `ToolRuntime.cs` **+2 / −1**（`RunOf` 转发）、`PtcRunBridge.cs` **+2 / −1**（`Schema: schema`），
+  外加一个判据文件与一个变异脚本。**桥本体、调度、`PtcCalls` 一行没改**：这一片补的是"策略层看得见
+  什么"，不是"程序怎么跑"。
+- **差异号**：**无新增**。用到的两条早就在账上：`C011`／`C075`（没有 `Object.freeze`，冻结一律换成
+  不可变记录 ＋ 投影时 detach）、`C317`（`EmitSchema` 是"属性 getter"的落点）。
