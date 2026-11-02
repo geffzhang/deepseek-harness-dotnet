@@ -12,6 +12,8 @@ using Dsh.SystemPrompt;
 
 using PromptService = Dsh.SystemPrompt.SystemPrompt;
 
+using static Dsh.Tools.Tests.RunCodeHarness;
+
 /// <summary>
 /// `run_code` 里一次嵌套派发的**派发前决定**（§218）：策略层说"拒"、说"取消"、或者干脆抛错时，
 /// 程序那一侧到底看见什么，日志那一侧又留下什么。
@@ -44,8 +46,6 @@ using PromptService = Dsh.SystemPrompt.SystemPrompt;
 /// </remarks>
 public sealed class RunCodePreExecuteTests
 {
-    private const string RunCode = ToolRuntime.RunCodeName;
-
     /// <summary>上游 938：两条并发运行各自绑定**自己那一份**声明快照。</summary>
     /// <remarks>
     /// <para>
@@ -453,177 +453,5 @@ public sealed class RunCodePreExecuteTests
         var info = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(Data(settle)["error"]);
         Assert.Equal(ToolOutcomes.AbortedName, info["name"]);
         Assert.Equal(ToolOutcomes.AbortedBeforeDispatchCode, info["code"]);
-    }
-
-    // ── 夹具 ────────────────────────────────────────────────────────────────
-
-    private sealed record Setup(
-        Context Context,
-        ToolRuntime Runtime_,
-        ScriptedRuntime Runtime,
-        Session Session,
-        AgentKey Agent,
-        List<string> EchoCalls);
-
-    /// <summary>装一份 `mode: 'ptc'` 的注册表；会话、目录、一只会记账的 <c>echo</c> 都在。</summary>
-    /// <returns>装配好的服务。</returns>
-    private static async Task<Setup> MountedAsync()
-    {
-        var ctx = new Context();
-        _ = new PromptService(ctx, new SystemPromptConfig());
-        _ = await ctx.Plugin(ToolRuntime.Plugin, new Dictionary<string, object?>(StringComparer.Ordinal)
-        {
-            ["mode"] = "ptc",
-        }).AwaitAsync();
-
-        var runtime = new ScriptedRuntime(ctx, "typescript");
-        var runtime_ = ctx.Get<ToolRuntime>(ToolRuntime.ServiceName)!;
-        var session = Session.Create(new SessionId("ptc-pre-execute"));
-        _ = ctx.Provide(ToolRuntime.AgentSessionServiceName, new RecordingSession(session));
-        _ = ctx.Provide(ToolRuntime.WorkingDirectoryServiceName, new FixedDirectory("/workspace"));
-
-        var echoCalls = new List<string>();
-        runtime_.At(ctx).Register(DefineTool.Create(new DefineToolOptions
-        {
-            Name = "echo",
-            Description = "Echo tool.",
-            Parameters = new Dictionary<string, object?>(StringComparer.Ordinal)
-            {
-                ["value"] = new Dictionary<string, object?>(StringComparer.Ordinal)
-                {
-                    ["type"] = "string",
-                    ["required"] = true,
-                },
-            },
-            Output = new ToolOutputSpec(
-                new Dictionary<string, object?>(StringComparer.Ordinal) { ["type"] = "string" },
-                (_, value) => [new TextBlock((string)value!)]),
-            Execute = (args, _) =>
-            {
-                var value = (string)((IReadOnlyDictionary<string, object?>)args!)["value"]!;
-                echoCalls.Add(value);
-                return Task.FromResult<object?>($"echo:{value}");
-            },
-        }));
-
-        return new Setup(ctx, runtime_, runtime, session, new AgentKey("owner"), echoCalls);
-    }
-
-    /// <summary>上游那条判据里那张参数树：外层一个对象根，内层一个带描述的字符串。</summary>
-    /// <param name="inner">内层 <c>description</c> 的值。</param>
-    /// <returns>新造的一份（每次调用都独立，好让"替换"真的是替换）。</returns>
-    private static IReadOnlyDictionary<string, object?> ParameterSchema(string inner) =>
-        new Dictionary<string, object?>(StringComparer.Ordinal)
-        {
-            ["type"] = "object",
-            ["properties"] = new Dictionary<string, object?>(StringComparer.Ordinal)
-            {
-                ["value"] = new Dictionary<string, object?>(StringComparer.Ordinal)
-                {
-                    ["type"] = "string",
-                    ["description"] = inner,
-                },
-            },
-        };
-
-    private static object? InnerDescription(ToolSchema schema) =>
-        Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(
-            Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(schema.Parameters["properties"])["value"])["description"];
-
-    /// <summary>有界等待：超时就**变红**，不是让整份判据挂住（§213 的教训）。</summary>
-    /// <param name="task">在等的那个事件。</param>
-    /// <param name="what">等的是什么（写进失败消息）。</param>
-    /// <returns>那个事件。</returns>
-    private static async Task Within(Task task, string what)
-    {
-        if (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(10))).ConfigureAwait(false) != task)
-        {
-            throw new InvalidOperationException($"timed out waiting for {what}");
-        }
-
-        await task.ConfigureAwait(false);
-    }
-
-    private static Task<ToolExecutionResult> RunAsync(
-        Setup setup,
-        string code,
-        object? agent = null,
-        AbortSignal? signal = null,
-        string callId = "call-1")
-    {
-        var arguments = new Dictionary<string, object?>(StringComparer.Ordinal)
-        {
-            ["code"] = code,
-            ["description"] = "Run the test program",
-        };
-
-        return setup.Runtime_.ExecuteAsync(new ToolExecutionInput(
-            new ToolCallId(callId),
-            RunCode,
-            arguments,
-            signal ?? new AbortController().Signal,
-            Agent: agent));
-    }
-
-    private static IReadOnlyList<SessionEvent> Events(Setup setup, string type) =>
-        [.. setup.Session.SnapshotEvents().Where(@event => @event.Type == type)];
-
-    private static IReadOnlyDictionary<string, object?> Data(SessionEvent @event) =>
-        Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(
-            Assert.IsType<UnknownSessionEvent>(@event).Data);
-
-    private static IReadOnlyList<ContentBlock> ContentOf(ToolExecutionResult result) => result.Value switch
-    {
-        ToolExecutionResult.Success success => success.Content,
-        ToolExecutionResult.Failure failure => failure.Content,
-        _ => throw new InvalidOperationException("unexpected result shape"),
-    };
-
-    private static string TextOf(ToolExecutionResult result) =>
-        Assert.IsType<TextBlock>(ContentOf(result)[0]).Text;
-
-    /// <summary>作用域键：只带一个身份（与 §215／§216 的夹具同形）。</summary>
-    private sealed record AgentKey(string Id);
-
-    /// <summary>会话接缝的替身：一个真会话，谁问都给这一份。</summary>
-    private sealed class RecordingSession(Session session) : IAgentSessionSeam
-    {
-        public Session SessionOf(object agent) => session;
-    }
-
-    /// <summary>目录接缝的替身：一个固定目录（有代理的 <c>run_code</c> 必须问得到它）。</summary>
-    private sealed class FixedDirectory(string directory) : IWorkingDirectorySeam
-    {
-        public Task<string> EnsureAsync(object agent, AbortSignal signal) => Task.FromResult(directory);
-    }
-
-    /// <summary>可编程的运行时：<c>Behavior</c> 决定这次程序做什么。</summary>
-    private sealed class ScriptedRuntime(Context ctx, string language) : PtcRuntime(ctx)
-    {
-        /// <summary>这次运行的行为；省略等于"什么都不做、空日志"。</summary>
-        public Func<PtcRunRequest, Task<PtcRunResult>> Behavior { get; set; } =
-            _ => Task.FromResult(new PtcRunResult([]));
-
-        /// <summary>最近一次的请求（"没派发"的唯一证据）。</summary>
-        public PtcRunRequest? LastRequest { get; private set; }
-
-        public override string Language => language;
-
-        public override string Isolation => "scripted";
-
-        public override PtcRunSpec Resolve(PtcRunRequest request)
-        {
-            LastRequest = request;
-            return new PtcRunSpec(
-                request,
-                request.Cwd ?? "/workspace",
-                request.TimeoutMs.HasValue ? request.TimeoutMs.Value : 120_000);
-        }
-
-        public override Task<PtcRunResult> RunAsync(PtcRunSpec spec)
-        {
-            LastRequest = spec.Request;
-            return Behavior(spec.Request);
-        }
     }
 }

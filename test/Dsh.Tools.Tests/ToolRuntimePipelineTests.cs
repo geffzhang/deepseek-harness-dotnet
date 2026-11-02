@@ -634,6 +634,49 @@ public sealed class ToolRuntimePipelineTests
         Assert.True(bodySawAbort);
     }
 
+    /// <summary>包装器换上的那条**已经中止**：工具体一次都不进，结论落"派发前"（§219 补）。</summary>
+    /// <returns>判据的完成。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>这是"派发体的信号所有权"的第三格，也是本仓自己补的一格。</b> 上游 <c>dispatchBody</c>
+    /// 开头有 <c>if (signal.aborted) return abortedBeforeDispatch()</c>，但没有任何一条上游判据能
+    /// 走到它：调用方取消会被准备段那两句先拦住（§219 的 M1 证明删任一处都不红），
+    /// 而"换回外层那条信号"在正常路径上根本不会发生。
+    /// </para>
+    /// <para>
+    /// <b>唯一能造出这个时刻的是环绕包装器。</b> 它拿到的 <c>execution.Signal</c> 在 <c>next()</c>
+    /// 之前被替换成一条已经中止的信号，融合之后信号是中止的、而调用方那条还是好的。删掉那句，
+    /// 工具体就会真的跑起来——模型会看到"工具执行过、附加上下文也攒了，但结论说它没派发"，
+    /// 那正是 <c>ABORTED_BEFORE_DISPATCH</c> 最不该出现的组合。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task AWrapperAbortedSignalStopsTheBodyBeforeItStarts()
+    {
+        var ctx = await MountedAsync();
+        var runtime = Runtime(ctx);
+        var bodyCalls = 0;
+        runtime.At(ctx).Register(Tool("t", onRun: () => bodyCalls += 1));
+
+        var deadline = new AbortController();
+        _ = deadline.Abort(new OperationCanceledException("wrapper deadline"));
+        _ = ctx.On(ToolEvents.Execute, args =>
+        {
+            var execution = (ToolExecution)args[0]!;
+            return AroundAsync(execution, (Func<object?>)args[^1]!, deadline.Signal, _ => { });
+        });
+
+        var result = await runtime.ExecuteAsync(new ToolExecutionInput(
+            new ToolCallId("c1"),
+            "t",
+            new Dictionary<string, object?>(StringComparer.Ordinal),
+            new AbortController().Signal));
+
+        var failure = Assert.IsType<ToolExecutionResult.Failure>(result.Value);
+        Assert.Equal(ToolOutcomes.AbortedBeforeDispatchCode, failure.Error.Info?.Code);
+        Assert.Equal(0, bodyCalls);
+    }
+
     [Fact]
     public async Task AnAroundWrapperStillSeesItsOwnSignalOnTheExecutionAfterTheBodyRan()
     {

@@ -96,6 +96,7 @@ StyleCopReport.xml
 .mut_ptc_run_bridge.*
 .mut_run_code_calls.*
 .mut_run_code_pre_execute.*
+.mut_run_code_abort.*
 *.tlog
 *.vspscc
 *.vssscc
