@@ -38,6 +38,7 @@
     <Project Path="src/Dsh.SystemPrompt/Dsh.SystemPrompt.csproj" />
     <Project Path="src/Dsh.Tools/Dsh.Tools.csproj" />
     <Project Path="src/Dsh.Sandbox.Policy/Dsh.Sandbox.Policy.csproj" />
+    <Project Path="src/Dsh.Sandbox.Escalation/Dsh.Sandbox.Escalation.csproj" />
     <Project Path="src/Dsh.Guard.TimeoutPolicy/Dsh.Guard.TimeoutPolicy.csproj" />
     <Project Path="src/Dsh.Session.CheckpointPolicy/Dsh.Session.CheckpointPolicy.csproj" />
     <Project Path="src/Dsh.Ptc.Runtime/Dsh.Ptc.Runtime.csproj" />
@@ -74,6 +75,7 @@
     <Project Path="test/Dsh.Session.Json.Tests/Dsh.Session.Json.Tests.csproj" />
     <Project Path="test/Dsh.Session.Projection.Tests/Dsh.Session.Projection.Tests.csproj" />
     <Project Path="test/Dsh.Sandbox.Policy.Tests/Dsh.Sandbox.Policy.Tests.csproj" />
+    <Project Path="test/Dsh.Sandbox.Escalation.Tests/Dsh.Sandbox.Escalation.Tests.csproj" />
     <Project Path="test/Dsh.Approval.Tests/Dsh.Approval.Tests.csproj" />
     <Project Path="test/Dsh.Cmdline.Tests/Dsh.Cmdline.Tests.csproj" />
     <Project Path="test/Dsh.HomePaths.Tests/Dsh.HomePaths.Tests.csproj" />

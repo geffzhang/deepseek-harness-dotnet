@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    升级面的行为测试。上游对应 `packages/sandbox/sandbox/tests/escalation.spec.ts`（135 行，
+    四个 `describe`）：严格更宽的阶梯 2、`validateEscalationArgs` 2、模型文案 3、
+    `approveEscalation` 7（其中一条 `it.each(ESCALATION_TARGETS)` 两值 ⇒ **14 声明 / 15 执行**）。
+
+    为什么单独一个工程：被测模块是一个**新工程**（L4），而它的判据全是"纯函数 ＋ 一次很短的
+    异步编排"——借住在 `Dsh.Sandbox.Policy.Tests` 里会让那个工程引用两个不相干的沙箱工程，
+    且"升级面有没有自己的牙齿"这件事在账上会看不出来。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Sandbox.Escalation.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Sandbox.Escalation\Dsh.Sandbox.Escalation.csproj" />
+  </ItemGroup>
+
+</Project>

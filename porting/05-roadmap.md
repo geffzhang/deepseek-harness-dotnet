@@ -21259,7 +21259,8 @@ registry 侧实现、以闭包 `resolveWorkingDirectory` 交给桥的。上游�
 |---|---|---|---|
 | **B3.9f** | registry 侧三件前置（staged 接口、dispatch-log 瀑布、cwd 决策）＋ `run_code` 的保留名占位收口 | **上游无判据**（`index.ts` 1323–1340 是私有件）⇒ 自建，每件一条"能看见它"的判据 | — |
 | **B3.9g** | `run_code` 的**定义面 ＋ 装配面**（§210 重划）：flavor 表、`controlParameters`、`escalationGuidance`、`resolveFlavor`、两个投影时求值的 getter、`jsonNormalizeArgs`、`renderValue`、`CodeRunFailedError`；`View` 追加保留名、`WireSchemas` 两支、`SdkSchemas`、两个提示词段、`RequirePtcRuntime`／`RequirePtcTransport` | `mode-aware wire contribution` **25／27** ＋ 2320 ＝ **26／28**（§210） | B3.9f |
-| **B3.9h** | 桥本体 ＋ 调度 ＋ 运行控制：绑定枚举、子调用 id、日志、结果延迟、abort、调度器、`timeoutMs`／`sandbox_permissions`／`justification` 的校验与审批 | bridge **45／48** ＋ scheduler **10／10** ＋ controls 余下 **12／23** ＝ **67／81**（§210） | B3.9g ＋ 沙箱升级面 |
+| **B3.9j** | **插入片**（§212）：沙箱升级面 `EscalationRules`——两个可请求目标、`widerModes` 梯子、`validateEscalationArgs`、驳回/提示标记、权限描述、`approveEscalation` 的五步失败关闭 | `escalation.spec.ts` **13／14**（**不属于 `ptc.ts` 那 109 条**，是本片自带的账；另 4 条自有） | B3.9g（`run_code` 的参数表要公告它） |
+| **B3.9h** | 桥本体 ＋ 调度 ＋ 运行控制：绑定枚举、子调用 id、日志、结果延迟、abort、调度器、`timeoutMs`／`sandbox_permissions`／`justification` 的校验与审批 | bridge **45／48** ＋ scheduler **10／10** ＋ controls 余下 **12／23** ＝ 67／81 ＋ g 让掉的 **1** ＝ **68／82**（§212 第七节） | B3.9g ＋ B3.9j（已落） |
 | **B3.9i** | 收口：`presentAs` 的首批判据、常驻文件策略、状态归属、`presentationMeta` 冻结 | `per-agent presentation` **9** ＋ `PTC standing file policy…` **4** ＋ `PTC state ownership` **2** ＋ 顶层 **1** = **16** | B3.9h |
 
 **为什么不是"一片做完"。** 111 次执行里 **55 次（45 ＋ 10）压在调度与桥上**，而桥的前置件一件
@@ -21548,6 +21549,11 @@ record，"读 schema"就是读那一份）。冻结在注册时刻的后果是�
 | **B3.9i** | 收口：`presentAs` 的作用域投影、常驻文件策略、状态归属、`presentationMeta` 冻结 | **16／18** | B3.9h |
 | | | **109／127** | |
 
+⚠️ **这张表是 §210 当时的分法，两处已被 §212 修正**：后来多出一片 **B3.9j**（沙箱升级面，
+`escalation.spec.ts` 13／14，**不在这 109 条里**），而 `never exposes run_code to programs`
+那条从 g 让给了 h ⇒ **h 是 68／82 而不是 67／81**、i 是 17／19 而不是 16／18（g 让掉的另一条
+`treats expert assembly…`）。最新的判据账以 §212 第七节为准，本表的 109／127 是"`ptc.ts` 那一份"的口径。
+
 **为什么 2320 归 g 而不是 h。** 它的五条断言读的全是 `tools.schemas()` 拿到的 schema：
 `Default 120000; capped at 600000`（`controlParameters` 按 `runtime.timeout` 换描述）、
 `sandbox_permissions`（`runtime.sandboxMode` 在场才出现）、`Nested tools retain their own
@@ -21693,3 +21699,241 @@ M1 原写"把 `new List<ToolSchema>(view.Visible.Count)` 改成 `(0)`"，跑出�
    **教训**：变异脚本必须自己验"开工前这一份是 pristine"（比对 `sha256`），并且整轮要放在后台跑。
    同族的另一半这一片也踩了：**还原之后没有重建就报数** ⇒ 那一份 exe 还是 M14 的产物，
    `Total: 271, Failed: 1`；重建后 **271 / 0**。"还原不重建"是五源里的第四条，记在这里。
+
+## §212 B3.9j：沙箱升级面（判据 13／14 ＋ 自有 4、变异 21 条 21 红、`C318`／`C319`）
+
+§211 第五节把下一步的两件事写死了：① 按 §198 量 `escalation.ts` 那 208 行再决定切法；
+② 查清"整份无汇总行"。两件这一片都做了——第二件的答案是**它根本不是测试进程的问题**（第六节 ②）。
+
+### 一、先量（结论：它不是"h 里的几个 if"，是另一份 spec）
+
+| 量什么 | 结果 |
+|---|---|
+| `packages/sandbox/sandbox/src/escalation.ts` | **208 行**，8 个导出符号（`WIDER_MODES`／`ESCALATION_TARGETS`／`validateEscalationArgs`／`sandboxDenialMarker`／`escalationHintMarker`／`sandboxPermissionsDescription`／`EscalationOutcome`／`approveEscalation`）＋ 4 个类型 |
+| `tests/escalation.spec.ts` | **135 行**；逐 `describe` 数：ladder **2**、`validateEscalationArgs` **2**、markers **3**、`approveEscalation` **6 块 / 7 次**（一条 `it.each(ESCALATION_TARGETS)` 两值）⇒ **13 声明 / 14 执行** |
+| 消费者 | `ptc.ts` 只要 **3** 个（`ESCALATION_TARGETS`／`validateEscalationArgs`／`approveEscalation`）；另 5 个的消费者是 bash／pwsh／fs 三族（`grep` 数过，**三族都还没移植**） |
+
+⚠️ **第一次心算成 14／15**（把 `approveEscalation` 数成 7 个块）。逐 `describe` 数一遍才纠正——
+"分项按 `describe` 各数一遍"这条纪律 §200 记过一次，这是第二次。
+判据落在**另一个 spec 文件**（不是 `ptc.spec.ts`）、消费者另有三族、且 h 只要其中 3 个符号 ⇒
+**独立成片**：h 的 12 条 controls 判据要它，但它自己的 14 次执行不该埋在 h 的 68 里。
+
+### 二、切法被一条分层规则钉死：新工程 `src/Dsh.Sandbox.Escalation`（L4）
+
+- `Dsh.Sandbox.Policy` 是 **L5**（`C293` 明写），`Dsh.Tools` 也是 L5 ⇒ **同层不得横向**
+  （§195 把 `AbortSignal` 下移 L1 就是这条）⇒ 升级面只能落在**下方**。它与 `SandboxMode`
+  同先例（`src/Dsh.Session/SandboxMode.cs` 就是当年从 `packages/sandbox` 搬下来的那一格）。
+- 依赖三条、都是"词表与基础设施"：`Dsh.Session`（`SandboxMode`／`ApprovalOutcome`）、
+  `Dsh.Ai`（`ToolCallId` ＋ `JsText`）、`Dsh.Infra`（`AbortSignal`）。
+  **刻意不引 `Dsh.Approval`**：上游把审批通道写成**结构化函数形状**而不是 `ApprovalService`
+  类型，就是为了这个包不认识审批、也不认识代理。
+- 类名是 `EscalationRules` 而不是 `Escalation`：命名空间 `Dsh.Sandbox` 下再放一个同名类型，
+  会让任何下辖命名空间（判据工程的 `Dsh.Sandbox.Escalation.Tests`）里写
+  `Escalation.ApproveAsync` 时被解析成**命名空间**（`CS0435`）。
+
+### 三、落了什么
+
+| 件 | 位置 | 一句话 |
+|---|---|---|
+| `WiderModes(mode)` | `Escalation.cs` | 严格更宽的阶梯；**没有更宽时返回 `null`**（上游是 `undefined`，写成空列表会让"到顶"与"不给目标"同形） |
+| `Targets` | 同上 | 封闭目标词表**两个值**（只读是地板） |
+| `ValidateArguments` | 同上 | 配对校验三支；空白按 **JS 的 `trim()`**（`JsText.Trim`）判 |
+| `DenialMarker` / `HintMarker` / `PermissionsDescription` | 同上 | 三段给模型看的文案，逐字（拒绝标记走 `SandboxModes.ToWire`，不是枚举名） |
+| `EscalationRequest` / `EscalationDisplayReason` / `EscalationAsk` / `EscalationApproval` / `IEscalationApprover` | 同上 | 形状照抄；两格可空**都是 `required`**（`null` 各自是一种不同的失败，`C303` 的课） |
+| `ApproveAsync` | 同上 | 失败关闭的五步：重复 ⇒ 早退不问；不严格更宽 ⇒ 抛；缺通道 ⇒ 抛；缺代理 ⇒ 抛；问 ＋ 四种结局各一句文案 |
+
+### 四、顺手修掉 B3.9g 的一个真缺陷（`run_code` 公告了三个升级目标）
+
+g 里那一格写的是 `EscalationTargets => [.. SandboxModes.All.Select(SandboxModes.ToWire)]`
+——**三个值**，把只读（地板）也公告成了一个可以请求的升级目标。上游是**两个**。
+它当时没被任何判据抓住，原因很干净：那张表的判据（`the target enum is the closed set`）
+住在 `escalation.spec.ts` 里，而 g 只搬了 `ptc.spec.ts`；`run_code` 的参数表本身
+一条判据都没有数过 `enum` 里的**内容**（2320 只判 `toContain('sandbox_permissions')`）。
+处置：表回到升级面（`EscalationRules.Targets`），`RunCodeDefinition.EscalationTargets` 只是
+线格式投影，并**两侧各补一条判据**（`TheTargetEnumIsTheClosedSet…` ＋
+`AdvertisesExactlyTheTwoEscalationTargetsWithReadOnlyAsTheFloor`）。
+⚠️ 这条缺陷的形状值得记住：**"表在这儿、判据在另一个文件里"** 是最容易长出"自己发明一个值"的土。
+
+### 五、判据：13／14 全部 1:1 ＋ 自有 4 ＝ **17 个方法 / 18 次执行**
+
+- 三处**判得更严**（不是改判）：上游用 `toThrow(/…/)` 与 `toContain(…)` 的地方一律改整句逐字
+  ——三句拒绝文案、提示行（含长破折号）、参数描述、宽窄两句、四种结局四句。片段断言下，
+  "前缀写错"或"尾巴多加一句"上游都绿。
+- **4 条自有各钉一片上游没断过的东西**：
+  ① `ReportsNoWiderModeForAValueOutsideTheVocabulary`（C# 的枚举一个转型就能造出词表外的值）；
+  ② `TreatsOnlyABomJustificationAsBlank`（JS 认为 U+FEFF 是空白、.NET 的 `Trim()` 不认 ⇒
+  一句只有 BOM 的理由会变成"非空"；反方向用 U+0085 做对照）；
+  ③ `ForwardsTheCallSignalOnlyWhenTheToolHasOne`（上游 spec 一条都没读 `signal`，
+  那行 `...approval.signal ? {signal} : {}` 在它那里删掉是绿的）；
+  ④ `RefusesAnOutOfRangeEffectiveModeInsteadOfInventingAWireSpelling`（有效模式落在词表外时，
+  那句文案要一个线格式拼法，而拼法不存在 ⇒ 宁可抛 `ArgumentOutOfRangeException`）。
+- 另一条 1:1 换了**构造方式**：上游的 `'bogus' as never` 在本仓是 `(ApprovalOutcome)7`
+  （`C308` / `C318` 同族的"类型正确、词表之外"）。文案也一并钉住（`unknown approval outcome: 7 …`）。
+
+### 六、变异：21 条 21 红 / 0 绿 / 0 编译失败 / 0 挂住
+
+| 变异 | 打哪儿 | 打红的判据 |
+|---|---|---|
+| M1 | 只读的阶梯少一级 | `ReadOnlyEscalates…`（并连带 6 条——没有一次真的放宽，整条审批路径都走不到） |
+| M2 | 工作区可写也能"升"到只读 | `ANarrowerOrUnsupportedTargetFailsClosedWithoutAsking` |
+| M3 | 阶梯到顶返回 `[]` 而不是 `null` | `ReadOnlyEscalates…` ＋ `ReportsNoWiderModeForAValueOutsideTheVocabulary` |
+| M4 | 目标词表加回只读（g 的原缺陷） | `TheTargetEnumIsTheClosedSet…` |
+| M5／M6 | 配对校验各删一支 | `RejectsOneFieldWithoutTheOtherAndABlankJustification` |
+| M7 | 空白判定换 .NET 的 `Trim` | `TreatsOnlyABomJustificationAsBlank` |
+| M8 | 拒绝标记用枚举名 | `TheDenialMarkerNamesTheMode` |
+| M9 | 提示行少了末尾那半句 | `TheHintMarkerNamesTheFamilySubject` |
+| M10 | 参数描述不接动作名词 | `ThePermissionsDescriptionNamesTheFamilySubject` |
+| M11 | 删掉"重复模式早退" | `RepeatingTheEffectiveMode…`（两行 Theory 各红一次） |
+| M12 | 删掉严格更宽的守卫 | `ANarrowerOrUnsupportedTargetFailsClosedWithoutAsking` |
+| M13 | 缺通道／缺代理两句文案互换 | `AMissingApprovalServiceAndAnAgentlessCall…` |
+| M14 | 审计理由丢了目标模式 | `GrantsTheRequestedMode…` |
+| M15 | 中文那句的全角冒号换半角 | 同上 |
+| M16 | 不转发取消信号 | `ForwardsTheCallSignalOnlyWhenTheToolHasOne` |
+| M17 | 被拒当成放行 | `MapsEachNonGrantOutcomeToItsDistinctVerbatimText` |
+| M18 | 词表外的结局落回放行 | `AnOutcomeOutsideTheClosedVocabulary…` |
+| M19 | 批准后返回有效模式而不是请求的模式 | `GrantsTheRequestedMode…` |
+| M20 | 词表外的有效模式用数字顶替拼法 | `RefusesAnOutOfRangeEffectiveMode…` |
+| M21 | "缺理由"写成"有模式" | `AcceptsNeitherFieldOrBoth…`（**接受侧的对照**：M5／M6 只打拒绝侧，碰不到它） |
+
+**按去重判据名**：**18 个执行名全部至少被打到一次**（17 个方法；`Repeating…` 的两行各算一个）。
+**唯一因**：21 个——M14／M15／M19 三种不同的因打同一条，M5／M6 打在配对校验的两支。
+M1 一个因打红 7 条是**同一个因的不同后果**（阶梯里那一格是所有"真放宽"用例的必经之路），
+不算"一条变异覆盖七处"。
+
+**这一轮的四处教训（全是"数字对不上"的源头）**：
+
+1. **假绿：跑法坏了。** 第一版脚本传 `-class Dsh.Sandbox.Escalation.Tests`——那是**命名空间**，
+   xunit 一条用例都不选、汇总行报 `Total: 0`，而脚本把"没有失败"判成 GREEN ⇒ **20 条变异 20 绿**。
+   症状就摆在脸上：**"全绿"本身不可能**。现在整份跑（18 条、0.2 秒，比挑类还快），
+   并把 `Total: 0` 直接判成"跑法坏了、整轮作废"。
+2. **§211 那个"整份无汇总行"的真凶找到了。** 汇总行解析按逗号切字段再找 `startswith("Total:")`，
+   而第一段是 `Dsh.Sandbox.Escalation.Tests  Total: 18`——它以**工程名**开头 ⇒ `total` 永远 0，
+   `failed` 反而正常。症状因此是"红得对、但被标成 `<NO SUMMARY>`"，看起来像测试进程的异常。
+   §211 第七节第 2 条据此挂账"未查清"，这一片查明是**解析器 bug**，两个脚本（`mut_runwire.py`
+   与 `mut_escalation.py`）都改成正则整行取。
+3. **"还原不重建"又踩一次。** M1 之后源码已还原，但 exe 还是 M1 的产物，于是"干净跑"报 6 红。
+   处置：每次变异开工前先重建、并核 `total == 0` 的跑法。
+4. **`\\s`／`\\d` 写进脚本又炸一次。** 用 heredoc 拼正则时落盘成 `Total://s*`（`\\s` → `//s`），
+   整条正则失效——**"含转义的一律用 Edit 写、不用 heredoc"** 这条纪律再记一遍
+   （这次改成 `[0-9]+` 与 ` +`，一个反斜杠都不带）。
+
+### 七、判据账重新对齐（把 §211 那两格的算法写清，免得下一片再算一次）
+
+`per-program execution controls` 那 8 个 `describe` 的量法见 §210。本片落定之后：
+
+| 片 | 组成 | 合计 |
+|---|---|---|
+| **B3.9g**（已落） | wire 25／27 里吃 **23／25**（让掉 2 条）＋ controls 的 2320 **1／1** | **24／26** |
+| **B3.9j**（本片） | `escalation.spec.ts` **13／14**（**不属于 `ptc.ts` 那 109**，是本片自带的账） | **13／14** |
+| **B3.9h** | bridge **45／48** ＋ scheduler **10／10** ＋ controls 余下 **12／23** ＝ 67／81 ＋ g 让掉的 `never exposes run_code to programs` **1／1** | **68／82** |
+| **B3.9i** | presentation 9／9 ＋ standing 4／5 ＋ ownership 2／3 ＋ 顶层 1／1 ＝ 16／18 ＋ g 让掉的 `treats expert assembly…` **1／1** | **17／19** |
+| | | **109／127** |
+
+24 ＋ 68 ＋ 17 ＝ **109**、26 ＋ 82 ＋ 19 ＝ **127**，与 §210 的实测表逐格自洽。
+g 让掉的那两条**先记在 h 与 i 名下**（它们是那两片各自要落的判据，不是丢弃），所以这里没有
+"让掉"这一栏。若按"每片只算自己真跑过的"来数，h 是 67／81、i 是 16／18，合计会少 2
+——**两个口径都对，但必须说清是哪一种**；§211 与本片用的都是"记在下游名下"这一种。
+
+### 八、下一步
+
+**B3.9h**（68／82）的三件前置（staged 四步、dispatch-log 瀑布、cwd 接缝）＋ 本片落的升级面，
+**全齐了**。开工头一件是把 `IToolApprovalSeam`（`Dsh.Tools`，`C309`）适配成
+`IEscalationApprover`——那一格上 `displayReason` 会被丢弃（`C319`），而升级面的判据已经钉住了
+"递下去的那两句逐字正确"，丢弃发生在适配器里，属于另一个接缝。
+⚠️ h 的 82 里还有一条 `SIGKILL` e2e 家族要等 `agent-loop` 本体（§206 挂账）。
+
+
+## §213 第 81 次报数：三个工程的"挂住"不是超时，是竞态（`C320`），量法换成 `degrade_retry.py`
+
+§212 收尾要求"先把三个残缺数补齐再动下一片"。补齐这件事本身变成了一次诊断，结论改写了
+`11-test-baseline.md` 里反复出现的那句"名单每轮换人"。
+
+### 一、先证伪"慢"
+
+三个工程（`Boot.Host` 31 / `Llm` 96 / `Loader` 78）在整份跑里被 `TEST_TIMEOUT=180` 掐断，
+给出的是残缺数 **3 / 52 / 75**。按纪律单独重跑两次，**都停在 `Starting:` 不出汇总行**。
+原来的解释是"这几个工程慢"。这一轮换了个量法证伪它：
+
+| 探针 | 结果 |
+|---|---|
+| 整份跑、`cwd` 钉仓库根、输出落文件 | 停在 `Starting:`，`timeout 90` 到点被杀 |
+| `time` 包住整份跑 | **`user 0m0.108s` / `sys 0m0.312s`**，90 秒里 CPU 时间 0.4 秒 ⇒ 不是"在算" |
+| `stdin < /dev/null` | 仍停在 `Starting:` ⇒ 不是等输入 |
+| `-parallel none` | 仍停在 `Starting:` ⇒ 不是并行/线程池打满 |
+| `-class Dsh.Boot.Host.Tests.BootDiagnosticsTests` | **1.1 秒**，`Total: 4` |
+| `-class …BootErrorTests`（同一个 exe，紧接着） | **45 秒不给汇总行** |
+| 该类的 11 个方法逐个 `-method` | **全部 1 秒内过**（`1,1,1,1,1,1,3,1,1,1,1`） |
+| 整份跑加 `-verbose` | `BootErrorTests` 的 9 条 **0.37 秒**跑完 |
+
+单类挂、逐方法全过、加个 `-verbose` 又全过 ⇒ **挂不挂与判据无关，与这一次的调度有关**。
+"第二跑 0 秒"那类历史记录（§196／§209）也是同一件事：第二跑恰好躲开了。
+
+### 二、托管转储给出的现场
+
+`dotnet-dump collect -p <pid>` ＋ `clrstack -all`：
+
+- `ThreadCount: 8`，主线程（`0x5c28`）阻塞在
+  `XunitAutoGeneratedEntryPoint.Main` → `TaskAwaiter<int>.GetResult()` → `Task.SpinThenBlockingWait`。
+  这一层是 xunit v3 生成的入口，正常。
+- 唯一在做事的 worker（`0x11020`，`Cooperative`）栈顶是
+  `Dsh.Cordis.Fiber+<AwaitAsync>d__54.MoveNext()`（`Fiber.cs:280` 的
+  `while (Inertia is { } waiting) await waiting`），下面依次是
+  `UnloadAsync`（`Fiber.cs:540`，`SetExistingTaskResult`）→ `Task.RunContinuations`。
+- `dumpasync` 把调用链摊开（**注意它的告警：.NET 11 的 runtime-async 让异步栈不完整**）：
+
+  ```
+  Dsh.Cordis.Fiber+<AwaitAsync>d__54
+    Dsh.Cordis.Fiber+<RestartAsync>d__55
+      Dsh.Cordis.Fiber+<DisposeAsync>d__57
+        Dsh.Boot.Host.Boot+<RunAsync>d__3
+          Xunit.Assert+<RecordExceptionAsync> → <ThrowsAsync<StartupError>>
+            Dsh.Boot.Host.Tests.BootErrorTests+<RejectsARootConfigurationThatCannotBeRead>
+  ```
+
+⇒ 挂住的是 **`Fiber.DisposeAsync` 的 `Runtime is null` 那一支**：它走 `RestartAsync()`
+（`SetEpoch(INACTIVE)` → `Refresh()` → `AwaitAsync()`），而 `Refresh()` 会用注入表重算一个
+**活的** epoch，`SetEpoch` 于是把 `Inertia` 设成 `ReloadAsync()` ——**把正要销毁的 fiber 加载起来**；
+加载途中 epoch 又翻回非 INACTIVE，`UnloadAsync` 收尾时那句
+`if (_runner.Epoch == EpochInactive) Inertia = null` 便永远看不到 INACTIVE。
+`AwaitAsync` 等的是一个不收敛的迁移。
+
+**这不是"上游没断过的那一半"，是 JS→C# 的调度差异**：JS 的 `async` 至少推迟一个微任务，
+"迁移任务完成"与"迁移指针被赋值"天然有序；C# 的 async 方法在第一个未完成 `await` 之前**同步跑完**。
+`ReloadAsync`／`UnloadAsync` 两处的 `await Task.Yield()` 注释已经把这件事写清楚了，
+但 `DisposeAsync → RestartAsync → Refresh` 这条**三跳**链上没有同类保护，一次 yield 挡不住
+中间那次 epoch 翻转。归档 **`C320`（gap，未修）**，修法与有界判据写在条目里：
+本片不改 Cordis 状态机（会牵动 `Dsh.Cordis.Tests` 55 条与 Loader/Boot 的拆树语义），单独立片。
+
+### 三、量法换成 `degrade_retry.py`
+
+`degrade_baseline.py` 有两个洞，这次都补进去了：
+
+1. **每级只试一次**。既然挂住是竞态，一次拿不到就把"能跑出来的数"当成"跑不出来"。
+   新脚本每级重试 3 次（`DEGRADE_ATTEMPTS`），并把"第几次才给汇总行"打出来 ——
+   实测确实用上了：`BootDiagnosticsTests` 第 2 次、`BootTreeTests` 第 2 次、
+`Llm.AdapterStreamTests` 第 2 次、`Llm.ModelInfoTests` 第 2 次。
+2. **`Total: 0` 没有判红**。`-class` 传成命名空间时 xunit 一条都不选、汇总行是 `Total: 0`，
+   脚本会把"没有失败"读成 GREEN —— §212 那次 20 条变异 20 绿的假绿正是这个形状。
+   新脚本对 `total == 0` 直接返回 `None`（这一级没测到），不给它机会冒充通过。
+
+### 四、这一轮的实测（逐单位相加 ＝ 基线）
+
+| 工程 | 逐单位 | 相加 | 基线 |
+|---|---|---|---|
+| `Dsh.Boot.Host.Tests` | 4 ＋ 9 ＋ 4 ＋ 4 ＋ 10（五个类；`BootDiagnostics`／`BootTree` 是第 2 次才给） | **31** | 31 ✓ |
+| `Dsh.Llm.Tests` | 20 ＋ 17 ＋ 18 ＋ 3 ＋ 17 ＋ 21（`DirectoryAndDiscoveryTests` 类级 3 次都挂 ⇒ 逐方法 16 个相加 18） | **96** | 96 ✓ |
+| `Dsh.Loader.Tests` | 5 ＋ 9 ＋ 8 ＋ 16 ＋ 9 ＋ 17 ＋ 14（七个类一次过） | **78** | 78 ✓ |
+
+第 81 次合计两条路同数：`5,346（42 个有汇总行的工程）＋ 205 = 5,551`、
+`5,506（第 79 次）＋ 18（新工程）＋ 27（`Tools` 245 → 272）= 5,551`；跳过 **5**、失败 **0**、
+工程数 **45**（src 42 ＋ test 49 ＝ 91，与 `grep -c '<Project' Dsh.slnx` 逐位对上）。
+
+### 五、教训
+
+- **"挂住"要先证伪"慢"**：一条 `time` 就能分开"在算"与"在等"。不分开就永远在写"这一轮又换人了"。
+- **别用更小的超时去"快速过一轮"**：`TEST_TIMEOUT=180` 把三个"不慢但会挂"的工程变成三个残缺数，
+  而残缺数的样子（无失败、条数偏少）**看起来和通过一模一样**。要么按整份口径跑，要么就用降级链。
+- **转储比猜有用**：`dotnet-dump collect` ＋ `clrstack -all` 一次就把"哪一层在等"钉死了；
+  `dumpasync` 在 .NET 11 上只给调用链、不给完整的等待对象（它自己会告警）。
+- **判据会挂住这件事，反过来也会挂住报数**。这一条以前只写在判据纪律里（给有界等待让它变红），
+  现在有了生产侧的例子：`C320` 的修法之一就是"把不收敛变成一次响亮的失败"。

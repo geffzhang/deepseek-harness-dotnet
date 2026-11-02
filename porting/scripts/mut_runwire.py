@@ -13,6 +13,7 @@
 
 import argparse
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -230,15 +231,18 @@ def run_class() -> tuple[int, int, list[str]]:
     names: list[str] = []
     for line in out.splitlines():
         line = line.strip()
-        if line.startswith("Dsh.Tools.Tests  Total:"):
-            for part in line.split(","):
-                part = part.strip()
-                if part.startswith("Total:"):
-                    total = int(part.split(":")[1])
-                elif part.startswith("Failed:"):
-                    failed = int(part.split(":")[1])
         if "[FAIL]" in line:
             names.append(line.split("[FAIL]")[0].strip())
+
+    # ⚠️ 汇总行用正则整行取，**不能**按逗号切字段再找 `startswith("Total:")`：第一段是
+    # `Dsh.Tools.Tests  Total: 271`，它以工程名开头 ⇒ `total` 永远是 0、`failed` 反而正常。
+    # §211 第七节记的那次「整份无汇总行」就是这个解析器 bug（§212 查明），不是测试进程的异常。
+    summary = re.search(
+        r"Total:\s*(?P<total>\d+),\s*Errors:\s*(?P<errors>\d+),\s*Failed:\s*(?P<failed>\d+),",
+        out)
+    if summary:
+        total = int(summary.group("total"))
+        failed = int(summary.group("failed"))
     if total == 0:
         names.append("<NO SUMMARY>")
     return total, failed, names

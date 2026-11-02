@@ -563,6 +563,32 @@ public sealed class RunCodeWireTests
         Assert.Null(python.PtcRuntime.LastRequest);
     }
 
+    // ── 升级目标词表（上游 `the target enum is the closed set`，打在**参数表**上） ──────
+
+    [Fact]
+    public async Task AdvertisesExactlyTheTwoEscalationTargetsWithReadOnlyAsTheFloor()
+    {
+        // B3.9g 在这一格上从 `SandboxModes.All` 投影，于是公告了**三个**值——把只读也公告成了
+        // 一个可以请求的升级目标。它当时没被抓住：这张表的判据住在上游的 `escalation.spec.ts`
+        // 里，而 g 只搬了 `ptc.spec.ts`；`run_code` 的参数表本身一条判据都没数过 enum。
+        var setup = await MountedAsync(
+            ToolPresentationMode.Ptc,
+            capabilities: runtime => runtime.SandboxModeValue = SandboxMode.ReadOnly);
+
+        var schema = setup.Runtime_.Schemas().Single(tool => tool.Name == RunCode);
+        var properties = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(
+            schema.Parameters["properties"]);
+        var controls = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(
+            properties["sandbox_permissions"]);
+
+        // 顺序也是契约：它就是表本身的形状（`ESCALATION_TARGETS`）。
+        // 元素是 `object` 而不是 `string`：`schemas()` 交出去的是**脱钩后的快照**（`C302`），
+        // 那一步把 `IReadOnlyList<string>` 归一成 `List<object>`。
+        Assert.Equal(
+            new object?[] { "workspace-write", "danger-full-access" },
+            Assert.IsAssignableFrom<IReadOnlyList<object?>>(controls["enum"]));
+    }
+
     // ── 夹具 ────────────────────────────────────────────────────────────────
 
     private sealed record Setup(

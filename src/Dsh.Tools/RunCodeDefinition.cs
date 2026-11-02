@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Dsh.Ai;
 using Dsh.Cosmokit;
 using Dsh.Ptc.Runtime;
+using Dsh.Sandbox;
 using Dsh.Session;
 
 /// <summary>一次 <c>run_code</c> 的规范输出（上游 <c>RunCodeOutput</c>）。</summary>
@@ -166,18 +167,21 @@ public static class RunCode
     /// <summary>一次程序执行可以被升级到的沙箱模式（上游 <c>ESCALATION_TARGETS</c>）。</summary>
     /// <remarks>
     /// <para>
-    /// <b>取 <see cref="SandboxModes.All"/> 而不是手抄三个字符串。</b> 上游那张表就住在
-    /// 沙箱包里（与 <c>SandboxMode</c> 同源）；本仓把线格式投影放在 <see cref="SandboxModes.ToWire"/>，
-    /// 于是"枚举加了第四个成员、参数表没跟上"这件事在编译期就能被看见。
+    /// <b>⚠️ 这一格在 B3.9g 里写错过，B3.9j 修。</b> 当时从 <see cref="SandboxModes.All"/> 投影，
+    /// 于是参数表公告了**三个**值——把只读也公告成了一个可以请求的升级目标，而只读是地板。
+    /// 上游那张表是**两个**值，它住在沙箱包的 <c>escalation.ts</c> 里，而它的判据也住在
+    /// <c>escalation.spec.ts</c> 里（`the target enum is the closed set`）；g 只搬了
+    /// <c>ptc.spec.ts</c>，于是这一格在两侧都没有牙齿。现在表回到它该在的地方
+    /// （<see cref="EscalationRules.Targets"/>），这一行只是**线格式投影**。
     /// </para>
     /// <para>
     /// <b>写成每次现算的表达式属性，而不是静态字段。</b> 它被 <see cref="Controls"/> 的静态初始化
     /// 引用，而静态字段按**声明序**初始化：声明在后面时先读到的是 <see langword="null"/>。
-    /// 三处消费都是"读一下就丢"，现算的代价是三个元素的投影。
+    /// 三处消费都是"读一下就丢"，现算的代价是两个元素的投影。
     /// </para>
     /// </remarks>
     private static IReadOnlyList<string> EscalationTargets =>
-        [.. SandboxModes.All.Select(SandboxModes.ToWire)];
+        [.. EscalationRules.Targets.Select(SandboxModes.ToWire)];
 
     /// <summary>按运行时的能力裁剪执行控制参数（上游 <c>controlParameters</c>）。</summary>
     /// <param name="runtime">挂着的运行时；没有时为 <see langword="null"/>。</param>

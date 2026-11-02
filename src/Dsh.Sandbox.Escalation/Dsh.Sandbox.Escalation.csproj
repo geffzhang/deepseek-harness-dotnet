@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    沙箱**升级面**的家（上游 `packages/sandbox/sandbox/src/escalation.ts`，208 行）。
+
+    **它是"升级词表 ＋ 一次审批编排"，不是执行侧。** 上游这个模块只做四件事：严格更宽的阶梯
+    （`WIDER_MODES`）、一对必须同时出现的参数的校验（`validateEscalationArgs`）、三段给模型看的
+    文案（拒绝标记 / 提示行 / 参数描述）、以及 `approveEscalation`——在**任何东西执行之前**把
+    `sandbox_permissions` 请求按顺序失败关闭地走完审批。真正的执行（provider / roots）仍然没有
+    移植计划（`C293`），本片也没有把它往前推一格。
+
+    **为什么必须是一个新工程，而不是塞进 `Dsh.Sandbox.Policy`。** 两件事一起横在这里：
+    ① 上游这两块本来就是**两个包**（`sandbox` 与 `sandbox-policy`），而本仓已经按包落了后者；
+    ② 更要紧的是**分层**——`Dsh.Sandbox.Policy` 在 **L5**（`C293` 明写；它引 `Dsh.SystemPrompt`
+    与 `Dsh.Session.Projection`），而本仓不允许同层横向边（§195）：`Dsh.Tools` 也是 L5，
+    它要引这一格就只能落在**下方**。于是本工程按 `SandboxMode` 的先例（`src/Dsh.Session/SandboxMode.cs`）
+    落在 **L4**。
+
+    **依赖面只有三条，都是"词表与基础设施"**：`Dsh.Session` 给 `SandboxMode` 与
+    `ApprovalOutcome`（两者都已是 L4 的封闭词表）；`Dsh.Ai` 给 `ToolCallId`（`Dsh.Session` 自己
+    也引它）与 `JsText`（`justification` 的"空白"必须按 JS 的 `trim()` 判定，`.NET` 的
+    `Trim()` 在 `U+FEFF` 上给出相反答案）；`Dsh.Infra` 给 `AbortSignal`。
+    **刻意不引 `Dsh.Approval`**：上游把审批通道写成**结构化函数形状**而不是 `ApprovalService`
+    类型，就是为了这个包不认识审批、也不认识代理。谁消费谁做适配（`Dsh.Tools` 那一片）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Sandbox</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -61,6 +61,13 @@
       （`packages/core/tools` 引 `dsh-ptc-runtime`），且 `Dsh.Ptc.Runtime` **不**引 `Dsh.Tools`。
     -->
     <ProjectReference Include="..\Dsh.Ptc.Runtime\Dsh.Ptc.Runtime.csproj" />
+    <!--
+      B3.9j 新增的一条向下边（L5 → L4），只为 `run_code` 参数表里那张升级目标 enum 与
+      （B3.9h 的）升级审批。`Dsh.Sandbox.Escalation` 之所以必须落在 **L4**，是因为
+      `Dsh.Sandbox.Policy` 已经是 L5、而本仓不允许同层横向边（§195）：工具层要引它，
+      它就只能住在下面。上游这两块也是两个包（`sandbox` / `sandbox-policy`）。
+    -->
+    <ProjectReference Include="..\Dsh.Sandbox.Escalation\Dsh.Sandbox.Escalation.csproj" />
   </ItemGroup>
 
   <!--
