@@ -3,6 +3,7 @@ namespace Dsh.Tools;
 using System.Runtime.CompilerServices;
 using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Cosmokit;
 using Dsh.Infra;
 using Dsh.Ptc.Runtime;
 using Dsh.Sandbox;
@@ -59,6 +60,9 @@ public sealed class ToolRuntime
 
     /// <summary>沙箱策略服务的服务名（上游 <c>ctx.get('sandboxPolicy')</c> 那个名字）。</summary>
     public const string SandboxPolicyServiceName = "sandboxPolicy";
+
+    /// <summary>主体会话接缝的服务名（上游那一格是 <c>agent.session</c> 属性，见 `C323`）。</summary>
+    public const string AgentSessionServiceName = "agentSession";
 
     /// <summary>作为 cordis 插件加载。</summary>
     public static readonly Plugin Plugin = new(
@@ -1675,15 +1679,15 @@ public sealed class ToolRuntime
     private ToolDefinition RequirePtcTransport() =>
         _ptcTransport ??= RunCode.Create(RunCodeExecuteAsync, PeekRuntime);
 
-    /// <summary><c>run_code</c> 的一次执行：上游 <c>execute</c> 里 <c>run()</c> 的前六步。</summary>
+    /// <summary><c>run_code</c> 的一次执行：上游 <c>execute</c> 的全部（前六步 ＋ 派发桥）。</summary>
     /// <param name="arguments">已通过静态校验的参数。</param>
     /// <param name="run">这次执行的视图。</param>
-    /// <returns>永不返回：派发桥还没移植。</returns>
+    /// <returns>程序打印的行、返回值与文件约束结论。</returns>
     /// <exception cref="InvalidOperationException">
     /// 描述为空、没有运行时、升级参数配对不合法、预算不受支持或不合法、要升级但没有沙箱策略、
     /// 有代理但没有工作目录服务、或审批没通过。
     /// </exception>
-    /// <exception cref="NotSupportedException">前六步全过，而派发桥还没移植（B3.9h 余下）。</exception>
+    /// <exception cref="CodeRunFailedError">程序自己失败了（分类 ＋ 消息 ＋ 捕获输出）。</exception>
     /// <exception cref="OperationCanceledException">调用已经取消。</exception>
     /// <remarks>
     /// <para>
@@ -1691,7 +1695,7 @@ public sealed class ToolRuntime
     /// 再在 <c>run()</c> 里按 `validateEscalationArgs` → 预算两条 → 常驻策略 → 升级 → 工作目录 →
     /// <c>throwIfAborted</c> 走。B3.9g 那一版把预算两条提到了升级校验之前——**那是错的**：
     /// 一次同时写坏 <c>sandbox_permissions</c> 与 <c>timeoutMs</c> 的调用，上游报的是升级参数那条
-    /// （它先跑），我们报的是预算那条。本片按上游改了回来，并补了一条判据钉住这一格。
+    /// （它先跑），我们报的是预算那条。§215 按上游改了回来，并补了一条判据钉住这一格。
     /// </para>
     /// <para>
     /// <b>两个服务是机会式消费的，两个是硬依赖。</b> 沙箱策略只在"运行时声明了
@@ -1700,9 +1704,9 @@ public sealed class ToolRuntime
     /// 则相反：升级面自己会以"没有审批服务"失败关闭（§212 的五步里的第三步）。
     /// </para>
     /// <para>
-    /// <b>工作目录这一格今天读到了也不用。</b> 它唯一的消费者是程序启动（<c>PtcRunRequest.Cwd</c>），
-    /// 而那一段还没移植；这里把它读出来、走完上游那一步（包括"有代理但没有服务"的响亮失败），
-    /// 是为了让下一片接调度时不必再回头改这一段的形状。
+    /// <b>六步之后是桥，两段之间没有别的落点。</b> 上游 <c>run()</c> 从第 383 行开始、到第 750 行
+    /// 结束，中途只被 <c>calls.run</c> 那一层包过（见 <see cref="PtcCalls"/>）。本片把桥接上之后，
+    /// 这一段的形状就与上游一致：前六步决定"这次怎么跑"，桥决定"程序里那些调用怎么走"。
     /// </para>
     /// </remarks>
     private async Task<object?> RunCodeExecuteAsync(object? arguments, ToolRunContext run)
@@ -1726,6 +1730,7 @@ public sealed class ToolRuntime
         EscalationRules.ValidateArguments(sandboxPermissions, justification);
 
         // ④ 预算两条：先"这个运行时没有预算选项"，再"你给的预算不合法"——两件事两句话。
+        var timeout = default(Optional<double?>);
         if (args.ContainsKey("timeoutMs"))
         {
             if (runtime.Timeout is null)
@@ -1737,6 +1742,8 @@ public sealed class ToolRuntime
             {
                 throw new InvalidOperationException("invalid timeoutMs: expected a positive finite number");
             }
+
+            timeout = Optional<double?>.Of(TimeoutOf(args["timeoutMs"]));
         }
 
         // ⑤ 常驻策略：运行时没声明沙箱模式就没有"这一次的常驻策略"，也就没有可升级的地板。
@@ -1781,10 +1788,26 @@ public sealed class ToolRuntime
         // ⑧ 取消检查：上游在派发之前只查这一处。
         CallSignal(execution).ThrowIfAborted();
 
-        _ = policy;
-        _ = cwd;
-        throw new NotSupportedException(
-            "dsh-tools: run_code 的派发桥尚未移植（B3.9h 余下）；运行前校验、常驻策略、升级审批与工作目录已就位");
+        // ⑨ 派发桥：程序跑起来、子派发按调度规则走、结论映射成规范输出。
+        var code = args.TryGetValue("code", out var rawCode) ? rawCode as string : null;
+        if (code is null)
+        {
+            throw new InvalidOperationException("run_code requires a code string");
+        }
+
+        var output = await new PtcRunBridge(
+            this,
+            _ctx,
+            run,
+            runtime,
+            policy,
+            standingPolicy,
+            cwd,
+            code,
+            timeout).RunAsync(CallSignal(execution)).ConfigureAwait(false);
+
+        // 交出去的是输出契约要求的那棵树，不是记录本身（`C325`）。
+        return output.ToJson();
     }
 
     /// <summary>这次调用自己的信号；没有就发一条永不中止的。</summary>
@@ -1846,6 +1869,23 @@ public sealed class ToolRuntime
         long integer => integer > 0,
         int integer => integer > 0,
         _ => false,
+    };
+
+    /// <summary>取一个已校验过的预算值（毫秒）。</summary>
+    /// <param name="value">参数里那一格。</param>
+    /// <returns>双精度毫秒数。</returns>
+    /// <exception cref="InvalidOperationException">不是数字。</exception>
+    /// <remarks>
+    /// <b>它只可能收 <see cref="IsPositiveFinite"/> 放行过的值。</b> 走到这里的非数字只可能来自
+    /// 一处漏改（把校验与取值分成两处读），所以这里响亮失败而不是落回 0——0 毫秒会让一次程序
+    /// 立刻被判超时，而症状是"这个工具今天就是不工作"。
+    /// </remarks>
+    private static double TimeoutOf(object? value) => value switch
+    {
+        double real => real,
+        long integer => integer,
+        int integer => integer,
+        _ => throw new InvalidOperationException("invalid timeoutMs: expected a positive finite number"),
     };
 
     /// <summary>把一份定义投影成模型能看的声明。</summary>

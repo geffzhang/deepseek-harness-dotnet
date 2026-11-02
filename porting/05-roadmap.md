@@ -22099,3 +22099,206 @@ return undefined` 挡掉了整支。
 `dotnet build Dsh.slnx` 0 警告 0 错误；`Dsh.Tools.Tests` **284 / 0**、`Dsh.Sandbox.Policy.Tests`
 **20 / 0**（词表搬家没动它）、`Dsh.Sandbox.Escalation.Tests` **18 / 0**、`Dsh.Architecture.Tests`
 **34 / 0**（新的向下边合法）。判据账：h 这一片吃 **8 / 82**。
+
+## §216 B3.9h 第三片：派发桥本体与调度（判据 16 条、六个差异号、`C325` 是一条真缺陷）
+
+§215 把 `run()` 的前六步接上了审批通道，但程序里的 `tools.xxx()` 还没有落点。这一片是上游
+`ptc.ts` 409–750 行的整段落点：排队、有序提交、独占屏障、背压、abandon、run 专属取消，外加让这些
+能成立的换向层，以及一处**一直没被触发过的真缺陷**（`C325`）。
+
+### 一、调度形状照抄，三处 JS→C# 的落点换成**相反**的写法
+
+上游的形状是：两条队列（`pendingQueue` 派发队 / `commitQueue` 提交队）、一个在飞池、一条有序驱动
+道。驱动道一轮做三件事之一：**提交队头**（若已落定）→ **派发队头**（若槽位够）→ 否则睡到被叫醒。
+三者皆空即静默（上游注释：`One run reaching the empty-queues/empty-pool state is quiescence`）。
+形状照抄，但三处细节必须写成**相反的**顺序——照字面抄会挂死：
+
+| 上游 | 本仓 | 照字面抄会怎样 |
+|---|---|---|
+| `flight.finally(…)` 再 `inFlight.add(…)` | **先入池、再观察**（`TrackFlight`） | `await` 对**已完成**的 `Task` 是同步的 ⇒ 出池跑在入池之前 ⇒ 池里永久一条幽灵 ⇒ 驱动道再也看不到空池，`drainDispatches` 挂死 |
+| `wake` 在状态检查之后取 | **先造唤醒、再看状态**（`signal` → `_wake` → 判断） | 检查完之后、挂上之前落定的那一条会把唤醒丢掉 ⇒ 驱动道永久睡下去（`C320` 同形） |
+| `Promise.all(logWork)` | `Task.WhenAny(_logWork)` | 背压等的是"降到上限**以下**"，不是"全写完"：`while (_logWork.Count > _maxParallel) await Task.WhenAny(_logWork)` |
+
+还有一处不是语言差异、而是**载体差异**：`PendingDispatch` 在本仓是 `class` 而不是 `record`。它按
+**身份**进两条队列、按身份被唤醒与移除；值相等会让"两条同参数的派发"在队列里被认成同一条
+（§179 记过同族的坑）。
+
+另外两条形状钉子：
+
+- **开工这一刻重分类**（`head.Classify()` 在出队时调，不在入队时）。上游注释写明理由：排队期间
+  注册表可能改了，改了之后按新的算——这是"失败即独占"那条的延伸。
+- **屏障覆盖 `post-execute`**：`_exclusiveActive = false` 写在 `CommitAsync()` **之后**，不是派发
+  返回之后。独占调用要拦到整条有序管线跑完，否则后面的 `start` 会在它的 `post-execute` 里插进来。
+
+### 二、四种"运行结束"，文案必须分得开
+
+上游在四个点上判 `runOver()`，文案各不相同。合并成一句会让"这次工具有没有副作用"变得不可判：
+
+| 时机 | 文案 | 副作用 | 谁写 |
+|---|---|---|---|
+| 排队之前 | `run_code run is over ({reason}); {name} not dispatched` | 没有 | `DispatchAsync` 开头 |
+| 排队中被丢弃 | `run_code run is over ({reason}); {name} tool call abandoned` | 没有 | 驱动道（`head.Abandon()`） |
+| 拿到结论后才发现 | `run_code run is over ({reason}); {name} result discarded` | **有**（工具真的跑了） | `DispatchAsync` 返回前 |
+| 运行整体失败 | `code run failed ({kind}); {message}` ＋ `Captured output:` ＋ 沙箱那行 | — | `FailureText` |
+
+`run()` 的 `finally` 里那两句的顺序同样是契约：先 `_runController.Abort()`（在飞的那条要停），
+再 `DrainAsync()`（事件要在返回之前写完）。少了前者，在飞的那条永远不结束；少了后者，事件会在
+`run_code` 返回**之后**才落盘。上游 1563 那条判据把这件事判成"返回时事件已经在册"，本片照抄。
+
+### 三、六个差异号（五个新的，外加一条上一片欠的）
+
+| 号 | 差在哪 | 为什么这么定 |
+|---|---|---|
+| `C322` | `object?` 与 `JsonNode?` 之间多一层换向（`Dsh.Ai/JsonNodes`） | 上游只有一个 `unknown` ＋ 满处手写的 `isJson…` 检查；C# 是两套世界（`JsonNode` 树 / `object?` 图）。换向必须只有一处，否则每处各写一遍、各漏一种 |
+| `C323` | 会话从 `IAgentSessionSeam` 来，不从 `exec.agent.session` 读 | 代理是**作用域键**（`C309`），"键 → 会话"只有装配层知道（§195） |
+| `C324` | 无人观察的 flight 异常记进注册表日志，不冒到进程级 | 上游让未捕获的 Promise 拒绝走进程级；.NET 那条路要等 GC 才显形，"几周后才发现某个子派发一路抛"没有诊断价值 |
+| `C325` | **`RunCodeOutput` 加 `ToJson()`**——记录本身过不了输出契约 | 注册表先 `TrySnapshot` 再按 `OutputSchema()` 校验，而 `sealed record` 过不了第一关 ⇒ 每一次成功都报 `value is not lossless JSON` |
+| `C326` | 内容块进日志要摊成 JSON 树（`ContentJson`/`BlockJson`/`ImageJson`/`ErrorJson`） | `UnknownSessionEvent.Data` 那条无类型出口只收 JSON 树；`ContentBlock` 是封闭联合（记录） |
+| `C327` | 派发参数不深冻结：工具**能**改自己那份 | 没有 `Object.freeze`（`C011`／`C075`）。日志那份不受影响靠"两次快照"，但"工具入参可写性"与上游不同 |
+
+⚠️ **`C325` 是本片修掉的真缺陷，不是新写的代码。** §211 定义了 `RunCodeOutput`（三格记录），
+§215 把它接在返回值上，但那两片的判据**一条都没走到"成功输出"那一步**——§211 判的是定义面与
+schema 投影，§215 判的是三个拒绝面与接缝。所以 `run_code` 从移植以来**没有一次成功过**，而 284
+条全绿。这一片十一条判据同时红、报 `value is not lossless JSON`，才把它顶出来。处置：记录保持三格
+（`Logs`/`Result`/`Sandbox`），新增 `internal ToJson()` 交出那棵树；`Render` 也改成收那棵树
+（`JsonNodes.To` 还原成 `JsonNode` 再 `RenderValue`）。
+
+### 四、判据 16 条（`Dsh.Tools.Tests` 284 → 298）
+
+上游 `the run_code dispatch bridge` 那一组（`ptc.spec.ts` 937–2062）今天量过：**45 条声明 / 48 例**
+（1 条 `it.each` 4 行——与 §212 记账里的 `bridge 45／48` 是同一个数）。本片吃其中 **16 条声明**
+（1361 与 1837 合成一条判据 ⇒ **15 个方法**）＋ **自有 1 条** ＝ 16 个方法、16 次执行：
+
+| # | 判据 | 来源 | 钉的是 |
+|---|---|---|---|
+| 1 | `BridgesTheCallsAndLogsOneEventPerDispatch` | 985 **1:1** | 两次调用都跑通、只交回规范输出、每次派发**一条**事件（不是两条） |
+| 2 | `ExposesAnOpaqueParentTokenToNestedDispatches` | 1016 **改一格** | 外层执行对象与嵌套派发的 `Parent` 是两个引用，且后者读不出外层身份 |
+| 3 | `ForwardsANestedTerminalConclusionOntoTheRunResult` | 1043 **1:1** | 两半：透传 ＋ `post-execute` 把成功改成失败时**不能**结束回合 |
+| 4 | `SerializesConcurrentDispatchesInSubmissionOrder` | 1083 **1:1** | 三条互斥派发的执行区间互不相交，且 `active` 峰值是 1、顺序是提交序 |
+| 5 | `RejectsTheProgramSideCallWithTheToolErrorText` | 1121 **1:1** | 程序侧拿到的拒绝文案就是工具的错误文本 |
+| 6 | `ContainsAThrowingDispatchLogListener` | 1178 **1:1** | 坏监听器被收住，落盘的仍是原内容 |
+| 7 | `DefersSubCallAdditionalContextsOntoTheOuterResult` | 1376 **1:1** | 子调用上下文按提交序延迟到外层结果 |
+| 8 | `DefersImageBearingFinalContentOntoTheOuterResult` | 1412 **1:1** | 带图像的最终内容走 `ptc-mode` 上下文，不塞进工具结果 |
+| 9 | `ConvertsAFailedRunIntoTheStructuredFailureText` | 1508 **1:1** | 三段整句（分类＋消息 / `Captured output:` / 沙箱那行） |
+| 10 | `CodeRunFailedErrorIsAHarnessErrorWithItsCode` | 1523 **1:1** | 错误类自己的码与名字（`CODE_RUN_FAILED`／`CodeRunFailedError`） |
+| 11 | `AbortsTheInFlightDispatchAndAbandonsTheQueuedOne` | 1529 **1:1** | 只有第一条开工；它**看见**取消（子派发拿到的是 run 专属信号）；外层拿取消分类 |
+| 12 | `ReachesQuiescenceWhenTheRuntimeRejectsAfterStartingADispatch` | 1563 **1:1** | `finally` 的两句顺序：先 abort（在飞的看见取消）、再 drain（返回时事件已写完） |
+| 13 | `RunsWithoutAnOwningAgentAndSkipsEventLogging` | 1598 **1:1** | 无主体照样跑，事件一条不落 |
+| 14 | `ExposesAProtoNamedToolAsAnOrdinaryBinding` | 1861 **1:1** | `__proto__` 是普通自有成员，程序调得到 |
+| 15 | `OmitsRunCodeFromTheProgramBindings` | **自有**（上游只有 `continue` 一句，无判据） | 程序里没有 `run_code` 自己——否则能再开一个不受本次预算与策略约束的程序 |
+| 16 | `DispatchesAndLogsIndependentArgumentSnapshots` | 1361 ＋ 1837 **合成** | 工具改自己那份不影响日志那份；少判任一半都有假绿路径 |
+
+**两处改格的缘由**（都写进了方法注释）：
+
+- **#2**：上游的手段是"挂 `tools/execute` 包装器换信号 ＋ `Object.freeze(exec.parent)`"，判的是
+  "冻住之后包装器还能把信号换回来"。本仓的 `ToolExecution.Token` 本来就是 `new object()`，那条路
+  没有落点（`C310` 记过本仓没有 `Object.freeze`），所以判它**想守住的那件事**：两个引用不同、
+  内层读不出外层身份。
+- **#16**：上游两条判据（1361 判两次快照、1837 判工具改不动），本仓合成一条：工具**改得动**自己
+  那份（`C327`），日志那份必须原样。合起来才封住"一次 `From` 复用"这条假绿路径。
+
+### 五、变异 16 条：15 红、1 条语义等价，外加两个脚本缺陷
+
+这一节花的时间比写桥还多，因为**变异脚本自己出了两次假绿**。三轮的过程照实记：
+
+| 轮 | 口径 | 结果 | 为什么不算 |
+|---|---|---|---|
+| 第 1 轮 | 只跑 `-class PtcRunBridgeTests` | M1–M10 有结论，M3／M5／M6 报 **GREEN** | 那三条打的是 `RunCodeBridgeTests` 里的判据，**根本没被执行**（`-class` 限定范围 ⇒ 假绿） |
+| 第 2 轮 | 跑**整个工程**（300 条） | M1 挂到 180 秒上限；M4 变红之后整份跑再也出不来 | "整工程"在这个仓不成立：一条桥判据红之后，后续测试卡住不出汇总行 |
+| 第 3 轮 | 两个类各跑一次、逐类断言 `Total > 0` | **15 红 / 1 绿 / 0 挂住** | 采用 |
+
+三轮里修掉的四个东西（都写进脚本头注，免得下次再犯）：
+
+1. **范围必须覆盖每一条目标判据**：`SUITE` 两个类各跑一次，逐类 `Total > 0`（§212 的教训：`-class` 传错名字时 xunit 一条都不选，而"没有失败"会被读成 GREEN）。
+2. **超时要能杀进程树**：`shell=True` ＋ `capture_output=True` 的超时在 Windows 上只杀 `cmd`，孙进程 `Dsh.Tools.Tests.exe` 仍握着管道 ⇒ `communicate()` 永远等不到 EOF。**这一轮真的挂死 19 分钟**（§213 记过同一条，这次是脚本自己犯）。改成输出进临时文件 ＋ 超时 `taskkill /F /T`。
+3. **日志要落文件**：`... | tail -50` 起后台的话，挂住那一轮之后的进度全丢（第 1 轮只捞回 M1–M10）。
+4. **起始必须原始**：被强杀会把变异留在盘上，而之后所有结论都是对着**变异体**算的。这一片真撞上：M6 与 M13 同时残留，下一轮 M6 直接报"片段命中 0 次"。现在有 `--restore` 与 pristine 副本，非原始状态直接拒跑。
+
+#### 判据里那条无界的等待（真缺陷，已修）
+
+第 1 轮挂在 M11 上，挂住的是
+`ReachesQuiescenceWhenTheRuntimeRejectsAfterStartingADispatch` 里那句 `await started.Task`：
+
+> M11 把 `Parent: _outer.Execution.Token` 改成 `null`，嵌套派发就被 `Collapses(...)`
+> （`!nested && ptc && name != run_code`）判成"模型直呼"，直接走折叠拒绝
+> （`only run_code is callable directly`）——派发**一次都不会开工**。而那条判据在等"开工"
+> 这个事件，一条永不发生的事件。
+
+这是"**变异打穿夹具**"的第三种形态：变异改的不是判据的断言，而是判据的**前置**。判据名字里
+那件事压根不发生，于是它既不能变红也不能收敛。处置：`Task.WhenAny(started.Task, Task.Delay(5_000))`，
+等不到就是红（§213 的纪律：**给有界等待让它变红**）。
+
+#### 16 条的结论
+
+| # | 变异 | 结果 |
+|---|---|---|
+| M1 | 分类器恒判并行（互斥调用因此会重叠） | RED(2) |
+| M2 | 程序永远拿到 `null`（成功值不换向） | RED(3) |
+| M3 | 把"模式变了"判反（升级后照旧复用旧环境） | RED(1) |
+| M4 | 失败文本丢掉 `Captured output` 那一段 | RED(1) |
+| M5 | 不把工作目录交给运行时 | RED(1) |
+| M6 | 把**常驻**策略交给运行时（升级被吞掉） | RED(1) |
+| M7 | 不写 `tool/ptc-dispatch` 记录 | RED(4) |
+| M8 | 不透传嵌套的终局结论 | RED(1) |
+| M9 | 把图像内容延迟的条件写反 | RED(1) |
+| M10 | 不把子调用的附加上下文转运到外层 | RED(1) |
+| M11 | 嵌套派发不带父令牌 | RED(13) |
+| M12 | 收敛不驱驱动道 | RED(1) |
+| M13 | 结算时不中止 run 自己的信号 | RED(1) |
+| M14 | 派发日志瀑布收到的是空内容 | RED(2) |
+| M15 | 不把 `run_code` 自己从程序可见集里排掉 | RED(1) |
+| M16 | 派发与日志共用一份参数快照 | **GREEN（语义等价）** |
+
+去重后的落点 **12 条判据名**。两个极端都在这一张表里：
+
+- **一个因打红 13 条**（M11）：`Parent` 是"折叠判别"的一部分，改掉它等于让所有嵌套派发改走模型直连那条路。落点多，但**只有一个因**——按 §207 的口径记 1 个。
+- **一条变异没有任何因**（M16）：`var logged = dispatched;` 之后 `logged` 只用于写日志、`dispatched` 只用于进 `ToolExecutionInput.Arguments`，而注册表在 prepare 阶段又做了一次
+  `JsonValues.TrySnapshot(input.Arguments, out detached)` ⇒ **工具拿到的是第三份**。
+  换句话说桥里的两次 `Norm(rawArgs)` 对"工具改参数"这件事本来就多余；那条判据真正的防区是
+  **未来某一版把 prepare 的快照去掉**时日志不会被工具改脏。它是一颗"形状钉子"，不是"有自己那个因"的判据——照 §207 的处置：留着、写明、**不计覆盖**。
+
+所以 16 条变异里**有牙齿的 15 条、唯一因 15 个**（M11 那 13 条红只算 1 个因，M3／M5／M6 三个因共用一个落点仍算 3 个）。
+
+### 六、缺口表（桥组剩 28 条 ＋ 三处自己挖出来的）
+
+上游那一组还剩 **28 条**（45 − 本片 16 − §215 的 1620）：按行号列全，不写"其余若干"。
+
+| # | 上游行 | 缺什么 | 为什么今天判不了 | 归哪一片 |
+|---|---|---|---|---|
+| 1 | — | **`PtcCalls` 没有生产调用方** | §195 落了 `PtcCalls`（8 条判据全绿），§212 的计划写着"桥里 `new PtcCalls(ctx)` 直接用"；今天全仓 grep `new PtcCalls` **只命中它自己的测试**。后果：`sandbox/mode` 切换不会中止正在跑的程序，也不会让下一个调用等它清理完 | `PtcCalls` 接线片（下一片） |
+| 2 | 938 | 同一次运行里两条派发各自持有一份不可变 schema 快照 | 需要"排队期间改注册表"的夹具 | 与 #1 同片（都会动派发入口） |
+| 3 | 1141 | 背压的**正面**：日志写不动时程序照样拿得到值 | `RecordAsync` 走会话 append，没有可卡住的后端接缝 | 日志接缝片 |
+| 4 | 1193 / 1224 / 1280 / 1315 | `tools/pre-execute` 四件：监听器抛错仍结算、deny 回到程序、未捕获 deny 让程序失败、取消映射成标准拒绝 | 本仓 staged 已有 pre-execute（§209），但"拒绝/取消如何变回程序侧的绑定拒绝"没接 | B3.9i |
+| 5 | 1343 / 1754 | 非无损 JSON 的四种形状（`undefined`、getter 抛、Proxy、`BigInt`） | CLR 上构造不出（`C322`）——`JsonNode` 本身保证了这个前提，判据无从落笔 | 记"形状钉子"，不排片 |
+| 6 | 1786 | 比结构化克隆调用栈更深的参数树 | 可判（5,000 层数组），只是本片没做 | 参数边界片 |
+| 7 | 1446 / 1479 | 1412 的两个反面：嵌套 `post-execute` 移除图像后**不该**延迟；运行失败后上下文**仍要**保留 | 本片 1412 只判了正例 | 下一片 |
+| 8 | 1884 / 1907 | 渲染面：非字符串根走 pretty JSON、深嵌套不递归也不二次方缩进 | §215 的 `Render` 只判到"逐条 `RenderValue`" | 渲染片 |
+| 9 | 1648 / 1661 / 1668（4 例）/ 1687 / 1703 / 1721 | 呈现面六条：execute-card 标题、纯空白描述、无 presenter 的四例耐久内容、spill 预览、canonical 失败内容、完整子结果逐字 | 需要呈现层（`PresentAs`／result presenter） | 呈现片 |
+| 10 | 1928 / 1952 / 2037 | 取消三条：**运行前**就中止要短路到运行时之前、迟到的绑定拒绝仍报取消、折叠调用走 `ABORTED_BEFORE_DISPATCH` | 本片判的是"运行中取消"；这三条判的是不同入口 | 取消面片 |
+| 11 | 1972 / 1991 / 1999 / 2007 / 2016 | 事件与模式五条：dispatch 事件不派生模型消息、`maxParallelSubCalls` 非正数拒绝、默认值、默认 native、native 下 `UNKNOWN_TOOL` | 都是 `create` 一族的构造面 | 模式片 |
+| 12 | 1610 | 缺运行时是**结构化 isError**，不是崩溃 | §211 判过 schema 投影那一半，执行面这条没判 | 一条即可 |
+
+外加三处本片自己挖出的洞（都登了号）：
+
+| 洞 | 说明 |
+|---|---|
+| `C324` 的日志面 | `WatchAsync` 的 catch 分支没有判据：`MountedAsync` 里没有可记录的日志接缝。这条分支的**后果**（收敛）有判据，**报告**没有 |
+| `C322` 的 NaN／−0 | `NumberOrThrow` 挡掉的三个值（NaN、±Infinity、−0）没有直接判据，只有间接覆盖 |
+| `C327` 的工具入参可写性 | 与上游不同（工具改自己那份会成功），但这一格没有模型可见后果，判据只钉"日志那份不变" |
+
+### 七、这一片的实测
+
+`dotnet build Dsh.slnx` **0 警告 0 错误（1 分 53 秒）**；`Dsh.Tools.Tests` **284 → 300 / 0**
+（**+16**，全部落在新文件 `PtcRunBridgeTests.cs`），`PtcRunBridgeTests` 单跑 **16 / 0**、
+`RunCodeBridgeTests` **8 / 0**；`Dsh.Architecture.Tests` **34 / 0**（`Dsh.Tools → Dsh.Ai` 是既有向下
+的边，新增的 `JsonNodes` 没有添新边）。合计 `5,563 ＋ 16 =` **5,579**（＋5 跳过 = **5,584**）。
+
+这一片做的是**整份重跑**（第 84 次，`11-test-baseline.md`）：45 个测试工程逐工程直接跑 exe、硬上限
+120 秒，**只有 `Dsh.Tools.Tests` 这一格变了**，其余 44 格逐位等于第 81 次的值。**4 格撞上限**
+（`Boot.Host` / `Llm` / `Loader` / `Scope`）全部走 `degrade_retry.py` 逐类重试补回，且逐位等于基线
+（31 / 96 / 78 / 22）——`Loader.IsolationTests` 与 `Scope.ScopeGraphTests` 都是第 2 次才拿到数。
+`grep -c '<Project' Dsh.slnx` = **91** = `src` 42 ＋ `test` 49 ✓（本片没开新工程）。
+
+判据账：桥组 **45** 条里本片吃 **16** 条（§215 另吃 1620 一条 ⇒ 桥组剩 **28**）。h 那本账的另外两块
+（`scheduler 10／10`、`controls 余下 12／23`）本片没动，所以**不在这里重算 h 的总数**——等接线片把
+`PtcCalls` 那条断了的路补上再一起对。

@@ -92,6 +92,8 @@ StyleCopReport.xml
 *.tmp_proj
 *_wpftmp.csproj
 *.log
+# 变异脚本的临时件：pristine 副本与上一轮的输出（每一轮都会重写）
+.mut_ptc_run_bridge.*
 *.tlog
 *.vspscc
 *.vssscc

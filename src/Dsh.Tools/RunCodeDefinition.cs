@@ -14,16 +14,65 @@ using Dsh.Session;
 /// <param name="Result">程序返回的值；没有返回值时省略（<c>C004</c> 的「在场」语义）。</param>
 /// <param name="Sandbox">观察到的文件沙箱结论；provider 不报时省略。</param>
 /// <remarks>
+/// <para>
 /// <b>三格都是"可以不在"，而 <paramref name="Logs"/> 是"一定在"。</b> 上游类型写的是
 /// <c>{ logs: string[]; result?: JsonValue; sandbox?: PtcRunSandbox }</c>——用 TS 的可选属性区分
 /// "程序返回了 <c>null</c>"与"程序没有返回"，本仓用可空引用表达同一件事：<see langword="null"/>
 /// 就是"没这一格"。把 <paramref name="Result"/> 写成 <c>JsonNode</c> 的 <c>null</c> 实例会让
 /// 那两件事挤在同一个值上，而输出渲染正是按它分岔的。
+/// </para>
+/// <para>
+/// <b>它<b>不是</b>工具返回给注册表的那个值。</b> 这一格是 §216 修正的一处真缺陷（`C325`）：
+/// 注册表要求工具的规范值是**无损 JSON 树**（<c>CreateSuccessResult</c> 先
+/// <c>JsonValues.TrySnapshot</c> 再按 <see cref="RunCode.OutputSchema"/> 校验），而一条 C# 记录过不了
+/// 那两关——症状是每次都报 <c>value is not lossless JSON</c>。上游没有这个问题，因为它的
+/// <c>RunCodeOutput</c> 是一个 interface、值就是普通对象。
+/// 于是本仓把它拆成两件事：这个记录是**桥内部的三格**，<see cref="ToJson"/> 交出符合契约的那棵树。
+/// </para>
 /// </remarks>
 public sealed record RunCodeOutput(
     IReadOnlyList<string> Logs,
     JsonNode? Result = null,
-    PtcRunSandbox? Sandbox = null);
+    PtcRunSandbox? Sandbox = null)
+{
+    /// <summary>投影成输出契约要求的那个对象。</summary>
+    /// <returns>键序为 <c>logs</c> / <c>result</c> / <c>sandbox</c> 的字典。</returns>
+    /// <remarks>
+    /// <b>缺席的键不写，不写 <see langword="null"/>。</b> 输出 schema 的
+    /// <c>additionalProperties: false</c> 只挡多出来的键，而"值是 null"与"没有这一格"在
+    /// <c>result</c> 上是两件事（前者是程序 <c>return null</c>）。
+    /// </remarks>
+    internal IReadOnlyDictionary<string, object?> ToJson()
+    {
+        var output = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["logs"] = Logs.Select(static line => (object?)line).ToList(),
+        };
+
+        if (Result is { } result)
+        {
+            output["result"] = JsonNodes.From(result);
+        }
+
+        if (Sandbox is { } sandbox)
+        {
+            var projection = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["mode"] = SandboxModes.ToWire(sandbox.Mode),
+                ["denied"] = sandbox.Denied,
+            };
+
+            if (sandbox.Enforcement is { } enforcement)
+            {
+                projection["enforcement"] = enforcement == SandboxEnforcement.Partial ? "partial" : "full";
+            }
+
+            output["sandbox"] = projection;
+        }
+
+        return output;
+    }
+}
 
 /// <summary>
 /// <c>run_code</c> 的**定义面**：三段语言 flavor、控制参数、升级提示、flavor 解析、
@@ -644,19 +693,21 @@ public static class RunCode
         object? value,
         Func<PtcRuntime?> peek)
     {
-        if (value is not RunCodeOutput output)
+        // 收进来的是**输出契约要求的那棵树**，不是 <see cref="RunCodeOutput"/>（`C325`）：
+        // 注册表在渲染之前已经做过一次无损快照，记录过不了那一关。
+        if (value is not IReadOnlyDictionary<string, object?> output)
         {
-            throw new InvalidOperationException("run_code output must be a RunCodeOutput");
+            throw new InvalidOperationException("run_code output must be the canonical object");
         }
 
         var parts = new List<string>(3);
-        var logs = string.Join("\n", output.Logs);
+        var logs = string.Join("\n", output["logs"] as IEnumerable<object?> ?? []);
         if (logs.Length > 0)
         {
             parts.Add(logs);
         }
 
-        if (output.Result is { } result)
+        if (output.TryGetValue("result", out var rawResult) && JsonNodes.To(rawResult) is { } result)
         {
             var rendered = RenderValue(result);
             if (rendered.Length > 0)
@@ -665,15 +716,19 @@ public static class RunCode
             }
         }
 
-        if (output.Sandbox is { Enforcement: SandboxEnforcement.Partial })
+        var sandbox = output.TryGetValue("sandbox", out var rawSandbox)
+            ? rawSandbox as IReadOnlyDictionary<string, object?>
+            : null;
+
+        if (sandbox is not null && sandbox["enforcement"] as string == "partial")
         {
             parts.Add("File sandbox enforcement is partial on this host.");
         }
 
-        if (output.Sandbox is { Denied: true } denied)
+        if (sandbox is not null && sandbox["denied"] is true)
         {
             parts.Add(
-                $"The {SandboxModes.ToWire(denied.Mode)} file sandbox denied an operation."
+                $"The {sandbox["mode"]} file sandbox denied an operation."
                 + EscalationGuidance(peek()));
         }
 

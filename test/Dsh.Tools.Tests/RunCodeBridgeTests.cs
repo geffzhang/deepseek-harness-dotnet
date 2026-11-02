@@ -52,12 +52,11 @@ public sealed class RunCodeBridgeTests
         Assert.Null(setup.PtcRuntime.LastRequest);
     }
 
-    /// <summary>上游 2243：无代理的程序解析**部署策略**——接缝拿到的代理是 null。</summary>
+    /// <summary>上游 2243：无代理的程序解析**部署策略**，并把那一份交给运行时。</summary>
     /// <remarks>
     /// 上游那一格断言的是"程序拿到的 <c>sandboxPolicy</c> 等于 <c>ctx.sandboxPolicy.resolve()</c>"。
-    /// 程序还没启动，所以本仓把断言前移一格：**接缝收到的是 <c>null</c>**（这也正是上游
-    /// <c>exec.agent === undefined</c> 那一支），并用一个"有代理就返回另一种模式"的假策略做正对照
-    /// ——否则"永远传 null"和"正确传 null"分不开。
+    /// §216 接上派发桥之后，这条判据落到**同一个观察面**上了：读 <c>lastRequest.SandboxPolicy</c>。
+    /// 接缝收到 <c>null</c> 仍然是正对照（用"有代理就返回另一种模式"的假策略分岔）。
     /// </remarks>
     [Fact]
     public async Task ResolvesThePolicyForAnAgentlessProgram()
@@ -68,10 +67,15 @@ public sealed class RunCodeBridgeTests
 
         var result = await RunAsync(setup, Args(("code", "return 1"), ("description", "Agentless")));
 
-        // 策略被读了、读到的是"无代理"那一支；随后终止在派发边界（本仓还没有桥）。
+        // 策略被读了、读到的是"无代理"那一支。
         Assert.Single(policy.Agents);
         Assert.Null(policy.Agents[0]);
-        Assert.Contains("派发桥尚未移植", TextOf(result), StringComparison.Ordinal);
+
+        // 读到的那一份**真的交给了运行时**（这就是上游那条判据的观察面）。
+        var sent = Assert.IsType<SandboxExecutionPolicy>(setup.PtcRuntime.LastRequest!.SandboxPolicy);
+        Assert.Equal(SandboxMode.ReadOnly, sent.Mode);
+        Assert.Equal("/work", sent.WorkspaceRoot);
+        Assert.False(result.Value is ToolExecutionResult.Failure, TextOf(result));
     }
 
     /// <summary>上游 1619：有代理而没有目录主人时，派发之前就失败（整句文案）。</summary>
@@ -158,20 +162,19 @@ public sealed class RunCodeBridgeTests
     }
 
     /// <summary>
-    /// 批准之后**换的是模式、不是整份策略**：审批通道收到这次调用的身份，策略保留根与会话。
+    /// 批准之后**换的是模式、不是整份策略**：审批通道收到这次调用的身份，根与会话照带。
     /// </summary>
     /// <remarks>
     /// <para>
-    /// 上游那句是 <c>policy = { ...standingPolicy, mode: approvedMode }</c>。⚠️ **"根与会话没被
-    /// 覆盖"这一格今天判不了**：换过模式的那份策略要等派发把它交给 <c>PtcRunRequest</c> 才有
-    /// 观察面，而派发还没移植（§215 的缺口表里记着它）。所以这条判据只钉**能被看见的两件**：
-    /// 审批通道收到的身份、目录接缝收到的代理；另外用"策略接缝收到的是这个代理（不是 null）"
-    /// 把"无代理那一支"排除掉。
+    /// 上游那句是 <c>policy = { ...standingPolicy, mode: approvedMode }</c>。§215 落这一条时
+    /// **判不了"根还在"**（换过模式的那份策略没有消费者），只能记账；§216 接上桥之后
+    /// 那份策略到了 <c>runCode.lastRequest.SandboxPolicy</c> 上，钉子在这里拔掉：
+    /// <c>with { Mode = approvedMode }</c> 改成 <c>new SandboxExecutionPolicy(approvedMode, "/wrong")</c>
+    /// 现在会红。
     /// </para>
     /// <para>
-    /// 留下这根钉子是有代价的：`with { Mode = approvedMode }` 改成
-    /// `new SandboxExecutionPolicy(approvedMode, "/wrong")` 今天**不会红**。所以它在这里显式记账，
-    /// 而不是假装判过。
+    /// 同一处还钉住 §215 缺口表里的另外两格：工作目录的**值**（<c>lastRequest.Cwd</c>）与
+    /// "升级之后不复用旧环境的内存状态"（<c>stateOwner</c> 缺席）。
     /// </para>
     /// </remarks>
     [Fact]
@@ -212,8 +215,16 @@ public sealed class RunCodeBridgeTests
         Assert.Same(key, directories.Agent);
         Assert.Same(ask.Signal, directories.Signal);
 
-        // 前六步全过 ⇒ 停在派发边界（本仓还没有桥）。
-        Assert.Contains("派发桥尚未移植", TextOf(result), StringComparison.Ordinal);
+        // 换的是模式，根还在；目录的**值**到了运行时手里。
+        var request = setup.PtcRuntime.LastRequest!;
+        var sent = Assert.IsType<SandboxExecutionPolicy>(request.SandboxPolicy);
+        Assert.Equal(SandboxMode.DangerFullAccess, sent.Mode);
+        Assert.Equal("/work/standing", sent.WorkspaceRoot);
+        Assert.Equal("/work/standing", request.Cwd);
+
+        // 升级让模式变了 ⇒ 不复用旧环境的内存状态（上游 `stateOwner` 缺席那一支）。
+        Assert.Null(request.StateOwner);
+        Assert.False(result.Value is ToolExecutionResult.Failure, TextOf(result));
     }
 
     /// <summary>没装审批通道时失败关闭，且**不去问**目录（上游五步的第三步）。</summary>
