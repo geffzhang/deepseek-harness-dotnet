@@ -127,6 +127,23 @@ internal static class RunCodeHarness
         await task.ConfigureAwait(false);
     }
 
+    /// <summary>有界等待，带结果（<c>await</c> 一个可能永不落定的任务时用它）。</summary>
+    /// <param name="task">在等的那个事件。</param>
+    /// <param name="what">等的是什么（写进失败消息）。</param>
+    /// <typeparam name="T">结果类型。</typeparam>
+    /// <returns>那个事件的结果。</returns>
+    /// <remarks>
+    /// <b>为什么需要泛型这一支。</b> 一条 <c>run_code</c> 在驱动道里抛异常时，程序的等待
+    /// **永远不会落定**（`Outcome` 只在派发落定或放弃时被写），于是裸 <c>await</c> 的症状是
+    /// 整份判据挂住、没有汇总行。有界等待把那个形态换成一条 <c>[FAIL]</c>——
+    /// 这是变异能"红"而不是"挂住"的前提。
+    /// </remarks>
+    internal static async Task<T> Within<T>(Task<T> task, string what)
+    {
+        await Within((Task)task, what).ConfigureAwait(false);
+        return await task.ConfigureAwait(false);
+    }
+
     /// <summary>跑一次 `run_code`。</summary>
     /// <param name="setup">这次装配。</param>
     /// <param name="code">程序正文。</param>

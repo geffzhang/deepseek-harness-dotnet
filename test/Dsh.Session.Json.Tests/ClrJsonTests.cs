@@ -102,16 +102,82 @@ public sealed class ClrJsonTests
         Assert.Throws<SessionFormatException>(() => Render(map));
     }
 
+    /// <summary>同一棵子树出现在两个位置不是环（环判据只对**当前路径**生效）。</summary>
+    /// <remarks>
+    /// <b>这条与 <see cref="CyclesAreRefusedRatherThanOverflowingTheStack"/> 是一对。</b>
+    /// 显式栈的实现里两者只差一步"容器装配完就退出祖先集合"；少那一步，第二个引用会被
+    /// 当成环，而把 <c>ancestors.Remove</c> 整个删掉之后——**除这条以外没有判据会红**。
+    /// </remarks>
     [Fact]
-    public void DepthLimitIsEnforced()
+    public void SharedSubtreesAreConvertedRatherThanTreatedAsCycles()
     {
-        object? value = "leaf";
-        for (var index = 0; index < 70; index++)
+        var shared = new Dictionary<string, object?>(StringComparer.Ordinal) { ["leaf"] = "v" };
+        var value = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            value = new Dictionary<string, object?> { ["n"] = value };
+            ["left"] = shared,
+            ["right"] = shared,
+        };
+
+        Assert.Equal("{\"left\":{\"leaf\":\"v\"},\"right\":{\"leaf\":\"v\"}}", Render(value));
+    }
+
+    /// <summary>上游 <c>walkJsonValue</c> 没有深度上限；5,000 层的合法树必须转换得出来。</summary>
+    /// <remarks>
+    /// <b>这条判据此前判的是反的。</b> 它原先叫 <c>DepthLimitIsEnforced</c>，构造 70 层就断言抛——
+    /// 也就是把本仓自己发明的 64 层上限当成了规则。上游的 <c>walkJsonValue</c> 走显式任务栈，
+    /// 深度的代价是堆上的任务数，不是调用栈的帧数，所以它根本没有上限；而那个上限的代价是
+    /// **一个 5,000 层的合法工具参数被拒**，拒绝文案还只说"不是无损 JSON"（§224）。
+    /// </remarks>
+    [Fact]
+    public void DeeplyNestedTreesAreConvertedWithoutADepthLimit()
+    {
+        var converted = ClrJson.ToJson(Nested(5_000, "leaf"));
+
+        var depth = 0;
+        var cursor = converted;
+        while (cursor is SessionJsonObject map)
+        {
+            depth++;
+            cursor = map.Get("n");
         }
 
-        Assert.Throws<SessionFormatException>(() => Render(value));
+        Assert.Equal(5_000, depth);
+        Assert.Equal("leaf", Assert.IsType<SessionJsonString>(cursor).Value);
+    }
+
+    /// <summary>深树过一趟文本往返仍然是同一棵（写出去与读回来都不靠调用栈）。</summary>
+    /// <remarks>
+    /// <b>为什么往返也要判。</b> 转换只是这条路上的第一段：<c>SessionJsonText</c> 的渲染与解析
+    /// 各是一段独立实现，任何一段退回递归都会让"日志写得出来、读不回来"。
+    /// 三段一起走通才算"落得下去"。
+    /// </remarks>
+    [Fact]
+    public void DeeplyNestedTreesSurviveTheTextRoundTrip()
+    {
+        var text = SessionJsonText.Render(ClrJson.ToJson(Nested(5_000, "leaf")));
+        var parsed = SessionJsonText.Parse(text);
+
+        var depth = 0;
+        var cursor = parsed;
+        while (cursor is SessionJsonObject map)
+        {
+            depth++;
+            cursor = map.Get("n");
+        }
+
+        Assert.Equal(5_000, depth);
+        Assert.Equal("leaf", Assert.IsType<SessionJsonString>(cursor).Value);
+    }
+
+    private static Dictionary<string, object?> Nested(int depth, object? leaf)
+    {
+        object? value = leaf;
+        for (var index = 0; index < depth; index++)
+        {
+            value = new Dictionary<string, object?>(StringComparer.Ordinal) { ["n"] = value };
+        }
+
+        return (Dictionary<string, object?>)value!;
     }
 
     private static string Render(object? value) =>

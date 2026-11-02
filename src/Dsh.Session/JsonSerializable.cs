@@ -29,19 +29,19 @@ namespace Dsh.Session;
 /// 这条限制登记在 <c>C115</c>，等 <c>meta</c> 有了具名访问器再收。
 /// </para>
 /// <para>
-/// <b>循环要拒而不是截断。</b> 自引用结构序列化时会无限展开，上游直接拒；本仓沿祖先集合判断，
-/// 深度上限只是第二道闸（防止极深的合法结构把栈打穿）。
+/// <b>循环要拒而不是截断。</b> 自引用结构序列化时会无限展开，上游直接拒；本仓沿祖先集合判断。
+/// </para>
+/// <para>
+/// <b>深度<b>不是</b>判据的一部分（§224）。</b> 上游 <c>walkJsonValue</c> 用显式任务栈走，
+/// 深度的代价是堆上的任务数，不是调用栈的帧数，所以它根本没有上限。这里此前是递归 ＋
+/// <c>MaxDepth = 64</c>，理由是"防止极深的合法结构把栈打穿"——**两个毛病**：一个 5,000 层的
+/// 合法参数被拒时说的是"不是 JSON 可序列化的值"（用户按这句话查不出真正的原因）；
+/// 而且在 <c>run_code</c> 那条路上这个拒绝发生在驱动道里，症状是程序**永久等下去**。
+/// 现在与上游同形：显式栈，环靠祖先集合拒，深度不设限。
 /// </para>
 /// </remarks>
 internal static class JsonSerializable
 {
-    /// <summary>允许的最大嵌套深度。</summary>
-    /// <remarks>
-    /// 这个数不是"审美"：它要足够深（真实载荷很少超过 8 层），又必须存在（否则递归在栈上失控）。
-    /// 超过它的合法结构极少，而放它过去会让"深层结构"变成"进程崩溃"。
-    /// </remarks>
-    private const int MaxDepth = 64;
-
     /// <summary>拒绝不是 JSON 树的值。</summary>
     /// <param name="value">候选值。</param>
     /// <param name="subject">出错时点名的前缀（事件与序号）。</param>
@@ -52,7 +52,7 @@ internal static class JsonSerializable
         ArgumentNullException.ThrowIfNull(subject);
         ArgumentNullException.ThrowIfNull(field);
 
-        if (!Copy(value, 0, [], out _))
+        if (!Copy(value, out _))
         {
             throw NotSerializable(value, subject, field);
         }
@@ -86,7 +86,7 @@ internal static class JsonSerializable
         ArgumentNullException.ThrowIfNull(subject);
         ArgumentNullException.ThrowIfNull(field);
 
-        if (Copy(value, 0, [], out var copy))
+        if (Copy(value, out var copy))
         {
             return copy;
         }
@@ -98,107 +98,175 @@ internal static class JsonSerializable
         new($"{subject}: {field} must be JSON-serializable (value of type "
             + $"{value?.GetType().FullName ?? "null"} is not)");
 
-    private static bool Copy(object? value, int depth, HashSet<object> ancestors, out object? copy)
+    /// <summary>一次拷贝步骤：展开一个值，或者离开一个已经展开完的容器。</summary>
+    /// <param name="Value">要展开的值（<paramref name="Leave"/> 时是那个容器本身）。</param>
+    /// <param name="Container">这个值往哪儿写；根为 <see langword="null"/>。</param>
+    /// <param name="Key">写进字典时的键；不是字典成员时为 <see langword="null"/>。</param>
+    /// <param name="Index">写进列表时的下标；不是列表元素时为 <c>-1</c>。</param>
+    /// <param name="Leave">是不是"离开"这一步。</param>
+    /// <remarks>
+    /// <b>"离开"这一步是祖先集合的唯一维护点。</b> 上游 <c>walkJsonValue</c> 用
+    /// <c>{kind:'leave'}</c> 任务做同一件事：只有在**当前路径**上的容器才算祖先，
+    /// 一个已经走完的兄弟不能把它的后代判成环。
+    /// </remarks>
+    private readonly record struct Step(
+        object? Value,
+        object? Container,
+        string? Key,
+        int Index,
+        bool Leave);
+
+    /// <summary>校验并复制一棵 JSON 树；显式栈，深度不设限。</summary>
+    /// <param name="value">候选值。</param>
+    /// <param name="copy">复制出来的那棵树（根为标量时就是那个标量本身）。</param>
+    /// <returns>是 JSON 树则为 <see langword="true"/>。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么容器先造后填。</b> 目的地是可变的 <see cref="Dictionary{TKey,TValue}"/>／
+    /// <see cref="List{T}"/>，所以父容器必须在看见第一个孩子之前就存在——"造空壳、把壳挂在
+    /// 目的地、再往下走"是这条路上唯一不需要回填顺序的做法（与 <c>JsonNodes.From</c> 同形）。
+    /// </para>
+    /// <para>
+    /// <b>孩子按**倒序**入栈。</b> 出栈顺序于是等于遍历顺序，而字典的键序就是遍历顺序——
+    /// 它决定写盘的字节序，而字节序是判据（见 <see cref="Capture"/> 的注释）。
+    /// </para>
+    /// </remarks>
+    private static bool Copy(object? value, out object? copy)
     {
-        copy = value;
+        copy = null;
+        object? result = null;
+        var ancestors = new HashSet<object>();
+        var pending = new Stack<Step>();
+        pending.Push(new Step(value, null, null, -1, Leave: false));
 
-        if (depth > MaxDepth)
+        while (pending.Count > 0)
         {
-            return false;
-        }
-
-        switch (value)
-        {
-            case null:
-            case string:
-            case bool:
-                return true;
-            case sbyte or byte or short or ushort or int or uint or long or ulong:
-                return true;
-            case float single:
-                return float.IsFinite(single) && !IsNegativeZero(single);
-            case double number:
-                return double.IsFinite(number) && !IsNegativeZero(number);
-            case decimal money:
-                return true;
-            case Enum:
-                return true;
-            // Date/Time 系一律拒：上游拒 Date，而 C# 这边有四种"看起来像日期"的类型，
-            // 放行任何一个都会让"同一个事件在两台机器上写出不同字节"。
-            case DateTime or DateTimeOffset or DateOnly or TimeOnly or TimeSpan or Guid:
-                return false;
-            case Delegate:
-                return false;
-        }
-
-        var type = value.GetType();
-
-        // 值类型（结构体）除了上面列出的，一律不当成 JSON 值：它们通常意味着"传了个自定义结构"。
-        if (type.IsValueType)
-        {
-            return false;
-        }
-
-        if (!type.IsClass)
-        {
-            return false;
-        }
-
-        // 自引用：序列化时会无限展开。
-        if (!ancestors.Add(value))
-        {
-            return false;
-        }
-
-        try
-        {
-            switch (value)
+            var step = pending.Pop();
+            if (step.Leave)
             {
-                case System.Collections.IDictionary dictionary:
-                {
-                    var copied = new Dictionary<string, object?>(dictionary.Count, StringComparer.Ordinal);
-                    foreach (System.Collections.DictionaryEntry entry in dictionary)
-                    {
-                        if (entry.Key is not string key
-                            || !Copy(entry.Value, depth + 1, ancestors, out var item))
-                        {
-                            return false;
-                        }
+                _ = ancestors.Remove(step.Value!);
+                continue;
+            }
 
-                        copied[key] = item;
-                    }
-
-                    copy = copied;
-                    return true;
-                }
-
-                case System.Collections.IEnumerable sequence:
-                {
-                    var copied = new List<object?>();
-                    foreach (var item in sequence)
-                    {
-                        if (!Copy(item, depth + 1, ancestors, out var element))
-                        {
-                            return false;
-                        }
-
-                        copied.Add(element);
-                    }
-
-                    copy = copied;
-                    return true;
-                }
-
-                default:
-                    // 任意类实例（POCO、匿名对象、集合包装器）都不接受：它们的序列化形状由
-                    // 某个第三方决定，而日志要的是"我这一版写什么、那一版就读什么"。
+            var current = step.Value;
+            switch (current)
+            {
+                case null:
+                case string:
+                case bool:
+                case sbyte or byte or short or ushort or int or uint or long or ulong:
+                case decimal:
+                case Enum:
+                    Assign(step, current, ref result);
+                    continue;
+                case float single when !float.IsFinite(single) || IsNegativeZero(single):
+                    return false;
+                case double number when !double.IsFinite(number) || IsNegativeZero(number):
+                    return false;
+                case float or double:
+                    Assign(step, current, ref result);
+                    continue;
+                // Date/Time 系一律拒：上游拒 Date，而 C# 这边有四种"看起来像日期"的类型，
+                // 放行任何一个都会让"同一个事件在两台机器上写出不同字节"。
+                case DateTime or DateTimeOffset or DateOnly or TimeOnly or TimeSpan or Guid:
+                    return false;
+                case Delegate:
                     return false;
             }
+
+            var type = current.GetType();
+
+            // 值类型（结构体）除了上面列出的，一律不当成 JSON 值：它们通常意味着"传了个自定义结构"。
+            if (type.IsValueType || !type.IsClass)
+            {
+                return false;
+            }
+
+            // 自引用：序列化时会无限展开。
+            if (!ancestors.Add(current))
+            {
+                return false;
+            }
+
+            pending.Push(new Step(current, null, null, -1, Leave: true));
+
+            if (current is System.Collections.IDictionary dictionary)
+            {
+                var entries = new List<(string Key, object? Value)>(dictionary.Count);
+                foreach (System.Collections.DictionaryEntry entry in dictionary)
+                {
+                    if (entry.Key is not string key)
+                    {
+                        return false;
+                    }
+
+                    entries.Add((key, entry.Value));
+                }
+
+                var copied = new Dictionary<string, object?>(entries.Count, StringComparer.Ordinal);
+                Assign(step, copied, ref result);
+                for (var index = entries.Count - 1; index >= 0; index--)
+                {
+                    pending.Push(new Step(entries[index].Value, copied, entries[index].Key, -1, Leave: false));
+                }
+
+                continue;
+            }
+
+            if (current is not System.Collections.IEnumerable sequence)
+            {
+                // 任意类实例（POCO、匿名对象、集合包装器）都不接受：它们的序列化形状由
+                // 某个第三方决定，而日志要的是"我这一版写什么、那一版就读什么"。
+                return false;
+            }
+
+            var items = new List<object?>();
+            foreach (var item in sequence)
+            {
+                items.Add(item);
+            }
+
+            var list = new List<object?>(items.Count);
+            for (var index = 0; index < items.Count; index++)
+            {
+                list.Add(null);
+            }
+
+            Assign(step, list, ref result);
+            for (var index = items.Count - 1; index >= 0; index--)
+            {
+                pending.Push(new Step(items[index], list, null, index, Leave: false));
+            }
         }
-        finally
+
+        copy = result;
+        return true;
+    }
+
+    /// <summary>把一个已经算好的值写进这一步的目的地。</summary>
+    /// <param name="step">这一步。</param>
+    /// <param name="converted">算好的值。</param>
+    /// <param name="result">根的位置（每一步只可能写一次它，就是最早那一步）。</param>
+    /// <remarks>
+    /// <b>根在造出来的当刻就写进 <paramref name="result"/>，不等遍历结束。</b> 容器是可变对象，
+    /// 后面的步骤往同一个实例里填孩子，所以"早写"与"晚写"是同一棵树；反过来（等遍历结束再写）
+    /// 需要一个额外的暂存位，而那个暂存位正是"半成品可能被读走"的地方。
+    /// </remarks>
+    private static void Assign(Step step, object? converted, ref object? result)
+    {
+        if (step.Key is { } key)
         {
-            _ = ancestors.Remove(value);
+            ((Dictionary<string, object?>)step.Container!)[key] = converted;
+            return;
         }
+
+        if (step.Index >= 0)
+        {
+            ((List<object?>)step.Container!)[step.Index] = converted;
+            return;
+        }
+
+        result = converted;
     }
 
     private static bool IsNegativeZero(double value) =>

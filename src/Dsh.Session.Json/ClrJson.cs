@@ -32,14 +32,6 @@ using Dsh.Session.Format;
 /// </remarks>
 internal static class ClrJson
 {
-    /// <summary>嵌套深度上限。</summary>
-    /// <remarks>
-    /// 与上游 <c>walkJsonValue</c> 一样用显式上限而不是靠栈：循环引用的输入递归下去
-    /// 就是 <see cref="StackOverflowException"/>，而 .NET 里那个异常**不可捕获**，
-    /// 进程直接死。64 层远超任何真实的重放状态或工具载荷。
-    /// </remarks>
-    internal const int MaxDepth = 64;
-
     /// <summary>JS 能精确表示的整数上限（<c>Number.MAX_SAFE_INTEGER</c>）。</summary>
     private const long MaxSafeInteger = (1L << 53) - 1;
 
@@ -47,51 +39,126 @@ internal static class ClrJson
     /// <param name="value">CLR 值（可以是 <see langword="null"/>）。</param>
     /// <returns>值模型里的等价物。</returns>
     /// <exception cref="SessionFormatException">这个值不是无损 JSON。</exception>
-    internal static SessionJsonValue ToJson(object? value) =>
-        Convert(value, depth: 0, ancestors: []);
-
-    private static SessionJsonValue Convert(object? value, int depth, HashSet<object> ancestors)
+    /// <remarks>
+    /// <para>
+    /// <b>显式栈，深度不是判据（§224）。</b> 这里此前是递归 ＋ <c>MaxDepth = 64</c>，
+    /// 注释还写着"与上游 <c>walkJsonValue</c> 一样用显式上限"——**那句是错的**：上游
+    /// <c>walkJsonValue</c> 走的是显式任务栈，**没有**深度上限，深度的代价是堆上的任务数。
+    /// 上限是本仓自己加的，代价是"5,000 层的合法参数被拒"，而拒绝发生在写日志那一刻。
+    /// 现在与上游同形：环靠祖先集合拒，深度不设限。
+    /// </para>
+    /// <para>
+    /// <b>与 <c>JsonSerializable.Copy</c> 的差别只在目的地。</b> 那边的目的地是可变的
+    /// 字典/列表，所以父容器造出来就能挂上去、孩子到了往里写；这边的目的地是**不可变**的
+    /// <see cref="SessionJsonObject"/>／<see cref="SessionJsonArray"/>，只能等孩子全部到齐再造
+    /// 父容器——于是用"帧栈 ＋ 完成值"的底向上装配（与 <see cref="SessionJsonText"/> 的读取
+    /// 同一形状）。
+    /// </para>
+    /// </remarks>
+    internal static SessionJsonValue ToJson(object? value)
     {
-        if (depth > MaxDepth)
-        {
-            throw NotLossless("nesting exceeds the depth limit");
-        }
+        var ancestors = new HashSet<object>();
+        var frames = new Stack<Frame>();
+        object? pending = value;
+        var visiting = true;
+        SessionJsonValue? completed = null;
 
+        while (true)
+        {
+            if (completed is not null)
+            {
+                if (frames.Count == 0)
+                {
+                    return completed;
+                }
+
+                frames.Peek().Accept(completed);
+                completed = null;
+            }
+
+            if (!visiting)
+            {
+                if (frames.Peek().MoveNext(out var child))
+                {
+                    pending = child;
+                    visiting = true;
+                    continue;
+                }
+
+                completed = frames.Pop().Finish(ancestors);
+                continue;
+            }
+
+            visiting = false;
+
+            if (TryScalar(pending, out var scalar))
+            {
+                completed = scalar;
+                continue;
+            }
+
+            var type = pending!.GetType();
+            var isReference = !type.IsValueType;
+            if (isReference && !ancestors.Add(pending))
+            {
+                throw NotLossless("cycle detected");
+            }
+
+            frames.Push(Start(pending, isReference ? pending : null));
+        }
+    }
+
+    /// <summary>标量那一支：认得出来就给值，认不出来就交给容器那一支。</summary>
+    /// <param name="value">当前值。</param>
+    /// <param name="scalar">转换结果（返回 <see langword="false"/> 时无意义）。</param>
+    /// <returns>这个值是不是标量。</returns>
+    /// <exception cref="SessionFormatException">是需要拒绝的标量（非有限、<c>-0</c>、非安全整数、decimal）。</exception>
+    private static bool TryScalar(object? value, out SessionJsonValue? scalar)
+    {
         switch (value)
         {
             case null:
-                return SessionJsonNull.Instance;
+                scalar = SessionJsonNull.Instance;
+                return true;
 
             // 已经是值模型的值原样通过。桥自己拼出来的载荷（比如 ReplayEnvelope 里的嵌套
             // 对象）如果已经在这一侧，就没有必要再"转换"一次——它本来就是转换的产物。
             case SessionJsonValue json:
-                return json;
+                scalar = json;
+                return true;
 
             case string text:
-                return new SessionJsonString(text);
+                scalar = new SessionJsonString(text);
+                return true;
 
             case bool flag:
-                return SessionJsonBoolean.Of(flag);
+                scalar = SessionJsonBoolean.Of(flag);
+                return true;
 
             case JsonElement element:
-                return FromJsonElement(element, depth, ancestors);
+                return TryScalarElement(element, out scalar);
 
             case sbyte or byte or short or ushort or int or uint:
-                return SessionJsonNumber.Of(System.Convert.ToInt64(value, CultureInfo.InvariantCulture));
+                scalar = SessionJsonNumber.Of(System.Convert.ToInt64(value, CultureInfo.InvariantCulture));
+                return true;
 
             case long wide:
-                return Integer(wide);
+                scalar = Integer(wide);
+                return true;
 
             case ulong wider:
-                return wider > MaxSafeInteger
+                scalar = wider > MaxSafeInteger
                     ? throw NotLossless($"integer {wider} exceeds the safe-integer range")
                     : SessionJsonNumber.Of((long)wider);
+                return true;
 
             case float single:
-                return NonInteger(single);
+                scalar = NonInteger(single);
+                return true;
 
             case double number:
-                return NonInteger(number);
+                scalar = NonInteger(number);
+                return true;
 
             // decimal 在 JS 里没有对应物，而 decimal → double 不保证无损。
             // 上游的工具载荷里不可能出现它（生产者是 TS），所以拒绝是忠实的，
@@ -100,30 +167,162 @@ internal static class ClrJson
                 throw NotLossless("decimal has no lossless JavaScript counterpart");
 
             default:
-                break;
+                scalar = null;
+                return false;
         }
+    }
 
-        var isReference = !value.GetType().IsValueType;
-        if (isReference && !ancestors.Add(value))
+    private static bool TryScalarElement(JsonElement element, out SessionJsonValue? scalar)
+    {
+        switch (element.ValueKind)
         {
-            throw NotLossless("cycle detected");
-        }
+            case JsonValueKind.Null or JsonValueKind.Undefined:
+                scalar = SessionJsonNull.Instance;
+                return true;
+            case JsonValueKind.True:
+                scalar = SessionJsonBoolean.True;
+                return true;
+            case JsonValueKind.False:
+                scalar = SessionJsonBoolean.False;
+                return true;
+            case JsonValueKind.String:
+                scalar = new SessionJsonString(element.GetString()!);
+                return true;
+            case JsonValueKind.Number:
+                scalar = NonInteger(element.GetDouble());
+                return true;
+            case JsonValueKind.Array or JsonValueKind.Object:
+                scalar = null;
+                return false;
 
-        try
-        {
-            return value switch
-            {
-                IDictionary<string, object?> map => FromMap(map, depth, ancestors),
-                IReadOnlyDictionary<string, object?> readOnly => FromMap(readOnly, depth, ancestors),
-                _ => FromSequence(value, depth, ancestors),
-            };
+            // 走到这里说明 Text 之类的新 kind 出现了；拒绝比猜一个形状好。
+            default:
+                throw NotLossless($"unsupported JsonElement kind {element.ValueKind}");
         }
-        finally
+    }
+
+    /// <summary>一个正在装配的容器：孩子还没到齐，所以它还不能造出来。</summary>
+    /// <remarks>
+    /// <b>它同时是祖先集合的维护点。</b> 容器在 <see cref="ToJson"/> 里入集合、在
+    /// <see cref="Finish"/> 里出集合——也就是"只有当前路径上的容器才是祖先"，
+    /// 一个已经装配完的兄弟不会把别人的后代判成环。
+    /// </remarks>
+    private sealed class Frame
+    {
+        private readonly IEnumerator<(string? Key, object? Value)> _source;
+        private readonly List<KeyValuePair<string, SessionJsonValue>>? _entries;
+        private readonly List<SessionJsonValue>? _items;
+        private readonly object? _owner;
+        private string? _key;
+
+        internal Frame(IEnumerator<(string? Key, object? Value)> source, bool isMap, object? owner)
         {
-            if (isReference)
+            _source = source;
+            _owner = owner;
+            if (isMap)
             {
-                ancestors.Remove(value);
+                _entries = [];
             }
+            else
+            {
+                _items = [];
+            }
+        }
+
+        /// <summary>下一个孩子。</summary>
+        /// <param name="child">那个孩子；没有更多时为 <see langword="null"/>。</param>
+        /// <returns>还有孩子则为 <see langword="true"/>。</returns>
+        internal bool MoveNext(out object? child)
+        {
+            if (_source.MoveNext())
+            {
+                _key = _source.Current.Key;
+                child = _source.Current.Value;
+                return true;
+            }
+
+            child = null;
+            return false;
+        }
+
+        /// <summary>收下一个已经装配完的孩子。</summary>
+        /// <param name="value">那个孩子。</param>
+        /// <exception cref="SessionFormatException">这是一张映射，而当前成员没有字符串键。</exception>
+        internal void Accept(SessionJsonValue value)
+        {
+            if (_entries is null)
+            {
+                _items!.Add(value);
+                return;
+            }
+
+            if (_key is null)
+            {
+                throw NotLossless("object key is null");
+            }
+
+            _entries.Add(new KeyValuePair<string, SessionJsonValue>(_key, value));
+        }
+
+        /// <summary>孩子到齐了：造出这个容器，并退出祖先集合。</summary>
+        /// <param name="ancestors">祖先集合。</param>
+        /// <returns>造好的容器。</returns>
+        internal SessionJsonValue Finish(HashSet<object> ancestors)
+        {
+            if (_owner is not null)
+            {
+                _ = ancestors.Remove(_owner);
+            }
+
+            return _entries is null
+                ? new SessionJsonArray(_items!)
+                : new SessionJsonObject(_entries);
+        }
+    }
+
+    private static Frame Start(object source, object? owner) => source switch
+    {
+        IDictionary<string, object?> map => new Frame(Map(map), isMap: true, owner),
+        IReadOnlyDictionary<string, object?> readOnly => new Frame(Map(readOnly), isMap: true, owner),
+        JsonElement element when element.ValueKind == JsonValueKind.Array =>
+            new Frame(Elements(element), isMap: false, owner),
+        JsonElement element when element.ValueKind == JsonValueKind.Object =>
+            new Frame(Properties(element), isMap: true, owner),
+        IEnumerable sequence => new Frame(Items(sequence), isMap: false, owner),
+        _ => throw NotLossless(
+            $"unsupported type {source.GetType().FullName ?? source.GetType().Name}"),
+    };
+
+    private static IEnumerator<(string? Key, object? Value)> Map(
+        IEnumerable<KeyValuePair<string, object?>> map)
+    {
+        foreach (var pair in map)
+        {
+            yield return (pair.Key, pair.Value);
+        }
+    }
+
+    private static IEnumerator<(string? Key, object? Value)> Elements(JsonElement element)
+    {
+        foreach (var item in element.EnumerateArray())
+        {
+            yield return (null, item);
+        }
+    }
+
+    private static IEnumerator<(string? Key, object? Value)> Properties(JsonElement element)
+    {
+        foreach (var property in element.EnumerateObject())
+        {
+            yield return (property.Name, property.Value);
+        }
+    }
+
+    private static IEnumerator<(string? Key, object? Value)> Items(IEnumerable sequence)
+    {
+        foreach (var item in sequence)
+        {
+            yield return (null, item);
         }
     }
 
@@ -149,86 +348,6 @@ internal static class ClrJson
         return value == 0 && double.IsNegative(value)
             ? throw NotLossless("negative zero")
             : SessionJsonNumber.Of(value);
-    }
-
-    private static SessionJsonValue FromMap(
-        IEnumerable<KeyValuePair<string, object?>> map,
-        int depth,
-        HashSet<object> ancestors)
-    {
-        var entries = new List<KeyValuePair<string, SessionJsonValue>>();
-        foreach (var pair in map)
-        {
-            if (pair.Key is null)
-            {
-                throw NotLossless("object key is null");
-            }
-
-            entries.Add(new(pair.Key, Convert(pair.Value, depth + 1, ancestors)));
-        }
-
-        return new SessionJsonObject(entries);
-    }
-
-    private static SessionJsonValue FromSequence(object value, int depth, HashSet<object> ancestors)
-    {
-        if (value is not IEnumerable sequence)
-        {
-            throw NotLossless($"unsupported type {value.GetType().FullName ?? value.GetType().Name}");
-        }
-
-        var items = new List<SessionJsonValue>();
-        foreach (var item in sequence)
-        {
-            items.Add(Convert(item, depth + 1, ancestors));
-        }
-
-        return new SessionJsonArray(items);
-    }
-
-    private static SessionJsonValue FromJsonElement(
-        JsonElement element,
-        int depth,
-        HashSet<object> ancestors) => element.ValueKind switch
-        {
-            JsonValueKind.Null or JsonValueKind.Undefined => SessionJsonNull.Instance,
-            JsonValueKind.True => SessionJsonBoolean.True,
-            JsonValueKind.False => SessionJsonBoolean.False,
-            JsonValueKind.String => new SessionJsonString(element.GetString()!),
-            JsonValueKind.Number => NonInteger(element.GetDouble()),
-            JsonValueKind.Array => FromJsonArray(element, depth, ancestors),
-            JsonValueKind.Object => FromJsonObject(element, depth, ancestors),
-
-            // 走到这里说明 Text 之类的新 kind 出现了；拒绝比猜一个形状好。
-            _ => throw NotLossless($"unsupported JsonElement kind {element.ValueKind}"),
-        };
-
-    private static SessionJsonValue FromJsonArray(
-        JsonElement element,
-        int depth,
-        HashSet<object> ancestors)
-    {
-        var items = new List<SessionJsonValue>(element.GetArrayLength());
-        foreach (var item in element.EnumerateArray())
-        {
-            items.Add(FromJsonElement(item, depth + 1, ancestors));
-        }
-
-        return new SessionJsonArray(items);
-    }
-
-    private static SessionJsonValue FromJsonObject(
-        JsonElement element,
-        int depth,
-        HashSet<object> ancestors)
-    {
-        var entries = new List<KeyValuePair<string, SessionJsonValue>>();
-        foreach (var property in element.EnumerateObject())
-        {
-            entries.Add(new(property.Name, FromJsonElement(property.Value, depth + 1, ancestors)));
-        }
-
-        return new SessionJsonObject(entries);
     }
 
     private static SessionFormatException NotLossless(string reason) =>

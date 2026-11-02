@@ -22,6 +22,111 @@ using Dsh.Ai;
 /// </remarks>
 public sealed class SessionEventSnapshotTests
 {
+    /// <summary>比 64 层深得多的树一样进得了日志，而且一样脱钩（§224）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这里判的是"深度不是判据"这一条，而它此前是判据的一部分。</b> 快照层原先是递归 ＋
+    /// <c>MaxDepth = 64</c>，理由是"防止极深的合法结构把栈打穿"。代价有两层：5,000 层的合法
+    /// 参数被拒，而拒绝文案说的是"不是 JSON 可序列化的值"——按这句话查不出真正的原因。
+    /// </para>
+    /// <para>
+    /// <b>为什么要连"脱钩"一起判。</b> 换掉递归之后最容易出的错是"深处原样返回共享引用"
+    /// （浅的那几层复制了、深的那几层挂上去了），而那种实现在浅树上完全看不出来。
+    /// 所以这条用例 append 完再改**叶子所在的那个容器**，然后从日志往下走到第 5,000 层读叶子。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void ATreeDeeperThanTheOldDepthLimitIsAppendedAndDetached()
+    {
+        const int Depth = 5_000;
+        var session = NewSession("detach-deep-meta");
+
+        object? leaf = "original";
+        var root = new Dictionary<string, object?>(StringComparer.Ordinal);
+        var cursor = root;
+        for (var level = 0; level < Depth - 1; level++)
+        {
+            var next = new Dictionary<string, object?>(StringComparer.Ordinal);
+            cursor["n"] = next;
+            cursor = next;
+        }
+
+        cursor["n"] = leaf;
+        session.Append(ToolResult(root));
+
+        // 叶子所在的那一层（第 5,000 层）改掉：日志里必须是改之前的那个值。
+        cursor["n"] = "mutated";
+
+        var logged = Assert.IsType<ToolResultEvent>(session.SnapshotEvents()[^1]);
+        object? loggedCursor = Assert.IsType<Dictionary<string, object?>>(logged.Meta);
+        var depth = 0;
+        while (loggedCursor is Dictionary<string, object?> map)
+        {
+            loggedCursor = map["n"];
+            depth++;
+        }
+
+        Assert.Equal(Depth, depth);
+        Assert.Equal("original", loggedCursor);
+    }
+
+    /// <summary>进日志的那棵树保留调用方的键序（它决定写盘的字节序）。</summary>
+    /// <remarks>
+    /// <b>显式栈最容易在这里退化。</b> 孩子要按**倒序**入栈才能按正序出栈，一旦写成正序，
+    /// 元素顺序（列表按下标写）一点不变，只有字典的插入序反了——而"键序"正是写盘字节序的
+    /// 来源。这条判据挑的是**非字母序**的键，好让"顺手排一下序"也红。
+    /// </remarks>
+    [Fact]
+    public void TheLoggedTreeKeepsTheCallersKeyOrder()
+    {
+        var session = NewSession("detach-key-order");
+        var meta = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["zeta"] = 1,
+            ["alpha"] = 2,
+            ["mu"] = 3,
+        };
+
+        session.Append(ToolResult(meta));
+
+        var logged = Assert.IsType<ToolResultEvent>(session.SnapshotEvents()[^1]);
+        var captured = Assert.IsType<Dictionary<string, object?>>(logged.Meta);
+        Assert.Equal(["zeta", "alpha", "mu"], [.. captured.Keys]);
+    }
+
+    /// <summary>同一棵子树出现在两个位置不是环，两份都要进日志（§224）。</summary>
+    /// <remarks>
+    /// <b>它钉的是"祖先"这个词。</b> 快照要拒的是**自引用**（序列化会无限展开），不是
+    /// "同一个对象被引用了两次"——后者是普通的 DAG，JSON 写得出来、读得回来。显式栈的实现里
+    /// 这两件事只差一步"离开时把容器从祖先集合里摘掉"（上游 <c>walkJsonValue</c> 的
+    /// <c>{kind:'leave'}</c> 任务）；少了那一步，第二个引用会被当成环，而所有**深树**判据
+    /// 一条都不会红——它们都只有一个引用。
+    /// </remarks>
+    [Fact]
+    public void TheSameSubtreeAppearingTwiceIsNotACycle()
+    {
+        var session = NewSession("detach-shared-subtree");
+        var shared = new Dictionary<string, object?>(StringComparer.Ordinal) { ["leaf"] = "v" };
+        var meta = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["left"] = shared,
+            ["right"] = shared,
+        };
+
+        session.Append(ToolResult(meta));
+
+        var logged = Assert.IsType<ToolResultEvent>(session.SnapshotEvents()[^1]);
+        var captured = Assert.IsType<Dictionary<string, object?>>(logged.Meta);
+        var left = Assert.IsType<Dictionary<string, object?>>(captured["left"]);
+        var right = Assert.IsType<Dictionary<string, object?>>(captured["right"]);
+        Assert.Equal("v", left["leaf"]);
+        Assert.Equal("v", right["leaf"]);
+
+        // 两处各是独立的一份：改一处不影响另一处（脱钩是按位置，不是按原对象身份）。
+        left["leaf"] = "changed";
+        Assert.Equal("v", Assert.IsType<Dictionary<string, object?>>(captured["right"])["leaf"]);
+    }
+
     private static SessionId Sid(string value) => new(value);
 
     private static Session NewSession(string id) => Session.Create(Sid(id));
