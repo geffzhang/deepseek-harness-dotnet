@@ -208,8 +208,13 @@ public sealed class RunCodeBridgeTests
         // 理由里带着**目标模式**（审计侧要能读出"授权的是哪一次"）。
         Assert.Contains("danger-full-access", ask.Reason, StringComparison.Ordinal);
 
-        // 策略是**按这个代理**读的（不是无代理那一支）。
-        Assert.Same(key, Assert.Single(policy.Agents));
+        // 策略是**按这个代理**读的（不是无代理那一支）。读两次是上游的字面行为：
+        // 一次在 `calls.run` 的准入委托里（`() => resolveSandboxPolicy(exec).mode`），
+        // 一次在 `run` 体里的 `standingPolicy = resolveSandboxPolicy(exec)`（§217）。
+        // 两次都必须是同一个代理——把第 ③ 步的 `owner` 换成 `execution.Agent` 的别处，
+        // 或者把准入委托写成无参那一支，这里会红。
+        Assert.Equal(2, policy.Agents.Count);
+        Assert.All(policy.Agents, seen => Assert.Same(key, seen));
 
         // 目录也是问这个代理要的，并且信号是同一个。
         Assert.Same(key, directories.Agent);
@@ -297,6 +302,12 @@ public sealed class RunCodeBridgeTests
             ["mode"] = "ptc",
         }).AwaitAsync();
 
+        // §217 起，有代理 ＋ 有沙箱模式的运行会**先登记**再跑（`calls.run`），而登记要会话 id。
+        // 这一份接缝不参与任何断言：模式变更那类判据在 PtcRunBridgeTests 与 §217 的新文件里。
+        _ = ctx.Provide(
+            ToolRuntime.AgentSessionServiceName,
+            new FixedSession(Session.Create(new SessionId("run-code-bridge"))));
+
         var runtime = new StubRuntime(ctx, "typescript");
         capabilities?.Invoke(runtime);
 
@@ -359,6 +370,12 @@ public sealed class RunCodeBridgeTests
 
     /// <summary>作用域键：只带一个身份。</summary>
     private sealed record AgentKey(string Id);
+
+    /// <summary>会话接缝的替身：任何代理都映射到同一个会话。</summary>
+    private sealed class FixedSession(Session session) : IAgentSessionSeam
+    {
+        public Session SessionOf(object agent) => session;
+    }
 
     /// <summary>策略接缝的替身：记下每次读策略时给的代理，回一个固定策略。</summary>
     private sealed class RecordingPolicy(SandboxMode mode, string root = "/work") : ISandboxPolicySeam

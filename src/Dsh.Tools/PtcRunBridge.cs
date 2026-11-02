@@ -103,14 +103,21 @@ internal sealed class PtcRunBridge
     }
 
     /// <summary>跑一次程序，把结论交回去；程序自己失败时抛 <see cref="CodeRunFailedError"/>。</summary>
-    /// <param name="callSignal">这次调用的信号（外层那条）。</param>
+    /// <param name="callSignal">这次运行的信号。</param>
     /// <returns>程序打印的行、返回值与文件约束结论。</returns>
     /// <exception cref="CodeRunFailedError">程序的 <c>error</c> 字段在场。</exception>
     /// <remarks>
+    /// <para>
+    /// <b>它拿到的是 <c>calls.run</c> 合成的信号，不是外层那条。</b> 门禁与登记在上游的
+    /// `execute` 里（见 <see cref="ToolRuntime"/> 的第三步），所以桥这一层不必知道
+    /// <see cref="PtcCalls"/> 的存在——它只负责"用这条信号跑，并在跑完之前收敛"。
+    /// </para>
+    /// <para>
     /// <b>finally 里那两句的顺序是契约。</b> 先 <c>abort</c>（让在飞的孩子停下来、让排队的被
     /// abandon），再 <c>drain</c>（等它们连 <c>post-execute</c> 都收完）。反过来会留下
     /// "程序已经返回、可它的子派发还在写盘"的窗口，而那个窗口里的写入**属于一个已经结束的
     /// 回合**——下一次请求装配时读到的日志因此会多出几条晚到的记录。
+    /// </para>
     /// </remarks>
     public async Task<RunCodeOutput> RunAsync(AbortSignal callSignal)
     {

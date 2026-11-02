@@ -22302,3 +22302,174 @@ schema 投影，§215 判的是三个拒绝面与接缝。所以 `run_code` 从�
 判据账：桥组 **45** 条里本片吃 **16** 条（§215 另吃 1620 一条 ⇒ 桥组剩 **28**）。h 那本账的另外两块
 （`scheduler 10／10`、`controls 余下 12／23`）本片没动，所以**不在这里重算 h 的总数**——等接线片把
 `PtcCalls` 那条断了的路补上再一起对。
+
+## §217 B3.9h 收尾片：把 `PtcCalls` 接进 `run_code`（判据 10 例、变异 9 条 9 红、无新差异号）
+
+§216 第六节缺口表的第一行是"**`PtcCalls` 没有生产调用方**"。这一片只做这一件事：把 `sandbox/mode`
+那条断了的路接回来，并给它补上此前**一条判据都没有**的三个落点。
+
+### 一、缺口：一个 8 条判据全绿、却没有任何下游的模块
+
+§195 落了 `PtcCalls`（`ptc-calls.ts` 64 行的等价物），八条判据全绿；§212 的计划写着"桥里
+`new PtcCalls(ctx)` 直接用"。今天全仓 grep `new PtcCalls` **只命中它自己的测试**。
+
+后果不是"少一处调用"：一句 `sandbox/mode` 不会中止**正在写盘**的程序，也不会让下一个调用等它
+清理完——而那条不变量（"换了策略之后，新调用不与它取消掉的前驱重叠"）正是这个类存在的唯一理由。
+
+这是 §216 那句话的第二个化身。上一次是"`run_code` 一次都没成功过，而两边判据全绿"（`C325`），
+这一次是"一个模块一次都没被接上，而它自己的判据全绿"。两次判据都没有说谎：它们判的是**自己
+那一层**。所以那句纪律要扩成两问：**"成功那条路有人走过吗"** 与 **"这个模块有下游吗"**。
+
+### 二、包的位置照上游 751 行：裹的是整个 `run` 闭包，不是桥
+
+上游最后那两行（`ptc.ts` 751–752）：
+
+```ts
+      return runtime.sandboxMode === undefined || exec.agent === undefined ? run(exec.signal)
+        : calls.run(exec.agent.session.id, exec.signal, () => options.resolveSandboxPolicy(exec).mode, run)
+```
+
+`run` 从 383 行开始、到 750 行结束——里面有升级审批、工作目录、`throwIfAborted`，以及派发桥。
+所以 `calls.run` 取消的是**整段运行**，不只是程序本体。
+
+**第一版写错了，而 16 条桥判据一条都没红。** 当时的写法是把 `calls.run` 包在**桥里**
+（`PtcRunBridge` 加 `calls`／`modeNow` 两个构造参数、多一个 `RunThroughCallsAsync`），理由是
+"桥才是跑程序的那一层"。两种包法的差别只在两处：**审批**与**工作目录**不在包里。而这两处当时
+一条判据都没有——桥内部那条 `_runController` 自己就把"程序被取消"接住了，于是桥那一层的判据在
+两种包法下都绿。
+
+⇒ **"包一层"的位置错，被包在里面的那一层自己能兜住的地方全绿，兜不住的才露出来。** 这一片补的
+三条判据（审批的 policy 格、目录查询、程序本体）正好是"兜不住"的那几处；变异 M1／M2／M3 分三次
+把它们各自打红。
+
+落点表（`ToolRuntime.RunCodeExecuteAsync` 第 ③ 步）：
+
+| 上游 | 本仓 |
+|---|---|
+| `runtime.sandboxMode === undefined \|\| exec.agent === undefined` | `runtime.SandboxMode is null \|\| execution.Agent is not { } owner` |
+| `run(exec.signal)` | `RunProgramAsync(args, run, execution, runtime, CallSignal(execution))` |
+| `calls.run(exec.agent.session.id, …)` | `_calls.RunAsync(SessionOf(owner).Id, …)` |
+| `exec.signal` | `CallSignal(execution)` |
+| `() => options.resolveSandboxPolicy(exec).mode` | `() => ResolveSandboxPolicy(owner).Mode`（准入那一刻才读） |
+| `run` | `signal => RunProgramAsync(args, run, execution, runtime, signal)` |
+
+`RunProgramAsync` 是那个闭包的等价物（§215 的 ④–⑦ ＋ §216 的 ⑩），它收的 `callSignal` 现在可能
+是**合成的**那条：审批的 `Signal = callSignal`、`ResolveWorkingDirectory(agent, callSignal)`、
+桥的 `RunAsync(callSignal)` 三处**一句没改**，行为却跟着变了。新增的 `SessionOf(owner)`（`C323` 的
+会话接缝）是这一片唯一的新接缝，文案与桥里那一份逐字相同：**"取不到会话"不能降级成"不登记"**。
+
+### 三、判据 10 例（`Dsh.Tools.Tests` 300 → 310）
+
+9 个方法、10 次执行（第 1 条是 `[Theory]` 两格，照上游那个 `it.each`）。
+
+| # | 判据 | 来源 | 钉的是 |
+|---|---|---|---|
+| 1 | `CancelsAnOutstandingApprovalWithoutLaunchingTheProgram`（2 例） | 上游 2423 `it.each` **1:1** | 审批等着的时候被取消——**调用方**与**策略变更**两格：`isError`、没有派发、审批收到的信号确实中止了 |
+| 2 | `CancelsTheRunningProgramWhenTheSandboxModeChanges` | **自有**（上游没有这一格） | 程序在飞时换模式 ⇒ `request.Signal` 中止，且**原因**就是 `sandbox mode changed` |
+| 3 | `KeepsTheProgramRunningWhenTheModeIsSetToTheSameValue` | 上游 `ptc-calls.spec.ts` 21 行中段 | 正对照：同值不算换策略 |
+| 4 | `IgnoresAModeChangeInAnotherSession` | 上游 `ptc-calls.spec.ts` 29 行 | 正对照：取消按会话 id 找——**登记用的就是接缝给的那个会话** |
+| 5 | `ReachesTheProgramWhenTheCallerAbortsMidRun` | **自有** | 正对照：合成信号的**调用方**那一路（`AbortSignal.Any` 的第一个参数） |
+| 6 | `WaitsForTheCanceledPredecessorToFinishCleaningUpBeforeAdmittingTheNext` | 上游 `ptc-calls.spec.ts` 21 行主体（接缝化） | 清理被卡住期间只派发一次／时间线 `start#2` 在 `cleanup#1` 之后／准入带的是新模式 |
+| 7 | `ReadsTheModeOnlyAfterThePredecessorHasSettled` | **自有** | "模式在等待**之后**读"——用**再收窄一次**去问 `Call.Mode`（理由见第五节） |
+| 8 | `CancelsTheWorkingDirectoryLookupWhenTheSandboxModeChanges` | **自有** | 目录查询也在包里（第 ⑧ 步的挂点） |
+| 9 | `RefusesAnAgentOwnedProgramWithoutASessionSeam` | **自有** | 缺接缝是响亮失败，不是"静默地不登记" |
+
+三条正对照（#3／#4／#5）在这里不是"多写的"：没有它们，#2 可以被"任何 `sandbox/mode` 都取消"
+满足、#6 可以被"永远不取消"满足。**"没发生"只能靠等**，所以它们各自付 150 毫秒的窗口
+（`SettledWindow`，注释里写明为什么不能用 `Task.Yield()`）。
+
+### 四、变异 9 条：9 红 / 0 绿 / 0 挂住
+
+落点是两个文件（`ToolRuntime.cs` 四条 ＋ `PtcCalls.cs` 五条），所以脚本按"每条自带文件名"改写，
+`--check`／`--restore` 也按文件各查一遍。范围仍是**两个类**各跑一次（`RunCodeCallsTests` ＋
+`RunCodeBridgeTests`）——M2／M3 会把 `RunCodeBridgeTests` 里的一条旧判据一起打红，那是**同一个因**
+（见下面的第二条读法）。
+
+| # | 变异 | 结果 |
+|---|---|---|
+| M1 | 交给 `run` 的信号换成外层那条（审批／目录／程序三层同时失去策略那一路） | 红 5：`CancelsTheRunningProgram…` / `CancelsAnOutstandingApproval…(policy)` / `CancelsTheWorkingDirectoryLookup…` / `WaitsForTheCanceledPredecessor…` / `ReadsTheModeOnlyAfter…` |
+| M2 | 审批挂回外层信号 | 红 2：目标 ＋ `KeepsTheStandingPolicyRoot…`（旧判据的 `Assert.Same` 兜底） |
+| M3 | 目录查询挂回外层信号 | 红 2：同上（同一个因的另一半） |
+| M4 | 准入不等被取消的前驱结算（删整段等待循环） | 红 2：`WaitsForTheCanceledPredecessor…` ＋ `ReadsTheModeOnlyAfter…` |
+| M5 | 策略变更不看会话（全表所有调用一起取消） | 红 1：`IgnoresAModeChangeInAnotherSession` |
+| M6 | 模式比较写反（`!=` → `==`） | 红 6：含 `KeepsTheProgramRunningWhenTheModeIsSetToTheSameValue`（**一个因**，见下） |
+| M7 | 合成信号只留策略那一路（调用方那一路换成自己） | 红 2：`ReachesTheProgramWhenTheCallerAbortsMidRun` ＋ 审批的 `(caller)` 格 |
+| M8 | 取不到会话就造一个兜底会话 | 红 1：`RefusesAnAgentOwnedProgramWithoutASessionSeam` |
+| M9 | 模式在**等前驱之前**读 | 红 1：`ReadsTheModeOnlyAfterThePredecessorHasSettled` |
+
+**复现一次**：第一轮（脚本尚未记判据名）与第二轮（记名，`hits_by_number`）结论逐条相同 ——
+9 红 / 0 绿 / 0 挂住。第二轮把名字记进日志是这一片加的：**"红几条"能验算，而"红的是哪几条"
+才判得出"是不是同一个因"**。
+
+四点值得记：
+
+- **一个因打红 6 条**（M6）：`call.Mode != change.Mode` 写成 `==`。它同时是"同值该继续跑"与
+  "异值该停"两个方向的因，所以 6 条判据一起红——按 §207 的口径记 **1 个因**。
+- **M2／M3 各红 2 条，第二条都是 `RunCodeBridgeTests.KeepsTheStandingPolicyRootWhenTheEscalationIsApproved`**
+  ——它第 221 行那句 `Assert.Same(ask.Signal, directories.Signal)`（§216 落它时判的是"审批与目录
+  收到的是同一条信号"）此刻当了兜底：M2 只把审批那处换回外层信号、M3 只换目录那处，任一处的引用
+  一换，这句就红。**旧判据不是白写的**，但要花一次变异才知道它守的是哪一格。
+- **M1 一个因打红 5 条，而且第 4／5 条看着像"排队"的判据**：M1 把交给 `run` 的信号换成外层那条，
+  于是审批、目录、程序三层同时失去策略那一路，`WaitsForTheCanceledPredecessor…` 与
+  `ReadsTheModeOnlyAfter…` 里的"第一次调用被取消"这条前置也就不成立了。**它们红而不是挂住，
+  是因为本文件的等待全都有界**（`Within` 10 秒）——§216 那次 M11 挂住 19 分钟正是不设界的后果。
+- **没有 TIMEOUT**。§216 那次 19 分钟的教训（变异打穿夹具 ⇒ 判据挂住）在这一片没复发：本文件每
+  一处等待都有界（`Within` 10 秒、`SettledWindow` 150 毫秒）——M1 之后有几条判据**等不到**那次
+  取消，是上限把它们变成红，而不是让整类停在 `Starting:` 上等 19 分钟。
+
+### 五、两层假绿：一次是变异写错，一次是判据观察面选错
+
+M9 报了两轮 GREEN 才红，两层都不是"判据没牙齿"这么简单：
+
+1. **第一层：变异写错（语义等价）。** 第一版把 `mode()` 提到 `new Call(...)` 的**上一行**——仍在
+   等待之后。这与 §216 的 M16 同类，但更隐蔽：M16 是"多写了一次快照、结论不变"，这一次是
+   "挪了一行、挪得不够远"。**变异自己也要判"两种写法在哪些输入上分岔"。**
+2. **第二层：判据的观察面选错。** 第二版把 `mode()` 真提到 `while` 之前，**仍然 GREEN**。查下来
+   是判据自己错了：它读 `request.SandboxPolicy`，而那是第 ⑥ 步**运行期再读一次**的结果，两种
+   写法都拿到最新值。`mode()` 的值只进 `PtcCalls.Call.Mode`，它唯一的消费者是"同值不取消"那次
+   比较。改成"放行之后再**收窄一次**"：按最宽登记的那次必须停，按只读登记的（先读后等）会以为
+   自己本来就在只读、继续在文件系统上跑。
+3. **第三层（顺带量出来的）**：`dotnet build` 通过不等于语义到位。第一版 M9 的 `mode()` 被提到
+   `new Call(...)` 上一行之后，`mode()` 与登记之间多了 `signal.ThrowIfAborted()` 与 `_disposed`
+   两个判空——一次也没有人在中间改模式，所以它等价。**"挪动"要挪到能改变时序的那个位置。**
+
+⚠️ 可以直接搬走的经验：**判"顺序"要挑只由那个顺序产出的观察面。** 同一份服务被两个模块各读一次
+时，后读的那次会把先读的差别抹平——而那正是最容易被顺手写成判据的地方（本片第一版就是这样）。
+
+### 六、一处旧判据改口径：`Assert.Single` → 恰好两次
+
+`RunCodeBridgeTests.KeepsTheStandingPolicyRootWhenTheEscalationIsApproved` 原来写
+`Assert.Same(key, Assert.Single(policy.Agents))`（策略只被读一次）。接上 `calls.run` 之后变成**两次**：
+
+1. 准入委托 `() => ResolveSandboxPolicy(owner).Mode`；
+2. `RunProgramAsync` 的第 ⑥ 步 `standingPolicy = ResolveSandboxPolicy(execution.Agent)`。
+
+上游本来就是两次读（`() => options.resolveSandboxPolicy(exec).mode` ＋ `standingPolicy = resolveSandboxPolicy(exec)`），
+所以这不是回归，而是**上游的形状终于露出来了**。改成"恰好两次、且每次都是同一个代理"——它比原来
+更强：把 `owner` 换成别的东西（或让准入委托走无参那一支）现在会红。
+
+### 七、缺口表（§216 的 28 条，本片吃掉第一格）
+
+| 状态 | 上游行 | 内容 | 归哪一片 |
+|---|---|---|---|
+| ✅ 已关 | — | `PtcCalls` 没有生产调用方 | 本片 |
+| 未动 | 938 | 同一次运行里两条派发各持一份不可变 schema 快照 | 派发入口片 |
+| **新挖** | 1610 附近 | **拆解那一格没有接缝级判据**：`PtcCallsTests` 判过"拆解只在调用停下之后完成"，但 `run_code` 这一层要主动拆 `Context` 的 fiber，撞 `C320`（`Fiber.DisposeAsync` 的竞态，§213）⇒ 那条判据会变成"整类无汇总行"。等 `C320` 单独立片再搬 | `C320` 片 |
+
+其余 26 条（pre-execute 四条、参数边界两条、图像两反面、渲染两条、呈现六条、取消三条、模式五条、
+缺运行时一条、背压正面一条）原样留在 §216 第六节，没有重排。
+
+### 八、这一片的实测
+
+- **判据**：`Dsh.Tools.Tests` **300 → 310**（新文件 `RunCodeCallsTests.cs` **772 行**含注释，9 个方法 / 10 次执行）。
+- **变异**：9 条 **9 红 / 0 绿 / 0 挂住**，落点去重 **9 条**判据名（每条变异都打中它点名的那一条）⇒ 覆盖 9／9。
+- **整份第 85 次**：**45 个测试工程 / 5,589 通过 / 5 跳过 / 0 失败**（总计 5,594）。43 格当场给汇总行，
+  两格撞 120 秒上限（`Boot.Host` 121 秒 / `Llm` 120 秒）走 `degrade_retry.py` 补回 **31 / 96**（顺带
+  `Loader` **78**），三格相加 **205**，`5,462 ＋ 205 = 5,589`，逐格等于基线。
+- **构建**：`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 09 秒）**；`grep -c '<Project' Dsh.slnx` = **91**
+  = `src` **42** ＋ `test` **49** ✓。
+- **改动面**：`src` 两个文件（`ToolRuntime.cs` **+81 / −23**、`PtcRunBridge.cs` **+8 / −1**，后者只是把
+  `RunAsync` 收回单参数）＋ 一个测试文件（`RunCodeBridgeTests.cs` **+19 / −2**：接缝 ＋ 判据改口径）
+  ＋ 新判据文件 ＋ 变异脚本。`PtcCalls.cs` **一行没改**——它本来就对，缺的是下游。
+- **差异号**：**无新增**。这一片用的两条换向早就在账上：`C284`（`ThrowIfAborted` 只能抛 `Exception`）、
+  `C285`（`AbortSignal.any` 的注册要显式撤销）。

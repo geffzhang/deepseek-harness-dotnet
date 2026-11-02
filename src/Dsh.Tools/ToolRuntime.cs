@@ -108,6 +108,13 @@ public sealed class ToolRuntime
     /// </remarks>
     private readonly ConditionalWeakTable<object, object> _canonicalResults = new();
 
+    /// <summary>这台注册表的取消登记表（上游 <c>ptc.ts:333</c> 的 <c>const calls = new PtcCalls(ctx)</c>）。</summary>
+    /// <remarks>
+    /// <b>一台注册表一个，不是每次调用一个。</b> 它按会话记着"谁在飞、谁被取消了还没结算"，
+    /// 而"等前驱"这件事只有在**跨调用**时才成立——每次调用新造一个，那张表永远是空的。
+    /// </remarks>
+    private readonly PtcCalls _calls;
+
     /// <summary>造注册表、把自己提供成服务，并挂上工具声明提供者。</summary>
     /// <param name="ctx">挂载上下文。</param>
     /// <param name="config">已规范化的部署配置。</param>
@@ -136,6 +143,10 @@ public sealed class ToolRuntime
         _layers = new ScopeLayers<ToolLayer>(
             scope => new ToolLayer(scope),
             () => ctx.Emit(ToolEvents.Change));
+
+        // 上游同址（`ptc.ts:333`）：注册表一建就建它，跟着本插件 fiber 生灭。
+        // **在 `Provide` 之前**：服务一旦能被取到，它就必须是完整的。
+        _calls = new PtcCalls(ctx);
 
         ctx.Provide(ServiceName, this);
 
@@ -1704,9 +1715,10 @@ public sealed class ToolRuntime
     /// 则相反：升级面自己会以"没有审批服务"失败关闭（§212 的五步里的第三步）。
     /// </para>
     /// <para>
-    /// <b>六步之后是桥，两段之间没有别的落点。</b> 上游 <c>run()</c> 从第 383 行开始、到第 750 行
-    /// 结束，中途只被 <c>calls.run</c> 那一层包过（见 <see cref="PtcCalls"/>）。本片把桥接上之后，
-    /// 这一段的形状就与上游一致：前六步决定"这次怎么跑"，桥决定"程序里那些调用怎么走"。
+    /// <b>整段 <c>run</c> 都被 <c>calls.run</c> 包着（§217）。</b> 上游从第 383 行到第 750 行的
+    /// 全部内容都在那个闭包里，所以"换策略"取消的是**包括升级审批与工作目录在内**的整段，
+    /// 不只是程序本体；门禁是 <c>runtime.sandboxMode === undefined || exec.agent === undefined</c>
+    /// ——没有沙箱模式就没有"模式变了"这回事，没有主体就没有会话可登记。
     /// </para>
     /// </remarks>
     private async Task<object?> RunCodeExecuteAsync(object? arguments, ToolRunContext run)
@@ -1723,13 +1735,46 @@ public sealed class ToolRuntime
 
         // ② 运行时：`requireRuntime()` 在 run() 外面（它读的是默认模式，不是这次调用的）。
         var runtime = RequirePtcRuntime(_defaultMode);
+        var execution = run.Execution;
 
-        // ③ 升级参数配对：**先于预算**（上游 run() 的第一句）。
+        // ③ 取消登记的门禁（上游 751 行）：没有沙箱模式的运行时、或没有主体的程序，
+        // 直接跑；否则整段 `run` 都要在 `calls.run` 里——**包括升级审批与工作目录**，
+        // 因为换策略时它们也必须被一起取消。
+        return runtime.SandboxMode is null || execution.Agent is not { } owner
+            ? await RunProgramAsync(args, run, execution, runtime, CallSignal(execution)).ConfigureAwait(false)
+            : await _calls.RunAsync(
+                SessionOf(owner).Id,
+                CallSignal(execution),
+                // 上游 `() => options.resolveSandboxPolicy(exec).mode`：**准入那一刻**才读。
+                () => ResolveSandboxPolicy(owner).Mode,
+                signal => RunProgramAsync(args, run, execution, runtime, signal)).ConfigureAwait(false);
+    }
+
+    /// <summary>上游那个 <c>run</c> 闭包：校验 → 预算 → 策略 → 审批 → 目录 → 派发桥。</summary>
+    /// <param name="args">这次调用的参数表。</param>
+    /// <param name="run">外层那次 <c>run_code</c> 的运行上下文（桥要用它记事件、延迟上下文）。</param>
+    /// <param name="execution">这次执行。</param>
+    /// <param name="runtime">挂着的运行时。</param>
+    /// <param name="callSignal">交给这段运行的信号（直接调用时是外层那条，否则是 `calls.run` 合成的）。</param>
+    /// <returns>输出契约要求的那棵树。</returns>
+    /// <remarks>
+    /// <b>审批与目录读的是 <paramref name="callSignal"/>，不是外层信号。</b> 上游那两个闭包都收
+    /// <c>callSignal</c>；用外层那条会让"审批中"与"换策略"两条取消互不相干——一次
+    /// <c>sandbox/mode</c> 会放过一个正在等审批的程序。
+    /// </remarks>
+    private async Task<object?> RunProgramAsync(
+        IReadOnlyDictionary<string, object?> args,
+        ToolRunContext run,
+        ToolExecution execution,
+        PtcRuntime runtime,
+        AbortSignal callSignal)
+    {
+        // ④ 升级参数配对：**先于预算**（上游 run() 的第一句）。
         var sandboxPermissions = ArgText(args, "sandbox_permissions");
         var justification = ArgText(args, "justification");
         EscalationRules.ValidateArguments(sandboxPermissions, justification);
 
-        // ④ 预算两条：先"这个运行时没有预算选项"，再"你给的预算不合法"——两件事两句话。
+        // ⑤ 预算两条：先"这个运行时没有预算选项"，再"你给的预算不合法"——两件事两句话。
         var timeout = default(Optional<double?>);
         if (args.ContainsKey("timeoutMs"))
         {
@@ -1746,12 +1791,11 @@ public sealed class ToolRuntime
             timeout = Optional<double?>.Of(TimeoutOf(args["timeoutMs"]));
         }
 
-        // ⑤ 常驻策略：运行时没声明沙箱模式就没有"这一次的常驻策略"，也就没有可升级的地板。
-        var execution = run.Execution;
+        // ⑥ 常驻策略：运行时没声明沙箱模式就没有"这一次的常驻策略"，也就没有可升级的地板。
         var standingPolicy = runtime.SandboxMode is null ? null : ResolveSandboxPolicy(execution.Agent);
         var policy = standingPolicy;
 
-        // ⑥ 升级审批：两个参数都在才走；地板缺失是**这个运行时**不支持，不是用户写错了。
+        // ⑦ 升级审批：两个参数都在才走；地板缺失是**这个运行时**不支持，不是用户写错了。
         if (sandboxPermissions is not null && justification is not null)
         {
             if (standingPolicy is null)
@@ -1759,8 +1803,8 @@ public sealed class ToolRuntime
                 throw new InvalidOperationException("sandbox_permissions is not available for this PTC runtime");
             }
 
-            // `callSignal` 就是这次调用的信号（上游由 `calls.run` 造一条 run 专属的；本仓
-            // 还没有那一层，直接用调用自己的——升级审批的等待因此照样能被取消）。
+            // 审批的等待挂在 `callSignal` 上：走 `calls.run` 时那是**合成**信号，
+            // 于是"换策略"也能把一次等着的审批取消掉（上游传的就是这个参数）。
             var approvedMode = await EscalationRules.ApproveAsync(
                 new EscalationRequest
                 {
@@ -1775,20 +1819,22 @@ public sealed class ToolRuntime
                     Agent = execution.Agent,
                     CallId = execution.CallId,
                     ToolName = RunCodeName,
-                    Signal = CallSignal(execution),
+                    Signal = callSignal,
                 }).ConfigureAwait(false);
 
             // 上游 `{ ...standingPolicy, mode: approvedMode }`：只换模式，根与会话身份照带。
             policy = standingPolicy with { Mode = approvedMode };
         }
 
-        // ⑦ 工作目录：**只在有代理时**要这个服务（无代理的程序没有目录状态）。
-        var cwd = execution.Agent is { } agent ? await ResolveWorkingDirectory(agent, execution).ConfigureAwait(false) : null;
+        // ⑧ 工作目录：**只在有代理时**要这个服务（无代理的程序没有目录状态）。
+        var cwd = execution.Agent is { } agent
+            ? await ResolveWorkingDirectory(agent, callSignal).ConfigureAwait(false)
+            : null;
 
-        // ⑧ 取消检查：上游在派发之前只查这一处。
-        CallSignal(execution).ThrowIfAborted();
+        // ⑨ 取消检查：上游在派发之前只查这一处。
+        callSignal.ThrowIfAborted();
 
-        // ⑨ 派发桥：程序跑起来、子派发按调度规则走、结论映射成规范输出。
+        // ⑩ 派发桥：程序跑起来、子派发按调度规则走、结论映射成规范输出。
         var code = args.TryGetValue("code", out var rawCode) ? rawCode as string : null;
         if (code is null)
         {
@@ -1804,7 +1850,7 @@ public sealed class ToolRuntime
             standingPolicy,
             cwd,
             code,
-            timeout).RunAsync(CallSignal(execution)).ConfigureAwait(false);
+            timeout).RunAsync(callSignal).ConfigureAwait(false);
 
         // 交出去的是输出契约要求的那棵树，不是记录本身（`C325`）。
         return output.ToJson();
@@ -1815,9 +1861,9 @@ public sealed class ToolRuntime
     /// <returns>一条可安全解引用的信号。</returns>
     /// <remarks>
     /// <b>上游没有这一格。</b> 它的 <c>calls.run(session, signal, …)</c> 总会给一条信号；
-    /// 本仓还没有那一层，而 <see cref="ToolExecution.Signal"/> 是可空的。发一条空信号的代价是
-    /// 一个分配，换来的是调用点不必写 <c>?.</c>——那会让"取消"在几处之间悄悄分岔
-    /// （一处传 null、一处传实信号）。
+    /// 本仓的 <see cref="ToolExecution.Signal"/> 仍是可空的（上游的 <c>exec.signal</c> 必有），
+    /// 所以这里补一条永不中止的兜底。发一条空信号的代价是一个分配，换来的是调用点不必写
+    /// <c>?.</c>——那会让"取消"在几处之间悄悄分岔（一处传 null、一处传实信号）。
     /// </remarks>
     private static AbortSignal CallSignal(ToolExecution execution) =>
         execution.Signal ?? QuietSignal;
@@ -1835,12 +1881,24 @@ public sealed class ToolRuntime
 
     /// <summary>取这个代理的工作目录；有代理而没有服务时响亮失败。</summary>
     /// <param name="agent">发起这次调用的代理。</param>
-    /// <param name="execution">这次执行（信号从它身上取）。</param>
+    /// <param name="signal">这次运行的信号（`calls.run` 之后是合成的那条）。</param>
     /// <returns>一个已存在的绝对目录。</returns>
-    private async Task<string> ResolveWorkingDirectory(object agent, ToolExecution execution) =>
+    private async Task<string> ResolveWorkingDirectory(object agent, AbortSignal signal) =>
         await (_ctx.Get<IWorkingDirectorySeam>(WorkingDirectoryServiceName, strict: false)
             ?? throw new InvalidOperationException("dsh-tools: run_code with an Agent requires workingDirectory"))
-            .EnsureAsync(agent, CallSignal(execution)).ConfigureAwait(false);
+            .EnsureAsync(agent, signal).ConfigureAwait(false);
+
+    /// <summary>取这个代理的会话；有代理而没有接缝时响亮失败。</summary>
+    /// <param name="agent">发起这次调用的代理（作用域键，`C309`）。</param>
+    /// <returns>这个代理的会话。</returns>
+    /// <remarks>
+    /// <b>与桥里那一份是同一个文案、同一个理由</b>：会话只有装配层知道（`C323`），
+    /// 而"取不到会话"在登记这一步不能降级成"不登记"——那会让一次策略变更放过一个正在写盘的程序。
+    /// </remarks>
+    private Session SessionOf(object agent) =>
+        _ctx.Get<IAgentSessionSeam>(AgentSessionServiceName, strict: false) is { } seam
+            ? seam.SessionOf(agent)
+            : throw new InvalidOperationException("dsh-tools: run_code with an Agent requires agentSession");
 
     /// <summary>读一格字符串参数；缺失或不是字符串都算 <see langword="null"/>。</summary>
     /// <param name="args">参数表。</param>
