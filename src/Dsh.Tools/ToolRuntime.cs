@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Infra;
+using Dsh.Ptc.Runtime;
 using Dsh.Scope;
 using Dsh.Session;
 using Dsh.SystemPrompt;
@@ -73,6 +74,24 @@ public sealed class ToolRuntime
     private readonly ToolPresentationMode _defaultMode;
     private readonly int _maxParallelSubCalls;
 
+    /// <summary>提示词服务（两段贡献都注册在它上面）。</summary>
+    /// <remarks>
+    /// <b>存一份而不是每次 <c>Get</c>。</b> 构造器已经因为"没有 systemPrompt 就抛"而拿到了它；
+    /// 两段分区的正文按调用作用域求值，走的时候还要读 <c>GetSectionOrder</c>（顺序表在同一个
+    /// 服务上），于是一个字段比四处 <c>Get</c> 更能表达"这是同一次装配的身份"。
+    /// </remarks>
+    private readonly PromptService _prompts;
+
+    /// <summary>
+    /// 保留的 <c>run_code</c> 传输，第一次要用时才造（上游 <c>ptcTransport</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么不进层、也不在构造器里造。</b> 逐代理的限制不许削掉它、作用域注册不许遮蔽它，
+    /// 所以它不进任何一层；而"哪些代理会跑 ptc"在构造服务时还不知道，于是它跟着首次
+    /// <see cref="View"/> 出现。它是**一份**：同一个进程里所有 ptc 作用域共享同一条桥的记账。
+    /// </remarks>
+    private ToolDefinition? _ptcTransport;
+
     /// <summary>哪些结论是注册表自己校验过的，以及它们属于哪一次派发。</summary>
     /// <remarks>
     /// <b>用引用键的弱表，不用值相等。</b> 本仓的结论是记录：两条内容相同的结论会是
@@ -112,12 +131,21 @@ public sealed class ToolRuntime
 
         ctx.Provide(ServiceName, this);
 
-        var prompts = ctx.Get<PromptService>(PromptService.ServiceName)
+        _prompts = ctx.Get<PromptService>(PromptService.ServiceName)
             ?? throw new InvalidOperationException(
                 "tools requires the systemPrompt service; load SystemPrompt first");
 
         // caller: ctx —— 这条注册跟着本插件的 fiber 走，卸载时一起消失。
-        _ = prompts.Tools(context => WireSchemas(context.Scope), ctx);
+        _ = _prompts.Tools(context => WireSchemas(context.Scope), ctx);
+
+        // 提示词贡献的两段（上游构造器末尾那三行）。**只在部署默认不是 native 时全局注册**：
+        // 一个在 native 部署下自选 ptc 的作用域由 `PresentAs` 自己再注册一份（B3.9i）——那时
+        // 它看到的是**自己的**那一份，而全局这两段的正文按调用作用域求值、对 native 返回空串。
+        if (_defaultMode != ToolPresentationMode.Native)
+        {
+            _ = _prompts.Section(CollapseSection(), ctx);
+            _ = _prompts.Section(SdkSection(), ctx);
+        }
     }
 
     /// <summary>部署默认的呈现形式（作用域覆盖之下的那一层）。</summary>
@@ -1422,19 +1450,283 @@ public sealed class ToolRuntime
         && ModeFor(scope) == ToolPresentationMode.Ptc
         && !string.Equals(name, RunCodeName, StringComparison.Ordinal);
 
-    private ToolView View(object? scope) => ToolViewBuilder.Build(_layers, scope);
+    private ToolView View(object? scope) =>
+        ToolViewBuilder.Build(
+            _layers,
+            scope,
+            // 呈现基础设施最后解析，且落在能力过滤**之外**（上游 `view()` 末尾那三行）。
+            // 按作用域判定：一个 native 的代理不该因为别的代理呈现 ptc 而在自己的派发表里
+            // 找到 `run_code`。
+            ModeFor(scope) == ToolPresentationMode.Native ? null : RequirePtcTransport());
 
     private ToolProviderResult WireSchemas(object? scope)
     {
         var view = View(scope);
-        var schemas = new List<ToolSchema>(view.Visible.Count);
-        foreach (var definition in view.Visible.Values)
+        var mode = ModeFor(scope);
+        if (mode == ToolPresentationMode.Native)
         {
-            schemas.Add(SchemaOf(definition, detach: false));
+            var every = new List<ToolSchema>(view.Visible.Count);
+            foreach (var definition in view.Visible.Values)
+            {
+                every.Add(SchemaOf(definition, detach: false));
+            }
+
+            return new ToolProviderResult(every, [.. view.KnownNames]);
         }
 
-        return new ToolProviderResult(schemas, [.. view.KnownNames]);
+        // **先校验运行时语言，再投影 schema。** 投影会读 `run_code` 的语言相关描述，而那条路径
+        // 自己有一个 flavor 表守卫；先跑这一句，认不出语言时的**权威**错误才是渲染器表那条
+        // （上游注释：keeps the renderer-table rejection the canonical assembly-time error）。
+        _ = RequirePtcRuntime(mode);
+
+        var ptc = new List<ToolSchema>(1);
+        foreach (var definition in view.Visible.Values)
+        {
+            var schema = SchemaOf(definition, detach: false);
+            if (string.Equals(schema.Name, RunCodeName, StringComparison.Ordinal))
+            {
+                ptc.Add(schema);
+            }
+        }
+
+        // 折叠之后**只有** `run_code` 是模型能直呼的名字，于是 `knownNames` 也只有它——
+        // `toolOrder` 的校验读这一格，一条"ptc 模式下 toolOrder 写着 echo"的部署必须失败。
+        return new ToolProviderResult(ptc, [RunCodeName]);
     }
+
+    /// <summary>读 <c>ctx.ptcRuntime</c> 而不抛（上游 <c>peekRuntime</c>）。</summary>
+    /// <returns>挂着的运行时；没有时为 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// <b>它与 <see cref="RequirePtcRuntime"/> 是两个问题。</b> 这一格回答"有没有运行时"，
+    /// 于是没挂时 schema 能降级成 TypeScript（判据 551）；那一格回答"这次装配能不能成立"，
+    /// 没挂就是一次配置错误。把两者合成一个，症状是"目录生成器读 schema 时崩"。
+    /// </remarks>
+    private PtcRuntime? PeekRuntime() => _ctx.Get<PtcRuntime>(PtcRuntime.ServiceName, strict: false);
+
+    /// <summary>这次装配必须有的运行时（上游 <c>requirePtcRuntime</c>）。</summary>
+    /// <param name="mode">要读的是哪种呈现（只进错误文案）。</param>
+    /// <returns>挂着的运行时。</returns>
+    /// <exception cref="InvalidOperationException">没有运行时，或它的语言没有渲染器。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>用读的时间点，不用静态 <c>inject</c>。</b> 上游注释：一个 inject 条目会让
+    /// <c>ctx.tools</c> 连同它背后每一个工具插件都被"必须存在一个 PTC 运行时"绑架，
+    /// 哪怕部署是 <c>native</c>。
+    /// </para>
+    /// <para>
+    /// <b>两条错误各自指名一种修法。</b> 没有运行时 → 装一个 provider 或把模式改成 native；
+    /// 语言没有渲染器 → 列出已知语言。第二条与 <see cref="RunCode.ResolveFlavor"/> 那条
+    /// （flavor 表）文案不同、判据也不同：这一条是**装配**的权威错误，那一条是**读定义**的路。
+    /// </para>
+    /// </remarks>
+    private PtcRuntime RequirePtcRuntime(ToolPresentationMode mode)
+    {
+        var runtime = PeekRuntime()
+            ?? throw new InvalidOperationException(
+                $"dsh-tools: mode \"{Render(mode)}\" requires a PTC runtime — load a ctx.ptcRuntime "
+                + "implementation (e.g. @deepseek-ai/dsh-ptc-runtime-node) or set tools mode to \"native\"");
+
+        if (!SdkRenderers.ContainsKey(runtime.Language))
+        {
+            throw new InvalidOperationException(
+                $"dsh-tools: no SDK renderer registered for runtime language "
+                + $"{JsText.Quote(runtime.Language)} (known: {KnownSdkLanguages})");
+        }
+
+        return runtime;
+    }
+
+    /// <summary>本仓发布 SDK 渲染的两种语言（上游 <c>SDK_RENDERERS</c>）。</summary>
+    /// <remarks>
+    /// <b>两张表必须步调一致：这张（渲染器）与 <see cref="RunCode.Flavors"/>（flavor）。</b>
+    /// 上游用 <c>satisfies Record&lt;PtcSdkLanguage, …&gt;</c> 让编译器守；本仓两张表都是字典，
+    /// 守它的是一对响亮失败——一个语言只在一张表里时，要么装配抛（这里），
+    /// 要么提示词里出现"声明了工具但渲染不出 SDK"（那张）。
+    /// </remarks>
+    private static IReadOnlyDictionary<string, Func<IReadOnlyList<ToolSdkSchema>, SdkProgramFormat, string>> SdkRenderers { get; } =
+        new Dictionary<string, Func<IReadOnlyList<ToolSdkSchema>, SdkProgramFormat, string>>(StringComparer.Ordinal)
+        {
+            ["typescript"] = TsTypes.RenderToolsSdk,
+            ["python"] = static (schemas, _) => PyTypes.RenderToolsSdkPy(schemas),
+        };
+
+    /// <summary>已知语言（渲染器那张表的），供两处困难错误共用。</summary>
+    private static string KnownSdkLanguages => string.Join(", ", SdkRenderers.Keys.Select(JsText.Quote));
+
+    /// <summary>可见工具里除 <c>run_code</c> 之外的那些，投影成 SDK 声明（上游 <c>sdkSchemas</c>）。</summary>
+    /// <param name="scope">观察作用域。</param>
+    /// <returns>每个可调用工具一份，含它的规范输出类型。</returns>
+    /// <remarks>
+    /// <b>排除的是 <c>run_code</c> 自己。</b> 一个程序不能递归地调 <c>run_code</c>（判据 410 的两半：
+    /// 绑定表里没有它、SDK 里也不声明它），排除必须**两处都做**——只在一处排除，模型会看到一条
+    /// 它调不通的声明。
+    /// </remarks>
+    private IReadOnlyList<ToolSdkSchema> SdkSchemas(object? scope)
+    {
+        var view = View(scope);
+        var schemas = new List<ToolSdkSchema>(view.Visible.Count);
+        foreach (var definition in view.Visible.Values)
+        {
+            if (string.Equals(definition.Name, RunCodeName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var shape = SchemaOf(definition, detach: true);
+            schemas.Add(new ToolSdkSchema(
+                shape.Name,
+                shape.Description,
+                JsonSchemaGuard.AssertSupportedJsonSchema(shape.Parameters),
+                // 输出那棵 schema 在注册时已经断言过、且是规范 JSON（`C279` 的 `.Raw` 通道）。
+                JsonSchemaNode.FromRaw(definition.Output.Schema.Raw)));
+        }
+
+        return schemas;
+    }
+
+    /// <summary>「只能直呼 <c>run_code</c>」那条规则（上游 <c>PTC_ONLY_INSTRUCTION</c>）。</summary>
+    /// <remarks>
+    /// <b>它与执行侧的折叠读同一个判定。</b> 上游注释：同一句用来宣布、也用来拒绝，
+    /// 于是提示词不可能声明一条注册表不执行的规则。
+    /// </remarks>
+    private const string PtcOnlyInstruction =
+        "`run_code` is the only tool you can call directly — a tool call naming any other tool fails. "
+        + "Reach every tool the SDK declares below from inside the program.";
+
+    /// <summary>折叠那一段（上游 <c>collapseSection</c>）。</summary>
+    /// <returns>分区声明。</returns>
+    /// <remarks>
+    /// <b>顺序 800 排在每个工具的引导段（1000 起）之前。</b> 上游注释解释了为什么：
+    /// 每个工具都贡献一段"用它做某事"，而那段话没有一个字提到"怎么够到它"；规则如果排在这些
+    /// 引导之后，模型读完一整页"用 bash 做 X"就发出一次直呼，收到 <c>UNKNOWN_TOOL</c>，
+    /// 然后判定这个部署自相矛盾。
+    /// </remarks>
+    private PromptSection CollapseSection() => new()
+    {
+        Name = "tools:ptc-only",
+        Order = _prompts.GetSectionOrder("PTC_ONLY"),
+        Text = PromptText.Dynamic(
+            context => ModeFor(context.Scope) == ToolPresentationMode.Ptc ? PtcOnlyInstruction : string.Empty),
+    };
+
+    /// <summary>生成的 SDK 那一段（上游 <c>sdkSection</c>）。</summary>
+    /// <returns>分区声明。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b><c>Interpolate = false</c> 是契约。</b> SDK 正文里满是 <c>{{…}}</c> 形状的字面量
+    /// （类型字面量、模板占位），插值会把它们当变量替换掉——判据 180 钉的就是这件事
+    /// （"preserves literal braces"）。
+    /// </para>
+    /// <para>
+    /// <b>正文按**调用作用域**重新生成。</b> 一个在 ptc 部署下自选 native 的代理仍看得见全局这段
+    /// 注册，所以它对 native 返回空串（空分区从渲染里被丢掉），而不是让谁去撤销注册。
+    /// </para>
+    /// </remarks>
+    private PromptSection SdkSection() => new()
+    {
+        Name = "tools:sdk",
+        Order = _prompts.GetSectionOrder("TOOLS_SDK"),
+        Interpolate = false,
+        Text = PromptText.Dynamic(context =>
+        {
+            var mode = ModeFor(context.Scope);
+            if (mode == ToolPresentationMode.Native)
+            {
+                return string.Empty;
+            }
+
+            var runtime = RequirePtcRuntime(mode);
+            var render = SdkRenderers[runtime.Language];
+            return render(SdkSchemas(context.Scope), SdkProgramFormatOf(runtime.ProgramFormat));
+        }),
+    };
+
+    /// <summary>把运行时报的求值形态映射成渲染器的两值枚举。</summary>
+    /// <param name="programFormat">运行时报的形态。</param>
+    /// <returns>渲染器用的形态。</returns>
+    /// <remarks>
+    /// <b>认不出来的形态按 REPL 处理，而不是抛。</b> 上游的类型是两值联合，报不出第三种；
+    /// 本仓这里收的是无约束字符串，于是"报了个拼错的形态"只会让 SDK 少一段 <c>return</c> 说明——
+    /// 而它会**同时**在 <see cref="RunCode.ResolveFlavor"/> 那边被 flavor 表拦住（那里只认两种
+    /// 语言、一种 function-body）。两条路都不会静默给出错的语言。
+    /// </remarks>
+    private static SdkProgramFormat SdkProgramFormatOf(string programFormat) =>
+        string.Equals(programFormat, PtcRuntime.FunctionBodyProgramFormat, StringComparison.Ordinal)
+            ? SdkProgramFormat.FunctionBody
+            : SdkProgramFormat.Repl;
+
+    /// <summary>保留的 <c>run_code</c> 传输（上游 <c>requirePtcTransport</c>）。</summary>
+    /// <returns>共享的那一份定义。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>它永不进入全局层。</b> 逐代理的限制不许削掉它、作用域注册不许遮蔽它——上游靠"不进层、
+    /// 由 <see cref="View"/> 最后追加"做到，而注册面那三条守卫（保留名 / 限制 / 折叠）是另一半。
+    /// </para>
+    /// <para>
+    /// <b>第一次要用时才造。</b> 构造服务时还不知道哪些代理会跑 ptc，而这份定义持有桥的记账。
+    /// 本片交给它的 <c>execute</c> 只有**运行前校验**（描述非空 → 要运行时 → 预算合法），
+    /// 程序真的启动那一段归 B3.9h。
+    /// </para>
+    /// </remarks>
+    private ToolDefinition RequirePtcTransport() =>
+        _ptcTransport ??= RunCode.Create(RunCodePreflightAsync, PeekRuntime);
+
+    /// <summary><c>run_code</c> 的运行前校验（上游 <c>execute</c> 的前三段）。</summary>
+    /// <param name="arguments">已通过静态校验的参数。</param>
+    /// <param name="run">这次执行的视图。</param>
+    /// <returns>永不返回：本片还没有桥。</returns>
+    /// <exception cref="InvalidOperationException">描述为空、没有运行时、或预算不受支持/不合法。</exception>
+    /// <exception cref="NotSupportedException">运行前校验全过，而派发桥还没移植（B3.9h）。</exception>
+    /// <remarks>
+    /// <b>三段的顺序与上游一致，因为顺序本身是契约。</b> 描述那一句先判（它与运行时无关，
+    /// 一次空描述在任何部署上都该同样地失败）；随后才是"有没有运行时"；最后是预算那两条
+    /// ——"这个运行时没有预算选项"与"你给的预算不合法"是两件事，判据 2320 与 2346 各钉一条。
+    /// </remarks>
+    private Task<object?> RunCodePreflightAsync(object? arguments, ToolRunContext run)
+    {
+        _ = run;
+        var args = arguments as IReadOnlyDictionary<string, object?>
+            ?? throw new InvalidOperationException("run_code arguments must be a lossless JSON object");
+
+        var description = args.TryGetValue("description", out var rawDescription) ? rawDescription as string : null;
+        if (description is null || description.Trim().Length == 0)
+        {
+            throw new InvalidOperationException("invalid description: expected a non-empty string");
+        }
+
+        var runtime = RequirePtcRuntime(_defaultMode);
+
+        if (args.TryGetValue("timeoutMs", out var timeoutMs))
+        {
+            if (runtime.Timeout is null)
+            {
+                throw new InvalidOperationException("timeoutMs is not available for this PTC runtime");
+            }
+
+            if (!IsPositiveFinite(timeoutMs))
+            {
+                throw new InvalidOperationException("invalid timeoutMs: expected a positive finite number");
+            }
+        }
+
+        throw new NotSupportedException(
+            "dsh-tools: run_code 的派发桥尚未移植（B3.9h）；运行前校验已通过");
+    }
+
+    /// <summary>一个 JSON 数字是否为正的有限值。</summary>
+    /// <param name="value">参数里那一格。</param>
+    /// <returns>正且有限时为 <see langword="true"/>。</returns>
+    /// <remarks>
+    /// <b>非数字一律是"不合法"，不是"没给"。</b> 上游 <c>typeof '1000'</c> 是字符串、
+    /// <c>Number.isFinite('1000')</c> 为假 ⇒ 报"不合法"。判据 2346 的语料里就有它。
+    /// </remarks>
+    private static bool IsPositiveFinite(object? value) => value switch
+    {
+        double real => double.IsFinite(real) && real > 0,
+        long integer => integer > 0,
+        int integer => integer > 0,
+        _ => false,
+    };
 
     /// <summary>把一份定义投影成模型能看的声明。</summary>
     /// <param name="definition">可见的工具定义。</param>
@@ -1454,10 +1746,15 @@ public sealed class ToolRuntime
     /// （上游 <c>it('requires every raw registration to declare its canonical output')</c>
     /// 说明裸注册是一等路径）。
     /// </remarks>
-    private static ToolSchema SchemaOf(ToolDefinition definition, bool detach) =>
-        detach
-            ? definition.Schema with { Parameters = JsonValues.Snapshot(definition.Schema.Parameters) }
-            : definition.Schema;
+    private static ToolSchema SchemaOf(ToolDefinition definition, bool detach)
+    {
+        // 挂了这个委托的工具**每次投影都重算**（`C317`）：上游那两个 `Object.defineProperty`
+        // getter 只在被读时求值，而本仓的 `Schema` 是值快照。今天只有 `run_code` 挂它。
+        var schema = definition.EmitSchema?.Invoke() ?? definition.Schema;
+        return detach
+            ? schema with { Parameters = JsonValues.Snapshot(schema.Parameters) }
+            : schema;
+    }
 
     private Action Layered(
         Func<ToolLayer, Action> action,

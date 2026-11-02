@@ -195,8 +195,17 @@ internal static class ToolViewBuilder
     /// <summary>算一个作用域的完整视图。</summary>
     /// <param name="layers">层聚合。</param>
     /// <param name="scope">观察作用域；<see langword="null"/> 表示全局视图。</param>
+    /// <param name="reserved">
+    /// 最后追加的呈现基础设施（<c>run_code</c>）；<see langword="null"/> 表示这一作用域不呈现它。
+    /// </param>
     /// <returns>三个集合都填好的视图。</returns>
-    public static ToolView Build(ScopeLayers<ToolLayer> layers, object? scope)
+    /// <remarks>
+    /// <b><paramref name="reserved"/> 只进 <see cref="ToolView.Visible"/>。</b> 上游那三行写在
+    /// <c>knownNames</c> / <c>restrictableNames</c> 冻结**之后**，于是 <c>run_code</c>
+    /// 是"看得见但不可以被 <c>restrict()</c> 命名"的：一份写着 <c>allow: ['run_code']</c> 的
+    /// 限制必须响亮失败（它是保留名），而一份没写它的白名单也不该把它削掉。
+    /// </remarks>
+    public static ToolView Build(ScopeLayers<ToolLayer> layers, object? scope, ToolDefinition? reserved)
     {
         ArgumentNullException.ThrowIfNull(layers);
 
@@ -249,6 +258,13 @@ internal static class ToolViewBuilder
                 knownNames.Add(entry.Key);
                 visible[entry.Key] = entry.Value;
             }
+        }
+
+        // 呈现基础设施最后解析，且在能力过滤之外：注册面拒绝这个保留名，所以这一次插入
+        // 同时也是一条不变式断言。按作用域判定——一个 native 的代理不该在派发表里找到它。
+        if (reserved is not null)
+        {
+            visible[reserved.Name] = reserved;
         }
 
         return new ToolView(visible, knownNames, restrictableNames);

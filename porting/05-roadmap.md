@@ -21258,8 +21258,8 @@ registry 侧实现、以闭包 `resolveWorkingDirectory` 交给桥的。上游�
 | 片 | 内容 | 判据来源 | 前置 |
 |---|---|---|---|
 | **B3.9f** | registry 侧三件前置（staged 接口、dispatch-log 瀑布、cwd 决策）＋ `run_code` 的保留名占位收口 | **上游无判据**（`index.ts` 1323–1340 是私有件）⇒ 自建，每件一条"能看见它"的判据 | — |
-| **B3.9g** | `run_code` 的定义面：flavor 表（TS / TS-function / Python）、`controlParameters`、`escalationGuidance`、`resolveFlavor`（惰性 ＋ 认不出语言就响亮失败）、`jsonNormalizeArgs`、`renderValue`、`CodeRunFailedError` | `mode-aware wire contribution` **26** ＋ `per-program execution controls` **13** | B3.9f |
-| **B3.9h** | 桥本体：绑定枚举、子调用 id、日志、结果延迟、abort、调度器 | `the run_code dispatch bridge` **45** ＋ `the sub-dispatch scheduler` **10** | B3.9g |
+| **B3.9g** | `run_code` 的**定义面 ＋ 装配面**（§210 重划）：flavor 表、`controlParameters`、`escalationGuidance`、`resolveFlavor`、两个投影时求值的 getter、`jsonNormalizeArgs`、`renderValue`、`CodeRunFailedError`；`View` 追加保留名、`WireSchemas` 两支、`SdkSchemas`、两个提示词段、`RequirePtcRuntime`／`RequirePtcTransport` | `mode-aware wire contribution` **25／27** ＋ 2320 ＝ **26／28**（§210） | B3.9f |
+| **B3.9h** | 桥本体 ＋ 调度 ＋ 运行控制：绑定枚举、子调用 id、日志、结果延迟、abort、调度器、`timeoutMs`／`sandbox_permissions`／`justification` 的校验与审批 | bridge **45／48** ＋ scheduler **10／10** ＋ controls 余下 **12／23** ＝ **67／81**（§210） | B3.9g ＋ 沙箱升级面 |
 | **B3.9i** | 收口：`presentAs` 的首批判据、常驻文件策略、状态归属、`presentationMeta` 冻结 | `per-agent presentation` **9** ＋ `PTC standing file policy…` **4** ＋ `PTC state ownership` **2** ＋ 顶层 **1** = **16** | B3.9h |
 
 **为什么不是"一片做完"。** 111 次执行里 **55 次（45 ＋ 10）压在调度与桥上**，而桥的前置件一件
@@ -21465,3 +21465,231 @@ public 照样绿。**清单恰好相等 ＋ 逐个 `IsAssembly`**，任何一次
 **B3.9g**（`run_code` 的定义面：flavor 表、`controlParameters`、`escalationGuidance`、
 `resolveFlavor`、`jsonNormalizeArgs`、`renderValue`、`CodeRunFailedError`）的前置已经齐了。
 它的判据是 `mode-aware wire contribution` **26** ＋ `per-program execution controls` **13**。
+⚠️ **这一行已被 §210 重划**：那 26 是"执行次数"且上游真值是 27，`per-program execution
+controls` 的 13 条全落在 `execute()` 上、不归本片。以 §210 第三节为准。
+
+## §210 B3.9g 的前置实测：判据账重算（111 → 127），且"定义面"不能独立成片（只量不动手）
+
+§209 收尾写着"B3.9g 的判据是 `mode-aware wire contribution` **26** ＋ `per-program execution
+controls` **13**"。按 §198 的老规矩，动手之前先把这两列**逐格量一遍**。量出来的第一件事是：
+**上游的判据账一直是错的**，而且错的方式正是 §205 记过的那种——表格里有一列没人验算。
+
+### 一、`it.each` 的行数之前没数：111 不是 127
+
+§208 的判据表只有"`it` 声明"那一列是真数过的（109，与 §205 的 109 一致）；"执行"那一列是
+**推算**出来的：`109 + 2`，理由是"两处 `it.each`：一为 2 行语料、一为 2 种语言"。实测
+`packages/core/tools/tests/ptc.spec.ts` 有 **9 处 `it.each`**，逐处取数组的字面量行数：
+
+| 行 | `it.each` 的语料 | 行数 |
+|---|---|---:|
+| 180 | `{ mode: 'ptc', language }` × typescript/python | 2 |
+| 465 | `['typescript', 'python']` | 2 |
+| 1668 | 四种输出组合（logs／result／两都有／空） | 4 |
+| 2261 | 两个 sandbox 结果 | 2 |
+| 2346 | `[0, -1, NaN, +Infinity, '1000', null]` | **6** |
+| 2376 | 四种升级配对 | 4 |
+| 2392 | `['rejected', 'cancelled', 'unavailable']` | 3 |
+| 2423 | `['caller', 'policy']` | 2 |
+| 2498 | `['function-body', 'repl']` | 2 |
+
+9 处声明产出 28 次执行 ⇒ **多出 18 次**，于是合计是 **109 声明 / 127 执行**，不是 111。
+分项（`^\s*it(\.skipIf|\.each|)?\(` 逐 `describe` 各数一遍，再把上表的行数补进去）：
+
+| `describe` | 声明 | 执行 | 多出的 18 次在哪 |
+|---|---:|---:|---|
+| `mode-aware wire contribution` | 25 | **27** | 180(2) ＋ 465(2) |
+| `the run_code dispatch bridge` | 45 | **48** | 1668(4) |
+| `per-program execution controls` | 13 | **24** | 2346(6) ＋ 2376(4) ＋ 2392(3) ＋ 2423(2) |
+| `the sub-dispatch scheduler (native concurrency contract)` | 10 | 10 | — |
+| `per-agent presentation` | 9 | 9 | — |
+| `PTC standing file policy and sandbox outcomes` | 4 | **5** | 2261(2) |
+| `PTC state ownership` | 2 | **3** | 2498(2) |
+| 顶层 | 1 | 1 | — |
+| **合计** | **109** | **127** | **18** |
+
+⚠️ **这处错在哪儿**：§208 那一列给 controls 写了"13 / 13"，而那 4 个 `it.each` 一数就是 24。
+"逐格相加＝合计"这条纪律当时只对**声明**列做过，**执行**列是照抄的推算值。以后凡是写"执行次数"，
+必须把每一处 `it.each` 的行数单独列出来（如上表），否则它在字面上与真值分不开。
+**没有跑 `pnpm vitest`**：上游仓 `node_modules` 未装（`ls node_modules/.bin/vitest` 空），
+所以这一列是**按源码数的**，可复现的方法是"点出 9 处 `it.each`、逐个数数组字面量"。
+
+### 二、三个结构性发现（决定怎么切，而不是决定写多少）
+
+**① 装配面整段没移植，而 25 条里 19 条压在它上面。**
+本仓 `ToolRuntime.WireSchemas`（`src/Dsh.Tools/ToolRuntime.cs:1427`）现在是"把可见表全量投影"，
+`mode` 一个字都没读；`tools:sdk` / `tools:ptc-only` 两个提示词段**零注册**（`grep -c "tools:sdk"
+src/` 只有 `TsTypes`/`PyTypes` 的渲染函数与 `PromptOrders` 的序号 5000）；`requirePtcRuntime`、
+`requirePtcTransport`、`sdkSchemas` 三个方法不存在；`View` 也没有"最后追加保留名"那一格
+（上游 `index.ts:1218–1225`）。⇒ 25 条里只有 6 条（490/521/534/551/465/505）读的是**定义面**，
+其余 19 条读的是装配（提示词贡献、SDK 正文、作用域遮蔽、`toolOrder` universe、HMR 释放）。
+
+**② 定义面在 C# 表达不出"惰性"。**
+上游用 `Object.defineProperty(definition, 'description' / 'parameters', { get })`
+（`ptc.ts:770–790`）让**投影那一刻**才求值，于是同一份定义在挂上 ruby 运行时之后**读**才抛
+（判据 534），在没挂运行时的时候**读**就降级成 TypeScript（判据 551）。本仓
+`ToolDefinition.Schema` 是 `ToolSchema` 的**值快照**（`C286`：`Dsh.Ai.ToolSchema` 是 sealed
+record，"读 schema"就是读那一份）。冻结在注册时刻的后果是：534 会在 `get()` 里抛（判据要求
+"读 `description`"才抛）、521 的 python 分支会因为注册早于运行时挂载而永远是 TS。⇒ 需要**一格
+委托**（投影时求值），见第三节的 `C317`。
+
+**③ `per-program execution controls` 13 条全都落在 `execute()` 上，而沙箱升级那一层零移植。**
+它们断言的是 `runtime.lastRequest`（"程序有没有真的启动"）与 `result.isError`，而 5 条要
+`APPROVAL` 面：`validateEscalationArgs` / `approveEscalation` / `ESCALATION_TARGETS`
+（`packages/sandbox/sandbox/src/escalation.ts`，208 行）在本仓 **`grep -c Escalation src/` = 0 命中**。
+`Dsh.Sandbox.Policy` 只有**策略服务**（`C293` 明写"执行侧还没有移植计划"）。⇒ 这 13 条不是
+"定义面"的判据，把它们记在 g 名下会让 g 的验收标准落在一个不存在的模块上。
+
+### 三、按"哪一片的判据打得动它"重划（不是按文件行数切）
+
+| 片 | 内容 | 判据（声明／执行） | 前置 |
+|---|---|---|---|
+| **B3.9g**（重划） | `run_code` 的**定义面 ＋ 装配面**：三段 flavor、`controlParameters`、`escalationGuidance`、`resolveFlavor`、两个投影时求值的 getter、`jsonNormalizeArgs`、`renderValue`、`CodeRunFailedError`；`View` 追加保留名、`WireSchemas` 两支、`SdkSchemas`、两个提示词段、`RequirePtcRuntime`、`RequirePtcTransport` | wire **25／27** ＋ 2320（它读的全是 `tools.schemas()`，其 `execute` 尾巴走"运行前校验"就够）＝ **26／28** | B3.9f |
+| **B3.9h** | 桥本体 ＋ 调度 ＋ 运行控制：绑定枚举、子调用 id、日志、结果延迟、abort、调度器、`timeoutMs`／`sandbox_permissions`／`justification` 的校验与审批 | bridge **45／48** ＋ scheduler **10／10** ＋ controls 余下 **12／23** ＝ **67／81** | B3.9g ＋ 沙箱升级面 |
+| **B3.9i** | 收口：`presentAs` 的作用域投影、常驻文件策略、状态归属、`presentationMeta` 冻结 | **16／18** | B3.9h |
+| | | **109／127** | |
+
+**为什么 2320 归 g 而不是 h。** 它的五条断言读的全是 `tools.schemas()` 拿到的 schema：
+`Default 120000; capped at 600000`（`controlParameters` 按 `runtime.timeout` 换描述）、
+`sandbox_permissions`（`runtime.sandboxMode` 在场才出现）、`Nested tools retain their own
+policies`（`escalationGuidance`）、`Programs start with an empty environment.`
+（`runtime.executionInstructions`）、以及那句 cwd 说明（`runtime !== undefined` 才追加）。
+python 那半段是"没有 timeout 就没有 `timeoutMs`；描述里没有 instructions；描述里有 cwd 那句"。
+它只有**尾巴三行**碰 `execute`，而那三行断言的是"`timeoutMs` 在这个运行时上不可用"⇒
+`result.isError` 且 `lastRequest` 未设置——**运行前校验**就足以给出，不需要跑程序。
+
+**为什么 g 的 `execute` 只落"运行前校验"。** 上游 `execute` 的第一步是
+`args.description.trim().length === 0` → `invalid description: …`，第二步 `requireRuntime()`，
+第三步才进 `run()`（escalation → timeout → 审批 → cwd → 调度）。g 落前两段 ＋ `timeoutMs`
+两条校验；程序真启动的那一段（`runtime.resolve/run`）与它下面的一切归 h。**这一刀的判据在
+h 那侧**：`it('executing run_code under a missing runtime is a structured isError, not a crash')`
+与 2320 的尾巴都打在这一层上。⚠️ 交接时要写清：g 的 `execute` 是**半截**，h 补的不是"几个 if"
+而是"`runtime.RunAsync` 以下整条管线"；两片之间 `run_code` 的**可观测行为**是"能在 schema 里
+看见、调用会失败"——这正是 534/551 所要求的"读 schema 时要抛/要降级"的同一种诚实。
+
+### 四、本片要动的两处结构（先记下来，落的时候登号）
+
+1. **`ToolDefinition` 加一格委派**（`C317`）：`Func<ToolSchema>?` 形状的"投影时重算"，
+   `SchemaOf` 读它。理由见第二节 ②。⚠️ 这一格**不能**用默认参数掩盖：上游那两个 getter 是
+   *enumerable 的既有属性*，本仓的可空委托就是"挂没挂"本身（`C286` 的同一条）。
+2. **`ToolView` 要能装下保留名而 `RestrictableNames` 装不下它**：上游 `view()` 末尾
+   `visible.set(RUN_CODE_NAME, requirePtcTransport())`，而 `knownNames`/`restrictableNames`
+   在它之前就冻结了——于是 `run_code` **可见但不可被 `restrict()` 命名**（判据 397 的
+   前半句）。本仓 `ToolViewBuilder.Build` 现在把三者一起产出，追加保留名必须**只动 `Visible`**。
+
+### 五、下一步
+
+按第三节的 g 开工：先落定义面（纯函数，判据 490/521/534/551/465/505 ＋ 2320 的 schema 半段），
+再落装配面（`View` 追加、`WireSchemas` 两支、`SdkSchemas`、两个提示词段、两处响亮失败），
+最后是 `execute` 的运行前校验。判据 **26 声明 / 28 执行**，一条都不外借。
+
+## §211 B3.9g：`run_code` 的定义面＋装配面（判据 24 条、变异 17 条 17 红、`C317`）
+
+§210 把 §208 的切法重划过一次：这一片**不是**"定义面"，是"定义面＋装配面"，因为那 25 条上游
+判据里 **19 条压在装配上**，而装配在本仓此前是"把可见表全量投影"（没有 `mode` 这一支）。判据
+来源按重划后的账：`mode-aware wire contribution` **24／26**（25 条里让掉 2 条，见第五节）＋
+`per-program execution controls` 的 **2320**（1／1）＝ **24 声明／26 执行**，实测
+`Dsh.Tools.Tests` **271**（245 ＋ 26），全绿。
+
+### 一、落了什么
+
+| 件 | 位置 | 一句话 |
+|---|---|---|
+| 三段 flavor ＋ `FlavorFor` | `RunCodeDefinition.cs` | TS／TS-function-body／Python；两段文本同源，模型不会照着"写异步函数体"去写、又被"写完整程序"校验 |
+| `DescriptionParamDescription` | 同上 | `description` 参数的文案，与语言无关 |
+| `Controls` ＋ `ControlParameters(runtime)` | 同上 | `timeoutMs`／`sandbox_permissions`／`justification` 按运行时的两格能力裁剪（没有运行时 ⇒ 交基础表） |
+| `EscalationGuidance(runtime)` | 同上 | 一句话、两个落点：描述末尾（事先知情）与失败文本末尾（事后别重放） |
+| `ResolveFlavor(peek)` | 同上 | 没运行时降级 TS；`Object.hasOwn` 守卫换成 `ContainsFlavor` 并**自己拥有**"报了未知语言"那一格 |
+| `RenderValue` / `RenderJsonValue` | 同上 | 迭代式渲染（显式栈），缩进超过 10 字符整棵子树压平 |
+| `Render` | 同上 | 日志 ＋ 返回值 ＋ 沙箱两句；全空时 `(run_code completed with no output)` |
+| `Create(execute, peek)` | 同上 | 静态 spec 编译一次（校验与语言无关）＋ `EmitSchema` 挂上投影时重算 |
+| `View` 追加保留名 | `ToolRuntime.cs` | 只进 `Visible`，不进 `knownNames`／`restrictableNames` |
+| `WireSchemas` 两支 | 同上 | native＝全表；ptc＝**先** `RequirePtcRuntime`（权威错误是渲染器表那条）**再**投影，只留 `run_code`，`knownNames` 也只有它 |
+| `SdkSchemas` / `SdkRenderers` / `SdkSection` / `CollapseSection` | 同上 | SDK 正文按语言选渲染器（`Interpolate = false`）、折叠规则排 800（在每个工具的引导段之前） |
+| `RequirePtcRuntime` / `PeekRuntime` | 同上 | 两处响亮失败：没有运行时（指名两种修法）／语言没有渲染器（列出已知两种） |
+| `RunCodePreflightAsync` | 同上 | `execute` 的**前三段**：描述非空 → 要运行时 → 预算两条；之后是一条 `NotSupportedException`（诚实标出桥未移植） |
+
+### 二、三处结构决定（都是"上游有、本仓没有那个承载物"）
+
+**① `ToolDefinition` 多一格 `EmitSchema`（`C317`）。** 上游的 `description` / `parameters` 是
+`Object.defineProperty` 的**可枚举 getter**，"投影那一刻"才求值：同一份定义在挂上 ruby 之后
+**读**才抛（534）、没挂运行时**读**就降级（551）。本仓的 `Schema` 是值快照，冻结在注册时刻
+——冻结的症状不是"文案旧了"，而是那两条判据失去落点（该抛的那次在 `get()` 里就抛、该降级的
+那次永远读不到运行时）。落成 `Func<ToolSchema>?`，只有 `run_code` 挂它。
+
+**② `ToolView` 的三个集合必须分账。** 上游 `view()` 末尾把 `run_code` 塞进 `visible`，而
+`knownNames` / `restrictableNames` 在那之前就冻结了——于是它是"看得见、可以在 `toolOrder` 里
+被点名、但不可以被 `restrict()` 命名"的。本仓原先把三者一起产出，这一片给 `Build` 加了
+`reserved` 参数，**只**动 `Visible`（判据：`KeepsRunCodeInTheToolOrderUniverse…` 判前者，
+`ReservesTheNameAgainstScopedShadows…` 判后者）。
+
+**③ `EscalationTargets` 不能写成静态字段。** 它被 `Controls` 的静态初始化引用，而静态字段按
+**声明序**初始化：写在后面时 `Controls` 里读到的是 `null`（`enum: null` 的参数表会在装配时才
+炸）。改成每次现算的表达式属性——三处消费都是"读一下就丢"。
+
+### 三、判据的两处"让掉"，与它们各自的归属
+
+| 上游判据 | 为什么不在这片 | 归谁 |
+|---|---|---|
+| `never exposes run_code to programs (no recursive dispatch path)` | 断言的是**绑定表**长什么样（程序手里有没有那个句柄），没有桥就没有观察面 | B3.9h（桥本体） |
+| `treats expert assembly output as authoritative in mode ptc` | 走 `system-prompt/assemble` 瀑布的权威性，与工具侧一行代码都不相干（这一片只提供"贡献什么"，不提供"别人改过怎么办"） | B3.9i（收口） |
+
+于是全片账重新对齐：g **24／26**、h **68／82**、i **17／19**，合计仍是 **109／127**。
+
+### 四、一处**假变异**（M1 第一轮）
+
+M1 原写"把 `new List<ToolSchema>(view.Visible.Count)` 改成 `(0)`"，跑出来 **GREEN**。原因：
+那一格只是**容量**，后面 `foreach` 照样 `Add` ⇒ 两种写法在任何输入上都同形，是**哑变异**。
+改成"`every.Add(...)` → `_ = ...`"（只投影不装表）才红。§204 记过同一课：**先问两种写法在
+哪些输入上分岔**，再写变异。
+
+### 五、下一步
+
+**B3.9h**（桥本体 ＋ 调度 ＋ 运行控制，**68／82**）的三件前置**已经齐了**：staged 四步
+（§209）、`tools/ptc-dispatch-log` 瀑布（§209）、`cwd` 接缝（§209），加上本片的"`execute` 是
+半截、桥补 `runtime.RunAsync` 以下整条管线"这个明确的接缝。⚠️ 但它还缺**一件本仓完全没有的
+东西**：沙箱升级面（`validateEscalationArgs` / `approveEscalation` / `ESCALATION_TARGETS`，
+`packages/sandbox/sandbox/src/escalation.ts` 208 行，本仓 `grep -c Escalation src/` = 0）——
+`per-program execution controls` 的 12 条里有 5 条要它。开工前先按 §198 量一遍那 208 行，
+再决定是"先落升级面（新片 B3.9j）"还是"把 h 的 12 条再拆一半"。
+
+### 六、变异表（17 条 17 红 / 0 绿 / 0 编译失败 / 0 挂住）
+
+| 变异 | 打哪儿 | 打红的判据 |
+|---|---|---|
+| M1 | native 支只投影不装表 | `NativeModeContributesEverySchema…` |
+| M2 | ptc 支不筛保留名 | `PtcModeContributesExactlyRunCode…` |
+| M3 | `knownNames` 交过滤前的全集 | `RejectsTheAssemblyWhenToolOrderNamesANativeTool…` |
+| M4 | `View` 不追加保留名 | `PtcModeContributesExactlyRunCode…`（并连带 15 条） |
+| M5 | 限制面放行保留名 | `ReservesTheNameAgainstScopedShadows…` |
+| M6 | SDK 声明不排除 `run_code` | `PtcModeContributesExactlyRunCode…` |
+| M7 | 不查渲染器表 | `RejectsEveryAssemblyWhenTheLanguageHasNoRegisteredRenderer` |
+| M8 | SDK 段参与插值 | `PreservesLiteralBracesInTheSdkText` |
+| M9 | 折叠段永不发正文 | `PtcModeStatesTheRunCodeOnlyRule…` |
+| M10 | 投影不重算（`EmitSchema` 被忽略） | `EmitsATypescriptFlavoredSchema…`（并连带 4 条） |
+| M11 | 不拼运行时自己的程序说明 | `AdvertisesConfiguredTimeoutValues…` |
+| M12 | 不拼 cwd 那句 | `AdvertisesConfiguredTimeoutValues…` |
+| M13 | 上限写成默认值 | 同上 |
+| M14 | 预算能力判断成不可达 | 同上 |
+| M15 | flavor 守卫恒真 | `ResolvesTheFlavorLazilyAndFailsLoud…` |
+| M16 | 降级目标换成 Python | `DegradesTheFlavorToTypescript…` |
+| M17 | 函数体与 REPL 判反 | `EmitsATypescriptFlavoredSchema…` |
+
+**按去重判据名数**：17 条打到 **10 个**不同判据（`Advertises…` 独占 4 条、`PtcModeContributes…` 3 条）。
+`Advertises…` 那 4 条是**同一个因的不同后果**（三个字段 ＋ 描述的两段），不算"一个变异打红四处覆盖"。
+
+### 七、这一轮额外抓到的三件事
+
+1. **`run_code` 的"native 不呈现"那半今天不可达。** `CollapseSection` / `SdkSection` 只在
+   部署默认不是 native 时**注册**（上游构造器同样），于是"native 作用域渲染空串"这条分支
+   在 `PresentAs`（B3.9i）落下之前没有落点。M9 第一版正是打这一侧 ⇒ **GREEN**；改成打 ptc
+   那一侧才红。同 `C310` 的处置：如实记"构造不出失败面"，归 B3.9i。
+2. **一个变异会把整份跑成"无汇总行"。** M12（删 cwd 那句）第一轮的结果是
+   `FAIL: Advertises…` ＋ `<NO SUMMARY>` ——判据进程没给出汇总行。按纪律**不计覆盖**，改过之后
+   单独重跑才拿到干净的红。⚠️ "整份无汇总行"这件事本身还没查清（可能是某条判据抛了断言之外的
+   异常），列进下一片开工时的第一件事。
+3. **一处环境债**：上一轮的变异脚本被 120 秒上限 SIGTERM 掐断在 M12 之后，**源码带着 M12 的
+   改动**留在工作树里，而 `RunCodeDefinition.cs` 是**未跟踪文件**（`git status` 看不出来、
+   `git checkout` 也救不了）⇒ 紧接着的一整轮变异是在脏树上跑的，全部数字作废、重跑。
+   **教训**：变异脚本必须自己验"开工前这一份是 pristine"（比对 `sha256`），并且整轮要放在后台跑。
+   同族的另一半这一片也踩了：**还原之后没有重建就报数** ⇒ 那一份 exe 还是 M14 的产物，
+   `Total: 271, Failed: 1`；重建后 **271 / 0**。"还原不重建"是五源里的第四条，记在这里。

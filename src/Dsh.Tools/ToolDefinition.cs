@@ -305,6 +305,9 @@ public union ToolExecutionResult(ToolExecutionResult.Success, ToolExecutionResul
 /// </param>
 /// <param name="PresentCall">待执行状态的呈现意图；省略表示走通用卡片。</param>
 /// <param name="PresentResult">完成状态的呈现意图；省略表示保留待执行标题、直接渲染原始结果内容。</param>
+/// <param name="EmitSchema">
+/// **投影这一刻**才求值的声明；省略表示就用 <paramref name="Schema"/> 那一份快照。
+/// </param>
 /// <remarks>
 /// <para>
 /// <b>不继承 <c>ToolSchema</c>，改成持有它。</b> 上游 <c>ToolDefinition extends ToolSchema</c>
@@ -319,6 +322,15 @@ public union ToolExecutionResult(ToolExecutionResult.Success, ToolExecutionResul
 /// <c>defineTool</c> 的软校验都读这个差别；本仓的可空委托就是那个差别本身，
 /// 不存在"挂了但值是 null"这种状态。
 /// </para>
+/// <para>
+/// <b><see cref="EmitSchema"/> 是"属性 getter"在 C# 里的落点（`C317`）。</b> 上游的
+/// <c>run_code</c> 把 <c>description</c> / <c>parameters</c> 写成 `Object.defineProperty` 的
+/// **可枚举 getter**，于是同一份定义在挂上另一个运行时之后、或者根本没挂运行时的时候，
+/// **读它**才求值（一次抛、一次降级）。本仓的 <see cref="Schema"/> 是值快照，冻结在注册时刻；
+/// 冻结的后果不是"文案旧了"，而是那两条判据失去落点：该抛的那次在 `get()` 里就抛了、
+/// 该降级的那次永远读不到运行时。于是留一格委托，**只有** <c>run_code</c> 挂它，
+/// 其余工具全是 <see langword="null"/>（读的还是那一份快照）。
+/// </para>
 /// </remarks>
 public sealed record ToolDefinition(
     ToolSchema Schema,
@@ -329,7 +341,8 @@ public sealed record ToolDefinition(
     int? TimeoutMs = null,
     Func<object?, bool>? IsConcurrencySafe = null,
     Func<object?, ToolCallView?>? PresentCall = null,
-    Func<object?, ToolResult, ToolResultView?>? PresentResult = null)
+    Func<object?, ToolResult, ToolResultView?>? PresentResult = null,
+    Func<ToolSchema>? EmitSchema = null)
 {
     /// <summary>工具名；**唯一来源是 <see cref="Schema"/> 里那一份**。</summary>
     /// <remarks>
