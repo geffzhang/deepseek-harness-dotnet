@@ -51,8 +51,75 @@ public static class JsonValues
     /// <c>undefined</c>，于是**整棵树**都算失败；把不可序列化的那一格悄悄丢掉会让
     /// "参数里有一个回调"从一条失败变成一次静默的改参。
     /// </para>
+    /// <para>
+    /// <b>走路是迭代的（`C330`）。</b> 返回值可以深到 5,000 层（上游 1907／1786 就是拿这个深度
+    /// 判的），递归版在这里是**栈溢出**——实测这个深度下必炸，炸掉的是整个进程，连汇总行都不留。
+    /// 规则与 <see cref="JsonNodes"/> 一样：先造容器，再用显式栈把孩子填进去；一遇到不认识的形状
+    /// 就地作废（"整棵失败"的语义不变）。
+    /// </para>
     /// </remarks>
     public static bool TrySnapshot(object? value, out object? snapshot)
+    {
+        if (!Leaf(value, out snapshot))
+        {
+            return false;
+        }
+
+        if (!IsContainer(value))
+        {
+            return true;
+        }
+
+        var pending = new Stack<(object Source, object Target)>();
+        pending.Push((value!, snapshot!));
+        while (pending.Count > 0)
+        {
+            var (source, target) = pending.Pop();
+            if (source is IReadOnlyDictionary<string, object?> map && target is Dictionary<string, object?> copy)
+            {
+                foreach (var (key, item) in map)
+                {
+                    if (!Leaf(item, out var child))
+                    {
+                        snapshot = null;
+                        return false;
+                    }
+
+                    copy[key] = child;
+                    if (IsContainer(item))
+                    {
+                        pending.Push((item!, child!));
+                    }
+                }
+
+                continue;
+            }
+
+            var items = (List<object?>)target;
+            foreach (var item in (IEnumerable<object?>)source)
+            {
+                if (!Leaf(item, out var child))
+                {
+                    snapshot = null;
+                    return false;
+                }
+
+                items.Add(child);
+                if (IsContainer(item))
+                {
+                    pending.Push((item!, child!));
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>换一格：标量原样、容器造空的、不认识的形状判失败。</summary>
+    /// <param name="value">这一格。</param>
+    /// <param name="snapshot">换好的值（容器是**空壳**，孩子由调用方填）。</param>
+    /// <returns>这一格的形状过得了无损边界时为 <see langword="true"/>。</returns>
+    private static bool Leaf(object? value, out object? snapshot)
     {
         switch (value)
         {
@@ -64,44 +131,16 @@ public static class JsonValues
                 snapshot = value;
                 return true;
 
-            case IReadOnlyDictionary<string, object?> map:
-            {
-                var copy = new Dictionary<string, object?>(map.Count, StringComparer.Ordinal);
-                foreach (var (key, item) in map)
-                {
-                    if (!TrySnapshot(item, out var child))
-                    {
-                        snapshot = null;
-                        return false;
-                    }
-
-                    copy[key] = child;
-                }
-
-                snapshot = copy;
-                return true;
-            }
-
-            case IEnumerable<object?> list:
-            {
-                var copy = new List<object?>();
-                foreach (var item in list)
-                {
-                    if (!TrySnapshot(item, out var child))
-                    {
-                        snapshot = null;
-                        return false;
-                    }
-
-                    copy.Add(child);
-                }
-
-                snapshot = copy;
-                return true;
-            }
-
             case System.Text.Json.Nodes.JsonNode node:
                 snapshot = node.DeepClone();
+                return true;
+
+            case IReadOnlyDictionary<string, object?> map:
+                snapshot = new Dictionary<string, object?>(map.Count, StringComparer.Ordinal);
+                return true;
+
+            case IEnumerable<object?> list:
+                snapshot = new List<object?>(list is ICollection<object?> sized ? sized.Count : 0);
                 return true;
 
             default:
@@ -109,6 +148,12 @@ public static class JsonValues
                 return false;
         }
     }
+
+    /// <summary>这一格是不是还要往下填。</summary>
+    /// <param name="value">这一格。</param>
+    /// <returns>是字典或列表时为 <see langword="true"/>。</returns>
+    private static bool IsContainer(object? value) =>
+        value is IReadOnlyDictionary<string, object?> or IEnumerable<object?>;
 
     /// <summary>按 JSON 纯值的形状深拷贝一个值（上游 <c>snapshotJsonValue</c> 的本体）。</summary>
     /// <param name="value">要拷贝的值。</param>
