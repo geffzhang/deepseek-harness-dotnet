@@ -21904,6 +21904,12 @@ g 让掉的那两条**先记在 h 与 i 名下**（它们是那两片各自要�
 中间那次 epoch 翻转。归档 **`C320`（gap，未修）**，修法与有界判据写在条目里：
 本片不改 Cordis 状态机（会牵动 `Dsh.Cordis.Tests` 55 条与 Loader/Boot 的拆树语义），单独立片。
 
+⚠️ **仓里早就有这条的脚印**：`test/Dsh.Tools.Tests/ToolRuntimePipelineTests.cs` 的
+`ApprovalFixture` 结尾写着"主动 `Fiber.DisposeAsync()` 会在这里变成一条与判据无关的等待
+（实测：整类连跑时约一半的运行挂在这一句上）"——当时按"测试的毛病"绕开了（不释放上下文），
+现在的转储说明**它是 Cordis 层的**：同一个 `DisposeAsync → RestartAsync → AwaitAsync`。
+`C320` 落地后那句绕行注释应当可以删掉并换成一条判据。
+
 ### 三、量法换成 `degrade_retry.py`
 
 `degrade_baseline.py` 有两个洞，这次都补进去了：
@@ -21937,3 +21943,63 @@ g 让掉的那两条**先记在 h 与 i 名下**（它们是那两片各自要�
   `dumpasync` 在 .NET 11 上只给调用链、不给完整的等待对象（它自己会告警）。
 - **判据会挂住这件事，反过来也会挂住报数**。这一条以前只写在判据纪律里（给有界等待让它变红），
   现在有了生产侧的例子：`C320` 的修法之一就是"把不收敛变成一次响亮的失败"。
+
+## §214 B3.9h 第一片：审批接缝适配器（判据 4 条、变异 5 条 5 红、`C319` 的丢弃点正面判住）
+
+§212 第五节写的开工头一件事就是它：把 `IToolApprovalSeam`（`Dsh.Tools`，`C309`）适配成
+`IEscalationApprover`（`Dsh.Sandbox.Escalation`，L4）。这一片只做适配器这一条边，
+桥本体（`peekApprover` 之后的调用、调度、运行控制）留在下一片。
+
+### 一、为什么适配器只能住在这里
+
+两头的接口分属两个工程：`IToolApprovalSeam` 在 `Dsh.Tools`（L5），`IEscalationApprover` 在
+`Dsh.Sandbox.Escalation`（L4）。同层不得横向（§195），L4 也看不到 L5 ⇒ **唯一**同时看得见两者的
+地方就是消费者 `Dsh.Tools`。升级面自己的注释已经把这句话写死了（"接口住在这里，适配器住在
+消费者"），上游也是这么分的：工具层闭包住 `ctx.approval.request(...)` 再递给 `approveEscalation`，
+沙箱包既不认识审批包、也不认识代理包。
+
+```csharp
+public Task<ApprovalOutcome> AskAsync(EscalationAsk ask) =>
+    seam.RequestToolApprovalAsync(ask.Agent, ask.ToolName, ask.CallId, ask.Reason, ask.Signal);
+```
+
+五个字段四个原样过，`DisplayReason` **没有去处**——这一行就是 `C319` 的丢弃点。
+`Peek(ctx)` 与 `ToolRuntime` 里那句审批查找是**同一个查找**（同一个服务名、同样 `strict: false`）：
+升级提问与工具审批不该在"装没装"上给出两个答案。
+
+### 二、判据（4 条，`Dsh.Tools.Tests` 272 → 276）
+
+| 判据 | 钉的是 |
+|---|---|
+| `ForwardsTheCallIdentityAndTheAuditReasonVerbatim` | 代理是**同一个引用**、工具名不改、调用 id 不丢、审计理由逐字、信号是**同一个对象** |
+| `DropsTheLocalizedDisplayReasonAtTheAdapterBoundary` | 接缝收到的 `reason` 是审计理由、**不是** `displayReason.en`；没有调用 id 时原样传 `null` |
+| `PeekReturnsNullWhenNoApprovalServiceIsMounted` | 机会式消费的"读不到"那一支 |
+| `PeekFindsTheMountedSeamAndRoutesThroughIt` | 读得到时把提问送到同一个接缝上 |
+
+**"丢掉"必须有判据，而且必须是半条反过来的那种。** 只写"递下去的是审计理由"是半条：把
+`DisplayReason.En` 误接成 `reason`，那句断言照样绿——两个候选值都是非空字符串。所以两个字符串
+在夹具里**故意写成两句不同的话**，再加一条 `Assert.NotEqual(DisplayEnglish, seen.Reason)`。
+M1 红 3 条（两个正向判据各一处 ＋ 这条），正是它该有的形状。
+
+### 三、变异 5 条 5 红
+
+| # | 变异 | 结果 |
+|---|---|---|
+| M1 | `displayReason.en` 顶替 `reason` | **RED(3)** |
+| M2 | 丢掉调用 id（审批记录与这次工具调用接不上） | RED(1) |
+| M3 | 丢掉信号（取消到不了这次提问） | RED(1) |
+| M4 | 没装审批服务时也给一个空壳 approver（`: null` → `: new SeamEscalationApprover(null!)`） | RED(1) |
+| M5 | `Peek` 查错名字（`"approval-service"`）⇒ 升级提问与工具审批走不到同一条通道 | RED(1) |
+
+**M4 的第一版是哑变异**：把 `Get(..., strict: false)` 改成 `strict: true`，结论**不变**。
+去读契约才明白——`strict` 不是"找不到就抛"，它筛的是"**已就绪的实现**"；服务**未提供**时两种
+取值都返回 `null`（`Context.cs:200` 的 XML 注释就写着"未提供或类型不符时为 null"）。
+§211 记过同族："换参数结论不变 ⇒ 先问两种写法在哪些输入上分岔"。这一条尤其容易骗过 `--check`：
+片段唯一、能编译、跑完还绿，只有**去读那一行代码的契约**才知道它什么也没改。
+
+### 四、下一步（B3.9h 剩下的部分）
+
+本片落了 `peekApprover` 的落点（`SeamEscalationApprover.Peek`），但桥还**没有**调用它：
+`run_code` 的 `execute` 目前只到运行前校验（§211）。下一片按上游 `ptc.ts` 380–420 行的顺序接上：
+`timeoutMs` 正数校验 → `standingPolicy` → `approveEscalation`（用 `Peek`）→ `resolveWorkingDirectory`
+→ `throwIfAborted` → run-scoped abort controller。判据账见 §212 第七节（h 68／82）。

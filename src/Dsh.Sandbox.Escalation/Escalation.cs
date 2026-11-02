@@ -39,7 +39,7 @@ public sealed record EscalationRequest
 /// <b>⚠️ 它到不了审批服务。</b> 本仓审批那侧（<c>Dsh.Approval</c> 的 <c>ApprovalRequest</c>）
 /// 没有 <c>displayReason</c> 这一格（<c>C296</c>：没有 UI 消费者）。于是这份文案在**升级面
 /// 自己的接缝**上是完整的、有判据的，而在 <c>Dsh.Tools</c> 把它适配成审批调用时被丢弃。
-/// 登号 <c>C318</c>。
+/// 登号 <c>C319</c>。
 /// </para>
 /// </remarks>
 public sealed record EscalationDisplayReason
