@@ -21192,3 +21192,86 @@ L4 → 跟着 `C293` 的词表安置理由走；`PtcRunSpec` 组合而非继承 
   （本片）与注册表的 `PresentAs` / PTC 折叠判别（§203）；缺的是**折叠两段提示词**与派发桥。
 - **`agent-loop` 本体 1,731 行 / `agent` 剩 510 行**——以及 §206 挂账的那 2 条 `SIGKILL` e2e。
 - **B3.5 MAF 外壳 / B4 收尾（credentials、settings、CLI 输出面）/ B5 协议服务。**
+
+## §208 候选实测：`ptc.ts` 要切成四片，且有**三件 registry 侧前置**（只量不动手）
+
+§207 收尾时账本写着"`ptc.ts`（792 行）的前置件齐了两件，缺的是折叠两段提示词与派发桥"。按 §198
+的做法，动装配层之前**先读 spec 的夹具**：这一读把"一片"读成了"一片 ＋ 三件前置 ＋ 四个子片"。
+
+### 一、spec 比源大三倍，而且判据全压在桥的**两侧**
+
+`packages/core/tools/src/ptc.ts` **792 行**，`tests/ptc.spec.ts` **2,528 行**——
+**109 个 `it` 声明 / 111 次执行**（两处 `it.each`：一为 2 行语料、一为 2 种语言），分 7 个
+`describe` ＋ 1 条顶层用例：
+
+| `describe` | `it` 声明 | 执行 | 它真正压住的东西 |
+|---|---:|---:|---|
+| `mode-aware wire contribution` | 25 | 26 | 提示词贡献（`native` 全 schema／`ptc` 只 `[run_code]` ＋ SDK 段）、SDK 正文与顺序、花括号字面量、作用域遮蔽 |
+| `the run_code dispatch bridge` | 45 | 45 | 绑定桥：序列化、abort、JSON 归一、错误映射、事件、静默 |
+| `per-program execution controls` | 13 | 13 | `timeoutMs` / `sandbox_permissions` / `justification` 的校验与审批 |
+| `the sub-dispatch scheduler (native concurrency contract)` | 10 | 10 | 并行 / 独占、commit 顺序、静默与「排队未启动被放弃」 |
+| `per-agent presentation` | 9 | 9 | `presentAs` 的按作用域投影 |
+| `PTC standing file policy and sandbox outcomes` | 4 | 4 | 常驻文件策略与 `PtcRunSandbox` 的三个字段 |
+| `PTC state ownership` | 2 | 2 | `stateOwners` 的按归属者隔离 |
+| 顶层（`logs detached frozen nested metadata…`） | 1 | 1 | `presentationMeta` 的快照冻结与重放 |
+| **合计** | **109** | **111** | |
+
+### 二、夹具实测：`setup()` 只装四件，但其中一件本仓没有
+
+```
+ctx = new Context()
+provideWorkingDirectoryFixture(ctx)          // ← 本仓没有 workingDirectory 服务
+ctx.plugin(SystemPrompt)                     // ✅ 103 条判据
+ctx.plugin(ToolRuntime, { mode, maxParallelSubCalls })  // ✅ 229 条
+ctx.plugin(FakeRuntime)                      // ✅ 本片刚落（14 条）
+```
+
+**`workingDirectory` 是这四件里唯一缺的**。但实测下来它**不是**阻塞项：上游 `ptc.ts` 自己
+**一次都没读过** `workingDirectory`（全文 grep 只有第 725 行的 `sandboxPolicy`）；它是由
+registry 侧实现、以闭包 `resolveWorkingDirectory` 交给桥的。上游那份夹具本身只有 7 行
+（`packages/test-support/agent-loop-testkit/src/working-directory-fixture.ts`：`defaultDirectory`
+＋ `get(session)` ＋ `ensure(agent)`）。⇒ 本仓要么在注册表侧提供一个等价闭包（本仓的 cwd 来源是
+`PtcRunRequest.Cwd` 与会话 header），要么把这格显式记成 gap。**这一格必须在 B3.9f 定下来**，
+因为 `run_code` 的 `cwd` 是程序唯一能看见的目录。
+
+### 三、三件 registry 侧前置（都不在 `ptc.ts` 里，但没有它们桥写不出来）
+
+| 缺口 | 本仓现状 | 需要什么 |
+|---|---|---|
+| **staged 调度接口** | §204 的 `prepare → dispatch → finalize → finish` 四步**全是 `private`**；上游用 `registry[TOOL_RUNTIME_SCHEDULER]`（一个 `unique symbol`）把同一组能力只交给同包的桥 | 提升成 `internal` 的 staged 句柄：`StartAsync`（追 start 事件 ＋ 跑 pre-execute/守卫 ＋ 启动体）、`Classify`（启动前重读 `executionMode`）、`Abandon`、`CommitAsync`（post-execute ＋ 上下文延迟 ＋ settle 事件）。⚠️ **C# 的 `private` 是 per-class 不是 per-assembly**：上游"同一个包所以拿得到"这个理由在本仓**不成立**，必须显式 `internal` |
+| **`tools/ptc-dispatch-log` 瀑布 ＋ `PtcDispatchLog`** | **0 命中**。`tool/ptc-dispatch` / `tool/ptc-dispatch-start` 这两个名字只在 **L4 会话事件词表**（`KnownSessionEventTypes` 与 V2→V3 迁移）里，**没有任何生产者** | 新 ctx 事件名常量 ＋ `PtcDispatchLog` 载荷 ＋ registry 的私有 invoker `ShapeDispatchLog`（含"监听器抛了就用原内容"的收敛） |
+| **`resolveWorkingDirectory`** | 见上（无 `workingDirectory` 服务） | 见上：等价闭包或显式 gap |
+
+**已有的三件不必重造**：`PtcCalls`（§195，桥里 `new PtcCalls(ctx)` 直接用）、
+`ApprovalService`（§202，`peekApprover`）、`SandboxPolicy`（§199，`resolveSandboxPolicy`）。
+⚠️ 后两者都是 **L5**，而 `Dsh.Tools` 也是 L5 ⇒ 本仓不允许同层横向边，接线方式要么走
+`object?`（同 `C309`／`C313`），要么把契约下移。**这一条在 B3.9f 之前必须再量一遍**。
+
+⚠️ 另量出一条**现在就该记的事实**：`src/Dsh.Tools/Dsh.Tools.csproj` 的 `ProjectReference` 是
+7 条（`Dsh.Ai` / `Dsh.Cordis` / `Dsh.Cosmokit` / `Dsh.Infra` / `Dsh.Session` / `Dsh.Scope` /
+`Dsh.SystemPrompt`）——**`Dsh.Ptc.Runtime` 不在里面**。§207 把它放在 L4 的理由正是"`Dsh.Tools`
+（L5）要引它"，但那条引用**还没加**（今天没人用它）。B3.9f 的第一件事就是把这行补上，
+而它同时是"L4 确实够用"的第一次实证。
+
+### 四、切成四片
+
+| 片 | 内容 | 判据来源 | 前置 |
+|---|---|---|---|
+| **B3.9f** | registry 侧三件前置（staged 接口、dispatch-log 瀑布、cwd 决策）＋ `run_code` 的保留名占位收口 | **上游无判据**（`index.ts` 1323–1340 是私有件）⇒ 自建，每件一条"能看见它"的判据 | — |
+| **B3.9g** | `run_code` 的定义面：flavor 表（TS / TS-function / Python）、`controlParameters`、`escalationGuidance`、`resolveFlavor`（惰性 ＋ 认不出语言就响亮失败）、`jsonNormalizeArgs`、`renderValue`、`CodeRunFailedError` | `mode-aware wire contribution` **26** ＋ `per-program execution controls` **13** | B3.9f |
+| **B3.9h** | 桥本体：绑定枚举、子调用 id、日志、结果延迟、abort、调度器 | `the run_code dispatch bridge` **45** ＋ `the sub-dispatch scheduler` **10** | B3.9g |
+| **B3.9i** | 收口：`presentAs` 的首批判据、常驻文件策略、状态归属、`presentationMeta` 冻结 | `per-agent presentation` **9** ＋ `PTC standing file policy…` **4** ＋ `PTC state ownership` **2** ＋ 顶层 **1** = **16** | B3.9h |
+
+**为什么不是"一片做完"。** 111 次执行里 **55 次（45 ＋ 10）压在调度与桥上**，而桥的前置件一件
+判据都没有（上游那段是 `index.ts` 的私有方法）。把 111 条塞进一片的后果是：前置件那半只能靠
+"桥的判据顺带绿了"来证明，正是 §205 那条"交接时要写哪一片的判据打得动它"的反面。
+
+**为什么 `per-agent presentation` 排在最后。** `PresentAs` 已经落地却**零判据**（§203 明写
+"删掉不红，记 GREEN 不计覆盖"）；这 9 条正是它的第一批判据，但它们同时依赖桥（`presentAs`
+决定的是 `run_code` 与 SDK 段的投影）。先有桥，这 9 条才判在"投影"上而不是"装配没炸"上。
+
+### 五、下一步
+
+从 **B3.9f** 开始。它没有上游判据，所以它的验收标准要自己写死：**staged 接口的四个动作各有一条
+"少做一步就红"的判据**（尤其 `CommitAsync` 的提交顺序与 `Abandon` 的"排队未启动不记 start"），
+以及 dispatch-log 瀑布的**收敛**（监听器抛了就用原内容，同 §204 对 `tools/result` 的处置）。
