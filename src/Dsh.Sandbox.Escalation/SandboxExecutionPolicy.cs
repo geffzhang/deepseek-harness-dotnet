@@ -1,4 +1,4 @@
-namespace Dsh.Sandbox.Policy;
+namespace Dsh.Sandbox;
 
 using Dsh.Session;
 
@@ -15,10 +15,12 @@ using Dsh.Session;
 /// </param>
 /// <remarks>
 /// <para>
-/// <b>为什么住在策略包而不是上游的 <c>packages/sandbox</c>。</b> 与 <see cref="SandboxMode"/>
-/// 住在 L4 是同一条理由的另一半：执行侧（供应商、roots、escalation）还没有移植计划，
-/// 而这个记录**已经有消费者**——策略服务是它的唯一生产者。等执行侧落地时，它是被引用的
-/// 那份词表，而不是反过来让策略层去引一个还没存在的东西（`C293`）。
+/// <b>为什么住在沙箱词表包（L4）而不是策略包。</b> 上游这两个记录与 <c>escalation.ts</c>
+/// **同一个包**；本仓把它拆成两片之后，"解析策略"（L5 的 <c>Dsh.Sandbox.Policy</c>）与
+/// "沙箱词表"（L4 的 <c>Dsh.Sandbox.Escalation</c>）分居两层，而这两个记录是**被引用的那份
+/// 词表**、不是策略服务的私有产物。§212 落地升级面之后消费者多了一个 <c>Dsh.Tools</c>（L5 的
+/// 工具层要读 <c>mode</c> 并"换一个 mode 再传下去"）：词表留在 L5 的话，工具层只能看见同层的
+/// 兄弟，横向边被 §195 禁掉 ⇒ 只能发明第二份只有 <c>mode</c> 的投影。搬下来一条边都不用加。
 /// </para>
 /// <para>
 /// <b>相等性是这张记录的语义。</b> 上游判据用 <c>toEqual({mode, workspaceRoot})</c> 比对

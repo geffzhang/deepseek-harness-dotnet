@@ -22003,3 +22003,99 @@ M1 红 3 条（两个正向判据各一处 ＋ 这条），正是它该有的形
 `run_code` 的 `execute` 目前只到运行前校验（§211）。下一片按上游 `ptc.ts` 380–420 行的顺序接上：
 `timeoutMs` 正数校验 → `standingPolicy` → `approveEscalation`（用 `Peek`）→ `resolveWorkingDirectory`
 → `throwIfAborted` → run-scoped abort controller。判据账见 §212 第七节（h 68／82）。
+
+## §215 B3.9h 第二片：`run_code` 桥的 `run()` 前六步（判据 8 条、变异 5 红 1 无牙齿、`C321`）
+
+§214 落了适配器，但桥还没有调用它。这一片把上游 `ptc.ts` 380–406 行（`execute` 里 `run()` 的
+前六步）接上，**调度与派发留给下一片**。
+
+### 一、顺序是契约（顺手修掉 B3.9g 的一个真缺陷）
+
+上游 `run()` 的第一句是 `validateEscalationArgs`，**预算两条在它之后**：
+
+```
+validateEscalationArgs(args.sandbox_permissions, args.justification)
+if (timeoutMs !== undefined && runtime.timeout === undefined) throw 'timeoutMs is not available …'
+if (timeoutMs !== undefined && (!Number.isFinite || <= 0)) throw 'invalid timeoutMs …'
+```
+
+B3.9g 那一版把预算两条提到了最前面。差别不在风格：一次**同时**写坏 `sandbox_permissions`
+与 `timeoutMs` 的调用，上游报"升级参数要配对"，我们报"这个运行时没有预算选项"——后者会让模型
+以为该去删参数，而真正要修的是升级请求。这一片按上游改回来，并补三条判据把顺序钉住
+（两者都坏 ⇒ 升级；只有预算坏 ⇒ 预算；只有升级坏 ⇒ 升级。少了后两条，"永远报升级"也会绿）。
+
+### 二、两个服务读不到时是**响亮失败**，不是降级
+
+上游那四个闭包里有三个是"读到就用、读不到就抛"：
+
+| 闭包 | 读不到时 |
+|---|---|
+| `peekApprover()` → `ctx.get('approval')` | 不抛。升级面自己的第三步失败关闭（§212） |
+| `resolveSandboxPolicy` → `ctx.get('sandboxPolicy')` | `dsh-tools: confined PTC runtime requires sandboxPolicy` |
+| `resolveWorkingDirectory` → `ctx.get('workingDirectory')` | `dsh-tools: run_code with an Agent requires workingDirectory` |
+| `peekRuntime()` → `ctx.get('ptcRuntime')` | 不抛（schema 投影那一侧用） |
+
+两条前者的文案是**整句判据**（上游 `ptc.spec.ts` 2230／1619 行断言的是
+`toEqual([{ text: 'Error: …' }])`，不是 `toContain`）。差别值得记一笔：`workingDirectory`
+那一支只在**有代理**时才读——无代理的程序没有目录状态，上游用 `if (exec.agent === undefined)
+return undefined` 挡掉了整支。
+
+### 三、词表搬了一层（`C321`）
+
+`SandboxExecutionPolicy` 与 `SandboxPolicyRequest` 从 L5 的 `Dsh.Sandbox.Policy` 搬到 L4 的
+`Dsh.Sandbox.Escalation`。理由是 §195 与 §212 合起来的必然结果：工具层要读 `.Mode` 并
+`with { Mode = approvedMode }` 之后原样传下去，而它看不见同层的兄弟；回到 L4 之后**一条边都
+不用加**（`Dsh.Tools` 已经引了 `Dsh.Sandbox.Escalation`），策略包反而多一条向下的引用。
+上游这两个记录本来就与 `escalation.ts` 同一个包——搬下来是补齐，不是发明。
+
+`ISandboxPolicySeam.Resolve(object? agent)` 收的是**代理键**，不是 `{ session }`：上游读得到
+`exec.agent.session`，本仓的 `Agent` 是不可解释的作用域键（`C309`），"键 → 会话"交给实现。
+
+### 四、判据 8 条（`Dsh.Tools.Tests` 276 → 284）
+
+| 判据 | 来源 | 钉的是 |
+|---|---|---|
+| `RefusesAConfinedRuntimeWithoutAPolicyOwnerBeforeDispatch` | 上游 2230 **1:1** | 整句文案 ＋ `lastRequest` 未写（"没派发"的唯一证据） |
+| `ResolvesThePolicyForAnAgentlessProgram` | 上游 2243 **改一格** | 接缝收到的代理是 `null`（程序还没启动，断言前移到接缝） |
+| `RefusesAnAgentOwnedProgramWithoutADirectoryOwner` | 上游 1619 **1:1** | 整句文案 ＋ `lastRequest` 未写 ＋ 绑定一次都没调 |
+| `RejectsEscalationArgumentsBeforeTheBudget` | **自有** | 顺序：三条一起才排除"永远报升级" |
+| `RejectsAnEscalationOnARuntimeWithoutAStandingPolicy` | 自有（上游有这句文案、没这条判据） | "这个运行时不支持"与"你写错了"分岔 |
+| `KeepsTheStandingPolicyRootWhenTheEscalationIsApproved` | 自有 | 审批收到这次调用的身份；策略按代理读；目录按代理读、信号同一对象 |
+| `FailsClosedWithoutAnApprovalChannelAndSkipsTheDirectoryStep` | 自有 | 失败关闭**之后**不再读目录（按调用次数判，不按文案） |
+| `StopsBeforeDispatchWhenTheCallIsAlreadyCancelled` | 上游 `throwIfAborted` | 取消的调用不会被派发（**钉不到内层那一句**，见下） |
+
+### 五、变异 5 红 ＋ 1 条没有牙齿（如实记）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| B1 | 预算两条挪回升级参数之前 | RED(1) |
+| B2 | `地板缺失`那句丢掉后半截 | RED(1) |
+| B3 | 读策略时不传代理（永远无代理分支） | RED(1) |
+| B4 | 无代理时也要工作目录 | RED(1) |
+| B5 | 升级时不接审批通道 | RED(1) |
+| B6 | 派发前不再检查取消 | **NO-TEETH** |
+
+⚠️ **B6 是 §204 记过的"双闸门"再现**：删掉桥里的 `ThrowIfAborted()` 判据照样绿，因为外层执行
+管线在准备阶段就已经拒掉取消的调用——两处都写同一条规则，删任一处都不红。按那时的处置：判据
+留着（它钉的"取消的调用不会被派发"是真事实），但**明写它钉不到内层那一句**，并进下面的缺口表。
+
+⚠️ **B2 的第一版编译不过**：把 `if (standingPolicy is null) throw` 整段删掉会让下一行
+`standingPolicy.Mode` 触发 `CS8602`，而本仓警告即错误 ⇒ 变异得换成"改文案"。这是"变异自己要
+能编译"那条纪律的第二种形态：不是 `?? 60_000` 那种类型收窄，而是**删掉守卫会让下一行的可空
+分析变红**。
+
+### 六、缺口表（B3.9h 余下）
+
+| 缺口 | 为什么今天判不了 | 归哪一片 |
+|---|---|---|
+| "换模式但保住根与会话" | 换过的策略还没有消费者（要交给 `PtcRunRequest.SandboxPolicy`） | 派发片 |
+| 桥内 `ThrowIfAborted` | 外层管线先拒（双闸门） | 派发片（能在运行中取消时） |
+| `workingDirectory` 的**值** | 同上：`cwd` 只被读、还没被用（`_ = cwd`） | 派发片 |
+| `calls.run` 的 run 专属信号 | 上游 `calls.run(session, signal, …)` 还没移植，桥暂时直接用调用自己的信号 | `PtcCalls` 片 |
+| 调度、`maxParallel`、`shapeDispatchLog` | 桥的下半段 | 下一片 |
+
+### 七、这一片的实测
+
+`dotnet build Dsh.slnx` 0 警告 0 错误；`Dsh.Tools.Tests` **284 / 0**、`Dsh.Sandbox.Policy.Tests`
+**20 / 0**（词表搬家没动它）、`Dsh.Sandbox.Escalation.Tests` **18 / 0**、`Dsh.Architecture.Tests`
+**34 / 0**（新的向下边合法）。判据账：h 这一片吃 **8 / 82**。

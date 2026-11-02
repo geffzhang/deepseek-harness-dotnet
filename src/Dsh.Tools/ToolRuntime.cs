@@ -5,6 +5,7 @@ using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Infra;
 using Dsh.Ptc.Runtime;
+using Dsh.Sandbox;
 using Dsh.Scope;
 using Dsh.Session;
 using Dsh.SystemPrompt;
@@ -55,6 +56,9 @@ public sealed class ToolRuntime
 
     /// <summary>工作目录服务的服务名（上游 <c>ctx.get('workingDirectory')</c> 那个名字）。</summary>
     public const string WorkingDirectoryServiceName = "workingDirectory";
+
+    /// <summary>沙箱策略服务的服务名（上游 <c>ctx.get('sandboxPolicy')</c> 那个名字）。</summary>
+    public const string SandboxPolicyServiceName = "sandboxPolicy";
 
     /// <summary>作为 cordis 插件加载。</summary>
     public static readonly Plugin Plugin = new(
@@ -1664,54 +1668,170 @@ public sealed class ToolRuntime
     /// </para>
     /// <para>
     /// <b>第一次要用时才造。</b> 构造服务时还不知道哪些代理会跑 ptc，而这份定义持有桥的记账。
-    /// 本片交给它的 <c>execute</c> 只有**运行前校验**（描述非空 → 要运行时 → 预算合法），
-    /// 程序真的启动那一段归 B3.9h。
+    /// 本片交给它的 <c>execute</c> 走到**上游 <c>run()</c> 的前六步**（校验 → 预算 → 常驻策略 →
+    /// 升级审批 → 工作目录 → 取消检查），步骤的顺序本身是契约；调度与派发那一段归 B3.9h 余下。
     /// </para>
     /// </remarks>
     private ToolDefinition RequirePtcTransport() =>
-        _ptcTransport ??= RunCode.Create(RunCodePreflightAsync, PeekRuntime);
+        _ptcTransport ??= RunCode.Create(RunCodeExecuteAsync, PeekRuntime);
 
-    /// <summary><c>run_code</c> 的运行前校验（上游 <c>execute</c> 的前三段）。</summary>
+    /// <summary><c>run_code</c> 的一次执行：上游 <c>execute</c> 里 <c>run()</c> 的前六步。</summary>
     /// <param name="arguments">已通过静态校验的参数。</param>
     /// <param name="run">这次执行的视图。</param>
-    /// <returns>永不返回：本片还没有桥。</returns>
-    /// <exception cref="InvalidOperationException">描述为空、没有运行时、或预算不受支持/不合法。</exception>
-    /// <exception cref="NotSupportedException">运行前校验全过，而派发桥还没移植（B3.9h）。</exception>
+    /// <returns>永不返回：派发桥还没移植。</returns>
+    /// <exception cref="InvalidOperationException">
+    /// 描述为空、没有运行时、升级参数配对不合法、预算不受支持或不合法、要升级但没有沙箱策略、
+    /// 有代理但没有工作目录服务、或审批没通过。
+    /// </exception>
+    /// <exception cref="NotSupportedException">前六步全过，而派发桥还没移植（B3.9h 余下）。</exception>
+    /// <exception cref="OperationCanceledException">调用已经取消。</exception>
     /// <remarks>
-    /// <b>三段的顺序与上游一致，因为顺序本身是契约。</b> 描述那一句先判（它与运行时无关，
-    /// 一次空描述在任何部署上都该同样地失败）；随后才是"有没有运行时"；最后是预算那两条
-    /// ——"这个运行时没有预算选项"与"你给的预算不合法"是两件事，判据 2320 与 2346 各钉一条。
+    /// <para>
+    /// <b>顺序是契约，不是风格。</b> 上游 <c>execute</c> 先在 <c>run()</c> **外面**判描述与运行时，
+    /// 再在 <c>run()</c> 里按 `validateEscalationArgs` → 预算两条 → 常驻策略 → 升级 → 工作目录 →
+    /// <c>throwIfAborted</c> 走。B3.9g 那一版把预算两条提到了升级校验之前——**那是错的**：
+    /// 一次同时写坏 <c>sandbox_permissions</c> 与 <c>timeoutMs</c> 的调用，上游报的是升级参数那条
+    /// （它先跑），我们报的是预算那条。本片按上游改了回来，并补了一条判据钉住这一格。
+    /// </para>
+    /// <para>
+    /// <b>两个服务是机会式消费的，两个是硬依赖。</b> 沙箱策略只在"运行时声明了
+    /// <see cref="PtcRuntime.SandboxMode"/> 且这次真的要升级"时才读；工作目录只在"有代理"时读
+    /// ----两者读不到时上游都是**响亮失败**（各自的字面量文案），不是静默降级。审批通道读不到
+    /// 则相反：升级面自己会以"没有审批服务"失败关闭（§212 的五步里的第三步）。
+    /// </para>
+    /// <para>
+    /// <b>工作目录这一格今天读到了也不用。</b> 它唯一的消费者是程序启动（<c>PtcRunRequest.Cwd</c>），
+    /// 而那一段还没移植；这里把它读出来、走完上游那一步（包括"有代理但没有服务"的响亮失败），
+    /// 是为了让下一片接调度时不必再回头改这一段的形状。
+    /// </para>
     /// </remarks>
-    private Task<object?> RunCodePreflightAsync(object? arguments, ToolRunContext run)
+    private async Task<object?> RunCodeExecuteAsync(object? arguments, ToolRunContext run)
     {
-        _ = run;
         var args = arguments as IReadOnlyDictionary<string, object?>
             ?? throw new InvalidOperationException("run_code arguments must be a lossless JSON object");
 
+        // ① 描述：与运行时无关，任何部署上都该同样地失败。
         var description = args.TryGetValue("description", out var rawDescription) ? rawDescription as string : null;
         if (description is null || description.Trim().Length == 0)
         {
             throw new InvalidOperationException("invalid description: expected a non-empty string");
         }
 
+        // ② 运行时：`requireRuntime()` 在 run() 外面（它读的是默认模式，不是这次调用的）。
         var runtime = RequirePtcRuntime(_defaultMode);
 
-        if (args.TryGetValue("timeoutMs", out var timeoutMs))
+        // ③ 升级参数配对：**先于预算**（上游 run() 的第一句）。
+        var sandboxPermissions = ArgText(args, "sandbox_permissions");
+        var justification = ArgText(args, "justification");
+        EscalationRules.ValidateArguments(sandboxPermissions, justification);
+
+        // ④ 预算两条：先"这个运行时没有预算选项"，再"你给的预算不合法"——两件事两句话。
+        if (args.ContainsKey("timeoutMs"))
         {
             if (runtime.Timeout is null)
             {
                 throw new InvalidOperationException("timeoutMs is not available for this PTC runtime");
             }
 
-            if (!IsPositiveFinite(timeoutMs))
+            if (!IsPositiveFinite(args["timeoutMs"]))
             {
                 throw new InvalidOperationException("invalid timeoutMs: expected a positive finite number");
             }
         }
 
+        // ⑤ 常驻策略：运行时没声明沙箱模式就没有"这一次的常驻策略"，也就没有可升级的地板。
+        var execution = run.Execution;
+        var standingPolicy = runtime.SandboxMode is null ? null : ResolveSandboxPolicy(execution.Agent);
+        var policy = standingPolicy;
+
+        // ⑥ 升级审批：两个参数都在才走；地板缺失是**这个运行时**不支持，不是用户写错了。
+        if (sandboxPermissions is not null && justification is not null)
+        {
+            if (standingPolicy is null)
+            {
+                throw new InvalidOperationException("sandbox_permissions is not available for this PTC runtime");
+            }
+
+            // `callSignal` 就是这次调用的信号（上游由 `calls.run` 造一条 run 专属的；本仓
+            // 还没有那一层，直接用调用自己的——升级审批的等待因此照样能被取消）。
+            var approvedMode = await EscalationRules.ApproveAsync(
+                new EscalationRequest
+                {
+                    RequestedMode = sandboxPermissions,
+                    Justification = justification,
+                    EffectiveMode = standingPolicy.Mode,
+                    Subject = "program",
+                },
+                new EscalationApproval
+                {
+                    Approver = SeamEscalationApprover.Peek(_ctx),
+                    Agent = execution.Agent,
+                    CallId = execution.CallId,
+                    ToolName = RunCodeName,
+                    Signal = CallSignal(execution),
+                }).ConfigureAwait(false);
+
+            // 上游 `{ ...standingPolicy, mode: approvedMode }`：只换模式，根与会话身份照带。
+            policy = standingPolicy with { Mode = approvedMode };
+        }
+
+        // ⑦ 工作目录：**只在有代理时**要这个服务（无代理的程序没有目录状态）。
+        var cwd = execution.Agent is { } agent ? await ResolveWorkingDirectory(agent, execution).ConfigureAwait(false) : null;
+
+        // ⑧ 取消检查：上游在派发之前只查这一处。
+        CallSignal(execution).ThrowIfAborted();
+
+        _ = policy;
+        _ = cwd;
         throw new NotSupportedException(
-            "dsh-tools: run_code 的派发桥尚未移植（B3.9h）；运行前校验已通过");
+            "dsh-tools: run_code 的派发桥尚未移植（B3.9h 余下）；运行前校验、常驻策略、升级审批与工作目录已就位");
     }
+
+    /// <summary>这次调用自己的信号；没有就发一条永不中止的。</summary>
+    /// <param name="execution">这次执行。</param>
+    /// <returns>一条可安全解引用的信号。</returns>
+    /// <remarks>
+    /// <b>上游没有这一格。</b> 它的 <c>calls.run(session, signal, …)</c> 总会给一条信号；
+    /// 本仓还没有那一层，而 <see cref="ToolExecution.Signal"/> 是可空的。发一条空信号的代价是
+    /// 一个分配，换来的是调用点不必写 <c>?.</c>——那会让"取消"在几处之间悄悄分岔
+    /// （一处传 null、一处传实信号）。
+    /// </remarks>
+    private static AbortSignal CallSignal(ToolExecution execution) =>
+        execution.Signal ?? QuietSignal;
+
+    /// <summary>永不中止的那一条（<see cref="CallSignal"/> 的兜底）。</summary>
+    private static readonly AbortSignal QuietSignal = new AbortController().Signal;
+
+    /// <summary>读沙箱策略服务；没装就响亮失败（上游 <c>dsh-tools: confined PTC runtime requires sandboxPolicy</c>）。</summary>
+    /// <param name="agent">发起这次调用的代理；无代理时 <see langword="null"/>。</param>
+    /// <returns>这一次的常驻策略。</returns>
+    private SandboxExecutionPolicy ResolveSandboxPolicy(object? agent) =>
+        _ctx.Get<ISandboxPolicySeam>(SandboxPolicyServiceName, strict: false) is { } policy
+            ? policy.Resolve(agent)
+            : throw new InvalidOperationException("dsh-tools: confined PTC runtime requires sandboxPolicy");
+
+    /// <summary>取这个代理的工作目录；有代理而没有服务时响亮失败。</summary>
+    /// <param name="agent">发起这次调用的代理。</param>
+    /// <param name="execution">这次执行（信号从它身上取）。</param>
+    /// <returns>一个已存在的绝对目录。</returns>
+    private async Task<string> ResolveWorkingDirectory(object agent, ToolExecution execution) =>
+        await (_ctx.Get<IWorkingDirectorySeam>(WorkingDirectoryServiceName, strict: false)
+            ?? throw new InvalidOperationException("dsh-tools: run_code with an Agent requires workingDirectory"))
+            .EnsureAsync(agent, CallSignal(execution)).ConfigureAwait(false);
+
+    /// <summary>读一格字符串参数；缺失或不是字符串都算 <see langword="null"/>。</summary>
+    /// <param name="args">参数表。</param>
+    /// <param name="name">参数名。</param>
+    /// <returns>字符串值或 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// <b>"不是字符串"与"没给"在升级参数上是同一件事。</b> 上游 <c>validateEscalationArgs</c>
+    /// 收的是 <c>string | undefined</c>，类型检查在它之前（静态参数 schema 已经在注册表那层做过
+    /// 一次 <c>type: string</c>）；到这里还出现非字符串，只可能是调用方绕过了 schema，
+    /// 而那时"当成没给"会让升级被静默跳过——所以这里保留"非字符串 = 没给"，由升级面自己的
+    /// 词表检查（目标必须在 <see cref="EscalationRules.Targets"/> 里）兜住。
+    /// </remarks>
+    private static string? ArgText(IReadOnlyDictionary<string, object?> args, string name) =>
+        args.TryGetValue(name, out var value) ? value as string : null;
 
     /// <summary>一个 JSON 数字是否为正的有限值。</summary>
     /// <param name="value">参数里那一格。</param>

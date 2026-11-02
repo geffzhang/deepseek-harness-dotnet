@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Sandbox.Escalation\Dsh.Sandbox.Escalation.csproj" />
     <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
     <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />

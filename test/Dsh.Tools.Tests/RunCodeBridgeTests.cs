@@ -1,0 +1,428 @@
+namespace Dsh.Tools.Tests;
+
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Infra;
+using Dsh.Ptc.Runtime;
+using Dsh.Sandbox;
+using Dsh.Session;
+using Dsh.SystemPrompt;
+
+using PromptService = Dsh.SystemPrompt.SystemPrompt;
+
+/// <summary>
+/// `run_code` 派发桥的**前六步**（§215，B3.9h 第二片）：升级参数 → 预算 → 常驻策略 → 升级审批
+/// → 工作目录 → 取消检查。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>为什么这一片能先落地。</b> 上游 <c>execute</c> 里这六步全在"程序真的启动"之前，而它们
+/// 各自的失败面都是**可观测的**：抛什么错、读没读服务、审批通道收到什么。所以不写调度也能把
+/// 这一段的判据全部钉住——这也是 §212 把 h 拆成"桥本体 ＋ 调度 ＋ 运行控制"的原因。
+/// </para>
+/// <para>
+/// <b>两条 1:1 抄上游（`ptc.spec.ts`）：</b>
+/// <c>requires a policy owner before dispatching a confined runtime</c>（2230 行）与
+/// <c>refuses an agent-owned program before dispatch when its directory owner is missing</c>
+/// （1619 行）。两条都断言 `isError` ＋ **整句**错误文案 ＋ `lastRequest` 未被写——最后这一格
+/// 是"没派发"的唯一证据。
+/// </para>
+/// <para>
+/// <b>一处与上游不同、必须写明。</b> 上游那两条之后程序真的跑起来；本仓的派发桥还没移植，
+/// 所以"前六步全过"的路径终止于一条 <see cref="NotSupportedException"/>。判据因此把
+/// "走到边界"当成正面证据（`StillStopsAtTheDispatchBoundary`），而不是把它当成功。
+/// </para>
+/// </remarks>
+public sealed class RunCodeBridgeTests
+{
+    private const string RunCode = ToolRuntime.RunCodeName;
+
+    /// <summary>上游 2230：受限运行时**没有策略主人**时，派发之前就失败（整句文案）。</summary>
+    [Fact]
+    public async Task RefusesAConfinedRuntimeWithoutAPolicyOwnerBeforeDispatch()
+    {
+        var setup = await MountedAsync(runtime => runtime.SandboxModeValue = SandboxMode.ReadOnly);
+
+        var result = await RunAsync(setup, Args(("code", "return 1"), ("description", "Read only")));
+
+        Assert.True(result.Value is ToolExecutionResult.Failure);
+        Assert.Equal(
+            "Error: dsh-tools: confined PTC runtime requires sandboxPolicy",
+            TextOf(result));
+        Assert.Null(setup.PtcRuntime.LastRequest);
+    }
+
+    /// <summary>上游 2243：无代理的程序解析**部署策略**——接缝拿到的代理是 null。</summary>
+    /// <remarks>
+    /// 上游那一格断言的是"程序拿到的 <c>sandboxPolicy</c> 等于 <c>ctx.sandboxPolicy.resolve()</c>"。
+    /// 程序还没启动，所以本仓把断言前移一格：**接缝收到的是 <c>null</c>**（这也正是上游
+    /// <c>exec.agent === undefined</c> 那一支），并用一个"有代理就返回另一种模式"的假策略做正对照
+    /// ——否则"永远传 null"和"正确传 null"分不开。
+    /// </remarks>
+    [Fact]
+    public async Task ResolvesThePolicyForAnAgentlessProgram()
+    {
+        var setup = await MountedAsync(runtime => runtime.SandboxModeValue = SandboxMode.ReadOnly);
+        var policy = new RecordingPolicy(SandboxMode.ReadOnly);
+        _ = setup.Context.Provide(ToolRuntime.SandboxPolicyServiceName, policy);
+
+        var result = await RunAsync(setup, Args(("code", "return 1"), ("description", "Agentless")));
+
+        // 策略被读了、读到的是"无代理"那一支；随后终止在派发边界（本仓还没有桥）。
+        Assert.Single(policy.Agents);
+        Assert.Null(policy.Agents[0]);
+        Assert.Contains("派发桥尚未移植", TextOf(result), StringComparison.Ordinal);
+    }
+
+    /// <summary>上游 1619：有代理而没有目录主人时，派发之前就失败（整句文案）。</summary>
+    [Fact]
+    public async Task RefusesAnAgentOwnedProgramWithoutADirectoryOwner()
+    {
+        var setup = await MountedAsync();
+        var key = new AgentKey("ownerless");
+
+        var result = await RunAsync(
+            setup,
+            Args(("code", "return await tools.echo({ value: \"blocked\" })"), ("description", "Needs a cwd")),
+            agent: key);
+
+        Assert.Equal(
+            "Error: dsh-tools: run_code with an Agent requires workingDirectory",
+            TextOf(result));
+        Assert.Null(setup.PtcRuntime.LastRequest);
+        Assert.Empty(setup.EchoCalls);
+    }
+
+    /// <summary>
+    /// 自有一条：**升级参数的配对检查先于预算两条**（上游 <c>run()</c> 的第一句）。
+    /// </summary>
+    /// <remarks>
+    /// B3.9g 那一版把预算两条写在了最前面，于是"同时写坏升级参数与预算"报的是预算那条。
+    /// 这里用三条判据把顺序钉住：① 两者都坏 ⇒ 报升级；② 只有预算坏 ⇒ 报预算；
+    /// ③ 只有升级坏 ⇒ 报升级。少了 ②③，"永远报升级"也会绿。
+    /// </remarks>
+    [Fact]
+    public async Task RejectsEscalationArgumentsBeforeTheBudget()
+    {
+        // 运行时**没有**预算选项：`timeoutMs` 本身就是"不受支持"。
+        var setup = await MountedAsync(
+            runtime => runtime.SandboxModeValue = SandboxMode.ReadOnly);
+
+        var both = await RunAsync(
+            setup,
+            Args(("code", "return 1"), ("description", "Two mistakes"), ("timeoutMs", 5), ("sandbox_permissions", "workspace-write")));
+
+        Assert.Equal(
+            "Error: invalid escalation: sandbox_permissions requires a justification",
+            TextOf(both));
+
+        var budgetOnly = await RunAsync(
+            setup,
+            Args(("code", "return 1"), ("description", "Budget only"), ("timeoutMs", 5)));
+
+        Assert.Equal(
+            "Error: timeoutMs is not available for this PTC runtime",
+            TextOf(budgetOnly));
+
+        var escalationOnly = await RunAsync(
+            setup,
+            Args(("code", "return 1"), ("description", "Escalation only"), ("justification", "needs it")));
+
+        Assert.Equal(
+            "Error: invalid escalation: justification is only valid together with sandbox_permissions",
+            TextOf(escalationOnly));
+    }
+
+    /// <summary>运行时没声明沙箱模式 ⇒ 升级请求是"这个运行时不支持"，不是"你写错了"。</summary>
+    /// <remarks>
+    /// 这是两条错误文案的**分岔**：<c>validateEscalationArgs</c> 管配对，这一句管能力。
+    /// 把它们合并成一句，模型就无法区分"补一个理由"和"别试了"。
+    /// </remarks>
+    [Fact]
+    public async Task RejectsAnEscalationOnARuntimeWithoutAStandingPolicy()
+    {
+        var setup = await MountedAsync();
+
+        var result = await RunAsync(
+            setup,
+            Args(
+                ("code", "return 1"),
+                ("description", "Wants more"),
+                ("sandbox_permissions", "workspace-write"),
+                ("justification", "need to write build output")));
+
+        Assert.Equal(
+            "Error: sandbox_permissions is not available for this PTC runtime",
+            TextOf(result));
+        Assert.Null(setup.PtcRuntime.LastRequest);
+    }
+
+    /// <summary>
+    /// 批准之后**换的是模式、不是整份策略**：审批通道收到这次调用的身份，策略保留根与会话。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 上游那句是 <c>policy = { ...standingPolicy, mode: approvedMode }</c>。⚠️ **"根与会话没被
+    /// 覆盖"这一格今天判不了**：换过模式的那份策略要等派发把它交给 <c>PtcRunRequest</c> 才有
+    /// 观察面，而派发还没移植（§215 的缺口表里记着它）。所以这条判据只钉**能被看见的两件**：
+    /// 审批通道收到的身份、目录接缝收到的代理；另外用"策略接缝收到的是这个代理（不是 null）"
+    /// 把"无代理那一支"排除掉。
+    /// </para>
+    /// <para>
+    /// 留下这根钉子是有代价的：`with { Mode = approvedMode }` 改成
+    /// `new SandboxExecutionPolicy(approvedMode, "/wrong")` 今天**不会红**。所以它在这里显式记账，
+    /// 而不是假装判过。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task KeepsTheStandingPolicyRootWhenTheEscalationIsApproved()
+    {
+        var setup = await MountedAsync(runtime => runtime.SandboxModeValue = SandboxMode.ReadOnly);
+        var policy = new RecordingPolicy(SandboxMode.ReadOnly, root: "/work/standing");
+        _ = setup.Context.Provide(ToolRuntime.SandboxPolicyServiceName, policy);
+        var approval = new RecordingApproval(ApprovalOutcome.AllowedOnce);
+        _ = setup.Context.Provide(ToolRuntime.ApprovalServiceName, approval);
+        var directories = new RecordingDirectory("/work/standing");
+        _ = setup.Context.Provide(ToolRuntime.WorkingDirectoryServiceName, directories);
+
+        var key = new AgentKey("escalating");
+        var result = await RunAsync(
+            setup,
+            Args(
+                ("code", "return 1"),
+                ("description", "Approved escalation"),
+                ("sandbox_permissions", "danger-full-access"),
+                ("justification", "need the network")),
+            agent: key,
+            callId: "call-escalate");
+
+        // 审批通道收到的是这次调用的身份（工具名、调用 id、代理、取消信号）。
+        var ask = Assert.IsType<SeenApproval>(approval.Seen);
+        Assert.Equal(RunCode, ask.ToolName);
+        Assert.Equal("call-escalate", ask.CallId?.Value);
+        Assert.Same(key, ask.Agent);
+        Assert.NotNull(ask.Signal);
+        // 理由里带着**目标模式**（审计侧要能读出"授权的是哪一次"）。
+        Assert.Contains("danger-full-access", ask.Reason, StringComparison.Ordinal);
+
+        // 策略是**按这个代理**读的（不是无代理那一支）。
+        Assert.Same(key, Assert.Single(policy.Agents));
+
+        // 目录也是问这个代理要的，并且信号是同一个。
+        Assert.Same(key, directories.Agent);
+        Assert.Same(ask.Signal, directories.Signal);
+
+        // 前六步全过 ⇒ 停在派发边界（本仓还没有桥）。
+        Assert.Contains("派发桥尚未移植", TextOf(result), StringComparison.Ordinal);
+    }
+
+    /// <summary>没装审批通道时失败关闭，且**不去问**目录（上游五步的第三步）。</summary>
+    /// <remarks>
+    /// <b>顺序在这一条上是可判的。</b> 升级被拒之后就不该再读工作目录——否则一个"没有审批
+    /// 服务"的部署会先要求目录服务，报出一条与真实原因无关的错。判据用"目录接缝一次都没被
+    /// 问过"来钉它（<see cref="RecordingDirectory.Calls"/> 为 0），而不是只看最后那句文案。
+    /// </remarks>
+    [Fact]
+    public async Task FailsClosedWithoutAnApprovalChannelAndSkipsTheDirectoryStep()
+    {
+        var setup = await MountedAsync(runtime => runtime.SandboxModeValue = SandboxMode.ReadOnly);
+        var policy = new RecordingPolicy(SandboxMode.ReadOnly);
+        _ = setup.Context.Provide(ToolRuntime.SandboxPolicyServiceName, policy);
+        var directories = new RecordingDirectory("/work/later");
+        _ = setup.Context.Provide(ToolRuntime.WorkingDirectoryServiceName, directories);
+
+        var result = await RunAsync(
+            setup,
+            Args(
+                ("code", "return 1"),
+                ("description", "No approver"),
+                ("sandbox_permissions", "workspace-write"),
+                ("justification", "need to write")),
+            agent: new AgentKey("unapprovable"));
+
+        Assert.Contains("no approval service is composed", TextOf(result), StringComparison.Ordinal);
+        Assert.Equal(0, directories.Calls);
+        Assert.Null(setup.PtcRuntime.LastRequest);
+    }
+
+    /// <summary>已经取消的调用在派发之前就停（上游 <c>callSignal.throwIfAborted()</c>）。</summary>
+    /// <remarks>
+    /// ⚠️ **这一条钉不住内层那一句。** 把桥里的 <c>ThrowIfAborted()</c> 删掉，判据照样绿——外层
+    /// 执行管线在准备阶段就已经拒掉取消的调用（§204 记过的"双闸门"：两处都写同一规则，删任一处
+    /// 都绿）。所以它钉的是"取消的调用不会被派发"这个**事实**，不是"哪一行发现的"；内层那一句
+    /// 要等派发桥落地、能在运行中取消时才有观察面（§215 的缺口表里记着）。
+    /// </remarks>
+    [Fact]
+    public async Task StopsBeforeDispatchWhenTheCallIsAlreadyCancelled()
+    {
+        var setup = await MountedAsync();
+        var controller = new AbortController();
+        controller.Abort("cancelled up front");
+
+        var result = await setup.Runtime_.ExecuteAsync(new ToolExecutionInput(
+            new ToolCallId("cancelled"),
+            RunCode,
+            Args(("code", "return 1"), ("description", "Cancelled")),
+            controller.Signal));
+
+        Assert.False(result.Value is ToolExecutionResult.Success);
+        Assert.Null(setup.PtcRuntime.LastRequest);
+    }
+
+    // ── 夹具 ────────────────────────────────────────────────────────────────
+
+    private sealed record Setup(
+        Context Context,
+        ToolRuntime Runtime_,
+        StubRuntime PtcRuntime,
+        List<string> EchoCalls);
+
+    private static async Task<Setup> MountedAsync(Action<StubRuntime>? capabilities = null)
+    {
+        var ctx = new Context();
+        _ = new PromptService(ctx, new SystemPromptConfig());
+        _ = await ctx.Plugin(ToolRuntime.Plugin, new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["mode"] = "ptc",
+        }).AwaitAsync();
+
+        var runtime = new StubRuntime(ctx, "typescript");
+        capabilities?.Invoke(runtime);
+
+        var runtime_ = ctx.Get<ToolRuntime>(ToolRuntime.ServiceName)!;
+        var echoCalls = new List<string>();
+        runtime_.At(ctx).Register(DefineTool.Create(new DefineToolOptions
+        {
+            Name = "echo",
+            Description = "Echo tool.",
+            Parameters = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["value"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["type"] = "string",
+                    ["required"] = true,
+                },
+            },
+            Output = new ToolOutputSpec(
+                new Dictionary<string, object?>(StringComparer.Ordinal) { ["type"] = "string" },
+                (_, value) => [new TextBlock((string)value!)]),
+            Execute = (_, value) =>
+            {
+                echoCalls.Add("echo");
+                return Task.FromResult<object?>($"echoed:{value}");
+            },
+        }));
+
+        return new Setup(ctx, runtime_, runtime, echoCalls);
+    }
+
+    private static Task<ToolExecutionResult> RunAsync(
+        Setup setup,
+        IReadOnlyDictionary<string, object?> arguments,
+        object? agent = null,
+        string callId = "call-1") =>
+        setup.Runtime_.ExecuteAsync(new ToolExecutionInput(
+            new ToolCallId(callId),
+            RunCode,
+            arguments,
+            new AbortController().Signal,
+            Agent: agent));
+
+    private static IReadOnlyDictionary<string, object?> Args(params (string Key, object? Value)[] pairs)
+    {
+        var args = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (key, value) in pairs)
+        {
+            args[key] = value;
+        }
+
+        return args;
+    }
+
+    private static string TextOf(ToolExecutionResult result) => result.Value switch
+    {
+        ToolExecutionResult.Failure failure => Assert.IsType<TextBlock>(failure.Content[0]).Text,
+        ToolExecutionResult.Success success => "unexpected success: " + success.Content.Count,
+        _ => "unexpected result shape",
+    };
+
+    /// <summary>作用域键：只带一个身份。</summary>
+    private sealed record AgentKey(string Id);
+
+    /// <summary>策略接缝的替身：记下每次读策略时给的代理，回一个固定策略。</summary>
+    private sealed class RecordingPolicy(SandboxMode mode, string root = "/work") : ISandboxPolicySeam
+    {
+        public List<object?> Agents { get; } = [];
+
+        public SandboxExecutionPolicy Resolve(object? agent)
+        {
+            Agents.Add(agent);
+            return new SandboxExecutionPolicy(mode, root);
+        }
+    }
+
+    /// <summary>目录接缝的替身：记下问的是谁、用哪条信号。</summary>
+    private sealed class RecordingDirectory(string directory) : IWorkingDirectorySeam
+    {
+        public object? Agent { get; private set; }
+
+        public AbortSignal? Signal { get; private set; }
+
+        public int Calls { get; private set; }
+
+        public Task<string> EnsureAsync(object agent, AbortSignal signal)
+        {
+            Calls += 1;
+            Agent = agent;
+            Signal = signal;
+            return Task.FromResult(directory);
+        }
+    }
+
+    /// <summary>一次审批提问的留痕。</summary>
+    private sealed record SeenApproval(object Agent, string ToolName, ToolCallId? CallId, string? Reason, AbortSignal? Signal);
+
+    /// <summary>审批接缝的替身。</summary>
+    private sealed class RecordingApproval(ApprovalOutcome outcome) : IToolApprovalSeam
+    {
+        public SeenApproval? Seen { get; private set; }
+
+        public Task<ApprovalOutcome> RequestToolApprovalAsync(
+            object agent,
+            string toolName,
+            ToolCallId? callId,
+            string? reason,
+            AbortSignal? signal)
+        {
+            Seen = new SeenApproval(agent, toolName, callId, reason, signal);
+            return Task.FromResult(outcome);
+        }
+    }
+
+    /// <summary>可编程的运行时：三格能力 ＋ 一个记账的 <c>lastRequest</c>。</summary>
+    private sealed class StubRuntime(Context ctx, string language) : PtcRuntime(ctx)
+    {
+        public override string Language => language;
+
+        public override string Isolation => "stub";
+
+        public SandboxMode? SandboxModeValue { get; set; }
+
+        public PtcRuntimeTimeout? TimeoutValue { get; set; }
+
+        public PtcRunRequest? LastRequest { get; private set; }
+
+        public override SandboxMode? SandboxMode => SandboxModeValue;
+
+        public override PtcRuntimeTimeout? Timeout => TimeoutValue;
+
+        public override PtcRunSpec Resolve(PtcRunRequest request) =>
+            new(request, request.Cwd ?? "/workspace", 120_000);
+
+        public override Task<PtcRunResult> RunAsync(PtcRunSpec spec)
+        {
+            LastRequest = spec.Request;
+            return Task.FromResult(new PtcRunResult([]));
+        }
+    }
+}
