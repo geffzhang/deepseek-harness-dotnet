@@ -22754,3 +22754,159 @@ already-aborted signal」——替身运行时拿到已中止的信号会如实�
 - **共享夹具不是整洁问题，是判据问题。** 抽 `RunCodeHarness` 时改的全是机械引用，但抽完立刻
   发现 `RunCodePreExecuteTests` 的 `MountedAsync` 里会话 id 写死成 `ptc-pre-execute`——
   三个入口共用一份装配之后，谁都能给这一格起名字，于是"这条事件属于哪次运行"才看得出来。
+
+## §220 B3.9h 缺口片：呈现模式与「事件不派生」（判据 4 例、变异 4 条 4 红、差异号 `C329`）
+
+§219 之后 h 那本账还剩 20 条。这一片吃「事件与模式五条」（上游 1972／1991／1999／2007／2016），
+写出来是**四条**：1991（`maxParallelSubCalls` 非正数）本仓早有判据
+（`ToolRuntimeRegistryTests.ADeploymentConfigWithANonPositiveSubCallCapIsRejectedAtConstruction`），
+重复写一遍只是把同一句话换个壳。
+
+真正花时间的还是变异——但这次的教训比"写了几遍"更狠：**那条规则的第一道闸门根本不在代码里，
+它在类型系统里**，所以第一版 M1 改得再准也一定绿。
+
+### 一、第一版 M1 为什么一定绿：一道闸门长在类型上
+
+第一版 M1 改的是最像落点的地方——`SessionSurfaceGuards.DeriveEventMessage` 的兜底分支：
+
+```csharp
+            _ => null,                                                    // 原样
+            _ => evt is UnknownSessionEvent ? Messages.CreateUserMessage([]) : null,   // 变异
+```
+
+判据 `DoesNotDeriveAModelMessageFromAPtcDispatchEvent` 仍然绿。追下去是**三段串联**：
+
+1. **类型**：`UnknownSessionEvent` 在类型上就没有 `SurfaceOp` 那一格（`C113` 把上游
+   "`session.append(type, data)` 省略第二参数"这件事做成了类型）——于是它连"可以进表面"的资格都没有；
+2. **折叠**：`SurfaceFold.PlanFor` 只有 `surfaceOp is { } op` 才往下走，否则 `return null` ⇒
+   这条事件不进 `Nodes`；
+3. **派生**：`Session.DeriveMessages` 遍历的正是 `_surfaceManager.Nodes`，
+   于是**派生器根本没被问到这条事件**。
+
+前两段任何一段还在，第三段的变异都不会被触发。修法是 M1 改成**两处一起改**（折叠放行 ＋ 派生器编
+一条消息），改完立刻红。§219 的教训是"一道规则写了几遍，只能用变异去数"；这一片补上另一半：
+**"删了绿"的第二种原因是"这个值根本到不了你删的那一层"**——而这一种**删多少次都不会红**，
+唯一的分辨法是顺着值往回走一遍。
+
+这一格因此记成「双闸门 ＋ 类型承载」：判据钉的是"这条事件过后模型只看得见那条 user 消息"，
+**钉不到"哪一道拦住的"**，三道里还有一道在编译器里，改代码改不动它。
+
+### 二、判据 4 例（`Dsh.Tools.Tests` 320 → 324）
+
+| # | 上游 | 判据 | 观察面 |
+|---|---|---|---|
+| 1 | 1972 | `DoesNotDeriveAModelMessageFromAPtcDispatchEvent` | `DeriveMessages()` 只有 1 条，且 `Role == user`（**正对照：那一条是那条真 user 消息**） |
+| 2 | 1999 | `ADeploymentDefaultOfPtcRegistersRunCodeUnderItsDefaultCap` | `Get(run_code)` 非空 ＋ `MaxParallelSubCalls == 10` |
+| 3 | 2007 | `ADeploymentWithoutConfigDefaultsToNativeSoRunCodeIsNotRegistered` | 一份全默认配置 ⇒ `Get(run_code)` 为 `null` |
+| 4 | 2016 | `DeniesAModelDirectCallUnderPtcWithTheRouteInTheMessage` | `name` ＋ `code` ＋ **整句** message（逐字抄 `ptc.ts` 模板）＋ `Error: ` 前缀的 content |
+
+**1999／2007 上游判的是两半，本仓原先只有一半。** 那两条用例同时判投影面（提示词里有没有 `tools:sdk`
+段）与可见性面（`registry.get(RUN_CODE_NAME)`）——`RunCodeWireTests.NativeModeContributesEverySchema…
+NoSdkSectionNeedingNoRuntime` 只钉住了投影面。两条链各自都有实现，一个"投影里没有、但 `get` 拿得到"
+的实现照样绿，而**模型直呼时走的正是 `get` 那条**（同 §195「有判据 ≠ 有下游」）。
+
+**2016 的文案就是判据的全部意义。** 这个名字**确实**声明给了模型（它就在 SDK 目录里），一句光秃秃的
+`unknown tool "write"` 读起来像部署坏了；上游注释的原话是 "The denial carries the route instead"。
+期望值逐字抄模板，不用 `toContain`——顺带把 `Error: ` 前缀也判上：模型读到的是 content，不是 `Message`。
+
+**1972 的载荷照着上游写全，因为它"看起来像一条消息"**：`name`、`arguments`、`content` 三样都在，
+一个"按 content 猜消息"的派生器正是被这些字段骗到的。正对照是那条 user 消息——只判"长度是 1"而不判
+"那一条是谁"，一个把 `tool/ptc-dispatch` 当 user、又把真 user 丢掉的实现照样绿。
+
+### 三、变异 4 条：4 红 / 0 绿 / 0 挂住
+
+| # | 变异 | 结果 |
+|---|---|---|
+| M1 | 未知事件既进表面、又派生成一条 user 消息（**双闸门一块打穿**） | 红 1：目标（第一轮是绿，见第一节） |
+| M2 | 并行上限的默认值 10 → 8（守卫仍在，装载照样成功） | 红 1：目标 |
+| M3 | 默认呈现模式 `Native` → `Ptc`（不给配置也把 `run_code` 装进去） | 红 19：目标 ＋ `ToolRuntimeRegistryTests` **18 条** |
+| M4 | 直呼被拒时不再带路由（错误码不变，只有文案变） | 红 1：目标 |
+
+**目标 4 条（4 条 1:1）**，每条变异都打中自己点名的那一条。M3 那 18 条不是新覆盖：它们判的都是
+"直呼能一路跑到工具体"，默认模式一翻，**全部在折叠那儿被拒**——属**同一个因**（一处默认值，
+18 条判据同时翻面），只是这 18 条把"默认是 native"当成了前置，没当成断言。
+
+**"红几条"能验算，"红的是哪几条"才判得出是不是同一个因**：M3 报 `RED(19)`，19 条里只有 1 条是目标，
+另 18 条换个角度看正是"默认值这一格**确实**只有一条判据"的证据。
+
+脚本这一片也改了：**一条变异可以是一组片段，且可跨文件**（`MUTATIONS` 的第三项是
+`(文件键, 原文, 变异)` 列表）。上一版只允许"一个文件一个片段"，双闸门就只能拆成两条变异来跑——
+而那样**两条都绿**，反而会得出"这条判据没牙齿"的错误结论。
+
+### 四、这一片吃掉的行号（逐行点过）
+
+| 上游行 | 判据原文 | 本仓对上的断言 |
+|---|---|---|
+| 1972 | `does not derive a model message from a ptc dispatch event` | `deriveMessages()` 长度 1 ＋ 那一条是那条 user 消息（正对照） |
+| 1991 | `rejects a deployment whose maxParallelSubCalls is not positive` | 由旧判据 `…NonPositiveSubCallCapIsRejectedAtConstruction` 关格，本片不重写 |
+| 1999 | `registers run_code when the deployment default is ptc` | `get(RUN_CODE_NAME)` ＋ `maxParallelSubCalls === 10` |
+| 2007 | `does not register run_code when the deployment default is native` | `get` 为 `null`；投影面那一半由 §195 的旧判据继续钉住 |
+| 2016 | `denies a model direct call under ptc with the route in the message` | 整句 message 逐字 ＋ `name` ＋ `code` ＋ `Error: ` 前缀 |
+
+桥组计数：45 条里已吃 **30 条**（§218 的 22 ＋ §219 的 3 ＋ 本片 5，其中 1991 由旧判据关格）
+⇒ 剩 **15 条**。
+
+### 五、缺口表（剩 15 条）
+
+| # | 上游行 | 缺什么 | 归哪一片 |
+|---|---|---|---|
+| 1 | 1141 | 背压的**正面**：日志写不动时程序照样拿得到值 | 日志接缝片 |
+| 2–3 | 1343 ／ 1754 | 非无损 JSON 的四种形状 | 记"形状钉子"，不排片（`C322`） |
+| 4–5 | 1446 ／ 1479 | 嵌套 `post-execute` 移除图像后**不该**延迟；运行失败后上下文**仍要**保留 | 图像／上下文片 |
+| 6 | 1610 | 缺运行时是**结构化 isError**，不是崩溃 | 一条即可 |
+| 7–12 | 1648 ／ 1661 ／ 1668（4 例）／ 1687 ／ 1703 ／ 1721 | 呈现六条 | 呈现片（**下一片**） |
+| 13 | 1786 | 比结构化克隆调用栈更深的参数树 | 参数边界片 |
+| 14–15 | 1884 ／ 1907 | 渲染面：非字符串根走 pretty JSON、深嵌套不递归也不二次方缩进 | 渲染片 |
+
+外加 §218 那三处自己挖的洞（`C324` 的日志面、`C322` 的 NaN／−0、`C327` 的工具入参可写性）与
+§219 的一处（三道串联的闸门），本片**新增一处**：
+
+| 洞 | 说明 |
+|---|---|
+| 1972 那道闸门有一半在类型里 | 类型（`UnknownSessionEvent` 没有 `SurfaceOp`）→ 折叠（`surfaceOp is not { } op ⇒ null`）→ 派生器（`_ => null`）三段串联。判据钉得住行为，钉不住"哪一道拦住的"；而且**只有前两段一起拆，第三段的变异才被触发**，所以这一格也不可能有"各自的判据" |
+
+### 六、这一片的实测
+
+- **判据**：`Dsh.Tools.Tests` **320 → 324**（新文件 `ModelPresentationTests.cs` **179 行**含注释，
+  4 个方法 / 4 次执行）。
+- **变异**：4 条 **4 红 / 0 绿 / 0 挂住**；目标是 4 条判据名（4 条 1:1），整轮被打红的**不同判据名 22 条**
+  （4 ＋ M3 的 18，同一个因）。**第一轮是 3 红 / 1 绿**（M1，见第一节）。
+- **整份第 88 次**：**45 个测试工程 / 5,603 通过 / 5 跳过 / 0 失败**（总计 5,605）。41 格当场给
+  汇总行，**四格**撞 120 秒上限（`Boot.Cmdline` / `Boot.Host` / `Llm` / `Loader`——第 87 次撞的是
+  `Boot.Host` / `Cordis` / `Llm` / `Loader`，**每轮换人**；`Boot.Cmdline` **第一次**进这张名单），
+  走 `degrade_retry.py` 逐类重试补回 **26 / 31 / 96 / 78**，四格相加 **231**，
+  `5,372 ＋ 231 =` **5,603**，逐格等于基线（`compare_baseline_196.py` 只报 `Dsh.Tools.Tests` 一行）；
+  另一条路同数：`5,599 − 320 ＋ 324 = 5,603`。
+- **基线的加减法**：合计 5,599 → **5,603**，只动一格（`Dsh.Tools.Tests` 320 → **324**）。
+  ⚠️ 这一轮我自己把 `Dsh.Boot.Cmdline.Tests` 的基线写成了 **444**——那是 **`Dsh.Cmdline.Tests`** 的数，
+  两张表里的名字只差一个前缀；正确值是 **26**（＝ 10 ＋ 2 ＋ 9 ＋ 5），发现后杀掉重跑。
+- **构建**：`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 26 秒）**；`grep -c '<Project' Dsh.slnx` = **91**
+  = `src` **42** ＋ `test` **49** ✓（没开新工程）。
+- **改动面**：**`src` 一行没改**（与 §219 同性质）。全在 `test/`：新建 `ModelPresentationTests.cs`
+  179 行；外加一个变异脚本（293 行）与 `.gitignore` 一处。**这一片同样证明"行为本来就是对的，
+  缺的只是判据"**——四条里有三条（1999／2007／2016）连一行实现都不用动。
+- **差异号**：**+1**（362 → **363**）：`C329` —— 「没有配置」这个输入不可表达。上游 `new ToolRuntime(ctx)`
+  的第二参数可省略，本仓必填；`new ToolRuntimeConfig()` 就是"全部默认"。它在写 2007 那条判据时撞上
+  （照上游写 `new ToolRuntime(ctx)` 编译不过，`CS7036`）。
+- **`.gitignore`**：旧规则是 `porting/scripts/mut-*-pristine/`（连字符命名），这几片的脚本改成
+  `.mut_xxx.pristine/` 与 `.mut_xxx.out`，一直以未跟踪状态挂在 `git status` 里 ⇒ 加 `porting/scripts/.mut_*`。
+
+### 七、教训
+
+- **"变异没打中"的第一问是"这个值到得了这一层吗"。** 1972 那条我第一版改的是派生器的兜底分支——
+  最像落点的地方——结果绿。原因是事件根本进不了 `Nodes`，派生器不会被问到它。**判据太松**与
+  **值到不了**是两件事，长得一模一样（都绿），分辨法只有一条：顺着值往回走，看它在哪一段被挡住。
+  这一格最极端的形态是**闸门长在类型里**：`UnknownSessionEvent` 没有 `SurfaceOp` 那一格，
+  改代码改不动它，只能两处代码一起拆才看得见。
+- **上游一条用例判两半，本仓就得分两条判据补。** 1999／2007 同时判投影面与 `get`，本仓原先只有投影面。
+  "投影里没有、但 `get` 拿得到"是个**真能编译、真能跑绿**的实现，而模型直呼走的正是 `get`。
+  两条链各自有实现 ⇒ 各判一次，别指望一条绿带另一条。
+- **文案就是判据。** 2016 的错误码与名字都没变，变的只有 message——模型读到的是 content，
+  所以连 `Error: ` 前缀一起判。上游注释写 "The denial carries the route instead"，那句注释就是
+  这条判据的规格说明。
+- **"输入形状"的差异也要登号。** `C329`：省略与"一份全默认"在 C# 里不可区分，于是默认值必须只在
+  一处定义，**并且另有判据把默认值本身钉住**（`MaxParallelSubCalls == 10`）。少了后半句，默认值
+  漂移时两条用例都绿——那正是"更严"的实现换来的新风险。
+- **脚本的能力决定结论的对错。** 上一版脚本一条变异只允许一个片段，双闸门只能拆成两条来跑，
+  两条都绿 ⇒ 会得出"这条判据没牙齿"。**给脚本加"多片段、可跨文件"不是为了省事，是为了让
+  "一个因、全部落点一起删"这件事在物理上做得出来**（§219 就吃过这个亏，这一片才补上）。
