@@ -85,7 +85,9 @@ public sealed class Scope
     {
         await fiber.DisposeAsync().ConfigureAwait(false);
 
-        while (fiber.Inertia is { } inertia)
+        // **等 PendingMigration，不等 Inertia**：裸指针可能指着一个早已跑完的迁移（`C320`），
+        // 那样 `await inertia` 每轮立即返回 ⇒ 这里同步空转（Fiber 里那两个等待循环是同一族）。
+        while (fiber.PendingMigration is { } inertia)
         {
             await inertia.ConfigureAwait(false);
         }

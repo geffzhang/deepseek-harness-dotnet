@@ -160,7 +160,33 @@ public sealed class Fiber
     internal Dictionary<string, ServiceImpl>? StoreMutable { get; private set; }
 
     /// <summary>正在进行的加载/卸载迁移；没有则为 <see langword="null"/>。</summary>
-    public Task? Inertia { get; private set; }
+    /// <remarks>
+    /// <b>读到的可能是陈旧指针</b>：<c>XxxAsync()</c> 的首次 <c>await Task.Yield()</c> 只推迟方法体，
+    /// 不保证它晚于 <c>Inertia = XxxAsync()</c> 这条赋值，于是那个<b>已完成</b>的任务可能被写回指针
+    /// （`C320`）。判断"有没有迁移在飞"请用 <see cref="PendingMigration"/>；只有需要看<b>原始</b>指针
+    /// （例如判据要确认它被清干净了）才读这一个。
+    /// </remarks>
+    public Task? Inertia { get; internal set; }
+
+    /// <summary>真的还有迁移在跑；<b>已完成的任务不算</b>。</summary>
+    /// <remarks>
+    /// <para>
+    /// 这是 <see cref="Inertia"/> 的"语义版"。上游 JS 里不存在这个区分（async 函数体至少推迟一个
+    /// 微任务，指针不可能指向刚跑完的那一次），C# 里必须有，否则：
+    /// </para>
+    /// <list type="bullet">
+    /// <item>等待循环（<see cref="AwaitAsync"/>、<see cref="TeardownAsync"/>）每轮 <c>await</c> 立即
+    /// 返回 ⇒ 同步空转（`C320`）；</item>
+    /// <item><see cref="SetEpoch"/> 与 <see cref="TeardownAsync"/> 里"已有迁移在跑就让它接管"的
+    /// 早退会被陈旧指针骗过去 ⇒ <b>该发生的迁移一次都不发生</b>（重启变成空操作、
+    /// 已持有的 effect 没人卸），而且不报错。</item>
+    /// </list>
+    /// <para>
+    /// `IsCompleted` 在这里是<b>合法</b>的：调用点都在 <c>await</c> <b>之前</b>，那一刻"完成了没有"
+    /// 是真的信息；放进等待循环的"等完之后"那一侧就恒真了（§227 的 M3 实测过）。
+    /// </para>
+    /// </remarks>
+    public Task? PendingMigration => Inertia is { IsCompleted: true } ? null : Inertia;
 
     /// <summary>插件显示名：取最近的具名祖先，否则 <c>root</c>。</summary>
     public string Name
@@ -275,9 +301,13 @@ public sealed class Fiber
     /// <returns>本 fiber。</returns>
     public async Task<Fiber> AwaitAsync()
     {
+        // **这里必须读裸指针，不能读 PendingMigration。** 判据还要看它被清干净（销毁完成后必须是
+        // null），而清掉陈旧指针这件事只能在这个循环里做：读 PendingMigration 会让循环直接不进，
+        // 那个"已完成但还挂在指针上"的任务就永远留在那里（§227 实测：PENDING 那条判据红）。
         while (Inertia is { } waiting)
         {
             await waiting.ConfigureAwait(false);
+            ClearSettledInertia(waiting);
         }
 
         if (_error is not null)
@@ -406,7 +436,9 @@ public sealed class Fiber
         _runner.Epoch = epoch;
 
         // 已有一个迁移在跑：改 epoch 就够了，由它结束时统一判定下一步。
-        if (Inertia is not null)
+        // **必须看 PendingMigration**：指针可能指着一个早已跑完的迁移（`C320`），那种情况下
+        // 这里早退就等于"本次 epoch 变化没有任何人去执行"——重启会静默变成空操作。
+        if (PendingMigration is not null)
         {
             return;
         }
@@ -600,7 +632,8 @@ public sealed class Fiber
 
         // PENDING 的 fiber 可能已经持有 effect（观察者在 internal/plugin 里注册的）。
         // 它的 epoch 仍是 INACTIVE，_setEpoch 没有迁移可驱动，所以这里显式卸一次。
-        if (Inertia is null)
+        // 同 `SetEpoch`：陈旧指针不算"有迁移"，否则这一格会被静默跳过，effect 永远没人卸。
+        if (PendingMigration is null)
         {
             UpdateState(() =>
             {
@@ -609,9 +642,42 @@ public sealed class Fiber
             });
         }
 
+        // **这里必须读裸指针，不能读 PendingMigration。** 判据还要看它被清干净（销毁完成后必须是
+        // null），而清掉陈旧指针这件事只能在这个循环里做：读 PendingMigration 会让循环直接不进，
+        // 那个"已完成但还挂在指针上"的任务就永远留在那里（§227 实测：PENDING 那条判据红）。
         while (Inertia is { } waiting)
         {
             await waiting.ConfigureAwait(false);
+            ClearSettledInertia(waiting);
+        }
+    }
+
+    /// <summary>若 <see cref="Inertia"/> 还指着**刚刚等完的那一次**迁移，就把它清掉。</summary>
+    /// <param name="awaited">调用方刚刚 <c>await</c> 完的那个任务。</param>
+    /// <remarks>
+    /// <para>
+    /// <b>等待循环必须容忍"指针是陈旧的"。</b> `XxxAsync()` 的第一次 `await Task.Yield()`
+    /// 只把<b>方法体</b>推迟到线程池，并不保证方法体晚于 `Inertia = XxxAsync()` 这条<b>赋值</b>落地；
+    /// 池子里有闲置线程时，方法体可以整段跑完（收尾把 <see cref="Inertia"/> 清成 null），
+    /// 赋值随后又把那个**已完成**的任务写回指针。于是 `while (Inertia is { } w) await w`
+    /// 每轮 `await` 都立即返回 ⇒ 原地空转：CPU 打满、进度为零、整份测试连汇总行都没有（`C320`）。
+    /// </para>
+    /// <para>
+    /// 判据只有"**指针还指着它**"这一条：调用点都在 `await` <b>之后</b>，那时任务必然是已完成状态，
+    /// 再问一次 <c>IsCompleted</c> 是**恒真**的——写了它既不增加防御、也弄不红（§227 的 M3 实测）。
+    /// 反过来也不能少：迁移体收尾可能已经排了下一段，指针那时指向的是新任务，`ReferenceEquals`
+    /// 为假、不会误伤，循环自然接着等那一段。
+    /// </para>
+    /// <para>
+    /// 这不改任何赋值顺序——改顺序会把 55 条既有判据的概率结构一起搅动（§227 量过三种重排，
+    /// 抖动率都比原样差），而"等待方永远不 await 一个陈旧的已完成任务"是纯防御，与顺序无关。
+    /// </para>
+    /// </remarks>
+    private void ClearSettledInertia(Task awaited)
+    {
+        if (ReferenceEquals(Inertia, awaited))
+        {
+            Inertia = null;
         }
     }
 

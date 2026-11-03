@@ -23736,3 +23736,185 @@ var withContexts = run.DeferredContexts.Count == 0
   （M2 就是把它换回去）。
 - **"上游最后一条"往往是"最没有新东西"的那条。** 这一片没有新差异号、没有 `src` 改动，收获全是
   判据与两条变异的形状——**收尾片的产出形态就是这样**，不要因为"没改代码"就以为白跑。
+
+## §227 竞态片：`C320` 的真相是「陈旧指针」——空转只是它的一半（判据 5 例、变异 6 条 6 红、差异 +2）
+
+`C320` 在账上躺了五片，写法一直是"三跳死等、CPU≈0"。这一片把现场重新读了一遍，结论**推翻了**：
+挂住的形态是**同步空转**，根因是**一个已经完成的任务被写回了指针**。而修的时候又露出第二层——
+同一根陈旧指针还能让"该发生的迁移一次都不发生"，且**不报错**。所以这一片有**两轮**：第一轮
+把空转变成"能返回"，第二轮把"能返回"变成"做对了"。
+
+### 一、旧诊断错在哪
+
+| 旧说法 | 实测 |
+|---|---|
+| "CPU 时间接近 0"（90 秒里 `user 0.108s`） | 另一次复现（整份 `Dsh.Boot.Host.Tests` 停在 `Starting:`）**6 秒里烧掉 9.7 秒 CPU** ⇒ 是空转，不是死等 |
+| "`RestartAsync` 三跳，`UnloadAsync` 的收尾永远看不到 INACTIVE" | `dumpasync --stats` 只列出 `AwaitAsync`／`RestartAsync`／`DisposeAsync` **各一个**，**没有任何进行中的 `UnloadAsync`／`ReloadAsync`** |
+| 转储"停在 `AwaitAsync` 的 while 循环里"（这条对） | 根 fiber 的 `State=Loading`、`Inertia` 指向一个 `ReloadAsync` 状态机盒子，且 `m_result` **已经落了** |
+
+三条合起来是一句话：**指针指着一个早就跑完的迁移**，于是 `while (Inertia is { } w) await w`
+每一轮 `await` 都同步返回，循环在原地把 CPU 烧光、进度永远为零 ⇒ 整份没有汇总行。
+
+### 二、机理
+
+```csharp
+Inertia = ReloadAsync();   // 外层：赋值
+// ReloadAsync 内部第一句：await Task.Yield();
+```
+
+`await Task.Yield()` 只把**方法体**推迟到线程池，**不保证方法体晚于赋值**。池子里有闲置线程时，
+方法体整段跑完（收尾把 `Inertia` 清成 null），赋值随后又把那个**已完成**的任务写回指针。
+JS 那边不会有这个形状：`async` 函数体至少推迟一个微任务，赋值与迁移体天然有序。
+
+内存追踪（`DSH_FIBER_TRACE`，环形缓冲 ＋ 命中才落盘）抓到的确切交错：
+
+```
+unload-tail   （写指针 Inertia = ReloadAsync()）
+reload-tail   （迁移体收尾，Inertia = null）
+await uid=0 … done=True
+```
+
+⚠️ **临时追踪一开就把竞态压住了**。第一版是"每步写文件"，跑了三次都没复现；改成内存环形缓冲、
+只在命中窗口时落盘，第一跑就抓到。**观察手段本身会改变被观察的时序。**
+
+### 三、第一轮：把空转变成"能返回"——然后整份连跑红了两次
+
+第一轮的修法是纯防御：两个等待循环在 `await` 之后调 `ClearSettledInertia(waiting)`
+（"指针还指着刚等完的那一次就清掉"）。5 条新判据全绿、`Boot.Host` 从"5 次 5 挂"变成 **5/5 绿**。
+然后按纪律量抖动率：同一台机器、同一份 exe、12 次连跑 ⇒ **8 绿 / 2 红 / 2 挂**，
+而 pristine 是 **10 绿 / 0 红 / 2 挂**。
+
+两次红都是同一条**既有**上游判据：
+
+```
+Dsh.Cordis.Tests.ServiceReadinessTests.Plugin_WhenProvidedValueIsReplaced_ShouldReloadWithTheNewValue
+    Expected: ["S1", "S2"]     Actual: ["S1"]
+```
+
+**新判据全绿 ＋ 既有判据变红**，读法只有一个：修好的是"停下来"，坏掉的是"停下来之后做了什么"。
+`RestartAsync` 的实现是 `SetEpoch(Inactive)` → `Refresh()` → `await AwaitAsync()`，而
+`SetEpoch` 的早退条件是"已有迁移在跑就让它接管"。指针陈旧时：
+
+1. `SetEpoch(Inactive)` 看见 `Inertia` 非空 ⇒ 早退，**卸载没开始**；
+2. `Refresh()` 再 `SetEpoch(新 epoch)`，还是非空 ⇒ 早退，**加载也没开始**；
+3. `AwaitAsync` 等的那个任务早就完成了 ⇒ 第一轮的清理把它清掉、循环退出 ⇒ **重启成功返回**。
+
+于是"重启"变成空操作：插件体一次都没重跑，`seen` 只有 `["S1"]`。**这比原来的挂死更坏**——
+挂死会有人来查；空操作不报错，只是行为悄悄少了半截。
+
+### 四、第二轮：把"有没有迁移在飞"这件事抽出来
+
+```csharp
+public Task? Inertia { get; internal set; }          // 原始指针（可能是陈旧的）
+public Task? PendingMigration =>                     // 语义版：已完成的不算在飞
+    Inertia is { IsCompleted: true } ? null : Inertia;
+```
+
+三处"在飞？"的判断全部改读 `PendingMigration`：`SetEpoch` 的早退、`TeardownAsync` 的显式卸载前置、
+以及 `Dsh.Scope` 的 `QuiesceAsync`（那里有一模一样的 `while (fiber.Inertia is { } inertia) await inertia`，
+同一个死循环风险，`Scope` 里那处是**被这一片顺手发现的第二个宿主**）。
+
+⚠️ **两个等待循环反而必须读裸指针**（`while (Inertia is { } waiting)`）。第一版把它们也改成
+`PendingMigration`，结果 `DisposingAPendingFiberThatAlreadyOwnsEffects…` 立刻红在 `Assert.Null(fiber.Inertia)`：
+读语义版意味着"指针陈旧时循环根本不进" ⇒ **那件"清掉陈旧指针"的事永远没人做**，而判据要的正是
+"销毁完成后指针必须是 null"。**同一个概念，两个消费者要的相反：判断要不要干活要语义版，
+收干现场要裸指针。**
+
+`IsCompleted` 在这里是合法的：三处判断都在 `await` **之前**；放进等待循环的"等完之后"那一侧就恒真了
+（第一片的 M3 实测过一个死的 `IsCompleted`）。
+
+### 五、判据 5 例（`test/Dsh.Cordis.Tests/FiberDisposalTests.cs`）
+
+| # | 场景 | 观察面 |
+|---|---|---|
+| 1 | 根 fiber（`Runtime` 为空）销毁 **400 轮** | 每轮 `Inertia` 必须为 `null` |
+| 2 | 子 fiber（挂插件 → `AwaitAsync` → 销毁）**400 轮** | 同上 |
+| 3 | PENDING 且已持有 effect 的 fiber 销毁 **400 轮** | 每轮先判 `Pending`；销毁后 effect 真跑过 ＋ 指针空 |
+| 4 | **伪造陈旧指针**后 `RestartAsync` | 插件体必须再跑一次（`["S1","S1"]`）＋ 指针空 |
+| 5 | **伪造陈旧指针** ＋ PENDING 已持有 effect，销毁 | effect 必须被卸掉 ＋ 指针空 |
+
+三条循环判据都写成 `await Task.Run(...).WaitAsync(Bound)`（`Bound = 5s`）。
+
+⚠️ **不加 `Task.Run` 连测试都跑不出来**：空转是**同步**的，`DisposeAsync` 在调用线程上就转起来了，
+第一次试验把整个进程卡在 `Starting:`。第 4／5 条同理——**回归之后 `RestartAsync` 会在循环里同步空转，
+连 `Task` 都返回不出来**，`.WaitAsync` 没有可以包住的东西。
+
+⚠️ **第 4／5 条为什么伪造而不是靠连跑撞。** 真实窗口单次概率约百分之一二：靠 400 轮去撞它，
+是抽签不是判据（第一轮实测整份 12 次才红 2 次）。指针是可写的内部成员，把"竞争之后的状态"直接摆出来，
+判据就变成**确定性的**——**它判的不是"竞争会发生"，是"竞争发生之后契约仍然成立"**。这也正是两条变异
+（M5／M6）能稳定变红的原因。
+
+⚠️ **第 1 条第一版只在最后判一次 `Inertia`**，M4 因此在它上面 GREEN。收严成**逐轮**断言之后才红——
+400 轮的用处不是"多跑几遍"，而是把"偶尔留下一个陈旧指针"变成**必然被看见**。
+
+### 六、变异 6 条：6 红（`porting/scripts/mut_fiber_migration.py`）
+
+| # | 变异 | 目标 | 对照 |
+|---|---|---|---|
+| M1 | 删 `AwaitAsync` 循环的清理 | 红（2，子 fiber） | 绿（3） |
+| M2 | 删 `TeardownAsync` 循环的清理 | 红（3，PENDING） | 绿（1） |
+| M3 | 清完指针**不再等**（删 `await waiting`） | 红（3：effect 没卸完） | 绿（1） |
+| M4 | `while` → `if`（够不着第二跳） | 红（1，根 fiber） | 绿（2） |
+| M5 | `SetEpoch` 早退改回裸指针 | 红（4：重启变空操作） | 绿（5） |
+| M6 | `TeardownAsync` 卸载前置改回裸指针 | 红（5：effect 永远没人卸） | 绿（1） |
+
+**M2／M3 打中的是上游写了注释、本仓零判据的那一格**：`TeardownAsync` 的 PENDING 分支——已加载的
+子 fiber 由 `SetEpoch(INACTIVE)` 自己驱动卸载，根本不走那段代码，所以 M2 第一版打在**已加载**子 fiber
+上是 GREEN。
+
+**M3 的第一版也是绿的**：把 `ClearSettledInertia(waiting)` 挪到 `await` 之前（清掉再等同一个任务）
+语义没变 ⇒ 哑变异。改成"清掉后不再等"才红。**"看起来像在删"与"真的删掉"在这一族里已经骗了我们两次**
+（§226 的 M4 是给第二个实参加了兜底）。
+
+### 七、三条"改顺序"的路，都试过，都更差
+
+直觉修法是让赋值不可能晚于迁移体（`BeginMigration(body, state)`：指针先就位、状态再写、迁移体最后跑）。
+问题在于**这一族的抖动率本身就是判据的一部分**：
+
+| 版本 | 12 次连跑（或实际跑到的次数） |
+|---|---|
+| pristine（未改） | **10 绿 / 0 红 / 2 挂** |
+| A：指针先就位 ＋ 异步续延 | 5 次里 **2 红**（`State` 落后一步） |
+| B：A ＋ 内联续延 | **10 绿 / 1 红 / 1 挂** |
+| C：指针 → 状态 → 迁移体 三步顺序 | 9 次 **3 绿 / 2 红 / 4 挂**（中途终止） |
+| 第一轮（只清指针） | **8 绿 / 2 红 / 2 挂** |
+| 第二轮（清指针 ＋ `PendingMigration`） | **10 绿 / 1 红 / 1 挂**（那一次红是 `C337`：`Fiber_WhenPluginBodyThrows…` 期望 `Failed` 拿到 `Unloading` —— 本片没碰 `State`，已单独立账） |
+
+A 版还踩出一个**真回归**：`Fiber_WhenPluginBodyThrows_ShouldEndInFailedStateAndSurfaceTheError` 拿到
+`Unloading`、根 fiber 拿到 `Loading` —— 那正是 `C337` 记的那件事（收尾算出的 `Failed` 被外层那句
+`State = Unloading` 盖回去）。**改顺序会把一个已存在的竞态放大成常态。**
+
+### 八、实测
+
+- **判据**：`Dsh.Cordis.Tests` **55 → 60**（＋5，新文件 `FiberDisposalTests.cs`）。
+- **`src`**：**两个文件** —— `Dsh.Cordis/Fiber.cs`（`PendingMigration` ＋ 两处判断 ＋ 两处清理）、
+  `Dsh.Scope/Scope.cs`（`QuiesceAsync` 读 `PendingMigration`）。`Dsh.Scope` 这一处是**顺手发现的第二个宿主**。
+- **变异**：6 条 **6 红 / 0 绿 / 0 挂住**，每条对照判别性绿。
+- **抖动率**：见上表末行，判据是**不比 pristine 差**。
+- **`Boot.Host`**：整份从"5 次 5 挂"变成 **5/5 绿（31/31）**。
+- **整份**：**第 95 次整份**：45 个测试工程 / **5,633 通过 / 5 跳过 / 0 失败**（总计 **5,638**）。
+  这一轮**没有一格撞上限**（`Boot.Host` 0 秒 31、`Cordis` 1 秒 60、`Llm` 0 秒 96、`Loader` 0 秒 78），
+  45 格全是当场汇总行；两格当场是 `Failed: 1`（`AgentLoop` **179**、`Tools` **342**，条数都对），
+  单独重跑分别回到 **179/0**（连跑 3 次）与 **342/0**（改动前/后各连跑 10 次全绿）⇒ 按 §213 记**偶发红**，
+  不入基线、也不归因本片（那两条判据与 Cordis 无关：一条是 around 包装器在监听器里取消，
+  一条在 `AgentLoop` 里）。**只动一格**：`Dsh.Cordis.Tests` 55 → **60**（本片 **+5**），其余 **44 格逐位一致**。
+  逐行相加 `5,631 ＋ 2 =` **5,633**。构建 `dotnet build Dsh.slnx` **0 警告 0 错误（2 分 06 秒）**，
+  `grep -c '<Project' Dsh.slnx` = **91** = `src` **42** ＋ `test` **49** ✓（没开新工程）。
+- **差异号**：**370 → 371**。`C320` 改 `accepted`（诊断重写 ＋ 修法与判据全部换掉）；新建 `C337`
+  （`State` 被外层盖回中途态，gap，单独立片）。
+
+### 九、教训
+
+- **"新判据全绿"不是修好了的证据，整份连跑的红率才是。** 第一轮的 5 条判据全绿、`Boot.Host` 从全挂
+  变成全绿，而整份 12 次里红了 2 次——红的那条还是**既有的上游判据**。要是收工在这里，账本上会写着
+  "修好"，实际是把一个可见的挂死换成了一个不可见的空操作。
+- **把挂死换成静默空操作，是负向修复。** 挂死会有人查；`RestartAsync` 什么都不做却正常返回，
+  只有"期望两条、实际一条"的断言能看见它，而那条断言是别人五年前写的。
+- **同一个概念有几个消费者，就要改几处。** "有没有迁移在飞"被三处问（等待循环、`SetEpoch`、
+  `TeardownAsync`），第一轮只改了等待循环那一处，于是"停下来了，但没干活"。
+- **同一处，两个消费者要的可以相反。** 判断"要不要干活"要语义版（已完成的算没有），
+  收干现场要裸指针（清指针这件事只能由循环做）。实测反例：把循环也改成语义版，PENDING 那条立刻红。
+- **判据可以是"摆出现场"，不必"等出竞争"。** 伪造一次陈旧指针，就把一个百分之一二的抽签变成确定性判据；
+  它判的是契约在那种状态下仍然成立，这也正是变异能稳定打中它的原因。
+- **顺手发现的第二个宿主也要修。** `Dsh.Scope.QuiesceAsync` 里那行 `while (fiber.Inertia is { } inertia)`
+  与 `AwaitAsync` 是同一个形状——它不在这片的目标里，但它就是同一个缺陷的第二个入口。
