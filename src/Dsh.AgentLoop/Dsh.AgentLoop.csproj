@@ -2,11 +2,15 @@
 
   <!--
     代理循环（上游 `packages/core/agent-loop`）。**已收：`inbox.ts`、
-    `runtime-context.ts`（§174），以及 `packages/core/agent` 里不碰注册表的那三片
-    ——`dispatch.ts`、`model-selection.ts`、`consumed-work.ts`（§179，B3.4d）**。
+    `runtime-context.ts`（§174），`packages/core/agent` 里不碰注册表的那三片
+    ——`dispatch.ts`、`model-selection.ts`、`consumed-work.ts`（§179，B3.4d），
+    以及 `assistant-stream.ts`（§231）**。
     注册表本体（`agent/index.ts` 的 `AgentRegistry`）、`archive-admission.ts`、
-    `runtime-types.ts` 里的其余事件、`agent-loop/index.ts`、`tool-calls.ts` 与
-    `assistant-stream.ts` 留到后面的切片。
+    `runtime-types.ts` 里的其余事件、`agent-loop/index.ts`、`tool-calls.ts`、
+    `agent.ts` 与 `assistant-stream.ts` 里的**循环侧接线**留到后面的切片。
+    （§231 只落了 `AssistantStreamAttempt` 这个类与它的帧；把它接到 `runCode` 那条循环上
+    要等 `agent.ts` 落地——上游那 5 条判据全在 `loop.spec.ts` 里经整条循环观察，
+    本仓按 §180 的先例先直接喂这个类。）
 
     **为什么先落这里、而不是先落 `packages/core/agent`。** `inbox.ts` 是
     `agent-loop` 里唯一不依赖循环本体的文件：它只读一个投影单元、往会话日志追加

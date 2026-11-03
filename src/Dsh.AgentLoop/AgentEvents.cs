@@ -7,10 +7,11 @@ using Dsh.Scope;
 /// <summary>代理作主体的事件名（上游 <c>Events</c> 里那几条的生命周期与钩子）。</summary>
 /// <remarks>
 /// <para>
-/// <b>这里只写真的会发的那几条。</b> 上游一共十一条代理主体事件；本仓现在落地六条：
+/// <b>这里只写真的会发的那几条。</b> 上游一共十一条代理主体事件；本仓现在落地七条：
 /// 注册表发的 <c>agent/created</c>／<c>agent/disposed</c>，驱动器发的 <c>agent/status</c>、
-/// <c>agent/turn-stopping</c>、<c>agent/pre-step</c> 与 <c>agent/request</c>。
-/// 把剩下五条也写成常量，等于给不存在监听器的事件名留一个"已经接好了"的假象。
+/// <c>agent/turn-stopping</c>、<c>agent/pre-step</c>、<c>agent/request</c>，
+/// 以及 §231 的 <c>agent/assistant-stream</c>。把剩下四条也写成常量，等于给不存在监听器
+/// 的事件名留一个"已经接好了"的假象。
 /// </para>
 /// <para>
 /// <c>agent/inbox/*</c> 那三条不在这里：它们在 <see cref="AgentInboxEvents"/>，走的是
@@ -36,6 +37,15 @@ public static class AgentEventNames
 
     /// <summary>驱动器要发一次模型请求，监听器可以改写配置。</summary>
     public const string Request = "agent/request";
+
+    /// <summary>一次模型尝试的实时帧（开始／增量／结束）。</summary>
+    /// <remarks>
+    /// <b>它是通知，不是钩子。</b> 监听器改不了任何东西：帧已经在发出前定型（序号、位置、
+    /// 时间都占好了），而"要不要收下这一帧"对这次尝试没有任何影响。上游把它归在
+    /// <c>agent/assistant-stream</c> 的 <c>emit</c> 一侧，本仓照抄——订阅方唯一的用法是
+    /// "把它抄进自己那条行"，副作用顶多是自己取消代理（判据里就有一条这么干）。
+    /// </remarks>
+    public const string AssistantStream = "agent/assistant-stream";
 }
 
 /// <summary>一条代理主体事件共有的部分：主体本身。</summary>
@@ -122,6 +132,19 @@ public sealed record AgentRequestPayload : AgentEventPayload
     public required CancellationToken Signal { get; init; }
 }
 
+/// <summary>一帧实时流的载荷（<c>agent/assistant-stream</c>）。</summary>
+/// <remarks>
+/// <b>帧本身是联合，载荷不是。</b> 载荷只有一个字段，而"要不要写联合"由判据
+/// <c>UnionShapeTests</c> 决定：载荷要过 <c>object?</c> 边界（监听器参数是
+/// <c>object?[]</c>），联合事例过不了 <c>case T</c>——同 <see cref="AgentEventPayload"/> 的理由。
+/// 帧活在载荷**里面**，只被按事例分派，所以它是联合。
+/// </remarks>
+public sealed record AgentAssistantStreamPayload : AgentEventPayload
+{
+    /// <summary>刚发出的那一帧。</summary>
+    public required AssistantStreamFrame Frame { get; init; }
+}
+
 /// <summary>
 /// 把代理主体与它的作用域路由键绑在一起的分发器（上游 <c>agentEvents()</c>）。
 /// </summary>
@@ -183,6 +206,17 @@ public sealed class AgentEvents
     /// <param name="status">刚进入的状态。</param>
     public void EmitStatus(AgentStatus status) =>
         Emit(AgentEventNames.Status, new AgentStatusPayload { Agent = _agent, Status = status });
+
+    /// <summary>发一帧实时流通知。</summary>
+    /// <param name="frame">刚定型的帧。</param>
+    /// <remarks>
+    /// <b>它是同步的、返回 <see langword="void"/>。</b> 上游这条事件的声明是
+    /// <c>(payload) =&gt; void</c>：帧已经发出去了，"监听器跑完没有"不是这次尝试的事。
+    /// 返回一个任务会让调用方误以为可以等——而等待一个不改变任何状态的等待只是把
+    /// 流式路径变成串行的。
+    /// </remarks>
+    public void EmitAssistantStream(AssistantStreamFrame frame) =>
+        Emit(AgentEventNames.AssistantStream, new AgentAssistantStreamPayload { Agent = _agent, Frame = frame });
 
     /// <summary>串行发一条回合收尾通知，逐个等待监听器。</summary>
     /// <param name="turn">要收的回合。</param>

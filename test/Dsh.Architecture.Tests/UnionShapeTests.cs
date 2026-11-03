@@ -23,8 +23,9 @@ public sealed class UnionShapeTests
 {
     /// <summary>今天真正写成联合的类型（全名与元数据一致：嵌套类型用 <c>+</c>）。</summary>
     /// <remarks>
-    /// 只有十二个，而且每一个都有独立理由：
+    /// 只有十四个，而且每一个都有独立理由：
     /// <list type="bullet">
+    /// <item><description><c>Dsh.AgentLoop.AssistantStreamFrame</c>（3 支）／<c>AssistantStreamOutcome</c>（2 支）—— §231 落的实时流帧与它的结局：前者是"开始／增量／结束"三个各有载荷的形态，后者是"提交了（带序号）／放弃了（什么都不带）"。上游两个都是字面量联合，本仓按同一条判据收成联合；**帧不是** <c>AgentEventPayload</c> 那种要过 <c>object?</c> 边界的值，它活在载荷里面，只被按事例分派。</description></item>
     /// <item><description><c>Dsh.Cmdline.DshParseResult</c> —— 两种结局，消费方按结局分派后再也不看它。</description></item>
     /// <item><description><c>Dsh.Cmdline.DshInvocation</c> —— 四种调用形态，启动器必须逐支处理。</description></item>
     /// <item><description><c>Dsh.Session.SurfacePlan</c> —— 三种表面跃迁，internal，只在本工程内分派。</description></item>
@@ -44,6 +45,8 @@ public sealed class UnionShapeTests
     /// </remarks>
     private static readonly string[] UnionsToday =
     [
+        "Dsh.AgentLoop.AssistantStreamFrame",
+        "Dsh.AgentLoop.AssistantStreamOutcome",
         "Dsh.Cmdline.DshInvocation",
         "Dsh.Cmdline.DshParseResult",
         "Dsh.Session.SurfacePlan",

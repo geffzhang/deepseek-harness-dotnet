@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    `Dsh.AgentLoop` 的判据。已收六批：
+    `Dsh.AgentLoop` 的判据。已收七批：
 
     1. `inbox` 半边（B3.2，上游 `packages/core/agent-loop/tests/inbox.spec.ts`）。
     **上游 7 个 `it` 全部落地（7/7）**，另外本仓自己补 8 条：上游那份 spec 一次都没碰
@@ -39,6 +39,16 @@
     类型相等（落成 `IAgent.Cancel` 的元数据判据）。同批把 `C258`–`C261` 登记进差异账，
     并给 `Register` / `SetFactory` 补上 `Context? caller`——上游这两个方法靠 cordis 的 `this.ctx`
     重绑，本仓只能显式收，而**取错这一格不报错**。
+
+    7. `assistant-stream`（§231）：上游 `packages/core/agent-loop/src/assistant-stream.ts`
+    140 行落成 `AssistantStreamAttempt.cs` ＋ `AssistantStreamFrames.cs`（两个联合），
+    **5 次执行**。⚠️ 上游**没有**这个文件的专属 spec：那 140 行的行为全部经 `loop.spec.ts`
+    与 `cancel.spec.ts` 的整条循环观察（`loop.spec.ts:78／130／163／196`、
+    `cancel.spec.ts:608／660`），而循环还没落 ⇒ 按 §180 的先例**直接喂这个类**，
+    每条判据的头注写明它对应上游哪一条、哪一部分要等循环。它只暴露五件事：帧的序号与
+    位置密集、结算落在已提交的序号上、结算被拒时先发"放弃"帧再抛、装配失败时放弃、
+    以及被打断时那一段可见前缀 ＋ 用量 ＋ 终态重放状态。`C339` 记的是帧事例类型的改名
+    （C# 不允许成员与封闭类型同名 ⇒ `Delta` 而不是 `Chunk`）。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.AgentLoop.Tests</RootNamespace>

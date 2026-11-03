@@ -24332,3 +24332,113 @@ M4 与 M5 是**两个不同的错法**：一个"从不登记"、一个"登记太
   前提是那条路真的经过它。要证明的是"经过"，不是"同一个工程"。
 - **对照第三次用上同一条纪律**：挑不经过被改那条路的判据。M1／M2 的对照走失败渲染、
   M3 的对照走成功渲染——两边各判一条出口，谁也不挡谁。
+
+## §231 `agent-loop` 本体第一片：一次尝试怎么折成一条流、一串帧（判据 5 次执行、变异 9 条 9 红、`C339` 登记）
+
+`B3.9i` 收口之后，`B3` 剩下的账是 `agent-loop` 本体 **1,731 行**。按老规矩"先落不依赖循环本体的文件"
+（§174 的 `inbox.ts` 就是这么落的），第一片挑 `packages/core/agent-loop/src/assistant-stream.ts`——
+**140 行、一个类**（`AssistantStreamAttempt`，四个 getter ＋ 六个动作）。
+
+### 一、它为什么能单独落
+
+上游这个类只依赖三件**已经落好**的东西：`AssistantStreamAccumulator`（持久压缩）、`BlockAssembler`
+（块装配）、`LlmAttemptId`（身份）。它不知道循环、不知道注册表、不知道工具派发——循环只是**调用它**
+并把帧转发出去。于是"先落类、后接循环"不会造出一次性代码。
+
+⚠️ 但它在**上游没有专属 spec**：那 140 行的行为全部经 `loop.spec.ts:78／130／163／196` 与
+`cancel.spec.ts:608／660` 的**整条循环**观察，而循环本体（`agent.ts` 705 行）还没落。所以这五条判据
+**直接喂这个类**（先例是 §180 的归档准入），每条头注写明它对应上游哪一条、以及哪一部分要等循环。
+
+### 二、一个 chunk 三个消费者，顺序是死的
+
+上游 `push` 三行、本仓四条语句，做的是同一件事：**同一个 chunk 只快照一次**，然后
+
+| 顺序 | 消费者 | 缺了它会怎样 |
+|---|---|---|
+| 1 | `AssistantStreamAccumulator.Push` | 持久流少了这一条（`assistant/attempt` 里的记录与实际不符） |
+| 2 | `BlockAssembler.Push` | 装配出来的消息缺这一段（判据里 M7 就是这个） |
+| 3 | `emit(frame)` | UI 那一行停在半句 |
+
+本仓把顺序写进注释的理由是**第 3 步会同步回调订阅方**：判据里就有一条在回调里读日志／取消代理，
+那时"这一条已经进了流"必须已经成立。同理**序号在发帧之前占位**——订阅方若在回调里查 `index`，
+它看到的必须已经是这一条的号。
+
+### 三、帧：三个联合事例 ＋ 一处不能写联合
+
+`AssistantStreamFrame(Started, Delta, Ended)` 是 C# 15 的联合（判别词 `'start' | 'chunk' | 'end'`），
+`AssistantStreamOutcome(Committed, Abandoned)` 也是。两条判断各有判据：
+
+- **帧是联合**：一个值属于封闭的一组、各有内容、消费方按事例分派；漏一支编译期就是 `CS8509`。
+- **载荷 `AgentAssistantStreamPayload` 不是联合**：它要过 `object?` 边界（瀑布监听器的参数是
+  `object?[]`），联合事例**不是子类**（`C307`），`case T` 根本不成立。帧活在载荷**里面**，所以
+  联合只出现在内层——这条理由与 `AgentEventPayload` 同源，写进了两处注释与 `UnionShapeTests` 的清单。
+
+两处细节：① **`AssistantStreamOutcome.Abandoned` 什么也不带**——"放弃了但有一个序号"这种状态
+构造不出来，这也是它写成联合的理由；② **`Committed.EventType` 由 `AssistantSettlements.ToWire` 算**，
+落盘拼法只写一遍（读 `SessionEventTypes` 常量），写成 `string` 会多出一种"类型正确、词表之外的拼法"
+而帧**不进日志**，那种状态没有任何地方能发现它。
+
+⚠️ `C339`：事例**不能叫 `Chunk`**——它有一个属性 `Chunk`，而 C# 禁止成员与封闭类型同名（`CS0542`）。
+取舍是保住**字段名**（判据与消费者读的是 `frame.Chunk`，逐字对应上游那个字段）、改事例类型名
+（`Delta`，只在 C# 源码里出现，不落盘、不过线）。反过来的做法会让每条判据都读一个上游从未有过的名字。
+
+### 四、判据 5 次执行（`AssistantStreamAttemptTests.cs`）
+
+| # | 上游 | 判的是什么 | 缺了它会长出哪种错法 |
+|---|---|---|---|
+| 1 | `loop.spec.ts:78` | 帧 `revision` 1..N **密集**；chunk 帧 `index` 0..N-1 密集；`end.index == N`；结局带**已提交**的序号与事件类型；`Expand(Stream)` 逐字等于帧里那些 chunk | 结算时忘记要号 ⇒ "最后一行永远收不掉"，无异常 |
+| 2 | `loop.spec.ts:130` | 追加抛错时发 `Abandoned` 帧**并**把异常继续抛（同一句 `settlement rejected`），流还在但不再有持久落点 | 不发帧 ⇒ 永远停在"进行中"；不抛 ⇒ 驱动器再写一遍 `turn/end` |
+| 3 | `loop.spec.ts:163` | `external-block` 装配失败 ⇒ 弃；帧仍是 `[1,2,3,4]`、末帧 `index == 2` | 装配失败被当成"空消息"提交 |
+| 4 | `loop.spec.ts:196` | 重试：两个 `Started` 的 `attemptId` 是 `…:1`／`…:2`，两个 `Ended` 的事件类型顺序是 `assistant/attempt` → `assistant/message`，`revision` **跨尝试**连续 | 每次尝试各数一遍 ⇒ 订阅方看到两条都从 1 开始 |
+| 5 | `cancel.spec.ts:608／660` | 被打断的尝试：前缀**只有非空文本**（空白文本块与工具调用块都不许进）、用量跟着前缀、`finish` 缺省 `stop`、`ReplayState` 原样留下 | 把半截的工具调用交出去 ⇒ 伪造一个不会有结果的结果 |
+
+第 5 条是本片**补上游盲区**的地方：上游 `assembler.ts:169` 那句
+`(block?.type === 'text' || 'reasoning') && block.text.trim() !== ''` 与 "Tool calls are omitted"
+只写在**注释与实现**里，判据里没有对照物。本仓把两件事都摆进夹具（一个只有空白的文本块、一个
+工具调用块），再加一条**正对照** `Blocks().Count == 3`——证明"两个出口不是同一个"。
+
+### 五、变异 9 条：9 红（`porting/scripts/mut_assistant_stream.py`）
+
+| # | 变异 | 目标 | 对照 |
+|---|---|---|---|
+| M1 | `Start()` 不发帧 | 第 1 条 | 绿（第 5 条，不读 `revision`） |
+| M2 | `Push` 的 `index` 恒 0 | 第 1 条 | 绿（第 5 条） |
+| M3 | 结算失败时不发"放弃"帧 | 第 2 条 | 绿（第 1 条） |
+| M4 | 结算失败时吞掉异常 | 第 2 条 | 绿（第 1 条） |
+| M5 | 末帧复用上一个 `revision` | 第 1 条 | 绿（第 2 条） |
+| M6 | `Stream` 恒空 | 第 1 条 | 绿（第 3 条） |
+| M7 | `Push` 不喂装配器 | 第 1 条 | 绿（第 4 条） |
+| M8 | `InterruptedBlocks` 改调 `Blocks` | 第 5 条 | 绿（第 1 条） |
+| M9 | `AssistantSettlements.ToWire` 两值对调 | 第 4 条 | 绿（第 3 条） |
+
+M3／M4 是**两个不同的错法**：一个"不发帧"、一个"不抛"。只判"抛了"或只判"发了帧"都只盖住一半。
+
+### 六、实测
+
+- **判据**：`Dsh.AgentLoop.Tests` **179 → 184**（**+5**）；`UnionShapeTests` 登记两个新联合
+  （`UnionsToday` 12 → 14），`Dsh.Architecture.Tests` 条数不变（34）。
+- **`src`**：新增 `AssistantStreamAttempt.cs`（198 行）、`AssistantStreamFrames.cs`（127 行）；
+  改 `AgentEvents.cs`（第七个事件名 ＋ `AgentAssistantStreamPayload` ＋ `EmitAssistantStream`，同步 `void`）、
+  `Ids.cs`（`LlmAttemptId`，同 `ToolCallId` 形状）。
+- **变异**：9 条 **9 红 / 0 绿 / 0 挂住 / 0 编译失败**，对照逐条判别性绿。
+- **整份**：第 **99** 次整份 —— 45 个测试工程 / **5,655 通过 / 5 跳过 / 0 失败**（总计 **5,660**）。
+  只动一格：`AgentLoop` 179 → **184**，其余 **44 格逐位一致**；逐行相加 `5,650 ＋ 5 =` 5,655。
+- **构建**：`dotnet build Dsh.slnx` **0 警告 0 错误（1 分 49 秒）**；
+  `grep -c '<Project' Dsh.slnx` = **91** = `src` **42** ＋ `test` **49** ✓（没开新工程）。
+- **差异号**：**372 → 373**，新增 `C339`（帧事例改名，`accepted`）；`diff_register.py check` 硬错误 0。
+
+### 七、教训
+
+- **"先还原源码"不等于"跑的是原始代码"。** 上一轮变异被 `MSB4025` 中断，`finally` 只把 `.cs`
+  写回去、**没有重建**，DLL 里留着 M1。下一轮的"起始基线"于是红在一个**不存在的产品缺陷**上：
+  丢掉的正好是两个 `Started` 帧，而序号 1／4 已经发出去了 —— 与被测缺陷的形状一模一样。
+  判据是 mtime（源码 `16:03:28` > `Dsh.AgentLoop.dll` `16:03:19`）；修法是**基线前无条件重建**。
+- **变异不红，第一问是"夹具让这两条路真的分岔了吗"。** M8 第一轮绿：被打断的尝试里只有一个
+  已闭合的文本块，`InterruptedBlocks()` 与 `Blocks()` 恰好等价。补了空白文本块与工具调用块
+  之后才判别——**判据的判别力有一半在夹具里**，不在断言文字里。
+- **判据摆得出"上游没断过的那一半"。** 第 5 条的三条排除（空文本、工具调用、未闭合块）全是
+  上游只写在实现与注释里的东西；补它们不需要新行为，只需要**一个能让两条出口分岔的夹具**。
+- **联合与载荷的判断标准不是"看起来像不像一组"**，而是**它要不要过 `object?` 边界**：
+  过得了就写联合（有穷尽性检查），过不了就收成记录（`case T` 不成立）。
+- **同步 `void` 也是判据的一部分**：`agent/assistant-stream` 上游声明是 `(payload) => void`。
+  返回 `Task` 会让调用方以为可以等——而等待一个不改变任何状态的等待只是把流式路径变成串行。

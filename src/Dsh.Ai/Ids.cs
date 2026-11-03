@@ -23,10 +23,10 @@ namespace Dsh.Ai;
 /// <see cref="StringComparison.Ordinal"/> 上。
 /// </para>
 /// <para>
-/// <b>刻意没做的两个：</b><c>LlmAttemptId</c>（消费者是 B3 的循环作用域）与
-/// <c>ReasoningEffortId</c>（消费者是 B1.2 的 <c>GenerateOptions</c>）。上游把它们
-/// 放在同一个文件里是因为 JS 一个文件可以只导出类型；本仓不写没有消费者的代码，
-/// 到那一批再加，成本是同一个文件里多一个结构体。
+/// <b>刻意晚加的：</b><c>LlmAttemptId</c>（§231 之前没有消费者，到 <c>assistant-stream</c>
+/// 才有帧上的 <c>attemptId</c>）与 <c>ReasoningEffortId</c>（消费者是 B1.2 的
+/// <c>GenerateOptions</c>）。上游把它们放在同一个文件里是因为 JS 一个文件可以只导出类型；
+/// 本仓不写没有消费者的代码，到那一批再加，成本是同一个文件里多一个结构体。
 /// </para>
 /// </remarks>
 public readonly struct MessageId : IEquatable<MessageId>
@@ -276,4 +276,67 @@ public readonly struct ReasoningEffortId : IEquatable<ReasoningEffortId>
     /// <param name="right">右。</param>
     /// <returns>是否不等。</returns>
     public static bool operator !=(ReasoningEffortId left, ReasoningEffortId right) => !left.Equals(right);
+}
+
+/// <summary>一次模型流式尝试的身份，**在一个代理的生命周期内**唯一。</summary>
+/// <remarks>
+/// <para>
+/// 上游是 <c>Branded&lt;'LlmAttemptId'&gt;</c>，拼法是 <c>`${sessionId}:${attempt}`</c>——
+/// 冒号左边是会话、右边是那条会话里的第几次尝试。**唯一性的范围就是这句话里写的那两个**：
+/// 换一个代理、重新附加一次会话，计数从头开始，于是同一个字符串会再出现一次。
+/// 这不是缺陷，是"代理生命周期内的局部身份"这件事本身的含义。
+/// </para>
+/// <para>
+/// <b>它是 <see cref="ToolCallId"/> 的同族，而不是 <c>record struct</c>。</b> 理由与
+/// <c>Ids.cs</c> 头注写的一样：<c>default(X)</c> 绕过构造函数，位置记录会让 <c>Value</c>
+/// 变成 <see langword="null"/>。它对消费者的意义只有一个——"这条帧属于哪一次尝试"，
+/// 所以相等性必须是**按值、序数**的，不能按字段默认实现走。
+/// </para>
+/// <para>
+/// <b>本批之前刻意没加</b>（见 <see cref="MessageId"/> 的注）：那时没有消费者。
+/// §231 落 <c>assistant-stream</c> 才有第一个——帧上的 <c>attemptId</c>。
+/// </para>
+/// </remarks>
+public readonly struct LlmAttemptId : IEquatable<LlmAttemptId>
+{
+    private readonly string? _value;
+
+    /// <summary>构造一次尝试的身份。</summary>
+    /// <param name="value">不透明的标识字符串。</param>
+    /// <exception cref="ArgumentNullException"><paramref name="value"/> 为 <see langword="null"/>。</exception>
+    public LlmAttemptId(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        _value = value;
+    }
+
+    /// <summary>标识字符串；默认值为空串而非 <see langword="null"/>。</summary>
+    public string Value => _value ?? string.Empty;
+
+    /// <summary>是否为空 id（含从未赋值）。</summary>
+    public bool IsEmpty => string.IsNullOrEmpty(_value);
+
+    /// <inheritdoc />
+    public bool Equals(LlmAttemptId other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
+
+    /// <inheritdoc />
+    public override bool Equals(object? obj) => obj is LlmAttemptId other && Equals(other);
+
+    /// <inheritdoc />
+    public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Value);
+
+    /// <inheritdoc />
+    public override string ToString() => Value;
+
+    /// <summary>相等。</summary>
+    /// <param name="left">左。</param>
+    /// <param name="right">右。</param>
+    /// <returns>是否相等。</returns>
+    public static bool operator ==(LlmAttemptId left, LlmAttemptId right) => left.Equals(right);
+
+    /// <summary>不等。</summary>
+    /// <param name="left">左。</param>
+    /// <param name="right">右。</param>
+    /// <returns>是否不等。</returns>
+    public static bool operator !=(LlmAttemptId left, LlmAttemptId right) => !left.Equals(right);
 }
