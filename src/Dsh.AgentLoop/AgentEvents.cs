@@ -46,6 +46,19 @@ public static class AgentEventNames
     /// "把它抄进自己那条行"，副作用顶多是自己取消代理（判据里就有一条这么干）。
     /// </remarks>
     public const string AssistantStream = "agent/assistant-stream";
+
+    /// <summary>驱动器报了一次失败（<c>agent/error</c>，上游 <c>runtime-types.ts:393</c>）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>它是通知，不是钩子。</b> 失败**已经被报过了**：驱动器在抛出之前先发这条，
+    /// 于是监听器看得到"哪一回合、哪一步、什么错"，但改不了任何东西——那条失败照样往上抛。
+    /// </para>
+    /// <para>
+    /// <b>载荷里的失败是"原样"。</b> 上游声明的是 <c>error: unknown</c>：驱动器不替它
+    /// 压平，也不替它分类（压平发生在 <c>turn/end</c> 那条耐久记录里，那是另一件事）。
+    /// </para>
+    /// </remarks>
+    public const string Error = "agent/error";
 }
 
 /// <summary>一条代理主体事件共有的部分：主体本身。</summary>
@@ -145,6 +158,23 @@ public sealed record AgentAssistantStreamPayload : AgentEventPayload
     public required AssistantStreamFrame Frame { get; init; }
 }
 
+/// <summary>一次失败通知的载荷（<c>agent/error</c>）。</summary>
+/// <remarks>
+/// <b>失败是原样的。</b> 上游声明的是 <c>error: unknown</c>——驱动器不替它压平，
+/// 也不替它分类（压平只发生在 <c>turn/end</c> 那条耐久记录里）。
+/// </remarks>
+public sealed record AgentErrorPayload : AgentEventPayload
+{
+    /// <summary>失败浮现在哪一回合。</summary>
+    public required long Turn { get; init; }
+
+    /// <summary>失败浮现在哪一步。</summary>
+    public required long Step { get; init; }
+
+    /// <summary>那个失败本身。</summary>
+    public required Exception Error { get; init; }
+}
+
 /// <summary>
 /// 把代理主体与它的作用域路由键绑在一起的分发器（上游 <c>agentEvents()</c>）。
 /// </summary>
@@ -206,6 +236,23 @@ public sealed class AgentEvents
     /// <param name="status">刚进入的状态。</param>
     public void EmitStatus(AgentStatus status) =>
         Emit(AgentEventNames.Status, new AgentStatusPayload { Agent = _agent, Status = status });
+
+    /// <summary>发一条失败通知（<c>agent/error</c>）。</summary>
+    /// <param name="turn">失败浮现在哪一回合。</param>
+    /// <param name="step">失败浮现在哪一步。</param>
+    /// <param name="error">那个失败本身（原样）。</param>
+    public void EmitError(long turn, long step, Exception error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+
+        Emit(AgentEventNames.Error, new AgentErrorPayload
+        {
+            Agent = _agent,
+            Turn = turn,
+            Step = step,
+            Error = error,
+        });
+    }
 
     /// <summary>发一帧实时流通知。</summary>
     /// <param name="frame">刚定型的帧。</param>

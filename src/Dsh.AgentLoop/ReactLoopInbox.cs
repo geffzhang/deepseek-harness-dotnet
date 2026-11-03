@@ -31,6 +31,29 @@ using Dsh.Session.Projection;
 /// </remarks>
 public sealed class ReactLoopInbox : IInbox
 {
+    /// <summary>
+    /// 罩住"读状态 → 算坐标 → 落日志 → 发通知"整段的锁。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>上游不需要它，因为上游是单线程的。</b> 上游 <c>inbox.ts</c> 的
+    /// <c>mutate</c>／<c>claim</c>／<c>clear</c> 全是同步函数，读状态与落日志之间
+    /// 没有 await 点，于是"读到的长度"与"落盘时该有的长度"必然一致。
+    /// </para>
+    /// <para>
+    /// <b>本仓有 await 点，而那正是交错发生的地方。</b> 驱动器在
+    /// <c>Claim</c>（领走一批）与 <c>Clear</c>（取消时清空）之间会 await，
+    /// 于是两次改动可能落在**同一个坐标区间**上：后一条 splice 的
+    /// <c>start</c> 是按前一条改动**之前**的长度算的，而折叠时那份长度已经变了——
+    /// 投影读回时直接抛 <c>invalid persisted inbox splice</c>。
+    /// </para>
+    /// <para>
+    /// <b>锁罩住的是整个改动，不是单条落盘。</b> 只锁 <c>Append</c> 没用：坐标是在
+    /// 锁**外面**算的，落进去的仍然是过期的数字。
+    /// </para>
+    /// </remarks>
+    private readonly Lock _gate = new();
+
     private readonly SessionProjectionRegistry _projections;
     private readonly Session _session;
     private readonly IAgentEventDispatch _dispatch;
@@ -73,32 +96,45 @@ public sealed class ReactLoopInbox : IInbox
     /// <inheritdoc />
     public void Clear()
     {
-        // 顺序是契约：先 next-step 后 next-turn。上游这么做是因为"丢弃通知"的到达顺序
-        // 要与用户看到的队列层次一致（步内的输入比下一个回合的更"靠前"）。
-        _ = Splice(InboxTarget.NextStep, 0, NextStep.Count, []);
-        _ = Splice(InboxTarget.NextTurn, 0, NextTurn.Count, []);
+        lock (_gate)
+        {
+            // 顺序是契约：先 next-step 后 next-turn。上游这么做是因为"丢弃通知"的到达顺序
+            // 要与用户看到的队列层次一致（步内的输入比下一个回合的更"靠前"）。
+            _ = Splice(InboxTarget.NextStep, 0, NextStep.Count, []);
+            _ = Splice(InboxTarget.NextTurn, 0, NextTurn.Count, []);
+        }
     }
 
     /// <inheritdoc />
     public IReadOnlyList<UserMessage> Claim(InboxTarget target, long turn)
     {
-        var claimed = new List<UserMessage>(Mutate(InboxTarget.NextStep, 0, NextStep.Count, [], discardRemoved: false));
-        if (target == InboxTarget.NextTurn)
+        lock (_gate)
         {
-            claimed.AddRange(Mutate(InboxTarget.NextTurn, 0, 1, [], discardRemoved: false));
-        }
+            var claimed = new List<UserMessage>(Mutate(InboxTarget.NextStep, 0, NextStep.Count, [], discardRemoved: false));
+            if (target == InboxTarget.NextTurn)
+            {
+                claimed.AddRange(Mutate(InboxTarget.NextTurn, 0, 1, [], discardRemoved: false));
+            }
 
-        foreach (var message in claimed)
-        {
-            _dispatch.Emit(AgentInboxEvents.Claimed, message, turn);
-        }
+            foreach (var message in claimed)
+            {
+                _dispatch.Emit(AgentInboxEvents.Claimed, message, turn);
+            }
 
-        return claimed;
+            return claimed;
+        }
     }
 
     /// <inheritdoc />
-    public void Append(InboxTarget target, UserMessage message) =>
-        _ = Splice(target, Current().ListFor(target).Count, 0, [message]);
+    public void Append(InboxTarget target, UserMessage message)
+    {
+        lock (_gate)
+        {
+            // ⚠️ 坐标必须在**锁内**读：它要跟落盘那一条 splice 落在同一个临界区里，
+            // 否则算出来的长度可能已经被另一条改动带走了。
+            _ = Splice(target, Current().ListFor(target).Count, 0, [message]);
+        }
+    }
 
     /// <inheritdoc />
     public void Prepend(InboxTarget target, UserMessage message) =>
@@ -206,67 +242,70 @@ public sealed class ReactLoopInbox : IInbox
     {
         ArgumentNullException.ThrowIfNull(inserted);
 
-        var state = Current();
-        var inbox = state.ListFor(target);
-
-        // 归一化只有两支：负数从尾部数、两端夹紧。上游还有 Math.trunc 与 NaN→0 两支，
-        // 那是 JS 的数字语义；本仓的参数是 int，"1.5 条"根本表达不出来（`C238`）。
-        var actualStart = start < 0 ? Math.Max(inbox.Count + start, 0) : Math.Min(start, inbox.Count);
-        var actualDeleteCount = Math.Min(Math.Max(deleteCount, 0), inbox.Count - actualStart);
-        if (actualDeleteCount == 0 && inserted.Count == 0)
+        lock (_gate)
         {
-            return [];
-        }
+            var state = Current();
+            var inbox = state.ListFor(target);
 
-        var candidate = new List<UserMessage>(inbox);
-        candidate.RemoveRange(actualStart, actualDeleteCount);
-        candidate.InsertRange(actualStart, inserted);
-
-        // 身份唯一性跨两条列表：扫描顺序是**整份状态的自然顺序**（`next-turn` 恒在前），
-        // 不是"被改的那条在前"。报错取先撞上的那个 id，所以顺序会改变报出的是哪一个。
-        // ⚠️ 这条我在实现时写反过一次，注释跟着写反了——上游 `mutate` 的两支
-        // （`[...candidate, ...state['next-step']]` 与 `[...state['next-turn'], ...candidate]`）
-        // 都是 `next-turn` 在前。
-        var other = state.ListFor(Other(target));
-        var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var message in target == InboxTarget.NextTurn ? candidate : other)
-        {
-            Unique(ids, message);
-        }
-
-        foreach (var message in target == InboxTarget.NextTurn ? other : candidate)
-        {
-            Unique(ids, message);
-        }
-
-        var removed = new List<UserMessage>(actualDeleteCount);
-        for (var index = 0; index < actualDeleteCount; index++)
-        {
-            removed.Add(inbox[actualStart + index]);
-        }
-
-        var splice = new AgentInboxSplicedEvent(target, actualStart, inserted)
-        {
-            RemovedCount = actualDeleteCount == 0 ? null : actualDeleteCount,
-            Canceled = discardRemoved && actualDeleteCount > 0,
-        };
-
-        var committed = _session.Append(splice);
-
-        if (discardRemoved)
-        {
-            foreach (var message in removed)
+            // 归一化只有两支：负数从尾部数、两端夹紧。上游还有 Math.trunc 与 NaN→0 两支，
+            // 那是 JS 的数字语义；本仓的参数是 int，"1.5 条"根本表达不出来（`C238`）。
+            var actualStart = start < 0 ? Math.Max(inbox.Count + start, 0) : Math.Min(start, inbox.Count);
+            var actualDeleteCount = Math.Min(Math.Max(deleteCount, 0), inbox.Count - actualStart);
+            if (actualDeleteCount == 0 && inserted.Count == 0)
             {
-                _dispatch.Emit(AgentInboxEvents.Discarded, message);
+                return [];
             }
-        }
 
-        foreach (var message in committed.Inserted)
-        {
-            _dispatch.Emit(AgentInboxEvents.Inserted, message);
-        }
+            var candidate = new List<UserMessage>(inbox);
+            candidate.RemoveRange(actualStart, actualDeleteCount);
+            candidate.InsertRange(actualStart, inserted);
 
-        return removed;
+            // 身份唯一性跨两条列表：扫描顺序是**整份状态的自然顺序**（`next-turn` 恒在前），
+            // 不是"被改的那条在前"。报错取先撞上的那个 id，所以顺序会改变报出的是哪一个。
+            // ⚠️ 这条我在实现时写反过一次，注释跟着写反了——上游 `mutate` 的两支
+            // （`[...candidate, ...state['next-step']]` 与 `[...state['next-turn'], ...candidate]`）
+            // 都是 `next-turn` 在前。
+            var other = state.ListFor(Other(target));
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var message in target == InboxTarget.NextTurn ? candidate : other)
+            {
+                Unique(ids, message);
+            }
+
+            foreach (var message in target == InboxTarget.NextTurn ? other : candidate)
+            {
+                Unique(ids, message);
+            }
+
+            var removed = new List<UserMessage>(actualDeleteCount);
+            for (var index = 0; index < actualDeleteCount; index++)
+            {
+                removed.Add(inbox[actualStart + index]);
+            }
+
+            var splice = new AgentInboxSplicedEvent(target, actualStart, inserted)
+            {
+                RemovedCount = actualDeleteCount == 0 ? null : actualDeleteCount,
+                Canceled = discardRemoved && actualDeleteCount > 0,
+            };
+
+            var committed = _session.Append(splice);
+
+            if (discardRemoved)
+            {
+                foreach (var message in removed)
+                {
+                    _dispatch.Emit(AgentInboxEvents.Discarded, message);
+                }
+            }
+
+            foreach (var message in committed.Inserted)
+            {
+                _dispatch.Emit(AgentInboxEvents.Inserted, message);
+            }
+
+            return removed;
+        }
     }
 
     private static void Unique(HashSet<string> ids, UserMessage message)
