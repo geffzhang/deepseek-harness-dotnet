@@ -64,6 +64,9 @@ public sealed class ToolRuntime
     /// <summary>主体会话接缝的服务名（上游那一格是 <c>agent.session</c> 属性，见 `C323`）。</summary>
     public const string AgentSessionServiceName = "agentSession";
 
+    /// <summary>主体作用域回收接缝的服务名（上游那一格是 <c>agent.ctx</c> 属性，见 `C338`）。</summary>
+    public const string StateOwnerServiceName = "ptcStateOwner";
+
     /// <summary>作为 cordis 插件加载。</summary>
     public static readonly Plugin Plugin = new(
         static (ctx, config) =>
@@ -114,6 +117,20 @@ public sealed class ToolRuntime
     /// 而"等前驱"这件事只有在**跨调用**时才成立——每次调用新造一个，那张表永远是空的。
     /// </remarks>
     private readonly PtcCalls _calls;
+
+    /// <summary>每个主体已经登记过"环境回收"的运行时（上游 <c>stateOwners</c> 的 <c>WeakMap</c>）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>按"主体 × 提供者"去重，不按主体。</b> 上游是
+    /// <c>WeakMap&lt;Agent, WeakSet&lt;PtcRuntime&gt;&gt;</c>：同一个主体装了两个运行时的时候，
+    /// 两个运行时的环境各自要被回收一次——按主体去重会让第二个永久留着。
+    /// </para>
+    /// <para>
+    /// <b>弱表是因为寿命由主体决定。</b> 这张表只回答"登记过没有"，不延长任何东西的寿命：
+    /// 主体被回收之后这一格自然消失，与它已经销毁的作用域一致。
+    /// </para>
+    /// </remarks>
+    private readonly ConditionalWeakTable<object, HashSet<PtcRuntime>> _stateOwners = new();
 
     /// <summary>造注册表、把自己提供成服务，并挂上工具声明提供者。</summary>
     /// <param name="ctx">挂载上下文。</param>
@@ -1913,6 +1930,46 @@ public sealed class ToolRuntime
         _ctx.Get<IAgentSessionSeam>(AgentSessionServiceName, strict: false) is { } seam
             ? seam.SessionOf(agent)
             : throw new InvalidOperationException("dsh-tools: run_code with an Agent requires agentSession");
+
+    /// <summary>给这个主体登记一次"保留环境的回收"（上游 <c>agent.ctx.effect(…, 'PTC retained environment')</c>）。</summary>
+    /// <param name="agent">发起这次调用的代理（作用域键）。</param>
+    /// <param name="runtime">这次要跑的那个运行时。</param>
+    /// <remarks>
+    /// <para>
+    /// <b>一个"主体 × 提供者"只登记一次。</b> 同一条代理连着跑十个程序，只需要一次回收：
+    /// 十次登记会让销毁时回收十遍，而每次回收都对着同一份环境。
+    /// </para>
+    /// <para>
+    /// <b>先登记、后记入表。</b> 顺序反过来时，一次抛异常会让"记着登记过、实际没登记"——
+    /// 那种状态下环境永远没人回收，而且**再也不会重试**（表里已经有它了）。
+    /// </para>
+    /// <para>
+    /// <b>缺接缝时什么都不做。</b> 理由见 <see cref="IPtcStateOwnerSeam"/>：回收是"将来"的事，
+    /// 本仓今天还没有代理循环的生产实现，做成硬依赖会让每一条既有判据都得先装一个假实现（`C338`）。
+    /// </para>
+    /// </remarks>
+    internal void RetainEnvironment(object agent, PtcRuntime runtime)
+    {
+        ArgumentNullException.ThrowIfNull(agent);
+        ArgumentNullException.ThrowIfNull(runtime);
+
+        if (_ctx.Get<IPtcStateOwnerSeam>(StateOwnerServiceName, strict: false) is not { } seam)
+        {
+            return;
+        }
+
+        var retained = _stateOwners.GetValue(agent, static _ => []);
+        lock (retained)
+        {
+            if (retained.Contains(runtime))
+            {
+                return;
+            }
+
+            seam.Retain(agent, () => runtime.ReleaseAsync(agent));
+            _ = retained.Add(runtime);
+        }
+    }
 
     /// <summary>读一格字符串参数；缺失或不是字符串都算 <see langword="null"/>。</summary>
     /// <param name="args">参数表。</param>

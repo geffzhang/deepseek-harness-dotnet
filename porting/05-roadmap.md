@@ -24200,3 +24200,135 @@ return () => { sdk.Dispose(); collapse.Dispose(); restoreMode(); };   // 后进�
 - **上游那 9 条本身就在教怎么判作用域。** 每一条都把"宣布面"（`assemble`）与"可调面"（`execute`）
   一起断言，注释里写明了理由：只判提示词的话，"宣布 A、放行 B"的旁路全绿。本片照抄这个形状，
   于是第 1／2 条同时钉住了"别读部署默认"这个最贵的错误。
+
+## §230 B3.9i 收尾：结论怎么渲染、环境归谁回收、装配谁说了算（判据 7 次执行、变异 7 条 7 红、`C338` 收口）
+
+i 段剩的 7 次执行（常驻文件策略 3、状态归属 3、顶层 1）在这一片落完。三组判据互不相干，
+共同点是：**它们都不是在要新行为**——`src` 侧对应的三段代码早就写好了，缺的是**观察面**。
+
+### 一、三组各自缺什么
+
+| 组 | 上游 | 本仓这片之前的状态 |
+|---|---|---|
+| 常驻文件策略 | 2255、2266（`describe('PTC standing file policy and sandbox outcomes')` 的后两条） | 前两条（2230／2243）§216 已落；后两条判的是**结论怎么被渲染**，一条判据也没有 |
+| 状态归属 | 2500、2515（`describe('PTC state ownership')`） | `StateOwner` 一路带着（§215 起），**`ReleaseAsync` 一次也没被调过** |
+| 顶层装配 | 274（§210 让给 i 段的"顶层 1"） | `Assemble` 的瀑布早就在，没人从**工具侧**看过它 |
+
+### 二、修法 ①：结论渲染 —— 顺手挖出一个"输出校验拒掉自己的成功结论"
+
+上游 2255 那句话的意思很简单：程序**成功**了，也要把沙箱的两句说出来（"这台机器只能部分强制"
+＋"只读沙箱真的拒了一次操作"）。前者写丢了，模型会以为自己的写入被完整执行；后者写丢了，
+模型会把一次被拒当成程序 bug 反复重试——两条都是"程序成功、结论骗人"。
+
+这段渲染（`Render`）本仓早就有。**判据第一次跑就红**，红的不是渲染，是输出**校验**：
+
+```
+Error: tool "run_code" returned invalid output:
+  "value.sandbox.mode" must be one of ["workspace-write","danger-full-access"]
+```
+
+输出 schema 里 `sandbox.mode` 那一格用了 `EscalationTargets`——那是**升级目标**（两个值，
+不含只读，因为只读是地板）。上游 `ptc.ts:363` 那一格是**三个值**
+（`['read-only', 'workspace-write', 'danger-full-access']`）。两张表只差一个词，症状是
+"最常见的那一档（只读）交上来的成功结论被自己的输出校验拒掉"，而模型收到的是一句 schema 报错。
+
+**为什么它能活到现在。** 输出 schema 的牙齿在 `execute` **返回之后**才咬，而 B3.9 那批判据里的
+假运行时都不报沙箱（`Sandbox` 为 `null` ⇒ 这一格根本不出现）。只有"程序成功 ＋ 结论带沙箱"
+这一条路会踩到它——所以补它的判据必须走**成功**那条路，而这正是这一组唯一的新东西。
+
+修法是新增一格 `SandboxModeWireValues`（`SandboxModes.All` 的线格式投影），与
+`EscalationTargets` 分开，并在两处注释里写清"只差一个字、却是两张不同的表"。
+
+失败程序那一段（2266）本来就是按**实际有的格**拼的（`SandboxText`），这一片只是把它钉住：
+两个变体各钉一半——`danger-full-access`／没有 `enforcement`／没有拒绝那一格钉"**缺格不许自己编**"，
+`read-only`／`enforcement: full`／有拒绝那一格钉"有的格必须都在"。
+
+### 三、修法 ②：环境回收要过一道接缝（`C338` 收口）
+
+上游 `ptc.ts:711` 在 `runtime.run` 之前挂一句 `agent.ctx.effect(() => () => runtime.release(agent))`：
+`stateOwner` 让同一个代理的多次 `run_code` 共用一份活在运行时进程里的环境，而那份环境
+**模型看不见、删不掉**，唯一回收点是代理的上下文卸载。
+
+本仓的代理是一个**不可解释的作用域键**（`object`），它身上没有 `ctx`；`Dsh.Tools` 也不引
+`Dsh.Agent`（L4 工具不许知道上层组装）。于是新增 `IPtcStateOwnerSeam`——这是同族的第三个接缝
+（前两个是 `IAgentSessionSeam`、`IWorkingDirectorySeam`）：
+
+```csharp
+internal void RetainEnvironment(object agent, PtcRuntime runtime)
+{
+    if (_ctx.Get<IPtcStateOwnerSeam>(StateOwnerServiceName, strict: false) is not { } seam) return;
+    var retained = _stateOwners.GetValue(agent, static _ => []);
+    lock (retained)
+    {
+        if (retained.Contains(runtime)) return;      // 同一主体同一提供者只登记一次
+        seam.Retain(agent, () => runtime.ReleaseAsync(agent));
+        _ = retained.Add(runtime);                   // 先登记、再记表
+    }
+}
+```
+
+三条纪律各有判据支撑：① **缺服务时什么都不做**（不抛）——降级成"环境跟进程走"，
+也就是本片之前的行为，"没有宿主"与"回收坏了"才分得开；② 去重按"主体 × 提供者"
+（`ConditionalWeakTable<object, HashSet<PtcRuntime>>` ＋ `lock`）——一次运行里同一个代理会连着
+发起多次 `run_code`，而**回收必须恰好一次**；③ 先登记、再记表——反过来的话，`Retain` 里
+同步触发的回收会留下一条已放开的记录，第二次就不再登记。
+
+⚠️ 剩下的那一半仍是缺口：**没有宿主时没人回收**。本仓今天的 `agent` 全在测试里，
+真实宿主要等 B3.9j 把代理组装接上。
+
+### 四、判据 7 次执行（三个新文件）
+
+| 文件 | 执行 | 上游 | 判的是什么 |
+|---|---|---|---|
+| `RunCodeSandboxOutcomeTests.cs` | 1 | 2255 | 成功结论：结构化值三格 ＋ 整句文本（两句之间一个换行、句末一个句点） |
+| 〃 | 2 | 2266 | 失败结论：`File sandbox: <mode>` 必在；`enforcement: full` 与 `operation denied` **按有没有那一格**出现（两变体各钉一半） |
+| `PtcStateOwnershipTests.cs` | 2 | 2500 | `function-body` 与 `repl` 两格：同一代理两次运行带同一 `stateOwner`；上下文销毁时 `ReleaseAsync` **恰好一次**且参数是那个代理；之后的无代理运行**不带** |
+| 〃 | 1 | 2515 | 求值说明来自 provider，与语言、与求值形态都无关（三否定 ＋ 一正对照） |
+| `PtcAssemblyAuthorityTests.cs` | 1 | 274 | `prepend: true` 的 `system-prompt/assemble` 监听器能把 `tools:sdk` 与 `run_code` 一并拿掉，且没有一层加回去（先判"没有监听器时两样都在"） |
+
+两个 `programFormat` 都判的理由：两者的差别只在"环境怎么被复用"（REPL 的最后一个表达式是返回值），
+而"谁拥有它、什么时候放开"必须两种形态一致——只判一种的话，另一种可以悄悄不走 `stateOwner`。
+
+### 五、变异 7 条：7 红（`porting/scripts/mut_ptc_i_tail.py`）
+
+| # | 变异 | 目标 | 对照 |
+|---|---|---|---|
+| M1 | 成功渲染丢掉"部分强制"那句 | 2255 那条 | 绿（失败渲染那条） |
+| M2 | 输出 schema 的 `sandbox.mode` 退回升级表 | 2255 那条（**就是刚修的那个真缺陷**） | 绿（失败路径不进输出校验） |
+| M3 | `SandboxText` 无条件带 `enforcement: full` | 2266 那条（第一变体） | 绿（成功渲染那条） |
+| M4 | `RetainEnvironment` 拿到接缝也不登记 | 2500 那条（两格都红） | 绿（2515 那条） |
+| M5 | 删掉去重（每次运行都登记一遍） | 2500 那条（回收两次） | 绿（2515 那条） |
+| M6 | `Assemble` 忽略瀑布结论（监听器照跑、返回值丢掉） | 顶层那条 | 绿（2255 那条） |
+| M7 | 桥里删掉 `runtime.run` 之前的登记调用 | 2500 那条（两格都红） | 绿（2515 那条） |
+
+M4 与 M5 是**两个不同的错法**：一个"从不登记"、一个"登记太多次"。只判"回收过"的话两者都绿，
+`Assert.Equal([agent], Released)` 里那个"恰好一次"才是判别点。
+
+### 六、实测
+
+- **判据**：`Dsh.Tools.Tests` **351 → 358**（**+7**，三个新文件）。
+- **`src`**：`RunCodeDefinition.cs`（枚举分表 ＋ 注释）、`PtcRunBridge.cs`（登记调用）、
+  `ToolRuntime.cs`（`StateOwnerServiceName` ＋ `_stateOwners` ＋ `RetainEnvironment`），
+  外加新文件 `PtcStateOwnerSeam.cs`。
+- **变异**：7 条 **7 红 / 0 绿 / 0 挂住 / 0 编译失败**，每条对照判别性绿。
+- **整份**：第 98 次整份重跑 —— 45 个测试工程 / **5,650 通过 / 5 跳过 / 0 失败**（总计 **5,655**）。
+  只动一格：`Dsh.Tools.Tests` 351 → **358**，其余 **44 格逐位一致**；逐行相加 `5,643 ＋ 7 =` 5,650。
+- **构建**：`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 23 秒）**；
+  `grep -c '<Project' Dsh.slnx` = **91** = `src` **42** ＋ `test` **49** ✓（没开新工程）。
+- **差异号**：**371 → 372**，新增 `C338`（`agent.ctx.effect` 无等价物 ⇒ 接缝；状态 `accepted`，
+  另一半"没有宿主时没人回收"写明等 B3.9j）；`diff_register.py check` 硬错误 0。
+
+### 七、教训
+
+- **"上游判过"与"本仓算得出来"是两件事。** 这三组判据都不在要新行为：代码早就在那儿，
+  缺的是观察面。补观察面的第一件事往往是**发现那一格本来就是错的**（`sandbox.mode` 只有两个值）。
+- **输出 schema 的牙齿长在"成功"那条路上。** 一整代判据的假运行时都不报沙箱，于是这一格
+  形同虚设；判据只要走失败路径就永远咬不到它。**"校验器有判据"≠"校验器真的在跑"**。
+- **`object` 作用域键把"能力"和"寿命"拆开了。** 上游 `agent.ctx` 是字段，两件事天然同源；
+  本仓要一道接缝。缺接缝时**降级**（跟进程走）而不是抛——否则"没有宿主"和"回收坏了"
+  在判据里长得一样。
+- **"恰好一次"要单独判。** 去重与登记是两个错法；只判"回收过"，两者都绿。
+- **跨工程判据也能被单点变异打红**（M6 改的是 `Dsh.SystemPrompt`，目标在 `Dsh.Tools.Tests`）——
+  前提是那条路真的经过它。要证明的是"经过"，不是"同一个工程"。
+- **对照第三次用上同一条纪律**：挑不经过被改那条路的判据。M1／M2 的对照走失败渲染、
+  M3 的对照走成功渲染——两边各判一条出口，谁也不挡谁。

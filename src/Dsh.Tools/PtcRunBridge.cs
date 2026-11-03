@@ -131,6 +131,13 @@ internal sealed class PtcRunBridge
         PtcRunResult? result = null;
         try
         {
+            // 上游 `ptc.ts:711`：有主体时把"这个主体的环境"挂到**它的作用域**上回收。
+            // 位置在 `runtime.run` 之前——第一次运行就要登记，否则第一次留下的环境永远没人管。
+            if (_outer.Execution.Agent is { } agent)
+            {
+                _registry.RetainEnvironment(agent, _runtime);
+            }
+
             result = await _runtime.RunAsync(_runtime.Resolve(Request())).ConfigureAwait(false);
         }
         finally

@@ -33,11 +33,20 @@ public sealed class ToolSeamVisibilityTests
 {
     /// <summary>今天开给桥的分片（方法名；全部在 <see cref="ToolRuntime"/> 上）。</summary>
     /// <remarks>
-    /// <b>六条，而且一条都不许多。</b> 上游那个接口正好四个方法（<c>prepare</c> / <c>dispatch</c> /
+    /// <para>
+    /// <b>七条，而且一条都不许多。</b> 上游那个接口正好四个方法（<c>prepare</c> / <c>dispatch</c> /
     /// <c>finalize</c> / <c>finish</c>），第五个（<c>shapeDispatchLog</c>）在它那里是 <c>private</c>，
     /// 只经 <c>createRunCodeTool(..., { shapeDispatchLog })</c> 交出去——本仓没有"按能力交闭包"的
     /// 形状，于是它也只能是同一层的一个 <c>internal</c> 门面；cwd 那条闭包
     /// （<c>resolveWorkingDirectory</c>）同理。
+    /// </para>
+    /// <para>
+    /// <b>第七条（§230 加的 <c>RetainEnvironment</c>）也是同一族的"按能力交闭包"。</b>
+    /// 上游在 <c>ptc.ts:711</c> 直接写 <c>agent.ctx.effect(() =&gt; () =&gt; runtime.release(agent))</c>：
+    /// 同包、同一个对象，不需要门面。本仓的代理是裸作用域键、`Dsh.Tools` 又不引 `Dsh.Agent`，
+    /// 那一挂要过 <see cref="IPtcStateOwnerSeam"/>——而**谁知道"该登记了"**只有桥知道
+    /// （它在 `runtime.run` 之前），于是必须有这一条 internal 入口。
+    /// </para>
     /// </remarks>
     private static readonly string[] Facades =
     [
@@ -46,10 +55,11 @@ public sealed class ToolSeamVisibilityTests
         "FinishStaged",
         "PrepareStagedAsync",
         "ResolveWorkingDirectoryAsync",
+        "RetainEnvironment",
         "ShapeDispatchLogAsync",
     ];
 
-    /// <summary>只有这六条是 <c>internal</c>，其余公开面不变。</summary>
+    /// <summary>只有这七条是 <c>internal</c>，其余公开面不变。</summary>
     [Fact]
     public void TheStagedFacadesAreInternalAndTheListIsExactlyWhatItSays()
     {

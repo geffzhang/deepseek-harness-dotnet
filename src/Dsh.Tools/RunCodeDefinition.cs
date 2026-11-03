@@ -232,6 +232,26 @@ public static class RunCode
     private static IReadOnlyList<string> EscalationTargets =>
         [.. EscalationRules.Targets.Select(SandboxModes.ToWire)];
 
+    /// <summary>输出里 <c>sandbox.mode</c> 那个枚举：**三个**值（上游 <c>ptc.ts</c> 363 行）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 它和 <see cref="EscalationTargets"/> 只差一个字，却是两张不同的表。</b> 升级目标
+    /// 是"能从地板往上要的档"（两个，不含只读）；输出是"这次执行真的处在哪一档"（三个，
+    /// 含只读）。§230 之前这一格错用了升级表，症状是**成功结论被 schema 拒掉**：
+    /// 一台只会部分强制、且真的拒过一次操作的机器（`read-only` + `partial` + `denied`）
+    /// 交上来的结论通不过自己的输出校验，模型收到的是一句
+    /// `"value.sandbox.mode" must be one of ["workspace-write","danger-full-access"]`——
+    /// 而只读正是最常见的档。
+    /// </para>
+    /// <para>
+    /// <b>为什么这种错能活下来。</b> 输出 schema 的牙齿在 <c>execute</c> 返回之后才咬，
+    /// 而 B3.9 那些判据里的假运行时都不报沙箱（`Sandbox: null` ⇒ 这一格根本不出现）。
+    /// 只有"程序成功 + 结论带沙箱"这一条路会踩到它——所以补它的判据必须走**成功**那条路。
+    /// </para>
+    /// </remarks>
+    private static IReadOnlyList<string> SandboxModeWireValues =>
+        [.. SandboxModes.All.Select(SandboxModes.ToWire)];
+
     /// <summary>按运行时的能力裁剪执行控制参数（上游 <c>controlParameters</c>）。</summary>
     /// <param name="runtime">挂着的运行时；没有时为 <see langword="null"/>。</param>
     /// <returns>这一份 schema 该带的参数表。</returns>
@@ -459,7 +479,7 @@ public static class RunCode
                         {
                             ["type"] = JsonSchemaTypes.String,
                             ["required"] = true,
-                            ["enum"] = EscalationTargets,
+                            ["enum"] = SandboxModeWireValues,
                         },
                         ["denied"] = new Dictionary<string, object?>(StringComparer.Ordinal)
                         {
