@@ -23619,3 +23619,120 @@ InvalidOperationException: session event seq 0 is not contiguous; expected 1
 - **闸门可以长在别人的类型里，而报数只看得见自己的红。** `DrainAsync` 那句"只记日志不传话"
   是上游的语义（一条记录写不进去不该让 `run_code` 失败），它没错；错的是**底下那一层不再保证
   记录写得进去**。判据红在上面，缺陷在下面两层——查的时候要先问"这一层能不能自己少一条"。
+## §226 B3.9h 缺口片：子调用的上下文走哪条路——该丢的别留，该留的别丢（判据 2 例、变异 4 条 4 红、无新差异号）
+
+B3.9h 最后两条上游用例（1446／1479）判的是**同一条通道的两端**：子调用带回来的"附加内容"
+什么时候变成下一次请求的上下文。上游把这两条写得很短，但它们各自钉住一个**方向**——
+一条判"被拿掉的图像不许延迟"，一条判"程序失败了，之前带回来的上下文不许丢"。
+
+### 一、上游那两条在判什么
+
+| 上游行 | 场景 | 断言 |
+|---|---|---|
+| 1446 | 工具返回一张图；`post-execute` 对它给 `block` 或 `accept(content 换成一段文本)`；程序把抛错吞掉 | `result.additionalContexts` **是 undefined** |
+| 1479 | 工具 `echo` 成功，`post-execute` 给它一条 `additionalContexts`；随后程序**返回失败** | `isError` 为真，且 `additionalContexts` **恰好一条**：`id` 任意、`role: 'user'`、内容 `'nested context'`、`source: { kind: 'test' }` |
+
+1446 在一条 `it` 里跑**两种决定**（两次执行）。这不是"多测一点"——`block` 与 `replace` 落在
+两条不同的分支上：前者把结论换成失败，后者把内容换掉。一个"先延迟、后判决定"的实现，
+两种决定各漏一次，**只判一种就会漏一半**。
+
+### 二、本仓的落点，以及它为什么本来就对
+
+图像那条出口在桥里（`PtcRunBridge.CommitAsync`）：
+
+```csharp
+var parts = Parts(result);                    // result 是**决定之后**的结论
+if (!parts.IsError && parts.Content.Any(static block => block is ImageBlock))
+{
+    bridge._outer.DeferContext(bridge.ImageContext(subCallId, parts.Content));
+}
+```
+
+`block` 之后 `parts.Content` 是纠错文本、`replace` 之后是替换文本——那道判断**天然看不到图**。
+不需要额外的 `!parts.IsError`（它对本片这两条是冗余的，见 M1 的说明）。
+
+保留那条在管线里（`ToolRuntime.DispatchExecutionAsync`）：
+
+```csharp
+var withContexts = run.DeferredContexts.Count == 0
+    ? normalized
+    : MarkCanonical(run, ToolOutcomes.WithContexts(normalized, MergeContexts(run.DeferredContexts, …)));
+```
+
+它**不看结论是成功还是失败**——`run.DeferredContexts` 是桥在派发期间攒的，与 `normalized` 的
+成败无关。于是"程序失败之后上下文还在"是这条合并的**副产品**，不是专门写的分支。
+
+⇒ 这一片 **`src` 0 改动**（§219／§220／§223 之后第四片零 `src`）。两条判据一次就绿，
+而这正是它需要被变异审一遍的理由。
+
+### 三、判据（2 例）
+
+| # | 出处 | 落点 | 观察面 |
+|---|---|---|---|
+| 1 | 1446 | `Dsh.Tools.Tests/RunCodeContextTests.DoesNotDeferImagesRemovedByANestedPostExecuteDecision` | `block` 与 `replace` 各一遍：`AdditionalContexts` 必须是 `null` |
+| 2 | 1479 | `…KeepsSubCallContextsWhenTheRunFailsAfterTheNestedDispatch` | 失败结论上**恰好一条**消息：`id` 非空、`role == user`、内容逐字、来源 `kind == test` |
+
+**第 2 条判的是"同一个对象流到了结论上"。** 只判"有一条上下文"挡不住"重建一条新的"——
+所以四格都判了：`id` 非空（重建的实现往往拿不到原 id）、`role`、内容、来源。
+
+### 四、变异 4 条：4 红
+
+| # | 变异 | 目标 | 对照 |
+|---|---|---|---|
+| M1 | 图像判断的条件恒真（`Content.Count >= 0`，等于删掉那道内容判断） | 红（第 1 条） | **红**（第 2 条，同一个因） |
+| M2 | 用**决定之前**那份内容判断（`parked.Result`） | 红（第 1 条，只红 `replace` 那一支） | 绿 |
+| M3 | 失败就不合并延迟上下文 | 红（第 2 条） | 绿 |
+| M4 | 只并结论自己那份（丢掉 `run.DeferredContexts`） | 红（第 2 条） | 绿 |
+
+**M1 的对照为什么也是红的。** 条件恒真 ⇒ **每一条**子调用都延迟一条图像上下文，而第 2 条要的是
+"恰好一条" ⇒ 它多出一条。这是同一个因的两个观察面，不是连带噪音——**如实记，不硬凑"对照全绿"**。
+
+**M2 只红 `replace` 那一支。** `block` 之后 `parts.IsError` 为真，`parked.Result` 那份内容虽然带图
+也进不去；`replace` 之后内容换掉了、`parked.Result` 仍然带图 ⇒ 漏。**两支各由一条变异覆盖**，
+这与上游"一条 `it` 两种决定"的形状正好对上。
+
+⚠️ **M4 第一版是哑变异。** 我写的是 `ToolOutcomes.ContextsOf(normalized) ?? []`，看着像"只留结论自己
+那份"，实际上那只是给 `MergeContexts` 的**第二个实参**加了个兜底——第一个实参 `run.DeferredContexts`
+还在，语义一点没变，跑出来 GREEN。真删要删掉整个第一个实参。**"看起来像在删"与"真的删掉"差一个
+参数位置**；`--check` 只查片段唯一性，这类错它看不见，只有绿的变异能暴露它。
+
+### 五、吃掉的这一条（缺口表 4 → 2）
+
+| 上游行 | 判据原文 | 本仓对上的断言 |
+|---|---|---|
+| 1446 | `does not defer images removed by a nested post-execute decision` | 两种决定下 `AdditionalContexts` 都是 `null` |
+| 1479 | `keeps sub-call contexts when run_code fails after the nested dispatch` | 失败结论上恰好一条用户消息（四格全判） |
+
+桥组计数：45 条里已吃 **43 条**（§218 22 ＋ §219 3 ＋ §220 5 ＋ §221 6 ＋ §222 2 ＋ §223 1 ＋
+§224 1 ＋ §225 1 ＋ 本片 2）⇒ 剩 **2 条**：1343 ／ 1754（非无损 JSON 的四种形状，记"形状钉子"、
+不排片，`C322`）。**h 那本账到此只剩这一格。**
+
+### 六、这一片的实测
+
+- **判据**：只动一格——`Dsh.Tools.Tests` **340 → 342**（新文件 `RunCodeContextTests.cs`，2 条）。
+- **`src`**：**0 改动**。两条判据一次就绿，这一片的产出是"上游最后两条有了牙齿"。
+- **变异**：4 条 **4 红 / 0 绿 / 0 挂住**；目标 **2 条判据名**（M1／M2 打第 1 条、M3／M4 打第 2 条）。
+  探针 `porting/scripts/mut_run_code_context.py`（逐条跑目标 ＋ 对照，对照的预期可标"应该也红"）。
+- **整份第 94 次**：**45 个测试工程 / 5,628 通过 / 5 跳过 / 0 失败**（总计 5,633）。**三格**撞 90 秒
+  上限且当场是残缺数（`Boot.Host` 28 ／ `Cordis` 50 ／ `Llm` 46）走 `degrade_retry.py` 逐类重试补回
+  **31 / 55 / 96** ⇒ `5,446 ＋ 182 =` **5,628**，逐格等于基线（`compare_baseline_196.py` 只报一行，
+  就是 `Tools` 340 → 342）。另一条路同数：`5,626 ＋ 2 = 5,628`。
+- **构建**：`dotnet build Dsh.slnx` **0 警告 0 错误（3 分 11 秒）**；`grep -c '<Project' Dsh.slnx` = **91**
+  = `src` **42** ＋ `test` **49** ✓（没开新工程）。
+- **差异号**：**不变**（这一片补的是判据，不是语言差异）。
+
+### 七、教训
+
+- **判据一次就绿，才更要问"改动它该红吗"。** 两条判据从写出来到全绿用了十分钟；四条变异花的时间
+  比它长，而那才是这一片真正的证据。**"绿"本身不说明任何事**。
+- **哑变异不是手滑，是形状没想清。** M4 的那一版看起来在删一组实参，实际只给第二个实参加了兜底。
+  写变异时先默念一遍**参数位置**：`Merge(a, b)` 里删 `a` 与给 `b` 加兜底，源码上只差几个字符，
+  语义上一个天一个地。`--check` 查不出这个，**只有"它居然绿了"能查出来**。
+- **"该丢"与"该留"要成对判。** 它们走同一条通道，但漏的方式相反：一个漏在"决定之后还看旧内容"，
+  一个漏在"失败就重建结论"。只判一头，另一头的实现错误会一直躺着——上游把这两条写在相邻的
+  两个 `it` 里，不是随意的。
+- **一个判断读哪一份数据是契约。** 图像那道判断读的是**决定之后**的 `parts`，而不是
+  `parked.Result`（决定之前）。这一格在代码里只差一个变量名，在行为上差一整条上游用例
+  （M2 就是把它换回去）。
+- **"上游最后一条"往往是"最没有新东西"的那条。** 这一片没有新差异号、没有 `src` 改动，收获全是
+  判据与两条变异的形状——**收尾片的产出形态就是这样**，不要因为"没改代码"就以为白跑。
