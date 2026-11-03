@@ -75,6 +75,10 @@
     <ProjectReference Include="..\..\src\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
     <ProjectReference Include="..\..\src\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
+
+    <!-- §232：调度器的判据要一个**假接缝**（真运行时的那四段已经在 `Dsh.Tools.Tests` 判过），
+         而接缝的接口住在 `Dsh.Tools`。 -->
+    <ProjectReference Include="..\..\src\Dsh.Tools\Dsh.Tools.csproj" />
   </ItemGroup>
 
 </Project>

@@ -67,6 +67,9 @@ public sealed class ToolRuntime
     /// <summary>主体作用域回收接缝的服务名（上游那一格是 <c>agent.ctx</c> 属性，见 `C338`）。</summary>
     public const string StateOwnerServiceName = "ptcStateOwner";
 
+    /// <summary>调度器那一扇门的服务名（上游 <c>TOOL_RUNTIME_SCHEDULER</c> 这个 symbol 键，`C340`）。</summary>
+    public const string SchedulerServiceName = "tools:scheduler";
+
     /// <summary>作为 cordis 插件加载。</summary>
     public static readonly Plugin Plugin = new(
         static (ctx, config) =>
@@ -166,6 +169,10 @@ public sealed class ToolRuntime
         _calls = new PtcCalls(ctx);
 
         ctx.Provide(ServiceName, this);
+
+        // 调度器那扇门（上游 `TOOL_RUNTIME_SCHEDULER` 这个 symbol 键）。**在 `Provide` 之后**：
+        // 它只是同一组能力的另一种视图，取到它就等于取到运行时。
+        ctx.Provide(SchedulerServiceName, new ToolSchedulerSeam(this));
 
         _prompts = ctx.Get<PromptService>(PromptService.ServiceName)
             ?? throw new InvalidOperationException(
@@ -539,10 +546,11 @@ public sealed class ToolRuntime
     /// <exception cref="ArgumentNullException"><paramref name="input"/> 为 <see langword="null"/>。</exception>
     /// <remarks>
     /// <para>
-    /// <b>这是上游 <c>TOOL_RUNTIME_SCHEDULER.prepare</c> 的等价物，只开给 <c>run_code</c> 桥。</b>
-    /// 上游用 <c>unique symbol</c> 把同一组能力只交给同包的 `ptc.ts`；本仓的 <c>private</c> 是
-    /// per-class 不是 per-assembly（§208），所以只能显式 <c>internal</c>。四个门面的签名与语义
-    /// 与上游那四个一一对应，**能力面不多不少**。
+    /// <b>这是上游 <c>TOOL_RUNTIME_SCHEDULER.prepare</c> 的等价物，经
+    /// <see cref="IToolSchedulerSeam"/> 开给两个消费者：`run_code` 桥与代理循环的工具调度器。</b>
+    /// 上游用 <c>unique symbol</c> 把同一组能力只交给同包的那两个文件；本仓的 <c>private</c> 是
+    /// per-class 不是 per-assembly（§208），所以只能显式 <c>internal</c>（跨程序集那一步由接缝补上，
+    /// 见 <c>C340</c>）。四个门面的签名与语义与上游那四个一一对应，**能力面不多不少**。
     /// </para>
     /// <para>
     /// <b>为什么桥不能直接调 <see cref="ExecuteAsync"/>。</b> 一次 <c>run_code</c> 里可能并发几十个子
