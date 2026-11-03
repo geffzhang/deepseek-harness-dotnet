@@ -24076,3 +24076,127 @@ OS Thread Id: 0xf448
   之后 31 次连跑（15 次单工程 ＋ 16 次整份）全绿——**偶发红当场没留下名字，事后就只能记"偶发红"**。
   所以这一片顺手改了脚本：红格另存原始输出。**"每次都记全"这种要求靠不住，靠得住的是让脚本
   没有别的选择。**
+
+## §229 B3.9i 首批：`presentAs` 的第一批判据——按作用域换呈现（判据 9 例、变异 9 条 9 红、`C304` 两处缺口收口）
+
+`presentAs` 是 §203 落的，落的时候明写"**删掉不红**"：那时它只有登记语义、没有消费者。
+§210／§211 那两批 wire 判据全走**部署默认**（`mode` 配置字段），一条都没走"某个代理自己声明"
+这条入口。于是"按作用域换呈现"这件事，从移植到现在**第一次被测**。
+
+### 一、缺口不是"没判据"，是"那条分支直接抛"
+
+`PresentAs` 里原本有这样一段：
+
+```csharp
+if (mode != ToolPresentationMode.Native)
+{
+    throw new NotSupportedException(
+        $"tools.presentAs({mode}): the PTC presentation transport is not ported yet (C304)");
+}
+```
+
+理由写在注释里：非 native 还要挂 SDK 与折叠两段提示词，而它们读 `ctx.ptcRuntime`，而 PTC 传输整体
+不在那一片。§210／§211 之后传输有了，这段就该拆——`C304` 的缺口表第 ② 条记的正是它。
+
+上游 `presentAs` 的形状是三件事，不是一件：
+
+```ts
+layer.mode = mode                          // ① 按作用域声明
+if (mode !== 'native') {
+  yield ctx.systemPrompt.section(this.collapseSection())   // ② 折叠那段
+  yield ctx.systemPrompt.section(this.sdkSection())        // ③ SDK 那段
+}
+```
+
+而那两段分区的**正文**按调用作用域求值（本仓建的时候就是这么写的：`Text = Dynamic(ctx => …)`），
+所以"部署已是 ptc 时再注册一份"不会分岔——上游注释原话也是这个意思（*shadows the global registration
+with an identical body, which costs nothing*）。
+
+### 二、修法：三样一起登记、三样一起拆
+
+```csharp
+var restoreMode = Layered(layer => { …; layer.Mode = mode; return () => layer.Mode = null; },
+                          "tools.presentAs()", caller);
+if (mode == ToolPresentationMode.Native) return restoreMode;
+
+var collapse = _prompts.Section(CollapseSection(), caller);
+var sdk = _prompts.Section(SdkSection(), caller);
+
+return () => { sdk.Dispose(); collapse.Dispose(); restoreMode(); };   // 后进先出
+```
+
+三步顺序本身是契约：**先写 mode，再注册两段**（两段正文读 `ModeFor(scope)`）；撤销时**反过来**拆。
+`Native` 只登记 mode，与上游一致（native 下两段全局本来就没有，注册一份空串分区没有意义，
+而且"存在但为空"与"不存在"在判据里是两件事——见第 5 条）。
+
+⚠️ **两段分区只在该部署默认不是 native 时全局注册**（构造器那三行）。这个不对称正是第 1／5 条
+判据的落点：native 部署下自选 ptc 的代理必须靠 `PresentAs` 自己那两份，而它卸载之后必须
+**连分区一起消失**——只清 `layer.mode` 的话，分区还在（正文渲染成空串），那条判据就会红。
+
+### 三、判据 9 例（`test/Dsh.Tools.Tests/PerAgentPresentationTests.cs`）
+
+上游 `describe('per-agent presentation')` 的 9 个 `it` 全部 1:1，每条都**同时**判宣布面与可调面：
+
+| # | 上游行 | 场景 | 观察面 |
+|---|---|---|---|
+| 1 | 2064 | 部署 native，一个代理自选 ptc | 该代理的提示词只有 `run_code` ＋ SDK 里有 `echo`；直呼 `echo` 得 `UNKNOWN_TOOL` 且**工具体一次没跑**；全局视图仍是 `[echo]`、**没有** `tools:sdk` 分区 |
+| 2 | 2089 | 预设的常驻作用域声明一次，代理父接到它 | 沿父链拿到 ptc（`Get` ＋ 装配 ＋ `ExecutionMode == Exclusive` ＋ 直呼被拒）；**并排的兄弟**仍是 native（`Get` 为空、装配 `[echo]`、直呼成功 `echo:loner`） |
+| 3 | 2143 | native 部署 | `run_code` 在**呈现过的**代理那里可解析、在没呈现过的代理与全局视图里都为 `null` |
+| 4 | 2160 | 部署 ptc，代理自选 native | 工具表 `[echo]`；`tools:sdk` 分区**存在但正文为空串**（渲染成空才让退出者的提示词里没有 SDK） |
+| 5 | 2173 | 自选 ptc 之后撤销 | 工具表 `[echo]`；`tools:sdk` 与 `tools:ptc-only` 两个分区**都不存在**（不是空串） |
+| 6 | 2184 | 同一作用域第二次声明 | 抛 `conflicts with "ptc" already declared`（哪怕同值） |
+| 7 | 2192 | 全局声明 | 抛 `requires a scoped context` |
+| 8 | 2198 | native 部署下注册 `run_code` | 抛 `is reserved` |
+| 9 | 2206 | 部署 native ＋ 没有运行时 ＋ 代理自选 ptc | 该作用域的装配抛 `mode "ptc" requires a PTC runtime`；**同一进程**的全局装配照常出 `[echo]`（正对照） |
+
+第 2 条与第 1 条不是重复：第 1 条走"代理自己声明"，第 2 条走"父接一个声明过的作用域"——
+后者才是预设组合（`dsh-agent-tool-presentation`）真正产生的形状，而它多出一个失效面：
+读**部署默认**而不是"本作用域有效模式"的折叠判定，会在这一条上宣布 `[run_code]` 却照样执行
+那次 native 调用。上游那条判据的第 4 个断言（`executionMode == exclusive` ＋ 直呼被拒）就是为它写的。
+
+### 四、变异 9 条：9 红（`porting/scripts/mut_per_agent.py`）
+
+| # | 变异 | 目标 | 对照 |
+|---|---|---|---|
+| M1 | 非 native 不再注册两段分区 | 1（没有 SDK） | 绿（3） |
+| M2 | 撤销时只还原 mode、不拆分区 | 5（分区还在） | 绿（4） |
+| M3 | 折叠判定改读**部署默认** | 1（旁路） | 绿（4） |
+| M4 | `view()` 无条件追加传输 | 3（native 派发表里也有 `run_code`） | 绿（7） |
+| M5 | 第二次声明改成覆盖 | 6 | 绿（5） |
+| M6 | 删掉"必须有作用域"的前置 | 7 | 绿（1） |
+| M7 | 删掉保留名守卫 | 8 | 绿（1） |
+| M8 | SDK 段对 native 也渲染 | 4 | 绿（1） |
+| M9 | `ModeFor` 忽略作用域链 | 2（父链整体失效） | 绿（6） |
+
+⚠️ **M4 与 M9 的第一版对照都是 `LetsAnAgentOptOutOfAPtcModeDeployment`，两条都被波及**——
+那个对照自己也走 `assemble`，于是"传输无条件进视图"与"忽略作用域链"都会把它一起打红，
+报成 `RED-BUT-COLLATERAL`。**这不是缺陷，是选错了对照**：对照要挑一条**不经过被改那条路**的判据。
+换成第 7／6 条（只判抛不抛）之后两条都判别性绿。**"对照绿"本身也是一条判据，它说的不该是"运气好"。**
+
+### 五、实测
+
+- **判据**：`Dsh.Tools.Tests` **342 → 351**（**+9**，新文件 `PerAgentPresentationTests.cs`）。
+- **`src`**：`Dsh.Tools/ToolRuntime.cs` 一个文件——`PresentAs` 拆掉 `NotSupportedException`，
+  非 native 补上两段分区注册与"三样一起拆"的撤销句柄（＋构建器那三行注释改口径）。
+- **变异**：9 条 **9 红 / 0 绿 / 0 挂住 / 0 编译失败**，每条对照判别性绿。
+- **整份**：**第 97 次整份重跑** —— 45 个测试工程 / **5,643 通过 / 5 跳过 / 0 失败**（总计 **5,648**）。
+  只动一格：`Dsh.Tools.Tests` 342 → **351**，其余 **44 格逐位一致**；逐行相加 `5,634 ＋ 9 =` 5,643。
+  45 格全是当场汇总行、没有一格撞上限。
+- **构建**：`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 29 秒）**；
+  `grep -c '<Project' Dsh.slnx` = **91** = `src` **42** ＋ `test` **49** ✓（没开新工程）。
+- **差异号**：**不变（371）**。`C304` 的缺口 ② ③ 记上"§229 收口"——这一片没有引入新的语言差异，
+  它补的是"上游有判据、本仓有行为、却没有观察面"的那一类缺口。
+
+### 六、教训
+
+- **"这个 API 有判据吗"要问两遍：谁在生产、谁在读。** `PresentAs` 从 §203 就有实现，
+  从 §210 就有消费者在读它写下的 `layer.Mode`——但**写入方那条路**（非 native 抛异常）
+  一直没有判据，于是"功能没接完"这件事在账上只表现为一个 `C304` 的括号。
+- **非对称的注册点要当判据用。** "两段分区只在部署默认不是 native 时全局注册"这个不对称，
+  看起来像实现细节；它恰好让第 1 条（必须由 `PresentAs` 补）与第 5 条（必须由撤销句柄拆）
+  成为**两条不同的判据**——**撤销只清一半，红的是第 5 条而不是第 1 条**。
+- **对照要挑不经过被改那条路的判据。** 两条 `RED-BUT-COLLATERAL` 都是因为对照自己也走 `assemble`；
+  换掉之后同一批变异变成判别性绿。**"对照绿了"只有在它能分辨"改对了"与"改错了"时才算证据。**
+- **上游那 9 条本身就在教怎么判作用域。** 每一条都把"宣布面"（`assemble`）与"可调面"（`execute`）
+  一起断言，注释里写明了理由：只判提示词的话，"宣布 A、放行 B"的旁路全绿。本片照抄这个形状，
+  于是第 1／2 条同时钉住了"别读部署默认"这个最贵的错误。

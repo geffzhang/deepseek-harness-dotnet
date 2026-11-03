@@ -158,7 +158,7 @@ public sealed class ToolRuntime
         _ = _prompts.Tools(context => WireSchemas(context.Scope), ctx);
 
         // 提示词贡献的两段（上游构造器末尾那三行）。**只在部署默认不是 native 时全局注册**：
-        // 一个在 native 部署下自选 ptc 的作用域由 `PresentAs` 自己再注册一份（B3.9i）——那时
+        // 一个在 native 部署下自选 ptc 的作用域由 `PresentAs` 自己再注册一份（§229）——那时
         // 它看到的是**自己的**那一份，而全局这两段的正文按调用作用域求值、对 native 返回空串。
         if (_defaultMode != ToolPresentationMode.Native)
         {
@@ -350,9 +350,12 @@ public sealed class ToolRuntime
     /// <b>一个作用域只有一个答案。</b> 第二次声明（哪怕同值）都抛：两个答案不是合并，是矛盾。
     /// </para>
     /// <para>
-    /// <b>本片只落 <see cref="ToolPresentationMode.Native"/> 这一支的登记语义。</b>
-    /// 非 native 还要挂 SDK 与折叠两段提示词，而它们读 <c>ctx.ptcRuntime</c>；
-    /// PTC 传输整体不在本片（`C304`）⇒ 非 native 在这里显式拒，而不是登记一个模型看不见的声明。
+    /// <b>非 native 还要挂两段提示词（§229）。</b> 上游 <c>presentAs</c> 里除了写 <c>layer.mode</c>
+    /// 还 <c>ctx.systemPrompt.section(collapseSection())</c> 与 <c>sdkSection()</c>；本仓的构造器只在
+    /// **部署默认不是 native** 时全局注册这两段，所以一个"部署是 native、某个作用域自选 ptc"的组合
+    /// 必须由这里补上它自己那两份——否则那个代理的提示词里会出现 <c>run_code</c> 却没有任何 SDK，
+    /// 模型拿到一个无法调用的工具。正文本身按**调用作用域**求值（对 native 返回空串），
+    /// 于是"部署已是 ptc 时再注册一份"不会分岔，与上游那句注释一致。
     /// </para>
     /// </remarks>
     public Action PresentAs(ToolPresentationMode mode, Context caller)
@@ -367,13 +370,7 @@ public sealed class ToolRuntime
                 + "a context-global presentation is the `mode` config field on the tools row");
         }
 
-        if (mode != ToolPresentationMode.Native)
-        {
-            throw new NotSupportedException(
-                $"tools.presentAs({mode}): the PTC presentation transport is not ported yet (C304)");
-        }
-
-        return Layered(
+        var restoreMode = Layered(
             layer =>
             {
                 if (layer.Mode is { } declared)
@@ -388,6 +385,22 @@ public sealed class ToolRuntime
             },
             "tools.presentAs()",
             caller);
+
+        if (mode == ToolPresentationMode.Native)
+        {
+            return restoreMode;
+        }
+
+        var collapse = _prompts.Section(CollapseSection(), caller);
+        var sdk = _prompts.Section(SdkSection(), caller);
+
+        return () =>
+        {
+            // 与注册顺序相反地拆（上游 `ctx.effect` 的清理也是后进先出）。
+            sdk.Dispose();
+            collapse.Dispose();
+            restoreMode();
+        };
     }
 
     /// <summary>按一个作用域读工具定义（作用域遮蔽全局；被过滤掉的全局读成不存在）。</summary>
