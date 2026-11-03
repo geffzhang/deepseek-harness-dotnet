@@ -264,6 +264,38 @@ public sealed record UserApprovalMessageSource : MessageSource
     public MessageSourceForm? Form { get; init; }
 }
 
+/// <summary>工具注册表产出的开发者角色消息来源（上游 <c>tool-registry</c>）。</summary>
+/// <remarks>
+/// <para>
+/// <b>又一个"核心自己产出的 kind"。</b> 上游 <c>packages/core/tools/src/index.ts</c> 用
+/// <c>declare module</c> 把它混进 <c>MessageSourceMap</c>——与
+/// <see cref="RuntimeContextMessageSource"/>、<see cref="ModelSelectionMessageSource"/>
+/// 同一手法。本仓没有跨程序集的类型合并，于是同样落成一个封闭子类（<c>C169</c> 的邻居）。
+/// </para>
+/// <para>
+/// <b>它存在的场合是"工具增删"。</b> 一次请求的工具表变了（多了工具／少了工具）时，
+/// 驱动器要往会话里排一条开发者角色消息，说清"哪一条工具声明进来了、哪一条退了"——
+/// 模型读日志读不到这些，而这条消息就是模型能看见的那一份。它的
+/// <c>source.kind</c> 必须是 <c>tool-registry</c>，否则读者分不出它是工具变更通知。
+/// </para>
+/// <para>
+/// <b>没有这个子类，那条消息根本写不出来。</b> <c>Session.append</c> 在编码时按来源的
+/// <c>kind</c> 查映射表，查不到就抛——所以这不是"少一个可读性 nicety"，
+/// 而是"工具变更通知无法落盘"。
+/// </para>
+/// </remarks>
+public sealed record ToolRegistryMessageSource : MessageSource
+{
+    /// <summary>线上的判别字段值。</summary>
+    public const string KindValue = "tool-registry";
+
+    /// <inheritdoc />
+    public override string Kind => KindValue;
+
+    /// <summary>声明的内容类别；不声明也合法。</summary>
+    public MessageSourceForm? Form { get; init; }
+}
+
 /// <summary>本仓**不建模**的来源：保留原始 JSON 文本，只读不再解读。</summary>
 /// <param name="SourceKind">线上的判别字段值。</param>
 /// <param name="RawJson">这个来源对象的原始 JSON 文本（含 <c>kind</c> 本身）。</param>

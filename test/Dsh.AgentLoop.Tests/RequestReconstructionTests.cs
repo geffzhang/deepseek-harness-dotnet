@@ -1,0 +1,821 @@
+namespace Dsh.AgentLoop.Tests;
+
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Llm;
+using Dsh.Session;
+using Dsh.Session.Projection;
+using Dsh.SystemPrompt;
+using Dsh.Tools;
+
+/// <summary>
+/// 请求构建那半边：配置解析、适配器绑定、请求头四种理由、请求上下文去重、
+/// 工具增删通知、请求派生（上游 <c>packages/core/agent-loop/src/agent.ts</c> 的 400–705 行）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>这一片只判"请求是怎么建出来的"，不判"模型回了什么"。</b>
+/// 上游那个 <c>step()</c> 有两半：前半边建请求（<c>prepareRequest</c> ＋ <c>buildRequest</c>），
+/// 后半边消费流（<c>AssistantStreamAttempt</c> ＋ 工具派发 ＋ request-error 重试）。
+/// 这一片只落前半边，于是判据不需要知道任何 chunk 的形状——
+/// 假 runner 站在缝的另一边把后半边接掉，它记下"建好的请求"就立刻收口。
+/// </para>
+/// <para>
+/// <b>于是"一次唤醒 ＝ 一个回合 ＝ 一个请求"。</b> 上游那些"同一个回合里走三步"的判据
+/// （<c>each step request within a turn append-extends…</c>）在这里落成"两个回合"的版本：
+/// 前缀延伸这件事是 <c>buildRequest</c> 的属性，不需要真的消费三步才看得见。
+/// 需要真实多步的那些留在下一片（§237）。
+/// </para>
+/// <para>
+/// <b>⚠️ 判据只钉"事件在哪儿发生"。</b> 这一片最容易写成"最终结论对就好"的那些格子
+/// （<c>request/header</c> 的理由、<c>request/context</c> 的条数）其实都有第二条能走到同一个
+/// 结论的路：例如头那条，判"日志里只有一个头"在"每次都记一条头但被折叠覆盖"时也绿。
+/// 所以理由与条数分开判，且每处都配一条"另一种走法会不一样"的对照。
+/// </para>
+/// </remarks>
+public sealed class RequestReconstructionTests
+{
+    private static SessionId Sid(string value) => new(value);
+
+    private static UserMessage Message(string text) =>
+        Messages.CreateUserMessage([new TextBlock(text)]);
+
+    /// <summary>装好的驱动器与它那一套服务。</summary>
+    /// <param name="Ctx">上下文。</param>
+    /// <param name="Agent">驱动器。</param>
+    /// <param name="Session">它驱动的会话。</param>
+    /// <param name="Runner">假 runner（扮演"消费流"那半边）。</param>
+    /// <param name="Llm">那个 llm 运行时。</param>
+    /// <param name="Tools">工具运行时（只有装了它才非 <see langword="null"/>）。</param>
+    private sealed record Stack(
+        Context Ctx,
+        ReactLoopAgent Agent,
+        Session Session,
+        RecordingRunner Runner,
+        LlmRuntime Llm,
+        ToolRuntime? Tools);
+
+    /// <summary>一条只记录的假 runner：它不消费流，只把建好的请求记下来。</summary>
+    private sealed class RecordingRunner : IAgentTurnRunner
+    {
+        /// <summary>它收到的每一次请求。</summary>
+        public List<BuiltRequest> Requests { get; } = [];
+
+        /// <summary>它收到的每一趟消息。</summary>
+        public List<IReadOnlyList<UserMessage>> Seen { get; } = [];
+
+        /// <inheritdoc />
+        public Task<TurnEndReason?> RunStepAsync(
+            long turn,
+            long step,
+            CancellationToken signal,
+            IReadOnlyList<UserMessage> messages,
+            PromptAssembly assembly,
+            BuiltRequest request)
+        {
+            Requests.Add(request);
+            Seen.Add(messages);
+            return Task.FromResult<TurnEndReason?>(new CompletedTurnEnd());
+        }
+    }
+
+    private static async Task<Stack> StartAsync(
+        AgentOptions? options = null,
+        IReadOnlyList<(string Provider, LlmAdapter Adapter)>? adapters = null,
+        IReadOnlyList<SessionEvent>? seed = null,
+        string sessionId = "request",
+        bool withTools = false)
+    {
+        var ctx = new Context();
+        await ctx.Plugin(SessionStore.Plugin).AwaitAsync();
+        await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync();
+        var store = Assert.IsType<SessionStore>(ctx.Get<SessionStore>(SessionStore.ServiceName));
+        var projections = Assert.IsType<SessionProjectionRegistry>(
+            ctx.Get<SessionProjectionRegistry>(SessionProjectionRegistry.ServiceName));
+        _ = projections.Register(InboxProjectionUnit.Instance);
+        _ = projections.Register(TurnBoundaryProjectionUnit.Instance);
+
+        var prompt = new SystemPrompt(ctx, new SystemPromptConfig());
+        if (withTools)
+        {
+            await ctx.Plugin(ToolRuntime.Plugin).AwaitAsync();
+        }
+
+        var llm = new LlmRuntime(ctx);
+        foreach (var (provider, adapter) in adapters ?? [])
+        {
+            _ = llm.RegisterAdapter([provider], adapter);
+        }
+
+        var session = store.Create(
+            id: Sid(sessionId),
+            options: seed is null ? null : new CreateSessionOptions { Seed = seed });
+        var runner = new RecordingRunner();
+        var agent = new ReactLoopAgent(
+            ctx,
+            session.Id,
+            options ?? new AgentOptions { Provider = "mock", Model = "mock" },
+            session,
+            projections,
+            runner,
+            llm,
+            prompt);
+
+        var tools = withTools
+            ? Assert.IsType<ToolRuntime>(ctx.Get<ToolRuntime>(ToolRuntime.ServiceName))
+            : null;
+        return new Stack(ctx, agent, session, runner, llm, tools);
+    }
+
+    /// <summary>日志里所有请求头事件。</summary>
+    private static List<RequestHeaderEvent> Headers(Session session) =>
+        session.SnapshotEvents().OfType<RequestHeaderEvent>().ToList();
+
+    /// <summary>日志里所有请求上下文事件。</summary>
+    private static List<RequestContextEvent> Contexts(Session session) =>
+        session.SnapshotEvents().OfType<RequestContextEvent>().ToList();
+
+    /// <summary>日志里所有回合结束事件。</summary>
+    private static List<TurnEndEvent> Endings(Session session) =>
+        session.SnapshotEvents().OfType<TurnEndEvent>().ToList();
+
+    /// <summary>日志里所有开发者角色消息事件（工具增删通知）。</summary>
+    private static List<DeveloperMessageEvent> Developers(Session session) =>
+        session.SnapshotEvents().OfType<DeveloperMessageEvent>().ToList();
+
+    /// <summary>让驱动器跑完一次唤醒（＝一个回合）。</summary>
+    /// <param name="stack">那一套。</param>
+    /// <param name="text">这一趟说的话。</param>
+    /// <returns>一个可等待的任务（驱动器已经开跑）。</returns>
+    private static async Task WakeAsync(Stack stack, string text = "go")
+    {
+        stack.Agent.Followup(Message(text));
+        await stack.Agent.WhenIdleAsync();
+    }
+
+    /// <summary>在 <c>agent/request</c> 瀑布里改写提议。</summary>
+    /// <param name="ctx">上下文。</param>
+    /// <param name="rewrite">收到（回合号、种子里解出来的配置），返回要换成什么；返回 <see langword="null"/> 表示不改。</param>
+    private static void RewriteRequest(
+        Context ctx,
+        Func<long, LlmCallConfig, LlmCallConfig?> rewrite) =>
+        _ = ctx.On(
+            AgentEventNames.Request,
+            args => RewriteRequestAsync(args, rewrite));
+
+    private static async Task<object?> RewriteRequestAsync(
+        object?[] args,
+        Func<long, LlmCallConfig, LlmCallConfig?> rewrite)
+    {
+        var payload = Assert.IsType<AgentRequestPayload>(args[0]);
+        var next = Assert.IsType<Func<object?>>(args[^1]);
+        var seed = await AgentEvents.SettleAsync<LlmCallConfig>(next()).ConfigureAwait(false);
+        return rewrite(payload.Turn, seed) ?? (object)seed;
+    }
+
+    /// <summary>在 <c>agent/pre-step</c> 瀑布里给某个回合起一串新序列。</summary>
+    /// <param name="ctx">上下文。</param>
+    /// <param name="turn">哪个回合。</param>
+    private static void StartSeriesOnTurn(Context ctx, long turn) =>
+        _ = ctx.On(
+            AgentEventNames.PreStep,
+            args => StartSeriesAsync(args, turn));
+
+    private static async Task<object?> StartSeriesAsync(object?[] args, long turn)
+    {
+        var payload = Assert.IsType<AgentPreStepPayload>(args[0]);
+        var next = Assert.IsType<Func<object?>>(args[^1]);
+        var decision = await AgentEvents.SettleAsync<PreStepDecision>(next()).ConfigureAwait(false);
+        return decision is EnterPreStep enter && payload.Turn == turn
+            ? enter with { StartsRequestSeries = true }
+            : decision;
+    }
+
+    [Fact]
+    public async Task TheFirstRequestLogsOneInitialHeader()
+    {
+        var stack = await StartAsync();
+        await WakeAsync(stack);
+
+        var headers = Headers(stack.Session);
+        Assert.Single(headers);
+        Assert.Equal(RequestHeaderReason.Initial, headers[0].Reason);
+        Assert.False(headers[0].StartsSeries);
+        Assert.Equal("mock", headers[0].Header.Config.Provider);
+        Assert.Equal("mock", headers[0].Header.Config.Model);
+    }
+
+    [Fact]
+    public async Task ALaterTurnAppendExtendsThePreviousTurn()
+    {
+        var stack = await StartAsync();
+        await WakeAsync(stack, "first");
+        await WakeAsync(stack, "second");
+
+        Assert.Equal(2, stack.Runner.Requests.Count);
+        var first = stack.Runner.Requests[0].Options;
+        var second = stack.Runner.Requests[1].Options;
+
+        // 严格前缀延伸：第二个请求是第一个的**真前缀延伸**，不是"另起一份"。
+        Assert.True(second.Messages.Count > first.Messages.Count);
+        Assert.Equal(first.Messages, second.Messages.Take(first.Messages.Count));
+
+        // 头没变 ⇒ 整段日志里只有最初那一个头，而且理由是 initial。
+        var reasons = Headers(stack.Session).Select(header => header.Reason).ToList();
+        Assert.Equal([RequestHeaderReason.Initial], reasons);
+    }
+
+    [Fact]
+    public async Task StartsANewSeriesOnlyWhenTheAdmittedStepAsksForOne()
+    {
+        var stack = await StartAsync();
+        StartSeriesOnTurn(stack.Ctx, turn: 2);
+
+        await WakeAsync(stack, "first");
+        await WakeAsync(stack, "second series");
+
+        var reasons = Headers(stack.Session).Select(header => header.Reason).ToList();
+        Assert.Equal([RequestHeaderReason.Initial, RequestHeaderReason.Series], reasons);
+
+        // 起新序列**不影响**请求本身的前缀延伸：换的是"序列"这个标记，不是消息。
+        var first = stack.Runner.Requests[0].Options;
+        var second = stack.Runner.Requests[1].Options;
+        Assert.True(second.Messages.Count > first.Messages.Count);
+        Assert.Equal(first.Messages, second.Messages.Take(first.Messages.Count));
+    }
+
+    [Fact]
+    public async Task RetainsTheSeriesDeclarationWhenTheRequestAlsoChangesItsHeader()
+    {
+        var stack = await StartAsync();
+        StartSeriesOnTurn(stack.Ctx, turn: 2);
+        RewriteRequest(stack.Ctx, (turn, config) =>
+            turn == 2 ? config with { MaxTokens = 1024 } : null);
+
+        await WakeAsync(stack, "first");
+        await WakeAsync(stack, "second series");
+
+        var headers = Headers(stack.Session);
+        Assert.Equal(2, headers.Count);
+        Assert.Equal(RequestHeaderReason.Initial, headers[0].Reason);
+        Assert.Equal(RequestHeaderReason.Change, headers[1].Reason);
+
+        // ⚠️ 这一格是本条判据的重点：头变了**而且**要起新序列时，两件事都要记下来。
+        // 写成"若头变了就不看 startsSeries"会让这里变成 false，而日志看上去"少一个标记"
+        // ——表面不换代，下一步的提示词接着上一段追加。
+        Assert.True(headers[1].StartsSeries);
+    }
+
+    [Fact]
+    public async Task LogsAnAdapterOwnedMaxTokensDefaultBeforeDispatch()
+    {
+        var adapter = new CapacityAdapter(new Dictionary<string, int>(), defaultMaxTokens: 256_000);
+        var stack = await StartAsync(adapters: [("mock", adapter)]);
+        await WakeAsync(stack);
+
+        // 适配器自己物化了输出上限 ⇒ 请求带着它，头也记着它。
+        var request = Assert.Single(stack.Runner.Requests).Options;
+        Assert.Equal(256_000, request.MaxTokens);
+
+        var header = Assert.Single(Headers(stack.Session)).Header;
+        Assert.Equal(256_000, header.Config.MaxTokens);
+        Assert.NotNull(header.AdapterDefaults);
+        Assert.True(header.AdapterDefaults.MaxTokens);
+        Assert.False(header.AdapterDefaults.ReasoningEffort);
+    }
+
+    [Fact]
+    public async Task RematerializesTheAdapterMaxTokensAfterAProviderSwitch()
+    {
+        var deepseek = new CapacityAdapter(new Dictionary<string, int>(), defaultMaxTokens: 256_000);
+        var other = new CapacityAdapter(new Dictionary<string, int>(), defaultMaxTokens: 8_192);
+        var stack = await StartAsync(
+            options: new AgentOptions { Provider = "deepseek", Model = "deepseek-model" },
+            adapters: [("deepseek", deepseek), ("other", other)]);
+        RewriteRequest(stack.Ctx, (turn, config) => turn == 2
+            ? config with { Provider = "other", Model = "other-model" }
+            : null);
+
+        await WakeAsync(stack, "first");
+        await WakeAsync(stack, "second");
+
+        // 第二次请求走的是**新路由自己的**默认值，不是把上一代那个 256000 带过去。
+        Assert.Equal(256_000, stack.Runner.Requests[0].Options.MaxTokens);
+        Assert.Equal(8_192, stack.Runner.Requests[1].Options.MaxTokens);
+
+        var headers = Headers(stack.Session);
+        Assert.Equal([256_000, 8_192], headers.Select(header => header.Header.Config.MaxTokens).ToList());
+        Assert.All(headers, header => Assert.True(header.Header.AdapterDefaults?.MaxTokens));
+    }
+
+    [Fact]
+    public async Task PreservesAnExplicitAgentMaxTokensAcrossAProviderSwitch()
+    {
+        var deepseek = new CapacityAdapter(new Dictionary<string, int>(), defaultMaxTokens: 256_000);
+        var other = new CapacityAdapter(new Dictionary<string, int>(), defaultMaxTokens: 8_192);
+        var stack = await StartAsync(
+            options: new AgentOptions
+            {
+                Provider = "deepseek",
+                Model = "deepseek-model",
+                MaxTokens = 4_096,
+            },
+            adapters: [("deepseek", deepseek), ("other", other)]);
+        RewriteRequest(stack.Ctx, (turn, config) => turn == 2
+            ? config with { Provider = "other", Model = "other-model" }
+            : null);
+
+        await WakeAsync(stack, "first");
+        await WakeAsync(stack, "second");
+
+        // 调用方自己设的上限跨路由保留：适配器的 8192 与 256000 都不许盖掉它。
+        Assert.Equal(4_096, stack.Runner.Requests[0].Options.MaxTokens);
+        Assert.Equal(4_096, stack.Runner.Requests[1].Options.MaxTokens);
+
+        var headers = Headers(stack.Session);
+        Assert.Equal([4_096, 4_096], headers.Select(header => header.Header.Config.MaxTokens).ToList());
+        Assert.All(headers, header => Assert.Null(header.Header.AdapterDefaults));
+    }
+
+    [Fact]
+    public async Task SupportsPerTurnEffortChangesAndRestoresTheEffectiveValue()
+    {
+        var reasoning = new LlmModelReasoningInfo(
+            [
+                new LlmReasoningEffortInfo(new ReasoningEffortId("high"), "High"),
+                new LlmReasoningEffortInfo(new ReasoningEffortId("max"), "Max"),
+            ],
+            new ReasoningEffortId("high"));
+        var adapter = new CapacityAdapter(new Dictionary<string, int>(), reasoning: reasoning);
+        var stack = await StartAsync(adapters: [("mock", adapter)]);
+        RewriteRequest(stack.Ctx, (turn, config) => turn == 2
+            ? config with { ReasoningEffort = new ReasoningEffortId("max") }
+            : null);
+
+        await WakeAsync(stack, "first");
+        await WakeAsync(stack, "second");
+
+        Assert.Equal(
+            [new ReasoningEffortId("high"), new ReasoningEffortId("max")],
+            stack.Runner.Requests.Select(request => request.Options.ReasoningEffort).ToList());
+
+        var headers = Headers(stack.Session);
+        Assert.Equal(
+            [new ReasoningEffortId("high"), new ReasoningEffortId("max")],
+            headers.Select(header => header.Header.Config.ReasoningEffort).ToList());
+        Assert.Equal(
+            [RequestHeaderReason.Initial, RequestHeaderReason.Change],
+            headers.Select(header => header.Reason).ToList());
+
+        // 第一轮那一档是**适配器**物化的（调用方没给），第二轮是调用方给的。
+        Assert.True(headers[0].Header.AdapterDefaults?.ReasoningEffort);
+        Assert.Null(headers[1].Header.AdapterDefaults);
+    }
+
+    [Fact]
+    public async Task AResumedInstanceLogsAResumeReasonAndInheritsTheSameModelEffort()
+    {
+        // 先跑一次，造出一份"已有头、且头里那一档是适配器物化的"日志。
+        var reasoning = new LlmModelReasoningInfo(
+            [
+                new LlmReasoningEffortInfo(new ReasoningEffortId("high"), "High"),
+                new LlmReasoningEffortInfo(new ReasoningEffortId("max"), "Max"),
+            ],
+            new ReasoningEffortId("high"));
+        var first = await StartAsync(
+            adapters: [("mock", new CapacityAdapter(new Dictionary<string, int>(), reasoning: reasoning))],
+            sessionId: "resume-a");
+        await WakeAsync(first, "first");
+        var seed = first.Session.SnapshotEvents();
+
+        // 在**同一份日志**上起第二个驱动器：它自己还没记过头 ⇒ 走"续跑"那一支。
+        var resumed = await StartAsync(
+            adapters: [("mock", new CapacityAdapter(new Dictionary<string, int>(), reasoning: reasoning))],
+            seed: seed,
+            sessionId: "resume-b");
+        await WakeAsync(resumed, "resumed");
+
+        var headers = Headers(resumed.Session);
+        Assert.Equal(RequestHeaderReason.Initial, headers[0].Reason);
+        Assert.Equal(RequestHeaderReason.Resume, headers[^1].Reason);
+
+        // 同一代模型 ⇒ 继承那个**不是适配器物化**的强度（这里没有 ⇒ 重新物化成 high）。
+        Assert.Equal(
+            new ReasoningEffortId("high"),
+            resumed.Runner.Requests[0].Options.ReasoningEffort);
+    }
+
+    [Fact]
+    public async Task ResumedInstancesInheritTheEffortOnlyForTheSameModel()
+    {
+        // 上游那段循环：同一份日志、两代模型各起一个续跑实例 ——
+        // 同一代模型继承日志里那个强度，换一代就落回**新适配器**的默认值。
+        // 抄字面量：`[['mock', 'max'], ['replacement', 'high']]`。
+        var reasoning = new LlmModelReasoningInfo(
+            [
+                new LlmReasoningEffortInfo(new ReasoningEffortId("high"), "High"),
+                new LlmReasoningEffortInfo(new ReasoningEffortId("max"), "Max"),
+            ],
+            new ReasoningEffortId("high"));
+
+        // 第一个实例：强度是**调用方**给的（不是适配器物化的），于是它能被继承。
+        var first = await StartAsync(
+            options: new AgentOptions
+            {
+                Provider = "mock",
+                Model = "mock",
+                ReasoningEffort = new ReasoningEffortId("max"),
+            },
+            adapters: [("mock", new CapacityAdapter(new Dictionary<string, int>(), reasoning: reasoning))],
+            sessionId: "effort-a");
+        await WakeAsync(first, "first");
+        var seed = first.Session.SnapshotEvents();
+        Assert.Null(Assert.Single(Headers(first.Session)).Header.AdapterDefaults);
+
+        foreach (var (model, effort) in new[]
+                 {
+                     ("mock", "max"),
+                     ("replacement", "high"),
+                 })
+        {
+            var resumed = await StartAsync(
+                options: new AgentOptions { Provider = "mock", Model = model },
+                adapters: [("mock", new CapacityAdapter(new Dictionary<string, int>(), reasoning: reasoning))],
+                seed: seed,
+                sessionId: $"effort-{model}");
+            await WakeAsync(resumed, "resumed");
+
+            Assert.Equal(
+                new ReasoningEffortId(effort),
+                resumed.Runner.Requests[0].Options.ReasoningEffort);
+            Assert.Equal(RequestHeaderReason.Resume, Headers(resumed.Session)[^1].Reason);
+        }
+    }
+
+    [Fact]
+    public async Task AnAgentWithoutProviderOrModelFailsWithAClearError()
+    {
+        var stack = await StartAsync(options: new AgentOptions());
+        await WakeAsync(stack);
+
+        Assert.Empty(stack.Runner.Requests);
+        var ending = Assert.IsType<ErrorTurnEnd>(Assert.Single(Endings(stack.Session)).Reason);
+
+        // 上游那句话是 `has no provider/model: set AgentOptions.provider and AgentOptions.model …`
+        Assert.Contains("has no provider/model", ending.Error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheRequestWaterfallCanSupplyTheModelForAModellessAgent()
+    {
+        var stack = await StartAsync(options: new AgentOptions());
+        RewriteRequest(stack.Ctx, (_, _) => new LlmCallConfig { Provider = "mock", Model = "mock" });
+
+        await WakeAsync(stack);
+
+        var request = Assert.Single(stack.Runner.Requests).Options;
+        Assert.Equal("mock", request.Provider);
+        Assert.Equal("mock", request.Model);
+        Assert.Single(Headers(stack.Session));
+    }
+
+    [Fact]
+    public async Task AnUnregisteredRouteIsToleratedByThePreparation()
+    {
+        // 没有注册任何适配器 ⇒ 那条路由"没有适配器"。上游那句是
+        // `if (!(error instanceof LlmError) || error.code !== 'NO_ADAPTER') throw error`：
+        // 中间件可以替它服务，所以驱动器不许把整步判死。
+        var stack = await StartAsync(options: new AgentOptions { Provider = "listener", Model = "virtual" });
+        await WakeAsync(stack);
+
+        // 请求建出来了，头也记的是**提议本身**（不是空配置、不是失败）。
+        Assert.Single(stack.Runner.Requests);
+        var header = Assert.Single(Headers(stack.Session)).Header;
+        Assert.Equal("listener", header.Config.Provider);
+        Assert.Equal("virtual", header.Config.Model);
+        Assert.Single(Endings(stack.Session));
+        Assert.IsNotType<ErrorTurnEnd>(Endings(stack.Session)[0].Reason);
+    }
+
+    [Fact]
+    public async Task RecordsCapacityOnceAndSkipsItWhileTheRouteIsUnchanged()
+    {
+        var adapter = new CapacityAdapter(new Dictionary<string, int> { ["mock"] = 128_000 });
+        var stack = await StartAsync(adapters: [("mock", adapter)]);
+
+        await WakeAsync(stack, "first");
+        await WakeAsync(stack, "second");
+
+        var contexts = Contexts(stack.Session);
+        Assert.Single(contexts);
+        Assert.Equal("mock", contexts[0].Context.Provider);
+        Assert.Equal("mock", contexts[0].Context.Model);
+        Assert.Equal(128_000, contexts[0].Context.ContextWindow);
+
+        // 只记日志：它**不许**进表面（进去了就会被当成一条要发给模型的消息）。
+        // ⚠️ 这一格用反射判**类型**，不用 `is`：`is` 在这里会被编译器判成"恒假"（CS0184），
+        // 而那正是要钉住的事实——它不是一个表面事件，所以它在类型上就到不了请求里。
+        Assert.False(typeof(CitingSurfaceSessionEvent).IsAssignableFrom(typeof(RequestContextEvent)));
+    }
+
+    [Fact]
+    public async Task RecordsASecondCapacityWhenTheRouteChanges()
+    {
+        var adapter = new CapacityAdapter(new Dictionary<string, int>
+        {
+            ["small"] = 64_000,
+            ["large"] = 256_000,
+        });
+        var stack = await StartAsync(
+            options: new AgentOptions { Provider = "mock", Model = "small" },
+            adapters: [("mock", adapter)]);
+        RewriteRequest(stack.Ctx, (turn, config) => turn == 2
+            ? config with { Provider = "mock", Model = "large" }
+            : null);
+
+        await WakeAsync(stack, "first");
+        await WakeAsync(stack, "second");
+
+        Assert.Equal(
+            [64_000L, 256_000L],
+            Contexts(stack.Session).Select(context => context.Context.ContextWindow).ToList());
+    }
+
+    [Fact]
+    public async Task RecordsAndDeduplicatesARouteWhoseAdapterAdvertisesNoCapacity()
+    {
+        // 一条"什么都不声明"的适配器：没有容量也要**记一条**，否则"没容量"与"还没问过"分不清。
+        var stack = await StartAsync(adapters: [("mock", new CapacityAdapter(new Dictionary<string, int>()))]);
+
+        await WakeAsync(stack, "first");
+        await WakeAsync(stack, "second");
+
+        var contexts = Contexts(stack.Session);
+        Assert.Single(contexts);
+        Assert.Equal("mock", contexts[0].Context.Provider);
+        Assert.Equal("mock", contexts[0].Context.Model);
+        Assert.Null(contexts[0].Context.ContextWindow);
+    }
+
+    [Fact]
+    public async Task ClearsAPreviousCapacityWhenTheNextRouteAdvertisesNone()
+    {
+        var adapter = new CapacityAdapter(new Dictionary<string, int> { ["known"] = 64_000 });
+        var stack = await StartAsync(
+            options: new AgentOptions { Provider = "mock", Model = "known" },
+            adapters: [("mock", adapter)]);
+        RewriteRequest(stack.Ctx, (turn, config) => turn == 2
+            ? config with { Provider = "mock", Model = "unknown" }
+            : null);
+
+        await WakeAsync(stack, "first");
+        await WakeAsync(stack, "second");
+
+        // 第二条必须**再记一次**（路由变了），而且它的容量是缺席——
+        // 不是把旧的 64000 留着。留着会让"这条路由能装多少"变成上一代的事实。
+        var contexts = Contexts(stack.Session);
+        Assert.Equal(2, contexts.Count);
+        Assert.Equal(64_000, contexts[0].Context.ContextWindow);
+        Assert.Equal("unknown", contexts[1].Context.Model);
+        Assert.Null(contexts[1].Context.ContextWindow);
+    }
+
+    [Fact]
+    public async Task TheRequestIsDispatchedAfterTheStepIsOpened()
+    {
+        var stack = await StartAsync();
+        await WakeAsync(stack);
+
+        // 顺序是 `step/start` → 建请求 → 派发。上游那句的理由是：
+        // 一次请求失败时，日志里已经有"这一步开了"，于是读者看得见"哪一步发的请求没成功"，
+        // 而不是"这一步根本没发生"。
+        var events = stack.Session.SnapshotEvents().ToList();
+        var stepIndex = events.FindIndex(evt => evt is StepStartEvent);
+        var headerIndex = events.FindIndex(evt => evt is RequestHeaderEvent);
+        Assert.True(stepIndex >= 0);
+        Assert.True(headerIndex >= 0);
+        Assert.True(stepIndex < headerIndex);
+        Assert.Single(stack.Runner.Requests);
+    }
+
+    [Fact]
+    public async Task TheRequestCarriesTheDerivedHistoryAndTheSessionIdentity()
+    {
+        var stack = await StartAsync();
+        await WakeAsync(stack);
+
+        var request = Assert.Single(stack.Runner.Requests).Options;
+        Assert.Contains(request.Messages, message => message.Role == MessageRoles.User);
+        Assert.Equal(stack.Session.Id.Value, request.SessionId);
+        Assert.False(request.Signal.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task TheRequestCarriesTheToolHistory()
+    {
+        var stack = await StartAsync();
+        await WakeAsync(stack);
+
+        var request = Assert.Single(stack.Runner.Requests).Options;
+        Assert.NotNull(request.ToolHistory);
+    }
+
+    [Fact]
+    public async Task AnInjectDuringTheRequestWaterfallJoinsTheNextRequest()
+    {
+        // 上游（`an inject() during the agent/request waterfall joins the NEXT request`）：
+        // 瀑布期间插进来的话**不**改这一次请求——请求的内容是**步/开始**那个边界上派生的，
+        // 而那条消息要到下一次派生才在日志里。
+        var stack = await StartAsync();
+        var injected = false;
+        _ = stack.Ctx.On(AgentEventNames.Request, args =>
+        {
+            if (!injected)
+            {
+                injected = true;
+                stack.Agent.Followup(Message("injected mid-request"));
+            }
+
+            var next = Assert.IsType<Func<object?>>(args[^1]);
+            return next();
+        });
+
+        await WakeAsync(stack, "first");
+        var firstMessages = stack.Runner.Requests[0].Options.Messages
+            .SelectMany(message => message.Content.OfType<TextBlock>())
+            .Select(block => block.Text)
+            .ToList();
+        Assert.DoesNotContain("injected mid-request", firstMessages);
+
+        await WakeAsync(stack, "second");
+        var secondMessages = stack.Runner.Requests[1].Options.Messages
+            .SelectMany(message => message.Content.OfType<TextBlock>())
+            .Select(block => block.Text)
+            .ToList();
+        Assert.Contains("injected mid-request", secondMessages);
+    }
+
+    [Fact]
+    public async Task LogsAdditionsBoundToTheNewHeaderAndRemovalsWithoutOne()
+    {
+        var stack = await StartAsync(withTools: true);
+        var search = Register(stack, "search");
+        await WakeAsync(stack, "first");
+        Assert.Empty(Developers(stack.Session));
+
+        Register(stack, "fetch");
+        await WakeAsync(stack, "second");
+
+        var headers = Headers(stack.Session);
+        var addition = Assert.Single(Developers(stack.Session));
+
+        // 新增：挂在**新头**的序号上（它说的是"新头里的哪一条"）。
+        Assert.Equal(SurfaceOp.Append, addition.SurfaceOp);
+        Assert.Equal(2, addition.Turn);
+        Assert.Equal(1, addition.Step);
+        Assert.Equal(headers[1].Seq, addition.HeaderSeq);
+        Assert.Equal(MessageRoles.Developer, addition.Message.Role);
+        Assert.Equal(
+            [new ToolAdditionBlock("fetch")],
+            addition.Message.Content);
+
+        search();
+        await WakeAsync(stack, "third");
+
+        // 移除：**不挂**头序号（它说的是"旧头里少的那一条"）。
+        var removal = Developers(stack.Session)[1];
+        Assert.Null(removal.HeaderSeq);
+        Assert.Equal([new ToolRemovalBlock("search")], removal.Message.Content);
+
+        // 什么都没变的那一趟不再记第二条。
+        await WakeAsync(stack, "fourth");
+        Assert.Equal(2, Developers(stack.Session).Count);
+
+        // 工具历史：每条请求都带着**当时**的更新条数，最后一条与日志里的一致。
+        Assert.Equal(
+            [0, 1, 2, 2],
+            stack.Runner.Requests.Select(request => request.Options.ToolHistory!.Updates.Count).ToList());
+        Assert.Equal(
+            [["search"], ["fetch", "search"], ["fetch"], ["fetch"]],
+            stack.Runner.Requests.Select(ToolNames).ToList());
+        Assert.Equal(
+            stack.Session.ToolHistory().Updates.Count,
+            stack.Runner.Requests[^1].Options.ToolHistory!.Updates.Count);
+    }
+
+    [Fact]
+    public async Task TheToolHistoryUpdateIdentitiesComeFromTheLoggedDeveloperMessages()
+    {
+        // ⚠️ **上游同一处还判了 `developerContent(request) == []`，那一条不在这里。**
+        // 它判的是"适配器收到的那一份"——`projectToolUpdates` 在没有更新模式的路上
+        // 把开发者消息摘掉、把 `deferLoading` 剥掉。那一步发生在 **dispatch**（`Dsh.Llm`），
+        // 已经在 `ContentProjectionTests` 里判过；本片只判到"派生请求"这一层，
+        // 于是这里改判**工具历史里的更新身份**：每一条更新引用的是日志里那条
+        // 开发者消息的身份（第 17 行那段文档说的 "ordered update identities"）。
+        var stack = await StartAsync(withTools: true);
+        Register(stack, "search");
+        await WakeAsync(stack, "first");
+        Register(stack, "fetch");
+        await WakeAsync(stack, "second");
+        var search = Register(stack, "extra");
+        await WakeAsync(stack, "third");
+        search();
+
+        var developers = Developers(stack.Session);
+        Assert.Equal(2, developers.Count);
+
+        var history = stack.Runner.Requests[^1].Options.ToolHistory;
+        Assert.NotNull(history);
+        Assert.Equal(developers.Count, history.Updates.Count);
+        for (var index = 0; index < developers.Count; index++)
+        {
+            Assert.Equal(developers[index].Message.Id, history.Updates[index].MessageId);
+        }
+
+        // 更新记录带的是**新增**（移除不产生定义，它只让名字从活动表里消失）。
+        Assert.Equal(
+            ["fetch"],
+            history.Updates[0].Additions.Select(schema => schema.Name).ToList());
+    }
+
+    /// <summary>注册一个"回显"工具，返回撤销句柄。</summary>
+    /// <param name="stack">那一套。</param>
+    /// <param name="name">工具名。</param>
+    /// <returns>撤销这个注册。</returns>
+    private static Action Register(Stack stack, string name)
+    {
+        var tools = Assert.IsType<ToolRuntime>(stack.Tools);
+        return tools.Register(
+            DefineTool.Create(new DefineToolOptions
+            {
+                Name = name,
+                Description = $"{name} tool",
+                Parameters = new Dictionary<string, object?>(StringComparer.Ordinal),
+                Output = new ToolOutputSpec(
+                    new Dictionary<string, object?>(StringComparer.Ordinal) { ["type"] = "string" },
+                    (_, _) => [new TextBlock("done")]),
+                Execute = (_, _) => Task.FromResult<object?>(null),
+            }),
+            stack.Ctx);
+    }
+
+    /// <summary>这条请求声明了哪些工具（按声明顺序）。</summary>
+    /// <param name="request">建好的请求。</param>
+    /// <returns>工具名。</returns>
+    private static List<string> ToolNames(BuiltRequest request) =>
+        (request.Options.Tools ?? []).Select(schema => schema.Name).ToList();
+
+    /// <summary>一条宣称自己有多少容量的适配器（按模型查表）。</summary>
+    /// <remarks>
+    /// <b>容量是**按模型**的，不是按适配器的。</b> 上游那个 <c>capacityAdapter({small: 64_000,
+    /// large: 256_000})</c> 就是这个形状：同一条路由的两个模型容量不同，
+    /// 于是"路由变了要不要重量一次"这件事才有意义。写成"整个适配器一个数"
+    /// 会让那条判据恒绿（怎么做都"变了"）。
+    /// </remarks>
+    private sealed class CapacityAdapter : LlmAdapter
+    {
+        private readonly IReadOnlyDictionary<string, int> _windows;
+        private readonly int? _defaultMaxTokens;
+        private readonly LlmModelReasoningInfo? _reasoning;
+
+        /// <summary>构造一个适配器。</summary>
+        /// <param name="windows">模型 id 到上下文窗口。</param>
+        /// <param name="defaultMaxTokens">它自己物化的输出上限。</param>
+        /// <param name="reasoning">它声明的推理强度。</param>
+        public CapacityAdapter(
+            IReadOnlyDictionary<string, int> windows,
+            int? defaultMaxTokens = null,
+            LlmModelReasoningInfo? reasoning = null)
+        {
+            _windows = windows;
+            _defaultMaxTokens = defaultMaxTokens;
+            _reasoning = reasoning;
+        }
+
+        /// <inheritdoc />
+        public override Task<LlmResolvedModelInfo> ResolveModelAsync(
+            string provider,
+            string model,
+            CancellationToken signal = default) =>
+            Task.FromResult(new LlmResolvedModelInfo
+            {
+                Provider = provider,
+                Id = model,
+                Name = model,
+                Context = _windows.TryGetValue(model, out var window) ? new LlmModelContext(window) : null,
+                DefaultMaxTokens = _defaultMaxTokens,
+                Reasoning = _reasoning,
+            });
+
+        /// <inheritdoc />
+        /// <remarks>
+        /// 这一片不消费流（假 runner 站在缝的另一边），所以它只要**不抛**。
+        /// 留一条空的流而不是抛"没实现"：抛出去会让"请求建好了没有"这条观察面被失败盖住。
+        /// </remarks>
+        public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)
+        {
+            await Task.Yield();
+            yield break;
+        }
+    }
+}

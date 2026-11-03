@@ -4,6 +4,7 @@ using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Session;
 using Dsh.Session.Projection;
+using Dsh.SystemPrompt;
 
 /// <summary>
 /// 驱动器本体：相位机、五个入站入口、维护任务、唤醒闩与回合边界
@@ -148,7 +149,9 @@ public sealed class ReactLoopAgentTests
             long turn,
             long step,
             CancellationToken signal,
-            IReadOnlyList<UserMessage> messages)
+            IReadOnlyList<UserMessage> messages,
+            PromptAssembly assembly,
+            BuiltRequest request)
         {
             Calls++;
             Turns.Add(turn);
@@ -196,7 +199,9 @@ public sealed class ReactLoopAgentTests
             new AgentOptions { Provider = "mock", Model = "mock" },
             session,
             projections,
-            runner);
+            runner,
+            new Dsh.Llm.LlmRuntime(ctx),
+            new SystemPrompt(ctx, new SystemPromptConfig()));
 
         return new Stack(ctx, agent, session, runner);
     }

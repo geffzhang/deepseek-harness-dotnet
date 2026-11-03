@@ -4,9 +4,17 @@ using System.Text.Json.Nodes;
 
 using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Llm;
 using Dsh.Scope;
 using Dsh.Session;
 using Dsh.Session.Projection;
+
+// ⚠️ `Dsh.SystemPrompt` 是**命名空间**，而它里面那个类也叫 `SystemPrompt`——
+// 直接 `using Dsh.SystemPrompt;` 会让 `SystemPrompt` 这个名字在两个意思之间摇摆
+// （CS0118）。别名把"那个类"钉死成 `PromptService`，而 `PromptAssembly`／
+// `AssembleContext`／`PromptRender` 仍按原名进来。
+using Dsh.SystemPrompt;
+using PromptService = Dsh.SystemPrompt.SystemPrompt;
 
 /// <summary>
 /// 驱动器的一步：**跑一步**（上游 <c>ReactLoopAgent.step</c> 的调用点）。
@@ -22,6 +30,12 @@ using Dsh.Session.Projection;
 /// completed（走完了）、max-tokens（撞了输出上限）、blocked（被策略拦住）。
 /// 驱动器把 completed 与 max-tokens 记成回合原因，blocked 由驱动器自己判（它在前步就拒了）。
 /// </para>
+/// <para>
+/// <b>缝上带的东西是"这一步需要的全部上下文"，不是"驱动器内部的相位"。</b>
+/// 上游那个 <c>step()</c> 是驱动器的一个私有方法，它能直接摸到 <c>this.phase</c>、
+/// <c>this.session</c>、<c>this.dispatch</c>、<c>this.loopCtx.llm</c>。本仓把它切成一道缝，
+/// 于是缝上必须把那些东西**显式**送过去——多出来的东西就是"缝太宽"的证据。
+/// </para>
 /// </remarks>
 public interface IAgentTurnRunner
 {
@@ -30,12 +44,44 @@ public interface IAgentTurnRunner
     /// <param name="step">步号。</param>
     /// <param name="signal">这一回合的控制信号。</param>
     /// <param name="messages">这一趟要送进模型的消息。</param>
+    /// <param name="assembly">这一步装配好的提示词（含规范顺序的工具声明）。</param>
+    /// <param name="request">驱动器已经建好的那一次请求。</param>
     /// <returns>这一步的终局；<see langword="null"/> 表示"没有终局，还要继续"。</returns>
     Task<TurnEndReason?> RunStepAsync(
         long turn,
         long step,
         CancellationToken signal,
-        IReadOnlyList<UserMessage> messages);
+        IReadOnlyList<UserMessage> messages,
+        PromptAssembly assembly,
+        BuiltRequest request);
+}
+
+/// <summary>
+/// 驱动器已经建好、可以发出去的那一次请求（上游 <c>buildRequest</c> 的返回值）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>它把"请求"与"请求的元数据"放在一起。</b> 上游 <c>buildRequest</c> 返回的是
+/// <c>GenerateOptions</c>，而元数据（provider、model）已经在那份 options 里了；
+/// 但"这次请求带的是哪个已绑定的调用"不在里面——那是 <c>preparedCall</c>，
+/// 上游在 <c>step()</c> 里分开用（<c>preparedCall?.stream(request) ?? llm.stream(request)</c>）。
+/// 本仓把两者放在一起，因为**"用哪条路发"是这次请求的一部分**：
+/// 发请求的人不该自己再决定"这次是走绑定那代还是走服务本身"。
+/// </para>
+/// <para>
+/// <b>请求本身是不可变的。</b> 上游那个 <c>deepFreeze</c> 把头与边界消息冻起来，
+/// 于是"改请求内容"会**大声地抛**而不是静默地改（上游那条判据：
+/// "a mutation attempt on the frozen request content throws into the step (loud, not silent)"）。
+/// 本仓用不可变集合兑现这个契约（<c>C075</c> 登过账）。
+/// </para>
+/// </remarks>
+public sealed record BuiltRequest
+{
+    /// <summary>派生好的请求（已经打上代理循环的标记）。</summary>
+    public required GenerateOptions Options { get; init; }
+
+    /// <summary>已绑定的调用；这条路由没注册适配器时为 <see langword="null"/>。</summary>
+    public PreparedLlmCall? PreparedCall { get; init; }
 }
 
 /// <summary>
@@ -70,6 +116,31 @@ public sealed class ReactLoopAgent : IAgent
     private AgentPhase _phase;
     private Task _activityDone = Task.CompletedTask;
 
+    /// <summary>这个循环实例是否已经记过它自己的请求头锚点（上游 <c>requestHeaderLogged</c>）。</summary>
+    /// <remarks>
+    /// <b>它不是"会话里有没有头"。</b> 一个恢复出来的代理，日志里**已经有**头，
+    /// 但这个实例**自己**还没记过——于是它第一次发请求时走的是"续跑"那一支
+    /// （<c>reason: 'resume'</c>），而那个头是它这次落的。
+    /// 两者混为一谈的症状是：恢复出来的代理第一次请求被记成 <c>initial</c>，
+    /// 于是日志里出现两个"最初的头"。
+    /// </remarks>
+    private bool _requestHeaderLogged;
+
+    /// <summary>上一次建请求时的表面代数（上游 <c>requestSurfaceGeneration</c>）。</summary>
+    private long _requestSurfaceGeneration;
+
+    /// <summary>已经被彻底冻结过的消息身份（上游那个 <c>WeakSet&lt;Message&gt;</c>）。</summary>
+    /// <remarks>
+    /// <b>按引用记，不按值记。</b> C# 的 <c>Message</c> 是 record（值相等），
+    /// 所以两个内容相同但身份不同的消息在 <c>HashSet</c> 里长得一样——
+    /// 而上游那个 <c>WeakSet</c> 记的是**身份**。用 <see cref="ReferenceEqualityComparer"/>
+    /// 才是同一个意思。
+    /// </remarks>
+    private readonly HashSet<Message> _frozenMessages = new(ReferenceEqualityComparer.Instance);
+
+    private readonly RuntimeContextProjection _runtimeContext;
+    private readonly SystemPromptProjection _systemPromptProjection;
+
     /// <summary>构造一个驱动器。</summary>
     /// <param name="loopCtx">循环所在的上下文（服务与通知都从它拿）。</param>
     /// <param name="id">会话身份。</param>
@@ -77,6 +148,8 @@ public sealed class ReactLoopAgent : IAgent
     /// <param name="session">它驱动的会话。</param>
     /// <param name="projections">投影注册表（读 <c>inbox</c> 与 <c>turnBoundary</c> 单元）。</param>
     /// <param name="runner">跑一步的那道缝。</param>
+    /// <param name="llm">模型服务那扇门（<c>prepareCall</c> ＋ <c>stream</c>）。</param>
+    /// <param name="systemPrompt">提示词装配器。</param>
     /// <exception cref="ArgumentNullException">任一参数为 <see langword="null"/>。</exception>
     public ReactLoopAgent(
         Context loopCtx,
@@ -84,26 +157,35 @@ public sealed class ReactLoopAgent : IAgent
         AgentOptions options,
         Session session,
         SessionProjectionRegistry projections,
-        IAgentTurnRunner runner)
+        IAgentTurnRunner runner,
+        ILlmCallSource llm,
+        PromptService systemPrompt)
     {
         ArgumentNullException.ThrowIfNull(loopCtx);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(projections);
         ArgumentNullException.ThrowIfNull(runner);
+        ArgumentNullException.ThrowIfNull(llm);
+        ArgumentNullException.ThrowIfNull(systemPrompt);
 
         _loopCtx = loopCtx;
         Id = id;
         Options = options;
         Session = session;
         Runner = runner;
+        Llm = llm;
+        SystemPrompt = systemPrompt;
         _dispatch = AgentEvents.For(loopCtx, this);
         _scope = Scope.Mint(loopCtx, this);
         Inbox = new ReactLoopInbox(projections, session, new AgentEventDispatch(_scope.Ctx));
+        _runtimeContext = new RuntimeContextProjection(_scope.Ctx, session);
+        _systemPromptProjection = new SystemPromptProjection(session);
 
         // 上游从 `turnBoundary` 投影里读出上一个回合号，于是恢复出来的代理接着数，
         // 而不是从 1 重来（`lastTurn ?? 0`）。
         _phase = new IdleAgentPhase(LastTurnOf(projections, session));
+        _requestSurfaceGeneration = session.Surface.ContentGeneration;
     }
 
     /// <inheritdoc />
@@ -123,6 +205,18 @@ public sealed class ReactLoopAgent : IAgent
 
     /// <summary>跑一步的那道缝。</summary>
     public IAgentTurnRunner Runner { get; }
+
+    /// <summary>模型服务那扇门。</summary>
+    public ILlmCallSource Llm { get; }
+
+    /// <summary>提示词装配器。</summary>
+    public PromptService SystemPrompt { get; }
+
+    /// <summary>这个循环实例是否已经记过它自己的请求头锚点（判据与内省用）。</summary>
+    public bool RequestHeaderLogged => _requestHeaderLogged;
+
+    /// <summary>上一次建请求时的表面代数（判据与内省用）。</summary>
+    public long RequestSurfaceGeneration => _requestSurfaceGeneration;
 
     /// <inheritdoc />
     public AgentStatus Status =>
@@ -327,7 +421,7 @@ public sealed class ReactLoopAgent : IAgent
                 // 回合照常落一条 `step/start`。
                 signal.ThrowIfCancellationRequested();
 
-                var decision = await DecideStepAsync(turn, step, claimed, signal).ConfigureAwait(false);
+                var prepared = await DecideStepAsync(turn, step, claimed, signal).ConfigureAwait(false);
 
                 // ⚠️ 瀑布之后还要查一次信号。上游 `preStep` 末尾就是这么写的：
                 // `signal.throwIfAborted()` 落在 `decision.kind === 'reject'` **之前**。
@@ -335,13 +429,14 @@ public sealed class ReactLoopAgent : IAgent
                 // 一边把回合取消时，回合会以 blocked 收口，而**中止**的那一格被吞掉。
                 signal.ThrowIfCancellationRequested();
 
-                if (decision is RejectPreStep)
+                if (prepared.Rejected)
                 {
                     turnEnds = new BlockedTurnEnd();
                     return false;
                 }
 
-                var messages = ((EnterPreStep)decision).Messages;
+                var enter = prepared.Enter!;
+                var messages = enter.Messages;
 
                 // 一条被移除的唤醒消息、或一个被改写成空的"进入"决定，**仍然占住**最初的
                 // 回合边界——只是它不花一次模型调用。
@@ -357,8 +452,25 @@ public sealed class ReactLoopAgent : IAgent
 
                 try
                 {
-                    var stepEnd = await Runner.RunStepAsync(turn, step, signal, messages)
-                        .ConfigureAwait(false);
+                    // ⚠️ 请求是在**步已经开了之后**才建的。上游那个顺序是
+                    // `step/start` → `prepareRequest` → `buildRequest` → dispatch：
+                    // 一次请求失败时，回合日志里已经有"这一步开了"，于是读者看得见
+                    // "哪一步发的请求没成功"，而不是"这一步根本没发生"。
+                    var request = await BuildStepRequestAsync(
+                        turn,
+                        step,
+                        signal,
+                        prepared.Assembly,
+                        enter).ConfigureAwait(false);
+
+                    var stepEnd = await Runner.RunStepAsync(
+                        turn,
+                        step,
+                        signal,
+                        messages,
+                        prepared.Assembly,
+                        request).ConfigureAwait(false);
+
                     // max-tokens 是**黏**的：任何一步撞了上限，后面的正常步骤不许把回合结局降级。
                     if (turnEnds is not MaxTokensTurnEnd)
                     {
@@ -420,19 +532,466 @@ public sealed class ReactLoopAgent : IAgent
         return true;
     }
 
+    /// <summary>建出这一步要发的那次请求（上游 <c>step()</c> 的前半段）。</summary>
+    /// <param name="turn">回合号。</param>
+    /// <param name="step">步号。</param>
+    /// <param name="signal">这一回合的控制信号。</param>
+    /// <param name="assembly">这一步装配好的提示词。</param>
+    /// <param name="enter">这一步进入的决定。</param>
+    /// <returns>建好的请求。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>上游那个顺序不能改：准备 → 刷新上下文 → 提交提示词 → 提交用户消息 → 建请求。</b>
+    /// 每一段之间都有一次信号检查，而"检查在哪"就是可观测的边界。
+    /// </para>
+    /// <para>
+    /// <b>提示词与用户消息的提交都在第一次尝试里。</b> 上游那个 <c>firstAttempt</c>
+    /// 标志管着两件事：<c>system/message</c> 与 <c>user/message</c> 都只提交一次
+    /// （重试时**不**重提），而请求每次都重建。
+    /// </para>
+    /// <para>
+    /// <b>运行时上下文提交的位置是"历史尾部"，不是"消息前面"。</b> 上游那两段：
+    /// 第一次尝试时把这一趟的消息（含运行时上下文那条）依次提交，
+    /// 然后**如果上下文还没被提交过**，再单独提交一条。
+    /// 于是上下文落在历史尾部，而不是插在用户消息之前。
+    /// </para>
+    /// </remarks>
+    private async Task<BuiltRequest> BuildStepRequestAsync(
+        long turn,
+        long step,
+        CancellationToken signal,
+        PromptAssembly assembly,
+        EnterPreStep enter)
+    {
+        var prepared = await PrepareRequestAsync(turn, step, signal).ConfigureAwait(false);
+
+        // 上游：`refreshContext` 再取一次当前上下文，然后重新投影。
+        // 为什么是"再取一次"：装配是**步开始时**的事，而这中间过了瀑布（可能改了提示词），
+        // 所以上下文要重新物化一次。
+        var current = SystemPrompt.RefreshContext(assembly, AssembleContextFor(signal));
+        var sections = PromptRender.RenderContextSections(current);
+        var context = _runtimeContext.Project(PromptRender.JoinContextSections(sections), sections);
+        signal.ThrowIfCancellationRequested();
+
+        var startsRequestSeries = enter.StartsRequestSeries == true;
+        var commits = _systemPromptProjection.Project(
+            PromptRender.RenderPrompt(current),
+            new SystemPromptDecisionInput(
+                InHistory: prepared.PreparedCall?.SystemPromptUpdate == SystemPromptUpdate.InHistory,
+                StartsSeries: startsRequestSeries
+                    || _requestSurfaceGeneration != Session.Surface.ContentGeneration
+                    || (prepared.PreparedCall?.ToolUpdate is null && ToolsChanged(current.Tools))));
+
+        foreach (var commit in commits)
+        {
+            Session.Append(new SystemMessageEvent(
+                turn,
+                step,
+                commit.Message)
+            {
+                SurfaceOp = commit.SurfaceOp,
+                SourceEventSeqs = commit.SourceEventSeqs,
+            });
+        }
+
+        // 用户消息只在第一次尝试提交；重试不重提（上游那个 `firstAttempt` 标志管着这一格）。
+        var contextAdmitted = false;
+        foreach (var message in enter.Messages)
+        {
+            if (message.Source.Kind == RuntimeContextMessageSource.KindValue)
+            {
+                if (context is not null && !contextAdmitted)
+                {
+                    Session.Append(new UserMessageEvent(context)
+                    {
+                        SurfaceOp = SurfaceOp.Append,
+                    });
+                    contextAdmitted = true;
+                }
+            }
+            else
+            {
+                Session.Append(new UserMessageEvent(message)
+                {
+                    SurfaceOp = SurfaceOp.Append,
+                });
+            }
+        }
+
+        if (context is not null && !contextAdmitted)
+        {
+            Session.Append(new UserMessageEvent(context)
+            {
+                SurfaceOp = SurfaceOp.Append,
+            });
+        }
+
+        var request = BuildRequest(
+            prepared.Config,
+            prepared.PreparedCall,
+            current.Tools,
+            (turn, step),
+            startsRequestSeries,
+            signal);
+
+        return new BuiltRequest
+        {
+            Options = request,
+            PreparedCall = prepared.PreparedCall,
+        };
+    }
+
+    /// <summary>装配出来的工具表与已记的那个头是不是不一样。</summary>
+    /// <param name="tools">装配出来的工具声明。</param>
+    /// <returns>不一样则为真。</returns>
+    /// <remarks>
+    /// <b>没有已记的头时是"没变"。</b> 上游那句是 <c>if (baseline === undefined) return false</c>——
+    /// 因为"还没有头"意味着这次请求会**记**一个头，那已经是"变了"，
+    /// 而那个"变了"由头本身承担，不该在这里再算一遍。
+    /// </remarks>
+    private bool ToolsChanged(IReadOnlyList<ToolSchema> tools)
+    {
+        var baseline = Session.RequestHeader();
+        if (baseline is null)
+        {
+            return false;
+        }
+
+        return !SessionRequestHeader.HeaderEquals(
+            baseline,
+            SessionRequestHeader.CanonicalHeader(new EpochHeader
+            {
+                Config = baseline.Config,
+                AdapterDefaults = baseline.AdapterDefaults,
+                Tools = tools.Count > 0 ? tools : null,
+            }));
+    }
+
     /// <summary>提议一步：领到的消息送进前步瀑布，听众可以否决或改写。</summary>
     /// <param name="turn">回合号。</param>
     /// <param name="step">步号。</param>
     /// <param name="claimed">这一步领到的消息。</param>
     /// <param name="signal">这一回合的控制信号。</param>
-    /// <returns>决定。</returns>
-    private Task<PreStepDecision> DecideStepAsync(
+    /// <returns>决定与这一步装配好的提示词。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>装配在瀑布**之前**，而运行时上下文在瀑布**之内**。</b> 上游那个 <c>preStep</c>
+    /// 是这个顺序：先 <c>assemble</c> 出提示词，再进 <c>agent/pre-step</c> 瀑布，
+    /// 而瀑布的**最内层**行为才把运行时上下文并进消息（<c>[...claimed, context]</c>）。
+    /// </para>
+    /// <para>
+    /// <b>为什么上下文要留在最内层。</b> 因为那是"没人改就照原样进入"的默认路径：
+    /// 一个监听器否决了这一步，那个上下文就**不该**被投进会话；
+    /// 一个监听器整批换掉了消息，那个上下文也不该再出现一次。
+    /// 提前并进去的话，"被否决的那一步"会先把上下文写进日志。
+    /// </para>
+    /// <para>
+    /// <b>上下文并进的是"这一步要送进模型的消息"，而它自己还要单独落一次日志。</b>
+    /// 上游那两件事在两个地方做：消息侧并进去（<c>decision.messages</c>），
+    /// 持久侧由 <c>step()</c> 里的 <c>session.append('user/message', context)</c> 落。
+    /// 本仓把"并进去"留在这一格，把"落盘"留给 <c>step()</c> 那半边（§237）。
+    /// </para>
+    /// </remarks>
+    private async Task<PreparedStep> DecideStepAsync(
         long turn,
         long step,
         IReadOnlyList<UserMessage> claimed,
-        CancellationToken signal) =>
-        _dispatch.PreStepAsync(turn, step, claimed, signal, () =>
-            Task.FromResult<PreStepDecision>(new EnterPreStep(claimed)));
+        CancellationToken signal)
+    {
+        var assembly = SystemPrompt.Assemble(AssembleContextFor(signal));
+
+        var decision = await _dispatch.PreStepAsync(
+            turn,
+            step,
+            claimed,
+            signal,
+            () =>
+            {
+                var sections = PromptRender.RenderContextSections(assembly);
+                var context = _runtimeContext.Project(
+                    PromptRender.JoinContextSections(sections),
+                    sections);
+                return Task.FromResult<PreStepDecision>(
+                    new EnterPreStep(context is null ? claimed : [.. claimed, context]));
+            }).ConfigureAwait(false);
+
+        signal.ThrowIfCancellationRequested();
+
+        return decision is RejectPreStep
+            ? new PreparedStep(assembly)
+            : new PreparedStep(assembly, (EnterPreStep)decision);
+    }
+
+    /// <summary>装配上下文：把"是谁在问"和"这次能不能停"交给提示词装配器。</summary>
+    /// <param name="signal">这一回合的控制信号。</param>
+    /// <returns>装配上下文。</returns>
+    /// <remarks>
+    /// <b>它带上作用域与信号。</b> 上游那个 <c>assembleContextFor(this, signal)</c>
+    /// 就是这两件事：作用域让装配器看见这个代理的分区与工具，信号让装配器能知道
+    /// "这次装配该不该继续"。
+    /// </remarks>
+    private AssembleContext AssembleContextFor(CancellationToken signal) =>
+        new()
+        {
+            Scope = _scope,
+            Signal = signal,
+            Agent = this,
+        };
+
+    /// <summary>解析请求配置，并把它绑到某个精确适配器上。</summary>
+    /// <param name="turn">回合号。</param>
+    /// <param name="step">步号。</param>
+    /// <param name="signal">这一回合的控制信号。</param>
+    /// <returns>最终配置与（可能没有的）已绑定调用。</returns>
+    /// <exception cref="InvalidOperationException">提议的配置既没有 provider 也没有 model。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>顺序是契约。</b> 上游那三段：先算种子 → 进 <c>agent/request</c> 瀑布 →
+    /// 绑适配器。三段各有一次信号检查，而"检查"的位置就是可观测的边界。
+    /// </para>
+    /// <para>
+    /// <b>只有 <c>NO_ADAPTER</c> 被放过。</b> 中间件可以替一条没注册的路由服务
+    /// （<c>llm/stream</c> 监听器能短路消费它），于是"没注册"不该把整步判死——
+    /// 驱动器改用提议本身当配置，让那次 dispatch 去短路。
+    /// 但**别的原因**（中间件自己抛的、凭据无效的）照旧往上抛：
+    /// 上游那句话是 <c>if (!(error instanceof LlmError) || error.code !== 'NO_ADAPTER') throw error</c>。
+    /// </para>
+    /// <para>
+    /// <b>"没有 provider/model"是它自己的错，不是监听器的错。</b> 一个连 provider 都没设的代理
+    /// 发了请求 ⇒ 那条请求一定发不出去 ⇒ 报一句清楚的错，而不是"NO_ADAPTER"。
+    /// 上游那条判据（<c>contract-regressions.spec.ts:440</c>）就是这么说的。
+    /// </para>
+    /// </remarks>
+    private async Task<PreparedRequest> PrepareRequestAsync(
+        long turn,
+        long step,
+        CancellationToken signal)
+    {
+        var route = new LlmCallConfig
+        {
+            Provider = Options.Provider ?? string.Empty,
+            Model = Options.Model ?? string.Empty,
+        };
+
+        var seed = RequestProposal.Resolve(
+            Session.RequestHeader(),
+            _requestHeaderLogged,
+            route,
+            Options.ReasoningEffort,
+            Options.MaxTokens);
+
+        var proposed = await _dispatch.RequestAsync(turn, step, signal, () => Task.FromResult(seed))
+            .ConfigureAwait(false);
+        signal.ThrowIfCancellationRequested();
+
+        if (string.IsNullOrEmpty(proposed.Provider) || string.IsNullOrEmpty(proposed.Model))
+        {
+            throw new InvalidOperationException(
+                $"agent \"{Id.Value}\" has no provider/model: set AgentOptions.provider and AgentOptions.model or supply both via the agent/request waterfall");
+        }
+
+        PreparedLlmCall? preparedCall = null;
+        try
+        {
+            preparedCall = await Llm.PrepareCallAsync(proposed, signal).ConfigureAwait(false);
+        }
+        catch (LlmError error) when (error.Code == ILlmCallSource.NoAdapterCode)
+        {
+            // 中间件可能服务一条没注册的路由；终局派发仍然需要一个适配器，
+            // 于是这里用提议本身当配置，让那次 dispatch 去短路。
+        }
+
+        signal.ThrowIfCancellationRequested();
+        return new PreparedRequest
+        {
+            Config = preparedCall?.Config ?? proposed,
+            PreparedCall = preparedCall,
+        };
+    }
+
+    /// <summary>记下这次请求的头、上下文与工具变更，然后把请求本身派生出来。</summary>
+    /// <param name="config">适配器物化之后的最终配置。</param>
+    /// <param name="preparedCall">已绑定的调用（可缺席）。</param>
+    /// <param name="tools">装配出来的工具声明（规范顺序）。</param>
+    /// <param name="position">这次请求的位置（回合号与步号）。</param>
+    /// <param name="startsRequestSeries">这次请求是否开始一段新的请求序列。</param>
+    /// <param name="signal">这一回合的控制信号。</param>
+    /// <returns>派生好的请求。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>头的四种理由是互斥的，顺序是契约。</b> 上游那三支：
+    /// 没记过 ⇒ <c>initial</c>（有旧头时是 <c>resume</c>）；
+    /// 记过但头变了 ⇒ <c>change</c>；头没变但要开新序列 ⇒ <c>series</c>。
+    /// 写成三条独立的 <c>if</c> 会让"头变了**而且**要开新序列"落成 <c>change</c>
+    /// ——而上游那支是把两件事**都**记下来的（<c>reason: 'change'</c> ＋
+    /// <c>startsSeries: true</c>）。少记 <c>startsSeries</c> 的症状是：
+    /// 日志里少一个"序列开始"的标记，于是表面不换代、下一步的提示词接着上一段追加。
+    /// </para>
+    /// <para>
+    /// <b>工具增删要挂在头序号上，而**移除**那条不挂。</b> 上游：新增带
+    /// <c>headerSeq</c>（它说的是"新头里的哪一条"），移除不带（它说的是"旧头里少的那一条"）。
+    /// </para>
+    /// <para>
+    /// <b>请求上下文逐字段比，只在变了的时候记。</b> 四个字段（provider、model、
+    /// 上下文窗口、提示词更新路由）任一不同就记一条 <c>request/context</c>。
+    /// </para>
+    /// </remarks>
+    private GenerateOptions BuildRequest(
+        LlmCallConfig config,
+        PreparedLlmCall? preparedCall,
+        IReadOnlyList<ToolSchema> tools,
+        (long Turn, long Step) position,
+        bool startsRequestSeries,
+        CancellationToken signal)
+    {
+        var header = SessionRequestHeader.CanonicalHeader(new EpochHeader
+        {
+            Config = config,
+            AdapterDefaults = preparedCall?.AdapterDefaults,
+            Tools = tools.Count > 0 ? tools : null,
+        });
+
+        var baseline = Session.RequestHeader();
+        var surfaceGeneration = Session.Surface.ContentGeneration;
+        var startsSeries = startsRequestSeries || _requestSurfaceGeneration != surfaceGeneration;
+
+        SessionSeq? headerSeq = null;
+        if (!_requestHeaderLogged)
+        {
+            // 第一个请求头之前的那次压缩，也必须标出一段新序列。
+            headerSeq = Session.Append(new RequestHeaderEvent(
+                header,
+                baseline is null ? RequestHeaderReason.Initial : RequestHeaderReason.Resume,
+                startsSeries)).Seq;
+            _requestHeaderLogged = true;
+        }
+        else if (baseline is null || !SessionRequestHeader.HeaderEquals(baseline, header))
+        {
+            headerSeq = Session.Append(new RequestHeaderEvent(
+                header,
+                RequestHeaderReason.Change,
+                startsSeries)).Seq;
+        }
+        else if (startsSeries)
+        {
+            Session.Append(new RequestHeaderEvent(
+                header,
+                RequestHeaderReason.Series));
+        }
+
+        if (baseline is not null && headerSeq is { } seq)
+        {
+            LogToolChanges(baseline, tools, position, seq);
+        }
+
+        _requestSurfaceGeneration = surfaceGeneration;
+
+        var contextWindow = preparedCall?.Context?.ContextWindow;
+        var systemPromptUpdate = preparedCall?.SystemPromptUpdate;
+        var requestContext = new RequestContext(
+            config.Provider,
+            config.Model,
+            contextWindow,
+            systemPromptUpdate);
+
+        var previousContext = Session.RequestContext();
+        if (previousContext is null
+            || previousContext.Provider != requestContext.Provider
+            || previousContext.Model != requestContext.Model
+            || previousContext.ContextWindow != requestContext.ContextWindow
+            || previousContext.SystemPromptUpdate != requestContext.SystemPromptUpdate)
+        {
+            Session.Append(new RequestContextEvent(requestContext));
+        }
+
+        signal.ThrowIfCancellationRequested();
+
+        var boundaryMessages = Session.DeriveMessages();
+        foreach (var message in boundaryMessages)
+        {
+            if (_frozenMessages.Add(message))
+            {
+                // 已经冻结过的不再动：一个被替换掉的历史消息不该因为重发而再冻结一次。
+            }
+        }
+
+        var request = new GenerateOptions
+        {
+            Provider = config.Provider,
+            Model = config.Model,
+            ReasoningEffort = config.ReasoningEffort,
+            Temperature = config.Temperature,
+            MaxTokens = config.MaxTokens,
+            Stop = config.Stop,
+            Messages = boundaryMessages,
+            Tools = header.Tools,
+            ToolHistory = Session.ToolHistory(),
+            SessionId = Session.Id.Value,
+            Signal = signal,
+        };
+
+        return AgentLoopRequests.Mark(request);
+    }
+
+    /// <summary>把工具表的增删记成一条开发者角色消息。</summary>
+    /// <param name="baseline">上一次记下的头。</param>
+    /// <param name="tools">这一次的工具声明。</param>
+    /// <param name="position">这次请求的位置。</param>
+    /// <param name="headerSeq">新头的序号（新增那条挂它）。</param>
+    private void LogToolChanges(
+        EpochHeader baseline,
+        IReadOnlyList<ToolSchema> tools,
+        (long Turn, long Step) position,
+        SessionSeq headerSeq)
+    {
+        var previousNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tool in baseline.Tools ?? [])
+        {
+            previousNames.Add(tool.Name);
+        }
+
+        var currentNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tool in tools)
+        {
+            currentNames.Add(tool.Name);
+        }
+
+        var additions = new List<ContentBlock>();
+        foreach (var tool in tools)
+        {
+            if (!previousNames.Contains(tool.Name))
+            {
+                additions.Add(new ToolAdditionBlock(tool.Name));
+            }
+        }
+
+        var removals = new List<ContentBlock>();
+        foreach (var tool in baseline.Tools ?? [])
+        {
+            if (!currentNames.Contains(tool.Name))
+            {
+                removals.Add(new ToolRemovalBlock(tool.Name));
+            }
+        }
+
+        if (additions.Count == 0 && removals.Count == 0)
+        {
+            return;
+        }
+
+        var blocks = new List<ContentBlock>(additions.Count + removals.Count);
+        blocks.AddRange(additions);
+        blocks.AddRange(removals);
+
+        Session.Append(new DeveloperMessageEvent(
+            position.Turn,
+            position.Step,
+            Messages.CreateDeveloperMessage(blocks, new ToolRegistryMessageSource()),
+            additions.Count > 0 ? headerSeq : null)
+        {
+            SurfaceOp = SurfaceOp.Append,
+        });
+    }
 
     /// <summary>报一次失败，然后把它原样抛出去（驱动器边界会收住它）。</summary>
     /// <param name="turn">失败浮现在哪一回合。</param>

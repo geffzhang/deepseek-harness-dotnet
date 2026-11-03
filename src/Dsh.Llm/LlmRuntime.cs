@@ -30,7 +30,7 @@ public delegate Task<IReadOnlyList<LlmDiscoveredModel>> ModelDiscovery(
 /// "注册是一次同步提交、没有任何请求能看见中间态"这条契约。
 /// </para>
 /// </remarks>
-public sealed class LlmRuntime
+public sealed class LlmRuntime : ILlmCallSource
 {
     /// <summary>服务名（<c>ctx.get('llm')</c>）。</summary>
     public const string ServiceName = "llm";

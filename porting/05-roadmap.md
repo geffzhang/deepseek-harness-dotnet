@@ -24770,3 +24770,115 @@ M12 claim 之后不复查信号／M13 瀑布之后不复查信号／
   本仓补那一格（判**队列空了**），才有 M16。
 - ⚠️ **重新分类那一格必须用目标会被改写的入口**：`Followup` 的目标本来就是"下一回合"，
   重新分类对它**没有差别** ⇒ 判据要用 `Steer`（`next-step`）。
+
+## §236 `agent-loop` 本体第五片：请求构建那半边——`prepareRequest` ＋ `buildRequest`（判据 23 条、变异 14 条 14 红、`C347`–`C351`）
+
+上游 `agent.ts`（**705 行**）里 `step()` 的前半边。后半边（消费流、工具派发、
+`agent/request-error` 的重试）留给 §237 —— 这一片建出请求就交给 `IAgentTurnRunner`，
+假 runner 记下它、立刻收口。于是**「一次唤醒 ＝ 一个回合 ＝ 一个请求」**，
+上游那些"同一回合走三步"的判据在这里落成"两个回合"的版本。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `src/Dsh.AgentLoop/RequestProposal.cs`（新） | `requestProposal` 的两支种子 ＋ `From(EpochHeader)` 摘掉适配器物化的字段 |
+| `src/Dsh.AgentLoop/PreparedStep.cs`（新） | `PreparedStep(PromptAssembly, EnterPreStep?)` ＋ `Rejected` |
+| `src/Dsh.AgentLoop/RequestErrorAction.cs`（新） | `agent/request-error` 的封闭两态（**不写联合**，`C348`；判据在 §237） |
+| `src/Dsh.Llm/ILlmCallSource.cs`（新） | 能力门：`PrepareCallAsync` ＋ `StreamAsync` ＋ `NoAdapterCode`（`C347`） |
+| `src/Dsh.AgentLoop/ReactLoopAgent.cs`（改） | `PrepareRequestAsync`／`BuildStepRequestAsync`／`BuildRequest`／`LogToolChanges`／`ToolsChanged`；`DecideStepAsync` 改为**先装配、再进瀑布** |
+| `src/Dsh.AgentLoop/AgentEvents.cs`（改） | 新增 `agent/request-error`（瀑布 ＋ `AgentRequestErrorPayload`） |
+| `src/Dsh.Ai/Messages.cs` ＋ `Dsh.Session.Json`（改） | 新增 `ToolRegistryMessageSource`（`kind == "tool-registry"`）读写映射 |
+
+**装配为什么挪进 `DecideStepAsync`**：上游 `preStep()` 先 `assemble` 出提示词、再进
+`agent/pre-step` 瀑布，而运行时上下文并进消息是瀑布**最内层**的行为。提前并进去的话，
+一个否决了这一步的监听器会先把它写进日志（§235 已有这一格）。
+
+**请求为什么在 `step/start` 之后才建**：上游那个顺序是
+`step/start` → `prepareRequest` → `buildRequest` → dispatch。一次请求失败时，
+日志里已经有"这一步开了"，于是读者看得见"哪一步发的请求没成功"，
+而不是"这一步根本没发生"。判据 `TheRequestIsDispatchedAfterTheStepIsOpened` 钉的是
+`stepIndex < headerIndex` —— **方向与直觉相反**。
+
+### 判据（23 条，`Dsh.AgentLoop.Tests` 221 → **244**）
+
+上游 `request-reconstruction.spec.ts` **29 条**里能由"请求构建"回答的那些、
+`tool-updates.spec.ts` **2 条**里的一半，本片落 **23 条**；余下需要真流的 6 条留给 §237。
+
+| # | 上游 | 判的是什么 |
+|---|---|---|
+| 1 | `:111` | 第一个请求记**一个** `initial` 头，不带 `startsSeries` |
+| 2 | `:111`／`:85` | 后一个请求是前一个的**真前缀延伸**，而且整段日志只有一个 `initial` 头 |
+| 3 | `:127` | 前步显式要新序列 ⇒ 头 `['initial', 'series']`，请求照样前缀延伸 |
+| 4 | `:148` | 头变了**而且**要新序列 ⇒ `['initial', 'change']` 且第二条 `startsSeries: true` |
+| 5 | `:268` | 适配器自己的 `maxTokens` 在 dispatch **之前**就记进头（含 `adapterDefaults`） |
+| 6 | `:286` | 换 provider ⇒ 重新物化**新路由的**默认值（不是把 256000 带过去） |
+| 7 | `:319` | 调用方自己的 `maxTokens` 跨路由保留，`adapterDefaults` 两代都缺席 |
+| 8 | `:210` | 适配器声明的推理强度先物化、次回合换成调用方给的、头的理由跟着变 |
+| 9 | `:210` 尾 | 续跑实例的头记 `resume` |
+| 10 | `:210` 后半 | 同一个模型才继承那个**不是**适配器物化的强度（抄字面量 `max`／`high`） |
+| 11 | `contract-regressions:440` | 没有 provider/model ⇒ 报一句清楚的错，且**一个请求都不发** |
+| 12 | — | `agent/request` 瀑布可以替无路由的代理补上 provider/model |
+| 13 | `:469` | 没注册适配器的那条路由**被容忍**：头记的是提议本身，整步不判死 |
+| 14 | `:922` | 容量只记一次；它**只记日志**（反射判类型：不是 `CitingSurfaceSessionEvent`） |
+| 15 | `:941` | 换模型 ⇒ 容量记第二条 |
+| 16 | `:962` | 适配器不声明容量也要记一条（"没有容量"≠"还没问过"），且去重 |
+| 17 | `:974` | 下一条路由没有容量 ⇒ 再记一条且容量**缺席**（不是把旧值留着） |
+| 18 | — | 请求在**步开了之后**才建（`stepIndex < headerIndex`） |
+| 19 | — | 请求带派生历史、会话身份与这一回合的信号 |
+| 20 | — | 请求带工具历史快照 |
+| 21 | `:745` | 瀑布期间注入的话**不**改这一次请求，它落到下一次 |
+| 22 | `tool-updates:50` | 新增挂**新头**的序号、移除**不挂**；什么都没变的那趟不再记（第一个请求也不记） |
+| 23 | `tool-updates:50` | 工具历史的更新身份取自日志里那条开发者消息，逐趟条数 `0/1/2/2` |
+
+第 11 条抄的是 `contract-regressions.spec.ts:440` 的 `has no provider/model` 那句字面量；
+第 22／23 条同出自 `tool-updates.spec.ts` 的第一条（那条的 `developerContent(request) === []`
+落在派发层，见 `C351`）。
+
+### 变异（`porting/scripts/mut_request_reconstruction.py`，14 条 **14 红**）
+
+M1 续跑的头记成 `initial`／M2 头变了的那支丢掉 `startsSeries`／M3 头没变但起新序列的那支不记头／
+M4 头的「变了没变」判反／M5 用**提议**而不是**已物化**的配置建请求／M6 不容忍 `NO_ADAPTER`／
+M7 不报「没有 provider/model」／M8 上下文去重只看 provider／M9 上下文不去重／
+M10 提议不剥适配器物化的 `maxTokens`／M11 每个请求都被当成新序列的开始／
+M12 移除也挂头序号／M13 开发者消息记成空内容／M14「同一代模型才继承强度」判反。
+
+### 实测
+
+- 判据：`Dsh.AgentLoop.Tests` **221 → 244**（**+23**，新文件 `RequestReconstructionTests.cs`）。
+- 变异：14 条 **14 红 / 0 绿 / 0 挂住**，对照全绿。
+- 差异号：380 → **385**（`C347`–`C351`）。
+
+### 教训
+
+- ⚠️ **同一个函数可以既"是这一片的核心"又"这一片观测不到"**：`ToolsChanged` 看起来是
+  `buildRequest` 的一部分，实际它只喂 `SystemPromptDecisionInput.StartsSeries`（提示词怎么折叠），
+  **不进 `request/header` 的 `startsSeries`**。第一版变异打它 ⇒ NOT-RED，而且不是判据不够，
+  是**那个值到不了这一层**。改之前先问"这个值到得了被判路径吗"。
+- ⚠️ **对照要选一条"不经过被改那条路"的**：M6（不容忍 `NO_ADAPTER`）第一版的对照是
+  `TheRequestWaterfallCanSupplyTheModel` —— 那条**也没有适配器** ⇒ 一起红（`RED-BUT-COLLATERAL`）。
+  M11 第一版的对照是 `ALaterTurnAppendExtendsThePreviousTurn` —— 那条**看头理由** ⇒ 一起红。
+  两次都是"对照自己也走被改那条路"。
+- ⚠️ **"上游判了"不等于"在这一层判"**：`developerContent(request) === []` 判的是**适配器收到的
+  那一份**（`projectToolUpdates` 在 dispatch 时摘掉开发者消息），而 `request.messages` 里**仍然**
+  有那条开发者消息。第一版照着字面量判 ⇒ 直接红，而红的原因不是本仓错了，是**层次搞错了**
+  （`C351`）。
+- ⚠️ **一条判据可能"怎么改都不红"**：`TheToolsChangedCheckIgnoresTheFirstRequest` 断言的两件事
+  （不记开发者消息、只有一个头）都由别的落点承担 ⇒ 删掉它，把意图并进 `tool-updates` 那条。
+  留着只会让覆盖数虚高。
+- ⚠️ **接缝开在消费侧会让依赖倒过来**：第一版把 `ILlmCallSource` 定义在 `Dsh.AgentLoop`、
+  在 `Dsh.Llm` 写适配器 ⇒ `Dsh.Llm`（L3）要引用 `Dsh.AgentLoop`（L5）。
+  门只能开在**提供能力**的那一侧，而且门上只能是能力（`PrepareCallAsync`／`StreamAsync`），
+  不是驱动器概念（`C347`）。
+- ⚠️ **`SystemPrompt` 这个类型名与命名空间同名**（`Dsh.SystemPrompt.SystemPrompt`）⇒
+  用别名 `using PromptService = Dsh.SystemPrompt.SystemPrompt;`，否则每个文件都要写全名。
+- ⚠️ **`EventCallback` 返回 `object?`，async lambda 转不过去**（`CS4010`）⇒ 异步监听器写成返回
+  `Task<object?>` 的辅助方法，注册走 `Context.On(name, callback)` 两参形式。
+- ⚠️ **改文档时锚点也会子串命中**：本轮用 `s.index("| # | 上游 | 判的是什么 |")` 去改自己刚追加的表，
+  命中的是 §231 那张同名的表 ⇒ 一次吃掉 370 行。**改追加区的唯一安全做法是"从文件末尾往回找"
+  或"先在内存里拼好再整段追加"**，改完用 `git diff --stat` 看一眼行数增量对不对。
+
+### 下一片
+
+`agent.ts` 的后半边：`AssistantStreamAttempt` 的消费、工具派发、`agent/request-error` 的重试
+（判据要真的喂 chunk）→ `index.ts` 余约 596 行 → `agent` 余 510 行。

@@ -264,6 +264,11 @@ internal static class MessageReader
             // 同上：`user-approval` 也是核心自己产出的 kind，字段面就是 `form` + 该 form 要的字段。
             UserApprovalMessageSource.KindValue => new UserApprovalMessageSource { Form = form },
 
+            // 同上：`tool-registry` 也是核心自己产出的 kind（上游 `packages/core/tools` 用
+            // `declare module` 混进 MessageSourceMap）。少了这一支它会被读成不透明来源——
+            // 字节还在，但"这是一条工具变更通知"就没了。
+            ToolRegistryMessageSource.KindValue => new ToolRegistryMessageSource { Form = form },
+
             // **本仓自己会产出的形状**（v4 的 `plugin:<name>`）：剥前缀造子类，不是"外来 kind"。
             _ when kind.StartsWith(PluginMessageSource.KindPrefix, StringComparison.Ordinal) =>
                 new PluginMessageSource(kind[PluginMessageSource.KindPrefix.Length..]) { Form = form },

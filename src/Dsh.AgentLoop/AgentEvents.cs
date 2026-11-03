@@ -59,6 +59,26 @@ public static class AgentEventNames
     /// </para>
     /// </remarks>
     public const string Error = "agent/error";
+
+    /// <summary>一次模型请求失败了，监听器可以决定要不要重试（<c>agent/request-error</c>）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>它是钩子，而且钩子只回一个动作。</b> 监听器收到那次失败的事实（provider、
+    /// 失败码、重试策略），然后回一个"要不要重试"的决定；不回就是"不重试"，
+    /// 于是驱动器把那次失败原样抛出去、回合以错误收口。
+    /// </para>
+    /// <para>
+    /// <b>它只看模型那半边的失败。</b> 上游那条事件是在**模型流结束成 error/aborted** 之后发的，
+    /// 于是"请求还没发出去就失败"（中间件抛的、路由没注册的）**不进这条瀑布**——
+    /// 前者根本没有一次请求，后者由 <c>agent/request</c> 那条瀑布兜底。
+    /// </para>
+    /// <para>
+    /// <b>取消优先于重试。</b> 监听器回"重试"之后驱动器还要再查一次信号：
+    /// 回合已经被中止的话，那个"重试"作废（上游 <c>request-error.spec.ts</c> 那条
+    /// "lets cancellation win over a retry action"）。
+    /// </para>
+    /// </remarks>
+    public const string RequestError = "agent/request-error";
 }
 
 /// <summary>一条代理主体事件共有的部分：主体本身。</summary>
@@ -173,6 +193,46 @@ public sealed record AgentErrorPayload : AgentEventPayload
 
     /// <summary>那个失败本身。</summary>
     public required Exception Error { get; init; }
+}
+
+/// <summary>一次模型请求失败的载荷（<c>agent/request-error</c>）。</summary>
+/// <remarks>
+/// <para>
+/// <b>失败是结构化的，不是异常。</b> 这里给的是 <see cref="LlmFailure"/>（provider 中立的
+/// 事实：消息、机器码、HTTP 状态），不是 <see cref="Exception"/>——
+/// 与 <see cref="AgentErrorPayload"/> 那一格相反。上游这里是 <c>failure: LlmFailure</c>：
+/// 听众要判断"这次失败该不该重试"，靠的是机器码，不是异常类型。
+/// </para>
+/// <para>
+/// <b>重试策略是"看得见但不一定由你用"的。</b> 它是适配器捕获的那份已解析策略，
+/// 放在载荷里是为了让听众知道"这次请求本来可以按什么退避重试"——
+/// 上游那份策略是 provider 路由注册时捕获的，不是这次请求算出来的。
+/// </para>
+/// </remarks>
+public sealed record AgentRequestErrorPayload : AgentEventPayload
+{
+    /// <summary>失败浮现在哪一回合。</summary>
+    public required long Turn { get; init; }
+
+    /// <summary>失败浮现在哪一步。</summary>
+    public required long Step { get; init; }
+
+    /// <summary>这次请求走的 provider 路由。</summary>
+    public required string Provider { get; init; }
+
+    /// <summary>那次失败的结构化事实。</summary>
+    public required LlmFailure Failure { get; init; }
+
+    /// <summary>这条路由捕获的已解析重试策略；没有捕获时为 <see langword="null"/>。</summary>
+    public ResolvedRetryPolicy? RetryPolicy { get; init; }
+
+    /// <summary>这个回合的控制信号。</summary>
+    /// <remarks>
+    /// <b>它在这里是"只读的事实"，不是"取消的入口"。</b> 上游把它放进载荷，
+    /// 是为了让听众能看出"这次失败发生在中止之前还是之后"；听众自己不能靠它取消
+    /// ——取消要走 <see cref="IAgent.Cancel"/>。
+    /// </remarks>
+    public required CancellationToken Signal { get; init; }
 }
 
 /// <summary>
@@ -344,6 +404,51 @@ public sealed class AgentEvents
 
         return SettleAsync<LlmCallConfig>(
             _filtered.Waterfall(AgentEventNames.Request, args, () => next()));
+    }
+
+    /// <summary>环绕分发一次模型请求失败，询问要不要重试。</summary>
+    /// <param name="turn">回合。</param>
+    /// <param name="step">步号。</param>
+    /// <param name="provider">这次请求走的 provider 路由。</param>
+    /// <param name="failure">那次失败的结构化事实。</param>
+    /// <param name="retryPolicy">这条路由捕获的已解析重试策略。</param>
+    /// <param name="signal">回合的控制信号。</param>
+    /// <param name="next">最内层行为，即"没人改就不重试"。</param>
+    /// <returns>整条瀑布合成之后的动作。</returns>
+    /// <remarks>
+    /// <b>最内层是"不重试"。</b> 上游那里 <c>next</c> 回的是 <c>undefined</c>，
+    /// 而"没有值"在本仓过不了 <c>object?</c> 边界（<see cref="RequestErrorAction"/> 的注释），
+    /// 所以缺席被搬进类型：<see cref="RequestErrorAction.NoRetry"/>。
+    /// </remarks>
+    public Task<RequestErrorAction> RequestErrorAsync(
+        long turn,
+        long step,
+        string provider,
+        LlmFailure failure,
+        ResolvedRetryPolicy? retryPolicy,
+        CancellationToken signal,
+        Func<Task<RequestErrorAction>> next)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ArgumentNullException.ThrowIfNull(failure);
+        ArgumentNullException.ThrowIfNull(next);
+
+        object?[] args =
+        [
+            new AgentRequestErrorPayload
+            {
+                Agent = _agent,
+                Turn = turn,
+                Step = step,
+                Provider = provider,
+                Failure = failure,
+                RetryPolicy = retryPolicy,
+                Signal = signal,
+            },
+        ];
+
+        return SettleAsync<RequestErrorAction>(
+            _filtered.Waterfall(AgentEventNames.RequestError, args, () => next()));
     }
 
     /// <summary>把一条瀑布的返回值摊成强类型结果。</summary>

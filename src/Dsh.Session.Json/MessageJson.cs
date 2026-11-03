@@ -182,6 +182,13 @@ internal static class MessageJson
         UserApprovalMessageSource approval => SessionJson.Object(
             [("kind", new SessionJsonString(approval.Kind)), .. FormEntries(approval.Form)]),
 
+        // 同 reason：工具注册表产出的工具变更通知（`tool-registry`，核心自己产出的 kind）。
+        // 没有这一支，那条"哪一条工具声明进来了、哪一条退了"的通知写不进日志——
+        // `Session.append` 会在编码时抛，而它只在那句真落盘时才走到。
+        // 判据：`test/Dsh.AgentLoop.Tests/RequestReconstructionTests.cs`。
+        ToolRegistryMessageSource registry => SessionJson.Object(
+            [("kind", new SessionJsonString(registry.Kind)), .. FormEntries(registry.Form)]),
+
         // 不透明的来源**原样写回**：解析它自己那段文本，不重新拼字段。
         // 重新拼就意味着"本仓少认识的键会被悄悄丢掉"，而那正是 `OpaqueMessageSource` 要避免的。
         OpaqueMessageSource opaque => SessionJsonText.Parse(opaque.RawJson) is SessionJsonObject preserved
