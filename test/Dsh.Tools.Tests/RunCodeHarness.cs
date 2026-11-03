@@ -35,6 +35,12 @@ internal static class RunCodeHarness
     /// <param name="Session">真会话（事件留痕读它）。</param>
     /// <param name="Agent">作用域键：只带一个身份。</param>
     /// <param name="EchoCalls">`echo` 真被调用过几次、带什么值。</param>
+    /// <remarks>
+    /// <b><paramref name="EchoCalls"/> 是并发写的。</b> 工具体跑在驱动道那个线程池线程上，
+    /// 并列派发时还会同时有两条在写；用例这一侧又在读，所以写入必须持锁（否则两条并列
+    /// `Add` 会丢一条，而丢的那条看起来正好是"背压把它拦住了"）。读侧要么在本线程
+    /// 已经等到确定时刻之后读，要么走 <see cref="Quietly"/> 那样的窗口。
+    /// </remarks>
     internal sealed record Setup(
         Context Context,
         ToolRuntime Runtime_,
@@ -46,14 +52,24 @@ internal static class RunCodeHarness
     /// <summary>装一份 `mode: 'ptc'` 的注册表；会话、目录、一只会记账的 <c>echo</c> 都在。</summary>
     /// <param name="sessionId">会话标识（只影响日志，不影响判据）。</param>
     /// <param name="mode">呈现模式；默认 PTC。</param>
+    /// <param name="maxParallelSubCalls">同时可跑的嵌套子调用上限（上游 <c>maxParallelSubCalls</c>）。</param>
     /// <returns>装配好的服务。</returns>
-    internal static async Task<Setup> MountedAsync(string sessionId = "run-code-harness", string mode = "ptc")
+    /// <remarks>
+    /// <b>上限同时是"待写日志"的上限。</b> 上限只写 10 的时候，背压那条规则（写不动的日志
+    /// 不许让滞留结论无界增长）根本不会被触发——判它必须把它压到 1。见
+    /// `BoundsPendingLogWritesWithoutWithholdingSettledValuesFromTheProgram`。
+    /// </remarks>
+    internal static async Task<Setup> MountedAsync(
+        string sessionId = "run-code-harness",
+        string mode = "ptc",
+        int maxParallelSubCalls = 10)
     {
         var ctx = new Context();
         _ = new PromptService(ctx, new SystemPromptConfig());
         _ = await ctx.Plugin(ToolRuntime.Plugin, new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["mode"] = mode,
+            ["maxParallelSubCalls"] = maxParallelSubCalls,
         }).AwaitAsync();
 
         var runtime = new ScriptedRuntime(ctx, "typescript");
@@ -81,7 +97,14 @@ internal static class RunCodeHarness
             Execute = (args, _) =>
             {
                 var value = (string)((IReadOnlyDictionary<string, object?>)args!)["value"]!;
-                echoCalls.Add(value);
+
+                // 并列派发时这里有两条同时在写；不持锁会丢一条，而丢的那条看起来
+                // 正好是"被背压拦住了"——一个假绿。
+                lock (echoCalls)
+                {
+                    echoCalls.Add(value);
+                }
+
                 return Task.FromResult<object?>($"echo:{value}");
             },
         }));
@@ -143,6 +166,89 @@ internal static class RunCodeHarness
         await Within((Task)task, what).ConfigureAwait(false);
         return await task.ConfigureAwait(false);
     }
+
+    /// <summary>等到 <c>echo</c> 真的被调用到第 <paramref name="count"/> 次；超时即失败。</summary>
+    /// <param name="setup">这次装配。</param>
+    /// <param name="count">要等到几条。</param>
+    /// <param name="what">等的是什么（写进失败消息）。</param>
+    /// <returns>到位之后的完成。</returns>
+    /// <remarks>
+    /// <b>正向断言（"某条**该**开工"）用它，不许用 <see cref="Quietly"/>。</b> 200 毫秒的窗口
+    /// 只够判"还没"；拿它判"该来的来了"会在机器忙时随机红（§225 实测：同一个变异下
+    /// 对照判据一次绿一次红，差的只是前面刚跑过三次构建）。
+    /// </remarks>
+    internal static async Task WaitForEchoCalls(Setup setup, int count, string what)
+    {
+        var deadline = TimeSpan.FromSeconds(10);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            int seen;
+            lock (setup.EchoCalls)
+            {
+                seen = setup.EchoCalls.Count;
+            }
+
+            if (seen >= count)
+            {
+                return;
+            }
+
+            if (clock.Elapsed > deadline)
+            {
+                throw new InvalidOperationException(
+                    $"timed out waiting for {what} (saw {seen} of {count})");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(5)).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>等到某个可观察量成立；超时即失败。</summary>
+    /// <param name="condition">要成立的那个条件（轮询，不许阻塞）。</param>
+    /// <param name="what">等的是什么（写进失败消息）。</param>
+    /// <returns>成立之后的完成。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>上游用 <c>await Promise.resolve()</c> 等一轮微任务，本仓没有等价物（`C335`）。</b>
+    /// JS 里"程序发一次子调用 ⇒ 监听器跑过 ⇒ 工具体跑起来"是同一 tick 内的微任务链，
+    /// 一轮 <c>await</c> 正好把它推完；C# 里这一段要过驱动道的若干次线程池调度，
+    /// "一轮 <c>Task.Yield</c>"早得离谱——于是正向断言会随机红（§225 实测到过一次），
+    /// 而反向断言会随机绿（看着像"背压拦住了"，其实只是还没轮到）。
+    /// </para>
+    /// <para>
+    /// <b>"值到手 ⇒ 监听器已经跑过"在 C# 里也是假话。</b> <c>Settle</c> 先把值交给程序，
+    /// 再起那条不挡它的耐久记录（先给值、再记账），所以 `logs` 的自增可以晚于程序的下一行。
+    /// </para>
+    /// </remarks>
+    internal static async Task WaitForFlag(Func<bool> condition, string what)
+    {
+        var deadline = TimeSpan.FromSeconds(10);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (clock.Elapsed > deadline)
+            {
+                throw new InvalidOperationException($"timed out waiting for {what}");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(5)).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>安静窗口：这 <paramref name="window"/> 之内不许有任何新进展。</summary>
+    /// <param name="window">窗口长度。</param>
+    /// <returns>窗口走完的完成。</returns>
+    /// <remarks>
+    /// <b>它只能用来判"还没"。</b> 窗口里没事发生既可能是被拦住了，也可能是还没轮到——
+    /// 所以用它造出来的判据必须同时有**两条**支撑，缺一不可：
+    /// ① 同一条判据里紧跟一次"开闸之后就来了"（那不是时钟论证，是因果论证）；
+    /// ② 一份变异：删掉背压循环（`porting/scripts/mut_run_code_backpressure.py` 的 M2）时
+    /// 这条判据必须红——那证明这个窗口足够长，长到"没被拦住的话早就该来了"。
+    /// **别拿它去判"该来的来了"**：机器一忙它就会红（§225 实测过一次）。
+    /// </remarks>
+    internal static Task Quietly(TimeSpan? window = null) =>
+        Task.Delay(window ?? TimeSpan.FromMilliseconds(200));
 
     /// <summary>跑一次 `run_code`。</summary>
     /// <param name="setup">这次装配。</param>

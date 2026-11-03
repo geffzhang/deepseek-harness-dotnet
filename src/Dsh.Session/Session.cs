@@ -26,6 +26,28 @@ public sealed class Session
     private readonly List<SessionEvent> _log = [];
     private readonly SurfaceManager _surfaceManager;
 
+    /// <summary>写侧（<c>AppendCore</c>）与全量快照共用的闸门。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>它不是"防御性编程"，是上游语义的直接翻译。</b> 上游的会话是单线程的：两条
+    /// <c>append</c> 之间只有微任务边界，于是"读到的长度就是我要的那个序号"永远成立。
+    /// 本仓的调用方会把追加交给线程池（<c>run_code</c> 的耐久记录就是"先给值、再记账"），
+    /// 两条追加可以真的同时到达：都读到 <c>_log.Count == 0</c>，都算成 <c>seq 0</c>，
+    /// 后到的那条被"序号不连续"拒掉——而调用方那一层只记日志不传话，于是**静默少一条**。
+    /// 见 `test/Dsh.Session.Tests/SessionConcurrencyTests.cs`。
+    /// </para>
+    /// <para>
+    /// <b>可重入是必需的。</b> <c>session/event</c> 观察者在提交里同步跑，它可能再读一次
+    /// 快照（同线程）；重入写仍然由 <see cref="PublicationEntry"/> 那句
+    /// "cannot reenter while another append is being published" 拒掉，行为不变。
+    /// </para>
+    /// <para>
+    /// <b>只护"日志 ＋ 两个缓存"，不护五个折叠游标。</b> 折法是增量读，并发调用会让同一段
+    /// 被折两次（自己不损坏）；本仓没有并发折的调用方，把它一起锁进来只会让热路径变长。
+    /// </para>
+    /// </remarks>
+    private readonly Lock _gate = new();
+
     // ---- 五个缓存 ----------------------------------------------------------
 
     /// <summary>全量事件快照；下一次追加时清空。</summary>
@@ -263,23 +285,28 @@ public sealed class Session
         SessionLogOffset fromSeq = default,
         SessionLogOffset? toSeqExclusive = null)
     {
-        var toSeq = toSeqExclusive ?? Seq;
-
-        if (fromSeq.Value == 0 && toSeq.Value == _log.Count)
+        // 长度与缓存必须同源：分开读会得到"长度说 3、数组只有 2"（§225，
+        // `SessionConcurrencyTests.ASnapshotTakenDuringAnAppendNeverDisagreesWithItself`）。
+        lock (_gate)
         {
-            return _eventsSnapshot ??= _log.ToArray();
-        }
+            var toSeq = toSeqExclusive ?? Seq;
 
-        var start = Math.Min(fromSeq.Value, _log.Count);
-        var end = Math.Min(toSeq.Value, _log.Count);
-        if (end <= start)
-        {
-            return [];
-        }
+            if (fromSeq.Value == 0 && toSeq.Value == _log.Count)
+            {
+                return _eventsSnapshot ??= _log.ToArray();
+            }
 
-        var slice = new SessionEvent[end - start];
-        _log.CopyTo((int)start, slice, 0, (int)(end - start));
-        return slice;
+            var start = Math.Min(fromSeq.Value, _log.Count);
+            var end = Math.Min(toSeq.Value, _log.Count);
+            if (end <= start)
+            {
+                return [];
+            }
+
+            var slice = new SessionEvent[end - start];
+            _log.CopyTo((int)start, slice, 0, (int)(end - start));
+            return slice;
+        }
     }
 
     /// <summary>取 fork 继承前缀之后的事件。</summary>
@@ -452,25 +479,29 @@ public sealed class Session
     /// <returns>进了日志的那条事件。</returns>
     private SessionEvent AppendCore(SessionEvent candidate)
     {
-        var evt = candidate with
+        // 序号、日志与快照缓存在闸门里是同一份状态（见 `_gate` 的 remarks）。
+        lock (_gate)
         {
-            Seq = new SessionSeq(_log.Count),
-            Time = SessionHeaderRules.Now(),
-        };
+            var evt = candidate with
+            {
+                Seq = new SessionSeq(_log.Count),
+                Time = SessionHeaderRules.Now(),
+            };
 
-        // 重入判据比载荷判据更早，与上游一致。
-        var publication = PublicationEntry();
+            // 重入判据比载荷判据更早，与上游一致。
+            var publication = PublicationEntry();
 
-        var subject = $"session event \"{evt.Type}\" at seq {evt.Seq}";
-        SessionEventValidation.ValidateEventData(evt, subject);
+            var subject = $"session event \"{evt.Type}\" at seq {evt.Seq}";
+            SessionEventValidation.ValidateEventData(evt, subject);
 
-        // 进日志之前脱钩：调用方手上那几份可变容器（内容列表、流列表、源事件引用、
-        // 无类型载荷）都不能与日志共享。上游在 `append` 里用一次 `snapshotJsonValue`
-        // 同时做校验与脱钩；本仓载荷已具名，校验在前、复制在后，两者的判据面是同一张清单。
-        var snapshot = SessionEventSnapshot.Capture(evt, subject);
+            // 进日志之前脱钩：调用方手上那几份可变容器（内容列表、流列表、源事件引用、
+            // 无类型载荷）都不能与日志共享。上游在 `append` 里用一次 `snapshotJsonValue`
+            // 同时做校验与脱钩；本仓载荷已具名，校验在前、复制在后，两者的判据面是同一张清单。
+            var snapshot = SessionEventSnapshot.Capture(evt, subject);
 
-        Commit(snapshot, publication);
-        return snapshot;
+            Commit(snapshot, publication);
+            return snapshot;
+        }
     }
 
     /// <summary>读一次发布接缝，并拒绝"上一次接纳/发布还没退出就再进来"。</summary>
