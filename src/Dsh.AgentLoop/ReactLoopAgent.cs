@@ -4,10 +4,12 @@ using System.Text.Json.Nodes;
 
 using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Infra;
 using Dsh.Llm;
 using Dsh.Scope;
 using Dsh.Session;
 using Dsh.Session.Projection;
+using Dsh.Tools;
 
 // ⚠️ `Dsh.SystemPrompt` 是**命名空间**，而它里面那个类也叫 `SystemPrompt`——
 // 直接 `using Dsh.SystemPrompt;` 会让 `SystemPrompt` 这个名字在两个意思之间摇摆
@@ -15,46 +17,6 @@ using Dsh.Session.Projection;
 // `AssembleContext`／`PromptRender` 仍按原名进来。
 using Dsh.SystemPrompt;
 using PromptService = Dsh.SystemPrompt.SystemPrompt;
-
-/// <summary>
-/// 驱动器的一步：**跑一步**（上游 <c>ReactLoopAgent.step</c> 的调用点）。
-/// </summary>
-/// <remarks>
-/// <para>
-/// <b>它是"模型调用＋工具执行"那半边的事，驱动器自己只管边界。</b> 驱动器负责
-/// <c>turn/start</c>／<c>step/start</c>／<c>step/end</c>／<c>turn/end</c> 四条边界与
-/// 回合原因；模型调用、工具执行、提示词提交那些是这一步的活。
-/// </para>
-/// <para>
-/// <b>返回 <see langword="null"/> 表示"还没有终局，还要继续"。</b> 上游有三种非空终局：
-/// completed（走完了）、max-tokens（撞了输出上限）、blocked（被策略拦住）。
-/// 驱动器把 completed 与 max-tokens 记成回合原因，blocked 由驱动器自己判（它在前步就拒了）。
-/// </para>
-/// <para>
-/// <b>缝上带的东西是"这一步需要的全部上下文"，不是"驱动器内部的相位"。</b>
-/// 上游那个 <c>step()</c> 是驱动器的一个私有方法，它能直接摸到 <c>this.phase</c>、
-/// <c>this.session</c>、<c>this.dispatch</c>、<c>this.loopCtx.llm</c>。本仓把它切成一道缝，
-/// 于是缝上必须把那些东西**显式**送过去——多出来的东西就是"缝太宽"的证据。
-/// </para>
-/// </remarks>
-public interface IAgentTurnRunner
-{
-    /// <summary>跑一步。</summary>
-    /// <param name="turn">回合号。</param>
-    /// <param name="step">步号。</param>
-    /// <param name="signal">这一回合的控制信号。</param>
-    /// <param name="messages">这一趟要送进模型的消息。</param>
-    /// <param name="assembly">这一步装配好的提示词（含规范顺序的工具声明）。</param>
-    /// <param name="request">驱动器已经建好的那一次请求。</param>
-    /// <returns>这一步的终局；<see langword="null"/> 表示"没有终局，还要继续"。</returns>
-    Task<TurnEndReason?> RunStepAsync(
-        long turn,
-        long step,
-        CancellationToken signal,
-        IReadOnlyList<UserMessage> messages,
-        PromptAssembly assembly,
-        BuiltRequest request);
-}
 
 /// <summary>
 /// 驱动器已经建好、可以发出去的那一次请求（上游 <c>buildRequest</c> 的返回值）。
@@ -89,12 +51,14 @@ public sealed record BuiltRequest
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>这一片只落"边界"那半边。</b> 上游那个类 705 行里有两半：相位机＋驱动道
-/// （<c>status</c>／<c>setPhase</c>／五个入站入口／<c>runMaintenance</c>／<c>wakeDriver</c>／
-/// <c>whenIdle</c>／<c>kick</c>）与回合本体（<c>turn</c>／<c>step</c>／
-/// <c>prepareRequest</c>／<c>buildRequest</c>）。这一片落前半边与 <c>turn</c> 的边界部分，
-/// 模型调用那半边（<c>step</c>）经 <see cref="IAgentTurnRunner"/> 这道缝接进来——
-/// 缝上只有"跑一步"这一件事，所以接上它不需要知道任何模型的细节。
+/// <b>它现在是整条循环，不再有"跑一步"那道假缝。</b> 上游那个类 705 行里有两半：相位机＋
+/// 驱动道（<c>status</c>／<c>setPhase</c>／五个入站入口／<c>runMaintenance</c>／
+/// <c>wakeDriver</c>／<c>whenIdle</c>／<c>kick</c>）与回合本体（<c>turn</c>／<c>step</c>／
+/// <c>prepareRequest</c>／<c>buildRequest</c>）。§235 落前半边时把 <c>step()</c> 留在一道
+/// <c>IAgentTurnRunner</c> 缝后面（好让判据不必知道 chunk 的形状），§237 把它接回来：
+/// **那道缝在 <c>src</c> 里从来没有实现过**，一个只被假对象实现的能力面等于一条从未
+/// 成功走过的路径（<c>C325</c> 同族）。模型那半边现在的接缝是
+/// <see cref="ILlmCallSource"/>——那是"服务能做什么"，不是"这一步怎么跑"。
 /// </para>
 /// <para>
 /// <b>相位是可变的抽象记录，不是联合。</b> 上游在原地改 <c>phase.turn</c>／
@@ -129,6 +93,21 @@ public sealed class ReactLoopAgent : IAgent
     /// <summary>上一次建请求时的表面代数（上游 <c>requestSurfaceGeneration</c>）。</summary>
     private long _requestSurfaceGeneration;
 
+    /// <summary>这条代理生命周期里的第几次模型尝试（上游 <c>assistantAttemptCounter</c>，从 1 起）。</summary>
+    /// <remarks>
+    /// <b>它按"尝试"数，不按"步"数。</b> 一次重试会再 +1——同一个步里失败两次就有两个
+    /// <c>attemptId</c>，否则两次尝试的帧会在订阅方那边合成一条。
+    /// </remarks>
+    private long _assistantAttemptCounter;
+
+    /// <summary>下一个实时帧的序号（上游 <c>assistantStreamRevision</c>）。</summary>
+    /// <remarks>
+    /// <b>它跨尝试连续。</b> 上游那个计数器是代理级的（<c>() =&gt; ++this.assistantStreamRevision</c>），
+    /// 于是订阅方看到的是一个单调序列，而不是"每次尝试都从 0 重来"——后者会让"帧 3 到了"
+    /// 在两条尝试之间变得有歧义。
+    /// </remarks>
+    private int _assistantStreamRevision;
+
     /// <summary>已经被彻底冻结过的消息身份（上游那个 <c>WeakSet&lt;Message&gt;</c>）。</summary>
     /// <remarks>
     /// <b>按引用记，不按值记。</b> C# 的 <c>Message</c> 是 record（值相等），
@@ -147,17 +126,24 @@ public sealed class ReactLoopAgent : IAgent
     /// <param name="options">代理选项。</param>
     /// <param name="session">它驱动的会话。</param>
     /// <param name="projections">投影注册表（读 <c>inbox</c> 与 <c>turnBoundary</c> 单元）。</param>
-    /// <param name="runner">跑一步的那道缝。</param>
+    /// <param name="config">循环配置（工具派发要从它读并行上限）。</param>
     /// <param name="llm">模型服务那扇门（<c>prepareCall</c> ＋ <c>stream</c>）。</param>
     /// <param name="systemPrompt">提示词装配器。</param>
     /// <exception cref="ArgumentNullException">任一参数为 <see langword="null"/>。</exception>
+    /// <remarks>
+    /// <b>配置是显式交进来的，不是从上下文里取的。</b> 上游那句是
+    /// <c>this.loopCtx.agentLoop.config.maxParallelToolCalls.get()</c>——它读的是插件配置的**活视图**
+    /// （每批工具调用读一次，改配置对下一批立刻生效）。本仓没有那层"插件配置住进上下文"的机制，
+    /// 于是照 <see cref="ToolCallScheduler"/> 的先例把它交进来；调度器每批调一次
+    /// <c>Func&lt;int&gt;</c>，所以"读活的"这一格仍由调用方决定。
+    /// </remarks>
     public ReactLoopAgent(
         Context loopCtx,
         SessionId id,
         AgentOptions options,
         Session session,
         SessionProjectionRegistry projections,
-        IAgentTurnRunner runner,
+        AgentLoopConfig config,
         ILlmCallSource llm,
         PromptService systemPrompt)
     {
@@ -165,7 +151,7 @@ public sealed class ReactLoopAgent : IAgent
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(projections);
-        ArgumentNullException.ThrowIfNull(runner);
+        ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(llm);
         ArgumentNullException.ThrowIfNull(systemPrompt);
 
@@ -173,7 +159,7 @@ public sealed class ReactLoopAgent : IAgent
         Id = id;
         Options = options;
         Session = session;
-        Runner = runner;
+        Config = config;
         Llm = llm;
         SystemPrompt = systemPrompt;
         _dispatch = AgentEvents.For(loopCtx, this);
@@ -203,8 +189,8 @@ public sealed class ReactLoopAgent : IAgent
     /// <inheritdoc />
     public Context Ctx => _scope.Ctx;
 
-    /// <summary>跑一步的那道缝。</summary>
-    public IAgentTurnRunner Runner { get; }
+    /// <summary>循环配置（工具派发的并行上限从这里读）。</summary>
+    public AgentLoopConfig Config { get; }
 
     /// <summary>模型服务那扇门。</summary>
     public ILlmCallSource Llm { get; }
@@ -456,20 +442,9 @@ public sealed class ReactLoopAgent : IAgent
                     // `step/start` → `prepareRequest` → `buildRequest` → dispatch：
                     // 一次请求失败时，回合日志里已经有"这一步开了"，于是读者看得见
                     // "哪一步发的请求没成功"，而不是"这一步根本没发生"。
-                    var request = await BuildStepRequestAsync(
-                        turn,
-                        step,
-                        signal,
-                        prepared.Assembly,
-                        enter).ConfigureAwait(false);
-
-                    var stepEnd = await Runner.RunStepAsync(
-                        turn,
-                        step,
-                        signal,
-                        messages,
-                        prepared.Assembly,
-                        request).ConfigureAwait(false);
+                    //
+                    // ⚠️ 建请求在 `StepAsync` 的**循环里面**，因为它每次重试都要重建一次。
+                    var stepEnd = await StepAsync(turn, step, signal, prepared).ConfigureAwait(false);
 
                     // max-tokens 是**黏**的：任何一步撞了上限，后面的正常步骤不许把回合结局降级。
                     if (turnEnds is not MaxTokensTurnEnd)
@@ -487,6 +462,15 @@ public sealed class ReactLoopAgent : IAgent
                 {
                     await _dispatch.SerialTurnStoppingAsync(turn, signal).ConfigureAwait(false);
                     signal.ThrowIfCancellationRequested();
+                }
+
+                // ⚠️ **收口之后要再看一次队列**，不能把两次检查合成一次。
+                // `agent/turn-stopping` 的监听器可以 `steer()` 出下一步——上游正是靠
+                // 那一次"还没 break"的窗口让它在**同一个回合**里再走一步。合并成一次时，
+                // 那次 steer 会落到 next-step 里、回合照样收口，然后驱动器**新开一个回合**：
+                // 日志上是两条 `turn/end`，而 max-tokens 的黏性跟着丢在回合边界上。
+                if (turnEnds is not null && Inbox.NextStep.Count == 0)
+                {
                     break;
                 }
 
@@ -532,12 +516,317 @@ public sealed class ReactLoopAgent : IAgent
         return true;
     }
 
+    /// <summary>
+    /// 跑一步：建请求、消费流、结算、按结局决定这一步有没有结束（上游 <c>ReactLoopAgent.step</c>）。
+    /// </summary>
+    /// <param name="turn">回合号。</param>
+    /// <param name="step">步号。</param>
+    /// <param name="signal">这一回合的控制信号。</param>
+    /// <param name="prepared">这一步的决定（装配好的提示词 ＋ 进入的消息）。</param>
+    /// <returns>这一步的终局；<see langword="null"/> 表示"这一步没结束，还要再走一步"。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>那个 <c>while (true)</c> 转的是"同一步的多次尝试"，不是"多个步"。</b> 只有两种事会
+    /// <c>continue</c>：一次失败被 <c>agent/request-error</c> 瀑布判成"重试"。重试**不换步**——
+    /// 日志里没有第二条 <c>step/start</c>，但会有第二个 <c>attemptId</c> 与第二条
+    /// <c>assistant/attempt</c>。
+    /// </para>
+    /// <para>
+    /// <b>请求每次尝试都重建，提示词与用户消息只在第一次提交。</b> 这不是优化：重试时按"当时的事实"
+    /// 重算配置（头可能变了），而把用户消息再提交一遍会让历史里出现两条同样的话。
+    /// </para>
+    /// <para>
+    /// <b>三种"没有提交可见消息"的尝试要分开。</b> ① 流还没开始就失败（<c>!started</c>）：一条帧
+    /// 都不发，异常原样上抛；② 流开始后失败、且信号已中止：把已经交付的前缀定型成一条
+    /// <c>interrupted</c> 的助手消息（没有可见前缀时退成 <c>assistant/attempt</c>）；
+    /// ③ 流正常结束但 <c>finish</c> 是 error／aborted：结算 <c>assistant/attempt</c>，
+    /// 然后问瀑布要不要重试。
+    /// </para>
+    /// <para>
+    /// <b>结算失败要包成 <see cref="AggregateException"/>，而且两个失败都要在。</b>
+    /// 只抛后者会把"模型那边出的事"从诊断里抹掉；只抛前者会让调用方以为这条尝试没落盘。
+    /// </para>
+    /// <para>
+    /// <b>装配失败（<see cref="AssistantStreamAttempt.Blocks"/> 抛）走的是"放弃"。</b> 那时候一条
+    /// 持久事件都没提交，发"放弃"帧是订阅方唯一的收口信号。
+    /// </para>
+    /// </remarks>
+    private async Task<TurnEndReason?> StepAsync(
+        long turn,
+        long step,
+        CancellationToken signal,
+        PreparedStep prepared)
+    {
+        if (_phase is not RunningAgentPhase)
+        {
+            throw new InvalidOperationException($"agent \"{Id.Value}\": step outside running phase");
+        }
+
+        signal.ThrowIfCancellationRequested();
+
+        var assembly = prepared.Assembly;
+        var enter = prepared.Enter!;
+        var firstAttempt = true;
+        while (true)
+        {
+            var request = await BuildStepRequestAsync(turn, step, signal, assembly, enter, firstAttempt)
+                .ConfigureAwait(false);
+            firstAttempt = false;
+
+            var live = new AssistantStreamAttempt(
+                Session.Id,
+                ++_assistantAttemptCounter,
+                () => ++_assistantStreamRevision,
+                turn,
+                step,
+                _dispatch.EmitAssistantStream);
+
+            var started = false;
+            try
+            {
+                // ⚠️ 两条路都在：绑定了就走那一代适配器，没绑定（或准备被容忍地失败了）
+                // 就走服务本身。上游那句是 `preparedCall?.stream(request) ?? llm.stream(request)`。
+                var stream = request.PreparedCall is { } preparedCall
+                    ? preparedCall.Stream(request.Options)
+                    : Llm.StreamAsync(request.Options);
+
+                signal.ThrowIfCancellationRequested();
+                live.Start();
+                started = true;
+                await foreach (var chunk in stream.ConfigureAwait(false))
+                {
+                    // ⚠️ 检查在**收下 chunk 之后、交给尝试之前**：上游那个顺序让"取消到达"
+                    // 一定先于"这一条进了流"，否则被取消的那一帧会出现在日志里。
+                    signal.ThrowIfCancellationRequested();
+                    live.Push(chunk);
+                }
+
+                signal.ThrowIfCancellationRequested();
+            }
+            catch (Exception error)
+            {
+                // 还没发过开始帧的尝试没有"已开始"可言：一条帧都不留，异常原样交给驱动道
+                // （上游 `if (!started) throw error`）。
+                if (!started)
+                {
+                    throw;
+                }
+
+                try
+                {
+                    if (signal.IsCancellationRequested)
+                    {
+                        SettleInterrupted(live, turn, step, request.Options);
+                    }
+                    else
+                    {
+                        SettleAttempt(live, turn, step);
+                    }
+                }
+                catch (Exception settlementError)
+                {
+                    throw new AggregateException(
+                        "Assistant stream failed and its durable settlement was rejected",
+                        error,
+                        settlementError);
+                }
+
+                throw;
+            }
+
+            try
+            {
+                var failure = FinishFailureOf(live.Finish);
+                if (failure is not null)
+                {
+                    SettleAttempt(live, turn, step);
+
+                    // 瀑布的最内层是"不重试"：没有任何监听器时，这个失败原样抛出去。
+                    var action = await _dispatch.RequestErrorAsync(
+                        turn,
+                        step,
+                        request.Options.Provider,
+                        failure,
+                        request.PreparedCall?.RetryPolicy,
+                        signal,
+                        () => Task.FromResult(RequestErrorAction.NoRetry)).ConfigureAwait(false);
+
+                    // ⚠️ 瀑布之后还要查一次信号。上游那一次检查落在"是不是重试"**之前**：
+                    // 一个监听器一边说重试、一边取消时，回合要以中止收口，而不是再发一次请求。
+                    signal.ThrowIfCancellationRequested();
+
+                    if (action is not RetryRequestErrorAction)
+                    {
+                        throw new LlmError(failure.Message, failure.Code, failure);
+                    }
+
+                    continue;
+                }
+
+                var message = Messages.CreateAssistantMessage(
+                    live.Blocks(),
+                    request.Options.Provider,
+                    request.Options.Model,
+                    live.ReplayState);
+
+                live.Settle(
+                    AssistantSettlement.Message,
+                    () => Session.Append(new AssistantMessageEvent(
+                        turn,
+                        step,
+                        message,
+                        live.Stream,
+                        live.Usage)
+                    {
+                        SurfaceOp = SurfaceOp.Append,
+                    }).Seq);
+
+                // 撞上限是**黏**的：它不许被后面正常走完的步降级，所以它是这一步自己的终局。
+                if (live.Finish is MaxTokensFinish)
+                {
+                    return new MaxTokensTurnEnd();
+                }
+
+                var toolCalls = message.Content.OfType<ToolCallBlock>().ToArray();
+                if (toolCalls.Length == 0)
+                {
+                    return new CompletedTurnEnd();
+                }
+
+                // 有调用就**必须**派发：不派发会让这一步既没有终局也没有新内容，驱动器于是原地打转。
+                var concluded = await DispatchToolCallsAsync(turn, step, toolCalls, signal)
+                    .ConfigureAwait(false);
+                return concluded ? new CompletedTurnEnd() : null;
+            }
+            catch
+            {
+                // 一条持久事件都没提交（或者提交被拒）时，订阅方靠这一帧收口。
+                if (!live.Ended)
+                {
+                    live.Abandon();
+                }
+
+                throw;
+            }
+        }
+    }
+
+    /// <summary>失败型的结束原因里那份结构化事实；正常结束时为 <see langword="null"/>。</summary>
+    /// <param name="finish">这次尝试的结束原因。</param>
+    /// <returns>失败事实；<c>stop</c>／<c>tool-calls</c>／<c>max-tokens</c> 时为 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// <b>"失败"与"撞上限"是两件事，不能都走瀑布。</b> 撞上限会让模型把话说完，重发一次只会
+    /// 再撞一次；而被中止／出错的那一次重发是有意义的。
+    /// </remarks>
+    private static LlmFailure? FinishFailureOf(FinishReason finish) => finish switch
+    {
+        ErrorFinish error => error.Failure,
+        AbortedFinish aborted => aborted.Failure,
+        _ => null,
+    };
+
+    /// <summary>把"被打断的那一段可见前缀"定型成一条助手消息，没有前缀时退成一次尝试。</summary>
+    /// <param name="live">这次尝试。</param>
+    /// <param name="turn">回合号。</param>
+    /// <param name="step">步号。</param>
+    /// <param name="options">这一趟的请求（取 provider／model）。</param>
+    /// <remarks>
+    /// <b>退化的条件是"前缀为空"，不是"文本为空"。</b> 只收到一个工具调用的参数片段时，
+    /// 前缀里已经有一个（未完成的）工具调用块——那时候写一条消息是对的：它记录了模型本来
+    /// 要干什么。反过来，一条纯 <c>assistant/message</c> 的空消息会让派生历史里多出一个空回合。
+    /// </remarks>
+    private void SettleInterrupted(
+        AssistantStreamAttempt live,
+        long turn,
+        long step,
+        GenerateOptions options)
+    {
+        var content = live.InterruptedBlocks();
+        if (content.Count == 0)
+        {
+            SettleAttempt(live, turn, step);
+            return;
+        }
+
+        live.Settle(
+            AssistantSettlement.Message,
+            () => Session.Append(new AssistantMessageEvent(
+                turn,
+                step,
+                Messages.CreateAssistantMessage(
+                    content,
+                    options.Provider,
+                    options.Model,
+                    live.ReplayState),
+                live.Stream,
+                live.Usage)
+            {
+                SurfaceOp = SurfaceOp.Append,
+                Interrupted = true,
+            }).Seq);
+    }
+
+    /// <summary>结算成"这次尝试没留下可见消息"（上游 <c>assistant/attempt</c>）。</summary>
+    /// <param name="live">这次尝试。</param>
+    /// <param name="turn">回合号。</param>
+    /// <param name="step">步号。</param>
+    private void SettleAttempt(AssistantStreamAttempt live, long turn, long step) =>
+        live.Settle(
+            AssistantSettlement.Attempt,
+            () => Session.Append(new AssistantAttemptEvent(turn, step, live.Stream)).Seq);
+
+    /// <summary>把这一步的调用交给调度器，并把它们产生的上下文排进下一步。</summary>
+    /// <param name="turn">回合号。</param>
+    /// <param name="step">步号。</param>
+    /// <param name="toolCalls">模型给的调用，按模型顺序。</param>
+    /// <param name="signal">这一步的控制信号。</param>
+    /// <returns>这批调用里有没有一条要求结束回合。</returns>
+    /// <exception cref="InvalidOperationException">没有装载工具运行时。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>接缝从上下文里取，缺了就抛。</b> 上游是 <c>ctx.tools</c>（硬依赖），而"模型要跑工具、
+    /// 但这个进程没装工具运行时"是真的装配错误——降级成"当作没有调用"会让这一步静默失去全部
+    /// 副作用（<c>C325</c> 同族的第二半）。
+    /// </para>
+    /// <para>
+    /// <b>取消要桥一次。</b> 相位上的取消是 <see cref="CancellationTokenSource"/>，而工具侧收的是
+    /// 带"为什么"的 <see cref="AbortSignal"/>；桥接信号在相位取消时立刻中止，理由是一条
+    /// <see cref="OperationCanceledException"/>。注册**必须**摘掉（<c>using</c>）：它是强引用，
+    /// 一次会话里几千次工具调用就是几千个永不摘下的回调。
+    /// </para>
+    /// </remarks>
+    private async Task<bool> DispatchToolCallsAsync(
+        long turn,
+        long step,
+        IReadOnlyList<ToolCallBlock> toolCalls,
+        CancellationToken signal)
+    {
+        var seam = _loopCtx.Get<IToolSchedulerSeam>(ToolRuntime.SchedulerServiceName)
+            ?? throw new InvalidOperationException(
+                $"agent \"{Id.Value}\": tool calls require the tools service; load the tools plugin first");
+
+        var controller = new AbortController();
+        using var registration = signal.Register(
+            static state => ((AbortController)state!).Abort(new OperationCanceledException()),
+            controller);
+
+        var scheduler = new ToolCallScheduler(seam, Session, this, () => Config.MaxParallelToolCalls);
+        return await scheduler.ExecuteAsync(
+            turn,
+            step,
+            toolCalls,
+            controller.Signal,
+            context => Inbox.Splice(InboxTarget.NextStep, Inbox.NextStep.Count, 0, [context]))
+            .ConfigureAwait(false);
+    }
+
     /// <summary>建出这一步要发的那次请求（上游 <c>step()</c> 的前半段）。</summary>
     /// <param name="turn">回合号。</param>
     /// <param name="step">步号。</param>
     /// <param name="signal">这一回合的控制信号。</param>
     /// <param name="assembly">这一步装配好的提示词。</param>
     /// <param name="enter">这一步进入的决定。</param>
+    /// <param name="firstAttempt">这是不是这一步的第一次尝试。</param>
     /// <returns>建好的请求。</returns>
     /// <remarks>
     /// <para>
@@ -561,7 +850,8 @@ public sealed class ReactLoopAgent : IAgent
         long step,
         CancellationToken signal,
         PromptAssembly assembly,
-        EnterPreStep enter)
+        EnterPreStep enter,
+        bool firstAttempt)
     {
         var prepared = await PrepareRequestAsync(turn, step, signal).ConfigureAwait(false);
 
@@ -573,9 +863,12 @@ public sealed class ReactLoopAgent : IAgent
         var context = _runtimeContext.Project(PromptRender.JoinContextSections(sections), sections);
         signal.ThrowIfCancellationRequested();
 
-        var startsRequestSeries = enter.StartsRequestSeries == true;
+        // ⚠️ `firstAttempt && …` 那个前半句是"重试不许换序列"。上游写的是
+        // `firstAttempt && decision.startsRequestSeries === true`：重试沿用同一条序列，
+        // 否则日志里会出现两个"序列开始"，而第二次的那个头其实什么都没变。
+        var startsRequestSeries = firstAttempt && enter.StartsRequestSeries == true;
         var commits = _systemPromptProjection.Project(
-            PromptRender.RenderPrompt(current),
+            PromptRender.RenderPrompt(assembly),
             new SystemPromptDecisionInput(
                 InHistory: prepared.PreparedCall?.SystemPromptUpdate == SystemPromptUpdate.InHistory,
                 StartsSeries: startsRequestSeries
@@ -596,28 +889,35 @@ public sealed class ReactLoopAgent : IAgent
 
         // 用户消息只在第一次尝试提交；重试不重提（上游那个 `firstAttempt` 标志管着这一格）。
         var contextAdmitted = false;
-        foreach (var message in enter.Messages)
+        if (firstAttempt)
         {
-            if (message.Source.Kind == RuntimeContextMessageSource.KindValue)
+            foreach (var message in enter.Messages)
             {
-                if (context is not null && !contextAdmitted)
+                if (message.Source.Kind == RuntimeContextMessageSource.KindValue)
                 {
-                    Session.Append(new UserMessageEvent(context)
+                    if (context is not null && !contextAdmitted)
+                    {
+                        Session.Append(new UserMessageEvent(context)
+                        {
+                            SurfaceOp = SurfaceOp.Append,
+                        });
+                        contextAdmitted = true;
+                    }
+                }
+                else
+                {
+                    Session.Append(new UserMessageEvent(message)
                     {
                         SurfaceOp = SurfaceOp.Append,
                     });
-                    contextAdmitted = true;
                 }
-            }
-            else
-            {
-                Session.Append(new UserMessageEvent(message)
-                {
-                    SurfaceOp = SurfaceOp.Append,
-                });
             }
         }
 
+        // ⚠️ 这一条**不在** `firstAttempt` 里面，而且 `contextAdmitted` 每次尝试都从
+        // `false` 重新开始——于是重试会把运行时上下文**再**提交一条。上游逐字如此
+        // （`let contextAdmitted = false` 是循环体内的局部量）：重试意味着模型的视野要按
+        // 当时的事实重来一遍，而那一步之前的上下文已经进历史了。照抄，不"顺手修好"。
         if (context is not null && !contextAdmitted)
         {
             Session.Append(new UserMessageEvent(context)

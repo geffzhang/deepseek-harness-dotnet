@@ -126,20 +126,30 @@ public sealed class ToolCallScheduler
     /// <param name="raw">模型产出的原始 JSON 字符串。</param>
     /// <returns>参数值。</returns>
     /// <remarks>
+    /// <para>
     /// <b>"解析失败"不是"参数错误"。</b> 上游把原文交给工具，由工具自己的 schema 去拒——
     /// 在这里换成一个空的 <c>{}</c> 会让一条坏 JSON 变成"这个工具没收到参数"，而工具很可能
     /// 给它在代码里补一个默认值，于是模型永远学不到自己写错了。
+    /// </para>
+    /// <para>
+    /// <b>解析出来的树要换向成注册表那侧的形状，不能把 <see cref="JsonNode"/> 直接交出去。</b>
+    /// 上游只有一种表示（<c>JSON.parse</c> 给的就是普通对象），本仓有两种（`C322`）：
+    /// <see cref="ToolExecution.Arguments"/> 是 <see cref="object"/>（字典／列表／标量），
+    /// 而 <see cref="JsonValues.TrySnapshot"/> 把 <see cref="JsonNode"/> 当**叶子**原样放行。
+    /// 于是直接交出树会让"参数校验"看到一个不是字典的值——<c>DefineTool</c> 的第一句话就是
+    /// <c>must be an object</c>，任何带参工具都会在第一次真实调用时失败。
+    /// </para>
     /// </remarks>
     private static object? ParseArguments(string raw)
     {
         if (string.IsNullOrEmpty(raw))
         {
-            return new JsonObject();
+            return new Dictionary<string, object?>(StringComparer.Ordinal);
         }
 
         try
         {
-            return JsonNode.Parse(raw);
+            return JsonNodes.From(JsonNode.Parse(raw));
         }
         catch (JsonException)
         {

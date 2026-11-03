@@ -891,10 +891,15 @@ public sealed class ToolCallSchedulerTests
         /// <summary>从参数里读那个 <c>id</c>（上游 `args.id`）。</summary>
         /// <param name="arguments">调度器解析出来的参数。</param>
         /// <returns>id。</returns>
+        /// <remarks>
+        /// <b>读的是注册表那侧的 <see cref="object"/> 形状，不是 <see cref="JsonNode"/>。</b>
+        /// 上游 `JSON.parse` 给的就是普通对象，本仓对应的是字典（`C322`）——调度器在交出参数
+        /// 之前已经换过一次向。就地读树会在这里静默读空，而这九条判据全部只判"跑到了哪一组"，
+        /// 于是它们会红在一个与被测行为无关的地方。
+        /// </remarks>
         private static string IdOf(object? arguments) => arguments switch
         {
-            JsonObject json => json["id"]?.GetValue<string>() ?? string.Empty,
-            JsonNode node => node["id"]?.GetValue<string>() ?? string.Empty,
+            IReadOnlyDictionary<string, object?> map => map["id"] as string ?? string.Empty,
             string raw => raw,
             _ => string.Empty,
         };

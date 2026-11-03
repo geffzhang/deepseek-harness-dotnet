@@ -24882,3 +24882,96 @@ M12 移除也挂头序号／M13 开发者消息记成空内容／M14「同一代
 
 `agent.ts` 的后半边：`AssistantStreamAttempt` 的消费、工具派发、`agent/request-error` 的重试
 （判据要真的喂 chunk）→ `index.ts` 余约 596 行 → `agent` 余 510 行。
+
+## §237 `agent-loop` 本体第六片：`step()` 的后半边——流消费、四种结局、失败重试、工具派发（判据 19 条、变异 18 条 16 红 2 绿、`C352`–`C357`）
+
+上游 `agent.ts`（**705 行**）里 `step()` 从「请求建出来」到「这一步有没有结束」那一段。
+**§235 留下的 `IAgentTurnRunner` 这道假缝被整个拆掉**：它在 `src/` 里零实现（只有测试侧的
+`FakeRunner`／`RecordingRunner` 实现过），是一条**从未成功走过**的路径（`C325`／`C352`）。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `src/Dsh.AgentLoop/ReactLoopAgent.cs`（改，＋约 340 行） | 删 `IAgentTurnRunner`（40 行）；新增 `StepAsync`／`FinishFailureOf`／`SettleInterrupted`／`SettleAttempt`／`DispatchToolCallsAsync`；构造函数 `IAgentTurnRunner` → `AgentLoopConfig`；`BuildStepRequestAsync` 加 `firstAttempt`；`TurnAsync` **补回上游那两次** `Inbox.NextStep.Count == 0` |
+| `src/Dsh.AgentLoop/ToolCallScheduler.cs`（改） | `ParseArguments` 走 `JsonNodes.From`（换向）；空输入给空字典 |
+| `test/Dsh.AgentLoop.Tests/StepStreamingTests.cs`（新） | 19 条判据 ＋ `MockAdapter : LlmAdapter` ＋ `RejectingSettlementProjection` |
+| `test/.../ReactLoopAgentTests.cs`（改） | 撤 `FakeRunner`，换 `FakeModel`：**注册进真 `LlmRuntime`**；用户消息断言落回日志 |
+| `test/.../RequestReconstructionTests.cs`（改） | 撤 `RecordingRunner`，换 `TextAdapter` ＋ `RecordingAdapter`（包 `PrepareCallAsync`／`StreamAsync`） |
+| `test/.../ToolCallSchedulerTests.cs`（改） | `IdOf` 读注册表那侧的形状（`IReadOnlyDictionary`），不再读 `JsonNode` |
+
+**为什么这道缝必须拆**：判据全部绿，而真实循环一步都跑不起来。假缝比缺接缝更难发现——
+它让「接缝形状对不对」这个问题在编译期就消失了。
+
+**`while (true)` 转的是"同一步的多次尝试"，不是"多个步"**：只有 `agent/request-error` 判成重试
+才 `continue`；日志里没有第二条 `step/start`，但有第二个 `attemptId` 与第二条 `assistant/attempt`。
+
+**`firstAttempt` 管两件事**：`system/message` 与 `user/message` 只在第一次尝试提交；请求每次重建。
+上游 `let contextAdmitted = false` 是**循环体内**局部量 ⇒ 重试会把运行时上下文**再**提交一条。照抄。
+
+### 判据（19 条，`Dsh.AgentLoop.Tests` 244 → **263**）
+
+| # | 上游 | 判的是什么 |
+|---|---|---|
+| 1 | `loop.spec:76` | 一次尝试发一组密集帧（revision 1..N、chunk index 与自身下标相等），同批 chunk 折成一条消息；结算帧在**提交之后**才发 |
+| 2 | `loop.spec:452` | 一次简单回合的边界嵌套（开—开—关—关）＋用量＋派生历史 |
+| 3 | `loop.spec:185` | 失败那次先结算，再用一次**新的**密集尝试重试（结局序列 `[attempt, message]`；**重试不重提用户消息**） |
+| 4 | `loop.spec:211` | 派发在开始帧之前抛 ⇒ 一条帧都不发 |
+| 5 | `loop.spec:239` | 流失败 ＋ 结算被拒 ⇒ 聚合里两条都在、顺序是 `[流失败, 结算失败]` |
+| 6 | `loop.spec:152` | 装配不出块 ⇒ 放弃（发放弃帧、一条消息都不留），帧数仍是 4 |
+| 7 | `loop.spec:488` | 工具调用回环：两次请求、结果进第二次请求、一条回合两步 |
+| 8 | `loop.spec:1441` | 撞上限 ⇒ 回合以 max-tokens 收口（且照样结算一条消息、不留 attempt） |
+| 9 | `loop.spec:1462` | 中间一步撞上限之后又走完一步 ⇒ 回合**仍是** max-tokens（黏的是回合，不是步） |
+| 10 | `loop.spec:1515` | max-tokens **不跨回合**泄漏 |
+| 11 | `request-error:52` | 每次失败都先给一次重试机会（两次失败各自带码、一条回合、一个头、相位只动一次） |
+| 12 | `request-error:33` | 中间件自己的失败**不进**恢复瀑布 |
+| 13 | `request-error:105` | 取消赢过"重试"（判**请求条数**，不判回合原因） |
+| 14 | `request-error:125` | 恢复监听器自己抛 ⇒ 不重试，且失败要**冒出来** |
+| 15 | `cancel:571` | 流中途取消 ⇒ 已交付前缀定型到表面（`interrupted`、不下引用），下一次请求派生的是这段前缀 |
+| 16 | `cancel:664` | 半截工具调用整条丢掉、它前面的文本留着 |
+| 17 | `cancel:689` | 恢复期间取消 ⇒ **失败流**的前缀不上表面（与 15 是两件事） |
+| 18 | `cancel:775` | 可见内容一个都没有 ⇒ 什么都不定型（退成 `assistant/attempt`；比上游多判那一格） |
+| 19 | — | 本仓补：有工具调用但没装工具运行时 ⇒ 一句清楚的错（上游 `ctx.tools` 是硬依赖，判不到） |
+
+### 变异（`porting/scripts/mut_step_streaming.py`，18 条 **16 红 / 2 绿**）
+
+M1 `!started` 也去结算／M2 打断与失败两条路反了／M3 被打断的消息不标记 `interrupted`／
+M4 前缀为空也造消息／M5 聚合里丢掉流失败／M6 聚合里两条顺序反了／M7 说了重试也照样抛／
+**M8 瀑布之后不查信号（GREEN）**／M9 error 结束原因不算失败／**M10 aborted 结束原因不算失败（GREEN）**／
+M11 撞上限当成正常收尾／M12 撞上限不黏／M13 收口之后不复查队列／M14 重试也重提用户消息／
+M15 正常结算报成一次尝试／M16 装配失败不放弃／M17 实参不换向（复原 §232 的真缺陷）／
+M18 缺工具服务时静默跳过派发。
+
+### 实测
+
+- 判据：`Dsh.AgentLoop.Tests` **244 → 263**（**+19**，新文件 `StepStreamingTests.cs`）。
+- 变异：18 条 **16 红 / 2 绿（各带理由）/ 0 挂住 / 0 编译失败**，基线是**整份工程 263 条全绿**。
+- 整份：第 **106** 次 45 工程 **5,737 通过 / 5 跳过 / 0 失败**（总计 5,742，45 格全是当场汇总行），
+  只动一格、其余 **44 格逐位一致**。
+- 构建：`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 29 秒）**；`slnx` 91 = `src` 42 ＋ `test` 49。
+- 差异号：385 → **391**（`C352`–`C357`）。
+
+### 教训
+
+- ⚠️ **假缝比缺接缝更难发现**（`C352`）：`IAgentTurnRunner` 让「接缝形状对不对」在编译期就消失，
+  于是 25 ＋ 23 条判据全绿而循环一步都跑不起来。**「有判据」≠「有下游」**（`C325` 同族）的第二次。
+- ⚠️ **接缝自己不做校验 ⇒ 参数形状错了整片看不出来**（`C356`）：`ParseArguments` 交的是 `JsonNode`，
+  而注册表那侧要 `object`（字典／列表／标量）；`JsonValues.Leaf` 把 `JsonNode` 当**叶子**放行，
+  于是任何带参工具第一次真实调用都死在 `DefineTool` 的 `"arguments" must be an object` 上。
+  §232 整整一片没看见它，因为那时接缝是**假的**。M17 一开就红十格——十处夹具各自认识同一个形状，
+  这正是线上会看到的样子。
+- ⚠️ **双闸门**（M8 GREEN）：删掉瀑布之后那句 `ThrowIfCancellationRequested()` 不红，
+  `BuildStepRequestAsync` 的第一段又查了一遍。**判据只能钉行为，钉不到"哪一道拦住的"**——
+  记成「两处写着」，不假装它有牙齿；要动就两处一起动。
+- ⚠️ **宽变异会造出死循环**：`false`／`continue` 在驱动器里的意思就是「再走一步」。
+  第一版 M7 把判断反过来 ⇒ 不重试那一支变成 `continue`，跑到 **2.7 GB** 被掐；
+  第一版 M18 返回 `false` ⇒ 模型脚本永远给同一个工具调用 ⇒ 空转。**变异不只可能"红得太多"，
+  还可能"根本跑不完"**，而后者在判决表里长得像超时。
+- ⚠️ **变异自己要编译，而且不止一次踩过**：M5 第一版 `new AggregateException(msg, settlementError)`
+  让 `error` 没人用了（**CS0168**）；M6 第一版 `throw settlementError;` 是重抛（**CA2200**）。
+  改法都不是加 `#pragma`，而是换成"同一件事的另一种说法"（先 `_ = error;`／把两条顺序反过来）。
+- ⚠️ **`content.Count == 0` 那道退化要有人走**：上游 `cancel:775` 正是它的牙齿——
+  半截工具调用被丢掉之后前缀就是空的，此时若仍写一条消息，日志里会多一条**空的**助手消息并进派生历史。
+- ⚠️ **成功那条路也要有人走过**：`RegisterEcho` 第一版的 `Output.Render` 返回**常量** `"done"`，
+  于是"工具结果没有回到模型"这条错法会照样绿——判据（第二次请求里的工具结果）与夹具的投影
+  必须是同一个值。这与 `C325` 是同一条纪律的两次显形。

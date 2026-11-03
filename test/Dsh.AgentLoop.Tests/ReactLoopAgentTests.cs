@@ -2,24 +2,32 @@ namespace Dsh.AgentLoop.Tests;
 
 using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Llm;
 using Dsh.Session;
 using Dsh.Session.Projection;
 using Dsh.SystemPrompt;
 
 /// <summary>
-/// 驱动器本体：相位机、五个入站入口、维护任务、唤醒闩与回合边界
-/// （上游 <c>packages/core/agent-loop/src/agent.ts</c> 的 98–398 行）。
+/// 驱动器本体：相位机、五个入站入口、维护任务、唤醒闩、回合边界，以及这一步的流消费与工具派发
+/// （上游 <c>packages/core/agent-loop/src/agent.ts</c>）。
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>假 runner 扮演"模型调用"那半边。</b> 上游那个类 705 行里有两半：边界（相位机／
-/// 驱动道／回合边界）与模型（<c>step</c>／<c>prepareRequest</c>／<c>buildRequest</c>）。
-/// 这一片只判边界那半边，于是"跑一步"经 <see cref="IAgentTurnRunner"/> 这道缝接进来——
-/// 缝上只有"跑一步"这一件事，所以判据不需要知道任何模型的细节。
+/// <b>假适配器扮演"模型调用"那半边（上游 <c>MockAdapter</c>）。</b> 上游那个类 705 行里有两半：
+/// 边界（相位机／驱动道／回合边界）与模型（<c>step</c> 那一整个循环）。§235 只判边界时，
+/// "跑一步"经一道**只被假对象实现过**的缝进来；§237 把 <c>step()</c> 接回代理之后，这一片改成
+/// 注册一个假 <see cref="LlmAdapter"/>：脚本队列逐次消费，`hang` 挂在请求信号上。
+/// 这与上游判据的靶子逐字对应，而且顺手把"请求真的发到了适配器"变成观察面。
 /// </para>
 /// <para>
-/// <b>上游 `cancel.spec.ts` 35 条里能由边界回答的那几条在这里一比一。</b>
-/// 需要模型流的那几条（流中途取消、重试保留失败尝试…）留给 §236。
+/// <b>⚠️ 断言落回日志，不落在假对象的调用记录上。</b> 上游那些 `expect(seen).toEqual([...])`
+/// 读的是**适配器收到的消息**；本仓改成读 <c>user/message</c>——那是同一个事实的耐久版本
+/// （每条被认领的消息都在发请求之前落盘）。用假对象的记录会让"消息没进日志"照样绿，
+/// 而那一格正是 <c>step()</c> 存在的理由。
+/// </para>
+/// <para>
+/// <b>上游 <c>cancel.spec.ts</c> 35 条里能由边界回答的那几条在这里一比一。</b>
+/// 需要判"流里的 chunk 怎么结算"的那几条在 <c>StepStreamingTests</c>。
 /// </para>
 /// </remarks>
 public sealed class ReactLoopAgentTests
@@ -29,61 +37,58 @@ public sealed class ReactLoopAgentTests
     private static UserMessage Message(string text) =>
         Messages.CreateUserMessage([new TextBlock(text)]);
 
-    /// <summary>一条假 runner：记录每一趟，并按脚本给出终局。</summary>
+    /// <summary>一条假适配器：记录每一次请求，并按脚本吐 chunk（上游 <c>MockAdapter</c>）。</summary>
     /// <remarks>
     /// <para>
-    /// <b>两种脚本形状。</b> 一个 <see cref="Func{T1,T2,T3,T4,TResult}"/> 对**每一趟**
-    /// 都用同一套行为；一串脚本则按趟**逐次消费**（上游 <c>MockAdapter</c> 的脚本队列）。
-    /// 后者才是上游判据用的形状：<c>MockAdapter(['hang', textResponse('C reply')])</c>
-    /// 意思是"第一趟挂住，往后都正常"。
+    /// <b>两种脚本形状。</b> 一个委托对**每一趟**都用同一套行为；一串脚本则按趟**逐次消费**
+    /// （上游 <c>MockAdapter</c> 的脚本队列）。后者才是上游判据用的形状：
+    /// <c>MockAdapter(['hang', textResponse('C reply')])</c> 意思是"第一趟挂住，往后都正常"。
     /// </para>
     /// <para>
-    /// <b>⚠️ 假 runner 不能用 <c>await Task.Yield()</c> 造"请求在飞"的窗口。</b>
-    /// <c>Task.Yield()</c> 的续体被排到**线程池**（或当前的 <see cref="SynchronizationContext"/>），
-    /// 另一个线程可能抢在测试线程之前把它跑完 ⇒ 那个"窗口"根本不存在，
+    /// <b>⚠️ 挂住必须挂在 <see cref="GenerateOptions.Signal"/> 上。</b> 上游那个 mock 的 <c>hang</c>
+    /// 挂到被中止为止；用 <c>await Task.Yield()</c> 造"请求在飞"的窗口是不行的：
+    /// 它的续体被排到线程池，另一个线程可能抢在测试线程之前把它跑完 ⇒ 那个窗口根本不存在，
     /// 取消于是落在驱动器收工之后。
-    /// 上游的靶子是 <c>MockAdapter(['hang'])</c>：**请求已经发出，然后一直挂到被中止**，
-    /// 判据再显式等到"请求在飞"才取消。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 适配器抛的异常不会直着冒到循环里。</b> 运行时会把它收敛成一个终态失败 chunk
+    /// （信号已中止时是 <c>aborted</c>，否则是 <c>error</c>）——那正是上游
+    /// <c>llm.stream()</c> 的行为，判据因此走的是 <c>step()</c> 的 <c>finish</c> 那一支，
+    /// 不是它的 <c>catch</c>。
     /// </para>
     /// </remarks>
-    private sealed class FakeRunner : IAgentTurnRunner
+    private sealed class FakeModel : LlmAdapter
     {
-        private readonly Func<long, long, IReadOnlyList<UserMessage>, CancellationToken, Task<TurnEndReason?>>? _script;
-        private readonly IReadOnlyList<Func<long, long, IReadOnlyList<UserMessage>, CancellationToken, Task<TurnEndReason?>>>? _steps;
+        private readonly IReadOnlyList<Func<GenerateOptions, IAsyncEnumerable<StreamChunk>>> _script;
+        private int _calls;
 
-        /// <summary>构造一个假 runner（每一趟同一套行为）。</summary>
-        /// <param name="script">每一趟要做什么。</param>
-        public FakeRunner(
-            Func<long, long, IReadOnlyList<UserMessage>, CancellationToken, Task<TurnEndReason?>> script)
+        /// <summary>构造一个"每一趟同一套行为"的假适配器。</summary>
+        /// <param name="script">每一趟要吐什么。</param>
+        public FakeModel(Func<GenerateOptions, IAsyncEnumerable<StreamChunk>> script)
         {
             ArgumentNullException.ThrowIfNull(script);
+            _script = [script];
+        }
+
+        private FakeModel(IReadOnlyList<Func<GenerateOptions, IAsyncEnumerable<StreamChunk>>> script) =>
             _script = script;
-        }
 
-        private FakeRunner(
-            IReadOnlyList<Func<long, long, IReadOnlyList<UserMessage>, CancellationToken, Task<TurnEndReason?>>> steps)
+        /// <summary>造一个逐次消费脚本的假适配器（上游 <c>MockAdapter</c> 的脚本队列）。</summary>
+        /// <param name="script">每一趟的行为，按趟消费；用完了就沿用最后一条。</param>
+        /// <returns>假适配器。</returns>
+        public static FakeModel Scripted(
+            params Func<GenerateOptions, IAsyncEnumerable<StreamChunk>>[] script)
         {
-            _steps = steps;
-        }
-
-        /// <summary>造一个逐次消费脚本的假 runner（上游 <c>MockAdapter</c> 的脚本队列）。</summary>
-        /// <param name="steps">每一趟的行为，按趟消费；用完了就沿用最后一条。</param>
-        /// <returns>假 runner。</returns>
-        public static FakeRunner Scripted(
-            params Func<long, long, IReadOnlyList<UserMessage>, CancellationToken, Task<TurnEndReason?>>[] steps)
-        {
-            ArgumentNullException.ThrowIfNull(steps);
-            if (steps.Length == 0)
+            ArgumentNullException.ThrowIfNull(script);
+            if (script.Length == 0)
             {
-                throw new ArgumentException("a scripted runner needs at least one step", nameof(steps));
+                throw new ArgumentException("a scripted adapter needs at least one step", nameof(script));
             }
 
-            return new FakeRunner(steps);
+            return new FakeModel(script);
         }
 
-        /// <summary>
-        /// 挂住直到信号被取消（上游 <c>MockAdapter(['hang'])</c> 的语义）。
-        /// </summary>
+        /// <summary>挂住直到请求的信号被取消（上游 <c>MockAdapter(['hang'])</c> 的语义）。</summary>
         /// <param name="entered">进入这一趟时调用（用来钉住"请求已发出"）。</param>
         /// <param name="asPlainError">
         /// 中止时抛**普通**异常（上游那个 mock 的形状），而不是取消异常。
@@ -100,88 +105,80 @@ public sealed class ReactLoopAgentTests
         /// 而上游 <c>turn()</c> 的 catch 问的是"**信号有没有被中止**"。
         /// 于是"按异常类型分类"（只把取消异常当中止）在本仓会把上游那一格记成
         /// "错误回合"，还多发一条上游没有的 <c>agent/error</c>。
-        /// <para>
-        /// 这一位只对**判"中止赢过失败"那几格**是必需的；只挂住然后正常收尾的那些判据
-        /// 用默认形状（取消异常）就够。
         /// </para>
         /// </remarks>
-        public static Func<long, long, IReadOnlyList<UserMessage>, CancellationToken, Task<TurnEndReason?>> Hang(
+        public static Func<GenerateOptions, IAsyncEnumerable<StreamChunk>> Hang(
             Action? entered = null,
             bool asPlainError = false) =>
-            async (_, _, _, signal) =>
-            {
-                entered?.Invoke();
-                try
-                {
-                    await Task.Delay(Timeout.Infinite, signal);
-                }
-                catch (OperationCanceledException) when (asPlainError)
-                {
-                    // 上游那个形状：中止时抛的是**普通**异常。
-                    throw new InvalidOperationException("aborted");
-                }
+            options => HangAsync(options, entered, asPlainError);
 
-                return new CompletedTurnEnd();
-            };
-
-        /// <summary>立刻完成这一趟（上游 <c>textResponse</c>）。</summary>
-        /// <param name="end">终局；默认是"走完了"。</param>
+        /// <summary>立刻说一句话然后正常收尾（上游 <c>textResponse</c>）。</summary>
+        /// <param name="text">模型说的话。</param>
         /// <returns>那一趟的行为。</returns>
-        /// <remarks>
-        /// ⚠️ <see cref="Task{TResult}"/> **不协变**，所以这里必须显式写
-        /// <c>Task&lt;TurnEndReason?&gt;</c>（不能是 <c>Task&lt;TurnEndReason&gt;</c>）。
-        /// </remarks>
-        public static Func<long, long, IReadOnlyList<UserMessage>, CancellationToken, Task<TurnEndReason?>> Done(
-            TurnEndReason? end = null) =>
-            (_, _, _, _) => Task.FromResult<TurnEndReason?>(end ?? new CompletedTurnEnd());
+        public static Func<GenerateOptions, IAsyncEnumerable<StreamChunk>> Done(string text = "ok") =>
+            _ => TextResponse(text);
 
-        /// <summary>跑过的趟数。</summary>
-        public int Calls { get; private set; }
+        /// <summary>跑过的趟数（＝真的发出过几次模型请求）。</summary>
+        public int Calls => Volatile.Read(ref _calls);
 
-        /// <summary>每一趟收到的消息文本。</summary>
-        public List<string> Seen { get; } = [];
-
-        /// <summary>每一趟收到的回合号。</summary>
-        public List<long> Turns { get; } = [];
+        /// <summary>它收到的每一次请求。</summary>
+        public List<GenerateOptions> Requests { get; } = [];
 
         /// <inheritdoc />
-        public async Task<TurnEndReason?> RunStepAsync(
-            long turn,
-            long step,
-            CancellationToken signal,
-            IReadOnlyList<UserMessage> messages,
-            PromptAssembly assembly,
-            BuiltRequest request)
+        public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)
         {
-            Calls++;
-            Turns.Add(turn);
-            Seen.AddRange(messages.Select(m => TextOf(m)));
-
-            if (_steps is { } steps)
+            var index = Interlocked.Increment(ref _calls) - 1;
+            lock (Requests)
             {
-                var index = Math.Min(Calls - 1, steps.Count - 1);
-                return await steps[index](turn, step, messages, signal).ConfigureAwait(false);
+                Requests.Add(options);
             }
 
-            return await _script!(turn, step, messages, signal).ConfigureAwait(false);
+            var script = _script[Math.Min(index, _script.Count - 1)];
+            await foreach (var chunk in script(options).ConfigureAwait(false))
+            {
+                yield return chunk;
+            }
         }
 
-        private static string TextOf(UserMessage message) =>
-            message.Content is [TextBlock { Text: var text }] ? text : "<非文本>";
+        private static async IAsyncEnumerable<StreamChunk> TextResponse(string text)
+        {
+            yield return new TextDeltaChunk(0, text);
+            yield return new FinishChunk(StopFinish.Instance);
+            await Task.CompletedTask.ConfigureAwait(false);
+        }
+
+        private static async IAsyncEnumerable<StreamChunk> HangAsync(
+            GenerateOptions options,
+            Action? entered,
+            bool asPlainError)
+        {
+            entered?.Invoke();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, options.Signal).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (asPlainError)
+            {
+                // 上游那个形状：中止时抛的是**普通**异常。
+                throw new InvalidOperationException("aborted");
+            }
+
+            yield break;
+        }
     }
 
     /// <summary>装好的驱动器与它那一套服务。</summary>
     /// <param name="Ctx">上下文。</param>
     /// <param name="Agent">驱动器。</param>
     /// <param name="Session">它驱动的会话。</param>
-    /// <param name="Runner">假 runner。</param>
+    /// <param name="Model">假适配器（挂在 <c>mock</c> 这条路由上）。</param>
     private sealed record Stack(
         Context Ctx,
         ReactLoopAgent Agent,
         Session Session,
-        FakeRunner Runner);
+        FakeModel Model);
 
-    private static async Task<Stack> StartAsync(FakeRunner runner)
+    private static async Task<Stack> StartAsync(FakeModel model)
     {
         var ctx = new Context();
         await ctx.Plugin(SessionStore.Plugin).AwaitAsync();
@@ -192,6 +189,12 @@ public sealed class ReactLoopAgentTests
         _ = projections.Register(InboxProjectionUnit.Instance);
         _ = projections.Register(TurnBoundaryProjectionUnit.Instance);
 
+        // ⚠️ 假适配器**注册在真运行时上**，而不是拿一个假的 `ILlmCallSource` 顶掉它。
+        // 于是判据走的是整条派发：`prepareCall` 会真的解析配置、`stream` 会真的过
+        // `llm/stream` 瀑布——上游那些判据也是这么铺的（`MockAdapter` 注册进 `ctx.llm`）。
+        var llm = new LlmRuntime(ctx);
+        _ = llm.RegisterAdapter(["mock"], model);
+
         var session = store.Create(id: Sid("driver"));
         var agent = new ReactLoopAgent(
             ctx,
@@ -199,12 +202,19 @@ public sealed class ReactLoopAgentTests
             new AgentOptions { Provider = "mock", Model = "mock" },
             session,
             projections,
-            runner,
-            new Dsh.Llm.LlmRuntime(ctx),
+            new AgentLoopConfig(),
+            llm,
             new SystemPrompt(ctx, new SystemPromptConfig()));
 
-        return new Stack(ctx, agent, session, runner);
+        return new Stack(ctx, agent, session, model);
     }
+
+    /// <summary>日志里所有用户角色消息的文本（＝被认领进模型的那些话）。</summary>
+    private static List<string> UserTexts(Session session) =>
+        session.SnapshotEvents()
+            .OfType<UserMessageEvent>()
+            .Select(entry => entry.Message.Content is [TextBlock { Text: var text }] ? text : "<非文本>")
+            .ToList();
 
     /// <summary>日志里所有回合结束的原因。</summary>
     private static List<TurnEndReason> Endings(Session session) =>
@@ -216,14 +226,14 @@ public sealed class ReactLoopAgentTests
     [Fact]
     public async Task AFollowupOpensOneTurnAndOneStep()
     {
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
 
         stack.Agent.Followup(Message("go"));
         await stack.Agent.WhenIdleAsync();
 
-        Assert.Equal(1, runner.Calls);
-        Assert.Equal(["go"], runner.Seen);
+        Assert.Equal(1, model.Calls);
+        Assert.Equal(["go"], UserTexts(stack.Session));
         Assert.Equal([new CompletedTurnEnd()], Endings(stack.Session));
         Assert.Equal(AgentStatus.Idle, stack.Agent.Status);
     }
@@ -233,8 +243,8 @@ public sealed class ReactLoopAgentTests
     {
         // 上游 cancel.spec.ts:147 的 "F2 泄漏守卫"：空转的取消**不许**武装标记，
         // 否则下一次合法的提示会被吞掉。
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
 
         stack.Agent.Cancel(new UserAgentCancel());
         stack.Agent.Followup(Message("real prompt"));
@@ -243,9 +253,9 @@ public sealed class ReactLoopAgentTests
         // ⚠️ 判据落在"驱动器把它送进了模型"这一格，**不是**"日志里有 user/message"——
         // 上游那条 `user/message` 是 `step` 那半边落的（`agent.ts:430/434/439`），
         // 本片只落边界那半边，于是"消息进了模型"才是这一格能判的东西。
-        Assert.Equal(["real prompt"], runner.Seen);
+        Assert.Equal(["real prompt"], UserTexts(stack.Session));
         Assert.Contains(stack.Session.SnapshotEvents(), e => e is TurnEndEvent);
-        Assert.Equal(1, runner.Calls);
+        Assert.Equal(1, model.Calls);
     }
 
     [Fact]
@@ -260,10 +270,10 @@ public sealed class ReactLoopAgentTests
         // ⚠️ `asPlainError: true`：上游那个 mock 在中止时抛的是**普通** `Error('aborted')`，
         // 不是取消异常——这一位就是这条判据的判别力所在。
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runner = FakeRunner.Scripted(
-            FakeRunner.Hang(() => entered.TrySetResult(), asPlainError: true),
-            FakeRunner.Done());
-        var stack = await StartAsync(runner);
+        var model = FakeModel.Scripted(
+            FakeModel.Hang(() => entered.TrySetResult(), asPlainError: true),
+            FakeModel.Done());
+        var stack = await StartAsync(model);
 
         // ⚠️ 上游那条同时断言 `expect(errors).toEqual([])`：**被中止不是失败**。
         // 上游那个 mock 适配器在中止时抛的是**普通** `Error('aborted')`（不是 AbortError），
@@ -315,8 +325,8 @@ public sealed class ReactLoopAgentTests
         // ⚠️ 靶子是 `MockAdapter(['hang'])`：**请求已发出**，然后挂到被中止。
         // 判据必须显式等到"请求在飞"才取消，否则取消可能落在步还没开始的地方。
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runner = new FakeRunner(FakeRunner.Hang(() => entered.TrySetResult()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Hang(() => entered.TrySetResult()));
+        var stack = await StartAsync(model);
 
         stack.Agent.Followup(Message("active"));
         await entered.Task;
@@ -338,10 +348,10 @@ public sealed class ReactLoopAgentTests
         // 判据显式等到"请求在飞"才取消。挂住的那一趟是"已经认领、已经进模型"的那一趟，
         // 于是取消落在**回合边界之内**——闩住的那次唤醒（'B'）才真的存在过。
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runner = FakeRunner.Scripted(
-            FakeRunner.Hang(() => entered.TrySetResult()),
-            FakeRunner.Done());
-        var stack = await StartAsync(runner);
+        var model = FakeModel.Scripted(
+            FakeModel.Hang(() => entered.TrySetResult()),
+            FakeModel.Done());
+        var stack = await StartAsync(model);
 
         stack.Agent.Followup(Message("active"));
         await entered.Task;
@@ -362,7 +372,7 @@ public sealed class ReactLoopAgentTests
         stack.Agent.Followup(Message("C"));
         await stack.Agent.WhenIdleAsync();
 
-        Assert.Equal(["active", "C"], runner.Seen);
+        Assert.Equal(["active", "C"], UserTexts(stack.Session));
     }
 
     [Fact]
@@ -374,11 +384,11 @@ public sealed class ReactLoopAgentTests
         // ⚠️ 靶子是 `MockAdapter(['hang', textResponse('preserved reply'), textResponse('wake reply')])`：
         // 第一趟挂住，判据显式等到"请求在飞"才取消。
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runner = FakeRunner.Scripted(
-            FakeRunner.Hang(() => entered.TrySetResult()),
-            FakeRunner.Done(),
-            FakeRunner.Done());
-        var stack = await StartAsync(runner);
+        var model = FakeModel.Scripted(
+            FakeModel.Hang(() => entered.TrySetResult()),
+            FakeModel.Done(),
+            FakeModel.Done());
+        var stack = await StartAsync(model);
 
         stack.Agent.Followup(Message("active"));
         await entered.Task;
@@ -386,13 +396,13 @@ public sealed class ReactLoopAgentTests
         stack.Agent.Cancel(new UserAgentCancel(), new CancelOptions { KeepInbox = true });
         await stack.Agent.WhenIdleAsync();
 
-        Assert.Equal(["active"], runner.Seen);
+        Assert.Equal(["active"], UserTexts(stack.Session));
         Assert.Single(stack.Agent.Inbox.NextTurn);
 
         stack.Agent.Followup(Message("wake it"));
         await stack.Agent.WhenIdleAsync();
 
-        Assert.Equal(["active", "preserved", "wake it"], runner.Seen);
+        Assert.Equal(["active", "preserved", "wake it"], UserTexts(stack.Session));
     }
 
     [Fact]
@@ -410,8 +420,8 @@ public sealed class ReactLoopAgentTests
         // 所以这里**自己造出那个窗口**：一个挂住的前步监听器把驱动器停在"回合已开、步未开"，
         // 取消从它让出的那个缺口插进来。判据钉的是"取消落在回合已开、步未开时"这件事，
         // 不是"同步栈恰好跑多快"。
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
         var reachedPreStep = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gate = new TaskCompletionSource<PreStepDecision>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -438,7 +448,7 @@ public sealed class ReactLoopAgentTests
         gate.SetResult(new EnterPreStep([Message("wake")]));
         await stack.Agent.WhenIdleAsync();
 
-        Assert.Equal(0, runner.Calls);
+        Assert.Equal(0, model.Calls);
         Assert.Equal([new AbortedTurnEnd(new UserAgentCancel())], Endings(stack.Session));
     }
 
@@ -446,8 +456,8 @@ public sealed class ReactLoopAgentTests
     public async Task MaintenanceRunsFromTheIdlePhaseAndLeavesTheStatusIdle()
     {
         // 上游 `runMaintenance`：认领相位之后**同步**开始；对外状态仍然是 idle。
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
         var statuses = new List<AgentStatus>();
         stack.Ctx.On(AgentEventNames.Status, args =>
         {
@@ -478,8 +488,8 @@ public sealed class ReactLoopAgentTests
         // 于是调用方在同一个栈上就拿到那个异常；本仓 `RunMaintenanceAsync` 是 `async` 方法，
         // 异常只能从返回的任务里出来 ⇒ 调用方看到的是"任务失败"而不是"调用失败"。
         // 这条差异在 `C341` 里登记。
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -510,15 +520,11 @@ public sealed class ReactLoopAgentTests
         // 本仓补这一格的理由：守卫是同一个守卫，而两支的差别只在"当前相位是维护还是运行"。
         // 只判维护那一支的话，把守卫改成 `phase.kind === 'maintenance'` 依然全绿。
         //
-        // 假 runner 必须**挂住**（上游那条用的是 `MockAdapter(['hang'])`）：一个只
-        // `Task.Yield()` 就返回的 runner 会让回合在 `Followup` 的同步栈里就跑完，
+        // 假适配器必须**挂住**（上游那条用的是 `MockAdapter(['hang'])`）：一个立刻收尾的
+        // 适配器会让回合在 `Followup` 的同步栈里就跑完，
         // 于是开维护时看到的已经是 idle ⇒ 守卫没被触发，判据红得毫无关系。
-        var runner = new FakeRunner(async (_, _, _, signal) =>
-        {
-            await Task.Delay(Timeout.Infinite, signal);
-            return new CompletedTurnEnd();
-        });
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Hang());
+        var stack = await StartAsync(model);
 
         stack.Agent.Followup(Message("active"));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -534,8 +540,8 @@ public sealed class ReactLoopAgentTests
     public async Task AMaintenanceWakeIsLatchedAndReplayedAtConvergence()
     {
         // 上游 wakeDriver 的闩：维护期间进来的唤醒**闩住**，等维护收敛时重放。
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
         var maintenanceEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -548,40 +554,40 @@ public sealed class ReactLoopAgentTests
         await maintenanceEntered.Task;
 
         stack.Agent.Followup(Message("latched"));
-        Assert.Empty(runner.Seen);
+        Assert.Empty(UserTexts(stack.Session));
 
         release.SetResult();
         await maintenance;
         await stack.Agent.WhenIdleAsync();
 
-        Assert.Equal(["latched"], runner.Seen);
+        Assert.Equal(["latched"], UserTexts(stack.Session));
     }
 
     [Fact]
     public async Task AnInjectedMessageDoesNotWakeTheDriver()
     {
         // 上游 `inject`：**不**唤醒驱动器——它只排进下一步的队列。
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
 
         stack.Agent.Inject(Message("injected"));
         await Task.Delay(50);
 
-        Assert.Equal(0, runner.Calls);
+        Assert.Equal(0, model.Calls);
 
         // 真正的唤醒把它带出来。
         stack.Agent.Followup(Message("wake"));
         await stack.Agent.WhenIdleAsync();
 
-        Assert.Contains("injected", runner.Seen);
+        Assert.Contains("injected", UserTexts(stack.Session));
     }
 
     [Fact]
     public async Task APreStepListenerCanRejectTheStepAndTheTurnEndsBlocked()
     {
         // 上游 `turn`：前步被拒 ⇒ 回合以 blocked 收口，**不**跑模型。
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
         stack.Ctx.On(AgentEventNames.PreStep, args =>
         {
             var preStep = (AgentPreStepPayload)args![0]!;
@@ -591,15 +597,15 @@ public sealed class ReactLoopAgentTests
         stack.Agent.Followup(Message("go"));
         await stack.Agent.WhenIdleAsync();
 
-        Assert.Equal(0, runner.Calls);
+        Assert.Equal(0, model.Calls);
         Assert.Equal([new BlockedTurnEnd()], Endings(stack.Session));
     }
 
     [Fact]
     public async Task APreStepListenerCanRewriteTheMessages()
     {
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
         stack.Ctx.On(AgentEventNames.PreStep, args =>
         {
             var preStep = (AgentPreStepPayload)args![0]!;
@@ -611,15 +617,15 @@ public sealed class ReactLoopAgentTests
         stack.Agent.Followup(Message("original"));
         await stack.Agent.WhenIdleAsync();
 
-        Assert.Equal(["rewritten"], runner.Seen);
+        Assert.Equal(["rewritten"], UserTexts(stack.Session));
     }
 
     [Fact]
     public async Task TheDriverReportsTheStatusTransitionOnlyWhenItChanges()
     {
         // 上游 `setPhase`：只有对外可见的状态真的变了才发 agent/status。
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
         var statuses = new List<AgentStatus>();
         stack.Ctx.On(AgentEventNames.Status, args =>
         {
@@ -650,10 +656,10 @@ public sealed class ReactLoopAgentTests
         // ⚠️ 用 **steer**（`next-step`）而不是 followup（`next-turn`）：followup 的目标
         // 本来就是"下一回合"，重新分类对它**没有差别** ⇒ 判据必须用一条目标会被改写的入口。
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runner = FakeRunner.Scripted(
-            FakeRunner.Hang(() => entered.TrySetResult()),
-            FakeRunner.Done());
-        var stack = await StartAsync(runner);
+        var model = FakeModel.Scripted(
+            FakeModel.Hang(() => entered.TrySetResult()),
+            FakeModel.Done());
+        var stack = await StartAsync(model);
 
         // 先让回合活跃起来（它正挂在模型那一步上）。
         stack.Agent.Followup(Message("active"));
@@ -665,7 +671,7 @@ public sealed class ReactLoopAgentTests
         stack.Agent.Steer(Message("after abort"));
         await stack.Agent.WhenIdleAsync();
 
-        Assert.Equal(["active", "after abort"], runner.Seen);
+        Assert.Equal(["active", "after abort"], UserTexts(stack.Session));
     }
 
     [Fact]
@@ -677,8 +683,8 @@ public sealed class ReactLoopAgentTests
         // ⚠️ 闩清没清**在收件箱空的时候是看不见的**：取消自己会把队列清空，于是
         // 收敛时那句 `inbox.hasPending` 为假 ⇒ 闩在不在都一样。所以这里在取消**之后**
         // 补一条**不唤醒**的输入（`inject`），让队列非空——闩清没清这才可观测。
-        var runner = new FakeRunner(FakeRunner.Done());
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
         var maintenanceEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -704,7 +710,7 @@ public sealed class ReactLoopAgentTests
         await stack.Agent.WhenIdleAsync();
 
         // 闩被清掉了 ⇒ 那次唤醒没有被重放（只有那条停着的输入还在队列里）。
-        Assert.Empty(runner.Seen);
+        Assert.Empty(UserTexts(stack.Session));
         Assert.Single(stack.Agent.Inbox.NextStep);
     }
 
@@ -720,8 +726,8 @@ public sealed class ReactLoopAgentTests
         // ⚠️ 上游那条用的是 `hang-slow`：**中止要过 50ms 才被察觉** ⇒ 驱动器在
         // "中止到空闲"那个窗口里**还活着** ⇒ 那条晚到的唤醒真的撞上了那个窗口。
         // 本仓用维护任务把那个窗口撑开（维护里进来的唤醒会闩住，见上面那条）。
-        var runner = new FakeRunner(FakeRunner.Done());
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
         var maintenanceEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -742,7 +748,7 @@ public sealed class ReactLoopAgentTests
         await stack.Agent.WhenIdleAsync();
 
         // 没有重放：拆卸不等任何模型回合。
-        Assert.Empty(runner.Seen);
+        Assert.Empty(UserTexts(stack.Session));
     }
 
     [Fact]
@@ -756,12 +762,17 @@ public sealed class ReactLoopAgentTests
         // 把驱动收尾那处重放删掉依然全绿。
         var reachedModel = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gate = new TaskCompletionSource<TurnEndReason?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var hangingRunner = new FakeRunner(async (_, _, _, _) =>
+        var hangingRunner = new FakeModel(_ => GatedResponseAsync());
+        var stack = await StartAsync(hangingRunner);
+
+        // 闸门开在**适配器里**：先喊"请求到了"，再等测试放行——放行时抛一条取消异常，
+        // 适配器边界把它折成 <c>aborted</c> 终态（那时信号已经被取消了）。
+        async IAsyncEnumerable<StreamChunk> GatedResponseAsync()
         {
             reachedModel.SetResult();
-            return await gate.Task;
-        });
-        var stack = await StartAsync(hangingRunner);
+            await gate.Task;
+            yield break;
+        }
 
         stack.Agent.Followup(Message("active"));
         await reachedModel.Task;
@@ -779,7 +790,7 @@ public sealed class ReactLoopAgentTests
         await stack.Agent.WhenIdleAsync();
 
         // "active" 是那个被中止的步（它已经进了模型）；"latched" 是**重放**出来的那一次。
-        Assert.Equal(["active", "latched"], hangingRunner.Seen);
+        Assert.Equal(["active", "latched"], UserTexts(stack.Session));
     }
 
     [Fact]
@@ -794,14 +805,17 @@ public sealed class ReactLoopAgentTests
         // 它不会换掉 `activityDone`；真正会换掉它的是**维护收敛时的那个重放**
         // （上游 `runMaintenance` 的 finally 里那句 `wakeDriver()`）。
         // 所以这一格用维护闩住的那次唤醒当"替换者"。
-        var runner = new FakeRunner(async (_, _, _, _) =>
-        {
-            await Task.Delay(40);
-            return new CompletedTurnEnd();
-        });
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(_ => SlowResponseAsync());
+        var stack = await StartAsync(model);
         var maintenanceEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        static async IAsyncEnumerable<StreamChunk> SlowResponseAsync()
+        {
+            await Task.Delay(40);
+            yield return new TextDeltaChunk(0, "ok");
+            yield return new FinishChunk(StopFinish.Instance);
+        }
 
         var maintenance = stack.Agent.RunMaintenanceAsync(async _ =>
         {
@@ -837,8 +851,8 @@ public sealed class ReactLoopAgentTests
     {
         // 上游 `turn`：一条被移除的唤醒消息、或一个被改写成空的"进入"决定，
         // **仍然占住**最初的回合边界——只是它不花一次模型调用。
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
 
         stack.Ctx.On(AgentEventNames.PreStep, args =>
         {
@@ -850,7 +864,7 @@ public sealed class ReactLoopAgentTests
         await stack.Agent.WhenIdleAsync();
 
         // 占住了边界（回合开过并收口），但**没有**花模型调用。
-        Assert.Equal(0, runner.Calls);
+        Assert.Equal(0, model.Calls);
         Assert.Equal([new CompletedTurnEnd()], Endings(stack.Session));
     }
 
@@ -864,8 +878,8 @@ public sealed class ReactLoopAgentTests
         // 后者被 `step/start` 前那第三次检查兜着（上游 `turn()` 里也有一次），
         // 所以"没有 step/start"分不清是哪一次检查兜住的。而"瀑布没被分发"只有
         // claim 之后那一次能保证——瀑布一旦分发，它就已经跑起来了。
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
         var waterfalls = 0;
 
         stack.Ctx.On(AgentInboxEvents.Claimed, args =>
@@ -895,7 +909,7 @@ public sealed class ReactLoopAgentTests
 
         // 取消赢了 ⇒ 瀑布**没有被分发**（它连提议这一步的机会都没有）。
         Assert.Equal(0, waterfalls);
-        Assert.Equal(0, runner.Calls);
+        Assert.Equal(0, model.Calls);
         Assert.DoesNotContain(
             stack.Session.SnapshotEvents(),
             e => e is StepStartEvent);
@@ -911,8 +925,8 @@ public sealed class ReactLoopAgentTests
         // assemble 之后、瀑布之前、瀑布之后）。少了末尾那一次，回合会以 blocked
         // 收口，而**中止**的那一格被吞掉——监听器看日志只会看到"被拦住了"，
         // 看不到"它同时被取消了"。
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
 
         stack.Ctx.On(AgentEventNames.PreStep, args =>
         {
@@ -944,8 +958,8 @@ public sealed class ReactLoopAgentTests
         //
         // ⚠️ 这一格判的是"**没有 turn/start**"，不是"没有模型调用"：
         // 上游那条断言的是 `turn/start` 不存在。
-        var runner = new FakeRunner((_, _, _, _) => Task.FromResult<TurnEndReason?>(new CompletedTurnEnd()));
-        var stack = await StartAsync(runner);
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
 
         stack.Ctx.On(AgentEventNames.Status, args =>
         {
@@ -965,7 +979,7 @@ public sealed class ReactLoopAgentTests
         Assert.DoesNotContain(
             stack.Session.SnapshotEvents(),
             e => e is TurnStartEvent);
-        Assert.Equal(0, runner.Calls);
+        Assert.Equal(0, model.Calls);
     }
 
     [Fact]
@@ -978,8 +992,8 @@ public sealed class ReactLoopAgentTests
         //
         // ⚠️ 靶子是 `MockAdapter(['hang'])`：**请求已发出**，然后挂到被中止。
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runner = FakeRunner.Scripted(FakeRunner.Hang(() => entered.TrySetResult()));
-        var stack = await StartAsync(runner);
+        var model = FakeModel.Scripted(FakeModel.Hang(() => entered.TrySetResult()));
+        var stack = await StartAsync(model);
 
         stack.Agent.Followup(Message("go"));
         await entered.Task;
@@ -990,7 +1004,7 @@ public sealed class ReactLoopAgentTests
         await stack.Agent.WhenIdleAsync();
 
         Assert.Equal([new AbortedTurnEnd(new UserAgentCancel())], Endings(stack.Session));
-        Assert.Equal(["go"], runner.Seen);
+        Assert.Equal(["go"], UserTexts(stack.Session));
         Assert.Single(stack.Session.SnapshotEvents().OfType<TurnStartEvent>());
 
         // ⚠️ **上游盲区自己补**：上游那条判据只判"尾巴**没跑**"，而"没跑"这个观察面
