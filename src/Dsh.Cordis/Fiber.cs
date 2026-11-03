@@ -161,10 +161,11 @@ public sealed class Fiber
 
     /// <summary>正在进行的加载/卸载迁移；没有则为 <see langword="null"/>。</summary>
     /// <remarks>
-    /// <b>读到的可能是陈旧指针</b>：<c>XxxAsync()</c> 的首次 <c>await Task.Yield()</c> 只推迟方法体，
-    /// 不保证它晚于 <c>Inertia = XxxAsync()</c> 这条赋值，于是那个<b>已完成</b>的任务可能被写回指针
-    /// （`C320`）。判断"有没有迁移在飞"请用 <see cref="PendingMigration"/>；只有需要看<b>原始</b>指针
-    /// （例如判据要确认它被清干净了）才读这一个。
+    /// <b>读到的可能是陈旧指针</b>（判据会伪造这种状态：`Inertia = Task.CompletedTask`）。
+    /// §228 之后**运行期不再生成**它了——<see cref="BeginMigration"/> 先把迁移体停在闸门上，
+    /// 再写这条指针，所以赋值永远早于迁移体的任何一次写；但读取方仍要按"可能陈旧"处理
+    /// （`Dsh.Scope` 之类的宿主、以及判据的伪造状态）。判断"有没有迁移在飞"请用
+    /// <see cref="PendingMigration"/>；只有需要看<b>原始</b>指针（例如判据要确认它被清干净了）才读这一个。
     /// </remarks>
     public Task? Inertia { get; internal set; }
 
@@ -443,18 +444,14 @@ public sealed class Fiber
             return;
         }
 
-        UpdateState(() =>
+        if (!string.Equals(epoch, EpochInactive, StringComparison.Ordinal)
+            && string.Equals(oldEpoch, EpochInactive, StringComparison.Ordinal))
         {
-            if (!string.Equals(epoch, EpochInactive, StringComparison.Ordinal)
-                && string.Equals(oldEpoch, EpochInactive, StringComparison.Ordinal))
-            {
-                Inertia = ReloadAsync();
-                return FiberState.Loading;
-            }
+            BeginMigration(FiberState.Loading, ReloadAsync);
+            return;
+        }
 
-            Inertia = UnloadAsync();
-            return FiberState.Unloading;
-        });
+        BeginMigration(FiberState.Unloading, UnloadAsync);
     }
 
     /// <summary>把原始配置换成新的，但**不重启**。</summary>
@@ -493,7 +490,7 @@ public sealed class Fiber
         return result.Value;
     }
 
-    private async Task ReloadAsync()
+    private async Task ReloadAsync(Task gate)
     {
         // 快照必须在第一个挂起点之前拍，否则期间的 provide 会被漏掉。
         StoreMutable = new Dictionary<string, ServiceImpl>(_store, StringComparer.Ordinal);
@@ -501,11 +498,11 @@ public sealed class Fiber
 
         try
         {
-            // 这一行**不能省**。C# 的 async 方法在第一个未完成的 await 之前会同步跑完，
-            // 而 JS 的 async 函数至少推迟一个微任务。省掉它，本方法可能在
-            // `Inertia = ReloadAsync()` 赋值之前就跑完并把 Inertia 清成 null，
-            // 赋值随后又把它覆盖成一个已完成的任务——AwaitAsync 会永远等下去。
-            await Task.Yield();
+            // 这一行**不能省**，但它的作用已经从"让出一次调度"变成"**等外层把指针和中途态写下去**"。
+            // C# 的 async 方法在第一个未完成的 await 之前会同步跑完，而 JS 的 async 函数至少推迟
+            // 一个微任务；`BeginMigration` 把 Inertia 与 State 都写完才放行这道闸，于是本方法
+            // 绝不可能抢在那两次写之前动手（§228）。
+            await gate;
 
             // 在本检查点之前排队的清理可能已经让这次加载失效。epoch 过期就不再跑插件代码，
             // 收尾的状态更新会把 PENDING 期间收集到的 effect 一并清掉。
@@ -523,23 +520,20 @@ public sealed class Fiber
             _runner.Epoch = EpochInactive;
         }
 
-        UpdateState(() =>
+        if (string.Equals(_runner.Epoch, oldEpoch, StringComparison.Ordinal))
         {
-            if (string.Equals(_runner.Epoch, oldEpoch, StringComparison.Ordinal))
-            {
-                Inertia = null;
-                return null;
-            }
+            Inertia = null;
+            SetState(ComputeState());
+            return;
+        }
 
-            Inertia = UnloadAsync();
-            return FiberState.Unloading;
-        });
+        BeginMigration(FiberState.Unloading, UnloadAsync);
     }
 
-    private async Task UnloadAsync()
+    private async Task UnloadAsync(Task gate)
     {
-        // 同 ReloadAsync：不 yield 就可能同步跑完，Inertia 的赋值被函数体收尾覆盖。
-        await Task.Yield();
+        // 同 ReloadAsync：等外层把指针与中途态写下去才动手（`BeginUnload` 的闸门）。
+        await gate;
 
         // **跨 effect 并发、且失败不中断**：一个插件卸载时炸掉，不能让同 fiber 上其它插件的清理
         // 也跟着不跑——那会把"一个组件有 bug"升级成"整个应用卸不干净"。
@@ -558,17 +552,14 @@ public sealed class Fiber
 
         StoreMutable = null;
 
-        UpdateState(() =>
+        if (string.Equals(_runner.Epoch, EpochInactive, StringComparison.Ordinal))
         {
-            if (string.Equals(_runner.Epoch, EpochInactive, StringComparison.Ordinal))
-            {
-                Inertia = null;
-                return null;
-            }
+            Inertia = null;
+            SetState(ComputeState());
+            return;
+        }
 
-            Inertia = ReloadAsync();
-            return FiberState.Loading;
-        });
+        BeginMigration(FiberState.Loading, ReloadAsync);
     }
 
     /// <summary>执行插件体并把它产出的清理条目平铺到 fiber 上。</summary>
@@ -635,11 +626,7 @@ public sealed class Fiber
         // 同 `SetEpoch`：陈旧指针不算"有迁移"，否则这一格会被静默跳过，effect 永远没人卸。
         if (PendingMigration is null)
         {
-            UpdateState(() =>
-            {
-                Inertia = UnloadAsync();
-                return FiberState.Unloading;
-            });
+            BeginMigration(FiberState.Unloading, UnloadAsync);
         }
 
         // **这里必须读裸指针，不能读 PendingMigration。** 判据还要看它被清干净（销毁完成后必须是
@@ -656,11 +643,12 @@ public sealed class Fiber
     /// <param name="awaited">调用方刚刚 <c>await</c> 完的那个任务。</param>
     /// <remarks>
     /// <para>
-    /// <b>等待循环必须容忍"指针是陈旧的"。</b> `XxxAsync()` 的第一次 `await Task.Yield()`
-    /// 只把<b>方法体</b>推迟到线程池，并不保证方法体晚于 `Inertia = XxxAsync()` 这条<b>赋值</b>落地；
-    /// 池子里有闲置线程时，方法体可以整段跑完（收尾把 <see cref="Inertia"/> 清成 null），
-    /// 赋值随后又把那个**已完成**的任务写回指针。于是 `while (Inertia is { } w) await w`
-    /// 每轮 `await` 都立即返回 ⇒ 原地空转：CPU 打满、进度为零、整份测试连汇总行都没有（`C320`）。
+    /// <b>等待循环必须容忍"指针是陈旧的"。</b> `C320` 的现场就是这个形状：`XxxAsync()` 的第一次
+    /// `await Task.Yield()` 只把<b>方法体</b>推迟到线程池，当时并不保证方法体晚于
+    /// `Inertia = XxxAsync()` 这条<b>赋值</b>落地，于是那个**已完成**的任务被写回指针，
+    /// `while (Inertia is { } w) await w` 每轮 `await` 都立即返回 ⇒ 原地空转（CPU 打满、无汇总行）。
+    /// §228 用闸门把这条竞态从源头封住（<see cref="BeginMigration"/>），这里**保留**为纯防御：
+    /// 判据伪造的陈旧指针、以及未来任何绕过 `BeginMigration` 的新入口都还指望它。
     /// </para>
     /// <para>
     /// 判据只有"**指针还指着它**"这一条：调用点都在 `await` <b>之后</b>，那时任务必然是已完成状态，
@@ -687,10 +675,51 @@ public sealed class Fiber
         Ctx.Events.EmitSwallowingErrors("internal/plugin", this);
     }
 
-    private void UpdateState(Func<FiberState?> callback)
+    /// <summary>
+    /// 起一次生命周期迁移：**指针与中途态都写完之后才放行迁移体**（§228，`C337`）。
+    /// </summary>
+    /// <param name="midState">这次迁移的中途态（<see cref="FiberState.Loading"/> 或 <see cref="FiberState.Unloading"/>）。</param>
+    /// <param name="body">迁移体；它的第一句必须是 <c>await gate</c>。</param>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么不能直接 <c>Inertia = ReloadAsync(); State = Loading;</c>。</b> 迁移体的第一次
+    /// <c>await Task.Yield()</c> 只把方法体推到线程池，**不保证它晚于这两次写**：池子里有闲置线程时，
+    /// 迁移体会整段跑完（收尾算出 `Active`／`Failed` 并写下去），外层的 `State = Loading` 随后才落地
+    /// ⇒ <b>终态被盖回中途态</b>，而且不报错（`C337`，实测整份 20 次里红 1 次）。
+    /// </para>
+    /// <para>
+    /// 闸门的顺序是死的：**先起体**（它停在 <c>await gate</c> 上，一行都还没跑）⇒ **写指针** ⇒
+    /// **写中途态** ⇒ **放行**。于是"迁移体的任何一次写"都在"外层的两次写"之后，
+    /// 而且指针不可能指向一个已经跑完的任务（`C320` 的陈旧指针从源头上不再生成，
+    /// 等待循环里的 <see cref="ClearSettledInertia"/> 退化成纯防御）。
+    /// </para>
+    /// <para>
+    /// <c>RunContinuationsAsynchronously</c> 是必须的：没有它，<c>SetResult</c> 会在
+    /// <b>本方法的栈上</b>把迁移体接着跑下去——那等于没放闸，还多了一层重入。
+    /// </para>
+    /// </remarks>
+    private void BeginMigration(FiberState midState, Func<Task, Task> body)
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Inertia = body(gate.Task);
+        try
+        {
+            SetState(midState);
+        }
+        finally
+        {
+            // **闸门必须无条件放行**：`SetState` 会跑 `internal/status` 的观察者与依赖者通知，
+            // 任何一处抛异常都不能把迁移体永远关在门外（那样 fiber 会卡在 Loading 且没人能动它）。
+            gate.SetResult();
+        }
+    }
+
+    /// <summary>写状态并在变化时广播；<b>状态只有这一个写入点</b>。</summary>
+    private void SetState(FiberState next)
     {
         var oldState = State;
-        State = callback() ?? ComputeState();
+        State = next;
         if (oldState == State)
         {
             return;

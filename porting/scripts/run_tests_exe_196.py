@@ -25,6 +25,11 @@ CAP = int(sys.argv[2]) if len(sys.argv) > 2 else 120
 SUMMARY = re.compile(
     r"(已通过!\s*-\s*失败:|失败!\s*-\s*失败:|Total:\s*\d+,\s*Errors:)")
 
+# **红格要留原始输出**（§228 的教训）：本脚本只把汇总行写进 TSV，于是 `Failed: 1` 那一格
+# 事后**再也查不到是哪条判据**——第 96 次整份的 `Dsh.Boot.AppBoot.Tests` 就这样丢的
+# （原始输出被下一个工程覆盖，只能看到 `Failed: 1`，连判据名都没有，A/B 无从做起）。
+FAILED = re.compile(r"Failed:\s*[1-9]")
+
 # ⚠️ 只跑**本工程自己**的那个 exe：输出目录里还躺着被引用的夹具 exe 与 `Dsh.Cli` 的宿主，
 # 拿 `test/*/bin/**/*.exe` 直接跑会把 `Dsh.Cli.exe` 当成测试启动（实测 80 个 vs 42 个）。
 runners = sorted(
@@ -63,5 +68,9 @@ with LOG.open("a", encoding="utf-8", newline="\n") as sink:
         sink.write(f"{name}\t{elapsed}\t{line}\n")
         sink.flush()
         print(f"{name}\t{elapsed}s\t{line[:100]}", flush=True)
+
+        # 红/挂的那一格把**原始输出**另存一份（见文件头 `FAILED` 的理由）。
+        if status == 124 or FAILED.search(line):
+            (TMP.parent / f"dsh-red-{name}.txt").write_text(output, encoding="utf-8")
 
 print("done", flush=True)

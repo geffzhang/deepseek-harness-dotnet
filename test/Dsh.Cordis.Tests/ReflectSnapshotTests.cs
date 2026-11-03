@@ -43,12 +43,31 @@ public sealed class ReflectSnapshotTests
         var writer = Task.Run(() =>
         {
             var index = 0;
-            while (!Volatile.Read(ref stop))
+
+            // **写侧要有界（§228）。** 这条判据原本让写侧一直注册到 `stop` 为止，而读侧每轮都要拷一份
+            // 整表：写侧吞吐与读侧进度是赛跑关系，机器一忙写侧就跑在前面，表长到几十万之后
+            // 2000 轮 × 整表拷贝变成 O(n²) ⇒ **整份挂住、连汇总行都没有**（实测 24 次里挂 3 次，
+            // 挂住时的托管栈就停在这里）。判的是"并发注册时遍历不炸"，与"注册多少条"无关。
+            while (!Volatile.Read(ref stop) && index < 20_000)
             {
                 ctx.Provide("key-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture), index);
                 index++;
             }
         });
+
+        // **先等写侧真的开写（有界）。** 读侧只要 2000 轮（几十毫秒），线程池排得慢一点写侧一次都
+        // 还没跑，`stop` 就已经置上了 ⇒ 表是空的、并发根本没发生，末尾那条 `Count > 0` 就红。
+        // 判"并发下遍历不炸"的前提是**确实在并发**，所以这一等是判据的一部分。
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (ctx.Reflect.SnapshotStore().Count == 0)
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                Assert.Fail("写侧 5 秒内一次都没注册：这条判据的前提（并发）没有成立");
+            }
+
+            await Task.Delay(1);
+        }
 
         try
         {
