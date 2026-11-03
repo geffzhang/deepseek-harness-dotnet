@@ -449,6 +449,61 @@ public sealed class SessionTests
         Assert.Equal("mock", folded!.Config.Model);
     }
 
+    // ---- request/context 的活动折叠（上游 request-header.spec.ts:87 的六条里缺的三条） ----
+    // 上游还有一条 "exposes a frozen record"：JS 要 Object.isFrozen 挡住可变对象，
+    // 本仓 <see cref="RequestContext"/> 是不可变 record，这条判据没有靶子（形状缺口，不登号）。
+
+    [Fact]
+    public void RequestContext_FoldsTheWholeSeedOnFirstRead_TakingTheLastRecord()
+    {
+        // 折叠水位从 0 起、种子已在日志里 ⇒ 首次读取必须把整段种子折完，取最后一条，
+        // 而不是"从水位之后才折"把种子跳掉（上游注释原文的要点）。
+        var seed = new SessionEvent[]
+        {
+            new TurnStartEvent(1) { Seq = S(0) },
+            new RequestContextEvent(new RequestContext("mock", "m", 128_000)) { Seq = S(1) },
+            new RequestContextEvent(new RequestContext("mock", "later", 256_000)) { Seq = S(2) },
+        };
+        var session = Session.Create(Sid("seeded-context"), seed);
+
+        Assert.Equal(new RequestContext("mock", "later", 256_000), session.RequestContext());
+    }
+
+    [Fact]
+    public void RequestContext_AdvancesAcrossAppends_AndSkipsUnrelatedEvents()
+    {
+        var session = Session.Create(Sid("incremental-context"));
+        session.Append(new TurnStartEvent(1));
+        session.Append(new RequestContextEvent(new RequestContext("mock", "m", 128_000)));
+        Assert.Equal(new RequestContext("mock", "m", 128_000), session.RequestContext());
+
+        session.Append(UserMessage("unrelated"));
+        Assert.Equal(new RequestContext("mock", "m", 128_000), session.RequestContext());
+
+        session.Append(new RequestContextEvent(new RequestContext("mock", "next", 64_000)));
+        Assert.Equal(new RequestContext("mock", "next", 64_000), session.RequestContext());
+
+        // 没有能力字段的记录也照样是"最新那份"，逐字段替换而不是合并。
+        session.Append(new RequestContextEvent(new RequestContext("mock", "unknown")));
+        Assert.Equal(new RequestContext("mock", "unknown"), session.RequestContext());
+    }
+
+    [Fact]
+    public void RequestContext_FoldsABatchAppendedBetweenTwoReads()
+    {
+        var session = Session.Create(Sid("batched-context"));
+        session.Append(new TurnStartEvent(1));
+        session.Append(new RequestContextEvent(new RequestContext("mock", "m", 128_000)));
+        Assert.Equal(new RequestContext("mock", "m", 128_000), session.RequestContext());
+
+        // 两次读取之间追加了**一批**：中间夹无关事件也不许把后面的 context 漏掉。
+        session.Append(new RequestContextEvent(new RequestContext("mock", "m", 200_000)));
+        session.Append(UserMessage("unrelated"));
+        session.Append(new RequestContextEvent(new RequestContext("mock", "m", 300_000)));
+
+        Assert.Equal(300_000L, session.RequestContext()!.ContextWindow);
+    }
+
     [Fact]
     public void RequestContext_KeepsTheLatestRouteMetadata()
     {
