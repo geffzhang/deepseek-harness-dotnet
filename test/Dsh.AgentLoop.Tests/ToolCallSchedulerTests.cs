@@ -239,6 +239,253 @@ public sealed class ToolCallSchedulerTests
             toolMessages.Select(static message => message.ToolCallId).ToArray());
     }
 
+    /// <summary>上游 `tool-calls.spec.ts:459`：信号在并行组之前就中止了，一条都不许开始。</summary>
+    /// <remarks>
+    /// <b>判的是"没有 <c>started</c>"，不是"没有结果"。</b> 两种实现都会给出两条
+    /// <c>tool/result</c>：真派发了再取消的也会补结果。分岔点在于工具体**有没有跑**。
+    /// 顺带钉住合成结果的三格（<c>isError</c>、<c>AbortError</c>、<c>ABORTED_BEFORE_DISPATCH</c>）：
+    /// 只判"有两条结果"的话，一条内容为空的合成结果也是绿的。
+    /// </remarks>
+    [Fact]
+    public async Task StartsNoCallsWhenTheSignalIsAlreadyAbortedBeforeAParallelGroup()
+    {
+        var setup = new Setup(cap: 8);
+        var p = setup.Gated("p", parallel: true);
+        setup.Register(p);
+        setup.Abort();
+
+        var run = setup.Schedule(Call("c1", "p", "1"), Call("c2", "p", "2"));
+
+        Assert.False(await Bounded(run));
+        Assert.Empty(setup.Prepares());
+        Assert.Empty(p.Starts());
+        Assert.Equal(["c1", "c2"], setup.CallIds());
+
+        var details = setup.Details();
+        Assert.Equal(["c1", "c2"], [.. details.Select(static detail => detail.CallId)]);
+        Assert.All(details, detail =>
+        {
+            Assert.True(detail.IsError);
+            Assert.Equal("AbortError", detail.Name);
+            Assert.Equal("ABORTED_BEFORE_DISPATCH", detail.Code);
+            Assert.Equal("Error: tool call aborted before dispatch", detail.Text);
+        });
+    }
+
+    /// <summary>上游 `tool-calls.spec.ts:490`：在有序的 pre-execute 里被取消，兄弟也不许再启动。</summary>
+    /// <remarks>
+    /// <b>"取消发生在闸门里"是这一条唯一要摆出的现场。</b> 真运行时的第六道闸门是取消本身：
+    /// 被取消的调用拿到的是"还没派发就结束"，而不是 <c>Dispatch</c>。假接缝照抄这一格之后，
+    /// 判据判的是**调度器的那一半**——它有没有因为信号已经中止而停止启动 <c>c2</c>。
+    /// 只判 <c>c1</c> 的话，"c2 照跑"的实现是绿的。
+    /// </remarks>
+    [Fact]
+    public async Task StopsStartingSiblingsWhenAbortFiresDuringOrderedPrepare()
+    {
+        var setup = new Setup(cap: 8);
+        var p = setup.Gated("p", parallel: true);
+        setup.Register(p);
+        setup.BeforePrepare = callId =>
+        {
+            if (callId == "c1")
+            {
+                setup.Abort();
+            }
+
+            return Task.CompletedTask;
+        };
+
+        var run = setup.Schedule(Call("c1", "p", "1"), Call("c2", "p", "2"));
+
+        Assert.False(await Bounded(run));
+
+        // 判据在这一行：**兄弟的 prepare 一次都没进**（真运行时里它一进就会被闸门短路，
+        // 所以"没派发"这件事自己证明不了调度器停过）。
+        Assert.Equal(["c1"], setup.Prepares());
+        Assert.Empty(p.Starts());
+        Assert.Equal(["c1", "c2"], setup.CallIds());
+        Assert.All(setup.Details(), detail =>
+        {
+            Assert.True(detail.IsError);
+            Assert.Equal("ABORTED_BEFORE_DISPATCH", detail.Code);
+        });
+    }
+
+    /// <summary>上游 `tool-calls.spec.ts:522`：取消之后不再补位、已启动的结果照旧提交、上下文按模型序交给调用方。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>三件事各自钉一条错法。</b> ① <c>starts</c> 是 <c>['1','2']</c>：上限 2 已满，取消之后
+    /// <c>c3</c>／<c>c4</c> 不许进池——**连 <c>prepare</c> 都不许进**（"没跑工具"看不见"被端到门口"，
+    /// 因为闸门一进 <c>prepare</c> 就短路，日志逐字相同）；② 四条结果都在、顺序是模型顺序，
+    /// 后两条是合成取消结果；③ 已经提交的两条带来的附加上下文按**模型顺序**交出去
+    /// （<c>ctx-c1</c>、<c>ctx-c2</c>）——交成"谁先完成谁先交"的话，上下文顺序会跟着完成顺序漂。
+    /// </para>
+    /// <para>
+    /// 上游另判"下一次 <c>followup</c> 之后这些上下文才进历史"：那一步要驱动器（下一圈把它
+    /// 作为一个新的 <c>user/message</c> 写进日志），本片只判到"交给调用方"这一层。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task StopsReplenishingAfterAbortAndCommitsStartedResultsWithTheirContexts()
+    {
+        var setup = new Setup(cap: 2);
+        var p = setup.Gated("p", parallel: true);
+        p.ExtraContext = true;
+        setup.Register(p);
+
+        var run = setup.Schedule(
+            Call("c1", "p", "1"),
+            Call("c2", "p", "2"),
+            Call("c3", "p", "3"),
+            Call("c4", "p", "4"));
+
+        await Until(() => p.Starts().Length == 2, "上限是 2，前两条该都在跑");
+        setup.Abort();
+        p.Release("1");
+        p.Release("2");
+
+        Assert.False(await Bounded(run));
+        Assert.Equal(["1", "2"], p.Starts());
+        Assert.Equal(["c1", "c2", "c3", "c4"], setup.CallIds());
+
+        // 判据在这一行：**取消之后连 prepare 都不许再进**。「1/2 开始过」看不见这一格——
+        // 假接缝（像真运行时一样）在 prepare 里发现信号已中止，会直接返回"还没派发就结束"，
+        // 于是 c3／c4 照跑一遍也只留下与"根本没启动"逐字相同的日志。差别在于
+        // pre-execute 与审批已经跑过了，而用户刚刚取消了这一步。
+        Assert.Equal(["c1", "c2"], setup.Prepares());
+
+        var details = setup.Details();
+        Assert.Equal(["c1", "c2", "c3", "c4"], [.. details.Select(static detail => detail.CallId)]);
+        Assert.Equal(["done-1", "done-2"], [details[0].Text, details[1].Text]);
+        Assert.False(details[0].IsError);
+        Assert.False(details[1].IsError);
+        Assert.All(details[2..], detail =>
+        {
+            Assert.True(detail.IsError);
+            Assert.Equal("ABORTED_BEFORE_DISPATCH", detail.Code);
+        });
+
+        // 上下文按模型顺序交给调用方，而不是按"谁先落定"。
+        Assert.Equal(["ctx-c1", "ctx-c2"], setup.Accepted);
+    }
+
+    /// <summary>上游 `tool-calls.spec.ts:590`：并行组中止之后，排在它后面的互斥屏障不许再跑。</summary>
+    /// <remarks>
+    /// <b>这一条判的是"消费了几个位次"。</b> 并行组被取消时，上游返回 <c>consumed: group.length</c>
+    /// ——整组都算消费掉，于是排在组里的互斥调用 <c>c3</c> 既不会被调度器再拿出来单独跑，
+    /// 也不会漏掉它的合成结果。只把"已启动的那两个"算作消费的话，<c>c3</c> 会作为新的屏障
+    /// 再跑一遍：它<b>真会执行</b>，而重放时那条调用已经有一条取消结果了。
+    /// </remarks>
+    [Fact]
+    public async Task DoesNotRunAnExclusiveBarrierAfterAParallelGroupAborts()
+    {
+        var setup = new Setup(cap: 2);
+        var p = setup.Gated("p", parallel: true);
+        var x = setup.Immediate("x", parallel: false, execute: id => $"x-{id}");
+        setup.Register(p);
+        setup.Register(x);
+
+        var run = setup.Schedule(Call("c1", "p", "1"), Call("c2", "p", "2"), Call("c3", "x", "3"));
+
+        await Until(() => p.Starts().Length == 2, "上限是 2，前两条该都在跑");
+        setup.Abort();
+        p.Release("1");
+        p.Release("2");
+
+        Assert.False(await Bounded(run));
+        Assert.Empty(x.Starts());
+        Assert.Equal(["c1", "c2", "c3"], setup.CallIds());
+
+        var last = setup.Details()[^1];
+        Assert.Equal("c3", last.CallId);
+        Assert.True(last.IsError);
+        Assert.Equal("ABORTED_BEFORE_DISPATCH", last.Code);
+        Assert.Equal("Error: tool call aborted before dispatch", last.Text);
+    }
+
+    /// <summary>上游 `tool-calls.spec.ts:808`：失败之后不派新的、把已启动的收干，然后抛**第一个**失败。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>三件事的顺序就是判据。</b> ① <c>c1</c> 失败时 <c>c3</c> 还没启动（上限 2），失败之后
+    /// 它也不许启动；② <c>c2</c> 的派发还挂着——调度器要**等它收干**才抛，而不是带着一个在跑的
+    /// 派发就把异常递上去（那会让它的结论落进下一圈的日志）；③ 收干时 <c>c2</c> 自己也失败了，
+    /// 抛出去的仍然是 <c>c1</c> 那个（**第一个**），不是最后看到的那个。
+    /// </para>
+    /// <para>
+    /// 上游另判"三条 <c>TOOL_OUTCOME_UNKNOWN</c> 的补偿结果 ＋ <c>turn/end</c> 的原因"：
+    /// 那是**步主**（`agent.ts`）的活，本片只判调度器这一半。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task StopsNewDispatchesAndDrainsStartedBodiesBeforeSurfacingTheFirstFailure()
+    {
+        var setup = new Setup(cap: 2);
+        var p = setup.Gated("p", parallel: true);
+        setup.Register(p);
+
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var schedulerError = new InvalidOperationException("scheduler exploded");
+        var drainedError = new InvalidOperationException("sibling failed while draining");
+        setup.BeforeDispatch = async callId =>
+        {
+            if (callId == "c1")
+            {
+                firstEntered.TrySetResult();
+                await releaseFirst.Task;
+                throw schedulerError;
+            }
+
+            secondEntered.TrySetResult();
+            await releaseSecond.Task;
+            throw drainedError;
+        };
+
+        var run = setup.Schedule(Call("c1", "p", "1"), Call("c2", "p", "2"), Call("c3", "p", "3"));
+        await Until(
+            () => firstEntered.Task.IsCompleted && secondEntered.Task.IsCompleted,
+            "前两条都该进到派发段");
+
+        releaseFirst.TrySetResult();
+        await Task.Delay(20);
+        Assert.False(run.IsCompleted);
+
+        releaseSecond.TrySetResult();
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => Bounded(run));
+
+        Assert.Same(schedulerError, thrown);
+        Assert.Equal(["c1", "c2"], setup.CallIds());
+        Assert.Empty(setup.Details());
+    }
+
+    /// <summary>上游 `tool-calls.spec.ts:634`（`finalize` 那一格）的调度器半边：失败之前的提交保留。</summary>
+    /// <remarks>
+    /// <b>判的是"已提交的那一条不许回收"。</b> 收尾段失败时，调度器的动作是"停止新的、
+    /// 收干已派发的、把异常原样抛出"——<c>c1</c> 在失败之前就提交完了，它必须留在日志里。
+    /// 反过来（把整批一起撤掉）会让模型看到"什么都没发生"，而工具体真的跑过了。
+    /// 补偿结果（<c>TOOL_NOT_STARTED</c>／<c>TOOL_OUTCOME_UNKNOWN</c>）是步主的活，不在这一层。
+    /// </remarks>
+    [Fact]
+    public async Task KeepsCommittedResultsWhenFinalizeFails()
+    {
+        var setup = new Setup(cap: 8);
+        var p = setup.Immediate("p", parallel: true, execute: id => $"done-{id}");
+        setup.Register(p);
+
+        var failure = new InvalidOperationException("finalize failed");
+        setup.FinalizeFailure = callId => callId == "c2" ? failure : null;
+
+        var run = setup.Schedule(Call("c1", "p", "1"), Call("c2", "p", "2"), Call("c3", "p", "3"));
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => Bounded(run));
+
+        Assert.Same(failure, thrown);
+        Assert.Equal(["c1"], setup.ResultCallIds());
+        Assert.Equal("done-1", setup.Details()[0].Text);
+        Assert.False(setup.Details()[0].IsError);
+    }
+
     /// <summary>造一条模型给的调用。</summary>
     /// <param name="callId">调用 id。</param>
     /// <param name="name">工具名。</param>
@@ -293,6 +540,36 @@ public sealed class ToolCallSchedulerTests
             set => Seam.Observer = value;
         }
 
+        /// <summary>这一步的取消控制器（判据从这里按开关）。</summary>
+        public AbortController Controller { get; } = new();
+
+        /// <summary>被接受的附加上下文（按接受顺序的正文）。</summary>
+        public List<string> Accepted { get; } = [];
+
+        /// <summary>派发前的那道闸门／故障注入（参数是 callId）。</summary>
+        public Func<string, Task>? BeforeDispatch
+        {
+            get => Seam.BeforeDispatch;
+            set => Seam.BeforeDispatch = value;
+        }
+
+        /// <summary>prepare 里的那道闸门（参数是 callId）。</summary>
+        public Func<string, Task>? BeforePrepare
+        {
+            get => Seam.BeforePrepare;
+            set => Seam.BeforePrepare = value;
+        }
+
+        /// <summary>收尾段的故障注入：返回异常就由它抛（参数是 callId）。</summary>
+        public Func<string, Exception?>? FinalizeFailure
+        {
+            get => Seam.FinalizeFailure;
+            set => Seam.FinalizeFailure = value;
+        }
+
+        /// <summary>中止这一步（上游 <c>agent.cancel({kind:'user'})</c>）。</summary>
+        public void Abort() => _ = Controller.Abort(new object());
+
         /// <summary>注册一个工具（同名覆盖，对应上游 <c>register</c> 的替换）。</summary>
         /// <param name="tool">工具。</param>
         public void Register(FakeTool tool) => Seam.Register(tool);
@@ -320,11 +597,21 @@ public sealed class ToolCallSchedulerTests
         /// <returns>"要不要结束回合"。</returns>
         public Task<bool> Schedule(params ToolCallBlock[] calls) =>
             new ToolCallScheduler(Seam, Session, agent: null, () => cap)
-                .ExecuteAsync(1, 1, calls, new AbortController().Signal, _ => { });
+                .ExecuteAsync(1, 1, calls, Controller.Signal, message =>
+                {
+                    lock (Accepted)
+                    {
+                        Accepted.Add(string.Join("\n", message.Content.OfType<TextBlock>().Select(block => block.Text)));
+                    }
+                });
 
         /// <summary>已经开始的参数 <c>id</c>（快照）。</summary>
         /// <returns>按开始顺序。</returns>
         public string[] Starts() => Seam.Starts();
+
+        /// <summary>进到 prepare 的调用 id（快照）。</summary>
+        /// <returns>按进入顺序。</returns>
+        public string[] Prepares() => Seam.Prepares();
 
         /// <summary>日志里每条结果的模型侧调用 id（按落盘顺序）。</summary>
         /// <returns>调用 id。</returns>
@@ -334,6 +621,21 @@ public sealed class ToolCallSchedulerTests
         /// <returns>那些事件。</returns>
         public ToolResultEvent[] Results() =>
             [.. Session.SnapshotEvents().OfType<ToolResultEvent>()];
+
+        /// <summary>日志里每条调用的模型侧 id（按落盘顺序）。</summary>
+        /// <returns>调用 id。</returns>
+        public string[] CallIds() =>
+            [.. Session.SnapshotEvents().OfType<ToolCallEvent>().Select(static e => e.CallId.Value)];
+
+        /// <summary>每条结果的四格（调用 id、是不是失败、错误名与码、面向模型的文本）。</summary>
+        /// <returns>按落盘顺序。</returns>
+        public (string CallId, bool IsError, string? Name, string? Code, string Text)[] Details() =>
+            [.. Results().Select(static result => (
+                result.Message.ToolCallId.Value,
+                result.Message.IsError,
+                result.Error?.Name,
+                result.Error?.Code,
+                string.Join("\n", result.Message.Content.OfType<TextBlock>().Select(static block => block.Text))))];
 
         /// <summary>全部事件的序号（用来判"调用/结果成对且密集"）。</summary>
         /// <returns>序号。</returns>
@@ -357,6 +659,9 @@ public sealed class ToolCallSchedulerTests
 
         /// <summary>是否并行安全。</summary>
         public bool Parallel { get; } = parallel;
+
+        /// <summary>这次调用的结论要不要带一条"附加上下文"（上游 <c>tools/post-execute</c> 的返回）。</summary>
+        public bool ExtraContext { get; set; }
 
         /// <summary>已经开始的参数 <c>id</c>（快照）。</summary>
         /// <returns>按开始顺序。</returns>
@@ -408,6 +713,13 @@ public sealed class ToolCallSchedulerTests
         }
     }
 
+    /// <summary>一条"不是用户"的消息来源（上游判据读 <c>source.kind !== 'user'</c>）。</summary>
+    private sealed record ProbeSource : MessageSource
+    {
+        /// <inheritdoc />
+        public override string Kind => "p";
+    }
+
     /// <summary>假接缝：四段分开，派发段真的可以重叠。</summary>
     /// <remarks>
     /// <b>它不校验参数、不跑策略、不物化</b>——那些都是 `Dsh.Tools` 的事（那边 16 条 staged 判据）。
@@ -418,9 +730,19 @@ public sealed class ToolCallSchedulerTests
         private readonly Lock _gate = new();
         private readonly List<FakeTool> _tools = [];
         private readonly List<string> _started = [];
+        private readonly List<string> _prepared = [];
 
         /// <summary>提交那一刻的回调（上游 <c>tools/result</c>）。</summary>
         public Action<string>? Observer { get; set; }
+
+        /// <summary>派发前的那道闸门／故障（参数是 callId）；抛就是"派发失败"。</summary>
+        public Func<string, Task>? BeforeDispatch { get; set; }
+
+        /// <summary>prepare 里的那道闸门（参数是 callId）。</summary>
+        public Func<string, Task>? BeforePrepare { get; set; }
+
+        /// <summary>收尾段的故障注入：返回异常就由它抛（参数是 callId）。</summary>
+        public Func<string, Exception?>? FinalizeFailure { get; set; }
 
         /// <summary>注册（同名替换）。</summary>
         /// <param name="tool">工具。</param>
@@ -457,9 +779,33 @@ public sealed class ToolCallSchedulerTests
         public ToolExecutionMode ExecutionMode(ToolExecutionInput input) =>
             Find(input.Name).Parallel ? ToolExecutionMode.Parallel : ToolExecutionMode.Exclusive;
 
-        /// <inheritdoc />
-        public ValueTask<ToolSchedulerStep> PrepareAsync(ToolExecutionInput input)
+        /// <summary>进到 prepare 的调用 id（快照）。</summary>
+        /// <remarks>
+        /// <b>"没派发"自己证明不了调度器停过</b>：真运行时的闸门一进 prepare 就会因取消而短路，
+        /// 于是兄弟即使被启动了也留不下"已经开始"的痕迹。要有"谁被端到 prepare 门口"这一格才判得动。
+        /// </remarks>
+        /// <returns>按进入顺序。</returns>
+        public string[] Prepares()
         {
+            lock (_gate)
+            {
+                return [.. _prepared];
+            }
+        }
+
+        /// <inheritdoc />
+        public async ValueTask<ToolSchedulerStep> PrepareAsync(ToolExecutionInput input)
+        {
+            lock (_gate)
+            {
+                _prepared.Add(input.CallId.Value);
+            }
+
+            if (BeforePrepare is { } gate)
+            {
+                await gate(input.CallId.Value).ConfigureAwait(false);
+            }
+
             var run = new ToolRunContext(new ToolExecution(
                 input.CallId,
                 input.RootCallId ?? input.CallId,
@@ -469,12 +815,23 @@ public sealed class ToolCallSchedulerTests
                 input.Agent,
                 input.Parent,
                 input.Schema));
-            return new ValueTask<ToolSchedulerStep>(new ToolSchedulerStep.Dispatch(run));
+
+            // 真运行时的闸门顺序是"取消 → pre-execute → 审批 → 守卫 → 取消"：**取消之后再取消一次**，
+            // 于是"在 pre-execute 里被取消"的调用拿到的是 FinalResult（还没派发就结束了），
+            // 不是 Dispatch。假接缝照抄这一格，因为"停不停兄弟"正是判据要看的那件事。
+            return input.Signal.IsAborted
+                ? new ToolSchedulerStep.FinalResult(run, ToolOutcomes.AbortedBeforeDispatch())
+                : new ToolSchedulerStep.Dispatch(run);
         }
 
         /// <inheritdoc />
         public async ValueTask<ToolSchedulerStep> DispatchAsync(ToolRunContext run)
         {
+            if (BeforeDispatch is { } gate)
+            {
+                await gate(run.CallId.Value).ConfigureAwait(false);
+            }
+
             var tool = Find(run.Execution.Name);
             var id = IdOf(run.Execution.Arguments);
             lock (_gate)
@@ -485,7 +842,12 @@ public sealed class ToolCallSchedulerTests
             var text = await tool.RunAsync(id).ConfigureAwait(false);
             return new ToolSchedulerStep.PostResult(
                 run,
-                new ToolExecutionResult.Success(null, [new TextBlock($"done-{text}")]));
+                new ToolExecutionResult.Success(
+                    null,
+                    [new TextBlock(text)],
+                    AdditionalContexts: tool.ExtraContext
+                        ? [Messages.CreateUserMessage([new TextBlock($"ctx-{run.CallId.Value}")], new ProbeSource())]
+                        : null));
         }
 
         /// <inheritdoc />
@@ -496,8 +858,15 @@ public sealed class ToolCallSchedulerTests
         }
 
         /// <inheritdoc />
-        public ValueTask<ToolExecutionResult> FinalizeAsync(ToolRunContext run, ToolExecutionResult result) =>
-            new(Finish(run, result));
+        public ValueTask<ToolExecutionResult> FinalizeAsync(ToolRunContext run, ToolExecutionResult result)
+        {
+            if (FinalizeFailure?.Invoke(run.CallId.Value) is { } failure)
+            {
+                throw failure;
+            }
+
+            return new(Finish(run, result));
+        }
 
         /// <summary>取当前注册的那个工具。</summary>
         /// <param name="name">工具名。</param>
