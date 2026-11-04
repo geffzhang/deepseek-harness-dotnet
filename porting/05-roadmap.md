@@ -25748,3 +25748,104 @@ M6 绿是**双闸门**（§243 第三次佐证）：`AppendUnstoredSuffixAsync` 
 - ⚠️ **判「装配失败」要三个落点各判一次**：异常原样交回（`Assert.Equal` 消息）、
   注册表与公告都空、同 id 能立刻重试。只判「抛了」会让残留到下一次才显形，
   而且报的是一句和真因无关的话。
+
+## §246 `agent-loop` 恢复的第二次装载：头部、公告起点、修复后缀的耐久往返（判据 3 条、变异 9 条 7 红 2 绿、`C368`）
+
+§245 留下两条欠账：`:599` 整条没一比一落（只在 `:621` 里补过 `Source == Resume` 一格），
+以及 §243／§245 两次 M6 绿都因「本片三条一条都不读盘」。本片取 `:581`／`:599`／`:683`
+一起收：三条都挂真 JSONL 后端、都判「第一个生命周期写进盘的东西，第二个生命周期读回来
+还在不在」。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `src/` | **一行没改**（连续第七片） |
+| `test/Dsh.AgentLoop.Tests/ResumeRoundTripTests.cs`（新，**362 行**） | 3 个方法；夹具 `MountAsync`／`TeardownAsync`／`SeedAsync`／`ReadStoredAsync`／`BalancedEvents`／`TextAdapter`／`TempRoot`／`CatalogFormat` |
+| `porting/scripts/mut_round_trip.py`（新，**371 行**） | 9 条变异，跨 `Dsh.AgentLoop` 与 `Dsh.Session` 两个工程（57 个 `.cs`） |
+| `porting/differences.jsonl`／`02-differences.md` | 新增 `C368`（**gap**），401 → **402**；另复用 `C147`／`C362`／`C364`／`C367` |
+
+### 三处设计决定
+
+**① 挂真后端、按上游顺序拆两个生命周期。** 这三条都在 `mountPersistentHarness` 上、
+全程没有 `vi.spyOn`；`C362`／`C364` 的替身范围只到「启动那组」与「取消边界那组」。
+顺序照 §244：`loop.DisposeAsync()` → `ctx.Fiber.DisposeAsync()` → 同 root 重挂，
+否则写锁与活事件路由还挂在第一个 `Context` 上。`C367` 的 `CatalogFormat` 同样照抄。
+
+**② `:599` 销掉 §245 的欠账，`:683` 对症两次 M6 绿。** `:599` 的
+`toEqual(['startup'])`／`toEqual(['resume'])` 两个生命周期逐字落齐，两个监听器都挂在
+root `Context` 上。`:683` 按上游**三次读回**物理日志（第一次拆句柄后／第二次活会话快照／
+第二次拆句柄后），三格字面量都是 `['turn/start', 'turn/end', 'session/end-seed']`：
+既判「后缀耐久落盘」，又判「第二次恢复不把 end-seed 再补一遍」。M4／M5／M6 三种不同的
+坏法分别落在这三格上。**三条全是一比一，没有本仓补格。**
+
+**③ `C368`：真后端上跑真回合会被无损校验拒掉。** 上游第一段的
+`followup` ＋ `waitForIdle` 在本仓过不了 —— 一次 followup 必产生 `AgentInboxSplicedEvent`，
+而 `EventLossless.CanStore` 的手写白名单（`C147`）只列了八种「字段全是标量」的事件，
+它没登记，fail-closed 抛 `session event batch is not losslessly JSON-serializable`。
+反射探针在十一个事件里只挑出这一种被拒（其余九种全部可存）。本片**不改 `src`**，
+把第一段换成「create 带一份两条平衡事件的 `Seed`」：同样把内容写进物理日志、同样公告
+`startup`，但不产生 inbox/spliced。判的是「第二个生命周期从盘上读回什么」，与回合事件
+本身无关，所以等价物是可观察后果而不是同一个动作序列。`C368` 记为 **gap**；等
+`EventLossless` 补上这一支，`:581`／`:599` 可换回真回合，`:947`（pending inject 跨
+resume）才有可能一比一落。
+
+### 判据（3 条，`Dsh.AgentLoop.Tests` 322 → **325**）
+
+| 上游 | 判据 | 钉的是什么 |
+|---|---|---|
+| `:581` | `ResumeOfANoCwdSessionKeepsAnUndefinedCwdHeader` | 不带 meta 创建（头里没有 cwd）→ 带 Seed 物化 → 重挂恢复 → `toBeUndefined()`；§244 的 `:572` 守 create 那一半 |
+| `:599` | `AgentCreatedFiresStartupForCreateAndResumeForResume` | 两个生命周期各一次公告，`['startup']` 与 `['resume']` |
+| `:683` | `AResumedSessionStoresItsRepairSuffixDurablyBeforePublication` | 三时点三格相同的三条事件序列；只判快照会让"只在内存里"全绿，只判第一次盘上内容会让"每次重复补一条"全绿 |
+
+### 变异（9 条：**7 红 / 2 绿 / 0 挂住 / 0 编译失败**，九条全部 `missed=[] extra=[]`）
+
+M1 恢复时给没 cwd 的头塞默认 cwd／M2 注册表 create 公告成 `Resume`／
+M3 恢复公告成 `Startup`／M4 后缀不写回句柄（宽）／M5 后缀游标不推进（重复补一遍）／
+M6 恢复时无条件再补一条 end-seed／M7 给 `BuildHeader` 的 cwd 塞默认值／
+M8 简易 create 入口公告成 `Resume`／M9 恢复头校验前先塞默认 cwd。
+
+**三条判据条条被打红**（T1←M1／M9；T2←M2／M3；T3←M4／M5／M6）。
+M3 连带 §245 的 `ResumeAwaitsSetup…`、M5 连带 §243 两条与 §244 的 `TORN`、
+M4 连带 §243／§244 三条盘上判据，**全部写进 `expected`**。
+两条绿都有理由：M7 改的 `BuildHeader` 只在 create 路径跑且无 meta 时提前返回，
+恢复的头是 `Session.FromRestore` 直接吃 `restored.Meta`；M8 改的简易入口不在本片
+两条 create 走的路上。
+
+### 实测
+
+- 判据：`Dsh.AgentLoop.Tests` **322 → 325**（+3，新文件 `ResumeRoundTripTests.cs`）。
+- 变异：9 条 **7 红 / 2 绿**；基线整个工程 **325 条全绿**，还原后重建再跑仍 **325 条全绿**。
+- 整份：第 **115** 次 45 工程 **5,799 通过 / 5 跳过 / 0 失败**（总计 5,804），只动一格、
+  其余 44 格逐位一致；`5,796 ＋ 3 = 5,799`；刷表后 `compare_baseline_196.py`
+  报 `✅ 所有已测工程逐位一致`，基线逐行相加 5,799 / 实测 5,799。
+- 构建：`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 27 秒）**；`slnx` 91 = `src` 42 ＋ `test` 49 ✓。
+- 差异号：401 → **402**，新增 `C368`（gap）。
+- 上游 `resume.spec.ts` 46 条（主节 35／取消边界 8／配置启动失败 3）：
+  已落 26 → **29**，余 20 → **17**（非配置 14 ＋ 配置启动失败 3）。
+
+### 教训
+
+- ⚠️ **「变异绿了」先证伪「落在被判路径上」。** M7 第一版预期红，实测 GREEN：
+  `SessionStore.BuildHeader` 只在 **create** 路径跑，不带 meta 时 `if (meta is null) return
+  header;` 提前返回；恢复走 `Session.FromRestore`、直接用 `restored.Meta`，
+  **根本不经过 `BuildHeader`**。⇒ 不是判据没牙齿，是那一格不在恢复路上。
+  补 M9 从 `Session` 的恢复头校验那一层注入同一个错才红，M1／M9 于是成为
+  「同一个因、两个接缝」的一对。**和 §245 的「本片没判 ≠ 全仓没判」是同一族：
+  判之前先问"这一句到底在不在跑的那条路上"。**
+- ⚠️ **预期里的「宽变异」要按实测收窄。** M6 把 end-seed 守卫改成恒真，第一版把
+  §243／§244 三条写进 `expected`，实测 `missed` 三条 —— 那些播种日志构造时本来就不以
+  end-seed 收尾，补与不补都是一条；只有 T3 的**第二次恢复**（读回来的日志已经以
+  end-seed 收尾）才看得出重复。**"上游没判过的那一半"恰好是"第二次"。**
+- ⚠️ **collateral 要分清"夹具后果"与"别的缺陷"。** M4 的四条 extra：
+  `RollbackCloseTests` 两条把故障注入挂在 `AppendAsync` 上（不调用 append ⇒
+  `Assert.Throws: No exception was thrown`），T1／T2 的带 Seed create 靠这次 append
+  物化物理日志（不写句柄 ⇒ 第二生命周期 `SessionPersistenceNotFoundException`）。
+  同一个因、四个落点，写进 `expected` 并注明，**别记成"判据漏了四个缺陷"**。
+- ⚠️ **真后端不是"挂上去就能跑回合"。** 前几片用内存替身跑真回合都正常，换真后端
+  才撞上 `EventLossless` 的 fail-closed 白名单。⇒ 换夹具时先问"新夹具多守了哪一道
+  原来没有的闸门"，别把守卫拒掉记成"测试框架坏了"。先用反射探针定位到具体事件类型，
+  再决定是补产品代码还是换等价夹具（本片选后者并登记 `C368`）。
+- ⚠️ **不带事件的 create 不会物化**。真后端只在第一次成功追加时落日志，
+  所以"create 完立刻拆掉、再重挂恢复"读到的是 `SessionPersistenceNotFoundException`；
+  带一份 `Seed` 才让两个生命周期真的接得上。
