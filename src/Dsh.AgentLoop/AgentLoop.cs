@@ -31,11 +31,12 @@ using PromptService = Dsh.SystemPrompt.SystemPrompt;
 /// 先撤工厂槽，再拆账（投影的撤销已经包在账的后面）。
 /// </para>
 /// <para>
-/// <b>配置驱动的启动不在这里（§239）。</b> 上游构造函数最后那段
+/// <b>配置驱动的启动就在构造函数里，而且是同步发起的。</b> 上游构造函数最后那段
 /// <c>for (const { id, sessionId, cwd, resumeSessionId, ... } of this.config.agents)</c>
-/// 与 <c>resumeWith</c> 同生共死（它两个分支里有一个就是延后恢复），
-/// 于是它跟着恢复那一片走。本类现在**不接受**任何配置代理——不是"接了但没跑"，
-/// 是根本没写：那样才不会有"删掉不红"的一段。
+/// 逐条起工作：没有 <c>resumeSessionId</c> 的走"创建或按精确身份恢复"，有的走
+/// <b>延后恢复</b>（挂一个 <c>ctx.inject(['sessionPersistence'], …)</c> 的 effect，
+/// 等持久化后端出现再恢复）。两条路都是 fire-and-forget——启动不许把构造拖住，
+/// 失败经 <see cref="ConfiguredStartupFailureReporter"/> 咽下去（§239）。
 /// </para>
 /// </remarks>
 /// <seealso cref="PreparedAgent"/>
@@ -51,6 +52,12 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
     private readonly AgentLoopConfig _config;
     private readonly IEffectHandle _transactions;
     private readonly IEffectHandle _factorySlot;
+
+    /// <summary>配置启动失败的上报器（§185 的类，§239 的调用点）。</summary>
+    private readonly ConfiguredStartupFailureReporter _startupReporter;
+
+    /// <summary>每条"延后恢复"配置项挂下的 effect（撤 fiber 用，按注册序倒着拆）。</summary>
+    private readonly List<IEffectHandle> _resumeEffects = [];
 
     /// <summary>装一个工厂。</summary>
     /// <param name="ctx">工厂自己的上下文；注册与生命周期都挂在它的 fiber 上。</param>
@@ -154,6 +161,12 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
         // 本仓 `Variable` 的缺省调用方也是那个服务，于是寿命同样跟着它（C359）。
         _ = _systemPrompt.Variable("provider", static context => (context.Agent as IAgent)?.Options.Provider);
         _ = _systemPrompt.Variable("model", static context => (context.Agent as IAgent)?.Options.Model);
+
+        // ⚠️ 上游把这段写在构造函数里，**在**三处 effect 之后：于是 fiber 卸载时
+        // resume 那几条 effect 先拆、再撤工厂槽、最后拆账（组内逆序）。
+        // 本仓没有 fiber 卸载，顺序由 DisposeAsync 显式照抄（C358）。
+        _startupReporter = new ConfiguredStartupFailureReporter(ctx, _ownership);
+        StartConfiguredAgents();
     }
 
     /// <summary>工厂自己产出的、已经发布出去的配置（判据与内省用）。</summary>
@@ -263,13 +276,270 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
     /// <exception cref="AgentLoopAggregateException">两条以上失败。</exception>
     /// <remarks>
     /// <b>顺序就是上游的组内逆序。</b> 上游注册了三个 effect（transactions、setFactory、两条变量），
-    /// fiber 卸载时按逆序拆，而 <c>transactions</c> 自己的三个条目也是逆序——
-    /// 合起来是"先撤工厂槽、再拆账、账拆完再撤两个投影"。
+    /// 再加上每条"延后恢复"配置项各一个 <c>agentLoop.resume(&lt;id&gt;)</c>；fiber 卸载时按逆序拆，
+    /// 而 <c>transactions</c> 自己的三个条目也是逆序——合起来是"先撤 resume 那几条、
+    /// 再撤工厂槽、再拆账、账拆完再撤两个投影"。
     /// </remarks>
     public async ValueTask DisposeAsync()
     {
+        // 先拆"延后恢复"那几条（条目自身倒序）：它们各持一个 inject 子 fiber，
+        // 而那个子 fiber 里的恢复一旦在拆解之后才开始发布，就会往一个已经关掉的世界里装。
+        for (var index = _resumeEffects.Count - 1; index >= 0; index--)
+        {
+            await _resumeEffects[index].DisposeAsync().ConfigureAwait(false);
+        }
+
         await _factorySlot.DisposeAsync().ConfigureAwait(false);
         await _transactions.DisposeAsync().ConfigureAwait(false);
+    }
+
+    // ── 配置驱动的启动（上游构造函数末尾那段 for 循环，§239） ──────────────────
+
+    /// <summary>逐条发起配置里的声明式代理（上游构造函数末尾的 <c>for (… of this.config.agents)</c>）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>两条路，分岔只看 <c>resumeSessionId</c>。</b> 没有它（或它是空串）走"创建或按精确身份恢复"：
+    /// 这是一条**立刻**开始的工作，登记进 <see cref="FactoryOwnership.TrackStartup"/>。
+    /// 有它则走延后恢复：挂一个 <c>ctx.inject(['sessionPersistence'], …)</c> 的 effect，
+    /// 等后端出现再恢复——上游注释说的是"deferred resume"，因为配置先于后端装载是常态。
+    /// </para>
+    /// <para>
+    /// <b>没有 <c>sessionId</c> 时 id 是**铸造**出来的</b>（<c>${id}-session-${randomUUID()}</c>）：
+    /// 一个固定 id 会让第二轮启动撞上"已经存在"，于是这条配置只能跑一次。
+    /// 有 <c>sessionId</c> 时才去问后端在不在：在就"恢复或创建"，不在就纯创建。
+    /// </para>
+    /// <para>
+    /// <b>两条路都不许把构造拖住，也不许抛。</b> 上游用 <c>.then(…, onError)</c> 与
+    /// <c>.catch(…)</c> 把失败收进上报器；一个坏配置不该让整个插件装载失败。
+    /// </para>
+    /// </remarks>
+    private void StartConfiguredAgents()
+    {
+        foreach (var agent in _config.Agents)
+        {
+            var meta = agent.Cwd is null ? null : new SessionCreationMeta { Cwd = agent.Cwd };
+
+            if (agent.ResumeSessionId is null or { IsEmpty: true })
+            {
+                var configuredId = agent.SessionId
+                    ?? new SessionId($"{agent.ConfigId}-session-{Guid.NewGuid():D}");
+
+                // 上游只在**给了精确 id** 时才去看后端：没有 id 就没有"恢复"可言。
+                var persistence = agent.SessionId is null
+                    ? null
+                    : _ctx.Get<SessionPersistence>(SessionPersistence.ServiceName, strict: false);
+
+                _ownership.TrackStartup(persistence is null
+                    ? CreateConfiguredQuietlyAsync(agent, configuredId, meta)
+                    : RestoreConfiguredQuietlyAsync(_ctx, persistence, agent, configuredId, meta));
+                continue;
+            }
+
+            var resumeId = agent.ResumeSessionId.Value;
+            _resumeEffects.Add(_ctx.Effect(
+                () =>
+                {
+                    var fiber = _ctx.Inject(
+                        new Dictionary<string, object?>(StringComparer.Ordinal)
+                        {
+                            [SessionPersistence.ServiceName] = null,
+                        },
+                        (childCtx, _) =>
+                        {
+                            // 上游 `void this.resumeWith(...).catch(...)`：不等、不抛。
+                            _ = ResumeConfiguredQuietlyAsync(_ctx, childCtx, agent, resumeId);
+                            return Effect.None.Instance;
+                        },
+                        $"agentLoop.resume({agent.ConfigId})");
+
+                    return new Effect.Disposer(() => new ValueTask(fiber.DisposeAsync()));
+                },
+                $"agentLoop.resume({agent.ConfigId})"));
+        }
+    }
+
+    /// <summary>纯创建那条路的收口：失败上报，绝不外抛（上游 <c>create(...).then(noop, report)</c>）。</summary>
+    /// <param name="agent">配置里那一条。</param>
+    /// <param name="id">铸造或精确的会话身份。</param>
+    /// <param name="meta">会话元数据（<c>cwd</c>）。</param>
+    /// <returns>工作结束（永不失败）。</returns>
+    private async Task CreateConfiguredQuietlyAsync(
+        ConfiguredAgent agent,
+        SessionId id,
+        SessionCreationMeta? meta)
+    {
+        try
+        {
+            _ = await CreateAsync(id, agent.Options, meta).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            _startupReporter.Report(agent.ConfigId, ConfiguredStartupAction.Restore, id, error);
+        }
+    }
+
+    /// <summary>"恢复或创建"那条路的收口（上游 <c>restoreOrCreateConfigured(...).catch(report)</c>）。</summary>
+    /// <param name="ownerCtx">调用方上下文。</param>
+    /// <param name="persistence">持久化后端。</param>
+    /// <param name="agent">配置里那一条。</param>
+    /// <param name="id">精确的会话身份。</param>
+    /// <param name="meta">会话元数据。</param>
+    /// <returns>工作结束（永不失败）。</returns>
+    private async Task RestoreConfiguredQuietlyAsync(
+        Context ownerCtx,
+        SessionPersistence persistence,
+        ConfiguredAgent agent,
+        SessionId id,
+        SessionCreationMeta? meta)
+    {
+        try
+        {
+            await RestoreOrCreateConfiguredAsync(ownerCtx, persistence, id, agent.Options, meta)
+                .ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            _startupReporter.Report(agent.ConfigId, ConfiguredStartupAction.Restore, id, error);
+        }
+    }
+
+    /// <summary>延后恢复那条路的收口（上游 <c>resumeWith(...).catch(report)</c>，动作是 <c>resume</c>）。</summary>
+    /// <param name="ownerCtx">调用方上下文。</param>
+    /// <param name="childCtx">inject 出来的子上下文（后端从它取）。</param>
+    /// <param name="agent">配置里那一条。</param>
+    /// <param name="resumeId">要恢复的持久化身份。</param>
+    /// <returns>工作结束（永不失败）。</returns>
+    private async Task ResumeConfiguredQuietlyAsync(
+        Context ownerCtx,
+        Context childCtx,
+        ConfiguredAgent agent,
+        SessionId resumeId)
+    {
+        try
+        {
+            // inject 保证了这条依赖在场：缺席时回调根本不会被调用（上游 `childCtx.sessionPersistence`）。
+            var persistence = childCtx.Get<SessionPersistence>(SessionPersistence.ServiceName)!;
+            _ = await ResumeWithAsync(ownerCtx, persistence, new ResumeAgentOptions
+            {
+                ResumeSessionId = resumeId,
+                AgentOptions = agent.Options,
+            }).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            _startupReporter.Report(agent.ConfigId, ConfiguredStartupAction.Resume, resumeId, error);
+        }
+    }
+
+    /// <summary>在重挂载时恢复一个已物化的精确身份，首次使用时则创建它（上游 <c>restoreOrCreateConfigured</c>）。</summary>
+    /// <param name="ownerCtx">调用方上下文。</param>
+    /// <param name="persistence">持久化后端。</param>
+    /// <param name="sessionId">精确的会话身份。</param>
+    /// <param name="agentOptions">循环选项。</param>
+    /// <param name="meta">会话元数据。</param>
+    /// <returns>工作结束。</returns>
+    /// <exception cref="Exception">后端失败、所有权冲突或日志损坏——只有"真的没有这个会话"才回落创建。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>先等同一个 id 的旧生命周期排空。</b> 重挂载（插件被换掉、或第二份配置）撞上的可能是
+    /// 一个**正在收干**的旧条目：它已经从注册表摘掉之前，<c>enter</c> 会把它当作活得对手。
+    /// 于是这里先等"两个注册表都查不到它"。
+    /// </para>
+    /// <para>
+    /// <b>只有 <see cref="SessionPersistenceNotFoundException"/> 才回落创建。</b> 上游注释点了这句：
+    /// 损坏、所有权冲突、后端故障都要**保持喧闹**——把"打不开"读成"没有"会让一次数据故障
+    /// 悄悄变成一个空会话。
+    /// </para>
+    /// </remarks>
+    private async Task RestoreOrCreateConfiguredAsync(
+        Context ownerCtx,
+        SessionPersistence persistence,
+        SessionId sessionId,
+        AgentOptions agentOptions,
+        SessionCreationMeta? meta)
+    {
+        await WaitForDrainingConfiguredIdentityAsync(ownerCtx, sessionId).ConfigureAwait(false);
+        if (!_ownership.IsActive())
+        {
+            return;
+        }
+
+        try
+        {
+            _ = await ResumeWithAsync(ownerCtx, persistence, new ResumeAgentOptions
+            {
+                ResumeSessionId = sessionId,
+                AgentOptions = agentOptions,
+            }).ConfigureAwait(false);
+            return;
+        }
+        catch (Exception error)
+        {
+            if (!_ownership.IsActive())
+            {
+                return;
+            }
+
+            if (error is not SessionPersistenceNotFoundException)
+            {
+                throw;
+            }
+        }
+
+        _ = await CreateAsync(sessionId, agentOptions, meta).ConfigureAwait(false);
+    }
+
+    /// <summary>等一个还在收干的同 id 生命周期把登记摘完（上游 <c>waitForDrainingConfiguredIdentity</c>）。</summary>
+    /// <param name="ownerCtx">调用方上下文（监听器挂在它上面）。</param>
+    /// <param name="sessionId">要等的身份。</param>
+    /// <returns>两个注册表都查不到它时完成；工厂开始拆解也完成。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>只在"还有条目占着这个 id"时才等。</b> 一个**活得好好的**占位者不是收干，是一次冲突——
+    /// 那件事交给下面的 create/resume 自己去报，等它只会永远等下去。
+    /// </para>
+    /// <para>
+    /// <b>两个事件都要听，而且先查一次。</b> "两条都摘掉"可能发生在挂监听器**之前**
+    /// （两个条目本来就是分开摘的），所以挂完立刻补查一次，否则那一次永远等不到。
+    /// </para>
+    /// </remarks>
+    private async Task WaitForDrainingConfiguredIdentityAsync(Context ownerCtx, SessionId sessionId)
+    {
+        if (_agents.Get(sessionId) is null && _sessions.Get(sessionId) is null)
+        {
+            return;
+        }
+
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        void CheckReleased()
+        {
+            if (_agents.Get(sessionId) is null && _sessions.Get(sessionId) is null)
+            {
+                released.TrySetResult();
+            }
+        }
+
+        var disposeAgent = ownerCtx.On(AgentEventNames.Disposed, _ =>
+        {
+            CheckReleased();
+            return null;
+        });
+        var disposeSession = ownerCtx.On(SessionStore.DisposedEvent, _ =>
+        {
+            CheckReleased();
+            return null;
+        });
+        try
+        {
+            CheckReleased();
+            await _ownership.WaitWhileActive(released.Task).ConfigureAwait(false);
+        }
+        finally
+        {
+            await disposeAgent.DisposeAsync().ConfigureAwait(false);
+            await disposeSession.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>装一条代理的驱动器、作用域与一个记忆化的反向拆除（上游 <c>prepare</c>）。</summary>

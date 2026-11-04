@@ -25087,3 +25087,103 @@ M8 装配失败不回滚／M9 owner 卸载不中止装配／M10 活代理不记�
 - ⚠️ **快照目录与产物要分开管**：还原 `src` 之后**必须重建**才谈得上"跑的是原始代码"（§237 已记），
   这一轮又补一条——还原后的重建**失败**时不许再去跑那个 exe（`--no-incremental` 已经把产物清掉，
   直接跑只会抛 `FileNotFoundError` 并把真实报错盖掉）。
+
+## §239 `agent-loop` 配置驱动的启动：创建、按精确身份恢复、延后恢复、四种失败形态（判据 13 条、变异 13 条 10 红 3 绿、`C362`–`C363`）
+
+上游 `packages/core/agent-loop/src/index.ts` 里 §238 硬切出去的那 75 行：构造函数末尾的
+`for (const {id, sessionId, cwd, resumeSessionId, ...options} of this.config.agents)`
+（`400–424`）＋ `restoreOrCreateConfigured`（`447–468`）＋ `waitForDrainingConfiguredIdentity`（`469–496`）。
+
+**为什么当时要切**：那三件与 `resumeWith` 同生共死——延后恢复走的是
+`ctx.inject(['sessionPersistence'], …)`，只有**装载管线**把 `sessionPersistence` 当服务装进来之后才有意义。
+本片把它单独做出来的时候，判据仍然靠手搭的服务表（`C362` 就是这件事的账），但判断的形状终于是上游那个。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `src/Dsh.AgentLoop/AgentLoop.cs`（改，1021 → **1291 行**） | 构造函数末尾 `StartConfiguredAgents()`；新增 `CreateConfiguredQuietlyAsync`／`RestoreConfiguredQuietlyAsync`／`ResumeConfiguredQuietlyAsync`／`RestoreOrCreateConfiguredAsync`／`WaitForDrainingConfiguredIdentityAsync`；两个字段 `_startupReporter`／`_resumeEffects`；`DisposeAsync` 改成"先拆延后恢复那几条（倒序）→ 撤工厂槽 → 拆账" |
+| `test/Dsh.AgentLoop.Tests/ConfiguredStartupTests.cs`（新，**954 行**） | 13 次执行 ＝ 12 个方法 ＋ 1 个两行 `Theory`；夹具 `Stack`／`StartAsync`／`Reload`／`ArmIdle`／`Eventually`／`Promptly`／`HoldAsync`／`ReadStoredEventsAsync`／`RenderedText`／`FakePersistence`／`UnrenderableValue`／`TextAdapter` |
+| `porting/scripts/mut_configured_startup.py`（新） | 13 条变异；快照整个 `src/Dsh.AgentLoop/*.cs`，变异落在 `AgentLoop.cs` 与 `AgentLoopStartup.cs` 两个文件上 |
+
+### 三处设计决定
+
+**① 分岔只看 `resumeSessionId`，id 有三个来源。** 没有 `resumeSessionId`（或它是空串）走"立刻开始"：
+`sessionId` 给了就**按精确身份**恢复或创建，没给就把 `${id}-session-${uuid}` **铸造**出来；
+有 `resumeSessionId` 则挂一条 effect 等后端出现。去问后端的只有"给了精确 id"那一种——
+没有 id 就没有"恢复"可言（上游只在这一支上调 `ctx.get('sessionPersistence')`）。
+
+**② 延后恢复是一条 effect，不是一个 task。** 上游 `ctx.effect(() => { const fiber = ctx.inject(...); return fiber.dispose })`：
+效果节点**拥有**那个子 fiber。本仓没有 fiber 卸载（`C358`），于是 `DisposeAsync` 显式照抄组内逆序，
+把 `_resumeEffects` 摆在第一位拆（`C363` 记的是"形状不可枚举"这一半）。
+
+**③ 只回落 `SessionPersistenceNotFoundException`。** 上游注释点名：损坏、所有权冲突、后端故障都要**保持喧闹**——
+把"打不开"读成"没有"会让一次数据故障悄悄变成一个空会话。判据 `ContainsAnExactIdPersistenceOpenFailure`
+的第一格（整句警告）与最后一格（注册表里没有它）合起来才排除那个错法。
+
+### 判据（13 条，`Dsh.AgentLoop.Tests` 282 → **295**）
+
+| # | 上游 | 判的是什么 |
+|---|---|---|
+| 1 | `config-session-id:131` | 精确身份在"只重装 `AgentLoop`"的重载里被恢复（派生历史有 `remember me`、落盘 `turn/start` 恰好两条） |
+| 2 | `:160` | 重载撞上还在收干的同 id 会先等它排空（排干期间不发布、失败一条都没有、排干后新条目带旧历史） |
+| 3 | `:207` | 重载在旧生命周期还在收干时被取消：什么都不许发布，排干之后也不许补做 |
+| 4 | `:242` | 没有后端时的一次创建失败被咽下并上报（连"纯创建"这条路报的动作名也是 `restore`） |
+| 5 | `:263` | 精确身份的打开失败被咽下、上报，而且坏监听器不拖累别人（`threw`／`rejected` 两句文案各一条） |
+| 6 | `:299` | 连"把原因渲染成字符串"都会抛的时候，上报照旧不许把别人拖下水（三句警告都退成 `<unrenderable value>`） |
+| 7 | `:335` | 拆解开始时还挂着的打开，之后 resolve 要**关掉句柄**、reject 要**咽掉**（`Theory` 两行） |
+| 8 | `:369` | 延后恢复挂在工厂自己的账上：工厂拆了，它也不会在后端出现之后偷偷发布 |
+| 9 | `:388` | 铸造的 id 每轮都是新的、代理 id 等于会话 id、配置标签在注册表里查不到 |
+| 10 | `:436` | `resumeSessionId` 接着一份已持久化的历史继续（活代理身份**就是**那个 id） |
+| 11 | `:483` | 恢复一个不存在的会话被咽下：一条警告、没有代理、不崩（动作名是 `resume`） |
+| 12 | `:511` | 工厂拆掉之后的失败报告被静默丢弃（不报也不记） |
+
+（表里 12 行对应 13 次执行：第 7 行是 `Theory` 两行。）
+
+### 变异（`porting/scripts/mut_configured_startup.py`，13 条 **10 红 / 3 绿**）
+
+M1 铸造 id 固定／**M2 拆解不拆延后恢复那几条 effect（GREEN）**／M3 任何打开失败都回落创建／
+M4 恢复前不等排干／**M5 等排干时只查代理条目（GREEN）**／M6 延后恢复失败的动作用 `restore` 报／
+M7 上报器不看所有权（打中的是 §185 那条旧判据）／M8 纯创建那条路的失败不上报／M9 迟到的那次打开不关句柄／
+**M10 排干之后不看所有权就继续（GREEN）**／M11 所有权不活跃时照样上报（catch 侧 ＋ 上报器两处一起拆）／
+M12 恢复那条路退化成纯创建（宽变异，红五格）／M13 延后恢复也铸造新 id。
+
+**13 条判据里被至少一条变异打红的有 10 条**；两条一条没被打到，各有各的原因（写在脚本头注里）：
+`CancelsAnExactIdReload…` 与 `DisposingTheLoopTearsDownTheDeferredResume…`。**它们今天没有牙齿**，
+原因不是漏判，而是"工厂不活跃就不许继续"这条规则在本仓**写了四遍**（两道 `IsActive()` 检查 ＋
+`ResumeWithCoreAsync` 的 `agent loop is not active` ＋ 上报器自己的闸门），删掉任一处其余兜得住。
+
+### 实测
+
+- 判据：`Dsh.AgentLoop.Tests` **282 → 295**（**+13**，新文件 `ConfiguredStartupTests.cs`）。
+- 变异：13 条 **10 红 / 3 绿（各带理由）/ 0 挂住 / 0 编译失败**，基线是整个工程 **295 条全绿**，
+  还原后 295 条再跑一遍仍全绿。
+- 整份：第 **108** 次 45 工程 **5,769 通过 / 5 跳过 / 0 失败**（总计 5,774，45 格全是当场汇总行，
+  最长 `Dsh.Boot.AppBoot.Tests` 8 秒、没有一格撞 180 秒上限），只动一格、其余 **44 格逐位一致**；
+  `5,756 ＋ 13 = 5,769`。
+- 构建：`dotnet build Dsh.slnx` **0 警告 0 错误（1 分 18 秒，增量）**；`slnx` 91 = `src` 42 ＋ `test` 49 ✓。
+- 差异号：395 → **397**（`C362` accepted ／ `C363` gap）。
+
+### 教训
+
+- ⚠️ **判据红起来先问夹具，别先改判据**（这一片 9 条红，三类根因全在夹具里）：
+  ① `StartAsync` 只在 `persistence: true` 时装后端，而"打断 `OpenAsync`"的用例传的是
+  `persistence: false` ＋ `backendFactory` ⇒ 后端根本没装，五条判据挂在 `Eventually` 的 5 秒上；
+  ② 同一个 `PromptService` 上装第二份 `AgentLoop` 会重复注册 `provider`／`model` 两条变量
+  （上游靠"两次 `ctx.plugin` 各得一个插件作用域"避开，本仓没有装载层 `C264` ⇒ 夹具要
+  `ctx.Isolate("systemPrompt")`，`C359` 记的是同一件事的另一半）；
+  ③ 内存替身没订阅 `session/event`，于是"这一轮真的写进去了"那条断言永远看到空集
+  ——真后端靠 `JsonlBackend.RouteLiveEvent` 收活事件，替身必须自己补这一句。
+- ⚠️ **"等 idle"必须先挂监听器再入队**：本仓的假适配器可以同步跑完，`Followup` 之后再订阅会漏掉
+  那条 `agent/status idle` 边——症状是**挂住**（有界等待把它变成红，但读起来像超时）。
+- ⚠️ **同一个因写几处就要一起改**（M7／M11）：删掉上报器的 `IsActive()` 一条，本片那条判据仍是绿
+  ——它的牙齿在 `RestoreOrCreateConfiguredAsync` 的 catch 侧闸门上；两处一起拆才红。
+  **"改了一处还是绿"与"删了绿"是同一个形状**（§238 M2 同族，这一片是第二次）。
+- ⚠️ **夹具里没有那条缝，变异就绿得有理**（M5）：本仓拆除顺序把"摘代理"与"摘会话"放在同一个同步段，
+  于是"只查代理条目"与"两个都查"等价——这不是判据不够，是**那一格在这份夹具上不可观测**。
+  会话条目单独存活的形态不在这条路线上。
+- ⚠️ **没有牙齿的判据要写明**（`CANCELDRAIN`／`DEFERRED`）：一条判据写着却不红，比没有判据更危险
+  ——它让"这一格有人看着"变成假象。本片两条都写进了脚本头注，并指明"要给它牙齿得先有什么"
+  （`DEFERRED` 要的是 `getEffects()`，即 `C363`）。
+- ⚠️ **有界等待是判据的一部分**：M1 的红是 `Eventually` 在 5 秒后抛 `TimeoutException`，不是断言在响。
+  红对了，但读日志的人要先分清"哪一句在响"（§228 同族）。
