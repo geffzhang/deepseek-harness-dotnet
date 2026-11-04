@@ -25382,3 +25382,94 @@ M7 拆除时根本不关句柄／M8 被放弃的操作不交给回收函数。
   （`C364`）的第二次，也是"替身必须兑现真后端的承诺"的第二次。
 - ⚠️ **两条创建入口各写了一遍关闭**（`AgentLoop.CreateAsync` 与 `SetupAndPublishAsync`），
   只判一条会让另一条"漏关也绿"。M1／M2 分别打两条，正是为此。
+
+## §242 `agent-loop` 拆解的结局：拒绝之后世界是什么样子（判据 3 条、变异 8 条 8 红、`C366`）
+
+上游 `packages/core/agent-loop/tests/resume.spec.ts` 主节里紧邻的三条：`:192`（最后一次关句柄失败
+⇒ 注册表照摘、然后拒绝）、`:220`（机器层失败 ＋ 关闭失败 ⇒ **一条**聚合拒绝，内层按发生顺序）、
+`:240`（`dispose` 放掉那个已存会话的写所有权 ⇒ 同一句 `open(write)` 能成功）。
+**与 §241 是同一个方法的两面**：那一片判"回滚里关不掉不许盖住主因"，这一片判"拆解自己就是主因时
+它怎么交出去"。§241 的判决表里那条 **M6 绿**（"拆除时把关闭失败咽掉"不红）**正好由这一片接手**。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `src/` | **一行没改** |
+| `test/Dsh.AgentLoop.Tests/DisposalOutcomeTests.cs`（新，**575 行**） | 3 个方法；夹具 `Stack`／`StartAsync`／`Eventually`／`Promptly`／`TextAdapter`／`ScriptedPersistence`（`OnLiveEvent`／`CloseFailure`／`Writers`／`IsMaterialized`）／`FakeHandle` |
+| `porting/scripts/mut_disposal_outcome.py`（新） | 8 条变异；落点全在 `AgentLoop.TeardownAsync` 的三段 `try` ＋ 摘注册表 ＋ `CollectedFailures`／`AgentLoopAggregateException` |
+
+**`src` 第三次一行没改**（§240／§241／§242 连续三片）：拆解的三段 `try`、`failures` 列表、
+`CollectedFailures.Throw` 的分条数决策在 §238 就写对了。本片补的是**结局**上那三格。
+
+### 三处设计决定
+
+**① 注册表必须在拒绝之前摘掉。** 上游措辞是 "releases the registries, **_then_** rejects disposal"。
+三条判据都在"拒绝之后"接着断言 `agents.get`／`sessions.get`／重开——一个**先抛后拆**的实现
+在"有没有抛"这一格上照样绿。M2 就是这一格：它在 `detachAgent`／`detachSession` 外面套一层
+`if (failures.Count == 0)`，一跑就红，而红的位置正是"拒绝之后注册表空了"那三行。
+
+**② `not found` 与 `already owned` 是两个世界。** `:192` 判的是前者：真正的关闭跑过（写所有权放掉）、
+而日志从没落过盘（这个会话等于没发生过）。一个"抛之前就把异常扔出去"的实现会让它落在后者
+（`already owned`）——那句断言一写就得是 `SessionPersistenceNotFoundException`，不是
+"`open` 失败了"这种含糊形状。**替身这边还有一条同样的陷阱**：`create` 那一刻就占了写所有权，
+所以 `OpenAsync` 里"所有权"必须排在"物化"**之前**判。顺序反了，`:240` 的前半句会在 `create`
+之后立刻报 `not found`——而红的原因在替身里，不在被测实现里（第一次跑就撞上了这一格）。
+
+**③ 一条替换点（`C366`）。** 上游 `:220` 用 `vi.spyOn(machine.scope, 'dispose').mockRejectedValue(…)`
+造机器层失败。本仓 `Scope` 是 **sealed** 类、`DisposeAsync` 是**非虚**方法、`ReactLoopAgent.Scope`
+是只读字段 ⇒ 没有替换点。改法：反射把私有记忆位 `_disposing`（`_disposing ??= QuiesceAsync(_fiber)`）
+塞成一条已失败的 `Task` —— 那正是 `mockRejectedValue` 在 JS 上做到的事（替换一个**被提供的对象**的
+行为，不是给生产代码开测试口子）。**判据本身与上游逐字一致**：聚合类型、钉住的那句消息、
+内层两条的**顺序**。`FailScopeDisposal` 找不到字段就当场抛，不会静默退化成"只有关闭失败"。
+
+### 判据（3 条，`Dsh.AgentLoop.Tests` 310 → **313**）
+
+| 上游 | 判据 | 钉的是什么 |
+|---|---|---|
+| `:192` | `ARejectingFinalWriterCloseReleasesTheRegistriesThenRejectsDisposal` | 单条失败**原样**抛（`close exploded`）、真正的关闭跑过、两个注册表皆空、重开报 `not found`（不是所有权冲突） |
+| `:220` | `CombinesAMachineTeardownFailureWithACloseFailureIntoOneRejection` | 拒绝是 `AgentLoopAggregateException`；`Message` **逐字**等于 `agent "<id>" disposal failed`；`InnerExceptions` 顺序 `['scope exploded','close exploded']`；注册表空 |
+| `:240` | `AgentDisposeReleasesWriteOwnershipOfItsStoredSession` | 活着时 `open(write)` 报 `already owned…`；跑一个回合物化之后 `dispose`，再 `open(write)` 成功且 `Access == Write` |
+
+### 变异（8 条：8 红 / 0 绿 / 0 挂住 / 0 编译失败）
+
+M1 关句柄失败不入账／M2 有失败就不摘注册表／M3 只摘 agent 不摘 session／M4 作用域失败不入账／
+M5 只抛第一条不聚合／M6 聚合消息回到 `AggregateException` 的追加形态／M7 内层顺序反转／
+M8 拆除时根本不关句柄。
+
+**三条判据条条被打红过**（T1←M1／M2／M3／M8；T2←M1／M2／M3／M4／M5／M6／M7／M8；T3←M8）。
+**§241 那条 M6 绿在这一片红了**——同一格代码，上一片判的是"回滚里吞掉是对的"，这一片判的是
+"拆解时吞掉就错了"。这就是"同一个因写两处"的反面：**判据换了，绿红就换了**。
+
+`extra` 三处，都要写清理由：
+
+- **M6**（消息回到追加形态）连带 `FactoryOwnershipTests.SeveralFailuresAreAggregatedInOrderWithThePinnedMessage`：
+  `AgentLoopAggregateException.Message` 是**一条**属性被 per-agent 与 loop 级两处钉住，而两处钉的不是
+  同一句（一个含 id、一个是 `agent loop`）。收窄它得在 `AgentLoop.cs` 里另写一个构造 ⇒ 那已经不是同一个因。
+- **M3**（只摘 agent 不摘 session）连带 **11 条**：`detachSession` 是**唯一**一处"把会话从注册表摘掉"的
+  调用，凡是拆解之后读 `sessions.get` 的判据都跟着红。宽度是结构决定的，判决表照实记。
+- **M1／M8** 连带 §241 的几条：同一个关闭／同一份 `failures` 在另一条路上的记账。
+
+### 实测
+
+- 判据：`Dsh.AgentLoop.Tests` **310 → 313**（**+3**，新文件 `DisposalOutcomeTests.cs`）。
+- 变异：8 条 **8 红 / 0 绿**，基线是整个工程 **313 条全绿**，还原后 313 条仍全绿。
+- 整份：第 **111** 次 45 工程 **5,787 通过 / 5 跳过 / 0 失败**（总计 5,792），只动一格、
+  其余 **44 格逐位一致**；`5,784 ＋ 3 = 5,787`。
+- 构建：`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 17 秒）**；`slnx` 91 = `src` 42 ＋ `test` 49 ✓。
+- 差异号：399 → **400**（`C366` accepted）。
+
+### 教训
+
+- ⚠️ **"拒绝了"不等于"按正确顺序拒绝了"**。这一片的八条变异里，有五条（M2／M4／M5／M6／M7）
+  让拒绝**照样发生**、只改变它的形状：摘注册表的时机、聚合的条数、消息的形态、内层的顺序。
+  判据只要写成 `ThrowsAnyAsync` 或 `Contains`，这五条全绿。
+- ⚠️ **替身的检查顺序也会造出假红**。`:240` 第一次跑红在 `not found` 而不是 `already owned`，
+  原因是我把"物化"判在"所有权"前面。**红在替身里比红在实现里更难认**：症状（"创建之后会话就不存在"）
+  看起来完全像是被测代码没登记所有权。
+- ⚠️ **一个方法可以从"被替换"退化成"被反射"**。`C364`／`C365` 是"那个点不存在，改判后果"；
+  这一片是第三种：**点存在但是类型封死的**，于是用反射去改它的状态位。分界在于
+  "改的是**被提供的对象**还是**生产代码**"——前者是 mock 的等价物，后者是给判据改造源码。
+- ⚠️ **上一片留下的"绿"要在下一片接手时再读一遍**。§241 的 M6 绿写的是"本片不看拆解结局，
+  留给 `:192` 那一片"；这一片 M1（同样是吞掉关闭失败）一跑就红两条——**两句话都成立，
+  因为它们说的不是同一件事**。账本里那句"留给某一片"必须能被下一片找到。
