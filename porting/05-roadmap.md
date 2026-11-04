@@ -25187,3 +25187,115 @@ M12 恢复那条路退化成纯创建（宽变异，红五格）／M13 延后恢
   （`DEFERRED` 要的是 `getEffects()`，即 `C363`）。
 - ⚠️ **有界等待是判据的一部分**：M1 的红是 `Eventually` 在 5 秒后抛 `TimeoutException`，不是断言在响。
   红对了，但读日志的人要先分清"哪一句在响"（§228 同族）。
+
+## §240 `agent-loop` 恢复面的取消边界：四个落地位置、两种原因形状、被放弃的句柄归谁关（判据 8 条 / 9 次执行、变异 15 条 7 红 7 绿 1 挂住、`C364`）
+
+上游 `packages/core/agent-loop/tests/resume.spec.ts` 的 `creation and resume cancellation edges`
+（`describe` 在 `:1099`，八条 `it` 在 `:1100`／`:1125`／`:1149`／`:1167`／`:1192`／`:1232`／`:1258`／`:1283`）。
+**这个文件此前一条都没被引用过**——它是 `agent-loop` 判据面里最大的一块空地（44 条）；
+本片先吃"取消边界"这一节，余下 36 条（句柄收口／回滚／崩溃修复／发布顺序）留给后续小片。
+
+**为什么先吃这一节**：§239 把配置驱动的启动落完，创建与恢复**三条路**都能跑起来了，
+但"跑起来之后有人按了取消"这半边一条判据都没有——`AbortRaces` 那三个可中止的等待此前只有
+`AbortRacesTests` 的直接判据（喂一个任务给 `RaceAsync`），没有一条从 `agents.create`／
+`agents.resume` 穿进去。**判据的层次差一层，缺的正是"调用方真的按了取消之后世界长什么样"。**
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `src/` | **一行没改** |
+| `test/Dsh.AgentLoop.Tests/ResumeCancellationTests.cs`（新，**789 行**） | 8 个方法 ＋ 1 个两行 `Theory` ＝ **9 次执行**；夹具 `Stack`／`StartAsync`／`SeedAsync`／`Eventually`／`Promptly`／`TextAdapter`／`ScriptedPersistence`／`FakeHandle` |
+| `porting/scripts/mut_resume_cancellation.py`（新） | 15 条变异；快照整个 `src/Dsh.AgentLoop/*.cs`，落点分在 `AbortRaces.cs`（三个等待 ＋ 原因归一化）与 `AgentLoop.cs`（装配与发布、恢复的装载序列、句柄收口） |
+
+**`src` 一行没改，是这个片子最该记下来的结论**：取消语义在 §232／§233／§239 已经写对了。
+本片补的不是实现，是**从公开入口穿进去的观察面**——`ScriptedPersistence` 的五个注入点
+（create／open／read 三个闸门 ＋ 句柄上 append／close 的回调）与三个计数器
+（`OpenCount`／`CloseCalls`／`RepairAppends`）。
+
+### 三处设计决定
+
+**① 四个落地位置各判一次，因为它们的形状不一样。** 同一个信号在创建前就中止、在装配途中、
+在装配自己手里同步中止、在恢复的打开与读之间中止——上游要求**都**带着调用方的原因，
+但**从哪儿抛出来**完全不同：创建前是 `CallAsync` 的预检查（一次都不调 operation，
+于是 `OpenCount` 必须是 0），装配途中最长（要穿过 `RaceAsync` 的登记回调），
+装配同步中止是"检查必须写在装配之后才能看见它"，恢复里那一次则要穿过融合信号的 `ThrowIfAborted`。
+**把四个位置写成一条判据会丢掉三格**：只判"被拒了"的话，四种实现错法都对得上。
+
+**② 被放弃的句柄有**两个**关点，不是一个。** `:1232` 是"创建被调用方中止、句柄还没落地"，
+`:1290` 是"恢复被工厂拆解中止、打开挂在后端上"——两处的共同要求是"放弃之后有人收拾那个句柄"，
+不同的是拆解这边**还必须立刻返回**（等一个永不结算的后端就把拆解钉死了）。
+落点上它们是同一个 `CallAsync(..., abandoned => _ = CloseQuietlyAsync(abandoned))`，
+但一个走调用方信号、一个走工厂拆解信号，**判据必须分别钉**：`CloseCalls > 0` 与 `Promptly`。
+
+**③ "装配前就不活跃"改判后果（`C364`）。** 上游 `:1263` 直接 mock `ownership.isActive()`
+一次性返回 false；本仓 `FactoryOwnership.IsActive` 不可注入。于是判据改成**在读的窗口里
+真的把工厂拆掉**，判它的三个后果：拒一句 `agent loop is not active`、注册表里没有它、
+**写所有权可以再拿一次**。最后那格是这一条的牙齿——漏关句柄就等于这次失败**永久**占着写所有权。
+
+### 判据（8 条 / 9 次执行，`Dsh.AgentLoop.Tests` 295 → **304**）
+
+| 上游 | 判据 | 钉的是什么 |
+|---|---|---|
+| `:1100` | `RejectsCreateWithAPreAbortedSignalIncludingANonErrorReason` | 异常原因原样抛、字符串原因包成 `agent "…" creation aborted`，两个 id 都不在注册表里 |
+| `:1125` | `WrapsANonErrorAbortReasonThatArrivesDuringSetup` | 装配途中落地的字符串原因也归一到同一句 |
+| `:1149` | `RejectsWhenSetupSynchronouslyAbortsItsCallerSignal` | 装配**自己**同步按下信号——检查必须写在装配之后才看得见 |
+| `:1167` | `ResumeWithAPreAbortedCallerSignalRejectsOutOfTheLoadRace` | 恢复比创建多一层：预先中止**连打开都不该进**（`OpenCount == 0`） |
+| `:1192` | `AnAbortLandingBetweenCrashRepairAndPublicationRefusesResume`（`Theory` 两行） | 中止落在崩溃修复之后、发布之前；种子只写 `turn/start` 不写 `turn/end` 是这一格的机关 |
+| `:1232` | `AnAbortedCreateClosesTheWriteHandleItsAbandonedBackendCreateLaterResolves` | 后到句柄归谁关；关不掉也不许再抛 |
+| `:1258` | `ClosesTheResumeWriteHandleWhenTheLoopIsInactiveBeforeSetup` | 已经在手里的句柄必须在这里关（否则永久占写所有权） |
+| `:1283` | `FactoryTeardownDuringAHungResumeOpenRejectsPromptlyAndClosesTheLateHandle` | 拆解不能等一个永不结算的打开，但迟到的句柄照样要关 |
+
+### 变异（15 条：7 红 / 7 绿 / 1 挂住，0 编译失败）
+
+M1 `CallAsync` 去掉预先中止检查／**M2 被放弃的操作不交给回收函数**／**M3 中止原因一律包一层（宽变异，12 格）**／
+M4 `RaceAsync` 去掉预先中止检查（**打中的是 `AbortRacesTests` 自己的判据**）／**M5 `Prepare` 不再复查调用方信号（GREEN）**／
+**M6 装配直接 `await`（挂住，900 秒被杀）**／**M7 关句柄不再吞失败（GREEN）**／
+**M8 恢复读完不再 `ThrowIfAborted`（GREEN）**／**M9 M8 ＋ 不再验所有权（GREEN）**／
+**M10 恢复路径四道闸门一起拆（GREEN）**／**M11 恢复失败后不关已到手的句柄**／
+**M12 创建被放弃时传空动作**／**M13 回收不看中止（GREEN）**／**M14 `AssertLive` 退化成空操作（GREEN）**／
+**M15 调用方中止的原因不再归一化**。
+
+**八条判据条条被至少一条变异打红**（T1←M3；T2←M15；T3←M3／M15；T4←M1／M3；
+T5←M3；T6←M2／M3／M12；T7←M11；T8←M2）。**但七条绿才是这一片最贵的信息**：
+
+- **拒绝那条路上有五、六道闸门**：`CallAsync` 的预检查、`RaceAsync` 的预检查、**已中止令牌登记时的同步回调**、
+  `OnCallerAbort` 的归一化、`Publish` 里那三处 `AssertLive()`，最后还有下游拿 `abort.Signal.Token` 触发的取消。
+  实测：拆 `Prepare` 里那句复查（M5）绿；把 `AssertLive` **整个变成空操作**（M14）**也绿**——
+  能把它打红的只有改"原因怎么归一化"（M3／M15）。**判据钉的是"被拒 ＋ 原因形状 ＋ 没有残留"，
+  钉不到"哪一道拦住的"**（§239 的同族，第二次）。
+- **M6 的失败形态是"挂"不是"红"**：装配不等中止之后，被中止的那条创建把后果推到了拆解阶段，
+  `DisposeAsync` 等一个永不结算的东西 ⇒ 整份无汇总行。**第三次记这个形状**（§231／§233／本片）。
+- **M7／M13 的绿是 .NET 上的不可观测**：关句柄的失败落在**没有人 `await` 的续体**里
+  （`_ = CloseQuietlyAsync(abandoned)`），未观察的任务异常不进崩溃路径；`ReleaseAsync` 先
+  `await pending`、失败就 `return`，所以"操作自己失败时也叫回收"与"不叫"完全等价——
+  连 §233 那条 `AFailedOperationIsNotReleasedJustBecauseItWasAbandoned` 都照样绿，
+  它的牙齿在 `ReleaseAsync` 的 `catch`，不在 `signal.IsAborted &&` 这半句上。
+
+### 实测
+
+- 判据：`Dsh.AgentLoop.Tests` **295 → 304**（**+9**，新文件 `ResumeCancellationTests.cs`）。
+- 变异：15 条 **7 红 / 7 绿（各带理由）/ 1 挂住**，基线是整个工程 **304 条全绿**，
+  还原后 304 条再跑一遍仍全绿。
+- 整份：第 **109** 次 45 工程 **5,778 通过 / 5 跳过 / 0 失败**（总计 5,783，45 格全是当场汇总行，
+  最长 `Dsh.Boot.AppBoot.Tests` 9 秒、没有一格撞 180 秒上限），只动一格、其余 **44 格逐位一致**；
+  `5,769 ＋ 9 = 5,778`。
+- 构建：`dotnet build Dsh.slnx` **0 警告 0 错误（1 分 38 秒）**；`slnx` 91 = `src` 42 ＋ `test` 49 ✓。
+- 差异号：397 → **398**（`C364` accepted）。
+
+### 教训
+
+- ⚠️ **闸门叠着闸门时，"拆一道"证明不了任何事**。本片有六条变异是绿的，其中五条只说明
+  "同一句话还写在别处"；**要把一条判据的牙齿找出来，得一路拆到它真的红**（M14 拆完之后
+  才知道 `AssertLive` 也不是那一格）。**先问"这条规则在几处写着"，再一次全改。**
+- ⚠️ **判据注释里的归属会写错，而它会骗下一个人**。`AnAbortLandingBetween…` 的 remarks 原本写
+  "唯一还能拒绝它的就是 `Prepare` 里那句复查"，M5 一跑就露馅。**把"哪一道拦住的"直接写进注释之前，
+  先让一条变异去验它**；验不动就只写"必须被拒"，不写"谁拒的"。
+- ⚠️ **上游 `it` 里两次子运行要拆成两行 `Theory`，报数按执行次数**（`:1192` 的 `run('error', …)` 与
+  `run('string', …)`）——与 §239 的 `it.each` 同一件事：**报"判据条数"永远按执行次数**。
+- ⚠️ **替身必须自己兑现真后端的那两句承诺**（`C364`）：不存在就报 `SessionPersistenceNotFoundException`、
+  写被占就报 `session "x" is already owned by an active write handle`。少一句，"句柄关没关"
+  这条判据就会退化成"重试能不能成"，而重试能不能成还有别的理由能让它成。
+- ⚠️ **工具链**：`nohup … &` 起的长跑在后台会话被收掉时会**连 python 一起杀掉**，
+  留下一个锁文件与半份构建产物——症状是"日志停在 `正在确定要还原的项目…` 十几分钟不动"。
+  改成任务管理器里的后台任务（不 `nohup`、不接管道、日志写文件）即可复现正常进度。
