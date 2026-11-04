@@ -404,6 +404,165 @@ public sealed class StorageContractTests
         Assert.Equal(2, batch.Count);
     }
 
+    /// <summary><c>agent/inbox/spliced</c> 带普通插入消息通过，合法的重放状态也通过。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>本仓补格（<c>C368</c> 收口的正对照）。</b> 上游没有 <c>agent/inbox/spliced</c> 的专项用例——
+    /// 它判整棵树（<c>snapshotJsonValue(events)</c>），事件类型对判定透明。本仓判「类型清单 + 通道」，
+    /// 每新增一种事件都要有**自己的**接受判据，否则清单漏登记时这一类会被
+    /// fail-closed 分支静默拒掉（<c>C368</c> 正是这样发生的：追加在真后端上抛
+    /// <c>session event batch is not losslessly JSON-serializable</c>）。
+    /// </para>
+    /// <para>
+    /// <b>第三条事件是通道⑧的正对照。</b> 插入消息带**合法 JSON**的重放状态必须通过——
+    /// 否则拒绝判据会因"检查根本不存在"而假绿。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void AcceptsASplicedBatchOfPlainInsertions()
+    {
+        var batch = StorageContract.MaterializeAppendBatch(
+        [
+            // 纯插入：两条普通用户消息，start 坐标已归一化。
+            new AgentInboxSplicedEvent(
+                InboxTarget.NextTurn,
+                0,
+                [
+                    new Dsh.Ai.UserMessage(new MessageId("u1"), [new TextBlock("next")], new UserMessageSource()),
+                    new Dsh.Ai.UserMessage(new MessageId("u2"), [new TextBlock("step")], new UserMessageSource()),
+                ])
+            {
+                Seq = new SessionSeq(0),
+                Time = 1,
+            },
+
+            // 纯删除：canceled 的落盘取值只在真的删掉了东西时出现。
+            new AgentInboxSplicedEvent(InboxTarget.NextStep, 1, []) { RemovedCount = 2, Canceled = true },
+
+            // 通道⑧正对照：模型来源带合法 JSON 重放状态照样能插。
+            new AgentInboxSplicedEvent(
+                InboxTarget.NextTurn,
+                2,
+                [
+                    new Dsh.Ai.UserMessage(
+                        new MessageId("u3"),
+                        [new TextBlock("hi")],
+                        new ModelMessageSource(
+                            "p",
+                            "m",
+                            new Dictionary<string, object?>(StringComparer.Ordinal) { ["id"] = "resp" })),
+                ]),
+        ]);
+
+        Assert.Equal(3, batch.Count);
+    }
+
+    /// <summary>坏值藏在 splice 的插入消息里也要拒——通道⑧的反向半边。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>插入的是 <see cref="Dsh.Ai.UserMessage"/>，而它的构造收**任意**
+    /// <see cref="MessageSource"/>。</b> 模型来源的重放状态（适配器私有的整块任意值）
+    /// 照样能塞进去，所以这条通道必须下钻，不能因为"用户消息"三个字就当它全是标量。
+    /// </para>
+    /// <para>
+    /// <b>上游等价行为。</b> <c>snapshotJsonValue(events)</c> 走进
+    /// <c>data.inserted[0].source.replayState</c>，遇非有限值整批返回 <c>undefined</c>，
+    /// <c>materializeAppendBatch</c> 抛同一句 <c>TypeError</c>。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void RejectsANonJsonReplayStateInsideASplicedInsertion()
+    {
+        IReadOnlyList<SessionEvent> events =
+        [
+            new AgentInboxSplicedEvent(
+                InboxTarget.NextTurn,
+                0,
+                [
+                    new Dsh.Ai.UserMessage(
+                        new MessageId("u1"),
+                        [new TextBlock("hi")],
+                        new ModelMessageSource("p", "m", new Action(() => { }))),
+                ])
+            {
+                Seq = new SessionSeq(0),
+                Time = 1,
+            },
+        ];
+
+        var error = Assert.Throws<ArgumentException>(() =>
+            StorageContract.MaterializeAppendBatch(events));
+        Assert.Contains("losslessly JSON-serializable", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>插入列表要**每一条**都下钻，只查第一条或最后一条都拦不住。</summary>
+    /// <remarks>
+    /// <b>两个方向各放一条坏值。</b> 上游判整棵树，任何一条插入消息带坏值整批都被拒；
+    /// 白名单把语义搬过来时若写成"查一条"，坏值换个位置就能落盘——而且不崩，重放时才炸。
+    /// </remarks>
+    [Fact]
+    public void ChecksEveryInsertedMessageNotJustOneOfThem()
+    {
+        static AgentInboxSplicedEvent Splice(params Dsh.Ai.UserMessage[] inserted) => new(
+            InboxTarget.NextTurn,
+            0,
+            inserted)
+        {
+            Seq = new SessionSeq(0),
+            Time = 1,
+        };
+
+        static Dsh.Ai.UserMessage Plain(string id) =>
+            new(new MessageId(id), [new TextBlock("hi")], new UserMessageSource());
+
+        static Dsh.Ai.UserMessage Bad(string id) =>
+            new(
+                new MessageId(id),
+                [new TextBlock("hi")],
+                new ModelMessageSource("p", "m", new Action(() => { })));
+
+        // 第一条好、第二条坏：只查头一条的写法拦不住。
+        var error = Assert.Throws<ArgumentException>(() =>
+            StorageContract.MaterializeAppendBatch([Splice(Plain("good"), Bad("bad"))]));
+        Assert.Contains("losslessly JSON-serializable", error.Message, StringComparison.Ordinal);
+
+        // 第一条坏、第二条好：只查末一条（或"找到一个就放行"）的写法也拦不住。
+        error = Assert.Throws<ArgumentException>(() =>
+            StorageContract.MaterializeAppendBatch([Splice(Bad("bad"), Plain("good"))]));
+        Assert.Contains("losslessly JSON-serializable", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>审批三件套（<c>approval/asked</c>／<c>approval/decided</c>／<c>approval/policy</c>）全部通过。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>本仓补格，与上一组同族（<c>C368</c> 的探针续章）。</b> 上游没有审批事件的专项用例
+    /// ——判定对事件类型透明。但 <c>C368</c> 的教训是"漏登记要**扫封闭集**才看得见"：
+    /// 只按手头场景出现过的事件探一遍是十一种，扫程序集是二十种，而审批三件套在
+    /// <c>Dsh.Approval</c> 里有真实的 <c>session.Append</c> 产出点
+    /// （提问、决定、切策略各一条）——真后端上整条审批流会被 fail-closed 分支拒掉，
+    /// 症状与 <c>agent/inbox/spliced</c> 一模一样。
+    /// </para>
+    /// <para>
+    /// <b>三条的字段全是标量</b>：<see cref="ApprovalRequestId"/> 是字符串名义结构，
+    /// <see cref="ApprovalOutcome"/>／<see cref="ApprovalPolicy"/> 是枚举，
+    /// <see cref="ToolCallId"/> 与缺席键是 <see cref="string"/>——所以登记进简单事件组即可，
+    /// 没有需要下钻的通道。这条是它们**唯一的**接受判据。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void AcceptsTheApprovalAuditTrio()
+    {
+        var batch = StorageContract.MaterializeAppendBatch(
+        [
+            new ApprovalPolicyEvent(ApprovalPolicy.Ask),
+            new ApprovalAskedEvent(new ApprovalRequestId("req-1"), "shell", new ToolCallId("call-1"), "runs a command"),
+            new ApprovalAskedEvent(new ApprovalRequestId("req-2"), "browser"),
+            new ApprovalDecidedEvent(new ApprovalRequestId("req-1"), ApprovalOutcome.Rejected),
+        ]);
+
+        Assert.Equal(4, batch.Count);
+    }
+
     /// <summary>合法的 JSON 值全部通过，含共享子结构（不是环）。</summary>
     /// <remarks>
     /// <b>这条与上一条方向相反，缺一不可。</b> 环检测若写成"见过就拒"，

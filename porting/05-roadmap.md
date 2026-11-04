@@ -25849,3 +25849,80 @@ M4 连带 §243／§244 三条盘上判据，**全部写进 `expected`**。
 - ⚠️ **不带事件的 create 不会物化**。真后端只在第一次成功追加时落日志，
   所以"create 完立刻拆掉、再重挂恢复"读到的是 `SessionPersistenceNotFoundException`；
   带一份 `Seed` 才让两个生命周期真的接得上。
+
+## §247 `C368` 收口：`EventLossless` 白名单补全封闭集——splice 臂与审批三件套（判据 4 条、变异 4 条 4 红、`C368` gap → resolved）
+
+§246 把 `C368` 记成 gap 时留了话：「等 `EventLossless` 补上这一支并有自己的判据后，
+`:581`／`:599` 可以换回真回合」。本片就是把这一支补上——§246 以来第一次动持久层的
+`src`。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `src/Dsh.Session.Persistence/EventLossless.cs` | **switch 加一臂**（`AgentInboxSplicedEvent` → 逐条 `MessageCanStore`）＋ **简单事件组从八类扩到十一类**（审批三件套入组）＋ 类头注通道 7 → **8**、新增「封闭集漂移」段 |
+| `test/Dsh.Session.Persistence.Tests/StorageContractTests.cs` | **+4 条**（18 → 22，工程 20 → **24**） |
+| `porting/scripts/mut_lossless_spliced.py`（新，**约 300 行**） | 4 条变异，单文件单工程 |
+| `porting/differences.jsonl`／`02-differences.md` | `C368` gap → **resolved**，条目数 **402 不变** |
+
+### 本片最值钱的发现：探针要扫程序集，不能扫场景
+
+§246 的反射探针按"手头场景里出现过的事件"逐类探，得到「十一类里只挑出 splice 一种」。
+本片把它改成**扫程序集**：`Dsh.Session` 程序集里具体的 `SessionEvent` 子类是**二十种**，
+探针立刻揪出**审批三件套**（`ApprovalAskedEvent`／`ApprovalDecidedEvent`／
+`ApprovalPolicyEvent`）同样未登记——而它们不是死类型：`Dsh.Approval` 的
+`ApprovalService` 里三处真实的 `session.Append`（提问／决定／切策略），真后端上
+**整条审批流**会被 fail-closed 拒掉，症状与 C368 一模一样。`fail-closed` 把"忘了登记"
+变成"当场拒绝"确实比静默放行好，但"当场"也分**第一次真实写入**（splice，第二天就撞）
+和**第一次真实审批**（没人跑过真后端审批就一直躺着）。
+
+**探针的判读口径**（未初始化对象上调 `CanStore`）：`true` ＝ 已注册且臂跑干净；
+异常 ＝ 已注册（臂摸到未初始化的载荷——未注册的 `_ => false` 根本不碰实例）；
+**`false` ＝ 未注册**。修复后二十类全部登记，输出 `PROBE OK`。
+
+### 三处修法与判据
+
+**① splice 臂：逐条下钻，不是整类放行。** `Inserted` 是 `IReadOnlyList<UserMessage>`，
+而 `UserMessage` 的构造收**任意** `MessageSource`——模型来源的 `ReplayState` 照样能塞进
+用户消息里。所以不能写成 `=> true`（那样通道⑧就成了洞），要逐条过
+`MessageCanStore`（与 `UserMessageEvent` 同一个判据、另一条路径）。
+
+**② 审批三件套：全是标量，入简单事件组。** `ApprovalRequestId` 是字符串名义结构、
+`ApprovalOutcome`／`ApprovalPolicy` 是枚举、缺席键是 `string`——没有需要下钻的通道。
+与 `SandboxModeEvent` 同族（§246 的头注里那"八种简单事件"就是这么来的）。
+
+**③ 四条判据全是本仓补格**（上游判整树，事件类型对判定透明，没有专项用例），
+头注写明来历：splice 三条（接受含纯删除 `canceled` 形状与合法 JSON 重放状态的
+**正对照**／拒绝藏坏值的插入消息／**两个方向**各放一遍坏值钉"每一条都下钻"），
+审批三件套一条（它们的唯一接受判据）。判别性设计：A3 若只写"好＋坏"一个方向，
+M3 只查第一条的变异不会红；两个方向都放才把"查哪一条"钉死。
+
+### 变异（4 条：**4 红 / 0 绿 / 0 挂住 / 0 编译失败**，九格全部 `missed=[] extra=[]`）
+
+| 变异 | 改法 | 红的判据 |
+|---|---|---|
+| M1 splice 臂改恒真 | `SplicedCanStore(...)` → `true` | A2＋A3（A1／A4 仍绿——接受判据对放行不敏感，正是"双闸门要钉事件在哪儿发生"的镜像） |
+| M2 splice 臂改恒假 | 退回未登记 | A1（C368 的原始症状） |
+| M3 只下钻第一条 | foreach → 只查 `inserted[0]` | A3（A2 仍红得对——它只有一条插入消息） |
+| M4 审批三件套除名 | 从简单事件组摘掉 | A4 |
+
+### 收尾数字
+
+- 判据：`Dsh.Session.Persistence.Tests` 20 → **24**（+4）；全仓 **5,803 通过 / 5 跳过 / 0 失败**（总计 **5,808**），其余 44 格逐位一致。
+- 变异：4 条 4 红、九格 `missed=[] extra=[]`；还原后重建再跑仍 24 条全绿。
+- 差异号：**402 不变**（`C368` gap → resolved：gap 32 → **31**、resolved 11 → **12**）。
+- 上游 `resume.spec.ts` 46 条：已落 **29** 不变，余 **17**。**解锁**：`:581`／`:599`
+  现在可以换回真回合（销掉 §246 的 Seed 等价物），`:947`（pending inject 跨 resume，
+  `skipIf(win32)` ＋ C368 双重挡）只差 win32 一道——留作下一片。
+
+### 教训
+
+- ⚠️ **fail-closed 的"没有漏放"不等于"没有漏"**：白名单漏登记会被拒绝路径兜住不炸，
+  但"拒绝该拒绝的"同时也在**拒绝不该拒绝的**。登记清单的核对对象是**封闭集**
+  （扫程序集），不是手头场景出现过的事件——场景探针只看得见走到的路。
+- ⚠️ **探针的异常是信息，不是噪音**：未初始化对象上"已注册的臂摸到 null 载荷"会炸，
+  "未注册"反而安静地返回 false。把异常分类成"已注册"才让探针在不动产品代码的
+  前提下判全封闭集。
+- ⚠️ **同一因的多类型漏登记一次收齐**：splice 与审批三件套是同一个接缝
+  （`EventLossless.CanStore` 的 switch）上同一类缺陷的四个实例，一片修完，
+  不留"修了三个留一个"。
