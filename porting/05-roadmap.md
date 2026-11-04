@@ -25652,3 +25652,99 @@ M1 连带 §243 两条、M9 连带 §243 的 `LIVE`，全部写进 `expected`，
   与活事件路由还挂在第一个 `Context` 上，第二个生命周期拿不到写所有权。
 - ⚠️ **`--help` 不是所有脚本都认**：`run_tests_exe_196.py` 把第一个位置参数当日志名，
   传 `--help` 会真的跑一整份并把结果写进一个叫 `--help` 的文件（本片踩过一次，已删）。
+
+## §245 `agent-loop` 恢复路径上的 setup 事务：没落定不发布、拒绝后放掉身份（判据 3 条、变异 8 条 7 红 1 绿）
+
+§244 之后 `resume.spec.ts` 还剩 23 条。本片取 `:621`／`:721`／`:749` 这一组：三条都从
+`ResumeAgentOptions.Setup` 进去，判的是**同一个装配事务的三种结局**——落定（提交 → 会话
+→ 代理按序公告）、装配回调抛错（不发布、拆世界、放身份）、提交回调抛错（同样三格，
+但错发生在 `Commit()` 里）。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `src/` | **一行没改**（连续第六片） |
+| `test/Dsh.AgentLoop.Tests/ResumeSetupTests.cs`（新，**567 行**） | 3 个方法；夹具 `StartAsync`／`SeedAsync`／`Promptly`／`TextAdapter`／`ScriptedPersistence`（内存日志替身，与 §243 同形） |
+| `porting/scripts/mut_resume_setup.py`（新，**418 行**） | 8 条变异，跨 `Dsh.AgentLoop` 与 `Dsh.Session` **两个工程**（57 个 `.cs`） |
+| `porting/differences.jsonl`／`02-differences.md` | **无新增**（401 不变）；只复用既有 `C361`（顺序表）与 `C362`（内存替身） |
+
+### 三处设计决定
+
+**① 不是 `AgentLoopFactoryTests` 那组的重复。** 那份对应 `scope-lifecycle.spec.ts` 的
+**create** 路径；这三条先经 `ResumeWithCoreAsync` 拿写所有权、冷读物理日志、补
+`session/end-seed`，**然后**才轮到 `SetupAndPublishAsync`。所以「恢复失败之后写句柄
+有没有放掉、同 id 能不能立刻再恢复一次」只有这里能钉——两条拒绝判据的最后一格
+都是 `retry`，只判「抛了」会让残留到下一次同 id 恢复才显形。
+
+**② `:621` 的顺序表按 `C361` 落六格，不是上游的七格。** 上游期望里多一条
+`setup-listener:session/created`；本仓 `SessionStore.Announce` 的作用域载体按存储自己的
+作用域铸，代理作用域是它的子作用域，那条会话公告不会路由进代理世界。`agent/created`
+不受影响（注册表的载体按代理铸）。替身用内存日志是 `C362` 的同一处简化，与 §244
+「没有任何替换点需求就必须挂真后端」不矛盾：本片没有物理层断言。
+
+**③ 两格最值钱，只有一格是本仓补的。** ⚠️ 第一版把两格都写成「补的」，核对上游
+`:642` 后纠正：`expect(agent.session.snapshotEvents()).toHaveLength(3)` 是**上游字面量**
+（上游注释：两条持久化事件加上 end-seed 标记），M7 打它并连带 §243／§244 三条盘上
+判据。本片**唯一补格**是 `Assert.Equal(SessionStartSource.Resume, payload.Source)`：
+上游 `:621` 只判顺序，起点那一格在隔壁 `:599`，而「恢复却公告成 startup」在顺序表上
+完全看不出来；M8 只改一处、只红这一条，是窄变异。⚠️ `:599` 整条（create/resume
+两个生命周期的对比）**仍未一比一落**，不假装覆盖过。
+
+### 判据（3 条，`Dsh.AgentLoop.Tests` 319 → **322**）
+
+| 上游 | 判据 | 钉的是什么 |
+|---|---|---|
+| `:621` | `ResumeAwaitsSetupWhileUnpublishedThenPublishesInOrder` | 门闩前 `toEqual(['setup:start'])` ＋ 两个注册表都查不到；门闩后六格顺序表；装配里 `toHaveLength(3)`；`Assert.Same` 两格；本仓补 `Source == Resume` |
+| `:721` | `ResumeSetupRejectionPublishesNothingUnwindsAndReleasesIdentity` | `rejects.toThrow('resume setup failed')`；`published` 空；两个注册表查不到；**同 id 立刻再恢复一次并拆掉** |
+| `:749` | `ResumeSetupCommitRejectionPublishesNothingAndReleasesIdentity` | 同上，但错由 `Commit()` 同步抛出 ⇒ 钉住「提交也算装配期内」；把 `Commit()` 挪到发布之后会在这里红 |
+
+### 变异（8 条：**7 红 / 1 绿 / 0 挂住 / 0 编译失败**，八条全部 `missed=[] extra=[]`）
+
+M1 不跑 `setupCommit.Commit()`／M2 装配失败把异常包一层／M3 `commit` 挪到发布之后／
+M4 装配失败不回滚（不拆 `prepared`）／M5 装配失败时不按 `KeepInbox=true` 取消／
+M6 只删恢复核心那处未存后缀／M7 恢复会话不补 end-seed（宽）／M8 恢复公告 source 改成 `Startup`。
+
+**三条判据条条被打红**（T1←M1／M3／M7／M8；T2←M2／M4；T3←M1／M2／M3／M4）。
+M1／M3 连带 create 路径 `KeepsBothObjects…`、M2／M4 连带一整组 create／配置启动／
+取消边界判据、M7 连带 §243／§244 三条盘上判据，**全部写进 `expected`，不是 `extra`**。
+M6 绿是**双闸门**（§243 第三次佐证）：`AppendUnstoredSuffixAsync` 在 `:946` 通用装配与
+`:1147` 恢复核心各写一遍，而本片三条读的是内存快照／注册表／公告，一条都不读盘。
+
+### 实测
+
+- 判据：`Dsh.AgentLoop.Tests` **319 → 322**（+3，新文件 `ResumeSetupTests.cs`）。
+- 变异：8 条 **7 红 / 1 绿**；基线整个工程 **322 条全绿**，还原后重建再跑仍 **322 条全绿**。
+- 整份：第 **114** 次 45 工程 **5,796 通过 / 5 跳过 / 0 失败**（总计 5,801），只动一格、
+  其余 44 格逐位一致；`5,793 ＋ 3 = 5,796`；刷表后 `compare_baseline_196.py`
+  报 `✅ 所有已测工程逐位一致`，基线逐行相加 5,796 / 实测 5,796。
+- 构建：`dotnet build Dsh.slnx` **0 警告 0 错误（3 分 29 秒）**；`slnx` 91 = `src` 42 ＋ `test` 49 ✓。
+- 差异号：**401 不变**，本片无新语言差异。
+- 上游 `resume.spec.ts` **46 条**（主节 35 ／ 取消边界 8 ／ 配置启动失败 3）：
+  已落 23 → **26**，余 23 → **20**（非配置 17 ＋ 配置启动失败 3）。
+
+### 教训
+
+- ⚠️ **「本片没判」 ≠ 「全仓没判」**（与 §244「上游没直接判 X ≠ X 没有牙齿」同源）。
+  M5 第一版写「上游 `:721`／`:749` 和本片都没判这一格 ⇒ 预期 GREEN」，实测 **RED**：
+  既有 create 判据 `RollsBackBothRegistriesAndTheScopeWhenCreationFailsAsynchronously`
+  在 `agent/created` 里排一条 followup 再抛错，`Assert.Equal(0, Model.Calls)` 变成 1——
+  `DisposedAgentCancel(KeepInbox=true)` 拦的正是回滚时那条排队消息跑起来。
+  ⇒ 相对本片三条是 **RED-BUT-COLLATERAL**；写 `expected` 时只扫本片三条，就会把
+  别人的牙齿记成自己的盲区。**不修判据**：恢复拒绝路径根本不发布 `agent/created`，
+  没有可排队的入口，补一格 `Model.Calls` 是死断言（绿得没有判别力）。
+- ⚠️ **宽变异会打穿夹具，症状是「挂住」而不是红。** M2 第一版改的是
+  `SetupAndPublishAsync` 让 `setup` 委托根本不跑——create/resume 共用的缝，
+  `AgentLoopFactoryTests` 里一整组依赖 setup 门闩的判据停在 `Starting:`，跑到第 11 分钟
+  仍不收敛。收窄到只改内层 `throw;` 之后才可用；单工程超时因此从 900 秒降到 **180 秒**。
+  **别把一整组既有判据的挂住记成「红得漂亮」。**
+- ⚠️ **`_` 不总是 discard。** M5 第一版写 `_ = prepared;` 编译失败（CS0029）：那行的 `_`
+  是 `RunMaintenanceAsync(async _ => ...)` 的 **lambda 参数**（`CancellationToken`），
+  于是变成「把 `PreparedAgent` 赋给 `CancellationToken`」。换成不带变量的
+  `await Task.CompletedTask.ConfigureAwait(false);` 才编译得过。
+- ⚠️ **「补格」要先回去抄上游字面量。** `toHaveLength(3)` 明明写在 `:642`，第一版却把它
+  连同真正的补格一起记成「本仓补」。判据头注写对了、脚本头注写错了 ⇒ **同一片里两处
+  说法不一致时，以上游源码为准**，别以相互抄写的注释为准。
+- ⚠️ **判「装配失败」要三个落点各判一次**：异常原样交回（`Assert.Equal` 消息）、
+  注册表与公告都空、同 id 能立刻重试。只判「抛了」会让残留到下一次才显形，
+  而且报的是一句和真因无关的话。
