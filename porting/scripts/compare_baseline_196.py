@@ -78,7 +78,11 @@ def parse_baseline(path):
         passed, skipped = match.group(1), match.group(2)
         if passed == "—":
             continue
-        rows[match.group("name")] = (int(passed), int(skipped))
+        # ⚠️ 表是**按新→旧追加**的：每落一片就在表头加一行，同名工程（例如
+        # `Dsh.AgentLoop.Tests`）因此会出现多次。取**第一行**（最新那片），不能让
+        # 后面的旧行覆盖它 —— §243 前一直取到最旧那行，于是第 111 次把
+        # "313 → 316" 错报成 "310 → 316"（同一格，但基线数差了一整片）。
+        rows.setdefault(match.group("name"), (int(passed), int(skipped)))
     return rows
 
 

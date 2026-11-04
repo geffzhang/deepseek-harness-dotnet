@@ -25473,3 +25473,95 @@ M8 拆除时根本不关句柄。
 - ⚠️ **上一片留下的"绿"要在下一片接手时再读一遍**。§241 的 M6 绿写的是"本片不看拆解结局，
   留给 `:192` 那一片"；这一片 M1（同样是吞掉关闭失败）一跑就红两条——**两句话都成立，
   因为它们说的不是同一件事**。账本里那句"留给某一片"必须能被下一片找到。
+
+## §243 `agent-loop` 恢复时的语义崩溃修复：谁有资格补、补完有没有落回盘（判据 3 条、变异 10 条 9 红 1 绿）
+
+上游 `packages/core/agent-loop/tests/resume.spec.ts` 主节里紧邻的三条：`:458`（活代理占着写所有权时
+恢复**不能**去补它那个开着的回合）、`:479`（恢复给没闭合的日志补 `turn/end`，且**耐久地经句柄
+写回盘**）、`:504`（中断的工具调用补齐 `tool/result`／`step/end`／`turn/end` 三层，连续落盘）。
+**`:543`（物理尾部撕裂）不在这片**：它要往真实 `.jsonl` 文件尾部写半个记录、再让恢复在写打开时
+截断那条尾巴，内存替身造不出"半个记录"，挂真后端又要越过 `C362` 的既有口径 ⇒ 留到下一片单独定落点。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `src/` | **一行没改**（连续第四片） |
+| `test/Dsh.AgentLoop.Tests/ResumeRepairTests.cs`（新，**549 行**） | 3 个方法；夹具 `Stack`／`StartAsync`／`SeedStoredAsync`／`ReadStoredAsync`／`InterruptedTurn`／`InterruptedToolCall`／`TextAdapter`／`ScriptedPersistence`／`FakeHandle` |
+| `porting/scripts/mut_resume_repair.py`（新，**343 行**） | 10 条变异；全落在 `AgentLoop.ResumeWithCoreAsync` 的"打开 → 冷读 → 修复 → 追加 → 种子 → 未存后缀"六步 |
+| `porting/scripts/compare_baseline_196.py`（修解析口径） | `parse_baseline` 原来让**旧行覆盖新行**，见下面的实测 |
+
+**这一片判的不是"修复算法对不对"**——`SessionRepair.InterruptedTurnClosers` 自己的判据在
+`Dsh.Session.Tests/SessionRepairTests.cs`。这里判的是**恢复接缝**：先拿写所有权（活代理手里的回合
+没人能补）、冷读回来的是**物理合法日志**（后端不许偷偷补）、修复后缀要经**同一个写句柄**追加
+（不是只在内存会话里造一份）、最后连 `session/end-seed` 也一起落盘。
+
+### 三处设计决定
+
+**① 三个时点各判一次。** `:479` 拆成：恢复**之前**读盘只有 `turn/start`（后端不许在读时补）、
+恢复**之后**读活会话快照是三条、拆掉句柄**之后再读盘**还是三条且 `turn/end` 原因是
+`InterruptedTurnEnd`。少了第三格，"修复只在内存里"全绿。变异 M3（只去掉 `handle.AppendAsync(closers)`）
+一跑，前两格照绿、只有盘上那三行红——上游那句 "**durably** through the handle" 就是这么钉住的。
+
+**② 替身兑现两条真后端的承诺。** `ReadAsync` 给的是**没被修过**的物理日志（替身若在读时补
+`turn/end`，`:458` 与 `:479` 会分不清那条是谁写的）；活事件经 `session/event` 路由进写者，于是
+活代理写的回合真的落在盘上。替身把"排干"提前成"立刻落盘"（真 `JsonlBackend` 在 flush／close 时
+排干），判据只看最终盘上有什么。上游的"两个生命周期"压成一次播种：物理日志存在、没有活写者、
+恢复必须自己打开写句柄，可观察后果相同。这是 `C362` 那条"用内存替身顶 sealed 后端"的同一处简化，
+不另登号。
+
+**③ `:458` 后半句在本仓结构上不可单独红。** 上游在拒绝之后又读一次盘，判"没有合成收口"；
+本仓 `OpenAsync(write)` 排在 `ReadAsync` **之前**，于是"拒绝"本身就让"补"不可能发生。
+要打红它只能拆掉那道闸门（M1 把 `Write` 换成 `Read`）。**"没补"与"被拒"在这里是同一个因**，
+判决表别把它记成两格独立牙齿。
+
+### 判据（3 条，`Dsh.AgentLoop.Tests` 313 → **316**）
+
+| 上游 | 判据 | 钉的是什么 |
+|---|---|---|
+| `:458` | `ResumeCannotCrashRepairATurnOwnedByALiveAgent` | 恢复报 `already owned…`；**之后**盘上正好 `['turn/start','turn/end']`，第二条是 `CompletedTurnEnd`（没有 `interrupted` 合成收口） |
+| `:479` | `ResumeAppendsInterruptedTurnClosersDurablyThroughTheHandle` | 三时点；`turn/end` 按**类型**判 `InterruptedTurnEnd`；盘上多一条 `session/end-seed` |
+| `:504` | `ResumeClosesAnInterruptedToolCallDurably` | 盘上 8 条类型、`seq == [0..7]`、`tool/result` 的 `sourceEventSeqs == [3]` 且错误码 `TOOL_OUTCOME_UNKNOWN`、`turn/end` 是 `interrupted` |
+
+### 变异（10 条：9 红 / 1 绿，0 挂住 / 0 编译失败）
+
+M1 所有权改成 `Read`／M2 不跑修复／M3 修复了不落盘／M4 种子漏掉后缀／M5 `StoredCount` 只算物理前缀／
+**M6 只删恢复核心那处未存后缀（GREEN）**／M7 落盘顺序反转／M8 修复原因换 `Forked`／
+M9 两处未存后缀一起删／M10 只删通用装配那处。
+
+**三条判据条条被打红过**（T1←M1；T2←M2／M3／M4／M5／M8／M9；T3←M2／M3／M4／M5／M7／M8／M9）。
+M9 连带 §241 两条、M10 只红那两条（对恢复判据绿），**全部 `missed=[] extra=[]`**。
+
+⚠️ **M6 绿是这一片最值钱的发现**：`AppendUnstoredSuffixAsync` 在恢复核心（`:1147`）与通用装配
+（`:946`）**各写了一遍**，而通用装配对 resume 也会跑。删任一处（M6／M10，就本片两条而言）都绿，
+**两处一起删（M9）才红** —— §239 M7 那条"同一个因写两处只删一处＝绿"的第二次。M10 还顺带证明
+这两处各管着不同的路：`:946` 一删，§241 的种子追加失败两条立刻红（create 路径只有它），
+而 resume 那半被 `:1147` 兜住。**判据只能钉"盘上最终有没有 `end-seed`"，钉不到"是哪一道写进去的"**
+——这个绿不修判据。
+
+### 实测
+
+- 判据：`Dsh.AgentLoop.Tests` **313 → 316**（**+3**，新文件 `ResumeRepairTests.cs`）。
+- 变异：10 条 **9 红 / 1 绿（带理由）**，基线是整个工程 **316 条全绿**，还原后 316 条仍全绿。
+- 整份：第 **112** 次 45 工程 **5,790 通过 / 5 跳过 / 0 失败**（总计 5,795），只动一格、
+  其余 **44 格逐位一致**；`5,787 ＋ 3 = 5,790`。
+- 构建：`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 05 秒）**；`slnx` 91 = `src` 42 ＋ `test` 49 ✓。
+- 差异号：**400 不变**（本片无新替换点，`:543` 的落点待下一片）。
+- 顺手修了 `compare_baseline_196.py`：基线表按**新→旧追加**，`Dsh.AgentLoop.Tests` 有两行
+  （313／310），原来 `rows[name] = …` 让旧行覆盖新行 ⇒ 第 111 次把 `310 → 313`、第 112 次把
+  `310 → 316` 都记成了错基线。改成 `setdefault`（同名取第一行＝最新）后重跑，报
+  `313 → 316`、逐行相加 5,787 ＋ 3 = 5,790 ✓。**结论没变，但读数口径以前一直是错的。**
+
+### 教训
+
+- ⚠️ **"绿了"先问是替身兜住还是生产代码写了第二遍**。M6 第一次跑绿时，第一反应是"替身的活事件
+  路由把 `end-seed` 也落盘了"；补 M9（两处一起删）才看清是 `AppendUnstoredSuffixAsync` 的**双闸门**。
+  两种原因长得一模一样，只有"把同一规则的所有落点一起删"能把它们分开。
+- ⚠️ **报数脚本的口径缺陷会一直静默**：`compare_baseline_196.py` 读的是表**最后一行**（最旧那片），
+  于是每轮都只报"AgentLoop 那一格不一致"、结论碰巧仍对，没人发现基线数差了一整片。
+  **"只报一格"不等于"那一格读对了"**——逐位比之前先确认比对的是哪一版。
+- ⚠️ **上游后半句可能在本仓结构上不可单独红**（`:458` 的"没补"）：`OpenAsync(write)` 排在
+  `ReadAsync` 之前，拒绝本身就让"补"不可能发生。判据照抄，但牙齿只有"拆掉那道闸门"一条。
+- ⚠️ **"上游没落的那条"要写清为什么没落、下一片怎么定**。`:543` 需要物理层的
+  `TornTruncateTo`／`TruncateTornTailAsync`，与其余三条不是同一层，硬塞进内存替身只会造出
+  一条"看起来绿、其实什么都没判"的判据。
