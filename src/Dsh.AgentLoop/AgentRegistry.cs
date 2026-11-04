@@ -81,6 +81,24 @@ public sealed class AgentRegistry
     /// </remarks>
     private readonly OrderedDictionary<SessionId, AgentEntry> _store = [];
 
+    /// <summary>条目表的锁：**每一个读写 <see cref="_store"/> 的地方都要拿它**。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>上游没有这把锁，因为它是单线程的（<c>C360</c>）。</b> 上游注释里写着"查表与写入之间
+    /// 没有 await，所以这条在这一层是原子的"——那句话在 JS 里成立，在 .NET 里只对
+    /// <b>同一个线程</b>成立。而并发是真的会发生的：工厂拆解一次拆掉多个活代理
+    /// （<c>FactoryOwnership.DisposeAsync</c> 用 <c>Task.WhenAll</c>，上游的
+    /// <c>Promise.allSettled</c> 只在 await 点交错），于是两个线程会同时
+    /// <c>_store.Remove</c> —— <see cref="OrderedDictionary{TKey, TValue}"/> 在这种情形下
+    /// 抛的是 <see cref="IndexOutOfRangeException"/>，一条与真因毫无关系的诊断。
+    /// </para>
+    /// <para>
+    /// <b>锁里只放字典操作。</b> 分发事件、调用监听器一律在锁外：它们是用户代码，
+    /// 可能在锁里再进注册表（重入 <see cref="Enter"/> 是合法的）。
+    /// </para>
+    /// </remarks>
+    private readonly Lock _storeGate = new();
+
     private AgentFactory? _factory;
 
     /// <summary>当前的发起者。没有边界或边界显式清空时都是 <see langword="null"/>。</summary>
@@ -425,13 +443,18 @@ public sealed class AgentRegistry
         }
 
         var carrier = AgentEvents.Carrier(agent);
-        if (_store.ContainsKey(id))
-        {
-            throw new InvalidOperationException($"agent \"{id}\" is already registered");
-        }
-
         var entry = new AgentEntry(id, agent, owner, carrier);
-        _store[id] = entry;
+
+        // 查表与写入必须在同一把锁里：两个线程同时走到这里时，中间那一格就是"同 id 两条生命周期"。
+        lock (_storeGate)
+        {
+            if (_store.ContainsKey(id))
+            {
+                throw new InvalidOperationException($"agent \"{id}\" is already registered");
+            }
+
+            _store[id] = entry;
+        }
 
         var entered = true;
         return () =>
@@ -472,7 +495,13 @@ public sealed class AgentRegistry
     {
         ArgumentNullException.ThrowIfNull(agent);
 
-        if (!_store.TryGetValue(agent.Id, out var entry) || !ReferenceEquals(entry.Agent, agent))
+        AgentEntry? entry;
+        lock (_storeGate)
+        {
+            _ = _store.TryGetValue(agent.Id, out entry);
+        }
+
+        if (entry is null || !ReferenceEquals(entry.Agent, agent))
         {
             throw new InvalidOperationException($"agent \"{agent.Id}\" is not live in this registry");
         }
@@ -512,7 +541,13 @@ public sealed class AgentRegistry
     /// <summary>查一个活代理。</summary>
     /// <param name="id">共用的代理／会话 id。</param>
     /// <returns>代理；没有活条目时为 <see langword="null"/>。</returns>
-    public IAgent? Get(SessionId id) => _store.TryGetValue(id, out var entry) ? entry.Agent : null;
+    public IAgent? Get(SessionId id)
+    {
+        lock (_storeGate)
+        {
+            return _store.TryGetValue(id, out var entry) ? entry.Agent : null;
+        }
+    }
 
     /// <summary>这个活代理是不是通过<b>那一个</b>父代理的作用域创建的。</summary>
     /// <param name="id">候选子代理的 id。</param>
@@ -522,20 +557,36 @@ public sealed class AgentRegistry
     /// <b>运行时所有权与持久化的会话谱系无关。</b> 一个恢复出来的分叉可能仍然是根；
     /// 而"无关的提供方复用了同一个 id"时，这条也仍然不含糊——因为比的是条目上记的那一个对象。
     /// </remarks>
-    public bool IsOwnedBy(SessionId id, IAgent owner) =>
-        _store.TryGetValue(id, out var entry) && ReferenceEquals(entry.Owner, owner);
+    public bool IsOwnedBy(SessionId id, IAgent owner)
+    {
+        lock (_storeGate)
+        {
+            return _store.TryGetValue(id, out var entry) && ReferenceEquals(entry.Owner, owner);
+        }
+    }
 
     /// <summary>所有活代理，按登记顺序。</summary>
     /// <returns>新数组；改它不影响注册表。</returns>
-    public IReadOnlyList<IAgent> List() => [.. _store.Values.Select(static entry => entry.Agent)];
+    public IReadOnlyList<IAgent> List()
+    {
+        lock (_storeGate)
+        {
+            return [.. _store.Values.Select(static entry => entry.Agent)];
+        }
+    }
 
     /// <summary>所有顶层活代理，按登记顺序。</summary>
     /// <returns>新数组；改它不影响注册表。</returns>
     /// <remarks>
     /// <b>顶层是"没有运行时拥有者"，不是"没有持久化父会话"。</b> 两者在恢复出来的分叉上会分叉。
     /// </remarks>
-    public IReadOnlyList<IAgent> Roots() =>
-        [.. _store.Values.Where(static entry => entry.Owner is null).Select(static entry => entry.Agent)];
+    public IReadOnlyList<IAgent> Roots()
+    {
+        lock (_storeGate)
+        {
+            return [.. _store.Values.Where(static entry => entry.Owner is null).Select(static entry => entry.Agent)];
+        }
+    }
 
     /// <summary>登记一个工厂（驱动那一侧在构造时调，effect 作用域内）。</summary>
     /// <param name="factory">循环实现提供的工厂。</param>
@@ -622,12 +673,17 @@ public sealed class AgentRegistry
         entry.DetachRequested = false;
 
         // **一张过期的撤下能力永远删不掉后来同 id 的那条生命周期。** 条目身份就是最终边界。
-        if (!_store.TryGetValue(entry.Id, out var current) || !ReferenceEquals(current, entry))
+        // 判定与删除在同一把锁里：两个线程同时摘两条不同的条目时，中间那一格会让
+        // OrderedDictionary 的桶索引就地错位（C360）。
+        lock (_storeGate)
         {
-            return;
-        }
+            if (!_store.TryGetValue(entry.Id, out var current) || !ReferenceEquals(current, entry))
+            {
+                return;
+            }
 
-        _store.Remove(entry.Id);
+            _store.Remove(entry.Id);
+        }
 
         // 在公告之前就回滚掉的插入从来没有被外部创建过，发销毁会造出一条不可能的边。
         // 标记在创建分发之前就写好了：如果后面的某个创建监听器抛错，早先的监听器

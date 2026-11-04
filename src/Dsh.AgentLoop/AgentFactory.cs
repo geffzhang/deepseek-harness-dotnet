@@ -1,6 +1,7 @@
 namespace Dsh.AgentLoop;
 
 using Dsh.Cordis;
+using Dsh.Infra;
 using Dsh.Session;
 
 /// <summary>一次会话生命周期为什么开始（上游 <c>SessionStartSource</c>）。</summary>
@@ -34,16 +35,26 @@ public enum SessionStartSource
 /// <summary>通过注册表工厂**创建**一个代理的选项（上游 <c>CreateAgentOptions</c>）。</summary>
 /// <remarks>
 /// <para>
-/// <b>只到"身份 ＋ 运行时父"这两格（<c>C258</c>）。</b> 上游还有 <c>meta</c>／<c>inheritedEventCount</c>／
-/// <c>seed</c>／<c>agentOptions</c>／<c>signal</c>／<c>setup</c> 六格，全部是**工厂那一侧**的组装输入，
-/// 一条注册表判据都不碰它们。先写六格等于给没有调用方的 API 留位置，
-/// 与 `C246` 拒绝加 `WaterfallAsync` 是同一条理由——等 `agent-loop` 那一片真要用时再补，
-/// 那时它会有自己的判据。
+/// <b>八格，全部是工厂那一侧的组装输入。</b> <c>C258</c> 当初只落"身份 ＋ 运行时父"两格，
+/// 理由是"六格没有调用方、给没有下游的 API 留位置"，并写明"等 <c>agent-loop</c> 那一片
+/// 真要用时再补"。§238 就是那个时候：<c>AgentLoop.CreateAgentAsync</c> 逐格读它们，
+/// 每格都有判据（见 <c>AgentLoopFactoryTests</c>）。
 /// </para>
 /// <para>
 /// <b><see cref="ParentAgent"/> 是运行时所有权，与调用方上下文是两件事。</b> 前者进选项，
 /// 后者走 <see cref="AgentRegistry.CreateAsync"/> 的第一个参数：一个代理可以在 A 的上下文里
 /// 被创建、却属于 B（或者谁都不属于，即根代理）。
+/// </para>
+/// <para>
+/// <b><see cref="Meta"/> 刻意不含 <see cref="SessionCreationMeta.CreatedAt"/>。</b>
+/// 上游注释点了名：那一格只在重建已持久化的会话时由存储层填，**工厂的调用方永远不设它**。
+/// 本仓用同一个 <see cref="SessionCreationMeta"/> 类型，所以这条是注释纪律而不是类型约束
+/// （加一个平行类型会让"存储层那一格"与"工厂这一格"变成两份）。
+/// </para>
+/// <para>
+/// <b><see cref="Signal"/> 只在创建期有效。</b> 上游注释：返回的句柄一可见就把它摘掉。
+/// "创建期的取消"与"活着之后的取消"是两条不同的路（后者走 <see cref="IAgent.Cancel"/>），
+/// 让同一个信号贯穿两者会让"我取消了创建，结果它跑起来又死了"变成合法序列。
 /// </para>
 /// </remarks>
 public sealed record CreateAgentOptions
@@ -53,12 +64,37 @@ public sealed record CreateAgentOptions
 
     /// <summary>运行时父代理；省略表示这是一个根代理。</summary>
     public IAgent? ParentAgent { get; init; }
+
+    /// <summary>会话创建元数据：绝对 <c>cwd</c>、分叉血缘、子代理来源与深度。</summary>
+    public SessionCreationMeta? Meta { get; init; }
+
+    /// <summary>元数据声明了"已播种"时，精确的分叉继承前缀长度。</summary>
+    public SessionLogOffset? InheritedEventCount { get; init; }
+
+    /// <summary>初始重放／分叉历史，从序号零起连续。</summary>
+    public IReadOnlyList<SessionEvent>? Seed { get; init; }
+
+    /// <summary>这一条代理的循环选项（模型等）。</summary>
+    public AgentOptions? AgentOptions { get; init; }
+
+    /// <summary>仅用于创建期的取消信号。</summary>
+    public AbortSignal? Signal { get; init; }
+
+    /// <summary>创建期的作用域装配；在发布两个 id 之前等待它落定。</summary>
+    public AgentSetup? Setup { get; init; }
 }
 
 /// <summary>通过注册表工厂**恢复**一个代理的选项（上游 <c>ResumeAgentOptions</c>）。</summary>
 /// <remarks>
+/// <para>
 /// <b>恢复与创建共用同一套所有权语义</b>：父代理在选项里，调用方上下文在参数里。
 /// 持久化的 <c>parentSession</c> 谱系与这里的运行时父无关——一个恢复出来的分叉照样可以是根。
+/// </para>
+/// <para>
+/// <b>这里有 <see cref="Setup"/> 而没有 <see cref="CreateAgentOptions.Meta"/>。</b>
+/// 这不是漏了：恢复的元数据来自**已存储的头**，调用方给不了也不该给。
+/// 上游两条选项的差别正好是这一对——创建时"元数据从外面进"，恢复时"元数据从盘上来"。
+/// </para>
 /// </remarks>
 public sealed record ResumeAgentOptions
 {
@@ -67,6 +103,15 @@ public sealed record ResumeAgentOptions
 
     /// <summary>运行时父代理；省略表示这是一个根代理。</summary>
     public IAgent? ParentAgent { get; init; }
+
+    /// <summary>这一条代理的循环选项（模型等）。</summary>
+    public AgentOptions? AgentOptions { get; init; }
+
+    /// <summary>仅用于装载与创建期的取消信号。</summary>
+    public AbortSignal? Signal { get; init; }
+
+    /// <summary>恢复期的作用域装配；在发布两个 id 之前等待它落定。</summary>
+    public AgentSetup? Setup { get; init; }
 }
 
 /// <summary>一个被拥有的代理加上它的销毁能力（上游 <c>AgentHandle</c>）。</summary>

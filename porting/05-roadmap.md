@@ -24975,3 +24975,115 @@ M18 缺工具服务时静默跳过派发。
 - ⚠️ **成功那条路也要有人走过**：`RegisterEcho` 第一版的 `Output.Render` 返回**常量** `"done"`，
   于是"工具结果没有回到模型"这条错法会照样绿——判据（第二次请求里的工具结果）与夹具的投影
   必须是同一个值。这与 `C325` 是同一条纪律的两次显形。
+
+## §238 `agent-loop` 工厂本体：构造期注册、装配、发布、反向拆除（判据 19 条、变异 12 条 11 红 1 绿、`C358`–`C361`）
+
+上游 `packages/core/agent-loop/src/index.ts`（**929 行**）里 `class AgentLoop` 那一整块。§183 吃掉了
+1–340 的**工厂外壳**（`FactoryOwnership`／`raceAbort`／`throwCollectedFailures`／`Config`／启动器身份），
+§185 吃掉了 `reportConfiguredStartupFailure`，这一片吃剩下的：
+
+**本片范围**：`210–259`（`StoredSession`／`PreparedAgent` 与那条 `declare module`）＋ `365–929`
+（构造函数的三处注册、`prepare`、`publish`、`create`、`createAgent`、`setupAndPublish`、
+`initializeAgent`、`createStoredSession`、`appendUnstoredSuffix`、`resume`／`resumeWith`、`dispose`），
+**减去 425–496**。
+
+**切出去的那 75 行留给 §239**：构造函数末尾那段配置驱动的启动循环（`400–424`）＋
+`restoreOrCreateConfigured`（`447–468`）＋ `waitForDrainingConfiguredIdentity`（`469–496`）。
+理由不是"太长"——那三件**与 `resumeWith` 同生共死**：`ctx.inject(['sessionPersistence'], …)` 那条
+只有在**装载管线**（B4）把 `sessionPersistence` 当服务装进来之后才有意义，而本片的判据全靠手搭的服务表。
+硬拆开会让那三条判据全部退化成"桩子上跑得起来"。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `src/Dsh.AgentLoop/AgentLoop.cs`（新，**1021 行**） | `class AgentLoop : AgentFactory, IAsyncDisposable`；构造期三处注册；`Prepare`／`Publish`／`CreateAsync`／`CreateAgentAsync`／`SetupAndPublishAsync`／`InitializeAgentAsync`／`CreateStoredSessionAsync`／`AppendUnstoredSuffixAsync`／`ResumeAsync`／`ResumeWithAsync`／`DisposeAsync`；私有 `AbortFusion` |
+| `src/Dsh.AgentLoop/PreparedAgent.cs`（新，**138 行**） | `StoredSession`（**可变类**，`StoredCount` 是 `set`）、`IAgentSetupCommit`、`AgentSetup` 委托、`AgentSetups.Sync/Commit`、`PreparedAgent` |
+| `src/Dsh.AgentLoop/AgentFactory.cs`（改） | `CreateAgentOptions` **2 格 → 8 格**、`ResumeAgentOptions` **→ 5 格** |
+| `src/Dsh.AgentLoop/AgentRegistry.cs`（改，**真缺陷**） | 条目表加锁 `_storeGate`（`C360`） |
+| `src/Dsh.Session/SessionStore.cs`（改，**真缺陷**） | 同上（`C360`）；id 计数器改 `Interlocked.Increment` |
+| `src/Dsh.AgentLoop/ReactLoopAgent.cs`（改） | `internal Scope Scope`（拆除时要用**同一个**作用域去收干） |
+| `test/Dsh.AgentLoop.Tests/AgentLoopFactoryTests.cs`（新，**1167 行**） | 19 条判据 ＋ 夹具（`Stack`／`StartAsync`／`StartChildAsync`／`Promptly`／`Settle`／`Eventually`／`HoldAsync`／`HoldCleanupAsync`／`HangingAdapter`／`OkAdapter`） |
+
+### 三处设计决定
+
+**① 卸载点显式化**（`C358`）：上游 `AgentLoop` 是插件类，三处 `ctx.effect` 在 fiber 卸载时按逆序拆；
+本仓它是被 `Plugin` 装进来的普通对象 ⇒ `DisposeAsync()` 先撤工厂槽、再走 `transactions` 那条
+（组内逆序 ⇒ 账先拆、两个投影后撤）。顺序一比一，落点不同。
+
+**② 发布有个"落定"**：`Publish` 里那个 `publication` 是 `TaskCompletionSource`，让 `TeardownAsync` 能
+**等**创建监听器落定——否则一次发布到一半的拆除会在 `agents.announce` 还没回来时把条目摘掉，
+而公告的续体随后又往一个已经关掉的作用域里写。判据 `OwnerUnloadDrainsBefore…` 就是钉它。
+
+**③ 三源融合**：`AbortSignal.Any` 是二元的，而 `prepare` 要的是「调用方信号 ∪ owner fiber 卸载 ∪ 工厂拆解」
+**各带自己的原因** ⇒ 私有 `AbortFusion`（记第一个原因、转发一次）。这与 §183 的 `AbortRaces` 是两件事：
+那个是"等人或等信号"，这个是"把三个信号并成一个还保住原因"。
+
+### 判据（19 条，`Dsh.AgentLoop.Tests` 263 → **282**）
+
+| # | 上游 | 判的是什么 |
+|---|---|---|
+| 1 | `:287` | 两个投影由工厂拥有到它卸载为止（卸载后注册表里查不到、账也空了） |
+| 2 | `agents.setFactory` | 工厂槽在同一份账上；卸载之后 `agents.create` 说不出话 |
+| 3 | `:64` | 创建是串行的：调用方要等到**整条** `agent/created` 链走完 |
+| 4 | `:236` | 代理的上下文带着 Agent 作用域键（`scopeOf(agent.ctx)` 是那个代理） |
+| 5 | `:657` | 会话准备失败时不留任何生命周期状态，同一个 id 还能再造 |
+| 6 | `:980` | 发布失败整条链路回滚，两个 id 都放回去 |
+| 7 | `:339` | 装配跑在"保证槽"里：作用域齐了才有 `agent/created` 与第一次装配 |
+| 8 | `:363` | 装配没落定之前两个对象都不发布；落定之后按**会话、代理**的顺序公告 |
+| 9 | `:415` | 并发同 id 由**最后那次 `enter`** 仲裁，输的那一次回滚 |
+| 10 | `:455` | 创建期信号只管创建：挂住的装配被它打断，已经交出去的活句柄不受影响 |
+| 11 | `:487` | owner 卸载打断挂住的装配，而且**什么都不发布** |
+| 12 | `:542` | 工厂卸载打断挂住的装配、等它收干、并把两个 id 放回去 |
+| 13 | `:690` | 工厂卸载是每一个活消费者代理的**结构性共同拥有者** |
+| 14 | `:884` | 装配失败不发布，并把那个未发布的作用域收掉 |
+| 15 | `:131` | 异步创建失败时两个注册表与作用域都回滚（三格的顺序就是契约） |
+| 16 | `:934` | `session/created` 监听器抛错时收掉作用域（那一格 `disposed` 是**空**数组） |
+| 17 | `:954` | 代理公告失败时两条公告**成对**收口 |
+| 18 | `:1016` | owner 卸载的顺序：先排干（`turn-end`），再摘登记，最后摘会话 |
+| 19 | `:1118` | 前一次私有作用域收干之后同一个 id 才能重开 |
+
+第 8 条少一格**本仓确实没有的**（`setup-listener:session/created`）：本仓会话公告的载体按**存储自己的
+作用域**铸，代理作用域是它的子作用域 ⇒ 那条公告不路由进代理世界（`C361`，gap）。判据只钉本仓保证的
+五格，并在头注写明缺席那一格与它在哪儿。
+
+### 变异（`porting/scripts/mut_agent_loop_factory.py`，12 条 **11 红 / 1 绿**）
+
+M1 工厂槽不撤／**M2 `finally` 里不撤收件箱投影（GREEN：双闸门）**／M3 公告不等／M4 代理条目挪到
+会话公告之后／M5 会话条目先于代理条目摘掉／M6 拆除不取消驱动器（不排干）／M7 提交挪到发布之后／
+M8 装配失败不回滚／M9 owner 卸载不中止装配／M10 活代理不记进账／M11 装配整段不跑／M12 提交点不调用。
+
+**19 条判据里被至少一条变异打红的有 16 条**；三条一条没被打到，各自原因写在脚本头注里
+（`OwnsTheInboxProjection…` 的唯一打手就是 M2，而 M2 本来就绿 ⇒ **这条判据今天没有牙齿**）。
+
+### 实测
+
+- 判据：`Dsh.AgentLoop.Tests` **263 → 282**（**+19**，新文件 `AgentLoopFactoryTests.cs`）。
+- 变异：12 条 **11 红 / 1 绿（M2，双闸门）/ 0 挂住 / 0 编译失败**，基线是**整个工程 282 条全绿**；
+  还原后 282 条再跑一遍仍全绿。
+- 整份：第 **107** 次 45 工程 **5,756 通过 / 5 跳过 / 0 失败**（总计 5,761，45 格全是当场汇总行，
+  最长 `Dsh.Boot.AppBoot.Tests` 15 秒、没有一格撞 180 秒上限），只动一格、其余 **44 格逐位一致**；
+  `5,737 ＋ 19 = 5,756`。
+- 构建：`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 49 秒）**；`slnx` 91 = `src` 42 ＋ `test` 49 ✓。
+- 差异号：391 → **395**（`C358`–`C361`）；`C258` 从 `gap` 升 `accepted`（六格补齐）。
+
+### 教训
+
+- ⚠️ **判据的判别力有一半在夹具里**（M6 第一轮 GREEN）：`OwnerUnloadDrainsBefore…` 原来用"立刻说完"的
+  假适配器，回合在 `turn/start` 与 `owner.dispose()` 之间**自己就跑完了** ⇒「先排干再摘登记」退化成
+  「两个条目先后消失」（那件事任何顺序下都成立）。换成 `HangingAdapter`（挂在 `options.Signal` 上、
+  **不是** `Task.Yield()`）之后一次就红。这是 §231 M8 的同族复发。
+- ⚠️ **两处真缺陷是写判据时打出来的，不是变异打出来的**（`C360`）：上游靠"查表与写入之间没有 await"
+  保证同 id 只能进一条，而 .NET 上工厂拆解用 `Task.WhenAll` 并发摘多个条目 ⇒ `OrderedDictionary`
+  抛 `IndexOutOfRangeException`、`Dictionary` 抛 "non-concurrent collections must have exclusive access"。
+  **锁里只放容器操作**：事件分发与监听器一律在锁外（监听器里重入注册表是合法的）。
+- ⚠️ **"上游判了"≠"这一层判得到"**（`C361`）：会话公告的作用域载体与代理公告的铸法不对称，
+  上游因为两边 `scopeOf` 恰好对称而看不出来。判据只钉五格、把缺席那一格写进头注，**不假装六格齐**。
+- ⚠️ **双闸门要如实记**（M2）：`unregisterInbox()` 在 `DisposeOwnershipAsync` 的 `finally` 里写了一遍，
+  前面还有它自己那条独立 disposer——上游那个 `finally` 守的是**失败**那条路（Cordis 在一条拒绝之后
+  跳过后面的清理项），不是成功那一条。判据只能钉"撤了没有"。
+- ⚠️ **`missed` 里那一条不是漏判**（M8）：装配失败不回滚时 `ARejectingSetupPublishesNothing…` 反而**绿**
+  ——它判的是"抛出来的还是装配那个错"，不回滚改的是"抛完之后世界没收拾"。**红也要红在对的地方**。
+- ⚠️ **快照目录与产物要分开管**：还原 `src` 之后**必须重建**才谈得上"跑的是原始代码"（§237 已记），
+  这一轮又补一条——还原后的重建**失败**时不许再去跑那个 exe（`--no-incremental` 已经把产物清掉，
+  直接跑只会抛 `FileNotFoundError` 并把真实报错盖掉）。

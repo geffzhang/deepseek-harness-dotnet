@@ -189,6 +189,22 @@ public sealed class ReactLoopAgent : IAgent
     /// <inheritdoc />
     public Context Ctx => _scope.Ctx;
 
+    /// <summary>这个驱动器的代理作用域（工厂的反向拆除要它）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么是 <see langword="internal"/> 而不是公开。</b> 上游 <c>prepare()</c> 用两处：
+    /// 把 <c>scope.rawDispose</c> 交给工厂自己的 fiber（"在原 fiber 上收养这个作用域，
+    /// 这样它不可能比 teardown 先卸载"），以及在 teardown 里 <c>await machine.scope.dispose()</c>。
+    /// 两处都在同一个程序集里，而"谁能拆这个作用域"是一个能力问题——
+    /// 公开出去等于把拆除权交给任何拿到代理的人，那与 <see cref="AgentHandle"/> 的整条论证冲突。
+    /// </para>
+    /// <para>
+    /// <b>它不该被当成"上下文访问器"。</b> 想注册作用域内的东西请用 <see cref="Ctx"/>；
+    /// 这个属性只回答"这条生命周期的拆除边界是哪一个"。
+    /// </para>
+    /// </remarks>
+    internal Scope Scope => _scope;
+
     /// <summary>循环配置（工具派发的并行上限从这里读）。</summary>
     public AgentLoopConfig Config { get; }
 

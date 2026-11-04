@@ -179,6 +179,23 @@ public sealed class SessionStore
     private readonly Context _ctx;
     private readonly Dictionary<SessionId, SessionEntry> _byId = [];
     private readonly List<SessionEntry> _order = [];
+
+    /// <summary>条目表（<see cref="_byId"/> ＋ <see cref="_order"/> ＋ <see cref="Attachments"/>）的锁。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>上游没有这把锁，因为它是单线程的（<c>C360</c>）。</b> 同一处原子的"查表 ＋ 写入"
+    /// 在 JS 里成立（中间没有 await），在 .NET 里只对同一个线程成立。而并发是真的：
+    /// 两个消费者同时在一个 id 上创建代理时，两次 <see cref="Enter"/> 会同时走到这里——
+    /// 上游那件事的语义是"最后那次 enter 仲裁，输的那个回滚"，本仓没有锁时它变成
+    /// <see cref="InvalidOperationException"/>（"non-concurrent collections"）或者更糟：
+    /// 两 <c>Add</c> 都成功、同 id 两个条目。
+    /// </para>
+    /// <para>
+    /// <b>锁里只放容器操作。</b> 公告与追加（<see cref="Announce"/>、<see cref="Append"/> 那条路）
+    /// 会调用用户监听器，那些必须在锁外——监听器里重入存储是合法的。
+    /// </para>
+    /// </remarks>
+    private readonly Lock _storeGate = new();
     private readonly List<ISessionMessageProjection> _projections = [];
     private long _counter;
 
@@ -343,9 +360,12 @@ public sealed class SessionStore
 
         var sessionId = id ?? MintId();
 
-        if (_byId.ContainsKey(sessionId))
+        lock (_storeGate)
         {
-            throw new InvalidOperationException($"session \"{sessionId}\" already exists");
+            if (_byId.ContainsKey(sessionId))
+            {
+                throw new InvalidOperationException($"session \"{sessionId}\" already exists");
+            }
         }
 
         if (restored is not null)
@@ -376,9 +396,18 @@ public sealed class SessionStore
         SessionId candidate;
         do
         {
-            candidate = new SessionId("session-" + JsNumbers.Format(++_counter));
+            // 计数器本身也要原子：两个线程同时铸 id 会铸出同一个值，而上游的 do/while
+            // 保证"铸出来的 id 只增不复用"。
+            candidate = new SessionId("session-" + JsNumbers.Format(Interlocked.Increment(ref _counter)));
+            lock (_storeGate)
+            {
+                if (!_byId.ContainsKey(candidate))
+                {
+                    break;
+                }
+            }
         }
-        while (_byId.ContainsKey(candidate));
+        while (true);
 
         return candidate;
     }
@@ -440,16 +469,6 @@ public sealed class SessionStore
         // 及其祖先里的监听器看见。
         var carrier = ScopedCarrier.Target(session, ScopeGraph.Of(_ctx));
 
-        if (_byId.ContainsKey(id))
-        {
-            throw new InvalidOperationException($"session \"{id}\" already exists");
-        }
-
-        if (Attachments.TryGetValue(session, out _))
-        {
-            throw new InvalidOperationException($"session \"{id}\" is already attached to a store");
-        }
-
         var entry = new SessionEntry
         {
             Id = id,
@@ -460,9 +479,25 @@ public sealed class SessionStore
             Log = Warn,
         };
 
-        _byId[id] = entry;
-        _order.Add(entry);
-        Attachments.Add(session, entry);
+        // 查表与写入在同一把锁里：两个线程同时造同一个 id 时，中间那一格就是
+        // "两条同 id 的活条目"或者一次和真因无关的容器异常（C360）。
+        lock (_storeGate)
+        {
+            if (_byId.ContainsKey(id))
+            {
+                throw new InvalidOperationException($"session \"{id}\" already exists");
+            }
+
+            if (Attachments.TryGetValue(session, out _))
+            {
+                throw new InvalidOperationException($"session \"{id}\" is already attached to a store");
+            }
+
+            _byId[id] = entry;
+            _order.Add(entry);
+            Attachments.Add(session, entry);
+        }
+
         session.Publication = entry;
 
         var entered = true;
@@ -493,14 +528,17 @@ public sealed class SessionStore
         entry.DetachRequested = false;
 
         // 一个过期的卸载能力不能删掉后来同 id 的生命周期的条目与存储。
-        if (!_byId.TryGetValue(entry.Id, out var current) || !ReferenceEquals(current, entry))
+        lock (_storeGate)
         {
-            return;
-        }
+            if (!_byId.TryGetValue(entry.Id, out var current) || !ReferenceEquals(current, entry))
+            {
+                return;
+            }
 
-        _byId.Remove(entry.Id);
-        _order.Remove(entry);
-        Attachments.Remove(entry.Session);
+            _byId.Remove(entry.Id);
+            _order.Remove(entry);
+            Attachments.Remove(entry.Session);
+        }
 
         // 发布钩子跟着条目一起消失：不摘它，摘掉之后的追加还会往监听器里送。
         entry.Session.Publication = null;
@@ -692,15 +730,29 @@ public sealed class SessionStore
     internal Task WhenDetachedAsync(Session session)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return _byId.TryGetValue(session.Id, out var entry) ? entry.Detached.Task : Task.CompletedTask;
+        lock (_storeGate)
+        {
+            return _byId.TryGetValue(session.Id, out var entry) ? entry.Detached.Task : Task.CompletedTask;
+        }
     }
 
-    public Session? Get(SessionId id) =>
-        _byId.TryGetValue(id, out var entry) ? entry.Session : null;
+    public Session? Get(SessionId id)
+    {
+        lock (_storeGate)
+        {
+            return _byId.TryGetValue(id, out var entry) ? entry.Session : null;
+        }
+    }
 
     /// <summary>所有活会话，按创建序。</summary>
     /// <returns>一份新列表；改它不影响存储。</returns>
-    public IReadOnlyList<Session> List() => [.. _order.Select(entry => entry.Session)];
+    public IReadOnlyList<Session> List()
+    {
+        lock (_storeGate)
+        {
+            return [.. _order.Select(entry => entry.Session)];
+        }
+    }
 
     /// <summary>读一个会话的确切活条目；分离的或只是 prepared 的对象会被拒。</summary>
     /// <param name="session">要查的会话。</param>
@@ -708,14 +760,17 @@ public sealed class SessionStore
     /// <exception cref="InvalidOperationException">会话不活。</exception>
     private SessionEntry LiveEntryFor(Session session)
     {
-        if (!Attachments.TryGetValue(session, out var entry)
-            || !_byId.TryGetValue(entry.Id, out var current)
-            || !ReferenceEquals(current, entry))
+        lock (_storeGate)
         {
-            throw new InvalidOperationException($"session \"{session.Id}\" is not live in this store");
+            if (Attachments.TryGetValue(session, out var entry)
+                && _byId.TryGetValue(entry.Id, out var current)
+                && ReferenceEquals(current, entry))
+            {
+                return entry;
+            }
         }
 
-        return entry;
+        throw new InvalidOperationException($"session \"{session.Id}\" is not live in this store");
     }
 
     // ── fork ────────────────────────────────────────────────────────────────
