@@ -32,14 +32,27 @@ using PromptService = Dsh.SystemPrompt.SystemPrompt;
 /// 第二次装载拿不到写所有权。
 /// </para>
 /// <para>
-/// <b>⚠️ 第一段的"跑一个真回合"换成了「create 带一份两条事件的 <c>Seed</c>」。</b>
-/// 不是省事，是本仓真后端现在过不了：一次 <c>followup</c> 必产生
-/// <c>AgentInboxSplicedEvent</c>，而 <c>EventLossless.CanStore</c> 的手写白名单
-/// （<c>C147</c> 那张表）没登记它，落盘时的 fail-closed 会把整个批次拒成
-/// <c>session event batch is not losslessly JSON-serializable</c>。已登记 <c>C368</c>。
-/// <b>带 Seed 的 create 一样把内容写进物理日志、一样公告 <c>startup</c></b>，
-/// 而本片判的是"第二个生命周期从盘上读回什么"，与那些回合事件无关。
-/// 上游 <c>persistSession</c> 那份两条平衡事件在这里由 <see cref="BalancedEvents"/> 给出。
+/// <b>⚠️ <c>:581</c>／<c>:599</c> 的第一段按上游跑**真回合**（<c>C368</c> 已由 §247 修复）。</b>
+/// §246 写这一片时真后端过不了——一次 <c>followup</c> 必产生 <c>AgentInboxSplicedEvent</c>，
+/// 而 <c>EventLossless.CanStore</c> 的手写白名单（<c>C147</c> 那张表）没登记它，
+/// 落盘时的 fail-closed 会把整个批次拒掉；当时用「create 带一份两条事件的 <c>Seed</c>」绕过。
+/// §247 把白名单的封闭集补全（splice 臂 ＋ 审批三件套）并配上变异，这两条于是换回
+/// 上游的动作序列：<c>followup</c> ＋ 等回到 idle ＋ 拆句柄。<b>换夹具多守了一道闸门</b>：
+/// 真回合会真的把 <c>agent/inbox/spliced</c> 写进物理日志——§246 的 Seed 从不产生它，
+/// 所以这两条现在是 <c>C368</c> 修复在**真落盘路径**上的长期判据。
+/// </para>
+/// <para>
+/// <b>「等回到 idle」照上游 <c>waitForIdle</c> 同形：先挂监听器、再入队。</b>
+/// 上游的助手在 <c>agent/status</c> 上订阅 <c>status === 'idle'</c> 后才调
+/// <c>followup</c>——<c>Followup</c> 异步起驱动器，<c>WhenIdleAsync</c> 的双读可能
+/// 看见的是"尚未起驱"的已完成任务（§231 那一族）。等待有界（5 秒超时抛，
+/// 判据不许整份挂住）。
+/// </para>
+/// <para>
+/// <b>⚠️ <c>:683</c> 仍用 <see cref="SeedAsync"/>。</b> 上游那条的第一段是
+/// <c>persistSession(sessionId)</c>——一份两条平衡事件（<c>turn/start</c> ＋ <c>turn/end</c>，
+/// 没有 end-seed）的存量日志，不是真回合；<see cref="BalancedEvents"/> 就是它的等价物，
+/// 与 <c>C368</c> 无关，§246 以来没变。
 /// </para>
 /// <para>
 /// <b>⚠️ <c>:599</c> 是 §245 欠着的那条整判据。</b> §245 只在 <c>:621</c> 里补了
@@ -73,7 +86,8 @@ public sealed class ResumeRoundTripTests
     /// 上游唯一断言是第二个生命周期里的
     /// <c>expect(a2.session.header.cwd).toBeUndefined()</c>。第一段不带 meta 创建
     /// （§244 的 <c>:572</c> 已经钉过 create 那一半的 <c>toBeUndefined()</c>），
-    /// 带一份两条事件的 <c>Seed</c> 让它真的物化到盘上（理由见类头注 <c>C368</c>），
+    /// 照上游 <c>followup</c> ＋ <c>waitForIdle</c> 跑一个**真回合**让日志物化
+    /// （<c>C368</c> 已由 §247 修复；§246 的 Seed 等价物就此销掉），
     /// 然后整个拆掉；第二段同 root 重挂后恢复。
     /// <b>一个"没读到 cwd 就顺手补一个默认值"的恢复实现会在这里红</b>；
     /// create 侧那一格由 §244 的 <c>:572</c> 单独守着，本片钉的是从盘上读回来的那一份。
@@ -85,14 +99,16 @@ public sealed class ResumeRoundTripTests
         using var root = TempRoot.Create();
         var id = Sid("nocwd-sess");
 
-        // 生命周期 1：不带 meta 创建 ⇒ 头里没有 cwd；带一份两条事件的 Seed 让它物化到盘上。
+        // 生命周期 1：不带 meta 创建 ⇒ 头里没有 cwd；跑一个真回合让它物化到盘上。
         var first = await MountAsync(root.Path, "a");
         var h1 = await first.Agents.CreateAsync(first.Ctx, new CreateAgentOptions
         {
             SessionId = id,
             AgentOptions = Mock,
-            Seed = BalancedEvents(),
         });
+        var idle1 = ArmIdle(first.Ctx, h1.Agent);
+        h1.Agent.Followup(Messages.CreateUserMessage([new TextBlock("q")]));
+        await idle1;
         await h1.Dispose();
         await TeardownAsync(first);
 
@@ -137,9 +153,11 @@ public sealed class ResumeRoundTripTests
         {
             SessionId = id,
             AgentOptions = Mock,
-            Seed = BalancedEvents(),
         });
         Assert.Equal([SessionStartSource.Startup], sources1);
+        var idle1 = ArmIdle(first.Ctx, h1.Agent);
+        h1.Agent.Followup(Messages.CreateUserMessage([new TextBlock("q")]));
+        await idle1;
         await h1.Dispose();
         await TeardownAsync(first);
 
@@ -214,7 +232,46 @@ public sealed class ResumeRoundTripTests
 
     private static SessionId Sid(string raw) => new(raw);
 
+    /// <summary>有界地等一个任务（超时抛，不挂住整份——判据会挂住的那条教训）。</summary>
+    /// <param name="task">要等的任务。</param>
+    /// <returns>同一个任务；超时抛 <see cref="TimeoutException"/>。</returns>
+    private static async Task Promptly(Task task)
+    {
+        await (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(5)))).ConfigureAwait(false);
+        await task;
+    }
+
+    /// <summary>
+    /// 上游 <c>waitForIdle</c> 的同形夹具：先挂监听器、再让调用方入队，
+    /// 返回的任务在代理回到 idle 时完成（有界）。
+    /// </summary>
+    /// <param name="ctx">订阅在哪个上下文上（"谁的代理"那层）。</param>
+    /// <param name="agent">等的代理。</param>
+    /// <returns>idle 边到达时完成；5 秒超时抛。</returns>
+    /// <remarks>
+    /// <b>为什么不用 <see cref="ReactLoopAgent.WhenIdleAsync"/>。</b>
+    /// <c>Followup</c> 异步起驱动器——先调 Followup 再等，<c>WhenIdleAsync</c> 的双读
+    /// 可能看见的是"尚未起驱"的已完成任务，等了个寂寞（§231 的同步空转那一族）。
+    /// 上游的助手也是先 <c>ctx.on('agent/status')</c> 再 <c>followup</c>。
+    /// </remarks>
+    private static Task ArmIdle(Context ctx, IAgent agent)
+    {
+        var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = ctx.On(AgentEventNames.Status, args =>
+        {
+            var payload = (AgentStatusPayload)args[0]!;
+            if (ReferenceEquals(payload.Agent, agent) && payload.Status == AgentStatus.Idle)
+            {
+                idle.TrySetResult();
+            }
+
+            return null;
+        });
+        return Promptly(idle.Task);
+    }
+
     /// <summary>两条平衡事件，日志末尾没有 end-seed（上游 <c>persistSession</c> 的等价物）。</summary>
+    /// <remarks>§248 起 <c>:581</c>／<c>:599</c> 已换回真回合，这里只剩 <c>:683</c> 的播种用。</remarks>
     private static List<SessionEvent> BalancedEvents() =>
     [
         new TurnStartEvent(1) { Seq = new SessionSeq(0), Time = 1 },

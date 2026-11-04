@@ -37,11 +37,14 @@ r"""§246 的变异测试（`agent-loop/tests/resume.spec.ts` 的恢复往返：
 （读回来的日志已经以 end-seed 收尾）才看得出重复。⇒ "上游没判过的那一半"恰好是
 「第二次」。别把预期里的宽变异硬记成 collateral。
 
-⚠️ **M4 的四条 extra 是夹具后果，不是别的缺陷**：`RollbackCloseTests` 那两条把故障
+⚠️ **M4 的 extra 是夹具后果，不是别的缺陷**：`RollbackCloseTests` 那两条把故障
 注入挂在 `AppendAsync` 上，不调用 append 就没有异常可抛（`Assert.Throws: No exception
-was thrown`）；T1／T2 的带 Seed create 靠 `AppendUnstoredSuffixAsync` 物化物理日志，
-不写句柄 ⇒ 第二生命周期 `SessionPersistenceNotFoundException`。同一个因、四个落点，
-写进 expected 并注明，**别记成"判据漏了四个缺陷"**。
+was thrown`）。⚠️ **§248 起随夹具变了形**：T1／T2（`:581`／`:599`）换回**真回合**后
+（`C368` 已由 §247 修复），M4 的这两条 collateral **消失**——真回合用自己的正常追加
+物化日志，不再经过 `AppendUnstoredSuffixAsync`；而 M5 反而**多出**这两条——第二段
+恢复真的走修复后缀，游标不推进 ⇒ 重复后缀贴旧游标 ⇒ `append seq mismatch` ⇒
+恢复失败 ⇒ 公告缺失。同一个因、落点从 M4 挪到 M5，**按实测重写 expected**，
+别拿 §246 的名单硬套。
 """
 
 import os
@@ -126,23 +129,28 @@ MUTATIONS = [
         # 后缀只留在内存、不写回句柄：T3 第一次读盘就只剩两条。
         # ⚠️ 宽变异：AppendUnstoredSuffixAsync 是三处共用的提交点，
         # §243／§244 的盘上判据会一起红，全部写进 expected。
+        # ⚠️ §248 实测收窄：T1／T2 换回真回合后不再红——真回合用自己的
+        # 正常追加物化日志，不再经过后缀写（Seed 时代它们靠这条物化）。
         "M4 后缀不写回句柄（宽：只留内存）",
         [(LOOP, SUFFIX_APPEND, """            await Task.CompletedTask.ConfigureAwait(false);""")],
         [
             SUFFIX, DURABLE_243, TOOL_243, TORN_244,
-            # ⚠️ 同一个因的四个夹具落点（见文件头注）：两条把故障注入挂在
-            # AppendAsync 上、两条靠这次 append 物化物理日志。
+            # ⚠️ 同一个因的两个夹具落点（见文件头注）：两条把故障注入挂在
+            # AppendAsync 上（§248 收窄：Seed 时代另有 T1／T2 两个落点，已不再红）。
             "ASeedAppendFailureClosesTheFreshWriteHandleAndRethrows",
             "ASeedAppendFailureSwallowsARejectingClose",
-            NOCWD, SOURCE,
         ],
     ),
     (
         # 游标不推进 ⇒ SetupAndPublishAsync 里第二次调用把同一批后缀再写一遍。
         # T3 的三次读回都多一条 end-seed。
+        # ⚠️ §248 实测加宽：T1／T2 的第二段是**恢复**，真回合日志（11+ 条）
+        # 恢复时真的走修复后缀；游标不推进 ⇒ 重复的后缀贴在旧游标上
+        # ⇒ `append seq mismatch` ⇒ 恢复失败 ⇒ 公告缺失／头读不到。
+        # Seed 时代这两条不在被判路径上（日志只有两条、不触发这条 mismatch）。
         "M5 后缀游标不推进（重复补一遍）",
         [(LOOP, STORED_COUNT, """        stored.StoredCount += 0;""")],
-        [SUFFIX, DURABLE_243, TOOL_243, TORN_244],
+        [SUFFIX, DURABLE_243, TOOL_243, TORN_244, NOCWD, SOURCE],
     ),
     (
         # end-seed 守卫恒真 ⇒ 第二次恢复在已经以 end-seed 收尾的日志后再补一条。
