@@ -25985,3 +25985,160 @@ M1／M2／M3／M9、M6、M7／M8 的判决与 §246 逐条相同——判据断�
 - ⚠️ **等空闲要"先挂监听器再入队"**：`Followup` 异步起驱动器，先入队再
   `WhenIdleAsync` 会等一个已完成的旧活动（§231 同步空转）；上游 `waitForIdle`
   的订阅顺序就是防这个的。等待一律有界。
+
+## §249 早期工厂组：身份从哪来、重复身份怎么办、失败之后留下什么（判据 6 条、变异 7 条 7 红）
+
+上游 `resume.spec.ts` 主节的**头六条**。前面若干片都在恢复这条路的**后半段**
+（恢复出来的世界怎么拼、装配失败怎么办、耐久往返），本片回头补**入口**：
+调用方给什么身份、重复给同一身份会怎样、失败之后那个身份还剩什么。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `test/Dsh.AgentLoop.Tests/EarlyFactoryTests.cs`（新，**743 行**） | **6 条**判据，一一对应上游 `:124`／`:143`／`:152`／`:162`／`:258`／`:300`；工程 325 → **331** |
+| `porting/scripts/mut_early_factory.py`（新，**506 行**） | **7 条**变异，跨 `Dsh.AgentLoop` ＋ `Dsh.Session` 两个工程（57 个 `.cs`）；**7 红 / 0 绿 / 0 挂住 / 0 编译失败**，七条全部 `missed=[] extra=[]` |
+| `porting/differences.jsonl`／`02-differences.md` | **+2 条**：`C369`（CLR 抛不出裸对象）、`C370`（抽象类没有可替换点）⇒ 差异账 402 → **404**（accepted 359 → **361**，gap 31 不变、resolved 12 不变） |
+| `src` | **一行没改**（连续第八片）——本片只需要判据层 |
+
+### 这一组判的是"入口形状"，不是"会话跑起来没有"
+
+上游六条全部落在 `ctx.agents.create`／`ctx.agents.resume` 的**调用方视角**：
+给什么身份、失败之后世界是什么样子。它们与既有的 `AgentLoopFactoryTests`
+（工厂本体的生命周期）**不是同一件事**：那一组判"进程内怎么装配"，
+这一组判"**调用方看到的那份世界**长什么样"。
+
+**三条真后端、两条替身，理由各不相同**：
+
+| 上游 | 夹具 | 为什么 |
+|---|---|---|
+| `:124` | 真 JSONL 后端 ＋ 委托抛错 | 要判"回滚之后写所有权还能再抢" ⇒ 得真有那个写句柄 |
+| `:143` | 真 JSONL 后端 | 判活会话的头 ⇒ 真后端才有真头 |
+| `:152` | 真 JSONL 后端 | 判两个注册表 ⇒ 真注册表 |
+| `:162` | 真 JSONL 后端 | **最后一格判的是物理字节**（模型说过的话真的落到盘上）⇒ 内存替身自己攒一份事件列表就能绿，而那恰是上游要排除的 |
+| `:258` | **继承抽象类的替身** | 要让后端的 `create` 抛错 ⇒ `C370` |
+| `:300` | 真 JSONL 后端 | `stat` 的"存在／不存在"是**物理**事实（真后端查磁盘），替身自己说了算 ⇒ 挂真后端才有意义 |
+
+### 三处语言级硬边界（两条进差异账）
+
+**① `C369`：CLR 抛不出裸对象。** 上游 `:124` 那一格是
+`expect(ctx.agents.resume({...})).rejects.toBe(failure)`——断言**抛出的就是那个
+`{ source: 'resume' }` 对象本身**（上游用 `throwUnknown` 抛一个普通对象）。
+C# 的 `throw` 只接受 `Exception` 派生（实测 `CS0266`：不能把 `object` 隐式转成
+`Exception`）⇒ **这不是可修的 bug，是语言边界**。
+落法：自定义 `PublicationFailure` 异常承载那个 payload，判据断言
+**①异常原样透出（`Assert.Same`，保住上游 `toBe` 的引用相等语义）
+②payload 原样带出来（本仓补的那一格）③两个注册表清空 ④写所有权可再抢**。
+"能把一个裸对象抛出来"在 CLR 上不可达 ⇒ 记为上游盲区。
+
+⚠️ **核对上游时纠正了一处理解**：上游**确实**有 `String(error)` 归一化，但只在
+**取消路径**（`agent-loop` 的 `raceAbort` 把 non-Error 的 `signal.reason` 包成
+`new Error(..., { cause })`），**不在**发布失败这条路上——`session/src` 的 `announce`
+注释明写 "Synchronous throws intentionally propagate and veto publication"，
+只有**异步返回值**上的拒绝才被 `String(error)` 归一化记一条警告。
+本仓 `SessionStore.Announce` 与它**同形**（同步抛错外溢否决发布、异步拒绝走
+`Observe` 记警告）⇒ 本仓这里也不该归一化。
+
+**② `C370`：`SessionPersistence` 是抽象类，没有可替换点。** 上游 `:258` 用
+`vi.spyOn(ctx.sessionPersistence, 'create')` 让创建失败一次；本仓
+`CreateAsync`／`OpenAsync` 都是 `public abstract` ⇒ 没有 JS 那样的原型替换点。
+落法：**继承抽象类的测试替身** `FailingCreatePersistence`（同形先例：
+`RollbackCloseTests.ScriptedPersistence`）。⚠️ **替身只失败一次**——
+上游是 `mockRejectedValueOnce`（只注入一次），替身若每次都失败，
+"同一个 id 再建成功"那一格就变成**死断言**。
+
+**③ `mockRejectedValueOnce` 的语义带出判据的一个夹具细节。** 失败那次之后，
+替身要给一个**最小句柄**（追加与读都是空操作）：那一格只判"身份放掉了、
+同一 id 能再建"，不判存储内容。
+
+### 判别性设计：六条各红各的格子
+
+| 判据 | 上游 | 牙齿落在哪一句 |
+|---|---|---|
+| E1 `ResumePublicationFailureSurfacesTheOriginalAndReleasesTheWriteHandle` | `:124` | 发布失败要**否决发布**（`SessionStore.Announce` 的分发） |
+| E2 `CreateAgentUsesTheCallerSuppliedSessionIdAndMeta` | `:143` | `SessionStore.BuildHeader` 把 `meta.Cwd` 写进头的那一行 |
+| E3 `CreateAgentRejectsADuplicateIdentityWithoutOrphaningASession` | `:152` | `SessionStore.Prepare` 的重复身份检查 |
+| E4 `ACreatedAgentStoresItsSeedAndLiveTurnDurablyThroughItsHandle` | `:162` | `AgentLoop.AppendUnstoredSuffixAsync`（种子与活回合的落盘补写） |
+| E5 `AStoredSessionCreateFailureRollsTheFreshIdentityBack` | `:258` | 存储 create 失败**要让创建失败这件事真的发生**（而不是被吞成"没有后端"） |
+| E6 `ASetupFailureBeforePublicationLeavesNoStoredResidueAndTheIdCreatesAgain` | `:300` | 同一条后缀补写，但**换一条路**：把"装配 → 补写 → 发布"改成"补写 → 装配 → 发布" |
+
+**E4 与 E6 用同一个函数，但不是同一个变异。** E4 改的是"**补不补写**"，
+E6 改的是"**什么时候补写**"——E6 的牙齿是"失败的装配没留下东西"，
+若两条都改成"不补写"，E6 会跟着红（那是因为盘上什么都没有 ⇒ `stat` 仍是
+undefined ⇒ E6 反而**绿**）⇒ **E6 必须换成"提前补写"**，否则 E6 的牙齿会挂在 E4 上。
+
+### 本片最值钱的发现：两道重复身份检查 ⇒ E3 的牙只挂在其中一道上
+
+本仓有**两道**重复身份检查：`SessionStore.Prepare`（造对象时，`:367`，只挡
+"**已经在存储里**的 id"）与 `SessionStore.Enter`（真正登记进 `_byId`，`:488`，
+**发布时的闸门**）。
+
+- **M3 打 `Prepare`** ⇒ **E3 红**（第二次创建当场被拒）。
+- **M7 打 `Enter`** ⇒ **E3 反而绿**（`Prepare` 那道先拦住了）⇒ 红的是既有的
+  `LetsTheFinalEnterArbitrateConcurrentSameIdCreation`（并发同 id ⇒ 只走 `Enter`）。
+
+⇒ **E3 对 `Enter` 那道闸门没有牙齿**；两道闸门由两条判据合起来钉住
+（本片 E3 钉 `Prepare`、既有的并发判据钉 `Enter`）。M7 的 `expected` 因此写那条
+既有判据，**不是**写 E3。⚠️ 这是 §246 那条"**双闸门要如实记**"的又一次实例：
+"两条都红"才说明判据覆盖了两道，"只红一条"说明只覆盖了一半。
+
+### 变异（7 条：**7 红 / 0 绿 / 0 挂住 / 0 编译失败**，七条全部 `missed=[] extra=[]`）
+
+| 变异 | 改法 | 红的判据 |
+|---|---|---|
+| M1 发布失败不再否决发布（吞掉同步抛错） | `SessionStore.Announce` 的分发：`callback(invokeArgs)` ＋ `Observe` **一起**包进 try/catch | E1 ＋ 既有 3 条（同一个因） |
+| M2 建头时丢掉调用方给的 cwd | `BuildHeader` 的 `Cwd = meta.Cwd` → `Cwd = null` | E2 ＋ 既有 2 条（同一个因） |
+| M3 Prepare 的重复身份检查失效 | `_byId.ContainsKey(sessionId)` → `if (false)` | E3 |
+| M7 Enter 的登记闸门失效 | `_byId.ContainsKey(id)` → `if (false)` | 既有 `LetsTheFinalEnterArbitrateConcurrentSameIdCreation`（**不是 E3**） |
+| M4 后缀不补写 | `AppendUnstoredSuffixAsync` 的 `suffix.Count > 0` → `suffix.Count == 0` | E4 ＋ 既有 7 条（同一个因） |
+| M5 存储创建失败被吞掉（当没有后端处理） | `CreateStoredSessionAsync` 包 try/catch 返回 null | E5 |
+| M6 后缀补写提前到装配之前 | `SetupAndPublishAsync` 开头插入 `AppendUnstoredSuffixAsync` | E6 ＋ 既有 2 条（同一个因） |
+
+**三处"绿得有理"与"落点选错"，都留在脚本注释里：**
+
+- ⚠️ **M1 第一版绿**：只把 `Observe(...)` 包进 try，而 `callback(invokeArgs)`
+  （**真正抛错的那句**）在 try 之外 ⇒ 同步抛错照旧外溢 ⇒ E1 照样绿。
+  **这是 §246 M7 教训的再次实例：变异必须落在真正跑的那一句上。**
+  改成两者一起包住才红。
+- ⚠️ **M5 第一版绿得有理**：改 `preparation.Dispose()` 那行 ⇒ 绿得有理——
+  `SessionPreparation` 的 `_release` 在本仓是 **null**（`Prepare` 不传释放回调），
+  释放它**什么也不做** ⇒ "身份放掉了"根本不是靠它保证的。
+  `:258` 那一格真正的因是：**失败时 `SessionStore.Enter` 从没被调用** ⇒
+  会话对象从未进 `_byId` ⇒ 同一个 id 当然能再建。
+  改落点为"把失败吞成没有后端"⇒ 才红。
+- ⚠️ **M6 第一版落点选错**（改的是"删掉补写"）⇒ 那等于 M4：E4 红、E6 反而绿
+  （盘上什么都没有 ⇒ `stat` 是 undefined ⇒ E6 的第一格通过）。
+  **E6 的牙齿是"什么时候写"，不是"写不写"** ⇒ 落点必须在装配之前。
+- ⚠️ **`if (false)` 不是变异**：M3／M7 第一版写成 `if (false)` ⇒ **编译失败**
+  （`CS0162`：检测到无法访问的代码）⇒ 改成编译器无法判定的形式
+  （`suffix.Count == 0` 那一族）。
+
+### 收尾数字
+
+- 判据：`Dsh.AgentLoop.Tests` 325 → **331**（+6）；全仓 **5,809 通过 / 5 跳过 / 0 失败**
+  （总计 **5,814**），其余 44 格逐位一致。
+- 变异：7 条 **7 红 / 0 绿 / 0 挂住 / 0 编译失败**，七条全部 `missed=[] extra=[]`；
+  基线 331 全绿、还原后 331 全绿。
+- 差异号：402 → **404**（`C369`／`C370` 均 accepted）；`src` **一行没改**。
+- 上游 `resume.spec.ts` 46 条（主 35／取消边界 8／配置启动失败 3）：已落 **29 → 35**，
+  余 **17 → 11**（非配置 8 ＋ 配置启动失败 3）。
+
+### 教训
+
+- ⚠️ **"绿了"先问是替身兜住还是生产代码写了第二遍**（M5 第一版）：
+  `SessionPreparation.Dispose()` 的 `_release` 是 null ⇒ 释放它什么也不做 ⇒
+  "身份放掉了"根本不是靠它保证的 ⇒ 那一格的因在**别处**（`Enter` 从没被调用）。
+  落点选错时，绿得有理。
+- ⚠️ **"两处都有检查"不等于"判据覆盖了两处"**（M3／M7）：两道闸门合取时，
+  打其中一道只会红一半 ⇒ **必须再打另一道**验出"哪条判据钉哪道闸门"，
+  否则会以为判据有全覆盖。
+- ⚠️ **同一个因的多个落点要写进 `expected` 并注明**（M1／M2／M4／M6）：
+  本片 4 条变异带出 **14 条既有判据**的 collateral，全部是同一个因 ⇒
+  写进 `expected` 并注明"同一个因"，**不改判据**。
+- ⚠️ **替身要照抄上游的注入语义**：`mockRejectedValueOnce` ＝ **只失败一次**；
+  替身若每次都失败，"同一个 id 再建成功"那一格就变成死断言（首次跑就红，
+  原因不在被测代码）。
+- ⚠️ **核对上游源码，别信自己的记忆**：本片初稿写"上游自己明确不要那种
+  `String(error)` 归一化"——**上游确实有归一化**，只是它在**取消路径**上，
+  不在发布失败这条路上。照抄上游注释（`announce` 的 "Synchronous throws
+  intentionally propagate and veto publication"）才说得准。
