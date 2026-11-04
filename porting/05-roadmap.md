@@ -25103,7 +25103,7 @@ M8 装配失败不回滚／M9 owner 卸载不中止装配／M10 活代理不记�
 | 文件 | 形状 |
 |---|---|
 | `src/Dsh.AgentLoop/AgentLoop.cs`（改，1021 → **1291 行**） | 构造函数末尾 `StartConfiguredAgents()`；新增 `CreateConfiguredQuietlyAsync`／`RestoreConfiguredQuietlyAsync`／`ResumeConfiguredQuietlyAsync`／`RestoreOrCreateConfiguredAsync`／`WaitForDrainingConfiguredIdentityAsync`；两个字段 `_startupReporter`／`_resumeEffects`；`DisposeAsync` 改成"先拆延后恢复那几条（倒序）→ 撤工厂槽 → 拆账" |
-| `test/Dsh.AgentLoop.Tests/ConfiguredStartupTests.cs`（新，**954 行**） | 13 次执行 ＝ 12 个方法 ＋ 1 个两行 `Theory`；夹具 `Stack`／`StartAsync`／`Reload`／`ArmIdle`／`Eventually`／`Promptly`／`HoldAsync`／`ReadStoredEventsAsync`／`RenderedText`／`FakePersistence`／`UnrenderableValue`／`TextAdapter` |
+| `test/Dsh.AgentLoop.Tests/ConfiguredStartupTests.cs`（新，**996 行**） | 13 次执行 ＝ 12 个方法 ＋ 1 个两行 `Theory`；夹具 `Stack`／`StartAsync`／`Reload`／`ArmIdle`／`Eventually`／`Promptly`／`HoldAsync`／`ReadStoredEventsAsync`／`RenderedText`／`FakePersistence`／`UnrenderableValue`／`TextAdapter` |
 | `porting/scripts/mut_configured_startup.py`（新） | 13 条变异；快照整个 `src/Dsh.AgentLoop/*.cs`，变异落在 `AgentLoop.cs` 与 `AgentLoopStartup.cs` 两个文件上 |
 
 ### 三处设计决定
