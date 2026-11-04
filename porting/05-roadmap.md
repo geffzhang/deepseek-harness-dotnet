@@ -25565,3 +25565,90 @@ M9 连带 §241 两条、M10 只红那两条（对恢复判据绿），**全部 
 - ⚠️ **"上游没落的那条"要写清为什么没落、下一片怎么定**。`:543` 需要物理层的
   `TornTruncateTo`／`TruncateTornTailAsync`，与其余三条不是同一层，硬塞进内存替身只会造出
   一条"看起来绿、其实什么都没判"的判据。
+
+## §244 `agent-loop` 真 JSONL 后端上的物理恢复边界：撕裂尾部、无 cwd 头、没有后端（判据 3 条、变异 9 条 9 红、`C367`）
+
+上一片留下的问题是 `:543`（resume over a torn physical tail continues from the committed prefix）
+该往哪儿落：它要往真的 `.jsonl` 尾部写半个记录，再让恢复在写打开之后截断，内存替身造不出
+"半个记录"。本片把它连同 `:572`（createAgent works without meta (no cwd)）与
+`:1081`（resume rejects when session persistence is not configured）一起落下——三条都围绕
+「物理日志在位／不在位」，正好共用一套真后端装配。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `src/` | **一行没改**（连续第五片） |
+| `test/Dsh.AgentLoop.Tests/PhysicalResumeTests.cs`（新，**341 行**） | 3 个方法；夹具 `MountAsync`／`MountWithoutBackendAsync`／`SeedAsync`／`ReadStoredAsync`／`TextAdapter`／`TempRoot`／`CatalogFormat` |
+| `test/Dsh.AgentLoop.Tests/Dsh.AgentLoop.Tests.csproj` | **+1 条** `ProjectReference`（`Dsh.Session.Persistence.Jsonl`），transitive 带出格式目录与服务抽象 |
+| `porting/scripts/mut_physical_resume.py`（新，**353 行**） | 9 条变异，跨 `Dsh.AgentLoop` 与 `Dsh.Session.Persistence.Jsonl` **两个工程**；备份/还原按子目录各存一份 |
+| `porting/differences.jsonl`／`02-differences.md` | 新增 `C367`（accepted），400 → **401** |
+
+### 三处设计决定
+
+**① 挂真后端，不援引 `C362`。** 上游 `mountPersistentHarness` 是
+`ctx.plugin(JsonlSessionPersistence, { root, ... })`，`:543` 全程没有 `vi.spyOn`。
+`C362`／`C364` 允许用内存替身，范围只到「启动那组」与「取消边界那组」——它们要的是
+JS 原型可替换点，本仓 `sealed` ＋ 非虚封死才换的判法。`:543` 没有任何替换点需求，
+换替身只会造出一条"看起来绿、其实什么都没判"的判据。**替身不是万能挡箭牌，先看上游
+那条判据到底在判哪一层。**
+
+**② `C367`：装配差异，不是替换点封死。** 上游插件自带默认格式目录；本仓
+`JsonlSessionPersistence` 构造函数必收 `IJsonlGenerationFormatAdapter`，因为真实目录住在
+`Dsh.Session.Format.Catalog`，后端不能反向依赖它（格式层必须独立可测）。测试侧自带一份
+17 行 `CatalogFormat`，与后端测试工程的 `CatalogGenerationFormatAdapter` 同形。
+顺带确认 `Dsh.Architecture.Tests` 的 `ProjectReference` 护栏不受影响：它扫的是
+`Dsh.Architecture.Tests.csproj` 的 src 装载集合，本片没动那一处；`slnx` 91 = src 42 + test 49 不变。
+
+**③ 物理字节那一格与上游两格共因，但落点不同。** 上游只判活会话快照与盘上事件序列，
+没直接判"文件里还有没有半个记录"。本仓补了物理格（残片消失、每行完整 JSON、以换行收尾），
+**并排在逻辑格之前**：M2／M3／M4／M5 直接红在"文件里还有半个记录"，M1／M9 红在
+"盘上事件序列不对"。⚠️ 一开始写成了"上游盲区"，是错的——见下面的实测纠正。
+
+### 判据（3 条，`Dsh.AgentLoop.Tests` 316 → **319**）
+
+| 上游 | 判据 | 钉的是什么 |
+|---|---|---|
+| `:543` | `ResumeOverATornPhysicalTailContinuesFromTheCommittedPrefix` | 两个生命周期；半个 JSON 记录残片；活快照三条、`type@seq` 三条；**物理文件**里残片消失、每行完整 JSON、以换行收尾 |
+| `:572` | `CreateAgentWorksWithoutMetaNoCwd` | 会话 id 照给，`SessionHeader.Cwd` 为 `null`（真后端的磁盘布局按 cwd 分项目目录） |
+| `:1081` | `ResumeRejectsWhenSessionPersistenceIsNotConfigured` | 故意不装后端；异常类型 `InvalidOperationException` 且消息含 `session persistence is not configured` |
+
+### 变异（9 条：**9 红 / 0 绿 / 0 挂住 / 0 编译失败**，九条全部 `missed=[] extra=[]`）
+
+M1 closers 不经句柄落盘／M2 写打开不接 `TornTruncateTo`／M3 句柄追加前不做修复／
+M4 `RepairAsync` 只 sync 不 truncate／M5 截断点偏一字节／M6 没给 meta 就塞默认 cwd／
+M7 拆掉「没有后端」守卫／M8 守卫类型不变只换消息／M9 恢复开成读句柄。
+
+**三条判据条条被打红**（T1←M1／M2／M3／M4／M5／M9；T2←M6；T3←M7／M8）。
+M1 连带 §243 两条、M9 连带 §243 的 `LIVE`，全部写进 `expected`，不是 `extra`。
+⚠️ **变异跨两个工程**：`snapshot()`／`restore()` 按 `Dsh.AgentLoop` 与
+`Dsh.Session.Persistence.Jsonl` 两个子目录各存一份（合计 56 个 `.cs`），
+`dotnet build Dsh.AgentLoop.Tests.csproj --no-incremental` 沿 ProjectReference 重建后端
+并把新 DLL copy 进测试输出目录，跑的 exe 才看得见后端的变异。
+
+### 实测
+
+- 判据：`Dsh.AgentLoop.Tests` **316 → 319**（+3，新文件 `PhysicalResumeTests.cs`）。
+- 变异：9 条 **9 红 / 0 绿**；基线整个工程 **319 条全绿**，还原后重建再跑仍 **319 条全绿**。
+- 整份：第 **113** 次 45 工程 **5,793 通过 / 5 跳过 / 0 失败**（总计 5,798），只动一格、
+  其余 44 格逐位一致；`5,790 ＋ 3 = 5,793`。
+- 构建：`dotnet build Dsh.slnx` **0 警告 0 错误（1 分 40 秒）**；`slnx` 91 = `src` 42 ＋ `test` 49 ✓。
+- 差异号：400 → **401**，新增 `C367`（accepted，附测试落点）。
+- 上游 `resume.spec.ts` 主节已落 23，余 **20**；配置启动失败 3 仍未落 ⇒ 总余 **23**。
+
+### 教训
+
+- ⚠️ **"上游没直接判 X" ≠ "X 没有牙齿"。** 本片第一版把补的物理格写成"上游盲区"，
+  以为不截断时读侧会一直忽略残片、于是 `type@seq` 全绿。实测 M2 的 `[FAIL]` 落在
+  `PhysicalResumeTests.cs(100)` 的 `type@seq`，`Actual: ["turn/start@0"]`：
+  **不截断 ⇒ 后续追加粘在残片后 ⇒ 读侧把整段当撕裂忽略 ⇒ 新记录全丢**。
+  改法不是删补判据，而是把它排到逻辑格之前，让两个落点各自被实证。
+  **先跑变异再判"上游盲区"，别凭读侧的形状推理。**
+- ⚠️ **"绿了"之外还要问"红在哪一行"。** 九条变异全红看着很漂亮，但只看判据名会以为
+  物理格是唯一牙齿；`mut_physical_resume.py` 因此把每条变异的原始输出另存一份
+  （`mut-physical-M*.txt`），才看见 `[FAIL]` 的行号与 `Actual` 值。
+- ⚠️ **真后端不是"多引一个工程"就完事**：两个生命周期必须按上游顺序拆
+  （`loop.DisposeAsync()` → `ctx.Fiber.DisposeAsync()` → 同 root 重挂），否则跨进程写锁
+  与活事件路由还挂在第一个 `Context` 上，第二个生命周期拿不到写所有权。
+- ⚠️ **`--help` 不是所有脚本都认**：`run_tests_exe_196.py` 把第一个位置参数当日志名，
+  传 `--help` 会真的跑一整份并把结果写进一个叫 `--help` 的文件（本片踩过一次，已删）。
