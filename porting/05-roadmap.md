@@ -26932,3 +26932,152 @@ expect(ctx.agents.get(SessionId('scoped'))).toBeUndefined()
 - ⚠️ **「宽变异挂住」不等于「变异失效」**：第一轮 RED、第二轮 TIMEOUT、单跑稳定 RED 时，按 §252 先查竞态而不是改 `expected` 去凑；补上「挂住也留原始输出」再完整复跑，别急着删变异。
 - ⚠️ **两条判据共用一条生产路径时，别为凑零 collateral 按 id 收窄**：`loop.spec.ts:1888` 与 `resume.spec.ts` 的 owner 卸载在 .NET 上是同一条路。如实记 collateral 比把变异改成只为判据定做的形状更诚实。
 - ⚠️ **`PromptService` 是 using 别名**：照抄既有夹具里的类名会 `CS0246`；`AgentLoop` 构造第 7 参的真类型是 `Dsh.SystemPrompt.SystemPrompt`。
+## §256 `coverage-edges.spec.ts` 的 `tool/result` 四格载荷：参数原文、空参数、错误身份、呈现元数据（判据 4 条、变异 8 条 8 红）
+
+### 选片：两条主线都结构性挡住之后，换一个从未点名过的 spec
+
+`loop.spec.ts` 余 **4 条**全是 A 组重入 send（`:1759`／`:1784`／`:1806`／`:1832`），靠
+`await Promise.resolve()`／`queueMicrotask` 卡微任务时序，.NET 上照抄只会得到假缝；
+`resume.spec.ts` 余 3 条（`:705` `C363`、`:947` win32 skip、`:979` 依赖调度失败补偿结果）
+维持「全部结构性挡住」。按 §198「读 spec 夹具、别按包名/行数猜」把上游 70 个
+`*.spec.ts` 盘点一遍后，取 `packages/core/agent-loop/tests/coverage-edges.spec.ts`
+的 **19 条**里的这四条：它们同属一族 —— **模型给出一次工具调用之后，参数原文、
+空参数、工具抛出的结构化错误、工具声明的呈现元数据，各自以什么形状进会话日志**。
+四条夹具都是 `harness(adapter)` ＋ `ctx.tools.register(...)` ＋ `send` ＋ `waitForIdle`，
+与 §255 的 `StartDriverAsync` 完全同形；生产接缝集中在
+`src/Dsh.AgentLoop/ToolCallScheduler.cs` 的 `ParseArguments`／`AppendToolCall`／`ErrorOf`／
+`MetaOf` 与 `src/Dsh.Tools/ToolRuntime.cs` 的 `Output.PresentationMeta` 投影出口。
+
+⚠️ **不是既有同族判据的重复**，逐一点名（按 §253「装配器判过 ≠ 接缝判过」）：
+`ToolCallSchedulerTests.Details()` 直接喂调度器（§232 的先例，一次整条循环都没跑）；
+`SessionEventSnapshotTests`／`SessionEventUnionTests`／`SessionEventValidationTests` 手写
+`new ToolResultEvent(...)` 判落盘快照、联合形状与校验，**不生产**这些载荷；
+`StepStreamingTests.RoundTripsToolCallsThroughTheScheduler` 只判一条成功工具的
+`IsError == false`；`DefineToolTests`／`PtcRunBridgeTests` 在 `Dsh.Tools` 层判 `Meta`，
+不经过 `AppendToolResult`。中间少判一整类错法全绿。
+
+### 四条上游字面量
+
+```ts
+// :54  'not json' 的坏 JSON 参数串
+const callEvent = agent.session.snapshotEvents().find(e => e.type === 'tool/call')
+expect(callEvent!.data.arguments).toBe('not json')
+expect(agent.session.snapshotEvents().some(e => e.type === 'tool/result')).toBe(true)
+
+// :87  空串参数
+expect(agent.session.snapshotEvents().some(e => e.type === 'tool/result')).toBe(true)
+
+// :224  工具抛 HarnessError('exploded', 'BOOM')
+expect(toolResult?.type === 'tool/result' && toolResult.data.message.isError).toBe(true)
+expect(toolResult?.type === 'tool/result' && toolResult.data.error)
+  .toEqual({ name: 'HarnessError', code: 'BOOM' })
+
+// :373  工具的 output.presentationMeta
+expect(result?.type === 'tool/result' && result.data.meta).toEqual({ presentation: 'diff-card' })
+```
+
+### 四条判据与补格
+
+`test/Dsh.AgentLoop.Tests/ToolResultPayloadTests.cs`（4 条 `[Fact]`，工程 349 → **353**）：
+
+1. **`PassesThroughNonJsonArgumentsWithoutCrashing`**（`:54`）：判 `tool/call.Arguments == "not json"`
+   与日志里有 `tool/result`。**补格三格**：`tools/pre-execute` 观察到的
+   `ToolExecution.Arguments` 仍是原始字符串、观察者被调用一次、第二次模型请求真的发出。
+   ⚠️ 上游只判 `tool/call` 的原文，而 `tool/call` 记的是 block 原文、**压根不经过
+   `ParseArguments`** ⇒ 「坏 JSON 被偷偷换成空对象」也全绿，补格才是这条判据的牙齿。
+2. **`UsesAnEmptyObjectWhenToolCallArgumentsAreEmpty`**（`:87`）：判有 `tool/result`。
+   **补格**：工具真的执行过一次、收到的实参是空字典、`IsError == false`、输入原文是空串。
+3. **`ForwardsAToolHarnessErrorOntoTheToolResultEvent`**（`:224`）：判 `Message.IsError == true`
+   与 `ToolResultError("HarnessError", "BOOM")`（`Reason` 钉 `null`）。**补格**：
+   `tool/call.Name == "boom"`、第二次模型请求真的发出（上游注释才说明那一趟是让回合收口的）。
+4. **`RecordsAPresentationMetaPayloadOnTheToolResultEvent`**（`:373`）：判 `Meta` 是
+   `Dictionary<string, object?>`、只有一键、`presentation == "diff-card"`。**补格**：
+   投影器真被调用过且收到这次的规范值、`Error == null`、`IsError == false`。
+
+⚠️ **上游盲区／形状差异**：① 无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`；
+② `waitForIdle` ⇒ `WhenIdleAsync()`（等静默，不是订阅状态边，§254）；
+③ **上游 `defineContentToolFixture` 不做参数 schema 校验**，于是 `:54` 的
+`execute(args)` 能收到原始字符串并成功返回；本仓等价夹具 `DefineTool.Create`
+按作者 schema 校验，非对象原文被拒成一条 `isError` 结果 ⇒ T1 **不照抄「工具执行成功」**，
+改钉「交给工具运行时的 `Arguments` 仍是原文」（`ParseArguments` 的直接后果）。
+这是**测试夹具写法等价物，不是产品差异**，不新增差异号；`ParseArguments` 的注释也明说
+「上游把原文交给工具，由工具自己的 schema 去拒」，本仓行为一致。
+④ 上游 `toEqual({ presentation: 'diff-card' })` ⇒ 本仓 `Meta` 是
+`JsonValues.TrySnapshot` 出来的字典，逐键判且钉「只有一键」；
+⑤ 上游 `toEqual({ name, code })` ⇒ 本仓 `ToolResultError` 多一格可选 `Reason`，钉成 `null`；
+⑥ `HarnessError.Name => GetType().Name`（上游 `new.target.name`）是既有产品决定。
+
+⚠️ **夹具一处实测**：`ToolOutputDefinition` 的三个纯投影器按硬约定在
+「实时流式」与「会话日志重放」两条路上各跑一次 ⇒ T4 补格的次数是 **2 不是 1**。
+第一版写成 1，单类跑就红在补格上；按实测改成 2 并写明理由，**不是改判据去凑绿**。
+
+### 变异：两轮收口
+
+`porting/scripts/mut_tool_result_payload.py`，跨 `src/Dsh.AgentLoop`／`src/Dsh.Tools`
+两工程各存一份 pristine（**65 个 `.cs`**），8 条变异：
+
+| 标号 | 落点 | 打的是哪一格 |
+|---|---|---|
+| M1 | `ParseArguments` 的 `catch (JsonException)` 返回空对象 | T1 补格「原文真到了工具运行时」，零 collateral |
+| M2 | `ParseArguments` 的空串分支返回原文 | T2 补格「空字典」，零 collateral |
+| M3 | `AppendToolCall` 交给 `ToolCallEvent` 的原文换成空串 | T1 主断言，零 collateral |
+| M4 | `ErrorOf` 恒返回 `null` | T3 `Error` 为空 ＋ 取消族四条既有落点 |
+| M5 | `ErrorOf` 的 `Name` 取成 `Code` | T3 逐字判 `"HarnessError"` ＋ 一条既有落点 |
+| M6 | `MetaOf` 恒返回 `null` | T4 主断言，零 collateral |
+| M7 | `ToolRuntime` 丢掉 `presentationMeta` 快照（`_ = snapshot; meta = null`） | T4 写端，零 collateral |
+| M8 | `ToolOutcomes.InfoOf` 判断反转，不认 `HarnessError` | T3 源头，零 collateral |
+
+- **第一轮 `/tmp/mut256a.log`**：`RED=8 GREEN=0 OTHER=0`，基线／还原都 `Total: 353`，
+  但 **M4／M5 带 `extra`**。逐格核原始输出确认**没有一处是夹具后果**：
+  `ToolCallSchedulerTests.Details()` 读的正是 `ToolResultEvent.Error?.Name`／`?.Code`
+  （不是 `ToolExecutionResult`），而取消族四条判据逐字判合成结果的错误身份 ⇒
+  M4 让四条都拿到 `null`（`Expected: "ABORTED_BEFORE_DISPATCH" / Actual: null`、
+  `"AbortError" / null`）；M5 只让 `StartsNoCallsWhenTheSignalIsAlreadyAbortedBeforeAParallelGroup`
+  那条逐字判 `Name == "AbortError"` 的红（其余三条只判 `Code`，而 `Code` 没被改 ⇒ 仍绿）。
+  **形状完全对得上** ⇒ 按 §254 口径补进 `expected` 并逐条注明，不删变异、
+  不改宽 `expected`、不量身收窄。M1／M2／M3／M6／M7／M8 六条零 collateral 窄变异
+  独立证明 T1／T2／T4 判别性；M4／M5 的 `missed=[]` 补上「同一个因、两个接缝」那一半。
+- **第二轮 `/tmp/mut256b.log`**：`MUTATION SUITE: ALL DISCRIMINATING`，
+  `RED=8 GREEN=0 OTHER=0`，八条全 `missed=[] extra=[]`，基线／还原 `Total: 353` 全绿。
+
+⚠️ **M4／M5 与 M8 是「同一个因、两个接缝」**：`ErrorOf`（结果 → 事件载荷的投影）与
+`InfoOf`（异常 → 结构化身份的源头）分别打，两条都红才叫覆盖整条链；M6（读 meta）与
+M7（写 meta）同理。这也是本片没有把 `expected` 收窄成零 collateral 的理由。
+
+### 第 125 次整份
+
+`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 14 秒）**；`run_tests_exe_196.py` 逐工程
+直接跑 exe、`cwd` 钉仓库根、单工程上限 120 秒 ⇒ 45 工程 **5,831 通过 / 5 跳过 / 0 失败**
+（总计 5,836），逐行相加 5,831 ＝ 合计；`compare_baseline_196.py` 刷账前只报
+`Dsh.AgentLoop.Tests` 349 → 353，其余 44 格逐位一致，刷账后 `✅ 所有已测工程逐位一致`。
+`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓。`src` **一行没改**（连续第十五片）；
+`diff_register.py check` **404 条、硬错误 0**（无新号）。后台任务通知又是
+「failed with exit code 0」误报，按实际日志 `done`／`EXIT=0` 判读（§254／§255 同形）。
+
+### 余账
+
+`coverage-edges.spec.ts` 共 **19 条**，本片落 4 条 ⇒ **余 15 条**待逐条核，其中
+`request-error action edges`（`:254`／`:275`）与 `StepStreamingTests` 的
+`LetsEachFailedRequestReturnARetryActionBeforeItsTurnCloses`／
+`LetsCancellationWinOverARetryAction`／`DoesNotRetryWhenTheRecoveryListenerFails` 同族，
+要先按行号归属判重；`thrown-value propagation`（`:116`／`:148`）两条靠 JS
+「抛非 Error 值」与 `String(object) === '[object Object]'`，.NET 上结构上不可表达。
+`loop.spec.ts` 余 4 条 A 组、`resume.spec.ts` 余 3 条维持结构性挡住；
+`C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+`C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「事件日志里那一格」与「解析之后交给下游的那一格」是两个观察面**：
+  `tool/call.Arguments` 记 block 原文，不经过 `ParseArguments`。只判它，
+  「坏 JSON 被换成空对象」全绿 ⇒ 补格要落在 `ParseArguments` 的**直接后果**上。
+- ⚠️ **上游测试夹具的宽松也可能是形状差**：`defineContentToolFixture` 不校验参数，
+  本仓 `DefineTool.Create` 校验 ⇒ 同一条上游断言在两边的「结果形态」不同。
+  写明是夹具写法等价物、改钉等价后果，别把正确实现判红，也别新增差异号。
+- ⚠️ **纯投影器的调用次数是行为的一部分**：`ToolOutputDefinition` 明写
+  「实时流式＋会话日志重放」两条路都会调用，写成 1 会把正确实现判红。
+  补格前先读生产类型的契约注释，别凭"应该只调一次"下笔。
+- ⚠️ **跨工程变异只跑一个工程的 exe 时，`extra` 的来源被限定在那个工程内**：
+  本片 M4／M5 的 `extra` 全来自 `Dsh.AgentLoop.Tests` 的 `ToolCallSchedulerTests`，
+  核原始输出时先找到它们读的是哪个字段（`Details()` → `ToolResultEvent.Error`），
+  再判是不是同一个因的既有落点，而不是笼统记成 collateral。
