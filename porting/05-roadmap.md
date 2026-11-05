@@ -26765,3 +26765,81 @@ T1←M2；T2／T3←M6／M8；T4←M3／M4／M5。
   收窄到只碰一条路，**不要给夹具补第二趟**——补了就把"这条变异本来会挂"这个事实抹掉了。
 - ⚠️ **`Assert.Equal(1, collection.Count)` 在 xUnit 分析器下是编译错误**（`xUnit2013`），
   警告即错误的仓里要用 `Assert.Single`；它与上游 `toBe(1)` 等价，写进判据注释。
+## §254 loop.spec.ts 的配置注入与会话日志重放三条：effort 到请求与请求头、cwd 到新会话头、seed 派生历史（判据 3 条、变异 8 条 8 红）
+
+**接 §253 的余账。** §253 尾部写「`loop.spec.ts:1729`–`:1957` 十条待逐条读 spec 夹具再挑」。这一轮把十条分三族量了一遍：
+A 组 `:1759`／`:1784`／`:1806`／`:1832` 是「回合中从四种回调重入 `send`」，全靠 `await Promise.resolve()`／`queueMicrotask` 的微任务时序分岔，.NET 上要用双方都认的同步点重建，容易写出「绿得有理」的假缝（§252 的抢 `WhenAny` 就是前车之鉴）；
+B 组 `:1729`（`step/end` 观察者失败）／`:1861`（模型错误归一化）／`:1888`（回合中拆 fiber）分属三个不同机制，凑不成一族；
+C 组 `:1908`／`:1941`／`:1957` 夹具最稳、本仓生产对应物齐全且可精确定位（`AgentLoop.cs:320` 的 `agent.Cwd → SessionCreationMeta`、`RequestProposal.cs:86` 与 `ReactLoopAgent.cs:1238` 的 effort 两接缝、`SessionStore.Prepare` 与 `Session` 构造的 seed 边界）⇒ **取 C 组三条**。
+
+⚠️ **先核「本仓是否已有同族判据」（§253 的镜像教训）**：本仓头注里 `loop.spec.ts` 的引用只到 `:1515`（`StepStreamingTests`）与 `:1530`–`:1665`（`MaxTokensAnchorTests`），后半段一条都没有。而看起来最像的三组头注行号其实属于**别的 spec**：`ConfiguredStartupTests` 的 `:436`／`:483`／`:511` 是 `config-session-id.spec.ts`，`EarlyFactoryTests` 的 `:143`／`:152` 是 `createAgent uses the caller-supplied sessionId` 那一支，`ResumeLineageAndReloadTests` 的 `:1044` 是 `resume.spec.ts`。**「本仓已有同族判据」≠「上游这条已落」**，逐条核完才敢定片。
+
+### 上游三条的字面量
+
+| 上游 `it` | 期望值（逐字） |
+|---|---|
+| `:1908` `creates agents from config on startup` | `expect(agent).toBeDefined()`；`expect(agent.id).toBe(agent.session.id)`；`expect(agent.id).toMatch(/^config-agent-session-/)`；`expect(agent.options.model).toBe('mock')`；`expect(adapter.requests).toHaveLength(1)`；`expect(adapter.requests[0]?.reasoningEffort).toBe(effort)`；`expect(header?.type === 'request/header' && header.data.header.config.reasoningEffort).toBe(effort)` |
+| `:1941` `attaches config agent cwd to the fresh session header` | `expect(agent.session.header.cwd).toBe('/work/project')` |
+| `:1957` `replays a session log into an identical derived history` | `expect(replayed.deriveMessages()).toEqual(agent.session.deriveMessages())`；`expect(replayed.snapshotEvents().slice(0, agent.session.seq).map(e => e.type)).toEqual(agent.session.snapshotEvents().map(e => e.type))`；`expect(replayed.snapshotEvents().at(-1)?.type).toBe('session/end-seed')` |
+
+`:1957` 的夹具刻意跑一个**带工具调用的完整回合**（`toolCallResponse('c1','echo',{text:'x'})` ＋ `textResponse('done')`），于是派生历史要同时照顾 `tool/call` 与 `tool/result` 那一段——本片照抄这个形状，没有退化成简单文本回合。
+
+### 三条判据与补格
+
+`test/Dsh.AgentLoop.Tests/ConfigInjectionAndReplayTests.cs`（3 条，工程 343 → **346**）：
+
+- **T1 `CreatesConfiguredAgentsWithTheirEffortOnBothRequestAndHeader`**（`:1908`）：七格逐字照抄，另补一格 `Assert.False(header.Header.AdapterDefaults?.ReasoningEffort ?? false)`。⚠️ **两个观察面缺一不可**：上游 `MockAdapter` 自带 `defaultEffort: effort`，`requests[0].reasoningEffort` 可能由适配器默认物化而非来自配置；本仓 `RequestProposal` 把「来自默认」写成 `Config.ReasoningEffort = null` 并在 `AdapterDefaults` 标出来，所以请求头那格＋补格才真正钉住「配置注入」。只判请求，一个「头里漏记但请求凑巧带了」的实现全绿；只判头，一个「头记对了却没交给适配器」的实现全绿（§253 的接缝教训）。
+- **T2 `AttachesConfiguredCwdToTheFreshSessionHeader`**（`:1941`）：上游只有一格。**补的正对照**：同一次 `AgentLoop` 装载里放第二条不给 cwd 的配置，判它头上的 cwd 为空；没有这一格，「无条件把某个默认值当 cwd 写进头」的实现全绿。
+- **T3 `ReplaysASessionLogIntoAnIdenticalDerivedHistory`**（`:1957`）：上游三格（派生历史、继承前缀逐事件类型、末尾 `session/end-seed`）＋**补一格** `原事件数 + 1`（只补了一条边界，缺补或多补都红）。`Message` 是 record 且容器字段引用相等 ⇒ 照 `ResumeLineageAndReloadTests.Describe` 压到「角色＋逐内容块」一级；`agent.session.seq` 本仓是 `SessionLogOffset`（值即 `_log.Count`），用 `SnapshotEvents().Count` 表达同一件事。种子走 `SessionStore.Create(id, options: new CreateSessionOptions { Seed = original })`，与上游 `ctx.sessions.create(id, { seed })` 对齐，而不是 `Session.Create` 静态工厂。
+
+### 夹具两坑（第一次试跑就红出来的，都写进类头注）
+
+1. **`UNSUPPORTED_REASONING_EFFORT`**：第一次单类跑 `Assert.Single(adapter.Requests)` 直接报集合为空。根因不是竞态——上游 `MockAdapter` 构造时的 `efforts: [{ id: effort, name: 'High' }], defaultEffort: effort` 在声明模型支持的档位；本仓 `LlmRuntime.ResolveCallWithInfo` 在「`info.Reasoning is null` 而 `config.ReasoningEffort` 非 null」时直接抛 `LlmError`，请求根本到不了 `StreamAsync`。修法是让 `RecordingAdapter` 覆写 `ResolveModelAsync` 返回 `LlmModelReasoningInfo`，**这是上游夹具声明的等价物，不是额外添的自由度**。
+2. **`waitForIdle` 不能照抄成状态边订阅**：补完 effort 声明后仍超时，才查出「先订阅 `AgentStatus.Idle` 再 `Followup`」在**配置启动**这条路上会捕到代理发布进注册表时自己广播的初始 idle，等待立即返回而请求尚未派发。`ConfiguredStartupTests` 那套 `ArmIdle` 能用是因为它在 `Eventually` 之后还有一串同步断言，时序恰好错开——那是巧合不是保证。按 §253 的口径改成有界地等**真实后果**（`adapter.Requests.Count >= 1`）再 `Promptly(agent.WhenIdleAsync())` 等回合收口。
+
+### 变异 8 条（`porting/scripts/mut_config_injection_replay.py`）
+
+跨 `src/Dsh.AgentLoop` 与 `src/Dsh.Session` 两个工程，`SOURCES` 按子目录各存一份（57 个 `.cs`）；起手 `rmtree`＋`snapshot()`、基线前无条件 `--no-incremental` 重建、每条变异后重建再跑 exe、输出走文件重定向、每条原始输出另存、末尾还原并重建。
+
+| 编号 | 打哪一道缝 | 预期红 |
+|---|---|---|
+| M1 | `CreateConfiguredQuietlyAsync` 把 `agent.Options` 里的 effort 抹掉（配置源头） | T1（**零 collateral**） |
+| M2 | `GenerateOptions.ReasoningEffort = config.ReasoningEffort` → `null`（只打请求交付） | T1 ＋ 3 份既有 effort 判据 |
+| M3 | `RequestProposal.Resolve` 的 `Options.ReasoningEffort` 入参 → `null`（适配器默认接管） | T1 ＋ 跨模型继承 effort |
+| M4 | `StartConfiguredAgents` 的 `meta` 整条抹成 `null` | T2 ＋ 相对 cwd 失败被咽下 |
+| M5 | `meta` 改成 `Cwd = agent.Cwd ?? "/fallback/" + ConfigId` | T2（**零 collateral**） |
+| M6 | `SessionStore.Prepare` 只在「seed 含 `tool/call`」时丢最后一条 | T3（**零 collateral**） |
+| M7 | `Session` 构造末尾 end-seed 判断整个反转（**宽变异**） | T3 ＋ 7 份恢复／修复／物理尾部判据 |
+| M8 | 只在「完整工具回合」历史上多补一条 end-seed | T3（只红补格）＋ 中断工具调用修复 |
+
+**T1 是「同一个因、三个接缝」**：M1 源头、M2 交付、M3 提议，三条都红才说明判据钉的是「配置注入」而不是某一行恰好存在。M3 尤其值钱——它让请求那格**凑巧仍是 high**（适配器默认接管），红的只有头的 `Config.ReasoningEffort` 与补格，于是那两格不是死断言。
+
+**T3 的判别性交给条件化窄变异**：seed 落点在共用的 `Session` 构造上，宽变异必带既有判据。M6 把条件收窄到「seed 含 `tool/call`」——上游 `:1957` 的夹具是唯一一份带工具调用的完整回合，本仓其余 seed 判据都是 `turn/start`／`turn/end` 简单事件 ⇒ 零 collateral 只红 T3。M7 是宽变异，只按实测记落点、不冒充判别性证明。
+
+### 两轮判决
+
+**第一轮 `/tmp/mut254a.log`：`RED=8 GREEN=0 OTHER=0`**，基线／还原都 `Total: 346`，无 `TIMEOUT`、无 `BUILD-FAILED`，但 6 条带 `extra`。两处**不是 collateral、先修变异**：
+
+- **M5 第一版拿 `agent.ConfigId` 兜底是相对路径**，`SessionHeaderRules` 直接拒掉 ⇒ 配置启动整个失败、代理没发布，`T1` 等五条红的是「夹具没起来」，不是判据被这个值打红（§253「红要红在对的地方」）。改成 `/fallback/<configId>` 绝对路径后单独复跑：**零 collateral 只红 T2**。
+- **M8 的收窄没消掉 collateral**：第一版只判 `tool/call`，`ResumeClosesAnInterruptedToolCallDurably` 的中断种子里也有 `tool/call`；加上 `tool/result` 条件**仍命中**，因为**恢复路径自己会把 `tool/result` 补齐**。按纪律不再为凑零 collateral 无限量身收窄——T3 的判别性由 M6 独立证明，这一条按「多补一条 end-seed 的同一个因、既有落点」补进 `expected` 并注明。
+
+其余五条 `extra` 全是同一个因的既有落点，按实测补进 `expected` 并逐条注明：M2 三份 effort 判据（`AResumedInstanceLogsAResumeReasonAndInheritsTheSameModelEffort`／`ResumedInstancesInheritTheEffortOnlyForTheSameModel`／`SupportsPerTurnEffortChangesAndRestoresTheEffectiveValue`）、M3 跨模型继承、M4 相对 cwd 失败被咽下、M7 七份恢复／修复／物理尾部的 end-seed 或类型序列判据、M8 中断工具调用修复。**不删变异、不改宽 expected 去凑**（§252 的 `UNSTABLE` 口径）。
+
+**第二轮 `/tmp/mut254b.log`：`MUTATION SUITE: ALL DISCRIMINATING`**，`RED=8 GREEN=0 OTHER=0`，八条全 `missed=[] extra=[]`，`BASELINE TEST`／`RESTORE TEST` 都是 `Total: 346`。M1／M5／M6 三条零 collateral 的窄变异分别独立证明 T1／T2／T3 有牙齿。
+
+### 报数与账
+
+`dotnet build Dsh.slnx` **0 警告 0 错误**；`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；`python porting/scripts/diff_register.py check` → **404 条、硬错误 0**（本片形状差全是测试夹具写法等价物，不新增号）。
+
+**第 123 次整份**：`run_tests_exe_196.py` 逐工程直接跑 exe、`cwd` 钉仓库根、单工程上限 120 秒 ⇒ 45 工程 **5,824 通过 / 5 跳过 / 0 失败**（总计 5,829），逐行相加 5,824 ＝ 合计；`compare_baseline_196.py` 刷账前只报 `Dsh.AgentLoop.Tests` 一格 343 → 346，其余 44 格逐位一致，刷账后 `✅ 所有已测工程逐位一致`。`src` **一行没改**（连续第十三片）。
+
+### 余账
+
+`loop.spec.ts` 共 67 条：§237 一比一落 10 条（到 `:1515`）、§253 落 4 条（`:1530`–`:1665`）、§254 落 3 条（`:1908`／`:1941`／`:1957`）⇒ **余 7 条**：A 组 `:1759`／`:1784`／`:1806`／`:1832`（重入 send，需先解决 JS 微任务时序与自定义 `MessageSource` 形状差）、B 组 `:1729`／`:1861`／`:1888`（观察者失败／错误归一化／回合中拆 fiber）。`resume.spec.ts` 余 3 条（`:705` `C363`、`:947` win32 skip、`:979` 依赖步主补偿结果）维持「全部结构性挡住、这一支到此为止」。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务；`C333`／`C334`、h 账 1343／1754（`C322`）、`AppBoot` 偶发红、`C338` 另一半、`C362`／`C363` 不变。
+
+### 本片留下的判据
+
+- ⚠️ **「上游 `waitForIdle`」不等于「订阅状态边」**：配置启动会自己广播一次初始 idle，落败的初始边让等待立即返回而真实后果还没发生。等**真实后果**（请求到达／事件落盘）再等回合收口，是 §253「落败回调自己置位」的镜像。
+- ⚠️ **上游夹具里看似装饰的声明往往是被测链路的前置条件**：`efforts/defaultEffort` 一旦漏掉，本仓在模型解析阶段就抛错，症状是「请求为空」而不是「断言值不对」——先怀疑夹具，别急着怀疑判据。
+- ⚠️ **变异里的兜底值要能通过生产校验**：拿 `configId` 当 cwd 会触发相对路径校验，把整条配置启动打死 ⇒ 一片判据全红，看起来"很有牙齿"，其实全是夹具后果。**红的形状比红的数量重要**。
+- ⚠️ **条件化收窄也会失效**：恢复路径会自己补齐 `tool/result`，于是「完整工具回合」这个条件拦不住中断工具调用的既有判据。收窄试一次不成就如实记 collateral，**别把变异改成只为判据量身定做的形状**。
