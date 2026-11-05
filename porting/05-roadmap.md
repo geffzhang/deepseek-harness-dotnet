@@ -27399,3 +27399,230 @@ TCS 有界等；⑤ 上游 `createUserMessage({ source: { kind: 'test' } })` 靠
   `Message` 不 catch。判结构性挡住要先找**被测路径实际执行的是哪一个函数**。
 - ⚠️ **一条 spec 支线的余账全部挡住时，别在余账里硬挑**：按 §198 重新盘点全部
   上游 spec 换族，账本里写清每条为什么挡住。
+
+## §259 `contract-regressions.spec.ts` 的 finish 失败终局三条：五格结构化失败逐格保真、aborted 仍归 error、无码落成 UNKNOWN（判据 3 条、变异 8 条 8 红）
+
+### 选片：三条主线全封之后，按 §198 重新盘点全部上游 spec 换族
+
+§258 之后三条主线全部结构性封口：`resume.spec.ts` 余 3 条（`:705` 效果树枚举
+`C363`、`:947` win32 `skipIf`、`:979` 依赖调度失败补偿）、`loop.spec.ts` 余 4 条
+全是 A 组 `:1759`／`:1784`／`:1806`／`:1832`（靠 `await Promise.resolve()`／
+`queueMicrotask` 卡微任务时序，.NET 上照抄只会得到假缝；另有自定义 `MessageSource`
+形状差）、`coverage-edges.spec.ts` 余 9 条全部结构性／同族。
+
+按 §198「读 spec 夹具、别按包名/行数猜」把上游 **68 个 `*.spec.ts`／1,317 条判据**
+逐文件量过一遍（逐 `describe` 数，验逐格相加＝合计），再对本仓 `test/**/*.cs` 与
+`porting/05-roadmap.md` 做引用计数。候选零引用族：`contract-regressions.spec.ts`
+（40 条 / 15 个 `describe`）、`interception.spec.ts`（23 条）、
+`system-prompt-admission.spec.ts`（13 条）、`request-freeze.spec.ts`（4 条）、
+`serial-listener-review.spec.ts`（3 条）、`tool-updates.spec.ts`（2 条）。
+
+⚠️ **引用计数只是线索，不是覆盖判据**（§253／§256 的教训）：
+`request-reconstruction.spec.ts` 在测试注释里零引用，其实 29 条里已有 25 条落在
+`RequestReconstructionTests.cs`；`tool-updates.spec.ts` 的两条也已在那个文件里
+（`LogsAdditionsBoundToTheNewHeaderAndRemovalsWithoutOne`）。反过来
+`contract-regressions.spec.ts` 的 `:440` 早已落在该文件第 11 条
+（`AnAgentWithoutProviderOrModelFailsWithAClearError`），头注只写行号不写 spec 名，
+所以 roadmap 里也只有一处出现这个名字。**逐 `describe` 读完夹具之后才判本片这一族
+确实没落**：`describe('a finish-error stream chunk ends the turn as error, not completed')`
+的三条，本仓 `test`／账本都零命中。
+
+取它的三条理由，按重要性排：① 夹具 `harness(adapter)` ＋ `send` ＋ `waitForIdle`
+与 §255 起的 `StartDriverAsync` **完全同形**，`MockAdapter([errorStream])` 就是
+`ScriptedAdapter.Yield([new FinishChunk(...)])`；② 生产接缝集中在
+`src/Dsh.AgentLoop/ReactLoopAgent.cs` 一处的 `FinishFailureOf` → `SettleAttempt` →
+`RequestErrorAsync` → `throw new LlmError(...)` → `StepAsync` 的 `catch` → `finally`，
+加上 `AgentEvents.EmitError`，**跨工程变异都不需要**；③ 三条一族同写一个错法：
+「适配器交付的终态 `finish` 块自带结构化失败，循环不能把它当成一次正常完成」。
+
+⚠️ **不是既有同族判据的重复，逐一点名**（按 §253「装配器判过 ≠ 接缝判过」）：
+① §255 `TurnBoundaryFailsafeTests.RecordsNormalizedModelErrorsOnTheTurnBoundary`
+是**适配器脚本耗尽**（普通 `InvalidOperationException` → `AdapterFailures.Normalize`
+→ `UNKNOWN`），走 `StepAsync` `catch` 的**右半**；
+② §257 `FailedTurnSettlementTests.RendersACodedErrorThrownFromAPlugin` 是
+**插件在 `agent/request` 瀑布里抛 `LlmError`**，模型一次都没被调用；
+③ §257 `ACompletedRecoveryWithoutAnActionLeavesTheFailedTurnTerminal` 是
+**恢复监听器不给动作**，两键 `LlmFailure`；
+④ `StepStreamingTests.SettlesTheFailedAttemptBeforeRetryingWithANewDenseAttempt`
+虽也喂 `FinishChunk(new ErrorFinish(...))`，但挂了 `RequestErrorAction.Retry`，判的是
+重试成功后的帧序列；`DoesNotFinalizeTheFailedStreamWhenCancelledDuringRecovery` 是
+**取消赢过重试**；两者都不判「不重试时以 error 收口」。
+**上游没断过的那一半正是这里**：`finish` 块自带的**五格**结构化失败
+（`status`／`providerRetryAfterMs`／`requestId`）要逐格穿过 `FinishFailureOf` →
+`LlmError` → `agent/error` → live `session/event` → 耐久 `turn/end` 五道，
+且 `AbortedFinish` 也要归 `ErrorTurnEnd` 而不是 `AbortedTurnEnd`。
+
+### 三条上游字面量
+
+```ts
+// :768  finish { kind: 'error', failure }，五格事实
+const failure = {
+  message: 'provider 401', code: 'AUTH', status: 401,
+  providerRetryAfterMs: 2_000, requestId: ProviderRequestId('finish-request-1'),
+}
+ctx.on('agent/error', ({ turn, step, error }) => {
+  expect({ turn, step }).toEqual({ turn: 1, step: 1 })   // ⚠️ 写在监听器内部
+  errors.push(error)
+})
+expect(reasons).toEqual([{ kind: 'error', error: failure }])
+expect(errors).toHaveLength(1)
+expect(errors[0]).toBeInstanceOf(LlmError)
+expect((errors[0] as LlmError).failure).toEqual(failure)
+expect(turnEnd).toMatchObject({ data: { reason: { kind: 'error', error: failure } } })
+expect(events.some(event => event.type === 'assistant/message')).toBe(false)
+
+// :807  finish { kind: 'aborted' } 仍以 error 收口，码 ABORTED
+expect(reasons).toEqual([{ kind: 'error', error: { message: 'model stream aborted', code: 'ABORTED' } }])
+expect(agent.session.snapshotEvents().some(event => event.type === 'assistant/message')).toBe(false)
+
+// :825  标题说 "code key omitted"，字面量却写了 code: 'UNKNOWN'
+expect(reasons).toEqual([{ kind: 'error', error: { message: 'codeless failure', code: 'UNKNOWN' } }])
+```
+
+### 三条判据与补格
+
+`test/Dsh.AgentLoop.Tests/FinishErrorTurnEndTests.cs`（3 条 `[Fact]`，工程 359 → **362**）：
+
+1. **`AFullFinishErrorReachesEveryObserverWithItsFiveFields`**（`:768`）：五格
+   `LlmFailure` 在 live `session/event`、live `agent/error`、耐久 `turn/end` 三处
+   逐字段全等，且 `Assert.Equal(failure, ...)` 整条 record 对上；第六格
+   `OffloadImages` 钉 `null`。上游把坐标断言写在 `agent/error` 监听器**内部**
+   —— 监听器没被调用时整条不执行、全绿（§255 同款死断言）⇒ 本片无条件先判
+   `Assert.Single(payloads)` 再逐字段对 `turn == 1`／`step == 1`。
+2. **`AnAbortedFinishStillEndsTheTurnAsAnErrorCodedAborted`**（`:807`）：
+   **「finish 叫 aborted」不等于「回合终局叫 aborted」** —— 无条件
+   `Assert.IsType<ErrorTurnEnd>` 先判类型（§257 条件包住的断言教训），
+   再两键逐字段对，其余四格钉 `null`。
+3. **`AFinishErrorWithoutACodeEndsTheTurnAsUnknown`**（`:825`）：
+   两键 `codeless failure`／`UNKNOWN` 同上；这一条上游**只判一个 `reasons`**，
+   是最容易「裸夹具也绿」的一条，补格与 T2 同形。
+
+⚠️ **三条共有的补格**：① `Assert.DoesNotContain(SessionEventTypes.AssistantMessage, …)`
+是**否定断言**，「什么都不结算」也全绿 ⇒ 补 `assistant/attempt` 恰好一条且坐标
+`(1, 1)`（`SettleAttempt` 的直接后果）；② `Assert.Single(stack.Adapter.Requests)`
+证明模型真被调用过一次（不是「循环还没跑起来」的假绿）；③ `AgentStatus.Idle`
+证明回合真的收敛；④ `:807`／`:825` 上游连耐久 `turn/end` 都没判 ⇒ 补耐久终局、
+`agent/error` 载荷、live／耐久／异常三处是同一份 `LlmFailure`。
+
+⚠️ **上游盲区／形状差异，逐格写明**：
+① 无插件装载层（`C264`）⇒ 与 §237 起惯例一样直接 `new ReactLoopAgent(...)`；
+② `waitForIdle` 订阅 idle 边 ⇒ 本仓 `WhenIdleAsync()`（§254）；
+③ `session/event` ⇒ `SessionStore.EventEvent` ＋ 显式 `store.Create(ctx, id)`
+传 caller（§255，否则 publication 为空、观察者不解析）；
+④ 上游 `toEqual` 只列两键或五键 ⇒ 本仓 `LlmFailure` 六格逐字段全等，
+第六格 `OffloadImages` 钉 `null`；`toMatchObject` 部分匹配 ⇒ 逐字段全等（更严，等价物）；
+⑤ `ProviderRequestId('finish-request-1')` 是 branded string ⇒ 本仓
+`new ProviderRequestId("finish-request-1")` 值对象；`2_000` 是 number ⇒ `double`；
+⑥ **`toBeInstanceOf(LlmError)` ⇒ `Assert.IsType<LlmError>`**，`toHaveLength(1)`
+⇒ `Assert.Single(...)`（xUnit2013 在警告即错误的仓里是编译错误）；
+⑦ `harness(adapter)` 的插件装配 ⇒ `Plugin` 逐层 `AwaitAsync()`；
+⑧ ⚠️ **`:825` 标题写 "code key omitted"，字面量却给了 `code: 'UNKNOWN'`** ⇒
+按纪律只抄字面量；本仓 `LlmFailure.Code` 是必填，也构造不出「缺省码」，
+这一处只是上游注释与字面量不一致，**不是产品差异，不新增差异号**。
+
+### 变异（`porting/scripts/mut_finish_error_turn_end.py`，8 条 **8 红**）
+
+M1 `FinishFailureOf` 的 `ErrorFinish` 臂丢掉三格可选事实（只红 T1，T2 走
+`AbortedFinish`、T3 本来就两键 ⇒ 绿）／M2 `AbortedFinish` 的码换成 UNKNOWN
+（只红 T2）／M3 重抛 `LlmError` 时丢掉第三参 `failure`（只红 T1）／
+M4 `agent/error` 载荷步号改 0（三条坐标补格全红）／
+M5 finish 失败分支 `SettleAttempt` 的步号改 0（三条结算补格全红）／
+M6 `EmitError` 里把异常换成普通 `InvalidOperationException`（三条
+`Assert.IsType<LlmError>` 全红）／
+M7 `StepAsync` catch 里 `llm.Failure` 的 Code 恒改 UNKNOWN（T1／T2 红，
+T3 本来就是 UNKNOWN ⇒ 绿得有理）／
+M8 `ErrorFinish` 的 Message 换成编造值（T1／T3 红，T2 走 `AbortedFinish` ⇒ 绿）。
+
+⚠️ **M5 是带上下文的窄变异**：`SettleAttempt(live, turn, step)` 在
+`ReactLoopAgent.cs` 里出现三次（流异常 `catch`／finish 失败／`SettleInterrupted`
+退化），只替换 `if (failure is not null)` 那一处，锚点带唯一缩进上下文。
+
+⚠️ **M1／M2／M3 三条零 collateral 窄变异分别独立证明 T1／T2 判别性**；
+M4／M5 两条零 collateral 各红三条，证明「坐标／结算」补格有牙齿。
+第一轮 8 红 0 绿、八条 `missed=[]` 但 3 条带 `extra`；逐格核原始输出确认
+**没有一处是夹具后果**，全是同一个因的既有落点：
+M6 的 §255 T2／§257 T1／§257 T2 都订阅 `agent/error` 判 `Assert.IsType<LlmError>`，
+一起红在 `Expected: LlmError / Actual: InvalidOperationException`；
+`PreservesTheStreamFailureWhenItsDurableSettlementIsRejected` 收的是
+`errors.OfType<AggregateException>()`，载荷被换掉后过滤结果为空 ⇒
+`Assert.Single() Failure: The collection was empty`，也是同一个因。
+M7 的 §257 T1／T2 逐字判 `RATE_LIMIT`／`SERVICE_UNAVAILABLE`，
+一起红在 `Actual: UNKNOWN`。M8 的 §255 T2／§257 T2 逐字判
+`"MockAdapter: script exhausted"`／`"down"`（前者由 `AdapterFailureChunk`
+造出的 `ErrorFinish` 也走这一臂），一起红在 `Actual: invented`。
+按实测补进 `expected` 并逐条注明；不删变异、不改宽 `expected` 去凑。
+
+第二轮 8 红 0 绿、7 条干净，但 M7 偶发多出
+`ConfiguredStartFailureEdgesTests.SuppressesAConfiguredResumeFailureThatLandsAfterTeardown`
+（`Assert.Empty(failures)` 红在一条 `ConfigStartFailedPayload`）。按 §252
+「两轮结果不一致先找夹具竞态，别改 `expected` 去凑」逐格核过：
+① 它走的是 `AbortRaces`／`ResumeWithCoreAsync` 的**配置启动迟到后端失败**路径，
+压根不进 `ReactLoopAgent.StepAsync` 的 `catch`，与 M7 改的 `llm.Failure.Code`
+**没有因果关系**；② 无变异单跑该判据 12 次全绿、无变异整工程连跑 5 次
+（362 全绿、零 lateReds）全绿；③ 单独复跑 M7 也是零 `extra`
+（基线 362 → 4 红 `missed=[] extra=[]` → 还原 362，`ALL DISCRIMINATING`）。
+⇒ 是 §252 记过的「gate 打开／拆解抢 `WhenAny`」同族时序偶发，
+按 §252 写 `UNSTABLE` 按变异标号剔除，**不删变异、不改宽 expected**。
+第三轮完整复跑 `MUTATION SUITE: ALL DISCRIMINATING`、8 红 0 绿、八条全
+`missed=[] extra=[]`，基线／还原都是 `Total: 362` 全绿，30 个 `.cs` 快照。
+
+⚠️ **第三轮曾被用户中断一次**：脚本被杀时源码停在 M5 的
+`SettleAttempt(live, turn, 0);` 上（正是「强杀会把变异留在盘上」的老坑）。
+恢复时按 pristine 逐字节比对 30 个 `.cs`、用唯一锚点把那一行还原，
+`git diff -- src` 归零、`--check` 八条锚点全部命中，再清锁完整重跑一轮。
+**「源码已还原」≠「跑的是原始代码」** —— 重跑前由脚本基线无条件
+`--no-incremental` 重建，还原后也重建。
+
+### 第 128 次整份
+
+`dotnet build Dsh.slnx --no-incremental` **0 警告 0 错误**（7 分 17 秒，
+本次全量重建比平时慢）；`slnx` 条目 **91** ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条硬错误 0**，本片**没有新差异号**
+（形状差全是测试夹具写法等价物）。
+逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 120 秒：
+**45 工程 5,840 通过 / 5 跳过 / 0 失败（总计 5,845）**，逐行相加 5,840 ＝ 合计。
+刷账前 `compare_baseline_196.py` 只报 `Dsh.AgentLoop.Tests` 一格
+359 → **362** 不一致，其余 44 格逐位一致；刷账后报
+`✅ 所有已测工程逐位一致（对基线的表来说没有意外）`。
+`src` **一行没改**（连续第十八片）。
+
+### 余账
+
+- `contract-regressions.spec.ts` 共 **40 条**：本片落 3（`:768`／`:807`／`:825`），
+  加上此前已在 `RequestReconstructionTests` 第 11 条落过的 `:440`
+  ⇒ **累计落 4、余 36 条**待按 §198 逐 `describe` 判可落性。
+  已扫过的其它零引用族：`interception.spec.ts` 23 条（`agent/pre-step` 一族
+  夹具与本仓同形，是下一片的优先候选）、`system-prompt-admission.spec.ts` 13 条、
+  `request-freeze.spec.ts` 4 条、`serial-listener-review.spec.ts` 3 条、
+  `tool-updates.spec.ts` 2 条（已落）。
+- 三条主线维持封口：`resume.spec.ts` 余 3、`loop.spec.ts` 余 4 条 A 组、
+  `coverage-edges.spec.ts` 余 9 条，全部结构性挡住或既有同族。
+- `C333`／`C334`（出站 `ContainerJson` 仍 64、`JsonlGeneration.SameValue`
+  64 层判不一致）；h 账 1343／1754（`C322`）；`AppBoot` 偶发红只记形状；
+  `C338` 另一半等 B3.9j；`C362` 内存替身、`C363` 无效果树枚举 ⇒ 那条判据没牙齿。
+- B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **引用计数只是线索，不是覆盖判据**（§253／§256 的第三次正例）：
+  `request-reconstruction.spec.ts` 在测试注释里零引用却有 25 条已落，
+  `tool-updates.spec.ts` 两条也已落；反过来 `contract-regressions:440`
+  早已落但头注只写行号不写 spec 名 ⇒ **按 §198 逐 `describe` 读夹具**
+  才能判「这一族到底落没落」，按头注行号差集盘点会得出「未引用 137 条」这类假象。
+- ⚠️ **上游把 `expect({ turn, step }).toEqual(...)` 写在事件监听器内部**
+  是与「条件包住的断言」同形的死断言：监听器没被调用时整条不执行、全绿。
+  补格要无条件先判载荷恰好一条，再把坐标从监听器里搬出来逐字段对。
+- ⚠️ **「没有 `assistant/message`」也是否定断言**：「什么都不结算」同样全绿
+  ⇒ 必须配一个正对照（`SettleAttempt` 落下的 `assistant/attempt` 恰好一条
+  且坐标 `(1, 1)`），才钉得住「失败步被结算过」这一格。
+- ⚠️ **上游注释与字面量不一致时只抄字面量**：`:825` 标题写
+  "code key omitted"，`failure` 里却给了 `code: 'UNKNOWN'`；本仓
+  `LlmFailure.Code` 必填、构造不出缺省码 ⇒ 这不是产品差异，
+  **不新增差异号**，头注把不一致写明即可。
+- ⚠️ **两轮不一致先证伪因果再写 `UNSTABLE`**：先核 `extra` 那条走的是不是
+  被测路径（本片是配置启动迟到失败，压根不进 `StepAsync` 的 catch），
+  再无变异单跑 12 次／整工程 5 次／单变异复跑三重验证；
+  「无因果」＋「单跑干净」才按标号剔除，不删变异、不改宽 expected 去凑。
+- ⚠️ **强杀会把变异留在盘上**：中断后先按 pristine 逐字节比对整个目录、
+  用唯一锚点还原、`git diff -- src` 归零、`--check` 复核，
+  再清锁完整重跑；**别用 `git checkout --`**。
