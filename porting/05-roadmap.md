@@ -16921,6 +16921,8 @@ B3 的 11,175 可分解为 `agent`(1,656) ＋ `agent-default-model`(97) ＋ `age
 **脊柱 76.5 %、B3 自身 14.0 %、相对全仓 6.9 %** —— 三个数都对，取决于分母。
 对外只报第一个时，必须带上"不含 UI 与 experimental"这半句。
 
+> ⚠️ **时效标注（§262 收尾补）**：本节的三个读数（**76.5 % / 14.0 % / 6.9 %**）是 **§181 时的快照**，路线图此后到 §261 没有再重算过这一张表（§182–§261 把 B3 的 `agent-loop`／`tool-calls`／`assistant-stream`／`tools` 全部收完，`src` 连续 20 片零改动）。**当前值见 §262：按同一口径 54,305 / 58,405 = 93.0 %**（B0–B4 代码侧收口，只剩 B5 的 4,100 行未开工）。本节的历史算式与「整文件口径」定义继续有效，不要拿 76.5 % 当当前进度引用。
+
 ## §176 `B3.4a`：`system-prompt` 的渲染层 —— 一片"只收纯函数"的切法，和一次红错了对象的变异
 
 ### 一、为什么先切这一片
@@ -28091,3 +28093,204 @@ T3 的 `expect(ran).toBe(false)` 是**典型死断言**（什么都不派发也�
 - ⚠️ **跨工程变异按子目录各存一份 pristine**：本片 65 个 `.cs` 分属两个工程，
   `restore()` 逐目录逐文件回写，末尾无条件 `--no-incremental` 重建；
   只跑一个工程 exe 时 `extra` 来源被限定在那个工程内（§256 通则）。
+
+## §262 `contract-regressions.spec.ts` 的中止工具批次三条：结果上下文停在 inbox、后一个调用中止仍记两条结果、空批次收口成无步骤回合（判据 3 条、变异 8 条 8 红）
+
+### 选片：先被 `C246` 挡住一族，再换到「contexts 链的中止分支」
+
+§261 余账里 `contract-regressions.spec.ts` 余 **36**、`interception.spec.ts` 余 **17**。
+按 §198 又逐 `describe` 读了一遍上游 **40** 条（**15** 个 `describe`，逐格相加
+1＋5＋1＋1＋2＋5＋2＋1＋1＋3＋1＋11＋1＋5＋1＝40）。最有希望的一族先被排掉：
+
+| 候选 | 为什么这一片不取 |
+|---|---|
+| `disposal and cancellation during pre-step assembly` `:1284`／`:1336`／`:1477` | 三条挂在 `system-prompt/assemble` 的**异步**窗口上，本仓 `SystemPrompt.Assemble` 是**同步**瀑布（`C246`）。既有 `ReactLoopAgentTests.ASynchronousCancelAfterAWakingSendClosesTheTurnWithoutAStep` 的注释已实测写明「在监听器里同步阻塞会把驱动器线程占住 ⇒ 死锁（整份挂住、无汇总行）」⇒ 结构性挡住 |
+| 同族 `:1431` | 「cancel during pre-step 收成 no-step turn」已被上面那条判据（上游 `cancel.spec.ts:333`）同族覆盖 |
+| 同族 `:1385` | 只剩这一条可落，凑不成一族 ⇒ 按 §198「支线余账全挡住就换族」 |
+| `turn and step boundary recovery` 11 条 | 「throwing listener 被 post-commit containment 包住」一族，§255 的 `TurnBoundaryFailsafeTests.ContainsAStepEndObserverFailureWithoutChangingContinuation` 已落同族核心 |
+
+于是取 `abort during tool execution ends the turn` 族（5 条）里的 **`:82`／`:132`／`:187`**。
+它们与 §261 刚判透的「工具结果 contexts 正常路径」是**同一条生产链的中止分支**：
+§261 判「contexts 在全部 `tool/result` 之后的下一圈落盘」，本片判「回合中止时 contexts
+**不**落盘、停在 `NextStep`、下一次唤醒才送达」。`C325`「成功那条路也要有人走过」的
+反面同样成立。另两条 `:206`（`Promise.withResolvers`＋`fiber.dispose()`＋`exec.signal`）
+与 `:259`（历史未配对调用）留余账。
+
+⚠️ **不是既有同族判据的重复，逐一点名**：
+① `ToolCallSchedulerTests.StopsReplenishingAfterAbortAndCommitsStartedResultsWithTheirContexts`
+是**直接喂调度器的假接缝**（§232 先例），判 contexts 按模型顺序交给 `acceptContext`，
+不经过 `ReactLoopAgent.DispatchToolCallsAsync` → `Inbox.Splice` → 下一圈 `Claim` →
+`Session.Append`；② §261 `ToolInterceptionContextsTests` 判的是**正常路径**；
+③ `ModelSelectionTests.PreservesEmptyNoCallDecisionsAndAnnouncesAnEmptyToolContinuation`
+只直接喂 `AgentEvents.PreStepAsync`，**没跑整条循环**；
+④ `ReactLoopAgentTests` 里两处 `Assert.Single(Inbox.NextStep)` 是「维护中闩住的唤醒」
+判据里 `Inject` 的直接后果，零工具调用、零 post-execute；
+⑤ 全目录搜 `accepted result context`／`abort.*context` **零命中**。
+**「调度器判过／装配器判过」≠「整条循环判过」**（§253／§261）。
+
+⚠️ **第一轮变异撞出一条侦察时漏点名的既有同族**（写进判据头注）：
+`ReactLoopAgentTests.AnEmptyFirstBatchOwnsTheTurnBoundaryWithoutSpendingAModelCall`
+已判 `:187` 的**两格**（零模型调用、`CompletedTurnEnd`），但它用 `FakeModel`
+且只判 `Endings`；本片 T3 补的是上游另外四格 ——
+`['turn/start','turn/end']` 类型序列（含 `step/start` 恰好 0 条）、
+`turn/end` 的 `turn == 1` 坐标、`NextTurn` 空、状态 Idle ——
+以及「监听器恰好调用 1 次」的正对照。M2 的 `extra` 正是这条既有判据，同一个因。
+
+### 三条上游字面量
+
+```ts
+// :82  中止后 context 停在 NextStep，直到另一次唤醒
+expect(events.filter(tool/result | injected user/message | step/end | turn/end).map(type))
+  .toEqual(['tool/result', 'step/end', 'turn/end'])
+expect(agent.inbox.nextStep.map(inboxText)).toEqual(['accepted result context after abort'])
+send(agent, 'wake'); await idle
+expect(injected(events)).toEqual([[{ type: 'text', text: 'accepted result context after abort' }]])
+
+// :132  后一个调用中止批次时两条结果都记、注入的 user/message 一条都没有
+expect(events.filter(...).map(type))
+  .toEqual(['tool/result', 'tool/result', 'step/end', 'turn/end'])
+expect(events.flatMap(injected)[0]).toBeUndefined()
+
+// :187  空批次收成无步骤回合
+expect(adapter.requests).toHaveLength(0)
+expect(events.filter(turn/start | step/start | turn/end).map(type)).toEqual(['turn/start', 'turn/end'])
+expect(events.find(turn/end)?.data).toEqual({ turn: 1, reason: { kind: 'completed' } })
+expect(agent.inbox.nextTurn).toHaveLength(0)
+```
+
+### 生产接缝链与「顺序是本片的牙齿」
+
+`ReactLoopAgent.TurnAsync` 先落 `TurnStartEvent`，循环里 `Inbox.Claim` →
+`DecideStepAsync`（同步 `SystemPrompt.Assemble` ＋ 异步 `PreStepAsync` ＋
+瀑布后一次 `signal.ThrowIfCancellationRequested()`）→ 空批次早退分支 →
+`StepStartEvent` → `StepAsync` → `finally` 落 `StepEndEvent`；
+`catch (Exception) when (signal.IsCancellationRequested)` 把 `turnEnds` 设成
+`AbortedTurnEnd(phase.AbortCause)`，`finally` 落 `TurnEndEvent`。
+工具侧是 `ToolCallScheduler.ExecuteAsync` 每条 `AppendToolResult` 之后的
+`acceptContext(context)` → `ReactLoopAgent.DispatchToolCallsAsync` 的
+`Inbox.Splice(InboxTarget.NextStep, ...)` → `ReactLoopInbox` 落
+`AgentInboxSplicedEvent`。
+
+⚠️ **顺序才是本片的牙齿**：本仓 `ReactLoopAgent.Cancel` 不带 `KeepInbox` 时
+**先** `Inbox.Clear()` **再** `Abort(...)`：工具体里 `Inject` 的那条被清掉，
+而 post-execute 的 context 是在工具结算**之后**才 splice 进 `NextStep` 的 ⇒ 留了下来。
+`:82` 的 `NextStep` 恰好一条因此是「清了 inject」＋「没清掉迟到的 context」
+双重观察面。`:132` 是同一条规则的反面：`first` 的 context 在 `aborter` 取消
+**之前**就 splice 了 ⇒ 一起被清掉，`NextStep` 为空。
+⚠️ 上游 `:132` 只判「没有注入的 `user/message`」，没判 inbox；本仓补这一格是
+**按实测写形状**，不是把上游期望值改宽，也不是新增差异号。
+
+### 上游盲区／形状差异
+
+① 无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`；`harness(adapter)`／
+`waitForIdle` ⇒ `StartDriverAsync`／`WhenIdleAsync()`（§254）；显式
+`store.Create(ctx, id)` 传 caller（§255）。
+② `defineContentToolFixture` 不校验 schema vs `DefineTool.Create` 校验 ⇒ 参数写合法
+`{}`（测试夹具写法等价物，不新增号）。
+③ `declare module` 的 `{ kind: 'test' }` ⇒ `OpaqueMessageSource("test", rawJson)` 保形
+（§260／§261 同款，不新增号）。
+④ `agent.inject`／`agent.cancel({kind:'user'})` ⇒ `Agent.Inject`／
+`Agent.Cancel(new UserAgentCancel())` 都是公开方法，逐字同形。
+⑤ `inbox.nextStep.map(inboxText)`／`inbox.nextTurn` ⇒ `Inbox.NextStep.Select(Text)`／
+`Inbox.NextTurn`。
+⑥ post-execute 瀑布 ⇒ `Context.On(ToolEvents.PostExecute, ...)` 返回
+`PostToolDecision.AcceptContent`（§261 同款）。
+⑦ `JSON.stringify(...).toContain` 无等价物（`C295`）⇒ 改判请求消息文本块。
+⑧ `toEqual` 深比较 ⇒ record 逐字段相等；`toHaveLength(0)` ⇒ `Assert.Empty`。
+⑨ `Promise.withResolvers`／`fiber.dispose()`／`exec.signal` 那两条不取，留余账。
+
+### 判据补格（上游没断过的那一半）
+
+三条上游断言大量是「没有 X」的否定形态，**什么都不结算也全绿**。
+T1 补 post-execute 恰好 1 次、工具体恰好 1 次、`tool/result` 恰好 1 条且 callId `c1`、
+`turn/end` 逐字段 `AbortedTurnEnd(UserAgentCancel)`、第二次请求真的发出且带那条
+context、状态 Idle。T2 补两个工具体各 1 次、两条 `tool/result` 按 `c1`／`c2`、
+`NextStep` 为空、请求恰好 1 次。T3 补 pre-step 监听器恰好 1 次、
+`turn/start`／`turn/end` 各恰好 1 条、`step/start` 恰好 0 条、状态 Idle。
+
+⚠️ **第一轮实测又补一格**：T2 的两个 `Assert.Empty` 是**死断言** ——
+M4 把 post-execute 的 contexts 全删了也绿。补
+`AgentInboxSplicedEvent` 恰好一条且 `Inserted` 是那条 context
+（上游 `:206` 同款观察面；`Inbox.Clear()` 抹不掉**已落盘**的 splice 事件），
+于是「context 真的被造出来过」有了正对照，M3／M4 都能把 T2 钉红。
+
+### 变异：两轮收口
+
+`porting/scripts/mut_aborted_tool_batch_contexts.py`，**跨两个工程**
+（`src/Dsh.AgentLoop` 30 ＋ `src/Dsh.Tools` 35 = **65 个 `.cs`**，按子目录各存一份
+pristine），只跑 `Dsh.AgentLoop.Tests.exe`；沿用 §261 的四层自愈
+（BASELINE／变异轮 `TIMEOUT`／RESTORE 自愈重跑 ＋ `FLAKY` 已知偶发族，
+`extra` 全命中才重跑，重跑仍有 extra 如实记）。
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | `Cancel` 不清 inbox（判断反转） | T1／T2 ＋ 4 条既有 Cancel 判据，同一个因 |
+| M2 | 空批次分支不再早退 | T3 ＋ `AnEmptyFirstBatchOwnsTheTurnBoundaryWithoutSpendingAModelCall`，同一个因 |
+| M3 | contexts 不再进 inbox | T1／T2（补格后）＋ §261 两条，同一个因 |
+| M4 | post-execute 丢掉监听器的 contexts | T1／T2（补格后）＋ §261 T1 |
+| M5 | `enter` 只落第一条消息 | **对本片三条全绿得有理**（二次唤醒时 context 正是第一条）⇒ `RED-BUT-COLLATERAL` |
+| M6 | 终局原因恒 `Completed` | T1／T2 ＋ **28 条**终局判据，**最宽变异**，`RED-BUT-COLLATERAL` |
+| M7 | 落盘时丢掉消息来源 | T1 ＋ §260 T3／§261 两条 |
+| M8 | 调度器只落第一条结果 | **对本片三条全绿得有理**（`aborter` 取消后 `AppendSkippedToolCall` 补齐第二条）⇒ `RED-BUT-COLLATERAL` |
+
+- **第一轮** `/tmp/mut262a.log`：8 红 0 绿、8 个问题，全是「判据缺口／绿得有理／同因
+  collateral」，按实测修正而非改 expected 去凑：T2 补 splice 正对照、M3 加 T2、
+  M5／M8 收 expected、八条 `COLLATERAL` 逐条注明。
+- **第二轮** `/tmp/mut262b.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`，基线／还原都是 **371 全绿**，
+  `--check` 八条锚点各命中 1 次。**判别性由 M1／M2／M3／M4／M7 五条**
+  （都红本片判据 ＋ 同因既有落点）证明；M5／M6／M8 如实记宽变异，
+  **不冒充判别性证明**。
+
+### 整份与账本
+
+**第 131 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,849 通过 / 5 跳过 / 0 失败（总 5,854）**，逐行相加＝合计；
+只动 `Dsh.AgentLoop.Tests` 一格 368 → **371**，其余 44 格逐位一致
+（`compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+`dotnet build Dsh.slnx` **0 警告 0 错误**；`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`src` **一行没改**（连续第二十一片）。
+
+### 账本时效校正（上一轮发现的欠账）
+
+上一轮汇总时发现 `05-roadmap.md` §175 的三个读数（76.5 % / 14.0 % / 6.9 %）是
+**§181 时的快照**，到 §261 一直没重算；`03-acceptance.md` 的 B3／B4 汇总行也仍写着
+「agent 循环与工具管线本身未开工」等过期描述。本片收尾在 §175 章节末尾加一段
+**时效标注**（保留历史算式与「整文件口径」定义，只声明当前值见 §262），
+并在当前阶段长行里写明批次汇总表是历史快照。
+**不改写历史数字** —— 那是当时的真实快照，改掉反而会让复算失去锚点。
+当前按同一口径重算：B0–B4 代码侧收口、只剩 B5 的 4,100 行未开工 ⇒
+**54,305 / 58,405 = 93.0 %**；按批次数等权 5/6 = 83.3 %；相对全仓生产源码 8.4 %。
+⚠️ 行数口径不等于验收通过率，且会系统性低估难点批次（§175 自己写明）。
+
+### 余账
+
+- `contract-regressions.spec.ts` 40 条累计落 **7**、余 **33**：族 D 余 `:206`／`:259`
+  （`Promise.withResolvers`／`fiber.dispose()`／`exec.signal` 形状），
+  `turn and step boundary recovery` 余 11 条、`:914` 结构性挡住、`:942`／`:971` 待核。
+- `interception.spec.ts` 23 条累计落 6、余 **17**（`agent/created` 3／`worked example` 3
+  整族未动，其余结构性／重复已判）。
+- 三条主线维持封口：`resume.spec.ts` 余 3、`loop.spec.ts` 余 4 条 A 组、
+  `coverage-edges.spec.ts` 余 9。
+- `C333`／`C334`、h 账 1343／1754（`C322`）、`AppBoot` 偶发红只记形状、
+  `C338` 另一半等 B3.9j、`C362` 内存替身、`C363` 无效果树枚举。
+- B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「已有同族」要数到格，不是数到族**：`AnEmptyFirstBatchOwnsTheTurnBoundaryWithoutSpendingAModelCall`
+  确实已落 `:187` 的两格，侦察时按族名差点整条划掉、也差点整条当成「未落」；
+  是 M2 的 `extra` 把它撞出来，才逐格核出本片补的是另外四格。
+  **判重逐格点名，collateral 是免费的判重复核器**。
+- ⚠️ **两个 `Assert.Empty` 叠在一起仍是死断言**：T2 的「没有注入」＋「inbox 空」
+  在「context 根本没被造出来」时全绿 ⇒ 补**已落盘的** `AgentInboxSplicedEvent`
+  当正对照。`Inbox.Clear()` 抹的是当前列表，不是历史；上游 `:206` 早给了这个观察面。
+- ⚠️ **同一条取消规则的「到达先后」要两条判据合起来钉**：T1 的 context 在
+  `Cancel` 之后才 splice ⇒ 留下；T2 的在之前 ⇒ 被清掉。只判其中一条的话，
+  把 `Inbox.Clear()` 与 `acceptContext` 的先后调换也未必红。
+- ⚠️ **「绿得有理」要写出为什么**：M5 的 `Take(1)` 落在 `enter.Messages` 第一条
+  （claim 时 NextStep 优先），M8 的「只落第一条 result」被
+  `AppendSkippedToolCall` 补齐 —— 两条都不是判据没牙齿，是变异这一刻没有落差。
+  按实测收 expected 并注明，**别改变异去量身制造一条红**。
+- ⚠️ **账本里的百分比会过期**：§175 的表停在 §181、验收账汇总行停在更早。
+  对外报进度前先按当前分子重算，并给历史章节加时效标注而不是改写历史数字。
