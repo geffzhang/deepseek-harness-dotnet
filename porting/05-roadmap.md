@@ -28294,3 +28294,198 @@ pristine），只跑 `Dsh.AgentLoop.Tests.exe`；沿用 §261 的四层自愈
   按实测收 expected 并注明，**别改变异去量身制造一条红**。
 - ⚠️ **账本里的百分比会过期**：§175 的表停在 §181、验收账汇总行停在更早。
   对外报进度前先按当前分子重算，并给历史章节加时效标注而不是改写历史数字。
+
+## §263 `contract-regressions.spec.ts` 的 post-commit containment 三个观察点：step/start、turn/start、turn/end 监听器抛错都不带走循环（判据 3 条、变异 8 条 8 红）
+
+### 选片：11 条里先排掉两族，取三个尚未落过的观察点
+
+§262 余账里 `contract-regressions.spec.ts` 余 **33** 条，其中 `turn and step boundary recovery`
+一族有 **11** 条。按 §198 逐 `describe` 读完夹具之后分三类：
+
+| 类别 | 条目 | 结论 |
+|---|---|---|
+| 结构性挡住 | `:914`、`:942`、`:971` | `:914` 的 pre-commit `turn/start` 否决已由 §257 T3 落过收敛、且本仓结构上不成立；`:942`／`:971` 靠 `ctx.on('internal/dispatch', ...)` 在 `session/event` **提交之前**抛错（pre-commit validation failure），而本仓 `Session.Commit` 是「先 `_log.Add(evt)`、再由 `InvokeEventObservers` 调用 post-commit 观察者」，`internal/dispatch` 只是 `EventService` 的诊断 `Emit`（不参与 append、不会回滚）⇒ C# 侧没有等价物 |
+| 既有同族 | `:1137` | 「throwing step/end observer」已被 §255 `ContainsAStepEndObserverFailureWithoutChangingContinuation` 覆盖 |
+| 其余 | `:1010`／`:1043`／`:1072`／`:1176` | 分别是 agent/error 监听器、拆解、pre-step throw、错误收口，与本片三观察点不同族，留余账 |
+
+取 **`:884`（step/start）／`:1104`（turn/start）／`:1210`（turn/end）**：三条同属一族 ——
+**事件已经进了日志之后，观察者抛的错不许把整条循环带走**：边界仍然平衡、不发
+`agent/error`、下一回合照常跑完。本仓 `SessionStore.InvokeEventObservers` 的
+`try/catch` 逐监听器吞错（注释明写「提交点之后的观察者失败一律吞掉：事件已经进了日志，
+把它变回失败只会让调用方以为没记上」），正是这三条要钉的那一行。
+与 §255 的 **step/end** 观察点合起来，四个边界事件各有一次覆盖。
+
+⚠️ **不是既有同族判据的重复，逐一点名**：
+① §255 `ContainsAStepEndObserverFailureWithoutChangingContinuation`（`loop.spec.ts:1729`）
+只挂 **step/end** 一个观察点，判两次请求＋`CompletedTurnEnd`＋置位；本片三个观察点分别挂在
+`StepStartEvent`／`TurnStartEvent`／`TurnEndEvent` 上，判的是**边界计数平衡**、
+**不发 `agent/error`**、**日志最后一条是 `turn/end`** 与**第二回合坐标**。
+② `AgentLoopFactoryTests` 两处 `SessionStore.EventEvent` 监听器与
+`StepStreamingTests.KeepsTheBoundaryNestingForASimpleTurn` 都只**记录事件顺序**、一次都不抛错
+⇒ 碰不到 containment。
+③ `AgentLoopStartupTests.AThrowingListenerIsContainedAndDoesNotStarveLaterListeners` 挂的是
+`ConfigStartFailed`（**装配启动层**），不是 `session/event` 提交后观察者。
+④ 全目录搜 `boom turn/start`／`boom turn/end listener`／`bad step/start` **零命中**。
+**「装配器判过／别处 contained 过」≠「这条接缝判过」**（§253／§262）。
+
+### 三条上游字面量
+
+```ts
+// :884  throwing step/start observer cannot change a successful turn
+expect(boundaryCounts(agent)).toMatchObject({
+  turnStart: 1, turnEnd: 1, stepStart: 1, stepEnd: 1, errors: 0 })
+expect(errors).toEqual([])
+expect(stepEndIdx).toBeGreaterThanOrEqual(0)
+expect(stepEndIdx).toBeLessThan(turnEndIdx)
+
+// :1104  throwing turn/start observer cannot starve the loop or later turns
+expect(errors).toEqual([])
+expect(types.filter(t => t === 'turn/start')).toHaveLength(1)
+expect(types.filter(t => t === 'turn/end')).toHaveLength(1)
+expect(lastBoundary?.type).toBe('turn/end')
+expect(events.at(-1)?.type).toBe('turn/end')
+send(agent, 'second'); await idle
+expect(adapter.requests).toHaveLength(2)
+
+// :1210  throwing session/event listener on turn/end is contained
+expect(e1.filter(x => x.type === 'turn/start')).toHaveLength(1)
+expect(e1.filter(x => x.type === 'turn/end')).toHaveLength(1)
+expect(e1.at(-1)?.type).toBe('turn/end')
+send(agent, 'again'); await idle
+expect(adapter.requests).toHaveLength(2)
+expect(events.filter(x => x.type === 'turn/end')).toHaveLength(2)
+```
+
+### 生产接缝链
+
+`ReactLoopAgent.TurnAsync`：`var turn = phase.Turn + 1` →
+`Session.Append(new TurnStartEvent(turn))` → `Inbox.Claim` → `DecideStepAsync` →
+`Session.Append(new StepStartEvent(turn, step))` → `StepAsync` →
+`finally` 落 `StepEndEvent` → 最外层 `finally` 落 `TurnEndEvent`。
+每条 `Session.Append` 走 `Session.Commit`：**先** `publication.ResolveEventCallbacks(evt)`、
+`_log.Add(evt)`、`_eventsSnapshot = null`，**再** `publication.InvokeEventObservers(evt, callbacks)`；
+后者在 `SessionStore` 里 `foreach` 每个 callback 用 `try/catch` 包住，
+同步抛错与异步拒绝都只 `Log(...)`，不重抛。
+⚠️ `SessionStore.Enter` 只给「已发布」的会话挂 publication ⇒ 夹具必须显式
+`store.Create(ctx, id)` 传 caller（§255），否则观察者根本不会被调用。
+
+### 上游盲区／形状差异
+
+① 无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`；`harness(adapter)`／
+`waitForIdle` ⇒ `StartDriverAsync`／`WhenIdleAsync()`（§254）。
+② `ctx.on('session/event', (_s, event) => ...)` ⇒ `Context.On(SessionStore.EventEvent, args)`
+的 `args[1]` 是 `SessionEvent`（§255／§258 同款）。
+③ `ctx.on('agent/error', ({ error }) => ...)` ⇒ `Context.On(AgentEventNames.Error, args)`
+取 `AgentErrorPayload.Error`，按 `payload.Agent == stack.Agent` 过滤。
+④ `boundaryCounts` 的 `toMatchObject` ⇒ 逐类型 `Assert.Single`／`Assert.Equal(2, ...)`；
+`findIndex` 的先后 ⇒ `List.FindIndex`。
+⑤ `toHaveLength` ⇒ `Assert.Empty`／`Assert.Single`／`Assert.Equal(2, ...)`。
+⑥ ⚠️ **`Assert.Equal(new long[] { … }, [..])` 在本仓撞 xUnit 的 `T[]`／
+`ReadOnlySpan<T>` 重载二义性（`CS0121`）** ⇒ 改写成
+`Assert.Equal(new List<long> { … }, …ToList())` 走 `IEnumerable<T>` 重载。
+
+### 判据补格（上游没断过的那一半）
+
+三条上游断言大量是「没有 X」的否定形态，**监听器压根没被调用也全绿**（§255 已踩过一次）。
+⇒ 三条都补「监听器恰好抛过 1 次」置位计数、**被观察的那个事件真的在日志里**
+（否则观察者挂错事件也绿）、`agent/error` 恰好 0 条
+（**被吞掉 ≠ 变成 error 回合**）、`turn/end` 逐条 `CompletedTurnEnd`、
+助手文本真的落盘、状态 Idle。T1 另补「请求恰好 1 次」；
+T2／T3 另补「第二回合 `turn/start.Turn == 2`」与两趟文本各一条 ——
+上游只判 `requests == 2`，**空跑两趟也绿**。
+
+### 变异：四轮收口
+
+`porting/scripts/mut_boundary_observer_containment.py`，**跨两个工程**
+（`src/Dsh.Session` 27 ＋ `src/Dsh.AgentLoop` 30 = **57 个 `.cs`**，按子目录各存一份
+pristine），只跑 `Dsh.AgentLoop.Tests.exe`；沿用 §261／§262 的四层自愈
+（BASELINE／变异轮 `TIMEOUT`／RESTORE 自愈重跑 ＋ `FLAKY` 已知偶发族，
+`extra` 全命中才重跑，重跑仍有 extra 如实记）。
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | `InvokeEventObservers` 的 catch 改成 `throw;` | T1／T2 红（观察者外溢打断 try，`step/end`／`turn/end` 没落盘）＋ §255 那条同因判据；**T3 绿得有理** |
+| M2 | `Commit` 里 `ResolveEventCallbacks` 恒 null | 三条全红：置位正对照（监听器没被调用） |
+| M3 | 不再落 `TurnStartEvent` | 三条全红：边界计数失衡 |
+| M4 | 不再落 `StepStartEvent` | 只红 T1 |
+| M5 | 不再落 `StepEndEvent` | 只红 T1（计数 + 「step/end 早于 turn/end」） |
+| M6 | 不再落 `TurnEndEvent` | 三条全红 |
+| M7 | 回合号恒 1 | T2／T3 红，T1 单回合绿得有理 |
+| M8 | 事件快照不再失效 | 宽变异，`RED-BUT-COLLATERAL`（所有读日志的判据一起红） |
+
+- **第一轮** `/tmp/mut263a.log`：8 红 0 绿、8 个问题，全是「绿得有理／同因
+  collateral」，不是偶发、不是改 expected 去凑：① M1 的 T3 **绿得有理**
+  —— `turn/end` 是 `finally` 里 `_log.Add` 之后才通知观察者，containment 与否
+  不改变这条判据的可观察后果 ⇒ 按实测收 expected 并写明原因；
+  ② 其余 `extra` 全是同一个因的既有落点，从日志逐条抄进 `COLLATERAL`
+  （M8 **87** 条、M6 **50** 条、M2 **21** 条、M3 **14** 条、M7 **10** 条、
+  M4／M5 各 **9** 条、M1 **1** 条）；③ 八份原始输出里都没有
+  `service "llm" has no isolation label`（`C294`）⇒ 没有偶发红被误补进 expected。
+- **第二轮** `/tmp/mut263b.log`：8 红 0 绿、只剩 M1 一条 `C294` 偶发 `extra`
+  （`AFullFinishErrorReachesEveryObserverWithItsFiveFields` 红在
+  `service "llm" has no isolation label`，`LlmRuntime..ctor` →
+  `ReflectService.Register`，与 containment 无因果）。三重验证
+  （单跑该判据 12 次全绿／整工程 5 次 374 全绿／单跑 M1 零 extra 且
+  `ALL DISCRIMINATING`）后，按 §252 把 §259 三条共用 `LlmRuntime` 夹具的
+  finish 判据**整族**补进 `FLAKY`，不删变异、不改宽 expected、不 A/B 归因。
+- **第三轮** `/tmp/mut263c.log`：8 红 0 绿、只剩 M6 一条 `C294` 偶发，
+  这次落在 `TurnBoundaryDecisionsTests.RejectsADirectTurnInvocationWithoutADriverReservation`
+  （同一个固定串），单跑该判据 12 次全绿、整工程 5 次 374 全绿 ⇒ 偶发。
+  ⚠️ **按名字逐个补 `FLAKY` 接不住随机落点**（§261 三轮＋§263 三轮各落在
+  不同判据上）⇒ 把自愈升级为**按症状**：`c294_names(out)` 扫本次输出里带
+  `service "llm" has no isolation label` 的 `[FAIL]`，`extra` 全为
+  「名字在 `FLAKY` 或命中症状」才自愈重跑；`FLAKY` 保留为历史记录，
+  两层不互相替代。这是本片最值钱的一条工程改进。
+- **第四轮** `/tmp/mut263d.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`，基线／还原都是 **374 全绿**，
+  `--check` 八条锚点各命中 1 次。判别性由 M1／M2／M4／M5／M7
+  （都红本片判据 ＋ 同因既有落点）证明；M6／M8 如实记宽变异，
+  **不冒充判别性证明**。
+
+⚠️ **`C294` 偶发在本片又实测一次**：整工程连跑 5 次里红 1 次
+（`service "llm" has no isolation label`，堆栈在既有
+`FailedTurnSettlementTests.StartDriverAsync` 夹具里，与本片三条无因果）
+⇒ 按 §252 不 A/B 不归因，交给 `FLAKY` 自愈；基线首跑同样自愈重跑一次。
+
+### 整份与账本
+
+**第 132 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,852 通过 / 5 跳过 / 0 失败（总 5,857）**，逐行相加＝合计；
+只动 `Dsh.AgentLoop.Tests` 一格 371 → **374**，其余 44 格逐位一致
+（`compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+`dotnet build Dsh.slnx` **0 警告 0 错误**；`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`src` **一行没改**（连续第二十二片）。
+
+### 余账
+
+- `contract-regressions.spec.ts` 40 条累计落 **10**、余 **30**：
+  `turn and step boundary recovery` 余 8 条（`:1010`／`:1043`／`:1072`／`:1176` 等）、
+  族 D 余 `:206`／`:259`、`adapter registration` 5 条、`forked tool history` 等。
+  `:914`／`:942`／`:971` 结构性挡住的理由本片逐条写清。
+- `interception.spec.ts` 余 **17**（`agent/created` 3／`worked example` 3 整族未动）。
+- 三条主线维持封口；`C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、
+  `C338` 另一半、`C362`／`C363` 不变。
+- B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「四个边界事件各一次覆盖」是判重的最小单位**：§255 落了 step/end 一族，
+  不等于 step/start／turn/start／turn/end 也落了 —— 同一条 `InvokeEventObservers`
+  规则在不同事件上有不同的后果（尤其 `turn/end` 是日志最后一条，
+  `turn/start` 关系到下一回合的坐标）。**按观察点数，不按规则数**。
+- ⚠️ **「不发 `agent/error`」是 containment 的独立观察面**：只判「回合仍平衡」
+  分不清「错误被吞掉」与「错误被收进 error 回合」；两条断言合起来才钉住
+  「被吞掉 ≠ 变成 error」。
+- ⚠️ **上游的 `internal/dispatch` 不是通用的提交前闸门**：本仓它只是诊断 Emit，
+  不参与 `append`、不会回滚。遇到「pre-commit validation failure」这一族先读
+  `Session.Commit` 的实际顺序，别按 JS 的事件名硬找等价物。
+- ⚠️ **xUnit 重载二义性也会咬人**：`Assert.Equal(new long[]{…}, [..])` 报 `CS0121`
+  （`T[]` vs `ReadOnlySpan<T>`），换 `List<long>` 走 `IEnumerable<T>` 即可。
+  与 xUnit2013／2031 一样，只有全量编译才暴露。
+- ⚠️ **整工程连跑 5 次里红 1 次不等于判据有问题**：先看堆栈是不是落在既有夹具里，
+  是就按 §252 记偶发、不 A/B 不归因，交给 `FLAKY` 自愈，别改判据去凑绿灯。
+- ⚠️ **偶发落点随机 ⇒ 自愈要按症状，不要按名字**：`C294` 的固定串
+  `service "llm" has no isolation label` 就是症状；扫本次输出里带这个串的
+  `[FAIL]`，比维护一张永远补不全的判据名单可靠（§261 三轮＋§263 三轮
+  各落在不同判据上）。`FLAKY` 名字集合降级为历史记录，两层不互相替代；
+  重跑仍有 `extra` 如实记，**真红抹不掉**。
