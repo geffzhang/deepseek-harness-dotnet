@@ -27250,3 +27250,152 @@ post-commit `session/event` 观察者**不是同一道闸门**；④ 上游 `age
   被调用；照「请求数 == 1」下笔会把正确实现判红。补格先问「这一步真碰得到吗」。
 - ⚠️ **宽变异两轮都挂时继续收窄，不是补夹具**：M6 从「删 SetPhase」到「Status 恒值」
   到「只塞一个可选格」，两轮 `TIMEOUT` 都是同一个根因的不同形状。
+## §258 `coverage-edges.spec.ts` 的回合边界三种决策：disposed 分类、无预约守卫、blocked 收口（判据 3 条、变异 8 条 8 红）
+
+### 选片：待核 4 条里再判掉一条，一支 spec 到此收口
+
+§257 之后 `coverage-edges.spec.ts` 余 **12 条**：8 条已按行号归属与夹具判成结构性挡住／既有同族，
+剩 4 条待核。本片先判 **`:452` 结构性挡住**：上游用 `Object.defineProperty` 把
+`LlmError.message` 换成会抛的 getter，让 `errorChain` 塌成 `<unrenderable value>`；
+本仓 `LlmError` 是 `sealed`、`Message` 无法覆盖，而 `ReactLoopAgent.ErrorChain`
+（`ReactLoopAgent.cs:1368`）直读 `error.Message` 且**不 catch** —— 带 sentinel 的
+`Errors.RenderChain`（`Errors.cs:345`）是**另一条链**上的渲染器。hostile getter 会直接
+冒出 `Session.Append`，`turn/end` 都落不了 ⇒ 那一格在本仓没有落点。
+
+取其余 `:202`／`:482`／`:490` 三条，同属「**回合边界上的决策**」一族。
+
+⚠️ **不是既有同族判据的重复**，逐一点名：
+① `ReactLoopAgentTests.ADisposalNeverLatchesAWake` 用
+`Cancel(new DisposedAgentCancel())` 判的是「拆解不闩 wake」，
+`ACancelledTurnRecordsTheAbortedReasonAndCloses` 判的是普通取消的 `AbortedTurnEnd`；
+`:202` 判的是**拆 owner fiber 时** `turn/end.reason` 恰为 disposed。
+② `:482` 的 `turn without driver reservation` 在本仓测试里**零命中**；§255 T3 拆 fiber
+判的是注册表与状态，不碰入口守卫。
+③ `APreStepListenerCanRejectTheStepAndTheTurnEndsBlocked` 是**第一步就拒**
+（`model.Calls == 0`）；`:490` 是走完一趟模型、由 `turn-stopping` 注入下一步、
+再在**第二次** pre-step 拒（上游独有 `proposals === 2` 与 `requests.length === 1`）。
+`StepStreamingTests` 用 `TurnStopping` 的 steer 判的是 max-tokens 黏性。
+
+### 三条上游字面量
+
+```ts
+// :202  MockAdapter(['hang']) + ctx.plugin(inner => agent = inner.agentLoop.create(...))
+send(agent, 'go')
+await new Promise(r => setTimeout(r, 30))
+await fiber.dispose()
+await driverDone(agent)
+expect(reasons).toContainEqual({ kind: 'aborted', reason: { kind: 'disposed' } })
+
+// :482  上游用 TS 类型断言调私有 turn()
+await expect((agent as unknown as { turn(): Promise<boolean> }).turn())
+  .rejects.toThrow('turn without driver reservation')
+expect(agent.status).toBe('idle')
+
+// :490  第二次 pre-step 才拒
+ctx.on('agent/pre-step', async (_payload, next) => {
+  proposals += 1
+  return proposals === 2 ? { kind: 'reject' } : next()
+})
+ctx.on('agent/turn-stopping', ({ agent: subject }) => { subject.inject(...) })
+expect(proposals).toBe(2)
+expect(adapter.requests).toHaveLength(1)
+expect(end?.type === 'turn/end' && end.data.reason).toEqual({ kind: 'blocked' })
+```
+
+### 三条判据与补格
+
+`test/Dsh.AgentLoop.Tests/TurnBoundaryDecisionsTests.cs`（3 条 `[Fact]`，工程 356 → **359**）：
+
+1. **`ADisposalDuringStreamingProducesTheDisposedTurnReason`**（`:202`）：用
+   `Assert.Contains(new AbortedTurnEnd(new DisposedAgentCancel()), reasons)` 逐字对应
+   `toContainEqual`。**补格**：`turn/end` 恰好一条、注册表查不到代理、状态 Idle。
+2. **`RejectsADirectTurnInvocationWithoutADriverReservation`**（`:482`）：反射调
+   `private TurnAsync()`，判 `InvalidOperationException` 的消息与 `Status == Idle`。
+   **补格**：模型零请求、`turn/start` 未落盘（守卫在任何 append 之前）。
+3. **`ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected`**（`:490`）：判
+   `proposals == 2`、请求一次、`Assert.Equal(new BlockedTurnEnd(), end.Reason)`。
+   **补格**：状态 Idle、第一步 `step/start` 真的进日志、`turn/end` 恰好一条。
+
+⚠️ **上游盲区／形状差异**：① 无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`；
+工厂侧用真 `AgentLoop` ＋ `AgentRegistry`。② 上游用 TS 类型断言调私有 `turn()`，
+本仓用反射 `GetMethod("TurnAsync", NonPublic | Instance)` —— `async` 方法的守卫异常
+落在返回的 Task 里，`MethodInfo.Invoke` 不包 `TargetInvocationException`，断言能直接
+看到原始 `InvalidOperationException`。**测试写法等价物，不新增差异号**。
+③ `driverDone` ⇒ `WhenIdleAsync()`；④ `setTimeout(30)` ⇒ `HangingAdapter.Entered`
+TCS 有界等；⑤ 上游 `createUserMessage({ source: { kind: 'test' } })` 靠
+`declare module` 扩展 `MessageSourceMap`，本仓 `MessageSource` 封闭 ⇒ 用默认 user 来源
+（三条断言都不判 source）；⑥ `toEqual` 两键对象 ⇒ 本仓
+`AbortedTurnEnd(DisposedAgentCancel)`／`BlockedTurnEnd` 的 record 相等；
+⑦ cordis `this.ctx` 重绑 ⇒ 显式 `ownerCtx`（`C001`／`C037`／`C247`）。
+
+### 变异：两轮收口
+
+`porting/scripts/mut_turn_boundary_decisions.py`，8 条变异全在 `src/Dsh.AgentLoop`
+一个工程（30 个 `.cs` 快照）：
+
+| 标号 | 落点 | 打的是哪一格 |
+|---|---|---|
+| M1 | `AgentLoop.cs:654` 拆解取消改发 `LegacyAgentCancel` | T1 的 disposed reason，**零 collateral** |
+| M2 | `ReactLoopAgent.cs:505` abort catch 不读 `AbortCause` | T1 ＋ 八条既有取消判据 |
+| M3 | `TurnAsync` 守卫换文案 | T2 的 `Assert.Contains`，**零 collateral** |
+| M4 | `TurnAsync` 守卫换异常类型 | T2 的 `ThrowsAsync`，**零 collateral** |
+| M5 | `BlockedTurnEnd` → `CompletedTurnEnd` | T3 ＋ `APreStepListener...Blocked` |
+| M6 | 跳过 `SerialTurnStoppingAsync` | T3 的 `proposals` ＋ `KeepsMaxTokensSticky...` |
+| M7 | `PreparedStep.Rejected` 恒假 | T3 ＋ `APreStepListener...Blocked` |
+| M8 | 条件化跳过 `detachAgent` | T1 补格 ＋ 16 条既有落点（`RED-BUT-COLLATERAL`） |
+
+- **第一轮基线被冷构建首跑偶发打断**（`/tmp/mut258a.log`）：`--no-incremental`
+  重建后的第一次 exe 跑，既有判据
+  `FailedTurnSettlementTests.WhenIdleResolvesForAWaiterWhoseAwaitedRunFails` 报
+  `service "llm" has no isolation label`；紧接着全工程 exe **359 全绿**、两个单类分别
+  **3/3 全绿** ⇒ `C294` 同形的 `ctx.Plugin` 服务注册竞态。按「偶发红不 A/B 不归因」
+  给基线一次自愈重跑并另存首次输出；**真红两次都红，仍会 abort**。
+- **第一轮重跑 `/tmp/mut258b.log`**：基线／还原都 `Total: 359`，`RED=8 GREEN=0 OTHER=0`，
+  5 条带 `extra`。逐格核原始输出确认**没有一处是夹具后果**：M2 让八条既有取消判据的
+  `AbortedTurnEnd.Reason` 一起从 user／parent／disposed 退化成 `Legacy`；M5／M7 都打到
+  `APreStepListenerCanRejectTheStepAndTheTurnEndsBlocked`；M6 打到
+  `KeepsMaxTokensStickyAcrossALaterCompletedStep`（第二次 step 同样靠 turn-stopping
+  steer，红在 `Expected: 2 / Actual: 1`）；M8 的 16 条全是
+  `Assert.Null(Agents.Get(...))` 变非空或「拆解后注册表为空」的顺序表
+  （`detachAgent` 是公共落点，§255 M8 已核过同族）。按 §254 口径补进 `expected`
+  并逐条注明，不删变异、不改宽 `expected`、不把变异收窄成只为判据定做的形状；
+  M8 标 `RED-BUT-COLLATERAL`，**不冒充判别性证明**。M1／M3／M4 三条零 collateral
+  窄变异分别独立证明 T1／T2 判别性。
+- **第二轮 `/tmp/mut258c.log`**：`MUTATION SUITE: ALL DISCRIMINATING`，
+  `RED=8 GREEN=0 OTHER=0`，八条全 `missed=[] extra=[]`，基线／还原 `Total: 359` 全绿。
+
+### 第 127 次整份
+
+`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 23 秒）**；`run_tests_exe_196.py` 逐工程
+直接跑 exe、`cwd` 钉仓库根、单工程上限 120 秒 ⇒ 45 工程 **5,837 通过 / 5 跳过 / 0 失败**
+（总计 5,842），逐行相加 5,837 ＝ 合计；`compare_baseline_196.py` 刷账前只报
+`Dsh.AgentLoop.Tests` 356 → 359，其余 44 格逐位一致，刷账后 `✅ 所有已测工程逐位一致`。
+`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓。`src` **一行没改**（连续第十七片）；
+`diff_register.py check` **404 条、硬错误 0**（无新号）。后台任务通知又是
+「failed with exit code 0」误报，按实际日志 `done`／`EXIT=0` 判读。
+
+### 余账：这一支到此为止
+
+`coverage-edges.spec.ts` 共 **19 条**：§256 落 4（`:54`／`:87`／`:224`／`:373`）、
+§257 落 3（`:173`／`:431`／`:329`）、本片落 3（`:202`／`:482`／`:490`）⇒ **落 10、余 9**
+（`:116`／`:148`／`:254`／`:275`／`:300`／`:350`／`:404`／`:452`／`:515`）。
+余下 9 条**全部结构性挡住或既有同族**：JS 抛非 Error 值、与 `StepStreamingTests` 同族、
+本仓只有一个 `StepEndEvent` append 点而恒真、`agent/error` 在 `finally` veto 后不成立、
+`:452` 的 sentinel 在另一条渲染链上 ⇒ **没有可再自立的一族，这一支到此为止**。
+下一片按 §198「读 spec 夹具、别按包名/行数猜」**盘点全部上游 spec 换族**。
+`loop.spec.ts` 余 4 条 A 组、`resume.spec.ts` 余 3 条维持结构性挡住；
+`C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+`C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **冷构建首跑偶发不等于判据红**：`--no-incremental` 后第一次 exe 跑偶发
+  `service "llm" has no isolation label`（`C294` 同形），紧接着整份与单类都全绿。
+  变异脚本的基线要能自愈重跑一次并另存首次输出；**偶发红不 A/B 不归因**。
+- ⚠️ **上游用 TS 类型断言调私有方法时，本仓用反射是测试写法等价物**，
+  不新增差异号；但要确认 `async` 方法的异常落在 Task 里而不是 `TargetInvocationException`。
+- ⚠️ **「同一个 sentinel 存在」≠「那条链会用到它」**：`Errors.RenderChain` 有
+  `<unrenderable value>`，`ReactLoopAgent.ErrorChain` 却是另一个渲染器且直读
+  `Message` 不 catch。判结构性挡住要先找**被测路径实际执行的是哪一个函数**。
+- ⚠️ **一条 spec 支线的余账全部挡住时，别在余账里硬挑**：按 §198 重新盘点全部
+  上游 spec 换族，账本里写清每条为什么挡住。
