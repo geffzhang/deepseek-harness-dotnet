@@ -26142,3 +26142,132 @@ undefined ⇒ E6 反而**绿**）⇒ **E6 必须换成"提前补写"**，否则 
   `String(error)` 归一化"——**上游确实有归一化**，只是它在**取消路径**上，
   不在发布失败这条路上。照抄上游注释（`announce` 的 "Synchronous throws
   intentionally propagate and veto publication"）才说得准。
+
+## §250 恢复的第二次装载：fork 血缘的头部往返、历史与回合编号的续航（判据 2 条、变异 7 条）
+
+上游 `resume.spec.ts` 主节的 `:908`／`:1044`。两者是同一族：
+**"第一次装载写进盘的东西，第二次装载原样认不认得"**——
+与 §249（创建的**入口**形状）、§246（公告起点与修复后缀）不是同一件事：
+那两片判"发布那一刻"，这一片判"**隔了一个生命周期之后**"。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `test/Dsh.AgentLoop.Tests/ResumeLineageAndReloadTests.cs`（新，**405 行**） | **2 条**判据，一一对应上游 `:908`／`:1044`；工程 331 → **333** |
+| `porting/scripts/mut_lineage_reload.py`（新，**447 行**） | **7 条**变异，跨 `Dsh.AgentLoop`（`AgentLoop.cs`／`ReactLoopAgent.cs`）＋ `Dsh.Session`（`Session.cs`／`SessionStore.cs`）两个工程（57 个 `.cs`） |
+| `src` | **一行没改**（连续第九片）——本片只需要判据层 |
+| 差异账 | **404 不变**（无新号，理由见下） |
+
+### `:908` 是 agent-loop 层的真空区
+
+本仓在 `Dsh.Session.Tests` 里判过 fork 的头部规则与种子切点，但**从没有一条
+agent-loop 判据**把 `IsSeeded = true` ＋ `InheritedEventCount` 经**真后端**存下去再恢复回来
+（全仓 `test/` 里没有一处 `CreateAgentOptions.InheritedEventCount`）。上游注释点名的
+正是这道缝：
+
+> `seedLength must come from the PERSISTED header, not from the resume seed length
+> (which is the whole stored log, not the original boundary)`
+
+第一次装载写进头的边界是 **2**（两条种子），而恢复时读回来的整份日志是 **3**
+（两条种子 ＋ 一条 `session/end-seed {inherited:true}`）。本仓那一行正是
+`InheritedEventCount = handle.InheritedEventCount`；一个"拿恢复种子长度当边界"的实现
+会给出 3 ⇒ 第四格当场红。**M1 就是这条注释的可执行版**。
+
+### 两条各红各的格子，没有一条靠别人兜底
+
+| 判据 | 上游 | 牙齿落在哪一句 |
+|---|---|---|
+| T1 `ResumeOfAForkedSessionPreservesLineageSeedBoundaryAndDelegationDepth` | `:908` | `SessionStore.BuildHeader`（create 时把 meta 写进头）＋ `AgentLoop` 恢复核心的 `RestoredSessionOptions.InheritedEventCount`（从持久化头读回边界） |
+| T2 `ResumeReloadsAPersistedSessionAndContinuesHistoryAndTurnNumbering` | `:1044` | `Session` 构造（恢复边界标记与 `FirstLiveSeq`）＋ `ReactLoopAgent.LastTurnOf`（恢复后上一个回合号） |
+
+**T1 五格逐字照抄**：`parentSession === 'parent-sess'`、`cwd === '/w'`、
+`isSeeded === true`、`inheritedEventCount === seed.length`（2）、
+`delegationDepth === 1`。第五格不是装饰——上游注释："**The recursion budget
+survives resume — a dropped depth would let a resumed child delegate as if it were
+top-level.**"
+
+**T2 八格逐字照抄**：第一段序号有序；恢复后 `id === 'sess-resume'`、
+`snapshotEvents().length === events1.length + 1`、`firstLiveSeq === events1.length`、
+末位 `type === 'session/end-seed'`、派生消息与 `Session.create(replay, events1)` 相等；
+**再跑一个完整回合之后**序号 `0..N` 连续、回合号 `[1, 2]`。
+⚠️ **最后两格是"续航"，不是"读得回来"**：只恢复不跑第二个回合，
+一个"回合号从 1 重来"或"序号跳号"的实现全都绿。
+
+**第三、四、五格是同一个事实的三个面**：恢复会话把盘上历史当构造期种子，
+于是 `FirstLiveSeq` 恰好等于历史长度，末尾再补一条**恢复边界**标记
+（`session/end-seed`，不是 fork 的 `inherited: true` 那一条）。
+
+### 三处装配／断言的等价物（都不新增差异号）
+
+**① 上游 `toEqual(replay.deriveMessages())` 在本仓要逐字段比。**
+`Message` 是 record，但 `Message.Content` 是 `IReadOnlyList<ContentBlock>`，
+record 对它做**引用**比较 ⇒ 直接 `Assert.Equal` 两个消息列表必然为假。
+照 `SystemPromptProjectionTests.Describe` 的同形做法，逐条压成
+「角色 ＋ 每个内容块」再比到内容块一级（既有先例：
+`Dsh.Session.Tests/SessionTests.cs::AssertSameEventData`）。
+**这是测试写法的等价物，不是产品行为差异** ⇒ 复用既有做法、不新增号。
+
+**② 本仓的 `create`／`resume` 要显式给 `AgentOptions`。**
+上游这两条没给 `agentOptions`（harness 里有默认），本仓工厂要求显式
+provider／model ⇒ 夹具给 `Mock`。装配口径，不动上游断言。
+
+**③ 等空闲：先挂监听器再入队，而且超时要真的抛。**
+⚠️ 本片**不照抄**既有 `ResumeRoundTripTests.Promptly` 的写法——
+它超时之后仍 `await task`，任务不完成就挂住整份。本片改成
+`Task.WhenAny` 判赢家、输了立即抛 `TimeoutException`。
+
+### `:947` 为什么不落（余账口径）
+
+上游 `:947` 是 `it.skipIf(process.platform === 'win32')`，注释写明
+"**The crash simulation removes the wedged lifecycle's lock file, which only
+POSIX's orphan-inode forfeit honors; Windows pins the name until the process
+exits**"，并说跨进程崩溃释放由 jsonl 两进程 e2e 兜住。
+本仓正在 win32 ⇒ **跳过的判据不算判据**，不落一条恒绿的 `[Skip]`。
+`C368` 已在 §247 修掉，这条只差平台这一道；它留在余账里，不冒充已落。
+
+### 变异（7 条：**7 红 / 0 绿 / 0 挂住 / 0 编译失败**，七条全部 `missed=[] extra=[]`）
+
+| 变异 | 改法 | 红的判据 |
+|---|---|---|
+| M1 继承边界取成整份恢复日志的长度 | `RestoredSessionOptions.InheritedEventCount` 在 **seeded 那一支**取 `new SessionLogOffset(seed.Count)` | T1（上游注释点名的那道缝；**收窄后零 collateral**） |
+| M2 建头时丢掉 `parentSession` | `BuildHeader` 的 `ParentSession = meta.ParentSession` → `null` | T1 |
+| M3 建头时丢掉 `delegationDepth` | `BuildHeader` 的 `DelegationDepth = meta.DelegationDepth` → `null` | T1 |
+| M4 恢复时不读持久化头 | `Meta = handle.Header` → 现造一个最小头 | T1 |
+| M5 恢复时不补 end-seed 边界 | `Session` 构造 `else if` 加 `!restore` | T2 ＋ 既有 5 条（同一个因） |
+| M6 `FirstLiveSeq` 取成 0 | `FirstLiveSeq = SessionLogOffset.Zero` | T2 |
+| M7 恢复后读不到上一个回合号 | `LastTurnOf` 的 `return lastTurn` → `return 1` | T2 ＋ 既有 11 条（**宽变异 ⇒ `RED-BUT-COLLATERAL`**） |
+
+### 收尾数字
+
+- 判据：`Dsh.AgentLoop.Tests` 331 → **333**（+2）；全仓 **5,811 通过 / 5 跳过 / 0 失败**（总计 **5,816**），其余 44 格逐位一致。
+- 变异：7 条 **7 红 / 0 绿 / 0 挂住 / 0 编译失败**，七条全部 `missed=[] extra=[]`；基线 333 全绿、还原后 333 全绿。
+- 差异号：**404 不变**（无新号）；`src` **一行没改**。
+- 上游 `resume.spec.ts` 46 条（主 35／取消边界 8／配置启动失败 3）：已落 **35 → 37**，余 **11 → 9**（非配置 6 ＋ 配置启动失败 3；其中 `:947` 在 win32 上被上游自己跳过）。
+
+### 第一轮实测：三条口径修正（都按实测重写，不改判据）
+
+**① M1 无条件替换是宽变异，15 条既有恢复判据全红。**
+`RestoredSessionOptions` 是**所有**恢复会话共用的那一行，普通恢复会话
+`IsSeeded = false`、边界本该是 `0`；取成整份日志长度当场违反
+`unseeded session inherited event count must be 0`。收窄成"只在
+`handle.Header.IsSeeded` 时取错" ⇒ 只碰 fork 恢复这条路 ⇒
+**只红 T1、`missed=[] extra=[]`**。这是 §245 那条「判别性要求变异窄到只碰一条路」
+的又一次实例，也是本片最值钱的一条：**收窄之后那道缝才真的被判据钉住**。
+
+**② M5 的 5 条 extra、M7 的 11 条 extra 都是同一个因**（恢复边界不补／
+回合号从 1 起重来）⇒ 写进 `expected` 并注明，不改判据。
+
+**③ M7 是宽变异 ⇒ `RED-BUT-COLLATERAL`。** `LastTurnOf` 是**所有**代理开新回合时
+读"上一个回合号"的唯一入口，不是恢复专用的那一格 ⇒ 12 个落点一起红。
+**它不证明 T2 的判别性**；T2 的判别性由 **M6（窄、只红 T2）** 独立证明。
+⚠️ 另：第一轮 `RESTORE TEST` 偶发没给汇总行，第二轮与单跑 M1 都正常 333 全绿
+⇒ 按"偶发红不 A/B 不归因"处置，不写进结论。
+
+### 教训
+
+- ⚠️ **上游注释里的"为什么"直接给出变异落点**：`:908` 那句"边界必须来自持久化头、不是恢复种子长度"在本仓就是一行赋值；照它写 M1 ⇒ 一格当场红，而且是个此前**从没被判过**的真空区。
+- ⚠️ **真空区先 grep 被测源再判缺口**：本片动笔前发现全仓 `test/` 没有一处 `CreateAgentOptions.InheritedEventCount`，才知道 `:908` 的 agent-loop 层从来没走过真后端。
+- ⚠️ **"读得回来"≠"接着能跑"**：T2 若只判恢复后的快照，回合号与序号续航那两格全是死断言 ⇒ 必须真的再跑一个完整回合。
+- ⚠️ **record 的容器字段是引用比较**：上游 `toEqual` 的深比较在本仓要逐字段压到内容块一级（既有先例），否则断言会"永远红"或"永远绿"都得不出结论。
+- ⚠️ **有界等待要真的有界**：既有 `Promptly` 超时后仍 `await task` ⇒ 挂住的形状；本片改成判赢家、立即抛。
