@@ -26271,3 +26271,138 @@ exits**"，并说跨进程崩溃释放由 jsonl 两进程 e2e 兜住。
 - ⚠️ **"读得回来"≠"接着能跑"**：T2 若只判恢复后的快照，回合号与序号续航那两格全是死断言 ⇒ 必须真的再跑一个完整回合。
 - ⚠️ **record 的容器字段是引用比较**：上游 `toEqual` 的深比较在本仓要逐字段压到内容块一级（既有先例），否则断言会"永远红"或"永远绿"都得不出结论。
 - ⚠️ **有界等待要真的有界**：既有 `Promptly` 超时后仍 `await task` ⇒ 挂住的形状；本片改成判赢家、立即抛。
+
+## §251 配置启动失败的三条边界：中途取消的包装、坏工件的响亮失败、拆解之后的静默（判据 3 条、变异 8 条）
+
+上游 `resume.spec.ts` 的 `configured-start failure edges` 整个 `describe`（`:1312`／`:1338`／`:1372`）。
+三条是一族：**失败落在"声明式启动"这条路上，谁把它报出去、报到哪儿、什么时候不许报**。
+与 §249（创建的**入口**形状）、§250（隔一个生命周期之后读得回来）都不是同一件事。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `test/Dsh.AgentLoop.Tests/ConfiguredStartFailureEdgesTests.cs`（新，**552 行**） | **3 条**判据，一一对应上游 `:1312`／`:1338`／`:1372`；工程 333 → **336** |
+| `porting/scripts/mut_config_start_edges.py`（新，**444 行**） | **8 条**变异，只跨 `Dsh.AgentLoop` 一个工程（`AbortRaces.cs`／`AgentLoop.cs`／`AgentLoopStartup.cs`，30 个 `.cs`） |
+| `src` | **一行没改**（连续第十片）——本片只需要判据层 |
+| 差异账 | **404 不变**（无新号，理由见下） |
+
+### 为什么这一片不是 `ConfiguredStartupTests` 的重复
+
+本仓既有的 `ConfiguredStartupTests.cs`（996 行）对应的是上游 **`config-session-id.spec.ts`**
+与 `startup-reporting` 那一组（它注释里的 `:299`／`:335` 是**那个文件**的行号），
+后端是内存替身 `FakePersistence`。而 `resume.spec.ts` 这三条**全部先
+`persistSession(sessionId)`**，在真 JSONL 后端上物化一个已存在的工件，再让 `open`
+失败／挂住。上游 `:1338` 的注释点明了这条缝：
+
+> `The artifact exists but its open fails with a NON-NotFound error: this is corruption,
+> not first creation — the failure must be reported, and no fresh same-id session may
+> shadow the broken one.`
+
+没有真工件时，"不许影子会话"这一格根本无从判起。三条里唯一明确的真空区是
+`:1372`：既有 `SuppressesTheConfiguredRestoreFailureReportOnceTheLoopIsDisposed` 走
+`Exact`（`ConfiguredStartupAction.Restore`，catch 里自己还有一道 `IsActive` 检查），
+而 `:1372` 走 `Resume`（inject 子 fiber，`ResumeConfiguredQuietlyAsync` 的 catch
+**没有**那道检查，只靠 `Report` 开头的所有权闸门）。
+**删掉 `Report` 的闸门，这一条会红，那一条仍绿。**
+
+### 真工件 ＋ 只在 `open` 一格注入
+
+上游用 `vi.spyOn(ctx.sessionPersistence,'open')`；本仓 `JsonlSessionPersistence` 是
+`sealed`、`OpenAsync` 非虚（`C362`／`C364`）。⚠️ 本片**不援引**那两条里
+「判据只要三件可观察的事」的退让：`InterceptingPersistence` 持有的是**离线真
+`JsonlSessionService`**，同一个 root、同一套格式编解码、同一批物理文件；被替换的
+只有 `OpenAsync` 这一格，`StatAsync`／`ListAsync`／`CreateAsync`／`FlushAsync` 全部转发。
+于是「工件确实在盘上」是可以用 `StatAsync` 判的**正对照**，不是替身自己说了算。
+生命周期 1 用真后端写盘并拆掉整个 `Context`，生命周期 2 才在同一个 root 上重挂
+（§244 起的老规矩，否则写锁与活事件路由还挂在第一个 Context 上）。
+
+**不新增差异号**：`toBeInstanceOf(Error)` → `IsAssignableFrom<Exception>`、
+`vi.spyOn(logger,'warn')` → `WarningSink`、`expect.poll` → `Eventually`、
+`plugin(AgentLoop, config)` → `new AgentLoop(...)`（`C264`）都是既有等价物；
+`controller.abort('operator string reason')` 在本仓 `AbortController.Abort(object?)`
+上直接可表达，不触 `C369` 那条「CLR 抛不出裸对象」的边界。
+
+### 三条各钉一句生产代码
+
+| 判据 | 上游 | 牙齿落在哪一句 |
+|---|---|---|
+| T1 `ANonErrorMidOpenAbortReasonIsWrappedAndLeavesNoRegistryResidue` | `:1312` | `AbortRaces.ToAbortError` 对**非异常**原因的包装（类型、文案、`Cause` 原值三格） |
+| T2 `AFailingExactIdRestoreOverAnExistingArtifactStaysLoud` | `:1338` | `RestoreOrCreateConfiguredAsync` 的「只有 `SessionPersistenceNotFoundException` 才回落创建」 |
+| T3 `SuppressesAConfiguredResumeFailureThatLandsAfterTeardown` | `:1372` | `ConfiguredStartupFailureReporter.Report` 开头那道所有权闸门 |
+
+**T1 两格逐字照抄**：`rejects.toThrow(/creation aborted/)`、`agents.get(id)` 为
+`undefined`；注入点是 `open` 返回一个永不结算的 promise ＋ `abort('operator string reason')`
+（两格缺一不可：不挂住就没有"中途"，不是字符串就走"原样抛异常"那条路）。
+本仓 `ResumeCancellationTests` 判过「预中止」「修复追加时中止」「拆解期间挂住的 open」，
+但**没有**「打开挂住期间到达的非异常原因」——`Opens == 1` 是这个位置的正对照。
+
+**T2 五格逐字照抄**：`configFailures.length === 1`、`toBeInstanceOf(Error)`、
+`message === 'artifact corrupt'`、`warn` 含 `'config-driven restore'`、
+`agents.get(id)` 为 `undefined`。补四格：`sessions.get`、`Creates == 0`
+（上游注释「不许影子会话」的可执行版）、`StatAsync` 与 `Opens == 1` 两个正对照。
+⚠️ 两个正对照不是装饰：没有它们，一个"后端根本没被问过"的夹具也能把五格全绿掉。
+
+**T3 一格逐字照抄**：`failures === []`；时序照抄
+`openStarted → loop.dispose() → gate.reject → await disposal → setTimeout(20)`。
+上游注释："**Ownership deactivated before the failure landed: the report is dropped.**"
+
+### ⚠️ 剔掉两条死断言，换成能被变异钉红的补断言
+
+T1 初稿补了 `sessions.get(id)` 为空与「两条公告均未发出」。**中止发生在打开阶段**，
+此时 `_sessions.Prepare` 与 `Announce` 根本没被调用 ⇒ 两条否定断言在裸夹具上也会绿
+（§245 的教训）。改补 `AgentCreationAbortedException` 的**类型**与 `Cause` 原值：
+**M1／M2 两条变异分别把这两格钉红**。T3 补的「警告里也没有 `config-driven resume`」
+由 **M7**（不活跃时仍写日志、但仍不发事件）单独钉红 ⇒ 也不是死断言。
+
+### 变异（8 条：**8 红 / 0 绿 / 0 挂住 / 0 编译失败**，八条全部 `missed=[] extra=[]`）
+
+| 变异 | 改法 | 红的判据 |
+|---|---|---|
+| M1 非异常原因不包成 creation-aborted 异常 | `ToAbortError` 的非异常分支换成 `InvalidOperationException(Reason?.ToString())` | T1 ＋ 既有 4 条（同一个因） |
+| M2 包装异常丢掉 `Cause` 原值 | `=> Cause = cause` → `=> Cause = null` | T1 ＋ 既有 1 条（同一个因） |
+| M3 改掉 `creation aborted` 文案 | `creation aborted` → `creation cancelled` | T1 ＋ 既有 5 条（同一个因） |
+| M4 坏工件上的失败也回落成首次创建 | `if (error is not …NotFoundException) throw;` **判断反转** | T2 ＋ 既有 5 条（同一个因） |
+| M5 警告里丢掉 `config-driven` | `config-driven` → `startup` | T2 ＋ 既有 8 条（**宽 ⇒ `RED-BUT-COLLATERAL`**） |
+| M6 失败事件载荷丢掉原始 error | `Error = error` → `Error = null` | T2 ＋ 既有 4 条（同一个因） |
+| M7 拆解后仍写警告但不发事件 | 所有权闸门的 `return;` 前插一行 `Warn(...)` | T3 ＋ 既有 1 条（**窄**，专钉 T3 补断言） |
+| M8 所有权闸门整个反过来 | `if (!IsActive())` → `if (IsActive())` | T2 ＋ T3 ＋ 既有 15 条（**宽 ⇒ `RED-BUT-COLLATERAL`**） |
+
+⚠️ **不打 `Fuse(options.Signal, …)`**：那条会让挂住的取消永不落地，T1 得等满 5 秒
+有界超时才红，且全仓所有取消判据一起挂 5 秒 ⇒ 整份 180 秒超时风险。
+`ToAbortError` 的三条窄变异已经能把 T1 的三格分别钉红，不付这个代价。
+⚠️ **`if (false)` 不是可用变异**（`CS0162`，警告即错误）⇒ M4／M8 一律写**判断反转**。
+
+### 收尾数字
+
+- 判据：`Dsh.AgentLoop.Tests` 333 → **336**（+3）；全仓 **5,814 通过 / 5 跳过 / 0 失败**（总计 **5,819**），其余 44 格逐位一致。
+- 变异：8 条 **8 红 / 0 绿 / 0 挂住 / 0 编译失败**，八条全部 `missed=[] extra=[]`；基线 336 全绿、还原后 336 全绿。
+- 差异号：**404 不变**（无新号）；`src` **一行没改**。
+- 上游 `resume.spec.ts` 46 条（主 35／取消边界 8／配置启动失败 3）：已落 **37 → 40**，余 **9 → 6**，且**配置启动失败这一组第一次归零**；余下 6 条全是非配置（`:705`／`:776`／`:811`／`:866`／`:947`／`:979`，其中 `:947` 在 win32 上被上游自己跳过）。
+
+### 第一轮实测：collateral 按实测重写，不改判据
+
+第一轮 8 条全红、零 `missed`，唯一的"不干净"是 `extra`。逐条判过之后全部按
+**「同一个因、多个落点」**写进 `expected` 并注明：M1 的 4 条、M3 的 5 条是
+`creation aborted` 字面量的既有读者；M2 的 1 条与本片 T1 判的是同一个 `Cause`；
+M4 的 5 条是 `ConfiguredStartupTests` 里精确 id 恢复／重载那一族（这道闸门此前
+已被判过，本片的增量是**真工件在场**与 `Creates == 0`）；M6 的 4 条是
+`ConfigStartFailedPayload.Error` 的既有读者；M7 的 1 条是直接测 Reporter 的
+`AnInactiveOwnershipSuppressesBothTheLogAndTheEvent`。
+**M5／M8 标 `RED-BUT-COLLATERAL`**：它们改的是所有配置启动判据共用的字面量／闸门，
+不单独证明 T2／T3 的判别性；**T3 的判别性由 M7 独立证明**。
+
+### 教训
+
+- ⚠️ **"本仓已有同族判据"不等于"上游这一条已经落了"**：既有 996 行的配置启动判据
+  来自**另一个上游 spec**、用内存替身；本片三条的判别力在**真 JSONL 工件**与
+  `Resume` 动作那条路上。先核注释里的上游行号属于哪个文件，再判重复。
+- ⚠️ **否定断言配正对照，而且正对照要能红**：T1 的两条"什么都没留下"补断言
+  在打开阶段是死断言；`StatAsync`／`Opens`／`Creates` 三个夹具计数才是
+  "后端真的被问过、失败真的落在被测路径上"的证据。
+- ⚠️ **"不活跃时什么都没有"是两个观察面**：上游 `:1372` 只判事件载荷数组为空，
+  本仓 `Report` 的契约是「一条日志都不写」。M7 用"只写日志不发事件"证明
+  补的那一格有牙齿——**一条窄变异就能把半条判据从死断言里救出来**。
+- ⚠️ **`vi.spyOn` 的等价物可以更忠实**：`C362`／`C364` 接受内存替身是因为
+  那两片判的是"三件可观察的事"；`:1338` 判的是"工件已存在"，于是替身必须
+  转发真 `JsonlSessionService` 而不是自己造一份字典。**退让有适用范围**。
