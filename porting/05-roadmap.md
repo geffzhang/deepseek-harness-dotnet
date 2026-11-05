@@ -26590,3 +26590,178 @@ await rejection
 - ⚠️ **两轮结果不一致先找夹具竞态，别改 `expected` 去凑**：本片第二轮那个
   `missed` 不是判据没牙齿，是既有夹具自己有时替被测路径关了句柄；
   写 `UNSTABLE` 并注明根因，比把变异删掉或改宽 `expected` 诚实。
+
+## §253 `loop.spec.ts` 的 max-tokens 收尾四条：空锚、用量、精确流、被截断的调用与重放元数据（判据 4 条、变异 8 条 8 红）
+
+### 一、这一片是怎么选出来的：先纠正一条账本口径
+
+§252 收尾时写着「`resume.spec.ts` 这一支到此为止，下一步是 B3 的 `agent.ts` 余 510 行」。
+本轮开工前把这句话拆开量了一遍，**两件事被串成了一件**：
+
+| 账上的说法 | 实测 | 结论 |
+|---|---|---|
+| `agent.ts` 余 510 行 | `packages/core/agent-loop/src/agent.ts` **705 行**，§235（驱动器边界）／§236（`prepareRequest`＋`buildRequest`）／§237（`step()` 后半边）已整份落完 | 不是待办 |
+| 510 行 | `packages/core/agent` 的三个**纯声明文件**：`runtime-types.ts` 395 ＋ `types.ts` 104 ＋ `projection.ts` 11 | 没有自己的 spec，落点跟消费者走，不是「判据自立」的片 |
+| `packages/core/agent/src/*.ts` | 1,656 行，`index.ts` 691 行已在 §182 整份收完 | 与 `agent-loop/src/agent.ts` 不是一个文件 |
+
+⇒ 「余 510 行」是 §177 的**整文件口径**残留（那一节写得很清楚：`agent` 已收 1,146 行，
+剩三个纯声明文件）；§197 又把它写成「基本就是 `AgentRegistry extends Service`（245–691）」，
+两处口径本身就不一致。**按 §198 的结论（脊柱 B0–B5 上没有判据自立的片了）＋ §196 的
+教训（"下一片"要读 spec 的夹具，别按包名、别按行数猜）**，改从上游 spec 里找还能
+一比一落的自立判据：`resume.spec.ts` 46 条已落 43、余 3 全部结构性挡住，而
+`loop.spec.ts` 共 **67 条**、§237 只落到 `:1515`，后半段还有一整族没写过头注。
+
+### 二、上游四条判的是什么（期望值逐字照抄）
+
+| # | 上游 | 逐字期望值 | 为什么单独错得起来 |
+|---|---|---|---|
+| 1 | `:1530` | `executions === 0`；`snapshotEvents().some(e => e.type === 'tool/call') === false`；`deriveMessages().slice(1)` 只有一条 `go` 的 user 消息；`reasons === [{kind:'max-tokens'}]`；`assistant/message` 的 `turn:1`／`step:1`／`content: []`／`usage: {inputTokens:10,outputTokens:5}`／`source: {kind:'model',provider:'mock',model:'mock'}` | 只判「没执行工具」与「回合原因是 max-tokens」时，把被截断的调用也写进耐用消息照样全绿 |
+| 2 | `:1583` | `reasons === [{kind:'max-tokens'}]`；`assistant/message` 空内容、`sourceEventSeqs` 为 `undefined`、`stream.length > 0`；派生历史只有 `go` | 「日志里没有助手消息」与「派生历史里多出一个空助手回合」是两种独立的错法 |
+| 3 | `:1630` | `reasons === [{kind:'completed'}]`；同一条空锚；`stream.length === 1`；派生历史只有 `go` | 只判 T2 会让「正常 stop 退化成 `assistant/attempt`」全绿 |
+| 4 | `:1665` | 日志里没有 `tool/call`；`adapter.requests[1].messages[2].source` 的 `replayState.blocks` **恰好** `['text-meta']`（元数据 `blocks` 原本是两项）；`deriveMessages().slice(1)` 逐字四条 | 装配器算对了 ≠ 那个值落进了会话日志 ≠ 下一次请求真的带着它 |
+
+上游两条注释直接给出变异落点：
+
+> *"Empty content still needs an assistant/message to carry usage; derivation skips that host
+> so it does not create a spurious assistant turn."*（`:1567`）
+>
+> *"The truncated tool call is dropped from durable content, while the successful provider
+> call still needs an exact replay anchor."*（`:1584`）
+
+⇒ 判据必须同时钉三件事：**日志里有锚**、**派生历史里没有凭空多出的助手回合**、
+**被丢掉的块连同它的重放元数据一起丢**。只判一件，另外两件可以各自单独坏掉而全绿。
+
+### 三、为什么不是既有三组同族判据的重复
+
+- `Dsh.Ai.Tests/BlockAssemblerTests.cs` 的 `ReplayState_WhenTruncationDropsABlock_ShouldPruneTheEntryAtTheSamePosition`
+  直接 `new BlockAssembler()`、喂三个 chunk、读 `assembler.ReplayState`——**它证明装配器算对了**，
+  不证明这个值会不会真的落到会话日志、会不会跟着下一次请求发给 provider。另两条
+  （`_WhenEnvelopeHasNoBlocks_…`／`_WhenEnvelopeEntryCountDoesNotMatch_…`）同理。
+- `StepStreamingTests.DropsAHalfStreamedToolCallAndKeepsTheCompletedTextBeforeIt` 是
+  `cancel.spec.ts:664` 的**中断**路径（`InterruptedBlocks()`，工具调用一律不保留）；本片的
+  `:1665` 是 **max-tokens** 路径（`Blocks()`，`kept` 表按块类型过滤）。两道分支互不等价。
+- `StepStreamingTests` 的 `SurfacesMaxTokensAsTheTurnEndReason`／`KeepsMaxTokensSticky…`／
+  `KeepsMaxTokensOutOfTheNextTurn` 三条只判 `turn/end` 的原因，一条都不读
+  `assistant/message` 的内容、用量、精确流与来源。
+
+⇒ **「本仓已有同族判据」≠「上游这条已落」**（§251 的老规矩）；本片的增量是把
+装配器已经写对的规则，在**整条循环的接缝**上逐条判出来（同 §234／§249–§252 的片型）。
+
+### 四、判据（4 条，`Dsh.AgentLoop.Tests` 339 → **343**）
+
+`test/Dsh.AgentLoop.Tests/MaxTokensAnchorTests.cs`，四条全部经
+`Followup` ＋ `WhenIdleAsync` ＋ `SnapshotEvents` ＋ `DeriveMessages` ＋ `Requests[1]` 观察，
+夹具自带一份 `ScriptedAdapter`（与 `StepStreamingTests.MockAdapter` 同形，独立一份以免改动
+既有 19 条判据）。**`src` 一行没改**（连续第十二片）：`BlockAssembler.Assembled()` 的
+`kept` 表与 `pruned` 剪枝、`ReactLoopAgent.StepAsync` 的 `live.Settle` 空锚，
+§231／§237 时就写对了，缺的一直是观察面。
+
+**上游盲区／形状差异，逐格写明在类头注：**
+
+1. 上游 `deriveMessages().slice(1)` 跳过系统提示词；本仓派生历史第 0 格同样是表面节点 0
+   ⇒ 对应 `DeriveMessages()[1..]`。
+2. 上游 `expect(assistant.sourceEventSeqs).toBeUndefined()` 在本仓**类型上写不出这一格**：
+   `AssistantMessageEvent` 只继承 `SurfaceSessionEvent`。照 §237 的写法用反射判
+   `typeof(CitingSurfaceSessionEvent).IsAssignableFrom(typeof(AssistantMessageEvent))` 为 false
+   ——用 `is` 会被编译器判成恒假（`CS0184`），而"这一格不存在"正是要钉住的事实。
+3. 上游 `replayState.response` 是对象，本仓用标量占位；上游四条也只判 `blocks`
+   ⇒ 测试写法等价物，不是行为差异，不登号。
+4. 上游 `toMatchObject` 里的 `id: expect.any(String)`：本仓 `Message` 的相等性是引用级
+   ⇒ 逐字段压到内容块一级（`SessionTests.AssertSameEventData` 的同一条写法）。
+
+**判据补格（上游没判的那一半）**：`:1530` 只写 `expect(executions).toBe(0)`，而
+「`echo` 根本没注册上」也会让它绿。T1 在**同一套夹具写法**上另起一个正常
+`ToolCallsFinish` 的对照，先证明那个 `echo` 真的跑得起来（1 次），再判 max-tokens 那一步是 0。
+没有这一步，整条否定断言是死的（§251 的「否定断言先问这一步真碰得到吗」）。
+
+### 五、变异（`porting/scripts/mut_max_tokens_anchor.py`，8 条 **8 红 / 0 绿**）
+
+跨 `Dsh.Ai`（`BlockAssembler.cs`）与 `Dsh.AgentLoop`（`ReactLoopAgent.cs`）两个工程，
+`snapshot()`／`restore()` 按子目录各存一份（**53 个 `.cs`**），`--no-incremental`
+沿 ProjectReference 重建 `Dsh.Ai` 并把新 DLL copy 进测试输出目录（§244 的跨子目录口径）。
+
+| # | 打哪儿 | 判据落点 | 性质 |
+|---|---|---|---|
+| M1 | `kept[position] = all[position].Type != …ToolCall` → `true` | T1／T2／T4 | 宽，红三条、零 `extra` |
+| M2 | 结算的 `live.Usage` → `null` | T1 ＋ `KeepsTheBoundaryNestingForASimpleTurn` | **窄**，独立证明 T1 的用量格 |
+| M3 | `CreateAssistantMessage(…, live.ReplayState)` → `null` | T4 | **窄、零 collateral** |
+| M4 | `pruned.Add` 去掉 `if (kept[position])` | T4 | **窄、零 collateral** |
+| M5 | 只把 max-tokens 那一支的 `message` 换成空内容 | T4 | **窄、零 collateral** |
+| M6 | 内容为空时改走 `SettleAttempt`（锚根本不在） | T1／T2／T3 | 窄 |
+| M7 | `kept = true` ＋ max-tokens 也派发一次（**终局仍是 `MaxTokensTurnEnd`**） | T1／T2／T4 | 宽 |
+| M8 | 结算的 `live.Stream` → `[]` | T2／T3 ＋ `PublishesOneDenseAttemptAndCommitsOneMessageWithTheExactStream` | **窄**，独立证明 stream 格 |
+
+⚠️ **T4 的「同一个因、两个接缝」**（§246）：M3 是「值算对了但没送达」（结算不把
+`live.ReplayState` 交给消息来源），M4 是「送达了但值没算对」（`pruned` 不剪枝）。
+两条都红才说明判据钉的是「下一次请求真的带着剪过的元数据」，不是某一行代码恰好存在。
+
+⚠️ **T1 的 `executions == 0` 要两个片段一起改才会红**：单独保留 tool 块（M1）时
+`MaxTokensFinish` 仍提前 `return`，工具照样不派发；单独去掉提前 `return` 时内容里
+已经没有 tool 块，也照样不派发。M7 是唯一能让那格真红的变异。
+
+⚠️ **第一轮 M7 `TIMEOUT` 的根因是变异打穿夹具，不是判据没牙齿**：第一版直接把
+`return new MaxTokensTurnEnd()` 换成一句空操作，让那一步落到派发之后；
+`DispatchToolCallsAsync` 返回 `null`（"再走一步"），而 T1／T2 的脚本**只有一趟**，
+`ScriptedAdapter` 的 `Math.Min(index, script.Count - 1)` 会把同一趟重复消费 ⇒
+派发 echo → 再走一步 → 又派发 echo，整份挂住（§237 M7／M18 的同族死循环）。
+**修法是收窄变异、不是给夹具补第二趟**：max-tokens 仍旧 `return new MaxTokensTurnEnd()`，
+只在 return 之前把保留下来的 tool 块派发一次。终局没变 ⇒ 驱动器不多走一步，
+而 `executions == 0` 真的变成 1。收窄后单独复跑 `ALL DISCRIMINATING`，再整份复跑。
+
+⚠️ **M2／M8 的 `extra` 是同一个因的既有落点**：`:452` 的
+`KeepsTheBoundaryNestingForASimpleTurn` 逐字判了 `new TokenUsage(10, …)`，`:76` 的
+`PublishesOneDenseAttempt…` 逐字判了落盘流展开回来等于原始 chunk。按实测补进
+`expected` 并注明，**不改判据去凑**。M1／M7 标宽，只按实测记落点。
+
+两轮结果：第一轮 `RED=7 GREEN=0 OTHER=1`、三处待改；第二轮
+**`MUTATION SUITE: ALL DISCRIMINATING`**，`RED=8 GREEN=0 OTHER=0`，八条全
+`missed=[] extra=[]`，`BASELINE TEST`／`RESTORE TEST` 都是 `Total: 343`。
+四条判据条条被打红，且各有零 collateral 的窄变异独立证明：
+T1←M2；T2／T3←M6／M8；T4←M3／M4／M5。
+
+### 六、整份重跑
+
+**第 122 次整份重跑**：45 个测试工程，逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限
+**120 秒**；`report_196.py` 逐行相加 **5,821 ＝ 合计**，**5,821 通过 / 5 跳过 / 0 失败**
+（总计 **5,826**）。**只动一格**：`Dsh.AgentLoop.Tests` 339 → **343**
+（`5,817 ＋ 4 = 5,821`），其余 44 格逐位一致。刷表前 `compare_baseline_196.py` 只报这一格
+不一致，刷表后 `✅ 所有已测工程逐位一致`。`dotnet build Dsh.slnx` **0 警告 0 错误**
+（2 分 09 秒）；`slnx` **91 ＝ `src` 42 ＋ `test` 49** ✓。
+（后台任务通知报过一次 `failed`，实际 `run122.out` 是 `done` ＋ `EXIT=0`，按日志判读。）
+
+### 七、差异账为什么不变
+
+本片没有引入新的语言差异，**404 条不变**。`sourceEventSeqs` 那一格是 §237 已经记过的
+形状差异（用反射判元数据）；`ReplayEnvelope.Response` 用标量占位是测试写法等价物；
+`Task<T>` 不协变、record 容器字段引用比较这些都不在行为面上。
+`diff_register.py check`：`检查 404 条：硬错误 0`。
+
+### 八、余账
+
+- `loop.spec.ts` 共 **67 条**：§237 一比一落 10 条（`:76`／`:152`／`:185`／`:211`／
+  `:239`／`:452`／`:488`／`:1441`／`:1462`／`:1515`），本片 4 条。后半段
+  `:1729`–`:1957` 还有十条（`step/end` 观察者失败、重入 send、回合来源、模型错误归一化、
+  回合中拆 fiber、配置启动、cwd 头、重放派生历史），其中 `:1908`／`:1941`／`:1957`
+  在 §239／§244／§246 有**同族**判据但不是一比一；按 §198 的口径，下一片先逐条读 spec
+  夹具再挑，**别按行号或包名猜**。
+- `resume.spec.ts` 余 3 条（`:705` `C363`、`:947` win32 `skipIf`、`:979` 依赖步主补偿结果）
+  全部结构性挡住，这一支维持「到此为止」。
+- 其余欠账不变：`C333`／`C334`（出站 64 层）、h 账 1343／1754（`C322`）、
+  `AppBoot` 偶发红、`C338` 另一半、`C362`（启动判据用内存替身）、`C363`（无效果树枚举）。
+
+### 九、教训
+
+- ⚠️ **账本里的「下一片」也会串台**：`agent.ts 余 510 行` 把
+  `packages/core/agent` 的三个纯声明文件与 `agent-loop/src/agent.ts` 705 行混成一句。
+  **选片前先量行号归属**，别照抄上一片的尾巴（§252 已写过一次「本仓已有同族判据 ≠ 上游这条已落」，
+  这次是它的镜像：账本说"没落"，其实早已落完）。
+- ⚠️ **上游注释里的「为什么」直接给出变异落点**（§250 之后的第二次）：`:1567` 与 `:1584`
+  两句注释把「锚」「派生历史」「重放元数据」三格一次点齐，三条窄变异照着拆即可。
+- ⚠️ **「装配器判过」≠「接缝判过」**：本片所有生产行为都早已写对，但
+  `assembler.ReplayState` 到 `Requests[1].Messages[2].Source` 中间隔着结算、落盘、派生、
+  请求投影四道；少判一道就有一整类错法全绿。
+- ⚠️ **宽变异打穿夹具的第二种形态是「挂」而不是「绿」**：单趟脚本 ＋ 让驱动器"再走一步"
+  ⇒ 重复消费同一趟死循环（§237 是空转／2.7 GB，这次是 `TIMEOUT`）。修法同样是把变异
+  收窄到只碰一条路，**不要给夹具补第二趟**——补了就把"这条变异本来会挂"这个事实抹掉了。
+- ⚠️ **`Assert.Equal(1, collection.Count)` 在 xUnit 分析器下是编译错误**（`xUnit2013`），
+  警告即错误的仓里要用 `Assert.Single`；它与上游 `toBe(1)` 等价，写进判据注释。
