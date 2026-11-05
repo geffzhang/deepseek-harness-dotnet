@@ -26406,3 +26406,187 @@ M4 的 5 条是 `ConfiguredStartupTests` 里精确 id 恢复／重载那一族�
 - ⚠️ **`vi.spyOn` 的等价物可以更忠实**：`C362`／`C364` 接受内存替身是因为
   那两片判的是"三件可观察的事"；`:1338` 判的是"工件已存在"，于是替身必须
   转发真 `JsonlSessionService` 而不是自己造一份字典。**退让有适用范围**。
+
+## §252 卸载中断的三条边界：装配挂住时 owner 没了、打开挂住时 owner 没了、打开挂住时工厂没了（判据 3 条、变异 7 条）
+
+上游 `resume.spec.ts` 主节的 `:776`／`:811`／`:866`。三条是一族：**一条永不结算的等待，
+被三种不同的"上层没了"打断**。上游每条都先 `persistSession(sessionId)` 造真工件，
+再挂一个 owner 子作用域或只拆掉 `AgentLoop`；判的是两条公告都没发出、两个注册表都为空、
+以及被丢下的后端打开迟到结算之后句柄关掉且旧事务不复活。
+
+这是 `resume.spec.ts` **余账里最后成组的一片**：落完之后 46 条里已落 **43**，
+余下 3 条（`:705`／`:947`／`:979`）全部是结构性挡住，不是还没挑片。
+
+### 落点
+
+| 文件 | 形状 |
+|---|---|
+| `test/Dsh.AgentLoop.Tests/UnloadInterruptionTests.cs`（新，**703 行**） | **3 条**判据，一一对应上游 `:776`／`:811`／`:866`；工程 336 → **339** |
+| `porting/scripts/mut_unload_interruption.py`（新，**447 行**） | **7 条**变异，只跨 `Dsh.AgentLoop` 一个工程（`AgentLoop.cs`／`FactoryOwnership.cs`／`AbortRaces.cs`，30 个 `.cs`） |
+| `src` | **一行没改**（连续第十一片）——本片只需要判据层 |
+| 差异账 | **404 不变**（无新号，理由见下） |
+
+### 为什么不是既有三组同类判据的重复
+
+| 既有判据 | 属于哪一条上游路 | 本片差在哪 |
+|---|---|---|
+| `AgentLoopFactoryTests.OwnerUnloadAbortsAPendingSetupAndPublishesNothing`（`:487`）／`ALoopUnloadAbortsAPendingSetupAndReleasesBothIds`（`:542`） | **另一个 spec**，走 `create`、内存替身 | 没有恢复装载（打开／冷读／修复／准备），没有"同 id 立刻抢回来"，没有迟到句柄 |
+| `ResumeCancellationTests.FactoryTeardownDuringAHungResumeOpenRejectsPromptlyAndClosesTheLateHandle`（`:1290`） | 取消边界 8 条之一 | 内存替身；**先**等拒绝**再**等拆解（与 `:866` 的 wrapper 结算顺序相反）；只判一个注册表；没有公告顺序／`agent loop is not active` |
+| `ConfiguredStartupTests` 的 `:335`／`:369` | `config-session-id.spec.ts` | 声明式启动，不是 owner 子作用域卸载 |
+
+⚠️ **选片先核注释里的行号属于哪个 spec**（§251 教训）：同一族判据很容易在
+"本仓已经有 owner unload / loop unload 了"这句话底下被误判成已落。
+
+### 三道 owner 闸门，两个文案相同但接缝不同
+
+`ResumeWithCoreAsync` 在装载段挂的 `unfollowOwner`（`ownerAbort`，`:1097`）会在
+`finally` 里**进入装配之前**被摘掉；装配期另有一道 `SetupAndPublishAsync` 的
+`unfollowOwner`（`AbortSetupAsync`，`:763`）；工厂拆解则是第三道
+`FactoryOwnership.DisposeAsync` 的 `_teardown` 信号。于是：
+
+- **T1**（`:776`）owner 在**装配挂住**时卸载 ⇒ 命中 `:763`；
+- **T2**（`:811`）owner 在**打开挂住**时卸载 ⇒ 命中 `:1097`；
+- **T3**（`:866`）只拆 `AgentLoop` ⇒ 命中 `_teardown`，经三源融合进 `AbortRaces.CallAsync`。
+
+变异 **M1 只红 T1**（＋一条共用文案的 create 判据）、**M2 零 collateral 只红 T2**、
+**M3 红 T3**（＋三条同族文案读者）。M2 是本片最干净的一条窄变异：**它独立证明 T2 的
+判别性**，不靠任何宽变异。
+
+### 真工件 ＋ 只在 `open` 一格注入
+
+上游 `:811` 直接 `ctx.sessionPersistence.open = (id, access, options) => …`，第一次返回
+`lateOpen.promise`、第二次调 `originalOpen`。本仓 `JsonlSessionPersistence` 是
+`sealed`、`OpenAsync` 非虚（`C362`／`C364`），于是照 §251 的办法：
+`InterceptingPersistence` 持有**离线真 `JsonlSessionService`**（同一个 root、同一套
+格式编解码、同一批物理文件），只替换 `OpenAsync` 这一格，`CreateAsync`／`StatAsync`／
+`ListAsync`／`FlushAsync` 全部转发。
+
+⚠️ **T2 的重试必须真的从盘上读回那份工件**——用内存替身的话，"身份可立刻复用"
+就是替身自己说了算。`OpenHook` 把"第几次打开"交给判据（上游 `if (opens === 1)`），
+`Opens` 是 `expect(opens).toBe(2)` 的正对照；三条都先等 `setupStarted`／`openStarted`
+落地再卸载，否则"那条等待根本没发生"也会绿。生命周期 1 写好工件后拆掉整个
+`Context`，生命周期 2 才在同一个 root 重挂（§244 起的老规矩）。
+
+### `C358`：只有 T3 的卸载点要换
+
+上游 `:866` 是 `const loopFiber = await ctx.plugin(AgentLoop, { agents: [] })` 然后
+`await promptly(loopFiber.dispose())`；本仓的服务是被 `Plugin` 显式装进来的普通对象，
+卸载点只能是 `Loop.DisposeAsync()`。T3 照上游**只拆 AgentLoop、ctx.fiber 还活着**的相位：
+
+```
+const rejection = expect(promptly(resuming)).rejects.toThrow(/agent loop is not active/)
+await promptly(loopFiber.dispose())
+await rejection
+```
+
+**先 `await` 拆解、再 `await` 拒绝，顺序本身就是判据。** "awaits wrapper settlement"
+在本仓落到 `ResumeWithAsync` 的 `_ownership.TrackWrapper(published)` 与
+`FactoryOwnership.DisposeAsync` 的 `Task.WhenAll(pending)`：唤醒续体的是拆解开头那次
+中止，后端打开可以永远挂着，拆解与公开拒绝都不许等它。**M6** 把 `TrackWrapper`
+的吞错拆掉，失败中的续体立刻被 `CollectedFailures.Throw` 算成拆解失败 ⇒ T3 当场红。
+
+### 上游盲区：T1 的"迟到结算之后仍不发布"要先有正对照
+
+本仓 `AbortRaces.RaceAsync` 跟上游 `Promise.race` 一样**不等落败的那一半**，
+落败的装配任务上没有续体；于是 `gate.resolve()` 之后再判 `published === []`
+在结构上不可能被违反——**裸夹具也绿**。补一个由**装配回调自己**置位的
+`setupSettled` 闸门并真的等它：先证明迟到结算确实发生了，再判公告与两个注册表，
+这句才不是"什么时候判都绿"的死断言。
+
+⚠️ 一次 `Task.Yield()` 建立不了"晚于你"的顺序（§"再 yield 一次"的教训）；
+这里用 `TaskCompletionSource` ＋ 有界的 `Promptly`，与 §251 同形。
+另两处补格：T1／T2／T3 都在句柄关闭之后**再**复查一次两个注册表与公告数组
+（上游 `:776`／`:866` 只复查公告）；T3 在拆解前后各判一次
+`lateOpen.Task.IsCompleted == false`，把"拆解没有等那个挂住的后端"变成可观察量。
+
+### 变异判决（7 条 7 红 / 0 绿 / 0 挂住 / 0 编译失败）
+
+| 变异 | 打的那一格 | 红在 |
+|---|---|---|
+| M1 | 装配期 `AbortSetupAsync` 改掉 owner 文案 | T1 ＋ 既有 create 判据（同一个因、两个落点） |
+| M2 | 装载期 `ownerAbort` 改掉 owner 文案 | **只红 T2，零 collateral** |
+| M3 | `FactoryOwnership._teardown` 改掉失活文案 | T3 ＋ 三条同族文案读者 |
+| M4 | 恢复装载的 `releaseAbandoned` 回调丢掉 | T2／T3 ＋ 两条既有迟到句柄判据 |
+| M5 | `CallAsync` 的回收条件**整个反过来** | **RED-BUT-COLLATERAL**：6 个稳定落点、同一个因 |
+| M6 | `TrackWrapper` 不再吞掉续体的失败 | **RED-BUT-COLLATERAL**：8 个落点、同一个因 |
+| M7 | `ReleaseAsync` 不再交付迟到的产物 | **RED-BUT-COLLATERAL**：与 M5 同一组 6 个落点、另一个接缝 |
+
+**M4／M7 是 §246 的「同一个因、两个接缝」**：一个让 `CallAsync` 不发起回收，
+一个让 `ReleaseAsync` 不交付。两条都红 ⇒ 判据钉的是"迟到句柄确实被关掉"，
+不是某一行代码恰好存在。M5／M6／M7 不单独证明本片判别性；
+**T1 由 M1、T2 由 M2 独立证明**，T3 由 M3／M4 两条较窄变异共同钉住。
+
+⚠️ **不打 `Fuse(options.Signal, …)` 漏掉 `_ownership.Signal`**：那条会让挂住的
+打开永远不醒、拆解连着公开拒绝一起挂满 5 秒，且全仓拆解族判据一起挂 ⇒
+整份 180 秒超时风险（§251 记过同一条纪律）。`if (false)` 不是可用变异
+（`CS0162`）⇒ M5 写成判断反转。
+
+第一轮 `RED=7 GREEN=0 OTHER=0`、零 `missed`，6 条有 `extra`；按实测把同一个因的
+落点全部补进 `expected` 并注明，宽变异标 `RED-BUT-COLLATERAL`。
+
+⚠️ **第二轮 M5 出现唯一一个 `missed`**：`ResumeCancellationTests.FactoryTeardownDuringAHungResumeOpen…`
+第一轮红、第二轮绿。查到根因**不在变异也不在判据，在上游 `:1290` 自己的夹具竞态**：
+上游在 `const disposal = ctx.fiber.dispose()` 的**下一行**就 `gate.resolve(abandoned.handle)`；
+本仓 `Task.WhenAny` 让"打开"与"中止"真的会抢赢家，抢到打开那一侧时句柄由
+`ResumeWithCoreAsync` 的 `finally` 关掉，`Eventually(() => CloseCalls > 0)` 于是绿
+——**夹具替被测路径做了回收**。按「偶发红不 A/B 不归因」的口径，脚本用 `UNSTABLE`
+把这一条从 M5／M7 的判决里剔除（既不进 `expected` 也不算 `extra`），其余 6 个稳定
+落点照旧。**本片 T2／T3 刻意把 `lateOpen.TrySetResult` 放在拒绝结算之后**，
+所以自己没有这道竞态。
+
+第三轮 `/tmp/mut252c.log`：**`MUTATION SUITE: ALL DISCRIMINATING`**，七条全
+`missed=[] extra=[]`，`RESTORE TEST: Total: 339`。
+
+### 整份重跑
+
+**第 121 次整份重跑**：45 个测试工程，逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**；`report_196.py` 逐行相加 **5,817 ＝ 合计**，**5,817 通过 / 5 跳过 / 0 失败**（总计 **5,822**）。**只动一格**：`Dsh.AgentLoop.Tests` 336 → **339**（`5,814 ＋ 3 = 5,817`），其余 44 格逐位一致。刷表后 `compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`（刷表前唯一的不一致正是预期那一格）。`dotnet build Dsh.slnx` **0 警告 0 错误**；`slnx` **91 ＝ `src` 42 ＋ `test` 49** ✓。
+
+### 差异账为什么不变
+
+本片没有引入新的语言差异，全部复用已登号：`C358`（`loopFiber.dispose()` →
+`Loop.DisposeAsync()`）、`C362`／`C364`（`JsonlSessionPersistence` sealed、
+`OpenAsync` 非虚 ⇒ 用转发替身）、`C367`（`CatalogFormat` 适配）。
+⚠️ **"`Promise.race` 落败半边没有续体"不是新的产品行为差异**：它是
+`AbortRaces.cs` 类头注里已经记过的等价物（`.NET` 上不可观测），本片只把它写成
+"T1 那半句要先有正对照"的判据设计说明，不登号。测试写法上的等价物
+（`Task<T>` 不协变 ⇒ `async` 包一层才能把 `Task<JsonlSessionHandle>` 交给
+`Task<ISessionHandle>`）同理，是编译期写法，不是行为差异。
+
+### 余账
+
+上游 `resume.spec.ts` 共 **46 条**：已落 **40 → 43**，余 **6 → 3**。
+余下三条全部结构性挡住：
+
+- `:705` 判 `loopFiber.getEffects()` 形状 ⇒ 本仓没有效果树枚举（`C363` gap），
+  既有的 `ConfiguredStartupTests.DisposingTheLoopTearsDownTheDeferredResumeBeforeTheBackendArrives`
+  已改判后果；
+- `:947` 是 `it.skipIf(process.platform === 'win32')` ⇒ 本仓正在 win32，
+  **跳过的判据不算判据**，不落恒绿 `[Skip]`；
+- `:979` 是 `it.each(['resume','fork'])`，依赖「调度失败补偿结果 ＋ `turn/end` 原因」，
+  而本仓 `ToolCallSchedulerTests` 注释明写那是步主 `agent.ts` 的活、`agent.ts` 余
+  510 行未移植 ⇒ 端到端暂不可落。
+
+⇒ **`resume.spec.ts` 这一支到此为止**，下一步是 B3 的 `agent.ts` 余 510 行，
+之后 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 教训
+
+- ⚠️ **两个同文案的 owner 闸门，判据可能只钉住一道**（本片 M1／M2）：
+  装载期 `unfollowOwner` 在进入装配前就摘掉了，所以"owner 卸载打断装配"与
+  "owner 卸载打断打开"落的是**两句不同的生产代码**。选片时先问
+  "这一刻哪道 effect 还挂着"，再判重复。
+- ⚠️ **"迟到结算之后什么都没发生"要先证明结算真的发生了**：`Promise.race`／
+  `Task.WhenAny` 都丢掉落败半边 ⇒ 裸 `published === []` 是死断言。
+  用一个由被放弃的回调自己置位的闸门当正对照，是最省事的救法。
+- ⚠️ **"同一个因、两个接缝"能反证判据钉的是后果而非某一行**：M4 打调用点回调、
+  M7 打竞态交付，两条都红才说明"句柄确实被关掉"被判住了。
+- ⚠️ **宽变异的 `expected` 要按实测写**：M6 一轮下来红到 8 个落点，其中
+  `WrapperFailuresDoNotFailTheDisposal` 是直接测 `FactoryOwnership` 的那条——
+  本片的增量不是"发现这条规则"，而是"把同一格放到挂住的恢复打开上"。
+- ⚠️ **判「迟到句柄」要让它真的迟到**：把 `gate.resolve` 放在拆解刚启动的下一行
+  （上游 `:1290` 就这么写），C# 的 `Task.WhenAny` 会让"打开"与"中止"抢赢家；
+  抢到打开那一侧时 `finally` 就把句柄关了，任何"不回收"的变异都会**绿得有理**。
+  把迟到结算放到**拒绝结算之后**，判据才真的钉在「放弃之后有人收拾」上。
+- ⚠️ **两轮结果不一致先找夹具竞态，别改 `expected` 去凑**：本片第二轮那个
+  `missed` 不是判据没牙齿，是既有夹具自己有时替被测路径关了句柄；
+  写 `UNSTABLE` 并注明根因，比把变异删掉或改宽 `expected` 诚实。
