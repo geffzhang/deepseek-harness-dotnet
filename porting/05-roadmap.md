@@ -27868,3 +27868,226 @@ M1 的 `RequestReconstructionTests.StartsANewSeriesOnlyWhenTheAdmittedStepAsksFo
 - ⚠️ **`TIMEOUT` 也要另存真实输出、也要有一次自愈重跑**：
   只存 `<timeout after ...>` 占位串就永远查不出卡在哪条判据；
   变异轮与基线一样会被冷构建首跑竞态打到，真挂两次仍记 `TIMEOUT`。
+
+## §261 `interception.spec.ts` 的工具拦截族三条：附加上下文只在全部结果之后追加、复合工具的两条 deferred 按序、pre-execute deny 落成模型可见的 isError（判据 3 条、变异 8 条 8 红）
+
+### 选片：§260 余账里整族未动的「工具拦截」
+
+§260 落完 `agent/pre-step` 三条之后，`interception.spec.ts` 余 **20** 条。按 §198 又逐
+`describe` 读了一遍，先把仍挡住的写清楚：
+
+| 候选 | 为什么这一片不取 |
+|---|---|
+| `agent/created` 三条（`:575`／`:591`／`:610`） | `ResumeRoundTripTests` 已逐字判 `[SessionStartSource.Startup]`／`[Resume]`，`AgentLoopFactoryTests`／`AgentRegistryTests` 已有大量 created／lifecycle 同族 ⇒ 不是「没落」，是已落 |
+| `:223`／`:250`／`:534` | `:250` 是前步否决，已落 `APreStepListenerCanRejectTheStepAndTheTurnEndsBlocked` 与 `TurnBoundaryDecisionsTests` T3；另两条靠 JS 微任务 suspension 点间 `inject`／`steer` 卡时序，与 `loop.spec.ts` A 组同族（§260 已判结构性挡住） |
+| `worked example` 三条（`:770`／`:797`／`:813`） | 要 `ctx.plugin(NativeGuard)` 的装载层（`C264`）与 HMR 拆 fiber，四条缝同时挂，留待后续 |
+| `contract-regressions.spec.ts` 的 `turn and step boundary recovery` | 逐 `describe` 量 **40** 条（15 个 `describe`：1＋5＋1＋1＋2＋5＋2＋1＋1＋3＋1＋11＋1＋5＋1＝40）。其中 `:914` 的 `agent/error` 断言本仓**结构上不成立**：`Session.Append(new TurnStartEvent(turn))` 在 `TurnAsync` 的 `try` 外，异常被 `KickAsync` 的 `catch (Exception)` 吞掉；§257 T3 也已落过 `turn/start` veto 的 `WhenIdleAsync` 收敛。`:942`／`:971` 待逐条核 |
+
+于是取 `interception.spec.ts` 末尾两族：`tool additionalContexts buffering across a step`
+的 **2** 条（`:625`／`:673`）＋ `tools/pre-execute gate` 的 **1** 条（`:706`）。三条同属一族
+—— **模型给出工具调用之后，监听器带回来的附加上下文（或一次策略否决）以什么形状、
+在什么位置进会话日志**。夹具全是 `harness(adapter)` ＋ `ctx.tools.register(...)` ＋
+`send` ＋ `waitForIdle`，与 `ToolResultPayloadTests`（§256）／`PreStepPayloadTests`（§260）
+的 `StartDriverAsync` 完全同形。
+
+⚠️ **不是既有同族判据的重复，逐一点名**：
+① `Dsh.AgentLoop.Tests` 全目录搜 `ToolEvents.PostExecute`／`PostToolDecisions`／
+`PreToolDecisions.Deny` **零命中** —— 这三条在整条循环层一条都没落；
+② `ToolCallSchedulerTests.StopsReplenishingAfterAbortAndCommitsStartedResultsWithTheirContexts`
+判的是**直接喂调度器**时 contexts 按模型顺序交给 `acceptContext`，假接缝、一次整条循环
+都没跑（§232 先例），而且处在 `Abort` 场景，不判「晚于全部结果」这个位置；
+③ `Dsh.Tools.Tests` 的 `ToolRuntimePipelineTests`（`AdditionalContexts`／`DeferContext`）、
+`ToolRuntimeStagedTests`（deny ＋ post-execute 观察）、`RunCodePreExecuteTests`（deny）
+都在**工具运行时层**判 `ToolExecutionResult`，不经过
+`ReactLoopAgent.DispatchToolCallsAsync` → `Inbox.Splice` → 下一圈 `enter.Messages` →
+`Session.Append`，也不判 `tool/result` 会话事件；
+④ `ToolResultPayloadTests`（§256）夹具同形、也挂了 `tools/pre-execute`，但那是个
+**只读观察者**（恒 `Allow`），四条判的是工具结果四格载荷，完全不碰 deny 与 contexts；
+⑤ `PreStepPayloadTests`（§260）T3 的 `EnterPreStep` 加料是**同一条落盘接缝的另一个
+入口**（前步瀑布手动加消息），不是工具结果带回来的上下文，且零工具调用、只跑一趟。
+**「调度器判过 / 运行时判过 / 事件类型判过」≠「这条接缝判过」**（§253）。
+
+### 三条上游字面量
+
+```ts
+// :625 两条调用的 contexts 只在全部 tool/results 之后追加
+const injected = events(agent).filter(e => e.type === 'user/message' && e.data.source.kind !== 'user')
+const seqs = events(agent)
+const firstResult = seqs.findIndex(e => e.type === 'tool/result')
+const lastResult = seqs.map(e => e.type).lastIndexOf('tool/result')
+const firstCtx = seqs.findIndex(e => e === injected[0])
+expect(firstResult).toBeGreaterThanOrEqual(0)
+expect(lastResult).toBeGreaterThan(firstResult) // two results
+expect(firstCtx).toBeGreaterThan(lastResult)    // context only after ALL results
+expect(ctxTexts).toEqual(['ctx-c1', 'ctx-c2'])
+
+// :673 一个复合工具 deferContext 两条
+const resultIndex = log.findIndex(event => event.type === 'tool/result')
+const contextEvents = log.filter(event => event.type === 'user/message' && event.data.source.kind !== 'user')
+expect(resultIndex).toBeGreaterThanOrEqual(0)
+expect(log.findIndex(event => event === contextEvents[0])).toBeGreaterThan(resultIndex)
+expect(contextEvents.map(event => event.type === 'user/message' && event.data.source)).toEqual([
+  { kind: 'a' },
+  { kind: 'b' },
+])
+
+// :706 deny 短路派发
+expect(ran).toBe(false)
+const result = events(agent).find(e => e.type === 'tool/result')
+expect(result?.type === 'tool/result' && result.data.message.isError).toBe(true)
+expect(result?.type === 'tool/result'
+  && result.data.message.content.some(b => b.type === 'text' && b.text.includes('blocked dangerous tool'))).toBe(true)
+```
+
+### 生产接缝链
+
+`ToolRuntime.PostExecuteAsync`（`MergeContexts(ContextsOf(result), accept.AdditionalContexts)`）
+／`DispatchExecutionAsync`（`MergeContexts(run.DeferredContexts, ContextsOf(normalized))`）
+→ `ToolCallScheduler.ExecuteAsync` 每条 `AppendToolResult` 之后的 `acceptContext(context)`
+→ `ReactLoopAgent.DispatchToolCallsAsync` 的
+`Inbox.Splice(InboxTarget.NextStep, Inbox.NextStep.Count, 0, [context])`
+→ 下一圈 `ReactLoopInbox.Claim` 领出 → `DecideStepAsync` 默认 `next()` 交回
+`EnterPreStep` → `BuildStepRequestAsync` 的 `foreach (enter.Messages)` 逐条
+`Session.Append(new UserMessageEvent(message))` → 请求从**会话日志**重建。
+deny 那一支则是 `ToolRuntime.PreExecuteAsync` 的 `case PreToolDecision.Deny` →
+`ToolOutcomes.Materialize(ToolOutcomes.Failure(deny.Reason, deny.Info))` →
+`ToolOutcomes.Failure` 渲染成 `new TextBlock($"Error: {message}")` →
+`ToolCallScheduler.AppendToolResult` 的 `result is ToolExecutionResult.Failure` 决定 `IsError`。
+
+### 上游盲区／形状差异
+
+① 无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`；`waitForIdle` ⇒
+`WhenIdleAsync()`（§254）；显式 `store.Create(ctx, id)` 传 caller（§255）。
+② 上游 `defineContentToolFixture` 不做参数 schema 校验，本仓 `DefineTool.Create` 校验
+⇒ 参数写成合法 `{"text":"a"}`／`{}`，**测试夹具写法的形状差，不是产品差异**（§256 同款）。
+③ 上游 `declare module` 扩展出 `{kind:'p'|'a'|'b'}` 三种来源，本仓 `MessageSource` 是
+封闭子类集 ⇒ `OpaqueMessageSource(kind, rawJson)` 保形，`DetachSource` 走 `_ => source`
+（§260 同款，不新增号）。
+④ 上游 `toEqual([{kind:'a'},{kind:'b'}])` 深比较对象 ⇒ 逐字段对
+`Kind`／`RawJson`／`Form`。
+⑤ 上游 `execute(_args, exec) { exec.deferContext(...) }` 的第二参是运行上下文，本仓
+`DefineToolOptions.Execute` 第二参就是 `ToolRunContext`，`DeferContext` 公开 ⇒ 逐字同形。
+⑥ 上游 pre-execute 是瀑布 `(exec, next) => ...` ⇒ 本仓
+`((Func<object?>)args[^1]!)()` 是 `next()` 等价物（§260 同款）。
+⑦ 上游 `content.some(b => b.text.includes(reason))` ⇒ 本仓保留 `includes` 语义，
+另逐字钉 `Error: blocked dangerous tool`。
+⑧ 上游 `findIndex(e => e === injected[0])` 用对象身份定位 ⇒ 本仓 `SnapshotEvents()`
+按落盘序给 `IReadOnlyList<SessionEvent>`，改用类型谓词的 `FindIndex`／`FindLastIndex`。
+⑨ 上游 `twoCalls` 造两个 `block-start`／`block-end`（下标 0／1）⇒ 本仓
+`TwoToolCallsScript()` 逐字照抄 chunk 序列。
+
+### 判据补格（上游没断过的那一半）
+
+T1 上游只判「第一条 ctx 晚于最后一条 result」与两条文本 ⇒ **「监听器根本没被调用、
+工具根本没跑、contexts 是别处凑出来的」也全绿**：补 post-execute 恰好 2 次、工具体
+恰好 2 次、两条 `tool/result` 按 `c1`／`c2`、注入的 `user/message` **恰好 2 条**
+（多一条也不行）、来源 `p` 逐字段对、第二次请求真的带 `ctx-c1`／`ctx-c2`、终局
+`CompletedTurnEnd` ／ Idle。
+T2 补工具体恰好 1 次、外层结果 `outer result` 真的落在 `tool/result` 上、
+两条注入文本 `nested-a`／`nested-b` 与顺序、第二次请求、终局。
+T3 的 `expect(ran).toBe(false)` 是**典型死断言**（什么都不派发也是 `false`）⇒
+补 pre-execute 恰好被调用 1 次、`tool/result` 恰好 1 条且 `IsError == true`、
+`Content` 恰好一块且逐字 `Error: blocked dangerous tool`、第二次请求真的带拒绝理由、
+终局。**断言一律写在动作的后果上；否定断言配正对照；「位置」也是判据。**
+
+### 变异：四轮收口
+
+`porting/scripts/mut_tool_interception_contexts.py`，**跨两个工程**
+（`src/Dsh.AgentLoop` 30 个 + `src/Dsh.Tools` 35 个 = **65 个 `.cs`**，
+按子目录各存一份 pristine），只跑 `Dsh.AgentLoop.Tests.exe`：
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | post-execute 丢掉监听器的 `AdditionalContexts` | 零 collateral 窄变异，只红 T1；T2 的 deferred 走 `ContextsOf(result)`，绿得有理 |
+| M2 | `deferredContexts` 不再并进结果 | 零 collateral 窄变异，只红 T2；T1 没有 deferred，绿得有理 |
+| M3 | 调度器每个结果只交第一条 context | 只红 T2（`Expected 2 / Actual 1`）；T1 每个结果本来就只有一条 context，`Take(1)` 无落差 |
+| M4 | inbox splice 改成头插 | 两条注入顺序反过来，T1／T2 都红 |
+| M5 | 落盘时丢掉消息来源 | T1／T2 ＋ §260 T3（同一处 `Session.Append` 的来源，同一个因 ⇒ `COLLATERAL`） |
+| M6 | deny 理由换成固定串 | 零 collateral 窄变异，只红 T3（`Expected: "Error: blocked dangerous tool" / Actual: "Error: denied"`） |
+| M7 | deny 不再短路派发 | 零 collateral 窄变异，只红 T3（工具体真跑、结果成功） |
+| M8 | contexts 绕过 inbox 立即落盘 | **只红 T1 的位置断言**；T2 绿得有理（见下） |
+
+- **第一轮** `/tmp/mut261a.log`：8 红 0 绿、3 个问题，全是「变异对那条判据根本没有
+  落差」，按实测修正而非改 expected 去凑：M3 收成 `[T2]`、M8 收成 `[T1]`、
+  M5 补 `COLLATERAL`。另把 T1 的「恰好两条」断言提到取 `injected[0]` 之前 ——
+  原来 M5 红成 `ArgumentOutOfRangeException`（形状看不出缺哪一条），改后红成
+  `Expected 2 / Actual 0`（判据强度不变，只是断言顺序更清楚）。
+- **第二轮** `/tmp/mut261b.log`：8 红 0 绿、只剩 M6 一条 `C294` 偶发 `extra`
+  （`FailedTurnSettlementTests.WhenIdleResolvesForAWaiterWhoseAwaitedRunFails` 红在
+  `service "llm" has no isolation label`，`LlmRuntime..ctor` → `ReflectService.Register`，
+  堆栈里没有 `ToolRuntime` ⇒ 与 deny 理由无因果）。三重验证：无变异单跑该判据
+  **12 次全绿**、无变异整工程 **5 次 368 全绿**、单跑 M6
+  （`/tmp/mut261_m6_only.log`）**零 extra ＋ `ALL DISCRIMINATING`** ⇒ 按 §252 写
+  `UNSTABLE["M6"]`，按变异标号列出共用 `new LlmRuntime(ctx)` 夹具的三条，
+  **不删变异、不改宽 expected、不 A/B 归因**。
+  另补第三条工程改进：**`RESTORE TEST` 也要一次自愈重跑并另存首次输出** ——
+  还原后同样是 `--no-incremental` 冷构建，第二轮实测首跑偶发
+  `SuppressesAConfiguredResumeFailureThatLandsAfterTeardown`（§259 同族的配置启动
+  迟到失败时序），无变异整工程连跑 5 次 368 全绿。
+- **第三轮** `/tmp/mut261c.log`：8 红 0 绿、**7 条全 `missed=[] extra=[]`**，
+  只剩 M1 一条同族偶发（`SuppressesAConfiguredResumeFailureThatLandsAfterTeardown`
+  的 `Assert.Empty()` ＋ `ConfigStartFailedPayload`；无变异单跑该判据 12 次
+  **11 绿 1 红** ⇒ 这族本来就偶发、与变异无因果，整工程 5 次 368 全绿、
+  单跑 M1 零 extra 且 `ALL DISCRIMINATING`）⇒ 按 §252 写 `UNSTABLE["M1"]`。
+  **冷构建偶发落点是随机的**（三轮分别落在 M6／RESTORE／M1 上），按变异标号
+  逐个补接不住下一次 ⇒ 补第四条工程改进：引入 `FLAKY` 已知偶发族，变异轮
+  `extra` **全部**命中时另存首次真实输出并自愈重跑一次 exe；重跑后仍有 extra
+  如实记进判决，**真红抹不掉**。
+- **第四轮** `/tmp/mut261d.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`，基线／还原都是 **368 全绿**，
+  `--check` 八条锚点各命中 1 次。**判别性由 M1／M2／M6／M7 四条零 collateral
+  窄变异独立证明**；M4／M5 是共用生产路径的宽变异，如实记 collateral、
+  **不冒充判别性证明**。
+
+### 整份与账本
+
+**第 130 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,846 通过 / 5 跳过 / 0 失败（总 5,851）**，逐行相加＝合计；
+只动 `Dsh.AgentLoop.Tests` 一格 365 → **368**，其余 44 格逐位一致
+（`compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+`dotnet build Dsh.slnx` **0 警告 0 错误**；`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`src` **一行没改**（连续第二十片）。
+
+### 余账
+
+- `interception.spec.ts` 23 条累计落 **6**、余 **17**：`agent/created` 3、
+  `worked example` 3 整族未动；`:223`／`:250`／`:534` 与 JS 时序族、
+  `:123`／`:475` 等结构性／重复条目按 §260 头注逐条判过。
+- `contract-regressions.spec.ts` 40 条累计落 4、余 **36**；`:914` 结构性挡住，
+  `:942`／`:971` 待逐条核。
+- 三条主线维持封口：`resume.spec.ts` 余 3、`loop.spec.ts` 余 4 条 A 组、
+  `coverage-edges.spec.ts` 余 9 条，全部结构性挡住或既有同族。
+- `C333`／`C334`（出站 `ContainerJson` 仍 64、`JsonlGeneration.SameValue`
+  64 层判不一致）；h 账 1343／1754（`C322`）；`AppBoot` 偶发红只记形状；
+  `C338` 另一半等 B3.9j；`C362` 内存替身、`C363` 无效果树枚举 ⇒ 那条判据没牙齿。
+- B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「位置」也是判据，而且要单独证明它有牙齿**：上游
+  `firstCtx > lastResult` 在本仓**结构上恒成立**（contexts 由 inbox splice 缓冲到
+  下一圈才落盘），只判条数／顺序／来源的判据对「改成边派发边落盘」全绿。
+  M8 把 `acceptContext` 换成立即 `Session.Append`，`ctx-c1` 落在两条 `tool/result`
+  之间 ⇒ T1 的 `Assert.True(firstCtx > lastResult)` 是**唯一**红格。
+  判「缓冲」的判据必须钉**事件在哪儿发生**，不是只数事件有几个。
+- ⚠️ **本仓请求是从会话日志重建的，不是从 inbox 重建的**：M8 对 T2 绿得有理 ——
+  绕过 inbox 直接落盘的两条仍在历史里，请求里的 `nested-a`／`nested-b` 没有落差。
+  挑变异前先问「这一刻哪道 effect 还挂着、下游到底读哪一份」。
+- ⚠️ **变异设计先问「这一刻有没有落差」**：M3 对 T1 绿得有理（`:625` 两条调用
+  **各有且仅有一条** context，`Take(1)` 什么也没改）；M8 对 T2 绿得有理（同上）。
+  「绿了先问裸夹具上会不会也绿」反过来也成立：**绿得有理不是判据没牙齿**，
+  按实测收 expected、并在头注写清为什么，别改变异去量身制造一条红。
+- ⚠️ **断言顺序会改变红的形状**：`injected[0]` 之前先判 `Assert.Equal(2, ...)`
+  ⇒ 「一条都没注入」红成 `Expected 2 / Actual 0` 而不是
+  `ArgumentOutOfRangeException`。判据强度没变，但诊断信息完全不同。
+- ⚠️ **冷构建偶发落点是随机的，按变异标号逐个补 `UNSTABLE` 接不住**：
+  §261 三轮分别落在 M6（`C294`）、`RESTORE TEST`、M1（配置启动迟到失败时序），
+  而 `SuppressesAConfiguredResumeFailureThatLandsAfterTeardown` 无变异单跑
+  12 次里就红了 1 次 ⇒ 这族本来就偶发。⇒ 四层处置：BASELINE／变异轮
+  `TIMEOUT`／RESTORE 各有一次自愈重跑并**另存首次真实输出**；再加 `FLAKY`
+  已知偶发族，变异轮 `extra` 全命中时另存首次输出并重跑一次 exe，
+  **重跑后仍有 extra 如实记，真红抹不掉**。`UNSTABLE` 保留为按标号的历史
+  判决记录，两层不互相替代；偶发红不 A/B 不归因。
+- ⚠️ **跨工程变异按子目录各存一份 pristine**：本片 65 个 `.cs` 分属两个工程，
+  `restore()` 逐目录逐文件回写，末尾无条件 `--no-incremental` 重建；
+  只跑一个工程 exe 时 `extra` 来源被限定在那个工程内（§256 通则）。
