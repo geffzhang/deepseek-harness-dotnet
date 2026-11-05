@@ -26843,3 +26843,92 @@ C 组 `:1908`／`:1941`／`:1957` 夹具最稳、本仓生产对应物齐全且�
 - ⚠️ **上游夹具里看似装饰的声明往往是被测链路的前置条件**：`efforts/defaultEffort` 一旦漏掉，本仓在模型解析阶段就抛错，症状是「请求为空」而不是「断言值不对」——先怀疑夹具，别急着怀疑判据。
 - ⚠️ **变异里的兜底值要能通过生产校验**：拿 `configId` 当 cwd 会触发相对路径校验，把整条配置启动打死 ⇒ 一片判据全红，看起来"很有牙齿"，其实全是夹具后果。**红的形状比红的数量重要**。
 - ⚠️ **条件化收窄也会失效**：恢复路径会自己补齐 `tool/result`，于是「完整工具回合」这个条件拦不住中断工具调用的既有判据。收窄试一次不成就如实记 collateral，**别把变异改成只为判据量身定做的形状**。
+
+## §255 `loop.spec.ts` 回合边界上的三道 fail-safe：观察者抛错、错误归一化、拆 fiber（判据 3 条、变异 8 条 8 红）
+
+上游 `packages/core/agent-loop/tests/loop.spec.ts` 的 `:1729`／`:1861`／`:1888`。
+
+### 选片：余 7 条里的 B 组
+
+`loop.spec.ts` 共 **67 条**：§237 一比一落 10 条（到 `:1515`）、§253 落 `:1530`–`:1665` 四条、§254 落 `:1908`／`:1941`／`:1957` 三条 ⇒ 余 **7** 条。逐条读夹具后分两族：
+
+- **A 组** `:1759` `contains a reentrant send attempted during durable inbox publication`、`:1784` `preserves independent turn sources across an adjacent microtask send`、`:1806` `keeps a session-listener send after dequeue in the following turn`、`:1832` `keeps a model-adapter callback send in the following turn`——四条全靠 `await Promise.resolve()`／`queueMicrotask` 把 send 卡进微任务队列的**特定一格**；.NET 上照抄只会得到一条假缝（时序对了但判不到上游那条规则），另有自定义 `MessageSource` 形状差。
+- **B 组** `:1729` `contains a step/end observer failure without changing continuation`、`:1861` `records normalized model errors on the turn boundary`、`:1888` `disposing the loop fiber mid-turn stops the loop (HMR safety)`——三条分属三个机制，但都落在「回合边界上出错／被拆时不能把整条循环带走」，生产接缝都能定位 ⇒ **本片取这三**。
+
+### 三条上游判据的字面量
+
+```ts
+// :1729  MockAdapter([toolCallResponse('c1','echo',{text:'x'}), textResponse('continued after tool call')])
+//        ctx.on('session/event', (_s, e) => { if (e.type === 'step/end' && !threw) { threw = true; throw new Error('bad step/end listener') } })
+expect(adapter.requests).toHaveLength(2)
+expect(turnEnd?.type === 'turn/end' && turnEnd.data.reason.kind).toBe('completed')
+
+// :1861  new MockAdapter([]) → 'MockAdapter: script exhausted'
+expect(errors).toHaveLength(1)
+expect(errors[0]).toBeInstanceOf(LlmError)
+expect((errors[0] as LlmError).failure).toEqual({
+  message: 'MockAdapter: script exhausted', code: 'UNKNOWN' })
+expect(reasons[0]).toMatchObject({ kind: 'error' })
+expect(turnEnd?.type === 'turn/end' && turnEnd.data.reason).toMatchObject({ kind: 'error' })
+
+// :1888  MockAdapter(['hang']) + ctx.plugin(async inner => { agent = await inner.agentLoop.create(...) })
+expect(ctx.agents.get(SessionId('scoped'))).toBe(agent)
+expect(agent.status).toBe('running')
+await fiber.dispose()
+await driverDone(agent)
+expect(ctx.agents.get(SessionId('scoped'))).toBeUndefined()
+```
+
+### 三条判据、三处补格
+
+`test/Dsh.AgentLoop.Tests/TurnBoundaryFailsafeTests.cs`（3 条 `[Fact]`，工程 346 → **349**）：
+
+1. **`ContainsAStepEndObserverFailureWithoutChangingContinuation`**：`ToolCallsFinish` 的 `echo` 一趟 ＋ `stop` 的一趟，挂一个只在第一条 `step/end` 上同步抛错的 `session/event` 观察者。判 `Requests.Count == 2`、`turn/end` 是 `CompletedTurnEnd`（`Kind == "completed"`）。**补格三格**：`thrown == 1`（上游从没断言过 `threw === true`，「观察者压根没被调用」也全绿）、`step/end` 真的在日志里、`echo` 真的执行过一次（证明第二次请求是工具调用驱动的续跑）。
+2. **`RecordsNormalizedModelErrorsOnTheTurnBoundary`**：空脚本适配器逐字抛 `MockAdapter: script exhausted`，订阅 `agent/error` 与 `session/event` 的 `turn/end`。判 `errors` 恰好一条且是 `LlmError`、`failure.Message == "MockAdapter: script exhausted"`、`failure.Code == "UNKNOWN"`、四个可选格全空（上游 `toEqual` 的对象只有两个键）。**补格**：live relay 与耐久日志的 `LlmFailure` 逐字段相等，且都等于 `agent/error` 载荷里那份 —— 上游只在注释里说「耐久失败与直播转发描述同一个失败」。
+3. **`DisposingTheLoopFiberMidTurnStopsTheLoop`**：`HangingAdapter` 挂在 `options.Signal` 上（不是 `Task.Yield`），真插件 fiber 作 owner，经 `Agents.CreateAsync(ownerCtx, ...)` 落到 `AgentLoop.CreateAgentAsync` 的 `ownerCtx.Effect`。拆前判 `Agents.Get == agent` 与 `Status == Running`，`fiber.DisposeAsync()` 后等 `WhenIdleAsync()`（`driverDone` 等价物），判 `Agents.Get == null`。**补格**：拆后 `Status == Idle`，钉住「停循环」而不只是「摘条目」。
+
+**不是既有同族判据的重复**，逐一点名：`AgentEventsTests.ContainsEachSynchronousThrowAndReturnedTaskFailure` 属 `tests/agent.spec.ts`、直接喂 `AgentEventDispatch` 且一次循环都没跑；`ReactLoopInboxTests.KeepsOtherListenersRunningWhenOneThrows` 是 `AgentInboxEvents.Inserted` 层；`StepStreamingTests.PreservesTheStreamFailureWhenItsDurableSettlementIsRejected` 是「流失败＋结算被拒」；`AgentLoopFactoryTests.OwnerUnloadDrainsBeforeUnregisteringAndBeforeDetachingTheSession` 属 `resume.spec.ts`、判拆除**顺序**且读 `agent/disposed` 里的瞬时态；`ArchiveAdmissionTests.StopsAnsweringOnceTheRegisteringFiberIsDisposed` 只判监听器寿命。
+
+**上游盲区／形状差异**：① 无插件装载层（`C264`）⇒ T1/T2 与 §237 起惯例一样直接 `new ReactLoopAgent(...)`；② `waitForIdle` 订阅 idle 边，本仓 `WhenIdleAsync()` 等静默（§254：配置启动会自播初始 idle）；③ `LlmFailure` 的四个可选格钉成空才是 `toEqual` 的等价物；④ `driverDone` ⇒ `WhenIdleAsync()`；⑤ `setTimeout(30)` ⇒ 挂住适配器自己置位的 TCS 有界等；⑥ cordis `this.ctx` 重绑 ⇒ 显式 `ownerCtx`（`C001`／`C037`／`C247`）。**全是测试夹具写法等价物，不新增差异号。**
+
+### 夹具两处前置条件
+
+- **`Session.Commit` 只在 `publication` 非空时分发 `session/event`**，而 `publication` 由 `SessionStore.Enter` 挂上。T1 若不给 `store.Create` 传 caller，观察者就不是「根上那个监听器」⇒ 显式 `store.Create(ctx, Sid("a1"))`。
+- **`PromptService` 是别名不是类型**：`AgentLoop.cs:10` 写 `using PromptService = Dsh.SystemPrompt.SystemPrompt;`，工厂构造第 7 参实际是 `SystemPrompt`。第一版夹具按 `AgentLoopFactoryTests` 的字面抄 `new PromptService(...)` 直接 `CS0246`。
+
+### 变异：三轮收口
+
+`porting/scripts/mut_turn_boundary_failsafe.py`，跨 `src/Dsh.AgentLoop`／`src/Dsh.Session`／`src/Dsh.Llm` 三工程各存一份 pristine（**62 个 `.cs`**），8 条变异：
+
+| 标号 | 落点 | 打的是哪一格 |
+|---|---|---|
+| M1 | `SessionStore.InvokeEventObservers` 的 catch，只对 `StepEndEvent` 重抛 | T1 主断言 `Requests.Count` 2→1，**零 collateral** |
+| M2 | `Session.Commit` 的通知条件加 `evt is not StepEndEvent` | T1 补格 `thrown` 1→0（主断言仍绿） |
+| M3 | `LlmRuntime.AdapterFailureChunk` 的 `Normalize` 换兜底文案 | T2 归一化消息 |
+| M4 | `ReactLoopAgent.cs:676` `LlmError` → `InvalidOperationException` | T2 `errors[0]` 实例类型，**零 collateral** |
+| M5 | `ReactLoopAgent.cs:516` 去掉 `ThrowError` | T2 `Assert.Single(errors)` |
+| M6 | `ReactLoopAgent.cs:512` `ErrorTurnEnd` 换成另一份 `LlmFailure` | T2 补格「三处同一个失败」 |
+| M7 | `AgentLoop.cs:731` `ownerCtx.Effect` → `loopCtx.Effect` | T3 归属 |
+| M8 | `AgentLoop.cs:691` 条件化跳过 `detachAgent` | T3 摘代理（`RED-BUT-COLLATERAL` 宽变异） |
+
+- **第一轮 `/tmp/mut255a.log`**：`RED=8 GREEN=0 OTHER=0`，基线／还原都 349，但 **6 条带 `extra`**。逐格核原始输出确认**没有一处是夹具后果**：M1 红在 `Expected: 2 / Actual: 1`、M2 红在 `Expected: 1 / Actual: 0`；M2 的 8 条既有红是 `session/event` 少一条 `step/end` 导致的事件类型序列与物理尾部 `append seq mismatch`；M3 是重试判据逐字判 `RATE_LIMIT`／`SERVICE_UNAVAILABLE`；M5 是 `StepStreamingTests` 同样订阅 `agent/error`；M6 是四条既有判据 `Assert.Contains` 原始错误文案；M7 是三条 owner 卸载判据共用 `ownerCtx.Effect`；M8 的 15 条全是 `Assert.Null(Agents.Get(...))` 与拆除顺序表。**全是同一个因的既有落点** ⇒ 按实测补进 `expected` 并逐条注明，不删变异、不改宽 `expected`。
+- **第二轮 `/tmp/mut255b.log`**：7 条全 `missed=[] extra=[]`，但 **M8 偶发 `TIMEOUT`**。`python mut_turn_boundary_failsafe.py M8` 单跑稳定 **RED 16 条**、与第一轮逐字一致 ⇒ 根因是宽变异在完整轮里偶发挂住（§253：宽变异打穿夹具的第二种形态是「挂」不是「绿」），不是判据被绕过。按 §252 不删变异、不改宽 `expected`；脚本补上「TIMEOUT 也另存原始输出」。
+- **第三轮 `/tmp/mut255c.log`**：`MUTATION SUITE: ALL DISCRIMINATING`，`RED=8 GREEN=0 OTHER=0`，八条全 `missed=[] extra=[]`，基线／还原 `Total: 349` 全绿，`pristine snapshot: 62 files`。
+
+⚠️ **T3 没有零 collateral 的窄变异**：`:1888` 与 `resume.spec.ts` 的回合中 owner 卸载用的是**同一条生产路径**（同一个 `HangingAdapter` 夹具、同一个 `Agents.CreateAsync(ownerCtx)`），按会话 id 或夹具细节收窄就是「为判据量身定做的形状」（§254 明令禁止）⇒ 如实记 collateral，判别性由 M7／M8 的 `missed=[]` 与本片 M1／M4 两条零 collateral 窄变异共同证明。
+
+### 第 124 次整份
+
+`dotnet build Dsh.slnx` **0 警告 0 错误（1 分 33 秒）**；`run_tests_exe_196.py` 逐工程直接跑 exe、`cwd` 钉仓库根、单工程上限 120 秒 ⇒ 45 工程 **5,827 通过 / 5 跳过 / 0 失败**（总计 5,832），逐行相加 5,827 ＝ 合计；`compare_baseline_196.py` 刷账前只报 `Dsh.AgentLoop.Tests` 346 → 349，其余 44 格逐位一致，刷账后 `✅ 所有已测工程逐位一致`。`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓。`src` **一行没改**（连续第十四片）；`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### 余账
+
+`loop.spec.ts` 共 67 条：§237 落 10 条、§253 落 4 条、§254 落 3 条、§255 落 3 条 ⇒ **余 4 条**，全是 A 组重入 send（`:1759`／`:1784`／`:1806`／`:1832`），挡在 JS 微任务时序与自定义 `MessageSource` 形状差上。`resume.spec.ts` 余 3 条（`:705` `C363`、`:947` win32 skip、`:979` 依赖调度失败补偿结果）维持「全部结构性挡住、这一支到此为止」。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务；`C333`／`C334`、h 账 1343／1754（`C322`）、`AppBoot` 偶发红、`C338` 另一半、`C362`／`C363` 不变。
+
+### 本片留下的判据
+
+- ⚠️ **「上游没断言过 '监听器真的抛了'」是最常见的死断言**：`contains ... without changing continuation` 这类判据，只判后果（请求数、turn/end kind）时，「观察者压根没被调用」会全绿。补一格由**夹具自己置位**的计数，再用一条只让通知不发生的窄变异单独把它钉红。
+- ⚠️ **同一个因可以横跨三个工程**：`InvokeEventObservers`（`Dsh.Session`）→ `AdapterFailureChunk`（`Dsh.Llm`）→ `ErrorTurnEnd`／`ownerCtx.Effect`（`Dsh.AgentLoop`）。跨工程变异的 `snapshot()`／`restore()` 必须按子目录各存一份，且基线前无条件 `--no-incremental` 重建。
+- ⚠️ **「宽变异挂住」不等于「变异失效」**：第一轮 RED、第二轮 TIMEOUT、单跑稳定 RED 时，按 §252 先查竞态而不是改 `expected` 去凑；补上「挂住也留原始输出」再完整复跑，别急着删变异。
+- ⚠️ **两条判据共用一条生产路径时，别为凑零 collateral 按 id 收窄**：`loop.spec.ts:1888` 与 `resume.spec.ts` 的 owner 卸载在 .NET 上是同一条路。如实记 collateral 比把变异改成只为判据定做的形状更诚实。
+- ⚠️ **`PromptService` 是 using 别名**：照抄既有夹具里的类名会 `CS0246`；`AgentLoop` 构造第 7 参的真类型是 `Dsh.SystemPrompt.SystemPrompt`。
