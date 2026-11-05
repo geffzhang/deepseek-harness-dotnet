@@ -27081,3 +27081,172 @@ M7（写 meta）同理。这也是本片没有把 `expected` 收窄成零 collat
   本片 M4／M5 的 `extra` 全来自 `Dsh.AgentLoop.Tests` 的 `ToolCallSchedulerTests`，
   核原始输出时先找到它们读的是哪个字段（`Details()` → `ToolResultEvent.Error`），
   再判是不是同一个因的既有落点，而不是笼统记成 collateral。
+## §257 `coverage-edges.spec.ts` 的失败回合收口三条：coded 错误、无动作的恢复、veto 后的 whenIdle（判据 3 条、变异 8 条 8 红）
+
+### 选片：余 15 条里先排除四类结构性挡住
+
+§256 落完 `:54`／`:87`／`:224`／`:373` 后，`coverage-edges.spec.ts` 余 **15 条**。
+逐条量行号归属与夹具，先排除四类：
+
+1. **JS 特有形状**：`:116` 抛裸字符串且 `toBe` 引用相等、`:148` 抛普通对象且期望
+   `'[object Object]'`。CLR 只能 `throw` `Exception`，结构上不可表达。
+2. **本仓结构上恒真**：`:515`「`step/end` 恰好一条」与 `:350`「两次 step-close 尝试都被拒」。
+   `ReactLoopAgent` 只有 **一个** `StepEndEvent` append 点（`TurnAsync` 的 `finally` 里，
+   `:473`），既没有第二道守卫也没有第二次尝试 —— 判了也是死断言。
+3. **既有同族判据**：`:254`／`:275`／`:300` 与 `StepStreamingTests` 的
+   `LetsCancellationWinOverARetryAction`／`DoesNotOfferMiddlewareFailuresToRequestRecovery`
+   同族，重复。
+4. **本仓没有那条 live 通道**：`:404` 要 `turn/end` append 被拒时仍发 `agent/error`。
+   本仓 `agent/error` 只在 `StepAsync` 的 `catch` 里由 `ThrowError` 发（`ReactLoopAgent.cs:1319`），
+   而 `finally` 里的 `Session.Append(new TurnEndEvent(...))` 被 veto 后，异常会被
+   `KickAsync` 的 `catch` 直接吞掉 —— **那一格结构上不成立**，不是补格能救的。
+
+取剩下的 `:173`／`:431`／`:329` 三条：同属「**失败之后回合仍要收口**」一族。
+`:482`（直射私有 `turn()`，需反射）与 `:202`（disposed 分支，与 §255 T3 同夹具）另成两族，留待后续。
+
+⚠️ **不是既有同族判据的重复**，逐一点名：
+① §255 `RecordsNormalizedModelErrorsOnTheTurnBoundary` 是适配器脚本耗尽
+（普通异常 → `AdapterFailures.Normalize` → `UNKNOWN`），走
+`error is LlmError llm ? llm.Failure : new LlmFailure(ErrorChain(error), Unknown)` 的
+**右半**；`:173` 走**左半**（本来就是 `LlmError` 时保留它的事实）。上游没断过的那一半正是这里。
+② `LetsEachFailedRequestReturnARetryActionBeforeItsTurnCloses` 判「给 retry action」、
+`DoesNotRetryWhenTheRecoveryListenerFails` 判「监听器自己抛错」；`:431` 是**第三种形状**：
+监听器正常完成、返回 `undefined`（没有动作）。
+③ `PreservesTheStreamFailureWhenItsDurableSettlementIsRejected` 判「流失败＋
+`assistant/attempt` 结算被拒 ⇒ 两个失败都在」；`:329` 判 `turn/start` 被 veto 之后的
+`whenIdle` 与 `status`，是另一个事件、另一个观察面。
+
+### 三条上游字面量
+
+```ts
+// :173  插件在 agent/request 瀑布里抛 coded LlmError
+ctx.on('agent/request', async (_payload, next) => {
+  if (!threwOnce) { threwOnce = true; throw new LlmError('server overloaded', 'RATE_LIMIT') }
+  return next()
+})
+const turnEnd = agent.session.snapshotEvents().find(e => e.type === 'turn/end')
+expect(turnEnd).toBeDefined()
+if (turnEnd?.type === 'turn/end' && turnEnd.data.reason.kind === 'error') {
+  expect(turnEnd.data.reason.error).toEqual({ message: 'server overloaded', code: 'RATE_LIMIT' })
+}
+
+// :431  恢复监听器正常完成、不给动作
+ctx.on('agent/request-error', async () => { recoveries += 1 })
+expect(recoveries).toBe(1)
+expect(adapter.requests).toHaveLength(1)
+expect(end?.type === 'turn/end' && end.data.reason.kind).toBe('error')
+
+// :329  turn/start 被 pre-commit veto
+ctx.on('internal/dispatch', (_mode, name, args) => {
+  if (event.type === 'turn/start' && !rejected) { rejected = true; throw new Error('veto ...') }
+})
+send(agent, 'go')
+await expect(agent.whenIdle()).resolves.toBeUndefined()
+expect(agent.status).toBe('idle')
+```
+
+### 三条判据与补格
+
+`test/Dsh.AgentLoop.Tests/FailedTurnSettlementTests.cs`（3 条 `[Fact]`，工程 353 → **356**）：
+
+1. **`RendersACodedErrorThrownFromAPlugin`**（`:173`）：无条件判 `ErrorTurnEnd`、
+   `LlmFailure` 两键。⚠️ 上游把 `toEqual` 包在 `if (reason.kind === 'error')` 里
+   —— **reason 不是 error 时整条断言不执行、全绿** ⇒ 补 live 载荷是同一个 `LlmError`、
+   **模型一次都没被调用**（veto 在请求瀑布里，上游 `textResponse('turn 1')` 从未被消费）、
+   状态 Idle。第一版把补格写成「请求一次」，单跑红在 `Assert.Single(Requests)`：
+   `agent/request` 瀑布在请求发出之前就抛了，**零请求才是正确后果**。
+2. **`ACompletedRecoveryWithoutAnActionLeavesTheFailedTurnTerminal`**（`:431`）：判
+   `recoveries == 1`、请求一次、`turn/end` 是 `ErrorTurnEnd`。补 `turn/end` 恰好一条、
+   live 与耐久是同一个 `LlmFailure`、状态 Idle。
+3. **`WhenIdleResolvesForAWaiterWhoseAwaitedRunFails`**（`:329`）：`Promptly(WhenIdleAsync())`
+   有界等、`Status == Idle`。补 `turn/start` 真的没进日志、模型零请求、veto 计数为 1。
+
+⚠️ **上游盲区／形状差异**：① 无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`；
+② `waitForIdle` ⇒ `WhenIdleAsync()`（等静默，§254）；③ 上游 `internal/dispatch` 的
+pre-commit veto ⇒ 本仓 `ISessionMessageProjection`（`Session.Commit` 先 `ValidateNext`
+再 `_log.Add`，`SurfaceFold` 按 `projection.Type == evt.Type` 匹配），与 §255 用的
+post-commit `session/event` 观察者**不是同一道闸门**；④ 上游 `agent/request-error`
+监听器返回 `undefined` ⇒ 本仓 waterfall 必须显式 `return next()` 落到
+`RequestErrorAction.NoRetry`（`AgentEvents.SettleAsync` 对 `null` 会抛
+`returned null, not a RequestErrorAction`）；⑤ `toEqual({ message, code })` 只有两键
+⇒ 本仓 `LlmFailure` 四个可选格钉成 `null`；⑥ 上游脚本委托 `() => { throw ... }`
+⇒ 本仓在 `ScriptedAdapter.StreamAsync` 的迭代器体里同步抛，与 §255 的
+`script exhausted` 同形（写成「async iterator 只 throw 不 yield」会 `CS8419`）。
+**全是测试夹具写法等价物，不新增差异号。**
+
+### 变异：三轮收口
+
+`porting/scripts/mut_failed_turn_settlement.py`，跨 `src/Dsh.AgentLoop`／`src/Dsh.Session`
+两工程各存一份 pristine（**57 个 `.cs`**），8 条变异：
+
+| 标号 | 落点 | 打的是哪一格 |
+|---|---|---|
+| M1 | `ErrorTurnEnd` 三元压成一律归一化 | T1／T2 的 `Code`，零 collateral |
+| M2 | `:676` 恢复终局重抛一份兜底 `LlmError` | T2 的耐久事实 ＋ §255 T2 既有落点 |
+| M3 | `ThrowError` 不发 `agent/error` | T1／T2 补格 ＋ 两条既有订阅者 |
+| M4 | `RequestErrorAsync` 绕过瀑布 | T2 的 `recoveries` ＋ 五条既有 recovery 判据 |
+| M5 | 耐久 `turn/end` 的事实与 live 脱钩 | T1／T2 补格 ＋ §255 T2 |
+| M6 | 给耐久 `LlmFailure` 多塞一个 `Status = 500` | 「`toEqual` 只有两键」补格 ＋ §255 T2 |
+| M7 | `ValidateNext` 不再把 projection 交给 `PlanEvent` | T3 的 veto ＋ `PreservesTheStreamFailure...` |
+| M8 | `agent/error` 载荷换成包装异常 | T1／T2 补格 ＋ 两条既有订阅者 |
+
+- **第一轮 `/tmp/mut257a.log`**：基线／还原都 `Total: 356`，6 条 RED 但都带 `extra`，
+  另有 **M1 `BUILD FAILED`** 与 **M6 `TIMEOUT`**。
+  - M1 单独复现同一个变异的 `dotnet build` 是 `exit 0`，输出里根本没有 ` error ` 行
+    ⇒ 脚本的 `" error " in out` 是**子串误报**（按 §256「报数口径也会造假」修成
+    只看退出码，并另存 build 原始输出）。第二轮 M1 零 collateral 只红 T1／T2。
+  - M6 第一版删掉 `KickAsync` 的 `SetPhase(Idle)` ⇒ 相位卡 Running、
+    `WhenIdleAsync()` 永不返回 ⇒ 整份 `TIMEOUT`（§253：宽变异打穿夹具的第二种形态）。
+  - 6 条 `extra` 逐格核原始输出确认**没有一处是夹具后果**：§255 T2 共用 `:676` 的
+    `LlmError` 重抛与 `agent/error` 订阅、`PreservesTheStreamFailure...` 同样订阅
+    `agent/error`／同样挂 `RejectingSettlementProjection`、五条 recovery 判据都靠
+    `agent/request-error` 瀑布 ⇒ 按 §254 口径补进 `expected` 并逐条注明。
+- **第二轮 `/tmp/mut257b.log`**：修好 build 判断、补 6 条 collateral，
+  M6 收窄成 `Status` 恒报 Running ⇒ **仍 `TIMEOUT`**。根因：`Status` 虽是只读投影，
+  却被 `ArchiveAdmission` 当成「代理还在不在跑」的状态机输入 —— **「只改 getter」并不窄**。
+  得 7 红 0 绿 1 挂。
+- **第三轮 M6 再收窄**：不再碰任何状态机，只给 `ErrorTurnEnd` 的 `LlmFailure`
+  塞一个 `Status = 500` ⇒ 单跑 `/tmp/mut257_m6.log` 稳定 RED、不挂，唯一 `extra`
+  是 §255 T2（它也把 `failure.Status` 钉成 `null`）⇒ 按实测补 `expected`。
+- **第三轮完整 `/tmp/mut257c.log`**：`MUTATION SUITE: ALL DISCRIMINATING`，
+  `RED=8 GREEN=0 OTHER=0`，八条全 `missed=[] extra=[]`，基线／还原 `Total: 356` 全绿。
+
+### 第 126 次整份
+
+`dotnet build Dsh.slnx` **0 警告 0 错误（2 分 39 秒）**；`run_tests_exe_196.py` 逐工程
+直接跑 exe、`cwd` 钉仓库根、单工程上限 120 秒 ⇒ 45 工程 **5,834 通过 / 5 跳过 / 0 失败**
+（总计 5,839），逐行相加 5,834 ＝ 合计；`compare_baseline_196.py` 刷账前只报
+`Dsh.AgentLoop.Tests` 353 → 356，其余 44 格逐位一致，刷账后 `✅ 所有已测工程逐位一致`。
+`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓。`src` **一行没改**（连续第十六片）；
+`diff_register.py check` **404 条、硬错误 0**（无新号）。后台任务通知又是
+「failed with exit code 0」误报，按实际日志 `done`／`EXIT=0` 判读。
+⚠️ 诊断 M1 时 `write_text(..., newline="")` 改过一次 `ReactLoopAgent.cs` 的 mtime，
+`git status` 报 ` M` 但 `git show HEAD:...` 与工作区**字节完全一致** ⇒ 是 stat 缓存误报，
+`git add` 刷新后干净（`src` 内容 0 改动）。
+
+### 余账
+
+`coverage-edges.spec.ts` 共 **19 条**：§256 落 4、本片落 3 ⇒ **余 12 条**
+（`:116`／`:148`／`:202`／`:254`／`:275`／`:300`／`:350`／`:404`／`:452`／`:482`／`:490`／`:515`）。
+其中 8 条已判结构性挡住或既有同族（见「选片」），剩下 **4 条待核**：
+`:202`（disposed 分支，与 §255 T3 同夹具）、`:452`（unrenderable error chain，
+本仓 `LlmError` 的 `Failure` 会短路 `ErrorChain` ⇒ 死断言风险）、
+`:482`（直射私有 `turn()`，需反射调 `private TurnAsync`）、
+`:490`（pre-step reject → `BlockedTurnEnd`，夹具较复杂）。
+`loop.spec.ts` 余 4 条 A 组、`resume.spec.ts` 余 3 条维持结构性挡住；
+`C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+`C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **只读 getter 也可能被别处当状态机输入**：`Status` 看着只是投影，改恒值却让
+  `ArchiveAdmission` 一直等下去 ⇒ 整份挂住。「只改 getter」不等于窄变异，收窄要先
+  grep 谁在读它。
+- ⚠️ **报数脚本的判断口径也会造假失败**：`" error " in out` 子串误报成 `BUILD FAILED`；
+  单独复现 `exit 0` 才定位。**构建失败只看退出码**，并把原始输出另存。
+- ⚠️ **上游把断言包在 `if (reason.kind === 'error')` 里是最隐蔽的死断言**：
+  reason 不是 error 时整条不执行、全绿。补格要无条件先判类型，再逐字段对。
+- ⚠️ **零请求也可能是正确后果**：插件在 `agent/request` 瀑布里抛错时，模型一次都没
+  被调用；照「请求数 == 1」下笔会把正确实现判红。补格先问「这一步真碰得到吗」。
+- ⚠️ **宽变异两轮都挂时继续收窄，不是补夹具**：M6 从「删 SetPhase」到「Status 恒值」
+  到「只塞一个可选格」，两轮 `TIMEOUT` 都是同一个根因的不同形状。
