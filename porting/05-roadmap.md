@@ -29073,3 +29073,194 @@ T3 补「监听器恰好抛过 1 次」、`agent/status` 迁移恰好 `[running,
   落在 `ReflectService.Register` 且带 `C294` 固定串的按 §252 写 `UNSTABLE`
   （第二层），`c294_names(out)` 按症状自愈仍是兜底，**两层不互相替代**；
   别把真红一并抹掉，也别把偶发当成漏判去补夹具。
+## §267 `tool-order.spec.ts` 的循环层规范工具顺序三条：默认字典序、配置 `toolOrder`、点名未注册工具收成 no-step 回合（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 换族，顺手核出账本一处判重漏项
+
+§266 余账 `contract-regressions.spec.ts` 累计落 **19**、余 **21**，
+`interception.spec.ts` 余 **17**。按 §198 又逐 `describe` 量了一遍：
+这 21 条分散在 **9** 个 `describe`，每个最多 2 条（族 D 余 `:206`／`:259`、
+`turn numbering` 2 条、其余各 1 条），结构性挡住 10 条
+（`:914`／`:942`／`:971` pre-commit validation failure、
+`:1284`／`:1336`／`:1477` 的 `system-prompt/assemble` 异步窗口 `C246`、
+`:1431` 同族覆盖、`:1137` §255 同族、`:1043` §265 按格排除）。
+
+⚠️ **顺手核出一处账本漏项**：`:456`（model-less agent 由 `agent/request`
+瀑布补上 provider/model）其实已由
+`RequestReconstructionTests.TheRequestWaterfallCanSupplyTheModelForAModellessAgent`
+落过（判 `Provider == "mock"`／`Model == "mock"`／一条 header），
+此前余账把它算进「余」是判重漏项 ⇒ **按 §198 重量修正为累计落 20、余 20**；
+只在本片注明，不改写历史表格（§175）。
+又核出 `tool-order.spec.ts`（**4** 条、**1** 个 `describe`）整族未动 ⇒
+按「支线凑不成一族就换族」取它的 **`:70`／`:90`／`:98`**：
+覆盖同一条规则的**默认规范顺序／配置 `toolOrder`／配置错误收成 no-step 回合**
+三条路。`:82`（任意注册顺序同一结果）留余账。
+
+⚠️ **不是既有同族判据的重复，逐一点名**：
+① `Dsh.SystemPrompt.Tests/ToolOrderTests.cs` 三条判的是 **`SystemPrompt` 装配层**的
+`ToolOrder.Validate`／`Apply`（字典序、`<unlisted-tools>` 插入位置、
+空配置与空表分开），**不经过循环、不落 `request/header`、不交给适配器**；
+`SystemPromptScopeTests.AToolOrderEntryRestrictedAwayIsANormalAbsenceWhileATypoStillThrows`
+与 `RunCodeWireTests.RejectsTheAssemblyWhenToolOrderNamesANativeToolPtcNoLongerContributes`
+同样是装配层的校验抛错，判的是异常文案而不是「循环把它收成 no-step 回合」。
+② `RequestReconstructionTests` 判请求重建的 header 相等／工具历史，
+不判「工具注册顺序不得泄漏到下游」这一格。
+③ 全目录搜 `zulu`／`'zulu', 'alpha', 'mike'`／`tool-order.spec.ts` **零命中**。
+**「装配器判过」≠「接缝判过」**（§253／§262）：值要经过
+`SystemPrompt.Assemble` → `RequestHeaderEvent` 落盘 →
+`SessionRequestHeader.Fold` → `GenerateOptions.Tools` 四道。
+
+### 三条上游字面量
+
+```ts
+// :70  logs the request/header with tools in canonical order, not registration order
+expect(header?.tools?.map(tool => tool.name)).toEqual(['alpha', 'mike', 'zulu'])
+expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toEqual(['alpha', 'mike', 'zulu'])
+expect(Object.isFrozen(adapter.requests[0])).toBe(true)
+expect(adapter.requests[0]?.sessionId).toBe(agent.session.id)
+
+// :90  honors a configured toolOrder in the logged header and the dispatched request
+const { agent, adapter } = await runTurn(['alpha', 'zulu', 'mike'], ['zulu', TOOL_ORDER_REST])
+expect(header?.tools?.map(tool => tool.name)).toEqual(['zulu', 'alpha', 'mike'])
+expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toEqual(['zulu', 'alpha', 'mike'])
+
+// :98  closes a no-step turn when toolOrder names an unregistered tool
+expect(adapter.requests).toHaveLength(0)
+expect(foldRequestHeader(agent.session.snapshotEvents())).toBeUndefined()
+expect(agent.session.snapshotEvents().some(e => e.type === 'turn/start')).toBe(true)
+expect(agent.session.snapshotEvents().some(e => e.type === 'turn/end')).toBe(true)
+expect(agent.session.snapshotEvents().some(e => e.type === 'step/start')).toBe(false)
+expect(agent.session.snapshotEvents().some(e => e.type === 'step/end')).toBe(false)
+```
+
+### 生产接缝链
+
+`SystemPrompt.Assemble` 的 `Tools = ToolOrder.Apply(collected, _toolOrder, knownNames)`
+（未配走 `SortedBy` 字典序；配了把点名放前、其余按字典序插在
+`<unlisted-tools>` 位；点名未注册则抛 `InvalidOperationException`）→
+`ReactLoopAgent.BuildRequest` 把 `tools` 写进 `EpochHeader.Tools`、
+经 `SessionRequestHeader.CanonicalHeader` 规范化后落 `RequestHeaderEvent` →
+`SessionRequestHeader.Fold` 取最后一个头 →
+请求投影的 `Tools = header.Tools` 交给适配器。
+⚠️ `SystemPrompt.Assemble` 在 `DecideStepAsync` 的最前面，
+所以 `:98` 的抛错发生在 `StepStartEvent` 之前 ⇒ 自然收成 no-step 回合。
+
+### 上游盲区／形状差异
+
+① 无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`；
+`harness(adapter)`／`waitForIdle` ⇒ `StartAsync`／`WhenIdleAsync()`（§254）；
+显式 `store.Create(ctx, id)` 传 caller（§255）。
+② `foldRequestHeader(...)` ⇒ `SessionRequestHeader.Fold(log)`（`EpochHeader?`），
+`header?.tools?.map(name)` ⇒ `EpochHeader.Tools` 的 `ToolSchema.Name`；
+`adapter.requests[0].tools` ⇒ `GenerateOptions.Tools`。
+③ `defineContentToolFixture({ parameters: {} })` 不校验 schema
+vs `DefineTool.Create` 校验 ⇒ 参数写合法空形状、补 `ToolOutputSpec`
+（§261 同款夹具写法等价物，不新增差异号）。
+④ `TOOL_ORDER_REST` ⇒ `PromptOrders.ToolOrderRest`；
+`SystemPromptConfig.toolOrder` ⇒ `SystemPromptConfig.ToolOrder`；
+`adapter.requests[0].sessionId` ⇒ `GenerateOptions.SessionId`（`C076` 裸字符串）。
+⑤ ⚠️ `expect(Object.isFrozen(adapter.requests[0])).toBe(true)` 在 C# 没有等价物：
+本仓 `GenerateOptions`／`ToolSchema` 是 `sealed record`、属性全 `init`-only，
+构造后不可变由类型系统保证 ⇒ **夹具写法等价物，不新增差异号**；
+改钉等价后果「请求从日志 header 重建」——
+`Fold` 的 tools 与 `GenerateOptions.Tools` **逐位一致**。
+⑥ 上游 `harness` 的 `personaPrefix: 'stable base'` 是夹具固定文本、
+三条断言都不判它 ⇒ 本片不传，同为等价物。
+
+### 判据补格（上游没断过的那一半）
+
+三条都补请求次数、`request/header` 恰好一条（成功路径）、
+`turn/end` 恰好一条、状态 Idle；
+T1／T2 补 header 与 request 的 tools **逐位相等**（不只是各自等于字面量）、
+`CompletedTurnEnd`；T3 上游只判「没有 X」的六格，
+补「`Fold` 真的返回 null」、`turn/start`／`turn/end` 各恰好一条、Idle。
+**断言写在动作的后果上；否定断言配正对照；零请求也可能是正确后果。**
+
+### 变异：两轮收口
+
+`porting/scripts/mut_loop_level_tool_order.py`，**跨三个工程**
+（`src/Dsh.SystemPrompt`／`src/Dsh.AgentLoop`／`src/Dsh.Session`，按子目录各存一份
+pristine），只跑 `Dsh.AgentLoop.Tests.exe`；沿用 §261–§266 的四层自愈
+（BASELINE／变异轮 `TIMEOUT`／RESTORE 各一次自愈重跑 ＋ `FLAKY` ＋
+**`c294_names(out)` 按症状族**识别两种形状，`extra` 全为偶发才重跑，
+重跑仍有 `extra` 如实记、真红抹不掉）。
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | 未配 `toolOrder` 时不再排序 | 只碰默认路，T1 红 |
+| M2 | 配置路径不插入 `rest` | 只碰配置路，T2 红 |
+| M3 | 不再校验未注册工具 | 只碰失败路，T3 红 |
+| M4 | `Validate` 恒返回 null（配置当没配） | T2／T3 红 |
+| M5 | 装配不带工具表 | 宽变异 `RED-BUT-COLLATERAL`，T1／T2／T3 一起红 |
+| M6 | `request/header` 落盘不带工具表 | T1／T2 红 |
+| M7 | 请求投影不再从日志 header 取工具表 | T1／T2 红 |
+| M8 | `CanonicalHeader` 丢掉工具表 | T1／T2 红 |
+
+- **第一轮** `/tmp/mut267a.log`：**8 红 0 绿**，基线／还原 **386 全绿**，
+  5 条变异有 `extra`（M1 1／M5 2／M6 2／M7 3／M8 2 条）。
+  按堆栈分开处置：`LogsAdditionsBoundToTheNewHeaderAndRemovalsWithoutOne` 与
+  `TheToolHistoryUpdateIdentitiesComeFromTheLoggedDeveloperMessages` 是
+  **工具表失真的同因真红**（`["fetch","search"]` 换序／全空）⇒ 逐条抄进 `COLLATERAL`；
+  M7 的 `AFinishErrorWithoutACodeEndsTheTurnAsUnknown` 带固定串
+  `service "llm" has no isolation label` 是 `C294` 偶发，而
+  `ConfigDrivenCreateUsesAFreshSessionPerRun` 是 **`C294` 的第三种形状** ——
+  `StartAsync` 里 `Assert.IsType<AgentRegistry>` 拿到 null（服务注册竞态、
+  没有固定串，`c294_names(out)` 的症状族接不住）⇒ 两条都与 M7 的被测路径
+  （`Tools = header.Tools` ⇒ null）无因果，按 §252 写 `UNSTABLE["M7"]`。
+  **`UNSTABLE` 与按症状自愈两层不互相替代，同因真红不抹掉。**
+- **第二轮** `/tmp/mut267b.log`：**8 红 0 绿、1 个问题**：M3 的两条 `extra`
+  `RendersACodedErrorThrownFromAPlugin`（`C294` 固定串）与
+  `ALoopUnloadAbortsAPendingSetupAndReleasesBothIds`（**`C294` 第四种形状** ——
+  `NullReferenceException` 落在 `EffectHandle.DisposeCoreAsync` →
+  `AgentLoop.Prepare.DisposeLifecycleAsync`，卸载时 effect target 为 null）
+  都与 M3 的被测行（未知工具校验）无因果 ⇒ 按 §252 写 `UNSTABLE["M3"]`，
+  `c294_names(out)` 按症状自愈仍是兜底，两层不互相替代。
+- **第三轮** `/tmp/mut267c.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`、基线／还原 **386 全绿**，
+  `--check` 八条锚点各命中 1 次。判别性由
+  **M1（只碰默认路）／M2（只碰配置路）／M3（只碰失败路）** 三条
+  分别只红 T1／T2／T3 的窄变异独立证明；M5 如实记宽变异，不冒充判别性。
+
+### 整份与账本
+
+**第 136 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,864 通过 / 5 跳过 / 0 失败（总 5,869）**，逐行相加＝合计；
+只动 `Dsh.AgentLoop.Tests` 一格 383 → **386**，其余 44 格逐位一致
+（`compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+`dotnet build Dsh.slnx` **0 警告 0 错误**；`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`src` **一行没改**（连续第二十六片）。
+
+### 余账
+
+- `tool-order.spec.ts` 4 条累计落 **3**、余 **1**（`:82` 任意注册顺序同一结果）。
+- `contract-regressions.spec.ts` 按 §198 重量修正为累计落 **20**、余 **20**
+  （此前余账把已落的 `:456` 算进「余」，本片已注明、不改写历史表格）；
+  `interception.spec.ts` 余 **17**。
+- 三条主线维持封口；`C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、
+  `C338` 另一半、`C362`／`C363` 不变。
+- B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「支线凑不成一族」也是换族的充分理由**：余 21 条分散在 9 个
+  `describe`、每个最多 2 条时，与其硬凑三条跨 describe 的判据，
+  不如按 §198 重新盘一遍 **68 个上游 spec**，挑一个整族未动的
+  `tool-order.spec.ts`（4 条、1 个 `describe`）。
+- ⚠️ **账本说「没落」也可能说反**：`:456` 已由
+  `RequestReconstructionTests.TheRequestWaterfallCanSupplyTheModelForAModellessAgent`
+  落过，只是头注只写行号不写 spec 名（§253 同款教训）。
+  **按 §198 重量修正口径，别改写历史数字。**
+- ⚠️ **`Object.isFrozen` 这类 JS 形状差，若类型系统已经保证，就改钉等价后果**：
+  本片改钉「请求从日志 header 重建」的逐位一致，不新增差异号、
+  也不把正确实现判红。
+- ⚠️ **警告即错误的仓里，删一行可能引入「赋值后未使用」**：
+  M2 要用 `rest.Take(0)` 保住使用点，而不是直接删 `ordered.AddRange(rest)`。
+- ⚠️ **`C294` 至少有四种形状**：两种带固定串
+  （`service "llm" has no isolation label`／`non-concurrent collections must have
+  exclusive access`），第三种是 `StartAsync` 里 `Assert.IsType<AgentRegistry>`
+  拿到 null，第四种是 `EffectHandle.DisposeCoreAsync` →
+  `AgentLoop.Prepare.DisposeLifecycleAsync` 的 `NullReferenceException`
+  （卸载时 effect target 为 null）。后两种**没有固定串，按症状族识别接不住**
+  ⇒ 按 §252 按变异标号写 `UNSTABLE`（第二层），
+  与 `c294_names(out)` 的按症状自愈**不互相替代**；
+  先核 `extra` 走的不是被测路径、且基线／还原干净，别把同因真红一并抹掉。
