@@ -30412,3 +30412,252 @@ isolation label` 不是同一形状**）。单工程 exe **连跑三次均 374 /
 - ⚠️ **本仓结构性恒真的上游断言要改钉等价后果**：没有 hook 协议层时
   「没有 `hook/*` 事件」永远为真 ⇒ 改钉 `user/message` 恰好三条、
   来源与落盘顺序逐字可数，多一条就红。
+
+## §274 `packages/core/agent-loop/tests/properties.spec.ts` 的调度性质三条：同步 burst／顺序 send／混合 settle 都保持「一条消息一个严格递增的回合」（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 换族，落在「规划过但一直没落」的属性测试族
+
+§273 收口 `worked example` 之后的余账：`interception` 14（`agent/created` 三条已被
+`ResumeRoundTripTests`／`AgentRegistryTests`／§273 T1 逐格覆盖；`agent/pre-step`
+余下的是 `await Promise.resolve()` 微任务时序族）、`derived-cache` 第二 `describe` 3
+（`:111` 的引用身份已被 `SurfaceFoldTests` 的 `Assert.Same`、`:125` 被 `Assert.Null` 覆盖）、
+`tool-order` 1、`contract-regressions` 20（分散在 9 个 `describe`，最大的
+`abort during tool execution` 已被 §262 落 3 只剩 2）。按「支线凑不成一族就换族」
+重新量 68 个 core spec，逐支复核「结构性挡住／已覆盖／重量太大」的旧判断：
+
+| 候选 | 复核结果 |
+|---|---|
+| `serial-listener-review.spec.ts`（3 条同族） | 夹具要 `dsh-file-reference-local`／`dsh-subagent*`／`sessionController`／`mountAgentLoopTestDependencies` 等多个未移植包 ⇒ 真缺口，不是「换夹具」能补 |
+| `request-freeze.spec.ts`（4 条） | 全靠 `Object.isFrozen`／`vi.spyOn(values, 'deepFreeze')`／`structuredClone`／`Session.fromRestore`，本仓不可 mock 模块函数 |
+| `system-prompt-admission.spec.ts`（5 条 + `describe.each`） | 要 `installModelSelection`／`toPiContext`／`deferLoading`／`tool-addition` developer 消息等未移植形状 |
+| `canonical-envelopes.spec.ts`（34 次执行） | 已被 `CanonicalEnvelopeTests`（114 条）＋`NativeCodecTests`（12 条）覆盖（roadmap `:4134`） |
+| `execution-mode.spec.ts`（10 条） | §241 已落 6、余 4 条各有独立结构性理由：`EventCallback` 返回类型恒不是 `Task`、枚举等价于 object-tagged union、`'yes'` 中间态在 `Func<object?, bool>` 上不可表达（`C305`）、`schemas()` 组合保证（`C302`）；第 5 条的等价物在 `DefineTool.Create` 的 `Validate(args).Count == 0 && concurrencySafe(args)` 包装里 |
+| `fork.spec.ts`（3 个 describe／22 条） | 已被 `SessionStoreForkTests`（13 条）＋`SessionForkSeedTests`（16 条）逐格覆盖，只剩 `:406` 单条 |
+| `agent/created` 三条（`interception.spec.ts`） | 逐格重判后确认真封口：`ResumeRoundTripTests.AgentCreatedFiresStartupForCreateAndResumeForResume` 判 `sources == [Startup]`、`AgentRegistryTests` 两条判抛错回滚、§273 T1 判「注入进首请求 + 来源落盘」 |
+
+**唯一一个整 `describe` 三条、生产行为本仓具备、而 `test/` 与账本里零引用的族**是
+`packages/core/agent-loop/tests/properties.spec.ts` 的
+`describe('agent loop scheduling properties')`（`:110`／`:138`／`:160`）。
+roadmap 第 174 行只写了「属性测试对应上游 `properties.spec.ts`」的规划，从未落地；
+`test/**/*.cs` 搜 `FsCheck`／`properties.spec.ts` 零命中。
+三条同写一个不变量：**每条发出的消息恰好占一个回合、回合号严格递增、
+状态迁移合法**，差别只在调度方式（同一个 tick 连发／逐条等静默／混合）。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `ReactLoopAgentTests.AFollowupOpensOneTurnAndOneStep` 只发**一条**，
+判「一次 followup 开一个回合一步」，不判 N 条排队时的映射。
+② `BoundaryObserverContainmentTests` 的
+`Assert.Equal(new List<long> { 1, 2 }, ...)` 是**两条**回合编号，且是
+「观察者抛错后仍收敛」的补格、两条 send 之间明确等过 idle ⇒
+不判同步 burst、不判 `userMessageCountsByTurn`、不判状态轨迹。
+③ `ConsumedWorkTests` 是手工 `Session.Append` 构造事件喂**读侧投影**，一次驱动器都没跑。
+④ `AbortedToolBatchContextsTests` 判中止批次的 contexts，不是 FIFO 排队。
+⑤ `ConfiguredStartupTests` 判配置启动的 2 个 `turn/start`，是启动路径不是调度性质。
+⑥ `TurnBoundaryDecisionsTests` 判一个回合内的决定分支，不判跨回合编号。
+**「两条回合编号判过 ≠ 任意 N 条消息在三种调度下都一消息一回合判过」**（§253）。
+
+### 三条上游字面量
+
+```ts
+// :110  a synchronous burst gives every message its own strictly increasing turn
+// fc.array(fc.string({minLength:1}), {minLength:1,maxLength:6}), numRuns: 25
+for (const text of texts) agent.followup(createUserMessage({ ... text ... }))
+await idle
+expect(userMessageTexts(agent)).toEqual(texts)
+expect(turnNumbers(agent)).toEqual(texts.map((_, i) => i + 1))
+expect(turnEndNumbers(agent)).toEqual(texts.map((_, i) => i + 1))
+expect(userMessageCountsByTurn(agent)).toEqual(texts.map(() => 1))
+expect(trace).toEqual(['running', 'idle'])
+
+// :138  sequential sends each get their own turn with increasing numbers
+// numRuns: 20；每条 send 之间 await idle
+expect(turnNumbers(agent)).toEqual(texts.map((_, i) => i + 1))
+expect(userMessageTexts(agent)).toEqual(texts)
+
+// :160  mixed settled and same-tick sends preserve one turn per message
+// numRuns: 25；每步 { text, settle }，settle 才 await idle
+expect(userMessageTexts(agent)).toEqual(steps.map(s => s.text))
+expect(turns).toEqual(steps.map((_, i) => i + 1))
+expect(turnEndNumbers(agent)).toEqual(turns)
+expect(userMessageCountsByTurn(agent)).toEqual(steps.map(() => 1))
+```
+
+### 生产接缝链
+
+`ReactLoopAgent.Followup` = `Send(message, InboxTarget.NextTurn, true)`（`:251`）
+→ `Inbox.Splice(NextTurn, int.MaxValue, 0, [message])` → `WakeDriver`（`:337`）：
+相位不是 Idle 时只返回（活着的驱动器自己认领队列里的活），是 Idle 时
+`SetPhase(new RunningAgentPhase(..., LastTurn, 0, false))` 并 `_ = KickAsync(driver)`。
+`KickAsync` 是 `while (await TurnAsync())`（`:368`）「一直跑到没有回合要跑」；
+`TurnAsync` 每个回合 `var turn = phase.Turn + 1` → `Session.Append(new TurnStartEvent(turn))`
+→ `Inbox.Claim(target, turn)`；`ReactLoopInbox.Claim`（`:109`）对 `NextTurn`
+**一次只认领一条**（`Mutate(InboxTarget.NextTurn, 0, 1, [], discardRemoved: false)`）——
+这正是「一条消息一个回合」的闸门。收口在 `:520`
+`Session.Append(new TurnEndEvent(turn, turnEnds ?? new CompletedTurnEnd()))`，
+`KickAsync` 的 `finally` 里 `SetPhase(new IdleAgentPhase(turn))`；
+`SetPhase`（`:1329`）只在对外可见状态真的变化时 `_dispatch.EmitStatus(status)`。
+`BuildStepRequestAsync` 的 `:910` `foreach (var message in enter.Messages)`
+把认领到的消息逐条落 `user/message`（`:925`）。
+
+### 上游盲区／形状差异（夹具写法等价物，不新增差异号）
+
+① 上游 `fc.assert(fc.asyncProperty(fc.array(fc.string(...))), { numRuns: 25 })`
+是 fast-check 属性测试；本仓 `test/` 没有属性测试设施 ⇒ 改用**固定边界样本**
+（1／2／6 条 = 上游 `minLength:1`／`maxLength:6`；顺序族 1／3／5 条 = `maxLength:5`），
+每组覆盖同一条不变量；期望值仍按上游 `texts.map((_, i) => i + 1)`／
+`texts.map(() => 1)` 逐格生成。
+② 上游 `ctx.agentLoop.create(SessionId('a'), ...)` ⇒ 无装载层（`C264`），
+照 §237 起惯例直接 `new ReactLoopAgent(...)`；这三条不判创建公告，
+连 `AgentRegistry` 都不需要。
+③ 上游 `EchoAdapter` 每次都回同一个 `'ok'` ⇒ 本仓 `ScriptedAdapter` 的
+`script[Math.Min(index, script.Count - 1)]` 本来就会重复最后一趟，
+只给一趟 `TextScript("ok")` 即可。
+④ 上游 `nextIdle` 订阅 `agent/status` 的 idle 边 ⇒ 本仓 `WhenIdleAsync()` 等静默（§254）；
+顺序族逐条等、混合族按需等、最后统一等。
+⑤ 上游 `recordStatus` 收字符串 `'idle' | 'running'`，`expect(trace).toEqual(['running','idle'])`；
+本仓 `AgentStatus` 是封闭枚举 ⇒ 夹具逐值映射回上游字面量，**期望值仍逐字抄上游**（§273 同款）。
+⑥ 上游 `assertLegalStatusTrace` 的「值只能是 idle／running、相邻不重复」在本仓由
+两态枚举＋`SetPhase` 去重**结构性恒真** ⇒ 改钉等价后果：状态通知恰好 2 条、
+首 running 末 idle、没有重复（与第 ⑤ 格合钉）。
+⑦ 上游 `userMessageTexts` 用 `content.flatMap(...).join('')` ⇒
+本仓 `string.Concat(Content.OfType<TextBlock>().Select(b => b.Text))`；
+`turnNumbers`／`turnEndNumbers`／`userMessageCountsByTurn` ⇒
+`SnapshotEvents()` 上的类型谓词投影（`OfType<TurnStartEvent>()` 等）。
+⑧ ⚠️ **同步 burst 的「同一个 tick」要靠可控闸门**：上游靠 JS 微任务边界，
+N 次 `followup` 都在驱动器真正开跑之前排队，于是状态轨迹只有一段
+`running → idle`；本仓 `KickAsync` 是 `Task`，纯同步脚本会让第一趟模型请求当场结算完，
+后续 `Followup` 各自再唤醒一次 ⇒ **实测第一版得到
+`['running','idle','running','idle']`**。照 §254「`Promise.resolve()` ⇒
+`TaskCompletionSource` 可控闸门」的等价物，夹具给**首趟请求**挂一个未放行的 TCS：
+发完 N 条之后才放行，于是所有消息确实在驱动器开跑前排好队，
+上游 `:129` 的字面量 `['running','idle']` **逐字成立**；并补一格
+「闸门未放行时 `WhenIdleAsync()` 不许完成」钉住闸门真的挂住了活动。
+这是测试夹具的时序等价物，**不是产品差异、不新增差异号**。
+
+### 判据补格（上游没断过的那一半）
+
+三条上游只判日志里的消息文本／回合编号／每回合消息数；
+「回合开了但模型一次没调」「`turn/end` 不是 completed」「结束时还停在 running」
+也全绿 ⇒ 每条都补请求恰好 N 次、`turn/end` 恰好 N 条且全部 `CompletedTurnEnd`、
+每回合恰好 1 条 `user/message`、终局 Idle。
+T1 另补「闸门未放行时 `WhenIdleAsync()` 不许完成」，与上游 `['running','idle']`
+合钉「N 个回合在同一个驱动器活动里跑完」；
+T3 另补「全 same-tick／全 settled／交替」三组都得到同一映射
+（调度时序不改变消息到回合的对应）。
+**断言一律写在动作的后果上；否定断言配正对照；「位置」也是判据。**
+
+### 变异：三轮收口＋两轮复跑
+
+`porting/scripts/mut_scheduling_properties.py`，**只在 `src/Dsh.AgentLoop`
+一份 pristine（30 个 `.cs`）里**，改到两个源文件：`ReactLoopAgent.cs`
+（回合编号／`KickAsync` 循环／状态通知／消息落盘／`Followup` 边界）与
+`ReactLoopInbox.cs`（`Claim(NextTurn, …)` 一次只认领一条）；
+只跑 `Dsh.AgentLoop.Tests.exe`。沿用 §261–§273 的四层自愈。
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | `Claim` 的 `0, 1` ⇒ `0, int.MaxValue`（一次认领全部） | **只红 T1**（T2／T3 绿得有理） |
+| M2 | `var turn = phase.Turn + 1` ⇒ `phase.Turn` | 三条 ＋同因 27 条既有编号判据 |
+| M3 | `KickAsync` 的 `while (await TurnAsync())` ⇒ 只跑一次 | **只红 T1** ＋同因 `KeepInboxParksQueuedWorkAfterAnActiveTurnAborts` |
+| M4 | `Session.Append(new TurnStartEvent(turn))` ⇒ 落两次 | 三条 ＋同因 21 条既有边界判据 |
+| M5 | `SetPhase` 的 `_dispatch.EmitStatus(status)` ⇒ 发两次 | **只红 T1** ＋同因三条状态通知判据 |
+| M6 | `new TurnEndEvent(turn, …)` ⇒ `turn + 1` | 三条 ＋同因 9 条既有编号判据 |
+| M7 | `user/message` 落盘的 `else` 分支 ⇒ `_ = message;` | 三条 ＋同因 33 条既有落盘判据 |
+| M8 | `Followup` 的 `InboxTarget.NextTurn` ⇒ `NextStep` | **只红 T1** ＋同因三条 inbox 判据 |
+
+- **第一轮** `/tmp/s274-mut1.log`：**8 红 0 绿**，基线／还原 392 全绿。
+  ⚠️ **M1／M3／M8 的 T2／T3 绿得有理**：顺序族每条 send 之间等过 idle、
+  队列里始终只有 1 条；混合族没有闸门、每条 `Followup` 各自唤醒 ⇒
+  `int.MaxValue`／单次循环／`NextStep` 三种改法在这两种调度下**都没有落差**
+  ⇒ 按实测收 `expected` 为 `[T1]`，不是漏判、不补夹具。
+  ⚠️ **M4／M7 第一版（`enter.Messages.Reverse()` / `.Take(1)`）三条全绿得有理**：
+  本族每个回合**恰好一条**消息，反序与截断结构性无落差 ⇒
+  按 §253 **换变异落点、不补夹具**（M4 换到 `turn/start` 落两次、
+  M7 换到 `user/message` 不落盘）。
+  其余 `extra` 全是同因既有落点，逐条点名抄进 `COLLATERAL`（M2 27 条、
+  M5 3 条、M6 9 条、M3 1 条、M8 3 条）。
+- **第二轮** `/tmp/s274-mut2.log`：**7 红 0 绿 1 `TIMEOUT`**，M1／M2／M3／M5／M6／M8
+  六条全 `missed=[] extra=[]`，只剩 M4 的 21 条同因 `extra`。
+  ⚠️ **M7 第二版「`Claim` 一条都不认领」两次有界跑都 `TIMEOUT`**：
+  消息永远留在队列里，驱动器会一直开空回合（§253／§266 同族）⇒
+  按「**`TIMEOUT` 收窄或换落点，不补夹具**」换成「认领照常移除、
+  但 `user/message` 不落盘」，队列不会空转。M4 的 21 条按实测补进
+  `COLLATERAL`。
+- **第三轮** `/tmp/s274-mut3.log`：**8 红 0 绿**，只剩 M7 换落点后的
+  33 条同因 `extra`（凡是判 `user/message` 落盘的既有判据）⇒ 按实测补、
+  不预判、不改宽 expected 去凑。M3 触发一次 `FLAKY` 自愈
+  （`ACompletedRecoveryWithoutAnActionLeavesTheFailedTurnTerminal` 症状命中 1 条），
+  重跑后干净；按 §252「`extra` 全部命中才重跑」的口径执行。
+- **第四轮** `/tmp/s274-mut4.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`，`--check` 八条锚点各命中 1 次。
+  判别性由 **M1（只碰 T1 的 Claim 闸门）／M3（只碰 T1 的活动循环）／
+  M5（只碰 T1 的状态轨迹）** 三条零／一条 collateral 的窄变异独立证明；
+  M2／M4／M6／M7 如实记同因宽落点，不冒充判别性证明。
+- **第五轮** `/tmp/s274-mut5.log`：稳定性复跑，同样 `ALL DISCRIMINATING`，
+  还原后 `git diff -- src` 归零、基线／还原均 392 / 0 / 0。
+
+### 整份与账本
+
+**第 143 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,885 通过 / 5 跳过 / 0 失败（总 5,890）**，逐行相加＝合计；
+只动 `Dsh.AgentLoop.Tests` 一格 389 → **392**，其余 44 格逐位一致
+（刷表后 `compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+
+⚠️ **全量构建后整份首跑一次全绿**：`dotnet build Dsh.slnx --no-incremental`
+**0 警告 0 错误**（3 分 51 秒）之后的整份首跑（`dsh-tests-143.log`）直接给出
+5,885 / 5 / 0，**没有出现 §272／§273 那种 1 条冷构建偶发红** ⇒
+按 §252 不触发自愈重跑、不 A/B 不归因，也不为「凑一次重跑」再造读数。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+
+`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`git diff --check` 干净；
+`src` **一行没改**（连续第三十三片）。
+
+⚠️ **基线表插行位置**：`11-test-baseline.md` 表头之后第一行是
+`Dsh.AgentLoop.Tests` 按新→旧的历史快照（§273 的 `| 389 |`），
+`compare_baseline_196.py` 的 `setdefault` 取同名第一行 ⇒ 本片新行 `| 392 |`
+插在 `| 389 |` **之前**，第 143 次刷新记录插在第 142 次之前。
+
+### 余账
+
+- `agent-loop/tests/properties.spec.ts` 的
+  `describe('agent loop scheduling properties')` **3 条整族收口**，该 spec 归零；
+  roadmap 第 174 行那条「属性测试对应上游 `properties.spec.ts`」的规划
+  第一次有了落点。
+- `session/tests/properties.spec.ts` 的 6 条本片未取，留待后续按 §198
+  逐格判重（`deriveMessages` 确定性／seq 单调／replay-from-seed／
+  非消息事件不影响派生／frozen 契约）。
+- `interception` 余 **14**、`derived-cache` 第二 `describe` 余 **3**、
+  `tool-order` 余 **1**、`contract-regressions` 余 **20** 不变；
+  三条主线维持封口。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「规划过但没落」也要按引用计数重盘**：roadmap 第 174 行写着
+  「属性测试对应上游 `properties.spec.ts`」，但 `test/**/*.cs` 搜
+  `FsCheck`／`properties.spec.ts` **零命中**。账本里的「规划」不等于「已落」，
+  也不等于「结构性挡住」；这次是余账里唯一一个整 describe 三条、
+  生产行为本仓具备、而测试与账本都零引用的族。
+- ⚠️ **「一条消息一个回合」的闸门在 `ReactLoopInbox.Claim` 的 `0, 1`，
+  不在 `KickAsync` 的循环**：M1（一次认领全部）只红同步 burst，
+  M3（一次活动只跑一个回合）也只红同步 burst —— 两个方向合起来
+  才把「排队边界」和「活动边界」分清。
+- ⚠️ **属性测试换固定边界样本时，要按上游 `minLength`／`maxLength` 取边界**：
+  1／2／6 条与 1／3／5 条覆盖 `fc.array` 的两端；期望值仍按上游
+  `texts.map((_, i) => i + 1)` 动态生成，不是把 N 写死。
+- ⚠️ **「每个回合恰好 1 条消息」时，反序／截断类变异结构性无落差**：
+  `Reverse()`／`Take(1)` 三条全绿得有理 ⇒ 换落点，不补夹具、不改样本去凑红。
+- ⚠️ **「一条都不认领」会让队列空转挂住**：`Claim` 的 `0, 0` 两次有界跑
+  都 `TIMEOUT`；换成「认领照常移除、但不落盘」才有落差且不挂。
+- ⚠️ **JS 的「同一个 tick」在本仓要靠 TCS 闸门复现**：纯同步脚本会让
+  `KickAsync` 在第一次 `Followup` 返回前跑完首回合，状态轨迹变成
+  两段 `running→idle`；给首趟请求挂一个未放行的 `TaskCompletionSource`
+  （§254 的 `Promise.resolve()` 等价物）后，上游
+  `['running','idle']` 字面量逐字成立，这是夹具时序等价物、不新增差异号。
+- ⚠️ **「两条回合编号判过」≠「任意 N 条消息在三种调度下都一消息一回合判过」**：
+  `BoundaryObserverContainmentTests` 的 `new List<long>{1,2}` 是观察者抛错场景的补格，
+  不判同步 burst、不判 `userMessageCountsByTurn`、不判状态轨迹。
