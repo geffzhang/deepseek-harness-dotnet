@@ -30227,3 +30227,188 @@ T2 补表面节点数正对照、replace 前持有的快照**不增长也不缩�
 - ⚠️ **`Array.Empty<T>()` 的 `Count` 是方法组**：警告即错误仓里
   `nodes.Count` 会变成 `CS0019`／`CS0428` 编译失败；用
   `new List<T>()` 保住 `Count` 属性。构建失败只看退出码、另存原始输出。
+
+## §273 `packages/core/agent-loop/tests/interception.spec.ts` 的 `worked example` 三条：四条规范缝在一次放行回合里同时生效、破坏性提示词被前步否决成 blocked、拆解插件 fiber 撤掉全部监听器（判据 3 条、变异 8 条 8 红）
+
+### 选片：推翻历片「`C264` 结构性挡住」的旧判断
+
+§272 的候选表把 `worked example` 三条判成「`agent/created` 必须由 `AgentRegistry.CreateAsync`／`AgentLoop` 创建路径发公告，而本仓夹具是 `new ReactLoopAgent(...)`（绕过注册表）⇒ 换整条创建路径的夹具重量远大于收益，仍结构性挡住」；§260 头注（第 36–38 行）与 §261 头注（第 28–30 行）也把这一族留成余账，理由是「要靠 `ctx.plugin(NativeGuard)` 的装载层（`C264`）与 HMR 拆 fiber」。按 §198 逐 `describe` 重盘时复核生产接缝，**两条理由都不成立**：
+
+- `AgentRegistry.Enter(IAgent, IAgent?)` 与 `AnnounceAsync(IAgent, SessionStartSource, CancellationToken?)` 都是 `public`。夹具不需要改造整条创建路径，只需显式把创建公告发出来：`Enter(stack.Agent, null)` → `AnnounceAsync(stack.Agent, SessionStartSource.Startup)`。`AgentEvents.Carrier(agent)` 造的 `ScopedCarrier.Target(agent, agent)`，其 `Admits` 对未打标的监听器恒为 `true`（`src/Dsh.Scope/ScopedCarrier.cs:83`）⇒ 挂在插件子 ctx 上的四条监听器都收得到。
+- `Context.Plugin(Plugin, object?)` 返回一个**真子 fiber**；`PluginCallback` 收到的 `ctx` 是它自己的子 `Context`，四条 `ctx.On(...)` 的清理条目由 `EventService.Register(caller, ...)` 记在 `caller.Fiber` 上 ⇒ `await fiber.DisposeAsync()` 就是上游 `await fiber.dispose()` 的等价物。装载后先 `AwaitAsync()` 等激活（§252 同款）。
+
+`interception.spec.ts` 共 **23** 条、5 个 `describe`（逐格相加 14＋3＋2＋1＋3＝23），末尾这族 **3** 条同属一族：一个原生插件只订阅四条规范缝、返回强类型决定，既不需要 hook 协议、也不需要 `hook/*` 日志。§260 落了 `agent/pre-step` 三条、§261 落了工具拦截族三条，这一族是余账里最后一个能凑成三条同族的 `describe`。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `PreStepPayloadTests`（§260）三条只挂 `agent/pre-step` **一条缝**，判的是载荷坐标与默认 `next()`，零创建公告、零工具门、零 fiber 拆解。
+② `ToolInterceptionContextsTests`（§261）三条只挂 `tools/post-execute`／`tools/pre-execute`，判 `additionalContexts` 的落盘位置，零创建公告、零前步否决、零 HMR。
+③ `AgentRegistryTests`／`ResumeRoundTripTests`／`AgentLoopFactoryTests` 的 created／lifecycle 判据走的是注册表自己的生命周期边（`Enter`／`AnnounceAsync`／`EmitDisposed`），从没判过「创建公告的监听器往 inbox 注入一条站位指令」。
+④ `UnloadInterruptionTests`（§252）／`DisposalOutcomeTests` 的 fiber 拆解判的是**工厂／后端打开挂住**时的回滚，不是「四条监听器一起从全局表撤掉」。
+⑤ `FailedPathBoundaryRecoveryTests`（§265）的 reject 走 `agent/error` 抛错监听器，不是前步策略否决。
+**「原语判过 ≠ 接缝判过；单条缝判过 ≠ 四条缝同时挂在一个可卸载 plugin 上判过」。**
+
+### 三条上游字面量
+
+```ts
+// :770  all four seams fire for a real allowed turn with a tool call
+expect(log.some(e => e.type === 'user/message' && e.data.source.kind !== 'user'
+  && e.data.content.some(b => b.type === 'text' && b.text.includes('policy active (started: startup)')))).toBe(true)
+expect(log.some(e => e.type === 'user/message' && e.data.source.kind === 'user')).toBe(true)
+expect(log.some(e => e.type === 'tool/result' && !e.data.message.isError)).toBe(true)
+expect(log.some(e => e.type === 'user/message' && e.data.source.kind !== 'user'
+  && e.data.content.some(b => b.type === 'text' && b.text === 'audited'))).toBe(true)
+expect(log.some(e => e.type.startsWith('hook/'))).toBe(false)
+
+// :797  the same plugin blocks a destructive prompt inside a no-step turn
+expect(adapter.requests).toHaveLength(0)
+expect(reasons).toEqual([{ kind: 'blocked' }])
+
+// :813  HMR-safety: disposing the plugin fiber removes all four listeners
+const fiber = await ctx.plugin(NativeGuard)
+await fiber.dispose()
+expect(adapter.requests).toHaveLength(1)
+expect(events(agent).some(e => e.type === 'user/message')).toBe(true)
+```
+
+### 生产接缝链
+
+`NativeGuard.apply(ctx)` 的四条 `ctx.on` 逐条落在本仓：
+
+| 上游缝 | 本仓事件名／决定 | 生产落点 |
+|---|---|---|
+| `agent/created` | `AgentEventNames.Created`／`AgentCreatedPayload` | `AgentRegistry.Enter` → `AnnounceAsync` 的 `_ctx.Filtered(entry.Carrier.Admits).SerialAsync(...)`；监听器 `payload.Agent.Inject(...)` ⇒ `ReactLoopAgent.Inject` → `Send(message, InboxTarget.NextStep, false)`（只 splice、不唤醒） |
+| `agent/pre-step` | `AgentEventNames.PreStep`／`PreStepDecision.Reject` | `AgentEvents.PreStepAsync` 的 `_filtered.Waterfall(..., () => next())`；`DecideStepAsync` 的 `decision is RejectPreStep` ⇒ `PreparedStep.Rejected` ⇒ `ReactLoopAgent.cs:436` 落 `BlockedTurnEnd` |
+| `tools/pre-execute` | `ToolEvents.PreExecute`／`PreToolDecisions.Deny` | `ToolRuntime.cs:865` 的 `DispatchTo(...)` 瀑布 |
+| `tools/post-execute` | `ToolEvents.PostExecute`／`PostToolDecision.AcceptContent` | `ToolRuntime.PostExecuteAsync` 的 `case PostToolDecision.AcceptContent accept` ⇒ `MergeContexts(..., accept.AdditionalContexts)` |
+
+拆解：`EventService.On` → `Register(caller, ...)` 把 `EventHook(caller, callback, global)` 记进 `_hooks[name]`，清理是 `Effect.Disposer(() => Unregister(hooks, callback))`，归 `caller.Fiber`；`Fiber.DisposeAsync()` 跑 disposers ⇒ 四条 hook 一起从全局表消失。`Context.ResolveListeners(name)` 可在拆前／拆后对四个事件名各数一次，作为「四条都撤了」的直接观察面。
+
+### 上游盲区／形状差异（都是夹具写法等价物，不新增差异号）
+
+① 上游 `harness(adapter)` ＋ `ctx.plugin(AgentLoop, { agents: [] })` ＋ `ctx.agentLoop.create(SessionId('a1'), ...)`；本仓没有工厂外壳（`C264`），照 §237 起的惯例直接 `new ReactLoopAgent(...)`，创建公告改由 `AgentRegistry.Enter` ＋ `AnnounceAsync(..., SessionStartSource.Startup)` 显式发出；观察面仍是 `Followup` ＋ `WhenIdleAsync()` ＋ `SnapshotEvents()`。
+② 上游 `ctx.plugin(NativeGuard)` 的 `apply(ctx)` ⇒ 本仓 `Plugin(PluginCallback, "native-guard")`，回调里四条 `ctx.On` 逐条对应；`await fiber.dispose()` ⇒ `await fiber.DisposeAsync()`（先 `AwaitAsync()` 等激活）。
+③ 上游 `source` 是字符串字面量 `'startup'`，插值后得 `policy active (started: startup)`；本仓 `SessionStartSource` 是封闭枚举、`ToString()` 给 `"Startup"` ⇒ 夹具按枚举逐值映射回上游字面量，**期望值仍逐字抄上游**（与 `OpaqueMessageSource` 同款保形写法）。
+④ 上游 `declare module` 扩展的 `{ kind: 'native-guard' }` ⇒ `OpaqueMessageSource("native-guard", "{\"kind\":\"native-guard\"}")`（§260／§261 同款）。
+⑤ 上游 `defineContentToolFixture` 不校验参数 schema；本仓 `DefineTool.Create` 校验 ⇒ 参数写合法形状 `{"text":"hi"}`（§256 同款）。
+⑥ 上游 `await next()`：本仓 `Context.Waterfall` 把 `next` 追加成 `args[^1]` 的 `Func<object?>`（`EventService.cs:429`）；`tools/post-execute` 最内层是 `Task.FromResult<object?>(PostToolDecisions.Accept())`，夹具**真的先调 `next()`**、把那个已完成的 `Task<object?>` 摊开、判它是不是 `PostToolDecision.AcceptContent`，然后才返回带 `audited` 的决定；同步摊开不引入额外调度点。
+⑦ 上游 `reasons.toEqual([{ kind: 'blocked' }])` 深比较 ⇒ 本仓 `TurnEndEvent.Reason` 是封闭 record 子类集 ⇒ `Assert.IsType<BlockedTurnEnd>`；观察面照上游挂 `session/event`（`SessionStore.EventEvent`，§265 同款）。
+⑧ 上游 `expect(log.some(e => e.type.startsWith('hook/'))).toBe(false)`：本仓**没有 hook 协议层**，这格结构性恒真（典型死断言）⇒ 保留字面量的同时改钉等价后果：`user/message` 恰好三条、来源与顺序逐字可数，多一条就红。
+⑨ `waitForIdle` ⇒ `WhenIdleAsync()`（§254）；`session/event` 观察者要 `store.Create(ctx, id)` 显式传 caller（§255）。
+
+### 判据补格（上游没断过的那一半）
+
+T1 上游只判四条 `some`／`not` ⇒ 「监听器根本没被调用、工具根本没跑、上下文是别处凑出来的」也全绿 ⇒ 补四条缝各自的置位计数与次数、工具真执行 1 次、`user/message` 恰好 3 条且按落盘顺序、两次请求且第二趟真带上 `audited`、终局 completed／Idle。
+T2 上游只判零请求与 `blocked` ⇒ 补前步恰好 1 次且**真的看见了 `rm -rf /`**（否则零请求可能来自别处失败）、created 恰好 1 次、工具两缝 0 次（证明拦在前步不是工具门）、落盘 `turn/end` 恰好一条 blocked。
+T3 上游只判请求 1 次与「有 `user/message`」，标题却说「四个监听器都没了」⇒ 补**拆前／拆后按事件名数监听器快照**（装之前记基线、装完各 +1、拆完回到基线，直接证明四条 hook 从全局表撤掉），再补四条缝计数全 0、`user/message` 恰好一条且逐字是 `run rm -rf /`（同时证明 created 的 policy 注入也没了）、请求文本真带这句话、终局 completed。
+**断言一律写在动作的后果上；否定断言配正对照；「位置」也是判据。**
+
+### 变异：三轮收口＋一轮复跑
+
+`porting/scripts/mut_native_hook_plugin.py`，**跨三份 pristine（80 个 `.cs`）**：
+`src/Dsh.AgentLoop`（`ReactLoopAgent.cs`／`AgentRegistry.cs`／`AgentEvents.cs`）、
+`src/Dsh.Tools`（`ToolRuntime.cs`）、`src/Dsh.Cordis`（`EventService.cs`）；
+只跑 `Dsh.AgentLoop.Tests.exe`。沿用 §261–§272 的四层自愈。
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | `AnnounceAsync` 的 `Source = source` ⇒ `SessionStartSource.Resume` | **只红 T1／T2** ＋同因 `AgentCreatedFiresStartupForCreateAndResumeForResume` |
+| M2 | `turnEnds = new BlockedTurnEnd()` ⇒ `new CompletedTurnEnd()` | **只红 T2** ＋同因两条既有 blocked 收口判据 |
+| M3 | `AcceptContent` 分支的 `accept.AdditionalContexts` ⇒ `null` | **只红 T1** ＋同因三条 post-execute contexts 判据 |
+| M4 | `Unregister` 的 `if (index >= 0)` ⇒ `if (index < 0)`（判断反转） | **只红 T3** ＋同因四条「fiber 卸载后不再回答」判据 |
+| M5 | `DispatchTo(ToolEvents.PreExecute, …)` ⇒ 无人监听的事件名 | 红 T1 ＋同因三条 pre-execute 观察者判据 |
+| M6 | `AgentPreStepPayload.Messages = messages` ⇒ `[]` | 红 T1／T2 ＋同因四条读 `payload.Messages` 的既有判据 |
+| M7 | `DispatchTo(ToolEvents.PostExecute, …)` ⇒ 无人监听的事件名 | 红 T1 ＋同因三条 post-execute contexts 判据 |
+| M8 | `ReactLoopAgent.Inject` 的 `wakeup: false` ⇒ `true` | 红 T1／T2 ＋同因两条「Inject 不唤醒」判据 |
+
+- **第一轮** `/tmp/s273-mut1.log`：**7 红 0 绿 1 `TIMEOUT`**，7 条 RED 全 `missed=[]`，
+  `extra` 全是**同因既有落点**（基线／还原 389 全绿）。
+  ⚠️ **M6 第一版是「前步瀑布直接走 `next()`」，两次有界跑都 `TIMEOUT`**：
+  整条跳过所有 pre-step 监听器会让既有夹具里的驱动器「再走一步」而脚本只一趟
+  （§253／§266 同族）⇒ 按「**`TIMEOUT` 收窄或换落点，不补夹具**」换到
+  `AgentEvents.cs:373` 的 `Messages = []`：瀑布照常调用，只有载荷里的认领消息被抹空。
+  其余 7 条的 `extra` 逐条点名抄进 `COLLATERAL`：
+  `AgentCreatedFiresStartupForCreateAndResumeForResume`（M1）、
+  `APreStepListenerCanRejectTheStepAndTheTurnEndsBlocked`／
+  `ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected`（M2）、
+  §261 的 `AppendsEachCallsContextsOnlyAfterAllToolResults` ＋ §262 两条
+  （M3／M7）、四条 `DoesNotAnnounceInitial…`／`SnapshotsPromptVariables…`／
+  `StopsAnsweringOnce…`／`StopsFollowingAfterDispose`（M4）、
+  §261 的 deny ＋ §256 两条（M5）、
+  `ACancelDropsTheLatchedWakeSoItIsNotReplayed`／`AnInjectedMessageDoesNotWakeTheDriver`（M8）。
+  **M6 第一轮是 `TIMEOUT`、没有红单 ⇒ 按实测不预判、不补。**
+- **第二轮** `/tmp/s273-mut2.log`：**8 红 0 绿**，只剩 M6 换落点后的 4 条 `extra`
+  （§260 三条都读 `AgentPreStepPayload.Messages`，加
+  `PreservesEmptyNoCallDecisionsAndAnnouncesAnEmptyToolContinuation` 判空消息决定）
+  ⇒ 按实测补进 `COLLATERAL`。M4 触发一次 `FLAKY` 自愈
+  （`ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected` 症状命中 1 条），
+  重跑后干净；按 §252 「`extra` 全部命中才重跑」的口径执行。
+- **第三轮** `/tmp/s273-mut3.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`，`--check` 八条锚点各命中 1 次。
+  判别性由 **M1（只碰 T1／T2）／M2（只碰 T2）／M3（只碰 T1）／M4（只碰 T3）**
+  四条窄变异独立证明；M5／M6／M7／M8 如实记同因宽落点，不冒充判别性证明。
+- **第四轮** `/tmp/s273-mut4.log`：稳定性复跑，同样 `ALL DISCRIMINATING`，
+  还原后 `git diff -- src` 归零、基线／还原均 389 / 0 / 0。
+
+### 整份与账本
+
+**第 142 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,882 通过 / 5 跳过 / 0 失败（总 5,887）**，逐行相加＝合计；
+只动 `Dsh.AgentLoop.Tests` 一格 386 → **389**，其余 44 格逐位一致
+（刷表后 `compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+
+⚠️ **首跑有 1 条冷构建偶发红，按 §252 自愈重跑一次**：全量
+`dotnet build Dsh.slnx --no-incremental`（**0 警告 0 错误**，4 分 31 秒）之后的
+整份首跑（`dsh-tests-142.log`）`Dsh.Session.Persistence.Jsonl.Tests` 报
+**373 / 0 / 1**，红格是
+`JsonlTwoProcessServiceTests.ALiveHolderExcludesWriteAccessAndItsCrashReleasesImmediately`
+的 `SessionAlreadyOwnedException: session "two-process-lease" is already owned by
+an active write handle`（两进程租约竞态，**与 §267 那族 `service "llm" has no
+isolation label` 不是同一形状**）。单工程 exe **连跑三次均 374 / 0 / 0**，
+`src` 一行没改、与本片（只新增 `Dsh.AgentLoop.Tests` 判据与脚本）无因果
+⇒ 不 A/B 不归因、不删不改判据，另存首次真实输出后自愈重跑整份一次
+（`dsh-tests-142b.log`）取正式读数 **5,882 / 5 / 0（总 5,887）**。
+首跑偶发红如实记在本片，不抹掉。
+
+`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`git diff --check` 干净；
+`src` **一行没改**（连续第三十二片）。
+
+⚠️ **基线表插行位置**：`11-test-baseline.md` 表头之后第一行就是
+`Dsh.AgentLoop.Tests` 按新→旧的历史快照（§267 的 `| 386 |`），
+`compare_baseline_196.py` 的 `setdefault` 取同名第一行 ⇒ 本片新行 `| 389 |`
+插在 `| 386 |` **之前**，别插到表头去；第 142 次刷新记录插在第 141 次之前。
+
+### 余账
+
+- `interception.spec.ts`：末尾 `worked example` 一族 **3** 条整族收口，
+  余 **17 → 14**（其余 14 条仍按 §260／§261 头注归类：`agent/created` 三条
+  同族覆盖、JS 微任务时序六条结构性挡住、既有同族等）。
+- `derived-cache.spec.ts` 另一 `describe` 余 **3**、`scoped.spec.ts` 余 **0**、
+  `tool-order` 余 **1**、`contract-regressions` 余 **20** 不变；三条主线维持封口。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「账本说结构性挡住」必须按生产接缝重判，连「重量太大」这个理由也要重算**：
+  §260／§261／§272 三处都把 `worked example` 挡在 `C264` 上，§272 甚至写明了
+  「`agent/created` 必须走注册表创建路径、换整条创建夹具重量远大于收益」。
+  实际 `AgentRegistry.Enter` ＋ `AnnounceAsync` 都是 `public`，
+  **不需要换整条创建路径**，夹具加两行就能显式发公告；
+  `Context.Plugin` 也返回真子 fiber。旧判断错在把「没有工厂外壳」推成了
+  「没有创建公告入口」。**推翻旧结论只在本片注明、不改写历史表格。**
+- ⚠️ **「四条缝分别判过」≠「四条缝挂在一个可卸载 plugin 上判过」**：
+  HMR 那一条真正的观察面是**监听器集合**，不是后果 —— 上游只判请求 1 次与
+  「有 `user/message`」，四条 hook 里其实只覆盖了 pre-step。拆前／拆后用
+  `Context.ResolveListeners(name)` 数快照（基线 → 各 +1 → 回到基线）
+  才把标题里那句「removes all four listeners」钉成有牙齿的判据。
+- ⚠️ **「跳过整条瀑布」会打穿夹具**：变异落在「所有判据都经过」那一格时，
+  既有夹具的驱动器会「再走一步」而脚本只一趟 ⇒ 两次有界跑都 `TIMEOUT`。
+  按 §253 **换到只改载荷那一格**（`Messages = []`），不补夹具、不改宽 expected。
+- ⚠️ **封闭枚举不等于上游字面量**：`SessionStartSource.Startup.ToString()`
+  是 `"Startup"` 而上游是 `'startup'`；夹具里按枚举逐值映射回字面量，
+  **期望值仍逐字抄上游**，这是保形写法不是产品差异。
+- ⚠️ **本仓结构性恒真的上游断言要改钉等价后果**：没有 hook 协议层时
+  「没有 `hook/*` 事件」永远为真 ⇒ 改钉 `user/message` 恰好三条、
+  来源与落盘顺序逐字可数，多一条就红。
