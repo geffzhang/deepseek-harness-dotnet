@@ -29841,3 +29841,186 @@ T3 补 detach 前 flush 返回 `true`、detach 后 `store.Get(id) is null`、
   `Attachments` 清理才补进 `COLLATERAL`。
 - ⚠️ **「载荷换成 null」这类变异必然跨片红**：§268 的 T2／T3 与本片 T1／T3
   都读 `args[0]`，宽变异的 `extra` 要逐条点名同因，不能当成漏判去补夹具。
+## §271 `packages/core/session/tests/scoped.spec.ts` 收口三条：异步拒绝的 flush 监听器、失败也要等慢监听器、两个作用域的键互不相同（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 重新量，推翻 §270 的「留余账」判断
+
+§270 把 flush 族余 6 里的 `:122`／`:140`／`:192` 写成
+「格子重合／标量自检」留余账。本片逐条重新量行号归属与夹具重量后，
+发现是三条**独立的新格子**：
+
+| 上游 | 为什么是新格子 |
+|---|---|
+| `:122` `propagates a rejecting flush listener` | `Promise.reject` ⇒ 本仓走 `ToTask(callback(...))` 收成**已失败的 `Task`**；§268 的 `:129` 是**同步抛错**、走 `catch → Task.FromException`，两条代码路径不同 |
+| `:140` `waits for slower flush listeners before reporting another listener failure` | 判「一个监听器**已经失败**时 flush 仍要等慢的那个跑完才结算」；§270 的 `:101` 判「等所有监听器」但**没有失败**，§268 的 `:129` 判「不饿死后续」但**没有慢监听器** |
+| `:192` `keyOf sanity: distinct scopes carry distinct keys` | 不是可有可无的标量自检：§269／§270 整套夹具都建立在「两个独立铸出的作用域键**按引用索引、互不串台**」这个前提上，而本仓从没判过它 |
+
+三条同 `describe('sessions.flush()')`、夹具最轻；取完
+**`scoped.spec.ts` 两个 `describe`／12 条整份收口（余 0）**。
+⚠️ 这正是「账本／头注说『没落』可能说反」的又一处：
+上一片按「主题相近」把它们判成重合，这一片按**代码路径与观察点**逐格重判。
+其余余账（`tool-order` 余 1、`contract-regressions` 余 20、
+`interception` 余 17）仍分散在多个 `describe`，本片不动。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `SessionStoreTests.cs` 里五处 `Task.FromException` 判的都是
+`session/event`／`session/created`／`session/disposed` 的**容错**
+（失败被吞掉、只记一条警告），**从不把失败回传给调用方**，也不跑 `FlushAsync`。
+② `SessionFlushTests.cs`（§268）三条判返回值／载荷／同步抛错不饿死，
+没有一条监听器返回 `Task`。
+③ `SessionFlushCarrierLifecycleTests.cs`（§270）的 `TaskCompletionSource`
+闸门判的是「等所有监听器」的**成功路径**，没有失败、没有结算时机断言。
+④ `Dsh.Scope.Tests/ScopeGraphTests.cs` 的
+`Mint_TagsContextsAndDerivedContexts_WithTheNearestTagWinning`
+用预设 `OuterKey`／`InnerKey` 判「标签沿父链继承、最近优先」，
+**没判过两个独立铸出的作用域键引用不同**；
+`Carrier_IsOpaqueAndSeparatelyTracked` 判的是 carrier 身份，不是 scope 键。
+**容错判过 ≠ 失败回传判过；成功路径判过 ≠ 失败时的结算时机判过。**
+
+### 三条上游字面量
+
+```ts
+// :122  propagates a rejecting flush listener (the caller owns the failure policy)
+ctx.on('session/flush', () => Promise.reject(new Error('disk full')))
+const session = ctx.sessions.create()
+await expect(ctx.sessions.flush(session)).rejects.toThrow('disk full')
+
+// :140  waits for slower flush listeners before reporting another listener failure
+const gate = Promise.withResolvers<undefined>()
+let slowStarted = false, settled = false
+ctx.on('session/flush', () => Promise.reject(new Error('disk full')))
+ctx.on('session/flush', () => { slowStarted = true; return gate.promise })
+const session = ctx.sessions.create()
+const flushing = ctx.sessions.flush(session)
+void flushing.finally(() => { settled = true }).catch(() => undefined)
+await Promise.resolve()
+expect(slowStarted).toBe(true)
+expect(settled).toBe(false)
+gate.resolve(undefined)
+await expect(flushing).rejects.toThrow('disk full')
+expect(settled).toBe(true)
+
+// :192  keyOf sanity: distinct scopes carry distinct keys
+const a = await mintScope(ctx, 'a')
+const b = await mintScope(ctx, 'b')
+expect(keyOf(a)).not.toBe(keyOf(b))
+```
+
+### 生产接缝链
+
+`FlushAsync(Session)`（`src/Dsh.Session/SessionStore.cs:664`）：
+`LiveEntryFor` → `entry.Dispatch(FlushEvent, DispatchMode.Parallel, ...)` →
+零监听器 `false` → **先把每一个监听器都同步调起**
+（`slots[index] = ToTask(callback(invokeArgs))`，同步抛错走
+`catch → Task.FromException`）→ `await Task.WhenAll(slots)` →
+`foreach (var slot in slots)` 逐个用 `ExceptionDispatchInfo` 把第一个失败
+原样抛回 → `return true`。
+`ToTask(object?)` 的 `Task task => task` 是**异步拒绝进入 slots 的唯一入口**；
+`Observe`／`ObserveRejection`（created／event／disposed 的异步拒绝观察）
+也复用它，所以 M1／M4 的 collateral 会一起红。
+`Scope.Mint(ctx, key)` 把 `key` 同时交给 `ScopeGraph.Tag(scoped, key)`
+与 `new Scope(scoped, fiber, key)`；`ScopeGraph.Of` 沿
+`Context.Parent` 父链找最近的 tag。
+
+### 上游盲区／形状差异
+
+① `Promise.reject(new Error('disk full'))` ⇒
+`Task.FromException(new InvalidOperationException("disk full"))`；
+上游取 `error.message`、本仓取 `Exception.Message`，**逐字一致、无 `Error:` 前缀**。
+② `Promise.withResolvers<undefined>()` ⇒ **`TaskCompletionSource` 可控闸门**
+（§270 已确立的等价物）；`void flushing.finally(() => settled = true)` ⇒
+直接观察 `flushing.IsCompleted`（可控闸门取代 JS 微任务，语义仍是
+「慢的那个没放行时 flush 不许结算」）；`expect(settled).toBe(true)` ⇒
+放行后 `await Assert.ThrowsAsync` 且慢监听器的完成计数为 1。
+③ `keyOf(scope) = scopeOf(scope.ctx)!` ⇒
+`ScopeGraph.Of(scope.Ctx)`；`expect(keyOf(a)).not.toBe(keyOf(b))` ⇒
+`Assert.NotSame(ScopeGraph.Of(a.Ctx), ScopeGraph.Of(b.Ctx))`，
+并补 `Assert.NotSame(a.Key, b.Key)` 与
+`Assert.Same(a.Key, ScopeGraph.Of(a.Ctx))` 两个等价格。
+
+### 判据补格（上游没断过的那一半）
+
+T1 上游只判 `rejects.toThrow('disk full')` ⇒ 补「异步拒绝的监听器真被调用过
+且只一次」置位、载荷是**同一会话**、异常消息逐字一致，
+以及失败之后会话仍能 `Append`（会话本身没坏）。
+T2 补「慢监听器**同步就被调起**」（并行：一个慢不推迟别人开始）、
+载荷同一会话、以及「放行后真的跑完」两个计数；
+⚠️ 载荷断言写在**外层**——监听器内部的 `expect` 是死断言。
+T3 补 tag 挂在各自 ctx 上、`Extend()` 后仍沿父链拿到同一个键、
+根 ctx 无作用域键作正对照。
+
+### 变异：两轮收口＋一轮复跑
+
+`porting/scripts/mut_scoped_spec_closing.py`，**跨 `src/Dsh.Session`
+（27 个 `.cs`）＋ `src/Dsh.Scope`（4 个 `.cs`）两工程、共 31 个 `.cs` 快照**，
+本片改到三个源文件（`SessionStore.cs`／`Scope.cs`／`ScopeGraph.cs`）；
+按子目录各存一份 pristine、逐目录逐文件回写；只跑 `Dsh.Session.Tests.exe`
+⇒ `extra` 限定在该工程内。沿用 §261–§270 的四层自愈。
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | `ToTask` 的 `Task task => Task.CompletedTask` | T1／T2 ＋同因 4 条既有落点 |
+| M2 | `await Task.WhenAll(slots.Take(1))`（只等第一个） | **只红 T2**；T1 只有一个 slot、§270 的闸门是第一个 ⇒ 绿得有理 |
+| M3 | `new Scope(scoped, fiber, nameof(Mint))`（两 scope 共用 Key） | **只红 T3**；tag 没变 ⇒ §269／§270 的 carrier 不受影响 |
+| M4 | `ToTask` 丢掉已失败的异步 Task | T1／T2 ＋同因 3 条 |
+| M5 | `foreach (var slot in slots.Skip(1))` | T1／T2 ＋同因 §268 的同步抛错判据 |
+| M6 | `await Task.WhenAll(slots.Take(0))` | T2 ＋同因 §270 的闸门判据 |
+| M7 | `ScopeGraph.Of` 不再沿父链（`Tags.TryGetValue(ctx, ...)`） | **只红 T3** 的继承格 |
+| M8 | `invokeArgs` 装 null | T1／T2 ＋同因 §268／§270 四条读 `args[0]` 的判据 |
+
+- **第一轮** `/tmp/mut271a.log`：**8 红 0 绿、零 `missed`**，
+  5 条 `extra` 全是**同因既有落点**（基线／还原 332 全绿）。逐条点名抄进
+  `COLLATERAL`：M1／M4 的三条 created／event／disposed 异步拒绝观察
+  （它们也复用同一个 `ToTask`）、M1／M6 的 §270 闸门判据
+  （返回的 `Task` 被丢弃或不等）、M5 的 §268 同步抛错判据、
+  M8 的 §268／§270 四条载荷判据。
+  ⚠️ **M2／M3／M7 零 collateral**，三条窄变异独立证明判别性；
+  不删变异、不改宽 expected 去凑、不把 collateral 当漏判补夹具。
+- **第二轮** `/tmp/mut271b.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`，`--check` 八条锚点各命中 1 次。
+- **第三轮** `/tmp/mut271c.log`：稳定性复跑，同样 `ALL DISCRIMINATING`，
+  还原后 `git diff -- src` 归零。
+
+### 整份与账本
+
+**第 140 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,876 通过 / 5 跳过 / 0 失败（总 5,881）**，逐行相加＝合计；
+只动 `Dsh.Session.Tests` 一格 329 → **332**，其余 44 格逐位一致
+（`compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+`dotnet build Dsh.slnx --no-incremental` **0 警告 0 错误**；
+`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`git diff --check` 干净；
+`src` **一行没改**（连续第三十片）。
+
+⚠️ **基线表插行位置**：表头是 `Dsh.AgentLoop.Tests` 的按新→旧历史快照，
+中部才是各工程一行按名字排；`compare_baseline_196.py` 的 `setdefault`
+取同名第一行 ⇒ 本片新行插在 §270 的 `| 329 | … Dsh.Session.Tests`
+**之前**，别插到表头去。
+
+### 余账
+
+- `scoped.spec.ts` 两个 `describe`／12 条**整份收口（余 0）**：
+  `session dispatch carriers` 3 条（§269）＋ `sessions.flush()` 9 条
+  （§268 三条、§270 三条、本片三条）。
+- `tool-order.spec.ts` 余 **1**、`contract-regressions.spec.ts` 余 **20**、
+  `interception.spec.ts` 余 **17** 不变；三条主线维持封口。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **账本／头注说「留余账」也可能说反**：§270 按「主题相近」把
+  `:122`／`:140` 判成与 `:129`／`:101` 重合，本片按**代码路径**
+  （`ToTask` vs `catch`）与**观察点**（有无失败、有无慢监听器）逐格重判，
+  三条都是新格子。判重数到格、不数到族；「余三条」先按格判重。
+- ⚠️ **上游的「sanity」判据往往是夹具前提**：`:192` 的 `keyOf` 自检
+  是把 §269／§270 整套作用域夹具依赖的「键按引用索引」补成判据，
+  不是可跳过的标量自检。补格要补「沿父链仍拿到同一个键」与
+  「根 ctx 无键」的正对照。
+- ⚠️ **`ToTask` 是全仓共用的异步收口**：改它会同时打穿
+  `FlushAsync` 与 `Observe`／`ObserveRejection` 三条观察面，
+  collateral 必然跨族；这类宽变异要逐条点名同因，不能当成漏判补夹具。
+- ⚠️ **「已有失败」与「慢监听器」是两格**：只判「等所有监听器」
+  会漏掉「第一个 slot 已 faulted 时仍不许提前结算」；
+  窄变异 `Task.WhenAll(slots.Take(1))` 正好只碰后者。
