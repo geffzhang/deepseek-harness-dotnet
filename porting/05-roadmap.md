@@ -28489,3 +28489,181 @@ pristine），只跑 `Dsh.AgentLoop.Tests.exe`；沿用 §261／§262 的四层�
   `[FAIL]`，比维护一张永远补不全的判据名单可靠（§261 三轮＋§263 三轮
   各落在不同判据上）。`FLAKY` 名字集合降级为历史记录，两层不互相替代；
   重跑仍有 `extra` 如实记，**真红抹不掉**。
+
+## §264 `contract-regressions.spec.ts` 的提交后事件观察面三条：splice 载荷与来源、claim 与落盘的先后、观察者触发时快照里已有 step/start（判据 3 条、变异 8 条 8 红）
+
+### 选片：余账换族，取同一条 `Session.Commit` 规则的三个不同后果
+
+§263 余账里 `contract-regressions.spec.ts` 余 **30**、`interception.spec.ts` 余 **17**。
+按 §198 又逐 `describe` 读了一遍，先把仍挡住的写清楚：
+
+| 候选 | 为什么这一片不取 |
+|---|---|
+| `interception.spec.ts` 的 `agent/created` 三条 | `ResumeRoundTripTests.AgentCreatedFiresStartupForCreateAndResumeForResume` 已落 source 一族；`AgentRegistryTests`／`AgentLoopFactoryTests` 的多条已落「创建监听器抛错回滚两个注册表」；只有 `:591`（创建监听器 inject context）是真空区，但凑不成一族 |
+| `worked example` 三条 | 要 `C264` 装载层与 HMR 拆 fiber（§260 已判结构性挡住） |
+| `contract-regressions.spec.ts` `:914`／`:942`／`:971` | §263 已逐条写明：`internal/dispatch` 只是诊断 Emit、不参与 append、不回滚，「pre-commit validation failure」在 C# 侧没有等价物 |
+| `:1137` | 与 §255 的 step/end containment 观察点同族 |
+
+取 **`:471`（durable inbox splices 载荷与 steer 来源）／`:514`（claim 与 admitted 落盘先后）／`:844`（step/start 在观察者触发时已在快照里）**。三条钉的是同一条生产规则的不同后果：
+`Session.Commit` **先** `_log.Add(evt)`、**再** `InvokeEventObservers`，且 splice 事件带着原始消息身份与来源落盘。
+§263 判的是「观察者抛错被吞」，本片判的是「载荷形状／顺序／快照可见」，两片互补。
+
+⚠️ **不是既有同族判据的重复，逐一点名**：
+① `ReactLoopInboxTests` 里那处 `session/event` ＋ `AgentInboxSplicedEvent` 判的是**投影单元**
+在观察者触发时已更新，而且是**直接喂 `inbox.Append` 的假接缝**，不经过整条循环；
+② `ConsumedWorkTests`／`ReactLoopInboxTests` 里大量 `new AgentInboxSplicedEvent(...)` 是
+**构造事件喂读侧**，不是从驱动器读载荷；
+③ §262 `AbortedToolBatchContextsTests` 只判「恰好一条带注入来源的 splice 事件」当正对照，
+不判两条的 target 序列、来源、形状与 claim 顺序；
+④ §260／§261／§262 的 inbox contexts 判的是「下一圈落盘」，不判
+「claim 的 seq 早于 admitted、且早于下一条 claim」；
+⑤ §263 `BoundaryObserverContainmentTests` 的监听器只抛错、不读快照，全目录搜
+`snapshotEvents()` 出现在 `session/event` 监听器**内部**零命中。
+
+### 三条上游字面量
+
+```ts
+// :471  durable inbox splices carry exact messages / claimed steer preserves its source
+expect(insertedSources).toEqual([{ kind: 'user' }, { kind: 'goal' }])
+expect(insertedShapes).toEqual([
+  ['content', 'id', 'role', 'source'],
+  ['content', 'id', 'role', 'source'],
+])
+expect(targets).toEqual(['next-turn', 'next-step'])
+expect(steeringSources).toEqual([{ kind: 'goal' }])
+
+// :514  records each admitted next-step batch before the following claim
+const claims = events.filter(event => event.type === 'agent/inbox/spliced'
+  && event.data.target === 'next-step' && event.data.outcome !== 'canceled'
+  && (event.data.removedCount ?? 0) > 0)
+expect(claims).toHaveLength(2)
+expect(admitted.seq).toBeGreaterThan(claim.seq)
+expect(admitted.seq).toBeLessThan(nextClaim.seq)
+
+// :844  step/start is in snapshotEvents() when its session/event listener fires
+expect(observed).toHaveLength(1)
+expect(observed[0]).toMatchObject({
+  turn: 1, step: 1, lastEventType: 'step/start', sawStepStart: true })
+```
+
+### 生产接缝链
+
+`ReactLoopAgent.TurnAsync` 的 `Session.Append(new StepStartEvent(turn, step))`、
+`ReactLoopInbox.Splice` 的 `new AgentInboxSplicedEvent(target, actualStart, inserted)`
+（带 `RemovedCount`／`Canceled`）、`ReactLoopInbox.Claim` 的
+`Mutate(InboxTarget.NextStep, 0, NextStep.Count, [], discardRemoved: false)`、
+`ReactLoopAgent.Steer` 的 `Send(message, InboxTarget.NextStep, true)`
+—— 每一条 `Session.Append` 都走 `Session.Commit`：
+`ResolveEventCallbacks(evt)` → `_log.Add(evt)` → `_eventsSnapshot = null` →
+`publication.InvokeEventObservers(evt, callbacks)`。
+⚠️ `SessionStore.Enter` 只给「已发布」的会话挂 publication ⇒ 夹具必须显式
+`store.Create(ctx, id)` 传 caller（§255），否则 `session/event` 观察者根本不会被调用。
+
+### 上游盲区／形状差异
+
+① 无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`；`harness(adapter)`／
+`waitForIdle` ⇒ `StartDriverAsync`／`WhenIdleAsync()`（§254）。
+② 上游 `{ kind: 'goal' } as unknown as MessageSource` 由 `declare module` 扩展 ⇒
+`OpaqueMessageSource("goal", rawJson)` 保形（§260–§263 同款，**不新增号**）。
+③ ⚠️ **`Object.keys(message).sort()` 这个「消息恰好四键」的断言在 C# 里没有等价物**：
+`UserMessage` 是强类型 record，不是 JSON 对象。按 §256／§262「夹具写法等价物」口径
+改钉等价后果 —— 逐字段判 `Id` 非默认、`Role == "user"`、`Content` 恰好一块文本、
+`Source` 非空，**不新增差异号**。
+④ 上游 `defineContentToolFixture` 返回 `[]`（零内容块），本仓 `DefineTool.Create` 的
+`Output` 把返回值转成一个文本块 ⇒ 工具体返回 `""`，落一个空文本块，同为夹具写法形状差。
+⑤ `outcome !== 'canceled'` ⇒ `!splice.Canceled`；`removedCount > 0` ⇒
+`splice.RemovedCount > 0`；`admitted.seq > claim.seq` ⇒ `SessionSeq.Value`（long）比较；
+`target` ⇒ `InboxTarget.Value`（`"next-turn"`／`"next-step"`）。
+⑥ `toMatchObject` ⇒ 逐字段 `Assert.Equal`；`toHaveLength` ⇒
+`Assert.Single`／`Assert.Equal(2, …)`。
+
+### 判据补格（上游没断过的那一半）
+
+三条上游断言大量是「数组等于某形状」，**监听器压根没被调用、工具体压根没跑也全绿**。
+⇒ 三条都补「监听器／工具体真的被调用过」的置位计数、请求恰好 N 次、
+`turn/end` 是 `CompletedTurnEnd`、状态 Idle；T1 补 `tool/result` 恰好 1 条；
+T2 补两条 `tool/result` 与三次请求；T3 补 `step/start` 恰好 1 条。
+**「提交之后」四个字要靠「观察者在触发时读得到」证明，不是靠「最后日志里有」。**
+
+### 变异：四轮收口
+
+`porting/scripts/mut_committed_event_observation.py`，**跨两个工程**
+（`src/Dsh.Session` 27 ＋ `src/Dsh.AgentLoop` 30 = **57 个 `.cs`**，按子目录各存一份
+pristine），只跑 `Dsh.AgentLoop.Tests.exe`；沿用 §261–§263 的四层自愈
+（BASELINE／变异轮 `TIMEOUT`／RESTORE 自愈重跑 ＋ `FLAKY` ＋ **`c294_names(out)`
+按症状**识别 `C294`，`extra` 全为偶发才重跑，重跑仍有 extra 如实记）。
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | **先通知观察者再落盘**（位置变异） | 只红 T3：观察者在触发时读快照看不到事件；T1 读的是事件对象本身、T2 不挂观察者 ⇒ 绿得有理 |
+| M2 | `ResolveEventCallbacks` 恒 null | T1／T3 红：监听器置位与 observed 都空 |
+| M3 | `Claim` 把删除标成「取消」 | 只红 T2：`!Canceled` 的 claims 为空 |
+| M4 | 调度器只落第一条 `tool/result`（两轮 TIMEOUT 后换落点） | 只红 T2：补格「恰好两条 `tool/result`」 |
+| M5 | 不再落 `StepStartEvent` | 只红 T3 |
+| M6 | `Steer` 改投 `NextTurn` | T1／T2 红 |
+| M7 | splice 目标恒 `NextTurn` | T1／T2 红 |
+| M8 | 事件快照不再失效 | 宽变异，`RED-BUT-COLLATERAL` |
+
+- **第一轮** `/tmp/mut264a.log`：7 红 ＋ 1 `TIMEOUT` ＋ 0 绿，所有 RED 的
+  `missed=[]`。⚠️ **M4 原变异挂住**（让 `Claim` 不移除输入 ⇒ 驱动器无限重放
+  同一批 next-step，自愈重跑仍挂，§260 同形）⇒ 按 §253 **收窄变异，不是补夹具**：
+  改成只把 claim splice 的 `RemovedCount` 抹成 null（输入照常移除），
+  T2 的筛条件照样红且不挂，首次真实输出已另存。其余 `extra` 全是同一个因的
+  既有落点 ⇒ 从日志逐条抄进 `COLLATERAL`（M8 90 条、M2 24 条、M5 10 条、
+  M7 9 条、M3／M6 各 1 条、**M1 零 collateral**），八份原始输出均无 `C294` 偶发形状。
+- **第二轮** `/tmp/mut264b.log`：**7 红全 `missed=[] extra=[]`**，只剩 M4 仍
+  `TIMEOUT`。⚠️ **`RemovedCount` 不只是日志字段，它是 `InboxProjectionUnit`
+  重建待处理列表的输入**：抹成 null 后状态机认为 next-step 输入没被消费 ⇒
+  无限重放（与「不移除输入」同因）。碰过两轮挂才确认「闸门长在读侧投影上」。
+  按 §253 把 M4 第三版换到**纯日志**落点（§262 M8 同款、实测不挂），
+  红 T2 的补格且状态机完全不动。
+- **第三轮** `/tmp/mut264c.log`：8 红 0 绿、只剩 M4 一条 `missed` ＋ 4 条同因
+  `extra`。⚠️ **T2 绿得有理**：`:514` 是两趟脚本**各一个**工具调用，每趟
+  `committed` 都从 0 起，「只落第一条 result」没有落差（§262 M8 是一趟两个调用
+  才红）⇒ 按实测收 expected、补 `COLLATERAL`、标 `RED-BUT-COLLATERAL`；
+  T2 的判别性由 M3／M6／M7 独立证明。
+- **第四轮** `/tmp/mut264d.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`，基线／还原都是 **377 全绿**，
+  `--check` 八条锚点各命中 1 次。判别性由 M1／M3／M5／M6／M7
+  （都只碰一条被测路径）证明；M4／M8 如实记宽变异，不冒充判别性证明。
+
+### 整份与账本
+
+**第 133 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,855 通过 / 5 跳过 / 0 失败（总 5,860）**，逐行相加＝合计；
+只动 `Dsh.AgentLoop.Tests` 一格 374 → **377**，其余 44 格逐位一致
+（`compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+`dotnet build Dsh.slnx` **0 警告 0 错误**；`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`src` **一行没改**（连续第二十三片）。
+
+### 余账
+
+- `contract-regressions.spec.ts` 40 条累计落 **13**、余 **27**：
+  `turn and step boundary recovery` 余 8、族 D 余 `:206`／`:259`、
+  `assistant replay provider and model fields`／`steering`／`plugin exceptions`／
+  `disposal`／`turn numbering`／`forked tool history`／`discriminated SessionEvent`／
+  `tool result call identity` 等单条族。
+- `interception.spec.ts` 余 **17**（`agent/pre-step` 余 11 结构性／重复、
+  `agent/created` 余 `:591`、`worked example` 3 整族未动）。
+- 三条主线维持封口；`C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、
+  `C338` 另一半、`C362`／`C363` 不变。
+- B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「提交之后」是一种位置，要专门一条变异证明有牙齿**：只在最后判
+  「日志里有这条事件」对「先通知观察者再落盘」全绿 —— 因为事件最终还是落了。
+  M1 把 `_log.Add` 挪到 `InvokeEventObservers` 之后，才让「观察者在触发时读快照」
+  这一格红。§261 的「位置也是判据」在提交点上再次成立。
+- ⚠️ **「强类型 record 没有对象键集合」要改钉等价后果，不是登记新差异**：
+  上游 `Object.keys(message).sort()` 对应本仓 `UserMessage` 的
+  `Id`／`Role`／`Content`／`Source` 四格逐字段判，同为夹具写法等价物。
+- ⚠️ **同一个 `Session.Commit` 有至少四个正交观察面**：载荷形状（`:471`）、
+  事件先后（`:514`）、快照可见（`:844`）、抛错 containment（§263）。
+  **按观察面数，不按规则数**（§263 通则）。
+- ⚠️ **按症状自愈（§263）在本片直接复用**：`FLAKY` 名单降级为历史记录，
+  `c294_names(out)` 扫固定串才是兜底；偶发落点随机，别再回到按名字补名单。
+- ⚠️ **`TIMEOUT` 的修法一律是收窄变异，不是补夹具**（§260／§253）：M4 连挂两轮，
+  两版都碰了 claim 的**读侧投影**字段（是否移除输入／`RemovedCount`）⇒
+  状态机认为输入没被消费、无限重放。第三版换到纯日志落点才不挂。
+  **红不了／挂住时先问变异有没有把状态机的输入也改坏** —— 闸门可以长在读侧投影上。
