@@ -29264,3 +29264,186 @@ pristine），只跑 `Dsh.AgentLoop.Tests.exe`；沿用 §261–§266 的四层�
   ⇒ 按 §252 按变异标号写 `UNSTABLE`（第二层），
   与 `c294_names(out)` 的按症状自愈**不互相替代**；
   先核 `extra` 走的不是被测路径、且基线／还原干净，别把同因真红一并抹掉。
+## §268 `packages/core/session/tests/scoped.spec.ts` 的 `session/flush` 屏障三条：无监听器返回 false、有参与者返回 true 且载荷是会话、同步抛错不饿死后续监听器（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 再换一次族
+
+§267 余账 `tool-order.spec.ts` 余 **1**、`contract-regressions.spec.ts` 余 **20**、
+`interception.spec.ts` 余 **17**，都凑不出三条同 `describe` 的族。
+按 §198 重新盘上游 spec，逐条写明为什么挡住：
+
+| 候选 | 为什么这一片不取 |
+|---|---|
+| `packages/core/agent-loop/tests/serial-listener-review.spec.ts`（3 条同 describe） | 三条全要 `LocalFileReference`／`Selection`／`SubagentRuntime`／`SubagentSpawn`／`SubagentTool` 插件装载层（`C264`）与 `Promise.withResolvers`＋`setImmediate` 的 JS 微任务时序 ⇒ 结构性挡住 |
+| `acp`／`api`／`client`／`host` 等目录的 spec | 属 B5 协议服务与 UI，本仓尚未移植（§175 口径只剩 B5 的 4,100 行）⇒ 结构性挡住 |
+| `packages/core/scope/tests/store.spec.ts` 的 `ScopedLayers` 族 | 本仓 `Dsh.Scope.Tests` 已有对应覆盖，且夹具要 `createScope`／`Mint` 的作用域键链，判重风险高 |
+| `contract-regressions` 族 D `:206`／`:259` ＋ `:375` | 三条要 `exec.signal` 挂工具、`Promise.withResolvers`、两套 fiber 拆解夹具，且跨 describe，不如取一族同 describe 的 |
+
+取 **`packages/core/session/tests/scoped.spec.ts`** 的
+`describe('sessions.flush()')`（**9** 条同族）里夹具最稳的三条
+**`:83`／`:90`／`:129`**：覆盖 `SessionStore.FlushAsync` 的
+**成功（零参与者）／参与（一个监听器）／失败（同步抛错不饿死后续）** 三条路。
+该族另一半（`:101` 的并行完成顺序、`:140` 的 `Promise.withResolvers` 慢监听器、
+`:163`／`:175` 的 `prepare`／`enter`／`detach` 载体、`session dispatch carriers` 3 条）
+留余账。
+
+⚠️ **不是既有同族判据的重复，逐一点名**：
+① `Dsh.Session.CheckpointPolicy.Tests/CheckpointPolicyTests.cs` 挂
+`SessionStore.FlushEvent` 监听器判的是 **checkpoint 策略**（哪些原语被拒／放行、
+失败如何回滚），把 flush 当成策略的一次输入，**从不判 `FlushAsync` 的返回值、
+载荷与失败传播**。
+② `Dsh.Session.Persistence.Jsonl/JsonlBackend.cs` 的 `FlushSession` 是后端耐久
+屏障的**监听器实现**，不是 `SessionStore.FlushAsync` 本身。
+③ `Dsh.AgentLoop.Tests` 各替身里的 `FlushAsync` 是
+`ISessionHandle`／`SessionPersistence` 的**替身**，不跑 `SessionStore` 的分发。
+④ `SessionStoreTests.cs` 对齐的是上游 `session.spec.ts` 的
+`describe('SessionStore')`（创建／进入／公告／拆卸），不含 `scoped.spec.ts`
+的 flush 族。全目录搜 `FlushAsync(session)` 作为断言 **零命中**。
+
+### 三条上游字面量
+
+```ts
+// :83  allows an ordinary flush with no listeners
+const session = ctx.sessions.create()
+await expect(ctx.sessions.flush(session)).resolves.toBe(false)
+
+// :90  reports a participating listener after it succeeds
+const flushed: Session[] = []
+ctx.on('session/flush', current => void flushed.push(current))
+await expect(ctx.sessions.flush(session)).resolves.toBe(true)
+expect(flushed).toEqual([session])
+
+// :129  does not let a synchronous flush failure starve later listeners
+ctx.on('session/flush', () => { throw new Error('disk full') })
+ctx.on('session/flush', (session) => { flushed.push(session) })
+await expect(ctx.sessions.flush(session)).rejects.toThrow('disk full')
+expect(flushed).toEqual([session])
+```
+
+### 生产接缝链
+
+`SessionStore.FlushAsync(Session)`（`src/Dsh.Session/SessionStore.cs:664`）：
+`LiveEntryFor(session)` 拿活条目 →
+`entry.Dispatch(FlushEvent, DispatchMode.Parallel, resolveArgs)` 解析监听器快照 →
+`callbacks.Count == 0` 早退 `false` →
+**先把每一个都同步调起来**（`slots[index] = ToTask(callback(invokeArgs))`，
+同步抛错收成 `Task.FromException`），再 `Task.WhenAll(slots)` →
+逐个把 `slot.IsFaulted` 的原因用 `ExceptionDispatchInfo` 原样抛回调用方 →
+`return true`。注释明写「全部跑完再抛第一个失败」的顺序不能换，否则排在后面的
+监听器（可能正在写缓冲事件）根本跑不到。
+
+### 上游盲区／形状差异
+
+① `ctx.sessions.flush(session)` ⇒ `SessionStore.FlushAsync(session)`（`Task<bool>`）；
+`resolves.toBe(false/true)` ⇒ `Assert.False/True(await ...)`。
+② `ctx.on('session/flush', current => ...)` ⇒
+`Context.On(SessionStore.FlushEvent, args)` 的 `args[0]` 是 `Session`
+（`FlushAsync` 里 `resolveArgs`／`invokeArgs` 都装它）。
+③ `throw new Error('disk full')` ⇒ `InvalidOperationException("disk full")`；
+上游断言取 `error.message`、本仓取 `Exception.Message`，**逐字一致、没有
+`Error:` 前缀的形状差**（`C121` 的警告文本差只出现在日志里）。
+④ `expect(flushed).toEqual([session])` ⇒
+`Assert.Same(session, Assert.Single(flushed))`：`Session` 是引用类型，
+同一实例比深比较更严，等价物、不新增差异号。
+⑤ `ctx.sessions.create()` ⇒ `store.Create()`（`Create` 内部就 `Enter`，
+`LiveEntryFor` 能找到活条目）。
+
+### 判据补格（上游没断过的那一半）
+
+T1 上游只判 `false` ⇒ 补「flush 早退没破坏会话」（之后 `Append` 成功、
+日志恰好一条）；T2 补「监听器恰好调用 1 次」置位与载荷的**同一引用**；
+T3 上游判了「后续监听器仍收到」但没判「抛错那个真的抛过」⇒ 补置位计数、
+异常消息逐字、后续载荷同一引用（**两个否定／异常断言叠起来仍是死断言**，
+正对照不能少）。
+
+### 变异：两轮收口
+
+`porting/scripts/mut_session_flush.py`，**只在 `src/Dsh.Session/SessionStore.cs`
+的 `FlushAsync` 一个方法内**（`src/Dsh.Session` 一份 pristine），
+只跑 `Dsh.Session.Tests.exe`；沿用 §261–§267 的四层自愈
+（BASELINE／变异轮 `TIMEOUT`／RESTORE 各一次自愈重跑 ＋ `FLAKY` ＋
+**`c294_names(out)` 按症状族**识别两种固定串，`extra` 全为偶发才重跑，
+重跑仍有 `extra` 如实记、真红抹不掉）。
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | 零监听器分支 `return false` ⇒ `true` | 只碰早退路，T1 红 |
+| M2 | 末尾 `return true` ⇒ `false` | 只碰成功路，T2 红 |
+| M3 | `invokeArgs` 装 `null` | T2／T3 的载荷同一引用红 |
+| M4 | 同步抛错不再收成任务，直接 `throw error` | 只碰失败路，T3 红 |
+| M5 | `slot.IsFaulted` 检查恒假 | 只碰失败路，T3 红 |
+| M6 | 零监听器分支不再早退（`Count < 0`） | 只碰早退路，T1 红 |
+| M7 | 不调用任何 flush 监听器（`_ = callback` 保住使用点） | T2／T3 红 |
+| M8 | 不检查任何 slot 失败（`slots.Take(0)`） | 只碰失败路，T3 红 |
+
+- **第一轮** `/tmp/mut268a.log`：**7 红 0 绿 1 `BUILD-FAILED`**，
+  基线／还原 **323 全绿**；7 条 RED **全部 `missed=[] extra=[]`（零 collateral）**。
+  ⚠️ M4 原变异写 `throw error;` ⇒ `CA2200`（再次引发捕获的异常会更改堆栈信息），
+  在警告即错误的仓里是**编译失败而不是红** ⇒ 按「变异自己要编译」改用
+  `ExceptionDispatchInfo.Capture(error).Throw()` 原样重抛
+  （语义不变：同步抛错直接冒出 `FlushAsync`，后续监听器根本没被调用）。
+  **构建失败只看退出码**并另存原始输出。
+- **第二轮** `/tmp/mut268b.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`，`--check` 八条锚点各命中 1 次。
+  判别性由 **M1／M6（各自只红 T1）／M2（只红 T2）／M4／M5／M8（各自只红 T3）**
+  六条只碰一条被测路的窄变异独立证明；M3／M7 如实记两条同因落点，
+  不冒充判别性证明。
+- **第三轮** `/tmp/mut268c.log`：稳定性复跑，同样 `ALL DISCRIMINATING`。
+
+### 整份与账本
+
+**第 137 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,867 通过 / 5 跳过 / 0 失败（总 5,872）**，逐行相加＝合计；
+只动 `Dsh.Session.Tests` 一格 320 → **323**，其余 44 格逐位一致
+（`compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+
+⚠️ **首跑有 1 条冷构建偶发红，按 §252 自愈重跑一次**：全量
+`dotnet build Dsh.slnx --no-incremental` 之后的整份首跑（`dsh-tests-137.log`）
+`Dsh.AgentLoop.Tests` 报 **385 / 0 / 1**（总 386），`compare_baseline_196.py`
+报两格不一致；单工程 exe **连跑三次均 386 / 0 / 0**、`src/Dsh.AgentLoop`
+一行没改、与本片无因果 ⇒ **不 A/B 不归因、不删不改判据**，另存真实输出后
+自愈重跑整份一次（`dsh-tests-137b.log`）取正式读数
+**5,867 / 5 / 0（总 5,872）**。首跑偶发红如实记在本片，不抹掉。
+`dotnet build Dsh.slnx` **0 警告 0 错误**；`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`src` **一行没改**（连续第二十七片）。
+
+⚠️ **`11-test-baseline.md` 的插行位置本片不同**：表头是
+`Dsh.AgentLoop.Tests` 的按新→旧历史快照，中部是各工程一行按名字排。
+本片动的是 `Dsh.Session.Tests` ⇒ 在它那行（320）**之前**插 323 一行，
+保留 §234 的历史行；`compare_baseline_196.py` 的 `setdefault` 取第一行，
+于是对撞口径仍是 323。别照前几片把新行插到表头去。
+
+### 余账
+
+- `scoped.spec.ts`：`sessions.flush()` 9 条累计落 **3**、余 **6**
+  （`:101`／`:122`／`:140`／`:163`／`:175`／`:192`）；
+  `session dispatch carriers` **3** 条整族未动。
+- `tool-order.spec.ts` 余 **1**、`contract-regressions.spec.ts` 余 **20**、
+  `interception.spec.ts` 余 **17** 不变。
+- 三条主线维持封口；`C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、
+  `C338` 另一半、`C362`／`C363` 不变。
+- B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **换族不要只盯着 `packages/core/agent-loop/tests`**：
+  `packages/core/session/tests` 这类同属已移植脊柱的目录里也有整族未动的 spec。
+  按 §198 盘「68 个上游 spec」时要把这些目录一起量，别把 B5 未移植的
+  `acp`／`api`／`client` 当成可落候选。
+- ⚠️ **「实现注释里写了上游语义」不等于「判据落过」**：
+  `FlushAsync` 的注释逐字引用了 `Promise.allSettled(map(...))`，
+  但 `test/Dsh.Session.Tests` 里没有任何一条判 `FlushAsync` 的返回值／载荷／
+  失败传播 —— 只在 `CheckpointPolicyTests` 里把 `FlushEvent` 当策略输入。
+  **装配器／策略层判过 ≠ 这条接缝判过**。
+- ⚠️ **警告即错误下，「不调用监听器」的变异要保住使用点**：
+  M7 用 `_ = callback;` 让 `var callback = callbacks[index];` 不算「赋值后未使用」，
+  否则 `CS0219` 会把变异变成编译失败（§267 `rest.Take(0)` 同款）。
+- ⚠️ **基线表不是全表降序**：表头是同一工程按新→旧的历史快照，
+  中部才是各工程一行按名字排。动哪一格就在**那一格的行前**插新行，
+  `compare_baseline_196.py` 取同名第一行，别把新行插到表头去。
+- ⚠️ **`CA2200` 也是「警告即错误」的编译坑**：在 `catch (Exception error)` 里
+  写 `throw error;` 会重置堆栈，分析器直接报编译失败（不是红）。
+  「同步抛错直接冒出」这类变异要写
+  `System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw()`，
+  既保住原值语义又不触发分析器。与 `CS0121`／`xUnit2013`／「赋值后未使用」
+  同属只有全量编译才咬人的一类。
