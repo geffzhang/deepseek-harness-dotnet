@@ -28868,3 +28868,208 @@ pristine），只跑 `Dsh.AgentLoop.Tests.exe`；沿用 §261–§264 的四层�
 - ⚠️ **`assert` 写在监听器内部是死断言**（§263 已有），本片 `:1176` 末行
   更进一步：变量 `e` 是**旧快照**，第二回合的断言恒真 ⇒ 改钉「第二回合
   真跑完」的等价后果，同时按纪律只抄字面量。
+## §266 `contract-regressions.spec.ts` 的 `agent/*` 晚扩展点收口三条：turn-stopping steer 强制同回合续步、turn-stopping 监听器抛错以 error 收口但循环仍活、status 监听器抛错不许破坏拆解（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 重量余账，顺手校正一处账本笔误
+
+§265 余账 `contract-regressions.spec.ts` 余 **24**、`interception.spec.ts` 余 **17**。
+按 §198 逐 `describe` 重新量了一遍：该 spec 共 **40** 条、**14** 个 `describe`
+（逐格 1＋5＋1＋1＋2＋5＋2＋1＋1＋3＋1＋11＋1＋5＝40）。
+⚠️ §260／§262 账本写「**15** 个 describe」是算式里多列一项的笔误，
+**40 条合计不变**；按 §175 口径只在本片注明、不改写历史数字。
+累计落 **16**、余 **24**；结构性挡住的先写清楚：
+`:914`／`:942`／`:971`（pre-commit validation failure 在 C# 侧没有等价物）、
+`:1284`／`:1336`／`:1477`（挂在 `system-prompt/assemble` 异步窗口上，本仓
+`Assemble` 是同步瀑布 `C246`）、`:1431`（已被
+`ASynchronousCancelAfterAWakingSendClosesTheTurnWithoutAStep` 同族覆盖）、
+`:1137`（§255 同族）、`:1043`（§265 已按格判重排除）。
+
+取 **`:319`／`:346`／`:406`**：前两条是**同一个 `agent/turn-stopping` 事件的正反两面**
+（steer 强制同回合再走一步 vs 监听器抛错以 error 收口但循环仍活），
+第三条是另一个 `agent/*` 通道（`agent/status`）在**拆解路径**上的 containment。
+三条合起来是「**`agent/*` 事件监听器不许把循环／拆解带走**」，
+与 §263／§265 的 `session/event` containment 互补（不同事件通道）。
+`C325`「成功那条路也要有人走过」在同一事件的两面上再次成立。
+
+⚠️ **不是既有同族判据的重复，逐一点名**：
+① `StepStreamingTests.KeepsMaxTokensStickyAcrossALaterCompletedStep` 与
+`TurnBoundaryDecisionsTests.ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected`
+都只把 `agent/turn-stopping` 的 steer／inject 当**夹具**造出第二步，
+判的是 max-tokens 黏性与 blocked 收口；`:319` 判的是
+**无工具的默认停止被 steer 强制续步**且 **steer 文本真的进了第二次请求**。
+② 全目录搜 `broken continuation plugin`／`TurnStopping` 监听器抛错 **零命中**；
+`:346` 的串行链抛错冒到 `TurnAsync` 的 `catch`，是 `ErrorTurnEnd` ＋ `ThrowError`
+的另一条入口。
+③ `AgentEventsTests.ContainsEachSynchronousThrowAndReturnedTaskFailure` 是
+**直接喂 `EmitStatus` 的单元测试**，判警告文案与后续监听器仍活着，
+不跑循环、不拆 fiber、不碰注册表；`:406` 判的是
+**整条循环 ＋ 真 fiber 拆解**下状态监听器抛错不许挂住驱动器或泄漏注册表条目。
+④ §255 `DisposingTheLoopFiberMidTurnStopsTheLoop` 与 §258
+`ADisposalDuringStreamingProducesTheDisposedTurnReason` 都不挂抛错监听器。
+**「装配器判过／别处 contained 过」≠「这条接缝判过」**（§253／§265）。
+
+### 三条上游字面量
+
+```ts
+// :319  steer() from an agent/turn-stopping listener continues the same turn
+expect(adapter.requests).toHaveLength(2)
+expect(JSON.stringify(adapter.requests[1]!.messages)).toContain('one more thing')
+
+// :346  a throwing agent/turn-stopping listener ends the turn with an error, loop survives
+expect(session.snapshotEvents().findLast(e => e.type === 'turn/end')).toMatchObject({
+  data: { reason: { kind: 'error',
+    error: { message: 'broken continuation plugin', code: 'UNKNOWN' } } } })
+send(agent, 'second'); await idle
+expect(adapter.requests).toHaveLength(2)
+expect(agent.status).toBe('idle')
+
+// :406  a throwing agent/status listener cannot break disposal or leak the registry entry
+send(agent, 'go'); await sleep(30)
+await fiber.dispose()
+await driverDone(agent) // must not hang
+expect(ctx.agents.get(SessionId('scoped'))).toBeUndefined()
+```
+
+### 生产接缝链：两条 `agent/*` 通道的 containment 语义相反
+
+① `AgentEvents.SerialTurnStoppingAsync` → `Context.SerialAsync` →
+`EventService.SerialAsync` **不吞监听器抛错** ⇒ `:346` 的异常冒到
+`ReactLoopAgent.TurnAsync` 的 `catch (Exception error)`，走
+`ErrorTurnEnd` ＋ `ThrowError`（发 `agent/error`）。
+② `ReactLoopAgent.TurnAsync` 在 :477 与 :488 **两次**检查
+`turnEnds is not null && Inbox.NextStep.Count == 0`：第一次进
+`SerialTurnStoppingAsync`，监听器 `Steer` 往 `NextStep` 投消息后，
+第二次检查发现队列非空 ⇒ **不 break**、同一回合再走一步。
+③ `AgentEvents.Emit` 的 `foreach` 对每个监听器 `try/catch` 包住、
+`catch` 只 `Warn(...)` ⇒ `agent/status` 监听器抛错被吞；
+`SetPhase(Idle)` 落在 `TurnAsync` 的 `finally`（`driver.TrySetResult()` 之前）
+⇒ containment 失效会让异常冒出 `finally`、驱动器不收口。
+④ `AgentRegistry` 拆除时按条目身份 `_store.Remove(entry.Id)`。
+
+### 上游盲区／形状差异
+
+① 无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`／真
+`AgentLoop` ＋ `AgentRegistry`；`harness(adapter)`／`waitForIdle` ⇒
+`StartDriverAsync`／`WhenIdleAsync()`（§254）；`fiber.dispose()` ⇒
+`fiber.DisposeAsync()`，`driverDone(agent)` ⇒ `WhenIdleAsync()`。
+② ⚠️ `:319` 的 `JSON.stringify(adapter.requests[1].messages).toContain(...)`
+在 C# 无等价物（`C295`）⇒ 改钉 `RequestText(Requests[1])` 的文本块
+（§260／§261 同款夹具写法等价物，不新增差异号）。
+③ `createUserMessage({ source:{kind:'user'} })` 就是本仓默认 user 来源；
+`toMatchObject` ⇒ 逐字段全等。
+④ ⚠️ `:346` 的 `message: 'broken continuation plugin'` 与本仓
+`ReactLoopAgent.ErrorChain`（非聚合异常直接取 `error.Message`）**逐字一致**，
+没有 `Error:` 前缀的形状差；`code:'UNKNOWN'` ⇒ `LlmErrorCodes.Unknown`。
+⑤ `ctx.agents.get(SessionId('scoped'))` ⇒ `stack.Agents.Get(Sid("scoped"))`；
+`agent/status` ⇒ `AgentEventNames.Status` 的 `AgentStatusPayload.Status`。
+⑥ ⚠️ `await new Promise(r => setTimeout(r, 30))` ⇒ `HangingAdapter.Entered`
+TCS 有界等，不靠固定睡眠（§258 同款）。
+
+### 判据补格（上游没断过的那一半）
+
+`:406` 上游只有 `toBeUndefined()` 一条 ＋ 注释「must not hang」，
+**监听器压根没被调用也全绿**。⇒ T1 补「监听器恰好 steer 过 1 次」、
+同一回合只有一条 `turn/start`／`turn/end`、两条 `step/start`、
+`CompletedTurnEnd`、Idle；T2 补「监听器恰好抛过 1 次」、
+`agent/error` 恰好一条、第一回合只请求一次、第二回合是 `CompletedTurnEnd`、Idle；
+T3 补「监听器恰好抛过 1 次」、`agent/status` 迁移恰好 `[running, idle]`、
+`agent/error` 恰好 0 条、状态 Idle，并把「不挂」写成 `Promptly` 的
+**有界等待**（`Task.WhenAny` 判赢家、输了立即抛）。
+
+### 变异：两轮收口
+
+`porting/scripts/mut_late_extension_point_containment.py`，**只在 `src/Dsh.AgentLoop`
+一个工程**（30 个 `.cs` 一份 pristine），只跑 `Dsh.AgentLoop.Tests.exe`；
+沿用 §261–§265 的四层自愈（BASELINE／变异轮 `TIMEOUT`／RESTORE 各一次自愈重跑
+＋ `FLAKY` ＋ **`c294_names(out)` 按症状族**识别两种形状，
+`extra` 全为偶发才重跑，重跑仍有 `extra` 如实记、真红抹不掉）。
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | `SerialTurnStoppingAsync` 恒返回 `Task.CompletedTask` | T1／T2 红，3 条同因落点 |
+| M2 | `Steer` 改投 `NextTurn` | 只碰投递目标，T1 红，3 条同因落点 |
+| M3 | **收口之后不再看一次队列**（把两次检查并成一次） | T1 红，2 条同因落点；首跑 `TIMEOUT`、自愈重跑稳定 RED ⇒ 按 §252 保留 |
+| M4 | `ErrorChain(error)` 换成固定串 | T2 红（message 那一格），4 条同因落点 |
+| M5 | `ThrowError` 不再发 `agent/error` | 宽变异 `RED-BUT-COLLATERAL`，9 条同因落点 |
+| M6 | **`agent/status` 监听器抛错不再被吞**（条件化收窄） | T3 红，零／少量同因落点 |
+| M7 | 错误终局丢掉 `UNKNOWN` 码 | T2 红（code 那一格），与 M4 互补 |
+| M8 | `AgentRegistry` 拆除不删条目 | 宽变异 `RED-BUT-COLLATERAL`，24 条生命周期同因落点 |
+
+- **第一轮** `/tmp/mut266a.log`：**6 红 0 绿 2 `TIMEOUT`**，基线／还原 **383 全绿**。
+  6 条 `extra` 全是同一个因的既有落点（M1 3／M2 3／M3 2／M4 4／M5 9／M8 24 条）
+  ⇒ 由日志逐条抄进 `COLLATERAL`。
+- ⚠️ **M6／M7 第一版两版都 `TIMEOUT`（重跑仍挂）**：原变异分别把
+  `EmitStatus` 的载荷改成恒 `Running`、`SetPhase` 干脆不发 status 通知。
+  `agent/status` 通知被 `ResumeLineageAndReloadTests` 等夹具**当状态机输入**
+  等 Idle，改内容或干脆不发会永远等不到 ⇒ 整份挂住
+  （§? 「只读 getter 也可能被当状态机输入」的同型教训）。
+  按 §253 **换落点，不是补夹具、不是改夹具**：
+  M6 第二版改成只让 `agent/status` 通道的监听器抛错冒出去
+  （`catch ... when (name != AgentEventNames.Status)`），通知内容照发、
+  状态机输入没被改坏 ⇒ T3 的 `Promptly(WhenIdleAsync())` 在
+  `SetPhase(Idle)`（`finally`）抛错后 5 秒有界超时变红，整份不挂死；
+  M7 换到 T2 的 `code` 那一格（`LlmErrorCodes.Unknown` ⇒ `Aborted`），
+  与 M4 的 `message` 一格互补。
+- ⚠️ **M3 首跑 `TIMEOUT`、自愈重跑稳定 RED**（首次输出已另存）：变异让
+  steer 出来的 `NextStep` 永不被消费，个别判据无限重放。按 §252
+  **不删变异、不改宽 expected**，另存真实输出并复跑；第二轮继续观察。
+- **第二轮** `/tmp/mut266b.log`：**8 红 0 绿、1 个问题**：M6 的 2 条 `extra`
+  里 `ContainsEachSynchronousThrowAndReturnedTaskFailure` 是**同因真红**
+  （`AgentEventsTests` 直接喂 `EmitStatus`，堆栈就在 `AgentEvents.Emit`）⇒ 补
+  `COLLATERAL["M6"]`；`AFinishErrorWithoutACodeEndsTheTurnAsUnknown` 的失败信息是
+  `service "llm" has no isolation label`、堆栈在 `ReflectService.Register`
+  ⇒ **`C294` 冷构建偶发**、与被测路径无因果（基线／还原 383 全绿，§265 已做过
+  无变异整工程连跑 5 次红 1 次的同族验证）⇒ 按 §252 写 `UNSTABLE["M6"]`
+  按变异标号剔除；`c294_names(out)` 的**按症状自愈仍是兜底**，两层不互相替代。
+- **第三轮** `/tmp/mut266c.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`，基线／还原 **383 全绿**，
+  `--check` 八条锚点各命中 1 次。判别性由
+  **M2／M3（只碰 T1 的投递目标与收口再检查）／M4／M7（分别钉 T2 的
+  message 与 code）／M6（只碰 T3 的 status 抛错 containment）** 证明；
+  M1／M5／M8 如实记宽变异，不冒充判别性证明。
+
+### 整份与账本
+
+**第 135 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,861 通过 / 5 跳过 / 0 失败（总 5,866）**，逐行相加＝合计；
+只动 `Dsh.AgentLoop.Tests` 一格 380 → **383**，其余 44 格逐位一致
+（`compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+`dotnet build Dsh.slnx` **0 警告 0 错误**；`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`src` **一行没改**（连续第二十五片）。
+
+### 余账
+
+- `contract-regressions.spec.ts` 40 条累计落 **19**、余 **21**：
+  `:318–427` 这一支只剩 `:375`（dispose 丢弃排队 tail）与 `disposal` 族余项，
+  族 D 余 `:206`／`:259`，`turn numbering`／`forked tool history`／
+  `assistant replay`／`discriminated SessionEvent`／`tool result call identity`／
+  `adapter registration` 等单条族不变。
+- `interception.spec.ts` 余 **17**（`agent/pre-step` 余 11 结构性／重复、
+  `agent/created` 余 `:591`、`worked example` 3 整族未动）。
+- 三条主线维持封口；`C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、
+  `C338` 另一半、`C362`／`C363` 不变。
+- B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **改「通知」之前先 grep 谁在读它**：`agent/status` 这类看似只读的
+  通知被多个夹具**当状态机输入**（等 Idle），改载荷内容或干脆不发会让整份
+  `TIMEOUT`。两条变异连续挂住不是夹具不够，是变异把输入改坏了 ⇒
+  **收窄或换落点，不补夹具**（§253／§265）。
+- ⚠️ **「有界等待」既是判据也是变异的护栏**：T3 把「must not hang」
+  写成 `Promptly`（`Task.WhenAny` 判赢家），containment 失效才会在
+  5 秒内变成一条可诊断的红，而不是整份挂死。等永不发生的事件 ⇒ 无汇总行。
+- ⚠️ **同一个事件有两面**：`agent/turn-stopping` 的 steer（默认停止被强制续步）
+  与抛错（以 error 收口但循环仍活）要两条判据合起来钉；
+  既有判据把 steer 只当夹具，正是「上游没断过的那一半」。
+- ⚠️ **账本里的 describe 计数要按 §198 重量**：14 不是 15，
+  逐格相加等于 40 才是判据；发现笔误只在本片注明，不改写历史数字（§175）。
+- ⚠️ **两条 `agent/*` 通道的 containment 语义相反**：
+  `SerialAsync` **不吞**监听器抛错（异常冒到 `TurnAsync` 的 `catch`），
+  `Emit` **逐监听器吞**（只 `Warn`）。别把 §263／§265 的
+  `session/event` containment 结论直接套到 `agent/*` 上。
+- ⚠️ **同一条变异的 `extra` 里可能混着「同因真红」与「偶发」**：
+  按堆栈分开处置 —— 堆栈落在被测行上的补 `COLLATERAL`，
+  落在 `ReflectService.Register` 且带 `C294` 固定串的按 §252 写 `UNSTABLE`
+  （第二层），`c294_names(out)` 按症状自愈仍是兜底，**两层不互相替代**；
+  别把真红一并抹掉，也别把偶发当成漏判去补夹具。
