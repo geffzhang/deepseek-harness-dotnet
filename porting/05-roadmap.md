@@ -30024,3 +30024,206 @@ T3 补 tag 挂在各自 ctx 上、`Extend()` 后仍沿父链拿到同一个键�
 - ⚠️ **「已有失败」与「慢监听器」是两格**：只判「等所有监听器」
   会漏掉「第一个 slot 已 faulted 时仍不许提前结算」；
   窄变异 `Task.WhenAll(slots.Take(1))` 正好只碰后者。
+## §272 `packages/core/session/tests/derived-cache.spec.ts` 的派生消息缓存三条：与从零重放逐位一致、surface replace 后整份重建、每次返回新数组（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 再换一次族
+
+§271 把 `scoped.spec.ts` 两个 `describe`／12 条整份收口后，
+逐 `describe` 重新量 68 个 core spec / 1,317 条：
+
+| 候选 | 为什么这一片不取 |
+|---|---|
+| `tool-order.spec.ts` 余 1（`:82`） | 只剩一条，凑不成一族 |
+| `contract-regressions.spec.ts` 余 20 | 分散在 **9** 个 `describe`、每个最多 2 条，其中结构性挡住 10 条（§267 已逐条写明） |
+| `interception.spec.ts` 的 `worked example` 三条 | 历片按 `C264` 判结构性挡住；本片重新核了一遍：`tools/pre-execute`／`post-execute`／`RejectPreStep`／`BlockedTurnEnd` 本仓都有，但 `agent/created` 的 `agent.inject` 必须由 `AgentRegistry.CreateAsync`／`AgentLoop` 创建路径发公告，而本仓夹具是 `new ReactLoopAgent(...)`（绕过注册表）⇒ 换整条创建路径的夹具重量远大于收益，仍结构性挡住 |
+| `system-prompt/tests/scoped.spec.ts`／`tools/tests/scoped.spec.ts` | `SystemPromptScopeTests`／`ToolRuntime*` 已有对应覆盖，判重风险高 |
+
+按「支线凑不成一族就换族」，取
+**`packages/core/session/tests/derived-cache.spec.ts`** 的
+`describe('derived-message cache')`（**3** 条同族、纯同步 `Session` 夹具）：
+`:31`（增量缓存 vs 从零重放 oracle）／`:66`（surface replace 后整份重建）／
+`:84`（每次返回新数组、共享冻结投影）。该 spec 另一个 `describe`
+（`Session.deriveEventMessage` 三条）已由 `SurfaceFoldTests`／
+`SurfaceManagerTests` 覆盖，留余账。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `SurfaceFoldTests.cs` 的
+`DeriveEventMessageProjectsUserAsIsAndEmptyNodesAsNothing` 等判的是
+**单事件投影** `SessionSurfaceGuards.DeriveEventMessage`，不碰
+`Session.DeriveMessages()` 的缓存。
+② `SurfaceManagerTests.cs` 的 `DeriveEventMessageAppliesCommittedProjections`
+判「改写后的单事件投影」，同样是单事件。
+③ `SessionTests.cs` 的 `DeriveEventMessage_ProjectsWithoutTouchingTheLog`
+判「单事件投影不改日志」。
+④ `SessionConcurrencyTests.cs` 的
+`ASnapshotTakenDuringAnAppendNeverDisagreesWithItself` 判的是**事件快照**，
+不是派生消息数组。
+⑤ `SessionForkSeedTests.cs` 判 fork 重放后的形状（含一次 replace），
+不判「同一个 session 上反复调用 `DeriveMessages` 时缓存与从零重放逐位一致」。
+⑥ `SessionStoreTests.cs` 只比
+`DeriveMessages().Select(m => m.GetType())` 的类型序列。
+**单事件投影判过 ≠ 增量缓存判过。**
+
+### 三条上游字面量
+
+```ts
+// :31  stays deep-equal to a from-scratch replay derivation as the log grows
+const session = Session.create(SessionId('cache-grow'))
+session.append('turn/start', { turn: 1 })
+userText(session, 'one')
+expect(session.deriveMessages()).toEqual(scratch(session))   // 三次，每次追加后
+// ... userText('two')、assistant/message 'reply'、空内容 assistant/message ...
+expect(session.deriveMessages()).toEqual(scratch(session))
+
+// :66  rebuilds on a surface replace and still matches scratch
+const beforeReplace = session.deriveMessages()
+expect(beforeReplace).toHaveLength(2)
+const nodes = session.surface.nodes
+session.append('user/message', ..., { surfaceOp: { op:'replace', startSeq: nodes[0], endSeq: nodes[1] }, ... })
+expect(session.deriveMessages()).toHaveLength(1)
+expect(session.deriveMessages()).toEqual(scratch(session))
+expect(beforeReplace).toHaveLength(2)
+
+// :84  returns a fresh array per call: later appends never grow a held snapshot
+const first = session.deriveMessages()
+userText(session, 'two')
+const second = session.deriveMessages()
+expect(first).toHaveLength(1)
+expect(second).toHaveLength(2)
+expect(second[0]).toBe(first[0])
+expect(Object.isFrozen(first[0])).toBe(true)
+```
+
+### 生产接缝链
+
+`Session.DeriveMessages()`（`src/Dsh.Session/Session.cs:445`）：
+读 `Surface.Nodes` 与 `ContentGeneration`；generation 一变就
+`_derived = []`／`_derivedNodes = 0`／`_derivedGeneration = generation`
+**全量重建**；否则只从 `_derivedNodes` 折到末尾，把非空投影追加进 `_derived`；
+最后 `return [.. _derived]` —— **每次复制一份新数组、共享冻结的 `Message` 实例**。
+`ContentGeneration` 在位置替换与插件改写时各自 `++`
+（`src/Dsh.Session/SurfaceFold.cs:325`／`:338`）。
+上游的 `scratch` oracle 就是 `Session.create(id, session.snapshotEvents()).deriveMessages()`。
+
+### 上游盲区／形状差异
+
+① `toEqual` 是 JS 深比较；本仓 `Message` 是 `record`，但 `Content` 是
+容器字段、record 默认按引用比 ⇒ 改成**逐字段压到内容块一级**的
+`Project` 投影（类型／Role／Source.Kind／每个 `TextBlock` 的 Text 逐位比），
+等价物、不新增差异号。
+② `Session.create(id, snapshotEvents())` ⇒ `Session.Create(id, seed)`。
+③ `session.surface.nodes` ⇒ `session.Surface.Nodes`；
+`surfaceOp: { op:'replace', ... }` ⇒ `SurfaceOp.Replace(start, end)` ＋
+`SourceEventSeqs`。
+④ `checkpointSource('derived-cache-compaction')` ⇒
+`OpaqueMessageSource` 保形（`declare module` 的等价物）。
+⑤ `Object.isFrozen(first[0])` 在 C# 无等价物；`sealed record` ＋
+`init`-only 已由类型系统保证 ⇒ 改钉等价后果
+`Assert.Same(first[0], second[0])`（共享同一投影）与
+`Assert.NotSame(first, second)`（每次新数组）。
+⑥ 上游第三次 append 带的 `usage` 是可选参数，空内容助手本就不进历史，
+省略后观察面逐位不变。
+
+### 判据补格（上游没断过的那一半）
+
+T1 补「三次比较都真的发生过」与最终恰好 3 条消息（空助手不进历史）；
+T2 补表面节点数正对照、replace 前持有的快照**不增长也不缩短**且第一条
+逐字仍是 `one`；T3 补新数组引用不同、第三次 append 后 `first` 仍不增长
+且仍共享同一个投影。
+
+### 变异：三轮收口＋一轮复跑
+
+`porting/scripts/mut_derived_message_cache.py`，**只在 `src/Dsh.Session`
+一份 pristine（27 个 `.cs`）里**，改到两个源文件：`Session.cs`
+（`DeriveMessages()` 的缓存）与 `SurfaceFold.cs`（replace 分支的
+`ContentGeneration++`）；只跑 `Dsh.Session.Tests.exe`。
+沿用 §261–§271 的四层自愈。
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | `return [.. _derived]` ⇒ 返回内部 `List` | **只红 T3** ＋同因 `DeriveMessages_ReturnsAFreshArrayEachCall` |
+| M2 | replace 分支不再 `ContentGeneration++` | **只红 T2** ＋同因两条既有 generation／重建判据 |
+| M3 | 重建时 `_derivedNodes = nodes.Count`（不归零） | **只红 T2** ＋同因两条 |
+| M4 | 不追加任何派生投影 | 三条 ＋同因 6 条既有判据 |
+| M5 | 漏折最后一个节点 | 三条 ＋同因 6 条 |
+| M6 | 内容代恒为初始值 0 | **只红 T2** ＋同因 `DeriveMessages_RebuildsAfterAReplacement` |
+| M7 | 非空投影条件恒假（不用 `if (false)`） | 三条 ＋同因 6 条 |
+| M8 | 表面节点读成空 | 三条 ＋同因 6 条 |
+
+- **第一轮** `/tmp/mut272a.log`：**7 红 0 绿 1 `BUILD-FAILED`**，
+  7 条 RED 全 `missed=[]`，`extra` 全是**同因既有落点**（基线／还原 335 全绿）。
+  ⚠️ M8 第一版写 `Array.Empty<SessionSeq>()` ⇒ `nodes.Count` 变成方法组
+  （`CS0019`／`CS0428`）**编译失败而不是红**；按「变异自己要编译」改用
+  `new List<SessionSeq>()` 保住 `Count` 属性，语义仍是「节点读成空」。
+  **构建失败只看退出码**并另存原始输出。
+  其余 7 条的 `extra` 逐条点名抄进 `COLLATERAL`：
+  `DeriveMessages_ReturnsAFreshArrayEachCall`（M1）、
+  `CountsReplacementsAndContentChangesSeparately`／
+  `DeriveMessages_RebuildsAfterAReplacement`（M2）、
+  `Build_DerivesTheCompactedSurface_...`／`DeriveMessages_RebuildsAfterAReplacement`（M3）、
+  `DeriveMessages_RebuildsAfterAReplacement`（M6）、
+  M4／M5／M7 的 6 条 `Build_*`／`DeriveMessages_*`／`Fork_*`。
+  **M8 第一轮是编译失败、没有红单 ⇒ 按实测不预判、不补。**
+- **第二轮** `/tmp/mut272b.log`：8 红 0 绿，只剩 M8 的 6 条 `extra`，
+  与 M4／M5／M7 **逐位相同**（同一个因：派生消息为空）⇒ 按实测补进
+  `COLLATERAL`，不删变异、不改宽 expected 去凑。
+- **第三轮** `/tmp/mut272c.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`，`--check` 八条锚点各命中 1 次。
+  判别性由 **M1（只碰 T3）／M2／M3／M6（各自只碰 T2 的一条路）**
+  四条窄变异独立证明；M4／M5／M7／M8 如实记同因宽落点，不冒充判别性证明。
+- **第四轮** `/tmp/mut272d.log`：稳定性复跑，同样 `ALL DISCRIMINATING`，
+  还原后 `git diff -- src` 归零。
+
+### 整份与账本
+
+**第 141 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,879 通过 / 5 跳过 / 0 失败（总 5,884）**，逐行相加＝合计；
+只动 `Dsh.Session.Tests` 一格 332 → **335**，其余 44 格逐位一致
+（`compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+
+⚠️ **首跑有 1 条冷构建偶发红，按 §252 自愈重跑一次**：全量
+`dotnet build Dsh.slnx --no-incremental` 之后的整份首跑
+（`dsh-tests-141.log`）`Dsh.AgentLoop.Tests` 报 **385 / 0 / 1**（总 386）。
+单工程 exe **连跑三次均 386 / 0 / 0**，`src/Dsh.AgentLoop` 一行没改、
+与本片（只新增 `Dsh.Session.Tests` 判据与脚本）无因果 ⇒ 不 A/B 不归因、
+不删不改判据，另存首次真实输出后自愈重跑整份一次
+（`dsh-tests-141b.log`）取正式读数 **5,879 / 5 / 0（总 5,884）**。
+首跑偶发红如实记在本片，不抹掉。
+`dotnet build Dsh.slnx --no-incremental` **0 警告 0 错误**；
+`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`git diff --check` 干净；
+`src` **一行没改**（连续第三十一片）。
+
+⚠️ **基线表插行位置**：表头是 `Dsh.AgentLoop.Tests` 的按新→旧历史快照，
+中部才是各工程一行按名字排；`compare_baseline_196.py` 的 `setdefault`
+取同名第一行 ⇒ 本片新行插在 §271 的 `| 332 | … Dsh.Session.Tests`
+**之前**，别插到表头去。
+
+### 余账
+
+- `derived-cache.spec.ts`：`derived-message cache` 3 条整族收口；
+  另一个 `describe('Session.deriveEventMessage')` 3 条已由既有判据覆盖，
+  本片留作余账 **3** 条（按 §198 重量）。
+- `scoped.spec.ts` 余 **0**；`tool-order` 余 **1**、
+  `contract-regressions` 余 **20**、`interception` 余 **17** 不变；
+  三条主线维持封口。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「账本说结构性挡住」也要按生产接缝复核**：本片逐条重核
+  `worked example` 三条，发现四条缝里三条本仓都有等价物，真正的挡点
+  是 `agent/created` 必须由注册表创建路径发公告。别把「`C264` 无装载层」
+  当成万能挡箭牌，也别为一条判据改造整条创建夹具。
+- ⚠️ **`toEqual` 深比较在 record 上不等于 `Assert.Equal`**：
+  `Message.Content` 是容器字段，record 默认按引用比 ⇒ 必须逐字段压到
+  内容块一级，否则「正确实现」会被判红。
+- ⚠️ **只读 getter 也可能是缓存状态机**：`Surface.Nodes`／
+  `ContentGeneration` 的 getter 自己会 `ProcessDeltaIfNeeded()`；
+  变异「节点读成空」会同时打穿所有依赖 `DeriveMessages()` 的既有判据，
+  `extra` 必然跨族。
+- ⚠️ **`Array.Empty<T>()` 的 `Count` 是方法组**：警告即错误仓里
+  `nodes.Count` 会变成 `CS0019`／`CS0428` 编译失败；用
+  `new List<T>()` 保住 `Count` 属性。构建失败只看退出码、另存原始输出。
