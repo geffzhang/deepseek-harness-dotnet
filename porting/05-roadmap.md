@@ -29637,3 +29637,207 @@ T3 补 `store.Get(id) is null`（detach 真摘掉）并**再调一次卸载动�
 - ⚠️ **否定面的正对照要证「真碰得到」**：三条都在判「别的 scope 不收到」，
   用不带 carrier 过滤的探针事件证明那个监听器确实在可解析的树里；
   否则 carrier 完全不工作也会绿。
+## §270 `packages/core/session/tests/scoped.spec.ts` 的 flush 载体与生命周期三条：carrier 进入 flush 且等所有监听器、从未进入的会话不许凭空造载体、detach 后 stale flush 被拒（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 重新盘 68 个上游 spec／1,317 条
+
+用 Python 逐文件量 `packages/core/**/*.spec.ts` 的 `describe`／`it` 数：
+**68 个 spec／1,317 条**，与账本一致。§269 收口后
+`scoped.spec.ts` 的 `sessions.flush()`（9 条同 `describe`）还余 **6** 条
+（`:101`／`:122`／`:140`／`:163`／`:175`／`:192`）；其余主线余账
+`tool-order` 余 1、`contract-regressions` 余 20、`interception` 余 17
+仍分散在多个 `describe`、凑不成一族。逐条量本族夹具重量：
+
+| 候选 | 为什么这一片不取／取 |
+|---|---|
+| `:140` | 要 `Promise.withResolvers` 的慢监听器与 JS 微任务栅栏；本片 `:101` 用可控闸门已钉住「等所有监听器」，格子重合 ⇒ 留余账 |
+| `:192` | 只是 `keyOf` 的标量自检，不构成一条接缝判据 ⇒ 留余账 |
+| `:122` | 与 §268 的 `:129` 同属「失败回传调用方」且字面量相同（`rejects.toThrow('disk full')`）、格子距离太近 ⇒ 留余账 |
+| **`:101`** | **取**：carrier 进入 `session/flush` ＋ `await` 所有监听器，§268／§269 都没判过 |
+| **`:163`** | **取**：从未 `enter` 的 prepared 会话不许凭空造 carrier，判 `LiveEntryFor` 的拒绝形状 |
+| **`:175`** | **取**：detach 清掉 carrier、stale flush 被拒；detach 前的 owned flush 与 `:101` 的 bare flush 正好是同一规则的正反两面 |
+
+⚠️ 别只盯 `agent-loop/tests`：这两片连续证明 `session/tests` 里
+同一文件就有整族未动的 `describe`；B5 未移植的 `acp`／`api`／`client`
+目录（Glob 列出的那 200 个 spec 里绝大多数）仍不算候选。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `SessionFlushTests.cs`（§268）只判 `FlushAsync` 的 **返回值（false／true）／
+载荷同一引用／同步抛错不饿死后续监听器**，三条全用根 store、零作用域、
+零载体，**既不铸 scope、也不 detach，更没判过「会话不活」**。
+② `SessionDispatchCarrierTests.cs`（§269）判的是 `session/created`／
+`session/event`／`session/disposed` 三条分发带没带 carrier，
+**一次 `session/flush` 都没发**。
+③ `SessionStoreTests.cs` 的 `Detach_*` 判销毁边的容错与顺序，
+`PrepareEnterAnnounce_*` 判「prepare 不进存储」，都不判 detach 之后的
+`FlushAsync`；`SessionStoreForkTests` 判的是 fork 的 not-live 拒绝，
+不跑 `FlushAsync`。
+④ `Dsh.Session.CheckpointPolicy.Tests` 把 `FlushEvent` 当策略输入，
+不跑 `SessionStore.FlushAsync` 本身。
+**接缝判过 ≠ 生命周期判过；事件判过 ≠ flush 判过。**
+
+### 三条上游字面量
+
+```ts
+// :101  dispatches session/flush with the owning carrier and awaits all listeners
+ctx.on('session/flush', async (session) => {
+  await Promise.resolve()
+  flushed.push(`global:${session.id}`)
+})
+scope.ctx.on('session/flush', (session) => void flushed.push(`owner:${session.id}`))
+const owned = scope.ctx.sessions.create()
+const bare = ctx.sessions.create()
+await ctx.sessions.flush(owned)
+await ctx.sessions.flush(bare)
+// 并行完成顺序不定 ⇒ 只判集合成员
+expect(flushed.slice(0, 2).sort()).toEqual([`global:${owned.id}`, `owner:${owned.id}`])
+expect(flushed.slice(2)).toEqual([`global:${bare.id}`])
+
+// :163  rejects a never-entered session instead of inventing a carrier
+const prepared = ctx.sessions.prepare()
+await expect(ctx.sessions.flush(prepared)).rejects.toThrow(/not live/)
+expect(flushed).toEqual([])
+
+// :175  clears a detached carrier and rejects stale flushes
+const session = scope.ctx.sessions.prepare()
+const detach = scope.ctx.sessions.enter(session)   // 不 announce
+await ctx.sessions.flush(session)
+expect(flushed.sort()).toEqual([`global:${session.id}`, `owner:${session.id}`])
+detach()
+await expect(ctx.sessions.flush(session)).rejects.toThrow(/not live/)
+expect(flushed).toHaveLength(2)
+```
+
+### 生产接缝链
+
+`FlushAsync(Session)`（`src/Dsh.Session/SessionStore.cs:664`）：
+`LiveEntryFor(session)` 先按
+`Attachments.TryGetValue` ＋ `_byId.TryGetValue` ＋ `ReferenceEquals` 三闸门
+判活，不活就抛 `session "<id>" is not live in this store`；
+活条目走 `entry.Dispatch(FlushEvent, DispatchMode.Parallel, resolveArgs)`，
+而 `SessionEntry.Dispatch` 是
+`EmitCtx.Filtered(Carrier.Admits).ResolveListeners(mode, name, resolveArgs)`
+⇒ **flush 也吃进存储那一刻捕获的 carrier**；
+零监听器早退 `false`；先同步调起全部监听器（同步抛错收成
+`Task.FromException`）→ `await Task.WhenAll(slots)` →
+`ExceptionDispatchInfo` 把第一个失败原样抛回 → `return true`。
+`Enter` 的 carrier 键来自 `ScopeGraph.Of(_ctx)`（构造 store 的 ctx），
+`EmitCtx` 才来自 caller；`DetachEntered` 里
+`_byId.Remove`／`Attachments.Remove` 一起把条目清掉。
+
+### 上游盲区／形状差异
+
+① 上游 `:101` 的 `scope.ctx.sessions.create()` 与 `ctx.sessions.create()`
+是同一服务在两个 ctx 上解析出的两个载体；本仓 `SessionStore` 是单例服务、
+carrier 键来自**构造 store 的 ctx** ⇒ 等价夹具是 **两个 store 实例**：
+一个挂 `owner.Ctx`（有键）、一个挂 root 的独立 isolate 标签
+（`root.Isolate("sessions", new object())`，无键、`ScopeGraph.Of` 为 null）。
+⚠️ 第二个必须走 `Isolate`：`ReflectService.Register` 按
+`caller.IsolateMap[name]` 去重，同一个根标签上挂两份 `sessions`
+会抛「已有实现」。两个 store 仍共享同一棵监听器树（`EmitCtx` 都传 root）。
+这是本仓服务注册的形状，不是行为差异，**等价物、不新增差异号**。
+② 上游 global 监听器用 `await Promise.resolve()` 打乱并行完成顺序；
+本仓换成**可控闸门**（`TaskCompletionSource`）：既保留「顺序不定、
+只判集合」，又能补格钉住「flush 真的等到了所有监听器」。
+③ `expect(flushed.slice(0,2).sort())` ⇒ `OrderBy(StringComparer.Ordinal)`
+后逐位比；`slice(2)` ⇒ `Skip(2)` 后逐位比。
+④ `rejects.toThrow(/not live/)` ⇒
+`Assert.ThrowsAsync<InvalidOperationException>` ＋
+`Assert.Contains("not live", error.Message)`；
+`toEqual([])` ⇒ `Assert.Empty`；`toHaveLength(2)` ⇒ `Assert.Equal(2, ...)`。
+⑤ `prepare()/enter()/detach()` ⇒ `store.Prepare(root, id)`／
+`store.Enter(session, root)`／`detach()`；上游 `:175` **不公告**，本仓同样不公告。
+
+### 判据补格（上游没断过的那一半）
+
+三条都带否定面（「owner 没收到」「一个监听器都没跑」「stale flush 被拒」）
+⇒ 每条补一个**不带 carrier 过滤的探针事件**证明那个作用域的监听器
+真在 root 能解析到的树里，并用置位计数证明「一次都没被调用」。
+T1 补「闸门未放行时 `FlushAsync` 不许返回」（`await` 所有监听器的牙齿）
+与两次 flush 的返回值、两个 store 各自 `Get` 得到同一实例；
+T2 补 `store.Get(id) is null`（prepare 真没进存储）；
+T3 补 detach 前 flush 返回 `true`、detach 后 `store.Get(id) is null`、
+并**再调一次卸载动作**钉住 stale flush 不会复活。
+
+### 变异：两轮收口＋一轮复跑
+
+`porting/scripts/mut_session_flush_carrier_lifecycle.py`，**跨
+`src/Dsh.Session`（27 个 `.cs`）＋ `src/Dsh.Scope`（4 个 `.cs`）两工程、
+共 31 个 `.cs` 快照**，按子目录各存一份 pristine、逐目录逐文件回写；
+只跑 `Dsh.Session.Tests.exe` ⇒ `extra` 限定在该工程内。
+沿用 §261–§269 的四层自愈（BASELINE／变异轮 `TIMEOUT`／RESTORE
+各一次重跑 ＋ `FLAKY` ＋ **`c294_names(out)` 按症状族**）。
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | `await Task.WhenAll(slots.Take(0))`（不等任何 slot） | 只红 **T1**；本片 T3／§268 监听器都同步，后面 `foreach` 仍逐个取回失败 |
+| M2 | `not live` 失败消息改掉 | T2／T3 红 |
+| M3 | detach 不清 `Attachments` ＋ `LiveEntryFor` 只看 `Attachments` | 只红 **T3**（T2 的 prepared 从未进表）＋同因 `Enter_RejectsASecondStoreAttachment` |
+| M4 | flush 分发丢掉 carrier 过滤 | 只红 **T1** |
+| M5 | 无键 carrier 也放行 scoped 监听器 | T1 ＋同因 §269 `ABareSessionDispatchesSubjectLess` |
+| M6 | carrier 键取自 caller 而不是 store | T1／T3 ＋同因 §269 的 created／disposed 两条 |
+| M7 | 整个 `SessionEntry.Dispatch` 去过滤（宽） | T1 ＋同因 §269 三条；**不冒充判别性证明** |
+| M8 | flush 的 `invokeArgs` 装 null | T1／T3 ＋同因 §268 的载荷／没饿死两条 |
+
+- **第一轮** `/tmp/mut270a.log`：**8 红 0 绿**，零 `missed`，
+  5 条 `extra` 全是**同因既有落点**（基线／还原 329 全绿）。
+  ⚠️ 按「collateral 是免费的判重复核器」逐条抄进 `COLLATERAL` 并点名原因，
+  **不删变异、不改宽 expected 去凑**：M3 的
+  `Enter_RejectsASecondStoreAttachment`（同一处 Attachments 清理），
+  M5／M6／M7 的 §269 三条，M8 的 §268 两条。
+  ⚠️ 预判会红的 `Fork_RejectsADetachedObjectThatIsNotLive` 实测**没红**
+  （Fork 的 not-live 走另一条消息路径）⇒ **按实测不补、不猜**。
+- **第二轮** `/tmp/mut270b.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`，`--check` 八条锚点各命中 1 次。
+  判别性由 **M1／M4（各自只红 T1）／M2（只红 T2、T3 两格）／
+  M3（只红 T3）** 这些窄变异独立证明；M5–M8 如实记同因宽落点，
+  不冒充判别性证明。
+- **第三轮** `/tmp/mut270c.log`：稳定性复跑，同样 `ALL DISCRIMINATING`，
+  还原后 `git diff -- src` 归零。
+
+### 整份与账本
+
+**第 139 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,873 通过 / 5 跳过 / 0 失败（总 5,878）**，逐行相加＝合计；
+只动 `Dsh.Session.Tests` 一格 326 → **329**，其余 44 格逐位一致
+（`compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+`dotnet build Dsh.slnx --no-incremental` **0 警告 0 错误**；
+`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`git diff --check` 干净；
+`src` **一行没改**（连续第二十九片）。
+
+⚠️ **基线表插行位置**：表头是 `Dsh.AgentLoop.Tests` 的按新→旧历史快照，
+中部才是各工程一行按名字排；`compare_baseline_196.py` 的 `setdefault`
+取同名第一行 ⇒ 本片新行插在 §269 的 `| 326 | … Dsh.Session.Tests`
+**之前**，别插到表头去。
+
+### 余账
+
+- `scoped.spec.ts` 的 `sessions.flush()` 9 条累计落 **6**（§268 三条＋本片三条）、
+  **余 3**（`:122`／`:140`／`:192`）；`session dispatch carriers` 余 **0**。
+- `tool-order.spec.ts` 余 **1**、`contract-regressions.spec.ts` 余 **20**、
+  `interception.spec.ts` 余 **17** 不变。
+- 三条主线维持封口；`C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、
+  `C338` 另一半、`C362`／`C363` 不变。
+- B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「单例服务」与「每 ctx 一份载体」的形状差要在夹具里显式补**：
+  上游 `scope.ctx.sessions`／`ctx.sessions` 解析出两个载体，本仓
+  `SessionStore` 只有一个实例、carrier 键挂在构造它的 ctx 上 ⇒
+  复现「同一棵监听器树、两种 carrier」必须造**两个 store**，
+  且第二个要落在独立 `Isolate` 标签上，否则
+  `ReflectService.Register` 抛「已有实现」。写成一个 store 就绿得有理。
+- ⚠️ **`Promise.withResolvers`／`Promise.resolve()` 的等价物是可控闸门**：
+  用 `TaskCompletionSource` 既保留「并行完成顺序不定、只判集合」，
+  又能补一条「闸门未放行时 flush 不许返回」，把
+  `await Task.WhenAll(slots)` 钉出牙齿；`Task.Yield()` 做不到这一点。
+- ⚠️ **预判的 collateral 要以实测为准**：本以为改 `not live` 消息会带红
+  `Fork_RejectsADetachedObjectThatIsNotLive`，实测没有（Fork 走另一条消息路径）
+  ⇒ 不补、不猜；反过来 M3 带出没预判到的
+  `Enter_RejectsASecondStoreAttachment`，按堆栈确认是同一处
+  `Attachments` 清理才补进 `COLLATERAL`。
+- ⚠️ **「载荷换成 null」这类变异必然跨片红**：§268 的 T2／T3 与本片 T1／T3
+  都读 `args[0]`，宽变异的 `extra` 要逐条点名同因，不能当成漏判去补夹具。
