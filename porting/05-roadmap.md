@@ -29447,3 +29447,193 @@ T3 上游判了「后续监听器仍收到」但没判「抛错那个真的抛�
   `System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw()`，
   既保住原值语义又不触发分析器。与 `CS0121`／`xUnit2013`／「赋值后未使用」
   同属只有全量编译才咬人的一类。
+## §269 `packages/core/session/tests/scoped.spec.ts` 的 `session dispatch carriers` 三条：有作用域的会话只被那个作用域看见、裸会话对 scoped 监听器隐身、成对的销毁通知复用捕获的载体（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 接着换族
+
+§268 余账里 `scoped.spec.ts` 的 `sessions.flush()` 族仍余 **6** 条
+（`:101`／`:122`／`:140`／`:163`／`:175`／`:192`），但逐条量重量：
+`:140` 要 `Promise.withResolvers` 的慢监听器与 JS 微任务栅栏、`:101` 判的是
+并行监听器的**完成顺序**（上游自己注了 "completion order is unspecified"）、
+`:122` 与 §268 的 `:129` 是同一条失败传播路的薄变体、`:163`／`:175` 要
+`prepare`／`enter`／`detach` 三段载体夹具、`:192` 只是 `keyOf` 的标量自检。
+按「支线凑不成一族就换族」，取同一文件里**整族未动**的
+`describe('session dispatch carriers')`（**3** 条一个 `describe`）：
+**`:30`／`:52`／`:64`**，分别钉「进存储时捕获的载体」在有作用域、
+无主体、成对销毁三条路上的后果。
+
+⚠️ 这正是 §268 留下的那条判据：**别只盯 `packages/core/agent-loop/tests`**，
+`packages/core/session/tests` 里也有整族未动的 spec。按 §198 盘
+68 个上游 spec 时要把这些目录一起量；B5 未移植的 `acp`／`api`／`client`
+仍不算候选。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `Dsh.Scope.Tests/ScopeGraphTests.cs` 的
+`Target_RoutesScopedListenersByKey_WhileUntaggedListenersStayGlobal` 与
+`AnAncestorTaggedListenerHearsADescendantDispatch_NeverTheReverse` 手工
+`ScopedCarrier.Target(...)` 再 `ctx.Filtered(...).Emit(...)`，判的是
+**载体原语自己**的准入规则，**不经过** `SessionStore.Enter`／`Announce`／
+`EmitDisposed` 任一条接缝。
+② `Dsh.Session.Tests/SessionStoreTests.cs` 的 26 条（含
+`PrepareEnterAnnounce_RegisterASessionAndEmitCreated`、
+`Detach_ContainsSyncAndAsyncDisposedListenerFailures`）全在根 ctx 上挂
+全局监听器、用无作用域的存储，**既不铸作用域、也不传 scope caller**，
+判的是容错与顺序而非路由。
+③ `SessionFlushTests.cs` 判 `FlushAsync` 的返回值／载荷／失败传播，
+是另一个观察面。全目录搜 `Scope.Mint`／`ScopedCarrier`／`ScopeGraph`
+在 `Dsh.Session.Tests` 里 **零命中**。**原语／装配器判过 ≠ 接缝判过。**
+
+### 三条上游字面量
+
+```ts
+// :30  a session entered through a scoped context dispatches its events in that scope
+const session = scope.ctx.sessions.create()
+session.append('turn/start', { turn: 1 })
+expect(heard).toEqual([
+  `owner-created:${session.id}`,
+  'global:turn/start',
+  'owner:turn/start',
+])
+
+// :52  a bare session dispatches subject-less: scoped listeners never hear it
+const bare = ctx.sessions.create()
+bare.append('turn/start', { turn: 1 })
+expect(heard).toEqual(['global:turn/start'])
+
+// :64  reuses the captured owner carrier for the paired disposal notification
+const session = owner.ctx.sessions.prepare()
+const detach = owner.ctx.sessions.enter(session)
+owner.ctx.sessions.announce(session)
+detach()
+expect(heard).toEqual([`global:${session.id}`, `owner:${session.id}`])
+```
+
+### 生产接缝链
+
+`SessionStore.Enter(Session, Context? caller)`（`src/Dsh.Session/SessionStore.cs:461`）：
+`ScopedCarrier.Target(session, ScopeGraph.Of(_ctx))` 把**存储自己**所在作用域
+的键（不是会话 id、也不是 caller）铸成载体，连同
+`EmitCtx = caller ?? _ctx` 一起存进 `SessionEntry`；
+`session.Publication = entry` 挂上发布钩子。
+之后三条路都走 `SessionEntry.Dispatch`：
+`EmitCtx.Filtered(Carrier.Admits).ResolveListeners(mode, name, resolveArgs)`
+—— `Announce` 发 `session/created`、`Session.Commit` 经
+`ResolveEventCallbacks` 发 `session/event`、
+`DetachEntered` 经 `EmitDisposed` 发 `session/disposed`。
+⚠️ **销毁边没有重算载体**，它取的是**进存储那一刻捕获的同一个 `entry.Carrier`**
+—— 这就是 `:64` 的标题，也是 M3 的落点。
+
+### 上游盲区／形状差异
+
+① 上游 `mount()` 在根 ctx 装 `SessionStore`，`scope.ctx.sessions.create()`
+经插件依赖链解析出带该作用域的 carrier；本仓 carrier 键来自**构造存储的那个
+ctx**（`ScopeGraph.Of(_ctx)`），`EmitCtx` 才来自 caller。等价夹具是
+**把存储挂在 `scope.Ctx`、把根 ctx 作为 caller 传进去**：carrier 仍是 owner
+作用域，而监听器树仍是整棵树。这是本仓接缝的形状，不是行为差异，
+**等价物、不新增差异号**。
+② `createScope(inner, { name })` ⇒ `Scope.Mint(inner, key)`，
+`scopeOf(scope.ctx)` ⇒ `ScopeGraph.Of(scope.Ctx)`；作用域键按引用索引，
+必须沿用 `Mint` 用过的同一实例。
+③ `ctx.on('session/event', (_s, event) => ...)` ⇒
+`ctx.On(SessionStore.EventEvent, args)`（`args[0]` 是 `Session`、
+`args[1]` 是 `SessionEvent`）；`event.type` ⇒ `SessionEvent.Type`，
+`session.id` ⇒ `Session.Id.Value`，字面量逐字对齐。
+④ `expect(heard).toEqual([...])` ⇒
+`Assert.Equal(new List<string> {...}, heard)`，**顺序也在判据里、不排序**。
+⑤ `prepare()/enter()/announce()/detach()` ⇒
+`store.Prepare(root, id)`／`store.Enter(session, root)`／
+`store.Announce(session)`／`detach()`。
+
+### 判据补格（上游没断过的那一半）
+
+三条都落在「别的 scope 不收到」这个否定面上 ⇒ 先问
+**「那一步真碰得到吗」**：每条补一个**不带 carrier 过滤**的探针事件
+（`root.Emit(ProbeEvent)`），证明那个作用域的监听器确实在根 ctx
+能解析到的监听器树里，否则「没收到」是死断言。
+T1 另补事件真落盘（`SnapshotEvents` 恰好一条 `TurnStartEvent`）与会话真进存储；
+T2 补 `ScopeGraph.Of(root) is null` 作为「裸 carrier」的正对照；
+T3 补 `store.Get(id) is null`（detach 真摘掉）并**再调一次卸载动作**，
+钉住成对的销毁边只发一次。**精确列表本身就是正对照**，不另叠否定断言。
+
+### 变异：两轮收口＋一轮复跑
+
+`porting/scripts/mut_session_dispatch_carriers.py`，**跨 `src/Dsh.Session`
+（27 个 `.cs`）＋ `src/Dsh.Scope`（4 个 `.cs`）两个工程、共 31 个 `.cs` 快照**，
+按子目录各存一份 pristine、逐目录逐文件回写；只跑 `Dsh.Session.Tests.exe`
+⇒ `extra` 限定在该工程内。沿用 §261–§268 的四层自愈
+（BASELINE／变异轮 `TIMEOUT`／RESTORE 各一次重跑 ＋ `FLAKY` ＋
+**`c294_names(out)` 按症状族**，`extra` 全为偶发才重跑）。
+
+| 编号 | 变异 | 判决 |
+|---|---|---|
+| M1 | `Announce` 的创建公告不再按载体过滤 | 只红 **T1**（T2／T3 不挂 created 监听器） |
+| M2 | 无主体载体也放行打了标的监听器 | 只红 **T2**（T1／T3 的 carrier 都带键） |
+| M3 | 销毁通知重新现算载体（用 emitCtx 的 scope） | 只红 **T3**（T1／T2 都不 detach） |
+| M4 | 进存储时丢弃作用域键 | T1／T3 红；T2 本来就无键 ⇒ 绿得有理 |
+| M5 | 整个 `SessionEntry.Dispatch` 不再按载体过滤 | **宽变异**，三条全红，不冒充判别性 |
+| M6 | 载体键取自调用方而不是存储（`scopeOf(caller)`） | T1／T3 红；与 M4 同因、另一条接缝 |
+| M7 | 追加事件的解析不再按载体过滤 | T1／T2 红；T3 不追加 ⇒ 绿得有理 |
+| M8 | `Admits` 的相等条件反转 | T1／T3 红；T2 的 `Key` 为 null、循环不执行 ⇒ 绿得有理 |
+
+- **第一轮** `/tmp/mut269a.log`：**7 红 0 绿 1 GREEN**，7 条 RED 全部
+  `missed=[] extra=[]`（零 collateral），基线／还原 **326 全绿**。
+  ⚠️ **M6 第一版（`EmitCtx = caller ?? _ctx` ⇒ `_ctx`）全绿得有理**：
+  `EventService.Dispatch` 是从 `_hooks` **全局表**收集监听器、只按
+  `dispatchContext?.EventFilter` 筛；`Context.Filtered` 造出的子上下文
+  无论挂在 root 还是 `scope.Ctx` 都带**同一个** `Carrier.Admits`
+  ⇒ 监听器集合逐位相同，**这一刻没有落差**。按「绿得有理 ≠ 判据没牙齿」
+  **换变异落点**（改成「载体键取自调用方而不是存储」，正是上游
+  `scopeOf(this.ctx)` 的语义），**不补夹具、不量身制造红**。
+- **第二轮** `/tmp/mut269b.log`：`MUTATION SUITE: ALL DISCRIMINATING`，
+  **8 红 0 绿**、八条全 `missed=[] extra=[]`，`--check` 八条锚点各命中 1 次。
+  判别性由 **M1／M2／M3 三条分别只红一条判据的窄变异独立证明**；
+  M4–M8 如实记同因宽落点，不冒充判别性证明。
+- **第三轮** `/tmp/mut269c.log`：稳定性复跑，同样 `ALL DISCRIMINATING`，
+  还原后 `git diff -- src` 归零。
+
+### 整份与账本
+
+**第 138 次整份**：45 个测试工程，逐工程直接跑 exe、`cwd` 钉仓库根，
+**5,870 通过 / 5 跳过 / 0 失败（总 5,875）**，逐行相加＝合计；
+只动 `Dsh.Session.Tests` 一格 323 → **326**，其余 44 格逐位一致
+（`compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）。
+`dotnet build Dsh.slnx --no-incremental` **0 警告 0 错误**；
+`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`git diff --check` 干净；
+`src` **一行没改**（连续第二十八片）。
+
+⚠️ **基线表插行位置**：表头是 `Dsh.AgentLoop.Tests` 的按新→旧历史快照，
+中部才是各工程一行按名字排；`compare_baseline_196.py` 的 `setdefault`
+取同名第一行 ⇒ 本片新行插在 §268 刚写入的 `| 323 | … Dsh.Session.Tests`
+**之前**，别插到表头去。
+
+### 余账
+
+- `scoped.spec.ts`：`session dispatch carriers` **3 条整族收口（余 0）**；
+  `sessions.flush()` 9 条仍落 3／**余 6**（`:101`／`:122`／`:140`／
+  `:163`／`:175`／`:192`）不变。
+- `tool-order.spec.ts` 余 **1**、`contract-regressions.spec.ts` 余 **20**、
+  `interception.spec.ts` 余 **17** 不变。
+- 三条主线维持封口；`C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、
+  `C338` 另一半、`C362`／`C363` 不变。
+- B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「原语判过」≠「接缝判过」的又一种形状**：`Dsh.Scope.Tests` 手工造
+  carrier 判过准入规则、`Dsh.Session.Tests` 判过 created／disposed 的容错与
+  顺序，但**没有一条判过 `SessionStore.Enter` 捕获的 carrier 有没有真的被
+  `Announce`／`Commit`／`EmitDisposed` 三条路带下去**。挑片先 grep 被测源，
+  别按「这个事件名有判据」就判重。
+- ⚠️ **本仓 carrier 键来自构造 store 的 ctx、不是 caller**：复现上游
+  「`scope.ctx.sessions.create()`」要用「store 挂在 `scope.Ctx` ＋
+  caller 传根 ctx」这个等价物。写反了（把 caller 当 carrier 来源）就是 M6。
+- ⚠️ **「分发上下文换成哪个 ctx」不一定有落差**：`EventService.Dispatch`
+  从全局 `_hooks` 表收集、只按 `dispatchContext.EventFilter` 筛，
+  而 `Filtered` 子上下文继承同一 filter ⇒ `EmitCtx` 换 ctx 时监听器集合
+  逐位相同。**变异绿了先证伪「这一刻有没有落差」，再谈牙齿**；
+  换落点比补夹具、比量身制造红都正确。
+- ⚠️ **否定面的正对照要证「真碰得到」**：三条都在判「别的 scope 不收到」，
+  用不带 carrier 过滤的探针事件证明那个监听器确实在可解析的树里；
+  否则 carrier 完全不工作也会绿。
