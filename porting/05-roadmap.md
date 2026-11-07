@@ -31622,3 +31622,229 @@ M5 是 79 条 `extra` 的宽变异，标 `RED-BUT-COLLATERAL`；
 - ⚠️ **变异骨架第三次 `importlib` 复用**：跨三工程 72 个 `.cs`，
   覆盖 `SOURCES`／`FILES`／`UNSTABLE` 整表重置，骨架一行没改；
   `--check` 8 个锚点各命中 1 次。
+
+## §280 `loop.spec.ts` 的相邻 send 回合归属三条：消息来源跨回合保真、会话观察者与适配器回调里发出的 send 都落在下一回合（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 证伪 §259 的「微任务时序结构性挡住」
+
+§279 收口 `coverage-edges` 三条之后，余账是 `coverage-edges` **6**、
+`contract-regressions` **17**、`interception` **8**、`tool-order` **1**，
+外加主线结构性余账 `resume` 3、`loop` **4**。按 §198「账本／头注说
+『结构性挡住』也可能说反」逐格重读，发现 `loop.spec.ts` 余 4 条 A 组
+（`:1759`／`:1784`／`:1806`／`:1832`）从 §259 起就被判成
+「靠 `await Promise.resolve()`／`queueMicrotask` 卡微任务时序，.NET 上照抄
+只会得到假缝；另有自定义 `MessageSource` 形状差」⇒ 结构性挡住。
+三条理由逐条都不成立：
+
+① **`Promise.resolve()`／同步 tick 在本仓有等价物**：§254 确立
+`TaskCompletionSource` 可控闸门；§274 `SchedulingPropertiesTests` 已在本仓
+跑通「N 条消息各占一个严格递增的回合」并写明「上游靠 JS 微任务边界，
+本仓 `KickAsync` 是 `Task`，纯同步脚本会让第一趟模型请求当场结算完」。
+本片三条上游期望的正是**两个回合**（第二条在第一趟开跑之后发），
+不需要把两条塞进同一 tick，反而更贴近 §274 的「顺序 send」样本。
+② **`queueMicrotask` 的重入理由在本仓可直接命名**：上游把第二条 send
+延迟一个微任务，是为了避开 `session/event` 观察者仍处在发布窗口内；
+本仓 `Session.Commit` 的 `PublicationEntry()` 在 `Appending = true` 期间
+**拒绝重入 append**（`InvokeEventObservers` 正处在这个窗口）。
+等价夹具是「观察者里只置位一个 TCS，测试线程 `await` 之后再 `Followup`」。
+③ **自定义 `MessageSource` 有等价物**：`source: { kind: 'test' }` ⇒
+`OpaqueMessageSource("test", "{\"kind\":\"test\"}")`（`declare module`
+等价物，差异账已记为夹具写法等价物）。
+
+取 `:1784`／`:1806`／`:1832` 三条同 `describe('agent loop')`，
+同写一条规则：**相邻 send 必须落在下一个回合，且消息来源／文本逐字保真**。
+`:1759`（重入 send 被收容、只开一个回合）方向相反且格子与 §264／§247
+的既有重入判据过近，本片不取。`tool-order` 余 1、
+`contract-regressions` 每个 `describe` 最多 2 条 ⇒ 不取。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① §274 `SchedulingPropertiesTests` 三条判
+`userMessageTexts`／`turnNumbers`／`turnEndNumbers`／
+`userMessageCountsByTurn`／状态轨迹，**不判 `Message.Source.Kind`**，
+也没有从 `session/event` 观察者或模型适配器回调里发第二条；
+它的 TCS 闸门挂在**首趟请求**上，是为了把 N 条塞进同一个活动。
+② §277 `RejectedStepQueuedWorkTests` 是**前步否决**（首回合不发模型请求）
+之后相邻工作按归属分栏保留；本片是**正常完成**的回合之后相邻 send。
+③ §276 `StagedPreStepInputTests` 判决策挂住期间 staged 的 `NextStep` 输入。
+④ §264 `CommittedEventObservationTests` 判 `agent/inbox/spliced` 落盘位置，
+不判跨回合映射；§259 `FinishErrorTurnEndTests` 判失败终局。
+⑤ `SessionStoreTests.Append_ContainsAReentrantObserverAppendWithoutReorderingLaterObservers`
+是 **`Session` 层**的重入 append 被拒，本片 T2 是**agent 层**的重入 send
+被 `Commit` 的重入守卫挡在窗口外之后仍进下一回合。
+**「文本／回合号判过 ≠ 来源保真与两种注入位置判过」**。
+
+### 三条上游字面量
+
+```
+:1784  const idle = waitForIdle(ctx, agent)
+       agent.followup(createUserMessage({ content: [text('user message')], source: { kind: 'user' } }))
+       await Promise.resolve()
+       agent.followup(createUserMessage({ content: [text('plugin message')], source: { kind: 'test' } }))
+       await idle
+       expect(turns).toHaveLength(2)
+       expect(sources).toEqual([{ kind: 'user' }, { kind: 'test' }])
+
+:1806  ctx.on('session/event', (_s, event) => {
+         if (event.type === 'assistant/message' && !queued) {
+           queued = true
+           queueMicrotask(() => { send(agent, 'second message') })
+         }
+       })
+       send(agent, 'first message')
+       await waitForIdle(ctx, agent)
+       expect(turns).toEqual([1, 2])
+       expect(adapter.requests).toHaveLength(2)
+       expect(JSON.stringify(adapter.requests[1]!.messages)).toContain('first')
+       expect(JSON.stringify(adapter.requests[1]!.messages)).toContain('second message')
+
+:1832  const adapter = new MockAdapter([
+         () => { send(agent, 'model callback message'); return textResponse('first') },
+         textResponse('second'),
+       ])
+       send(agent, 'outer message')
+       await waitForIdle(ctx, agent)
+       expect(...filter(e => e.type === 'turn/start')).toHaveLength(2)
+       expect(messages).toEqual([
+         [{ type: 'text', text: 'outer message' }],
+         [{ type: 'text', text: 'model callback message' }],
+       ])
+```
+
+### 形状差（均为夹具写法等价物／等价后果，不新增差异号）
+
+- `await Promise.resolve()` 相邻 send ⇒ 本仓两条 `Followup` 之间
+  `await Task.Yield()`；上游期望 2 个回合，本仓同步连发同样得到 2 个回合
+  （§274 已证），**无需 TCS 闸门**把两条塞进同一 tick。
+- ⚠️ `queueMicrotask(() => send(...))` ⇒ 本仓在 `session/event` 观察者里
+  **只置位**一个 TCS，测试线程 `await` 之后再 `Followup`。
+  **这不是省事，是必须的**：观察者在 `Appending = true` 期间，直接
+  `Followup` 会被 `Session.Commit` 的重入守卫吞掉（记为 warning），
+  第二条消息根本进不了 inbox。上游用微任务延迟正是为了避开这个窗口。
+  改钉等价后果：两个回合、请求恰好两趟、第二趟请求同时含 first 与
+  second message、两条 `user/message` 逐字。
+- 模型适配器回调里 `send` ⇒ 本仓 `ScriptedAdapter.OnCall` 在
+  `StreamAsync` 迭代器体首次执行时调 `Followup`。
+- `source: { kind: 'test' }` ⇒ `OpaqueMessageSource`；
+  `JSON.stringify(adapter.requests[1].messages).toContain` ⇒
+  `RequestText`（`C295`）；`turn/start` 计数 ⇒ `TurnStartEvent.Turn`
+  的有序列表；`waitForIdle` ⇒ `WhenIdleAsync()`＋有界等待；
+  无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`。
+
+### 三条判据与补格
+
+`test/Dsh.AgentLoop.Tests/AdjacentSendTurnOwnershipTests.cs`（3 条 `[Fact]`，
+工程 404 → **407**）：
+
+1. **`PreservesIndependentMessageSourcesAcrossAnAdjacentSend`**（`:1784`）：
+   回合号逐字 `[1,2]`、来源逐字 `["user","test"]`。补格：请求恰好两趟、
+   两条 `user/message` 文本逐字、两条 `turn/end` 都是 `CompletedTurnEnd`、
+   终局 Idle。
+2. **`KeepsASessionListenerSendInTheFollowingTurn`**（`:1806`）：
+   回合号 `[1,2]`、请求两趟、第二趟请求含 `first` 与 `second message`。
+   补格：两条 `user/message` 逐字、两条 `turn/end` 都是 `CompletedTurnEnd`、
+   终局 Idle。
+3. **`KeepsAModelAdapterCallbackSendInTheFollowingTurn`**（`:1832`）：
+   回合号 `[1,2]`、两条 `user/message` 文本逐字。补格：请求恰好两趟、
+   两条 `turn/end` 都是 `CompletedTurnEnd`、终局 Idle。
+
+⚠️ **三条共有的补格**：① 有界等待 `Task.WhenAny` 判赢家（第二回合
+「挂住」必须当失败、不能当慢）；② 请求条数与 `CompletedTurnEnd`
+（防「回合开了但模型没调／终局不是 completed」的假绿）；
+③ 终局 Idle。
+
+### 生产接缝链
+
+`ReactLoopAgent.Followup` → `Send(message, InboxTarget.NextTurn, true)` →
+`WakeDriver()` → `KickAsync` 的 `while (await TurnAsync())`；
+`TurnAsync` 收口后 `if (!Inbox.HasPending) return false;`，否则
+`phase.Abort = new CancellationTokenSource()`／`phase.Step = 0`／
+`return true` ⇒ **同一活动里再开一个回合**。
+`Claim(NextTurn, 0, 1)` 是一消息一回合闸门，
+`Session.Append(new UserMessageEvent(message))` 在 `enter.Messages` 循环里
+逐条落盘（带 `SurfaceOp.Append`），`Message.Source` 经
+`SessionEventSnapshot.Capture` 的 `Detach()` 保真。
+第二趟请求的历史从 `Session.DeriveMessages()` 重建 ⇒ 含第一回合的
+`user/message` 与 `assistant/message`。
+`TurnEndEvent` 的 `turnEnds ?? new CompletedTurnEnd()` 决定终局。
+
+### 变异轮次
+
+`porting/scripts/mut_adjacent_send_turn_ownership.py`（8 条变异，跨
+`src/Dsh.AgentLoop` 30 ＋ `src/Dsh.Session` 27 ＋ `src/Dsh.Ai` 23 ＝
+**80 个 `.cs`** 快照，改到 `ReactLoopAgent.cs`／`ReactLoopInbox.cs`／
+`Session.cs`／`Messages.cs`）。骨架**第四次** `importlib` 复用 §276 的
+`mut_staged_pre_step_input.py`（§277 首创、§278／§279 沿用）：覆盖
+`SOURCES`／`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`FLAKY`／`UNSTABLE`
+整表重置后一行没改；`--check` **8 个锚点各命中 1 次**。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | **8 红 0 绿**。八条 `extra` 全是同一个因的既有落点 ⇒ 由脚本从实测日志逐条点名抄进 `COLLATERAL`（M8 65／M5 40／M6 37／M2 19 条标 `RED-BUT-COLLATERAL`）。⚠️ 按实测收 `expected`：M1／M3 的 T1／T2 **绿得有理**（`KickAsync` 的 finally 里 `wakeRequested && Inbox.HasPending` 会再唤醒一次；T1 的 `await Task.Yield()`／T2 的观察窗口都让第二条在第一回合收口之后才进 inbox）⇒ 只有 T3 红；M4 第一版「一次认领整份 NextTurn」三条**全绿得有理**（`Claim` 那一刻 `NextTurn` 只有一条、`Mutate` 又 clamp `int.MaxValue`）⇒ 按 §253 换落点为「回合号不递增」，不补夹具。 |
+| 第二轮 | **8 红 0 绿、2 处待收**。M4 换落点后的 16 条 `extra` 按实测补进 `COLLATERAL[M4]`；M3 的 `AnAbortedFinishStillEndsTheTurnAsAnErrorCodedAborted` 第一轮红、第二轮没红 ⇒ 按 §252 从 `COLLATERAL` 删掉并按标号写 `UNSTABLE[M3]`（M8 里同一条第二轮仍红 ⇒ 保留）。 |
+| 第三轮 | **`ALL DISCRIMINATING`**：8 红 0 绿、八条全 `missed=[] extra=[]`；`RESTORE BUILD ok`、`RESTORE TEST: 407 / 0 / 0`、`src` 零改动。 |
+
+⚠️ **判别性**：M2（创建时不带 source）／M7（带上了但 `Kind` 读错）是
+两条不同生产接缝、各自只红 T1，独立证明「来源保真」这一格；
+M6（派生历史读成空）只红 T2，独立证明「第二趟请求含历史」这一格；
+M4 换落点后的「回合号不递增」钉住 `[1,2]` 这一格。
+⚠️ **按实测收 `expected`**：M1／M3 的 T1／T2 **绿得有理** —— `KickAsync`
+的 finally 里 `wakeRequested && Inbox.HasPending` 会再唤醒一次、且 T1 的
+`await Task.Yield()`／T2 的观察窗口都让第二条在第一回合收口之后才进 inbox
+⇒ 照样开第二个回合，只有 T3（适配器回调时机）红。
+⚠️ **M4 第一版全绿得有理**：`Claim` 那一刻 `NextTurn` 只有一条，
+`Mutate` 又 clamp `int.MaxValue` ⇒ 按 §253 换落点、不补夹具。
+M5／M6／M8 是宽变异，如实记同因落点、标 `RED-BUT-COLLATERAL`，
+不冒充判别性证明。
+
+### 整份重跑
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5903 通过 / 5 跳过 / 0 失败**
+（总计 **5908**），逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格
+404 → **407**，其余 44 格逐位一致。`dsh-tests-149.log` 里 `[FAIL]` 计数 **0**，
+整份**首跑一次全绿**、没有冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第三十九片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **149** 次刷新记录插在第 148 次之前，`| 407 |` 历史行插在 `| 404 |` 之前。
+
+### 余账
+
+- `loop.spec.ts` 余 **4 → 1**（`:1784`／`:1806`／`:1832` 三条一比一落判据；
+  §259「微任务时序结构性挡住」按 §254／§274 的等价物与 `Commit` 重入
+  守卫的具名理由证伪）。只剩 `:1759`（重入 send 被收容、只开一个回合），
+  与 §264／§247 的重入判据过近，按 §198 判为既有覆盖。
+- `coverage-edges` 余 **6**、`contract-regressions` 余 **17**、
+  `interception` 余 **8**、`tool-order` 余 **1**、`resume` 余 **3** 不变；
+  两个 `properties.spec.ts`／`scoped`／`derived-cache` 维持归零；
+  三条主线维持封口。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「结构性挡住」的第三类理由要具名到生产守卫**：前两类是
+  「等价物不存在」（§273／§276／§278）与「同一旧判断压着多族」（§279），
+  本片是「上游为什么要延迟一个微任务」—— 答案是 `Session.Commit` 的
+  `Appending = true` 重入守卫。找到那条守卫，等价夹具就唯一了。
+- ⚠️ **`queueMicrotask` 不等于 `Task.Yield()`**：`Task.Yield()` 只让出
+  线程，仍可能在发布窗口里；本片必须在观察者**之外**（另一个 await 点
+  之后）发，否则 `Followup` 被重入守卫吞掉、第二条消息根本不进 inbox。
+- ⚠️ **「文本／回合号判过」≠「来源保真判过」**：`Message.Source.Kind`
+  在创建、`SessionEventSnapshot.Capture` 脱钩、落盘三处都可能被抹平；
+  两条不同接缝的变异（创建时不带 vs 带上了但 `Kind` 读错）都要能打红。
+- ⚠️ **注入位置也是判据**：从 `session/event` 观察者里发、从模型适配器
+  回调里发，是两条不同的窗口；§274 的三种调度都没覆盖它们。
+- ⚠️ **`KickAsync` 的 wake latch 会让「不接下一回合」变成绿得有理**：
+  `finally` 里 `wakeRequested && Inbox.HasPending` 会再唤醒一次；同理 T1 的
+  `await Task.Yield()` 与 T2 的观察窗口都让第二条在第一回合收口之后才进 inbox
+  ⇒ 改 `return true`／改 `Followup` 归属都只红 T3（适配器回调时机）。
+  **预判变异红单之前，先问「这一刻队列里到底有几条」**（§253）。
+- ⚠️ **变异骨架第四次 `importlib` 复用**：跨 `Dsh.AgentLoop` 30 ＋
+  `Dsh.Session` 27 ＋ `Dsh.Ai` 23 ＝ **80 个 `.cs`**，覆盖 `SOURCES`／
+  `FILES`／`FLAKY`，骨架一行没改；`--check` 8 个锚点各命中 1 次。
