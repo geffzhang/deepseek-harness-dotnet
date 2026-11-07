@@ -33332,3 +33332,174 @@ pristine，改 `ReactLoopAgent.cs`／`Session.cs`／`SessionEventSnapshot.cs`）
 - ⚠️ **变异骨架第十一次 `importlib` 复用**：`UNSTABLE` 整表重置、
   pristine 按工程子目录存、`ONLY` 单变异探测不能并发；
   `COLLATERAL` 一律从日志 `ast.literal_eval` 自动生成，别手抄名字。
+
+## §288 `coverage-edges.spec.ts` 的失败收口唯一性三条：提交前抛值原样保留、步内抛值压成 UNKNOWN、边界已闭后不许补第二份交代（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 第五次回头重判「JS 特有形状／结构恒真」旧判断
+
+§287 收口 `request-freeze.spec.ts` 之后，主线余账仍是 `loop` **1**、
+`coverage-edges` **6**、`contract-regressions` **17**、`tool-order` **1**、
+`resume` **3**，`interception` 只余 `:475`、`properties.spec.ts` 只余 `:115`、
+`request-reconstruction.spec.ts` 只余 `:856`、`request-freeze` 余 `:136`
+与 `it.each` 虚拟流档。按「支线凑不成一族就换族」重扫 68 个 core spec，
+先逐支复核「零引用／roadmap 从未讨论／账本判结构性挡住」三类旧判断：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| `agent/tests/consumed-work.spec.ts` 的 `foldConsumedWork`（11 条同 `describe`）、`repair.spec.ts` 的 `openTurnClosers model-visible wording`（3 条）、`archive-admission.spec.ts` 的 `Turn archive admission`（3 条） | 按文件名在 C# 里只有 0–2 次引用、`roadmap` 讨论 0 次，但逐格对撞 `ConsumedWorkTests`（12 条 `[Fact]`）／`SessionRepairTests`（含 `OpenTurnClosers_PinsTheExactModelVisibleWording`／`RecoveryCodes_AreSharedAcrossCauses`／`InterruptedTurnClosers_IsTheInterruptedCauseEntry`）／`ArchiveAdmissionTests`（3 条＋本仓补 2 条）⇒ **整族已落，只是 roadmap 没记** | 既有覆盖（⚠️ **「零引用 ≠ 没落 ≠ 全落了」再次应验**） |
+| `contract-regressions.spec.ts` 余 17 | 分散在 9 个 `describe`、每个最多 2 条；`turn and step boundary recovery` 已由 `BoundaryObserverContainmentTests`（`:884`／`:1104`／`:1210`）＋ `FailedPathBoundaryRecoveryTests`（`:1010`／`:1072`／`:1176`）＋ `PreCommitBoundaryVetoTests`（`:914`／`:942`／`:971`）整族收口；`disposal and cancellation during pre-step assembly` 五条里 `:1284`／`:1336`／`:1477` 要 `system-prompt/assemble` 的异步阻塞窗口，而 `C246` 已判本仓 `Assemble` 是同步瀑布（监听器返回 `object?`，`Waterfall` 不做 `await`）⇒ 挂不住；`:1385`／`:1431` 各有既有同族 | 凑不成三条独立观察点 |
+| `resume` 余 3、`agent-default-model`、`serial-listener-review`、`verify-export-jsdoc` | `:705` 的 `C363` 无效果树枚举、`:947` win32 skip（跳过的判据不算判据）、`:979` 要整条持久化调度失败补偿夹具；`liveConfig`／`configurationFixture`／`configEditor.edit` ⇒ 本仓 `Dsh.Config` 只有 `EntryPatcher`／`PatchDocument`；整条插件装载层；TS 编译器 API | 结构性挡住 |
+| **`agent-loop/tests/coverage-edges.spec.ts` 余格 `:116`／`:149`／`:515`** | **§257 头注把 `:116`／`:148` 判成「抛裸字符串／普通对象，CLR 只能 `throw Exception`，结构上不可表达」、把 `:515` 判成「本仓只有一个 `StepEndEvent` append 点，判了也是死断言」，两条理由都说反了**：① C# 的 `Exception` 是引用类型，`Assert.Same` 就是上游 `toBe` 的等价物；② 上游 `threwOnce` 只抛一次却让两条 send 整批停住，本仓每条输入各触发一次唤醒 ⇒ **持久闸门**才是同一后果的夹具写法等价物（§279 T2 先例）；③ 「结构恒真」不等于「这一族没得判」（§287）—— 逐格拆开还有「输入逐字还在」「失败码是 `UNKNOWN`」「原始实例不被包装」「步边界位置」「恢复不许重试」这些有牙齿的观察面 | **取** |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第五次应验**：§284 推翻
+`properties.spec.ts`、§285 推翻 `request-reconstruction.spec.ts`、
+§286 推翻 `interception` `:123`／`:175`／`:250`、§287 推翻
+`request-freeze` 的 `Object.isFrozen`，本片回到最早那一批「JS 特有形状」
+排除理由。三条分属两个 `describe`，但同写一条规则：
+**一次失败无论从哪里进来，都只许在日志里留下一条交代，输入与事实
+不许被吞掉或换掉。**
+`:452`（hostile `message` getter 让 `errorChain` 塌成哨兵）仍维持原判 ——
+本仓 `LlmError` 是 `sealed`、`ErrorChain` 只是一行 `error.Message` 且
+没有渲染兜底 ⇒ 那一格既不能照抄、也不能靠夹具补出来。
+`:254`／`:276` 与 `StepStreamingTests.LetsCancellationWinOverARetryAction`
+／`DoesNotFinalizeTheFailedStreamWhenCancelledDuringRecovery` 按观察点
+判为既有同族，维持封口。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `PreCommitBoundaryVetoTests.APreCommitTurnStartRejectionLeavesNoDurableTurnState`
+只发**一条** prompt、判一条 splice；本片 T1 发**两条**，钉「两条都逐字还在
+`Inbox.NextTurn`」与「两条 splice 都在」⇒ 否决不饿死后续排队项，
+且闸门在两条各自的 `turn/start` 上都命中过（置位计数两格）。
+② `FailedTurnSettlementTests.RendersACodedErrorThrownFromAPlugin` 抛的是
+`LlmError`（走 `catch` 的**左半** `llm.Failure`、保留 code）；本片 T2 抛的是
+普通 `Exception`（走**右半** `ErrorChain` → `UNKNOWN`），且钉 `agent/error`
+载荷与所抛实例 `Assert.Same`。`FinishErrorTurnEndTests` 三条判的是
+`FinishChunk(ErrorFinish)` 的五字段／`ABORTED` 码／`UNKNOWN` 码与
+`AssertFailedStepSettlement`，**从不判**「`step/end` 恰好一条」
+「`step/end` 在 `turn/end` 之前」「恢复瀑布恰好一次且不许重试」这三格。
+③ `BoundaryObserverContainmentTests` 挂的是 `session/event` 的
+**post-commit** 观察者；本片 T1 挂的是 `internal/dispatch` 的
+**pre-commit** 否决（§278 已具名两道闸门不同）。
+④ 「`ErrorTurnEnd` 存在」「`step/end` 一条」在既有判据里都出现过，
+但都作为补格且被包在 `if (reason.kind === 'error')` 或类型过滤里 ⇒
+**「结论对就好」的格子不能冒充「位置与身份」的判据**。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- `throw 'naked string error'`／`throw { code: 500 }` ⇒ 本仓只能抛
+  `Exception`。上游 `errors[0] toBe 原值` ⇒ `Assert.Same(thrown, payload.Error)`
+  （同一个实例没被重新包装）；上游 `'[object Object]'` 是 JS
+  `String(plainObject)` 的字面量、本仓无等价物 ⇒ 按「期望值只抄上游
+  字面量」改钉 `LlmErrorCodes.Unknown` ＋ `ErrorChain(error)` 的逐字文本。
+- 上游 `threwOnce` 只抛一次但两条 send 落在同一批空闲、一次否决让整批停住；
+  本仓每条输入各触发一次唤醒，**只抛一次时实测两条会各自跑完一个完整回合**
+  （`boundaries` 两组、`requests=2`、`users` 两条）。
+  ⇒ **持久闸门**才是「整批停住」的夹具写法等价物（§279 T2 同款）；
+  改完之后 `boundaries` 空、`nextTurn` 两条逐字还在、`requests=0`、
+  `users` 空、`errors=0`、Idle，与上游六格逐位对齐。
+- 本仓 `turn/start` 在 `try` 外、失败由 `KickAsync` 的 catch 收住
+  ⇒ 不发 `agent/error`（§278 同款形状差），改钉 `Assert.Empty(errors)`。
+- 上游 `MockAdapter` 的 `usage` ＋ `finish {kind:'error', failure}` ⇒
+  本仓 `UsageChunk(new TokenUsage(1, 0))` ＋
+  `FinishChunk(new ErrorFinish(new LlmFailure("empty", "EMPTY_RESPONSE")))`；
+  上游注释里「恢复 0 次」在本仓实测是「恢复瀑布恰好一次且不许重试」
+  ⇒ 改钉 `Assert.Equal(1, recoveries)` ＋ `Assert.Single(Requests)`。
+- `internal/dispatch` ⇒ `Context.On("internal/dispatch", ...)`，
+  `args[2]` 是 `session/event` 的参数数组（§278 同款）；
+  `waitForIdle` ⇒ `WhenIdleAsync()` ＋有界等待（`WhenAny` 判赢家）。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**
+（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：闸门在两条 `turn/start` 上都命中（置位计数两条，不是「什么都没跑」）、
+  `Boundaries` 空、`user/message` 零条、请求零趟、两条 splice、Idle。
+- T2：瀑布监听器恰好调用一次、`turn/start` 恰好一条、零助手结算、
+  零请求、`turn/end` 恰好一条、Idle。
+- T3：`step/start` 恰好一条、`step/end` 索引小于 `turn/end` 索引、
+  失败 `Message`／`Code` 逐字、零助手结算、请求恰好一趟、Idle。
+
+### 生产接缝链
+
+`ReactLoopAgent.TurnAsync` 在 `try` **外**落
+`Session.Append(new TurnStartEvent(turn))`；`Session.Commit` 的顺序是
+`ResolveEventCallbacks`（会 `Emit("internal/dispatch", ...)`，**不吞错**）
+→ `_log.Add(evt)` → `_eventsSnapshot = null` → `InvokeEventObservers`
+（逐个吞错只 `Log`）⇒ 提交前否决在 `_log.Add` 之前离开 `Commit`，
+异常被 `KickAsync` 的 `catch (Exception)` 收住，所以不发 `agent/error`。
+`StepAsync` 的 `catch (Exception error)` 落
+`turnEnds = new ErrorTurnEnd(error is LlmError llm ? llm.Failure
+: new LlmFailure(ErrorChain(error), LlmErrorCodes.Unknown))`，
+`ThrowError(turn, step: phase.Step, error)` 发 `agent/error` 再原样重抛；
+`ErrorChain` 对聚合异常逐层拼、否则直接取 `error.Message`。
+步的 `finally` 只有**一个** `Session.Append(new StepEndEvent(turn, step))`
+落盘点，回合的 `finally` 才
+`Session.Append(new TurnEndEvent(turn, turnEnds ?? new CompletedTurnEnd()))`。
+
+`porting/scripts/mut_thrown_value_settlement.py`（8 条变异，跨
+`src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`** 两份
+pristine，改 `ReactLoopAgent.cs`／`Session.cs`）。骨架**第十二次**
+`importlib` 复用 §276 的 `mut_staged_pre_step_input.py`
+（§277 首创、§278–§287 沿用）：覆盖 `SOURCES`／`FILES`／`TOTAL_FLOOR`／
+`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY` 后一行没改；`--check`
+**8 个锚点各命中 1 次**。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=8 GREEN=0 OTHER=0`、**8 PROBLEM(S)**，8 条 `missed=[]`；8 组 `extra` 全是同因既有落点（M1 6／M2 35／M3 21／M4 9／M5 5／M6 14／M7 11／M8 48 条）。⚠️ **零 `missed` 时 `expected` 一条都不收窄** ⇒ 只补 collateral、不删变异、不改宽 `expected`。M2（移除 `ResolveEventCallbacks`）与 M8（忽略 `turnEnds`）是打穿全仓的宽变异，`extra` 里出现本片判据也如实补、不删。 | |
+| 第二轮 | 用 `s288-collateral.py` 从第一轮日志 `ast.literal_eval` **自动生成 149 条**同因 `COLLATERAL`（M1 6／M2 35／M3 21／M4 9／M5 5／M6 14／M7 11／M8 48）；第二轮 `RED=8 GREEN=0 OTHER=0`、8 条 `extra=[]`，只剩 M6 一条 `missed=['ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected']`。⚠️ 这条是骨架 `FLAKY` 已知偶发族：第一轮多红一次、第二轮与**单变异复跑**都没红 ⇒ 按 §252 三重证伪（无变异 BASELINE／RESTORE 各 `422 / 0 / 0`、整份两轮、单变异复跑）后从 `COLLATERAL["M6"]` 删掉、写 `UNSTABLE["M6"]` 备查，不预判、不抹掉真红、不改宽 `expected`。第三轮 **`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各 `422 / 0 / 0`，无 `TIMEOUT`、无自愈；`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 | |
+
+⚠️ **判别性**：M4（`ErrorChain` 抹空）／M5（通用失败码）／M6（`agent/error` 载荷换成包装异常）各自只在 T2 的一格上制造落差；M7（步边界重复落盘）只在 T3 的 `Assert.Single(StepEndEvent)` 上制造落差。M1／M2／M3／M8 是跨既有判据的宽变异 ⇒ 逐条点名 `COLLATERAL`，标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。⚠️ **零 `missed` 时 `expected` 一条都不收窄**：第一轮 8 条 `missed=[]`，所有问题都是同因 `extra`，只补 collateral；`extra` 里出现本片判据也是宽变异，如实补、不删。
+⚠️ **「结构恒真」不等于「死断言」**：`:515` 的「`step/end` 恰好一条」
+在本仓只有一个落盘点，但把它与「位置顺序」「恢复不许重试」
+「结局不许降级成 completed」「失败逐字」绑在同一趟上，
+`finally` 里多落一条／结局兜底被替换都会见红 ⇒ 判据有牙齿。
+⚠️ **持久闸门是夹具等价物、不是补夹具**：只改闸门形态就让上游六格
+逐位对齐，没有为凑红改宽 `expected`，也没有改 `src`。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5927 通过 / 5 跳过 / 0 失败**
+（总计 **5932**），逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格
+419 → **422**，其余 44 格逐位一致（与第 156 次逐格对撞，唯一差异就是这一格）。
+整份**首跑一次全绿**、`[FAIL]` 计数 0、无冷构建偶发红
+⇒ 按 §252 不触发自愈、不 A/B 不归因。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第四十七片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **157** 次刷新记录插在第 156 次之前，`| 422 |` 历史行插在
+同名旧行 `| 419 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `coverage-edges.spec.ts` 余 **6 → 3**（`:116`／`:149`／`:515` 由本片落判据）；
+  余下 `:254`／`:276` 与 `StepStreamingTests` 的取消竞态同族、
+  `:452` 的 hostile getter 在本仓 `LlmError` sealed 且 `ErrorChain` 无渲染兜底
+  ⇒ 维持原判。
+- `request-freeze` 余 `:136` 与 `it.each` 虚拟流档，`interception` 只余 `:475`、
+  `properties.spec.ts` 只余 `:115`、`request-reconstruction.spec.ts` 只余 `:856`；
+  `loop` 余 **1**、`contract-regressions` 余 **17**、`tool-order` 余 **1**、
+  `resume` 余 **3** 不变。
+- `message-projections.spec.ts` 只余 `:62` 的 fiber 卸载一族；
+  `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「零引用 ≠ 没落 ≠ 全落了」要逐格对撞到判据名**：`consumed-work`／
+  `repair`／`archive-admission` 三族在 C# 里几乎零引用、`roadmap` 讨论 0 次，
+  但各有 12／16／5 条 `[Fact]` 已落 ⇒ 按文件名零引用不能当缺口。
+- ⚠️ **「CLR 只能抛 Exception」不等于「上游 `toBe` 没落点」**：
+  `Assert.Same` 就是引用相等；「结构恒真」也不等于「死断言」，
+  把位置／次数／逐字绑在同一趟上就有牙齿。
+- ⚠️ **持久闸门是形状差等价物**：上游一次否决让整批停住、本仓每条输入
+  各唤醒一次 ⇒ 只抛一次会把两条都跑完；别把实测当成「产品不同」留余账，
+  先问夹具能不能给出同一后果。
+- ⚠️ **变异骨架第十二次 `importlib` 复用**：`UNSTABLE` 整表重置、
+  pristine 按工程子目录存、`COLLATERAL` 一律从日志 `ast.literal_eval`
+  自动生成，别手抄名字。
