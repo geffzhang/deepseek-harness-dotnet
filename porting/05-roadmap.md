@@ -31162,3 +31162,250 @@ M3／M6／M8 如实记同因落点，**不冒充判别性证明**。
   从 `COLLATERAL` 删掉并按标号写 `UNSTABLE`，不固化成同因真红。
 - ⚠️ **变异脚本骨架可以 `importlib` 复用**：覆盖常量与 `MUTATIONS` 即可，
   比逐片复制 400 行骨架更不容易漏掉硬要求；但要在账本里写明复用了哪一片。
+
+## §278 `contract-regressions.spec.ts` 的提交前否决三条：turn/start 不留耐久回合状态、step/start 不凭空造步边界、step/end 以该异常收口（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 证伪 §263 起连续五片的「C# 侧没有等价物」
+
+§277 收口 `interception` 最后三条同族之后，余账是 `interception` **8**
+（逐格判为既有覆盖或 JS 特有形状）、`tool-order` **1**、
+`contract-regressions` **20**（分散在 9 个 `describe`、每个最多 2 条）。
+按 §198「账本／头注说『结构性挡住』也可能说反」逐格重读生产接缝，
+发现这 20 条里被判得最死的一组其实**能落**：§263 起
+（roadmap `:28307`）连续五片把 `contract-regressions.spec.ts` 的
+`:914`／`:942`／`:971` 写成「`internal/dispatch` 只是 `EventService` 的
+诊断 `Emit`、不参与 append、不会回滚，pre-commit validation failure 在
+C# 侧没有等价物」（`:28479`／`:28504`／`:28680`／`:29084` 一路沿用）。
+
+**按代码路径证伪**：`Session.Commit`（`src/Dsh.Session/Session.cs:524`）的顺序是
+`_surfaceManager.ValidateNext(evt)` → `publication.ResolveEventCallbacks(evt)`
+→ `_log.Add(evt)` → `_eventsSnapshot = null` → `InvokeEventObservers`；
+`ResolveEventCallbacks`（`SessionStore.cs:1035`）走
+`Dispatch(EventEvent, DispatchMode.Emit, resolveArgs)`，而
+`EventService.Dispatch`（`EventService.cs:495`）的第一件事就是
+`Emit(null, "internal/dispatch", mode, name, args, dispatchContext)`，
+**`Emit` 逐个调用 callback 且没有 try/catch** ⇒ 诊断监听器抛错会原样穿出
+`ResolveEventCallbacks`、在 `_log.Add` 之前离开 `Commit`。
+`Session.Commit` 的 `finally` 只把 `Appending` 落回 `false`，事件没进日志。
+这正是上游「pre-commit validation failure」的形状。
+
+⚠️ **本片不是「原语没落」而是「整循环没落」**：
+`test/Dsh.Session.Tests/SessionStoreTests.cs` 的
+`Append_VetoesTheCandidateWhenInternalDispatchThrows` 与
+`Append_ResolvesTheEventDispatchBeforeCommit` 已经判过「否决 ⇒ 候选不进日志、
+撤销否决后下一次照常提交」这个**原语**；而 `test/Dsh.AgentLoop.Tests` 里
+`internal/dispatch` 只出现在三处**头注**，没有任何可执行代码挂过它，
+更没有一条判过「否决落在整循环的三个边界上时，边界事件、请求次数、
+`agent/error`、终局理由各是什么」。**「原语判过 ≠ 接缝／整循环判过」**
+（§253／§262／§268）。三条同属
+`describe('turn and step boundary recovery')`，用同一道闸门、
+分别否决 `turn/start`／`step/start`／`step/end`，是一族而不是三根支线。
+
+`tool-order` 余 1 与 `contract-regressions` 其余各 `describe` 最多 2 条
+⇒ 按「支线凑不成一族就换族」不取。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① §257 `FailedTurnSettlementTests.WhenIdleResolvesForAWaiterWhoseAwaitedRunFails`
+用的是 `RegisterMessageProjection` 的 **`ValidateNext`** 闸门（另一道预提交缝），
+判的是 `turn/start` 被拒后 `WhenIdleAsync()` 收敛；**不挂
+`internal/dispatch`、不判 `NextTurn` 保留、不判四条边界类型缺席、
+不判否决钩子恰好命中一次**。
+② §263 `BoundaryObserverContainmentTests` 三条是 **提交之后**的
+`session/event` 观察者抛错，事件已落盘、`InvokeEventObservers` 逐个吞掉失败；
+本片三条是**提交之前**的 `internal/dispatch` 否决，事件根本没落盘 ——
+正好是同一道提交线的两半。
+③ §265 `FailedPathBoundaryRecoveryTests` 的 pre-step 抛错／拆解是
+`agent/pre-step` 通道，落 `AbortedTurnEnd`／平衡 no-step 回合；本片三条落
+`ErrorTurnEnd` 且逐字判 `LlmFailure.Message`／`Code`。
+④ §259 `FinishErrorTurnEndTests` 是**适配器交付的 `finish` 块**自带结构化失败，
+失败来源是模型流；本片的失败来源是会话提交被拒，两条不同的链。
+⑤ §277 `RejectedStepQueuedWorkTests` 判前步否决之后相邻工作的分栏，
+一次 `internal/dispatch` 都没挂。
+⑥ `test/Dsh.Session.Tests/SessionStoreTests.cs` 的两条是纯 `Session.Append`
+原语，不经过 `ReactLoopAgent`、不判 `agent/error`、不判请求次数。
+**「提交顺序判过 ≠ 三个边界各自否决后的循环后果判过」。**
+
+### 三条上游字面量
+
+```
+:914  ctx.on('internal/dispatch', (_mode, name, args) => {
+        if (name !== 'session/event') return
+        const event = args[1] as SessionEvent
+        if (event.type === 'turn/start' && !rejected) {
+          rejected = true
+          throw new Error('reject turn-start before commit')
+        }
+      })
+      expect(agent.session.snapshotEvents().some(event => event.type === 'turn/start'
+        || event.type === 'user/message')).toBe(false)
+      expect(agent.inbox.nextTurn).toHaveLength(1)
+      expect(errors.map(error => error.message)).toEqual(['reject turn-start before commit'])
+      expect(adapter.requests).toHaveLength(0)
+
+:942  // 否决 step/start，MockAdapter([textResponse('never reached')])
+      expect(adapter.requests).toEqual([])
+      expect(boundaryCounts(agent)).toMatchObject({
+        turnStart: 1, turnEnd: 1, stepStart: 0, stepEnd: 0, errors: 1,
+      })
+      expect(...findLast(e => e.type === 'turn/end')).toMatchObject({
+        data: { reason: { kind: 'error', error: { message: 'reject step-start before commit', code: 'UNKNOWN' } } },
+      })
+
+:971  // 只否决第一次 step/end，textResponse('completed before close validation')
+      expect(adapter.requests).toHaveLength(1)
+      expect(errors.map(error => error.message)).toEqual(['reject first step-end'])
+      expect(boundaryCounts(agent)).toMatchObject({
+        turnStart: 1, turnEnd: 1, stepStart: 1, stepEnd: 0, errors: 1,
+      })
+      // "The rejected step/end is not retried, so step 1 stays open in the
+      //  durable log while the turn closes with the rejection."
+      expect(...findLast(e => e.type === 'turn/end')).toMatchObject({
+        data: { reason: { kind: 'error', error: { message: 'reject first step-end', code: 'UNKNOWN' } } },
+      })
+```
+
+### 形状差（均为夹具写法等价物，不新增差异号）
+
+- ⚠️ **上游 `internal/dispatch` 的三参形状**：`(_mode, name, args)` 里
+  `args` 是被分发的参数数组；本仓 `ctx.On("internal/dispatch", args => ...)`
+  收到的是 `[mode, name, resolveArgs]`，`args[1]` 是事件名、
+  `args[2]` 才是 `[Session, SessionEvent]`（`SessionStoreTests.cs:737` 已用过
+  `[0]` 取会话）。夹具写法等价物，不新增差异号。
+- ⚠️ **`:914` 的一处真形状差，改钉等价后果**：上游判 `agent/error` 恰好一条
+  `['reject turn-start before commit']`。本仓 `Session.Append(new TurnStartEvent(turn))`
+  在 `TurnAsync` 的 `try` **之外**（`ReactLoopAgent.cs:406`），否决直接穿到
+  `KickAsync` 的 `catch (Exception)` 被收住 ⇒ `ThrowError` 不走、
+  `agent/error` 不发。改钉等价后果：**四条回合／步骤边界与 `user/message`
+  一条不留、prompt 仍在 `NextTurn`、模型零请求、驱动器收敛 Idle**，并用
+  「否决钩子恰好命中 `turn/start` 一次」＋「`agent/inbox/spliced` 恰好一条」
+  作正对照（防「什么都没跑」的假绿）。`agent/error` 那条**否定断言**的
+  正对照由 T2／T3 给出：同一个监听器在 `step/start`／`step/end` 否决时
+  各恰好收到一条。
+- `waitForIdle` ⇒ `WhenIdleAsync()` ＋有界等待（§254）；
+  `agent.status` ⇒ `AgentStatus.Idle`；
+  `boundaryCounts` 四个计数 ⇒ `Session.SnapshotEvents()` 里四条边界类型的
+  **有序列表**（`errors: 1` ⇒ 先 `Assert.IsType<ErrorTurnEnd>` 再逐字段，
+  §257 条件包住的断言教训）；
+  `expect(errors).toEqual([...])` ⇒ `AgentErrorPayload.Error.Message`；
+  无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`；
+  `session/event` 观察者要显式 `store.Create(ctx, id)` 传 caller（§255）。
+- ⚠️ **别写「整份日志为空」**：`Followup` 自己会先落一条
+  `AgentInboxSplicedEvent`（§247）。单类首跑就是被这一格打红的
+  （`Expected: empty / Actual: [AgentInboxSplicedEvent ...]`）⇒ 按上游字面量
+  收窄成「`turn/start` 与 `user/message` 两种类型缺席」，并把那条 splice
+  反过来当正对照。**期望值只抄上游字面量，不自己加宽。**
+
+### 三条判据与补格
+
+`test/Dsh.AgentLoop.Tests/PreCommitBoundaryVetoTests.cs`（3 条 `[Fact]`，
+工程 398 → **401**）：
+
+1. **`APreCommitTurnStartRejectionLeavesNoDurableTurnState`**（`:914`）：
+   四条边界类型全空、`user/message` 零条、`NextTurn` 逐字 `["rejected"]`、
+   零模型请求、`AgentStatus.Idle`。补格：`AgentInboxSplicedEvent` 恰好一条、
+   否决钩子命中 `turn/start` 恰好一次、`agent/error` 为零（T2／T3 是正对照）。
+2. **`APreCommitStepStartFailureDoesNotInventAStepBoundary`**（`:942`）：
+   零请求、边界有序轨迹恰为 `["turn/start","turn/end"]`、
+   `ErrorTurnEnd` 的 `Message`／`Code` 逐字。补格：`agent/error` 恰好一条、
+   否决钩子命中 `step/start` 恰好一次、终局 Idle。
+3. **`AStepEndValidationFailureEndsTheTurnWithThatError`**（`:971`）：
+   一趟请求、`agent/error` 恰好一条 `["reject first step-end"]`、
+   边界有序轨迹恰为 `["turn/start","step/start","turn/end"]`（step 1 保持敞开）、
+   `ErrorTurnEnd` 逐字。补格：被拒的 `step/end` **不重试**（钩子恰好命中一次）、
+   终局 Idle。
+
+⚠️ **三条共有的补格**：① 否决钩子的命中次数与命中类型写进外层列表再断言
+（监听器内部的 `expect` 是死断言，§255／§277）；
+② 有界等待 `Task.WhenAny` 判赢家；③ `AssertIdle` 证明循环真的收敛。
+
+### 生产接缝链
+
+`ReactLoopAgent.TurnAsync` 的三处落盘与三道异常边界：
+`Session.Append(new TurnStartEvent(turn))`（`:406`，**在 `try` 外**）→
+`Inbox.Claim`（`:418`）→ `DecideStepAsync` →
+`Session.Append(new StepStartEvent(turn, step))`（`:452`，在 `try` 内）→
+`StepAsync` → `finally { Session.Append(new StepEndEvent(turn, step)); }`（`:473`）
+→ 外层 `catch (Exception error)`（`:508`）设
+`ErrorTurnEnd(new LlmFailure(ErrorChain(error), LlmErrorCodes.Unknown))`
+并 `ThrowError(turn, phase.Step, error)`（发 `agent/error` 后原样重抛）
+→ `finally { Session.Append(new TurnEndEvent(...)); }`（`:520`）
+→ `KickAsync` 的 `catch (Exception)`（`:372`）收住、`finally` 置 Idle。
+⚠️ `step/end` 在**内层 `finally`**：否决它 ⇒ 异常穿过内层 `finally` 进外层
+`catch`，而被拒的那条 `step/end` 不重试 ⇒ 步 1 在耐久日志里保持敞开。
+⚠️ `turn/start` 在**外层 `try` 之外**：否决它 ⇒ 连 `turn/end` 都没有，
+这正是 `:914` 与 `:942`／`:971` 后果不同的唯一原因。
+
+### 变异轮次
+
+`porting/scripts/mut_pre_commit_boundary_veto.py`（8 条变异，跨
+`src/Dsh.AgentLoop` 30 ＋ `src/Dsh.Session` 27 ＋ `src/Dsh.Cordis` 15 ＝
+**72 个 `.cs`** 快照，改到 `EventService.cs`／`Session.cs`／
+`ReactLoopAgent.cs`／`AgentEvents.cs`）。骨架**第二次** `importlib` 复用 §276 的
+`mut_staged_pre_step_input.py`（§277 首创），覆盖 `STEM`／`PRISTINE`／`LOCK`／
+`OUT`／`SOURCES`／`TEST`／`RUNNER`／`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／
+`COLLATERAL`／`UNSTABLE` 后一行没改；`--check` **8 个锚点各命中 1 次**。
+`UNSTABLE` 整张表重置（§276／§277 那条与 M8 绑定的偶发在本片不成立）。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | **8 红 0 绿**。M1／M2／M3／M4 四条零 `extra`，独立证明「诊断分发 → 提交前解析 → 否决穿出 → `try` 外落盘」这一整条链；M5（2 条）／M6（10 条）／M7（12 条）／M8（5 条）的 `extra` 全是同一个因的既有落点（错误码／错误载荷／`step/end` 缺席／队列被清）⇒ 按实测逐条点名补 `COLLATERAL`，标 `RED-BUT-COLLATERAL`，不改宽 `expected` 去躲、不删变异。 |
+| 第二轮 | **`ALL DISCRIMINATING`**：8 红 0 绿、八条全 `missed=[] extra=[]`；`RESTORE BUILD ok`、`RESTORE TEST: 401 / 0 / 0`、`src` 零改动。 |
+
+⚠️ **判别性由四条窄变异独立证明**：M1 只为 `session/event` 掐掉诊断分发
+（`Dsh.AgentLoop.Tests` 里此前 `internal/dispatch` 只出现在三处**头注**、
+没有任何可执行代码挂过它）、M2 把 `_log.Add` 挪到解析监听器之前、
+M3 吞掉解析阶段的抛错、M4 把 `turn/start` 落盘挪进 `try`（**只 T1 红**）。
+M5／M6 只碰 error 路径、M7 只碰 `step/end` 落盘、M8 只碰驱动器失败后的
+队列，按实测如实记同因落点，不冒充判别性证明。
+⚠️ 没有 `BUILD-FAILED`／`TIMEOUT`／`FLAKY` 自愈；两轮都没有偶发红。
+
+### 整份重跑
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5897 通过 / 5 跳过 / 0 失败**
+（总计 **5902**），逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格
+398 → **401**，其余 44 格逐位一致。`dsh-tests-147.log` 里 `[FAIL]` 计数 **0**，
+整份**首跑一次全绿**、没有冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第三十七片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **147** 次刷新记录插在第 146 次之前，`| 401 |` 历史行插在 `| 398 |` 之前。
+
+### 余账
+
+- `contract-regressions.spec.ts` 余 **20 → 17**（`:914`／`:942`／`:971`
+  三条一比一落判据；§263 起「`internal/dispatch` 不参与 append」的旧判断
+  按生产接缝证伪）。余下 17 条仍按 §267 的逐 `describe` 归类，
+  其中 pre-commit validation failure 这一族**整族归零**。
+- `interception` 余 **8**、`tool-order` 余 **1** 不变；
+  两个 `properties.spec.ts`／`scoped`／`derived-cache` 维持归零；
+  三条主线维持封口。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「诊断事件」不等于「不参与提交」**：判断一个事件有没有牙齿，
+  要沿 `Dispatch → Emit → callback` 一路读到**有没有 try/catch**，
+  而不是看名字叫不叫 `internal/`。`EventService.Emit` 不吞错，
+  `SessionStore.InvokeEventObservers` 才吞错 —— 两处一字之差，
+  一个是提交前否决、一个是提交后容错。
+- ⚠️ **「原语判过」最容易冒充「整循环判过」**：`Dsh.Session.Tests` 两条
+  早已钉住「否决候选不进日志」，但没跑一次 `ReactLoopAgent`；
+  反过来 `Dsh.AgentLoop.Tests` 里连一条可执行的 `internal/dispatch` 都没有。
+  按 §198 判重时要**按工程 + 观察点**数到格。
+- ⚠️ **同一道闸门落在三个边界上，后果由「那行在不在 `try` 里」决定**：
+  `turn/start` 在 `try` 外 ⇒ 连 `turn/end` 都没有、不发 `agent/error`；
+  `step/start` 在 `try` 内 ⇒ `ErrorTurnEnd`；`step/end` 在内层 `finally`
+  ⇒ 步保持敞开。`ThrowError` 会原样重抛，`KickAsync` 才收住。
+- ⚠️ **补格别自己加宽**：单类首跑把 `:914` 写成「整份日志为空」被
+  `AgentInboxSplicedEvent` 打红；上游只判两种类型缺席。按字面量收窄后，
+  那条 splice 反而是「驱动器真跑过」的正对照。
+- ⚠️ **变异骨架第二次 `importlib` 复用**（§277 首创）：本片跨
+  `Dsh.AgentLoop 30 ＋ Dsh.Session 27 ＋ Dsh.Cordis 15 ＝ 72` 个 `.cs`，
+  覆盖 `SOURCES`／`FILES` 后骨架一行没改，`--check` 8 个锚点各命中 1 次。
