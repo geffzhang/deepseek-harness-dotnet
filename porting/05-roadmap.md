@@ -32072,3 +32072,217 @@ M8 钉 T3 的 fork 副本、M6 钉 T3 的 snapshot 重放副本。
 - ⚠️ **变异骨架第五次 `importlib` 复用**：本片只在
   `src/Dsh.Session` 27 个 `.cs` 一份 pristine 里，覆盖 `SOURCES`／`FILES`
   到六个源文件，骨架一行没改；`--check` 8 个锚点各命中 1 次。
+
+## §282 `developer-header.spec.ts` 的工具增删绑定三条：append 前拒绝、导入与整份折叠共用判据、穿过 change／replace／restore／fork 保真（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 从零引用族里逐格判重
+
+§281 收口 `plugin-records.spec.ts` 之后，余账是 `loop` **1**、
+`coverage-edges` **6**、`contract-regressions` **17**、`interception` **8**、
+`tool-order` **1**、`resume` **3** —— 每个 `describe` 最多 2 条、
+按「支线凑不成一族就换族」都取不了。于是按 §198 重扫 68 个 core spec，
+找「整 `describe` 三条以上、按文件名在 `test/` 与账本零引用」的族：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| `session/tests/message-projections.spec.ts`（5） | `SurfaceFoldTests`／`SurfaceManagerTests` 已落 `:36`／`:46`／`:97`／`:108` 的绝大多数格（缺解释器拒、改写保身份、窗口绝对序号、未提交候选不保留解释器、投影撤除使缓存失效） | 只余 `:62` 的 fiber 卸载一族，凑不成三条 |
+| `tools/tests/gen-tool-catalog.spec.ts`（5） | 生成器脚本本身是未移植的构建期设施（`C264`） | 结构性挡住 |
+| `agent-tool-presentation.spec.ts`（7） | 未移植包 | 结构性挡住 |
+| `session/tests/derived-cache.spec.ts`（7） | 两个 `describe` 已由 `SessionDerivedCacheTests`（`:31`／`:66`／`:84`）与 `SurfaceFoldTests`／`SurfaceManagerTests`（`:101`／`:111`／`:125`）收口 | 既有覆盖 |
+| **`session/tests/developer-header.spec.ts`（7）** | `SessionEventValidationTests` 只**直接调** `AssertDeveloperHeader` 的单元判据；`ToolHistoryProjectionTests` 头注自陈「直接构造事件喂投影，少的是事件怎么进日志那一段」 | **取** |
+
+`describe('developer request-header references')` 共 7 条、按 `it.each`
+执行次数是 **13 次**（`:49` 3 例、`:58` 2 例、`:83` 4 例）。逐格对撞后：
+
+| 上游 | 已有覆盖 | 本片判定 |
+|---|---|---|
+| `:58` 头里没有／同名两份 | `ResolvesToolAdditionsAgainstTheCitedRequestHeader` 逐字点名两个样本 | 既有覆盖 |
+| `:64` 无工具的头 | 同一格的边界样本（头里 `Tools` 为空 ⇒ 同名定义数为 0） | 既有同族 |
+| `:71` 恰好需要 headerSeq／拒内联定义／非空工具名 | `RequiresHeaderSeqExactlyWhenToolAdditionsArePresent`／`RequiresANonEmptyToolNameOnEveryToolChangeBlock`；`ToolAdditionBlock` 只有工具名，内联定义构造不出来（`C113`） | 既有覆盖／形状差 |
+| `:83` 导入历史里定义不完整（4 例） | 描述缺席已由 `ResolvesToolAdditionsAgainstTheCitedRequestHeader` 判；`description: ''`／`parameters: []`／`deferLoading: false` 在本仓都非 null / 是 bool，属 `C113` 已登记的不可表达形状 | 既有覆盖／形状差 |
+| **`:23`** | — | **取**：换头、replace、restore、fork 四条缝上绑定仍指向第一条头 |
+| **`:49`** | — | **取**：append 前拒绝非请求头／未来引用，且日志与 seq 一条都不变 |
+| **`:99`** | — | **取**：导入 seed 与整份表面折叠共用同一判据、同一个错误原因 |
+
+三条同 `describe`、同写一条规则：**工具增删必须绑定到更早的
+`request/header`；这条绑定在 append 前被拒、在导入与整份折叠上共用同一
+判据、在整条 Session 生命周期上原样保真**。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `SessionEventValidationTests.ResolvesToolAdditionsAgainstTheCitedRequestHeader`／
+`RejectsHeaderSeqThatDoesNotPointBackToAnEarlierRequestHeader` 是**直接调用
+`AssertDeveloperHeader`** 的单元判据：不经过 `Session.Append`／
+`Session.Create(id, seed)`／`SurfaceFolding.Fold` 任何一个入口，也不判
+「拒了以后日志一条没多」。
+② `ToolHistoryProjectionTests` 判的是投影层的工具声明解析（12 条），
+不判 header 绑定在 `FromRestore`／fork 副本上逐字保真。
+③ `SessionForkSeedTests`／`SessionPropertiesTests` 重放的是普通消息日志，
+从不放带 `HeaderSeq` 的 developer 消息。
+④ §281 `PluginRecordReplayTests` 的三种重放接缝是插件记录的
+`UnknownSessionEvent.Data`，不是 `DeveloperMessageEvent.HeaderSeq`。
+**「校验门／策略层判过 ≠ 接缝／整循环判过」**。
+
+### 三条上游字面量
+
+```
+:23  const { session, headerSeq } = opened([first, { name:'other', ... }])
+     session.append('request/header', { reason:'change', header: { ..., tools:[second] } })
+     const initial = session.append('developer/message', { ..., headerSeq, message }, { surfaceOp:'append' })
+     const replacement = session.append('developer/message', { ..., headerSeq, message:addition() }, {
+       surfaceOp:{ op:'replace', startSeq:initial.seq, endSeq:initial.seq }, sourceEventSeqs:[initial.seq] })
+     expect(events[headerSeq]).toMatchObject({ data:{ header:{ tools:[first, other] } } })
+     expect(replacement.data.message.content).toEqual([{ type:'tool-addition', toolName:'search' }])
+     expect(foldSurface(events).nodes).toEqual([replacement.seq])
+     expect(restored.deriveMessages()).toEqual([replacement.data.message])
+     expect(child.snapshotEvents()[replacement.seq]).toEqual(replacement)
+     expect(child.snapshotEvents()[headerSeq]).toEqual(events[headerSeq])
+
+:49  it.each([0, 3, 100])('refuses a non-header or non-earlier reference %s before append', ...)
+     expect(() => session.append('developer/message', { ..., headerSeq:SessionSeq(reference), message:addition() },
+       { surfaceOp:'append' })).toThrow('earlier request/header')
+     expect(session.snapshotEvents()).toBe(before)
+
+:99  const invalid = { type:'developer/message', seq:3, time:4, surfaceOp:'append',
+                       data:{ turn:1, step:1, headerSeq:SessionSeq(0), message:addition() } }
+     expect(() => Session.create(SessionId('bad-import'), events)).toThrow('earlier request/header')
+     expect(() => foldSurface(events)).toThrow('earlier request/header')
+```
+
+### 形状差（均为夹具写法等价物／等价后果，不新增差异号）
+
+- ⚠️ 上游 `it.each([0, 3, 100])` 三个引用样本 ⇒ 一个 `[Fact]` 里逐条跑并
+  显式数「三个都被拒」，工程条数仍按 3 条判据报（不虚增报数）。
+- ⚠️ 上游 `expect(session.snapshotEvents()).toBe(before)` 是**活引用**比较
+  （`SnapshotEvents()` 返回内部列表本身，直接比必然绿）⇒ 改钉
+  「日志恰好 3 条 ＋ `Session.Seq == 3` ＋ 零条 developer 消息 ＋
+  表面节点为空」。
+- ⚠️ 上游 `toEqual` 深比较 ⇒ 本仓逐字段压到内容块一级
+  （**record 上 ≠ `Assert.Equal`**：容器字段按引用比）；
+  `foldSurface(events).nodes` ⇒ `SurfaceFolding.Fold(events).Nodes`；
+  `buildForkSeed` ⇒ `SessionForkSeed.Build`；
+  `Session.fromRestore(..., 'shared-frozen')` ⇒
+  `Session.FromRestore(..., SessionSeedEventState.SharedFrozen)`。
+- 上游 `parameters: { properties: ... }` 的嵌套 schema 在本仓是
+  `ToolSchema.Parameters` 字典；判据只关心「完整定义在被引用的头里」⇒
+  夹具用空字典、断言压到 `Name`／`Description` 逐字。
+- ⚠️ `ToolAdditionBlock` 只有 `ToolName`（内联定义不可表达，`C113`）⇒
+  `:71` 的 `omit inline` 一格判为形状差，本片不取。
+
+### 三条判据与补格
+
+`test/Dsh.Session.Tests/DeveloperHeaderBindingTests.cs`（3 条 `[Fact]`，
+工程 341 → **344**）：
+
+1. **`ADeveloperHeaderBindingSurvivesChangeReplaceRestoreAndFork`**（`:23`）：
+   旧头的工具列表仍是 `[search:First, other:Other]`、替换消息载荷逐字、
+   `Fold(events).Nodes` 恰一条且指向替换消息、`FromRestore` 派生历史逐字、
+   fork 副本的替换消息与旧头逐字。补格：日志恰好 6 条、`Session.Seq == 6`、
+   第二条头确实换成 `[search:Second]`、两条 developer 消息的 `HeaderSeq`
+   都仍指向第一条头。
+2. **`AppendRefusesAHeaderReferenceThatIsNotAnEarlierRequestHeader`**（`:49`）：
+   `0`／`3`／`100` 三个引用都抛且文案含 `earlier request/header`。补格：
+   逐一计数、每次拒绝后日志 3 条／`Seq == 3`／零条 developer 消息／表面为空；
+   合法引用能写入并逐字读回（正对照）。
+3. **`TheSameBindingCheckAppliesToImportedEventsAndFullLogFolds`**（`:99`）：
+   `Session.Create(id, seed)` 与 `SurfaceFolding.Fold(events)` 都抛同一句错误。
+   补格：seed 循环会给错误加 `invalid seed event at index` 前缀 ⇒
+   **钉 `InnerException` 与整份折叠逐字相同**；把绑定改回真正的头之后
+   两个入口都跑得通（正对照）。
+
+⚠️ **三条共有的补格**：正对照（合法引用能写入／两个入口都真的跑过）、
+日志条数与 `Session.Seq` 的逐字值、逐字段压到内容块一级
+（防「两条空集合相等」或「容器按引用比」的假绿）。
+
+### 生产接缝链
+
+`DeveloperMessageEvent(Turn, Step, Message, HeaderSeq)` 带
+`tool-addition`／`tool-removal` 块 ⇒ `Session.AppendCore` 先过
+`SessionEventValidation.ValidateEventData`（`ValidateDeveloperBlocks`：
+有新增恰好必填 `HeaderSeq`、非空 `ToolName`、块只在 developer 消息里），
+再 `Commit` → `_surfaceManager.ValidateNext(evt)` →
+`SurfaceFold.PlanEvent` → `SessionEventValidation.AssertDeveloperHeader`：
+`index = headerSeq - baseSeq`，`headerSeq >= evt.Seq`／越界／
+`events[index]` 不是 `RequestHeaderEvent` ⇒ 抛
+`developer/message headerSeq must reference an earlier request/header`；
+同名定义数不等于 1 ⇒ 抛 `must name exactly one tool`；
+`Description`／`Parameters` 为 null ⇒ 抛 `requires a complete tool definition`。
+**`PlanEvent` 同时被增量 `SurfaceManager.ValidateNext` 与全量
+`SurfaceFolding.Fold` 调用** ⇒ append、seed 导入、整份折叠共用一个判据；
+构造期 seed 循环还会把 `InvalidOperationException` 包成
+`invalid seed event at index N: ...`（保留 `InnerException`）。
+三条重放缝：`Session.FromRestore` 的 `restore: true` 就地采纳、
+`Session.Create(id, seed)` 逐条 `SessionEventSnapshot.Capture` 脱钩、
+`SessionForkSeed.Build` 复制含边界的前缀并补
+`SessionEndSeedEvent(Inherited: true)`。
+
+`porting/scripts/mut_developer_header_binding.py`（8 条变异，只在
+`src/Dsh.Session` **27 个 `.cs`** 一份 pristine 里，改到
+`SessionEventValidation.cs`／`SurfaceFold.cs`／`Session.cs`／
+`SessionForkSeed.cs`／`SessionEventSnapshot.cs`）。
+骨架**第六次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`
+（§277 首创、§278–§281 沿用）：覆盖 `SOURCES`／`FILES`／`TOTAL_FLOOR`／
+`MUTATIONS`／`FLAKY`／`UNSTABLE` 整表重置后一行没改；
+`--check` **8 个锚点各命中 1 次**。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=8 GREEN=0 OTHER=0`、`2 PROBLEM(S)`：**零 `missed`**，只有 M3（2 条）／M4（1 条）两组 `extra`，全是同因既有落点 —— M3 在 `AppendCore` 的提交抛错时仍把候选落盘 ⇒ 两条 `internal/dispatch` 否决「被拒不落盘」判据同红；M4 撤掉构造期 seed 循环的 `ValidateNext` ⇒ 既有「seed 无效表面转换要抛并点名 index」判据同红。按实测逐条点名补 `COLLATERAL`，不改宽 `expected`、不删变异、不补夹具、不换落点。 |
+| 第二轮 | 按实测补 3 条 `COLLATERAL` 后 `--check` 8 个锚点各命中 1 次；**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各 `344 / 0 / 0`，无 `TIMEOUT`、无自愈，`src` 与 pristine 27 个 `.cs` 逐字节一致、`git diff -- src` 为 0 字节。判别性由 M3（被拒 append 仍落盘）／M4（seed 跳过校验）／M5（fork 前缀跳过 developer）／M7（restore 采纳丢绑定）／M8（seed 抛错丢内层原因）五条窄变异各自只红本片一条判据独立证明；M1／M2／M6 是跨接缝宽变异，如实按实测收 `expected`。 |
+
+⚠️ **判别性**：M3（被拒的 append 仍落盘）／M4（seed 循环跳过校验门）／
+M5（fork 前缀跳过 developer 消息）／M7（restore 采纳丢绑定）／
+M8（seed 抛错丢内层原因）五条各自只红本片一条判据；
+M1（绑定索引改成紧邻前一条）／M2（PlanEvent 撤掉绑定检查）／
+M6（脱钩丢掉 HeaderSeq）是跨接缝宽变异，按实测逐格收 `expected`，
+不冒充窄判别性证据。
+⚠️ **`PlanEvent` 同时被增量 `ValidateNext` 与全量 `Fold` 调用** ⇒
+改它的绑定检查会同时打穿 append 与导入两个入口；
+seed 循环的错误包装保留 `InnerException` 本身也是判据（M8 只红 T3）。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5909 通过 / 5 跳过 / 0 失败**
+（总计 **5914**），逐行相加＝合计；只动 `Dsh.Session.Tests` 一格
+341 → **344**，其余 44 格逐位一致。`dsh-tests-151.log` 里 `[FAIL]` 计数 **0**，
+整份**首跑一次全绿**、没有冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第四十一片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **151** 次刷新记录插在第 150 次之前，`| 344 |` 历史行插在
+同名旧行 `| 341 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `developer-header.spec.ts` 7 条（13 次执行）**整份收口（余 0）**：
+  `:58`／`:64`／`:71`／`:83` 逐格判为既有覆盖或 `C113` 已登记的
+  不可表达形状，`:23`／`:49`／`:99` 由本片落判据。
+- `plugin-records` 余 0、`loop` 余 **1**、`coverage-edges` 余 **6**、
+  `contract-regressions` 余 **17**、`interception` 余 **8**、
+  `tool-order` 余 **1**、`resume` 余 **3** 不变；三条主线维持封口。
+- `message-projections.spec.ts` 只余 `:62` 的 fiber 卸载一族，
+  `gen-tool-catalog`／`agent-tool-presentation` 仍是结构性挡住；
+  `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「按文件名零引用」不等于「这个族没落」**：`developer-header.spec.ts`
+  在账本里只出现于 §281 的候选清单，但 `SessionEventValidationTests`／
+  `ToolHistoryProjectionTests` 已落了它的 4 条。按 §198 必须**逐格**对撞
+  「直接调校验门」与「经 Session 整循环」是两种观察点。
+- ⚠️ **直接调用校验门的单元判据 ≠ 入口判据**：`AssertDeveloperHeader`
+  被 `PlanEvent` 挂在 append／seed 导入／整份折叠三个入口上；
+  单元判据不会发现「某入口根本没调」「拒了却落了盘」「导入错误丢了内因」。
+- ⚠️ **活引用比较恒真**：`SnapshotEvents()` 返回内部列表本身，
+  上游 `toBe(before)` 在本仓若照抄 `Assert.Equal(before, after)` 必然绿 ⇒
+  改钉条数／`Seq` 逐字值／类型缺席／表面为空。
+- ⚠️ **seed 错误包装也是判据**：构造期 catch 会加前缀，
+  两个入口「同一句错误」要靠 `InnerException` 逐字相等证明，
+  只比外层 `Message` 会绿得有理。
+- ⚠️ **变异骨架第六次 `importlib` 复用**：本片只在
+  `src/Dsh.Session` 27 个 `.cs` 一份 pristine 里，覆盖 `SOURCES`／`FILES`
+  到五个源文件，骨架一行没改；`--check` 8 个锚点各命中 1 次。
