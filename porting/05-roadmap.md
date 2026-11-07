@@ -32912,3 +32912,243 @@ M2（活引用）、M4（baseline 恒空）、M5／M7（多落头）、M8（跳�
   `Assert.IsType` 先读 `.Reason`；同名属性串台用 `Assert.IsType<...>` 验。
 - ⚠️ **变异骨架第九次 `importlib` 复用、跨两份 pristine**：pristine 按**工程
   子目录**存，只跑一个工程 exe 时 `extra` 限定在该工程；`UNSTABLE` 整表重置。
+## §286 `interception.spec.ts` 的前步载荷保真三条：挂住的决策逐字段保真、改写只到请求、否决零落盘（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 回头重判 §260 排掉的那一族
+
+§285 收口 `request-reconstruction.spec.ts` 之后，主线余账仍是 `loop` **1**、
+`coverage-edges` **6**、`contract-regressions` **17**、`interception` **8**、
+`tool-order` **1**、`resume` **3**，每个 `describe` 最多 2 条；
+`properties.spec.ts` 只余 `:115`、`request-reconstruction.spec.ts` 只余 `:856`
+的 THEOREM。按「支线凑不成一族就换族」重扫 68 个 core spec，逐支复核
+「早期按行数判过全份 ✅／账本判结构性挡住／既有同族」三类旧判断：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| `agent-default-model.spec.ts`（3 条） | `liveConfig`／`configurationFixture`／`configEditor.edit`／`vi.spyOn`／`ReasoningEffortId` 等未移植设施 | `C264` 真缺口（§285 已判） |
+| `verify-export-jsdoc.spec.ts`（41 条） | 要 TS 编译器 API 与导出面枚举 | 结构性挡住（§285 已判） |
+| `resume.spec.ts` 余 3 | `:705` 效果树枚举（`C363`）、`:947` win32 skip（跳过的判据不算判据）、`:979` 依赖调度失败补偿结果 | §252／§254／§255 已具名，维持封口 |
+| `contract-regressions.spec.ts` 的 `disposal and cancellation during pre-step assembly` | §262／§267 具名到 `SystemPrompt.Assemble` 同步瀑布（`C246`）与死锁实测，`:1385`／`:1431` 各有既有同族 | §285 已判，凑不成三条独立观察点 |
+| **`agent-loop/tests/interception.spec.ts` 的 `describe('agent/pre-step')` 余格 `:123`／`:175`／`:250`** | **§260 头注的三条排除理由里有两条已被后来证伪**：① `:123` 的 `Object.isFrozen`／`Promise.withResolvers` ⇒ §276 已证 `TaskCompletionSource` 闸门等价物、§285 已证 `C075` 等价后果；③ `:175`／`:250` 判「既有同族」时只按「这个函数被测过」而非观察点 ⇒ 既有判据各只覆盖上游两格 | **取** |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第三次应验**：§284 与 §285
+分别推翻 §283 一次侦察里排掉的两族；本片按 §198 回头重判 `PreStepPayloadTests`
+头注（§260）里更早的排除理由。`:475` 的 `vi.spyOn(agent.session, 'append')`
+仍维持 §260 原判 —— 本仓 `Session.Append<T>` 不是虚方法，改钉
+pre-commit projection 是**另一道闸门**（§257 已写过同一处等价物），
+不是「这次落盘失败」那条判据，按「换接缝注入同错」的纪律不硬造。
+三条同 `describe`、同写一条规则：**前步瀑布交出的那批输入，在决策被挂住时
+逐字段保真、被改写时只以改写后的形态进日志与请求、被否决时一条都不落盘**。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `ReactLoopAgentTests.APreStepListenerCanRewriteTheMessages` 只判
+「落盘 `UserTexts == ["rewritten"]」一格；上游 `:175` 另外两格
+（`JSON.stringify(requests[0].messages).toContain('REWRITTEN')` 与
+`.not.toContain('original')`）从没落过 —— **「落盘判过 ≠ 交给下游那格判过」**。
+② `ReactLoopAgentTests.APreStepListenerCanRejectTheStepAndTheTurnEndsBlocked`
+只判「零模型调用 + `BlockedTurnEnd`」两格；
+`TurnBoundaryDecisionsTests.ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected`
+判的是**第二次**提议（已有一步、请求恰好一条），不是「第一步就拒、整份日志
+只有 `['turn/start','turn/end']`」⇒ 上游 `:250` 的边界序列、零
+`user/message`、零 `step/start` 三格从没落过。
+③ `PreStepPayloadTests.ADefaultNextEnterKeepsTheClaimedMessageUnchanged` 只判
+**默认 `next()`** 路径的载荷内容／落盘／请求，不挂 pending 决策、不判自定义
+`MessageSource`、不判「放行前零落盘」；§276 `StagedPreStepInputTests` 的闸门
+判的是「挂住期间 staged 的输入怎么进下一趟请求」，不判「监听器收到的那一批
+逐字段保真」。
+④ `StepStreamingTests` 里的 `payload.Turn` 是 `AgentRequestErrorPayload`，
+不是前步载荷；`RequestReconstructionTests.StartSeriesOnTurn` 只读
+`payload.Turn` 当夹具条件，不断言坐标本身。
+**「原语／单元判据判过 ≠ 载荷保真／请求投影／否决零落盘判过」**。
+
+### 三条上游字面量
+
+```
+:123  const entered = Promise.withResolvers<undefined>()
+      const decision = Promise.withResolvers<PreStepDecision>()
+      ctx.on('agent/pre-step', async ({ agent: subject, messages }) => {
+        const message = messages[0]!
+        expect(Object.isFrozen(message)).toBe(true)
+        expect(Object.isFrozen(message.content)).toBe(true)
+        expect(Object.isFrozen(message.content[0])).toBe(true)
+        expect(Object.isFrozen(message.source)).toBe(true)
+        expect(() => { if (block?.type === 'text') block.text = 'listener mutation' }).toThrow()
+        observed.push(message); entered.resolve(undefined)
+        return decision.promise
+      })
+      const input = createUserMessage({ content:[{type:'text', text:'accepted text'}],
+                                        source: { kind: 'accepted source' } })
+      const idle = waitForIdle(ctx, agent); agent.followup(input)
+      await entered.promise
+      expect(() => { block.text = 'caller mutation' }).toThrow(TypeError)
+      decision.resolve({ kind: 'enter', messages: [input] }); await idle
+      expect(observed).toHaveLength(1)
+      expect(observed[0]).not.toBe(input)
+      expect(observed[0]).toMatchObject({ content:[{type:'text',text:'accepted text'}],
+                                          source:{kind:'accepted source'} })
+      expect(userMsg?.data).toEqual(input)
+
+:175  ctx.on('agent/pre-step', async ({ messages }) => ({ kind:'enter',
+        messages: [{ ...messages[0]!, content:[{type:'text',text:'REWRITTEN'}] }] }))
+      send(agent, 'original'); await waitForIdle(ctx, agent)
+      expect(userMsg?.data.content).toEqual([{type:'text',text:'REWRITTEN'}])
+      expect(JSON.stringify(adapter.requests[0]!.messages)).toContain('REWRITTEN')
+      expect(JSON.stringify(adapter.requests[0]!.messages)).not.toContain('original')
+
+:250  ctx.on('agent/pre-step', async () => ({ kind: 'reject' }))
+      expect(adapter.requests).toHaveLength(0)
+      expect(log.filter(turn/start|turn/end).map(type)).toEqual(['turn/start','turn/end'])
+      expect(log.some(e => e.type === 'user/message')).toBe(false)
+      expect(log.some(e => e.type === 'step/start')).toBe(false)
+      expect(reasons).toEqual([{ kind: 'blocked' }])
+```
+
+### 形状差（均为夹具写法等价物／等价后果，不新增差异号）
+
+- ⚠️ **`:123` 的四层 `Object.isFrozen` 与「就地改写抛 TypeError」是结构恒真**
+  （`C011`／`C075`：`UserMessage` 是 `init`-only record、`Content` 是
+  `IReadOnlyList<ContentBlock>`、`TextBlock` 与 `MessageSource` 都是 record）
+  ⇒ 按 §285 的教训**不能当判据**。改钉等价后果「载荷／落盘／请求逐字段保真」
+  ＋「放行前零落盘」的位置判据；`observed[0] !== input` 的等价物是
+  「不可变消息共享引用是安全的」（`C011` 已登记）。
+- `Promise.withResolvers()` ⇒ `TaskCompletionSource` 闸门（`entered` 非泛型、
+  `decision` 泛型 `TaskCompletionSource<PreStepDecision>`）；上游监听器
+  `return decision.promise` 对应本仓 `return decision.Task`，
+  `AgentEvents.SettleAsync<T>` 的 `case Task<T> typed: return await typed`
+  会把整条瀑布挂住（§276 已证）。等待一律有界（`Task.WhenAny` 判赢家）。
+- 上游自定义 `source: {kind:'accepted source'}` ⇒ `OpaqueMessageSource(kind, rawJson)`
+  （`declare module` 等价物，**期望值仍逐字抄**）；`Messages.CreateUserMessage(content, source)`
+  收可选来源。
+- `JSON.stringify(...).toContain` ⇒ `RequestText`（`C295`）；
+  `reasons` 从 `session/event` 观察者读 ⇒ 直接读已提交的 `TurnEndEvent.Reason`
+  （§277 同款等价后果）；`waitForIdle` ⇒ `WhenIdleAsync()`。
+- ⚠️ **追加到既有 `PreStepPayloadTests.cs`**（不是新建文件）：`StartDriverAsync`
+  （显式 `store.Create(ctx, id)` 传 caller）／`ScriptedAdapter`／`TextScript`／
+  `Text`／`RequestText`／`AssertTurnSettled`／`SendAsync` 全是 private 假接缝，
+  复制到新文件会多一份「哪一份对」的裁决面（§283／§285 同款）。
+  ⚠️ 该文件是 **LF 行尾**（与三本账的 CRLF 不同）⇒ 插入脚本按字节保持 LF。
+
+### 三条判据与补格
+
+`test/Dsh.AgentLoop.Tests/PreStepPayloadTests.cs`（追加 3 条 `[Fact]`，
+工程 413 → **416**，单类 3 → **6**）：
+
+1. **`APendingDecisionPublishesTheClaimedMessageVerbatim`**（`:123`）：
+   前步监听器记下 `payload.Messages`、`entered.TrySetResult()`、返回
+   `decision.Task`；`Followup` 后有界等 `entered`，钉 Running、
+   `turn/start` 已落盘、`WhenIdleAsync()` 还没完成、载荷恰好一条且
+   内容 `'accepted text'`／`OpaqueMessageSource` 逐字段、零 `user/message`；
+   放行后钉落盘与请求都是原话、监听器恰好一次、`AssertTurnSettled`。
+   补格全是上游没断过的那一半（有界等待、位置、正对照）。
+2. **`ARewrittenPromptIsWhatTheModelActuallySees`**（`:175`）：整批改写成
+   `REWRITTEN` ⇒ 落盘恰好一条且是改写后的、`RequestText` 含 `REWRITTEN`
+   **且不含 `original`**、监听器恰好一次、`AssertTurnSettled`。
+   两格请求断言是本片真缺口。
+3. **`ARejectedClaimedPromptLeavesNoStepOrUserMessage`**（`:250`）：第一步
+   就 `Reject` ⇒ 零请求、边界序列逐字 `['turn/start','turn/end']`、
+   零 `user/message`、零 `step/start`、`BlockedTurnEnd`、Idle、
+   inbox 两栏都空、监听器恰好一次。
+
+### 生产接缝链
+
+`ReactLoopAgent.TurnAsync` 先在 `try` 外落 `TurnStartEvent`，循环里
+`Inbox.Claim(target, turn)` 领一批 → `DecideStepAsync` 调
+`AgentEvents.PreStepAsync(turn, step, claimed, signal, next)`；载荷是
+`AgentPreStepPayload { Agent, Turn, Step, Messages = messages, Signal }`，
+瀑布经 `SettleAsync<PreStepDecision>` 收口，最内层默认
+`new EnterPreStep(context is null ? claimed : [.. claimed, context])`。
+否决走 `if (prepared.Rejected) { turnEnds = new BlockedTurnEnd(); return false; }`；
+放行后 `BuildStepRequestAsync` 的 `foreach (var message in enter.Messages)`
+逐条 `Session.Append(new UserMessageEvent(message) { SurfaceOp = Append })`，
+再落 `StepStartEvent`、建请求。`SessionEventSnapshot.Capture` 在落盘前
+把 `UserMessageEvent.Message` 用 `Detach()` 脱钩。
+
+`porting/scripts/mut_pre_step_payload_fidelity.py`（8 条变异，只在
+`src/Dsh.AgentLoop` **30 个 `.cs`** 一份 pristine 里，改到
+`AgentEvents.cs`／`ReactLoopAgent.cs`）。骨架**第十次** `importlib` 复用
+§276 的 `mut_staged_pre_step_input.py`（§277 首创、§278–§285 沿用）：覆盖
+`SOURCES`／`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／
+`UNSTABLE`／`FLAKY` 后一行没改；`--check` **8 个锚点各命中 1 次**。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=7 GREEN=0 TIMEOUT=1`、**8 PROBLEM(S)**。M1 9 条／M2 5 条／
+M3 43 条／M4 39 条／M7 7 条／M8 4 条 `extra` 全是同因既有落点；
+M3（不落盘）、M4（不放 `turn/start`）、M5（落盘循环截空）是打穿全仓的
+宽变异，`extra` 里出现本片 T3 也如实补、不删 ⇒ M4 的 `expected`
+按实测补上 T3。⚠️ M5 第一版改的是 `var messages = enter.Messages`
+这个**局部变量**，而落盘循环在 `BuildStepRequestAsync` 里读的是
+`enter.Messages` ⇒ 对 T2 **绿得有理**（改的行不在被判路径上）；
+M6 两版「改空批次早退」都两次有界跑 `TIMEOUT`（跳过早退分支让
+`Claim` 领走的消息留在队列里、`KickAsync` 空转，§274 同款）⇒
+按 §253 **三次换落点、不补夹具**。M5 换成「落盘循环截空」、
+M6 换成「载荷内容被换掉」后各**单独探测一次**，按实测补齐红单。 |
+| 第二轮 | 按实测用 `s286-collateral.py` 从三份日志 `ast.literal_eval`
+**自动生成** **156** 条同因 `COLLATERAL`（M1 9／M2 5／M3 43／M4 38／
+M5 43／M6 7／M7 7／M8 4），`TIMEOUT`／`GREEN`／旧版文本的红单全部作废；
+`--check` 8 个锚点各命中 1 次 ⇒ **`RED=8 GREEN=0 OTHER=0`、
+`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各
+`416 / 0 / 0`，无 `TIMEOUT`、无自愈；`src` 与 pristine **30 个 `.cs`**
+逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M1（载荷抹空）／M2（载荷重复）／M6（载荷内容被换掉）
+各自只在 T1 的「载荷逐字段保真」上制造落差；M7（否决理由改 completed）与
+M8（否决时偷偷落一条 `user/message`）各自只在 T3 的一格上制造落差。
+M3／M4／M5 是跨既有判据的宽变异 ⇒ 逐条点名 `COLLATERAL`，
+标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ **换落点的三类理由**：改的行不在被判路径上（M5 第一版）、
+这一刻没有落差（M6 第一版跳过早退）、挂住而且有界跑两次都超时
+（M6 两版）⇒ 按 §253 一律换落点、不补夹具、不为凑红改宽 `expected`。
+⚠️ **`ONLY` 单变异探测不能并发**：两个探测共用同一个 `STEM.lock`，
+第二个会报 `ANOTHER RUN IN PROGRESS` ⇒ 串行跑或换 STEM。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5921 通过 / 5 跳过 / 0 失败**
+（总计 **5926**），逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格
+413 → **416**，其余 44 格逐位一致（与第 154 次逐格对撞，唯一差异就是
+这一格）。整份**首跑一次全绿**、`[FAIL]` 计数 0、无冷构建偶发红
+⇒ 按 §252 不触发自愈、不 A/B 不归因。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第四十五片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **155** 次刷新记录插在第 154 次之前，`| 416 |` 历史行插在
+同名旧行 `| 413 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `interception.spec.ts` 的 `:123`／`:175`／`:250` 由本片落判据；
+  `:475` 的 `vi.spyOn` 维持 §260 原判（`Session.Append` 非虚方法），
+  `agent/created` 三条维持 §274 封口。§260／§277 的排除理由已按
+  §276／§285 的生产等价物部分证伪。
+- `tool-calls` rolling pool、`plugin-records`／`developer-header` 余 0、
+  `loop` 余 **1**、`coverage-edges` 余 **6**、`contract-regressions` 余 **17**、
+  `tool-order` 余 **1**、`resume` 余 **3** 不变；
+  `tools/tests/properties.spec.ts` 只余 `:115` 一格、
+  `request-reconstruction.spec.ts` 只余 `:856` 的 THEOREM。
+- `message-projections.spec.ts` 只余 `:62` 的 fiber 卸载一族；
+  `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「JS 特有形状」是最容易被后来证伪的旧判断**：§260 把
+  `Object.isFrozen`／`Promise.withResolvers` 判成 CLR 无等价物，
+  §276 与 §285 各给出 `TaskCompletionSource` 闸门与 `C075` 等价后果 ⇒
+  按 §198 回头重判时先搜后来已落地的等价物，别沿用旧结论。
+- ⚠️ **「既有同族」要按观察点判重，不是按「这个函数被测过」**：
+  `:175` 既有判据只判落盘、`:250` 既有判据只判零请求与终局 ⇒
+  各自剩下两／三格真缺口。**「落盘判过 ≠ 交给下游那格判过」**。
+- ⚠️ **结构恒真的格子第三次遇到**：`init`-only record 天生不能就地赋值 ⇒
+  改钉「载荷／落盘／请求逐字段保真」＋**位置判据**（放行前零落盘）＋
+  有界等待的正对照，别硬抄上游的 `Object.isFrozen` 与 `TypeError`。
+- ⚠️ **往既有长文件追加多段代码**：片段文件 ＋ Python 按唯一锚点按字节
+  插入一次；**先量行尾**（`PreStepPayloadTests.cs` 是 LF，三本账是 CRLF），
+  插错行尾会让 `git diff --check` 或整份编译出怪声。
+- ⚠️ **变异骨架第十次 `importlib` 复用**：`UNSTABLE` 整表重置、
+  pristine 按工程子目录存、只跑一个工程 exe 时 `extra` 限定在该工程。

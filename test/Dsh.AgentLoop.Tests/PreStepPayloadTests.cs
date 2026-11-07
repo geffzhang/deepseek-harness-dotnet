@@ -386,6 +386,164 @@ public sealed class PreStepPayloadTests
 
     /// <summary>上游 <c>MockAdapter</c> 的脚本化等价物。</summary>
     /// <param name="script">逐次消费的模型脚本。</param>
+    /// <summary>
+    /// 上游 <c>:123</c>：前步决策被挂住期间，发布给监听器的那一批输入逐字段保真
+    /// （含自定义来源），而且那时一条 <c>user/message</c> 都还没落盘；放行后
+    /// 落盘与模型请求都还是原话。
+    /// </summary>
+    /// <remarks>
+    /// <b>形状差：</b>上游四层 <c>Object.isFrozen</c> 与「就地改写抛 TypeError」
+    /// 在本仓是 <c>init</c>-only 记录 + <c>IReadOnlyList</c>（<c>C011</c>／<c>C075</c>），
+    /// 属结构恒真、不能当判据（§285 同款）；<c>observed[0] !== input</c> 的等价后果是
+    /// 「不可变消息共享引用是安全的」，改钉「载荷／落盘／请求逐字段保真」这一格。
+    /// <c>Promise.withResolvers</c> ⇒ <c>TaskCompletionSource</c> 闸门（§276 已证
+    /// <c>SettleAsync&lt;PreStepDecision&gt;</c> 会 await pending <c>Task&lt;T&gt;</c>）。
+    /// 自定义 <c>source: {kind:'accepted source'}</c> ⇒
+    /// <c>OpaqueMessageSource</c>（<c>declare module</c> 等价物，期望值仍逐字抄）。
+    /// <b>补格：</b>有界等待、放行前 Running 与 <c>turn/start</c> 已落盘、
+    /// 放行前 <c>WhenIdleAsync()</c> 不许完成、监听器恰好一次、零改写泄漏。
+    /// </remarks>
+    [Fact]
+    public async Task APendingDecisionPublishesTheClaimedMessageVerbatim()
+    {
+        var stack = await StartDriverAsync(TextScript("ok"));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var decision = new TaskCompletionSource<PreStepDecision>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var observed = new List<UserMessage>();
+        var calls = 0;
+        var source = new OpaqueMessageSource(
+            "accepted-source", "{\"kind\":\"accepted-source\"}");
+        var input = Messages.CreateUserMessage([new TextBlock("accepted text")], source);
+
+        _ = stack.Ctx.On(AgentEventNames.PreStep, args =>
+        {
+            var payload = Assert.IsType<AgentPreStepPayload>(args[0]);
+            Interlocked.Increment(ref calls);
+            observed.AddRange(payload.Messages);
+            entered.TrySetResult();
+            return decision.Task;
+        });
+
+        stack.Agent.Followup(input);
+        await WaitBoundedAsync(entered.Task);
+
+        // 放行之前：回合已经开跑，但决策还挂着 ⇒ 活动没收敛、用户消息没落盘。
+        Assert.Equal(AgentStatus.Running, stack.Agent.Status);
+        Assert.Contains(stack.Session.SnapshotEvents(), entry => entry is TurnStartEvent);
+        var idle = stack.Agent.WhenIdleAsync();
+        Assert.False(idle.IsCompleted, "前步闸门未放行时活动不该已经收敛");
+
+        var published = Assert.Single(observed);
+        Assert.Equal("accepted text", Text(published));
+        Assert.Equal(source, published.Source);
+        Assert.Empty(stack.Session.SnapshotEvents().OfType<UserMessageEvent>());
+
+        decision.SetResult(new EnterPreStep([input]));
+        await WaitBoundedAsync(idle);
+
+        Assert.Equal(1, Volatile.Read(ref calls));
+        var logged = Assert.Single(stack.Session.SnapshotEvents().OfType<UserMessageEvent>());
+        Assert.Equal("accepted text", Text(logged.Message));
+        Assert.Equal(source, logged.Message.Source);
+        Assert.Contains("accepted text", RequestText(Assert.Single(stack.Adapter.Requests)),
+            StringComparison.Ordinal);
+        AssertTurnSettled(stack, requests: 1);
+    }
+
+    /// <summary>
+    /// 上游 <c>:175</c>：前步把整批 prompt 改写成 <c>REWRITTEN</c> 之后，
+    /// 落盘的 <c>user/message</c> 与交给模型的请求都是改写后的，请求里不许残留原文。
+    /// </summary>
+    /// <remarks>
+    /// <b>判重：</b>既有 <c>APreStepListenerCanRewriteTheMessages</c> 只判
+    /// 「落盘 UserTexts == ["rewritten"]」一格；上游另外两格
+    /// （<c>JSON.stringify(requests[0].messages).toContain('REWRITTEN')</c> 与
+    /// <c>.not.toContain('original')</c>）从没落过 ⇒ 本片补上。
+    /// <b>形状差：</b><c>JSON.stringify(...).toContain</c> ⇒ <see cref="RequestText"/>
+    /// （<c>C295</c>）。<b>补格：</b>监听器恰好一次、落盘恰好一条、
+    /// 请求恰好一条、<c>turn/end</c> completed、Idle。
+    /// </remarks>
+    [Fact]
+    public async Task ARewrittenPromptIsWhatTheModelActuallySees()
+    {
+        var stack = await StartDriverAsync(TextScript("ok"));
+        var calls = 0;
+        _ = stack.Ctx.On(AgentEventNames.PreStep, args =>
+        {
+            _ = Assert.IsType<AgentPreStepPayload>(args[0]);
+            Interlocked.Increment(ref calls);
+            return new EnterPreStep([Message("REWRITTEN")]);
+        });
+
+        await SendAsync(stack, "original");
+
+        Assert.Equal(1, Volatile.Read(ref calls));
+        Assert.Equal(
+            ["REWRITTEN"],
+            stack.Session.SnapshotEvents().OfType<UserMessageEvent>()
+                .Select(entry => Text(entry.Message)).ToList());
+
+        var requestText = RequestText(Assert.Single(stack.Adapter.Requests));
+        Assert.Contains("REWRITTEN", requestText, StringComparison.Ordinal);
+        Assert.DoesNotContain("original", requestText, StringComparison.Ordinal);
+        AssertTurnSettled(stack, requests: 1);
+    }
+
+    /// <summary>
+    /// 上游 <c>:250</c>：前步否决领到的 prompt 之后，模型一次都没调用、
+    /// 日志只有 <c>['turn/start','turn/end']</c>、零 <c>user/message</c>、
+    /// 零 <c>step/start</c>、<c>turn/end</c> 是 <c>blocked</c>。
+    /// </summary>
+    /// <remarks>
+    /// <b>判重：</b>既有 <c>APreStepListenerCanRejectTheStepAndTheTurnEndsBlocked</c>
+    /// 只判「零模型调用 + <c>BlockedTurnEnd</c>」两格；
+    /// <c>TurnBoundaryDecisionsTests.ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected</c>
+    /// 判的是<em>第二次</em>提议（已有一步、请求恰好一条）⇒ 上游这五格里的
+    /// 边界序列、零落盘、零步边界从没落过。
+    /// <b>形状差：</b><c>reasons</c> 从 <c>session/event</c> 观察者读 ⇒
+    /// 直接读已提交的 <c>TurnEndEvent.Reason</c>（§277 同款等价后果）。
+    /// <b>补格：</b>监听器恰好一次、<c>turn/end</c> 恰好一条、Idle、
+    /// inbox 两栏都空。
+    /// </remarks>
+    [Fact]
+    public async Task ARejectedClaimedPromptLeavesNoStepOrUserMessage()
+    {
+        var stack = await StartDriverAsync(TextScript("should not run"));
+        var calls = 0;
+        _ = stack.Ctx.On(AgentEventNames.PreStep, args =>
+        {
+            _ = Assert.IsType<AgentPreStepPayload>(args[0]);
+            Interlocked.Increment(ref calls);
+            return PreStepDecision.Reject;
+        });
+
+        await SendAsync(stack, "do something");
+
+        Assert.Equal(1, Volatile.Read(ref calls));
+        Assert.Empty(stack.Adapter.Requests);
+        var log = stack.Session.SnapshotEvents().ToList();
+        Assert.Equal(
+            [SessionEventTypes.TurnStart, SessionEventTypes.TurnEnd],
+            log.Where(entry => entry is TurnStartEvent or TurnEndEvent)
+                .Select(entry => entry.Type).ToList());
+        Assert.Empty(log.OfType<UserMessageEvent>());
+        Assert.Empty(log.OfType<StepStartEvent>());
+        Assert.IsType<BlockedTurnEnd>(Assert.Single(log.OfType<TurnEndEvent>()).Reason);
+        Assert.Equal(AgentStatus.Idle, stack.Agent.Status);
+        Assert.Empty(stack.Agent.Inbox.NextTurn);
+        Assert.Empty(stack.Agent.Inbox.NextStep);
+    }
+
+    /// <summary>有界等待：超时就红，别把「挂住」当成「慢」（§276 同款）。</summary>
+    private static async Task WaitBoundedAsync(Task pending)
+    {
+        var winner = await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(5)))
+            .ConfigureAwait(false);
+        Assert.Same(pending, winner);
+        await pending.ConfigureAwait(false);
+    }
+
     private sealed class ScriptedAdapter(
         IReadOnlyList<Func<GenerateOptions, IAsyncEnumerable<StreamChunk>>> script) : LlmAdapter
     {
