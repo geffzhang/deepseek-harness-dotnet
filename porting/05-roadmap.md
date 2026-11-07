@@ -31409,3 +31409,216 @@ M5／M6 只碰 error 路径、M7 只碰 `step/end` 落盘、M8 只碰驱动器�
 - ⚠️ **变异骨架第二次 `importlib` 复用**（§277 首创）：本片跨
   `Dsh.AgentLoop 30 ＋ Dsh.Session 27 ＋ Dsh.Cordis 15 ＝ 72` 个 `.cs`，
   覆盖 `SOURCES`／`FILES` 后骨架一行没改，`--check` 8 个锚点各命中 1 次。
+
+## §279 `coverage-edges.spec.ts` 的提交前否决收容三条：耐久结算不递给恢复、持久步关闭仍发布终态、回合关闭被拒不重试（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 证伪 §258 的「这一支到此为止」
+
+§278 收口 `contract-regressions.spec.ts` 的三条 pre-commit veto 之后，余账是
+`interception` **8**、`contract-regressions` **17**、`tool-order` **1**，
+外加三条主线的结构性余账（`resume` 3、`loop` 4、`coverage-edges` **9**）。
+按 §198「账本／头注说『结构性挡住』也可能说反」逐格重读，
+发现 §258 把 `coverage-edges.spec.ts` 余 9 条判成「全部结构性挡住或既有同族、
+没有可再自立的一族，这一支到此为止」时，其中三条的理由与 §263 判
+`:914`／`:942`／`:971` 用的是**同一条**：
+「`internal/dispatch` 只是诊断 `Emit`、不参与 append、不会回滚」。
+§278 已按 `Session.Commit` → `ResolveEventCallbacks` → `EventService.Emit`
+不吞回调抛错证伪它，并铺好 `ctx.On("internal/dispatch", ...)` 夹具。
+
+本片沿用那套闸门，把否决移到 **§278 没碰过的三处**：
+
+| 上游 | 被拒的事件 | 本片新格子 |
+|---|---|---|
+| `:300` `stream failure edges` | `assistant/message`（耐久结算） | `agent/request-error` 恢复恰好 0 次、`ErrorTurnEnd`、`assistant/message` 零条、模型恰好一趟 |
+| `:350` `persistent step-close rejection` | **持久**的 `step/end` | `agent/status` 轨迹恰为 `['running','idle']`、持久闸门在本仓只命中一次、被拒的 `step/end` 零条 |
+| `:404` `turn close failure containment` | `turn/end`（回合关闭） | `turn/end` 零条（不重试）、`step/end` 恰好一条、请求恰好一趟、状态轨迹只有一段 |
+
+三条分属三个 `describe`，但同写一条规则：**提交前拒绝不是适配器边界失败，
+也不许把状态机卡在 running、不许重试、不许凭空造出被拒的那条事件**。
+按「支线凑不成一族就换族」，这三条是余账里唯一还能凑成三条同族的一组；
+`tool-order` 余 1、`contract-regressions` 每个 `describe` 最多 2 条不取。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① §278 `PreCommitBoundaryVetoTests` 的三条否决落在
+`turn/start`／`step/start`／**只拒第一次**的 `step/end`，
+主判据是「四条边界轨迹 + `agent/error` 恰好一条」；本片 T2 用**持久**闸门，
+主判据是 `agent/status` 轨迹且钉「持久钩子在本仓只被命中一次」
+（上游 catch 里还有第二次 close attempt、本仓只有一个 `StepEndEvent` 落盘点），
+T1／T3 则是两个**新边界**（`assistant/message`／`turn/end`），§278 一次都没挂过。
+② `StepStreamingTests.DoesNotOfferMiddlewareFailuresToRequestRecovery` 用
+`agent/request` 瀑布抛 `LlmError` 判 `recoveries == 0` 且**零请求**，
+与本片 T1 的「模型已交付一趟完整文本、`assistant/message` 结算被拒」是
+两条不同的失败来源；`PreservesTheStreamFailureWhenItsDurableSettlementIsRejected`
+用 `RegisterMessageProjection` 拒 `assistant/attempt` 并判
+`AggregateException` 的两个内异常，也不挂 `internal/dispatch`、不判 recovery。
+③ §277 `RejectedStepQueuedWorkTests` 判前步否决之后的相邻工作分栏；
+§263／§264 判的是**提交之后**的 `session/event` 观察者抛错。
+④ §274 `SchedulingPropertiesTests` 判的 `['running','idle']` 是
+「N 条消息一消息一回合」的状态轨迹，不涉及否决或收容。
+**「结算被拒判过 ≠ 提交前否决落在结算点且不被递给恢复判过」**。
+
+### 三条上游字面量
+
+```
+:300  ctx.on('agent/request-error', async () => { recoveries += 1 })
+      // veto assistant/message: throw new Error('reject the first chunk')
+      // "A pre-commit durable-settlement veto is not an adapter-boundary failure,
+      //  so it is not offered to request recovery."
+      expect(recoveries).toBe(0)
+      const end = agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')
+      expect(end?.type === 'turn/end' && end.data.reason.kind).toBe('error')
+
+:350  // 持久否决 step/end: throw new Error('step close permanently rejected')
+      // "Persistently reject step/end: the catch's own close attempt fails too,
+      //  and the contained failure must not strand status at running."
+      expect(agent.status).toBe('idle')
+      expect(statuses).toEqual(['running', 'idle'])
+
+:404  // 只否决第一次 turn/end: throw new Error('reject turn end')
+      // "The close failure is reported live; the machine still reaches idle."
+      expect(errors.map(e => e instanceof Error && e.message)).toContain('reject turn end')
+      expect(agent.status).toBe('idle')
+      expect(adapter.requests).toHaveLength(1)
+```
+
+### 形状差（均为夹具写法等价物／等价后果，不新增差异号）
+
+- 上游 `ctx.on('internal/dispatch', ...)` ⇒ 本仓 `ctx.On(...)`，
+  `args[1]` 是事件名、`args[2]` 是 `[Session, SessionEvent]`（§278 同款）；
+  `agent.status` 字符串 ⇒ 封闭枚举逐值映射回 `'running'`／`'idle'`
+  （**期望值仍逐字抄**）；`waitForIdle` ⇒ `WhenIdleAsync()`＋有界等待；
+  无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`。
+- ⚠️ **`:350` 上游「两次 step-close 都被拒」在本仓塌成一次**：本仓
+  `Session.Append(new StepEndEvent(...))` 只有 `TurnAsync` 内层 `finally`
+  一个落盘点（`ReactLoopAgent.cs:473`），没有上游 catch 里那次补关。
+  改钉等价后果：持久闸门仍只被命中一次、被拒的 `step/end` 零条、
+  回合以 error 收口、状态机照常发布终态 Idle。
+  ⚠️ `['running','idle']` 是**裸夹具也绿**的断言（正常成功回合也是这个轨迹）
+  ⇒ 必须补正对照：钩子命中、`step/end` 零条、`ErrorTurnEnd`、
+  `agent/error` 恰好一条、模型恰好一趟。
+- ⚠️ **`:404` 上游 `errors` 含 `'reject turn end'`（`agent/error` 一条）。
+  本仓 `turn/end` 落盘在 `TurnAsync` 的**外层 `finally`**（`:520`），
+  否决穿出 `finally` 后被 `KickAsync` 的 `catch` 收住 ⇒ `ThrowError` 不走、
+  `agent/error` 不发**（§278 `:914` 同款形状差）。改钉等价后果：
+  `turn/end` 零条（不重试）、`step/end` 恰好一条、模型请求恰好一趟、
+  状态轨迹 `['running','idle']`、终局 Idle；`agent/error` 那条**否定断言**
+  的正对照由 T2 给出（同一监听器在 `step/end` 否决时恰好收到一条）。
+- `boundaryCounts`／`reason.kind` ⇒ `Assert.IsType<ErrorTurnEnd>` 先判类型；
+  `errors.map(...)` ⇒ `AgentErrorPayload.Error.Message`。
+
+### 三条判据与补格
+
+`test/Dsh.AgentLoop.Tests/PreCommitSettlementVetoTests.cs`（3 条 `[Fact]`，
+工程 401 → **404**）：
+
+1. **`APreCommitSettlementVetoIsNotOfferedToRequestRecovery`**（`:300`）：
+   `recoveries == 0`、`ErrorTurnEnd`。补格：`assistant/message` 零条、
+   模型恰好一趟、否决钩子命中 `assistant/message` 恰好一次、终局 Idle。
+2. **`APersistentStepCloseVetoStillPublishesTheTerminalStatus`**（`:350`）：
+   `AgentStatus.Idle`、状态轨迹逐字 `['running','idle']`。补格：
+   持久闸门只命中一次、`step/end` 零条、`ErrorTurnEnd`、
+   `agent/error` 恰好一条 `["step close permanently rejected"]`、模型恰好一趟。
+3. **`ARejectedTurnEndAppendIsContainedWithoutRetry`**（`:404`）：
+   `AgentStatus.Idle`、请求恰好一趟。补格：`turn/end` 零条（＝没有重试）、
+   `step/end` 恰好一条、否决钩子命中 `turn/end` 恰好一次、
+   `agent/error` 为零（T2 是正对照）、状态轨迹 `['running','idle']`。
+
+⚠️ **三条共有的补格**：① 否决钩子的命中次数与命中类型写进外层列表再断言
+（监听器内部的 `expect` 是死断言、且「裸夹具也绿」要靠它证伪）；
+② 有界等待 `Task.WhenAny` 判赢家；③ 终局 Idle 与模型请求条数。
+
+### 生产接缝链
+
+`Session.Append(new AssistantMessageEvent(...))` 在 `StepAsync` 的
+`live.Settle(AssistantSettlement.Message, () => ...)` 里（`ReactLoopAgent.cs:690`），
+而 `AssistantStreamAttempt.Settle` 的 catch 是 `Abandon(); throw;`
+（结算被拒 ⇒ 放弃帧 + 原样抛出）⇒ 异常穿过 `StepAsync` 进 `TurnAsync` 的
+外层 `catch`，设 `ErrorTurnEnd` 并 `ThrowError`；
+**这条路不经过 `FinishFailureOf` 的 `if (failure is not null)` 分支**
+⇒ `RequestErrorAsync` 一次都不调（`:300` 的 `recoveries === 0`）。
+`step/end` 落盘在 `TurnAsync` 的**内层 `finally`**（`:473`），
+`turn/end` 落盘在**外层 `finally`**（`:520`）；
+两者的否决都穿出对应 `finally`，只有后者会被 `KickAsync` 的
+`catch (Exception)` 收住、不发 `agent/error`。
+`KickAsync` 的 `finally` 无条件 `SetPhase(new IdleAgentPhase(turn))`
+⇒ 状态轨迹仍以 `idle` 收尾。
+
+### 变异轮次
+
+`porting/scripts/mut_pre_commit_settlement_veto.py`（8 条变异，跨
+`src/Dsh.AgentLoop` 30 ＋ `src/Dsh.Session` 27 ＋ `src/Dsh.Cordis` 15 ＝
+**72 个 `.cs`** 快照，改到 `EventService.cs`／`Session.cs`／
+`ReactLoopAgent.cs`／`AgentEvents.cs`／`AssistantStreamAttempt.cs`）。
+骨架**第三次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`
+（§277 首创、§278 沿用）：覆盖 `SOURCES`／`FILES`／`TOTAL_FLOOR`／
+`MUTATIONS`／`UNSTABLE` 整表重置后一行没改；`--check` **8 个锚点各命中 1 次**。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | **8 红 0 绿**。M1／M2／M3 的 `extra` 全是 §278 三条 `PreCommitBoundaryVetoTests` 判据（同一条诊断闸门失效）；M4（7）／M5（79）／M6（12）／M7（13）／M8（2）条 `extra` 全是同一个因的既有落点 ⇒ 由脚本从实测日志逐条点名抄进 `COLLATERAL`，不改宽 `expected` 去躲、不删变异。⚠️ 按实测收 `expected`：M5 的 T3 **也红**、M7 的 T1 **绿得有理**（见下）。 |
+| 第二轮 | **8 红 0 绿、1 条偶发 `extra`**。M1 多红一条第一轮没有的 `AThrowingStepEndObserverCannotInterruptErrorFinalization`；按 §252 三重证伪：无变异单跑 `404/0/0`、整工程连跑三次全绿、M1 单变异复跑 仍红但**换了判据名**（`CancelWithoutKeepInboxClearsTheQueueAndDropsTheLatch`）⇒ 与本片无因果，是 `C294` 冷构建竞态的新形状。按 §252 不 A/B 不归因： 把两条并进 `base.FLAKY`，启用骨架既有的「`extra` 全部命中才自愈重跑一次 exe」，**覆盖常量、骨架一行没改**。 |
+| 第三轮 | **`ALL DISCRIMINATING`**：8 红 0 绿、八条全 `missed=[] extra=[]`；本轮首跑就干净、未触发 FLAKY 自愈；`RESTORE BUILD ok`、`RESTORE TEST: 404 / 0 / 0`、`src` 零改动。 |
+
+⚠️ **判别性**：M1／M2／M3 三条闸门变异零 `extra`，独立证明「诊断分发 →
+提交前解析 → 否决穿出 → 被拒事件不落盘」这条链；M4（状态通知发两遍，
+只碰 `agent/status` 轨迹）、M6（错误载荷换异常，只碰 `agent/error` 逐字）、
+M8（吞掉耐久结算异常，只碰 `ErrorTurnEnd`）是三条窄变异。
+⚠️ **按实测收 `expected`**：M5 的 T3 **也红**（钩子命中数变了，
+推翻了「零落盘判据对不落盘变异绿得有理」的预判）；M7 的 T1 **绿得有理**
+（T1 的否决挂在 `assistant/message` 上、与 `step/end` 无关）。
+M5 是 79 条 `extra` 的宽变异，标 `RED-BUT-COLLATERAL`；
+其余宽变异如实记同因落点，不冒充判别性证明。
+
+### 整份重跑
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5900 通过 / 5 跳过 / 0 失败**
+（总计 **5905**），逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格
+401 → **404**，其余 44 格逐位一致。`dsh-tests-148.log` 里 `[FAIL]` 计数 **0**，
+整份**首跑一次全绿**、没有冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第三十八片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **148** 次刷新记录插在第 147 次之前，`| 404 |` 历史行插在 `| 401 |` 之前。
+
+### 余账
+
+- `coverage-edges.spec.ts` 余 **9 → 6**（`:300`／`:350`／`:404` 三条一比一落判据；
+  §258「这一支到此为止」按 §278 的生产接缝证伪）。余下 6 条仍按 §258 的
+  逐格归类：`:116`／`:148` 是 JS 抛非 Error 值、`C305` 类不可表达；
+  `:254`／`:276` 与 `StepStreamingTests` 的取消竞态同族；
+  `:452` 的 sentinel 在另一条渲染链上；`:515` 待逐条核。
+- `contract-regressions` 余 **17**、`interception` 余 **8**、
+  `tool-order` 余 **1** 不变；两个 `properties.spec.ts`／`scoped`／
+  `derived-cache` 维持归零；三条主线维持封口。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **一条旧判断被证伪后，要回头把它压住的其它族一起重判**：§263 的
+  「`internal/dispatch` 不参与 append」同时压着 `contract-regressions`
+  三条（§278 收）与 `coverage-edges` 三条（本片收）。按 §198 重盘余账时，
+  **证伪一条旧结论要搜它被引用的每一处**，不是只收眼前那一族。
+- ⚠️ **「裸夹具也绿」的轨迹断言必须配正对照**：`statuses === ['running','idle']`
+  在正常成功回合上同样成立 ⇒ 单靠它，任何让否决失效的变异都绿得有理。
+  补上钩子命中次数、被拒事件零条、`ErrorTurnEnd`、`agent/error` 逐字，
+  闸门才有牙齿。
+- ⚠️ **先别预判「零落盘判据对不落盘变异绿得有理」**：M5「turn/end 不落盘」
+  预判 T3 会绿，实测 **T3 也红** —— T3 还钉了「否决钩子命中 `turn/end` 恰好一次」，
+  钩子不命中就红；反过来 M7「step/end 不落盘」的 **T1 绿得有理**（T1 的否决挂在
+  `assistant/message` 上、与 `step/end` 无关）。两处都按实测收 `expected`，
+  不补夹具、不量身改样本去凑（§277／§278 同款）。**钩子命中次数也是判据**，
+  它常常比「集合为空」那一格更早见红。
+- ⚠️ **同一道闸门在一个 `try`／两个 `finally` 上的后果不同**：
+  `step/end` 在内层 `finally` ⇒ 异常进外层 `catch` ⇒ `ErrorTurnEnd`＋
+  `agent/error`；`turn/end` 在外层 `finally` ⇒ 直接穿到 `KickAsync` ⇒
+  没有 `turn/end`、不发 `agent/error`，但状态机仍到 Idle。
+- ⚠️ **变异骨架第三次 `importlib` 复用**：跨三工程 72 个 `.cs`，
+  覆盖 `SOURCES`／`FILES`／`UNSTABLE` 整表重置，骨架一行没改；
+  `--check` 8 个锚点各命中 1 次。
