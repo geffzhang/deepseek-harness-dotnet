@@ -33851,3 +33851,168 @@ M2／M3／M5／M7／M8 是跨既有判据的宽变异 ⇒ 逐条点名 `COLLATER
 - ⚠️ **骨架第十四次 `importlib` 复用**：`UNSTABLE` 整表重置、
   `COLLATERAL` 一律从日志 `ast.literal_eval` 自动生成；
   两个 `ONLY` 探测不能并发（同一 `STEM.lock`）。
+
+## §291 `message-projections.spec.ts` 的插件投影生命周期三条：注册按 fiber、卸载后四种会话的五个 API 全失效、已派生快照与原始载荷逐字保真（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 第八次回头重判「只余一格」旧判断
+
+§290 收口 `contract-regressions.spec.ts` 的挂住装配窗口之后，主线余账是
+`contract-regressions` **12**、`coverage-edges` **3**、`resume` **3**、
+`loop` **1**、`tool-order` **1**，`request-freeze` 余 `:136` 与虚拟流档、
+`interception` 只余 `:475`、`properties.spec.ts` 只余 `:115`、
+`message-projections` 只余 `:62`。按「支线凑不成一族就换族」重扫 68 个 core spec：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`session/tests/message-projections.spec.ts` 的 `describe('plugin-owned message projections')` 尾部 `:62`** | 账本把它记成「只余 `:62` 的 fiber 卸载一族」，看起来像一格；但逐句读完这一条 `it` 才发现它有 **4 种会话 × 5 个 API = 20 格**，外加注册查重、拆解前对齐、拆解后快照保真三组。更要紧的是既有 `SurfaceManagerTests.InvalidatesCachedMessagesWhenAUsedProjectionIsRemoved`／`InvalidatesAPendingPlanWhoseProjectionIsRemoved` 是**手写 `SurfaceManager` ＋ `projections.Clear()`** 的单元判据，从没走过 `SessionStore.RegisterMessageProjection` → `IEffectHandle.DisposeAsync()` 这条入口。本仓设施逐件齐备：`MessageProjections` 是活列表、`Prepare`／`Fork`／`Create` 都把**同一份** `_projections` 交给 `SurfaceManager`、`AssertProjections()` 在五处 getter/校验入口都先查 `ReferenceEquals` ⇒ **「单元判据判过 ≠ 入口判据判过」**，与 §289 把一条 THEOREM 拆成三条同形 | **取** |
+| `contract-regressions` 余 12、`coverage-edges` 余 3、`resume` 余 3 | 余 12 分散在多个 `describe`；`:254`／`:276` 与 `StepStreamingTests.LetsCancellationWinOverARetryAction` 既有同族、`:452` 的 `<unrenderable value>` 哨兵只在启动报告链；`resume` 三条是 `C363` 效果树／win32 skip／持久化调度失败补偿三种不同观察点 | 凑不成三条独立观察点 |
+| `request-freeze :136` 与虚拟流档、`interception :475`、`properties :115`、`loop`／`tool-order` 各 1 | `:136` 的「只让第一次冻结遍历抛错」在本仓 `_frozenMessages.Add` 不抛、`Capture` 是 `internal static` 非虚；虚拟流档只有 1 档；`:475` 六格里 4 格已被 §288 T1 判过 | 单格，维持原判 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`agent-default-model`（3 条） | TS 编译器 API 与导出面枚举、构建期生成器、`configEditor.edit` 级持久化设施全库零命中 | `C264` 真·结构性挡住 |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第八次应验**：§284 推翻
+`properties.spec.ts`、§285 推翻 `request-reconstruction.spec.ts` 的「余格分散」、
+§286 推翻 `interception` `:123`／`:175`／`:250`、§287 推翻
+`request-freeze` 的 `Object.isFrozen`、§288 推翻「CLR 结构上不可表达」、
+§289 推翻 §285 自己写下的「夹具重」、§290 推翻 §262 的「同步阻塞死锁」，
+本片推翻的是**「只余一格 ⇒ 不算一族」**——判据的单位是**观察点**，不是 `it` 的行数。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `SurfaceManagerTests.InvalidatesCachedMessagesWhenAUsedProjectionIsRemoved`／
+`InvalidatesAPendingPlanWhoseProjectionIsRemoved` 直接 `new SurfaceManager(log, ..., projections)`
+再 `projections.Clear()`，判的是折叠器内部的缓存失效，不经过
+`SessionStore.RegisterMessageProjection`、不经过 `Effect.Disposer`、
+不判「同一类型第二次注册被拒」、不判 `Store.MessageProjections` 的清空。
+② `SessionDerivedCacheTests` 三条判派生缓存的快照形状／`Object.isFrozen` 等价后果，
+不判插件卸载。③ `SessionStoreForkTests` 判 fork 继承前缀与 id 冲突，不判投影生命周期。
+④ `SurfaceFoldTests` 是**离线** `Fold`，不碰活列表。
+⑤ `PreCommitBoundaryVetoTests`／`PreCommitSettlementVetoTests` 用
+`RegisterMessageProjection` 的 `ValidateNext` 闸门否决单条候选，
+判的是「这一次 append 被拒」，不判「卸载后所有已有会话一起失效」。
+⇒ 四条会话（live／pending／child／restored）与五个 API 的组合**一次都没被判过**。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游用 `declare module` 扩一个 `'test/project'` 事件 ⇒ 本仓
+  `UnknownSessionEvent(string EventType, object? Data)` 承载任意类型，
+  `SurfaceFolding.PlanEvent` 按 `projection.Type == evt.Type` 匹配 ⇒ 保形。
+- 上游投影读 `event.data.text` 决定替换文本 ⇒ 本仓改钉固定文本 `changed`
+  （同一后果：派生历史真的被插件改写过，且原始载荷仍是 `original`）。
+- 上游 `fiber.dispose()` ⇒ 本仓 `IEffectHandle.DisposeAsync()`
+  （`SessionStore.cs:225` 头注已写明它是「fiber 拥有的销毁句柄」）；
+  `ctx.sessions.messageProjections` ⇒ `Store.MessageProjections`；
+  `ctx.sessions.fork/prepare` ⇒ `Store.Fork/Prepare`（`RestoredSessionOptions`）。
+- `expect(...).toThrow(/was removed or replaced/)` ⇒
+  `Assert.Throws<InvalidOperationException>` ＋逐字文案；
+  `toEqual` 深比较 ⇒ `Shape` 把 `Message` 逐字段压到内容块一级。
+- 一条 `it` 按观察点拆成三条同族 `[Fact]`（注册生命周期／四会话五 API／
+  快照与原始载荷），**不虚增报数**，每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：第二次注册的错误文案逐字 `is already registered`、卸载前
+  `MessageProjections` 恰好一条、fork／restore／pending 三种会话的
+  `DeriveMessages()` 与 live 逐字对齐、卸载后列表为空。
+- T2：卸载**之前** live 的五个读全部成功（正对照，否则「什么都不做也抛」
+  会让二十条断言一起绿得有理）、`checkedReads == 20`、
+  每个异常都含 `was removed or replaced`。
+- T3：`before` 恰好一条、`test/project` 事件恰好一条，
+  卸载之后 `changed`／`original` 再逐字核一遍。
+
+### 生产接缝链
+
+`SessionStore.RegisterMessageProjection` 先按 `Type` 查重
+（`"session message projection \"{type}\" is already registered"`），
+再 `(caller ?? _ctx).Effect(...)` 在装载时 `_projections.Add(projection)`、
+卸载时 `_projections.Remove(projection)`；
+`MessageProjections => _projections` 是**活引用**。`Prepare`／`Create`／`Fork`
+把同一份 `_projections` 交给 `Session.Create`／`Session.FromRestore`，
+`SurfaceManager` 构造里 `_projections = projections ?? []` 存下活列表。
+`SurfaceFolding.PlanEvent` 按 `projection.Type == evt.Type` 找到解释器并
+`projection.Project(...)`，`SurfacePlan.Project` 记下用到的那个实例。
+`SurfaceManager.AssertProjections()` 在 `Nodes`／`ReplaceGeneration`／
+`ContentGeneration`／`ValidateNext`／`DeriveEventMessage` 五处调用，
+逐个 `RequireLive` 用 `ReferenceEquals` 查活列表，找不到就抛
+`session message projection "{type}" was removed or replaced; restore the session with its owning plugin`。
+`Session.Commit` 的 `_surfaceManager.ValidateNext(evt)` 是 `Append` 走的那道门。
+
+### 变异收口
+
+`porting/scripts/mut_projection_owner_lifetime.py`（8 条变异，只在
+`src/Dsh.Session` **27 个 `.cs`** 一份 pristine 里改
+`SessionStore.cs`／`SurfaceManager.cs`／`Session.cs`）。骨架**第十五次**
+`importlib` 复用 §276 的 `mut_staged_pre_step_input.py`（§277 首创、§278–§290 沿用）：
+覆盖 `SOURCES`／`TEST`／`RUNNER`／`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／
+`COLLATERAL`／`UNSTABLE`／`FLAKY` 后一行没改；`--check` **8 个锚点各命中 1 次**。
+本片跨到 `Dsh.Session.Tests.exe`，`TOTAL_FLOOR` 按该工程 **347**（344 ＋ 3）。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=8 GREEN=0 OTHER=0`、**5 PROBLEM(S)**，8 条 `missed=[]`；5 组 `extra` 全是同因既有落点（M3 1／M4 1／M5 2／M6 1／M7 1，共 **6** 条；M4 的 `extra` 里出现本片 T1 ⇒ 宽变异如实补、不删）。⚠️ **零 `missed` 时 `expected` 一条都不收窄** ⇒ 只补 collateral、不删变异、不改宽 `expected`。 | |
+| 第二轮 | 用 `s291-collateral.py` 从第一轮日志 `ast.literal_eval` **自动生成 6 条**同因 `COLLATERAL`；第二轮 **`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各 `347 / 0 / 0`，无 `TIMEOUT`、无自愈；`src` 与 pristine **27 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 | |
+
+⚠️ **判别性**：M1（重复注册不再拒绝）只在 T1 的 `is already registered`
+一格制造落差；M4（恢复会话不共享活列表）只碰 restored 那五个读；
+M6（`ContentGeneration` getter 不检查）只碰四个会话各一个读；
+M8（单事件派生绕过表面管理器）只碰每会话的 `DeriveEventMessage`。
+M2／M3／M5／M7 是跨既有判据的宽变异 ⇒ 逐条点名 `COLLATERAL`，
+标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ **零 `missed` 时 `expected` 一条都不收窄**：第一轮 8 条 `missed=[]`，
+所有问题都是同因 `extra`（含 M4 打到本片 T1 的宽变异），
+只补 collateral、不删变异、不改宽 `expected`。
+⚠️ **五处 `AssertProjections()` 是「一条规则写了多遍」**：
+`Nodes`／`ReplaceGeneration`／`ContentGeneration`／`ValidateNext`／
+`DeriveEventMessage` 各一遍，只删一处就会让 T2 的二十个读里少四个抛
+⇒ **位置也是判据**（§288 同款）。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5936 通过 / 5 跳过 / 0 失败**
+（总计 **5941**），逐行相加＝合计；只动 `Dsh.Session.Tests` 一格
+344 → **347**，其余 44 格逐位一致（与第 159 次逐格对撞，唯一差异就是这一格）。
+整份**首跑**有 1 条偶发红：`Dsh.AtomicWrite.Tests` 报
+`31 / 2 / 1`（总 34），不是 `C294` 固定串；原始输出另存
+`dsh-tests-160-first.log`。按 §252 三重证伪：同一 exe 无变异连跑三次
+（`s291-atomic-1..3.log`）均 `32 / 2 / 0`，且 `11-test-baseline.md:342`
+明载这一格的「批量里失败 1 条」是文件锁竞态偶发族 ⇒ 与本片
+（只动 `Dsh.Session.Tests`、`src` 0 改动）无因果。
+**自愈重跑整份一次**（`dsh-tests-160-retry.log`，首次输出完整保留）
+⇒ 45 工程 **5936 / 5 / 0**、`[FAIL]` 计数 0，逐格对撞首跑只有那一格
+`Failed: 1 → 0`。不 A/B 不归因、不删变异、不改宽口径。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第五十片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **160** 次刷新记录插在第 159 次之前，`| 347 |` 历史行插在
+同名旧行 `| 344 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `message-projections` **清零**（`:62` 由本片三条判据按观察点收口）。
+- `contract-regressions` 余 **12**、`coverage-edges` 余 **3**、
+  `request-freeze` 余 `:136` 与 `it.each` 虚拟流档、`interception` 只余 `:475`、
+  `properties.spec.ts` 只余 `:115`、`loop` 余 **1**、`tool-order` 余 **1**、
+  `resume` 余 **3** 不变。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「只余一格」不等于「凑不成一族」**：判据的单位是**观察点**，
+  不是 `it` 的行数；一条 `it` 里 4 会话 × 5 API = 20 格，
+  按 §289 先例拆成三条同族判据，不虚增报数。
+- ⚠️ **「单元判据 ≠ 入口判据」又添一例**：`SurfaceManagerTests` 手写
+  `SurfaceManager` ＋ `projections.Clear()` 判过缓存失效，不等于
+  `SessionStore.RegisterMessageProjection` → `IEffectHandle.DisposeAsync()`
+  入口判过；报「既有同族」前先读夹具是怎么造的。
+- ⚠️ **活引用 vs 快照**：`MessageProjections => _projections` 与
+  `SurfaceManager._projections = projections ?? []` 两处都必须是活列表，
+  任何一处改成 `[.. ]` 复制都会让卸载静默失效
+  （M5 实测同时打红两条既有单元判据）。
+- ⚠️ **骨架第十五次 `importlib` 复用**：`UNSTABLE` 整表重置、
+  `COLLATERAL` 一律从日志 `ast.literal_eval` 自动生成；
+  跨工程时 `TEST`／`RUNNER`／`TOTAL_FLOOR` 三处一起换。
