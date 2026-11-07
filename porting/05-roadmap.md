@@ -33152,3 +33152,183 @@ M3／M4／M5 是跨既有判据的宽变异 ⇒ 逐条点名 `COLLATERAL`，
   插错行尾会让 `git diff --check` 或整份编译出怪声。
 - ⚠️ **变异骨架第十次 `importlib` 复用**：`UNSTABLE` 整表重置、
   pristine 按工程子目录存、只跑一个工程 exe 时 `extra` 限定在该工程。
+
+## §287 `request-freeze.spec.ts` 的循环自有请求冻结三条：已派发请求是定长快照、每趟本地头与日志头脱钩、派发后信号仍是活的（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 回头重判 §273／§283 排掉的那一族
+
+§286 收口 `interception.spec.ts` 之后，主线余账仍是 `loop` **1**、
+`coverage-edges` **6**、`contract-regressions` **17**、`tool-order` **1**、
+`resume` **3**，`interception` 只余 `:475`，`properties.spec.ts` 只余 `:115`、
+`request-reconstruction.spec.ts` 只余 `:856` 的 THEOREM。
+按「支线凑不成一族就换族」重扫 68 个 core spec，逐支复核
+「JS 特有形状／`C264` 结构性挡住／凑不成三条独立观察点」三类旧判断：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| `agent-default-model.spec.ts`（3 条） | 要 `liveConfig`／`configurationFixture`／`configEditor.edit`／`vi.spyOn`；本仓 `Dsh.Config` 只有 `EntryPatcher`／`PatchDocument`／`EntryFileTree`，没有活配置视图与编辑器 `edit` 接缝（`ReasoningEffortId` 与 `ModelSelection` 已在，但它们不是这两件设施） | `C264` 真缺口，维持原判 |
+| `verify-export-jsdoc.spec.ts`（41 条） | 要 TS 编译器 API 与导出面枚举 | 结构性挡住 |
+| `serial-listener-review.spec.ts`（3 条同 `describe`） | 要 `dsh-file-reference-local`／`dsh-subagent*`／`dsh-tool-subagent`／`JsonlSessionPersistence`／`sessionController`；§273 只证伪了 `worked example` 那一条 `agent/created` 的 `C264`，这一族要的是整条插件装载层 | 结构性挡住 |
+| `resume` 余 3、`contract-regressions` 的 `disposal and cancellation during pre-step assembly` | §252／§254／§255／§262／§267 已逐条具名 | 维持封口 |
+| **`agent-loop/tests/request-freeze.spec.ts` 的 `describe('loop-owned request freezing')`** | **§273 头注「全靠 `Object.isFrozen`／`vi.spyOn(deepFreeze)`」与 §283／§285 候选表的「`C264` 结构性挡住」说反了**：§285 已证 `C075` 的等价后果、已铺 `Session.Create(id, seed)` replay 与 `MessageShape`／`RequestShape`，§286 已铺 `TaskCompletionSource` 闸门；本仓 `ReactLoopAgent.BuildRequest` 里的 **`_frozenMessages`（`HashSet<Message>` ＋ `ReferenceEqualityComparer`）正是上游 `WeakSet<Message>` 的等价物**，`SessionEventSnapshot.CopyHeader` 正是 `deepFreeze` 在请求头那一层的等价物 | **取 `:46`／`:162`／`:206`** |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第四次应验**：§284 推翻
+`properties.spec.ts`、§285 推翻 `request-reconstruction.spec.ts`、
+§286 推翻 `interception` `:123`／`:175`／`:250`，本片回到最早那一批
+「JS 特有形状」排除理由。三条同 `describe`、同写一条规则：
+**循环在派发瞬间把请求钉成那一趟的不可变快照，但会话里的活对象
+（事件包装器、本地头、取消信号）仍是可变的；旧请求不许被后续改动倒灌。**
+`:136`（`vi.spyOn(values, 'deepFreeze')` 注入遍历失败再重试）仍维持原判 ——
+本仓 `SessionEventSnapshot.Capture` 是 `internal static` 非虚，
+没有「只让第一次遍历抛错」的等价缝；`:162` 的 `it.each([true,false])`
+按执行次数是两档，`registered=false` 那一档靠 `llm/stream` 直接短路成虚拟流，
+与本仓无适配器时的失败收敛不是同一条缝 ⇒ 按 §198 只取 `registered=true`
+那一档的观察点落成一个 `[Fact]`，不虚增报数。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `RequestReconstructionTests.AMutationOfTheFrozenRequestContentFailsLoudlyIntoTheStep`
+（§285 T1）只判「就地追加会响亮地抛、零请求、`ErrorTurnEnd`」，
+不判「两趟请求是两个数组但前缀仍是同一个 `Message` 实例」、
+也不判「旧请求在会话继续增长之后逐字不变」。
+② `AFreshInstanceOverASeedLogStaysByteAlignedWithItsPredecessor`（§285 T2）
+判的是**两个不同会话**跨 seed 的逐字对齐；本片 T1 判的是**同一会话**两趟请求的
+容器身份与旧快照稳定性。`ALaterTurnAppendExtendsThePreviousTurn` 判前缀延伸的
+文本，不判 `Assert.NotSame`／`Assert.Same` 这一对引用身份。
+③ `TheRequestCarriesTheDerivedHistoryAndTheSessionIdentity` 只判
+「请求带派生历史 + `Signal.IsCancellationRequested == false`」，
+不判**派发之后**同一个 `CancellationToken` 会随 `Cancel` 翻转、
+也不判它 `CanBeCanceled`；`StepStreamingTests.LetsCancellationWinOverARetryAction`
+判请求条数与 `AbortedTurnEnd` 收口，判据落在**恢复动作**上，不落在请求对象那个信号上。
+④ `LoopLevelToolOrderTests` 三条判 header 与 request 的 tools **逐位相等**，
+从没判「本地 `stop`/`tools` 与日志头**不共享容器**」；
+`Dsh.Session.Tests` 里 `SessionEventSnapshot` 的脱钩判据是**直接调 `Capture`** 的
+单元判据 ⇒ **「逐位相等判过 ≠ 脱钩判过」**、**「单元判据 ≠ 经 append／Fold 的入口判据」**。
+⑤ 「`request/header` 恰好一条」在既有判据里出现过多次，但都作为补格；
+本片 T2 把它与「两份本地 `stop` 各自独立」「改调用方列表日志不许变」绑在同一趟上，
+`Assert.Equal(a.Count, b.Count)` 那种假绿在这里不成立。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- `expectFrozen(request)`／`Object.isFrozen(userEvent)`／`deepFreeze`／
+  `vi.spyOn(values, 'deepFreeze')` ⇒ `C075`：`GenerateOptions` 是全 `init`-only
+  `sealed record`、`Session.DeriveMessages()` 交回 `return [.. _derived]`
+  固定长度数组 ⇒ **冻结在本仓是结构恒真，不能当判据**。
+  改钉四格有牙齿的等价后果：`derived[0]` 与 `first.Messages[0]` 同一引用、
+  两趟 `Messages` 不是同一数组但前缀同一实例、旧请求 `RequestShape` 逐字不变、
+  就地 `Add` 抛 `NotSupportedException`。**别硬抄上游的 `Object.isFrozen`。
+- `structuredClone(seed.snapshotEvents())`／`Session.fromRestore` ⇒
+  `CreateSessionOptions { Seed = ... }` 构造期逐条 `Capture` 脱钩（§285 同款）。
+- `Object.freeze(userEvent.data)`／`userEvent.time += 1`／
+  `assistantEvent.data.stream.push(...)`／`before.pop()` ⇒
+  本仓事件是具名 record、不能就地改，改钉「会话继续增长之后旧请求逐字不变」。
+- `expect(() => request.stop!.push('mutate')).toThrow(TypeError)` ⇒
+  本仓 `Stop` 是 `IReadOnlyList<string>`、背后是调用方给的 `List<string>`，
+  就地 `Add` **不会**抛；`session.requestHeader()!.tools !== requests[0]!.tools`
+  也不成立（`BuildRequest` 与 `SessionRequestHeader.Fold` 共享同一份头容器）
+  ⇒ 改钉真正有牙齿的等价后果：**日志头与调用方那份不共享容器**，
+  改调用方那份 `List` 后 `header.Header.Config.Stop` 逐字不变
+  （`SessionEventSnapshot.CopyHeader` 的 `[.. header.Config.Stop]`）。
+- `Promise.withResolvers()`／`MockAdapter(['hang'])` ⇒
+  `TaskCompletionSource<GenerateOptions>` 闸门 ＋ 私有 `HangingAdapter` 的
+  `Task.Delay(Timeout.InfiniteTimeSpan, options.Signal)`；
+  `request.signal!.reason`／`{ kind: 'user' }` ⇒ `AbortedTurnEnd(new UserAgentCancel())`。
+- `it.each([true,false])` ⇒ 一个 `[Fact]` 只取 `registered=true` 那档的观察点，
+  按 §282 同款不虚增报数；`agent/request` 瀑布的 `{ ...config, stop }` ⇒
+  `RewriteRequest(...)` 返回 `config with { Stop = stop }`。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：`held` 非空正对照、第二趟真的把 `text:second` 带进请求且 `held` 不含它、
+  两条 `CompletedTurnEnd`、Idle、`IList.Add` 抛 `NotSupportedException`。
+- T2：两份本地 `stop` 各自独立、恰好一条 `initial` 头、
+  header 的 tools 名与两趟请求逐位相等、两条 `turn/end`、
+  **正对照**「改调用方那份 `List` 之后日志头仍是 `['stop']`」。
+- T3：`CanBeCanceled` 正对照、派发后 `WhenIdleAsync()` 不许完成（位置）、
+  有界等待（超时就红）、Idle、另起一个不取消的 stack 证明同一条链正常收口。
+
+### 生产接缝链
+
+`ReactLoopAgent.BuildRequest` 先 `signal.ThrowIfCancellationRequested()`，
+`var boundaryMessages = Session.DeriveMessages()` 拿到固定长度数组
+（内部 `_derived` 是 `List<Message>` 缓存，末尾 `return [.. _derived]`），
+`foreach (var message in boundaryMessages)` 用 `_frozenMessages.Add(message)`
+按引用去重（上游 `WeakSet<Message>`），然后造
+`GenerateOptions { Messages = boundaryMessages, Stop = config.Stop,
+Tools = header.Tools, Signal = signal, ... }` 交给 `AgentLoopRequests.Mark`，
+经 `LlmRuntime.StreamWithRegistration` 的 `llm/stream` 瀑布落到适配器。
+`Session.Append(new RequestHeaderEvent(...))` 时
+`SessionEventSnapshot.Capture` → `CopyHeader` 把 `Config.Stop` 与 `Tools`
+换成新容器；`SessionRequestHeader.Fold` 的 `CanonicalHeader` 保留这两个引用。
+`Cancel` 走 `phase.Abort.Cancel()`，`StepAsync` 的
+`catch (Exception) when (signal.IsCancellationRequested)` 落 `AbortedTurnEnd`，
+外层 `finally` 才追加 `TurnEndEvent`。
+
+`porting/scripts/mut_request_freeze_equivalents.py`（8 条变异，跨
+`src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`** 两份
+pristine，改 `ReactLoopAgent.cs`／`Session.cs`／`SessionEventSnapshot.cs`）。
+骨架**第十一次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`
+（§277 首创、§278–§286 沿用）：覆盖 `SOURCES`／`FILES`／`TOTAL_FLOOR`／
+`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY` 后一行没改；`--check`
+**8 个锚点各命中 1 次**。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=7 GREEN=0 TIMEOUT=1`、**6 PROBLEM(S)**，7 条 `missed=[]`；M1 5／M2 1／M3 4／M7 12／M8 3 条 `extra` 全是同因既有落点，M4／M5 是零 collateral 的窄变异。⚠️ **M6 第一版**把 `Signal = signal` 换成 `CancellationToken.None` ⇒ 全仓那些「挂在 `options.Signal` 上等取消」的适配器永远不醒，**两次有界跑都 `TIMEOUT`**（原始输出另存）⇒ 按 §253 **换落点、不补夹具**：改成「预置已取消令牌」`new CancellationToken(true)`，适配器立刻抛、不挂住，单独探测一次得 `RED`＋**13** 条同因 `extra`。 |
+| 第二轮 | 用 `s287-collateral.py` 从两份日志 `ast.literal_eval` **自动生成 38 条**同因 `COLLATERAL`（M1 5／M2 1／M3 4／M6 13／M7 12／M8 3），旧版 `TIMEOUT` 红单作废；`--check` 8 个锚点各命中 1 次 ⇒ **`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各 `419 / 0 / 0`，无 `TIMEOUT`；M5 一次 `FLAKY` 偶发（`AFullFinishErrorReachesEveryObserverWithItsFiveFields`）与 RESTORE 一次冷构建偶发都由骨架各自重跑一次自愈 ⇒ 按 §252 不 A/B 不归因；`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M4（头 `stop` 不脱钩）／M5（请求丢 `stop`）各自只在 T2 上制造落差、
+零 collateral，是本片最窄的两条；M2（消息容器改成可变 `List`）只打 T1 的定长那一格
+＋一条同因既有落点。M1／M3／M6／M7／M8 是跨既有判据的宽变异 ⇒
+逐条点名 `COLLATERAL`，标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ **「这一刻有没有落差」**：`CancellationToken.None` 不是「没落差」，
+是**挂住**（别的测试的适配器再也醒不过来）⇒ 按 §253 换落点而非改宽 `expected`；
+换成预置已取消令牌后落差落在「派发那一刻 `IsCancellationRequested` 应为假」这一格。
+⚠️ **全量编译才咬人**：初次全量构建报 `xUnit1030`（测试方法里不许
+`ConfigureAwait(false)`）两处 ⇒ 只去掉测试体内两处、helper 保留，重建 0 警告 0 错误。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5924 通过 / 5 跳过 / 0 失败**
+（总计 **5929**），逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格
+416 → **419**，其余 44 格逐位一致（与第 155 次逐格对撞，唯一差异就是这一格）。
+整份**首跑一次全绿**、`[FAIL]` 计数 0、无冷构建偶发红
+⇒ 按 §252 不触发自愈、不 A/B 不归因。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第四十六片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **156** 次刷新记录插在第 155 次之前，`| 419 |` 历史行插在
+同名旧行 `| 416 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `request-freeze.spec.ts` 的 `:46`／`:162`／`:206` 由本片落判据；
+  `:136` 的 `vi.spyOn(deepFreeze)` 遍历失败重试维持原判，`it.each` 的
+  `registered=false` 虚拟流那一档按 §198 留余账 ⇒ **余 1**。
+- `interception` 只余 `:475`（`vi.spyOn`）、`properties.spec.ts` 只余 `:115`、
+  `request-reconstruction.spec.ts` 只余 `:856` 的 THEOREM；
+  `loop` 余 **1**、`coverage-edges` 余 **6**、`contract-regressions` 余 **17**、
+  `tool-order` 余 **1**、`resume` 余 **3** 不变。
+- `message-projections.spec.ts` 只余 `:62` 的 fiber 卸载一族；
+  `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「结构恒真」不是「这一族没得判」**：`Object.isFrozen` 在本仓恒真，
+  但同一条上游规则里还写着「每趟独立快照」「前缀同一身份」「旧请求不许倒灌」
+  「日志头与调用方脱钩」「信号仍是活的」 ⇒ 逐格拆开，改钉有牙齿的等价后果。
+- ⚠️ **`Signal` 这类全仓共用令牌不能换成「永不取消」的兜底值**：
+  别的测试把适配器挂在这个令牌上等唤醒，兜底值会把整份跑挂住
+  ⇒ `TIMEOUT` 先按「挂住两形」证伪，再换落点。
+- ⚠️ **单元判据 ≠ 入口判据**：`Dsh.Session.Tests` 直接调 `Capture` 判脱钩，
+  但「经 `Append` → `Fold` → `BuildRequest` 那条链上日志头是否与调用方脱钩」
+  从来没落过；绑定点要按观察点数到格。
+- ⚠️ **变异骨架第十一次 `importlib` 复用**：`UNSTABLE` 整表重置、
+  pristine 按工程子目录存、`ONLY` 单变异探测不能并发；
+  `COLLATERAL` 一律从日志 `ast.literal_eval` 自动生成，别手抄名字。

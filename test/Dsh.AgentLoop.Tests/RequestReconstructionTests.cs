@@ -911,6 +911,185 @@ public sealed class RequestReconstructionTests
         }
     }
 
+    /// <summary>
+    /// 上游 <c>request-freeze.spec.ts:46</c>：已经派发出去的请求是那一趟的定长快照，
+    /// 会话继续增长、甚至调用方事后改动自己那份列表都不许倒灌进旧请求；
+    /// 下一趟请求是新的数组，但前缀仍是同一批消息实例。
+    /// </summary>
+    /// <remarks>
+    /// <b>形状差（<c>C075</c>）：</b>上游靠 <c>deepFreeze</c> 与
+    /// <c>Object.isFrozen(userEvent)</c> 判「只有消息被冻结、事件包装器仍是活的」；
+    /// 本仓 <c>GenerateOptions</c> 是 <c>init</c>-only 记录、
+    /// <c>Session.DeriveMessages()</c> 交回固定长度数组 ⇒ 冻结是结构恒真，
+    /// 按「改钉等价后果、不新增差异号」改钉逐字不变／逐趟独立／身份采纳／定长四格。
+    /// <b>裸夹具正对照</b>：第二趟真的把新消息带进请求，否则「旧请求没变」绿得有理。
+    /// </remarks>
+    [Fact]
+    public async Task ADispatchedRequestStaysAFrozenSnapshotWhileTheSessionGrows()
+    {
+        var stack = await StartAsync();
+        await WakeAsync(stack, "first");
+        var first = Assert.Single(stack.Requests);
+        var held = RequestShape(first);
+        Assert.True(held.Count > 0);
+
+        // 上游 :95／:96 —— 请求里那批派生消息就是会话表面派生出来的同一批实例。
+        var derived = stack.Session.DeriveMessages();
+        Assert.NotEmpty(derived);
+        Assert.Same(derived[0], first.Messages[0]);
+        Assert.Equal(MessageShape(derived[0]), MessageShape(first.Messages[0]));
+
+        await WakeAsync(stack, "second");
+        Assert.Equal(2, stack.Requests.Count);
+        var second = stack.Requests[1];
+
+        // 上游 :106／:107／:108 —— 每趟请求是新的定长快照，但前缀消息仍是同一个实例。
+        Assert.NotSame(first.Messages, second.Messages);
+        Assert.Same(first.Messages[0], second.Messages[0]);
+        Assert.True(second.Messages.Count > first.Messages.Count);
+
+        // 上游 :103／:121 —— 旧请求在会话继续增长之后逐字不变。
+        Assert.Equal(held, RequestShape(first));
+        Assert.Equal(MessageShape(first.Messages[0]), MessageShape(second.Messages[0]));
+
+        // 正对照：这一趟真的把新消息带进请求了，不是「什么都没发生」。
+        Assert.Contains("text:second", RequestShape(second));
+        Assert.DoesNotContain("text:second", held);
+
+        // 补格：请求的消息容器是定长的，就地追加会抛（C075 的等价后果）。
+        Assert.Throws<NotSupportedException>(
+            () => ((IList<Message>)(object)first.Messages).Add(Message("sneaky")));
+        Assert.Equal(2, Endings(stack.Session).Count);
+        Assert.All(Endings(stack.Session), entry => Assert.IsType<CompletedTurnEnd>(entry.Reason));
+        Assert.Equal(AgentStatus.Idle, stack.Agent.Status);
+    }
+
+    /// <summary>
+    /// 上游 <c>request-freeze.spec.ts:162</c>：每趟请求带自己那一份本地
+    /// <c>tools</c>／<c>stop</c>，日志里只落一条 <c>request/header</c>，
+    /// 而且**日志头与调用方那一份容器脱钩** —— 调用方事后改自己的列表不许倒灌进日志。
+    /// </summary>
+    /// <remarks>
+    /// <b>形状差（<c>C075</c>）：</b>上游 <c>request.stop!.push('mutate')</c> 抛
+    /// <c>TypeError</c>，以及 <c>requestHeader()!.tools !== requests[0]!.tools</c>
+    /// 在本仓都不成立（<c>Stop</c> 是 <c>IReadOnlyList</c>、请求与折叠头共享同一份）。
+    /// 改钉真正有牙齿的等价后果：<c>SessionEventSnapshot.CopyHeader</c> 在 append 时
+    /// 把 <c>Config.Stop</c>／<c>Tools</c> 换成新容器，于是改调用方那一份红不了日志。
+    /// </remarks>
+    [Fact]
+    public async Task EachTurnGetsItsOwnLocalHeaderWhileTheLogHeaderIsDetached()
+    {
+        var stack = await StartAsync(withTools: true);
+        _ = Register(stack, "nested");
+        var localStops = new List<List<string>>();
+        RewriteRequest(stack.Ctx, (_, config) =>
+        {
+            var stop = new List<string> { "stop" };
+            localStops.Add(stop);
+            return config with { Stop = stop };
+        });
+
+        await WakeAsync(stack, "first");
+        await WakeAsync(stack, "second");
+
+        Assert.Equal(2, stack.Requests.Count);
+        Assert.Equal(2, localStops.Count);
+        Assert.NotSame(localStops[0], localStops[1]);
+        Assert.Equal(new[] { "stop" }, stack.Requests[0].Stop!.ToArray());
+        Assert.Equal(new[] { "stop" }, stack.Requests[1].Stop!.ToArray());
+
+        var header = Assert.Single(Headers(stack.Session));
+        Assert.Equal(RequestHeaderReason.Initial, header.Reason);
+        var loggedStop = header.Header.Config.Stop!;
+        Assert.Equal(new[] { "stop" }, loggedStop.ToArray());
+        Assert.NotNull(header.Header.Tools);
+        Assert.Equal(
+            ToolNames(stack.Requests[0]),
+            header.Header.Tools!.Select(schema => schema.Name).ToList());
+        Assert.Equal(ToolNames(stack.Requests[0]), ToolNames(stack.Requests[1]));
+
+        // 上游 :202／:203 的等价后果：日志头不是调用方那一份。
+        Assert.NotSame(localStops[0], loggedStop);
+
+        // 有牙齿：改调用方那一份，日志头不许跟着变（否则 Capture 没脱钩）。
+        localStops[0].Add("mutate");
+        Assert.Equal(new[] { "stop" }, loggedStop.ToArray());
+        Assert.Equal(new[] { "stop" }, header.Header.Config.Stop!.ToArray());
+        Assert.Equal(2, Endings(stack.Session).Count);
+    }
+
+    /// <summary>
+    /// 上游 <c>request-freeze.spec.ts:206</c>：请求在派发时被冻结，但
+    /// <c>signal</c> 仍是**活的** —— 派发那一刻未取消，之后 <c>cancel</c>
+    /// 能被同一个信号观察到，并且回合以 <c>aborted</c> 收口。
+    /// </summary>
+    /// <remarks>
+    /// <b>形状差（<c>C075</c>）：</b><c>Object.isFrozen(request) === true</c> 与
+    /// <c>Object.isFrozen(request.signal) === false</c> 在本仓都是结构恒真／恒假，
+    /// 改钉「<c>CanBeCanceled</c> ＋ 派发后 <c>IsCancellationRequested</c> 由假变真」
+    /// 这一对有时间顺序的观察面。<b>位置</b>由一个挂在适配器里的 TCS 闸门钉住：
+    /// 断言发生在真的交给适配器之后、回合收敛之前。
+    /// </remarks>
+    [Fact]
+    public async Task ADispatchedRequestKeepsItsSignalLiveAndObservesCancellationAfterDispatch()
+    {
+        var entered = new TaskCompletionSource<GenerateOptions>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var stack = await StartAsync(adapters: [("mock", new HangingAdapter(entered))]);
+
+        stack.Agent.Followup(Message("go"));
+        var request = await WaitBoundedAsync(entered.Task);
+        var idle = stack.Agent.WhenIdleAsync();
+
+        Assert.True(request.Signal.CanBeCanceled);
+        Assert.False(request.Signal.IsCancellationRequested);
+        Assert.False(idle.IsCompleted, "派发之后适配器还挂着，活动不该已经收敛");
+
+        stack.Agent.Cancel(new UserAgentCancel());
+        Assert.True(request.Signal.IsCancellationRequested);
+
+        await WaitBoundedAsync(idle);
+        Assert.Equal(AgentStatus.Idle, stack.Agent.Status);
+        Assert.Equal(
+            new AbortedTurnEnd(new UserAgentCancel()),
+            Assert.Single(Endings(stack.Session)).Reason);
+
+        // 正对照：不取消时同一条链上信号一直是活的、回合正常完成。
+        var clean = await StartAsync();
+        await WakeAsync(clean);
+        Assert.False(Assert.Single(clean.Requests).Signal.IsCancellationRequested);
+        Assert.IsType<CompletedTurnEnd>(Assert.Single(Endings(clean.Session)).Reason);
+    }
+
+    /// <summary>挂住首趟请求、只把「已经派发」这一刻交给判据的适配器。</summary>
+    private sealed class HangingAdapter(TaskCompletionSource<GenerateOptions> entered) : LlmAdapter
+    {
+        public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)
+        {
+            entered.TrySetResult(options);
+            await Task.Delay(Timeout.InfiniteTimeSpan, options.Signal).ConfigureAwait(false);
+            yield return new TextDeltaChunk(0, "never");
+        }
+    }
+
+    /// <summary>有界等待：超时就红，别把「挂住」当成「慢」（§276／§286 同款）。</summary>
+    private static async Task WaitBoundedAsync(Task pending)
+    {
+        var winner = await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(5)))
+            .ConfigureAwait(false);
+        Assert.Same(pending, winner);
+        await pending.ConfigureAwait(false);
+    }
+
+    /// <summary>有界等待并取值。</summary>
+    private static async Task<T> WaitBoundedAsync<T>(Task<T> pending)
+    {
+        var winner = await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(5)))
+            .ConfigureAwait(false);
+        Assert.Same(pending, winner);
+        return await pending.ConfigureAwait(false);
+    }
+
     /// <summary>把一条消息逐字段压成文本序列（record 的容器字段不能按引用比）。</summary>
     private static List<string> MessageShape(IRequestMessage message)
     {
