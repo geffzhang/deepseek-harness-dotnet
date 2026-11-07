@@ -32286,3 +32286,180 @@ seed 循环的错误包装保留 `InnerException` 本身也是判据（M8 只红
 - ⚠️ **变异骨架第六次 `importlib` 复用**：本片只在
   `src/Dsh.Session` 27 个 `.cs` 一份 pristine 里，覆盖 `SOURCES`／`FILES`
   到五个源文件，骨架一行没改；`--check` 8 个锚点各命中 1 次。
+
+## §283 `tool-calls.spec.ts` 的滚动池上限三条：最多同时在飞 cap 条、cap=1 完全串行、配置值到每个 agent（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 从「零引用／已覆盖」的旧判断里换族
+
+§282 收口 `developer-header.spec.ts` 之后，余账是 `loop` **1**、
+`coverage-edges` **6**、`contract-regressions` **17**、`interception` **8**、
+`tool-order` **1**、`resume` **3** —— 每个 `describe` 最多 2 条、
+按「支线凑不成一族就换族」都取不了。于是按 §198 重扫 68 个 core spec，
+把「按文件名零引用」「早期按行数判过全份 ✅」「账本判结构性挡住」三类旧判断
+都按代码路径与观察点重判一遍：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| `request-reconstruction.spec.ts`（29 条） | 第二个 `describe` 的 capacity 4 条已由 `RequestReconstructionTests` 收口；第一个 `describe` 的 25 条里本仓已落 19 条，尾部 `:773`／`:826` 靠 `Object.isFrozen`、`:856` 是三趟请求＋工具调用的定理 | 余格分散且夹具重 |
+| `sequence-types.spec.ts`（11 条） | `SessionPositionsTests`（8 条）＋`SessionTests`（`OwnEventsAndIsOwnSeq`／`SeededHeader_*`／`InheritedCount_*`）已逐格覆盖 | 既有覆盖 |
+| `session/tests/request-header.spec.ts`（10 条） | `SessionRequestHeaderTests`（8 条）＋`SessionTests.RequestContext_*`（4 条）＋`RequestHeader_FoldsIncrementally` 收口 | 既有覆盖 |
+| `fork.spec.ts`（22 条）／`canonical-envelopes.spec.ts`（34 次）／`repair.spec.ts`（16 条）／`tool-history.spec.ts`（9 条） | `SessionStoreForkTests`＋`SessionForkSeedTests`／`CanonicalEnvelopeTests`＋`NativeCodecTests`／`SessionRepairTests`／`ToolHistoryProjectionTests` 逐格覆盖，`fork` 只余 `:406` 单条 | 既有覆盖 |
+| `tools/tests/properties.spec.ts`（6 条） | `AuthorSchemaTests.CollectsRequiredNamesInDeclarationOrderAndOmitsTheKeywordWhenEmpty` 判 root 层 required 声明序、`ValidateArgsLabelsTheImplicitRootAsAnAnonymousRoot` 判删必填键与非对象顶层 ⇒ 只剩「嵌套逐层 required」与「生成器↔校验器组合」两格 | **凑不成三条** |
+| `agent-default-model.spec.ts`（3 条）／`request-freeze.spec.ts`（4 条）／`serial-listener-review.spec.ts`（3 条）／`gen-tool-catalog`／`agent-tool-presentation`／`verify-export-jsdoc` | 要 `liveConfig`／`configurationFixture`／`vi.spyOn`／`Object.isFrozen`／`structuredClone`／多个未移植包／TS 编译器 API | 结构性挡住（`C264`／`C113`） |
+| **`agent-loop/tests/tool-calls.spec.ts` 的 `describe('tool-call scheduler: rolling pool honors maxParallelToolCalls')`（4 条）** | `:274` 的 0／1.5 已由 `AgentLoopConfigSchemaTests.AParallelCountBelowOneIsRejected`／`AFractionalParallelCountIsRejected` 覆盖；余 `:279`／`:311`／`:330` 三条 **本仓 `ToolCallSchedulerTests` 12 条零 cap 判据** | **取** |
+
+三条同 `describe`、同写一条规则：**`maxParallelToolCalls` 是运行时的滚动池上限 —— 最多同时在飞 cap 条、结算一条才补下一条；cap=1 时完全串行；配置值必须到每一个工厂创建的 agent**。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `ToolCallSchedulerTests` 的 12 条判的是**分组／屏障／重分类／模型序提交／abort／失败排水**。虽有多条用 `new Setup(cap: 2)`，但 cap 只是夹具参数：`StopsReplenishingWhenAResultObserverMakesTheNextCallExclusive` 判的是第三条被重分类成互斥屏障后**不**进池，本片 T1 判它作为并行调用**补**进池；其余 cap=2 的三条都在 abort／finalize 路径上，从不判「一个都没放行时恰好两条在飞」。
+② `AgentLoopConfigSchemaTests`／`AgentLoopAdmissionTests` 只判配置解析、整数范围与缺省值 10，**一次调度器都没跑** ⇒ **「配置面判过 ≠ 运行时 cap 判过」**。
+③ §232 头注自陈「上游那 22 条判据全部经整条循环观察，而循环本体还没落 ⇒ 本片直接喂调度器」，这是本仓对 `tool-calls.spec.ts` 的既定等价物；`:330` 的上游经 `ctx.plugin(AgentLoop, {...})` 工厂创建，本仓按 `C264` 落成「两个独立 `AgentLoopConfig` 各经活视图喂自己的调度器」。
+④ `ToolRuntimeStagedTests`（`Dsh.Tools.Tests` 16 条）判工具运行时的四段，不判调度器的池上限。
+
+### 三条上游字面量
+
+```
+:279  const ctx = await harness(adapter, 2)   // 4 个并行安全的 gated 调用
+      await until(() => gated.started.length === 2)
+      expect(gated.started).toEqual(['1', '2'])
+      gated.release('1'); await until(() => gated.started.length === 3)
+      expect(gated.started).toEqual(['1', '2', '3'])
+      expect(events(agent).filter(call|result).map(type:callId).slice(0, 4))
+        .toEqual(['tool/call:c1', 'tool/call:c2', 'tool/result:c1', 'tool/call:c3'])
+      // 全部放行后 expect(results.map(callId)).toEqual(['c1','c2','c3','c4'])
+
+:311  const ctx = await harness(adapter, 1)   // 2 个调用
+      await until(() => gated.started.length === 1)
+      expect(gated.started).toEqual(['1'])
+      gated.release('1'); await until(() => gated.started.length === 2)
+
+:330  await ctx.plugin(AgentLoop, { agents: [], maxParallelToolCalls: 1 })
+      // 工厂创建的 agent：await until(() => gated.started.length === 1)
+      expect(gated.started).toEqual(['1'])
+      gated.release('1'); await until(() => gated.started.length === 2)
+```
+
+`:274` 的 `await expect(harness(adapter, 0)).rejects.toThrow()`／`1.5` 由
+`AgentLoopConfigSchema` 的 `.Min(1)`／`.Step(1)` 判过，不取。
+
+### 形状差（均为夹具写法等价物／等价后果，不新增差异号）
+
+- ⚠️ 上游 `until(predicate)`（1000 次 `setTimeout(0)`）＋ `new Promise(r => setTimeout(r, 5))`
+  ⇒ 本仓既有 `Until(Func<bool>, string)`（5 秒上界）＋ `Task.Delay(5)`；
+  `waitForIdle(ctx, agent)` ⇒ `Bounded(Task<bool>)`（`Task.WhenAny` 判赢家）。
+  **有界等待是判据自己红，不是挂住**。
+- ⚠️ 上游 `gatedParallelTool('p')` 的 `Promise.withResolvers` ⇒ 本仓既有
+  `FakeTool` 的 `TaskCompletionSource` 闸门 ＋ `Release(id)`；
+  `ctx.tools.register` ⇒ `Setup.Register`；`agent.session.snapshotEvents()` ⇒
+  `Setup.CallIds()`／`ResultCallIds()`／`Session.SnapshotEvents()`。
+- ⚠️ `ctx.plugin(AgentLoop, { maxParallelToolCalls: 1 })` 的插件装载层（`C264`）
+  ⇒ 本仓 `AgentLoopConfig.MaxParallelToolCalls` 经 `ReactLoopAgent.cs:829` 的
+  `() => Config.MaxParallelToolCalls` 活视图喂调度器；判据造两份独立
+  `AgentLoopConfig`，钉「两个 agent 的 cap 各自生效、互不串台」。
+- 上游 `events(...).filter(call|result).map(...).slice(0,4)` ⇒ 本仓把
+  `SnapshotEvents()` 投影成 `call:c1`／`result:c1` 文本后 `Take(4)` 逐字比。
+- ⚠️ **判据追加到既有 `ToolCallSchedulerTests.cs`**（不是新建文件）：那套
+  `Setup`／`FakeSeam`／`FakeTool`／`Until`／`Bounded` 是 private 假接缝，
+  复制到新文件会多一份「哪一份对」的裁决面；追加复用后夹具**一行没改**。
+
+### 三条判据与补格
+
+`test/Dsh.AgentLoop.Tests/ToolCallSchedulerTests.cs`（追加 3 条 `[Fact]`，
+工程 407 → **410**，单类 12 → **15**）：
+
+1. **`RollingPoolStartsAtMostTheCapAndReplenishesAsCallsSettle`**（`:279`）：
+   四条 gated 并行调用、cap=2 ⇒ 一个都没放行时 `Starts() == ["1","2"]`、
+   `CallIds() == ["c1","c2"]`；放行一条后 `["1","2","3"]`、前四条落盘事件
+   `call:c1, call:c2, result:c1, call:c3` 逐字；全部放行后四条结果按模型序。
+   补格：「结果列表此时只有 `["c1"]`」「第四条真的补进池」「四条结果都落盘」。
+2. **`ACapOfOneStartsNoSecondCallBeforeTheFirstSettles`**（`:311`）：
+   cap=1 ⇒ 放行前 `Starts() == ["1"]`、**`CallIds() == ["c1"]`**、结果为空；
+   放行后才等第二条。补格：只判 `Starts()` 会让「第二条已派发但被闸门挡住」全绿，
+   故连 `tool/call` 落盘与结果列表一起钉；末尾两条结果按模型序作正对照。
+3. **`EveryAgentsConfiguredCapReachesItsOwnScheduler`**（`:330`）：
+   两份 `AgentLoopConfig`（1／2）各自建会话与调度器（绕过 `Setup.Schedule`，
+   直接 `new ToolCallScheduler(..., () => config.MaxParallelToolCalls)`）⇒
+   一个只起一条、另一个起两条，两份日志互不串台；放行后各自跑完。
+   补格：两份配置是不同实例、两个 agent 的结果各自按模型序落盘。
+
+### 生产接缝链
+
+`ToolCallScheduler` 构造收 `Func<int> maxParallelToolCalls`（`_maxParallel`），
+`RunGroupAsync` 每组读一次 `var cap = _maxParallel();`（`ToolCallScheduler.cs:177`）；
+`FillPoolAsync` 的 `while (!aborted && nextToStart < group.Count && inFlight.Count < cap)`
+（`:285`）决定初始池；结算一条后 `inFlight.Remove(settledIndex)` →
+`CommitReadyAsync()` → **`await FillPoolAsync()`**（`:328`）补充。
+`ReactLoopAgent.cs:829` 构造调度器时传 `() => Config.MaxParallelToolCalls`，
+`Config` 来自 `AgentLoopConfig`（`AgentLoop.cs:124` 从解析后的 config 拷贝
+`MaxParallelToolCalls`）。`AgentLoopConfigSchema.Node` 的
+`.Min(1)`／`.Step(1)`／`.Default(10)` 只管配置准入，不进运行时。
+
+`porting/scripts/mut_rolling_pool_cap.py`（8 条变异，只在
+`src/Dsh.AgentLoop` **30 个 `.cs`** 一份 pristine 里，改到
+`ToolCallScheduler.cs`／`AgentLoopConfig.cs`）。
+骨架**第七次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`
+（§277 首创、§278–§282 沿用）：覆盖 `SOURCES`／`FILES`／`TOTAL_FLOOR`／
+`MUTATIONS`／`FLAKY`／`UNSTABLE` 整表重置后一行没改；
+`--check` **8 个锚点各命中 1 次**。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=8 GREEN=0 OTHER=0`、`7 PROBLEM(S)`、**零 `TIMEOUT`／`BUILD-FAILED`**。六组 `extra` 全是同因既有落点：M1／M3／M4 各 3 条（abort 后的补充、exclusive 重分类、第一次失败后的排水），M2 7 条（cap=8/2 的模型序／并发／abort 判据），M6 1 条／M7 4 条（配置面判据直接读 `MaxParallelToolCalls` 的值）；M5 的 T2 绿得有理 —— cap=1 的池子只有一条在飞，补充格由 T1／T3 的「第三条」独立证明 ⇒ 按实测收 `expected`，不补夹具、不改宽 `expected`、不删变异。 |
+| 第二轮 | 按实测逐条点名补 6 组 `COLLATERAL`、把 M5 的 `expected` 收成 `[T1,T3]` 后，`--check` 8 个锚点各命中 1 次；**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各 `410 / 0 / 0`，无 `TIMEOUT`、无自愈，`src` 与 pristine 30 个 `.cs` 逐字节一致、`git diff -- src` 为 0 字节。判别性由 M6／M7（只打 T3 的配置注入窗口）、M8（只打 T1／T3 的补充时机）、M2（只打 T1／T3 的 cap=1）等窄变异独立证明；M1／M3／M4 是跨既有判据的宽变异，如实逐条点名 collateral。 |
+
+⚠️ **判别性**：M6／M7 只改配置属性的 getter、只红 T3；
+M8 只把补充推迟到池子排空、只红 T1／T3；M2 把 cap 钉成 1、T2 绿得有理；
+M1／M3／M4 放宽池上限是跨既有判据的宽变异 ⇒ 按实测逐条点名
+`COLLATERAL`，不冒充窄判别性证据。
+⚠️ **`ToolCallScheduler` 的 cap 只在 `RunGroupAsync` 每组读一次**
+（`ToolCallScheduler.cs:177`），初始池与结算后补充共用同一个
+`FillPoolAsync`（`:312`／`:328`）⇒ 改 `:285` 的池条件会同时打穿两条路；
+改 `:328` 只打「补充」这一格。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5912 通过 / 5 跳过 / 0 失败**
+（总计 **5917**），逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格
+407 → **410**，其余 44 格逐位一致。`dsh-tests-152.log` 里 `[FAIL]` 计数 **0**，
+整份**首跑一次全绿**、没有冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第四十二片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **152** 次刷新记录插在第 151 次之前，`| 410 |` 历史行插在
+同名旧行 `| 407 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `tool-calls.spec.ts` 的 `rolling pool` `describe` 4 条**整份收口（余 0）**：
+  `:274` 判为既有覆盖，`:279`／`:311`／`:330` 由本片落判据。
+- `plugin-records`／`developer-header` 余 0、`loop` 余 **1**、
+  `coverage-edges` 余 **6**、`contract-regressions` 余 **17**、
+  `interception` 余 **8**、`tool-order` 余 **1**、`resume` 余 **3** 不变；
+  三条主线维持封口。
+- `message-projections.spec.ts` 只余 `:62` 的 fiber 卸载一族；
+  `tools/tests/properties.spec.ts` 余两格（嵌套逐层 required／生成器↔校验器组合），
+  按「凑不成一族就换族」留余账。`C333`／`C334`、h 账 1343／1754、
+  `AppBoot` 偶发红、`C338` 另一半、`C362`／`C363` 不变。
+  B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「夹具里出现过 cap」不等于「cap 被判过」**：既有 12 条调度器判据有
+  4 条用 `new Setup(cap: 2)`，但那只是分组／abort 路径的参数；按 §198 要
+  按**观察点**判重 —— 「一个都没放行时恰好两条在飞」与「结算一条补下一条」
+  两格从没落过。
+- ⚠️ **配置面判过 ≠ 运行时判过**：`AgentLoopConfigSchema` 判拒绝 0／1.5 与
+  缺省 10，但 `ToolCallScheduler` 的 `cap` 是每组的运行时读取；两者之间还隔着
+  `AgentLoopConfig` → `ReactLoopAgent.Config` → `Func<int>` 三段。
+- ⚠️ **「没起第二条」要连 `tool/call` 都没落盘**：只判 `Starts()` 会让
+  「已派发但被闸门挡住」全绿 ⇒ 补 `CallIds()` 与结果列表逐字。
+- ⚠️ **并发判据先证明并发真的发生**：T1 在「一个都没放行」时断言两条已开始，
+  T3 两个 agent 的 `Starts()` 分别钉 1／2；等待一律有界（`Until` 5 秒、
+  `Bounded` 用 `WhenAny` 判赢家），免得挂住没有汇总行。
+- ⚠️ **变异骨架第七次 `importlib` 复用**：本片只在
+  `src/Dsh.AgentLoop` 30 个 `.cs` 一份 pristine 里，改到两个源文件，
+  骨架一行没改；`--check` 8 个锚点各命中 1 次。

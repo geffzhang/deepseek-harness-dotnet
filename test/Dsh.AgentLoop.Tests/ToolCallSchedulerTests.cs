@@ -486,6 +486,168 @@ public sealed class ToolCallSchedulerTests
         Assert.False(setup.Details()[0].IsError);
     }
 
+    /// <summary>
+    /// 上游 <c>tool-calls.spec.ts:279</c>：滚动池最多同时在飞 cap 条，结算一条才补下一条。
+    /// </summary>
+    /// <remarks>
+    /// <b>「起两条」与「补第三条」是两格。</b> 只判「最后四条结果都在」对串行实现也绿；
+    /// 只判「起两条」对「池子永不补充」也绿。于是判据在<b>一个都没放行</b>时先钉
+    /// <c>["1","2"]</c>，再放行一条、等第三条真的开始，并把前四条落盘事件的
+    /// 类型＋调用 id 逐字对上（<c>call:c1, call:c2, result:c1, call:c3</c>）。
+    /// 与 <c>StopsReplenishingWhenAResultObserverMakesTheNextCallExclusive</c> 的分界是：
+    /// 那条把第三条重分类成互斥屏障、判它<b>不</b>进池；本片判它作为并行调用<b>补</b>进池。
+    /// </remarks>
+    [Fact]
+    public async Task RollingPoolStartsAtMostTheCapAndReplenishesAsCallsSettle()
+    {
+        var setup = new Setup(cap: 2);
+        var p = setup.Gated("p", parallel: true);
+        setup.Register(p);
+
+        var run = setup.Schedule(
+            Call("c1", "p", "1"),
+            Call("c2", "p", "2"),
+            Call("c3", "p", "3"),
+            Call("c4", "p", "4"));
+
+        await Until(() => setup.Starts().Length == 2, "cap=2：前两条该都在跑");
+        await Task.Delay(5);
+        Assert.Equal(["1", "2"], setup.Starts());
+        Assert.Equal(["c1", "c2"], setup.CallIds());
+
+        p.Release("1");
+        await Until(() => setup.Starts().Length == 3, "第一条结算后补第三条");
+        Assert.Equal(["1", "2", "3"], setup.Starts());
+        Assert.Equal(["c1", "c2", "c3"], setup.CallIds());
+        Assert.Equal(["c1"], setup.ResultCallIds());
+
+        // 上游 slice(0, 4)：调用/结果的落盘顺序逐字。
+        var trail = setup.Session.SnapshotEvents()
+            .Where(evt => evt is ToolCallEvent or ToolResultEvent)
+            .Select(evt => evt is ToolCallEvent call
+                ? "call:" + call.CallId.Value
+                : "result:" + ((ToolResultEvent)evt).Message.ToolCallId.Value)
+            .Take(4)
+            .ToArray();
+        Assert.Equal(["call:c1", "call:c2", "result:c1", "call:c3"], trail);
+
+        p.Release("2");
+        p.Release("3");
+        await Until(() => setup.Starts().Length == 4, "再补第四条");
+        Assert.Equal(["1", "2", "3", "4"], setup.Starts());
+        p.Release("4");
+
+        Assert.False(await Bounded(run));
+        // 正对照：四条结果按模型顺序全部落盘（不是只跑到第三条）。
+        Assert.Equal(["c1", "c2", "c3", "c4"], setup.ResultCallIds());
+    }
+
+    /// <summary>
+    /// 上游 <c>tool-calls.spec.ts:311</c>：cap = 1 时第二条不得早于第一条结算。
+    /// </summary>
+    /// <remarks>
+    /// <b>「没起第二条」要连 <c>tool/call</c> 都没落盘。</b> 只用
+    /// <c>Starts()</c> 判的话，「第二条已经派发但被闸门挡住」也会绿 ⇒ 补
+    /// <c>CallIds() == ["c1"]</c> 与结果列表为空。放行之后才等第二条开始。
+    /// </remarks>
+    [Fact]
+    public async Task ACapOfOneStartsNoSecondCallBeforeTheFirstSettles()
+    {
+        var setup = new Setup(cap: 1);
+        var p = setup.Gated("p", parallel: true);
+        setup.Register(p);
+
+        var run = setup.Schedule(Call("c1", "p", "1"), Call("c2", "p", "2"));
+
+        await Until(() => setup.Starts().Length == 1, "cap=1：只该起第一条");
+        await Task.Delay(5);
+        Assert.Equal(["1"], setup.Starts());
+        Assert.Equal(["c1"], setup.CallIds());
+        Assert.Empty(setup.ResultCallIds());
+
+        p.Release("1");
+        await Until(() => setup.Starts().Length == 2, "第一条结算后第二条才开始");
+        Assert.Equal(["1", "2"], setup.Starts());
+        Assert.Equal(["c1"], setup.ResultCallIds());
+
+        // 正对照：两条都跑完、结果按模型序落盘。
+        p.Release("2");
+        Assert.False(await Bounded(run));
+        Assert.Equal(["c1", "c2"], setup.ResultCallIds());
+    }
+
+    /// <summary>
+    /// 上游 <c>tool-calls.spec.ts:330</c>：工厂创建的每个代理都吃到配置里的 cap。
+    /// </summary>
+    /// <remarks>
+    /// <b>形状差（<c>C264</c>）：</b>上游 <c>ctx.plugin(AgentLoop, {maxParallelToolCalls})</c>
+    /// 的插件装载层在本仓没有等价物；<c>ReactLoopAgent.cs:829</c> 传的是
+    /// <c>() =&gt; Config.MaxParallelToolCalls</c>，即「每个 agent 自己的
+    /// <c>AgentLoopConfig</c> 经活视图喂给自己的调度器」。于是这里造两份不同的
+    /// <c>AgentLoopConfig</c>、各自建一个会话与调度器，钉「两份配置的 cap 各自生效、
+    /// 互不串台」。与 <c>:311</c> 的分界是：那条把字面量 1 直接传给调度器，
+    /// 本条把<b>配置对象</b>作为注入窗口，且是两个独立 agent。
+    /// </remarks>
+    [Fact]
+    public async Task EveryAgentsConfiguredCapReachesItsOwnScheduler()
+    {
+        var serial = new AgentLoopConfig { MaxParallelToolCalls = 1 };
+        var paired = new AgentLoopConfig { MaxParallelToolCalls = 2 };
+
+        var serialSetup = new Setup(cap: 1);
+        var pairedSetup = new Setup(cap: 2);
+        var serialTool = serialSetup.Gated("p", parallel: true);
+        var pairedTool = pairedSetup.Gated("p", parallel: true);
+        serialSetup.Register(serialTool);
+        pairedSetup.Register(pairedTool);
+
+        var serialRun = new ToolCallScheduler(
+                serialSetup.Seam,
+                serialSetup.Session,
+                agent: null,
+                () => serial.MaxParallelToolCalls)
+            .ExecuteAsync(
+                1,
+                1,
+                [Call("c1", "p", "1"), Call("c2", "p", "2")],
+                serialSetup.Controller.Signal,
+                _ => { });
+        var pairedRun = new ToolCallScheduler(
+                pairedSetup.Seam,
+                pairedSetup.Session,
+                agent: null,
+                () => paired.MaxParallelToolCalls)
+            .ExecuteAsync(
+                1,
+                1,
+                [Call("c1", "p", "1"), Call("c2", "p", "2"), Call("c3", "p", "3")],
+                pairedSetup.Controller.Signal,
+                _ => { });
+
+        await Until(() => serialSetup.Starts().Length == 1, "cap=1 的 agent 只起一条");
+        await Until(() => pairedSetup.Starts().Length == 2, "cap=2 的 agent 起两条");
+        await Task.Delay(5);
+        Assert.Equal(["1"], serialSetup.Starts());
+        Assert.Equal(["1", "2"], pairedSetup.Starts());
+        // 两个 agent 的日志各自独立，没有把对方的配置读串。
+        Assert.Equal(["c1"], serialSetup.CallIds());
+        Assert.Equal(["c1", "c2"], pairedSetup.CallIds());
+
+        // 正对照：两个 agent 都跑得完，结果按模型序落盘。
+        serialTool.Release("1");
+        await Until(() => serialSetup.Starts().Length == 2, "串行 agent 放行后才补第二条");
+        serialTool.Release("2");
+        pairedTool.Release("1");
+        await Until(() => pairedSetup.Starts().Length == 3, "并行 agent 放行后补第三条");
+        pairedTool.Release("2");
+        pairedTool.Release("3");
+
+        Assert.False(await Bounded(serialRun));
+        Assert.False(await Bounded(pairedRun));
+        Assert.Equal(["c1", "c2"], serialSetup.ResultCallIds());
+        Assert.Equal(["c1", "c2", "c3"], pairedSetup.ResultCallIds());
+    }
+
     /// <summary>造一条模型给的调用。</summary>
     /// <param name="callId">调用 id。</param>
     /// <param name="name">工具名。</param>
