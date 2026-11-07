@@ -33503,3 +33503,177 @@ pristine，改 `ReactLoopAgent.cs`／`Session.cs`）。骨架**第十二次**
 - ⚠️ **变异骨架第十二次 `importlib` 复用**：`UNSTABLE` 整表重置、
   pristine 按工程子目录存、`COLLATERAL` 一律从日志 `ast.literal_eval`
   自动生成，别手抄名字。
+
+## §289 `request-reconstruction.spec.ts` 的逐趟请求可重建定理三条：每趟消息从其结算前的日志前缀逐字重建、每趟头等于离线折叠、三趟各绑自己的步边界（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 第六次回头重判「夹具重」旧判断
+
+§288 收口 `coverage-edges.spec.ts` 之后，主线余账仍是 `loop` **1**、
+`coverage-edges` **3**、`contract-regressions` **17**、`tool-order` **1**、
+`resume` **3**，加上 `request-freeze` 余 `:136` 与 `it.each` 虚拟流档、
+`interception` 只余 `:475`、`properties.spec.ts` 只余 `:115`、
+`request-reconstruction.spec.ts` 只余 `:856`。按「支线凑不成一族就换族」
+重扫 68 个 core spec，把「零引用／早期按行数判过全份 ✅／账本判结构性挡住／
+夹具太重」四类旧判断按代码路径与观察点重判：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`agent-loop/tests/request-reconstruction.spec.ts` 的 `describe('request stability across the loop')` 尾部 `:856` THEOREM** | **§283／§285 头注把它判成「夹具重：三趟请求＋工具调用＋`systemPrompt.section`＋`agent/request` 改写＋从 `structuredClone(events.slice(0, seq))` 重建」⇒ 说反了**。证伪工具恰好在判它重的那一片自己落的文件里：§285 的 `RequestReconstructionTests.cs` 铺了 `StartAsync(seed:)`（`Session.Create(id, seed)` replay）、`RecordingAdapter`／`Stack.Requests`、`RewriteRequest`、`RequestShape`／`MessageShape`；§287 又补了 `HangingAdapter`／`WaitBoundedAsync`。离线折叠 `foldRequestHeader` 的等价物 `SessionRequestHeader.Fold` 早已落地；`Session.Create` 只要求 seed 的 `Seq` 从 0 连续 ⇒ **截断到结算之前的前缀合法**。五件夹具一件都不缺 | **取** |
+| `coverage-edges.spec.ts` 余格 `:254`／`:276`／`:452` | `:254`／`:276` 与 `StepStreamingTests.LetsCancellationWinOverARetryAction`（`request-error.spec.ts:105`）／`DoesNotFinalizeTheFailedStreamWhenCancelledDuringRecovery` 按观察点判为既有同族；`:452` 的 hostile `message` getter 逐条复核后仍维持原判 —— 本仓 `LlmError` 是 `sealed`、`ReactLoopAgent.ErrorChain` 是一行 `error.Message` 且不 `catch`，而带 `<unrenderable value>` 哨兵的 `HarnessErrors.RenderChain` 在 `AgentLoopStartup.Describe` 那条**启动报告链**上（`ErrorTests`／`ConfiguredStartupTests`／`AgentLoopStartupTests` 已落），不是 `StepAsync` 收口链；`catch` 的 `error is LlmError llm ? llm.Failure : ...` 让左半绕过 `ErrorChain`，而 `Errors.cs` 构造期已把同一个 `message` 同时写进 `Exception.Message` 与 `LlmFailure.Message` ⇒ 那一格是「结构恒真 + 左右半已分两条覆盖」，没有独立落差 | 维持原判 |
+| `serial-listener-review.spec.ts`（3 条）与 `agent-tool-presentation.spec.ts`（7 条） | 按文件名在 C# 里几乎零引用、`roadmap` §281／§287 判「整条插件装载层／未移植包」，但逐格对撞 `AgentRegistryTests.RollsBackTheEntryAndPairsAPartiallyDeliveredCreationWhenAListenerThrows`／`RollsBackAnAsynchronousCreationRejectionAndContainsEveryDisposalListenerFailure`／`AwaitsEachCreationListenerBeforeTheNextListenerAndRegistrationCompletion`、`AgentLoopFactoryTests.AwaitsSerialCreationBeforeCallerReadiness`／`RollsBackWhenPublicationThrows`，以及 `PerAgentPresentationTests.GivesOneAgentPtcModeWhileTheDeploymentStaysNative`／`RestoresTheDeploymentDefaultWhenTheAgentUnloads`／`ReportsTheMissingRuntimeAgainstTheAgentsOwnMode`＋`RunCodeWireTests` ⇒ **整族已落，只是 roadmap 没记** | 改判「既有覆盖」（**「零引用 ≠ 没落 ≠ 全落了」第四、第五族**） |
+| `contract-regressions` 余 17、`resume` 余 3、`verify-export-jsdoc`（41 条）、`gen-tool-catalog`（10 条） | 余 17 分散在 9 个 `describe`、每个最多 2 条；`resume` 三条是 `C363` 效果树／win32 skip／持久化调度失败补偿；`verify-export-jsdoc` 要 TS 编译器 API 与导出面枚举（全 `test/` 零命中）、`gen-tool-catalog` 的 `collectToolCatalog`／`assertManifestComplete`／`harvest` 是未移植的构建期生成器（`C264`） | 真·结构性挡住／凑不成三条独立观察点 |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第六次应验**：§284 推翻
+`properties.spec.ts`、§285 推翻 `request-reconstruction.spec.ts` 的「余格分散」、
+§286 推翻 `interception` `:123`／`:175`／`:250`、§287 推翻
+`request-freeze` 的 `Object.isFrozen`、§288 回到最早那批「CLR 结构上不可表达」，
+本片回到 **§285 自己写下的「夹具重」**——被证伪的不是产品判断，
+而是「后来那片已经把工具铺好了」这个事实。同写一条规则：
+**每个请求都不是某份活状态的别名，而是可以只凭当时那段日志重新算出来的值。**
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `AFreshInstanceOverASeedLogStaysByteAlignedWithItsPredecessor`（§285 T2）
+用**第一代完整日志**作 seed 起第二代，判消息前缀延伸与 `resume` 头；
+本片每趟用的是**截断到该趟 `assistant/message` 之前**的日志前缀，
+而且重建出来的 session 不唤醒、不再跑一个回合 ⇒
+**「跨代 seed 判过 ≠ 逐趟截断前缀重建判过」**。
+② `ADelegatingListenerCannotMutateTheSeedSoTheFoldStaysLogTrue` 只判
+「瀑布 `next()` 交回的 seed 与日志头 `Config` 逐字段相等」＋「两回合一条 initial 头」，
+不判 `SessionRequestHeader.Fold(截断前缀)` 交回的那份头与**每趟请求**的七字段逐字。
+③ `ADispatchedRequestStaysAFrozenSnapshotWhileTheSessionGrows`／
+`AMutationOfTheFrozenRequestContentFailsLoudlyIntoTheStep` 判容器身份与就地改写被拒，
+`EachTurnGetsItsOwnLocalHeaderWhileTheLogHeaderIsDetached` 判**本地** `Stop` 容器与日志头脱钩，
+都不判「离线折叠与派发请求的绑定」。
+④ `TheRequestCarriesTheDerivedHistoryAndTheSessionIdentity` 只判一次唤醒的
+「请求带 user 消息 + `SessionId`」，不判三趟坐标与结算位置。
+⑤ `StepStreamingTests.KeepsTheBoundaryNestingForASimpleTurn` 只判一趟的边界嵌套，
+不判三趟各自与 `assistant/message` 的 `(turn, step)` 绑定。
+⇒ **「逐位相等判过 ≠ 独立 oracle 判过」**（§287 同款）。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- `Session.create(SessionId('rebuild-i'), structuredClone(events.slice(0, settlement.seq)))`
+  ⇒ `Session.Create(id, seed)` 的构造期 `SessionEventSnapshot.Capture` 脱钩；
+  `structuredClone(request.messages)).toEqual(rebuilt.deriveMessages())` ⇒
+  `RequestShape`／`DerivedShape` 逐字段压到内容块一级
+  （`Message` 是 record、`Content` 是容器字段，按引用比 ⇒ 不能直接 `Assert.Equal`）。
+- `foldRequestHeader(events.slice(0, settlement.seq))` ⇒
+  `SessionRequestHeader.Fold(IReadOnlyList<SessionEvent>)`；
+  `header.config.*`／`header.tools`／`request.system` ⇒
+  `EpochHeader.Config`／`EpochHeader.Tools` ＋ `ToolNames`／`GenerateOptions.System`；
+  `expect(request.system).toBeUndefined()` 逐字照抄成 `Assert.Null(request.System)`。
+- `ctx.on('agent/request', ... temperature: 0.5, maxTokens: 99, stop: ['<END>'])`
+  ⇒ 既有 private `RewriteRequest` 按 `turn >= 2` 改写 `LlmCallConfig`。
+  **不取 `ctx.systemPrompt.section({name:'extra', ...})`**：本仓 `SystemPrompt`
+  实例没有暴露在 `RequestReconstructionTests.Stack` 上，为它改夹具属于新增设施；
+  按「改钉等价后果、夹具一行没改」，用请求配置改写给出同一后果——
+  **第二、三趟的头与派生历史都与前两趟不同**，且 `Assert.Null(System)` 仍逐字钉住。
+- `toolCallResponse('c1','echo',...)` 让第一回合走两步 ⇒ 本片用**三个回合各一步**
+  凑出 `forEach` 的三次执行；定理要求的「三趟请求 × 三个 `step/start` ×
+  三段严格增长的日志前缀」逐位保持，工具调用那一半已由
+  `StepStreamingTests.RoundTripsToolCallsThroughTheScheduler` 整族收口。
+- 上游一条 `it` 里 `adapter.requests.forEach((request, index) => ...)` 的 8 格
+  ⇒ 按**观察点**拆成三条同 `describe` 的 `[Fact]`（消息／头／位置），
+  **不虚增报数**：一个 `it` 的三趟执行各判 8 格，本仓三条各钉一组观察面，
+  每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**
+（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：`Assert.NotEmpty(expected)`、`Assert.Contains("text:" + LastUserText, expected)`
+  （防「两份空序列相等」），三段前缀长度严格递增（防「同一份 seed 重建三遍」）。
+- T2：第二、三趟的温度 `0.5`／上限 `99`／停止串 `<END>` 正对照、
+  第一趟温度缺省；`Assert.Null(System)`；工具名逐字对齐离线头。
+- T3：`step/start` 恰好 3 条、`assistant/message` 恰好 3 条、
+  `turn/end` 恰好 3 条且都是 `CompletedTurnEnd`；每趟 `Assert.Single(...)`
+  按 `(Turn, Step)` 绑定、`stepStart.Seq < settlement.Seq`、
+  `SessionId` 逐字、`turns == [1,2,3]`、结算序号递增。
+
+### 生产接缝链
+
+`ReactLoopAgent.BuildRequest` 在 `Session.Append(new StepStartEvent(turn, step))`
+**之后**用 `SessionRequestHeader.CanonicalHeader(new EpochHeader { Config = config, ... })`
+落 `RequestHeaderEvent`（`Initial`／`Change`／`Series`）；这里的 `config` 是
+`AgentEvents.RequestAsync` 瀑布（`RewriteRequest`）交回的那一份 ⇒
+日志头的 `Config` 与请求的 `Provider`／`Model`／`ReasoningEffort`／
+`Temperature`／`MaxTokens`／`Stop` 同源。随后 `Session.DeriveMessages()` 的
+`return [.. _derived]` 定长数组塞进 `GenerateOptions.Messages`。
+`SessionRequestHeader.Fold(prefix)` 是**纯离线**路径，逐条
+`CanonicalHeader(header.Header)` ⇒ 截断前缀里最后一个头就是该趟的头。
+`Session.Create(id, seed)` 构造期逐条 `Capture` → `ValidateNext` → `_log.Add`，
+只要求 `Seq` 从 0 连续 ⇒ 截到 `settlement.Seq` 之前的前缀合法。
+`Session.DeriveMessages()` 只读 `_surfaceManager.Nodes`，
+`request/header`／`request/context` 不产生消息 ⇒
+重建出来的派生历史就是那一趟请求派发那一刻的边界快照。
+
+### 变异三轮 + 一次三变异串行复跑收口
+
+`porting/scripts/mut_request_rebuild_theorem.py`（8 条变异，跨
+`src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`** 两份
+pristine，改 `ReactLoopAgent.cs`／`SessionRequestHeader.cs`）。骨架**第十三次**
+`importlib` 复用 §276 的 `mut_staged_pre_step_input.py`（§277 首创、§278–§288 沿用）：
+覆盖 `SOURCES`／`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／
+`UNSTABLE`／`FLAKY` 后一行没改；`--check` **8 个锚点各命中 1 次**。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=8 GREEN=0 OTHER=0`、**8 PROBLEM(S)**，8 条 `missed=[]`；8 组 `extra` 全是同因既有落点（M1 3／M2 19／M3 1／M4 3／M5 3／M6 2／M7 13／M8 63 条）。⚠️ **零 `missed` 时 `expected` 一条都不收窄** ⇒ 只补 collateral、不删变异、不改宽 `expected`。M2（请求截断末节点）、M7（步边界重复落盘）、M8（离线折叠跳过请求头）是打穿全仓的宽变异，`extra` 里出现本片判据也如实补、不删。 | |
+| 第二轮 | 用 `s289-collateral.py` 从第一轮日志 `ast.literal_eval` **自动生成 107 条**同因 `COLLATERAL`；第二轮 `RED=8 GREEN=0`、8 条 `extra=[]`，只剩 3 处跨轮不一致：M1／M8 各一条 `missed`（第一轮多红一次）、M4 两条新 `extra`。 | |
+| 三重证伪 | 按 §252：BASELINE／RESTORE 各 `425 / 0 / 0`；两整轮不一致；再**一次进程内串行复跑 `M1 M4 M8`**（避开同一 `STEM.lock` 并发）⇒ 三条偶发名在复跑里都稳定不红，`M4` 那两条新 `extra` 也没红。⇒ 从 `COLLATERAL["M1"]`／`COLLATERAL["M8"]` 各删一条、写 `UNSTABLE["M1"／"M4"／"M8"]`（M8 那条是骨架 `FLAKY` 已知成员），不预判、不抹掉真红、不改宽 `expected`；`COLLATERAL` 收口为 **105** 条。 | |
+| 第三轮 | **`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各 `425 / 0 / 0`，无 `TIMEOUT`、无自愈；`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 | |
+
+⚠️ **判别性**：M1（请求截断派生历史首节点）只在 T1 一格制造落差；
+M3（落盘头丢 `Stop`）只在 T2 一格；M6（请求盖错 `SessionId`）只在 T3 一格；
+M8 只改离线 `Fold`，不动生产 `BuildRequest`。M2／M4／M5／M7 是跨既有判据的宽变异
+⇒ 逐条点名 `COLLATERAL`，标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ **对称路径改不得**：`SessionEventSnapshot.Capture` 与
+`Session.DeriveMessages()` 同时被原会话与重建会话走，改它们两边一起变；
+八条变异全部落在「只改请求那一份」或「只改落盘／离线那一份」的单边落点上。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5930 通过 / 5 跳过 / 0 失败**
+（总计 **5935**），逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格
+422 → **425**，其余 44 格逐位一致（与第 157 次逐格对撞，唯一差异就是这一格）。
+整份**首跑一次全绿**、`[FAIL]` 计数 0、无冷构建偶发红
+⇒ 按 §252 不触发自愈、不 A/B 不归因。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第四十八片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **158** 次刷新记录插在第 157 次之前，`| 425 |` 历史行插在
+同名旧行 `| 422 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `request-reconstruction.spec.ts` **余账清零**（`:856` 由本片落判据）。
+- `coverage-edges` 余 **3**（`:254`／`:276` 取消竞态同族、`:452` hostile getter）、
+  `request-freeze` 余 `:136` 与 `it.each` 虚拟流档、`interception` 只余 `:475`、
+  `properties.spec.ts` 只余 `:115`；`loop` 余 **1**、`contract-regressions` 余 **17**、
+  `tool-order` 余 **1**、`resume` 余 **3** 不变。
+- `message-projections.spec.ts` 只余 `:62` 的 fiber 卸载一族；
+  `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+- ⚠️ **改判**：`serial-listener-review`（3 条）与 `agent-tool-presentation`（7 条）
+  由「结构性挡住／未移植包」改判为「既有覆盖」（按判据名逐格对撞）。
+
+### 本片留下的判据
+
+- ⚠️ **「夹具重」是会被自己那片证伪的判断**：§283／§285 判 `:856` 重的五件夹具，
+  四件就在 §285 自己落的 `RequestReconstructionTests.cs` 里，第五件
+  `SessionRequestHeader.Fold` 早已落地 ⇒ 报「夹具重」要具名到哪一条重，
+  再搜后来已落地的等价物。
+- ⚠️ **一条 `it` 的 `forEach` 三趟 = 三条同族判据**：按观察点拆（消息／头／位置），
+  不是虚增报数；但每条都要有独立正对照，否则三条会一起绿得有理。
+- ⚠️ **「零引用但整族已落」又添两族**：`serial-listener-review` 与
+  `agent-tool-presentation` 按文件名零引用，按观察点已被
+  `AgentRegistryTests`／`AgentLoopFactoryTests`／`PerAgentPresentationTests` 收口
+  ⇒ 别按文件名判缺口。
+- ⚠️ **变异骨架第十三次 `importlib` 复用**：`UNSTABLE` 整表重置、
+  pristine 按工程子目录存、`COLLATERAL` 一律从日志 `ast.literal_eval` 自动生成；
+  两个 `ONLY` 探测不能并发（同一 `STEM.lock`）⇒ 本片改用**一次进程内串行复跑三个标号**。

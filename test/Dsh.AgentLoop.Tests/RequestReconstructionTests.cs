@@ -1249,4 +1249,188 @@ public sealed class RequestReconstructionTests
 
         // 流由 TextAdapter 提供：这一片判的是「请求怎么建」，不是「模型回了什么」。
     }
+
+    /// <summary>
+    /// 上游 <c>request-reconstruction.spec.ts:856</c> THEOREM 的一趟样本：
+    /// 那一趟派发的请求、它自己的 <c>step/start</c>、结算之前的日志前缀、
+    /// 结算的序号、以及这一趟的用户原话。
+    /// </summary>
+    private sealed record TheoremCase(
+        GenerateOptions Request,
+        StepStartEvent StepStart,
+        IReadOnlyList<SessionEvent> Prefix,
+        long SettlementSeq,
+        string LastUserText);
+
+    /// <summary>
+    /// 上游 THEOREM 的夹具：三个回合各派发一趟请求，第二回合起
+    /// <c>agent/request</c> 瀑布把调用配置改成
+    /// <c>temperature: 0.5 / maxTokens: 99 / stop: ['&lt;END&gt;']</c>。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么不用工具调用来凑三趟：</b>上游第一回合用工具调用产生两步，
+    /// 本仓一个回合一步的默认适配器给不出「同回合两步」而不引入第二套假适配器；
+    /// 定理本身只要求「三趟请求 × 三个 <c>step/start</c> × 三段可独立重建的日志前缀」，
+    /// 三个回合各一步同样满足，且每趟前缀都严格增长 ⇒ 不是同一份 seed 重建三遍。
+    /// </remarks>
+    private static async Task<(Stack Stack, List<TheoremCase> Cases, List<SessionEvent> Log)> TheoremAsync()
+    {
+        var stack = await StartAsync();
+        var texts = new[] { "go", "again", "third" };
+        await WakeAsync(stack, texts[0]);
+
+        RewriteRequest(stack.Ctx, (turn, config) => turn >= 2
+            ? config with { Temperature = 0.5, MaxTokens = 99, Stop = new[] { "<END>" } }
+            : null);
+
+        await WakeAsync(stack, texts[1]);
+        await WakeAsync(stack, texts[2]);
+
+        var log = stack.Session.SnapshotEvents().ToList();
+        var stepStarts = log.OfType<StepStartEvent>().ToList();
+        Assert.Equal(3, stack.Requests.Count);
+        Assert.Equal(3, stepStarts.Count);
+
+        var cases = new List<TheoremCase>();
+        for (var index = 0; index < stack.Requests.Count; index++)
+        {
+            var stepStart = stepStarts[index];
+            var settlement = log.FirstOrDefault(entry =>
+                (entry is AssistantMessageEvent message
+                    && message.Turn == stepStart.Turn
+                    && message.Step == stepStart.Step)
+                || (entry is AssistantAttemptEvent attempt
+                    && attempt.Turn == stepStart.Turn
+                    && attempt.Step == stepStart.Step));
+            Assert.NotNull(settlement);
+            var seq = settlement!.Seq.Value;
+
+            // 上游 `events.slice(0, settlement.seq)`：结算之前的那一段日志，
+            // 恰好是这一趟请求在 step/start 那个边界上派生时看得见的全部事件。
+            var prefix = log.TakeWhile(entry => entry.Seq.Value < seq).ToList();
+            Assert.NotEmpty(prefix);
+            cases.Add(new TheoremCase(stack.Requests[index], stepStart, prefix, seq, texts[index]));
+        }
+
+        return (stack, cases, log);
+    }
+
+    /// <summary>把一份派生历史逐字段压成文本序列（与 <see cref="RequestShape"/> 同一口径）。</summary>
+    private static List<string> DerivedShape(Session session) =>
+        session.DeriveMessages().SelectMany(MessageShape).ToList();
+
+    /// <summary>
+    /// 上游 <c>:856</c> THEOREM 的 messages 半边：每一趟请求都能从它自己
+    /// 结算之前的日志前缀、用一个全新的 <c>Session</c> 逐字重建出来。
+    /// </summary>
+    /// <remarks>
+    /// <b>形状差：</b>上游 <c>structuredClone(events.slice(0, settlement.seq))</c>
+    /// ⇒ 本仓 <c>Session.Create(id, seed)</c> 的构造期 <c>Capture</c> 脱钩；
+    /// 上游 <c>toEqual</c> 深比较 ⇒ <see cref="RequestShape"/> 逐字段压到内容块一级
+    /// （<c>Message</c> 是 record，容器字段按引用比，不能直接 <c>Assert.Equal</c>）。
+    /// </remarks>
+    [Fact]
+    public async Task EveryRequestMessagesRebuildByteEqualFromItsOwnLogPrefix()
+    {
+        var (_, cases, _) = await TheoremAsync();
+
+        Assert.Equal(3, cases.Count);
+        var lengths = new List<int>();
+        foreach (var entry in cases)
+        {
+            var rebuilt = await StartAsync(seed: entry.Prefix, sessionId: "rebuild");
+            var expected = RequestShape(entry.Request);
+            Assert.NotEmpty(expected);
+            Assert.Equal(expected, DerivedShape(rebuilt.Session));
+            lengths.Add(entry.Prefix.Count);
+
+            // 正对照：这一趟自己的用户输入真的在派生历史里，
+            // 否则「两份空序列相等」会绿得有理。
+            Assert.Contains("text:" + entry.LastUserText, expected);
+        }
+
+        // 位置判据：三段前缀逐趟增长，不是同一份 seed 被重建三遍。
+        Assert.True(lengths[0] < lengths[1]);
+        Assert.True(lengths[1] < lengths[2]);
+    }
+
+    /// <summary>
+    /// 上游 <c>:856</c> THEOREM 的 header 半边：每一趟请求的调用配置与工具声明，
+    /// 都逐字等于 <c>foldRequestHeader(日志前缀)</c> 交回的那一份头；
+    /// 系统提示词不占请求的 <c>system</c> 槽位。
+    /// </summary>
+    /// <remarks>
+    /// <b>正对照：</b>瀑布改写真的把第二、三趟的头改了（温度 0.5、上限 99、
+    /// 停止串 <c>&lt;END&gt;</c>），否则「每趟都等于同一个缺省头」绿得有理。
+    /// </remarks>
+    [Fact]
+    public async Task EveryRequestHeaderRebuildsByteEqualFromItsOwnLogPrefix()
+    {
+        var (_, cases, _) = await TheoremAsync();
+
+        var temperatures = new List<double?>();
+        foreach (var entry in cases)
+        {
+            var header = Assert.IsType<EpochHeader>(SessionRequestHeader.Fold(entry.Prefix));
+            Assert.Equal(header.Config.Provider, entry.Request.Provider);
+            Assert.Equal(header.Config.Model, entry.Request.Model);
+            Assert.Equal(header.Config.ReasoningEffort, entry.Request.ReasoningEffort);
+            Assert.Equal(header.Config.Temperature, entry.Request.Temperature);
+            Assert.Equal(header.Config.MaxTokens, entry.Request.MaxTokens);
+            Assert.Equal(
+                header.Config.Stop?.ToArray() ?? Array.Empty<string>(),
+                entry.Request.Stop?.ToArray() ?? Array.Empty<string>());
+            Assert.Equal(
+                header.Tools is null
+                    ? new List<string>()
+                    : header.Tools.Select(tool => tool.Name).ToList(),
+                ToolNames(entry.Request));
+
+            // 上游 `expect(request.system).toBeUndefined()`。
+            Assert.Null(entry.Request.System);
+            temperatures.Add(entry.Request.Temperature);
+        }
+
+        Assert.Null(temperatures[0]);
+        Assert.Equal(0.5d, temperatures[1] ?? -1);
+        Assert.Equal(0.5d, temperatures[2] ?? -1);
+        Assert.Equal(99, cases[1].Request.MaxTokens ?? -1);
+        Assert.Equal(new[] { "<END>" }, cases[1].Request.Stop?.ToArray() ?? Array.Empty<string>());
+    }
+
+    /// <summary>
+    /// 上游 <c>:856</c> THEOREM 的位置半边：恰好三趟请求、三个 <c>step/start</c>、
+    /// 三条助手结算，每趟请求绑在自己那一步的 <c>(turn, step)</c> 上，
+    /// 且结算一定在步开始之后。
+    /// </summary>
+    [Fact]
+    public async Task EachOfTheThreeDispatchesIsBoundToItsOwnStepBoundary()
+    {
+        var (stack, cases, log) = await TheoremAsync();
+
+        Assert.Equal(3, stack.Requests.Count);
+        Assert.Equal(3, log.OfType<StepStartEvent>().Count());
+        Assert.Equal(3, log.OfType<AssistantMessageEvent>().Count());
+        Assert.Equal(3, Endings(stack.Session).Count);
+        Assert.All(Endings(stack.Session), ending => Assert.IsType<CompletedTurnEnd>(ending.Reason));
+
+        var turns = new List<long>();
+        var settlements = new List<long>();
+        foreach (var entry in cases)
+        {
+            var settlement = Assert.Single(
+                log.OfType<AssistantMessageEvent>(),
+                message => message.Turn == entry.StepStart.Turn && message.Step == entry.StepStart.Step);
+            Assert.True(entry.StepStart.Seq.Value < settlement.Seq.Value);
+            Assert.Equal(entry.SettlementSeq, settlement.Seq.Value);
+            Assert.Contains("text:" + entry.LastUserText, RequestShape(entry.Request));
+            Assert.Equal(stack.Session.Id.Value, entry.Request.SessionId);
+            turns.Add(entry.StepStart.Turn);
+            settlements.Add(settlement.Seq.Value);
+        }
+
+        Assert.Equal(new long[] { 1, 2, 3 }, turns);
+        Assert.True(settlements[0] < settlements[1]);
+        Assert.True(settlements[1] < settlements[2]);
+    }
 }
