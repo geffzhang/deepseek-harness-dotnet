@@ -31848,3 +31848,227 @@ M5／M6／M8 是宽变异，如实记同因落点、标 `RED-BUT-COLLATERAL`，
 - ⚠️ **变异骨架第四次 `importlib` 复用**：跨 `Dsh.AgentLoop` 30 ＋
   `Dsh.Session` 27 ＋ `Dsh.Ai` 23 ＝ **80 个 `.cs`**，覆盖 `SOURCES`／
   `FILES`／`FLAKY`，骨架一行没改；`--check` 8 个锚点各命中 1 次。
+
+## §281 `plugin-records.spec.ts` 的插件记录三条：写入脱钩、有损数据拒绝、穿过三种重放接缝仍可读回（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 从零引用族里逐格判重
+
+§280 收口 `loop.spec.ts` 三条之后，余账是 `loop` **1**、
+`coverage-edges` **6**、`contract-regressions` **17**、`interception` **8**、
+`tool-order` **1**、`resume` **3** —— 每个 `describe` 最多 2 条、
+按「支线凑不成一族就换族」都取不了。于是按 §198 重新扫 68 个 core spec，
+找「整 `describe` 三条以上、按文件名在 `test/` 与账本里零引用」的族：
+`session/tests/message-projections.spec.ts`（5）、
+`tools/tests/gen-tool-catalog.spec.ts`（5）、
+`agent-tool-presentation.spec.ts`（7，未移植包）、
+`session/tests/developer-header.spec.ts`（7）、
+`session/tests/plugin-records.spec.ts`（8）。
+逐格对撞后取 **`describe('plugin records')`**：
+
+| 上游 | 已有覆盖 | 本片判定 |
+|---|---|---|
+| `:83` 文法 + 类型被拒 | `Grammar_AdmitsOnlyLowercaseSlashSeparatedSegments`（20 个 `InlineData`）＋`Append_RejectsATypeOutsideTheGrammar_WithoutChangingTheLog` | 既有覆盖 |
+| `:44`／`:75` 读回、已知事件不算记录 | `Of_ReadsBackOnlyAnIgnorableEventInThePluginNamespace`／`Of_ReturnsNullForNonIgnorableAndForCoreEvents` | 既有覆盖 |
+| `:25` 前半 写入并回 seq | `Append_WritesAnIgnorableEventAndReturnsItsSeq` | 既有覆盖 |
+| `:25` 后半 不进表面 | `PluginRecords_StayOutOfTheSurfaceAndTheDerivedHistory`（**空会话**） | 只剩「已有表面历史 + 脱钩」两格 |
+| **`:25`** | — | **取**：写入后修改原字典，日志里仍是旧值（`Object.isFrozen` 等价后果） |
+| **`:105`** | — | **取**：非无损 JSON 标量被拒且不改日志 |
+| **`:133`** | — | **取**：穿过 snapshot restore／storage reopen／fork 三条重放接缝仍逐字段可读回 |
+| `:57` 嵌套对象脱钩 | 与 `:25` 同一格的两层 | 既有同族 |
+| `:113` 发布给观察者 + 重入收容 | `SessionStoreTests.Append_ContainsAReentrantObserverAppendWithoutReorderingLaterObservers` | 既有同族 |
+
+三条同 `describe`、同写一条规则：**插件记录是一次不可变、无损、
+不影响模型可见历史的落盘，且能穿过所有重放接缝被原样读回**。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `PluginRecordsTests.Append_WritesAnIgnorableEventAndReturnsItsSeq` 只写
+一个不可变字典并判 `seq`／`Ignorable`／`Type`，**从不修改原对象**；
+`PluginRecords_StayOutOfTheSurfaceAndTheDerivedHistory` 是**空会话**上写一条
+记录，本片 T1 在 `openTurn` 之后（表面已有节点、派生历史非空）判不变。
+② `Append_RejectsATypeOutsideTheGrammar_WithoutChangingTheLog` 拒的是
+**类型名**（`PluginRecords.IsPluginRecordType`），本片 T2 拒的是**载荷值**
+（`JsonSerializable.Copy` 的有限性闸门），两条不同的 fail-closed 门。
+③ §275 `SessionPropertiesTests` 判任意日志重放后的派生历史逐位一致与
+end-seed 幂等，但**从不放插件记录进日志**、也不判 `PluginRecords.Of` 读回；
+`SessionForkSeedTests.Build_KeepsAStableLogOnlyEventAfterAClosedTurn` 判一条
+log-only 事件在 fork 前缀里保留，不判 `Type`／`Seq`／`Time`／`Data` 逐字段、
+不判三种重放接缝同时成立。
+④ §247 `SessionEventSnapshotTests` 判的是事件外壳脱钩，不判
+`UnknownSessionEvent.Data` 这棵 JSON 树的深拷贝。
+**「文法／装配器／空会话表面判过 ≠ 脱钩／有损拒绝／重放保真判过」**。
+
+### 三条上游字面量
+
+```
+:25   const data = { count: 1 }
+      const seq = appendPluginRecord(session, 'plugin:test/state', data)
+      data.count = 2
+      expect(seq).toBe(SessionSeq(2))
+      expect(record).toEqual({ type:'plugin:test/state', seq:2, time:record?.time,
+                               data:{count:1}, ignorable:true })
+      expect(Object.isFrozen(record)).toBe(true)
+      expect(Object.isFrozen(record?.data)).toBe(true)
+      expect(session.deriveMessages()).toEqual(messages)
+      expect(session.surface.nodes).toEqual(nodes)
+
+:105  expect(() => appendPluginRecord(session, 'plugin:test/number', Number.NaN))
+        .toThrow('plugin record "plugin:test/number" carries non-JSON-serializable data')
+      expect(session.seq).toBe(0)
+
+:133  const restored = Session.create(SessionId('restored'), events)
+      const reopened = Session.fromRestore(SessionId('source'), events, session.header,
+                                           SessionLogOffset(0), 'shared-frozen')
+      const child = Session.create(SessionId('child'), buildForkSeed(events, SessionSeq(2)))
+      for (const copy of [restored, reopened, child]) {
+        expect(pluginRecordOf(copy.snapshotEvents()[2])).toEqual({
+          type:'plugin:test/state', seq:2, time:events[2]?.time, data:{count:1} })
+        expect(copy.deriveMessages()).toEqual(session.deriveMessages())
+      }
+```
+
+### 形状差（均为夹具写法等价物／等价后果，不新增差异号）
+
+- ⚠️ 上游 `Object.isFrozen(record)`／`Object.isFrozen(record?.data)` 在 CLR 上
+  没有等价物 ⇒ 改钉**等价后果**：写入后修改调用方手上的可变字典，
+  日志里仍是旧值（这正是深冻结要守的那一格）。
+- ⚠️ 上游 `:105` 抛 `'plugin record "..." carries non-JSON-serializable data'`，
+  本仓统一走 `JsonSerializable.Validate`／`Capture` 的校验入口、文案是
+  `... data must be JSON-serializable ...` ⇒ 按「期望值只抄上游字面量」
+  **不抄本仓文案**，改钉等价后果（抛 `InvalidOperationException` ＋
+  日志零条 ＋ `seq == 0`），并补 `double.PositiveInfinity`／负零／
+  合法有限值三个边界样本作正对照。
+- `Session.fromRestore(..., 'shared-frozen')` ⇒
+  `Session.FromRestore(id, seed, header, SessionLogOffset.Zero,
+  SessionSeedEventState.SharedFrozen)`；`buildForkSeed` ⇒ `SessionForkSeed.Build`；
+  `snapshotEvents()` ⇒ `SnapshotEvents()`；`deriveMessages()` ⇒ `DeriveMessages()`。
+- 上游 `toEqual` 深比较 ⇒ 本仓逐字段压到内容块一级
+  （⚠️ **record 上 ≠ `Assert.Equal`**：容器字段按引用比）；
+  `session.surface.nodes` 是**活引用** ⇒ 直接比较恒真，改钉
+  「恰好一条且指向 `user/message` 的 seq」＋派生历史文本逐字。
+
+### 三条判据与补格
+
+`test/Dsh.Session.Tests/PluginRecordReplayTests.cs`（3 条 `[Fact]`，
+工程 338 → **341**）：
+
+1. **`ACommittedPluginRecordIsDetachedFromItsMutableInput`**（`:25`）：
+   `seq == 2`、`Ignorable`、`Type`、`Time`、`Data.count == 1`（改原字典后）。
+   补格：日志恰好三条、`Surface.Nodes` 恰好一条且指向 `UserMessageEvent`、
+   派生历史文本逐字 `["hello"]`、`Session.Seq == 3`。
+2. **`APluginRecordRejectsNonLosslessJsonWithoutChangingTheLog`**（`:105`）：
+   `double.NaN` 抛错、日志零条、`seq == 0`。补格：`PositiveInfinity`／
+   `-0.0` 同样被拒且日志仍为空、**合法有限值 `1.5` 能写入并读回**（正对照）。
+3. **`APluginRecordSurvivesSnapshotRestoreReopenAndFork`**（`:133`）：
+   三种重放副本的 `[2]` 都是 `UnknownSessionEvent`，
+   `PluginRecords.Of` 逐字段 `Type`／`Seq`／`Time`／`Data` 等于源，
+   派生历史与源逐字一致。补格：每个副本日志至少三条、源日志恰好三条、
+   源记录 `seq == 2`。
+
+⚠️ **三条共有的补格**：正对照（合法写入／三种副本都真的跑过）、
+日志条数与 `Session.Seq` 的逐字值、逐字段压到内容块一级
+（防「两条空集合相等」或「容器按引用比」的假绿）。
+
+### 生产接缝链
+
+`PluginRecords.Append` → `Session.AppendRecord` 先过
+`IsPluginRecordType` 文法，再 `AppendCore(new UnknownSessionEvent(type, data)
+{ Ignorable = true })`。⚠️ **`AppendCore` 是两道门**：先
+`SessionEventValidation.ValidateEventData(evt, subject)`，它的
+`case UnknownSessionEvent` 调 `JsonSerializable.Validate(unknown.Data, ...)`；
+再 `SessionEventSnapshot.Capture` 的 `UnknownSessionEvent` 臂调
+`JsonSerializable.Capture(unknown.Data, ...)`。两者共用同一个 `Copy`：
+标量原样返回，**`double`/`float` 的非有限值与负零 `return false`**
+⇒ `Validate` 先抛 `NotSerializable`，`Capture` 那一行在有损载荷上**根本走不到**。
+`Copy` 同时把 `IDictionary`／`IList` 逐层拷成新容器 ⇒ 调用方后续修改
+原对象不影响已落盘的记录。
+`PluginRecords.Of` 只认「`Ignorable` ＋ 类型在文法内」，
+从 `UnknownSessionEvent.Data` 读回。
+重放三缝：`Session.Create(id, seed)` 的 seed 循环逐条 `Capture` 脱钩、
+`Session.FromRestore` 的 `restore: true` 分支就地采纳（**不复制**，
+靠 `SharedFrozen` 契约）、`SessionForkSeed.Build` 复制含边界的前缀并补
+`SessionEndSeedEvent(Inherited: true)`。
+`UnknownSessionEvent` 不是 `SurfaceSessionEvent` ⇒ `SurfaceFolding.PlanEvent`
+的 `surfaceOp is not { } op` 分支返回 `null`，记录不进表面。
+
+### 变异轮次
+
+`porting/scripts/mut_plugin_record_replay.py`（8 条变异，只在
+`src/Dsh.Session` **27 个 `.cs`** 一份 pristine 里，改到
+`SessionEventSnapshot.cs`／`JsonSerializable.cs`／`Session.cs`／
+`PluginRecords.cs`／`SurfaceFold.cs`／`SessionForkSeed.cs`）。
+骨架**第五次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`
+（§277 首创、§278–§280 沿用）：覆盖 `SOURCES`／`FILES`／`TOTAL_FLOOR`／
+`MUTATIONS`／`FLAKY`／`UNSTABLE` 整表重置后一行没改；
+`--check` **8 个锚点各命中 1 次**。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=7 GREEN=1 OTHER=0`、`8 PROBLEM(S)`。⚠️ M3 全绿：`AppendCore` 先过 `SessionEventValidation.ValidateEventData` → `JsonSerializable.Validate`，NaN 在那里就抛了，被改的 `JsonSerializable.Capture` 末尾抛错根本走不到；M1 的 T2／T3、M6 的 T3、M7 的 T3 四条 `missed` 按生产路径判为绿得有理（另一道门／源 events 写完没人再改没有落差／`DeriveMessages()` 文本没变）；M2／M4／M5／M8 ＋ M6／M7 共 8 条 `extra` 全是同因既有落点。 |
+| 第二轮 | 按 §253 给 **M3**（改 `AppendCore`：校验抛错时把候选留在日志里，钉「被拒不改日志」这半格）与 **M6**（snapshot 重放把插件记录载荷读丢，钉 T3 的 `restored`／`child`）**换落点**、不补夹具；M1／M7 的 `expected` 收窄到 `[T1]`；M2／M4／M5／M7／M8 按实测逐条点名补 5 组 `COLLATERAL`。`--check` 8 个锚点各命中 1 次；**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各 `341 / 0 / 0`，无 `TIMEOUT`、无自愈，`src` 与 pristine 27 个 `.cs` 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M2（只删 `double` 有限性闸门）与 M3（校验被拒时仍把候选留在
+日志里）各自只碰 T2 的两半（「拒」与「拒了不改日志」）；M7 钉 T1 的表面节点，
+M8 钉 T3 的 fork 副本、M6 钉 T3 的 snapshot 重放副本。
+⚠️ **两道门**：`AppendCore` 先 `ValidateEventData` → `JsonSerializable.Validate`、
+再 `SessionEventSnapshot.Capture` → `JsonSerializable.Capture`；第一轮 M3 改
+后者末尾的抛错全绿（NaN 在前一道门就抛了）⇒ 按 §253 换落点、不补夹具。
+⚠️ **`SessionEventSnapshot.Capture` 同时被 `AppendCore` 与 seed 循环调用**
+⇒ M1 是对称变异；M6 首版「seed 循环不脱钩」对 T3 没有落差（源 events 写完
+没人再改）⇒ 换落点。按实测收 `expected`／`collateral`，不冒充窄判别性证据。
+
+### 整份重跑
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5906 通过 / 5 跳过 / 0 失败**
+（总计 **5911**），逐行相加＝合计；只动 `Dsh.Session.Tests` 一格
+338 → **341**，其余 44 格逐位一致。`dsh-tests-150.log` 里 `[FAIL]` 计数 **0**，
+整份**首跑一次全绿**、没有冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第四十片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **150** 次刷新记录插在第 149 次之前，`| 341 |` 历史行插在
+同名旧行 `| 338 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `plugin-records.spec.ts` 8 条**整份收口（余 0）**：`:83`／`:44`／`:75`／
+  `:25` 前半／`:25` 后半已由 `PluginRecordsTests.cs` 覆盖，
+  `:57`／`:113` 判为既有同族，`:25` 脱钩／`:105`／`:133` 由本片落判据。
+- `loop` 余 **1**、`coverage-edges` 余 **6**、`contract-regressions` 余 **17**、
+  `interception` 余 **8**、`tool-order` 余 **1**、`resume` 余 **3** 不变；
+  三条主线维持封口。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「零引用」不等于「没落」，但也不等于「全落了」**：按 §198 要
+  **逐格**对撞既有判据，不能按文件名一刀切。`PluginRecordsTests.cs` 有 6 条
+  却漏了脱钩／有损拒绝／重放保真三格 —— 都是「同一个 API 的另一半」。
+- ⚠️ **`Object.isFrozen` 的等价后果是「改原对象后日志不变」**，不是
+  `Assert.Same`／`Assert.NotSame`。「已有表面历史」也要单独造：空会话上
+  判「不进表面」时，什么都不做也全绿。
+- ⚠️ **活引用的比较恒真**：`session.surface.nodes` 返回的是折叠器内部
+  列表本身，`Assert.Equal(before, after)` 拿同一个引用比必然绿 ⇒
+  改钉「恰好一条 + 指向哪条事件 + 派生文本逐字」。
+- ⚠️ **同一个 `Capture` 被 `AppendCore` 与 seed 循环共用** ⇒ 改它是
+  **对称变异**，会同时打穿写入与重放两条路；按实测收 `expected`／
+  `collateral`，别当成窄判别性证据。
+- ⚠️ **「注释写的接缝」要按 `AppendCore` 实际顺序证伪**：本片第一轮
+  M3 改 `JsonSerializable.Capture` 末尾的抛错，三条全绿 —— NaN 在更前面的
+  `SessionEventValidation.ValidateEventData` → `JsonSerializable.Validate`
+  就抛了，`Capture` 不在那条路上。**同一份 `Copy` 被两道门共用**，
+  改后面那道门等于什么都没改；按 §253 换落点，不补夹具去凑。
+- ⚠️ **「对称变异」先问这一刻有没有落差**：M1／M6 都改到
+  `SessionEventSnapshot.Capture` 或 seed 循环，但 T3 的源 `events`
+  写完就没再改过 ⇒ 共享引用不改变读回内容，绿得有理。
+  「构造时脱钩」这一格归 `ASeedIsDetachedFromTheCallersListsToo`
+  等既有判据，不属于 `:133` 的「三条重放接缝仍可读回」。
+- ⚠️ **变异骨架第五次 `importlib` 复用**：本片只在
+  `src/Dsh.Session` 27 个 `.cs` 一份 pristine 里，覆盖 `SOURCES`／`FILES`
+  到六个源文件，骨架一行没改；`--check` 8 个锚点各命中 1 次。
