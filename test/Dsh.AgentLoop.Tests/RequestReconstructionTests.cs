@@ -736,6 +736,197 @@ public sealed class RequestReconstructionTests
             history.Updates[0].Additions.Select(schema => schema.Name).ToList());
     }
 
+    /// <summary>
+    /// 上游 <c>:773</c>：往已冻结的请求内容里塞一条消息会**响亮地**抛进这一步，
+    /// 而不是被静默吞掉；模型一次都没被调用、回合以 <c>error</c> 收口、日志里没有助手结算。
+    /// </summary>
+    /// <remarks>
+    /// <b>形状差（<c>C075</c>）：</b>上游 <c>options.messages.push(...)</c> 靠
+    /// <c>deepFreeze</c> 抛 <c>TypeError</c>（文案匹配 <c>not extensible|frozen|read only|readonly</c>）。
+    /// 本仓 <c>GenerateOptions</c> 是 <c>init</c>-only 记录、<c>Session.DeriveMessages()</c>
+    /// 交回固定长度数组 ⇒ 就地 <c>Add</c> 抛的是 <c>NotSupportedException</c>。
+    /// 按「改钉等价后果、不新增差异号」：不抄上游的正则，改钉「抛了、零请求、
+    /// <c>ErrorTurnEnd</c> 且错误文案非空／码是 <c>UNKNOWN</c>」。
+    /// <b>裸夹具正对照</b>单独起一个不挂监听器的 stack，钉同一趟是 <c>CompletedTurnEnd</c>
+    /// ＋一条请求，免得「监听器根本没被调用」也全绿。
+    /// </remarks>
+    [Fact]
+    public async Task AMutationOfTheFrozenRequestContentFailsLoudlyIntoTheStep()
+    {
+        var stack = await StartAsync();
+        var attempted = 0;
+        var seenCounts = new List<int>();
+
+        _ = stack.Ctx.On(LlmRuntime.StreamEvent, args =>
+        {
+            var options = Assert.IsType<GenerateOptions>(args[0]);
+            seenCounts.Add(options.Messages.Count);
+            Interlocked.Increment(ref attempted);
+
+            // 上游那句 push 在本仓的等价动作：固定长度数组不许就地追加。
+            // 如果哪天生产把它换成可变 List，这一行不再抛、下面的 next() 会被调用，
+            // 于是「零请求 + ErrorTurnEnd」一起翻红 ⇒ 判据有牙齿。
+            ((IList<Message>)(object)options.Messages).Add(Message("sneaky"));
+            return ((Func<object?>)args[^1]!)();
+        });
+
+        await WakeAsync(stack);
+
+        Assert.Equal(1, Volatile.Read(ref attempted));
+        Assert.Single(seenCounts);
+        Assert.Empty(stack.Requests);
+
+        var ending = Assert.IsType<ErrorTurnEnd>(Assert.Single(Endings(stack.Session)).Reason);
+        Assert.False(string.IsNullOrWhiteSpace(ending.Error.Message));
+        Assert.Equal(LlmErrorCodes.Unknown, ending.Error.Code);
+
+        // 补格（上游没断过的那一半）：没有助手结算、回合真的收敛。
+        Assert.Empty(stack.Session.SnapshotEvents().OfType<AssistantMessageEvent>());
+        Assert.Equal(AgentStatus.Idle, stack.Agent.Status);
+        Assert.Single(stack.Session.SnapshotEvents().OfType<TurnStartEvent>());
+        Assert.Single(stack.Session.SnapshotEvents().OfType<TurnEndEvent>());
+
+        // 正对照：不挂这个监听器时，同一趟是正常完成而不是错误收口。
+        var clean = await StartAsync();
+        await WakeAsync(clean);
+        Assert.Single(clean.Requests);
+        Assert.IsType<CompletedTurnEnd>(Assert.Single(Endings(clean.Session)).Reason);
+    }
+
+    /// <summary>
+    /// 上游 <c>:797</c>：用第一代的完整日志做 seed 起第二个实例，锚在 <c>resume</c>
+    /// 快照上并保持缓存对齐 —— 只落两条头、第二条理由是 <c>resume</c>、
+    /// 首条消息逐字相同、系统节点不重造、第二趟请求是第一趟的真前缀延伸。
+    /// </summary>
+    /// <remarks>
+    /// <b>判重：</b>既有 <c>AResumedInstanceLogsAResumeReasonAndInheritsTheSameModelEffort</c>
+    /// 只判了「理由 resume」与「强度继承」两格；本片钉上游另外四格：
+    /// <c>toHaveLength(2)</c>、<c>messages[0]</c> 逐字、<c>system/message</c> 恰好一条、
+    /// <c>expectPrefixExtension</c>。
+    /// <b>形状差：</b><c>Message</c> 是 record，但 <c>Content</c> 是容器字段、
+    /// 记录相等按引用比 ⇒ 两个不同会话派生出来的消息不能直接 <c>Assert.Equal</c>；
+    /// 改钉 <see cref="RequestShape"/> 把消息逐字段压成文本序列再比（§275 同款等价物）。
+    /// seed 真被第二代读过用「<c>Seq</c>／<c>Type</c> 前缀逐位相等」正对照钉住。
+    /// </remarks>
+    [Fact]
+    public async Task AFreshInstanceOverASeedLogStaysByteAlignedWithItsPredecessor()
+    {
+        var first = await StartAsync(sessionId: "gen1");
+        await WakeAsync(first, "first");
+        var seed = first.Session.SnapshotEvents().ToList();
+        Assert.True(seed.Count > 0);
+
+        var second = await StartAsync(sessionId: "gen2", seed: seed);
+        await WakeAsync(second, "second");
+
+        var headers = Headers(second.Session);
+        Assert.Equal(2, headers.Count);
+        Assert.Equal(RequestHeaderReason.Initial, headers[0].Reason);
+        Assert.Equal(RequestHeaderReason.Resume, headers[1].Reason);
+
+        var firstShape = RequestShape(first.Requests[0]);
+        var secondShape = RequestShape(second.Requests[0]);
+
+        // 上游 `adapter2.requests[0].messages[0]` 与 `adapter.requests[0].messages[0]` 的 toEqual。
+        Assert.Equal(MessageShape(first.Requests[0].Messages[0]), MessageShape(second.Requests[0].Messages[0]));
+
+        // 上游 `expectPrefixExtension`：第二趟请求是**真**前缀延伸，不是另起一份。
+        Assert.True(secondShape.Count > firstShape.Count);
+        Assert.Equal(firstShape, secondShape.Take(firstShape.Count).ToList());
+
+        // 上游 `filter(system/message)).toHaveLength(1)`：系统节点没被重造。
+        Assert.Single(second.Session.SnapshotEvents().OfType<SystemMessageEvent>());
+
+        // 正对照：seed 真的进了第二代的日志，不是「空 seed 恰好也绿」。
+        var secondLog = second.Session.SnapshotEvents().ToList();
+        Assert.True(secondLog.Count > seed.Count);
+        Assert.Equal(
+            seed.Select(entry => entry.Seq.Value).ToList(),
+            secondLog.Take(seed.Count).Select(entry => entry.Seq.Value).ToList());
+        Assert.Equal(
+            seed.Select(entry => entry.Type).ToList(),
+            secondLog.Take(seed.Count).Select(entry => entry.Type).ToList());
+        Assert.Single(second.Requests);
+    }
+
+    /// <summary>
+    /// 上游 <c>:826</c>：委派监听器拿 <c>next()</c> 交回的 seed 就地改写不了它，
+    /// 会话自己的 header 折叠保持 log-true —— 两回合只落一条 <c>initial</c> 头、
+    /// 两趟请求都不带 <c>temperature</c>。
+    /// </summary>
+    /// <remarks>
+    /// <b>形状差（<c>C075</c>）：</b>上游 <c>Object.isFrozen(config)</c> 与
+    /// 「<c>config.temperature = 0.9</c> 抛 <c>TypeError</c>」在本仓编译期就不可能
+    /// （<c>LlmCallConfig</c> 全 <c>init</c>-only）⇒ 结构恒真，不能拿来当判据。
+    /// 改钉等价后果的三格有牙齿的观察面：① 瀑布 <c>next()</c> 交回的 seed 与
+    /// 日志头的 <c>Config</c> 逐字段相等；② 两回合只有一条 <c>initial</c> 头；
+    /// ③ 两趟请求的采样温度都缺省。
+    /// <b>正对照</b>另起一个 stack，让 <c>RewriteRequest</c> **返回**带 0.9 的副本，
+    /// 证明「瀑布确实能改请求，只是不能就地改」—— 否则三条断言会绿得有理。
+    /// </remarks>
+    [Fact]
+    public async Task ADelegatingListenerCannotMutateTheSeedSoTheFoldStaysLogTrue()
+    {
+        var stack = await StartAsync();
+        var observed = new List<LlmCallConfig>();
+        var delegated = 0;
+
+        _ = stack.Ctx.On(AgentEventNames.Request, DelegatingAsync);
+
+        await WakeAsync(stack, "first");
+        await WakeAsync(stack, "second");
+
+        Assert.Equal(2, Volatile.Read(ref delegated));
+        Assert.Equal(2, observed.Count);
+
+        var header = Assert.Single(Headers(stack.Session)).Header;
+        Assert.Equal(RequestHeaderReason.Initial, Assert.Single(Headers(stack.Session)).Reason);
+        foreach (var seed in observed)
+        {
+            Assert.Equal(header.Config, seed);
+        }
+
+        Assert.Equal(2, stack.Requests.Count);
+        Assert.Null(stack.Requests[0].Temperature);
+        Assert.Null(stack.Requests[1].Temperature);
+
+        // 正对照：同一个瀑布**返回**改写副本时，请求真的带上 0.9。
+        var changed = await StartAsync();
+        RewriteRequest(changed.Ctx, (_, config) => config with { Temperature = 0.9 });
+        await WakeAsync(changed);
+        Assert.Equal(0.9d, Assert.Single(changed.Requests).Temperature ?? -1);
+
+        async Task<object?> DelegatingAsync(object?[] args)
+        {
+            _ = Assert.IsType<AgentRequestPayload>(args[0]);
+            var next = Assert.IsType<Func<object?>>(args[^1]);
+            var seed = await AgentEvents.SettleAsync<LlmCallConfig>(next()).ConfigureAwait(false);
+            observed.Add(seed);
+
+            // 上游那次「就地赋值 0.9」在本仓只能写成造副本；不返回它，
+            // 于是请求与日志都不许出现 0.9。
+            _ = seed with { Temperature = 0.9 };
+            Interlocked.Increment(ref delegated);
+            return seed;
+        }
+    }
+
+    /// <summary>把一条消息逐字段压成文本序列（record 的容器字段不能按引用比）。</summary>
+    private static List<string> MessageShape(IRequestMessage message)
+    {
+        var record = Assert.IsAssignableFrom<Message>(message);
+        return
+        [
+            record.Role,
+            .. record.Content.Select(static block =>
+                block is TextBlock text ? "text:" + text.Text : block.GetType().Name),
+        ];
+    }
+
+    /// <summary>把一整趟请求的消息逐字段压成扁平文本序列。</summary>
+    private static List<string> RequestShape(GenerateOptions request) =>
+        request.Messages.SelectMany(MessageShape).ToList();
+
     /// <summary>注册一个"回显"工具，返回撤销句柄。</summary>
     /// <param name="stack">那一套。</param>
     /// <param name="name">工具名。</param>

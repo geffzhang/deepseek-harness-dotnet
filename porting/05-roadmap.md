@@ -32661,3 +32661,254 @@ M8 只打 `json-leaf` 样本 ⇒ 二者都只红 T3，T2 的正对照只用 `fla
 - ⚠️ **变异骨架第八次 `importlib` 复用**：本片只在 `src/Dsh.Tools`
   35 个 `.cs` 一份 pristine 里，改到两个源文件，骨架一行没改；
   `--check` 8 个锚点各命中 1 次。
+## §285 `request-reconstruction.spec.ts` 的请求稳定性三条：请求内容改写会响亮失败、跨代 seed 逐字对齐、瀑布改不了折叠（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 回头重判 §283 压住的那一族
+
+§284 收口 `tools/tests/properties.spec.ts` 之后，主线余账仍是 `loop` **1**、
+`coverage-edges` **6**、`contract-regressions` **17**、`interception` **8**、
+`tool-order` **1**、`resume` **3**，每个 `describe` 最多 2 条；`properties.spec.ts`
+只余 `:115` 一格。按「支线凑不成一族就换族」重扫 68 个 core spec，
+逐支复核「按文件名零引用／早期按行数判过全份 ✅／账本判结构性挡住」三类旧判断：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| `agent-default-model.spec.ts`（3 条） | 要 `liveConfig`／`configurationFixture`／`configEditor.edit`／`vi.spyOn`／`ReasoningEffortId` 等未移植设施 | `C264` 真缺口，不是换夹具能补 |
+| `verify-export-jsdoc.spec.ts`（41 条） | 要 TS 编译器 API 与导出面枚举 | 结构性挡住 |
+| `interception.spec.ts` 的 `agent/created` 三条 | §274 已逐格点名：`ResumeRoundTripTests.AgentCreatedFiresStartupForCreateAndResumeForResume` 判 `sources == [Startup]`、`AgentRegistryTests` 两条判抛错回滚、§273 T1 判「注入进首请求 + 来源落盘」 | 既有覆盖 |
+| `contract-regressions.spec.ts` 的 `disposal and cancellation during pre-step assembly` | §262／§267 已具名到 `SystemPrompt.Assemble` 同步瀑布（`C246`）与「同步阻塞死锁」的实测；`:1385` 与 `FailedPathBoundaryRecoveryTests.APreStepThrowDuringDisposalClosesABalancedNoStepTurn` 同族、`:1431` 与 `ReactLoopAgentTests.ASynchronousCancelAfterAWakingSendClosesTheTurnWithoutAStep` 同族 | 凑不成三条独立观察点 |
+| **`agent-loop/tests/request-reconstruction.spec.ts` 的 `describe('request stability across the loop')` 尾部** | **§283 判「余格分散且夹具重」说反了**：`:773`／`:826` 靠 `Object.isFrozen`、`:856` 是三趟请求的定理，逐格对撞后 `:773`／`:797`／`:826` 三条都是真缺口，且生产行为本仓具备 | **取** |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第二次应验**：§284 刚把
+`properties.spec.ts`「余两格、凑不成一族」按代码路径推翻；本片按 §198 重判
+§283 同一次侦察里被「余格分散且夹具重」一起排掉的 `request-reconstruction.spec.ts`，
+发现三条同 `describe`、同写一条规则：**请求内容由会话日志与不可变快照决定；
+任何就地改写都不生效或会响亮地失败；跨代重建仍逐字对齐**。
+§283 说的「夹具重」对 `:856`（三趟请求＋工具调用＋`systemPrompt.section`＋
+`agent/request` 改写 + 从 `structuredClone(events.slice(0, seq))` 重建）成立，
+但对 `:773`／`:797`／`:826` 不成立 —— 三条都复用既有
+`RequestReconstructionTests` 的 private `StartAsync`／`Stack`／`WakeAsync`／
+`RewriteRequest`／`Headers`／`Endings` 假接缝，夹具一行没改。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `RequestReconstructionTests.AResumedInstanceLogsAResumeReasonAndInheritsTheSameModelEffort`
+判的是「续跑理由 `Resume`」与「同代模型继承推理强度」两格；上游 `:797` 另外四格
+（`toHaveLength(2)`、`messages[0]` 逐字、`system/message` 恰好一条、
+`expectPrefixExtension`）从没落过。
+② `ALaterTurnAppendExtendsThePreviousTurn` 判的是**同一个会话**两趟请求的前缀延伸，
+两趟共享同一批 `Message` 实例；本片 T2 判的是**两个不同会话**（seed 重放）之间的
+前缀延伸，消息是各自 `DeriveMessages()` 派生出来的、内容容器不是同一引用。
+③ `StepStreamingTests.DoesNotEmitAnEndFrameWhenDispatchThrowsBeforeStart` 判
+`llm/stream` 监听器**主动抛错**收成 `ErrorTurnEnd`；本片 T1 判的是
+**往请求内容里就地追加**被生产拒绝（不抛就继续派发），是 `C075` 契约的兑现面。
+④ `TheRequestCarriesTheDerivedHistoryAndTheSessionIdentity` 判请求带派生历史与
+会话身份，不判「它不可变」；`TheRequestWaterfallCanSupplyTheModelForAModellessAgent`
+判瀑布能补 provider/model，不判「瀑布 `next()` 交回的 seed 与日志头逐字段相等」。
+⑤ 全目录搜 `frozen request content`／`prefix extension across seed`／`Object.isFrozen(config)`
+零命中。**「装配器／单元判据判过 ≠ 不可变契约／跨代重建／折叠绑定判过」**。
+
+### 三条上游字面量
+
+```
+:773  ctx.on('llm/stream', (options, next) => {
+        options.messages.push(createUserMessage({ content: [{type:'text', text:'sneaky'}],
+                                                 source: { kind: 'test' } }))
+        return next()
+      })
+      const turnEnd = snapshotEvents().findLast(e => e.type === 'turn/end')
+      expect(turnEnd).toMatchObject({ data: { reason: { kind: 'error' } } })
+      expect(turnEnd.data.reason.error.message).toMatch(/not extensible|frozen|read only|readonly/i)
+
+:797  const handle = await ctx2.agents.create({ sessionId: SessionId('gen2-session'),
+                                               seed: agent.session.snapshotEvents(),
+                                               agentOptions: {...} })
+      const snapshots = agent2.session.snapshotEvents().filter(e => e.type === 'request/header')
+      expect(snapshots).toHaveLength(2)
+      expect(snapshots[1]?.data.reason).toBe('resume')
+      expect(adapter2.requests[0]!.messages[0]).toEqual(adapter.requests[0]!.messages[0])
+      expect(...filter(e => e.type === 'system/message')).toHaveLength(1)
+      expectPrefixExtension(adapter.requests[0]!, adapter2.requests[0]!)
+
+:826  ctx.on('agent/request', async (_payload, next) => {
+        const config = await next()
+        expect(Object.isFrozen(config)).toBe(true)
+        expect(() => { (config as { temperature?: number }).temperature = 0.9 }).toThrow(TypeError)
+        return config
+      })
+      expect(...filter(e => e.type === 'request/header').flatMap(e => [e.data.reason])).toEqual(['initial'])
+      expect(Object.isFrozen(agent.session.requestHeader())).toBe(true)
+      expect(adapter.requests[1]!.temperature).toBeUndefined()
+```
+
+### 形状差（均为夹具写法等价物／等价后果，不新增差异号）
+
+- ⚠️ **`:773` 的 `deepFreeze` / `TypeError`（`C075` 已登记）**：本仓
+  `GenerateOptions` 是 `init`-only 记录、`Session.DeriveMessages()` 交回
+  `return [.. _derived]` 固定长度数组 ⇒ 就地 `Add` 抛的是
+  `NotSupportedException`。上游那条 `/not extensible|frozen|read only|readonly/i`
+  正则**不能硬抄**；改钉等价后果「监听器真的被调用、零模型请求、
+  `ErrorTurnEnd` 且 `LlmFailure.Message` 非空、`Code == UNKNOWN`、零
+  `assistant` 结算、状态 Idle」，并配**裸夹具正对照**（不挂监听器 ⇒
+  `CompletedTurnEnd` ＋一条请求）。
+- ⚠️ **`:826` 的 `Object.isFrozen(config)` 是结构恒真**：`LlmCallConfig` 全
+  `init`-only，就地赋值在本仓编译期就不可能 ⇒ 拿它当判据会**绿得有理**。
+  改钉三格有牙齿的等价后果：① 瀑布 `next()` 交回的 seed 与日志头的
+  `Config` 逐字段相等（`LlmCallConfig.Equals` 已重写、`Stop` 按元素比）；
+  ② 两回合只落一条 `initial` 头；③ 两趟请求的 `Temperature` 都缺省。
+  再另起一个 stack 让 `RewriteRequest` **返回** `with { Temperature = 0.9 }`
+  的副本，钉「瀑布确实能改请求，只是不能就地改」作正对照。
+- `:797` 的 `ctx2.agents.create({ seed })` ⇒ 既有 `StartAsync(seed:)`（
+  `store.Create(id, new CreateSessionOptions { Seed = seed })`，无插件装载层
+  `C264`）；`structuredClone` ⇒ `Session.Create(id, seed)` 构造期逐条
+  `SessionEventSnapshot.Capture` 脱钩；`waitForIdle` ⇒ `WhenIdleAsync()`。
+- ⚠️ **`toEqual` 的容器字段**：`Message` 是 record 但 `Content` 是
+  `IReadOnlyList<ContentBlock>`，记录相等按**引用**比 ⇒ 两个不同会话派生出来的
+  消息不能直接 `Assert.Equal`。改钉 `MessageShape`（`Role` ＋ 内容块文本）
+  与 `RequestShape`（扁平文本序列）逐字比（§275 同款等价物）。
+- `expectPrefixExtension` ⇒ `secondShape.Count > firstShape.Count` ＋
+  `Assert.Equal(firstShape, secondShape.Take(firstShape.Count))`。
+- ⚠️ **判据追加到既有 `RequestReconstructionTests.cs`**（不是新建文件）：
+  `StartAsync`／`Stack`／`RecordingAdapter`／`RewriteRequest` 都是 private 假接缝，
+  复制到新文件会多一份「哪一份对」的裁决面（§283 同款）。追加用片段文件 ＋
+  Python 按唯一锚点按字节插入一次，夹具一行没改。
+- ⚠️ **`Endings()` 返回的是 `List<TurnEndEvent>`，不是 `TurnEndReason`**：
+  第一版写成 `Assert.IsType<ErrorTurnEnd>(Assert.Single(Endings(...)))` 编译通过、
+  单类红（`Expected ErrorTurnEnd / Actual TurnEndEvent`）⇒ 补 `.Reason`。
+  这是「`StepStreamingTests` 的同名 helper 形状不同」的串台，不是生产问题。
+
+### 三条判据与补格
+
+`test/Dsh.AgentLoop.Tests/RequestReconstructionTests.cs`（追加 3 条 `[Fact]`，
+工程 410 → **413**，单类 23 → **26**）：
+
+1. **`AMutationOfTheFrozenRequestContentFailsLoudlyIntoTheStep`**（`:773`）：
+   `llm/stream` 监听器把 `options.Messages` 强转成 `IList<Message>` 后 `Add`
+   一条 `sneaky` ⇒ 抛、不调 `next()`。钉 `attempted == 1`、监听器真的读到
+   请求、`stack.Requests` 空、`ErrorTurnEnd` ＋ `LlmFailure.Message` 非空 ＋
+   `Code == UNKNOWN`、零 `assistant/message`、Idle、`turn/start`／`turn/end`
+   各恰好一条。补格：裸夹具正对照 `CompletedTurnEnd` ＋一条请求。
+2. **`AFreshInstanceOverASeedLogStaysByteAlignedWithItsPredecessor`**（`:797`）：
+   第一代跑一趟，整份 `SnapshotEvents()` 作 seed 起第二代 ⇒ 两条头、
+   `Initial`／`Resume` 逐字；两趟请求的 `messages[0]` `MessageShape` 逐字相等；
+   `SystemMessageEvent` 恰好一条；`RequestShape` 真前缀延伸。
+   补格：`seed.Count > 0`、第二代日志的 `Seq`／`Type` 前缀逐位等于 seed
+   （防「空 seed 恰好也绿」）、`secondLog.Count > seed.Count`、第二代恰好一条请求。
+3. **`ADelegatingListenerCannotMutateTheSeedSoTheFoldStaysLogTrue`**（`:826`）：
+   委派监听器 `await next()` 拿 seed、造一份 `with { Temperature = 0.9 }`
+   但**不返回**它 ⇒ 两回合都跑过、`observed`／`delegated` 各 2、
+   每个 seed 与 `EpochHeader.Config` 逐字段相等、只一条 `initial` 头、
+   两趟请求 `Temperature` 都 null。补格：另起 stack 返回改写副本 ⇒ 请求真的
+   带 0.9（防「瀑布本来就不生效」的假绿）。
+
+### 生产接缝链
+
+`ReactLoopAgent.PrepareRequestAsync` 用 `RequestProposal.Resolve(...)` 造 seed，
+经 `AgentEvents.RequestAsync` 的 `SettleAsync<LlmCallConfig>(Waterfall(...))`
+交回 `proposed`；`BuildRequest` 用 `SessionRequestHeader.CanonicalHeader` 规范化
+`EpochHeader`、按 `baseline is null ? Initial : Resume` 落 `RequestHeaderEvent`
+（后续按 `HeaderEquals` 决定 `Change`／`Series`），再取
+`Session.DeriveMessages()` 的 `return [.. _derived]` 固定长度数组塞进
+`GenerateOptions.Messages`，最后 `AgentLoopRequests.Mark(request)`。
+`Session.Create(id, seed)` 的构造期逐条 `SessionEventSnapshot.Capture` →
+`ValidateNext` → `_log.Add`，`FirstLiveSeq` 是 seed 长度，末尾按
+「seed 末条不是 `SessionEndSeedEvent`」补 marker ⇒ 第二代日志的
+`Seq`／`Type` 前缀与 seed 逐位相同。
+
+`porting/scripts/mut_request_stability.py`（8 条变异，**跨两个工程**、
+`src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`**
+各一份 pristine，改到 `ReactLoopAgent.cs`／`Session.cs`／
+`SessionRequestHeader.cs`）。骨架**第九次** `importlib` 复用 §276 的
+`mut_staged_pre_step_input.py`（§277 首创、§278–§284 沿用）：覆盖
+`SOURCES`／`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／
+`UNSTABLE`／`FLAKY` 后一行没改；`--check` **8 个锚点各命中 1 次**。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=6 GREEN=1 TIMEOUT=1`、**6 PROBLEM(S)**。M2 4 条／M3 2 条／M4 8 条／
+M8 10 条 `extra` 全是同因既有落点；**M1 与 M6 是零 collateral 的窄变异**
+（M1 只红 T1、M6 只红 T3）。⚠️ M5 第一版「不记表面代际」对本片三条
+**全绿得有理**（两趟请求之间 `Session.Surface.ContentGeneration` 没有落差、
+`startsSeries` 恒 false）；M7 第一版「请求温度恒 0.9」与 `PreparedLlmCall`
+里已解析的配置不一致 ⇒ 打穿全仓、两次有界跑 `TIMEOUT`（`prepared LLM call
+config changed before adapter dispatch`）；M5 第二版「不置位
+`_requestHeaderLogged`」又触发 **`CS0649`**（字段从未赋值、警告即错误，
+`--check` 不查类型）⇒ 按 §253 **三次换落点、不补夹具**。M5 改成「把标记
+写回 `false`」、M7 改成「头相等反而落 Change」后各**单独探测一次**：
+二者 T2 都绿得有理（第二代只有一个新回合，走 `!_requestHeaderLogged`
+初次落头分支、不走多落头分支）⇒ 按实测把 `expected` 收成 `[T3]`，
+不补夹具、不改宽 `expected`、不删变异。 |
+| 第二轮 | 按实测用 `s285-collateral.py` 从三份日志 `ast.literal_eval` **自动生成**
+**37** 条同因 `COLLATERAL`（M2 4／M3 2／M4 8／M5 5／M7 9／M8 9；M1／M6 为 0），
+`UNSTABLE["M8"]` 剔掉 `FLAKY` 偶发 `RendersACodedErrorThrownFromAPlugin`；
+`--check` 8 个锚点各命中 1 次 ⇒ **`RED=8 GREEN=0 OTHER=0`、
+`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各
+`413 / 0 / 0`；M3 触发一次 `FLAKY` 自愈重跑（`ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected`，
+首次输出另存、骨架四层自愈）后干净；`src` 与两份 pristine 逐字节一致、
+`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M1 只把请求消息换成可变 `List`、**只红 T1**；
+M6 只把 `CanonicalHeader` 落盘头的 `Config` 偷改温度、**只红 T3**
+（两条零 collateral 的窄变异）；M3 只把续跑头理由改成 `Initial`、
+只红 T2 ＋ 2 条同因既有判据；M5／M7 的 T2 绿得有理已按实测收窄。
+M2（活引用）、M4（baseline 恒空）、M5／M7（多落头）、M8（跳过瀑布）
+是跨既有判据的宽变异 ⇒ 37 条 `extra` 逐条点名，不冒充窄判别性证据。
+⚠️ **「变异自己要编译」**：M5 第二版删掉字段赋值触发 `CS0649`，
+`--check` 只查锚点不查类型 ⇒ 只有全量重建才咬人（§283 同款）。
+⚠️ **「这一刻有没有落差」**：M5 第一版改的是两趟之间没有变化的
+`ContentGeneration`，按 §253 换落点而不是补夹具；M7 第一版让
+`GenerateOptions.Temperature` 与 `PreparedLlmCall` 的配置不一致、
+打穿全仓挂住 ⇒ 换落点。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5918 通过 / 5 跳过 / 0 失败**
+（总计 **5923**），逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格
+410 → **413**，其余 44 格逐位一致（与第 153 次自愈跑逐格对撞，
+唯一差异就是这一格）。整份**首跑一次全绿**、`[FAIL]` 计数 0、
+无冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第四十四片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **154** 次刷新记录插在第 153 次之前，`| 413 |` 历史行插在
+同名旧行 `| 410 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `request-reconstruction.spec.ts` 的 `:773`／`:797`／`:826` 由本片落判据；
+  `:856` 的 THEOREM（三趟请求＋工具调用＋`systemPrompt.section`＋从日志前缀
+  重建每一趟请求）按 §198 夹具重量留余账。§283「余格分散且夹具重」的旧判断
+  已按生产接缝证伪。
+- `tool-calls` rolling pool、`plugin-records`／`developer-header` 余 0、
+  `loop` 余 **1**、`coverage-edges` 余 **6**、`contract-regressions` 余 **17**、
+  `interception` 余 **8**、`tool-order` 余 **1**、`resume` 余 **3** 不变；
+  `tools/tests/properties.spec.ts` 只余 `:115` 一格。
+- `message-projections.spec.ts` 只余 `:62` 的 fiber 卸载一族；
+  `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「余格分散且夹具重」与「凑不成一族」是同一类旧判断**：§283 一次侦察里
+  排掉的两族，§284 与 §285 各按 §198 逐格对撞后取到三条真缺口。
+  账本／头注写「夹具重」时要具名到**哪一条**重、其余几条为什么不重。
+- ⚠️ **`Object.isFrozen` 的等价后果不是「异常文案一样」**：上游正则
+  `/not extensible|frozen|read only|readonly/i` 对应本仓
+  `NotSupportedException`；按「改钉等价后果、不新增差异号」应钉
+  「改写被响亮拒绝 ⇒ 零请求 + 错误收口 + 零结算」，并配裸夹具正对照。
+- ⚠️ **结构恒真的格子不能当判据**：`init`-only record 天生不能就地赋值，
+  「它冻着吗」永远为真 ⇒ 要找「只有这一刻才有落差」的观察点
+  （seed ↔ 日志头逐字段、只一条 initial 头、请求温度缺省），并用「返回副本
+  真的生效」作正对照。
+- ⚠️ **对称比较在跨代场景里仍是共享路径**：两个会话各自派生历史，
+  改共享的 `DeriveMessages()` 两边一起变、绿得有理 ⇒ 要钉「只有第二代才走」
+  的 `Resume` 理由与 seed 前缀正对照。
+- ⚠️ **同名 helper 在不同文件里形状可能不同**：`Endings()` 在这里返回
+  `TurnEndEvent` 列表、在 `StepStreamingTests` 里返回 Reason 列表 ⇒
+  `Assert.IsType` 先读 `.Reason`；同名属性串台用 `Assert.IsType<...>` 验。
+- ⚠️ **变异骨架第九次 `importlib` 复用、跨两份 pristine**：pristine 按**工程
+  子目录**存，只跑一个工程 exe 时 `extra` 限定在该工程；`UNSTABLE` 整表重置。
