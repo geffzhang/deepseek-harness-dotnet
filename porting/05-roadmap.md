@@ -31005,3 +31005,160 @@ M3／M6／M8 如实记同因落点，**不冒充判别性证明**。
 - ⚠️ **宽变异的 `extra` 里出现几十条既有判据也要逐条点名**：M8 的 35 条
   全部来自「用户消息不落盘」这一个因，标 `RED-BUT-COLLATERAL`，
   判别性由五条窄变异独立证明。
+
+## §277 `interception.spec.ts` 的前步否决／抛错相邻工作三条：被拦住的那一趟之后，排队工作按归属分栏保留、恢复后按序送达（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 收掉余账里最后一组三条同族
+
+余账：`interception` **11**、`tool-order` **1**、`contract-regressions` **20**
+（分散在 9 个 `describe`、每个最多 2 条）。逐格算 `interception` 余 11 的构成：
+`agent/created` 三条（§273／§274 已判既有覆盖）、`:123`／`:475` 两条 JS 特有形状
+（`Object.isFrozen`／`vi.spyOn(agent.session,'append')`）、`:175`／`:250` 两条既有同族，
+剩下正好 **`:382`／`:495`／`:534` 三条同 `describe('agent/pre-step')`**。
+
+§260 头注把这六条一起判成「JS 微任务时序结构性挡住」；§276 已按
+`AgentEvents.SettleAsync<T>` 的 `case Task<T> typed: return await typed` 证伪，
+并铺好了 `TaskCompletionSource` 闸门夹具。本片沿用那套闸门，把最后三条收口。
+`tool-order` 余 1 与 `contract-regressions` 每个 `describe` 最多 2 条
+⇒ 按「支线凑不成一族就换族」不取。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `ReactLoopAgentTests` 的 `Assert.Single(Inbox.NextTurn)` 是
+**取消 + `KeepInbox`** 场景，不是前步否决，也不判恢复请求的内容；
+② `TurnBoundaryDecisionsTests.ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected`
+只判 blocked 回合收口，不挂 `session/event`、不判相邻 queued 工作；
+③ `FailedPathBoundaryRecoveryTests.APreStepThrowDuringDisposalClosesABalancedNoStepTurn`
+判的是「pre-step 抛错 + 拆解 ⇒ `AbortedTurnEnd` 且 `errors` 为空」，
+与 `:534` 的「抛错 ⇒ `ErrorTurnEnd` ＋ `agent/error` 恰好一条 ＋ 相邻工作保留」
+正好相反；
+④ `LateExtensionPointContainmentTests.AThrowingTurnStoppingListenerEndsTheTurnWithAnError`
+是 `agent/turn-stopping` 通道，不是前步瀑布；
+⑤ §276 `StagedPreStepInputTests` 判的是**决策被挂住期间** staged 的 `NextStep`
+输入，本片判的是**否决／抛错之后** `NextTurn` 里相邻排队的工作。
+**「终局收口判过 ≠ 相邻工作按归属分栏保留、恢复后按序送达判过」。**
+
+### 三条上游字面量
+
+```
+:382  expect(boundaries).toEqual(['turn/start','turn/end'])
+      expect(agent.inbox.nextStep.map(...)).toEqual([earlier state change, earlier steering])
+      expect(agent.inbox.nextTurn.map(...)).toEqual([later prompt])
+      expect(adapter.requests).toEqual([])
+      expect(JSON.stringify(adapter.requests[0]?.messages)).toContain(...)
+:495  expect(log.filter(e => e.type === 'user/message')).toHaveLength(0)
+      expect(reasons).toEqual([{ kind: 'blocked' }])
+      expect(agent.inbox.nextTurn.map(...)).toEqual([{ type:'text', text:'safe' }])
+:534  expect(errors).toEqual([expect.objectContaining({ message: 'prompt hook broke' })])
+      expect(reasons).toEqual([{ kind:'error', error:{ message:'prompt hook broke', code:'UNKNOWN' } }])
+      expect(statuses).toEqual(['running','idle'])
+      expect(agent.inbox.nextTurn.map(...)).toEqual([{ type:'text', text:'second' }])
+```
+
+### 形状差（均为夹具写法等价物，不新增差异号）
+
+- ⚠️ **上游「同一个同步 tick 连发两条 `send`」**：本仓给前步监听器第一次调用
+  挂一对 TCS 闸门（`Entered`／`Release`）——第一条 `Followup` 之后先等 `Entered`，
+  再发第二条，最后 `Release`。没有它 `KickAsync` 会同步跑完首回合，两条消息
+  变成两个回合（§274／§276 同款）。闸门只在第一次调用挂住，后续调用立即通过。
+- `await next()` ⇒ `AgentEvents.SettleAsync<PreStepDecision>(next())`
+  （`SettleAsync` 是 public static，§276 已证它会 await pending `Task<T>`）；
+  `Context.Waterfall` 把 `next` 追加成末参，两个监听器按注册顺序组成瀑布。
+- `agent/status` 字符串 `'running'|'idle'` ⇒ 封闭枚举逐值映射回字面量
+  （§274 同款，**期望值仍逐字抄**）；
+  `expect.objectContaining({message})` ⇒ `AgentErrorPayload.Error.Message` 逐字段；
+  `reasons` ⇒ 直接读已提交的 `TurnEndEvent`，判
+  `Assert.IsType<BlockedTurnEnd>`／`ErrorTurnEnd` 且 `LlmFailure.Message`／`Code`
+  逐字（`LlmErrorCodes.Unknown`）—— 同一份日志、提交后才可见，等价后果；
+- `JSON.stringify(adapter.requests[i].messages).toContain` ⇒ `RequestText`
+  （`C295`）；`events(agent)` ⇒ `Session.SnapshotEvents()`；
+  `agent.inbox.nextStep`／`nextTurn` ⇒ `Agent.Inbox.NextStep`／`NextTurn`；
+- 无插件装载层（`C264`）⇒ 直接 `new ReactLoopAgent(...)`；
+  `waitForIdle` ⇒ `WhenIdleAsync()`（§254）；
+  `MockAdapter` 一趟脚本 ⇒ `ScriptedAdapter` 重复最后一趟。
+
+### 判据补格（上游没断过的那一半）
+
+- 三条都补监听器置位计数、「闸门未放行时 `WhenIdleAsync()` 不许完成」、
+  有界等待（`Task.WhenAny` 判赢家，避免挂住无汇总行）、终局与 Idle；
+- T1 补两个监听器在**恢复之前**各恰好被调用一次、`BlockedTurnEnd`、
+  被否决的 prompt 始终没落盘；
+  ⚠️ **单类首跑抓到的错误补格**：最初把「恰好一次」放在恢复之后 ⇒
+  实测 `Expected: 1 / Actual: 3`（恢复会再开回合、瀑布会再跑）⇒
+  移到「闸门放行之后、外部唤醒之前」才有牙齿；
+- T2 补 `turn/start`／`turn/end` 恰好各一条、secret 始终没落盘、恢复后 Idle；
+- T3 补 `agent/error` 恰好一条、`LlmFailure.Code` 逐字、
+  状态轨迹 `['running','idle']`（上游唯一一条显式状态断言）、
+  失败没把首条 prompt 落盘。
+
+### 变异四轮
+
+`porting/scripts/mut_rejected_step_queued_work.py`，只在 `src/Dsh.AgentLoop`
+一份 pristine（**30 个 `.cs`**），改到 `ReactLoopAgent.cs`／`ReactLoopInbox.cs`／
+`AgentEvents.cs` 三个源文件，只跑 `Dsh.AgentLoop.Tests.exe`。
+
+⚠️ **骨架复用（本片新做法）**：脚本用 `importlib` 加载 §276 的
+`mut_staged_pre_step_input.py` 后覆盖 `STEM`／`PRISTINE`／`LOCK`／`OUT`／
+`SOURCES`／`TEST`／`RUNNER`／`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／
+`COLLATERAL`／`UNSTABLE`，再调它的 `main()`／`run_all()`。骨架代码
+**一行没改**，所以「起手 `rmtree` 再 `snapshot()`、基线前无条件重建、
+变异后 `--no-incremental` 重建、跑重建出来的 exe、输出走文件重定向、
+每条原始输出另存、末尾还原并重建、四层自愈」全部原样保留。
+`CHECK_ONLY`／`ONLY` 在模块加载时按 `sys.argv` 算好。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | **8 红 0 绿**。M4 第一版「一次认领整份 NextTurn」对本片三条**全绿得有理**：闸门挂在 pre-step 监听器里，而 `Claim` 在它之前就跑完，那一刻 `NextTurn` 里只有被否决的那一条（相邻工作是闸门期间才 splice 进来的），`Mutate` 又把 `int.MaxValue` clamp 到列表长度 ⇒ 没有落差 ⇒ 按 §253 换落点、不补夹具。M8 的 T3 绿得有理（走 error 路径、不进 `if (prepared.Rejected)`）⇒ 按实测收 `expected`；其余 `extra` 全是同因既有落点 ⇒ 逐条点名补 `COLLATERAL`。 |
+| 第二轮 | **8 红 0 绿**，M1／M2／M3／M6／M7／M8 六条全 `missed=[] extra=[]`；M4 换落后 T3 同样绿得有理（T3 本来零请求、判零条 `user/message`，不落盘反而更贴合）⇒ 收为 T1／T2 并补 **38 条同因 `extra`**（打穿全仓，标 `RED-BUT-COLLATERAL`）；M5 的 `AFinishErrorWithoutACodeEndsTheTurnAsUnknown` 第一轮红、第二轮没红 ⇒ 已知 `FLAKY` 偶发 ⇒ 按 §252 从 `COLLATERAL` 删掉并按标号写 `UNSTABLE["M5"]`。 |
+| 第三轮 | **`ALL DISCRIMINATING`**：8 红 0 绿、八条全 `missed=[] extra=[]`。 |
+| 第四轮 | 稳定性复跑同样 `ALL DISCRIMINATING`。 |
+
+**判别性**由 M2／M3（只 T3）／M6／M7（只 T1）／M8（只 T1／T2）
+五条窄变异独立证明；M4 如实记 38 条同因落点，**不冒充判别性证明**。
+
+### 第 146 次整份与收口
+
+全量 `dotnet build Dsh.slnx --no-incremental` **0 警告 0 错误**（57 秒）
+之后整份**首跑一次全绿**：45 工程 **5,894 / 5 / 0（总 5,899）**，
+逐行相加＝合计，只动 `Dsh.AgentLoop.Tests` 一格 395 → **398**、
+其余 44 格逐位一致；`dsh-tests-146.log` 里 `[FAIL]` 计数 **0**，
+没有冷构建偶发红 ⇒ 按 §252 **不触发自愈**、不 A/B 不归因。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+
+`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`git diff --check` 干净；
+`src` **一行没改**（连续第三十六片）。
+
+⚠️ **基线表插行位置**：`compare_baseline_196.py` 用 `setdefault` 取同名
+第一行 ⇒ `Dsh.AgentLoop.Tests` 的新行 `| 398 |` 插在同名 `| 395 |`
+**之前**；第 146 次刷新记录插在第 145 次之前。
+
+### 余账
+
+- `interception.spec.ts` 余 **11 → 8**（`:382`／`:495`／`:534` 三条一比一落判据；
+  余下 8 条逐格判为既有覆盖或 JS 特有形状，含 `agent/created` 三条、
+  `:123`／`:475` 两条 `Object.isFrozen`／`vi.spyOn`、
+  `:175`／`:250` 两条既有同族）。
+- `tool-order` 余 **1**、`contract-regressions` 余 **20** 不变；
+  两个 `properties.spec.ts` 已分别由 §274／§275 归零、`scoped` 0；
+  三条主线维持封口。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「同一个同步 tick 连发两条」的闸门要挂在 pre-step 监听器里，不是模型请求**：
+  §274 挂首趟请求、§276 挂前步决策，本片两条 `send` 的首回合**不发模型请求**
+  ⇒ 闸门只能挂在前步监听器第一次调用。判据是「两条消息是不是落在同一个活动里」。
+- ⚠️ **补格的位置也有牙齿**：把「监听器恰好一次」放在恢复之后会实测 1 vs 3 ——
+  恢复会再开回合、瀑布会再跑。位置断言要放在它真正要钉的那段窗口里。
+- ⚠️ **`Claim` 发生在 pre-step 闸门之前**：任何「改 Claim 认领范围」的变异，
+  若队列里那一刻只有一条消息，就结构性无落差 ⇒ 按实测收 `expected`、换落点。
+  `Mutate` 还会把 `deleteCount` clamp 到 `inbox.Count - actualStart`。
+- ⚠️ **「零请求／零落盘」的判据对「不落盘」变异绿得有理**：T3 本来就判
+  `user/message` 零条 ⇒ 别为凑红去改夹具，按实测收 `expected`。
+- ⚠️ **第二轮红、第三轮没红的 `extra` 是偶发**（§276 同款）：按 §252
+  从 `COLLATERAL` 删掉并按标号写 `UNSTABLE`，不固化成同因真红。
+- ⚠️ **变异脚本骨架可以 `importlib` 复用**：覆盖常量与 `MUTATIONS` 即可，
+  比逐片复制 400 行骨架更不容易漏掉硬要求；但要在账本里写明复用了哪一片。
