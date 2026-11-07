@@ -33677,3 +33677,177 @@ M8 只改离线 `Fold`，不动生产 `BuildRequest`。M2／M4／M5／M7 是跨�
 - ⚠️ **变异骨架第十三次 `importlib` 复用**：`UNSTABLE` 整表重置、
   pristine 按工程子目录存、`COLLATERAL` 一律从日志 `ast.literal_eval` 自动生成；
   两个 `ONLY` 探测不能并发（同一 `STEM.lock`）⇒ 本片改用**一次进程内串行复跑三个标号**。
+
+## §290 `contract-regressions.spec.ts` 的挂住装配窗口收口三条：拆解／取消落在 pending 前步决策上，放行后由决策之后的信号检查收成 no-step 回合（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 第七次回头重判「挂不住／凑不成一族」旧判断
+
+§289 收口 `request-reconstruction.spec.ts :856` 之后，主线余账是
+`coverage-edges` **3**、`contract-regressions` **17**、`loop` **1**、
+`tool-order` **1**、`resume` **3**，`request-freeze` 余 `:136` 与
+`it.each` 虚拟流档、`interception` 只余 `:475`、`properties.spec.ts` 只余 `:115`、
+`message-projections` 只余 `:62`。按「支线凑不成一族就换族」重扫 68 个 core spec，
+把「零引用／早期按行数判过全份 ✅／账本判结构性挡住／夹具太重」四类旧判断
+按代码路径与观察点重判：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`agent-loop/tests/contract-regressions.spec.ts` 的 `describe('disposal and cancellation during pre-step assembly')`（5 条：`:1284`／`:1336`／`:1385`／`:1431`／`:1477`）** | **§262 判「`C246` 本仓 `SystemPrompt.Assemble` 是同步瀑布、监听器里同步阻塞会占住驱动器线程 ⇒ 死锁，挂不住」，§285／§288 又加判「凑不成三条独立观察点」⇒ 说反了**。事实部分没错，结论下错了：`DecideStepAsync` 的装配阶段里，`SystemPrompt.Assemble` 之后紧跟着 `await _dispatch.PreStepAsync(...)`，而 `AgentEvents.SettleAsync<T>` 的第一支是 `case Task<T> typed: return await typed` ⇒ 监听器交回未完成的 `Task<PreStepDecision>` 就能**异步**挂住整条前步瀑布（§276 已在 `StagedPreStepInputTests` 实测，不占线程、不死锁）；放行之后那行 `signal.ThrowIfCancellationRequested()` 正是上游注释里的 **post-listener cancellation check**。五条同写一条规则，可拆成「挂住期间中间态／同一令牌翻转／放行后加料消息零落盘」三组独立观察点 | **取** |
+| `request-freeze.spec.ts :136` 与 `it.each([true,false])` 的 `registered=false` 虚拟流档 | **虚拟流档那一格的旧判也说反了**：§287 判「靠 `llm/stream` 短路成虚拟流，与本仓无适配器时的失败收敛不是同一条缝」，但 `LlmRuntime.StreamWithRegistration` 的 `_ctx.Waterfall(StreamEvent, [options], () => AdapterStream(...))` 后直接 `return result as IAsyncEnumerable<StreamChunk>` ⇒ 监听器交回的流就是派发结果、不进适配器，正是上游 `registered ? next() : (async function*(){ yield* textResponse('virtual') })()` 的等价物。但这一支只有 **2 格**（1 条 `it` ＋ 1 档）；`:136` 的「只让第一次冻结遍历抛错、第二趟重试」在本仓 `_frozenMessages.Add` 不抛、`SessionEventSnapshot.Capture` 是 `internal static` 非虚 ⇒ 旧判成立，要落得新增生产缝 | 门槛不足，留余账并**改记「虚拟流旧判说反」** |
+| `interception.spec.ts :475` | `vi.spyOn(agent.session,'append')` 的六格里，「提交前否决 → 零落盘／零请求／Idle」已被 §288 T1 逐格判过；差别是上游 `inbox.nextTurn == []` 而 §288 T1 钉「两条输入逐字还在」，只有 1 条 `it`、独立观察点不足 | 维持原判 |
+| `agent-default-model.spec.ts`（3 条） | 按「别按方法名零引用下结论」逐格核 `ModelSelectionTests`（8 条）／`ConfigInjectionAndReplayTests`／`CallConfigResolutionTests`（16 条）：它们是模型切换通知、单向配置装载注入、调用配置默认值物化，**没有一份**读写配置；全库零命中 `ConfigEditor`／`configurationFixture`／`liveConfig`，`src/Dsh.Config` 只有 `EntryPatcher`／`PatchDocument`／`EntryFileTree`。`:20` 的「经 owning profile entry 持久化」与 `:35` 的「`configEditor.edit` 串行化重叠保存」没有等价物 | `C264` 仍是真缺口 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`resume` 余 3／`message-projections :62` | TS 编译器 API 与导出面枚举、构建期生成器（`C264`）、三条不同观察点（`C363` 效果树／win32 skip／持久化调度失败补偿）、单格 | 真·结构性挡住／凑不成三条 |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第七次应验**：§284 推翻
+`properties.spec.ts`、§285 推翻 `request-reconstruction.spec.ts` 的「余格分散」、
+§286 推翻 `interception` `:123`／`:175`／`:250`、§287 推翻
+`request-freeze` 的 `Object.isFrozen`、§288 回到最早那批「CLR 结构上不可表达」、
+§289 推翻 §285 自己写下的「夹具重」，本片推翻 §262 的「同步阻塞死锁」——
+被证伪的不是「`Assemble` 同步」这个产品事实，而是
+**「后来那片已经把异步闸门铺好了」**。与第六次完全同形。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `FailedPathBoundaryRecoveryTests.APreStepThrowDuringDisposalClosesABalancedNoStepTurn`
+是监听器内**同步 `Cancel` ＋ 抛错**，决策根本没交回；本片放行的是
+**正常的 `EnterPreStep` 决策**，拦住它的是决策之后那次信号检查 ⇒
+**「抛错路径判过 ≠ 决策成功路径判过」**。
+② `ReactLoopAgentTests.ACancelDuringThePreStepWaterfallBeatsTheRejection`
+放行的是 `RejectPreStep`（否决分支）、只判回合原因，不判 no-step 序列／
+挂住期间中间态／放行后加料消息零落盘 ⇒ **「否决分支判过 ≠ enter 分支判过」**。
+③ `TurnBoundaryDecisionsTests.ADisposalDuringStreamingProducesTheDisposedTurnReason`
+的 dispose 落在 **streaming** 阶段（`HangingAdapter`），不是装配阶段。
+④ `StagedPreStepInputTests` 三条的闸门放行后**继续走完一个完整回合**，
+本片放行后一步都不许开。
+⑤ `LoopLevelToolOrderTests.ClosesANoStepTurnWhenToolOrderNamesAnUnregisteredTool`／
+`AbortedToolBatchContextsTests.ClosesAnEmptyAdmittedBatchAsATurnWithoutAStep`／
+`PreStepPayloadTests.ARejectedClaimedPromptLeavesNoStepOrUserMessage` 都是
+**同步**路径上的 no-step 收口，从没把外部取消塞进一个挂住的窗口。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游把闸门挂在 `system-prompt/assemble` 的 async 监听器里
+  （`await blocked; return next()`）；本仓 `Assemble` 同步（`C246`），
+  但**同一 `DecideStepAsync` 阶段**的 `agent/pre-step` 是异步瀑布 ⇒
+  闸门挂到 `AgentEventNames.PreStep`，用
+  `TaskCompletionSource<PreStepDecision>` 给出同一后果
+  「窗口开着的时候外面把信号取消了，放行之后一步都不许开」。
+- `fiber.dispose()` ⇒ `Cancel(new DisposedAgentCancel())`
+  （§258 头注已确认它是「拆解把 disposed 原因注入代理」的等价物）；
+  `driverDone(agent)`／`waitForIdle` ⇒ `WhenIdleAsync()` ＋有界等待
+  （`WhenAny` 判赢家，超时 10 秒）；`setTimeout(50)` ⇒ `entered` TCS 闸门
+  （不靠「睡一会儿」猜时序）。
+- 上游 `expect(() => send(...)).toThrow()` 那种**同步抛**不在这一格里，不取；
+  `adapter.requests` ⇒ `ScriptedAdapter.Requests`（记录点在真派发那一刻）。
+- 五条 `it` 拆成三条同族 `[Fact]`：按观察点分（挂住期间中间态／
+  同一令牌翻转／放行后加料消息零落盘），**不虚增报数**——
+  上游五格的后果逐字相同，本仓三条各钉一组、每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**
+（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：挂住那一刻先证明窗口真的开着（`Running`、`turn/start` 已落盘、
+  `idle` 未完成、零请求、零助手结算），否则「什么都没跑」也能让 no-step 绿；
+  收口再钉 `step/start`／`step/end`／`assistant/attempt`／`assistant/message`
+  四类事件全空、请求零趟、`TurnEndEvent` 恰好一条且 reason 逐字、Idle。
+- T2：挂住那一刻 `payload.Signal.IsCancellationRequested == false`，
+  `Cancel(new UserAgentCancel())` 之后**同一个令牌**翻转；
+  放行 enter 决策后仍以 `AbortedTurnEnd(new UserAgentCancel())` 收口。
+- T3：放行的是一个**带加料消息**的 `EnterPreStep`，
+  钉「加料消息零落盘」（`user/message` 空）＋「监听器恰好被调用一次」
+  的正对照，否则「什么都不做」也能让几条空集合断言绿得有理。
+
+### 生产接缝链
+
+`ReactLoopAgent.DecideStepAsync` 先
+`SystemPrompt.Assemble(AssembleContextFor(signal))`（同步瀑布，`C246`），
+再 `await _dispatch.PreStepAsync(turn, step, claimed, signal, () => ...)`；
+`AgentEvents.PreStepAsync` 把 `AgentPreStepPayload`（含 `Signal = signal`）
+交给 `_filtered.Waterfall(AgentEventNames.PreStep, args, () => next())`，
+`SettleAsync<PreStepDecision>` 的第一支
+`case Task<T> typed: return await typed.ConfigureAwait(false)` ⇒
+未完成的 `Task<PreStepDecision>` 挂住整条瀑布。
+**放行之后** `signal.ThrowIfCancellationRequested()`（`:1034`）抛 ⇒
+`TurnAsync` 的 `catch (Exception) when (signal.IsCancellationRequested)`（`:496`）
+把 `turnEnds` 写成
+`new AbortedTurnEnd(phase.AbortCause ?? new LegacyAgentCancel())`（`:505`），
+`KickAsync` 的 `catch (Exception)` 在驱动器边界收住、`finally` 置 Idle，
+回合 `finally` 才 `Session.Append(new TurnEndEvent(turn, turnEnds ?? new CompletedTurnEnd()))`。
+`Abort` 的「先到的原因赢」由 `phase.AbortCause is not null` 早退实现（`:1347`）。
+
+### 变异收口
+
+`porting/scripts/mut_held_pre_step_abort.py`（8 条变异，只在
+`src/Dsh.AgentLoop` **30 个 `.cs`** 一份 pristine 里改
+`ReactLoopAgent.cs`／`AgentEvents.cs`）。骨架**第十四次** `importlib` 复用
+§276 的 `mut_staged_pre_step_input.py`（§277 首创、§278–§289 沿用）：
+覆盖 `SOURCES`／`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／
+`UNSTABLE`／`FLAKY` 后一行没改；`--check` **8 个锚点各命中 1 次**。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=7 GREEN=1 OTHER=0`、**8 PROBLEM(S)**。⚠️ **M1 原版（删 `DecideStepAsync` 里那次 `signal.ThrowIfCancellationRequested()`）GREEN** —— `StepAsync` 里还有 18 处同款检查兜住，正是「删了绿」四因之「规则别处又写一遍且下一处兜得住」⇒ 按 §253 **换落点**到 `Session.Append(new TurnStartEvent(turn))` 的唯一落盘点，不补夹具、不量身制造红、不改宽 `expected`。其余 7 条 `missed=[]`，7 组 `extra` 全是同因既有落点（M2 37／M3 13／M4 5／M5 16／M6 37／M7 15／M8 49 条）。 | |
+| 单变异探测 | 新 M1（回合开始事件不落盘）用一次进程内 `ONLY M1` 复跑：`RED`、`missed=[]`、42 条同因 `extra`，BASELINE／RESTORE 各 `428 / 0 / 0`。与两轮日志合并后用 `ast.literal_eval` **自动生成 214 条**同因 `COLLATERAL`（M1 42／M2 37／M3 13／M4 5／M5 16／M6 37／M7 15／M8 49）；M8／M1／M2／M6 是打穿全仓的宽变异，标 `RED-BUT-COLLATERAL`。 | |
+| 第二轮 | `RED=8 GREEN=0 OTHER=0`、**1 PROBLEM(S)**：M1 首次输出 `TIMEOUT RETRY -- 重跑一次 exe`（首次输出已另存）后自愈为 RED；唯一问题是 **M5 三条本片判据 `missed`**。回查第一轮与第二轮的 `failed` 列表，M5 **两轮都不含**本片三条判据 ⇒ 不是偶发，是 `Session.Append(new StepStartEvent(...))` 落在 `DecideStepAsync` **之后**，而本片在 `DecideStepAsync` 里就被取消拦住，**改的行不在被判路径上** ⇒ 按 §198「按实测收 `expected`」把 M5 如实收窄为纯 collateral 宽变异，不冒充判别性证据、不删变异。 | |
+| 第三轮 | **`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各 `428 / 0 / 0`，无 `TIMEOUT`、无自愈；`src` 与 pristine **30 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 | |
+
+⚠️ **判别性**：M4（前步载荷信号预置成已取消）只在 T2 的「挂住那一刻信号还活着」
+一格制造落差；M6（回合边界重复落盘）只在 `BoundaryTypes` 的逐字序列上制造落差；
+M1（回合开始事件不落盘）只在「`turn/start` 已落盘」这一格上制造落差。
+M2／M3／M5／M7／M8 是跨既有判据的宽变异 ⇒ 逐条点名 `COLLATERAL`，
+标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ **「删了绿」四因之一（第一轮 M1）**：`DecideStepAsync` 里那次
+`signal.ThrowIfCancellationRequested()` 删掉后 **GREEN** —— `StepAsync` 里还有
+18 处同款检查兜住（「规则别处又写一遍且下一处兜得住」）⇒ 按 §253
+**换落点**（回合开始事件的唯一落盘点），不补夹具、不量身制造红、不改宽 `expected`。
+⚠️ 全仓共用令牌仍不能换「永不取消」的兜底值：M4 用
+`new CancellationToken(true)`（§287 两次 TIMEOUT 的教训），不用 `CancellationToken.None`。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5933 通过 / 5 跳过 / 0 失败**
+（总计 **5938**），逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格
+425 → **428**，其余 44 格逐位一致（与第 158 次逐格对撞，唯一差异就是这一格）。
+整份**首跑一次全绿**、`[FAIL]` 计数 0、无冷构建偶发红
+⇒ 按 §252 不触发自愈、不 A/B 不归因。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第四十九片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **159** 次刷新记录插在第 158 次之前，`| 428 |` 历史行插在
+同名旧行 `| 425 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `contract-regressions` 余 **17 → 12**（`disposal and cancellation during
+  pre-step assembly` 五条由本片三条判据按观察点收口）。
+- `request-reconstruction` 已清零；`coverage-edges` 余 **3**、
+  `request-freeze` 余 `:136` 与 `it.each` 虚拟流档、`interception` 只余 `:475`、
+  `properties.spec.ts` 只余 `:115`、`loop` 余 **1**、`tool-order` 余 **1**、
+  `resume` 余 **3**、`message-projections` 只余 `:62` 不变。
+- ⚠️ **改记**：`request-freeze` 的 `registered=false` 虚拟流档旧判也说反
+  （`LlmRuntime.StreamWithRegistration` 的 `Waterfall(StreamEvent, ...)`
+  短路就是上游 `llm/stream` 虚拟流的等价物），但只有 1 档、凑不成三条 ⇒ 留余账。
+- ⚠️ **维持原判**：`agent-default-model` 三条逐格复核后 `C264` 仍是真缺口
+  （`ModelSelectionTests`／`ConfigInjectionAndReplayTests`／
+  `CallConfigResolutionTests` 都不是 `configEditor.edit` 的等价物）。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「挂不住」要具名到哪一种阻塞**：§262 用的是占线程的**同步**阻塞，
+  而 §276 之后 `TaskCompletionSource<PreStepDecision>` 是**异步**闸门；
+  「`Assemble` 同步」这个产品事实没错，「没有缝」的结论说反了。
+- ⚠️ **「删了绿」先数别处有几道门**：`signal.ThrowIfCancellationRequested()`
+  在 `ReactLoopAgent` 里有 19 处，删一处绿得有理 ⇒ 换落点，别补夹具。
+- ⚠️ **一条规则写了多遍时，判据要钉在「只有这一遍才走的那个后果」上**：
+  五条上游 `it` 的后果逐字相同，本仓拆成「挂住期间中间态／同一令牌翻转／
+  放行后加料消息零落盘」三组，每组配独立正对照。
+- ⚠️ **骨架第十四次 `importlib` 复用**：`UNSTABLE` 整表重置、
+  `COLLATERAL` 一律从日志 `ast.literal_eval` 自动生成；
+  两个 `ONLY` 探测不能并发（同一 `STEM.lock`）。
