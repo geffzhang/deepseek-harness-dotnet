@@ -30661,3 +30661,183 @@ T3 另补「全 same-tick／全 settled／交替」三组都得到同一映射
 - ⚠️ **「两条回合编号判过」≠「任意 N 条消息在三种调度下都一消息一回合判过」**：
   `BoundaryObserverContainmentTests` 的 `new List<long>{1,2}` 是观察者抛错场景的补格，
   不判同步 burst、不判 `userMessageCountsByTurn`、不判状态轨迹。
+
+## §275 `packages/core/session/tests/properties.spec.ts` 的会话日志性质三条：任意日志重放派生逐位一致、end-seed 幂等重开、非消息事件任意交错都不改派生历史（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 把「6 条同 describe」逐格判重，只落三条真缺口
+
+§274 收口 `agent-loop/tests/properties.spec.ts` 之后，余账里写的
+「`session/tests/properties.spec.ts` 6 条留待按 §198 判重」其实是
+**一个 `describe('Session properties')` 的 6 条**（`:100`／`:107`／`:115`／
+`:126`／`:136`／`:161`），比 §274 更容易凑一族。按 §198 不按包名猜、逐格重判：
+
+| 上游格 | 既有落点 | 判定 |
+|---|---|---|
+| `:100` deriveMessages is deterministic | `SessionTests.DeriveMessages_ReturnsAFreshArrayEachCall` 的 `Assert.Same(first[0], second[0])`（共享冻结投影，**比 JS 深比较更强**）＋ §272 `SessionDerivedCacheTests` 的逐位 `Project` | 已覆盖，不重复落 |
+| `:107` seq 严格单调且从 0 连续 | `SessionTests.Append_AssignsSeqAndTime_AndIsTheSeqEqualsLengthContract`（两条事件逐位判 seq 与 `EventAt`）＋ `Seed_RejectsANonContiguousSeq` | 覆盖大半，只剩「任意 25 条逐位」这一格且恒真 |
+| `:115` replay-from-seed reproduces the derivation identically | `SessionTests.SeededReplay_ReproducesTheHistoryAndAppendsOneMarker` 只判 `Assert.Equal(original.DeriveMessages().Count, replayed.DeriveMessages().Count)` | ⚠️ **只比条数、不比内容** ⇒ 真缺口 |
+| `:126` replaying a log that already ends in end-seed adds no further marker | `SessionTests.ExplicitlyEmptySeed_GetsAResumeMarker_AndIsNotAFreshSession` 里的 `reopened` | ⚠️ **空 seed 特例**，只判 `Assert.Single` 与一条事件值相等 ⇒ 真缺口 |
+| `:136` non-message events never affect derived history (any interleaving) | `SessionTests.DeriveMessages_WalksTheSurface_NotTheRawLog` | ⚠️ **一种固定交错**，只判 3 条消息的类型 ⇒ 真缺口 |
+| `:161` every derived message has a known role and is frozen | `Object.isFrozen` 在本仓无等价物；`sealed record`＋`init`-only 已由类型系统保证 | 等价后果由 §272 T3 的 `Assert.Same`／`Assert.NotSame` 判过 |
+
+**三条不变量逐一点名**：
+**Count 相等 ≠ 派生内容逐位一致**；
+**空 seed 特例 ≠ 任意长度日志的幂等重开**；
+**固定交错 ≠ 任意交错（且保持各流相对顺序）**。
+⇒ 落 `:115`／`:126`／`:136`，六条整 `describe` 收口（落 3、另 3 判为既有覆盖）。
+
+### 三条上游字面量
+
+```
+:119  expect(replayed.deriveMessages()).toEqual(original.deriveMessages())
+:121  expect(replayed.snapshotEvents().slice(0, original.seq)).toEqual(original.snapshotEvents())
+:122  expect(replayed.seq).toBe(original.seq + 1)
+:132  expect(twice.snapshotEvents()).toEqual(once.snapshotEvents())
+:156  expect(withNoise).toEqual(clean)
+```
+
+期望值全部**动态生成**（`Project(original.DeriveMessages())` 等），
+不把 N 写死；上游 `logArb = fc.array(anyEventArb, { maxLength: 25 })`
+⇒ 固定边界样本 `1`／`6`／`25` 条；`:136` 两条流各 `maxLength: 12`
+⇒ `(1,0)`／`(1,1)`／`(3,6)`／`(6,12)`／`(12,12)` 五组
+× 四种确定性交错（噪声优先／消息优先／交替／固定伪随机，共 20 个 case）。
+
+### 形状差：均为夹具写法等价物，不新增差异号
+
+- `fc.assert(fc.property(...))` ⇒ 按 `minLength`／`maxLength` 取固定边界样本
+  （§274 同一套口径），**期望值仍动态生成**。
+- `fc.infiniteStream(fc.boolean())` ⇒ 按 `(mi, ni)` 确定性取流的
+  `TakeNoise(strategy, messageIndex, noiseIndex)`；四种策略都保持各流相对顺序。
+- `messageEventArb` 四支 ⇒ `UserMessageEvent`／无 `Usage` 的
+  `AssistantMessageEvent`／带 `TokenUsage(1,1)` 的 `AssistantMessageEvent`／
+  `ToolResultEvent` 轮换；`nonMessageEventArb` 五支 ⇒ `TurnStartEvent`／
+  `TurnEndEvent(1, CompletedTurnEnd)`／`StepStartEvent`／`StepEndEvent`／
+  `AssistantAttemptEvent` 轮换。
+- 上游 `assistant/attempt` 带一条 `text-chunks` 流 ⇒ 本仓空流：
+  它不带 `SurfaceOp`、不进表面，观察面逐位不变。
+- `toEqual` 深比较 ⇒ 逐字段压到内容块一级的 `Project`／`ProjectEvents`
+  （本仓 `Message` 是 record、`Content` 是容器字段、record 默认按**引用**比，
+  与 §272 同一套写法；`ProjectEvents` 另压 `Type`／`Seq`／`SurfaceOp` 形状／
+  `Usage` 有无／`SessionEndSeedEvent.Inherited`）。
+- `Session.create(id, seed)` ⇒ `Session.Create(id, seed)`；
+  `snapshotEvents().slice(0, original.seq)` ⇒
+  `SnapshotEvents(SessionLogOffset.Zero, original.Seq)`。
+
+### 判据补格（上游没断过的那一半）
+
+- **T1** 补「原始派生非空」与「派生条数恰等于消息事件数」两个正对照
+  （否则两条空列表的相等是死断言）、`FirstLiveSeq`、末条是未继承的
+  `SessionEndSeedEvent`，以及**不经过 `Nodes` 折叠的逐事件投影 oracle**：
+  `original.SnapshotEvents().Select(original.DeriveEventMessage)` 逐条拼出再
+  `Project`。这是打破「两边对称比较」的独立路径，也是 M5 的判别性来源。
+- **T2** 补「`once` 末尾确实是 `end-seed`」正对照（否则「不再追加」是死断言）、
+  `once.Seq == twice.Seq`、`Assert.Single(twice.SnapshotEvents().OfType<SessionEndSeedEvent>())`、
+  以及两次重开后派生历史仍与 `original`／`once` 逐位一致。
+- **T3** 补「噪声真的进了日志」（`withNoise.SnapshotEvents().Count == messages + noise`）
+  与「消息流非空」两个正对照，以及**交错保持两流各自相对顺序**
+  （消息流与噪声流各按 `Shape` 逐位比）—— 上游 `:140` 注释明确要求
+  *preserves each stream's relative order (a random interleaving, not a fixed alternation)*，
+  少了这两格，交错器写错也会绿。
+
+⚠️ **错误补格的修正（单类首跑抓到）**：T2 最初补了
+`Assert.Equal(once.FirstLiveSeq.Value, twice.FirstLiveSeq.Value)`，实测
+`Expected: 1 / Actual: 2`。本仓 `FirstLiveSeq` 是**构造时 seed 的长度**，
+第二次重开把 `once` 的那条 marker 也算进继承前缀、必然前移一格 ——
+那正是「不再追加」的成因；上游 `:132` 根本不判它。
+按「形状差改钉等价后果」换成 `Assert.Single(...OfType<SessionEndSeedEvent>())`
+的直接后果，不留死断言、不新增差异号。
+
+### 生产接缝与变异方向：先问「这一刻有没有落差」
+
+`Session.Create(id, seed)`（`src/Dsh.Session/Session.cs:139-231`）逐条
+`SessionEventSnapshot.Capture` 脱钩 → `ValidateNext` → `_log.Add`，
+构造末尾 `:225-229` 在「seed 末尾不是 `SessionEndSeedEvent`」时
+`Append(new SessionEndSeedEvent())`；`DeriveMessages()`（`:445`）读
+`SurfaceManager.Nodes` 与 `ContentGeneration` 增量折叠。
+
+⚠️⚠️ **本片最值钱的一条：T1／T3 都是「两边对称比较」**。
+凡是对称地改 `DeriveMessages()`、或改 `SessionEventSnapshot.Capture`
+（它**同时**被 `AppendCore` 与 seed 循环调用）⇒ 两边一起变、
+**绿得有理**，不是漏判。有落差的方向只有三类：
+
+1. **只有 replay 才走**：构造末尾的 end-seed 追加闸门／seed 循环／
+   `FirstLiveSeq`（M1／M2／M3／M4／M7／M8）；
+2. **只有「含噪声」才走**：`SurfaceFold.ApplyPlan` 的 append 分支按相邻节点
+   seq 是否连续决定要不要加节点（M5）—— clean 的消息序列连续、
+   withNoise 不连续；
+3. **只有逐事件投影 oracle 才走**：oracle 不经过 `Nodes`（M5 同时打中它）；
+   非消息事件被折进表面且投影成消息（M6，两个 patch 合起来才有落差 ——
+   只改 `PlanEvent` 时 `DeriveEventMessage` 对它返回 `null`，派生不变 ⇒ 绿得有理）。
+
+### 变异四轮
+
+`porting/scripts/mut_session_properties.py`，只在 `src/Dsh.Session`
+一份 pristine（**27 个 `.cs`**），改到 `Session.cs`／`SurfaceFold.cs`／
+`SessionSurfaceGuards.cs` 三个源文件，只跑 `Dsh.Session.Tests.exe`。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | **7 红 0 绿 1 `BUILD-FAILED`**，七条 RED 全 `missed=[]`。M6 第一版用条件表达式 `? new SurfacePlan.Append(evt.Seq) : null` ⇒ `CS8604`（条件表达式推成 `Append?`，union 构造不收可空）⇒ 改显式 `if`。M1 第一版恒真闸门把 `ExplicitlyEmptySeed_...`（`reopened` 长度只有 1）也打红 ⇒ 收窄成「末尾是 marker **且**长度 > 1 才补」。其余五条 `extra` 全是同因既有落点 ⇒ 逐条点名补 `COLLATERAL`。 |
+| 第二轮 | **8 红 0 绿**，M1–M5／M7／M8 全 `missed=[] extra=[]`；只剩 M6 的 **11 条同因 `extra`**。按堆栈逐条确认：`Assert.Null` 拿到 `UserMessage`、`Assert.Single` 拿到 2 条、`Assert.Empty` 非空、派生条数 3→4／2→3、替换区间文案变化，全部来自「`TurnStartEvent` 被折进表面并投影成一条新建 `UserMessage`」；T1／T2 一起红也同因（新建消息的 `Guid` 每次不同 ⇒ `Project` 里那格逐位不等）⇒ 如实补 11 条、标 `RED-BUT-COLLATERAL`，不改宽 `expected` 去躲、不删变异。 |
+| 第三轮 | **`ALL DISCRIMINATING`**：8 红 0 绿、八条全 `missed=[] extra=[]`，`src` 还原归零。 |
+| 第四轮 | 稳定性复跑同样 `ALL DISCRIMINATING`。 |
+
+**判别性**由 M1（零 collateral、只红 T2）独立钉住幂等闸门，
+M5（唯一一条同因既有落点 `DeriveMessages_WalksTheSurface_NotTheRawLog`）
+独立钉住 T1 的 oracle 分岔与 T3 的噪声落差，
+M2／M3／M7／M8 在「只有 replay 才走」的四条不同接缝上各自独立红；
+M4／M6 是宽变异，如实记同因落点、**不冒充判别性证明**。
+
+### 第 144 次整份与收口
+
+全量 `dotnet build Dsh.slnx --no-incremental` **0 警告 0 错误**（3 分 01 秒）
+之后整份**首跑一次全绿**：45 工程 **5,888 / 5 / 0（总 5,893）**，
+逐行相加＝合计，只动 `Dsh.Session.Tests` 一格 335 → **338**、
+其余 44 格逐位一致；`dsh-tests-144.log` 里 `[FAIL]` 计数 **0**，
+没有出现 §272／§273 那种冷构建偶发红 ⇒ 按 §252 **不触发自愈**、
+不 A/B 不归因、也不为「凑一次重跑」再造读数。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+
+`slnx` 91 ＝ `src` 42 ＋ `test` 49 ✓；
+`diff_register.py check` **404 条、硬错误 0**；`git diff --check` 干净；
+`src` **一行没改**（连续第三十四片）。
+
+⚠️ **基线表插行位置**：`compare_baseline_196.py` 用 `setdefault` 取同名
+第一行 ⇒ `Dsh.Session.Tests` 的新行 `| 338 |` 插在中部 `| 335 |` **之前**
+（不是表头，表头那几行是 `Dsh.AgentLoop.Tests` 的新→旧历史快照）；
+第 144 次刷新记录插在第 143 次之前。
+
+### 余账
+
+- `session/tests/properties.spec.ts` 的 6 条整 `describe` 收口：
+  `:115`／`:126`／`:136` 一比一落判据，`:100`／`:107`／`:161` 逐格判为
+  既有覆盖 ⇒ 该 spec 归零。
+- `interception` 余 **14**、`derived-cache` 第二 `describe` 余 **3**、
+  `tool-order` 余 **1**、`contract-regressions` 余 **20** 不变；
+  `agent-loop/tests/properties.spec.ts` 已于 §274 归零、`scoped` 0；
+  三条主线维持封口。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「对称比较」是变异设计的一等判据**：T1／T3 都是两边比较，
+  写变异前先问「这一刻有没有落差」。`SessionEventSnapshot.Capture`
+  同时服务 `AppendCore` 与 seed 循环 ⇒ 改它必然两边一起变；
+  要有落差只能打「只有 replay 才走」「只有含噪声才走」「只有 oracle 才走」。
+- ⚠️ **「Count 相等」是最常见的假绿**：既有 `SeededReplay_...` 判了
+  `Seq + 1`、`FirstLiveSeq`、逐字段事件数据，唯独派生消息只比条数；
+  本片用逐字段 `Project` 把内容这一半补上。
+- ⚠️ **本仓特有的形状别硬抄上游**：`FirstLiveSeq` 是构造时 seed 长度，
+  第二次重开必然前移一格；上游 `:132` 不判它 ⇒ 补格要改钉
+  「marker 恰好一条」的等价后果，别把实现细节写成期望值。
+- ⚠️ **属性测试换固定样本时，交错策略要能证伪夹具本身**：
+  只判 `withNoise == clean` 时，「噪声根本没 append」「交错器丢了事件」
+  都会绿 ⇒ 必须补「噪声真进了日志」与「两流各自相对顺序保持」两格。
+- ⚠️ **`CS8604` 的另一种形状**：C# 15 `union` 的事例构造器不收可空，
+  条件表达式 `? new SurfacePlan.Append(...) : null` 会把类型推成 `Append?`
+  ⇒ 改显式 `if` 才编译得过；构建失败只看退出码并另存原始输出。
+- ⚠️ **宽变异的 `extra` 里出现本片判据也要如实记**：M6 让 T1／T2 一起红
+  是「新建 `UserMessage` 的 id 每次不同」这一因的后果，按堆栈确认后
+  逐条补 `COLLATERAL`，不改宽 `expected` 去躲、不删变异。
