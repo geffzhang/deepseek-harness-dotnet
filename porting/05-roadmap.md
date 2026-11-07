@@ -32463,3 +32463,201 @@ M1／M3／M4 放宽池上限是跨既有判据的宽变异 ⇒ 按实测逐条�
 - ⚠️ **变异骨架第七次 `importlib` 复用**：本片只在
   `src/Dsh.AgentLoop` 30 个 `.cs` 一份 pristine 里，改到两个源文件，
   骨架一行没改；`--check` 8 个锚点各命中 1 次。
+## §284 `properties.spec.ts` 的 schema DSL 属性三条：编译器与校验器都是总函数、生成器与校验器对偶（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 重判「余两格」里的属性测试族
+
+§283 收口 `tool-calls.spec.ts` 之后，主线余账是 `loop` **1**、`coverage-edges` **6**、
+`contract-regressions` **17**、`interception` **8**、`tool-order` **1**、`resume` **3**
+—— 每个 `describe` 最多 2 条，按「支线凑不成一族就换族」都取不了。于是按 §198
+重扫 68 个 core spec，把「按文件名零引用／早期按行数判过全份 ✅／账本判结构性挡住」
+三类旧判断按**代码路径**与**观察点**逐格重判；`session.spec.ts`、`surface.spec.ts`、
+`tools.spec.ts`、`cancel.spec.ts` 的余格判为既有覆盖或夹具过重，
+而 `packages/core/tools/tests/properties.spec.ts` 的 6 条同 `describe` 里，
+**本仓 `AuthorSchemaTests` 只有固定单点样本**：
+
+| 上游条目 | 逐格判重 | 判定 |
+|---|---|---|
+| `:115` 每一层 `required` 都等于 `required:true` 键 | `AuthorSchemaTests.CollectsRequiredNamesInDeclarationOrderAndOmitsTheKeywordWhenEmpty` 判 root 层声明序；嵌套逐层只有固定样本间接读到 | 单点覆盖，留余账 |
+| `:130` conversion is total（`specArb(3)`） | 既有测试只用一张固定 spec，**没有「一套样本 × 不抛」** | **取（T1）** |
+| `:136` validateArgs is total（`specArb(2)` × `fc.anything()`） | `ValidateArgsLabelsTheImplicitRootAsAnAnonymousRoot` 判四个具体 args 的文案，不判任意输入 | **取（T2）** |
+| `:142` 生成器 ↔ 校验器对偶（`validArgsForSpec`） | 本仓没有 `validArgsForSpec` 生成器，更没有「每个 spec 生成的 args 都过校验」 | **取（T3）** |
+| `:151` 删必填键必被点名拒收 | 上游组合性判据；本仓以 T3 的配套正对照落地（**不新增号**） | 并进 T3 |
+| `:166` 非对象顶层必被拒 | 上游组合性判据；本仓以 T2 的正对照落地（**不新增号**） | 并进 T2 |
+
+三条同 `describe`、同写一条规则：**作者方言的编译器与参数校验器对任意形状、任意输入
+都是总函数；生成器（只读作者方言）给出的合法 args 必须被校验器（只读编译后的
+JSON Schema）全数放行**。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `AuthorSchemaTests` 的三条相关判据都是**固定单点样本**：一条判 root 层 `required`
+声明序、一条判四个具体 args 的文案、一条判一个嵌套 args。上游 `fc.property` 的牙齿在
+「任意形状都不抛」与「生成器 × 校验器全组合」，单点样本只证明一个形状不抛 ⇒
+**「单元判据 ≠ 属性组合判据」**。
+② `JsonSchemaValueValidationTests` 直接喂 `JsonSchemaNode`（已编译的**原始 JSON
+Schema**），不经过 `AuthorSchema.CompileParameterSpec` ⇒ 编译器与校验器之间的
+**绑定**没被判过；本片 T2／T3 都经 `ValidateArgs(spec, args)` 的作者方言入口。
+③ `JsonSchemaSubsetTests` 判「子集守卫」的违规文案，`PyTypesTests`／`TsTypesTests`
+判类型投影，都不判「作者方言 → 编译结果 → 实参校验」这条整链。
+④ §283 账本把 `properties.spec.ts` 记为「余两格、凑不成一族」——**旧判断说反了**：
+按 §198 逐格对撞后，三条组合性判据是真缺口；「凑不成一族」只适用于主线余账。
+
+### 三条上游字面量
+
+```
+:130  fc.assert(fc.property(specArb(3), (spec) => {
+        expect(() => parameterSchemaSpecToJsonSchema(spec)).not.toThrow()
+      }))
+
+:136  fc.assert(fc.property(specArb(2), fc.anything(), (spec, args) => {
+        expect(() => validateArgs(spec, args)).not.toThrow()
+      }))
+
+:142  fc.assert(fc.property(
+        specArb(2).chain(spec => fc.tuple(fc.constant(spec), validArgsForSpec(spec))),
+        ([spec, args]) => {
+          expect(validateArgs(spec, args)).toEqual([])
+        },
+      ))
+
+:151  expect(violations.some(v => v.includes(`"${victim}"`))).toBe(true)
+
+:166  expect(validateArgs(spec, notAnObject).length).toBeGreaterThan(0)
+```
+
+### 形状差（均为夹具写法等价物／等价后果，不新增差异号）
+
+- ⚠️ `fc.assert(fc.property(specArb(depth), ...))`／`fc.anything()` ⇒ 手写
+  **8 个边界样本表 × 8 个输入**，按上游 `minLength`／`maxLength`／`depth=1..3`
+  取边界形状：flat-scalars／all-optional／enum-and-const／one-of-and-integer／
+  nested-object／nested-array／deep-two-levels／json-leaf。
+- ⚠️ `validArgsForSpec` ⇒ 手写 `ValueFor` 递归生成器（**只读作者方言**、
+  必填键总在场）；校验器只读编译后的 JSON Schema ⇒ 两条**独立路径**，
+  这是「独立 oracle」而不是「两边对称比较」（§275 先例）。
+- `expect(() => ...).not.toThrow()` ⇒ 直接调用后判返回值形状与违规列表：
+  `Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(node.Raw)`、
+  `Assert.NotNull(violations)`；`toEqual([])` ⇒ `Assert.Empty`；
+  `violations.some(v => v.includes(...))` ⇒
+  `Assert.Contains(..., v => v.Contains(..., StringComparison.Ordinal))`。
+- ⚠️ 上游 `as never` 的非法标量在本仓强类型上不可表达（`C113` 已登记形状），
+  本片不取；`fc.anything()` 的覆盖面用 `null`／`string`／`long`／`bool`／
+  `object?[]`／空字典／未知键字典／`("a", 1)` 八种输入等价。
+- ⚠️ **长嵌套样本写分步辅助方法**（`NestedObject()`／`DeepTwoLevels()`）：
+  两次编译失败都是手写 `Schema(...)` 深层括号失衡（`CS1525`／`CS1026`／
+  `CS1003`），改成分步构造后 0 警告 0 错误；不是生产问题。
+
+### 三条判据与补格
+
+`test/Dsh.Tools.Tests/SchemaDslPropertiesTests.cs`（新建 3 条 `[Fact]`，
+工程 358 → **361**，单类 **3/3**）：
+
+1. **`CompileParameterSpecIsTotalForEverySpecShape`**（`:130`）：8 个样本逐个
+   `CompileParameterSpec` 不抛；根 `type == "object"`、根**不**声明
+   `additionalProperties`、`properties` 条数恰等于作者 spec 条数且每个键都在、
+   `required` 数组按声明序逐字、全可选样本**整个键缺席**、8 个样本名逐字。
+   补格：属性真的编译出来＋`required` 逐字＋全可选缺席＋样本计数与名单，
+   防「裸夹具也绿」。
+2. **`ValidateArgsIsTotalForEverySpecAndAnyInput`**（`:136`）：8 × 8 组合
+   逐个 `ValidateArgs` 不抛、违规列表非 null、`pairs == 8 * 8`；
+   `:166` 的正对照钉 `["\"arguments\" must be an object"]` 逐字，
+   合法 args 零违规。补格：组合数逐字＋两个正对照，防「什么都没校验」。
+3. **`GeneratedArgsPassValidateArgsForEverySpecShape`**（`:142`）：每个样本
+   `ValidArgsFor` 真的按必填键产键且非 null；独立 oracle 判
+   `ValidateArgs(spec, args)` 零违规；`:151` 的配套判「删掉第一个必填键
+   必被点名拒收」；8 个样本名逐字、`checkedRequired == 7`（8 个里只有
+   1 个全可选）。补格：生成器产键＋删键必红＋计数逐字。
+
+### 生产接缝链
+
+`AuthorSchema.CompileParameterSpec(object?)` → `CompilePropertyMap` →
+`RunSchemaCompiler` 的显式任务栈（`VisitPropertyMap` 倒着压属性任务 ⇒
+出栈即声明序）→ `VisitProperty` 收集 `required` → `FinishPropertyMap`
+只在非空时装 `required` → 入口把 `CompiledPropertyMap.Required` 放进
+root 字典 → `JsonSchemaGuard.AssertSupportedJsonSchema`。
+`AuthorSchema.ValidateArgs(object?, object?)` =
+`JsonSchemaValueValidation.Validate(CompileParameterSpec(spec), args, path: string.Empty)`；
+`DiagnosticPath` 把空串读成 `arguments`，`PropertyPath` 在空串下不加前导点；
+无 `type` 的无约束节点（`json` 叶）走 `SafelyIsLossless` 放行，
+`oneOf` 帧在收尾时判 `frame.Matches == 1`。
+
+`porting/scripts/mut_schema_dsl_properties.py`（8 条变异，只在
+`src/Dsh.Tools` **35 个 `.cs`** 一份 pristine 里，改到
+`AuthorSchema.cs`／`JsonSchemaValueValidation.cs`）。
+骨架**第八次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`
+（§277 首创、§278–§283 沿用）：覆盖 `SOURCES`／`FILES`／`TOTAL_FLOOR`／
+`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY` 后一行没改；
+`--check` **8 个锚点各命中 1 次**。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=8 GREEN=0 OTHER=0`、**8 PROBLEM(S)**、零 `TIMEOUT`／`BUILD-FAILED`、零 `missed` —— 8 个问题全是**同因 `extra`**：M1 2 条（root `required` 声明序／重复子 schema）、M2 5 条（属性声明序敏感的 TS／Python 投影判据）、M3 2 条（隐式参数根开闭／重复子 schema）、M4 2 条（畸形实参拒收／匿名根标签）、M5 2 条（`LabelsTheImplicitRootAsArguments`／`ValidateArgsLabelsTheImplicitRootAsAnAnonymousRoot`）、M6 7 条（缺必填项文案逐字）、M7 2 条（`oneOf` 语义）、M8 27 条（凡把值送进无 `type` 约束节点的判据）。按实测逐条点名补 8 组 `COLLATERAL`（共 **49** 条），不预判、不改宽 `expected` 去凑、不补夹具、不删变异；零 `missed` ⇒ 三条判据的 `expected` 一条都不收窄。 |
+| 第二轮 | 按实测补完 `COLLATERAL`、`UNSTABLE` 整表重置后，`--check` 8 个锚点各命中 1 次；**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各 `361 / 0 / 0`，无 `TIMEOUT`、无自愈，`src` 与 pristine **35 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M1／M2／M3 分别只打 T1 的「全可选 `required` 缺席」「声明序」「根不声明开闭」三格；
+M4 同时打 T2（`"arguments" must be an object` 逐字）与 T3（`"value.a"` 不含 `"a"`）；
+M5 只换匿名根标签、只打 T2，T3 的 `PropertyPath` 仍吃空串 ⇒ **绿得有理**；
+M6 只打 T3 的「违规里点名必填键」；M7 只打 `one-of-and-integer` 样本、
+M8 只打 `json-leaf` 样本 ⇒ 二者都只红 T3，T2 的正对照只用 `flat-scalars`。
+⚠️ **M8 是宽变异，标 `RED-BUT-COLLATERAL`**：「无 `type` 约束节点一律判违规」是全仓共用的
+收口，27 条 `extra` 全是「把值送进无约束节点」的同因既有落点，逐条点名，
+不冒充窄判别性证据；窄判别性由 M1／M2／M3／M5／M6／M7 独立证明。
+⚠️ **「单元判据 ≠ 组合判据」在变异侧也成立**：M1／M2／M3 打到的既有落点都是固定单点
+样本，而 T1 的「8 个形状都不抛 ＋ 逐字段」是组合性判据；只靠既有判据，
+改 `required` 形状未必能红。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5915 通过 / 5 跳过 / 0 失败**
+（总计 **5920**），逐行相加＝合计；只动 `Dsh.Tools.Tests` 一格
+358 → **361**，其余 44 格逐位一致。
+
+⚠️ **整份首跑（`dsh-tests-153.log`）有 1 条偶发红**：
+`Dsh.AgentLoop.Tests.AFullFinishErrorReachesEveryObserverWithItsFiveFields`
+报 `service "llm" has no isolation label`，是 `C294` 冷构建首跑的已知症状
+（`FLAKY` 族；§284 只新增 `Dsh.Tools.Tests` 的文件，`src` 0 改动，
+与它无因果）。按 §252 三重证伪：原始输出另存
+`dsh-red-Dsh.AgentLoop.Tests.txt`；**同一 exe 无变异连跑三次**
+（`s284-agentloop-rerun-1..3.txt`）均 `410 / 0 / 0`、零 `[FAIL]`；
+再**自愈重跑整份一次**（`dsh-tests-153-retry.log`，首次输出完整保留）⇒
+`5915 / 5 / 0`，逐格对撞首跑只有那一格 `Failed: 1 → 0`、
+其余 44 格逐位一致。不 A/B 不归因、不删变异、不改宽口径。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第四十三片）。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **153** 次刷新记录插在第 152 次之前，`| 361 |` 历史行插在
+同名旧行 `| 358 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `tools/tests/properties.spec.ts` 6 条里 `:130`／`:136`／`:142` 由本片落判据，
+  `:151`／`:166` 并进 T3／T2 的正对照；只余 `:115` 的「嵌套逐层 `required`
+  等于 `required:true` 键」一格（固定单点覆盖）。
+- `tool-calls` rolling pool、`plugin-records`／`developer-header` 余 0、
+  `loop` 余 **1**、`coverage-edges` 余 **6**、`contract-regressions` 余 **17**、
+  `interception` 余 **8**、`tool-order` 余 **1**、`resume` 余 **3** 不变。
+- `message-projections.spec.ts` 只余 `:62` 的 fiber 卸载一族；
+  `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「固定单点样本」≠「属性组合」**：既有判据用一张 spec 判「不抛」，
+  上游 `fc.property(specArb(3), ...)` 判的是任意形状都不抛；按 §198 要按
+  **观察点**判重，不能按「这个函数被测过」判重。
+- ⚠️ **「生成器与校验器是两条独立路径」才叫独立 oracle**：生成器只读作者
+  方言、校验器只读编译后的 JSON Schema；若两边共享同一份结论，
+  `Assert.Empty` 会变成对称比较、绿得有理。
+- ⚠️ **总函数判据必须配正对照**：只判「不抛」时，把校验器换成
+  「永远返回空列表」也全绿；T2 补「非对象顶层真的产生违规」、
+  T3 补「删必填键真的被拒」才把牙齿露出来。
+- ⚠️ **「余两格、凑不成一族」这类账本旧判断要按代码路径重判**：§283 对
+  `properties.spec.ts` 的判重漏掉了三条组合性判据；本片按 §198 逐格对撞后
+  取到一族。
+- ⚠️ **变异骨架第八次 `importlib` 复用**：本片只在 `src/Dsh.Tools`
+  35 个 `.cs` 一份 pristine 里，改到两个源文件，骨架一行没改；
+  `--check` 8 个锚点各命中 1 次。
