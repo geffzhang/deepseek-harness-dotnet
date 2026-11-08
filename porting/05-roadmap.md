@@ -34607,3 +34607,183 @@ M5（`AbortCause` 换 user）／M6（终局换 completed）分别钉「原因身
 - ⚠️ **旧账本里的「结构性挡住」要按最新章节复核**：`:914`／`:942`／`:971`
   早在 §265 已整族收口，§263 那句「`internal/dispatch` 只是诊断 Emit」
   不能再被当成余账理由；报数前逐格对撞到判据名，别只数章节标题。
+
+## §295 `interception.spec.ts` 的 durable append 失败三条：异常逐字冒到调用方、零日志与两个 inbox 队列原封不动、一次性失败不许挡住下一次入站（判据 3 条、变异 8 条 8 红）
+
+### 选片：第十二次「旧判断被证伪后回头重判它压住的其它族」
+
+§294 收口 `:375` 之后，主线余账是 `contract-regressions` **8**、
+`coverage-edges` **3**、`resume` **3**、`loop` **1**、`tool-order` **1**，
+`request-freeze` 余 `:136` 与虚拟流档、`interception` 只余 `:475`、
+`properties.spec.ts` 只余 `:115`。按 §198「JS 特有形状先搜后来已落地的等价物」
+逐格回看，最该重判的是被判成「<c>vi.spyOn(agent.session, 'append')</c> 在本仓
+`Session.Append<T>` 非虚方法上仍无等价替换」的 **`interception.spec.ts :475`**：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`interception.spec.ts` 的 `describe('agent/pre-step')` 尾部 `:475`** | 旧判「vi.spyOn 无等价物」说反了：§265 的 `PreCommitBoundaryVetoTests.InstallVeto` 用的是 `Context.On("internal/dispatch", ...)` 提交前否决钩子，正是「让一次 append 在提交之前抛」的等价物；本仓 `Followup → Send → Inbox.Splice → Mutate → Session.Append(splice)` 是**同步**链，所以上游 `expect(() => send(...)).toThrow()` 的同步抛在本仓真能观察到，不必降级成异步形状差；`onlyFirst` 就是 `mockImplementationOnce` 的等价物。按 §291「判据单位是观察点」，一条 `it` 有五格（异常逐字／`events == []`／`nextTurn == []`／`nextStep == []`／`status == idle`），再加「只抛一次」的补格，凑得出三条同族判据 | **取** |
+| `contract-regressions` 余 8（`:206`／`:259`／`:60`／`:429`／`:750`／`:1043`／`:1137`／`:1239`） | 逐格对撞：`:206`／`:259` 与 `AbortedToolBatchContextsTests`（`:82`／`:132`／`:187`）高度重叠（都是 post-execute context 停在 inbox、inject 不落盘、aborted 终局）；`:60` 的 `ReplayEnvelope` 保真已由 `AssistantStreamAttemptTests`／`MaxTokensAnchorTests`／`Dsh.Ai.*` 多层判过；`:440` 的 `has no provider/model` 已落，`:429` 的 adapter 查重只剩单格；`:750` 是编译期 `switch` 窄化；`:1043`／`:1137` 与 `FailedPathBoundaryRecoveryTests`／`PreCommitSettlementVetoTests` 同族；`:1239` 的 `ToolCallId` 已被 `ToolInterceptionContextsTests` 逐位判过 | 单格／既有同族，维持原判 |
+| `coverage-edges` 余 3、`:136`／虚拟流档、`properties :115`、`loop`／`tool-order` 各 1、`resume` 3 | `:254`／`:276` 与 `StepStreamingTests.LetsCancellationWinOverARetryAction` 既有同族、`:452` 的 hostile getter 在本仓 `ReactLoopAgent.ErrorChain` 只是一行 `error.Message`（哨兵在 `Dsh.Ai.HarnessErrors.RenderChain` 的启动报告链）；`:136` 要 `vi.spyOn(values,'deepFreeze')` 让第一次遍历抛，本仓 `_frozenMessages.Add` 不抛；虚拟流档只有 1 档；`:115` 是 `fc.assert` 随机属性框架；`resume` 三条是 `C363` 效果树／win32 skip／持久化调度失败补偿 | 单格／真·结构性挡住 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`agent-default-model`（3 条） | TS 编译器 API 与导出面枚举、构建期生成器、`configEditor.edit` 级持久化设施全库零命中 | `C264` 真·结构性挡住 |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第十二次应验**：§284 推翻
+`properties.spec.ts`、§285 推翻 `request-reconstruction.spec.ts` 的「余格分散」、
+§286 推翻 `interception` `:123`／`:175`／`:250`、§287 推翻
+`request-freeze` 的 `Object.isFrozen`、§288 推翻「CLR 结构上不可表达」、
+§289 推翻 §285 自己写下的「夹具重」、§290 推翻 §262 的「同步阻塞死锁」、
+§291 推翻「只余一格 ⇒ 不算一族」、§292 推翻「账本零引用且笼统记作 2 条」、
+§293 推翻 §292 自己写下的「留余账另片重判」、§294 推翻 §267 的
+「夹具重、要跨 describe 凑」，本片推翻的是**「`vi.spyOn(session.append)` 在 C#
+侧没有等价替换」**——等价物不是替换方法本身，而是**同一次提交之前的否决钩子**，
+且它早在 §265 就已落地并被当成常规夹具使用。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `PreCommitBoundaryVetoTests` 三条（`:914`／`:942`／`:971`）否决的是
+`turn/start`／`step/start`／`step/end`，且**Followup 先落一条 splice 成功**
+（头注明写「别写整份日志为空」），判的是「回合边界不许凭空出现」；
+本片否决的正是**第一条 splice**，判的是「同一条消息不许进 inbox、不许留痕」。
+② `PreCommitSettlementVetoTests` 三条判结算类事件被拒后的恢复／重试，
+不碰 inbox 的入站路径。③ `ThrownValueSettlementTests`（§288）用持久闸门否决
+`turn/start`，两条输入仍留在 inbox。④ `ReactLoopInboxTests` 全是**离线**
+`Session.Create` ＋手写 `AgentInboxSplicedEvent` 的读侧投影，一次整条循环都没跑。
+⇒ 「提交前否决回合边界判过」≠「入站 durable append 失败判过」。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游 `vi.spyOn(agent.session,'append').mockImplementationOnce(() => { throw })`
+  ⇒ 本仓 `Context.On("internal/dispatch", ...)` 在 `session/event` 解析阶段对
+  `agent/inbox/spliced` 抛一次（§265 同款）；`onlyFirst` 是
+  `mockImplementationOnce` 的等价物。
+- 上游抛裸 `new Error('append unavailable')` ⇒ 本仓抛
+  `InvalidOperationException` 并逐字钉住文案（§288 同款）。
+- 上游 `harness(adapter)` ⇒ `new ReactLoopAgent(...)`（`C264`，§237 惯例）；
+  `events(agent) = session.snapshotEvents()` ⇒ `SnapshotEvents()`；
+  `agent.inbox.nextTurn/nextStep` ⇒ `Agent.Inbox.NextTurn/NextStep`；
+  `agent.status` ⇒ `Agent.Status`。
+- 上游没有断过「`mockImplementationOnce` 之后还能不能用」⇒ 本片补 T3：
+  第二次入站必须真的进 inbox、真的跑完一趟回合、两条 splice 逐格可辨。
+- 一条 `it` 按观察点拆成三条同族 `[Fact]`（异常与零事件／两个队列与 Idle／
+  一次性失败后的续跑），**不虚增报数**（§289／§291–§294 先例），
+  每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：否决闸门真的在 `agent/inbox/spliced` 上命中过恰好一次（正对照，
+  否则「Followup 什么都没做」也会凑出零事件）、零请求、零 `turn/start`、
+  异常文案逐字。
+- T2：两个队列**分别**逐格判空、零 `user/message`、零 `turn/end`、
+  `Idle`、零请求；仍带闸门命中正对照。
+- T3：闸门命中两次以上但只有第一次抛（正对照）、请求恰好一趟、
+  `UserTexts` 逐字 `['survives']`、**两条 splice 的位置与载荷逐格可辨**
+  （首跑实测写成一条是错的：入站插入一条、回合认领取走一条，
+  第一条 `Inserted == ['survives']` 且 `RemovedCount == null`，
+  第二条 `Inserted` 空且 `RemovedCount == 1`）、末条派生消息是 assistant、`Idle`。
+- ⚠️ **有界等待要真有界**：`WaitBoundedAsync` 用
+  `Task.WhenAny(pending, Delay(5s))` 判赢家，超时就红。
+
+### 生产接缝链
+
+`ReactLoopAgent.Followup(message)` → `Send(message, NextTurn, wakeup: true)`
+算 `wakingAfterAbort` 与 `resolvedTarget` 后调
+`Inbox.Splice(resolvedTarget, int.MaxValue, 0, [message])`，
+再 `WakeDriver(...)`。`ReactLoopInbox.Mutate` 从 `InboxProjectionUnit` 读
+`Current()`，归一化 `start`／`deleteCount`，检查跨两条列表的身份唯一性，
+造 `AgentInboxSplicedEvent(target, actualStart, inserted)`，然后
+`var committed = _session.Append(splice);` —— 这是 durable append 的唯一落盘点。
+`Session.Commit` 先 `_surfaceManager.ValidateNext(evt)`，再
+`publication.ResolveEventCallbacks(evt)`（`Dispatch(EventEvent, DispatchMode.Emit, ...)`，
+**提交前**钩子在这里抛，`internal/dispatch` 观察者有权否决），
+然后才 `_log.Add(evt)`、`_eventsSnapshot = null`、
+`publication.InvokeEventObservers(evt, callbacks)`（**提交后**观察者，
+`InboxProjectionUnit.Apply` → `ApplySplice` 在这里把消息折进投影状态）。
+所以钩子抛时：日志没加、投影没更新、异常沿同步链冒到 `Followup` 调用方、
+`WakeDriver` 没执行 ⇒ 零事件、两个队列空、Idle。
+
+### 变异收口
+
+`porting/scripts/mut_failed_durable_append.py`（8 条变异，跨
+`src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`** 两份
+pristine，共 **57** 个文件，改 `ReactLoopAgent.cs`／`ReactLoopInbox.cs`／
+`InboxProjectionUnit.cs`／`Session.cs`／`SessionStore.cs`）。骨架**第十九次**
+`importlib` 复用 §276 的 `mut_staged_pre_step_input.py`：只覆盖 `STEM`／
+`PRISTINE`／`LOCK`／`OUT`／`SOURCES`／`TEST`／`RUNNER`／`FILES`／
+`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY`，
+骨架一行没改；`FLAKY` 沿用既有偶发族、`UNSTABLE` 整表重置。
+`--check` **8 个锚点各命中 1 次**。
+`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **440**（437 ＋ 3）。
+⚠️ 不打 `if (false)`（`CS0162` 不可达代码，警告即错误）；
+**TIMEOUT 一律换落点、不补夹具**（§253／§294 M8 教训）。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一版落点（`mut295a.log`） | **中止**。M2 用 `IReadOnlyList<Func<object?>>` 接 `Dispatch`（实际返回 `IReadOnlyList<EventCallback>`）⇒ `CS0266` BUILD-FAILED；M3「入站后不唤醒」／M4「跳过 splice」／M5「绕过 `Session.Append`」两次有界跑都 `TIMEOUT` —— 它们让**全仓**入站消息进不了 inbox 却仍 `WakeDriver`，`whenIdle` 等一条永不来的 idle 边（§265／§294 M8 同款）。按 §253 **换落点、不补夹具**；用 `s295-restore.py` 从两份 pristine 恢复 **57 个 `.cs`**（禁用 `git checkout --`）、清锁、复核锚点后再跑。第一轮 `M1 提交顺序颠倒` 是唯一红且无 TIMEOUT 的旧落点，保留。 |
+| 换落点 + 探测 | 8 条重新落成两类安全路径：「append 成功后 inbox 仍有消息」或「提交前钩子仍抛、只改提交后果」。先按 §289 **一次进程内串行** `python script.py M2 M8` 探测两个编译风险项（`mut295-probe.log`）：都 `RED`、`missed=[]`、无 BUILD-FAILED／TIMEOUT，BASELINE／RESTORE 各 `440 / 0 / 0`。 |
+| 换新后第一轮（`mut295b.log`） | `RED=8 GREEN=0 OTHER=0`、**8 PROBLEM(S)**，8 条 `missed=[]`；8 组 `extra` 全是同因既有落点（M1 9／M2 7／M3 35／M4 50／M5 44／M6 1／M7 152／M8 47，共 **345** 条）。M1 的 `extra` 含本片 T2／T3 ⇒ 宽变异如实补进 `expected`（§291 M4 先例）。⚠️ **零 `missed` 时 `expected` 一条都不收窄**，只补 collateral、不删变异、不补夹具；**废弃旧落点与探测日志的红单一条都不搬**。 |
+| 第二轮（`mut295c.log`） | **`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `440 / 0 / 0`，无 `TIMEOUT`、无 BUILD-FAILED，`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M6（只把 `RemovedCount` 从「零则缺席」改成恒带 `0`）是
+`extra` 只有 1 条同因既有落点的最窄变异，独立证明 T3 的
+「第一条 splice 的 `RemovedCount == null`」这一格有牙齿；
+M1（提交顺序颠倒）钉「零事件」、M2（吞钩子异常）钉「异常真的冒到调用方」、
+M7（提交后不清快照）钉「`SnapshotEvents()` 读到的是最新日志」，
+M3／M5（派生历史截末条／只留第一条）钉「末条派生消息是 assistant」，
+M4／M8（用户消息不落盘／文案改错）钉「`UserTexts` 逐字」。
+⚠️ M3／M4／M5／M7／M8 是打穿全仓的宽变异（M7 152 条 `extra`，
+因为 `_eventsSnapshot` 是全仓事件快照的唯一缓存），
+逐条点名 `COLLATERAL`，标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ **「挂住」要具名到哪一种阻塞**：本片第一版的 TIMEOUT 不是夹具不够，
+而是变异让消息进不了 inbox、`WakeDriver` 却照常启动，
+于是全仓 `whenIdle` 等不到 idle 边 ⇒ 按 §253 换落点，
+不补夹具、不换「永不取消」兜底值（§287 两次 TIMEOUT 教训）。
+⚠️ **「改的行不在被判路径上」与「全仓共用路径被改坏」是两回事**：
+第二版的 8 条都走完整条循环，只是各自只改一个后果；
+实测 `ALL DISCRIMINATING` 且无 TIMEOUT，才收作判别性证据。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5948 通过 / 5 跳过 / 0 失败**
+（总计 **5953**），逐行相加＝合计（独立复核 45 行算出
+`5948 / 0 / 5 / 5953`）；只动 `Dsh.AgentLoop.Tests` 一格
+437 → **440**，其余 44 格逐位一致（与第 163 次 `dsh-tests-163.log`
+逐格对撞，`changed count: 1`，唯一差异就是这一格）。
+整份**首跑一次全绿**（`dsh-tests-164.log`，`[FAIL]` 计数 0），
+没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第五十四片），与两份 pristine
+**57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **164** 次刷新记录插在第 163 次之前，`| 440 |` 历史行插在
+同名旧行 `| 437 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `interception` **清零**（`:475` 由本片三条判据按观察点收口）。
+- `contract-regressions` 余 **8**、`coverage-edges` 余 **3**、
+  `request-freeze` 余 `:136` 与 `it.each` 虚拟流档、
+  `properties.spec.ts` 只余 `:115`、`loop` 余 **1**、`tool-order` 余 **1**、
+  `resume` 余 **3** 不变；`message-projections`／`request-reconstruction` 已清零。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「`vi.spyOn` 无等价物」不等于「这一格没得判」**：等价物不是替换
+  `Session.Append` 这个方法，而是**同一次提交之前的否决钩子**（§265 已落地）；
+  报「结构性挡住」前先搜后来铺好的夹具。
+- ⚠️ **「提交前否决回合边界判过」≠「入站 durable append 失败判过」**：
+  前者 Followup 先落一条 splice 成功、消息留在 inbox；后者第一条 splice
+  就没提交、两个队列都空。别只看「都用了同一个 veto 钩子」就判重。
+- ⚠️ **同步链也是判据**：`Followup → Send → Splice → Append` 同步，
+  所以上游 `expect(() => send(...)).toThrow()` 不需要降级成异步形状差；
+  若哪天这条链被改成异步，T1 会先红。
+- ⚠️ **一次性闸门的另一半要有牙齿**：`mockImplementationOnce` 只判「第一次失败」
+  会让「永久失败」也绿 ⇒ 补 T3 判第二次真的能跑完，并逐格钉两条 splice 的载荷。
+- ⚠️ **条数断言要按实测收、并落到位置与载荷**：首跑把 T3 写成
+  `Assert.Single(splices)` 实测是 2 条（入站插入＋回合认领），
+  改成逐格判 `Inserted`／`RemovedCount` 后既有牙齿又不假绿。
