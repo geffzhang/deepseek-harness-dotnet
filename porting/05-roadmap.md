@@ -35383,3 +35383,252 @@ UNSTABLE」在同一处起因）。
   M8 首跑一次 `TIMEOUT RETRY`，都由骨架自愈；按 §288／§297 先例，
   把骨架 `FLAKY` 全集 ＋ 该条写进全部 8 个 `UNSTABLE` 标号，
   红了不算 `extra`、不红不算 `missed`，真红一条没抹。
+
+## §299 `contract-regressions.spec.ts` 的注入延迟跨回合三条：拆解取消把 context 停在末条 durable splice、第一条工具就取消时第二条零执行、第二趟 pre-step 加料只落在那一趟请求（判据 3 条、变异 8 条 8 红）
+
+### 选片：第十六次「旧判断被证伪后回头重判它压住的其它族」
+
+§298 收口 `:429` 之后，主线余账是 `contract-regressions` **6**
+（`:206`／`:259`／`:750`／`:1043`／`:1137`／`:1239`）、
+`coverage-edges` **1**（`:452`）、`resume` **3**、`loop` **1**、`tool-order` **1**，
+`request-freeze` 余 `:136` 与虚拟流档、`properties.spec.ts` 只余 `:115`。
+按 §198 把 `contract-regressions.spec.ts` 的 **40 条 `it`／14 个 `describe`**
+（§298 已改记）逐格对撞，最该重判的是被「留余账／夹具重／既有同族」连压
+**五片**的 `describe('abort during tool execution ends the turn')` 尾两条：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`describe('abort during tool execution ends the turn')` `:206`／`:259`** | §261（28116 与 `AbortedToolBatchContextsTests.cs` 类头注 ⑨）写「`Promise.withResolvers`／`fiber.dispose()`／`exec.signal` 那两条本片不取，留余账」；§267（29280）又把它们与 `:375` 捆成「三条要挂工具、两套 fiber 拆解夹具且跨 describe」。**§294 已经用「夹具重会被自己那片证伪」推翻 `:375`，却没有回头重判它压住的这两条**；此后 §296／§297／§298 三张选片表一路判「与 `AbortedToolBatchContextsTests` 高度重叠」「核心观察面已被当正对照判过」「`FirstThenAborterScript` 夹具同族」。逐格一撞三句都说反了：① **§298 自己写下的「差别只在 `DisposedAgentCancel` 与落盘 splice 事件」恰恰是 `:206` 四格断言里的两格**（`turn/end.data.reason == {kind:'aborted',reason:{kind:'disposed'}}` 与 `snapshotEvents().flatMap(agent/inbox/spliced && target==='next-step' ? [inserted.map(inboxText)] : []).at(-1) == ['accepted result context during disposal']`）；既有 `ParksAResultContextUntilAnotherWakeupAfterAToolStepAbort` 判的是**活 `Inbox.NextStep` 列表**与 `AbortedTurnEnd(UserAgentCancel)` ⇒ 按「判重数到格」，同一条接缝 ≠ 同一格观察点。② **夹具同族 ≠ 观察点判过**（§289 先例）：`FirstThenAborterScript` 虽就在同一文件里，§261 三条**从不跑第二趟**；`:259` 独有的是「先取消一个工具批次，再在 `turn 2` 的 `agent/pre-step` 里 `await next()` 追加 `new turn context`，第一条注入消息逐字是它且 `requests[1]` 含它」。③ **上游没断过的那半**：`:259` 的 `aborter` 在**第一条**取消 ⇒ `second` 根本不执行，与 §261 T2「后一条取消、两条都执行」正好是同一规则的另一半 | **取** |
+| `contract-regressions` 余 4（`:750`／`:1043`／`:1137`／`:1239`） | `:750` 是编译期 `switch` 窄化（本仓由 `switch` 表达式穷尽性结构恒真）；`:1043` 与 §294 `DisposalTwoStateContractTests` 同族（都是 hang adapter ＋ disposed 平衡回合）；`:1137` 的 step/end 观察者抛错＋completed 终局＋loop survives 已由 `TurnBoundaryFailsafeTests.ContainsAStepEndObserverFailureWithoutChangingContinuation` 判过；`:1239` 的 `ToolCallId` 已被 `ToolInterceptionContextsTests`／`AbortedToolBatchContextsTests` 逐位判过 | 单格／既有同族，维持原判 |
+| `coverage-edges :452`（hostile getter） | `ReactLoopAgent.ErrorChain` 只是 `error.Message` 一行，`LlmError` sealed ⇒ `Object.defineProperty(error,'message',{get(){throw}})` 无运行时等价物 | 真·结构性挡住 |
+| `request-freeze :136`／虚拟流档、`properties :115`、`loop`／`tool-order` 各 1、`resume` 3 | `:136` 要 `vi.spyOn(values,'deepFreeze')` 让第一次遍历抛（本仓 `_frozenMessages.Add` 不抛，改钉后与既有请求恢复族过近）；`:162` 的 `registered=true` 档已落地、虚拟流档独有余 1 格；`:115` 是 `fc.assert` 随机属性框架；`resume` 三条是 `C363` 效果树／win32 skip／持久化调度失败补偿 | 单格／真·结构性挡住 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`agent-default-model`（3 条） | TS 编译器 API 与导出面枚举、构建期生成器、`configEditor.edit` 级持久化设施全库零命中 | `C264` 真·结构性挡住 |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第十六次应验**：§284–§298
+依次推翻 `properties.spec.ts`／`request-reconstruction.spec.ts`／`interception`／
+`request-freeze` 的 `Object.isFrozen`／「CLR 结构上不可表达」／「夹具重」／
+「同步阻塞死锁」／「只余一格」／「零引用且笼统记 2 条」／「留余账另片重判」／
+「夹具重且要跨 describe 凑」／「`vi.spyOn` 无等价物」／
+「`ReplayEnvelope` 多层判过」／「取消赢过 retry 已判过」／
+「`already registered` 是 agent 查重／`:440` 已落过」；
+本片推翻的是**§261 自己写下的「留余账」以及 §296–§298 连写三次的「既有同族」**。
+⚠️ 特别记一笔：§294 已经证明「夹具重」说反了，却只收了 `:375`、
+没有回头重判与它捆在一起判的 `:206`／`:259` —— 这正是 §198 那条
+「旧判断被证伪后回头重判**它压住的其它族**」最容易漏掉的形状：
+**证伪只走了一格，被同一句旧判压住的同批候选还在余账里**。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `AbortedToolBatchContextsTests.ParksAResultContextUntilAnotherWakeupAfterAToolStepAbort`
+（`contract-regressions.spec.ts :82`）：工具体内**同步** `Cancel(new UserAgentCancel())`、
+判活 `Inbox.NextStep` 恰好一条、二次唤醒后注入落盘；**不判** `DisposedAgentCancel`、
+**不判**已落盘的 `agent/inbox/spliced` 末条 inserted、`turn/start` 恰好一条。
+② `...RecordsBothResultsButNoInjectedContextWhenALaterCallAbortsTheBatch`（`:132`）：
+`first` 先跑、`aborter` **后**取消，两条 `tool/result` 都在，c1 的 context 在
+`Inbox.Clear()` **之前**就 splice 因而被一起清掉；与本片 T2「**第一条**就取消 ⇒
+第二条零执行」正好是同一规则的两半。
+③ `StagedPreStepInputTests`（`interception.spec.ts :273/:335/:440`）三条用 TCS
+**挂住决策**，判的是决策挂住期间塞进 inbox 的 staged 输入，从不改写 decision 的
+`messages`，也不跑「先取消工具批次再第二趟加料」。
+④ `PreStepPayloadTests.AnEnterWithAdditionalMessagesRecordsSeparateSources`
+（`interception.spec.ts :196`）是**单趟** enter 加料、**直接构造**
+`new EnterPreStep([.. payload.Messages, extra])`，没走 `next()` 的默认内层、
+也不判「上一批次没有泄漏」。⑤ `ReactLoopAgentTests.APreStepListenerCanRewriteTheMessages`
+是整批替换（上游 `:175`），不是「`next()` 之后追加」。
+⇒ 「post-execute context 停在 inbox 判过」「pre-step 加料判过」≠
+「拆解终局／落盘 splice 末条／跨批次不泄漏／`next()` 加料抵达第二趟请求」判过。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游 `Promise.withResolvers()` ＋ `exec.signal.addEventListener('abort', resolve)`
+  ⇒ `TaskCompletionSource` 的 `started` 闸门 ＋
+  `Task.Delay(Infinite, run.Signal.Token)` 捕 `OperationCanceledException` 后
+  工具体照常结算（§287／§294 同款）；`ToolRunContext.Signal` 是
+  `AbortSignal`，由 `DispatchToolCallsAsync` 的 `signal.Register(...)` 在
+  回合取消时经 `controller` 传播。
+- `fiber.dispose()` ⇒ `Cancel(new DisposedAgentCancel())`（§258 已确认）；
+  `setTimeout(30)` ⇒ `WaitBoundedAsync` 有界等待（`Task.WhenAny` 判赢家）；
+  `driverDone(agent)`／`waitForIdle` ⇒ `WhenIdleAsync()`。
+- `ctx.on('agent/pre-step', async ({agent,turn}, next) => { const decision = await next(); ... })`
+  ⇒ `Context.On(AgentEventNames.PreStep, ...)` ＋
+  `AgentEvents.SettleAsync<PreStepDecision>(next())`（`SettleAsync` 的
+  `case Task<PreStepDecision>` 分支）；
+  `{...decision, messages:[...decision.messages, ctx]}` ⇒
+  `enter with { Messages = [.. enter.Messages, injected] }`
+  （`with` 保留 `StartsRequestSeries` 等字段，比整批换掉更贴上游）。
+- 上游 `disposeInjection()` ⇒ 一次性 `appended` 标志（只注入一次；
+  与真注销在「后续回合不再加料」这一后果上等价，不在监听器本体上等价）。
+- `JSON.stringify(requests[1].messages).toContain('new turn context')` ⇒
+  `RequestText` 拼文本块（`C295` 无等价物，改钉等价后果）；
+  `{kind:'test'}` 来源 ⇒ `OpaqueMessageSource("test", ...)`（§260／§261 同款）；
+  `defineContentToolFixture` ⇒ `DefineTool.Create`（参数写 `{}` 是夹具写法差）。
+- 一条 `it` 按观察点拆成三条同族 `[Fact]`（拆解主格／取消批次／第二趟加料），
+  **不虚增报数**（§289／§291–§298 先例），每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：补工具体恰好执行 1 次、post-execute 恰好调用 1 次、
+  `tool/result` 一条且 callId 是 `c1`、请求恰好一趟、Idle ——
+  少了这些「context 根本没被造出来」也全绿（§261 第一轮 M4 实测）；
+  并把「工具体 inject 先 splice、拆解后 post-execute 再 splice」两条逐格，
+  上游 `.at(-1)` 钉的是末位那条，**位置本身也是判据**
+  （首跑实测写成 `Assert.Single` 是错的，按实测改成两条逐格）。
+- T2：补 `aborter` 执行 1 次／`second` 零次的正对照、
+  `turn/start`／`turn/end` 各一条、请求一趟、
+  `AbortedTurnEnd(UserAgentCancel)`、Idle。
+- T3：补监听器恰好调用 1 次（只在第二趟）、请求恰好两趟、
+  **第一趟请求不含 `new turn context`**、两条 `turn/start`／`turn/end`、
+  用户消息逐字、第二趟 `CompletedTurnEnd`、Idle。
+  这一格是既有判据全绿时也无法区分「第二趟真的加料并送达」
+  与「加料被吞掉／串进上一趟」的分水岭。
+- ⚠️ **单类首跑两次红都是补格写错、不是产品缺陷**：第一次三条全红在
+  `ToolRuntime.Plugin` 取不到服务 —— §261 的 `StartDriverAsync` 先
+  `new SystemPrompt(ctx, ...)` 再装 ToolRuntime，我把 `SystemPrompt` 内联到
+  `ReactLoopAgent` 构造里了（顺序是判据）；第二次 T1 的
+  `Assert.Single(splice)` 实测两条、T3 的 `UserTexts` 把 test 来源的注入消息
+  也算了进去 ⇒ 分别改成「逐格判两条 splice」与「`UserTexts` 只取 user 来源」。
+  **按实测写形状，不是把期望改宽。**
+
+### 生产接缝链
+
+`PrepareAsync` 显式 `store.Create(ctx, id)`（§255），
+`new SystemPrompt(ctx, ...)` 先提供 `ToolRuntime.Plugin` 依赖的服务再装工具运行时。
+`ReactLoopAgent.Cancel(cause)` 不带 `KeepInbox` 时**先** `Inbox.Clear()`
+**再** `Abort(_phase, cause)`；`DispatchToolCallsAsync` 里
+`signal.Register(...)` 把 `controller.Signal` 一并中止，于是挂在
+`ToolRunContext.Signal.Token` 上的工具体被唤醒并照常结算。
+工具体返回之后 `ToolCallScheduler.ExecuteAsync` 才把 post-execute 的
+`additionalContexts` 交给
+`context => Inbox.Splice(InboxTarget.NextStep, Inbox.NextStep.Count, 0, [context])`
+—— 这是「继承＋合成结果」抵达 inbox 的唯一收口；
+`Inbox.Clear()` 只改当前列表，**抹不掉已落盘的 `AgentInboxSplicedEvent`**。
+取消路径由 `catch (Exception) when (signal.IsCancellationRequested)` 写
+`turnEnds = new AbortedTurnEnd(phase.AbortCause ?? new LegacyAgentCancel())`，
+`finally` 落一条 `TurnEndEvent`。
+第二趟走 `DecideStepAsync` → `_dispatch.PreStepAsync(..., next)` →
+`AgentEvents.SettleAsync<PreStepDecision>(Waterfall(...))`，最内层默认
+`next()` 交回 `new EnterPreStep(context is null ? claimed : [.. claimed, context])`；
+监听器 `await next()` 之后 `with` 追加 `new turn context`，
+`BuildStepRequestAsync` 的 `foreach (var message in enter.Messages)` 逐条落
+`user/message`，`BuildRequest` 再由 `Session.DeriveMessages()` 的
+`return [.. _derived]` 定长数组塞进 `GenerateOptions.Messages`。
+
+### 变异收口
+
+`porting/scripts/mut_injection_deferral_across_turns.py`（8 条变异，跨
+`src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`**
+两份 pristine，共 **57** 个文件；改 `ReactLoopAgent.cs`／`Session.cs`）。
+骨架**第二十三次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`：
+只覆盖 `STEM`／`PRISTINE`／`LOCK`／`OUT`／`SOURCES`／`TEST`／`RUNNER`／
+`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY`，
+骨架一行没改；`FLAKY` 沿用既有偶发族，`UNSTABLE` **从第一轮起就按标号
+与 `COLLATERAL` 做差集**（§298 第二轮的教训，避免在 `observed()` 里把
+稳定同因红名剔除后冒成 `missed`）。
+`--check` **8 个锚点各命中 1 次**。
+`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **452**（449 ＋ 3）。
+⚠️ 按 §295 教训不碰 inbox／唤醒开关，八条全是**数据内容类**落点
+（取消终局原因／post-execute context 文本／用户消息落盘与文案／
+enter 消息截取／派生数组／事件快照），避免全仓 `TIMEOUT`。
+
+| 变异 | 改了什么 | 钉住哪条 |
+|---|---|---|
+| M1 | 取消终局恒写 `AbortedTurnEnd(UserAgentCancel)` | T1 的 `DisposedAgentCancel` 终局 |
+| M2 | post-execute context 文本写成 `wrong` | T1 的末条 splice inserted 逐字 |
+| M3 | 用户消息不落盘（§297 M6 同款） | T2／T3 的 `UserTexts` 逐字 |
+| M4 | 用户消息文案写成 `wrong`（§297 M7 同款） | T2／T3 的 `UserTexts` 逐字 |
+| M5 | `Session.DeriveMessages()` 只留第一条（§298 M3 同款） | T3 的 `Requests[1]` 含加料消息 |
+| M6 | `Session.Commit` 提交后不清 `_eventsSnapshot`（§295 M7／§297 M8／§298 M6 同款） | T1／T2／T3 的边界与终局 |
+| M7 | 取消终局恒写 `AbortedTurnEnd(DisposedAgentCancel)` | T2 的 `UserAgentCancel` 终局 |
+| M8 | `foreach (var message in enter.Messages)` 截成 `.Take(1)` | T3 的加料消息落盘与请求 |
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮（`mut299a.log`） | `RED=8 GREEN=0 OTHER=0`、**8 条 `missed=[]`**、8 组同因 `extra`。按实测只补 `COLLATERAL`，不收窄 `expected`、不删变异、不补夹具：由日志 `ast.literal_eval` 自动生成 **338** 条（M1 6／M2 5／M3 54／M4 51／M5 48／M6 154／M7 13／M8 7），逐变异行与 VERDICT TABLE 两处 `extra` 逐位对撞；BASELINE／RESTORE 各 `452 / 0 / 0`，无 `TIMEOUT`／BUILD-FAILED／FLAKY RETRY。 |
+| 第二轮（最终，`mut299b.log`） | `RED=8 GREEN=0 OTHER=0`、**`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `452 / 0 / 0`，无 `TIMEOUT`、无 BUILD-FAILED、无 FLAKY RETRY；`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。两轮收口，没有换落点、没有删偶发条目。 |
+
+⚠️ **判别性**：M1 与 M7 是**同一行两个方向的互补改写** ——
+M1 恒写 `UserAgentCancel` 只红 T1（T2 期望的正是它），
+M7 恒写 `DisposedAgentCancel` 只红 T2（T1 期望的正是它），
+各自只碰一行终局原因，独立证明两条判据的「取消归属」格有牙齿；
+M2（post-execute context 文本）只碰 T1 那条 splice 回调，
+T2／T3 的第一趟没有 post-execute context ⇒ 该回调根本不触发；
+M8（`enter.Messages.Take(1)`）只碰第二趟的加料消息，
+第一趟只有一条消息 ⇒ T1／T2 不红。
+M3／M4／M5／M6 是打穿全仓的宽变异（M6 154 条 `extra`），
+逐条点名标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ 零 `missed` 时 `expected` 一条都不收窄；`extra` 里出现本片判据时如实补；
+换落点／删偶发条目都按实测，不靠补夹具制造红。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5960 通过 / 5 跳过 / 0 失败**
+（总计 **5965**），逐行相加＝合计（独立复核 45 行算出
+`Total/Errors/Failed/Skipped`，通过数 `Total − Failed − Skipped`）；
+只动 `Dsh.AgentLoop.Tests` 一格 449 → **452**，其余 44 格逐位一致
+（与第 167 次 `dsh-tests-167.log` 逐格对撞，`changed count: 1`，
+唯一差异就是这一格）。
+整份**首跑一次全绿**（`dsh-tests-168.log`，`[FAIL]` 计数 0），
+没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+⚠️ 逐格对撞脚本按 §195／§298 的教训**写文件再跑**（heredoc 会把
+`\s`／`\d` 破坏成 `/s`／`/d`），并把「第 0 列是 `Total`、不是通过数」
+的口径一并钉进脚本，不手算第二次。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第五十八片），与两份 pristine
+**57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **168** 次刷新记录插在第 167 次之前，`| 452 |` 历史行插在
+同名旧行 `| 449 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `contract-regressions` 余 **6 → 4**（`:206`／`:259` 由本片三条判据按观察点收口）：
+  余 `:750`／`:1043`／`:1137`／`:1239`。
+- `coverage-edges` 余 **1**（`:452` 的 hostile getter 真·结构性差异）、
+  `resume` 余 **3**、`loop` 余 **1**、`tool-order` 余 **1**、
+  `request-freeze` 余 `:136` 与 `it.each` 虚拟流档、
+  `properties.spec.ts` 只余 `:115` 不变；
+  `interception`／`message-projections`／`request-reconstruction` 已清零。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「证伪只走一格」是回头重判最容易漏掉的形状**：§294 已经用
+  「夹具重会被自己那片证伪」推翻了 `:375`，但那句旧判是**把
+  `:206`／`:259`／`:375` 三条捆在一起**写的；收了 `:375` 就以为这一族
+  结清了，另两条又在余账里躺了五片。⇒ 推翻一条旧判之后，要把它
+  **同一句里压住的同批候选**逐格重判一遍，而不是只收被点名的那条。
+- ⚠️ **「同一条接缝 ≠ 同一格观察点」**：§298 写「差别只在
+  `DisposedAgentCancel` 与落盘 splice 事件」—— 这两格恰恰是上游
+  `:206` 四格断言里的两格。既有判据读**活 `Inbox.NextStep` 列表**、
+  终局是 `UserAgentCancel`；`:206` 读**已落盘的
+  `agent/inbox/spliced` 末条 inserted**、终局是
+  `AbortedTurnEnd(DisposedAgentCancel)`。把「差别」写成「已覆盖」
+  是判重时最隐蔽的一种假绿。
+- ⚠️ **「夹具同族 ≠ 观察点判过」又一例**（§289 先例）：
+  `FirstThenAborterScript` 就在 `AbortedToolBatchContextsTests.cs` 里，
+  但那三条**从不跑第二趟**；`:259` 的全部独有观察点都在第二趟
+  （`turn 2` 的 pre-step `next()` 加料 → 落盘 → `requests[1]`）。
+- ⚠️ **位置也是判据**：上游 `.at(-1)` 钉的是「拆解之后才到的那条
+  post-execute context 在末位」。首跑写成 `Assert.Single(nextStepSplices, ...)`
+  实测有两条（工具体 inject 一条、post-execute 一条）⇒ 改成逐格判
+  两条的顺序与文本，反而把「inject 先 splice、`Inbox.Clear()` 抹不掉历史」
+  一起钉住了。
+- ⚠️ **补格 helper 要先分来源**：`UserTexts` 第一版把所有
+  `user/message` 都算进去，T3 实测多出一条 test 来源的注入消息；
+  按实测把 helper 收成「只取 `Source.Kind == "user"`」，不是把期望改宽。
+- ⚠️ **装配顺序也是判据**：`ToolRuntime.Plugin` 依赖
+  `new SystemPrompt(ctx, ...)` 先在 ctx 上提供的服务；把它内联到
+  `ReactLoopAgent` 构造里会让 `ctx.Get<ToolRuntime>(...)` 返回 null，
+  首跑三条一起红。这类「夹具顺序」错误要在章节里写明，别当成产品差异。
+- ⚠️ **互补的最窄变异**：M1（取消终局恒写 `UserAgentCancel`）只红 T1、
+  M7（恒写 `DisposedAgentCancel`）只红 T2 —— 同一行两个方向的改写
+  各自证明一条判据的终局格有牙齿，比一条打穿全仓的宽变异强得多。
+- ⚠️ **`UNSTABLE` 按标号与 `COLLATERAL` 做差集**（§298 第二轮的教训）
+  本片从第一轮起就照此配置，避免同名既被 `observed()` 剔除又被
+  加进 `expected` 后冒成 `missed`。
