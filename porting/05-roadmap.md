@@ -37315,3 +37315,145 @@ M3（右半错误链压成空串）／M4（不发 `agent/error`）也是窄变�
 - ⚠️ **同一行两个方向的互补改写是最窄证据**（§299 先例）：M1 改读链但
   保留 `llm.Code`、M2 用 `with` 复制 facts 再改 message，
   两条零 collateral，分别钉住「文本」与「引用身份」。
+## §311 —— `contract-regressions.spec.ts` 的 `:750`：判别联合按类型窄化的三条
+
+**选片（§198 第二十八次回头重判，把上游 spec 支线最后一条余账收口）**。
+§310 收口 `:452` 后余账只剩 `:750` 一条，账本从 §303 起连写多次
+「编译期 `switch` 窄化、运行时只有两格断言、结构恒真 ⇒ 真·结构性差异」。
+逐格核到 `SessionEvents.cs` 的注释才发现**旧判漏的是那条 `default` 臂**：
+它自己引用了上游那句 "so `switch (event.type)` narrows `event.data`
+without casts"，并写明本仓落成「抽象基类 ＋ 具名子类：`switch` 到子类之后
+载荷就是子类自己的字段，不需要向下转型，也不存在判别字段与载荷不匹配的
+非法组合」。上游 `it('narrows event.data from event.type')` 的
+`default: throw new Error('wrong narrow')` **不是装饰，是判别联合穷尽性的
+守门员**；本仓 `SessionEventSnapshot.Capture` 的最后一道
+`_ => throw new InvalidOperationException("... has no snapshot rule")`
+正是同一个守门员。⇒ **「编译期窄化」≠「运行时不可判」**，把那个 switch
+**真的跑一遍**就是可观察的等价后果。
+
+**⚠️ 既有守卫判据留的洞（本片的独立观察点）**：
+`SessionEventSnapshotTests.EveryEventTypeIsEitherDetachedOrExplicitlyDeclaredImmutable`
+比的是「反射出的具体类型集合」与两份**登记表**，而 `SessionEventSnapshot.cs`
+的注释明说「switch 是行为，清单是判据……两份都在同一次修改里改，守卫用例
+抓的是**两边都没改**」—— 也就是「**只改 switch 一边**」这条缝没有任何用例钉过。
+`SessionEventUnionTests` 判判别字段字符串／词表／表面分层，
+`StorageContractTests` 判持久化契约，`KnownSessionEventTypesTests` 判
+`FrozenSet` 不可变，都**不跑 `Capture` 的 switch**。
+
+**⚠️ 探针先于判据（§305），实测形状**：
+`Session.Append(new ToolCallEvent(1,1,"c1","echo","{}"))` 的返回值宽化成
+`SessionEvent` 后仍是 `ToolCallEvent`、`Type == "tool/call"`、
+`Assert.Same(appended, SnapshotEvents()[^1])` 成立、`Seq == 0`、真实 `Time`；
+`RuntimeHelpers.GetUninitializedObject` 造出的 **11 种**
+`ImmutableSurfaceTypes` 全部 `Capture` 返回同一实例，
+**9 种** `DetachedTypes` 全部命中具名臂（未初始化载荷抛 NRE／
+ArgumentNullException，**不是** `has no snapshot rule`），
+只有未登记的自定义子类才抛 `has no snapshot rule`。
+⇒ 判据只问「有没有落到 default」，载荷合法性一概不管（§247 反射封闭集先例）。
+
+**落点**：`test/Dsh.Session.Tests/SessionEventNarrowingTests.cs`
+新建 **3 条** `[Fact]`（自带 private `UnregisteredEvent`／`Sid`；
+347 → **350**、单类 3/3、整工程 350/0/0/0）＋
+`porting/scripts/mut_session_event_narrowing.py`
+（骨架**第三十五次** `importlib` 复用；**本片改跑 `Dsh.Session.Tests.exe`**，
+跨 `src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`**
+两份 pristine 共 57 个文件，8 条变异全落在 `Dsh.Session` 的
+`SessionEventSnapshot.cs`／`Session.cs`／`SessionEvents.cs`）；
+`src` **一行没改**（连续第七十片），差异 **404 不变**（无新号）。
+
+**三条判据（一条 `it` 按观察点拆三条，各配独立正对照）**：
+① `AnAppendedToolCallNarrowsBackToItsNamedPayloadWithoutCasts`：上游两格
+一比一 —— 显式宽化到 `SessionEvent` 后 `switch` 回 `ToolCallEvent`，
+`CallId == "c1"`／`Name == "echo"`／`Arguments == "{}"`／
+`Assert.Equal("tool/call", call.Type)`（**期望值只抄上游字面量**，
+拿本仓常量当期望值时常量被改两边一起变会假绿）；补
+`Assert.Same(appended, log[^1])`、`Seq == 0`、`Time > 0`。
+② `EveryConcreteEventTypeHitsANamedSwitchArmInsteadOfTheDefault`：
+先判反射封闭集与登记表**数量相等**的正对照，再对**每一种**具体事件
+直接调 `Capture`，断言异常文案**不含** `has no snapshot rule`
+（未初始化具名臂抛 NRE 恰好证明命中了臂）。
+③ `AnUnregisteredEventTypeIsRejectedByTheDefaultArm`：未登记的具体子类
+抛 `InvalidOperationException` 且文案含 `has no snapshot rule` 与类型名；
+`Session.Append` 也被拒且**日志一条没长**；再用已登记的
+`ToolCallEvent` 真的 append 成功作正对照 —— 否则「整条 Capture 被废掉」也绿。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：
+`session.append('tool/call', {turn,step,callId,name,arguments})` ⇒
+`Session.Append<T>(new ToolCallEvent(...))`（泛型返回 `T`，比上游**更强**：
+调用方本来就拿到具名类型）；`const appended: SessionEvent = ...` ⇒
+显式宽化到 `SessionEvent` 再 `switch` 回 `ToolCallEvent`（本仓按 CLR 类型
+窄化，不按 `type` 字符串）；`expect(appended.data.callId).toBe('c1')` ⇒
+`CallId.Value == "c1"`；`default: throw new Error('wrong narrow')` ⇒
+T1 的 `InvalidOperationException("wrong narrow")` 与
+`Capture` 的 `has no snapshot rule`（T2／T3）。
+⚠️ 「编译期穷尽性」本身编译期才成立，本片**不假装判它**，改钉
+「switch 分支运行时全覆盖 ＋ default 臂有牙齿」这同一个后果，不新增差异号。
+
+**变异**：`--check` 8 锚点各唯一（M1／M2 共用 `Capture` 结尾的不同整段，
+M8 整段删具名臂）。第一轮 `mut311a.log`：**`RED=8 GREEN=0 OTHER=0`、
+8 条 `missed=[]`**（没有 §309 那种删了绿），8 组同因 `extra` 共 **269** 条
+（逐变异行与 VERDICT TABLE 两处 `extra` 由 `ast.literal_eval` 解析后
+逐位对撞一致）。⚠️ M1／M3／M4／M5 的 `extra` 含本片 **T3** ——
+它们破坏了 T3 里 `session.Append(new ToolCallEvent(...))` 的成功路径正对照
+⇒ 按 §303 先例把 T3 **补进这四组的 `expected`**（不是塞进 COLLATERAL），
+其余 **265** 条全部进 `COLLATERAL`（M1 66／M2 0／M3 2／M4 72／M5 86／M6 1／M7 3／M8 35）；
+零 `missed` ⇒ 8 条 expected 一条都不收窄，四组扩展是补正对照、不是放宽。
+确认轮 `mut311b.log`：**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，
+逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `350 / 0 / 0`
+（`RESTORE BUILD: ok`，无 BUILD-FAILED／TIMEOUT／FLAKY RETRY）；
+`src` 与两份 pristine 57 个 `.cs` 逐字节一致、`git diff -- src` 为 0 字节。
+M2（default 臂放行，零 collateral）直接对应上游
+`default: throw new Error('wrong narrow')`；M8（删 `UserMessageEvent` 具名臂）
+是 switch 臂的最窄证据（登记表一个字没改，既有守卫判据不会红）；
+M6／M7 也是窄变异。M1／M4／M5 宽变异标 `RED-BUT-COLLATERAL`。
+⚠️ `UNSTABLE` 从第一轮起按标号与 `COLLATERAL` 做差集。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **5996 通过 / 5 跳过 / 0 失败**（总计 **6001**），
+逐行相加＝合计；**只动 `Dsh.Session.Tests` 一格 347 → 350**
+（本片判据落在 `Dsh.Session.Tests`，是连续多片以来**第一次**变化的格
+不是 `Dsh.AgentLoop.Tests`），其余 44 格逐位一致（与第 179 次
+`dsh-tests-179.log` 逐格对撞，`changed count: 1`）。整份**首跑一次全绿**
+（`dsh-tests-180.log`，`[FAIL]` 计数 0），无冷构建偶发红 ⇒ 按 §252 不触发自愈。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**。第 **180** 次刷新记录插在
+第 179 次之前，`| 350 |` 历史行插在同名旧行 `| 347 |` 之前；
+`03-acceptance.md` 同步推进到 §311。
+
+### 余账
+
+- `contract-regressions` 余 **1 → 0**：`:750` 由本片按观察点收口
+  （append 返回值窄化 ＋ switch 分支运行时全覆盖 ＋ default 臂有牙齿）。
+- ⇒ **上游 spec 支线余账 1 → 0 条，全部收口**
+  （`resume`／`contract-regressions`／`coverage-edges` 三支线皆 0）。
+- ⚠️ **不虚报「全部完成」**：`C363`（`config-session-id.spec.ts:381`
+  效果树**子项**枚举）仍是 `differences.jsonl` 里的 `gap`，
+  按 §309 既定口径**不计入上游 spec 支线的 `it` 余账**；
+  本片逐格复核后仍维持（`Fiber` 无公开 children、`Context.Inject` 子 fiber
+  只在 `Effect.Disposer` 闭包里）。其 `cause` 里「查不到标签」已由 §309
+  证伪，真正缺的只有 `children` 树。
+- 上游 spec 支线归零之后，剩余工作转到：差异账 **404 条**里的其它
+  `gap`／`accepted` 复核、h 账 1343／1754、`AppBoot` 偶发红、
+  `C338` 另一半、`C362`，以及 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+  ⚠️ **行数口径 ≠ 验收通过率**；「spec 支线余账 0」只表示这一组
+  上游 `it` 已逐格处置完毕，不等于移植完成。
+
+### 本片留下的判据
+
+- ⚠️ **「编译期恒真」≠「运行时不可判」**：旧账把 `switch` 的编译期窄化
+  当成「判了也是死断言」，但它**漏看了 `default` 臂** —— 守门员的
+  拒绝行为是运行时可观察的。判重先问「那条 `default` 落到哪去了」。
+- ⚠️ **「登记表守卫」≠「switch 行为守卫」**：既有判据比的是清单与
+  反射集合，注释自己承认「抓的是两边都没改」。要钉「只改一边」，
+  就得把 switch **真的跑一遍**（§247 反射封闭集先例）。
+- ⚠️ **期望值只抄上游字面量**：判 `call.Type` 时若用本仓常量
+  `SessionEventTypes.ToolCall` 当期望值，改常量会让期望与实际一起变 ⇒
+  假绿。上游字面量 `'tool/call'` 才是独立 oracle。
+- ⚠️ **否定断言必配成功路径正对照**：T3 判「未登记类型被拒」时
+  「整条 `Capture` 被废掉」也会绿 ⇒ 必须补一条已登记类型真的 append 成功；
+  这条正对照反过来让 M1／M3／M4／M5 四组变异都多红了 T3（§303 先例：
+  `extra` 含本片判据时补进 `expected`）。
+- ⚠️ **报数别默认只动 `Dsh.AgentLoop.Tests`**：本片判据落在
+  `Dsh.Session.Tests`，逐格对撞的 `changed count: 1` 要按实测写工程名。
