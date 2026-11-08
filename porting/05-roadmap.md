@@ -36682,3 +36682,132 @@ M7（只登记第一个 pending）只 3 条**，是本片三条最窄的判别�
 - ⚠️ **测试类注释也要按实测改**：夹具换过两次之后，旧 `<remarks>` 仍写着被证伪的
   `PreExecute` 方案并明写「不用 `SetService`」，与代码正好相反 ⇒ 账本自相矛盾就是下一条线索。
 - ⚠️ **heredoc 又咬一次**：含 `\n`／引号／反斜杠的片段一律写文件再跑，别信 heredoc 的探测结果。
+## §307 —— `contract-regressions.spec.ts` 的 `:1137`：提交后 `step/end` 观察者抛错与两个独立回合
+
+**选片（§198 第二十四次回头重判，推翻账本连写多次的跨文件串格）**。
+§306 推翻 `:979` fork 档的「真·落差」并改记 `C363` 之后，把余账 6 条全数过完：
+`:452` 的 hostile getter（`HarnessErrors.RenderChain` 的 hostile 等价物在另一条链，
+`ReactLoopAgent.ErrorChain` 直读 `error.Message` 且不 catch）与 `:705`／`C363`
+（`Fiber` 的 `_disposables` 是私有 `DisposableList`，没有公开 `getEffects()` 等价物）
+仍是真·结构性差异；`:750` 是编译期 `switch` 窄化、运行时只有两格断言；
+`:979` 的 `resume` 档仍是 `ResumeAsync` 只在末回合未闭合时补 closer 的真落差。
+**账本里 `:1043` 明确写着「已由 §294 逐格判过」却一直算在余账里** —— 这是同一本账
+自相矛盾的一格，本片按 §198「账本自相矛盾就是下一条线索」如实改记为已收口。
+
+**本片推翻的是 `:1137` 的「与 §255 同族」这句判重**：账本从 §263／§283／§301／§304／§305
+连写多次，把 `contract-regressions.spec.ts:1137` 判成「与 §255 的 step/end 观察点同族、
+凑不出三条独立观察点」。逐格核到生产才发现是**跨文件串格**：
+① §255 的 `ContainsAStepEndObserverFailureWithoutChangingContinuation` 对应的是
+`loop.spec.ts:1729`，夹具是**同一个回合内的两步工具续跑**（只发一次 `send`、两趟模型
+请求都落在 turn 1），判的是「两次请求／`completed`／监听器抛过一次／echo 执行过一次／
+`step/end` 在日志里」，**从不判**五格 `boundaryCounts`、`agent/error` 零、
+`stepEndIdx < turnEndIdx` 的顺序契约，也不发第二个独立回合；
+② `BoundaryObserverContainmentTests` 三条挂的是 `step/start`（`:884`，只发一趟 `go`）、
+`turn/start`（`:1104`）、`turn/end`（`:1210`），都不判 `c2.stepStart === c2.stepEnd`；
+③ `FailedPathBoundaryRecoveryTests.AThrowingStepEndObserverCannotInterruptErrorFinalization`
+（`:1176`）虽挂 `step/end`，但第一回合是 **`ErrorTurnEnd`** 的错误定稿路径、
+`agent/error` 恰好一条 `LlmError`，与本片 `CompletedTurnEnd` ＋ `errors` 为零
+**方向相反正是独立观察点**（§302）；
+④ `ThrownValueSettlementTests.AFinishErrorAfterTheStepClosedLeavesExactlyOneStepBoundary`
+判过 `stepEndIdx < turnEndIdx`，但那是 finish-error 收口、没有观察者抛错、只有一个回合。
+⇒ **「夹具同族 ≠ 观察点判过」＋「同一条接缝 ≠ 同一格观察点」**：全仓没有
+「成功回合 ＋ `step/end` 观察者抛错 ＋ 两个独立回合 ＋ 五格边界平衡
+＋ 跨回合顺序契约 ＋ 第二回合步边界配对」这一条链。
+
+**落点**：`test/Dsh.AgentLoop.Tests/StepEndObserverBothTurnsTests.cs` 新建 **3 条** `[Fact]`
+（自带 private `StartAsync`／`SendAsync`／`WaitBoundedAsync`／`TextScript`／
+`AssistantTexts`／`UserTexts`／`ScriptedAdapter`／`Gate`；473 → **476**、
+单类 3/3、整工程 476/0/0/0）＋ `porting/scripts/mut_step_end_observer_both_turns.py`
+（骨架**第三十一次** `importlib` 复用，跨 `src/Dsh.AgentLoop` **30 个 `.cs`** 与
+`src/Dsh.Session` **27 个 `.cs`** 两份 pristine 共 57 个文件）；`src` **一行没改**
+（连续第六十六片），差异 **404 不变**（无新号）。
+
+**三条判据（一条 `it` 按观察点拆三条，各配独立正对照，不虚增报数）**：
+① `AStepEndObserverFailureKeepsTheFirstTurnBalancedAndCompleted`：第一回合五格边界平衡
+（`turn/start`／`turn/end`／`step/start`／`step/end` 各恰好一条）、`agent/error` 零、
+末条 `turn 1 / completed`、观察者真的抛过一次、请求恰好一趟、助手文本逐字。
+② `TheStepEndPrecedesItsTurnEndInBothIndependentTurns`：顺序契约 `stepEndIdx >= 0`
+且 `< turnEndIdx`，**两个回合各自**都钉（上游 `findIndex` 只看第一条）；末条是
+`turn 2` 的 `turn/end`、两条边界坐标逐位 `[1,2]`、两趟文本逐字。
+③ `ASecondTurnCompletesWithPairedStepBoundariesAfterTheObserverThrows`：
+`c2.turnStart = 2`／`c2.turnEnd = 2`／`c2.stepStart === c2.stepEnd`，
+两条终局都 `completed`、两趟请求、两趟助手文本逐字、`again` 用户文本逐字、Idle。
+⚠️ **补格**：每条都配「观察者真的抛过一次」的正对照（否则「监听器压根没被调用」
+会绿得有理）、模型真的跑过并落了助手文本、第二回合真的把 `turn 2 ok` 送进请求。
+⚠️ **`Assert.Equal(a.Count, b.Count)` 假绿**（§198）：`c2.stepStart === c2.stepEnd`
+不能只判两个计数相等（都变成 3 也相等）⇒ `step/start` 与 `step/end` 各自钉死绝对值 2。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：上游
+`ctx.on('session/event', ...)` 抛 `Error('boom step-end')` ⇒
+`Context.On(SessionStore.EventEvent, ...)` 抛 `InvalidOperationException`；
+`MockAdapter([textResponse('all good'), textResponse('turn 2 ok')])` ⇒
+`ScriptedAdapter` 两趟文本流；`boundaryCounts(agent)` ⇒ 逐事件类型 `Assert.Single`
+／`Assert.Equal(2, ...)`；`waitForIdle` ⇒ 有界 `WhenIdleAsync()`；
+`toEqual({kind:'completed'})` ⇒ `Assert.IsType<CompletedTurnEnd>` ＋ `Kind` 逐字。
+⚠️ 显式传 caller 给 `SessionStore.Create`（`SessionStore.Enter` 只给「已发布」的会话挂
+publication，没有它 `session/event` 观察者根本不会被调用，§255 已具名）。
+
+**生产接缝**：`Session.Commit` 顺序
+`ResolveEventCallbacks` → `_log.Add` → `_eventsSnapshot = null` → `InvokeEventObservers`；
+后者在 `SessionStore.InvokeEventObservers` 的 `try/catch` 里**逐个吞掉失败**
+（事件已进日志，把它变回失败只会让调用方以为没记上）。`step/end` 在
+`ReactLoopAgent` 的 `finally` 里追加、`turnEnds` 已结算之后，与 `step/start`
+（请求构建之前）是**不同的时序窗口** —— 这正是 `:884` 与 `:1137` 不是同一格的理由。
+
+**变异**：`--check` 8 锚点各唯一。⚠️ `InvokeEventObservers` 的短
+`foreach (var callback in callbacks)` 全仓 **6 处** ⇒ catch 段整段锚定（§302 教训）。
+第一轮 `mut307a.log`：`RED=8 GREEN=0 OTHER=0`、8 条 `missed=[]`、8 组同因 `extra`
+共 **472** 条（逐变异行与 VERDICT TABLE 两处 `extra` 由 `ast.literal_eval`
+解析后逐位对撞一致）⇒ 全部进 `COLLATERAL`（M1 6／M2 28／M3 24／M4 35／M5 96／M6 63／M7 45／M8 175）。
+确认轮 `mut307b.log`：**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，
+逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `476 / 0 / 0`
+（`RESTORE BUILD: ok`，无 BUILD-FAILED、无 TIMEOUT、无 FLAKY RETRY）；
+`src` 与两份 pristine 57 个 `.cs` 逐字节一致、`git diff -- src` 为 0 字节。
+M1（containment 不再吞错）／M2（提交后观察者根本不调用）是同一条接缝两个方向的
+互补最窄改写；M6（用户消息文案写错）独立钉住 T3 的 `again` 逐字；
+M3／M4／M5／M7／M8 是宽变异，标 `RED-BUT-COLLATERAL`，不冒充窄判别性证据。
+⚠️ `UNSTABLE` 从第一轮起按标号与 `COLLATERAL` 做差集。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **5984 通过 / 5 跳过 / 0 失败**（总计 **5989**），逐行相加＝合计；
+只动 `Dsh.AgentLoop.Tests` 一格 473 → **476**，其余 44 格逐位一致（与第 175 次
+`dsh-tests-175.log` 逐格对撞，`changed count: 1`）。整份**首跑一次全绿**
+（`dsh-tests-176.log`，`[FAIL]` 计数 0），无冷构建偶发红 ⇒ 按 §252 不触发自愈。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后 `✅ 所有已测工程逐位一致`；
+`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。`diff_register.py check` **404 条、
+硬错误 0**。第 **176** 次刷新记录插在第 175 次之前，`| 476 |` 历史行插在同名旧行
+`| 473 |` 之前；`03-acceptance.md` 同步推进到 §307。
+
+### 余账
+
+- `contract-regressions` 余 **3 → 1**：`:1137` 由本片按观察点收口；`:1043` 改记为
+  **已由 §294 `DisposalTwoStateContractTests` 逐格判过**（T1 的
+  `[AbortedTurnEnd(DisposedAgentCancel)]` 覆盖 `reasons` 与「无 error 理由」、
+  T2 的 `Assert.Single(TurnStartEvent)`／`Assert.Single(TurnEndEvent)` 覆盖两格，
+  四格全中），旧账既写「已判过」又把它算进余账 ⇒ 按实测改记，不再重复计账；
+  只剩 `:750`（编译期 `switch` 窄化，运行时两格断言）。
+- `resume` 余 **2** 不变：`:705` 效果树枚举 `C363`、`:979` 的 `resume` 档
+  （`ResumeAsync` 只在末回合未闭合时补 closer，而调度失败已落下 `turn/end`）。
+- `coverage-edges` 余 **1**（`:452` hostile getter）不变。
+- ⇒ **上游 spec 支线余账 6 → 4 条，且 4 条全是真·结构性差异**
+  （`:750`／`:452`／`:705`／`:979` resume 档）；§306 写的「其中 4 条是真·结构性差异」
+  至此与总数自洽。另有 h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363`、`C333`／`C334` 的既有口径不变。B3 之后仍是 B3.5 MAF 外壳、
+  B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **判重要跨文件核到 `it` 行号**：账本连写多次「与 §255 同族」，而 §255 那条是
+  `loop.spec.ts:1729`（同回合工具续跑），不是 `contract-regressions.spec.ts:1137`。
+  同一句「夹具同族」压住的一整批候选都要按 `describe` 逐格量，别照抄旧句。
+- ⚠️ **账本自相矛盾就是下一条线索**：`:1043` 既写「已由 §294 逐格判过」又留在余账里，
+  本片按实测改记；「余 N 条」报数前先按格判重、验相加＝合计。
+- ⚠️ **方向相反往往正是独立观察点**（§302）：`:1176` 是 `ErrorTurnEnd` ＋ 一条
+  `LlmError` 的错误定稿，`:1137` 是 `CompletedTurnEnd` ＋ `errors` 为零；
+  两者都挂 `step/end` 观察者，却是两条不同路径。
+- ⚠️ **「顺序契约」要钉到每一遍**：上游 `findIndex` 只看第一条，写成
+  `Assert.Single` 或只判第一回合会假绿；两个独立回合各自 `stepEndIdx < turnEndIdx` 才是有牙齿的。
+- ⚠️ **逐位相等判过 ≠ 独立 oracle 判过**：`c2.stepStart === c2.stepEnd`
+  两边各钉绝对值 2，否则「两个计数一起错成 3」也全绿。
