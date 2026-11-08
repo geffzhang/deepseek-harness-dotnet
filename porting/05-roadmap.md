@@ -34016,3 +34016,189 @@ M2／M3／M5／M7 是跨既有判据的宽变异 ⇒ 逐条点名 `COLLATERAL`�
 - ⚠️ **骨架第十五次 `importlib` 复用**：`UNSTABLE` 整表重置、
   `COLLATERAL` 一律从日志 `ast.literal_eval` 自动生成；
   跨工程时 `TEST`／`RUNNER`／`TOTAL_FLOOR` 三处一起换。
+
+## §292 `contract-regressions.spec.ts` 的 seed 续跑三条：fork 日志上的 live 回合号、mid-turn 合成 forked closer、以 resume 头续跑且回复逐字保真（判据 3 条、变异 8 条 8 红）
+
+### 选片：按 §198 第九次回头重判「roadmap 零引用」旧判断
+
+§291 收口 `message-projections` 之后，主线余账是 `contract-regressions` **12**、
+`coverage-edges` **3**、`resume` **3**、`loop` **1**、`tool-order` **1**，
+`request-freeze` 余 `:136` 与虚拟流档、`interception` 只余 `:475`、
+`properties.spec.ts` 只余 `:115`。按「零引用 ≠ 没落 ≠ 全落了」把 68 个 core spec
+的 `it` 行号与账本逐格对撞，发现 `contract-regressions.spec.ts` 有 **5 条 `it` 在
+`05-roadmap.md` 里一次都没被点名**（`:566`／`:603`／`:674`／`:750`／`:1239`），
+其中 `describe('turn numbering continues across seeded sessions')` 的两条自
+§267 起就被笼统记作「`turn numbering` 2 条」，从没逐格判重：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`contract-regressions.spec.ts` 的 `describe('turn numbering continues across seeded sessions')` `:566`／`:603`** | 账本只写「`turn numbering` 2 条」，没写过这两条到底判的是什么。逐句读上游：`:566` 判 `expect(turns).toEqual([2])`（**fork seed 之后第一个 live 回合号**）；`:603` 同时判合成 closer 的 `{ kind: 'forked' }`、`turns` 等于 `[3]`、`headerReasons` 等于 `['resume']`、末条派生消息是 `assistant` ＋ 逐字 `branched reply`。本仓既有的 `ResumeLineageAndReloadTests.ResumeReloadsAPersistedSessionAndContinuesHistoryAndTurnNumbering` 走的是**同 root 重挂的持久化 resume**（判 `[1, 2]`），`SessionForkSeedTests` 全是 `Build_*` **离线单元层**，`RequestReconstructionTests.AFreshInstanceOverASeedLogStaysByteAlignedWithItsPredecessor` 用 seed 起第二代但只判消息前缀与头理由，**从不判新回合的编号**；`SessionRepairTests` 只判离线 `OpenTurnClosers` 的形状，不判「拿这份 seed 真起一个活代理」⇒ **「单元判据 ≠ 入口判据」第三例**，「配置面判过 ≠ 运行时判过」同款 | **取** |
+| `scope-lifecycle.spec.ts`（40 条）／`scope.spec.ts`（11 条） | `ScopeGraphTests`／`AgentLoopFactoryTests` 按观察点整族已落；`scope.spec.ts` 的 11 条是同一族的单元层 | 既有覆盖 |
+| `gen-persistence-catalog.spec.ts`（27 条）／`json-schema.spec.ts`（25 条） | 前者是 TS 编译器 API 驱动的构建期生成器（`C264` 真挡住）；后者已由 `JsonSchemaSubsetTests`／`JsonSchemaValueValidationTests` 收口 | 真·结构性挡住／既有覆盖 |
+| `contract-regressions` 另 3 条零引用 `:674`／`:750`／`:1239` | `:674` 是 `describe('forked tool history reaches the next model request')` 的 `it.each` 五档（另一族，需单独逐档判重，不并入本片）；`:750` 是 TS 判别联合「`switch (event.type)` 编译期窄化」的编译期判据，本仓由 `switch` 表达式的穷尽性与 `SessionEvent` 联合承担（§288 同款形状差）；`:1239` 是 post-execute listener 替换结果内容后 `tool/result` 仍记在模型 `call.id` 上（与既有 `tool/result` 同族判据过近）⇒ 三条互不同族，且 `:674` 单独一族也不是本片这两条 `it` 的观察点 | 留余账，另片重判 |
+| `coverage-edges` 余 3、`resume` 余 3、`loop`／`tool-order` 各 1 | `:254`／`:276` 与 `StepStreamingTests.LetsCancellationWinOverARetryAction` 既有同族、`:452` 的 `<unrenderable value>` 哨兵只在启动报告链；`resume` 三条是 `C363` 效果树／win32 skip／持久化调度失败补偿 | 凑不成三条独立观察点 |
+| `request-freeze :136` 与虚拟流档、`interception :475`、`properties :115` | `:136` 要「只让第一次冻结遍历抛错」，本仓 `_frozenMessages.Add` 不抛、`Capture` 是 `internal static` 非虚；虚拟流档只有 1 档；`:475` 六格里 4 格已被 §288 T1 判过 | 单格，维持原判 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`agent-default-model`（3 条） | TS 编译器 API 与导出面枚举、构建期生成器、`configEditor.edit` 级持久化设施全库零命中 | `C264` 真·结构性挡住 |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第九次应验**：§284 推翻
+`properties.spec.ts`、§285 推翻 `request-reconstruction.spec.ts` 的「余格分散」、
+§286 推翻 `interception` `:123`／`:175`／`:250`、§287 推翻
+`request-freeze` 的 `Object.isFrozen`、§288 推翻「CLR 结构上不可表达」、
+§289 推翻 §285 自己写下的「夹具重」、§290 推翻 §262 的「同步阻塞死锁」、
+§291 推翻「只余一格 ⇒ 不算一族」，本片推翻的是**「账本零引用且被笼统记作 2 条 ⇒
+大概已判过」**——旧账本从 §267 起就只按 `describe` 记数，从没把这两条 `it` 的
+观察点拆开；逐格一撞才发现「用 seed 起活代理」这条入口整族没判过。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `SessionForkSeedTests` 的 16 条全是 `Build(events, boundary)` 的**返回值形状**
+（marker 位置、继承切点、合成 closer 条数、文案、序号），从不把 seed 交给
+`SessionStore.Create` 再交给 `ReactLoopAgent`。
+② `SessionRepairTests` 判 `InterruptedTurnClosers`／`OpenTurnClosers` 的离线折叠，
+不判 `OpenTurnCloseCause.Forked` 经过活会话重放之后 `TurnBoundaryProjectionUnit`
+读到的 `LastTurn`。
+③ `ResumeLineageAndReloadTests` 的 `[1, 2]` 走 `OpenAsync`／磁盘重挂，
+与「一份内存里现造的 fork seed」是两条不同的入口。
+④ `RequestReconstructionTests` 的 seed 判据只判 `DerivedShape`（消息前缀）与
+`Fold`（离线头），不判 `SnapshotEvents().Skip(seed.Count)` 上的 live 边界编号。
+⑤ `SessionRequestHeaderTests` 判 `Fold` 的规范化与相等，不判
+`BuildRequest` 里 `baseline is null ? Initial : Resume` 的**运行时**取值。
+⇒ 「fork seed 上的 live 回合号」「mid-turn 合成 closer 之后以 `[3]` 续跑」
+「第一个 live 头是 `resume` 且回复逐字保真」三个观察点**一次都没被判过**。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游 `ctx2.on('session/event', ...)` 只收 fork 之后的新事件 ⇒ 本仓
+  `SnapshotEvents().Skip(seed.Count)` 取 live 前缀（同一后果：seed 里的旧边界不计入）。
+- 上游 `ctx.agents.create({ sessionId, seed, inheritedEventCount, meta:{isSeeded:true},
+  agentOptions })` ⇒ `SessionStore.Create(caller, id, new CreateSessionOptions { Seed = ... })`
+  ＋ `SessionForkSeed.Build(source.SnapshotEvents(), boundary)`；`inheritedEventCount`
+  在 `Session.Create` 的 seed 重放里由 `session/end-seed {inherited:true}` 自己标出。
+- 上游 `ctx.sessions.fork(source, boundary, SessionId('mid-turn-child'))` ⇒
+  `SessionForkSeed.Build(...)`（本仓 fork 的离线构造器，marker 与合成 closer 一并造出）。
+- 上游 `waitForIdle`／`ctx2.on('agent/status', ...)` ⇒ `Agent.WhenIdleAsync()`；
+  `expect(turns).toEqual([2])`／`[3]` ⇒ `SnapshotEvents().Skip(seed.Count)`
+  里 `TurnStartEvent.Turn` 的定长数组逐位比。
+- 上游 `expect(closer?.type === 'turn/end' && closer.data.reason).toEqual({ kind:'forked' })`
+  ⇒ `Assert.IsType<ForkedTurnEnd>(closer.Reason)` ＋ `Assert.Same(closer, seed[^1])`
+  （**位置也是判据**：合成 closer 必须是 seed 的末条）。
+- 上游 `headerReasons` 的 `['resume']` ⇒ `live.OfType<RequestHeaderEvent>().Select(e => e.Reason)`
+  逐位比；`expect(reply?.content).toEqual([{ type:'text', text:'branched reply' }])` ⇒
+  `Shape()` 把 `Message` 压到 `["assistant", "text:branched reply"]`。
+- 两条 `it` 按观察点拆成三条同族 `[Fact]`（回合号／合成 closer／resume 头与回复），
+  **不虚增报数**（§289／§291 先例），每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：seed 里**确实**有一条 `TurnStartEvent(1)`（正对照，否则「seed 是空的」也绿）、
+  live 恰好一条 `turn/start`、请求恰好一次、`Agent.Status == Idle`。
+- T2：合成 closer 的 `Seq` 必须**大于**切点 `boundary`（否则拿到 turn 1 的旧
+  `turn/end` 也绿）、`Assert.Same(closer, seed[^1])`、live 恰好一条 `turn/start` 且
+  编号为 `3`、请求恰好一次、`Idle`。
+- T3：`MidTurnSeed()` 按上游 `:613` 补上 `request/header { reason:'initial' }`
+  （否则本仓第一个 live 头会降级成 `initial`，首跑实测 1 红即由此而来）、
+  live 的 `request/header` **恰好一条且理由是 `Resume`**、请求恰好一次、
+  末条派生消息逐字、`Idle`。
+
+### 生产接缝链
+
+`SessionForkSeed.Build(events, boundary)` 先复制含端点的前缀，再追加
+`SessionEndSeedEvent(Inherited: true)`（序号 `boundary+1`、时刻复用边界事件），
+最后 `prefix.AddRange(SessionRepair.OpenTurnClosers(prefix, OpenTurnCloseCause.Forked))`——
+**顺序即契约**，先算合成事件会让 marker 插进合成事件中间。
+`OpenTurnClosers` 扫一遍前缀记住 `openTurn`／`openStep`，
+`ReasonFor(OpenTurnCloseCause.Forked)` 给出 `new ForkedTurnEnd()`，
+文案走 `ForkedStartedText`／`ForkedNotStartedText` 那一组（与 `Interrupted` 分开）。
+`SessionStore.Create(ctx, id, new CreateSessionOptions { Seed = seed })` 把 seed 交给
+`Session.Create`，构造期逐条 `SessionEventSnapshot.Capture` 脱钩外壳并按序号连续
+重放，`SurfaceManager` 从这份日志折出派生消息与 `RequestHeader()` 的离线头，
+`TurnBoundaryProjectionUnit` 折出 `LastTurn`。
+`ReactLoopAgent` 构造里 `_phase = new IdleAgentPhase(LastTurnOf(projections, session))`，
+`TurnAsync` 用 `var turn = phase.Turn + 1; Session.Append(new TurnStartEvent(turn));`
+落盘唯一边界；`BuildRequest` 读 `Session.RequestHeader()` 作 `baseline`，
+`baseline is null ? RequestHeaderReason.Initial : RequestHeaderReason.Resume` 决定
+第一个头的理由；`SessionRequestHeader.Fold` 逐条采纳 `request/header` 并
+`CanonicalHeader` 规范化；`Session.DeriveMessages()` 交回定长数组 `[.. _derived]`。
+
+### 变异收口
+
+`porting/scripts/mut_seeded_turn_numbering.py`（8 条变异，跨
+`src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`** 两份
+pristine，共 **57** 个文件，改 `ReactLoopAgent.cs`／`SessionRepair.cs`／
+`SessionForkSeed.cs`／`SessionRequestHeader.cs`／`Session.cs`）。骨架**第十六次**
+`importlib` 复用 §276 的 `mut_staged_pre_step_input.py`（§277 首创、§278–§291 沿用）：
+只覆盖 `STEM`／`PRISTINE`／`LOCK`／`OUT`／`SOURCES`／`TEST`／`RUNNER`／`FILES`／
+`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY`，骨架一行没改；
+`FLAKY` 沿用骨架既有偶发族、`UNSTABLE` 整表重置。`--check`
+**8 个锚点各命中 1 次**（M5 的 `var baseline = Session.RequestHeader();` 在
+`ToolsChanged` 与 `BuildRequest` 各出现一次，加下一行
+`var surfaceGeneration = Session.Surface.ContentGeneration;` 收紧后唯一）。
+`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **431**（428 ＋ 3），BASELINE `431 / 0 / 0`。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=8 GREEN=0 OTHER=0`、**6 PROBLEM(S)**，8 条 `missed=[]`；6 组 `extra` 全是同因既有落点（M1 2／M4 3／M5 10／M6 14／M7 63／M8 33，共 **125** 条；M2／M3 两组 `extra=[]`）。⚠️ **零 `missed` 时 `expected` 一条都不收窄** ⇒ 只补 collateral、不删变异、不改宽 `expected`、不补夹具。逐变异行与 VERDICT TABLE 两处 `extra` 用 `ast.literal_eval` 对撞，两处都是 125 条。 |
+| 第二轮 | `s292-collateral.py` 从第一轮日志自动生成 **125** 条同因 `COLLATERAL` 后 `--check` 仍是 8 个锚点各命中 1 次；**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `431 / 0 / 0`。M2 有一次 `FLAKY RETRY`（`extra` 只多出已知偶发族 `AThrowingStepEndObserverCannotInterruptErrorFinalization`、症状命中 1 条），骨架自愈重跑一次 exe 后干净 ⇒ 如实记为自愈，不删变异、不改宽 `expected`；无 `TIMEOUT`、无 BUILD-FAILED，`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M2（`Forked` 换成 `InterruptedTurnEnd`）与 M3（fork seed 不补合成 closers）
+是**只红本片 T2 一格**的窄变异，各自独立证明「合成 closer 的 reason 与位置」判据有牙齿。
+M1（`LastTurnOf` 归零）／M4（头理由恒 `Initial`）／M5（不读日志里的上一个头）／
+M6（回合开始号整体加一）／M7（离线折叠跳过 `request/header`）／M8（派生历史截掉末条）
+是跨既有判据的宽变异 ⇒ 逐条点名 `COLLATERAL`，标 `RED-BUT-COLLATERAL`，
+**不冒充窄判别性证据**；其中 M7 打穿 63 条既有判据是因为 `Fold` 是全仓共用的
+离线头 oracle，M8 打穿 33 条是因为 `DeriveMessages()` 是请求历史的唯一收口，
+两者都是「一条规则多处读」的同因，不是判据假绿。
+⚠️ **「单元判据 ≠ 入口判据」在变异里也看得见**：M1 归零后
+`ResumeReloadsAPersistedSessionAndContinuesHistoryAndTurnNumbering` 与
+`ACreatedAgentStoresItsSeedAndLiveTurnDurablyThroughItsHandle` 同红——它们走的是
+另一条入口但读同一个 `TurnBoundaryProjectionUnit.LastTurn`；本片 T1／T2 补的正是
+「fork seed 上起活代理」这条此前没人走过的路。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5939 通过 / 5 跳过 / 0 失败**
+（总计 **5944**），逐行相加＝合计（独立复核 45 行算出
+`5939 / 0 / 5 / 5944`）；只动 `Dsh.AgentLoop.Tests` 一格
+428 → **431**，其余 44 格逐位一致（与第 160 次 `dsh-tests-160-retry.log`
+逐格对撞，`s292-diff160.py` 报 `changed count: 1`，唯一差异就是这一格）。
+整份**首跑一次全绿**（`dsh-tests-161.log`，`[FAIL]` 计数 0），
+没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第五十一片），与两份 pristine
+**57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **161** 次刷新记录插在第 160 次之前，`| 431 |` 历史行插在
+同名旧行 `| 428 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `contract-regressions` 余 **12 → 10**（`turn numbering` 两条 `it` 由本片三条
+  判据按观察点收口；另 3 条零引用 `:674`／`:750`／`:1239` 按格重判后仍留余账）。
+- `coverage-edges` 余 **3**、`request-freeze` 余 `:136` 与 `it.each` 虚拟流档、
+  `interception` 只余 `:475`、`properties.spec.ts` 只余 `:115`、`loop` 余 **1**、
+  `tool-order` 余 **1**、`resume` 余 **3** 不变；
+  `message-projections`／`request-reconstruction` 已清零。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「零引用 ≠ 没落 ≠ 全落了」要落到行号**：账本只按 `describe` 记
+  「`turn numbering` 2 条」，不等于这两条 `it` 的观察点被判过；报进度前
+  按 `it` 行号逐格对撞 `test/` 里的判据名，而不是数章节里有没有这个族名。
+- ⚠️ **「单元判据 ≠ 入口判据」第三例**：`SessionForkSeedTests.Build_*` 判的是
+  返回值形状，不等于 `SessionStore.Create(seed)` → `Session.Create` 重放 →
+  `ReactLoopAgent` 读 `TurnBoundaryProjectionUnit.LastTurn` 这条入口判过
+  （§289 `Append`／seed／`Fold`、§291 `RegisterMessageProjection` 之后又一例）。
+- ⚠️ **「离线折叠判过 ≠ 运行时取值判过」**：`SessionRequestHeader.Fold` 的
+  规范化被判过，不等于 `BuildRequest` 里 `baseline is null ? Initial : Resume`
+  在一份带 initial 头的 seed 上真的取到 `Resume`；夹具里少补一条
+  `request/header` 就会把 T3 降级成 `initial`（首跑实测的 1 红即由此而来）。
+- ⚠️ **骨架第十六次跨两份 pristine**：`SOURCES` 换成 dict 之后 `snapshot()`／
+  `restore()` 自动按子目录各存各的，`FILES` 要按**文件名**唯一（本片五个文件
+  分属两个工程、无同名）；`extra` 仍只来自 `Dsh.AgentLoop.Tests.exe`。
