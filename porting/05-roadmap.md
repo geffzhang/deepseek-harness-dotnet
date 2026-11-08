@@ -34202,3 +34202,212 @@ M6（回合开始号整体加一）／M7（离线折叠跳过 `request/header`�
 - ⚠️ **骨架第十六次跨两份 pristine**：`SOURCES` 换成 dict 之后 `snapshot()`／
   `restore()` 自动按子目录各存各的，`FILES` 要按**文件名**唯一（本片五个文件
   分属两个工程、无同名）；`extra` 仍只来自 `Dsh.AgentLoop.Tests.exe`。
+
+## §293 `contract-regressions.spec.ts` 的 fork 工具历史抵达下一趟请求三条：五档切口逐字重建、按需补齐缺失结果与 forked 终局、parent 不回写且工具不重跑（判据 3 条、变异 8 条 8 红）
+
+### 选片：第十次「旧判断被证伪后回头重判它压住的其它族」
+
+§292 收口 `turn numbering` 两条之后，主线余账是 `contract-regressions` **10**、
+`coverage-edges` **3**、`resume` **3**、`loop` **1**、`tool-order` **1**，
+`request-freeze` 余 `:136` 与虚拟流档、`interception` 只余 `:475`、
+`properties.spec.ts` 只余 `:115`。按 §198「余账以仓内账本为准、报进度前重算」
+把 §292 自己写下的余账逐格回看，最该重判的正是**上一片刚标成「留余账另片重判」的
+`:674`**：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`describe('forked tool history reaches the next model request')` `:674` 的 `it.each` 五档** | §292 把它写成「另一族，需单独逐档判重，不并入本片」并留余账；但按 §291「判据的单位是观察点、不是 `it` 行数」逐句读完这一条 `it.each` 才发现：五档 `['assistant/message',0,2]`／`['tool/call',0,2]`／`['tool/result',0,1]`／`['tool/result',1,0]`／`['step/end',0,0]` 每档都判「合成结果恰好 `missing` 条、合成 `step/end` 恰好 0/1 条、末条 `forked`、每条合成文案含 `The parent session may have`、child 请求里 tool 消息逐字等于 `inheritedResults + results`、两条 callId 顺序恰为 `[call-first,call-second]`、`expectPairedTools` 通过而剔除 `call-second` 结果后必须抛、parent 日志逐字不变、工具恰好执行两次、末条派生消息逐字」。离线形状确已被 `SessionForkSeedTests.Build_*`／`SessionRepairTests.OpenTurnClosers_*` 判过，但**「拿 child seed 起一个活代理，看它下一趟请求里的工具结果历史」**在 `Dsh.AgentLoop.Tests` 全目录零命中 ⇒ **「单元判据 ≠ 入口判据」第四例**。本仓设施逐件齐备：`ToolInterceptionContextsTests`（§260）的 `StartDriverAsync`／`ScriptedAdapter`／`TwoToolCallsScript`／`DefineTool.Create` 双工具夹具，§292 的 `SessionStore.Create(..., new CreateSessionOptions { Seed })` 与 `SessionForkSeed.Build` 起法 | **取** |
+| `contract-regressions` 另 2 条零引用 `:750`／`:1239` | `:750` 是 TS 判别联合「`switch (event.type)` 编译期窄化」的编译期判据（本仓由 `switch` 表达式穷尽性＋`SessionEvent` 联合承担，§288 同款）；`:1239` 是 post-execute listener 替换结果内容后 `tool/result` 仍记在模型 `call.id` 上，与 `ToolResultPayloadTests`／`ToolCallSchedulerTests` 同族过近 | 单格，维持原判 |
+| `coverage-edges` 余 3、`resume` 余 3、`loop`／`tool-order` 各 1 | `:254`／`:276` 与 `StepStreamingTests.LetsCancellationWinOverARetryAction` 既有同族、`:452` 的 `<unrenderable value>` 哨兵只在启动报告链；`resume` 三条是 `C363` 效果树／win32 skip／持久化调度失败补偿三种不同观察点 | 凑不成三条独立观察点 |
+| `request-freeze :136` 与虚拟流档、`interception :475`、`properties :115` | `:136` 要「只让第一次冻结遍历抛错」，本仓 `_frozenMessages.Add` 不抛、`Capture` 是 `internal static` 非虚；虚拟流档只有 1 档；`:475` 六格里 4 格已被 §288 T1 判过；`:115` 是 `fc.assert` 随机属性框架那一格 | 单格，维持原判 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`agent-default-model`（3 条） | TS 编译器 API 与导出面枚举、构建期生成器、`configEditor.edit` 级持久化设施全库零命中 | `C264` 真·结构性挡住 |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第十次应验**：§284 推翻
+`properties.spec.ts`、§285 推翻 `request-reconstruction.spec.ts` 的「余格分散」、
+§286 推翻 `interception` `:123`／`:175`／`:250`、§287 推翻
+`request-freeze` 的 `Object.isFrozen`、§288 推翻「CLR 结构上不可表达」、
+§289 推翻 §285 自己写下的「夹具重」、§290 推翻 §262 的「同步阻塞死锁」、
+§291 推翻「只余一格 ⇒ 不算一族」、§292 推翻「账本零引用且笼统记作 2 条 ⇒ 大概已判过」，
+本片推翻的是**§292 自己刚写下的「`:674` 是另一族 ⇒ 留余账另片重判」**——
+「另片」不是「不判」，按 §198 逐格一撞，它就是下一片该取的那族，且一条
+`it.each` 五档天然是一条完整族（§289 THEOREM／§291 4 会话 × 5 API 先例）。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `SessionForkSeedTests` 的 `Build_*` 全是**离线返回值形状**（marker 位置、合成
+closers 条数、文案、序号、error code、source seq），从不把 seed 交给
+`SessionStore.Create` 再交给 `ReactLoopAgent`。
+② `SessionRepairTests.OpenTurnClosers_*` 判离线 `OpenTurnClosers` 的折叠与
+`OpenTurnClosers_PinsTheExactModelVisibleWording` 的逐字文案，不判活代理的请求。
+③ `ToolCallSchedulerTests.DerivedHistoryPairsCallsInModelOrderRegardlessOfToolCallLogInterleaving`
+是**直接喂调度器**的假接缝、判 `Session.DeriveMessages()` 里 `c1`／`c2` 顺序，
+一次整条循环都没跑（§232 先例），也不经过 fork seed。
+④ `StepStreamingTests.RoundTripsToolCallsThroughTheScheduler` 判单条 `tool/result`
+载荷与 `IsError`，不判「继承 + 合成」两段拼起来的逐字历史。
+⑤ `SeededTurnNumberingTests`（§292）用同一条 `SessionForkSeed.Build` →
+`SessionStore.Create(seed)` → `ReactLoopAgent` 入口，但只判 live 回合号／合成
+closer 的 reason 与位置／第一个头的 `Resume`，**从不判请求里 tool 消息**。
+⑥ `RequestReconstructionTests` 的 seed 判据只判消息前缀与离线头，
+`TheRequestCarriesTheToolHistory` 只判 `ToolHistory` 非空。
+⑦ `ToolInterceptionContextsTests`（§260）夹具同形、也跑两个工具，但判的是
+`additionalContexts` 落盘位置与 pre-execute 否决，不判 fork 之后的请求历史。
+⇒ 「child 请求里工具结果逐字等于继承＋合成」「两条 callId 严格按模型顺序」
+「剔除一条结果后配对必须失败」三个观察点**一次都没被判过**。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游 `toolCallResponse('call-first','first',{})` ＋
+  `toolCallResponse('call-second','second',{}).map(index → 1)` ⇒ 本仓同一趟里
+  两个 `ToolCallBlock`（块下标 `0`／`1`）＋ `ToolCallsFinish.Instance`；
+  `MockAdapter([...])` ⇒ `ScriptedAdapter` 三趟脚本（parent 双调用／`parent complete`／
+  `child complete`），**parent 与 child 共用同一个适配器**，于是
+  `adapter.requests[1]`／`[2]` 在本仓就是 `Adapter.Requests[1]`／`[2]`。
+- 上游 `defineContentToolFixture` ⇒ `DefineTool.Create`（按作者 schema 校验实参，
+  故参数写合法形状 `{}`；这是夹具写法差不是产品差，§256 同款）；
+  `executions.push(name)` ⇒ 自带 `List<string>` 记执行顺序。
+- 上游 `ctx.sessions.fork(parent.session, boundary.seq, ...)` ⇒
+  `SessionForkSeed.Build(source, boundary)`；`child.firstLiveSeq` ⇒
+  `SessionEndSeedEvent` 标记之后的那一段 `Closers(seed)`。
+- 上游 `ctx.agents.create({seed, inheritedEventCount, meta})` ⇒
+  `SessionStore.Create(caller, id, new CreateSessionOptions { Seed = seed })` ＋
+  **同一个** `LlmRuntime`／`ScriptedAdapter` 上的第二个 `ReactLoopAgent`
+  （与 §292 换成新 `Context` 的写法不同，本片按上游同 ctx 保形）。
+- 上游 `waitForIdle` ⇒ `WhenIdleAsync()`；
+  `expectPairedTools` 的 pending 集合机 ⇒ 自带 `AssertPairedTools` 逐条模拟
+  （`Assert.Equal(role,'tool')`／`pending.Remove(callId)` 为真／末尾 `pending` 为空），
+  失败抛 xUnit 断言异常 ⇒ `expect(() => ...).toThrow()` 由 `Assert.ThrowsAny<Exception>` 承载。
+- 上游 `toEqual(expectedResults)` 深比较 ⇒ `Shape` 把消息逐字段压到
+  `角色／callId／来源／isError／每个内容块` 一级再逐位比（少一项都会让
+  「两条结果调序」假绿）；`toContain('The parent session may have')` ⇒
+  `Assert.Contains`；`toMatchObject({type:'turn/end', data:{reason:{kind:'forked'}}})`
+  ⇒ `Assert.IsType<TurnEndEvent>` ＋ `Assert.IsType<ForkedTurnEnd>`。
+- 五档按观察点拆成三条同族 `[Fact]`（逐字载荷／补齐条数与终局／隔离与续跑后果），
+  **不虚增报数**（§289／§291／§292 先例），每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：每档先钉「seed 里的结果恰好两条」再逐位比请求（**空列表对空列表不算绿**）；
+  `AssertPairedTools(childRequest.Messages)` 通过作为正对照；两条 callId 顺序逐字。
+- T2：五档逐档判 `missing`／`stepEnds`／末条 `forked`／每条合成文案含
+  `The parent session may have`；每档再钉「child 请求里 tool 结果**恒为两条**且严格配对」，
+  证明「缺多少补多少」不是把历史截断凑出来的。
+- T3：切在 `tool/call[0]` 时**继承前缀里零条结果、合成恰好两条**（首跑实测这里
+  写成 4 条是错的，按实测改成分段判）、parent 日志长度与类型序列不变、
+  `executions` 逐字 `['first','second']`（child 不许重跑）、
+  `Requests.Count == 3`、`AssertPairedTools` 在 parent 第二趟与 child 请求各过一遍、
+  **否定断言配正对照**（剔除 `call-second` 结果后必须抛）、末条派生消息逐字
+  `assistant|text:child complete`、child 与 parent 都 `Idle`。
+
+### 生产接缝链
+
+`ToolInterceptionContextsTests` 同形状的假接缝起一整套服务：
+`SessionStore`／`SessionProjectionRegistry`（注册 `InboxProjectionUnit`／
+`TurnBoundaryProjectionUnit`）／`SystemPrompt`／`ToolRuntime`／`LlmRuntime`，
+`ScriptedAdapter` 逐次消费三趟脚本；`DefineTool.Create` 注册 `first`／`second` 两个工具。
+`ReactLoopAgent` 跑完 parent 回合后，`parent.Session.SnapshotEvents()` 里有
+两条 `ToolResultEvent`（`call-first`／`call-second`）。
+`CutOf(source, type, occurrence)` 按上游 `filter(...)[occurrence]` 取确切 `Seq`；
+`SessionForkSeed.Build` 复制含端点前缀 → `SessionEndSeedEvent(Inherited:true)`
+（序号 `boundary+1`）→ `prefix.AddRange(SessionRepair.OpenTurnClosers(prefix, Forked))`。
+`OpenTurnClosers` 用 `ToolCallRecovery.Observe` 逐条记住未回答的调用，
+`Results()` 按 `_pendingCalls` 插入顺序给每条造 `ToolResultEvent`
+（`SurfaceOp = SurfaceOp.Append`、`SourceEventSeqs` 指向开始记录、
+`isError: true`、`ToolOutcomeUnknownError`／`ToolNotStartedError`），
+`TextsFor(Forked)` 给 `ForkedStartedText`／`ForkedNotStartedText` 两条含
+`The parent session may have` 的文案，`ReasonFor(Forked)` 给 `ForkedTurnEnd`；
+若 `openStep` 还开着就先补 `StepEndEvent`，最后补 `TurnEndEvent`。
+`SessionStore.Create(... CreateSessionOptions { Seed = seed })` 把 seed 交给
+`Session.Create`，构造期逐条 `SessionEventSnapshot.Capture` 脱钩外壳并按序号连续重放，
+`SurfaceManager` 折出派生消息；`ReactLoopAgent.BuildRequest` 在步边界
+`var boundaryMessages = Session.DeriveMessages();` 之后
+`Messages = boundaryMessages` —— 这就是「继承结果 ＋ 合成结果」抵达模型的唯一收口，
+也是本片 T1／T2／T3 共同盯住的那一格。
+
+### 变异收口
+
+`porting/scripts/mut_forked_tool_history_request.py`（8 条变异，跨
+`src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`** 两份
+pristine，共 **57** 个文件，改 `ReactLoopAgent.cs`／`SessionRepair.cs`／
+`SessionForkSeed.cs`／`Session.cs`）。骨架**第十七次** `importlib` 复用 §276 的
+`mut_staged_pre_step_input.py`（§277 首创、§278–§292 沿用）：只覆盖 `STEM`／
+`PRISTINE`／`LOCK`／`OUT`／`SOURCES`／`TEST`／`RUNNER`／`FILES`／`TOTAL_FLOOR`／
+`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY`，骨架一行没改；`FLAKY` 沿用
+既有偶发族、`UNSTABLE` 整表重置。`--check` **8 个锚点各命中 1 次**。
+`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **434**（431 ＋ 3）。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=8 GREEN=0 OTHER=0`、**7 PROBLEM(S)**，8 条 `missed=[]`；7 组 `extra` 全是同因既有落点（M1 1／M2 1／M4 1／M5 2／M6 3／M7 34／M8 1，共 **43** 条；M3 一组 `extra=[]`）。⚠️ **零 `missed` 时 `expected` 一条都不收窄** ⇒ 只补 collateral、不删变异、不改宽 `expected`、不补夹具。逐变异行与 VERDICT TABLE 两处 `extra` 用 `ast.literal_eval` 对撞，两处都是 43 条。M8 的 `extra` 是本片 T3 ⇒ 宽变异如实补进 `expected`（§291 M4 先例）。 |
+| 第二轮 | `s293-collateral.py` 从第一轮日志自动生成 **43** 条同因 `COLLATERAL` 后 `--check` 仍是 8 个锚点各命中 1 次；`RED=8 GREEN=0 OTHER=0`、**1 PROBLEM(S)**：只剩 M5 的一条 `missed=['AFinishErrorWithoutACodeEndsTheTurnAsUnknown']`（`extra=[]`）。该名字第一轮红、第二轮不红，是骨架 `FLAKY` 集合明载的已知偶发族（§276 注释逐字记过同款）。 |
+| 三重证伪 | 按 §252：① 第二轮 BASELINE／RESTORE 各 `434 / 0 / 0`；② 两整轮不一致；③ **一次进程内单变异复跑 `M5`**（`mut293-m5.log`）仍只红本片三条＋`AMidTurnForkSeedClosesTheOpenTurnThenStartsAtTurnThree`，不红那条偶发。⇒ 从 `COLLATERAL["M5"]` 删掉该条、写 `UNSTABLE["M5"]` 备查，收口 **42** 条；**真红一条都没抹**（§288 先例）。 |
+| 第三轮 | **`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `434 / 0 / 0`，无 `TIMEOUT`、无 BUILD-FAILED；`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M3（把 `TextsFor(Forked)` 换成 `Interrupted` 的两条文案）是
+**`extra=[]`、只红本片 T2 一格**的纯窄变异，独立证明「合成文案里
+`The parent session may have`」这一格有牙齿；M2（`ReasonFor(Forked)` 换
+`InterruptedTurnEnd`）与 M4（不补开着的 `step/end`）各只带 1 条同因既有落点，
+分别独立证明「终局 reason」与「步边界条数」两格。
+M1（合成结果一条不补）／M5（fork seed 不追加 closers）／
+M6（只改 `BuildRequest` 的 `boundaryMessages`）／M7（派生历史截末条）
+是跨既有判据的宽变异 ⇒ 逐条点名 `COLLATERAL`，标 `RED-BUT-COLLATERAL`，
+**不冒充窄判别性证据**；其中 M7 打穿 34 条既有判据，是因为
+`Session.DeriveMessages()` 是全仓请求历史的唯一收口（§292 M8 同款 33 条，
+多出来的 1 条正是 §292 新落的 `AMidTurnForkSeedContinuesAsAResumeWithTheBranchedReply`）。
+⚠️ **「对称共享路径只落单边」**：改 `TextsFor`／`ReasonFor` 会让 seed 与请求
+两边一起变，逐字比仍绿；要判「请求里真的带上了这批结果」必须只改
+`BuildRequest` 的 `var boundaryMessages = Session.DeriveMessages()`（M6），
+不碰离线折叠。
+⚠️ **「一条规则写多遍时钉只有这一遍才走的后果」**：M8 只把
+`_pendingCalls` 截成第一条，五档里恰好 `missing=2` 的两档与 T1 的
+「恰好两条结果」正对照一起红，而 `missing=0` 的两档不动——条数不变量
+因此不是恒真断言。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5942 通过 / 5 跳过 / 0 失败**
+（总计 **5947**），逐行相加＝合计（独立复核 45 行算出
+`5942 / 0 / 5 / 5947`）；只动 `Dsh.AgentLoop.Tests` 一格
+431 → **434**，其余 44 格逐位一致（与第 161 次 `dsh-tests-161.log`
+逐格对撞，`changed count: 1`，唯一差异就是这一格）。
+整份**首跑一次全绿**（`dsh-tests-162.log`，`[FAIL]` 计数 0），
+没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第五十二片），与两份 pristine
+**57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **162** 次刷新记录插在第 161 次之前，`| 434 |` 历史行插在
+同名旧行 `| 431 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `contract-regressions` 余 **10 → 9**（`:674` 由本片三条判据按观察点收口；
+  另 2 条零引用 `:750`／`:1239` 逐格重判后仍留余账）。
+- `coverage-edges` 余 **3**、`request-freeze` 余 `:136` 与 `it.each` 虚拟流档、
+  `interception` 只余 `:475`、`properties.spec.ts` 只余 `:115`、`loop` 余 **1**、
+  `tool-order` 余 **1**、`resume` 余 **3** 不变；
+  `message-projections`／`request-reconstruction` 已清零。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「留余账另片重判」不等于「这一族判过了」**：§292 自己给 `:674` 写下
+  「另一族，需单独逐档判重，不并入本片」，下一片就必须真的回来逐档判；
+  否则「留余账」会变成永久豁免。
+- ⚠️ **「单元判据 ≠ 入口判据」第四例**：`SessionForkSeedTests.Build_*` 与
+  `SessionRepairTests.OpenTurnClosers_*` 把合成结果的形状／条数／文案逐字判过，
+  不等于「child 请求里真的带上了这批结果」判过；报「既有同族」前先读夹具
+  有没有把 seed 交给 `SessionStore.Create` 再交给 `ReactLoopAgent`。
+- ⚠️ **`toEqual` 深比较要压到身份字段**：只压 `Role`＋内容块时，两条结果
+  调序也绿；本片 `Shape` 额外压 `callId`／`Source.Kind`／`IsError`。
+- ⚠️ **否定断言必须配一次成功的正对照**：`Assert.ThrowsAny<Exception>` 单独
+  写会让「配对函数本身永远抛」也绿，先在同一份 `childRequest.Messages` 上
+  跑一次 `AssertPairedTools` 通过才有牙齿。
+- ⚠️ **对称共享路径要只落单边**：改 `TextsFor` 会让 seed 与请求两边一起变，
+  逐字比仍绿 ⇒ 想判「请求载荷」就改 `BuildRequest` 的 `boundaryMessages`
+  （M6），不碰离线折叠。
