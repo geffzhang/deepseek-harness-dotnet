@@ -36070,3 +36070,227 @@ M6／M7／M8 是打穿全仓的宽变异（M8 160 条 `extra`），
   （§299 M1／M7、§300 M2／M3 同形）。
 - ⚠️ **`UNSTABLE` 按标号与 `COLLATERAL` 做差集**（§298 第二轮的教训）
   本片从第一轮起就照此配置。
+
+## §302 `loop.spec.ts` 的重入 send 收容三条：观察窗口里重入只开一个平衡回合、重入消息零落盘、窗口之外再发真的开第二回合（判据 3 条、变异 8 条 8 红）
+
+### 选片：第十九次「旧判断被证伪后回头重判它压住的其它族」
+
+§301 收口 `tool-order :82` 之后，主线余账是 `contract-regressions` **3**
+（`:750`／`:1043`／`:1137`）、`coverage-edges` **1**（`:452`）、
+`resume` **3**、`loop` **1**、`request-freeze :136` 与虚拟流档、
+`properties.spec.ts :115`。按 §198 回头重判 **§280 那句旧判压住的同批最后一条**：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`describe('agent loop')` `:1759`** `contains a reentrant send attempted during durable inbox publication` | §280 按 §198 推翻了 §259 的「A 组四条全靠 JS 微任务时序、结构性挡住」，取 `:1784`／`:1806`／`:1832` 三条，却把同批的 `:1759` 写成「方向相反且格子与 §264／§247 的既有重入判据过近，本片不取」；此后余账一直照抄「与 §264／§247 的重入判据过近，按 §198 判为既有覆盖」。逐格一撞，两句都说反了：① **§280 自己知道守卫、却把它当夹具障碍绕开了** —— `AdjacentSendTurnOwnershipTests` 类头注与 T2 注释逐字写着「观察者在 `Appending = true` 期间，直接 `Followup` 会被 `Session.Commit` 的重入守卫吞掉（上游用 `queueMicrotask` 同理）」，于是 T2 特意把第二条 send 挪到观察窗口**之外**，判的是「**两个回合**」；而 `:1759` 要判的恰恰是**直接在观察者里 send** 的相反后果：「**一个回合**、重入消息零落盘」。同一条守卫，一边被当成要避开的坑，一边正是要钉的规则。② **「既有重入判据」是 Session 层、不是 agent 层** —— `SessionStoreTests.Append_ContainsAReentrantObserverAppendWithoutReorderingLaterObservers`（§247）在观察者里直接 `session.Append(new RequestContextEvent(...))`，判 `SnapshotEvents()`／第二个观察者／`WarningSink` 的守卫文案，**不经过** `ReactLoopAgent.Followup` → `Send` → `Inbox.Splice` → `Session.Append` 这条 agent 链，也不判 `turn/start` 计数／`user/message` 内容／请求趟数／状态收敛；`CommittedEventObservationTests`（§264）判 splice 落盘位置与来源，从不重入 send | **取** |
+| `contract-regressions` 余 3（`:750`／`:1043`／`:1137`） | §300／§301 已逐格复核并维持原判（编译期窄化结构恒真／与 §294 同族／`BoundaryObserverContainmentTests` 整族覆盖） | 单格／既有同族，维持原判 |
+| `coverage-edges :452`、`resume :705/:947/:979`、`request-freeze :136`／虚拟流档 | hostile getter 无运行时等价物；`resume` 三条具名封口；`:136` 要 `vi.spyOn(values,'deepFreeze')` 让第一次遍历抛（本仓 `_frozenMessages.Add` 不抛）；`:162` 的 `registered=true` 档已落地、虚拟流档独有余 1 格 | 单格／真·结构性挡住 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`agent-default-model`（3 条） | TS 编译器 API 与导出面枚举、构建期生成器、`configEditor.edit` 级持久化设施全库零命中 | `C264` 真·结构性挡住 |
+
+⚠️ **「旧判断被证伪后回头重判它压住的其它族」第十九次应验**：§284–§301
+依次推翻 `properties.spec.ts`／`request-reconstruction.spec.ts`／`interception`／
+`request-freeze` 的 `Object.isFrozen`／「CLR 结构上不可表达」／「夹具重」／
+「同步阻塞死锁」／「只余一格」／「零引用且笼统记 2 条」／「留余账另片重判」／
+「夹具重且要跨 describe 凑」／「`vi.spyOn` 无等价物」／
+「`ReplayEnvelope` 多层判过」／「取消赢过 retry 已判过」／
+「`already registered` 是 agent 查重／`:440` 已落过」／
+「§261 自己写下的 `:206`／`:259` 留余账」／
+「同一批选片表连写五次的『`:1239` 的 `ToolCallId` 已逐位判过』」／
+「主线三条确实凑不出族 ⇒ 换族推翻 `tool-order :82` 的『只剩一条』」；
+本片推翻的是**§280 收三条时写下的「`:1759` 与既有重入判据过近，不取」**。
+⚠️ 这是「**同一批候选只被逐格核了一半**」的第二次（§300 是第一次）：
+§280 已经证明「结构性挡住」说反了，却只收三条、把第四条按「格子过近」
+留在余账，没有回头把「Session 层守卫」与「agent 层重入」分开数。
+⚠️ **顺手改记一处账本自相矛盾的旧账**：§280 余账（31821）自己写着
+「两个 `properties.spec.ts`／`scoped`／`derived-cache` 维持归零」，
+且 §274 `SchedulingPropertiesTests` 三条已把 `properties.spec.ts`
+的 `:110`／`:138`／`:160` 全部落地（类头注 ⑤⑥⑧ 逐格写明
+`assertLegalStatusTrace` 的等价后果与 TCS 闸门）；但此后每片余账
+又照抄「`properties.spec.ts` 只余 `:115`（`fc.assert` 随机属性框架）」。
+按实测结论本片起把 `properties` 记为**已归零**，不再沿用那句旧账。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `AdjacentSendTurnOwnershipTests.KeepsASessionListenerSendInTheFollowingTurn`
+（§280 T2）在观察者里**只置位 TCS**、测试线程 `await` 之后再 `Followup`，
+判两个回合、第二趟请求含 first 与 second；本片是**直接在观察者里
+Followup**，判一个回合、零重入消息。方向正好相反。
+② `SessionStoreTests.Append_ContainsAReentrantObserverAppendWithoutReorderingLaterObservers`
+（§247）是 **Session 层**直接 `session.Append(...)` 重入，判守卫异常文案
+与观察者顺序，不经过 agent 链；③ `CommittedEventObservationTests`（§264）
+判 splice 落盘位置与来源；④ `ReactLoopAgentTests.AReentrantCancelAtClaimTimeStopsTheStepBeforeItStarts`
+是重入 **cancel**，不是重入 send；⑤ `SchedulingPropertiesTests`（§274）
+判 N 条消息各占一个回合，不判观察窗口里的重入。
+⇒ 「Session 层守卫抛错判过」≠「agent 层重入 send 被收容判过」。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游 `ctx.on('session/event', (session, event) => ...)` ⇒
+  `Context.On(SessionStore.EventEvent, args)` 读
+  `args[1] is AgentInboxSplicedEvent`（§265 同款）；
+  `send(agent, 'queued listener message')` ⇒ `Agent.Followup(Message(...))`；
+  `waitForIdle` ⇒ `WhenIdleAsync()` ＋ `WaitBoundedAsync` 有界等待
+  （`Task.WhenAny` 判赢家）。
+- 上游 `nested` 布尔只是防递归的夹具 ⇒ 本仓改成 `Interlocked` 计数器，
+  并**把「观察者确实被调用过、重入确实发生过」写成正对照**
+  （§198「否定断言必配成功路径正对照」）。
+- `turns` ⇒ `TurnStartEvent` 计数、`messages` ⇒ `UserMessageEvent`
+  的内容块逐字；`MockAdapter([textResponse('first')])` ⇒ 两趟脚本
+  （T3 的窗口外 send 要第二趟回复，正对照才看得出循环还活着）。
+- 一条 `it` 按观察点拆成三条同族 `[Fact]`
+  （平衡回合／零落盘与 splice 逐格／窗口外正对照），
+  **不虚增报数**（§289／§291–§301 先例）。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+上游 `:1759` 只有两格：`expect(turns).toHaveLength(1)` 与
+`expect(messages).toEqual([[{type:'text',text:'outer message'}]])`。
+本片补：重入次数计数正对照、
+`agent/inbox/spliced` 恰好两条且逐格（插入 `outer` ＋ 认领删除一条；
+**首跑写成一条是错的、按实测改**）、
+`turn/end` 一条且 `CompletedTurnEnd`、请求恰好一趟、
+助手消息内容块逐字 `first`、状态 Idle；
+并补**窗口外 send 的正对照** —— 同一个驱动器在观察窗口之外再发一条，
+真的开第二个回合与第二趟请求，否则「守卫把整条循环废掉」也全绿
+（§297 同款）。
+
+### 生产接缝链
+
+`ReactLoopAgent.Followup` → `Send(message, NextTurn, wakeup: true)` →
+`Inbox.Splice(target, int.MaxValue, 0, [message])` →
+`Session.Append(new AgentInboxSplicedEvent(...))` →
+`AppendCore` 的 `lock (_gate)` → `PublicationEntry()` 读 `Publication`；
+`Commit` 在 `_log.Add(evt)` **之后**把 `publication.Appending = true`，
+`InvokeEventObservers` 就在这个窗口里逐监听器调用，
+且 `try/catch (Exception)` 一律吞错并写日志
+（注释逐字：「事件已经进了日志，把它变回失败只会让调用方以为没记上」）。
+观察者在 `agent/inbox/spliced` 上重入 `Followup` ⇒ 第二次
+`Append` 撞上 `PublicationEntry()` 的
+`if (publication is { Appending: true }) throw new InvalidOperationException(...)`，
+异常被 `InvokeEventObservers` 吞掉 ⇒ 重入那条既不落盘、也不唤醒，
+外层 `Send` 的 `WakeDriver` 照常只开一个回合。
+`finally` 把 `Appending` 复位，窗口之后到达的 `Followup` 才能正常进日志、
+被认领成第二个回合。
+
+### 变异收口
+
+`porting/scripts/mut_reentrant_send_containment.py`（8 条变异，跨
+`src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`**
+两份 pristine，共 **57** 个文件；改 `ReactLoopAgent.cs`／`Session.cs`／
+`SessionStore.cs`）。骨架**第二十六次** `importlib` 复用
+§276 的 `mut_staged_pre_step_input.py`：只覆盖 `STEM`／`PRISTINE`／`LOCK`／
+`OUT`／`SOURCES`／`TEST`／`RUNNER`／`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／
+`COLLATERAL`／`UNSTABLE`／`FLAKY`，骨架一行没改；`FLAKY` 沿用既有偶发族，
+`UNSTABLE` **从第一轮起就按标号与 `COLLATERAL` 做差集**（§298 第二轮的教训）。
+`--check` **8 个锚点各命中 1 次**：
+`SessionStore.InvokeEventObservers` 的短 `foreach (var callback in callbacks)`
+全仓出现 **4 次** ⇒ 必须带 `try`／`ObserveRejection` 整段锚定。
+`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **461**（458 ＋ 3）。
+⚠️ 按 §295 教训不碰 inbox／唤醒开关（M8 只换消息内容），八条全是
+数据内容类落点，避免全仓 `TIMEOUT`。
+
+| 变异 | 改了什么 | 钉住哪条 |
+|---|---|---|
+| M1 | `PublicationEntry()` 去掉重入守卫 | T1／T2／T3 |
+| M2 | `InvokeEventObservers` 一个观察者都不跑（`Array.Empty`） | T1／T2／T3 的「重入真的发生过」正对照 |
+| M3 | 正常回合终局强制写成 `AbortedTurnEnd`（换过落点） | T1 的 `CompletedTurnEnd` |
+| M4 | 用户消息文案写成 `wrong`（§297 M7 同款） | T2／T3 |
+| M5 | 用户消息不落盘（§297 M6 同款） | T2／T3 |
+| M6 | 助手消息内容块写成 `wrong`（§297 M5 同款） | T2 |
+| M7 | `Session.Commit` 不清 `_eventsSnapshot`（§295 M7／§297 M8／§298 M6 同款） | T1／T2／T3 |
+| M8 | `ReactLoopAgent.Send` 的 `[message]` 换成 `wrong`（与 M4 的落盘层互补） | T2／T3 |
+
+| 轮次 | 结果 |
+|---|---|
+| 废弃第一轮（`mut302a.log`） | `RED=7 GREEN=1`。**M3 是 GREEN**：第一版改的是 `turnEnds ?? new CompletedTurnEnd()` 的 fallback，而正常回合 `turnEnds = stepEnd`（非 `null`）⇒ **改的行不在被判路径上**（§198「删了绿」四因之一），按「换落点别补夹具」改成强制写 aborted。另 **M1 的 `extra` 里就是本片 T1** ⇒ 按实测把 `[T2,T3]` 补成 `[T1,T2,T3]`，不预判、不改宽 `expected` 去凑。换过落点后**旧红单一条不搬**，取新日志为准。 |
+| 第一轮（换落点后，`mut302b.log`） | `RED=8 GREEN=0 OTHER=0`、**8 条 `missed=[]`**、7 组同因 `extra`。按实测只补 `COLLATERAL`，不收窄 `expected`、不删变异、不补夹具：由日志 `ast.literal_eval` 自动生成 **483** 条（M1 0／M2 25／M3 81／M4 57／M5 60／M6 39／M7 163／M8 58），逐变异行与 VERDICT TABLE 两处 `extra` 逐位对撞；BASELINE／RESTORE 各 `461 / 0 / 0`。 |
+| 最终轮（`mut302c.log`） | `RED=8 GREEN=0 OTHER=0`、**`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `461 / 0 / 0`；M7 首跑一次 `TIMEOUT RETRY` 由骨架自愈重跑后正常（首次输出另存），无 BUILD-FAILED、无 FLAKY RETRY；`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M1 只删 `PublicationEntry()` 的
+`if (publication is { Appending: true }) throw ...`，
+独立证明「重入消息零落盘、只开一个回合」是**守卫吞出来的**，
+不是循环恰好没醒；M2 让观察者一个都不跑，把
+「观察者确实被调用过、重入确实发生过」这一正对照单独钉住；
+M3 只碰终局原因，T2／T3 不判终局类型 ⇒ 各自只红 T1。
+M4／M5／M8 分别钉落盘文案／落盘存在／Send 层内容三个不同接缝；
+M6 只碰助手内容块；M7 是打穿全仓的宽变异，
+标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ 零 `missed` 时 `expected` 一条都不收窄；`extra` 含本片判据时如实补；
+换落点／删偶发条目都按实测，不靠补夹具制造红。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5969 通过 / 5 跳过 / 0 失败**
+（总计 **5974**），逐行相加＝合计（独立复核 45 行算出
+`Total/Errors/Failed/Skipped`，通过数 `Total − Failed − Skipped`）；
+只动 `Dsh.AgentLoop.Tests` 一格 458 → **461**，其余 44 格逐位一致
+（与第 170 次 `dsh-tests-170.log` 逐格对撞，`changed count: 1`，
+唯一差异就是这一格）。
+整份**首跑一次全绿**（`dsh-tests-171.log`，`[FAIL]` 计数 0），
+没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+⚠️ 逐格对撞脚本按 §195／§298 的教训**写文件再跑**（heredoc 会把
+`\s`／`\d` 破坏成 `/s`／`/d`），并把「第 0 列是 `Total`、不是通过数」
+的口径一并钉进脚本，不手算第二次。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第六十一片），与两份 pristine
+**57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **171** 次刷新记录插在第 170 次之前，`| 461 |` 历史行插在
+同名旧行 `| 458 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `loop` 余 **1 → 0**（`:1759` 由本片三条判据按观察点收口，
+  `loop.spec.ts` 全部落地、清零）。
+- ⚠️ **改记**：`properties.spec.ts` 三条已由 §274 `SchedulingPropertiesTests`
+  全部落地，§280 余账（31821）自己也写「`properties.spec.ts` 维持归零」；
+  此后每片照抄的「只余 `:115`（`fc.assert` 随机属性框架）」是
+  同一本账里自相矛盾的旧账，本片起**记为已归零、不再沿用**。
+- `contract-regressions` 余 **3**（`:750`／`:1043`／`:1137`）、
+  `coverage-edges` 余 **1**（`:452` 的 hostile getter 真·结构性差异）、
+  `resume` 余 **3**（`:705` 效果树枚举／`:947` win32 skip／`:979` 调度失败补偿）、
+  `request-freeze` 余 `:136` 与 `it.each` 虚拟流档不变；
+  `interception`／`message-projections`／`request-reconstruction`／
+  `tool-order`／`loop`／`properties` 已清零。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「同一批候选只被逐格核了一半」第二次**（§300 是第一次）：
+  §280 推翻了「结构性挡住」、收了 A 组三条，却把第四条按
+  「格子过近」留在余账。⇒ 收一族时要**把那一批全数过完**，
+  尤其是「方向相反」的那一条 —— 方向相反往往正是独立观察点。
+- ⚠️ **同一条守卫，一边被当成要避开的夹具障碍、一边正是要钉的规则**：
+  §280 T2 的注释逐字写出「直接 `Followup` 会被重入守卫吞掉」，
+  于是把 send 挪到窗口外判「两个回合」；`:1759` 判的是
+  「直接 send ⇒ 一个回合」。写判据时先把旧夹具注释里的
+  「为什么绕开」读一遍，那里常常就藏着下一片。
+- ⚠️ **「Session 层判过」≠「agent 层判过」**：
+  `SessionStoreTests` 的守卫断言直接 `session.Append(...)`，
+  不经过 `Followup → Send → Inbox.Splice → Session.Append`，
+  也不判回合边界与请求趟数。层次不同就不能算既有覆盖。
+- ⚠️ **否定断言必配成功路径正对照**（§297 同款）：
+  只判「重入 send 不多开回合／不落盘」时，
+  「守卫把整条循环废掉」也全绿 ⇒ T3 用**同一个驱动器**
+  在窗口之外再发一条，钉住真的会开第二个回合与第二趟请求。
+- ⚠️ **补格要按实测写形状**：`agent/inbox/spliced` 实测**两条**
+  （插入一条、`RemovedCount=1` 的认领删除一条），
+  首跑写成 `Assert.Single` 是错的；改成两条逐格后反而把
+  「重入那条既没插入、也没被认领」钉得更牢。
+- ⚠️ **账本自相矛盾要按实测结论改记**：
+  §280 写「`properties` 归零」、此后每片写「只余 `:115`」，
+  同一本账两处打架。余账以仓内账本为准，但也要交叉验到
+  判据文件与更早的归零记录，不能一路照抄最近一张表。
+- ⚠️ **守卫的最窄变异**：M1 只删 `PublicationEntry()` 的
+  `if (publication is { Appending: true }) throw ...`，
+  独立证明「重入消息零落盘」这一格是守卫吞出来的，
+  不是循环恰好没醒；M2（观察者一个都不跑）与 T3 的窗口外正对照
+  一起钉住「观察者真的跑过、循环还活着」。
+- ⚠️ **`UNSTABLE` 按标号与 `COLLATERAL` 做差集**（§298 第二轮的教训）
+  本片从第一轮起就照此配置。
