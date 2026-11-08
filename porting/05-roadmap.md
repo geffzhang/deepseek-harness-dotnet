@@ -34787,3 +34787,178 @@ M4／M8（用户消息不落盘／文案改错）钉「`UserTexts` 逐字」。
 - ⚠️ **条数断言要按实测收、并落到位置与载荷**：首跑把 T3 写成
   `Assert.Single(splices)` 实测是 2 条（入站插入＋回合认领），
   改成逐格判 `Inserted`／`RemovedCount` 后既有牙齿又不假绿。
+
+## §296 `contract-regressions.spec.ts` 的助手重放来源三条：落盘 source 逐字、派生与请求同值、replayState 容器脱钩（判据 3 条、变异 8 条 8 红）
+
+### 选片：第十三次「旧判断被证伪后回头重判它压住的其它族」
+
+§295 收口 `interception :475` 之后，主线余账是 `contract-regressions` **8**、
+`coverage-edges` **3**、`resume` **3**、`loop` **1**、`tool-order` **1**，
+`request-freeze` 余 `:136` 与虚拟流档、`properties.spec.ts` 只余 `:115`。
+账本 34432／34625 把 `contract-regressions` 的 `:60` 写成
+「`ReplayEnvelope` 保真已由 `AssistantStreamAttemptTests`／`MaxTokensAnchorTests`／
+`Dsh.Ai.*` 多层判过 ⇒ 维持原判」。按 §198 逐格一撞才发现**三处判的是另外两条路径**：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`describe('assistant replay provider and model fields')` `:60`** | `AssistantStreamAttemptTests.KeepsTheVisiblePrefixUsageAndTerminalReplayStateOfAnInterruptedAttempt` 判的是**流装配层** `settled.ReplayState` 的 `Assert.Same`；`MaxTokensAnchorTests` 判的是**请求投影层**第二趟请求里 `Messages[2].Source.ReplayState.Blocks` 的剪枝；`Dsh.Ai.*` 全是编解码与块装配的单元层。**没有一条**判过「落盘 `assistant/message` 事件的 `Message.Source`」或「`Session.DeriveMessages()` 末条同值」⇒ 「单元判据 ≠ 入口判据」又一例。按 §291「判据单位是观察点」，这一条 `it` 的落盘／派生／请求三格＋「容器脱钩」补格凑得出三条同族判据 | **取** |
+| `contract-regressions` 另 7 条（`:206`／`:259`／`:429`／`:750`／`:1043`／`:1137`／`:1239`） | `:206` 的核心观察面已被 `AbortedToolBatchContextsTests.RecordsBothResultsButNoInjectedContextWhenALaterCallAbortsTheBatch` 当正对照判过（头注明写「上游 `:206` 同款观察面」）、`:259` 的 `FirstThenAborterScript` 夹具同族、`:429` 的 `already registered` 是 agent 查重而非 adapter、`:750` 是编译期 `switch` 窄化、`:1043`／`:1137` 与 `FailedPathBoundaryRecoveryTests`／`PreCommitSettlementVetoTests` 同族、`:1239` 的 `ToolCallId` 已逐位判过 | 单格／既有同族，维持原判 |
+| `request-freeze :136` 与 `it.each` 虚拟流档 | `:136` 的 `vi.spyOn(values,'deepFreeze')` 让第一次遍历抛，本仓 `_frozenMessages.Add` 不抛（§295 证明 `vi.spyOn` 的等价物是提交前否决钩子，但这一格改钉后与既有「请求恢复」族过近）；`:162` 的 `registered=true` 档已由 `RequestReconstructionTests.EachTurnGetsItsOwnLocalHeaderWhileTheLogHeaderIsDetached` 落地，`registered=false` 虚拟流档独有观察点只剩 1 格 | 单格，维持原判 |
+| `coverage-edges` 余 3、`properties :115`、`loop`／`tool-order` 各 1、`resume` 3 | `:254`／`:276` 与 `StepStreamingTests.LetsCancellationWinOverARetryAction` 既有同族、`:452` 的 hostile getter 在本仓 `ReactLoopAgent.ErrorChain` 只是一行 `error.Message`；`:115` 是 `fc.assert` 随机属性框架那一格；`resume` 三条是 `C363` 效果树／win32 skip／持久化调度失败补偿三种不同观察点 | 单格／真·结构性挡住 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`agent-default-model`（3 条） | TS 编译器 API 与导出面枚举、构建期生成器、`configEditor.edit` 级持久化设施全库零命中 | `C264` 真·结构性挡住 |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第十三次应验**：§284–§294
+依次推翻 `properties.spec.ts`／`request-reconstruction.spec.ts`／`interception`／
+`request-freeze` 的 `Object.isFrozen`／「CLR 结构上不可表达」／「夹具重」／
+「同步阻塞死锁」／「只余一格」／「零引用且笼统记 2 条」／
+「留余账另片重判」／「夹具重且要跨 describe 凑」，§295 推翻
+「`vi.spyOn` 无等价物」，本片推翻的是**§294／§295 自己写下的
+「`ReplayEnvelope` 保真已多层判过」** —— 多层判的是**别的层**，
+「落盘 + 派生」这条入口一次都没走过。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `AssistantStreamAttemptTests`（§232）直接喂 `AssistantStreamAttempt`，
+判 `interrupted.ReplayState == null` 与 `settled.ReplayState` 的 `Assert.Same`，
+一次整条循环都没跑。② `MaxTokensAnchorTests`（§288）判**第二趟请求**里
+`Messages[2].Source.ReplayState.Blocks` 的剪枝（`["text-meta"]`），
+不判落盘事件、不判 `Provider`／`Model`／`Response`。
+③ `Dsh.Ai.Tests.BlockAssemblerTests`／`Dsh.Ai.ChatClient.Tests.BoundaryRoundTripTests`
+／`Dsh.Ai.DeepSeek.Tests.ReplayTests` 是块装配与编解码单元层。
+④ `RequestReconstructionTests.EveryRequestMessagesRebuildByteEqualFromItsOwnLogPrefix`
+（§289）判逐趟消息前缀逐字重建，但它的夹具不带 `ReplayEnvelope`。
+⇒ 「装配层身份判过」「请求投影层剪枝判过」「编解码判过」≠
+「落盘 `assistant/message` 的 source 与派生历史末条 source 逐字保真」判过。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游在 `finish` chunk 上挂
+  `replayState = { response: { private: 'state' }, blocks: ['block-meta'] }`
+  ⇒ 本仓 `new FinishChunk(StopFinish.Instance, new ReplayEnvelope(response, blocks))`。
+- 上游 `toEqual({kind:'model', provider:'mock', model:'next-model', replayState})`
+  深比较 ⇒ 本仓 `SourceShape` 逐字段压成
+  `["model","mock","next-model","state","block-meta"]`（`Kind`／`Provider`／`Model`／
+  `Response.private`／`Blocks` 每项），少一项都会让「字段写错」假绿。
+- 上游 `deriveMessages().at(-1)?.source` ⇒ `DeriveMessages()[^1]`；
+  `textResponse('unchanged')` ⇒ 脚本化的文本块＋`StopFinish`。
+- ⚠️ **上游没有「请求里那条助手消息」这一格**：第一趟请求只有 user，
+  助手回复是它的结果 ⇒ 本片补 `WakeAgainAsync` 再唤醒一趟，
+  在**第二趟请求的历史里**读那条助手消息（首跑实测 `Requests[0]` 里
+  `OfType<AssistantMessage>()` 为空，按实测改），
+  顺带把「重放来源在下一趟请求里保真」也钉住了。
+- 一条 `it` 按观察点拆成三条同族 `[Fact]`（落盘／派生与请求／容器脱钩），
+  **不虚增报数**（§289／§291–§295 先例），每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：恰好一条 `AssistantMessageEvent`、请求真的发出、内容块逐字
+  `[new TextBlock("unchanged")]`、终局 `Idle`。
+- T2：派生末条与落盘逐字段相等（不只是「都非空」），
+  再以**第二趟请求**作独立 oracle（§289「逐位相等判过 ≠ 独立 oracle 判过」）。
+- T3：把调用方的 `blocks` 换成**可变** `List<object?>`，跑完一趟后
+  `Add("mutated by the caller")`，落盘／派生／第二趟请求三处都不许跟着变；
+  改之前先钉逐字正对照。
+
+### 生产接缝链
+
+`ScriptedAdapter` 发 `BlockStartChunk`／`TextDeltaChunk`／`BlockEndChunk`／
+`FinishChunk(StopFinish.Instance, replay)`。`BlockAssembler` 在
+`case FinishChunk finish: _replayState = finish.ReplayState;` 接住信封，
+`AssistantStreamAttempt.ReplayState` 交给 `ReactLoopAgent` 的两条结算路径
+（`Messages.CreateAssistantMessage(..., live.ReplayState)`），
+得到 `ModelMessageSource(Provider, Model, ReplayState)`。
+`Session.Append` 落盘时 `Message.Detach()` 先换内容容器并走
+`Messages.DetachSource`（`envelope with { Blocks = [.. envelope.Blocks] }`），
+`SessionEventSnapshot.DetachAssistantMessage` 再补一层
+`DetachEnvelope`（`JsonSerializable.Capture` 深拷贝 `Response` 与每个 block）——
+这就是 T3 盯住的「容器换了、容器里的东西没换」那一格（`C115` 第五次同形态）。
+`Session.DeriveMessages()` 末条把这份 `AssistantMessage` 交回派生历史；
+`LlmRuntime.StreamWithRegistration` 用 `OwnsReplayState(provider, adapter)`
+判定是否要把跨路由的历史助手消息的 `ReplayState` 剥掉。
+本片八条变异分别落在这条链的装配／落盘／快照／派生／请求五层。
+
+### 变异收口
+
+`porting/scripts/mut_assistant_replay_source.py`（8 条变异，跨
+`src/Dsh.AgentLoop`／`src/Dsh.Session`／`src/Dsh.Ai`／`src/Dsh.Llm`
+**四份 pristine**，改 `ReactLoopAgent.cs`／`Session.cs`／
+`SessionEventSnapshot.cs`／`Messages.cs`／`BlockAssembler.cs`／`LlmRuntime.cs`）。
+骨架**第二十次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`：
+只覆盖 `STEM`／`PRISTINE`／`LOCK`／`OUT`／`SOURCES`／`TEST`／`RUNNER`／
+`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY`，
+骨架一行没改；`FLAKY` 沿用既有偶发族、`UNSTABLE` 整表重置。
+`--check` **8 个锚点各命中 1 次**。
+`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **443**（440 ＋ 3）。
+⚠️ 八条**全是数据内容类落点，不碰调度／inbox／唤醒**
+（§295 三次全仓 TIMEOUT 教训）；双结算路径的变异用**两个 patch 一次改全**
+（§290「对称共享路径」反例），不打 `if (false)`（`CS0162`）。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=6 GREEN=2 OTHER=0`、**8 PROBLEM(S)**。M2／M3／M5／M6／M7／M8 六条 `RED` 且 `missed=[]`（`extra` 全是同因既有落点）；**M1「只不换 `Messages.DetachSource` 的 Blocks 容器」／M4「只跳过 `SessionEventSnapshot.DetachEnvelope` 深拷贝」都 GREEN**、`missed=[T3]` ⇒ 脱钩规则在**两处各写一遍**，只关一道门被另一道兜住（§290「删了绿先数别处有几道门」）。按 §198 **换落点、不补夹具**：M1 改成两个 patch 一次把两道门都关掉，M4 换落到派生历史另一改法。M6 的 `extra` 含本片 T3 ⇒ 宽变异如实补进 `expected`。 |
+| 换落点 + 探测 | 按 §289「两个 `ONLY` 探测不能并发」，**一次进程内串行** `python script.py M1 M4`（`mut296-probe.log`）：M1 `RED`、`missed=[]`、`extra=[]`（只红本片 T3 的纯窄变异），M4 `RED`、`missed=[]`；BASELINE／RESTORE 各 `443 / 0 / 0`，无 BUILD-FAILED／TIMEOUT。 |
+| 合并 collateral | `s296-collateral.py` 只从 `mut296a.log` 取 **M2/M3/M5/M6/M7/M8**、从 `mut296-probe.log` 取**新 M1/M4**，用 `ast.literal_eval` 自动生成共 **92** 条（M2 2／M3 1／M4 46／M5 37／M6 2／M7 1／M8 3；M1 无 `extra`）；骨架 `FLAKY` 明载的 `AFinishErrorWithoutACodeEndsTheTurnAsUnknown` 按 §288 不收进 `COLLATERAL`，避免制造跨轮 `missed`。⚠️ 六条零 `missed` 的 `expected` 一条都不收窄、不删变异、不补夹具。 |
+| 第二轮 | **`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `443 / 0 / 0`，无 `TIMEOUT`、无 BUILD-FAILED；`src` 与四份 pristine **85 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M1（两道脱钩门一起关）是 `extra=[]` 的纯窄变异，
+独立证明「调用方事后改自己的 `blocks` 不许倒灌落盘／派生／请求」这一格有牙齿；
+M2（装配层丢 `ReplayState`）／M3（两条结算路径都不写 `ReplayState`）／
+M7（`DetachSource` 置空）分别钉「信封从哪一层进来源」「落盘写没写」「脱钩后还在不在」；
+M8（两条结算路径都写错 `model`）钉「`SourceShape` 逐字段压到 `Model`」；
+M4／M5（派生历史只留第一条／截末条）钉「末条派生消息是 assistant」；
+M6（`OwnsReplayState` 恒 false）钉「下一趟请求的历史里仍带同一份来源」。
+⚠️ M4／M5 是打穿全仓的宽变异（46／37 条 `extra`），逐条点名 `COLLATERAL`，
+标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ **「一条规则写两遍」的单点变异绿得有理**：`Message.Detach()` 的
+`DetachSource` 与 `SessionEventSnapshot.DetachEnvelope` 各自都会把
+`Blocks` 换成新容器，删一处不产生落差；只有两个 patch 同时改才出现落差，
+这不是「判据没牙齿」，而是「落点选错了」（§288「一条规则写多遍时钉只有这一遍才走的后果」）。
+⚠️ **双结算路径同样要一次改全**：`live.ReplayState`／`options.Model` 在
+`ReactLoopAgent` 里各写两遍，M3／M8 用两个 patch 避免只改单边被另一边兜住。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5951 通过 / 5 跳过 / 0 失败**
+（总计 **5956**），逐行相加＝合计（独立复核 45 行算出
+`5951 / 0 / 5 / 5956`）；只动 `Dsh.AgentLoop.Tests` 一格
+440 → **443**，其余 44 格逐位一致（与第 164 次 `dsh-tests-164.log`
+逐格对撞，`changed count: 1`，唯一差异就是这一格）。
+整份**首跑一次全绿**（`dsh-tests-165.log`，`[FAIL]` 计数 0），
+没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第五十五片），与四份 pristine
+**85 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **165** 次刷新记录插在第 164 次之前，`| 443 |` 历史行插在
+同名旧行 `| 440 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `contract-regressions` 余 **8 → 7**（`:60` 由本片三条判据按观察点收口）；
+  `request-freeze`／`interception`／`message-projections`／
+  `request-reconstruction` 的清零状态不变。
+- `coverage-edges` 余 **3**、`request-freeze` 余 `:136` 与 `it.each` 虚拟流档、
+  `properties.spec.ts` 只余 `:115`、`loop` 余 **1**、`tool-order` 余 **1**、
+  `resume` 余 **3** 不变。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「多层判过」不等于「这条入口判过」**：`ReplayEnvelope` 在装配层、
+  请求投影层、编解码层都判过，但落盘 `assistant/message` 的 source 与派生历史
+  末条 source 是另一条路径；报「既有同族」前先读夹具把信封喂给了谁。
+- ⚠️ **第一趟请求里没有助手消息**：要判「请求历史里的助手来源」必须再唤醒
+  一趟；`Requests[0]` 里 `OfType<AssistantMessage>()` 恒空（首跑实测 2 红）。
+- ⚠️ **`toEqual` 深比较要压到每个字段**：只压 `Role`＋内容块时，
+  `Provider`／`Model`／`ReplayState.Response`／`Blocks` 写错也全绿。
+- ⚠️ **脱钩要判「改调用方那份」而不是「两份相等」**：T3 用可变
+  `List<object?>` 事后 `Add`，三处一起判；`C115` 的形态是
+  「容器换了、容器里的东西没换」，只比一次值看不出来。
+- ⚠️ **双结算路径要一次改全**：`live.ReplayState`／`options.Model` 在
+  `ReactLoopAgent` 里各写两遍，只改一边会被另一边兜住（§290 反例）。
