@@ -35863,3 +35863,210 @@ M4／M5／M6／M7／M8 是打穿全仓的宽变异（M7 157 条 `extra`），
   与 §299 M1／M7 同形。
 - ⚠️ **`UNSTABLE` 按标号与 `COLLATERAL` 做差集**（§298 第二轮的教训）
   本片从第一轮起就照此配置。
+
+## §301 `tool-order.spec.ts` 的注册顺序无关三条：升序档逐字规范顺序、降序档仍收敛到同一顺序、两个独立会话的头与请求逐位一致（判据 3 条、变异 8 条 8 红）
+
+### 选片：第十八次回看 ＋ 按 §198「凑不成一族就换族」
+
+§300 收口 `:1239` 之后，主线余账是 `contract-regressions` **3**
+（`:750`／`:1043`／`:1137`）、`coverage-edges` **1**（`:452`）、
+`resume` **3**、`loop` **1**、`tool-order` **1**，`request-freeze` 余 `:136`
+与虚拟流档、`properties.spec.ts` 只余 `:115`。
+按 §198 把主线三条逐格复核完，**确实凑不出三条独立观察点**：
+`:750` 是编译期 `switch` 窄化（本仓由 `switch` 表达式穷尽性结构恒真）；
+`:1043` 与 §294 `DisposalTwoStateContractTests` 逐格重合（`turn/start`／
+`turn/end` 各一条、`disposed` 终局、请求一趟、Idle 全判过）；
+`:1137` 的 `boundaryCounts` 四格＋`errors: 0`＋`stepEndIdx < turnEndIdx`＋
+`CompletedTurnEnd`＋loop survives 已由 `BoundaryObserverContainmentTests` 的
+step/start／turn/start／turn/end 三观察点与 §255 的 step/end 观察点整族判过。
+⇒ 按「支线凑不成一族就换族」转向 `tool-order.spec.ts :82`。
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`describe('loop-level canonical tool order')` `:82`** | 账本 30036／30037 与 §271 把它判成「只剩一条，凑不成一族」—— 正是 §291 反复证伪过的「**只余一格 ≠ 凑不成一族**」。逐格一撞发现两处硬证据：① `LoopLevelToolOrderTests.RunTurnAsync(string[] registrationOrder, ...)` 的夹具**本来就收注册顺序参数**，但 §266 收的三条（`:70` 用 `["zulu","alpha","mike"]`、`:90` 用 `["alpha","zulu","mike"]`、`:98` 用 `["alpha"]`）**各只用一档**，全仓没有「两档独立跑完再对比」的判据（§198「夹具里出现过 cap ≠ cap 被判过」又一例）；② 上游 `:82` 的第一档注册顺序**恰好就是字典序**，所以「按注册顺序原样输出」的实现能让任何单档判据绿，只有第二档 `["zulu","mike","alpha"]` 才暴露「结果与注册顺序无关」这一格 ⇒ **固定单点样本 ≠ 属性组合**。三条按观察点拆，不虚增报数 | **取** |
+| `contract-regressions` 余 3（`:750`／`:1043`／`:1137`） | 逐格复核如上，与既有判据重合度高、各只剩单格或零格 | 单格／既有同族，维持原判 |
+| `coverage-edges :452`（hostile getter） | `ReactLoopAgent.ErrorChain` 只是 `error.Message` 一行，`LlmError` sealed ⇒ 无运行时等价物 | 真·结构性挡住 |
+| `resume :705/:947/:979`、`request-freeze :136`／虚拟流档、`properties :115`、`loop` 1 | `resume` 三条是 `C363` 效果树枚举／win32 平台 skip／依赖调度失败补偿结果；`:136` 要 `vi.spyOn(values,'deepFreeze')` 让第一次遍历抛（本仓 `_frozenMessages.Add` 不抛）；`:162` 的 `registered=true` 档已落地、虚拟流档独有余 1 格；`:115` 是 `fc.assert` 随机属性框架；`loop` 余 1 是 A 组重入 send 的 JS 微任务时序 | 单格／真·结构性挡住 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`agent-default-model`（3 条） | TS 编译器 API 与导出面枚举、构建期生成器、`configEditor.edit` 级持久化设施全库零命中 | `C264` 真·结构性挡住 |
+
+⚠️ **「旧判断被证伪后回头重判」第十八次**的形状与前几次不同：
+§300 已经把同一批旧判压住的 `:1239` 收掉、`:750`／`:1043`／`:1137`
+逐格复核维持原判，于是这一片**不是再推翻一条旧判**，而是按 §198
+「凑不成一族就换族」把主线暂时放下，回头重判**支线里被「只剩一条」
+压了五片**的 `:82`。⇒ 回头重判不止要数完同批候选，还要在它们确实
+都不成立时**换族，而不是硬凑三条**。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `LoopLevelToolOrderTests.LogsCanonicalToolOrderInTheHeaderAndTheDispatchedRequest`
+只用 `["zulu","alpha","mike"]` 一档，判头与请求各一次，从不比较两档；
+② `...HonorsAConfiguredToolOrderInTheHeaderAndTheDispatchedRequest`
+走配置 `toolOrder` 分支，不是「未配置时的规范顺序」；
+③ `Dsh.SystemPrompt.Tests/ToolOrderTests.cs` 三条是**装配层**的
+`ToolOrder.Validate`／`Apply` 单元判据，不落 `request/header`、
+不交给适配器，也不跑两档；
+④ `RequestReconstructionTests` 判请求重建的 header 相等／工具历史，
+不判「注册顺序不得泄漏到下游」。
+⇒ 「一档 canonical 顺序判过」≠「两档收敛到同一结果判过」。
+⚠️ 特别记一笔：`Assert.NotEqual(List<string>, List<string>)` 只比两个
+实例的引用，两档内容一模一样也绿 ⇒ 本片改成
+`Assert.False(first.Registered.SequenceEqual(second.Registered))`
+逐位比，才让「两档确实不同」这一正对照有牙齿。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游 `runTurn(registrationOrder)` ⇒ 本仓 `StartAsync` ＋ 按序
+  `RegisterNamed`（§266 同款）；`foldRequestHeader(...)` ⇒
+  `SessionRequestHeader.Fold(log)`；`header?.tools?.map(tool => tool.name)` ⇒
+  `EpochHeader.Tools` 的 `ToolSchema.Name` 列表。
+- `Object.isFrozen` 在 `:82` 里**没有断言**（那是 `:70` 的），
+  本片按 §285–§288「结构恒真 ≠ 没得判」改钉等价后果：
+  头与请求逐位相等、请求恰好一趟、一条 `request/header`。
+- `harness(adapter)` ⇒ 直接 `new ReactLoopAgent(...)`（`C264`）；
+  `waitForIdle` ⇒ `WhenIdleAsync()`；`send` ⇒ `Followup`。
+- 一条 `it` 按观察点拆成三条同族 `[Fact]`
+  （升序档／降序档／两档独立 oracle 对比），**不虚增报数**
+  （§289／§291–§300 先例），每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+上游 `:82` 只有两行 `toEqual`。本片每条都补：
+- 「注册顺序真的按传参发生」（`Registered` 逐字记录正对照，
+  否则两档其实一样也绿）；
+- 请求 tools 与头 tools 逐位相等、`UserTexts == ['go']`、
+  助手消息内容块逐字 `done`、一条 `request/header`、
+  `CompletedTurnEnd`、请求恰好一趟、Idle；
+- T3 另补**独立 oracle**：两档都逐字等于 `['alpha','mike','zulu']`
+  （不是「一起错成同一个错值」），且两档注册顺序
+  `SequenceEqual` 为假（正对照）。
+
+### 生产接缝链
+
+`ToolRuntime.Register` 按调用顺序收集工具声明；
+`SystemPrompt.Assemble` 的 `collected` 交给
+`ToolOrder.Apply(collected, _toolOrder, knownNames)`——
+**未配置 `toolOrder` 时走 `SortedBy(tools, tool => tool.Name)`**
+（`StringComparer.Ordinal` 的 code-unit 字典序，稳定排序按收集下标破同分项）。
+`PromptAssembly.Tools` 经 `BuildRequest` 落成 `RequestHeaderEvent`
+（`CanonicalHeader` 把 `Tools` 深拷贝进日志头），
+`SessionRequestHeader.Fold(log)` 把日志前缀折成 `EpochHeader`，
+`GenerateOptions.Tools = header.Tools` 才真正交给适配器。
+⇒ 「注册顺序」只在 `collected` 这一格出现，之后四道都读**规范顺序**，
+所以两个不同注册顺序的独立会话必然收敛到同一份工具表。
+
+### 变异收口
+
+`porting/scripts/mut_registration_order_invariance.py`（8 条变异，跨
+`src/Dsh.AgentLoop` **30 个 `.cs`**、`src/Dsh.Session` **27 个 `.cs`**、
+`src/Dsh.SystemPrompt` **7 个 `.cs`** 三份 pristine，共 **64** 个文件；改
+`ReactLoopAgent.cs`／`Session.cs`／`SessionRequestHeader.cs`／
+`ToolOrder.cs`／`SystemPrompt.cs`）。
+骨架**第二十五次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`：
+只覆盖 `STEM`／`PRISTINE`／`LOCK`／`OUT`／`SOURCES`／`TEST`／`RUNNER`／
+`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY`，
+骨架一行没改；`FLAKY` 沿用既有偶发族，`UNSTABLE` **从第一轮起就按标号
+与 `COLLATERAL` 做差集**（§298 第二轮的教训）。
+`--check` **8 个锚点各命中 1 次**。
+`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **458**（455 ＋ 3）。
+⚠️ 按 §295 教训不碰 inbox／唤醒开关，八条全是**数据内容类**落点
+（排序方向／收集条数／工具表传播／用户消息／助手内容块／事件快照），
+避免全仓 `TIMEOUT`。
+
+| 变异 | 改了什么 | 钉住哪条 |
+|---|---|---|
+| M1 | `ToolOrder.Apply` 未配置时 `return tools.ToList()`（按注册顺序原样输出） | T2／T3（**T1 仍绿**） |
+| M2 | 同一行 `return tools.Reverse().ToList()`（逆序输出） | T1／T3（**T2 仍绿**） |
+| M3 | `SystemPrompt.Assemble` 只收集第一条工具声明 | T1／T2／T3 |
+| M4 | `SessionRequestHeader.CanonicalHeader` 丢掉 `Tools` | T1／T2／T3 |
+| M5 | `BuildRequest` 的 `GenerateOptions.Tools` 置空 | T1／T2／T3 |
+| M6 | 用户消息文案写成 `wrong`（§297 M7 同款） | T1／T2／T3 |
+| M7 | 助手消息内容块写成 `wrong`（§297 M5 同款） | T1／T2／T3 |
+| M8 | `Session.Commit` 提交后不清 `_eventsSnapshot`（§295 M7／§297 M8／§298 M6 同款） | T1／T2／T3 |
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮（`mut301a.log`） | `RED=8 GREEN=0 OTHER=0`、**8 条 `missed=[]`**、8 组同因 `extra`。按实测只补 `COLLATERAL`，不收窄 `expected`、不删变异、不补夹具：由日志 `ast.literal_eval` 自动生成 **269** 条（M1 2／M2 1／M3 4／M4 8／M5 4／M6 54／M7 36／M8 160），逐变异行与 VERDICT TABLE 两处 `extra` 逐位对撞；BASELINE／RESTORE 各 `458 / 0 / 0`，无 `TIMEOUT`／BUILD-FAILED／FLAKY RETRY。 |
+| 第二轮（最终，`mut301b.log`） | `RED=8 GREEN=0 OTHER=0`、**`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `458 / 0 / 0`，无 `TIMEOUT`、无 BUILD-FAILED、无 FLAKY RETRY；`src` 与三份 pristine **64 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。两轮收口，没有换落点、没有删偶发条目。 |
+
+⚠️ **判别性**：M1 与 M2 是**同一行两个方向的互补最窄改写** ——
+M1 只把 `SortedBy(tools, name)` 换成 `tools.ToList()`，
+升序档 T1 的注册顺序恰好就是字典序 ⇒ **仍绿**，
+只有降序档 T2 与两档对比 T3 红；M2 换成 `Reverse().ToList()`，
+降序档恰好逆回字典序 ⇒ **仍绿**，只有 T1／T3 红。
+两条合起来独立证明「两档收敛到同一规范顺序」这一格有牙齿，
+`extra` 分别只有 **2** 与 **1** 条同因既有落点。
+M3／M4／M5 分别只碰「收集条数」「头折叠」「请求工具表」三个不同接缝
+（各 4／8／4 条 `extra`），逐格钉住传播链。
+M6／M7／M8 是打穿全仓的宽变异（M8 160 条 `extra`），
+逐条点名标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ 零 `missed` 时 `expected` 一条都不收窄；`extra` 里出现本片判据时如实补；
+换落点／删偶发条目都按实测，不靠补夹具制造红。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5966 通过 / 5 跳过 / 0 失败**
+（总计 **5971**），逐行相加＝合计（独立复核 45 行算出
+`Total/Errors/Failed/Skipped`，通过数 `Total − Failed − Skipped`）；
+只动 `Dsh.AgentLoop.Tests` 一格 455 → **458**，其余 44 格逐位一致
+（与第 169 次 `dsh-tests-169.log` 逐格对撞，`changed count: 1`，
+唯一差异就是这一格）。
+整份**首跑一次全绿**（`dsh-tests-170.log`，`[FAIL]` 计数 0），
+没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+⚠️ 逐格对撞脚本按 §195／§298 的教训**写文件再跑**（heredoc 会把
+`\s`／`\d` 破坏成 `/s`／`/d`），并把「第 0 列是 `Total`、不是通过数」
+的口径一并钉进脚本，不手算第二次。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第六十片），与三份 pristine
+**64 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **170** 次刷新记录插在第 169 次之前，`| 458 |` 历史行插在
+同名旧行 `| 455 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `tool-order` 余 **1 → 0**（`:82` 由本片三条判据按观察点收口，
+  `tool-order.spec.ts` 四条**全部落地、清零**）。
+- `contract-regressions` 余 **3**（`:750`／`:1043`／`:1137`）、
+  `coverage-edges` 余 **1**（`:452` 的 hostile getter 真·结构性差异）、
+  `resume` 余 **3**（`:705` 效果树枚举／`:947` win32 skip／`:979` 调度失败补偿）、
+  `loop` 余 **1**、`request-freeze` 余 `:136` 与 `it.each` 虚拟流档、
+  `properties.spec.ts` 只余 `:115` 不变；
+  `interception`／`message-projections`／`request-reconstruction`／
+  `tool-order` 已清零。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「凑不成一族就换族」不是认输，是判据**：主线
+  `contract-regressions` 余 3 逐格复核后确实各只剩单格／零格，
+  硬凑三条只会出现与既有判据重合的假绿。⇒ 回头重判不止要数完
+  同批候选，还要在它们都不成立时**换到支线**，别在主线里凑数。
+- ⚠️ **「固定单点样本 ≠ 属性组合」**：`:82` 第一档注册顺序
+  `['alpha','mike','zulu']` **恰好就是字典序**，任何「按注册顺序
+  原样输出」的实现都能让 `:70` 那种单档判据绿；只有第二档
+  `['zulu','mike','alpha']` 才暴露问题。挑夹具时先问
+  「**单档会不会也绿**」（§198）。
+- ⚠️ **「夹具里出现过 cap ≠ cap 被判过」又一例**：
+  `LoopLevelToolOrderTests.RunTurnAsync(string[] registrationOrder, ...)`
+  的注册顺序参数从 §266 起就在，三条判据却各只用一档 ⇒
+  参数存在 ≠ 两档对比判过。
+- ⚠️ **`Assert.NotEqual(List, List)` 是引用比较**：两个内容一模一样
+  的 `List<string>` 也绿（结构恒真的假绿形状）。改钉
+  `Assert.False(first.Registered.SequenceEqual(second.Registered))`
+  逐位比，才让「两档确实不同」这一正对照有牙齿。
+- ⚠️ **「结构恒真 ≠ 没得判」的另一面**：`Object.isFrozen` 在 `:82`
+  里**根本没有断言**（那是 `:70` 的），别把别条的死断言照抄过来；
+  改钉等价后果（头与请求逐位相等、请求一趟、一条 header）。
+- ⚠️ **同一行两个方向的互补最窄变异**：M1（未配置时按注册顺序
+  原样输出）只红 T2／T3 —— 升序档 T1 仍绿；M2（逆序输出）
+  只红 T1／T3 —— 降序档 T2 仍绿。两条合起来独立证明
+  「两档收敛」这一格有牙齿，比任何打穿全仓的宽变异都强
+  （§299 M1／M7、§300 M2／M3 同形）。
+- ⚠️ **`UNSTABLE` 按标号与 `COLLATERAL` 做差集**（§298 第二轮的教训）
+  本片从第一轮起就照此配置。
