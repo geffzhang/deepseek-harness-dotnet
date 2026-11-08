@@ -36551,3 +36551,134 @@ M6 只碰助手内容块；M7 是打穿全仓的宽变异，
 - ⚠️ **探针先于判据**：本片第一版据 `KeepInbox = true` 推断「拆卸保留 pending」，探针实测是 `canceled=True` 删除 ⇒ **按实测换落点，不补夹具、不量身制造红**（§198）。
 - ⚠️ **「旧理由过时」≠「旧结论错」第二次**：`C357` 的 M10 GREEN 早已被后来新增的判据补上牙齿；账本照抄「不变」是同一本账里自相矛盾的旧账，按实测改记。
 - ⚠️ **夹具里出现过的能力 ≠ 已落**：`OpaqueMessageSource` 的 `RawJson` 必须自带 `kind`，否则 `MessageReader.ReadSource` 拒收；`baseline is null ? Initial : Resume` 又让 seed 重放的头降级成 `Initial`（§301 同款），补格按实测写。
+## §306 —— `resume.spec.ts` 的 `:979` fork 档：活调度失败之后的 fork 恢复三条
+
+**选片（§198 第二十三次回头重判，推翻 §303 自己写下的「真·落差」）**。
+§305 后余账只剩 6 条；先把 `:705`／`C363` 与 `:979` 重新逐格量一遍。`:705` 的等价后果
+（注册表撤销、写所有权释放、成功路径正对照）已由 `DisposalOutcomeTests`／`AgentRegistryTests`／
+`ConfiguredStartupTests` 覆盖，凑不出三条独立观察点 ⇒ 按 §301 换族，不硬凑。
+`:979` 的旧账从 §252 起连写八次：「依赖调度失败补偿结果 ＋ `turn/end` 原因，而步主
+`agent.ts` 余 510 行未移植」；§303 把前半句改成「本仓调度失败当场不补 `tool/result`，
+补偿只在 resume／fork 边界 ⇒ `stored` 那两格是**真·落差**」并维持余账。
+**本片推翻的正是「真·落差」这四个字**：逐格核到生产，`ToolCallRecovery.Observe` 从
+`AssistantMessageEvent` 的每个 `ToolCallBlock` 建一条 pending（`CallSeq = null`），
+只有落过 `ToolCallEvent` 的那条被标成 started；`Results()` 于是按模型顺序补
+`[TOOL_OUTCOME_UNKNOWN, TOOL_NOT_STARTED]` —— 与上游 `stored` 那两格**逐字相同**。
+唯一条件是前缀里不能出现 `StepEndEvent`／`TurnEndEvent`（`Observe` 在这三条边界上
+`_pendingCalls.Clear()`）⇒ 按 §292／§293 `ForkedToolHistoryRequestTests` 的切口惯例，
+把 boundary 切在**第一个**闭合边界之前，就得到上游用「步主当场补」得到的同一份日志。
+⇒ **「补偿落点不同」≠「补偿结果不可观察」**，旧账把落点差当成了行为差。
+
+**判重（逐一点名，不是既有同族）**：① `ForkedToolHistoryRequestTests`（§292／§293）五档切口
+全是**正常工具结果**的 fork 补给，不注入调度失败、不判两个补偿码；② `Dsh.Session.Tests/
+SessionRepairTests.OpenTurnClosers_*` 是**补偿算法单元**，不经过 `ReactLoopAgent`／
+`IToolSchedulerSeam`／下一趟模型请求；③ `AbortedToolBatchContextsTests`（§261）／
+`InjectionDeferralAcrossTurnsTests`（§299）判的是取消路径，不是 prepare 抛错；
+④ `ToolCallSchedulerTests` 是调度器假接缝单元；⑤ `PendingInjectResumeSurvivalTests`
+（§305）判 pending inject 跨日志重放，不判工具结果补偿。⇒ **单元判据 ≠ 入口判据**，
+全仓没有「调度 prepare 失败 → fork 切口补两条结果 → 下一趟请求按模型顺序配对」这一条链。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：上游
+`first.tools[TOOL_RUNTIME_SCHEDULER].prepare = () => { throw ... }` ⇒ 本仓直接在 **root ctx**
+上 `new ToolRuntime(ctx, new ToolRuntimeConfig())`（不走 `ToolRuntime.Plugin`），让
+`tools:scheduler` 与 root 同 fiber，再 `ctx.SetService(ToolRuntime.SchedulerServiceName,
+new FailingPrepareSeam())` 把 prepare 换成一次性抛错的替身，异常原样穿过
+`IToolSchedulerSeam.PrepareAsync`。⚠️ 两条实测错路：① 走 Plugin 时服务在插件作用域提供，
+root ctx 跨 fiber 设置会被拒（`cannot set property "tools:scheduler" in multiple fibers`）；
+② 改用 `ToolEvents.PreExecute` 抛时 `ToolRuntime.PrepareExecutionAsync` 会把异常折成
+`FinalResult`，回合反而 `completed`（首跑实测）。`MockAdapter` 的两个工具调用块 ⇒
+`ToolCallBlock` ＋ `ToolCallsFinish`；`readStoredEvents` ⇒ `Session.SnapshotEvents()`；
+`ctx.agents.create({seed})` ⇒ `SessionForkSeed.Build` ＋ `SessionStore.Create(seed)` ＋
+同一 `LlmRuntime` 上的第二个 `ReactLoopAgent`；`JSON.stringify(...).toContain` ⇒
+逐消息压成 `user:`／`call:`／`result:` 序列再逐位比。`reopened.slice(0,stored.length)`
+⇒ 按本仓 §292／§294／§305 惯例逐位比事件 `Type`（上游 `toEqual` 的完整 JSON 含易变重放
+字段），两条补偿码与六项历史另由 T2／T3 逐字钉住，不因形状差放宽期望值。
+⚠️ **只收 fork 档，不冒充两档全落**：上游是 `it.each(['resume','fork'])`，本仓
+`AgentLoop.ResumeAsync` 的 `InterruptedTurnClosers` 只在末回合未闭合时补，而调度失败已落下
+`turn/end` ⇒ `resume` 档仍是真·结构性差异（§303 已具名），本片不碰。
+
+**落点**：`test/Dsh.AgentLoop.Tests/SchedulerFailureForkRecoveryTests.cs` 新建 **3 条** `[Fact]`
+（自带 private `StartAsync`／`RunFailedTurnAsync`／`StartWithFailedLog`／`CutBeforeFailedEnd`／
+`Replay`／`WaitBoundedAsync`／`History`／`FailingPrepareSeam`／`ScriptedAdapter`；470 → **473**、
+单类 3/3、整工程 473/0/0/0）＋ `porting/scripts/mut_scheduler_failure_fork_recovery.py`
+（骨架**第三十次** `importlib` 复用，跨 `src/Dsh.AgentLoop` **30 个 `.cs`** 与
+`src/Dsh.Session` **27 个 `.cs`** 两份 pristine 共 57 个文件）；`src` **一行没改**
+（连续第六十五片），差异 **404 不变**（无新号）。
+
+**三条判据（各配成功路径正对照）**：
+① `ALiveSchedulerFailureEndsTheTurnWithTheVerbatimUnknownError`：`ErrorTurnEnd` 的文案逐字
+`scheduler prepare failed`、码 `UNKNOWN`；正对照「模型确实声明了两个调用、只有第一条落过
+`tool/call`」；零 `tool/result` 落盘、请求恰好一趟、Idle。
+② `AForkBeforeTheFailedTurnEndSynthesizesBothPendingResults`：seed 前缀逐位相等、两条合成结果
+的码按模型顺序 `[started|TOOL_OUTCOME_UNKNOWN, pending|TOOL_NOT_STARTED]`、
+closers 含 `ForkedTurnEnd`、请求恰好一趟。
+③ `TheForkedRequestContinuesTheFailedHistoryAndClosesTurnTwo`：下一趟请求历史逐字
+`['user:try tools','call:started','call:pending','result:started','result:pending','user:continue']`、
+重开日志前缀逐位一致、两条 `tool/result`、末条 `turn 2 / completed`、Idle。
+⚠️ **否定断言必配成功路径正对照**（§297／§302／§304／§305）：只判「失败后补齐」时
+「把整条工具链废掉」也可能凑出形状 ⇒ 下一趟必须真的把六项历史送进请求并收敛。
+
+**首跑三次红都按实测改，不改宽期望**：① `SetService` 跨 fiber 被拒（换成 root ctx 上直接
+`new ToolRuntime`）；② `ToolEvents.PreExecute` 抛错被折成 `FinalResult`（换成假接缝替身）；
+③ fork seed 初版切在**最后一个** `turn/end` 之前，前缀里带了 `step/end@10` ⇒
+`ToolCallRecovery.Observe` 清空 pending、补出 0 条结果（探针实测日志
+`...,tool/call@9,step/end@10,turn/end@11`）⇒ 改成切在**第一个** `StepEndEvent`／
+`TurnEndEvent` 之前（boundary = `tool/call@9`）。三次都只换落点，不补夹具、不量身制造红。
+⚠️ 顺手把测试类 `<remarks>` 里自相矛盾的旧句改掉：它一度同时写着
+「用 `Context.On(ToolEvents.PreExecute)` 抛」与「不用 `SetService` 覆盖」，而实际代码正好相反。
+
+**变异**：`--check` 8 锚点各唯一。⚠️ **锚点里含反斜杠／引号一律写文件再跑**：本片首次用
+heredoc 现拼探测时 `\n` 被吞、`ASSISTANT_ARM` 假报 0 次（§195／§298 老坑再现），
+改成 `_probe306.py` 文件后实测唯一。第一轮 `mut306a.log`：`RED=8 GREEN=0 OTHER=0`、
+**8 条 `missed=[]`**、8 组同因 `extra` 共 **133** 条（逐变异行与 VERDICT TABLE 两处
+`extra` 由 `ast.literal_eval` 解析后逐位对撞一致）⇒ 全部进 `COLLATERAL`
+（M1 10／M2 6／M3 1／M4 62／M5 2／M6 8／M7 3／M8 41）。⚠️ 零 `missed` ⇒
+8 条 `expected` **一条都不收窄**；`extra` 里没有本片三条判据 ⇒ 不补 expected、不补夹具、
+不换落点。确认轮 `mut306b.log`：**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，
+逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `473 / 0 / 0`（`RESTORE BUILD: ok`，
+无 BUILD-FAILED、无 TIMEOUT、无 FLAKY RETRY）；`src` 与两份 pristine 57 个 `.cs`
+逐字节一致、`git diff -- src` 为 0 字节。M1（失败文案）／M2（失败机器码）是同一行两个方向的
+互补最窄改写；**M3（两个恢复码对调）只红本片 T2 ＋ 1 条既有判据、M5（fork 关闭原因）只 2 条、
+M7（只登记第一个 pending）只 3 条**，是本片三条最窄的判别性证据；M4／M8 是打穿全仓的宽变异，
+标 `RED-BUT-COLLATERAL`，不冒充窄证据。⚠️ `UNSTABLE` 从第一轮起按标号与 `COLLATERAL` 做差集。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **5981 通过 / 5 跳过 / 0 失败**（总计 **5986**），逐行相加＝合计；
+只动 `Dsh.AgentLoop.Tests` 一格 470 → **473**，其余 44 格逐位一致（与第 174 次
+`dsh-tests-174.log` 逐格对撞，`changed count: 1`）。整份**首跑一次全绿**
+（`dsh-tests-175.log`，`[FAIL]` 计数 0），无冷构建偶发红 ⇒ 按 §252 不触发自愈。
+⚠️ 逐格对撞脚本按 §195／§298 教训**写文件再跑**，并把「第 0 列是 `Total`」的口径钉进脚本。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后 `✅ 所有已测工程逐位一致`；
+`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。`diff_register.py check` **404 条、
+硬错误 0**。`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。第 **175** 次刷新记录插在第 174 次之前，
+`| 473 |` 历史行插在同名旧行 `| 470 |` 之前；`03-acceptance.md` 同步推进到 §306。
+
+### 余账
+
+- `resume` 余 **2 → 2**，但 `:979` 由「整条 `it.each` 两档都在账上」收窄为
+  **只余 `resume` 档**：fork 档由本片三条按观察点收口；`resume` 档仍是真·结构性差异
+  （`ResumeAsync` 只在末回合未闭合时补 closer，而调度失败已落下 `turn/end`）。
+  `:705` 效果树枚举 `C363` 不变。
+- `contract-regressions` 余 **3**、`:452` **1** 不变 ⇒ **上游 spec 支线余账仍 6 条**，
+  其中真·结构性差异按 §305 口径仍 4 条（`:979` 的 `resume` 档计其一）。
+- ⚠️ **改记**：`C363` 的「没有 `getEffects()` ⇒ `:705` 不可落」不再写成「必须补牙齿才能判」：
+  `:705` 的等价后果已由既有判据覆盖，凑不出三条独立观察点 ⇒ 按 §301 换族即可，
+  不是「要先有 `getEffects()`」。`C357`／`C333`／`C334` 的既有改记不变；h 账 1343／1754、
+  `AppBoot` 偶发红、`C338` 另一半、`C362` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「补偿落点不同」≠「补偿结果不可观察」**：把「上游当场补、本仓在 fork 边界补」
+  当成行为差，是 §303 写下的旧结论；逐格核到 `ToolCallRecovery` 后，同一份日志
+  可由切口形状复现 ⇒ 落点差是夹具写法差，不新增差异号。
+- ⚠️ **「旧判断被证伪后回头重判它压住的其它族」第二十次**：§303 推翻「`agent.ts` 未移植」
+  时顺手写下「`stored` 两格是真·落差」，本片把这句连同它压住的 `:705` 一起重判。
+- ⚠️ **切点必须早于第一个闭合边界**：`Observe` 在 `TurnStart`／`TurnEnd`／`StepEnd`
+  上清空 pending；按「最后一个 `turn/end` 之前」切会带上 `step/end` ⇒ 补出 0 条结果。
+  探针先于判据，按实测换落点、不补夹具。
+- ⚠️ **测试类注释也要按实测改**：夹具换过两次之后，旧 `<remarks>` 仍写着被证伪的
+  `PreExecute` 方案并明写「不用 `SetService`」，与代码正好相反 ⇒ 账本自相矛盾就是下一条线索。
+- ⚠️ **heredoc 又咬一次**：含 `\n`／引号／反斜杠的片段一律写文件再跑，别信 heredoc 的探测结果。
