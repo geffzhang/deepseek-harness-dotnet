@@ -36444,8 +36444,8 @@ M6 只碰助手内容块；M7 是打穿全仓的宽变异，
 
 | 轮次 | 结果 |
 |---|---|
-| 第一轮（`mut304a.log`） | 第一轮（`mut304a.log`）：`RED=8 GREEN=0 OTHER=0`、**7 条 `missed=[]`**、8 组同因 `extra` 共 **377** 条（逐变异行与 VERDICT TABLE 两处 `extra` 由 `ast.literal_eval` 解析后逐位对撞一致）⇒ 全部进 `COLLATERAL`（M1 9／M2 5／M3 8／M4 83／M5 3／M6 41／M7 60／M8 168）。⚠️ 唯一例外 M8 的 `missed=[T3]`：T3 读的是 `Session.DeriveMessages()`（投影，不走 `_eventsSnapshot` 缓存）⇒ 这一格**没有落差**，按 §198 把 T3 从 M8 的 expected 收窄掉，不补夹具、不换落点；其余 7 条 `expected` 一条都不收窄。BASELINE／RESTORE 各 `467 / 0 / 0`。 |
-| 最终轮（`mut304b.log`） | 最终轮（`mut304b.log`）：`RED=8 GREEN=0 OTHER=0`、**`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `467 / 0 / 0`（`RESTORE BUILD: ok`，无 BUILD-FAILED、无 FLAKY RETRY、无 TIMEOUT）；`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+| 第一轮（`mut304a.log`） |`RED=8 GREEN=0 OTHER=0`、**7 条 `missed=[]`**、8 组同因 `extra` 共 **377** 条（逐变异行与 VERDICT TABLE 两处 `extra` 由 `ast.literal_eval` 解析后逐位对撞一致）⇒ 全部进 `COLLATERAL`（M1 9／M2 5／M3 8／M4 83／M5 3／M6 41／M7 60／M8 168）。⚠️ 唯一例外 M8 的 `missed=[T3]`：T3 读的是 `Session.DeriveMessages()`（投影，不走 `_eventsSnapshot` 缓存）⇒ 这一格**没有落差**，按 §198 把 T3 从 M8 的 expected 收窄掉，不补夹具、不换落点；其余 7 条 `expected` 一条都不收窄。BASELINE／RESTORE 各 `467 / 0 / 0`。 |
+| 最终轮（`mut304b.log`） |`RED=8 GREEN=0 OTHER=0`、**`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `467 / 0 / 0`（`RESTORE BUILD: ok`，无 BUILD-FAILED、无 FLAKY RETRY、无 TIMEOUT）；`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
 
 ⚠️ **判别性**：M1／M2 是同一行两个方向的互补最窄改写（一个只动文案、一个只动机器码，`agent/error` 送的仍是原异常实例 ⇒ T1 只有对应那一格红）；M5 只把请求消息的**身份**换成 `Detach` 副本、内容逐字不变，独立证明「失败不换掉历史消息」这一格不是靠内容凑出来的。M3／M4／M6／M7／M8 是宽变异，标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。⚠️ 零 `missed` 时 `expected` 一条都不收窄；`extra` 含本片判据时如实补；换落点／删偶发条目都按实测，不靠补夹具制造红。
 
@@ -36466,3 +36466,88 @@ M6 只碰助手内容块；M7 是打穿全仓的宽变异，
 - ⚠️ **结构恒真的等价后果要挑有牙齿的**：`expectFrozen` 在本仓是 `init`-only／定长数组 ⇒ 改钉「就地追加抛 `NotSupportedException`」＋「会话继续增长后旧请求逐字不变」，而不是照抄 `Assert.True`。
 - ⚠️ **落点早半步就按实测写形状**：本仓 `agent/request` 瀑布在提交用户消息之前 ⇒ 失败趟的 `failed turn` 不落盘；上游 `deepFreeze` 在 `BuildRequest` 里 ⇒ 已落盘。补格按实测，不照抄上游的消息序列。
 - ⚠️ **同一行两个方向的互补最窄改写**（M1／M2）与「只换身份不换内容」的 `Detach` 变异（M5）一起，把「错误逐字」与「身份保真」各自单独钉住，不靠宽变异凑数。
+
+## §305 `resume.spec.ts` 的 pending idle inject 三条：耐久 splice 不开合成回合、重放后仍在 NextStep、下一回合原样认领（判据 3 条、变异 8 条 8 红）
+
+承 §304（HEAD `f5bf0b8`），本片交付后单 commit。
+
+### 选片：第二十二次「旧判断被证伪后回头重判它压住的其它族」
+
+按 §198 把余账 7 条全数过完：`contract-regressions` 余 3（`:750` 编译期 `switch` 窄化、`:1043` 已由 §294 逐格判过、`:1137` 的五组断言分散在 §255 与 `BoundaryObserverContainmentTests` 判过，§304 复核维持原判）、`:452`（hostile getter 真差异）、`:705`（`C363` 效果树）、`:979`（§303 已改记：补偿只在 resume/fork 边界）⇒ **凑不出三条独立观察点**。
+
+⚠️ **被推翻的是 `resume :947` 的旧判**。账本 26222／26565／27409／28276／32930／33351／35652／35888 连写多次「`:947` 是 `it.skipIf(process.platform === 'win32')` ⇒ 本仓正在 win32 ⇒ **跳过的判据不算判据**，不落一条恒绿的 `[Skip]`」。这句把**制造情形的手段**当成了**要判的规则**：上游注释逐字写 "The crash simulation removes the wedged lifecycle's lock file, which only POSIX's orphan-inode forfeit honors" —— 平台相关的只有 `removeSessionLocks(root)` 那一步（模拟卡住的第一个生命周期），而判据实质是「一个 pending 的 idle inject 落在持久日志里、重放之后仍在 `inbox.nextStep`、下一回合才被模型看见、且不产生合成回合」。⇒ **夹具写法差 ≠ 规则不可落**（§295／§304 同款）。
+
+⚠️ **顺手改记一处账本自相矛盾**：`C357` 一直被照抄为「`AbortedFinish` 臂没人守、`mut_step_streaming.py` 的 M10 是 GREEN」，但 `FinishErrorTurnEndTests.AnAbortedFinishStillEndsTheTurnAsAnErrorCodedAborted` 早已把「`finish` 叫 aborted 不等于回合终局叫 aborted」逐格判过（`ABORTED` 码、`ErrorTurnEnd`、零助手消息、`agent/error` 载荷）⇒ 该 gap 的「没人守」半条已收口，余账不再沿用旧句。上游 `agent.ts:506` 也把 `error` 与 `aborted` 合在同一分支，本仓 `FinishFailureOf` 两臂映射一致。
+
+### ⚠️ 探针实测纠正过的一个推断
+
+第一版以为 `AgentLoop.DisposeAsync` 的 `Cancel(new DisposedAgentCancel(), new CancelOptions { KeepInbox = true })` 会让 pending inject 跨拆卸存活。探针实测盘上四条 splice 是 `next-turn ins=[q]` → `next-turn removed=1` → `next-step ins=[background job 42 finished]` → **`next-step removed=1 canceled=True`**：主拆解**仍会耐久丢弃** pending，与上游注释 "a graceful dispose would durably discard the pending inject" 一致。⇒ 上游用「删锁文件」造出的是**「拆卸之前的那份日志」**；本仓按 §295／§304「等价物不是替换方法本身，而是改钉它唯一的后果」：在拆卸之前取 `Session.SnapshotEvents()` 作 seed，用 `SessionForkSeed.Build` ＋ `SessionStore.Create(seed)` ＋ 第二个 `ReactLoopAgent` 重放（§292 `ForkedToolHistoryRequestTests` 同款），得到同一个「没有活写者、pending 仍在日志里」的观察面。**这不是产品差异，是夹具写法等价物**，`diff_register.py check` 不新增号。
+
+### 判据
+
+新建 `test/Dsh.AgentLoop.Tests/PendingInjectResumeSurvivalTests.cs` **3 条 `[Fact]`**（`Dsh.AgentLoop.Tests` 467 → **470**、单类 3/3、整工程 470/0/0/0），自带 private `StartAsync`／`RunFirstTurnAsync`／`Replay`／`WaitBoundedAsync`／`InboxTexts`／`TextOf`／`DerivedTexts`／`RequestShape`／`TextAdapter`。
+
+| 判据 | 观察点 |
+|---|---|
+| T1 `APendingIdleInjectIsDurablySplicedWithoutASyntheticTurn` | `next-step` 的 splice 恰好一条、`Inserted` 逐字、`RemovedCount` 缺席、`Canceled` 为假、来源 `tool-bash`；活 `NextStep` 正对照；`turn/start`／`turn/end` 各一条且 `CompletedTurnEnd`；Idle |
+| T2 `AReplayedSessionStillSeesThePendingInjectInItsNextStep` | seed 重放后 `NextStep` 仍恰好一条且逐字、来源 `tool-bash`；`DeriveMessages()` **不含**它；只有一条头、理由按实测 `Initial`；零合成回合；Idle |
+| T3 `TheAdmittedInjectReachesTheFollowingRequestAndDerivedHistoryVerbatim` | 重放代理 `Followup("continue")` 后请求与派生历史都含 `text:background job 42 finished`、回合号 `[1,2]`、两条 `CompletedTurnEnd`；Idle |
+
+⚠️ **否定断言必配成功路径正对照**（§297／§302／§304）：只判「重放后 pending 还在」时「整条 inbox 被废掉」也可能凑出形状 ⇒ T3 必须真的把那条 context 送进请求与派生历史。
+
+### 首跑三次红都按实测改，不改宽期望
+
+1. **`OpaqueMessageSource("tool-bash", "{}")` 的 `RawJson` 缺 `kind`** ⇒ `MessageReader.ReadSource` 抛 `inbox next-step[0] message source kind is missing`。改成 §299 的 `new("tool-bash", "{\"kind\":\"tool-bash\"}")`（夹具写法，不是产品差）。
+2. **探针换落点**：真后端两生命周期经 `ResumeAsync` 后 `NextStep` 为空（见上），按 §198「没落差 ⇒ 换落点，别补夹具」改成 seed 重放，不量身制造红。
+3. **头理由实测 `Initial` 而非 `Resume`**：seed 不继承头（`baseline is null ? Initial : Resume`），正是 §301 记过的同一道降级 ⇒ 按实测写 `Initial`，不补一条假头。
+
+### 形状差（无新号）
+
+上游 `a1.inject(createUserMessage({..., source:{kind:'tool-bash'}}))` ⇒ 本仓 `ReactLoopAgent.Inject` ＋ `OpaqueMessageSource`；`readStoredEvents` ⇒ `Session.SnapshotEvents()`；`ctx2.agents.resume(...)` ⇒ `SessionForkSeed.Build` ＋ `SessionStore.Create(seed)` ＋ 同一个 `LlmRuntime` 上的第二个 `ReactLoopAgent`；`a2.inbox.nextStep` ⇒ `ReactLoopAgent.Inbox.NextStep`；`JSON.stringify(...).toContain` ⇒ 逐消息文本比对。`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### 补格（上游没断过的那半）
+
+「注入确实发生过」的 `NextStep` 正对照、注入不唤醒（零合成回合）、`CompletedTurnEnd`、重放后只有一条头、Idle、请求与派生历史两侧逐字、回合号连续。
+
+### 生产接缝链
+
+`ReactLoopAgent.Inject` → `Send(message, InboxTarget.NextStep, wakeup: false)` → `Inbox.Splice(NextStep, 0, 0, [message])` → `Session.Append(new AgentInboxSplicedEvent(...))` → `SessionEventSnapshot.Capture` 逐条 `Detach()` 脱钩 → `SnapshotEvents()` 交出日志。`SessionForkSeed.Build(source, boundary)` 补一条 `session/end-seed` → `SessionStore.Create(seed)` 经 `SessionPreparation.Create` 重放 → `InboxProjectionUnit.ApplySplice` 把 `Inserted` 重新编码进 `next-step` 状态 → 第二个 `ReactLoopAgent` 的 `Inbox.NextStep` 读回它。`Followup("continue")` 之后 `PreStepDecision` 认领 `NextStep`，`BuildStepRequestAsync` 把它 `Session.Append` 成 `UserMessageEvent` 并进 `GenerateOptions.Messages`；`TurnBoundaryProjectionUnit` 从 seed 的 `turn/end` 恢复 `LastTurn=1` ⇒ 第二回合号 2。
+
+### 变异收口
+
+`porting/scripts/mut_pending_inject_resume.py`（8 条变异，跨 `src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`** 两份 pristine 共 **57** 个文件）。骨架**第二十九次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`，一行没改；`UNSTABLE` **从第一轮起按标号与 `COLLATERAL` 做差集**。`--check` **8 个锚点各命中 1 次**（`Inject` 一行、`ApplySplice` 插入段整段、fork seed 前缀循环、`SessionEventSnapshot` 的 splice 臂、`APPEND_USER` 整段、`live.Blocks()` 带上下文、`TurnEndEvent` 一行、`_eventsSnapshot = null` 一行）。`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **470**（467 ＋ 3）。
+
+| 变异 | 改了什么 | 钉住哪条 |
+|---|---|---|
+| M1 | `Inject` 投进 `NextTurn` | T1／T2／T3 |
+| M2 | `Inject` 改成唤醒 | T1／T2／T3 |
+| M3 | `ApplySplice` 丢掉 `Inserted` | T2／T3 |
+| M4 | fork seed 丢掉最后一条事件 | T2／T3 |
+| M5 | 快照 splice 插入内容写错 | T1／T2／T3 |
+| M6 | 用户消息文案写错（§297 M7 同款） | T3 |
+| M7 | 助手消息内容块写错（§297 M5 同款） | T3 |
+| M8 | 提交后不清事件快照（§295 M7 同款，最宽） | T1／T2／T3 |
+
+| 轮次 | 结果 |
+|---|---|
+| 废弃第一轮（`mut305a.log`）／换落点后 `mut305b.log` | M3 第一版把**所有** splice 的插入都丢掉 ⇒ 队列留未认领消息、整份 TIMEOUT（§198「挂住两形」），按「TIMEOUT 换落点、不补夹具」改成只跳过 `next-step` 那一支、旧红单一条不搬，废弃 `mut305a.log`。换落点后 `mut305b.log`：`RED=8 GREEN=0 OTHER=0`、**7 条 `missed=[]`**、8 组同因 `extra` 共 **389** 条（逐变异行与 VERDICT TABLE 两处逐位对撞一致）⇒ **388** 条既有判据进 `COLLATERAL`（M1 8／M2 4／M3 19／M4 7／M5 77／M6 61／M7 42／M8 170）。⚠️ 两处按实测调整 expected：① M3 的 `extra` 含本片 T1 ⇒ 按 §302 补进 expected；② M7 的 `missed=[T3]` 是**没落差**（改的是助手内容块，T3 判的是 pending context 逐字）⇒ 按 §304 收窄 expected、不补夹具不换落点。BASELINE／RESTORE 各 `470 / 0 / 0`。 |
+| 最终轮（`mut305c.log`）／确认轮（`mut305d.log`） | `mut305c.log` 只剩 M4 一条 `missed`：偶发族 `AThrowingAgentErrorListenerDoesNotUnbalanceTheFailedTurn` 第一轮红、最终轮不红 ⇒ 按 §293／§298 只从 `COLLATERAL["M4"]` 删条目（M8 分组也有同名、但 M8 仍红它 ⇒ 不能全文替换）、差集放回 `UNSTABLE`，collateral 388 → **387** 条。`mut305d.log` 确认轮 **`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `470 / 0 / 0`（`RESTORE BUILD: ok`，无 BUILD-FAILED、无 TIMEOUT）；`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ M1／M2 是同一行两个方向的互补改写（投错队列／改成唤醒），独立证明「inject 不唤醒且投 `NextStep`」是有牙齿的规则；M3／M4 分别钉投影重放与 seed 前缀两条接缝；M5–M8 是宽变异，标 `RED-BUT-COLLATERAL`，不冒充窄判别性证据。⚠️ 零 `missed` 时 `expected` 一条都不收窄；`extra` 含本片判据时如实补；换落点／删偶发条目都按实测，不靠补夹具制造红。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒** ⇒ 45 个测试工程 **5978 通过 / 5 跳过 / 0 失败**（总计 **5983**），逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格 467 → **470**，其余 44 格逐位一致（与第 173 次 `dsh-tests-173.log` 逐格对撞，`changed count: 1`）。整份**首跑一次全绿**（`dsh-tests-174.log`，`[FAIL]` 计数 0），无冷构建偶发红 ⇒ 按 §252 不触发自愈。⚠️ 逐格对撞脚本按 §195／§298 教训**写文件再跑**（heredoc 会把 `\s`／`\d` 破坏成 `/s`／`/d`），并把「第 0 列是 `Total`」的口径钉进脚本。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后 `✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。`diff_register.py check` **404 条、硬错误 0**；`src` **一行没改**（连续第六十四片），与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行（`NO-SUMMARY(exit=2)`），按既有口径不计红格。第 **174** 次刷新记录插在第 173 次之前，`| 470 |` 历史行插在同名旧行 `| 467 |` 之前；`03-acceptance.md` 同步推进到 §305。
+
+### 余账
+
+- `resume` 余 **3 → 2**（`:947` 由本片按观察点收口；`:705` 效果树枚举 `C363`、`:979` 调度失败补偿仍在账上）。
+- `contract-regressions` 余 **3**、`:452` **1** 不变 ⇒ **上游 spec 支线余账只剩 6 条**，其中 4 条是真·结构性差异。
+- ⚠️ **改记**：`C357` 的「`AbortedFinish` 臂没人守」已由 `FinishErrorTurnEndTests` 收口，不再照抄旧句；`C333`／`C334`（64 层深度，判据已在 `Dsh.Ai.Tests/ContainerJsonTests.cs`）、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、`C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「跳过的判据不算判据」要拆开看**：`it.skipIf` 跳过的往往只是**造情形的手段**，规则本身与平台无关。先读注释里「为什么跳过」，再问「不用这一步能不能造出同一观察面」。
+- ⚠️ **探针先于判据**：本片第一版据 `KeepInbox = true` 推断「拆卸保留 pending」，探针实测是 `canceled=True` 删除 ⇒ **按实测换落点，不补夹具、不量身制造红**（§198）。
+- ⚠️ **「旧理由过时」≠「旧结论错」第二次**：`C357` 的 M10 GREEN 早已被后来新增的判据补上牙齿；账本照抄「不变」是同一本账里自相矛盾的旧账，按实测改记。
+- ⚠️ **夹具里出现过的能力 ≠ 已落**：`OpaqueMessageSource` 的 `RawJson` 必须自带 `kind`，否则 `MessageReader.ReadSource` 拒收；`baseline is null ? Initial : Resume` 又让 seed 重放的头降级成 `Initial`（§301 同款），补格按实测写。
