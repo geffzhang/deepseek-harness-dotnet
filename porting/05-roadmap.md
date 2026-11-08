@@ -34962,3 +34962,184 @@ M6（`OwnsReplayState` 恒 false）钉「下一趟请求的历史里仍带同一
   「容器换了、容器里的东西没换」，只比一次值看不出来。
 - ⚠️ **双结算路径要一次改全**：`live.ReplayState`／`options.Model` 在
   `ReactLoopAgent` 里各写两遍，只改一边会被另一边兜住（§290 反例）。
+
+## §297 `coverage-edges.spec.ts` 的恢复瀑布取消三条：迟到的 retry 不许重发、一个平衡回合、不取消时 retry 真的重发（判据 3 条、变异 8 条 8 红）
+
+### 选片：第十四次「旧判断被证伪后回头重判它压住的其它族」
+
+§296 收口 `:60` 之后，主线余账是 `contract-regressions` **7**、
+`coverage-edges` **3**、`resume` **3**、`loop` **1**、`tool-order` **1**，
+`request-freeze` 余 `:136` 与虚拟流档、`properties.spec.ts` 只余 `:115`。
+账本 33868／34039／34221／34626 反复把 `coverage-edges` 的
+`:254`／`:276` 写成「与 `StepStreamingTests.LetsCancellationWinOverARetryAction`
+既有同族」。按 §198 逐格一撞才发现**既有那条只判了否定面**：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`describe('request-error action edges')` `:254`／`:276`** | `LetsCancellationWinOverARetryAction` 的监听器是「先 `Cancel(new UserAgentCancel())`、再 `return RequestErrorAction.Retry`」，只判 `Assert.Single(Requests)` 与 `AbortedTurnEnd` ⇒ **「恢复链整体废掉、永远不重试」也全绿**（同样只发一趟、同样以 aborted 收口）。按 §198「成功／默认路径要走过」「否定断言配正对照」，这一族缺的正是「不取消时 retry 真的会再发一次请求」那半边；`:276` 还多一格「先 `await next()` 让恢复瀑布跑完、再取消」的独有路径。三条按观察点拆，不虚增报数 | **取** |
+| `contract-regressions` 余 7（`:206`／`:259`／`:429`／`:750`／`:1043`／`:1137`／`:1239`） | 逐格复核：`:206` 的核心观察面已被 `AbortedToolBatchContextsTests.RecordsBothResultsButNoInjectedContextWhenALaterCallAbortsTheBatch` 当正对照判过（头注明写「上游 `:206` 同款观察面」）；`:1137` 的 step/end 观察者抛错＋completed 终局＋loop survives 已由 `TurnBoundaryFailsafeTests.ContainsAStepEndObserverFailureWithoutChangingContinuation`（`loop.spec.ts:1729`）判过；`:1043` 与 §294 的 `DisposalTwoStateContractTests` 同族；`:1239` 的 `ToolCallId` 已逐位判过；`:750` 是编译期 `switch` 窄化（本仓 `switch` 穷尽性结构恒真）；`:429` 的 adapter 查重只剩单格；`:259` 的 `FirstThenAborterScript` 夹具同族 | 单格／既有同族，维持原判 |
+| `coverage-edges :452`（hostile getter） | 本片逐格核到生产：`ReactLoopAgent.ErrorChain` 只是 `error.Message` 一行，`LlmError` 是 `sealed`、`Failure.Message` 与 `Exception.Message` 互不相关 ⇒ `Object.defineProperty(error,'message',{get(){throw}})` 在本仓**没有运行时等价物**；`<unrenderable value>` 哨兵只在 `Dsh.Ai.HarnessErrors.RenderChain` 的启动报告链（且 `Dsh.Ai.Tests.ErrorTests` 已判过） | 真·结构性挡住 |
+| `request-freeze :136`／虚拟流档、`properties :115`、`loop`／`tool-order` 各 1、`resume` 3 | `:136` 要 `vi.spyOn(values,'deepFreeze')` 让第一次遍历抛（§295 证明 `vi.spyOn` 的等价物是提交前否决钩子，但改钉后与既有请求恢复族过近）；`:162` 的 `registered=true` 档已落地、虚拟流档独有余 1 格；`:115` 是 `fc.assert` 随机属性框架；`resume` 三条是 `C363` 效果树／win32 skip／持久化调度失败补偿 | 单格／真·结构性挡住 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`agent-default-model`（3 条） | TS 编译器 API 与导出面枚举、构建期生成器、`configEditor.edit` 级持久化设施全库零命中 | `C264` 真·结构性挡住 |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第十四次应验**：§284–§296
+依次推翻 `properties.spec.ts`／`request-reconstruction.spec.ts`／`interception`／
+`request-freeze` 的 `Object.isFrozen`／「CLR 结构上不可表达」／「夹具重」／
+「同步阻塞死锁」／「只余一格」／「零引用且笼统记 2 条」／
+「留余账另片重判」／「夹具重且要跨 describe 凑」／「`vi.spyOn` 无等价物」／
+「`ReplayEnvelope` 多层判过」，本片推翻的是**账本反复写下的
+「`:254`／`:276` 与 `LetsCancellationWinOverARetryAction` 既有同族」**——
+判重不能只看「都用了同一个恢复钩子」，要数到**观察点**：
+既有那条没有配正对照，于是「恢复链整体废掉」也绿。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `StepStreamingTests.LetsCancellationWinOverARetryAction` 只判取消赢过 retry，
+**没有不取消的正对照**。② `StepStreamingTests.DoesNotRetryWhenTheRecoveryListenerFails`
+判监听器自己抛错不重试，是另一支。③
+`StepStreamingTests.LetsEachFailedRequestReturnARetryActionBeforeItsTurnCloses`
+判多次 retry 的坐标与策略，**从不取消**。④
+`FailedTurnSettlementTests.ACompletedRecoveryWithoutAnActionLeavesTheFailedTurnTerminal`
+判「恢复完成但没给动作」的终局，不是「恢复完成才取消、随后又给了 retry」。
+⇒ 「取消不多发请求判过」≠「恢复链还能工作、且取消之后迟到的 retry 被忽略」判过。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游 `MockAdapter([() => { throw new LlmError('busy','RATE_LIMIT') }])`
+  ⇒ 本仓逐次脚本 `[Fail, Text("after retry")]`：上游只有一趟，
+  正对照要第二趟回复才看得出「重发」；脚本用完沿用最后一条（§292 同款）。
+- 上游 `ctx.on('agent/request-error', async ({agent: subject, signal}, next) => ...)`
+  ⇒ `Context.On(AgentEventNames.RequestError, ...)` 读 `AgentRequestErrorPayload`；
+  `await next()` ⇒ 瀑布最内层的 `Func<object?>` 先放过一次；
+  `subject.cancel({kind:'user'})` ⇒ `payload.Agent.Cancel(new UserAgentCancel())`。
+- 上游监听器内的 `expect(signal.aborted).toBe(true)` 是**死断言**（§198 五形之一），
+  改钉 `payload.Signal.IsCancellationRequested` 与「监听器恰好跑过一次、
+  且顺序是 `next → cancel`」的正对照。
+- 上游 `findLast(turn/end).reason.kind === 'aborted'` ⇒
+  `Assert.IsType<AbortedTurnEnd>(end.Reason)` ＋
+  `Assert.IsType<UserAgentCancel>(aborted.Reason)`。
+- 一条 describe 两条 `it` 按观察点拆成三条同族 `[Fact]`
+  （取消主格／平衡回合／不取消的正对照），**不虚增报数**
+  （§289／§291–§296 先例），每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：监听器轨迹逐字 `["next","cancel"]`（正对照）、零 `assistant/message`、
+  终局 `Idle`、`AbortedTurnEnd` 的 cause 逐字是 `UserAgentCancel`。
+- T2：`turn/start`／`turn/end` 各一条、`UserTexts` 逐字 `['go']`、
+  `agent/error` 为空（§278 形状差的等价后果）、请求一趟、Idle。
+- T3：**同一份监听器、只把 `cancel` 关掉**（唯一变量），
+  断言请求恰好两趟、`CompletedTurnEnd`、助手消息内容块逐字 `after retry`、Idle。
+  这一格是既有判据全绿时也无法区分「恢复链工作」与「恢复链废掉」的分水岭。
+
+### 生产接缝链
+
+`ScriptedAdapter` 第一趟 `Fail()` 同步抛 `LlmError("busy","RATE_LIMIT")`。
+`ReactLoopAgent` 在 `catch` 里 `var failure = FinishFailureOf(live.Finish)`，
+`SettleAttempt` 之后调 `_dispatch.RequestErrorAsync(..., signal,
+() => Task.FromResult(RequestErrorAction.NoRetry))`；
+`AgentEvents.RequestErrorAsync` 用 `_filtered.Waterfall(AgentEventNames.RequestError, args, ...)`
+把 `next` 包进 `args[^1]`，监听器先 `next()` 放过内层、再 `Cancel`、再返回 `Retry`。
+**瀑布返回之后** `signal.ThrowIfCancellationRequested()` 是
+「取消赢过 retry」的唯一收口（源码注释逐字点明），
+然后 `if (action is not RetryRequestErrorAction) throw ...; continue;`
+才回到 while 顶部发第二趟请求。
+取消路径由 `catch (Exception) when (signal.IsCancellationRequested)` 写
+`turnEnds = new AbortedTurnEnd(phase.AbortCause ?? new LegacyAgentCancel())`，
+`finally` 落一条 `TurnEndEvent`。
+
+### 变异收口
+
+`porting/scripts/mut_late_retry_cancellation.py`（8 条变异，跨
+`src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`** 两份
+pristine，共 **57** 个文件，改 `ReactLoopAgent.cs`／`AgentEvents.cs`／`Session.cs`）。
+骨架**第二十一次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`：
+只覆盖 `STEM`／`PRISTINE`／`LOCK`／`OUT`／`SOURCES`／`TEST`／`RUNNER`／
+`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY`，
+骨架一行没改；`FLAKY` 沿用既有偶发族、`UNSTABLE` 整表重置。
+`--check` **8 个锚点各命中 1 次**。
+`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **446**（443 ＋ 3）。
+⚠️ **按 §290 不单删 `signal.ThrowIfCancellationRequested()`**：全仓 19 处
+同款门，删瀑布之后那一道会被 `BuildRequest` 里的下一道兜住（删一处绿得有理）
+⇒ 改落在恢复链的动作判定／回绕／分发，以及 §292–§296 已验证安全的
+数据内容类落点上；不打 `if (false)`（`CS0162`），不碰 inbox／唤醒，
+避免 §295 那种全仓 TIMEOUT。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮（`mut297a.log`） | `RED=7 GREEN=0 OTHER=1`、**8 PROBLEM(S)**。七条 `RED` 且 `missed=[]`（`extra` 全是同因既有落点）；**M2 第一版 `continue → break` 让 `StepAsync` 不是所有路径都返回值（`CS0161`）⇒ BUILD-FAILED**。按 §253 换落点、不补夹具。 |
+| 第一次换落点 + 探测 | M2 换成「派生历史只留第一条」，`python script.py M2` 探测（`mut297-probe.log`）虽 `RED`，但 verdict 行 **`missed=[T3]` 被漏看** —— 本片 T3 读的是落盘 `AssistantMessageEvent`、不读 `DeriveMessages`，所以派生历史类变异**这一刻没有落差**。 |
+| 第二轮（`mut297b.log`） | `RED=8 GREEN=0 OTHER=0`、**4 PROBLEM(S)**：M2／M5 两条派生历史变异 `missed=[T3]`；M3／M8 的 `extra` 是按 §288 从 `COLLATERAL` 排除的 6 条 `FLAKY` 偶发族**又红了**，冒成 `extra`。⇒ 按 §198 再换落点、按 §288 把这 6 条写进全部 8 个 `UNSTABLE` 标号备查（红了不算 `extra`、不红不算 `missed`，真红一条没抹）。 |
+| 第二次换落点 + 探测 | M2＝「重试分支抛错而不回绕」（`continue → throw`，避开 `break` 的 `CS0161`），M5＝「助手消息内容块写错」；一次进程内串行 `python script.py M2 M5`（`mut297-probe2.log`）都 `RED`、无 BUILD-FAILED／TIMEOUT。⚠️ 探测时脚本里还挂着旧 `COLLATERAL`，其 `extra` 只是「比旧 `expected` 多出的」⇒ **改从 `failed` 全集提取**新落点真红单，再减去本片三条与 FLAKY，重新生成 **304** 条 `COLLATERAL`（M1 2／M2 2／M3 6／M4 17／M5 28／M6 51／M7 48／M8 150）。 |
+| 第三轮（`mut297c.log`） | `RED=8 GREEN=0 OTHER=0`、**1 PROBLEM(S)**：只剩 M8（提交后不清事件快照）的 `extra=['TheSameWaterfallRetriesWhenItIsNotCancelled']` —— 宽变异这一轮连本片 T3 也打红了。按 §291 M4 先例**如实补进 `expected`**，不收窄、不删变异、不补夹具。 |
+| M8 单变异复核（`mut297-probe3.log`） | `ALL DISCRIMINATING`，`missed=[] extra=[]`，BASELINE／RESTORE 各 `446 / 0 / 0`。 |
+| 最终轮（`mut297d.log`） | **`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `446 / 0 / 0`，无 `TIMEOUT`、无 BUILD-FAILED；`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M1（恢复动作恒不认 retry）与 M2（重试分支抛错而不回绕）
+是 `extra` 只有 2 条同因既有落点的最窄两条，独立证明 T3 的
+「不取消时 retry 真的再发一趟请求」这一格有牙齿；
+M3（恢复瀑布根本不分发）钉「监听器轨迹 `next → cancel` 恰好一次」；
+M4（取消收口写成 completed）钉 T1 的 `AbortedTurnEnd`；
+M5（助手消息内容块写错）钉 T3 的 `[TextBlock("after retry")]` 逐字；
+M6／M7（用户消息不落盘／文案改错）钉 T2 的 `UserTexts == ['go']`；
+M8（提交后不清事件快照）钉「`SnapshotEvents()` 读到最新日志」。
+⚠️ M4／M6／M7／M8 是打穿全仓的宽变异（M8 151 条 `extra`），
+逐条点名 `COLLATERAL`，标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ **「这一刻没有落差」要具名到判据读了哪条生产路径**：本片两次把
+M2／M5 落在派生历史上，而 T3 读的是落盘事件 ⇒ 删了绿得有理；
+按 §198 换落点，不靠补夹具制造红（§294 M1／§295 同款）。
+⚠️ **`ONLY` 探测日志的 `extra` 不能当真红单**：若探测时脚本里已有
+`COLLATERAL`，`extra = failed - expected` 会漏掉旧 `expected` 里那些真红
+⇒ 必须从 `failed` 全集重新生成（本片第二次换落点踩到过）。
+⚠️ **偶发族要双保险**：从 `COLLATERAL` 排除（不制造 `missed`）＋
+写 `UNSTABLE`（红了不制造 `extra`），否则同一批 `FLAKY` 名字会在下一轮
+又冒成 `extra`（§288／§296 先例）。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5954 通过 / 5 跳过 / 0 失败**
+（总计 **5959**），逐行相加＝合计（独立复核 45 行算出
+`5954 / 0 / 5 / 5959`）；只动 `Dsh.AgentLoop.Tests` 一格
+443 → **446**，其余 44 格逐位一致（与第 165 次 `dsh-tests-165.log`
+逐格对撞，`changed count: 1`，唯一差异就是这一格）。
+整份**首跑一次全绿**（`dsh-tests-166.log`，`[FAIL]` 计数 0），
+没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第五十六片），与两份 pristine
+**57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **166** 次刷新记录插在第 165 次之前，`| 446 |` 历史行插在
+同名旧行 `| 443 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `coverage-edges` 余 **3 → 1**（`:254`／`:276` 由本片三条判据按观察点收口，
+  只剩 `:452` 的 hostile getter 真·结构性差异）。
+- `contract-regressions` 余 **7**、`request-freeze` 余 `:136` 与 `it.each` 虚拟流档、
+  `properties.spec.ts` 只余 `:115`、`loop` 余 **1**、`tool-order` 余 **1**、
+  `resume` 余 **3** 不变；`interception`／`message-projections`／
+  `request-reconstruction` 已清零。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「都用了同一个钩子」不等于「判重了」**：判重要数到观察点。
+  `LetsCancellationWinOverARetryAction` 只判「取消不多发请求」，
+  没有「不取消时 retry 真的重发」的正对照 ⇒ 「恢复链整体废掉」也全绿。
+- ⚠️ **否定断言必须配成功路径**：本片 T3 用同一份监听器只关掉 `cancel`
+  （唯一变量）证明恢复链还活着；这是 §198「成功／默认路径要走过」的直接落地。
+- ⚠️ **监听器内的 `expect` 是死断言**：上游 `expect(signal.aborted).toBe(true)`
+  不会影响 `waitForIdle` 的成败，改钉「轨迹 `next → cancel` 恰好一次」与
+  `payload.Signal.IsCancellationRequested` 才有牙齿。
+- ⚠️ **删「取消门」前先数别处有几道门**：`signal.ThrowIfCancellationRequested()`
+  全仓 19 处，只删瀑布之后那一道会被下一道兜住（§290）⇒ 换落点，
+  不靠补夹具制造红。
+- ⚠️ **`:452` 的 hostile getter 是本仓真差异**：`ReactLoopAgent.ErrorChain`
+  是 `error.Message` 一行、`LlmError` sealed，`Exception.Message` 覆写
+  影响不到 `Failure.Message` ⇒ 这一格不能靠测试夹具补齐，维持余账。
