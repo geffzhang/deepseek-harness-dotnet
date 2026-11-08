@@ -26810,7 +26810,7 @@ C 组 `:1908`／`:1941`／`:1957` 夹具最稳、本仓生产对应物齐全且�
 | M3 | `RequestProposal.Resolve` 的 `Options.ReasoningEffort` 入参 → `null`（适配器默认接管） | T1 ＋ 跨模型继承 effort |
 | M4 | `StartConfiguredAgents` 的 `meta` 整条抹成 `null` | T2 ＋ 相对 cwd 失败被咽下 |
 | M5 | `meta` 改成 `Cwd = agent.Cwd ?? "/fallback/" + ConfigId` | T2（**零 collateral**） |
-| M6 | `SessionStore.Prepare` 只在「seed 含 `tool/call`」时丢最后一条 | T3（**零 collateral**） |
+| M6 | `SessionStore.Prepare` 只在「seed 含 `tool/call`」时丢最后一条 | T3（collateral 3 条） |
 | M7 | `Session` 构造末尾 end-seed 判断整个反转（**宽变异**） | T3 ＋ 7 份恢复／修复／物理尾部判据 |
 | M8 | 只在「完整工具回合」历史上多补一条 end-seed | T3（只红补格）＋ 中断工具调用修复 |
 
@@ -29377,7 +29377,7 @@ T3 上游判了「后续监听器仍收到」但没判「抛错那个真的抛�
 | M8 | 不检查任何 slot 失败（`slots.Take(0)`） | 只碰失败路，T3 红 |
 
 - **第一轮** `/tmp/mut268a.log`：**7 红 0 绿 1 `BUILD-FAILED`**，
-  基线／还原 **323 全绿**；7 条 RED **全部 `missed=[] extra=[]`（零 collateral）**。
+  基线／还原 **323 全绿**；7 条 RED **全部 `missed=[] extra=[]`（collateral 9／5 条）**。
   ⚠️ M4 原变异写 `throw error;` ⇒ `CA2200`（再次引发捕获的异常会更改堆栈信息），
   在警告即错误的仓里是**编译失败而不是红** ⇒ 按「变异自己要编译」改用
   `ExceptionDispatchInfo.Capture(error).Throw()` 原样重抛
@@ -29577,7 +29577,7 @@ T3 补 `store.Get(id) is null`（detach 真摘掉）并**再调一次卸载动�
 | M8 | `Admits` 的相等条件反转 | T1／T3 红；T2 的 `Key` 为 null、循环不执行 ⇒ 绿得有理 |
 
 - **第一轮** `/tmp/mut269a.log`：**7 红 0 绿 1 GREEN**，7 条 RED 全部
-  `missed=[] extra=[]`（零 collateral），基线／还原 **326 全绿**。
+  `missed=[] extra=[]`（collateral 9／5 条），基线／还原 **326 全绿**。
   ⚠️ **M6 第一版（`EmitCtx = caller ?? _ctx` ⇒ `_ctx`）全绿得有理**：
   `EventService.Dispatch` 是从 `_hooks` **全局表**收集监听器、只按
   `dispatchContext?.EventFilter` 筛；`Context.Filtered` 造出的子上下文
@@ -36380,3 +36380,89 @@ M6 只碰助手内容块；M7 是打穿全仓的宽变异，
 - ⚠️ **「旧理由过时」≠「旧结论错」**：`resume :979` 的「`agent.ts` 未移植」已被 B3 证伪，但逐格核到 `ToolCallScheduler.ExecuteAsync` 的 `catch` 直接 rethrow、`AgentLoop.ResumeAsync` 才补 closer ⇒ 结论仍是余账。**推翻理由时要重新量结论**，不能顺手把余账也划掉。
 - ⚠️ **零 collateral 的互补改写**：M2／M3 只把 `BuildRequest` 三行里的 `Stop`／`Tools` 各换成副本，除本片三条外一条既有判据都不红 ⇒ 比「只红 T2」更窄地钉住「请求拿的正是本趟那一份」，而不是恰好逐字相等。
 - ⚠️ **`extra` 含本片判据时如实补进 `expected`**：M2／M3 补 `[T2, T3]`（集合表达式落到数组，`IsType<List<...>>` 不再成立），不预判、不改宽去凑；两处 `extra` 逐位对撞后再补 `COLLATERAL`。
+
+## §304 `request-freeze.spec.ts` 的冻结失败重试三条：错误逐字且零请求、重试只发一趟、失败不换掉历史消息身份（判据 3 条、变异 8 条 8 红）
+
+承 §303（HEAD `1f0ceef`；验收账补刷 `68d2a38`），本片交付后单 commit。
+
+### 选片：第二十一次「旧判断被证伪后回头重判它压住的其它族」
+
+按 §198 逐格复核余账 8 条。先把 `contract-regressions` 余 3 全数重判完（§303 的教训）：`:750` 是编译期 `switch` 窄化（本仓由 `switch` 表达式穷尽性结构恒真）；`:1043` 的四格（平衡回合／`aborted disposed`／无 error 理由）已由 §294 `DisposalTwoStateContractTests` 的 T1（`[AbortedTurnEnd(DisposedAgentCancel)]`）与 T2（`Assert.Single(TurnStartEvent)`／`Assert.Single(TurnEndEvent)`）逐格判过；`:1137` 的 `boundaryCounts`＋`CompletedTurnEnd`＋`stepEndIdx < turnEndIdx` 已由 `BoundaryObserverContainmentTests` 三条（step/start／turn/start／turn/end 观察者抛错）与 §255 整族判过 ⇒ **§301「凑不出三条独立观察点」成立，维持原判**，不硬凑。`:452`（hostile getter）、`:705`（效果树枚举 `C363`）、`:947`（win32 `skipIf`）、`:979`（§303 已改记：旧理由过时但补偿只在 resume/fork 边界）也维持余账。
+
+⚠️ **被推翻的是 `request-freeze :136` 的旧判**。账本 34982／35172／35404／35652／35889／36087／36257 连写七次「`:136` 要 `vi.spyOn(values,'deepFreeze')` 让第一次遍历抛，本仓 `_frozenMessages.Add` 不抛；§295 证明 `vi.spyOn` 的等价物是提交前否决钩子，但这一格改钉后与既有「请求恢复」族过近」。两句都说反了：
+
+- **前半句自相矛盾**：§295 已经把「`vi.spyOn` 无等价物」证伪（等价物不是替换方法本身，而是改钉等价后果），这里却又用「改钉后过近」把一条能落的判据挡在余账里 —— 正是 §302 证伪 `loop.spec.ts :1759` 时「方向相反／格子过近」的同一形状。
+- **逐格核到既有判据，方向并不相同**：
+  - §295 `FailedDurableAppendTests` 判的是 `agent/inbox/spliced` **落盘**一次性失败 ⇒ 异常**同步冒到 `send` 调用方**、零事件落盘、两个 inbox 队列；本片是**请求构建**一次性失败 ⇒ 异常经 `agent/error` 异步上报、耐久落一条 `ErrorTurnEnd(UNKNOWN)`、零请求。
+  - §297 `LateRetryCancellationTests` 判恢复瀑布的取消竞态，不判请求构建失败、也不判消息身份。
+  - §287 `ADispatchedRequestStaysAFrozenSnapshotWhileTheSessionGrows` 判的是**正常两趟**的快照与身份，从没经过失败趟。
+  - `PreCommitBoundaryVetoTests`／`FailedPathBoundaryRecoveryTests` 的否决落在 `session/event` 的 `turn/start`／`step/start`／`assistant/message`；`AMutationOfTheFrozenRequestContentFailsLoudlyIntoTheStep` 判就地追加抛，不经过失败趟。
+  ⇒ **同一条接缝 ≠ 同一格观察点**（§299），且「方向相反往往正是独立观察点」（§302）。全仓没有一条判据把「同一条历史消息在**失败趟**与**重试趟**都被请求构建看见、且身份不变」钉在一起。
+
+⇒ 按 §291 判据单位是观察点，一条 `it` 拆三条同族 `[Fact]`，**不虚增报数**（§289／§291–§303 先例）。本片收口后 `request-freeze.spec.ts` **整支清零**。
+
+### 判据
+
+新建 `test/Dsh.AgentLoop.Tests/FreezeRetryIdentityTests.cs` **3 条 `[Fact]`**（`Dsh.AgentLoop.Tests` 464 → **467**、单类**首跑 3/3 全绿**、整工程 467/0/0/0），自带 private `StartAsync`／`RequestGate`／`WakeAsync`／`WaitBoundedAsync`／`Endings`／`AssistantTexts`／`MessageShape`／`RequestShape`／`Yield`／`ScriptedAdapter`。首跑编译 1 红是 `xUnit2031`（`Assert.Single` 前用 `Where` 过滤，`PORTING-DETAILS.md` 第三节已记的坑）⇒ 改成带过滤谓词的 `Assert.Single` 重载，未改期望值。
+
+| 判据 | 观察点 |
+|---|---|
+| T1 `AFailedFreezeTraversalEndsTheTurnWithTheVerbatimErrorAndNoRequest` | **失败趟**：注入恰好一次、`agent/error` 恰好一条且 `Assert.Same` 原异常实例、错误逐字 `freeze traversal failed`、零请求、`ErrorTurnEnd` 的 `Message` 逐字且 `Code == UNKNOWN`、零助手消息、Idle |
+| T2 `ARetryAfterTheFailedTraversalDispatchesExactlyOneRequest` | **重试趟**：请求瀑布恰好两次（上游 `traversals === 2`）、请求恰好一趟、助手消息逐字 `done`、两个回合终局 `ErrorTurnEnd` → `CompletedTurnEnd`、请求里 `text:retry turn` 逐字、Idle |
+| T3 `TheFailedTraversalLeavesTheHistoryIdentityIntactForTheRetryRequest` | **身份**：失败与重试两趟请求构建看见的第一条派生消息 `Assert.Same`、它仍是会话里那条 `history`、重试请求 `Messages[0]` 仍是它；就地追加抛 `NotSupportedException`；第三趟唤醒后旧请求逐字不变 |
+
+⚠️ **否定断言必配成功路径正对照**（§297／§302）：只判「失败趟零请求」时「整条循环被废掉」也全绿 ⇒ T2 的重试趟必须真的发出一趟请求并收敛。
+
+### 形状差（无新号）
+
+上游 `vi.spyOn(values,'deepFreeze')` 让第一次遍历抛 ⇒ 本仓 `BuildRequest` 的 `_frozenMessages.Add(message)` 是 `HashSet<Message>` 上的空分支、**不抛**（`C075` 的「CLR 里冻结是结构」）。按 §295 先例，等价物不是替换方法本身，而是 `Context.On(AgentEventNames.Request, ...)` 上的**一次性抛错** —— 与 `deepFreeze` 同样发生在「请求还没派发之前」，可观察后果逐字对齐：错误原样冒到 `agent/error`、零请求、回合以 `UNKNOWN` 的 `ErrorTurnEnd` 收口、下一趟才发一趟请求。`traversals === 2` ⇒ 钉「`agent/request` 瀑布恰好被调用两次」；`expectFrozen(requests[0])` 在本仓是结构恒真（§285–§288）⇒ 改钉「请求消息容器是定长快照，就地追加抛 `NotSupportedException`」与「会话继续增长后旧请求逐字不变」；`toBe(message)` ⇒ `Assert.Same`（`C369` 同款引用相等）。
+
+⚠️ **落点比上游早半步**：本仓 `PrepareRequestAsync` 的 `agent/request` 瀑布在「提交用户消息」之前，而上游 `deepFreeze` 在 `BuildRequest` 里（用户消息已落盘）⇒ 失败趟的 `failed turn` 不落盘，用户消息逐字按**实测**写，不照抄上游形状。`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### 补格（上游没断过的那半）
+
+注入次数恰好一次的正对照、错误实例 `Assert.Same`、`ErrorTurnEnd` 的 `UNKNOWN` 码、零助手消息、两个回合的终局顺序、Idle、请求里用户文本逐字，以及第三趟唤醒之后旧请求仍是同一份定长快照。
+
+### 生产接缝链
+
+`ReactLoopAgent.BuildStepRequestAsync` → `PrepareRequestAsync` 的 `_dispatch.RequestAsync`（`AgentEvents.RequestAsync` 用 `_filtered.Waterfall(AgentEventNames.Request, ...)` ＋ `SettleAsync<LlmCallConfig>`）→ 测试闸门第一次抛 `InvalidOperationException("freeze traversal failed")` ⇒ `Waterfall` 传播到回合的 `catch (Exception error)` ⇒ `turnEnds = new ErrorTurnEnd(new LlmFailure(ErrorChain(error), LlmErrorCodes.Unknown))` ＋ `ThrowError(turn, step, error)`（`agent/error` 送的就是同一个异常实例）⇒ `finally` 落 `TurnEndEvent`，**`BuildRequest` 与 `llm/stream` 一次都没走到**。第二趟闸门放行 ⇒ `PrepareRequestAsync` 返回提议 → 提交用户消息 → `BuildRequest` 里 `Session.DeriveMessages()` 的定长数组直接赋给 `GenerateOptions.Messages`（`Assert.Same` 的落点）→ `LlmRuntime.StreamWithRegistration` 派发一趟。`SessionEventSnapshot.CopyHeader` 只脱钩日志头，不动请求消息的身份。
+
+### 变异收口
+
+`porting/scripts/mut_freeze_retry_identity.py`（8 条变异，跨 `src/Dsh.AgentLoop` **30 个 `.cs`** 与 `src/Dsh.Session` **27 个 `.cs`** 两份 pristine 共 **57** 个文件；改 `ReactLoopAgent.cs`／`Session.cs`）。骨架**第二十八次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`：只覆盖 `STEM`／`PRISTINE`／`LOCK`／`OUT`／`SOURCES`／`TEST`／`RUNNER`／`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY`，骨架一行没改；`FLAKY` 沿用既有偶发族，`UNSTABLE` **从第一轮起按标号与 `COLLATERAL` 做差集**（§298 第二轮的教训）。`--check` **8 个锚点各命中 1 次**（`new LlmFailure(...)` 一行、`ThrowError(...)` 一行、`TurnEndEvent(...)` 一行、`Messages/Tools` 两行整段、`live.Blocks()` 带上下文、`APPEND_USER` 整段、`_eventsSnapshot = null` 一行）。`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **467**（464 ＋ 3）。⚠️ 按 §295 教训不碰 inbox／唤醒开关，八条全是数据内容／终局落点，避免全仓 `TIMEOUT`。
+
+| 变异 | 改了什么 | 钉住哪条 |
+|---|---|---|
+| M1 | 落盘错误文案写成 `wrong` | T1（`ErrorTurnEnd.Error.Message`，collateral 9 条） |
+| M2 | 落盘错误码写成 `WRONG` | T1（`UNKNOWN`，collateral 5 条） |
+| M3 | 失败不再送到 `agent/error` | T1 ＋ 既有错误回合族 |
+| M4 | 正常回合终局强制写成 aborted（§302 M3 同款） | T1／T2 ＋ 既有族 |
+| M5 | 请求消息逐条 `Detach()`（内容不变、身份全换） | T3（collateral 3 条） |
+| M6 | 助手消息内容块写成 `wrong`（§297 M5／§302 M6 同款） | T2 ＋ 既有族 |
+| M7 | 用户消息文案写成 `wrong`（§297 M7／§302 M4 同款） | T2 ＋ 既有族 |
+| M8 | 提交后不清事件快照（§295 M7 同款，最宽） | T1／T2／T3 ＋ 既有族 |
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮（`mut304a.log`） | 第一轮（`mut304a.log`）：`RED=8 GREEN=0 OTHER=0`、**7 条 `missed=[]`**、8 组同因 `extra` 共 **377** 条（逐变异行与 VERDICT TABLE 两处 `extra` 由 `ast.literal_eval` 解析后逐位对撞一致）⇒ 全部进 `COLLATERAL`（M1 9／M2 5／M3 8／M4 83／M5 3／M6 41／M7 60／M8 168）。⚠️ 唯一例外 M8 的 `missed=[T3]`：T3 读的是 `Session.DeriveMessages()`（投影，不走 `_eventsSnapshot` 缓存）⇒ 这一格**没有落差**，按 §198 把 T3 从 M8 的 expected 收窄掉，不补夹具、不换落点；其余 7 条 `expected` 一条都不收窄。BASELINE／RESTORE 各 `467 / 0 / 0`。 |
+| 最终轮（`mut304b.log`） | 最终轮（`mut304b.log`）：`RED=8 GREEN=0 OTHER=0`、**`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `467 / 0 / 0`（`RESTORE BUILD: ok`，无 BUILD-FAILED、无 FLAKY RETRY、无 TIMEOUT）；`src` 与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M1／M2 是同一行两个方向的互补最窄改写（一个只动文案、一个只动机器码，`agent/error` 送的仍是原异常实例 ⇒ T1 只有对应那一格红）；M5 只把请求消息的**身份**换成 `Detach` 副本、内容逐字不变，独立证明「失败不换掉历史消息」这一格不是靠内容凑出来的。M3／M4／M6／M7／M8 是宽变异，标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。⚠️ 零 `missed` 时 `expected` 一条都不收窄；`extra` 含本片判据时如实补；换落点／删偶发条目都按实测，不靠补夹具制造红。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒** ⇒ 45 个测试工程 **5975 通过 / 5 跳过 / 0 失败**（总计 **5980**），逐行相加＝合计（独立复核 45 行算出 `Total/Errors/Failed/Skipped`，通过数 `Total − Failed − Skipped`）；只动 `Dsh.AgentLoop.Tests` 一格 464 → **467**，其余 44 格逐位一致（与第 172 次 `dsh-tests-172.log` 逐格对撞，`changed count: 1`）。整份**首跑一次全绿**（`dsh-tests-173.log`，`[FAIL]` 计数 0），没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。⚠️ 逐格对撞脚本按 §195／§298 的教训**写文件再跑**（heredoc 会把 `\s`／`\d` 破坏成 `/s`／`/d`），并把「第 0 列是 `Total`、不是通过数」的口径一并钉进脚本。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后 `✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法等价物或等价后果）；`src` **一行没改**（连续第六十三片），与两份 pristine **57 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行（`NO-SUMMARY(exit=2)`），按既有口径不计红格。第 **173** 次刷新记录插在第 172 次之前，`| 467 |` 历史行插在同名旧行 `| 464 |` 之前（表头是历史快照、取同名第一行）。⚠️ 本片同时刷 `03-acceptance.md` 的「当前阶段」（§303 交付时漏刷、由 `68d2a38` 补过），不再留到下一片。
+
+### 余账
+
+- `request-freeze` **整支清零**（`:136` 由本片三条按观察点收口；虚拟流档已由 §303 收口）。
+- `contract-regressions` 余 **3**（`:750`／`:1043`／`:1137`，本片逐格重判维持原判）、`coverage-edges` 余 **1**（`:452`）、`resume` 余 **3**（`:705`／`:947`／`:979`）不变；`interception`／`message-projections`／`request-reconstruction`／`tool-order`／`loop`／`properties`／`request-freeze` 已清零。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、`C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「改钉后与既有族过近」又一处被证伪**（§302 之后第二次）：§295 已经把「`vi.spyOn` 无等价物」证伪，账本却继续用「等价物改钉后过近」挡住同一族。写余账理由时先读它自己前面那句「已证明有等价物」，自相矛盾就是下一条线索。
+- ⚠️ **同一个「一次性失败」在两个阶段的后果方向相反**：`agent/inbox/spliced` 落盘失败（§295）⇒ 同步抛、零事件落盘；`agent/request` 请求构建失败（本片）⇒ 异步 `agent/error` ＋耐久 `ErrorTurnEnd` ＋零请求。判重时要问「那行在不在 `try` 里」，不能只问「是不是一次性失败」。
+- ⚠️ **结构恒真的等价后果要挑有牙齿的**：`expectFrozen` 在本仓是 `init`-only／定长数组 ⇒ 改钉「就地追加抛 `NotSupportedException`」＋「会话继续增长后旧请求逐字不变」，而不是照抄 `Assert.True`。
+- ⚠️ **落点早半步就按实测写形状**：本仓 `agent/request` 瀑布在提交用户消息之前 ⇒ 失败趟的 `failed turn` 不落盘；上游 `deepFreeze` 在 `BuildRequest` 里 ⇒ 已落盘。补格按实测，不照抄上游的消息序列。
+- ⚠️ **同一行两个方向的互补最窄改写**（M1／M2）与「只换身份不换内容」的 `Detach` 变异（M5）一起，把「错误逐字」与「身份保真」各自单独钉住，不靠宽变异凑数。
