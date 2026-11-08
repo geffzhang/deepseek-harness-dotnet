@@ -36971,3 +36971,183 @@ M4／M7／M8 是宽变异，标 `RED-BUT-COLLATERAL`，不冒充窄判别性证�
   ⇒ 必须配下一趟真的跑完 turn 2 的成功路径正对照。
 - ⚠️ **首跑红先按实测写形状**：T1 初版把边界数写成 2（想当然混进第二回合），
   实测只有 1；改成 `Assert.Single` 并补 `Assert.DoesNotContain` 才有牙齿。
+## §309 —— `resume.spec.ts` 的 `:705`：resume 的 caller-owned lifecycle effect 退役三条
+
+**选片（§198 第二十六次回头重判，推翻「`:705` ＝ `C363` 效果树」的跨格串格）**。
+§308 收口 `:979` resume 档后余账 3 条，逐格全数过完：
+
+- `:452`（`coverage-edges` hostile getter）**维持**，但旧理由再改记一层。
+  本片逐格核到 `Errors.cs` 的 `LlmError` 构造：
+  `Failure = failure is null ? new LlmFailure(message, code) : failure with { Message = message, Code = code }`
+  ⇒ 构造期把「传进来的 failure 与 message 不一致」**抹平**，所以「显式 `failure` 造分叉」
+  这条路根本不存在。`HarnessErrors.RenderCore` 会递归 `InnerException` 并在
+  hostile `Message` getter 抛错时塌成 `<unrenderable value>` ⇒ 链侧哨兵在本仓**有**
+  公开等价物（`LlmError` 挂一个 hostile `innerException` 即可），但「durable 取 facts
+  不取链」的断言只能落到 `LlmFailure` 六格逐字段，而
+  `FinishErrorTurnEndTests` 三条**已逐字段判过六格** ⇒ 判别性重叠（§198「改钉后过近」）。
+  ⚠️ **旧理由「`ErrorChain` 直读不 catch」只影响 `catch` 的右半**：
+  左半是 `error is LlmError llm ? llm.Failure`，**根本不调 `ErrorChain`**；
+  真·落差是 `LlmError` 本身 `sealed`，无法在实例上造 hostile `Message`。
+- `:750`（`contract-regressions` 编译期 `switch` 窄化）**维持**：上游
+  `describe('discriminated SessionEvent narrows without casts')` 只有一条 `it`，
+  注释明写「compile-time: this switch narrows; runtime: values flow through」，
+  运行时两格断言结构恒真；本仓 `SessionEvent` 判别联合的 `switch` 表达式穷尽性
+  与逐类型形状已由 `StorageContractTests` 判过。
+- `:705`（`resume`）⇒ **本片推翻并收口**。账本从 §306 起一直写
+  「`:705`／`C363` 效果树枚举」，但这是**跨格串格**（§307 `:1137` 同款）：
+  `C363` 记的是 **另一个 spec 的另一条 `it`** ——
+  `config-session-id.spec.ts:381` 的
+  `resumeEffect?.children.map(child => child.label)).toEqual(['ctx.plugin()'])`
+  与「顶层 `ctx.plugin()` 一条都没有」，要的是**效果树子项**；
+  而 `:705` 判的是 `ctx.fiber.getEffects().map(e => e.label)` 这条**顶层标签列表**：
+  resume 之后含 `agentLoop.lifecycle(<id>)`、`handle.dispose()` 之后那条一条不剩。
+  前者要 children，后者只要 label。
+
+**生产接缝（旧理由「本仓 EffectHandle 查不到标签」被证伪）**：
+`IEffectHandle.Label` 是公开属性，`Context.Effect(Func<Effect>, string label)` 收标签，
+`AgentLoop.cs:777` 注册时真的传了 `$"agentLoop.lifecycle({id})"`；
+`Fiber` 没有公开 `getEffects()`，但 `_disposables` 是
+**public `DisposableList<T> : IEnumerable<T>`** 的私有字段 ⇒ 测试侧一次反射探针
+读那份列表（§247 反射探针先例）就是上游 `getEffects()` 的夹具等价物，
+**不给生产补一棵效果树、不新增差异号**。⇒ **「没有公开 getEffects()」≠「无法枚举 effect」**。
+
+**⚠️ 探针先于判据（§305），实测把第二格改钉成等价后果**：
+`EffectHandle.DisposeAsync()` 只执行清理条目并置 `_disposing`，
+**不把自己从 `Fiber._disposables` 移除** ⇒ 探针实测 `await handle.Dispose()`
+之后标签列表**逐位不变**（21 条一条没少），上游 `filter(...).toEqual([])`
+在本仓结构上不成立。但清理后果可观察：那一条 `lifecycle(id)` 句柄进入
+`#disposed`，连同 `resume-load(id)`／`ctx.plugin()`／`scope(id)` 这一族全部销毁，
+而 `agentLoop.transactions()`／`setFactory()`／调用方 `ctx.on("agent/error")`
+仍 `#active`、句柄总数不变。⇒ 改钉「**只销毁这一族**」，不照抄「标签消失」。
+全流程探针还实测：第二次 `ResumeAsync` 同 id 成功并又挂一组新 effect，
+下一趟 `requests=1`／Idle／`errors=0`／盘上前三条逐字
+`turn/start,turn/end,session/end-seed`。
+
+**判重（逐一点名，不是既有同族）**：
+① `ConfiguredStartupTests.DisposingTheLoopTearsDownTheDeferredResumeBeforeTheBackendArrives`
+是 `C363` 退一步改钉的「已拆掉的工厂在后端到达后什么都不发布」，账本自己记着
+「所有权闸门把后果兜住了，于是这条判据今天在变异下是绿的」⇒ 没牙齿，且判的是
+**配置驱动的延后恢复**；② `ResumeAfterCompensatedFailureTests`（§308）虽也走
+`ResumeAsync` 真入口并 `handle.Dispose()`，只判「盘上日志仍在」，**从不读 effect
+标签**、不判第二次 resume；③ `ResumeRoundTripTests`／`PhysicalResumeTests` 判
+头／公告／修复后缀／撕裂尾部，`ResumeRepairTests` 判末回合未闭合要补 closer；
+④ 上游 `scope-lifecycle.spec.ts:1081` 有同 label 的两格断言，但那是
+`ctx.agents.create(...)` **create** 场景（不是 `resume`，没有冷读／seed 重放／
+`resume-load` effect），且本仓 `test/` 全仓 grep 无对应实现 ⇒ 不是既有同族；
+⑤ 上游 `scope-lifecycle.spec.ts:703` 判的是 factory unload 后 `agents.get`／
+`sessions.get` 为空。⇒ 全仓没有「调用方 fiber 的标签列表 → dispose 后只销毁这一族
+→ 同 id 可再 resume 并跑完下一趟」这条链。
+
+**落点**：`test/Dsh.AgentLoop.Tests/ResumeLifecycleEffectRetirementTests.cs`
+新建 **3 条** `[Fact]`（自带 private `EffectRow`／`Effects`／`LifecycleLabel`／
+`ScopeLabel`／`ResumeLoadLabel`／`SeedStoredAsync`／`ReadStoredAsync`／
+`UserTexts`／`WaitBoundedAsync`／`ScriptedAdapter`／`ScriptedPersistence`；
+479 → **482**、单类 3/3、整工程 482/0/0/0）＋
+`porting/scripts/mut_resume_lifecycle_effect_retirement.py`
+（骨架**第三十三次** `importlib` 复用，跨 `src/Dsh.AgentLoop` **30 个 `.cs`** 与
+`src/Dsh.Session` **27 个 `.cs`** 两份 pristine 共 57 个文件）；
+`src` **一行没改**（连续第六十八片），差异 **404 不变**（无新号）。
+
+**三条判据（一条 `it` 的两格按观察点拆三条，各配独立正对照）**：
+① `AResumedSessionRegistersItsCallerOwnedLifecycleEffect`：先判探针读到的是
+非空真列表（`transactions()` active）且目标 label 一条没有；resume 之后
+**恰好一条 active** 的 `lifecycle(id)`、别的 id 一条没有、`scope(id)` active、
+`resume-load(id)` 已 `#disposed`、`transactions()` 仍 active、活代理存在。
+② `DisposingTheResumeHandleRetiresOnlyItsLifecycleEffect`：dispose 前那条
+active（正对照）⇒ dispose 后**那一条 `#disposed`**、`scope(id)` `#disposed`、
+`transactions()`／`setFactory()`／`ctx.on("agent/error")` 仍 active、
+句柄总数 `Assert.Equal(before.Count, after.Count)` 不变。
+③ `ARetiredLifecycleEffectLetsTheSameSessionResumeAgain`：第一次 dispose 后
+那条已 `#disposed` ⇒ 第二次 `ResumeAsync` **成功**，`lifecycle(id)` 出现
+**两条**且按 `Assert.Collection` 逐位「旧 disposed／新 active」，
+`Followup("next")` 真的跑完（请求恰好一趟、`UserTexts` 逐字 `['next']`、
+Idle、零 `agent/error`、盘上前三条逐字），第二次 dispose 后两条都 `#disposed`。
+⚠️ **否定断言必配成功路径正对照**（§297／§302／§304–§308）：只判
+「没有 active 的 lifecycle」时「整条恢复链被废掉」也会绿 ⇒ 必须真的再 resume 并跑完。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：上游
+`persistentHarness`／`mountPersistentHarness(root, MockAdapter([textResponse('next')]))`
+⇒ 本仓 `ScriptedPersistence` 内存后端 ＋ `AgentLoop` 真入口（`C362` 既有口径）；
+`persistSession(id)` 的两条平衡 completed 日志 ⇒ 逐字同形的两条 seed；
+`ctx.agents.resume({resumeSessionId})` ⇒ `AgentRegistry.ResumeAsync`；
+`ctx.fiber.getEffects()` ⇒ 反射探针读 `Fiber._disposables`（`IEnumerable`）＋
+公开 `IEffectHandle.Label`；「已退役」读 `EffectHandle._disposing`；
+`expect.arrayContaining(...)` ⇒ 「恰好一条且 active」＋「别的 id 没有」；
+`filter(...).toEqual([])` ⇒ 改钉「那一条 disposed、别的 active、总数不变」。
+⚠️ 反射探针是**测试侧**手段，不要求生产暴露 `getEffects()`，不新增差异号。
+
+**变异**：`--check` 8 锚点各唯一（`unfollowOwner.DisposeAsync()` 在
+`AgentLoop.cs` 有 **717／1151 两道门** ⇒ 整段锚定，短锚点必串位）。
+第一轮 `mut309a.log`：`RED=7 GREEN=1 OTHER=0` —— M1／M2／M4／M5
+零 `missed` 零 `extra`，M6／M7／M8 是宽变异；**首版 M3
+（`DisposeLifecycleAsync` 里不销毁 `unfollowScope`）实测 GREEN**：
+`scope` 那条由**另一道门**销毁，改的行不在被判路径上 ⇒ 按 §198
+「删了绿先数别处有几道门／换落点」换到 `ResumeWithCoreAsync` 的 finally
+（1151 行，`resume-load` 的销毁门），单变异探测 `mut309m3.log`：
+`RED=1 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`、只红 T1、`extra=[]`
+⇒ 按「换过落点只收新落点探测日志的红单」，旧 M3 的 GREEN 行一条都不搬。
+8 组同因 `extra` 共 **117** 条（逐变异行与 VERDICT TABLE 两处 `extra`
+由 `ast.literal_eval` 解析后逐位对撞一致）⇒ 全部进 `COLLATERAL`
+（M1 0／M2 0／M3 0／M4 0／M5 0／M6 65／M7 9／M8 43）；零 `missed` 的 8 条 expected **一条都不收窄**。
+确认轮 `mut309b.log`：**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，
+逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `482 / 0 / 0`
+（`RESTORE BUILD: ok`，无 BUILD-FAILED／TIMEOUT／FLAKY RETRY）；
+`src` 与两份 pristine 57 个 `.cs` 逐字节一致、`git diff -- src` 为 0 字节。
+M1（lifecycle 标签）／M2（lifecycle 不销毁）／M3（resume-load 不销毁）／
+M4（scope 标签）／M5（resume-load 标签）**零 collateral**，
+是「标签」与「销毁」两条接缝上最窄的五个方向；M2 与 M3 是同族两条
+不同 effect 的互补证据。M6／M7／M8 宽变异标 `RED-BUT-COLLATERAL`。
+⚠️ `UNSTABLE` 从第一轮起按标号与 `COLLATERAL` 做差集。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **5990 通过 / 5 跳过 / 0 失败**（总计 **5995**），
+逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格 479 → **482**，
+其余 44 格逐位一致（与第 177 次 `dsh-tests-177.log` 逐格对撞，
+`changed count: 1`）。整份**首跑一次全绿**（`dsh-tests-178.log`，
+`[FAIL]` 计数 0），无冷构建偶发红 ⇒ 按 §252 不触发自愈。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**。第 **178** 次刷新记录插在
+第 177 次之前，`| 482 |` 历史行插在同名旧行 `| 479 |` 之前；
+`03-acceptance.md` 同步推进到 §309。
+
+### 余账
+
+- `resume` 余 **1 → 0**：`:705` 由本片按观察点收口（反射探针 ＋ 退役等价后果
+  ＋ 第二次 resume 成功路径正对照）。
+- `contract-regressions` 余 **1**（`:750` 编译期 `switch` 窄化）、
+  `coverage-edges` 余 **1**（`:452` hostile getter）不变
+  ⇒ **上游 spec 支线余账 3 → 2 条**，两条全是真·结构性差异。
+- ⚠️ **改记（不虚报收口）**：`C363` 从「`:705` 效果树枚举」归位为
+  **`config-session-id.spec.ts:381` 的效果树子项枚举**
+  （`agentLoop.resume(main)` 的 `children` 里挂 `ctx.plugin()`、顶层没有别的
+  `ctx.plugin()`）。本仓 `EffectHandle` 确实**没有 children 树**，
+  那半条仍是 `differences.jsonl` 里的 `gap`，按既有口径**不计入上游 spec
+  支线的 `it` 余账**（与 `C333` 等差异号同列）；本片**不**把它冒充已收口。
+  §306／§307／§308 把 `:705` 与 `C363` 并列是跨格串格，本片拆开。
+- ⚠️ `:452` 的旧理由再收窄一层：`ErrorChain` 直读不 catch 只影响 `catch`
+  右半（普通异常），左半 `error is LlmError llm ? llm.Failure` 根本不调它；
+  且 `LlmError` 构造期用 `failure with { Message = message, Code = code }`
+  抹平分叉。真·落差是 `LlmError` `sealed` ⇒ 无法在实例上造 hostile `Message`。
+  `C363` 的「必须补牙齿才能判」不再沿用；`C357` 已由
+  `FinishErrorTurnEndTests` 收口；`C333`／`C334` 的 `TooDeep` 边界已由
+  `Dsh.Ai.Tests/ContainerJsonTests.cs` 判过。C333 等／h 账／B3.5-B5 不变。
+
+### 本片留下的判据
+
+- ⚠️ **跨格串格要数到 `it`**：`C363` 与 `:705` 都含 `getEffects()` 与
+  `agentLoop.lifecycle(...)`，但一个在 `config-session-id.spec.ts` 要
+  **children 树**、一个在 `resume.spec.ts` 要**顶层 label 列表**。
+  账本把差异号与 `it` 行号并列写久了，就会把「不可落」的理由搬错格。
+- ⚠️ **「没有公开 getEffects()」≠「无法枚举 effect」**：`IEffectHandle.Label`
+  是公开属性，`_disposables` 是 public `IEnumerable` 类型的私有字段，
+  测试侧反射探针就够（§247 先例），不要为一条判据给生产补一棵效果树。
+- ⚠️ **探针先于判据（§305）**：本片首版照抄上游「dispose 后标签消失」直接红，
+  实测才发现 `EffectHandle.DisposeAsync()` 不移除自己；改钉「只销毁这一族」
+  才有牙齿。落点差写成形状差，不新增差异号。
+- ⚠️ **删了绿先数别处有几道门**：M3 首版改 `unfollowScope.DisposeAsync()`
+  是 GREEN —— `scope` 由另一道门销毁；换落点后只收新落点探测日志的红单。
+- ⚠️ **同一片里写下的旧判断也要回头重判**（§198 第二十六次）：
+  §308 刚把 `:452` 的理由改记过，本片仍要逐格核到 `catch` 左右半与
+  `Errors.cs` 构造期，才发现「`ErrorChain` 不 catch」只影响右半。
