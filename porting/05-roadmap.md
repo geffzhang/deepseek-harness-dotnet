@@ -35632,3 +35632,234 @@ M3／M4／M5／M6 是打穿全仓的宽变异（M6 154 条 `extra`），
 - ⚠️ **`UNSTABLE` 按标号与 `COLLATERAL` 做差集**（§298 第二轮的教训）
   本片从第一轮起就照此配置，避免同名既被 `observed()` 剔除又被
   加进 `expected` 后冒成 `missed`。
+
+## §300 `contract-regressions.spec.ts` 的工具结果身份三条：替换内容后落盘 callId 仍取模型原始 id、派生历史与第二趟请求仍按它配对、监听器载荷与三处逐字一致（判据 3 条、变异 8 条 8 红）
+
+### 选片：第十七次「旧判断被证伪后回头重判它压住的其它族」
+
+§299 收口 `:206`／`:259` 之后，主线余账是 `contract-regressions` **4**
+（`:750`／`:1043`／`:1137`／`:1239`）、`coverage-edges` **1**（`:452`）、
+`resume` **3**、`loop` **1**、`tool-order` **1**，`request-freeze` 余 `:136`
+与虚拟流档、`properties.spec.ts` 只余 `:115`。
+§299 推翻的是 **§296／§297／§298 几张选片表里同一批旧判**的 `:206`／`:259`；
+按 §198，要回头重判那几句旧判**压住的同批剩余候选**，而不是只收被点名的两条。
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`describe('tool result call identity')` `:1239`** | 账本 34423／34805／34980／35170／35404 连写五次「`:1239` 的 `ToolCallId` 已被 `ToolInterceptionContextsTests`／`AbortedToolBatchContextsTests` 逐位判过」。逐格一撞说反了：① 全仓 `test/Dsh.AgentLoop.Tests` 里 `PostToolDecision.AcceptContent` 的**第一个参数（替换内容）恒为 `null`** —— 所有既有判据走的是「不换内容、只加 `additionalContexts`」；上游 `:1239` 注释逐字写着 **accept-with-replacement** 的 `{kind:'accept', content:[{type:'text',text:'ok'}]}` 这条路径**零命中**（`NativeHookPluginWorkedExampleTests` 的那个 `AcceptContent` 第一参数也是 `null`）。② 既有 `ToolResultEvent.Message.ToolCallId.Value` 的判据分别在中止批次（§261 T1/T2）、fork seed（§293）、拆解注入（§299 T1）、工具拦截 contexts（§260）与**直接喂调度器的假接缝**（`ToolCallSchedulerTests` 的 `DeriveMessages().OfType<ToolResultMessage>()`），没有一条经过 `ToolRuntime.PostExecuteAsync` 的 `AcceptContent` 分支。③ 上游第二条断言是「**派生历史里** tool-result 与助手 tool-call 按 `c1` 配对」，既有 `ForkedToolHistoryRequestTests.Shape` 只在 fork seed 前缀重建里压过 `call:` 一格，从不判「替换内容之后仍按 `c1` 配对」。按 §291「只余一格 ≠ 凑不成一族」，一条 `it` 拆三条同族 `[Fact]` | **取** |
+| `contract-regressions` 余 3（`:750`／`:1043`／`:1137`） | `:750` 是编译期 `switch` 窄化（本仓由 `switch` 表达式穷尽性结构恒真）；`:1043` 与 §294 `DisposalTwoStateContractTests` 同族（`Endings == [AbortedTurnEnd(DisposedAgentCancel)]` 已逐字判过）；`:1137` 的 `boundaryCounts` 四格＋`errors:0`＋`stepEndIdx < turnEndIdx`＋`CompletedTurnEnd`＋loop survives 已由 `BoundaryObserverContainmentTests` 的 step/start／turn/start／turn/end 三观察点与 §255 的 step/end 观察点整族判过 | 单格／既有同族，维持原判 |
+| `coverage-edges :452`（hostile getter） | `ReactLoopAgent.ErrorChain` 只是 `error.Message` 一行，`LlmError` sealed ⇒ `Object.defineProperty(error,'message',{get(){throw}})` 无运行时等价物 | 真·结构性挡住 |
+| `resume :705/:947/:979`、`request-freeze :136`／虚拟流档、`properties :115`、`loop`／`tool-order` 各 1 | `resume` 三条是 `C363` 效果树枚举／win32 平台 skip（跳过的判据不算判据）／依赖调度失败补偿结果（§252／§254／§255 已具名封口）；`:136` 要 `vi.spyOn(values,'deepFreeze')` 让第一次遍历抛（本仓 `_frozenMessages.Add` 不抛）；`:162` 的 `registered=true` 档已落地、虚拟流档独有余 1 格；`:115` 是 `fc.assert` 随机属性框架 | 单格／真·结构性挡住 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`agent-default-model`（3 条） | TS 编译器 API 与导出面枚举、构建期生成器、`configEditor.edit` 级持久化设施全库零命中 | `C264` 真·结构性挡住 |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第十七次应验**：§284–§299
+依次推翻 `properties.spec.ts`／`request-reconstruction.spec.ts`／`interception`／
+`request-freeze` 的 `Object.isFrozen`／「CLR 结构上不可表达」／「夹具重」／
+「同步阻塞死锁」／「只余一格」／「零引用且笼统记 2 条」／「留余账另片重判」／
+「夹具重且要跨 describe 凑」／「`vi.spyOn` 无等价物」／
+「`ReplayEnvelope` 多层判过」／「取消赢过 retry 已判过」／
+「`already registered` 是 agent 查重／`:440` 已落过」／
+「§261 自己写下的 `:206`／`:259` 留余账」；
+本片推翻的是**同一批选片表连写五次的「`ToolCallId` 已逐位判过」**。
+⚠️ 这次的形状是「**同一批候选只被逐格核了一半**」：§299 只推翻了
+`:206`／`:259`，`:1137`／`:1043` 复核后确实维持原判，
+但 `:1239` 的「已判过」是**按字段名**（`ToolCallId`）而不是**按观察点**（替换内容后的身份链）得出的结论。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `AbortedToolBatchContextsTests.ParksAResultContextUntilAnotherWakeupAfterAToolStepAbort`
+判的是取消路径的 `tool/result` callId，post-execute 只加 context、不换内容；
+② `ToolInterceptionContextsTests.AppendsEachCallsContextsOnlyAfterAllToolResults`
+判 contexts 落盘位置与 `["c1","c2"]` 顺序，不判替换；
+③ `ForkedToolHistoryRequestTests` 的 `Shape` 是 fork seed 前缀重建的逐字形状，
+工具结果来自 seed 而不是活循环；
+④ `ToolCallSchedulerTests` 是**直接喂调度器的假接缝**（§232 先例），
+不经过 `ReactLoopAgent.DispatchToolCallsAsync` → `ToolRuntime.PostExecuteAsync`
+→ `ToolCallScheduler.CommitResultAsync` → `Session.Append`；
+⑤ `NativeHookPluginWorkedExampleTests` 的 `AcceptContent` 第一参数也是 `null`
+（只附审计上下文），且它是装载层演示而不是身份判据；
+⑥ `InjectionDeferralAcrossTurnsTests`（§299）的 `AcceptContent(null, [context])`
+同样是「不换内容」。
+⇒ 「callId 在正常／取消／fork／调度器路径判过」≠
+「**内容被替换之后身份仍不丢**判过」。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游 `{kind:'accept', content:[{type:'text',text:'ok'}]}` ⇒
+  `PostToolDecisions.Replace([new TextBlock("replaced")])`
+  （本仓 `PostToolDecision.AcceptContent` 的第一参数就是替换内容，逐字同义；
+  `ToolDecisions.cs` 注释明写「替换 `value` 与替换 `content` 不是同一件事」）。
+- `defineContentToolFixture` 不校验参数 schema ⇒
+  `DefineTool.Create` 写合法空 `{}`（§256／§261 同款夹具写法差）。
+- 监听器里的 `expect(exec.callId).toBe(ToolCallId('c1'))` 是**死断言**
+  （§198 五形之一：监听器内的 expect 不影响 `waitForIdle` 成败）⇒
+  改钉「监听器载荷 `ToolExecution.CallId`／`Name` 与落盘、派生三处逐字一致」
+  并配正对照「监听器恰好调用一次」。
+- `resultEvent.data.message.source.callId` ⇒
+  `ToolResultEvent.Message.ToolCallId`（本仓 `ToolMessageSource` 由
+  `toolCallId` 构造，同一身份）；`deriveMessages().find(m => m.role === 'tool')`
+  ⇒ `DeriveMessages().OfType<ToolResultMessage>()`；
+  `JSON.stringify(...).toContain` 无等价物（`C295`）⇒ 改判派生消息类型与字段。
+- 一条 `it` 按观察点拆成三条同族 `[Fact]`（落盘／派生与请求／载荷一致），
+  **不虚增报数**（§289／§291–§299 先例），每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：补工具体／post-execute 各恰好 1 次、**替换内容真的生效**
+  （落盘内容块逐字 `replaced`，而工具体返回的是 `original`）、
+  `IsError == false`、请求恰好两趟、Idle ——
+  少了这些「监听器根本没被挂上／替换没生效」也全绿（§261 第一轮 M4 实测）。
+- T2：补派生历史里 `AssistantMessage` 的 `ToolCallBlock.Id` 与
+  `ToolResultMessage.ToolCallId` 严格配对、第二趟请求里也有那条结果、
+  末条派生消息逐字 `done`、`UserTexts == ['use tool']`、
+  `CompletedTurnEnd`、Idle。
+- T3：补监听器恰好调用 1 次、
+  **`step/start`／`step/end` 各两条且 `Step` 坐标逐字 1、2**
+  （一次工具调用回合是一个回合两步；首跑写成各一条是错的，按实测改）、
+  `turn/start`／`turn/end` 各一条、
+  **请求文本里不含工具体原话 `original`**、Idle。
+- ⚠️ **单类首跑 1 红是补格写错、不是产品缺陷**：T3 的
+  `Assert.Single(StepStartEvent)` 实测两条（`Turn=1,Step=1` 与
+  `Turn=1,Step=2`）⇒ 改成逐格判两步坐标，并把「一个回合两步」写进注。
+  **按实测写形状，不是把期望改宽。**
+
+### 生产接缝链
+
+`ReactLoopAgent.DispatchToolCallsAsync` 用 `controller.Signal` 与
+`new ToolCallScheduler(seam, Session, this, cap)`，
+`ToolCallScheduler.StartCallAsync` 先落
+`new ToolCallEvent(turn, step, block.Id, block.Name, block.Arguments)`（模型原始 id）。
+`ToolRuntime.RunOf` 由 `ToolExecutionInput` 造 `ToolExecution(callId, rootCallId, ...)`，
+`PostExecuteAsync` 的 `AcceptContent` 分支只做
+`ToolOutcomes.WithContent(result, accept.Content ?? ContentOf(result))`
+—— **换的是模型读到的那几块，不是身份**；
+`AcceptValue` 才重新走输出契约，`Block` 才把成功翻成失败。
+结算后 `ToolCallScheduler.CommitResultAsync` 用
+`Messages.CreateToolResultMessage(block.Id, ToolOutcomes.ContentOf(result), isError)`
+造 `ToolResultMessage`，落一条 `ToolResultEvent`（`SourceEventSeqs` 指向那条
+`ToolCallEvent` 的 `Seq`）。`Messages.CreateToolResultMessage` 用同一个
+`toolCallId` 同时填 `ToolCallId` 与 `ToolMessageSource`，所以落盘身份与派生身份
+不可能分岔。`BuildRequest` 再由 `Session.DeriveMessages()` 的
+`return [.. _derived]` 把定长数组塞进第二步的 `GenerateOptions.Messages`，
+于是第二趟请求里的 tool-result 与助手 tool-call 仍按 `c1` 配对。
+
+### 变异收口
+
+`porting/scripts/mut_tool_result_call_identity.py`（8 条变异，跨
+`src/Dsh.AgentLoop` **30 个 `.cs`**、`src/Dsh.Session` **27 个 `.cs`**、
+`src/Dsh.Tools` **35 个 `.cs`** 三份 pristine，共 **92** 个文件；改
+`ReactLoopAgent.cs`／`ToolCallScheduler.cs`／`Session.cs`／`ToolRuntime.cs`）。
+骨架**第二十四次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`：
+只覆盖 `STEM`／`PRISTINE`／`LOCK`／`OUT`／`SOURCES`／`TEST`／`RUNNER`／
+`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY`，
+骨架一行没改；`FLAKY` 沿用既有偶发族，`UNSTABLE` **从第一轮起就按标号
+与 `COLLATERAL` 做差集**（§298 第二轮的教训）。
+`--check` **8 个锚点各命中 1 次**。
+`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **455**（452 ＋ 3）。
+⚠️ `ToolCallScheduler.cs` 里 `block.Id,` 单独出现 **2 处**
+（`ToolCallEvent` 与 `CreateToolResultMessage` 都用它）⇒ M1 的锚点必须
+**整段锚定** `Messages.CreateToolResultMessage(...)` 四行，只改结果消息那一处，
+否则会连工具调用事件一起改掉、变成对称变异。
+⚠️ 按 §295 教训不碰 inbox／唤醒开关，八条全是**数据内容类**落点
+（身份 id／替换内容／派生数组／助手内容块／用户消息／事件快照），
+避免全仓 `TIMEOUT`。
+
+| 变异 | 改了什么 | 钉住哪条 |
+|---|---|---|
+| M1 | `CreateToolResultMessage(block.Id, ...)` 换成 `new ToolCallId("wrong")` | T1／T2／T3 的身份链 |
+| M2 | `AcceptContent` 分支保留 `ContentOf(result)`（替换不生效） | T1／T2／T3 的替换生效格 |
+| M3 | `AcceptContent` 分支替换成 `[TextBlock("wrong")]` | T1／T2／T3 的内容逐字 |
+| M4 | `Session.DeriveMessages()` 只留第一条（§298 M3 同款） | T2 的末条派生消息与配对 |
+| M5 | 助手消息内容块写成 `wrong`（§297 M5 同款） | T2 的末条 `[TextBlock("done")]` |
+| M6 | 用户消息文案写成 `wrong`（§297 M7 同款） | T2 的 `UserTexts` 逐字 |
+| M7 | `Session.Commit` 提交后不清 `_eventsSnapshot`（§295 M7／§297 M8／§298 M6 同款） | T1／T2／T3 的边界与终局 |
+| M8 | 用户消息不落盘（§297 M6 同款） | T2 的 `UserTexts` |
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮（`mut300a.log`） | `RED=8 GREEN=0 OTHER=0`、**8 条 `missed=[]`**、7 组同因 `extra`。按实测只补 `COLLATERAL`，不收窄 `expected`、不删变异、不补夹具：由日志 `ast.literal_eval` 自动生成 **374** 条（M1 19／M2 0／M3 4／M4 50／M5 35／M6 53／M7 157／M8 56），逐变异行与 VERDICT TABLE 两处 `extra` 逐位对撞；BASELINE／RESTORE 各 `455 / 0 / 0`，无 `TIMEOUT`／BUILD-FAILED／FLAKY RETRY。 |
+| 第二轮（最终，`mut300b.log`） | `RED=8 GREEN=0 OTHER=0`、**`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `455 / 0 / 0`，无 `TIMEOUT`、无 BUILD-FAILED、无 FLAKY RETRY；`src` 与三份 pristine **92 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。两轮收口，没有换落点、没有删偶发条目。 |
+
+⚠️ **判别性**：M2（替换内容不生效）的 `extra=[]`，是全片最窄的一条 ——
+它只碰 `ToolRuntime.PostExecuteAsync` 的 `AcceptContent` 分支一行，
+独立证明「替换真的发生」这一格有牙齿；M3（替换成 `wrong`）只多 4 条同因
+既有落点，与 M2 是**同一行两个方向的互补改写**（§299 M1／M7 同形）。
+M1 只把结果消息的 `block.Id` 换成错 id，落盘／派生／请求三处一起错，
+而监听器载荷仍是 `c1` ⇒ 独立证明「身份来自模型原始 call.id，
+不来自执行输入、更不来自替换内容」。
+M4／M5／M6／M7／M8 是打穿全仓的宽变异（M7 157 条 `extra`），
+逐条点名标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ 零 `missed` 时 `expected` 一条都不收窄；`extra` 里出现本片判据时如实补；
+换落点／删偶发条目都按实测，不靠补夹具制造红。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5963 通过 / 5 跳过 / 0 失败**
+（总计 **5968**），逐行相加＝合计（独立复核 45 行算出
+`Total/Errors/Failed/Skipped`，通过数 `Total − Failed − Skipped`）；
+只动 `Dsh.AgentLoop.Tests` 一格 452 → **455**，其余 44 格逐位一致
+（与第 168 次 `dsh-tests-168.log` 逐格对撞，`changed count: 1`，
+唯一差异就是这一格）。
+整份**首跑一次全绿**（`dsh-tests-169.log`，`[FAIL]` 计数 0），
+没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+⚠️ 逐格对撞脚本按 §195／§298 的教训**写文件再跑**（heredoc 会把
+`\s`／`\d` 破坏成 `/s`／`/d`），并把「第 0 列是 `Total`、不是通过数」
+的口径一并钉进脚本，不手算第二次。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第五十九片），与三份 pristine
+**92 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **169** 次刷新记录插在第 168 次之前，`| 455 |` 历史行插在
+同名旧行 `| 452 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `contract-regressions` 余 **4 → 3**（`:1239` 由本片三条判据按观察点收口）：
+  余 `:750`／`:1043`／`:1137`。
+- `coverage-edges` 余 **1**（`:452` 的 hostile getter 真·结构性差异）、
+  `resume` 余 **3**（`:705` 效果树枚举／`:947` win32 skip／`:979` 调度失败补偿）、
+  `loop` 余 **1**、`tool-order` 余 **1**、
+  `request-freeze` 余 `:136` 与 `it.each` 虚拟流档、
+  `properties.spec.ts` 只余 `:115` 不变；
+  `interception`／`message-projections`／`request-reconstruction` 已清零。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「同一批候选只被逐格核了一半」**：§299 推翻了 §296–§298 选片表里
+  的 `:206`／`:259`，但没有把**同一批旧判压住的 `:1137`／`:1043`／`:1239`**
+  一起重判完。本片逐格核完，前两条确实维持原判，第三条说反了。
+  ⇒ 回头重判要**把那一批全数过完**，不能只收最容易推翻的一条。
+- ⚠️ **「已判过」必须按观察点，不能按字段名**：账本连写五次
+  「`ToolCallId` 已被逐位判过」，看着像铁证；但那些判据分别在
+  正常／取消／fork seed／调度器假接缝里读同一个字段，
+  **没有一条经过 `AcceptContent` 的替换分支**。
+  字段名相同 ≠ 观察点相同（§198「判重数到格」）。
+- ⚠️ **零引用要落到具体分支**：全仓 `AcceptContent` 的**第一个参数恒为
+  `null`** —— 只扫「有没有 `AcceptContent`」会以为落过了；
+  要看的是「有没有 `Content` 非 null」。`NativeHookPluginWorkedExampleTests`
+  的那次也是 `null`，不算证据。
+- ⚠️ **监听器内的 `expect` 是死断言**（§198 五形之一）：上游
+  `expect(exec.callId).toBe('c1')` 不影响 `waitForIdle` 的成败。
+  改钉「监听器载荷与落盘／派生三处逐字一致」＋「监听器恰好调用一次」
+  的正对照才有牙齿。
+- ⚠️ **「只余一格」又一次说反**：`describe('tool result call identity')`
+  只有一条 `it`，但按观察点（落盘身份／派生配对／载荷一致）拆得出三条
+  同族 `[Fact]`，各配独立正对照（§291 起的第十四例）。
+- ⚠️ **补格要按实测写形状**：一次工具调用回合是**一个回合两步**，
+  首跑把 `step/start`／`step/end` 写成各一条，实测各两条且
+  `Step` 坐标为 1、2 ⇒ 逐格钉坐标，不是把期望改宽。
+- ⚠️ **身份链的最窄变异**：M1 只把
+  `Messages.CreateToolResultMessage(block.Id, ...)` 的 `block.Id`
+  换成错的 id，落盘／派生／请求三处一起错，而监听器载荷仍是 `c1`
+  ⇒ 独立证明「身份来自模型原始 call.id，不来自执行输入、更不来自替换内容」。
+  M2（替换不生效）／M3（替换成 wrong）是同一行两个方向的互补改写，
+  与 §299 M1／M7 同形。
+- ⚠️ **`UNSTABLE` 按标号与 `COLLATERAL` 做差集**（§298 第二轮的教训）
+  本片从第一轮起就照此配置。
