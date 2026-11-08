@@ -36811,3 +36811,163 @@ M3／M4／M5／M7／M8 是宽变异，标 `RED-BUT-COLLATERAL`，不冒充窄判
   `Assert.Single` 或只判第一回合会假绿；两个独立回合各自 `stepEndIdx < turnEndIdx` 才是有牙齿的。
 - ⚠️ **逐位相等判过 ≠ 独立 oracle 判过**：`c2.stepStart === c2.stepEnd`
   两边各钉绝对值 2，否则「两个计数一起错成 3」也全绿。
+## §308 —— `resume.spec.ts` 的 `:979` **resume 档**：已补偿失败日志经真恢复入口接续
+
+**选片（§198 第二十五次回头重判，推翻 §306 刚写下的「真落差」）**。
+§307 收口 `:1137` 后余账 4 条，逐格全数过完：`:750` 编译期 `switch` 窄化
+（运行时只有两格断言、结构恒真）、`:705`／`C363` 效果树枚举
+（`Fiber._disposables` 私有、没有公开 `getEffects()`）、`:452` hostile getter
+⇒ 三条真·结构性差异维持原判。⚠️ `:452` 的旧理由要改记：账本写
+「`LlmError` sealed、`Message` 无法覆盖 ⇒ 无运行时等价物」是**以偏概全** ——
+`HarnessError` 不是 sealed、`Exception.Message` 是 virtual，
+`Dsh.Ai.Tests/ErrorTests.cs` 的 `HostileException` 与 `HarnessErrors.RenderChain`
+的 `<unrenderable value>` 哨兵都是现成等价物；真正的落差是
+`LlmError` 本身 sealed 且 `ReactLoopAgent.ErrorChain` 直读 `error.Message` 不 catch
+（hostile getter 会冒出 append），而带 sentinel 的 `RenderChain` 在另一条链上。
+
+**本片推翻的是 §306 顺手写下的那句**：它收下 `:979` **fork 档**时写
+「上游的 `resume` 档不在本片：本仓 `ResumeAsync` 的 `InterruptedTurnClosers`
+只在末回合未闭合时补，而调度失败已落下 `turn/end` ⇒ 那一档是真落差」。
+逐格核到上游才发现这句把**「本仓不补」误当成了「不可落」**：
+`stored = readStoredEvents(next, sessionId)` 读到的**本来就是已补偿日志** ——
+两条 `tool/result`（`[started|TOOL_OUTCOME_UNKNOWN, pending|TOOL_NOT_STARTED]`）
+由步主在调度失败当场补好，末条是
+`turn/end / error / UNKNOWN / scheduler prepare failed`。
+`resume` 档**根本不需要** `ResumeAsync` 再补一次，它只需要把那份物理日志
+**读回来、重放、再跑下一趟**。⇒ **「本仓不补」≠「不可落」**；
+§306 用「补偿落点不同 ≠ 补偿结果不可观察」推翻 fork 档，却在同一片里
+用它自己刚推翻过的话重新挡住了 resume 档。
+
+**生产接缝**：`AgentLoop.ResumeWithCoreAsync` 先 `OpenAsync(id, SessionAccess.Write)`
+拿写所有权 → `ReadAsync(0, null, ...)` 冷读物理日志 →
+`InterruptedTurnClosers(persisted)`（末回合已闭合 ⇒ 返回空、一条 closer 都不补）→
+`seed = persisted + closers` → `SessionPreparation.Create(_sessions.Prepare(
+RestoredSessionOptions { Seed = seed, ... }))` → `AppendUnstoredSuffixAsync` →
+`SetupAndPublishAsync(..., SessionStartSource.Resume, ...)`。
+`Session.Create(seed)` 在 restore 分支追加一条**普通** `SessionEndSeedEvent()`
+（不是 fork 的 `Inherited: true`）。
+
+**判重（逐一点名，不是既有同族）**：
+① `SchedulerFailureForkRecoveryTests`（§306，fork 档）用
+`SessionForkSeed.Build` ＋ `SessionStore.Create(seed)` ＋ `new ReactLoopAgent(...)`
+的**离线重放**，全程没有 `AgentLoop.ResumeAsync`、没有 `SessionPersistence`
+写所有权／冷读、没有 `AgentRegistry` 公告、没有 `AgentHandle.Dispose`；
+② `ResumeRepairTests`（`:458`／`:479`／`:504`）三条判的是**末回合未闭合要补**
+`InterruptedTurnClosers`，本片是**末回合已闭合不许再补** ——
+方向相反正是独立观察点（§302）；
+③ `ResumeRoundTripTests`／`PhysicalResumeTests` 判头／公告／修复后缀／撕裂尾部，
+从不判「已补偿的两条 `tool/result` 与下一趟请求的六项历史」；
+④ `ForkedToolHistoryRequestTests`（§292／§293）五档切口全是正常工具结果，
+不注入调度失败、不判两个补偿码。⇒ **离线重放判过 ≠ 真入口判过**，
+全仓没有「物理已补偿日志 → `ResumeAsync` 冷读 → `RestoredSessionOptions.Seed`
+重放 → `SessionStartSource.Resume` 发布 → 下一趟请求六项历史」这一条链。
+
+**落点**：`test/Dsh.AgentLoop.Tests/ResumeAfterCompensatedFailureTests.cs`
+新建 **3 条** `[Fact]`（自带 private `CompensatedFailureLog`／`CompensatedResult`／
+`SeedStoredAsync`／`ReadStoredAsync`／`StartAsync`／`WaitBoundedAsync`／`History`／
+`ScriptedAdapter`／`ScriptedPersistence`；476 → **479**、单类 3/3、
+整工程 479/0/0/0）＋ `porting/scripts/mut_resume_after_compensated_failure.py`
+（骨架**第三十二次** `importlib` 复用，跨 `src/Dsh.AgentLoop` **30 个 `.cs`** 与
+`src/Dsh.Session` **27 个 `.cs`** 两份 pristine 共 57 个文件）；
+`src` **一行没改**（连续第六十七片），差异 **404 不变**（无新号）。
+
+**三条判据（一条 `it.each` 的一档按观察点拆三条，各配独立正对照）**：
+① `AResumeOfACompensatedFailureInheritsTheStoredLogWithoutExtraClosers`：
+活会话前缀逐位等于 `stored`、两个补偿码按模型顺序、末条
+`ErrorTurnEnd(UNKNOWN / scheduler prepare failed)` 逐字、
+`step/start`／`step/end`／`turn/start`／`turn/end` 各恰好一条且
+**不许出现** `InterruptedTurnEnd`／`ForkedTurnEnd`、唯一后缀是普通恢复标记
+（`Inherited == false`）；`handle.Dispose()` 之后盘上日志仍在。
+② `AResumedAgentContinuesTheCompensatedHistoryIntoTheNextRequest`：
+`Followup("continue")` 的请求历史逐字
+`['user:try tools','call:started','call:pending','result:started','result:pending','user:continue']`、
+请求恰好一趟、`agent/error` 零、Idle、助手文本真的落盘。
+③ `AResumedSessionClosesTurnTwoAndKeepsBothCompensatedResults`：
+`reopened.slice(0, stored.length)` 逐位一致、`Seq` 从 0 连续、
+两条 `tool/result` 仍在且码按模型顺序、两条 `turn/end` 坐标 `[1,2]`、
+第一条 `ErrorTurnEnd`／第二条 `CompletedTurnEnd`、末条是 `turn/end`。
+⚠️ **否定断言必配成功路径正对照**（§297／§302／§304／§305／§306）：
+只判「没有多余的 closer」时「整条恢复链被废掉」也会绿 ⇒ 下一趟必须真的跑完 turn 2。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：上游
+`persistentHarness`／`mountPersistentHarness(root, ...)` 两个生命周期 ⇒
+本仓 `ScriptedPersistence` 内存后端 ＋ `AgentLoop` 真入口
+（与 `ResumeRepairTests` 同款，`C362` 的既有口径）；
+`readStoredEvents` ⇒ `ReadStoredAsync` 的读句柄；
+`ctx.agents.resume({resumeSessionId})` ⇒
+`AgentRegistry.ResumeAsync(ctx, new ResumeAgentOptions {...})`；
+`nextAdapter.requests[0].messages.flatMap(...)` ⇒ 逐消息压成
+`user:`／`call:`／`result:` 序列逐位比；
+`reopened.slice(0, stored.length)).toEqual(stored)` ⇒ 按 §292／§294／§305／§306
+惯例逐位比事件 `Type` ＋ `Seq`，两个补偿码与六项历史另由 T1／T2 逐字钉住。
+⚠️ 两条 `tool/result` 在本仓由 `SessionRepair.Results()`（§306 已证）在 fork／恢复
+边界补出、上游由步主当场补出 ⇒ 本片把那份**已补偿的物理日志**直接种到盘上，
+是夹具写法的等价物，不冒充「本仓调度失败当场会补」，不新增差异号。
+
+**首跑一次红按实测改**：T1 初版把 `step/end`／`turn/end` 期望写成 2
+（想当然把「resume 后又跑了一回合」混了进来），实测只有 stored 里那一条 ⇒
+按 §198「按实测写形状」改成 `Assert.Single`，并补上
+`Assert.DoesNotContain(... InterruptedTurnEnd or ForkedTurnEnd)` 这条有牙齿的
+「不许补」断言（顺带踩中 `xUnit2029` ⇒ 用 `Assert.DoesNotContain` 而非
+`Assert.Empty(Where(...))`）。不补夹具、不量身制造红。
+
+**变异**：`--check` 8 锚点各唯一。第一轮 `mut308a.log`：
+`RED=8 GREEN=0 OTHER=0`、7 条 `missed=[]`、8 组同因 `extra`
+共 **401** 条（逐变异行与 VERDICT TABLE 两处 `extra` 由 `ast.literal_eval`
+解析后逐位对撞一致）⇒ 全部进 `COLLATERAL`（M1 16／M2 11／M3 4／M4 38／M5 64／M6 42／M7 48／M8 178）。
+确认轮 `mut308b.log`：**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，
+逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `479 / 0 / 0`
+（`RESTORE BUILD: ok`，无 BUILD-FAILED、无 TIMEOUT、无 FLAKY RETRY）；
+`src` 与两份 pristine 57 个 `.cs` 逐字节一致、`git diff -- src` 为 0 字节。
+M1（把物理日志截一条 ⇒ 末回合被当成未闭合而补 closer）与
+M3（恢复标记写成 fork 的 `Inherited`）是同一条「resume ≠ fork」接缝
+两个方向的最窄证据；M2（seed 丢物理日志前缀）独立钉住真入口的重放；
+M5／M6（用户文案／请求历史）独立钉住 T2 的六项序列；
+M4／M7／M8 是宽变异，标 `RED-BUT-COLLATERAL`，不冒充窄判别性证据。
+⚠️ `UNSTABLE` 从第一轮起按标号与 `COLLATERAL` 做差集。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **5987 通过 / 5 跳过 / 0 失败**（总计 **5992**），逐行相加＝合计；
+只动 `Dsh.AgentLoop.Tests` 一格 476 → **479**，其余 44 格逐位一致（与第 176 次
+`dsh-tests-176.log` 逐格对撞，`changed count: 1`）。整份**首跑一次全绿**
+（`dsh-tests-177.log`，`[FAIL]` 计数 0），无冷构建偶发红 ⇒ 按 §252 不触发自愈。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后 `✅ 所有已测工程逐位一致`；
+`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。`diff_register.py check` **404 条、
+硬错误 0**。第 **177** 次刷新记录插在第 176 次之前，`| 479 |` 历史行插在同名旧行
+`| 476 |` 之前；`03-acceptance.md` 同步推进到 §308。
+
+### 余账
+
+- `resume` 余 **2 → 1**：`:979` 的 `resume` 档由本片按观察点收口，
+  加上 §306 的 `fork` 档 ⇒ **整条 `it.each(['resume','fork'])` 两档全落**；
+  只剩 `:705` 效果树枚举 `C363`。
+- `contract-regressions` 余 **1**（`:750` 编译期 `switch` 窄化）、
+  `coverage-edges` 余 **1**（`:452` hostile getter）不变
+  ⇒ **上游 spec 支线余账 4 → 3 条**，仍全是真·结构性差异。
+- ⚠️ **改记**：`:452` 的「`LlmError` sealed ⇒ 无运行时等价物」不再是理由 ——
+  `HarnessError` 非 sealed、`Exception.Message` virtual、`HostileException` 夹具与
+  `HarnessErrors.RenderChain` 的 `<unrenderable value>` 哨兵都已存在；
+  真落差是 `LlmError` 本身 sealed 且 `ReactLoopAgent.ErrorChain` 直读不 catch。
+  `C363` 的「必须补牙齿才能判」不再沿用；`C357` 已由 `FinishErrorTurnEndTests` 收口；
+  `C333`／`C334` 的 `TooDeep` 边界已由 `Dsh.Ai.Tests/ContainerJsonTests.cs` 判过。
+  C333 等／h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、`C362` 不变。
+  B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「本仓不补」≠「不可落」**：旧账把「`ResumeAsync` 只在末回合未闭合时补」
+  当成「resume 档是真落差」，但上游 `stored` 本就是已补偿日志，resume 档只需要
+  **读回来**。判重先问「那一行在 `try` 里补的是什么」，别把落点差当行为差。
+- ⚠️ **同一片里写下的旧判断也要回头重判**（§198 第二十五次）：§306 用
+  「补偿落点不同 ≠ 补偿结果不可观察」推翻 fork 档，却顺手写下「resume 档是真落差」
+  把它压住。推翻一句旧判断时，把它在同批候选上连带写下的结论一起逐格核。
+- ⚠️ **离线重放判过 ≠ 真入口判过**：`SessionStore.Create(seed)` ＋
+  `new ReactLoopAgent` 与 `AgentLoop.ResumeAsync`（写所有权／冷读／
+  `RestoredSessionOptions`／`SessionStartSource.Resume`／公告）是两条不同入口链。
+- ⚠️ **方向相反正是独立观察点**（§302）：`ResumeRepairTests` 判末回合**未闭合要补**，
+  本片判末回合**已闭合不许补**；只判「没有多余 closer」时「整条恢复链被废掉」也会绿
+  ⇒ 必须配下一趟真的跑完 turn 2 的成功路径正对照。
+- ⚠️ **首跑红先按实测写形状**：T1 初版把边界数写成 2（想当然混进第二回合），
+  实测只有 1；改成 `Assert.Single` 并补 `Assert.DoesNotContain` 才有牙齿。
