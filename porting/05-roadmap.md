@@ -37151,3 +37151,167 @@ M4（scope 标签）／M5（resume-load 标签）**零 collateral**，
 - ⚠️ **同一片里写下的旧判断也要回头重判**（§198 第二十六次）：
   §308 刚把 `:452` 的理由改记过，本片仍要逐格核到 `catch` 左右半与
   `Errors.cs` 构造期，才发现「`ErrorChain` 不 catch」只影响右半。
+## §310 —— `coverage-edges.spec.ts` 的 `:452`：错误链不可渲染时耐久失败仍保 facts
+
+**选片（§198 第二十七次回头重判，推翻 `:452` 连写多次的「真·结构性差异」）**。
+§309 收口 `:705` 后余账 2 条，逐格全数过完：
+
+- `:750`（`contract-regressions` 编译期 `switch` 窄化）**维持**：上游
+  `describe('discriminated SessionEvent narrows without casts')` 只有一条 `it`，
+  注释明写「compile-time: this switch narrows; runtime: values flow through」，
+  两格运行时断言结构恒真；本仓判别联合的 `switch` 表达式穷尽性与逐类型形状
+  已由 `StorageContractTests` 判过。
+- `C363`（`config-session-id.spec.ts:381` 的效果树**子项**）**维持 gap**：
+  §309 证明顶层标签可枚举后，本片回头核了子项 —— `Fiber` 没有公开的
+  children 集合，`Context.Inject` 的子 fiber 只被 `Effect.Disposer` 的闭包
+  捕获 ⇒ 要一比一落就得深挖闭包私有字段。按 §198「改钉等价后果、不新增差异号」
+  不值得为一条判据把内部结构挖穿；且既有退让判据
+  `ConfiguredStartupTests.DisposingTheLoopTearsDownTheDeferredResumeBeforeTheBackendArrives`
+  已改钉它唯一的后果（账本明记「变异下是绿的」）。
+- `:452` ⇒ **本片推翻并收口**。账本的理由换过三层：§257
+  「`LlmError` 是 `sealed`、`Message` 无法覆盖 ⇒ hostile getter 真·无等价物」、
+  §308 改记为「`ErrorChain` 直读不 catch」、§309 再收窄成
+  「只影响 `catch` 右半，左半 `error is LlmError llm ? llm.Failure` 根本不调它，
+  且 `Errors.cs` 构造期 `failure with { Message = message, Code = code }` 抹平分叉」。
+  **三层都漏了同一件事**：`Exception.Message` 的背后是**实例字段**
+  `Exception._message`，`sealed` 只挡继承、挡不住实例级覆盖。上游用
+  `Object.defineProperty(error, 'message', { get() { throw ... } })`
+  在**实例**上盖掉 getter，本仓用一次反射把同一个实例的 backing field
+  写成哨兵文本，就是同款夹具写法等价物（§247／§309 反射探针先例）。
+  ⇒ **「`LlmError` sealed」≠「造不出链侧与 facts 的分叉」**。
+
+**⚠️ 探针先于判据（§305），实测分叉形状**：
+`new LlmError("will become hostile", "SERVER", innerException: HostileAccessor)`
+再把 `_message` 写成 `<unrenderable value>` 之后：
+`error.Message == "<unrenderable value>"`（链侧哨兵）、
+`error.Failure.Message == "will become hostile"`（facts 原文）、
+`HarnessErrors.RenderChain(error) == "<unrenderable value>"`
+（带 sentinel 的渲染链也塌成哨兵）、`error.Code == "SERVER"`。
+于是「durable 取 facts 不取链」在本仓**第一次有了判别性**：把 `catch`
+左半改成 `new LlmFailure(ErrorChain(error), llm.Code)` 就会把哨兵写进 `turn/end`。
+
+**⚠️ 换落点不补夹具（§198）**：首版照上游把分叉异常放进 `MockAdapter`
+脚本里抛，两条 `Assert.Same` 直接红 —— 适配器抛错会先过
+`AdapterFailures.Normalize`／请求失败链，`LlmError` 被重新构造，
+实例级分叉在到达 `StepAsync.catch` 之前就被抹平。改到
+`agent/request` **提交前瀑布**抛同一个实例（§288
+`AnOpaqueWaterfallThrowKeepsTheSameInstanceAndUnknownCode` 已证这条路原样送达），
+分叉才保得住。**这是形状差，不是行为差**：「请求真的发过一趟」相应改钉
+「瀑布真的命中过一次」＋「模型一次都没被调用」（按实测写形状）。
+
+**判重（逐一点名）**：① `FinishErrorTurnEndTests` 三条逐字段判过 `LlmFailure`
+六格，但其 `LlmError` 由 `FinishChunk(new ErrorFinish(...))` 构造，
+`Exception.Message` 与 `Failure.Message` **恒等** ⇒ 左右半在文本上分不开，
+从不造链侧不可渲染的情形；② `FailedTurnSettlementTests.RendersACodedErrorThrownFromAPlugin`
+抛未改写的 `LlmError('server overloaded','RATE_LIMIT')`，只判 coded 形状；
+③ `ThrownValueSettlementTests` T2 判普通异常走右半 `UNKNOWN` ＋ `Assert.Same`，
+是**单档**、文案 `opaque waterfall value`，不与左半对比；
+④ `ConfiguredStartupTests.ContainsStartupAndObserverFailuresWhoseStringCoercionThrows`
+的 `UnrenderableValue` 判的是**启动报告链**上 `RenderChain` 的 catch；
+⑤ §308／§309 恢复判据不注入错误链。⇒ 全仓没有「链侧哨兵 ＋ facts 原文分叉
+→ 耐久 `turn/end` 取 facts」这一格，也没有「左右半两档在同一条判据里对比」。
+
+**落点**：`test/Dsh.AgentLoop.Tests/UnrenderableFailureSettlementTests.cs`
+新建 **3 条** `[Fact]`（自带 private `UnrenderableError`／`HostileAccessor`／
+`ThrowGate`／`InstallThrow`／`FailureOf`／`UserTexts`／`ObserveErrors`／
+`RunAsync`／`WaitBoundedAsync`／`ScriptedAdapter`；482 → **485**、
+单类 3/3、整工程 485/0/0/0）＋
+`porting/scripts/mut_unrenderable_failure_settlement.py`
+（骨架**第三十四次** `importlib` 复用，跨 `src/Dsh.AgentLoop` **30 个 `.cs`**
+与 `src/Dsh.Session` **27 个 `.cs`** 两份 pristine 共 57 个文件，
+8 条变异全落在 `ReactLoopAgent.cs`）；
+`src` **一行没改**（连续第六十九片），差异 **404 不变**（无新号）。
+
+**三条判据（一条 `it` 按观察点拆三条，各配独立正对照）**：
+① `ADurableFailureKeepsItsFactsWhenTheErrorChainIsUnrenderable`：先判夹具自检
+（链侧哨兵／facts 原文／`RenderChain` 哨兵／`SERVER` 码／两者不等），
+再逐字钉耐久 `ErrorTurnEnd` 的 `Message == "will become hostile"`、
+`Assert.NotEqual("<unrenderable value>", ...)`（上游断言逐字等价物）、
+`Code == "SERVER"`、四个可选格全 `null`；`agent/error` 恰好一条且
+`Assert.Same(error, payload.Error)`、`Turn/Step == (1,1)`、瀑布命中一次、
+模型零请求、Idle。
+② `TheErrorNotificationAndTheDurableTurnEndShareTheSameAdapterFacts`：
+`Assert.Same(error.Failure, firstEnd.Error)` ＋ record 逐位相等，
+`agent/error` 也是同一实例；**成功路径正对照** —— 失败之后下一趟放行，
+瀑布命中两次、模型真的被调用且请求含 `again`、两条 `turn/end`
+（`ErrorTurnEnd` → `CompletedTurnEnd`）、Idle。
+③ `ACodedErrorAndAPlainExceptionTakeOppositeHalvesOfTheSettlement`：
+分叉 `LlmError`（左半 `SERVER` ＋ facts）与
+`InvalidOperationException("<unrenderable value>")`（右半 `UNKNOWN` ＋ 链文本）
+**两档对比**，各配「瀑布命中一次／错误一条／模型零请求／Idle」正对照
+（属性组合 ≠ 固定单点）。
+
+**形状差（写明等价物、不新增号）**：`Object.defineProperty(error,'message',...)`
+⇒ 反射写 `Exception._message`；「hostile getter 抛」⇒ 链侧直接就是哨兵文本
+（上游只断言 `not.toBe('<unrenderable value>')`，不要求真的抛）；
+`errorChain` ⇒ `ErrorChain` 直读 `error.Message`；`<unrenderable value>`
+⇒ `HarnessErrors.RenderChain` 现成字面量；`MockAdapter([() => throw error])`
+⇒ 提交前 `agent/request` 瀑布一次性抛同一个实例（上段已证）；
+`harness(adapter)` ⇒ `StartDriverAsync` ＋ `new ReactLoopAgent(...)`
+（§237 起惯例，`C264` 口径）；`send`／`waitForIdle` ⇒ `Followup`／
+有界 `WhenIdleAsync()`。⚠️ 反射只在**测试夹具**里，生产零改动、不新增差异号。
+
+**变异**：`--check` 8 锚点各唯一（`SETTLEMENT` 整段锚定、
+M4／M5 共用 `EmitError` 一行分别验）。第一轮 `mut310a.log`：
+**`RED=8 GREEN=0 OTHER=0`、8 条 `missed=[]`**（没有 §309 那种删了绿），
+8 组同因 `extra` 共 **181** 条（逐变异行与 VERDICT TABLE 两处 `extra`
+由 `ast.literal_eval` 解析后逐位对撞一致）⇒ 全部进 `COLLATERAL`
+（M1 0／M2 0／M3 12／M4 8／M5 0／M6 51／M7 66／M8 44）；零 `missed` ⇒ 8 条 expected **一条都不收窄**。
+确认轮 `mut310b.log`：**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，
+逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `485 / 0 / 0`
+（`RESTORE BUILD: ok`，无 BUILD-FAILED／TIMEOUT／FLAKY RETRY）；
+`src` 与两份 pristine 57 个 `.cs` 逐字节一致、`git diff -- src` 为 0 字节。
+M1（左半改读链但保留 `llm.Code`）／M2（左半 `with` 复制 facts 再改
+message）／M5（失败通知步号）**零 collateral**，是最窄的三个方向；
+M1 与 M2 是同一行两个方向的互补最窄改写（§299／§301 先例）。
+M3（右半错误链压成空串）／M4（不发 `agent/error`）也是窄变异，
+分别只钉 T3 右半与三条的正对照。M6／M7／M8 宽变异标
+`RED-BUT-COLLATERAL`。⚠️ `UNSTABLE` 从第一轮起按标号与 `COLLATERAL` 做差集。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **5993 通过 / 5 跳过 / 0 失败**（总计 **5998**），
+逐行相加＝合计；只动 `Dsh.AgentLoop.Tests` 一格 482 → **485**，
+其余 44 格逐位一致（与第 178 次 `dsh-tests-178.log` 逐格对撞，
+`changed count: 1`）。整份**首跑一次全绿**（`dsh-tests-179.log`，
+`[FAIL]` 计数 0），无冷构建偶发红 ⇒ 按 §252 不触发自愈。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**。第 **179** 次刷新记录插在
+第 178 次之前，`| 485 |` 历史行插在同名旧行 `| 482 |` 之前；
+`03-acceptance.md` 同步推进到 §310。
+
+### 余账
+
+- `coverage-edges` 余 **1 → 0**：`:452` 由本片按观察点收口
+  （实例级分叉 ＋ 提交前瀑布 ＋ 左右半两档对比）。
+- `contract-regressions` 余 **1**（`:750` 编译期 `switch` 窄化）不变
+  ⇒ **上游 spec 支线余账 2 → 1 条**，唯一剩余的那条是真·结构性差异。
+- ⚠️ **不虚报收口**：`C363`（`config-session-id.spec.ts:381` 效果树子项）
+  仍是 `differences.jsonl` 里的 `gap`，按 §309 既定口径**不计入上游 spec
+  支线的 `it` 余账**；本片逐格复核后仍维持。⚠️ 其 `cause` 里
+  「查不到父、子、标签」的**「标签」**部分已由 §309 证伪
+  （`IEffectHandle.Label` 公开），后续片若动这本账要一并改记；
+  真正缺的只有 `children` 树。
+- ⚠️ `:452` 的旧理由**归位**：`ErrorChain` 直读不 catch 只影响 `catch`
+  右半；左半取 `llm.Failure`；`Errors.cs` 构造期抹平分叉 —— 这三句都成立，
+  但都不构成「不可落」，因为分叉可以用实例级反射在**构造之后**造出来。
+  `C357` 已由 `FinishErrorTurnEndTests` 收口；`C333`／`C334` 的 `TooDeep`
+  边界已由 `Dsh.Ai.Tests/ContainerJsonTests.cs` 判过。
+  C333 等／h 账／B3.5-B5 不变。
+
+### 本片留下的判据
+
+- ⚠️ **`sealed` 只挡继承，不挡实例级覆盖**：JS 的
+  `Object.defineProperty(obj, 'message', ...)` 在 CLR 里对应「改实例字段」
+  而不是「派生类 override」。账本把「类型不可派生」写成「行为不可造」，
+  就会把可落的一族压成结构性差异。
+- ⚠️ **旧理由被收窄三次仍可能整族说反**（§198 第二十七次）：§257→§308→§309
+  每次都在同一个句子里打补丁，没人回头问「分叉到底能不能造」。
+  推翻一句旧判断时，要把它**赖以成立的机制**逐格核到 CLR 层面。
+- ⚠️ **换落点不补夹具**：适配器抛错会过 `Normalize`／请求失败链重建，
+  实例级分叉被抹平 ⇒ 换到提交前瀑布（§288 T2 先例），
+  并把「请求一趟」按实测改钉成「瀑布一次 ＋ 模型零请求」。
+- ⚠️ **同一行两个方向的互补改写是最窄证据**（§299 先例）：M1 改读链但
+  保留 `llm.Code`、M2 用 `with` 复制 facts 再改 message，
+  两条零 collateral，分别钉住「文本」与「引用身份」。
