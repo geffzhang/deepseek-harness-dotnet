@@ -34411,3 +34411,199 @@ M6（只改 `BuildRequest` 的 `boundaryMessages`）／M7（派生历史截末�
 - ⚠️ **对称共享路径要只落单边**：改 `TextsFor` 会让 seed 与请求两边一起变，
   逐字比仍绿 ⇒ 想判「请求载荷」就改 `BuildRequest` 的 `boundaryMessages`
   （M6），不碰离线折叠。
+
+## §294 `contract-regressions.spec.ts` 的拆解两态契约三条：挂住请求被 dispose 时 status 仍是 `[running, idle]`、排队 tail 零耐久痕迹、挂住中间态与收敛（判据 3 条、变异 8 条 8 红）
+
+### 选片：第十一次「旧判断被证伪后回头重判它压住的其它族」
+
+§293 收口 `:674` 之后，主线余账是 `contract-regressions` **9**、
+`coverage-edges` **3**、`resume` **3**、`loop` **1**、`tool-order` **1**，
+`request-freeze` 余 `:136` 与虚拟流档、`interception` 只余 `:475`、
+`properties.spec.ts` 只余 `:115`。账本只记数字、没逐条列，于是把
+`contract-regressions.spec.ts` 的 **40 条 `it`／15 个 `describe`** 按 §198
+逐格与 `test/` 里的判据名对撞（验 1＋5＋1＋1＋2＋5＋2＋1＋1＋3＋1＋11＋1＋5＋1＝40），
+最该重判的是**被 §267 判成「夹具重、跨 describe」后一直留余账的 `:375`**：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`describe('disposal leaves the two-state status contract balanced')` `:375`** | 账本 29280 把它和族 D `:206`／`:259` 捆在一起写成「三条要 `exec.signal` 挂工具、`Promise.withResolvers`、两套 fiber 拆解夹具，且跨 describe，不如取一族同 describe 的」，此后不再点名。按 §289「『夹具重』会被自己那片证伪」逐件核：本仓 §287 的 `HangingAdapter` ＋ `WaitBoundedAsync`、§290 的 `TaskCompletionSource` 异步闸门、§258 已确认的 `fiber.dispose() ⇒ Cancel(new DisposedAgentCancel())`，以及 `ReactLoopAgentTests.ACancelMidStepDropsEveryQueuedTailItem` 的排队 tail 夹具，四件全已铺好；而按 §291「判据单位是观察点、不是 `it` 行数」，这一条 `it` 自己就有六格（`statuses == ['running','idle']`／`reasons == [aborted disposed]`／`turn/start` 恰好一条／`user/message` 只 `['go']`／`adapter.requests` 恰好一趟／排队 tail 不启动）⇒ 单条就够三条同族判据，根本不需要跨 describe 凑 | **取** |
+| `:914`／`:942`／`:971` pre-commit validation failure | 差点重复选片：逐格一撞才发现 §265 的 `PreCommitBoundaryVetoTests` 三条已整族收口，roadmap 31304／33350 明载；§263「`internal/dispatch` 只是诊断 Emit、C# 侧没有等价物」的旧判早已被 §265 推翻 | 既有覆盖（本片改记） |
+| `:674`／`:566`／`:603`／`:1284`…`:1477` | §293／§292／§290 已逐片收口 | 既有覆盖 |
+| `:60`（assistant replay provider/model fields）／`:429`（duplicate adapter registration）／`:440`（model-less error） | `:60` 的 `ReplayEnvelope` 保真已由 `AssistantStreamAttemptTests`／`MaxTokensAnchorTests`／`Dsh.Ai.*` 多层判过；`:440` 的 `has no provider/model` 已由 `RequestReconstructionTests` 落过；`:429` 的 `already registered` 在 `AgentRegistryTests` 是 **agent** 查重、不是 adapter，但只剩单格 | 单格，维持原判 |
+| `:750`（TS 判别联合编译期窄化）／`:1239`（post-execute 替换后 `tool/result` 的 callId） | `:750` 是编译期 `switch` 窄化，本仓由 `switch` 表达式穷尽性＋`SessionEvent` 联合承担（§288 同款）；`:1239` 的 `ToolCallId` 已被 `ToolInterceptionContextsTests`／`AbortedToolBatchContextsTests` 逐位判过，只剩「accept-with-replacement」那一格 | 单格，维持原判 |
+| `coverage-edges` 余 3、`:136`／虚拟流档、`interception :475`、`properties :115`、`loop`／`tool-order` 各 1、`resume` 3 | `:254`／`:276` 与 `StepStreamingTests.LetsCancellationWinOverARetryAction` 既有同族、`:452` 的 hostile getter 在本仓 `ReactLoopAgent.ErrorChain` 只是一行 `error.Message`（哨兵在 `Dsh.Ai.HarnessErrors.RenderChain` 的启动报告链）；`:136` 要 `vi.spyOn(values,'deepFreeze')` 让第一次遍历抛，本仓 `_frozenMessages.Add` 不抛；虚拟流档只有 1 档；`:475` 要 `vi.spyOn(session,'append')`，本仓 `Session.Append<T>` 非虚；`:115` 是 `fc.assert` 随机属性框架 | 单格／真·结构性挡住 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`agent-default-model`（3 条） | TS 编译器 API 与导出面枚举、构建期生成器、`configEditor.edit` 级持久化设施全库零命中 | `C264` 真·结构性挡住 |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第十一次应验**：§284 推翻
+`properties.spec.ts`、§285 推翻 `request-reconstruction.spec.ts` 的「余格分散」、
+§286 推翻 `interception` `:123`／`:175`／`:250`、§287 推翻
+`request-freeze` 的 `Object.isFrozen`、§288 推翻「CLR 结构上不可表达」、
+§289 推翻 §285 自己写下的「夹具重」、§290 推翻 §262 的「同步阻塞死锁」、
+§291 推翻「只余一格 ⇒ 不算一族」、§292 推翻「账本零引用且笼统记作 2 条 ⇒ 大概已判过」、
+§293 推翻 §292 自己写下的「`:674` 是另一族 ⇒ 留余账另片重判」，
+本片推翻的是**§267 写下的「`:375` 夹具重、要和别的 describe 凑才成族」**——
+夹具四件早已铺好，而「一条 `it` 有六格观察点」本身就是一族。
+⚠️ 本片还**顺手改记一处旧判**：`:914`／`:942`／`:971` 不是「结构性挡住」，
+§265 的 `PreCommitBoundaryVetoTests` 已整族收口；账本里那句
+「`internal/dispatch` 只是诊断 Emit」是 §263 的旧结论，别再拿它当余账理由。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `ReactLoopAgentTests.TheDriverReportsTheStatusTransitionOnlyWhenItChanges`
+判的是**正常跑完**一趟回合的 `[Running, Idle]`，从不让拆解落在挂住的流里。
+② `ReactLoopAgentTests.ACancelMidStepDropsEveryQueuedTailItem` 用
+`UserAgentCancel` 取消步中回合，判 `Endings`／`UserTexts`／turn-start 一条／队列空，
+但**不判** `agent/status` 轨迹、不判 `DisposedAgentCancel` 终局、
+不判请求恰好一趟、不判拆解前的中间态。
+③ `PreStepAssemblyAbortTests`（§290）的拆解落在 **pre-step 决策**上，
+请求还没发出；本片拆解落在**请求已发出并挂住**的流里。
+④ `FailedPathBoundaryRecoveryTests`／`TurnBoundaryDecisionsTests` 判 disposed
+取消不闩 wake，不判两态契约与排队 tail。
+⑤ `ADisposalNeverLatchesAWake` 判维护窗口里晚到的唤醒不重放，
+不判「请求已发出时拆解」的边界与请求趟数。
+⇒ 「正常完成的两态判过」「用户取消的尾丢弃判过」≠
+「拆解打断挂住回合时两态仍平衡且 tail 不启动」判过。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游 `MockAdapter(['hang'])` ⇒ `HangingAdapter` 在
+  `Task.Delay(Infinite, options.Signal)` 上等取消（§287 同款），
+  `entered` TCS 钉住「请求已发出」。
+- 上游 `ctx.plugin(...)` 起子 fiber ⇒ 本仓直接 `new ReactLoopAgent(...)`
+  （`C264` 装载层未移植，§237 起的惯例）；`fiber.dispose()` ⇒
+  `Cancel(new DisposedAgentCancel())`（§258 已确认）。
+- 上游 `setTimeout(30)` ⇒ `WaitBoundedAsync(entered.Task)` 有界等待；
+  `driverDone(agent)`／`waitForIdle` ⇒ `WhenIdleAsync()`。
+- 上游 `ctx.on('agent/status')` 收状态 ⇒
+  `Context.On(AgentEventNames.Status, ...)` 读 `AgentStatusPayload`；
+  `expect(statuses).toEqual(['running','idle'])` ⇒
+  `Assert.Equal([AgentStatus.Running, AgentStatus.Idle], ...)`。
+- 上游 `expect(reasons).toEqual([{kind:'aborted', reason:{kind:'disposed'}}])`
+  ⇒ `Assert.Equal([new AbortedTurnEnd(new DisposedAgentCancel())], Endings(...))`。
+- 上游 `messages` 的 `toEqual(['go'])` ⇒ `UserTexts(...)` 逐字比；
+  `adapter.requests` 的 `toHaveLength(1)` ⇒ `Assert.Single(Adapter.Requests)`。
+- 一条 `it` 按观察点拆成三条同族 `[Fact]`（两态轨迹／tail 零耐久／挂住中间态与收敛），
+  **不虚增报数**（§289／§291／§292／§293 先例），每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：拆解**之前**先钉 `statuses == [Running]` 与 `Agent.Status == Running`
+  （正对照，否则「什么都没发」也会凑出 `[Running, Idle]` 的错觉），
+  拆解之后再逐位比两态轨迹与 disposed 终局，并钉最终 `Idle`。
+- T2：拆解**之前**先钉 `Inbox.NextTurn` 恰好一条且逐字是 `queued tail`
+  （正对照，否则「队列本来就空」会让 `Assert.Empty(NextTurn)` 绿得有理），
+  再补 `turn/end` 恰好一条、请求恰好一趟、状态 `Idle`。
+- T3：`idle = WhenIdleAsync()` 在挂住时 `Assert.False(idle.IsCompleted)`、
+  `turn/start` 已落盘、`[Running]` 轨迹、请求一趟；拆解之后
+  `WaitBoundedAsync(idle)` 才收敛，且不许再发第二趟请求、
+  `UserTexts` 仍逐字 `['go']`。
+- ⚠️ **有界等待要真有界**：`WaitBoundedAsync` 用 `Task.WhenAny(pending, Delay(5s))`
+  判赢家，超时就红；不把「挂住」当成「慢」。
+
+### 生产接缝链
+
+`HangingAdapter.StreamAsync` 把请求记进 `Requests`、`entered.TrySetResult(options)`，
+然后 `await Task.Delay(Infinite, options.Signal)` 挂在取消信号上。
+`ReactLoopAgent.Followup` → `KickAsync` → `TurnAsync`：
+`var turn = phase.Turn + 1; Session.Append(new TurnStartEvent(turn));`
+`SetPhase` 读 `previousStatus = Status`，换相位后 `if (status != previousStatus)`
+才 `_dispatch.EmitStatus(status)`（**两态契约的唯一守卫**）。
+请求发出后 `Followup("queued tail")` 进 `Inbox.NextTurn`。
+`Cancel(new DisposedAgentCancel())` 在 `options?.KeepInbox != true` 时
+先 `Inbox.Clear()`（先 NextStep 后 NextTurn）再 `_phase.WakeRequested = false`，
+然后 `Abort(phase, cause)` 写 `phase.AbortCause = cause` 并 `running.Abort.Cancel()`。
+挂住的 `Task.Delay` 被取消 ⇒ `TurnAsync` 的
+`catch (Exception) when (signal.IsCancellationRequested)` 写
+`turnEnds = new AbortedTurnEnd(phase.AbortCause ?? new LegacyAgentCancel())`，
+`finally` 追加 `TurnEndEvent`；`if (!Inbox.HasPending) return false;`
+保证清空的 tail 不启第二个回合。`SetPhase(IdleAgentPhase)` 发第二条 `agent/status`。
+
+### 变异收口
+
+`porting/scripts/mut_disposal_two_state_contract.py`（8 条变异，只在
+`src/Dsh.AgentLoop` **30 个 `.cs`** 一份 pristine 里改
+`ReactLoopAgent.cs`／`ReactLoopInbox.cs`）。骨架**第十八次**
+`importlib` 复用 §276 的 `mut_staged_pre_step_input.py`（§277 首创、§278–§293 沿用）：
+只覆盖 `STEM`／`PRISTINE`／`LOCK`／`OUT`／`SOURCES`／`TEST`／`RUNNER`／
+`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY`，
+骨架一行没改；`FLAKY` 沿用既有偶发族、`UNSTABLE` 整表重置。
+`--check` **8 个锚点各命中 1 次**。
+`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **437**（434 ＋ 3）。
+⚠️ 不打 `if (false)`（`CS0162` 不可达代码，警告即错误）：M3 用
+`options is not null && options.KeepInbox != true` 让 `options == null` 的那条路
+跳过清队列，M1 用 `status != previousStatus || status == previousStatus`
+保留 `previousStatus` 的使用（避免 `CS0219`）；也不把挂住的适配器换成
+「永不取消」的兜底值（§287 两次 TIMEOUT 教训）。
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮 | `RED=7 GREEN=0 OTHER=1`、**8 PROBLEM(S)**。M2–M7 六条 `missed=[]`，`extra` 全是同因既有落点；**M1 旧落点**（`SetPhase` 去重失效）`missed=[T1,T3]`、只红一条既有判据 ⇒ **这一刻没有落差**：本片路径上 `SetPhase` 两次状态都变了，去重本来就发两条（§198 ⇒ 换落点，别补夹具）。**M8 旧落点**（不发 Idle 通知）两次有界跑都 `TIMEOUT`（原始输出另存 `mut-disposal-two-state-contract-M8-timeout-first.txt`，症状 `agent did not return to idle within 5 seconds`）⇒ `agent/status` 的 idle 边被多个夹具**当状态机输入**，不是只读通知（§265 教训）⇒ 按 §253 换落点。 |
+| 换落点 + 探测 | M1 改成「每次状态迁移重复发一遍」（轨迹 `[Running, Running, Idle, Idle]`，Idle 通知仍发 ⇒ 不挂住）；M8 改成「`Cancel` 直接不调 `Inbox.Clear()`」（tail 留在队列，但 `WakeRequested` 仍被抹掉 ⇒ 不挂住）。按 §289「两个 `ONLY` 探测不能并发」，**一次进程内串行** `python script.py M1 M8`（`mut294-probe.log`）拿到真实红单：两条都 `RED`、`missed=[]`、无 `TIMEOUT`，BASELINE／RESTORE 各 `437 / 0 / 0`。 |
+| 合并 collateral | `s294-collateral.py` 只从 `mut294a.log` 取 **M2–M7**、从 `mut294-probe.log` 取**新 M1／M8**，用 `ast.literal_eval` 自动生成共 **99** 条（M1 7／M2 8／M3 5／M4 3／M5 7／M6 16／M7 49／M8 4）；**废弃旧落点的红单一条都不搬**。M7 的 `extra` 含本片 T3 ⇒ 宽变异如实补进 `expected`（§291 M4 先例）。⚠️ M2–M7 六条零 `missed` ⇒ `expected` 一条都不收窄、不删变异、不补夹具。 |
+| 第二轮 | **`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `437 / 0 / 0`，无 `TIMEOUT`、无 BUILD-FAILED；`src` 与 pristine **30 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M4（只漏 `NextTurn` 那一格 `Clear`）是最窄的一条，
+`extra` 只有 3 条同因既有落点，独立证明「排队 tail 真的被清掉」这一格有牙齿；
+M1（通知重复发）／M2（通知恒发 Idle）分别钉「恰好两条」与「两条的内容」，
+M3（跳过整个 `if`）／M8（只删 `Clear()`）分别钉「清队列 + 抹闩」两层，
+M5（`AbortCause` 换 user）／M6（终局换 completed）分别钉「原因身份」与「终局类别」。
+⚠️ M2／M6／M7 是打穿全仓的宽变异（M7 49 条 `extra`），逐条点名 `COLLATERAL`，
+标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**；M7 打穿全仓是因为
+`Session.Append(new UserMessageEvent(message))` 是全仓用户消息落盘的唯一收口
+（§290 M8／§293 M7 同款）。
+⚠️ **「改的行不在被判路径上」与「这一刻没有落差」是两回事**：M1 旧落点改的
+`if (status != previousStatus)` 确实在 `SetPhase` 里、也确实被走到，但两次迁移的
+状态都变了 ⇒ 去重门形同虚设，删它不产生任何落差；按 §198 换落点，
+不靠补夹具制造红。
+⚠️ **「一条规则写多遍时钉只有这一遍才走的后果」**：清队列规则在
+`Cancel` 的 `if (options?.KeepInbox != true)`、`Inbox.Clear()` 调用、
+`ReactLoopInbox.Clear()` 的 `NextTurn` 那一格各写一遍 ⇒ M3／M8／M4 三层
+各自只红同一族的不同后果，不是重复变异。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5945 通过 / 5 跳过 / 0 失败**
+（总计 **5950**），逐行相加＝合计（独立复核 45 行算出
+`5945 / 0 / 5 / 5950`）；只动 `Dsh.AgentLoop.Tests` 一格
+434 → **437**，其余 44 格逐位一致（与第 162 次 `dsh-tests-162.log`
+逐格对撞，`changed count: 1`，唯一差异就是这一格）。
+整份**首跑一次全绿**（`dsh-tests-163.log`，`[FAIL]` 计数 0），
+没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第五十三片），与 pristine
+**30 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **163** 次刷新记录插在第 162 次之前，`| 437 |` 历史行插在
+同名旧行 `| 434 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `contract-regressions` 余 **9 → 8**（`:375` 由本片三条判据按观察点收口）。
+- `coverage-edges` 余 **3**、`request-freeze` 余 `:136` 与 `it.each` 虚拟流档、
+  `interception` 只余 `:475`、`properties.spec.ts` 只余 `:115`、`loop` 余 **1**、
+  `tool-order` 余 **1**、`resume` 余 **3** 不变；
+  `message-projections`／`request-reconstruction` 已清零。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「夹具重、要跨 describe 凑」不等于「这一族没得判」**：账本 29280 把
+  `:375` 和另两条捆在一起判成「不如取一族同 describe 的」，但四件夹具
+  （`HangingAdapter`／TCS 闸门／`DisposedAgentCancel`／排队 tail）早已铺好，
+  且一条 `it` 的六格观察点本身就是一族（§289／§291 先例）。
+- ⚠️ **「正常跑完的两态判过」≠「拆解打断挂住回合时两态仍平衡」**：
+  `TheDriverReportsTheStatusTransitionOnlyWhenItChanges` 走的是成功路径；
+  报「既有同族」前先读夹具里拆解落在哪个阶段（§290「抛错路径 ≠ 决策成功路径」同款）。
+- ⚠️ **否定断言先配正对照**：`Assert.Empty(Inbox.NextTurn)` 单独写会让
+  「队列本来就空」绿得有理，必须在拆解之前先钉「恰好一条且逐字是 `queued tail`」。
+- ⚠️ **「请求已发出」是判据不是夹具细节**：`entered` TCS 钉住那一刻，
+  才能区分「拆解落在 pre-step 挂住」（§290）与「拆解落在 streaming 挂住」（本片）。
+- ⚠️ **旧账本里的「结构性挡住」要按最新章节复核**：`:914`／`:942`／`:971`
+  早在 §265 已整族收口，§263 那句「`internal/dispatch` 只是诊断 Emit」
+  不能再被当成余账理由；报数前逐格对撞到判据名，别只数章节标题。
