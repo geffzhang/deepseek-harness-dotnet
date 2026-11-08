@@ -36294,3 +36294,89 @@ M6 只碰助手内容块；M7 是打穿全仓的宽变异，
   一起钉住「观察者真的跑过、循环还活着」。
 - ⚠️ **`UNSTABLE` 按标号与 `COLLATERAL` 做差集**（§298 第二轮的教训）
   本片从第一轮起就照此配置。
+
+## §303 `request-freeze.spec.ts` 的虚拟流局部请求头三条：无适配器也跑完两趟、逐趟 tools／stop 各是自己的那一份、两档都只落一条脱钩的头（判据 3 条、变异 8 条 8 红）
+
+承 §302（HEAD `f7dc72a`），本片交付后单 commit。
+
+### 选片：第二十次「旧判断被证伪后回头重判它压住的其它族」
+
+按 §198 逐格复核余账：`contract-regressions` 余 **3**（`:750`／`:1043`／`:1137`，§301 已判过凑不出三条独立观察点）、`coverage-edges` 余 **1**（`:452` hostile getter 真·结构性差异）、`resume` 余 **3**、`request-freeze` 余 `:136`＋虚拟流档。
+
+⚠️ 先按 §302「同一批候选要全数过完」把 `resume :979` 重新量了一遍：账本 26567 写「依赖调度失败补偿结果，而步主 `agent.ts` 余 510 行未移植 ⇒ 端到端暂不可落」。**前半句已过时**（B3 之后本仓有 `ToolCallScheduler`／`ToolSchedulerSeam.PrepareAsync`／`SessionRepair` 的 `ToolOutcomeUnknown`／`ToolNotStarted` 两个补偿码），但**结论仍成立，理由要换**：本仓的补偿是「语义崩溃修复」，落点只在 `AgentLoop.ResumeAsync` 的 `SessionRepair.InterruptedTurnClosers(persisted)` 与 `SessionForkSeed.Build` 的 `OpenTurnClosers(..., Forked)`；活代理的 `ToolCallScheduler.ExecuteAsync` 在 `PrepareAsync` 抛错时 `catch` 里收干 `inFlight` 后**直接 rethrow**，`ReactLoopAgent` 只落 `ErrorTurnEnd(UNKNOWN, "scheduler prepare failed")`，**当场不补 `tool/result`**。⇒ 上游 `:979` 第一格（`stored` 里两条 `tool/result` 逐位）在本仓没有对应事件，属真·落差；本片维持原判，不是照抄旧账。
+
+⚠️ **被推翻的是 `request-freeze :162` 的旧判**。账本 34982／35172／35404／35652／35889／36087／36257 连写七次「`:162` 的 `registered=true` 档已由 `RequestReconstructionTests.EachTurnGetsItsOwnLocalHeaderWhileTheLogHeaderIsDetached` 落地，`registered=false` 虚拟流档独有观察点只剩 1 格」。逐格核到判据文件，两句都说反了：
+
+- **`EachTurnGetsItsOwnLocalHeaderWhileTheLogHeaderIsDetached` 只跑 `registered=true` 档**（真适配器 ＋ `RewriteRequest`，两趟），从不跑 `registered=false`；它判 `NotSame(localStops[0], loggedStop)`（**头与调用方局部**脱钩）与「改调用方那一份头不变」，**从不判** `NotSame(loggedHeader.Tools, requests[0].Tools)`／`NotSame(loggedHeader.Config.Stop, requests[0].Stop)`（**头与派发出去的请求**脱钩）——同一条接缝 ≠ 同一格观察点（§299）。
+- **`AnUnregisteredRouteIsToleratedByThePreparation` 只跑一趟**，判的是「准备阶段容忍 `NO_ADAPTER`」＋头里 provider/model ＋一条非 `ErrorTurnEnd` 的终局。它虽然用了「无适配器 ＋ `LlmRuntime.StreamEvent` 不调 `next()` 自己交一条流」这套**虚拟流夹具**，但不挂 `system-prompt/assemble`、不挂 `agent/request`、不跑第二趟、不数 `request/header`、不判头与请求脱钩、不判 `request.stop` 的引用相等 ⇒ **「夹具同族 ≠ 观察点判过」**（§289 又一例）。把「虚拟流夹具出现过」当成「`:162` 的 false 档已落地」，正是 §198「零引用 ≠ 没落 ≠ 全落了」的形状。
+- 上游 `:162` 是 `it.each([true, false])` **两档**：两档共同判「errors 空／requests 恰好两趟／每趟 `request.tools` 是那一趟的 `schemas[index]`／一条 `request/header`／头与请求两处不共享」，而 `!registered` 档**另外**判 `request.stop` 是那一份 `stops[index]`。全仓没有一条判据跑过「虚拟流 ＋ 两趟」，更没有两档对比 ⇒ **固定单点样本 ≠ 属性组合**（§301 `tool-order :82` 同款）。
+
+⇒ 按 §291 判据单位是观察点，一条 `it` 拆三条同族 `[Fact]`，**不虚增报数**（§289／§291–§302 先例）。顺手改记：`properties` 已归零（§302 已改记），本片不再沿用「只余 `:115`」。
+
+### 判据
+
+新建 `test/Dsh.AgentLoop.Tests/VirtualStreamLocalHeaderTests.cs` **3 条 `[Fact]`**（`Dsh.AgentLoop.Tests` 461 → **464**、单类**首跑 3/3 全绿**、整工程 464/0/0/0），自带 private `StartAsync`／`Assemble`／`RewriteAsync`／`Dispatch`／`WakeAsync`／`WaitBoundedAsync`／`Headers`／`Endings`／`UserTexts`／`AssistantTexts`／`ToolNames`／`Yield`／`TwoTextAdapter`。
+
+| 判据 | 观察点 |
+|---|---|
+| T1 `AVirtualStreamServesTwoBalancedTurnsWithoutAnAdapter` | **没有适配器也跑完两趟**：`errors` 空、`llm/stream` 恰好两趟、`UserTexts == ['first','second']`、两条落盘助手消息逐字 `virtual`、两条 `CompletedTurnEnd`、一条 `request/header`（`Initial`）、Idle |
+| T2 `EachVirtualTurnKeepsItsOwnToolSchemaAndStopByReference` | 逐趟引用链：`Assert.Same(schemas[i], requests[i].Tools)`、`Assert.Same(stops[i], requests[i].Stop)`（后者是 false 档独有），两趟各自一份（`NotSame`），tools `['nested']`／stop `['stop']` 逐字 |
+| T3 `BothAdapterModesLogOneDetachedInitialHeaderByteAligned` | **两档各跑一遍**：一条 `Initial` 头、provider/model 逐字、头 tools／stop 逐字、`Assert.NotSame(loggedTools, requests[0].Tools)`／`Assert.NotSame(loggedStop, requests[0].Stop)`、改派发请求那一份后头不变；两档形状 `Assert.Equal(shapes[0], shapes[1])` ＋写死的独立 oracle `Initial\|mock\|mock\|nested\|stop\|2\|1` |
+
+⚠️ **否定断言必配成功路径正对照**（§297／§302）：只判「虚拟流不报错」时「整条循环被废掉、零趟请求」也全绿 ⇒ T1 的两趟成功路径必须自己走过。T3 的独立 oracle 不是「两档一起错成同一个错值」也算绿（§301 的教训）。
+
+### 形状差（无新号）
+
+`harness(undefined)` ⇒ `StartAsync(registered: false)` 不注册任何适配器（`AnUnregisteredRouteIsToleratedByThePreparation` 同款）；`ctx.on('llm/stream', (request, next) => registered ? next() : virtual)` ⇒ `Context.On(LlmRuntime.StreamEvent, ...)`，false 档**不调 `next()`**、自己交 `TextDeltaChunk("virtual") + StopFinish`；`ctx.on('system-prompt/assemble', ...)` ⇒ `Context.On(SystemPrompt.AssembleEvent, ...)`（本仓装配瀑布是**同步**的，`C246`，故先 `next()` 再改写是同一件事）；`ctx.on('agent/request', ...)` ⇒ `Context.On(AgentEventNames.Request, ...)` ＋ `AgentEvents.SettleAsync`（`RequestReconstructionTests.RewriteRequest` 同款）；`toBe` ⇒ `Assert.Same`；`toEqual` 深比较 ⇒ 逐字段压成名字／字面量。
+
+⚠️ 上游 `expectFrozen(request)`／`expectFrozen(schemas[index])`／`request.stop!.push('mutate')` 抛 `TypeError` 在本仓是 `init`-only record 与只读集合上的**结构恒真**（§285–§288），照抄只会写成恒绿断言 ⇒ 按「改钉等价后果」钉：逐趟独立的两份实例、逐字内容、以及「改派发请求那一份，日志头不许跟着变」这条有牙齿的脱钩格。`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### 补格（上游没断过的那半）
+
+每条都补「两趟真的跑完」（`errors` 空 ＋请求恰好两趟 ＋两个 `CompletedTurnEnd` ＋ Idle）、落盘助手消息内容块逐字、用户消息逐字、一条 `request/header` 且理由是 `Initial`。T2 另补 `schemas`／`stops` 各自恰好两份的正对照（引用链不能从空集合凑出来）；T3 另补 provider/model 逐字与两档形状对撞。
+
+### 生产接缝链
+
+`system-prompt/assemble` 每趟 `new PromptAssembly { Tools = ToolOrder.Apply(...) }`（**每趟一份新 List**）→ 测试监听器先 `next()` 再换成自己那份 `List<ToolSchema>` → `ReactLoopAgent.BuildStepAsync` 把 `current.Tools` 交给 `BuildRequest` → `SessionRequestHeader.CanonicalHeader` 的 `Tools = tools`（**不复制**）→ `Session.Append(new RequestHeaderEvent(header, Initial, ...))` 时 `SessionEventSnapshot.CopyHeader` 把 `Config.Stop` 与 `Tools` **换成新容器**（日志头脱钩唯一落点）→ `GenerateOptions { Stop = config.Stop, Tools = header.Tools }`（**与调用方那份共享**）。于是「头 ≠ 请求」与「请求 ＝ 本趟局部」是同一行两侧各自成立的后果。`llm/stream` 那一侧：`LlmRuntime.StreamWithRegistration` 用 `_ctx.Waterfall(StreamEvent, ...)`，监听器**不调 `next()`** 而直接交 `IAsyncEnumerable<StreamChunk>` 时，`result as IAsyncEnumerable<StreamChunk>` 就是那条虚拟流 ⇒ 无适配器仍走完整条 `AssistantStreamAttempt` 结算。
+
+### 变异收口
+
+`porting/scripts/mut_virtual_stream_local_header.py`（8 条变异，跨 `src/Dsh.AgentLoop` **30 个 `.cs`**／`src/Dsh.Session` **27 个 `.cs`**／`src/Dsh.Llm` **5 个 `.cs`** 三份 pristine 共 **62** 个文件；改 `ReactLoopAgent.cs`／`SessionEventSnapshot.cs`／`LlmRuntime.cs`）。骨架**第二十七次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`：只覆盖 `STEM`／`PRISTINE`／`LOCK`／`OUT`／`SOURCES`／`TEST`／`RUNNER`／`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY`，骨架一行没改；`FLAKY` 沿用既有偶发族，`UNSTABLE` **从第一轮起就按标号与 `COLLATERAL` 做差集**（§298 第二轮的教训）。`--check` **8 个锚点各命中 1 次**：`CopyHeader` 整段 8 行、`Stop/Messages/Tools` 三行整段、`StreamWithRegistration` 一行、`if (!_requestHeaderLogged)` 带注释整段、`live.Blocks()` 带上下文、`Session.Append(new UserMessageEvent(message))` 整段、`current.Tools` 带上下文。`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **464**（461 ＋ 3）。⚠️ 按 §295 教训不碰 inbox／唤醒开关，八条全是数据内容／引用类落点，避免全仓 `TIMEOUT`。
+
+| 变异 | 改了什么 | 钉住哪条 |
+|---|---|---|
+| M1 | `SessionEventSnapshot.CopyHeader` 不再脱钩（直接 `return header`） | T3 ＋ 既有 1 条 |
+| M2 | `BuildRequest` 的 `Stop = config.Stop` 换成副本 | T2／T3（**零 collateral**） |
+| M3 | `BuildRequest` 的 `Tools = header.Tools` 换成副本 | T2／T3（**零 collateral**） |
+| M4 | `LlmRuntime.StreamWithRegistration` 瀑布整个跳过，强制走适配器 | T1／T2／T3（虚拟流正对照）＋ 既有 4 条 |
+| M5 | 第二趟也走「第一个头」分支 | T1／T3 ＋ 既有 7 条 |
+| M6 | 助手消息内容块写成 `wrong`（§297 M5／§302 M6 同款） | T1 ＋ 既有 40 条 |
+| M7 | 用户消息文案写成 `wrong`（§297 M7／§302 M4 同款） | T1 ＋ 既有 59 条 |
+| M8 | 装配好的工具表交空给 `BuildRequest` | T2／T3 ＋ 既有 8 条 |
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮（`mut303a.log`） | `RED=8 GREEN=0 OTHER=0`、**8 条 `missed=[]`**、8 组同因 `extra` 共 **121** 条（逐变异行与 VERDICT TABLE 两处 `extra` 由 `ast.literal_eval` 解析后**逐位对撞一致**）。M2／M3 的 `extra` **只有本片 T3**（集合表达式落到数组，`Assert.IsType<List<string>>`／`<List<ToolSchema>>` 不再成立）⇒ 按 §302「`extra` 含本片判据时如实补进 expected」把两条 expected 补成 `[T2, T3]`，**不预判、不收窄、不改宽去凑**；其余 **119** 条既有判据进 `COLLATERAL`（M1 1／M2 0／M3 0／M4 4／M5 7／M6 40／M7 59／M8 8）。BASELINE／RESTORE 各 `464 / 0 / 0`。 |
+| 最终轮（`mut303b.log`） | `RED=8 GREEN=0 OTHER=0`、**`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `464 / 0 / 0`；`RESTORE BUILD: ok`，无 BUILD-FAILED、无 FLAKY RETRY、无 TIMEOUT；`src` 与三份 pristine **62 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M2／M3 是同一段三行里两个方向的互补最窄改写，排除本片判据后 `extra=[]` ⇒ 独立证明「请求拿的正是本趟那一份 `Stop`／`Tools`」，不是恰好逐字相等；M1 只拆 `CopyHeader` 的脱钩，独立证明「头 ≠ 请求」是 `SessionEventSnapshot` 造出来的，不是结构恒真；M4 只砍 `llm/stream` 瀑布，把 T1 的「无适配器仍跑完两趟」钉在监听器自己交流这条路上；M5 只改头守卫条件；M8 只掐工具表传递。M6／M7 是打穿全仓的宽变异，标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。⚠️ 零 `missed` 时 `expected` 一条都不收窄；`extra` 含本片判据时如实补；换落点／删偶发条目都按实测，不靠补夹具制造红。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒** ⇒ 45 个测试工程 **5972 通过 / 5 跳过 / 0 失败**（总计 **5977**），逐行相加＝合计（独立复核 45 行算出 `Total/Errors/Failed/Skipped`，通过数 `Total − Failed − Skipped`）；只动 `Dsh.AgentLoop.Tests` 一格 461 → **464**，其余 44 格逐位一致（与第 171 次 `dsh-tests-171.log` 逐格对撞，`changed count: 1`，唯一差异就是这一格）。整份**首跑一次全绿**（`dsh-tests-172.log`，`[FAIL]` 计数 0），没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。⚠️ 逐格对撞脚本按 §195／§298 的教训**写文件再跑**（heredoc 会把 `\s`／`\d` 破坏成 `/s`／`/d`），并把「第 0 列是 `Total`、不是通过数」的口径一并钉进脚本。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后 `✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法等价物或等价后果）；`src` **一行没改**（连续第六十二片），与三份 pristine **62 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行（`NO-SUMMARY(exit=2)`），按既有口径不计红格。第 **172** 次刷新记录插在第 171 次之前，`| 464 |` 历史行插在同名旧行 `| 461 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `request-freeze` 虚拟流档由本片三条按观察点收口；该支余 **`:136`**（`vi.spyOn(values,'deepFreeze')` 让第一次遍历抛，本仓 `_frozenMessages.Add` 不抛；§295 的等价物是提交前否决钩子，但改钉后与既有请求恢复族过近）。
+- ⚠️ **`resume :979` 的旧理由要换、结论不变**：`agent.ts 余 510 行未移植` 已过时，但本仓调度失败当场不补 `tool/result`（补偿只在 resume／fork 边界），上游 `stored` 那两格是真·落差 ⇒ 维持余账，不冒充已落。`:705`（`C363` 效果树枚举）／`:947`（win32 `skipIf`）不变。
+- `contract-regressions` 余 **3**（`:750`／`:1043`／`:1137`）、`coverage-edges` 余 **1**（`:452`）、`resume` 余 **3**、`request-freeze` 余 `:136`；`interception`／`message-projections`／`request-reconstruction`／`tool-order`／`loop`／`properties` 已清零。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、`C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「夹具同族 ≠ 观察点判过」又一例**：`AnUnregisteredRouteIsToleratedByThePreparation` 用了虚拟流夹具，却只判「准备阶段容忍 `NO_ADAPTER`」这一格。报「已落过」前要按观察点数到格，不能按夹具形状。
+- ⚠️ **「虚拟流档只剩 1 格」是「一整档没跑过」**：`it.each([true,false])` 两档是属性组合；既有两条判据各只跑一档（一条真适配器两趟、一条虚拟流一趟），没有一条跑过「虚拟流 ＋ 两趟」。§301 用「三条各只用一档」推翻过 `tool-order :82`，这是同一形状第二次。
+- ⚠️ **同一条接缝 ≠ 同一格观察点**（§299 同款）：「头与**调用方局部**脱钩」（既有 `NotSame(localStops[0], loggedStop)`）≠「头与**派发出去的请求**脱钩」（本片 `NotSame(loggedTools, requests[0].Tools)`）。两者都由 `CopyHeader` 造出来，但落点不同。
+- ⚠️ **「旧理由过时」≠「旧结论错」**：`resume :979` 的「`agent.ts` 未移植」已被 B3 证伪，但逐格核到 `ToolCallScheduler.ExecuteAsync` 的 `catch` 直接 rethrow、`AgentLoop.ResumeAsync` 才补 closer ⇒ 结论仍是余账。**推翻理由时要重新量结论**，不能顺手把余账也划掉。
+- ⚠️ **零 collateral 的互补改写**：M2／M3 只把 `BuildRequest` 三行里的 `Stop`／`Tools` 各换成副本，除本片三条外一条既有判据都不红 ⇒ 比「只红 T2」更窄地钉住「请求拿的正是本趟那一份」，而不是恰好逐字相等。
+- ⚠️ **`extra` 含本片判据时如实补进 `expected`**：M2／M3 补 `[T2, T3]`（集合表达式落到数组，`IsType<List<...>>` 不再成立），不预判、不改宽去凑；两处 `extra` 逐位对撞后再补 `COLLATERAL`。
