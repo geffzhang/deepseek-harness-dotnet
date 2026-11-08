@@ -35143,3 +35143,243 @@ M2／M5 落在派生历史上，而 T3 读的是落盘事件 ⇒ 删了绿得有
 - ⚠️ **`:452` 的 hostile getter 是本仓真差异**：`ReactLoopAgent.ErrorChain`
   是 `error.Message` 一行、`LlmError` sealed，`Exception.Message` 覆写
   影响不到 `Failure.Message` ⇒ 这一格不能靠测试夹具补齐，维持余账。
+
+## §298 `contract-regressions.spec.ts` 的适配器注册与路由三条：重复注册不顶替原条目且路由仍指向它、model-less 报错点名瀑布、瀑布补 model 后回复逐字抵达派生历史（判据 3 条、变异 8 条 8 红）
+
+### 选片：第十五次「旧判断被证伪后回头重判它压住的其它族」
+
+§297 收口 `coverage-edges.spec.ts` 的 `:254`／`:276` 之后，主线余账是
+`contract-regressions` **7**、`coverage-edges` **1**（只剩 `:452` 的 hostile getter）、
+`resume` **3**、`loop` **1**、`tool-order` **1**，`request-freeze` 余 `:136` 与虚拟流档、
+`properties.spec.ts` 只余 `:115`。按 §198 把
+`contract-regressions.spec.ts` 的 **40 条 `it`／14 个 `describe`** 逐格量过
+（1＋5＋1＋1＋2＋5＋2＋1＋1＋3＋1＋11＋1＋5＝40）：
+⚠️ **顺手改记一处旧账** —— §294（34423）与 `AbortedToolBatchContextsTests` 类头注
+写成「40 条／**15** 个 `describe`」并给出
+「1＋5＋1＋1＋2＋5＋2＋1＋1＋3＋1＋11＋1＋5＋**1**＝40」，
+逐个数其实是 **14** 个 `describe`，那串加法多了一个 `＋1`、实际得 41；
+按上游实文件（`687f282e`）重算后是 14／40，行数口径不影响任何判据结论，
+但账本里那句「15 个」不再沿用。
+
+最该重判的是被 §294／§297 两张选片表反复压住的
+`describe('adapter registration, routing, and accepted-input ownership')`：
+
+| 候选族 | 逐格判重 | 判定 |
+|---|---|---|
+| **`describe('adapter registration, routing, and accepted-input ownership')` `:429`／`:440`／`:456`** | 账本 34423 写「`:440` 的 `has no provider/model` 已由 `RequestReconstructionTests` 落过」、34966 写「`:429` 的 adapter 查重只剩单格」。逐句对撞：**`:429` 不是只剩单格** —— 它自己的三格（`toThrow('already registered')`／`listProviders() == [{id:'m1',name:'m1'}]`／「原注册存活」）里，`Dsh.Llm.Tests/RegistrationTests` 只在**单元层**判过「抛 `LlmError` ＋ `DuplicateAdapter` 码」与 `ListProviders().Select(p => p.Id)`，从不判**错误文案逐字**、从不判 `Name`、更从不判「失败尝试之后整条 loop 的路由仍指向原适配器」。账本那句「`already registered` 在 `AgentRegistryTests` 是 agent 查重、不是 adapter」**漏看了同仓另有 `Dsh.Llm.Tests`**（4 条 `DuplicateAdapter` 判据）；即使算上它，仍是「**单元判据 ≠ 入口判据**」的第十五例。**`:440`／`:456` 只落了半格**：`AnAgentWithoutProviderOrModelFailsWithAClearError` 只判 `toContain('has no provider/model')`／零请求／`ErrorTurnEnd`，上游**第二格** `toContain('agent/request')` 从未判过；`TheRequestWaterfallCanSupplyTheModelForAModellessAgent` 只判 `request.Provider`／`request.Model`／`Assert.Single(Headers)`，上游的 `toHaveLength(1)` 与 `deriveMessages().at(-1)?.content == [{type:'text',text:'routed'}]` 也从未判过 ⇒ 「瀑布补了配置但请求没发出／回复没落盘」照样全绿。三条同属一个 `describe`，正好是「路由表的三种状态」，按观察点拆三条 | **取** |
+| `contract-regressions` 余 6（`:206`／`:259`／`:750`／`:1043`／`:1137`／`:1239`） | `:206` 的 parked context 与 `AbortedToolBatchContextsTests.ParksAResultContextUntilAnotherWakeupAfterAToolStepAbort` 同一条接缝（差别只在 `DisposedAgentCancel` 与落盘 splice 事件）；`:259` 的 `FirstThenAborterScript` 夹具就在同一文件里；`:750` 编译期 `switch` 窄化本仓由 `switch` 表达式穷尽性结构恒真；`:1043` 与 §294 的 `DisposalTwoStateContractTests` 同族；`:1137` 已由 `TurnBoundaryFailsafeTests` 判过；`:1239` 的 `ToolCallId` 已逐位判过 | 单格／既有同族，维持原判 |
+| `coverage-edges :452`（hostile getter） | `ReactLoopAgent.ErrorChain` 只是 `error.Message` 一行，`LlmError` sealed ⇒ `Object.defineProperty(error,'message',{get(){throw}})` 无运行时等价物 | 真·结构性挡住 |
+| `request-freeze :136`／虚拟流档、`properties :115`、`loop`／`tool-order` 各 1、`resume` 3 | `:136` 要 `vi.spyOn(values,'deepFreeze')` 让第一次遍历抛；`:115` 是 `fc.assert` 随机属性框架；`resume` 三条是 `C363` 效果树／win32 skip／持久化调度失败补偿 | 单格／真·结构性挡住 |
+| `verify-export-jsdoc`（41 条）／`gen-tool-catalog`（10 条）／`agent-default-model`（3 条） | TS 编译器 API 与导出面枚举、构建期生成器、`configEditor.edit` 级持久化设施全库零命中 | `C264` 真·结构性挡住 |
+
+⚠️ **「旧判断被证伪后要回头重判它压住的其它族」第十五次应验**：§284–§297
+依次推翻 `properties.spec.ts`／`request-reconstruction.spec.ts`／`interception`／
+`request-freeze` 的 `Object.isFrozen`／「CLR 结构上不可表达」／「夹具重」／
+「同步阻塞死锁」／「只余一格」／「零引用且笼统记 2 条」／「留余账另片重判」／
+「夹具重且要跨 describe 凑」／「`vi.spyOn` 无等价物」／
+「`ReplayEnvelope` 多层判过」／「与 `LetsCancellationWinOverARetryAction` 既有同族」；
+本片推翻的是**账本反复写下的「`:429` 只剩单格」与「`:440` 已落过」**——
+判重不能只看「注册表里有一条同名的拒绝判据」，要数到**观察点**：
+既有判据只覆盖上游每一条 `it` 的一半，另一半（文案第二格、请求趟数、回复逐字落盘）
+缺了就是假绿。
+
+### ⚠️ 不是既有同族判据的重复，逐一点名
+
+① `Dsh.Llm.Tests/RegistrationTests.RegisterAdapter_WhenAnotherAdapterOwnsTheRoute_ShouldReject`
+与 `..._WhenOneRouteConflicts_ShouldRegisterNone` 是**纯注册表单元**：
+没有 `Context` 上的会话服务、没有 `ReactLoopAgent`、没有一次 `StreamAsync`，
+也从不比 `LlmError.Message` 的文案逐字。②
+`Dsh.Llm.Tests/RegistrationTests.ListProviders_ShouldReturnRegisteredRoutesInRegistrationOrder`
+只比 `Id` 数组（`new[]{"z","a","m"}`），不比 `Name`、不比单条记录。
+③ `RequestReconstructionTests.AnAgentWithoutProviderOrModelFailsWithAClearError`
+只判 `toContain('has no provider/model')` ＋ `Assert.Empty(Requests)` ＋ `ErrorTurnEnd`；
+④ `TheRequestWaterfallCanSupplyTheModelForAModellessAgent` 只判
+`request.Provider`／`request.Model`／`Assert.Single(Headers)`，不判
+`adapter.requests` 恰好一趟、不判 `deriveMessages()` 末条内容块逐字 `routed`。
+⑤ `RequestReconstructionTests.AnUnregisteredRouteIsToleratedByThePreparation`
+判的是「`llm/stream` 监听器自己顶上、不发适配器」，不是「重复注册之后
+原注册仍被路由选中」。
+⇒ 「注册表判过」「配置判过」≠「**入口路由与回复落盘**判过」。
+
+### ⚠️ 形状差：写明等价物、改钉等价后果、不新增号
+
+- 上游 `ctx.llm.registerAdapter(['m1'], adapter)` ⇒
+  `LlmRuntime.RegisterAdapter(["m1"], adapter)`；`toThrow('already registered')` ⇒
+  `Assert.Throws<LlmError>` ＋ `Assert.Contains("already registered", ...)`
+  （本仓文案 `an adapter for provider "m1" is already registered` 逐字含上游字面量）。
+- 上游 `expect(ctx.llm.listProviders()).toEqual([{ id: 'm1', name: 'm1' }])` ⇒
+  `Assert.Equal([new LlmProviderInfo("m1", "m1")], services.Llm.ListProviders())`
+  （record 逐字段相等＝上游对象深比较；`C295` 的 `JSON.stringify` 无等价物，不新增号）。
+- 上游 `ctx.on('agent/request', async (_payload, next) => ({ ...await next(), provider:'mock', model:'mock' }))`
+  ⇒ `Context.On(AgentEventNames.Request, ...)` ＋
+  `AgentEvents.SettleAsync<LlmCallConfig>(next())` ＋
+  `new LlmCallConfig { Provider = "mock", Model = "mock" }`（§285 同款 waterfall 等价物）。
+- 上游 `deriveMessages().at(-1)?.content` ⇒
+  `Assert.IsType<AssistantMessage>(Session.DeriveMessages()[^1]).Content`；
+  `toEqual([{type:'text',text:'routed'}])` ⇒ `Assert.Equal([new TextBlock("routed")], ...)`。
+- 上游 `MockAdapter([textResponse('routed')])` ⇒ 自带 `ScriptedAdapter` 固定文本一趟，
+  `Requests` 记在「真的交给适配器那一刻」（§297 同款）。
+- 一条 `it` 按观察点拆成三条同族 `[Fact]`（重复注册／无模型／瀑布补模型），
+  **不虚增报数**（§289／§291–§297 先例），每条都配独立正对照。
+均为夹具写法等价物／等价后果，`diff_register.py check` **404 条、硬错误 0**（无新号）。
+
+### ⚠️ 补格（上游没断过的那半）
+
+- T1：补「失败尝试之后**发一趟请求**、原适配器恰好一次、新适配器零次、
+  `Provider`／`Model` 逐字 `m1`、回复内容块逐字 `first reply`、
+  `UserTexts == ['go']`、`CompletedTurnEnd`、Idle」——
+  少了这格，「注册拒了但整张路由表也清空了」照样全绿；
+  上游只有 `toThrow` 与 `listProviders` 两格，都在**单元层**。
+- T2：补 `agent/request` 那半句文案、`turn/start` 恰好一条、
+  零助手消息、Idle。⚠️ **本片单类首跑 1 红即此格**：第一版把
+  `UserTexts == ['go']` 也写进 T2，实测是空 —— `BuildRequest` 在
+  「提交用户消息」之前就撞上 provider/model 检查抛错，那条失败路径上
+  `user/message` 一条都没有。按 §198「按实测写形状、不是把期望改宽」改成
+  `Assert.Empty(UserTexts(...))`，与 T1／T3 的 `['go']` 正好互为对照，
+  正对照仍由 `turn/start` 恰好一条 ＋ `ErrorTurnEnd` ＋ Idle 承担。
+- T3：补请求恰好一趟、`Provider`／`Model` 逐字 `mock`、
+  派生历史末条内容块逐字 `routed`、`UserTexts == ['go']`、
+  `CompletedTurnEnd`、Idle。
+  这一格是既有判据全绿时也无法区分「瀑布真的把请求发出去并把回复落盘」
+  与「只改了配置、后面整段没跑」的分水岭。
+
+### 生产接缝链
+
+`PrepareAsync` 显式 `store.Create(ctx, id)`（`SessionStore.Enter` 只给
+「已发布」会话挂 publication，§255）。`LlmRuntime.RegisterAdapter` 走
+`Context.Effect(...)` → `PrepareRoutes`（逐个 provider 校验 `unique` 与
+`_adapters.ContainsKey`，冲突即抛 `LlmError(..., DuplicateAdapter)`）
+→ `CommitRoutes`「**全或无**」写表；`ListProviders()` 按注册顺序读
+`AdapterRegistration.Provider`（`LlmProviderInfo(Id, Name)`）。
+`ReactLoopAgent.BuildStepRequestAsync` 里 `PrepareRequestAsync` 先造
+`seed`，`_dispatch.RequestAsync(AgentEventNames.Request, ...)` 把 `next()`
+包进 `args[^1]`，监听器用 `SettleAsync<LlmCallConfig>` 放过内层再交回
+`LlmCallConfig`；**模型检查紧随其后**：
+`if (string.IsNullOrEmpty(proposed.Provider) || string.IsNullOrEmpty(proposed.Model))`
+抛 `InvalidOperationException("… has no provider/model … via the agent/request waterfall")`
+—— 这句在 `foreach (var message in enter.Messages)` **之前**，所以
+T2 的 `UserTexts` 为空。检查通过才 `Llm.PrepareCallAsync(proposed, signal)` →
+`Registration(provider)` 取回 `AdapterRegistration` →
+`StreamAsync(GenerateOptions)` 把 `Provider`／`Model` 交给原适配器，
+回复经 `AssistantMessageEvent` 落盘，`Session.DeriveMessages()` 的
+`return [.. _derived]` 把定长数组交回给判据。
+
+### 变异收口
+
+`porting/scripts/mut_adapter_registration_routing.py`（8 条变异，跨
+`src/Dsh.AgentLoop` **30 个 `.cs`**、`src/Dsh.Session` **27 个 `.cs`**、
+`src/Dsh.Llm` **5 个 `.cs`** 三份 pristine，共 **62** 个文件；改
+`ReactLoopAgent.cs`／`Session.cs`／`LlmRuntime.cs`）。
+骨架**第二十二次** `importlib` 复用 §276 的 `mut_staged_pre_step_input.py`：
+只覆盖 `STEM`／`PRISTINE`／`LOCK`／`OUT`／`SOURCES`／`TEST`／`RUNNER`／
+`FILES`／`TOTAL_FLOOR`／`MUTATIONS`／`COLLATERAL`／`UNSTABLE`／`FLAKY`，
+骨架一行没改；`FLAKY` 沿用既有偶发族、`UNSTABLE` 整表重置后**按标号做差集**。
+`--check` **8 个锚点各命中 1 次**。
+`TOTAL_FLOOR` 按 `Dsh.AgentLoop.Tests` **449**（446 ＋ 3）。
+⚠️ 按 §295 教训不碰 inbox／唤醒／请求投影的开关，八条全是**数据内容类**
+落点（重复注册文案／展示元数据／派生数组／助手内容块／用户消息文案／
+事件快照／model-less 报错两句），避免全仓 `TIMEOUT`。
+
+| 变异 | 改了什么 | 钉住哪条 |
+|---|---|---|
+| M1 | `LlmRuntime.PrepareRoutes` 的重复注册文案删掉 `already registered` | T1 的 `Assert.Contains` |
+| M2 | `LlmRuntime.ListProviders()` 交回的 `Name` 写成 `renamed` | T1 的 `[LlmProviderInfo("m1","m1")]` |
+| M3 | `Session.DeriveMessages()` 只留第一条（§296 M4 同款） | T3 的 `derived[^1]` |
+| M4 | 助手消息内容块写成 `[TextBlock("wrong")]`（§297 M5 同款） | T1 的 `first reply`／T3 的 `routed` |
+| M5 | 用户消息文案写成 `wrong`（§297 M7 同款） | T1／T3 的 `['go']` |
+| M6 | `Session.Commit` 提交后不清 `_eventsSnapshot`（§295 M7／§297 M8 同款） | T1／T2／T3 的边界与终局 |
+| M7 | model-less 报错删掉 `agent/request` 半句 | T2 的上游第二格 |
+| M8 | model-less 报错删掉 `has no provider/model` 半句 | T2 ＋ 既有同名判据 |
+
+| 轮次 | 结果 |
+|---|---|
+| 第一轮（`mut298a.log`） | `RED=8 GREEN=0 OTHER=0`、**8 条 `missed=[]`**、5 组同因 `extra`。按实测只补 `COLLATERAL`，不收窄 `expected`、不删变异、不补夹具：由日志 `ast.literal_eval` 自动生成 **286** 条（M1 0／M2 0／M3 47／M4 30／M5 49／M6 159／M7 0／M8 1），逐变异行与 VERDICT TABLE 两处 `extra` 逐位对撞。M2 首跑一次 `FLAKY RETRY`、M8 首跑一次 `TIMEOUT RETRY` 都由骨架自愈；BASELINE／RESTORE 各 `449 / 0 / 0`。 |
+| 第二轮（`mut298b.log`） | `RED=8 GREEN=0 OTHER=0`、`extra` 全清，但冒出 M4 1 条／M6 7 条 `missed`。逐格点名后发现**不是判据没牙齿**：按 §288／§297「偶发族双保险」把骨架 `FLAKY` 全集写进了全部 8 个 `UNSTABLE`，其中若干名字**同时也在 `COLLATERAL`**（稳定同因落点），被骨架 `observed()` 从红单剔除后反而在 `expected` 里变成 `missed`。⇒ 按 §293 改成「**`UNSTABLE` 按标号与 `COLLATERAL` 做差集**」：`UNSTABLE` 只兜「偶发、不在 expected 里」的名字。 |
+| 第三轮（`mut298c.log`） | `RED=8 GREEN=0 OTHER=0`，只剩 M4 的 `missed=['RendersACodedErrorThrownFromAPlugin']` —— 骨架 `FLAKY` 明载的偶发族，第一轮红、第三轮不红。按 §252 三重证伪（BASELINE／RESTORE 各 `449 / 0 / 0`、两整轮不一致、`mut298-probe.log` 的 **M4 单变异复跑仍不红**）⇒ 按 §293 从 `COLLATERAL["M4"]` 删条目，差集自动把它放回 `UNSTABLE["M4"]`（红了不算 `extra`、不红不算 `missed`），`COLLATERAL` 286 → **285**；真红一条没抹。 |
+| 第四轮（最终，`mut298d.log`） | `RED=8 GREEN=0 OTHER=0`、**`ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `449 / 0 / 0`，无 `TIMEOUT`、无 BUILD-FAILED；`src` 与三份 pristine **62 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。 |
+
+⚠️ **判别性**：M1（重复注册文案）、M2（展示元数据 `Name`）、
+M7（`agent/request` 半句）三条 `extra=[]`，是独立证明本片三格有牙齿的
+**最窄**证据 —— 它们各自只碰一行字面量／一个展示字段，别的判据都读不到。
+M3 只碰派生数组、M8 只碰同一句文案的另一半（连带既有
+`AnAgentWithoutProviderOrModelFailsWithAClearError` 一条同因，如实补
+`COLLATERAL`）。M4／M5／M6 是打穿全仓的宽变异（M6 159 条 `extra`），
+逐条点名标 `RED-BUT-COLLATERAL`，**不冒充窄判别性证据**。
+⚠️ 零 `missed` 时 `expected` 一条都不收窄；`extra` 含本片判据时如实补；
+换落点／删偶发条目都按实测，不靠补夹具制造红。
+⚠️ **`UNSTABLE` 与 `COLLATERAL` 同名会互相打架**：前者把红名从 `observed()`
+剔除，后者把同一名字加进 `expected` ⇒ 必然冒成 `missed`。本片第二轮实测
+踩到，第三轮改成按标号差集后才收口（§293 的「从 COLLATERAL 删条目＋写
+UNSTABLE」在同一处起因）。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**
+后，`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、
+单工程上限 **120 秒** ⇒ 45 个测试工程 **5957 通过 / 5 跳过 / 0 失败**
+（总计 **5962**），逐行相加＝合计（独立复核 45 行算出
+`Total/Errors/Failed/Skipped = 5962 / 0 / 0 / 5`，通过数
+`5962 − 0 − 5 = 5957`）；只动 `Dsh.AgentLoop.Tests` 一格
+446 → **449**，其余 44 格逐位一致（与第 166 次 `dsh-tests-166.log`
+逐格对撞，`changed count: 1`，唯一差异就是这一格）。
+整份**首跑一次全绿**（`dsh-tests-167.log`，`[FAIL]` 计数 0），
+没有出现 §284／§291 那种冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因。
+⚠️ 逐格对撞脚本第一版用 heredoc 写正则，`\s`／`\d` 被 shell 破坏成
+`/s`／`/d`，45 行全报 `None`（正是 `report_196.py` 头注释 §195 记过的坑）；
+改成写文件再跑后一次通过，并把「第 0 列是 `Total`、不是通过数」的口径
+一并钉进脚本，不手算第二次。
+
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**（无新号，形状差均为夹具写法
+等价物或等价后果）；`src` **一行没改**（连续第五十七片），与三份 pristine
+**62 个 `.cs`** 逐字节一致、`git diff -- src` 为 0 字节。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+第 **167** 次刷新记录插在第 166 次之前，`| 449 |` 历史行插在
+同名旧行 `| 446 |` 之前（表头是历史快照、取同名第一行）。
+
+### 余账
+
+- `contract-regressions` 余 **7 → 6**（`:429` 由本片 T1 按观察点收口；
+  另**改记** `:440`／`:456` 上游各两格断言里既有判据没断过的那半，
+  已由 T2／T3 补齐，不再算余格）：余 `:206`／`:259`／`:750`／`:1043`／`:1137`／`:1239`。
+- `coverage-edges` 余 **1**（`:452` 的 hostile getter 真·结构性差异）、
+  `resume` 余 **3**、`loop` 余 **1**、`tool-order` 余 **1**、
+  `request-freeze` 余 `:136` 与 `it.each` 虚拟流档、
+  `properties.spec.ts` 只余 `:115` 不变；
+  `interception`／`message-projections`／`request-reconstruction` 已清零。
+- `C333`／`C334`、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、
+  `C362`／`C363` 不变。B3 之后仍是 B3.5 MAF 外壳、B4 收尾、B5 协议服务。
+
+### 本片留下的判据
+
+- ⚠️ **「单元判据 ≠ 入口判据」第十五例**：`Dsh.Llm.Tests/RegistrationTests`
+  四条 `DuplicateAdapter` 判据把「重复注册被拒、全或无、`ListProviders` 的 Id」
+  全判过了，但没有 `Context` 会话服务、没有 `ReactLoopAgent`、没有一次
+  `StreamAsync` ⇒ 「失败尝试之后原路由仍被选中」这一格从来没人判。
+- ⚠️ **「已落过」必须数到观察点**：上游 `:440` 是两条 `toContain`，
+  既有 `AnAgentWithoutProviderOrModelFailsWithAClearError` 只判了第一条；
+  `:456` 是「请求一趟 ＋ 派生历史末条逐字」，既有
+  `TheRequestWaterfallCanSupplyTheModelForAModellessAgent` 只判配置三格。
+  「同一条 `it`、同一个夹具」不等于「同一条判据」。
+- ⚠️ **「只剩单格」又一次说反**（§291 起的第十三例）：`:429` 被两张选片表
+  判成单格，实际它自己有三格，而且同 `describe` 的另两条各缺半格，
+  凑成「路由表三种状态」一族。
+- ⚠️ **「零引用 ≠ 没落」**：账本那句「`already registered` 是 agent 查重、
+  不是 adapter」漏看了同仓 `Dsh.Llm.Tests` 的 4 条 adapter 查重判据。
+  报「既有同族」之前先把全仓 `test/` 按名字扫一遍，而不是只扫本工程。
+- ⚠️ **补格要按实测写形状，不能想当然**：T2 第一版把
+  `UserTexts == ['go']` 也写进去，单类首跑即红 —— `BuildRequest` 在
+  「提交用户消息」之前就撞上 provider/model 检查，失败路径上
+  `user/message` 一条都没有。改成 `Assert.Empty` 并让
+  `turn/start` 恰好一条 ＋ `ErrorTurnEnd` ＋ Idle 承担正对照；
+  **不是把期望值改宽，而是把等价后果钉到真正发生的那一行**。
+- ⚠️ **宽变异如实补 `COLLATERAL`、不冒充窄判别性**：M1（重复注册文案）、
+  M2（展示元数据 `Name`）、M7（文案不点名 `agent/request`）三条
+  `extra=[]`，是独立证明本片三格有牙齿的最窄证据；
+  M3／M4／M5／M6 打穿全仓（M6 159 条 `extra`），逐条点名标
+  `RED-BUT-COLLATERAL`。
+- ⚠️ **偶发族要双保险**：第一轮 M2 首跑冒出
+  `AThrowingStepEndObserverCannotInterruptErrorFinalization` 一条 `FLAKY`、
+  M8 首跑一次 `TIMEOUT RETRY`，都由骨架自愈；按 §288／§297 先例，
+  把骨架 `FLAKY` 全集 ＋ 该条写进全部 8 个 `UNSTABLE` 标号，
+  红了不算 `extra`、不红不算 `missed`，真红一条没抹。
