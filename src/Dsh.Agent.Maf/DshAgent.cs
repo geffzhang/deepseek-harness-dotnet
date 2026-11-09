@@ -13,8 +13,11 @@ using Microsoft.Extensions.AI;
 /// <b>这一片只证明「接得上」，不假装「已经实现了」。</b> 1.28.0 的 <see cref="AIAgent"/>
 /// 要求 <see cref="Name"/>／<see cref="Description"/> 两个抽象属性与五个 <c>*Core</c> 成员；
 /// 同版本的可编译证据是 <c>openclaw.net/OpenClawA2AAgent : AIAgent</c>。
-/// 五个未接线的 <c>*Core</c> 一律抛 <see cref="NotSupportedException"/> 并点名成员，
+/// 未接线的 <c>*Core</c> 一律抛 <see cref="NotSupportedException"/> 并点名成员，
 /// <b>不返回空值、不静默成功</b>（03-acceptance.md 的硬要求）。
+/// ⚠️ §335 起 <c>CreateSessionCoreAsync</c> 在注入 <c>SessionCacheKey</c> 后接线
+/// （返回 <c>DshDerivedSession</c>）；骨架无注入时仍按原样具名拒绝，
+/// 于是 §324 的正对照不用改。
 /// </para>
 /// <para>
 /// ⚠️ 1.28.0 比 1.23 线多了 Name/Description 两个抽象属性，
@@ -30,10 +33,19 @@ public sealed class DshAgent : AIAgent
     public const string AgentDescription = "dsh agent loop (B3.5 shell; turn semantics owned by dsh)";
 
     private readonly IChatClient? _chatClient;
+    private readonly SessionCacheKey? _sessionCacheKey;
 
-    /// <summary>无客户端的骨架：五个 <c>*Core</c> 仍显式拒绝（§324 的判据靠它作正对照）。</summary>
+    /// <summary>骨架：未注入客户端／缓存 key，未接线的 <c>*Core</c> 仍显式拒绝（§324 的正对照靠它）。</summary>
     public DshAgent()
     {
+    }
+
+    /// <summary>仅接上派生缓存 key（§335）：<c>CreateSessionAsync</c> 可工作，流式边界仍拒绝。</summary>
+    /// <param name="sessionCacheKey">由 <c>Dsh.Session</c> 侧按日志前缀算好的缓存 key。</param>
+    public DshAgent(SessionCacheKey sessionCacheKey)
+    {
+        ArgumentNullException.ThrowIfNull(sessionCacheKey);
+        _sessionCacheKey = sessionCacheKey;
     }
 
     /// <summary>接上 dsh 的流式边界（<c>IChatClient</c>），由宿主注入。</summary>
@@ -52,8 +64,16 @@ public sealed class DshAgent : AIAgent
 
     /// <inheritdoc />
     protected override ValueTask<AgentSession> CreateSessionCoreAsync(
-        CancellationToken cancellationToken = default) =>
-        throw NotWired(nameof(CreateSessionCoreAsync));
+        CancellationToken cancellationToken = default)
+    {
+        if (_sessionCacheKey is null)
+        {
+            throw NotWired(nameof(CreateSessionCoreAsync));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return new ValueTask<AgentSession>(new DshDerivedSession(_sessionCacheKey));
+    }
 
     /// <inheritdoc />
     protected override ValueTask<JsonElement> SerializeSessionCoreAsync(
@@ -145,6 +165,6 @@ public sealed class DshAgent : AIAgent
     };
 
     private static NotSupportedException NotWired(string member) =>
-        new($"DshAgent.{member} is not wired until the B3.5 implementation slice (C025); "
+        new($"DshAgent.{member} is not wired in this B3.5 slice (C025/C026); "
             + "refusing instead of returning an empty result.");
 }

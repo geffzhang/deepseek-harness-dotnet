@@ -39679,3 +39679,84 @@ M3 `IsStaleFor` 丢掉两个版本比较 ⇒ **只红 T3**。
   其余四个 `*Core` 仍是具名拒绝。上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §335 —— `C026` 先导片：`CreateSessionCoreAsync` 一个真入口接线
+
+**选片**：§334 只读收束判定后按建议推进 `C026` 真入口第一步 ——
+只接 `CreateSessionCoreAsync` 一个 `*Core`，让 `AgentSession` 成为
+持有 `SessionCacheKey` 的**派生句柄**，不假装整个缓存已实现。
+
+**⚠️ 探针先行（§305）**：临时 `_Probe335.cs` 实测 1.28.0 的
+`AgentSession` **可继承**、无参构造可用、`StateBag.SetValue` 后
+`Count == 1`、`is AgentSession == True` ⇒ 「构造时不写 StateBag」不是恒真，
+是能被变异打中的可观察后果。探针跑完即删。
+
+**⚠️ 判重与骨架正对照**：既有
+`MafBaselineTests.TheUnwiredCoreMembersRejectInsteadOfSilentlySucceeding` 用
+**无参骨架** `new DshAgent()` 断言 `CreateSessionAsync` 抛
+`DshAgent.CreateSessionCoreAsync`。本片设计成「注入 `SessionCacheKey` 才接线」：
+骨架（无注入）仍按原样具名拒绝，于是那条正对照**一条都不用改**
+（实测单类仍 3/3）。§333 的 `SessionCacheKey` 在这里第一次有了真消费者，
+不再是孤立值对象。
+
+**落码**：
+① 新增 `src/Dsh.Agent.Maf/DshDerivedSession.cs` —— `sealed class` 继承
+`AgentSession`，只公开 `SessionCacheKey Key`，构造时**刻意不往 StateBag 写任何东西**
+（日志才是唯一权威）；
+② `DshAgent.cs` 新增 `_sessionCacheKey` 字段与 `DshAgent(SessionCacheKey)` 构造、
+`CreateSessionCoreAsync` 改成「无 key 抛具名拒绝／有 key 返回新派生句柄」，
+并按「旧备注要跟着落码一起改」同步更新类注释、无参构造注释与
+`NotWired` 的过时消息。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/DerivedSessionTests.cs`，
+`Dsh.Agent.Maf.Tests` 21 → **24**、单类 3/3、整工程 24/0/0/0）：
+T1 `ACreateSessionReturnsADerivedHandleCarryingTheCacheKey` —— **只钉**按引用带着 key：
+`Assert.Same(key, derived.Key)`；正对照 `Assert.IsAssignableFrom<AgentSession>(session)`
+（证明是真 MAF 类型身份，不是替身）。
+T2 `ADerivedSessionCarriesNoAuthoritativeState` —— **只钉**不含权威状态：
+`StateBag.Count == 0`；正对照主动 `SetValue` 后 `Count == 1`
+（证明 StateBag 是可写的真对象，不是被禁用的假空壳）。
+T3 `EachCreateSessionMakesAFreshHandleWithTheSameKey` —— **只钉**不缓存实例：
+连续两次 `CreateSessionAsync` 得 `Assert.NotSame`；正对照两份 key 值相等
+（不是「一律不同」）。
+
+**⚠️ 变异跨文件（新做法）**（`_mut335.py`，3 条定向）：
+M1 `DshDerivedSession` 把 key 换成 `key with { }` 等价副本 ⇒ **只红 T1**；
+M2 构造时往 StateBag 塞一条 `authoritative` ⇒ **只红 T2**；
+M3 `DshAgent` 加 `_cachedSession` 字段并复用实例 ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`（`MafBaselineTests` 等既有判据一条没红）、
+`problems=0`、还原后 24/24 全绿 ⇒ **`ALL DISCRIMINATING`**。
+脚本为此扩展成「一条变异可带多个（文件, old, new）替换」，
+每条变异前从两份 pristine 逐字节恢复。
+
+**⚠️ 诚实边界（不标 `resolved`）**：本片只接 **一个** `*Core`。
+`SerializeSessionCoreAsync`／`DeserializeSessionCoreAsync`／`RunCoreAsync`
+仍是具名拒绝；`RunCoreStreamingAsync` 无客户端时仍拒绝；
+`IAgentSessionCache` 与验收 303「清空缓存后重跑输出逐字节一致」未落地。
+`C026` 保持 `accepted`。
+
+**第 203 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6059` / 5 / 0**
+（总 `6064`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 21 → 24、
+其余 45 格逐位一致（与第 202 次 `dsh-tests-202.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **接线不必改既有正对照**：把「注入才接线」作为条件，
+  骨架的具名拒绝原样保留 ⇒ 重片第一步不牵动 §324/§325 的既有判据。
+- ⚠️ **探针先于判据**：`AgentSession` 能不能继承、`StateBag` 能不能写，
+  都要实测；推断错了会把「恒真」当判据。
+- ⚠️ **「不写 StateBag」要有正对照**：只判 `Count == 0` 时，
+  一个被禁用的假空壳也会全绿；主动写一次证明它是真对象。
+- ⚠️ **按引用 ≠ 逐位相等**：T1 用 `Assert.Same` 挡住「复制一份再抄字段」，
+  T3 用 `Assert.Equal` 作正对照，两条观察点不重叠。
+- ⚠️ **变异可以跨文件**：判据分布在值对象与外壳两层时，
+  脚本要按 pristine 逐字节恢复，别只还原一个文件。
+- ⚠️ **余账（如实）**：`IAgentSessionCache`、另外三个 `*Core`、验收 303、
+  `C030` 三幕剧编排／`ParallelLimitTests.cs`、`AbortedSentinelTests.cs`、
+  `D4` 的 `MafTelemetrySink`／`AIAgentBuilder`、`AIFunction` 形状、
+  `DshToolAdapter`、`N006` 的 Native AOT 发布构建、跨边界降级记录未落地。
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
