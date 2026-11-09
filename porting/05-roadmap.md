@@ -39318,3 +39318,77 @@ M3 非流式聚合响应回填 `ConversationId` ⇒ **只红 T3**。
   CI 的 `aot` 车道真发布构建、跨边界降级记录未落地；其余四个 `*Core` 仍是具名拒绝。
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §330 —— 车道能力矩阵：验收 `03-acceptance.md:305`，`aot` 仅缺模块级 HMR
+
+**选片**：§329 后按建议接 B3.5 验收表里还空着的轻量格。
+⚠️ 行号按实测更正：上一轮口头说的「验收 302」其实是
+`03-acceptance.md:302` 自定义内容块（§328 已收）；能力矩阵是
+`03-acceptance.md:305`「照 A 的 `MafCapabilities` 形状自建能力矩阵；
+`aot` 仅缺模块级 HMR」，对应 `C020`（`gap`）。
+
+**⚠️ 判重**：全仓 `src/`／`test/` 里没有 `EnsureSupported`、
+`DshCapabilities`、车道词表或 HMR 准入判据；`C020.test` 规划的
+`tests/Dsh.Boot.Tests/ConfigReloadTests.cs` 只覆盖**配置级**热重载，
+不是能力矩阵（同一条差异号 ≠ 同一格观察点）。
+参考 A 的 `openclaw.net/MafCapabilities.EnsureSupported` 是**空实现**
+（`_ = runtimeState;`），它的两条测试只断言「jit/aot 都不抛」；
+本仓要的是会红的准入闸门，不能照抄。
+
+**落码**（`src/Dsh.Agent.Maf/DshCapabilities.cs`）：
+`DshRuntimeLane`（`Jit`／`Aot`）＋ `DshCapability` 六项封闭词表
+（真增量流式／派生会话缓存／三幕剧编排／遥测旁带／自定义内容块／模块级 HMR）；
+`Supports` 里 `aot` 唯一缺 `ModuleHmr`，未知车道／未知能力一律返回 `false`；
+`EnsureSupported` 不支持就抛具名 `NotSupportedException` 并点名车道与能力。
+⚠️ 能力项是**车道准入声明**，不是「部件已交付」清单（B3.5 余账另算）。
+
+**⚠️ 诚实边界（不标 `resolved`）**：`jit + ModuleHmr` 标为车道准入通过，
+只表示 JIT 车道具备动态代码前提，**不等于**本仓已实现上游 `dsh-hmr` 的
+模块级热替换 —— `C020` 仍是 `gap`，本仓只提供配置级热重载与插件重建
+（上游 config-only 模式）。`aot` 车道明确拒绝 `ModuleHmr`。
+按「账本不能自相矛盾」，`C020.decision` 追加这句口径澄清、保留原句。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/DshCapabilitiesTests.cs`，
+`Dsh.Agent.Maf.Tests` 15 → **18**、单类 3/3、整工程 18/0/0/0）：
+T1 `TheLaneAndCapabilityVocabulariesAreClosed` —— **只钉**封闭词表：
+两条车道／六项能力逐位相等，未知枚举强转值不许被静默当成「支持」；
+正对照 `Supports(Jit, StreamingResponses) == true`。
+T2 `TheAotLaneMissesOnlyModuleLevelHmr` —— **只钉**两行矩阵逐位：
+`jit` 六格全 `true`、`aot` 前五格 `true` 末格 `false`，
+差集恰好 `{ModuleHmr}`（属性组合 ≠ 固定单点，不能只数个数）。
+T3 `EnsureSupportedRejectsOnlyTheUnsupportedCombination` —— **只钉**准入闸门：
+`jit + ModuleHmr` 与 `aot + CustomContent` 不抛（正对照），
+`aot + ModuleHmr` 抛且消息点名 `Aot`／`ModuleHmr`。
+⚠️ **规划落点未采用**：`tests/Dsh.Boot.Tests/ConfigReloadTests.cs` 是配置级热重载，
+改落到唯一引用 MAF 的 `Dsh.Agent.Maf.Tests`（§328/§329 同族，按实测改并写明原因）。
+
+**变异**（`_mut330.py`，3 条定向，全落 `DshCapabilities.cs`）：
+M1 反转 `Lanes` 词表顺序 ⇒ **只红 T1**；
+M2 让 `aot` 多缺一项 `TelemetrySideband` ⇒ **只红 T2**；
+M3 把 `EnsureSupported` 换回参考 A 的空实现（`_ = lane; _ = capability;`）
+⇒ **只红 T3** —— 直接证明「照抄参考仓的薄实现会假绿」。
+`RED=3`、逐条 `missed=[] extra=[]`、`problems=0`、还原后 18/18 全绿 ⇒
+**`ALL DISCRIMINATING`**（每条恰好红一条且互不重叠）。
+
+**第 198 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6047` / 5 / 0**
+（总 `6052`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 15 → 18、
+其余 45 格逐位一致（与第 197 次 `dsh-tests-197.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **参考仓只提供形状、不提供裁决**：A 的 `EnsureSupported` 是空实现；
+  照抄它会让「aot 缺 HMR」这一格永远绿。M3 是这条的直接反证。
+- ⚠️ **同一条差异号 ≠ 同一格观察点**：`C020` 的配置级热重载规划与
+  车道能力矩阵是两格，别拿前者当后者的判重依据。
+- ⚠️ **能力声明 ≠ 部件交付**：`C020` 保持 `gap`；`jit + ModuleHmr` 准入通过
+  不等于上游 HMR 已实现，口径澄清要写进 `decision`，不留账本矛盾。
+- ⚠️ **`C020` 只改记 `test`／`decision`、保持 `gap`**，不标 `resolved`。
+- ⚠️ **余账（如实）**：`C026` 派生缓存、`C030` 三幕剧编排、
+  `TurnOwnershipTests.cs`、`SessionCacheDiscardTests.cs`、`AbortedSentinelTests.cs`、
+  `AIFunction` 形状、`DshToolAdapter`／`IAgentSessionCache`／`MafTelemetrySink`、
+  `ConfigReloadTests.cs` 配置级热重载、CI 的 `aot` 车道真发布构建、
+  跨边界降级记录未落地；其余四个 `*Core` 仍是具名拒绝。
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
