@@ -37619,3 +37619,186 @@ M4／M5／M6／M7 只钉 T3 报告链，宽变异标 `RED-BUT-COLLATERAL`。
 - ⚠️ **同一族两个方向的互补改写是最窄证据**（§299／§301／§303–§305）：
   M1「登记了但不拆」与 M8「根本没登记」各自零／少 collateral，
   合起来把「登记 → 拆解」这条缝钉死。
+## §313 —— 差异账 `C324`：`run_code` 桥的失败日志观测面三条
+
+**选片（§198 第三十次回头重判，差异账 `gap` 逐格复核的第二片）**。
+§311 后上游 spec 支线余账归零，§312 换口径先数到格（**404 = 361 `accepted`／
+31 `gap`／12 `resolved`**）并证伪了 `C363` 的「查不到子、标签」。
+本片按同一原则回头重判 **`C324`**：它的 `decision` 自己写着
+「日志是唯一观测面——而这一面目前**没有判据**（`MountedAsync` 没有可记录的
+日志接缝）」，并把欠账记进 §216 缺口表。账本自承「这一面没判」就是选片信号。
+
+**⚠️ 旧理由「没有可记录的日志接缝」被公开面证伪（与 §312 同款）**：
+`Context.Logger` 是公开的 `LoggerService`，`Errors` 是公开
+`IReadOnlyList<LogEntry>` 快照、`AddSink(ILogSink)`／`SinkCount` 公开，
+`LogEntry` 本身是 `public sealed record LogEntry(LogLevel, string, Exception?)`
+—— 一条失败日志的**级别、逐字文案、包装异常、原始 inner**全能读；
+桥的 `_ctx` 就是 `RunCodeHarness.MountedAsync()` 交给夹具的那个根 `Context`
+（探针实测）。不存在「够不着的另一条日志接缝」。
+⇒ **「旧账说没有观测面」≠「这一面 observables 不存在」**。
+
+**⚠️ 探针先于判据（§305），五档实测形状**（临时 `_Probe313.cs`，
+跑完即删、未进 diff）：
+① 正常一趟 `errors=0 sink=0 settles=1`；
+② 坏 `tools/ptc-dispatch-log` 监听器 `errors=1 sink=1 settles=1`，
+文案 `tool "echo" (call-1:ptc:1): tools/ptc-dispatch-log listener failed: spill backend down; logging the original settled content`、
+inner 就是原异常；
+③ 两次派发各抛一次 `errors=2 settles=2`，两条逐位对应
+`call-1:ptc:1`／`call-1:ptc:2` 与 `spill #1`／`#2`；
+④ 监听器异步慢回一个**没有日志编码**的 `ContentBlock` 子类
+`errors=1 sink=1 settles=0`，另一条文案
+`run_code settle record failed: content block type "exotic" has no log encoding`，
+主流程仍 `Success`；
+⑤ 同一块**同步**返回 `errors=0 settles=0` —— `TrackLogWork` 的
+`ContinueWith` 抢先把已完成 task 移出 `_logWork`，`DrainAsync` 没等到它，
+异常静默不记。⚠️ 这一档是**本仓的真实形状**，如实写形状、
+不冒充「上游也有等价物」。
+
+**⚠️ 不假装判 `WatchAsync` 的 flight 分支**：`C324` 标题说的是
+「无人观察的 flight 异常」，但本仓当前装配下
+`ToolRuntime.DispatchExecutionAsync` 的 `try/catch` 把环绕派发异常全兜成
+`DispatchOutcome(false, Failure)`，`DispatchStagedAsync` 返回的两支都带非 null
+`Result` ⇒ `PendingDispatch.Flight` 不会 fault。按 §198
+「结构恒真 ≠ 没得判」「红不了先问这一刻有没有落差」，本片**改钉同一条桥上
+可达的两条日志路径**（`ShapeDispatchLogAsync` 的 listener-failed 与
+`DrainAsync` 的 settle-record-failed），并把「日志是唯一观测面」写成双向
+正对照；flight 那一支的不可达如实记在这里，**不冒充已收口**。
+
+**⚠️ 不是既有同族判据的重复，逐一点名**：
+① `ToolRuntimeStagedTests.AThrowingListenerFallsBackToTheSettledContent`
+直接调 `ShapeDispatchLogAsync`，只判「返回原内容、调用没抛」（**单元判据**），
+从不读 `Logger.Errors`；
+② `PtcRunBridgeTests.ContainsAThrowingDispatchLogListener` 走真入口，
+只判「事件仍落盘、结果不是 Failure」，也从不读日志；
+③ `RunCodeBackpressureTests` 三条判背压与 `Quietly` 窗口；
+④ `PtcRunBridgeTests.ReachesQuiescenceWhenTheRuntimeRejectsAfterStartingADispatch`
+只判收敛与 settle 事件在册（`C324` 的 decision 明写「判的是收敛，不是这条」）。
+⇒ 全仓没有「一条 `LogEntry` 的形状、数量、归属与解绑」这条观察点。
+
+**落点**：`test/Dsh.Tools.Tests/RunCodeFailureLogObservationTests.cs`
+新建 **3 条** `[Fact]`（自带 private `ExoticBlock`／`RecordingSink`／
+`EchoOnce`／`EchoTwice`／`UnencodableAfterDelay`／`FirstLoggedText`；
+361 → **364**、单类 3/3、整工程 364/0/0/0）＋
+`porting/scripts/mut_run_code_failure_log_observation.py`
+（骨架**第三十七次** `importlib` 复用；`TOTAL_FLOOR = 364`，
+`RUNNER` 改跑 `Dsh.Tools.Tests.exe`，**一份** pristine
+`src/Dsh.Tools` 共 35 个 `.cs`，8 条变异落在
+`ToolRuntime.cs`／`PtcRunBridge.cs`）；
+`src` **一行没改**（连续第七十二片），差异 **404 不变**（无新号）。
+
+**三条判据（按观察点拆，各配独立正对照）**：
+① `AThrowingDispatchLogListenerLeavesOneErrorInTheRegistryLog`：
+坏监听器 ⇒ `Logger.Errors` 恰好一条，`Level == Error`、文案**逐字**、
+包装异常的 `InnerException.Message == "spill backend down"`；
+`AddSink` 的 sink 收到**同一条** `LogEntry`（`Assert.Same`）；
+整条 `RunAsync` 仍 `Success`（异常没冒到进程级）、原内容仍落盘；
+撤下 sink 后**再触发一次**同样的失败 ⇒ 日志表长到 2、sink 仍只有 1
+（解绑不是「整条日志链被废掉」）。
+② `EachFailedDispatchListenerGetsItsOwnLogEntryWhileHealthyRunsStaySilent`：
+两次派发各抛一次 ⇒ 恰好两条日志，逐位对应 `call-1:ptc:1`／`:ptc:2`
+与 `spill #1`／`#2`，两条 settle 事件仍落盘；
+成功路径正对照：没有坏监听器 ⇒ 零日志，但瀑布**确实跑过**
+（监听器计数 1）、事件照旧落盘（否定断言不假绿）。
+③ `ASettleRecordFailureIsReportedAsADistinctErrorWithTheRunStillSucceeding`：
+监听器慢回一个 `ExoticBlock`（`ContentBlock` 是公开抽象 record，
+`BlockJson` 的 default 臂抛 `content block type "exotic" has no log encoding`）
+⇒ `RecordAsync` 抛、`DrainAsync` 的 catch 记**另一条**日志，
+文案逐字、不含 `listener failed`、inner 逐字、主流程仍 `Success`、
+这条记录没落盘；属性组合 ≠ 固定单点：同一块**同步**返回 ⇒ 零日志、
+事件也不落盘、run 仍成功。所有等待走
+`RunCodeHarness.Within`（10 秒有界），不把「挂住」当成「慢」（§213／§225）。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：
+上游 `head.flight.finally(…)` 之后不 `catch`，异常冒到 `unhandledRejection`；
+本仓记 `Logger.Error`。`Logger.Errors` 快照 ＋ `ILogSink` 替身是这一面的
+测试侧等价物，只挂在**测试侧**；「异常不冒到进程级」改钉
+「整条 `RunAsync` 仍 `Success`、会话里没有失败事件」。
+`ContentBlock` 自定义子类 ⇒ 上游「一个没有 JSON 编码的载荷」的夹具等价物。
+生产零改动、不新增差异号。
+
+**变异**：`--check` 8 锚点各唯一（`LISTENER_CATCH`／`DRAIN_CATCH`／
+`TRACK_ADD`／`BLOCK_DEFAULT` 等整段锚定；M1／M2／M4 共用
+`ShapeDispatchLogAsync` 的 catch 但各锚不同片段）。
+第一轮 `mut313a.log`：**`RED=8 GREEN=0 OTHER=0`、8 条 `missed=[]`**
+（没有删了绿／BUILD-FAILED／TIMEOUT），两组同因 `extra` 共 **4** 条
+（逐变异行与 VERDICT TABLE 两处 `extra` 由 `ast.literal_eval` 解析后
+逐位对撞一致，`_gen313_collateral.py`）；BASELINE／RESTORE 各 `364 / 0 / 0`。
+⚠️ 两组 `extra` 全部是**既有判据**、不是本片 T1–T3 ⇒ 按 §303 先例
+进 `COLLATERAL`：M3（不再退回原内容）红的是
+`AThrowingListenerFallsBackToTheSettledContent`／
+`ContainsAThrowingDispatchLogListener`，M5（待写记录不入池）红的是
+`RunCodeBackpressureTests` 的两条背压判据 —— 都是同一条链上的既有观察点。
+⚠️ 确认轮第一次跑出 **1** 条 `missed`：
+`DispatchesTheThirdCallWhenThePendingLogBoundAllowsIt`
+首轮红、确认轮偶发绿、单变异串行复跑 `mut313m5.log` 又红
+（BASELINE／RESTORE 各 `364 / 0 / 0`、两整轮不一致、一次进程内串行复跑）
+⇒ 按 §252 三重证伪从 `COLLATERAL["M5"]` **精确删除该条**、
+放进 `_FLAKY_NAMES`、差集放回 `UNSTABLE["M5"]`，不冒充判别性证据
+（§305／§309／§312 先例）；首次确认轮日志另存 `mut313b-first.log`。
+最终 `COLLATERAL` 收 **3** 条
+（M1 0／M2 0／M3 2／M4 0／M5 1／M6 0／M7 0／M8 0）；
+零 `missed` ⇒ 8 条 expected 一条都不收窄。
+⚠️ `UNSTABLE` 从第一轮起按标号与 `COLLATERAL` 做差集。
+确认轮 `mut313b.log`：**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，
+逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `364 / 0 / 0`；
+`src` 与 pristine 35 个 `.cs` 逐字节一致、`git diff -- src` 为 0 字节。
+M1／M2／M4／M6／M7／M8 六条零 collateral 是最窄证据：
+M1「不记日志」与 M2「文案写错」是同一 catch 两个方向的互补改写，
+M6「不记 settle 日志」与 M7「settle 文案写错」同款；
+M8（`BlockJson` default 臂不抛）只碰 T3。
+M3／M5 宽变异标 `RED-BUT-COLLATERAL`。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **6002 通过 / 5 跳过 / 0 失败**（总计 **6007**），
+逐行相加＝合计；**只动 `Dsh.Tools.Tests` 一格 361 → 364**
+（连续两片变化的格都不同：§311 `Dsh.Session.Tests`、§312 `Dsh.AgentLoop.Tests`、
+本片 `Dsh.Tools.Tests`），其余 44 格逐位一致（与第 181 次
+`dsh-tests-181.log` 逐格对撞，`changed count: 1`）。整份**首跑一次全绿**
+（`dsh-tests-182.log`，`[FAIL]` 计数 0），无冷构建偶发红 ⇒ 按 §252 不触发自愈。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**。第 **182** 次刷新记录插在
+第 181 次之前，`| 364 |` 历史行插在同名旧行 `| 361 |` 之前；
+`03-acceptance.md` 同步推进到 §313。
+⚠️ **`C324` 经 `diff_register.py update` 改记 `decision`／`test`，
+保持 `gap`、不标 `resolved`**：日志判据欠账已收口，但「谁来报告」
+这层形状差仍在（上游进程级钩子 vs 本仓注册表日志），且 `WatchAsync`
+的 flight 分支仍不可达；`resolved` 只在绿灯后标，绿灯 ≠ 形状一比一。
+顺带对齐旧账的自相矛盾：原 `decision` 开头写「已接受」而 `status` 是 `gap`。
+
+### 余账
+
+- 上游 spec 支线余账仍 **0**（§311 已归零），本片**不动 `it` 余账**；
+  这是按「差异账 `gap` 逐格复核」口径选的第二片。
+- 差异账 **404 条、31 条 `gap`**：`C324` 行为判据欠账收口、
+  形状差保留 ⇒ `gap` 数**不变**；其余 30 条 `gap` 与 361 条 `accepted`
+  的复核、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、`C362`，
+  以及 B3.5 MAF 外壳、B4 收尾、B5 协议服务都仍在。
+- ⚠️ **不虚报「全部完成」**：行数口径 ≠ 验收通过率；
+  「spec 支线余账 0」只表示那一组上游 `it` 已逐格处置完毕，不等于移植完成。
+- ⚠️ **新增一条观察面记录**：探针 ⑤（同步返回的不可编码块）
+  暴露「`TrackLogWork` 出池时序让一次记录失败静默不记日志」这一格，
+  本片按实测写进 T3 的第二档，不另起差异号、不冒充等价物。
+
+### 本片留下的判据
+
+- ⚠️ **「旧账说没有观测面」≠「公开面不存在」**：§312 用
+  `RegistryService.Values()`／`PluginRuntime.Fibers` 证伪了 `C363`，
+  本片用 `LoggerService.Errors`／`AddSink`／`LogEntry` 证伪了 `C324`。
+  **换一片先逐层核公开面，别停在第一次证伪**（§312 的教训）。
+- ⚠️ **账本自承「没有判据」＝选片信号**（`C363` 是「变异下是绿的」，
+  `C324` 是「这一面目前没有判据」）；两种说法都是欠账的自白。
+- ⚠️ **「单元判据 ≠ 入口判据」又中一次**：
+  `AThrowingListenerFallsBackToTheSettledContent` 直接调
+  `ShapeDispatchLogAsync` 判返回值，`ContainsAThrowingDispatchLogListener`
+  走真入口判事件——两条都**没读日志**；「夹具里出现过某能力」
+  ≠ 「那个观察点判过」。
+- ⚠️ **不可达分支要具名到生产守卫，别硬凑**：
+  `DispatchExecutionAsync` 的 `try/catch` 全兜 ⇒ flight 不会 fault；
+  改钉同一条链上**可达**的两条日志路径，并把不可达写进注释。
+- ⚠️ **否定断言必配成功路径正对照**：「零日志」要配
+  「瀑布真跑过 + 事件落盘」；「解绑」要配「撤下后再触发一次」；
+  否则「整条日志链被废掉」也全绿。
+- ⚠️ **属性组合 ≠ 固定单点**：同一块慢回／同步回两档后果相反，
+  时序由 `TrackLogWork` 的 `ContinueWith` 决定；有界等待不许靠时钟碰运气。
