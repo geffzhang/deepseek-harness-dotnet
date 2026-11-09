@@ -38674,3 +38674,127 @@ M3／M8 只红 T2、M7 只红 T3；`src` **一行没改**（连续第七十八�
 - ⚠️ **余账**：上游 spec 支线余账仍 **0**；其余 28 条 `gap`／361 条 `accepted`
   复核、h 账 1343／1754、B3.5 MAF 外壳／B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**，不虚报「全部完成」。
+
+## §320 —— 差异账 `C256`：边界按类型识别、不按品牌，三条非 `Task` 返回值判据
+
+**选片（§198 第三十七次回头重判，差异账 `gap` 逐格复核第九片）**。
+§319 后仍是 **404 条 = 361 `accepted`／29 `gap`／14 `resolved`**，逐格过完 29 条。
+`C256` 的 `test` 是**空的**，`decision` 写「要收窄这个缺口就在 `RunWithInitiator` 的
+`result is Task` 处加分支，但那要先有真实调用方需要它」；§318 的同批候选复核又把它
+挡成「`RunWithInitiator` 是私有件、`AgentInitiatorTests` 已有 20 余条边界判据」。
+**两句都挡错**：① 私有只挡直调，挡不住 `WithInitiator<T>`／`WithoutInitiator<T>`
+这两个**公开泛型入口**（`T` 可以是任何类型，包括 `ValueTask`）；② 既有
+`AgentInitiatorTests.cs` 实为 **12 条** `[Fact]`，逐格核完只有 `gate.Task`／
+`Task.CompletedTask`／`async` lambda／同步值四种形状，`ValueTask`／自定义 awaitable
+**零命中**（只有一条注释提到 `GetAwaiter` 不是虚方法）。
+「夹具同族 ≠ 观察点判过」＋「等第二个消费者」的又一处 ⇒ 按 §198 回头重判
+它压住的这一族。⚠️ 同批候选：`C115` 的 `BlockEndChunk.Block` 共享面已有守清单判据、
+`C334` 的 `JsonlGeneration.SameValue` 三处调用点输入形状有界（结论未变）、
+`C332` 的 `PtcRunResult.Value` 改形要动 48 处构造点 ⇒ 都不在本片选。
+
+**探针先于判据（§305）实测**（临时 `_Probe320.cs`，跑完即删、未进交付 diff）：
+A `ValueTask`／B `ValueTask<int>`／C 自定义 awaitable 三档在 gate **未放行**时
+`Fiber.DisposeAsync()` 都已结算、`CurrentInitiator()` 抛
+`agent initiator scope is disposed`；D `Task` 正对照同一时刻**不**结算、
+放行 gate 后才结算；E 嵌套（外层 `Task`／内层 `ValueTask`）只放行外层即结算；
+F 嵌套正对照（内外都 `Task`）只放行外层仍不结算、两个都放行才结算。
+边界内 `RequireInitiator()` 逐字是那个主体，`operation()` 一返回
+`CurrentInitiator()` 就是 `null`（`finally` 在同步段还原）。
+
+**判重逐一点名（判据单位＝观察点）**：既有 12 条判的是 `Task` 与同步值的
+「身份原样穿过／排空等结算／结算过放且只放一次／重叠隔离／嵌套还原／跨线程池」，
+全仓没有「非 `Task` 返回值被当作同步值当场释放」这条**后果**的判据；
+尤其 `C256` 的类注释只把这件事写进 `AgentRegistry` 的 remarks，
+而 `test` 一直空着 ⇒ 欠的是判据，不是消费者。
+
+**本片三条判据**（`test/Dsh.AgentLoop.Tests/NonTaskInitiatorBoundaryTests.cs`
+新建 3 条 `[Fact]`，自带 `Harness`／`CustomAwaitable`／`Gate`／`SettleAsync`／
+`SettledWithin`／`AssertDisposed` 辅助；`Dsh.AgentLoop.Tests` 500 → **503**、
+单类 3/3、整工程 503/0/0/0）：
+T1 `ANonTaskBoundaryIsReleasedBeforeItsOwnWorkSettles` —— 未完成的 `ValueTask`
+在 `operation()` 返回那一刻就被放掉：dispose 不等它、发起者读已经抛具名文案；
+配「gate 放行后这份 `ValueTask` 真的能跑完」与「同一入口改返回 `Task` 则 dispose
+必须等」两条成功路径正对照。
+T2 `EveryNonTaskShapeKeepsItsIdentityWhileTheTaskShapeStillDrains` ——
+`ValueTask`／`ValueTask<int>`／自定义 awaitable 三档各自独立世界跑完，
+四档 `settled` 逐位 `Assert.Equal(new[]{true,true,true,false}, ...)`
+（属性组合 ≠ 固定单点，不是只比条数）。
+T3 `ANestedNonTaskChildDoesNotHoldTheDrainOpen` —— 嵌套里内层 `ValueTask`
+不占排空计数：只放行外层 `Task` 时 dispose 就结算；配「内外都 `Task` 则两个 gate
+都得放行」的正对照。
+⚠️ 有界等待一律走 `SettledWithin`（`Task.WhenAny` + 1 秒），
+不让「整条排空被废掉」靠超时假绿。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：上游 `isPromise` 认任意
+thenable（跨 realm 也认），本仓只认 `Task`；让 `ValueTask` 真被排空要改 `src`
+（在 `result is Task` 处加分支），这句仍对 ⇒ **`C256` 经 `diff_register.py update`
+改记 `what`／`cause`／`decision`／`test` 但保持 `gap`**，不标 `resolved`
+（与 `C363`／`C324`／`C357`／`C361`／`C333`／`C083` 同口径）；差异 **404 不变**（无新号）。
+期望值逐字抄生产常量之外的形状，全按探针实测写，不拿 `Task` 语义当独立 oracle。
+
+**变异**（`porting/scripts/mut_non_task_initiator_boundary.py`，骨架**第四十四次**
+`importlib` 复用，`TOTAL_FLOOR = 503`，一份 pristine `src/Dsh.AgentLoop` 共 **30** 个 `.cs`，
+8 条变异**全部**落在 `AgentRegistry.cs`）：`--check` 8 锚点唯一。
+⚠️ `ReleaseInitiatorRun(run);` 这个短锚点在全文件出现 **3 次** ⇒ 五条变异共用
+`RUN_IF` **整段锚点**；M1／M2 是同一行的两个互补方向（让 `ValueTask` 被排空 vs
+永不释放），M3 只碰 `ValueTask<int>` 那一格、M4 只碰嵌套父链、
+M5／M6／M7／M8 分别碰「两个 ValueTask 形态都不释放」「读守卫状态」「同步段还原」
+「排空收尾状态」四个独立落点。
+⚠️ **第一轮 `UNSTABLE` 整表重置为空集**（§316／§317 教训），
+`_gen320_collateral.py` 拿 8 份原始 `-M*.txt` 的 `[FAIL]` 名单与逐变异行
+`failed`、VERDICT TABLE 两处 `extra` 三方逐位对撞：`hidden true-red = {}`。
+`mut320a.log`：`RED=8 GREEN=0 OTHER=0`、5 PROBLEM(S) —— M4／M6／M7／M8 的
+`extra` 全是既有 `AgentInitiatorTests` 判据，按分组边界补进 `COLLATERAL`；
+**M5 首轮 `missed=[T2]` 不收 expected，改判据**：T2 第 4 档原先用
+`await SettleAsync(); Assert.False(disposal.IsCompleted)` 靠 8 次 `Task.Yield()`
+的偶然时序判「挂住」，M5 让未完成 `Task` 当场释放后这一档会假绿 ⇒ 按 §198
+「有界等待要真有界」改成与前三档同一口径的 `SettledWithin`，M5 下稳定红。
+`mut320b.log`／`mut320c.log` 依次暴露 M5 首版（`result is Task task &&
+`task.IsCompleted`）是**宽变异**：它让所有未完成 `Task` 当场释放，
+既有 12 条里靠 `SettleAsync()` 判「挂住」的判据进入 Yield 时序竞态；
+第二版改成 `DisposeInitiatorsCoreAsync` 不再 `await drain`，
+`mut320d/e/f.log` 三轮红单**仍然互不相同** ⇒ 按 §315 判定「凡改 dispose
+时序的变异都会把既有判据推进竞态」，**第三次换落点**：只让 `ValueTask` 与
+`ValueTask<int>` 在 `else` 分支里都不释放，不碰 `Task` 分支、不碰排空闸门，
+`CustomAwaitable`／同步值／`Task` 三档逐字不变 ⇒ 既有 12 条一条都不红。
+`mut320m5c.log` 单变异探测 `ALL DISCRIMINATING`、恰好 3 条本片判据、零 `extra`；
+三版旧红单都不搬，最终 `COLLATERAL` **18 条**
+（M4 1／M6 6／M7 5／M8 6），`UNSTABLE` 全空集。与 M3（`ValueTask<int>` 被排空）
+构成同一档的两个互补方向；与 M2 在 T2 逐位数组上形状不同。
+`最终两轮 mut320h.log／mut320i.log 一致：RED=8 GREEN=0 OTHER=0、ALL DISCRIMINATING、逐条 missed=[] extra=[]、BASELINE／RESTORE 各 503/0/0、pristine 30 个 .cs 逐字节还原、git diff -- src 0 字节；g 轮 1 条骨架 FLAKY 已知偶发（AFullFinishErrorReachesEveryObserverWithItsFiveFields，自动重跑后仍红）经 §252 三重证伪（h/i 两轮 + M6 单变异串行 mut320m6a/b.log 稳定不红）、不 A/B 不归因、不改 expected 凑绿；COLLATERAL 18 条（M4 1／M6 6／M7 5／M8 6），UNSTABLE 全空集，hidden true-red = {}。`。
+⚠️ `mut320g.log` 的 M6 冒出 1 条骨架 `FLAKY` 已知偶发
+（`AFullFinishErrorReachesEveryObserverWithItsFiveFields`，自动重跑后仍红）；
+`mut320m6a/b.log` 单变异串行与 `mut320h/i.log` 两轮都不红，
+pristine 30 个 `.cs` 逐字节一致、`git diff -- src` 0 字节 ⇒ 按 §252
+三重证伪、不 A/B 不归因、不改 `expected` 凑绿。
+最终两轮 `mut320h.log`／`mut320i.log` 都是 **`RED=8 GREEN=0 OTHER=0`、
+`ALL DISCRIMINATING`**、逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各
+`503 / 0 / 0`，pristine 30 个 `.cs` 逐字节还原、`git diff -- src` 0 字节；
+`src` **一行没改**（连续第七十九片）。
+
+**第 189 次整份**：全量冷构建 `Dsh.slnx --no-incremental` 0 警告 0 错误，
+45 工程 **`6023` / 5 / 0**（总 `6028`），逐行相加＝合计，只动
+`Dsh.AgentLoop.Tests` 一格 500 → **503**、其余 44 格逐位一致（与第 188 次
+`dsh-tests-188.log` 对撞 `changed count: 1`；刷表后 `compare_baseline_196.py`
+报 `✅ 所有已测工程逐位一致`）；`slnx` 91 ＝ 42 ＋ 49 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「私有件」挡不住公开泛型入口**：`RunWithInitiator` 私有，但
+  `WithInitiator<T>` / `WithoutInitiator<T>` 让 `T` 可以是任何类型 ⇒ 造情形不需要
+  改生产代码，也不需要「第二个真实调用方」。
+- ⚠️ **「已有 20 余条判据」要数到格**：实为 12 条，且全是 `Task`／同步档；
+  按观察点拆，`ValueTask`／`ValueTask<T>`／自定义 awaitable 三格零命中。
+- ⚠️ **否定断言的「挂住」不能靠 `Task.Yield()` 的偶然时序**：
+  首轮 `missed` 是判据自己的假绿，改钉有界窗口，不收 `expected` 凑绿。
+- ⚠️ **变异让排空「永久挂住」不会变成整轮 TIMEOUT**：判据的有界窗口
+  （`Task.WhenAny` + 1 秒）让它当场红，且不留悬挂进程。
+- ⚠️ **宽变异红单进 Yield 时序竞态 ⇒ 按 §315 三次换落点、旧红单不搬**：
+  终版不碰 `Task` 分支与排空闸门，红单稳定、零 collateral，`UNSTABLE` 全空集
+  —— 不借全量 `FLAKY` 吞真红。
+- ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：`C256` 行为欠账收口
+  但仍保持 `gap`。
+- ⚠️ **余账**：上游 spec 支线余账仍 **0**；其余 28 条 `gap`／361 条 `accepted`
+  复核、h 账 1343／1754、B3.5 MAF 外壳／B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**，不虚报「全部完成」。
