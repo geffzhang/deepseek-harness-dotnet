@@ -39551,3 +39551,78 @@ M3 失败之后禁用后续 refresh ⇒ **只红 T1**。
   其余四个 `*Core` 仍是具名拒绝。上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §333 —— 差异账 `C026`：派生缓存 key 的形状与失效三条判据
+
+**选片**：§332 后按建议先看轻量片 `D4`。⚠️ **侦察结论：现在不能落** ——
+验收 `03-acceptance.md:306/307` 的「装饰链形状」与「遥测旁带性」
+在本仓 `src/` 里**没有任何实现**（`AIAgentBuilder`／`MafTelemetrySink` 都不存在），
+「开/关遥测，行为事件序列逐条一致」此刻判就是**结构恒真**；
+按「不给恒真结论配假实现」不写空 sink 凑片。
+另外 `D4` 在 `differences.jsonl` 里**根本没有条目**（验收表引用了一个不存在的号）——
+按「形状差写明等价物、不新增号」只在账本记这个不一致，不动差异账。
+⇒ 转向 `C026.test` 规划的 `SessionCacheKeyTests.cs`（验收 `03-acceptance.md:304`
+「前缀改写失效」），它只需要 key 值对象、不需要完整缓存实现。
+
+**⚠️ 判重**：全仓 `src/`／`test/` 里没有 `SessionCacheKey`／`IsStaleFor`／
+`PrefixHash` 的任何实现或判据；`C026.test` 另一半
+`tests/Dsh.Session.Tests/SingleWriterProjectionTests.cs` 仍是规划。
+`C026.decision` 的 key 组成：dsh 日志前缀哈希 ＋ MAF 包版本 ＋ schema 版本，
+前缀改写或版本变化即丢弃重建、不做尽力合并。
+
+**落码**（`src/Dsh.Agent.Maf/SessionCacheKey.cs`）：三属性 `record`
+（`PrefixHash`／`MafVersion`／`SchemaVersion`）＋ `Value`（三项用 `|` 拼的逐字形状）
+＋ `IsStaleFor`（三项**逐项**比较，故意不复用 `record.Equals`，
+让每一项失效都能被单独观察、单独变异）＋ `Create`（三项都不许空串）。
+⚠️ `prefixHash` 由 `Dsh.Session` 侧算好后传入，本类**不引用** `Dsh.Session`
+—— 不给外壳新增跨工程依赖。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/SessionCacheKeyTests.cs`，
+`Dsh.Agent.Maf.Tests` 18 → **21**、单类 3/3、整工程 21/0/0/0）：
+T1 `AKeyCarriesThePrefixHashAndBothVersionsVerbatim` —— **只钉**线上形状：
+`Value == "p1|1.28.0|v4"` 逐字（不用常量自证）＋三属性逐位相等。
+T2 `AForkedPrefixAlwaysInvalidatesTheKey` —— **只钉**前缀改写：
+四档 `["p1","p2-forked","p3-migrated","p1"]` 的 `IsStaleFor` 逐位
+`[false,true,true,false]`；最后一档是正对照（只认完全相等、
+不是「见过一次改写就永远失效」，也不做尽力合并）。
+T3 `EitherVersionChangeInvalidatesTheKey` —— **只钉**两个版本档：
+全同／MAF 版本变／schema 版本变三档逐位 `[false,true,true]`。
+
+**变异**（`_mut333.py`，3 条定向，全落 `SessionCacheKey.cs`）：
+M1 `Value` 丢掉 `PrefixHash` ⇒ **只红 T1**；
+M2 `IsStaleFor` 丢掉前缀比较 ⇒ **只红 T2**；
+M3 `IsStaleFor` 丢掉两个版本比较 ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`、`problems=0`、还原后 21/21 全绿 ⇒
+**`ALL DISCRIMINATING`**（每条恰好红一条且互不重叠）。
+
+**⚠️ 诚实边界（不标 `resolved`）**：本片是 **key 层的契约判据（单元）**，
+`IAgentSessionCache`、三个 session `*Core`、验收 303「清空缓存后重跑输出逐字节一致」
+与会话侧单写者投影**仍未落地**；`C026` 保持 `accepted`。
+按「单元判据 ≠ 入口判据」，这里不冒充缓存真入口已收口。
+
+**第 201 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6056` / 5 / 0**
+（总 `6061`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 18 → 21、
+其余 45 格逐位一致（与第 200 次重跑基线 `dsh-tests-200b.log` 对撞
+`changed count: 1`；刷表后 `compare_baseline_196.py` 报逐位一致）；
+`slnx` 93 ✓；`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「没有实现」时先判结构恒真**：`D4` 两格没有 sink／builder，
+  写空实现凑片只会造出一条永远绿的判据；宁可换族。
+- ⚠️ **验收表引用了不存在的差异号也是线索**：`D4` 无差异账条目，
+  按不新增号的纪律只记账、不补号。
+- ⚠️ **逐项比较而不是复用 `record.Equals`**：三项各自失效都要
+  能被单独变异打中，否则拿不到 `ALL DISCRIMINATING`。
+- ⚠️ **属性组合 ≠ 固定单点**：前缀四档、版本三档都逐位相等，
+  且每条配「完全相等 ⇒ 不失效」正对照。
+- ⚠️ **`C026` 只改记 `test`、保持 `accepted`**；key 层单元判据
+  不等于缓存真入口已落地，如实记余账。
+- ⚠️ **余账（如实）**：`D4` 装饰链／遥测、`C030` 三幕剧编排、
+  `TurnOwnershipTests.cs`、`SessionCacheDiscardTests.cs`、
+  `SingleWriterProjectionTests.cs`、`AbortedSentinelTests.cs`、
+  `AIFunction` 形状、`DshToolAdapter`／`MafTelemetrySink`、
+  CI 的 `aot` 车道真发布构建、跨边界降级记录未落地；
+  其余四个 `*Core` 仍是具名拒绝。上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
