@@ -37967,3 +37967,174 @@ M6（两行都不注册）与 M7（名字对调）也各自零 collateral。
   ⇒ 正对照改用全新世界，不照抄夹具的 `Isolate`。
 - ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：
   `C363`／`C324` 保持 `gap`，`C359` 闭合，三者口径一致。
+## §315 —— 差异账 `C348`：`agent/request-error` 封闭两态的三条
+
+**选片（§198 第三十二次回头重判，差异账 `gap` 逐格复核的第四片）**。
+§314 之后继续盘 30 条 `gap`。**`C348` 的 `decision` 写「已接受」
+而 `status` 留 `gap`**（账本自相矛盾，与 `C359`／`C324` 同款）；
+`test` 只有 `05-roadmap.md §237`，明写「判据要等『消费流 + 重试』那一片」。
+**那一片早已落码**：B1.4 重试（§38）以及 `StepStreamingTests`／
+`FailedTurnSettlementTests`／`LateRetryCancellationTests` 的一大批
+`AgentEventNames.RequestError` 行为判据都在。
+⇒ **「判据要等的那一片」过时了**；但按 §198「旧理由过时 ≠ 旧结论错」
+仍要逐格核到 `ReactLoopAgent` 的判定处。
+
+**⚠️ 欠的那一格是类型形状，不是行为**。全仓 `test/` 里
+`RequestErrorAction` 的引用全是「返回 Retry ⇒ 重发／返回 NoRetry ⇒ 不重发」
+的行为判据；没有一条判过「两态是 `NoRetryRequestErrorAction`／
+`RetryRequestErrorAction` 两个 sealed record、经 `object?[]` 边界后
+`Assert.IsType` 能读回、`SettleAsync` 把缺席归一化成具名错误、
+判定处按具体类型窄化」。这正是 `C348` 的 `cause` 在论证的事：
+联合事例过不了 `case T`／`Assert.IsType` 读不到 ⇒ 本仓才不用 C# 15 联合。
+顺带发现 `what` 里的类型名还停在旧名 `RetryRequest`／`FailRequest`。
+
+**⚠️ 探针先于判据（§305），真入口四档实测**（临时探针插在
+`FailedTurnSettlementTests` 复用其私有夹具，跑完按字节删除、
+宿主文件未进 diff）：
+① 把 `RequestErrorAction.Retry` 装进 `object?` ⇒
+`boxed=RetryRequestErrorAction`、`payload=AgentRequestErrorPayload`、
+`requests=2 reasons=CompletedTurnEnd`；
+② 返回 `null` ⇒ `agent/error` 里是
+`a waterfall listener for this agent event returned null, not a RequestErrorAction`，
+真入口照常收口不抛；
+③ 返回 `"bogus"` ⇒ 同一句换成 `returned String, not a RequestErrorAction`；
+④ 返回自定义 `sealed record CustomAction : RequestErrorAction` ⇒
+`requests=1 reasons=ErrorTurnEnd`（是基类但不是 `RetryRequestErrorAction`，
+判定处 `action is not RetryRequestErrorAction` 把门关上）。
+
+**⚠️ 不是既有同族判据的重复，逐一点名**：
+① `StepStreamingTests` 的四条 `agent/request-error` 判据判重发次数、
+载荷身份与取消时序；
+② `FailedTurnSettlementTests.ACompletedRecoveryWithoutAnActionLeavesTheFailedTurnTerminal`
+判「`return next()` 落到 NoRetry」的行为（本片把它当**正对照**，不重复报数）；
+③ 该文件的类注释只是**提到**「`SettleAsync` 对 null 会抛」，从未断言文案
+—— **夹具注释出现过 ≠ 观察点判过**；
+④ `LateRetryCancellationTests` 判「一边说重试一边取消」；
+⑤ `PreCommitSettlementVetoTests`／`ThrownValueSettlementTests` 判别的接缝。
+⇒ 全仓没有「具体类型 + object? 边界 + 缺席归一化 + 按类型窄化」这条链。
+
+**落点**：`test/Dsh.AgentLoop.Tests/RequestErrorActionShapeTests.cs`
+新建 **3 条** `[Fact]`（自带 private `DriverStack`／`CustomAction`／
+`ScriptedAdapter` 与整套驱动夹具；491 → **494**、单类 3/3、
+整工程 494/0/0/0）＋
+`porting/scripts/mut_request_error_action_shape.py`
+（骨架**第三十九次** `importlib` 复用；`TOTAL_FLOOR = 494`，
+**一份** pristine `src/Dsh.AgentLoop` 共 30 个 `.cs`，
+8 条变异落在 `RequestErrorAction.cs`／`AgentEvents.cs`／
+`ReactLoopAgent.cs`）；`src` **一行没改**（连续第七十四片），
+差异 **404 不变**（无新号）。
+
+**三条判据（按观察点拆，各配独立正对照）**：
+① `RetryAndNoRetryAreConcreteRecordsThatSurviveTheObjectBoundary`：
+两态是不同实例、不同 sealed 具体类型；把 `Retry` 显式装进
+`object?` 边界后 `Assert.IsType<RetryRequestErrorAction>` 读得回，
+`SendAsync` 之后才断言（不放在会被瀑布收住的监听器里）；
+Retry 档 `requests=2`＋`CompletedTurnEnd`、NoRetry 档
+`requests=1`＋`ErrorTurnEnd`（属性组合 ≠ 固定单点）。
+② `TheWaterfallTurnsAbsenceAndWrongShapesIntoNamedErrors`：
+null／`"bogus"` 两档各得一条具名 `InvalidOperationException`
+（文案逐字含 `returned null, not a RequestErrorAction`／
+`returned String, not a RequestErrorAction`）；
+`next()` 档为成功路径正对照。**⚠️ 首版照「零 agent/error」写正对照
+实测红**：失败回合本来就会发一条 `LlmError`，按 §198「按实测写形状」
+改成「没有形状归一化错误 ＋ 原 `LlmError` 原样收口 ＋ 一条请求 ＋
+`ErrorTurnEnd`」，不照抄消息序列。
+③ `TheDecisionNarrowsOnTheConcreteRetryTypeNotTheBaseBrand`：
+自定义 `CustomAction`（是基类但不是 Retry）⇒ 不重发、`ErrorTurnEnd`；
+同一套夹具下真正的 `RetryRequestErrorAction` ⇒ 重发、`CompletedTurnEnd`。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：
+上游 `{ kind: 'retry' } | undefined` 里「不重试」是**没有值**；
+本仓把它搬进类型里的 `NoRetryRequestErrorAction`（`decision` 明写「已接受」，
+是形状选择、不是行为差）。「联合事例读不到」改钉「record 子类经
+`object?` 边界后 `Assert.IsType` 能逐字读回」；
+「判定处用模式匹配的具体类型」改钉「长得像但具体类型不对的自定义子类不重发」。
+测试侧只复用既有驱动夹具，生产零改动、不新增差异号。
+
+**变异**：`--check` 8 锚点各唯一（`RETRY_VALUE`／`NORETRY_VALUE`／
+`TYPED_ARM`／`DEFAULT_ARM`／`INNERMOST`／`DECISION` 整段锚定）。
+第一轮 `mut315a.log`：首版 M2／M6／M7／M8 改到了「是否重发」这条全局判定上
+（把 `NoRetry` 写成 Retry 类型、判定处换基类品牌、废掉异步监听器一臂、
+最内层 `next()` 改 Retry），于是全工程那些单趟失败脚本的既有判据
+**无限重发**、`WhenIdleAsync` 挂住 ⇒ `RED=4 GREEN=0 OTHER=4`
+（4 条 TIMEOUT，首版日志另存 `mut315a-first.log`）。
+按 §198「TIMEOUT 换落点、收窄到只碰目标分支」把四条全换成
+**不改判定行为**的窄变异（default 臂是否抛、两静态值是否为 null／
+同一实例、失败消息是否原样），旧红单一条不搬。
+重跑后：**`RED=8 GREEN=0 OTHER=0`、8 条 `missed=[]`**，
+5 组同因 `extra` 共 22 条（全是既有判据），其中 1 条按 §252
+三重证伪判为不稳定族移出 ⇒ `COLLATERAL` 最终收 **21** 条；
+两处 `extra` 由 `ast.literal_eval` 解析后逐位对撞一致；
+BASELINE／RESTORE 各 `494 / 0 / 0`。
+⚠️ **21 条 `extra` 全部是既有判据**（重试行为、前步改写、
+错误归一化），不是本片 T1–T3 ⇒ 按 §303 先例进 `COLLATERAL`
+（M1 3／M2 0／M3 3／M4 0／M5 8／M6 3／M7 0／M8 4）。
+⚠️ 确认轮第一次 M5 的
+`ACodedErrorAndAPlainExceptionTakeOppositeHalvesOfTheSettlement`
+首轮偶发红、确认轮与单变异串行复跑 `mut315m5.log` 都稳定不红
+⇒ 按 §252 三重证伪从 `COLLATERAL["M5"]` **精确删除**、
+放进 `_FLAKY_NAMES`、差集放回 `UNSTABLE["M5"]`，
+不冒充判别性证据（§305／§309／§312 先例）；
+首次确认轮日志另存 `mut315b-first.log`。
+零 `missed` ⇒ 其余 8 条 expected 一条都不收窄。
+⚠️ M8 的 4 条 extra 含 §310／§255 的既有错误归一化判据，
+不冒充判别性证据；`UNSTABLE` 从第一轮起按标号与 `COLLATERAL` 做差集。
+⚠️ 首版 4 条 TIMEOUT 是本片最贵的一课：**改「是否重发」的全局判定
+会让全工程单趟失败脚本无限重发**，不是「判据挂住」而是「变异把循环
+改成了死循环」；换落点后每条变异都只碰类型形状／文案／边界读回。
+确认轮 `mut315b.log`：**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，
+逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `494 / 0 / 0`；
+`src` 与 pristine 30 个 `.cs` 逐字节一致、`git diff -- src` 为 0 字节。
+M2／M4／M7 零 collateral 是最窄三个方向：
+M2「default 臂不抛」与 M4「只改文案」是同一臂两个方向的互补改写，
+M7（NoRetry 写成 null）只碰 T1 的形状格。
+M1／M3／M6 是 `Retry` 静态值三个方向（写成 NoRetry 类型／指向
+NoRetry 实例／写成 null），与 M7 一起把两个具名值钉死；
+M5（同步返回值抹成 null）与 M8（失败消息写错）是宽变异，
+如实标 `RED-BUT-COLLATERAL`。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **6008 通过 / 5 跳过 / 0 失败**（总计 **6013**），
+逐行相加＝合计；**只动 `Dsh.AgentLoop.Tests` 一格 491 → 494**，
+其余 44 格逐位一致（与第 183 次 `dsh-tests-183.log` 逐格对撞，
+`changed count: 1`）。整份**首跑一次全绿**
+（`dsh-tests-184.log`，`[FAIL]` 计数 0），无冷构建偶发红 ⇒ 按 §252 不触发自愈。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**。第 **184** 次刷新记录插在
+第 183 次之前，`| 494 |` 历史行插在同名旧行 `| 491 |` 之前；
+`03-acceptance.md` 同步推进到 §315。
+⚠️ **`C348` 经 `diff_register.py update --status resolved` 闭合**：
+`what`（旧类型名归位）／`decision`／`test` 同步改记，
+`status` 由 `gap` → **`resolved`** ⇒ 差异账 **404 条、
+30 → 29 条 `gap`、13 → 14 条 `resolved`、361 条 `accepted` 不变**。
+与 `C359` 同口径：只有「绿灯 ＋ 无形状差（`decision` 写已接受）」
+两条同时成立才标 `resolved`；`C363`／`C324` 因形状差仍在保持 `gap`。
+
+### 余账
+
+- 上游 spec 支线余账仍 **0**（§311 已归零），本片**不动 `it` 余账**；
+  这是按「差异账 `gap` 逐格复核」口径选的第四片。
+- 差异账 **404 条、29 条 `gap`**：其余 29 条 `gap` 与 361 条 `accepted`
+  的复核、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、`C362`，
+  以及 B3.5 MAF 外壳、B4 收尾、B5 协议服务都仍在。
+- ⚠️ **不虚报「全部完成」**：行数口径 ≠ 验收通过率；
+  「少一条 `gap`」只表示这一格的类型形状判据闭合，不等于移植完成。
+
+### 本片留下的判据
+
+- ⚠️ **「判据要等的那一片」过时 ≠ 那一格已被判过**：
+  消费流与重试的**行为**判据早落了，欠的是**类型形状**那一格；
+  逐格核到 `ReactLoopAgent` 的判定处才算数。
+- ⚠️ **「夹具注释出现过 ≠ 观察点判过」**：
+  `FailedTurnSettlementTests` 的类注释写过 `SettleAsync` 对 null 会抛，
+  但从未断言那句文案 —— 注释不是判据。
+- ⚠️ **「已接受」＋`status: gap` ＝ 状态没刷**（`C359` 先例第二例）；
+  `what` 里的旧类型名也是账本过期信号。
+- ⚠️ **正对照别照抄消息序列**：首版把 `next()` 档写成「零 agent/error」
+  实测红（失败回合本来发 `LlmError`），按实测改钉等价后果。
+- ⚠️ **断言写在动作后果上**：监听器里的断言会被瀑布收住，
+  要把 `object?` 值带出来、`SendAsync` 之后再判。
+- ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：
+  `C363`／`C324` 保持 `gap`，`C359`／`C348` 闭合，四者口径一致。
