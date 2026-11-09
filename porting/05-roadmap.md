@@ -38429,3 +38429,143 @@ M3／M6 只改文案，M7 只删一次结算，M8 只改移交的码；
   与清理挂在哪根 fiber，判重别把参数名当观察点。
 - ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：
   `C361` 行为欠账收口但仍保持 `gap`，与 `C363`／`C324`／`C357` 同口径。
+## §318 —— 差异账 `C333`：工具结果那一支出站渲染停在 64 层，三条真入口判据
+
+**选片（§198 第三十五次回头重判，差异账 `gap` 逐格复核第七片）**。
+§317 后仍是 **404 条 = 361 `accepted`／29 `gap`／14 `resolved`**，逐格过完 29 条。
+`C333` 的 `test` 停在「规划：test/Dsh.Ai.Tests 加一条（5,000 层工具结果经
+`ContainerJson` 渲染）」，但 `ContainerJsonTests` 的 64/65 边界与
+`RequestProjectionTests` 的超深拒绝早就落码 ⇒ **账本自相矛盾**。
+§312 还把 `C333` 归到「收口要改生产代码，与『`src` 0 改动』冲突」的一类，
+而 §317 刚把同一句对 `C361` 证伪过。按 §198「旧判断被证伪后回头重判它压住的
+其它族」逐格核：**消除 64 层上限确实要改生产代码**（这一句对 `C333` 仍成立，
+「旧理由过时 ≠ 旧结论错」），但「`test` 停在规划」这一半不需要 —— 欠的是真入口判据。
+⚠️ 同批候选全数过完：`C334` 的 `JsonlGeneration.SameValue` 三处调用点输入形状有界、
+构造不出 64 层以上用例（结论未变，本片不动）；`C256` 的 `RunWithInitiator` 是私有件、
+`AgentInitiatorTests` 已有 20 余条边界判据；`C332` 的 `JsonNode?` 类型限制仍在；
+`C264` 的 `cause` 虽过时（`ApprovalService`／`SandboxPolicyService` 已有装载期
+`Parse`）但 `AgentLoop` 仍未接 ⇒ 都不在本片选。
+
+**探针先于判据（§305）实测**（临时 `_Probe318.cs`，跑完即删、未进交付 diff）：
+`ContainerJson.MaxDepth = 64`；64 层恰好进请求、65 层起（含 100／5,000）一律
+`TooDeep` ⇒ `DSH_CHAT_CLIENT_UNSUPPORTED_REQUEST`，文案逐字
+`tool result nests deeper than 64 levels (or contains a cycle); refusing rather
+than overflowing the stack`；**`failure.Depth` 实测是 65**（守卫在第 65 层短路，
+不是 5,000，按实测写形状）；循环引用走同一码、不可序列化类型走
+`DSH_CHAT_CLIENT_UNSUPPORTED_CONTENT`；工具参数支的文案前缀是
+`tool-call arguments`。
+⚠️ 旧 `decision` 写「`TooDeep` 映射成 provider 侧的 `UNSUPPORTED_CONTENT`／
+`INVALID_REQUEST` 两个不同错误码」与当前代码不符：本层是
+`UNSUPPORTED_REQUEST`／`UNSUPPORTED_CONTENT`，`DeepSeekWire.WriteTool` 的
+schema 落点才是 `UNSUPPORTED_CONTENT`（`INVALID_REQUEST` 在
+`DeepSeekSerializer` 的附件映射备注里）。
+
+**判重逐一点名**：
+① `Dsh.Ai.Tests/ContainerJsonTests.cs` 四条是**单元**判据（`TryEncode` 的
+64/65 边界、循环引用、原子性），从不进 `ChatRequestProjection`；
+② `RequestProjectionTests.Project_WhenToolArgumentsNestTooDeeply_…` 与
+`…ContainOpaqueType_…` 判的是**工具参数**支
+（`FunctionCallContent` → `"tool-call arguments"`），不是
+`ChatRequestProjection.cs:385` 的**工具结果**支
+（`FunctionResultContent` → `"tool result"`）；
+③ `Project_WhenToolMessageHasOneResult_…` 只用字符串结果，不碰非字符串渲染；
+④ `ClrJsonTests`／`SessionEventSnapshotTests`／`RunCodeDeepArgumentsTests` 判的是
+会话侧「深度不设限」，与出站侧是两条独立路径。
+**全仓没有「5,000 层工具结果经 `RenderResult` → `DshChatClientJson` →
+`ContainerJson` → provider 请求」这条真入口链。**
+
+**判据**：`test/Dsh.Ai.ChatClient.Tests/OutboundToolResultDepthTests.cs` 三条，
+`Dsh.Ai.ChatClient.Tests` **96 → 99**、单类 3/3、整工程 99/0/0/0，
+`src` 0 改动、差异 404 不变。
+① `AFiveThousandLevelToolResultIsRejectedOnlyWhenItReachesTheOutboundRequest`：
+5,000 层工具结果在真入口被拒，逐字钉码、`tool result` 前缀、两句文案、
+`failure.Kind == TooDeep` 与 `failure.Depth == 65`；配「截到 64 层的同一棵树
+能进请求」的正对照。
+② `TheOutboundBoundaryAcceptsExactlySixtyFourLevelsAndRefusesSixtyFive`：
+边界两档各自跑完并对比，64 层文本真的落在请求的 `ToolResultMessage` 上
+（以 64 个右花括号收尾、含叶子，钉住整棵树没被截断），65 层换成明确拒绝；
+配浅值 `{"ok":true}` 成功路径正对照。
+③ `TooDeepAndOpaqueToolResultsKeepOppositeOutboundCodes`：
+循环引用（`TooDeep`）与不可序列化类型（`OpaqueType`）落到两个不同的码、
+两句不同的文案，都不冒充工具参数支的 `tool-call arguments`；
+配字符串结果 `done` 的成功路径正对照。
+期望值一律用逐字字面量，**不拿 `ContainerJson.MaxDepth`／
+`DshChatClientErrorCodes.*` 当 oracle** —— 改常量会让期望与实际一起变。
+⚠️ 一次实测修正：T2 首版照探针印象写 `EndsWith("leaf")` 实测红 ——
+64 层字典的文本以 64 个右花括号收尾、叶子在中间；按 §198「按实测写形状」
+改钉「整棵树都写进了请求」的逐位后果。
+⚠️ 编译坑：`xUnit2009` 禁止 `Assert.True(x.StartsWith(...))` ⇒ 换成
+`Assert.StartsWith`／`Assert.EndsWith` 两参数版本。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：
+上游这一格是 `JSON.stringify`、深度只受内存限制；本仓 `ContainerJson` 保留
+`MaxDepth = 64`，且它有独立的失败语义（两类失败映射成两个不同码）。
+上限仍在 ⇒ **`C333` 保持 `gap`**，本片只收口「`test` 停在规划」的行为判据
+欠账，不虚报形状一比一（`C363`／`C324`／`C357`／`C361` 同口径）。
+
+**变异**：`porting/scripts/mut_outbound_tool_result_depth.py`，骨架**第四十二次**
+复用，`TOTAL_FLOOR = 99`，两份 pristine `src/Dsh.Ai` 23 ＋
+`src/Dsh.Ai.ChatClient` 6 ＝ **29** 个 `.cs`；8 条落在 `ContainerJson.cs`（3）／
+`DshChatClientJson.cs`（3）／`ChatRequestProjection.cs`（2）；`--check` 8 锚点唯一。
+8 条 8 红 ALL DISCRIMINATING；第一轮 M1 按实测收 expected（循环引用在 33 层仍被 TooDeep 拒）、5 组 extra 共 6 条既有 RequestProjectionTests 判据按分组补进 COLLATERAL，原始 -M*.txt 与日志 failed 对撞无 hidden 真红，确认轮逐条 missed=[] extra=[]。
+⚠️ **不放宽 `depth > MaxDepth` 守卫** —— T3 用循环引用，`ContainerJson` 靠这道
+守卫把循环变成可捕获的 `TooDeep`；放宽会让 exe 栈溢出、连汇总行都没有
+（§194 的 Θ(depth²) 同族）。M1 改为**收紧**到 32，安全且直接让 64 层翻。
+M5／M6 是同一处两段码的互补改写，M7／M8 只碰 `RenderResult` 的两支。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **6017 通过 / 5 跳过 / 0 失败**（总计 **6022**），
+逐行相加＝合计；**只动 `Dsh.Ai.ChatClient.Tests` 一格 96 → 99**，
+其余 44 格逐位一致（与第 186 次 `dsh-tests-186.log` 逐格对撞，`changed count: 1`）。
+⚠️ **报数别默认只动 `Dsh.AgentLoop.Tests`**（§311 教训）：本片落在
+`Dsh.Ai.ChatClient.Tests`。
+⚠️ **整份首跑有 1 条 `C294` 冷构建偶发红**（`Dsh.AgentLoop.Tests` 报
+`Failed: 1`，症状 `service "llm" has no isolation label`；账本 §284 等多次记过，
+骨架 `c294_names` 就按这个串识别）：同一 exe 无变异连跑 **3 次 2 红 1 绿**、
+`git diff -- src` 0 字节、本片判据落在另一个工程 ⇒ 按 §252 证伪因果、
+不 A/B 不归因。**自愈重跑整份一轮**（`run_tests_exe_196.py` 追加日志、
+`report_196.py` 取每工程最后一次汇总行）后 **45 工程全绿**；
+逐格对撞只有那一格 `Failed: 1 → 0`，`changed count` 仍是 **1**
+（`Dsh.Ai.ChatClient.Tests` 96 → 99）。与 §284 同款，不冒充判别性证据。
+`report_196.py` 报数、刷表后 `compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`；
+`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓；
+`diff_register.py check` **404 条、硬错误 0**。第 **187** 次刷新记录插在
+第 186 次之前，`| 99 |` 历史行插在表格顶部（紧挨 `| 500 |` 之前；
+表格按片倒序，不同工程不找同名旧行）；`03-acceptance.md` 同步推进到 §318。
+
+⚠️ **`C333` 经 `diff_register.py update` 改记、保持 `gap`**：
+`decision`（按实测纠正两个错误码名、撤销「只是登记让下次读到」的旧句、换成
+「行为判据欠账已收口、形状差仍在」）／`test`（从「规划」刷成三条真入口判据＋
+变异脚本＋既有单元与会话侧判据）／`what`／`cause` 同步改记。
+**旧结论仍对、旧理由部分错了**：消除上限要改生产代码，但 `test` 不需要等。
+`resolved` 只在绿灯＋无形状差时标；`C363`／`C324`／`C357`／`C361` 保持 `gap`，
+`C359`／`C348` 已闭合，六者口径一致。
+
+### 余账
+
+- 上游 spec 支线余账仍 **0**（§311 已归零），本片**不动 `it` 余账**；
+  这是按「差异账 `gap` 逐格复核」口径选的第七片。
+- 差异账 **404 条、29 条 `gap`**（本片不改 `status`）：其余 28 条 `gap`
+  与 361 条 `accepted` 的复核、h 账 1343／1754、`AppBoot` 偶发红、
+  `C338` 另一半、`C362`，以及 B3.5 MAF 外壳、B4 收尾、B5 协议服务都仍在。
+- ⚠️ **不虚报「全部完成」**：行数口径 ≠ 验收通过率；
+  「收口一条 `gap` 的行为判据欠账」不等于移植完成。
+
+### 本片留下的判据
+
+- ⚠️ **「收口要改生产代码」要分两半核**：§312 那句对 `C333` 的**结论**（消除
+  上限要改 `src`）仍对，但被它压住的「`test` 停在规划」不需要改生产代码；
+  §317 对 `C361` 是结论也错，两者不能照抄同一句。
+- ⚠️ **「单元判据 ≠ 入口判据」又中一次**：`ContainerJsonTests` 判的是算法，
+  真入口是 `ChatRequestProjection.RenderResult`；两条路径共享编码器，
+  但只有后者判得到「工具结果支」的 `what` 文案与请求里的那条消息。
+- ⚠️ **同一条接缝 ≠ 同一格观察点**：`tool result` 支与
+  `tool-call arguments` 支落到同一个 `DshChatClientJson.Write`，
+  但 `what` 参数不同、既有判据只覆盖了参数支。
+- ⚠️ **按实测写形状、别照抄深度数字**：5,000 层树的 `failure.Depth` 是 **65**
+  （守卫短路），64 层渲染文本的结尾是 64 个右花括号而不是叶子。
+- ⚠️ **变异别放宽「把循环变成可捕获失败」的那道守卫**：
+  放宽会让 exe 栈溢出、连汇总行都没有；收紧才是窄且安全的方向。
+- ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：
+  `C333` 行为欠账收口但仍保持 `gap`，与 `C363`／`C324`／`C357`／`C361` 同口径。
