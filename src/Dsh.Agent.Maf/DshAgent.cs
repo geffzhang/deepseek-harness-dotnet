@@ -1,5 +1,6 @@
 namespace Dsh.Agent.Maf;
 
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
@@ -27,6 +28,21 @@ public sealed class DshAgent : AIAgent
 
     /// <summary>Agent Card / 能力矩阵用的描述。</summary>
     public const string AgentDescription = "dsh agent loop (B3.5 shell; turn semantics owned by dsh)";
+
+    private readonly IChatClient? _chatClient;
+
+    /// <summary>无客户端的骨架：五个 <c>*Core</c> 仍显式拒绝（§324 的判据靠它作正对照）。</summary>
+    public DshAgent()
+    {
+    }
+
+    /// <summary>接上 dsh 的流式边界（<c>IChatClient</c>），由宿主注入。</summary>
+    /// <param name="chatClient">流式出口；回放适配器与 <c>DshChatClient</c> 都实现它。</param>
+    public DshAgent(IChatClient chatClient)
+    {
+        ArgumentNullException.ThrowIfNull(chatClient);
+        _chatClient = chatClient;
+    }
 
     /// <inheritdoc />
     public override string Name => AgentName;
@@ -61,13 +77,42 @@ public sealed class DshAgent : AIAgent
         CancellationToken cancellationToken = default) =>
         throw NotWired(nameof(RunCoreAsync));
 
-    /// <inheritdoc />
-    protected override IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(
+    /// <summary>
+    /// 真增量：模型流每到一个 <c>ChatResponseUpdate</c> 就 <c>yield</c> 一个
+    /// <c>AgentResponseUpdate</c>，**不缓冲、不等流结束、不走非流式聚合**（<c>C029</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 上游 SharpClaw 的做法是先 <c>await RunCoreAsync</c> 拿完整响应、再用
+    /// <c>ToAgentResponseUpdates()</c> 拆成假增量；那会让首字节时延变成整段流的时长。
+    /// 本仓直接复用 <c>DshChatClient.GetStreamingResponseAsync</c> —— 它的注释明写
+    /// 「想断言首个增量早于流结束，必须走这一条」，而且内部就是一次流一个状态。
+    /// </para>
+    /// <para>
+    /// ⚠️ 本片**不投影** <paramref name="options"/>（<c>AgentRunOptions → ChatOptions</c>
+    /// 是后续片的接缝），这里显式传 <see langword="null"/>，不是「已经对上了」。
+    /// <paramref name="session"/> 同理：会话派生缓存属 <c>C026</c>，尚未落地。
+    /// </para>
+    /// </remarks>
+    protected override async IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(
         IEnumerable<ChatMessage> messages,
         AgentSession? session = null,
         AgentRunOptions? options = null,
-        CancellationToken cancellationToken = default) =>
-        throw NotWired(nameof(RunCoreStreamingAsync));
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        if (_chatClient is null)
+        {
+            throw NotWired(nameof(RunCoreStreamingAsync));
+        }
+
+        await foreach (var update in _chatClient
+                           .GetStreamingResponseAsync(messages, null, cancellationToken)
+                           .WithCancellation(cancellationToken)
+                           .ConfigureAwait(false))
+        {
+            yield return new AgentResponseUpdate(update);
+        }
+    }
 
     private static NotSupportedException NotWired(string member) =>
         new($"DshAgent.{member} is not wired until the B3.5 implementation slice (C025); "

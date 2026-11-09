@@ -38967,3 +38967,65 @@ M3 把 `RunCoreStreamingAsync` 改成 `AsyncEnumerable.Empty`（静默成功）�
   `DshAgent` 五个 `*Core` 仍是显式拒绝。上游 spec 支线余账仍 0；29 条 `gap`／
   361 条 `accepted` 复核、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**，不虚报「全部完成」。
+
+## §325 —— 差异账 `C029`：`RunCoreStreamingAsync` 真增量三条
+
+**选片**：§324 落完 `Dsh.Agent.Maf` 骨架后，按 B3.5 验收表唯一要求「断言时序」的一格
+接 `C029`。`03-acceptance.md:301` 写的是「首个 `AgentResponseUpdate` 在模型流结束**之前**
+产出（断言时序，不是断内容）」；`C029` 的 `decision` 明写「先 yield 再算，禁止
+buffer-then-convert」。
+
+**关键查证（不另造类型）**：本仓 `DshChatClient.GetStreamingResponseAsync` 已经返回
+`IAsyncEnumerable<ChatResponseUpdate>`，而且它的注释直说「想断言『首个增量早于流结束』
+这类性质，必须走 `GetStreamingResponseAsync`」；1.28.0 的 `AgentResponseUpdate` 有
+`AgentResponseUpdate(ChatResponseUpdate)` 构造 ⇒ **逐条包装即可**，不需要自建流类型，
+也不需要把 `StreamChunk` 再投影一遍。`GetResponseAsync` 自己就是「跑完整条流再聚合」，
+正好是 `C029` 明令禁止的那条路。
+
+**实现**（`src/Dsh.Agent.Maf/DshAgent.cs`）：新增 `IChatClient` 构造注入；
+**无参构造保留**（§324 的骨架判据靠它作正对照）。`RunCoreStreamingAsync` 改成
+`async IAsyncEnumerable`，`await foreach` 源流、`yield return new AgentResponseUpdate(update)`。
+⚠️ 本片显式**不投影** `AgentRunOptions → ChatOptions`（传 `null`）、不接管 `session`
+（`C026` 派生缓存未落地）—— 注释写明是「本片不接管」，不是「已经对上了」。
+五个 `*Core` 里其余四个仍抛具名 `NotSupportedException`。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/StreamingIncrementalityTests.cs`，
+`Dsh.Agent.Maf.Tests` 3 → **6**、单类 3/3、整工程 6/0/0/0）：
+T1 `TheFirstUpdateArrivesBeforeTheModelStreamEnds` —— 脚本化 `IChatClient` yield 一个
+chunk 后挂在 `TaskCompletionSource` 闸门上；`Task.WhenAny` + 1 秒有界窗口确认闸门放行**前**
+已拿到首个 update；正对照 `SourceEnded == false`（源确实还开着），放行后确认流正常收尾。
+T2 `EveryChunkIsProjectedAsItArrives` —— 三档各自一道闸门，逐位确认「到达一个就产出一个」
+且文本逐字对应（属性组合 ≠ 固定单点），每档都断言源未结束。
+T3 `StreamingNeverAwaitsTheBufferedNonStreamingPath` —— 替身的非流入口带哨兵且真的抛，
+加上 `agent.RunAsync` 仍抛 `DshAgent.RunCoreAsync` 的显式拒绝，两条正对照证明
+「流式没走非流」不是因为那条路被绕过。
+
+**变异**（`_mut325.py`，3 条定向，落点都在 `RunCoreStreamingAsync` 方法体）：
+M1 改成「先收集全部 update 再逐个 yield」（buffer-then-convert，上游 SharpClaw 的形状）
+⇒ 红 T1+T2、**T3 绿**（无闸门的源会跑完，聚合后仍吐得出 `live`，这是实测形状）；
+M2 把逐位投影换成累积文本 ⇒ **只红 T2**（最窄的一格）；
+M3 把流式改走 `GetResponseAsync` 非流聚合 ⇒ 三条全红（替身哨兵冒出来）。
+三条 `RED=3 GREEN=0 OTHER=0`、逐条 `missed=[] extra=[]`、还原后 6/6 全绿。
+⚠️ 三条都重建（改的是生产代码，与 §324 的配置面变异不同）；按实测收 expected，不凑绿。
+
+**第 193 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6032` / 5 / 0**
+（总 `6037`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 3 → 6、
+其余 45 格逐位一致（与第 192 次 `dsh-tests-192.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报「所有已测工程逐位一致」）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **真增量的牙齿在闸门上，不在内容上**：断言「源还没结束就已经收到 update」，
+  只查文本或条数都会被 buffer-then-convert 蒙过去。
+- ⚠️ **有界等待 + 正对照**：`Task.WhenAny` + 1 秒，且必须同时断言 `SourceEnded == false`；
+  否则「源一开始就结束」也能绿。
+- ⚠️ **复用已有边界，不另造类型**：`DshChatClient` 的流 + `AgentResponseUpdate(ChatResponseUpdate)`
+  就够了；另造一套 `DshStreamUpdate` 会让形状差越滚越大。
+- ⚠️ **`C029` 只改记 `test`、保持 `accepted`**：它是形状选择（形状照抄、语义不照抄），
+  不是待闭合的缺口；绿灯不等于要标 `resolved`（本条本来就不是 `gap`）。
+- ⚠️ **余账**：`AgentRunOptions → ChatOptions` 投影、`session`／`C026` 派生缓存、
+  `C027` 内置函数循环关闭、`DshToolAdapter`／`IAgentSessionCache`／`DshCapabilities`／
+  `MafTelemetrySink` 仍未落地；其余四个 `*Core` 仍是显式拒绝。
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
