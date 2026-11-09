@@ -39848,3 +39848,88 @@ M3 反序列化往 StateBag 塞 `authoritative` ⇒ **只红 T3**。
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §337 —— `C026`：`IAgentSessionCache` 旁挂派生缓存部件
+
+**选片**：§336 后按上一轮建议 ② 落真缓存，把 §333 的
+`SessionCacheKey` 失效判据接到真实存取路径上。
+
+**⚠️ 行号按实测更正**：验收表里「缓存可丢弃性」是
+`03-acceptance.md:307`、「前缀改写失效」是 `:308`；
+历史 §333 章节写的 `:304` 其实是表头分隔行，不是判据行。
+按「不改写历史数字、给旧章节加时效标注」只在此注明，不回头改历史章节。
+
+**设计依据**：`07-agent-runtime-maf.md` D2 与 `C026.decision` ——
+旁挂缓存 keyed by 日志前缀哈希 ＋ MAF 包版本 ＋ schema 版本；
+尾部追加可复用，**前缀改写（fork/修复/迁移）或版本变化即丢弃重建，
+不做尽力合并**。形状等价物：参考 A 的
+`MafSessionStateStore.LoadOrCreateAsync` 是异步落盘 store，
+本片只做进程内缓存，故用同步 `Get`／`Store`／`Clear`。
+
+**⚠️ 判重**：全仓 `src/`／`test/` 此前只有 `SessionCacheKey`
+（§333 的纯值对象），没有任何缓存接口或实现；§335 只判句柄创建、
+§336 只判序列化往返。§333 的 key 第一次有了真消费者。
+`MafBaselineTests` 骨架正对照一条没改（实测仍 3/3）。
+
+**落码**（`src/Dsh.Agent.Maf/AgentSessionCache.cs`）：
+`IAgentSessionCache`（`Get`／`Store`／`Clear`）＋
+`InMemoryAgentSessionCache`（字典按 `key.Value` 分槽，
+命中后再用 `SessionCacheKey.IsStaleFor` 作**独立 oracle**逐项复核）。
+双保险的理由：`Value` 是三项用 `|` 拼出来的字符串，
+分隔符歧义下只比分槽字符串会把两份不同 key 的缓存「尽力合并」——
+正是 `C026.decision` 明令禁止的。
+⚠️ 三处旧备注同步改（`DshCapabilities`／`SessionCacheKey`／
+`DshDerivedSession`）：「`IAgentSessionCache` 仍在余账里」已不成立。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/AgentSessionCacheTests.cs`，
+`Dsh.Agent.Maf.Tests` 27 → **30**、单类 3/3、整工程 30/0/0/0）：
+T1 `AStoredSessionIsReturnedByReferenceForItsOwnKey` —— **只钉**按引用取回
+同一份派生物（`Assert.Same`）；正对照真 MAF 类型身份。
+T2 `AForkedPrefixOrVersionChangeNeverReusesAnEntry` —— **只钉**失效四档
+逐位 `[true,false,false,false]`：完全同 key（正对照）／fork 前缀／
+MAF 包版本变／schema 版本变，后三档都不许「尽量复用」。
+T3 `AClearedCacheIsDiscardableButStillReusable` —— **只钉**可丢弃且可重建：
+清空前非空（正对照）→ `Clear()` 后为 null → 同 key 重新存仍可取回
+（正对照：不是把缓存永久废掉）。
+
+**变异**（`_mut337.py`，3 条定向，全落 `AgentSessionCache.cs`）：
+M1 `Store` 存一份新句柄（丢引用）⇒ **只红 T1**；
+M2 `Get` 改成只比 `PrefixHash` 的「尽力合并」⇒ **只红 T2**
+（版本变化档被错误复用）；
+M3 `Clear()` 变成 no-op ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`、`problems=0`、还原后 30/30 全绿 ⇒
+**`ALL DISCRIMINATING`**。M2 直接对应 `C026.decision` 的
+「不做尽力合并」，不是为凑红而造的变异。
+
+**⚠️ 诚实边界（不标 `resolved`）**：本片只落**缓存部件本身**，
+`DshAgent.CreateSessionCoreAsync` 仍按 §335 每次新建、不查缓存 ——
+接进去会改变 §335 的「每次新建」既有正对照，留下一片单独处理。
+验收 307 的「清空缓存后重跑同一会话，**输出逐字节一致**」
+需要 `RunCoreAsync`，仍未落地；本片只收口
+「可丢弃／可重建／前缀改写与版本变化即失效」这一半。
+`C026` 保持 `accepted`。
+
+**第 205 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6065` / 5 / 0**
+（总 `6070`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 27 → 30、
+其余 45 格逐位一致（与第 204 次重跑基线 `dsh-tests-204b.log` 对撞
+`changed count: 1`；刷表后 `compare_baseline_196.py` 报逐位一致）；
+`slnx` 93 ✓；`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **独立 oracle 不是摆设**：分槽字符串可能被「尽力合并」绕开，
+  命中后必须再逐项比一次；M2 是这条的直接反证。
+- ⚠️ **属性组合 ≠ 固定单点**：失效四档逐位相等，
+  只判「fork 会 miss」抓不到版本变化被错误复用。
+- ⚠️ **否定断言配成功路径正对照**：清空后为 null 必须由
+  「清空前非空」与「重建后可取回」两条夹住，否则整条缓存被废掉也全绿。
+- ⚠️ **新部件不自动等于接线**：落 `IAgentSessionCache` 时
+  明确不碰 `CreateSessionCoreAsync`，避免悄悄改变既有正对照。
+- ⚠️ **旧备注随落码一起改**：三处「仍在余账里」同步改掉。
+- ⚠️ **余账（如实）**：创建路径接入缓存、`RunCoreAsync`、
+  验收 307 的输出逐字节一致、`C030` 三幕剧编排／`ParallelLimitTests.cs`、
+  `AbortedSentinelTests.cs`、`D4` 的 `MafTelemetrySink`／`AIAgentBuilder`、
+  `AIFunction` 形状、`DshToolAdapter`、`N006` 的 Native AOT 发布构建、
+  跨边界降级记录未落地。上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。

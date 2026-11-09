@@ -17,7 +17,8 @@ public enum DshRuntimeLane
 /// <summary>能力矩阵里逐格声明的能力项。</summary>
 /// <remarks>
 /// ⚠️ 这是**车道准入声明**，不是「部件已交付」的清单：B3.5 的
-/// <c>IAgentSessionCache</c>／三幕剧编排／<c>MafTelemetrySink</c> 等仍在余账里。
+/// 三幕剧编排／<c>MafTelemetrySink</c>／<c>AIAgentBuilder</c> 等仍在余账里
+/// （§337 的 <c>IAgentSessionCache</c> 已落部件，但声明仍不等于交付）。
 /// 声明的意义是「这条车道允许不允许」，交付状态另由差异账管。
 /// </remarks>
 public enum DshCapability

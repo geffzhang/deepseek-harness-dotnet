@@ -20,7 +20,9 @@ using Microsoft.Agents.AI;
 /// <para>
 /// ⚠️ **诚实边界**：§336 起 <c>SerializeSessionCoreAsync</c>／
 /// <c>DeserializeSessionCoreAsync</c> 已接线（只往返本句柄的 <see cref="Key"/>）；
-/// <c>RunCoreAsync</c> 仍是具名拒绝，<c>IAgentSessionCache</c> 与验收 303
+/// §337 起 <c>IAgentSessionCache</c> 已落部件，但**尚未接入**
+/// <c>CreateSessionCoreAsync</c>（接入会改变 §335 的「每次新建」正对照）；
+/// <c>RunCoreAsync</c> 仍是具名拒绝，验收 303 的
 /// 「清空缓存后重跑输出逐字节一致」仍未落地。
 /// </para>
 /// </remarks>
