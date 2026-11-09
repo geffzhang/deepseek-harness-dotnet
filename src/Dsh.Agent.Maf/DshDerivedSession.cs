@@ -18,8 +18,8 @@ using Microsoft.Agents.AI;
 /// 前缀被改写或版本变化 ⇒ key 失效 ⇒ 丢弃重建，不做尽力合并。
 /// </para>
 /// <para>
-/// ⚠️ **诚实边界**：本片只接 <c>CreateSessionCoreAsync</c> 一个入口。
-/// <c>SerializeSessionCoreAsync</c>／<c>DeserializeSessionCoreAsync</c>／
+/// ⚠️ **诚实边界**：§336 起 <c>SerializeSessionCoreAsync</c>／
+/// <c>DeserializeSessionCoreAsync</c> 已接线（只往返本句柄的 <see cref="Key"/>）；
 /// <c>RunCoreAsync</c> 仍是具名拒绝，<c>IAgentSessionCache</c> 与验收 303
 /// 「清空缓存后重跑输出逐字节一致」仍未落地。
 /// </para>

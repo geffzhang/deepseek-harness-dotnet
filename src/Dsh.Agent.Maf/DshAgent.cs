@@ -18,6 +18,9 @@ using Microsoft.Extensions.AI;
 /// ⚠️ §335 起 <c>CreateSessionCoreAsync</c> 在注入 <c>SessionCacheKey</c> 后接线
 /// （返回 <c>DshDerivedSession</c>）；骨架无注入时仍按原样具名拒绝，
 /// 于是 §324 的正对照不用改。
+/// ⚠️ §336 起 <c>SerializeSessionCoreAsync</c>／<c>DeserializeSessionCoreAsync</c>
+/// 也接线（只往返 <c>SessionCacheKey</c>，不写 StateBag）；当前仅余
+/// <c>RunCoreAsync</c> 与无客户端时的 <c>RunCoreStreamingAsync</c> 仍拒绝。
 /// </para>
 /// <para>
 /// ⚠️ 1.28.0 比 1.23 线多了 Name/Description 两个抽象属性，
@@ -79,15 +82,67 @@ public sealed class DshAgent : AIAgent
     protected override ValueTask<JsonElement> SerializeSessionCoreAsync(
         AgentSession session,
         JsonSerializerOptions? jsonSerializerOptions = null,
-        CancellationToken cancellationToken = default) =>
-        throw NotWired(nameof(SerializeSessionCoreAsync));
+        CancellationToken cancellationToken = default)
+    {
+        if (session is not DshDerivedSession derived)
+        {
+            throw new ArgumentException(
+                "DshAgent can only serialize a DshDerivedSession", nameof(session));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // 只写缓存 key，**不写 StateBag**：后者一旦落盘，日志与缓存就会各说一套。
+        // 手写 Utf8JsonWriter 而不是 JsonSerializer.SerializeToElement，
+        // 是为了不依赖反射序列化（本仓 IsAotCompatible=true、警告即错误）。
+        using var buffer = new System.IO.MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("prefixHash", derived.Key.PrefixHash);
+            writer.WriteString("mafVersion", derived.Key.MafVersion);
+            writer.WriteString("schemaVersion", derived.Key.SchemaVersion);
+            writer.WriteEndObject();
+        }
+
+        using var document = JsonDocument.Parse(buffer.ToArray());
+        return new ValueTask<JsonElement>(document.RootElement.Clone());
+    }
 
     /// <inheritdoc />
     protected override ValueTask<AgentSession> DeserializeSessionCoreAsync(
         JsonElement serializedState,
         JsonSerializerOptions? jsonSerializerOptions = null,
-        CancellationToken cancellationToken = default) =>
-        throw NotWired(nameof(DeserializeSessionCoreAsync));
+        CancellationToken cancellationToken = default)
+    {
+        if (serializedState.ValueKind != JsonValueKind.Object)
+        {
+            throw new ArgumentException(
+                "serialized session state must be a JSON object", nameof(serializedState));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var key = SessionCacheKey.Create(
+            RequiredString(serializedState, "prefixHash"),
+            RequiredString(serializedState, "mafVersion"),
+            RequiredString(serializedState, "schemaVersion"));
+
+        return new ValueTask<AgentSession>(new DshDerivedSession(key));
+    }
+
+    private static string RequiredString(JsonElement state, string name)
+    {
+        if (!state.TryGetProperty(name, out var property)
+            || property.ValueKind != JsonValueKind.String)
+        {
+            throw new ArgumentException(
+                $"serialized session state is missing string '{name}'", nameof(state));
+        }
+
+        return property.GetString() ?? throw new ArgumentException(
+            $"serialized session state has a null '{name}'", nameof(state));
+    }
 
     /// <inheritdoc />
     protected override Task<AgentResponse> RunCoreAsync(

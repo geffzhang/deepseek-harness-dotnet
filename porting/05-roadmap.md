@@ -39760,3 +39760,91 @@ M3 `DshAgent` 加 `_cachedSession` 字段并复用实例 ⇒ **只红 T3**。
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §336 —— `C026`：派生会话句柄的序列化往返（两个 `*Core`）
+
+**选片**：§335 接上 `CreateSessionCoreAsync` 后按建议接下一对
+`SerializeSessionCoreAsync`／`DeserializeSessionCoreAsync`，
+把 §333 的 `SessionCacheKey` 做成派生句柄唯一往返的状态。
+
+**⚠️ 探针先行（§305）**：临时探针把 `SerializeSessionCoreAsync` 换成返回
+`{"probe":42}` 后实测 `agent.SerializeSessionAsync(session)` 返回的就是
+core 产出的 `JsonElement` **原样**（`Object`）—— MAF 1.28.0 公开入口
+**不自动包装、不注入 StateBag**。所以「只写三键」是可钉的形状，
+不是猜出来的。公开入口签名为
+`SerializeSessionAsync(AgentSession, JsonSerializerOptions?, CancellationToken)`／
+`DeserializeSessionAsync(JsonElement, ...)`。探针跑完即删。
+
+**⚠️ 判重**：既有 `MafBaselineTests` 只判三个公开入口
+（`CreateSessionAsync`／`RunAsync`／`RunStreamingAsync`）的拒绝，
+**没有**判过 Serialize/Deserialize；§335 的 `DerivedSessionTests` 也只判句柄创建。
+这两个真入口是第一次接线，骨架正对照一条没改（实测仍 3/3）。
+
+**落码**（`src/Dsh.Agent.Maf/DshAgent.cs`）：
+`SerializeSessionCoreAsync` 用 `Utf8JsonWriter` 手写三键
+（`prefixHash`／`mafVersion`／`schemaVersion`），**不写 StateBag**；
+手写 writer 而不是 `JsonSerializer.SerializeToElement`，
+是为了不依赖反射序列化（本仓 `IsAotCompatible=true`、警告即错误）。
+`DeserializeSessionCoreAsync` 严格校验对象与三键字符串后
+用 `SessionCacheKey.Create` 重建 `DshDerivedSession`；缺键/非字符串/空值
+一律抛具名 `ArgumentException`，不猜默认值。
+⚠️ 类注释与 `DshDerivedSession.cs` 的诚实边界注释同步改：
+「只接一个入口」已不成立，「仅余 `RunCoreAsync` 与无客户端时的
+`RunCoreStreamingAsync` 仍拒绝」才是现状。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/DerivedSessionSerializationTests.cs`，
+`Dsh.Agent.Maf.Tests` 24 → **27**、单类 3/3、整工程 27/0/0/0）：
+T1 `ASerializedDerivedSessionRoundTripsItsCacheKeyVerbatim` —— **只钉**端到端往返：
+`Key.Value == "p1|1.28.0|v4"` 与三项逐位；正对照 JSON 是 `Object`。
+T2 `SerializationWritesOnlyTheCacheKeyAndNeverTheStateBag` —— **只钉**写出形状：
+先故意往 StateBag 塞 `authoritative`（正对照 `Count == 1`），
+序列化后恰好三键、顺序即契约、值逐字。
+T3 `DeserializationProducesAFreshDerivedHandleWithoutAuthoritativeState` ——
+**只钉**读入：用**手工 JSON**（不经序列化），断言 `StateBag.Count == 0`、
+真 MAF 类型身份、缓存失效语义跨往返保真（`IsStaleFor` 两档正对照）。
+
+**⚠️ 三条按观察面拆开才有窄证据**：T1 走完整往返、T2 只序列化、
+T3 只反序列化（手工 JSON），于是 M1（读回 key 写成常量）打不到 T2/T3，
+M2（多写一个 StateBag 键）打不到 T1/T3，M3（读入时塞状态）打不到 T1/T2。
+
+**变异**（`_mut336.py`，3 条定向，全落 `DshAgent.cs`）：
+M1 `prefixHash` 读回写死 `"stale"` ⇒ **只红 T1**；
+M2 序列化多写 `stateBagCount` ⇒ **只红 T2**；
+M3 反序列化往 StateBag 塞 `authoritative` ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`、`problems=0`、还原后 27/27 全绿 ⇒
+**`ALL DISCRIMINATING`**。
+
+**⚠️ 诚实边界（不标 `resolved`）**：当前仅余 `RunCoreAsync` 与无客户端时的
+`RunCoreStreamingAsync` 仍具名拒绝；`IAgentSessionCache` 与验收 303
+「清空缓存后重跑输出逐字节一致」未落地。`C026` 保持 `accepted`。
+
+**第 204 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6062` / 5 / 0**
+（总 `6067`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 24 → 27、
+其余 45 格逐位一致（与第 203 次 `dsh-tests-203.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+⚠️ **首跑有偶发红，按不假绿口径重跑**：`dsh-tests-204.log` 里
+`Dsh.AgentLoop.Tests` 为 503/0/**1**/0（比基线少 1 通过），`Total` 不变；
+单独重跑干净（503/0/0/0）。本片只改 `Dsh.Agent.Maf` 与 `Dsh.Agent.Maf.Tests`，
+与该工程无关。整份**重跑** `dsh-tests-204b.log` 为 `6062/5/0`，
+以重跑日志作第 204 次基线并如实记这格偶发；不把带红的日志当绿灯。
+
+### 本片留下的判据
+
+- ⚠️ **公开入口会不会自动包装，必须实测**：若 MAF 会自动注入 StateBag，
+  「只写三键」的判据从一开始就错了。
+- ⚠️ **往返判据要拆成「写出」与「读入」两格**：共用一条链时
+  任何变异都会同时打红多条，拿不到 `ALL DISCRIMINATING`。
+- ⚠️ **否定断言配可写正对照**：先真往 StateBag 写一条，
+  再钉序列化结果里没有它，才不是「StateBag 本来就是空的」。
+- ⚠️ **AOT 纪律**：写出用手写 `Utf8JsonWriter`，不碰反射序列化。
+- ⚠️ **旧备注要跟着落码一起改**：`DshAgent` 类注释与
+  `DshDerivedSession` 的诚实边界都由 §335 的「一个入口」改到 §336 的现状。
+- ⚠️ **余账（如实）**：`RunCoreAsync`、`IAgentSessionCache`、验收 303、
+  `C030` 三幕剧编排／`ParallelLimitTests.cs`、`AbortedSentinelTests.cs`、
+  `D4` 的 `MafTelemetrySink`／`AIAgentBuilder`、`AIFunction` 形状、
+  `DshToolAdapter`、`N006` 的 Native AOT 发布构建、跨边界降级记录未落地。
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
