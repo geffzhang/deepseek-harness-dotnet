@@ -39240,3 +39240,81 @@ M1 宽变异只红 T1+T2、M2 只红 T2、M3 只红 T3、M4 只红 T1。
   CI 的 `aot` 车道发布构建、跨边界降级记录；其余四个 `*Core` 仍是具名拒绝。
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §329 —— 差异账 `C033`：`DshChatClient` 永不返回 `ConversationId` 的三条真入口判据
+
+**选片**：§328 后按建议接 `C033.decision` ① 的硬约束 ——
+`ChatClientAgentOptions.ThrowOnChatHistoryProviderConflict` 默认 `true`，
+一旦客户端回报 `ChatResponse.ConversationId` 且 Agent 配了 history provider 就直接抛；
+所以本仓 `DshChatClient` 必须**永不返回** `ConversationId`。
+`C033.test` 里 `ChatClientNeverReturnsConversationIdTests.cs` 仍是「规划」。
+
+**⚠️ 判重（按观察点数到格）**：全仓 `ConversationId` 判据逐格核过 ——
+① `test/Dsh.Ai.ChatClient.Tests/ResponseProjectionTests.cs:236`
+`Project_ShouldNeverSetConversationIdOrMessageId` 直接调 `ChatResponseProjection.Project`（单元）；
+② `RequestProjectionTests.cs:280` `Project_WhenConversationIdIsGiven_ShouldBecomeTheSessionId`
+直接调 `ChatRequestProjection.Project`（单元）；
+③ `test/Dsh.TestSupport.Tests/Llm/DshReplayChatClientTests.cs:48` 判的是**另一个实现**
+（回放客户端）。`ChatClientTests.cs` 里没有 `ConversationId` 判据。
+三条都**没有**经过 `DshChatClient.GetStreamingResponseAsync`／`GetResponseAsync`
+这条真入口 ⇒ 「单元判据 ≠ 入口判据」，本片钉的是整条链。
+
+**⚠️ 结构恒真 ≠ 没得判**：投影单元从不设置 `ConversationId`，只判「null」会恒真。
+牙齿放在**真入口可能被加回填**这一层：变异在 `DshChatClient.cs` 里把
+`request.SessionId` 写回 update／response，既有单元判据一条都不会红，
+只有这三条真入口判据会红（实测 `extra=[]`，坐实了这条判重结论）。
+
+**三条判据**（`test/Dsh.Ai.ChatClient.Tests/ChatClientConversationBoundaryTests.cs`，
+`Dsh.Ai.ChatClient.Tests` 99 → **102**、单类 3/3、整工程 102/0/0/0）：
+T1 `AStreamingTurnNeverReportsTheConversationIdBack` —— **只钉**流式出口：
+带 `ChatOptions.ConversationId = conv-7` 的一趟流里每个 update 的 `ConversationId`
+逐位为 `null`；正对照 `2` 条 update ＋ 文本 `a` 逐字。
+T2 `EachTurnProjectsItsOwnConversationIdIntoTheSessionId` —— **只钉**请求侧三档
+属性组合（给了 `conv-7` / 不给 / 换 `conv-9`）逐位映射到 `GenerateOptions.SessionId`
+＝ `["conv-7", null, "conv-9"]`；中间那档 `null` 承担「身份没有被客户端缓存、
+不会累积到下一趟」；正对照三趟都真发到了供应商（`Enumerations == 3`）。
+T3 `TheBufferedAggregateNeverReportsAConversationId` —— **只钉**非流式聚合出口
+`ChatResponse.ConversationId == null`；正对照 `response.Text == ok`。
+夹具复用既有 `ScriptedStream`（逐趟记录 `GenerateOptions`）／`Inputs`／`Collect`。
+
+**⚠️ 规划路径未采用（按实测改落点）**：`C033.test` 写的是
+`tests/Dsh.Agent.Maf.Tests/ChatClientNeverReturnsConversationIdTests.cs`，
+但被测对象 `DshChatClient` 住在 `Dsh.Ai.ChatClient`、夹具也在这个测试工程里；
+落在 MAF 测试工程会凭空多一层跨工程依赖。故落到 `Dsh.Ai.ChatClient.Tests`，
+并按「形状差写明等价物、不新增号」如实改记 `test`。
+
+**变异**（`_mut329.py`，3 条定向，全部落在 `DshChatClient.cs`、不碰投影单元）：
+M1 流式 update 回填 `request.SessionId` ⇒ 红 **T1+T3**；
+M2 真入口抹掉 `options.ConversationId` ⇒ **只红 T2**；
+M3 非流式聚合响应回填 `ConversationId` ⇒ **只红 T3**。
+三条 `RED=3`、逐条 `extra=[]`、`problems=0`、还原后 102/102 全绿。
+⚠️ **M1 是宽变异，按实测收红单、不虚报 `ALL DISCRIMINATING`**：
+实测 `ToChatResponse()` 会把 update 的 `ConversationId` 传到聚合响应，
+所以「非流式出口」不是独立一层、而是跟着流式 update 走 —— 这是本片的新发现，
+不是「判据串面」的失误。三条红单集合互不相同，判别性可验。
+⚠️ **本片不改 `src`**：`DshChatClient.cs` 被变异脚本还原后与 HEAD 逐字节一致。
+
+**第 197 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6044` / 5 / 0**
+（总 `6049`），逐行相加＝合计；只动 `Dsh.Ai.ChatClient.Tests` 一格 99 → 102、
+其余 45 格逐位一致（与第 196 次 `dsh-tests-196.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **判重要数到格**：三处既有 `ConversationId` 断言分别在投影单元／请求投影单元／
+  另一个客户端实现；「已有同族」不等于「真入口判过」。
+- ⚠️ **零 `extra` 是判重结论的证据**：变异只动真入口，既有单元判据一条没红。
+- ⚠️ **`ToChatResponse()` 会传播 `ConversationId`**：非流式出口跟着流式 update 走，
+  别把它当独立的一层来设计宽变异。
+- ⚠️ **规划里的落点不对就按实测改，并写明原因**（§328 同族教训）。
+- ⚠️ **`C033` 只改记 `test`、保持 `accepted`**：它是形状选择，不是待闭合的 `gap`。
+  `SessionCacheDiscardTests.cs` 与 `decision` 里另两条 MAF 陷阱
+  （state bag 不可作跨回合状态载体／SessionId 非法按损坏绑定失败整个回合）
+  仍停在规划。
+- ⚠️ **余账（如实）**：`C026` 派生缓存、`C030` 三幕剧编排、
+  `TurnOwnershipTests.cs`、`AbortedSentinelTests.cs`、`AIFunction` 形状、
+  `DshToolAdapter`／`IAgentSessionCache`／`DshCapabilities`／`MafTelemetrySink`、
+  CI 的 `aot` 车道真发布构建、跨边界降级记录未落地；其余四个 `*Core` 仍是具名拒绝。
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
