@@ -73,7 +73,7 @@
 | L5 `Dsh.AgentLoop` | C 的 `ProviderBackedAgentKernel`（借"循环该放哪"，不借"串行实现"，`C030`） | — | **自建**：双队列、三幕剧（预检串行 / 执行并行 ≤10 / 源序合成）、截断闸门 |
 | L5 `Dsh.Tools` | C 的 `IPermissionPolicyEngine` + `IApprovalService` 分层 | — | **自建** `DshToolExecutor`：策略判定 → 人工确认 → 审计事件，全程由 dsh 事件表达（`C024`） |
 | L5 `Dsh.SystemPrompt` | — | — | **自建**：分区装配，顺序由语料锁定 |
-| L5 `Dsh.Agent.Maf` | A 的七部件职责划分；C 的六个重写点 + 1.23.0 真实签名 | **主接线点** | **自建** `DshAgent : AIAgent`；基线 1.23.0；内置函数调用循环**关闭**（`C027`）；真增量（`C029`） |
+| L5 `Dsh.Agent.Maf` | A 的七部件职责划分；C 的六个重写点 + 1.23 线签名（1.28.0 须复核） | **主接线点** | **自建** `DshAgent : AIAgent`；基线 1.28.0；内置函数调用循环**关闭**（`C027`）；真增量（`C029`） |
 | L6 `Dsh.Boot` | — | — | **自建**四层 YAML 叠加 + `--dump-config`；输出即终态，无宿主配置映射 |
 | L6 `Dsh.Cli` | — | — | **自建**参数解析 + 纯文本 stream-json writer（`T004`/`T005`） |
 | L6 `Dsh.Sdk` / `Dsh.Acp` | C 的 `AcpStdioHost` NDJSON 帧循环（**不借方法表**，`N008`） | — | **自建**：JSON-RPC 方法表按 dsh 重建 |
@@ -101,7 +101,7 @@ S1–S9 关住的是"外部世界的变化"（供应商、存储、传输、沙�
 | S8 | 工具并行调度 | L5 `IToolScheduler` | 串行 / 并行上限 / 按完成顺序发事件 | ✅ 确定性调度器 | **自建**；末端执行由 `DshToolExecutor` 承担（审批/策略/审计），不再委托外部 |
 | S9 | 配置 schema | L2 `IConfigSchema<T>` | 校验器实现、默认值来源、错误文案语言 | ✅ 纯函数 | **自建**；错误形状 `{path,message}` 必须与上游逐字一致 |
 | ~~S10~~ | ~~插件桥~~ | ~~L6 `Dsh.PluginBridge`~~ | ~~dsh 插件 ↔ 宿主能力注册~~ | — | **已退役**：落位变更后无宿主 PluginKit 可桥。若将来要嵌入外部宿主，以 `Dsh.Hosting` 重新引入 |
-| S11 | Agent 外壳 | L5 `Dsh.Agent.Maf` 的 `DshAgent : AIAgent` | MAF 包版本（基线 1.23.0）、装饰链顺序、遥测后端、`AgentSession` 载体 | ✅ 自建回放适配器当 `IChatClient` | **自建**；借 A 的七部件职责划分与 C 的六个重写点；**回合不走 MAF** |
+| S11 | Agent 外壳 | L5 `Dsh.Agent.Maf` 的 `DshAgent : AIAgent` | MAF 包版本（基线 1.28.0）、装饰链顺序、遥测后端、`AgentSession` 载体 | ✅ 自建回放适配器当 `IChatClient` | **自建**；借 A 的七部件职责划分与 C 的六个重写点；**回合不走 MAF** |
 | S12 | 会话缓存 | L5 `IAgentSessionCache` | 缓存载体（`StateBag` / 内存 / 磁盘）、失效策略 | ✅ 内存字典 + 假时钟 | **自建**；借 A 的 `MafSessionStateStore` 模式，key 换成日志前缀哈希（`C026`） |
 
 ### S1 — LLM 调用入口（最关键的一条）

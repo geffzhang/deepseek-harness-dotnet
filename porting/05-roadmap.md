@@ -22,7 +22,7 @@
 | 会话模型 | 要与宿主 `Session`/`SQLite` 并存，按 profile 分流 | **只有一套**：追加日志是唯一真相 |
 | 插件模型 | Cordis 与 PluginKit 并存，需要桥接层 | **只有一套**：Cordis |
 | 配置 | 要映射到宿主 `GatewayConfig` | `--dump-config` 输出即终态，无需映射 |
-| MAF 版本 | 跟宿主（1.10.0） | **自己定（1.23.0）** |
+| MAF 版本 | 跟宿主（1.10.0） | **与 openclaw.net 一致（1.28.0）** |
 | 三个 C# 项目 | 一个是宿主、两个是分工参照 | **全部降为"实现参考"**，只借范式 |
 
 **这个变更让方案变干净，也让工作量变多。** 干净的收益在架构（少两套并存模型、少一层桥、少一层映射）；代价在工程（场景测试框架、工具执行链、CLI 骨架都要自己写）。
@@ -33,7 +33,7 @@
 
 - B0–B5 脊柱：插件内核、LLM 适配与流、会话日志与持久化、循环与工具、装配与 headless CLI、SDK/ACP 协议
 - T 测试基建：**自建**场景编排 / 回放 / 归一化（不再有现成框架可借，只能借结构与思路）
-- **Agent 外壳**：`Dsh.Agent.Maf`，按 MAF `AIAgent` 契约（基线 **1.23.0**）实现
+- **Agent 外壳**：`Dsh.Agent.Maf`，按 MAF `AIAgent` 契约（基线 **1.28.0**）实现
 - 落位：本仓自建 `Dsh.slnx` + 自有 `Directory.Build.props` / `Directory.Packages.props` / `global.json`
 - 四类证据 + 三本账 + 差异登记
 
@@ -65,7 +65,7 @@
 | **B1** LLM 适配与流 | `llm`(4,088)、`llm-deepseek`(4,008)、`llm-retry`、`token-meter` | 8,943 | B0 + T | ① **零凭据**跑通一次完整模型流（回放顶替 provider）；② 文本/reasoning/工具调用三类流与语料逐字节一致；③ 截断的半个工具调用**不执行**、全部返回错误；④ DeepSeek wire 形状由测试锁定（含 `max_tokens` 字段选择）；⑤ 边界适配 `IChatClient` 不丢 `Partial` 快照（`N005`） | 流式增量与"快照累积"语义；SSE 跨 chunk；截断语义；M.E.AI 粒度不匹配；自建 DI 组合根 |
 | **B2** 会话日志与持久化 | `core/session`(3,387)、`session-persistence-jsonl`(5,489)、`session-format` v0→v4、`session-projection`、`session-stats` | 16,860 | B1 | ① 会话写入→读出往返字节一致（含 zstd 解压后一致）；② 未知必需事件类型→**拒绝解释整份日志**，`ignorable` 例外；③ 尾部损坏→丢弃尾部+报告，不猜（`C028`）；④ v0–v3 历史日志能读并迁移到 v4；⑤ `persistence-schema.json` digest 结构校验通过；⑥ **日志是唯一写入口**，消息列表/统计/`AgentSession` 缓存都是投影（`S003` 已升级为全局规则） | 62 种事件类型 + 4 段迁移链；zstd 互读；修复路径的"不许猜"纪律 |
 | **B3** 循环·工具·提示词 | `core/agent`、`agent-loop`(2,738)、`tools`(5,802)、`system-prompt`、`scope`；**自建** `DshToolExecutor`（审批/策略/审计） | 11,175 + 约 2,000 | B2 | ① 双队列（steering / follow-up）轮询时机与上游一致；② 三幕剧并行工具执行：预检串行、执行并行 ≤10、结果按源序合成；③ 取消/超时/截断三条路径行为可区分；④ 事件按完成顺序、数据按源顺序；⑤ 提示词分区与工具声明顺序与上游一致；⑥ **自建**审批链：策略判定 → 人工确认 → 审计事件，全部由 dsh 事件表达（`C024`）；⑦ `ABORTED` 哨兵语义与上游一致 | 并发语义（Node 单线程 → 线程池）；事件顺序断言；哨兵语义；**审批/审计链从零写** |
-| **B3.5** MAF 外壳接线 | `Dsh.Agent.Maf`（`DshAgent : AIAgent`、`DshToolAdapter : AIFunction`、`IAgentSessionCache`、`DshCapabilities`、`MafTelemetrySink`） | 新增约 2,500–3,500（无上游对应） | B3 | ① `DshAgent` 能被 `AIAgentBuilder` 装饰链识别，`RunStreamingAsync` 输出 `AgentResponseUpdate` 流；② **真增量**：首个 update 早于流结束（`C029`）；③ **内置函数调用循环关闭**且截断时零执行（`C027`）；④ `AgentSession` 清空后重跑逐字节一致（`C026`）；⑤ 自定义 `AIContent` 块在 AOT 车道序列化往返无损（`N006`）；⑥ 遥测开关不改变任何行为事件顺序（`D4`）；⑦ 基线锁定 `Microsoft.Agents.AI` 1.23.0，无版本垫片（`N007`） | 基线 1.23.0 的 API 形状只能从同版本编译产物反证；MAF 升级改契约导致外壳重写；装饰链顺序错位 |
+| **B3.5** MAF 外壳接线 | `Dsh.Agent.Maf`（`DshAgent : AIAgent`、`DshToolAdapter : AIFunction`、`IAgentSessionCache`、`DshCapabilities`、`MafTelemetrySink`） | 新增约 2,500–3,500（无上游对应） | B3 | ① `DshAgent` 能被 `AIAgentBuilder` 装饰链识别，`RunStreamingAsync` 输出 `AgentResponseUpdate` 流；② **真增量**：首个 update 早于流结束（`C029`）；③ **内置函数调用循环关闭**且截断时零执行（`C027`）；④ `AgentSession` 清空后重跑逐字节一致（`C026`）；⑤ 自定义 `AIContent` 块在 AOT 车道序列化往返无损（`N006`）；⑥ 遥测开关不改变任何行为事件顺序（`D4`）；⑦ 基线锁定 `Microsoft.Agents.AI` 1.28.0，无版本垫片（`N007`） | 基线 1.28.0 的 API 形状只能由 1.28.0 包内 XML + openclaw.net 同版本用法反证（SharpClawCode 的 1.23 线证据已降级）；MAF 升级改契约导致外壳重写；装饰链顺序错位 |
 | **B4** 装配与 headless CLI | `boot/app-boot`(5,428)、`bundle/base`、`apps/cli`、`settings`、`credentials`；**自建**参数解析与输出通道 | 10,360 + 约 1,500 | B3（B3.5 可与 B4 并行） | ① profile/bundle/patch 四层叠加优先级与上游一致；② `--dump-config` 输出文本与语料一致（行序、缩进、id 排序）；③ **上游 headless golden 场景重放，session 日志与 stdout 逐行一致**（整条链总验收）；④ 无凭据 smoke 通过；⑤ 输出通道为纯文本 LF、无 ANSI/装饰（`T001`/`T004`）；⑥ headless 是 **stream-json 过程流**而非单次结果（`T005`） | 配置合并语义、YAML 宽松度、退出码与优雅关闭；CLI 骨架从零写 |
 | **B5** 协议服务 | `sdk/protocol+server+client`、`acp/acp` | 4,100 | B4 | ① JSON-RPC 方法表与通知集合与上游一致（通知必须省略 id）；② ACP `initialize/authenticate/session/new/list/resume/prompt/cancel` 全通（`N008`）；③ 取消与错误可区分；④ 用上游 SDK 客户端对接 C# 服务端跑通一次会话 | 传输层差异；id/null 语义；错误码映射 |
 | **B6+** 产品能力（可选） | `fs`/`shell`/`ssh`/`subprocess`/`sandbox`/`mcp`/`subagent`/`compaction`/`skill`/`workflow`… | ≈180,000 | B4 稳定 | 每个能力自带语料与线路形状测试 | 规模大但彼此独立 |
@@ -105,7 +105,7 @@ T ──► B0 ──► B1 ──► B2 ──► B3 ──► B4 ──► B5 
 E:\GitHub\deepseek-harness-dotnet\      ← 落位：本仓即解决方案根
 ├── Dsh.slnx                            # 自有解决方案
 ├── Directory.Build.props               # 自有工程基线（AOT/警告即错误/全局化）
-├── Directory.Packages.props            # 自有 CPM；Microsoft.Agents.AI = 1.23.0 单点锁定
+├── Directory.Packages.props            # 自有 CPM；Microsoft.Agents.AI = 1.28.0 单点锁定
 ├── global.json                         # SDK 版本固定
 ├── src/
 │   ├── Dsh.Infra/                      # L1 环境抽象（时钟/文件/进程/环境变量）+ 原子写
@@ -164,8 +164,8 @@ E:\GitHub\deepseek-harness-dotnet\      ← 落位：本仓即解决方案根
 | JSON | `System.Text.Json` **源生成** + 手写转换器 | `TrimMode=link` 下反射序列化不可用（`C022`）。字段顺序与"缺席即省略"由转换器显式控制（`C013`/`S002`） |
 | 依赖注入 | `Microsoft.Extensions.DependencyInjection` + 自研 `Dsh.Cordis` | MEDI 提供组合根；Cordis 提供 effect 回滚、服务就绪时序、isolate/intercept |
 | 日志 | `Microsoft.Extensions.Logging.Abstractions` | 只做抽象，不绑后端 |
-| Agent 外壳 | `Microsoft.Agents.AI` **1.23.0** | 仅 `Dsh.Agent.Maf` 引用；不启用内置函数调用循环（`C027`） |
-| LLM 边界 | `Microsoft.Extensions.AI`（版本随 1.23.0 传递依赖） | 只在适配器边界使用；内部流类型仍是 dsh 的 `StreamEvent`（`N005`） |
+| Agent 外壳 | `Microsoft.Agents.AI` **1.28.0** | 仅 `Dsh.Agent.Maf` 引用；不启用内置函数调用循环（`C027`） |
+| LLM 边界 | `Microsoft.Extensions.AI`（版本随 1.28.0 传递依赖（10.11.0）） | 只在适配器边界使用；内部流类型仍是 dsh 的 `StreamEvent`（`N005`） |
 | HTTP | `HttpClient` + `Microsoft.Extensions.Http` | 显式设头、显式版本（`N001`）；连接池自己配 |
 | 压缩 | `ZstdSharp.Port` | 纯托管、无原生依赖；等价口径为解压后一致（`S001`） |
 | YAML | `YamlDotNet` | profile / patch 文件；宽松度差异需语料锁定 |
@@ -195,7 +195,7 @@ python <skill>/scripts/diff_register.py lint --dir porting
 
 漂移了 → **dsh 漂移必须决策并写记录**；其余六个记观察即可。
 
-> **B3.5 的额外开工项**：确认 `Directory.Packages.props` 里 `Microsoft.Agents.AI` 仍是 **1.23.0**，且没有第二处写版本号。这是唯一一条"版本不对就直接停工"的检查。
+> **B3.5 的额外开工项**：确认 `Directory.Packages.props` 里 `Microsoft.Agents.AI` 仍是 **1.28.0**、与 `openclaw.net/Directory.Packages.props:45` 一致，且没有第二处写版本号；并确认 `Microsoft.Extensions.AI.Abstractions` 为 1.28.0 nuspec 要求的 **10.11.0**。这是唯一一条「版本不对就直接停工」的检查。
 
 **收工**
 
@@ -248,7 +248,7 @@ dotnet publish src/Dsh.Cli/Dsh.Cli.csproj -c Release -r win-x64   # aot 车道
 | 归一化未对齐，golden 全红难归因 | 中 | 高 | T 批用上游样本自校验归一化，不通过不进 B1 |
 | **审批/审计链自建后与 dsh 语义漂移** | 中 | 高 | `C024` 的测试是"审批事件序列逐条一致"，不是"能批准"；用上游 `tool-*` 事件产消地图当检查表 |
 | **AOT 车道下反射写法当场失效** | 中 | 高 | 新增项目一律 `IsAotCompatible=true`，B0 起就在 `aot` 车道构建；源生成 JSON 强制 |
-| **MAF 基线 1.23.0 的 API 形状判断错** | 中 | 中 | 以同版本编译产物（`SharpClawCode`）与包内 XML 文档为证据；`N007` 不允许条件编译垫片 |
+| **MAF 基线 1.28.0 的 API 形状判断错** | 中 | 中 | 以同版本编译产物（`SharpClawCode`）与包内 XML 文档为证据；`N007` 不允许条件编译垫片 |
 | **MAF 升级改契约，外壳被迫重写** | 中 | 中 | 把所有 MAF 接触面收敛到 `Dsh.Agent.Maf` 一个项目，爆炸半径 = 1 个项目 |
 | **把实现参考当依赖用** | 中 | 高 | `00-reference.md` §5.2：不引项目、不引包、不共用 DTO。七条对照各配测试，误抄时必须变红 |
 | 上游 rc 期破坏性变更 | 高 | 中 | 每周 check（dsh 是硬门槛）；协议面变更立即跟进；台账记录每次漂移 |
@@ -1261,7 +1261,7 @@ flush 循环每轮取走槽里的值写一次，槽空退出。
 
 `Dsh.Config` 的二步，按"哪个缺口最堵路"排：
 
-1. **`Dsh.Agent.Maf`（B3.5 的前半）**：MAF 基线 1.23.0 一直没落地，而判据 ⑦（架构护栏）
+1. **`Dsh.Agent.Maf`（B3.5 的前半）**：MAF 基线（当时 1.23.0，现 1.28.0）一直没落地，而判据 ⑦（架构护栏）
    与 ⑧（线路级回放）都等它。这是 T 批留下的最大空档。
 2. **`Loader` 的 `baseUrl`**：上游 `Loader` 构造里 `if (config.baseUrl) ctx.baseUrl = ...`，
    本仓 `Context.BaseUrl` 已加但 `Loader` 没读它。小活，但少了它"配置文件引配置文件"这条

@@ -33,7 +33,7 @@
 |---|---|---|
 | A `openclaw.net` | 与本仓同构的工程基线（AOT + 源生成 + CPM）该怎么配 | 行为、版本（它的 MAF 是 1.10.0） |
 | B MAF | `AIAgent` / `AgentSession` 的真实契约 | 回合语义 |
-| C `SharpClawCode` | **同版本（1.23.0）的 API 形状活证据** + 七处已踩的坑 | 工程基线（C# 13 / 无 AOT / xunit 2.9.3） |
+| C `SharpClawCode` | **1.23 线的 API 形状历史证据**（本仓基线已升 1.28.0） + 七处已踩的坑 | 工程基线（C# 13 / 无 AOT / xunit 2.9.3） |
 | D `Thalos.NET` | **怎么让架构约束不靠自觉**（ArchUnitNET + Roslyn 扫描 + 契约测试基类） | 行为、依赖生态（ZeroAlloc 全家）、TFM（`net8.0;net10.0`） |
 | E `aihappey-agents` | **回放该落在 HTTP/线路层**；一个"方向刚好相反"的校准样本 | 行为、可运行性（**不能独立构建**）、TFM（`net11.0` rc） |
 | F `Cordis.NET` | **同一段 cordis 语义在 C# 里的第二种译法**；`docs/compatibility.md` 里"这段在 C# 里会撞什么"；"把上游原测试拉下来跑"的门禁思路 | 行为裁决权；`app-boot` / `profile-boot` / `apps/cli`（**它不覆盖**）；组合语义（`Cordis.Composition` ≠ 本仓 `ProfileContext`） |
@@ -111,20 +111,20 @@
 | 可构建性 | 可 | 可 | 可 | 可（本机 SDK 需匹配 `10.0.100`+`latestFeature`） | **不可独立构建**（缺 `E:\GitHub\aihappey-ai`） | 可 |
 | 许可证 | 见上游 `LICENSE` | MIT | MIT | MIT | 见上游 `LICENSE` | **MIT** |
 
-### MAF 基线：`Microsoft.Agents.AI` **1.23.0**（已定，单点锁定）
+### MAF 基线：`Microsoft.Agents.AI` **1.28.0**（2026-11-09 与 openclaw.net 对齐，单点锁定）
 
 | 项 | 值 |
 |---|---|
-| 本项目基线 | **1.23.0**，写在根 `Directory.Packages.props`，全仓唯一出处 |
-| 为何是 1.23.0 而不是更新的 1.25.0 | 七个参考里出现了**三个 MAF 版本**：1.10.0（A）/ 1.23.0（C）/ 1.25.0（D、E）——**F 不依赖 MAF**，不参与这个分歧。取 1.23.0 的理由是：① 它是**唯一有"同版本可编译证据 + 同一品类实现"双重支撑**的版本（`SharpClawCode` 直接实现 `AIAgent`）；② D、E 的 1.25.0 都是"产品框架"，**没有任何一个是逐字节等价实现**，它们的用法回答不了"外壳能不能不改写回合语义"这个我们最关心的问题；③ 1.25.0 的两条证据里，E 甚至靠 `NoWarn MAAIW001;MAAI001` 使用实验性 API，不能作为基线依据 |
-| 1.23.0 的 API 活证据 | `SharpClawCode` 的 `SharpClawFrameworkAgent : AIAgent` + `SharpClawAgentSession : AgentSession`（`base(AgentSessionStateBag)`）——**这是同版本的真实编译产物，比读源码猜签名可靠** |
-| 1.10.0 / 1.25.0 的位置 | 都是**对照**，不构成约束（`N007`）；1.25.0 另记一条版本漂移观察（`N009`） |
+| 本项目基线 | **1.28.0**，与 `openclaw.net/Directory.Packages.props:45` 一致，写在根 `Directory.Packages.props`，全仓唯一出处 |
+| 为何 2026-11-09 从 1.23.0 升到 1.28.0 | 用户显式决策：**与 openclaw.net 对齐**。上一版基线 1.23.0 的理由是「唯一有同版本可编译证据 + 同品类实现」（`SharpClawCode`），而 D/E 的 1.25.0 只是产品框架；现在 openclaw.net 已升到 1.28.0 且同组织双仓共用外壳基线，这构成「我们非升不可」的理由，不是「别人升了」的自动跟进（第三条纪律仍成立）。升级代价见下一行：1.23 线的活证据失效 |
+| 1.28.0 的 API 活证据 | `openclaw.net` 的 `Directory.Packages.props:45` ＋ 其 MAF 适配器（同组织、同版本、可编译）。⚠️ `SharpClawCode` 钉的是 1.23.0，**不再是同版本证据**，降级为「1.23 线的历史形状」；它记录的 `AIAgent` 受保护成员签名在 B3.5 开工前必须用 1.28.0 包内 XML 文档 + openclaw.net 用法逐条复核 |
+| 1.10.0 / 1.23.0 / 1.25.0 的位置 | 都是**对照**，不构成约束（`N007`）；1.25.0 另记版本漂移观察（`N009`）；1.23.0 于 2026-11-09 成为本仓的旧基线 |
 | 升级纪律 | 升级即换基线：改 `Directory.Packages.props` 一处 + 重跑 B3.5 验收表 + 记一行包版本变更。**不写条件编译垫片，不追求多版本兼容** |
-| 传递依赖 | `Microsoft.Extensions.AI` 的版本由 1.23.0 的包依赖决定，**不手写**。参考：`SharpClawCode` 在 1.23.0 下用 `Microsoft.Extensions.AI` 10.10.0 |
+| 传递依赖 | `Microsoft.Extensions.AI.Abstractions` 由 1.28.0 的 nuspec 决定（**10.11.0**），**不手写**；2026-11-09 已由 10.10.1 同步升级，并与 openclaw.net 一致。`CentralPackageTransitivePinningEnabled=true` 下写 10.10.1 会触发 NU1605 |
 
-> **一条必须说清的判断**：基线取 1.23.0 之后，"读 main 推断行为"从**禁止**变成**允许但需交叉验证**。理由是 main 与 1.23.0 的距离比与 1.10.0 的近得多。但"读 main 就直接下结论"仍是坏习惯——凡涉及受保护成员签名、序列化形状、`AIContent` 派生集合这三类，必须找一个同版本的编译产物（`SharpClawCode`）或包内 XML 文档来核。
+> **一条必须说清的判断**：基线升到 1.28.0 之后，「读 main 推断行为」仍是**允许但需交叉验证**。凡涉及受保护成员签名、序列化形状、`AIContent` 派生集合这三类，必须找同版本的可编译产物（`openclaw.net`）或 1.28.0 包内 XML 文档来核；`SharpClawCode`（1.23.0）只能当历史线索。
 
-> **1.25.0 出现之后要重申的一件事**：参考 D、E 都跑在 1.25.0 上，说明"1.23.0 → 1.25.0"这条路是通的（没有破坏性变更导致它们重写）。但它们**不是**我们升级的理由：基线升级的判据是"我们非升不可"，不是"别人升了"。这条判据写在 `07-agent-runtime-maf.md` 第九节。
+> **1.25.0 与 1.28.0 之后要重申的一件事**：参考 D、E 都跑在 1.25.0 上，说明 1.23 → 1.25 这条路通；但它们不是升级理由。2026-11-09 的升级是**用户显式决策**（与 openclaw.net 对齐），不是自动跟进；判据仍是「我们非升不可」，这条写在 `07-agent-runtime-maf.md` 第九节。
 
 ## 三、规模指纹（决定范围裁剪的硬数据）
 
@@ -199,7 +199,7 @@
 | 场景测试四件套 | A + C | A 的 `ScenarioHarness` / `ScenarioOracles` 结构，C 的"场景=数据、判定=插件、报告=产物"切分 | `01-baseline.md` §1.0 |
 | 回放适配器 | A | `TrajectoryReplay : IChatClient` 的**思路**（用 `IChatClient` 顶替真供应商），自写 `ReplayLlmAdapter` | `01-baseline.md` §1.0 |
 | Agent 接线七部件 | A | `MafAgentRuntime` / `MafAgentFactory` / `MafCapabilities` / `MafSessionStateStore` / `MafToolAdapter` / `MafTelemetryAdapter` / `MafJsonContext` 的职责划分 | `07-agent-runtime-maf.md` §3 |
-| `AIAgent` 重写点 | C | 六个重写点的分工 + **1.23.0 的真实签名样例** | `07-agent-runtime-maf.md` §5、`08-…` §3 |
+| `AIAgent` 重写点 | C | 六个重写点的分工 + **1.23 线签名样例（本仓 1.28.0 须复核）** | `07-agent-runtime-maf.md` §5、`08-…` §3 |
 | 自建工具循环的位置 | C | 借"在桥之下、供应商之上"的位置，不借实现（串行，`C030`） | `08-…` §4 |
 | 流事件字段集 | C | `ProviderEvent` 作 `StreamEvent` 字段完备性对照 | `08-…` §3 |
 | 目录即契约 | C | `SessionStorageLayout` 的思路 | `08-…` §3 |
@@ -232,7 +232,7 @@
 |---|---|---|---|
 | `dsh`（行为源） | 每 **周** `check` | 协议面漂移 → 必须跟进；否则"等价"会悄悄失效 | ✅ **硬门槛**：漂移即决策 |
 | `openclaw.net`（参考 A） | 每 **月** | **不影响**任何编译与行为；只在重新审视"工程基线/测试框架/接线范式"时有意义 | ❌ 参考 |
-| `agent-framework`（参考 B） | 每 **周** `check`，**但以 1.23.0 包为准** | 只在升级基线时跟进；仓库 main 漂移不构成行动理由 | ⚠️ 半门槛：升级基线时才看 |
+| `agent-framework`（参考 B） | 每 **周** `check`，**但以 1.28.0 包为准** | 只在升级基线时跟进；仓库 main 漂移不构成行动理由 | ⚠️ 半门槛：升级基线时才看 |
 | `SharpClawCode`（参考 C） | 每 **月** | 不影响编译与行为；但它**预告 MAF 版本迁移**（同版本跟进者） | ❌ 参考 |
 | `Thalos.NET`（参考 D） | 每 **月** | 不影响编译与行为；它换 MAF 版本是**第三个版本信号** | ❌ 参考 |
 | `aihappey-agents`（参考 E） | 每 **季** | 不影响编译与行为；且**不可独立构建**，漂移几乎没有可执行含义 | ❌ 参考（最低优先级） |
@@ -268,7 +268,7 @@
 | LLM wire 字段 | diff `docs/deepseek-llm-api-wire-extensions.md` | 请求被服务端拒绝 |
 | 配置 schema | diff `docs/config-catalog.md` | 用户 profile 无法加载 |
 
-**MAF 基线（`Microsoft.Agents.AI` 1.23.0 → 新版本）**
+**MAF 基线（`Microsoft.Agents.AI` 1.28.0 → 新版本）**
 
 | 面 | 检查方式 | 后果 |
 |---|---|---|
@@ -285,8 +285,8 @@
 |---|---|
 | A 的 `Directory.Build.props` | 我们抄的是它的属性组合；若它改了 AOT 策略，值得重读一次 |
 | A 的 `MafAgentRuntime` 七部件 | 接线范式是否演化 |
-| C 的 `SharpClawFrameworkAgent` | **MAF 1.23.0 的用法若变了，说明基线该动了** |
-| C 的 `Directory.Packages.props` | 它的 MAF / M.E.AI 版本是我们判断"1.23.0 生态是否还在"的温度计 |
+| C 的 `SharpClawFrameworkAgent` | **1.23 线的用法若变了，说明旧基线在动**（本仓已是 1.28.0，此项降级为历史观察） |
+| C 的 `Directory.Packages.props` | 它的 MAF / M.E.AI 版本是判断「1.23 生态是否还在」的温度计，**不再代表本仓基线** |
 | C 的七处务实简化 | 确认 `C028`–`C032`、`N008`、`T005` 的对照仍然成立 |
 | **D 的 `tests/*.Architecture/*`** | 护栏形态是否演化出我们没想到的规则类别 |
 | **D 的 `*ContractTests.cs`** | 契约测试形式是否演化（它是我们 `Dsh.TestSupport` 的蓝本） |
@@ -307,6 +307,7 @@
 | 2026-10-23 | SharpClawCode | — | `4ee795ef` | 首次锁定 | 无需处置；`check` 通过 |
 | **2026-10-23** | **落位变更** | 宿主 `openclaw.net` 内新增 `Dsh.*` | **本仓 `deepseek-harness-dotnet` 自建解决方案** | 项目布局、工程基线、复用资产、7 条差异的决策、T/B3/B4 工作量 | 见下 |
 | **2026-10-23** | **MAF 基线** | `Microsoft.Agents.AI` 1.10.0 | **1.23.0** | `Dsh.Agent.Maf`、`N007`、B3.5 | 见下 |
+| **2026-11-09** | **MAF 基线** | `Microsoft.Agents.AI` 1.23.0 | **1.28.0** | `Dsh.Agent.Maf`、`N007`／`N009`、B3.5、CPM 的 M.E.AI.Abstractions | 用户显式决策：与 openclaw.net 对齐；M.E.AI.Abstractions 10.10.1→10.11.0；SharpClawCode 不再是同版本活证据，改由 openclaw.net 提供；B3.5 开工前须复核 1.28.0 签名 |
 | **2026-10-23** | **三者定位** | 分工制（各管一段，段内有裁决权） | **参考制（均无裁决权）** | 全部文档的裁决规则 | 见下 |
 | **2026-10-23** | **参考数量** | 四个（一源三参考） | **六个（一源五参考）** | 同步频率、动工前 `check` 数（4→6）、验收的对照审计 | 新增 D `Thalos.NET` @`89d4bffa`、E `aihappey-agents` @`4263d835`；见下 |
 | **2026-10-23** | **架构纪律的落实方式** | `grep` 手工清单 + 自觉 | **`tests/Dsh.Architecture.Tests` 里会红的规则**（借 D） | `04-…` 自查项、`06-…` 引用约束表、`README.md` 动工前必做、`T` 批工作量 | 见下 |
@@ -399,6 +400,6 @@ python <skill>/scripts/reference_lock.py check \
 
 > 第二条纪律：**行为只有一个裁判，就是 dsh。** 参考项目里任何"更好的做法"，如果会改变可观察行为，一律不许采纳；如果只改变内部写法，才进入讨论。
 >
-> 第三条纪律：**MAF 的"最新"由 `Directory.Packages.props` 的那一行定义**（当前 1.23.0），不由仓库 main 定义。升级是一次显式决策，不是一个自动跟进。
+> 第三条纪律：**MAF 的"最新"由 `Directory.Packages.props` 的那一行定义**（当前 1.28.0），不由仓库 main 定义。升级是一次显式决策，不是一个自动跟进。
 >
 > 第四条纪律：**参考项目永远不构成"必须跟进"的理由。** 它们漂移了，记一行观察即可。

@@ -10,7 +10,7 @@
 |---|---|---|
 | `deepseek-harness`（`dsh`） | **行为源**：协议、事件、持久化格式、错误文案、顺序语义 | **dsh 说了算** |
 | `openclaw.net` | **实现参考 A**：C# 惯用法、工程基线属性组合、可借的部件形状 | 只在"这段 C# 该怎么组织"上说了算 |
-| `agent-framework/dotnet`（MAF） | **实现参考 B / Agent 底座**：`AIAgent` 契约（基线 **1.23.0**） | 只在"Agent 外壳长什么样"上说了算 |
+| `agent-framework/dotnet`（MAF） | **实现参考 B / Agent 底座**：`AIAgent` 契约（参考 B 当时 1.23.0；本仓现 1.28.0） | 只在"Agent 外壳长什么样"上说了算 |
 | `SharpClawCode` | **实现参考 C**：同品类同语言已成型的写法与已踩的坑 | **不算**——只作旁证，没有裁决权 |
 | `Thalos.NET` | **实现参考 D**：架构护栏与契约测试怎么写 | 只在"怎么验证"上说了算 |
 | `aihappey-agents` | **实现参考 E**：线路级回放落点、投影方向 | 只在"验证落在哪一层"上说了算 |
@@ -170,7 +170,7 @@
 E:\GitHub\deepseek-harness-dotnet\
 ├── Dsh.slnx                            # 自有解决方案，17 个 src 项目
 ├── Directory.Build.props               # 自有工程基线（借属性组合，理由自己写）
-├── Directory.Packages.props            # 自有 CPM；Microsoft.Agents.AI = 1.23.0 单点锁定
+├── Directory.Packages.props            # 自有 CPM；Microsoft.Agents.AI = 1.28.0 单点锁定
 ├── global.json
 ├── src/                                # 17 个项目，见 05-roadmap.md 第 3 节
 ├── test/                               # Dsh.TestSupport + Dsh.*.Tests + WireShape.*.Tests
@@ -209,7 +209,7 @@ E:\GitHub\deepseek-harness-dotnet\
 | 漂移处置 | **不改变行为基线**；只影响"我们借的形状是否还成立" |
 | 真正要跟的东西 | `Directory.Build.props` 的属性组合（AOT/全局化/警告即错误）、xunit.v3 与 NSubstitute 的版本节奏、源生成 JSON 的用法是否有新范式 |
 | 不跟的东西 | 它的业务能力、它的 `Session` 模型、它的插件模型、它的 CLI 命令面 |
-| 高危面（会影响"借的形状"） | `IServiceCollection` 组合根惯例、`Directory.Build.props` 的 AOT 设置、`Directory.Packages.props` 的 M.E.AI 版本（与 MAF 1.23.0 的传递依赖要对得上） |
+| 高危面（会影响"借的形状"） | `IServiceCollection` 组合根惯例、`Directory.Build.props` 的 AOT 设置、`Directory.Packages.props` 的 M.E.AI 版本（与 MAF 1.28.0 的传递依赖要对得上（10.11.0）） |
 
 ```bash
 python <skill>/scripts/reference_lock.py check \

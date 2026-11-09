@@ -120,7 +120,7 @@ vitest 用例，**在 TS 侧跑一遍**是比"读上游代码推语义"强得多
   混编时**编译器不一定会拦**（不同命名空间同名类型要写全名才能消歧，于是"以为在用本仓的"会编译失败——
   失败是好的；但若将来引入 `global using` 或别名，就会静默）。
 - `Cordis.NET.*` 的包**不得**出现在 `Directory.Packages.props`（CPM）——与"MAF 只被 `Dsh.Agent.Maf`
-  引用、1.23.0 在 CPM 只出现一次"是同一条纪律的推广。
+  引用、1.28.0 在 CPM 只出现一次"是同一条纪律的推广。
 
 ## 六、三借三不借
 
@@ -177,7 +177,7 @@ vitest 用例，**在 TS 侧跑一遍**是比"读上游代码推语义"强得多
    那一行定义，升级是显式决策"。把**内核**交给一个 alpha 节奏的第三方，
    等于把"改一行震全仓"的位置交给别人的发版节奏。
 5. **撞三条红线。** `Cordis.NET.*` 进 `Dsh.slnx`/CPM ⇒ 撞"`Dsh.slnx` 永不含参考项目名"
-   与"MAF 只被 `Dsh.Agent.Maf` 引用、1.23.0 在 CPM 只出现一次"的推广；
+   与"MAF 只被 `Dsh.Agent.Maf` 引用、1.28.0 在 CPM 只出现一次"的推广；
    且 `Cordis.NET.Clr` 是 `IsAotCompatible=false` + `IsTrimmable=false`。
 
 ### 9.2 测试侧对拍：价值与形态（待决策）

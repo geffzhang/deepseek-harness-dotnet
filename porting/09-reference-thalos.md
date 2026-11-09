@@ -144,8 +144,8 @@ Thalos.NET.Testing          ← ScriptedChatClient、6 个抽象契约测试基�
 | 包管理 | CPM（`ManagePackageVersionsCentrally`） | CPM | 一致 |
 | 分析器 | Meziantou + Roslynator + ZeroAlloc.Analyzers，`AnalysisLevel=latest-recommended` | 未指定 | **可选借鉴**：本仓可加 Roslynator / Meziantou，但必须先在"警告即错误"下跑通；这是独立决策，不随本文生效 |
 | 测试栈 | xunit 2.9.3 + AwesomeAssertions + NSubstitute 6.2.0 + ArchUnitNET | xunit.v3 + NSubstitute + FsCheck | **本仓**，但 **ArchUnitNET 单独评估引入**（见第六节） |
-| `Microsoft.Agents.AI` | **1.25.0** | **1.23.0** | **本仓**（`N007` 基线唯一） |
-| `Microsoft.Extensions.AI` | 10.11.0 | 随 1.23.0 传递依赖 | **本仓** |
+| `Microsoft.Agents.AI` | **1.25.0** | **1.28.0** | **本仓**（`N007` 基线唯一） |
+| `Microsoft.Extensions.AI` | 10.11.0 | 随 1.28.0 传递依赖（10.11.0） | **本仓** |
 | SDK | `10.0.100`，`rollForward: latestFeature` | 同 | 一致 |
 
 ## 六、三借三不借

@@ -1,5 +1,7 @@
 # Agent 底座：Microsoft Agent Framework（实现参考 B）
 
+> ⚠️ **基线升级注记（2026-11-09）**：本仓 MAF 基线已由 **1.23.0 → 1.28.0**（与 `openclaw.net/Directory.Packages.props:45` 对齐），`Microsoft.Extensions.AI.Abstractions` 同步 10.10.1 → **10.11.0**。本文以下大量 `1.23.0` 字样记录的是**旧基线时期的 API 形状与论证**，它们是 `SharpClawCode`（仍钉 1.23.0）的历史证据，**不是 1.28.0 的签名**。B3.5 开工前必须逐条用 1.28.0 包内 XML 文档 + `openclaw.net` 同版本可编译用法复核；凡「与本仓同版本」「可作活证据」的旧句一律按此注记降级读。保留原数字是为了不假装已经复核过 —— 悄悄把 1.23.0 改成 1.28.0 会让这些形状看起来已验过。
+
 > 六个参照物里，它是唯一**进依赖图**的——`Microsoft.Agents.AI` 会被真正引入，只是被约束在 `Dsh.Agent.Maf` 一个项目里。
 >
 > | 参照物 | 角色 | 锁定 |
@@ -9,7 +11,7 @@
 > | `agent-framework/dotnet`（MAF） | **实现参考 B / Agent 底座**（Agent 生命周期、会话状态、流式契约、装饰链） | `a8e284c`，**以包 1.23.0 为准** |
 > | `SharpClawCode` | **实现参考 C**（同族同版本已成型的写法与已踩的坑） | `4ee795ef` |
 >
-> 接线范式参照 `openclaw.net/src/OpenClaw.MicrosoftAgentFrameworkAdapter`（4,717 行）的**结构**——但那是 1.10.0 时代的产物，本仓基线是 **1.23.0**，类型签名以 `SharpClawCode` 与包内 XML 文档为准。
+> 接线范式参照 `openclaw.net/src/OpenClaw.MicrosoftAgentFrameworkAdapter`（4,717 行）的**结构**——但那是 1.10.0 时代的产物，本仓基线曾是 **1.23.0**（现 1.28.0），类型签名以 `SharpClawCode` 与包内 XML 文档为准。
 >
 > **两份外部验证**：
 > 1. `OpenClaw.MicrosoftAgentFrameworkAdapter` 证明了"`AIAgent` 可以只当外壳"这条路在 `aot` / `jit` 两条车道都能走通（它的 `MafAgentRuntime` 就是把回合交给 MAF，反证"外壳与回合可以分离"）。
@@ -22,9 +24,9 @@
 | 项 | 值 |
 |---|---|
 | 读取的源码 | `E:\GitHub\agent-framework` @ `a8e284ca`（2026-10-22，3,664 commits，5,550 files） |
-| **本项目基线包** | `Microsoft.Agents.AI` **1.23.0**（在 `Directory.Packages.props` 单点锁定） |
+| **本项目基线包** | `Microsoft.Agents.AI` **1.28.0**（在 `Directory.Packages.props` 单点锁定；本节表格的 1.23.0 为旧基线记录） |
 | 参考 A 使用的包 | `Microsoft.Agents.AI` **1.10.0**（`openclaw.net/Directory.Packages.props` 第 45 行）——**仅供参考，不跟** |
-| 参考 C 使用的包 | `Microsoft.Agents.AI` **1.23.0**（`SharpClawCode/Directory.Packages.props` 第 9 行）——**与本仓同版本，可作 API 形状的活证据** |
+| 参考 C 使用的包 | `Microsoft.Agents.AI` **1.23.0**（`SharpClawCode/Directory.Packages.props` 第 9 行）——**与本仓 1.28.0 不同版本，降级为 1.23 线历史形状** |
 | SDK | `global.json` 固定 `10.0.401`，`rollForward: minor` |
 | 结论 | **本仓自定基线 1.23.0。仓库 main 与 1.23.0 同在一条线上，可读 main 推断意图，但签名以 1.23.0 编译产物为准；参考 A 的 1.10.0 写法不能直接搬。** |
 
@@ -87,7 +89,7 @@ private DshAgent CreateAgent(DshSession session, string? userMessage = null)
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ MAF（Microsoft.Agents.AI 1.23.0）—— 唯一进依赖图的参考        │
+│ MAF（Microsoft.Agents.AI 1.28.0）—— 唯一进依赖图的参考        │
 │  · Agent 生命周期：RunAsync / RunStreamingAsync / Session     │
 │  · 会话状态：AgentSession + AgentSessionStateBag + 序列化      │
 │  · 装饰链：Logging / OTel / Hooks                             │
@@ -216,7 +218,7 @@ MAF 的 `AgentHooks`、`LoggingAgent`、`OpenTelemetryAgent` 可以做观测与�
 | `C027` | 工具循环：`FunctionInvokingChatClient` 完成序执行 vs dsh 三幕剧源序合成 | 关掉内置执行器，自己编排（D1/D3） |
 | `N006` | 自定义 `AIContent` 子类在 AOT 下的序列化 | 显式注册到 `DshJsonContext` 与 `AIJsonUtilities` 选项；不依赖反射发现 |
 | `C029` | 流式外壳：缓冲后转 update vs 真增量 | 复用重写点形状，内部必须真流（第五节 D5 的执行细则） |
-| `N007` | MAF 基线唯一 | **1.23.0 单点锁定**，只出现在 `Directory.Packages.props` 一次；不写条件编译垫片，不引 1.10.0 兼容层（第一节） |
+| `N007` | MAF 基线唯一 | **1.28.0 单点锁定**，只出现在 `Directory.Packages.props` 一次；不写条件编译垫片，不引 1.10.0 兼容层（第一节） |
 
 六条均已写入 `differences.jsonl`。参考 D/E 加入后，MAF 相关的账再补两条：`C033`（会话权威的第三种解法 + Thalos 记录的三条 MAF 陷阱）与 `N009`（参考项目里 MAF 三分歧 1.10.0 / 1.23.0 / 1.25.0，本仓仍锁 1.23.0）。全账 **64 条**：已接受 63 / 真实缺口 1 / 已解决 0。`resolved` 保持 0——它们要等 B3.5 的专属验收表全绿才允许改状态。
 
