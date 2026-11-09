@@ -39626,3 +39626,56 @@ M3 `IsStaleFor` 丢掉两个版本比较 ⇒ **只红 T3**。
   其余四个 `*Core` 仍是具名拒绝。上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §334 —— B3.5 剩余格逐格收束判定（只读片，无代码改动）
+
+**选片**：§333 收尾时写下「能独立落码的轻量格基本收完，剩下都是重片」。
+按 §198「旧判断被证伪后回头重判它压住的其它族」，这句话本身就是要重判的
+旧判断 —— 尤其它可能把「规划 ≠ 已落」的族一并压住（§331 刚中过一次）。
+本片逐格复核 B3.5 专属验收表与 `C026`／`C030`／`D4` 的规划测试，
+**不新增测试、不改 `src`**，只把过时账本按实测刷准。
+
+### 逐格判定（按观察点，不按文件名）
+
+| 格 | 判定 | 逐格证据 |
+|---|---|---|
+| 验收 303 缓存可丢弃性（`C026`） | **会话侧等价物已有；MAF 真入口仍缺** | `SessionDerivedCacheTests` 三条：增量派生逐位等于 scratch 从零重放 oracle、surface replace 后整份重建仍匹配 scratch、每次返回新数组且旧快照不变；`ProjectionOwnerLifetimeTests` 三条真入口（注册／四会话五 API 全失效／派生快照逐字保真） |
+| 验收 304 前缀改写失效（`C026`） | **key 层已收（§333）；MAF 真入口仍缺** | `SessionCacheKeyTests` 三条（`Value` 逐字／前缀四档／版本三档） |
+| `C026.test` 的 `SingleWriterProjectionTests.cs` | **过时规划：会话侧已有等价物** | `SessionTests` 单写者五条（detached 不发布、重入 append 被拒但外层照常提交、两阶段提交、延后 detach 两档）＋上述派生缓存／投影所有权两族 |
+| 验收 306/307 `D4` 装饰链／遥测 | **装配层遥测开关已有等价物；MAF sink/builder 无实现 ⇒ 恒真，跳过** | `ProfileContextTests`（非空值含 `0`/`false` 都禁用、组合里没有遥测行就不生成补丁、ghost group 合成后仍无该行、逐字文案）＋ `RunProfileTests`（`TelemetryDisabledEnv` 可见性）；`src` 里没有 `AIAgentBuilder`／`MafTelemetrySink` |
+| `C030.test` 的 `ThreeActOrderingTests.cs` | **过时规划：文件已被 §326 占用** | `test/Dsh.Agent.Maf.Tests/ThreeActOrderingTests.cs` 是 `C027` 的三条契约护栏（单次请求／源序零结果／两档 finish 不丢），不是 `C030` 的并行上限判据；`ParallelLimitTests.cs` 仍规划 |
+| `N006` CI 的 `aot` 车道发布构建 | **仍缺** | §328 只验了编译期 AOT/Trim 分析器 0 警告，没跑 `PublishAot=true`；需额外工具链 |
+| `C020` 模块级 HMR | **真实缺口，保持 `gap`** | §330–§332 只收口上游 config-only 模式的行为欠账 |
+
+**结论**：「轻量格收完」重判后**成立** —— 会话侧与装配层的等价物确实都已落码，
+真正空着的是 MAF 真入口（`IAgentSessionCache`、三个 session `*Core`、
+三幕剧编排、`MafTelemetrySink`、`AIAgentBuilder`）。
+但顺手抓到**两处过时规划句**与**一处账本不一致**：
+① `C026.test` 的 `SingleWriterProjectionTests.cs（规划）`；
+② `C030.test` 的 `ThreeActOrderingTests.cs（规划）`（文件名已被 `C027` 占用）；
+③ `D4` 在 `differences.jsonl` 里**根本没有条目**（验收表引用了不存在的号）——
+按「形状差写明等价物、不新增差异号」只在账本记，不补号。
+两处规划句按实测改记 `test`，`C026`／`C030` 的 `status` 都保持 `accepted`。
+
+**第 202 次整份**：本片**无代码改动**，只重跑 46 工程测试 exe
+（未重跑冷构建），**`6056` / 5 / 0**（总 `6061`），
+逐格与第 201 次 `dsh-tests-201.log` 一致（`changed count: 0`）；
+刷表后 `compare_baseline_196.py` 报逐位一致；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「收完了」也是旧判断，要回头重判它压住的族**：这次重判虽确认结论成立，
+  却抓出两处过时规划句与一处不存在的差异号。
+- ⚠️ **规划 ≠ 已落，且规划文件名可能已被别的差异号占用**：
+  `ThreeActOrderingTests.cs` 被 `C027` 用了，`C030.test` 还在写「规划」。
+- ⚠️ **验收表引用不存在的差异号是线索**（`D4`）：按不新增号只记账。
+- ⚠️ **只读片不碰 `src`、不新增测试**：改的是账本口径，不是完成度；
+  不把「刷准账本」冒充「功能落地」。
+- ⚠️ **余账（如实）**：`IAgentSessionCache` 真入口、三个 session `*Core`、
+  验收 303、三幕剧编排／并行上限、`AbortedSentinelTests.cs`、
+  `D4` 的 `MafTelemetrySink`／`AIAgentBuilder`、`AIFunction` 形状、
+  `DshToolAdapter`、`N006` 的 Native AOT 发布构建、跨边界降级记录未落地；
+  其余四个 `*Core` 仍是具名拒绝。上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
