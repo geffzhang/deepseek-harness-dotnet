@@ -38569,3 +38569,108 @@ M5／M6 是同一处两段码的互补改写，M7／M8 只碰 `RenderResult` 的
   放宽会让 exe 栈溢出、连汇总行都没有；收紧才是窄且安全的方向。
 - ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：
   `C333` 行为欠账收口但仍保持 `gap`，与 `C363`／`C324`／`C357`／`C361` 同口径。
+
+## §319 —— 差异账 `C083`：文件读路径解析未接，三条真入口判据
+
+**选片（§198 第三十六次回头重判，差异账 `gap` 逐格复核第八片）**。
+§318 后仍是 **404 条 = 361 `accepted`／29 `gap`／14 `resolved`**，逐格过完 29 条。
+`C083` 的 `test` 写「（未闭合——`test/Dsh.Llm.Tests/AdapterStreamTests.cs`
+只覆盖了无路径那一支）」，`decision` 写「等两个服务落地后要把它接上，并补一条
+『同一份引用在有无路径两种组装体下产出的文本不同』的测试」——**两条都已过期**：
+`AdapterStreamTests.cs` 里根本没有文件句柄判据（只有一条
+`Stream_ShouldProjectFilesToHandleText` 判 `notes.md`／`12 bytes` 两个身份子串），
+`Dsh.Ai.Tests/ContentProjectionTests.cs` 早已有
+`FileHandleText_WhenPathIsUnavailable_…`／`…WhenPathIsAvailable_…` 两档逐字断言，
+以及 `ProjectFilesToText` 的位置／原列表同引用／多处替换三条。
+账本自相矛盾 ＋ 「等第二个消费者」的又一处 ⇒ 按 §198 回头重判它压住的这一族。
+⚠️ **同批候选**：`C083` 的「等两个服务」是过时挡箭牌，不是形状差；真正欠的是
+`LlmRuntime.FileRequestText`（公开入口）与 `LlmRuntime.cs:919` 的
+`ProjectFilesToText(projectedMessages, FileReadPath)` 装配链这两条真入口 ——
+两者在 `test/` 里**零引用**。
+
+**探针先于判据（§305）实测**（临时 `_Probe319.cs`，跑完即删、未进交付 diff）：
+`FileRequestText` 逐字等于 `FileHandleText(ref, null)`；带引号的文件名经
+`JsText.Quote` 正确转义；`StreamAsync` dispatch 后 `FileBlock` 换成句柄 `TextBlock`、
+同消息里的 `TextBlock("keep")` 逐字不动；无文件时 `GenerateOptions.Messages` 是
+**同一引用**；resolver 给 `/x/a.bin` 时产出的是另一句只读副本文本。
+⚠️ 探针首版 helper 命名 `File` 与 `System.IO.File.WriteAllText` 撞名
+（`CS0119`／`CS1955`），改名 `Ref` 后编译通过。
+
+**判重逐一点名（判据单位＝观察点）**：
+① `ContentProjectionTests` 三条 `FileHandleText` 是**单元**判据（直接传 `null`／路径），
+从不进 `LlmRuntime`；② 三条 `ProjectFilesToText` 只判「位置／`Assert.Same` 原列表／
+两个块都是 `TextBlock`」，**没有逐字两档对比**；③ 全仓没有
+「文件块经 `StreamAsync` → 适配器收到的 `GenerateOptions`」这条链，
+也没有把 `FileReadPath => null` 钉成「只差一个 resolver」的可观察后果。
+⇒ **单元判据 ≠ 入口判据**（§316–§318 连中四次）。
+
+**本片三条判据**（`test/Dsh.Llm.Tests/FileRequestPathSeamTests.cs` 新建 3 条 `[Fact]`，
+`Dsh.Llm.Tests` 96 → **99**、单类 3/3、整工程 99/0/0/0）：
+T1 `TheLiveRuntimeHandsEveryReferenceTheSameNoPathHandleText` —— 公开入口对两个
+不同引用都产出逐字「无路径」句柄、引号转义正确、与 `FileHandleText(ref, null)` 逐字
+一致；配「同一引用给路径时是另一句」的正对照，排除恒真模板。
+T2 `TheDispatchChainReplacesOnlyFileBlocksBeforeTheAdapterSeesTheRequest` ——
+适配器收到的请求里 `FileBlock` 变成逐字句柄、同消息其它块与顺序不动、无 `FileBlock`
+残留；配「没有文件块时列表原引用交出去」的正对照（否定断言必配成功路径正对照）。
+T3 `TheMissingResolverIsTheOnlyDifferenceBetweenTheTwoHandleTexts` ——
+同一引用在 `static _ => null` 与 `static _ => "/x/a.bin"` 两档下产出逐字不同的两句，
+null 档与 `FileRequestText` 逐字一致 ⇒ 产文本那一半完全可达，只差 resolver。
+期望值逐字抄上游 `content.ts` 整句，不拿 `ContentProjections.FileHandleText` 当独立 oracle。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：上游 `fileReadPath` 走两步
+（`attachments.fileHostPath(ref)` → `fs.processPathFromHostPath(hostPath)`），
+本仓 `Dsh.Attachment`（B6）与 `Dsh.Fs`（B2）都没移植，`FileReadPath` 恒 `null`
+⇒ 模型永远收到「没有可读路径」那句。这与上游「附件服务没挂载」的真实部署形态
+同形，但能力缺口仍在 ⇒ **`C083` 经 `diff_register.py update` 改记
+`title`／`what`／`cause`／`decision`／`test` 但保持 `gap`**，不标 `resolved`
+（与 `C363`／`C324`／`C357`／`C361`／`C333` 同口径）；差异 **404 不变**（无新号）。
+
+**变异**（`porting/scripts/mut_file_request_path_seam.py`，骨架**第四十三次**
+`importlib` 复用，`TOTAL_FLOOR = 99`，两份 pristine `src/Dsh.Ai` 23 ＋
+`src/Dsh.Llm` 5 ＝ **28** 个 `.cs`，8 条落在 `ContentProjections.cs`(5)／
+`LlmRuntime.cs`(3)）：`--check` 8 锚点唯一。
+M1 resolver 实现改成返回真实路径／M2 公开入口绕过 resolver／M3 装配链绕过 resolver
+是**同一条 resolver 的三个不同注入点**，各自独立可红 ⇒「只差一个 resolver」
+不是一句注释；M4 两档文本互换（不用简单反转判定，否则 `JsText.Quote(null)`
+会触发 `CS8604` 变成 `BUILD-FAILED`）；M5／M6 只改 null 档／path 档的一句，互补；
+M7／M8 共用 `ReplaceFilesWithHandles` 整段锚点的两个互补方向（不调用传入的
+resolver ／ 连非文件块一起改写）。
+⚠️ **第一轮 `UNSTABLE` 整表重置为空集**（§316／§317 教训：全量 `base.FLAKY`
+会吞真红），`_gen319_collateral.py` 拿 8 份原始 `-M*.txt` 的 `[FAIL]` 名单与
+逐变异行 `failed`、VERDICT TABLE 两处 `extra` 三方逐位对撞：`problems=0`、
+`hidden true-red = {}`、`COLLATERAL` **0 条**。
+`mut319a.log`／`mut319b.log` 两轮都 **`RED=8 GREEN=0 OTHER=0`、
+`ALL DISCRIMINATING`**、逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各
+`99 / 0 / 0`，pristine 28 个 `.cs` 逐字节还原、`git diff -- src` 0 字节；
+两轮都无偶发族 ⇒ 不触发 §252 三重证伪、不改 `expected` 凑绿。
+判据形状按预判逐条命中：M1／M2／M4／M5 三条全红、M6 红 T1+T3、
+M3／M8 只红 T2、M7 只红 T3；`src` **一行没改**（连续第七十八片）。
+
+**第 188 次整份**：全量冷构建 `Dsh.slnx --no-incremental` 0 警告 0 错误，
+45 工程 **6020 / 5 / 0**（总 6025），逐行相加＝合计，只动
+`Dsh.Llm.Tests` 一格 96 → **99**、其余 44 格逐位一致（与第 187 次
+`dsh-tests-187.log` 对撞 `changed count: 1`；刷表后 `compare_baseline_196.py`
+报 `✅ 所有已测工程逐位一致`）；整份**首跑一次全绿**（`dsh-tests-188.log`、
+`[FAIL]` 计数 0），无 `C294` 冷构建偶发红 ⇒ 按 §252 不触发自愈、不 A/B 不归因；
+`slnx` 91 ＝ 42 ＋ 49 ✓；`diff_register.py check` 404 条／硬错误 0。
+`Dsh.TestSupport.LeaseHolder`／`ProfileInitRacer` 两个夹具 exe 无汇总行
+（`NO-SUMMARY(exit=2)`），按既有口径不计红格。
+
+### 本片留下的判据
+
+- ⚠️ **「等第二个消费者／等两个服务」要按观察点拆**：能力缺口要改 `src`
+  这句仍对，但被它压住的「补一条两档文本不同的测试」根本不需要等 ——
+  `FileHandleText` 的 path 档是本仓可达的公开 helper，两档逐字对比是纯测试侧的活。
+- ⚠️ **「单元判据 ≠ 入口判据」又中一次**：`ContentProjectionTests` 判的是算法，
+  真入口是 `LlmRuntime.FileRequestText` 与 `StreamAsync` 的 dispatch 装配链。
+- ⚠️ **「只差一个 resolver」要钉成三个独立注入点**：resolver 实现、公开入口调用点、
+  装配链调用点各自单独变异都能红，才不是注释里的一句话。
+- ⚠️ **变异别把 `readonlyPath is null` 简单反转**：`JsText.Quote(null)` 会触发
+  `CS8604`（警告即错误）⇒ 改成 `BUILD-FAILED`；用「两档文本互换」保持编译干净。
+- ⚠️ **`UNSTABLE` 空集 + 原始红单三方对撞**比「全量 FLAKY + 事后捞 hidden」
+  更省一轮，且不冒吞真红的险。
+- ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：`C083` 行为欠账收口
+  但仍保持 `gap`。
+- ⚠️ **余账**：上游 spec 支线余账仍 **0**；其余 28 条 `gap`／361 条 `accepted`
+  复核、h 账 1343／1754、B3.5 MAF 外壳／B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**，不虚报「全部完成」。
