@@ -13,12 +13,12 @@ using Microsoft.Agents.AI;
 /// key 换成 <see cref="SessionCacheKey"/>（日志前缀哈希 ＋ MAF 包版本 ＋ schema 版本）。
 /// </para>
 /// <para>
-/// ⚠️ **诚实边界**：本片只落缓存部件本身，
-/// <c>DshAgent.CreateSessionCoreAsync</c> 仍按 §335 每次新建句柄、不查缓存
-/// （接进去会改变「每次新建」那条既有正对照，留下一片单独处理）。
+/// ⚠️ **诚实边界**：§338 起 <c>DshAgent.CreateSessionCoreAsync</c> 已接入本缓存
+/// （命中复用／未命中写回），但设计成「**注入缓存才接线**」：
+/// 仅注入 key 时仍每次新建，于是 §335 的「每次新建」正对照未改。
 /// 验收 307「清空缓存后重跑同一会话，输出逐字节一致」里的
 /// 「输出逐字节一致」需要 <c>RunCoreAsync</c>，仍未落地；
-/// 本片只收口「缓存可丢弃、可重建、前缀改写即失效」这一半。
+/// §337/§338 只收口「缓存可丢弃、可重建、前缀改写即失效」这一半。
 /// </para>
 /// </remarks>
 public interface IAgentSessionCache

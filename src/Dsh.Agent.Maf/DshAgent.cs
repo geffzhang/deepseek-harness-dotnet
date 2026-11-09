@@ -21,6 +21,9 @@ using Microsoft.Extensions.AI;
 /// ⚠️ §336 起 <c>SerializeSessionCoreAsync</c>／<c>DeserializeSessionCoreAsync</c>
 /// 也接线（只往返 <c>SessionCacheKey</c>，不写 StateBag）；当前仅余
 /// <c>RunCoreAsync</c> 与无客户端时的 <c>RunCoreStreamingAsync</c> 仍拒绝。
+/// ⚠️ §338 起 <c>CreateSessionCoreAsync</c> 在**同时注入 key 与
+/// <c>IAgentSessionCache</c>** 时命中复用／未命中写回；仅注入 key 时仍每次新建，
+/// 所以 §335/§336 的既有正对照一条都不用改。
 /// </para>
 /// <para>
 /// ⚠️ 1.28.0 比 1.23 线多了 Name/Description 两个抽象属性，
@@ -36,7 +39,8 @@ public sealed class DshAgent : AIAgent
     public const string AgentDescription = "dsh agent loop (B3.5 shell; turn semantics owned by dsh)";
 
     private readonly IChatClient? _chatClient;
-    private readonly SessionCacheKey? _sessionCacheKey;
+    private SessionCacheKey? _sessionCacheKey;
+    private readonly IAgentSessionCache? _sessionCache;
 
     /// <summary>骨架：未注入客户端／缓存 key，未接线的 <c>*Core</c> 仍显式拒绝（§324 的正对照靠它）。</summary>
     public DshAgent()
@@ -46,6 +50,30 @@ public sealed class DshAgent : AIAgent
     /// <summary>仅接上派生缓存 key（§335）：<c>CreateSessionAsync</c> 可工作，流式边界仍拒绝。</summary>
     /// <param name="sessionCacheKey">由 <c>Dsh.Session</c> 侧按日志前缀算好的缓存 key。</param>
     public DshAgent(SessionCacheKey sessionCacheKey)
+    {
+        ArgumentNullException.ThrowIfNull(sessionCacheKey);
+        _sessionCacheKey = sessionCacheKey;
+    }
+
+    /// <summary>接上派生缓存（§338）：命中复用、未命中新建并写回；仅注入 key 时仍每次新建。</summary>
+    /// <param name="sessionCacheKey">当前日志前缀对应的缓存 key。</param>
+    /// <param name="sessionCache">旁挂缓存；日志仍是唯一权威。</param>
+    public DshAgent(SessionCacheKey sessionCacheKey, IAgentSessionCache sessionCache)
+    {
+        ArgumentNullException.ThrowIfNull(sessionCacheKey);
+        ArgumentNullException.ThrowIfNull(sessionCache);
+        _sessionCacheKey = sessionCacheKey;
+        _sessionCache = sessionCache;
+    }
+
+    /// <summary>
+    /// 日志前缀被改写（fork／修复／迁移）或 MAF/schema 版本升级后换一份 key（§338）。
+    /// </summary>
+    /// <remarks>
+    /// 换 key 不主动清缓存：旧条目按 <c>SessionCacheKey.IsStaleFor</c> 自然失效，
+    /// 下一次创建会未命中并重建；缓存里其余 key 不受影响。
+    /// </remarks>
+    public void UpdateCacheKey(SessionCacheKey sessionCacheKey)
     {
         ArgumentNullException.ThrowIfNull(sessionCacheKey);
         _sessionCacheKey = sessionCacheKey;
@@ -75,6 +103,21 @@ public sealed class DshAgent : AIAgent
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+
+        // 只有**同时**注入 key 与缓存才查缓存；仅注入 key 时仍每次新建，
+        // 于是 §335 的「每次新建」正对照不用改。
+        if (_sessionCache is { } cache)
+        {
+            if (cache.Get(_sessionCacheKey) is { } cached)
+            {
+                return new ValueTask<AgentSession>(cached);
+            }
+
+            var created = new DshDerivedSession(_sessionCacheKey);
+            cache.Store(_sessionCacheKey, created);
+            return new ValueTask<AgentSession>(created);
+        }
+
         return new ValueTask<AgentSession>(new DshDerivedSession(_sessionCacheKey));
     }
 

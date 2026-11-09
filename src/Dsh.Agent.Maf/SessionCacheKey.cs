@@ -12,9 +12,10 @@ namespace Dsh.Agent.Maf;
 /// <para>
 /// ⚠️ **诚实边界**：§337 起 <c>IAgentSessionCache</c> 已落地，
 /// 本类是它的准入 key（<c>IsStaleFor</c> 作独立 oracle，不许尽力合并）；
-/// 但 <c>DshAgent.CreateSessionCoreAsync</c> **尚未接入**缓存、
+/// §338 起 <c>DshAgent.CreateSessionCoreAsync</c> 在注入缓存后也会用它
+/// 判命中／失效（<c>UpdateCacheKey</c> 换 key 即自然失效）；
 /// <c>RunCoreAsync</c> 仍是具名拒绝，会话侧
-/// <c>SingleWriterProjectionTests.cs</c> 仍规划，不假装缓存已接入创建路径。
+/// <c>SingleWriterProjectionTests.cs</c> 仍规划。
 /// 本片（§333）只落 key 的**形状与失效判据**。
 /// <paramref name="prefixHash"/> 由 <c>Dsh.Session</c> 侧算好后传入，
 /// 本类**不引用** <c>Dsh.Session</c>（不给外壳新增跨工程依赖）。

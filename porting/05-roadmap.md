@@ -39933,3 +39933,79 @@ M3 `Clear()` 变成 no-op ⇒ **只红 T3**。
   跨边界降级记录未落地。上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §338 —— `C026`：派生缓存接入 `CreateSessionCoreAsync`
+
+**选片**：§337 落完缓存部件后按建议 ① 把它接进真创建路径，
+把 `SessionCacheKey.IsStaleFor` 与 `IAgentSessionCache` 真正用起来（验收 308）。
+
+**⚠️ 证伪上一片的旧判断**：§337 收尾写「接进去会改变 §335 的
+『每次新建』既有正对照，留下一片单独处理」。按 §198「旧判断被证伪后
+回头重判它压住的其它族」，本片沿用 §335 的**「注入才接线」**：
+只有**同时**注入 `SessionCacheKey` 与 `IAgentSessionCache` 才查缓存；
+仅注入 key 时仍每次新建，无参骨架仍具名拒绝 ⇒
+§324／§335／§336／§337 四组既有正对照**一条都不用改**
+（实测各自 3/3 全绿）。那个「留下一片」其实当片就能收。
+
+**⚠️ 判重**：§335 `DerivedSessionTests` 用仅注入 key 的 agent 判
+「每次新建」，§337 `AgentSessionCacheTests` 直接测缓存部件，
+两者**接起来**的创建路径此前没人判过 ⇒ 本片是那个真入口。
+
+**落码**（`src/Dsh.Agent.Maf/DshAgent.cs`）：
+① `_sessionCacheKey` 改为可变、新增 `_sessionCache` 字段；
+② 新增 `DshAgent(SessionCacheKey, IAgentSessionCache)` 构造与
+`UpdateCacheKey`（日志前缀改写／版本升级时换 key；换 key 不主动清缓存，
+旧条目按 `IsStaleFor` 自然失效，其余 key 不受影响）；
+③ `CreateSessionCoreAsync` 在注入缓存时「命中复用／未命中新建并写回」，
+未注入缓存时仍每次新建。
+⚠️ 四处旧备注同步改（`DshAgent` 类注释、`DshDerivedSession`、
+`SessionCacheKey`、`AgentSessionCache`），顺手把 `DshDerivedSession` 里
+过时的「验收 303」按 §337 的实测改成 307。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/CachedSessionCreationTests.cs`，
+`Dsh.Agent.Maf.Tests` 30 → **33**、单类 3/3、整工程 33/0/0/0）：
+T1 `ACacheHitReturnsTheSamePreloadedHandle` —— **只钉**命中复用：
+预置一份句柄到缓存，真入口按引用返回它（`Assert.Same`）；
+预置而非靠首次创建写回，使 T1 不依赖 `Store`（这是 M3 能窄的关键）。
+T2 `AForkedPrefixForcesARebuildThroughTheRealEntry` —— **只钉**验收 308：
+创建一次 → `UpdateCacheKey("p2-forked")` → 再创建 ⇒ `Assert.NotSame`
+且新句柄按引用带着新 key（正对照 `PrefixHash == "p2-forked"`）。
+T3 `AMissIsStoredBackIntoTheCache` —— **只钉**未命中写回：
+空缓存创建后 `cache.Get(key)` 与刚创建的句柄 `Assert.Same`；
+正对照是真入口确实造出了 `DshDerivedSession`。
+
+**变异**（`_mut338.py`，3 条定向，全落 `DshAgent.cs`）：
+M1 命中后不返回、继续新建 ⇒ **只红 T1**；
+M2 `UpdateCacheKey` 变成 no-op ⇒ **只红 T2**；
+M3 未命中时不 `Store` ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`（四组既有判据一条没红）、`problems=0`、
+还原后 33/33 全绿 ⇒ **`ALL DISCRIMINATING`**。
+
+**⚠️ 诚实边界（不标 `resolved`）**：`RunCoreAsync` 仍是具名拒绝，
+验收 307「清空缓存后重跑同一会话，**输出逐字节一致**」仍未落地；
+本片只收口「清空后可重建、前缀改写即失效、命中复用」这一半。
+`C026` 保持 `accepted`。
+
+**第 206 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6068` / 5 / 0**
+（总 `6073`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 30 → 33、
+其余 45 格逐位一致（与第 205 次 `dsh-tests-205.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「接进去会改变既有正对照」也是旧判断**：用条件注入就能
+  把新旧行为分成两档，四组既有正对照一条不改。重片第一步不必付改判据的代价。
+- ⚠️ **判据要预置状态才能拆开观察点**：T1 预置缓存条目而不依赖写回，
+  于是 M3（不写回）只打得到 T3，拿得到 `ALL DISCRIMINATING`。
+- ⚠️ **换 key 不主动清缓存**：旧条目按独立 oracle 自然失效，
+  清空别的 key 会误伤无关会话。
+- ⚠️ **旧备注随落码一起改**：四处「尚未接入」同步改掉，
+  顺手把过时验收行号 303 改成 307。
+- ⚠️ **余账（如实）**：`RunCoreAsync`、验收 307 的输出逐字节一致、
+  `C030` 三幕剧编排／`ParallelLimitTests.cs`、`AbortedSentinelTests.cs`、
+  `D4` 的 `MafTelemetrySink`／`AIAgentBuilder`、`AIFunction` 形状、
+  `DshToolAdapter`、`N006` 的 Native AOT 发布构建、跨边界降级记录未落地。
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
