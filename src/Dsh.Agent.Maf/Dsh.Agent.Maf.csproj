@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    B3.5 MAF 外壳接线（05-roadmap.md §68）。本片只落**工程骨架与契约**：
+    `DshAgent` 的 `AIAgent` 身份、Name/Description，以及五个 *Core 成员的显式拒绝边界。
+    回合语义（双队列／三幕剧／截断纪律）属 dsh 层，不在这里（C025）。
+
+    ⚠️ 版本只在根 Directory.Packages.props 出现一次（Microsoft.Agents.AI 1.28.0，N007），
+    本工程不写版本号；MAF 只被本工程引用（`MafBaselineTests` 会红着守住这一点）。
+    ⚠️ AOT/Trim 属性沿用本仓 42 个 src 工程的基线，先按 true 试构建；
+    若 1.28.0 的程序集让分析器报错，再按实测决定并登记差异，不悄悄关掉。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Agent.Maf</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Agent.Maf.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Agents.AI" />
+  </ItemGroup>
+
+</Project>

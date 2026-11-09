@@ -38898,3 +38898,72 @@ CannotBeRead`／`DeniesANestedGroupChildWithoutDisablingTheGroup`），都是宽
 - ⚠️ **余账**：上游 spec 支线余账仍 **0**；其余 28 条 `gap`／361 条 `accepted`
   复核、h 账 1343／1754、B3.5 MAF 外壳／B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**，不虚报「全部完成」。
+
+## §324 —— B3.5 开工：`Dsh.Agent.Maf` 工程骨架与 `N007` 单点判据
+
+**选片**：§322 修正后 ① 类归零、gap 线完全收束；§323 把 MAF 基线对齐到 1.28.0
+（与 `openclaw.net` 一致）并把 B3.5 停工检查同步好。用户指令「现在开」⇒ 本片落**批次第一片**，
+不是再补一条 gap 判据。范围刻意克制：只证明「接得上」，不假装「已实现」。
+
+**落点**：① `Directory.Packages.props` 里 `Microsoft.Agents.AI` 从注释占位变成
+**唯一一处实际 `PackageVersion` 声明**（1.28.0，N007）；② 新建
+`src/Dsh.Agent.Maf`（`Dsh.Agent.Maf.csproj` + `DshAgent.cs`）；③ 新建
+`test/Dsh.Agent.Maf.Tests`（3 条 `[Fact]`）；④ `Dsh.slnx` 加两行 ⇒ **93 格**
+（43 src + 50 test）；⑤ `Dsh.Architecture.Tests.csproj` 补一条 `ProjectReference`（见下）。
+
+**同版本证据用上了 openclaw.net**：§323 把 1.28.0 的 API 活证据从 `SharpClawCode`
+（1.23.0）换成 `openclaw.net`。本片照 `OpenClawA2AAgent : AIAgent` 反证 1.28.0 的
+抽象成员是 `Name`／`Description` **两个抽象属性** + 五个 `*Core` 成员
+（`CreateSessionCoreAsync`／`SerializeSessionCoreAsync`／`DeserializeSessionCoreAsync`／
+`RunCoreAsync`／`RunCoreStreamingAsync`）——比 1.23 线的「六个重写点」多了两个属性，
+**印证了 §323 登记的签名风险**。`DshAgent` 只实现身份两格，五个 `*Core` 一律抛
+`NotSupportedException` 并点名成员，**不返回空值、不静默成功**。
+⚠️ 42 个既有 src 工程全部 `IsAotCompatible=true`；`Dsh.Agent.Maf` 先按 true 试，
+全量冷构建 **0 警告 0 错误** ⇒ 不需要破例关 AOT，也不新增差异号
+（`openclaw.net` 的同版本 adapter 关了 AOT，那是它的选择，不是本仓的约束）。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/MafBaselineTests.cs`，单类 3/3、整工程 3/0/0/0）：
+T1 `TheCentralPackageManifestPinsExactlyOneMafVersion` —— CPM 里恰好一处 MAF 声明、
+版本逐字 1.28.0，且外壳 csproj 不写 `Version`；
+T2 `OnlyTheMafShellReferencesTheMafPackage` —— 用 `XDocument` 扫 `src/*/*.csproj` 的
+`PackageReference` 元素（**不把注释里的提及算引用**，T007 纪律），先断言扫到的工程数 > 0
+防假绿，再断言引用者恰好是 `Dsh.Agent.Maf.csproj`；
+T3 `TheUnwiredCoreMembersRejectInsteadOfSilentlySucceeding` —— `AIAgent` 程序集版本
+1.28.0.0 + `Name`／`Description` 作正对照，三个公开入口各自抛具名拒绝。
+
+**变异**（`_mut324.py`，**3 条定向变异，不是 8 条**）：本片落的是工程/配置面，
+8 条会反复打同三处、只制造重复 collateral。M1 CPM 降级 1.23.0 → T1 红；
+M2 给 `Dsh.Infra` 加第二个 MAF `PackageReference` → T2 红；
+M3 把 `RunCoreStreamingAsync` 改成 `AsyncEnumerable.Empty`（静默成功）→ T3 红。
+三条 `RED=3 GREEN=0 OTHER=0`、逐条 `missed=[] extra=[]`，还原后 3/3 全绿。
+⚠️ M1/M2 **只改磁盘文本、不重建**：重建会把 MAF 包降级成 1.23.0 而编译失败
+（那不是判据的红）；M3 改生产代码才重建。按实测记 3 红，不虚报 8 红。
+
+**护栏按设计报警**：首次 46 格报数 `Dsh.Architecture.Tests` 红 5 条 ——
+`GuardInventoryTests.TheGuardSeesExactlyTheSourceProjects` 报「护栏看不见这些 src 工程：
+`Dsh.Agent.Maf`」，另 4 条（`UnionShapeTests` ×3、`ReflectionConfinementTests` ×1）
+是扫描器打不开 `Dsh.Agent.Maf.dll`。根因是架构测试工程把「全部 src 工程」的
+`ProjectReference` 清单当装载集合，新工程没进清单 ⇒ **不是漏判，是防假绿规则生效**。
+补一条引用并顺手把注释里过时的「34 个」改成「全部」后，架构测试 34/0/0/0 全绿。
+
+**第 192 次整份**：全量冷构建 0 警告 0 错误，46 工程 **6029 / 5 / 0**（总 **6034**），
+逐行相加＝合计，只多 `Dsh.Agent.Maf.Tests` 一格 3 条、其余 45 格逐位一致
+（与第 191 次 `dsh-tests-191.log` 对撞 `changed count: 1`；刷表后
+`compare_baseline_196.py` 报「所有已测工程逐位一致」）；`slnx` 93 ＝ 43 ＋ 50 ✓；
+`diff_register.py check` 404 条／硬错误 0；`[FAIL]` 0。
+
+### 本片留下的判据
+
+- ⚠️ **新批次开工要连护栏一起接**：`src` 加一个工程，`Dsh.Architecture.Tests` 的
+  `ProjectReference` 清单必须同步，否则 5 条判据一起红。这个红是**好事**。
+- ⚠️ **AOT 基线不靠猜**：同版本参考仓关了 AOT 不等于本仓要关；按 true 试过
+  0 警告才下结论，不为「保险」先破例。
+- ⚠️ **判据读文件时不重建**：配置面变异只需改文本，重建会把包版本换掉、
+  把判据的红伪装成编译失败。
+- ⚠️ **`src` 0 改动连续 80 片在此终止**：本片新增两个 `src` 文件，如实记账，
+  不把「新增工程」说成「一行没改」。
+- ⚠️ **余账**：B3.5 的 `DshToolAdapter`／`IAgentSessionCache`／`DshCapabilities`／
+  `MafTelemetrySink` 与 `C029` 真增量、`C026` 派生缓存、`C027` 内置函数循环关闭均未落地；
+  `DshAgent` 五个 `*Core` 仍是显式拒绝。上游 spec 支线余账仍 0；29 条 `gap`／
+  361 条 `accepted` 复核、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**，不虚报「全部完成」。

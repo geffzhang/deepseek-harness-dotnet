@@ -3,10 +3,10 @@
   <!--
     架构护栏（`04-layers-and-seams.md` 第六节里标 ⬜ 的条目）。
 
-    **为什么把 34 个 `src` 工程全引一遍。** 这一层要判的是"哪些程序集里出现了什么"，
+    **为什么把全部 `src` 工程全引一遍。** 这一层要判的是"哪些程序集里出现了什么"，
     而它只能看见**装载集合**里的东西：规则指向一个未装载的程序集时，匹配零个类型然后**通过**
     （参考 D 的原话：*"A scan that silently enumerated zero files would pass having checked nothing."*）。
-    所以"程序集清单"和"规则列表"必须从同一个数组派生——这里的 34 行 `ProjectReference` 就是那份清单，
+    所以"程序集清单"和"规则列表"必须从同一个数组派生——下面这份 `ProjectReference` 清单就是，
     而 `GuardInventoryTests.TheGuardSeesExactlyTheSourceProjects` 拿 `src/*/*.csproj` 反查它：
     少列一个工程、或多列一个，都红。**这样"忘了更新护栏"不会变成静默的空扫描。**
 
@@ -30,6 +30,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Agent.Maf\Dsh.Agent.Maf.csproj" />
     <ProjectReference Include="..\..\src\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Ai.ChatClient\Dsh.Ai.ChatClient.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Ai.DeepSeek\Dsh.Ai.DeepSeek.csproj" />

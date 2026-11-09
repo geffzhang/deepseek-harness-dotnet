@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    B3.5 开工片的三条判据：N007 单点、MAF 只被外壳引用、未接线成员显式拒绝。
+    参考仓无裁决权 ⇒ 判据不读 openclaw.net 的文件；版本一致性由账本核对。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Agent.Maf.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Agent.Maf\Dsh.Agent.Maf.csproj" />
+  </ItemGroup>
+
+</Project>

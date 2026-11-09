@@ -3,8 +3,8 @@
   <!--
     自有 CPM。纪律（05-roadmap.md §3、N007）：
     - 所有版本只在本文件出现一次；项目内不写版本号、不用 VersionOverride、不用浮动版本。
-    - Microsoft.Agents.AI 基线 1.28.0 单点锁定（与 openclaw.net/Directory.Packages.props:45 一致）——本阶段尚未引入，留注释占位，
-      引入时在 B3.5 一次性放开，不做条件编译垫片。
+    - Microsoft.Agents.AI 基线 1.28.0 单点锁定（与 openclaw.net/Directory.Packages.props:45 一致）；
+      已在下方「Agent 外壳」组声明一次，仅 `Dsh.Agent.Maf` 引用，不做条件编译垫片、不写第二处版本号。
   -->
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
@@ -32,6 +32,15 @@
       否则 AIContent / ChatResponseUpdate 会形成两套身份，症状是"类型看起来一样但转换失败"。
     -->
     <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.0" />
+  </ItemGroup>
+
+  <!--
+    B3.5 的 MAF 外壳（N007）。**这是全仓唯一一处 Microsoft.Agents.AI 版本号**：
+    只有 `Dsh.Agent.Maf` 引用这个包；其余工程一律用上面的 M.E.AI.Abstractions。
+    版本 1.28.0 与 openclaw.net 一致，传递依赖由其 nuspec 决定、不手写（见 LLM 边界组）。
+  -->
+  <ItemGroup Label="Agent 外壳（B3.5，N007 单点）">
+    <PackageVersion Include="Microsoft.Agents.AI" Version="1.28.0" />
   </ItemGroup>
 
   <!--
@@ -89,6 +98,6 @@
     System.CommandLine                     → 自研最小解析器，避免第二套约定
     Sqlite                                 → 无 SQLite 需求
     ZeroAlloc.* / ArchUnitNET              → 参考 D 的依赖生态，一个都不引
-    Microsoft.Agents.AI                    → 基线 1.28.0，只在 B3.5 由 Dsh.Agent.Maf 引一次（N007）
+    （Microsoft.Agents.AI 已于 B3.5 引入，见上方「Agent 外壳」组；不在本「显式不引入」清单）
   -->
 </Project>
