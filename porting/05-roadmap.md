@@ -39093,3 +39093,74 @@ M3 把每个 update 压成纯文本（丢 Contents 与 `FinishReason`）⇒ 只�
   其余四个 `*Core` 仍是具名拒绝。上游 spec 支线余账仍 0；29 条 `gap`／
   361 条 `accepted` 复核、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §327 —— `AgentRunOptions → ChatOptions` 投影三条（§325 留下的接缝）
+
+**选片**：§326 收完 `C027` 契约护栏后，接 §325 在 `RunCoreStreamingAsync` 备注里
+明确留下的余账 —— 那行传的是 `null`，并写明「本片不投影 options（后续片的接缝），
+这里显式传 null，不是已经对上了」。**旧备注同步改掉**，不留账本自相矛盾。
+
+**⚠️ 探针先行（§305）**：临时 `_Probe327.cs` 实测 1.28.0 公开入口
+`RunStreamingAsync(message, session, options)` 把 `ChatClientAgentRunOptions`
+**同一引用**交给 `RunCoreStreamingAsync`，其 `ChatOptions` 也是同一引用、
+未传 session 时 session 为 `null`（探针输出 `sameRef=True chatSame=True sessionNull=True`）。⇒ 判据可以钉 `Assert.Same`，不必退到「只比内容」的弱形状；
+探针跑完即删，不入库。查证过 1.28.0 XML：`ChatClientAgentRunOptions.ChatOptions`
+get/set 且文档写「by reference rather than copied」；`AgentRunOptions` 只有
+`ResponseFormat`／`ContinuationToken`／`AllowBackgroundResponses`／
+`AdditionalProperties` 四个属性；`ChatResponseFormat.Text`／`.Json` 在
+M.E.AI.Abstractions 10.11.0 是 singleton。
+
+**落码**（`src/Dsh.Agent.Maf/DshAgent.cs` 新增 `ProjectChatOptions`）：
+① `ChatClientAgentRunOptions { ChatOptions: { } carried }` ⇒ `carried` 按引用原样交出，
+不 clone 不覆盖（复制一份逐字段抄会静默丢 `RawRepresentationFactory` 之类回调）；
+② 携带者显式给 `null` ⇒ `null`，**不回落**到基类 `ResponseFormat` 投影；
+③ 普通 `AgentRunOptions { ResponseFormat: { } format }` ⇒ 只造一个带
+`ResponseFormat` 的 `ChatOptions`，其余不接管；
+④ `options == null` 与无格式的普通 options ⇒ `null`，**不凭空造空 `ChatOptions`
+冒充已经对上了**。`session`／`ContinuationToken`／`AllowBackgroundResponses`／
+`AdditionalProperties` 属 MAF 生命周期（C025），本片显式不接管。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/RunOptionsProjectionTests.cs`，
+`Dsh.Agent.Maf.Tests` 9 → **12**、单类 3/3、整工程 12/0/0/0）：
+T1 `CarriedChatOptionsReachTheClientByReference` —— **只钉**携带者原样抵达：
+`Assert.Same(carried, client.SeenOptions)` ＋ `Temperature`／`MaxOutputTokens`／
+`TopP`／`ModelId`／`Instructions` 五格逐位相等；正对照 `ok` 文本逐字。
+T2 `ABareAgentRunOptionsProjectsOnlyItsResponseFormat` —— **只钉**普通 options 的
+`ResponseFormat` 投影：`Assert.Same(ChatResponseFormat.Json, ...)` ＋ 其余三格
+`Assert.Null`（证明没凭空造别的）。
+T3 `NoCarriedOptionsNeverManufacturesAChatOptions` —— **只钉**三档空档
+（`null`／`new AgentRunOptions()`／携带者显式 `ChatOptions = null`）逐位传 `null`，
+每档各自配「流真的跑完」正对照。
+⚠️ **三条按观察点拆开**（§326 教训）：若三条都检查整组后果，变异会同时红三条、
+毫无区分度。替身 `OptionsRecordingClient` 记录 `ChatOptions`，非流入口抛哨兵。
+⚠️ **单元判据 ≠ 入口判据**：`Dsh.Ai.ChatClient.Tests` 的 `ChatOptions` 是
+`DshChatClient` 自己构造的请求投影；MAF 两个既有替身全部忽略 options。
+
+**变异**（`_mut327.py`，3 条定向，都落在 `ProjectChatOptions` 的 switch）：
+M1 携带者换成空 `ChatOptions`（丢按引用透传）⇒ **只红 T1**；
+M2 删掉普通 options 的 `ResponseFormat` 投影 ⇒ **只红 T2**；
+M3 空档凭空造 `ChatOptions` ⇒ **只红 T3**。
+三条 `RED=3`、逐条 `extra=[]`、`problems=0`、还原后 12/12 全绿 ⇒ 这次可如实记
+**`ALL DISCRIMINATING`**（每条恰好红一条且互不重叠），按实测收红单、不收窄凑绿。
+
+**第 195 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6038` / 5 / 0**
+（总 `6043`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 9 → 12、
+其余 45 格逐位一致（与第 194 次 `dsh-tests-194.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **探针先行决定判据强度**：先实测公开入口是否保引用，再决定钉 `Assert.Same`
+  还是只比内容；不靠读文档推断。
+- ⚠️ **「按引用透传」与「逐位相等」是两条不同的牙齿**：只比内容挡不住
+  复制一份再抄字段，回调类属性会静默丢失。
+- ⚠️ **旧备注要跟着落码一起改**：§325 的「本片不投影」若留着，账本会自相矛盾。
+- ⚠️ **`C025` 只改记 `test`、保持 `accepted`**：本片只接上 options 投影这条接缝，
+  `TurnOwnershipTests.cs`（回合归属）与 `corpus/llm-truncated-tool-call` 仍是规划。
+- ⚠️ **余账（如实）**：`session`／`C026` 派生缓存、`ContinuationToken`／后台响应、
+  三幕剧编排、`AbortedSentinelTests.cs`、`AIFunction` 形状、
+  `DshToolAdapter`／`IAgentSessionCache`／`DshCapabilities`／`MafTelemetrySink` 未落地；
+  其余四个 `*Core` 仍是具名拒绝。上游 spec 支线余账仍 0；29 条 `gap`／
+  361 条 `accepted` 复核、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。

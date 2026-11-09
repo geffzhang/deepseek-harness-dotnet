@@ -89,9 +89,10 @@ public sealed class DshAgent : AIAgent
     /// 「想断言首个增量早于流结束，必须走这一条」，而且内部就是一次流一个状态。
     /// </para>
     /// <para>
-    /// ⚠️ 本片**不投影** <paramref name="options"/>（<c>AgentRunOptions → ChatOptions</c>
-    /// 是后续片的接缝），这里显式传 <see langword="null"/>，不是「已经对上了」。
-    /// <paramref name="session"/> 同理：会话派生缓存属 <c>C026</c>，尚未落地。
+    /// ⚠️ <paramref name="options"/> 的投影见 <see cref="ProjectChatOptions"/>（§327）：
+    /// 只把 MAF 自己带来的 chat 配置交下去，**不凭空造** <c>ChatOptions</c>、
+    /// 不接管 <paramref name="session"/>／<c>ContinuationToken</c>／后台响应。
+    /// 会话派生缓存属 <c>C026</c>，尚未落地。
     /// </para>
     /// </remarks>
     protected override async IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(
@@ -106,13 +107,42 @@ public sealed class DshAgent : AIAgent
         }
 
         await foreach (var update in _chatClient
-                           .GetStreamingResponseAsync(messages, null, cancellationToken)
+                           .GetStreamingResponseAsync(messages, ProjectChatOptions(options), cancellationToken)
                            .WithCancellation(cancellationToken)
                            .ConfigureAwait(false))
         {
             yield return new AgentResponseUpdate(update);
         }
     }
+
+    /// <summary>
+    /// 把 MAF 的 run options 投影到 chat 层（<c>C025</c>：回合语义仍归 dsh，外壳只做透传）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 1.28.0 的 <see cref="ChatClientAgentRunOptions"/> 原样携带 <see cref="ChatOptions"/>；
+    /// 同版本文档明写这个实例是「by reference rather than copied」，所以这里按引用交出去，
+    /// <b>不 clone、不覆盖</b> —— 复制一份再逐字段抄会让调用方在 options 上挂的
+    /// <c>RawRepresentationFactory</c> 之类回调静默丢失。
+    /// </para>
+    /// <para>
+    /// 普通 <see cref="AgentRunOptions"/> 只有 <c>ResponseFormat</c> 在 chat 层有等价物；
+    /// <c>ContinuationToken</c>／<c>AllowBackgroundResponses</c>／<c>AdditionalProperties</c>
+    /// 属于 MAF 生命周期，本片**不接管**。携带者显式给了 <see langword="null"/> 时
+    /// 也不回落到基类的 <c>ResponseFormat</c> 投影。
+    /// </para>
+    /// <para>
+    /// 最后一档一律传 <see langword="null"/>：<b>不凭空造一个空 <c>ChatOptions</c> 冒充
+    /// 「已经对上了」</b>。§325 那行 <c>null</c> 是「本片不接管」的占位，不是投影结果。
+    /// </para>
+    /// </remarks>
+    private static ChatOptions? ProjectChatOptions(AgentRunOptions? options) => options switch
+    {
+        ChatClientAgentRunOptions { ChatOptions: { } carried } => carried,
+        ChatClientAgentRunOptions => null,
+        AgentRunOptions { ResponseFormat: { } format } => new ChatOptions { ResponseFormat = format },
+        _ => null,
+    };
 
     private static NotSupportedException NotWired(string member) =>
         new($"DshAgent.{member} is not wired until the B3.5 implementation slice (C025); "
