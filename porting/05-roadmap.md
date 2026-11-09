@@ -39392,3 +39392,86 @@ M3 把 `EnsureSupported` 换回参考 A 的空实现（`_ = lane; _ = capability
   跨边界降级记录未落地；其余四个 `*Core` 仍是具名拒绝。
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §331 —— 配置级热重载：overlay patches 每次重读都重新应用（三条真入口判据）
+
+**选片**：§330 后按建议接 `C020` 的另一半 —— 配置级热重载。
+`C020.test` 里 `tests/Dsh.Boot.Tests/ConfigReloadTests.cs` 仍是「规划」，
+而 §330 刚确认「同一条差异号 ≠ 同一格观察点」；先判重再落码。
+
+**⚠️ 判重（数到格）**：全仓 `src/Dsh.Config/EntryFileTree.cs` 的 `RefreshAsync`
+（「重新读一遍文件；内容变了才对齐子节点」，失败只告警并 `keeping the running tree`）
+其实**已经实现**；`test/Dsh.Config.Tests/EntryFileTreeTests.cs` 也已有三条 refresh
+判据 —— 但三格都**没有配置补丁**，判的是「裸文件的树」：
+`Refresh_WhenTheContentIsUnchanged_ShouldNotTouchTheTree`（`Assert.Same`）、
+`Refresh_WhenTheContentChanged_ShouldRealignTheRows`、`Refresh_WhenTheFileBecomesInvalid_ShouldKeepTheRunningTree`；
+`Mount_WhenPatchesAreConfigured_ShouldApplyThemAfterReading` 只判**初次装载**。
+⚠️ `EntryPatcherTests.cs:267` 有「后一条覆盖补丁禁用前一条插入行」的判据，
+但那是直接调 `EntryPatcher.Apply` 的**单元判据**；本片判的是
+`EntryFileTree.RefreshAsync` 重读这条真入口 ⇒ 单元判据 ≠ 入口判据。
+
+**行为源**：上游 `packages/boot/app-boot/tests/config-reload.spec.ts`（304 行，
+4 个 describe，其中 `best-effort config failure recovery` 带一张 4 档 `it.each`）。
+本片取 `include refresh with overlay patches` 与
+`include patches layered over one base` 两族：
+「每次重读都把插入补丁与覆盖补丁重新应用，与初次加载等价」。
+
+**⚠️ 规划落点按实测改**：`tests/Dsh.Boot.Tests/ConfigReloadTests.cs` 不存在
+（本仓没有 `Dsh.Boot.Tests`）；被测对象 `EntryFileTree` 住在 `Dsh.Config`、
+夹具也在 `Dsh.Config.Tests` ⇒ 落到
+`test/Dsh.Config.Tests/ConfigReloadPatchParityTests.cs`（§328–§330 同族）。
+
+**三条判据**（`Dsh.Config.Tests` 95 → **98**、单类 3/3、整工程 98/0/0/0）：
+T1 `RefreshReappliesInsertedPatchesToTheNewFileContent` —— **只钉**插入补丁的
+重新应用：初次 `["a","b"]`，文件改成 a+c 后 refresh ⇒ 逐位 `["a","c","b"]`
+（与「对新文件应用同一份补丁」等价，不是把上次结果粘在后面）。
+T2 `RefreshKeepsALaterPatchDisablingAnInsertedRow` —— **只钉**覆盖补丁：
+后一条 `Id=b, Disabled=true` 命中前一条插入的 b，refresh 后 b 仍禁用、
+新进来的 c 不被顺手禁用（不是把 Disabled 泼到整棵树）。
+T3 `AFailedRefreshKeepsThePatchedTreeNotTheBareFile` —— **只钉**失败时保留的是
+**带补丁**的树：既有判据只判过裸树 `["a"]`，本片多一格 b；
+若有人在 catch 里用裸 `_data` 覆盖回去，b 会静默消失。
+三条都以初次装载的形状作正对照，不把「零异常」当判据。
+
+**⚠️ 编译坑（按实测修）**：`EntryOptionsPatch.Disabled` 是三态
+`Dsh.Cosmokit.Optional<bool?>` 而不是裸 `bool`；初版写 `Disabled = true`
+编译报 `CS0029`，按既有 `EntryPatcherTests` 的惯用写法改成
+`Optional<bool?>.Of(true)` 并补 `using Dsh.Cosmokit;`。
+另外夹具不能拿 `.GetAwaiter().GetResult()` 同步包装 async —— 首版写了一版，
+编译前就改成整条 `async Task<EntryFileTree>`。
+
+**变异**（`_mut331.py`，3 条定向，全落 `EntryFileTree.cs`、不改生产语义）：
+M1 `RefreshAsync` 不应用补丁（宽：T1/T2 共享这条路径）⇒ 红 **T1+T2**；
+M2 `ApplyPatches` 只保留插入补丁、丢掉覆盖补丁 ⇒ **只红 T2**；
+M3 读失败的 catch 里用裸 `_data` 覆盖树 ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`（既有 `EntryFileTreeTests`／`EntryPatcherTests` 一条没红）、
+`problems=0`、还原后 98/98 全绿。按实测收红单，M1 是宽变异、
+**不虚报 `ALL DISCRIMINATING`**；三条红单集合互不相同，判别性可验。
+⚠️ **本片不改 `src`**：`EntryFileTree.cs` 被变异脚本还原后与 HEAD 逐字节一致。
+
+**第 199 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6050` / 5 / 0**
+（总 `6055`），逐行相加＝合计；只动 `Dsh.Config.Tests` 一格 95 → 98、
+其余 45 格逐位一致（与第 198 次 `dsh-tests-198.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **规划 ≠ 已落，且规划路径可能根本不存在**：先 grep 全仓 `RefreshAsync`，
+  再决定这一片是「补判据」还是「补功能」；这次是前者。
+- ⚠️ **同一条接缝 ≠ 同一格观察点**：既有三条 refresh 判据都是**无补丁**的裸树，
+  补上补丁后「重新应用」与「失败时保留补丁」才是新格。
+- ⚠️ **单元判据 ≠ 入口判据**：`EntryPatcher.Apply` 的层叠已判，
+  `RefreshAsync` 重读后是否仍层叠是另一格。
+- ⚠️ **三态 `Optional<T>` 不是裸值**：照同仓既有测试的 `Optional<bool?>.Of(...)` 写，
+  别照字段名猜类型。
+- ⚠️ **`C020` 只改记 `test`、保持 `gap`**：本片只收口配置级热重载
+  （上游 config-only 模式）的行为欠账，**不提供模块级 HMR**；
+  `C020.test` 里「`ConfigReloadTests.cs` 仍是规划」的旧句已按实测改掉，不留矛盾。
+- ⚠️ **余账（如实）**：`C026` 派生缓存、`C030` 三幕剧编排、
+  `TurnOwnershipTests.cs`、`SessionCacheDiscardTests.cs`、`AbortedSentinelTests.cs`、
+  `AIFunction` 形状、`DshToolAdapter`／`IAgentSessionCache`／`MafTelemetrySink`、
+  `D4` 装饰链／遥测、CI 的 `aot` 车道真发布构建、跨边界降级记录未落地；
+  其余四个 `*Core` 仍是具名拒绝。上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
