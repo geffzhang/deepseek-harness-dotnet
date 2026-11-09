@@ -39029,3 +39029,67 @@ M3 把流式改走 `GetResponseAsync` 非流聚合 ⇒ 三条全红（替身哨�
   `MafTelemetrySink` 仍未落地；其余四个 `*Core` 仍是显式拒绝。
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §326 —— 差异账 `C027`：关闭内置函数调用循环的三条契约护栏
+
+**选片**：§325 落完 `C029` 真增量后，按建议接 `C027`。验收条款
+`03-acceptance.md:295` 是「截断回合内工具执行次数 = 0；测试用计数型假工具断言」；
+`C027` 的 `decision` 是「dsh 车道关闭内置函数调用循环（不走
+`FunctionInvokingChatClient` 的自动执行），自行消费 `FunctionCallContent` 并按三幕剧编排；
+`AIFunction` 仅作为给 MAF 看的形状」。
+
+**⚠️ 结构恒真的陷阱与诚实边界**：`DshAgent` 目前只把 `IChatClient` 的流逐条投影，
+**没有任何工具执行路径**，直接判「零执行」是恒真结论。按 §198「这一刻没有落差 ⇒
+改钉可观察后果」，本片把判据钉在三条可观察面上，并且**不改生产代码**
+（`DshAgent.cs` 与 §325 逐字节一致）——不为了凑一片去写一个空的编排器。
+查证过的形状：`FunctionCallContent(callId, name, arguments)`、
+`ChatFinishReason.Length`／`.Stop`／`.ToolCalls`、`FunctionResultContent` 都在
+M.E.AI 10.11.0；`FunctionInvokingChatClient` 在 `Microsoft.Extensions.AI` 里真实存在。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/ThreeActOrderingTests.cs`，
+`Dsh.Agent.Maf.Tests` 6 → **9**、整工程 9/0/0/0）：
+T1 `ATruncatedTurnExecutesNoToolsAndMakesNoSecondRequest` —— **只钉单次请求**：
+截断流含 `FunctionCallContent` + `ChatFinishReason.Length`，断言
+`StreamRequests == 1`（`FunctionInvokingChatClient` 的核心行为是「执行工具后再问一次模型」），
+正对照 `Assert.NotEmpty(updates)`。
+T2 `ToolCallsKeepTheirSourceOrderAndAreNeverTurnedIntoResults` —— **只钉源序与零结果**：
+三档 `FunctionCallContent` 的 `CallId` 逐位相等，零 `FunctionResultContent`；
+它同时承担「工具调用确实在场」的正对照。
+T3 `TheShellLeavesToolCallsAloneForBothStopAndLength` —— **只钉两档不丢信息**：
+`Length`／`Stop` 两档逐位对比工具调用内容与 `FinishReason` 逐字不丢。
+脚本化 `IChatClient` 在第二次请求时直接返回空流，避免内置循环变异把判据拖进无限递归。
+
+**⚠️ 首轮判据被判重推翻（§198 回头重判）**：三条初版都检查请求次数、工具调用内容、
+`FinishReason` 与零结果，于是 3 条变异**同时红三条**，没有区分度 —— 三条判据共享同一条
+`yield` 出口，等于把同一观察点写了三遍。按「凑不成三条独立观察点就换族、别硬凑」
+把观察点拆开（T1 只请求次数／T2 只源序／T3 只两档 finish），重跑后判别性成立。
+
+**变异**（`_mut326.py`，3 条定向，落点都是 `RunCoreStreamingAsync` 那一行 `yield`）：
+M1 外壳看到 `FunctionCallContent` 后自动再发一次请求（内置循环的最小形态）⇒ **只红 T1**；
+M2 过滤掉 `FunctionCallContent` ⇒ 只红 T2+T3；
+M3 把每个 update 压成纯文本（丢 Contents 与 `FinishReason`）⇒ 只红 T2+T3。
+三条零 `extra`（§325 的纯文本流判据一条都不红）、还原后 9/9 全绿。
+按实测收红单，不收窄凑绿，也不虚报 `ALL DISCRIMINATING`。
+
+**第 194 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6035` / 5 / 0**
+（总 `6040`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 6 → 9、
+其余 45 格逐位一致（与第 193 次 `dsh-tests-193.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **结构恒真要先证伪**：外壳没有工具执行能力时，「零执行」判不出东西；
+  改钉「单次请求／源序／两档 finish 不丢」这些可观察后果。
+- ⚠️ **三条判据必须按观察点拆开**：首轮三条变异同时红三条就是判重报警，
+  不是「判据都有牙齿」的证据。
+- ⚠️ **不给恒真结论配假实现**：宁可只加护栏、不改 `src`，也不写一个空的编排器
+  来制造「有执行路径」的假象。
+- ⚠️ **`C027` 只改记 `test`、保持 `accepted`**：它是形状选择，不是待闭合的 `gap`。
+- ⚠️ **余账（如实）**：三幕剧编排（顺序预检 → 并行执行 → 源序合成）、
+  `AbortedSentinelTests.cs`（`C027` 规划里的另一半）、`AIFunction` 形状、
+  `AgentRunOptions → ChatOptions` 投影、`C026` 派生缓存、
+  `DshToolAdapter`／`IAgentSessionCache`／`DshCapabilities`／`MafTelemetrySink` 均未落地；
+  其余四个 `*Core` 仍是具名拒绝。上游 spec 支线余账仍 0；29 条 `gap`／
+  361 条 `accepted` 复核、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
