@@ -40009,3 +40009,83 @@ M3 未命中时不 `Store` ⇒ **只红 T3**。
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §339 —— 最后一个 `*Core`：`RunCoreAsync` 非流真入口
+
+**选片**：§338 接完会话缓存后按建议接最后一个未接线的 `*Core`。
+ ⚠️ 这一片**确实改了一条既有判据**（不像 §338 能全保住）：
+`StreamingIncrementalityTests` T3 用 `new DshAgent(client)` 断言
+「非流入口抛 `DshAgent.RunCoreAsync` 拒绝」，`RunCoreAsync` 接线后
+这条不再成立。按「改钉等价后果、不新增差异号」处理，见下。
+
+**⚠️ 判重**：§325 判流式时序、§327 判流式 `ChatOptions` 投影，
+都只走 `GetStreamingResponseAsync`；非流 `GetResponseAsync` 这条真入口
+此前一直是具名拒绝，本片第一次接线。
+
+**落码**（`src/Dsh.Agent.Maf/DshAgent.cs`）：`RunCoreAsync` 在注入
+`IChatClient` 后走非流式 `GetResponseAsync`，用
+`new AgentResponse(chatResponse)` 返回；与流式入口正交，
+**不 buffer-then-convert**（`C029`），`ChatOptions` 沿用 §327 的
+`ProjectChatOptions`。骨架无客户端时仍抛具名拒绝 ⇒
+`MafBaselineTests` 的 `RunAsync` 正对照不改（实测仍 3/3）。
+类注释与 `RunCoreStreamingAsync` 的旧备注（「RunCoreAsync 仍拒绝」／
+「会话缓存尚未落地」）同步改。
+
+**⚠️ §325 T3 改钉等价后果**：把「非流入口会抛拒绝」换成更本质的
+**独立 oracle** —— 流式期间 `IChatClient.GetResponseAsync` 调用次数
+必须为 0；再用哨兵接种一次（`Assert.Equal(1, NonStreamCalls)`）
+证明计数器有牙齿，不是「永远返回 0」的死闸门。
+`ScriptedChatClient` 加 `NonStreamCalls` 计数。
+C029「流式不走非流」的核心语义没变，反而从「那条路坏掉」变成
+「那条路根本没被走过」，更硬。T3 的类注释同步改；
+`C029.test` 里描述旧正对照的半句按实测改记，历史变异/整份数字保留。
+其余三组既有正对照（§324 骨架／§327 投影／§338 创建）各 3/3 未改。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/NonStreamingRunTests.cs`，
+`Dsh.Agent.Maf.Tests` 33 → **36**、单类 3/3、整工程 36/0/0/0）：
+T1 `ANonStreamingRunProjectsTheWholeChatResponseVerbatim` —— **只钉**响应
+逐字投影（消息条数／角色／文本），正对照非流 API 调用一次。
+T2 `ANonStreamingRunNeverTouchesTheStreamingApi` —— **只钉**不碰流式：
+`StreamCalls == 0`，正对照 `NonStreamCalls == 1`。
+T3 `RunOptionsReachTheNonStreamingClientByReference` —— **只钉**
+`ChatOptions` 投影三档属性组合逐位（携带／普通 `AgentRunOptions`／null），
+每档独立 client-agent 跑完。
+
+**变异**（`_mut339.py`，3 条定向，全落 `DshAgent.cs`）：
+M1 返回空 `AgentResponse()` ⇒ **只红 T1**；
+M2 在 `GetResponseAsync` 之前偷偷枚举一次流式 API ⇒ **只红 T2**；
+M3 把 `ProjectChatOptions(options)` 换成 `null` ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`（四组既有判据一条没红）、`problems=0`、
+还原后 36/36 全绿 ⇒ **`ALL DISCRIMINATING`**。
+M2 直接对应 `C029` 的反例（先跑流再拼响应），不是为凑红造的变异。
+
+**⚠️ 诚实边界（不标 `resolved`）**：本片只接 MAF 契约的**最小非流出口**。
+验收 307「清空缓存后重跑同一会话，输出逐字节一致」需要真正的
+dsh 回合语义（双队列／三幕剧／截断纪律），仍未落地；
+`C026`／`C029` 都保持 `accepted`。
+
+**第 207 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6071` / 5 / 0**
+（总 `6076`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 33 → 36、
+其余 45 格逐位一致（与第 206 次 `dsh-tests-206.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **接线拆掉既有判据时按「改钉等价后果」**：旧断言是「那条路会抛」，
+  新断言要钉同一语义的等价后果（流式期间非流 API 一次没被调用），
+  并给计数器配接种正对照，别改成恒真。
+- ⚠️ **骨架与注入态分开**：无客户端仍具名拒绝，
+  于是 §324 的入口正对照不用动。
+- ⚠️ **两条 API 都要计数**：只判「非流调用一次」时，
+  「偷偷先跑一次流」也会全绿；T2 必须独立钉 `StreamCalls == 0`。
+- ⚠️ **属性组合 ≠ 固定单点**：`ChatOptions` 三档各自跑完逐位比。
+- ⚠️ **旧备注随落码一起改**：类注释、流式注释、
+  `C029.test` 的 T3 描述三处同步。
+- ⚠️ **余账（如实）**：验收 307 输出逐字节一致（需真 dsh 回合语义）、
+  `C030` 三幕剧编排／`ParallelLimitTests.cs`、`AbortedSentinelTests.cs`、
+  `D4` 的 `MafTelemetrySink`／`AIAgentBuilder`、`AIFunction` 形状、
+  `DshToolAdapter`、`N006` 的 Native AOT 发布构建、跨边界降级记录未落地。
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。

@@ -19,8 +19,10 @@ using Microsoft.Extensions.AI;
 /// （返回 <c>DshDerivedSession</c>）；骨架无注入时仍按原样具名拒绝，
 /// 于是 §324 的正对照不用改。
 /// ⚠️ §336 起 <c>SerializeSessionCoreAsync</c>／<c>DeserializeSessionCoreAsync</c>
-/// 也接线（只往返 <c>SessionCacheKey</c>，不写 StateBag）；当前仅余
-/// <c>RunCoreAsync</c> 与无客户端时的 <c>RunCoreStreamingAsync</c> 仍拒绝。
+/// 也接线（只往返 <c>SessionCacheKey</c>，不写 StateBag）。
+/// ⚠️ §339 起 <c>RunCoreAsync</c> 在注入 <c>IChatClient</c> 后走非流式
+/// <c>GetResponseAsync</c>；骨架无客户端时仍具名拒绝（§324 正对照不改）。
+/// 当前仅余无客户端时的 <c>RunCoreStreamingAsync</c> 仍拒绝。
 /// ⚠️ §338 起 <c>CreateSessionCoreAsync</c> 在**同时注入 key 与
 /// <c>IAgentSessionCache</c>** 时命中复用／未命中写回；仅注入 key 时仍每次新建，
 /// 所以 §335/§336 的既有正对照一条都不用改。
@@ -188,12 +190,25 @@ public sealed class DshAgent : AIAgent
     }
 
     /// <inheritdoc />
-    protected override Task<AgentResponse> RunCoreAsync(
+    protected override async Task<AgentResponse> RunCoreAsync(
         IEnumerable<ChatMessage> messages,
         AgentSession? session = null,
         AgentRunOptions? options = null,
-        CancellationToken cancellationToken = default) =>
-        throw NotWired(nameof(RunCoreAsync));
+        CancellationToken cancellationToken = default)
+    {
+        if (_chatClient is null)
+        {
+            throw NotWired(nameof(RunCoreAsync));
+        }
+
+        // 非流入口走 IChatClient.GetResponseAsync，与流式入口
+        // （GetStreamingResponseAsync）正交；不 buffer-then-convert（C029）。
+        // ChatOptions 投影沿用 §327 的 ProjectChatOptions，不凭空造配置。
+        var response = await _chatClient
+            .GetResponseAsync(messages, ProjectChatOptions(options), cancellationToken)
+            .ConfigureAwait(false);
+        return new AgentResponse(response);
+    }
 
     /// <summary>
     /// 真增量：模型流每到一个 <c>ChatResponseUpdate</c> 就 <c>yield</c> 一个
@@ -210,7 +225,7 @@ public sealed class DshAgent : AIAgent
     /// ⚠️ <paramref name="options"/> 的投影见 <see cref="ProjectChatOptions"/>（§327）：
     /// 只把 MAF 自己带来的 chat 配置交下去，**不凭空造** <c>ChatOptions</c>、
     /// 不接管 <paramref name="session"/>／<c>ContinuationToken</c>／后台响应。
-    /// 会话派生缓存属 <c>C026</c>，尚未落地。
+    /// 会话派生缓存属 <c>C026</c>，已按 §338 在注入缓存时接线。
     /// </para>
     /// </remarks>
     protected override async IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(

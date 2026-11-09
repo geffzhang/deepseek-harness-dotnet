@@ -17,8 +17,11 @@ using Microsoft.Extensions.AI;
 /// </para>
 /// <para>
 /// <b>三条都配正对照。</b> T1 断言 <c>SourceEnded == false</c>（源确实还挂着）；
-/// T2 三档逐位都断言源未结束；T3 断言替身的非流入口带哨兵且会抛——
-/// 于是「流式没走非流」不是因为那条路被绕过。
+/// T2 三档逐位都断言源未结束；T3 用 <c>NonStreamCalls</c> 作**独立 oracle**，
+/// 直接数「流式期间非流 API 一次都没被调用」，再用哨兵接种证明计数器有牙齿。
+/// ⚠️ §339 起 <c>RunCoreAsync</c> 已接线（不再抛拒绝），
+/// 所以按「改钉等价后果」把 T3 从「非流入口会抛」换成这个更本质的判别；
+/// C029「流式不走非流」的核心语义没变，反而更硬。
 /// </para>
 /// </remarks>
 public sealed class StreamingIncrementalityTests
@@ -91,16 +94,17 @@ public sealed class StreamingIncrementalityTests
         Assert.Equal(new[] { "live" }, seen);
         Assert.True(client.SourceEnded);
 
-        // 正对照①：替身的非流入口带哨兵且真的会抛；若流式实现改成「先跑非流」，
-        // 这个哨兵或 RunCoreAsync 的显式拒绝就会冒出来（C029 的核心判别）。
+        // 正对照②（§339 改钉等价后果）：流式期间非流 API 一次都没被调用。
+        // 非流入口接线后不再「抛拒绝」，但 C029 的核心判别更硬了：
+        // 不是靠那条路坏掉，而是直接数它没被走过。
+        Assert.Equal(0, client.NonStreamCalls);
+
+        // 正对照①：替身的非流入口带哨兵且真的会抛；计数 +1 证明计数器有牙齿，
+        // 不是「永远返回 0」的死闸门。
         var sentinel = await Assert.ThrowsAsync<InvalidOperationException>(
             async () => { await client.GetResponseAsync(Array.Empty<ChatMessage>()); });
         Assert.Contains(NonStreamSentinel, sentinel.Message);
-
-        // 正对照②：骨架的非流式核心仍是显式拒绝，没有被偷偷绕过。
-        var refusal = await Assert.ThrowsAsync<NotSupportedException>(
-            async () => { await agent.RunAsync("probe"); });
-        Assert.Contains("DshAgent.RunCoreAsync", refusal.Message);
+        Assert.Equal(1, client.NonStreamCalls);
     }
 
     private static TaskCompletionSource Gate() =>
@@ -115,6 +119,9 @@ public sealed class StreamingIncrementalityTests
         IReadOnlyList<TaskCompletionSource>? gates = null) : IChatClient
     {
         public bool SourceEnded { get; private set; }
+
+        /// <summary>非流 API 被调用过几次（§339：C029 的独立 oracle）。</summary>
+        public int NonStreamCalls { get; private set; }
 
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages,
@@ -137,8 +144,11 @@ public sealed class StreamingIncrementalityTests
         public Task<ChatResponse> GetResponseAsync(
             IEnumerable<ChatMessage> messages,
             ChatOptions? options = null,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default)
+        {
+            NonStreamCalls++;
             throw new InvalidOperationException(NonStreamSentinel);
+        }
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
