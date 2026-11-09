@@ -39164,3 +39164,79 @@ M3 空档凭空造 `ChatOptions` ⇒ **只红 T3**。
   其余四个 `*Core` 仍是具名拒绝。上游 spec 支线余账仍 0；29 条 `gap`／
   361 条 `accepted` 复核、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §328 —— 差异账 `N006`：自定义 `AIContent` 子类在 AOT 源生成下的三条判据
+
+**选片**：§327 后逐格重判 B3.5 剩余验收表 —— `C026`／`C030` 需要完整部件
+（`IAgentSessionCache`、三幕剧编排），现在写就是空实现；`D4`／`C020` 判的是
+第三方库形状，没有本仓落差；只剩验收 `03-acceptance.md:300`「`tool-addition` /
+`tool-removal` 在 `aot` 车道序列化往返无损」（`N006`）的 `test` 仍是规划。
+
+**⚠️ 判重**：全仓既有 `tool-addition`／`tool-removal` 判据都在
+`Dsh.Session.Format.V3ToV4.Tests`／`Dsh.Session.Json.Tests`／`Dsh.Session.Tests`，
+判的是 dsh 自己的闭合 `ContentBlock` 联合的会话格式编解码；**没有**跨
+`AIContent` 多态边界、且靠源生成契约（非反射）的往返判据。规划路径
+`tests/Dsh.Ai.Tests/CustomContentSerializationTests.cs` 也没采用 —— 内容块要跨
+MAF 边界，落点只能在唯一引用 MAF／M.E.AI 的 `Dsh.Agent.Maf.Tests`。
+
+**⚠️ 探针先行（§305）**：临时 `_Probe328.cs`（跑完即删）实测 10.11.0 的形状：
+① 公开面**没有** `AIJsonUtilities.CreateDefaultOptions`（XML 文档里有、编译 `CS0117`），
+`new JsonSerializerOptions(AIJsonUtilities.DefaultOptions)` 才是可写副本；
+② `AddAIContentType<T>` 在 `IsAotCompatible=true` ＋ Trim/AOT 分析器下
+**0 警告 0 错误**；③ 多态 discriminator 落在 `$type` 上，逐字 `tool-addition`／
+`tool-removal`；④ 往返后仍是两个具体子类、`ToolName` 不变；
+⑤ `resolver=JsonTypeInfoResolverWithAddedModifiers`（底层仍是源生成契约）。
+不照 XML 文档猜签名，也不照 1.23 线写法。
+
+**落码**（`src/Dsh.Agent.Maf/CustomContent.cs`）：两个自定义 `AIContent` 子类
+`ToolAdditionContent`／`ToolRemovalContent` 承载 `ToolName`；
+`DshAgentContentOptions.Create()` 用可写副本调两次 `AddAIContentType`，
+注册完立刻 `MakeReadOnly()` —— 多态表只许在构造期定死，运行期不许临时改。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/CustomContentSerializationTests.cs`，
+`Dsh.Agent.Maf.Tests` 12 → **15**、单类 3/3、整工程 15/0/0/0）：
+T1 `CustomBlocksRoundTripWithoutFallingBackToText` —— **只钉**跨 `List<AIContent>`
+多态边界往返后块数／具体类型／`ToolName` 逐位，不降级成 `TextContent`、不静默少一块；
+T2 `TheWireDiscriminatorsAreToolAdditionAndToolRemoval` —— **只钉**线上 `$type`
+字面量逐字相等（不用常量自证）；
+T3 `TheRegisteredOptionsAreReadOnlyAndStillRoundTrip` —— **只钉** `IsReadOnly`、
+`TypeInfoResolver` 非 null、运行期再注册抛 `InvalidOperationException`，
+并用**内置** `TextContent` 作只读后仍能往返的正对照。
+
+**⚠️ 首轮变异把三条又串回同一观察面（§198 回头重判）**：M1 删掉
+`ToolAdditionContent` 的显式注册后**三条全红**，因为 T3 的正对照复用了含自定义块的
+`Contents()`。把 T3 的正对照换成内置 `TextContent`、并补一条**只丢载荷不碰注册表**
+的窄变异（`[JsonIgnore]` 加在 `ToolName` 上）后，判别性成立：
+M1 宽变异只红 T1+T2、M2 只红 T2、M3 只红 T3、M4 只红 T1。
+四条 `RED=4`、逐条 `extra=[]`、`problems=0`、还原后 15/15 全绿。
+按实测收红单，**不虚报 `ALL DISCRIMINATING`**（M1 是宽变异）；
+三条判据各有独立牙齿由 M4／M2／M3 单独证明。
+
+**⚠️ 诚实边界（不标 `resolved`）**：本片只在编译期证明 AOT/Trim 分析器下
+0 警告 0 错误、源生成契约可往返；**没有真跑** `PublishAot=true` 的 Native AOT
+发布构建，CI 的 `aot` 车道真发布验证仍未做。跨边界被迫降级为纯文本时的
+「必须记录并计入差异」也未落地。`N006.decision` 里写的 `DshJsonContext` 在本仓
+**不存在**，等价物是 `AIJsonUtilities.DefaultOptions` 自带的源生成契约
+＋ `AddAIContentType` 加的 polymorphic modifier —— 按「形状差写明等价物、
+不新增差异号」改记 `decision`，保持 `accepted`。
+
+**第 196 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6041` / 5 / 0**
+（总 `6046`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 12 → 15、
+其余 45 格逐位一致（与第 195 次 `dsh-tests-195.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **探针先于判据，XML 文档不等于公开 API**：`CreateDefaultOptions` 文档里有、
+  编译报 `CS0117`；照文档写签名就是一次假绿。
+- ⚠️ **正对照也会串观察面**：T3 复用 `Contents()` 就让「删注册」一次打红三条；
+  正对照要挑不依赖被测注册表的等价物（内置 `TextContent`）。
+- ⚠️ **宽变异如实标，不冒充判别性**：M1 红 T1+T2，靠补一条窄变异单独打中 T1。
+- ⚠️ **编译期 AOT 分析器绿灯 ≠ Native AOT 发布验证**：不标 `resolved`。
+- ⚠️ **余账（如实）**：`C026` 派生缓存、`C030` 三幕剧编排、`TurnOwnershipTests.cs`、
+  `AbortedSentinelTests.cs`、`AIFunction` 形状、`DshToolAdapter`／
+  `IAgentSessionCache`／`DshCapabilities`／`MafTelemetrySink`、
+  CI 的 `aot` 车道发布构建、跨边界降级记录；其余四个 `*Core` 仍是具名拒绝。
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
