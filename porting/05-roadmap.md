@@ -38138,3 +38138,156 @@ M5（同步返回值抹成 null）与 M8（失败消息写错）是宽变异，
   要把 `object?` 值带出来、`SendAsync` 之后再判。
 - ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：
   `C363`／`C324` 保持 `gap`，`C359`／`C348` 闭合，四者口径一致。
+## §316 —— 差异账 `C357`：适配器报中止 → 边界收敛 → `ErrorTurnEnd(ABORTED)` 的真入口链三条
+
+**选片（§198 第三十三次回头重判，差异账 `gap` 逐格复核第五片）**。
+§315 后把 `differences.jsonl` 再数到格：**404 条 = 361 `accepted`／29 `gap`／14 `resolved`**，
+逐格过完 29 条 `gap`。**`C357` 的 `decision` 同时留着两句已被证伪的旧话**：
+「删掉它没有任何判据变红（`mut_step_streaming.py` 的 M10）」与
+「『一个没被取消的流报 aborted』这种情形在本仓的适配器集合里构造不出来」。
+前者早在 §36480 那次改记就被推翻（`FinishErrorTurnEndTests.AnAbortedFinishStillEndsTheTurnAsAnErrorCodedAborted`
+已把「finish 叫 aborted 不等于回合终局叫 aborted」逐格判过），后者被
+`Dsh.Llm.Tests/AdapterStreamTests.cs` 的
+`Stream_WhenTheAdapterReportsAborted_ShouldYieldAnAbortedFinishEvenWithoutACancelledToken`
+直接推翻 —— 那正是「没被取消的流报 aborted」。`differences.jsonl` 却仍停在旧句，
+与 roadmap 自相矛盾 ⇒ 按「账本自相矛盾 ＝ 选片信号」回头重判它压住的这一族。
+⚠️ §312 曾把 `C361` 等归到「收口要改生产代码」一类，本片不碰那些；
+`C357` 这一族**不需要改 `src`**：欠的只是真入口链上的观察点。
+
+**探针先于判据（§305）五档实测**（临时 `_Probe316.cs`，跑完即删、未进交付 diff）：
+A 适配器真抛 `LlmError("model stream aborted", ABORTED)` 且信号未取消
+⇒ live／durable `ErrorTurnEnd(ABORTED)`、`agent/error` 一条 `LlmError`、
+`agent/request-error` 命中一次且监听器内 `signal=False`、请求 1 次、
+零助手消息、一条 `assistant/attempt`、Idle；
+B 抛普通 `InvalidOperationException("wire is down")` ⇒ `ErrorTurnEnd(UNKNOWN)`；
+C A 档在 `agent/request-error` 瀑布里 `payload.Agent.Cancel(new UserAgentCancel())`
+⇒ `AbortedTurnEnd(UserAgentCancel)`、`agent/error` 零条、请求的活令牌翻成已取消；
+D 健康 `stop` ⇒ `CompletedTurnEnd` ＋一条 `assistant/message`；
+E **直接喂** `FinishChunk(new AbortedFinish(...))`（既有 `FinishErrorTurnEndTests` 的夹具）
+⇒ 与 A 在所有既有观察面上**逐字同形**。
+⚠️ E 与 A 同形恰恰说明既有那一族证明不了边界那一格：
+`AdapterFailureChunk` 的 `aborted` 谓词
+（`signal.IsCancellationRequested || code == ABORTED`）在 E 夹具里根本不在路径上
+（「单元判据 ≠ 入口判据」又中一次）。
+
+**判重逐一点名**：
+① `AdapterStreamTests` 那两条是**边界单元**判据，直接跑 `LlmRuntime.StreamAsync`
+收 chunks，从不进 `ReactLoopAgent.StepAsync`；
+② `FinishErrorTurnEndTests` 三条都是 `ScriptedAdapter.Yield(FinishChunk(...))`
+直接喂终态 chunk，绕过 `AdapterFailureChunk`；
+③ `LateRetryCancellationTests` 脚本抛 `LlmError("busy","RATE_LIMIT")`
+⇒ 只走 `ErrorFinish` 臂，既不判 `AbortedFinish` 也不判边界收敛形状；
+④ `AdapterStreamTests.Stream_WhenAWaterfallListenerWraps…` 用 `llm/stream` 瀑布
+判「前缀透传」，不是在真入口链上观察终态 chunk；
+⑤ 全仓没有「适配器抛 → `AdapterFailureChunk` → `FinishFailureOf` → 五格观察面」链，
+也没有在真入口链上用瀑布 `next()` 透传观察终态 chunk 具体 reason 类型的判据。
+
+**判据**：`test/Dsh.AgentLoop.Tests/AbortedFinishEntryChainTests.cs` 三条 `[Fact]`，
+494 → **497**、单类 3/3、整工程 497/0/0/0，`src` 0 改动、差异 404 不变。
+① `AnAdapterReportedAbortWithoutACancelledSignalEndsTheTurnAsACodedError`：
+`llm/stream` 瀑布 `next()` 包一层透传（**不短路适配器**）钉住边界收敛出的
+`FinishChunk(AbortedFinish)` 具体类型；逐字钉 `GenerateOptions.Signal` 未取消、
+`agent/request-error` 载荷、`agent/error` 的 `LlmError`、live 与耐久
+`ErrorTurnEnd(ABORTED)`、`assistant/attempt` 在日志里、零 `assistant/message`、
+一次请求、Idle。
+② `BothFinishArmsReachTheSameErrorTurnEndButKeepTheirBoundaryShapes`：
+ABORTED 码 vs 传输错两档各自跑完（属性组合 ≠ 固定单点），两档都一条终态 chunk、
+都 `ErrorTurnEnd`，但 `AbortedFinish`／`ErrorFinish` 形状与两键 `LlmFailure`
+逐字不同、不许抹平。
+③ `CancellingInTheWaterfallRoutesTheSameAbortedFinishIntoAnAbortedTurnEnd`：
+同一条 `AbortedFinish`，瀑布里取消 ⇒ `AbortedTurnEnd(UserAgentCancel)`；
+不取消 ⇒ `ErrorTurnEnd(ABORTED)`；健康 `stop` ⇒ `CompletedTurnEnd`，三档逐位对比；
+「取消档零 `agent/error`」配「不取消档恰好一条」的正对照，健康档真的合成一条
+助手消息（排除「整条循环被废掉」的假绿）。
+⚠️ 一次实测修正：T3 首版照探针里监听器内读到的 `signal=False` 写断言实测红 ——
+`AgentRequestErrorPayload.Signal` 是**活的** `CancellationToken`，回合收敛后读是 `True`；
+按 §198「按实测写形状」改钉这个动作后果，不照抄中间态。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：
+上游 `llm.stream()` 的实现可以把中止**抛**出去，那条路走 `step()` 的 `catch`；
+本仓 `AdapterStream` 把选择／dispatch／迭代三段失败统一收敛成一个终态
+`FinishChunk`，于是「适配器报中止」改走 `FinishFailureOf` ⇒ `ErrorTurnEnd(ABORTED)`。
+到达路径与终局语义仍不同 ⇒ **`C357` 保持 `gap`**，只收口「没人判过这条入口链」
+的欠账，不虚报形状一比一（`C363`／`C324` 同口径）。期望值一律抄上游字面量
+（`'model stream aborted'`／`'ABORTED'`／`'UNKNOWN'`），构造适配器才用本仓常量。
+
+**变异**：`porting/scripts/mut_aborted_finish_entry_chain.py`，骨架**第四十次**复用，
+`TOTAL_FLOOR = 497`，两份 pristine `src/Dsh.AgentLoop` 30 ＋ `src/Dsh.Llm` 5 ＝ **35**
+个 `.cs`，8 条落在 `LlmRuntime.cs`（4）／`ReactLoopAgent.cs`（4）；
+`--check` 8 锚点唯一。第一轮 `mut316a.log`：`RED=7 GREEN=0 OTHER=1`、5 PROBLEM(S)：
+① M4 首版只替换 `iterationFailure = ...` 那一行 ⇒ `catch (Exception error)` 的
+`error` 失用、`CS0168` BUILD-FAILED；按 §198「换落点不补夹具」把整段 catch 锚定、
+新片段仍消费 `error`（消息原样、码抹成 UNKNOWN），旧红单一条不搬，
+单变异串行探测 `mut316m4.log` 重收红单（首次 exe 收尾 TIMEOUT、骨架自愈重跑 RED，
+`-M4-timeout-first.txt` 留证，不是「重跑仍挂住」⇒ 不换落点）。
+② M3／M6／M7 的 `missed` 按实测收窄 expected（T3 不判消息／T1、T3 只跑 aborted 档／
+只有 T1 判 `assistant/attempt` 在日志里），零 `missed` 的 5 组一条都不收窄。
+③ ⚠️ **本片最贵的一课**：`UNSTABLE` 初始每组都是全量 `base.FLAKY`，
+骨架 `observed()` 会把这些名字从 `reds` 过滤掉；逐组把原始 `-M*.txt` 的 `[FAIL]`
+名单与日志 `failed` 用 `ast.literal_eval` 对撞（`_gen316_collateral.py`），
+捞出 **13 条被吞的名字**（全是错误归一化／终局／结算判据），其中 1 条按 §252
+三重证伪判为偶发移出，余 **12 条真红** 按分组边界补进 `COLLATERAL`
+⇒ `UNSTABLE = FLAKY − COLLATERAL` 的差集自动把它们放回 `observed()`。
+④ 逐变异行与 VERDICT TABLE 两处 `extra` 逐位对撞一致（7 组共 13 条），
+最终 `COLLATERAL` **26 条**（M1 0／M2 0／M3 3／M4 2／M5 1／M6 8／M7 6／M8 6），
+全是既有判据，宽变异如实标 `RED-BUT-COLLATERAL`。
+⑤ 首次确认轮 `mut316b-first.log` 只剩 M7 的
+`ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected` 一条 `missed`：
+首轮红、确认轮与单变异串行复跑 `mut316m7.log` 都稳定不红 ⇒ 按 §252 三重证伪
+从 `COLLATERAL["M7"]` 精确删除、差集放回 `UNSTABLE["M7"]`，不冒充判别性证据。
+最终确认轮 `mut316b.log`：**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**、
+逐条 `missed=[] extra=[]`，BASELINE／RESTORE 各 `497 / 0 / 0`，
+`git diff -- src` 0 字节、pristine 35 个 `.cs` 逐字节一致。
+⚠️ M1／M2 与 M5 是同一族的互补改写（边界谓词／两态互换／aborted 臂），
+M3／M6 只改文案，M7 只删一次结算，M8 只改移交的码；
+**不改「是否重发」的全局判定**（§315 四条 TIMEOUT 的教训），也不删
+`:620`／`:672` 的信号闸门（下游 18 处同款门，单删绿得有理）。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **6011 通过 / 5 跳过 / 0 失败**（总计 **6016**），
+逐行相加＝合计；**只动 `Dsh.AgentLoop.Tests` 一格 494 → 497**，
+其余 44 格逐位一致（与第 184 次 `dsh-tests-184.log` 逐格对撞，`changed count: 1`）。
+整份首跑一次全绿（`dsh-tests-185.log`，`[FAIL]` 计数 0）；
+`report_196.py` 报数、刷表后 `compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`；
+`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓；
+`diff_register.py check` **404 条、硬错误 0**。第 **185** 次刷新记录插在
+第 184 次之前，`| 497 |` 历史行插在同名旧行 `| 494 |` 之前；
+`03-acceptance.md` 同步推进到 §316。
+
+⚠️ **`C357` 经 `diff_register.py update` 改记、保持 `gap`**：
+`title`（删掉「不可达」）／`what`（写明那一臂可达、到达路径不同）／
+`cause`（形状差换理由）／`decision`（逐条撤销两句过时旧话，换成
+「行为欠账已收口、形状差仍在」）／`test`（三条新判据＋变异脚本＋两条既有单元判据）。
+**旧结论仍对、旧理由错了**（§198「旧理由过时 ≠ 旧结论错」）：
+上游适配器可以抛、本仓统一收敛成 chunk，终局语义确实不同。
+`resolved` 只在绿灯＋无形状差时标；`C363`／`C324` 保持 `gap`，
+`C359`／`C348` 已闭合，四者口径一致。
+
+### 余账
+
+- 上游 spec 支线余账仍 **0**（§311 已归零），本片**不动 `it` 余账**；
+  这是按「差异账 `gap` 逐格复核」口径选的第五片。
+- 差异账 **404 条、29 条 `gap`**（本片不改 `status`）：其余 28 条 `gap`
+  与 361 条 `accepted` 的复核、h 账 1343／1754、`AppBoot` 偶发红、
+  `C338` 另一半、`C362`，以及 B3.5 MAF 外壳、B4 收尾、B5 协议服务都仍在。
+- ⚠️ **不虚报「全部完成」**：行数口径 ≠ 验收通过率；
+  「收口一条 `gap` 的行为欠账」不等于移植完成。
+
+### 本片留下的判据
+
+- ⚠️ **「构造不出来」要回头核**：`C357` 的旧理由被 `AdapterStreamTests`
+  里那条「没被取消的流报 aborted」直接推翻；账本停在旧句而 roadmap 已改记，
+  就是选片信号。
+- ⚠️ **「单元判据 ≠ 入口判据」又中一次**：探针证明「直接喂 `AbortedFinish`
+  chunk」与「适配器真抛 ABORTED」在所有既有观察面上逐字同形 ——
+  同形不等于那一格被判过，要看变异落点是否在路径上。
+- ⚠️ **瀑布 `next()` 的透传观察面**：`llm/stream` 不只用来短路／加前缀，
+  在真入口链上包一层就能把边界收敛出的终态 chunk 具体类型钉成独立 oracle。
+- ⚠️ **`UNSTABLE` 全量 FLAKY 会吞真红**：判 collateral 必须拿原始
+  `-M*.txt` 的 `[FAIL]` 名单与日志 `failed` 对撞、按分组边界精确删，
+  否则「真红被当噪声」是另一种假绿。
+- ⚠️ **活令牌不是快照**：`AgentRequestErrorPayload.Signal` 在监听器里与
+  回合收敛后读到的值不同，按实测钉动作后果、不照抄探针中间态。
+- ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：
+  `C357` 行为欠账收口但仍保持 `gap`，与 `C363`／`C324` 同口径。
