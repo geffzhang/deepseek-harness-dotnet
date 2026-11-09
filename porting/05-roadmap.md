@@ -39475,3 +39475,79 @@ M3 读失败的 catch 里用裸 `_data` 覆盖树 ⇒ **只红 T3**。
   其余四个 `*Core` 仍是具名拒绝。上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §332 —— 配置级热重载：失败后恢复的三条判据
+
+**选片**：§331 后接上一轮点名的上游 `config-reload.spec.ts`
+`include refresh with an invalid file` 族（同一份 304 行 spec 的另一个 describe）。
+
+**⚠️ 判重（数到格）**：既有
+`EntryFileTreeTests.Refresh_WhenTheFileBecomesInvalid_ShouldKeepTheRunningTree`
+只判到「坏文件之后保留 `["a"]`」就停了；上游同一条 `it` 的标题是
+`keeps the last good tree instead of throwing, then applies the next valid edit`
+—— 后半句「恢复」没人判。那一条 `it` 还在中途把文件写成**空串**并注释点名
+「empty file parses to undefined without a YAML error; 必须与解析失败同等对待」。
+另外 `ReadAsync` 的注释写了一条更硬的契约：「一次读到一半的编辑回滚成上一次的
+好内容时，必须能被判成『没变』」—— 而既有
+`Refresh_WhenTheContentIsUnchanged_ShouldNotTouchTheTree` 中间**没有失败**。
+
+**实现依据**：`EntryFileTree.ReadAsync` 的 341 行「只有成功才提交」
+（`_content = content; _data = data;` 在 `EntryDocument.Parse(raw)` 之后），
+所以一次失败的读不会把坏内容缓存进按原文比的槽。
+
+**三条判据**（`test/Dsh.Config.Tests/ConfigReloadRecoveryTests.cs`，
+`Dsh.Config.Tests` 98 → **101**、单类 3/3、整工程 101/0/0/0）：
+T1 `ANextValidEditIsAppliedAfterABrokenFile` —— **只钉恢复**：
+写 `invalid: [unclosed` ⇒ 保留 `["a"]`（中间正对照）⇒ 改回有效 a+c ⇒
+逐位 `["a","c"]`，不是「失败过一次就永远不再读」。
+T2 `AFailedReadDoesNotPoisonTheUnchangedComparison` —— **只钉失败不污染比较**：
+坏文件后把原文**逐字改回**上一次成功的内容，`Assert.Same` 证明树没被重建；
+只有失败时也提交 `_content` 才会误判成「变了」。
+T3 `AnEmptyFileIsTreatedAsAParseFailure` —— **只钉空文件这一档**：
+空串不能当成空配置把树清空，必须仍保留 `["a"]`。
+
+**⚠️ 变异设计（按实测收）**（`_mut332.py`，3 条定向，全落 `EntryFileTree.cs`）：
+M1 把 `_content/_data` 的提交移到 `Parse` 之前（失败也提交）⇒ **只红 T2**；
+M2 空文件特判成空数组、不再按解析失败处理 ⇒ **只红 T3**；
+M3 失败之后禁用后续 refresh ⇒ **只红 T1**。
+三条 `RED=3`、逐条 `extra=[]`、`problems=0`、还原后 101/101 全绿 ⇒
+**`ALL DISCRIMINATING`**（每条恰好红一条且互不重叠）。
+⚠️ M3 一开始想用「`ReadAsync` 的 `return true` 改 `false`」走捷径，
+但实测 `Mount()` **忽略** `ReadAsync` 返回值、而
+`Refresh_WhenTheContentChanged_ShouldRealignTheRows` 会连带变红 ⇒ 改成
+「只在 catch 里置位的字段标记」，既有判据（无失败插入）一条不受影响。
+⚠️ **本片不改 `src`**：`EntryFileTree.cs` 被变异脚本还原后与 HEAD 逐字节一致。
+
+**第 200 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6053` / 5 / 0**
+（总 `6058`），逐行相加＝合计；只动 `Dsh.Config.Tests` 一格 98 → 101、
+其余 45 格逐位一致（与第 199 次 `dsh-tests-199.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+⚠️ **首跑有偶发红，按不假绿口径重跑**：`dsh-tests-200.log` 里
+`Dsh.AgentLoop.Tests`（503/0/**1**/0）与 `Dsh.Boot.AppBoot.Tests`
+（404/0/**1**/2）各 1 个 `Failed`，两格 `Total` 不变；
+单独重跑均干净（503/0/0/0 与 404/0/0/2）。`src` 0 改动、
+本片只在 `Dsh.Config.Tests` 加判据 ⇒ 与 §332 无关。
+整份**重跑** `dsh-tests-200b.log` 为 `6053/5/0`，
+以重跑日志作第 200 次基线并如实记这两格偶发；不把带红的日志当绿灯。
+
+### 本片留下的判据
+
+- ⚠️ **一条上游 `it` 可以拆成多格观察点**：「保留」＋「恢复」＋「空文件档」
+  是三格，既有判据只占了第一格。判重要数到格，别按 `it` 名判重。
+- ⚠️ **注释里的契约也是判据来源**：`ReadAsync` 注释明写「回滚成好内容必须判成没变」，
+  既有未变判据没有失败插在中间，于是这格一直空着。
+- ⚠️ **变异要避开既有判据的 collateral**：先读调用方（`Mount()` 忽略返回值）
+  再决定改哪里；`ALL DISCRIMINATING` 要靠窄变异，不靠碰运气。
+- ⚠️ **`C020` 只改记 `test`、保持 `gap`**：本片仍只收口配置级热重载
+  （上游 config-only 模式），**不提供模块级 HMR**。
+  上游 `best-effort config failure recovery` 那族是 fiber／插件 apply 的形状，
+  本仓没有等价物，如实记余账、不硬造。
+- ⚠️ **余账（如实）**：`C026` 派生缓存、`C030` 三幕剧编排、
+  `TurnOwnershipTests.cs`、`SessionCacheDiscardTests.cs`、`AbortedSentinelTests.cs`、
+  `AIFunction` 形状、`DshToolAdapter`／`IAgentSessionCache`／`MafTelemetrySink`、
+  `D4` 装饰链／遥测、CI 的 `aot` 车道真发布构建、跨边界降级记录未落地；
+  其余四个 `*Core` 仍是具名拒绝。上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
