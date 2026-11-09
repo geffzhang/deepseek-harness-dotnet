@@ -38798,3 +38798,103 @@ pristine 30 个 `.cs` 逐字节一致、`git diff -- src` 0 字节 ⇒ 按 §252
 - ⚠️ **余账**：上游 spec 支线余账仍 **0**；其余 28 条 `gap`／361 条 `accepted`
   复核、h 账 1343／1754、B3.5 MAF 外壳／B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**，不虚报「全部完成」。
+
+## §321 —— 差异账 `C198`：`#` 包内导入没有解析器，三条兼容性准入入口判据
+
+**选片（§198 第三十八次回头重判，差异账 `gap` 逐格复核第十片）**。
+§320 后仍是 **404 条 = 361 `accepted`／29 `gap`／14 `resolved`**，逐格过完 29 条。
+`C198` 的 `test` 是**空的**，`decision` 开头写「已接受（`isBuiltin` 部分）」
+却把整条留在 `gap`（**账本自相矛盾**），并自承「上游那条 `blocks a denied plugin
+reached through a package-imports alias` 因此**没有**对应用例」。逐格核后：全仓 `test/`
+里 `#alias` 只出现在 `CompatibilityPreflightTests.cs:629` 的 `[InlineData("#alias", null)]`，
+那是 `PackageNames.BarePackageName` 的**单元**判据；`PrepareProfilePatches` 四处调用
+（`:462`／`:468`／`:566`／`:615`）全是空组合／形状／非 profile，没有一处带包表回调或
+`#` 名；`manifests:` 在源码测试里只有 `:520` 的 `(_, _) => null` ⇒ **两条真入口里
+`ManifestOf` 的 `#` 分支零判据**（单元判据 ≠ 入口判据）。
+⚠️ 同批候选复核：`C334` 的 `JsonlGeneration.SameValue` 私有递归三处调用点输入形状
+有界（结论未变）；`C143` 账本旧句「不可观测」已被 `ToolResultReplacementParityTests.cs`
+的「`RestoreCurrent` 的活会话重建终于有牙齿」推翻；`C313` 账本「没有消费者」已被
+`PtcRunBridge.cs:184 SandboxPolicy: _policy` 证伪 ⇒ 三条都留作后续候选，本片不动。
+
+**探针先于判据（§305）实测**（临时 `_Probe321.cs`，跑完即删、未进交付 diff）：
+A 装了包表回调时回调逐位收到 `plugin#alias`／`bare-plugin`／`node:fs`，两个 `#` 开头
+的名字一次都没被问到；那两行 `Disabled` 为 `null` 且**返回的就是入参对象**。
+B `manifests: null` 时 `#alias` 不 Disabled、`denied-plugin` 由目录扫描判 Disabled ⇒
+**删掉整个 `#` 分支在这一档也全绿**：`#alias` 既不是裸包名也不是路径形状，天然落到
+「没有清单可判」。⚠️ 这就是本片最要紧的「换落点」：**判据必须装包表回调，
+否则结构恒真**。C `PrepareProfilePatches` 产出 1 条插入补丁、`Insert` 是 2 条
+`List<EntryOptions>`。D 组子行递归与 `Denial` 的 `catch`：回调抛时顶层／组子行各问
+一次普通裸包名，两条诊断都是 `cannot be validated: alias resolution failed`，两个
+`#` 顶层行与 `#` 子行都不 Disabled。E `BarePackageName`：`#alias`／`#internal/sub`／
+`node:fs`／`cordis:group` 给 `null`，`plugin#alias` 与 `bare-plugin` 给自身。
+
+**本片三条判据**（`test/Dsh.Boot.AppBoot.Tests/PackageImportsAliasPreflightTests.cs`
+新建 3 条 `[Fact]`，自带 `ProfileIn`／`BaseUrl`／`Row`／`WritePlugin` 辅助；
+`Dsh.Boot.AppBoot.Tests` 399 → **402**（跳过仍 2、总计 404）、单类 3/3、
+整工程 `402 / 0 / 0 / 2`）：
+T1 `APackageImportsAliasNeverReachesTheManifestLookup` —— 五档名字逐位
+`Assert.Equal(new bool?[]{null,null,true,true,true}, ...)`（属性组合 ≠ 固定单点），
+回调名字逐位 `plugin#alias`／`bare-plugin`／`node:fs`、每次 `parentUrl` 等于 `BaseUrl`，
+两个 `#` 行 `ReferenceEquals` 入参为真；三档普通名被真拒收＋三条诊断是正对照。
+T2 `ComposedPatchesKeepTheAliasAndStillDenyABareName` —— `PrepareProfilePatches`
+这条**另一条公开入口**：合成后是 1 条根插入补丁、2 行名字逐字不变、逐位
+`Disabled` 是 `{null,true}`、回调只收到 `bare-plugin`。
+T3 `AFailingLookupNeverTurnsAnAliasIntoADenial` —— 让包表回调**抛**
+（上游 `resolvePluginResource` 失败的形状），顶层两档 `#` 与组里 `#` 子行都不 Disabled、
+组行也不 Disabled；顶层与子行的 `bare-plugin` 各被 `Denial` 的 catch 兜成拒收，
+回调逐位两次、诊断恰好两条逐字含 `cannot be validated: alias resolution failed`（正对照）。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：上游把 `#alias` 用 Node ESM 的
+`imports` 字段经 `resolvePluginResource` 解成一个**文件路径**，再拿那个路径问包表／
+走目录走查，于是「被拒插件经包内别名到达」判得出来；本仓没有模块解析器（`C022`），
+只能选「没有意见」——少判但不会误杀。M4 就是这条形状差的安全改写（把 `#` 解成
+路径）：结局仍是「没有意见」，但回调调用面立刻改变 ⇒ 三条判据全红。
+⇒ **`C198` 经 `diff_register.py update` 改记 `what`／`cause`／`decision`／`test`
+但保持 `gap`**，不标 `resolved`（与 `C256`／`C083`／`C333` 同口径）；差异 **404 不变**。
+`isBuiltin` 那半是已接受的差，不在这一片改写；期望值全按探针实测写。
+
+**变异**（`porting/scripts/mut_package_imports_alias_preflight.py`，骨架**第四十五次**
+`importlib` 复用，`TOTAL_FLOOR = 404`，一份 pristine `src/Dsh.Boot.AppBoot` 共 **28**
+个 `.cs`，8 条变异**全部**落在 `CompatibilityPreflight.cs`）：`--check` 8 锚点唯一。
+⚠️ HASH_BRANCH 与 HASH_GUARD_ONLY 是包含关系但各自在原始文件里唯一；M6 不删整段
+`catch`（`error` 会变 `CS0168`）⇒ 整段锚定、新片段 `_ = error.Message;` 消费它；
+M7 不写 `if (false)`（`CS0162`）⇒ 把组子行列表换成 `children.Take(0)`，递归仍发生但空转。
+M1／M2／M4 是同一条分支的三个方向（删／抛／解成路径），M3 只改判定式
+（`StartsWith` → `IndexOf >= 0`，钉「`#` 必须在开头」），M5 只碰清单读取、
+M6 只碰 catch、M7 只碰组递归、M8 只碰补丁入口。
+⚠️ **第一轮 `UNSTABLE` 整表重置为空集**（§316／§317 教训），
+`_gen321_collateral.py` 拿 8 份原始 `-M*.txt` 的 `[FAIL]` 名单与逐变异行
+`failed`、VERDICT TABLE 两处 `extra` 三方逐位对撞：8 组 `log == raw`、
+`hidden true-red = {}`。`mut321a.log`：`RED=8 GREEN=0 OTHER=0`、**2 PROBLEM(S)** ——
+M6／M7 各 1 条既有 `CompatibilityPreflightTests` 判据（`RefusesARowWhoseManifest
+CannotBeRead`／`DeniesANestedGroupChildWithoutDisablingTheGroup`），都是宽变异确定性
+打红 ⇒ 按分组边界补进 `COLLATERAL`（**2 条**），零 `missed` ⇒ `expected` 一条不收窄、
+不改 expected 凑绿。BASELINE／RESTORE 各 `404 / 0 / 2`。
+`最终两轮 `mut321b.log`／`mut321c.log` 一致：RED=8 GREEN=0 OTHER=0、ALL DISCRIMINATING、逐条 missed=[] extra=[]、BASELINE／RESTORE 各 404/0/2、pristine 28 个 .cs 逐字节还原、git diff -- src 0 字节；a 轮 2 条 extra 全是宽变异确定性 collateral（M6／M7 各 1 条既有判据）按分组补进 COLLATERAL，UNSTABLE 全空集、hidden true-red = {}，两轮三方逐位对撞 problems=0、无偶发族 ⇒ 不触发 §252 三重证伪、不改 expected 凑绿。`。
+
+**第 190 次整份**：全量冷构建 `Dsh.slnx --no-incremental` 0 警告 0 错误，
+45 工程 **`6026` / 5 / 0**（总 `6031`），逐行相加＝合计，只动
+`Dsh.Boot.AppBoot.Tests` 一格 399 → **402**（跳过 2 不变）、其余 44 格逐位一致
+（与第 189 次 `dsh-tests-189.log` 对撞 `changed count: 1`；刷表后
+`compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`）；`slnx` 91 ＝ 42 ＋ 49 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「这一刻没有落差」要先证伪再选夹具**：`manifests: null` 时 `#` 分支
+  被删也全绿（`#` 既非裸包名也非路径形状）；判据必须**装包表回调**，
+  分支才挡在 `manifests(name, parentUrl)` 之前、才有可观察的后果。
+- ⚠️ **「账本说没有对应用例」要数到格**：`#alias` 只有一条 `BarePackageName`
+  单元 `[InlineData]`，两条真入口的 `ManifestOf` 分支零命中；
+  「已接受」与 `status=gap` 并排就是下一片选片线索。
+- ⚠️ **否定断言必配成功路径正对照**：三条里都有裸包名被真拒收、回调被真调用、
+  诊断被真写出；否则「整条准入被废掉」也全绿。
+- ⚠️ **属性组合 ≠ 固定单点**：五档名字逐位 `Assert.Equal`，
+  `plugin#alias`（`#` 在中间）单独钉住 `StartsWith` 而不是 `Contains`。
+- ⚠️ **方向要钉在「会抛的回调」上**：上游解析失败会抛并拒收，本仓选「没有意见」；
+  T3 让回调抛，两个 `#` 行不许被 `Denial` 的 catch 兜成拒收。
+- ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：`C198` 行为欠账收口
+  但仍保持 `gap`。
+- ⚠️ **余账**：上游 spec 支线余账仍 **0**；其余 28 条 `gap`／361 条 `accepted`
+  复核、h 账 1343／1754、B3.5 MAF 外壳／B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**，不虚报「全部完成」。
