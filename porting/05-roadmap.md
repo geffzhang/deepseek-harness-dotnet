@@ -37802,3 +37802,168 @@ M3／M5 宽变异标 `RED-BUT-COLLATERAL`。
   否则「整条日志链被废掉」也全绿。
 - ⚠️ **属性组合 ≠ 固定单点**：同一块慢回／同步回两档后果相反，
   时序由 `TrackLogWork` 的 `ContinueWith` 决定；有界等待不许靠时钟碰运气。
+## §314 —— 差异账 `C359`：两条提示词变量归服务不归工厂的三条
+
+**选片（§198 第三十一次回头重判，差异账 `gap` 逐格复核的第三片）**。
+§313 之后继续盘 31 条 `gap`：多数收口要改生产代码，与「`src` 0 改动」冲突。
+<b>`C359` 的 `test` 自己写着</b>「第二次会因变量重名而抛——<b>本片用不到，
+记为观察面</b>」，而 `decision` 开头写「<b>接受</b>（照抄上游的『不登记』）」
+却把 `status` 留成 `gap` —— **账本自相矛盾 + 明留观察面**，按 §198
+正是该回头重判的一族。
+
+**⚠️ 它不是形状差（与前两片不同）**：`what` 明写「本仓同形：
+`SystemPrompt.Variable` 的缺省 caller 是服务自己的上下文，`AgentLoop`
+只调用、不登记句柄」，`decision` 还写「上游同样会，因为它的 effect 也还在」。
+欠的只是一条**入口判据**，不是一份生产结构 ⇒ 绿灯之后可以真正闭合，
+不必像 `C363`／`C324` 那样保留 `gap`。
+⇒ **「判据要等第二个消费者」≠「这一面不可判」**；
+**「decision 说接受、status 说 gap」＝ 状态没刷，不是缺口没闭**。
+
+**⚠️ 探针先于判据（§305），五档实测形状**（临时 `_Probe314.cs`，
+跑完即删、未进 diff）：
+① 构造后、无主体 `provider=<null>,model=<null>`（两格已在册）；
+② 有真 `IAgent`：`provider=mock,model=probe-model`，
+渲染文本含 `P=mock M=probe-model`；
+③ `Loop.DisposeAsync()` 后 `registered=gone`（工厂真的卸了），
+但两格变量与值**逐字不变**；
+④ 同一 `Context` 再构造第二个 `AgentLoop` ⇒
+`InvalidOperationException: prompt variable "provider" is already registered
+(for a per-agent override, register through that agent's `agent.ctx` instead)`；
+⑤ 隔离提示词作用域那一档会先撞上 `an agent factory is already registered`
+—— 这是 ④ 留下的半构造状态、不是变量重名 ⇒ 正对照改用**全新世界**，
+不照抄夹具的 `Isolate` 写法（§198「按实测写形状」）。
+
+**⚠️ 不是既有同族判据的重复，逐一点名**：
+① `SystemPromptServiceTests.RejectsADuplicateVariableNameAndAnUnreferenceableName`
+直接调 `service.Variable("model", ...)` 两次，判的是**服务单元**的重名与
+不留痕迹，从不构造 `AgentLoop`；
+② `SystemPromptScopeTests` 判同一层／换作用域重名，也停在单元层；
+③ `ConfiguredStartupTests.Reload` 的夹具用
+`ctx.Isolate(PromptService.ServiceName)` **绕开**重名，注释明写
+「那是个真错误，只是它在这里是夹具造成的」——
+**夹具参数存在 ≠ 观察点判过**；
+④ `AgentLoopFactoryTests.OwnsTheInboxProjectionUntilTheLoopUnloads`
+判卸载后投影消失，从不读提示词变量；
+⑤ `SystemPromptServiceTests` 的插值判据用固定 provider
+（`service.Variable("model", _ => "m")`），从不判
+「按 `context.Agent` 读 `Options.Provider`／`Options.Model`」。
+⇒ 全仓没有「真入口注册 → 按主体解析 → 卸载后仍在 → 同世界重装撞名」这条链。
+
+**落点**：`test/Dsh.AgentLoop.Tests/PromptVariableLifetimeTests.cs`
+新建 **3 条** `[Fact]`（自带 private `Stack`／`QuietAdapter`／`Options`／
+`BuildAsync`／`Sid`；488 → **491**、单类 3/3、整工程 491/0/0/0）＋
+`porting/scripts/mut_prompt_variable_lifetime.py`
+（骨架**第三十八次** `importlib` 复用；`TOTAL_FLOOR = 491`，
+**一份** pristine `src/Dsh.AgentLoop` 共 30 个 `.cs`，
+8 条变异全落在 `AgentLoop.cs` 构造期那两行 `Variable` 上）；
+`src` **一行没改**（连续第七十三片），差异 **404 不变**（无新号）。
+
+**三条判据（按观察点拆，各配独立正对照）**：
+① `TheLoopRegistersProviderAndModelVariablesOnThePromptService`：
+无主体两格在册且值为 null；有真 `IAgent` 时
+`Variables["provider"] == "mock"`、`["model"] == "probe-model"` 逐字，
+`PromptRender.RenderPrompt` 含 `P=mock M=probe-model`
+（属性组合 ≠ 固定单点，且钉的是**按主体读**而不是固定值）。
+② `UnloadingTheLoopDoesNotRetireThePromptServiceVariables`：
+卸载**之前**先判在册（正对照）；`DisposeAsync()` 之后补
+`Agents.Get(id) is null`（工厂真的卸了，免得「根本没卸」把「变量仍在」
+假绿），再判两格与值、渲染文本逐字不变。
+③ `ReloadingTheSameWorldHitsTheDuplicateVariableButAFreshWorldDoesNot`：
+同世界重装 ⇒ `Assert.Throws<InvalidOperationException>` 且文案含
+`prompt variable "provider" is already registered`（账本明留的观察面），
+再判「第一份没被覆盖」；成功路径正对照：**全新世界**第一次构造不抛、
+两格在册且按主体可解析。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：
+上游两条 `ctx.systemPrompt.variable(...)` 没有 `yield` 进 effect，
+寿命跟服务 fiber；本仓 `Variable` 的缺省 `caller ?? _ctx` 是同一个后果。
+`PromptAssembly.Variables` 与 `PromptRender.RenderPrompt` 是公开观测面
+（与 §312／§313 同款）；「变量还活着」改钉「装配仍能按主体解析出逐字值」，
+「工厂真的卸了」用 `Agents.Get(id) is null` 作正对照。
+测试侧只挂一个立刻说完的假适配器，生产零改动、不新增差异号。
+
+**变异**：`--check` 8 锚点各唯一（`PROVIDER_LINE`／`MODEL_LINE`／
+`VARIABLES_BLOCK` 整段锚定）。
+第一轮 `mut314a.log`：首版 M1／M2 把名字改成 `providerX`／`modelX`
+（大写 X 违反 `[a-z][a-z0-9_]*`），`SystemPrompt.Variable` 在构造期
+就抛 `invalid prompt variable name`，87／88 条既有判据一起红。
+按 §198「换落点不补夹具」改成**合法但不同**的
+`provider_alt`／`model_alt`，旧红单一条不搬，重跑第一轮
+（首版日志另存 `mut314a-first.log`）。
+重跑后：**`RED=8 GREEN=0 OTHER=0`、8 条 `missed=[]`**，
+唯一一条 `extra` 是 M2 的**本片 T3**（它判 `retained.Variables["model"]`，那一格消失就红）⇒ 按 §303 先例补进 M2 的 `expected`；
+两处 `extra` 由 `ast.literal_eval` 解析后逐位对撞一致，
+`COLLATERAL` **全空**；BASELINE／RESTORE 各 `491 / 0 / 0`。
+⚠️ **本片踩过一次「变异落在守卫上」的坑**：
+首版名字写错时碰的是 `PromptRender.IsVariableName` 的
+`[a-z][a-z0-9_]*` 守卫，不是变量身份 —— 症状是**所有**构造
+`AgentLoop` 的既有判据一起红（87／88 条）。这不是判别性证据，
+按 §198「改的行不在被判路径上就换落点」重跑；
+`mut314a-first.log` 留作证据，旧红单一条不搬。
+⚠️ 重跑后 8 条变异**零 collateral**：每条都窄到只碰构造期那两行
+`Variable`，没有一条带既有判据。
+零 `missed` ⇒ 7 条 expected 一条不收窄，M2 的扩展是补本片判据、
+不是放宽。⚠️ 确认轮 `mut314b.log` 的 M2 触发一次**骨架自愈重跑**
+（`AThrowingTurnStoppingListenerEndsTheTurnWithAnErrorAndTheLoopSurvives`
+是 `base.FLAKY` 已具名的偶发族），重跑后 `extra=[]`、
+无需补 `COLLATERAL`、无需单变异复跑，不冒充判别性证据（§252）。
+⚠️ `UNSTABLE` 从第一轮起按标号与 `COLLATERAL` 做差集。
+确认轮 `mut314b.log`：**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，
+逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `491 / 0 / 0`；
+`src` 与 pristine 30 个 `.cs` 逐字节一致、`git diff -- src` 为 0 字节。
+M1／M2（两个合法但不同的名字）与 M3／M4
+（两行各自改固定值）是同一行族两个方向的互补改写；
+M5（句柄改由 `_resumeEffects` 拆解）只碰 T2／T3，是「寿命」这一格
+最窄的证据；M8（provider 读成 `Options.Model`）是单档串格。
+M6（两行都不注册）与 M7（名字对调）也各自零 collateral。
+8 条全部 `RED` 且逐条 `missed=[] extra=[]`。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **6005 通过 / 5 跳过 / 0 失败**（总计 **6010**），
+逐行相加＝合计；**只动 `Dsh.AgentLoop.Tests` 一格 488 → 491**
+（连续四片变化的格依次是 `Dsh.Tools.Tests`→`Dsh.AgentLoop.Tests`），
+其余 44 格逐位一致（与第 182 次 `dsh-tests-182.log` 逐格对撞，
+`changed count: 1`）。整份**首跑一次全绿**
+（`dsh-tests-183.log`，`[FAIL]` 计数 0），无冷构建偶发红 ⇒ 按 §252 不触发自愈。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**。第 **183** 次刷新记录插在
+第 182 次之前，`| 491 |` 历史行插在同名旧行 `| 488 |` 之前；
+`03-acceptance.md` 同步推进到 §314。
+⚠️ **`C359` 经 `diff_register.py update --status resolved` 闭合**：
+`decision`／`test` 同步改记（入口判据补齐、自相矛盾归位），
+`status` 由 `gap` → **`resolved`** ⇒ 差异账 **404 条、
+31 → 30 条 `gap`、12 → 13 条 `resolved`、361 条 `accepted` 不变**。
+这是 §312 换口径以来**第一次真正减少 `gap` 数**：
+只有「绿灯 ＋ 无形状差」两条同时成立才标 `resolved`，
+`C363`／`C324` 都因形状差仍在而保持 `gap`，不虚报。
+
+### 余账
+
+- 上游 spec 支线余账仍 **0**（§311 已归零），本片**不动 `it` 余账**；
+  这是按「差异账 `gap` 逐格复核」口径选的第三片。
+- 差异账 **404 条、30 条 `gap`**：其余 30 条 `gap` 与 361 条 `accepted`
+  的复核、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、`C362`，
+  以及 B3.5 MAF 外壳、B4 收尾、B5 协议服务都仍在。
+- ⚠️ **不虚报「全部完成」**：行数口径 ≠ 验收通过率；
+  「少一条 `gap`」只表示这一格的行为判据闭合，不等于移植完成。
+
+### 本片留下的判据
+
+- ⚠️ **「账本自相矛盾」＝ 选片信号**：`decision` 写「接受」、
+  `status` 写 `gap` 时，先问「是状态没刷，还是真的有缺口」；
+  `C359` 属于前者（`C324` 也顺带对齐过同类矛盾）。
+- ⚠️ **「判据要等第二个消费者」≠「这一面不可判」**：
+  `test` 字段把后果「记为观察面」时，那个后果本身就是可落的判据。
+- ⚠️ **「单元判据 ≠ 入口判据」又中一次**：
+  `RejectsADuplicateVariableName...` 判服务重名、
+  `ConfiguredStartupTests.Reload` 用 `Isolate` 绕开，
+  都没判「真入口构造 → 卸载 → 重装」这条链。
+- ⚠️ **「夹具参数存在 ≠ 观察点判过」**：夹具里出现过
+  `Isolate(PromptService.ServiceName)` 不等于有人判过「换作用域不撞名」。
+- ⚠️ **探针的意外形状要按实测改落点**：⑤ 先撞
+  `an agent factory is already registered`（④ 的半构造残留）
+  ⇒ 正对照改用全新世界，不照抄夹具的 `Isolate`。
+- ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：
+  `C363`／`C324` 保持 `gap`，`C359` 闭合，三者口径一致。
