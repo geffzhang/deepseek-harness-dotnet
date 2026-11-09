@@ -38291,3 +38291,141 @@ M3／M6 只改文案，M7 只删一次结算，M8 只改移交的码；
   回合收敛后读到的值不同，按实测钉动作后果、不照抄探针中间态。
 - ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：
   `C357` 行为欠账收口但仍保持 `gap`，与 `C363`／`C324` 同口径。
+## §317 —— 差异账 `C361`：会话公告与代理公告的路由键不对称，三条真入口判据
+
+**选片（§198 第三十四次回头重判，差异账 `gap` 逐格复核第六片）**。
+§316 后 `differences.jsonl` 仍是 **404 条 = 361 `accepted`／29 `gap`／14 `resolved`**，
+逐格过完 29 条。`C361` 的 `decision` 明写「等有第二个消费者需要它时再做」——
+§314 刚把这句话判为过时（`C359` 的 `test` 也自承「记为观察面」）；
+而 §312 又把它归到「收口要改生产代码，与『`src` 0 改动』冲突」的一类，
+**但 §312 自己随后就用「改钉它唯一可观察的后果」收口了 `C363`，一行 `src` 都没动**。
+按 §198「旧判断被证伪后回头重判它压住的其它族」，这正是该回头的一族；
+`test` 字段还明写「判据只钉本仓确实保证的那五格，并在注释里写明少的第六格」
+⇒ 账本明留观察面。⚠️ 同批候选全数过完：`C115` 的守清单判据
+`EveryContentBlockSubtypeIsOneTheLogShares` 已落、剩的是真实共享面；
+`C332` 的渲染器读输出字典里 `"result"` 键，`JsonNode?` 确实分不出；
+`C264` 的 `cause` 已过时（`ApprovalService`／`SandboxPolicyService` 已有
+「`Plugin` 第四格 `ConfigSchema.Node` ＋ 委托里 `Parse(config)`」的装载期校验），
+但 `AgentLoop` 仍没接进去、结论未变；`C083` 的 `FileReadPath` 恒返回 null、
+没有可注入接缝；`C256` 的 `RunWithInitiator` 是私有件 ⇒ 都不在本片选。
+
+**探针先于判据（§305）五档实测**（临时 `_Probe317.cs`，跑完即删、未进交付 diff）：
+① 工厂真入口 `order = root:session/created, root:agent/created, scope:agent/created`，
+`scope:session/created` 缺席，而同一 `agentCtx` 上自定义 `Emit` 命中
+⇒ 监听器确实在册（排除「作用域注册被丢掉」的假绿）；
+② **`ScopeGraph.Of(root)` 实测是 `null`** ⇒ 会话公告是**无键载体**，
+不是差异账旧句写的「代理作用域是它的子作用域」；
+`AgentEvents.Carrier(agent).Key` 才是主体自己；
+③ 全新世界里把 `SessionStore` 挂在带标签作用域 ctx 上，
+同一条 `session/created` 立刻命中（`seen = root,scope`），更深一层永不命中
+（事件只沿链向上）；④ `caller` 传作用域 ctx／null／更深一层三档，路由逐位不变；
+⑤ `new SessionStore(child)` 在已有 `sessions` 的世界里抛
+`service "sessions" has been registered at <root>` ⇒ 正对照必须用**全新世界**（§314 同款）。
+⚠️ 首版探针用 `Context.Isolate` 造子上下文，`ScopeGraph.Of(child)` 竟是 `null` ——
+`Isolate` 只设 `IsolateMap`、不打 `Tags`；真正打标的是
+`Scope.Mint(ctx, key)`（`ReactLoopAgent.cs:166` 就是 `Scope.Mint(loopCtx, this)`）。
+按 §198「探针的意外形状要按实测改落点」换成 `Scope.Mint` 才造出带标签世界。
+
+**判重逐一点名**：
+`AgentLoopFactoryTests.KeepsBothObjectsUnpublishedUntilAsyncSetupCompletesThenAnnouncesInOrder`
+已把「顺序里没有 `setup-listener:session/created`」写进期望，但那只是**一条否定断言**：
+没判「两个作用域监听器确实在册」、没判「换一个存储的挂载世界，同一条公告就会命中」、
+也没判「`caller` 不是路由键」；`Dsh.Scope.Tests/ScopeGraphTests` 判的是
+`ScopedCarrier`／`ScopeGraph` 的**单元**准入规则（单元判据 ≠ 入口判据）；
+工厂其余 18 条判注册、装配、回滚与拆解顺序。
+全仓没有把 `what` 里那句「按存储自己的作用域铸」钉成真入口可观察后果的判据。
+
+**判据**：`test/Dsh.AgentLoop.Tests/SessionAnnouncementScopeRoutingTests.cs` 三条，
+497 → **500**、单类 3/3、整工程 500/0/0/0，`src` 0 改动、差异 404 不变。
+① `ASetupScopeHearsTheAgentAnnouncementButNotTheSessionAnnouncement`：
+工厂真入口，同一批 `agentCtx` 监听器 `agent/created` 命中而 `session/created` 不命中；
+配自定义 `Emit` 的「监听器在册」正对照、两个对象真进册的正对照，
+并逐字判 `AgentEvents.Carrier(agent).Key` 与 `ScopeGraph.Of(agentCtx)` 都是主体自己。
+② `TheStoreContextAloneDecidesWhetherAScopedListenerHearsTheSessionAnnouncement`：
+两个独立世界逐位对比，存储挂无标签根 ⇒ 只有根命中；存储挂带标签作用域
+⇒ 同一监听器命中；两档更深一层都不命中；补「两层监听器都在册」与「会话真进册」正对照。
+③ `TheCallerContextCannotRerouteTheSessionAnnouncement`：
+`caller` 传 scope／null／grand 三档，命中序列逐位相同；
+带标签世界里祖先命中而后代不命中（方向）；配探针事件正对照。
+期望值只抄上游字面量（`'setup-listener:session/created'`／
+`'setup-listener:agent/created'`／`'session/created'`／`'agent/created'`）。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：
+上游两条公告都走 `scopeTarget`、两边 `scopeOf` 恰好对称，于是 `agentCtx` 上两个监听器
+都听得见；本仓 `SessionStore.Enter` 用 `ScopedCarrier.Target(session, ScopeGraph.Of(_ctx))`
+（存储所在根 ctx 无标签 ⇒ 无键载体），`AgentEvents.Carrier` 用
+`ScopedCarrier.Target(agent, agent)`（按主体键的载体）⇒ 不对称仍在。
+**`C361` 保持 `gap`**，本片只收口「没人把 cause 钉成可观察后果」的欠账，
+不虚报形状一比一（`C363`／`C324`／`C357` 同口径）。
+
+**变异**：`porting/scripts/mut_session_announcement_scope_routing.py`，
+骨架**第四十一次**复用，`TOTAL_FLOOR = 500`，三份 pristine
+`src/Dsh.AgentLoop` 30 ＋ `src/Dsh.Session` 27 ＋ `src/Dsh.Scope` 4 ＝ **61** 个 `.cs`；
+8 条落在 `SessionStore.cs`（3）／`AgentEvents.cs`（2）／`ReactLoopAgent.cs`（1）／
+`ScopedCarrier.cs`（2）；`--check` 8 锚点唯一。
+8 条 8 红 ALL DISCRIMINATING；首版 M7 TIMEOUT、M8 GREEN ⇒ 按 §198 换落点为 Admits 拒绝臂的两个互补改写，两个 ONLY 串行探测 mut317m78.log 重收红单；M1 按实测收 expected；逐组拿原始 -M*.txt 的 [FAIL] 与日志 failed 对撞；首次确认轮 2 条 missed 经单变异串行复跑 mut317m15.log 三重证伪按 §252 移出，COLLATERAL 最终 17 条，最终轮逐条 missed=[] extra=[]；RESTORE 的 C294 偶发红（service "llm" has no isolation label）按 §252 连跑 5 次 4 绿 1 红证伪因果。
+⚠️ 八条都只碰路由键、作用域键与准入判定，**不改「是否重发／是否公告」的全局判定**
+（§315／§316 的 TIMEOUT 教训）；`Admits` 的 `if`／`for` 一律整段锚定；
+三份 pristine 按工程子目录存、还原后逐字节对齐。
+⚠️ **RESTORE 首跑与骨架自愈重跑各报 1 条**
+`AThrowingStepEndObserverCannotInterruptErrorFinalization`
+（`service "llm" has no isolation label`，账本已具名的 `C294` 冷构建偶发族，
+骨架 `c294_names` 就按这个症状识别）：pristine **61** 个 `.cs` 逐字节一致、
+`git diff -- src` 0 字节，同一 exe 无变异连跑 **5 次 4 绿 1 红**
+⇒ 按 §252 判偶发、不 A/B 不归因、不冒充判别性证据，
+也不改 `expected`／`COLLATERAL` 去凑绿。原始输出另存
+`mut-session-announcement-scope-routing-restore-first.txt`。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **6014 通过 / 5 跳过 / 0 失败**（总计 **6019**），
+逐行相加＝合计；**只动 `Dsh.AgentLoop.Tests` 一格 497 → 500**，
+其余 44 格逐位一致（与第 185 次 `dsh-tests-185.log` 逐格对撞，`changed count: 1`）。
+整份**首跑一次全绿**（`dsh-tests-186.log`，`[FAIL]` 计数 0），
+没有命中变异 RESTORE 那一轮见过的 `C294` 偶发红 ⇒ 按 §252 不触发自愈重跑、
+不 A/B 不归因；
+`report_196.py` 报数、刷表后 `compare_baseline_196.py` 报 `✅ 所有已测工程逐位一致`；
+`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓；
+`diff_register.py check` **404 条、硬错误 0**。第 **186** 次刷新记录插在
+第 185 次之前，`| 500 |` 历史行插在同名旧行 `| 497 |` 之前；
+`03-acceptance.md` 同步推进到 §317。
+
+⚠️ **`C361` 经 `diff_register.py update` 改记、保持 `gap`**：
+`title`／`what`（按实测纠正「代理作用域是它的子作用域」为
+「无键载体 vs 按主体键的载体」）／`cause`（补 `caller` 不是路由键、事件只向上）／
+`decision`（逐条撤销两句过时旧话，换成「行为欠账已收口、形状差仍在」）／
+`test`（三条新判据＋变异脚本＋既有退让判据与作用域单元判据）。
+**旧结论仍对、旧理由错了**（§198「旧理由过时 ≠ 旧结论错」）：
+收口行为欠账不需要改生产代码，§312 对 `C363` 已经示范过。
+`resolved` 只在绿灯＋无形状差时标；`C363`／`C324`／`C357` 保持 `gap`，
+`C359`／`C348` 已闭合，五者口径一致。
+
+### 余账
+
+- 上游 spec 支线余账仍 **0**（§311 已归零），本片**不动 `it` 余账**；
+  这是按「差异账 `gap` 逐格复核」口径选的第六片。
+- 差异账 **404 条、29 条 `gap`**（本片不改 `status`）：其余 28 条 `gap`
+  与 361 条 `accepted` 的复核、h 账 1343／1754、`AppBoot` 偶发红、
+  `C338` 另一半、`C362`，以及 B3.5 MAF 外壳、B4 收尾、B5 协议服务都仍在。
+- ⚠️ **不虚报「全部完成」**：行数口径 ≠ 验收通过率；
+  「收口一条 `gap` 的行为欠账」不等于移植完成。
+
+### 本片留下的判据
+
+- ⚠️ **「收口要改生产代码」要回头核**：§312 把 `C361` 归到这一类，
+  但 §312 自己随后就用「改钉唯一可观察的后果」收口了 `C363`；
+  形状差消不掉 ≠ 行为判据欠账收不了。
+- ⚠️ **「等有第二个消费者」过时**（§314 已判过一次，`C361` 是第二例）：
+  `test` 字段自承「第六格写在注释里」就是明留的观察面。
+- ⚠️ **否定断言要配「监听器确实在册」正对照**：既有退让判据只判
+  「顺序里没有第六格」，「整个作用域注册被丢掉」也会全绿；
+  自定义 `Emit` 是最小、最不打扰生产的正对照。
+- ⚠️ **「单元判据 ≠ 入口判据」又中一次**：`ScopeGraphTests` 判的是
+  `ScopedCarrier.Admits` 的算法，本片把 `cause` 钉到
+  `AgentLoopFactory.CreateAsync` 与 `SessionStore.Create` 两条真入口。
+- ⚠️ **探针的意外形状要按实测改落点**：`Context.Isolate` 不打 `ScopeGraph` 标签，
+  带标签世界只能用 `Scope.Mint`；照抄夹具会得出「根本不存在这一格」的错结论。
+- ⚠️ **`caller` 不是路由键**：`Enter(session, caller)` 只决定 `EmitCtx`
+  与清理挂在哪根 fiber，判重别把参数名当观察点。
+- ⚠️ **`resolved` 只在绿灯后标，也只在没有形状差时标**：
+  `C361` 行为欠账收口但仍保持 `gap`，与 `C363`／`C324`／`C357` 同口径。
