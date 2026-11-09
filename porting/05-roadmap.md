@@ -37457,3 +37457,165 @@ M6／M7 也是窄变异。M1／M4／M5 宽变异标 `RED-BUT-COLLATERAL`。
   `extra` 含本片判据时补进 `expected`）。
 - ⚠️ **报数别默认只动 `Dsh.AgentLoop.Tests`**：本片判据落在
   `Dsh.Session.Tests`，逐格对撞的 `changed count: 1` 要按实测写工程名。
+## §312 —— 差异账 `C363`：`config-session-id.spec.ts` 的 `:381` 延后恢复子 fiber 所有权三条
+
+**选片（上游 spec 支线余账归零后换口径，§198 第二十九次回头重判）**。
+§311 之后 `resume`／`contract-regressions`／`coverage-edges` 三支线的 `it` 余账皆 **0**
+⇒ 先把 `differences.jsonl` **数到格**：**404 条 = 361 `accepted`／31 `gap`／12 `resolved`**，
+再逐格过完 31 条 `gap`。多数（`C020`／`C047`／`C067`／`C196`／`C228`／`C264`／
+`C289`／`C332`／`C333`／`C361` 等）收口要改生产代码，与「`src` 0 改动」冲突。
+**`C363` 的 `decision` 自己写着**「这条判据今天在变异下是绿的
+（`mut_configured_startup.py` 的 M2）」—— 既有退让判据
+`DisposingTheLoopTearsDownTheDeferredResumeBeforeTheBackendArrives`
+只判「拆后 `agents.List()` 为空」，被所有权闸门兜住，且**没有成功路径正对照**
+（§297／§302／§304–§311）。按 §198，这正是该回头重判的一族。
+
+**⚠️ 旧理由「查不到父、子、标签」被逐层证伪**：§309 证明
+`IEffectHandle.Label` 公开、`Fiber._disposables` 可反射枚举；本片再核到
+`RegistryService.Values()` 与 **`PluginRuntime.Fibers` 都是公开面** ——
+`Context.Inject(..., $"agentLoop.resume({id})")` 创建的子 fiber 就登记在那个
+具名 runtime 的 `Fibers` 里，装载后 `Count == 1`，`Loop.DisposeAsync()` 之后
+连 runtime 一起从注册表消失。`cause` 里真正剩下的只有 `children` 树这一层
+**形状**差（本仓 `Fiber` 构造把 `ctx.plugin()` 挂在**父 fiber** 上，上游把它挂在
+owner effect 的 children 下）⇒ **「结构不可枚举」≠「后果不可观察」**，
+不假装一比一落「子项树」，改钉它**唯一可观察的后果**：
+子 fiber 的登记／拆解，与「没拆的工厂真的跑过恢复」这条双向正对照。
+
+**⚠️ 探针先于判据（§305），实测形状**：临时 `ProbeC363` 插在
+`ConfiguredStartupTests.cs`，跑完即删（该文件未进 diff）。装载后
+`Registry.Values()` 里恰好一个 `agentLoop.resume(main):1`；后端晚到且工厂没拆
+⇒ `ConfigStartFailed` 恰好一条；先拆再挂 ⇒ 零条、runtime 消失、
+`agents.List()` 空。后端里没有 `deferred` 这份日志，所以恢复被咽下并上报
+`SessionPersistenceNotFoundException` —— 这恰好是「真的跑过」的证据，
+不是「什么都没发生」。
+
+**⚠️ 不是既有同族判据的重复，逐一点名**：
+① 退让判据只判「拆后不发布」，账本明记变异下是绿的；
+② `ConfigDrivenResumeSessionIdContinuesAPersistedSession`（`:436`）的后端
+在**装载之前**就挂，判的是「第二轮读回第一轮历史」，从不判「后端晚到」
+这个时序，也从不读 `Registry.Values()`；
+③ `SuppressesTheConfiguredRestoreFailureReportOnceTheLoopIsDisposed`
+只有「拆后不报告」这一半，没有「没拆会报告」的正对照；
+④ `ConfiguredStartupFailureReporter` 的其它判据判文案与观察点，
+不判插件运行时的登记／拆解。
+⇒ 全仓没有「`PluginRuntime.Fibers` 登记 → 拆解 → 双向报告」这条链。
+
+**落点**：`test/Dsh.AgentLoop.Tests/DeferredResumeFiberOwnershipTests.cs`
+新建 **3 条** `[Fact]`（自带 private `EffectRow`／`Stack`／`MissingPersistence`／
+`TextAdapter`／`ResumeRuntimes`／`TopLevelEffects`／`WaitForReportAsync`；
+485 → **488**、单类 3/3、整工程 488/0/0/0）＋
+`porting/scripts/mut_deferred_resume_fiber_ownership.py`
+（骨架**第三十六次** `importlib` 复用；`TOTAL_FLOOR = 488`，
+`RUNNER` 回到 `Dsh.AgentLoop.Tests.exe`，跨 `src/Dsh.AgentLoop` **30 个 `.cs`**
+与 `src/Dsh.Session` **27 个 `.cs`** 两份 pristine 共 57 个文件，
+8 条变异全落在 `src/Dsh.AgentLoop/AgentLoop.cs`）；
+`src` **一行没改**（连续第七十一片），差异 **404 不变**（无新号）。
+
+**三条判据（一条 `it` 按观察点拆三条，各配独立正对照）**：
+① `ADeferredResumeRegistersItsOwnNamedChildFiber`：先判注册表非空且含
+`sessions`（免得空集合把存在性断言假绿），再判具名 runtime 恰好一个、
+`runtime.Fibers` 恰好一条且 `Name == "agentLoop.resume(main)"`、
+顶层 owner effect 恰好一条且 `#active`，后端没来 ⇒ 零代理零报告。
+② `DisposingTheLoopRetiresTheDeferredResumeChildFiber`：dispose **之前**
+先确认 runtime 存在／effect active；之后具名 runtime 消失、那一条 owner
+effect 转入 `#disposed`、其它 runtime 仍在（只拆这一族，不是把世界拆了）；
+拆后后端才到 ⇒ 零代理零报告。
+③ `ALiveLoopStillRunsTheDeferredResumeWhenTheBackendArrivesLate`：
+**双向正对照**（属性组合 ≠ 固定单点）—— 没拆的一档真的等到一条
+`ConfigStartFailed`，`SessionId == "deferred"`、错误是
+`SessionPersistenceNotFoundException`、runtime 仍在、零代理；
+先拆再挂的一档判零报告＋零代理＋runtime 消失。
+有界等待 `WaitForReportAsync`（50 × 10 ms 后抛 `TimeoutException`），
+不许把「挂住」当成「慢」。
+
+**形状差（写明等价物、改钉等价后果、不新增号）**：
+`loopFiber.getEffects().find(label === 'agentLoop.resume(main)')` ⇒
+公开 `ctx.Registry.Values()` 按 `Name` 找那个 runtime；
+`resumeEffect.children.map(child => child.label) === ['ctx.plugin()']` ⇒
+同一个 runtime 的 `Fibers` 恰好一条、且该 fiber 的 `Name` 就是
+`agentLoop.resume(main)`（本仓没有 children 树，插件装载 effect 挂在
+父 fiber 上，这是**形状差、不是行为差**）；
+「顶层再没有别的 `ctx.plugin()`」⇒ 改钉「顶层具名 owner effect
+恰好一条且 active，拆解后只有它转入 disposed，其它 runtime 仍在」。
+`MockAdapter([])` ⇒ 一个只抛「会话不存在」的极简后端，只为触发依赖解析。
+反射只读**测试侧**的 `Fiber._disposables`／`EffectHandle._disposing`
+（§309／§311 先例），生产零改动、不新增差异号。
+
+**变异**：`--check` 8 锚点各唯一（`REGISTER_BLOCK`／`REPORT`／`RESUME_BODY`／
+`DISPOSE_LOOP` 等整段锚定，M4／M7 共用 `REPORT` 一行分别验）。
+第一轮 `mut312a.log`：**`RED=7 GREEN=0 OTHER=1`** —— M1–M7 七条全红、
+七条 `missed=[]`；**M8 首版 `BUILD-FAILED`**（新片段 `_ = resumeId;`
+引用了被整段替换掉的局部变量，`CS0103`）⇒ 按 §198「改的行不在被判路径上
+就换落点」改成 `continue;`，单变异探测 `mut312m8.log`
+`RED=1 GREEN=0 OTHER=0`、只红本片三条；按「换过落点只收新落点探测日志的
+红单」，旧 M8 的 BUILD-FAILED 行一条都不搬。两份日志的逐变异行与
+VERDICT TABLE 两处 `extra` 由 `ast.literal_eval` 解析后逐位对撞一致，
+合并 8 组同因 `extra` 共 **9** 条，其中 1 条按 §252 记为偶发族移出
+⇒ `COLLATERAL` 收 **8** 条（M1 0／M2 0／M3 0／M4 1／M5 2／M6 2／M7 1／M8 2）；
+8 条 `missed=[]` ⇒ expected 一条都不收窄，没有 GREEN 落点问题。
+⚠️ 确认轮第一次前台执行被 `SIGTERM` 打断（8 行全红但没出汇总），
+`src` 已还原、残留 `mut-deferred-resume-fiber-ownership.lock` ⇒ 删锁、
+核 `git diff -- src` 空、57 个 pristine 逐字节一致、单变异复跑 M6，
+再用后台任务重跑确认轮。
+⚠️ M6 偶发族：`TheErrorNotificationAndTheDurableTurnEndShareTheSameAdapterFacts`
+（§310 判据，与「改 `resumeId`」毫无关系的接缝）首轮红、确认轮偶发绿、
+单变异串行复跑 `mut312m6.log` 又红；BASELINE／RESTORE 各 `488 / 0 / 0`
+⇒ 按 §252 三重证伪从 `COLLATERAL["M6"]` **精确删除该条**，
+差集放回 `UNSTABLE["M6"]`，不冒充判别性证据。
+确认轮 `mut312b.log`：**`RED=8 GREEN=0 OTHER=0`、`ALL DISCRIMINATING`**，
+逐条 `missed=[] extra=[]`；BASELINE／RESTORE 各 `488 / 0 / 0`
+（`RESTORE BUILD: ok`，`RESTORE RETRY` 冷构建首跑偶发、重跑一次 exe）；
+`src` 与两份 pristine 57 个 `.cs` 逐字节一致、`git diff -- src` 为 0 字节。
+M1（不拆 `_resumeEffects`）／M2（子 fiber 显示名）／M3（顶层标签）
+零 collateral 是最窄三个方向；**M1 与 M8（整段不登记）是同一族
+「登记了但不拆」与「根本没登记」两个方向的互补对照**（本片最窄证据）；
+M4／M5／M6／M7 只钉 T3 报告链，宽变异标 `RED-BUT-COLLATERAL`。
+⚠️ `UNSTABLE` 从第一轮起按标号与 `COLLATERAL` 做差集。
+
+全量 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**后，
+`run_tests_exe_196.py` 逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**
+⇒ 45 个测试工程 **5999 通过 / 5 跳过 / 0 失败**（总计 **6004**），
+逐行相加＝合计；**只动 `Dsh.AgentLoop.Tests` 一格 485 → 488**
+（判据工程从上片的 `Dsh.Session.Tests` 换回来），其余 44 格逐位一致
+（与第 180 次 `dsh-tests-180.log` 逐格对撞，`changed count: 1`）。
+整份**首跑一次全绿**（`dsh-tests-181.log`，`[FAIL]` 计数 0），
+无冷构建偶发红 ⇒ 按 §252 不触发自愈。
+`report_196.py` 报数、`compare_baseline_196.py` 刷账后
+`✅ 所有已测工程逐位一致`；`grep -c '<Project' Dsh.slnx` **91 ＝ 42 ＋ 49** ✓。
+`diff_register.py check` **404 条、硬错误 0**。第 **181** 次刷新记录插在
+第 180 次之前，`| 488 |` 历史行插在同名旧行 `| 485 |` 之前；
+`03-acceptance.md` 同步推进到 §312。
+⚠️ **`C363` 经 `diff_register.py update` 改记 `cause`／`decision`／`test`，
+但保持 `gap`、不标 `resolved`**：行为判据欠账已收口，
+`children` 树这一层形状差仍在（B4 若需 `getEffects()` 才还原形状断言）；
+`resolved` 只在绿灯后标，绿灯不等于形状一比一。
+
+### 余账
+
+- 上游 spec 支线余账仍为 **0**（§311 已归零），本片**不动 `it` 余账**；
+  这是第一片按「差异账 `gap` 逐格复核」口径选的片。
+- 差异账 **404 条、31 条 `gap`**：`C363` 的行为判据欠账收口、
+  形状差保留 ⇒ `gap` 数**不变**；其余 30 条 `gap` 与 361 条 `accepted`
+  的复核、h 账 1343／1754、`AppBoot` 偶发红、`C338` 另一半、`C362`，
+  以及 B3.5 MAF 外壳、B4 收尾、B5 协议服务都仍在。
+- ⚠️ **不虚报「全部完成」**：行数口径 ≠ 验收通过率；
+  「spec 支线余账 0」只表示那一组上游 `it` 已逐格处置完毕，不等于移植完成。
+
+### 本片留下的判据
+
+- ⚠️ **「结构不可枚举」≠「后果不可观察」**：旧账把「没有 children 树」
+  当成整条判据不可落，却忘了它自己写着「改判形状唯一的可观察后果」——
+  那条退让判据只判「拆后不发布」、没有成功路径正对照。
+  **账本自承「变异下是绿的」就是选片信号**（§198）。
+- ⚠️ **「公开枚举面」要逐层核，别停在第一次证伪**：§309 只核到
+  `Label`／`_disposables` 就收手，本片再往下核到
+  `RegistryService.Values()` → `PluginRuntime.Fibers` → `Fiber.Name`，
+  才把旧 `cause` 里「子」那一项也证伪；真正剩下的只有 `children` 树。
+- ⚠️ **换选片口径后先数到格**：404 = 361 `accepted` + 31 `gap` +
+  12 `resolved`，逐格过完再选；「余账归零」不等于「没得判」。
+- ⚠️ **退让判据的正对照要有牙齿**：「拆后不发布」被所有权闸门兜住，
+  必须补「没拆的工厂真的跑过恢复」—— 而且证据是一条
+  `SessionPersistenceNotFoundException` 报告，不是「什么都没发生」。
+- ⚠️ **同一族两个方向的互补改写是最窄证据**（§299／§301／§303–§305）：
+  M1「登记了但不拆」与 M8「根本没登记」各自零／少 collateral，
+  合起来把「登记 → 拆解」这条缝钉死。
