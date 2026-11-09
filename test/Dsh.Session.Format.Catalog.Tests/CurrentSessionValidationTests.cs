@@ -12,21 +12,21 @@ using Dsh.Session.Format;
 /// 后者只还原。
 /// </para>
 /// <para>
-/// <b>⚠️ 这一半目前没有"有牙齿"的用例，原因写在这里，而不是留一个假绿。</b>
-/// 要证明它承重，需要一个「**格式层接受、活会话拒绝**」的产物。试过两种，都被格式层先拒了：
+/// <b>⚠️ 这段备注曾停在 §75，现在已被 §131 推翻——别拿它当选片依据。</b>
+/// 「格式层接受、活会话拒绝」的差集**已经造出来了**：
+/// <see cref="ToolResultReplacementParityTests.TheLiveRebuildRejectsAToolResultReplacementTheFormatLayerAccepted"/>
+/// 用一份跨两个表面节点替换 `tool/result` 的 v4 日志，让 `ReleasedV4Validation` 放行 4 条、
+/// 而 `Session.FromRestore` 拒在
+/// <c>tool/result surface replacement must rewrite exactly one current node</c>；
+/// 另一条 `TheTransformedValidationDoesNotRebuildTheLiveSession` 是正对照。
+/// 差集的来源是结构性的：`V3ToV4/Relationships.Tool` 对非 append 的 `tool/result` 提前返回，
+/// 只查「有开着的轮次」，而活会话 `SurfaceFolding.AssertToolResultRewrite` 查三条规则。
+/// §131 还记了两次变异（换回接反的接线 / 拆掉那句断言）各红一次。
 /// </para>
-/// <list type="bullet">
-/// <item>序号不从 0 起 → <c>released v2 row 0 has seq gap (expected 0, got 7)</c>；</item>
-/// <item>消息 id 为空串 → <c>format v4 message requires a producer-owned source</c>。</item>
-/// </list>
 /// <para>
-/// 也就是说**两层的判据在这几个维度上是重叠的**（格式解码器自己就查序号连续与消息来源）。
-/// 想找到真正的差集，得先弄清"哪些约束只有活会话有"（例如表面折叠的跨事件约束、
-/// 继承切点与种子的关系），那是一件独立的调查，不该用猜测填。
-/// </para>
-/// <para>
-/// 在此之前，下面这条用例只能证明"好产物走 <c>Current</c> 这条路不会挂"——
-/// **它证明不了"没有这半校验也一样"**。这条差别必须留着，不然下一个人会以为已经验过了。
+/// 下面两条只判「格式层在这几个维度上与活会话重叠」（序号连续性由解码器自己查）与
+/// 「好产物走 <c>Current</c> 不会挂」——它们是护栏，**不是这半校验承重的证据**；
+/// 证据在 §131 那两条。保留这两条是为了把「两层在序号维度上重叠」钉成可执行记录。
 /// </para>
 /// </remarks>
 public sealed class CurrentSessionValidationTests
