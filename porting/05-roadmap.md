@@ -40141,3 +40141,82 @@ B3.5 真正仍缺的是：验收 307 输出逐字节一致（需真 dsh 回合�
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §341 —— `DshToolAdapter : AIFunction` 声明形状（`C024` / D3）
+
+**选片**：§340 只读判定后按建议 ① 做最独立的一块 ——
+把 dsh 工具声明投影成 MAF 能看的形状。
+设计依据 `07-agent-runtime-maf.md` D3 与 `C024.decision`：
+顺序预检 → 并行执行 → 源序合成全在 `Dsh.Tools`／`Dsh.AgentLoop` 自建，
+`AIFunction` **只是给 MAF 看的形状**，不是执行语义归属地。
+
+**⚠️ 探针先行（§305）**：临时空子类实测 1.28.0 的 `AIFunction`
+（在 `Microsoft.Extensions.AI`，不是 MAF 包）**只要求重写**
+`InvokeCoreAsync(AIFunctionArguments, CancellationToken)`；
+`Name`／`Description`／`JsonSchema` 可 override，
+`AsDeclarationOnly()` 产出同名同 schema 的纯声明，
+`UnderlyingMethod == null`。探针跑完即删。
+
+**⚠️ 判重**：全仓 `src/`／`test/` 此前没有任何 `AIFunction` 子类，
+只有 `Dsh.Ai.ChatClient` 消费 `AIFunctionDeclaration`；
+「工具声明转成 MAF 能看的形状」这一格是第一次落地。
+`C024.test` 在 §340 刚按实测改记过，本片按「旧备注随落码一起改」
+追加本片落点，并把 §340 结尾的「不新增测试」改成只描述 §340。
+
+**落码**（`src/Dsh.Agent.Maf/DshToolAdapter.cs`）：
+`sealed class : AIFunction`，只带 `Name`／`Description`／`JsonSchema`
+三元组（JSON 文本经 `JsonDocument.Parse` 逐字保真，不偷偷改写）；
+`InvokeCoreAsync` 一律抛具名 `NotSupportedException` ——
+MAF 的 `FunctionInvokingChatClient` 拿到可调用的 `AIFunction` 就会自己跑工具，
+而 `C027` 已决定本仓**关闭内置函数调用循环**，让它可被调用
+等于给审批／策略／审计留一条暗门。
+⚠️ 本类**不引用** `Dsh.Tools`（零新增跨工程依赖），
+`ToolSchema → AIFunction` 的投影由宿主显式构造；
+尚未接入 `DshAgent`（工具声明怎么进请求由 B4 装配时决定）。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/DshToolAdapterTests.cs`，
+`Dsh.Agent.Maf.Tests` 36 → **39**、单类 3/3、整工程 39/0/0/0）：
+T1 `ADeclarationProjectsItsNameAndDescriptionVerbatim` —— **只钉**名称/描述
+逐字，正对照 `AsDeclarationOnly()` 同名且 schema 是 Object。
+T2 `AnAdapterNeverExecutesThroughTheMafFunctionLoop` —— **只钉**不执行：
+`InvokeAsync` 抛具名拒绝且逐字含 `C027`；正对照真 `AIFunction` 身份
+与 `UnderlyingMethod == null`（没借反射方法体）。
+T3 `EachAdapterKeepsItsOwnSchemaVerbatim` —— **只钉**两档 schema
+`GetRawText()` 逐位相等、互不串味（属性组合 ≠ 固定单点）。
+
+**变异**（`_mut341.py`，3 条定向，全落 `DshToolAdapter.cs`）：
+M1 `Name` 写死 `stale` ⇒ **只红 T1**；
+M2 `InvokeCoreAsync` 改成返回 `null`（可调用）⇒ **只红 T2**；
+M3 schema 固定成同一份 ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`、`problems=0`、还原后 39/39 全绿 ⇒
+**`ALL DISCRIMINATING`**。M2 直接对应 `C027` 的反例，不是为凑红造的变异。
+
+**⚠️ 诚实边界（不标 `resolved`）**：本片只落声明形状。
+执行链仍自建在 `Dsh.Tools`，适配器尚未接入 `DshAgent`；
+`C024` 保持 `accepted`。
+
+**第 209 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6074` / 5 / 0**
+（总 `6079`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 36 → 39、
+其余 45 格逐位一致（与第 208 次 `dsh-tests-208.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **抽象形状必须探针实测**：1.28.0 的 `AIFunction` 只要求重写
+  `InvokeCoreAsync`；照 1.23 线的「六个重写点」猜会写出编译不过或
+  偷偷带执行体的适配器。
+- ⚠️ **「不能执行」是有牙齿的判据**：配真类型身份与
+  `UnderlyingMethod == null` 正对照，才不是「整条类被废掉」也全绿。
+- ⚠️ **形状翻译不许改写 schema**：两档 `GetRawText()` 逐位相等，
+  只造一个适配器抓不到「一律用同一份 schema」。
+- ⚠️ **零新增跨工程依赖**：形状参数用已校验的 JSON 文本，
+  不在 `Dsh.Agent.Maf` 里引 `Dsh.Tools`。
+- ⚠️ **旧备注随落码一起改**：`C024.test` 里 §340 的
+  「不新增测试」只描述 §340，不能压住本片。
+- ⚠️ **余账（如实）**：接入 `DshAgent` 的请求投影（B4）、
+  `D4` 的 `MafTelemetrySink`／`AIAgentBuilder`、验收 307 输出逐字节一致
+  （需真 dsh 回合语义）、`N006` 的 Native AOT 发布构建、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
