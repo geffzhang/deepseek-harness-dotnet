@@ -40089,3 +40089,55 @@ dsh 回合语义（双队列／三幕剧／截断纪律），仍未落地；
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §340 —— B3.5 剩余「规划」逐格收束判定（只读片，无代码改动）
+
+**选片**：§339 收尾把 `C030` 三幕剧／`C024` 执行链列为「未落地」。
+按 §198「旧判断被证伪后回头重判它压住的其它族」——
+§331 刚中过一次「`ConfigReloadTests.cs` 仍是规划」而实现与判据其实都在，
+这句话本身就是要重判的旧判断。本片逐格复核，
+**不新增测试、不改 `src`**，只把过时账本按实测刷准。
+
+### 逐格判定（按观察点，不按文件名）
+
+| 规划句 | 判定 | 逐格证据 |
+|---|---|---|
+| `C024` `tests/Dsh.Tools.Tests/ExecutorApprovalChainTests.cs`（规划） | **等价物已落地** | `ToolRuntimePipelineTests.cs` 14 条（`AnAskDecisionWithAnApprovalServiceMapsEachOutcomeToOneDecision`／`AnAskDecisionWithoutAnApprovalServiceDeniesWithTheDegradeReason`／`ABlockDecisionTurnsTheCallIntoAnErrorAndDropsTheToolsOwnContexts` 等）＋ `ToolRuntimeStagedTests.cs` 16 条（`AGateDenialStillReachesPostExecute`）＋ `EscalationApprovalAdapterTests.cs` 四条 |
+| `C024` `tests/Dsh.Tools.Tests/AbortedSentinelTests.cs`（规划） | **等价物已落地** | `RunCodeAbortTests.cs` 三条（`ShortCircuitsAPreAbortedOuterSignalBeforeThePtcRuntime`／`ReportsCancellationAfterRejectingALateBindingWithoutDispatchingIt`／`RoutesAPreAbortedCollapsedCallThroughAbortedBeforeDispatch`）＋ `ToolRuntimeStagedTests.ACallAbortedBeforeDispatchIsTerminalAndNeverStartsTheBody` ＋ `RunCodeCallsTests` 的 abort 族 |
+| `C030` `tests/Dsh.Tools.Tests/ParallelLimitTests.cs`（规划） | **等价物已落地** | `test/Dsh.AgentLoop.Tests/ToolCallSchedulerTests.cs` 三条 cap 真入口（`RollingPoolStartsAtMostTheCapAndReplenishesAsCallsSettle` ＝ 上游 `tool-calls.spec.ts:279`／`ACapOfOneStartsNoSecondCallBeforeTheFirstSettles` ＝ `:311`／`EveryAgentsConfiguredCapReachesItsOwnScheduler` ＝ `:330`）＋ `AgentLoopConfigSchemaTests`（`:274` 非法配置）；该文件共 15 条，上游 22 条已按 §232/§283 整份收口（余 0） |
+| `differences.jsonl` 里其余约 40 条仍带「规划」的 `test` | **早期 B0/B1 批次的语料/规划，按既有口径不计入 B3.5 完成度** | 形如 `corpus/*`＋`tests/Dsh.*.Tests/XxxTests.cs（规划）`；本片不逐条改写历史章节，只在此分层说明 |
+
+**结论**：上一轮余账里点名的两条 B3.5「未落地」判断被实测证伪 ——
+规划文件名都不存在，但等价判据早已落在别的文件里。
+按「形状差写明等价物、改钉等价后果、不新增差异号」
+把 `C024.test`／`C030.test` 的规划句改记为实际落点，
+两者 `status` 都保持 `accepted`（它们是形状选择，不是待闭合的 gap）。
+`diff_register.py check` 的「accepted 里测试路径仍是规划」计数随之下降。
+
+**⚠️ 诚实边界**：本片是**只读收束判定**，刷准账本 ≠ 功能落地。
+B3.5 真正仍缺的是：验收 307 输出逐字节一致（需真 dsh 回合语义）、
+`D4` 的 `MafTelemetrySink`／`AIAgentBuilder`、`AIFunction` 形状与
+`DshToolAdapter`、`N006` 的 Native AOT 发布构建、跨边界降级记录；
+这些都需要先落真部件，否则判据恒真（§333 的教训）。
+
+**第 208 次整份**：本片**无代码改动**，只重跑 46 工程测试 exe
+（未重跑冷构建），**`6071` / 5 / 0**（总 `6076`），
+逐格与第 207 次 `dsh-tests-207.log` 一致（`changed count: 0`）；
+`slnx` 93 ✓；`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「未落地」也是旧判断，要回头重判它压住的族**：
+  余账写「规划」时先 grep `test/` 实际文件与判据名，别按文件名判重。
+- ⚠️ **等价物可能落在完全不同的测试文件里**：
+  `ParallelLimitTests.cs` 的等价物在 `ToolCallSchedulerTests.cs`，
+  `AbortedSentinelTests.cs` 的等价物在 `RunCodeAbortTests.cs`。
+- ⚠️ **单元判据 ≠ 入口判据**：配置常量 `MaxParallelToolCalls = 10` 判过，
+  不代表并行上限真入口判过；本片核的是后者（三条 cap 判据）。
+- ⚠️ **只读片不碰 `src`、不新增测试**：改的是账本口径，不是完成度；
+  不把「刷准账本」冒充「功能落地」，也不把规划悄悄标成 `resolved`。
+- ⚠️ **余账（如实）**：验收 307 输出逐字节一致、`D4` 两部件、
+  `AIFunction` 形状／`DshToolAdapter`、`N006` AOT 发布构建、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
