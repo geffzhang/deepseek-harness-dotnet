@@ -40652,3 +40652,93 @@ M3 未携带分支凭空造 `Temperature = 0f` ⇒ **只红 T3**。
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §347 —— `N002` 规划≠已落改记 + `C015` 落码可行性探针（只读片）
+
+**选片**：§346 收尾建议「回到落码片」，从 `C015`／`N002`
+这类有明确 decision 的小格开始，并先做探针确认形状。
+本片照做，但**两格的探针结论都不支持干净落码** ——
+按「不虚报、不硬造」如实收束，不假装落码。
+
+### `N002`：等价物早已落地（第 5 次「规划 ≠ 已落」）
+
+上游行为源 `packages/llm/llm-deepseek/src/sse.ts`
+（`parseSse` 委托 `EventSourceParserStream`，注释明写
+*Decode complete SSE frames without treating an unterminated tail as an event*）
+＋ `tests/stream.spec.ts:108`（逐字节喂 + activity 计数）、
+`:116`（不派发未终止终端事件）。
+
+本仓实现 `src/Dsh.Ai.DeepSeek/DeepSeekSse.cs`：
+`SseFrame(string Data, string? Event, string? Id)` record struct ＋
+`SseFramer` 状态机（`Append`／`ConsumeLine`／`Dispatch`）。
+判据 `test/Dsh.Ai.DeepSeek.Tests/SseTests.cs` **19+ 条**，
+逐格对照 `N002.decision` 的三要素：
+
+| decision 要素 | 逐格证据 |
+|---|---|
+| 按双换行切帧／缓冲 | `Parse_HandlesLineFeedFrames`／`Parse_HandlesCarriageReturnLineFeedFrames`／`Parse_HandlesBareCarriageReturnFrames`／`Parse_JoinsMultipleDataLinesWithLineFeed`／`Parse_StripsExactlyOneLeadingSpaceAfterColon` |
+| 保留跨 chunk 残留 | `Parse_DoesNotSplitCarriageReturnFromFollowingLineFeedAcrossReads`／`Parse_SurvivesMultiByteCharactersSplitAcrossReads`（`ChunkedStream(chunkSize: 1)` **逐字节**）／`Parse_StripsLeadingByteOrderMark` |
+| 未终止尾不派发 | `Parse_DispatchesNothingForUnterminatedTail`；上游 `:116` 收口 |
+| 注释/事件 activity 计数 | `Parse_PulsesOnHeartbeatComments`（1 注释 + 1 帧 = **2 pulses 逐位**）；上游 `:108` 收口 |
+
+⇒ 规划的 `tests/Dsh.Ai.Tests/SseParserTests.cs` **未采用且全仓不存在**：
+实现与夹具都在 `Dsh.Ai.DeepSeek(.Tests)`，落到 `Dsh.Ai.Tests`
+会凭空多一层跨工程依赖（与 §328 `CustomContentSerializationTests`、
+§329 `ChatClientConversationBoundaryTests` 的落点纪律一致）。
+⚠️ `corpus/sse-split-frame` 语料目录全仓不存在；等价观察点是
+`ChunkedStream(chunkSize: 1)` 逐字节切块。按 C028 同款纪律
+「判据齐备 ≠ 语料齐备」在改记文本里逐字注明，不抹平。
+**没有真空档可补判据** ⇒ 本片只改记 `test`。
+
+### `C015`：探针结论是「不能硬造」
+
+decision 要求「所有序列化／日志／错误文案显式 `InvariantCulture`；
+构建期加**分析器规则**禁止裸 `ToString` 用于数值输出；
+CI 在 de-DE 区域跑全量」。实测：
+
+- `Directory.Build.props:26` 已有 `<InvariantGlobalization>true</InvariantGlobalization>`（配置面）；
+- 全仓 `src/` 有 **76 处 `.ToString()`**，绝大多数是合法
+  `StringBuilder.ToString()`／枚举／`Environment.Version`／`Exception`，
+  用正则扫「裸 ToString」必然误报；
+- 要精确判「数值类型的 ToString」需 Roslyn 语义分析
+  （`IMethodSymbol` + 接收者类型），而本仓 `Dsh.Architecture.Tests`
+  现有扫描器是 XML／反射级（`IndependenceScanner`／`ReflectionScanner`，
+  T007／T008 的形状），**没有引 Roslyn**；
+- 「在 de-DE 下跑一遍全量」是 CI 车道，不是单元测试格。
+
+⇒ 按 §198「不给恒真结论配假实现」，本片**不写**一条
+「扫全部 `.ToString()` 断言零命中」的假绿判据，也不假装落码。
+留作下一片候选：先探针 Roslyn（`Microsoft.CodeAnalysis.CSharp`）
+在本仓可用性，再决定是落真分析器还是改钉等价后果。
+
+**改记**：`N002.test` 换成实际落点与判据名，`status` 保持 `accepted`；
+按「不新增差异号」差异账仍是 404 条。
+⚠️ **对上一轮承诺的交代**：§346 说「下一片回到落码片」，
+本片实测两个候选格一个已全判、一个需语义分析，
+按不虚报改成只读收束 —— 没落码就是没落码，不拿账本改动冒充。
+
+**第 215 次整份**：本片**无代码改动**，只重跑 46 工程测试 exe
+（未重跑冷构建），**`6080` / 5 / 0**（总 `6085`），
+逐格与第 214 次 `dsh-tests-214.log` 一致（`changed count: 0`）；
+⚠️ 中途读到只写 9 个工程的 partial 日志不作数
+（§346 同款，按最终 48 行＋`done`＋`RUN_EXIT=0` 判读）。
+`slnx` 93 ✓；`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「按上游 spec 找落码格」先查本仓是否已有等价判据**：
+  `SseTests.cs` 19+ 条把上游 `:108`／`:116` 全数收口，
+  规划文件名却指向另一个工程；这是第 5 次「规划 ≠ 已落」。
+- ⚠️ **判据齐备 ≠ 语料齐备**：逐字节 `ChunkedStream` 在，
+  `corpus/sse-split-frame` 不在，两件事分开记。
+- ⚠️ **正则扫不出语义**：76 处合法 `ToString()` 决定了
+  C015 必须走 Roslyn 语义分析，否则就是恒真或误报的假绿。
+- ⚠️ **探针结论为否也要如实交付**：承诺落码但实测不支持时，
+  讲清为什么、给出下一片的前置条件，胜过硬造判据。
+- ⚠️ **余账（如实）**：`C015` Roslyn 探针与 CI de-DE 车道、
+  验收 307 输出逐字节一致（需真 dsh 回合语义）、
+  `ToolRuntime.Schemas → AIFunction` 装配（B4）、
+  `N006` 的 Native AOT 发布构建（待 11.0 ILCompiler）、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
