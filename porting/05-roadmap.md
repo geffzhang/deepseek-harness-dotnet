@@ -40616,6 +40616,9 @@ M3 未携带分支凭空造 `Temperature = 0f` ⇒ **只红 T3**。
 `N004`（ClockTests）、`N008`（WireShape.Acp + ACP 锁清单）、
 `S002`（session-roundtrip 语料）、`T001`（newline-lf 语料）、
 `T003`（EncodingTests）、`T009`（WireShape.DeepSeek 录制字节）。
+⚠️ §360 按实测更正：③ 列表里的 `C289` 已由 §360 结账为 `resolved`
+（三格与判据在 B3.9b 已落地），此处分类过时；按 §337 只加时效标注、
+不改写历史措辞。
 ⚠️ 其中语料／CI 类按既有口径**不是判据缺口**
 （`corpus/` 目前只有 README，`PublishAot` 发布构建本环境不具备条件，
 见 §343 的工具链探测）；点名测试文件精确 `find` 全部 MISSING。
@@ -41753,4 +41756,91 @@ M3 前缀写死 `"fixed"` ⇒ **只红 T3**。
   语法级禁裸 ToString 扫描、跨边界降级记录未落地；
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
+
+## §360 —— `C289` 逐格复核：三格已落、判据已落，纠正过时 `gap` 口径（只读片）
+
+**选片**：§359 余账写着「29 条 `gap`／361 条 `accepted` 复核」。按 §198
+「旧判断被证伪后回头重判它压住的其它族」，先挑一条**能被机检直接证伪**的：
+`C289` 登记于 §196（B3.6g，`02798d7`），说 `ToolExecution` 缺
+`token`／`parent`／`agent` 三格、注册表还没落、`test` 是规划路径。
+本片逐格核完，四项声明**全数过时**。
+
+**⚠️ 探针一（生产侧三格）＝ 已落**：
+`src/Dsh.Tools/ToolDefinition.cs` 的 `ToolExecution` 有 `Agent`（:99）、
+`Parent`（:102）、`Token`（:126，不透明 `object`，`new()`），另有 §218 补的
+`Schema`；`src/Dsh.Tools/ToolRuntime.cs` 的 `RunOf`（:823/:824）把
+`input.Agent`／`input.Parent` 原样传进身份，`CreateExecution` 用
+`input.Parent is not null` 判折叠，`PtcRunBridge`（:287/:288）给子派发
+填 `Agent: _outer.Execution.Agent` / `Parent: _outer.Execution.Token`。
+三格由 B3.9b（`945792c`，执行管线六段）一次落地，
+上游 `ToolExecution extends ToolExecutionInput` 只多 `rootCallId` 与 `token`
+两格 ⇒ 本仓九格齐备。
+
+**⚠️ 探针二（注册表）＝ 已落**：`C289.cause` 说「`tools/index.ts`（1,993 行）
+还没落」，但 `src/Dsh.Tools/ToolRuntime.cs` 已落 `ResolveExecution`／
+`CreateExecution`／`ExecuteAsync` 那台状态机；`IAgent` 层位问题按 `C256`／
+`C309` 用不可解释的 `object?` 作用域键化解（`ToolDecisions.cs` 有契约注释），
+没有新增 L5 横向边。
+
+**⚠️ 探针三（判据）＝ 三条独立观察点，各自有正对照**：
+① `token`：`test/Dsh.Tools.Tests/ToolRuntimePipelineTests.cs` 的
+`OneTokenAndOneMaterializedArgumentValueAreSharedAcrossThePipeline` ——
+三处管线观察点各取 `ToolExecution.Token`，`ReferenceEqualityComparer` 集合
+逐位钉 `tokens.Count == 2`（两次调用、每次三段共用一个令牌）。
+② `parent`：`test/Dsh.Tools.Tests/PtcRunBridgeTests.cs` 的
+`ExposesAnOpaqueParentTokenToNestedDispatches` ——
+`Assert.Same(outerToken, seenParent)` 且 `DoesNotContain("call-1", ToString())`
+（父令牌不是外层活执行对象、也不是调用 id）。
+③ `agent`：`test/Dsh.Tools.Tests/ToolRuntimeStagedTests.cs` 的
+`AnAgentOwnedProgramAsksTheServiceToEnsureItsDirectory` —— 夹具直接把
+`new ToolExecution(..., agent: key, ...)` 交给 `ResolveWorkingDirectoryAsync`，
+`Assert.Same(key, received.Agent)`；同族另有
+`AnAgentOwnedProgramWithoutTheServiceFailsLoud` 作无服务方向的对照。
+三条都是第 228 次整份绿灯里的**既有判据**，本片不新增判据。
+
+**⚠️ 探针四（规划路径）＝ 不存在、未采用**：`C289.test` 写
+`test/Dsh.Tools.Tests/ToolRuntimeTests.cs`（规划），该文件全仓零命中；
+按 §346／§358 的口径改成上面三条真落点，不把「规划」当缺口。
+
+**⚠️ 同族回头重判（旧判断压住的其它族）**：
+① §346「全数判定表」③ 把 `C289` 归进「真缺口保留」，理由是
+「本身写明等类型改形／构造不出用例」—— 那是 `C332`／`C334` 的理由，
+`C289.decision` 自己写的是「等 `index.ts` 落地时补齐三格，并同时补判据」，
+而 B3.9b 已经做完 ⇒ 按 §337 只在该行下加时效标注、不改写历史措辞。
+② `test/Dsh.AgentLoop.Tests/DeferredResumeFiberOwnershipTests.cs` 的选片注释
+把 `C289` 列进「收口都要改生产代码」的多数族，同样过时 ⇒ 只加时效标注。
+③ `src/Dsh.Tools/DefineTool.cs:88` 把「只编译一次不可观测」挂到 `C289`，
+与本条内容无关（疑为 §196 同批笔误）；本片 **`src` 0 改动**，如实记为余账，
+留待后续片按实测处理，不擅自改生产注释。
+④ `05-roadmap.md:19552` 的「`ToolExecution` 少三格（`C289`）」是 §196 时点
+记录，按 §337 保留历史措辞，只在 §360 章标注时效。
+
+**结账**：`C289` 经 `diff_register.py update` 改 `what`／`cause`／`decision`／
+`test` 并把 `status` 由 `gap` 改 **`resolved`**（绿灯后才标）。
+差异账 **404 条不变**：`gap` 29 → **28**、`accepted` **361** 不变、
+`resolved` 14 → **15**。⚠️ 形状差异（上游 `Symbol` 令牌／`Agent` 类型
+vs 本仓不透明 `object`／作用域键）按 `C011`／`C075`／`C256` 记在别处，
+不构成本条缺口；历史章节里的 29／14 是 §359 时点口径，不回改。
+
+**第 228 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6110` / 5 / 0**（总 `6115`），逐行相加＝合计；
+与第 227d 次整份逐格对撞 **`changed count: 0`**（只读片零代码改动、
+零新增判据），刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「当时没落」≠「今天没落」**：差异条目是时点快照，
+  复核要数到生产字段与判据的**具体行号**，不能只信标题。
+- ⚠️ **旧判断被证伪后回头重判它压住的其它族**：
+  §346 的分类表、选片注释、生产注释里的引用都要一起过一遍。
+- ⚠️ **`resolved` 只在绿灯后标，且 `test` 必须写三条真落点**；
+  规划路径不存在就按实测改记，不把「规划」当缺口也不当落地。
+- ⚠️ **只读片不改 `src`**：发现生产注释里的疑似误引只记账、不擅改。
+- ⚠️ **余账（如实）**：`Boot.cs` 接线与三个输入、`N006` AOT 发布构建、
+  终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+  上游 spec 支线余账仍 0；**复核后 28 条 `gap`／361 条 `accepted`**
+  、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。

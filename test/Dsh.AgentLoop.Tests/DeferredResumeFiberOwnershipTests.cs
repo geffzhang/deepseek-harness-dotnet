@@ -32,6 +32,11 @@ using PromptService = Dsh.SystemPrompt.SystemPrompt;
 /// <c>DisposingTheLoopTearsDownTheDeferredResumeBeforeTheBackendArrives</c>
 /// 只判「拆后 <c>agents.List()</c> 为空」，被所有权闸门兜住，且<b>没有成功路径
 /// 正对照</b>（§297／§302／§304–§311）。按 §198，这正是该回头重判的一族。
+/// ⚠️ §360 按实测更正：本段把 <c>C289</c> 列进「收口都要改生产代码」
+/// 的多数族是 §346 时点的误判 —— B3.9b（<c>945792c</c>）已把
+/// <c>token</c>／<c>parent</c>／<c>agent</c> 三格与判据一起落地，
+/// <c>C289</c> 已结账为 <c>resolved</c>。上面旧措辞保留作历史，
+/// 不再作为余账依据（按 §337 只加时效标注、不改写历史措辞）。
 /// </para>
 /// <para>
 /// <b>⚠️ 旧理由「查不到父、子、标签」被逐层证伪：</b>§309 证明
