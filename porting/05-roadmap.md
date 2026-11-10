@@ -40619,6 +40619,9 @@ M3 未携带分支凭空造 `Temperature = 0f` ⇒ **只红 T3**。
 ⚠️ §360 按实测更正：③ 列表里的 `C289` 已由 §360 结账为 `resolved`
 （三格与判据在 B3.9b 已落地），此处分类过时；按 §337 只加时效标注、
 不改写历史措辞。
+⚠️ §361 按实测更正：③ 列表里的 `C332` 也已由 §361 结账为 `resolved`
+（`PtcRunResult.ValuePresent` 显式三态落地，不必动 60 处构造点）；
+③ 只剩 `C334` 一条『构造不出用例』，`C289` 的更正见上一条 §360 注记。
 ⚠️ 其中语料／CI 类按既有口径**不是判据缺口**
 （`corpus/` 目前只有 README，`PublishAot` 发布构建本环境不具备条件，
 见 §343 的工具链探测）；点名测试文件精确 `find` 全部 MISSING。
@@ -41844,3 +41847,92 @@ vs 本仓不透明 `object`／作用域键）按 `C011`／`C075`／`C256` 记在
   上游 spec 支线余账仍 0；**复核后 28 条 `gap`／361 条 `accepted`**
   、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §361 —— `C332` 结账：`PtcRunResult` 显式三态与「返回了 null」那一支
+
+**选片**：§360 结账后余 28 条 `gap`。按 §198「旧判断被证伪后回头重判同族」
+接着核 `C220`／`C229` 与 `C332`／`C334`：前两条逐格核完**仍成立**
+（`composed.Resolution` 只被 `ProfileCompositionTests` 读、`PluginPackages`
+服务未移植、`OpenPlugins` 仍必填、`ComposedProfile.Resolution` 无生产消费者）；
+`C332` 却被证伪 —— 它的 `cause` 说「改形要动全仓 48 处 `new PtcRunResult(`」、
+`decision` 说「在**当前的类型**下这条断言写不出来」，实测两句话都不对。
+本片落码结账。
+
+**⚠️ 上游语义（`packages/core/tools/src/ptc.ts:745`）**：
+`...result.value !== undefined ? { result: result.value } : {}` ——
+「程序返回了 JSON null」与「程序没有返回值」是两支：前者 `result` 键**在**、
+值是 null，渲染成 `null`；后者键不在，落 `(run_code completed with no output)`。
+旧版 `RunCodeOutput.ToJson` 按 `Result is { }` 写键、`Render` 按
+`JsonNodes.To(rawResult) is { }` 读值，两处都把 CLR null 当「缺席」 ⇒
+`return null` 会退化成占位句（`C332`）。
+
+**落码（三个生产文件，`src` 3 处改动）**：
+① `src/Dsh.Ptc.Runtime/PtcTypes.cs` —— `PtcRunResult` 加可选
+`bool? ValuePresent = null` 与计算属性 `HasValue`（显式值压过按 `Value` 推断）。
+⚠️ **可选参数让全仓 60 处 `new PtcRunResult(` 一处都不用改**：
+省略时 `HasValue` 等价于旧口径（`Value` 非空即返回过值），
+这正是 `C332.cause` 里「48 处都要跟着改」被证伪的地方 ——
+加一格可选显式标记就能把两态分开，不必换掉整个字段类型。
+② `src/Dsh.Tools/RunCodeDefinition.cs` —— `RunCodeOutput` 加
+`bool? ResultPresent`（`HasResult` 同理），`ToJson` 按 `HasResult` 决定
+`result` 键在不在（显式 null 写 `output["result"] = null`），
+`Render` 把「键在但值为 null」渲染成字面量 `null`；
+输出 schema 的 `type: json` 编译成空 schema，`result: null` 合法。
+③ `src/Dsh.Tools/PtcRunBridge.cs` —— `RunAsync` 把 `result.HasValue`
+显式传进 `RunCodeOutput`，不让它退回推断。
+
+**三条判据**（`test/Dsh.Tools.Tests/RunCodeRenderTests.cs`，
+`Dsh.Tools.Tests` 364 → **367**、单类 5/5、整工程 367/0/0/0；
+既有 `RendersEveryNonStringJsonRootAsPrettyJsonWhilePreservingStringsRaw`
+与 `RendersDeeplyNestedJsonWithoutRecursionOrQuadraticIndentation` 全绿未改）：
+T1 `AnExplicitNullReturnIsRenderedAsTheWordNull` —— 只钉渲染文本逐字为
+`null`；正对照真返回字符串仍原样输出（挡「一律写 null」）。
+T2 `AnExplicitNullReturnKeepsAResultKeyWithANullValue` —— 只钉交出去的
+JSON 树：`result` 键**在**且值为 CLR null，`logs` 为空；
+正对照真值时键里装值本身。
+T3 `AnExplicitNullReturnAndNoReturnStayTwoDistinctShapes` —— 成对正对照：
+同一次装配里 `return null` 与没有返回值的文本、键集都不同
+（挡「一律当作有返回值」）。
+⚠️ **判重**：既有那两条判的是「缺席」与「深嵌套」，
+`RunCodeRenderTests.cs` 里 `C332` 写不出来的注释已按 §337 加时效标注；
+本片三条是三个不同观察面（渲染文本／输出树／两态可分），不虚增报数。
+
+**变异**（`_mut361.py`，5 条定向，落 3 个生产文件）：
+M1 渲染字面量 `null`→`nil` ⇒ **只红 T1**；
+M2 把 null 那段丢掉（`""`） ⇒ 只红 T1/T3（同一行两个方向的互补改写）；
+M3 `ToJson` 闸门回退 `HasResult && Result is not null`、
+M4 桥不传 `result.HasValue`、
+M5 `HasValue` 忽略显式标记 ⇒ 三条全红。
+`RED=5 GREEN=0`、逐条 `missed=[] extra=[]`、`problems=0`、
+还原后 3 个源文件字节回原、冷构建 367/367 全绿 ⇒ **`ALL DISCRIMINATING`**。
+⚠️ M3/M4/M5 红单相同但打在**三个不同阶段**（输出投影／桥传参／运行时三态），
+如实记为「每个阶段都不可省」，不冒充窄到只碰一条路。
+
+**结账**：`C332` 经 `diff_register.py update` 改 `what`／`cause`／`decision`／
+`test` 并把 `status` 由 `gap` 改 **`resolved`**（绿灯后才标）。
+差异账 **404 条不变**：`gap` 28 → **27**、`accepted` **361** 不变、
+`resolved` 15 → **16**。
+⚠️ §346 全数判定表③ 把 `C332` 归「等类型改形」的 `gap` 也随之过时，
+按 §337 只加时效标注、不改写历史措辞；§222 那些「写不出来」的记录保留作历史。
+
+**第 229 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6113` / 5 / 0**（总 `6118`），逐行相加＝合计；
+与第 228 次逐格对撞 **`changed count: 1`**（只 `Dsh.Tools.Tests` 364 → 367），
+刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「改形要动 N 处构造点」先量过再写结论**：
+  一个可选 `bool?` 就能向后兼容地把二态变三态，60 处一处没动。
+- ⚠️ **上游的可选属性 ≠ C# 的可空引用**：
+  `undefined` 与 `null` 是两支，键在不在才是可机检的落点。
+- ⚠️ **同一行两个方向的互补改写**（M1/M2）是最窄证据；
+  宽变异红单相同也要点名它打在哪一层，不冒充判别性。
+- ⚠️ **余账（如实）**：`C220`／`C229`（`profile-resolution` 包与包表 → 插件源）、
+  `C334`（深比较 64 层上限）、`Boot.cs` 接线与三个输入、
+  `N006` AOT 发布构建、终端实机编码验证、语法级禁裸 ToString 扫描、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  复核后 27 条 `gap`／361 条 `accepted`、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。

@@ -13,13 +13,19 @@ using Dsh.Session;
 /// <param name="Logs">程序打印的每一行，按发生序。</param>
 /// <param name="Result">程序返回的值；没有返回值时省略（<c>C004</c> 的「在场」语义）。</param>
 /// <param name="Sandbox">观察到的文件沙箱结论；provider 不报时省略。</param>
+/// <param name="ResultPresent">桥显式声明「程序有没有返回值」；见 <see cref="HasResult"/>。</param>
 /// <remarks>
 /// <para>
 /// <b>三格都是"可以不在"，而 <paramref name="Logs"/> 是"一定在"。</b> 上游类型写的是
 /// <c>{ logs: string[]; result?: JsonValue; sandbox?: PtcRunSandbox }</c>——用 TS 的可选属性区分
-/// "程序返回了 <c>null</c>"与"程序没有返回"，本仓用可空引用表达同一件事：<see langword="null"/>
-/// 就是"没这一格"。把 <paramref name="Result"/> 写成 <c>JsonNode</c> 的 <c>null</c> 实例会让
-/// 那两件事挤在同一个值上，而输出渲染正是按它分岔的。
+/// "程序返回了 <c>null</c>"与"程序没有返回"。
+/// </para>
+/// <para>
+/// ⚠️ **§361 / <c>C332</c> 结账**：`JsonNode?` 本身分不出这两支（.NET 的 JSON null
+/// 就是 <see langword="null"/> 引用），旧版靠"<paramref name="Result"/> 为空＝缺席"推断，
+/// 于是上游「返回了 null」那一支写不出来。现在由 <see cref="ResultPresent"/> 传
+/// <c>PtcRunResult.HasValue</c>，<see cref="ToJson"/> 按它决定 <c>result</c> 键在不在，
+/// 渲染按它把 JSON null 写成 <c>null</c>。
 /// </para>
 /// <para>
 /// <b>它<b>不是</b>工具返回给注册表的那个值。</b> 这一格是 §216 修正的一处真缺陷（`C325`）：
@@ -33,14 +39,19 @@ using Dsh.Session;
 public sealed record RunCodeOutput(
     IReadOnlyList<string> Logs,
     JsonNode? Result = null,
-    PtcRunSandbox? Sandbox = null)
+    PtcRunSandbox? Sandbox = null,
+    bool? ResultPresent = null)
 {
+    /// <summary>程序是否显式返回了值（含 JSON null）；省略时按 <see cref="Result"/> 推断。</summary>
+    public bool HasResult => ResultPresent ?? Result is not null;
+
     /// <summary>投影成输出契约要求的那个对象。</summary>
     /// <returns>键序为 <c>logs</c> / <c>result</c> / <c>sandbox</c> 的字典。</returns>
     /// <remarks>
-    /// <b>缺席的键不写，不写 <see langword="null"/>。</b> 输出 schema 的
-    /// <c>additionalProperties: false</c> 只挡多出来的键，而"值是 null"与"没有这一格"在
-    /// <c>result</c> 上是两件事（前者是程序 <c>return null</c>）。
+    /// <b>「没有这一格」与「这一格是 null」靠 <see cref="HasResult"/> 分开。</b>
+    /// 输出 schema 的 <c>additionalProperties: false</c> 只挡多出来的键，而
+    /// <c>result: null</c> 是合法的（作者面 <c>type: json</c> 编译成空 schema）。
+    /// 省略 <see cref="ResultPresent"/> 时按旧口径推断，既有构造点逐字兼容。
     /// </remarks>
     internal IReadOnlyDictionary<string, object?> ToJson()
     {
@@ -49,9 +60,11 @@ public sealed record RunCodeOutput(
             ["logs"] = Logs.Select(static line => (object?)line).ToList(),
         };
 
-        if (Result is { } result)
+        if (HasResult)
         {
-            output["result"] = JsonNodes.From(result);
+            // §361 / C332：显式 return null 时键**在**、值是 CLR null；
+            // 上游 `value !== undefined ? { result: value } : {}` 的同一支。
+            output["result"] = Result is { } result ? JsonNodes.From(result) : null;
         }
 
         if (Sandbox is { } sandbox)
@@ -727,9 +740,13 @@ public static class RunCode
             parts.Add(logs);
         }
 
-        if (output.TryGetValue("result", out var rawResult) && JsonNodes.To(rawResult) is { } result)
+        // §361 / C332：键在但值为 null ⇒ 渲染 "null"；键不在 ⇒ 这一段整段丢掉。
+        // 旧写法把 `JsonNodes.To(null)` 的 null 当"键不在"，于是 `return null` 会
+        // 落进下面那句 `(run_code completed with no output)`，与上游 1884 相反。
+        if (output.TryGetValue("result", out var rawResult))
         {
-            var rendered = RenderValue(result);
+            var node = JsonNodes.To(rawResult);
+            var rendered = node is null ? "null" : RenderValue(node);
             if (rendered.Length > 0)
             {
                 parts.Add(rendered);

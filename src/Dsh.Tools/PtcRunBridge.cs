@@ -152,7 +152,8 @@ internal sealed class PtcRunBridge
             throw new CodeRunFailedError(FailureText(result, failure));
         }
 
-        return new RunCodeOutput(result.Logs, result.Value, result.Sandbox);
+        // §361 / C332：把「有没有返回值」显式带过去，`return null` 才不会退化成"没返回"。
+        return new RunCodeOutput(result.Logs, result.Value, result.Sandbox, result.HasValue);
     }
 
     /// <summary>拼这次运行请求（上游 <c>runtime.resolve({...})</c> 的那个字面量）。</summary>

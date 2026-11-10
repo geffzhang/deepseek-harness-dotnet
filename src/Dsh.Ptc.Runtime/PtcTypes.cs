@@ -288,6 +288,7 @@ public sealed record PtcRunFailure(PtcFailureKind Kind, string Message);
 /// <param name="Value">程序的完成值（return 或 REPL 最后一个表达式），只在跨过无损 JSON 边界时才有。</param>
 /// <param name="Sandbox">provider 真的执行文件策略时，那份约束与观察到的拒绝。</param>
 /// <param name="Error">有且仅有失败时在；见 <see cref="PtcRunFailure"/> 的分类。</param>
+/// <param name="ValuePresent">宿主适配器显式声明「程序有没有返回值」；见 <see cref="HasValue"/>。</param>
 /// <remarks>
 /// <para>
 /// <b>错误是<b>解析出来的结果</b>上的一个字段，永远不是 <see cref="PtcRuntime.RunAsync"/>
@@ -312,7 +313,27 @@ public sealed record PtcRunResult(
     IReadOnlyList<string> Logs,
     JsonNode? Value = null,
     PtcRunSandbox? Sandbox = null,
-    PtcRunFailure? Error = null);
+    PtcRunFailure? Error = null,
+    bool? ValuePresent = null)
+{
+    /// <summary>程序是否**显式**返回了一个值（含 <c>return null</c>）。</summary>
+    /// <remarks>
+    /// <para>
+    /// ⚠️ **§361 / <c>C332</c>**：上游 <c>ptc.ts:745</c> 用 <c>value !== undefined</c>
+    /// 把「没有返回值」与「返回了 null」分成两支，而 <see cref="Value"/> 是
+    /// <c>JsonNode?</c> —— .NET 里 JSON null 就是 <see langword="null"/> 引用，
+    /// 两件事原本落到同一个值上。宿主适配器用 <see cref="ValuePresent"/> 显式表态：
+    /// <see langword="true"/> 表示程序返回了值（哪怕那个值是 JSON null），
+    /// <see langword="false"/> 表示没返回值。
+    /// </para>
+    /// <para>
+    /// <b>省略时按 <see cref="Value"/> 是否为空推断</b>，与既有全仓构造点逐字兼容；
+    /// 一旦显式给值就**压过推断**——显式 <see langword="false"/> 时不许因为顺手
+    /// 带了个 <see cref="Value"/> 就把结果渲染出去。这是「两态可分」的可机检落点。
+    /// </para>
+    /// </remarks>
+    public bool HasValue => ValuePresent ?? Value is not null;
+}
 
 /// <summary>provider 的数值预算默认值与上限（上游 <c>PtcRuntime.timeout</c> 的那一格）。</summary>
 /// <param name="DefaultMs">省略预算时用多少毫秒。</param>

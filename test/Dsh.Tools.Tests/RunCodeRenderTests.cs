@@ -66,6 +66,9 @@ public sealed class RunCodeRenderTests
         // 上游那两句靠 `value !== undefined` 分开（`null` ⇒ 渲染 `null`、缺席 ⇒ 那句占位），
         // 本仓要分开得把这一格改成 `Optional<JsonNode?>`——那是运行时契约的改动（Python／JS
         // 适配器都要跟着改），排在缺口表里，不在这一片。下面这支判的是**缺席**那一半。
+        // ⚠️ §361 按实测更正：`C332` 已结账 —— `PtcRunResult.ValuePresent` 的显式三态
+        // 落地后，「返回了 null」那一支由本文件下面三条新判据收口。上面旧措辞保留作历史，
+        // 不再作为余账依据。
 
         // 上游最后那一支：**没有**返回值。`Value` 一格缺席，而不是装着 null。
         setup.Runtime.Behavior = _ => Task.FromResult(new PtcRunResult([]));
@@ -124,11 +127,106 @@ public sealed class RunCodeRenderTests
 
     /// <summary>跑一段程序，返回模型读到的那段字。</summary>
     /// <param name="setup">这次装配（同一份里连着跑八支，与上游同形）。</param>
-    /// <param name="value">程序的返回值；<see langword="null"/> 表示"返回了 null"。</param>
+    /// <param name="value">程序的返回值；<see langword="null"/> 表示"没有返回值"。</param>
     /// <returns>结论里第一块文本。</returns>
     private static async Task<string> Render(Setup setup, JsonNode? value)
     {
         setup.Runtime.Behavior = _ => Task.FromResult(new PtcRunResult([], value));
         return TextOf(await RunAsync(setup, "program"));
+    }
+
+    /// <summary>§361 / <c>C332</c>：显式 <c>return null</c> ⇒ 模型读到字面量 <c>null</c>。</summary>
+    /// <returns>判据的完成。</returns>
+    /// <remarks>
+    /// <b>只钉渲染文本这一格。</b> 正对照是「真返回一个字符串」仍按原形状原样输出，
+    /// 于是「把任何 result 一律写成 null」也会红；键集那一半留给下一支判据。
+    /// </remarks>
+    [Fact]
+    public async Task AnExplicitNullReturnIsRenderedAsTheWordNull()
+    {
+        var setup = await MountedAsync();
+
+        Assert.Equal("null", await RenderNull(setup));
+
+        // 正对照：真的返回一个值时仍走 pretty/原样渲染，不是一律写 "null"。
+        Assert.Equal("raw", await Render(setup, JsonValue.Create("raw")));
+    }
+
+    /// <summary>§361 / <c>C332</c>：显式 null 的规范输出里 <c>result</c> 键**在**，值是 CLR null。</summary>
+    /// <returns>判据的完成。</returns>
+    /// <remarks>
+    /// <b>只钉交出去的那棵 JSON 树。</b> 上游 <c>ptc.ts:745</c> 是
+    /// <c>value !== undefined ? { result: value } : {}</c>：有 null 要写键、没值不写键。
+    /// 正对照换成一个真值，钉住键里装的是值本身而不是恒 null。
+    /// </remarks>
+    [Fact]
+    public async Task AnExplicitNullReturnKeepsAResultKeyWithANullValue()
+    {
+        var setup = await MountedAsync();
+
+        setup.Runtime.Behavior = _ => Task.FromResult(NullResult());
+        var returned = Carried(await RunAsync(setup, "return null"));
+        Assert.Equal(["logs", "result"], returned.Keys);
+        Assert.Null(returned["result"]);
+        Assert.Empty(Assert.IsAssignableFrom<IReadOnlyList<object?>>(returned["logs"]));
+
+        // 正对照：真值那一支的 result 键装着值本身，键集相同但值不是 null。
+        setup.Runtime.Behavior = _ => Task.FromResult(new PtcRunResult([], JsonValue.Create("raw")));
+        var withValue = Carried(await RunAsync(setup, "return raw"));
+        Assert.Equal(["logs", "result"], withValue.Keys);
+        Assert.Equal("raw", withValue["result"]);
+    }
+
+    /// <summary>§361 / <c>C332</c>：上游一句话里的两支必须落成两种不同形状。</summary>
+    /// <returns>判据的完成。</returns>
+    /// <remarks>
+    /// <b>成对正对照</b>：同一次装配里先跑 <c>return null</c> 再跑没有返回值，
+    /// 文本与键集都要不同。只判「有 null 会渲染」时，"一律当作有返回值"也全绿；
+    /// 这一支专门挡住那个方向的退化，也钉住 <c>ValuePresent</c> 必须压过
+    /// 「<c>Value</c> 非空就推断有值」的旧口径。
+    /// </remarks>
+    [Fact]
+    public async Task AnExplicitNullReturnAndNoReturnStayTwoDistinctShapes()
+    {
+        var setup = await MountedAsync();
+
+        setup.Runtime.Behavior = _ => Task.FromResult(NullResult());
+        var returned = await RunAsync(setup, "return null");
+        var returnedCarried = Carried(returned);
+
+        setup.Runtime.Behavior = _ => Task.FromResult(new PtcRunResult([]));
+        var absent = await RunAsync(setup, "undefined");
+        var absentCarried = Carried(absent);
+
+        Assert.Equal("(run_code completed with no output)", TextOf(absent));
+        Assert.NotEqual(TextOf(returned), TextOf(absent));
+        Assert.Equal(["logs", "result"], returnedCarried.Keys);
+        Assert.Equal(["logs"], absentCarried.Keys);
+        Assert.Null(returnedCarried["result"]);
+    }
+
+    /// <summary>显式「返回了 null」的运行时结论（<c>ValuePresent: true</c> + 空值）。</summary>
+    /// <param name="logs">捕获到的输出行。</param>
+    /// <returns>可编程运行时交回的结论。</returns>
+    private static PtcRunResult NullResult(IReadOnlyList<string>? logs = null) =>
+        new(logs ?? [], ValuePresent: true);
+
+    /// <summary>跑一次显式 null 的程序，返回模型读到的那段字。</summary>
+    /// <param name="setup">这次装配。</param>
+    /// <param name="logs">捕获到的输出行。</param>
+    /// <returns>结论里第一块文本。</returns>
+    private static async Task<string> RenderNull(Setup setup, IReadOnlyList<string>? logs = null)
+    {
+        setup.Runtime.Behavior = _ => Task.FromResult(NullResult(logs));
+        return TextOf(await RunAsync(setup, "return null"));
+    }
+
+    /// <summary>成功结论里交出去的那棵 JSON 树。</summary>
+    /// <param name="result">注册表的结论。</param>
+    /// <returns>规范输出字典。</returns>
+    private static Dictionary<string, object?> Carried(ToolExecutionResult result)
+    {
+        var success = Assert.IsType<ToolExecutionResult.Success>(result.Value);
+        return Assert.IsType<Dictionary<string, object?>>(success.Value);
     }
 }
