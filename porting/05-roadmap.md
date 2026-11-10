@@ -41064,3 +41064,87 @@ developerContent 第二趟 addition／第三趟 addition+removal、
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §352 —— `C015` 改钉等价后果：数值分支不退化成文化敏感字符串
+
+**选片**：§351 建议下一片直接上 `C015`，先探 CPM 加包可行性，
+冲突就换道。本片按硬计划探完两条路，最后落在
+「不加包、改钉等价后果」的落码片上。
+
+**⚠️ 探针一（CPM 加包）= 否**：`Microsoft.CodeAnalysis.CSharp` 5.9.0
+与 `Common` 5.9.0 本机缓存齐全，但 `Directory.Packages.props` 的
+「显式不引入」清单写明 *ZeroAlloc.* / ArchUnitNET → 参考 D 的依赖生态，
+一个都不引*，且 `CentralPackageTransitivePinningEnabled=true`
+会让 `System.Collections.Immutable`／`System.Reflection.Metadata` 等
+传递依赖连锁要求 `PackageVersion`。按本仓设计意图**不加 Roslyn 包**；
+「构建期分析器规则禁裸数值 ToString」改钉运行期等价后果。
+
+**⚠️ 探针二（de-DE 判据）= 恒真，按实测换掉**：首版
+`CultureIndependenceTests` 想临时切 `de-DE` 再判逐字不变，
+三条**全红**于 `CultureNotFoundException: Only the invariant culture
+ is supported in globalization-invariant mode` ——
+`Directory.Build.props` 的 `InvariantGlobalization=true` 让 `de-DE`
+在这个进程里**结构性不可造**。按 §198
+「结构恒真 ≠ 没得判」改钉有牙齿的等价后果：
+数值分支若退化成 `number.ToString(CultureInfo.CurrentCulture)`，
+`JsonConfig.Dump` 就会把 JSON 数字写成**带引号的字符串**。
+
+**落码**：`test/Dsh.Config.Tests/CultureIndependenceTests.cs` 三条 `[Fact]`
+（`Dsh.Config.Tests` 101 → **104**、单类 3/3、整工程 104/0/0/0；
+既有 `JsonConfigTests` 6/0/0/0 未改）。
+⚠️ 规划的 `tests/Dsh.Infra.Tests/CultureIndependenceTests.cs`
+**不存在、未采用**：被测对象 `JsonConfig.Dump` 在 `Dsh.Config`，
+落已引用该工程的 `Dsh.Config.Tests` 可**零新增跨工程引用**
+（与 §328／§341 的落点纪律一致）。
+三条按数值类型严格拆开，每条用「同一串字符作为 string 输入」作正对照
+（字符串会被 JSON 引号包住，证明「不带引号」不是随便都过的死断言）：
+T1 `AnIntegerStaysAJsonNumberNotACultureString` ＝ `Dump(1234567)` 逐字
+`1234567`；T2 `ADoubleStaysAJsonNumberNotACultureString` ＝ `Dump(1.5)`
+逐字 `1.5`；T3 `ALongStaysAJsonNumberNotACultureString` ＝
+`Dump(9007199254740993L)` 逐字 `9007199254740993`。
+**本片不改生产代码**：`JsonConfig.Format` 本来就是无文化的
+`JsonValue.Create(number)`。
+
+**变异**（`_mut352.py`，3 条定向，落 `src/Dsh.Config/JsonConfig.cs`
+ 的 int／double／long 分支，各自改成 `ToString(CurrentCulture)`）：
+M1 int 退化 ⇒ **只红 T1**；M2 double 退化 ⇒ **只红 T2**；
+M3 long 退化 ⇒ 红 T3 **＋** 既有
+`IndentsWithTwoSpacesAndTerminatesEveryLineWithLfOnly`（共享 long 分支）。
+⚠️ **按 §198 不虚报 `ALL DISCRIMINATING`**：M3 是宽变异，
+`extra` 已在脚本 `COLLATERAL` 表逐变异行与 VERDICT TABLE 两处
+逐位对撞并标 `RED-BUT-COLLATERAL`；M1／M2 严格各只红一条。
+`problems=0`、还原后冷构建 104/104 全绿。
+
+**⚠️ 诚实边界（不标 `resolved`）**：
+① 语法级扫描（哪些 `src` 调用点该被禁）**未落地** —— 本片只守
+数值序列化分支不退化，不等于分析器规则上线；
+② `CI 在 de-DE 区域跑一遍全量测试`仍缺，
+但在 `InvariantGlobalization=true` 下 de-DE 结构性不可造，
+按实测写明，不假装跑过；
+③ `C015` 的「所有序列化／日志／错误文案显式 InvariantCulture」
+由本仓配置面从根上保证，本片只是给数值分支补了一条可机检护栏。
+`C015` 保持 `accepted`。
+
+**第 220 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6092` / 5 / 0**
+（总 `6097`），逐行相加＝合计；只动 `Dsh.Config.Tests` 一格
+101 → 104、其余 45 格逐位一致（与第 219 次 `dsh-tests-219.log`
+对撞 `changed count: 1`；刷表后 `compare_baseline_196.py` 报逐位一致）；
+`slnx` 93 ✓；`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **CPM 的「显式不引入」是设计约束，不是待办**：
+  包缓存里有 ≠ 该引；传递固定连锁更不该硬扛。
+- ⚠️ **探针为否要如实交付**：首版三条全红不是失败，
+  是「de-DE 结构性不可造」这个事实的证据。
+- ⚠️ **恒真判据要改钉等价后果**：不带引号的 JSON 数字形状，
+  比「de-DE 下不变」更有牙齿（变异能红）。
+- ⚠️ **宽变异按实测记 COLLATERAL**：共享分支连带打红既有判据时，
+  逐位对撞 `extra` 并标 `RED-BUT-COLLATERAL`，别冒充严格判别。
+- ⚠️ **余账（如实）**：语法级禁裸 ToString 扫描、de-DE CI 车道
+  （invariant 模式下不可造）、验收 307 输出逐字节一致、
+  `ToolRuntime` 实例接线、`N006` 的 Native AOT 发布构建
+  （待 11.0 ILCompiler）、终端实机编码行为验证、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
