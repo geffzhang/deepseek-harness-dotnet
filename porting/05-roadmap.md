@@ -40383,3 +40383,90 @@ M3 未携带分支凭空造 `Temperature = 0f` ⇒ **只红 T3**。
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §344 —— 早期「规划」分批复核（第一批，只读片）
+
+**选片**：§343 收尾建议把早期约 40 条仍带「规划」的 `test`
+分批复核。按 §198「旧判断被证伪后回头重判它压住的其它族」，
+先做一次全量自动分层，再逐格确证第一批，
+**不新增测试、不改 `src`**，只把过时账本按实测刷准。
+
+**扫描方法**（临时 `_scan344.py`）：从 `differences.jsonl` 提取所有含
+「规划」的 `test`，解析出点名的 `*Tests.cs`，按
+「文件是否存在／全仓有无同族候选／仅语料与 CI／无可解析文件名」
+分成五类。⚠️ 首版在循环里反复 `rglob` 全仓被信号杀掉，
+按实测把测试文件列表缓存一次后重跑成功。
+
+**分层结论（精确计数 58 条，不是「约 40」）**：
+
+| 类别 | 条数 | 含义 |
+|---|---|---|
+| `EQUIV_CAND` | **23** | 点名文件不存在，但按类名关键词搜到同族测试文件；**只是机器候选，未逐格确证** |
+| `UNMATCHED` | **13** | 点名文件不存在，也没搜到同族候选（多为语料／结构性挡住） |
+| `NO_TEST_NAME` | **12** | 带「规划」但没点名测试文件（描述性文字／CI 车道） |
+| `CORPUS_ONLY` | **7** | 只涉及 `corpus/*`／语料／CI，不是判据文件 |
+| `FILE_EXISTS` | **3** | 点名文件在全仓能找到（但未必是等价物，见下） |
+
+### 第一批逐格确证（按观察点，不按文件名）
+
+- **`T007`** `tests/Dsh.Architecture.Tests/ReferenceIndependenceTests.cs（规划）`
+  ⇒ **等价物已落地**：`test/Dsh.Architecture.Tests/ReferenceIndependenceTests.cs`
+  8 条判据（`TheRepositoryReferencesNoneOfTheSixReferenceProjects` 断言
+  `surface.Count >= 40` 并把 `Dsh.slnx` 与两个 props 钉进扫描面、
+  `EveryBanHasATeethOnPackageReferences` 六/七档合成 XML、
+  `UsingDirectivesArePartOfTheReferenceSurface`、
+  `SolutionEntriesArePartOfTheReferenceSurface`、
+  `MentionsOutsideAReferenceElementAreNotViolations` 等）。
+  对照 `T007.decision` 的两条硬要求（扫 slnx/csproj/props/targets 禁六个参考项目、
+  Roslyn 判 using、**两条都必须断言扫描到的文件数 > 0**）逐格齐备 ⇒ 改记 `test`。
+- **`T008`** `tests/Dsh.Architecture.Tests/ReflectionConfinementTests.cs（规划）`
+  ⇒ **等价物已落地**：`test/Dsh.Architecture.Tests/ReflectionConfinementTests.cs`
+  4 条判据（`OnlyTheAllowedSourceAssembliesUseReflection` 断言
+  `assemblies.Count >= 32` 且把今天真正用反射的名单写死 `["Dsh.Ai"]`；
+  `TheScannerSeesTypeLevelReflectionWhereItDefinitelyExists`／
+  `TheScannerSeesDiscoveryMembersOnSystemType` 作「扫描器确实看见反射」正对照；
+  `AttributeTypesAloneDoNotCount` 挡住过宽匹配）。
+  对照 `T008.decision`（反射只许在 Dsh.Tools／Dsh.Boot 两处、
+  断言扫描到的类型数 > 0）逐格齐备 ⇒ 改记 `test`。
+- **`C002`** `corpus/tool-order-stability + tests/Dsh.Tools.Tests/ToolOrderTests.cs（规划）`
+  ⇒ **仍是缺口，不改记**：扫描报 `FILE_EXISTS` 只因全仓有个**同名**文件
+  `test/Dsh.SystemPrompt.Tests/ToolOrderTests.cs`（**不同工程**），
+  它判的是「顺序配置／重名／装配时刻」（上游 `tool-order.spec.ts` 12 个 it），
+  与 `C002.decision` 的「凡顺序可观察处一律用稳定排序、
+  禁止 `List<T>.Sort`」是**不同格观察点**；
+  `corpus/tool-order-stability` 语料目录全仓也不存在。
+  按 §198「夹具里出现过某能力 ≠ 观察点判过」，不把同名文件当等价物。
+
+**改记**：`T007`／`T008` 的 `test` 从「（规划）」换成实际落点与判据名，
+两者 `status` 都保持 `accepted`；按「不新增差异号」
+差异账仍是 404 条。`diff_register.py check` 的
+「accepted 里测试路径仍是规划」计数 **50 不变**：`check --strict` 逐条核过，T007/T008 的旧路径本就能经 `tests/`→`test/` 容错解析到真实文件，从来不在 unlanded 列表里；本片改的是措辞与判据名，不是这个计数（按实测写口径、不猜）。
+
+**⚠️ 诚实边界**：23 条 `EQUIV_CAND` **只是机器候选**，
+关键词命中不代表观察点判过；13 条 `UNMATCHED` 也未必是真缺口
+（可能语料本就不在本仓）。后续批次必须逐条读夹具与判据名再改记，
+本片不把自动分层冒充「已复核完毕」。只读片不碰 `src`、不新增测试，
+刷准账本 ≠ 功能落地，也不把规划悄悄标 `resolved`。
+
+**第 212 次整份**：本片**无代码改动**，只重跑 46 工程测试 exe
+（未重跑冷构建），**`6080` / 5 / 0**（总 `6085`），
+逐格与第 211 次 `dsh-tests-211.log` 一致（`changed count: 0`）；
+`slnx` 93 ✓；`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **自动分层 ≠ 逐格确证**：`EQUIV_CAND` 只是字符串候选，
+  改记前必须读判据名与 decision 对照；否则又是一次「规划 ≠ 已落」的反向误报。
+- ⚠️ **同名文件 ≠ 等价物**：`FILE_EXISTS` 里 `C002` 的同名文件在
+  `Dsh.SystemPrompt.Tests`，判的是另一格；按文件名判重会虚报。
+- ⚠️ **机器扫描的口径要写实**：实际 58 条，不是上一轮口头的「约 40 条」；
+  分层计数逐位写进账本，不估、不凑。
+- ⚠️ **扫描脚本自身也要按实测修**：循环里反复 `rglob` 全仓被信号杀掉，
+  缓存一次文件列表才跑完；工具不可靠时结论也不可靠。
+- ⚠️ **余账（如实）**：后续批次还有 23+13+12+7 条待逐格确证；
+  验收 307 输出逐字节一致（需真 dsh 回合语义）、
+  `ToolRuntime.Schemas → AIFunction` 装配（B4）、
+  `N006` 的 Native AOT 发布构建（待 11.0 ILCompiler）、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
