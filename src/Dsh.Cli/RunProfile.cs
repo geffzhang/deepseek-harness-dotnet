@@ -219,6 +219,9 @@ public static partial class ProfileBoot
         ArgumentException.ThrowIfNullOrEmpty(options.InstallAnchor);
         ArgumentException.ThrowIfNullOrEmpty(options.RuntimeVersion);
 
+        // T003：进程启动即固定控制台编码为无 BOM UTF-8，且全仓只在这里接线一次。
+        ConsoleEncoding.Apply();
+
         var diagnostics = seams.Diagnostics ?? Console.Error;
         var installProxy = seams.InstallProxy
             ?? (static (environment, report) => ProcessProxyInstall.FromEnvironment(environment, report));

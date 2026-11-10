@@ -40742,3 +40742,84 @@ CI 在 de-DE 区域跑全量」。实测：
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §348 —— `T003` 控制台编码落码（真部件 + 真入口 + 三条判据）
+
+**选片**：§347 承诺「下一片必须落码」，按硬计划先探三条路：
+① `Microsoft.CodeAnalysis.CSharp` 包缓存有（最高 5.9.0）但
+`Directory.Packages.props` 没有条目、`Dsh.Architecture.Tests` 也没引，
+加包会牵动 CPM 与传递固定 ⇒ 先不动；
+② `src/Dsh.Infra/Paths.cs` **根本不存在**，E002 的「全部路径处理集中」
+需新建生产类型 ⇒ 超出一片范围；
+③ 全仓 `src/` 里 `Console.OutputEncoding`／`Console.InputEncoding`
+**一处都没有**，规划的 `tests/Dsh.Cli.Tests/EncodingTests.cs` 也不存在 ⇒
+`T003` 是「实现真空 + 可机检单点」，选它落码。
+
+**落码（改了 `src`）**：
+① 新增 `src/Dsh.Cli/ConsoleEncoding.cs` —— `CreateEncoding()` 返回
+`new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)`（无 BOM）；
+`Apply()` 在 `Console.IsOutputRedirected` 时直接返回，
+**不改测试/CI 进程的全局 Console 编码**（这是宿主边界，不是吞异常）；
+② `ProfileBoot.RunProfileAsync` 参数校验后、第一行业务逻辑前
+调用 `ConsoleEncoding.Apply()` **恰好一次**（真启动接线，不是空方法）。
+
+**三条判据**（`test/Dsh.Cli.Tests/ConsoleEncodingTests.cs`，
+`Dsh.Cli.Tests` 70 → **73**、单类 3/3、整工程 73/0/0/0；
+既有 `ProfileBootTests` 26／`RunProfileTests` 15／`ProcessShutdownTests` 15
+全数 3/3 组绿、一条没改）：
+T1 `TheEncodingIsUTF8WithoutAByteOrderMark` —— **只钉**编码形状：
+`WebName == "utf-8"` ＋ `GetPreamble()` 为空；正对照
+`Encoding.UTF8.GetPreamble()` 确有 3 字节 BOM（不是随便哪个编码都过的死断言）。
+T2 `OnlyOnePlaceSetsConsoleEncodings` —— **只钉**设置点唯一性：
+扫全仓 `src/**/*.cs`（扫描面 ≥ 30 正对照），输出／输入各恰好一处且都在
+`ConsoleEncoding.cs`；正对照喂合成源码能数出 2 处 Output + 1 处 Input。
+T3 `TheStartupEntryAppliesTheEncodingExactlyOnce` —— **只钉**启动接线：
+从 `RunProfileAsync` 签名往后数 `ConsoleEncoding.Apply()` 恰好 1 次
+（位置也是判据）；正对照无入口源码返回 -1、合成双份能数出 2。
+
+**⚠️ 编译坑按实测修**：`xUnit2031` 禁止
+`Assert.Single(hits.Where(...))`，改成带谓词的 `Assert.Single(hits, p)` 重载。
+
+**⚠️ 变异脚本自身也按实测修**：首版三次串行 `--no-incremental`
+冷构建被信号杀掉，且 `finally` 没跑完 ⇒ M3 的删除残留在
+`RunProfile.cs` 里（手动还原后重跑）。改成「变异中增量构建、
+还原后冷构建」并加 `--only` 单条入口，第二次跑通。
+
+**变异**（`_mut348.py`，3 条定向，跨两个 `src` 文件）：
+M1 `CreateEncoding()` 改成带 BOM（`true`）⇒ **只红 T1**；
+M2 多加一处 `Console.OutputEncoding` 赋值 ⇒ **只红 T2**；
+M3 删掉 `RunProfileAsync` 里的 `Apply()` ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`、`problems=0`、还原后冷构建 OK ＋ 73/73 全绿 ⇒
+**`ALL DISCRIMINATING`**。
+
+**⚠️ 诚实边界（不标 `resolved`）**：判据只测纯函数与源码形状／接线位置，
+**没有验证「终端上真的把 Console 设成无 BOM UTF-8」这条运行期行为** ——
+`Apply()` 在输出重定向（测试/CI 捕获 stdout）时 no-op，
+实机终端行为仍待验证；「给子进程显式设置行缓冲参数」（E006）也仍未落地。
+`T003` 保持 `accepted`。
+
+**第 216 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6083` / 5 / 0**
+（总 `6088`），逐行相加＝合计；只动 `Dsh.Cli.Tests` 一格 70 → 73、
+其余 45 格逐位一致（与第 215 次 `dsh-tests-215.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **落码片要选「实现真空 + 可机检」**：先探三条路，
+  两格要加包/新建生产类型就换，不硬啃。
+- ⚠️ **真部件要接进真入口**：只落 `ConsoleEncoding.Apply()` 不接线
+  等于假实现；T3 专钉「启动入口恰好一次」把这条锁住。
+- ⚠️ **别改测试进程的全局状态**：`Console.IsOutputRedirected` no-op
+  让库的启动路径不反噬调用方，也让既有启动序列判据一条没红。
+- ⚠️ **扫描器要配合成正对照**：T2/T3 都喂合成源码，
+  避免「恒返回一处/一次」的假绿。
+- ⚠️ **变异中断要按实测查源码状态**：`finally` 未必跑完，
+  还原后必须逐文件核，不能只看脚本退出码。
+- ⚠️ **余账（如实）**：终端实机编码行为验证、`C015` Roslyn 探针
+  与 CI de-DE 车道、验收 307 输出逐字节一致、
+  `ToolRuntime.Schemas → AIFunction` 装配（B4）、
+  `N006` 的 Native AOT 发布构建（待 11.0 ILCompiler）、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
