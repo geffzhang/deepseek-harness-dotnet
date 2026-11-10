@@ -25,4 +25,15 @@
     <PackageReference Include="Microsoft.Agents.AI" />
   </ItemGroup>
 
+  <!--
+    §350 B4 装配：`DshToolDeclarations` 把 dsh 的 `Dsh.Ai.ToolSchema` 投影成
+    `DshToolAdapter`。两个都是自有工程（不是参考项目），不碰 MAF 单点引用纪律；
+    `Dsh.Config` 只为 `JsonConfig.Dump` 那份**无反射** JSON dumper ——
+    AOT/Trim 分析器开着，不能用 `JsonSerializer.Serialize<object>` 那种反射路径。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Config\Dsh.Config.csproj" />
+  </ItemGroup>
+
 </Project>

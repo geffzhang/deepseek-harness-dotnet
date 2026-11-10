@@ -40900,3 +40900,92 @@ M3 输出时把换行符带进行内容 ⇒ **只红 T1**。
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §350 —— B4 装配：`ToolSchema → DshToolAdapter → DshAgent`
+
+**选片**：§349 收尾建议做 B4 装配 —— 把多个已落部件串成主线。
+这是 §341（声明形状）、§343（请求投影）之后缺的**来源投影**那一段。
+
+**⚠️ 探针先行（按实测，不猜形状）**：
+① `ToolSchema` 不在 `Dsh.Tools`，而是 `src/Dsh.Ai/StreamChunks.cs` 的
+`sealed record ToolSchema(Name, Description,
+ IReadOnlyDictionary<string, object?> Parameters, bool DeferLoading = false)`；
+② `ToolRuntime.Schemas(scope)` 返回 `IReadOnlyList<ToolSchema>`，
+注释明写 `schemas()` 只白名单 `name/description/parameters`，
+`DeferLoading` 与其它元数据永远对模型不可见；
+③ `JsonConfig.Dump(object?)` 是 `Dsh.Config` 里手写分支的
+**无反射** dumper，支持 `IEnumerable<KeyValuePair<string, object?>>`；
+本工程 `IsAotCompatible + EnableAotAnalyzer` 开着，
+不能用 `JsonSerializer.Serialize<object>` 那种反射路径；
+④ `Dsh.Agent.Maf` 此前**只**引用 `Microsoft.Agents.AI` 包，
+加两个自有工程引用不碰「MAF 只被本工程引用」的单点纪律，
+两个参考项目禁令（T007）也管不到自有工程。
+
+**落码**：
+① `src/Dsh.Agent.Maf/Dsh.Agent.Maf.csproj` 新增 `Dsh.Ai` + `Dsh.Config`
+两个 `ProjectReference`（**仍不引 `Dsh.Tools`**，不构造 `ToolRuntime`）；
+② 新增 `DshToolDeclarations.FromSchemas(IReadOnlyList<ToolSchema>)` ——
+按源顺序把每份声明投影成 `DshToolAdapter(name, description,
+ JsonConfig.Dump(parameters))`，返回 `IReadOnlyList<AIFunction>`。
+装配链因此接上三段：宿主 `ToolRuntime.Schemas(scope)` → 本片 →
+`DshAgent(IChatClient, IReadOnlyList<AIFunction>)`（§343）→ `ChatOptions.Tools`。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/DshToolDeclarationsTests.cs`，
+`Dsh.Agent.Maf.Tests` 45 → **48**、单类 3/3、整工程 48/0/0/0；
+既有 `DshToolAdapterTests`（§341）与 `ToolDeclarationProjectionTests`（§343）
+各 3/3 未改）：
+T1 `ASchemaProjectsItsNameDescriptionAndSourceOrderVerbatim` —— **只钉**
+name/description 与源顺序逐位；正对照 `Assert.IsAssignableFrom<AIFunction>`
+与 `AsDeclarationOnly().Name`。
+T2 `AParameterSchemaIsDumpedWithoutReflection` —— **只钉**参数 schema 的
+**结构**逐位：解析后 `type == "object"` 与 `properties` 键逐位
+（简单／嵌套两档，属性组合 ≠ 固定单点），不依赖 dumper 的空白风格。
+T3 `DeferLoadingNeverLeaksIntoTheModelInput` —— **只钉**白名单：
+`DeferLoading = true` 的声明也不许把 `deferLoading` 拼进请求字节；
+正对照两份声明都在、顺序没丢。
+
+**编译核验**：新增工程引用后全量冷构建里 AOT/Trim 分析器
+**仍 0 警告 0 错误**（`JsonConfig.Dump` 没引入反射路径）；
+`GuardInventoryTests`／`ReferenceIndependenceTests`／`MafBaselineTests`
+三条架构护栏全绿（详见第 218 次整份）。
+
+**变异**（`_mut350.py`，3 条定向，全落 `DshToolDeclarations.cs`）：
+M1 `description` 写死 `stale` ⇒ **只红 T1**；
+M2 参数 schema 改成 `Dump(null)` ⇒ **只红 T2**；
+M3 把 `DeferLoading` 注入 schema 顶层 ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`、`problems=0`、还原后冷构建 48/48 全绿 ⇒
+**`ALL DISCRIMINATING`**。
+
+**⚠️ 诚实边界（不标 `resolved`）**：本片只落「声明 → 形状」这一段。
+① 装配器接收的是 `ToolSchema` 列表，**由宿主从 `ToolRuntime.Schemas()` 取**，
+本仓没有「`ToolRuntime` 实例自动接线到 `DshAgent`」的入口；
+② `DshToolAdapter.InvokeCoreAsync` 仍具名拒绝（`C027`），
+执行链仍自建在 `Dsh.Tools`（`C024`）；
+③ 模型请求里工具声明随会话变化（tool-addition／tool-removal、
+`ToolUpdate` 三档）属 B4 后续，本片未落地。
+`C024` 保持 `accepted`。
+
+**第 218 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6089` / 5 / 0**
+（总 `6094`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 45 → 48、
+其余 45 格逐位一致（与第 217 次 `dsh-tests-217.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **类型不在你以为的工程里**：`ToolSchema` 在 `Dsh.Ai` 而非 `Dsh.Tools`，
+  先 grep 定义再决定加哪个 `ProjectReference`。
+- ⚠️ **AOT 开着就别用反射序列化**：`JsonConfig.Dump` 是手写分支，
+  换 `JsonSerializer.Serialize<object>` 会在分析器下炸。
+- ⚠️ **白名单也是判据**：`DeferLoading` 不进模型输入不是文档条款，
+  T3 用 `DoesNotContain` 逐字钉住，M3 一注入就红。
+- ⚠️ **装配器只接一段**：不构造 `ToolRuntime`、不引 `Dsh.Tools`，
+  免得把整个工具运行时拖进 MAF 外壳的装配路径。
+- ⚠️ **余账（如实）**：`ToolRuntime` 实例接线入口、
+  会话内工具声明动态变化（tool-addition／tool-removal）、
+  验收 307 输出逐字节一致、`N006` 的 Native AOT 发布构建
+  （待 11.0 ILCompiler）、终端实机编码行为验证、
+  `C015` Roslyn 探针与 CI de-DE、跨边界降级记录未落地；
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
