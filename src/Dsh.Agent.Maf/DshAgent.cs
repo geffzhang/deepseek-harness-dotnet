@@ -23,6 +23,9 @@ using Microsoft.Extensions.AI;
 /// ⚠️ §339 起 <c>RunCoreAsync</c> 在注入 <c>IChatClient</c> 后走非流式
 /// <c>GetResponseAsync</c>；骨架无客户端时仍具名拒绝（§324 正对照不改）。
 /// 当前仅余无客户端时的 <c>RunCoreStreamingAsync</c> 仍拒绝。
+/// ⚠️ §343 起可在构造时注入 <c>AIFunction</c> 工具声明，
+/// 由 <c>ProjectChatOptions</c> 挂进 <c>ChatOptions.Tools</c>；
+/// 未注入档仍走 §327 的按引用投影，携带档用 <c>Clone()</c> 不改写调用方对象。
 /// ⚠️ §338 起 <c>CreateSessionCoreAsync</c> 在**同时注入 key 与
 /// <c>IAgentSessionCache</c>** 时命中复用／未命中写回；仅注入 key 时仍每次新建，
 /// 所以 §335/§336 的既有正对照一条都不用改。
@@ -43,6 +46,7 @@ public sealed class DshAgent : AIAgent
     private readonly IChatClient? _chatClient;
     private SessionCacheKey? _sessionCacheKey;
     private readonly IAgentSessionCache? _sessionCache;
+    private readonly IReadOnlyList<AITool>? _tools;
 
     /// <summary>骨架：未注入客户端／缓存 key，未接线的 <c>*Core</c> 仍显式拒绝（§324 的正对照靠它）。</summary>
     public DshAgent()
@@ -55,6 +59,17 @@ public sealed class DshAgent : AIAgent
     {
         ArgumentNullException.ThrowIfNull(sessionCacheKey);
         _sessionCacheKey = sessionCacheKey;
+    }
+
+    /// <summary>接上工具声明（§343）：把 <c>AIFunction</c> 形状挂进 chat 请求的 <c>Tools</c>。</summary>
+    /// <param name="chatClient">流式／非流共用出口。</param>
+    /// <param name="tools">dsh 工具声明形状（<c>DshToolAdapter</c>），按引用抵达。</param>
+    public DshAgent(IChatClient chatClient, IReadOnlyList<AIFunction> tools)
+    {
+        ArgumentNullException.ThrowIfNull(chatClient);
+        ArgumentNullException.ThrowIfNull(tools);
+        _chatClient = chatClient;
+        _tools = tools.Cast<AITool>().ToArray();
     }
 
     /// <summary>接上派生缓存（§338）：命中复用、未命中新建并写回；仅注入 key 时仍每次新建。</summary>
@@ -265,17 +280,39 @@ public sealed class DshAgent : AIAgent
     /// 也不回落到基类的 <c>ResponseFormat</c> 投影。
     /// </para>
     /// <para>
-    /// 最后一档一律传 <see langword="null"/>：<b>不凭空造一个空 <c>ChatOptions</c> 冒充
-    /// 「已经对上了」</b>。§325 那行 <c>null</c> 是「本片不接管」的占位，不是投影结果。
+    /// **未注入工具声明时**最后一档一律传 <see langword="null"/>：
+    /// <b>不凭空造一个空 <c>ChatOptions</c> 冒充「已经对上了」</b>。
+    /// §325 那行 <c>null</c> 是「本片不接管」的占位，不是投影结果。
+    /// </para>
+    /// <para>
+    /// ⚠️ §343 起**注入工具声明**时（构造 <c>DshAgent(IChatClient, IReadOnlyList&lt;AIFunction&gt;)</c>）
+    /// 才把形状挂进 <c>ChatOptions.Tools</c>：携带档先用
+    /// <see cref="ChatOptions.Clone"/> 复制一份再挂，绝不改写调用方那一份
+    /// （§327 的「按引用抵达」只在**未注入工具**档成立）；未携带档才新建一份
+    /// 仅含工具的 <c>ChatOptions</c>。探针实测 <c>Clone()</c> 返回不同实例且复制
+    /// <c>Tools</c>，<c>AIFunction</c> 可直接放进 <c>Tools</c>。
     /// </para>
     /// </remarks>
-    private static ChatOptions? ProjectChatOptions(AgentRunOptions? options) => options switch
+    private ChatOptions? ProjectChatOptions(AgentRunOptions? options)
     {
-        ChatClientAgentRunOptions { ChatOptions: { } carried } => carried,
-        ChatClientAgentRunOptions => null,
-        AgentRunOptions { ResponseFormat: { } format } => new ChatOptions { ResponseFormat = format },
-        _ => null,
-    };
+        var projected = options switch
+        {
+            ChatClientAgentRunOptions { ChatOptions: { } carried } => carried,
+            ChatClientAgentRunOptions => null,
+            AgentRunOptions { ResponseFormat: { } format } => new ChatOptions { ResponseFormat = format },
+            _ => null,
+        };
+
+        // 未注入工具 ⇒ 完全保持 §327 的投影（含按引用原样抵达）。
+        if (_tools is not { Count: > 0 })
+        {
+            return projected;
+        }
+
+        var result = projected?.Clone() ?? new ChatOptions();
+        result.Tools = [.. _tools];
+        return result;
+    }
 
     private static NotSupportedException NotWired(string member) =>
         new($"DshAgent.{member} is not wired in this B3.5 slice (C025/C026); "

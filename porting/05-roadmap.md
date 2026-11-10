@@ -40299,3 +40299,87 @@ Hooks/OTel/Logging 全套；`D4` 仍无差异账条目（不新增号）；
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §343 —— 工具声明接入请求投影（B4 装配第一步）
+
+**⚠️ 先做的一次只读探测（如实记，不虚报）**：上一轮建议先探测
+`N006` 的 Native AOT 发布构建条件。实测本机 `dotnet` 是
+`11.0.100-rc.3`（net11.0），而 `~/.nuget/packages` 里
+`microsoft.dotnet.ilcompiler` 与 win-x64 runtime pack **最高只到 10.0.14**；
+全仓只有 `test/Dsh.TestSupport.LeaseHolder` 与 `ProfileInitRacer` 两个
+`<OutputType>Exe</OutputType>`，且都只是测试夹具，不是产品入口。
+⇒ **本环境不具备 `N006` 的 `aot` 车道发布构建条件**，
+不硬跑、不把失败当绿灯、不标完成；留在余账，等 11.0 工具链齐备再做。
+
+**选片**：转向上一轮余账里更独立的一步 —— 把 §341 的
+`DshToolAdapter` 声明形状接进 chat 请求（`C024` / B4 装配）。
+
+**⚠️ 探针先行（§305）**：实测 `DshToolAdapter`（`AIFunction`）可直接放进
+`ChatOptions.Tools`；`ChatOptions.Clone()` 返回不同实例且复制 `Tools`。
+探针跑完即删。
+
+**⚠️ 判重**：§327 只判 `AgentRunOptions → ChatOptions` 的按引用投影、
+§341 只落 `DshToolAdapter` 的声明形状；「声明怎么进 chat 请求」
+这一格此前没人判过。`C024.test` 在 §341 写的「适配器尚未接入
+`DshAgent`」按「旧备注随落码一起改」改记。
+
+**落码**（`src/Dsh.Agent.Maf/DshAgent.cs`）：
+① 新增 `_tools` 字段与 `DshAgent(IChatClient, IReadOnlyList<AIFunction>)` 构造；
+② `ProjectChatOptions` 由 static 改成实例方法，
+**未注入工具档**完全保持 §327 的原投影（含按引用抵达）；
+**携带档**先 `ChatOptions.Clone()` 再挂 `Tools`，绝不改写调用方对象；
+**未携带且注入工具档**才新建一份仅含工具的 `ChatOptions`。
+类注释与 `ProjectChatOptions` 的旧备注（「最后一档一律传 null」）同步改。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/ToolDeclarationProjectionTests.cs`，
+`Dsh.Agent.Maf.Tests` 42 → **45**、单类 3/3、整工程 45/0/0/0；
+§327／§339／§325／§342 的既有正对照各 3/3 未改）：
+T1 `InjectedDeclarationsReachBothClientsByReference` —— **只钉**注入的两份
+声明按引用、按声明顺序抵达流式与非流两条 API。
+T2 `ACarriedChatOptionsIsNeverMutatedByToolProjection` —— **只钉**携带档
+不改写调用方对象（原份仍无 Tools、交下去的是副本、字段保真），
+正对照是未注入档仍按引用抵达。
+T3 `AnUncarriedToolProjectionStaysMinimalAndNeverInventsFields` —— **只钉**
+未携带且注入工具档造出的配置是最小形状（Temperature／ModelId／
+Instructions 全为 null），正对照是未注入工具档仍为 null。
+
+**⚠️ 收窄过程（按实测，不虚报）**：首版 T3 判「未注入档一律 null」，
+与 §327 的 `NoCarriedOptionsNeverManufacturesAChatOptions` **同一格观察点**，
+M3 变异连带打红两条既有判据（§327／§339）⇒ 按「判重数到格」换到
+「注入工具档的最小形状」；第二版 T3 又判了 Tools 内容，
+让 M1 变宽（红 T1+T3）⇒ 收窄到只钉三个字段。
+第三版才拿到三条变异各只红一条。
+
+**变异**（`_mut343.py`，3 条定向，全落 `DshAgent.cs`）：
+M1 不挂 `Tools` ⇒ **只红 T1**；
+M2 不 `Clone`、直接改写调用方对象 ⇒ **只红 T2**；
+M3 未携带分支凭空造 `Temperature = 0f` ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`、`problems=0`、还原后 45/45 全绿 ⇒
+**`ALL DISCRIMINATING`**。
+
+**⚠️ 诚实边界（不标 `resolved`）**：本片只接 `ChatOptions.Tools` 投影，
+`ToolRuntime.Schemas → AIFunction` 的装配由 B4 决定，本片不引 `Dsh.Tools`；
+验收 307 输出逐字节一致仍需真 dsh 回合语义；
+`N006` 的 `aot` 发布构建本环境不具备条件。`C024` 保持 `accepted`。
+
+**第 211 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6080` / 5 / 0**
+（总 `6085`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 42 → 45、
+其余 45 格逐位一致（与第 210 次 `dsh-tests-210.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **探测结论也要如实记**：工具链版本不匹配就别硬跑发布构建，
+  更不把失败日志当绿灯；留余账比虚报完成度诚实。
+- ⚠️ **按引用投影与工具注入要分档**：携带档必须先 `Clone()`，
+  否则会静默改写调用方对象（§327 的硬约束）。
+- ⚠️ **判重数到格**：「未携带档一律 null」已由 §327 判过，
+  换片要挑不重叠的观察点，否则变异会连带打红既有判据。
+- ⚠️ **判据串味会放宽变异**：T3 判了 Tools 内容就让 M1 红两条；
+  拆干净才拿得到 `ALL DISCRIMINATING`。
+- ⚠️ **余账（如实）**：`N006` aot 发布构建（待 11.0 ILCompiler）、
+  验收 307 输出逐字节一致、`ToolRuntime.Schemas → AIFunction` 装配（B4）、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
