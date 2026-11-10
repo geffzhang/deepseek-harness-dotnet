@@ -41496,3 +41496,90 @@ M3 把作用域键换成 `new object()` ⇒ **严格只红 T3**。
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §357 —— `C026` 日志前缀哈希计算函数落码
+
+**选片**：§356 收尾建议做 `SessionCacheKey.PrefixHash` 计算函数 ——
+它是 key 唯一没有生产来源的输入。动手前先按纪律核等价物。
+
+**⚠️ 探针先行（按实测，不编上游）**：
+① 上游 dsh 参照仓里 `prefixHash` **零命中**，
+也没有直接对应的缓存键实现 —— 它是本仓 `C026.decision` 的设计概念
+（「dsh 日志前缀哈希 ＋ MAF 包版本 ＋ schema 版本」），
+不是某段上游代码的逐字移植；按 §349 的先例按 decision 本仓语义落码。
+② 本仓 `PrefixHash` 此前只作为 `SessionCacheKey` 的**字段**出现：
+`SessionCacheKeyTests`／`CachedSessionCreationTests`／
+`DerivedSessionSerializationTests` 全用固定字符串 `"p1"`／
+`"p2-forked"` 手填，`src/` 里没有任何计算函数，
+`Dsh.Session` 里也没有哈希等价物。
+③ `AtomicFile.cs:354` 已有 `SHA256` ＋
+`Convert.ToHexStringLower(...)[..16]` 的形状可复用 ⇒ 不引入新依赖。
+
+**落码**：`src/Dsh.Session/SessionPrefixHash.cs` ——
+`Compute(IReadOnlyList<string> logLines)` 逐行 UTF-8 喂
+`IncrementalHash(SHA256)`，**每行后写一个 `\n` 分隔符**
+（于是 `["ab","c"]` 与 `["a","bc"]` 不会撞），
+取 16 位小写十六进制。顺序、追加、改写、迁移任一变化都会换哈希，
+正是 `C026.decision`「前缀被改写即丢弃重建、不做尽力合并」的可机检后果。
+⚠️ **不自动接线到 `SessionCacheKey`**：
+`SessionCacheKey.cs` 注释写明外壳刻意不引用 `Dsh.Session`，
+且按 §356「接线前先数输入」，本片只落「文本 → 哈希」这一段，
+输入由宿主给（不新增跨工程引用、不改 csproj）。
+
+**三条判据**（`test/Dsh.Session.Tests/SessionPrefixHashTests.cs`，
+`Dsh.Session.Tests` 350 → **353**、单类 3/3、整工程 353/0/0/0；
+既有 `SessionRequestHeaderTests`／`SessionEventSnapshotTests`／
+`ToolHistoryProjectionTests` 各 13/13 未改）：
+T1 `AStablePrefixYieldsTheDocumentedDigestShape` —— **只钉算法形状**：
+逐字等于**独立 oracle**（测试里另算一次 SHA256，不抄实现输出）、
+长度 16、全小写十六进制；正对照换一行文本两者一起变。
+T2 `AnAppendedLineChangesTheDigest` —— **只钉前缀改写失效**：
+`["a"]` 与 `["a","b"]` 摘要必须不同；正对照同一前缀重算逐字相等。
+T3 `LineOrderIsPartOfTheDigest` —— **只钉位置**：
+`["a","b"]` 与 `["b","a"]` 摘要不同；
+正对照两条都真算了（不是一条空一条非空造成的假不等）。
+
+**⚠️ 判据按变异反馈收窄（如实记）**：首版 T2／T3 的正对照带了
+oracle 与长度断言，会让 M1（截 8 位）连带打红三条 ⇒
+按 §198「按观察点拆开」把正对照收成幂等／非空，
+算法形状只留 T1 一格，M1 才只红 T1。
+
+**变异**（`_mut357.py`，3 条定向，全落 `SessionPrefixHash.cs`）：
+M1 摘要截成 8 位 ⇒ **只红 T1**；
+M2 只哈希第一行（`break`）⇒ **只红 T2**；
+M3 先排序再哈希 ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`、`problems=0`、还原后冷构建 353/353 全绿 ⇒
+**`ALL DISCRIMINATING`**。
+
+**⚠️ 诚实边界（不标 `resolved`）**：
+① 上游无行为源，按 `C026.decision` 本仓语义落码，不假装逐字对齐；
+② 输入是**宿主给的日志行文本**，本仓没有
+「从 `Session` 直接产出逐行 JSON 文本」的自动接线，
+`SessionCacheKey.Create` 仍由宿主把 `PrefixHash` 传进来；
+③ `Boot.cs` 启动流程输入缺口、完整验收 307 仍未闭合。
+`C026` 保持 `accepted`。
+
+**第 225 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6107` / 5 / 0**
+（总 `6112`），逐行相加＝合计；只动 `Dsh.Session.Tests` 一格
+350 → 353、其余 45 格逐位一致（与第 224 次 `dsh-tests-224.log`
+对撞 `changed count: 1`；刷表后 `compare_baseline_196.py` 报逐位一致）；
+`slnx` 93 ✓；三条架构护栏全绿；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「字段有人填」≠「有计算函数」**：
+  测试里手填固定字符串不构成生产侧输入来源。
+- ⚠️ **期望值用独立 oracle**：不抄被测实现的输出，
+  否则「改了实现」与「改了期望」一起漂移。
+- ⚠️ **行界也是输入**：分隔符不写会让不同切行撞哈希，
+  顺序/追加两档正对照把这条钉住。
+- ⚠️ **正对照别串格**：T2／T3 带 oracle 会把 M1 变宽，
+  按观察点收窄后才拿得到 `ALL DISCRIMINATING`。
+- ⚠️ **余账（如实）**：`Boot.cs` 接线与四个输入（PrefixHash 生产来源
+  已补，自动接线仍缺）、完整验收 307、`N006` 的 Native AOT 发布构建
+  （待 11.0 ILCompiler）、终端实机编码行为验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
