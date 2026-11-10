@@ -29,6 +29,10 @@ using Microsoft.Extensions.AI;
 /// ⚠️ **诚实边界**：本片只判「缓存在场／被清空时输出只由 chat client 决定」，
 /// 不是完整验收 307（真 dsh 回合语义：双队列／三幕剧／截断纪律仍未进 MAF 外壳）；
 /// <c>C026</c> 保持 <c>accepted</c>。
+/// ⚠️ §358 按实测更正：验收 307 的输出逐字节一致已由
+/// `RequestReconstructionTests`（上游 `request-reconstruction.spec.ts:821/856`）
+/// 在会话侧全数收口；按 `C025` 分层，MAF 外壳**本就不该重复实现**它，
+/// 本片判的正是外壳侧「缓存可丢弃」这一格。上面旧措辞保留作历史。
 /// </para>
 /// </remarks>
 public sealed class CacheBackedRunTests

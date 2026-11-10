@@ -31,6 +31,11 @@ using Microsoft.Extensions.AI;
 /// 验收 307「清空缓存后重跑同一会话，输出逐字节一致」需要真正的
 /// dsh 回合语义（双队列／三幕剧／截断纪律），仍未落地；
 /// <c>C026</c> 保持 <c>accepted</c>。
+/// ⚠️ §358 按实测更正：验收 307 的上游语义是「同一日志重放输出逐字节一致」，
+/// 已由 `RequestReconstructionTests` 的会话侧定理全数收口；
+/// 按 `C025` 分层，真 dsh 回合语义**本就不该进 MAF 外壳**，
+/// 所以这不是「未落地」，而是「按分层由 dsh 侧承载」。
+/// 上面旧措辞保留作历史，不再作为余账依据。
 /// </para>
 /// </remarks>
 public sealed class NonStreamingRunTests

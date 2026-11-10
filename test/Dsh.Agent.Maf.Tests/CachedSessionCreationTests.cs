@@ -25,6 +25,10 @@ namespace Dsh.Agent.Maf.Tests;
 /// ⚠️ **诚实边界**：<c>RunCoreAsync</c> 仍是具名拒绝，验收 307 的
 /// 「清空缓存后重跑同一会话，**输出逐字节一致**」仍未落地；
 /// 本片只收口「缓存可丢弃后能重建、前缀改写即失效」这一半。
+/// ⚠️ §358 按实测更正：`RunCoreAsync` 已于 §339 接线；上游重放逐字节定理
+/// （`request-reconstruction.spec.ts:821/856`）已由
+/// `RequestReconstructionTests` 的 `:812/:1333/:1367/:1407` 全数收口。
+/// 上面两行旧措辞保留作历史，不再作为余账依据。
 /// <c>C026</c> 保持 <c>accepted</c>、不标 <c>resolved</c>。
 /// </para>
 /// </remarks>

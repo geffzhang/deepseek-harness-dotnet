@@ -22,6 +22,10 @@ using Microsoft.Agents.AI;
 /// 仍按 §335 每次新建、不查缓存（接进去会改变那条既有正对照）。
 /// 验收 307 的「输出逐字节一致」需要 <c>RunCoreAsync</c>，仍未落地；
 /// 本片只收口「可丢弃、可重建、前缀改写/版本变化即失效」这一半。
+/// ⚠️ §358 按实测更正：上游 `request-reconstruction.spec.ts:821/856` 的
+/// 「重放逐字节一致」已由 `Dsh.AgentLoop.Tests/RequestReconstructionTests` 的
+/// 三条定理判据全数收口，`RunCoreAsync` 也已于 §339 接线。
+/// 上面两行旧措辞保留作历史，不再作为余账依据。
 /// <c>C026</c> 保持 <c>accepted</c>、不标 <c>resolved</c>。
 /// </para>
 /// </remarks>

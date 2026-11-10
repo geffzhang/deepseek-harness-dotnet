@@ -41583,3 +41583,77 @@ M3 先排序再哈希 ⇒ **只红 T3**。
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §358 —— 验收 307 逐格复核 + 纠正 4 处过时余账措辞（只读片）
+
+**选片**：§357 建议下一片做完整验收 307 的新切片，
+并先探针「同一会话重放后输出逐字节一致」能否造出非恒真判据；
+承诺是「若已收口/恒真就如实记，不硬凑」。本片照做。
+
+**⚠️ 上游行为源定位**：
+`packages/core/agent-loop/tests/request-reconstruction.spec.ts`：
+- `:821` 用 seed 重放第一代：
+`adapter2.requests[0].messages[0]` 逐字节等于 `adapter.requests[0].messages[0]`、
+`system/message` 恰好 1 条、`expectPrefixExtension` 真前缀延伸；
+- `:856` `THEOREM: every request rebuilds byte-equal from the session log alone`：
+3 趟请求、3 个 `step/start`、按 `settlement.seq` 截前缀、
+`Session.create(rebuild-i, prefix)` 重建后 `request.messages` 等于
+`rebuilt.deriveMessages()`，`foldRequestHeader(prefix)` 六项逐位、
+`system` 缺席、`request.tools` 等于 `header.tools`。
+
+**逐格对照（全数收口）**：
+
+| 上游格 | 本仓落点 |
+|---|---|
+| `:821` 重放首请求逐字节 / 前缀延伸 / system 单条 | `test/Dsh.AgentLoop.Tests/RequestReconstructionTests.cs:812` `AFreshInstanceOverASeedLogStaysByteAlignedWithItsPredecessor()` |
+| `:856` 3 趟 / 3 stepStart / 按结算截前缀 | 同文件 `TheoremAsync():1276` ＋ `EachOfTheThreeDispatchesIsBoundToItsOwnStepBoundary():1407` |
+| `:856` `request.messages` = `rebuilt.deriveMessages()` | `:1333` `EveryRequestMessagesRebuildByteEqualFromItsOwnLogPrefix()` |
+| `:856` `foldRequestHeader` 六项 + `system` 缺席 + `tools` | `:1367` `EveryRequestHeaderRebuildsByteEqualFromItsOwnLogPrefix()` |
+| 会话层重放 / 缓存可丢弃 | `Dsh.Agent.Maf.Tests` 的 `AgentSessionCacheTests`／`CachedSessionCreationTests`／`CacheBackedRunTests`（§337／§338／§353） |
+
+⇒ **验收 307 的「输出逐字节一致」上游语义已由 dsh 会话侧全数收口**；
+按 `C025`「回合语义归 dsh、MAF 外壳只做透传」的分层，
+MAF 外壳**本就不该重复实现**它。
+「完整验收 307 仍未落地」这个长期挂在余账里的口径因此**不准确**，
+本片改记纠正；**不新增判据、不硬造重复测试**。
+
+**⚠️ 顺带纠一个历史行号漂移**：`03-acceptance.md:307` 是历史引用，
+账本多轮插入后该行现在指向 B3.6d `ts-types.ts` 的表格行，
+不再是缓存验收条目。按 §337「不改写历史数字、只加时效标注」的纪律，
+只在此注明，不回改旧章节里的数字。
+
+**落码范围**：改的是**注释与账本**，不是代码：
+在 4 个测试文件里各追加一段「§358 按实测更正」，
+**保留旧措辞作历史**、明确它不再作为余账依据：
+`test/Dsh.Agent.Maf.Tests/AgentSessionCacheTests.cs`、
+`CachedSessionCreationTests.cs`、`NonStreamingRunTests.cs`、
+`CacheBackedRunTests.cs`。
+旧判断「`RunCoreAsync` 仍是具名拒绝／验收 307 仍未落地」
+已被 §339（非流入口接线）、§353（缓存汇合）、§357（key）逐格证伪。
+
+**⚠️ 诚实边界**：本片**没有**把真 dsh 回合语义搬进 MAF 外壳，
+也没有新增任何判据；`C026` 保持 `accepted`、不标 `resolved`。
+真实余账收窄为：`Boot.cs` 启动流程接线与四个输入、
+`N006` 的 Native AOT 发布构建（待 11.0 ILCompiler）、
+终端实机编码行为验证、语法级禁裸 ToString 扫描、
+跨边界降级记录、29 条 `gap`／361 条 `accepted` 复核、
+h 账 1343／1754、B4 收尾／B5 协议服务。
+
+**第 226 次整份**：本片**零代码改动**（只改注释与账本），
+全量冷构建 0 警告 0 错误，46 工程 **`6107` / 5 / 0**
+（总 `6112`），逐格与第 225 次一致（`changed count: 0`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；
+`slnx` 93 ✓；`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **按上游 spec 找落码格，先扫全仓 `test/`**：
+  这次两条上游用例对应 5 条既有判据，四层都齐。
+- ⚠️ **旧注释会在条件落地后继续压住余账**：
+  §337/§338/§339 时代的「未落地」四连，
+  到 §357 已全部证伪，却一直挂在账本里。
+- ⚠️ **分层决定「该不该有」**：按 `C025` 不该进 MAF 外壳的，
+  不是缺口，别记成「未落地」。
+- ⚠️ **历史行号会漂移**：`:307` 这类引用按 §337 只加时效标注，
+  不回改历史数字。
+- ⚠️ **行数口径 ≠ 验收通过率**。
