@@ -40561,3 +40561,94 @@ M3 未携带分支凭空造 `Temperature = 0f` ⇒ **只红 T3**。
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §346 —— 剩余 32 条逐格确证（第三批，只读片）
+
+**选片**：§345 收尾列出 `UNMATCHED 13`／`NO_TEST_NAME 12`／
+`CORPUS_ONLY 7` 合计 **32 条**待判。按 §198
+「收一族要把同批候选全数过完」，本片全数 32 条逐格判定，
+并按 §344 当时的分类精确取 id（不用当前账本重算，避免把
+§345 已判过的 23 条混进来）。
+
+**⚠️ 扫描口径再修一次（按实测）**：这次不用「类名前 5 字符」
+（`_scan344.py`／`_scan345.py` 已被证明过宽），改用
+**点名文件精确 `find` + decision 概念词在 `test/` 内容里的命中**。
+结果抓到一个更根本的误报源：`differences.jsonl` 里
+「规划」二字常出现在**已详细改记过的条目**里，是历史措辞
+（「规划路径未采用」「仍是规划：…」「规划文件同样过时」），
+机器按字面把它们当成待办。⇒ `58 条`这个总数本身就掺了已落地条目。
+
+### 全数判定表（32 条）
+
+**① 确证等价物已落地、本片改记 `test`（3 条）**：
+
+| 号 | 原规划句 | 逐格证据 |
+|---|---|---|
+| `C028` | `CorruptionReportTests.cs` + 两份语料 | 「未知必需事件拒绝」＝ `test/Dsh.Session.Json.Tests/SessionEventReaderTests.cs`（`UnknownSandboxModeAndSourceAreRefused`／`UnknownRequiredTypeStillChecksSurfaceMetadata`／`UnknownHeaderReasonIsRefused`）；「尾部损坏报告」＝ `test/Dsh.Session.Persistence.Jsonl.Tests/JsonlLogScannerTests.cs`（`ATornTailIsIgnored`／`RecoveryStopsTheContiguousPrefixAtTheFirstBadRow`／`TheFirstIssueIsRaisedWhenTheTurnEnds`／`StrictModeThrowsTheFirstUnparsableRowImmediately`）＋ `JsonlSessionServiceTests.ATornTailIsServedAsTheCommittedPrefixAndRepairedByTheNextAppend` |
+| `C032` | `SingleWriterProjectionTests.cs` + 删快照重放 | §334 **已判定**会话侧等价物齐备：`SessionDerivedCacheTests` 三条（增量派生逐位等于 scratch 从零重放／surface replace 后整份重建／每次新数组且旧快照不变）＋ `SessionTests` 单写者五条＋投影所有权两族 |
+| `S003` | 同一个 `SingleWriterProjectionTests.cs` | 同上；§334 的「按 profile 分流」规则作废、「单写者纪律」升级为全局规则，等价物是同一族 |
+
+**⚠️ §334 漏改的族**：同一规划文件 `SingleWriterProjectionTests.cs`
+被 `C026`／`C032`／`S003` **三个差异号**引用，§334 只改记了
+`C026.test`，另外两条仍挂着「（规划）」。按 §198
+「收一族要全数过完」本片补改两条 —— 这正是那句教训的反例。
+
+**② 机器误分类：已改记条目里的历史措辞（8 条，不是待办）**：
+`C020`（「规划路径不存在、未采用」）、`C024`（「仍是缺口：B4 装配」）、
+`C025`（「仍是规划：TurnOwnershipTests + 语料」）、
+`C027`（「三幕剧与 AbortedSentinelTests 未落地」）、
+`C030`（引用旧规划名说明「同样过时」）、
+`C033`（「规划路径未采用」＋「仍是规划 SessionCacheDiscardTests」）、
+`N006`（「规划里路径未采用」＋「仍是规划 CI aot 发布」）、
+`N014`（「对拍工程建起来后才有落点」）。
+这些条目的主体判据早已落地，「规划」只在说明剩余项，
+按不虚报不把它们算进缺口，也不改写历史措辞。
+
+**③ 真缺口／语料／CI 车道（21 条，保留）**：
+`C005`（SafeInteger 越界校验）、`C006`（number-format 语料）、
+`C013`（session-roundtrip 语料）、`C015`（CultureIndependence + CI de-DE）、
+`C019`（docs/event-producer-consumer 地图核对）、
+`C022`（AotSchemaConstructionTests + CI aot 车道）、
+`C289`／`C332`／`C334`（三条 `gap`，本身写明「等类型改形／构造不出用例」）、
+`E002`（PathNormalization）、`E003`（MultiProcessLog）、
+`E006`（stdio-split-lines）、`N001`（WireShape.DeepSeek 对 mock server）、
+`N002`（sse-split-frame）、`N003`（WireShape.SdkRpc/Acp）、
+`N004`（ClockTests）、`N008`（WireShape.Acp + ACP 锁清单）、
+`S002`（session-roundtrip 语料）、`T001`（newline-lf 语料）、
+`T003`（EncodingTests）、`T009`（WireShape.DeepSeek 录制字节）。
+⚠️ 其中语料／CI 类按既有口径**不是判据缺口**
+（`corpus/` 目前只有 README，`PublishAot` 发布构建本环境不具备条件，
+见 §343 的工具链探测）；点名测试文件精确 `find` 全部 MISSING。
+
+**改记**：`C028`／`C032`／`S003` 的 `test` 换成实际落点与判据名，
+三者 `status` 保持 `accepted`；按「不新增差异号」
+差异账仍是 404 条。`C028` 的两份语料仍缺，按实测在改记文本里
+注明「语料未落」，不把判据齐备冒充语料齐备。
+
+**⚠️ 诚实边界**：本片是只读判定，改的是账本措辞不是功能落地；
+不碰 `src`、不新增测试、不把规划悄悄标 `resolved`。
+三批（§344 2 条 + §345 0 条 + 本片 3 条）合计改记 **5 条**，
+58 条规划全数过完 —— 这是收束，不是「全部完成」。
+
+**第 214 次整份**：本片**无代码改动**，只重跑 46 工程测试 exe
+（未重跑冷构建），**`6080` / 5 / 0**（总 `6085`），
+逐格与第 213 次 `dsh-tests-213.log` 一致（`changed count: 0`）；
+`slnx` 93 ✓；`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「规划」二字在改记后的条目里是历史措辞**：
+  按字面扫描会把已落地条目算进缺口；按条读 `test` 全文才分得清。
+- ⚠️ **同一规划文件可能被多个差异号引用**：
+  §334 只改 `C026` 漏了 `C032`／`S003` ⇒ 改记要按族全数过完。
+- ⚠️ **判据齐备 ≠ 语料齐备**：`C028` 改记时把两份语料仍缺
+  逐字写明，不抹平。
+- ⚠️ **三条 `gap` 自带「构造不出用例」的理由**：
+  `C332`／`C334` 不是漏判，按原文保留。
+- ⚠️ **余账（如实）**：21 条真缺口／语料／CI 车道；
+  验收 307 输出逐字节一致（需真 dsh 回合语义）、
+  `ToolRuntime.Schemas → AIFunction` 装配（B4）、
+  `N006` 的 Native AOT 发布构建（待 11.0 ILCompiler）、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
