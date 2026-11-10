@@ -41311,3 +41311,92 @@ B4 真正收尾需要另开宿主层工程（会牵动 `slnx`、工程清单护�
 跨边界降级记录未落地；上游 spec 支线余账仍 0；
 29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
 B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §355 —— B4 真收尾：宿主层从 `Context` 取 `ToolRuntime` 服务接线
+
+**选片**：§354 建议下一片做宿主层工程（B4 最后一块真缺口），
+动手前先评估新增工程对 `slnx`／架构护栏／MAF 单点纪律的影响。
+
+**⚠️ 先证伪 §354 的探针结论**：§354 只看到
+`ToolRuntime.Plugin` 的 lambda 里 `_ = new ToolRuntime(ctx, ...)`，
+就写「实例不能从 Context 取得、不自动装配」。按 §198 回头重判：
+`ToolRuntime.cs:171` 的构造函数里有 `ctx.Provide(ServiceName, this)`
+（服务名 `"tools"`），所以
+`ctx.Get<ToolRuntime>(ToolRuntime.ServiceName)` **取得到当前实例**。
+B4 真收尾因此比 §354 写的更近。
+
+**⚠️ 不新增工程（按已有分层）**：本仓已有 L7 宿主层 `Dsh.Boot.Host`
+（`Boot.cs` 里 `new Context()` 就在这一层），且 `Dsh.Agent.Maf` 外壳
+刻意不认 cordis。只给它加两个 ProjectReference
+（`Dsh.Tools` + `Dsh.Agent.Maf`）即可：
+`Dsh.slnx` 93、`src` 工程 43、`Dsh.Architecture.Tests.csproj` 的 43 个
+ProjectReference **全不变** ⇒ 工程清单类护栏不用改；
+`MafBaselineTests.OnlyTheMafShellReferencesTheMafPackage` 只禁
+`Microsoft.Agents.AI` 的 **PackageReference**，用 ProjectReference
+不破 MAF 单点纪律（全量第 223 次实测三条架构护栏全绿）。
+
+**落码**：`src/Dsh.Boot.Host/AgentAssembly.cs` ——
+`Create(ctx, chatClient, sessionCacheKey, sessionCache, scope = null)`
+从 `ctx.Get<ToolRuntime>("tools")` 取**当前**运行时；
+插件未装载时抛明确的 `InvalidOperationException`（不静默造空声明）；
+再把 `runtime.Schemas` 作委托交给 §354 `DshAgentHost.Create`。
+⚠️ **每次现取、不跨调用缓存**：工具运行时是随 fiber 生灭的作用域服务。
+
+**⚠️ 判重**：§354 `DshAgentHostTests` 只判委托入口、
+§353 `CacheBackedRunTests` 只判缓存/回合汇合 ——
+**「宿主 Context 里的当前运行时」这一层没人判过**。
+
+**三条判据**（`test/Dsh.Boot.Host.Tests/AgentAssemblyTests.cs`，
+`Dsh.Boot.Host.Tests` 31 → **34**、单类 3/3、整工程 34/0/0/0；
+既有 6 组 Boot 正对照全绿、一条没改）：
+T1 `ALoadedToolsPluginYieldsARunnableAgent` —— **只钉**成功路径：
+装配出的 Agent 真跑一趟非流（正对照调用 1 次、响应在场）。
+T2 `AMissingToolsPluginFailsLoudly` —— **只钉**失败路径：
+空 `Context` 抛 `InvalidOperationException` 且消息含 `tools`；
+正对照装载后同样的调用不抛。
+T3 `EachAssemblyReadsTheCurrentContextService` —— **只钉**服务活性：
+第一次从已装载 ctx 成功，换空 ctx 后仍失败；
+若把运行时缓存成静态，这里会绿。
+夹具按 `ModelPresentationTests` 的轻量形状：
+`new Context()` + `new PromptService(ctx, new SystemPromptConfig())` +
+`new ToolRuntime(ctx, new ToolRuntimeConfig())`（构造里自己 Provide）。
+
+**变异**（`_mut355.py`，3 条定向，全落 `AgentAssembly.cs`）：
+M1 取错服务名 ⇒ 红 T1＋T2＋T3（共享 `ctx.Get` 路径）；
+M2 改掉失败消息 ⇒ **严格只红 T2**；
+M3 去掉具名拒绝 ⇒ 红 T2＋T3（共享 `?? throw` 路径）。
+⚠️ **按 §198 不虚报 `ALL DISCRIMINATING`**：M1／M3 是宽变异，
+`covered` 逐位写进 VERDICT TABLE 并标 `RED-BUT-COLLATERAL`；
+只有 M2 是严格判别证据。还原后冷构建 34/34 全绿。
+
+**⚠️ 诚实边界（不标 `resolved`）**：本片落的是
+「从**已装载** Context 装配 Agent」这一段；
+`Boot.cs` 的启动流程还没调用 `AgentAssembly.Create`，
+`Context` 的插件装载／生命周期仍归宿主流程；
+`DshToolAdapter.InvokeCoreAsync` 仍具名拒绝（`C027`）、
+执行链仍自建在 `Dsh.Tools` ⇒ `C024` 保持 `accepted`。
+
+**第 223 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6101` / 5 / 0**
+（总 `6106`），逐行相加＝合计；只动 `Dsh.Boot.Host.Tests` 一格
+31 → 34、其余 45 格逐位一致（与第 222 次 `dsh-tests-222.log`
+对撞 `changed count: 1`；刷表后 `compare_baseline_196.py` 报逐位一致）；
+`slnx` 93 ✓；三条架构护栏全绿；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **旧注释里的「不能」会压住整族**：§354 只看了 `Plugin` 的
+  lambda，没看构造函数里的 `ctx.Provide`。
+- ⚠️ **先扫全仓再谈「新增工程」**：已有 L7 宿主层时，
+  加两个 ProjectReference 比新开工程少牵动 `slnx` 与清单护栏。
+- ⚠️ **PackageReference 与 ProjectReference 是两格**：
+  MAF 单点纪律禁的是前者，后者不破。
+- ⚠️ **宽变异按实测记 COLLATERAL**：共享 `ctx.Get`／`?? throw`
+  路径的红单别冒充严格判别。
+- ⚠️ **余账（如实）**：`Boot.cs` 启动流程调用 `AgentAssembly.Create`、
+  完整验收 307（真 dsh 回合语义）、`N006` 的 Native AOT 发布构建
+  （待 11.0 ILCompiler）、终端实机编码行为验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。

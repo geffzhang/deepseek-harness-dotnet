@@ -44,6 +44,15 @@
     <ProjectReference Include="..\Dsh.HomePaths\Dsh.HomePaths.csproj" />
     <ProjectReference Include="..\Dsh.Config\Dsh.Config.csproj" />
     <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+    <!--
+      §355 B4 真收尾：宿主层（这一层才有 `new Context()`）把 cordis 的
+      `ToolRuntime` 服务接到 §354 的 `DshAgentHost`。
+      ⚠️ 都是自有工程的 ProjectReference，不写 `Microsoft.Agents.AI` 的
+      PackageReference ⇒ `MafBaselineTests.OnlyTheMafShellReferencesTheMafPackage`
+      的单点纪律不破；`Dsh.slnx` 与 `Dsh.Architecture.Tests.csproj` 的工程清单不变。
+    -->
+    <ProjectReference Include="..\Dsh.Tools\Dsh.Tools.csproj" />
+    <ProjectReference Include="..\Dsh.Agent.Maf\Dsh.Agent.Maf.csproj" />
   </ItemGroup>
 
 </Project>
