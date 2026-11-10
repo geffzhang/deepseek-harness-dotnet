@@ -104,6 +104,34 @@ public sealed class DshAgent : AIAgent
         _chatClient = chatClient;
     }
 
+    /// <summary>
+    /// §353：把 §339 的非流真入口与 §338 的派生缓存接缝**汇合**在同一个实例上。
+    /// 此前两者各有自己的构造，验收 307 的「清空缓存后重跑同一会话」因此
+    /// 连一个能同时跑这两条路的实例都造不出来。
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ **只做汇合，不改任何已有档的行为**：无参骨架仍具名拒绝、
+    /// 仅注入 key 仍每次新建、仅注入 client 仍不查缓存、注入工具仍按 §343 投影。
+    /// ⚠️ 缓存是派生、可丢弃的（C026）：<c>RunCoreAsync</c> 不读缓存，
+    /// 输出只由 chat client 决定；「清空缓存输出逐字节一致」由此成立，
+    /// 但判据要配「client 响应变化」的正对照才算有牙齿（见 CacheBackedRunTests）。
+    /// </remarks>
+    /// <param name="chatClient">流式／非流共用出口。</param>
+    /// <param name="sessionCacheKey">当前日志前缀对应的缓存 key。</param>
+    /// <param name="sessionCache">旁挂缓存；日志仍是唯一权威。</param>
+    public DshAgent(
+        IChatClient chatClient,
+        SessionCacheKey sessionCacheKey,
+        IAgentSessionCache sessionCache)
+    {
+        ArgumentNullException.ThrowIfNull(chatClient);
+        ArgumentNullException.ThrowIfNull(sessionCacheKey);
+        ArgumentNullException.ThrowIfNull(sessionCache);
+        _chatClient = chatClient;
+        _sessionCacheKey = sessionCacheKey;
+        _sessionCache = sessionCache;
+    }
+
     /// <inheritdoc />
     public override string Name => AgentName;
 

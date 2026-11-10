@@ -41148,3 +41148,83 @@ M3 long 退化 ⇒ 红 T3 **＋** 既有
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §353 —— 验收 307 可独立切片：缓存接缝与非流真入口汇合
+
+**选片**：§352 建议下一片做验收 307 的一个可独立切片，
+先探针 `DshAgent` 缓存接缝能不能造出非恒真的
+「清空后重跑输出逐字节一致」判据，造不出来就如实记结构恒真。
+
+**⚠️ 探针抓到被旧判断压住的族**：§337／§338／§339 的判据注释
+都写「验收 307 需要真正的 `RunCoreAsync`」，但 §339 **早已**把
+非流入口接线（`_chatClient.GetResponseAsync`）。
+真正缺的是**一个能同时持有 `IChatClient` + `SessionCacheKey` +
+ `IAgentSessionCache` 的实例** —— 五份构造各管一半
+（无参／仅 key／key+cache／仅 client／client+tools），
+谁都跑不了「缓存在场 + 真回合」这一趟。
+按 §198「旧判断被证伪后回头重判它压住的其它族」补上汇合构造。
+
+**落码**：`src/Dsh.Agent.Maf/DshAgent.cs` 新增
+`DshAgent(IChatClient, SessionCacheKey, IAgentSessionCache)`，
+只赋值三个字段并做 null 检查，**不改任何已有档的行为**：
+无参骨架仍具名拒绝、仅 key 仍每次新建、仅 client 仍不查缓存、
+工具声明仍按 §343 投影。缓存是派生可丢弃的（C026），
+`RunCoreAsync` 不读缓存，输出只由 chat client 决定。
+
+**⚠️ 判重**：`CachedSessionCreationTests` 只判创建会话的命中复用／
+未命中写回，`NonStreamingRunTests` 只判非流投影，
+`AgentSessionCacheTests` 只判 key 失效 ——
+**「跑真回合时缓存在场／被清空」这一格没人判过**。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/CacheBackedRunTests.cs`，
+`Dsh.Agent.Maf.Tests` 48 → **51**、单类 3/3、整工程 51/0/0/0；
+既有 `NonStreamingRunTests`／`CachedSessionCreationTests`／
+`MafBaselineTests` 各 3/3 未改）：
+T1 `ACombinedAgentRunsTheNonStreamingPathOnce` —— **只钉调用面**：
+非流恰好 1 次、流式 0 次；正对照响应在场（不判文本，留给 T3）。
+T2 `ACombinedRunLeavesTheCachedSessionUntouched` —— **只钉缓存不被
+回合改写**：创建写回后跑一趟非流，`cache.Get(key)` 仍是同一句柄
+（`Assert.Same`）；正对照写回为真、非流真跑了一次。
+T3 `ClearingTheCacheNeverReplaysAnEarlierResponse` —— **只钉输出
+不回放**：client 从 `first` 切到 `second`，清空缓存后输出仍是
+`second`；正对照第一趟成功、清空前 `Get` 非 null、清空后为 null。
+⚠️ 按 §198「结构恒真 ≠ 没得判」，`RunCoreAsync` 不读缓存时
+「清空后输出一致」会绿得没牙齿，所以 T3 用 client 响应变化造落差，
+T1/T2 也各配独立正对照。
+
+**变异**（`_mut353.py`，3 条定向，全落 `RunCoreAsync` 那一小段）：
+M1 多调一次非流 ⇒ **宽变异**：红 T1＋T2 ＋ §339 三条既有非流判据
+（共享路径），按 §198 逐位对撞 `extra` 记入 `COLLATERAL`、标
+`RED-BUT-COLLATERAL`；M2 跑回合时改写缓存条目 ⇒ **只红 T2**；
+M3 缓存为空时回放旧响应文本 ⇒ **只红 T3**。
+⚠️ **不虚报 `ALL DISCRIMINATING`**：`problems=0`、
+还原后冷构建 51/51 全绿，但 M1 的宽连带如实写在账本里。
+
+**⚠️ 诚实边界（不标 `resolved`）**：本片只判「缓存在场／被清空时
+输出只由 chat client 决定」，**不是完整验收 307** ——
+真 dsh 回合语义（双队列／三幕剧／截断纪律）仍未进 MAF 外壳，
+逐字节一致也还没到「同一会话重放」那一层。
+`C026` 保持 `accepted`。
+
+**第 221 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6095` / 5 / 0**
+（总 `6100`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格
+48 → 51、其余 45 格逐位一致（与第 220 次 `dsh-tests-220.log`
+对撞 `changed count: 1`；刷表后 `compare_baseline_196.py` 报逐位一致）；
+`slnx` 93 ✓；`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「需要 X」这类旧注释会在 X 落地后继续压住别的族**：
+  §339 接完非流入口后，真因早已变成「两个接缝没汇合」。
+- ⚠️ **先问「连实例都造得出来吗」**：构造各管一半时，
+  再多的单元判据也拼不出一条真入口判据。
+- ⚠️ **结构恒真的格要造落差**：client 响应变化 / 缓存引用 /
+  调用次数三个正对照，让「缓存误参与输出」真的能红。
+- ⚠️ **新构造只做汇合，不改已有档**：五份旧构造的正对照一条没改。
+- ⚠️ **余账（如实）**：完整验收 307（真 dsh 回合语义）、
+`ToolRuntime` 实例接线、`N006` 的 Native AOT 发布构建
+（待 11.0 ILCompiler）、终端实机编码行为验证、
+语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+**行数口径 ≠ 验收通过率**。
