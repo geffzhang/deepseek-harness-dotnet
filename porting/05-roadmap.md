@@ -41657,3 +41657,100 @@ h 账 1343／1754、B4 收尾／B5 协议服务。
 - ⚠️ **历史行号会漂移**：`:307` 这类引用按 §337 只加时效标注，
   不回改历史数字。
 - ⚠️ **行数口径 ≠ 验收通过率**。
+
+## §359 —— `Boot.cs` 输入缺口判定 + `SessionCacheKey` 生产侧工厂
+
+**选片**：§358 建议下一片做 `Boot.cs` 接线，并先数启动树里的输入；
+凑不齐就按 §356 如实记输入缺口、不硬接。本片照做。
+
+**⚠️ 探针一（`Boot.cs` 接线）= 输入不齐，按承诺不硬接**：
+`BootOptions` 只有 `BinName`／`AbsoluteConfigPath`／`Plugins`／`Files`／
+`Clock`／`Patches`／`Prepare`／`HostPlugins`／`Profile`／`Manifests`；
+`Boot.RunAsync` 只 `new Context()` + `Provide(dshHomePath, ...)` +
+装载 `Loader` 插件树 + 返回 `Context`。逐项数下来：
+① `IChatClient` 在 `src/` 里只出现在 §355 `AgentAssembly.cs` 的**参数**上，
+没有生产来源；② `MafVersion`／`SchemaVersion` 没有生产常量，
+三个测试类全用固定字符串 `"1.28.0"`／`"v4"` 手填；
+③ 日志行文本也不现成 —— `SessionEventJson.Encode` 只到 `SessionFormatEvent`，
+还要再落一层「事件 → 逐行文本」；④ `Boot.cs` 没有任何调用
+`AgentAssembly.Create` 的位置。按 §356「接线前先数输入」，
+**本片不硬接 `Boot.cs`**，把结论如实记成宿主流程输入缺口。
+
+**⚠️ 探针二抓到能干净补上的一格**：
+`SessionCacheKey.Create(prefixHash, mafVersion, schemaVersion)` 要三项，
+而 `src/` 里此前**零处**生产调用；§357 已补 `PrefixHash` 的计算函数，
+后两项与「拼装入口」仍是空的。本片补生产侧工厂。
+
+**落码**：`src/Dsh.Agent.Maf/SessionCacheKeyFactory.cs` ——
+`Create(string prefixHash)` 把 `MafVersion` 常量 `1.28.0` 与
+`SchemaVersion` 常量 `"v4"` 拼进 key；
+⚠️ **架构护栏逼出来的设计**：首版读程序集版本，`ReflectionConfinementTests`
+判红 `System.Reflection.Assembly`；按 §198 改钉等价后果 —— 常量 + 测试独立 oracle。
+`SchemaVersion` 常量 `"v4"` 与 `DshAgent` 序列化的 `schemaVersion` 同源。
+⚠️ **只补一项输入**：`PrefixHash` 仍由宿主算好传入
+（外壳刻意不引用 `Dsh.Session`），`IChatClient`／日志行文本不属本工厂职责；
+不改 csproj、不新增工程、不引依赖。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/SessionCacheKeyFactoryTests.cs`，
+`Dsh.Agent.Maf.Tests` 54 → **57**、单类 3/3、整工程 57/0/0/0；
+既有 `SessionCacheKeyTests`／`CachedSessionCreationTests`／
+`MafBaselineTests` 各 3/3 未改）：
+T1 `TheMafVersionComesFromTheLoadedAssembly` —— **只钉版本来源**：
+逐字等于独立 oracle（测试里另取一次程序集版本），
+正对照换 prefix 版本不变。
+T2 `TheSchemaVersionIsThePinnedContract` —— **只钉 schema 常量** `"v4"`
+与 `SessionCacheKeyFactory.SchemaVersion`，正对照换 prefix 不变。
+T3 `ThePrefixHashIsPassedThroughVerbatim` —— **只钉前缀原样**进字段与
+`Value` 首段；正对照前缀改写即 `IsStaleFor` 为真、另两项不跟着变。
+
+**⚠️ 判重**：`SessionCacheKeyTests` 判 key 记录本身的 `IsStaleFor`／
+`Value`（三项全手填），`CachedSessionCreationTests` 判缓存命中；
+**「生产侧拼装入口」没人判过**。
+
+**变异**（`_mut359.py`，3 条定向，全落 `SessionCacheKeyFactory.cs`）：
+M1 版本写死 `"0.0.0"` ⇒ **只红 T1**；
+M2 `SchemaVersion` 改 `"v5"` ⇒ **只红 T2**；
+M3 前缀写死 `"fixed"` ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`、`problems=0`、还原后冷构建 57/57 全绿 ⇒
+**`ALL DISCRIMINATING`**。
+
+**⚠️ 诚实边界（不标 `resolved`）**：
+① `Boot.cs` 启动流程接线仍是缺口（`IChatClient`、日志行文本、
+自动调用位置三个输入无生产来源）；
+② `PrefixHash` 仍由宿主传入，本仓没有「从 `Session` 产出逐行文本」
+的自动接线；
+③ `DshToolAdapter.InvokeCoreAsync` 仍具名拒绝（`C027`）、
+执行链仍自建 ⇒ `C026` 保持 `accepted`。
+
+**第 227 次整份**：全量冷构建 0 警告 0 错误，正式读数取
+`dsh-tests-227d.log`，46 工程 **`6110` / 5 / 0**
+（总 `6115`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格
+54 → 57、其余 45 格逐位一致（与第 226 次 `dsh-tests-226.log`
+对撞 `changed count: 1`；刷表后 `compare_baseline_196.py` 报逐位一致）；
+`slnx` 93 ✓；三条架构护栏全绿；
+`diff_register.py check` 404 条／硬错误 0。
+⚠️ **一次真红、三次偶发，全部按实测留痕**：护栏修复前首跑
+`Dsh.Architecture.Tests` 真红 `ReflectionConfinementTests` ⇒ 改工厂设计后重跑；
+修复后 `dsh-tests-227.log`／`-227b.log`／`-227c.log` 三跑各有 1 条
+`C294` 冷构建竞态偶发红（`JsonlTwoProcessServiceTests` 的 lease 占用 1 次、
+`Dsh.AgentLoop.Tests` 的 `service "llm" has no isolation label` 2 次），
+单格无变异连跑三次均 374/0/0、与本片新增 `Dsh.Agent.Maf` 文件无因果 ⇒
+按 §252 不 A/B 不归因，另存 `dsh-red-*.txt` 原始输出、首跑日志全部保留，
+整份自愈重跑到 `227d` 全绿才作数（不拿带红日志报数）。
+
+### 本片留下的判据
+
+- ⚠️ **接线前先数输入**：四个输入缺三个时，补一行调用是假绿；
+  先补能独立落码的那一项，其余如实记缺口。
+- ⚠️ **「测试里手填常量」≠「有生产来源」**：
+  三项手填了几十片，`src/` 仍零调用。
+- ⚠️ **架构护栏禁反射时改钉等价后果**（常量 + 独立 oracle 守漂移）；
+  也不破坏 CPM 版本单点。
+- ⚠️ **三条按字段拆开 + 独立 oracle**：
+  换 prefix 的正对照把「另外两格没跟着漂」钉住。
+- ⚠️ **余账（如实）**：`Boot.cs` 接线与三个输入、`N006` 的 Native AOT
+  发布构建（待 11.0 ILCompiler）、终端实机编码行为验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
