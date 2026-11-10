@@ -41400,3 +41400,99 @@ M3 去掉具名拒绝 ⇒ 红 T2＋T3（共享 `?? throw` 路径）。
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §356 —— `Boot.cs` 输入缺口判定 + 生产侧 `agentSession` 服务提供者
+
+**选片**：§355 建议下一片做 `Boot.cs` 接线，并先探针启动树里的
+`IChatClient`／`SessionCacheKey`／缓存／`scope` 从哪来；若根本没有，
+就如实记「宿主流程输入缺口」，不硬接。本片照做。
+
+**⚠️ 探针一（`Boot.cs` 接线）= 否，按承诺不硬接**：
+`Boot.RunAsync(BootOptions)`（`Boot.cs:118`）只做四件事：
+`new Context()`、`ctx.Provide(dshHomePath, ...)`、
+`new Loader(ctx, options.Plugins)` 装载插件树、返回 `Context`。
+全仓 `src/` 里 `IChatClient` 只出现在 §355 `AgentAssembly.cs` 的**参数**上，
+`SessionCacheKey.Create` 只在 `Dsh.Agent.Maf` 反序列化内部调用，
+`IAgentSessionCache`／`InMemoryAgentSessionCache` 没有生产装配点，
+`scope` 无来源；`SessionCacheKey.PrefixHash`（按注释「由 `Dsh.Session` 侧
+算好后传入」）在 `Dsh.Session` 里也**零命中**计算函数。
+上游 `boot()` 同样只装载插件树、不产 Agent ⇒ 按 C025 分层，
+**`Boot.cs` 不该凭空造这四个输入**。
+§355 收尾写的「B4 只剩 `Boot.cs` 一行调用」因此**不准确**：
+那是「宿主流程输入缺口」，不是一行调用，已在 `C024.test` 改记。
+
+**⚠️ 探针二抓到另一条真空格**：
+`ToolRuntime.AgentSessionServiceName = "agentSession"` 被
+`PtcRunBridge.cs:928` 与 `ToolRuntime.cs:1938` 用
+`ctx.Get<IAgentSessionSeam>(..., strict: false)` 消费，
+缺服务即抛「run_code with an Agent requires agentSession」；
+但 `src/` 里**零处**生产 `Provide` —— 只在 `PtcRunBridgeTests`／
+`RunCodeHarness` 等测试夹具里手工 `ctx.Provide(..., new RecordingSession(...))`
+塞替身。按 §198「夹具参数存在 ≠ 观察点判过」，
+生产侧提供者是空格，本片补它。
+
+**落码**：`src/Dsh.Boot.Host/AgentSessionService.cs` ——
+实现 `IAgentSessionSeam`；`Install(ctx, Func<object, Session> sessionOf)`
+用 `ctx.Provide(ToolRuntime.AgentSessionServiceName, ...)` 注册，
+返回随 fiber 卸载的 `IEffectHandle`；`SessionOf(agent)` 把作用域键
+**原样**交给宿主的映射（工具层刻意不认识 `IAgent`，不反向依赖
+`Dsh.AgentLoop`；宿主提供映射，本类不静态缓存）。
+⚠️ **不改 csproj**：`Dsh.Session` 经 §355 的 `Dsh.Tools` ProjectReference
+传递可得，冷构建 0 警告 0 错误；`slnx` 93／src 43 全不变。
+
+**三条判据**（`test/Dsh.Boot.Host.Tests/AgentSessionServiceTests.cs`，
+`Dsh.Boot.Host.Tests` 34 → **37**、单类 3/3、整工程 37/0/0/0；
+§355 `AgentAssemblyTests` 3/3 与既有 Boot 正对照全绿未改）：
+T1 `AnInstalledSeamIsVisibleUnderTheRunCodeServiceName` —— **只钉**服务名
+与映射逐位（`Assert.Same` 宿主给的 `Session`），正对照 `IsType` 不是替身。
+T2 `TheHandleUninstallsTheSeamWithItsFiber` —— **只钉**生命周期：
+`handle.Dispose()` 后 `Get(..., strict:false)` 为 null；
+正对照 Dispose 前服务在场。
+T3 `EachContextKeepsItsOwnScopedAgentMapping` —— **只钉**作用域键原样
+传递 + 两个 `Context` 各自独立（两档 session 逐位、正对照 `NotSame`）。
+
+**变异**（`_mut356.py`，3 条定向，落 `AgentSessionService.cs`）：
+M1 错服务名 ⇒ 红 3 条（共享服务名路径）；
+M2 `SessionOf` 抛 ⇒ 红 T1＋T3（共享调用路径）；
+M3 把作用域键换成 `new object()` ⇒ **严格只红 T3**。
+⚠️ **按 §198 不虚报 `ALL DISCRIMINATING`**：M1／M2 是宽变异，
+`covered` 逐位写进 VERDICT TABLE 并标 `RED-BUT-COLLATERAL`；
+只有 M3 是严格判别证据。还原后冷构建 37/37 全绿。
+
+**⚠️ 诚实边界（不标 `resolved`）**：
+① `Boot.cs` 接线仍是缺口（四个输入无生产来源），本片没硬接；
+② `agentSession` 只补了「服务提供者」这一格前置，
+`run_code` 在生产里真跑还要宿主把自己的「主体 → 会话」表接进
+`Install` 的委托；
+③ `DshToolAdapter.InvokeCoreAsync` 仍具名拒绝（`C027`）、
+执行链仍自建在 `Dsh.Tools` ⇒ `C024` 保持 `accepted`。
+
+**第 224 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6104` / 5 / 0**
+（总 `6109`），逐行相加＝合计；只动 `Dsh.Boot.Host.Tests` 一格
+34 → 37、其余 45 格逐位一致（与第 223 次 `dsh-tests-223.log`
+对撞 `changed count: 1`；刷表后 `compare_baseline_196.py` 报逐位一致）；
+`slnx` 93 ✓；三条架构护栏全绿；
+`diff_register.py check` 404 条／硬错误 0。
+⚠️ **偶发红按 §252 三重证伪**：整份首跑 `Dsh.AgentLoop.Tests`
+503 → 502（1 红，本片未改该工程）；单工程重跑 2 红、再跑
+503/0/0/0 全绿 ⇒ 判为偶发族；同名整份重跑后 `6104 / 5 / 0`
+首跑干净、`changed count: 1`，按最终完整日志判读
+（不拿首跑 partial／偶发日志作数）。
+
+### 本片留下的判据
+
+- ⚠️ **接线前先数输入**：四个输入全无生产来源时，
+  「补一行调用」是假绿；如实记输入缺口比硬接诚实。
+- ⚠️ **只在测试夹具里出现的服务 ≠ 有生产提供者**：
+  `src/` 零 Provide 就是缺口，尤其 `strict:false` 的消费者会响亮抛。
+- ⚠️ **作用域键按引用索引**：`SessionOf(agent)` 不许换成固定值，
+  T3 用两档 session 逐位钉住。
+- ⚠️ **服务随 fiber 生灭**：用 `Provide` 返回的句柄，
+  不静态缓存主体 → 会话映射。
+- ⚠️ **余账（如实）**：`Boot.cs` 启动流程接线与四个输入来源、
+  `SessionCacheKey.PrefixHash` 计算函数、完整验收 307、
+  `N006` 的 Native AOT 发布构建（待 11.0 ILCompiler）、
+  终端实机编码行为验证、语法级禁裸 ToString 扫描、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
