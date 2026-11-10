@@ -40989,3 +40989,78 @@ M3 把 `DeferLoading` 注入 schema 顶层 ⇒ **只红 T3**。
   上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §351 —— 动态工具声明逐格复核 + 纠正 §350 的余账口径（只读片）
+
+**选片**：§350 收尾建议下一片做 `tool-addition`／`tool-removal` 动态声明。
+按 §198「报既有同族前扫全仓 `test/` 并读夹具怎么造的」先核本仓，
+结果**这一格早已全数收口** —— 硬造重复判据就是假绿，
+所以本片只做逐格对照与账本纠正，**不改代码、不新增测试**。
+
+### 上游行为源与本仓逐格对照
+
+上游 `packages/core/agent-loop/tests/tool-updates.spec.ts` 只有 **2 个 `it`**：
+① `logs additions bound to the new header and removals without one, after the
+ first header`（四趟 send、developerEvents、adapter.requests 逐趟、
+`Object.isFrozen(toolHistory)`、tools 名字逐趟
+`[['search'],['fetch','search'],['fetch'],['fetch']]`、
+`updates.length == [0,1,2,2]`、无 `deferLoading`）；
+② `sends deferred declarations and recorded update blocks on an in-history route`
+（`adapter.toolUpdate = 'in-history'`、deferred `fetch` 声明、
+developerContent 第二趟 addition／第三趟 addition+removal、
+`requestHeader().tools` 仍是 `['search']`）。
+
+| 上游格 | 本仓落点 |
+|---|---|
+| ① 真入口：addition 绑新 header、removal 不带 headerSeq | `test/Dsh.AgentLoop.Tests/RequestReconstructionTests.cs:657` `LogsAdditionsBoundToTheNewHeaderAndRemovalsWithoutOne()`（四趟 `WakeAsync` 同构） |
+| ① update 身份来自已落盘 developer 消息 | 同文件 `:705` `TheToolHistoryUpdateIdentitiesComeFromTheLoggedDeveloperMessages()`、`:612` `TheRequestCarriesTheToolHistory()` |
+| ① `Object.isFrozen`／冻结快照 | 同文件 `:754` `AMutationOfTheFrozenRequestContentFailsLoudlyIntoTheStep()`、`:928` `ADispatchedRequestStaysAFrozenSnapshotWhileTheSessionGrows()` |
+| ① 历史折叠、系列重启、deferred baseline 激活 | `test/Dsh.Session.Tests/ToolHistoryProjectionTests.cs` **13 条**（`AppliesAdditionsAndRemovalsInBlockOrder`／`RestartsDeclarationsAtAnExplicitSeriesStart`／`ActivatesDeferredBaselineToolsThroughFoldedHistory`／`RefusesAnAdditionWhoseReferencedHeaderLacksTheDefinition` 等） |
+| ② `ToolUpdate` 三档投影 | `test/Dsh.Ai.Tests/ContentProjectionTests.cs` **11 条** `ProjectToolUpdates_*`（`WhenInHistory_ShouldKeepInactiveDeclarations`／`WhenInHistory_ShouldKeepRemovalBlocksForOfferedTools`／`WhenAdditionOnly_ShouldOmitInactiveDeclarations`／`WhenAdditionOnly_ShouldDropRemovalBlocks`／`ShouldKeepAnAdditionForADeferredBaselineTool`／`WhenRouteDeclaresNoUpdateMode_ShouldStripDeferLoading` 等） |
+| ② route 配置解析 | `test/Dsh.Ai.DeepSeek.Tests/ModelInfoTests.cs`／`test/Dsh.Llm.Tests/CallConfigResolutionTests.cs`／`EndToEndStreamTests.cs` |
+| 线上 `$type` 逐字 `tool-addition`／`tool-removal` | `test/Dsh.Agent.Maf.Tests/CustomContentSerializationTests.cs` 三条（§328） |
+
+⇒ 两个 `it` 的每一格都有本仓落点（真入口／投影／编解码／route 解析四层），
+本片**不新增判据**。
+
+### 纠正 §350 的不准确措辞
+
+§350 的诚实边界写「会话内工具声明动态变化
+（tool-addition／tool-removal、`ToolUpdate` 三档）属 B4 后续，本片未落地」。
+按实测这句**不准确**：动态声明在 **`Dsh.Session`／`Dsh.AgentLoop`／`Dsh.Ai`
+（dsh 侧）** 早已落地；按 `C025`「回合语义归 dsh、MAF 外壳只做透传」的分层，
+`Dsh.Agent.Maf` 外壳**本就不该重复实现**它。
+正确口径是「MAF 外壳侧不实现、由 dsh 侧承载」，
+不是「整仓未落地」。按 §198「旧判断被证伪后回头重判它压住的其它族」
+改记 `C024.test`，把 B4 余账收窄为：
+① `ToolRuntime` 实例 → `DshAgent` 的接线入口仍由宿主负责；
+② `DshToolAdapter.InvokeCoreAsync` 仍具名拒绝（`C027`）、执行链仍自建；
+③ 验收 307／`N006` 等重片仍在。
+
+**⚠️ 对上一轮承诺的交代**：§350 建议「下一片做动态声明」，
+本片实测该格已全判，按不虚报改成只读纠正 ——
+没落码就是没落码，不拿账本改动冒充，也不硬造重复判据凑三条。
+
+**第 219 次整份**：本片**无代码改动**，只重跑 46 工程测试 exe
+（未重跑冷构建），**`6089` / 5 / 0**（总 `6094`），
+逐格与第 218 次 `dsh-tests-218.log` 一致（`changed count: 0`）；
+⚠️ 中途 partial 日志不作数，按最终 48 行完整日志判读。
+`slnx` 93 ✓；`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **按上游 spec 找落码格，先扫全仓 `test/`**：
+  这次 2 个 `it` 对应 13+11+5+3 条既有判据，四层都齐。
+- ⚠️ **单元判据 ≠ 入口判据，反过来也别漏**：
+  有 `ToolHistoryProjection` 单元还不够，:657 那条四趟真入口才是上游 `it` 的落点。
+- ⚠️ **分层决定「该不该有」**：MAF 外壳没有 `ToolUpdate` 不是缺口，
+  是 `C025` 的设计；把「按分层不该有」写成「未落地」会虚报余账。
+- ⚠️ **自己上一片的措辞也要回头重判**：
+  §350 刚写下的边界，下一片就被逐格证据证伪。
+- ⚠️ **余账（如实）**：`ToolRuntime` 实例接线入口（宿主职责）、
+  验收 307 输出逐字节一致、`N006` 的 Native AOT 发布构建
+  （待 11.0 ILCompiler）、终端实机编码行为验证、
+  `C015` Roslyn 探针与 CI de-DE、跨边界降级记录未落地；
+  上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
