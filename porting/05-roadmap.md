@@ -40220,3 +40220,82 @@ M3 schema 固定成同一份 ⇒ **只红 T3**。
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §342 —— `D4`：装饰链形状与遥测旁带性（验收 310 / 311）
+
+**选片**：§341 落完 `DshToolAdapter` 后按建议 ② 做 `D4` 两个部件，
+收口验收 `03-acceptance.md:310`「`AIAgentBuilder` 装配后的装饰器嵌套顺序
+符合声明」与 `:311`「开/关遥测，行为事件序列逐条一致」。
+
+**⚠️ 探针先行（§305）**：临时空子类实测 —— 1.28.0 的 `AIAgentBuilder`
+在 MAF **主包**（`Microsoft.Agents.AI`）而非 Abstractions；
+`DelegatingAIAgent` 无额外抽象成员、`InnerAgent` 是 **protected**
+（外部读不到，需由装饰器自己暴露）；`Use(A).Use(B).Build()` 的链是
+`A > B > inner`，即**第一个 Use 在最外层**。
+1.23 线的 `AgentHooks`／`OpenTelemetryAgent`／`LoggingAgent` 在本版本
+XML 里都不存在 ⇒ 本仓自建最小旁带装饰器，写明形状等价物、不新增差异号。
+探针跑完即删。
+
+**⚠️ 判重**：全仓 `src/`／`test/` 此前没有任何 `AIAgentBuilder`／
+`DelegatingAIAgent`／遥测 sink 实现；`D4` 在 `differences.jsonl` 里
+**根本没有条目**（§334 已记），按「不新增差异号」只记于 roadmap/日记，
+本片**不改差异账**。`DshCapabilities` 里 `TelemetrySideband` 只是车道准入
+声明，不等于部件已交付（§330 的纪律）。
+行为契约事件仍由 `Dsh.Cordis` 五模式锁定（`EventDispatchTests` 已判）；
+MAF 装饰链只用于观测，不得作为行为分支判定点（D4）。
+
+**落码**（`src/Dsh.Agent.Maf/MafTelemetrySideband.cs`）：
+① `IMafTelemetrySink` ＋ `InMemoryMafTelemetrySink`（事件快照）；
+② `MafTelemetryDecorator : DelegatingAIAgent` —— 只 `Record` 流式回合边界
+（`run:start`／`update`／`run:end`），不吞 update、不改文本、不吞异常，
+并用 `Wrapped` 暴露 protected 的 `InnerAgent`；
+③ `MafTelemetrySideband.Compose(inner, sink, enabled)` —— 开档用
+`AIAgentBuilder.Use` 装一层旁带装饰器，关档原样返回 inner。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/TelemetrySidebandTests.cs`，
+`Dsh.Agent.Maf.Tests` 39 → **42**、单类 3/3、整工程 42/0/0/0）：
+T1 `ADecoratorChainNestsInDeclarationOrder` —— **只钉**装配形状：
+开档恰好一层且 `Wrapped` 就是原 agent、关档 `Assert.Same(inner, ...)`，
+再用 builder 装两个可区分装饰器逐位钉 `["OuterA","OuterB","DshAgent"]`
+（验收 310）。
+T2 `TelemetryIsASidebandAndNeverChangesBehavior` —— **只钉**验收 311：
+脚本化流两档文本序列 `["one","two"]` 逐位相等；
+正对照是开档 sink 事件逐位
+`["run:start","update","update","run:end"]`。
+T3 `ADecoratorNeverTurnsTheInnerRefusalIntoABehaviorBranch` —— **只钉**
+D4 的硬约束：未装饰骨架的具名拒绝与装饰后逐字相同
+（含 `DshAgent.RunCoreAsync`），不让遥测旁路把异常变成行为分支。
+
+**变异**（`_mut342.py`，3 条定向，全落 `MafTelemetrySideband.cs`）：
+M1 关档也装饰 ⇒ **只红 T1**；
+M2 装饰器改写 update 文本 ⇒ **只红 T2**；
+M3 装饰器在 `RunCoreAsync` 吞掉 inner 拒绝 ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`、`problems=0`、还原后 42/42 全绿 ⇒
+**`ALL DISCRIMINATING`**。M2/M3 分别对应「遥测改了行为」与
+「装饰链变成行为分支」两个 D4 反例，不是为凑红造的变异。
+
+**⚠️ 诚实边界**：本仓自建的是**最小旁带装饰器**，不是 MAF 1.23 线的
+Hooks/OTel/Logging 全套；`D4` 仍无差异账条目（不新增号）；
+验收 310/311 的形状与旁带性已可判，但行为契约事件仍归 Cordis 五模式。
+
+**第 210 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6077` / 5 / 0**
+（总 `6082`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格 39 → 42、
+其余 45 格逐位一致（与第 209 次 `dsh-tests-209.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0（**差异账未改**）。
+
+### 本片留下的判据
+
+- ⚠️ **第三方形状先探针实测**：`AIAgentBuilder` 在哪个包、
+  `InnerAgent` 的访问级别、`Use` 的嵌套方向，都不能照 1.23 线猜。
+- ⚠️ **旁带性的正对照要逐位**：只判「两档文本相等」时，
+  一个从不记录事件的假 sink 也全绿；开档事件序列要逐位可判。
+- ⚠️ **「不得作为行为分支判定点」要钉拒绝的逐字同一**：
+  装饰器若重写 `RunCoreAsync` 吞掉骨架拒绝，T3 立刻红。
+- ⚠️ **验收表引用不存在的差异号按不新增号处理**：
+  `D4` 只记 roadmap/日记，差异账 404 条保持不变。
+- ⚠️ **余账（如实）**：验收 307 输出逐字节一致（需真 dsh 回合语义）、
+  `DshToolAdapter` 接入请求投影（B4）、`N006` 的 Native AOT 发布构建、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
