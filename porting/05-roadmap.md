@@ -40823,3 +40823,80 @@ M3 删掉 `RunProfileAsync` 里的 `Apply()` ⇒ **只红 T3**。
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §349 —— `E006` 增量行切分状态机落码
+
+**选片**：§348 余账里 `E006` 是又一个「实现真空格」：
+`src/Dsh.Infra` 八个文件里没有任何行切分实现，
+`test/Dsh.Infra.Tests` 只有 `GlobalUsings.cs` 与 `TimeoutTests.cs`，
+规划的 `tests/Dsh.Infra.Tests/LineReaderTests.cs` 也不存在。
+与 §348 的 `T003` 同构（真部件 + 三条判据），
+且**不加包、不动 CPM、不碰全局状态**，选它继续落码。
+
+**⚠️ 行为源按实测写，不假装复刻**：上游 `packages/acp/acp/src/index.ts`
+用的是 `ndJsonStream`，但它的定义在 dsh 仓内**找不到**（从 npm 包导入）；
+全仓 grep `function ndJsonStream` / `const ndJsonStream` 零命中。
+所以本片按 `E006.decision` 本仓自己的状态机语义落地，
+诚实边界里写明，不编一个「逐字对齐上游」的假说法。
+
+**落码**（`src/Dsh.Infra/IncrementalLineReader.cs`）：
+字符串 chunk 级增量状态机 —— 只有 `\n` 算行结束；
+紧邻其前的 `\r` 属于 CRLF 终止符、不进内容
+（哪怕 `\r` 来自上一个 chunk、`\n` 来自这一个）；
+裸 `\r` 不当行尾，否则 CRLF 被拆开会先吐半行再吐空行；
+`Append()` 只返回本次刚完成的完整行，末尾无终止符的片段
+留在只读的 `Pending`，**绝不当成一行交出去**。
+
+**三条判据**（`test/Dsh.Infra.Tests/IncrementalLineReaderTests.cs`，
+`Dsh.Infra.Tests` 24 → **27**、单类 3/3、整工程 27/0/0/0；
+既有 `TimeoutTests` 24/0/0/0 一条没改）：
+T1 `AChunkWithCompleteLinesYieldsEachLineVerbatim` —— **只钉**内容：
+喂 `one\ntwo\n` 逐位产出 `["one","two"]`、不含换行符、无残留。
+T2 `ALineSplitAcrossChunksWaitsForTheTerminator` —— **只钉输出时刻**：
+分三段喂 `"he"`／`"llo\r"`／`"\nworld\n"`，每步后逐位断言
+产出条数 `0／0／2`；正对照补一段 `"tail"` + `"\n"` 确认成功路径走过。
+T3 `AnUnterminatedTailIsRetainedButNeverEmitted` —— **只钉残留**：
+喂无终止符的 `"tail"` 产出 0 条但 `Pending == "tail"`；
+正对照补 `"\n"` 后产出 1 条且 `Pending` 清空。
+⚠️ 三条观察点严格不串味（内容／时刻／残留各一格），
+所以变异才拿得到各只红一条。
+
+**变异**（`_mut349.py`，3 条定向，全落 `IncrementalLineReader.cs`）：
+M1 把裸 `\r` 也当行尾 ⇒ **只红 T2**；
+M2 把 `Pending` 视图改成恒空 ⇒ **只红 T3**；
+M3 输出时把换行符带进行内容 ⇒ **只红 T1**。
+`RED=3`、逐条 `extra=[]`、`problems=0`、还原后冷构建 27/27 全绿 ⇒
+**`ALL DISCRIMINATING`**。按 §348 的教训脚本直接采用
+「变异中增量构建／还原后冷构建」＋ `--only`，没有再被信号杀掉。
+
+**⚠️ 诚实边界（不标 `resolved`）**：
+① 输入是**已解码的字符串 chunk**，字节级 UTF-8 跨 chunk 解码
+另属 `Dsh.Ai.DeepSeek` 的 SSE 族（`N002` 已收口），本片不重复做；
+② `E006.decision` 的「给子进程显式设置行缓冲参数」**仍未落地**；
+③ `corpus/stdio-split-lines` 语料全仓不存在 ——
+按 C028／N002 同款纪律「判据齐备 ≠ 语料齐备」逐字注明。
+`E006` 保持 `accepted`。
+
+**第 217 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6086` / 5 / 0**
+（总 `6091`），逐行相加＝合计；只动 `Dsh.Infra.Tests` 一格 24 → 27、
+其余 45 格逐位一致（与第 216 次 `dsh-tests-216.log` 对撞 `changed count: 1`；
+刷表后 `compare_baseline_196.py` 报逐位一致）；`slnx` 93 ✓；
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **实现真空格要连判据一起看**：`Dsh.Infra.Tests` 只有 2 个文件，
+  才能确认「行切分」这一格确实没人判过。
+- ⚠️ **上游行为源找不到就如实写**：`ndJsonStream` 从 npm 包导入，
+  不编「逐字对齐」；按本仓 decision 落状态机并写明边界。
+- ⚠️ **观察点严格拆开才拿得到窄变异**：内容／时刻／残留各一条，
+  T2 不判内容、T3 不判内容，M3 才只红 T1。
+- ⚠️ **CRLF 跨 chunk 是最容易假绿的格**：`\r` 在上一个 chunk、
+  `\n` 在下一个，判据必须把「第二步绝不提前吐」逐位钉住。
+- ⚠️ **余账（如实）**：子进程行缓冲参数、`corpus/stdio-split-lines` 语料、
+  终端实机编码行为验证、`C015` Roslyn 探针与 CI de-DE、
+  验收 307 输出逐字节一致、`ToolRuntime.Schemas → AIFunction` 装配（B4）、
+  `N006` 的 Native AOT 发布构建（待 11.0 ILCompiler）、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
