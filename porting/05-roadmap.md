@@ -40470,3 +40470,94 @@ M3 未携带分支凭空造 `Temperature = 0f` ⇒ **只红 T3**。
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §345 —— `EQUIV_CAND` 23 条逐格确证（第二批，只读片）
+
+**选片**：§344 建议第二批先做 23 条 `EQUIV_CAND`。
+按 §198「收一族要把同批候选全数过完」，本片**全数 23 条**逐格判定，
+对照每条 `decision` 与候选判据名，不靠文件名关键词下结论。
+
+**⚠️ 先修扫描口径的两个缺陷（按实测）**：
+① `_scan345.py` 首版把候选截断到前 4 个，明细 249 行；
+去掉截断后 **593 行**，确实漏了文件（如 C003 多出
+`SystemPrompt.ToolOrderTests`）。
+② `_scan344.py` 的「类名前 5 字符」关键词太宽：
+`json` 让 C004／C010 各命中 **44** 个候选、`session` 让 C034 命中 **45** 个；
+这类候选毫无判别力 ⇒ **`EQUIV_CAND` 分类本身就不是可靠分类**。
+
+### 全数判定表（23 条，0 条改记）
+
+**A 类·关键词误命中（13 条，decision 与候选无共同观察点）**：
+`C004`／`C010`（`Optional<T>` 三态／STJ 默认值表 vs JSON 编码）、
+`C007`（UTF-16 截断 vs 内容块投影）、
+`C016`（Ordinal 比较纪律 vs 服务就绪/策略服务）、
+`C018`（IEnumerable 单次消费 vs 流式时序）、
+`C031`（闭合联合／MAF 边界转换 vs 内容块投影，§328 已另判）、
+`C034`（KNOWN_SESSION_EVENT 反射扫描规则 vs 45 个 session 文件）、
+`E008`（ProcessLauncher PATHEXT/shebang vs RetryExecutor/RunCodePreExecute）、
+`N005`（StreamEvent 内部流类型 vs 流式时序）、
+`N009`（版本升级记录 vs 能力矩阵）、
+`T002`／`T005`（stream-json 每行 Flush／headless writer vs 流式时序）、
+`T006`（L2–L4 不得依赖 MAF vs `ScopeLayersTests` 的作用域层语义）。
+
+**B 类·部分相关但缺关键观察点（10 条，仍是不同格）**：
+
+| 号 | 候选实际判的 | decision 要的／缺的 |
+|---|---|---|
+| `C003` | 工具调用源序／注册顺序不变性 | `InsertionOrderedMap` 的「删除即摘除＋重加至末尾」数据结构语义 |
+| `C008` | 重试/恢复中的取消竞争 | `CancelledException` 与 `TimeoutFailure` **类型分离**、来源标注 |
+| `C009` | 两个并发 Append 都落日志、快照自洽 | 单写者队列／`SemaphoreSlim`、类型注释的线程亲和性 |
+| `C011` | `CreateUserMessageKeepsTheCallersListByReference` | decision 要求「构造时**复制**入口集合」——方向相反，是形状差不是等价物 |
+| `C012` | JSON Schema 正则可移植性判定（15 条） | 命名组／lookbehind／`\p{L}` 逐条改写＋对照语料 |
+| `C014` | 请求重建/投影（32+37 条） | 消息 id／调用 id 的显式身份、不可变 record |
+| `E004` | 原子写替换／Windows 重命名重试（8 条） | 跨卷场景**显式降级并记录** |
+| `E005` | `FakeEnvironment`／`InMemoryFileSystem` 替身行为 | 环境变量封装的 Windows `OrdinalIgnoreCase` / POSIX `Ordinal` 差异 |
+| `E007` | `ProcessShutdownTests` 16 条 drain／宽限／退出码 | 禁业务路径调用 `Environment.Exit` 的可机检规则；点名文件不存在 |
+| `N010` | 封闭／开放词汇语义 | 「L2–L4 公开类型不得出现 provider 词汇」的**可机检边界** |
+
+**⚠️ 精确核（不靠关键词）**：`ExitCodeTests.cs`／`ShutdownDrainTests.cs`／
+`LayeringTests.cs`／`VocabularyBoundaryTests.cs`／`EnvironmentTests.cs`／
+`SessionEventMappingTests.cs` 六个点名文件**全仓都不存在**；
+`test/Dsh.Architecture.Tests` 里没有 `LayeringTests.cs`，
+`T006` 的三条硬要求只被 `GuardInventoryTests`（1 条
+`TheGuardSeesExactlyTheSourceProjects`）覆盖了第②条
+「程序集清单是唯一真源」，① 每条规则断言类型数 > 0 与③ 装载验证
+没有针对 MAF 分层的对应判据。
+
+**结论**：23 条 `EQUIV_CAND` 里 **0 条可确证为完整等价物**，
+本片**不改任何 `test`、不调用 `diff_register.py update`**
+（对照 §344 那批确证了 T007／T008 两条才改记）。
+这是对 §344「自动分层 ≠ 逐格确证」的**第二次证伪**：
+机器给的不是「23 个已落地」，而是「23 个需要读判据的线索」，
+读完全部落空。按不虚报，全部保留缺口。
+
+**⚠️ 诚实边界**：只读片不碰 `src`、不新增测试、不改差异账；
+刷准账本 ≠ 功能落地，也不把规划悄悄标 `resolved`。
+剩余批次：`UNMATCHED 13`／`NO_TEST_NAME 12`／`CORPUS_ONLY 7`
+合计 **32 条**待判（其中语料/CI 类未必是判据缺口）。
+
+**第 213 次整份**：本片**无代码改动**，只重跑 46 工程测试 exe
+（未重跑冷构建），**`6080` / 5 / 0**（总 `6085`），
+逐格与第 212 次 `dsh-tests-212.log` 一致（`changed count: 0`）；
+⚠️ 中途读到只写了 9 个工程的 partial 日志不算数，
+按最终 48 行＋`done`＋`RUN_EXIT=0` 的完整日志判读。
+`slnx` 93 ✓；`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **自动分层的类别名会诱人虚报**：`EQUIV_CAND` 听起来像
+  「已有等价物」，实测 23 条全数落空；类别只能当线索清单。
+- ⚠️ **扫描口径必须按实测修**：候选截断、关键词前 5 字符过宽
+  （44/45 个命中）都会让分类失去判别力。
+- ⚠️ **按精确文件名核比按关键词核可靠**：六个点名文件全不存在，
+  这一步直接否决了大部分「等价物」猜测。
+- ⚠️ **方向相反也是重要线索**：C011 的判据说「按引用保留」，
+  decision 说「构造时复制」——记成形状差，不要抹平。
+- ⚠️ **零确证就零改记**：对照 §344 的 2 条改记，
+  本片不改差异账才是诚实的收束。
+- ⚠️ **余账（如实）**：后续批次 32 条待判；验收 307 输出逐字节一致
+  （需真 dsh 回合语义）、`ToolRuntime.Schemas → AIFunction` 装配（B4）、
+  `N006` 的 Native AOT 发布构建（待 11.0 ILCompiler）、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
