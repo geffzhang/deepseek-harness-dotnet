@@ -132,6 +132,32 @@ public sealed class DshAgent : AIAgent
         _sessionCache = sessionCache;
     }
 
+    /// <summary>
+    /// §354：在 §353 的汇合构造上再挂工具声明，供 <see cref="DshAgentHost"/> 使用。
+    /// 工具投影沿用 §343（<c>ProjectChatOptions</c> 只在 <c>_tools</c> 非空时挂
+    /// <c>ChatOptions.Tools</c>），缓存与回合语义沿用 §338／§339。
+    /// </summary>
+    /// <remarks>⚠️ 同样只做汇合：五份旧构造与 §353 三参构造的行为一条没改。</remarks>
+    /// <param name="chatClient">流式／非流共用出口。</param>
+    /// <param name="sessionCacheKey">当前日志前缀对应的缓存 key。</param>
+    /// <param name="sessionCache">旁挂缓存；日志仍是唯一权威。</param>
+    /// <param name="tools">dsh 工具声明形状（<c>DshToolAdapter</c>）。</param>
+    public DshAgent(
+        IChatClient chatClient,
+        SessionCacheKey sessionCacheKey,
+        IAgentSessionCache sessionCache,
+        IReadOnlyList<AIFunction> tools)
+    {
+        ArgumentNullException.ThrowIfNull(chatClient);
+        ArgumentNullException.ThrowIfNull(sessionCacheKey);
+        ArgumentNullException.ThrowIfNull(sessionCache);
+        ArgumentNullException.ThrowIfNull(tools);
+        _chatClient = chatClient;
+        _sessionCacheKey = sessionCacheKey;
+        _sessionCache = sessionCache;
+        _tools = tools.Cast<AITool>().ToArray();
+    }
+
     /// <inheritdoc />
     public override string Name => AgentName;
 

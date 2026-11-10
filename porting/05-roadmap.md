@@ -41228,3 +41228,86 @@ M3 缓存为空时回放旧响应文本 ⇒ **只红 T3**。
 上游 spec 支线余账仍 0；29 条 `gap`／361 条 `accepted` 复核、
 h 账 1343／1754、B4 收尾／B5 协议服务仍在；
 **行数口径 ≠ 验收通过率**。
+
+## §354 —— B4 收尾：宿主委托入口（不越层）
+
+**选片**：§353 建议下一片做 `ToolRuntime` 实例接线，
+并先探 `Schemas(scope)` 的 `scope` 从哪来。
+
+**⚠️ 探针先行（按实测，不越层）**：
+① `ToolRuntime` 是 **cordis 插件** —— `ToolRuntime.Plugin` 经 `Context`
+加载（`ToolRuntime.cs:74` 的 `new ToolRuntime(ctx, ToolRuntimeConfigOf(config))`），
+`Schemas(object? scope)` 的 scope 来自 `ScopeLayers<ToolLayer>` 的作用域键
+（`View(scope)` → `ToolViewBuilder.Build`），不是随便一个对象；
+② 全仓 **没有任何 `src` 工程引用 `Dsh.Agent.Maf.csproj`**（MAF 外壳是孤岛），
+而 `Dsh.AgentLoop` 引 `Dsh.Tools` 却不能引 MAF ⇒
+把 cordis `Context` 拖进外壳既越层，又会破坏
+「MAF 只被 `Dsh.Agent.Maf` 引用」的单点纪律；
+③ 所以**不在本仓自动装配 `ToolRuntime` 实例**，
+改落一个「宿主委托入口」：宿主自己决定从哪个 Context／scope 取声明。
+
+**落码**：
+① `src/Dsh.Agent.Maf/DshAgent.cs` 新增**四参汇合构造**
+`(IChatClient, SessionCacheKey, IAgentSessionCache, IReadOnlyList<AIFunction>)`
+—— 在 §353 三参汇合上再挂 §343 的工具声明，
+五份旧构造与 §353 三参构造的行为一条没改；
+② 新增 `src/Dsh.Agent.Maf/DshAgentHost.cs` ——
+`Create(chatClient, key, cache, Func<object?, IReadOnlyList<ToolSchema>> schemas,
+ object? scope = null)` 恰好调一次 `schemas(scope)`，
+结果经 §350 `DshToolDeclarations.FromSchemas` 投影，
+再交给四参构造产出能直接跑的 `DshAgent`。
+**不引用 `Dsh.Tools`、不构造 `ToolRuntime`、不新增跨工程引用**。
+
+**⚠️ 判重**：§343 `ToolDeclarationProjectionTests` 判两参构造的声明投影、
+§353 `CacheBackedRunTests` 判三参构造的缓存/回合不干扰、
+§350 `DshToolDeclarationsTests` 判 `ToolSchema → DshToolAdapter` 形状；
+**「宿主委托把三者串成一个实例」没人判过**。
+
+**三条判据**（`test/Dsh.Agent.Maf.Tests/DshAgentHostTests.cs`，
+`Dsh.Agent.Maf.Tests` 51 → **54**、单类 3/3、整工程 54/0/0/0；
+既有 `ToolDeclarationProjectionTests`／`CacheBackedRunTests`／
+`DshToolDeclarationsTests` 各 3/3 未改）：
+T1 `TheHostCallsTheSchemaProviderOnceWithTheGivenScope` —— **只钉**调用面：
+provider 恰好 1 次、scope 按引用原样抵达；正对照返回 agent 能真跑。
+T2 `ProviderDeclarationsReachTheChatOptionsVerbatim` —— **只钉**声明逐位：
+`ChatOptions.Tools` 名字与源顺序 `["read","write"]` 不丢不重排；
+正对照非流真跑 1 次、配置在场。
+T3 `TheFourArgumentConstructorStillKeepsCacheAndLiveRun` —— **只钉**四参构造
+没把 cache 挤掉：创建写回 + 真跑非流 + `Assert.Same` 仍是同一派生句柄。
+
+**变异**（`_mut354.py`，3 条定向，**跨两个 `src` 文件**）：
+M1 `DshAgentHost` 多调一次 provider ⇒ **只红 T1**；
+M2 四参构造不挂 `_tools` ⇒ **只红 T2**；
+M3 四参构造不接 `_sessionCache` ⇒ **只红 T3**。
+`RED=3`、逐条 `extra=[]`、`problems=0`、还原后冷构建 54/54 全绿 ⇒
+**`ALL DISCRIMINATING`**。
+
+**⚠️ 诚实边界（不标 `resolved`）**：这是「宿主入口的形状」，
+**不是「本仓已自动装配 `ToolRuntime`」** ——
+cordis `Context`、插件装载、`scope` 的生命周期仍归外部宿主；
+`Dsh.Agent.Maf` 依旧是没有任何 src 工程引用的孤岛，
+B4 真正收尾需要另开宿主层工程（会牵动 `slnx`、工程清单护栏），
+那是一片独立的架构片，本片不硬造。`C024` 保持 `accepted`。
+
+**第 222 次整份**：全量冷构建 0 警告 0 错误，46 工程 **`6098` / 5 / 0**
+（总 `6103`），逐行相加＝合计；只动 `Dsh.Agent.Maf.Tests` 一格
+51 → 54、其余 45 格逐位一致（与第 221 次 `dsh-tests-221.log`
+对撞 `changed count: 1`；刷表后 `compare_baseline_196.py` 报逐位一致）；
+`slnx` 93 ✓；`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **分层决定「该不该有」**：`ToolRuntime` 是 cordis 插件、
+  全仓无宿主层，自动接线就不该硬塞进 MAF 外壳。
+- ⚠️ **形状差写明等价物**：不接实例，接一个 `Func<scope, schemas>` 委托，
+  把「谁提供声明」摆到明面上，不假装已经自动装配。
+- ⚠️ **新构造只做汇合**：四参构造复用 §343 的 `_tools` 赋值与
+  §353 的三字段，五档旧行为一条没改。
+- ⚠️ **跨文件变异要先验锚点唯一**：`_tools = ...` 在两处出现，
+  用「前一行 + 后随 inheritdoc」整段锚定才只改到四参构造。
+- ⚠️ **余账（如实）**：宿主层工程（B4 真收尾）、完整验收 307、
+`N006` 的 Native AOT 发布构建（待 11.0 ILCompiler）、
+终端实机编码行为验证、语法级禁裸 ToString 扫描、
+跨边界降级记录未落地；上游 spec 支线余账仍 0；
+29 条 `gap`／361 条 `accepted` 复核、h 账 1343／1754、
+B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
