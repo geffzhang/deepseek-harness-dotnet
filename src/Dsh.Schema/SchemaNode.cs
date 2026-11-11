@@ -171,7 +171,7 @@ public sealed class SchemaNode : IConfigSchema
     public static SchemaNode Object(IReadOnlyDictionary<string, SchemaNode> dict)
     {
         ArgumentNullException.ThrowIfNull(dict);
-        return new SchemaNode(SchemaTypes.Object, new SchemaMeta { Default = new Dictionary<string, object?>(StringComparer.Ordinal) })
+        return new SchemaNode(SchemaTypes.Object, new SchemaMeta { Default = new Dictionary<string, object?>(StringComparer.Ordinal), DefaultPresent = true })
         {
             Fields = dict,
         };
@@ -184,7 +184,7 @@ public sealed class SchemaNode : IConfigSchema
     public static SchemaNode Dict(SchemaNode inner, SchemaNode? key = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
-        return new SchemaNode(SchemaTypes.Dict, new SchemaMeta { Default = new Dictionary<string, object?>(StringComparer.Ordinal) })
+        return new SchemaNode(SchemaTypes.Dict, new SchemaMeta { Default = new Dictionary<string, object?>(StringComparer.Ordinal), DefaultPresent = true })
         {
             Inner = inner,
             SKey = key ?? String(),
@@ -197,7 +197,7 @@ public sealed class SchemaNode : IConfigSchema
     public static SchemaNode Array(SchemaNode inner)
     {
         ArgumentNullException.ThrowIfNull(inner);
-        return new SchemaNode(SchemaTypes.Array, new SchemaMeta { Default = new List<object?>() }) { Inner = inner };
+        return new SchemaNode(SchemaTypes.Array, new SchemaMeta { Default = new List<object?>(), DefaultPresent = true }) { Inner = inner };
     }
 
     /// <summary>定长元组。</summary>
@@ -206,7 +206,7 @@ public sealed class SchemaNode : IConfigSchema
     public static SchemaNode Tuple(params SchemaNode[] list)
     {
         ArgumentNullException.ThrowIfNull(list);
-        return new SchemaNode(SchemaTypes.Tuple, new SchemaMeta { Default = new List<object?>() }) { List = list };
+        return new SchemaNode(SchemaTypes.Tuple, new SchemaMeta { Default = new List<object?>(), DefaultPresent = true }) { List = list };
     }
 
     /// <summary>联合。</summary>
@@ -275,7 +275,11 @@ public sealed class SchemaNode : IConfigSchema
     /// <summary>设置默认值。</summary>
     /// <param name="value">默认值。</param>
     /// <returns>新节点。</returns>
-    public SchemaNode Default(object? value) => WithMeta(meta => meta with { Default = value });
+    public SchemaNode Default(object? value) => WithMeta(meta => meta with
+    {
+        Default = value,
+        DefaultPresent = true,
+    });
 
     /// <summary>标记必填。</summary>
     /// <param name="value">是否必填。</param>
@@ -522,7 +526,11 @@ public sealed class SchemaNode : IConfigSchema
     /// </remarks>
     internal static SchemaMeta MergeMeta(SchemaMeta outer, SchemaMeta inner) => outer with
     {
-        Default = inner.Default ?? outer.Default,
+        // ⚠️ §367 / `C224`：上游 `{ ...meta, ...next.meta }` 判的是**有没有这个键**，
+        // 不是"值是不是 null"。内层显式写了 `default: null` 就得盖住外层的值，
+        // 否则一次 lazy 合并会把「用户明确写了 null」悄悄换成外层的默认值。
+        Default = inner.HasDefault ? inner.Default : outer.Default,
+        DefaultPresent = inner.HasDefault || outer.HasDefault ? true : null,
         Required = inner.Required || outer.Required,
         Volatile = inner.Volatile || outer.Volatile,
         Loose = inner.Loose || outer.Loose,

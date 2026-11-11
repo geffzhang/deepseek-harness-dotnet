@@ -107,6 +107,19 @@ public sealed record SchemaMeta
     /// </remarks>
     public object? Default { get; init; }
 
+    /// <summary>显式写过 <c>default</c> 这个键（哪怕值是 <see langword="null"/>）。</summary>
+    /// <remarks>
+    /// ⚠️ **§367 / <c>C224</c>**：上游的 <c>meta</c> 是开放对象，
+    /// <c>Object.hasOwn(meta, 'default')</c> 分得出「没写」与「写成了 null／默认值」；
+    /// 本仓是固定字段 record，<c>Default is null</c> 把两支压成一个值。
+    /// 这里加一格可选显式标记（§361 同款）：显式值压过推断，
+    /// <see cref="HasDefault"/> 是唯一读法，全仓构造点不必改。
+    /// </remarks>
+    public bool? DefaultPresent { get; init; }
+
+    /// <summary>这份 meta 有没有写过 <c>default</c> 键。</summary>
+    public bool HasDefault => DefaultPresent ?? Default is not null;
+
     /// <summary>为 <see langword="true"/> 时，<see langword="null"/> 输入直接判失败（<c>missing required value</c>）。</summary>
     public bool Required { get; init; }
 

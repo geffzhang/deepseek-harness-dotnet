@@ -17,6 +17,13 @@ using Dsh.Schema;
 /// <c>extra('default', …)</c> 这种"随便写个 meta 键"、<c>JS undefined</c> 与 <c>null</c> 的区分、
 /// "抛非 <c>Error</c> 的 getter"、以及"声明不全的原生节点"（<see cref="SchemaNode"/> 的工厂造不出残缺节点）。
 /// 各自的落点在对应用例上注明；<b>不写"等价替代"</b>——那会把差异藏起来。
+/// ⚠️ **§367 时效标注**：上面把「<c>JS undefined</c> 与 <c>null</c> 的区分」整条列成不可表达，
+/// 那是 §163 时点的快照。§367 只给 <c>default</c> 这一个键加了
+/// <c>SchemaMeta.DefaultPresent</c>，于是「显式写成 null」在 <c>default</c> 上已由
+/// <c>ExplicitDefaultKeyTests</c> 一比一判；其余 meta 键的区分、本地化 <c>description</c>、
+/// <c>badges</c>、<c>role</c> 第二参数、<c>extra('default', …)</c> 任意键、
+/// 以及「抛非 <c>Error</c> 的 getter」「声明不全的原生节点」仍不可表达，
+/// <c>C224</c> 因此保持 <c>gap</c>。原文按 §337 保留作历史。
 /// </para>
 /// <para>
 /// <b>⚠️ 还有一条判据与上游相反，是刻意的</b>（<c>C225</c>）：上游的 <c>ajv</c> 默认**走原型链**读成员，

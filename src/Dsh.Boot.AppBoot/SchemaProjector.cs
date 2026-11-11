@@ -28,6 +28,11 @@ using Dsh.Schema;
 /// <c>record</c>，字段全有、分不出"没设置"与"设成了默认值"）。受影响的是
 /// 本地化 <c>description</c>（对象形式）、<c>badges</c>、<c>role</c> 的第二个参数，
 /// 以及"把 <c>default</c> 显式设成 <c>null</c>／<c>undefined</c>"这几类。差异登记为 <c>C224</c>。
+/// ⚠️ **§367 时效标注**：上面那句「分不出没设置与设成了默认值」是 §163 时点的快照，
+/// 按 §337 保留作历史。§367 只给 <c>default</c> 这一支加了
+/// <see cref="SchemaMeta.DefaultPresent"/>（显式键标记），所以"显式 null／默认值"那一格
+/// 在 <c>default</c> 上已收口；其余字段的键位图、本地化 <c>description</c>、
+/// <c>badges</c>、<c>role</c> 第二参数仍不可表达，<c>C224</c> 因此保持 <c>gap</c>。
 /// </para>
 /// </remarks>
 public sealed class SchemaProjector
@@ -388,16 +393,21 @@ public sealed class SchemaProjector
         /// <param name="inner">内层元数据。</param>
         /// <returns>会传播时 <see langword="true"/>。</returns>
         /// <remarks>
-        /// <b>⚠️ 这里是近似。</b> 上游判的是 <c>Object.hasOwn(meta,key) &amp;&amp; !Object.hasOwn(next.meta,key)</c>
-        /// ——"外层写了、内层没写"。本仓的 <see cref="SchemaMeta"/> 分不出"没写"与"写成了默认值"，
-        /// 于是改成"外层非默认、内层还是默认"。两者只在"内层显式写成默认值"这一格上不同：
-        /// 那时上游不报、本仓报。往保守方向倒，登记在 <c>C224</c>。
+        /// <b>⚠️ 这里是近似，但 <c>default</c> 那一格已收口（§367）。</b>
+        /// 上游判的是 <c>Object.hasOwn(meta,key) &amp;&amp; !Object.hasOwn(next.meta,key)</c>
+        /// ——"外层写了、内层没写"。<c>default</c> 现在用 <see cref="SchemaMeta.HasDefault"/>
+        /// 直接读「有没有这个键」，内层显式写成 null／默认值时不再误报 limitation；
+        /// 其余七个键（<c>required</c>／<c>loose</c>／<c>volatile</c>／<c>min</c>／
+        /// <c>max</c>／<c>step</c>／<c>pattern</c>）仍按"外层非默认、内层还是默认"近似，
+        /// 差别依旧只落在"内层显式写成默认值"那一格，登记在 <c>C224</c>。
+        /// ⚠️ **§367 时效标注**：旧版写「本仓的 <see cref="SchemaMeta"/> 分不出没写与写成了默认值，
+        /// 于是改成外层非默认、内层还是默认」，那是 §163 快照，按 §337 保留作历史。
         /// </remarks>
         private static bool PropagatesMetadata(SchemaMeta outer, SchemaMeta inner) =>
             (outer.Required && !inner.Required)
             || (outer.Loose && !inner.Loose)
             || (outer.Volatile && !inner.Volatile)
-            || (outer.Default is not null && inner.Default is null)
+            || (outer.Default is not null && !inner.HasDefault)
             || (outer.Min is not null && inner.Min is null)
             || (outer.Max is not null && inner.Max is null)
             || (outer.Step is not null && inner.Step is null)
@@ -718,7 +728,12 @@ public sealed class SchemaProjector
 
             var fallbackOk = false;
             object? fallback = null;
-            if (working.Default is not null)
+            // ⚠️ §367 / `C224`：上游是 `meta.default === undefined ? undefined : annotation(meta.default, 'default')`
+            // ——**显式 null 也要写出 `default: null`**。本仓旧版用 `Default is not null`，把
+            // "写了 null" 当成 "没写"；现在判 `HasDefault`（有没有这个键），`Annotation(null, …)`
+            // 产出的就是 JSON null。`acceptsMissing` 那一支仍按 `Default is null` 判，
+            // 与上游 `meta.default == null` 一致，不因这一格改变。
+            if (working.HasDefault)
             {
                 var annotated = Annotation(working.Default, "default");
                 fallbackOk = annotated.Ok;

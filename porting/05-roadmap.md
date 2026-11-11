@@ -42480,3 +42480,109 @@ M4 影子表退化成「所有失败原因共用一个键」（`KeyOf` 恒返回
   跨边界降级记录未落地；上游 spec 支线余账仍 0；23 条 `gap`／361 条 `accepted`、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §367 —— `C224` 一格收口：`default` 键「写没写过」不再靠值猜
+
+**选片**：§366 收尾时余 23 条 `gap`，硬的几条（`C220`／`C229` 包加载器、`C215` 不可达分支、
+`C119` RPC 表面）都是输入缺口。按 §198 回头重判 `C224` 时发现它自己那句旧理由
+——「本仓的 `SchemaMeta` 是固定字段的 record，分不出『没设置』与『设成了默认值』」——
+**正是 §361 已经证伪过的同款**：给 `PtcRunResult` 加一格可选 `bool?` 显式标记就把两态分开，
+全仓 60 处构造点一处未改。逐格量改动面后确认这里更小：`SchemaMeta` 在 `src` 里只有
+7 处构造／赋值（`SchemaNode.cs` 四个天然默认值工厂、`Default()`、`MergeMeta`、两处 `with`），
+`SchemaResolver` 只读不构造 ⇒ 可以切成独立一片。
+
+**⚠️ 探针（先造再改，四档 + 旧写法对比）**：临时 `_Probe367Tests.cs` 从
+`SchemaProjector.Project` 真入口喂四档，输出写临时文件后删除：
+`explicitNull`（`Default(null)`）⇒ `hasDefault=False`、`acceptsMissing=Accepts`；
+`absent` ⇒ `False`；`withValue` ⇒ `True`；
+`merged`（lazy 外层 `Default("outer")`＋内层显式 `Default(null)`）⇒ `False`；
+`propagated` ⇒ 报 `lazy metadata propagation` limitation。
+落码后四档分别变成 `True`（值 `null`）／`False`／`True`／`True`（值 `null`）／不报。
+⚠️ **另做一次旧写法对比**（`_compare367.py` 临时把 `if (working.HasDefault)` 改回
+`if (working.Default is not null)` 再按字节还原）：「内层**完全没写** default」那一档
+在两种写法下都 `hasDefault=False`、`acceptsMissing=Unknown` —— 它是
+`PropagatesMetadata` 触发 limitation 后的既有保守路径，**不是本片改坏的**；
+于是按实测把 T3 的正对照换成「内层显式写非 null 值」那一档，不照抄预期。
+探针还用反射核过 `MergeMeta` 的真实输出（`default=outer hasDefault=True`），
+确认合并逻辑本身没问题。
+
+**上游依据**：`config-schema/projector.ts:385` 的
+`meta.default === undefined ? undefined : annotation(meta.default, 'default')`
+—— 键在不在取决于有没有写过，值完全可以是 `null`；`:389` 的
+`meta.default == null` 则把 `null` 与 `undefined` 同一支（所以 `acceptsMissing` 不变）；
+`:216` 的 `Object.hasOwn(meta,key) && !Object.hasOwn(next.meta,key)` 是 lazy 传播判断；
+`:222` 的 `{ ...meta, ...next.meta }` 是内层有键就覆盖、与值无关。
+
+**落码（3 个 `src` 文件 + 1 处测试注释）**：
+① `src/Dsh.Schema/ValidationOptions.cs` —— `SchemaMeta` 加可选
+`bool? DefaultPresent` 与只读 `HasDefault`（显式值压过推断），§361 同款，
+**全仓构造点一处不改**。
+② `src/Dsh.Schema/SchemaNode.cs` —— 四个天然默认值工厂（`object`／`dict` 的 `{}`、
+`array`／`tuple` 的 `[]`）与 `Default(object?)` 置位；`MergeMeta` 的 `Default` 从
+`inner.Default ?? outer.Default` 改成按 `inner.HasDefault` 判，并把 `DefaultPresent`
+一起合并（内层显式写成 `null` 时盖住外层的值，不再是一次静默的配置改写）。
+③ `src/Dsh.Boot.AppBoot/SchemaProjector.cs` —— 写出 `default` 的条件从
+`working.Default is not null` 改成 `working.HasDefault`（`Annotation(null, …)` 产出 JSON null）；
+`PropagatesMetadata` 的 default 那一支从 `inner.Default is null` 改成 `!inner.HasDefault`；
+`acceptsMissing` 那一支**逐字不动**。两处类注释与 `SchemaProjectorTests` 类头注释里
+「分不出没设置与设成了默认值」「七条上游 it 无法表达」按 §337 只加 §367 时效标注、
+保留原文并写明更正理由。
+⚠️ 其余七个 meta 键（`required`／`loose`／`volatile`／`min`／`max`／`step`／`pattern`）
+仍按「非默认」近似，本片**不**顺手给全字段加键位图 —— 那会把 `Dsh.Schema` 全仓工厂方法
+都拖进来，超出这一格。
+
+**判据（4 条，新文件 `ExplicitDefaultKeyTests.cs`，407 → **411**）**：
+T1 `WritesADefaultKeyForAnExplicitNullDefault` —— 三档各自跑完并逐位对比
+（显式 `null` 写 `default: null`／没写不写键／写值写值）；
+T2 `AnExplicitNullDefaultStillAcceptsMissingValues` —— 三档 `acceptsMissing` 仍是
+`Accepts`、零 limitation（挡「把缺席语义也一起改成按键判」）；
+T3 `AMergedInnerDefaultKeyWinsOverTheOuterValue` —— lazy 合并取内层的显式 `null`，
+配「内层写非 null 值时用内层值」的正对照；
+T4 `LazyMetadataPropagationUsesKeyPresenceNotDefaultness` —— 内层显式写成默认值时
+不报 limitation，配「内层真没写键时仍报」的正对照（挡「整条传播判断被废掉」）。
+
+**变异**（`_mut367.py`，4 条定向；跑 `Dsh.Boot.AppBoot.Tests` ＋ `Dsh.Schema.Tests` 两个 exe）：
+M1 写出退回只看值非 null ⇒ 红 T1／T3；
+M2 合并退回 `inner.Default ?? outer.Default` ⇒ **只红 T3**；
+M3 传播判断退回值是不是 null ⇒ 红 **T3／T4**（多报的那条 limitation 会把 T3 的
+lazy 合并也推回保守路径、连带不写 `default` 键，如实记 2 条，不冒充窄证据）；
+M4 `acceptsMissing` 也改成按键判 ⇒ **只红 T2**。
+`RED=4 GREEN=0`、逐条 `missed=[] extra=[]`、4/4 判据覆盖 ⇒ **`ALL DISCRIMINATING`**；
+两轮逐位一致、还原按字节回原，411／2／0 全绿。
+
+**结账口径**：`C224` **保持 `gap`**，绝不因为收了一支就标 `resolved` ——
+本地化 `description`（`{en, zh}`）、`badges`、`role` 第二参数、
+`extra('default', …)` 任意键、其余 meta 键的「没写 vs 写成默认值」、
+「抛非 `Error` 的 getter」与「声明不全的原生节点」仍不可表达（上游七条 `it` 大部分还在）。
+`what`／`cause`／`decision` 原文按 §337 保留并追加【§367 更正】，
+`test` 补上新判据落点，**不新增差异号、不改 `status`**。
+差异账 **404 条不变**（23 `gap`／361 `accepted`／20 `resolved`）。
+
+**第 235 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6135` / 5 / 0**（总 `6140`），逐行相加＝合计；
+与第 234 次逐格对撞 **`changed count: 1`**
+（`Dsh.Boot.AppBoot.Tests` 407 → 411），刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「类型表达不出来」是时点判断，不是永久结论**（§361 第二次应验）：
+  一格可选显式标记就能把「没写」与「写成默认值」分开，且构造点可以不改；
+  报「要改全仓工厂」之前先数一遍真实的构造点。
+- ⚠️ **属性组合 ≠ 固定单点**：显式 `null`／没写／写了值三档必须各自跑完并逐位对比；
+  只判其中一档时，「一律写」或「一律不写」都能全绿。
+- ⚠️ **单元判据 ≠ 入口判据**：`MergeMeta` 反射输出正确不等于投影写得出键；
+  四档都走 `SchemaProjector.Project` 真入口。
+- ⚠️ **正对照要按实测写形状**：「内层没写 default 时外层生效」这一档在 lazy 真入口下
+  因 limitation 保守路径不带键，落码前后同形；拿它当正对照会红得莫名其妙，
+  所以先做旧写法对比再换落点，不照抄预期、不 A/B 归因。
+- ⚠️ **收一支 ≠ 收整条**：`C224` 仍有六条不可表达，保持 `gap`；
+  只把已收口的那部分追加成时效标注，不把 `status` 改成 `resolved`。
+- ⚠️ **余账（如实）**：`C220`／`C229`（`profile-resolution` 包与包表 → 插件源）、
+  `C215`、`C119`、`C115`（复核后仍成立）、`C256`（`ValueTask.AsTask()` 契约冲突）、
+  `C264`／`C193`（输入缺口）、`Boot.cs` 接线与三个输入、`N006` AOT 发布构建、
+  终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+  其余七个 meta 键的键位图亦未收；上游 spec 支线余账仍 0；
+  23 条 `gap`／361 条 `accepted`、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
