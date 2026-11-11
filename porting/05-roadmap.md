@@ -43483,3 +43483,105 @@ M9 是「把上游 else 分支换成错误简化」的硬编码夹具变异，M1
 `N006` AOT 发布构建、终端实机编码验证、语法级禁裸 ToString 扫描、
 跨边界降级记录未落地；上游 spec 支线余账仍 0；
 h 账 1343／1754、B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §376 —— `C115` 保留面收口：把共享漏洞钉成可观察后果
+
+**选片**：§375 收尾提出两条路 —— 由用户决策 `C193` 的锚点，或「从 `C115`／`C361`
+这类形状差里找**新的可观察后果**」。用户回复「继续」而未指定锚点路径，
+按 §198「不擅自决定架构」**不碰 `C193`**，走后者。
+本片先逐格重判 `C361`：`ScopedCarrier.Admits` 的规则是「打了标的监听器只在
+标签命中派发键或其祖先时收到」；`SessionStore.Enter(Session, Context? caller)`
+**已经收了 `caller`**，而 §317 探针 ④ 实测「`caller` 传作用域 ctx／null／
+更深一层三档，路由逐位不变」—— 因为 `Enter` 用的是 `ScopeGraph.Of(_ctx)`。
+`ScopeGraph.Of` 沿 `Context.Parent` 找标签，`Scope.Mint(loopCtx, agent)` 铸出的
+agentCtx 确实有标签 ⇒ 理论上把取标签的 ctx 换成 `caller` 就能让两条公告对称。
+⚠️ **但这会推翻既有设计**：`SessionAnnouncementScopeRoutingTests.
+TheCallerContextCannotRerouteTheSessionAnnouncement` 明确钉住
+「`caller` 不参与路由」（`Assert.Equal(["root","root","root"], world.Seen)`），
+且 `AgentLoop.cs:887` 的 `_sessions.Enter(session)` **不传 caller** ⇒ 要一比一
+得同时改 `Enter`、`AgentLoop` 发布闭包、并重写那条判据。
+按 §198「不擅自改变既有设计决策」，与 `C193` 同属待决策项，**不落码**。
+⇒ 转向 `C115`。
+
+**选中的空格**：`C115.decision` 自承「唯一保留的共享面」是
+`BlockEndChunk.Block` 的开放 `ContentBlock`，理由写的是
+「插件加一个带 `IReadOnlyList` 的子类，这条共享就变成漏洞」，
+但**全仓没有一条判据把这个「潜在」钉成真入口后果** ——
+既有 `EveryContentBlockSubtypeIsOneTheLogShares` 只是静态守清单（生产程序集
+多一个具体子类就红），`MutatingTheCallersStreamRecordsAfterAppendDoesNotChangeTheLog`
+判的是紧凑记录与 `FinishChunk` 信封，`MutatingTheCallersContentList...`
+判的是消息内容列表。按 §317 `C361` 的先例「改钉它唯一可观察的后果，
+一行 `src` 都没动」，本片做**补判据片**：`src` **0 改动**、`C115` 保持 `gap`。
+
+**探针**（`_Probe376Tests.cs`，跑完即删）：测试程序集里造一个
+`ProbeBlock(List<object?> Items) : ContentBlock`，装进
+`RawChunkRecord(0, new BlockEndChunk(0, block))`，从 `Session.Append` 真入口
+提交 `AssistantAttemptEvent`，append 之后 `items.Add("late")`。
+实测 **`same=True items=before,late`** —— 日志里的 `Block` 与调用方是同一实例，
+改调用方列表日志跟着变，漏洞真实存在（`SessionEventSnapshot.DetachChunk`
+对 `BlockEndChunk` 显式返回同一实例）。
+
+**判据（4 条，新文件 `test/Dsh.Session.Tests/SharedBlockSurfaceTests.cs`，
+353 → **357**）**：
+T1 `ACustomContentBlockWithAMutableListStillSharesItWithTheLog` —— `Assert.Same`
+钉同一实例 + `Items` 逐位钉「日志跟着变」（断言落在**日志**而非 `Append` 返回值）；
+T2 `AKnownScalarBlockIsSharedButCannotBeMutated` —— 正对照：已知 `TextBlock`
+同样共享但字段全是标量 ⇒ 改不动，日志不变；
+T3 `AnUnknownChunkIsRejectedWhileAnUnknownBlockIsAccepted` —— 不对称的一格：
+未知 `StreamChunk` 被 `DetachChunk` 默认分支抛、未知 `ContentBlock` 却放行
+（本仓 chunk 有 fail-closed 门，block 只有构造后的静态守清单）；
+T4 `TheRecordIsDetachedButTheChunkInsideItIsNot` —— `Assert.NotSame(record, loggedRecord)`
+证明脱钩层确实跑过（`DetachStream` 重建了 `RawChunkRecord`），
+`Assert.Same(chunk, loggedChunk)` 与 `Assert.Same(block, loggedChunk.Block)`
+证明只漏了这一格。排除了「整条 `DetachStream` 被跳过」这种也能让前两条全绿的实现。
+⚠️ **类备注写明「这组判据记录的是缺陷，不是契约」**：将来真修掉共享面时
+要逐条改判据，别把它们当护栏。⚠️ 判重按观察点不按字段名，
+与三条既有判据逐一点名区分；每条都配正对照。
+
+**变异**（`_mut376.py`，4 条**反向**定向变异；跑 `Dsh.Session.Tests` 一个 exe）：
+判据记录的是缺陷，所以变异方向是「临时修掉 / 改掉这一面」让它红：
+M1 把 `BlockEndChunk` 从共享列表删掉、落 `DetachChunk` 默认分支抛 ⇒ 红 4 条（宽）；
+M2 `RawChunkRecord` 不重建 ⇒ 红 2 条 + 一条确定性 collateral
+（既有 `MutatingTheCallersStreamRecordsAfterAppendDoesNotChangeTheLog`，
+因 `FinishChunk.ReplayState` 不再脱钩而红，如实记）；
+M3 `DetachChunk` 默认分支不抛 ⇒ **只红 T3**；
+M4 只重建 chunk 不换 `Block` ⇒ **只红 T4**。
+`RED=4 GREEN=0`、逐条 `missed=[] extra=[]`、4/4 覆盖 ⇒
+**`ALL DISCRIMINATING`**、`problems=0`；两轮逐位一致、零 C294 偶发红、
+还原按字节回原，357／0／0 全绿。
+
+**结账口径**：`C115` **保持 `gap`** —— 本片只收「没人把这一面钉成可观察后果」
+的行为欠账，**没有修掉共享漏洞**，形状差仍在。
+`what`／`cause` 原文按 §337 保留，`decision` 追加【§376 更正】、
+`test` 补上新判据落点，**不新增差异号**；差异账 **404 条不变**，
+状态仍是 **21 `gap`／361 `accepted`／22 `resolved`**。
+⚠️ §375 对 `C361` 的判定「不是 `Enter` 一行能改」按本片实测补正为
+「`caller` 带标签但 `Enter` 刻意不用、既有判据明确钉住这个选择；
+对称化需同时改三处并推翻该判据，属架构选择」—— 结论（保持 `gap`）不变。
+
+**第 243 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6171` / 5 / 0**（总 `6176`），逐行相加＝合计；
+与第 242 次逐格对撞 **`changed count: 1`**
+（`Dsh.Session.Tests` 353 → 357），刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「潜在漏洞」要钉成「可观察后果」**：类型注释里写一句「插件加带列表的
+  子类就会出事」不等于判过；从 `Session.Append` 真入口造出那个子类、
+  append 后改调用方容器、断言日志跟着变，才算把差距落到格上（§317 同款）。
+- ⚠️ **记录缺陷的判据要写明「不是契约」**：否则将来修掉漏洞时会被当成
+  护栏而误判为回归。变异方向也要反过来 —— 临时修好它，看判据是否红。
+- ⚠️ **「同一处共享」有两面**：已知标量子类共享是**判过的安全结论**，
+  开放子类共享是**漏洞**。只判「共享」会把两者混成一格 ⇒ 必须配
+  「改不动」的正对照。
+- ⚠️ **否定断言配成功路径正对照**：`Assert.NotSame(record, loggedRecord)`
+  排除「整条脱钩被跳过」，否则「什么都不做」也能全绿。
+- ⚠️ **架构选择不擅自落码**：`C361` 的对称化会推翻既有
+  `TheCallerContextCannotRerouteTheSessionAnnouncement`；`C193` 的两条路
+  仍待用户决策。两者都不因「看起来能改」就动手。
+- ⚠️ **余账（如实）**：上表 21 条 `gap` 全在；`i18n`／`toJSON`、
+  `Boot.cs` 接线与三个输入、`N006` AOT 发布构建、终端实机编码验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  21 条 `gap`／361 条 `accepted`／22 条 `resolved`、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
