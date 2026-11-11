@@ -17,6 +17,12 @@ using Dsh.HomePaths;
 /// <c>LaunchEnvironment</c> 与 <c>installProxyFromEnvironment</c> 三个**本仓还没有**的东西
 /// （见 <c>05-roadmap.md</c> §148 与 §156）。把一整块当成一个依赖就会挡掉可做的半边，
 /// 这正是 §146 那条教训的第二次应用。
+/// ⚠️ **§370 时效标注**：上面「三个本仓还没有」是 §146 时点的快照，按 §337 保留作历史。
+/// <c>runProfile</c> 已落在 <c>RunProfile.cs</c>，<c>LaunchEnvironment</c> 已由
+/// <c>Prepare</c> 挂成服务；§370 又把 <c>composed.Resolution</c> 挂成
+/// <c>PluginPackages</c> 服务（只收「挂载并可读」这一支）。
+/// 仍缺的是 <c>PluginPackages</c> 完整的 <c>packageOf</c>／<c>replace</c>／<c>refresh</c>
+/// 能力面与它依赖的 <c>plugin.ts</c> 包加载器（<c>C220</c>／<c>C229</c> 仍为 <c>gap</c>）。
 /// </para>
 /// <para>
 /// <b>两处"必须每次重算"。</b> <see cref="HomePatchPath"/> 与

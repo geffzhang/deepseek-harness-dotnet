@@ -514,6 +514,120 @@ public sealed class RunProfileTests : IDisposable
         await ShutDownAsync(result);
     }
 
+    /// <summary>`C220` 的挂载判据：`Prepare` 之后 `ctx.get('pluginPackages')` 拿得到 compose 算出的包表。</summary>
+    /// <remarks>
+    /// <b>独立 oracle，不是从实现里读数。</b> 判据自己用同一份输入再 <c>ComposeProfile</c> 一次，
+    /// 逐位对撞 <c>RuntimeResolution</c> 的五个公开面；只判「服务不为空」时，
+    /// 「提供一个新建的空壳」也全绿。上游依据是
+    /// <c>profile-resolution-service.spec.ts:105</c> 的「exposes the installed one」。
+    /// </remarks>
+    [Fact]
+    public async Task ProvidesTheComposedResolutionThroughThePluginPackagesService()
+    {
+        var (home, options) = Stage();
+        PluginPackages? provided = null;
+
+        var result = await ProfileBoot.RunProfileAsync(options, Seams(
+            fakeBoot: ctx =>
+            {
+                provided = ctx.Get<PluginPackages>(PluginPackages.ServiceName, strict: false);
+                ctx.Provide(Loader.ServiceName, new object());
+                return Task.FromResult(ctx);
+            }));
+
+        Assert.NotNull(provided);
+        var installed = Assert.IsType<ProfileRuntimeResolution>(provided.Resolution);
+
+        var expected = ProfileBoot.ComposeProfile(
+            options.Profile,
+            options.PatchFiles,
+            options.InstallAnchor,
+            options.RuntimeVersion,
+            home: home).Resolution;
+
+        Assert.Equal(expected.ProfilesDir, installed.ProfilesDir);
+        Assert.Equal(expected.ProfileDir, installed.ProfileDir);
+        Assert.Equal(expected.LocalPackageNames, installed.LocalPackageNames);
+        Assert.Equal(expected.Entries, installed.Entries);
+        Assert.Equal(expected.LinkedRoots, installed.LinkedRoots);
+
+        await ShutDownAsync(result);
+    }
+
+    /// <summary>缺席档与在场档逐位对比：两档都挂得上服务，只有 <c>Resolution</c> 分叉。</summary>
+    /// <remarks>
+    /// 上游 <c>PluginPackagesConfig.resolution?</c> 省略时「让 Node 自己解析包」，
+    /// 服务本身仍在。只判其中一档时「一律 null」或「一律造个默认表」都能全绿。
+    /// </remarks>
+    [Fact]
+    public void AnAbsentResolutionIsVisibleAsNullWhileAnInstalledOneIsNot()
+    {
+        var (home, options) = Stage();
+        var installed = ProfileBoot.ComposeProfile(
+            options.Profile,
+            options.PatchFiles,
+            options.InstallAnchor,
+            options.RuntimeVersion,
+            home: home).Resolution;
+
+        var bareCtx = new Context();
+        var bare = new PluginPackages(bareCtx, null);
+        Assert.Null(bare.Resolution);
+        Assert.Same(bare, bareCtx.Get<PluginPackages>(PluginPackages.ServiceName, strict: false));
+
+        var loadedCtx = new Context();
+        var loaded = new PluginPackages(loadedCtx, installed);
+        Assert.Same(installed, loaded.Resolution);
+        Assert.Same(loaded, loadedCtx.Get<PluginPackages>(PluginPackages.ServiceName, strict: false));
+        Assert.NotSame(bare, loaded);
+
+        Assert.Equal(
+            new[] { false, true },
+            new[] { bare.Resolution is not null, loaded.Resolution is not null });
+    }
+
+    /// <summary>同一个宿主里两次读共享同一份服务与同一份包表（不是每次 new 一个）。</summary>
+    /// <remarks>正对照是「两份宿主各自挂各自的服务」——少了它，「一律返回同一个静态实例」也全绿。</remarks>
+    [Fact]
+    public async Task RepeatedReadsShareTheSamePublishedServiceInOneHost()
+    {
+        var (_, options) = Stage();
+        PluginPackages? first = null;
+        PluginPackages? second = null;
+
+        var result = await ProfileBoot.RunProfileAsync(options, Seams(
+            fakeBoot: ctx =>
+            {
+                first = ctx.Get<PluginPackages>(PluginPackages.ServiceName, strict: false);
+                second = ctx.Get<PluginPackages>(PluginPackages.ServiceName, strict: false);
+                ctx.Provide(Loader.ServiceName, new object());
+                return Task.FromResult(ctx);
+            }));
+
+        Assert.NotNull(first);
+        Assert.Same(first, second);
+        Assert.Same(first.Resolution, second!.Resolution);
+
+        // 正对照：另一份宿主在挂载之前读不到，挂载之后读到的是**自己**那个实例。
+        var other = new Context();
+        Assert.Null(other.Get<PluginPackages>(PluginPackages.ServiceName, strict: false));
+        var otherPackages = new PluginPackages(other, first.Resolution);
+        Assert.Same(otherPackages, other.Get<PluginPackages>(PluginPackages.ServiceName, strict: false));
+        Assert.NotSame(first, otherPackages);
+        await ShutDownAsync(result);
+    }
+
+    /// <summary>服务名沿用上游字面量，按名字（而不是按常量）也读得到。</summary>
+    /// <remarks>前三条都用 <c>PluginPackages.ServiceName</c>，改错名字它们会跟着一起改；这条用字面量钉住。</remarks>
+    [Fact]
+    public void TheServiceNameMatchesTheUpstreamLiteral()
+    {
+        Assert.Equal("pluginPackages", PluginPackages.ServiceName);
+        var ctx = new Context();
+        var packages = new PluginPackages(ctx, null);
+        Assert.Same(packages, ctx.Get<PluginPackages>("pluginPackages", strict: false));
+    }
+
     // ── 夹具 ────────────────────────────────────────────────────────────────────
 
     /// <summary>造一份能跑通的启动输入（空的具名 profile ＋ 空安装锚点）。</summary>

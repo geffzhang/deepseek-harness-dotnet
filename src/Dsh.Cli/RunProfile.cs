@@ -358,9 +358,21 @@ public static partial class ProfileBoot
                     // 任何配置条目挂载之前：所有插件从同一份不可变快照里解析启动期环境值。
                     hostCtx.Provide(LaunchEnvironment.ServiceKey, options.Environment);
 
+                    // ⚠️ §370 / `C220`：上游 `await hostCtx.plugin(PluginPackages, { resolution })` 的
+                    // 「挂载」这一半在这里落地——把 compose 算出的**同一份** Resolution 挂成服务，
+                    // 让 `ctx.get('pluginPackages')` 拿得到。上游
+                    // `profile-resolution-service.spec.ts:105` 判的正是「exposes the installed one」。
+                    // 不实现 `packageOf`／`replace`／`refresh`：那半依赖 `plugin.ts` 包加载器与
+                    // worker resolution（`C229`），本片不写空壳假装移植。
+                    _ = new PluginPackages(hostCtx, composed.Resolution);
+
                     // ⚠️ `C220`：上游在这里还有一句 `await hostCtx.plugin(PluginPackages, { resolution })`。
                     // 那个服务是 `profile-resolution/` 包的入口，本仓没有移植它，也没有消费者
                     // ——`composed.Resolution` 算得出来，但没人读。**这一行是缺的，不是省略的**。
+                    // ⚠️ **§370 时效标注**：上面三句是 §356 时点的快照，按 §337 保留作历史。
+                    // 「没有消费者／这一行是缺的」已由 §370 收口「挂载并可读」这一支；
+                    // 整个 `profile-resolution/` 服务面（`packageOf`／`replace`／`refresh`）
+                    // 仍缺，`C220` 因此保持 `gap`。
 
                     Cmdline.Provide(hostCtx, new CmdlineHost(
                         options.Args,

@@ -42821,3 +42821,102 @@ M5 去掉「没装载」闸门 ⇒ **只红 T1／T4**（最窄）。
   `role` 第二参数／任意 meta 键／其余键位图／两条畸形输入；上游 spec 支线余账仍 0；
   23 条 `gap`／361 条 `accepted`、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §370 —— `C220` 一支收口：`composed.Resolution` 挂成 `PluginPackages` 服务
+
+**选片**：§369 收尾点名 `C313`／`C315`／`C143` 三条「等消费者／服务落地」的时点判断，
+本片按 §198 逐格量到生产守卫，**三条都是真空格**：
+① `C313` —— `PtcRunRequest.SandboxPolicy` 在 `src/` 只有生产者
+（`PtcRunBridge.cs:185` 的 `SandboxPolicy: _policy`），**零读取者**；
+`SandboxExecutionPolicy` 在 L4 的 `Dsh.Sandbox.Escalation`，而 `Dsh.Ptc.Runtime`
+按分层引不到它，两个 provider 未移植 ⇒ 现在收窄只能靠猜；
+② `C315` —— `IWorkingDirectorySeam` 只有接口，`src/` **零实现**
+（所有实现都是测试替身），消费者是 `ToolRuntime.cs:713`／`:1926`；
+按 §366「有真实生产者才发动」，落一个空服务是造接缝，不做；
+③ `C143` —— `CurrentSessionMessageProjections` 仍是空表，唯一消费者
+`JsonlGeneration.cs:1359`，`imageOffloadProjection` 依赖未移植的包。
+顺手核同族的 **`C220`**，发现它是 §369 刚收口的 `C264` 的**同款空格**：
+`RunProfile.cs` 的 `Prepare` 里明写「`composed.Resolution` 算得出来，但没人读。
+**这一行是缺的，不是省略的**」；而 `Prepare` 本来就在「任何配置条目挂载之前」
+Provide 了 profileContext／启动环境快照／命令行三样服务，上游
+`await hostCtx.plugin(PluginPackages, { resolution })` 的「挂载并可读」这一半
+不需要整条 `profile-resolution/` 包。
+
+**上游依据**：`packages/boot/app-boot/src/profile-resolution/service.ts:60` 的
+`PluginPackages extends Service`（`super(ctx, 'pluginPackages')`、
+`PluginPackagesConfig.resolution?` 可省略、`get resolution()` 可空）；
+`tests/profile-resolution-service.spec.ts:105` 把「absent resolution」与
+「exposes the installed one」两档并排判。
+
+**落码（新建 1 个 `src` 文件 + 1 行装载 + 2 处注释）**：
+① `src/Dsh.Boot.AppBoot/PluginPackages.cs` —— 最小服务面：
+`ServiceName` 常量、可空的 `Resolution`、构造里 `ctx.Provide(ServiceName, this)`。
+⚠️ **不写空壳方法**：上游的 `packageOf`／`replace`／`refresh` 依赖 `plugin.ts`
+的运行时包加载器与 worker resolution（`C229`），本仓没有 ⇒ 不假装等价。
+② `src/Dsh.Cli/RunProfile.cs` —— `Prepare` 加一行
+`_ = new PluginPackages(hostCtx, composed.Resolution);`，挂的是 compose 算出的
+**同一份**表，不是重算、也不是复制。
+③ `RunProfile.cs` 的 `⚠️ C220` 原注与 `ProfileBoot.cs:16` 那句
+「三个本仓还没有」按 §337 只加 §370 时效标注、保留历史措辞。
+
+**判据（4 条，加在既有 `RunProfileTests.cs`，73 → **77**）**：
+⚠️ **复用类里已有的私有 `Stage()`／`Seams()`／`ShutDownAsync()`，不复制一份夹具**
+（§198「换落点不补夹具」）。
+T1 `ProvidesTheComposedResolutionThroughThePluginPackagesService` —— 走
+`ProfileBoot.RunProfileAsync` 真入口，并用**独立 oracle**（判据自己按同一份输入
+`ProfileBoot.ComposeProfile` 重算）逐位对撞 `RuntimeResolution` 的五个公开面
+（`ProfilesDir`／`ProfileDir`／`LocalPackageNames`／`Entries`／`LinkedRoots`）；
+只判「服务不为空」时「提供一个新建空壳」也全绿；
+T2 `AnAbsentResolutionIsVisibleAsNullWhileAnInstalledOneIsNot` —— 缺席／在场
+两档逐位对比，两档都挂得上服务、只有 `Resolution` 分叉；
+T3 `RepeatedReadsShareTheSamePublishedServiceInOneHost` —— 同一宿主两次读
+`Assert.Same`，正对照是另一份宿主挂载前读不到、挂载后读到**自己**那个实例；
+T4 `TheServiceNameMatchesTheUpstreamLiteral` —— 前三条都用
+`PluginPackages.ServiceName` 常量，改错名字会跟着一起改全绿 ⇒ 这条用上游
+字面量 `"pluginPackages"` 按名钉住。
+⚠️ **两处按实测修**：① `ComposeProfile` 是 `public static partial class ProfileBoot`
+的方法而不是 `ProfileComposition`（首版 CS0103）；② T3 首版写出一条恒真断言
+（`Assert.Same(first, … first …)`），按 §198「死断言」换成另一份宿主的正对照。
+
+**变异**（`_mut370.py`，5 条定向；跑 `Dsh.Cli.Tests` 一个 exe）：
+M1 `Prepare` 不挂载 ⇒ 红 T1／T3；
+M2 服务名改错 ⇒ **只红 T4**（最窄）；
+M3 构造里不 `Provide` ⇒ 红 4 条（宽）；
+M4 `Resolution` 一律 `null` ⇒ 红 T1／T2；
+M5 挂载时传 `null` ⇒ **只红 T1**（最窄）。
+`RED=5 GREEN=0`、逐条 `missed=[] extra=[]`、4/4 判据覆盖 ⇒ **`ALL DISCRIMINATING`**；
+两轮逐位一致、零 C294 偶发红、还原按字节回原，77／0／0 全绿。
+
+**结账口径**：`C220` **保持 `gap`** —— 构造上少的那个服务的**完整能力面**
+（`packageOf`／`replace`／`refresh`、worker resolution、`plugin.ts` 包加载器）
+仍缺（与 `C229` 同族）；本片只收「把算好的包表挂成服务、`ctx.get(...)` 读得到」这一支。
+`what`／`decision` 原文按 §337 保留并追加【§370 更正】，`test` **从空补齐**新判据落点，
+**不新增差异号、不改 `status`**。差异账 **404 条不变**
+（23 `gap`／361 `accepted`／20 `resolved`）。
+
+**第 238 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6148` / 5 / 0**（总 `6153`），逐行相加＝合计；
+与第 237 次逐格对撞 **`changed count: 1`**
+（`Dsh.Cli.Tests` 73 → 77），刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「等消费者／服务落地」要逐格量到生产守卫**：三条候选确认是真空格
+  （零读取者／零实现／依赖未移植包），重判不等于翻案；§369 教训第二次应验。
+- ⚠️ **同一族「算出来没人读」是时点判断**：`C264`（`Parse` 零调用方）与
+  `C220`（`Resolution` 没人读）连中两次，两者都靠「本来就有的 `Provide` 装载接缝」收口，
+  都不需要等整条 B4。
+- ⚠️ **判据复用既有夹具，不复制一份**：`RunProfileTests` 的私有 `Stage()`／`Seams()`
+  已经在真入口上（`Seams.Boot` 先跑 `bootOptions.Prepare(ctx)`），换落点比重搭夹具诚实。
+- ⚠️ **用常量读服务的判据要配一条字面量判据**：不然改错服务名，所有按常量读的
+  判据会跟着一起改、集体假绿。
+- ⚠️ **独立 oracle ≠ 从实现读数**：T1 自己重算一遍 compose 再逐位对撞五个公开面；
+  只判「非空」或「类型对」都挡不住空壳。
+- ⚠️ **余账（如实）**：`C220`／`C229`（`profile-resolution` 包加载器与包表 → 插件源）、
+  `C215`、`C119`、`C115`、`C256`、`C083`、`C264`／`C193`（输入缺口）、
+  `C313`／`C315`／`C143`（本片复核后仍成立）、`C224` 的 `role` 第二参数／任意 meta 键／
+  其余键位图／两条畸形输入、`Boot.cs` 接线与三个输入、`N006` AOT 发布构建、
+  终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+  上游 spec 支线余账仍 0；23 条 `gap`／361 条 `accepted`、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
