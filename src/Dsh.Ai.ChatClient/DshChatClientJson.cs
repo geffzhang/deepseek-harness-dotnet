@@ -16,6 +16,15 @@ namespace Dsh.Ai.ChatClient;
 /// 归 <see cref="DshChatClientErrorCodes.UnsupportedRequest"/>。
 /// 合并成一个码会让调用方无法区分"换个类型再试"与"这份数据有问题"。
 /// </para>
+/// <para>
+/// ⚠️ **§364 时效标注**：上一段把 <see cref="ContainerJsonFailureKind.TooDeep"/> 说成
+/// 「这份输入本身的形状不可接受」，那是旧版同时承担「深度超限」与「环」时的措辞 ——
+/// 旧版 <c>MaxDepth = 64</c>，65 层起就被拒。§364 取消上限之后 <c>TooDeep</c>
+/// **只表示循环引用**（<c>Describe()</c> 相应改成 <c>contains a cycle</c>），
+/// 5,000 层的合法深树现在逐字进请求。上面两段原文保留作历史，
+/// 但异常摘要里的「嵌套过深」已按实测更正为「循环引用」。
+/// 两个错误码字面量与句尾 <c>refusing rather than overflowing the stack</c> 逐字不变。
+/// </para>
 /// </remarks>
 internal static class DshChatClientJson
 {
@@ -23,7 +32,7 @@ internal static class DshChatClientJson
     /// <param name="value">值。</param>
     /// <param name="what">用于错误消息的说明（比如 <c>tool-call arguments</c>）。</param>
     /// <returns>JSON 文本。</returns>
-    /// <exception cref="DshChatClientException">遇到不认识的 CLR 类型或嵌套过深。</exception>
+    /// <exception cref="DshChatClientException">遇到不认识的 CLR 类型或值里出现循环引用。</exception>
     public static string Write(object? value, string what)
     {
         if (ContainerJson.TryEncode(value, out var json, out var failure))

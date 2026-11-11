@@ -3,72 +3,37 @@ namespace Dsh.Ai.ChatClient.Tests;
 using Microsoft.Extensions.AI;
 
 /// <summary>
-/// 差异账 <c>C333</c> 的行为判据欠账：**工具结果**那一支出站渲染停在 64 层。
-/// 在 <c>ChatRequestProjection</c> 真入口上逐格钉住边界、拒绝文案与两类失败的方向
-/// （上游同一棵 5,000 层树在会话侧能派发、能落盘、能写盘读回，见
-/// <c>Dsh.Tools.Tests/RunCodeDeepArgumentsTests.cs</c>、
-/// <c>Dsh.Session.Json.Tests/ClrJsonTests.cs</c>、
-/// <c>Dsh.Session.Tests/SessionEventSnapshotTests.cs</c>）。
+/// §364 / <c>C333</c> 结账：出站请求不再停在 64 层，但环与不透明类型仍分两个码拒。
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>选片（§198 第三十五次回头重判，差异账 <c>gap</c> 逐格复核第七片）。</b>
-/// §317 后仍是 <b>404 条 = 361 accepted／29 gap／14 resolved</b>。
-/// <c>C333</c> 的 <c>test</c> 停在「规划：test/Dsh.Ai.Tests 加一条（5,000 层工具结果经
-/// <c>ContainerJson</c> 渲染）」，但 <c>ContainerJsonTests</c> 的深度边界、
-/// <c>RequestProjectionTests</c> 的超深拒绝早就落码 ⇒ 账本自相矛盾。
-/// §312 还把 <c>C333</c> 归到「收口要改生产代码，与『<c>src</c> 0 改动』冲突」的一类，
-/// 而 §317 刚把同一句对 <c>C361</c> 证伪过。按 §198「旧判断被证伪后回头重判它压住的
-/// 其它族」逐格核：<b>消除 64 层上限确实要改生产代码</b>（这一句对 <c>C333</c> 仍成立），
-/// 但「<c>test</c> 停在规划」这一半不需要 —— 欠的是真入口判据。
+/// <b>旧判断被证伪。</b> §318 的三条判据逐字钉住「64 层恰好进请求、65 层起一律
+/// <c>TooDeep</c>」，<c>C333.decision</c> 据此把 64 层上限当成「有独立失败语义、要保留」。
+/// 实测把两件事混了：<c>ContainerJsonFailureKind.TooDeep</c> 同时承担「深度超限」与
+/// 「循环引用」，而环完全可以由显式栈 + 祖先集合独立检测。§224（写侧）、§362（比较器）、
+/// §363（读侧）都改成了显式栈，出站这最后一处没有理由继续把合法深树判成坏数据。
+/// 上游这一格是 <c>JSON.stringify</c>，深度只受内存限制。
 /// </para>
 /// <para>
-/// <b>⚠️ 判重逐一点名（判据单位＝观察点）。</b>
-/// ① <c>Dsh.Ai.Tests/ContainerJsonTests.cs</c> 四条是**单元**判据
-/// （<c>TryEncode</c> 的 64/65 边界、循环引用、原子性），从不进 <c>ChatRequestProjection</c>；
-/// ② <c>RequestProjectionTests.Project_WhenToolArgumentsNestTooDeeply_…</c> 与
-/// <c>…ContainOpaqueType_…</c> 判的是**工具参数**支
-/// （<c>FunctionCallContent</c> → <c>"tool-call arguments"</c>），不是
-/// <c>ChatRequestProjection.cs:385</c> 的**工具结果**支
-/// （<c>FunctionResultContent</c> → <c>"tool result"</c>）；
-/// ③ <c>Project_WhenToolMessageHasOneResult_…</c> 只用字符串结果，不碰非字符串渲染；
-/// ④ <c>ClrJsonTests</c>／<c>SessionEventSnapshotTests</c> 判的是会话侧「深度不设限」，
-/// 与出站侧是两条独立路径（单元判据 ≠ 入口判据、同一条接缝 ≠ 同一格观察点）。
-/// <b>全仓没有「5,000 层工具结果经 <c>RenderResult</c> → <c>DshChatClientJson</c> →
-/// <c>ContainerJson</c> → provider 请求」这条真入口链。</b>
+/// <b>⚠️ 两道门。</b> 探针实测：只拆掉本仓的 64 上限还不够，
+/// <c>Utf8JsonWriter</c> 默认在第 1001 层抛
+/// <c>CurrentDepth (1000) is equal to or larger than the maximum allowed depth</c>；
+/// 只有 <c>JsonWriterOptions.MaxDepth = int.MaxValue</c> 能写满 5,000 层
+/// （<c>SkipValidation</c> 一样被拦）。所以本文件的 5,000 层判据同时守住两道门。
 /// </para>
 /// <para>
-/// <b>探针先于判据（§305）实测</b>（临时 <c>_Probe318.cs</c>，跑完即删、未进交付 diff）：
-/// <c>ContainerJson.MaxDepth = 64</c>；64 层恰好进请求、65 层起（含 100／5,000）
-/// 一律 <c>TooDeep</c> ⇒ <c>DSH_CHAT_CLIENT_UNSUPPORTED_REQUEST</c>，
-/// 文案逐字 <c>tool result nests deeper than 64 levels (or contains a cycle); refusing
-/// rather than overflowing the stack</c>；<c>failure.Depth</c> 实测是 <b>65</b>
-/// （守卫在第 65 层短路，不是 5,000，按实测写形状）；循环引用走同一码、
-/// 不可序列化类型走 <c>DSH_CHAT_CLIENT_UNSUPPORTED_CONTENT</c>；
-/// 工具参数支的文案前缀是 <c>tool-call arguments</c>。
-/// ⚠️ 旧 <c>decision</c> 写「<c>TooDeep</c> 映射成 provider 侧的
-/// <c>UNSUPPORTED_CONTENT</c>／<c>INVALID_REQUEST</c> 两个不同错误码」与当前代码不符：
-/// 本层是 <c>UNSUPPORTED_REQUEST</c>／<c>UNSUPPORTED_CONTENT</c>，
-/// <c>DeepSeekWire.WriteTool</c> 的 schema 落点才是 <c>UNSUPPORTED_CONTENT</c>。
-/// </para>
-/// <para>
-/// <b>形状差（写明等价物、改钉等价后果、不新增号）。</b>
-/// 上游这一格是 <c>JSON.stringify</c>、深度只受内存限制；本仓
-/// <c>ContainerJson</c> 保留 <c>MaxDepth = 64</c>，且它有独立的失败语义
-/// （<c>TooDeep</c> 与 <c>OpaqueType</c> 映射成两个不同码）。
-/// 上限仍在 ⇒ <c>C333</c> **保持 <c>gap</c>**，本片只收口
-/// 「<c>test</c> 停在规划」的行为判据欠账，不虚报形状一比一
-/// （<c>C363</c>／<c>C324</c>／<c>C357</c>／<c>C361</c> 同口径）。
-/// 期望值用逐字字面量，不拿 <c>ContainerJson.MaxDepth</c>／
-/// <c>DshChatClientErrorCodes.*</c> 当 oracle —— 改常量会让期望与实际一起变。
+/// <b>⌗ 三条按观察面拆开，各配正对照。</b> T1 只钉对象支 5,000 层进请求、
+/// T2 只钉数组支（两条容器支各判一次）、T3 只钉环与不透明类型仍是两个相反方向的码。
+/// 期望值用逐字字面量，不拿 <c>ContainerJsonFailureKind</c>／
+/// <c>DshChatClientErrorCodes.*</c> 当 oracle。
 /// </para>
 /// </remarks>
 public sealed class OutboundToolResultDepthTests
 {
     private const string Provider = "deepseek";
 
-    /// <summary>出站编码器拒绝时的逐字文案（上游没有对应物，按实测抄本仓字面量）。</summary>
-    private const string TooDeepText = "nests deeper than 64 levels (or contains a cycle)";
+    /// <summary>环的逐字文案（§364 后 <c>TooDeep</c> 只剩这一种成因）。</summary>
+    private const string CycleText = "contains a cycle";
 
     /// <summary>拒绝而不是栈溢出的那一句。</summary>
     private const string RefusalText = "refusing rather than overflowing the stack";
@@ -80,7 +45,7 @@ public sealed class OutboundToolResultDepthTests
     private const string UnsupportedContent = "DSH_CHAT_CLIENT_UNSUPPORTED_CONTENT";
 
     /// <summary>造一棵指定深度的字典树，叶子是给定值。</summary>
-    private static Dictionary<string, object?> Nested(int depth, object? leaf)
+    private static Dictionary<string, object?> NestedObject(int depth, object? leaf)
     {
         var root = new Dictionary<string, object?>(StringComparer.Ordinal);
         var cursor = root;
@@ -92,6 +57,22 @@ public sealed class OutboundToolResultDepthTests
         }
 
         cursor["n"] = leaf;
+        return root;
+    }
+
+    /// <summary>造一棵指定深度的数组树，叶子是给定值。</summary>
+    private static List<object?> NestedArray(int depth, object? leaf)
+    {
+        var root = new List<object?>();
+        var cursor = root;
+        for (var level = 0; level < depth - 1; level++)
+        {
+            var next = new List<object?>();
+            cursor.Add(next);
+            cursor = next;
+        }
+
+        cursor.Add(leaf);
         return root;
     }
 
@@ -110,95 +91,99 @@ public sealed class OutboundToolResultDepthTests
             Assert.Single(
                 Assert.IsType<ToolResultMessage>(Assert.Single(request.Messages)).Content)).Text;
 
-    /// <summary>
-    /// 5,000 层的工具结果：会话侧那棵合法树到了出站这一层被拒，
-    /// 拒绝的位置是第 65 层守卫、不是第 5,000 层；截到 64 层的同一棵树能进请求。
-    /// </summary>
+    /// <summary>§364 / T1：5,000 层对象树工具结果真的写进 provider 请求。</summary>
+    /// <returns>判据的完成。</returns>
+    /// <remarks>
+    /// 旧版这条断言 <c>TryEncode</c> 返回 false、<c>failure.Depth == 65</c>、
+    /// 真入口抛 <c>UNSUPPORTED_REQUEST</c>。现在逐字钉住整棵树落进请求：
+    /// 开头、叶子、5,000 个右花括号，一个都不能少（挡「静默截断」）。
+    /// </remarks>
     [Fact]
-    public void AFiveThousandLevelToolResultIsRejectedOnlyWhenItReachesTheOutboundRequest()
+    public void AFiveThousandLevelObjectToolResultNowReachesTheProviderRequest()
     {
-        var deep = Nested(5_000, "leaf");
+        var deep = NestedObject(5_000, "leaf");
 
-        // 同一棵 CLR 树：出站编码器在第 65 层短路（按实测，不照抄深度数字）。
-        Assert.False(ContainerJson.TryEncode(deep, out var json, out var failure));
-        Assert.Equal(string.Empty, json);
-        Assert.Equal(ContainerJsonFailureKind.TooDeep, failure!.Kind);
-        Assert.Equal(65, failure.Depth);
-        Assert.Contains(TooDeepText, failure.Describe(), StringComparison.Ordinal);
+        Assert.True(ContainerJson.TryEncode(deep, out var json, out var failure), failure?.Describe());
+        Assert.Contains("\"leaf\"", json, StringComparison.Ordinal);
 
-        // 真入口：工具结果（不是工具参数）经 RenderResult 落到同一个编码器。
-        var error = Assert.Throws<DshChatClientException>(() => Project(deep));
-        Assert.Equal(UnsupportedRequest, error.Code);
-        Assert.StartsWith("tool result ", error.Message);
-        Assert.Contains(TooDeepText, error.Message, StringComparison.Ordinal);
-        Assert.Contains(RefusalText, error.Message, StringComparison.Ordinal);
-        Assert.False(error.Message.Contains("tool-call arguments", StringComparison.Ordinal));
-
-        // 正对照：不是值坏了、是深度；截到 64 层的同一棵树真的进请求。
-        var atLimit = Nested(64, "leaf");
-        Assert.True(ContainerJson.TryEncode(atLimit, out _, out _));
-        Assert.Contains("leaf", ToolText(Project(atLimit)), StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// 边界两档各自跑完并对比：64 层恰好能写进 provider 请求、65 层被拒；
-    /// 配浅值成功路径正对照，排除「整条投影被废掉」的假绿。
-    /// </summary>
-    [Fact]
-    public void TheOutboundBoundaryAcceptsExactlySixtyFourLevelsAndRefusesSixtyFive()
-    {
-        var atLimit = Nested(64, "leaf");
-        var overLimit = Nested(65, "leaf");
-
-        Assert.True(ContainerJson.TryEncode(atLimit, out var atJson, out _));
-        Assert.Contains("leaf", atJson, StringComparison.Ordinal);
-        Assert.False(ContainerJson.TryEncode(overLimit, out _, out var overFailure));
-        Assert.Equal(ContainerJsonFailureKind.TooDeep, overFailure!.Kind);
-
-        // 64 层：文本真的落在请求的那条 ToolResultMessage 上（位置也是判据）。
-        var accepted = ToolText(Project(atLimit));
-        Assert.StartsWith("{\"n\":", accepted);
-        // ⚠️ 实测：64 层字典的文本以 64 个右花括号收尾（叶子在中间）。
-        // 逐位数钉住「整棵树都写进了 provider 请求」，不是被静默截断。
-        Assert.EndsWith(new string('}', 64), accepted);
+        var accepted = ToolText(Project(deep));
+        Assert.StartsWith("{\"n\":", accepted, StringComparison.Ordinal);
         Assert.Contains("\"leaf\"", accepted, StringComparison.Ordinal);
-        Assert.DoesNotContain(TooDeepText, accepted);
+        Assert.EndsWith(new string('}', 5_000), accepted, StringComparison.Ordinal);
+        Assert.DoesNotContain(CycleText, accepted, StringComparison.Ordinal);
 
-        // 65 层：同一个入口换成明确拒绝。
-        var error = Assert.Throws<DshChatClientException>(() => Project(overLimit));
-        Assert.Equal(UnsupportedRequest, error.Code);
-        Assert.Contains(TooDeepText, error.Message, StringComparison.Ordinal);
-
-        // 成功路径正对照：浅的非字符串结果按 JSON 落文本，逐字可读。
+        // 正对照：浅的非字符串结果按 JSON 落文本，逐字可读。
         var plain = new Dictionary<string, object?>(StringComparer.Ordinal) { ["ok"] = true };
         Assert.Equal("{\"ok\":true}", ToolText(Project(plain)));
     }
 
-    /// <summary>
-    /// 工具结果支的两类失败保持相反方向：循环引用（<c>TooDeep</c>）与
-    /// 不可序列化类型（<c>OpaqueType</c>）落到两个不同的码、两句不同的文案，
-    /// 且两支都不冒充工具参数支的 <c>tool-call arguments</c>。
-    /// </summary>
+    /// <summary>§364 / T2：数组支同样 5,000 层进请求（两条容器支各判一次）。</summary>
+    /// <returns>判据的完成。</returns>
     [Fact]
-    public void TooDeepAndOpaqueToolResultsKeepOppositeOutboundCodes()
+    public void AFiveThousandLevelArrayToolResultNowReachesTheProviderRequest()
+    {
+        var deep = NestedArray(5_000, "leaf");
+
+        Assert.True(ContainerJson.TryEncode(deep, out _, out _));
+
+        var accepted = ToolText(Project(deep));
+        Assert.StartsWith("[[[[", accepted, StringComparison.Ordinal);
+        Assert.Contains("\"leaf\"", accepted, StringComparison.Ordinal);
+        Assert.EndsWith(new string(']', 5_000), accepted, StringComparison.Ordinal);
+
+        // 正对照：浅数组逐字可读。
+        Assert.Equal("[1,2]", ToolText(Project(new List<object?> { 1, 2 })));
+    }
+
+    /// <summary>§364：环埋在 5,000 层深处仍要被抓出来，不是只在浅层有效。</summary>
+    /// <returns>判据的完成。</returns>
+    /// <remarks>
+    /// 显式栈的祖先集合必须一路跟着路径走；若只在浅层判环、或把「深」当成拒绝理由，
+    /// 这条会绿得有理。正对照用同一深度、叶子是标量的树。
+    /// </remarks>
+    [Fact]
+    public void ACycleBuriedFiveThousandLevelsDeepIsStillRejected()
+    {
+        var cycle = new List<object?>();
+        cycle.Add(cycle);
+
+        var deep = NestedArray(5_000, cycle);
+        var error = Assert.Throws<DshChatClientException>(() => Project(deep));
+        Assert.Equal(UnsupportedRequest, error.Code);
+        Assert.Contains(CycleText, error.Message, StringComparison.Ordinal);
+        Assert.StartsWith("tool result ", error.Message, StringComparison.Ordinal);
+
+        // 正对照：同样 5,000 层、叶子换成标量就放行。
+        Assert.True(ContainerJson.TryEncode(NestedArray(5_000, "leaf"), out _, out _));
+        Assert.Contains("\"leaf\"", ToolText(Project(NestedArray(5_000, "leaf"))), StringComparison.Ordinal);
+    }
+
+    /// <summary>§364 / T3：环与不透明类型仍是两个相反方向的码、两句不同文案。</summary>
+    /// <returns>判据的完成。</returns>
+    /// <remarks>
+    /// 取消深度上限**不许**顺手把环检测也取消：环若递归下去就是不可捕获的
+    /// <c>StackOverflowException</c>。这一支专挡「一律返回真」。
+    /// </remarks>
+    [Fact]
+    public void CyclesAndOpaqueToolResultsStillKeepOppositeOutboundCodes()
     {
         var cycle = new List<object?>();
         cycle.Add(cycle);
         var cycleError = Assert.Throws<DshChatClientException>(() => Project(cycle));
         Assert.Equal(UnsupportedRequest, cycleError.Code);
-        Assert.Contains(TooDeepText, cycleError.Message, StringComparison.Ordinal);
+        Assert.Contains(CycleText, cycleError.Message, StringComparison.Ordinal);
         Assert.Contains(RefusalText, cycleError.Message, StringComparison.Ordinal);
+        Assert.StartsWith("tool result ", cycleError.Message, StringComparison.Ordinal);
 
         var opaque = new Dictionary<string, object?>(StringComparer.Ordinal) { ["x"] = new object() };
         var opaqueError = Assert.Throws<DshChatClientException>(() => Project(opaque));
         Assert.Equal(UnsupportedContent, opaqueError.Code);
         Assert.Contains("System.Object", opaqueError.Message, StringComparison.Ordinal);
         Assert.Contains("convert it to a string", opaqueError.Message, StringComparison.Ordinal);
-        Assert.False(opaqueError.Message.Contains(TooDeepText, StringComparison.Ordinal));
+        Assert.DoesNotContain(CycleText, opaqueError.Message, StringComparison.Ordinal);
+        Assert.StartsWith("tool result ", opaqueError.Message, StringComparison.Ordinal);
 
         Assert.NotEqual(cycleError.Code, opaqueError.Code);
-        Assert.StartsWith("tool result ", cycleError.Message);
-        Assert.StartsWith("tool result ", opaqueError.Message);
         Assert.False(cycleError.Message.Contains("tool-call arguments", StringComparison.Ordinal));
         Assert.False(opaqueError.Message.Contains("tool-call arguments", StringComparison.Ordinal));
 

@@ -11,7 +11,7 @@ public enum ContainerJsonFailureKind
     /// <summary>值里出现了本层不认识、且无法在不使用反射的前提下渲染成 JSON 的 CLR 类型。</summary>
     OpaqueType,
 
-    /// <summary>嵌套超过深度上限（或者直接就是循环引用）。</summary>
+    /// <summary>值里出现了循环引用。</summary>
     TooDeep,
 }
 
@@ -33,12 +33,17 @@ public sealed record ContainerJsonFailure(
 {
     /// <summary>渲染成一句可直接接在名词后面的英文说明。</summary>
     /// <returns>形如 <c>contains a 'System.Object' value, which …</c> 的句子。</returns>
+    /// <remarks>
+    /// ⚠️ **§364**：旧文案是 <c>nests deeper than 64 levels (or contains a cycle)</c>，
+    /// 那时 <see cref="ContainerJsonFailureKind.TooDeep"/> 同时承担「深度超限」与「环」。
+    /// 上限取消之后只剩后者，文案必须跟着改，否则一条第 1 层就自引用的值会被说成
+    /// "超过 64 层"——一句会误导排障的假话。
+    /// </remarks>
     public string Describe() => Kind switch
     {
         ContainerJsonFailureKind.OpaqueType =>
             $"contains a '{TypeName}' value, which cannot be rendered to JSON without reflection",
-        ContainerJsonFailureKind.TooDeep =>
-            $"nests deeper than {ContainerJson.MaxDepth} levels (or contains a cycle)",
+        ContainerJsonFailureKind.TooDeep => "contains a cycle",
         _ => "could not be rendered to JSON",
     };
 }
@@ -72,16 +77,26 @@ public sealed record ContainerJsonFailure(
 /// 在失败之后继续写下去，产出一段**语法非法**的 JSON 发到网上。临时缓冲让
 /// "失败 ⇒ writer 未动"成为结构事实。
 /// </para>
+/// <para>
+/// ⚠️ **§364 / <c>C333</c> 结账：取消 64 层上限，改成显式栈。** 旧版是递归 +
+/// <c>MaxDepth = 64</c>，理由写的是「循环引用会打穿栈」——那句话把**两个问题**绑在了一起：
+/// 深树本来不该被拒，环才该被拒。§224（写侧 <c>ClrJson</c>）、§362（比较器）、
+/// §363（读侧 <c>ToClr</c>）已逐个改成显式栈，出站这最后一处滞后到本片。
+/// 现在用 <see cref="Stack{T}"/> 帧栈按序写 writer，环用祖先集合按引用检测，
+/// 深度只受内存限制；<see cref="ContainerJsonFailureKind.TooDeep"/> 只表示环，
+/// 两个消费方的错误码映射逐字不变。
+/// </para>
 /// </remarks>
 public static class ContainerJson
 {
-    /// <summary>嵌套深度上限。</summary>
+    /// <summary><see cref="Utf8JsonWriter"/> 自己的默认上限是 1000，必须显式放宽。</summary>
     /// <remarks>
-    /// 循环引用的输入没有深度上限就是 <see cref="StackOverflowException"/>——.NET 里
-    /// 那个异常**不可捕获**，进程直接死。所以上限不是洁癖，是把"进程崩溃"换成"一次明确的拒绝"。
-    /// 64 层远超任何真实工具 schema 或参数。
+    /// ⚠️ 实测（§364 临时探针）：默认 <c>JsonWriterOptions</c> 在写第 1001 层时抛
+    /// <c>CurrentDepth (1000) is equal to or larger than the maximum allowed depth of 1000</c>；
+    /// <c>SkipValidation = true</c> 一样被拦；只有 <c>MaxDepth = int.MaxValue</c> 能写满 5,000 层。
+    /// 也就是说，光拆掉本类的 64 上限还不够，writer 那一层是第二道门。
     /// </remarks>
-    public const int MaxDepth = 64;
+    private const int WriterMaxDepth = int.MaxValue;
 
     /// <summary>把值编码成 JSON 文本。</summary>
     /// <param name="value">要编码的值。</param>
@@ -125,9 +140,10 @@ public static class ContainerJson
     private static bool TryEncodeUtf8(object? value, out byte[] bytes, out ContainerJsonFailure? failure)
     {
         var buffer = new ArrayBufferWriter<byte>(256);
-        using (var writer = new Utf8JsonWriter(buffer))
+        var options = new JsonWriterOptions { MaxDepth = WriterMaxDepth };
+        using (var writer = new Utf8JsonWriter(buffer, options))
         {
-            if (!WriteValue(writer, value, depth: 0, out failure))
+            if (!WriteValue(writer, value, out failure))
             {
                 bytes = [];
                 return false;
@@ -139,112 +155,163 @@ public static class ContainerJson
         return true;
     }
 
+    private enum Step
+    {
+        Value,
+        EndObject,
+        EndArray,
+    }
+
+    private readonly record struct Frame(
+        Step Kind,
+        object? Value,
+        string? Name,
+        int Depth,
+        object? Owner);
+
+    /// <summary>按显式栈逐帧写值；容器先开、孩子后写、最后收尾，环在入栈时按引用挡住。</summary>
     private static bool WriteValue(
         Utf8JsonWriter writer,
         object? value,
-        int depth,
         out ContainerJsonFailure? failure)
     {
-        if (depth > MaxDepth)
+        var pending = new Stack<Frame>();
+        var path = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        pending.Push(new Frame(Step.Value, value, null, 0, null));
+
+        while (pending.Count > 0)
         {
-            failure = new ContainerJsonFailure(ContainerJsonFailureKind.TooDeep, string.Empty, depth);
-            return false;
+            var frame = pending.Pop();
+            if (frame.Kind == Step.EndObject)
+            {
+                writer.WriteEndObject();
+                path.Remove(frame.Owner!);
+                continue;
+            }
+
+            if (frame.Kind == Step.EndArray)
+            {
+                writer.WriteEndArray();
+                path.Remove(frame.Owner!);
+                continue;
+            }
+
+            if (frame.Name is { } name)
+            {
+                writer.WritePropertyName(name);
+            }
+
+            var current = frame.Value;
+            var depth = frame.Depth;
+            switch (current)
+            {
+                case null:
+                    writer.WriteNullValue();
+                    continue;
+
+                // JsonElement 原样搬运它的**文本**。这包括数字：
+                // 上游是 JS，`JSON.parse` 之后 `JSON.stringify` 会把 `1e-5` 重新规范化成 `0.00001`，
+                // 而本类保留原文 `1e-5`。两者是同一个 JSON 数值，差别只在字节。
+                // 刻意不复现 JS 的 `Number::toString`：那需要一份按 ECMA-262 重写的数字格式化器，
+                // 而本仓已经有第三份在手（`Dsh.Schema.JsValue.FormatNumber`），
+                // 在这一层再抄一份只会让"将来到底是哪一份对"更难回答。登记见 `C091`。
+                case JsonElement element:
+                    element.WriteTo(writer);
+                    continue;
+
+                case string text:
+                    writer.WriteStringValue(text);
+                    continue;
+
+                case bool flag:
+                    writer.WriteBooleanValue(flag);
+                    continue;
+
+                case sbyte or byte or short or ushort or int:
+                    writer.WriteNumberValue(Convert.ToInt32(current, CultureInfo.InvariantCulture));
+                    continue;
+
+                case uint unsigned:
+                    writer.WriteNumberValue(unsigned);
+                    continue;
+
+                case long wide:
+                    writer.WriteNumberValue(wide);
+                    continue;
+
+                case ulong wider:
+                    writer.WriteNumberValue(wider);
+                    continue;
+
+                // 非有限浮点写成 null，不是抛。这是 JS 的行为：`JSON.stringify(NaN)` === `"null"`。
+                // 抛错在这里看起来"更安全"，但它会让一条本来能发出去的请求失败，
+                // 而上游从来不会因为工具参数里有个 NaN 就整条请求失败。
+                case float single when !float.IsFinite(single):
+                case double number when !double.IsFinite(number):
+                    writer.WriteNullValue();
+                    continue;
+
+                case float single:
+                    writer.WriteNumberValue(single);
+                    continue;
+
+                case double number:
+                    writer.WriteNumberValue(number);
+                    continue;
+
+                case decimal precise:
+                    writer.WriteNumberValue(precise);
+                    continue;
+
+                case IDictionary<string, object?> map:
+                    if (!path.Add(map))
+                    {
+                        failure = Cycle(depth);
+                        return false;
+                    }
+
+                    writer.WriteStartObject();
+                    pending.Push(new Frame(Step.EndObject, null, null, depth, map));
+                    var pairs = map.ToArray();
+                    for (var index = pairs.Length - 1; index >= 0; index--)
+                    {
+                        pending.Push(new Frame(
+                            Step.Value, pairs[index].Value, pairs[index].Key, depth + 1, null));
+                    }
+
+                    continue;
+
+                case System.Collections.IEnumerable sequence:
+                    if (!path.Add(sequence))
+                    {
+                        failure = Cycle(depth);
+                        return false;
+                    }
+
+                    writer.WriteStartArray();
+                    pending.Push(new Frame(Step.EndArray, null, null, depth, sequence));
+                    var items = sequence.Cast<object?>().ToArray();
+                    for (var index = items.Length - 1; index >= 0; index--)
+                    {
+                        pending.Push(new Frame(
+                            Step.Value, items[index], null, depth + 1, null));
+                    }
+
+                    continue;
+
+                default:
+                    failure = new ContainerJsonFailure(
+                        ContainerJsonFailureKind.OpaqueType,
+                        current.GetType().FullName ?? current.GetType().Name,
+                        depth);
+                    return false;
+            }
         }
 
         failure = null;
-        switch (value)
-        {
-            case null:
-                writer.WriteNullValue();
-                return true;
-
-            // JsonElement 原样搬运它的**文本**。这包括数字：
-            // 上游是 JS，`JSON.parse` 之后 `JSON.stringify` 会把 `1e-5` 重新规范化成 `0.00001`，
-            // 而本类保留原文 `1e-5`。两者是同一个 JSON 数值，差别只在字节。
-            // 刻意不复现 JS 的 `Number::toString`：那需要一份按 ECMA-262 重写的数字格式化器，
-            // 而本仓已经有第三份在手（`Dsh.Schema.JsValue.FormatNumber`），
-            // 在这一层再抄一份只会让"将来到底是哪一份对"更难回答。登记见 `C091`。
-            case JsonElement element:
-                element.WriteTo(writer);
-                return true;
-
-            case string text:
-                writer.WriteStringValue(text);
-                return true;
-
-            case bool flag:
-                writer.WriteBooleanValue(flag);
-                return true;
-
-            case sbyte or byte or short or ushort or int:
-                writer.WriteNumberValue(Convert.ToInt32(value, CultureInfo.InvariantCulture));
-                return true;
-
-            case uint unsigned:
-                writer.WriteNumberValue(unsigned);
-                return true;
-
-            case long wide:
-                writer.WriteNumberValue(wide);
-                return true;
-
-            case ulong wider:
-                writer.WriteNumberValue(wider);
-                return true;
-
-            // 非有限浮点写成 null，不是抛。这是 JS 的行为：`JSON.stringify(NaN)` === `"null"`。
-            // 抛错在这里看起来"更安全"，但它会让一条本来能发出去的请求失败，
-            // 而上游从来不会因为工具参数里有个 NaN 就整条请求失败。
-            case float single when !float.IsFinite(single):
-            case double number when !double.IsFinite(number):
-                writer.WriteNullValue();
-                return true;
-
-            case float single:
-                writer.WriteNumberValue(single);
-                return true;
-
-            case double number:
-                writer.WriteNumberValue(number);
-                return true;
-
-            case decimal precise:
-                writer.WriteNumberValue(precise);
-                return true;
-
-            case IDictionary<string, object?> map:
-                writer.WriteStartObject();
-                foreach (var pair in map)
-                {
-                    writer.WritePropertyName(pair.Key);
-                    if (!WriteValue(writer, pair.Value, depth + 1, out failure))
-                    {
-                        return false;
-                    }
-                }
-
-                writer.WriteEndObject();
-                return true;
-
-            case System.Collections.IEnumerable sequence:
-                writer.WriteStartArray();
-                foreach (var item in sequence)
-                {
-                    if (!WriteValue(writer, item, depth + 1, out failure))
-                    {
-                        return false;
-                    }
-                }
-
-                writer.WriteEndArray();
-                return true;
-
-            default:
-                failure = new ContainerJsonFailure(
-                    ContainerJsonFailureKind.OpaqueType,
-                    value.GetType().FullName ?? value.GetType().Name,
-                    depth);
-                return false;
-        }
+        return true;
     }
+
+    private static ContainerJsonFailure Cycle(int depth) =>
+        new(ContainerJsonFailureKind.TooDeep, string.Empty, depth);
 }

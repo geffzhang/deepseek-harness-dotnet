@@ -20,6 +20,14 @@ using Dsh.Ptc.Runtime;
 /// 不是栈而是两处显式上限（append 期快照的 <c>MaxDepth = 64</c> 与落盘的同一个数）——
 /// 形状不同，可观测后果相同：参数被拒，日志里少一条记录。
 /// </para>
+/// <para>
+/// ⚠️ **§364 时效标注**：上面「本仓的对等风险是两处显式上限
+/// （append 期快照的 <c>MaxDepth = 64</c> 与落盘的同一个数）」是 §224 之前的快照。
+/// 会话侧写／文本两段由 §224 改显式栈并取消上限，校验期深比较由 §362、
+/// 读侧解码由 §363、出站 <c>ContainerJson</c> 由 §364 逐个收口
+/// （§364 还额外放宽了 <c>Utf8JsonWriter</c> 自己的 1000 层默认门）。
+/// 深树现在四段都不再被拒；原文保留作历史，本文件的判据逐字不变。
+/// </para>
 /// </remarks>
 public sealed class RunCodeDeepArgumentsTests
 {

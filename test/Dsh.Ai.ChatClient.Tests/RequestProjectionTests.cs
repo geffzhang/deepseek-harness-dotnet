@@ -125,11 +125,15 @@ public sealed class RequestProjectionTests
         Assert.Contains("System.Object", error.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>§364：100 层工具参数现在真的进 provider 请求（旧版在第 65 层被拒）。</summary>
+    /// <remarks>
+    /// 旧判据说「循环引用会打穿栈」，但造的其实是一棵**无环**的深树——把两件事混了。
+    /// 上限取消后深树该放行；环单独放正对照，仍然结构化拒绝。
+    /// </remarks>
     [Fact]
-    public void Project_WhenToolArgumentsNestTooDeeply_ShouldRefuseInsteadOfOverflowing()
+    public void Project_WhenToolArgumentsNestDeeply_ShouldReachTheProviderRequest()
     {
-        var leaf = new Dictionary<string, object?>();
-        var root = leaf;
+        var root = new Dictionary<string, object?>(StringComparer.Ordinal) { ["leaf"] = "ok" };
         for (var depth = 0; depth < 100; depth++)
         {
             var parent = new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -137,12 +141,21 @@ public sealed class RequestProjectionTests
             root = parent;
         }
 
-        var error = Assert.Throws<DshChatClientException>(() => ProjectMessages(
-            Inputs.AssistantBlocks(new FunctionCallContent("call-1", "ping", root))));
+        var request = ProjectMessages(Inputs.AssistantBlocks(
+            new FunctionCallContent("call-1", "ping", root)));
 
-        // 循环引用在 .NET 里会变成不可捕获的 StackOverflowException，进程直接死。
-        // 上限把"进程崩溃"换成"一次明确的拒绝"。
+        var arguments = Assert.IsType<ToolCallBlock>(request.Messages[0].Content[0]).Arguments;
+        Assert.StartsWith("{\"next\":", arguments, StringComparison.Ordinal);
+        Assert.Contains("\"leaf\":\"ok\"", arguments, StringComparison.Ordinal);
+        Assert.True(arguments.Length > 100 * 8, $"arguments were silently truncated: {arguments.Length}");
+
+        // 正对照：环仍然被拒绝，不是把环检测一起拆了。
+        var cycle = new Dictionary<string, object?>(StringComparer.Ordinal);
+        cycle["self"] = cycle;
+        var error = Assert.Throws<DshChatClientException>(() => ProjectMessages(
+            Inputs.AssistantBlocks(new FunctionCallContent("call-2", "ping", cycle))));
         Assert.Equal(DshChatClientErrorCodes.UnsupportedRequest, error.Code);
+        Assert.Contains("contains a cycle", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

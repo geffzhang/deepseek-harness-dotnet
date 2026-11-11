@@ -42129,3 +42129,108 @@ M3 对象支不回填 ⇒ 红 T1/T3/T4 + 7 条既有判据。
   上游 spec 支线余账仍 0；26 条 `gap`／361 条 `accepted`、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §364 —— `C333` 结账：出站 `ContainerJson` 取消 64 层上限，5,000 层进 provider 请求
+
+**选片**：§363 余账里最硬的一条是 `C333` —— 会话侧写（§224）、文本（§224）、
+比较器（§362）、读侧解码（§363）都已改成显式栈，唯独**出站**那一层还留着
+`MaxDepth = 64`，同一棵 5,000 层的树能派发、能落盘、能读回，却写不进 provider 请求。
+按 §198「旧判断被证伪后回头重判它压住的其它族」：`C333.decision` 写的
+「出站路径保留 64 层上限，因为它有独立的失败语义」是把**递归实现的副产物**
+当成了规则，本片逐格证伪并收口。
+
+**⚠️ 探针（两道门，先造再改）**：临时 `_Probe364Tests.cs` 实测
+`Utf8JsonWriter` 的默认 `JsonWriterOptions` 在写第 1001 层时抛
+`CurrentDepth (1000) is equal to or larger than the maximum allowed depth of 1000`，
+`SkipValidation = true` 一样被拦；只有 `MaxDepth = int.MaxValue` 才写满 5,000 层
+（`OK bytes=30006`）。⇒ **光拆掉本类的 64 上限还不够，writer 那一层是第二道门**，
+这一格必须单独有判据（M3）。探针文件用完即删，不进交付。
+
+**落码（2 个 `src` 文件 + 2 处注释标注）**：
+① `src/Dsh.Ai/ContainerJson.cs` —— 删 `public const int MaxDepth = 64`；
+`WriteValue` 由递归改成 `Stack<Frame>` 显式栈（新增 `Step`：
+`Value`／`EndObject`／`EndArray`，`Frame`：种类／值／属性名／深度／宿主）。
+容器先 `WriteStart*`、孩子逆序压栈、最后 `End*` 帧收尾；
+环用 `HashSet<object>(ReferenceEqualityComparer.Instance)` 记**路径祖先**，
+在 `End*` 帧 `Remove`，因此兄弟分支共享同一份子树不算环。
+`TryEncodeUtf8` 改用 `new JsonWriterOptions { MaxDepth = WriterMaxDepth }`；
+`TooDeep` 的文档与 `Describe()` 改成只表示环（`contains a cycle`）。
+值域分流、`JsonElement` 原文搬运、非有限浮点写 `null`、键序、失败原子性逐字不变。
+② `src/Dsh.Ai.ChatClient/DshChatClientJson.cs` —— 只加 §364 时效标注段，
+并把 `<exception>` 摘要里的「嵌套过深」按实测更正为「循环引用」；
+两个错误码字面量与句尾 `refusing rather than overflowing the stack` 逐字不变。
+③ `test/Dsh.Tools.Tests/RunCodeDeepArgumentsTests.cs` —— 头注释按 §337
+加 §364 时效标注，保留 §224 之前的历史原文，判据逐字不变。
+
+**判据（改写旧边界判据，不是抹掉缺口）**：
+`test/Dsh.Ai.Tests/ContainerJsonTests.cs` 删 §318 那三条
+（`Encode_ReportsDepthOverflow`／`Encode_ReportsCycleAsDepthOverflowRatherThanCrashing`／
+`Encode_AcceptsExactlyMaxDepth`），换 5 条（231 → **233**）：
+T1 `Encode_AcceptsFiveThousandLevelsWithoutADepthLimit` —— 5,000 层数组树，
+`Assert.EndsWith(new string(']', 5_000), json)` 钉住整棵树都写出来、不是静默截断
+（同时挡 writer 的 1000 层门）；
+T2 `Encode_ReportsCycleWithoutCrashing` —— 第 1 层自引用得 `TooDeep` ＋
+`contains a cycle` ＋ `Depth = 1`，配浅树正对照 `[1]`；
+T3 `Encode_AcceptsAShallowTreeAsPositiveControl` —— 排除「深树通过只因整条编码被废掉」；
+T4 `Encode_KeepsDeepLeafShapesAndKeyOrder` —— 256 层深处逐字钉
+`7`／`1.5`／`"x"`／`true`／`null` 与五个键的顺序（挡「容器压平成 null」也全绿）；
+T5 `Encode_AllowsTheSameSubtreeInSiblingBranches` —— 同一子树在 a／b 两支各写一次
+（挡「祖先集合退化成全局 visited」）。
+`test/Dsh.Ai.ChatClient.Tests/OutboundToolResultDepthTests.cs` 把 §318 三条
+64/65 边界换成四条（102 → **103**）：5,000 层**对象**工具结果经
+`ChatRequestProjection` 真入口进请求（对象／数组两支各判一次）、
+5,000 层深处的**环仍拒**（`UnsupportedRequest` ＋ `contains a cycle`）、
+环与不透明类型仍保持两个相反出站码。
+`test/Dsh.Ai.ChatClient.Tests/RequestProjectionTests.cs` 的
+`Project_WhenToolArgumentsNestTooDeeply_ShouldRefuseInsteadOfOverflowing` 改成
+`Project_WhenToolArgumentsNestDeeply_ShouldReachTheProviderRequest` ——
+100 层工具参数进请求、环单独作正对照仍拒。
+
+**变异**（`_mut364.py`，3 条定向，全落 `ContainerJson.cs`；跑三个 exe 合并红单）：
+M1 塞回 64 层上限 ⇒ 红 **6** 条（本片 5 条深树判据 ＋ 深环判据；
+深环那条在第 65 层被守卫短路、不再走到真正的环，同族 `COLLATERAL` 如实点名）；
+M2 把两处 `path.Remove(frame.Owner!)` 退化成 `_ = frame.Owner;`
+⇒ **只红 1 条** `Encode_AllowsTheSameSubtreeInSiblingBranches`
+（最窄证据：祖先集合是**路径**不是全局 visited）；
+M3 `WriterMaxDepth = int.MaxValue` → `0` ⇒ 红 **4** 条（第二道门那一格）。
+`RED=3 GREEN=0`、逐条 `missed=[] extra=[]`、`problems=0`、7/7 判据覆盖
+⇒ **`ALL DISCRIMINATING`**；首轮与「补齐两处注释后的最终状态」两轮读数逐位一致
+（首轮留 `mut364-first.log`）；还原按字节回原，`RESTORE TEST` 三个工程
+233／103／221 全绿。
+
+**结账口径**：`C333` 在全量绿灯后由 `gap` → **`resolved`**（`resolved` 只在绿灯后标），
+`title`／`what`／`cause`／`decision` 原文保留、按 §337 追加【§364 结账】；
+**不新增差异号**。差异账 **404 条不变**（25 `gap`／361 `accepted`／18 `resolved`）。
+剩余形状差（环 → `DSH_CHAT_CLIENT_UNSUPPORTED_REQUEST`，上游 `JSON.stringify`
+抛 `TypeError`）按既有降级记录，不构成本条缺口；
+`DeepSeekWire.WriteTool` 的 `UNSUPPORTED_CONTENT` 落点未动。
+⚠️ §318 那三条 64/65 边界判据是**改写**成等价后果，不是删判据、更不是把缺口抹掉。
+
+**第 232 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6123` / 5 / 0**（总 `6128`），逐行相加＝合计；
+与第 231 次逐格对撞 **`changed count: 2`**
+（`Dsh.Ai.Tests` 231 → 233、`Dsh.Ai.ChatClient.Tests` 102 → 103），
+刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「拆掉上限」≠「能写出去」**：`Utf8JsonWriter` 自己还有 1000 层默认门，
+  探针先于判据，且这一格要单独能被变异打红（M3）。
+- ⚠️ **环检测是「路径」不是「全局 visited」**：兄弟分支共享同一子树必须放行，
+  否则把 DAG 误判成环；M2 只红 1 条正是这条最窄证据。
+- ⚠️ **换判据方向 ≠ 删判据**：旧边界判据要改钉等价后果（深树进请求、深环仍拒），
+  并保留两条错误码方向的逐字对照。
+- ⚠️ **「能写」≠「进请求」**：单元编码器与 `ChatRequestProjection` 真入口各判一次；
+  「深树通过」≠「保真」，最深处还要钉标量分流与键序。
+- ⚠️ **两个错误码映射逐字不变**：`TooDeep` →
+  `DSH_CHAT_CLIENT_UNSUPPORTED_REQUEST`、`OpaqueType` →
+  `DSH_CHAT_CLIENT_UNSUPPORTED_CONTENT`，provider 侧 `DeepSeekWire.WriteTool`
+  仍是 `UNSUPPORTED_CONTENT`。
+- ⚠️ **余账（如实）**：`C220`／`C229`（`profile-resolution` 包与包表 → 插件源）、
+  `C215`、`C119`／`C196`、`Boot.cs` 接线与三个输入、`N006` AOT 发布构建、
+  终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+  上游 spec 支线余账仍 0；25 条 `gap`／361 条 `accepted`、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
