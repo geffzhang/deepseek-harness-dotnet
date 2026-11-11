@@ -137,11 +137,17 @@ public sealed class FailLoudProcess
 /// 那正好是这套机制要避免的局面；于是用一道闩保证"第一个失败才是被报告的那个"。
 /// </para>
 /// <para>
-/// <b>启动审计期间那一半不在本仓（<c>C196</c>，gap）。</b> 上游有一个
-/// <c>assembledActivationRejections</c> 影子表：`auditStartupEntries` 把已经折进启动诊断的拒绝
-/// 暂时登记进去，处理函数看到就跳过，审计结束后再放行。本仓的 `auditStartupEntries` 还没移植，
-/// 于是这里**不写**一个"总是空表"的接缝——那是一条永远为假的判据，把"这个拒绝该不该致命"
-/// 变成看着对。当前行为是：每一个拒绝都致命。
+/// <b>启动审计期间那一半由 <see cref="AssembledActivationRejections"/> 承担（§366 / <c>C196</c>）。</b>
+/// 上游有一张 <c>assembledActivationRejections</c> 影子表：`auditStartupEntries` 把已经折进
+/// 启动诊断的拒绝按引用登记（计数，因为同一原因可被多条 entry 共用），处理函数看到就跳过，
+/// 审计结束后放行。本仓 <see cref="StartupAudit.AuditAsync"/> 用一段 <c>using</c> 租约表达
+/// 同一个窗口；<c>onRejection</c> 命中即返回，且**不消耗** <c>exiting</c> 闩——窗口结束后
+/// 同一个原因仍要能致命。
+/// ⚠️ **§366 时效标注**：旧版这里写「本仓的 <c>auditStartupEntries</c> 还没移植」
+/// 「当前行为是：每一个拒绝都致命」。<see cref="StartupAudit"/> 早已落地
+/// （<c>StartupAuditTests</c> 20 次执行），那两句是 §164 时点的快照、按 §337 保留作历史，
+/// 上面已按实测更正。旧版坚持「不写一个总是空表的接缝」仍然对：现在的生产者是
+/// <see cref="StartupAudit.AuditAsync"/> 的真实失败原因，不是一道永远为假的闸门。
 /// </para>
 /// </remarks>
 public static class FailLoud
@@ -194,7 +200,18 @@ public static class FailLoud
             _ = ExitAfterReleaseAsync(target, release);
         }
 
-        Action<object?> onRejection = error => Report(error, LoadFailureLabel);
+        Action<object?> onRejection = error =>
+        {
+            // ⚠️ §366 / `C196`：启动审计已经把这个原因折进它自己的诊断了，
+            // 再报一次就是"同一次启动失败报两遍"。按引用命中即跳过，
+            // 且**不消耗 `exiting` 闩**——窗口结束后同一个原因仍要能致命。
+            if (AssembledActivationRejections.Contains(error))
+            {
+                return;
+            }
+
+            Report(error, LoadFailureLabel);
+        };
 
         Action<object?> onException = error => Report(error, UncaughtLabel);
 

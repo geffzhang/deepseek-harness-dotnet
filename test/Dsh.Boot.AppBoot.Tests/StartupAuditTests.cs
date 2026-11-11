@@ -22,6 +22,7 @@ using Dsh.Loader;
 /// <see cref="DescribeWithStacksFalseUsesTheHeadOnly"/>。
 /// </para>
 /// </remarks>
+[Collection("FailLoudAndStartupAudit")]
 public sealed class StartupAuditTests
 {
     private const string Bin = "dsh-test-bin";

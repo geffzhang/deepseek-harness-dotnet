@@ -42348,3 +42348,135 @@ M3 `FormatConfig` 不再递归子行 ⇒ 红 3 条：T3 ＋ 两条既有判据
   上游 spec 支线余账仍 0；24 条 `gap`／361 条 `accepted`、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §366 —— `C196` 结账：启动审计期间的拒绝豁免（影子表）
+
+**选片（按 §198 回头重判，四条线索先判死）**：§365 收尾时余 24 条 `gap`。
+① `C115`（`BlockEndChunk.Block` 开放子类共享面）—— 上一片曾猜「§364 的封闭形状白名单
+或许能复用」，逐格核完**证伪**：`ContentBlocks.cs` 的类注释明确把 `ContentBlock`
+设计成开放扩展点（未知子类用 `is` 原样放行），而 `ContainerJson`／`JsonSerializable.Capture`
+的白名单是**拒绝未知类型**，复用它正是 `C115` 已排除的第一条候选；七个具体子类的字段
+（`string`／`bool`／`ImageAttachmentRef`／`FileAttachmentRef`／`ToolCallId`）经核确实全是不可变
+标量或标量记录。旧理由仍成立 ⇒ 保持 `gap`。
+② `C264`（装载层没调用 `AgentLoopConfigSchema.Parse`）与 `C193`（`INSTALL_ANCHOR` 真解析）——
+`Parse` 在 `src` 里只有 `<see cref>` 注释引用、装载管线未落；`C193.decision` 明令
+「在选定之前不许写任何自动推断的代码」⇒ 按 §356 探针为否、不硬接。
+③ `C224`（`SchemaMeta` 分不出没设置与默认值）—— 收口要给「哪些键被显式写过」加位图，
+牵动 `Dsh.Schema` 全仓工厂方法，§361 的「可选单键标记」不能照搬。
+④ `C256`（`ValueTask` 边界）—— `ValueTask.AsTask()` 会消费底层 `IValueTaskSource`，
+与 `RunWithInitiator` 的「原样返回、调用方还能 await」契约冲突，不是 `result is Task`
+处加一行就能收。
+**最后找到 `C196`**：`decision` 写「等 `boot` / `auditStartupEntries` 那一片回来时一并接」，
+`FailLoud.cs` 也写「本仓的 `auditStartupEntries` 还没移植」—— 但
+`src/Dsh.Boot.AppBoot/StartupAudit.cs` **早已落地**（`StartupAuditTests` 20 次执行），
+`Boot.cs:190` 与 `RunProfile.cs:314` 分别在生产路径上调 `AuditAsync` 与 `FailLoud.Install`。
+**旧理由被证伪**：缺的只是那张影子表，不是整个审计。
+
+**⚠️ 探针（先造再改）**：临时 `_Probe366Tests.cs` 从 `StartupAudit.AuditAsync` ＋
+`FailLoud` 假进程真入口喂两条共用同一个 `error` 的失败条目，在 `warn` 回调里触发
+第一次拒绝（窗口内那个已存在的观察点），`await audit` 后再触发一次。现状：
+`duringWritten=1 duringExits=1`、`warnCount=1`、`firstWritten` 是
+`fatal load failure`，且 `exiting` 闩被占住之后窗口外那次被吞掉。探针用完即删。
+
+**上游依据**：`app-boot/src/index.ts:814-836` 的
+`assembledActivationRejections = new Map<unknown, number>()` ——
+`retain` 加一／`release` 减一／归零才删（同一原因可被多条 entry 共用），
+`observeLoaderRejectionCheckpoint` 在 `collectInactiveEntries` 末尾
+`await` 一次 `setImmediate`；`:921` 的 `onRejection` 命中即 `return`；
+`app-boot.spec.ts:431` 那条 `it` 是**双向**判据（窗口内不报、`await audit` 后同一个拒绝致命）。
+
+**落码（3 个 `src` 文件 + 2 处注释更正）**：
+① 新建 `src/Dsh.Boot.AppBoot/AssembledActivationRejections.cs` —— 按**引用**
+（`ReferenceEqualityComparer.Instance`）计数的影子表，`null` 用哨兵键登记，
+`Retain(IEnumerable<object?>)` 返回 `IDisposable` 租约（`Dispose` 用
+`Interlocked` 保证只释放一次）；`Contains(object?)` 供进程守卫查。
+② `src/Dsh.Boot.AppBoot/StartupAudit.cs` —— `AuditAsync` 在拿到 `failures` 后
+`using var assembled = Retain(failures.Select(f => f.Outcome.Error))`，
+窗口覆盖诊断与抛 `StartupError` 那一段（返回/抛都会释放）。
+③ `src/Dsh.Boot.AppBoot/FailLoud.cs` —— `onRejection` 命中即返回，
+**不消耗 `exiting` 闩**（窗口结束后同一个原因仍要能致命）；`onException` 不受影响。
+⚠️ 两处过时注释（`FailLoud.cs` 类型注释、`FailLoudTests.cs` 类注释里
+「本仓的 `auditStartupEntries` 还没移植」「本仓一件都没有」）按 §337 只加
+**§366 时效标注**、保留历史措辞并写明更正理由。
+⚠️ 旧 `C196.decision` 坚持「不写一个总是空表的接缝」仍然对：现在的生产者是
+`AuditAsync` 的真实失败原因，不是一道永远为假的闸门。
+④ 新建 `test/Dsh.Boot.AppBoot.Tests/FailLoudAndStartupAuditCollection.cs`，
+给 `FailLoudTests`／`StartupAuditTests`／`AssembledActivationRejectionTests`
+三个类标同一个 `[Collection]`。影子表与上游的模块级 `Map` 一样是**进程级单例**，
+并行测试窗口会互相串扰（M4 首轮 flaky 实测逼出来的，详见变异段）；
+同一 collection 内 xunit 串行调度即可，不用 `DisableParallelization` 把整个工程拖慢。
+
+**判据（4 条，新文件 `AssembledActivationRejectionTests.cs`，403 → **407**）**：
+T1 `DoesNotReportAnActivationRejectionSharedByEntriesInTheBootAudit` —— 上游 `:431`
+一比一，两条 entry 共用 `error`，窗口内零 written／零 exits、`await audit` 后
+同一个原因致命且只报一行（双向）；
+T2 `AnOverlappingAuditWindowKeepsTheSharedReasonSuppressed` —— 两段审计窗口重叠，
+先结束的那段不许把另一段的豁免一起抹掉（引用计数）；
+T3 `AnUnregisteredRejectionStillFailsLoudInsideTheAuditWindow` —— 窗口内一个**没登记**
+的拒绝仍致命（挡「跳过分支恒真／整条 `onRejection` 被废掉」）；
+T4 `UncaughtExceptionsNeverConsultTheShadowTable` —— `uncaughtException` 那一支
+不看影子表（挡「两条路都跳过」）。
+⚠️ **改钉等价后果、不照抄时机**：上游靠 `await Promise.resolve()` ×2 定位窗口，
+本仓把第一次拒绝挂在窗口内已经存在的 `warn` 回调上，等价、确定、没有竞态。
+⚠️ T2 用两个 TCS 闸门让 `warn` 同步回调卡住各自窗口的收尾；**同步占线程是有意的**
+（第一版把 `AuditAsync` 直接放在测试线程上调，它同步跑到 `warn` 就被闸门卡住，
+第二个窗口根本起不来 ⇒ 单类挂住 45 秒）。修法是把两个审计各放一个 `Task.Run`，
+主流程 `WaitAsync(5s)` 有界等，挂住就是红、不拖死整份。
+
+**变异**（`_mut366.py`，4 条定向；跑 `Dsh.Boot.AppBoot.Tests` exe）：
+M1 `onRejection` 不查表 ⇒ 红 T1／T2；
+M2 引用计数退化成「每次置 1」⇒ **只红 T2**（最窄证据：重叠窗口靠计数不靠集合）；
+M3 `onException` 也查表 ⇒ **只红 T4**；
+M4 影子表退化成「所有失败原因共用一个键」（`KeyOf` 恒返回哨兵）⇒ **只红 T3**。
+⚠️ **首轮只跑了 3 条**：`verdict` 报 `problems=1`（T3 没被任何变异打红），
+按 §198「每条判据都要能红」补 M4，而不是把 T3 从 `TARGET` 里删掉。
+⚠️ **补 M4 的第一版（`Contains` 改成 `Counts.Count > 0`）两轮红单不一致**：
+影子表是进程级静态单例，与 `FailLoudTests`／`StartupAuditTests` 并行时窗口串扰，
+`ExitsWithoutWaitingWhenAReleaseHookNeverSettles` 等既有判据随机红
+（`mut366-m4flaky.log` 留痕）。按 §252 不 A/B 不归因，改两件事：
+① 用同一个串行 `[Collection]` 隔离三个共享影子表的测试类；
+② M4 换成这个更窄的键退化（窗口外表为空，不牵连既有判据）。重跑两轮逐位一致。
+首轮 3 条红单留 `mut366-first3.log`。
+`RED=4 GREEN=0`、逐条 `missed=[] extra=[]`、4/4 判据覆盖 ⇒ **`ALL DISCRIMINATING`**；
+两轮逐位一致、还原按字节回原，407／2／0 全绿。
+
+**结账口径**：`C196` 在全量绿灯后由 `gap` → **`resolved`**（`resolved` 只在绿灯后标），
+`title`／`what`／`cause`／`decision` 原文按 §337 保留并追加【§366 结账】，
+`test` 从空补齐判据落点，**不新增差异号**。差异账 **404 条不变**
+（23 `gap`／361 `accepted`／20 `resolved`）。
+剩余形状差（上游 `setImmediate` 窗口覆盖收集期、本仓 `using` 租约从 `InactiveAsync`
+返回后开始；.NET `UnobservedTaskException` 在终结器时才触发）按 `C195`／`C227`
+的载体差记在别处 —— 上游 `:431` 那条 `it` 的可观察后果已逐字对齐，不构成本条缺口。
+
+**第 234 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6131` / 5 / 0**（总 `6136`），逐行相加＝合计；
+与第 233 次逐格对撞 **`changed count: 1`**
+（`Dsh.Boot.AppBoot.Tests` 403 → 407），刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「等某一片回来」要回头核那一片是不是早回来了**：`StartupAudit.cs` 落地之后，
+  `C196.decision` 与两处生产注释仍写着「还没移植」，把一个只差一张影子表的缺口
+  挂成了整条链的缺口。
+- ⚠️ **「不写空接缝」≠「永远不写」**：旧 `decision` 拒绝的是「总是空表」，
+  不是这个功能本身；有真实生产者（`AuditAsync` 的失败原因）之后，闸门才该发动。
+- ⚠️ **双向判据**：只判「窗口内不报」时，把整个 `onRejection` 废掉也全绿；
+  窗口外同一个原因必须仍致命。
+- ⚠️ **查表不能消耗致命闩**：`Report` 的 `exiting` 是一次性闩，命中即返回必须
+  在 `Report` **之前**，否则窗口外那次会被吞掉。
+- ⚠️ **引用计数 ≠ 集合**：两段窗口重叠、同一原因被多条 entry 共用，
+  先结束的那段不许把别人的豁免删掉。
+- ⚠️ **同步回调里放闸门要问「占的是谁的线程」**：`AuditAsync` 同步跑到 `warn`，
+  直接调用会把测试线程卡住、造不出重叠窗口；两个 `Task.Run` ＋ 有界 `WaitAsync` 才成立。
+- ⚠️ **进程级全局状态要求测试集合串行**：并行窗口让无关的 `FailLoud` 判据随机红，
+  用同一个 `[Collection]` 隔离，不要靠「重跑几次就绿」糊过去；
+  偶发红要先问是不是自己的全局状态串了，别急着归到 `C294` 冷构建竞态。
+- ⚠️ **余账（如实）**：`C115`（复核后仍成立）、`C220`／`C229`、`C215`、
+  `C119`／`C196` 的同族接线、`C224`（需给 `SchemaMeta` 加键位图）、
+  `C256`（`ValueTask.AsTask()` 契约冲突）、`Boot.cs` 接线与三个输入、
+  `N006` AOT 发布构建、终端实机编码验证、语法级禁裸 ToString 扫描、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；23 条 `gap`／361 条 `accepted`、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。

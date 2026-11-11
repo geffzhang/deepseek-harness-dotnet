@@ -479,6 +479,15 @@ public static class StartupAudit
 
         var failures = await InactiveAsync(source).ConfigureAwait(false);
 
+        // ⚠️ **§366 / `C196` 结账**：把已经折进启动诊断的失败原因按引用登记，
+        // 覆盖"这次审计结束之前"的那段窗口。上游在 `collectInactiveEntries` 末尾
+        // `await observeLoaderRejectionCheckpoint(rejectionReasons)`，让进程守卫能
+        // 合并这些被 Loader 派生并丢掉的 rejected promise；本仓用 `using` 租约表达
+        // 同一个边界（返回或抛 `StartupError` 时都会释放），见
+        // `AssembledActivationRejections` 的类型注释。
+        using var assembled = AssembledActivationRejections.Retain(
+            failures.Select(failure => failure.Outcome.Error));
+
         var required = failures
             .Select(failure => failure.Entry)
             .Where(entry => ReferenceEquals(entry, bootstrapInclude) || RequiredStartupEntryIds.Contains(entry.Id))

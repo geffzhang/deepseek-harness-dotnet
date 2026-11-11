@@ -7,10 +7,13 @@ using Dsh.Boot.AppBoot;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>上游 <c>describe('installFailLoud')</c> 有 10 条 <c>it</c>，本仓对上 9 条。</b>
+/// <b>上游 <c>describe('installFailLoud')</c> 有 10 条 <c>it</c>，本仓现在 10 条全对上。</b>
 /// 第 4 条（<c>does not report an activation rejection shared by entries in the boot audit</c>）
-/// 要 <c>auditStartupEntries</c> ＋ 真 <c>Context</c> ＋ 真 Loader，本仓一件都没有 ⇒ 记成
-/// <c>C196</c> 的 gap，**不写一个"总是空表"的接缝**（那是一道永远为假的闸门）。
+/// 由 §366 的 <c>AssembledActivationRejectionTests</c> 一比一落下（真入口双向判据）。
+/// ⚠️ **§366 时效标注**：旧版这里写「要 <c>auditStartupEntries</c> ＋ 真 <c>Context</c> ＋
+/// 真 Loader，本仓一件都没有 ⇒ 记成 <c>C196</c> 的 gap」。`StartupAudit.cs` 早已落地，
+/// `StartupAuditTests` 有 20 次执行；<c>C196</c> 的缺口是那张影子表，不是整个审计。
+/// 原文按 §337 保留作历史；「不写一个总是空表的接缝」仍然对 —— 现在生产者是真实的失败原因。
 /// </para>
 /// <para>
 /// <b>一条上游没有的判据：<c>AdmitsWhenItCannotDescribeTheValue</c>。</b> 上游的
@@ -23,6 +26,7 @@ using Dsh.Boot.AppBoot;
 /// 而这里要问的正是"写了几行、写了什么、退出码几、退出发生在释放之前还是之后"。
 /// </para>
 /// </remarks>
+[Collection("FailLoudAndStartupAudit")]
 public sealed class FailLoudTests
 {
     private const string BinName = "dsh";
