@@ -3,6 +3,7 @@ namespace Dsh.Session.Persistence.Jsonl;
 using System.Collections;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using Dsh.Ai;
@@ -1483,107 +1484,156 @@ public static class JsonlGeneration
     /// （那是配置差异比对的正确口径，不是这里的）。两处判据相反，所以这里自带一份，不借那个。
     /// </para>
     /// <para>
-    /// <b>这里的 64 与写入侧不再同源（§224）。</b> 写入侧的那个上限是递归的历史包袱，已经取消；
-    /// 这一份留下来，是因为它守的是<b>这次递归比较自己</b>的栈——.NET 里的
-    /// <see cref="StackOverflowException"/> 不可捕获，直接杀进程。
+    /// ⚠️ **§362 / <c>C334</c> 结账：改成显式栈，取消 64 层上限。**
+    /// 旧版是递归 + <c>depth &gt; 64</c> 直接判「不一致」，理由写的是
+    /// 「被比较的三样东西形状有界、构造不出 64 层以上的用例」——实测**证伪**：
+    /// <c>ModelMessageSource.ReplayState</c> 是 <c>object?</c>，
+    /// <c>replayState.response</c> 可以是一棵 5,000 层的 JSON 树；
+    /// 从 <see cref="VerifyJsonlCurrentGenerationAsync"/> 真入口喂进去，
+    /// 旧版会把它报成 "replay state disagrees"。上游 <c>deepEqualJson</c> 没有这个上限。
+    /// 现在用 <see cref="Stack{T}"/> 逐对比对，深度只受内存限制；
+    /// 自引用结构由 <see cref="ReferencePairComparer"/> 按引用去重，不会绕圈。
     /// </para>
     /// <para>
-    /// <b>它不会误伤，因为被比较的三样东西形状有界。</b> 调用点是"seed 助手消息的内容与它
-    /// 嵌的那条流是否一致"、"用量"、"重放状态"——三者都不是无类型的工具载荷，不会随
-    /// <c>run_code</c> 的参数量级变深。真的超过 64 层时这里判**不一致**（于是抛一条校验错误），
-    /// 方向是"宁可比不出来也不打穿栈"；如果将来某一样真的能到那个深度，判据会先红在这里。
+    /// <b>键集完全一致、数值按 <see cref="CultureInfo.InvariantCulture"/> 比对、
+    /// 字符串按 <see cref="StringComparison.Ordinal"/> 比对</b>——这些口径与旧版逐字相同，
+    /// 只是把「递归调用」换成「压栈」。子对的入栈次序不影响结论：全部相等才返回真。
     /// </para>
     /// </remarks>
-    private static bool SameValue(object? left, object? right) => SameValue(left, right, depth: 0);
-
-    private static bool SameValue(object? left, object? right, int depth)
+    private static bool SameValue(object? left, object? right)
     {
-        if (ReferenceEquals(left, right))
-        {
-            return true;
-        }
+        var pending = new Stack<(object? Left, object? Right)>();
+        var seen = new HashSet<(object Left, object Right)>(ReferencePairComparer.Instance);
+        pending.Push((left, right));
 
-        if (left is null || right is null || depth > 64)
+        while (pending.Count > 0)
         {
-            return false;
-        }
+            var (a, b) = pending.Pop();
+            if (ReferenceEquals(a, b))
+            {
+                continue;
+            }
 
-        if (IsNumber(left) && IsNumber(right))
-        {
-            return Convert.ToDouble(left, CultureInfo.InvariantCulture)
-                == Convert.ToDouble(right, CultureInfo.InvariantCulture);
-        }
-
-        if (left is string leftText)
-        {
-            return right is string rightText && string.Equals(leftText, rightText, StringComparison.Ordinal);
-        }
-
-        if (left is IDictionary leftMap)
-        {
-            if (right is not IDictionary rightMap || leftMap.Count != rightMap.Count)
+            if (a is null || b is null)
             {
                 return false;
             }
 
-            foreach (DictionaryEntry entry in leftMap)
+            // 同一对引用只比一次：既是环的兜底，也让共享子树不重复走。
+            if (!seen.Add((a, b)))
             {
-                if (!rightMap.Contains(entry.Key)
-                    || !SameValue(entry.Value, rightMap[entry.Key], depth + 1))
+                continue;
+            }
+
+            if (IsNumber(a) && IsNumber(b))
+            {
+                if (!NumbersMatch(a, b))
                 {
                     return false;
                 }
+
+                continue;
             }
 
-            return true;
-        }
-
-        if (left is IReadOnlyDictionary<string, object?> leftReadOnly)
-        {
-            if (right is not IReadOnlyDictionary<string, object?> rightReadOnly
-                || leftReadOnly.Count != rightReadOnly.Count)
+            if (a is string aText)
             {
-                return false;
-            }
-
-            foreach (var pair in leftReadOnly)
-            {
-                if (!rightReadOnly.TryGetValue(pair.Key, out var other)
-                    || !SameValue(pair.Value, other, depth + 1))
+                if (b is not string bText || !string.Equals(aText, bText, StringComparison.Ordinal))
                 {
                     return false;
                 }
+
+                continue;
             }
 
-            return true;
-        }
-
-        if (left is IEnumerable leftSequence and not string)
-        {
-            if (right is string || right is not IEnumerable rightSequence)
+            if (a is IDictionary aMap)
             {
-                return false;
-            }
-
-            var leftItems = leftSequence.Cast<object?>().ToList();
-            var rightItems = rightSequence.Cast<object?>().ToList();
-            if (leftItems.Count != rightItems.Count)
-            {
-                return false;
-            }
-
-            for (var index = 0; index < leftItems.Count; index++)
-            {
-                if (!SameValue(leftItems[index], rightItems[index], depth + 1))
+                if (b is not IDictionary bMap || aMap.Count != bMap.Count)
                 {
                     return false;
                 }
+
+                foreach (DictionaryEntry entry in aMap)
+                {
+                    if (!bMap.Contains(entry.Key))
+                    {
+                        return false;
+                    }
+
+                    pending.Push((entry.Value, bMap[entry.Key]));
+                }
+
+                continue;
             }
 
-            return true;
+            if (a is IReadOnlyDictionary<string, object?> aReadOnly)
+            {
+                if (b is not IReadOnlyDictionary<string, object?> bReadOnly
+                    || aReadOnly.Count != bReadOnly.Count)
+                {
+                    return false;
+                }
+
+                foreach (var pair in aReadOnly)
+                {
+                    if (!bReadOnly.TryGetValue(pair.Key, out var other))
+                    {
+                        return false;
+                    }
+
+                    pending.Push((pair.Value, other));
+                }
+
+                continue;
+            }
+
+            if (a is IEnumerable aSequence and not string)
+            {
+                if (b is string || b is not IEnumerable bSequence)
+                {
+                    return false;
+                }
+
+                var aItems = aSequence.Cast<object?>().ToList();
+                var bItems = bSequence.Cast<object?>().ToList();
+                if (aItems.Count != bItems.Count)
+                {
+                    return false;
+                }
+
+                for (var index = 0; index < aItems.Count; index++)
+                {
+                    pending.Push((aItems[index], bItems[index]));
+                }
+
+                continue;
+            }
+
+            if (!a.Equals(b))
+            {
+                return false;
+            }
         }
 
-        return left.Equals(right);
+        return true;
+    }
+
+    /// <summary>两个数按数值相等（<c>1</c> 与 <c>1.0</c> 相等，文化不参与）。</summary>
+    private static bool NumbersMatch(object left, object right) =>
+        Convert.ToDouble(left, CultureInfo.InvariantCulture)
+        == Convert.ToDouble(right, CultureInfo.InvariantCulture);
+
+    /// <summary>按引用给一对容器去重，避免自引用结构让显式栈无限循环。</summary>
+    private sealed class ReferencePairComparer : IEqualityComparer<(object Left, object Right)>
+    {
+        public static readonly ReferencePairComparer Instance = new();
+
+        public bool Equals((object Left, object Right) x, (object Left, object Right) y) =>
+            ReferenceEquals(x.Left, y.Left) && ReferenceEquals(x.Right, y.Right);
+
+        public int GetHashCode((object Left, object Right) obj) =>
+            HashCode.Combine(
+                RuntimeHelpers.GetHashCode(obj.Left),
+                RuntimeHelpers.GetHashCode(obj.Right));
     }
 
     private static bool IsNumber(object value) =>

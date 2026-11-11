@@ -40622,6 +40622,9 @@ M3 未携带分支凭空造 `Temperature = 0f` ⇒ **只红 T3**。
 ⚠️ §361 按实测更正：③ 列表里的 `C332` 也已由 §361 结账为 `resolved`
 （`PtcRunResult.ValuePresent` 显式三态落地，不必动 60 处构造点）；
 ③ 只剩 `C334` 一条『构造不出用例』，`C289` 的更正见上一条 §360 注记。
+⚠️ §362 按实测更正：`C334` 也已由 §362 结账为 `resolved`
+（校验期深比较改显式栈，取消 64 层上限）；③ 里的三条 `gap` 至此
+`C289`／`C332`／`C334` 全数收口，本行「只剩 C334」的措辞过时。
 ⚠️ 其中语料／CI 类按既有口径**不是判据缺口**
 （`corpus/` 目前只有 README，`PublishAot` 发布构建本环境不具备条件，
 见 §343 的工具链探测）；点名测试文件精确 `find` 全部 MISSING。
@@ -41936,3 +41939,98 @@ M5 `HasValue` 忽略显式标记 ⇒ 三条全红。
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   复核后 27 条 `gap`／361 条 `accepted`、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §362 —— `C334` 结账：校验期深比较改显式栈，取消 64 层上限
+
+**选片**：§361 余账里 `C334` 写着「三处调用点的输入形状有界，
+**构造不出 64 层以上的用例**」，并据此保留 `SameValue` 的 `depth > 64` 判不一致。
+按 §198「结构恒真 ≠ 没得判」先探针，结果**这句话被证伪**。
+同批还复核了 `C220`／`C229`（`composed.Resolution` 无生产消费者、
+`PluginPackages` 未移植、`OpenPlugins` 仍必填 ⇒ 仍成立）、
+`C333`（出站 `ContainerJson` 64 层上限仍在，三条判据齐备）、
+`C119`／`C196`（RPC 表面与 `auditStartupEntries` 仍无对应物）。
+
+**⚠️ 探针一（真入口，实测证伪）**：`src/Dsh.Ai/Messages.cs:145` 的
+`ModelMessageSource.ReplayState` 是 `object?`，`replayState.response` 可以
+是一棵任意深的 JSON 树。用 `JsonlGeneration.VerifyJsonlCurrentGenerationAsync`
+真入口喂一棵 70 层、source 与内嵌流**逐字相等**的树，旧版报
+`seed assistant/message at index 2 replay state disagrees with its embedded stream`
+—— 正是 `depth > 64` 短路。上游 `deepEqualJson` 没有这个上限。
+⚠️ 顺带实测：5,000 层会先撞上**解码器自己** `SessionJsonRead.ToClr` 的递归
+（`Stack overflow`，进程级不可捕获）。那是另一条余账、与本比较器无关，
+所以判据取 70 / 256 层，不假装能测到 5,000。
+
+**落码**（`src/Dsh.Session.Persistence.Jsonl/JsonlGeneration.cs`）：
+`SameValue` 从「递归 + `depth > 64` 返回 false」改成
+`Stack<(object?, object?)>` 逐对比对；`HashSet` + `ReferencePairComparer`
+按引用去重，自引用结构不会绕圈。键集完全一致、数值按 InvariantCulture、
+字符串按 Ordinal 这些口径与旧版逐字相同，只是把递归调用换成压栈。
+新增 `NumbersMatch` 一个小助手，让数值那一支可定向变异。
+
+**三条判据**（`test/Dsh.Session.Persistence.Jsonl.Tests/DeepReplayStateVerificationTests.cs`，
+`Dsh.Session.Persistence.Jsonl.Tests` 374 → **377**、单类 3/3、整工程 377/0/0/0；
+既有 `JsonlGenerationVerificationTests.KeepsCompleteAssistantStreamChecksInCurrentGenerationVerification`
+的浅值三支全绿未改）：
+T1 `ADeepReplayStateIsComparedPastSixtyFourLevels` —— 70 层相等树通过，
+正对照 2 层浅树也通过（挡「整条校验被废掉」）。
+T2 `ADeepReplayStateThatDiffersOnlyAtItsLeafIsStillRejected` —— 70 层与 256 层
+只在最深那片数值叶子不同时仍抛「replay state disagrees」（挡「一律返回真」）；
+正对照浅树相等放行。
+T3 `ATwoHundredFiftySixLevelReplayStateComparesWithoutADepthLimit` —— 256 层
+（旧上限 4 倍）相等树通过，且字节数钉住这棵树真有 256 层，不是被夹具压平。
+
+**⚠️ 探针二（`C215`，机检确认而非猜测）**：按 `C215.decision` 的自述做了一次
+定向变异 —— 删掉 `Boot.cs:155` 的 `stage = PluginTreeFailedToLoad;`、
+编译 `Dsh.Boot.Host.Tests`、跑 exe：变异体与还原后都是 **37 / 0 / 0**，
+零 `[FAIL]`。读数写进 `C215.decision` 作时效确认；该条仍保持 `gap`
+（「不可达分支」是真的，不为它开恒真判据）。
+
+**变异**（`_mut362.py`，3 条定向，全落 `JsonlGeneration.cs`）：
+M1 把 64 层上限从 `seen.Count` 塞回去（返回 false）⇒ **只红 T1/T3**；
+M2 跳过 `IReadOnlyDictionary` 子对 ⇒ 红 T2 + 既有浅值校验
+（`COLLATERAL`，如实记进 `expected`）；
+M3 `NumbersMatch` 恒真 ⇒ **只红 T2**。
+`RED=3 GREEN=0`、逐条 `missed=[] extra=[]`、`problems=0`、
+还原后按字节回原、冷构建 377/377 全绿 ⇒ **`ALL DISCRIMINATING`**。
+⚠️ 第一轮 M1 误把上限塞进 `continue` 分支（于是「跳过」而不是「判不一致」）、
+M2 误改 `IDictionary` 分支（深值走的是 `IReadOnlyDictionary`）——
+两条都按实测换了锚点，不冒充判别性证据。
+
+**结账**：`C334` 经 `diff_register.py update` 改 `what`／`cause`／`decision`／
+`test` 并把 `status` 由 `gap` 改 **`resolved`**（绿灯后才标）；
+`C215` 只追加机检读数、保持 `gap`。差异账 **404 条不变**：
+`gap` 27 → **26**、`accepted` **361** 不变、`resolved` 16 → **17**。
+⚠️ §346 判定表③ 的 §361 注记说「只剩 C334」随之过时、
+`DeferredResumeFiberOwnershipTests` 的选片注释里 `C332` 也已结账 ⇒
+按 §337 各加一条时效标注，历史措辞不改写。
+
+**第 230 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6116` / 5 / 0**（总 `6121`），逐行相加＝合计；
+与第 229 次逐格对撞 **`changed count: 1`**
+（只 `Dsh.Session.Persistence.Jsonl.Tests` 374 → 377），
+刷表后 `compare_baseline_196.py` 报逐位一致。
+⚠️ 首跑 `dsh-tests-230a.log` 有 1 条 `C294` 冷构建竞态偶发红
+（`Dsh.AgentLoop.Tests.FailedTurnSettlementTests.WhenIdleResolvesForAWaiterWhoseAwaitedRunFails`
+报 `service "llm" has no isolation label`），单格无变异连跑三次均 503/0/0、
+与本片只改 Jsonl 比较器无因果 ⇒ 按 §252 不 A/B 不归因，原始输出另存
+`dsh-red-Dsh.AgentLoop.Tests-230a.txt`、首跑日志保留，整份自愈重跑到
+`dsh-tests-230.log` 全绿才作数。
+`slnx` 93 ✓、三条架构护栏全绿、
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「构造不出用例」先自己造一次**：`object?` 字段就是深树的入口；
+  旧判断把「解码器递归」与「比较器上限」混成一句，实测才拆得开。
+- ⚠️ **栈溢出是进程级失败，不是红格**：判据深度要落在解码器也撑得住的范围，
+  并把解码器递归单独记余账。
+- ⚠️ **变异第一轮绿/错位要换锚点，不改宽 expected**：
+  `continue` 与 `return false`、两个字典分支是两回事。
+- ⚠️ **宽变异红单含既有判据时如实记 `COLLATERAL`**，不抹掉、不虚报零 extra。
+- ⚠️ **余账（如实）**：`SessionJsonRead.ToClr` 仍是递归（5,000 层栈溢出）、
+  `C333` 出站 `ContainerJson` 64 层上限、`C220`／`C229`、`C215`、
+  `C119`／`C196`、`Boot.cs` 接线与三个输入、`N006` AOT 发布构建、
+  终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+  上游 spec 支线余账仍 0；复核后 26 条 `gap`／361 条 `accepted`、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
