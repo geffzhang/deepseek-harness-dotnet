@@ -191,4 +191,18 @@ public sealed record SchemaMeta
 
     /// <summary>任意的额外元数据。</summary>
     public object? Extra { get; init; }
+
+    /// <summary>显式写过 <c>extra</c> 这个键（哪怕值是 <see langword="null"/>）。</summary>
+    /// <remarks>
+    /// ⚠️ **§372 / <c>C224</c>**：上游 <c>vendor/schemastery/src/index.ts:464</c> 的
+    /// <c>role(role, extra)</c> 无条件写 <c>schema.meta = { ...schema.meta, role, extra }</c>，
+    /// 所以「内层调用了 <c>role</c> 但没给第二参数」也会把外层的 <c>extra</c> 键盖成
+    /// <c>undefined</c>。本仓是固定字段 record，<c>Extra is null</c> 把「没写」与
+    /// 「写了 undefined」压成一个值；这里按 §367 同款加一格显式标记，
+    /// <see cref="HasExtra"/> 是唯一读法，全仓构造点不必改。
+    /// </remarks>
+    public bool? ExtraPresent { get; init; }
+
+    /// <summary>这份 meta 有没有写过 <c>extra</c> 键。</summary>
+    public bool HasExtra => ExtraPresent ?? Extra is not null;
 }

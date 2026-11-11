@@ -365,8 +365,18 @@ public sealed class SchemaNode : IConfigSchema
 
     /// <summary>UI 渲染角色。</summary>
     /// <param name="text">角色名。</param>
+    /// <param name="extra">角色专属的额外元数据（上游 <c>role(role, extra)</c> 的第二参数）。</param>
     /// <returns>新节点。</returns>
-    public SchemaNode Role(string text) => WithMeta(meta => meta with { Role = text });
+    /// <remarks>
+    /// ⚠️ **§372 / <c>C224</c>**：上游 <c>vendor/schemastery/src/index.ts:464</c> 写的是
+    /// <c>schema.meta = { ...schema.meta, role, extra }</c> —— 第二参数就是
+    /// <c>meta.extra</c>，而且<b>不传也会把这个键写成 <c>undefined</c></b>。
+    /// 本仓此前 <see cref="SchemaMeta.Extra"/>、<see cref="Extra(object?)"/> 与投影器的
+    /// <c>Copy("extra", …)</c> 三件齐备却零消费者，缺的只是这一行装载接缝；
+    /// 现在两键一起写，<see cref="SchemaMeta.HasExtra"/> 让 lazy 合并按「有没有键」覆盖。
+    /// </remarks>
+    public SchemaNode Role(string text, object? extra = null) =>
+        WithMeta(meta => meta with { Role = text, Extra = extra, ExtraPresent = true });
 
     /// <summary>补充说明。</summary>
     /// <param name="text">说明。</param>
@@ -381,7 +391,10 @@ public sealed class SchemaNode : IConfigSchema
     /// <summary>任意额外元数据。</summary>
     /// <param name="value">值。</param>
     /// <returns>新节点。</returns>
-    public SchemaNode Extra(object? value) => WithMeta(meta => meta with { Extra = value });
+    /// <remarks>⚠️ §372 / <c>C224</c>：上游 <c>extra(key, value)</c> 是无条件写键，
+    /// 显式 <see langword="null"/> 也算写过；<see cref="SchemaMeta.HasExtra"/> 据此判覆盖。</remarks>
+    public SchemaNode Extra(object? value) =>
+        WithMeta(meta => meta with { Extra = value, ExtraPresent = true });
 
     /// <summary>加/换一个对象字段。</summary>
     /// <param name="key">字段名。</param>
@@ -578,7 +591,11 @@ public sealed class SchemaNode : IConfigSchema
         Role = inner.Role ?? outer.Role,
         Comment = inner.Comment ?? outer.Comment,
         Link = inner.Link ?? outer.Link,
-        Extra = inner.Extra ?? outer.Extra,
+        // ⚠️ §372 / `C224`：上游 `{ ...meta, ...next.meta }` 按**有键**覆盖 extra；
+        // role(name) 不带第二参数时上游也写了 extra: undefined，会盖掉外层的值。
+        // 用 `??` 会让外层的 extra 在内层只写了 role 时静默复活。
+        Extra = inner.HasExtra ? inner.Extra : outer.Extra,
+        ExtraPresent = inner.HasExtra || outer.HasExtra ? true : null,
     };
 
 

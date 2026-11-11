@@ -29,6 +29,16 @@ using Dsh.Schema;
 /// 是 §367 时点的快照，按 §337 保留作历史。§368 已把这两支收进
 /// <c>LocalizedDescriptionTests</c>；其余 meta 键的键位图、<c>role</c> 第二参数、
 /// 任意 meta 键与两条畸形输入仍不可表达，<c>C224</c> 仍保持 <c>gap</c>。
+/// ⚠️ **§372 时效标注**：上面把「<c>role</c> 第二参数」列成不可表达，是 §163 时点的快照，
+/// 按 §337 保留作历史。§372 已收口这一支：上游 <c>vendor/schemastery/src/index.ts:464</c>
+/// 的 <c>role(role, extra)</c> 写的就是 <c>meta.extra</c>，而本仓 <c>SchemaMeta.Extra</c>、
+/// <c>SchemaNode.Extra(object?)</c> 与投影器搬运 <c>extra</c> 那一行三件齐备却零消费者；
+/// <c>Role(string, object?)</c> 接上第二参数、<c>SchemaMeta.ExtraPresent</c> 让 lazy 合并
+/// 按有键覆盖，落点见 <c>RoleExtraTests</c>。⚠️ 逐格重判同批候选：
+/// <c>extra('default', …)</c> 的 <c>default</c> 一格在本仓由 <c>Default(object?)</c> 表达
+/// （入口名不同、可观察形状相同）；其余 meta 键的键位图、布尔键「内层显式写 false」、
+/// 「抛非 <c>Error</c> 的 getter」与「声明不全的原生节点」仍是真差，
+/// <c>C224</c> **仍保持 <c>gap</c>**。
 /// </para>
 /// </remarks>
 public sealed class ExplicitDefaultKeyTests

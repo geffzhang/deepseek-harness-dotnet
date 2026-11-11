@@ -43044,3 +43044,116 @@ M6 已卸载不抛 ⇒ **只红 T3**（最窄）。
   跨边界降级记录未落地；上游 spec 支线余账仍 0；
   22 条 `gap`／361 条 `accepted`／21 条 `resolved`、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §372 —— `C224` 第三支收口：`role` 的第二参数接进 `x-cordis.extra`
+
+**选片**：§371 收尾余账点名 `C224` 的 `role` 第二参数／任意 meta 键／其余键位图／两条畸形输入。
+本片按 §198「收一族要把同批候选全数过完」逐格量 `C224` 余下六支，
+**一支是时点判断说反了，三支是真差，两支是「没有可观察后果」**：
+
+① `role(name, args)` 第二参数 —— 上游 `vendor/schemastery/src/index.ts:464` 的
+`role(role, extra)` 写的是 `schema.meta = { ...schema.meta, role, extra }`，
+**第二参数就是 `meta.extra`**，而且不传也把 `extra` 键写成 `undefined`；
+`projector.ts:411` 的固定十键表把 `role`／`extra` 一起搬进 `x-cordis`。
+本仓 `SchemaMeta.Extra`／`SchemaNode.Extra(object?)`／投影器 `Copy("extra", …)`
+三件齐备却**零消费者**（全仓 `src`／`test` 对 `.Extra(` 的命中都是另一层的 `V4.Extra`），
+缺的只是 `Role` 的装载接缝 —— 与 §369 `C264`、§370 `C220` 同款「算出来没人读」。
+② `extra('default', …)` 任意键 —— 上游 `extra(key, value)`（`index.ts:385`）往 meta 写
+任意键，spec `:510` 用的那一档写的是 `meta.default`；本仓 `Default(object?)` 已可表达
+（入口名不同、可观察形状相同），而任意**未知**键落在 `projector.ts:411` 的固定十键表之外、
+**没有可观察后果** ⇒ 按 §198「这一刻没有落差就换落点」，不落码也不虚报。
+③ 其余 meta 键的键位图／布尔键「内层显式写 false」 —— `MergeMeta` 的
+`Required = inner.Required || outer.Required` 等六行与上游 `{ ...meta, ...next.meta }`
+按有键覆盖不同，逐格核到生产代码，**仍是真差**。
+④ 「抛非 `Error` 的 getter」 —— JS 的 getter 与 `JSON.stringify` 特性，
+本仓 `JsonValue` 遍历的是数据对象、没有 getter 概念，**仍是真差**。
+⑤ 「声明不全的原生节点」 —— 本仓 `SchemaNode` 工厂类型安全、造不出残缺节点，**仍是真差**。
+⚠️ **重判不等于翻案**：三支真差逐格量完仍成立；本片只收第一支，`C224` 保持 `gap`。
+
+**探针**（落码前后各一轮，`_Probe372Tests.cs` 跑完即删，从 `SchemaProjector.Project` 真入口）：
+P1 `.Extra({source:'environment'})` 写出 `x-cordis.extra`；P2 `.Role("credential-ref")`
+只写 `role`；P3 链式 `.Role(...).Extra(...)` 两键都在 ⇒ **设施齐备、零消费者**；
+P4 **真落差**：lazy 外层 `Extra(outer)` ＋ 内层 `Role("inner")` 时本仓 `MergeMeta` 的 `??`
+让 `source: "outer"` 复活，而上游 `role()` 无条件写 `extra: undefined` 会把它盖掉；
+P5 委托第二参数 → `config/extra: annotation omitted`（回调不执行）；
+P6 `Extra(null)` 不写键（与上游 `copy` 跳过 `undefined` 同形）。
+落码后 P4 的 `x-cordis` 只剩 `role`，差集成立。
+
+**上游依据**：`vendor/schemastery/src/index.ts:385`（`extra`）、`:464`（`role`）；
+`packages/boot/app-boot/src/config-schema/projector.ts:411`（固定十键表）、
+`:216`／`:222`（`{ ...meta, ...next.meta }` 按有键覆盖）、`:385`（`=== undefined` 才不写）；
+`tests/schemastery-json-schema.spec.ts:317`（`role('credential-ref', { source: 'environment' })`）、
+`:325`／`:326`（`ms`／`secret`）、`:522`（`role('custom', { render })` 只记一条
+`extra: annotation omitted`、回调不许执行）。
+
+**落码（3 个 `src`）**：
+① `src/Dsh.Schema/ValidationOptions.cs`：`SchemaMeta` 加 `bool? ExtraPresent` ＋ `HasExtra`
+（§367／§361 同款，全仓构造点一处不改）；
+② `src/Dsh.Schema/SchemaNode.cs`：`Role(string text, object? extra = null)` 接上第二参数
+（一次写 `Role`／`Extra`／`ExtraPresent` 三格），`Extra(object?)` 也置位，
+`MergeMeta` 的 `Extra` 从 `??` 改判 `inner.HasExtra` 并合并标记；
+③ 投影器 `Copy("extra", …)` 一行未改 —— 这正是「设施齐备」的证据。
+`SchemaProjector.cs`／`SchemaProjectorTests.cs`／`LocalizedDescriptionTests.cs`／
+`ExplicitDefaultKeyTests.cs` 四处过时注释按 §337 只加 §372 时效标注、判据逐字不变。
+
+**判据（4 条，新文件 `RoleExtraTests.cs`，416 → **420**）**：
+T1 `ASecondRoleArgumentReachesTheUpstreamExtraKey` —— 上游 `:317` 一比一：
+`x-cordis.Keys` 逐位 `["role","extra"]`（位置也是判据）、两格逐字值、
+`Assert.NotSame` 深拷；**独立 oracle** 用另一条入口 `.Role(...).Extra(...)` 造同一份 meta
+逐位对撞（钉「第二参数写的就是 `meta.extra`」）；配「不带第二参数不写 extra」的正对照；
+T2 `AnUnrepresentableRoleExtraIsOmittedWithoutExecutingItsCallback` —— 上游 `:522`
+等价后果：`Func<string>` 代 `vi.fn()`、计数器零调用、limitations 含 `extra: annotation omitted`、
+`description` 仍在、`accepts` 字符串档过／数字档拒，配可表示 extra 的成功路径正对照；
+T3 `AMergedRoleClearsAnOuterExtraWhicheverArgumentItHas` —— 这是 `ExtraPresent`
+**唯一真正有牙齿的观察面**（单项投影里「写过键但值 null」与「没写键」同形）：
+三档方向各不相同（内层不带第二参数要清掉外层／内层带第二参数要用内层值／
+内层没写 role 则外层照旧生效），只判一档时「一律覆盖」或「一律保留」都全绿；
+T4 `TheExtraKeyNameMatchesTheUpstreamLiteralAndAnExplicitNullStaysAbsent` ——
+按上游字面量钉 `"role"`／`"extra"`（§370 教训：跟着生产常量改名会集体假绿）、
+显式 `null` 不写键（配 T1 有值档正对照）、`:325`／`:326` 的 `ms`／`secret` 逐字。
+
+**变异**（`_mut372.py`，6 条定向；跑 `Dsh.Boot.AppBoot.Tests` 一个 exe）：
+M1 `Role` 第二参数丢值 ⇒ 红 4 条（宽）；M2 `Role` 不置 `ExtraPresent` ⇒ **只红 T3**；
+M3 `MergeMeta` 退回按值 `??` ⇒ **只红 T3**；M4 `HasExtra` 忽略显式标记 ⇒ **只红 T3**；
+M5 `extra` 键名改错 ⇒ 红 4 条（宽）；M6 `Extra(object?)` 丢值 ⇒ 红 2 条。
+`RED=6 GREEN=0`、逐条 `missed=[] extra=[]`、4/4 覆盖 ⇒ **`ALL DISCRIMINATING`**、
+`problems=0`；两轮逐位一致、零 C294 偶发红、还原按字节回原，422／2／0 全绿。
+⚠️ **三个互补改写是最窄证据**（M2／M3／M4 分别打在 `Role`／`MergeMeta`／`HasExtra`
+三处，各只红 T3，把「按有键覆盖」这一条规则的三段都钉住了）。
+
+**结账口径**：`C224` **保持 `gap`** —— 本片只收「`role` 第二参数 + `extra` 键位图」这一支；
+「任意未知 meta 键」没有可观察后果、布尔键显式 `false`／非 Error getter／
+残缺原生节点三支仍是真差。`what`／`decision` 原文按 §337 保留并追加【§372 更正】，
+`test` 补上新判据落点，**不新增差异号**；差异账 **404 条不变**，
+状态仍是 **22 `gap`／361 `accepted`／21 `resolved`**。
+⚠️ **形状差写明等价物**：上游 `extra(key, value)` 是开放写键，本仓 `Extra(object?)`
+只写 `meta.extra` 一格；`extra('default', …)` 由 `Default(object?)` 表达不是一比一的
+入口形状，但可观察后果相同 ⇒ 不虚报「整条 meta 开放对象已移植」。
+
+**第 240 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6156` / 5 / 0**（总 `6161`），逐行相加＝合计；
+与第 239 次逐格对撞 **`changed count: 1`**
+（`Dsh.Boot.AppBoot.Tests` 416 → 420），刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「不可表达」要逐格量到「那个键到底落在哪」**：`role` 的第二参数不是新键，
+  就是已有的 `meta.extra`；本仓三件设施齐备却零消费者，缺的只是一行装载接缝。
+  这是 §369 `C264`／§370 `C220`／§371 `C143` 之后**第四次**同款时点判断被证伪。
+- ⚠️ **收一族要把同批候选全数过完**：本片逐格量完六支，三支真差按实测保留、
+  一支翻案、两支「没有可观察后果」⇒ 不硬凑判据、不虚报整族收口。
+- ⚠️ **「没有可观察后果」≠「已等价」**：任意未知 meta 键在 `projector.ts:411`
+  固定十键表之外、写不写都不进输出 ⇒ 按 §198 换落点，但不标 `resolved`。
+- ⚠️ **显式键标记的唯一牙齿在合并处**：单项投影里「写过键但值 null」与「没写键」
+  都产出「不写 `x-cordis.extra`」；只有 lazy `MergeMeta` 能把两者分开。
+  判据若只写前者，会把 `ExtraPresent` 整条规则写成恒真。
+- ⚠️ **用上游字面量钉键名**（§370 教训）；**独立 oracle 不从实现读常量**；
+  **否定断言配成功路径正对照**；**属性组合逐位对比**。
+- ⚠️ **余账（如实）**：`C220`／`C229`、`C215`、`C119`、`C115`、`C256`、`C083`、
+  `C264`／`C193`、`C313`／`C315`、`C198`、`C324`、`C224` 的
+  任意 meta 键／其余键位图（含布尔三键显式 `false`）／两条畸形输入、
+  `Boot.cs` 接线与三个输入、`N006` AOT 发布构建、终端实机编码验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  22 条 `gap`／361 条 `accepted`／21 条 `resolved`、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
