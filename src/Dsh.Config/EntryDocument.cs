@@ -155,8 +155,9 @@ public static class EntryDocument
         var id = OptionalString(map, IdKey);
         var name = OptionalString(map, NameKey) ?? string.Empty;
 
-        // **组的判定必须在解析 config 之前**：config 那段要不要当成"子行数组"完全取决于
-        // `group` 是不是 true。放在后面读（初版就是）会让 config 分支引到一个还没声明的值。
+        // **组的判定必须在解析 config 之前**：config 那段要不要当成"子行数组"取决于
+        // 这一行是不是树载体，而 `group` 与 `name` 都得先读出来。放在后面读（初版就是）
+        // 会让 config 分支引到一个还没声明的值。
         var group = OptionalBool(map, GroupKey);
 
         object? config = null;
@@ -167,7 +168,17 @@ public static class EntryDocument
             // 而 `EntryPatcher` 下钻成组只认 `IList<EntryOptions>`，于是**按 id 打子行会静默不命中**。
             // 这条与上面"认不出的键直接报错"同源：不转换就等于两个地方各自猜一遍。
             // 只对声明成组的行做：普通插件的 config 里也常有对象数组，那些不是行。
-            config = group == true && rawConfig is IReadOnlyList<object?> children
+            // ⚠️ **§365 / `C228` 结账**：旧版这里只认 `group == true`，于是
+            // `- name: cordis:group` 不写标记时子行读不出来（启动期 `Group.ParseConfig` 抛
+            // `ArgumentException`、收集层报 "expected a literal entry list"）。上游
+            // `app-boot/src/index.ts:469` 的判定是
+            // `row.group === true || row.name === 'cordis:group'`，
+            // `compatibility-preflight.ts:130` 是同款（还多认一个包名别名）。
+            // **按插件名判，不是按 config 的形状猜** —— 后者会把普通插件的对象数组读成子行
+            // （旧 `C228.decision` 点名的那个陷阱）。包名别名那一支由
+            // `Dsh.Boot.AppBoot.CompatibilityPreflight` 自己认，不在这里重复一遍。
+            config = (group == true || name == Group.PluginName)
+                && rawConfig is IReadOnlyList<object?> children
                 ? ParseRows(children, path, allowUnknownKeys)
                 : rawConfig;
         }

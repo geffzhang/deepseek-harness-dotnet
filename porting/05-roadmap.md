@@ -42234,3 +42234,117 @@ M3 `WriterMaxDepth = int.MaxValue` → `0` ⇒ 红 **4** 条（第二道门那�
   上游 spec 支线余账仍 0；25 条 `gap`／361 条 `accepted`、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §365 —— `C228` 结账：组行不写 `group: true` 时子行也读得出来
+
+**选片**：§364 收尾时余 25 条 `gap`。按 §198「旧判断被证伪后回头重判」逐格核完
+`C115`／`C220`／`C229`／`C215`／`C119`／`C196` 之后，挑 `C228` —— 它是唯一一条
+「上游源码里本就写好了判定式、本仓却把它记成要新开接缝」的族。
+
+**⚠️ 旧判断被上游源码证伪**：`C228.decision` 写「修法不是猜……而是把'要不要按行读'
+从配置文件前端挪到'先解析插件、再由载体决定'——那是 `Dsh.Config` 与 `Dsh.Loader`
+的接缝，需要单独一片」。逐格核完三处：**这句把两格混成了一格**。
+① 上游 `app-boot/src/index.ts:469` 的 `rowIds` 就是
+`row.group === true || row.name === 'cordis:group'`（按名字，根本不解析插件）；
+`compatibility-preflight.ts:130` 是同款，另多认包名别名
+`@deepseek-ai/cordis-plugin-group`。
+② `config-schema/collect.ts:95` 的 `plugin === Group` 是**载体判定**那一层，
+决定的是「这行是不是树载体、要不要往下走」，与「config 那段数组读不读成行」不是同一格。
+③ 本仓收集层 `ConfigSchemaCollector` 已按 `plugin.Carrier == TreeCarrier.Group` 判载体，
+`CompatibilityPreflight.cs:257` 已按 `Group is true || Name is GroupPlugin or GroupPackage` 判 ——
+**两处都已对齐**。唯一没对齐的是配置前端 `EntryDocument.ParseRow` 的 `group == true`。
+而且 `src/Dsh.Config/EntryDocument.cs` 本来就 `using Dsh.Loader;`，
+`Group.PluginName` 直接可用，**不需要新接缝**。
+
+**⚠️ 探针（先造再改）**：临时 `_Probe365Tests.cs` 从
+`YamlConfig.Load` → `EntryDocument.Parse` 真入口喂三档，输出写到临时文件后删除：
+`no-marker`（`- name: cordis:group` 不写标记）⇒ `configType=List\`1`、`isRows=False`、
+`Group.ParseConfig` 抛 `ArgumentException: cordis:group expects a sequence of EntryOptions`；
+`with-marker` ⇒ `isRows=True`、`ParseConfig OK count=1`；
+`ordinary-array`（普通插件的对象数组）⇒ 现状正确、保持不透明。
+⇒ 唯一瓶颈就是那一个条件；改造后第三档必须仍不透明（`C228.decision` 点名的陷阱）。
+
+**落码（1 个 `src` 文件）**：`src/Dsh.Config/EntryDocument.cs` 的 `ParseRow` 把
+`group == true && rawConfig is IReadOnlyList<object?>` 改成
+`(group == true || name == Group.PluginName) && rawConfig is IReadOnlyList<object?>`。
+**按插件名判，不是按 config 的形状猜**——后者会把普通插件的对象数组读成子行、
+把用户写的键悄悄丢掉并在写回时按 `ToOrderedPairs` 重排。注释按 §337 加 §365
+时效标注，逐字点名上游那两处判定式与旧版后果；包名别名那一支由
+`Dsh.Boot.AppBoot.CompatibilityPreflight` 自己认（它已认），不在这里重复。
+⚠️ **`ConfigSchemaCollection.Dormant` 一行没动**：它按
+`Config is null && Group is not true && (禁用)` 判「载体不会初始化」，
+与上游 `config-schema.spec.ts:471/472` 一致；顺手改成按名字判会把
+「禁用且未写 config 的组」错误地强制要一份 config。
+
+**判据（4 条，两个工程、各有正对照；换判据方向 ≠ 删判据）**：
+`test/Dsh.Config.Tests/EntryDocumentTests.cs` 新建 3 条（104 → **107**）：
+T1 `Parse_WhenAGroupRowOmitsTheGroupMarker_ShouldStillReadItsChildrenAsRows` ——
+从 YAML 真入口读不写标记的组行，断言 `Group is null`（情形真造出来了）、
+`Config` 是 `IReadOnlyList<EntryOptions>`、子行 `Id`／`Name` 逐字、
+`Group.ParseConfig` 不再抛（启动期入口），并配写了标记的老路径正对照；
+T2 `Parse_WhenAnOrdinaryPluginHasAnArrayOfMappings_ShouldKeepItOpaque` ——
+普通插件的 config 是一段**故意长得就像行**的映射数组，仍是不透明字典列表、
+三个键逐字保住；同一段数据换到组名下才读成行（按名字不按形状）；
+T3 `Format_WhenAGroupRowOmitsTheGroupMarker_ShouldRoundTripItsChildren` ——
+`Format` → `YamlConfig.Dump` → 再读回，子行仍是行、且不凭空补一个 `group: true`
+（挡「写回不递归子行」，那是 `C046` 的键集契约）。
+`test/Dsh.Boot.AppBoot.Tests/ConfigSchemaCollectionTests.cs` 新增
+`ExpandsAGroupWhoseGroupMarkerWasOmitted`（402 → **403**）：
+YAML → `YamlConfig.Load` → `EntryDocument.Parse` → `ConfigSchemaCollector` 真入口，
+断言路径表是 `["/0", "/0/config/0"]`、`Tree == Group`、子行名逐字、零诊断，
+并配写了标记的正对照。
+⚠️ 旧判据 `ReportsAGroupWhoseChildrenWereNeverReadAsRows` **保留、断言逐字不变**：
+它手搓的 `EntryOptions` 绕过 `EntryDocument`，钉的是收集层对
+「不成形 config」报的那句 `expected a literal entry list; ...`，这一格与
+`C228` 是否收口无关；按 §337 只加 §365 时效标注，说明它不判配置前端。
+
+**变异**（`_mut365.py`，3 条定向，全落 `EntryDocument.cs`；跑两个 exe 合并红单）：
+M1 条件退回只看 `group == true` ⇒ 红本片 4 条（含 T2 的组名正对照）；
+M2 退化成「按 config 形状猜」⇒ 只红 T2（普通插件被误读成行），
+这是最窄的一条证据；
+M3 `FormatConfig` 不再递归子行 ⇒ 红 3 条：T3 ＋ 两条既有判据
+`Format_ThenParse_ShouldRoundTrip`、
+`ComposesAllLayersAsOneFlattenedPatchListExactlyLikeBoot`（同在 `Dsh.Config.Tests`）。
+⚠️ M3 是**宽变异**，两条 collateral 逐条点名、如实标 `RED-BUT-COLLATERAL`，
+不抹掉、不冒充窄证据。
+`RED=3 GREEN=0`、逐条 `missed=[] extra=[]`、4/4 判据覆盖 ⇒ **`ALL DISCRIMINATING`**；
+两轮逐位一致、还原按字节回原，两个工程 107／403 全绿。
+
+**结账口径**：`C228` 在全量绿灯后由 `gap` → **`resolved`**（`resolved` 只在绿灯后标），
+`title`／`what`／`cause`／`decision` 原文按 §337 保留并追加【§365 结账】、
+**不新增差异号**。差异账 **404 条不变**（24 `gap`／361 `accepted`／19 `resolved`）。
+剩余形状差（收集期插件解析走 `PluginTable` 而非 Node `ModuleLoader`、
+`unwrapExports` 的 ESM/CJS 互操作）按 `C227`／`C229` 记在别处，不构成本条缺口。
+
+**第 233 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6127` / 5 / 0**（总 `6132`），逐行相加＝合计；
+与第 232 次逐格对撞 **`changed count: 2`**
+（`Dsh.Config.Tests` 104 → 107、`Dsh.Boot.AppBoot.Tests` 402 → 403），
+刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **别把「载体判定」与「子行读法」当成同一格**：上游 `collect.ts` 的
+  `plugin === Group` 管前者，`index.ts:469` 的 `name === 'cordis:group'` 管后者；
+  把两格混成一句「要新开接缝」会让一个只需要改一个条件的缺口挂上好几年。
+- ⚠️ **按名字判 ≠ 按形状猜**：元素故意长得就像配置行，只有按名字才分得出来；
+  按形状猜会把普通插件的对象数组读成子行并静默改写用户数据。
+- ⚠️ **单元判据 ≠ 入口判据**（反复中招）：旧判据手搓 `EntryOptions` 绕过配置前端，
+  所以它从头到尾判不了 `C228` 那一格；真入口必须是 YAML → `Parse` → 收集器。
+- ⚠️ **换判据方向 ≠ 删判据**：现状被收口后，旧判据保留钉它自己那一格
+  （收集层诊断），另起一条真入口判据改钉等价后果。
+- ⚠️ **「读得出来」≠「写回去还是那个形状」**：写回要单独判一次，
+  且不许凭空补用户没写的 `group: true`。
+- ⚠️ **宽变异的 collateral 逐条点名**：M3 的 3 条红单里两条是既有判据，
+  如实进 `expected`、标 `RED-BUT-COLLATERAL`，不删也不冒充窄证据。
+- ⚠️ **`Dormant` 别顺手改**：它按「禁用 + 没写 config + 没强制初始化」判，
+  与上游两条 `validates` 用例一致；改成按名字会凭空要求一份 config。
+- ⚠️ **余账（如实）**：`C220`／`C229`（`profile-resolution` 包与包表 → 插件源）、
+  `C215`、`C119`／`C196`、`C115`（`BlockEndChunk.Block` 开放子类共享面）、
+  `Boot.cs` 接线与三个输入、`N006` AOT 发布构建、终端实机编码验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+  上游 spec 支线余账仍 0；24 条 `gap`／361 条 `accepted`、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。

@@ -178,4 +178,130 @@ public sealed class EntryDocumentTests
 
         Assert.False(map.ContainsKey("name"));
     }
+    /// <summary>§365 / <c>C228</c>：组行不写 <c>group: true</c> 时，子行照样读得成行。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>真入口是 YAML 文本</b>，不是手搓的 <c>EntryOptions</c>：只有从文件读进来的那一段
+    /// 才会经过 <see cref="EntryDocument.ParseRow"/> 的那个条件。旧版只在 <c>group == true</c>
+    /// 时把 <c>config</c> 读成子行，于是这一行拿到的是"字典的列表"——启动期
+    /// <c>Group.ParseConfig</c> 直接抛 <c>ArgumentException</c>、收集层报
+    /// "expected a literal entry list"。上游 <c>app-boot/src/index.ts:469</c> 判的是名字，
+    /// 不写标记也能跑。
+    /// </para>
+    /// <para>
+    /// <b>两种写法各自都要走完</b>：只让"不写标记"通过而把老路径废掉，也是绿的错；
+    /// 所以这里配一条写了标记的正对照，两批子行逐字段对。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void Parse_WhenAGroupRowOmitsTheGroupMarker_ShouldStillReadItsChildrenAsRows()
+    {
+        var rows = RowsFromYaml("""
+            - name: cordis:group
+              config:
+                - id: child
+                  name: noop
+            """);
+
+        var row = Assert.Single(rows);
+        // 情形真的造出来了：这一行没写标记，不是靠 `group: true` 混过去的。
+        Assert.Null(row.Group);
+
+        var children = Assert.IsAssignableFrom<IReadOnlyList<EntryOptions>>(row.Config!);
+        var child = Assert.Single(children);
+        Assert.Equal("child", child.Id);
+        Assert.Equal("noop", child.Name);
+
+        // 启动期入口：同一份 config 交给 Group 时不再抛"不是一批 EntryOptions"。
+        Assert.Equal("child", Assert.Single(Group.ParseConfig(row.Config)).Id);
+
+        // 正对照：写了标记的老路径不能被废掉。
+        var marked = Assert.Single(RowsFromYaml("""
+            - name: cordis:group
+              group: true
+              config:
+                - id: child
+                  name: noop
+            """));
+        Assert.True(marked.IsGroup);
+        var markedChild = Assert.Single(
+            Assert.IsAssignableFrom<IReadOnlyList<EntryOptions>>(marked.Config!));
+        Assert.Equal("child", markedChild.Id);
+        Assert.Equal("noop", markedChild.Name);
+    }
+
+    /// <summary>§365：普通插件的 config 对象数组仍是不透明数据，不按形状猜成子行。</summary>
+    /// <remarks>
+    /// <b>这条挡的是最容易写错的那个修法</b>：「config 是一段映射数组就当成行」。
+    /// 那会让每个普通插件的对象数组被读成 <c>EntryOptions</c>、把用户写的键悄悄丢掉，
+    /// 而且写回时按 <c>ToOrderedPairs</c> 重排——一次静默的数据改写。
+    /// 元素故意长得就像配置行（<c>id</c>／<c>name</c> 都有），只靠形状分不出来，
+    /// 于是这条判据只可能靠"看名字"绿。
+    /// </remarks>
+    [Fact]
+    public void Parse_WhenAnOrdinaryPluginHasAnArrayOfMappings_ShouldKeepItOpaque()
+    {
+        var rows = RowsFromYaml("""
+            - name: noop
+              config:
+                - id: not-a-row
+                  name: stays-a-string
+                  extra: kept
+            """);
+
+        var row = Assert.Single(rows);
+        Assert.Equal("noop", row.Name);
+        Assert.Null(row.Group);
+
+        // 不是"一批行"：仍然是配置数据里的字典列表。
+        Assert.False(row.Config is IReadOnlyList<EntryOptions>);
+        var items = Assert.IsAssignableFrom<IReadOnlyList<object?>>(row.Config!);
+        var item = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(Assert.Single(items));
+        Assert.Equal("not-a-row", Assert.IsType<string>(item["id"]));
+        Assert.Equal("stays-a-string", Assert.IsType<string>(item["name"]));
+        Assert.Equal("kept", Assert.IsType<string>(item["extra"]));
+
+        // 正对照：同一段数据换到组插件名下就真的读成行（按名字判，不按形状判）。
+        var grouped = Assert.Single(RowsFromYaml("""
+            - name: cordis:group
+              config:
+                - id: not-a-row
+                  name: stays-a-string
+            """));
+        Assert.IsAssignableFrom<IReadOnlyList<EntryOptions>>(grouped.Config!);
+    }
+
+    /// <summary>§365：不写标记的组行写回之后，子行仍是行，且不凭空造出 <c>group: true</c>。</summary>
+    /// <remarks>
+    /// <b>「读得出来」≠「写回去还是那个形状」。</b> <see cref="EntryDocument.Format"/> 里
+    /// <c>FormatConfig</c> 那一支把 <c>IReadOnlyList&lt;EntryOptions&gt;</c> 递归回字典列表；
+    /// 少了它，序列化器会把 record 写成它的 <c>ToString()</c>，下一次读回直接失败。
+    /// 只判"写回不报错"会全绿，所以这里再读回一次并逐字段钉子行。
+    /// </remarks>
+    [Fact]
+    public void Format_WhenAGroupRowOmitsTheGroupMarker_ShouldRoundTripItsChildren()
+    {
+        var rows = RowsFromYaml("""
+            - name: cordis:group
+              config:
+                - id: child
+                  name: noop
+            """);
+
+        var dumped = YamlConfig.Dump(EntryDocument.Format(rows));
+
+        // 写回不替用户补一个他没写的标记（写盘的键集是 C046 的契约）。
+        Assert.DoesNotContain("group: true", dumped, StringComparison.Ordinal);
+
+        var reloaded = Assert.Single(RowsFromYaml(dumped));
+        Assert.Null(reloaded.Group);
+        var child = Assert.Single(
+            Assert.IsAssignableFrom<IReadOnlyList<EntryOptions>>(reloaded.Config!));
+        Assert.Equal("child", child.Id);
+        Assert.Equal("noop", child.Name);
+    }
+
+    /// <summary>§365：从 YAML 文本一路走到 <see cref="EntryDocument.Parse"/> 的取行夹具。</summary>
+    private static IReadOnlyList<EntryOptions> RowsFromYaml(string yaml) =>
+        EntryDocument.Parse(YamlConfig.Load(yaml));
 }

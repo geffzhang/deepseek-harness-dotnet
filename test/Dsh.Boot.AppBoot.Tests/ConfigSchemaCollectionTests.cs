@@ -567,6 +567,17 @@ public sealed class ConfigSchemaCollectionTests : TempRoots
     /// 这条用例留在这里的作用是：<b>改那一处的人会撞到它</b>，撞到之后要把
     /// "组行不必写 <c>group: true</c>"这一条一起做掉，而不是顺手把这句话改掉。
     /// </para>
+    /// <para>
+    /// ⚠️ **§365 时效标注**：上面两段是 §164 时点的快照，描述的"本仓比上游严格"
+    /// 已在 §365 收口：配置前端 <see cref="EntryDocument.ParseRow"/> 现在按插件名判，
+    /// 不写 <c>group: true</c> 的 <c>cordis:group</c> 行其子行同样读得成行。
+    /// 原文保留作历史。<b>但本条用例本身不判配置前端</b> —— 它手搓的
+    /// <c>EntryOptions</c> 直接把一段"字典的列表"塞进 <c>Config</c>，绕过
+    /// <see cref="EntryDocument"/>；它钉的是收集层对"不成形的 config"报的那句诊断，
+    /// 这一格与 <c>C228</c> 是否收口无关，因此<b>断言逐字不变</b>。
+    /// 配置前端那一格由同文件新增的
+    /// <c>ExpandsAGroupWhoseGroupMarkerWasOmitted</c> 从 YAML 真入口判。
+    /// </para>
     /// </remarks>
     [Fact]
     public async Task ReportsAGroupWhoseChildrenWereNeverReadAsRows()
@@ -591,6 +602,57 @@ public sealed class ConfigSchemaCollectionTests : TempRoots
         Assert.Equal(
             "expected a literal entry list; config expressions are not evaluated",
             Assert.Single(dump.Diagnostics).Message);
+    }
+
+    /// <summary>组行没写 <c>group: true</c> 时，子行仍进得了 schema 文档（<c>C228</c> 已结账）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>真入口是 YAML 文本 → <see cref="YamlConfig.Load"/> → <see cref="EntryDocument.Parse"/>
+    /// → <see cref="ConfigSchemaCollector"/>。</b> 手搓 <c>EntryOptions</c> 的判据绕过了
+    /// <c>ParseRow</c> 那个条件，所以旧版只在收集层看到"字典的列表"；现在那一段从文件里
+    /// 读出来就已经是行。上游 <c>app-boot/src/index.ts:469</c> 判的是
+    /// <c>row.group === true || row.name === 'cordis:group'</c>。
+    /// </para>
+    /// <para>
+    /// <b>换判据方向 ≠ 删判据</b>（§364 同口径）：旧的"本仓比上游严格"那一格收口之后，
+    /// 同一观察面必须改钉**等价后果**——子行真的进文档、零诊断、载体仍是 Group——
+    /// 而不是把用例删掉或改成一句恒真的话。旧用例保留在上方，钉收集层自己的诊断分支。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task ExpandsAGroupWhoseGroupMarkerWasOmitted()
+    {
+        var plugins = new PluginTable()
+            .Register(Group.PluginName, Group.Define())
+            .Register("noop", Declared(SchemaNode.String()));
+
+        var rows = EntryDocument.Parse(YamlConfig.Load("""
+            - name: cordis:group
+              config:
+                - id: child
+                  name: noop
+            """));
+
+        var dump = await CollectAsync(plugins, rows);
+
+        Assert.Equal(["/0", "/0/config/0"], dump.Entries.Select(entry => entry.Path).ToArray());
+        Assert.Equal(ConfigSchemaTree.Group, dump.Entries[0].Tree);
+        Assert.Equal("noop", dump.Entries[1].Name);
+        Assert.Empty(dump.Diagnostics);
+
+        // 正对照：写了标记的老路径一样展开，不是"只认名字、把标记那支废掉"。
+        var marked = EntryDocument.Parse(YamlConfig.Load("""
+            - name: cordis:group
+              group: true
+              config:
+                - id: child
+                  name: noop
+            """));
+        var markedDump = await CollectAsync(plugins, marked);
+        Assert.Equal(
+            dump.Entries.Select(entry => entry.Path).ToArray(),
+            markedDump.Entries.Select(entry => entry.Path).ToArray());
+        Assert.Empty(markedDump.Diagnostics);
     }
 
     /// <summary>子行的合成失败时，兄弟行照常在文档里（上游那条 <c>it.each</c> 的三行）。</summary>
