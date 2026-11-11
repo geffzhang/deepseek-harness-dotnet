@@ -43404,3 +43404,82 @@ M9 是「把上游 else 分支换成错误简化」的硬编码夹具变异，M1
   终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录未落地；
   上游 spec 支线余账仍 0；21 条 `gap`／361 条 `accepted`／22 条 `resolved`、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §375 —— 21 条 `gap` 全数逐格重判（只读片）
+
+**选片**：§374 交付后差异账从 22 条 `gap` 降到 21 条（`C057` 绿灯后结账）。
+按 §198「旧判断被证伪后回头重判它压住的其它族」与 §374 收尾的「继续换族」，
+本片对**全部 21 条** `gap` 做一次逐格复核，而不是先挑一条再找理由。
+⚠️ **结论：连续六次同款「设施齐备、缺一行接缝」（§369 `C264`／§370 `C220`／
+§371 `C143`／§372 `C224`／§373 `C224`／§374 `C057`）之后，没有第七个可落空格。**
+按 §198「凑不成三条独立观察点就换族、别硬凑」「不硬凑落码片」，
+本片改为**只读收口**：分类归档 + 补齐账本欠账，`src` **0 改动**、零新增判据、
+不跑变异、不跑整份重跑（第 242 次读数保持 `6167 / 5 / 0`，总 `6172`）。
+
+### 21 条分类（逐格量到生产守卫）
+
+| 类别 | 条数 | 条目 | 判定依据（本片实测 / 既有复核） |
+|---|---|---|---|
+| A 真实能力缺口（不移植或受基线约束） | 7 | `C020` `C047` `C059` `C067` `C083` `C119` `C198` | `C020`／`C067` 与 `IsAotCompatible` 冲突（可收集 `AssemblyLoadContext` 不回收边界）；`C047` 的 `new Function` + `eval` 刻意不做（受限 DSL 比不支持更糟），`C059` 的求值绑定它；`C083` 实测 `LlmRuntime.cs:1094` 仍是 `FileReadPath(...) => null` 且 `attachments`／`fs` 在 `src` 零命中；`C119` 依赖 `C081`（状态 `accepted`，「没有 RPC 表面」）⇒ 无法闭合；`C198` 的 `#` 分支仍 `return null`、Node ESM `imports` 条件导出解析器没移植（§321 三条行为判据已收口） |
+| B 形状差（行为判据已收口，保持 `gap` 不虚报） | 6 | `C115` `C256` `C324` `C357` `C361` `C363` | `C115` 唯一保留面是 `BlockEndChunk.Block` 的开放 `ContentBlock`，守清单已落；`C256` 的 `ValueTask.AsTask()` 与「原样返回」契约冲突（§369 复核）；`C324` 的 `WatchAsync` flight 分支在两层 `try/catch` 下不可达（§371 复核）；`C357`／`C361`／`C363` 的上游形状差都在，行为判据分别由 §316／§317／§312 收口 |
+| C 依赖未移植包 / 输入缺口 | 5 | `C220` `C229` `C264` `C313` `C315` | `C220` 的 `packageOf`／`replace`／`refresh` 与 `C229` 的 `plugin.ts` 加载器同族，`IPluginSource.ResolveAsync` 返回可执行 `Plugin` 委托、按包表读 manifest 只能造空壳（§371 复核）；`C264` 剩「六服务由 Cordis 解析」（§369 只收配置装载一支）；`C313` 实测 `PtcRunBridge.cs:185` 是生产者、两个 provider 仍未移植；`C315` 实测 `IWorkingDirectorySeam` 只有接口、`src` 零生产实现 |
+| D 待用户决策 | 1 | `C193` | 实测 `AppContext.BaseDirectory` 在 `src` 零命中（`CompatibilityPreflight.cs:591` 的 `BaseDirectoryOf` 是 URL 解析，不是它）；`decision` 明令「在选定之前不许写任何自动推断的代码」，两条路（发布布局推断 / 显式参数）属架构选择 ⇒ **不擅自落码**，也不新增「钉住现状」的判据（那会固化待决策的现状） |
+| E 已接受的结构差（不可达分支） | 1 | `C215` | §362 机检删 `Boot.cs:155` 的 `stage = PluginTreeFailedToLoad;`，变异体与还原后都是 37／0／0；一个永远到不了的分支，判据只能是恒真 |
+| F 本族剩余真差 | 1 | `C224` | §367–§373 收口四支后，剩 `volatile` 形状差、任意未知 meta 键、非 Error getter、声明不全的原生节点 |
+
+**合计** 7 ＋ 6 ＋ 5 ＋ 1 ＋ 1 ＋ 1 ＝ **21**，与 `differences.jsonl` 逐位相符。
+
+⚠️ **两条被本片重点重判、但结论不变的线索**：
+① `C115` 的 `decision` 写「抄一遍七个类型名再 throw 会把扩展点变成拒绝点」，
+与本仓 §129 `Message.Detach()`（五种消息子类各一条重建规则、**默认分支抛**）
+和 `SessionEventSnapshot.DetachChunk`（七种 chunk 显式放行、**默认分支抛**）
+**自相矛盾** —— 按 §198「账本自相矛盾就是下一条线索」逐格核到生产代码后确认：
+过时的是**理由**（本仓早已接受 fail-closed 这种代价），不是**结论**
+（未知 `ContentBlock` 子类带可变容器时的共享漏洞仍在）。
+⇒ 按 §198「旧理由过时 ≠ 旧结论错」，不擅自把扩展点改成拒绝点，保持 `gap`。
+② `C361` 的 `decision` 写「不改 `Dsh.Session` 的作用域分发（B2 地盘）」，
+本片实测 `SessionStore.cs:470` 的 `ScopedCarrier.Target(session, ScopeGraph.Of(_ctx))`
+本身与上游 `scopeTarget(session, scopeOf(this.ctx))` 同形，
+落差在**本仓根 ctx 没有 `ScopeGraph` 标签**（§317 探针结论），
+不是 `Enter` 一行能改的 ⇒ 保持 `gap`。
+
+### 本片补齐的三处账本欠账（只改 `test` / 追加更正，不动 `status`）
+
+按 §198「零引用要落到 `it` 行号和具体分支」，三条 `test` 字段原先是空或只有「无」：
+① `C119` —— 从**真空**改成「无」的明确理由：
+`C081`（`accepted`，没有 RPC 表面 / `TypertRemoteService`）不移植 ⇒ wire 查找器无法判；
+并点名本仓等价面 `SessionStore.cs:207-208` 的注释与
+`test/Dsh.Session.Tests/SessionStoreTests.cs` 的 `PrepareEnterAnnounce_RegisterASessionAndEmitCreated`
+等登记/公告判据（它们判的是会话登记，不是 typert wire 类型）。
+② `C193` —— 从「（无：`PrepareProfile` 的锚点是入参…）」补成**既有判据的具体落点**：
+`test/Dsh.Cli.Tests/ProfileCompositionTests.cs::TakesTheInstallAnchorFromTheApplicationOwnedProfileOnly`、
+`test/Dsh.Boot.AppBoot.Tests/ConfigSchemaGeneratorTests.cs` 里
+`Assert.Equal(recorder.InstallAnchor, call.InstallAnchor)` 与
+`ResolutionCalls` 记录器、`test/Dsh.Cli.Tests/ProfileBootTests.cs` 三处 `NewInstallAnchor(home)`；
+并写明「这些判的是入参透传，不是锚点解析」—— 解析仍待用户决策。
+③ `C215` —— 补上 §362 机检变异的具体落点（删 `Boot.cs:155` 的赋值，
+`_probe362.py`，变异体与还原后 37／0／0，零 `[FAIL]`）。
+另给 `C193`／`C119` 的 `decision` 各追加一条【§375 复核】，把上述实测结论写进历史，
+`what`／`cause` 原文按 §337 保留、判据逐字不改。
+
+### 本片留下的判据
+
+- ⚠️ **连续同款被证伪不等于还会继续**：六次「设施齐备、缺一行接缝」之后，
+  逐格扫完 21 条的生产守卫，确认余账是真差 / 形状差 / 待决策，
+  按 §198 不硬凑第七片落码。承认「这一轮没有可落空格」比编一个更有价值。
+- ⚠️ **「旧理由过时」≠「旧结论错」**（`C115`）：账本自相矛盾是线索，
+  但要核到「结论那一格还有没有落差」才能翻案；本片两条重点重判都保持 `gap`。
+- ⚠️ **待用户决策的条目不补「钉住现状」的判据**（`C193`）：
+  补了会把「还没选」固化成「已选」，还会让将来改布局时多一道无谓的红。
+- ⚠️ **空 `test` 有两种**：真的没有落点（`C119`，写明为什么无法判）
+  与「有落点但账本没记」（`C193`，补具体 `it` 名）。两者都要写清，不能都填「无」。
+- ⚠️ **只读片的口径**：`src` 0 改动、零新增判据 ⇒ 不跑变异、不跑整份重跑；
+  只做 `diff_register.py check`、`slnx` 计数与 `git diff -- src test` 为空的机检。
+
+**读数与账本**：第 242 次整份 **`6167` / 5 / 0**（总 `6172`）保持；
+`slnx` 93 ✓、`diff_register.py check` 404 条／硬错误 0；
+差异账 **404 条不变**，状态仍是 **21 `gap`／361 `accepted`／22 `resolved`**。
+⚠️ **余账（如实）**：上表 21 条全在；`i18n`／`toJSON`、`Boot.cs` 三个输入、
+`N006` AOT 发布构建、终端实机编码验证、语法级禁裸 ToString 扫描、
+跨边界降级记录未落地；上游 spec 支线余账仍 0；
+h 账 1343／1754、B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
