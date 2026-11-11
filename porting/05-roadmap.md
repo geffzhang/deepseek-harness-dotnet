@@ -42920,3 +42920,127 @@ M5 挂载时传 `null` ⇒ **只红 T1**（最窄）。
   终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录未落地；
   上游 spec 支线余账仍 0；23 条 `gap`／361 条 `accepted`、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §371 —— `C143` 结账：`imageOffloadProjection` 落进当前表
+
+**选片**：§370 收尾点名 `C229`／`C198`／`C324` 三条时点判断，本片按 §198 逐格量到生产守卫，
+**三条都是真空格**：
+① `C229` —— `IPluginSource.ResolveAsync` 返回的是可执行的
+`Dsh.Cordis.Plugin` 声明（`PluginCallback` 委托），`IPluginSource.cs` 的 remarks 与
+`C036`／`C022` 明确禁止按字符串反射加载类型（trim/AOT 封闭世界）；
+`RuntimeResolution.Entries` 虽带 `PackageDir`／`Version`／`Declarer`，按包表读 manifest
+只能造出空壳委托，正是旧 decision 说的「绿色的错」⇒ 不落；
+② `C198` —— `CompatibilityPreflight.cs:431` 的 `#` 分支仍是 `return null`，
+Node ESM 的 `package.json imports` 条件导出解析器没有对应物，§321 的 3 条判据
+已收口行为欠账，形状差仍在；
+③ `C324` —— `DispatchExecutionAsync` 与 `DispatchBodyAsync` 两层 try/catch 把失败
+全兜成 `DispatchOutcome`，`DispatchStagedAsync` 两支都传非 null `Result`，
+`DispatchAndParkAsync` 里的 `?? throw MissingResult()` 到不了 ⇒
+`WatchAsync` 的 flight 分支仍不可达，§313「不假装判它」成立。
+顺手核 **`C143`**，发现旧 decision **说反了**：上游
+`packages/compaction/compaction-image-offload/src/projection.ts` 的
+`imageOffloadProjection` 只是一个**纯函数**（配 `project-message.ts` 的
+`offloadMessageImages`），而本仓 `ISessionMessageProjection`、
+`SessionMessageProjectionContext`（`Nodes`／`Events`／`BaseSeq`／`Messages`）、
+`SurfaceFolding.ApplyPlan` 贴 `SurfacePlan.Project` 那一支、`"image/offload"` 事件类型、
+`ImageBlock.Offloaded` **逐件齐备** —— 缺的只是那个函数本身，不是整包能力。
+
+**⚠️ 探针（落码前后各一轮，`SurfaceFolding.Fold` 真入口）**：落码前空表与
+`CurrentSessionMessageProjections` 都抛
+`session event "image/offload" requires a message projection; load its owning plugin or supply its projection definition`
+（后者因为表是空的）；落码后 `current-projections=1`、`current-fold` 走进算法
+（探针没放图片 ⇒ `image/offload: image index 1 does not exist`），差集成立。
+这条差集比「服务非空」有牙齿：`JsonlGeneration.cs:1359` 的
+`Session.FromRestore(..., MessageProjections.CurrentSessionMessageProjections)` 正是它的生产消费者。
+
+**上游依据**：`compaction-image-offload/src/projection.ts` 的原子校验
+（data 恰一个 `targets` 键、每个 target 恰 `seq`＋`imageIndexes` 两键、seq 是当前表面节点、
+来源事件是 `user/message` 或 `tool/result`、下标严格递增非负安全整数、重复 seq／已卸载／
+越界全拒）；`project-message.ts` 的深度优先按图片下标标记；
+`compaction-image-offload/tests/projection.spec.ts` 的合法档、17 档 `it.each` 畸形输入、
+恢复／fork 保真三条 `it`。
+
+**落码（新建 1 个 `src` 文件 + 1 行装配 + 5 处注释）**：
+① `src/Dsh.Session.Format.Catalog/ImageOffloadProjection.cs` —— 照上游两文件实现
+`ISessionMessageProjection`：`Type = "image/offload"`、`Project` 一趟完成校验与重建、
+`IsIndex`（非负安全整数、拒 `-0`）、`OffloadMessageImages`（深度优先下标、只换内容列表、
+`UserMessage`／`ToolResultMessage` 用 `with { Content = ... }` 重建，默认分支抛）。
+不引入插件依赖：恢复一份旧日志不该要求先启动插件系统。
+② `MessageProjections.CurrentSessionMessageProjections` 从 `[]` 改成
+`[ImageOffloadProjection.Instance]`。
+③ `MessageProjections.cs` 类注释两处＋属性注释、`InterruptedTurnTests.cs` 类注释
+「本仓还没有」与行内「缺口（B3.1h）」两处，按 §337 只加 §371 时效标注、判据逐字不变。
+
+**判据（4 条，新文件 `ImageOffloadProjectionTests.cs`，54 → **58**）**：
+T1 `OnlyTheSelectedImageOccurrenceIsMarkedAndTheSourceStaysUntouched` —— 选中的一张
+标成 `Offloaded`、其余逐位不变；`Assert.Same` 钉未被选中的块实例与上游 `toBe`，
+消息 `Id` 不变、原事件不带 offloaded（日志原样穿过）；
+T2 `DifferentIndexSelectionsProduceDifferentMarkedVectors` —— `[1]` 与 `[0,2]`
+两档逐位对比（属性组合 ≠ 固定单点）；
+T3 `MalformedSelectionsAreRejectedBeforeAnyMessageIsRewritten` —— 上游 17 档畸形输入
+（null／空 data／空 targets／非列表／null target／缺键／多键／负 seq／负下标／
+小数下标／字符串下标／递减／重复下标／重复 seq／seq 不是表面节点／下标越界／已卸载）
+全部在折叠真入口被拒且无部分应用，配合法档成功并真标上的正对照；
+T4 `TheCurrentTableIsTheOnlyProjectionAndBeatsTheEmptyTable` —— 表恰好一项、
+用上游**字面量** `"image/offload"` 钉类型名（§370 教训：按常量读会跟着改名假绿）、
+空表抛「requires a message projection」／当前表恢复得出改写的差集、
+健康日志零改写的正对照。
+⚠️ **夹具只造算法真正读到的那一格**：投影只判 `block is ImageBlock` 与
+`Offloaded`、完全不读 `Attachment`，所以图片用 `null!` 作附件引用，
+不去搭完整的 `ImageAttachmentRef`。
+⚠️ **两处按实测修**：`Targets(null)` 触发 CS8625（params 数组被当成 null）⇒ 改成
+`Targets((object?)null)`；T1 首版按 6 个内容块写索引，实际只有 5 个，
+`Assert.Same` 红 ⇒ 按实测改成 `[3]`／`[4]`。
+
+**变异**（`_mut371.py`，6 条定向；跑 `Dsh.Session.Format.Catalog.Tests` 一个 exe）：
+M1 当前表退回空表 ⇒ 红 4 条（宽）；
+M2 类型名改错 ⇒ 红 4 条（宽）；
+M3 允许空 `targets` ⇒ **只红 T3**（最窄）；
+M4 下标越界不抛 ⇒ **只红 T3**（最窄）；
+M5 不标记 `Offloaded` ⇒ 红 4 条（T3 的正对照也依赖标记，如实记 4 条）；
+M6 已卸载不抛 ⇒ **只红 T3**（最窄）。
+`RED=6 GREEN=0`、逐条 `missed=[] extra=[]`、4/4 判据覆盖 ⇒ **`ALL DISCRIMINATING`**；
+两轮逐位一致、零 C294 偶发红、还原按字节回原，58／0／0 全绿。
+
+**结账口径**：`C143` **绿灯后由 `gap` 改 `resolved`** ——
+第二半（活会话校验）已由 §131 完整收口，本片补上第一半（`imageOffloadProjection`
+＋当前表），旧 decision 自承「只剩第一半」。⚠️ **形状差写明等价物、不虚报整包移植**：
+`compaction-image-offload` 包没有整体移植，offload 决策的**生成侧**不属本条范围
+（`C143.what` 只登记「message-projections.ts 只有一项」与 restoreCurrent 的校验）；
+那一已一比一，纯函数挂在格式装配层而不是插件包是 `C169` 同口径。
+`what`／`decision` 原文按 §337 保留并追加【§371 结账】，`test` 补上新判据落点，
+**不新增差异号**。差异账 **404 条不变**，状态变成
+**22 `gap`／361 `accepted`／21 `resolved`**。
+
+**第 239 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6152` / 5 / 0**（总 `6157`），逐行相加＝合计；
+与第 238 次逐格对撞 **`changed count: 1`**
+（`Dsh.Session.Format.Catalog.Tests` 54 → 58），刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、`diff_register.py check` 404 条／硬错误 0。
+⚠️ **首跑 `Dsh.AgentLoop.Tests` 报 1 条 C294 偶发红**（`service "llm" has no isolation label`，
+落点 `LateExtensionPointContainmentTests.AThrowingTurnStoppingListenerEndsTheTurnWithAnErrorAndTheLoopSurvives`，
+与本片改动无关）：按 §252 **不 A/B、不归因**，首跑日志 `dsh-tests-239a.log` 与原始输出
+`dsh-red-Dsh.AgentLoop.Tests-239a.txt` 原样留痕；单格连跑 8 次里 **1 次红、7 次全绿**
+（如实记「不是 8 次全绿」），整份自愈重跑到**零红格**才作数。
+
+### 本片留下的判据
+
+- ⚠️ **「依赖未移植的包」要逐格量到「包里到底需要移植什么」**：这里只有一个纯函数，
+  而本仓的投影接口／折叠上下文／事件类型／图片块／装配消费者早已齐备。
+  `C229`／`C198`／`C324` 三条逐格量完仍成立 —— **重判不等于翻案**。
+- ⚠️ **「需要新模块才能落」不等于「现在不能落」**：设施齐备时缺的只是一段代码；
+  反过来，`C229` 的 `IPluginSource` 返回可执行委托、按包表读 manifest 只能造空壳，
+  正是旧 decision 说的「绿色的错」，不能为了收账而落。
+- ⚠️ **差集判据比「非空」有牙齿**：空表折叠抛「requires a message projection」、
+  当前表恢复得出改写；`JsonlGeneration` 的 `Session.FromRestore` 是真实消费者。
+- ⚠️ **原子校验＋重建必须同一趟**：边校验边返回会让折叠器把一半改写贴进状态；
+  所有 `throw` 都在 `Project` 返回字典之前。
+- ⚠️ **夹具只造算法真正读到的那一格**，不搭完整附件引用；
+  **用上游字面量钉类型名**（§370 教训）；**属性组合逐位对比 + 否定断言配成功路径正对照**。
+- ⚠️ **余账（如实）**：`C220`／`C229`、`C215`、`C119`、`C115`、`C256`、`C083`、
+  `C264`／`C193`、`C313`／`C315`、`C198`、`C324`、`C224` 的 `role` 第二参数／
+  任意 meta 键／其余键位图／两条畸形输入、`Boot.cs` 接线与三个输入、
+  `N006` AOT 发布构建、终端实机编码验证、语法级禁裸 ToString 扫描、
+  跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  22 条 `gap`／361 条 `accepted`／21 条 `resolved`、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。

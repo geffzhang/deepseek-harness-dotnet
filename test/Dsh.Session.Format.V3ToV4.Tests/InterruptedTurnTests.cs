@@ -27,6 +27,13 @@ using Xunit;
 /// 收尾（"表面折叠之后还剩哪几条消息"），以及 <c>imageOffloadProjection</c>（"这条图片已经被
 /// 卸载了"）。这两样依赖落盘侧把 JSON 解成 <c>SessionEvent</c> 的桥（B3.1h），本仓还没有，
 /// 缺口记在 <c>N013</c> 同一处。事件层与头层的断言一条没少。
+/// ⚠️ **§371 时效标注**：上面「本仓还没有」是 B3.1h 时点的快照，按 §337 保留作历史。
+/// 「JSON → SessionEvent」的桥已由 §97/§98 落地（见
+/// <c>Dsh.Session.Format.Catalog</c> 对 <c>Dsh.Session.Json</c> 的引用），
+/// 活会话校验那半已由 §131 收口；<c>imageOffloadProjection</c> 已由 §371 补进
+/// <c>MessageProjections.CurrentSessionMessageProjections</c>。
+/// 本文件的判据仍只到格式层为止、逐字未改 —— 上游那两条 <c>deriveMessages</c> 断言
+/// 现在改由 <c>Dsh.Session.Format.Catalog.Tests/ImageOffloadProjectionTests</c> 覆盖。
 /// </para>
 /// </remarks>
 public sealed class InterruptedTurnTests
@@ -348,6 +355,10 @@ public sealed class InterruptedTurnTests
         // 缺口（B3.1h）：上游再挂 imageOffloadProjection 跑 deriveMessages，断言这张图片
         // 的 content 多了 offloaded: true。投影层（`dsh-compaction-image-offload`）未移植，
         // 序号重映射这一半已在上面断言。
+        // ⚠️ **§371 时效标注**：上面三句按 §337 保留作历史。投影的**纯函数**已由 §371
+        // 落进 `ImageOffloadProjection` 并挂进当前表（那个包里需要移植的只有这一个函数，
+        // 不是整包能力）；本片仍不在这里补 deriveMessages 断言，落点在
+        // `Dsh.Session.Format.Catalog.Tests/ImageOffloadProjectionTests`。
     }
 
     [Fact]
