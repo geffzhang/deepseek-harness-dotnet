@@ -21,6 +21,12 @@ using Dsh.Session;
 /// <b><see cref="Parse"/> 抛错时机对应上游的加载路径。</b> 上游 <c>schema(data)</c> 在
 /// 配置装载时抛、构造函数拿到的是已规范化的对象；本仓装载器在 B4 才落，所以现在这条
 /// 入口先由判据直接驱动，差异账里"加载层还没调用它"这件事仍是 <c>gap</c>（C264）。
+/// ⚠️ **§369 时效标注**：上面是 B3.4h 时点的快照，按 §337 保留作历史。
+/// <see cref="Parse"/> 现在有生产调用方 <see cref="AgentLoop.Plugin"/>，装载期坏配置仍由它抛；
+/// 本文件的 16 条判据改成「单元判据」，真入口判据另落 <c>AgentLoopConfigLoadTests</c>。
+/// ⚠️ 探针实测：装载入口<b>不能</b>把 <see cref="Node"/> 挂给内核的
+/// <c>Fiber.ResolveConfig</c> 再二次 <see cref="Parse"/>——<c>.Volatile()</c> 会被包成
+/// <c>VolatileRef</c>，二次校验必报 <c>expected number but got [object Object]</c>。
 /// 消息前缀 <c>invalid config: </c> 与上游装载路径一致，只带第一条问题——上游
 /// <c>resolve</code> 在第一个失败处就抛，从不收集。
 /// </para>

@@ -42,6 +42,36 @@ using PromptService = Dsh.SystemPrompt.SystemPrompt;
 /// <seealso cref="PreparedAgent"/>
 public sealed class AgentLoop : AgentFactory, IAsyncDisposable
 {
+    /// <summary><see cref="Plugin"/> 装载后提供的规范化配置服务名。</summary>
+    public const string ConfigServiceName = "agentLoopConfig";
+
+    /// <summary>装载入口：把原始配置过 <see cref="AgentLoopConfigSchema.Parse"/> 后提供成服务。</summary>
+    /// <remarks>
+    /// <para>
+    /// ⚠️ **§369 / <c>C264</c>**：先例是 <c>SandboxPolicyService.Plugin</c>，但**不能照抄把
+    /// <c>Node</c> 挂给内核**。临时探针从 <c>ctx.Plugin(...)</c> 真入口实测：
+    /// <c>Fiber.ResolveConfig</c> 会把 <c>.Volatile()</c> 字段包成 <c>VolatileRef</c> 再交给
+    /// callback，<c>Parse</c> 二次校验必然报 <c>expected number but got [object Object]</c>；
+    /// 而坏配置又会在 callback 之前被内核的 <c>ValidationException</c> 拦下，
+    /// 「装载期由 schema 拒绝」与「规范化后交进构造」变成两条互不相干的路径。
+    /// </para>
+    /// <para>
+    /// 所以这里把校验＋规范化<b>整趟</b>交给 <c>Parse</c>：
+    /// <c>ctx.Plugin(AgentLoop.Plugin, raw).AwaitAsync()</c> 就是上游
+    /// <c>static Config</c> 装载期那一步，坏配置在那里抛 <c>invalid config: …</c>，
+    /// 好配置才 <c>Provide</c> 成 <see cref="ConfigServiceName"/>，由新构造重载读走。
+    /// 上游 <c>static inject</c> 的六个服务是给构造函数解析依赖用的；本入口只装载配置，
+    /// 依赖仍由调用方显式交进 <see cref="AgentLoop"/>，因此不声明 inject。
+    /// </para>
+    /// </remarks>
+    public static readonly Plugin Plugin = new(
+        static (ctx, config) =>
+        {
+            ctx.Provide(ConfigServiceName, AgentLoopConfigSchema.Parse(config));
+            return Effect.None.Instance;
+        },
+        "agent-loop");
+
     private readonly Context _ctx;
     private readonly SessionStore _sessions;
     private readonly AgentRegistry _agents;
@@ -59,6 +89,38 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
     /// <summary>每条"延后恢复"配置项挂下的 effect（撤 fiber 用，按注册序倒着拆）。</summary>
     private readonly List<IEffectHandle> _resumeEffects = [];
 
+    /// <summary>用 <see cref="Plugin"/> 装载并校验过的配置装一个工厂。</summary>
+    /// <param name="ctx">工厂自己的上下文；已装载的配置从这里读。</param>
+    /// <param name="sessions">会话存储。</param>
+    /// <param name="agents">代理注册表。</param>
+    /// <param name="projections">投影注册表。</param>
+    /// <param name="llm">模型服务那扇门。</param>
+    /// <param name="systemPrompt">提示词装配器。</param>
+    /// <exception cref="InvalidOperationException">还没装载配置。</exception>
+    /// <remarks>
+    /// ⚠️ **§369 / <c>C264</c>**：这条重载是「加载时先过 schema 再进构造函数」的接缝。
+    /// 旧构造（下面那个）仍直接收一份已规范化的 <see cref="AgentLoopConfig"/>，
+    /// 逐字不动——判据要能分别钉住两条路，不能把校验悄悄塞进旧构造里。
+    /// </remarks>
+    public AgentLoop(
+        Context ctx,
+        SessionStore sessions,
+        AgentRegistry agents,
+        SessionProjectionRegistry projections,
+        ILlmCallSource llm,
+        PromptService systemPrompt)
+        : this(ctx, LoadedConfig(ctx), sessions, agents, projections, llm, systemPrompt)
+    {
+    }
+
+    private static AgentLoopConfig LoadedConfig(Context ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        return ctx.Get<AgentLoopConfig>(ConfigServiceName, strict: false)
+            ?? throw new InvalidOperationException(
+                "agent-loop config has not been loaded; load AgentLoop.Plugin first");
+    }
+
     /// <summary>装一个工厂。</summary>
     /// <param name="ctx">工厂自己的上下文；注册与生命周期都挂在它的 fiber 上。</param>
     /// <param name="config">已经解析并校验过的循环配置。</param>
@@ -73,6 +135,10 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
     /// <b>依赖是显式交进来的，不是从上下文里取的。</b> 上游写的是 <c>static inject = [...]</c>，
     /// 由 Cordis 在装载时解析；本仓这层装载管线还停在 <c>C264</c>（<c>AgentLoopConfigSchema.Parse</c>
     /// 没有调用方），所以照 <see cref="ReactLoopAgent"/> 的先例把服务作为参数。
+    /// ⚠️ **§369 时效标注**：上面「<c>Parse</c> 没有调用方」是 §239 时点的快照，按 §337 保留作历史。
+    /// §369 已由 <see cref="Plugin"/> 把 <c>Parse</c> 接进装载路径，并给出从已装载配置构造的重载；
+    /// 但「依赖显式交进来、不是从上下文里取」仍是本仓构造的形状（上游 <c>static inject</c>
+    /// 那整套 <c>ctx.plugin(AgentLoop, config)</c> 工厂装载没有落地），<c>C264</c> 因此保持 <c>gap</c>。
     /// 上游那个 <c>runtime: { ctx }</c> 的"普通持有者"在这一版**不需要**：
     /// 它的用途是躲开 Cordis 把 <c>this.ctx</c> 按调用方重新绑定，而本仓的服务就是它自己的对象
     /// （<c>C247</c> 同一条理由）。

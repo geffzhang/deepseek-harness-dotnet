@@ -56,6 +56,12 @@ public sealed record ConfiguredAgent
 /// <see cref="AgentLoopConfigSchema"/>（B3.4h），判据直接驱动它。
 /// 「装载层还没调用 <see cref="AgentLoopConfigSchema.Parse"/>」那半句仍记在差异账的
 /// <c>gap</c>（C264）里——B4 的插件装载管线把它接进加载路径。
+/// ⚠️ **§369 时效标注**：上面两句是 B3.4h 时点的快照，按 §337 保留作历史。
+/// 「<c>Parse</c> 没有生产调用方」已由 <see cref="AgentLoop.Plugin"/> 收口：
+/// <c>ctx.Plugin(AgentLoop.Plugin, raw).AwaitAsync()</c> 就是装载期过 schema 那一步，
+/// 规范化结果由新构造重载读走；<b>不需要</b>等整条 B4 管线（本仓
+/// <c>SandboxPolicyService.Plugin</c> 早已给出同款装载接缝）。
+/// 但上游 <c>static inject</c> 的整套工厂装载仍没落地，<c>C264</c> 保持 <c>gap</c>。
 /// </para>
 /// </remarks>
 /// </remarks>

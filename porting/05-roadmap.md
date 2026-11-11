@@ -42717,3 +42717,107 @@ M6 `MergeMeta` 的 `Description` 退回按值覆盖 ⇒ **只红 T5**。
   其余 meta 键的键位图（含布尔三键显式 `false`）亦未收；上游 spec 支线余账仍 0；
   23 条 `gap`／361 条 `accepted`、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §369 —— `C264` 一支收口：`Parse` 接进装载路径（四条旧结论逐格重判）
+
+**选片**：§368 收尾点名「`C115`／`C256`／`C083`／`C264` 等旧结论都还没按上游完整条件重新量过」，
+本片按 §198 逐格重判这四条，**三条确认真空格、一条旧理由过时**：
+① `C264` —— `AgentLoopConfigSchema.Parse` 在 `src/` 零调用、`new AgentLoop(` 只有定义，
+但 `src/Dsh.Sandbox.Policy/SandboxPolicyService.cs:51` 早就有
+`_ = new SandboxPolicyService(ctx, SandboxPolicyConfigSchema.Parse(config));`，
+「插件装载时调 `Parse`」的接缝**在本仓已落地**，旧 decision 的
+「B4 的插件装载管线把它接进加载路径时收账」是时点判断、**不需要等整条 B4**；
+② `C115` —— `BlockEndChunk(int Index, ContentBlock Block)` 与七个具体 `ContentBlock`
+全是 positional `record`（`init`-only），这一刻没有可变面，看守清单仍是唯一合理判据；
+③ `C256` —— 本片一度怀疑 §366 的判死理由「`ValueTask.AsTask()` 会消费
+`IValueTaskSource`」过时，逐格核到 `WithInitiator` 承诺「原样返回同一个值」，
+消费一次会让调用方那个 `ValueTask` 失效 ⇒ **是契约冲突，不是等调用方**，
+自己的怀疑被证伪，§366 结论仍成立；
+④ `C083` —— `FileReadPath` 恒 `null`，`attachments`／`fs` 两个服务在 `src/` 确实零命中，
+输入缺口。按 §198「凑不成三条独立观察点就换族」，本片落在 `C264` 这一支。
+
+**⚠️ 探针（两轮，从 `ctx.Plugin(...)` 装载真入口实测，不照抄先例）**：
+第一轮**照 `SandboxPolicyService.Plugin` 把 `Node` 挂给内核**，结果五档全暴露形状差：
+好配置的 `Fiber.ResolveConfig` 把 `.Volatile()` 字段包成 `VolatileRef` 交回 callback，
+`Parse` 二次校验必报 `expected number but got [object Object]`；坏配置
+（`sessionId: ""`／`maxParallelToolCalls: 0`）又在 callback 之前被内核
+`ValidationException` 拦下，于是「装载期拒」与「规范化后交进构造」变成两条互不相干的路。
+第二轮把校验＋规范化**整趟交给 `Parse`**（`Plugin` 不挂 `Node`）：
+缺省 → `max=10 agents=0`、显式 `4L` → `max=4`、两条 agents 逐位保真，
+坏配置在 `AwaitAsync()` 里抛 `InvalidOperationException: invalid config: …`，
+`ctx.Provide` 的配置服务读得回来。按实测写落码形状，不照抄先例。
+
+**上游依据**：`packages/core/agent-loop/src/index.ts:345` 的 `static Config`
+（schema 声明）与 `:342` 的 `static inject = ['agents','sessions','llm','tools',
+'systemPrompt','sessionProjections']`，以及 `constructor(ctx, config)`——
+「加载时先过 schema 再进构造函数，空串 `sessionId` 因此在发布任何代理之前就被拒」。
+
+**落码（1 个 `src` 文件 + 4 处注释）**：
+① `src/Dsh.AgentLoop/AgentLoop.cs` —— 新增 `ConfigServiceName`、
+`public static readonly Plugin Plugin`（factory 里 `Parse(config)` → `ctx.Provide`），
+以及「从已装载配置构造」的重载 ＋ `LoadedConfig`（没装载时抛具名文案）。
+旧构造**逐字不动**，两条路分别可判。`Plugin` **不声明 inject**：
+上游 `static inject` 的六个服务是给构造函数解析依赖用的，本入口只装载配置。
+② `AgentLoop.cs`／`AgentLoopConfig.cs`／`AgentLoopConfigSchema.cs`／
+`AgentLoopConfigSchemaTests.cs` 四处「`Parse` 没有调用方」「等 B4」的过时措辞
+按 §337 只加 §369 时效标注、保留原文；既有判据逐字不变。
+⚠️ 测试里其余二十余处「无插件装载层 ⇒ 直接 `new AgentLoop(...)`」的夹具说明
+**不改**：它们说的是 `ctx.plugin(AgentLoop, config)` 那整套工厂装载，本片没落地那一层。
+
+**判据（4 条，新文件 `AgentLoopConfigLoadTests.cs`，503 → **507**）**：
+T1 `AnInvalidConfigIsRejectedDuringPluginLoadBeforeTheConstructorRuns` ——
+坏配置在 `ctx.Plugin(...).AwaitAsync()` 装载期被拒、配置服务没提供、
+新重载抛「还没装载」，配合法配置装载成功的正对照；
+T2 `TheLoadedParallelCountReachesTheConstructorInBothShapes` —— 缺省 10／显式 4
+两档各自跑完并逐位钉进 `AgentLoop.Config`；
+T3 `LoadedAgentsKeepTheirIdentitiesAndOrder` —— 两条 agents 逐位钉
+`ConfigId`／`SessionId`，配空表档正对照；
+T4 `TheLegacyConstructorKeepsItsExplicitConfigAndTheNewOverloadRequiresALoad` ——
+旧构造仍收显式 7 且不读装载服务、新重载没装载时抛，配装载成功档正对照。
+⚠️ T4 第一版把成功路径正对照放在**同一个 `Context`** 上，实测抛
+`an agent factory is already registered`（`AgentRegistry.SetFactory` 只允许一个工厂），
+按 §198「正对照按实测写形状」改成另起一个世界，不把「重复注册」与「装载没生效」混成一个结论。
+
+**变异**（`_mut369.py`，5 条定向；跑 `Dsh.AgentLoop.Tests` 一个 exe）：
+M1 装载层不调 `Parse` ⇒ 红 4 条（宽）；
+M2 照抄先例把 `Node` 挂给内核 ⇒ 红 4 条（宽，钉的正是探针第一轮那格）；
+M3 构造重载不读已装载配置 ⇒ 红 3 条；
+M4 只 `Parse` 不 `Provide` ⇒ 红 4 条（宽）；
+M5 去掉「没装载」闸门 ⇒ **只红 T1／T4**（最窄）。
+`RED=5 GREEN=0`、逐条 `missed=[] extra=[]`、4/4 判据覆盖 ⇒ **`ALL DISCRIMINATING`**；
+两轮逐位一致、零 C294 偶发红、还原按字节回原，507／0／0 全绿。
+
+**结账口径**：`C264` **保持 `gap`** —— 上游 `static inject` 那整套
+`ctx.plugin(AgentLoop, config)` 一步装好工厂、六个服务由 Cordis 解析的形状差仍在；
+本仓只落了「配置装载」这一支，依赖仍由调用方显式交进构造函数。
+`what`／`decision` 原文按 §337 保留并追加【§369 更正】，`test` 补上新判据落点，
+**不新增差异号、不改 `status`**。差异账 **404 条不变**
+（23 `gap`／361 `accepted`／20 `resolved`）。
+
+**第 237 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6144` / 5 / 0**（总 `6149`），逐行相加＝合计；
+与第 236 次逐格对撞 **`changed count: 1`**
+（`Dsh.AgentLoop.Tests` 503 → 507），刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「等某某服务／等别的片」是时点判断**（§366 教训应验）：
+  `C264` 说要等 B4，而同款装载接缝早已在 `SandboxPolicyService.Plugin` 落地。
+  但重判不等于翻案：`C115`／`C256`／`C083` 逐格量完**旧结论仍成立**，
+  `C256` 甚至把本片自己的怀疑证伪了（「原样返回」与「消费 ValueTask」是契约冲突）。
+- ⚠️ **照抄同款先例之前先探针实测**：`SandboxPolicyService.Plugin` 把 `Node`
+  挂给内核没问题是它的 schema 没有 `.Volatile()`；`AgentLoopConfigSchema` 有，
+  `VolatileRef` 会让二次校验必炸。同款形状不等于同款可复用。
+- ⚠️ **单元判据 ≠ 入口判据**（反复中招）：`AgentLoopConfigSchemaTests` 16 条
+  直接驱动 `Parse` 全绿，不等于「装载路径调过它」；四条新判据全部走 `ctx.Plugin` 真入口。
+- ⚠️ **同一个键／同一条路的两种写法要分别钉住**：旧构造收显式配置、
+  新重载读装载服务，两者都留、都判，不把校验悄悄塞进旧构造。
+- ⚠️ **正对照按实测写形状**：同一 `Context` 装不了两个工厂，成功路径正对照另起一个世界。
+- ⚠️ **余账（如实）**：`C220`／`C229`（`profile-resolution` 包与包表 → 插件源）、
+  `C215`、`C119`、`C115`、`C256`、`C083`、`C264`／`C193`（输入缺口）、
+  `Boot.cs` 接线与三个输入、`N006` AOT 发布构建、终端实机编码验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；`C224` 仍有
+  `role` 第二参数／任意 meta 键／其余键位图／两条畸形输入；上游 spec 支线余账仍 0；
+  23 条 `gap`／361 条 `accepted`、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。
