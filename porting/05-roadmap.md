@@ -42586,3 +42586,134 @@ M4 `acceptsMissing` 也改成按键判 ⇒ **只红 T2**。
   其余七个 meta 键的键位图亦未收；上游 spec 支线余账仍 0；
   23 条 `gap`／361 条 `accepted`、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §368 —— `C224` 第二支收口：本地化 `description` 与 `badges`
+
+**选片**：§367 收尾把「其余七个 meta 键仍按非默认近似、给全字段加键位图会牵动 `Dsh.Schema`
+全仓工厂」留成余账，但它自己那轮的教训正是「报『要改全仓工厂』之前先数真实构造点」。
+按 §198 回头重判，先把上游 `config-schema/projector.ts` 逐格量一遍：
+`:216` 的完整条件**还有第三项**（布尔三键用 `!!meta[key]`、其余用 `meta[key] != null`），
+逐格核过 `min`／`max`／`step`／`pattern` 后确认「没写」在两边分别是 `undefined` 与本仓
+`double?`／`SchemaPattern?` 的 `null`，四种判断（`!== undefined`／`=== undefined`／真值／
+`!= null`）**逐格等价、没有落差**；`:216` 真正剩下的只有 `required`／`loose`／`volatile`
+三键「内层显式写 `false`」那一格。反而 `:399-408` 的**本地化 `description`**
+（整表写 `x-cordis.descriptions`，再按 `en` → `''` → `Object.values(...)[0]` 降级）
+与 `:414` 键表里的 **`badges`** 是本仓完全没有的形状：`SchemaMeta.Description` 只是
+`string?`，`SchemaProjector` 的 `Copy` 列表整支漏了 `badges`。
+上游 `config-schema/types.ts:81` 明确 `description?: string | Record<string, string>`、
+`:73` 明确 `badges?: { text, type }[]`；裁决者
+`tests/schemastery-json-schema.spec.ts` 有三条 `it` —— `:317`（本地化表＋展示元数据）、
+`:423`（`it.each` 三档「没有英文条目」）、`:541`（不可表示的 description 不执行回调）。
+本仓 `SchemaProjectorTests.cs:677` 却写着「上游这一条还判了本地化 description 与 badges」
+而只判能表达的那半条 ⇒ 空格明确，`Dsh.Schema` 构造点仍是 7 处，可切独立一片。
+
+**⚠️ 探针（落码前后各一轮，从 `SchemaProjector.Project` 真入口逐档打形状）**：
+临时 `_Probe368Tests.cs` 写临时文件后删除。落码前：字符串档
+`x-cordis={link, comment}`、**没有 `descriptions`**；`Extra` 放委托时是
+`config/extra: annotation omitted: schema annotation is not JSON-compatible` 且 `calls=0`。
+落码后：`localized` ⇒ `{description=Credential reference,
+x-cordis={descriptions={en=..., zh=凭据引用}, role=..., ...}}`；
+`blank` ⇒ `Default language`；`zh` ⇒ `中文`；`empty` ⇒ 无 `description` 但 `descriptions={}`；
+`precedence`（`''` 在前、`en` 居中）⇒ `English`；`enNull` ⇒ `Default language`；
+`opaque` ⇒ `config/description: annotation omitted: ...`、`calls=0`、
+`acceptsString=True`／`acceptsNumber=False`；`badges` ⇒ 深拷后的数组。
+⚠️ **两处按实测改判**：① `JsonConfig.Dump` 把中文转成 Unicode 转义序列
+（`凭据引用` 出来是 `\u51ED\u636E\u5F15\u7528`），上游 `:322` 的
+`JSON.stringify(...).toContain('凭据引用')` **不能照抄**，改钉
+`x-cordis.descriptions["zh"]` 的逐字值；② 正对照先探「内层真没写 description」的
+`keepOuterTable`／`keepOuterString` 两档，实测零 limitation、外层照旧生效
+（description 不在 `:216` 键表里，与 §367 那次「既有 limitation 保守路径」不同），
+于是按实测写正对照，不照抄上一片的形状。
+
+**落码（3 个 `src` 文件 + 3 处测试注释）**：
+① `src/Dsh.Schema/ValidationOptions.cs` —— `SchemaMeta` 加
+`IReadOnlyDictionary<string, object?>? Descriptions`（值用 `object?` 才能造上游 `:541`
+那条「表里塞回调」的判据）、只读 `bool HasDescription`、`object? Badges`；
+**全仓构造点一处不改**。
+② `src/Dsh.Schema/SchemaNode.cs` —— `Description(string)` 清空 `Descriptions`
+（两者共占上游同一个键）、新增 `Descriptions(...)`／`Badges(...)` 两个入口；
+`MergeMeta` 的 `Description` 改判 `inner.HasDescription`、`Descriptions` 按值 `??`
+（§368 变异实测两种写法逐格等价）、`Badges` 按值继承。
+③ `src/Dsh.Boot.AppBoot/SchemaProjector.cs` —— `:783` 那段按上游 `:399-408`
+写整表＋三级降级（只有字符串才写 `description`）；`Copy` 列表补 `badges`
+（位置在 `comment` 与 `loose` 之间）；新增 `AsDictionary` 把只读字典转成
+`JsonValue` 认得的 `IDictionary`（保序，既有 `JsonValue` 分支一处不改，
+也保住「值里有委托要抛」那一档）。类 remarks 与 `PropagatesMetadata` remarks
+按 §337 只加时效标注；后者是**只读逐格复核**、生产代码逐字不动。
+测试侧 `SchemaProjectorTests.cs`（类头＋`:677`）、`ExplicitDefaultKeyTests.cs`（类头）
+三处过时注释按 §337 只加时效标注，**判据逐字不变**。
+
+**判据（5 条，新文件 `LocalizedDescriptionTests.cs`，411 → **416**）**：
+T1 `PreservesALocalizedDescriptionTableBesideItsEnglishFallback` —— 上游 `:317` 一比一
+（整表保真＋`en` 出一条 `description`＋展示元数据＋位置），中文改钉字典逐字值，
+配「字符串形式不写整表」的正对照；
+T2 `FallsBackThroughBlankAndFirstValueWithoutAnEnglishEntry` —— 上游 `:423` 三档
+加「`en` 优先」「`en` 为 null 时继续降级」共五档逐位对比，空表档仍要带 `descriptions` 键；
+T3 `OmitsAnUnrepresentableDescriptionWithoutExecutingItsCallback` —— 上游 `:541`
+等价后果（`Func<string>` 代 `vi.fn()`）：两支都不写、记一条 omission、委托零调用、
+`accepts` 字符串档过／数字档拒，配字符串档正对照；
+T4 `CopiesBadgesIntoTheCordisAnnotations` —— `:414` 的 `badges` 搬运＋深拷，
+配「没写 badges 时无键」的正对照；
+T5 `AMergedInnerDescriptionKeyReplacesTheOuterOneWhicheverShapeItHas` —— `:222`
+lazy 合并两档方向相反（外层字符串／内层表、外层表／内层字符串），
+配「内层真没写键时外层照旧生效」的正对照。
+
+**变异**（`_mut368.py`，6 条定向；跑 `Dsh.Boot.AppBoot.Tests` ＋ `Dsh.Schema.Tests` 两个 exe）：
+M1 本地化表整支废掉 ⇒ 红 T1／T2／T3／T5（宽）；
+M2 不写 `descriptions` 整表 ⇒ 红 T1／T2／T3／T5（宽）；
+M3 降级退化成只看首值 ⇒ **只红 T2**；
+M4 annotation 失败仍写键 ⇒ **只红 T3**；
+M5 不搬运 `badges` ⇒ **只红 T4**；
+M6 `MergeMeta` 的 `Description` 退回按值覆盖 ⇒ **只红 T5**。
+`RED=6 GREEN=0`、逐条 `missed=[] extra=[]`、5/5 判据覆盖 ⇒ **`ALL DISCRIMINATING`**；
+除下面那条 C294 偶发红外两轮逐位一致、还原按字节回原，416／2／0 与 71／0／0 全绿。
+⚠️ **首轮 `problems=1`**：M6 首版打在 `MergeMeta` 的 `Descriptions` 那一行，两轮都
+**GREEN**。按 §198「红不了先问这一刻有没有落差」逐格核到：两个入口保证两格互斥、
+投影器又用 `if/else` 只读其中一格 ⇒「按有键覆盖」与「按值 `??`」在**所有可达状态**下
+等价，**这一行没有可观察落差**。于是按实测把那行简化成 `inner.Descriptions ?? outer.Descriptions`，
+把变异挪到真正有牙齿的 `Description` 那一行（内层写表时不许让外层字符串复活，
+否则投影走字符串支、整张表被丢掉），单条快验只红 T5 后才重跑完整两轮。
+首轮日志留 `mut368.log`、快验留 `mut368-probe.log`，**不删判据、不冒充判别性证据**。
+⚠️ **另一个 `problems=1`（最终两轮，与上面那条 M6 无关）是 C294 偶发红**：
+首轮 M1 的红单比第二轮多一条既有判据 `AppliesThePreparedPatchLayersToTheRootInclude`，
+同一变异两轮红单不一致、第二轮不红。按 §252 **不 A/B、不归因**：
+还原后 `RESTORE TEST` 全绿、该单类连跑 8 次均 18／0／0、
+全工程连跑 3 次均 418／2／0 ⇒ 判为冷构建竞态偶发族，
+首轮日志 `mut368-final.log` **原样保留**，只在判别性口径上列入 `UNSTABLE` 差集；
+`_verdict368.py` 从原始日志按同一口径重算得
+`RED=6 GREEN=0`／逐条 `missed=[] extra=[]`／5/5 覆盖／`ALL DISCRIMINATING`／`problems=0`。
+
+**结账口径**：`C224` **保持 `gap`**，绝不因为又收两支就标 `resolved` ——
+`role` 第二参数、`extra('default', …)` 任意键、其余 meta 键的键位图
+（含 `required`／`loose`／`volatile` 三键「内层显式写 `false`」）、
+「抛非 `Error` 的 getter」与「声明不全的原生节点」仍不可表达。
+`what`／`decision` 原文按 §337 保留并追加【§368 更正】，`test` 补上新判据落点，
+**不新增差异号、不改 `status`**。差异账 **404 条不变**
+（23 `gap`／361 `accepted`／20 `resolved`）。
+
+**第 236 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6140` / 5 / 0**（总 `6145`），逐行相加＝合计；
+与第 235 次逐格对撞 **`changed count: 1`**
+（`Dsh.Boot.AppBoot.Tests` 411 → 416），刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「余账里的一句话」也要逐格重判**：§367 留的「其余七个键仍按近似／加键位图会牵动
+  全仓工厂」是没量上游完整条件的旧判断；逐格量 `:216` 的第三项后，四个数值键本就等价，
+  真正没对齐的落在另外两处。报「要改全仓」之前先数构造点（§367 教训第二次应验）。
+- ⚠️ **上游 `JSON.stringify` 的 `toContain` 不能照抄**：本仓序列化会把非 ASCII 转成
+  Unicode 转义，照抄中文那条连写错都全绿 ⇒ 改钉等价后果（字典里的逐字值）。
+- ⚠️ **「同一个键、两种值」要显式不变量**：两个入口互相清空、`HasDescription` 是唯一读法；
+  否则 lazy 合并会让外层字符串复活、整张表被静默丢掉。
+- ⚠️ **变异打在没有落差的分支上会 GREEN**：两格互斥＋`if/else` ⇒ 两种写法逐格等价；
+  此时按实测简化生产代码、换锚点，不删判据、不冒充判别性证据。
+- ⚠️ **属性组合 ≠ 固定单点**（五档逐位）、**否定断言配成功路径正对照**
+  （T3 的 `accepts` 两档与字符串档）、**收两支 ≠ 收整条**（保持 `gap`）。
+- ⚠️ **余账（如实）**：`C220`／`C229`（`profile-resolution` 包与包表 → 插件源）、
+  `C215`、`C119`、`C115`（复核后仍成立）、`C256`（`ValueTask.AsTask()` 契约冲突）、
+  `C264`／`C193`（输入缺口）、`Boot.cs` 接线与三个输入、`N006` AOT 发布构建、
+  终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+  其余 meta 键的键位图（含布尔三键显式 `false`）亦未收；上游 spec 支线余账仍 0；
+  23 条 `gap`／361 条 `accepted`、h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。

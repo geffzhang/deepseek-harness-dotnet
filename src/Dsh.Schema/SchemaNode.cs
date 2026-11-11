@@ -323,10 +323,30 @@ public sealed class SchemaNode : IConfigSchema
     /// <returns>新节点。</returns>
     public SchemaNode Pattern(SchemaPattern pattern) => WithMeta(meta => meta with { Pattern = pattern });
 
-    /// <summary>描述。</summary>
+    /// <summary>描述（字符串形式）。</summary>
     /// <param name="text">描述。</param>
     /// <returns>新节点。</returns>
-    public SchemaNode Description(string text) => WithMeta(meta => meta with { Description = text });
+    /// <remarks>与 <see cref="Descriptions(IReadOnlyDictionary{string, object?})"/> 共占上游的同一个键，写字符串就盖掉表。</remarks>
+    public SchemaNode Description(string text) => WithMeta(meta => meta with { Description = text, Descriptions = null });
+
+    /// <summary>本地化描述（上游 <c>meta.description</c> 的对象形式）。</summary>
+    /// <param name="table">语言 → 文案；插入顺序决定上游 <c>Object.values(...)[0]</c> 的「首值」。</param>
+    /// <returns>新节点。</returns>
+    /// <remarks>
+    /// ⚠️ **§368 / <c>C224</c>**：这是 <c>projector.ts:399-408</c> 那一支的入口。
+    /// 与字符串形式共占同一个键，写表就盖掉字符串；值故意留 <c>object?</c>，
+    /// 好让「表里塞了不可表示的值」那一档也造得出来（上游 <c>:541</c>）。
+    /// </remarks>
+    public SchemaNode Descriptions(IReadOnlyDictionary<string, object?> table)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return WithMeta(meta => meta with { Description = null, Descriptions = table });
+    }
+
+    /// <summary>挂一组展示徽标（上游 <c>meta.badges</c>）。</summary>
+    /// <param name="value">徽标数据；投影器只搬运、不解释。</param>
+    /// <returns>新节点。</returns>
+    public SchemaNode Badges(object? value) => WithMeta(meta => meta with { Badges = value });
 
     /// <summary>对 UI 隐藏。</summary>
     /// <param name="value">是否隐藏。</param>
@@ -510,6 +530,11 @@ public sealed class SchemaNode : IConfigSchema
     /// 这里用"内层有值就取内层"近似这个语义——<c>SchemaMeta</c> 是 record，
     /// 分不出"字段不存在"与"字段为默认值"，而 JS 的对象展开分得出。
     /// 实际影响只在"内层显式写了 false、外层写了 true"这一种组合上，没有消费者。
+    /// ⚠️ **§368 时效标注**：上面三句是 §163 时点的快照，按 §337 保留作历史。
+    /// <c>default</c> 已由 §367 按 <c>HasDefault</c> 收口，<c>description</c>
+    /// 已由 §368 按 <see cref="SchemaMeta.HasDescription"/> 收口（字符串与本地化表共占一个键，
+    /// 内层写过就整格覆盖）；<b>布尔键</b>（<c>required</c>／<c>loose</c>／<c>volatile</c>）
+    /// 仍是那句"内层显式写 false"的近似，不在本片范围内。
     /// </para>
     /// </remarks>
     internal void Memoize(SchemaNode built) => (Inner, Meta) = (built, MergeMeta(Meta, built.Meta));
@@ -538,7 +563,15 @@ public sealed class SchemaNode : IConfigSchema
         Max = inner.Max ?? outer.Max,
         Min = inner.Min ?? outer.Min,
         Step = inner.Step ?? outer.Step,
-        Description = inner.Description ?? outer.Description,
+        // ⚠️ §368 / `C224`：上游 `{ ...meta, ...next.meta }` 覆盖的是**同一个 description 键**，
+        // 值可以是字符串也可以是本地化表；内层只要写过，就把外层的整格盖掉（哪怕表里是空的）。
+        // `Description` 必须用 HasDescription：内层写的是**表**时，外层的字符串不许复活
+        // （否则投影器走字符串支、把整张表丢掉）。`Descriptions` 按值 `??` 就够 ——
+        // 两个入口保证两格互斥、投影器也用 if/else 只读其中一格，
+        // 于是「按有键」与「按值」在这一行逐格等价（§368 变异 M6 实测 GREEN 后按实测收口）。
+        Description = inner.HasDescription ? inner.Description : outer.Description,
+        Descriptions = inner.Descriptions ?? outer.Descriptions,
+        Badges = inner.Badges ?? outer.Badges,
         Hidden = inner.Hidden || outer.Hidden,
         Disabled = inner.Disabled || outer.Disabled,
         Collapse = inner.Collapse || outer.Collapse,

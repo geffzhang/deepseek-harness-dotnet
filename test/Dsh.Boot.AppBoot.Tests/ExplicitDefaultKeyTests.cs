@@ -25,6 +25,10 @@ using Dsh.Schema;
 /// <b>⚠️ 这四条只收 <c>default</c> 这一支。</b> 其余 meta 键的「没写 vs 写成默认值」、
 /// 本地化 <c>description</c>、<c>badges</c>、<c>role</c> 第二参数仍不可表达，
 /// <c>C224</c> 因此保持 <c>gap</c>（本片只追加【§367 更正】）。
+/// ⚠️ **§368 时效标注**：上面的「本地化 <c>description</c>、<c>badges</c> 仍不可表达」
+/// 是 §367 时点的快照，按 §337 保留作历史。§368 已把这两支收进
+/// <c>LocalizedDescriptionTests</c>；其余 meta 键的键位图、<c>role</c> 第二参数、
+/// 任意 meta 键与两条畸形输入仍不可表达，<c>C224</c> 仍保持 <c>gap</c>。
 /// </para>
 /// </remarks>
 public sealed class ExplicitDefaultKeyTests

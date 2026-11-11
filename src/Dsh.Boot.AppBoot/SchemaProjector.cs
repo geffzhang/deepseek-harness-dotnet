@@ -33,6 +33,12 @@ using Dsh.Schema;
 /// <see cref="SchemaMeta.DefaultPresent"/>（显式键标记），所以"显式 null／默认值"那一格
 /// 在 <c>default</c> 上已收口；其余字段的键位图、本地化 <c>description</c>、
 /// <c>badges</c>、<c>role</c> 第二参数仍不可表达，<c>C224</c> 因此保持 <c>gap</c>。
+/// ⚠️ **§368 时效标注**：上面点名的「本地化 <c>description</c>、<c>badges</c>」已由 §368 收口
+/// ——<see cref="SchemaMeta.Descriptions"/> 承载对象形式、<see cref="SchemaMeta.Badges"/> 承载徽标，
+/// 投影按 <c>projector.ts:399-408</c> 与 <c>:414</c> 的形状写。按 §337 保留原文作历史。
+/// 仍不可表达的是 <c>role</c> 第二参数、<c>extra('default', …)</c> 任意键、
+/// 其余 meta 键的键位图、「抛非 <c>Error</c> 的 getter」与「声明不全的原生节点」，
+/// 所以 <c>C224</c> **仍保持 <c>gap</c>**。
 /// </para>
 /// </remarks>
 public sealed class SchemaProjector
@@ -402,6 +408,17 @@ public sealed class SchemaProjector
         /// 差别依旧只落在"内层显式写成默认值"那一格，登记在 <c>C224</c>。
         /// ⚠️ **§367 时效标注**：旧版写「本仓的 <see cref="SchemaMeta"/> 分不出没写与写成了默认值，
         /// 于是改成外层非默认、内层还是默认」，那是 §163 快照，按 §337 保留作历史。
+        /// ⚠️ **§368 时效标注（只读复核，本片不改这段生产代码）**：上面「其余七个键仍按近似」
+        /// 的措辞太粗。上游 <c>projector.ts:216</c> 的完整条件是
+        /// <c>Object.hasOwn(meta,key) &amp;&amp; !Object.hasOwn(next.meta,key)</c>
+        /// <b>再加第三项</b>：布尔三键用 <c>!!meta[key]</c>、其余用 <c>meta[key] != null</c>。
+        /// 逐格核过：<c>min</c>／<c>max</c>／<c>step</c>／<c>pattern</c> 的
+        /// 「没写」在两边分别是 <c>undefined</c> 与本仓的 <c>null</c>，四种判断
+        /// （<c>!== undefined</c>、<c>=== undefined</c>、真值、<c>!= null</c>）与本仓
+        /// <c>double?</c>／<c>SchemaPattern?</c> 逐格等价 ⇒ **没有落差**。
+        /// 真正剩下的只有 <c>required</c>／<c>loose</c>／<c>volatile</c> 三键
+        /// 「内层显式写成 <c>false</c>」那一格（上游算有键、本仓算没写），
+        /// 仍按 <c>C224</c> 记，不在 §368 这一支里。
         /// </remarks>
         private static bool PropagatesMetadata(SchemaMeta outer, SchemaMeta inner) =>
             (outer.Required && !inner.Required)
@@ -780,9 +797,30 @@ public sealed class SchemaProjector
             }
 
             var native = new JsonMap();
+            // ⚠️ §368 / `C224`：上游 projector.ts:399-408 —— meta.description 是「同一个键、两种值」。
+            // 字符串形式只写 annotations.description；对象形式还要把整表写进 x-cordis.descriptions，
+            // 再按 en → '' → Object.values(...)[0] 降级出一条 description（只有字符串才写）。
+            // annotation 失败时两支都不写；JsonValue 对 Delegate 直接抛，不会执行表里的回调。
             if (working.Description is { } description)
             {
                 annotations.Set("description", description);
+            }
+            else if (working.Descriptions is { } descriptions)
+            {
+                var annotated = Annotation(AsDictionary(descriptions), "description");
+                if (annotated.Ok)
+                {
+                    native.Set("descriptions", annotated.Value);
+                    object? chosen = descriptions.TryGetValue("en", out var english) && english is not null
+                        ? english
+                        : descriptions.TryGetValue("", out var blank) && blank is not null
+                            ? blank
+                            : descriptions.Values.FirstOrDefault();
+                    if (chosen is string text)
+                    {
+                        annotations.Set("description", text);
+                    }
+                }
             }
 
             if (dictionary is not null)
@@ -816,6 +854,9 @@ public sealed class SchemaProjector
             Copy("collapse", working.Collapse ? true : null);
             Copy("link", working.Link);
             Copy("comment", working.Comment);
+            // ⚠️ §368 / `C224`：上游 :414 的键表里 badges 排在 comment 与 loose 之间，
+            // 本仓旧版整支漏了它。投影器只搬运、不解释内容（types.ts:73 的形状由宿主侧保证）。
+            Copy("badges", working.Badges);
             Copy("loose", working.Loose ? true : null);
             Copy("volatile", working.Volatile ? true : null);
 
@@ -1229,6 +1270,25 @@ public sealed class SchemaProjector
     }
 
     private sealed record DictionaryValidation(JsonMap KeySchema, JsonMap ValueSchema);
+
+    /// <summary>把只读字典换成 <see cref="JsonValue"/> 认得的字典，保持插入顺序。</summary>
+    /// <remarks>
+    /// 上游 <c>meta.description</c> 是普通对象，键序就是 <c>Object.values()</c> 的顺序。
+    /// 本仓用 <c>IReadOnlyDictionary</c> 收口；直接交给 <see cref="JsonValue"/> 会被
+    /// <see cref="Children"/> 当成一串 <c>KeyValuePair</c>（于是整表被判成"不是 JSON"）。
+    /// 转成 <c>IDictionary</c> 后走的是既有 <c>CopyDictionary</c> 那条路：
+    /// 既有分支一处不改，键序与「值里有委托要抛」那一档都保住了。
+    /// </remarks>
+    private static IDictionary<string, object?> AsDictionary(IReadOnlyDictionary<string, object?> source)
+    {
+        var copy = new Dictionary<string, object?>(source.Count, StringComparer.Ordinal);
+        foreach (var (name, value) in source)
+        {
+            copy[name] = value;
+        }
+
+        return copy;
+    }
 
     /// <summary>按"能不能进 JSON"校验一遍，再深拷一份。</summary>
     /// <param name="value">值。</param>

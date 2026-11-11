@@ -141,8 +141,35 @@ public sealed record SchemaMeta
     /// <summary>数值步长。</summary>
     public double? Step { get; init; }
 
-    /// <summary>给 UI / 文档看的描述。</summary>
+    /// <summary>给 UI / 文档看的描述（上游 <c>meta.description</c> 的字符串形式）。</summary>
     public string? Description { get; init; }
+
+    /// <summary>本地化描述表（上游 <c>meta.description</c> 的<b>对象形式</b>）。</summary>
+    /// <remarks>
+    /// <para>
+    /// ⚠️ **§368 / <c>C224</c>**：上游 <c>config-schema/types.ts:81</c> 是
+    /// <c>description?: string | Record&lt;string, string&gt;</c>——<b>同一个键、两种值</b>。
+    /// <c>projector.ts:399-408</c> 对对象形式做两件事：把整表写进
+    /// <c>x-cordis.descriptions</c>，再按 <c>en</c> → <c>''</c> → 首值降级出一条
+    /// <c>description</c>。本仓拆成 <see cref="Description"/> 与 <see cref="Descriptions"/>
+    /// 两格，<see cref="HasDescription"/> 是「写没写过这个键」的唯一读法，
+    /// 于是 <c>MergeMeta</c> 也能照 <c>{ ...meta, ...next.meta }</c> 按有键覆盖。
+    /// </para>
+    /// <para>
+    /// 值用 <c>object?</c> 而不是 <c>string</c>：上游
+    /// <c>schemastery-json-schema.spec.ts:541</c> 故意往表里塞一个回调，
+    /// 钉的正是「不可表示的值不许执行、只记一条 <c>annotation omitted</c>」。
+    /// 用 <c>string</c> 会把这条判据连同它的造情形手段一起挡在门外。
+    /// </para>
+    /// </remarks>
+    public IReadOnlyDictionary<string, object?>? Descriptions { get; init; }
+
+    /// <summary>这份 meta 有没有写过 <c>description</c> 这个键（字符串或表都算）。</summary>
+    public bool HasDescription => Description is not null || Descriptions is not null;
+
+    /// <summary>展示徽标（上游 <c>meta.badges</c>，<c>types.ts:73</c>）。</summary>
+    /// <remarks>投影器只把它整份搬进 <c>x-cordis</c>，不解释内容；<c>null</c> 就是没写。</remarks>
+    public object? Badges { get; init; }
 
     /// <summary>对 UI 隐藏。</summary>
     public bool Hidden { get; init; }

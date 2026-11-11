@@ -24,6 +24,12 @@ using Dsh.Schema;
 /// <c>badges</c>、<c>role</c> 第二参数、<c>extra('default', …)</c> 任意键、
 /// 以及「抛非 <c>Error</c> 的 getter」「声明不全的原生节点」仍不可表达，
 /// <c>C224</c> 因此保持 <c>gap</c>。原文按 §337 保留作历史。
+/// ⚠️ **§368 时效标注**：上面「七条无法表达」里的<b>本地化 <c>description</c>（对象形式）
+/// 与 <c>badges</c> 两支已由 <c>LocalizedDescriptionTests</c> 收口</b>——
+/// <c>SchemaMeta.Descriptions</c>／<c>Badges</c> 承载形状，投影按 <c>projector.ts:399-408</c>
+/// 与 <c>:414</c> 写。仍不可表达的是 <c>role</c> 第二参数、<c>extra('default', …)</c> 任意键、
+/// 其余 meta 键的键位图、布尔键「内层显式写 false」、「抛非 <c>Error</c> 的 getter」
+/// 与「声明不全的原生节点」，<c>C224</c> 仍保持 <c>gap</c>。
 /// </para>
 /// <para>
 /// <b>⚠️ 还有一条判据与上游相反，是刻意的</b>（<c>C225</c>）：上游的 <c>ajv</c> 默认**走原型链**读成员，
@@ -676,6 +682,9 @@ public class SchemaProjectorTests
     /// <remarks>
     /// <b>上游这一条还判了本地化 <c>description</c> 与 <c>badges</c>。</b>
     /// 本仓的 <see cref="SchemaMeta"/> 没有这两个形状（<c>C224</c>），所以这里只判能表达的那部分。
+    /// ⚠️ **§368 时效标注**：上面两句是 §163 快照，按 §337 保留作历史，本判据逐字未改。
+    /// 这两个形状已由 <c>LocalizedDescriptionTests</c> 收口（上游 <c>:317</c>／<c>:423</c>／<c>:541</c>）；
+    /// 这里仍只判字符串形式与展示元数据，是既有判据，不重复、不删。
     /// </remarks>
     [Fact]
     public void PreservesRolesPresentationMetadataAndDescriptions()
