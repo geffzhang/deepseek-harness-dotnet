@@ -48,7 +48,16 @@ using Dsh.Schema;
 /// <c>extra('default', …)</c> 的 <c>default</c> 一格在本仓由 <c>Default(object?)</c> 表达
 /// （入口名不同、可观察形状相同）；其余 meta 键的键位图、布尔键「内层显式写 false」、
 /// 「抛非 <c>Error</c> 的 getter」与「声明不全的原生节点」仍是真差，
-/// <c>C224</c> **仍保持 <c>gap</c>**。
+/// 所以 <c>C224</c> **仍保持 <c>gap</c>**。
+/// ⚠️ **§373 时效标注**：上面「其余 meta 键的键位图」里的**五个布尔键**
+/// （<c>required</c>／<c>loose</c>／<c>hidden</c>／<c>disabled</c>／<c>collapse</c>）
+/// 已收口：上游 <c>vendor/schemastery/src/index.ts:390-398</c> 的 setter 能写显式
+/// <c>false</c>，<c>projector.ts:411</c> 的 <c>copy</c> 只跳过 <c>undefined</c>，
+/// <c>:216</c> 按 <c>Object.hasOwn</c> 判传播。本仓五个工厂早已能写 <c>false</c>
+/// （全仓零调用点），缺的是 <c>SchemaMeta</c> 的显式键标记与三处读法
+/// （<c>Copy</c>／<c>MergeMeta</c>／<c>PropagatesMetadata</c>）。
+/// <c>volatile</c> 不在上游布尔 setter 表、本仓也无显式 <c>false</c> 入口，按实测不动；
+/// 任意未知 meta 键、非 Error getter、声明不全的原生节点仍是真差。
 /// </para>
 /// </remarks>
 public sealed class SchemaProjector
@@ -429,10 +438,16 @@ public sealed class SchemaProjector
         /// 真正剩下的只有 <c>required</c>／<c>loose</c>／<c>volatile</c> 三键
         /// 「内层显式写成 <c>false</c>」那一格（上游算有键、本仓算没写），
         /// 仍按 <c>C224</c> 记，不在 §368 这一支里。
+        /// ⚠️ **§373 时效标注**：上面那句是 §368 时点快照，按 §337 保留作历史。
+        /// <c>required</c>／<c>loose</c> 两键已按 <c>inner.HasRequired</c>／
+        /// <c>inner.HasLoose</c> 收口（内层显式写 <c>false</c> 不再误报 limitation），
+        /// 另三个展示键按同样的键位标记写进 <c>x-cordis</c> 与 <c>MergeMeta</c>。
+        /// <c>volatile</c> 一行保持 <c>!inner.Volatile</c>：上游布尔 setter 表不含它，
+        /// 本仓没有显式 <c>false</c> 入口，按实测与「按有键」逐格等价。
         /// </remarks>
         private static bool PropagatesMetadata(SchemaMeta outer, SchemaMeta inner) =>
-            (outer.Required && !inner.Required)
-            || (outer.Loose && !inner.Loose)
+            (outer.Required && !inner.HasRequired)
+            || (outer.Loose && !inner.HasLoose)
             || (outer.Volatile && !inner.Volatile)
             || (outer.Default is not null && !inner.HasDefault)
             || (outer.Min is not null && inner.Min is null)
@@ -858,16 +873,20 @@ public sealed class SchemaProjector
             Copy("role", working.Role);
             Copy("extra", working.Extra);
 
-            // 上游这里是一串 meta 键；布尔型只在为 true 时出现（JS 里 false 与 undefined 由调用处分开）。
-            Copy("hidden", working.Hidden ? true : null);
-            Copy("disabled", working.Disabled ? true : null);
-            Copy("collapse", working.Collapse ? true : null);
+            // ⚠️ 旧注释「布尔型只在为 true 时出现（JS 里 false 与 undefined 由调用处分开）」
+            // 是 §163 时点的错判，按 §337 保留作历史：上游 <c>projector.ts:411</c> 的
+            // copy 只跳过 undefined，而 vendor/schemastery 的五个 setter 能写显式 false，
+            // 于是键表里的布尔键会写出 false。§373 改判 HasX（有没有键），值 false 照写。
+            Copy("hidden", working.HasHidden ? working.Hidden : null);
+            Copy("disabled", working.HasDisabled ? working.Disabled : null);
+            Copy("collapse", working.HasCollapse ? working.Collapse : null);
             Copy("link", working.Link);
             Copy("comment", working.Comment);
             // ⚠️ §368 / `C224`：上游 :414 的键表里 badges 排在 comment 与 loose 之间，
             // 本仓旧版整支漏了它。投影器只搬运、不解释内容（types.ts:73 的形状由宿主侧保证）。
             Copy("badges", working.Badges);
-            Copy("loose", working.Loose ? true : null);
+            Copy("loose", working.HasLoose ? working.Loose : null);
+            // `volatile` 不在上游布尔 setter 表里（本仓无显式 false 入口），按实测保持原判。
             Copy("volatile", working.Volatile ? true : null);
 
             if (working.Pattern?.Flags is { Length: > 0 } flags)

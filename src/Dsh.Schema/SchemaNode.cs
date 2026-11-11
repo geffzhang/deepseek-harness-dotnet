@@ -284,12 +284,16 @@ public sealed class SchemaNode : IConfigSchema
     /// <summary>标记必填。</summary>
     /// <param name="value">是否必填。</param>
     /// <returns>新节点。</returns>
-    public SchemaNode Required(bool value = true) => WithMeta(meta => meta with { Required = value });
+    /// <remarks>⚠️ §373 / <c>C224</c>：上游 setter 无条件写键，显式 <see langword="false"/> 也算写过；<see cref="SchemaMeta.HasRequired"/> 据此判覆盖。</remarks>
+    public SchemaNode Required(bool value = true) =>
+        WithMeta(meta => meta with { Required = value, RequiredPresent = true });
 
     /// <summary>校验失败时退回默认值而不是抛错。</summary>
     /// <param name="value">是否宽松。</param>
     /// <returns>新节点。</returns>
-    public SchemaNode Loose(bool value = true) => WithMeta(meta => meta with { Loose = value });
+    /// <remarks>⚠️ §373 / <c>C224</c>：上游 setter 无条件写键，显式 <see langword="false"/> 也算写过；<see cref="SchemaMeta.HasLoose"/> 据此判覆盖。</remarks>
+    public SchemaNode Loose(bool value = true) =>
+        WithMeta(meta => meta with { Loose = value, LoosePresent = true });
 
     /// <summary>标记为稳定引用。</summary>
     /// <returns>新节点。</returns>
@@ -351,17 +355,23 @@ public sealed class SchemaNode : IConfigSchema
     /// <summary>对 UI 隐藏。</summary>
     /// <param name="value">是否隐藏。</param>
     /// <returns>新节点。</returns>
-    public SchemaNode Hidden(bool value = true) => WithMeta(meta => meta with { Hidden = value });
+    /// <remarks>⚠️ §373 / <c>C224</c>：上游 setter 无条件写键，显式 <see langword="false"/> 也算写过；<see cref="SchemaMeta.HasHidden"/> 据此判覆盖。</remarks>
+    public SchemaNode Hidden(bool value = true) =>
+        WithMeta(meta => meta with { Hidden = value, HiddenPresent = true });
 
     /// <summary>UI 上禁用。</summary>
     /// <param name="value">是否禁用。</param>
     /// <returns>新节点。</returns>
-    public SchemaNode Disabled(bool value = true) => WithMeta(meta => meta with { Disabled = value });
+    /// <remarks>⚠️ §373 / <c>C224</c>：上游 setter 无条件写键，显式 <see langword="false"/> 也算写过；<see cref="SchemaMeta.HasDisabled"/> 据此判覆盖。</remarks>
+    public SchemaNode Disabled(bool value = true) =>
+        WithMeta(meta => meta with { Disabled = value, DisabledPresent = true });
 
     /// <summary>UI 上默认折叠。</summary>
     /// <param name="value">是否折叠。</param>
     /// <returns>新节点。</returns>
-    public SchemaNode Collapse(bool value = true) => WithMeta(meta => meta with { Collapse = value });
+    /// <remarks>⚠️ §373 / <c>C224</c>：上游 setter 无条件写键，显式 <see langword="false"/> 也算写过；<see cref="SchemaMeta.HasCollapse"/> 据此判覆盖。</remarks>
+    public SchemaNode Collapse(bool value = true) =>
+        WithMeta(meta => meta with { Collapse = value, CollapsePresent = true });
 
     /// <summary>UI 渲染角色。</summary>
     /// <param name="text">角色名。</param>
@@ -548,6 +558,17 @@ public sealed class SchemaNode : IConfigSchema
     /// 已由 §368 按 <see cref="SchemaMeta.HasDescription"/> 收口（字符串与本地化表共占一个键，
     /// 内层写过就整格覆盖）；<b>布尔键</b>（<c>required</c>／<c>loose</c>／<c>volatile</c>）
     /// 仍是那句"内层显式写 false"的近似，不在本片范围内。
+    /// ⚠️ **§373 时效标注**：上面把「布尔键『内层显式写 false』／其余 meta 键的键位图」
+    /// 整条列成不可表达，是 §163–§372 的时点快照，按 §337 保留作历史。
+    /// §373 已收口五个布尔键（<c>required</c>／<c>loose</c>／<c>hidden</c>／
+    /// <c>disabled</c>／<c>collapse</c>）：上游 <c>vendor/schemastery/src/index.ts:390-398</c>
+    /// 的 setter 能写显式 <c>false</c>，<c>projector.ts:411</c> 的 <c>copy</c> 只跳过
+    /// <c>undefined</c>，<c>:216</c>／<c>:222</c> 按 <c>Object.hasOwn</c> 判；
+    /// <c>SchemaMeta</c> 加五格显式键标记，<c>Copy</c>／<c>MergeMeta</c>／
+    /// <c>PropagatesMetadata</c> 三处改判，落点见 <c>BooleanMetaKeyTests</c>。
+    /// ⚠️ <c>volatile</c> 不在上游 setter 表、本仓无显式 <c>false</c> 入口，按实测不动；
+    /// 任意未知 meta 键、非 Error getter、声明不全的原生节点仍是真差，
+    /// <c>C224</c> **仍保持 <c>gap</c>**。
     /// </para>
     /// </remarks>
     internal void Memoize(SchemaNode built) => (Inner, Meta) = (built, MergeMeta(Meta, built.Meta));
@@ -569,9 +590,15 @@ public sealed class SchemaNode : IConfigSchema
         // 否则一次 lazy 合并会把「用户明确写了 null」悄悄换成外层的默认值。
         Default = inner.HasDefault ? inner.Default : outer.Default,
         DefaultPresent = inner.HasDefault || outer.HasDefault ? true : null,
-        Required = inner.Required || outer.Required,
+        // ⚠️ §373 / `C224`：上游 `{ ...meta, ...next.meta }` 按**有键**覆盖布尔键；
+        // 内层显式写 false 时 `||` 会让外层的 true 静默复活。
+        // `Volatile` 不在此列：上游布尔 setter 表不含它（只能用 extra('volatile', …)），
+        // 本仓也没有显式 false 入口，按实测 `||` 与按有键逐格等价。
+        Required = inner.HasRequired ? inner.Required : outer.Required,
+        RequiredPresent = inner.HasRequired || outer.HasRequired ? true : null,
         Volatile = inner.Volatile || outer.Volatile,
-        Loose = inner.Loose || outer.Loose,
+        Loose = inner.HasLoose ? inner.Loose : outer.Loose,
+        LoosePresent = inner.HasLoose || outer.HasLoose ? true : null,
         Pattern = inner.Pattern ?? outer.Pattern,
         Max = inner.Max ?? outer.Max,
         Min = inner.Min ?? outer.Min,
@@ -585,9 +612,12 @@ public sealed class SchemaNode : IConfigSchema
         Description = inner.HasDescription ? inner.Description : outer.Description,
         Descriptions = inner.Descriptions ?? outer.Descriptions,
         Badges = inner.Badges ?? outer.Badges,
-        Hidden = inner.Hidden || outer.Hidden,
-        Disabled = inner.Disabled || outer.Disabled,
-        Collapse = inner.Collapse || outer.Collapse,
+        Hidden = inner.HasHidden ? inner.Hidden : outer.Hidden,
+        HiddenPresent = inner.HasHidden || outer.HasHidden ? true : null,
+        Disabled = inner.HasDisabled ? inner.Disabled : outer.Disabled,
+        DisabledPresent = inner.HasDisabled || outer.HasDisabled ? true : null,
+        Collapse = inner.HasCollapse ? inner.Collapse : outer.Collapse,
+        CollapsePresent = inner.HasCollapse || outer.HasCollapse ? true : null,
         Role = inner.Role ?? outer.Role,
         Comment = inner.Comment ?? outer.Comment,
         Link = inner.Link ?? outer.Link,

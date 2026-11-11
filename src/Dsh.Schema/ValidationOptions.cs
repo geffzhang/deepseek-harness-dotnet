@@ -123,11 +123,40 @@ public sealed record SchemaMeta
     /// <summary>为 <see langword="true"/> 时，<see langword="null"/> 输入直接判失败（<c>missing required value</c>）。</summary>
     public bool Required { get; init; }
 
+    /// <summary>显式写过 <c>required</c> 这个键（哪怕值是 <see langword="false"/>）。</summary>
+    /// <remarks>
+    /// ⚠️ **§373 / <c>C224</c>**：上游 <c>vendor/schemastery/src/index.ts:390-398</c>
+    /// 的五个布尔 setter 都接 <c>value</c> 并写 <c>schema.meta[key] = value</c>，
+    /// 所以「显式写成 <c>false</c>」与「没写」在 <c>Object.hasOwn</c> 下是两件事；
+    /// <c>projector.ts:411</c> 的 <c>copy</c> 只跳过 <c>undefined</c>；
+    /// <c>required</c> <b>不在</b>那张十键表里，它由 <c>acceptsMissing</c> 与
+    /// <c>:216</c> 的 lazy 传播判断消费。这里按 §367／§372 同款加一格显式标记，
+    /// <see cref="HasRequired"/> 是唯一读法，全仓构造点不必改。
+    /// </remarks>
+    public bool? RequiredPresent { get; init; }
+
+    /// <summary>这份 meta 有没有写过 <c>required</c> 键。</summary>
+    public bool HasRequired => RequiredPresent ?? Required;
+
     /// <summary>该字段是"稳定引用"（值不可变，`get()` 取用）。</summary>
     public bool Volatile { get; init; }
 
     /// <summary>校验失败时退回默认值而不是抛错。</summary>
     public bool Loose { get; init; }
+
+    /// <summary>显式写过 <c>loose</c> 这个键（哪怕值是 <see langword="false"/>）。</summary>
+    /// <remarks>
+    /// ⚠️ **§373 / <c>C224</c>**：上游 <c>vendor/schemastery/src/index.ts:390-398</c>
+    /// 的五个布尔 setter 都接 <c>value</c> 并写 <c>schema.meta[key] = value</c>，
+    /// 所以「显式写成 <c>false</c>」与「没写」在 <c>Object.hasOwn</c> 下是两件事；
+    /// <c>projector.ts:411</c> 的 <c>copy</c> 只跳过 <c>undefined</c> ⇒
+    /// <c>x-cordis.loose: false</c> 会写出来。这里按 §367／§372 同款加一格显式标记，
+    /// <see cref="HasLoose"/> 是唯一读法，全仓构造点不必改。
+    /// </remarks>
+    public bool? LoosePresent { get; init; }
+
+    /// <summary>这份 meta 有没有写过 <c>loose</c> 键。</summary>
+    public bool HasLoose => LoosePresent ?? Loose;
 
     /// <summary>字符串必须匹配的正则。</summary>
     public SchemaPattern? Pattern { get; init; }
@@ -174,11 +203,53 @@ public sealed record SchemaMeta
     /// <summary>对 UI 隐藏。</summary>
     public bool Hidden { get; init; }
 
+    /// <summary>显式写过 <c>hidden</c> 这个键（哪怕值是 <see langword="false"/>）。</summary>
+    /// <remarks>
+    /// ⚠️ **§373 / <c>C224</c>**：上游 <c>vendor/schemastery/src/index.ts:390-398</c>
+    /// 的五个布尔 setter 都接 <c>value</c> 并写 <c>schema.meta[key] = value</c>，
+    /// 所以「显式写成 <c>false</c>」与「没写」在 <c>Object.hasOwn</c> 下是两件事；
+    /// <c>projector.ts:411</c> 的 <c>copy</c> 只跳过 <c>undefined</c> ⇒
+    /// <c>x-cordis.hidden: false</c> 会写出来。这里按 §367／§372 同款加一格显式标记，
+    /// <see cref="HasHidden"/> 是唯一读法，全仓构造点不必改。
+    /// </remarks>
+    public bool? HiddenPresent { get; init; }
+
+    /// <summary>这份 meta 有没有写过 <c>hidden</c> 键。</summary>
+    public bool HasHidden => HiddenPresent ?? Hidden;
+
     /// <summary>UI 上禁用。</summary>
     public bool Disabled { get; init; }
 
+    /// <summary>显式写过 <c>disabled</c> 这个键（哪怕值是 <see langword="false"/>）。</summary>
+    /// <remarks>
+    /// ⚠️ **§373 / <c>C224</c>**：上游 <c>vendor/schemastery/src/index.ts:390-398</c>
+    /// 的五个布尔 setter 都接 <c>value</c> 并写 <c>schema.meta[key] = value</c>，
+    /// 所以「显式写成 <c>false</c>」与「没写」在 <c>Object.hasOwn</c> 下是两件事；
+    /// <c>projector.ts:411</c> 的 <c>copy</c> 只跳过 <c>undefined</c> ⇒
+    /// <c>x-cordis.disabled: false</c> 会写出来。这里按 §367／§372 同款加一格显式标记，
+    /// <see cref="HasDisabled"/> 是唯一读法，全仓构造点不必改。
+    /// </remarks>
+    public bool? DisabledPresent { get; init; }
+
+    /// <summary>这份 meta 有没有写过 <c>disabled</c> 键。</summary>
+    public bool HasDisabled => DisabledPresent ?? Disabled;
+
     /// <summary>UI 上默认折叠。</summary>
     public bool Collapse { get; init; }
+
+    /// <summary>显式写过 <c>collapse</c> 这个键（哪怕值是 <see langword="false"/>）。</summary>
+    /// <remarks>
+    /// ⚠️ **§373 / <c>C224</c>**：上游 <c>vendor/schemastery/src/index.ts:390-398</c>
+    /// 的五个布尔 setter 都接 <c>value</c> 并写 <c>schema.meta[key] = value</c>，
+    /// 所以「显式写成 <c>false</c>」与「没写」在 <c>Object.hasOwn</c> 下是两件事；
+    /// <c>projector.ts:411</c> 的 <c>copy</c> 只跳过 <c>undefined</c> ⇒
+    /// <c>x-cordis.collapse: false</c> 会写出来。这里按 §367／§372 同款加一格显式标记，
+    /// <see cref="HasCollapse"/> 是唯一读法，全仓构造点不必改。
+    /// </remarks>
+    public bool? CollapsePresent { get; init; }
+
+    /// <summary>这份 meta 有没有写过 <c>collapse</c> 键。</summary>
+    public bool HasCollapse => CollapsePresent ?? Collapse;
 
     /// <summary>UI 渲染角色（<c>slider</c> / <c>datetime</c> …）。</summary>
     public string? Role { get; init; }

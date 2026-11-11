@@ -46,6 +46,17 @@ using Dsh.Schema;
 /// 本仓的求值器只认自有成员。于是 <c>const({toString:null})</c> 对 <c>{}</c> 的判定两边相反——
 /// 见 <see cref="KeepsInheritedKeyObjectConstantBehaviorPartialWithoutRejectingValidDefaults"/>。
 /// </para>
+/// ⚠️ **§373 时效标注**：上面把「布尔键『内层显式写 false』／其余 meta 键的键位图」
+/// 整条列成不可表达，是 §163–§372 的时点快照，按 §337 保留作历史。
+/// §373 已收口五个布尔键（<c>required</c>／<c>loose</c>／<c>hidden</c>／
+/// <c>disabled</c>／<c>collapse</c>）：上游 <c>vendor/schemastery/src/index.ts:390-398</c>
+/// 的 setter 能写显式 <c>false</c>，<c>projector.ts:411</c> 的 <c>copy</c> 只跳过
+/// <c>undefined</c>，<c>:216</c>／<c>:222</c> 按 <c>Object.hasOwn</c> 判；
+/// <c>SchemaMeta</c> 加五格显式键标记，<c>Copy</c>／<c>MergeMeta</c>／
+/// <c>PropagatesMetadata</c> 三处改判，落点见 <c>BooleanMetaKeyTests</c>。
+/// ⚠️ <c>volatile</c> 不在上游 setter 表、本仓无显式 <c>false</c> 入口，按实测不动；
+/// 任意未知 meta 键、非 Error getter、声明不全的原生节点仍是真差，
+/// <c>C224</c> **仍保持 <c>gap</c>**。
 /// </remarks>
 public class SchemaProjectorTests
 {

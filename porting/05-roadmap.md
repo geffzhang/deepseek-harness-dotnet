@@ -43157,3 +43157,123 @@ M5 `extra` 键名改错 ⇒ 红 4 条（宽）；M6 `Extra(object?)` 丢值 ⇒ 
   语法级禁裸 ToString 扫描、跨边界降级记录未落地；上游 spec 支线余账仍 0；
   22 条 `gap`／361 条 `accepted`／21 条 `resolved`、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §373 —— `C224` 第四支收口：五个布尔 meta 键的显式 `false`
+
+**选片**：§372 余账点名「任意 meta 键／其余键位图（含布尔三键显式 `false`）／两条畸形输入」。
+本片按 §198「旧判断被证伪后回头重判它压住的其它族」逐格量这一支，
+发现它**不是「不可表达」，而是第五次同款「设施齐备、缺一行接缝」**：
+
+① 上游 `vendor/schemastery/src/index.ts:390-398` 的五个布尔 setter
+（`required`／`disabled`／`collapse`／`hidden`／`loose`）都接 `value` 并写
+`schema.meta[key] = value`，所以显式 `false` 与「没写」在 `Object.hasOwn` 下是两件事；
+`projector.ts:411` 的 `copy` **只跳过 `undefined`**，于是键表里的布尔键会写出
+`x-cordis.hidden: false`。本仓 `SchemaNode.Required(bool)`／`Loose(bool)`／
+`Hidden(bool)`／`Disabled(bool)`／`Collapse(bool)` 五个工厂**早已能写 `false`**
+（全仓零调用点），但投影器 `Copy("hidden", working.Hidden ? true : null)` 把 `false` 丢了，
+旁边那句注释「布尔型只在为 true 时出现（JS 里 false 与 undefined 由调用处分开）」
+是 §163 时点的错判 ⇒ 按 §337 保留作历史。
+② `:222` 的 `{ ...meta, ...next.meta }` 按有键覆盖，本仓 `MergeMeta` 六行 `||`
+让内层显式 `false` 盖不住外层 `true`。
+③ `:216` 的传播判断 `Object.hasOwn(meta,key) && !Object.hasOwn(next.meta,key)
+&& !!meta[key]`，本仓 `outer.Required && !inner.Required` 会在内层显式写 `false` 时
+误报 `lazy metadata propagation may affect shared schemas`。
+④ **`:216` 的 `loose` 那一格按实测不可达**：外层 `Loose(true)` 会走 `:198` 的
+lazy loose fallback、在合并之前 `break`；外层 `Loose(false)` 又因 `!!meta[key]` 恒不报。
+`MergeMeta` 的 `Loose` 值行与 `||` 因此逐格等价（§368 M6 同款）⇒ 保持统一写法、
+**不写无落差判据、不选那条变异**；但 `LoosePresent` 的合并必须保留，否则
+`x-cordis.loose: false` 会丢（探针实测）。
+⑤ `volatile` **不在**上游布尔 setter 表（`index.ts:479` 是
+`volatile()` 走 `extra('volatile', true)`、只能写 `true`），本仓也没有显式 `false` 入口
+⇒ 按实测保持 `? true : null` 与 `||`，不写假判据。
+⑥ `:216` 的 `min`／`max`／`step`／`pattern` 与 `default` 四格本就等价（§368 已逐格核过），
+任意未知 meta 键、非 Error getter、声明不全的原生节点仍是真差。
+⚠️ **重判不等于翻案**：本片只收五个布尔键，`C224` 保持 `gap`。
+
+**探针**（`_Probe373Tests.cs`／`_Probe373bTests.cs`，落码前后共三轮，跑完即删）：
+P1 `Hidden(false)` 落码前不写键、落码后写 `x-cordis.hidden: false`；
+P3 五个 setter 全写 `false` ⇒ 键表里四键全写 `false`、`required` 不在键表；
+P4 lazy 外层 `Hidden(true)` ＋ 内层 `Hidden(false)` 落码前让外层 `true` 复活、
+落码后写成 `false`；P5 外层 `Required(true)` ＋ 内层 `Required(false)` 落码前误报
+propagation limitation、落码后零 limitation；P6／P7 两档正对照
+（内层没写键仍报、完全没写不写键）落码前后同形。
+⚠️ **第二轮探针把 T2/T3 的落点改对了**：外层五个键全 `true`（含 `Loose(true)`）时
+走 `:198` loose fallback，`x-cordis` 嵌在 `anyOf[0]` 里、根上没有 ⇒ 首版 `Cordis(a)` 报
+`Value is null`；`Required(true)` ＋ 内层没写键那一档的 `AcceptsMissing` 实测是
+`Unknown`（propagation limitation 让 `exact=false`）而非 `Rejects` ⇒ 首版断言红。
+按 §198「落点早半步就按实测写形状」，T2 三档都避开 `Loose(true)`、
+T3 删掉不可达的 `loose` 两档并按实测改 `Unknown`。
+
+**落码（3 个 `src`）**：
+① `src/Dsh.Schema/ValidationOptions.cs`：`SchemaMeta` 加五对
+`bool? XxxPresent` ＋ `HasXxx`（§367／§372 同款，全仓构造点一处不改；
+`HasXxx => XxxPresent ?? Xxx` 让旧语义逐格保真）；
+② `src/Dsh.Schema/SchemaNode.cs`：五个工厂置位，`MergeMeta` 的
+`Required`／`Loose`／`Hidden`／`Disabled`／`Collapse` 五行改判 `inner.HasXxx`
+并合并标记（`Volatile` 保持 `||`、注释写明理由）；
+③ `src/Dsh.Boot.AppBoot/SchemaProjector.cs`：四行 `Copy` 改判 `HasXxx`、
+`PropagatesMetadata` 的 `required`／`loose` 改判 `inner.HasXxx`，
+`volatile` 两处按实测不动；两处旧注释按 §337 加 §373 时效标注。
+另有 `SchemaNode.cs` 的 `Memoize` remarks 与四个测试类备注按 §337 各加时效标注，
+判据逐字不变（`_notes373.py` 按字节插入）。
+
+**判据（4 条，新文件 `BooleanMetaKeyTests.cs`，420 → **424**）**：
+T1 `AnExplicitFalseIsWrittenForEveryBooleanKeyInTheUpstreamTable` —— 上游 `:411` 一比一：
+全 false 档 `x-cordis.Keys` 逐位 `["hidden","disabled","collapse","loose"]`、
+四格逐字 `false`、`required` 不在键表且 `acceptsMissing` 为 `Accepts`、零 limitation；
+配 true 档四格逐字 `true`（`Rejects`）与「没写」档整个 `x-cordis` 不存在的正对照，
+三档逐位不同（属性组合 ≠ 固定单点）；
+T2 `AMergedInnerFalseOverridesAnOuterTrueWhicheverSetterWroteIt` —— `:222` 三档方向不同
+（内层显式 false 盖掉外层 true／内层显式 true 盖掉外层 false／内层没写键时外层照旧），
+`required` 用 `AcceptsMissing` 读合并结果；三档都避开 `Loose(true)`；
+T3 `AnInnerExplicitFalseSilencesTheLazyPropagationLimitation` —— `:216` 三档逐位
+（`required` 内层显式 false 零 limitation ＋ `Accepts`／内层没写仍报 propagation ＋
+`Unknown`／外层显式 false 不报），否定断言配成功路径正对照；
+T4 `TheBooleanKeyNamesFollowTheUpstreamLiteralTableAndVolatileStaysOutsideIt` ——
+按上游 `:411` 字面量逐位对撞八键顺序（§370 教训）、`Volatile()` 仍写 `true`、
+`Hidden(false)` 单键差集；不假装判 `volatile` 能写 `false`。
+
+**变异**（`_mut373.py`，6 条定向；跑 `Dsh.Boot.AppBoot.Tests` 一个 exe）：
+M1 `hidden` Copy 回旧写法 ⇒ 红 3 条；M2 `MergeMeta.Required` 回 `||` ⇒ 红 2 条；
+M3 传播判断回按值 ⇒ 红 2 条；M4 `Required` setter 不置键位 ⇒ 红 2 条；
+M5 `loose` Copy 回旧写法 ⇒ **只红 T1**；M6 `MergeMeta.Hidden` 回 `||` ⇒ **只红 T2**。
+`RED=6 GREEN=0`、逐条 `missed=[] extra=[]`、4/4 覆盖 ⇒ **`ALL DISCRIMINATING`**、
+`problems=0`；两轮逐位一致、零 C294 偶发红、还原按字节回原，426／2／0 全绿。
+⚠️ M5／M6 各只红 1 条最窄，分打 `Copy` 与 `MergeMeta`；
+**不选 `Loose` 的 `MergeMeta`／`PropagatesMetadata` 行**（按实测无落差，§368 M6 同款）。
+
+**结账口径**：`C224` **保持 `gap`** —— 本片只收五个布尔键的显式 `false`；
+`volatile` 形状差、任意未知 meta 键、非 Error getter、声明不全的原生节点仍是真差。
+`what`／`decision` 原文按 §337 保留并追加【§373 更正】，`test` 补上新判据落点，
+**不新增差异号**；差异账 **404 条不变**，状态仍是
+**22 `gap`／361 `accepted`／21 `resolved`**。
+
+**第 241 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6160` / 5 / 0**（总 `6165`），逐行相加＝合计；
+与第 240 次逐格对撞 **`changed count: 1`**
+（`Dsh.Boot.AppBoot.Tests` 420 → 424），刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「不可表达」要逐格量到「那条生产注释是不是错的」**：本仓五个工厂早就能写
+  `false`，投影器一句 §163 的错判把它挡了。§369 `C264`／§370 `C220`／§371 `C143`／
+  §372 `C224` 之后**第五次**同款时点判断被证伪。
+- ⚠️ **「这一刻没有落差就换落点」要具名到生产守卫**：外层 `Loose(true)` 走
+  `projector.ts:198` 的 `break`，合并根本不发生；`:216` 对 loose 不可达。
+  首版判据照抄预期会报 `Value is null` ⇒ 先探针量三档真形状再落断言。
+- ⚠️ **同一族里「值等价」不等于「键位等价」**：`Loose` 的 `MergeMeta` 值行
+  按有键与 `||` 逐格等价，但 `LoosePresent` 的合并必须保留 ——
+  否则 `x-cordis.loose: false` 会丢。按 §368 M6 同款：简化无落差的值行可以，
+  删掉有牙齿的键位标记不行。
+- ⚠️ **上游 setter 表不是「所有布尔键」**：`volatile` 走 `extra('volatile', true)`，
+  只能写 `true`；不写假判据、不虚报整族收口。
+- ⚠️ **否定断言配成功路径正对照**、**属性组合逐位对比**、
+  **用上游字面量钉键表顺序**（§370 教训）、**位置也是判据**。
+- ⚠️ **余账（如实）**：`C220`／`C229`、`C215`、`C119`、`C115`、`C256`、`C083`、
+  `C264`／`C193`、`C313`／`C315`、`C198`、`C324`、`C224` 的
+  任意未知 meta 键／`volatile` 形状差／非 Error getter／声明不全的原生节点、
+  `Boot.cs` 接线与三个输入、`N006` AOT 发布构建、终端实机编码验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  22 条 `gap`／361 条 `accepted`／21 条 `resolved`、h 账 1343／1754、
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
