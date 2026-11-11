@@ -31,6 +31,13 @@ public sealed record RunProfileOptions
     public required string Profile { get; init; }
 
     /// <summary>拥有这个 profile 的 dsh 安装的 <c>package.json</c> 绝对路径（上游 <c>INSTALL_ANCHOR</c>）。</summary>
+    /// <remarks>
+    /// ⚠️ **§377 时效标注**：<c>C193</c> 的两条路已由用户选定②「宿主显式传入」。
+    /// 本字段是宿主解析 <c>--install-anchor</c> 后填进来的值；空串或空白表示「旗标没给」，
+    /// 此时由 <c>InstallAnchorSource.Resolve</c> 从进程层 <c>DSH_INSTALL_ANCHOR</c> 取，
+    /// 两者都没有就 fail-loud。上游那个模块级常量不是被「算出来」了，
+    /// 而是被**配置**取代 —— 不做任何目录推断。
+    /// </remarks>
     public required string InstallAnchor { get; init; }
 
     /// <summary>正在跑的 DSH 版本（上游 <c>getDshRuntimeVersion()</c>）。</summary>
@@ -216,8 +223,13 @@ public static partial class ProfileBoot
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(seams);
         ArgumentException.ThrowIfNullOrEmpty(options.Profile);
-        ArgumentException.ThrowIfNullOrEmpty(options.InstallAnchor);
         ArgumentException.ThrowIfNullOrEmpty(options.RuntimeVersion);
+
+        // ⚠️ §377 / C193 路径②：安装锚点只从宿主的显式来源取（旗标值填进本参数，
+        // 或进程层的 DSH_INSTALL_ANCHOR），两者都没有就在**这一行** fail-loud。
+        // 放在代理安装与 ComposeProfile 之前，是为了让「没配锚点」的报错不带任何
+        // 启动副作用；也绝不用程序集基目录去猜发行物布局。
+        var installAnchor = InstallAnchorSource.Resolve(options.InstallAnchor, options.Environment);
 
         // T003：进程启动即固定控制台编码为无 BOM UTF-8，且全仓只在这里接线一次。
         ConsoleEncoding.Apply();
@@ -282,7 +294,7 @@ public static partial class ProfileBoot
             var composed = ComposeProfile(
                 options.Profile,
                 options.PatchFiles,
-                options.InstallAnchor,
+                installAnchor,
                 options.RuntimeVersion,
                 options.ResolvedProfile,
                 options.FromDefaultProfile,
@@ -330,7 +342,7 @@ public static partial class ProfileBoot
                 PackageManager = options.PackageManager,
                 Dir = composed.Profile.Dir,
                 PatchPath = composed.Profile.PatchPath,
-                InstallAnchor = options.ResolvedProfile?.InstallAnchor ?? options.InstallAnchor,
+                InstallAnchor = options.ResolvedProfile?.InstallAnchor ?? installAnchor,
                 Cwd = cwd,
                 Home = home,
                 StartedBundles = startedBundles.AsReadOnly(),

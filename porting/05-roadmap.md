@@ -43585,3 +43585,118 @@ M4 只重建 chunk 不换 `Block` ⇒ **只红 T4**。
   语法级禁裸 ToString 扫描、跨边界降级记录未落地；上游 spec 支线余账仍 0；
   21 条 `gap`／361 条 `accepted`／22 条 `resolved`、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §377 —— `C193` 路径②结账：宿主显式安装锚点（配置，不是推断）
+
+**选片**：§376 收尾写「仍待 `C193`／`C361` 的架构决策」，随后用户要求详解两条路并
+**明确选择 `C193 选 ②`**。本片只落用户选定的那一条：`C361` 对称化没有授权，一行没碰。
+② 的原话是「由宿主显式传入（`--install-anchor` 或环境变量），把它变成配置而不是推断」；
+`C193.decision` 里那句「在选定之前不许写任何『自动推断』的代码」因此**只解锁 ②**，
+`AppContext.BaseDirectory` 那类发布布局推断仍然不许写。
+
+**只读查证**：上游 `apps/cli/src/profile-boot.ts:78` 的
+`INSTALL_ANCHOR = fileURLToPath(new URL('../package.json', import.meta.url))` 靠的是打包布局；
+本仓 `RunProfileOptions.InstallAnchor` 是 required 入参，`Dsh.Cli` 是类库
+（无 `Main`／`OutputType=Exe`），`AppContext.BaseDirectory` 在 `src` 零命中。
+⚠️ `Dsh.Cmdline/DshArgs.cs` 是上游 `args.ts` 的 oracle 语料层，上游**没有**
+`--install-anchor` 这个旗标 ⇒ 本片不改 `DshArgs`，不给上游解析层凭空加一个选项；
+旗标到参数的转换留给 B4 的 `apps/cli` 宿主层（上游 `bin.ts` 的对应物）。
+
+**探针**（临时 `_Probe377Tests.cs`，跑完即删）：
+P1 `GetFrom(..., [Process])` 三档实测 —— 只有进程层可见，项目层／用户层写的值一律
+`<null>`，而 `Get(...)` 会把文件层的值读出来 ⇒ 必须用前者；
+P2 造带 `alpha` 包的安装后 `CreateRuntimeResolution` 的 `Entries` 逐字为
+`dsh-app|Installation|<anchor>/package.json, alpha|Installation|<anchor>/package.json`
+⇒ `Declarer` 是「哪一份安装」的下游逐字观察点；
+P3 当前真入口在 `InstallAnchor = ""` ＋进程层有值时抛
+`ArgumentException: The value cannot be an empty string. (Parameter 'options.InstallAnchor')`
+—— 不点名任何显式来源，落差真实存在。
+⚠️ 探针第一版 `void Probe()` 没 `await` 得到假的 `no-throw`；改
+`.GetAwaiter().GetResult()` 又被 `xUnit1031` 挡（警告即错误）；最终
+`async Task` ＋ `await` 才看见真异常（§198「异步闸门」同款）。
+
+**落码（2 个 `src` 文件）**：新建 `src/Dsh.Cli/InstallAnchorSource.cs` ——
+`FlagName = "--install-anchor"`、`VariableName = "DSH_INSTALL_ANCHOR"`、
+`MissingMessage`（点名两个来源并写明「never inferred from the executable directory」）、
+`ProcessOnly = [Process]`、`Resolve(string? fromHost, LaunchEnvironmentSnapshot environment)`：
+参数非空先用参数，否则只读进程层环境变量，两者都没有（或只给空白）抛
+`InvalidOperationException`。⚠️ **原样返回，不 `Path.GetFullPath`、不拼文件名、不查存在**。
+`RunProfile.cs` 三处：校验段的 `ThrowIfNullOrEmpty(options.InstallAnchor)` 换成
+`var installAnchor = InstallAnchorSource.Resolve(...)`（仍在 `ConsoleEncoding.Apply()`／
+代理安装／`try` 之前），`ComposeProfile` 与 `ProfileContext.InstallAnchor` 都改用解析后的值；
+`RunProfileOptions.InstallAnchor` 的 XML 追加 §377 时效标注。
+
+**为什么只读进程层**：和 `DSH_TELEMETRY_DISABLED` 同一个理由，但后果更重 ——
+项目目录里的 `.env` 谁都能写，让它指定安装锚点会把所有人的插件解析到另一份安装，
+而且不报错（症状是「插件全部跳过」）。`RunProfile.cs` 的遥测开关已经是同款写法。
+
+**判据（6 条／9 次执行，新落点全在 `test/Dsh.Cli.Tests/RunProfileTests.cs` 真入口，
+77 → **86**）：
+T1 `AnExplicitEnvironmentAnchorDecidesWhichInstallationIsResolved` —— 参数留空、进程层给锚点，
+逐位断言 `ProfileContext.InstallAnchor` 与 `PluginPackages.Resolution.Entries` 的
+`["dsh-app","alpha"]` 及每行 `Declarer`；断言落在包表而不是只比一个字符串；
+T2 `AnExplicitParameterWinsOverTheEnvironmentVariable` —— 两份**都真实存在**的安装
+（`alpha`／`beta`），参数赢时包表逐位 `["dsh-app","beta"]` 且不含 `alpha`；
+T3 `AProjectEnvAnchorCannotRerouteTheInstallation` —— 文件层给同一锚点被拒
+（整句 `MissingMessage` 逐字），同一份夹具把值搬到进程层则真启动成功
+（否定断言的成功路径正对照）；
+T4 `AMissingAnchorFailsLoudBeforeAnyStartupSideEffect` —— 两来源皆无 ⇒ 抛、
+消息含两个来源名、`proxyInstalls == 0` 与 `boots == 0`；补上进程层锚点后
+同一组计数从 0 变 1，排除「整条启动被废掉」也能全绿；
+T5 `AnExplicitAnchorIsPassedThroughVerbatimWithoutInference`（`[Theory]` 两档）——
+带 `/. /` 且真实存在的绝对路径逐字进 `ProfileContext`，`Path.GetFullPath` 归一后的值
+不等于它；旗标档／环境变量档各自跑完，两档都用 `alpha`／`beta` 两份安装钉住包表来源；
+T6 `AWhitespaceExplicitValueIsNotAnAnchor`（`[Theory]` 三档）——
+参数空＋变量空／参数空白＋变量空／参数空＋变量空白，一律 fail-loud。
+⚠️ **判重**：`TakesTheInstallAnchorFromTheApplicationOwnedProfile` 判「应用自有 profile 优先」、
+`ProfileCompositionTests::TakesTheInstallAnchorFromTheApplicationOwnedProfileOnly` 判参数透传、
+`ConfigSchemaGeneratorTests` 的 `ResolutionCalls` 判 `CreateRuntimeResolution` 收到调用方给的值、
+`ReadsTheTelemetrySwitchFromTheProcessLayerOnly` 判遥测开关的层 ——
+四者都不是「旗标缺席时环境变量进不进 compose」这一格。
+
+**变异**（`_mut377.py`，§276 骨架 `importlib` 复用；一份 pristine `src/Dsh.Cli` 10 个 `.cs`；
+只跑 `Dsh.Cli.Tests.exe`）：7 条
+M1 放开层 ⇒ 只红 T3；M2 优先级反转 ⇒ 红 T2／T5；M3 报错漏旗标名 ⇒ 红 T3／T4／T6；
+M4 参数路径归一 ⇒ 只红 T5 的旗标档；M5 环境变量路径归一 ⇒ 只红 T5 的环境档；
+M6 校验挪到 `try` 内代理之后 ⇒ 只红 T4 的副作用计数；
+M7 `ProfileContext` 退回原始参数 ⇒ 红 T1／T3／T5。
+M4／M5 是「同一条规则的两面」的互补改写，M6 把「位置也是判据」单独钉出来。
+两轮逐位一致：**`RED=7 GREEN=0 OTHER=0`／`ALL DISCRIMINATING`**、
+逐条 `missed=[] extra=[]`、6/6 判据全覆盖、`COLLATERAL` 全空、`problems=0`、
+零 C294 偶发红、还原按字节回原且 `86 / 0 / 0` 全绿。
+
+**结账口径**：⚠️ **`C193` 保持 `gap`** —— 用户选 ② 之后「没有任何地方计算出这个值」
+不再需要「计算」，但 **B4 宿主层的 `--install-anchor` argv 解析仍未移植**，
+`Dsh.Cli` 里也没有 `bin.ts` 对应物；本片收的是「显式来源链 + fail-loud + 零推断」这一支，
+不虚报整条结账。`what`／`cause` 原文按 §337 保留，`decision` 追加【§377 决策落地】、
+`test` 补上九次执行的落点，**不新增差异号**；差异账 **404 条不变**
+（21 `gap`／361 `accepted`／22 `resolved`）。
+
+**第 244 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6180` / 5 / 0**（总 `6185`），逐行相加＝合计；
+与第 243 次逐格对撞 **`changed count: 1`**（`Dsh.Cli.Tests` 77 → 86），
+刷表后 `compare_baseline_196.py` 逐位一致；`slnx` 93 ✓、三条架构护栏全绿、
+`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **用户决策只解锁那一条路**：`C193 选 ②` 不等于「① 也可以顺手实现」；
+  `C361` 的对称化仍未授权，一行没碰。决策落地前先把账本里「选定之前不许写自动推断」
+  这句读全 —— 它约束的是**两种推断**，不是「现在可以开始推断」。
+- ⚠️ **「不推断」要钉成可观察后果，不是钉成「源码里没有某个 API」**：
+  带 `/. /` 的真实路径逐字进上下文，生产若好心归一就红；
+  给「`AppContext.BaseDirectory` 零命中」写断言只会把现状固化成契约。
+- ⚠️ **fail-loud 的位置也是判据**：把校验挪到代理安装之后，异常类型与文案都不变，
+  只有「装没装过代理」这一格会红；否定断言要配「补上锚点后副作用真的发生」的正对照。
+- ⚠️ **文件层隔离要配两档结果相反的对比**：同一锚点写在 `.env` 里被拒、
+  写在进程层就真启动，且观察点是包表 `Declarer` 而不是一个布尔开关。
+- ⚠️ **属性组合 ≠ 固定单点**：旗标／环境两档、空白三档各自跑完并逐位比；
+  `[Theory]` 两档失败在变异日志里归同一个方法名，报数按执行次数算（9 次），
+  不按方法数算（6 条）。
+- ⚠️ **上游没有的旗标不要加进上游 oracle 层**：`DshArgs` 的语料逐字来自 `args.ts`，
+  给它加 `--install-anchor` 会改掉「第一个不认识的 token 就停」的语义；
+  新配置面放在宿主层与 `RunProfileOptions`，不放在解析器里。
+- ⚠️ **余账（如实）**：上表 21 条 `gap` 全在；`C193` 剩「argv 旗标解析待 B4 宿主层」；
+  `i18n`／`toJSON`、`Boot.cs` 接线与三个输入、`N006` AOT 发布构建、终端实机编码验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。

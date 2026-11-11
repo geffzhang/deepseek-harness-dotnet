@@ -481,6 +481,256 @@ public sealed class RunProfileTests : IDisposable
         await ShutDownAsync(result);
     }
 
+    // ── §377 / C193 路径②：宿主显式安装锚点（配置，不是推断） ──────────────────
+
+    /// <summary>进程层的显式锚点决定**哪一份安装**被解析，不只是透传一个字符串。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>断言落在包表上。</b> <c>PluginPackages.Resolution</c> 是 compose 真算出的那一份，
+    /// 每一行的 <c>Declarer</c> 记着「这个包为什么在这里」。锚点若被换成另一份安装，
+    /// 包名与声明者会一起变；只比 <c>ProfileContext.InstallAnchor</c> 那个字符串
+    /// 看不出「插件全部跳过」这一类的错。
+    /// </para>
+    /// <para>
+    /// <b>与既有判据的区别：</b> <c>TakesTheInstallAnchorFromTheApplicationOwnedProfile</c>
+    /// 判的是「应用自有 profile 的锚点优先于参数」，这里是「旗标缺席时进程层给的值
+    /// 进不进得了 compose」，两格观察点不同。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task AnExplicitEnvironmentAnchorDecidesWhichInstallationIsResolved()
+    {
+        var (home, options) = Stage();
+        var envAnchor = StageInstallation(home, "env-install", "alpha");
+        _ = StageInstallation(home, "parameter-install", "beta");
+        ProfileContext? provided = null;
+        PluginPackages? packages = null;
+
+        var result = await ProfileBoot.RunProfileAsync(
+            options with { InstallAnchor = string.Empty, Environment = AnchorEnvironment(envAnchor) },
+            Seams(fakeBoot: ctx =>
+            {
+                provided = ctx.Get<ProfileContext>(ProfileBoot.ProfileContextService, strict: false);
+                packages = ctx.Get<PluginPackages>(PluginPackages.ServiceName, strict: false);
+                ctx.Provide(Loader.ServiceName, new object());
+                return Task.FromResult(ctx);
+            }));
+
+        Assert.Equal(envAnchor, provided!.InstallAnchor);
+        Assert.NotNull(packages);
+        Assert.NotNull(packages!.Resolution);
+        Assert.Equal(new[] { "dsh-app", "alpha" }, NamesOf(packages.Resolution!));
+        Assert.All(packages.Resolution!.Entries, entry => Assert.Equal(envAnchor, entry.Declarer));
+        await ShutDownAsync(result);
+    }
+
+    /// <summary>旗标值与进程层变量同时给了：旗标赢，包表逐位跟着旗标那份安装。</summary>
+    /// <remarks>
+    /// <b>两个来源都要真的存在。</b> 若环境变量那份是个不存在的路径，「参数赢」与
+    /// 「环境变量根本没被读」会给出同样的结果 —— 所以两边都造带包的安装，
+    /// 再逐位比 <c>NamesOf</c>，而不是只判一个布尔或一句非空。
+    /// </remarks>
+    [Fact]
+    public async Task AnExplicitParameterWinsOverTheEnvironmentVariable()
+    {
+        var (home, options) = Stage();
+        var envAnchor = StageInstallation(home, "env-install", "alpha");
+        var parameterAnchor = StageInstallation(home, "parameter-install", "beta");
+        ProfileContext? provided = null;
+        PluginPackages? packages = null;
+
+        var result = await ProfileBoot.RunProfileAsync(
+            options with
+            {
+                InstallAnchor = parameterAnchor,
+                Environment = AnchorEnvironment(envAnchor),
+            },
+            Seams(fakeBoot: ctx =>
+            {
+                provided = ctx.Get<ProfileContext>(ProfileBoot.ProfileContextService, strict: false);
+                packages = ctx.Get<PluginPackages>(PluginPackages.ServiceName, strict: false);
+                ctx.Provide(Loader.ServiceName, new object());
+                return Task.FromResult(ctx);
+            }));
+
+        Assert.Equal(parameterAnchor, provided!.InstallAnchor);
+        Assert.Equal(new[] { "dsh-app", "beta" }, NamesOf(packages!.Resolution!));
+        Assert.DoesNotContain("alpha", NamesOf(packages.Resolution!));
+        await ShutDownAsync(result);
+    }
+
+    /// <summary>项目目录 <c>.env</c> 里的锚点不能改写这次启动；同一个值搬到进程层就能。</summary>
+    /// <remarks>
+    /// <b>两档各自跑完并对比。</b> 只判「文件层被拒绝」时，把整条启动废掉也全绿；
+    /// 所以同一份夹具里再跑一次进程层的成功路径，断言它真的起得来、锚点逐字一致。
+    /// 这与 <c>ReadsTheTelemetrySwitchFromTheProcessLayerOnly</c> 是同一条安全规则，
+    /// 但观察点是「包解析的安装归属」，不是遥测开关的值。
+    /// </remarks>
+    [Fact]
+    public async Task AProjectEnvAnchorCannotRerouteTheInstallation()
+    {
+        var (home, options) = Stage();
+        var anchor = StageInstallation(home, "file-layer-install", "alpha");
+
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ProfileBoot.RunProfileAsync(
+                options with
+                {
+                    InstallAnchor = string.Empty,
+                    Environment = AnchorEnvironment(anchor, LaunchEnvironmentSource.ProjectEnv),
+                },
+                Seams(fakeBoot: ctx => Task.FromResult(ctx))));
+        Assert.Equal(
+            "dsh: install anchor is required; pass --install-anchor <path> or set DSH_INSTALL_ANCHOR; "
+            + "it is never inferred from the executable directory",
+            rejected.Message);
+        Assert.DoesNotContain(anchor, rejected.Message, StringComparison.Ordinal);
+
+        ProfileContext? provided = null;
+        var result = await ProfileBoot.RunProfileAsync(
+            options with { InstallAnchor = string.Empty, Environment = AnchorEnvironment(anchor) },
+            Seams(fakeBoot: ctx =>
+            {
+                provided = ctx.Get<ProfileContext>(ProfileBoot.ProfileContextService, strict: false);
+                ctx.Provide(Loader.ServiceName, new object());
+                return Task.FromResult(ctx);
+            }));
+
+        Assert.Equal(anchor, provided!.InstallAnchor);
+        await ShutDownAsync(result);
+    }
+
+    /// <summary>两个显式来源都缺席：在任何启动副作用之前报出两个来源的名字。</summary>
+    /// <remarks>
+    /// <b>位置也是判据。</b> 检查若挪到 <c>ComposeProfile</c> 之后，代理已经装上、
+    /// 树已经开始合成；用户看到的仍是一句报错，但进程已经动过。
+    /// <b>配成功路径正对照</b>：补上进程层锚点后同一组计数必须真的从 0 变 1，
+    /// 排除「整条启动被废掉」也能让前半段全绿。
+    /// </remarks>
+    [Fact]
+    public async Task AMissingAnchorFailsLoudBeforeAnyStartupSideEffect()
+    {
+        var (_, options) = Stage();
+        var proxyInstalls = 0;
+        var boots = 0;
+
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ProfileBoot.RunProfileAsync(
+                options with { InstallAnchor = string.Empty },
+                Seams(
+                    fakeBoot: ctx => { boots++; return Task.FromResult(ctx); },
+                    installProxy: (_, _) => { proxyInstalls++; return new Handle(); })));
+        Assert.Contains("--install-anchor", rejected.Message, StringComparison.Ordinal);
+        Assert.Contains("DSH_INSTALL_ANCHOR", rejected.Message, StringComparison.Ordinal);
+        Assert.Equal(0, proxyInstalls);
+        Assert.Equal(0, boots);
+
+        var result = await ProfileBoot.RunProfileAsync(
+            options with
+            {
+                InstallAnchor = string.Empty,
+                Environment = AnchorEnvironment(options.InstallAnchor),
+            },
+            Seams(
+                fakeBoot: ctx =>
+                {
+                    boots++;
+                    ctx.Provide(Loader.ServiceName, new object());
+                    return Task.FromResult(ctx);
+                },
+                installProxy: (_, _) => { proxyInstalls++; return new Handle(); }));
+
+        Assert.Equal(1, proxyInstalls);
+        Assert.Equal(1, boots);
+        await ShutDownAsync(result);
+    }
+
+    /// <summary>宿主给的路径逐字进启动，不被归一、也不被可执行目录推断替换。</summary>
+    /// <remarks>
+    /// <b>带 <c>/. /</c> 的路径是一个真存在但与归一版不同的绝对路径。</b>
+    /// 生产若好心调一次 <c>Path.GetFullPath</c> 或改从 <c>AppContext.BaseDirectory</c>
+    /// 找 <c>package.json</c>，<c>ProfileContext.InstallAnchor</c> 就不再逐字相等；
+    /// 同时用 <c>alpha</c>／<c>beta</c> 两个不同的安装钉住「包表确实来自这一份」。
+    /// 两档（旗标／环境变量）各跑一遍，不把「参数档碰巧对」当成两档都对。
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExplicitAnchorIsPassedThroughVerbatimWithoutInference(bool viaParameter)
+    {
+        var (home, options) = Stage();
+        var anchor = StageInstallation(home, "dotted-install", "alpha");
+        var dotted = Path.Join(Path.GetDirectoryName(anchor)!, ".", ProfileLayout.ManifestFileName);
+        var other = StageInstallation(home, "other-install", "beta");
+        Assert.NotEqual(anchor, dotted);
+        Assert.True(File.Exists(dotted));
+
+        ProfileContext? provided = null;
+        PluginPackages? packages = null;
+        var environment = AnchorEnvironment(viaParameter ? other : dotted);
+        var result = await ProfileBoot.RunProfileAsync(
+            options with
+            {
+                InstallAnchor = viaParameter ? dotted : string.Empty,
+                Environment = environment,
+            },
+            Seams(fakeBoot: ctx =>
+            {
+                provided = ctx.Get<ProfileContext>(ProfileBoot.ProfileContextService, strict: false);
+                packages = ctx.Get<PluginPackages>(PluginPackages.ServiceName, strict: false);
+                ctx.Provide(Loader.ServiceName, new object());
+                return Task.FromResult(ctx);
+            }));
+
+        Assert.Equal(dotted, provided!.InstallAnchor);
+        Assert.NotEqual(Path.GetFullPath(dotted), provided.InstallAnchor);
+        Assert.Contains("alpha", NamesOf(packages!.Resolution!));
+        Assert.DoesNotContain("beta", NamesOf(packages.Resolution!));
+        await ShutDownAsync(result);
+    }
+
+    /// <summary>空串与空白都不算「宿主给过锚点」，不许静默退化成某个猜测路径。</summary>
+    /// <remarks>
+    /// <b>三档分别来自两个来源：</b> 参数空＋变量空、参数空白＋变量空、参数空＋变量空白。
+    /// 只判第一档会漏掉「环境变量里写了个空格」这一格 —— 那正是发行脚本最常见的手误。
+    /// </remarks>
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("   ", "")]
+    [InlineData("", "  ")]
+    public async Task AWhitespaceExplicitValueIsNotAnAnchor(string parameter, string variable)
+    {
+        var (_, options) = Stage();
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ProfileBoot.RunProfileAsync(
+                options with
+                {
+                    InstallAnchor = parameter,
+                    Environment = AnchorEnvironment(variable),
+                },
+                Seams(fakeBoot: ctx => Task.FromResult(ctx))));
+
+        Assert.Contains("--install-anchor", rejected.Message, StringComparison.Ordinal);
+        Assert.Contains("DSH_INSTALL_ANCHOR", rejected.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>造一份只带 <c>DSH_INSTALL_ANCHOR</c> 的启动快照。</summary>
+    private static LaunchEnvironmentSnapshot AnchorEnvironment(
+        string value,
+        LaunchEnvironmentSource source = LaunchEnvironmentSource.Process) =>
+        LaunchEnvironmentSnapshot.Create(
+            [new LaunchEnvironmentLayer(
+                source,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["DSH_INSTALL_ANCHOR"] = value,
+                },
+                source == LaunchEnvironmentSource.Process ? null : "/work/.env")]);
+
+    /// <summary>包表里的包名，按解析顺序（安装范围在前）。</summary>
+    private static string[] NamesOf(ProfileRuntimeResolution resolution) =>
+        [.. resolution.Entries.Select(static entry => entry.Name)];
+
     /// <summary>启动时带着的 bundle 名按顺序进 profile 上下文（早于任何持久化修改）。</summary>
     /// <remarks>
     /// <b>上游把它定义成"这次进程启动那一刻的清单"</b>：插件管理器之后装的包不会出现在里面。
