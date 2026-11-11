@@ -43895,3 +43895,108 @@ oracle 语料层，`DshInvocation.ProfileBoot` 没有锚点字段且上游没有
   语法级禁裸 ToString 扫描、跨边界降级记录未落地；上游 spec 支线余账仍 0；
   B4 收尾／B5 协议服务（`src` 无 `Dsh.Sdk`／`Dsh.Acp`）仍在；
   **行数口径 ≠ 验收通过率**。
+## §380 —— `C321` 旧判断被证伪：`SandboxExecutionPolicy.SessionId` 在真入口上补判据（补判据片）
+
+**选片**：用户「继续」。§379 收尾给的路是「从 361 条 `accepted` 里按 §198 找
+『旧判断被证伪』的族，或等 B5 协议服务；不要硬凑同款只读片」。扫到 `C321.decision`
+末尾那句 ⚠️「"换模式但保住根"这一格今天**判不了**（策略还没交给 `PtcRunRequest`），
+已在 §215 的缺口表里记账」。
+
+**探针（旧理由过时 ≠ 旧结论错）**：
+① `src/Dsh.Tools/PtcRunBridge.cs:185` 的 `SandboxPolicy: _policy` 是**真实生产者**
+（§322 给 `C313` 改记时已经写过）；`PtcRunRequest.SandboxPolicy` 在测试侧由
+`setup.PtcRuntime.LastRequest` 直接可读；`RunCodeBridgeTests` 已判过 `Mode`／
+`WorkspaceRoot`／`Cwd`／`StateOwner` ⇒ 「策略还没交给 request」这句**不成立**。
+② 但 `RecordingPolicy` 恒返回 `new SandboxExecutionPolicy(mode, root)`（第三参数
+`SessionId` 永远是 null）⇒ 无论生产有没有把身份照带过去，既有判据在这一格上
+**一样全绿**：这是 §198 的「结构恒真 ≠ 没得判」，不是缺生产接缝。
+③ `ToolRuntime.cs:1865` 的 `policy = standingPolicy with { Mode = approvedMode }`
+与 `PtcRunBridge.cs:185` 两处都在被判路径上 ⇒ 可以用改钉等价后果的方式补格，
+不需要新增差异号、不需要新模块、不需要动 `src`。
+
+**结论**：做**补判据片**（与 §376 同型，但判的是契约而不是缺陷）：
+`src` **0 改动**、零新增差异号、`C321` 保持 `accepted`（上游 `exec.agent.session`
+与本仓 `Resolve(object? agent)` 的形状差仍在）。零新增能力，只把一格结构恒真
+变成可观察后果。
+
+**四条判据**（`test/Dsh.Tools.Tests/RunCodeBridgeTests.cs`，367 → **371**）：
+- T1 `AnApprovedEscalationKeepsTheWholeStandingPolicyExceptTheMode`：
+  断言落在**整份记录**上（`new SandboxExecutionPolicy(ReadOnly, "/work/standing", identity)
+  with { Mode = DangerFullAccess }` 逐位相等），不是只判一个字段；生产若改成重新构造
+  「只带 Mode／Root」的记录，`SessionId` 会静默丢掉而不带身份的旧夹具照样全绿。
+- T2 `TheSessionIdentityIsUnchangedAcrossEscalatedAndPlainRuns`：**属性组合 ≠ 固定单点**，
+  升档／不升档各造一份独立 setup、都带同一个代理，逐位比身份与根、并判 `Mode` 不同。
+- T3 `TheBridgeDoesNotInventASessionIdentityWhenThePolicyOmitsIt`：策略不给身份时
+  `sent.SessionId` 必须为 null；配 `policy.Agents` 正对照排除「没读策略所以是 null」的假绿。
+- T4 `AnAgentlessProgramKeepsTheSessionIdentityThePolicyChose`：无代理那一支也不许按分支
+  清身份，并判 `request.StateOwner` 为 null、`policy.Agents` 单格且为 null。
+
+**牙齿与实测修正**：T3 的正对照首版写 `Assert.Single(policy.Agents)`，实测带代理且
+运行时声明沙箱模式时策略被读**两次**（准入委托 ＋ 常驻策略，上游字面行为）⇒ 按实测改成
+`Assert.Equal(2, policy.Agents.Count)` ＋ `Assert.All(..., Assert.Same(key, seen))`，
+单类 12 / 0 / 0、单工程 371 / 0 / 0。四条的否定断言都配了成功路径正对照。
+
+**定向变异**（骨架第 §276 号 `mut_staged_pre_step_input.py` 复用，脚本本身一行没改；
+一份 pristine `src/Dsh.Tools` 35 个 `.cs`；只跑 `Dsh.Tools.Tests.exe`）：
+- M1 升档重建策略丢掉会话身份（`new SandboxExecutionPolicy(approvedMode, root)`）→ T1／T2 红；
+- M2 同一行互补方向 `policy = standingPolicy`（保身份却不换 Mode）→ T1／T2 红；
+- M3 桥在 `SandboxPolicy:` 上抹掉身份 → T1／T2／T4 红；
+- M4 桥只在「策略没给身份」时发明一个 → **只** T3 红（最窄的一格）；
+- M5 读策略不递代理 → T1／T3 的「按这个代理读两次」正对照红。
+第一轮 `mut380-first.log` 里 M2／M5 各多红一条既有判据
+`KeepsTheStandingPolicyRootWhenTheEscalationIsApproved`（它自己就断言
+`sent.Mode == DangerFullAccess` 与「两次都按同一个代理读」）⇒ 按 §252 不 A/B 不归因，
+按实测补 `COLLATERAL` 逐条点名、**不冒充判别性证据**；第二轮 `mut380-second.log`
+与首轮逐位一致：`RED=5 GREEN=0 OTHER=0`、**`ALL DISCRIMINATING`**、
+逐条 `missed=[] extra=[]`，BASELINE／RESTORE 均 371 / 0 / 0，`src` 还原后零改动。
+⚠️ 「同一行两个方向的互补改写是最窄证据」本片又中一次（M1／M2）。
+
+**第 246 次整份**：全量冷构建 `dotnet build Dsh.slnx --nologo --no-incremental`
+**0 警告 0 错误**；46 个测试工程逐工程直接跑 exe、`cwd` 钉仓库根、单工程上限 120 秒，
+**`6184` 通过 / 5 跳过 / 0 失败（总计 `6189`）**，逐行相加＝合计；
+**只动一格** `Dsh.Tools.Tests` 367 → **371**（+4），其余 45 格与第 245 次逐位一致
+（`changed count 1`）。⚠️ 首跑 `dsh-tests-246.log` 的 `Dsh.Cordis.Tests` 报
+`60 / 0 / 1`（C294 冷构建竞态偶发红）：按 §252 保留首跑日志、原始输出另存、
+单格连跑三次 `61 / 0 / 0`，整份自愈重跑 `dsh-tests-246b.log` 全绿才作数；
+`NO-SUMMARY(exit=2)` 的 `LeaseHolder`／`ProfileInitRacer` 按口径不计红格。
+
+**账本时效收口（本片第二个产出）**：
+① `C321.test` 由「8 条，§215」改成「8 条 §215 ＋ 4 条 §380，共 12 条」，
+`C321.decision` 追加【§380 复核】，逐字保留旧句作历史（§337）、写清「旧理由过时 ≠ 旧结论错」；
+② `C313.decision` 追加【§380 复核】：本片 `Assert.IsType<SandboxExecutionPolicy>` 是
+**判据侧读** `PtcRunRequest.SandboxPolicy`，不是生产 provider 落地；
+`ptc-runtime-node`／`ptc-runtime-python` 仍零命中 ⇒ 按 §379「名字像 ≠ 语义等价」，
+「有判据读它」≠「有消费者」，本条 `gap` 与两条候选收窄路径都不变；
+③ `03-acceptance.md` 指标表前插入「§380 当前实测」块（§379 第 245 次块按 §337
+逐字留作历史、不覆盖），避免刚在 §379 修过的时点误导立刻又过期；
+④ `11-test-baseline.md` 插新表行与第 246 次记录行；⑤ `02-differences.md` 由
+`diff_register.py render` 重渲染。
+
+**机检**：`diff_register.py check` **404 条／硬错误 0**；差异 **404 条不变**
+（20 `gap`／361 `accepted`／23 `resolved`，本片零新增号、零改 `status`）；
+`slnx` **93**；`git diff -- src` 为空；三本 `.md` 账本 CRLF、
+`02-differences.md`／`differences.jsonl` LF 口径保留。
+
+### 本片留下的判据
+
+- ⚠️ **从 361 条 `accepted` 里选片，也要「旧判断被证伪」** ：§198 的这一条不只适用于
+  `gap`。`accepted` 条目的 `decision` 末尾常挂着当年的「今天判不了」，
+  探针要先问「那句理由现在还成不成立」，再问「缺的是模块还是观察点」。
+- ⚠️ **结构恒真会伪装成「已判过」**：夹具恒返回不带身份的策略时，
+  「身份照带」这一格对任何生产实现都全绿。⇒ 补判据片也是真产出：
+  零 `src` 改动、零新增差异号，只把一格死水变成有牙齿的观察点。
+- ⚠️ **「旧理由过时」≠「旧结论错」**（§198 再中一次）：接缝形状差与「键 → 会话
+  属于策略实现」仍成立，所以 `C321` 保持 `accepted`；只重判理由、不翻结论。
+- ⚠️ **补判据片照样要跑变异**：`src` 0 改动不等于「没东西可验」；
+  五条变异改的是生产锚点，验的是新判据能不能抓到回归。
+- ⚠️ **正对照也会被实测推翻**：`Assert.Single` 想当然地以为策略只读一次，
+  实测是两次（准入委托 ＋ 常驻策略）⇒ 按实测改，不照抄另一条 `it` 的死断言。
+- ⚠️ **余账（如实）**：20 条 `gap` 全在；`C193` 剩 B4 宿主层 argv 旗标解析；
+  `i18n`／`toJSON`、`Boot.cs` 三个输入、`N006` AOT 发布构建、终端实机编码验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  B4 收尾／B5 协议服务（`src` 无 `Dsh.Sdk`／`Dsh.Acp`）仍在；
+  **行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：可继续按 §198 扫 `accepted` 里其余「今天判不了／已留余账」的族
+  （先核 `decision` 里的时点句，再量夹具是不是结构恒真）；
+  `C313` 这类「等 provider」的不要拿判据冒充消费者；B5 协议服务落地前
+  不要硬凑同款补判据片。

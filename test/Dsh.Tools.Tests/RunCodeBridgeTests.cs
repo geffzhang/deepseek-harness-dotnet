@@ -232,6 +232,175 @@ public sealed class RunCodeBridgeTests
         Assert.False(result.Value is ToolExecutionResult.Failure, TextOf(result));
     }
 
+    // ── §380 / `C321`：换模式但保住会话身份 ─────────────────────────────────
+    // 旧 decision 写「『换模式但保住根』这一格今天判不了（策略还没交给
+    // PtcRunRequest）」；§216 之后策略确实进了 request，但既有判据的
+    // RecordingPolicy 恒返回不带 SessionId 的策略 ⇒ 第三格是结构恒真。
+    // 下面四条把「根与会话身份」钉成 PtcRunRequest 真入口的可观察后果。
+
+    /// <summary>升档后交给运行时的记录，逐位等于「常驻策略只换一个 Mode」。</summary>
+    /// <remarks>
+    /// <b>断言落在整份记录上，不是只判一个字段。</b> 生产若把
+    /// <c>standingPolicy with { Mode = approvedMode }</c> 改成重新构造一份只带
+    /// <c>Mode</c>／<c>WorkspaceRoot</c> 的记录，<c>SessionId</c> 会静默丢掉，
+    /// 而既有 <c>KeepsTheStandingPolicyRootWhenTheEscalationIsApproved</c> 用的是
+    /// 不带身份的策略替身，照样全绿 ⇒ 这一格必须用带身份的替身才判得住。
+    /// </remarks>
+    [Fact]
+    public async Task AnApprovedEscalationKeepsTheWholeStandingPolicyExceptTheMode()
+    {
+        var identity = new SessionId("policy-owner");
+        var setup = await MountedAsync(runtime => runtime.SandboxModeValue = SandboxMode.ReadOnly);
+        var policy = new RecordingPolicy(SandboxMode.ReadOnly, "/work/standing", identity);
+        _ = setup.Context.Provide(ToolRuntime.SandboxPolicyServiceName, policy);
+        _ = setup.Context.Provide(ToolRuntime.ApprovalServiceName,
+            new RecordingApproval(ApprovalOutcome.AllowedOnce));
+        _ = setup.Context.Provide(ToolRuntime.WorkingDirectoryServiceName,
+            new RecordingDirectory("/work/standing"));
+
+        var key = new AgentKey("escalating");
+        var result = await RunAsync(
+            setup,
+            Args(
+                ("code", "return 1"),
+                ("description", "Approved escalation"),
+                ("sandbox_permissions", "danger-full-access"),
+                ("justification", "need the network")),
+            agent: key,
+            callId: "call-identity");
+
+        Assert.False(result.Value is ToolExecutionResult.Failure, TextOf(result));
+        var request = setup.PtcRuntime.LastRequest!;
+        var sent = Assert.IsType<SandboxExecutionPolicy>(request.SandboxPolicy);
+        Assert.Equal(SandboxMode.DangerFullAccess, sent.Mode);
+        Assert.Equal("/work/standing", sent.WorkspaceRoot);
+        Assert.Equal(identity, sent.SessionId);
+        Assert.Equal(
+            new SandboxExecutionPolicy(SandboxMode.ReadOnly, "/work/standing", identity)
+                with { Mode = SandboxMode.DangerFullAccess },
+            sent);
+
+        // 正对照：策略确实按这个代理读了两次（准入委托 + 常驻策略），不是没读到所以形状碰巧对。
+        Assert.Equal(2, policy.Agents.Count);
+        Assert.All(policy.Agents, seen => Assert.Same(key, seen));
+    }
+
+    /// <summary>升档与不升档两档各自跑完：身份与根逐位相同，只有模式不同。</summary>
+    /// <remarks>
+    /// <b>属性组合 ≠ 固定单点。</b> 两档各造一份独立 setup、都带同一个代理，
+    /// 唯一差别是有没有升级参数；只判升档那一档会把「平时也照带身份」漏掉。
+    /// </remarks>
+    [Fact]
+    public async Task TheSessionIdentityIsUnchangedAcrossEscalatedAndPlainRuns()
+    {
+        var identity = new SessionId("policy-owner");
+        var key = new AgentKey("identity");
+
+        var plainSetup = await MountedAsync(runtime => runtime.SandboxModeValue = SandboxMode.ReadOnly);
+        _ = plainSetup.Context.Provide(ToolRuntime.SandboxPolicyServiceName,
+            new RecordingPolicy(SandboxMode.ReadOnly, "/work/standing", identity));
+        _ = plainSetup.Context.Provide(ToolRuntime.WorkingDirectoryServiceName,
+            new RecordingDirectory("/work/standing"));
+        var plainResult = await RunAsync(
+            plainSetup,
+            Args(("code", "return 1"), ("description", "Plain")),
+            agent: key);
+        Assert.False(plainResult.Value is ToolExecutionResult.Failure, TextOf(plainResult));
+        var plain = Assert.IsType<SandboxExecutionPolicy>(
+            plainSetup.PtcRuntime.LastRequest!.SandboxPolicy);
+
+        var escalatedSetup = await MountedAsync(runtime => runtime.SandboxModeValue = SandboxMode.ReadOnly);
+        _ = escalatedSetup.Context.Provide(ToolRuntime.SandboxPolicyServiceName,
+            new RecordingPolicy(SandboxMode.ReadOnly, "/work/standing", identity));
+        _ = escalatedSetup.Context.Provide(ToolRuntime.ApprovalServiceName,
+            new RecordingApproval(ApprovalOutcome.AllowedOnce));
+        _ = escalatedSetup.Context.Provide(ToolRuntime.WorkingDirectoryServiceName,
+            new RecordingDirectory("/work/standing"));
+        var escalatedResult = await RunAsync(
+            escalatedSetup,
+            Args(
+                ("code", "return 1"),
+                ("description", "Escalated"),
+                ("sandbox_permissions", "danger-full-access"),
+                ("justification", "need the network")),
+            agent: key);
+        Assert.False(escalatedResult.Value is ToolExecutionResult.Failure, TextOf(escalatedResult));
+        var escalated = Assert.IsType<SandboxExecutionPolicy>(
+            escalatedSetup.PtcRuntime.LastRequest!.SandboxPolicy);
+
+        Assert.Equal(identity, plain.SessionId);
+        Assert.Equal(identity, escalated.SessionId);
+        Assert.Equal(plain.SessionId, escalated.SessionId);
+        Assert.Equal(plain.WorkspaceRoot, escalated.WorkspaceRoot);
+        Assert.Equal(SandboxMode.ReadOnly, plain.Mode);
+        Assert.Equal(SandboxMode.DangerFullAccess, escalated.Mode);
+        Assert.NotEqual(plain.Mode, escalated.Mode);
+        Assert.Equal(plain with { Mode = SandboxMode.DangerFullAccess }, escalated);
+    }
+
+    /// <summary>策略不给身份时，桥不许从代理键里「猜」一个出来。</summary>
+    /// <remarks>
+    /// <b>这是 <c>C321</c> 接缝形状的正对照：</b> 工具层拿到的
+    /// <c>ToolExecution.Agent</c> 是不可解释的作用域键，「键 → 会话」这一步属于策略实现；
+    /// 桥只负责把策略给的那一份原样传下去。
+    /// </remarks>
+    [Fact]
+    public async Task TheBridgeDoesNotInventASessionIdentityWhenThePolicyOmitsIt()
+    {
+        var setup = await MountedAsync(runtime => runtime.SandboxModeValue = SandboxMode.ReadOnly);
+        var policy = new RecordingPolicy(SandboxMode.ReadOnly, "/work/standing");
+        _ = setup.Context.Provide(ToolRuntime.SandboxPolicyServiceName, policy);
+        _ = setup.Context.Provide(ToolRuntime.WorkingDirectoryServiceName,
+            new RecordingDirectory("/work/standing"));
+
+        var key = new AgentKey("opaque");
+        var result = await RunAsync(
+            setup,
+            Args(("code", "return 1"), ("description", "No identity")),
+            agent: key);
+
+        Assert.False(result.Value is ToolExecutionResult.Failure, TextOf(result));
+        var sent = Assert.IsType<SandboxExecutionPolicy>(
+            setup.PtcRuntime.LastRequest!.SandboxPolicy);
+        Assert.Null(sent.SessionId);
+        Assert.Equal("/work/standing", sent.WorkspaceRoot);
+
+        // 正对照：策略确实被按这个代理读了两次（准入委托 + 常驻策略，上游的字面行为），
+        // 排除「没读策略所以身份是 null」的假绿。
+        Assert.Equal(2, policy.Agents.Count);
+        Assert.All(policy.Agents, seen => Assert.Same(key, seen));
+    }
+
+    /// <summary>无代理那一支：策略自己选了身份，桥也不许把它删掉。</summary>
+    /// <remarks>
+    /// 与 <c>TheBridgeDoesNotInventASessionIdentityWhenThePolicyOmitsIt</c> 是
+    /// 「策略给 / 不给」两档，各自跑完；只判其中一档会把「按代理分支清身份」漏掉。
+    /// </remarks>
+    [Fact]
+    public async Task AnAgentlessProgramKeepsTheSessionIdentityThePolicyChose()
+    {
+        var identity = new SessionId("deployment-owner");
+        var setup = await MountedAsync(runtime => runtime.SandboxModeValue = SandboxMode.ReadOnly);
+        var policy = new RecordingPolicy(SandboxMode.ReadOnly, "/work", identity);
+        _ = setup.Context.Provide(ToolRuntime.SandboxPolicyServiceName, policy);
+
+        var result = await RunAsync(
+            setup,
+            Args(("code", "return 1"), ("description", "Agentless with identity")));
+
+        Assert.False(result.Value is ToolExecutionResult.Failure, TextOf(result));
+        var request = setup.PtcRuntime.LastRequest!;
+        var sent = Assert.IsType<SandboxExecutionPolicy>(request.SandboxPolicy);
+        Assert.Equal(identity, sent.SessionId);
+        Assert.Equal(SandboxMode.ReadOnly, sent.Mode);
+        Assert.Equal("/work", sent.WorkspaceRoot);
+        Assert.Null(request.StateOwner);
+
+        // 正对照：接缝收到的确实是无代理那一支。
+        Assert.Single(policy.Agents);
+        Assert.Null(policy.Agents[0]);
+    }
+
     /// <summary>没装审批通道时失败关闭，且**不去问**目录（上游五步的第三步）。</summary>
     /// <remarks>
     /// <b>顺序在这一条上是可判的。</b> 升级被拒之后就不该再读工作目录——否则一个"没有审批
@@ -378,14 +547,17 @@ public sealed class RunCodeBridgeTests
     }
 
     /// <summary>策略接缝的替身：记下每次读策略时给的代理，回一个固定策略。</summary>
-    private sealed class RecordingPolicy(SandboxMode mode, string root = "/work") : ISandboxPolicySeam
+    private sealed class RecordingPolicy(
+        SandboxMode mode,
+        string root = "/work",
+        SessionId? identity = null) : ISandboxPolicySeam
     {
         public List<object?> Agents { get; } = [];
 
         public SandboxExecutionPolicy Resolve(object? agent)
         {
             Agents.Add(agent);
-            return new SandboxExecutionPolicy(mode, root);
+            return new SandboxExecutionPolicy(mode, root, identity);
         }
     }
 
