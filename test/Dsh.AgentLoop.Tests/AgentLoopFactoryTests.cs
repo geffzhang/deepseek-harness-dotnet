@@ -372,18 +372,19 @@ public sealed class AgentLoopFactoryTests
         gate.TrySetResult();
         await Promptly(creating);
         var handle = await creating;
-        // ⚠️ **本仓少一格：作用域内的 `session/created` 监听器听不到那一条（`C361`）。**
-        // 上游那条 `setup-listener:session/created` 在顺序里；本仓 `SessionStore.Announce` 的
-        // 作用域载体是按**存储自己的作用域**铸的，而代理作用域是它的子作用域，于是
-        // 那条会话公告不会路由进代理世界。`agent/created` 不受影响——注册表的载体
-        // 是按**代理**铸的（`AgentEvents.Carrier`）。这一格属于 `Dsh.Session` 的作用域分发，
-        // 不在本片改；判据只钉本仓确实保证的那五格，不假装第六格存在。
+        // ⚠️ **§378 时效标注**：原先这里写着「本仓少一格（`C361`）：作用域内的
+        // `session/created` 监听器听不到，判据只钉五格，不假装第六格存在」。
+        // 那是形状差还在时的快照，按 §337 保留作历史。用户已授权对称化：
+        // `SessionStore.Enter` 的 carrier 键改由发起 enter 的 caller 决定，
+        // `AgentLoop` 发布时传 `agent.Ctx`，于是两条公告用同一个 agent 键、setup 里的
+        // 两个监听器都听得见。期望值回到上游那七格，一字不差。
         Assert.Equal(
             [
                 "setup:start",
                 "setup:end",
                 "setup:commit",
                 "session/created",
+                "setup-listener:session/created",
                 "agent/created",
                 "setup-listener:agent/created",
             ],

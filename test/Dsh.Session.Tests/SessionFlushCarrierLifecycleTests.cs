@@ -158,7 +158,7 @@ public sealed class SessionFlushCarrierLifecycleTests
         // 补格：owner 的 scoped 监听器真在树里，不是「没挂上所以没收到」。
         ProveReachable(root, owner.Ctx);
 
-        var owned = scopedStore.Create(root);
+        var owned = scopedStore.Create(owner.Ctx);
         var bare = bareStore.Create(root);
 
         // 上游 `await ctx.sessions.flush(owned)`；本仓分别用各自 store 的
@@ -257,8 +257,8 @@ public sealed class SessionFlushCarrierLifecycleTests
         ProveReachable(root, owner.Ctx);
 
         // 上游 `prepare()` → `enter()`（**不 announce**）→ `flush()`。
-        var session = store.Prepare(root, Sid("carried-flush"));
-        var detach = store.Enter(session, root);
+        var session = store.Prepare(owner.Ctx, Sid("carried-flush"));
+        var detach = store.Enter(session, owner.Ctx);
 
         Assert.True(await store.FlushAsync(session));
         // 上游 `expect(flushed.sort()).toEqual([global:<id>, owner:<id>])`。

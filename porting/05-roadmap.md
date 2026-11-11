@@ -43700,3 +43700,114 @@ M4／M5 是「同一条规则的两面」的互补改写，M6 把「位置也是
   `i18n`／`toJSON`、`Boot.cs` 接线与三个输入、`N006` AOT 发布构建、终端实机编码验证、
   语法级禁裸 ToString 扫描、跨边界降级记录未落地；上游 spec 支线余账仍 0；
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §378 —— `C361` 对称化结账：两条公告按同一个 agent 键路由
+
+**选片**：用户明确 `C361 授权对称化`。§376／§377 收尾都把 `C361` 列为「待用户决策的架构选择」，
+上一轮详解里写清成本：会推翻 `TheCallerContextCannotRerouteTheSessionAnnouncement`，
+并要同时改 `SessionStore.Enter`、`AgentLoop` 发布闭包与会话/AgentLoop 作用域判据。
+授权一到，本片只做这一条；`C193` 已在 §377 按路径②收口，不回头改。
+
+**只读查证（旧分析重判）**：上游 `packages/core/agent-loop/src/index.ts:654` 是
+`detachSession = agent.ctx.sessions.enter(session)` —— 会话公告的载体键来自**代理作用域 ctx**；
+`packages/core/session/src/index.ts:1212` 的 `scopeTarget(session, scopeOf(this.ctx))`
+与 `packages/core/scope/src/index.ts:170` 的 `scopeTarget` 准入规则
+（tag 命中键或键的祖先）；`scope-lifecycle.spec.ts:363` 的期望是七格，
+含 `setup-listener:session/created`。本仓 `SessionStore.Enter` 用
+`ScopedCarrier.Target(session, ScopeGraph.Of(_ctx))`（存储所在根 ctx 无标签 ⇒ 无键载体），
+`AgentLoop.Publish` 的 `_sessions.Enter(session)` 连 caller 都没传。
+⚠️ **§376 那句「`ReactLoopAgent` 要暴露 scope ctx」已过时**：实测
+`ReactLoopAgent.cs:190` 早有公开 `Ctx => _scope.Ctx`、`:206` 有 `internal Scope Scope`，
+工厂直接 `agent.Ctx` 即可；按 §198「旧理由过时 ≠ 旧结论错」逐格核过才动手。
+
+**探针（临时落码 → 实测红单 → 定形态）**：先把两处生产代码改成对称形状后跑两个工程，
+`Dsh.AgentLoop.Tests` 5 红／`Dsh.Session.Tests` 4 红，**九条全是期望值随契约改变**、零回归。
+会话侧四条的共同原因是旧夹具把 store 挂在 `owner.Ctx`、caller 却传根 ctx
+（§269／§270 在 `C361` 形状差还在时写下的临时等价物）；按上游
+`scope.ctx.sessions.create()` 把 caller 更新成 `owner.Ctx` 后 `Dsh.Session.Tests` 357／0／0 全绿，
+`global` 监听器仍可达 ⇒ `EmitCtx` 变窄不丢根监听器。
+再核「纯 caller vs fallback」：把键改成 `caller is null ? null : ScopeGraph.Of(caller)`
+（**不**退回 `_ctx`）后重跑，`Dsh.Session.Tests` 仍 357／0／0，`Dsh.AgentLoop.Tests` 只剩
+5 条待改判 + 一条 C294 偶发红 ⇒ 形态定为纯 caller。
+
+**落码（2 个 `src` 文件）**：
+① `src/Dsh.Session/SessionStore.cs::Enter` —— carrier 键改成
+`caller is null ? null : ScopeGraph.Of(caller)`；`EmitCtx` 仍是 `caller ?? _ctx`
+（分发上下文与路由身份是两件事，探针实测零落差）。⚠️ **没有 fallback**：
+caller 缺席就是无键载体，哪怕存储挂在带标签层也不借它的标签。
+② `src/Dsh.AgentLoop/AgentLoop.cs::Publish` —— `_sessions.Enter(session, agent.Ctx)`。
+对称的形状：`Scope.Mint(loopCtx, agent)` 的键就是 agent 自己 ⇒
+`ScopeGraph.Of(agent.Ctx) == agent` == `AgentEvents.Carrier(agent).Key`，两条公告同键。
+
+**判据改判（条数不变，五条改期望、四处夹具更新）**：
+- `AgentLoopFactoryTests::KeepsBothObjectsUnpublishedUntilAsyncSetupCompletesThenAnnouncesInOrder`
+  与 `ResumeSetupTests::ResumeAwaitsSetupWhileUnpublishedThenPublishesInOrder`：
+  六格 → 上游七格（补 `setup-listener:session/created`），旧「本仓少一格」注释按 §337 留时效标注。
+- `SessionAnnouncementScopeRoutingTests` 三条整体重写（旧三条明确钉住「不对称」，被授权推翻）：
+  T1 `ASetupScopeHearsBothAnnouncementsInTheUpstreamOrder`（两条 setup 监听器都命中 +
+  自定义 Emit 在册 + 两个对象真进册 + `AgentEvents.Carrier(agent).Key == agent == ScopeGraph.Of(setupCtx)`）；
+  T2 `TheCallerScopeDecidesWhichScopedListenersHearTheAnnouncement`（caller null／scope／grand
+  三档独立世界，逐位 `["root"]`／`["root","scope"]`／`["root","scope","grand"]`，
+  `SequenceEqual` 证明三档互不相同，配父链与探针正对照）；
+  T3 `TheStoreContextNoLongerDecidesTheRoutingKey`（同一 caller 下 store 挂根／挂带标签层
+  两档逐位相同；第三格「caller 缺席且 store 挂带标签层 ⇒ 只有 root」专门钉住无 fallback）。
+- `SessionDispatchCarrierTests`（2 处）与 `SessionFlushCarrierLifecycleTests`（2 处）：
+  caller 从根 ctx 改成 `owner.Ctx`，即上游 `scope.ctx.sessions.create()` 的等价物；
+  旧「store 挂 owner.Ctx ＋ caller 传根」是形状差时代的临时桥，按 §337 留历史。
+⚠️ 判重逐一点名：工厂/恢复两条判七格顺序、不读载体不改档位；
+§269／§270 判同一 carrier 被 created／event／disposed／flush 复用，不经过工厂、不判 agent 键；
+`Dsh.Scope.Tests` 判载体原语（单元判据）。
+
+**变异**（`_mut378.py`，§276 骨架 `importlib` 复用；两份 pristine
+`src/Dsh.Session`＋`src/Dsh.AgentLoop` 共 58 个 `.cs`）：
+⚠️ 判据跨两个测试工程 ⇒ 脚本覆盖 `base.run`：build 串行重建两个 csproj、
+exe 跑两份并合并原始输出，`[FAIL]` 名单来自两份、汇总行取第一份（507）。
+五条：M1 键改回 `ScopeGraph.Of(_ctx)` ⇒ 红 5 条；M2 工厂不递 caller ⇒ 只红工厂 3 条；
+M3 caller 缺席回退到 `_ctx` ⇒ **只红 T3**（纯 caller 的牙齿）；
+M4 键用 session 自己 ⇒ 九条全红（宽、同因明确）；
+M5 键用 Context 对象而非标签 ⇒ 九条全红。
+首版还有一条「`EmitCtx` 不跟 caller」实测零落差 ⇒ 按 §198 删条目、不冒充判别性。
+⚠️ **偶发族收口**（§252，不 A/B 不归因）：首轮 M6 的两条 extra 是 C294 固定症状串；
+收口后的前两轮又各冒出一条**不同落点**的随机偶发（M2 的
+`AThrowingAgentErrorListenerDoesNotUnbalanceTheFailedTurn`、M3 的
+`EveryAgentsConfiguredCapReachesItsOwnScheduler`（`Assert.Same` 时序竞态）），
+同变异体跨轮次不复现、BASELINE／RESTORE 均无 ⇒ 逐条证伪后放回 `UNSTABLE`，
+并给 `c294_names` 补第三种症状串 `Collection was modified`（FLAKY RETRY 才认得出）；
+**不记 collateral、不收窄 expected**。
+最终第三／第四轮同表逐位一致：**`RED=5 GREEN=0 OTHER=0`／`ALL DISCRIMINATING`**、
+逐条 `missed=[] extra=[]`、9/9 判据全覆盖、`COLLATERAL` 全空、`problems=0`、
+还原按字节回原且 507／357 双绿。
+
+**结账口径**：⚠️ **`C361` `gap → resolved`** —— 用户授权的对称化在工厂真入口落地，
+上游 `scope-lifecycle.spec.ts:363` 的七格顺序逐字恢复，且 carrier 键不再由存储挂载层决定
+（T3 两档逐位相同 + 第三格无 fallback）⇒ 形状差消除，绿灯后才改状态。
+`what`／`cause`／`decision` 原文按 §337 保留作历史，`decision` 追加【§378 收口】、
+`test` 补上改判与夹具更新落点，**不新增差异号**；差异账 **404 条不变**
+（**20 `gap`／361 `accepted`／23 `resolved`**）。
+
+**第 245 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6180` / 5 / 0**（总 `6185`），逐行相加＝合计；
+⚠️ **与第 244 次逐格对撞 `changed count: 0`** —— 本片改的是判据**期望**与夹具，
+`[Fact]` 条数一格没变；刷表后 `compare_baseline_196.py` 逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **用户授权「推翻一条既有判据」就真的推翻它**：改期望值要照上游契约逐字改，
+  不是放宽断言、也不是并列加一条新判据；旧结论按 §337 留历史、别悄悄抹掉。
+- ⚠️ **「形状差消除」要钉成两档逐位相同**（store 挂根／挂带标签层都不影响路由），
+  再加一格「caller 缺席不借标签」区分纯 caller 与 fallback（M3 只红这一格）。
+- ⚠️ **夹具更新必须论证上游等价物**：`scope.ctx.sessions.create()` ⇒ caller 传 `owner.Ctx`；
+  旧等价物是形状差时代的临时桥，改夹具前先问「上游这一行在哪个 ctx 上」。
+- ⚠️ **属性组合 ≠ 固定单点**：caller 三档各造独立世界、各跑一次，用 `SequenceEqual`
+  逐位证明互不相同；只判第一档会把「更深一层把祖先一起带进来」漏掉。
+- ⚠️ **旧分析也会过时**：§376 写「`ReactLoopAgent` 要暴露 scope ctx」，实测早有 `Ctx`／`Scope`；
+  按 §198 逐格核过再动手，别照着旧清单改第三处。
+- ⚠️ **零落差变异要删，偶发红要证伪**：`EmitCtx` 那条对本片九条零落差 ⇒ 不冒充判别性；
+  C294 两条固定症状串在其它轮次/基线/还原都不复现 ⇒ 放回 `UNSTABLE` 而非记 collateral。
+- ⚠️ **`changed count 0` 不等于没做事**：条数不变时要写清改判与夹具更新，
+  行数口径 ≠ 验收通过率。
+- ⚠️ **余账（如实）**：20 条 `gap` 全在；`C193` 剩 B4 宿主层 argv 旗标解析；
+  `i18n`／`toJSON`、`Boot.cs` 三个输入、`N006` AOT 发布构建、终端实机编码验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；上游 spec 支线余账仍 0；
+  B4 收尾／B5 协议服务仍在。

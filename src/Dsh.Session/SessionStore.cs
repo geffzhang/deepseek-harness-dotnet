@@ -464,10 +464,13 @@ public sealed class SessionStore
 
         var id = session.Id;
 
-        // 载体沿用上游形状：`scopeTarget(session, scopeOf(this.ctx))`——路由键是**存储自己**
-        // 所在的作用域，而不是会话 id。于是"在某个 agent 作用域里创建的会话"只被那个作用域
-        // 及其祖先里的监听器看见。
-        var carrier = ScopedCarrier.Target(session, ScopeGraph.Of(_ctx));
+        // 载体键来自**发起这次 enter 的调用方作用域**（上游 `agent.ctx.sessions.enter(session)`
+        // 的等价物），而不是会话 id、也不是存储自己被造出来的那一层。工厂传进来的
+        // agent ctx 与 `agent/created` 的载体键是同一个 agent，于是 setup 里那两个监听器
+        // 都听得见；只被该作用域及其祖先里的监听器看见，更深一层仍不命中。
+        var carrier = ScopedCarrier.Target(
+            session,
+            caller is null ? null : ScopeGraph.Of(caller));
 
         var entry = new SessionEntry
         {

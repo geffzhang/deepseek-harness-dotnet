@@ -24,11 +24,12 @@ using PromptService = Dsh.SystemPrompt.SystemPrompt;
 /// 于是「恢复失败之后写句柄有没有放掉、同 id 能不能立刻再恢复一次」只有这里能钉。
 /// </para>
 /// <para>
-/// <b>⚠️ <c>:621</c> 的顺序表照 <c>C361</c> 的口径写六格，不是上游的七格。</b>
-/// 上游期望里有 <c>setup-listener:session/created</c>；本仓 <c>SessionStore.Announce</c>
-/// 的作用域载体按存储自己的作用域铸，代理作用域是它的子作用域，于是那条会话公告
-/// 不会路由进代理世界。<c>agent/created</c> 不受影响（注册表的载体按代理铸）。
-/// 这是 <c>Dsh.Session</c> 的作用域分发差异，已登记，不在本片改。
+/// <b>⚠️ §378 时效标注</b>：这里原先写「<c>:621</c> 的顺序表照 <c>C361</c> 的口径写六格，
+/// 不是上游的七格」—— 上游期望里有 <c>setup-listener:session/created</c>，而本仓
+/// <c>SessionStore</c> 的作用域载体按存储自己的作用域铸，代理作用域是它的子作用域，
+/// 于是那条会话公告路由不进代理世界。按 §337 保留作历史：用户已授权对称化，
+/// <c>SessionStore.Enter</c> 的 carrier 键改由发起 enter 的 caller 决定、工厂传
+/// <c>agent.Ctx</c>，两条公告按同一个 agent 键路由 ⇒ <b>恢复路径的顺序表也回到上游七格</b>。
 /// </para>
 /// <para>
 /// <b>替身用内存日志，不挂真后端。</b> 这三条判的是装配顺序与事务回滚，不是物理字节；
@@ -138,13 +139,15 @@ public sealed class ResumeSetupTests
         gate.TrySetResult();
         await Promptly(resuming);
         var handle = await resuming;
-        // ⚠️ C361：上游多一格 `setup-listener:session/created`，本仓结构上收不到那一条。
+        // ⚠️ §378：原先这里写着「C361：上游多一格，本仓结构上收不到」；对称化后
+        // 恢复路径与 create 路径共用同一个发布闭包，第七格与上游逐字一致。
         Assert.Equal(
         [
             "setup:start",
             "setup:end",
             "setup:commit",
             "session/created",
+            "setup-listener:session/created",
             "agent/created",
             "setup-listener:agent/created",
         ], order);

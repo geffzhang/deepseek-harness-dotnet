@@ -176,9 +176,11 @@ public sealed class SessionDispatchCarrierTests
         // 补格：other 的 scoped 监听器真的在根 ctx 能解析到的树里。
         ProveReachable(root, other.Ctx);
 
-        // 上游 `const session = scope.ctx.sessions.create()`；本仓等价于
-        // 「存储挂在 owner.Ctx（carrier 带 owner 键）＋ caller 传根 ctx（整棵监听器树）」。
-        var session = store.Create(root);
+        // 上游 `const session = scope.ctx.sessions.create()`；§378 对称化之后本仓的
+        // carrier 键来自**发起 enter 的 caller**，于是等价夹具就是 caller 传 owner.Ctx。
+        // ⚠️ §378 时效标注：旧等价物「store 挂 owner.Ctx ＋ caller 传根 ctx」是
+        // C361 形状差还在时的临时桥，按 §337 保留在类备注里作历史，不再用它造情形。
+        var session = store.Create(owner.Ctx);
         session.Append(new TurnStartEvent(1));
 
         // 上游 `expect(heard).toEqual([...])`：created 只在 owner 一处，
@@ -254,8 +256,8 @@ public sealed class SessionDispatchCarrierTests
         ProveReachable(root, other.Ctx);
 
         // 上游 `prepare()` → `enter()` → `announce()` → `detach()`。
-        var session = store.Prepare(root, Sid("carried"));
-        var detach = store.Enter(session, root);
+        var session = store.Prepare(owner.Ctx, Sid("carried"));
+        var detach = store.Enter(session, owner.Ctx);
         store.Announce(session);
         detach();
 

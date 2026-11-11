@@ -884,7 +884,9 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
                     try
                     {
                         AssertLive();
-                        detachSession = _sessions.Enter(session);
+                        // `agent.ctx.sessions.enter(session)`：把代理作用域递给存储，
+                        // 让会话公告与代理公告按同一个键路由（§378 / C361 对称化）。
+                        detachSession = _sessions.Enter(session, agent.Ctx);
 
                         // 挂载中的后端按会话 id 把已公告的直播事件路由进活写句柄；
                         // 循环只拥有那个句柄本身。
