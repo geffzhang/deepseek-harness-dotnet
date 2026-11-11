@@ -370,6 +370,10 @@ public sealed class Entry
     /// <para>
     /// 上游这里还会先过 schema 的 <c>simplify</c>，把规范化后的配置还原成"用户写得出来的形状"
     /// （比如把默认值去掉）。本仓没做 <c>simplify</c>（B0.5 的切片），等价于"这个 schema 没有 simplify"。
+    /// ⚠️ **§374 时效标注**：上面是 §106 时点快照，按 §337 保留作历史。
+    /// <c>SchemaNode.Simplify</c> 与 <c>Loader.OnUpdateWriteBack</c> 的接线已由 §374 落地；
+    /// 本方法仍只收「已经简化过的值」，不在这里做第二遍 ——
+    /// 与上游 <c>unparse.call(Config, config)</c> 在钩子层、<c>entry.options.config =</c> 在树层同形。
     /// </para>
     /// </remarks>
     internal void SetConfigFromPlugin(object? config)

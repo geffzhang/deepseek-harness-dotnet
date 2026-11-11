@@ -43277,3 +43277,130 @@ M5 `loose` Copy 回旧写法 ⇒ **只红 T1**；M6 `MergeMeta.Hidden` 回 `||` 
   语法级禁裸 ToString 扫描、跨边界降级记录未落地；上游 spec 支线余账仍 0；
   22 条 `gap`／361 条 `accepted`／21 条 `resolved`、h 账 1343／1754、
   B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。
+
+## §374 —— `C057` 结账：`simplify` 接进配置写回路径
+
+**选片（换族）**：§373 收尾点明「连续五片 `C224` 同款收口后这一族剩下的都是真差，建议换族」。
+本片按 §198 回头重判五条时点判断最可疑的 `gap`：
+① `C057` —— `decision` 写「**整条 B4 配置 schema 侧都还没有**（`toJSON`/`i18n`/`badges`/`simplify`
+四件一起缺）」，但 §163–§373 已把 `SchemaProjector`／`ConfigSchemaDocument`／`SchemaMeta`、
+§368 的 `badges` 与本地化 `description` 全建起来 ⇒ 这句过时；
+② `C115` —— `decision` 自承两半（拒不可序列化、脱钩）已收口，唯一保留的共享面是
+`BlockEndChunk.Block` 的开放 `ContentBlock`，守清单已落 ⇒ 仍是真差；
+③ `C193` —— `installAnchor` 是待用户决策的两条路（发布布局 vs 显式传入），
+`decision` 明确「选定之前不许写自动推断」⇒ 不擅自落码；
+④ `C220` —— `packageOf`／`replace`／`refresh` 依赖 `C229` 的 `plugin.ts` 加载器，
+§370 复核仍成立 ⇒ 不落空壳；
+⑤ `C059` —— 求值撞在 `C047`（`new Function` + `eval`），「树载体保持字面」那半边
+本仓恰好正确 ⇒ 真差。
+⚠️ **重判不等于翻案**：四条仍成立，只有 `C057` 是**第六次同款「设施齐备、缺一行接缝」**。
+
+**逐格量 `C057`**：上游 `vendor/schemastery/src/index.ts:422-457` 的
+`Schema.prototype.simplify` 是**纯函数**（解 `VolatileRef`、两处判「等于 `meta.default`
+就返回 `null`」、`object`/`dict`/`array`/`tuple`/`intersect`/`union` 六类递归）；
+`vendor/loader/src/index.ts:115-122` 的写回钩子读
+`const unparse = this.runtime?.Config?.['simplify']`，有就 `unparse.call(Config, config)`、
+没有就走 else 原样写回。
+本仓设施**逐件齐备**：`SchemaNode`／`SchemaMeta.Default`／`SchemaResolver`、
+`src/Dsh.Cordis/Plugin.cs:86` 的 `IConfigSchema? Config`（＝ `runtime.Config`）、
+`Fiber.cs:479` 的 `Runtime?.Config`、`PluginTable.Register(..., config:)`、
+`CosmoValues.DeepEqual(left, right, strict)`（正对应上游
+`deepEqual(value, meta.default, type === 'dict')`）、`VolatileRef.Get()`、
+以及 `Loader.OnUpdateWriteBack` 里现成的 `DispatchingFiber()`。
+`Simplify` 全仓零命中，缺的只是函数本身 + 一行接线。
+`C057.test` 自承既有 `LoaderTests.InternalUpdate_WhenASubPluginRewritesItsConfig_ShouldWriteItBack`
+只断言「新值被写回」、不断言「默认值被剥掉」⇒ **单元判据 ≠ 入口判据** 的空格。
+
+**探针**（`_Probe374Tests.cs`，落码前后各一轮，跑完即删，从
+`tree.CreateAsync → entry.Fiber.Update → internal/update → SetConfigFromPlugin` 真入口）：
+落码前写回 `{count:10,name:n,extra:x}`（默认值被原样持久化，正是 `C057.what` 的可见后果）；
+落码后写回 `{extra:x}`，差集成立。
+
+**落码（3 个 `src` + 1 个新文件）**：
+① 新建 `src/Dsh.Schema/SchemaSimplifier.cs`：照上游 `:422-457` 逐句实现纯函数；
+`object` 丢掉「可省略」的键、`dict` 连 null 都写、数组逐项、intersect 按
+`Object.assign` 顺序合并、union 挑第一个 `Validate` 成功的成员；
+② `src/Dsh.Schema/SchemaNode.cs`：加公开 `Simplify(object?)` 转发
+（「校验」与「写回简化」是同一份 schema 的两个面，不各写一遍）；
+③ `src/Dsh.Loader/Loader.cs`：`OnUpdateWriteBack` 按
+`fiber.Runtime?.Config is SchemaNode schema` 接线（沿用
+`ConfigDiff.EqualExceptVolatile` 的既有先例），自定义 `IConfigSchema` 没有
+simplify 面 ⇒ 走上游的 else 分支原样写回；
+④ `src/Dsh.Loader/Entry.cs` 的过时注释按 §337 只加 §374 时效标注，
+`SetConfigFromPlugin` 仍只收「已经简化过的值」，不做第二遍。
+⚠️ **不把 `Simplify` 加进 `IConfigSchema` 接口**：六个实现者里有三个是会话状态
+schema、三个是测试替身，逼它们实现 `Simplify` 会把扩展点变成拒绝点。
+
+**判据（7 条，两个工程）**：
+单元 4 条（`test/Dsh.Schema.Tests/SimplifyTests.cs`，71 → **75**）：
+T1 `StripsObjectFieldsEqualToTheirSchemaDefaults`（三档属性组合：默认全写／改一个非默认值／
+只写默认；`extra` 无 schema 原样保留，钉「不是靠对象比较猜默认值」）／
+T2 `DictKeepsItsKeysWhileObjectDropsThem`（上游 `:429` 的
+`this.type === 'dict' || !isNullable(item)` 分界，两档方向相反）／
+T3 `ArraysTuplesIntersectionsAndUnionsSimplifyTheirMembers`（四种容器形状，
+union 两档钉「挑第一个能 resolve 的成员」）／
+T4 `AVolatileRefIsUnwrappedBeforeTheDefaultComparison`（配非默认值正对照）。
+入口 3 条（`test/Dsh.Loader.Tests/ConfigWriteBackSimplifyTests.cs`，78 → **81**）：
+T1 `ASchemaBackedPluginStripsDefaultsBeforeWritingBack`（三档逐位＋写盘次数，
+「只写默认」档上游 `unparse` 返回 null ⇒ `options.config` 落成 null）／
+T2 `APluginWithoutASimplifySurfaceKeepsItsConfigVerbatim`（无 schema 与自定义
+`IConfigSchema` 两档正对照，钉 upstream else 分支的两种真实形态）／
+T3 `ANoSavingUpdateIsNeitherSimplifiedNorWritten`（`noSave` 跳过分支正对照）。
+⚠️ 期望值全部手算自上游算法，**独立 oracle 不从本仓实现读常量**；
+否定断言配成功路径正对照；属性组合逐位对比。
+
+**变异**（`_mut374.py`，10 条定向；跑 `Dsh.Schema.Tests` ＋ `Dsh.Loader.Tests` 两个 exe）：
+M1 接线不简化 ⇒ **只红入口 T1**；M2 首判忽略 default ⇒ 红 5 条（宽）；
+M3 dict 分界丢 ⇒ **只红单元 T2**；M4 末判不比较 ⇒ 红 3 条；
+M5 数组不递归 ⇒ **只红单元 T3**；M6 union 恒选首成员 ⇒ **只红单元 T3**；
+M7 转发整个废掉 ⇒ 红 5 条（宽）；M8 volatile 不解包 ⇒ **只红单元 T4**；
+M9 else 分支错误简化 ⇒ **只红入口 T2**；M10 `noSave` 守卫删 ⇒ **只红入口 T3**。
+`RED=10 GREEN=0`、逐条 `missed=[] extra=[]`、7/7 覆盖 ⇒ **`ALL DISCRIMINATING`**、
+`problems=0`；两轮逐位一致、零 C294 偶发红、还原按字节回原，75／0／0 与 81／0／0 全绿。
+⚠️ **M6 首版用 `{ Count: < 0 }` 触发 CS8518**（编译期永假模式、警告即错误）⇒
+按 §198 首轮日志 `mut374-first.log` 留痕，改成运行时恒假的 `Count: > 1000` 后重跑两轮；
+M9 是「把上游 else 分支换成错误简化」的硬编码夹具变异，M10 打在既有 `noSave` 守卫上，
+两条如实标为护栏变异、不冒充本片落码证据。
+
+**结账口径**：`C057` **绿灯后由 `gap` 改 `resolved`** —— 本条登记的
+「写回时剥掉 schema 填进去的默认值」已一比一；
+`what`／`decision` 原文按 §337 保留并追加【§374 结账】、`test` 补两组判据落点，
+**不新增差异号**。⚠️ **形状差写明等价物、不虚报整条 B4 完成**：
+`i18n`（`Schema.prototype.i18n` 合并 locale messages）与 `toJSON` 仍缺，
+但不属于 `C057.what` 登记的「对磁盘有可见后果的那一件」；
+自定义 `IConfigSchema` 没有 simplify 面 ⇒ 走 else 原样写回，
+与上游 standard-schema 实现没有 `simplify` 方法的情形同形。
+差异账 **404 条不变**，状态变成 **21 `gap`／361 `accepted`／22 `resolved`**。
+
+**第 242 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6167` / 5 / 0**（总 `6172`），逐行相加＝合计；
+与第 241 次逐格对撞 **`changed count: 2`**
+（`Dsh.Schema.Tests` 71 → 75、`Dsh.Loader.Tests` 78 → 81），
+刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **「被 B4 阻塞」要逐格量到「B4 里到底还缺哪一件」**：`SchemaNode`／
+  `SchemaMeta.Default`／`SchemaResolver`／`Plugin.Config`／`Fiber.Runtime.Config`
+  ／`CosmoValues.DeepEqual(..., strict)`／`VolatileRef.Get()` 逐件齐备，
+  缺的只是一个纯函数 + 一行接线。§369–§373 之后**第六次**同款时点判断被证伪。
+- ⚠️ **换族不等于跳过重判**：五条候选逐格量完，四条真差按实测保留；
+  `C193` 是待用户决策的两条路，不擅自写「自动推断」的代码。
+- ⚠️ **单元判据 ≠ 入口判据**：纯函数算得对，不等于写回钩子接上了。
+  两组判据分驻两个工程，`changed count 2` 如实记，不硬凑成 1。
+- ⚠️ **接口不是越长越好**：给 `IConfigSchema` 加 `Simplify` 会逼六个实现者
+  （三个会话状态 schema、三个测试替身）实现它；按 `ConfigDiff` 的既有先例
+  `is SchemaNode` 判，自定义 schema 走上游 else 分支才是最小等价面。
+- ⚠️ **正对照也要能被弄红**：`else` 分支与 `noSave` 两条正对照分别由
+  M9／M10 覆盖（如实标为护栏变异），否则「把整条钩子废掉」也能全绿。
+- ⚠️ **编译期永假模式会撞 CS8518**：变异别写 `{ Count: < 0 }`／`if (false)`，
+  用运行时恒假的阈值；首轮日志留痕、按实测改锚点后重跑。
+- ⚠️ **余账（如实）**：`C220`／`C229`、`C215`、`C119`、`C115`、`C256`、`C083`、
+  `C264`／`C193`、`C313`／`C315`、`C198`、`C324`、`C224` 的任意未知 meta 键／
+  `volatile` 形状差／非 Error getter／声明不全的原生节点、
+  `C047`／`C059` 的 `!!js` 求值、`C020`／`C067` 的模块加载、
+  `i18n`／`toJSON`、`Boot.cs` 接线与三个输入、`N006` AOT 发布构建、
+  终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+  上游 spec 支线余账仍 0；21 条 `gap`／361 条 `accepted`／22 条 `resolved`、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；**行数口径 ≠ 验收通过率**。

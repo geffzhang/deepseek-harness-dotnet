@@ -443,6 +443,17 @@ public sealed class SchemaNode : IConfigSchema
     /// <returns>结果。</returns>
     public ConfigValidationResult Validate(object? value) => Validate(value, new ValidationOptions());
 
+    /// <summary>把规范化后的值还原成"用户写得出来的形状"（上游 <c>Schema.prototype.simplify</c>）。</summary>
+    /// <param name="value">规范化后的值。</param>
+    /// <returns>用户写得出来的形状；整个键可省略时返回 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// ⚠️ **§374 / <c>C057</c>**：上游 <c>vendor/schemastery/src/index.ts:422</c> 的公开方法，
+    /// <c>vendor/loader/src/index.ts:117</c> 的写回钩子读 <c>runtime.Config.simplify</c>。
+    /// 算法在 <see cref="SchemaSimplifier"/>，这里只做转发 ——
+    /// 「校验」与「写回简化」是同一份 schema 的两个面，不该各写一遍。
+    /// </remarks>
+    public object? Simplify(object? value) => SchemaSimplifier.Simplify(this, value);
+
     /// <summary>带选项的校验（上游的 <c>schema(data, options)</c>）。</summary>
     /// <param name="value">原始值。</param>
     /// <param name="options">选项。</param>

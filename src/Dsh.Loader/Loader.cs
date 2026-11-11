@@ -1,6 +1,7 @@
 namespace Dsh.Loader;
 
 using Dsh.Cordis;
+using Dsh.Schema;
 
 /// <summary>
 /// 加载器服务本体（上游 <c>vendor/loader/src/index.ts</c> 的 <c>class Loader</c>）。
@@ -211,9 +212,19 @@ public class Loader : EntryTree
             return next();
         }
 
-        // 上游这里会先过 schema 的 `simplify` 把规范化后的配置还原成"用户写得出来的形状"。
-        // 本仓没做 `simplify`（B0.5 的切片），于是走它的 else 分支：原样写回。
-        entry.SetConfigFromPlugin(args[0]);
+        // ⚠️ §374 / `C057`：上游 `unparse = this.runtime?.Config?.['simplify']`，
+        // 有 schema 就用 simplify 把规范化后的配置剥回"用户写得出来的形状"，
+        // 没有才走 else 分支原样写回。
+        // 按 `ConfigDiff.EqualExceptVolatile` 的既有先例只对 `SchemaNode` 生效：
+        // 自定义 `IConfigSchema` 没有 simplify 面，正好等价于上游「schema 上没这个方法」。
+        // 旧注释「本仓没做 simplify（B0.5 的切片）」是 §106 时点快照，按 §337 不再保留为现状描述。
+        var config = args[0];
+        if (fiber.Runtime?.Config is SchemaNode schema)
+        {
+            config = schema.Simplify(config);
+        }
+
+        entry.SetConfigFromPlugin(config);
         return next();
     }
 
