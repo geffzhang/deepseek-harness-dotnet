@@ -42034,3 +42034,98 @@ M2 误改 `IDictionary` 分支（深值走的是 `IReadOnlyDictionary`）——
   上游 spec 支线余账仍 0；复核后 26 条 `gap`／361 条 `accepted`、
   h 账 1343／1754、B4 收尾／B5 协议服务仍在；
   **行数口径 ≠ 验收通过率**。
+
+## §363 —— 读一侧 `SessionJsonRead.ToClr` 改显式栈：5,000 层读得回来
+
+**选片**：§362 结账时留了一条**实测新余账** —— 5,000 层的
+`replayState.response` 会先撞解码器 `SessionJsonRead.ToClr` 的递归栈溢出
+（进程级、不可捕获），所以那一篇的判据只敢取 70／256 层。
+本片按 §198「旧判断被证伪后回头重判它压住的其它族」把这条收口。
+
+**⚠️ 探针（先造再改）**：`src/Dsh.Session.Json/SessionJsonRead.cs` 的 `ToClr`
+有两条递归路径 —— `ToClrList` 逐元素调 `ToClr`、`JsonObjectMap` 构造逐键调
+`ToClr`。写一侧 `ClrJson.ToJson`（§224）与 `SessionJsonText` 的读/写都早已是
+显式栈，只有这最后一段滞后。临时探针从
+`VerifyJsonlCurrentGenerationAsync` 真入口喂 5,000 层对象树/数组树，
+改完后分别返回 `OK bytes=60973` / `OK bytes=20973`，整条链路
+（解析 → 解码 → `Session.FromRestore` → §362 已改的 `SameValue`）都不再爆栈。
+⚠️ 这一步验证了「解码器递归」确实是唯一瓶颈，改完不需要再动别的层。
+
+**落码（2 个 `src` 文件）**：
+① `src/Dsh.Session.Json/SessionJsonRead.cs` —— `ToClr` 改成
+`Stack<(SessionJsonValue, Action<object?>)>` 帧栈：容器（对象/数组）先造好
+并 `assign` 到父槽位，孩子随后逐帧回填；删掉 `ToClrList` 与
+`JsonObjectMap` 构造里的递归调用，改为 `JsonObjectMap.SetValue(index, value)`。
+值域分流（安全整数 → `long`、其余 → `double`）、字符串、布尔、JSON null、
+对象键序全部逐字不变。
+② `src/Dsh.Session.Json/RequestReader.cs` —— `ReadToolSchema` 原先直接
+`new JsonObjectMap(parameters)`（构造即转换），现在统一走 `ToClr(parameters)`，
+避免留下第二条半转换路径。
+
+**四条判据（两个工程、各有正对照）**：
+`test/Dsh.Session.Json.Tests/ClrJsonReadTests.cs` 新建（`Dsh.Session.Json.Tests`
+191 → **194**）：
+T1 `AFiveThousandLevelObjectIsReadBackIntoAClrTree` —— 5,000 层对象树过文本往返
+后逐层下钻 5,000 次、叶子字符串逐字相同（浅树正对照）；
+T2 `AFiveThousandLevelArrayIsReadBackIntoAClrTree` —— 数组支同样 5,000 层
+（挡「只修了对象支」；浅数组正对照）；
+T3 `ADeepLeafKeepsScalarShapesAndKeyOrder` —— 256 层深处放混合对象，
+`long`／`double`／字符串／布尔／JSON null 各自就位且 `Keys` 保序
+（挡「容器压平成 null」；浅层同形状正对照）。
+`test/Dsh.Session.Persistence.Jsonl.Tests/DeepReplayStateVerificationTests.cs`
+新增 T4（`Dsh.Session.Persistence.Jsonl.Tests` 377 → **378**）：
+`AFiveThousandLevelReplayStateSurvivesTheWholeReadPath` —— 5,000 层相等树经真入口
+通过、只差最深数值叶子仍抛 `replay state disagrees`（成对正对照 + 浅树对照）。
+⚠️ §362 那三条判据的注释里「解码器仍是递归、5,000 层会栈溢出」按 §337
+只加 §363 时效标注、保留历史措辞，不改写。
+
+**变异**（`_mut363.py`，3 条定向，全落 `SessionJsonRead.cs`；跑两个 exe 合并红单）：
+M1 塞回 64 帧上限 ⇒ 红本片 4 条 + §362 那 3 条深树判据（同族 `COLLATERAL`）；
+M2 数组支不回填 ⇒ 红 T2 + `OpaquePayloadSurvivesARoundTrip`；
+M3 对象支不回填 ⇒ 红 T1/T3/T4 + 7 条既有判据。
+`RED=3 GREEN=0`、逐条 `missed=[] extra=[]`、`problems=0`、
+本片 4 条判据全数被覆盖；还原后按字节回原、两个工程 194/378 全绿
+⇒ **`ALL DISCRIMINATING`**（M3 为宽变异，如实标 `RED-BUT-COLLATERAL`，
+10 条红单逐条点名，不抹掉既有判据）。
+
+**结账口径**：这一格是**本仓实现缺陷**（读侧递归），不是 JS→C# 行为差异，
+按既有口径不新增差异号、不改任何条目的 `status`；
+差异账 **404 条不变**（26 `gap`／361 `accepted`／17 `resolved`）。
+`C334.cause`／`decision` 里「5,000 层会先撞解码器递归、另记余账」两句按 §337
+追加【§363 更正】、保留原文；§362 章的余账措辞同样保留作历史，
+在本章注明「已由 §363 收口」。
+
+**第 231 次整份**：全量冷构建 0 警告 0 错误；46 工程
+**`6120` / 5 / 0**（总 `6125`），逐行相加＝合计；
+与第 230 次逐格对撞 **`changed count: 2`**
+（`Dsh.Session.Json.Tests` 191 → 194、`Dsh.Session.Persistence.Jsonl.Tests` 377 → 378），
+刷表后 `compare_baseline_196.py` 报逐位一致；
+`slnx` 93 ✓、三条架构护栏全绿、
+`diff_register.py check` 404 条／硬错误 0。
+⚠️ 首跑 `dsh-tests-231a.log` 有 1 条 `C294` 冷构建竞态偶发红
+（`FailedPathBoundaryRecoveryTests.AThrowingAgentErrorListenerDoesNotUnbalanceTheFailedTurn`
+报 `service "llm" has no isolation label`）；单格连跑 8 次里 3 次偶发红、
+落点随机且随后 5 次连跑全绿，本片两个工程各连跑 3 次全绿 ⇒ 与本片
+只改 `Dsh.Session.Json` 解码器无因果，按 §252 不 A/B 不归因；
+原始输出另存 `dsh-red-Dsh.AgentLoop.Tests-231a.txt`、首跑日志保留，
+整份自愈重跑到 `dsh-tests-231.log` 全绿才作数（不拿带红日志报数）。
+
+### 本片留下的判据
+
+- ⚠️ **「写得出」≠「读得回」**：写侧 §224、文本 §224、比较器 §362，
+  读侧拖到 §363 才齐；四段各自要有深树判据，缺一段就漏。
+- ⚠️ **两条容器支要各判一次**：对象走 `JsonObjectMap`、数组走 `List`，
+  只修一条时另一条仍会在 5,000 层爆栈。
+- ⚠️ **「能下钻 5,000 层」不等于保真**：要有一支在最深处钉标量分流与键序，
+  否则「压平成 null」也全绿。
+- ⚠️ **栈溢出是进程级失败不是红格**：改造前先用临时探针确认唯一瓶颈，
+  改造后再上 5,000 层判据，别拿会杀进程的用例当判据。
+- ⚠️ **宽变异的 collateral 逐条点名**：M3 的 10 条红单如实进 `expected`，
+  不删、不冒充窄证据。
+- ⚠️ **余账（如实）**：`C333` 出站 `ContainerJson` 64 层上限、
+  `C220`／`C229`（`profile-resolution` 包与包表 → 插件源）、`C215`、
+  `C119`／`C196`、`Boot.cs` 接线与三个输入、`N006` AOT 发布构建、
+  终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录未落地；
+  上游 spec 支线余账仍 0；26 条 `gap`／361 条 `accepted`、
+  h 账 1343／1754、B4 收尾／B5 协议服务仍在；
+  **行数口径 ≠ 验收通过率**。

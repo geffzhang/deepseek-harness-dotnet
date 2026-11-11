@@ -126,7 +126,8 @@ internal static class RequestReader
         return new ToolSchema(
             SessionJsonRead.Text(SessionJsonRead.Required(source, "name", subject), subject + " tool name"),
             SessionJsonRead.Text(SessionJsonRead.Required(source, "description", subject), subject + " tool description"),
-            new SessionJsonRead.JsonObjectMap(parameters),
+            // §363：JsonObjectMap 只搭壳，值统一由 ToClr 的显式栈回填。
+            (IReadOnlyDictionary<string, object?>)SessionJsonRead.ToClr(parameters)!,
             SessionJsonRead.Materialized(source, "deferLoading"));
     }
 

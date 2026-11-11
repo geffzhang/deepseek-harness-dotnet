@@ -242,49 +242,90 @@ internal static class SessionJsonRead
     /// ——没有哪一处需要区分"载荷里有个 null"与"载荷没有这一项"，
     /// 因为承载它的是字典的**值**，键的存在性由字典本身表达。
     /// </para>
+    /// <para>
+    /// ⚠️ **§363：读一侧也改成显式栈，不设深度上限。** 旧版在
+    /// <see cref="JsonObjectMap"/> 的构造里逐键递归调本方法、在 <c>ToClrList</c> 里
+    /// 逐元素递归调本方法，于是 5,000 层的合法 <c>replayState.response</c> 会先撞
+    /// <see cref="StackOverflowException"/>（进程级、不可捕获）——§362 的真入口探针
+    /// 实测过。写一侧 <see cref="ClrJson.ToJson"/> 早在 §224 就是帧栈了，两边现在同形：
+    /// 容器先造好并挂到父槽位，孩子随后逐帧回填，深度只受堆限制，
+    /// 键序与值域分流逐字不变。
+    /// </para>
     /// </remarks>
     internal static object? ToClr(SessionJsonValue value)
     {
         ArgumentNullException.ThrowIfNull(value);
 
-        switch (value)
+        // 显式栈：每一帧是「一个待转换的值 + 把结果写进哪个槽位」。
+        // 容器先造好并挂到父槽位，孩子随后逐帧回填，深度只受堆限制。
+        var pending = new Stack<(SessionJsonValue Source, Action<object?> Assign)>();
+        object? root = null;
+        pending.Push((value, converted => root = converted));
+
+        while (pending.Count > 0)
         {
-            case SessionJsonNull:
-                return null;
-            case SessionJsonBoolean flag:
-                return flag.Value;
-            case SessionJsonString text:
-                return text.Value;
+            var (source, assign) = pending.Pop();
+            switch (source)
+            {
+                case SessionJsonNull:
+                    assign(null);
+                    break;
+                case SessionJsonBoolean flag:
+                    assign(flag.Value);
+                    break;
+                case SessionJsonString text:
+                    assign(text.Value);
+                    break;
 
-            case SessionJsonNumber number when IsSafeInteger(number.Value):
-                return (long)number.Value;
+                case SessionJsonNumber number when IsSafeInteger(number.Value):
+                    assign((long)number.Value);
+                    break;
 
-            case SessionJsonNumber number:
-                return number.Value;
+                case SessionJsonNumber number:
+                    assign(number.Value);
+                    break;
 
-            case SessionJsonArray array:
-                return ToClrList(array);
+                case SessionJsonArray array:
+                {
+                    var items = new List<object?>(array.Items.Count);
+                    for (var index = 0; index < array.Items.Count; index++)
+                    {
+                        items.Add(null);
+                    }
 
-            case SessionJsonObject @object:
-                return new JsonObjectMap(@object);
+                    assign(items);
+                    for (var index = array.Items.Count - 1; index >= 0; index--)
+                    {
+                        var slot = index;
+                        pending.Push((array.Items[slot], converted => items[slot] = converted));
+                    }
 
-            // 值模型的封闭性由它的抽象基类保证；走到这里说明以后加了新 kind。
-            // 猜一个形状写进不透明载荷比直接拒更糟——那一份"猜"会跟着日志走到下一份构建。
-            default:
-                throw new SessionFormatException(
-                    $"unsupported session JSON value kind {value.GetType().Name}");
+                    break;
+                }
+
+                case SessionJsonObject @object:
+                {
+                    var map = new JsonObjectMap(@object);
+                    assign(map);
+                    for (var index = @object.Entries.Count - 1; index >= 0; index--)
+                    {
+                        var slot = index;
+                        pending.Push((@object.Entries[slot].Value,
+                            converted => map.SetValue(slot, converted)));
+                    }
+
+                    break;
+                }
+
+                // 值模型的封闭性由它的抽象基类保证；走到这里说明以后加了新 kind。
+                // 猜一个形状写进不透明载荷比直接拒更糟——那一份"猜"会跟着日志走到下一份构建。
+                default:
+                    throw new SessionFormatException(
+                        $"unsupported session JSON value kind {source.GetType().Name}");
+            }
         }
-    }
 
-    private static List<object?> ToClrList(SessionJsonArray array)
-    {
-        var items = new List<object?>(array.Items.Count);
-        foreach (var item in array.Items)
-        {
-            items.Add(ToClr(item));
-        }
-
-        return items;
+        return root;
     }
 
     /// <summary>把格式层的对象读成**保序**的只读字典。</summary>
@@ -299,6 +340,13 @@ internal static class SessionJsonRead
         private readonly KeyValuePair<string, object?>[] _items;
         private readonly Dictionary<string, int> _positions;
 
+        /// <summary>只搭键与索引；值由 <see cref="ToClr"/> 的显式栈逐格回填。</summary>
+        /// <remarks>
+        /// ⚠️ **§363**：旧版在构造里递归调 <c>ToClr(entry.Value)</c>，于是 5,000 层
+        /// 的合法 <c>replayState.response</c> 会先撞 <c>StackOverflowException</c>
+        /// （进程级、不可捕获）。与写一侧 <see cref="ClrJson.ToJson"/> 一样改成
+        /// 「容器先建、孩子后填」，键序与只读语义都不变。
+        /// </remarks>
         internal JsonObjectMap(SessionJsonObject source)
         {
             ArgumentNullException.ThrowIfNull(source);
@@ -308,10 +356,14 @@ internal static class SessionJsonRead
             for (var index = 0; index < source.Entries.Count; index++)
             {
                 var entry = source.Entries[index];
-                _items[index] = new KeyValuePair<string, object?>(entry.Key, ToClr(entry.Value));
+                _items[index] = new KeyValuePair<string, object?>(entry.Key, null);
                 _positions[entry.Key] = index;
             }
         }
+
+        /// <summary>把某个键的转换结果回填进去（只由 <see cref="ToClr"/> 调用）。</summary>
+        internal void SetValue(int index, object? value) =>
+            _items[index] = new KeyValuePair<string, object?>(_items[index].Key, value);
 
         /// <inheritdoc />
         public int Count => _items.Length;

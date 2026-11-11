@@ -23,6 +23,12 @@ using Dsh.Session.Format;
 /// 既有 <see cref="JsonlGenerationVerificationTests.KeepsCompleteAssistantStreamChecksInCurrentGenerationVerification"/>
 /// 的浅值三支未改。
 /// </para>
+/// <para>
+/// ⚠️ **§363 按实测更正**：下面 T2／T3 里「解码器 `SessionJsonRead.ToClr` 仍是递归、
+/// 5,000 层会栈溢出」的措辞是 §362 时点状态；§363 已把读一侧改成显式栈，
+/// 5,000 层现在能走完整条真入口（见新增的 T4）。旧措辞保留作历史，
+/// 不再作为余账依据（按 §337 只加时效标注、不改写历史措辞）。
+/// </para>
 /// </remarks>
 public sealed class DeepReplayStateVerificationTests
 {
@@ -74,6 +80,24 @@ public sealed class DeepReplayStateVerificationTests
         // 这棵树真的有 256 层（不是被夹具悄悄压平成一个标量）：
         // 两侧各 256 个 `{"n":`，光这一层就有两千余字节。
         Assert.True(verified.Bytes > 256 * 8);
+    }
+
+    /// <summary>§363 / T4：5,000 层树经完整读路径（解码器 + 比较器）仍逐字自洽。</summary>
+    /// <returns>判据的完成。</returns>
+    /// <remarks>
+    /// <b>唯一同时压住两段的判据。</b> §362 时这个深度会先撞
+    /// `SessionJsonRead.ToClr` 的递归栈溢出；§363 改成显式栈后，
+    /// 相等树必须通过、只差最深数值叶子仍必须抛 "replay state disagrees"。
+    /// 只判前半时「解码器把深层压平成 null」也全绿，所以后半不是可有可无的正对照。
+    /// </remarks>
+    [Fact]
+    public async Task AFiveThousandLevelReplayStateSurvivesTheWholeReadPath()
+    {
+        Assert.True((await VerifyAsync(5_000, 7, 7)).Bytes > 0);
+        await DisagreeAsync(5_000, 7, 8);
+
+        // 正对照：浅树相等也通过，钉住不是「只对深树放行」。
+        Assert.True((await VerifyAsync(2, 7, 7)).Bytes > 0);
     }
 
     private static async Task DisagreeAsync(int depth, long sourceLeaf, long streamLeaf)
