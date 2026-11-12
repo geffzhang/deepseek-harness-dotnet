@@ -45619,3 +45619,87 @@ M7（包装解析异常）只红 T43/T44、M8（改 `:1032` 逐字消息）只�
   **投影半边**（现在 `SdkLlmRouteValidator`／`SdkServer` 已给服务层真入口，
   但仍要先解决「投影结果给谁读」的出口，否则还是 §389 的类型面孤岛），
   或 `Dsh.Acp` 工程开工。不要回 inbox／`C239`／`C251`；`N006` 仍需 MSVC 与 exe 宿主两道门。
+
+
+## §397 11 条时点句逐格重判（2026-11-13，用户「继续」）
+
+**选片**：按 §396 下轮主推荐。§395／§396 连着两次证伪旧时点判断
+（§395「本仓没有按 SDK 参数解析并验证路由的入口」、§396「可选注入是过渡落点」），
+按 §198「旧判断被证伪后回头重判它压住的其它族」，把 §395 记下的
+**21 条 `gap` 里 11 条含时点句**全数过完，重点 `C264`（装载层「还没调用它」）与 `C324`（日志接缝）。
+
+**形态**：**只读复核片** —— `src`／`test` 0 改动、零新增判据、不跑变异、不跑整份重跑。
+理由：11 条的**能力缺口都仍在**，且按 §356「输入缺口不硬接」没有一片能落的窄缝
+（详见下表的 `C264` 一行）；按 §383「读数未变不堆时点快照」，`03-acceptance.md`
+只换当前阶段标题、不新增「§397 当前实测」块。
+
+**11 条逐格实测**（不是复述旧 `decision`，每条都回到当前生产代码）：
+| 号 | 时点句 | 当前实测 | 判定 |
+| --- | --- | --- | --- |
+| `C083` | 附件／fs 服务还没移植 | `LlmRuntime.cs:1094` `FileReadPath => null`；两服务 `src` 零命中 | 未过期 |
+| `C115` | 只剩 `BlockEndChunk.Block` | `StreamChunks.cs:191` 仍是 `record BlockEndChunk(int, ContentBlock Block)` | 未过期 |
+| `C119` | typert 没有对应物 | 仅 `SessionStore.cs:207-208`／`AgentContract.cs:102` **注释**；`C081` 仍 `accepted` | 未过期 |
+| `C193` | `INSTALL_ANCHOR` 无 .NET 对应物 | `InstallAnchorSource` 只解 env／参数；`--install-anchor` argv 转换仍缺，零 `Main`／`OutputType=Exe` | 未过期 |
+| `C198` | `#` 无解析器 | `CompatibilityPreflight.cs:431` `if (name.StartsWith('#')) return null` 仍在 | 未过期 |
+| `C220` | 「缺一句 `hostCtx.plugin(...)`」 | `RunProfile.cs:379` `_ = new PluginPackages(hostCtx, composed.Resolution)` **已落**；仍缺 `packageOf`／`replace`／`refresh` | 理由过期 |
+| `C224` | `SchemaMeta` 是 record | `ValidationOptions.cs:101` `public sealed record SchemaMeta` 仍在 | 未过期 |
+| `C264` | 「装载层还没调用 `Parse`」 | `AgentLoop.Plugin` 已落且 callback 调 `Parse`；但 `src` **非注释行** `ctx.Plugin(AgentLoop.Plugin`／`new AgentLoop(` **0 命中**，`BootOptions` 无 agent-loop 配置输入 | 理由过期＋账本自相矛盾 |
+| `C313` | 两个 ptc provider 未移植 | `Dsh.Ptc.Runtime` 只有 3 个抽象文件；`SandboxPolicy` 仍 `object?`，唯一生产者 `PtcRunBridge.cs:185` | 未过期 |
+| `C324` | flight 分支不可达 | `ToolRuntime.cs:919-940` try/catch 全兜成 `DispatchOutcome`；`PtcRunBridge.cs:668-669` 两支都带非 null `Result` | 未过期，守卫已具名 |
+| `C357` | aborted 到达路径不同 | `LlmRuntime.cs:1034-1037` 仍统一收敛成 `FinishChunk(AbortedFinish｜ErrorFinish)` | 未过期 |
+
+⚠️ **两处账本自相矛盾（本片主线索）**：
+1. `C264`：`title` 与 `what` 前半句仍写「装载层还没调用 `Parse`」，
+   但同一条 `what` 末尾【§369 更正】、`decision` 开头「只剩『装载层还没调用它』」
+   与后面【§369 更正】互相打架。逐格拆开后真相是**三层**：
+   `Parse` 有生产**声明侧**调用方（`AgentLoop.Plugin` 的 callback）→
+   真入口只在**测试侧**（`AgentLoopConfigLoadTests.cs` 4 条）→
+   **生产装配零消费者**（`RegistryService.Plugin` 要显式传 `Plugin` 对象，
+   Loader 没有「名字 → `AgentLoop.Plugin`」的注册）。
+   本仓 `Context.Inject`／`Plugin.inject` 机制存在，但 `AgentLoop.Plugin` 刻意不声明 inject，
+   上游 `static inject` 六服务由 Cordis 解析 + `ctx.plugin(AgentLoop, config)` 一步装好工厂仍缺
+   ⇒ `gap` 结论**不变**，理由从「等 B4 装载管线」换成这两条。
+2. `C220`：标题是 §356 时点快照，§370 已落等价物；`RunProfile.cs:373-387` 的注释
+   甚至有**三层时点叠加**（§370 说明 → 早期缺行陈述 → §370 时效标注），按 §337 保留原文、
+   只在差异账写明哪一层有效，不改生产代码。
+
+⚠️ **为什么不落码**：看起来最像空格的是「把 `AgentLoop.Plugin` 接进 `RunProfile.Prepare`」
+（§396 刚做过同类宿主装配根 `SdkServer.CreateHandlers`）。但 `BootOptions` 没有 agent-loop
+配置输入，`src/Dsh.Cli`／`src/Dsh.Boot*` 里 `agentLoop`／`AgentLoopConfig` 零命中 ⇒
+硬接要先造配置来源、再解析六个 `static inject` 依赖，一片过宽且会重蹈
+「只落测试侧真入口」的覆辙；按 §356 不硬接、不写空壳。
+`C324` 那边两道守卫都还在，「这一刻没有落差」⇒ 不硬造假绿判据（§198）。
+
+**账本**：`diff_register.py update` 给 **11 条**逐条追加【§397 复核】
+（`what` 记实测、`decision` 记判定；`title`／`status`／`test` 一字不改，原文按 §337 留历史），
+`render`／`check` 后仍是 **409 条**（21 `gap`／365 `accepted`／23 `resolved`）、硬错误 0；
+`05-roadmap.md` 追加 §397；`03-acceptance.md` 只换第 5 行标题；
+`11-test-baseline.md` 加一条读数不变的只读复核记录；记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **「已收口」要分三层**（声明侧／测试侧真入口／生产装配消费者）——
+§369 只做到前两层；与 §396「依赖倒置 ≠ 没有真消费者」合起来是
+「收口必须落到生产消费者，否则只是把缺口从『没有入口』挪到『入口没人调』」；
+② **账本自相矛盾就是下一条线索**（§198）：`C264` 的前句与更正句、`C220` 的标题与 §370 更正，
+都要按 §337 留历史 + 时效标注，但**不改结论**；
+③ **收族要全数过完**（§198「两次只核一半」）：这次 11 条一条不漏，含 §395 已核的 `C083` 再确认；
+④ **旧理由过时 ≠ 旧结论错**：`C220`／`C264` 两条理由整体换掉，`status` 仍 `gap`；
+⑤ **零引用在这里是真缺口，但要说清缺哪一层**：`src` 非注释行 0 命中 +
+   `RegistryService.Plugin` 的显式传参要求 + `BootOptions` 输入面，三者合起来才成立；
+⑥ **结构恒真先数守卫**：`C324` 具名到 `ToolRuntime.cs:919-940` 与 `PtcRunBridge.cs:668-669`，
+   不把「不可达」写成一句空话。
+
+⚠️ 余账（如实，与 §396 同）：`N016` 余 6 个 handler 业务实现、投影结果与投递、
+`ctx.plugin(LlmDeepSeek)` 动态装载／`LlmDeepSeek` 本体、`AttachmentStore` 本体、
+`subagents` 服务与 `SubagentStopReason`、`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、
+`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、`C239` 永久 `accepted`、
+`C193` B4 argv、i18n／toJSON、Boot.cs 三个输入、终端实机编码验证、
+语法级禁裸 ToString 扫描、跨边界降级记录、B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐 **`durablePromptContent` 的投影半边**——
+  §396 已给出 `SdkServer.CreateHandlers` 这个服务层真入口，
+  但仍须**先解决「投影结果给谁读」的出口**（`SessionPromptAsync` 准入之后依旧 fail-loud），
+  否则就是 §389 判过的类型面孤岛；拆片顺序建议先量 `createUserMessage`／`followup`
+  的本仓等价物与 `messageId` 的消费者，再决定一片能落多宽。
+  备选 **`Dsh.Acp` 工程开工**（0 工程，帧层可复用 `Dsh.Sdk.Protocol`），
+  或逐格重判 `C229`／`C315` 这两条同族时点句（不在 §395 的 11 条清单里）。
+  不要回 inbox／`C239`／`C251`；`C264` 的生产装配点要等 B4 配置输入，别当低成本片。
