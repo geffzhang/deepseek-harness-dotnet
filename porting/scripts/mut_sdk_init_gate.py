@@ -42,7 +42,15 @@ TESTS = {
     "T32": "SdkPromptContentTests.NonCanonicalBase64IsRejectedBeforeAnyStoreCall",
     "T33": "SdkPromptContentTests.AnInlineImageWithNoAttachmentStoreUsesTheUpstreamMessage",
     "T34": "SdkPromptContentTests.AStoreFailureIsPropagatedWithoutWrapping",
+    "T35": "SdkInitializeRouteTests.TheRouteValidatorReceivesEveryInitializeFieldBeforeTheSnapshot",
+    "T36": "SdkInitializeRouteTests.AFailedRouteValidationRejectsWithoutWritingTheSnapshot",
+    "T37": "SdkInitializeRouteTests.APromptAfterAFailedHandshakeStillHitsTheInitializationGate",
+    "T38": "SdkInitializeRouteTests.AValidatorFailureIsPropagatedVerbatimFromBothSyncAndAsyncBoundaries",
+    "T39": "SdkInitializeRouteTests.TheValidatorRunsExactlyOnceBeforeAnySnapshotIsWritten",
 }
+# ⚠️ 【§395】TESTS 扩到 17 条（SdkInitializeRouteTests 五条），
+# 还原基线 `Total: 12` → `Total: 17`；新增判据带来的稳定 collateral
+# 按 §198 逐条点名补进各变异的 expected，不冒充窄证据。
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -70,7 +78,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M1",
         'throw new InvalidOperationException("SDK server is not initialized");',
         'throw new InvalidOperationException("SDK server is not ready");',
-        {"T27", "T29", "T33"},
+        {"T27", "T29", "T33", "T37"},
     ),
     (
         # M2 整段废掉闸门：未初始化档五格变成 not implemented。
@@ -83,7 +91,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     {
         // MUTATION: gate disabled.
     }""",
-        {"T27", "T29", "T33"},
+        {"T27", "T29", "T33", "T37"},
     ),
     (
         # M3 顺手给 shutdown 补一道闸门：上游 shutdown() 明确没有门，
@@ -128,7 +136,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M6",
         "        if (!Initialized)",
         "        if (Initialized)",
-        {"T26", "T27", "T28", "T29", "T30", "T31", "T32", "T33", "T34"},
+        {"T26", "T27", "T28", "T29", "T30", "T31", "T32", "T33", "T34", "T37"},
     ),
 ]
 
@@ -218,7 +226,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 12" in restore_output
+        and "Total: 17" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

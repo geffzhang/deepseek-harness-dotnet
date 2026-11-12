@@ -53,7 +53,15 @@ TESTS = {
     "T32": "SdkPromptContentTests.NonCanonicalBase64IsRejectedBeforeAnyStoreCall",
     "T33": "SdkPromptContentTests.AnInlineImageWithNoAttachmentStoreUsesTheUpstreamMessage",
     "T34": "SdkPromptContentTests.AStoreFailureIsPropagatedWithoutWrapping",
+    "T35": "SdkInitializeRouteTests.TheRouteValidatorReceivesEveryInitializeFieldBeforeTheSnapshot",
+    "T36": "SdkInitializeRouteTests.AFailedRouteValidationRejectsWithoutWritingTheSnapshot",
+    "T37": "SdkInitializeRouteTests.APromptAfterAFailedHandshakeStillHitsTheInitializationGate",
+    "T38": "SdkInitializeRouteTests.AValidatorFailureIsPropagatedVerbatimFromBothSyncAndAsyncBoundaries",
+    "T39": "SdkInitializeRouteTests.TheValidatorRunsExactlyOnceBeforeAnySnapshotIsWritten",
 }
+# ⚠️ 【§395】TESTS 扩到 17 条（SdkInitializeRouteTests 五条），
+# 还原基线 `Total: 12` → `Total: 17`；新增判据带来的稳定 collateral
+# 按 §198 逐条点名补进各变异的 expected，不冒充窄证据。
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -100,7 +108,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M6",
         '        var cwd = Path.GetFullPath(RequiredString(parameters, "cwd"));',
         '        var cwd = RequiredString(parameters, "cwd");',
-        {"T25", "T28"},
+        {"T25", "T28", "T35"},
     ),
     (
         # ⚠️ 【§394】一个未实现 handler 改成静默成功（其余五格仍 fail-loud）。
@@ -200,7 +208,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 12" in restore_output
+        and "Total: 17" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

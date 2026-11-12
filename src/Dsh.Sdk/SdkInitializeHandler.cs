@@ -52,6 +52,15 @@ namespace Dsh.Sdk;
 /// 六个 handler 的业务实现与 `durablePromptContent` 的投影结果仍是 `N016` 的 `gap`。
 /// 上游 `server.spec.ts:385` 承认「准入是异步边界、之后仍可能失败」，不是虚构情形。
 /// </para>
+/// <para>
+/// ⚠️ **【§395 时效标注】`initialize` 现在有了 B 半边**：在写配置快照与置
+/// `Initialized` **之前**，先按上游 `:170-181` 的顺序把路由交给可选的
+/// <see cref="ISdkRouteValidator"/> 校验；校验失败时异常原样成为 `-32603`、
+/// 快照不写、后续 `session/prompt` 仍被 §393 闸门挡住
+/// （`server.spec.ts:1083` 第二段一比一）。§391 记的「B 半边留 `gap`」
+/// 由此部分兑现；`ctx.plugin(LlmDeepSeek)` 动态装载与 `LlmRuntime` 真接线
+/// 仍是 `N016` 的 `gap`，形状差见 `N018`。
+/// </para>
 /// </remarks>
 public sealed class SdkInitializeHandler : ISdkRequestHandlers
 {
@@ -65,9 +74,19 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     private const long MaxSafeInteger = 9007199254740991L;
 
     private readonly ISdkImageStore? _imageStore;
+    private readonly ISdkRouteValidator? _routeValidator;
 
-    /// <summary>注入附件存储；省略时内联图片按上游 `:364` 拒绝（不是静默跳过）。</summary>
-    public SdkInitializeHandler(ISdkImageStore? imageStore = null) => _imageStore = imageStore;
+    /// <summary>
+    /// 注入附件存储与路由校验器；两者都可选，省略时分别按上游 `:364` 拒绝内联图片、
+    /// 跳过路由校验（§395 的过渡落点，见 <see cref="ISdkRouteValidator"/>）。
+    /// </summary>
+    public SdkInitializeHandler(
+        ISdkImageStore? imageStore = null,
+        ISdkRouteValidator? routeValidator = null)
+    {
+        _imageStore = imageStore;
+        _routeValidator = routeValidator;
+    }
 
     private string _cwd = string.Empty;
     private string _provider = string.Empty;
@@ -83,7 +102,7 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         new(_cwd, _provider, _model, _reasoningEffort, _maxTokens);
 
     /// <inheritdoc />
-    public Task<JsonNode?> InitializeAsync(JsonObject parameters)
+    public async Task<JsonNode?> InitializeAsync(JsonObject parameters)
     {
         // 上游 :156-159：`reasoningEffort` 缺省合法，给了就必须是非空字符串。
         string? reasoningEffort = null;
@@ -120,6 +139,15 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         var provider = RequiredString(parameters, "provider");
         var model = RequiredString(parameters, "model");
 
+        // 上游 :170-181：先解析并校验精确路由，**再**写配置快照与置 Initialized。
+        // 校验失败时异常由帧层原样写成 -32603，快照一个字段都不写
+        // （server.spec.ts:1083 / :1152 的 sessions.size === 0 等价后果）。
+        if (_routeValidator is not null)
+        {
+            await _routeValidator.ValidateAsync(
+                new SdkInitializeRoute(cwd, provider, model, reasoningEffort, maxTokens));
+        }
+
         _cwd = cwd;
         _provider = provider;
         _model = model;
@@ -127,14 +155,14 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         _maxTokens = maxTokens;
         Initialized = true;
 
-        return Task.FromResult<JsonNode?>(new JsonObject
+        return new JsonObject
         {
             ["serverInfo"] = new JsonObject
             {
                 ["name"] = ServerName,
                 ["version"] = ServerVersion,
             },
-        });
+        };
     }
 
     private static string RequiredString(JsonObject parameters, string key) =>

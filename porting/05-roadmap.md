@@ -45405,3 +45405,114 @@ image admission` 本身就承认「准入是异步边界、之后仍可能失败
   ⚠️ 仍不要造投递路径：`createUserMessage`／`followup` 与 session 注册表一起量。
   备选 `Dsh.Acp` 工程开工（但先找有真消费者的落点）或 `session/wait` 未知会话一格。
   不要回 inbox／`C239`／`C251`；`N006` 仍需 MSVC 与 exe 宿主两道门。
+
+## §395 `initialize` B 半边：路由校验与状态回滚（2026-11-13，用户「继续」）
+
+**选片（先推翻上一轮主推荐）**。§394 收尾主推荐「落 `durablePromptContent` 的投影半边」。
+⚠️ 只读复核发现它有**结构性障碍**：`AdmitAsync` 目前返回 `Task`（无值），
+`SessionPromptAsync` 在准入后照旧 fail-loud；只把 store 改成返回有序 refs、让
+`AdmitAsync` 返回投影后的 `ContentBlock[]`，这个返回值**在本仓没有任何消费者**，
+判据只能直接读它 ⇒ 正是 §389 判过的「类型面孤岛／结构恒真的死断言」。
+要给它出口必须同时造 `UserMessage` + `ISdkPromptSink` + 返回 `messageId`，
+还要引 `Dsh.Ai`、重判 `C068`，一片过宽 ⇒ 按 §198 换族。
+
+**旧判断被证伪（§198「回头重判它压住的其它族」）**。§391 写：
+「本仓虽有 `LlmRuntime`，但『按 SDK 参数解析并验证一条可用路由』这条入口尚未落地」。
+逐行量 `src/Dsh.Llm/LlmRuntime.cs` 后确认**该入口已完整落地**：
+- `:664` `ResolveCallConfigAsync(LlmCallConfig)` → `Registration(provider)`；
+- `:219` `Registration` 缺适配器抛 `no adapter registered for provider "X"`（上游 `:1172`）；
+- `:523` `ResolveModelInfoAsync` → adapter `ResolveModelAsync`，`model unavailable: X/Y` 原样透传（上游 `:1083`）；
+- `:710` `ResolveCallWithInfo` 抛 `does not support reasoning effort "X"`（上游 `:1152`）。
+`Dsh.Llm.Tests/CallConfigResolutionTests.cs` 的 16 条是**单元判据**，
+SDK wire 真入口零命中 ⇒ 按 §198「单元判据 ≠ 入口判据」这是空格。
+- ⚠️ **回头扫压住的其它族**：扫 21 条 `gap` 中含「尚未／没有／零命中／未落地」的
+  11 条时点句，本轮逐格复核 `C083`（`LlmRuntime.cs:1094` 的 `FileReadPath` 仍是 `=> null`，
+  结论**未过期**）；其余 `C115`／`C119`／`C193`／`C198`／`C220`／`C224`／`C264`／
+  `C313`／`C324`／`C357` 多数已有 §375/§379 复核，本片**不预先改结论**，留作下轮逐格重判。
+
+**上游依据**：`server.ts:155-189`（校验顺序：线边界参数 → `cwd`/provider/model →
+`hasAdapterFor` → `ctx.plugin(LlmDeepSeek)` → `llm.resolveCallConfig` → **写状态** →
+置 `initialized`）、`server.spec.ts:1083`（不可用精确模型 + 之后 prompt 仍
+`SDK server is not initialized` + `sessions.size === 0`）、`:1152`（不支持的 effort）、
+`:1172`（LLM 服务缺席时 `hasAdapterFor === false`）。
+
+**落码（`src/Dsh.Sdk`，`slnx` 仍 97，零新增工程引用）**：
+- 新建 `SdkRouteValidator.cs`：`ISdkRouteValidator.ValidateAsync(SdkInitializeRoute)`
+  依赖倒置接缝，**复用** §391 已有的 `SdkInitializeRoute`，不造新 DTO。
+- `SdkInitializeHandler` 加第二个可选构造参数；`InitializeAsync` 改 `async`，
+  在 `_cwd = ...`／`Initialized = true` **之前** `await` 校验；异常由帧层
+  `WriteError(id, -32603, error.Message)` 原样透传，不包装不吞。
+- ⚠️ **过渡落点**：校验器可选、缺省跳过（既有 12 条判据都走无校验器档，
+  断言逐字不改）。这不等于「校验可以永远缺席」：真接线片要改成必需并按
+  上游 `:364` 的 fail-loud 模式处理缺席。形状差与迁移条件见 `N018`。
+
+**判据（`SdkInitializeRouteTests.cs` 5 条，12 → 17）**，全部走帧层真入口：
+- T35 校验器收到五字段逐位（含 `Path.GetFullPath` 归一），缺省／显式两档各自跑完对比；
+- T36 三档失败消息逐字 + `-32603` + 回滚 + 关故障后成功正对照；
+- T37 失败后 `session/prompt` 仍被 §393 闸门挡住（上游 `:1083` 第二段一比一），
+  随后成功 initialize 同一条 prompt 方向反转到 fail-loud；
+- T38 同步抛 / `await Task.Yield()` 后抛两档，消息逐字、不包装；
+- T39 `TaskCompletionSource` 闸门：校验器已进入而快照未写，放行后恰好调用一次。
+⚠️ **判重**：`SdkInitializationGateTests` 已判「Route 出厂形状／初始化档逐位」，
+§391 已判「线边界校验失败不写快照」⇒ 不把回滚当新格虚增报数，
+只在 T36 里作为等价后果顺带钉一次。
+
+**变异（四部脚本各管各的落点）**：
+- 新建 `mut_sdk_route.py`（8 条，单文件、`Total: 17`）：M1 不校验、M2 校验挪到写状态之后、
+  M3 吞异常、M4 漏传两字段、M5 校验两次、M6 包装异常、M7 不等待校验、M8 丢 cwd 归一。
+  首轮 4 条偏差按 §198 逐条按实测收口：M3/M4 的 T39 绿（它们不碰闸门顺序／不读这两字段）、
+  M5 的 T38 绿（校验器每档第一次就抛，第二次根本没跑到）、
+  M8 稳定 collateral T28（§393 初始化档也逐字钉 `Path.GetFullPath(".")`）
+  ⇒ 第二轮 `RED=8 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原 `17/0/0`。
+- ⚠️ **四部脚本对齐 17 条基线**（第四次同族坑）：三部既有的 `TESTS` 扩到十七条、
+  `Total: 12` → `17`；按实测点名补 collateral ——
+  `mut_sdk_prompt_content.py` M2 补 T37、`mut_sdk_init_gate.py` M1/M2/M6 补 T37、
+  `mut_sdk_initialize.py` M6 补 T35。复跑后 9／6／7 条**首轮即 `ALL DISCRIMINATING`**。
+
+**第 259 次整份**：GA SDK `11.0.100` 下先 `dotnet build-server shutdown` 再全量冷构建
+**0 警告 0 错误**（3 分 57 秒）。⚠️ 首跑 `dsh-tests-259.log` 因沙箱重试被跑了**两遍**
+（100 行，两遍逐格一致、均全绿），按 `report_196.py`「同一工程取最后一次」判读有效，
+但为口径干净另跑 **`dsh-tests-259b.log`**（50 行、无红格）作正式读数：
+**48 工程 `6230` / 5 / 0（总 `6235`）**，与第 258 次逐格对撞 **`changed count: 1`**
+（`Dsh.Sdk.Tests` 12 → 17），其余 47 格逐位保持。本轮无 C294 偶发。
+`Dsh.Architecture.Tests` 34/0/0；`diff_register.py check` **408 条**／硬错误 0。
+
+**账本**：新增 **`N018` `accepted`** 记 SDK 路由校验形状差（407 → **408 条**，
+21 `gap`／364 `accepted`／23 `resolved`）；`N016` 追加【§395 复核】把
+「`initialize` B 半边」**部分收窄**（线边界契约落地，`LlmRuntime` 真接线与
+`ctx.plugin(LlmDeepSeek)` 动态装载仍 gap），`status` **保持 `gap`**。
+`11-test-baseline.md` 加 17/0 行 + 第 259 次记录（含双遍留证与 `259b` 作数）；
+`03-acceptance.md` 换标题 + 新增「§395 当前实测」块（读数 6,230 → 6,235）；
+`05-roadmap.md` 追加本章；记忆状态段与当日日记 `2026-11-13.md` 刷写。
+
+⚠️ **沉淀判据**：
+① **探针要敢推翻上一轮的主推荐**：「让 store 返回 refs」听着顺，但返回值没有消费者时
+   就是类型面孤岛；先问「这一刻有没有真入口后果」再决定落不落；
+② **旧判断被证伪后按 §198 回头重判同族**：§391 的「`LlmRuntime` 没有入口」压住了
+   三条上游判据与一整片，量代码比读账本可靠；
+③ **依赖倒置 + 可选注入 + 缺省跳过**能让既有 12 条判据一条不改，但要在账本写明
+   「过渡落点」与迁移条件，别让「可选」变成永久静默降级；
+④ **显式位／显式校验都要按两档各自跑完**（缺省 vs 显式、同步抛 vs 异步抛）；
+⑤ **判重不虚增报数**：Route 出厂形状与「失败不写快照」已被判过，只作等价后果顺带钉；
+⑥ **新增判据第四次顶出旧变异脚本**：`Total`／`TESTS`／`expected` 全是迁移面，
+   稳定 collateral 逐条点名补；「校验第一次就抛」这类路径要让实测说话，不硬猜；
+⑦ **沙箱重试让整份日志跑两遍**：按 `report_196.py` 口径有效，但正式读数另跑一份
+   干净的 50 行日志，留证而不猜。
+
+⚠️ 余账（如实）：`N016` 余 **6 个 handler 业务实现**、`durablePromptContent` 投影结果
+与 `createUserMessage`／`followup` 投递、`ctx.plugin(LlmDeepSeek)` 动态装载与
+`LlmRuntime` 真接线（`N018`）、`AttachmentStore` 本体（`validateImage`／`saveImage`／
+规范化／`readImage`）、`subagents` 服务与 `SubagentStopReason`、`types.ts` 18 类型、
+**`Dsh.Acp` 0 工程**、`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、
+21 条 `gap`（其中 11 条含时点句待逐格重判）、`C239` 永久 `accepted`、`C193` B4 argv、
+i18n／toJSON、`Boot.cs` 三个输入、终端实机编码验证、语法级禁裸 ToString 扫描、
+跨边界降级记录、B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐 **把 `ISdkRouteValidator` 真接到 `LlmRuntime`**
+  （`Context` + `ResolveCallConfigAsync` + `ScriptedAdapter` 夹具；把可选注入改成必需，
+  并补上游 `:1172`「LLM 服务缺席」一格的等价后果）⇒ 需要先量
+  `test/Dsh.Llm.Tests` 的 `LlmFixture`／`ScriptedAdapter` 能否跨工程复用
+  （记忆里记过「`ScriptedAdapter` 私有嵌套类」是编译坑），以及给 `Dsh.Sdk` 加
+  `Dsh.Llm`／`Dsh.Cordis`／`Dsh.Ai` 三个引用后的护栏影响。
+  备选逐格重判 11 条时点句（`C264`「装载层还没调用它」、`C324` 日志接缝最可疑），
+  或 `durablePromptContent` 投影半边（仍须先解决出口问题）。
+  不要回 inbox／`C239`／`C251`；`N006` 仍需 MSVC 与 exe 宿主两道门。
