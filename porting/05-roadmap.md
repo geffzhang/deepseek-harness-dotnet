@@ -44629,3 +44629,91 @@ M5 单独钉住「写失败清在途条目」。
   下一阶段该转 `types.ts` 的词表（要等 `dsh-llm`／`dsh-session`／`dsh-subagent`
   输入缺口）或 `Dsh.Sdk` 服务层，别再回 inbox／`C239`／`C251`；
   `N006` 仍需先解决 MSVC 环境与 exe 宿主两道门，别当低成本验证片。
+
+
+## §388 —— 响应帧侧最后一族：structured data / fallback / 未知 id（补判据片，`src` 0 改动）
+
+**选片与判重**。§387 收尾主推荐「收掉响应帧侧最后一族 `:86`/`:285`/`:298`
+（共用 `HandleIncomingResponse`，可从写出的请求帧取 id 造任意错误/成功响应，不需要新夹具）」。
+只读探针复核：
+① 上游 `:86` 从 `bToA` 拿到请求帧的 id，回一条
+`error: { code: 7, message: 'structured', data: { detail: 'x' } }`，
+判 `JsonRpcResponseError` 的 `code`/`message`/`data` 三项；
+`:285` 回 `error: {}`，只判拒绝消息是 `JSON-RPC error`；
+`:298` 喂 `id: "unknown"` 的响应、sleep 10ms、close —— **整条 `it` 一个断言都没有**；
+② 本仓 `HandleIncomingResponse` 已把 `Remove(IdKey(id))`、`ErrorCode`、
+`ErrorMessage`、`error["data"]?.DeepClone()` 一比一实现；
+③ 既有 14 条判据里只有 §385 的 T2/T3 碰过 `Code`/`Message`（`-32603`/`-32601`），
+没一条碰过结构化 `data`、字段缺省 fallback、未知 id ⇒ 三格都是空格；
+④ 本片 `src` 0 改动，行为早已落地，补的是观察点。
+
+⚠️ **上游的死 `it` 不能照抄**。`:298` 只判「不炸」，把整条分发废掉也全绿。
+按 §198「结构恒真 ≠ 没得判 / 先问裸夹具会不会也绿」改成三个有牙齿的后果：
+发一条真请求 → 喂未知 id 响应 → 判请求**未完成**且 `PendingRequestCount` **仍为 1**
+（在途条目没被认领/删除）→ 再喂真 id 响应 → 判同一条请求**仍能结算**。
+后一半同时是成功路径正对照，证明未知响应没有污染分发。
+
+**判据（`JsonRpcResponseFrameTests.cs`，3 条 `[Fact]`，14 → 17）**：
+- T15 `:86` —— `code: 7` / `message: "structured"` / `data` 逐字
+  `{"detail":"x"}` 全数保住，并判在途清零；
+- T16 `:285` —— `error: {}` 时 `Code` 无值、`Message == "JSON-RPC error"`、`Data` 为 null；
+  另配字段齐全的双向正对照（`code: 9` / `message: "real"` 走真实值而不是 fallback）；
+- T17 `:298` —— 如上，未知 id 不认领、真 id 仍能结算。
+
+**变异与一处稳定 collateral 的收窄**：`porting/scripts/mut_sdk_protocol_response.py`
+5 条，跑整个测试工程（17 条）、`[FAIL]` 未映射全名计入 `extra`。
+首轮 **M1 同时红 T15/T16**：T16 的双向正对照初版把 `data` 也钉了，
+于是「丢掉 `error["data"]`」这一条变异碰到了两格 —— 这是**稳定 collateral**，
+不是偶发红。按 §198「观察点按格拆、不重复钉」把 `data` 交回 `:86` 独占，
+T16 正对照只比 `code`/`message` 并加 `Assert.Null(second.Data)`，
+第二轮 `RED=5 GREEN=0 OTHER=0 ALL DISCRIMINATING`，逐条 `missed=[] extra=[]`，
+还原后 `17/0/0`。M4/M5 是同一个「认领在途条目」落点的两个互补方向
+（误认领一个在途条目 / 把在途表全清掉），都只红 T17；
+M3 把 code 缺省从 `null` 改成 `0`，因 T2/T3/T15 的 code 都走非缺省分支，只红 T16。
+
+**验证**：GA SDK `11.0.100` 下 `build-server shutdown` +
+`dotnet build Dsh.slnx --nologo --no-incremental` ⇒ **0 警告 0 错误**（5 分 11 秒）；
+`git diff -- src` 为空。**第 253 次整份**：47 工程逐工程直接跑 exe、
+**`6208` 通过 / 5 跳过 / 0 失败（总计 `6213`）**，逐行相加＝合计；与第 252 次
+`dsh-tests-252.log` 逐格 **`changed count 1`** —— 唯一变化格
+`Dsh.Sdk.Protocol.Tests` **14 → 17**，其余 46 格逐位保持。首跑即全绿、无 C294 偶发；
+`NO-SUMMARY(exit=2)` 两格按口径不计红；后台通知 `failed with exit code 0`
+仍是误报，按 `RUN_EXIT=0`／`done` 判读。
+
+**账本**：`diff_register.py update N015` 追加【§388 复核／收口】
+（余账 5 → 2、死 `it` 改钉、collateral 收窄、三格与 5 条变异落点），`render` 重渲染；
+**差异账零新增号，仍 405 条**（20 `gap`／362 `accepted`／23 `resolved`）。
+`11-test-baseline.md` 表头加 `| 17 | 0 | Dsh.Sdk.Protocol.Tests ...` 一行
+（同名第一行原则）+ 第 253 次记录；`03-acceptance.md` 换第 5 行标题并新增
+「§388 当前实测」块（读数 6,210 → 6,213）；`05-roadmap.md` 追加本章节；
+记忆状态段与当日日记刷写。
+
+⚠️ **阶段结论**：上游 19 个 `it` 已落 **17** 格，剩下 `:105`/`:273` 两条
+「非 Error 抛值」在 C# 没有对应物（JS 能 `throw 'string'`，本仓只能抛 `Exception`），
+按 `N015` 形状差永久留账、不硬造判据 ⇒ **`transport.spec.ts` 的可落判据到此齐了**。
+四片（§385–§388）从零把 B5 帧层做成 1 个 src 工程 + 1 个测试工程 / 17 条判据，
+`Dsh.slnx` 93 → 95；但 `types.ts` 与 `Dsh.Sdk`／`Dsh.Acp` 服务层仍是 0 工程。
+
+⚠️ **本片留下的判据**：
+① **上游没有断言的 `it` 照抄就是死判据**（`:298` 只判「不炸」；
+   改钉「在途条目没被认领 + 真响应仍能结算」这种有牙齿的等价后果）；
+② **同一个观察点不要跨格重复钉**（T16 正对照连 `data` 一起钉 ⇒
+   「丢 data」变异稳定 collateral 两格；按格拆开才恢复窄判别性 ——
+   稳定 collateral 要收窄落点，不是补 `COLLATERAL` 了事）；
+③ **三格共用一个生产落点时，从写出的帧取 id 造响应**即可，不必新增夹具；
+④ **补判据片（`src` 0 改动）照样要变异证明牙齿**，四片连续验证；
+⑤ **同一落点两个方向的互补改写仍是最窄证据**（M4 误认领 / M5 清表）。
+
+⚠️ 余账（如实）：`transport.spec.ts` 余 **2** 个 `it`，均为 C# 无对应物的形状差
+（`:105`/`:273`）；`types.ts` 与 `Dsh.Sdk`／`Dsh.Acp` 服务层；`N006` Native AOT
+真发布构建；20 条 `gap`；`C239` 永久 `accepted`；`C193` B4 argv；
+`i18n`／`toJSON`、`Boot.cs` 三个输入、终端实机编码验证、
+语法级禁裸 ToString 扫描、跨边界降级记录；B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：帧层已无可独立补的空格，主推荐做**只读探针片**转
+  **B5 第二步**：逐格量 `packages/sdk/protocol/src/types.ts`（153 行）的依赖面，
+  与 `Dsh.Llm`／`Dsh.Session`／`Dsh.Subagent` 已有词表对照，按 §356
+  「输入缺口不硬接」判定哪些类型能独立成片、哪些必须等业务模块；
+  探针结论再决定是落 `Dsh.Sdk.Protocol` 的类型面还是直接开 `Dsh.Sdk` 服务层。
+  备选是回到 20 条 `gap` 按 §198 重判旧判断，但既有模块找空格已走到底，别硬凑；
+  `N006` 仍需先解决 MSVC 环境与 exe 宿主两道门，别当低成本验证片；
+  不要回 inbox／`C239`／`C251`。
