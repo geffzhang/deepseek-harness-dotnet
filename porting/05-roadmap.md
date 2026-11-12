@@ -44828,3 +44828,130 @@ spec 合计 server **2,406 行** + client **1,619 行** = **4,025 行**
   与本仓 43 工程逐格对应，判能否落最小骨架）；备选 `types.ts` 的封闭联合
   窄缝（要接受无消费者）；不要一次落 18 个 DTO；不要回 inbox／`C239`／`C251`；
   `N006` 仍需先解决 MSVC 环境与 exe 宿主两道门，别当低成本验证片。
+
+
+## §390 —— SDK 方法分发骨架：`handleRequest` 的线协议契约（落码片，零新建工程）
+
+**为什么不是第二片只读片**。§389 收尾主推荐「`Dsh.Sdk` 服务层先做只读侦察，
+逐格量 11 个 import 与本仓能力对应，再判能否落最小骨架」。本片严格按提示先探针，
+但探针结果**找到了一个能独立成片、且有真入口判据的窄缝**，于是直接落码 ——
+按 §198「探针先于判据」，探针的结论决定片的形态，不是预告了只读就必须交只读。
+
+**逐格量服务层输入面**。上游 `packages/sdk/server/src/server.ts` 425 行 /
+`index.ts` 101 行 / `client/src/*.ts` 1,241 行；`server.ts` import 11 个包：
+`cordis`、`node:path`、`dsh-brand`、`dsh-agent`、`dsh-attachment`、`dsh-llm`、
+`dsh-scope`、`dsh-session`、`dsh-working-directory`（空 import）、
+`dsh-subagent`、`dsh-llm-deepseek-api-key`、`dsh-sdk-protocol`。
+对照本仓 43 个 src 工程：
+- `Context` / `Get<T>` / `Provide` → `Dsh.Cordis/Context.cs:202/:307` ✓
+- `Agent` / `AgentHandle` → `Dsh.AgentLoop/AgentFactory.cs` 等 ✓
+- `ReasoningEffortId` / `ContentBlock` / `createUserMessage` / `LlmRuntime`
+  → `Dsh.Ai/Ids.cs`、`Dsh.Ai/ContentBlocks.cs`、`Dsh.Ai/Messages.cs`、
+  `Dsh.Llm/LlmRuntime.cs` ✓
+- `admitEncodedImages` / `EncodedImageAttachment` → `Dsh.Ai/Attachments.cs` ✓
+- `carrierKeyOf` / `Scoped` → `Dsh.Scope` ✓
+- `SessionId` / `SessionLogOffset` → `Dsh.Session/SessionIds.cs` ✓
+- `workingDirectory` → `Dsh.HomePaths` / `Dsh.Infra` / `Dsh.Tools` ✓
+- **`SubagentRuntime` / `SubagentRunEndInfo` → 全仓零命中**（唯一明确硬缺口，
+  与 §389 的 `SubagentStopReason` 同一族）。
+- `brandString` 字面量零命中，但 `Dsh.Ai/Ids.cs` 已有 brand id 模式（形状待核）。
+
+⇒ 能力面比 §389 预估的乐观，但 `HarnessSdkJsonRpcServer` 构造要订阅 5 条事件、
+`initialize` 要 `ctx.plugin(LlmDeepSeek)` + `llm.resolveCallConfig`、
+`prompt` 要 `createUserMessage` + `agent.followup`、
+`wait` 要 `whenIdle` + `subagents.waitForChildren`、
+`shutdown` 要 `drainDescendants` —— **整类硬接会一次踩多个 §356 缺口**，
+按纪律不搬。
+
+**改落哪一格**：`:343-377` 的 `handleRequest`。它只碰 `method` 字符串、
+`params` 对象和七个成员方法，是**线协议契约**（客户端按这些 method 名发请求），
+属于协议层；具体 handler 才是服务层。⇒ 落在 `Dsh.Sdk.Protocol` 工程，
+新增 `SdkRequestDispatcher.cs`：
+- `SdkRequestDispatcher.HandleAsync(string method, JsonObject? parameters)`，
+  七格 `switch` + 三条参数校验，未知方法抛
+  `unknown DeepSeek Harness SDK runtime method: {method}`；
+- `ISdkRequestHandlers` 七个委托方法做依赖倒置，`Dsh.Sdk` 服务层日后实现即可；
+- 参数用 `JsonObject` 承接，**不落 `types.ts` 的 18 个 DTO**（§389 已判过
+  「没有消费者的纯声明 DTO 是死判据温床」）；
+- 零 `ProjectReference`、零新建工程 ⇒ `slnx` 仍 **95**，
+  架构护栏装载集合不变（§385 的 `GuardInventoryTests` 不需要再动）。
+
+⚠️ 逐格照上游的**校验强度差异**（属性组合不是固定单点）：
+`session/resume` 与 working-directory 两格的 `sessionId` 必须**非空**字符串；
+`session/wait` 的 `sessionId` 只要求是字符串（`typeof` 检查，空串合法）；
+working-directory `set` 的 `path` 只要求是字符串（空串合法）；
+`initialize` / `session/prompt` 在这一层不校验，原样把 params 交给 handler。
+
+**判据（`SdkRequestDispatcherTests.cs`，5 条 `[Fact]`，17 → 22）**。
+关键：**全部走真入口** —— `JsonRpcLineTransport.OnRequest` → `SdkRequestDispatcher`
+→ recording 委托，校验失败由帧层写成 `-32603` 错误帧。
+判据因此能同时钉错误码、消息逐字、以及「委托根本没被调用」，
+不是只判「抛了异常」的单元测试（§198「单元判据 ≠ 入口判据」）：
+- T18 七个方法逐趟帧层往返，`Handlers.Calls` 逐位相等（含 `set|main|/tmp`）；
+- T19 resume 空串 / 数字两档被拒 + 零委托调用 + 合法 id 成功路径正对照；
+- T20 wait 数字被拒、空串被允许（与 T19 形成「非空 vs 只判 typeof」的双向档位）；
+- T21 working-directory `get` 不需 path、`set` 缺 path 被拒、
+  `sessionId` 共用非空校验、`path` 空串合法；
+- T22 未知方法消息逐字 + 零委托调用 + 随后已知方法仍能结算。
+
+**变异**：`porting/scripts/mut_sdk_dispatcher.py` 8 条，跑整个工程（22 条）、
+`[FAIL]` 未映射全名计入 `extra`。首轮 **M5 稳定 collateral T18**：
+把 `path` 恒置空会同时让 T18 的路由串 `set|main|/tmp` 错位。
+按 §198 收窄落点 —— 改成「只在 `args["path"] is null` 时兜底，
+有 path 时仍读真实值」，T21 的「缺 path 被拒」仍红、T18 逐位路由保持绿。
+第二轮 `RED=8 GREEN=0 OTHER=0 ALL DISCRIMINATING`，逐条 `missed=[] extra=[]`，
+还原后 `22/0/0`。M2/M4 是 `RequiredNonEmpty` ↔ `RequiredString` 的互补方向，
+M7/M8 是未知方法改字面量 / 反而路由到 shutdown 的互补方向。
+
+**验证与偶发红处置**：GA SDK `11.0.100` 下 `build-server shutdown` +
+`dotnet build Dsh.slnx --nologo --no-incremental` ⇒ **0 警告 0 错误**（6 分 03 秒）。
+第 254 次首跑 `dsh-tests-254.log` 的 `Dsh.AtomicWrite.Tests`
+报 `34 / Failed: 1 / Skipped: 2` ⇒ 按 §252 **不 A/B 不归因、保留首跑日志**，
+单格连跑四次全绿（`34 / 0 / 2`），整份自愈重跑 **`dsh-tests-254b.log`** 全绿
+才作数：**47 工程 `6213` 通过 / 5 跳过 / 0 失败（总计 `6218`）**，
+逐行相加＝合计；与第 253 次逐格 **`changed count 1`** —— 唯一变化格
+`Dsh.Sdk.Protocol.Tests` **17 → 22**，其余 46 格逐位保持。
+⚠️ 首跑红单的原始输出被后续工程覆盖（`run_tests_exe_196.py` 只把汇总行写进
+TSV，正是 §228 记过的坑），如实记为偶发、不硬猜原因。
+`NO-SUMMARY(exit=2)` 两格按口径不计红；后台通知 `failed with exit code 0`
+仍是误报，按 `RUN_EXIT=0`／`done` 判读。
+
+**账本**：新增差异号 **`N016`（`gap`）** 记「七个真实业务 handler 未落地」
+（上游是类内成员方法、本仓是注入委托；并附 `plugin-shape.spec.ts` 的
+`unwrapExports` 形状差按 `C036`/`C050` 留账、不硬接）⇒ 差异账 405 → **406 条**
+（21 `gap`／362 `accepted`／23 `resolved`），`diff_register.py render` 重渲染。
+`11-test-baseline.md` 表头加 `| 22 | 0 | Dsh.Sdk.Protocol.Tests ...` 一行
+（同名第一行原则）+ 第 254 次记录（含偶发红处置）；
+`03-acceptance.md` 换第 5 行标题并新增「§390 当前实测」块
+（读数 6,213 → 6,218 且差异号变了，§388 块已不逐字准确；
+§389 只读片读数未变按 §383 未加块）；`05-roadmap.md` 追加本章节；
+记忆状态段与当日日记刷写。
+
+⚠️ **本片留下的判据**：
+① **「只读侦察片」的预告不约束交付形态**（探针找到有真入口判据的窄缝就该落码，
+   别为了兑现预告硬交第二片只读片）；
+② **整类踩多个输入缺口时，找只依赖线协议数据的那一格落**（`handleRequest`
+   只碰 method + params ⇒ 用委托接口把业务服务挡在门外，是 §356 的正解）；
+③ **依赖倒置不等于「没有真消费者」**（判据走帧层真入口、
+   钉的是分发器行为 + 错误帧后果，不是 DTO 形状）；
+④ **上游各格校验强度不一样，按属性组合逐档对比**
+   （`resume` 非空 vs `wait` 只判 typeof，合并成单点就漏）；
+⑤ **稳定 collateral 优先收窄落点而不是补 `expected`**（M5 只在缺 path 时兜底）；
+⑥ **首跑偶发红按 §252 三步走**，红单明细被覆盖就如实记「不硬猜原因」，
+   绝不把 `254` 当正式读数。
+
+⚠️ 余账（如实）：`N016` 七个真实业务 handler；`subagents` 服务
+（`SubagentRuntime`／`SubagentRunEndInfo`）与 `SubagentStopReason` 开放联合；
+`types.ts` 18 个类型（仍判定不硬接）；`Dsh.Sdk`／`Dsh.Acp` 服务层 0 工程；
+`transport.spec.ts` 余 2 个 `it` 形状差；`N006` Native AOT 真发布构建；
+20 → 21 条 `gap`；`C239` 永久 `accepted`；`C193` B4 argv；
+`i18n`／`toJSON`、`Boot.cs` 三个输入、终端实机编码验证、
+语法级禁裸 ToString 扫描、跨边界降级记录；B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐 **`Dsh.Sdk` 服务层第一片** —— 实现
+  `ISdkRequestHandlers` 的真实 handler，从 `initialize` 起（本仓已有
+  `LlmRuntime.resolveCallConfig`／`Context.Provide` 等能力），先探针
+  每一格的输入缺口再逐格落，尤其 `wait`／`shutdown` 要等 `subagents` 服务；
+  备选是 `plugin-shape.spec.ts` 的插件形状，但本仓 `unwrapExports` 只在注释里
+  出现（`C036`/`C050` 已记「插件是声明对象、无 default 与具名导出之分」），
+  按形状差留账、不硬接。不要回 inbox／`C239`／`C251`；
+  `N006` 仍需先解决 MSVC 环境与 exe 宿主两道门，别当低成本验证片。
