@@ -44460,3 +44460,87 @@ flush 两条、input end/error/close 三条在途拒绝、写帧失败、未知�
   （在途请求三条拒绝源 + abort 两格是最独立、最不依赖新夹具的一组）；
   之后才是 `types.ts` 的词表（要等 `dsh-llm`／`dsh-session`／`dsh-subagent` 的输入缺口）。
   若想换口味，`N006` 需要先解决 MSVC 环境与 exe 宿主两道门，别当成低成本验证片。
+
+
+## §386 —— 在途三条拒绝源 + abort 两格（补判据片，兼纠正上游 `it` 口径）
+
+**选片与口径纠正**。§385 收尾主推荐「续落 `transport.spec.ts` 余 15 个 `it` 里最独立的一族
+（在途三条拒绝源 + abort 两格）」。本片先按 §198「判重数到格、验相加＝合计」逐行数上游：
+`grep -n '^  it(' packages/sdk/protocol/tests/transport.spec.ts` **只有 19 行**，
+分别是 :15/:44/:63/:73/:86/:105/:119/:130/:148/:172/:192/:218/:230/:241/:252/:261/:273/:285/:298；
+另两处 `it(` 命中是 `:162` 的 `emit('data', ...)` 字符串与 `:246` 的 `emit('error', ...)`，
+不是判据。⇒ **§385 记的「21 个 `it`」是误记**，正确口径是 **19 个**：§385 已落 6 格
+（:15/:44/:119/:148/:130/:172）+ 余 **13** 格 = 19。§385 章节与 `N015` 原文按 §337
+逐字留作历史，本片起以 19 为准。本片落 5 格，余 **8** 格。
+
+**生产改动（1 行）**。上游 `:69/:82` 用 `(transport as any).pending.size` 直接读私有在途 Map，
+判「pre-aborted 没注册在途状态」与「abort 后条目被删」。C# 里没有等价的非反射读法：
+若只判「立即拒绝 / 零写出」，把整条注册逻辑废掉也全绿 —— 这是典型的死断言。
+⇒ 给 `JsonRpcLineTransport` 加公开只读 `PendingRequestCount => _pending.Count`，
+作为**类型安全的诊断面**（不是测试专用后门），并在 `N015` 里注明它与「Node 内部状态 →
+.NET 诊断面」是同一族形状差，不新增差异号。`src` 其余一行未动。
+
+**判据（`test/Dsh.Sdk.Protocol.Tests/JsonRpcInFlightTests.cs`，5 条 `[Fact]`，6 → 11）**：
+- T7 `:230` input end → `JsonRpcAbortException("JSON-RPC input closed")`、在途清零；
+- T8 `:241` input error → **原异常原样透传**（`Assert.Same`），三条拒绝源里只有它不包装；
+- T9 `:252` **start 之前** close 也安全 → `"JSON-RPC transport closed"`、监听数为 0；
+- T10 `:63` pre-aborted → 立即完成、零写出、`PendingRequestCount == 0`、Error reason 原样透传；
+- T11 `:73` 在途 abort → 非 Error reason 字符串化逐字、在途条目被删、之后再发一条请求仍能结算。
+每条都先跑 `WarmUpAsync`（请求真的写出、响应真的认领到在途条目并结算）作成功路径正对照；
+T11 额外用「放弃后下一条请求仍成功」证明只删了那一条、没废掉整条分发。
+`PendingRequestCount` 让「整条循环被废掉」或「忘记删条目」都会红，不是「不报」式死断言。
+
+⚠️ **造情形坑（首版 T7 红了）**：我替上游 `onInputEnd` 的
+`decoder.end() → drainLines() → failPending()` 造了「没有结尾换行的最后一帧在输入关闭时
+也被处理」的观察点，实测 `drainLines()` **只按 `\n` 切行**，无换行尾帧在两端都不会被处理，
+上游 19 个 `it` 里也没有这一格。⇒ 按 §198「不照抄想象的形状、凑不成观察点就别硬凑」
+收回虚构判据，并在测试注释里写明这行是「没有可观察后果的代码」，不是待落空格。
+变异表里对应的 M2 也换成同一行另一个方向（改异常类型）的互补改写，不冒充判别性证据。
+
+**变异**：`porting/scripts/mut_sdk_protocol_inflight.py` 7 条定向变异，
+跑**整个**测试工程（11 条）而不是只跑本片一个类，`[FAIL]` 解析保留未映射的全名，
+别的类被误伤会如实出现在 `extra` 里。首轮
+`RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`，逐条 `missed=[] extra=[]`，还原后 `11/0/0`。
+M1/M2 是同一行两个方向的互补改写（改消息 / 改异常类型）＝最窄证据；
+M5 废掉 pre-aborted 的提前 return 时保留一次属性读取，避免空块与不可达代码告警；
+脚本沿用 §385 修好的显式 `newline="\n"` 读写，还原后生产 `.cs` 仍是 LF。
+
+**验证**：GA SDK `11.0.100` 下 `build-server shutdown` +
+`dotnet build Dsh.slnx --nologo --no-incremental` ⇒ **0 警告 0 错误**（6 分 08 秒）。
+**第 251 次整份**：47 工程逐工程直接跑 exe、**`6202` 通过 / 5 跳过 / 0 失败
+（总计 `6207`）**，逐行相加＝合计；与第 250 次 `dsh-tests-250.log` 逐格
+**`changed count 1`** —— 唯一变化格 `Dsh.Sdk.Protocol.Tests` **6 → 11**，其余 46 格逐位保持。
+首跑即全绿、无 C294 偶发；`NO-SUMMARY(exit=2)` 两格按口径不计红；
+后台通知 `failed with exit code 0` 仍是误报，按 `RUN_EXIT=0`／`done` 判读。
+
+**账本**：`diff_register.py update N015` 追加【§386 复核】（口径纠正、
+`PendingRequestCount` 等价物、无换行尾帧的形状说明、5 条判据与 7 条变异落点），
+`render` 重渲染；**差异账零新增号，仍 405 条**（20 `gap`／362 `accepted`／23 `resolved`）。
+`11-test-baseline.md` 表头加 `| 11 | 0 | Dsh.Sdk.Protocol.Tests ...` 一行（同名第一行原则）
++ 第 251 次记录；`03-acceptance.md` 换第 5 行标题并新增「§386 当前实测」块
+（读数从 6,202 变 6,207，§385 块已不逐字准确）；`05-roadmap.md` 追加本章节；
+记忆状态段与当日日记刷写。
+
+⚠️ **本片留下的判据**：
+① **账本里的「余 N 条」也要实测数到格**（§385 的 21 是凭印象写的，逐行 grep 只有 19；
+判重先验「已落 + 余 = 合计」，别沿用上一片的数字）；
+② **「没注册状态 / 删掉了条目」不能只判负面**（要有可观察的正向计数，
+否则把整条循环废掉也全绿；找不到等价物就补一个类型安全的诊断面，而不是造死断言）；
+③ **不要替上游代码脑补观察面**（`drainLines()` 只认 `\n`，`decoder.end()` 不会补出换行；
+造情形前先读实现，红了要问「上游真有这个行为吗」而不是补夹具）；
+④ **同一行两个方向的互补改写是最窄证据**（M1 改消息 / M2 改异常类型，都只红 T7）；
+⑤ **变异跑整个测试工程时，`[FAIL]` 解析不能只认本片方法名**，
+否则别的类被误伤会被静默吞掉。
+
+⚠️ 余账（如实）：`transport.spec.ts` 余 **8** 个 `it` —— `:86` structured error data、
+`:192`/`:218` flush 两条、`:261` 写帧失败、`:285` fallback message、`:298` 未知响应，
+以及 `:105`/`:273` 两条「非 Error 抛值」在 C# 无对应物（形状差留账）；
+`types.ts` 与 `Dsh.Sdk`／`Dsh.Acp` 服务层；`N006` Native AOT 真发布构建；
+20 条 `gap`；`C239` 永久 `accepted`；`C193` B4 argv；`i18n`／`toJSON`、
+`Boot.cs` 三个输入、终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录；
+B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐做 **output 侧一族** —— `:192`/`:218` flush 两条 + `:261` 写帧失败
+  （`Fixtures.WireOutput.OnWrite` 延迟回调钩子已在 §385 备好，不用新夹具）；
+  再下一片做响应帧侧 `:86`/`:285`/`:298` 三格（共用 `HandleIncomingResponse`）。
+  之后才轮到 `types.ts` 的词表（要等 `dsh-llm`／`dsh-session`／`dsh-subagent` 输入缺口）。
+  不要回 inbox／`C239`／`C251`；`N006` 仍需先解决 MSVC 环境与 exe 宿主两道门。

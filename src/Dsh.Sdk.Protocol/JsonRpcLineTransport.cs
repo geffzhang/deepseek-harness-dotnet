@@ -80,6 +80,13 @@ public sealed class JsonRpcLineTransport
         _notificationHandler = handler;
 
     /// <summary>
+    /// 在途请求条数。上游 `transport.spec.ts:69/:82` 用 `(transport as any).pending.size`
+    /// 直接读私有 Map 来判「没注册在途状态」／「放弃后条目被删」；本仓把它做成公开只读
+    /// 诊断属性，避免为一条判据引入反射或测试专用后门（形状差见 `N015`）。
+    /// </summary>
+    public int PendingRequestCount => _pending.Count;
+
+    /// <summary>
     /// 发一个请求并等它的响应。<paramref name="signal"/> 被放弃时把在途条目删掉
     /// （不为可能永远不来的响应留状态）并以 reason 拒绝。
     /// </summary>
