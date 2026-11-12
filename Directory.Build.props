@@ -9,6 +9,13 @@
       TypeScript，那条理由本来只是"当前稳定版"的另一种说法；升级后**必须记住它是 RC**：
       `11.0.100-rc.3` 没有长期支持，出 RC 问题要能退回 `10.0.401`（退回只需改这一行与 global.json，
       代码里没有任何 `#if NET10_0` 条件编译）。
+    ⚠️ 【§384 时效标注】上面那段是 2026-10-31 升 RC3 时的理由，按 §337 留作历史：
+    .NET 11 SDK `11.0.100` 已于 2026-11-10 正式发布（STS），用户 2026-11-12 拍板升级；
+    `global.json` 的 `version` 改成 `11.0.100`、`rollForward` 仍是 `latestPatch`，
+    并显式 `allowPrerelease: false` —— 不再吃预发布 SDK（旧的 `~/.dotnet` 只有 RC3，
+    万一 DOTNET_ROOT 指过去应当场报找不到 SDK，而不是静默回退到 RC）。
+    「RC 没有长期支持」「出 RC 问题要退回 10.0.401」两条理由作废；
+    `net11.0` / `LangVersion 15` 与下面其余属性一条没改。
     - Nullable enable：对齐 dsh 的 strict；undefined/缺失三态用 Optional<T> 显式化（C004）。
     - InvariantGlobalization：一切格式化与比较走 Invariant/Ordinal（C015/C016）。
     - TreatWarningsAsErrors：全仓 0 警告是硬门槛，不设例外——包括测试项目。

@@ -44280,3 +44280,76 @@ C294 偶发被骨架自愈重跑（重跑后 `514 / 0 / 0`），同样不计 ext
   （`src` 无 `Dsh.Sdk`／`Dsh.Acp`）仍在；**行数口径 ≠ 验收通过率**。
 - **下轮选片提示**：不要再围绕 inbox 通知或 `C251` 选片；
   转 `accepted` 的 D 类（条件未满足）等模块落地，或直接开 B5 协议服务。
+## §384 —— SDK 基线升到 GA `11.0.100`（用户指令，账本对齐现实）
+
+**选片**：用户「11.0.100 已经正式发布了，SDK 可以升级了」。这不是「继续」，是明确的
+工具链基线变更指令，也顺带解掉了上一轮「`N006` AOT 验证片受 rc3 SDK 限制」那半个前提。
+
+**探针（先查证再动手）**：① 官方下载页确认 .NET 11 SDK `11.0.100` 于 **2026-11-10 正式发布**
+（STS，标准期限支持；同日 .NET 10 为 `10.0.404`）；② 本机 `DOTNET_ROOT` 指向
+`C:\Users\geffz\AppData\Local\dotnetup\dotnet`，`dotnet --list-sdks` 已有
+`10.0.401` / `11.0.100-rc.3.26522.148` / **`11.0.100`**，`--list-runtimes` 也有
+`11.0.0`（GA）；③ ⚠️ **改之前 `dotnet --version` 就已经回报 `11.0.100`**：
+`global.json` 里写 rc3 + `rollForward: latestPatch`，SDK 选择器早已把它滚到 GA。
+⇒ 这次升级的实质是**把账本/文档对齐到现实**，不是构建行为变更；真正新增的护栏只有
+`allowPrerelease: false`。不吹成「升级后行为变了」。④ 全仓扫 rc3 引用：
+`global.json` / `Directory.Build.props` 注释 / `README.md:144` 是**当前事实**，必须改；
+`porting/00-reference.md:105`（参考 A 的锁定快照）、`05-roadmap.md` §186 历史章节、
+`07/10/12-reference-*.md` 的参考仓基线表、`porting/scripts/.mut_*.out` 的历史测试输出
+都按 §337 逐字留作历史，**一处不改**。
+
+**落码（3 个文件，`src`/`test` 代码 0 改动）**：
+① `global.json`：`version` `11.0.100-rc.3.26522.148` → **`11.0.100`**；
+`rollForward` 仍是 `latestPatch`（允许 11.0.1xx 内的补丁更新，沿用 §186 的
+「单点锁定 + 可一行回退」）；**新增 `allowPrerelease: false`** —— 旧 `~/.dotnet`
+里只有 RC3，万一 `DOTNET_ROOT` 指过去应当场报「找不到兼容 SDK」而不是静默回退到
+预发布（fail-loud）。改后 `dotnet --version` 仍是 `11.0.100`，护栏没有改变选中结果。
+② `Directory.Build.props` 顶部注释：RC3 那段理由按 §337 留历史，追加【§384 时效标注】
+写明 GA 发布、用户拍板、「RC 没有长期支持／出 RC 问题退回 10.0.401」两条理由作废；
+`TargetFramework net11.0` / `LangVersion 15` 与其余属性一条没改。
+③ `README.md:144` 工具链行：RC 说明改成 GA + `allowPrerelease: false`，
+并把「SDK 装在 `~/.dotnet`、构建前 export `DOTNET_ROOT=$HOME/.dotnet`」这条**过时指引**
+改成「装在用户级 `DOTNET_ROOT`，用 `dotnet --list-sdks` 确认有 `11.0.100`」；
+旧 `~/.dotnet` 只有 RC3，不再使用。
+
+**验证**：GA SDK 下先 `dotnet build-server shutdown` 再全量冷构建
+`dotnet build Dsh.slnx --nologo --no-incremental` ⇒ **0 警告 0 错误**
+（警告即错误，GA 没有带进任何新分析器告警）。
+**第 249 次整份**：46 工程逐工程直接跑 exe、`cwd` 钉仓库根、单工程上限 120 秒，
+**`6191` 通过 / 5 跳过 / 0 失败（总计 `6196`）**，逐行相加＝合计；
+与第 248 次 `dsh-tests-248.log` 逐格对撞 **`changed count 0`**，46 格逐位保持。
+xUnit runner 的运行时版本从 `11.0.0-rc.3.26522.148` 变成 **`11.0.0`**（GA），
+是这次升级唯一可观察的运行时证据。`NO-SUMMARY(exit=2)` 的
+`LeaseHolder`／`ProfileInitRacer` 按口径不计红格。
+
+**账本与记忆**：`03-acceptance.md` 只换第 5 行「当前阶段」标题，点明
+指标表 `03-acceptance.md:221` 里「SDK 单点锁定 rc3」是**第 83 次时点快照**、按 §337
+留历史；⚠️ 按 §383「读数未变时不堆时点快照」，**不新增「§384 当前实测」块**
+（§382 块仍逐字准确）。`11-test-baseline.md` 加第 249 次记录行；
+`MEMORY.md` 的「一、源与约束」把 `~/.dotnet` 改成 GA 说明、状态段换成 §384 段；
+当日日记追加。差异账**无条目变化**，不需要 `diff_register.py render`。
+
+**机检**：`diff_register.py check` 404 条／硬错误 0；差异 **404 条不变**
+（20 `gap`／361 `accepted`／23 `resolved`）；`slnx` 93；`git diff -- src test` 为空；
+`compare_baseline_196.py` 逐位一致；三本 `.md` 账本 CRLF、
+`02-differences.md`／`differences.jsonl` LF 口径保留；utf8-ok；`git diff --check` 干净。
+
+### 本片留下的判据
+
+- ⚠️ **工具链版本会先在现实里变、账本后知后觉**：rc3 + `latestPatch` 早已滚到 GA，
+  `dotnet --version` 与 `global.json` 说的不一样。⇒ 升级前先量「实际选中的 SDK」，
+  别只看 `global.json`；这类片的产出常常是「账本对齐现实」而不是行为变更，要如实写。
+- ⚠️ **GA 之后加 `allowPrerelease: false` 是 fail-loud 护栏**：环境里还留着只装 RC3 的
+  旧 `~/.dotnet`，不显式禁止就会静默回退；同时 README 里的 export 指引必须一起作废。
+- ⚠️ **§337 的边界**：当前事实（global.json / props 注释 / README）要改，
+  参考仓锁定快照、历史章节、历史测试输出一字不动。
+- ⚠️ **基线变更必须全量冷构建 + 整份重跑**：本仓警告即错误，GA 带新分析器告警会当场红；
+  判据条数不变就如实记 `changed count 0`，不借机堆新块。
+- ⚠️ **余账（如实）**：`N006` AOT 真发布构建**前置条件已具备**（GA SDK + runtime 都在），
+  但仍未执行；20 条 `gap` 全在；`C239` 永久 `accepted`；`C193` 剩 B4 宿主层 argv；
+  `i18n`／`toJSON`、`Boot.cs` 三个输入、终端实机编码验证、语法级禁裸 ToString 扫描、
+  跨边界降级记录未落地；B4 收尾／B5 协议服务（`src` 无 `Dsh.Sdk`／`Dsh.Acp`）仍在；
+  **行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐仍是 **B5 第一步 `Dsh.Sdk.Protocol` 的 NDJSON-RPC 帧层**
+  （上一轮已核：`transport.ts` 279 行 + 21 个 `it`，不依赖未移植的业务词表）；
+  若想先做低成本验证片，`N006` AOT 真发布构建现在可以切了（本片已把 rc3 障碍移除）。
