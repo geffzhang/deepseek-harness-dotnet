@@ -45,10 +45,18 @@ TESTS = {
     "T37": "SdkInitializeRouteTests.APromptAfterAFailedHandshakeStillHitsTheInitializationGate",
     "T38": "SdkInitializeRouteTests.AValidatorFailureIsPropagatedVerbatimFromBothSyncAndAsyncBoundaries",
     "T39": "SdkInitializeRouteTests.TheValidatorRunsExactlyOnceBeforeAnySnapshotIsWritten",
+    "T40": "SdkLlmRouteTests.TheRealValidatorResolvesTheExactModelThroughTheHostEntry",
+    "T41": "SdkLlmRouteTests.AnAbsentLlmServiceReportsNoAdapterAndFailsLoud",
+    "T42": "SdkLlmRouteTests.AnUnregisteredProviderFailsWithTheUpstreamMessage",
+    "T43": "SdkLlmRouteTests.AnUnavailableExactModelIsRejectedVerbatimThroughTheRealRuntime",
+    "T44": "SdkLlmRouteTests.AnUnsupportedReasoningEffortIsRejectedByTheRealRuntime",
+    "T45": "SdkLlmRouteTests.AMaxTokensBeyondTheCallConfigRangeFailsLoudBeforeAnyModelResolution",
 }
 # ⚠️ 【§395】TESTS 扩到 17 条（SdkInitializeRouteTests 五条），
 # 还原基线 `Total: 12` → `Total: 17`；新增判据带来的稳定 collateral
 # 按 §198 逐条点名补进各变异的 expected，不冒充窄证据。
+# ⚠️ 【§396】TESTS 扩到 23 条（SdkLlmRouteTests 六条），还原基线
+# `Total: 17` → `Total: 23`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -222,7 +230,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 17" in restore_output
+        and "Total: 23" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

@@ -15,6 +15,13 @@
     判据要借帧层 `JsonRpcLineTransport` 走真入口。刻意不引 `Dsh.Llm`／`Dsh.AgentLoop`／
     `Dsh.Session` —— `initialize` 的 B 半边（`hasAdapterFor` → `ctx.plugin(LlmDeepSeek)` →
     `llm.resolveCallConfig`）仍按 §356 不硬接，见 `N016`。
+
+    ⚠️ 【§396 时效标注】上一段「刻意不引 `Dsh.Llm`」已作废（按 §337 留作历史）：
+    §395 证伪了「本仓没有按 SDK 参数解析并验证一条可用路由的入口」，本片把
+    `ISdkRouteValidator` 真接到 `LlmRuntime`，于是新增 `Dsh.Ai`／`Dsh.Cordis`／`Dsh.Llm`
+    三个本仓工程引用。`Dsh.AgentLoop`／`Dsh.Session` 仍刻意不引（六个 handler 的业务实现
+    与会话表仍是 `N016` 的 `gap`）；`ctx.plugin(LlmDeepSeek)` 动态装载也仍未落地。
+    三条引用都不带 MAF：`Dsh.Llm` 只依赖 `Dsh.Ai` + `Dsh.Cordis`。
   -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
@@ -24,6 +31,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Llm\Dsh.Llm.csproj" />
     <ProjectReference Include="..\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
   </ItemGroup>
 

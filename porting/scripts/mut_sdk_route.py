@@ -1,11 +1,19 @@
-"""§395 定向变异：证明「initialize 路由校验」的五条判据各自能红。
+"""§395 定向变异：证明「initialize 路由校验」的判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按原始字节还原 /
-显式 LF 读写 / 跑整个 `Dsh.Sdk.Tests.exe`（17 条）/ `[FAIL]` 未映射全名计入 `extra`。
+显式 LF 读写 / 跑整个 `Dsh.Sdk.Tests.exe`（23 条）/ `[FAIL]` 未映射全名计入 `extra`。
 
 ⚠️ 变异目标是 `src/Dsh.Sdk/SdkInitializeHandler.cs`（单文件）。
 ⚠️ 判据族共享「Calls / 消息 / Initialized」三个观察面，部分变异天然宽红；
    按 §198 逐条点名补进 expected，不冒充窄证据。
+
+⚠️ 【§396 时效标注】① §395 的 `if (_routeValidator is not null)` 可选守卫
+   已删（校验器改成必填），`VALIDATE_CALL`／`GUARD_BLOCK` 全部按**新的 8 空格块体**
+   重写，M1/M2/M3/M5/M6/M7 的锚点随行；② `Dsh.Sdk.Tests` 涨到 **23 条**
+   （`SdkLlmRouteTests` 六条），`TESTS` 与还原基线 `Total: 17` → `Total: 23`；
+   ③ 六条新判据全走 `SdkServer.CreateHandlers(ctx)` → 真实校验器的同一条 initialize 链，
+   所以「删校验／挪顺序／吞异常／不等待／包异常／校验两次」这些变异会稳定连红，
+   按 §198 逐条点名补进 expected；改 `cwd` 归一的 M8 不碰它们的观察面 ⇒ 不补。
 
 用法：python porting/scripts/mut_sdk_route.py
 """
@@ -40,17 +48,23 @@ TESTS = {
     "T37": "SdkInitializeRouteTests.APromptAfterAFailedHandshakeStillHitsTheInitializationGate",
     "T38": "SdkInitializeRouteTests.AValidatorFailureIsPropagatedVerbatimFromBothSyncAndAsyncBoundaries",
     "T39": "SdkInitializeRouteTests.TheValidatorRunsExactlyOnceBeforeAnySnapshotIsWritten",
+    "T40": "SdkLlmRouteTests.TheRealValidatorResolvesTheExactModelThroughTheHostEntry",
+    "T41": "SdkLlmRouteTests.AnAbsentLlmServiceReportsNoAdapterAndFailsLoud",
+    "T42": "SdkLlmRouteTests.AnUnregisteredProviderFailsWithTheUpstreamMessage",
+    "T43": "SdkLlmRouteTests.AnUnavailableExactModelIsRejectedVerbatimThroughTheRealRuntime",
+    "T44": "SdkLlmRouteTests.AnUnsupportedReasoningEffortIsRejectedByTheRealRuntime",
+    "T45": "SdkLlmRouteTests.AMaxTokensBeyondTheCallConfigRangeFailsLoudBeforeAnyModelResolution",
 }
+# ⚠️ 【§396】TESTS 扩到 23 条（SdkLlmRouteTests 六条），还原基线
+# `Total: 17` → `Total: 23`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
-VALIDATE_CALL = """            await _routeValidator.ValidateAsync(
-                new SdkInitializeRoute(cwd, provider, model, reasoningEffort, maxTokens));"""
+VALIDATE_CALL = """        await _routeValidator.ValidateAsync(
+            new SdkInitializeRoute(cwd, provider, model, reasoningEffort, maxTokens));"""
 
-GUARD_BLOCK = """        if (_routeValidator is not null)
-        {
-""" + VALIDATE_CALL + """
-        }"""
+# §396 起校验器必填，守卫块就是这一条调用本身。
+GUARD_BLOCK = VALIDATE_CALL
 
 WRITE_BLOCK = """        _cwd = cwd;
         _provider = provider;
@@ -59,47 +73,48 @@ WRITE_BLOCK = """        _cwd = cwd;
         _maxTokens = maxTokens;
         Initialized = true;"""
 
+ALL_NEW = {"T40", "T41", "T42", "T43", "T44", "T45"}
+
 # (label, anchor, replacement, expected)
 MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     (
-        # M1 整段不校验（保留字段读取，避免 CS0414）。
+        # M1 整段不校验（保留字段读取，避免 CS0414）。六条真实校验判据一起红。
         "M1",
         GUARD_BLOCK,
         "        _ = _routeValidator;",
-        {"T35", "T36", "T37", "T38", "T39"},
+        {"T35", "T36", "T37", "T38", "T39"} | ALL_NEW,
     ),
     (
         # M2 校验挪到写状态之后：上游 :170-181 的顺序被破坏。
+        # T40 不读快照 ⇒ 绿；其余五条判「失败后 prompt 仍被闸门挡住」⇒ 红。
         "M2",
         GUARD_BLOCK + "\n\n" + WRITE_BLOCK,
         WRITE_BLOCK + "\n\n" + GUARD_BLOCK,
-        {"T36", "T37", "T38", "T39"},
+        {"T36", "T37", "T38", "T39", "T41", "T42", "T43", "T44", "T45"},
     ),
     (
         # M3 吞掉校验异常：失败仍写快照。
         # ⚠️ T39 按实测绿：它只判闸门顺序与 Calls，不判异常（§198「按实测收 expected」）。
         "M3",
         GUARD_BLOCK,
-        """        if (_routeValidator is not null)
+        """        try
         {
-            try
-            {
-""" + VALIDATE_CALL + """
-            }
-            catch (Exception)
-            {
-                // MUTATION: swallowed.
-            }
+            await _routeValidator.ValidateAsync(
+                new SdkInitializeRoute(cwd, provider, model, reasoningEffort, maxTokens));
+        }
+        catch (Exception)
+        {
+            // MUTATION: swallowed.
         }""",
-        {"T36", "T37", "T38"},
+        {"T36", "T37", "T38", "T41", "T42", "T43", "T44", "T45"},
     ),
     (
         # M4 漏传 reasoningEffort / maxTokens（属性组合两档）。
-        # ⚠️ T39 不读这两个字段 ⇒ 绿，按实测收窄。
+        # ⚠️ T39 不读这两个字段 ⇒ 绿；T44/T45 恰好靠这两个字段造失败 ⇒ 红。
         "M4",
-        "                new SdkInitializeRoute(cwd, provider, model, reasoningEffort, maxTokens));",
-        "                new SdkInitializeRoute(cwd, provider, model, null, null));",
-        {"T35"},
+        "            new SdkInitializeRoute(cwd, provider, model, reasoningEffort, maxTokens));",
+        "            new SdkInitializeRoute(cwd, provider, model, null, null));",
+        {"T35", "T44", "T45"},
     ),
     (
         # M5 校验跑两次。⚠️ T38 按实测绿：它的校验器每档第一次就抛，
@@ -107,34 +122,40 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M5",
         VALIDATE_CALL,
         VALIDATE_CALL + "\n" + VALIDATE_CALL,
-        {"T35", "T36", "T39"},
+        {"T35", "T36", "T39"} | ALL_NEW,
     ),
     (
         # M6 包装异常，破坏「原样透传」。
         "M6",
         VALIDATE_CALL,
-        """            try
-            {
-""" + VALIDATE_CALL + """
-            }
-            catch (Exception error)
-            {
-                throw new InvalidOperationException("wrapped", error);
-            }""",
-        {"T36", "T37", "T38"},
+        """        try
+        {
+            await _routeValidator.ValidateAsync(
+                new SdkInitializeRoute(cwd, provider, model, reasoningEffort, maxTokens));
+        }
+        catch (Exception error)
+        {
+            throw new InvalidOperationException("wrapped", error);
+        }""",
+        {"T36", "T37", "T38", "T41", "T42", "T43", "T44", "T45"},
     ),
     (
         # M7 不等待校验（保留一个 await，避免 CS1998）。
+        # ⚠️ 【§396 实测】T40 这一格**绿**：推模式夹具同步推进到 handler 时，
+        # `SdkLlmRouteValidator` 的 HasAdapterFor／ResolveCallConfigAsync 前半段
+        # 没有真正让出线程，适配器两次调用已经记下 ⇒ 「不等待」对「解析真的发生」
+        # 这一格没有落差。按 §198 按实测从 expected 拿掉 T40，不冒充判别性证据；
+        # 其余五条新判据靠「失败必须当场抛到 wire」仍全红。
         "M7",
         VALIDATE_CALL,
-        """            await Task.Yield();
-            _ = _routeValidator.ValidateAsync(
-                new SdkInitializeRoute(cwd, provider, model, reasoningEffort, maxTokens));""",
-        {"T36", "T37", "T38", "T39"},
+        """        await Task.Yield();
+        _ = _routeValidator.ValidateAsync(
+            new SdkInitializeRoute(cwd, provider, model, reasoningEffort, maxTokens));""",
+        {"T36", "T37", "T38", "T39", "T41", "T42", "T43", "T44", "T45"},
     ),
     (
         # M8 丢掉 cwd 归一。⚠️ 稳定 collateral T28（§393 初始化档也逐字钉
-        # Path.GetFullPath(".")），按 §198 点名补进 expected。
+        # Path.GetFullPath(".")），按 §198 点名补进 expected；六条新判据不读 cwd ⇒ 不补。
         "M8",
         '        var cwd = Path.GetFullPath(RequiredString(parameters, "cwd"));',
         '        var cwd = RequiredString(parameters, "cwd");',
@@ -220,7 +241,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 17" in restore_output
+        and "Total: 23" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

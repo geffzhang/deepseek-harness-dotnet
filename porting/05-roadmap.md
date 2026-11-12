@@ -45516,3 +45516,106 @@ i18n／toJSON、`Boot.cs` 三个输入、终端实机编码验证、语法级禁
   备选逐格重判 11 条时点句（`C264`「装载层还没调用它」、`C324` 日志接缝最可疑），
   或 `durablePromptContent` 投影半边（仍须先解决出口问题）。
   不要回 inbox／`C239`／`C251`；`N006` 仍需 MSVC 与 exe 宿主两道门。
+
+
+## §396 `ISdkRouteValidator` 真接 `LlmRuntime`（2026-11-13，用户「继续」）
+
+**选片**：按 §395 下轮主推荐。先探针量四件事：① `src/Dsh.Llm/LlmRuntime.cs:664`
+`ResolveCallConfigAsync` 的三档失败消息（`Registration` 的 `no adapter registered for provider "X"`、
+`ResolveModelInfoForAsync` 透传适配器的 `model unavailable`、`ResolveCallWithInfo` 的
+`does not support reasoning effort "X"`）；② `ReflectService.Get<T>` 在服务缺席时返回 `null`
+而**不抛**；③ `LlmAdapter.ResolveModelAsync` 是 `ResolveModelInfoForAsync` 真正调用的钩子，
+可在测试工程里造最小替身（不必跨工程复用 `Dsh.Llm.Tests` 那个 `internal ScriptedAdapter`）；
+④ `ReferenceIndependenceTests` 只禁六个参考项目，`Dsh.Llm` 只依赖 `Dsh.Ai` + `Dsh.Cordis`，
+新增三条引用不会把 MAF 拖进 `Dsh.Sdk`。⇒ 落码片，不是第二片只读探针。
+
+**落码（`src/Dsh.Sdk`，零新建工程，`slnx` 仍 97）**：
+- `Dsh.Sdk.csproj` 新增 `Dsh.Ai`／`Dsh.Cordis`／`Dsh.Llm` 三条 `ProjectReference`；
+  旧注释里「刻意不引 `Dsh.Llm`」按 §337 留作历史并追加【§396 时效标注】。
+- 新建 `SdkLlmRouteValidator.cs`：`HasAdapterFor(provider)` 一比一上游 `server.ts:422`
+  （`ctx.get('llm')?.listProviders().some(...) ?? false`）；`ValidateAsync` **自己也读**这个方法
+  （不是只给判据看的展示方法），没有适配器就抛 `LlmError(NoAdapter)`；再把
+  `SdkInitializeRoute` 映射成 `LlmCallConfig`（`ReasoningEffortId`／`int? MaxTokens`），
+  `await llm.ResolveCallConfigAsync(config)`；解析结果按上游 `:175` 一样丢弃，
+  配置快照仍由 handler 自己写。
+- 新建 `SdkServer.cs` 宿主装配根：`CreateHandlers(ctx, imageStore?)` 对应上游
+  `new HarnessSdkJsonRpcServer(ctx, transport)` 里「上下文 → 一组 handler」那一步，
+  是真实校验器的生产消费者。**不**顺手造假的 server 类：transport、5 条生命周期订阅、
+  sessions／subagents 表仍是 `N016` 的 `gap`。
+- `SdkInitializeHandler` 的 `ISdkRouteValidator` **改成必需**、删掉
+  `if (_routeValidator is not null)` 的缺省跳过；17 处既有构造调用补 `NoopRouteValidator`
+  （只改接线，断言逐字未改）。`SdkRouteValidator.cs` 追加【§396 时效标注】说明过渡落点兑现。
+
+⚠️ **形状差（新 `N019`）**：① 上游在 `provider === 'deepseek-official'` 且无适配器时会
+`await ctx.plugin(LlmDeepSeek)` 动态装载；本仓插件装载与 `LlmDeepSeek` 本体仍是 `gap`，
+所以一律显式 `no adapter registered ...` fail-loud，**不假装装载成功**；
+② `SdkInitializeRoute.MaxTokens` 是线边界安全整数（`long?`，上界 2^53-1），
+而 `LlmCallConfig.MaxTokens` 是 `int?`；越界值不截断、不夹逼、不静默丢掉，
+在**任何模型解析之前**显式拒绝；③ 上游 wire 错误帧只带 `message`，
+`LlmError.Code` 由 `LlmRuntime` 侧消费，本片不改帧层。
+
+**判据（`SdkLlmRouteTests.cs` 6 条，17 → 23）**，全部走帧层真入口
+`OnRequest` → `SdkRequestDispatcher` → `SdkServer.CreateHandlers(ctx)` →
+`SdkInitializeHandler` → `SdkLlmRouteValidator` → `LlmRuntime` → 适配器 `ResolveModelAsync`：
+- T40 真实解析**发生过**：success 两档（显式 effort/maxTokens 与两字段缺省）后逐位钉
+  适配器的两次 `(provider, model)`；`HasAdapterFor` 真／假两档各自跑完（上游 `:1009-1012`）。
+- T41 服务缺席：`HasAdapterFor("missing-model") === false` 一比一上游 `:1172`；
+  握手不能静默成功、失败后 prompt 仍被 §393 闸门挡住、适配器零调用；
+  **同一台校验器不缓存服务**，随后把 `LlmRuntime` 晚挂到同一个 `Context` 就成功。
+- T42 未注册 provider：`:1032` 逐字消息 + 闸门 + 正对照。
+- T43 `model unavailable: private/missing` 由适配器抛出、经 `LlmRuntime` 原样到 `-32603`。
+- T44 不支持的 effort：`ResolveCallWithInfo` 整句逐字；若 `string` 没映射成
+  `ReasoningEffortId`，这一格根本不会抛 ⇒ 有牙齿；正对照两档（显式支持的档／缺省档）都成功。
+- T45 `maxTokens = 2^31` 越界：显式消息 + 适配器零调用 + 闸门；上界内 `2^31-1` 成功。
+- ⚠️ 判重：失败不写快照／闸门／异常原样透传 §395 已判过，只在等价后果里顺带钉，不虚增报数；
+  每条否定断言都配「同一条链关掉故障后成功」的正对照。
+
+**变异**：新建 `mut_sdk_llm_route.py` 9 条跨 `SdkLlmRouteValidator.cs` + `SdkServer.cs`
+（`finally` 整表还原）首轮 `RED=9 GREEN=0 OTHER=0 ALL DISCRIMINATING`，
+其中 M3（effort 恒定 low）只红 T44、M4（无范围闸门）只红 T45、
+M7（包装解析异常）只红 T43/T44、M8（改 `:1032` 逐字消息）只红 T41/T42 是窄证据；
+⚠️ M3 原先想改成 `ReasoningEffort = null`，会让 `effort` 局部变量触发 CS0219
+（警告即错误）⇒ 按 §198 换成同样窄但能编译的落点。
+⚠️ **新增判据第五次顶出旧脚本**：四部既有脚本 `TESTS` 扩到 23 条、`Total: 17` → `Total: 23`；
+`mut_sdk_route.py` 的可选守卫锚点整段失效（§396 删了 `if (_routeValidator is not null)`），
+按新的 8 空格块体重写 8 条锚点与稳定 collateral；首轮 M7 报 `missed=['T40']` ——
+实测推模式夹具同步推进时真校验器前半段没让出线程，适配器两次调用已记下，
+「不等待」对「解析真的发生」这一格没有落差 ⇒ 按 §198 按实测拿掉 T40，复跑
+`RED=8 GREEN=0 OTHER=0 ALL DISCRIMINATING`。另三部首轮即全绿
+（`mut_sdk_init_gate.py` 的 M1/M2/M6 补 T41–T45 稳定 collateral）。
+
+**第 260 次整份**：GA SDK 全量冷构建 **0 警告 0 错误**（3 分 57 秒）；
+首跑即全绿 `dsh-tests-260.log` 50 行：**48 工程 `6236` / 5 / 0（总 `6241`）**，
+与 `259b` 逐格 `changed count 1`（`Dsh.Sdk.Tests` 17 → 23），其余 47 格逐位保持，
+**无 C294 偶发**。`diff_register.py check` 409 条／硬错误 0。
+
+**账本**：新增 **`N019` `accepted`**（408 → 409 条：21 `gap`／365 `accepted`／23 `resolved`）；
+`N016` 追加【§396 复核／B 半边真接线兑现】并**保持 `gap`**
+（余账收窄为 6 个 handler 业务实现 + 投影结果与投递 + `ctx.plugin(LlmDeepSeek)`
+动态装载 + `AttachmentStore` 本体 + `subagents` 服务）；`N018` 追加【§396 兑现／过渡落点收口】；
+`11-test-baseline.md` 加 23/0 行 + 第 260 次记录；`03-acceptance.md` 换标题 +
+新增「§396 当前实测」块；记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：**过渡落点必须真的兑现**（可选注入改成必需，宿主装配根给真消费者）；
+**依赖倒置 ≠ 没有真消费者**（`ISdkRouteValidator` 的真实现要被生产装配点构造）；
+**零引用先探针再落码**（`ScriptedAdapter` 私有嵌套类不必复用，测试工程侧造最小替身即可）；
+**`hasAdapterFor` 要有生产消费者**（`ValidateAsync` 自己读它，不做「只给判据看」的展示方法）；
+**类型宽度差要 fail-loud 且前置于副作用**（`long?`→`int?`，越界不许碰适配器）；
+**服务表是活的**（同一个校验器不缓存 `llm`，晚挂载的正对照才能钉住这一点）；
+**新增判据第五次顶出旧变异脚本的 `Total`／`TESTS`／锚点／collateral**；
+**`missed` 按实测收窄，不硬猜**（M7 的 T40）；
+**变异片段自己也会撞编译警告**（CS0219 让窄变异 BUILD-FAIL，换等价落点）。
+
+⚠️ 余账（如实）：`N016` 余 **6 个 handler 业务实现**、`durablePromptContent` 投影结果与
+`createUserMessage`／`followup` 投递、`ctx.plugin(LlmDeepSeek)` 动态装载与 `LlmDeepSeek` 本体、
+`AttachmentStore` 本体（`validateImage`／`saveImage`／规范化／`readImage`）、
+`subagents` 服务与 `SubagentStopReason`、`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、
+`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`（其中 11 条时点句
+待逐格重判）、`C239` 永久 `accepted`、`C193` B4 argv、i18n／toJSON、Boot.cs 三个输入、
+终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录、B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐**逐格重判 11 条时点句**里最可疑的 `C264`（装载层
+  「还没调用它」）与 `C324`（日志接缝）—— §395/§396 已连着两次证伪旧时点判断，
+  按 §198 旧理由被推翻后要回头重判它压住的其它族；备选 `durablePromptContent` 的
+  **投影半边**（现在 `SdkLlmRouteValidator`／`SdkServer` 已给服务层真入口，
+  但仍要先解决「投影结果给谁读」的出口，否则还是 §389 的类型面孤岛），
+  或 `Dsh.Acp` 工程开工。不要回 inbox／`C239`／`C251`；`N006` 仍需 MSVC 与 exe 宿主两道门。

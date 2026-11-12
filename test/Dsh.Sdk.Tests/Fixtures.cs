@@ -51,6 +51,16 @@ internal sealed class WireOutput(PassThroughInput peer) : IJsonRpcOutput
     }
 }
 
+/// <summary>
+/// §396：路由校验器改成必填之后，线边界／闸门／准入三组判据用的空实现。
+/// ⚠️ 它**只**给这三类判据当占位；真实路由校验由 `SdkLlmRouteTests` 走
+/// `SdkServer.CreateHandlers(ctx)` → `SdkLlmRouteValidator` → `LlmRuntime` 的真入口钉住。
+/// </summary>
+internal sealed class NoopRouteValidator : ISdkRouteValidator
+{
+    public Task ValidateAsync(SdkInitializeRoute route) => Task.CompletedTask;
+}
+
 /// <summary>上游 `transportPair()`：两个端点用两条相反的线接起来。</summary>
 internal sealed record Pair(
     JsonRpcLineTransport A,

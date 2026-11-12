@@ -9,6 +9,11 @@
 （它们都先 `initialize`、再走 `SessionPromptAsync`），按 §198 逐条补进
 `expected`；其余五条变异不碰准入层，expected 不变。
 
+⚠️ 【§396 时效标注】六条 `SdkLlmRouteTests` 全在「失败的 initialize 之后」
+   走 `session/prompt` 并逐字钉 `SDK server is not initialized` ⇒ M1/M2/M6
+   （改消息／废闸门／条件反向）稳定连红 T41–T45，按 §198 逐条点名补 expected；
+   M3/M4/M5 不碰这几条判据走的分支 ⇒ 不补。T40 不发 prompt ⇒ 全族绿。
+
 ⚠️ 变异目标是 `src/Dsh.Sdk/SdkInitializeHandler.cs`（单文件）。
 ⚠️ `expected` 里的 T26 是 §391 的既有判据（`UnimplementedHandlers...`）：
    §393 给它补了一次成功 initialize 的前置，于是「闸门在初始化档错误地抛」
@@ -47,10 +52,18 @@ TESTS = {
     "T37": "SdkInitializeRouteTests.APromptAfterAFailedHandshakeStillHitsTheInitializationGate",
     "T38": "SdkInitializeRouteTests.AValidatorFailureIsPropagatedVerbatimFromBothSyncAndAsyncBoundaries",
     "T39": "SdkInitializeRouteTests.TheValidatorRunsExactlyOnceBeforeAnySnapshotIsWritten",
+    "T40": "SdkLlmRouteTests.TheRealValidatorResolvesTheExactModelThroughTheHostEntry",
+    "T41": "SdkLlmRouteTests.AnAbsentLlmServiceReportsNoAdapterAndFailsLoud",
+    "T42": "SdkLlmRouteTests.AnUnregisteredProviderFailsWithTheUpstreamMessage",
+    "T43": "SdkLlmRouteTests.AnUnavailableExactModelIsRejectedVerbatimThroughTheRealRuntime",
+    "T44": "SdkLlmRouteTests.AnUnsupportedReasoningEffortIsRejectedByTheRealRuntime",
+    "T45": "SdkLlmRouteTests.AMaxTokensBeyondTheCallConfigRangeFailsLoudBeforeAnyModelResolution",
 }
 # ⚠️ 【§395】TESTS 扩到 17 条（SdkInitializeRouteTests 五条），
 # 还原基线 `Total: 12` → `Total: 17`；新增判据带来的稳定 collateral
 # 按 §198 逐条点名补进各变异的 expected，不冒充窄证据。
+# ⚠️ 【§396】TESTS 扩到 23 条（SdkLlmRouteTests 六条），还原基线
+# `Total: 17` → `Total: 23`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -78,7 +91,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M1",
         'throw new InvalidOperationException("SDK server is not initialized");',
         'throw new InvalidOperationException("SDK server is not ready");',
-        {"T27", "T29", "T33", "T37"},
+        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45"},
     ),
     (
         # M2 整段废掉闸门：未初始化档五格变成 not implemented。
@@ -91,7 +104,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     {
         // MUTATION: gate disabled.
     }""",
-        {"T27", "T29", "T33", "T37"},
+        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45"},
     ),
     (
         # M3 顺手给 shutdown 补一道闸门：上游 shutdown() 明确没有门，
@@ -136,7 +149,8 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M6",
         "        if (!Initialized)",
         "        if (Initialized)",
-        {"T26", "T27", "T28", "T29", "T30", "T31", "T32", "T33", "T34", "T37"},
+        {"T26", "T27", "T28", "T29", "T30", "T31", "T32", "T33", "T34", "T37",
+         "T41", "T42", "T43", "T44", "T45"},
     ),
 ]
 
@@ -226,7 +240,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 17" in restore_output
+        and "Total: 23" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

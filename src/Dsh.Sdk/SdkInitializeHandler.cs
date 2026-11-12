@@ -61,6 +61,15 @@ namespace Dsh.Sdk;
 /// 由此部分兑现；`ctx.plugin(LlmDeepSeek)` 动态装载与 `LlmRuntime` 真接线
 /// 仍是 `N016` 的 `gap`，形状差见 `N018`。
 /// </para>
+/// <para>
+/// ⚠️ **【§396 时效标注】可选注入已兑现成必需**：<see cref="ISdkRouteValidator"/>
+/// 现在是构造参数里的必填项，缺省跳过那半边被删掉；宿主由
+/// <see cref="SdkServer.CreateHandlers(Dsh.Cordis.Context, ISdkImageStore?)"/>
+/// 注入 <see cref="SdkLlmRouteValidator"/>（真接 <c>LlmRuntime</c>）。
+/// 判据里的 recording 替身仍走同一个构造缝，但**没有任何宿主路径能静默跳过路由校验**。
+/// 线边界契约（校验前置于写快照、异常原样 `-32603`、失败后闸门仍挡住）逐字不变；
+/// 六格 handler 的业务实现、`ctx.plugin(LlmDeepSeek)` 动态装载与会话表仍是 `N016` 的 `gap`。
+/// </para>
 /// </remarks>
 public sealed class SdkInitializeHandler : ISdkRequestHandlers
 {
@@ -74,18 +83,22 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     private const long MaxSafeInteger = 9007199254740991L;
 
     private readonly ISdkImageStore? _imageStore;
-    private readonly ISdkRouteValidator? _routeValidator;
+    private readonly ISdkRouteValidator _routeValidator;
 
     /// <summary>
-    /// 注入附件存储与路由校验器；两者都可选，省略时分别按上游 `:364` 拒绝内联图片、
-    /// 跳过路由校验（§395 的过渡落点，见 <see cref="ISdkRouteValidator"/>）。
+    /// 注入**必需的**路由校验器与可选的附件存储。校验器缺省不存在（§396 已把 §395 的
+    /// 过渡落点收口）；附件存储省略时按上游 `:364` 拒绝内联图片。
+    /// 宿主请用 <see cref="SdkServer.CreateHandlers(Dsh.Cordis.Context, ISdkImageStore?)"/>。
     /// </summary>
+    /// <param name="routeValidator">在写快照之前校验精确路由的实现。</param>
+    /// <param name="imageStore">可选的图片准入存储。</param>
     public SdkInitializeHandler(
-        ISdkImageStore? imageStore = null,
-        ISdkRouteValidator? routeValidator = null)
+        ISdkRouteValidator routeValidator,
+        ISdkImageStore? imageStore = null)
     {
-        _imageStore = imageStore;
+        ArgumentNullException.ThrowIfNull(routeValidator);
         _routeValidator = routeValidator;
+        _imageStore = imageStore;
     }
 
     private string _cwd = string.Empty;
@@ -142,11 +155,9 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         // 上游 :170-181：先解析并校验精确路由，**再**写配置快照与置 Initialized。
         // 校验失败时异常由帧层原样写成 -32603，快照一个字段都不写
         // （server.spec.ts:1083 / :1152 的 sessions.size === 0 等价后果）。
-        if (_routeValidator is not null)
-        {
-            await _routeValidator.ValidateAsync(
-                new SdkInitializeRoute(cwd, provider, model, reasoningEffort, maxTokens));
-        }
+        // ⚠️ §396 起校验器是必填项：不要再包一层 `if (... is not null)` 让它悄悄跳过。
+        await _routeValidator.ValidateAsync(
+            new SdkInitializeRoute(cwd, provider, model, reasoningEffort, maxTokens));
 
         _cwd = cwd;
         _provider = provider;

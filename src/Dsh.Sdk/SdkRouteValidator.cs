@@ -25,10 +25,16 @@ namespace Dsh.Sdk;
 /// （§198「单元判据 ≠ 入口判据」）。
 /// </para>
 /// <para>
-/// ⚠️ **过渡落点**：校验器在 `SdkInitializeHandler` 上是**可选**的，省略时跳过校验
-/// （既有 12 条判据都走无校验器档，断言逐字不改）。这不等于「校验可以永远缺席」：
-/// 真接线片要把它改成必需，并按上游 `:364` 的 fail-loud 模式处理缺席。
-/// 形状差与迁移条件见 `N018`。
+/// ⚠️ **过渡落点（§395 时点陈述，按 §337 留作历史）**：校验器在
+/// `SdkInitializeHandler` 上曾是**可选**的，省略时跳过校验（既有 12 条判据都走
+/// 无校验器档，断言逐字不改）。当时写明「真接线片要把它改成必需」。
+/// </para>
+/// <para>
+/// ⚠️ **【§396 时效标注】上一段已兑现**：校验器现在必填、缺省跳过那半边已删，
+/// 真实实现是 <see cref="SdkLlmRouteValidator"/>（读 `llm` 服务 →
+/// `LlmRuntime.ResolveCallConfigAsync`），宿主装配根是 <see cref="SdkServer"/>。
+/// 本接口本身一字未改：它仍只回答「在写快照之前校验一条精确路由」，
+/// 形状差与迁移记录见 `N018`／`N019`。
 /// </para>
 /// </remarks>
 public interface ISdkRouteValidator
