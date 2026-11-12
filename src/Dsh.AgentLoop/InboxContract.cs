@@ -108,6 +108,12 @@ public interface IInbox
 /// <para>
 /// <b>载荷是"消息 ＋ 可选的回合号"。</b> 上游载荷恒带 <c>agent</c> 主体并按 carrier 过滤监听器；
 /// 本仓还没有 <c>Agent</c> 类型（B3.5），于是这里只送消息与回合号（`C239`）。
+/// ⚠️ 【§381 时效标注】上两句是 §215 的时点理由，按 §337 留作历史：<c>Agent</c> 类型与
+/// <see cref="AgentEvents"/> 早已落地（§238／§250），<c>AgentEventDispatch</c> 自 §381 起
+/// 把主体盖进强类型载荷。本接口的方法签名仍是"消息 ＋ 可选回合号"，是<b>为了让调用方
+/// 填不了主体</b>（<c>C250</c>），不是因为造不出主体。仍缺的两格是 carrier 过滤与
+/// <c>threw</c>／<c>rejected</c> 两句失败日志（<c>C251</c> 明确取舍保留
+/// <c>EmitContained</c> 的 <c>failed</c> ＋ 全量异常）。
 /// </para>
 /// </remarks>
 public interface IAgentEventDispatch

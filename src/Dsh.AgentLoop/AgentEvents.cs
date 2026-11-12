@@ -16,6 +16,10 @@ using Dsh.Scope;
 /// <para>
 /// <c>agent/inbox/*</c> 那三条不在这里：它们在 <see cref="AgentInboxEvents"/>，走的是
 /// <see cref="IAgentEventDispatch"/> 那条**还没有主体**的窄缝（`C239`）。
+/// ⚠️ 【§381 时效标注】上句按 §337 留作历史：§381 起 <c>AgentEventDispatch</c> 已经把
+/// 主体盖进强类型载荷（<c>C250</c> 的纪律）。这三条**仍然不走** <c>AgentEvents</c>：
+/// <c>C251</c> 明确让它们继续用 <c>EmitContained</c> 的 <c>failed</c> ＋ 全量异常，
+/// 而且这一路不做 carrier 过滤 —— 两格余账仍在 <c>C239</c>。
 /// </para>
 /// </remarks>
 public static class AgentEventNames

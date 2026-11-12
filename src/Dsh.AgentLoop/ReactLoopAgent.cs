@@ -164,7 +164,7 @@ public sealed class ReactLoopAgent : IAgent
         SystemPrompt = systemPrompt;
         _dispatch = AgentEvents.For(loopCtx, this);
         _scope = Scope.Mint(loopCtx, this);
-        Inbox = new ReactLoopInbox(projections, session, new AgentEventDispatch(_scope.Ctx));
+        Inbox = new ReactLoopInbox(projections, session, new AgentEventDispatch(_scope.Ctx, this));
         _runtimeContext = new RuntimeContextProjection(_scope.Ctx, session);
         _systemPromptProjection = new SystemPromptProjection(session);
 

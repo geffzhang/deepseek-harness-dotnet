@@ -44000,3 +44000,121 @@ oracle 语料层，`DshInvocation.ProfileBoot` 没有锚点字段且上游没有
   （先核 `decision` 里的时点句，再量夹具是不是结构恒真）；
   `C313` 这类「等 provider」的不要拿判据冒充消费者；B5 协议服务落地前
   不要硬凑同款补判据片。
+## §381 —— `C239` 收窄：inbox 三条通知的载荷主体（落码片，兼 53 条时点句全数重判）
+
+**选片**：用户「继续」。§380 收尾给的路是「继续按 §198 扫 `accepted` 其余『今天判不了／
+已留余账』的族，先核时点句、再量夹具是否结构恒真；`C313` 这类等 provider 的不要拿判据
+冒充消费者；不要硬凑同款补判据片」。⇒ 本片从 361 条 `accepted` 里筛出 **53 条时点句**
+（`_probe381b.py` 的强短语 + 正则，去掉「等于／等价」误命中的 103 条宽表），逐条核理由。
+
+**53 条按类别归并、相加＝53**（逐格核到生产代码或账本，按 §198 判重数到格）：
+- **A 旧理由过时、结论仍成立 6 条**：`C076`（会话层已落地但 `Dsh.Ai` 零依赖）、`C079`
+  （retry 插件已落地）、`C246`（异步瀑布消费者已有但 `assemble` 那一条仍没有）、
+  `C338`（B3.9j 已过但 `ptcStateOwner` 仍无宿主注册）、`C171`（启动器最外层仍未移植）、
+  `C232`（`src` 仍无 `typeof(X).GetProperty(...)`，护栏正对照仍只能由测试工程提供）。
+- **B 旧承诺／旧落点被后续片改判或过时、账本自相矛盾 4 条**：`C239`（见下）、
+  `C293`（`C321` 已把两条记录搬到 `Dsh.Sandbox.Escalation`，旧句还写「暂时落在 `Dsh.Sandbox.Policy`」）、
+  `C258`（§238 已兑现但 `test` 只列 §215 三条）、`N009`（B3.5 早已落地，旧句仍写「尚未开工」）。
+- **C 已兑现／已判过、时点句只是历史 6 条**：`C321`（§380 刚收口）、`C140`（N013 等价通道）、
+  `C100`（`C091` 合流已还一半）、`C367`（物理尾部半记录已判）、`C160`（注入点缺失已量到）、
+  `C150`（不可达分支契约性保留）。
+- **D 条件尚未满足、时点句仍成立 14 条**：`C023`／`C038`／`C068`（`AttachmentStore` 在 `src`
+  零命中）／`C072`（`ModelInfo.TryParse` 不是 `ImageMediaType`）／`C081`（RPC 包装层）／
+  `C095`／`C319`／`C339`／`C166`／`C341`／`C365`／`N006`／`N014`／`C061`。
+- **E 契约性预留／刻意不做，不是待办 18 条**：`C040`／`C044`／`C088`／`C093`／`C096`／
+  `C114`／`C147`／`C271`／`C312`／`C075`／`C141`／`C164`／`N011`／`T007`／`C310`／
+  `C207`／`C248`／`C306`。
+- **F 词面误命中／环境限制而非时点句 5 条**：`C001`／`C167`／`C175`／`C235`／`C189`
+  （本机 `Directory.CreateSymbolicLink` 静默空转，是环境限制不是「暂时没写」）。
+
+⚠️ **核心发现 —— 账本自相矛盾就是下一条线索（§198／§379）**：`C239.decision` 承诺
+「循环那一片落地时这条缝会被 `AgentEvents` 取代，届时 inbox 三条通知改成带主体的强类型载荷、
+`threw`/`rejected` 与上游一致，本条目即可标 `resolved`」。但 §250 的 `C250` 落地 `AgentEvents`
+之后，§251 的 `C251` **明确改判**：「inbox 那条窄缝（`IAgentEventDispatch`）仍走
+`EmitContained`，记 `failed` + `Logger.Error(exception)` 兜住全量异常」；当前
+`AgentEvents.cs` 注释也仍写着 inbox「走的是那条**还没有主体**的窄缝（`C239`）」。
+⇒ 照过期承诺把整条窄缝换成 `AgentEvents` 会**推翻较新的取舍**，按 §198 不能硬接；
+但「载荷恒带 `agent` 主体」这一格与失败日志是两件事，从未被任何后续片改判 ⇒
+**这才是本片可落码的空格**。
+
+**落码（`src/Dsh.AgentLoop`，只收主体这一格）**：
+① `AgentEventDispatch.cs` 新增三个强类型载荷 `AgentInboxInsertedPayload`／
+`AgentInboxDiscardedPayload`／`AgentInboxClaimedPayload`（都继承 `AgentEventPayload`，
+`required IAgent Agent`，`claimed` 多一格 `required long Turn`）；
+`AgentEventDispatch` 构造加 `IAgent agent`，`Emit` 自己用 `name switch` 造载荷 —— 与
+`C250` 的「主体与派发键同源、调用方填不了」同一条纪律。`IAgentEventDispatch.Emit` 的
+签名**没变**（仍是 `message` + 可选 `turn`），正是为了让 inbox 填不了主体。
+② `ReactLoopAgent.cs` 装配把 `this` 递给分发器；`Fixtures.Stack` 加 `IAgent Agent`，
+`InboxFor` 递它，夹具用现成的 `TestAgent`（`AgentStubs.cs`）。
+③ **保留 `C251` 的通道**：仍 `_ctx.Events.EmitContained(_ctx, ...)`、仍
+`agent: an {name} listener failed` + `Logger.Error(exception)`；不做 carrier 过滤。
+④ `InboxContract.cs`／`AgentEvents.cs` 的旧注释按 §337 留历史、各加【§381 时效标注】。
+
+**判据（`Dsh.AgentLoop.Tests` 507 → **511**）**：新建 `AgentInboxPayloadTests.cs` 三条 ——
+T1 三条通知各带主体且消息／`turn` 逐位（按实测：第二次 `Append` 也发一条 `inserted`，
+`Clear` 只丢 `first`，`Claim` 只领 `second`；首版把 `inserted` 全判成 `first` 被实测推翻）、
+T2 主体只能来自分发器（同一份投影、两个不同 `TestAgent` 各造一份 `ReactLoopInbox`，
+`Assert.Same` 分别钉两个主体、`Assert.NotSame` 排除「按 session 现造」）、
+T3 `C251` 通道不变的正对照（逐条隔离 + `failed` 文案 + 不含 `threw`／`rejected`）；
+另在 `ReactLoopAgentTests` 加 T4 真入口 `TheClaimAnnouncementNamesTheAgentThatOwnsTheInbox`
+（`Followup → Claim` 真入口，判 `Assert.Same(stack.Agent, payload.Agent)` + `NotEmpty` 正对照）。
+既有 `ReactLoopInboxTests.cs` 六处、`ReactLoopAgentTests.cs` 一处监听器把 `args[0]` 从
+`UserMessage` 换成强类型载荷 —— **机械换完 507 条全绿**，正好证明既有判据对主体零牙齿。
+⚠️ 写作时 T2／T3 首版出现 `[..0]` 空串比较这类死断言，自查后改成「保存造出的消息、
+逐位比 `Harness.Text`」，不照抄别条 `it`。
+
+**定向变异**（骨架复用，一份 pristine `src/Dsh.AgentLoop` 30 个 `.cs`，只跑
+`Dsh.AgentLoop.Tests.exe`）：M1 分发器主体置空 → 四条全红；M2 只抹 `inserted` 主体 →
+T1/T2/T3 红、T4 不红；M3 只抹 `claimed` 主体 → T1/T4 红（与 M2 互补，最窄的一对）；
+M4 回合号恒 0 → T1 红 + 一条稳定 collateral
+`ConsumesNextStepInputBeforeTheQueuedTurnAndNeverDiscards`（它自己也逐位判 `Turn == 7`，
+按实测量补 `COLLATERAL`）；M5 真入口不递主体 → 只 T4 红；M6 `failed` 文案改成 `threw`
+→ 只 T3 红。⚠️ **M5 首版单 patch（`this` → `null!`）首轮 `TIMEOUT`（骨架自愈重跑仍挂住）**：构造里的
+`ThrowIfNull(agent)` 当场抛、整份 exe 挂住，不是判别性证据 ⇒ 按 §198「TIMEOUT 换落点且
+收窄到只碰目标分支」改成双 patch（装配那行 + 只在守卫上放行），夹具仍传真主体零落差。
+第二、三轮同表逐位一致 `RED=6 GREEN=0 OTHER=0`／**`ALL DISCRIMINATING`**／逐条
+`missed=[] extra=[]`；BASELINE／RESTORE 各一次 C294 冷构建偶发自愈（首跑输出另存），
+最终 511 / 0 / 0，`src` 还原后只留本片改动。
+
+**第 247 次整份**：全量冷构建 0 警告 0 错误；46 工程逐工程直接跑 exe、`cwd` 钉仓库根、
+单工程上限 120 秒，**`6188` 通过 / 5 跳过 / 0 失败（总计 `6193`）**，逐行相加＝合计；
+**只动一格** `Dsh.AgentLoop.Tests` 507 → **511**（+4），其余 45 格与第 246 次逐位一致
+（`changed count 1`）。⚠️ 首跑 `dsh-tests-247.log` 的 `Dsh.AgentLoop.Tests` 报
+`510 / 0 / 1`：按 §252 保留首跑日志、原始输出另存、单格连跑六次（第 3 次命中
+`FinishErrorTurnEndTests.AFullFinishErrorReachesEveryObserverWithItsFiveFields`，失败串是
+C294 固定的 `Collection was modified; enumeration operation may not execute`，其余五次
+`511 / 0 / 0`），再连跑三次全绿，整份自愈重跑 `dsh-tests-247b.log` 全绿才作数；
+`NO-SUMMARY(exit=2)` 的 `LeaseHolder`／`ProfileInitRacer` 按口径不计红格。
+
+**账本时效收口（本片第二个产出）**：`C239.decision` 追加【§381 复核／收窄】、
+`test` 刷成新判据落点；另给 8 条时点句追加【§381 复核】—— `C293`（落点已搬）、
+`C076`（L3 零依赖）、`C246`（异步瀑布≠assemble）、`C079`（retry 已落地）、
+`C338`（B3.9j 已过但宿主未接）、`N009`（B3.5 已落地、规划路径如实保留）、
+`C072`（另一个枚举的 `TryParse` 不算）、`C258`（§238 已兑现）。
+`03-acceptance.md` 插「§381 当前实测」块（§380 块按 §337 留历史）、
+`11-test-baseline.md` 插新表行与第 247 次记录行、`02-differences.md` 由 `render` 重渲染。
+**差异 404 条不变**（20 `gap`／361 `accepted`／23 `resolved`；本片零新增号、`C239` 保持
+`accepted`），`slnx` 93，`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **`accepted` 条目的旧承诺会被后续片改判**：`C239` 的「届时即可标 resolved」被
+  `C251` 的明确取舍压住。⇒ 选片先扫全账引用，别照过期承诺硬接（§379 教训再中一次）。
+- ⚠️ **「旧理由过时」≠「旧结论错」**：`C076` 的会话层已落地，但 L3 零依赖让裸
+  `string?` 反而仍对；`C246` 的异步瀑布已有，但 `assemble` 那一条仍没有。
+- ⚠️ **机械改夹具会让既有判据集体假绿**：把 `args[0]` 从 `UserMessage` 换成 payload，
+  507 条一条没红 ⇒ 既有判据对「载荷里的主体是谁」零牙齿，必须补独立观察点。
+- ⚠️ **名字像 ≠ 语义等价**（§379 再中）：`ModelModality.TryParse` ≠ `ImageMediaType`、
+  `Dsh.Agent.Maf` 已落地 ≠ `ptcStateOwner` 宿主已接线。
+- ⚠️ **死断言自查**：`[..0]` 空串比较恒真；T1 首版把 2 条 `inserted` 全判成 `first`
+  被实测推翻 ⇒ 按实测逐位钉到达序，不照抄别条 `it`。
+- ⚠️ **`TIMEOUT` 不是证据**：变异触发构造守卫让整份 exe 挂住时，换落点（双 patch
+  只放行守卫）而不是把 `TIMEOUT` 收进 `expected`。
+- ⚠️ **余账（如实）**：`C239` 仍缺 carrier 过滤与 `threw`／`rejected`（`C251` 取舍，
+  要收口需用户授权推翻它）；20 条 `gap` 全在；`C193` 剩 B4 宿主层 argv 旗标解析；
+  `i18n`／`toJSON`、`Boot.cs` 三个输入、`N006` AOT 发布构建、终端实机编码验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；B4 收尾／B5 协议服务
+  （`src` 无 `Dsh.Sdk`／`Dsh.Acp`）仍在；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：`C239` 剩的两格需用户明确授权才动（像 §378 的 `C361`）；
+  否则继续从 `accepted` 的 D 类（条件未满足）里等模块落地，或转 B5 协议服务。
+  不要硬凑同款判据片。

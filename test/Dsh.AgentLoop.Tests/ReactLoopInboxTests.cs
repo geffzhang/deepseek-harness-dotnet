@@ -223,14 +223,14 @@ public sealed class ReactLoopInboxTests
         var order = new List<(string Kind, UserMessage Message)>();
         stack.Ctx.On(AgentInboxEvents.Inserted, args =>
         {
-            inserted.Add((UserMessage)args[0]!);
-            order.Add(("inserted", (UserMessage)args[0]!));
+            inserted.Add(Assert.IsType<AgentInboxInsertedPayload>(args[0]!).Message);
+            order.Add(("inserted", Assert.IsType<AgentInboxInsertedPayload>(args[0]!).Message));
             return null;
         });
         stack.Ctx.On(AgentInboxEvents.Discarded, args =>
         {
-            discarded.Add((UserMessage)args[0]!);
-            order.Add(("discarded", (UserMessage)args[0]!));
+            discarded.Add(Assert.IsType<AgentInboxDiscardedPayload>(args[0]!).Message);
+            order.Add(("discarded", Assert.IsType<AgentInboxDiscardedPayload>(args[0]!).Message));
             return null;
         });
 
@@ -340,7 +340,7 @@ public sealed class ReactLoopInboxTests
         var discarded = new List<UserMessage>();
         stack.Ctx.On(AgentInboxEvents.Discarded, args =>
         {
-            discarded.Add((UserMessage)args[0]!);
+            discarded.Add(Assert.IsType<AgentInboxDiscardedPayload>(args[0]!).Message);
             return null;
         });
 
@@ -405,12 +405,13 @@ public sealed class ReactLoopInboxTests
         var discarded = new List<UserMessage>();
         stack.Ctx.On(AgentInboxEvents.Claimed, args =>
         {
-            claimed.Add(((UserMessage)args[0]!, (long)args[1]!));
+            var claimedPayload = Assert.IsType<AgentInboxClaimedPayload>(args[0]!);
+            claimed.Add((claimedPayload.Message, claimedPayload.Turn));
             return null;
         });
         stack.Ctx.On(AgentInboxEvents.Discarded, args =>
         {
-            discarded.Add((UserMessage)args[0]!);
+            discarded.Add(Assert.IsType<AgentInboxDiscardedPayload>(args[0]!).Message);
             return null;
         });
 
@@ -590,7 +591,7 @@ public sealed class ReactLoopInboxTests
             _ => throw new InvalidOperationException("listener boom"));
         _ = stack.Ctx.On(AgentInboxEvents.Inserted, args =>
         {
-            heard.Add((UserMessage)args[0]!);
+            heard.Add(Assert.IsType<AgentInboxInsertedPayload>(args[0]!).Message);
             return null;
         });
 

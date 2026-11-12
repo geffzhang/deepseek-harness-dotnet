@@ -868,6 +868,32 @@ public sealed class ReactLoopAgentTests
         Assert.Equal([new CompletedTurnEnd()], Endings(stack.Session));
     }
 
+    /// <summary>§381 真入口：整条循环发出来的 claimed 通知，主体就是驱动这个 inbox 的那个代理。</summary>
+    /// <remarks>
+    /// <b>单元判据 ≠ 入口判据。</b> <c>AgentInboxPayloadTests</c> 用夹具手搭分发器，
+    /// 它只能证明"主体来自分发器"；这里走 <c>Followup → Claim → 派发</c> 真入口，
+    /// 钉的是 <c>ReactLoopAgent</c> 装配时把 <c>this</c> 递给了 <c>AgentEventDispatch</c>。
+    /// <c>Assert.NotEmpty</c> 是成功路径正对照 —— "整条循环没跑"不许也绿。
+    /// </remarks>
+    [Fact]
+    public async Task TheClaimAnnouncementNamesTheAgentThatOwnsTheInbox()
+    {
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
+        var seen = new List<AgentInboxClaimedPayload>();
+        _ = stack.Ctx.On(AgentInboxEvents.Claimed, args =>
+        {
+            seen.Add(Assert.IsType<AgentInboxClaimedPayload>(args![0]!));
+            return null;
+        });
+
+        stack.Agent.Followup(Message("go"));
+        await stack.Agent.WhenIdleAsync();
+
+        Assert.NotEmpty(seen);
+        Assert.All(seen, payload => Assert.Same(stack.Agent, payload.Agent));
+    }
+
     [Fact]
     public async Task AReentrantCancelAtClaimTimeStopsTheStepBeforeItStarts()
     {
@@ -884,7 +910,7 @@ public sealed class ReactLoopAgentTests
 
         stack.Ctx.On(AgentInboxEvents.Claimed, args =>
         {
-            var message = (UserMessage)args![0]!;
+            var message = Assert.IsType<AgentInboxClaimedPayload>(args![0]!).Message;
             if (message.Content is [TextBlock { Text: "go" }])
             {
                 stack.Agent.Cancel(new UserAgentCancel());

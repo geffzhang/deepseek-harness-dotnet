@@ -28,17 +28,26 @@ internal static class Harness
     /// <param name="Ctx">上下文（通知经它分发）。</param>
     /// <param name="Store">会话存储。</param>
     /// <param name="Projections">投影注册表。</param>
-    public sealed record Stack(Context Ctx, SessionStore Store, SessionProjectionRegistry Projections)
+    public sealed record Stack(
+        Context Ctx,
+        SessionStore Store,
+        SessionProjectionRegistry Projections,
+        IAgent Agent)
     {
         /// <summary>注册 <c>inbox</c> 单元；返回撤销动作。</summary>
         /// <returns>撤销注册。</returns>
         public Action RegisterInbox() => Projections.Register(InboxProjectionUnit.Instance);
 
         /// <summary>造一个门面（每次一个新的出口，共享同一份投影）。</summary>
+        /// <remarks>
+        /// 【§381】<see cref="Agent"/> 是这批通知的主体：门面本身不认识代理，
+        /// 主体由 <c>AgentEventDispatch</c> 盖进载荷（<c>C250</c> 的纪律）。
+        /// 判据用 <c>Assert.Same(stack.Agent, payload.Agent)</c> 钉住它。
+        /// </remarks>
         /// <param name="session">会话。</param>
         /// <returns>门面。</returns>
         public ReactLoopInbox InboxFor(Session session) =>
-            new(Projections, session, new AgentEventDispatch(Ctx));
+            new(Projections, session, new AgentEventDispatch(Ctx, Agent));
 
         /// <summary>建一个空会话。</summary>
         /// <param name="rawId">会话 id 的原始字符串。</param>
@@ -57,7 +66,7 @@ internal static class Harness
         var projections = Assert.IsType<SessionProjectionRegistry>(
             ctx.Get<SessionProjectionRegistry>(SessionProjectionRegistry.ServiceName));
 
-        return new Stack(ctx, store, projections);
+        return new Stack(ctx, store, projections, new TestAgent("inbox-fixture", ctx));
     }
 
     /// <summary>

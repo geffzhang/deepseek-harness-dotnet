@@ -21,6 +21,35 @@ public static class AgentInboxEvents
     public const string Claimed = "agent/inbox/claimed";
 }
 
+/// <summary>一条消息进了队列的载荷（上游 <c>{ agent, message }</c>）。</summary>
+/// <remarks>
+/// <b>主体由分发器自己填，调用方填不了</b>（<c>C250</c> 的同一条纪律）：
+/// <see cref="IAgentEventDispatch.Emit(string, UserMessage, long?)"/> 的签名里没有主体，
+/// 于是"载荷里的主体与派发键不一致"在这层写不出来。
+/// </remarks>
+public sealed record AgentInboxInsertedPayload : AgentEventPayload
+{
+    /// <summary>刚进队列的那条消息。</summary>
+    public required UserMessage Message { get; init; }
+}
+
+/// <summary>一条消息被删掉的载荷（上游 <c>{ agent, message }</c>）。</summary>
+public sealed record AgentInboxDiscardedPayload : AgentEventPayload
+{
+    /// <summary>被删掉的那条消息。</summary>
+    public required UserMessage Message { get; init; }
+}
+
+/// <summary>一批消息被领走的载荷（上游 <c>{ agent, message, turn }</c>）。</summary>
+public sealed record AgentInboxClaimedPayload : AgentEventPayload
+{
+    /// <summary>被领走的那条消息。</summary>
+    public required UserMessage Message { get; init; }
+
+    /// <summary>领走它的回合号；<c>claimed</c> 一定有这一格。</summary>
+    public required long Turn { get; init; }
+}
+
 /// <summary>把代理级通知发到 cordis 事件总线（上游 <c>agentEvents(...).emit</c>）。</summary>
 /// <remarks>
 /// <para>
@@ -40,14 +69,18 @@ public static class AgentInboxEvents
 public sealed class AgentEventDispatch : IAgentEventDispatch
 {
     private readonly Context _ctx;
+    private readonly IAgent _agent;
 
     /// <summary>构造一个通往 <paramref name="ctx"/> 的通知出口。</summary>
     /// <param name="ctx">挂载上下文。</param>
-    /// <exception cref="ArgumentNullException"><paramref name="ctx"/> 为 <see langword="null"/>。</exception>
-    public AgentEventDispatch(Context ctx)
+    /// <param name="agent">这批通知的主体，也是载荷里那一格的来源。</param>
+    /// <exception cref="ArgumentNullException">任一参数为 <see langword="null"/>。</exception>
+    public AgentEventDispatch(Context ctx, IAgent agent)
     {
         ArgumentNullException.ThrowIfNull(ctx);
+        ArgumentNullException.ThrowIfNull(agent);
         _ctx = ctx;
+        _agent = agent;
     }
 
     /// <inheritdoc />
@@ -56,10 +89,37 @@ public sealed class AgentEventDispatch : IAgentEventDispatch
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(message);
 
-        // 上游载荷是 { message } 与 { message, turn } 两种对象形状；本仓按参数位摆开
-        // （`C239` 的另一半：没有 agent 主体可放）。
-        object?[] args = turn is { } turnNumber ? [message, turnNumber] : [message];
-        _ctx.Events.EmitContained(_ctx, name, error => WarnListenerFailure(name, error), args);
+        // 【§381 收窄】上游载荷是 { agent, message } 与 { agent, message, turn }。
+        // 旧实现按参数位摆开 [message] / [message, turn]（`C239` 的"没有主体可放"），
+        // 现在由分发器自己把主体盖进强类型载荷 —— 与 `AgentEvents.EmitStatus`
+        // 同一条纪律（`C250`）：调用方（inbox）填不了主体。
+        // ⚠️ 分发通道与失败文案**没变**：仍是 `EmitContained` 的 `failed` +
+        // `Logger.Error(exception)`（`C251` 明确保留的全量异常），也不按 carrier
+        // 过滤（那两格仍是 `C239` 的余账，本片不碰）。
+        AgentEventPayload payload = name switch
+        {
+            AgentInboxEvents.Inserted => new AgentInboxInsertedPayload
+            {
+                Agent = _agent,
+                Message = message,
+            },
+            AgentInboxEvents.Discarded => new AgentInboxDiscardedPayload
+            {
+                Agent = _agent,
+                Message = message,
+            },
+            AgentInboxEvents.Claimed => new AgentInboxClaimedPayload
+            {
+                Agent = _agent,
+                Message = message,
+                Turn = turn ?? throw new ArgumentException(
+                    "agent/inbox/claimed requires a turn", nameof(turn)),
+            },
+            _ => throw new ArgumentException($"unknown inbox event: {name}", nameof(name)),
+        };
+
+        _ctx.Events.EmitContained(
+            _ctx, name, error => WarnListenerFailure(name, error), new object?[] { payload });
     }
 
     private void WarnListenerFailure(string name, Exception error)
