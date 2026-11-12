@@ -35,7 +35,11 @@ internal sealed class WireOutput(PassThroughInput peer) : IJsonRpcOutput
     /// <summary>逐字记下写出的每一段（含 flush 的空串屏障）。</summary>
     public List<string> Chunks { get; } = [];
 
-    /// <summary>给「flush 等前面所有写回调」那一族判据留的钩子，本片未使用。</summary>
+    /// <summary>
+    /// 给「flush 等前面所有写回调」那一族判据留的钩子。§385 预留时未使用；
+    /// ⚠️ 【§387 时效标注】`JsonRpcOutputTests` 首次用它接管写回调，
+    /// 逐格判空写屏障的字节、顺序与回调结算；旧注释按 §337 留作历史。
+    /// </summary>
     public Action<string, Action<Exception?>?>? OnWrite { get; set; }
 
     public void Write(string chunk, Action<Exception?>? callback = null)

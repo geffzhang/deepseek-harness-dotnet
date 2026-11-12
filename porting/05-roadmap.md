@@ -44544,3 +44544,88 @@ B4 收尾；**行数口径 ≠ 验收通过率**。
   再下一片做响应帧侧 `:86`/`:285`/`:298` 三格（共用 `HandleIncomingResponse`）。
   之后才轮到 `types.ts` 的词表（要等 `dsh-llm`／`dsh-session`／`dsh-subagent` 输入缺口）。
   不要回 inbox／`C239`／`C251`；`N006` 仍需先解决 MSVC 环境与 exe 宿主两道门。
+
+
+## §387 —— output 侧三格：flush 空写屏障 / 回调失败 / 写帧失败（补判据片，`src` 0 改动）
+
+**选片**。§386 收尾主推荐「output 侧一族 `:192`/`:218` flush 两条 + `:261` 写帧失败
+（`Fixtures.WireOutput.OnWrite` 延迟回调钩子已在 §385 备好）」。只读探针复核：
+① 上游 `:192` 用 `Writable` 的 `write` 回调 + `setTimeout(5)` 记录
+`start:frame / finish:frame / start:barrier / finish:barrier` 四步顺序，
+`chunk.length === 0` 就是 barrier；`:218` 让写回调带 `new Error('flush failed')`；
+`:261` 让 `write()` 直接抛 `new Error('write exploded')`；
+② 本仓 `FlushAsync` 已用 `_output.Write(string.Empty, callback)` 空写屏障，
+`RequestAsync` 的 catch 已做 `_pending.Remove(key)` + 原异常透传；
+③ 既有 14 条判据（§385 六格 + §386 五格 + 本片之前的 11 条）**没有一条**碰过 flush
+或写失败 ⇒ 这是「行为已落地、观察点缺失」的补判据片，不是落码片；
+④ `:273`「字符串化非 Error 写失败」在 C# 没有对应物（不能抛非 `Exception` 的值），
+按 `N015` 的形状差留账，不硬造判据。
+
+⚠️ **形状差要按实测写，不照抄上游队列语义**：Node `Writable` 有写队列，
+`flush()` 的空屏障排到先前写之后，所以上游能判四步顺序；本仓
+`IJsonRpcOutput.Write(chunk, callback)` 没有队列，`FlushAsync` 等的是
+**空写自身回调的结算**。判据因此钉「零字节 + 带回调 + 结算前不许完成 +
+排在帧之后」，不去脑补 `finish:frame` 一定先于 `start:barrier`。
+`WireOutput.OnWrite` 是 §385 预留、本片首次使用的造情形钩子，
+其「本片未使用」旧注释按 §337 留历史并追加【§387 时效标注】。
+
+**判据（`JsonRpcOutputTests.cs`，3 条 `[Fact]`，11 → 14）**：
+- T12 `:192` —— `Notify("tick")` 先写出逐字帧且不带回调；`FlushAsync` 再写
+  `string.Empty` 且带回调；回调未结算时 `flush.IsCompleted` 必须为 false；
+  barrier 回调结算后才成功完成。
+- T13 `:218` —— 先跑成功路径正对照（回调 `null` 时 flush 正常完成），
+  再让回调带 `InvalidOperationException("flush failed")`，断言
+  `Assert.Same` 原异常原样透传，不包装、不吞。
+- T14 `:261` —— 写帧抛 `InvalidOperationException("write exploded")` 时
+  原异常透传且 `PendingRequestCount == 0`（写失败不留残余在途条目）；
+  正对照是换回正常输出后下一条请求仍能结算，证明只坏了这一条、没废掉整条请求链。
+
+**变异**：`porting/scripts/mut_sdk_protocol_output.py` 6 条，跑整个测试工程（14 条）、
+`[FAIL]` 未映射全名计入 `extra`。
+首轮 M6 **BUILD-FAIL**：把写失败改成「反而成功返回」后 catch 的 `error` 变量
+再没被读取，`CS0168`「声明了变量但从未使用过」在警告即错误下是硬错误
+⇒ 按 §198 换落点，加一行 `_ = error;` 保留读取、只把拒绝改成结算。
+第二轮 `RED=6 GREEN=0 OTHER=0 ALL DISCRIMINATING`，逐条 `missed=[] extra=[]`，
+还原后 `14/0/0`。M4/M6 是同一行两个方向的互补改写（包装异常 / 反而成功），
+M5 单独钉住「写失败清在途条目」。
+
+**验证**：GA SDK `11.0.100` 下 `build-server shutdown` +
+`dotnet build Dsh.slnx --nologo --no-incremental` ⇒ **0 警告 0 错误**（5 分 27 秒）；
+`git diff -- src` 为空。**第 252 次整份**：47 工程逐工程直接跑 exe、
+**`6205` 通过 / 5 跳过 / 0 失败（总计 `6210`）**，逐行相加＝合计；与第 251 次
+`dsh-tests-251.log` 逐格 **`changed count 1`** —— 唯一变化格
+`Dsh.Sdk.Protocol.Tests` **11 → 14**，其余 46 格逐位保持。首跑即全绿、无 C294 偶发；
+`NO-SUMMARY(exit=2)` 两格按口径不计红；后台通知 `failed with exit code 0`
+仍是误报，按 `RUN_EXIT=0`／`done` 判读。
+
+**账本**：`diff_register.py update N015` 追加【§387 复核】（余账 8 → 5、
+`Writable` 队列 vs `IJsonRpcOutput` 回调的形状差、三条判据与 6 条变异落点），
+`render` 重渲染；**差异账零新增号，仍 405 条**（20 `gap`／362 `accepted`／23 `resolved`）。
+`11-test-baseline.md` 表头加 `| 14 | 0 | Dsh.Sdk.Protocol.Tests ...` 一行
+（同名第一行原则）+ 第 252 次记录；`03-acceptance.md` 换第 5 行标题并新增
+「§387 当前实测」块（读数 6,207 → 6,210）；`05-roadmap.md` 追加本章节；
+记忆状态段与当日日记刷写。
+
+⚠️ **本片留下的判据**：
+① **补判据片（`src` 0 改动）同样要用变异证明有牙齿** —— 行为早已落地，
+   缺的是观察点；别因为「没改生产代码」就跳过变异；
+② **预留但没用过的夹具钩子会带过时注释**（`本片未使用` 是 §385 时点事实，
+   §387 首次使用要按 §337 追加时效标注，而不是删掉历史）；
+③ **跨运行时别照抄队列语义**（Node `Writable` 的写队列 ↔ 本仓回调结算，
+   钉「零字节 + 结算」而不是脑补四步顺序）；
+④ **丢掉 catch 变量也会 BUILD-FAIL**（`CS0168` + 警告即错误；
+   与 §386 的 `CS0414` 同族，变异要换落点而不是收 `COLLATERAL`）；
+⑤ **同一行两个方向的互补改写仍是最窄证据**（M4 包装 / M6 反而成功，都只红 T14）。
+
+⚠️ 余账（如实）：`transport.spec.ts` 余 **5** 个 `it` —— `:86` structured error data、
+`:285` fallback message、`:298` 未知响应（三条可落），以及 `:105`/`:273` 两条
+「非 Error 抛值」在 C# 无对应物（形状差留账）；`types.ts` 与 `Dsh.Sdk`／`Dsh.Acp`
+服务层；`N006` Native AOT 真发布构建；20 条 `gap`；`C239` 永久 `accepted`；
+`C193` B4 argv；`i18n`／`toJSON`、`Boot.cs` 三个输入、终端实机编码验证、
+语法级禁裸 ToString 扫描、跨边界降级记录；B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐收掉**响应帧侧最后一族** `:86`/`:285`/`:298`
+  （共用 `HandleIncomingResponse`，可从写出的请求帧取 id 造任意错误/成功响应，
+  不需要新夹具）；三格落完后 `transport.spec.ts` 的可落判据就齐了，
+  下一阶段该转 `types.ts` 的词表（要等 `dsh-llm`／`dsh-session`／`dsh-subagent`
+  输入缺口）或 `Dsh.Sdk` 服务层，别再回 inbox／`C239`／`C251`；
+  `N006` 仍需先解决 MSVC 环境与 exe 宿主两道门，别当低成本验证片。
