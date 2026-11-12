@@ -158,6 +158,15 @@ public sealed class SdkInitializeHandlerTests
         var handler = new SdkInitializeHandler();
         Wire(pair, handler);
 
+        // ⚠️ 【§393 前置补齐】本片新增的未初始化闸门会挡住下面前五格；
+        // 要判「handler 自己 fail-loud」就必须先成功走完 handshake。
+        // 本条的断言逐字未改，只补造情形的一步；闸门两档由
+        // `SdkInitializationGateTests` 逐格判，不在这一条里重复报数。
+        Assert.Equal(
+            ServerInfoJson,
+            (await pair.B.RequestAsync("initialize", Baseline()))?.ToJsonString());
+        Assert.True(handler.Initialized);
+
         // 用合法参数穿过分发器的校验，才能证明是 handler 自己 fail-loud。
         (string Method, JsonObject Params)[] pending =
         [

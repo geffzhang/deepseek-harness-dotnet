@@ -19,6 +19,10 @@ namespace Dsh.Sdk.Protocol;
 /// ⚠️ 【§392 时效标注】「日后实现」已**部分兑现**：`src/Dsh.Sdk` 工程已建，
 /// `initialize` 一个 handler 实现了这套委托（只落零依赖半边），判据整体迁到
 /// `test/Dsh.Sdk.Tests`；其余 6 格仍是 `N016` 的 `gap`。依赖倒置本身一条没改。
+/// ⚠️ 【§393 时效标注】`resume`／`wait`／working-directory 的形状校验
+/// **仍在本层、先于 handler**：新增的未初始化闸门只住在服务层的
+/// `RequireInitialized()` 里，畸形参数仍由这里先拒（`resume.spec.ts:197`
+/// 的「先 wire identity、后 not initialized」顺序）。分层边界一条没改。
 /// </para>
 /// <para>
 /// 参数校验逐格照上游：`session/resume` 与 working-directory 两格的 `sessionId`

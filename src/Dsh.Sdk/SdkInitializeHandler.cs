@@ -35,6 +35,15 @@ namespace Dsh.Sdk;
 /// 其余六格显式抛 <see cref="NotSupportedException"/> 而不是静默返回成功，
 /// 由 `N016` 逐格记账。
 /// </para>
+/// <para>
+/// ⚠️ **【§393 时效标注】六个未实现方法现在有了一道共同前置**：上游
+/// `server.ts:197`／`:223`／`:241`／`:286` 的 `if (!this.initialized)` 逐字重复四次，
+/// 覆盖 `prompt`／`resume`／`wait`／working-directory get＋set 共 **5 个 wire 方法**；
+/// `shutdown()`（`:298`）**没有**这道门，是明确例外。本片只落这道零依赖闸门，
+/// **六个 handler 的业务实现仍是 `N016` 的 `gap`** —— 闸门放行后照旧
+/// `NotSupportedException` fail-loud，绝不静默成功；上游 `resume.spec.ts:197`
+/// 的 `"not initialized"` 判据由此补齐后半段（前半段的 wire identity 校验 §390 已落）。
+/// </para>
 /// </remarks>
 public sealed class SdkInitializeHandler : ISdkRequestHandlers
 {
@@ -120,29 +129,62 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
             ? text
             : throw new ArgumentException("initialize requires a string " + key);
 
-    // ── 以下六格仍是 `N016` 的 gap：显式 fail-loud，绝不静默返回成功 ──
+    /// <summary>
+    /// 上游 `server.ts:197`／`:223`／`:241`／`:286` 各写一遍的 `if (!this.initialized) throw ...`，
+    /// 本仓收口成一个 helper（五格行为逐字等价）。⚠️ **不要顺手给 `shutdown` 补上这道门**：
+    /// 上游 `shutdown()` 没有守卫，`SdkInitializationGateTests` 逐格钉住这个例外。
+    /// 判据按格逐个走帧层真入口，不因为这里收成一行就少判一格。
+    /// </summary>
+    private void RequireInitialized()
+    {
+        if (!Initialized)
+        {
+            throw new InvalidOperationException("SDK server is not initialized");
+        }
+    }
+
+    // ── 以下六格仍是 `N016` 的 gap：先过初始化闸门，再显式 fail-loud ──
 
     /// <inheritdoc />
-    public Task<JsonNode?> SessionPromptAsync(JsonObject _) =>
+    public Task<JsonNode?> SessionPromptAsync(JsonObject _)
+    {
+        RequireInitialized();
         throw new NotSupportedException("session/prompt handler is not implemented (N016)");
+    }
 
     /// <inheritdoc />
-    public Task<JsonNode?> SessionResumeAsync(string _) =>
+    public Task<JsonNode?> SessionResumeAsync(string _)
+    {
+        RequireInitialized();
         throw new NotSupportedException("session/resume handler is not implemented (N016)");
+    }
 
     /// <inheritdoc />
-    public Task<JsonNode?> SessionWaitAsync(string _) =>
+    public Task<JsonNode?> SessionWaitAsync(string _)
+    {
+        RequireInitialized();
         throw new NotSupportedException("session/wait handler is not implemented (N016)");
+    }
 
     /// <inheritdoc />
-    public Task<JsonNode?> GetWorkingDirectoryAsync(string _) =>
+    public Task<JsonNode?> GetWorkingDirectoryAsync(string _)
+    {
+        RequireInitialized();
         throw new NotSupportedException("working-directory get handler is not implemented (N016)");
+    }
 
     /// <inheritdoc />
-    public Task<JsonNode?> SetWorkingDirectoryAsync(string _, string __) =>
+    public Task<JsonNode?> SetWorkingDirectoryAsync(string _, string __)
+    {
+        RequireInitialized();
         throw new NotSupportedException("working-directory set handler is not implemented (N016)");
+    }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// ⚠️ 上游 `server.ts:298-301` 的 `shutdown()` **没有** `!initialized` 守卫，
+    /// 它是唯一一个在 handshake 之前也能走的方法。本仓刻意不补闸门（§393）。
+    /// </remarks>
     public Task<JsonNode?> ShutdownAsync() =>
         throw new NotSupportedException("shutdown handler is not implemented (N016)");
 }

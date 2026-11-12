@@ -6,7 +6,15 @@
 复制一份假 handler 的单元自测。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按原始字节还原 /
-显式 LF 读写 / 跑整个测试工程（4 条）/ `[FAIL]` 未映射全名计入 `extra`。
+显式 LF 读写 / 跑整个测试工程（7 条）/ `[FAIL]` 未映射全名计入 `extra`。
+
+⚠️ 【§393 时效标注】`Dsh.Sdk.Tests` 从 4 条涨到 **7 条**（新增
+`SdkInitializationGateTests` 三条），还原基线随之从 `Total: 4` 改成 `Total: 7`；
+`TESTS` 同步扩到七条，否则新增判据的红单会被当成未映射的 `extra`。
+M7 的锚点也按 §393 的块体重写：现在「把 prompt 改成静默成功」会连带
+红 T26／T28／T29（闸门判据也读这一格），按 §198 如实写进 `expected`，
+**不再冒充 §391 时点那张「逐条只红一条」的表**；§391 章节按 §337 留历史。
+闸门那一族另有 `mut_sdk_init_gate.py`，两个脚本各管各的落点。
 
 ⚠️ 变异目标是 `src/Dsh.Sdk/SdkInitializeHandler.cs`。
 
@@ -30,6 +38,10 @@ TESTS = {
     "T24": "SdkInitializeHandlerTests.RejectsInvalidMaxTokensAtTheWireBoundary",
     "T25": "SdkInitializeHandlerTests.ReturnsWireStableServerIdentityAndStoresTheResolvedRoute",
     "T26": "SdkInitializeHandlerTests.UnimplementedHandlersFailLoudlyInsteadOfSilentlySucceeding",
+    # ⚠️ 【§393】闸门三格也读同一批 handler；不映射进来会被当成未映射的 `extra`。
+    "T27": "SdkInitializationGateTests.BeforeInitializationTheFiveGuardedMethodsAllFailWithTheUpstreamMessage",
+    "T28": "SdkInitializationGateTests.AfterInitializationTheSameFiveMethodsReachTheNotImplementedBranch",
+    "T29": "SdkInitializationGateTests.ShutdownIsExemptWhileTheFiveGuardedMethodsFlipBetweenBothDirections",
 }
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -72,19 +84,30 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     ),
     (
         # 不再做 `resolve(params.cwd)` 的路径归一。
+        # ⚠️ 【§393】T28 把同一条 cwd 归一断言用作成功路径正对照，
+        # 所以这一格稳定 collateral T28；按 §198 点名补进 expected。
         "M6",
         '        var cwd = Path.GetFullPath(RequiredString(parameters, "cwd"));',
         '        var cwd = RequiredString(parameters, "cwd");',
-        {"T25"},
+        {"T25", "T28"},
     ),
     (
-        # 一个未实现 handler 改成静默成功（其余五格仍 fail-loud）。
+        # ⚠️ 【§393】一个未实现 handler 改成静默成功（其余五格仍 fail-loud）。
+        # §393 把这个方法改成块体（先过初始化闸门），锚点按现行形状重写；
+        # 闸门仍在，所以未初始化档的 T27 绿，但初始化档的 T26/T28/T29 都会红 ——
+        # 按 §198 如实补进 expected，不冒充「只红一条」的窄证据。
         "M7",
-        '    public Task<JsonNode?> SessionPromptAsync(JsonObject _) =>\n'
-        '        throw new NotSupportedException("session/prompt handler is not implemented (N016)");',
-        '    public Task<JsonNode?> SessionPromptAsync(JsonObject _) =>\n'
-        '        Task.FromResult<JsonNode?>(JsonValue.Create("ok"));',
-        {"T26"},
+        '    public Task<JsonNode?> SessionPromptAsync(JsonObject _)\n'
+        '    {\n'
+        '        RequireInitialized();\n'
+        '        throw new NotSupportedException("session/prompt handler is not implemented (N016)");\n'
+        '    }',
+        '    public Task<JsonNode?> SessionPromptAsync(JsonObject _)\n'
+        '    {\n'
+        '        RequireInitialized();\n'
+        '        return Task.FromResult<JsonNode?>(JsonValue.Create("ok"));\n'
+        '    }',
+        {"T26", "T28", "T29"},
     ),
 ]
 
@@ -174,7 +197,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 4" in restore_output
+        and "Total: 7" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

@@ -45170,3 +45170,119 @@ M6 去掉 `Path.GetFullPath`；M7 把一个未实现 handler 改成静默成功�
   备选做 `Dsh.Acp` 工程开工或 `types.ts` 里已有等价物的 5 个类型（跟着消费者落，
   别造「类型面孤岛」）。不要回 inbox／`C239`／`C251`；`N006` 仍需先解决
   MSVC 环境与 exe 宿主两道门。
+
+## §393 未初始化闸门：`N016` 下一格的零依赖半边（2026-11-12，用户「继续」）
+
+**选片**。按 §392 下轮主推荐探 `N016` 里下一个 handler 的零依赖半边。
+⚠️ **按 §198 先否掉两个看似更顺的候选**：
+① `shutdown` 的 once 合并（`this.shutdownTask ??= this.performShutdown()`）
+   在本仓**已有同族**：`src/Dsh.Cli/ProcessShutdown.cs` 的 `if (_pending is not null) return _pending`
+   与 `test/Dsh.Cli.Tests/ProcessShutdownTests.cs:220` 的
+   `CoalescesNormalShutdownCallsWithoutTreatingThemAsEscalation`（已用 `Assert.Same(first, second)`
+   钉「同一个 Promise 对象」）⇒ 再造一个 `SdkShutdownGate` 是重复造轮子、判据过近；
+② `session/working-directory/get`／`set` 依赖 `ctx.workingDirectory`，
+   本仓 `Dsh.Tools/IWorkingDirectorySeam` **只开 `EnsureAsync` 一格**（注释明写
+   「另两格属于那个服务自己的包，在这里照抄等于写第二个答案」）⇒ `set` 无接缝，按 §356 不硬接。
+- `session/prompt` 的 `durablePromptContent` 虽然可用依赖倒置挡住 attachment store，
+  但它的最终后果 `createUserMessage` → `followup` → `{ messageId }` 需要会话注册表，
+  **只落前半会让 wire 层「返回 messageId 却没投递」变成半截假成功** ⇒ 不硬落；
+  本仓 `Dsh.Ai/Messages.cs:608` 已有 `CreateUserMessage`、`Dsh.Ai/Attachments.cs` 有
+  `ImageAttachmentRef`，但 `admitEncodedImages` 的 canonical base64 等价物全仓零命中。
+- **真空格在守卫上**：上游 `server.ts` 逐字写四遍
+  `if (!this.initialized) throw new Error('SDK server is not initialized')`
+  —— `:197` prompt、`:223` resume、`:241` wait、`:286` `workingDirectoryAgent()`（覆盖 get＋set），
+  共 **5 个 wire 方法**；`shutdown()`（`:298`）**没有**这道门，是明确例外。
+  `resume.spec.ts:197` `validates the wire identity and requires initialization` 的后半段就是
+  `rejects.toThrow('not initialized')`（前半段的 wire identity 校验 §390 已落）。
+  本仓 `SdkInitializeHandler.Initialized` 状态已有，全仓 `test/` 扫
+  `not initialized|NotInitialized` 零命中 ⇒ 零依赖、有上游字面量、能逐格判重。
+
+**落码（`src/Dsh.Sdk`，零新增工程引用）**：
+- `SdkInitializeHandler.cs` 加私有 `RequireInitialized()`：未初始化抛
+  `InvalidOperationException("SDK server is not initialized")`；五个未实现方法从表达式体
+  改成块体，先过闸门再照旧 `NotSupportedException` fail-loud；**`ShutdownAsync` 刻意不补门**。
+- 上游写四遍 ⇒ 本仓收口成 helper，但判据**按格逐个走真入口**，不因为收成一行就少判一格
+  （§198「一条规则写多遍时钉只有这一遍才走的后果」）。
+- `SdkRequestDispatcher.cs` 只追加【§393 时效标注】：`resume`／`wait`／working-directory
+  的形状校验**仍在协议层、先于 handler 闸门**（`resume.spec.ts:197` 的顺序），分层边界一条没改。
+- 类 remarks 追加【§393 时效标注】，明写「闸门落地 ≠ 六个 handler 业务实现落地」。
+
+**判据（`SdkInitializationGateTests.cs` 3 条，4 → 7）**，全部走
+`JsonRpcLineTransport.OnRequest` → `SdkRequestDispatcher` → handler 真入口，
+期望值只抄上游字面量整句、不用生产常量：
+- T27 `BeforeInitializationTheFiveGuardedMethodsAllFailWithTheUpstreamMessage`：
+  5 格逐位 `-32603` ＋ `"SDK server is not initialized"` 逐字 ＋ 不含 `is not implemented`；
+  同档 `shutdown` 正对照仍 `not implemented`（证明分发链活着且它是例外）；
+  `Assert.False(Initialized)` ＋ Route 五字段默认逐位（守卫不写状态）。
+- T28 `AfterInitializationTheSameFiveMethodsReachTheNotImplementedBranch`：
+  先成功 `initialize`（`serverInfo` 逐字 ＋ Route 五字段逐位，成功路径正对照），
+  5 格逐字各自的 `is not implemented (N016)` ＋ 不含 `not initialized`。
+- T29 `ShutdownIsExemptWhileTheFiveGuardedMethodsFlipBetweenBothDirections`：
+  两套独立 pair／handler 分别跑未初始化档与初始化档，5 格逐位
+  `Assert.NotEqual(before, after)`（「闸门恒放行」会让两档相等 ⇒ 红），
+  `shutdown` 两档 `Assert.Equal` 且都是同一条 fail-loud（顺手补门就红）。
+- ⚠️ 给 §391 既有判据 `UnimplementedHandlersFailLoudlyInsteadOfSilentlySucceeding`
+  **补一次成功 `initialize` 前置**（断言逐字未改）：新增闸门之后，未初始化的 handler
+  不再是造 fail-loud 的正确情形（§198「造情形坑」）。这不是推翻既有判据。
+
+**变异（两个脚本各管各的落点）**：
+- 新建 `porting/scripts/mut_sdk_init_gate.py`：6 条首轮
+  `RED=6 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原 `7/0/0`。
+  M1 改上游字面量、M2 整段废闸门、M3 给 `shutdown` 补门、M4 只漏 `wait` 一格、
+  M5 让守卫写脏 Route（只红 T27）、M6 条件反向（宽变异，T28 由此第一次单独被证明有牙齿，
+  既有 T26 按 §198 如实写进 `expected`）。
+- ⚠️ **§391 的历史脚本 `mut_sdk_initialize.py` 被本片顶出三处时点问题**，逐条如实修：
+  ① 工程从 4 条涨到 7 条 ⇒ `Total: 4` → `Total: 7`、`TESTS` 扩到七条
+     （否则新判据的红单会被当成未映射 `extra`）；
+  ② M7 锚点是旧的表达式体 `SessionPromptAsync(...) => throw ...`，本片改成块体后
+     `ANCHOR M7: expected 1 hit, got 0` ⇒ 按现行形状重写，并把连带红的 T28／T29
+     补进 `expected`（按 §198 不冒充「只红一条」）；
+  ③ 首轮复跑 `M6 extra=['T28']`（T28 把 cwd 归一断言用作成功路径正对照）
+     ⇒ 第二轮把 T28 补进 M6 的 `expected` 后 `ALL DISCRIMINATING`。
+  ⚠️ §391 章节里「7 条首轮逐条只红一条」按 §337 留历史，脚本头部加【§393 时效标注】。
+
+**第 257 次整份**：GA SDK `11.0.100` 下先 `dotnet build-server shutdown` 再全量冷构建
+`dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**（3 分 04 秒）。
+首跑 `dsh-tests-257.log` 即全绿（无 C294 偶发、无需自愈重跑）：
+**48 工程 `6220` / 5 / 0（总 `6225`）**，逐行相加＝合计；
+与第 256 次逐格对撞 **`changed count: 1`**（`Dsh.Sdk.Tests` 4 → 7），其余 47 格逐位保持。
+`Dsh.Architecture.Tests` 34/0/0；`diff_register.py check` **406 条**／硬错误 0。
+
+**账本**：差异账零新增号（仍 21 `gap`／362 `accepted`／23 `resolved`），
+`diff_register.py update N016` 给 `decision`／`test` 追加【§393 复核／闸门落地】，
+收窄成「**6 个 handler 的业务实现** ＋ `initialize` B 半边」，`status` **保持 `gap`**；
+`11-test-baseline.md` 表头加 7/0 行 ＋ 第 257 次记录；
+`03-acceptance.md` 换第 5 行标题 ＋ 新增「§393 当前实测」块（读数 6,222 → 6,225，
+按 §383 这轮**要**堆快照，因为读数真的变了）；
+`05-roadmap.md` 追加本章；记忆状态段与当日日记刷写。
+
+⚠️ **沉淀判据**：
+① **选片先否掉「看起来最顺」的同族**：`shutdown` once 与 `IWorkingDirectorySeam`
+   都是旧族／无接缝，硬落会变成重复造轮子或过近判据；探针要扫全仓 `test/` 读夹具怎么造的；
+② **「半截成功」比 fail-loud 更危险**：`prompt` 只落准入却返回 `messageId` 会让 wire 层
+   假绿 ⇒ 宁可继续 `gap`，也不造一个没有投递的成功路径；
+③ **收口成 helper ≠ 少判一格**：上游写四遍的规则，判据仍按格逐个走真入口；
+   `shutdown` 这个「明确例外」是这一族最有牙齿的一格；
+④ **新增生产闸门会顶出旧判据的造情形错误**：既有判据要补前置而不是改断言；
+⑤ **新增判据会顶出旧变异脚本的锚点／基线／`extra`**：`mut_sdk_initialize.py` 的
+   `Total`、`TESTS`、M7 锚点、M6/M7 collateral 全是迁移面的一部分；
+   稳定 collateral 逐条点名补 `expected`，不冒充窄证据；
+⑥ **读数变了才堆当前实测块**（§383 的反向：本片 6,222 → 6,225，必须新增；
+   §392 读数未变则只换标题）。
+
+⚠️ 余账（如实）：`N016` 余 **6 个 handler 的业务实现**；`initialize` 的 B 半边
+（adapter 装载 / `resolveCallConfig`）与上游 `:1083`/`:1152` 两条判据；
+`session/prompt` 的 `durablePromptContent` 图片准入（需 canonical base64 ＋ attachment store）；
+`subagents` 服务与 `SubagentStopReason` 开放联合；`types.ts` 18 类型；
+**`Dsh.Acp` 服务层 0 工程**；`transport.spec.ts` 余 2 个 `it` 形状差；
+`N006` Native AOT 真发布构建；21 条 `gap`；`C239` 永久 `accepted`；
+`C193` B4 argv；`i18n`／`toJSON`、`Boot.cs` 三个输入、终端实机编码验证、
+语法级禁裸 ToString 扫描、跨边界降级记录；B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐 **继续量 `session/prompt` 的 `durablePromptContent` 零依赖半边**
+  —— 本仓 `Dsh.Ai/Messages.cs:608` 已有 `CreateUserMessage`、`Dsh.Ai/Attachments.cs` 已有
+  `ImageAttachmentRef`／`ImageMediaType`，先探上游 `admission.ts` 的 `decodeCanonicalBase64`
+  与 `AttachmentStore.saveImages` 能否用依赖倒置挡住（判据可钉「没有内联图片时不查
+  attachment store」与 `:364` 的 `'SDK image prompt requires an attachment store'`），
+  但要**先解决「准入之后没有投递路径」这个半截成功问题**，别硬造 `messageId`。
+  备选逐格量 `session/wait` 的「未知会话」一格（需要最小 session 注册表）或
+  `Dsh.Acp` 工程开工。不要回 inbox／`C239`／`C251`；`N006` 仍需 MSVC 与 exe 宿主两道门。

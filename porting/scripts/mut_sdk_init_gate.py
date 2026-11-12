@@ -1,0 +1,241 @@
+"""§393 定向变异：证明「未初始化闸门」的三条判据各自能红。
+
+同套纪律：锚点唯一 / `--no-incremental` / `finally` 按原始字节还原 /
+显式 LF 读写 / 跑整个 `Dsh.Sdk.Tests.exe`（7 条）/ `[FAIL]` 未映射全名计入 `extra`。
+
+⚠️ 变异目标是 `src/Dsh.Sdk/SdkInitializeHandler.cs`（单文件）。
+⚠️ `expected` 里的 T26 是 §391 的既有判据（`UnimplementedHandlers...`）：
+   §393 给它补了一次成功 initialize 的前置，于是「闸门在初始化档错误地抛」
+   这一类变异会连它一起红 —— 按 §198 如实补进 `expected`，不冒充窄证据。
+
+用法：python porting/scripts/mut_sdk_init_gate.py
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src/Dsh.Sdk/SdkInitializeHandler.cs"
+PROJECT = REPO / "test/Dsh.Sdk.Tests/Dsh.Sdk.Tests.csproj"
+EXE = REPO / "test/Dsh.Sdk.Tests/bin/Debug/net11.0/Dsh.Sdk.Tests.exe"
+
+TESTS = {
+    "T23": "SdkInitializeHandlerTests.RejectsMalformedReasoningEffortAtTheWireBoundary",
+    "T24": "SdkInitializeHandlerTests.RejectsInvalidMaxTokensAtTheWireBoundary",
+    "T25": "SdkInitializeHandlerTests.ReturnsWireStableServerIdentityAndStoresTheResolvedRoute",
+    "T26": "SdkInitializeHandlerTests.UnimplementedHandlersFailLoudlyInsteadOfSilentlySucceeding",
+    "T27": "SdkInitializationGateTests.BeforeInitializationTheFiveGuardedMethodsAllFailWithTheUpstreamMessage",
+    "T28": "SdkInitializationGateTests.AfterInitializationTheSameFiveMethodsReachTheNotImplementedBranch",
+    "T29": "SdkInitializationGateTests.ShutdownIsExemptWhileTheFiveGuardedMethodsFlipBetweenBothDirections",
+}
+BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
+FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
+
+GATE_BODY = """    private void RequireInitialized()
+    {
+        if (!Initialized)
+        {
+            throw new InvalidOperationException("SDK server is not initialized");
+        }
+    }"""
+
+WAIT_BODY = """    public Task<JsonNode?> SessionWaitAsync(string _)
+    {
+        RequireInitialized();
+        throw new NotSupportedException("session/wait handler is not implemented (N016)");
+    }"""
+
+SHUTDOWN_BODY = """    public Task<JsonNode?> ShutdownAsync() =>
+        throw new NotSupportedException("shutdown handler is not implemented (N016)");"""
+
+MUTATIONS: list[tuple[str, str, str, set[str]]] = [
+    (
+        # M1 改掉上游字面量：T27 逐字断言与 T29 的未初始化档逐字断言一起红。
+        "M1",
+        'throw new InvalidOperationException("SDK server is not initialized");',
+        'throw new InvalidOperationException("SDK server is not ready");',
+        {"T27", "T29"},
+    ),
+    (
+        # M2 整段废掉闸门：未初始化档五格变成 not implemented。
+        # T28 的初始化档仍照旧 fail-loud ⇒ 绿；既有四条判据都不碰闸门 ⇒ 绿。
+        "M2",
+        GATE_BODY,
+        """    private void RequireInitialized()
+    {
+        // MUTATION: gate disabled.
+    }""",
+        {"T27", "T29"},
+    ),
+    (
+        # M3 顺手给 shutdown 补一道闸门：上游 shutdown() 明确没有门，
+        # T27 的同档正对照与 T29 的「两档逐位相等」都会红。
+        "M3",
+        SHUTDOWN_BODY,
+        """    public Task<JsonNode?> ShutdownAsync()
+    {
+        RequireInitialized();
+        throw new NotSupportedException("shutdown handler is not implemented (N016)");
+    }""",
+        {"T27", "T29"},
+    ),
+    (
+        # M4 只漏掉 wait 那一格的闸门调用：逐格判重不是装饰。
+        "M4",
+        WAIT_BODY,
+        """    public Task<JsonNode?> SessionWaitAsync(string _)
+    {
+        throw new NotSupportedException("session/wait handler is not implemented (N016)");
+    }""",
+        {"T27", "T29"},
+    ),
+    (
+        # M5 让守卫有副作用（写脏 Route）：只有 T27 的「守卫不写状态」会红。
+        "M5",
+        """        if (!Initialized)
+        {
+            throw new InvalidOperationException("SDK server is not initialized");
+        }""",
+        """        _cwd = "mutated";
+        if (!Initialized)
+        {
+            throw new InvalidOperationException("SDK server is not initialized");
+        }""",
+        {"T27"},
+    ),
+    (
+        # M6 条件反向（宽变异）：未初始化档放行、初始化档误抛。
+        # T28 由此第一次单独被证明有牙齿；既有 T26 已补 initialize 前置，
+        # 按 §198 如实一并写进 expected，不标成意外 collateral。
+        "M6",
+        "        if (!Initialized)",
+        "        if (Initialized)",
+        {"T26", "T27", "T28", "T29"},
+    ),
+]
+
+
+def build() -> tuple[int, str]:
+    proc = subprocess.run(
+        ["dotnet", "build", str(PROJECT), "--nologo", "--no-incremental"],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def run_all() -> tuple[int, str]:
+    try:
+        proc = subprocess.run(
+            [str(EXE)],
+            cwd=str(REPO),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        return -1, "TIMEOUT"
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def reds(output: str) -> set[str]:
+    return {BY_FULL.get(full, full) for full in FAIL_RE.findall(output)}
+
+
+def read_src() -> str:
+    with SRC.open("r", encoding="utf-8", newline="") as handle:
+        return handle.read()
+
+
+def write_src(text: str) -> None:
+    with SRC.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+def main() -> int:
+    original = read_src()
+
+    problems = 0
+    for label, anchor, replacement, _ in MUTATIONS:
+        count = original.count(anchor)
+        if count != 1:
+            print(f"ANCHOR {label}: expected 1 hit, got {count}")
+            problems += 1
+        if anchor == replacement:
+            print(f"NO-OP {label}")
+            problems += 1
+    if problems:
+        print(f"ANCHOR CHECK problems={problems}")
+        return 2
+
+    rows: list[tuple[str, set[str], set[str], str]] = []
+    try:
+        for label, anchor, replacement, expected in MUTATIONS:
+            write_src(original.replace(anchor, replacement, 1))
+            try:
+                build_code, build_out = build()
+                if build_code != 0:
+                    rows.append((label, expected, set(), "BUILD-FAIL"))
+                    print(f"{label} BUILD-FAIL\n{build_out[-1200:]}")
+                    continue
+                run_code, output = run_all()
+                actual = reds(output)
+                verdict = "TIMEOUT" if run_code == -1 else "RED" if actual else "GREEN"
+                rows.append((label, expected, actual, verdict))
+                print(f"{label} {verdict} expected={sorted(expected)} actual={sorted(actual)}")
+            finally:
+                write_src(original)
+    finally:
+        write_src(original)
+
+    restore_code, restore_out = build()
+    restore_run, restore_output = run_all() if restore_code == 0 else (1, "")
+    baseline_ok = (
+        restore_code == 0
+        and restore_run == 0
+        and not reds(restore_output)
+        and "Failed: 0" in restore_output
+        and "Total: 7" in restore_output
+    )
+    print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
+    if not baseline_ok:
+        print(restore_out[-1000:])
+        print(restore_output[-1000:])
+
+    print("\n=== VERDICT TABLE ===")
+    all_discriminating = True
+    red = green = other = 0
+    for label, expected, actual, verdict in rows:
+        missed = sorted(expected - actual)
+        extra = sorted(actual - expected)
+        ok = verdict == "RED" and not missed and not extra
+        all_discriminating &= ok
+        if ok:
+            red += 1
+        elif verdict == "GREEN":
+            green += 1
+        else:
+            other += 1
+        print(
+            f"{label}: {verdict} expected={sorted(expected)} actual={sorted(actual)} "
+            f"missed={missed} extra={extra} {'OK' if ok else 'NOT-DISCRIMINATING'}"
+        )
+    print(
+        f"RED={red} GREEN={green} OTHER={other} "
+        f"{'ALL DISCRIMINATING' if all_discriminating else 'NEEDS WORK'} "
+        f"problems={problems} restore_ok={baseline_ok}"
+    )
+    return 0 if all_discriminating and baseline_ok and problems == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
