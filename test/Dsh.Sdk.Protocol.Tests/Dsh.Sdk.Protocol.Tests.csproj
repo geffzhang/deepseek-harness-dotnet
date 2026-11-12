@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    B5 第一步的帧层判据。上游对应 `packages/sdk/protocol/tests/transport.spec.ts`
+    （307 行 / 21 个 `it`）。本片先落 6 个独立观察点：双向请求＋通知、handler 失败的
+    -32603、未装 handler 的 -32601、畸形行忽略／start 幂等／close 摘监听、
+    非对象 params 归一化、被切开的 UTF-8 多字节字符。其余 15 个 `it` 见 §385 余账，
+    按族逐片续落，不在这里凑数。
+
+    为什么单独开一个工程：帧层不引用本仓任何运行时，把它塞进任何已有测试工程都会
+    把「B5 是否开工」这个事实掩盖掉；独立工程让 `11-test-baseline.md` 里多出的一格
+    直接可见。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Sdk.Protocol.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
+  </ItemGroup>
+
+</Project>

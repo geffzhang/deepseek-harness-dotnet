@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    B5 第一步：上游 `packages/sdk/protocol` 的 NDJSON-RPC 帧层。
+    `transport.ts`（279 行）只依赖 Node 的 `randomUUID` / `Readable` / `Writable` /
+    `StringDecoder`，不引用 `types.ts` 里的任何业务词表；所以它可以先于
+    `dsh-llm` / `dsh-session` / `dsh-subagent` 独立成片（§356「输入缺口不硬接」）。
+
+    零 ProjectReference：帧层只碰 `System.Text.Json`，不引 MAF、不引本仓任何运行时。
+    `IsAotCompatible` 逐项目声明（Directory.Build.props 的约定），写帧走 `JsonObject.ToJsonString`
+    而不是 `JsonSerializer.Serialize(object)` —— 后者在 AOT/Trim 下要靠反射发现多态。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+</Project>

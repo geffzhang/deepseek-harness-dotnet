@@ -43,6 +43,7 @@
     <Project Path="src/Dsh.Session.CheckpointPolicy/Dsh.Session.CheckpointPolicy.csproj" />
     <Project Path="src/Dsh.Ptc.Runtime/Dsh.Ptc.Runtime.csproj" />
     <Project Path="src/Dsh.Agent.Maf/Dsh.Agent.Maf.csproj" />
+    <Project Path="src/Dsh.Sdk.Protocol/Dsh.Sdk.Protocol.csproj" />
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Dsh.Architecture.Tests/Dsh.Architecture.Tests.csproj" />
@@ -95,5 +96,6 @@
     <Project Path="test/Dsh.Session.CheckpointPolicy.Tests/Dsh.Session.CheckpointPolicy.Tests.csproj" />
     <Project Path="test/Dsh.Ptc.Runtime.Tests/Dsh.Ptc.Runtime.Tests.csproj" />
     <Project Path="test/Dsh.Agent.Maf.Tests/Dsh.Agent.Maf.Tests.csproj" />
+    <Project Path="test/Dsh.Sdk.Protocol.Tests/Dsh.Sdk.Protocol.Tests.csproj" />
   </Folder>
 </Solution>

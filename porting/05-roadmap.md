@@ -44353,3 +44353,110 @@ xUnit runner 的运行时版本从 `11.0.0-rc.3.26522.148` 变成 **`11.0.0`**�
 - **下轮选片提示**：主推荐仍是 **B5 第一步 `Dsh.Sdk.Protocol` 的 NDJSON-RPC 帧层**
   （上一轮已核：`transport.ts` 279 行 + 21 个 `it`，不依赖未移植的业务词表）；
   若想先做低成本验证片，`N006` AOT 真发布构建现在可以切了（本片已把 rc3 障碍移除）。
+
+
+## §385 —— B5 开工第一步：`Dsh.Sdk.Protocol` 的 NDJSON-RPC 帧层（落码片，新建 2 个工程）
+
+**选片**。§384 收尾给出两条路：主推荐 **B5 第一步 `Dsh.Sdk.Protocol` 帧层**，备选 `N006` AOT 真发布构建
+（GA SDK 已移除 rc3 障碍）。本片先做只读探针再定：
+① 上游 `packages/sdk/protocol` 共 4 个 src 文件 + 1 个 spec —— `transport.ts` 279 行、
+`types.ts` 153 行、`index.ts` 32 行、`tests/transport.spec.ts` 307 行 / **21 个 `it`**；
+② `transport.ts` 只 import `node:crypto` 的 `randomUUID`、`node:stream` 的 `Readable`/`Writable`
+类型、`node:string_decoder` 的 `StringDecoder` —— **不引用任何业务词表**，因此可以先于
+`dsh-llm`／`dsh-session`／`dsh-subagent` 独立成片；`types.ts` 反过来依赖那三个包，按 §356
+「输入缺口不硬接」不先碰；
+③ 本仓 `src` 43 个工程、`test` 50 个目录、`Dsh.slnx` 93 行，**没有任何 `Dsh.Sdk`／`Dsh.Acp`**；
+④ `N006` 这条备选本机并不能干净交付：`cl.exe` 不在 PATH（VS 18 Community 有
+`VC\Auxiliary\Build\vcvarsall.bat`，要先进 MSVC 环境），且全仓 `grep '<OutputType>Exe</OutputType>'`
+**零命中** —— Native AOT 发布需要一个 exe 宿主，凑一个临时 scaffold 就不再是「验证片」而是新工程片。
+⇒ 按主推荐开 B5，把 `N006` 的「GA 后前置条件已具备」如实收窄为「工具链障碍解除、宿主障碍仍在」。
+
+**落码（新建 2 个工程 + 2 处挂载，`src` 只碰新文件）**。
+- `src/Dsh.Sdk.Protocol/Dsh.Sdk.Protocol.csproj`：`TargetFramework net11.0`、
+  `IsAotCompatible=true`、**零 `ProjectReference`**、零 `PackageReference`（只碰 `System.Text.Json`）。
+  写帧走 `JsonObject.ToJsonString(JsonSerializerOptions)` 而不是 `JsonSerializer.Serialize(object)`，
+  后者在 AOT/Trim 下要靠反射发现多态。
+- `src/Dsh.Sdk.Protocol/JsonRpcContracts.cs`：`JsonRpcResponseError`（保住线上 `code` / `data`，
+  `Data` 显式 `new` 隐藏 `Exception.Data`）、`JsonRpcAbortException`、`JsonRpcAbortSignal`
+  （带 `Aborted` / `Reason` / `Subscribe`，对齐 `AbortController`）、`IJsonRpcInput`
+  （`Data` / `Error` / `End` 三个事件，载体是 `ReadOnlyMemory<byte>`）、`IJsonRpcOutput`
+  （`Write(chunk, callback?)`）。
+- `src/Dsh.Sdk.Protocol/JsonRpcLineTransport.cs`：`Start` 幂等 / `Close` 摘监听并拒绝在途、
+  `RequestAsync` / `Notify` / `FlushAsync`（空写屏障）、`OnRequest` / `OnNotification`、
+  按行 `DrainLines`、`-32601` / `-32603` 错误帧、`ObjectParams`（数组与标量塌成 `{}`）、
+  `Decoder.GetChars` 增量解码、`IdKey` 把在途表键与线上 id 文本对齐。
+- `Dsh.slnx` 93 → **95**（src 与 test 各加一行）；⚠️
+  `test/Dsh.Architecture.Tests/Dsh.Architecture.Tests.csproj` **必须同步补 `ProjectReference`**：
+  `GuardInventoryTests.TheGuardSeesExactlyTheSourceProjects` 拿 `src/*/*.csproj` 反查输出目录，
+  少引一个工程就是「护栏对它静默瞎掉」。本片单跑该工程 **34 / 0 / 0** 全绿，证明没假绿。
+- `test/Dsh.Sdk.Protocol.Tests/`：`Fixtures.cs`（`PassThroughInput` 推模式 + `WireOutput` 同步推进
+  + `Pair` 双端接线）、`GlobalUsings.cs`、`JsonRpcLineTransportTests.cs`（6 条 `[Fact]`）。
+
+⚠️ **首跑挂住抓到真 bug（探针优于判据的又一次）**：第一次单类跑 `SIGTERM`，不是夹具慢，
+是 `RequestAsync` 把在途表键写成裸 C# 字符串 `"req_x"`，而 `HandleIncomingResponse` 用
+`id.ToJsonString()` 得到 JSON 字符串 `"\"req_x\""` —— 两者对不上，等待永不结算。
+改成 `var key = IdKey(JsonValue.Create(id)!)`，请求、abort、写失败三条路径统一用 `key`。
+第二轮又抓到一处「位置判据」写错：`AOutput.Chunks[1]` 其实是带 params 的通知，
+不带 params 的是 `[2]`；顺手补 `Assert.Equal(3, ...Chunks.Count)` 把三帧顺序钉死。
+
+**判据（上游 21 个 `it` 本片落 6 格，按观察点不按字段）**：
+T1 双向请求＋通知（成功路径正对照、请求帧四键、id `req_` 前缀、三帧顺序、无 params 时不写键）；
+T2 handler 抛错 → `JsonRpcResponseError(-32603, "handler boom")` 且对端错误帧逐字；
+T3 未装 handler → `-32601` + `method not found: missing`；
+T4 畸形行/空行/非对象/无 method 全忽略 + `Start` 连调两次不重复订阅 + `Close` 后不再收通知；
+T5 数组 params 塌成 `{}`、数值 id 原样回写、无 handler 的通知丢弃；
+T6 多字节 UTF-8 被切在两个 chunk 之间仍解出「你好」。
+⚠️ 每格都配了动作后果断言，不是「收到了/非空」；T4 用 `Subscriptions` 计数让
+「整条分发被废掉」也会红。余 15 个 `it`（abort 两格、structured error data、fallback message、
+flush 两条、input end/error/close 三条在途拒绝、写帧失败、未知响应、string chunk 等）
+记为 §385 余账，按族逐片续落，不硬凑数。
+
+**变异**：`porting/scripts/mut_sdk_protocol_frame.py` 8 条定向变异，每条先验锚点唯一、
+`--no-incremental` 重建、`finally` 按原始字节还原、禁用 `git checkout --`。
+首轮 **M4 BUILD-FAIL**：直接删 `if (_started) return;` 后 `_started` 变成只写字段，
+`CS0414` 在本仓「警告即错误」下是硬错误 ⇒ 按 §198 换落点，改成
+`if (_started) _started = false;` —— 保留字段读取、只废掉守卫的 `return`，T4 才真红。
+第二轮 `RED=8 GREEN=0 OTHER=0 ALL DISCRIMINATING`，逐条 `missed=[] extra=[]`，
+还原后单类 `6/0/0`。⚠️ 又一处口径坑：`Path.write_text` 在 Windows 上会把 LF 吐成 CRLF，
+一次变异跑完就把生产 `.cs` 悄悄改了行尾；脚本改成显式 `newline="\n"` 读写，
+把 `JsonRpcLineTransport.cs` 归一化回仓内 `.cs` 的 LF 口径后**重跑第三轮**仍 `ALL DISCRIMINATING`。
+
+**验证**：GA SDK `11.0.100` 下 `dotnet build-server shutdown` +
+`dotnet build Dsh.slnx --nologo --no-incremental` ⇒ **0 警告 0 错误**（2 分 34 秒）。
+**第 250 次整份**：47 个测试工程逐工程直接跑 exe、`cwd` 钉仓库根、单工程上限 120 秒，
+**`6197` 通过 / 5 跳过 / 0 失败（总计 `6202`）**，逐行相加＝合计；与第 249 次
+`dsh-tests-249.log` 逐格对撞 **`changed count 0`**、原有 46 格逐位保持，唯一新增格
+`Dsh.Sdk.Protocol.Tests` **6 / 0 / 0**。首跑即全绿、无 C294 偶发，无需自愈重跑；
+`NO-SUMMARY(exit=2)` 的 `LeaseHolder`／`ProfileInitRacer` 按口径不计红格。
+后台通知又出现 `failed with exit code 0`，按命令日志 `RUN_EXIT=0`／`done` 判读，不当用户输入。
+
+**账本**：新增差异号 **`N015`**（`accepted`，登记 Node stream / `AbortSignal` / `randomUUID` /
+任意值可抛 / STJ 非 ASCII 转义的形状差）⇒ 差异账 404 → **405 条**
+（20 `gap`／362 `accepted`／23 `resolved`），`diff_register.py render` 重渲染 `02-differences.md`；
+`11-test-baseline.md` 表头加 `Dsh.Sdk.Protocol.Tests` 6/0 一行 + 第 250 次记录行；
+`03-acceptance.md` 换第 5 行当前阶段标题（旧的降为「上一阶段」）并**新增「§385 当前实测」块**
+—— §383 的「读数未变不堆时点快照」在本片不适用：工程数 / 总数 / 差异号三样都变了，
+§382 块已不逐字准确；`05-roadmap.md` 追加本章节；记忆状态段与当日日记刷写。
+
+⚠️ **本片留下的判据**：
+① **新工程必须同时挂 `slnx` 与架构护栏的装载集合**（`GuardInventoryTests` 是双向反查，
+漏一行不会红、只会静默瞎掉 ⇒ 新增工程后用「单跑护栏工程」当独立验证，别只看全量绿）；
+② **跨语言移植的「键」要先对齐线上文本**（C# 裸字符串 `req_x` ≠ JSON 字符串 `"req_x"`，
+症状是挂住而不是断言红 ⇒ 有界等待/超时保护要留）；
+③ **删守卫可能让字段变成只写**（`CS0414` + 警告即错误 = BUILD-FAIL，不是「没判据红」
+⇒ 变异要换落点而不是收 `COLLATERAL`）；
+④ **变异脚本自己也会改行尾**（Windows `write_text` 默认 CRLF，还原后要把生产文件
+归一化回 LF，并让脚本自洽后再跑一遍）；
+⑤ **B5 开工 ≠ B5 完成**（帧层 6/21 个 `it`、服务层 0 工程、`types.ts` 未碰）；
+⑥ **「前置条件已具备」也要量到底**（GA SDK 解了 rc3 障碍，但 `cl.exe` 与 exe 宿主两道门仍在，
+`N006` 不能因此记成「可以顺手做」）。
+
+⚠️ 余账（如实）：`transport.spec.ts` 余 **15** 个 `it`；`types.ts` 与 `Dsh.Sdk`/`Dsh.Acp`
+服务层；`N006` CI `aot` 车道真发布构建（本片只做到编译期分析器绿灯 + GA 全量冷构建）；
+20 条 `gap` 全在；`C239` 永久 `accepted`；`C193` 剩 B4 宿主层 argv 旗标解析；
+`i18n`／`toJSON`、`Boot.cs` 三个输入、终端实机编码验证、语法级禁裸 ToString 扫描、
+跨边界降级记录；B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐续落 `transport.spec.ts` 余 15 个 `it` 的下一族
+  （在途请求三条拒绝源 + abort 两格是最独立、最不依赖新夹具的一组）；
+  之后才是 `types.ts` 的词表（要等 `dsh-llm`／`dsh-session`／`dsh-subagent` 的输入缺口）。
+  若想换口味，`N006` 需要先解决 MSVC 环境与 exe 宿主两道门，别当成低成本验证片。
