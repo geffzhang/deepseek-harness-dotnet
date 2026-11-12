@@ -114,6 +114,10 @@ public interface IInbox
 /// 填不了主体</b>（<c>C250</c>），不是因为造不出主体。仍缺的两格是 carrier 过滤与
 /// <c>threw</c>／<c>rejected</c> 两句失败日志（<c>C251</c> 明确取舍保留
 /// <c>EmitContained</c> 的 <c>failed</c> ＋ 全量异常）。
+/// ⚠️ 【§382 时效标注】上两句按 §337 留作历史：carrier 过滤已在 §382 落地
+/// （<c>AgentEventDispatch</c> 改用 <c>AgentEvents.Carrier(agent).Admits</c> 过滤后的上下文，
+/// 失败通道与文案一字没动 ⇒ 与 <c>C251</c> 无关，不需要授权）；
+/// <c>C239</c> 只剩 <c>threw</c>／<c>rejected</c> 一格，需用户授权才可推翻 <c>C251</c>。
 /// </para>
 /// </remarks>
 public interface IAgentEventDispatch

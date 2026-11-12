@@ -69,6 +69,7 @@ public sealed record AgentInboxClaimedPayload : AgentEventPayload
 public sealed class AgentEventDispatch : IAgentEventDispatch
 {
     private readonly Context _ctx;
+    private readonly Context _filtered;
     private readonly IAgent _agent;
 
     /// <summary>构造一个通往 <paramref name="ctx"/> 的通知出口。</summary>
@@ -81,6 +82,11 @@ public sealed class AgentEventDispatch : IAgentEventDispatch
         ArgumentNullException.ThrowIfNull(agent);
         _ctx = ctx;
         _agent = agent;
+
+        // 【§382】上游 `this: Scoped<Agent>`：通知按主体自己的作用域键路由。
+        // 与 `AgentEvents.For` 同一条纪律 —— 主体与派发键是同一个 `IAgent`；
+        // `ScopedCarrier.Admits` 对未打标监听器一律放行 ⇒ 既有根 ctx 监听器照收。
+        _filtered = ctx.Filtered(AgentEvents.Carrier(agent).Admits);
     }
 
     /// <inheritdoc />
@@ -94,8 +100,10 @@ public sealed class AgentEventDispatch : IAgentEventDispatch
         // 现在由分发器自己把主体盖进强类型载荷 —— 与 `AgentEvents.EmitStatus`
         // 同一条纪律（`C250`）：调用方（inbox）填不了主体。
         // ⚠️ 分发通道与失败文案**没变**：仍是 `EmitContained` 的 `failed` +
-        // `Logger.Error(exception)`（`C251` 明确保留的全量异常），也不按 carrier
-        // 过滤（那两格仍是 `C239` 的余账，本片不碰）。
+        // `Logger.Error(exception)`（`C251` 明确保留的全量异常）。
+        // 【§382 时效标注】上句「也不按 carrier 过滤」是 §381 的时点结论，按 §337 留历史：
+        // §382 逐格重判发现 carrier 过滤与 `C251` 的失败日志取舍**无关**，已落地；
+        // `C239` 只剩 `threw`／`rejected` 一格，且那一格才需要用户授权推翻 `C251`。
         AgentEventPayload payload = name switch
         {
             AgentInboxEvents.Inserted => new AgentInboxInsertedPayload
@@ -118,8 +126,10 @@ public sealed class AgentEventDispatch : IAgentEventDispatch
             _ => throw new ArgumentException($"unknown inbox event: {name}", nameof(name)),
         };
 
-        _ctx.Events.EmitContained(
-            _ctx, name, error => WarnListenerFailure(name, error), new object?[] { payload });
+        // 【§382】分发上下文换成带 carrier 准入的那一层；`Dispatch` 正是读
+        // `dispatchContext.EventFilter` 过滤监听器快照的。
+        _filtered.Events.EmitContained(
+            _filtered, name, error => WarnListenerFailure(name, error), new object?[] { payload });
     }
 
     private void WarnListenerFailure(string name, Exception error)

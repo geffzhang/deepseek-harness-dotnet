@@ -44118,3 +44118,101 @@ C294 固定的 `Collection was modified; enumeration operation may not execute`�
 - **下轮选片提示**：`C239` 剩的两格需用户明确授权才动（像 §378 的 `C361`）；
   否则继续从 `accepted` 的 D 类（条件未满足）里等模块落地，或转 B5 协议服务。
   不要硬凑同款判据片。
+## §382 —— `C239` 第二格：inbox 通知按 agent carrier 过滤（落码片，重判 §381 自己的收尾结论）
+
+**选片**：用户「继续」。§381 收尾写「`C239` 仍缺两格 carrier 过滤与 `threw`／`rejected`，
+要收口需用户明确授权推翻 `C251`；否则从 `accepted` 的 D 类等模块落地，或转 B5」。
+本片**先重判上一片自己刚下的结论**（§198「旧判断被证伪后回头重判它压住的其它族」）：
+用户只说「继续」、没有授权，但「需授权」这个判断本身可能是错的。
+
+**探针（逐格核到具体约束，不按字段名猜）**：
+① `C251.decision` 锁的是「inbox 窄缝继续走 `EmitContained`、记 `failed` +
+`Logger.Error(exception)` 兜住 .NET 全量异常」—— 只管失败文案与异常信息，
+不管按哪个键过滤监听器。
+② `EventService.Dispatch` 读 `dispatchContext?.EventFilter` 过滤监听器快照；
+`AgentEvents.For` 的先例就是 `ctx.Filtered((carrier ?? Carrier(agent)).Admits)`。
+③ `ScopedCarrier.Admits`：**未打标监听器一律放行**；打标的只在「它就是派发键或
+派发键的祖先」时收到，事件沿链向上、绝不向下。
+④ 既有 9+ 处 inbox 监听器全挂在根 `Context`（未打标）⇒ 加过滤后它们**照收**。
+⇒ **carrier 过滤与 `C251` 完全无关，也不会推翻任何既有判据**；§381 把两格一起
+算进「需用户授权」是过度保守。真正需要授权的只有 `threw`／`rejected` 那一格。
+
+**落码（`src/Dsh.AgentLoop`，三处）**：`AgentEventDispatch` 加一个字段
+`_filtered = ctx.Filtered(AgentEvents.Carrier(agent).Admits)`，
+`Emit` 的分发上下文从 `_ctx` 换成 `_filtered`；`EmitContained` 本体、
+`agent: an {name} listener failed` 文案、`Logger.Error(exception)` **一字没动**。
+`AgentEventDispatch.cs`／`AgentEvents.cs`／`InboxContract.cs` 里 §381 的
+「不做 carrier 过滤／两格需授权」旧句按 §337 逐字留作历史，各加【§382 时效标注】。
+
+**判据（`Dsh.AgentLoop.Tests` 511 → **514**）**：新建 `AgentInboxScopeTests.cs` 两条 ——
+T1 `OnlyTheAgentsOwnScopeHearsItsInboxAnnouncement`（两个 `TestAgent` 各铸一个
+`Scope.Mint(root, agent)` 打标作用域 + 根 ctx 未打标监听器；只有主体自己的作用域与
+全局监听器收到，另一个 agent 的作用域收不到）、T2
+`AnAncestorScopeHearsTheAnnouncementButAChildScopeDoesNot`
+（`ScopeGraph.Bind(agent, ancestorKey)` 造父链，祖先收到、子作用域与无关作用域收不到）；
+另在 `ReactLoopAgentTests` 加 T3
+`TheClaimAnnouncementIsFilteredToTheAgentsOwnScope`（`Followup → Claim` 真入口）。
+⚠️ **每个打标作用域各发一个不同名字的 probe 事件**作「监听器确实在册」的正对照：
+只判「没收到的那一格」时，「整条分发被废掉」或「作用域没注册上」都全绿；
+probe 用不同名字是为了避免 probe 自己被全局事件表串到别的作用域。
+⚠️ §381 落码后实测 511 条全绿 ⇒ 既有判据对过滤零牙齿，必须补独立观察点。
+
+**编译与偶发**：首版 `AgentInboxScopeTests.cs` 漏 `using Dsh.Cordis;`，
+`Watch(Context scoped, …)` 报 CS0246／CS1503（不是类型冲突），补齐后 0 警告 0 错误。
+首次跑 514 条里 `RequestErrorActionShapeTests.TheWaterfallTurnsAbsenceAndWrongShapesIntoNamedErrors`
+报 C294 固定症状串 `service "llm" has no isolation label`，单格连跑三次均 514 / 0 / 0
+⇒ 按 §252 偶发族，不归因、不 A/B。
+
+**定向变异**（骨架复用，一份 pristine `src/Dsh.AgentLoop` 30 个 `.cs`，只跑
+`Dsh.AgentLoop.Tests.exe`）：M1 `_filtered = ctx`（不过滤）→ T1/T2/T3 全红；
+M2 与 M1 **互补**：过滤上下文还在，但 `EmitContained` 的 dispatchContext 退回
+`_ctx`（`EventFilter` 为 null）→ 同样三格全红；M3 只放行「未打标或 tag 恰等于
+agent」、丢掉沿父链向上那一格 → **只红 T2**（最窄证据）；
+M4 打标作用域一律拒收 → 三格全红；M5 把 `failed` 文案改成 `threw` →
+只红 §381 留下的 `AContainedListenerFailureKeepsTheC251Contract` 正对照，
+证明本片没顺手改掉 `C251` 通道。⚠️ 首轮 M3 冒出一条偶发 extra
+`TheDecisionNarrowsOnTheConcreteRetryTypeNotTheBaseBrand`（`Assert.Equal(2, 0)` 随机落点），
+RESTORE 首跑也命中 C294 固定症状串 `service "llm" has no isolation label`；
+按 §252 不 A/B 不归因：第二轮同表不复现、还原后单格连跑三次 `514 / 0 / 0` ⇒
+判为偶发族、放回 `UNSTABLE`，不冒充稳定 collateral；第三轮 RESTORE 又一次
+C294 偶发被骨架自愈重跑（重跑后 `514 / 0 / 0`），同样不计 extra。
+第二、三轮同表逐位一致
+`RED=5 GREEN=0 OTHER=0`／**`ALL DISCRIMINATING`**／逐条 `missed=[] extra=[]`。
+
+**第 248 次整份**：全量冷构建 0 警告 0 错误；46 工程逐工程直接跑 exe、
+`cwd` 钉仓库根、单工程上限 120 秒，**`6191` 通过 / 5 跳过 / 0 失败
+（总计 `6196`）**，逐行相加＝合计；**只动一格**
+`Dsh.AgentLoop.Tests` 511 → **514**（+3），其余 45 格与第 247 次逐位一致
+（`changed count 1`）。⚠️ 本轮**首跑即全绿**，没有 C294 偶发、无需自愈重跑；
+`NO-SUMMARY(exit=2)` 的 `LeaseHolder`／`ProfileInitRacer` 按口径不计红格。
+
+**账本时效收口**：`C239.decision` 追加【§382 复核／收窄】逐格纠正 §381 的
+「两格都需授权」、`test` 补 `AgentInboxScopeTests.cs` 与真入口判据；
+`C251.decision` 追加【§382 复核】（本条结论不变，carrier 过滤与它无关）；
+`C250.decision` 追加【§382 复核】（主体与派发键同源这另一半在 inbox 缝上也成立）。
+`03-acceptance.md` 插「§382 当前实测」块（§381 块按 §337 留历史）、
+`11-test-baseline.md` 插新表行与第 248 次记录行、`02-differences.md` 由 `render` 重渲染。
+**差异 404 条不变**（20 `gap`／361 `accepted`／23 `resolved`；本片零新增号、
+`C239` 保持 `accepted`），`slnx` 93，`diff_register.py check` 404 条／硬错误 0。
+
+### 本片留下的判据
+
+- ⚠️ **上一片刚下的结论会压住下一片的空格**：§381 收尾把两格一起判成「需授权」，
+  §382 逐格核到 `C251` 原文才发现只有一格真的需要 ⇒ 「需授权」必须落到
+  **具体约束**，不能按「同一条目剩余格数」打包。
+- ⚠️ **未打标监听器全局放行 ⇒ 既有判据对过滤零牙齿**：511 条全绿不是「没落差」，
+  是观察点全在无标签层；把监听器挂进 `Scope.Mint` 才有牙齿。
+- ⚠️ **否定断言要配「确实在册」的正对照**，而且 probe 事件名要各不相同，
+  否则 probe 自己会串到别的作用域、把正对照变成假绿。
+- ⚠️ **方向也是判据**：`ScopedCarrier.Admits` 沿父链向上；只认 `tag == agent`
+  的过滤不会让 T1/T3 红，只有 T2 的祖先那一格能抓到（M3 最窄证据）。
+- ⚠️ **同一处两个方向的互补改写**：M1 改存放的 `_filtered`、M2 改分发时传的
+  dispatchContext，都让过滤器失效；合起来才证明两处都要对。
+- ⚠️ **余账（如实）**：`C239` 现在**只剩 `threw`／`rejected` 一格**，且只有这一格
+  需要用户明确授权推翻 `C251`；20 条 `gap` 全在；`C193` 剩 B4 宿主层 argv 旗标解析；
+  `i18n`／`toJSON`、`Boot.cs` 三个输入、`N006` AOT 发布构建、终端实机编码验证、
+  语法级禁裸 ToString 扫描、跨边界降级记录未落地；B4 收尾／B5 协议服务
+  （`src` 无 `Dsh.Sdk`／`Dsh.Acp`）仍在；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：`C239` 只剩一格，若要收口请先取得用户对「推翻 `C251` 失败文案取舍」
+  的明确授权（像 §378 的 `C361`）；否则转 `accepted` 的 D 类等模块落地或 B5，
+  不要再围绕 inbox 通知硬凑判据片。

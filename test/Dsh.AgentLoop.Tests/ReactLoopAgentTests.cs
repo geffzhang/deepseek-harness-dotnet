@@ -3,6 +3,7 @@ namespace Dsh.AgentLoop.Tests;
 using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Llm;
+using Dsh.Scope;
 using Dsh.Session;
 using Dsh.Session.Projection;
 using Dsh.SystemPrompt;
@@ -892,6 +893,54 @@ public sealed class ReactLoopAgentTests
 
         Assert.NotEmpty(seen);
         Assert.All(seen, payload => Assert.Same(stack.Agent, payload.Agent));
+    }
+
+    /// <summary>§382 真入口：整条循环发出的 claimed 通知只到这个代理自己的作用域。</summary>
+    /// <remarks>
+    /// <b>单元判据 ≠ 入口判据。</b> `AgentInboxScopeTests` 手搭分发器，只能证明 carrier
+    /// 过滤器本身生效；这里走 `Followup → Claim → 派发` 真入口，钉的是
+    /// `ReactLoopAgent` 装配时递进去的 `this` 同时成了载荷主体与路由键。
+    /// 两个打标作用域各发一个不同名字的 probe，证明「另一个作用域没收到」不是
+    /// 「那个作用域压根没注册上」。
+    /// </remarks>
+    [Fact]
+    public async Task TheClaimAnnouncementIsFilteredToTheAgentsOwnScope()
+    {
+        var model = new FakeModel(FakeModel.Done());
+        var stack = await StartAsync(model);
+        var ownScope = Scope.Mint(stack.Ctx, stack.Agent);
+        var other = new TestAgent("scope-outsider", stack.Ctx);
+        var otherScope = Scope.Mint(stack.Ctx, other);
+
+        var own = new List<AgentInboxClaimedPayload>();
+        var outsiders = new List<AgentInboxClaimedPayload>();
+        var ownProbes = 0;
+        var otherProbes = 0;
+        _ = ownScope.Ctx.On(AgentInboxEvents.Claimed, args =>
+        {
+            own.Add(Assert.IsType<AgentInboxClaimedPayload>(args![0]!));
+            return null;
+        });
+        _ = otherScope.Ctx.On(AgentInboxEvents.Claimed, args =>
+        {
+            outsiders.Add(Assert.IsType<AgentInboxClaimedPayload>(args![0]!));
+            return null;
+        });
+        _ = ownScope.Ctx.On(
+            "dsh-inbox-scope.probe.real-own", _ => { ownProbes++; return null; });
+        _ = otherScope.Ctx.On(
+            "dsh-inbox-scope.probe.real-other", _ => { otherProbes++; return null; });
+
+        stack.Agent.Followup(Message("go"));
+        await stack.Agent.WhenIdleAsync();
+
+        ownScope.Ctx.Emit("dsh-inbox-scope.probe.real-own");
+        otherScope.Ctx.Emit("dsh-inbox-scope.probe.real-other");
+        Assert.Equal(1, ownProbes);
+        Assert.Equal(1, otherProbes);
+        Assert.NotEmpty(own);
+        Assert.Empty(outsiders);
+        Assert.All(own, payload => Assert.Same(stack.Agent, payload.Agent));
     }
 
     [Fact]

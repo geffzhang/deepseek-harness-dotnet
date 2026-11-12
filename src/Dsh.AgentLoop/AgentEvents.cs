@@ -20,6 +20,10 @@ using Dsh.Scope;
 /// 主体盖进强类型载荷（<c>C250</c> 的纪律）。这三条**仍然不走** <c>AgentEvents</c>：
 /// <c>C251</c> 明确让它们继续用 <c>EmitContained</c> 的 <c>failed</c> ＋ 全量异常，
 /// 而且这一路不做 carrier 过滤 —— 两格余账仍在 <c>C239</c>。
+/// ⚠️ 【§382 时效标注】上一句按 §337 留作历史：§382 起这一路**已经**按
+/// <c>AgentEvents.Carrier(agent)</c> 过滤（仍走 <c>EmitContained</c>，只是分发上下文换成
+/// <c>ctx.Filtered(carrier.Admits)</c>）。<c>C239</c> 只剩 <c>threw</c>／<c>rejected</c> 一格，
+/// 那一格才需要用户授权推翻 <c>C251</c> 的文案取舍。
 /// </para>
 /// </remarks>
 public static class AgentEventNames
