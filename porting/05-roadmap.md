@@ -44955,3 +44955,121 @@ TSV，正是 §228 记过的坑），如实记为偶发、不硬猜原因。
   出现（`C036`/`C050` 已记「插件是声明对象、无 default 与具名导出之分」），
   按形状差留账、不硬接。不要回 inbox／`C239`／`C251`；
   `N006` 仍需先解决 MSVC 环境与 exe 宿主两道门，别当低成本验证片。
+
+
+## §391 —— `initialize` handler 第一格：零依赖半边（落码片，零新建工程）
+
+**选片与探针**。§390 收尾主推荐「实现 `ISdkRequestHandlers` 的真实 handler，
+从 `initialize` 起逐格探输入缺口」。逐格量上游 `server.ts:155-189`：
+- **A 半边（零依赖）**：`reasoningEffort` 给了就必须是非空字符串
+  （`:156-159`，`TypeError('initialize reasoningEffort must be a non-empty string')`）；
+  `maxTokens` 给了就必须是正的安全整数（`:160-163`，
+  `TypeError('initialize maxTokens must be a positive safe integer')`，
+  `Number.isSafeInteger` 上界 2^53-1）；
+  `cwd = resolve(params.cwd)`；`ReasoningEffortId(params.reasoningEffort)`；
+  保存 `cwd/provider/model/reasoningEffort/maxTokens` 快照；
+  返回线稳定的 `{ serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' } }`。
+  上游 `server.spec.ts:1045`（参数化 maxTokens）与 `:1065`（reasoningEffort）
+  有明确的**线边界**判据。
+- **B 半边（依赖服务）**：`hasAdapterFor(provider)` →
+  `ctx.get('llm').listProviders()`；缺适配器时 `ctx.plugin(LlmDeepSeek)` 挂载
+  DeepSeek fallback；`llm.resolveCallConfig({provider, model, reasoningEffort, maxTokens})`
+  验证路由可用。本仓 `LlmRuntime`（`Dsh.Llm/LlmRuntime.cs`）有 `ListProviders` 等，
+  `ReasoningEffortId`（`Dsh.Ai/Ids.cs:237`）也有，但「按 SDK 参数解析并验证一条
+  可用路由」这条入口尚未落地，插件装载形态也不同 ⇒ 硬接会一次踩多个 §356 缺口。
+
+⇒ 按 §356 **只落 A 半边**，B 半边与上游 `:1083`（不可用 model）、
+`:1152`（不支持 effort）两条判据一起留作 `N016` 的 `gap`，不冒充一比一。
+
+**落码（零新建工程）**：`src/Dsh.Sdk.Protocol/SdkInitializeHandler.cs` 新增
+`SdkInitializeHandler : ISdkRequestHandlers` 与 `SdkInitializeRoute` 快照记录。
+⚠️ **过渡落点**：类型在 `Dsh.Sdk` 命名空间、文件暂放 `Dsh.Sdk.Protocol` 程序集，
+目的是复用既有帧层夹具做真入口判据、不为一个 handler 先造第二个工程与重复脚手架；
+`Dsh.Sdk` 服务层工程开工时整体迁移、命名空间不用改。⇒ **`Dsh.Sdk`／`Dsh.Acp`
+服务层仍是 0 个工程**、`slnx` 仍 **95**，本片没有改变这两个事实。
+七个方法里只有 `InitializeAsync` 真实实现，其余 6 格显式抛
+`NotSupportedException`（fail-loud，绝不静默成功），`N016` 从「七个 handler
+未落地」收窄到「**六个**」。
+
+**判据（`SdkInitializeHandlerTests.cs`，4 条 `[Fact]`，22 → 26）**，
+全部走 `JsonRpcLineTransport.OnRequest` → `SdkRequestDispatcher`
+→ `SdkInitializeHandler` 真入口，校验失败由帧层写成 `-32603`：
+- T23 `reasoningEffort` 空串 / 数字 / 布尔三档被拒 + `Initialized == false`
+  + 缺省与 `"high"` 双向正对照；
+- T24 `maxTokens` 0 / -1 / 1.5 / 2^53 / 字符串五档被拒 + `Initialized == false`
+  + 123 与 2^53-1 双向正对照（上界要放行）；
+- T25 `serverInfo` 逐字 + `Route` 五字段逐位，含
+  `Assert.Equal(Path.GetFullPath("relative/child"), Route.Cwd)`
+  钉住 `resolve(params.cwd)` 的等价后果；
+- T26 其余 6 格用**合法参数穿过分发器校验**后逐格 fail-loud
+  （证明是 handler 自己拒绝，不是分发层拦的）。
+
+**编译坑**：首版把 `SetWorkingDirectoryAsync` 的两个未使用参数都命名成 `_`，
+`CS0100「参数名 _ 重复」` 直接 BUILD-FAIL；改成 `_` / `__` 后 0 警告 0 错误。
+这是继 §385 `CS0414`、§387 `CS0168` 之后第三例「变异/落码被警告即错误咬住」，
+按 §198 如实记录、不冒充判别性证据。
+
+**变异**：`porting/scripts/mut_sdk_initialize.py` 7 条，跑整个工程（26 条）、
+`[FAIL]` 未映射全名计入 `extra`。**首轮
+`RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`**，逐条 `missed=[] extra=[]`，
+还原后 `26/0/0`。M1/M2 是 reasoningEffort 消息与「非空」档两个方向；
+M3/M4/M5 分别钉 maxTokens 消息、安全整数上界、正数条件；
+M6 去掉 `Path.GetFullPath`；M7 把一个未实现 handler 改成静默成功。
+
+**验证与两处异常处置**：GA SDK `11.0.100` 下 `build-server shutdown` +
+`dotnet build Dsh.slnx --nologo --no-incremental` ⇒ **0 警告 0 错误**（6 分 51 秒）。
+- 第 255 次首跑 `dsh-tests-255.log`、自愈重跑 `dsh-tests-255b.log` 的
+  `Dsh.AgentLoop.Tests` 各报 `514 / Failed: 1`（C294 已知偶发族，
+  本轮落点固定、频率偏高）；按 §252 保留两份日志、不 A/B 不归因，
+  第三次自愈重跑 **`dsh-tests-255c.log`** 全绿才作数：
+  **47 工程 `6217` 通过 / 5 跳过 / 0 失败（总计 `6222`）**，
+  与第 254 次 `254b` 逐格 **`changed count 1`** —— 唯一变化格
+  `Dsh.Sdk.Protocol.Tests` **22 → 26**，其余 46 格逐位保持。
+- ⚠️ **工具使用错误（不是 C294、不是代码回归）**：为抓 C294 症状临时写的探针
+  把**已导出的** shell 变量 `TMP` 覆盖成
+  `C:/Users/geffz/AppData/Local/Temp/_c294_probe.txt`（一个文件）。
+  .NET `Path.GetTempPath()` 读到它后，`Dsh.AgentLoop.Tests` 的
+  `TempRoot.Create()` 连续 6 次抛
+  `IOException: Cannot create '..._c294_probe.txt' because a file or directory
+  with the same name already exists`，红了 18–19 条且判据集中在
+  resume/unload 族。异常消息逐字点名路径 ⇒ 删掉探针文件、干净环境
+  （`TMP=C:\Users\geffz\AppData\Local\Temp`）重跑即恢复为 4 次里 2 绿 2 红的
+  低幅偶发。⇒ 探针脚本**绝不复用 `TMP`/`TEMP` 这类已导出环境变量名**，
+  也别把重定向目标放进 `Path.GetTempPath()` 会扫到的目录。
+
+**账本**：`diff_register.py update N016` 追加【§391 复核／收窄】
+（7 → 6 个 handler、B 半边缺口、过渡落点、4 条判据与 7 条变异落点），
+`render` 重渲染；差异账**零新增号，仍 406 条**
+（21 `gap`／362 `accepted`／23 `resolved`）。
+`11-test-baseline.md` 表头加 `| 26 | 0 | ...` 一行 + 第 255 次记录
+（含两次偶发红与 `TMP` 污染的完整处置）；`03-acceptance.md` 换第 5 行标题
+并新增「§391 当前实测」块（读数 6,218 → 6,222）；`05-roadmap.md` 追加本章节；
+记忆状态段与当日日记刷写。
+
+⚠️ **本片留下的判据**：
+① **一个方法里也要按 §356 切成「零依赖半边 / 依赖服务半边」**，
+   只落前者、把后者连同对应的上游判据一起记 `gap`，不冒充一比一；
+② **过渡落点要写明迁移条件**（命名空间用目标工程名、文件暂放现有工程，
+   并且如实申明「服务层 0 工程」这个事实没变）；
+③ **未实现的接口方法要 fail-loud**（`NotSupportedException`），
+   绝不静默返回成功 —— 静默成功会让「整条分发没接上」也全绿；
+④ **JS 数值契约要落到具体上界**（`Number.isSafeInteger` = 2^53-1，
+   C# 用 `long` + 显式上界，判据要含 `2^53` 拒绝 / `2^53-1` 放行两档）；
+⑤ **编译坑第三例**（`CS0100` 两个 `_` 参数；与前两例同族，实记不伪装）；
+⑥ **探针脚本不要污染已导出的 `TMP`/`TEMP`**（稳定红要看异常消息，
+   先排除自己引入的环境变量，别把它算进 C294）。
+
+⚠️ 余账（如实）：`N016` 余 **6** 个 handler；`initialize` 的 B 半边
+（adapter 装载 / `resolveCallConfig`）与上游 `:1083`/`:1152` 两条判据；
+`subagents` 服务与 `SubagentStopReason` 开放联合；`types.ts` 18 类型；
+`Dsh.Sdk`／`Dsh.Acp` 服务层 0 工程；`transport.spec.ts` 余 2 个 `it` 形状差；
+`N006` Native AOT 真发布构建；21 条 `gap`；`C239` 永久 `accepted`；
+`C193` B4 argv；`i18n`／`toJSON`、`Boot.cs` 三个输入、终端实机编码验证、
+语法级禁裸 ToString 扫描、跨边界降级记录；B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐 **新建 `Dsh.Sdk` 服务层工程并把
+  `SdkInitializeHandler` 整体迁过去**（复用 §385 的完整流程：`slnx` +
+  `Dsh.Architecture.Tests.csproj` 装载集合 + 新测试工程 + 基线表新格），
+  让「服务层 0 工程」这个长期空白真正收掉；迁移后命名空间不用改。
+  备选继续落下一个 handler（`session/prompt` 的零依赖半边：内容块形状校验，
+  但 `createUserMessage` + `followup` + `attachments` 仍需逐格探缺口）。
+  不要回 inbox／`C239`／`C251`；`N006` 仍需先解决 MSVC 环境与 exe 宿主两道门。

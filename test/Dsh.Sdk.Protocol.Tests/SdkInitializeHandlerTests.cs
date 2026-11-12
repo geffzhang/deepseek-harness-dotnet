@@ -1,0 +1,175 @@
+using System.Text.Json.Nodes;
+using Dsh.Sdk;
+
+namespace Dsh.Sdk.Protocol.Tests;
+
+/// <summary>
+/// 上游 `server.spec.ts:1045`／`:1065` 的 `initialize` 线边界校验，
+/// 走**帧层真入口**：`JsonRpcLineTransport.OnRequest` → `SdkRequestDispatcher`
+/// → `SdkInitializeHandler`。校验失败由帧层写成 `-32603`，
+/// 判据同时钉错误码、消息逐字、以及「配置快照没被写过」。
+///
+/// ⚠️ 按属性组合逐档对比，不合并成单点：
+/// `reasoningEffort` 缺省合法 / 给了就必须非空字符串；
+/// `maxTokens` 缺省合法 / 给了就必须是正的安全整数（上界 2^53-1）。
+/// </summary>
+public sealed class SdkInitializeHandlerTests
+{
+    private const string ServerInfoJson =
+        "{\"serverInfo\":{\"name\":\"deepseek-harness-sdk-runtime\",\"version\":\"0.0.1\"}}";
+
+    private static void Wire(Pair pair, SdkInitializeHandler handler)
+    {
+        var dispatcher = new SdkRequestDispatcher(handler);
+        pair.A.OnRequest((method, parameters) => dispatcher.HandleAsync(method, parameters));
+        pair.Start();
+    }
+
+    private static JsonObject Baseline() =>
+        new() { ["cwd"] = ".", ["provider"] = "mock", ["model"] = "mock" };
+
+    private static async Task<JsonRpcResponseError> FailureAsync(
+        Pair pair,
+        string method,
+        JsonObject? parameters)
+    {
+        var failure = await Assert.ThrowsAsync<JsonRpcResponseError>(
+            () => pair.B.RequestAsync(method, parameters));
+        Assert.Equal(-32603, failure.Code);
+        return failure;
+    }
+
+    [Fact]
+    public async Task RejectsMalformedReasoningEffortAtTheWireBoundary()
+    {
+        var pair = Pair.Create();
+        var handler = new SdkInitializeHandler();
+        Wire(pair, handler);
+
+        JsonNode?[] malformed =
+        [
+            JsonValue.Create(string.Empty),
+            JsonValue.Create(7),
+            JsonValue.Create(false),
+        ];
+        foreach (var value in malformed)
+        {
+            var parameters = Baseline();
+            parameters["reasoningEffort"] = value?.DeepClone();
+            var failure = await FailureAsync(pair, "initialize", parameters);
+            Assert.Equal(
+                "initialize reasoningEffort must be a non-empty string",
+                failure.Message);
+        }
+        Assert.False(handler.Initialized); // 校验失败不得写配置快照
+
+        // 双向正对照：缺省合法、非空字符串也合法。
+        Assert.Equal(ServerInfoJson, (await pair.B.RequestAsync("initialize", Baseline()))?.ToJsonString());
+        Assert.True(handler.Initialized);
+        Assert.Null(handler.Route.ReasoningEffort);
+
+        var withEffort = Baseline();
+        withEffort["reasoningEffort"] = "high";
+        Assert.Equal(ServerInfoJson, (await pair.B.RequestAsync("initialize", withEffort))?.ToJsonString());
+        Assert.Equal("high", handler.Route.ReasoningEffort);
+
+        pair.Close();
+    }
+
+    [Fact]
+    public async Task RejectsInvalidMaxTokensAtTheWireBoundary()
+    {
+        var pair = Pair.Create();
+        var handler = new SdkInitializeHandler();
+        Wire(pair, handler);
+
+        JsonNode?[] malformed =
+        [
+            JsonValue.Create(0),
+            JsonValue.Create(-1),
+            JsonValue.Create(1.5),
+            JsonValue.Create(9007199254740992L), // 2^53，超出 JS 安全整数
+            JsonValue.Create("123"),
+        ];
+        foreach (var value in malformed)
+        {
+            var parameters = Baseline();
+            parameters["maxTokens"] = value?.DeepClone();
+            var failure = await FailureAsync(pair, "initialize", parameters);
+            Assert.Equal(
+                "initialize maxTokens must be a positive safe integer",
+                failure.Message);
+        }
+        Assert.False(handler.Initialized);
+
+        // 双向正对照：普通正值与安全整数上界都要放行。
+        var ordinary = Baseline();
+        ordinary["maxTokens"] = 123;
+        Assert.Equal(ServerInfoJson, (await pair.B.RequestAsync("initialize", ordinary))?.ToJsonString());
+        Assert.Equal(123, handler.Route.MaxTokens);
+
+        var atCeiling = Baseline();
+        atCeiling["maxTokens"] = 9007199254740991L;
+        Assert.Equal(ServerInfoJson, (await pair.B.RequestAsync("initialize", atCeiling))?.ToJsonString());
+        Assert.Equal(9007199254740991L, handler.Route.MaxTokens);
+
+        pair.Close();
+    }
+
+    [Fact]
+    public async Task ReturnsWireStableServerIdentityAndStoresTheResolvedRoute()
+    {
+        var pair = Pair.Create();
+        var handler = new SdkInitializeHandler();
+        Wire(pair, handler);
+
+        var parameters = new JsonObject
+        {
+            ["cwd"] = "relative/child",
+            ["provider"] = "mock",
+            ["model"] = "plain-model",
+            ["reasoningEffort"] = "high",
+            ["maxTokens"] = 123,
+        };
+
+        var result = await pair.B.RequestAsync("initialize", parameters);
+
+        Assert.Equal(ServerInfoJson, result?.ToJsonString());
+        Assert.True(handler.Initialized);
+        // `resolve(params.cwd)` 的等价后果：相对路径要变成绝对路径。
+        Assert.Equal(Path.GetFullPath("relative/child"), handler.Route.Cwd);
+        Assert.Equal("mock", handler.Route.Provider);
+        Assert.Equal("plain-model", handler.Route.Model);
+        Assert.Equal("high", handler.Route.ReasoningEffort);
+        Assert.Equal(123, handler.Route.MaxTokens);
+
+        pair.Close();
+    }
+
+    [Fact]
+    public async Task UnimplementedHandlersFailLoudlyInsteadOfSilentlySucceeding()
+    {
+        var pair = Pair.Create();
+        var handler = new SdkInitializeHandler();
+        Wire(pair, handler);
+
+        // 用合法参数穿过分发器的校验，才能证明是 handler 自己 fail-loud。
+        (string Method, JsonObject Params)[] pending =
+        [
+            ("session/prompt", new JsonObject { ["sessionId"] = "s", ["contentBlocks"] = new JsonArray() }),
+            ("session/resume", new JsonObject { ["sessionId"] = "s" }),
+            ("session/wait", new JsonObject { ["sessionId"] = "s" }),
+            ("session/working-directory/get", new JsonObject { ["sessionId"] = "s" }),
+            ("session/working-directory/set", new JsonObject { ["sessionId"] = "s", ["path"] = "/tmp" }),
+            ("shutdown", new JsonObject()),
+        ];
+
+        foreach (var (method, parameters) in pending)
+        {
+            var failure = await FailureAsync(pair, method, parameters);
+            Assert.Contains("is not implemented (N016)", failure.Message);
+        }
+
+        pair.Close();
+    }
+}
