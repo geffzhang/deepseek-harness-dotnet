@@ -45286,3 +45286,122 @@ M6 去掉 `Path.GetFullPath`；M7 把一个未实现 handler 改成静默成功�
   但要**先解决「准入之后没有投递路径」这个半截成功问题**，别硬造 `messageId`。
   备选逐格量 `session/wait` 的「未知会话」一格（需要最小 session 注册表）或
   `Dsh.Acp` 工程开工。不要回 inbox／`C239`／`C251`；`N006` 仍需 MSVC 与 exe 宿主两道门。
+
+## §394 `session/prompt` 图片准入半边：canonical base64 与一次有序委托（2026-11-13，用户「继续」）
+
+**选片**。按 §393 下轮主推荐量 `durablePromptContent`。
+⚠️ **先解决上一片留下的「半截成功」障碍**：只落准入却返回 `{ messageId }` 会让 wire 层
+假绿；本片让 `SessionPromptAsync` 在准入之后**照旧 `NotSupportedException` fail-loud**，
+wire 是显式 `-32603`。上游 `server.spec.ts:385` `rechecks agent liveness after asynchronous
+image admission` 本身就承认「准入是异步边界、之后仍可能失败」，不是虚构情形。
+- 备选 ACP `codec.ts`（35 行）只有 `turnEndToStopReason` 六档 switch 映射，
+  `StopReason` 在本仓零消费者 ⇒ 按 §198「凑不成三条独立观察点就换族」不硬凑。
+- ⚠️ **`C068` 的重判**：它写死「`AttachmentStore`（imageHostPath / admitPromptContent）
+  出现时再把 `ImageAttachmentRef`／`FileAttachmentRef` 搬到 `Dsh.Attachment`」。
+  上游 `AttachmentStore.admitPromptContent`（服务自己的方法）与 SDK `durablePromptContent`
+  （server 自己写的另一份、用 `admitEncodedImages`）是**两份相似逻辑**；本片落的是后者，
+  且 `SdkImageSaveInput` 用 `byte[]` + wire 字符串承接、**零新增工程引用**，
+  不碰 `Dsh.Ai` 的附件记录 ⇒ 第二个消费者判据**未满足**，`C068` 结论不变（已追加复核）。
+
+**上游依据**：`server.ts:44-46` 的 `encodedImage`（只认带 `data` 的 image）、
+`:47-60` 的 `durablePromptContent`（零内联图片不查 store、没有 store 抛
+`'SDK image prompt requires an attachment store'`、按 caller 序 `saveImages`）、
+`admission.ts:15-27` 的 `decodeCanonicalBase64`（`Buffer.from` 宽容解码 + 往返校验）、
+`admission.spec.ts` 10 条中的图片五条、`server.spec.ts:327`/`:364`。
+本仓全仓扫 `FromBase64String|ToBase64String|Base64` 只命中预算长度计算，
+**没有准入／解码判据** ⇒ 空格。
+
+**落码（`src/Dsh.Sdk`，`slnx` 仍 97）**：
+- 新建 `SdkPromptContent.cs`：`SdkImageSaveInput(byte[] Data, string MediaType, string? Name,
+  bool NamePresent)`（显式位承接上游「键有没有」的三态）；`ISdkImageStore.SaveImagesAsync`
+  **只落「存」半边** —— 上游 `saveImages` 返回有序 `ImageAttachmentRef[]`，
+  但本仓此刻没有投影结果的消费者，不造没人读的返回类型（§389 类型面孤岛）；
+  `SdkAttachmentException`（带稳定 `Code`）；`SdkPromptContent.AdmitAsync`。
+- canonical base64 等价物：`Convert.FromBase64String` 严格解码（同样忽略空白）
+  + `Convert.ToBase64String` 往返校验 + 空串显式拒绝；
+  对上游 `''`／`'AAA'`／`'!!!!'` 与 `'AAAA'`／`'AQ=='` 逐档等价（形状差见 `N017`）。
+- `SdkInitializeHandler` 加可选 `ISdkImageStore? imageStore = null`（不破坏既有无参构造）；
+  `SessionPromptAsync` 改 `async`，`RequireInitialized()` → `contentBlocks` 形状 →
+  `AdmitAsync` → fail-loud。
+
+**判据（`SdkPromptContentTests.cs` 5 条，7 → 12）**，全走
+`JsonRpcLineTransport.OnRequest` → `SdkRequestDispatcher` → handler → 准入 → recording store，
+每条先成功 `initialize`（成功路径正对照 + §393 闸门前置）：
+- T30 无内联图片（含**已带 `attachment` 的 durable image**）⇒ store 零调用；
+  handler 仍 fail-loud（正对照：整条链走过）。
+- T31 text＋named image＋file＋unnamed image ⇒ 一次批次、逐位钉 hex 字节
+  （`'AQ=='`→`01`、`'AAAA'`→`000000`）、`mediaType`、`NamePresent` true/false 两档。
+- T32 六档畸形 base64（上游三档 + 缺填充／非 base64 文本／尾随空白）⇒
+  `"Image upload is not canonical base64."` 逐字、store 零调用；合法档正对照仍委托一次。
+- T33 无 store ⇒ `server.spec.ts:364` 逐字消息；同判据先钉**未初始化档仍是
+  `not initialized`**（§393 闸门不被本片顶掉）；纯文本 prompt 正对照不触发 store 检查。
+- T34 store 抛上游 `TOO_MANY_IMAGES` 消息 ⇒ 原样透传、不包装；关掉故障后正对照照常走到 fail-loud。
+
+**变异（三部脚本各管各的落点）**：
+- 新建 `mut_sdk_prompt_content.py`（9 条，跨 `SdkPromptContent.cs` 与
+  `SdkInitializeHandler.cs` 两个生产文件，`finally` 按原始字节一并还原）：
+  M1 判别漏 `data`、M2 删 early return、M3 空串放行、M4 删往返校验、M5 改缺 store 消息、
+  M6 mediaType 写死、M7 `NamePresent` 恒 false、M8 吞 store 异常、M9 handler 删接线。
+  首轮 M2 出稳定 collateral T26/T28/T29（这三条既有判据发的是**空 `contentBlocks`**、
+  handler 未注入 store，删掉 early return 后缺 store 检查抢在 fail-loud 之前抛）
+  ⇒ 按 §198 点名补进 `expected`，第二轮 `RED=9 GREEN=0 OTHER=0 ALL DISCRIMINATING`、
+  逐条 `missed=[] extra=[]`、还原 `12/0/0`。
+- ⚠️ **两部既有脚本被顶到 12 条基线**（§393 已踩过同族坑）：
+  `mut_sdk_init_gate.py` 的 `TESTS` 扩到十二条、`Total: 7`→`12`、M6 expected 补 T30–T34；
+  首轮 M1/M2 出 `extra=['T33']`（T33 未初始化档也读 `not initialized` 逐字消息）
+  ⇒ 点名补 `expected` 后 `ALL DISCRIMINATING`。
+  `mut_sdk_initialize.py` 的 `TESTS` 扩到十二条、`Total: 7`→`12`；M7 锚点**第二次失效**
+  （§394 把 `SessionPromptAsync` 改成 async 块体）⇒ 改钉 `SessionResumeAsync` 格，
+  语义仍是「未实现 handler 不许静默成功」、`expected` 仍 T26/T28/T29，复跑 `ALL DISCRIMINATING`。
+
+**第 258 次整份**：GA SDK `11.0.100` 下先 `dotnet build-server shutdown` 再全量冷构建
+**0 警告 0 错误**（3 分 51 秒）。⚠️ 首跑 `dsh-tests-258.log` 的 `Dsh.AgentLoop.Tests`
+偶发红 `513 / 1 / 0`（`BothFinishArmsReachTheSameErrorTurnEndButKeepTheirBoundaryShapes`，
+症状串 `Collection was modified; enumeration operation may not execute`，C294 已知族）；
+按 §252 保留首跑、不 A/B 不归因，单格连跑三次 `514 / 0 / 0`，自愈重跑
+**`dsh-tests-258b.log`** 全绿才作数：**48 工程 `6225` / 5 / 0（总 `6230`）**，
+与第 257 次逐格对撞 **`changed count: 1`**（`Dsh.Sdk.Tests` 7 → 12），其余 47 格逐位保持。
+⚠️ 首跑命令的输出被会话中断吞掉，但 50 行日志完整（末行 `Dsh.Tools.Tests`），
+按命令日志与 `report_196.py` 判读、不把工具中断当成失败重跑依据。
+`Dsh.Architecture.Tests` 34/0/0；`diff_register.py check` **407 条**／硬错误 0。
+
+**账本**：新增 **`N017` `accepted`** 记附件准入形状差（406 → **407 条**，
+21 `gap`／363 `accepted`／23 `resolved`）；`N016` 追加【§394 复核】收窄到
+「6 个 handler 业务实现 + `durablePromptContent` 投影结果 + 消息投递 +
+`initialize` B 半边」、`status` **保持 `gap`**；`C068` 追加【§394 复核】结论不变。
+`11-test-baseline.md` 加 12/0 行 + 第 258 次记录（含 C294 处置与 `258b` 作数）；
+`03-acceptance.md` 换标题 + 新增「§394 当前实测」块（读数 6,225 → 6,230，按 §383 要堆快照）；
+`05-roadmap.md` 追加本章；记忆状态段与**当日日记 `2026-11-13.md`** 刷写。
+
+⚠️ **沉淀判据**：
+① **「半截成功」的正解是显式失败**：准入有真实副作用、消息没投递，就让 wire 层
+   `-32603` fail-loud，绝不返回 `messageId`；上游 `:385` 已承认这条异步边界后仍可能失败；
+② **上游写两遍的相似逻辑要按包边界分清**：SDK `durablePromptContent` ≠
+   `AttachmentStore.admitPromptContent`，别因此误判 `C068` 的兑现条件；
+③ **零新增工程引用是可选的设计**：用 wire 形状 + 依赖倒置接缝承接，
+   不为了「看起来完整」去搬 `Dsh.Ai` 的附件记录、不造没人读的返回类型；
+④ **显式位承接三态**：上游「键不存在」在 C# 里不能只用 `null`，要带 `NamePresent`
+   并两档各自跑完对比；
+⑤ **跨文件变异要把 `finally` 还原做成整表**，不然第二个文件会留在变异态；
+⑥ **新增判据第三次顶出旧变异脚本**：`Total`／`TESTS`／锚点／`expected` 全是迁移面，
+   稳定 collateral 逐条点名补，不冒充窄证据；
+⑦ **整份命令输出被中断 ≠ 日志不完整**：先看日志行数与末行，按命令日志判读，
+   别把工具中断误当成失败重跑。
+
+⚠️ 余账（如实）：`N016` 余 **6 个 handler 业务实现**、`durablePromptContent` 的
+**投影结果与 `createUserMessage`／`followup`**、`initialize` B 半边与上游 `:1083`/`:1152`、
+`AttachmentStore` 本体（`validateImage`／`saveImage`／规范化／字节读取）、
+`subagents` 服务与 `SubagentStopReason`、`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、
+`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`、
+`C239` 永久 `accepted`、`C193` B4 argv、i18n／toJSON、`Boot.cs` 三个输入、
+终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录、B4 收尾；
+**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐 **落 `durablePromptContent` 的投影半边** ——
+  让 `ISdkImageStore.SaveImagesAsync` 返回有序的强类型 ref（本仓
+  `Dsh.Ai/ImageAttachmentRef` 已有，但要按 `C068` 判据决定是引 `Dsh.Ai`
+  还是先兑现 `Dsh.Attachment` 工程），再把内联 image 块按序换成 durable 引用；
+  判据可钉「投影后的块逐位、顺序、text／file 原样直通」（上游
+  `admission.spec.ts` 末两条 `AttachmentStore.admitPromptContent` 一比一）。
+  ⚠️ 仍不要造投递路径：`createUserMessage`／`followup` 与 session 注册表一起量。
+  备选 `Dsh.Acp` 工程开工（但先找有真消费者的落点）或 `session/wait` 未知会话一格。
+  不要回 inbox／`C239`／`C251`；`N006` 仍需 MSVC 与 exe 宿主两道门。

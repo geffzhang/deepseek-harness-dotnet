@@ -1,7 +1,13 @@
 """§393 定向变异：证明「未初始化闸门」的三条判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按原始字节还原 /
-显式 LF 读写 / 跑整个 `Dsh.Sdk.Tests.exe`（7 条）/ `[FAIL]` 未映射全名计入 `extra`。
+显式 LF 读写 / 跑整个 `Dsh.Sdk.Tests.exe`（12 条）/ `[FAIL]` 未映射全名计入 `extra`。
+
+⚠️ 【§394 时效标注】`Dsh.Sdk.Tests` 从 7 条涨到 **12 条**（新增
+`SdkPromptContentTests` 五条），还原基线随之 `Total: 7` → `Total: 12`，
+`TESTS` 同步扩到十二条。M6（闸门条件反向）会让五条新判据在初始化档一起红
+（它们都先 `initialize`、再走 `SessionPromptAsync`），按 §198 逐条补进
+`expected`；其余五条变异不碰准入层，expected 不变。
 
 ⚠️ 变异目标是 `src/Dsh.Sdk/SdkInitializeHandler.cs`（单文件）。
 ⚠️ `expected` 里的 T26 是 §391 的既有判据（`UnimplementedHandlers...`）：
@@ -31,6 +37,11 @@ TESTS = {
     "T27": "SdkInitializationGateTests.BeforeInitializationTheFiveGuardedMethodsAllFailWithTheUpstreamMessage",
     "T28": "SdkInitializationGateTests.AfterInitializationTheSameFiveMethodsReachTheNotImplementedBranch",
     "T29": "SdkInitializationGateTests.ShutdownIsExemptWhileTheFiveGuardedMethodsFlipBetweenBothDirections",
+    "T30": "SdkPromptContentTests.AnImageFreePromptNeverTouchesTheAttachmentStore",
+    "T31": "SdkPromptContentTests.InlineImagesAreDecodedIntoOneOrderedBatchWithCallerNames",
+    "T32": "SdkPromptContentTests.NonCanonicalBase64IsRejectedBeforeAnyStoreCall",
+    "T33": "SdkPromptContentTests.AnInlineImageWithNoAttachmentStoreUsesTheUpstreamMessage",
+    "T34": "SdkPromptContentTests.AStoreFailureIsPropagatedWithoutWrapping",
 }
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -54,22 +65,25 @@ SHUTDOWN_BODY = """    public Task<JsonNode?> ShutdownAsync() =>
 
 MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     (
-        # M1 改掉上游字面量：T27 逐字断言与 T29 的未初始化档逐字断言一起红。
+        # M1 改掉上游字面量：T27 / T29 的未初始化档逐字断言，
+        # 以及 §394 T33 的未初始化档逐字断言一起红（按 §198 点名补 expected）。
         "M1",
         'throw new InvalidOperationException("SDK server is not initialized");',
         'throw new InvalidOperationException("SDK server is not ready");',
-        {"T27", "T29"},
+        {"T27", "T29", "T33"},
     ),
     (
         # M2 整段废掉闸门：未初始化档五格变成 not implemented。
         # T28 的初始化档仍照旧 fail-loud ⇒ 绿；既有四条判据都不碰闸门 ⇒ 绿。
+        # ⚠️ 【§394】T33 的未初始化档同样读这条消息，废掉闸门会走到
+        # 「无 attachment store」分支 ⇒ 稳定 collateral，按 §198 点名补 expected。
         "M2",
         GATE_BODY,
         """    private void RequireInitialized()
     {
         // MUTATION: gate disabled.
     }""",
-        {"T27", "T29"},
+        {"T27", "T29", "T33"},
     ),
     (
         # M3 顺手给 shutdown 补一道闸门：上游 shutdown() 明确没有门，
@@ -114,7 +128,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M6",
         "        if (!Initialized)",
         "        if (Initialized)",
-        {"T26", "T27", "T28", "T29"},
+        {"T26", "T27", "T28", "T29", "T30", "T31", "T32", "T33", "T34"},
     ),
 ]
 
@@ -204,7 +218,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 7" in restore_output
+        and "Total: 12" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

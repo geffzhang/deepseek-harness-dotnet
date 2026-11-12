@@ -14,6 +14,12 @@
 M7 的锚点也按 §393 的块体重写：现在「把 prompt 改成静默成功」会连带
 红 T26／T28／T29（闸门判据也读这一格），按 §198 如实写进 `expected`，
 **不再冒充 §391 时点那张「逐条只红一条」的表**；§391 章节按 §337 留历史。
+⚠️ 【§394 时效标注】工程再涨到 **12 条**（`SdkPromptContentTests` 五条）：
+`TESTS` 扩到十二条、还原基线 `Total: 7` → `Total: 12`。M7 的锚点又失效了 ——
+§394 把 `SessionPromptAsync` 改成 `async` 块体并接了准入层；改到
+`SessionResumeAsync` 这一格继续钉「未实现 handler 不许静默成功」，语义不变、
+`expected` 仍是 T26/T28/T29（新五条判据不发 resume ⇒ 不 collateral）。
+
 闸门那一族另有 `mut_sdk_init_gate.py`，两个脚本各管各的落点。
 
 ⚠️ 变异目标是 `src/Dsh.Sdk/SdkInitializeHandler.cs`。
@@ -42,6 +48,11 @@ TESTS = {
     "T27": "SdkInitializationGateTests.BeforeInitializationTheFiveGuardedMethodsAllFailWithTheUpstreamMessage",
     "T28": "SdkInitializationGateTests.AfterInitializationTheSameFiveMethodsReachTheNotImplementedBranch",
     "T29": "SdkInitializationGateTests.ShutdownIsExemptWhileTheFiveGuardedMethodsFlipBetweenBothDirections",
+    "T30": "SdkPromptContentTests.AnImageFreePromptNeverTouchesTheAttachmentStore",
+    "T31": "SdkPromptContentTests.InlineImagesAreDecodedIntoOneOrderedBatchWithCallerNames",
+    "T32": "SdkPromptContentTests.NonCanonicalBase64IsRejectedBeforeAnyStoreCall",
+    "T33": "SdkPromptContentTests.AnInlineImageWithNoAttachmentStoreUsesTheUpstreamMessage",
+    "T34": "SdkPromptContentTests.AStoreFailureIsPropagatedWithoutWrapping",
 }
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -92,21 +103,13 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         {"T25", "T28"},
     ),
     (
-        # ⚠️ 【§393】一个未实现 handler 改成静默成功（其余五格仍 fail-loud）。
-        # §393 把这个方法改成块体（先过初始化闸门），锚点按现行形状重写；
-        # 闸门仍在，所以未初始化档的 T27 绿，但初始化档的 T26/T28/T29 都会红 ——
-        # 按 §198 如实补进 expected，不冒充「只红一条」的窄证据。
+        # ⚠️ 【§394】一个未实现 handler 改成静默成功（其余五格仍 fail-loud）。
+        # §394 把 `SessionPromptAsync` 改成 async 块体并接了准入层，§393 的 M7
+        # 锚点再次失效；换到 `SessionResumeAsync` 这一格（同样是块体、语义不变），
+        # 连带红的 T26/T28/T29 按 §198 如实写进 expected。
         "M7",
-        '    public Task<JsonNode?> SessionPromptAsync(JsonObject _)\n'
-        '    {\n'
-        '        RequireInitialized();\n'
-        '        throw new NotSupportedException("session/prompt handler is not implemented (N016)");\n'
-        '    }',
-        '    public Task<JsonNode?> SessionPromptAsync(JsonObject _)\n'
-        '    {\n'
-        '        RequireInitialized();\n'
-        '        return Task.FromResult<JsonNode?>(JsonValue.Create("ok"));\n'
-        '    }',
+        '        throw new NotSupportedException("session/resume handler is not implemented (N016)");',
+        '        return Task.FromResult<JsonNode?>(JsonValue.Create("ok"));',
         {"T26", "T28", "T29"},
     ),
 ]
@@ -197,7 +200,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 7" in restore_output
+        and "Total: 12" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

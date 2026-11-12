@@ -1,0 +1,216 @@
+using System.Text.Json.Nodes;
+using Dsh.Sdk.Protocol;
+
+namespace Dsh.Sdk.Tests;
+
+/// <summary>
+/// 上游 `server.ts:44-60` 的 `encodedImage` / `durablePromptContent`、
+/// `attachment/admission.ts:15-27` 的 `decodeCanonicalBase64` / `admitEncodedImages`、
+/// `admission.spec.ts` 的图片准入五条与 `server.spec.ts:327`/`:364`。
+///
+/// ⚠️ 全部走**帧层真入口** `JsonRpcLineTransport.OnRequest` → `SdkRequestDispatcher`
+/// → `SdkInitializeHandler.SessionPromptAsync` → `SdkPromptContent.AdmitAsync`
+/// → `ISdkImageStore.SaveImagesAsync`。被判的是 store 收到的批次与 wire 错误帧，
+/// 不是把一个纯函数搬到测试里自测（§198「单元判据 ≠ 入口判据」）。
+///
+/// ⚠️ 每条判据都先成功 `initialize`（§393 的闸门）：成功路径正对照与档位前置同时成立。
+/// handler 在准入后**照旧 fail-loud**，`messageId` 没有投递 ⇒ wire 是显式 `-32603`，
+/// 不是「半截成功」。期望值只抄上游字面量整句，不引用生产常量。
+/// </summary>
+public sealed class SdkPromptContentTests
+{
+    private const string NotImplementedPrompt = "session/prompt handler is not implemented (N016)";
+    private const string NonCanonicalMessage = "Image upload is not canonical base64.";
+    private const string MissingStoreMessage = "SDK image prompt requires an attachment store";
+    private const string NotInitializedMessage = "SDK server is not initialized";
+    private const string StoreFailureMessage = "Image batch exceeds the configured image-count limit.";
+    private const string ServerInfoJson =
+        "{\"serverInfo\":{\"name\":\"deepseek-harness-sdk-runtime\",\"version\":\"0.0.1\"}}";
+
+    /// <summary>上游 `admission.spec.ts` 的 delegation double：记录每次的完整批次。</summary>
+    private sealed class RecordingImageStore : ISdkImageStore
+    {
+        public List<IReadOnlyList<SdkImageSaveInput>> Batches { get; } = [];
+
+        public Exception? Failure { get; set; }
+
+        public Task SaveImagesAsync(IReadOnlyList<SdkImageSaveInput> inputs)
+        {
+            Batches.Add(inputs);
+            if (Failure is not null) throw Failure;
+            return Task.CompletedTask;
+        }
+    }
+
+    private static JsonObject Baseline() =>
+        new() { ["cwd"] = ".", ["provider"] = "mock", ["model"] = "mock" };
+
+    private static void Wire(Pair pair, SdkInitializeHandler handler)
+    {
+        var dispatcher = new SdkRequestDispatcher(handler);
+        pair.A.OnRequest((method, parameters) => dispatcher.HandleAsync(method, parameters));
+        pair.Start();
+    }
+
+    private static async Task<Pair> ReadyAsync(SdkInitializeHandler handler)
+    {
+        var pair = Pair.Create();
+        Wire(pair, handler);
+        Assert.Equal(
+            ServerInfoJson,
+            (await pair.B.RequestAsync("initialize", Baseline()))?.ToJsonString());
+        Assert.True(handler.Initialized);
+        return pair;
+    }
+
+    private static JsonObject Prompt(params JsonNode?[] blocks)
+    {
+        var array = new JsonArray();
+        foreach (var block in blocks) array.Add(block);
+        return new JsonObject { ["sessionId"] = "s", ["contentBlocks"] = array };
+    }
+
+    private static JsonObject InlineImage(string data, string mediaType = "image/png", string? name = null)
+    {
+        var block = new JsonObject { ["type"] = "image", ["data"] = data, ["mimeType"] = mediaType };
+        if (name is not null) block["name"] = name;
+        return block;
+    }
+
+    private static async Task<string> FailureAsync(Pair pair, JsonObject parameters)
+    {
+        var failure = await Assert.ThrowsAsync<JsonRpcResponseError>(
+            () => pair.B.RequestAsync("session/prompt", parameters));
+        Assert.Equal(-32603, failure.Code);
+        return failure.Message;
+    }
+
+    [Fact]
+    public async Task AnImageFreePromptNeverTouchesTheAttachmentStore()
+    {
+        var store = new RecordingImageStore();
+        var pair = await ReadyAsync(new SdkInitializeHandler(store));
+
+        // ⚠️ 第三块是**已经是 durable 引用**的 image（带 attachment、不带 data）：
+        // 上游 `encodedImage` 判别只认带 data 的，把它误判成内联就会去查 store。
+        var message = await FailureAsync(pair, Prompt(
+            new JsonObject { ["type"] = "text", ["text"] = "hello" },
+            new JsonObject
+            {
+                ["type"] = "file",
+                ["attachment"] = new JsonObject { ["attachmentId"] = "file-1" },
+            },
+            new JsonObject
+            {
+                ["type"] = "image",
+                ["attachment"] = new JsonObject { ["attachmentId"] = "att-1" },
+            }));
+
+        Assert.Equal(NotImplementedPrompt, message); // 正对照：handler 确实走过了
+        Assert.Empty(store.Batches);
+        pair.Close();
+    }
+
+    [Fact]
+    public async Task InlineImagesAreDecodedIntoOneOrderedBatchWithCallerNames()
+    {
+        var store = new RecordingImageStore();
+        var pair = await ReadyAsync(new SdkInitializeHandler(store));
+
+        var message = await FailureAsync(pair, Prompt(
+            new JsonObject { ["type"] = "text", ["text"] = "inspect" },
+            InlineImage("AQ==", "image/png", "first.png"),
+            new JsonObject
+            {
+                ["type"] = "file",
+                ["attachment"] = new JsonObject { ["attachmentId"] = "file-1" },
+            },
+            InlineImage("AAAA", "image/jpeg")));
+
+        Assert.Equal(NotImplementedPrompt, message);
+        var batch = Assert.Single(store.Batches);
+        Assert.Equal(2, batch.Count);
+
+        // 逐位钉解码字节（hex 字符串，避开「Assert.Equal(List,List) 只比引用」的坑）、
+        // mediaType 与 name 的显式 present 位。
+        Assert.Equal("01", Convert.ToHexString(batch[0].Data));
+        Assert.Equal("image/png", batch[0].MediaType);
+        Assert.Equal("first.png", batch[0].Name);
+        Assert.True(batch[0].NamePresent);
+
+        Assert.Equal("000000", Convert.ToHexString(batch[1].Data));
+        Assert.Equal("image/jpeg", batch[1].MediaType);
+        Assert.Null(batch[1].Name);
+        Assert.False(batch[1].NamePresent);
+        pair.Close();
+    }
+
+    [Fact]
+    public async Task NonCanonicalBase64IsRejectedBeforeAnyStoreCall()
+    {
+        var store = new RecordingImageStore();
+        var pair = await ReadyAsync(new SdkInitializeHandler(store));
+
+        // 上游 `admission.spec.ts` 的 `''` / `'AAA'` / `'!!!!'`，再加三档等价形状：
+        // 缺填充、含非 base64 文本、带尾随空白（往返校验必须拒绝）。
+        string[] malformed = ["", "AAA", "!!!!", "AQ=", "not base64!!", "AQ==\n"];
+        foreach (var data in malformed)
+        {
+            Assert.Equal(NonCanonicalMessage, await FailureAsync(pair, Prompt(InlineImage(data))));
+        }
+        Assert.Empty(store.Batches);
+
+        // 双向正对照：合法档仍会委托一次，不是「整条准入被废掉」。
+        Assert.Equal(
+            NotImplementedPrompt,
+            await FailureAsync(pair, Prompt(InlineImage("AQ=="))));
+        Assert.Single(store.Batches);
+        pair.Close();
+    }
+
+    [Fact]
+    public async Task AnInlineImageWithNoAttachmentStoreUsesTheUpstreamMessage()
+    {
+        // 未初始化档：闸门必须先于准入（§393 契约，不能被本片顶掉）。
+        var cold = Pair.Create();
+        Wire(cold, new SdkInitializeHandler());
+        Assert.Equal(
+            NotInitializedMessage,
+            await FailureAsync(cold, Prompt(InlineImage("AQ=="))));
+        cold.Close();
+
+        // 初始化档 + 无 store：上游 `server.spec.ts:364` 的逐字消息。
+        var pair = await ReadyAsync(new SdkInitializeHandler());
+        Assert.Equal(
+            MissingStoreMessage,
+            await FailureAsync(pair, Prompt(InlineImage("AQ=="))));
+
+        // 正对照：同一个无 store 的 handler，纯文本 prompt 不触发 store 检查。
+        Assert.Equal(
+            NotImplementedPrompt,
+            await FailureAsync(pair, Prompt(
+                new JsonObject { ["type"] = "text", ["text"] = "plain" })));
+        pair.Close();
+    }
+
+    [Fact]
+    public async Task AStoreFailureIsPropagatedWithoutWrapping()
+    {
+        var store = new RecordingImageStore();
+        var pair = await ReadyAsync(new SdkInitializeHandler(store));
+        store.Failure = new InvalidOperationException(StoreFailureMessage);
+
+        Assert.Equal(
+            StoreFailureMessage,
+            await FailureAsync(pair, Prompt(InlineImage("AQ=="))));
+        Assert.Single(store.Batches);
+
+        // 正对照：关掉故障后同一批次照常走到 fail-loud，不是「整条链被废掉」。
+        store.Failure = null;
+        Assert.Equal(
+            NotImplementedPrompt,
+            await FailureAsync(pair, Prompt(InlineImage("AQ=="))));
+        Assert.Equal(2, store.Batches.Count);
+        pair.Close();
+    }
+}

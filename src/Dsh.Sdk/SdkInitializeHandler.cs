@@ -44,6 +44,14 @@ namespace Dsh.Sdk;
 /// `NotSupportedException` fail-loud，绝不静默成功；上游 `resume.spec.ts:197`
 /// 的 `"not initialized"` 判据由此补齐后半段（前半段的 wire identity 校验 §390 已落）。
 /// </para>
+/// <para>
+/// ⚠️ **【§394 时效标注】`session/prompt` 现在有了准入半边**：`SessionPromptAsync`
+/// 先过初始化闸门，再调 `SdkPromptContent.AdmitAsync` 判别内联图片、解 canonical base64、
+/// 委托一次有序的 `ISdkImageStore.SaveImagesAsync`，**然后照旧 `NotSupportedException`
+/// fail-loud**。wire 上是显式 `-32603`，不返回 `messageId` —— 准入发生但消息没有投递，
+/// 六个 handler 的业务实现与 `durablePromptContent` 的投影结果仍是 `N016` 的 `gap`。
+/// 上游 `server.spec.ts:385` 承认「准入是异步边界、之后仍可能失败」，不是虚构情形。
+/// </para>
 /// </remarks>
 public sealed class SdkInitializeHandler : ISdkRequestHandlers
 {
@@ -55,6 +63,11 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
 
     // JS `Number.isSafeInteger` 的上界 2^53 - 1。
     private const long MaxSafeInteger = 9007199254740991L;
+
+    private readonly ISdkImageStore? _imageStore;
+
+    /// <summary>注入附件存储；省略时内联图片按上游 `:364` 拒绝（不是静默跳过）。</summary>
+    public SdkInitializeHandler(ISdkImageStore? imageStore = null) => _imageStore = imageStore;
 
     private string _cwd = string.Empty;
     private string _provider = string.Empty;
@@ -146,9 +159,14 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     // ── 以下六格仍是 `N016` 的 gap：先过初始化闸门，再显式 fail-loud ──
 
     /// <inheritdoc />
-    public Task<JsonNode?> SessionPromptAsync(JsonObject _)
+    public async Task<JsonNode?> SessionPromptAsync(JsonObject parameters)
     {
         RequireInitialized();
+        var blocks = parameters["contentBlocks"] as JsonArray
+            ?? throw new ArgumentException("session/prompt requires a contentBlocks array");
+        await SdkPromptContent.AdmitAsync(blocks, _imageStore);
+        // ⚠️ 准入已完成，但消息创建与 followup 仍是 N016 的 gap：
+        // 显式失败，绝不返回 messageId 冒充成功。
         throw new NotSupportedException("session/prompt handler is not implemented (N016)");
     }
 
