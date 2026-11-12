@@ -16,6 +16,9 @@ namespace Dsh.Sdk.Protocol;
 /// 属于协议层；具体 handler 才是服务层。所以本仓把它落在 `Dsh.Sdk.Protocol`，
 /// 用 <see cref="ISdkRequestHandlers"/> 做依赖倒置：`Dsh.Sdk` 服务层日后实现这套委托即可，
 /// 不需要改分发器，也不需要为了落判据去造一堆假服务。
+/// ⚠️ 【§392 时效标注】「日后实现」已**部分兑现**：`src/Dsh.Sdk` 工程已建，
+/// `initialize` 一个 handler 实现了这套委托（只落零依赖半边），判据整体迁到
+/// `test/Dsh.Sdk.Tests`；其余 6 格仍是 `N016` 的 `gap`。依赖倒置本身一条没改。
 /// </para>
 /// <para>
 /// 参数校验逐格照上游：`session/resume` 与 working-directory 两格的 `sessionId`

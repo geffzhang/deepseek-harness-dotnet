@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Dsh.Sdk;
+using Dsh.Sdk.Protocol;
 
-namespace Dsh.Sdk.Protocol.Tests;
+namespace Dsh.Sdk.Tests;
 
 /// <summary>
 /// 上游 `server.spec.ts:1045`／`:1065` 的 `initialize` 线边界校验，
@@ -12,6 +12,11 @@ namespace Dsh.Sdk.Protocol.Tests;
 /// ⚠️ 按属性组合逐档对比，不合并成单点：
 /// `reasoningEffort` 缺省合法 / 给了就必须非空字符串；
 /// `maxTokens` 缺省合法 / 给了就必须是正的安全整数（上界 2^53-1）。
+///
+/// ⚠️ 【§392 迁移】本文件从 `test/Dsh.Sdk.Protocol.Tests/` 整体迁到服务层测试工程，
+/// 只改命名空间与 using：四条断言、期望字面量、双向正对照、逐格 fail-loud 逐字未改。
+/// `SdkInitializeHandler` 由父命名空间 `Dsh.Sdk` 解析；`Pair` 是本工程的最小 wire 副本，
+/// 帧层 `JsonRpcLineTransport`／`SdkRequestDispatcher`／`JsonRpcResponseError` 仍需显式 using。
 /// </summary>
 public sealed class SdkInitializeHandlerTests
 {

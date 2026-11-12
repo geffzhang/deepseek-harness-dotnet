@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    B5 服务层第一格：上游 `packages/sdk/server` 的 `HarnessSdkJsonRpcServer` 七个业务
+    handler 的家。§392 之前 `Dsh.Sdk`／`Dsh.Acp` 服务层是 0 个工程，`SdkInitializeHandler`
+    按 §391 的过渡约定暂放在 `Dsh.Sdk.Protocol` 里复用帧层夹具；本片兑现那个约定，
+    把文件整体迁过来，命名空间 `Dsh.Sdk` 一字不改。
+
+    ⚠️ 本片是**纯迁移**：生产代码只改注释的时效标注，行为、类型名、命名空间与
+    七格 fail-loud 一条没改；判据也只改命名空间与 using，断言逐字不改。所以判据总数
+    不变（26 条拆成帧层 22 + 服务层 4），`Dsh.Sdk.Protocol.Tests` 少 4 条、
+    `Dsh.Sdk.Tests` 新增一格 4 条。
+
+    依赖只有 `Dsh.Sdk.Protocol`：handler 要实现协议层的 `ISdkRequestHandlers`，
+    判据要借帧层 `JsonRpcLineTransport` 走真入口。刻意不引 `Dsh.Llm`／`Dsh.AgentLoop`／
+    `Dsh.Session` —— `initialize` 的 B 半边（`hasAdapterFor` → `ctx.plugin(LlmDeepSeek)` →
+    `llm.resolveCallConfig`）仍按 §356 不硬接，见 `N016`。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
+  </ItemGroup>
+
+</Project>

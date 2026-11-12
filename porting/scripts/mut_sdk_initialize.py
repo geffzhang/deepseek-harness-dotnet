@@ -1,9 +1,14 @@
 """§391 定向变异：证明 SDK initialize handler 的 4 条判据各自能红。
 
-同套纪律：锚点唯一 / `--no-incremental` / `finally` 按原始字节还原 /
-显式 LF 读写 / 跑整个测试工程（26 条）/ `[FAIL]` 未映射全名计入 `extra`。
+⚠️ 【§392 迁移】判据与生产文件已整体迁到 `Dsh.Sdk`／`Dsh.Sdk.Tests`；脚本名沿用
+（差异账 `N016.test` 引用它），落点、全名前缀与基线总数改按迁移后写。本片重跑一遍
+的意义不是「又证一次」，而是证明四条判据确实挂在**新的**生产落点上，没有退化成
+复制一份假 handler 的单元自测。
 
-⚠️ 变异目标是 `src/Dsh.Sdk.Protocol/SdkInitializeHandler.cs`。
+同套纪律：锚点唯一 / `--no-incremental` / `finally` 按原始字节还原 /
+显式 LF 读写 / 跑整个测试工程（4 条）/ `[FAIL]` 未映射全名计入 `extra`。
+
+⚠️ 变异目标是 `src/Dsh.Sdk/SdkInitializeHandler.cs`。
 
 用法：python porting/scripts/mut_sdk_initialize.py
 """
@@ -16,9 +21,9 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-SRC = REPO / "src/Dsh.Sdk.Protocol/SdkInitializeHandler.cs"
-PROJECT = REPO / "test/Dsh.Sdk.Protocol.Tests/Dsh.Sdk.Protocol.Tests.csproj"
-EXE = REPO / "test/Dsh.Sdk.Protocol.Tests/bin/Debug/net11.0/Dsh.Sdk.Protocol.Tests.exe"
+SRC = REPO / "src/Dsh.Sdk/SdkInitializeHandler.cs"
+PROJECT = REPO / "test/Dsh.Sdk.Tests/Dsh.Sdk.Tests.csproj"
+EXE = REPO / "test/Dsh.Sdk.Tests/bin/Debug/net11.0/Dsh.Sdk.Tests.exe"
 
 TESTS = {
     "T23": "SdkInitializeHandlerTests.RejectsMalformedReasoningEffortAtTheWireBoundary",
@@ -26,8 +31,8 @@ TESTS = {
     "T25": "SdkInitializeHandlerTests.ReturnsWireStableServerIdentityAndStoresTheResolvedRoute",
     "T26": "SdkInitializeHandlerTests.UnimplementedHandlersFailLoudlyInsteadOfSilentlySucceeding",
 }
-BY_FULL = {"Dsh.Sdk.Protocol.Tests." + name: tid for tid, name in TESTS.items()}
-FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Protocol\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
+BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
+FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
 MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     (
@@ -169,7 +174,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 26" in restore_output
+        and "Total: 4" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

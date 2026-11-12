@@ -45073,3 +45073,100 @@ M6 去掉 `Path.GetFullPath`；M7 把一个未实现 handler 改成静默成功�
   备选继续落下一个 handler（`session/prompt` 的零依赖半边：内容块形状校验，
   但 `createUserMessage` + `followup` + `attachments` 仍需逐格探缺口）。
   不要回 inbox／`C239`／`C251`；`N006` 仍需先解决 MSVC 环境与 exe 宿主两道门。
+
+## §392 B5 服务层第一格：新建 `Dsh.Sdk` 工程并整体迁移 `SdkInitializeHandler`（2026-11-12，用户「继续」）
+
+**选片**。按 §391 下轮主推荐，收掉「`Dsh.Sdk`／`Dsh.Acp` 服务层 0 个工程」里的前半边。
+⚠️ 这一片不是补业务能力，而是**兑现 §391 写下的过渡落点承诺**：上一片把类型放在
+`Dsh.Sdk` 命名空间、文件暂放 `Dsh.Sdk.Protocol` 程序集，理由是「不为一个 handler
+先造第二个工程与重复的测试脚手架」，并明写「服务层工程开工时整体迁过去、命名空间不用改」。
+账本里的「等落地」如果一直不兑现，就会退化成 §381 那类「旧承诺被改判压住」的时点句。
+
+**探针（只读）**：
+- 全仓搜 `SdkInitializeHandler`／`SdkInitializeRoute`／`namespace Dsh.Sdk`／`ISdkRequestHandlers`：
+  生产侧只有 `src/Dsh.Sdk.Protocol/SdkInitializeHandler.cs` 一处定义，测试侧只有
+  `test/Dsh.Sdk.Protocol.Tests/SdkInitializeHandlerTests.cs` 引用；
+  `SdkRequestDispatcher` 只认 `ISdkRequestHandlers` 接口（依赖倒置没被绕过）；
+- `test/Dsh.Sdk.Protocol.Tests/Fixtures.cs` 的 `PassThroughInput`／`WireOutput`／`Pair`
+  都是 `internal`，跨程序集不可见 ⇒ 新测试工程需要一份最小夹具副本；
+  测试工程之间**不互相引用**（那会把另一份测试程序集拖进输出目录，让
+  `run_tests_exe_196.py` 的「哪个工程在跑哪条判据」重新变模糊）；
+- `Dsh.slnx` 95 条 `Project`（src 44 ＋ test 51），`Dsh.Architecture.Tests.csproj` 的
+  `ProjectReference` 清单就是护栏装载集合；`GuardInventoryTests` 拿 `src/*/*.csproj`
+  双向反查 ⇒ 新建 src 工程必须同步补这一行，漏了不会红、只会静默瞎掉；
+- `ReflectionConfinementTests`／`UnionShapeTests` 里写死的清单都按程序集名枚举，
+  新 `Dsh.Sdk` 里只有 `sealed class` 与 `sealed record`、不含反射也不含联合 ⇒ 无需改白名单；
+- `run_tests_exe_196.py` 按 `test/*/bin/Debug/net11.0/*.exe` 且 `stem == 工程名` 发现 exe
+  ⇒ 新测试工程只要正常产出 `Dsh.Sdk.Tests.exe` 就自动进第 256 次整份。
+
+**落码（纯迁移）**：
+- 新建 `src/Dsh.Sdk/Dsh.Sdk.csproj`：`ProjectReference` 只有 `Dsh.Sdk.Protocol`，
+  `IsAotCompatible`／`EnableTrimAnalyzer`／`EnableAotAnalyzer` 逐项目声明；
+  **刻意不引** `Dsh.Llm`／`Dsh.AgentLoop`／`Dsh.Session` —— `initialize` 的 B 半边仍按 §356 不硬接；
+- `git mv` 把 `SdkInitializeHandler.cs` 从 `src/Dsh.Sdk.Protocol/` 迁到 `src/Dsh.Sdk/`，
+  命名空间 `Dsh.Sdk` 一字不改；把 `SdkInitializeHandlerTests.cs` 从帧层测试工程迁到
+  `test/Dsh.Sdk.Tests/`，只改命名空间 `Dsh.Sdk.Tests` 与 `using Dsh.Sdk.Protocol;`
+  （`SdkInitializeHandler` 由父命名空间 `Dsh.Sdk` 解析），四条断言逐字不改；
+- 新建 `test/Dsh.Sdk.Tests/Dsh.Sdk.Tests.csproj`（引 `Dsh.Sdk` ＋ `Dsh.Sdk.Protocol`）、
+  `GlobalUsings.cs`、`Fixtures.cs`（帧层三件夹具的逐字副本，去掉本片用不到的 `Frames`）；
+- `Dsh.slnx` 95 → **97**，`Dsh.Architecture.Tests.csproj` 补 `Dsh.Sdk`；
+- 按 §337 留历史 + 时效标注：`SdkInitializeHandler.cs` 的「过渡落点」段标成
+  §391 时点陈述并追加【§392 时效标注】；`SdkRequestDispatcher.cs` 的「服务层日后实现」
+  追加【§392 时效标注】（已部分兑现，其余 6 格仍 `gap`）；
+- `mut_sdk_initialize.py`：`SRC` → `src/Dsh.Sdk/SdkInitializeHandler.cs`、
+  `PROJECT`／`EXE` → `test/Dsh.Sdk.Tests`、全名前缀 `Dsh.Sdk.Protocol.Tests.` →
+  `Dsh.Sdk.Tests.`、还原基线 `Total: 26` → `Total: 4`；脚本名沿用（`N016.test` 引用它），
+  头部写明迁移。
+
+**判据与变异（零新增判据）**：帧层 `Dsh.Sdk.Protocol.Tests` 26 → **22**、
+服务层 `Dsh.Sdk.Tests` 新格 **4**，合计仍 26。
+⚠️ 迁移片最容易的假绿是「判据复制了一份假 handler 的单元自测」—— 那样改
+`src/Dsh.Sdk/SdkInitializeHandler.cs` 谁也不会红。所以本片必须重跑变异：
+`mut_sdk_initialize.py` 7 条首轮 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、
+逐条 `missed=[] extra=[]`、还原后 `4/0/0` ⇒ 四条判据确实挂在**新的**生产落点上，
+且仍走 `JsonRpcLineTransport.OnRequest` → `SdkRequestDispatcher` → handler 真入口。
+两格单独跑：`Dsh.Sdk.Tests` 4/0/0、`Dsh.Sdk.Protocol.Tests` 22/0/0。
+
+**第 256 次整份**：GA SDK `11.0.100` 下先 `dotnet build-server shutdown` 再全量冷构建
+`dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**（5 分 35 秒）。
+首跑 `dsh-tests-256.log` 即全绿（无 C294 偶发、无需自愈重跑）：
+**48 工程 `6217` / 5 / 0（总 `6222`）**，逐行相加＝合计；
+与第 255 次 `dsh-tests-255c.log` 逐格对撞 **`changed count: 2`**
+（`Dsh.Sdk.Protocol.Tests` 26 → 22、`Dsh.Sdk.Tests` 新增 4），其余 46 格逐位保持，
+**总数逐位相等**。`Dsh.Architecture.Tests` 34/0/0 全绿，证明 `Dsh.Sdk.dll` 真被护栏装载；
+`diff_register.py check` **406 条**／硬错误 0。
+
+**账本**：差异账零新增号（仍 21 `gap`／362 `accepted`／23 `resolved`），
+`diff_register.py update N016` 给 `decision`／`test` 追加【§392 复核／过渡落点兑现】，
+明确「`what` 里 0 个工程是时点陈述、按 §337 留历史」，**状态保持 `gap`**
+（服务层开工 ≠ 六个 handler 落地）；`11-test-baseline.md` 表头加两行 + 第 256 次记录；
+`03-acceptance.md` 按 §383「读数未变不堆时点快照」**只换第 5 行标题**、
+不新增「§392 当前实测」块（§391 块的读数仍逐字准确）；
+`05-roadmap.md` 追加本章；记忆状态段与当日日记刷写。
+
+⚠️ **沉淀判据**：
+① **过渡落点要连「兑现片」一起写**：§391 写明迁移条件，§392 就真的开一片兑现，
+   别让账本里的「等落地」变成永久时点句；
+② **服务层开工 ≠ 业务收口**：`N016` 仍 `gap`，不能因为 `slnx` 多了两行就标 `resolved`；
+③ **迁移片也要跑变异**，而且要能证明「判据挂在新的生产落点」，
+   不是只证明「测试还能跑」；变异脚本的路径／全名前缀／基线总数是迁移面的一部分，
+   漏改任何一处都会让脚本静默失效或假绿；
+④ **跨程序集 `internal` 夹具**：复制最小面，别让测试工程互相引用；
+   夹具只搬字节、不接管错误帧／在途表／校验，判据仍走帧层真入口；
+⑤ **基线表头取同名第一行**：一格拆成两格时，新行必须插在同名的旧行之前；
+   读数不变但格数变时，`03-acceptance.md` 不堆时点快照，格数变化记在 `11-test-baseline.md`。
+
+⚠️ 余账（如实）：`N016` 余 **6** 个 handler；`initialize` 的 B 半边
+（adapter 装载 / `resolveCallConfig`）与上游 `:1083`/`:1152` 两条判据；
+`subagents` 服务与 `SubagentStopReason` 开放联合；`types.ts` 18 类型；
+**`Dsh.Acp` 服务层 0 工程**（`Dsh.Sdk` 已收掉）；`transport.spec.ts` 余 2 个 `it` 形状差；
+`N006` Native AOT 真发布构建；21 条 `gap`；`C239` 永久 `accepted`；
+`C193` B4 argv；`i18n`／`toJSON`、`Boot.cs` 三个输入、终端实机编码验证、
+语法级禁裸 ToString 扫描、跨边界降级记录；B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐 **继续落 `N016` 里下一个 handler 的零依赖半边**
+  （先探 `session/prompt` 的 `contentBlocks` 形状校验与 `createUserMessage`／
+  `followup`／`attachments` 缺口；`session/working-directory/get`／`set` 也可逐格量，
+  但 `WorkingDirectory` 服务接缝要先探）；服务层已有工程，落点直接是 `src/Dsh.Sdk`。
+  备选做 `Dsh.Acp` 工程开工或 `types.ts` 里已有等价物的 5 个类型（跟着消费者落，
+  别造「类型面孤岛」）。不要回 inbox／`C239`／`C251`；`N006` 仍需先解决
+  MSVC 环境与 exe 宿主两道门。

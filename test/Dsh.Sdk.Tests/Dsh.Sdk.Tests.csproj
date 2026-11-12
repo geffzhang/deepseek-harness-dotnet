@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    B5 服务层判据。§392 把 `SdkInitializeHandlerTests.cs` 从 `Dsh.Sdk.Protocol.Tests`
+    整体迁过来：4 条 `[Fact]` 的断言一字不改，仍走 `JsonRpcLineTransport.OnRequest`
+    → `SdkRequestDispatcher` → `SdkInitializeHandler` 的帧层真入口。
+
+    ⚠️ 为什么单独开一个工程，而不是留在帧层测试工程里加一条 `ProjectReference`：
+    基线表每格对应一个测试工程，服务层是否开工必须一眼可见（§385 的同一条理由）。
+    判据留在帧层工程里，「服务层 0 工程」就会被掩盖成「帧层又多了 4 条」。
+
+    ⚠️ `Fixtures.cs` 是帧层夹具的最小副本：`Pair` 家族在 `Dsh.Sdk.Protocol.Tests`
+    里是 `internal`，跨程序集看不见；测试工程之间也不互相引用（那会把另一份测试
+    程序集拖进输出目录，让「哪个工程在跑哪条判据」重新变模糊）。生产端仍只用
+    `Dsh.Sdk.Protocol` 的 `JsonRpcLineTransport` + `SdkRequestDispatcher`，
+    夹具没有接管任何被判行为。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Sdk.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Sdk\Dsh.Sdk.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
+  </ItemGroup>
+
+</Project>

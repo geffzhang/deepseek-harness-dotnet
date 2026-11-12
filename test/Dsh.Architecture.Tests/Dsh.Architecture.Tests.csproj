@@ -73,6 +73,7 @@
     <ProjectReference Include="..\..\src\Dsh.Session.CheckpointPolicy\Dsh.Session.CheckpointPolicy.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Ptc.Runtime\Dsh.Ptc.Runtime.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Sandbox.Escalation\Dsh.Sandbox.Escalation.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Sdk\Dsh.Sdk.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
   </ItemGroup>
 
