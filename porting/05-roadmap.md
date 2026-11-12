@@ -44717,3 +44717,114 @@ M3 把 code 缺省从 `null` 改成 `0`，因 T2/T3/T15 的 code 都走非缺省
   备选是回到 20 条 `gap` 按 §198 重判旧判断，但既有模块找空格已走到底，别硬凑；
   `N006` 仍需先解决 MSVC 环境与 exe 宿主两道门，别当低成本验证片；
   不要回 inbox／`C239`／`C251`。
+
+
+## §389 —— B5 第二步只读探针：`types.ts` 依赖面逐格判定（只读片，`src`／`test` 0 改动）
+
+**为什么是只读片**。§388 收尾主推荐「转 B5 第二步：逐格量 `types.ts` 153 行依赖面，
+按 §356 判输入缺口再决定落类型面还是开服务层」。本片严格按这个提示只做探针，
+不落码、不新增判据、不跑变异、不跑整份重跑；产物是**一份可复核的逐格判定**。
+
+**上游 `packages/sdk/protocol/src/types.ts` 逐格清单**（153 行、**18 个 `export`**、
+3 条 `import type`）：
+- 三条 import：`ContentBlock` + `ReasoningEffortId` ← `@deepseek-ai/dsh-llm`；
+  `SessionEvent` ← `@deepseek-ai/dsh-session`；
+  `SubagentStopReason` ← `@deepseek-ai/dsh-subagent`。
+- **A 类 · 纯标量／自有封闭联合，零外部依赖（11 个）**：
+  `InitializeResult`、`SdkEncodedImageBlock`（`mimeType` 四选一）、
+  `SessionPromptResult`、`SessionResumeParams`、`SessionWaitParams`、
+  `SessionWorkingDirectoryParams`、`SessionWorkingDirectorySetParams`、
+  `SessionWorkingDirectoryResult`、`SdkRunStatus`（`'ok'|'error'`）、
+  `SessionStatusNotification`（`'idle'|'running'`）、`SubagentStartedNotification`。
+- **B 类 · 依赖业务词表（5 个）**：`InitializeParams`（`ReasoningEffortId`）、
+  `SdkPromptContentBlock`（`ContentBlock | SdkEncodedImageBlock`）、
+  `SessionPromptParams`（`SdkPromptContentBlock[]`）、
+  `SessionEventNotification`（`SessionEvent`）、
+  `SubagentFinishedNotification`（`SubagentStopReason` + `ContentBlock[]`）。
+- **C 类 · 方法名 → 形状的映射表（2 个）**：`HarnessSdkNotificationMap`（4 条通知）、
+  `HarnessSdkRequestMap`（7 个方法）。
+  11 + 5 + 2 = 18，逐格相加＝合计。
+- `index.ts` 把 18 个类型全部 re-export，`transport.ts` 一个都不引用 ——
+  这从结构上确认了「类型面与帧层是两片」。
+
+**本仓词表对照（43 个 src 工程）**：
+- `ReasoningEffortId` → `src/Dsh.Ai/Ids.cs:237` `readonly struct`（带 `Value`、实现 `IEquatable`）✓
+- `ContentBlock` → `src/Dsh.Ai/ContentBlocks.cs:26` `abstract record` + `ContentBlockTypes` ✓
+- `SessionEvent` → `src/Dsh.Session/SessionEvents.cs:115` `abstract record` +
+  `SessionEventTypes` 判别联合 ✓
+- `SubagentStopReason` → **全仓零命中**；`grep -rli subagent src` 只落在
+  `SessionEventData.cs`／`KnownSessionEventTypes.cs` 等注释与词表里，不是这个类型 ✗
+- `Dsh.Sdk`／`Dsh.Acp` 服务层：**0 个工程**。
+
+⚠️ **旧预设被证伪**。§388 / `N015`【§388 复核】写的是「`types.ts` 依赖
+`dsh-llm`／`dsh-session`／`dsh-subagent`，要等输入缺口」。实测三个包里
+**两个半在本仓已有等价物**，唯一硬缺口是 `SubagentStopReason`。
+而且它是**双重缺口**：不只有类型缺失，上游
+`packages/subagent/subagent/src/types.ts:233-247` 定义的是
+`SubagentStopReasonMap[keyof SubagentStopReasonMap]`，注释明写
+*merge-extensible（a backend may add variants）*、消费者 branch on known cases
+and fall through `default` —— 与本仓「封闭事例组 → 联合」的做法不等价。
+按 §356 这条不能拿一个 C# enum 硬接，等 `Dsh.Sdk` 服务层开工时按实际形状
+登记独立差异号；本片**不新增差异号**。
+
+⚠️ **真正的阻塞是「没有消费者」，不是词表**。18 个类型全是纯声明 DTO，
+而服务层 0 工程。一次性落 16 个（A 11 + B 4 + C 1，`HarnessSdkNotificationMap`
+被 `subagent.finished` 间接压住）只会造出「类型面孤岛」：判据只能钉字段存在、
+联合字面量，按 §198「单元判据 ≠ 入口判据」「结构恒真 ≠ 没得判」是死判据温床，
+而且 `N006` 已记过 `ContentBlock` 派生在 AOT 下要显式注册多态，
+孤立 DTO 连这条都没有真入口可验。⇒ **本片零落码**。
+
+**服务层输入面也量了（防止把「转服务层」想得太轻）**：
+`packages/sdk/server/src/server.ts` 425 行，import 11 个包 ——
+`cordis` / `dsh-brand` / `dsh-agent` / `dsh-attachment` / `dsh-llm` /
+`dsh-scope` / `dsh-session` / `dsh-working-directory` / `dsh-subagent` /
+`dsh-llm-deepseek-api-key` / `dsh-sdk-protocol`；
+`packages/sdk/server/src/index.ts` 101 行，
+`packages/sdk/client/src/*.ts` 合计 1,241 行；
+spec 合计 server **2,406 行** + client **1,619 行** = **4,025 行**
+（单 `server.spec.ts` 就 1,317 行）。⇒ 服务层比帧层（464 行 src / 307 行 spec）
+重一个量级，同样不能硬接，下一片仍应先只读侦察。
+
+**三条候选路径（本片不替用户选，只给判据）**：
+1. **主推荐** —— `Dsh.Sdk` 服务层先做**只读侦察片**：逐格量上面 11 个 import
+   与本仓 43 个工程的对应（哪些是已有能力、哪些是硬缺口、哪些要等高阶模块），
+   再决定能否落一个最小骨架（例如 `initialize` 方法 + 帧层接线）。
+   这样 `types.ts` 的类型跟着消费者一起落，不造孤岛。
+2. **备选** —— 只落 `types.ts` 的**封闭联合窄缝**：`SdkEncodedImageBlock.mimeType`
+   四选一、`SdkRunStatus` 二选一、`SessionStatusNotification.status` 二选一，
+   配「非法字面量被拒」判据；代价是必须接受「暂时无消费者」并登记差异。
+3. **不推荐** —— 18 个 DTO 一次性落（纯声明 + 无消费者 = 死判据温床）。
+
+**账本与机检**：`diff_register.py update N015` 追加【§389 只读探针／旧预设被证伪】
++ `render`；差异账**零新增号，仍 405 条**（20 `gap`／362 `accepted`／23 `resolved`）。
+`11-test-baseline.md` 加「§389 只读复核，读数不变」记录；
+`03-acceptance.md` 只换第 5 行当前阶段标题 —— 按 §383「读数未变不堆时点快照」
+**不新增「§389 当前实测」块**（§388 块仍逐字准确）；
+`05-roadmap.md` 追加本章节；记忆状态段与当日日记刷写。
+`src`／`test` 0 改动、零新增判据、不跑变异、不跑整份重跑；
+第 253 次实测 `6208` / 5 / 0（总 `6213`）与逐工程表逐位保持、47 格无一变化；
+`slnx` 95；`diff_register.py check` 405 条／硬错误 0；`git diff --check` 干净。
+
+⚠️ **本片留下的判据**：
+① **「要等业务词表」这种预设要逐格核到具体符号**（三个 import 里两个半
+   本仓已有，只有 `SubagentStopReason` 缺；旧判断被证伪后，要回头重判
+   它压住的下一片选片，而不是照抄上一轮的提示）；
+② **形状差可能是双重的**（类型缺失 + 开放/可扩展联合 vs 封闭联合，
+   拿 enum 硬接会把「后端可加变体」这层语义抹掉）；
+③ **没消费者的纯 DTO 不值得单独落**（§198「单元判据 ≠ 入口判据」；
+   判据要挂在真入口上，别造类型面孤岛）；
+④ **换族之前先量新族的规模**（服务层 1767 行 src / 4025 行 spec，
+   比帧层重一个量级 ⇒ 「转服务层」不是一个能顺手做完的低成本片）；
+⑤ **只读片也要把「不新增当前实测块」的理由写明**（§383 的口径只在
+   读数真的不变时适用，别让它变成偷懒不刷账的借口）。
+
+⚠️ 余账（如实）：`transport.spec.ts` 余 2 个 `it`（`:105`/`:273` 形状差）；
+`types.ts` 18 个类型（本片判定不硬接）；`Dsh.Sdk`／`Dsh.Acp` 服务层 0 工程；
+`SubagentStopReason` 开放联合形状差待服务层开工时登记独立号；
+`N006` Native AOT 真发布构建；20 条 `gap`；`C239` 永久 `accepted`；
+`C193` B4 argv；`i18n`／`toJSON`、`Boot.cs` 三个输入、终端实机编码验证、
+语法级禁裸 ToString 扫描、跨边界降级记录；B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐 **`Dsh.Sdk` 服务层只读侦察片**（11 个 import
+  与本仓 43 工程逐格对应，判能否落最小骨架）；备选 `types.ts` 的封闭联合
+  窄缝（要接受无消费者）；不要一次落 18 个 DTO；不要回 inbox／`C239`／`C251`；
+  `N006` 仍需先解决 MSVC 环境与 exe 宿主两道门，别当低成本验证片。
