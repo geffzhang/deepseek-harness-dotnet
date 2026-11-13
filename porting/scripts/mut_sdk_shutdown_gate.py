@@ -84,6 +84,17 @@ TESTS.update({
     "T66": "SdkPromptLiveAgentTests.OnlyThePromptMethodIsReroutedToTheLiveAgentChecks",
     "T67": "SdkPromptLiveAgentTests.TheHostEntryWiresTheRegistryBackedDirectoryForPrompt",
 })
+# 【§411】本工程的判据从 45 条扩到 50 条：新增的五条 session.event 通知桥判据
+# 登记为 T68–T72，否则「§411 之前的变异顺带打红新判据」会被当成未映射的 `extra`
+# （§198 判重数到格）。新判据走的是独立入口 SdkServer.MountEventBridge，
+# 与 CreateHandlers 的 HOST_WIRING 锚点不同族，预计 collateral 很少。
+TESTS.update({
+    "T68": "SdkEventBridgeTests.ACommittedEventProducesTheUpstreamEnvelopeVerbatim",
+    "T69": "SdkEventBridgeTests.TwoSessionsMapTheirOwnIdsAndSeqsVerbatim",
+    "T70": "SdkEventBridgeTests.TheHostEntryWiresTheRealJsonRpcSink",
+    "T71": "SdkEventBridgeTests.DisposingTheBridgeStopsNotificationsAndUnknownShapesAreIgnored",
+    "T72": "SdkEventBridgeTests.OnlyTheSessionEventMethodIsBridged",
+})
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -305,7 +316,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 45" in restore_output
+        and "Total: 50" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

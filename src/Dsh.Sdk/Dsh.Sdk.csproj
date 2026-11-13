@@ -53,6 +53,13 @@
          Session.Projection/SystemPrompt，零工程引用 `Dsh.Sdk.csproj` ⇒ 无循环；
          `ReferenceIndependenceTests` 只禁六个参考项目 ⇒ 护栏不受影响。 -->
     <ProjectReference Include="..\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
+    <!-- 【§411】`session.event` 通知桥：`SessionEventJson.Encode` 把本仓合并过的
+         `SessionEvent` 还原成上游运行时外壳 {type,seq,time,data}；返回类型
+         `SessionFormatEvent` 在 Format 工程，所以两条都要显式引用。
+         核过依赖方向：两者只依赖 Dsh.Session / Dsh.Session.Format，
+         `src` 全仓零工程引用 Dsh.Sdk.csproj ⇒ 无循环；护栏只禁六个参考项目 ⇒ 不受影响。 -->
+    <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Json\Dsh.Session.Json.csproj" />
   </ItemGroup>
 
 </Project>

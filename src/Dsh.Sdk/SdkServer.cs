@@ -40,4 +40,26 @@ public static class SdkServer
             new AgentRegistrySessionDirectory(ctx),
             new AgentRegistryWorkingDirectoryReader(ctx),
             imageStore);
+
+    /// <summary>
+    /// 【§411】把 <c>session/event</c> 通知桥挂到宿主上下文，返回可卸载的句柄。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// ⚠️ **刻意不给 <see cref="CreateHandlers(Context, ISdkImageStore?)"/> 加 transport 参数**：
+    /// 上游构造函数是 <c>ctx + transport</c> 一起拿，但本仓的请求分发面已经稳定，
+    /// 给装配根改签名会牵动既有 10 部变异脚本的 <c>HOST_WIRING</c> 锚点；
+    /// 通知订阅是**独立的生命周期能力**，用独立入口更贴近「一次挂载、一次卸载」。
+    /// </para>
+    /// <para>
+    /// <paramref name="sink"/> 是**必填**的（§396）：宿主必须显式决定通知往哪写，
+    /// 不接受「没给就静默丢」。生产实现是 <see cref="JsonRpcNotificationSink"/>。
+    /// 上游构造函数订阅 5 条事件，本片只落 1 条，形状差见 <c>N028</c>。
+    /// </para>
+    /// </remarks>
+    /// <param name="ctx">会话存储所在的宿主上下文。</param>
+    /// <param name="sink">必填的通知出口。</param>
+    /// <returns>监听器 effect 句柄；dispose 后不再发通知。</returns>
+    public static IEffectHandle MountEventBridge(Context ctx, ISdkNotificationSink sink) =>
+        SdkEventBridge.Mount(ctx, sink);
 }
