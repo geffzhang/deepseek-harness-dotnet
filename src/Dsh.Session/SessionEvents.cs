@@ -64,6 +64,9 @@ public static class SessionEventTypes
     /// <summary>会话的审批策略被切换过（只进日志，不进模型可见表面）。</summary>
     public const string ApprovalPolicy = "approval/policy";
 
+    /// <summary>会话的有效工作目录发生耐久变更（上游 <c>working-directory/change</c>）。</summary>
+    public const string WorkingDirectoryChange = "working-directory/change";
+
     /// <summary>一次对代理待处理输入列表的规范化改动。</summary>
     /// <remarks>
     /// <b>它不在上游本包的事件表里，而在 <c>dsh-agent</c> 的模块增强里</b>（`C236`）：
@@ -492,6 +495,30 @@ public sealed record ApprovalPolicyEvent(ApprovalPolicy Policy, bool IsDelegatio
 {
     /// <inheritdoc />
     public override string Type => SessionEventTypes.ApprovalPolicy;
+}
+
+/// <summary>
+/// 会话的有效工作目录发生了耐久变更；<paramref name="Cwd"/> 是此后所有基于目录的操作使用的绝对路径。
+/// 上游 <c>SessionEventMap['working-directory/change']</c>
+/// （<c>packages/session/working-directory/src/index.ts:36-39</c>）。
+/// </summary>
+/// <param name="Cwd">变更后的绝对目录。</param>
+/// <remarks>
+/// <para>
+/// <b>它只进日志、不进模型可见表面。</b> 模型通过运行时上下文与切换通知得知当前目录，
+/// 两者都不读这条事件；会话头里的 <c>cwd</c> 保留原始项目目录，不会被它改写。
+/// </para>
+/// <para>
+/// ⚠️ 【§403】此前这一格由 <see cref="UnknownSessionEvent"/> 兜底：事件名虽在
+/// <see cref="KnownSessionEventTypes"/> 里，但没有强类型臂，于是写盘/读盘只当它是原样 JSON。
+/// 本片把它提升为封闭集里的一员，代价是要同时登记快照规则、编解码与无损清单
+/// （三处都按封闭集逐类核对，漏一处会被既有判据当场撞到）。
+/// </para>
+/// </remarks>
+public sealed record WorkingDirectoryChangeEvent(string Cwd) : SessionEvent
+{
+    /// <inheritdoc />
+    public override string Type => SessionEventTypes.WorkingDirectoryChange;
 }
 
 /// <summary>本仓不认识的事件类型：插件写入或更新版本写下的记录。</summary>

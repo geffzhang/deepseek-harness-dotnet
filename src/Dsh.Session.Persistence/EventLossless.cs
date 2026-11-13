@@ -71,8 +71,8 @@ using Dsh.Ai;
 /// 出现过的事件逐类探一遍只会看到十一种，扫**程序集**才是二十种——审批三件套
 /// （<see cref="ApprovalAskedEvent"/>／<see cref="ApprovalDecidedEvent"/>／
 /// <see cref="ApprovalPolicyEvent"/>）同样漏着，而它们在 <c>Dsh.Approval</c> 里都有
-/// 真实的 <c>session.Append</c> 产出点。现在封闭集二十类全部登记：八类带载荷下钻 +
-/// <see cref="AgentInboxSplicedEvent"/>（逐条插入消息）+ 十一类全标量。
+/// 真实的 <c>session.Append</c> 产出点。现在封闭集二十一类全部登记（§403 新增 `working-directory/change`）：八类带载荷下钻 +
+/// <see cref="AgentInboxSplicedEvent"/>（逐条插入消息）+ 十二类全标量。
 /// </para>
 /// </remarks>
 internal static class EventLossless
@@ -97,7 +97,8 @@ internal static class EventLossless
         TurnStartEvent or TurnEndEvent or StepStartEvent or StepEndEvent
             or ToolCallEvent or RequestContextEvent or SessionEndSeedEvent
             or SandboxModeEvent
-            or ApprovalAskedEvent or ApprovalDecidedEvent or ApprovalPolicyEvent => true,
+            or ApprovalAskedEvent or ApprovalDecidedEvent or ApprovalPolicyEvent
+            or WorkingDirectoryChangeEvent => true,
 
         _ => false,
     };

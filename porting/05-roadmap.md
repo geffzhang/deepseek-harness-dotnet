@@ -46167,3 +46167,84 @@ M4、M5 是门顺序的窄证据（红单只差 T54）；M6 生产目录恒 true
   ③ `Dsh.Acp` 需要 `@agentclientprotocol/sdk` 的等价物与 `StopReason` 真消费者。
   三件任一解除即可开落码片；在此之前不要把「构造校验 + 服务注册」当收口。
   不要回 inbox／`C239`／`C251`；`C264` 生产装配点仍要等 B4 配置输入。
+
+
+## §403 `working-directory/change` 强类型事件臂（2026-11-13，用户「继续」）
+
+**选片**：按 §402 下轮提示做**定向探针**，逐格量三道门：
+- **门 1 `N006` AOT**：`vcvarsall.bat` 在 VS 18 ✓，但 `src` 全仓无 `Main`、
+  `microsoft.dotnet.ilcompiler` 缓存仍只有 8.0.x／10.0.x、无 11.0 ⇒ 仍不可解。
+- **门 3 `Dsh.Acp`**：7 个 src 全 import `@agentclientprotocol/sdk` 1.4.0，
+  NuGet 缓存无对应包；`codec.ts` 的 `StopReason` 无消费者 ⇒ 仍不可解。
+- **门 2 `C315`**：`IFileSystem`（`Dsh.Infra`）✓、`ProjectionUnit`／`SessionProjectionRegistry.Register` ✓、
+  `SystemPrompt.Context` ✓、`KnownSessionEventTypes` 已含事件名 ✓、两处生产消费者 ✓。
+  ⚠️ 但**单独落投影单元**会变成半截类型面孤岛：没有生产注册者、
+  `working-directory/change` 没有强类型臂、`working-directory` 消息源缺。
+  ⇒ 按 §198「换落点不补夹具」换到链路的**第一格**：把事件臂从 
+  `UnknownSessionEvent` 兜底提升为封闭集里的强类型臂。它有完整真实消费者
+  （写盘／读盘／快照脱钩／无损判据／封闭集守卫），不新建工程、不依赖外部包。
+
+**落码（5 个生产文件、8 处锚点，零新建工程，`slnx` 仍 97）**：
+- `SessionEvents.cs`：新增 `SessionEventTypes.WorkingDirectoryChange` 常量与 
+  `WorkingDirectoryChangeEvent(string Cwd) : SessionEvent`；
+- `SessionEventSnapshot.cs`：登记进 `ImmutableSurfaceTypes`（纯标量、无可共享容器）；
+- `SessionEventJson.cs`：`EncodeData` 写 `{"cwd": ...}`；
+- `SessionEventReader.cs`：读侧 `Required(data, "cwd")` + `Text`，缺键/非字符串抛；
+- `EventLossless.cs`：加进「全标量」组，注释从「二十类／十一类」更新为
+  「二十一类／十二类」并留【§403 时效标注】；编解码旧注释「47 种插件事件」按 §337 留历史加标注。
+
+**判据（`WorkingDirectoryChangeJsonTests.cs` 5 条，194 → 199）**：
+写盘逐字整行、往返字节不变且读回强类型、缺 `cwd` 抛、非字符串 `cwd` 抛、
+新增 case 没吞掉 `default`（`vendor/custom-event` 仍走 `UnknownSessionEvent`）。
+每条失败方向配成功路径正对照；期望值硬编码、不引用生产常量。
+
+**变异** `mut_working_directory_change.py` 6 条跨四生产文件、跑两个 exe
+（`Dsh.Session.Json.Tests` + `Dsh.Session.Tests` 的封闭集守卫）：
+M1 删写盘臂 / M2 写盘键名改错 / M3 删读盘臂 / M4 只把「缺 cwd」静默降级成空串
+（**最窄证据**：只红 `Decode_RejectsAMissingCwd`）/ M5 删快照登记（只红两条封闭集守卫）
+/ M6 常量拼法写错。⚠️ 首轮 M1/M2/M6 预填过宽：T3/T4 的畸形载荷用 `Rows.Raw` 
+**手搓记录**、不经写盘臂，type 又走同一常量 ⇒ 绿；T5 用写死未知名 ⇒ 绿。
+按 §198「改的行不在被判路径上就按实测收」把三条 expected 收成 `{T1,T2}`，
+第二轮 `RED=6 GREEN=0 OTHER=0 ALL DISCRIMINATING`。
+
+**第 264 次整份**：GA SDK 全量冷构建 **0 警告 0 错误**。⚠️ 首跑 `dsh-tests-264.log`
+的 `Dsh.AgentLoop.Tests` 有 **C294 偶发红 1 条**（`ConfiguredStartFailureEdgesTests.SuppressesAConfiguredResumeFailureThatLandsAfterTeardown`，
+`Assert.Empty` 撞上 teardown 之后落下的延迟 resume 失败，与本片事件编解码无关）；
+按 §252 不 A/B 不归因、保留首跑日志、单格连跑（10 次里 9 绿、后 6 次连续全绿）
+＋ `264b` 整份自愈重跑全绿作数。正式读数 `dsh-tests-264b.log` 50 行：
+**48 工程 `6253` / 5 / 0（总 `6258`）**，
+与 `263` 逐格 `changed count 1`（`Dsh.Session.Json.Tests` 194 → 199），其余 47 格逐位保持。
+`diff_register.py check` 413 条／硬错误 0。
+
+**账本**：新增 **`N023` `accepted`** ⇒ 差异账 **413 条**
+（21 `gap`／369 `accepted`／23 `resolved`）；`C315` 追加【§403 复核】并**保持 `gap`**；
+`11-test-baseline.md` 加 199/0 行 + 第 264 次记录；`03-acceptance.md` 换标题 + 
+新增「§403 当前实测」块；记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **三道门里只有「链路第一格」能干净落**：不新建工程、不依赖外部包、
+   有完整生产消费者；单独落投影单元或服务注册都会变成 §401 沉淀②的类型面孤岛；
+② **封闭集新增一员要同时登记六处**，漏一处被既有判据/fail-closed 当场撞到（§247 同族）；
+③ **读侧必须单独判**：内存里是 record，`SessionEventReader` 平时不被调到；
+④ **正对照要钉「default 没被吞掉」**，否则把新 case 写成兜底也全绿；
+⑤ **期望值硬编码**才能钉住常量拼法（M6），引用生产常量会假绿；
+⑥ **改的行不在被判路径上就按实测收 expected**，不把手搓记录冒充成被改到的路径；
+⑦ **fail-closed 的登记不冒充判别性证据**：`EventLossless` 没有落在被判路径上的判据，
+   如实留余账。
+
+⚠️ 余账（如实）：`workingDirectory` 投影单元、`fs.resolve/stat` 服务、
+`working-directory` 消息源、`WorkingDirectoryService` 注册者与 `ensure/set` 业务实现、
+`N016` 余 6 个 handler 业务实现、`sessionCreations`／`openSession` 恢复流程、
+投影结果与投递（§398 四层缺口）、`ctx.plugin(LlmDeepSeek)` 动态装载、
+`AttachmentStore` 本体、`subagents` 服务、`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、
+`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`、
+`C239` 永久 `accepted`、`C193` B4 argv 等；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐接着落门 2 的**第二格 `workingDirectory` 投影单元**——
+  现在有强类型事件臂可折（`Apply` 按 `WorkingDirectoryChangeEvent` 判，不再靠 
+  `UnknownSessionEvent` + 字符串），`SessionProjectionRegistry` 的 `Init`／`Apply`／
+  `ProjectionWire` 面齐备，上游 `:59`／`:70` 有重放与 wire 视图判据可钉；
+  ⚠️ 仍要先解决「谁注册这个单元」——按 §396「收口必须落到生产消费者」，
+  要么落最小宿主注册点（并写明迁移条件），要么连同服务本体一起切，别只交手工 
+  `Register` 的单元自测。备选仍是 `N006` AOT（等 11.0 ILCompiler 包）或 
+  `Dsh.Acp`（等外部 SDK 等价物）。不要回 inbox／`C239`／`C251`；
+  `C264` 生产装配点仍等 B4 配置输入。

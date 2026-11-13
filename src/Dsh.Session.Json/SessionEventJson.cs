@@ -198,6 +198,12 @@ public static class SessionEventJson
                 ("source", new SessionJsonString(ApprovalPolicies.DelegationSource)))
             : SessionJson.Object(("policy", new SessionJsonString(ApprovalPolicies.ToWire(policy.Policy)))),
 
+        // 【§403】上游 `data: { cwd: string }` 逐字；没有可选键，也不写 null。
+        WorkingDirectoryChangeEvent changed => SessionJson.Object(
+            ("cwd", new SessionJsonString(changed.Cwd))),
+
+        // ⚠️ 【§403 时效标注】本仓现在认得 `working-directory/change`，下面「47 种插件事件」
+        //   是旧时点快照，按 §337 留历史；强类型臂就在上面一行。
         // 剩下 47 种插件事件走这里。载荷是"本仓没有子类"的原样 JSON（C110），
         // 所以 data 直接透传；它必须是**必填键**（格式层要求 data 存在），
         // 于是 null 写成 JSON 的 null 而不是省略——与 C155 那条"可选字段按缺席写"

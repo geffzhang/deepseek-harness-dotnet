@@ -500,6 +500,14 @@ public static class SessionEventReader
                 };
             }
 
+            case SessionEventTypes.WorkingDirectoryChange:
+            {
+                var data = RequireData(row, subject);
+                return new WorkingDirectoryChangeEvent(
+                    SessionJsonRead.Text(
+                        SessionJsonRead.Required(data, "cwd", subject), subject + " working-directory cwd"));
+            }
+
             default:
                 return new UnknownSessionEvent(row.Type, SessionJsonRead.ToClr(row.Data));
         }

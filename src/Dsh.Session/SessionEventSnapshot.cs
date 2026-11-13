@@ -92,6 +92,8 @@ internal static class SessionEventSnapshot
         typeof(ApprovalDecidedEvent),
         // 与 SandboxModeEvent 同构：一个枚举加一个布尔。
         typeof(ApprovalPolicyEvent),
+        // 【§403】一个绝对目录字符串：没有可共享的容器，走 ImmutableSurfaceTypes。
+        typeof(WorkingDirectoryChangeEvent),
     }.ToFrozenSet();
 
     /// <summary>复制一条事件，使它与调用方不共享任何可变容器。</summary>
