@@ -16,9 +16,12 @@
     `IWorkingDirectorySeam`**：那个接口只交来作用域键 `object agent`，没有会话，
     硬接会让 `ToolRuntime` 静默拿到一个"没被 ensure 过"的默认目录（§208 的三分支纪律）。
 
-    **依赖面**：`Dsh.Session.Format` 只借 `SessionFormatPaths.IsAbsolute`（`C129`——不能用
-    `Path.IsPathFullyQualified`，Windows 上 `/ws/x` 会被判成相对）。不引 `Dsh.Tools`、
-    不引 `Dsh.SystemPrompt`、不引 `Dsh.AgentLoop`。
+    **依赖面**：`Dsh.Session.Format` 借 `SessionFormatPaths.IsAbsolute`（`C129`——不能用
+    `Path.IsPathFullyQualified`，Windows 上 `/ws/x` 会被判成相对）与 `SessionJsonText.Render`
+    （`JSON.stringify` 的手写等价物，`C295`）。【§405】新增 `Dsh.SystemPrompt`：只为把
+    `working-directory:current` 贡献成一条运行时上下文；核过它只引
+    `Dsh.Ai`／`Dsh.Cordis`／`Dsh.Scope`／`Dsh.Session`，不成环。仍不引 `Dsh.Tools`、
+    不引 `Dsh.AgentLoop`。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.WorkingDirectory</RootNamespace>
@@ -33,6 +36,7 @@
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
     <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
     <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
+    <ProjectReference Include="..\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
   </ItemGroup>
 
   <ItemGroup>

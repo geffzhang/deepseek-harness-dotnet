@@ -46335,3 +46335,102 @@ M1 `Init` 不看头 / M2 `Apply` 不认强类型臂 / M3 `Apply` 对无关事件
   ⚠️ 另一条可解的门是 `N006` AOT：等 `Microsoft.DotNet.ILCompiler` 11.0 包与最小 exe 宿主；
   `Dsh.Acp` 仍等 `@agentclientprotocol/sdk` 等价物。不要回 inbox／`C239`／`C251`；
   `C264` 生产装配点仍等 B4 配置输入。
+
+
+
+## §405 `working-directory:current` 运行时上下文贡献（2026-11-13，用户「继续」）
+
+**选片（定向探针先行）**：按 §404 下轮主推荐逐格量三条候选：
+- **`admission.spec.ts`（76 行）不可切**：`describe.each(['pre-step','prepareCall'])` ×
+  `it.each([false,true])` = 4 次执行，全部要 `mountAgentLoopTestDependencies(ctx, { workingDirectory: true })`
+  ＋ `ctx.plugin(SandboxPolicy)` ＋ `ApprovalService` ＋ `MockAdapter` ＋ `harness.create` ＋
+  `agent.followup/whenIdle`；核心 `change()` 里是 `ctx.workingDirectory.set(...)`（= `fs.resolve/stat`）
+  ＋ `setSandboxMode` ＋ `approval.setPolicy`。**没有不碰 `fs` 的独立观察点**。
+- **`tool-working-directory/src/index.ts`（42 行）不可切**：`apply` 注册工具的声明面
+  （`name`/`description`/`parameters`/`output.schema`/`render`）虽是纯的，但 `execute` 两档
+  `ensure`／`set` 都要服务业务半边；只落声明没有 `execute` 就是 §203 说过的「造一个跑不起来的工具」。
+- **可切的是上游 `working-directory/src/index.ts:90-96` ＋ `:172-174`**：
+  `ctx.systemPrompt.context({ name, order, required: true, interpolate: false, text })` 与
+  `contextText(session) = Current working directory: ${JSON.stringify(this.get(session))}.`
+  都只读 `Get(session)`，**不碰 `fs`／消息源**。本仓 `PromptOrders.ContextTable` 早已有
+  `("WORKING_DIRECTORY", 100)`；`PromptContext.Required/Interpolate`、`PromptText.Dynamic`、
+  `SystemPrompt.Assemble` 的 required 过滤、`PromptRender.RenderContextSnapshot/RenderPrompt`
+  全齐 ⇒ 有完整真实生产消费者，零新建工程。
+
+**落码**（只改 `src/Dsh.WorkingDirectory`，`slnx` 仍 99、零新建工程）：
+- `Dsh.WorkingDirectory.csproj` 新增 `Dsh.SystemPrompt` 一条引用（核过它只引
+  `Dsh.Ai`／`Dsh.Cordis`／`Dsh.Scope`／`Dsh.Session`，不成环）。
+- `WorkingDirectoryService` 新增 `ContextName` 常量与静态 `ContextText(string)`；
+  构造期在 `Register(unit, ctx)` **之后** `Contribute(ctx)`：
+  `ContributeToPrompt(caller)` 注册 `PromptContext`（`Required = true`／`Interpolate = false`／
+  `Order = GetContextOrder("WORKING_DIRECTORY")`／`Text = PromptText.Dynamic`），
+  `caller` 不能省；依赖在场就同步贡献、不在场挂 `ctx.Inject`（`C294` 双路径）。
+- ⚠️ **不落 `:97-110` 的 `system-prompt/assemble` 前置钩子**：它要在装配期 `ensure`
+  并覆写正文，与 `N024` 的四层输入缺口同一组，硬接只能抄一遍 `Get(session)`（假钩子）。
+
+**判据（6 条，6 → 12）**：① 逐字句子进 `RenderContextSnapshot`、不进 `RenderPrompt`
+（配一条非空分区作正对照）、贡献形状恰好一条且名字/插值逐位、无 Agent 档快照为空串；
+② 提交一条 `WorkingDirectoryChangeEvent` 之后正文跟随投影状态而不是 `header.cwd`；
+③ `required` 用 `IncludeRuntimeContext = false/true` 两档逐位，另注册一条非 required 的
+对照上下文钉「可选被压掉、当前目录仍在」；④ `{{project}}-{{unknown}}-{{malformed-name}}`
+形状的目录名按字面保留（放开插值会抛或替换）；⑤ 引号/反斜杠走 `JSON.stringify` 形状；
+⑥ 卸载插件 fiber 后贡献一起撤掉。期望值全部硬编码、每条否定档配成功档正对照。
+
+⚠️ **两处按 §198 改钉等价后果、不新增差异号**：
+① 上游 `:180` 的 `it.each(['remove','replace'])` 判「瀑布变换删掉/换掉 contexts 之后，
+   `required` 上下文被恢复」；本仓 `SystemPrompt.Assemble` 的 `required` 语义是
+   「`IncludeRuntimeContext = false` 时仍保留」，瀑布之后没有重算那道闸（`C242` 同族）
+   ⇒ 改钉 suppression 两档；② `admission.spec.ts` 的 `:63-66` 判的是装配后变更被准入，
+   本仓没有 `ensure` ⇒ 不落。**如实记进 `N025`**。
+
+**变异**：`mut_working_directory_context.py` 7 条只改一个生产文件：
+M1 正文改读 header / M2 放开插值 / M3 去掉 required / M4 名字拼错 /
+M5 把 `JSON.stringify` 等价物换成朴素拼引号 / M6 只去掉 `prompt.Context(..., caller)` 的 `caller`
+（**最窄证据**：只红卸载判据）/ M7 无 Agent 档也给出后备目录。
+⚠️ 首轮两处 `NEEDS WORK`：M2 的 T1 是「显式断言 `Interpolate == false`」的稳定 collateral
+（按 §198 逐条点名补 expected）；M5 原落点「丢掉句点」被六条判据逐字钉住 ⇒ 全红（宽变异），
+按 §198 **换落点**改成只让含引号目录写坏 ⇒ 只红 T5。
+第二轮 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 `12/0/0`。
+⚠️ `mut_working_directory_projection.py`（§404 那部）按 §198 对齐到 12 条基线：
+登记新全名 T7–T12、还原基线 `Total: 6 → 12`、M1 补六条新判据、M2 补 T8，
+复跑同样 `ALL DISCRIMINATING`。
+
+**第 266 次整份**：GA SDK 全量冷构建 **0 警告 0 错误**；首跑 `dsh-tests-266.log` 因沙箱重试
+被执行两遍（102 行，首遍 `Dsh.AgentLoop.Tests` 有 C294 偶发红 1 条、第二遍自愈全绿），
+另跑 `266b`（51 行）又红 2 条同族；按 §252 不 A/B 不归因、保留三份日志、
+单格连跑 10 次（8 绿 2 红、后 6 次连续全绿），取 **`266c` 首跑全绿**（51 行）作正式读数：
+**49 工程 `6265` / 5 / 0（总 `6270`）**，与 `265` 逐格 `changed count 1`
+（`Dsh.WorkingDirectory.Tests` 6 → 12），其余 48 格逐位保持。
+`Dsh.Architecture.Tests` 34/0/0；`diff_register.py check` 415 条／硬错误 0。
+
+**账本**：新增 **`N025` `accepted`** ⇒ 差异账 **415 条**
+（21 `gap`／371 `accepted`／23 `resolved`）；`C315` 追加【§405 复核】**保持 `gap`**、
+`N024` 追加【§405 复核】（四项迁移条件不变、另加第五格「装配期钩子」）。
+`11-test-baseline.md` 加 12/0 行 + 第 266 次记录；`03-acceptance.md` 换标题 +
+新增「§405 当前实测」块；记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **探针先于落码**：预告里的「`cd` 参数形状／绝对路径判据」实测全要完整 harness，
+   换到 `contextText` 那一格才有不碰 `fs` 的真消费者（§305 同族）；
+② **顺序表里早已留位就是线索**：`PromptOrders` 的 `WORKING_DIRECTORY = 100` 说明
+   上下文贡献是设计内的空格，而不是新发明的类型面；
+③ **形状差按等价后果钉**：上游「变换后恢复」在本仓不存在，硬照抄消息序列会造出假判据；
+④ **宽变异换落点比收宽 expected 更值**：M5 换到只碰引号转义之后成了最窄证据；
+⑤ **新判据会打红既有脚本的变异**：既有变异脚本必须同时登记新全名、改还原基线、
+   逐条点名补稳定 collateral，否则 `extra` 会把真信号淹没；
+⑥ **`caller` 那一格在两处都要单独证伪**（§404 M5 证投影注册、§405 M6 证上下文注册）。
+
+⚠️ 余账（如实）：装配期 `system-prompt/assemble` 钩子、`working-directory` 消息源、
+`ensure/set` 业务实现＋逐会话串行器、`fs.resolve/stat/processPath` 服务、
+`IWorkingDirectorySeam` 接线、`admission.spec.ts` 4 次执行、`tool-working-directory` 工具声明、
+`N016` 余 6 个 handler ＋ `sessionCreations`／`openSession`、§398 四层缺口、
+`ctx.plugin(LlmDeepSeek)` 动态装载、`AttachmentStore`、`subagents`、`types.ts` 18 类型、
+**`Dsh.Acp` 0 工程**、`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`、
+`C239` 永久 `accepted`、`C193` B4 argv 等；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：门 2 的第四格「装配期恢复钩子」要等 `N024` 四层输入缺口解除，
+  现在**不要硬接**。主推荐改做**只读账本时效收口**：按 §198 回头重判 21 条 `gap` 里
+  被 §404／§405 连续证伪压住的同族（尤其 `C315`／`N024`／`N025` 的时点句、
+  `C229` 动态装载、`C264` 生产装配点），把「等 B4」这类过时理由按 §337 留历史加时效标注。
+  备选仍是 `N006` AOT（等 11.0 ILCompiler ＋ 最小 exe 宿主）或 `Dsh.Acp`
+  （等 `@agentclientprotocol/sdk` 等价物）——两道门本轮未再开，不重复证伪。
+  不要回 inbox／`C239`／`C251`。

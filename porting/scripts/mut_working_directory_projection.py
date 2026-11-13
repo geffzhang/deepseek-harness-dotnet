@@ -32,6 +32,8 @@ PROJECT = REPO / "test/Dsh.WorkingDirectory.Tests/Dsh.WorkingDirectory.Tests.csp
 EXE = REPO / "test/Dsh.WorkingDirectory.Tests/bin/Debug/net11.0/Dsh.WorkingDirectory.Tests.exe"
 RAWS = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 
+# ⚠️ 【§405】本工程的判据从 6 条扩到 12 条：新增的 6 条上下文判据登记为 T7–T12，
+#   否则「§404 的变异顺带打红新判据」会被当成未映射的 `extra`（§198 判重数到格）。
 TESTS = {
     "T1": "Dsh.WorkingDirectory.Tests.WorkingDirectoryProjectionTests.HeaderInitializesTheWireViewWhileGetSuppliesTheDeploymentFallback",
     "T2": "Dsh.WorkingDirectory.Tests.WorkingDirectoryProjectionTests.ReplayRestoresTheLastCommittedDirectoryWithoutRewritingTheHeader",
@@ -39,6 +41,12 @@ TESTS = {
     "T4": "Dsh.WorkingDirectory.Tests.WorkingDirectoryProjectionTests.RejectsARelativeOrNonStringDeploymentDefaultAtLoad",
     "T5": "Dsh.WorkingDirectory.Tests.WorkingDirectoryProjectionTests.DisposingThePluginRemovesTheWireKeyAndTheService",
     "T6": "Dsh.WorkingDirectory.Tests.WorkingDirectoryProjectionTests.PersistedRowsMustBeAbsoluteBeforeTheyBecomeWireValues",
+    "T7": "Dsh.WorkingDirectory.Tests.WorkingDirectoryContextTests.RendersTheCurrentDirectoryIntoTheContextSnapshotButNotTheSystemPrompt",
+    "T8": "Dsh.WorkingDirectory.Tests.WorkingDirectoryContextTests.TheContextFollowsTheCommittedDirectoryInsteadOfTheImmutableHeader",
+    "T9": "Dsh.WorkingDirectory.Tests.WorkingDirectoryContextTests.ARequiredContextSurvivesRuntimeContextSuppressionWhileOptionalOnesDoNot",
+    "T10": "Dsh.WorkingDirectory.Tests.WorkingDirectoryContextTests.VariableLookingDirectoryNamesStayLiteralInTheSnapshot",
+    "T11": "Dsh.WorkingDirectory.Tests.WorkingDirectoryContextTests.QuotesAndBackslashesInTheDirectoryUseTheJsonStringifyShape",
+    "T12": "Dsh.WorkingDirectory.Tests.WorkingDirectoryContextTests.DisposingThePluginRemovesTheContextContribution",
 }
 BY_FULL = {name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.WorkingDirectory\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -77,17 +85,21 @@ GET_FALLBACK = """        if (state is null)
 MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
     (
         # M1 init 不看会话头：所有"头里有 cwd"的成功档都塌成部署默认。
+        # ⚠️ 【§405 实测】新增的六条上下文判据（T7–T12）也都用带 cwd 的会话，
+        #   正文逐字断言因此一起红 —— 稳定 collateral，按 §198 逐条点名补进 expected，
+        #   不冒充额外判别性证据。
         "M1", "unit",
         INIT_LINE,
         "        null;",
-        {"T1", "T2", "T3", "T5"},
+        {"T1", "T2", "T3", "T5", "T7", "T8", "T9", "T10", "T11", "T12"},
     ),
     (
         # M2 apply 不认强类型变更臂：日志重放与活驱动都停在初始值。
+        # ⚠️ 【§405 实测】T8 是「上下文跟随已提交变更」，同样停在初始目录 ⇒ 稳定 collateral。
         "M2", "unit",
         APPLY_BODY,
         "        state;",
-        {"T2", "T3"},
+        {"T2", "T3", "T8"},
     ),
     (
         # M3 apply 对无关事件也造一份新节点：每个无关事件都凭空广播一条变更通知。
@@ -214,7 +226,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and "Total: 6" in restore_output
+        and "Total: 12" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:
