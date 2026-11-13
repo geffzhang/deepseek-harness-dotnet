@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    会话工作目录投影半边的行为测试。上游对应
+    `packages/session/working-directory/tests/working-directory.spec.ts`（本片只取
+    `:59` 重放、`:70` wire 视图、`:122-124` get 后备、`:161` 加载期拒绝四格，以及
+    `session-projection` 的 `ViewCheckpoint`/effect 卸载两条本仓自有观察点）。
+
+    为什么单独开一个工程：这个服务跨 `SessionStore`（真重放/真事件驱动）、
+    `SessionProjectionRegistry`（活驱动与客户端视图）、cordis `Plugin`（装载与卸载）
+    三份底层契约，塞进任何一个已有测试工程都是"借住"。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.WorkingDirectory.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
+  </ItemGroup>
+
+</Project>

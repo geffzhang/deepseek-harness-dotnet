@@ -46248,3 +46248,90 @@ M1 删写盘臂 / M2 写盘键名改错 / M3 删读盘臂 / M4 只把「缺 cwd�
   `Register` 的单元自测。备选仍是 `N006` AOT（等 11.0 ILCompiler 包）或 
   `Dsh.Acp`（等外部 SDK 等价物）。不要回 inbox／`C239`／`C251`；
   `C264` 生产装配点仍等 B4 配置输入。
+
+
+## §404 `workingDirectory` 投影单元与真实注册者（2026-11-13，用户「继续」）
+
+**选片**：按 §403 下轮主推荐落门 2 的**第二格**。§403 已把 `working-directory/change`
+从 `UnknownSessionEvent` 兜底提升为封闭集强类型臂，于是 `Apply` 可以判类型而不是字符串；
+`SessionProjectionRegistry` 的 `Init`／`Apply`／`Wire`／`Register`／`ViewCheckpoint` 面齐备，
+上游 `working-directory/tests/working-directory.spec.ts:59`（重放）、`:70`（无 Agent 的 wire 视图）、
+`:122-124`（`get` 后备）、`:161`（加载期拒绝相对默认）四格可一比一钉。
+
+⚠️ **探针逐格量过「谁注册这个单元」**：`SandboxPolicyService` 的 `sandboxMode` 是先例
+（服务构造期 `_projections.Register(unit, ctx)`，`caller` 不能省）；只在测试里手工 `Register`
+会变成 §396 说的「入口没人调」，所以本片连同**服务骨架**一起落。`Plugin` 声明 `inject: ['sessionProjections']`，
+构造期 `Provide('workingDirectory')` → `Register(unit, ctx)`，两个动作的生命周期都跟着插件自己的 fiber。
+
+⚠️ **刻意不接 `IWorkingDirectorySeam`**：接口签名 `EnsureAsync(object agent, AbortSignal signal)`
+只交作用域键；虽然 `src/Dsh.Boot.Host/AgentSessionService.cs` 已有 `agent → Session` 的生产实现，
+但 `ctx.fs.resolve/stat/processPath`、`working-directory` 消息源、`agent.inject(notice)` 收口与
+逐会话 `serialize` 队列都缺。返回一个没检查过存在性的默认目录，会把 §208 的
+「有代理而没有服务时响亮失败」静默改写成一个看似正常的路径 ⇒ 本片不接，迁移条件写进 `N024`。
+
+**落码（新建 2 工程 3 个生产文件，`slnx` 97 → 99）**：
+- `WorkingDirectoryStateSchema.cs`：`zod.string().min(1).refine(isAbsolute).nullable()` 的等价物，
+  状态与客户端视图**共用同一份**（`wire.viewSchema === stateSchema`）；绝对性用
+  `SessionFormatPaths.IsAbsolute`（`C129`），只判不归一化；归一化返回原节点，避免凭空多发通知。
+- `WorkingDirectoryProjectionUnit.cs`：`Key = "workingDirectory"`／`StateVersion = 1`／
+  `Init = header.Cwd ?? null`／`Apply` 只认 `WorkingDirectoryChangeEvent`／`Wire.View = state => state`；
+  不关心的事件**返回同一个引用**（`ProjectionUnit` 契约）。
+- `WorkingDirectoryService.cs`：`DefaultDirectory` 在装载期拒相对值与非字符串，
+  `Get(session)` 才叠部署默认；`Plugin` 的 `inject` 只声明 `sessionProjections`。
+  ⚠️ 配置校验整趟放在构造里、不挂 `Plugin.Config`（§369 实测教训：`Fiber.ResolveConfig` 的
+  `VolatileRef` 规范化会与二次校验撞上），坏值一样在 `AwaitAsync()` 装载期抛出。
+- `Dsh.Architecture.Tests.csproj` 装载集合同步补一行 ⇒ `GuardInventoryTests` 双向反查不会静默瞎掉。
+
+**判据（6 条 `[Fact]`，新建工程 6/0/0）**：① 头初始化与部署后备两档逐位（`Wire` 为 null 时 `Get` 给默认）；
+② seed 重放后 `Get`／wire 视图／头不变，反向正对照是「截掉变更事件但保留一条无关事件」的
+**连续前缀**（不是空日志）；③ 只有耐久变更才移动 wire 视图，`OnChanged` 逐位钉「无关事件不多发一条通知」；
+④ 相对／非字符串默认在装载期拒绝，且不留半装服务、不偷偷注册键，另配合法档正对照；
+⑤ 卸载插件 fiber 后 wire 键与服务一起撤掉，旧引用 `Get` 只落回部署默认；
+⑥ 检查点里相对／空串／非字符串三档被生产入口 `ViewCheckpoint` 跳过，合法绝对行与 null 行逐位放行。
+⚠️ 每条否定档都配成功档正对照；期望值全部硬编码，不引用生产常量（§403 沉淀⑤）。
+
+**变异** `mut_working_directory_projection.py` 7 条跨三生产文件、只跑一个新 exe：
+M1 `Init` 不看头 / M2 `Apply` 不认强类型臂 / M3 `Apply` 对无关事件也造新节点（与 M2 同行互补，
+只红 T3）/ M4 状态 schema 只留「是字符串」/ M5 只去掉 `Register(..., ctx)` 的 `caller`
+（**最窄证据**：只红卸载判据，`C233` 同款）/ M6 去掉相对默认守卫 / M7 `Get` 后备改成空串。
+首轮 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`，逐条 `missed=[] extra=[]`，还原后 `6/0/0`。
+
+**第 265 次整份**：GA SDK 全量冷构建 **0 警告 0 错误**；首跑即全绿
+`dsh-tests-265.log` **51 行**：**49 工程 `6259` / 5 / 0（总 `6264`）**，与 `264b` 逐格
+`changed count 1`（新增 `Dsh.WorkingDirectory.Tests` 6），其余 48 格逐位保持。
+`Dsh.Architecture.Tests` 34/0/0；`diff_register.py check` 414 条／硬错误 0。
+
+**账本**：新增 **`N024` `accepted`**（只落投影半边的形状差 ＋ 四项迁移条件）⇒ 差异账
+**414 条**（21 `gap`／370 `accepted`／23 `resolved`）；`C315` 追加【§404 复核】并**保持 `gap`**。
+`11-test-baseline.md` 加 6/0 行 + 第 265 次记录；`03-acceptance.md` 换标题 + 新增「§404 当前实测」块；
+记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **「谁注册」不是装饰**：落投影单元必须连同真实注册者一起落，否则只是把缺口从
+   「没有入口」挪到「入口没人调」（§396 反面）；`caller: ctx` 那一格由 M5 单独证伪。
+② **`init` 与 `get` 的分层才是观察点**：状态 null 与部署默认同值时，只有两档逐位对比
+   才能把「单元被默认值污染」判出来。
+③ **引用相等是行为不是实现细节**：对无关事件多造一份 `JsonValue` 会凭空广播通知，
+   用 `OnChanged` 计数把 `ProjectionUnit` 契约钉成可观察后果（§198「结构恒真 ≠ 没得判」）。
+④ **反向正对照不能退化成空日志**：seed 重放的第二档要截在变更事件之前、但保留一条无关事件，
+   才是「序号连续的前缀重建」。
+⑤ **持久化形状差要在生产入口判**：`ViewCheckpoint` 是真正会被持久化缓存读到的那一格，
+   直接测 schema 的 `Validate` 只是单元判据。
+⑥ **新工程必须同时挂 `slnx` 与架构护栏装载集合**，漏一行不会红、只会静默瞎掉。
+⑦ **缺依赖时别硬接**：四层输入缺口里只解决一层，就把「响亮失败」换成静默默认值，
+   比不落更糟（`N024` 写明迁移条件）。
+
+⚠️ 余账（如实）：`fs.resolve/stat/processPath` 服务、`working-directory` 消息源、`ensure/set` 业务实现、
+逐会话串行器、`IWorkingDirectorySeam` 接线、`system-prompt/assemble` 钩子与切换通知、
+`N016` 余 6 个 handler 业务实现 + `sessionCreations`／`openSession` 恢复流程 + 投影结果投递（§398 四层缺口）、
+`ctx.plugin(LlmDeepSeek)` 动态装载、`AttachmentStore` 本体、`subagents`、`types.ts` 18 类型、
+**`Dsh.Acp` 0 工程**、`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`、
+`C239` 永久 `accepted`、`C193` B4 argv 等；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：门 2 的第三格是**「服务本体不接接缝时还能落什么」** —— 主推荐先做一次
+  **定向探针**：量 `packages/session/working-directory/tests/admission.spec.ts` 与
+  `tool-working-directory/src/index.ts` 里有没有「不碰 `fs` 也不碰消息源」的独立观察点
+  （例如 `cd` 参数形状、`defaultDirectory` 的绝对路径判据、wire 键的封闭集守卫）。
+  若仍全要完整 harness，就按 §198「换落点不补夹具」改只读账本时效收口，别硬凑落码片。
+  ⚠️ 另一条可解的门是 `N006` AOT：等 `Microsoft.DotNet.ILCompiler` 11.0 包与最小 exe 宿主；
+  `Dsh.Acp` 仍等 `@agentclientprotocol/sdk` 等价物。不要回 inbox／`C239`／`C251`；
+  `C264` 生产装配点仍等 B4 配置输入。

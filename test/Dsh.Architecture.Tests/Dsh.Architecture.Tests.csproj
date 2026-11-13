@@ -75,6 +75,7 @@
     <ProjectReference Include="..\..\src\Dsh.Sandbox.Escalation\Dsh.Sandbox.Escalation.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Sdk\Dsh.Sdk.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
   </ItemGroup>
 
 </Project>

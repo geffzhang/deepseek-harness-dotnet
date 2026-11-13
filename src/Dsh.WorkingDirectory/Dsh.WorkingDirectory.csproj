@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    会话工作目录的**投影半边**（上游 `packages/session/working-directory/src/index.ts` 225 行的
+    第 82-89 行：`ctx.sessionProjections.register({ key: 'workingDirectory', ... })`）。
+
+    **为什么它是独立工程。** 上游它是一个真包 `@deepseek-ai/dsh-working-directory`，用
+    `declare module` 往会话事件表/投影表里补一格；本仓没有类型合并，于是这一格必须住在
+    引用 `Dsh.Session` 与 `Dsh.Session.Projection` 的**下游**工程里。放进投影内核会把
+    "注册表"与"某个域单元"搅在一起（`SandboxPolicyService` 的 `sandboxMode` 单元是同款先例）。
+
+    **本片只落三格**：状态/视图 schema、投影单元（init/apply/wire）、以及会在构造期
+    真正调用 `Register` 的服务骨架（cordis `Plugin` 装载入口）。上游服务里剩下的
+    `ensure`／`set`／`system-prompt/assemble`／切换通知都依赖 `ctx.fs.resolve/stat`、
+    `working-directory` 消息源与逐会话串行器，本仓全缺（见 `N024`）。**不实现
+    `IWorkingDirectorySeam`**：那个接口只交来作用域键 `object agent`，没有会话，
+    硬接会让 `ToolRuntime` 静默拿到一个"没被 ensure 过"的默认目录（§208 的三分支纪律）。
+
+    **依赖面**：`Dsh.Session.Format` 只借 `SessionFormatPaths.IsAbsolute`（`C129`——不能用
+    `Path.IsPathFullyQualified`，Windows 上 `/ws/x` 会被判成相对）。不引 `Dsh.Tools`、
+    不引 `Dsh.SystemPrompt`、不引 `Dsh.AgentLoop`。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.WorkingDirectory</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.WorkingDirectory.Tests" />
+  </ItemGroup>
+
+</Project>
