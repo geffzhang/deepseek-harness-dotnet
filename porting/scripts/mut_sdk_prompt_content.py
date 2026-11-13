@@ -51,12 +51,18 @@ TESTS = {
     "T43": "SdkLlmRouteTests.AnUnavailableExactModelIsRejectedVerbatimThroughTheRealRuntime",
     "T44": "SdkLlmRouteTests.AnUnsupportedReasoningEffortIsRejectedByTheRealRuntime",
     "T45": "SdkLlmRouteTests.AMaxTokensBeyondTheCallConfigRangeFailsLoudBeforeAnyModelResolution",
+    "T46": "SdkShutdownGateTests.ShutdownFlipsExactlyFourGuardedMethodsAndLeavesWaitUntouched",
+    "T47": "SdkShutdownGateTests.TheInitializationGateStillWinsOverTheShutdownGate",
+    "T48": "SdkShutdownGateTests.InitializeRemainsAvailableAfterShutdownWhileTheFourMethodsDoNot",
+    "T49": "SdkShutdownGateTests.ASecondServerIsUnaffectedByAnotherOnesShutdown",
 }
 # ⚠️ 【§395】TESTS 扩到 17 条（SdkInitializeRouteTests 五条），
 # 还原基线 `Total: 12` → `Total: 17`；新增判据带来的稳定 collateral
 # 按 §198 逐条点名补进各变异的 expected，不冒充窄证据。
 # ⚠️ 【§396】TESTS 扩到 23 条（SdkLlmRouteTests 六条），还原基线
 # `Total: 17` → `Total: 23`；新增判据带来的稳定 collateral 按 §198 逐条点名。
+# ⚠️ 【§398】TESTS 扩到 27 条（SdkShutdownGateTests 四条），还原基线
+# `Total: 23` → `Total: 27`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -78,7 +84,9 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M2", "content",
         "        if (images.Length == 0) return;",
         "        // MUTATION: no early return.",
-        {"T26", "T28", "T29", "T30", "T33", "T37"},
+        # ⚠️ 【§398 实测】T48 的 prompt 先被 shuttingDown 门挡住，准入层根本没跑到
+        #    ⇒ 绿，按实测拿掉；T46/T49 的健康档确实经过准入层 ⇒ 保留。
+        {"T26", "T28", "T29", "T30", "T33", "T37", "T46", "T49"},
     ),
     (
         # M3 空串不再按上游 empty === 'reject' 拒绝。
@@ -230,7 +238,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 23" in restore_output
+        and "Total: 27" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

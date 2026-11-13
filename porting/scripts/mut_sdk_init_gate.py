@@ -58,12 +58,18 @@ TESTS = {
     "T43": "SdkLlmRouteTests.AnUnavailableExactModelIsRejectedVerbatimThroughTheRealRuntime",
     "T44": "SdkLlmRouteTests.AnUnsupportedReasoningEffortIsRejectedByTheRealRuntime",
     "T45": "SdkLlmRouteTests.AMaxTokensBeyondTheCallConfigRangeFailsLoudBeforeAnyModelResolution",
+    "T46": "SdkShutdownGateTests.ShutdownFlipsExactlyFourGuardedMethodsAndLeavesWaitUntouched",
+    "T47": "SdkShutdownGateTests.TheInitializationGateStillWinsOverTheShutdownGate",
+    "T48": "SdkShutdownGateTests.InitializeRemainsAvailableAfterShutdownWhileTheFourMethodsDoNot",
+    "T49": "SdkShutdownGateTests.ASecondServerIsUnaffectedByAnotherOnesShutdown",
 }
 # ⚠️ 【§395】TESTS 扩到 17 条（SdkInitializeRouteTests 五条），
 # 还原基线 `Total: 12` → `Total: 17`；新增判据带来的稳定 collateral
 # 按 §198 逐条点名补进各变异的 expected，不冒充窄证据。
 # ⚠️ 【§396】TESTS 扩到 23 条（SdkLlmRouteTests 六条），还原基线
 # `Total: 17` → `Total: 23`；新增判据带来的稳定 collateral 按 §198 逐条点名。
+# ⚠️ 【§398】TESTS 扩到 27 条（SdkShutdownGateTests 四条），还原基线
+# `Total: 23` → `Total: 27`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -81,8 +87,12 @@ WAIT_BODY = """    public Task<JsonNode?> SessionWaitAsync(string _)
         throw new NotSupportedException("session/wait handler is not implemented (N016)");
     }"""
 
-SHUTDOWN_BODY = """    public Task<JsonNode?> ShutdownAsync() =>
-        throw new NotSupportedException("shutdown handler is not implemented (N016)");"""
+# ⚠️ 【§398】ShutdownAsync 从表达式体改成块体（要置 _shuttingDown），锚点随行。
+SHUTDOWN_BODY = """    public Task<JsonNode?> ShutdownAsync()
+    {
+        _shuttingDown = true;
+        throw new NotSupportedException("shutdown handler is not implemented (N016)");
+    }"""
 
 MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     (
@@ -91,7 +101,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M1",
         'throw new InvalidOperationException("SDK server is not initialized");',
         'throw new InvalidOperationException("SDK server is not ready");',
-        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45"},
+        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45", "T47"},
     ),
     (
         # M2 整段废掉闸门：未初始化档五格变成 not implemented。
@@ -104,7 +114,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     {
         // MUTATION: gate disabled.
     }""",
-        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45"},
+        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45", "T47"},
     ),
     (
         # M3 顺手给 shutdown 补一道闸门：上游 shutdown() 明确没有门，
@@ -114,9 +124,10 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         """    public Task<JsonNode?> ShutdownAsync()
     {
         RequireInitialized();
+        _shuttingDown = true;
         throw new NotSupportedException("shutdown handler is not implemented (N016)");
     }""",
-        {"T27", "T29"},
+        {"T27", "T29", "T47"},
     ),
     (
         # M4 只漏掉 wait 那一格的闸门调用：逐格判重不是装饰。
@@ -150,7 +161,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "        if (!Initialized)",
         "        if (Initialized)",
         {"T26", "T27", "T28", "T29", "T30", "T31", "T32", "T33", "T34", "T37",
-         "T41", "T42", "T43", "T44", "T45"},
+         "T41", "T42", "T43", "T44", "T45", "T46", "T47", "T48", "T49"},
     ),
 ]
 
@@ -240,7 +251,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 23" in restore_output
+        and "Total: 27" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

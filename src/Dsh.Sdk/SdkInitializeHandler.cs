@@ -70,6 +70,18 @@ namespace Dsh.Sdk;
 /// 线边界契约（校验前置于写快照、异常原样 `-32603`、失败后闸门仍挡住）逐字不变；
 /// 六格 handler 的业务实现、`ctx.plugin(LlmDeepSeek)` 动态装载与会话表仍是 `N016` 的 `gap`。
 /// </para>
+/// <para>
+/// ⚠️ **【§398 时效标注】`shutdown` 之后多了一道准入状态**：上游把
+/// `SDK server is shutting down` 写在 `resume`（`:224`）与 `getOrCreateSession`（`:380`）
+/// 两处，覆盖 `prompt`／`resume`／working-directory get＋set **四格**；
+/// `wait`（`:241`）与 `initialize` 明确没有。本仓按格落 `RequireNotShuttingDown()`，
+/// `ShutdownAsync` 置位后**照旧 fail-loud**（`-32603`、绝不返回 `{}`），
+/// 与上游「先置位、清理失败不回滚」等价；形状差见 `N020`。
+/// ⚠️ 本片**没有**落 `durablePromptContent` 的投影半边：探针量到四层输入缺口
+/// （wire→`ContentBlock` 解码器 internal 跨程序集、store 只存不返回 refs、
+/// `AgentLoop` 工厂零生产消费者、`prompt` 仍 fail-loud 不能返回 `messageId`），
+/// 按 §356 不硬接，详见 `roadmap §398` 与 `N016`【§398 复核】。
+/// </para>
 /// </remarks>
 public sealed class SdkInitializeHandler : ISdkRequestHandlers
 {
@@ -106,6 +118,7 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     private string _model = string.Empty;
     private string? _reasoningEffort;
     private long? _maxTokens;
+    private bool _shuttingDown;
 
     /// <summary>是否完成过一次成功的 initialize。</summary>
     public bool Initialized { get; private set; }
@@ -195,12 +208,30 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         }
     }
 
+    /// <summary>
+    /// 上游 `server.ts:224`（`resume`）与 `:380`（`getOrCreateSession`）逐字重复两次的
+    /// `if (this.shuttingDown) throw new Error('SDK server is shutting down')`。
+    /// ⚠️ **只有四格走这道门**：`prompt`／`resume`／working-directory get＋set
+    /// 都经过 `getOrCreateSession`（或自己写了这句）；`wait`（`:241`）**没有**这道门，
+    /// `initialize` 也没有。本仓刻意不收口进 <see cref="RequireInitialized"/>，
+    /// 否则会把 `wait` 一起拦下 —— 逐格判重不是装饰（§198）。
+    /// </summary>
+    private void RequireNotShuttingDown()
+    {
+        if (_shuttingDown)
+        {
+            throw new InvalidOperationException("SDK server is shutting down");
+        }
+    }
+
     // ── 以下六格仍是 `N016` 的 gap：先过初始化闸门，再显式 fail-loud ──
+    // ⚠️ §398：其中四格在闸门之后还要过 shuttingDown 门；`wait` 与 `shutdown` 不过。
 
     /// <inheritdoc />
     public async Task<JsonNode?> SessionPromptAsync(JsonObject parameters)
     {
         RequireInitialized();
+        RequireNotShuttingDown();
         var blocks = parameters["contentBlocks"] as JsonArray
             ?? throw new ArgumentException("session/prompt requires a contentBlocks array");
         await SdkPromptContent.AdmitAsync(blocks, _imageStore);
@@ -213,10 +244,18 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     public Task<JsonNode?> SessionResumeAsync(string _)
     {
         RequireInitialized();
+        RequireNotShuttingDown();
         throw new NotSupportedException("session/resume handler is not implemented (N016)");
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// ⚠️ §398：上游 `wait`（`server.ts:241`）**只**判 `!initialized`，
+    /// 没有 `shuttingDown` 门；它靠 shutdown 清空 sessions 表后走 `unknown SDK session`。
+    /// 本仓会话表仍是 `N016` 的 `gap`，所以这里刻意**不**调
+    /// <see cref="RequireNotShuttingDown"/>，只保留原来的 fail-loud。
+    /// 把门顺手加到这里会让 `SdkShutdownGateTests` 红（§198「只有这一遍才走的后果」）。
+    /// </remarks>
     public Task<JsonNode?> SessionWaitAsync(string _)
     {
         RequireInitialized();
@@ -227,6 +266,7 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     public Task<JsonNode?> GetWorkingDirectoryAsync(string _)
     {
         RequireInitialized();
+        RequireNotShuttingDown();
         throw new NotSupportedException("working-directory get handler is not implemented (N016)");
     }
 
@@ -234,16 +274,35 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     public Task<JsonNode?> SetWorkingDirectoryAsync(string _, string __)
     {
         RequireInitialized();
+        RequireNotShuttingDown();
         throw new NotSupportedException("working-directory set handler is not implemented (N016)");
     }
 
     /// <inheritdoc />
     /// <remarks>
+    /// <para>
     /// ⚠️ 上游 `server.ts:298-301` 的 `shutdown()` **没有** `!initialized` 守卫，
     /// 它是唯一一个在 handshake 之前也能走的方法。本仓刻意不补闸门（§393）。
+    /// </para>
+    /// <para>
+    /// ⚠️ **【§398】`shuttingDown` 状态在这里置位**：上游 `performShutdown()` 第一行就是
+    /// `this.shuttingDown = true`，之后才逐个 dispose sessions／adapter／订阅／`llmFiber`；
+    /// 清理若抛，Promise 会 reject 但**状态不回滚**（`resume.spec.ts:154`／`:180`、
+    /// `server.spec.ts:1237` 判的正是「shutdown 之后四格改走 `SDK server is shutting down`」）。
+    /// 本仓这些清理项全是 `N016` 的 `gap`，于是「置位后立刻 fail-loud」等价于上游
+    /// 「第一步成功、第二步立即失败」的形态，方向与上游一致。
+    /// </para>
+    /// <para>
+    /// ⚠️ **绝不返回 `{}` 冒充 shutdown 完成**：wire 仍是显式 `-32603`。
+    /// once 合并（`??=`）与真正的清理仍是 `N016` 的 `gap`；`Dsh.Cli/ProcessShutdown.cs`
+    /// 已判过 once 合并那一族（§393 判重），不在这一格重复报数。
+    /// </para>
     /// </remarks>
-    public Task<JsonNode?> ShutdownAsync() =>
+    public Task<JsonNode?> ShutdownAsync()
+    {
+        _shuttingDown = true;
         throw new NotSupportedException("shutdown handler is not implemented (N016)");
+    }
 }
 
 /// <summary>一次成功 initialize 保存下来的 SDK 路由配置快照。</summary>

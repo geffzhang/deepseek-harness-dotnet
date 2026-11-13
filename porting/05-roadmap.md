@@ -45703,3 +45703,99 @@ M7（包装解析异常）只红 T43/T44、M8（改 `:1032` 逐字消息）只�
   备选 **`Dsh.Acp` 工程开工**（0 工程，帧层可复用 `Dsh.Sdk.Protocol`），
   或逐格重判 `C229`／`C315` 这两条同族时点句（不在 §395 的 11 条清单里）。
   不要回 inbox／`C239`／`C251`；`C264` 的生产装配点要等 B4 配置输入，别当低成本片。
+
+
+## §398 主推荐证伪后换落点：shutdown 闸门组（2026-11-13，用户「继续」）
+
+**选片与探针**：按 §397 下轮主推荐开 `durablePromptContent` 投影半边，
+先量「投影结果给谁读」这个出口。上游链条逐格读全：
+`server.ts:47-60` `durablePromptContent` 用 `images.filter(encodedImage)` →
+`admitEncodedImages` 拿**有序** `ImageAttachmentRef[]` → `blocks.map` 按 `refs[next++]` 替换 →
+`createUserMessage({content, source:{kind:'user'}})` → `rec.handle.agent.followup(message)` →
+返回 `{ messageId: message.id }`；`server.spec.ts:326` 判的是
+`followup.mock.calls[0][0].content` 里内联图被换成 durable ref、其它块原样。
+`resume.spec.ts:154`／`:180` 与 `server.spec.ts:1237` 另有 shutdown 后的逐字判据。
+
+⚠️ **主推荐被证伪：投影半边此刻不能独立成片**（四层输入缺口，全部机检）：
+| 层 | 缺口 | 实测 |
+| --- | --- | --- |
+| ① | wire `JsonArray` → `IReadOnlyList<ContentBlock>` | SDK 侧零命中；`Dsh.Session.Json/MessageReader.cs:175` 的 `ReadBlock` 是 `internal`、用自有 `SessionJsonValue`，`InternalsVisibleTo` 只开给 `Dsh.Session.Json.Tests`；上游 `SdkPromptContentBlock = ContentBlock \| SdkEncodedImageBlock`，本仓 `ContentBlock` 有 7 档，补整套解码器不是窄片 |
+| ② | store 返回 refs | `ISdkImageStore.SaveImagesAsync` 按 `N017` 刻意返回 `void` |
+| ③ | `sessionId → IAgent` 生产路径 | `AgentRegistry.CreateAsync` 依赖 `SetFactory`，而 `AgentLoop` 工厂在 `src` 非注释行零消费者（§397 `C264`），`NoFactoryMessage` 会直接抛；`Dsh.Sdk` 未引 `Dsh.AgentLoop` |
+| ④ | `messageId` 出口 | `SessionPromptAsync` 准入后仍 `NotSupportedException` fail-loud，不能返回 `messageId`（§394 禁止半截成功） |
+⇒ 按 §356「输入缺口不硬接」不落投影半边，也不造只给判据看的出口（§389 类型面孤岛）。
+`N016`／`N017` 追加【§398 复核】把这四层写成可机检的迁移条件。
+⚠️ 备选 `Dsh.Acp` 工程开工同样不硬接：`index.ts` 依赖外部
+`@agentclientprotocol/sdk` 的 `agent`／`ndJsonStream`／`RequestError`，本仓无等价物（§389 已否 `codec.ts`）。
+
+**换落点（按 §198「这一刻没落差 ⇒ 换落点」）**：上游 `shutdown` 之后的
+**`shuttingDown` 闸门组**零依赖、有逐字判据、能落码。上游把
+`SDK server is shutting down` 写在 `:224`（`resume`）与 `:380`（`getOrCreateSession`）两处，
+覆盖 `prompt`／`resume`／working-directory get＋set **四格**；
+`wait`（`:241`）只判 `!initialized`，`initialize` 两道门都没有。
+`Dsh.Cli/ProcessShutdown.cs` 已判过 once 合并那一族（§393 判重），所以本片**不**碰 once 合并。
+
+**落码（`src/Dsh.Sdk/SdkInitializeHandler.cs`，零新建工程，`slnx` 仍 97）**：
+- 新增 `private bool _shuttingDown` 与 `RequireNotShuttingDown()`（逐字上游消息）。
+- 四格各接一次门，顺序在 `RequireInitialized()` **之后**；`wait` 刻意不接并写 remarks 说明原因。
+- `ShutdownAsync` 从表达式体改块体：先 `_shuttingDown = true` 再**照旧**抛
+  `NotSupportedException`（`-32603`、绝不返回 `{}`）。依据：上游 `performShutdown()`
+  先置位再清理，清理失败时 Promise reject 但状态不回滚 ⇒ 本仓「第一步成功、第二步立即失败」同形。
+- ⚠️ 不把门收口进 `RequireInitialized()`：那会把 `wait` 一起拦下。
+
+**判据（`SdkShutdownGateTests.cs` 4 条，23 → 27）**，全走帧层真入口：
+- T46 shutdown 前／后两档逐位：四格方向反转到上游逐字消息，`wait` 是唯一例外（两档相等）。
+- T47 两道门的**顺序**：未 initialize 档先抛 `not initialized`，成功握手后同一格反转到 `shutting down`。
+- T48 `initialize` 没有这道门：再握手一次仍成功且**不清掉** `_shuttingDown`；`wait` 两档都不被碰。
+- T49 独立世界正对照：另一台没调过 shutdown 的 server 五格照旧 fail-loud ⇒ 状态不是全局开关。
+- ⚠️ 判重：健康档的 fail-loud 已在 §393 判过，本片只作两档对比的基线，不虚增报数；
+  每条否定断言都配正对照，「整条链被废掉」不会全绿。
+
+**变异**：新建 `mut_sdk_shutdown_gate.py` 9 条（M3 给 `wait` 补门／M8 把门收口进
+`RequireInitialized()` 都只红 T46+T48，是「只有这一遍才走的后果」的窄证据；
+M4／M6／M7 逐格漏门各红两格；M9 让 shutdown 返回 `{}` 会连既有四条逐字判据一起红，
+按 §198 点名补 expected）。⚠️ M1 首轮整行删 `_shuttingDown = true;` 撞
+**CS0649「字段从未赋值」**（警告即错误）⇒ BUILD-FAIL，按 §396 M3 撞 CS0219 的同族处置
+换成「仍有一次写入、值恒 false」的等价窄落点。
+⚠️ **新增判据第六次顶出旧脚本**：五部既有脚本 `TESTS` 扩到 27、`Total: 23` → `Total: 27`；
+`mut_sdk_init_gate.py` 的 `SHUTDOWN_BODY` 锚点因表达式体改块体而失效，按新块体重写 M3；
+首轮三处按实测收 expected —— `mut_sdk_initialize.py` M7 与 `mut_sdk_prompt_content.py` M2
+的 T47/T48 都**先被两道门挡住**、根本没跑到被改的行 ⇒ 绿，按 §198 拿掉，不冒充判别性证据。
+六部复跑后全部 `ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 `27/0/0`。
+
+**第 261 次整份**：GA SDK 全量冷构建 **0 警告 0 错误**；
+首跑即全绿 `dsh-tests-261.log` 50 行：**48 工程 `6240` / 5 / 0（总 `6245`）**，
+与 `260` 逐格 `changed count 1`（`Dsh.Sdk.Tests` 23 → 27），其余 47 格逐位保持，**无 C294 偶发**。
+`diff_register.py check` 410 条／硬错误 0。
+
+**账本**：新增 **`N020` `accepted`**（shutdown 形状差）⇒ 差异账 **410 条**
+（21 `gap`／366 `accepted`／23 `resolved`）；`N016` 追加【§398 复核／主推荐被证伪后换落点】
+并**保持 `gap`**、`N017` 追加【§398 复核／返回 refs 的迁移条件】；
+`11-test-baseline.md` 加 27/0 行 + 第 261 次记录；`03-acceptance.md` 换标题 +
+新增「§398 当前实测」块；记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **主推荐要敢证伪**：探针把「出口」拆成四层机检缺口，而不是硬造一个假消费者；
+② **换落点不补夹具**：同一族里挑零依赖、有上游逐字判据、能跑真入口的一格；
+③ **一条规则写多遍时钉「只有这一遍才走的后果」**：四格有门、`wait` 无门，
+   不收口进公共 helper 才让 M3／M8 有牙齿；
+④ **两道门的顺序也是判据**：`initialized` 先于 `shuttingDown`；
+⑤ **状态不能被无关操作悄悄清掉**：再 initialize 一次仍成功但不清位；
+⑥ **「失败但已置位」不是假状态**：上游先置位后清理、清理失败不回滚；
+   仍 fail-loud、不返回 `{}` ⇒ 不冒充完成；
+⑦ **变异片段自己也会撞编译警告**（CS0649，与 §396 的 CS0219 同族）；
+⑧ **改的行不在被判路径上就按实测收 expected**：两道门先挡住时，改 throw 不会红。
+
+⚠️ 余账（如实）：`N016` 余 6 个 handler 业务实现、投影结果与投递（四层缺口见上）、
+`ctx.plugin(LlmDeepSeek)` 动态装载、`AttachmentStore` 本体、`subagents` 服务与
+`SubagentStopReason`、`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、
+`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`、
+`C239` 永久 `accepted`、`C193` B4 argv、i18n／toJSON、Boot.cs 三个输入、
+终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录、B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐**逐格重判 `C229`／`C315` 这两条不在 §395 11 条清单里的时点句**
+  （`C229`「`generateConfigSchema` 的插件源是必填参数：本仓没有『包表 → 插件源』的实现」、
+  `C315`「`workingDirectory` 服务未移植 ⇒ 接缝只开 `ensure` 一格」；§398 又动过 `Dsh.Sdk`
+  的 handler 面，按 §198 旧判断被证伪后要顺手回头看同族）。
+  备选 `session/wait` 的「unknown SDK session」准入半边（须先解决会话表非空，否则结构恒真），
+  或 `shutdown` 的 once 合并与真清理（须先补 sessions／adapter／订阅的输入缺口）。
+  不要回 inbox／`C239`／`C251`；`C264` 生产装配点仍要等 B4 配置输入。
