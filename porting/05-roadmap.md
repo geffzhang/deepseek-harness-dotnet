@@ -46827,3 +46827,111 @@ M7（宿主装配根 `null!` ⇒ 所有走 `CreateHandlers` 的真入口判据�
   另一条是 `C083` 的 `fs` 服务定义面 —— 但要等 `LlmRuntime.FileReadPath` 第一步
   `attachments.fileHostPath` 有真实消费者；`N006` AOT 两道阻塞本片重开仍不可解。
   不要回 inbox／`C239`／`C251`，也不要硬接 `sessionCreations`／`ensure`。
+
+
+
+## §410 B5 协议词表定向探针：凑不成三格、按 §198 换族（2026-11-13，用户「继续」）
+
+**选片**：按 §409 下轮主推荐，量 `transport.spec.ts` 余 2 形状差与 `types.ts` 18 类型
+有没有出现第一个真实消费者（§389 判过「纯声明 DTO 零消费者」、§402 判过
+「旧理由过时但结论不变」，都要按 §403–§408 之后的当前生产代码重判）。
+`src`／`test` **0 改动**、零新增判据、不跑变异、不跑整份重跑；
+只用第 268 次正式读数 `dsh-tests-268b.log` 做只读机检。
+
+**① 余 2 形状差**：`N015`【§388 复核】记的上游 19 个 `it` 已落 17 格，剩下 `:105`／`:273`
+是「非 Error 抛值」（JS 能 `throw 'string'`、C# 只能抛 `Exception`）⇒ **永久形状差**，
+本轮重开无变化，不硬造判据。
+
+**② 18 个 `export` 逐格重判（分清「类型面」与「字段形状」两层口径）**：
+- 按**类型名** `grep -rl --include='*.cs' <name> src/`：17 个零命中，只有
+  `SessionPromptParams` 在注释里命中 1 处 ⇒ §402 的「17 个零命中」结论仍成立。
+- 按**字段形状**逐格重数，§403–§408 之后已有 **9 个类型的字段**被 `Dsh.Sdk` 服务层真实消费：
+  `InitializeParams` 五键 → `SdkInitializeHandler.cs:167-189` 读出并折 `SdkInitializeRoute`
+  交 `ISdkRouteValidator`；`InitializeResult` → `:112/:115/:220-221` 的 `ServerName`／
+  `ServerVersion` 常量；`SessionPromptParams` → `:282-285` 的 `RequiredPromptSessionId` 与
+  `contentBlocks`；`SdkEncodedImageBlock` → `SdkPromptContent.cs:69/:80/:114/:139` 的判别／解码；
+  `SessionResumeParams`／`SessionWaitParams`／`SessionWorkingDirectoryParams`／`SetParams`
+  → `SdkRequestDispatcher.cs:51-62` 的 `RequiredNonEmpty`／`RequiredString`；
+  `SessionWorkingDirectoryResult` → `SdkInitializeHandler.cs:415` 的 `{"cwd":...}`。
+- ⚠️ 这些消费者**都用 `JsonObject`／`string` 硬编码**，wire 形状已被 45 条服务层判据钉死；
+  一次性落成 C# 强类型 DTO 仍是 **类型面孤岛** ⇒ §389「没有消费者」的**结论仍成立**，
+  但理由要从「`Dsh.Sdk` 0 工程、零消费者」更新为「有消费者、不需要共享类型面」
+  （§198「旧理由过时 ≠ 旧结论错」的第二种形态）。
+- 其余 9 个（`SdkRunStatus`、4 个通知 payload、2 个 map、`SessionPromptResult`、
+  `SdkPromptContentBlock`）在 `src` 零消费者；`SubagentStopReason` 仍是
+  merge-extensible 开放联合硬缺口（§389）。
+- `SdkEncodedImageBlock.mimeType` 的封闭四值联合：上游 `admission.spec.ts` **零判据**，
+  白名单属 `AttachmentStore.validateImageBatch`（`SdkPromptContent.cs:7` 注释已写明不在准入层）
+  ⇒ 补白名单判据会成「照抄想象的形状」，不做。
+- `HarnessSdkRequestMap` 的 7 个方法名已由
+  `SdkRequestDispatcherTests.RoutesAllSevenWireMethodsToTheirOwnHandlerInOrder` 逐格判过 ⇒ 判重。
+
+**③ 唯一有完整生产链的一格（本轮新发现，但两道前置条件没齐）**：上游
+`server.ts:116-119` 的 `agent/status → session.status` 通知桥只三行：
+`ctx.on('agent/status', ({agent,status}) => transport.notify('session.status',
+{sessionId: String(agent.session.id), status}))`。本仓
+`AgentEvents.cs:305-306` 的 `EmitStatus` ＋ `AgentStatusPayload`（`Agent`／`Status`）、
+`AgentContract.cs:21-30` 的 `AgentStatus.Idle/Running` 两档、帧层
+`JsonRpcLineTransport.Notify`（`:152-160`）**都已具备**；`ScopedCarrier.Admits`
+（`src/Dsh.Scope/ScopedCarrier.cs:73-86`）对未打标的根 ctx 监听器返回 `true`
+⇒ 全局订阅在语义上可达。上游判据 `server.spec.ts:258-260`／`:471-474` 与
+`plugin-apply.spec.ts:267-280` 共有 running／idle 两档逐位观察面。
+⚠️ **但按 §356 不硬接**，两道前置条件没齐：
+① 宿主装配根 `SdkServer.CreateHandlers(ctx)` 只返回 `ISdkRequestHandlers`、
+   **没有 transport 参数**（上游构造函数是 `ctx + transport` 一起拿）；
+   要落桥必须给装配根加必填 sink 或新增独立 `MountStatusBridge` 入口，
+   牵动 6 处调用与既有变异脚本的 `HOST_WIRING` 锚点。
+② 判据要发 `agent/status` 就得造完整 `IAgent` 替身（`Id`／`Options`／`Inbox`／
+   `Status`／`Ctx`／`Cancel`／`WhenIdleAsync`…），§400 已判过这是「补夹具」、刻意不做。
+⚠️ 同族另一候选也不成立：`set` 的准入半边若拿 §404 的 `WorkingDirectoryStateSchema`
+（要求绝对路径）校验 `path`，会与上游 `types.ts:81`「relative paths resolve against
+the Session's current directory」**语义相反**（上游是解析、不是拒绝）⇒ 不硬造判据。
+⇒ 上游构造函数订阅的 5 条事件（`session/event`／`agent/error`／`agent/status`／
+`session/created`／`subagent/end`）本仓**一条都没落**，`N016` 保持 `gap`。
+
+**④ 结论**：三条独立观察点凑不成 ⇒ 按 §198 **换族**，不硬凑一片只读收口之外的判据。
+本片只把探针结论固化进差异账：`N015` 追加【§410 复核／B5 协议词表按当前生产代码重判】、
+`N016` 追加【§410 复核／status 桥的门与前置条件】，**status 一条不改**。
+
+**⑤ 只读机检**：`compare_baseline_196.py /tmp/dsh-tests-268b.log` **49 格逐位一致**，
+`6275` / 5 / 0（总 `6280`）；`diff_register.py check` **417 条**／硬错误 0
+（21 `gap`／373 `accepted`／23 `resolved`）。
+⚠️ 按 §383「读数未变不堆时点快照」：`11-test-baseline.md` **0 改动**，
+`03-acceptance.md` 只换当前阶段标题，不新增「§410 当前实测」块。
+
+**账本**：两条 `diff_register.py update` 追加【§410 复核】；`02-differences.md` 由 `render`
+刷新两条判词；`03-acceptance.md` 换标题；`05-roadmap.md` 追加 §410；
+`11-test-baseline.md` 0 改动；记忆与当日日记刷写。差异账仍 **417 条**、硬错误 0。
+
+⚠️ **本片判据沉淀**：
+① **「类型名零命中」≠「没有语义消费者」**：§402 量的是类型名，本片要分清
+   「共享类型面」与「字段形状」两层；把已有消费者误判成缺口会去造孤岛，
+   把形状差误判成可落判据会去补死判据。
+② **上游类型注释就是语义判据**：`types.ts:81` 明写相对路径是解析，
+   别拿本仓 schema 的绝对路径约束去校验 `set` 入参 —— 那会造出与上游相反的行为。
+③ **三段生产链都在 ≠ 能落码**：status 桥的事件源／wire output／carrier 可达性都实证过，
+   但装配根缺 transport 参数 + 夹具要完整 `IAgent` ⇒ 按 §356 不硬接。
+④ **凑不成三格就换族**：定向探针的诚实结论可以是「没有可独立切的空格」，
+   不为了兑现预告硬凑一族判据（§198）。
+
+⚠️ 余账（如实）：`ensure` 存在性检查／恢复＋`fs.resolve/stat/processPath` 服务、
+`working-directory` 消息源、`set` 业务实现＋串行器、`IWorkingDirectorySeam` 接线、装配期钩子、
+`admission.spec.ts` 4 次执行、`tool-working-directory` 工具声明、
+`SessionRecord`／`sessionCreations`／`openSession`、`createUserMessage`／`followup`、
+§398 四层缺口、`N016` 余 handler 与 5 条事件订阅、动态装载（`C229`／`C220`）、
+`AttachmentStore`、`subagents`、`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、
+`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`、
+`C239` 永久 `accepted`、`C193` B4 argv 等；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：B5 协议词表与服务层准入半边至此重判到底，
+  再堆只读片价值递减（§406／§409／§410 已连做三片）。
+  主推荐**落码片**：先把 `agent/status → session.status` 桥的两道前置条件拆开 ——
+  ① 给宿主装配根加一个必填的 `ISdkNotificationSink`（或 `MountStatusBridge` 独立入口），
+     让 `CreateHandlers` 不背 transport 参数、既有 10 部变异脚本的 `HOST_WIRING` 锚点不失效；
+  ② 找一条不用完整 `IAgent` 替身就能发 `agent/status` 的生产注入缝
+     （例如从 `AgentEvents.For(ctx, agent)` 的公开面直接 `EmitStatus`，
+     或复用 `Dsh.AgentLoop.Tests` 已有的替身形状但**不跨测试工程引用**）。
+  两道都齐了再按三格落码（running／idle 两档逐位、宿主装配根真入口、
+  卸载后不再发＋多 agent 的 sessionId 逐位映射），形状差另登记。
+  ⚠️ 若 ② 仍要完整 `IAgent` 替身，就按 §400 的判据换族，不要补夹具硬凑。
+  另一条是 `C083` 的 `fs` 服务定义面，但要等 `attachments.fileHostPath` 有真实消费者。
+  不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`。
