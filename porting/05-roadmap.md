@@ -46434,3 +46434,92 @@ M5 把 `JSON.stringify` 等价物换成朴素拼引号 / M6 只去掉 `prompt.Co
   备选仍是 `N006` AOT（等 11.0 ILCompiler ＋ 最小 exe 宿主）或 `Dsh.Acp`
   （等 `@agentclientprotocol/sdk` 等价物）——两道门本轮未再开，不重复证伪。
   不要回 inbox／`C239`／`C251`。
+
+
+
+## §406 只读账本时效收口：21 条 gap 复核矩阵 + AOT 三数（2026-11-13，用户「继续」）
+
+**选片（探针先行）**：按 §405 下轮主推荐回头重判 21 条 `gap`。先确认有没有可落码窄缝：
+- `admission.spec.ts`／`tool-working-directory` 的 `fs` 缺口未解（`N024` 四项迁移条件一项没少）；
+  门 2 第四格「装配期恢复钩子」要等这四项，硬接只是假钩子。
+- `C224` 剩余四格（`volatile` 显式 `false` 入口、任意未知 meta 键、抛非 `Error` 的 getter、
+  声明不全的原生节点）：§372 已判「任意未知 meta 键无可观察后果」，其余三格要么上游 setter 表
+  不含、要么要 JS 运行期语义 ⇒ 按 §198「结构恒真 ≠ 没得判，但要挑有牙齿的」凑不成独立族。
+- `C083` 的 `attachments`／`fs` 服务、`C229` 的包加载器、`C264` 的生产装配点、`C313` 的 ptc provider
+  在 §404／§405 之后逐格实测仍是零命中，结论未过期。
+
+⇒ 按 §198「凑不成三条独立观察点就换族、别硬凑」，也按 §383 只读片范式，本片是**纯只读片**：
+`src`／`test` **0 改动**、零新增判据、不跑变异、不跑整份重跑。第 266 次读数
+`6265 / 5 / 0`（总 `6270`）逐字未变，`11-test-baseline.md` 不动、不新增「§406 当前实测」块。
+
+**产出 ①：21 条 `gap` 的复核时效矩阵（可机检）**。对每条的 `what`＋`decision`＋`test`
+扫 `§\d{3}`，取最后一次标注：
+| 最后复核 | 条目 |
+|---|---|
+| 零标注（自登记起未复核） | **`C047`**、**`C067`** |
+| §332（最老） | **`C020`** |
+| §375 | `C215` |
+| §379 | `C256` |
+| §397 | `C059` `C083` `C115` `C119` `C193` `C198` `C220` `C224` `C264` `C313` `C324` `C357`（12 条） |
+| §399 | `C229` `C363` |
+| §402 | `N016` |
+| §405 | `C315` |
+
+**产出 ②：五条 `diff_register.py update`，status 全不改**（415 条不变，
+21 `gap`／371 `accepted`／23 `resolved`、硬错误 0）：
+- `C047`（零复核）：`JsExpression.cs`／`YamlConfig.cs:32/:234`／`EntryOptions.cs:83`／
+  `JsonConfig.cs:157`／`EntryDocument.cs:282` 仍在不求值；§404／§405 没引入运行期求值或反射。
+- `C067`（零复核）：`EntryFileTree.cs:88-94` 仍只有三格扩展名；`src` 的 `AssemblyLoadContext`
+  只出现在三处注释；静态 cordis `Plugin` ≠ Node ESM loader。
+- `C020`（最老复核 §332）：`DshCapabilities.cs` 仍只有能力矩阵；§404／§405 的
+  `RegistryService.Delete`／fiber 卸载是「插件重建／配置热重载」，不是「按模块名重新求值新 `Plugin`」
+  ⇒ §330「车道准入通过 ≠ 已实现模块级 HMR」被再次印证。
+- `C215`：`status=gap` 与 `decision` 开头「已接受」**打架** ⇒ 核清为
+  「取舍已接受（不开恒真判据）、缺口仍开（上游同步抛出路径本仓没有）」，按 §337 保留原文、不改状态。
+- `C224`：`title` 已被自身 `decision` 的【§367 更正】证伪 ⇒ 按 §337 不改 title；
+  逐格核实 `SchemaNode.cs:565-610`／`SchemaProjector.cs:408-412/:890`，剩余四格真差未过期。
+
+⚠️ 按 §383「读数／结论未变时不堆时点快照」，`C315`（§405）、`C229`／`C363`（§399）、
+`N016`（§402）、`C264`（§397）等**已有近期复核**的条目本片不重复追加标注。
+
+**产出 ③：AOT 三处过时数字按 §337 留历史 + 加时效标注（可机检）**。
+§402 的【§402 时效标注】写「`src` 45 个 csproj 全声明／`src`＋`test` 46／`slnx` 97」，
+被 §404 新建两个工程证伪。当前复算：
+`find src -name '*.csproj' | wc -l` = **46**、
+`grep -rl IsAotCompatible --include='*.csproj' src test | wc -l` = **47**、
+`grep -c '<Project' Dsh.slnx` = **99**。
+`03-acceptance.md` 的 AOT 兼容项表行与 `aot` 车道勾选项各追加【§406 时效标注】，
+旧数字逐字保留、不覆盖；两项阻塞（`src` 无 `Main`、本机无 11.0 ILCompiler 包）本轮未再开，
+勾选项**保持未勾**。
+
+**账本**：`03-acceptance.md` 换当前阶段标题（不新增当前实测块）；`05-roadmap.md` 追加 §406；
+`11-test-baseline.md` 不动；`02-differences.md` 由 `render` 自动刷新三处判词；
+记忆与当日日记刷写。`diff_register.py check` **415 条**／硬错误 0。
+
+⚠️ **本片判据沉淀**：
+① **时效矩阵要机检，不要凭印象**：`§\d{3}` 扫三个字段才找得出「零复核」两条；
+   「我好像复核过」不是账本事实（§198 判重数到格）。
+② **账本自相矛盾有两种**：数字打架（§402 的 45/46/97）与措辞打架
+   （`C215` 的「已接受」vs `status=gap`、`C224` 的 title vs decision）；
+   都按 §337 留历史、加时效标注，**不改 status、不改 title**。
+③ **「已接受」是取舍措辞，不是状态**；「车道准入通过」也不是「已实现」。
+④ **零复核 ≠ 结论错**：`C047`／`C067` 虽从未复核，逐格实测后因由仍未过期 ——
+   「旧理由过时 ≠ 旧结论错」的反面也要核。
+⑤ **只读片也要有可机检产出**：三个数当场可复算、21 条矩阵可重跑、
+   `git status` 证明 `src`／`test` 0 改动。
+⑥ **不堆时点快照**：已有近期复核的条目不重复追加标注（§383）。
+
+⚠️ 余账（如实）：装配期钩子、`fs.resolve/stat/processPath` 服务、`working-directory` 消息源、
+`ensure/set` ＋串行器、`IWorkingDirectorySeam` 接线、`admission.spec.ts` 4 次执行、
+`tool-working-directory` 工具声明、`N016` 余 6 handler、`sessionCreations`／`openSession`、
+§398 四层缺口、动态装载（`C229`／`C220`）、`AttachmentStore`、`subagents`、`types.ts` 18 类型、
+**`Dsh.Acp` 0 工程**、`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`、
+`C239` 永久 `accepted`、`C193` B4 argv 等；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：既有 21 条 `gap` 里 20 条结论未过期、剩下那条（`C315`）刚在 §405 刷过 ⇒
+  「既有模块找空格」这一族**已走到底**，不要再交第二片只读片。主推荐先做**定向探针**：
+  量 `src/Dsh.Infra/IFileSystem` 现有面与上游 `fs.resolve/stat/processPath` 的最小可落格，
+  ⚠️ 必须**先找到生产消费者**（`C083` 的 `LlmRuntime.FileReadPath` 或 `N024` 的 `ensure`）——
+  没有消费者的接缝就是 §401 沉淀②的类型面孤岛，按 §356 不硬接。
+  若探针仍全否，改开 `Dsh.Acp` 0 工程（等 `@agentclientprotocol/sdk` 等价物）或
+  `N006` AOT（等 `Microsoft.DotNet.ILCompiler` 11.0 包 ＋ 最小 exe 宿主）两道门，
+  但本轮**未再开**、不重复证伪。不要回 inbox／`C239`／`C251`。
