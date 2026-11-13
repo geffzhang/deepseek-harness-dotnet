@@ -83,6 +83,15 @@ TESTS.update({
     "T61": "SdkGetWorkingDirectoryTests.OnlyTheGetMethodIsReroutedToTheNewReader",
     "T62": "SdkGetWorkingDirectoryTests.TheHostEntryWiresTheRegistryBackedReader",
 })
+# 【§408】本工程的判据从 40 条扩到 45 条：新增的五条 prompt 活代理判据登记为 T63–T67，
+# 否则「§408 之前的变异顺带打红新判据」会被当成未映射的 `extra`（§198 判重数到格）。
+TESTS.update({
+    "T63": "SdkPromptLiveAgentTests.TheEntranceCheckRejectsADetachedAgentBeforeAnyImageAdmission",
+    "T64": "SdkPromptLiveAgentTests.ThePostAdmissionRecheckCatchesADetachAcrossTheAsyncBoundary",
+    "T65": "SdkPromptLiveAgentTests.EveryPromptConsultsTheDirectoryTwiceRatherThanCachingAtHandshake",
+    "T66": "SdkPromptLiveAgentTests.OnlyThePromptMethodIsReroutedToTheLiveAgentChecks",
+    "T67": "SdkPromptLiveAgentTests.TheHostEntryWiresTheRegistryBackedDirectoryForPrompt",
+})
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -106,7 +115,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "        // MUTATION: no early return.",
         # ⚠️ 【§398 实测】T48 的 prompt 先被 shuttingDown 门挡住，准入层根本没跑到
         #    ⇒ 绿，按实测拿掉；T46/T49 的健康档确实经过准入层 ⇒ 保留。
-        {"T26", "T28", "T29", "T30", "T33", "T37", "T46", "T49"},
+        {"T26", "T28", "T29", "T30", "T33", "T37", "T46", "T49", "T65"},
     ),
     (
         # M3 空串不再按上游 empty === 'reject' 拒绝。
@@ -170,7 +179,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         await SdkPromptContent.AdmitAsync(blocks, _imageStore);""",
         """        _ = parameters["contentBlocks"];
         await Task.CompletedTask;""",
-        {"T31", "T32", "T33", "T34"},
+        {"T31", "T32", "T33", "T34", "T63", "T64"},
     ),
 ]
 
@@ -258,7 +267,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 40" in restore_output
+        and "Total: 45" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

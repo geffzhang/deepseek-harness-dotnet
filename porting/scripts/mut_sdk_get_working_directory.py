@@ -74,6 +74,15 @@ TESTS = {
     "T61": "SdkGetWorkingDirectoryTests.OnlyTheGetMethodIsReroutedToTheNewReader",
     "T62": "SdkGetWorkingDirectoryTests.TheHostEntryWiresTheRegistryBackedReader",
 }
+# 【§408】本工程的判据从 40 条扩到 45 条：新增的五条 prompt 活代理判据登记为 T63–T67，
+# 否则「§408 之前的变异顺带打红新判据」会被当成未映射的 `extra`（§198 判重数到格）。
+TESTS.update({
+    "T63": "SdkPromptLiveAgentTests.TheEntranceCheckRejectsADetachedAgentBeforeAnyImageAdmission",
+    "T64": "SdkPromptLiveAgentTests.ThePostAdmissionRecheckCatchesADetachAcrossTheAsyncBoundary",
+    "T65": "SdkPromptLiveAgentTests.EveryPromptConsultsTheDirectoryTwiceRatherThanCachingAtHandshake",
+    "T66": "SdkPromptLiveAgentTests.OnlyThePromptMethodIsReroutedToTheLiveAgentChecks",
+    "T67": "SdkPromptLiveAgentTests.TheHostEntryWiresTheRegistryBackedDirectoryForPrompt",
+})
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -111,7 +120,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         # ⚠️ 【首轮实测】T59 的 `sessions.Calls` 逐位断言也红（目录一次都没查）
         #   ⇒ 稳定 collateral，按 §198 逐条点名补进 expected。
         "M1", "handler", SESSION_GATE, "",
-        {"T58", "T59", "T62"},
+        {"T58", "T59", "T62", "T66"},
     ),
     (
         # M2 不读接缝：在场档全部塌回 fail-loud（宽变异，按实测收）。
@@ -131,7 +140,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         }
 
 """,
-        {"T26", "T28", "T29", "T46", "T49", "T58", "T59", "T60", "T61", "T62"},
+        {"T26", "T28", "T29", "T46", "T49", "T58", "T59", "T60", "T61", "T62", "T66"},
     ),
     (
         # M4 wire 键名写错：上游 `SessionWorkingDirectoryResult` 只有 cwd。
@@ -166,7 +175,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         #   一起红 —— T40–T45（SdkLlmRouteTests 六条）、T53（wait 宿主）、
         #   T57（resume 宿主）、T62（本片宿主）。按 §198 逐条点名补进 expected。
         "M7", "server", HOST_READER, "            null!,",
-        {"T40", "T41", "T42", "T43", "T44", "T45", "T53", "T57", "T62"},
+        {"T40", "T41", "T42", "T43", "T44", "T45", "T53", "T57", "T62", "T67"},
     ),
 ]
 
@@ -250,7 +259,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and "Total: 40" in restore_output
+        and "Total: 45" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

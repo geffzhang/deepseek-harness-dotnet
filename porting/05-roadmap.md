@@ -46629,3 +46629,109 @@ M7（宿主装配根 `null!` ⇒ 所有走 `CreateHandlers` 的真入口判据�
   另一条可解的门是 `C083` 的 `fs` 服务定义面 —— 但要等第一个真实消费者出现
   （`LlmRuntime.FileReadPath` 的第一步 `attachments.fileHostPath` 仍是缺口）。
   不要回 inbox／`C239`／`C251`。
+
+
+
+## §408 SDK `session/prompt` 活代理入场检查＋异步边界后复检（2026-11-13，用户「继续」）
+
+**选片（定向探针先行）**：按 §407 下轮提示逐格量 `packages/sdk/server/tests/server.spec.ts`
+（1317 行 / 29 个 `it`）与 `server.ts` 的活代理链，找「只靠 `ISdkSessionDirectory` ＋
+现有闸门就能成族」的三格：
+- `server.ts:197-212` 的 `prompt` 在 `getOrCreateSession` 之后（`:202`）与
+  `durablePromptContent` 这个**异步边界之后**（`:206`）各调一次 `assertLiveAgent`；
+  定义 `:259-262`：`ctx.agents.get(rec.handle.agent.id) !== rec.handle.agent` ⇒
+  逐字 `session agent was disposed outside the server: <id>`。
+- 判据 `server.spec.ts:421`：先活后摘，第二次 prompt 被拒且 `followup` 只调一次；
+  `:385`：`saveImages` 已调用、`live = false` 后 resolve 准入 ⇒ 仍要拒绝。
+- 本仓 §394 的 `SdkPromptContent.AdmitAsync` 正是那条异步边界；§400 的必填
+  `ISdkSessionDirectory` 有生产实现 `AgentRegistrySessionDirectory`（读 `AgentRegistry`）
+  与 `wait`／`resume`／`get` 三个消费者，`SdkServer.CreateHandlers` 是宿主装配根
+  ⇒ **不是类型面孤岛**，按 §356／§389 可以落。
+- ⚠️ **判重**：§394 五条只看图片批次／canonical base64／故障透传，从不看会话目录；
+  §400／§401／§407 各判自己的准入观察点；§393／§398 判两道门。
+  既有 40 条判据的 prompt **全部带 `sessionId`**，且要么走「在场」档
+  （`SdkSessionDirectoryStub("r")` 只把 `r` 设缺席）、要么被未初始化／shuttingDown 闸门先赢
+  ⇒ 加两道检查不会打红任何既有断言。
+
+**落码（零新建工程，`slnx` 仍 99，`src` 只改一个文件）**：
+- `SdkInitializeHandler.SessionPromptAsync` 顺序改为
+  `RequireInitialized()` → `RequireNotShuttingDown()` → `RequiredPromptSessionId` →
+  `RequireLiveAgent` → `contentBlocks` → `SdkPromptContent.AdmitAsync` →
+  `RequireLiveAgent` → 照旧 `NotSupportedException` fail-loud。
+- `RequiredPromptSessionId` 按 `initialize` 同款 fail-loud：分发器按上游不校验 prompt 参数，
+  畸形帧显式 `session/prompt requires a string sessionId`，**不允许缺省跳过**（§396）。
+- `RequireLiveAgent` 私有 helper 复用 `_sessions.Has`，抛上游逐字消息；
+  `set` 与其余五个 handler 一字不动，两道门仍先赢。
+
+⚠️ **形状差 `N027`（不冒充已实现）**：上游比的是「记录里 retain 的 agent 引用 ===
+注册表当前 agent」，本仓只判「这条 id 的活代理还在不在表里」；上游对未知 id 会
+`getOrCreateSession` 创建会话，本仓拒绝；`createUserMessage`／`followup` 仍是 `N016` 的
+`gap`，复检之后照旧 `-32603`、绝不返回 `messageId`。`N016`／`N017` 状态都不变，
+`prompt` 不标 `resolved`。
+
+**判据（5 条，40 → 45）**：① 入场检查在图片准入之前（缺席逐字消息＋`store.Batches` 为空＋
+`sessions.Calls == ["s"]`），两道门仍先赢，配在场正对照（两道都跑过、批次提交一次）；
+② store 在 `SaveImagesAsync` 里把 `Present` 翻成 `false` ⇒ 复检抛逐字消息、
+批次**已**提交、`Calls == ["s","s"]`，配关掉翻转的正对照；
+③ 连发三条纯文本 prompt 并在中间翻档 ⇒ 每次当场查两次、不缓存；
+④ `wait`／`resume`／`get`／`set` 方向不变（`set` 根本不查目录），逐位 `sessions.Calls`，
+配 prompt 真查两次的正对照；
+⑤ 宿主装配根 `CreateHandlers` 空表档 ⇒ 入场逐字消息，畸形 `sessionId` fail-loud，
+配直接构造 handler 的「在场」正对照。期望值全部硬编码、每条否定档配成功档正对照。
+
+**变异**：`mut_sdk_prompt_live_agent.py` 7 条跨两生产文件，第二轮
+`RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 `45/0/0`。
+⚠️ 首轮两处按 §198 收口：M2（`_ = _sessions.Has(sessionId)` 废掉判空但**仍记一次调用**）
+实测只红 `T64` ⇒ 收窄 expected，不冒充「四条一起红」；M4（反转活代理闸门）是宽变异，
+16 条稳定 collateral 逐条点名补 expected（既有 40 条里所有 prompt 在场档一起红）。
+**最窄证据**：M2 废判空／M3 把复检挪到准入之前，都只红 `T64` ——
+两处落点不同、方向互补，钉住「第二道必须在异步边界之后」。
+⚠️ 九部既有 SDK 服务层脚本按 §198 对齐 45 条基线：新增全名 T63–T67、
+还原基线 `Total: 40 → 45`、逐条点名补稳定 collateral。
+
+**第 268 次整份**：GA SDK 全量冷构建 **0 警告 0 错误**；首跑即全绿
+`dsh-tests-268b.log` 51 行：**49 工程 `6275` / 5 / 0（总 `6280`）**，
+与 `267` 逐格 `changed count 1`（`Dsh.Sdk.Tests` 40 → 45），其余 48 格逐位保持。
+⚠️ 首跑 `dsh-tests-268.log` 被沙箱重跑成 102 行（两遍各 51 行），两遍逐格
+`changed count 0` 且都全绿；按 §395 先例另跑干净 51 行 `268b` 作正式读数。
+`Dsh.Architecture.Tests` 34/0/0；`diff_register.py check` 417 条／硬错误 0。
+
+**账本**：新增 **`N027` `accepted`** ⇒ 差异账 **417 条**
+（21 `gap`／373 `accepted`／23 `resolved`）；`N016` 追加【§408 复核】写明业务实现一格没补、
+`N017` 追加【§408 复核】写明异步边界现在有消费者但投影结果仍零消费者。
+`11-test-baseline.md` 加 45/0 行 + 第 268 次记录；`03-acceptance.md` 换标题 +
+新增「§408 当前实测」块；`02-differences.md` 由 `render` 刷新三条判词；记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **「同一条 helper 调两遍」要按位置拆成两个观察点**：上游 `:202`／`:206` 中间隔着
+   异步边界，删第一道与废第二道的红单不同；只判「调用次数」会让「两道并列」也全绿。
+② **保留调用次数、只废判空**是比「整行删掉」更窄的变异：既避开 CS0219
+   （`sessionId` 未使用撞警告即错误），又让逐位 `Calls` 判据一条不红，只红目标格。
+③ **既有判据的 helper 形状要先量**：本片能逐字不改，是因为 `Prompt(...)` 早已带
+   `sessionId` 且 stub 按 id 分档；若凭印象以为「prompt 没有 sessionId」就会去改 40 条断言。
+④ **不是所有「既有脚本对齐」都只是补 TESTS**：新增判据若复用同一条链，
+   旧变异会顺带打红它们 ⇒ `TESTS.update` ＋ `Total` ＋ 点名 collateral 三步缺一不可。
+⑤ **半边要写明它不等于什么**：不等于引用相等、不等于创建未知会话、不等于投递消息，
+   否则下一次复核会把它误读成 `prompt` 已收口。
+⑥ **后台批量变异被强杀，残留会藏在同一份已修改文件里**：`git diff --stat`
+   只看行数根本看不出来 —— 本片 `SessionWaitAsync` 多出一行
+   `RequireNotShuttingDown();` 就混在 §408 自己改过的 `SdkInitializeHandler.cs`
+   里，直到**重建后单格 exe 复核红 4 条**才发现。⇒ 每批跑完必须
+   `git diff`（看内容、不是看 stat）＋ `--no-incremental` 重建＋单格 exe；
+   长批量改前台分批跑，别赌后台进程不被回收。
+
+⚠️ 余账（如实）：`ensure` 的存在性检查／恢复＋`fs.resolve/stat/processPath` 服务、
+`working-directory` 消息源、`set` 业务实现＋逐会话串行器、`IWorkingDirectorySeam` 接线、
+装配期 `system-prompt/assemble` 钩子、`admission.spec.ts` 4 次执行、`tool-working-directory` 工具声明、
+`SessionRecord`／`sessionCreations`／`openSession` 恢复流程、`createUserMessage`／`followup`、
+§398 四层缺口、`N016` 余 handler、动态装载（`C229`／`C220`）、`AttachmentStore`、`subagents`、
+`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、
+21 条 `gap`、`C239` 永久 `accepted`、`C193` B4 argv 等；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：SDK 服务层的「准入／闸门／读取」半边至此基本走到底
+  （`wait`／`resume`／`get`／`prompt` 四个方法都已有各自观察点），
+  `:1204` 的 `sessionCreations` 与 `:1240` 的 `ensure` 仍是 §401／`N024` 判过的硬缺口，
+  不要硬接。主推荐改做**只读账本时效收口**：21 条 `gap` 的复核矩阵自 §406 起已隔两片，
+  且 `N016`／`N017`／`N026`／`N027` 的时点句需要连读校准；
+  另一条是**定向探针**量 `transport.spec.ts` 余 2 形状差与 `types.ts` 18 类型
+  有没有出现第一个真实消费者，凑不成三条独立观察点就按 §198 换族。
+  不要回 inbox／`C239`／`C251`。

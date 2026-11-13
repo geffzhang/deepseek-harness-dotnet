@@ -75,6 +75,15 @@ TESTS.update({
     "T61": "SdkGetWorkingDirectoryTests.OnlyTheGetMethodIsReroutedToTheNewReader",
     "T62": "SdkGetWorkingDirectoryTests.TheHostEntryWiresTheRegistryBackedReader",
 })
+# 【§408】本工程的判据从 40 条扩到 45 条：新增的五条 prompt 活代理判据登记为 T63–T67，
+# 否则「§408 之前的变异顺带打红新判据」会被当成未映射的 `extra`（§198 判重数到格）。
+TESTS.update({
+    "T63": "SdkPromptLiveAgentTests.TheEntranceCheckRejectsADetachedAgentBeforeAnyImageAdmission",
+    "T64": "SdkPromptLiveAgentTests.ThePostAdmissionRecheckCatchesADetachAcrossTheAsyncBoundary",
+    "T65": "SdkPromptLiveAgentTests.EveryPromptConsultsTheDirectoryTwiceRatherThanCachingAtHandshake",
+    "T66": "SdkPromptLiveAgentTests.OnlyThePromptMethodIsReroutedToTheLiveAgentChecks",
+    "T67": "SdkPromptLiveAgentTests.TheHostEntryWiresTheRegistryBackedDirectoryForPrompt",
+})
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -97,8 +106,12 @@ SHUTDOWN_BODY = """    public Task<JsonNode?> ShutdownAsync()
         throw new NotSupportedException("shutdown handler is not implemented (N016)");
     }"""
 
+# ⚠️ 【§408】prompt 现在多了必填 sessionId 与两道活代理检查，整段锚点按新块体重写
+#   （与 §401 的 RESUME_GATE、§407 的 GET_GATE 同族处置：不放宽锚点）。
 PROMPT_GATE = """        RequireInitialized();
         RequireNotShuttingDown();
+        var sessionId = RequiredPromptSessionId(parameters);
+        RequireLiveAgent(sessionId);
         var blocks = parameters["contentBlocks"] as JsonArray"""
 # ⚠️ 【§401】resume 现在先查会话目录，整段锚点随新块体重写
 #   （与 §400 的 WAIT_BODY 同族处置：按新块体重写，不放宽锚点）。
@@ -135,14 +148,14 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M1",
         FLAG,
         "        _shuttingDown = false;",
-        ALL_NEW | {"T52", "T56", "T58"},
+        ALL_NEW | {"T52", "T56", "T58", "T63"},
     ),
     (
         # M2 改掉上游 :224 / :380 的逐字消息（宽变异）。
         "M2",
         SHUTDOWN_MESSAGE,
         'throw new InvalidOperationException("SDK server is closing");',
-        ALL_NEW | {"T52", "T56", "T58"},
+        ALL_NEW | {"T52", "T56", "T58", "T63"},
     ),
     (
         # M3 顺手给 wait 补门：上游 :241 明确没有 ⇒ 只有两格读 wait 的判据红。
@@ -162,8 +175,11 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M4",
         PROMPT_GATE,
         """        RequireInitialized();
+        var sessionId = RequiredPromptSessionId(parameters);
+        RequireLiveAgent(sessionId);
         var blocks = parameters["contentBlocks"] as JsonArray""",
-        {"T46", "T48"},
+        # ⚠️ 【§408 实测】T63 另起了一个 shutdown 世界判 prompt 被门挡下 ⇒ 稳定 collateral。
+        {"T46", "T48", "T63"},
     ),
     (
         # M5 漏掉 resume 那一格（四条判据都发 resume ⇒ 宽红）。
@@ -207,7 +223,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         _shuttingDown = true;
         return Task.FromResult<JsonNode?>(new JsonObject());
     }""",
-        {"T26", "T27", "T28", "T29"} | ALL_NEW | {"T52", "T56", "T58"},
+        {"T26", "T27", "T28", "T29"} | ALL_NEW | {"T52", "T56", "T58", "T63"},
     ),
 ]
 
@@ -289,7 +305,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 40" in restore_output
+        and "Total: 45" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

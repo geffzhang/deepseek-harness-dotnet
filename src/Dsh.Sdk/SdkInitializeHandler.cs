@@ -93,6 +93,18 @@ namespace Dsh.Sdk;
 /// `whenIdle`／`subagents.waitForChildren` 与其余六个 handler 的业务实现仍是 `N016` 的 `gap`，
 /// 形状差见 `N021`。
 /// </para>
+/// <para>
+/// ⚠️ **【§408 时效标注】`session/prompt` 现在有了活代理复检半边**：上游
+/// `server.ts:202` 与 `:206` 在 `durablePromptContent` 这个**异步边界的前后各写一遍**
+/// `assertLiveAgent(rec, params.sessionId)`；判据 `server.spec.ts:421`（入场）与
+/// `:385`（准入期间被摘掉）分别钉这两格。本仓复用 §400 的
+/// <see cref="ISdkSessionDirectory"/>（生产实现读 `AgentRegistry`），
+/// 在 `SdkPromptContent.AdmitAsync` 之前与之后各查一次，缺席抛逐字
+/// `session agent was disposed outside the server: &lt;id&gt;`。
+/// ⚠️ 准入之后**照旧** `NotSupportedException` fail-loud，消息创建与 `followup`
+/// 仍是 `N016` 的 `gap`；形状差（引用相等 vs 键存在性、未知 id 上游会创建会话）
+/// 记在 `N027`，本片不标 `resolved`。
+/// </para>
 /// </remarks>
 public sealed class SdkInitializeHandler : ISdkRequestHandlers
 {
@@ -250,16 +262,57 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     // ⚠️ §398：其中四格在闸门之后还要过 shuttingDown 门；`wait` 与 `shutdown` 不过。
 
     /// <inheritdoc />
+    /// <remarks>
+    /// <para>
+    /// ⚠️ 【§408】上游 <c>server.ts:197-210</c> 的 <c>prompt</c> 在
+    /// <c>getOrCreateSession</c> 之后、以及 <c>durablePromptContent</c> 这个**异步边界之后**
+    /// 各调一次 <c>assertLiveAgent</c>。本仓用必填的 <see cref="ISdkSessionDirectory"/>
+    /// 承接「注册表里这条 id 的活代理还在」；两道门仍先赢，<c>sessionId</c> 必须显式给出。
+    /// </para>
+    /// <para>
+    /// ⚠️ 第二道检查必须留在 <c>AdmitAsync</c> **之后**：图片存储是异步边界，上游
+    /// <c>server.spec.ts:385</c> 判的正是「边界期间代理被摘掉后必须复检」。
+    /// 把两道合并成一道、或把第二道挪到准入之前，都会让那一格静默通过。
+    /// </para>
+    /// </remarks>
     public async Task<JsonNode?> SessionPromptAsync(JsonObject parameters)
     {
         RequireInitialized();
         RequireNotShuttingDown();
+        var sessionId = RequiredPromptSessionId(parameters);
+        RequireLiveAgent(sessionId);
         var blocks = parameters["contentBlocks"] as JsonArray
             ?? throw new ArgumentException("session/prompt requires a contentBlocks array");
         await SdkPromptContent.AdmitAsync(blocks, _imageStore);
+        RequireLiveAgent(sessionId);
         // ⚠️ 准入已完成，但消息创建与 followup 仍是 N016 的 gap：
         // 显式失败，绝不返回 messageId 冒充成功。
         throw new NotSupportedException("session/prompt handler is not implemented (N016)");
+    }
+
+    /// <summary>
+    /// 线上 <c>SessionPromptParams.sessionId</c> 是必填字符串；分发器按上游不在这一层
+    /// 校验 prompt 参数，所以由 handler 自己 fail-loud（与 <c>initialize</c> 同款）。
+    /// </summary>
+    private static string RequiredPromptSessionId(JsonObject parameters) =>
+        parameters["sessionId"] is JsonValue value && value.TryGetValue<string>(out var text)
+            ? text
+            : throw new ArgumentException("session/prompt requires a string sessionId");
+
+    /// <summary>
+    /// 上游 <c>server.ts:259-262</c> <c>assertLiveAgent</c> 的等价后果：
+    /// <c>ctx.agents.get(rec.handle.agent.id) !== rec.handle.agent</c> ⇒
+    /// <c>session agent was disposed outside the server: &lt;id&gt;</c>。
+    /// 本仓没有 retain 的 <c>SessionRecord</c>（<c>N016</c>），能诚实给出的是
+    /// 「注册表里这条 id 的活代理还在不在」，而不是引用相等；形状差见 <c>N027</c>。
+    /// </summary>
+    private void RequireLiveAgent(string sessionId)
+    {
+        if (!_sessions.Has(sessionId))
+        {
+            throw new InvalidOperationException(
+                "session agent was disposed outside the server: " + sessionId);
+        }
     }
 
     /// <inheritdoc />
