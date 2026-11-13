@@ -75,7 +75,7 @@ public sealed class SdkInitializationGateTests
     public async Task BeforeInitializationTheFiveGuardedMethodsAllFailWithTheUpstreamMessage()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader());
         Wire(pair, handler);
 
         foreach (var (method, parameters, _) in Guarded())
@@ -105,7 +105,7 @@ public sealed class SdkInitializationGateTests
     public async Task AfterInitializationTheSameFiveMethodsReachTheNotImplementedBranch()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader());
         Wire(pair, handler);
 
         // 成功路径正对照：handshake 真的完成了，配置快照逐位正确。
@@ -142,7 +142,7 @@ public sealed class SdkInitializationGateTests
 
         // 未初始化档：独立 pair / handler，不共享状态。
         var cold = Pair.Create();
-        var coldHandler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
+        var coldHandler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader());
         Wire(cold, coldHandler);
         foreach (var (method, parameters, _) in Guarded())
         {
@@ -154,7 +154,7 @@ public sealed class SdkInitializationGateTests
 
         // 初始化档：另一套独立 pair / handler，先成功走完 handshake。
         var warm = Pair.Create();
-        var warmHandler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
+        var warmHandler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader());
         Wire(warm, warmHandler);
         Assert.Equal(
             ServerInfoJson,

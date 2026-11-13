@@ -108,25 +108,30 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     private readonly ISdkImageStore? _imageStore;
     private readonly ISdkRouteValidator _routeValidator;
     private readonly ISdkSessionDirectory _sessions;
+    private readonly ISdkWorkingDirectoryReader _directories;
 
     /// <summary>
-    /// 注入**必需的**路由校验器与**必需的**会话目录、以及可选的附件存储。
-    /// 两者都没有默认值（§396 的同一条纪律：不让「缺省跳过」变成永久静默降级）；
+    /// 注入**必需的**路由校验器、会话目录与工作目录读取器，以及可选的附件存储。
+    /// 三者都没有默认值（§396 的同一条纪律：不让「缺省跳过」变成永久静默降级）；
     /// 附件存储省略时按上游 `:364` 拒绝内联图片。
     /// 宿主请用 <see cref="SdkServer.CreateHandlers(Dsh.Cordis.Context, ISdkImageStore?)"/>。
     /// </summary>
     /// <param name="routeValidator">在写快照之前校验精确路由的实现。</param>
-    /// <param name="sessions">`wait` 用来判「本服务拥不拥有这条会话」的目录。</param>
+    /// <param name="sessions">判「本服务拥不拥有这条会话」的目录。</param>
+    /// <param name="directories">按在场会话 id 读有效记录目录的实现（§407）。</param>
     /// <param name="imageStore">可选的图片准入存储。</param>
     public SdkInitializeHandler(
         ISdkRouteValidator routeValidator,
         ISdkSessionDirectory sessions,
+        ISdkWorkingDirectoryReader directories,
         ISdkImageStore? imageStore = null)
     {
         ArgumentNullException.ThrowIfNull(routeValidator);
         ArgumentNullException.ThrowIfNull(sessions);
+        ArgumentNullException.ThrowIfNull(directories);
         _routeValidator = routeValidator;
         _sessions = sessions;
+        _directories = directories;
         _imageStore = imageStore;
     }
 
@@ -325,11 +330,36 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     }
 
     /// <inheritdoc />
-    public Task<JsonNode?> GetWorkingDirectoryAsync(string _)
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 【§407】在场档已落，但只到「读取」为止。</b> 上游 <c>server.ts:270-273</c>
+    /// 返回的是 <c>ensure(agent)</c> 的结果（要做存在性检查与恢复）；本仓读到的是
+    /// <see cref="WorkingDirectoryService.Get"/> 的**投影记录目录**，形状差记在 <c>N026</c>。
+    /// 上游对未知 id 会 <c>openSession</c> 创建会话，本仓没有恢复流程 ⇒ 按 §400 同款
+    /// <c>unknown SDK session</c> 拒绝，也不记为已实现。
+    /// </para>
+    /// <para>
+    /// <b>读不到时仍 fail-loud。</b> 服务没挂载 / 没有活代理时接缝返回
+    /// <see langword="null"/>，这里保持 <c>not implemented (N016)</c>，
+    /// 绝不返回 <c>{}</c> 或空串冒充完成（§394 的同款纪律）。
+    /// </para>
+    /// </remarks>
+    public Task<JsonNode?> GetWorkingDirectoryAsync(string sessionId)
     {
         RequireInitialized();
         RequireNotShuttingDown();
-        throw new NotSupportedException("working-directory get handler is not implemented (N016)");
+        if (!_sessions.Has(sessionId))
+        {
+            throw new InvalidOperationException("unknown SDK session: " + sessionId);
+        }
+
+        var cwd = _directories.Read(sessionId);
+        if (cwd is null)
+        {
+            throw new NotSupportedException("working-directory get handler is not implemented (N016)");
+        }
+
+        return Task.FromResult<JsonNode?>(new JsonObject { ["cwd"] = cwd });
     }
 
     /// <inheritdoc />

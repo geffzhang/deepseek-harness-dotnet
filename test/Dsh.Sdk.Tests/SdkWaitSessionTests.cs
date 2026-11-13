@@ -71,7 +71,7 @@ public sealed class SdkWaitSessionTests
     {
         var pair = Pair.Create();
         var sessions = new SdkSessionDirectoryStub { Present = present };
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), sessions);
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), sessions, new NoopWorkingDirectoryReader());
         Wire(pair, handler);
         Assert.Equal(ServerInfoJson, await SuccessAsync(pair));
         return (pair, sessions);
@@ -89,7 +89,7 @@ public sealed class SdkWaitSessionTests
     {
         var pair = Pair.Create();
         var sessions = new SdkSessionDirectoryStub { Present = false };
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), sessions);
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), sessions, new NoopWorkingDirectoryReader());
         Wire(pair, handler);
 
         // 闸门必须先赢：未 initialize 时不会去查目录。

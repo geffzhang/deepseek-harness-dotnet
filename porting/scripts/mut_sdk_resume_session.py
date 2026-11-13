@@ -67,6 +67,15 @@ TESTS = {
     "T56": "SdkResumeSessionTests.ResumeAndWaitReadTheSameDirectoryInOppositeDirections",
     "T57": "SdkResumeSessionTests.TheHostEntryWiresTheRegistryBackedDirectoryForResume",
 }
+# 【§407】本工程的判据从 35 条扩到 40 条：新增的五条 get 判据登记为 T58–T62，
+# 否则「§407 之前的变异顺带打红新判据」会被当成未映射的 `extra`（§198 判重数到格）。
+TESTS.update({
+    "T58": "SdkGetWorkingDirectoryTests.AnUnknownSessionIsRejectedBeforeTheReaderIsConsulted",
+    "T59": "SdkGetWorkingDirectoryTests.AnInSessionReturnsTheUpstreamWireShapeAndStillFailsLoudWithoutAService",
+    "T60": "SdkGetWorkingDirectoryTests.TheReaderIsConsultedOnEveryCallRatherThanCachedAtHandshake",
+    "T61": "SdkGetWorkingDirectoryTests.OnlyTheGetMethodIsReroutedToTheNewReader",
+    "T62": "SdkGetWorkingDirectoryTests.TheHostEntryWiresTheRegistryBackedReader",
+})
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -86,7 +95,7 @@ HOST_WIRING = "            new AgentRegistrySessionDirectory(ctx),"
 
 ALL_NEW = {"T54", "T55", "T56", "T57"}
 HEALTHY_RESUME = {"T26", "T28", "T29", "T46", "T49"}
-HOST_ENTRY = {"T40", "T41", "T42", "T43", "T44", "T45", "T53", "T57"}
+HOST_ENTRY = {"T40", "T41", "T42", "T43", "T44", "T45", "T53", "T57", "T62"}
 
 # (label, file_key, anchor, replacement, expected)
 MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
@@ -139,7 +148,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M6", "directory",
         REGISTRY_LOOKUP,
         "        _ = sessionId;\n        return true;",
-        {"T53", "T57"},
+        {"T53", "T57", "T62"},
     ),
     (
         # M7 宿主装配根不注入目录：`ThrowIfNull(sessions)` 在构造时抛，
@@ -231,7 +240,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 35" in restore_output
+        and "Total: 40" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

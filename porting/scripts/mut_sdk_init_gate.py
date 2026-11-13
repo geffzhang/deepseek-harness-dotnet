@@ -81,6 +81,15 @@ TESTS = {
 # `Total: 23` → `Total: 27`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 # ⚠️ 【§400】TESTS 扩到 31 条（SdkWaitSessionTests 四条），还原基线
 # `Total: 27` → `Total: 31`；新增判据带来的稳定 collateral 按 §198 逐条点名。
+# 【§407】本工程的判据从 35 条扩到 40 条：新增的五条 get 判据登记为 T58–T62，
+# 否则「§407 之前的变异顺带打红新判据」会被当成未映射的 `extra`（§198 判重数到格）。
+TESTS.update({
+    "T58": "SdkGetWorkingDirectoryTests.AnUnknownSessionIsRejectedBeforeTheReaderIsConsulted",
+    "T59": "SdkGetWorkingDirectoryTests.AnInSessionReturnsTheUpstreamWireShapeAndStillFailsLoudWithoutAService",
+    "T60": "SdkGetWorkingDirectoryTests.TheReaderIsConsultedOnEveryCallRatherThanCachedAtHandshake",
+    "T61": "SdkGetWorkingDirectoryTests.OnlyTheGetMethodIsReroutedToTheNewReader",
+    "T62": "SdkGetWorkingDirectoryTests.TheHostEntryWiresTheRegistryBackedReader",
+})
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -117,7 +126,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M1",
         'throw new InvalidOperationException("SDK server is not initialized");',
         'throw new InvalidOperationException("SDK server is not ready");',
-        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45", "T47", "T50", "T54"},
+        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45", "T47", "T50", "T54", "T58"},
     ),
     (
         # M2 整段废掉闸门：未初始化档五格变成 not implemented。
@@ -130,7 +139,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     {
         // MUTATION: gate disabled.
     }""",
-        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45", "T47", "T50", "T54"},
+        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45", "T47", "T50", "T54", "T58"},
     ),
     (
         # M3 顺手给 shutdown 补一道闸门：上游 shutdown() 明确没有门，
@@ -182,7 +191,8 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "        if (Initialized)",
         {"T26", "T27", "T28", "T29", "T30", "T31", "T32", "T33", "T34", "T37",
          "T41", "T42", "T43", "T44", "T45", "T46", "T47", "T48", "T49",
-         "T50", "T51", "T52", "T53", "T54", "T55", "T56", "T57"},
+         "T50", "T51", "T52", "T53", "T54", "T55", "T56", "T57",
+         "T58", "T59", "T60", "T61", "T62"},
     ),
 ]
 
@@ -272,7 +282,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 35" in restore_output
+        and "Total: 40" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

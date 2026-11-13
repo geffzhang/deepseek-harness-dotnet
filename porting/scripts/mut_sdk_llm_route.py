@@ -71,6 +71,15 @@ TESTS = {
 # `Total: 23` → `Total: 27`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 # ⚠️ 【§400】TESTS 扩到 31 条（SdkWaitSessionTests 四条），还原基线
 # `Total: 27` → `Total: 31`；新增判据带来的稳定 collateral 按 §198 逐条点名。
+# 【§407】本工程的判据从 35 条扩到 40 条：新增的五条 get 判据登记为 T58–T62，
+# 否则「§407 之前的变异顺带打红新判据」会被当成未映射的 `extra`（§198 判重数到格）。
+TESTS.update({
+    "T58": "SdkGetWorkingDirectoryTests.AnUnknownSessionIsRejectedBeforeTheReaderIsConsulted",
+    "T59": "SdkGetWorkingDirectoryTests.AnInSessionReturnsTheUpstreamWireShapeAndStillFailsLoudWithoutAService",
+    "T60": "SdkGetWorkingDirectoryTests.TheReaderIsConsultedOnEveryCallRatherThanCachedAtHandshake",
+    "T61": "SdkGetWorkingDirectoryTests.OnlyTheGetMethodIsReroutedToTheNewReader",
+    "T62": "SdkGetWorkingDirectoryTests.TheHostEntryWiresTheRegistryBackedReader",
+})
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -102,7 +111,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M2", "validator",
         HAS_ADAPTER_RETURN,
         "        _ = llm;\n        return false;",
-        ALL_NEW | {"T53", "T57"},
+        ALL_NEW | {"T53", "T57", "T62"},
     ),
     (
         # M3 丢掉 effort 映射（改成恒定的 low）：不支持的档位不再被 LlmRuntime 拒（窄）。
@@ -125,7 +134,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M5", "validator",
         "            Provider = route.Provider,",
         '            Provider = "other",',
-        ALL_NEW | {"T53", "T57"},
+        ALL_NEW | {"T53", "T57", "T62"},
     ),
     (
         # M6 把 model 写死（宽）：适配器逐位记录与两条逐字消息一起红。
@@ -162,7 +171,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M9", "server",
         "            new SdkLlmRouteValidator(ctx),",
         "            null!,",
-        ALL_NEW | {"T53", "T57"},
+        ALL_NEW | {"T53", "T57", "T62"},
     ),
 ]
 
@@ -246,7 +255,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 35" in restore_output
+        and "Total: 40" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

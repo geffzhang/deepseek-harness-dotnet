@@ -38,5 +38,6 @@ public static class SdkServer
         new SdkInitializeHandler(
             new SdkLlmRouteValidator(ctx),
             new AgentRegistrySessionDirectory(ctx),
+            new AgentRegistryWorkingDirectoryReader(ctx),
             imageStore);
 }

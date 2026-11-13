@@ -66,6 +66,15 @@ TESTS = {
 }
 # ⚠️ 【§400】TESTS 扩到 31 条（SdkWaitSessionTests 四条），还原基线
 # `Total: 27` → `Total: 31`；新增判据带来的稳定 collateral 按 §198 逐条点名。
+# 【§407】本工程的判据从 35 条扩到 40 条：新增的五条 get 判据登记为 T58–T62，
+# 否则「§407 之前的变异顺带打红新判据」会被当成未映射的 `extra`（§198 判重数到格）。
+TESTS.update({
+    "T58": "SdkGetWorkingDirectoryTests.AnUnknownSessionIsRejectedBeforeTheReaderIsConsulted",
+    "T59": "SdkGetWorkingDirectoryTests.AnInSessionReturnsTheUpstreamWireShapeAndStillFailsLoudWithoutAService",
+    "T60": "SdkGetWorkingDirectoryTests.TheReaderIsConsultedOnEveryCallRatherThanCachedAtHandshake",
+    "T61": "SdkGetWorkingDirectoryTests.OnlyTheGetMethodIsReroutedToTheNewReader",
+    "T62": "SdkGetWorkingDirectoryTests.TheHostEntryWiresTheRegistryBackedReader",
+})
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -106,9 +115,10 @@ RESUME_GATE = """        RequireInitialized();
 RESUME_SHUTDOWN_GATE = """        RequireInitialized();
         RequireNotShuttingDown();
         if (_sessions.Has(sessionId))"""
-GET_GATE = """        RequireInitialized();
-        RequireNotShuttingDown();
-        throw new NotSupportedException("working-directory get handler is not implemented (N016)");"""
+GET_GATE = """    public Task<JsonNode?> GetWorkingDirectoryAsync(string sessionId)
+    {
+        RequireInitialized();
+        RequireNotShuttingDown();"""
 SET_GATE = """        RequireInitialized();
         RequireNotShuttingDown();
         throw new NotSupportedException("working-directory set handler is not implemented (N016)");"""
@@ -125,14 +135,14 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M1",
         FLAG,
         "        _shuttingDown = false;",
-        ALL_NEW | {"T52", "T56"},
+        ALL_NEW | {"T52", "T56", "T58"},
     ),
     (
         # M2 改掉上游 :224 / :380 的逐字消息（宽变异）。
         "M2",
         SHUTDOWN_MESSAGE,
         'throw new InvalidOperationException("SDK server is closing");',
-        ALL_NEW | {"T52", "T56"},
+        ALL_NEW | {"T52", "T56", "T58"},
     ),
     (
         # M3 顺手给 wait 补门：上游 :241 明确没有 ⇒ 只有两格读 wait 的判据红。
@@ -167,9 +177,11 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         # M6 漏掉 working-directory get 那一格。
         "M6",
         GET_GATE,
-        """        RequireInitialized();
-        throw new NotSupportedException("working-directory get handler is not implemented (N016)");""",
-        {"T46", "T48"},
+        """    public Task<JsonNode?> GetWorkingDirectoryAsync(string sessionId)
+    {
+        RequireInitialized();""",
+        # ⚠️ 【§407 实测】T58 另起一个世界判「shutdown 之后 get 被门挡下」⇒ 稳定 collateral。
+        {"T46", "T48", "T58"},
     ),
     (
         # M7 漏掉 working-directory set 那一格。
@@ -195,7 +207,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         _shuttingDown = true;
         return Task.FromResult<JsonNode?>(new JsonObject());
     }""",
-        {"T26", "T27", "T28", "T29"} | ALL_NEW | {"T52", "T56"},
+        {"T26", "T27", "T28", "T29"} | ALL_NEW | {"T52", "T56", "T58"},
     ),
 ]
 
@@ -277,7 +289,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 35" in restore_output
+        and "Total: 40" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

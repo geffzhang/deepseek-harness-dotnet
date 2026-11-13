@@ -96,7 +96,7 @@ public sealed class SdkShutdownGateTests
     private static async Task<(Pair Pair, SdkInitializeHandler Handler)> ReadyAsync()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader());
         Wire(pair, handler);
         Assert.Equal(ServerInfoJson, await SuccessAsync(pair));
         return (pair, handler);
@@ -144,7 +144,7 @@ public sealed class SdkShutdownGateTests
     public async Task TheInitializationGateStillWinsOverTheShutdownGate()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader());
         Wire(pair, handler);
 
         // 未 initialize 也能调 shutdown（§393 例外），状态从此置位。
@@ -167,7 +167,7 @@ public sealed class SdkShutdownGateTests
     public async Task InitializeRemainsAvailableAfterShutdownWhileTheFourMethodsDoNot()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader());
         Wire(pair, handler);
         Assert.Equal(ServerInfoJson, await SuccessAsync(pair));
         Assert.Equal(

@@ -48,6 +48,11 @@
     <ProjectReference Include="..\Dsh.Llm\Dsh.Llm.csproj" />
     <ProjectReference Include="..\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <!-- 【§407】读取 `workingDirectory` 投影状态的真实服务（§404/§405 新建）。
+         核过依赖方向：`Dsh.WorkingDirectory` 只引 Cordis/Schema/Session/Session.Format/
+         Session.Projection/SystemPrompt，零工程引用 `Dsh.Sdk.csproj` ⇒ 无循环；
+         `ReferenceIndependenceTests` 只禁六个参考项目 ⇒ 护栏不受影响。 -->
+    <ProjectReference Include="..\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
   </ItemGroup>
 
 </Project>

@@ -89,7 +89,7 @@ public sealed class SdkPromptContentTests
     public async Task AnImageFreePromptNeverTouchesTheAttachmentStore()
     {
         var store = new RecordingImageStore();
-        var pair = await ReadyAsync(new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), store));
+        var pair = await ReadyAsync(new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader(), store));
 
         // ⚠️ 第三块是**已经是 durable 引用**的 image（带 attachment、不带 data）：
         // 上游 `encodedImage` 判别只认带 data 的，把它误判成内联就会去查 store。
@@ -115,7 +115,7 @@ public sealed class SdkPromptContentTests
     public async Task InlineImagesAreDecodedIntoOneOrderedBatchWithCallerNames()
     {
         var store = new RecordingImageStore();
-        var pair = await ReadyAsync(new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), store));
+        var pair = await ReadyAsync(new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader(), store));
 
         var message = await FailureAsync(pair, Prompt(
             new JsonObject { ["type"] = "text", ["text"] = "inspect" },
@@ -149,7 +149,7 @@ public sealed class SdkPromptContentTests
     public async Task NonCanonicalBase64IsRejectedBeforeAnyStoreCall()
     {
         var store = new RecordingImageStore();
-        var pair = await ReadyAsync(new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), store));
+        var pair = await ReadyAsync(new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader(), store));
 
         // 上游 `admission.spec.ts` 的 `''` / `'AAA'` / `'!!!!'`，再加三档等价形状：
         // 缺填充、含非 base64 文本、带尾随空白（往返校验必须拒绝）。
@@ -173,14 +173,14 @@ public sealed class SdkPromptContentTests
     {
         // 未初始化档：闸门必须先于准入（§393 契约，不能被本片顶掉）。
         var cold = Pair.Create();
-        Wire(cold, new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r")));
+        Wire(cold, new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader()));
         Assert.Equal(
             NotInitializedMessage,
             await FailureAsync(cold, Prompt(InlineImage("AQ=="))));
         cold.Close();
 
         // 初始化档 + 无 store：上游 `server.spec.ts:364` 的逐字消息。
-        var pair = await ReadyAsync(new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r")));
+        var pair = await ReadyAsync(new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader()));
         Assert.Equal(
             MissingStoreMessage,
             await FailureAsync(pair, Prompt(InlineImage("AQ=="))));
@@ -197,7 +197,7 @@ public sealed class SdkPromptContentTests
     public async Task AStoreFailureIsPropagatedWithoutWrapping()
     {
         var store = new RecordingImageStore();
-        var pair = await ReadyAsync(new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), store));
+        var pair = await ReadyAsync(new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader(), store));
         store.Failure = new InvalidOperationException(StoreFailureMessage);
 
         Assert.Equal(

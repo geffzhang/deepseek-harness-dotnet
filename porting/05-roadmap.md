@@ -46523,3 +46523,109 @@ M5 把 `JSON.stringify` 等价物换成朴素拼引号 / M6 只去掉 `prompt.Co
   若探针仍全否，改开 `Dsh.Acp` 0 工程（等 `@agentclientprotocol/sdk` 等价物）或
   `N006` AOT（等 `Microsoft.DotNet.ILCompiler` 11.0 包 ＋ 最小 exe 宿主）两道门，
   但本轮**未再开**、不重复证伪。不要回 inbox／`C239`／`C251`。
+
+
+
+## §407 SDK `session/working-directory/get` 在场档读取半边（2026-11-13，用户「继续」）
+
+**选片（定向探针先行）**：按 §406 下轮提示逐格量 `fs` 服务定义面与两道备选门：
+- `packages/fs/fs/src`（`index.ts` 296 ＋ `types.ts` 203 行；`tests/service.spec.ts` 207 行 / 13 个 `it`）
+  是抽象类 `FileSystem extends Service`：`resolve(path, opts) → FsTarget`、`stat(target, signal) → FsInfo|undefined`、
+  `processPath(target)`、`processPathFromHostPath(hostPath)` 基类恒 `undefined`；
+  `fs-local` 覆写为 `isAbsolute(hostPath) ? resolve(hostPath) : undefined`。
+  本仓 `src/Dsh.Infra/IFileSystem.cs` 只有 10 个基础设施方法，`FsTarget`／`FsInfo`／`FsError` 零命中
+  ⇒ **服务定义面没有生产消费者**，按 §356 不硬接（§401 沉淀②的类型面孤岛）。
+- `LlmRuntime.FileReadPath` 恒 `null` 仍等价于上游两个基类默认同时生效
+  （`AttachmentStore.fileHostPath` 与 `FileSystem.processPathFromHostPath` 都默认 `undefined`）；
+  拿 `IFileSystem` 顶替就是 `C083` 明令禁止的「先写个假的糊过去」。
+- `N006` AOT：本机 `microsoft.dotnet.ilcompiler` 缓存只有 8.0.x／10.0.x、无 11.0，
+  `src` 全仓无 `Main` ⇒ 仍不可解。`Dsh.Acp`：`packages/acp/acp/src` 的 7 个文件**全部**
+  import `@agentclientprotocol/sdk` ⇒ 无独立可切的一层。
+
+⚠️ **转折（§198「旧判断被证伪后回头重判它压住的族」）**：`N016` 的【§401 复核】写
+「`getWorkingDirectory`／`setWorkingDirectory` 经 `workingDirectoryAgent` → `getOrCreateSession`
+→ `openSession`，同一缺口」。逐格实测 `server.ts:379-385`：`getOrCreateSession` 对**在场**会话
+`return existing`，`openSession` 只在未知 id 那一支被调用。本仓 §400 的
+`AgentRegistrySessionDirectory` 已判在场，`AgentRegistry.Get(SessionId)` 给出活代理，
+`IAgent : IPromptSubject` 直接暴露 `Session`，§404/§405 的 `WorkingDirectoryService.Get`
+已能读投影状态 ⇒ **在场档的完整生产链已存在**，只是没人接。
+
+**落码（零新建工程，`slnx` 仍 99）**：
+- 新建 `src/Dsh.Sdk/SdkWorkingDirectoryReader.cs`：必填接缝 `ISdkWorkingDirectoryReader.Read(sessionId)`
+  ＋生产实现 `AgentRegistryWorkingDirectoryReader`（当场查 `agents` 表、读 `workingDirectory` 服务，
+  服务/活代理缺席返回 `null` 不抛；目录来自 `Get(session)` 而非会话头）。
+- `Dsh.Sdk.csproj` 加 `Dsh.WorkingDirectory` 一条引用（核过无循环、护栏不受影响）。
+- `SdkInitializeHandler` 加第三个**必填**构造参数；`GetWorkingDirectoryAsync` 顺序
+  `RequireInitialized()` → `RequireNotShuttingDown()` → `_sessions.Has` → `_directories.Read` →
+  `cwd is null` 仍 fail-loud → 返回逐字 `{"cwd":...}`。`set` 与其余五个 handler 一字不动。
+- `SdkServer.CreateHandlers(ctx)` 注入真实 reader（§396 的「收口必须落到生产消费者」）。
+- 26 处既有构造补 `NoopWorkingDirectoryReader`（**服务没挂载**这一真实部署形态），
+  既有 35 条判据断言逐字未改、全绿。
+
+⚠️ **形状差 `N026`（不冒充已实现）**：上游返回的是 `ensure(agent)` 的结果
+（要做 `fs.resolve/stat` 存在性检查、必要时恢复并提交耐久变更）；本仓返回的是
+`WorkingDirectoryService.Get` 的**投影记录目录**。上游对未知 id 会 `openSession` 创建会话，
+本仓按 §400 同款 `unknown SDK session: <id>` 拒绝。服务没挂载时仍 fail-loud，
+绝不返回 `{}`。`N016`／`C315`／`N024`／`C083` 都**保持 `gap`**，`get` 不标 `resolved`。
+
+**判据（5 条，35 → 40）**：① 两道门与未知会话都先赢、reader 零调用，配在场正对照
+（shuttingDown 档另起一个世界，因 `shutdown` 本身先置位再 fail-loud）；
+② 逐字 `{"cwd":...}` ＋「服务缺席仍 `not implemented`」两档；
+③ 翻 reader 的目录后再读一次 ⇒ 每次当场读、不是握手时缓存；
+④ `set`／`wait` 都不碰 reader，配 `get` 真能读的正对照；
+⑤ 宿主装配根真入口（`LlmRuntime` ＋ `AgentRegistry` 空表）＋生产 reader 服务缺席/空表两档不抛。
+期望值全部硬编码、每条否定档配成功档正对照。
+
+**变异**：`mut_sdk_get_working_directory.py` 7 条跨三生产文件，第二轮
+`RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 `40/0/0`。
+⚠️ 首轮 4 处稳定 collateral 按 §198 逐条点名补 expected：M1 的 T59（`sessions.Calls` 逐位）、
+M3（反转空值闸门，既有 35 条的 `get` 健康档全用服务缺席替身 ⇒ T26/T28/T29/T46/T49 一起红，
+**宽变异不冒充窄证据**）、M5 的 T48（`shutdown` 后四格之一）、
+M7（宿主装配根 `null!` ⇒ 所有走 `CreateHandlers` 的真入口判据一起红）。
+真正的窄证据是 M6（只红宿主真入口 T62）。
+⚠️ 八部既有 SDK 服务层脚本按 §198 对齐 40 条基线：新增全名 T58–T62、还原基线
+`Total: 35 → 40`、逐条点名补稳定 collateral；`mut_sdk_shutdown_gate.py` 的 `GET_GATE`
+锚点因 `get` 方法体改写而失效，按新块重写后复跑同样 `ALL DISCRIMINATING`。
+
+**第 267 次整份**：GA SDK 全量冷构建 **0 警告 0 错误**；首跑即全绿
+`dsh-tests-267.log` 51 行：**49 工程 `6270` / 5 / 0（总 `6275`）**，
+与 `266c` 逐格 `changed count 1`（`Dsh.Sdk.Tests` 35 → 40），其余 48 格逐位保持。
+`Dsh.Architecture.Tests` 34/0/0；`diff_register.py check` 416 条／硬错误 0。
+
+**账本**：新增 **`N026` `accepted`** ⇒ 差异账 **416 条**
+（21 `gap`／372 `accepted`／23 `resolved`）；`N016` 追加【§407 复核】并写明 §401 旧判断被证伪、
+`N024`／`C315`／`C083` 各追加【§407 复核】。`11-test-baseline.md` 加 40/0 行 + 第 267 次记录；
+`03-acceptance.md` 换标题 + 新增「§407 当前实测」块；`02-differences.md` 由 `render` 刷新五条判词；
+记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **「同一缺口」这类归并判断要拆到分支**：上游 `getOrCreateSession` 在场/未知两支不同，
+   把两支压成一句旧判断会白等一个不需要的能力（§198 回头重判）。
+② **服务定义面先于 provider 落地要有消费者**：§207 的 `Dsh.Ptc.Runtime` 有 `ToolRuntime` 消费，
+   `packages/fs/fs` 的 `FsTarget` 在本仓零命中 ⇒ 同款先例不能照抄（§389／§356）。
+③ **「服务没挂载」是真实部署形态，不是跳过校验**：按 id 显式分档的替身让既有判据断言逐字不改，
+   与 §401 的 `SdkSessionDirectoryStub("r")` 同款。
+④ **半边要写明它不等于什么**：`get` 返回记录目录而不做 `ensure`，账本必须同时写清
+   「不是磁盘有效目录」「未知档不创建会话」，否则下一次复核会把它误读成已收口。
+⑤ **变异脚本会被中断留下变异体**：批量前台跑被强杀时 `finally` 未必执行完，
+   本片实测出现 `SessionResumeAsync` 的 `if (!_sessions.Has(...))` 残留 ⇒
+   之后每批脚本跑完都要用 `git diff` ＋单格 exe 复核生产文件，再继续下一批。
+⑥ **既有变异脚本对齐基线是硬开销**：新增判据会顺带打红旧变异，
+   `TESTS.update` ＋ `Total` ＋ 逐条点名补 collateral 三步缺一不可。
+
+⚠️ 余账（如实）：`ensure` 的存在性检查／恢复＋`fs.resolve/stat/processPath` 服务、
+`working-directory` 消息源、`set` 业务实现＋逐会话串行器、`IWorkingDirectorySeam` 接线、
+装配期 `system-prompt/assemble` 钩子、`admission.spec.ts` 4 次执行、`tool-working-directory` 工具声明、
+`sessionCreations`／`openSession` 恢复流程、§398 四层缺口、`N016` 余 5 个 handler、
+动态装载（`C229`／`C220`）、`AttachmentStore`、`subagents`、`types.ts` 18 类型、
+**`Dsh.Acp` 0 工程**、`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`、
+`C239` 永久 `accepted`、`C193` B4 argv 等；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：`get` 的「`ensure`」那半边仍要等 `N024` 四层缺口，不要硬接。
+  主推荐做**只读账本时效收口**已不合适（§406 刚做过、且本片是落码片）；
+  改做**定向探针**：量 `packages/sdk/server/tests/server.spec.ts` 余下未落判据里
+  有没有「只靠 `ISdkSessionDirectory`＋现有闸门就能成族」的三格（例如
+  `session/prompt` 的消息创建形状、`shutdown` 的 `sessions.clear` 后果），
+  ⚠️ 必须先找到生产消费者，凑不成三条独立观察点就按 §198 换族。
+  另一条可解的门是 `C083` 的 `fs` 服务定义面 —— 但要等第一个真实消费者出现
+  （`LlmRuntime.FileReadPath` 的第一步 `attachments.fileHostPath` 仍是缺口）。
+  不要回 inbox／`C239`／`C251`。

@@ -102,6 +102,35 @@ internal sealed class SdkSessionDirectoryStub(params string[] absentIds) : ISdkS
     }
 }
 
+/// <summary>
+/// §407：工作目录读取器改成必填之后，既有判据用的「服务没挂载」档。
+/// ⚠️ <see langword="null"/> 不是「跳过校验」，而是上游真实存在的部署形态
+/// （<c>ctx.workingDirectory</c> 没挂载）；handler 见到它仍 fail-loud，
+/// 所以既有三类判据（闸门／shutdown／未实现 handler）断言逐字未改。
+/// 服务在场档由 <c>SdkGetWorkingDirectoryTests</c> 另落，不虚增报数。
+/// </summary>
+internal sealed class NoopWorkingDirectoryReader : ISdkWorkingDirectoryReader
+{
+    public string? Read(string sessionId) => null;
+}
+
+/// <summary>§407：可设返回目录并记录调用的读取器替身。</summary>
+/// <param name="directory">这一档要给出的目录；<see langword="null"/> 表示服务没挂载。</param>
+internal sealed class RecordingWorkingDirectoryReader(string? directory = null) : ISdkWorkingDirectoryReader
+{
+    /// <summary>当前档的目录。</summary>
+    public string? Directory { get; set; } = directory;
+
+    /// <summary>每次读过的 sessionId，按调用顺序。</summary>
+    public List<string> Calls { get; } = [];
+
+    public string? Read(string sessionId)
+    {
+        Calls.Add(sessionId);
+        return Directory;
+    }
+}
+
 /// <summary>上游 `transportPair()`：两个端点用两条相反的线接起来。</summary>
 internal sealed record Pair(
     JsonRpcLineTransport A,
