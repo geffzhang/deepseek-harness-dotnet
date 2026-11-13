@@ -46088,3 +46088,82 @@ M4、M5 是门顺序的窄证据（红单只差 T54）；M6 生产目录恒 true
   落码候选是 **`N006` AOT 真发布构建验证片**（先量 MSVC `vcvarsall.bat` 与最小 exe 宿主两道门）
   或 **`Dsh.Acp` 工程开工**；**不要硬接 `sessionCreations`**（仍无生产写入点），
   不要回 inbox／`C239`／`C251`；`C264` 生产装配点仍要等 B4 配置输入。
+
+
+## §402 只读账本时效收口（2026-11-13，用户「继续」）
+
+**选片**：按 §401 下轮提示做「只读复核 + 重判同族」，原提示还列了两个落码候选
+（`N006` AOT 真发布验证片、`Dsh.Acp` 工程开工）。逐格量完之后**三条落码路全部被否**，
+所以本片按 §198「换落点不硬凑」改成纯只读收口：`src`／`test` 0 改动、
+零新增判据、不跑变异、不跑整份重跑。
+
+**探针逐格结论**：
+
+1. **SDK 服务层准入半边走到底**。上游 `handleRequest`（`:343-377`）里
+   `session/prompt` 同样是 `params as SessionPromptParams` 不做校验，本仓
+   `SdkRequestDispatcher` 是逐字对齐；七个 handler 的闸门／shuttingDown／
+   `wait` 目录／`resume` 目录／图片准入／路由校验已全数落地。
+2. **`pendingCreations`／`sessions.clear` 仍落不了**。`performShutdown`（`:305-307`）
+   与 `getOrCreateSession`（`:379-385`）共用 `openSession`；唯一判据
+   `resume.spec.ts:160` 用 gate 卡住 `sessionPersistence.open`，与 §401 刚证伪的
+   opening 半边同族 ⇒ 本仓无 `openSession`、无「正在创建」状态，按 §356 不硬接。
+3. **`C315` working-directory 服务本体**：接缝 `IWorkingDirectorySeam`、
+   `SessionProjectionRegistry.Register`、`SystemPrompt.Context`、事件名
+   `working-directory/change`、两处真消费者（`ToolRuntime.cs:713`／`:1925`）**都在**；
+   但 `src/Dsh.Session.Projection` 零命中 `workingDirectory` 投影单元，
+   `ensure` 还要 `fs.resolve`／`fs.stat`／`processPath`、`agent.inject(notice)`、
+   `working-directory` 消息源，16 个 `it` 大半要 `mountAgentLoopTestHarness` 完整夹具
+   ⇒ 四层输入缺口，不是依赖倒置问题；只落「构造校验 + 服务注册」是半截类型面孤岛。
+4. **`types.ts` 18 类型**：§389 的「服务层 0 工程」理由已过时
+   （现在两个工程、57 条判据），但逐格重数 17/18 类型在 `src`／`test` 零命中
+   ⇒ 按 §198「旧理由过时 ≠ 旧结论错」，**结论不变**，落 DTO 是类型面孤岛且 wire
+   形状已被既有判据钉死。
+5. **`N006` AOT 真发布构建是本轮最硬的阻塞**：`vcvarsall.bat` 在 VS 18 确实存在，
+   但 ① `src` 全仓**没有任何 `Main` 入口点**（`Dsh.Cli` 是库，`OutputType=Exe`
+   只有两个测试夹具）；② 本机 NuGet 缓存 `microsoft.dotnet.ilcompiler` 只有
+   8.0.x／10.0.x，`DOTNET_ROOT` packs 也没有 11.x ⇒ `net11.0` 的
+   `PublishAot=true` 还原会缺 `Microsoft.DotNet.ILCompiler` 11.0 包，
+   网络受限环境下不可解。§385 记的「量两道门」低估了这道门。
+6. **`Dsh.Acp` 工程开工**：上游 `packages/acp/acp/src` 7 个 ts 文件**全部** import
+   `@agentclientprotocol/sdk` 1.4.0；唯一零依赖纯函数 `codec.ts`（32 行、6 档 switch）
+   的 `StopReason` 在本仓无消费者；spec 合计 5,387 行 ⇒ §389 类型面孤岛判定仍成立。
+
+**账本自相矛盾（本片主产出）**：`03-acceptance.md:405` 写「43 / 91 项目已声明、
+全部 `src/` 的 42 个、其余 48 个测试工程」，`:656` 写「17 个 `src/Dsh.*` 项目」；
+实测 **`src` 45 个 csproj 全部声明 `IsAotCompatible=true`**、`src`＋`test` 共 **46** 个声明、
+`Dsh.slnx` **97** 个工程。⇒ `:405` 按 §337 留历史并追加【§402 时效标注】；
+`:656` 勾选项改成当前可机检口径（**仍不勾**，真发布构建与 golden 重放一次没跑）。
+
+**产出**：差异账 `N006`／`C022`／`C315`／`N016`／`N015` 五条各追加【§402 复核】，
+`status` 全不改（仍是 412 条：21 `gap`／368 `accepted`／23 `resolved`）；
+`05-roadmap.md` 追加 §402；`03-acceptance.md` 换标题 + 修两处口径、
+**不新增「§402 当前实测」块**（第 263 次读数 `6248 / 5 / 0`（总 `6253`）逐字未变，
+按 §383「读数未变不堆时点快照」）；`11-test-baseline.md` 不动（无新增判据）；
+记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **旧理由过时 ≠ 旧结论错**：`types.ts` 的「0 工程」过时了，但「17/18 零消费者」
+   仍成立，逐格重数之后才能下笔；
+② **「有状态源」与「有 provider 落地」要分开**：`C315` 的接缝、注册面、事件名、
+   生产消费点都在，但投影单元／fs／消息源仍缺 ⇒ 别把判据侧读当生产 provider；
+③ **工程化阻塞要量到包版本**：AOT 不是「`cl.exe` 不在 PATH」这么浅，
+   缺的是 net11 ILCompiler 包与 exe 入口点；
+④ **账本两处数字打架就是下一条线索**（§198），修口径时按 §337 留历史、不覆盖旧表；
+⑤ 只读片同样要有可机检产出：`grep -c '<Project'` / `find src -name '*.csproj'` /
+   `grep -rl IsAotCompatible` 三个数当场可复算，不写「基本完成」式结论。
+
+⚠️ 余账（如实）：`N016` 余 6 个 handler 业务实现（含 `wait` 的 `whenIdle`／
+`subagents.waitForChildren`）、`sessionCreations` 半边与 `openSession` 恢复流程、
+投影结果与投递（§398 四层缺口）、`ctx.plugin(LlmDeepSeek)` 动态装载、
+`AttachmentStore` 本体、`subagents` 服务、`types.ts` 18 类型、
+**`Dsh.Acp` 0 工程**、`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、
+21 条 `gap`、`C239` 永久 `accepted`、`C193` B4 argv、i18n／toJSON、Boot.cs 三个输入、
+终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录、B4 收尾；
+**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：三条落码路各有一道前置门，主推荐**先做一次定向探针**确认哪道门可解，
+  不要硬凑落码片：① `N006` 需要拿到 `Microsoft.DotNet.ILCompiler` 11.0 包 +
+  新建最小 exe 宿主（并同步 `slnx`／架构护栏）；② `C315` 需要先落
+  `workingDirectory` 投影单元 + `fs` 服务 + `working-directory` 消息源；
+  ③ `Dsh.Acp` 需要 `@agentclientprotocol/sdk` 的等价物与 `StopReason` 真消费者。
+  三件任一解除即可开落码片；在此之前不要把「构造校验 + 服务注册」当收口。
+  不要回 inbox／`C239`／`C251`；`C264` 生产装配点仍要等 B4 配置输入。
