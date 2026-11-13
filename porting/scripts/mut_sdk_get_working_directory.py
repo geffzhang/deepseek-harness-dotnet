@@ -94,6 +94,17 @@ TESTS.update({
     "T71": "SdkEventBridgeTests.DisposingTheBridgeStopsNotificationsAndUnknownShapesAreIgnored",
     "T72": "SdkEventBridgeTests.OnlyTheSessionEventMethodIsBridged",
 })
+# 【§412】本工程的判据从 50 条扩到 55 条：新增的五条 subagent.started 桥判据
+# 登记为 T73–T77，否则「§412 之前的变异顺带打红新判据」会被当成未映射的 `extra`
+# （§198 判重数到格）。新判据走独立入口 MountSubagentStartedBridge，
+# 与 CreateHandlers / MountEventBridge 的锚点不同族，预计 collateral 很少。
+TESTS.update({
+    "T73": "SdkSubagentStartedTests.AChildSessionWithParentLineageProducesTheUpstreamNotification",
+    "T74": "SdkSubagentStartedTests.TwoChildrenMapBothIdsVerbatim",
+    "T75": "SdkSubagentStartedTests.TheHostEntryWiresTheRealJsonRpcSink",
+    "T76": "SdkSubagentStartedTests.DisposingTheBridgeStopsNotificationsAndUnknownShapesAreIgnored",
+    "T77": "SdkSubagentStartedTests.OnlyCreatedSessionsWithParentLineageAreBridged",
+})
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -270,7 +281,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and "Total: 50" in restore_output
+        and "Total: 55" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

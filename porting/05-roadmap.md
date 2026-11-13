@@ -47051,3 +47051,121 @@ M2（sessionId 恒用 `"s"`）只红 T69，是**最窄证据**；M4/M5/M6 是宽
   `agent/status`／`subagent/end` 仍卡 `IAgent`／`SubagentStopReason`，不要硬接。
   另一条是 `C083` 的 `fs` 服务定义面，但要等 `attachments.fileHostPath` 有真实消费者。
   不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`。
+
+
+
+## §412 SDK `session.created → subagent.started` 通知桥（2026-11-13，用户「继续」）
+
+**选片（按 §411 下轮主推荐做定向探针）**：
+- 上游 `server.ts:120-128`：`ctx.on('session/created', (session) => {
+  const parentSession = session.header.parentSession; if (parentSession === undefined) return;
+  transport.notify('subagent.started', { parentSessionId: String(parentSession),
+  childSessionId: String(session.id) }) })`。
+  判据 `server.spec.ts:480-505` 用 `ctx.sessions.create(SessionId('child-session'),
+  { meta: { cwd, parentSession: SessionId('main') } })` 逐字钉住
+  `{ method: 'subagent.started', params: { parentSessionId: 'main',
+  childSessionId: 'child-session' } }`。
+- 本仓逐格量过：`Session.Header.ParentSession` 是 `SessionId?`（`readonly struct`），
+  `SessionCreationMeta.ParentSession` 可在 `SessionStore.Create(id, options)` 时写进头；
+  `session/created` 的实参**只有 `{ Session }`**（`SessionStore.Announce` 的
+  `resolveArgs`／`invokeArgs` 逐字）⇒ 与 §411 一样**不需要 `IAgent` 替身**。
+- 装配形态按 §411 沉淀②：新增**独立入口** `SdkServer.MountSubagentStartedBridge(ctx, sink)`，
+  复用 §411 的必填 `ISdkNotificationSink`／`JsonRpcNotificationSink`；
+  `SdkEventBridge.cs`、`MountEventBridge`、`CreateHandlers` 签名一字不改
+  ⇒ 既有变异脚本锚点零 collateral。
+
+**探针先于判据（§305）**：临时探针实测 `SessionStore.Create` 带
+`Meta.ParentSession = new SessionId("main")` 后，根 ctx 的 bridge 真收到
+`subagent.started {"parentSessionId":"main","childSessionId":"child-session"}`；
+`Header.ParentSession` 打印 `main`。探针跑完即删，不进交付。
+⚠️ `CS0118`（`Dsh.Session` 既是命名空间又是类名）在桥与判据里都用
+`using SessionEntity = Dsh.Session.Session;` 别名消歧（§411 同款）。
+
+**落码（零新建工程，`slnx` 仍 99）**：新建
+`src/Dsh.Sdk/SdkSubagentStartedBridge.cs`（订阅 `SessionStore.CreatedEvent`，
+认不出的实参形状静默跳过、无 parent 直接 `return`、逐字两个 id），
+`SdkServer` 加独立入口。
+
+⚠️ **形状差（按 §198 不新增差异号）**：这是同族**第二条**订阅，
+`N028`／`N016` 各追加【§412 复核】即可，差异账 **418 条不变**。
+`N028.title` 的「5 条订阅只落 1 条」是 §411 时点快照，按 §337 逐字保留、不覆盖。
+⚠️ 具体形状差：① 上游 `parentSession` 是 fork 种子血缘，本仓对应
+`SessionCreationMeta.ParentSession`，不是 subagent provider 运行时父子；
+② 上游同一个构造函数订阅 5 条，本仓按片逐条挂独立入口、宿主仍要显式挂两次；
+③ `subagent.finished` 通知、`SubagentStopReason`、`turn/end` 清 `record.failure` 仍缺。
+`N028` 保持 `accepted`、`N016` 保持 `gap`，都不标 `resolved`。
+
+**判据（5 条，50 → 55）**：① 逐字整句 `{parentSessionId, childSessionId}` ＋
+无 parent 的 root 不发（上游 `return`）＋ `child.Id` 正对照；
+② 两个 child 各带不同 parent，两组 id 逐位映射（防「恒用第一条」）；
+③ 宿主装配根接真 `JsonRpcNotificationSink`，`WireOutput.Chunks` 读 wire 帧
+**整句硬编码**（`jsonrpc`／`method`／`params`／`\n`），配「不挂载桥零帧」正对照；
+④ 句柄 dispose 后不再发＋两种畸形实参（非 Session／空 args）静默忽略＋合法档正对照；
+⑤ 只有 `session/created + parent` 这一组合被桥，`session/event`／`session/flush`／
+`agent/status` 三个名字与无血缘的 created 都不发，配真发一条的正对照。
+全部走 `SessionStore.Create` → `Announce` → 观察者 → bridge → sink **真发布链**；
+两条 wire 串都没有动态字段（不像 §411 的 `time`），期望值整句硬编码。
+
+**变异**：`mut_sdk_subagent_started.py` 7 条跨两生产文件，**首轮即**
+`RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 `55/0/0`。
+M2（`parentSessionId` 恒用 `"main"`）只红 T74，是**最窄证据**；
+M4（无 parent 时塞假 id 而非 `return`）只红 T73/T77，钉住上游那句 `return`；
+M7（去掉 `args.Length` 守卫）只红 T76。
+脚本由 §411 骨架按「只覆盖 SOURCES／TESTS／MUTATIONS／日志前缀／基线总数」生成，
+不复制手写逻辑。十一部既有 SDK 服务层脚本按 §198 对齐 55 条基线
+（新增全名 T73–T77、`Total: 50 → 55`）后全部 `ALL DISCRIMINATING`。
+
+⚠️ **命令级 SIGTERM 残留（§408 沉淀⑥的第三次复现）**：本片两次遇到前台命令被强杀
+（批 1 的第 2 部、以及单独跑 `mut_sdk_prompt_content.py`），后者留下
+`SessionPromptAsync` 里 `_ = parameters["contentBlocks"]; await Task.CompletedTask;`
+的 M9 变异体。`git diff --stat` 能看到 `SdkInitializeHandler.cs` 被改，
+但**更要紧的是编译产物**：源码 `finally` 已还原时 dll 仍可能是变异版（红 37 条），
+甚至 exe 在 build 中途被杀后直接丢失（No such file）⇒ 每次被杀都要
+`git diff` 看内容 → 精确还原 → **`--no-incremental` 重建** → 单格 exe 复核，
+只看 `git diff` 不足以证明世界干净。后续改每次只跑 1 部。
+
+**第 270 次整份**：GA SDK 全量冷构建 **0 警告 0 错误**；首跑 `dsh-tests-270.log`
+**第 270 次整份**：GA SDK 全量冷构建 **0 警告 0 错误**；首跑 `dsh-tests-270.log`
+被沙箱重跑成 102 行（两遍各 51 行）：第一遍全绿，第二遍 `Dsh.AgentLoop.Tests`
+中 `C294` 偶发红 1 条（513/0/1）；单工程连跑 5 次 3 绿 2 红按 §252 三重证伪、
+不 A/B 不归因、留痕不改判据。按 §395 先例另跑干净 51 行 `dsh-tests-270b.log` 作正式读数：
+**49 工程 `6285` / 5 / 0（总 `6290`）**，与 `269b` 逐格 `changed count 1`
+（`Dsh.Sdk.Tests` 50 → 55），其余 48 格逐位保持。`Dsh.Architecture.Tests` 34/0/0；
+`diff_register.py check` 418 条／硬错误 0。
+
+**账本**：**零新增差异号**（同族第二条订阅按 §198 改钉等价后果），
+`N028`／`N016` 各追加【§412 复核】；`02-differences.md` 由 `render` 刷新两条判词；
+`11-test-baseline.md` 加 55/0 行 + 第 270 次记录；`03-acceptance.md` 换标题 +
+「§412 当前实测」块；`05-roadmap.md` 追加 §412；记忆与当日日记刷写。
+差异账仍 **418 条**（21 `gap`／374 `accepted`／23 `resolved`）、硬错误 0。
+
+⚠️ **本片判据沉淀**：
+① **同族第二条订阅不新增差异号**：`title` 过时按 §337 留历史 + 追加复核，
+   不靠开新号把账本灌水（§198「改钉等价后果、不新增号」）。
+② **独立入口逐条挂 vs 上游一个构造函数订阅 5 条**这层形状差必须写清，
+   落了 2 条不等于「server 生命周期已接线」。
+③ **无动态字段的 wire 串要整句硬编码**：比 §411 用 `appended.Time` 作 oracle 更硬，
+   别把「有 oracle」当成以后可以放松期望值的理由。
+④ **被强杀后源码干净 ≠ 世界干净**：编译产物可能是变异版甚至 exe 丢失，
+   必须重建 + 单格 exe 复核，不能只看 `git diff`。
+
+⚠️ 余账（如实）：`ensure` 存在性检查／恢复＋`fs.resolve/stat/processPath` 服务、
+`working-directory` 消息源、`set` 业务实现＋串行器、`IWorkingDirectorySeam` 接线、
+装配期 `system-prompt/assemble` 钩子、`admission.spec.ts` 4 次执行、
+`tool-working-directory` 工具声明、`SessionRecord`／`sessionCreations`／`openSession`、
+`createUserMessage`／`followup`、§398 四层缺口、`N016` 余 handler 与
+**余 3 条事件订阅**（`agent/error`／`agent/status`／`subagent/end`）、
+`turn/end` 清 `record.failure`、`subagent.finished` 通知与 `SubagentStopReason`、
+动态装载（`C229`／`C220`）、`AttachmentStore`、`subagents`、`types.ts` 18 类型、
+**`Dsh.Acp` 0 工程**、`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、
+21 条 `gap`、`C239` 永久 `accepted`、`C193` B4 argv 等；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：B5 事件订阅桥已落 2 条、独立 sink 入口稳定，
+  余 3 条里 `agent/error` 只记 `record.failure`（仍缺 `SessionRecord`）、
+  `agent/status` 卡 `IAgent` 替身、`subagent/end` 卡 `SubagentStopReason` 开放联合
+  ⇒ **三条都还有硬缺口，不要硬接**。主推荐改做**定向探针**：
+  量 `server.spec.ts` 余下未落判据里有没有「只靠 `ISdkSessionDirectory` ＋
+  现有闸门／独立 sink 就能成族」的三格（例如 `shutdown` 的 `sessions.clear` 后果、
+  `session/prompt` 的 `messageId` 出口），⚠️ 必须先找到生产消费者，
+  凑不成三条独立观察点就按 §198 换族。
+  另一条是 `C083` 的 `fs` 服务定义面，但要等 `attachments.fileHostPath` 有真实消费者。
+  不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`。

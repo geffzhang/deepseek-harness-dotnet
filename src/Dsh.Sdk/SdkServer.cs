@@ -62,4 +62,18 @@ public static class SdkServer
     /// <returns>监听器 effect 句柄；dispose 后不再发通知。</returns>
     public static IEffectHandle MountEventBridge(Context ctx, ISdkNotificationSink sink) =>
         SdkEventBridge.Mount(ctx, sink);
+
+    /// <summary>
+    /// 【§412】把 <c>session/created → subagent.started</c> 通知桥挂到宿主上下文。
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ 与 §411 的 <see cref="MountEventBridge(Context, ISdkNotificationSink)"/>
+    /// 一样是**独立入口**：上游构造函数订阅 5 条事件，本仓按片逐条挂，
+    /// 不给请求分发面或已有桥改签名。接缝必填，形状差见 <c>N028</c>【§412 复核】。
+    /// </remarks>
+    /// <param name="ctx">会话存储所在的宿主上下文。</param>
+    /// <param name="sink">必填的通知出口。</param>
+    /// <returns>监听器 effect 句柄。</returns>
+    public static IEffectHandle MountSubagentStartedBridge(Context ctx, ISdkNotificationSink sink) =>
+        SdkSubagentStartedBridge.Mount(ctx, sink);
 }
