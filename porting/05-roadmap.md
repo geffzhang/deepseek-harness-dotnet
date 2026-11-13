@@ -45997,3 +45997,94 @@ M7（宿主装配根传 `null!`）连六条 §396 真入口判据一起红，按
   按 §198 先探针再定形态。备选 **`N006` AOT 真发布构建验证片**
   （先量 MSVC `vcvarsall.bat` 与最小 exe 宿主两道门）或 `Dsh.Acp` 工程开工。
   不要回 inbox／`C239`／`C251`；`C264` 生产装配点仍要等 B4 配置输入。
+
+
+## §401 `session/resume` 的 `sessions.has` 准入半边（2026-11-13，用户「继续」）
+
+**选片与主推荐被证伪一半**：§400 下轮提示写的是「复用 `ISdkSessionDirectory` 再加一个 opening 集合」。
+探针逐格量过之后**否掉这一半**：
+- 上游 `:226` 是 `this.sessions.has(sessionId) || this.sessionCreations.has(sessionId)`；
+  `sessionCreations` 由 `openSession`（`:388-394`）填、由 `performShutdown`（`:305-307`）等，
+  是 `Map<string, Promise<SessionRecord>>`。
+- 唯一判据 `resume.spec.ts:144`（`shares pending restoration with a prompt and rejects duplicate resume`）
+  把 `ctx.sessionPersistence.open` 卡在 gate 上、`sessions` 表仍是空的 ⇒ 命中的**正是第二半**。
+- 本仓 `openSession`／`getOrCreateSession`／`createSession` 仍是 `N016` 的 `gap`；
+  `src` 全仓零命中 `sessionCreations`／pending creation／opening session。
+  硬加必填接缝 ⇒ 宿主只能注入一张恒空表，「非空」正对照全靠夹具 ⇒ §389 类型面孤岛／§356 不硬接。
+- 改落**第一半** `sessions.has`：§400 的 `AgentRegistrySessionDirectory` 有真实状态源，
+  且上游两个来源共用同一句 throw，文案可逐字照抄。
+
+**落码（零新建工程、零新增工程引用，`slnx` 仍 97）**：
+- `SessionResumeAsync` 参数 `_` → `sessionId`，在 `RequireInitialized()` +
+  `RequireNotShuttingDown()` 之后 `if (_sessions.Has(sessionId)) throw "SDK session is already open or opening: " + sessionId`；
+  缺席**照旧** `NotSupportedException`（不返回 `{}`）。
+- `Fixtures.cs` 的 `SdkSessionDirectoryStub` 增加 `params string[] absentIds` 显式覆盖层：
+  `Has` 先记 `Calls` 再 `!_absentIds.Contains(id) && Present`。
+  **22 处既有构造**改成 `new SdkSessionDirectoryStub("r")`；**3 处** `session/resume` 的 wire id
+  `s` → `r`（`SdkInitializationGateTests.Guarded()`／`SdkShutdownGateTests.Guarded()`／
+  `SdkInitializeHandlerTests.pending`）。断言逐字未改，只把既有世界固定在「resume 缺席」档；
+  `wait` 仍用 `s` 走「在场」档。
+- ⚠️ `SdkShutdownGateTests.Resume()` helper 仍用 `s`：它只在未初始化／shutdown 档被调用，
+  两道门先抛；门一旦被删会变成 `already open` ⇒ 反而增强那条判据的牙齿。
+
+**判据（`SdkResumeSessionTests.cs` 4 条，31 → 35）**，全走帧层真入口：
+- T54 在场档逐字 `SDK session is already open or opening: s` + 未初始化档闸门先赢且不查目录 +
+  stub 逐位记录 + 同一台 server 翻 `Present=false` 后方向反转到 fail-loud。
+- T55 缺席档走 `NotImplemented`、不返回 `{}`，配独立世界（另一台 `Present=true`）正对照。
+- T56 **同一张表两个相反方向**：在场档 `resume` 拒绝／`wait` 放行，缺席档同时反转；
+  四个后果逐位 `Equal` + 四条 `NotEqual`；并在同一条里钉 §398 门仍在准入之前、
+  §400 的 `wait` 例外仍成立、被门挡下的 `resume` 不查目录。
+- T57 宿主真入口（真 `Context` + `LlmRuntime` + `AgentRegistry` 空表）走
+  `SdkServer.CreateHandlers(ctx)` → `resume` 缺席档 fail-loud、`wait` 仍 `unknown`，
+  配直接构造注入在场 stub 的正对照。
+
+**变异**：新建 `mut_sdk_resume_session.py` 7 条跨三生产文件
+（`SdkInitializeHandler.cs`／`SdkSessionDirectory.cs`／`SdkServer.cs`，`finally` 整表还原）：
+M1 删准入 / M2 改逐字消息 / M3 方向反转（宽，按 §198 点名）只红新判据与既有健康档；
+M4、M5 是门顺序的窄证据（红单只差 T54）；M6 生产目录恒 true 只红 T53+T57，
+证明 T57 读的是生产目录；M7 宿主装配根传 `null!` 是宽变异。
+首轮 M4/M5 因 `Resume()` helper 用在场档 `s` 而多红 T47/T49/T52/T56，
+按 §198 逐条点名补 expected，第二轮 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`。
+⚠️ **既有七部脚本第八次顶出基线**：`TESTS` 扩到 35、`Total: 31` → `Total: 35`；
+`mut_sdk_shutdown_gate.py` 的 `RESUME_GATE` 整段锚点随新块体重写，M5 收窄到只删
+`RequireNotShuttingDown()` 那一行；六部按实测把新判据的稳定 collateral 补进 expected。
+
+**第 263 次整份**：GA SDK 全量冷构建 **0 警告 0 错误**；
+首跑即全绿 `dsh-tests-263.log` 50 行：**48 工程 `6248` / 5 / 0（总 `6253`）**，
+与 `262` 逐格 `changed count 1`（`Dsh.Sdk.Tests` 31 → 35），其余 47 格逐位保持。
+`diff_register.py check` 412 条／硬错误 0。
+
+**账本**：新增 **`N022` `accepted`** ⇒ 差异账 **412 条**
+（21 `gap`／368 `accepted`／23 `resolved`）；`N016` 追加【§401 复核】并**保持 `gap`**；
+`11-test-baseline.md` 加 35/0 行 + 第 263 次记录；`03-acceptance.md` 换标题 +
+新增「§401 当前实测」块；记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **只读侦察片的预告不约束交付形态**：上轮「再加 opening 集合」被探针证伪，
+   按 §198 换落点而不是硬兑现预告；
+② **「没有生产写入者的状态」不是依赖倒置问题，是类型面孤岛**：接缝再必填、
+   宿主再真接线，恒空表也只能靠夹具造假档；
+③ **同一张表两个相反方向比单方向更有牙齿**：四个后果逐位对比，
+   「共用恒真分支」与「把 wait 的方向搬给 resume」都会红；
+④ **既有判据固定在各自需要的档位**：显式按 id 分档（不是动态切 `Present`、
+   不是按调用序号/方法名的隐式约定），断言逐字不改、只补构造参数与 wire id；
+⑤ **生产目录真入口要有「恒 true」变异反证**，否则空表档与恒 false 占位不可区分；
+⑥ **门顺序用「两条变异红单只差一格」当窄证据**，宽 collateral 逐条点名、不冒充判别性；
+⑦ **旧 helper 的档位会变成意外 collateral 或额外牙齿**：`Resume()` 用 `s` 在场档
+   让首轮 M4/M5 多红，也让「门被删」时既有判据自动变红。
+
+⚠️ 余账（如实）：`sessionCreations` 半边与 `openSession` 恢复流程、`N016` 余 6 个 handler
+业务实现（含 `wait` 的 `whenIdle`／`subagents.waitForChildren`）、投影结果与投递（§398 四层缺口）、
+`ctx.plugin(LlmDeepSeek)` 动态装载、`AttachmentStore` 本体、`subagents` 服务与
+`SubagentStopReason`、`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、
+`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`、
+`C239` 永久 `accepted`、`C193` B4 argv、i18n／toJSON、Boot.cs 三个输入、
+终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录、B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐 **只读复核 + 重判同族**——§401 证伪了 §400 的 opening 集合预告，
+  按 §198「旧判断被证伪后回头重判它压住的其它族」，逐格重判 `N016` 里
+  `getOrCreateSession`／`shutdown` 的 `pendingCreations` 与 `sessions.clear` 两处时点句，
+  以及 `C315` working-directory 服务本体是否已有可独立成片的真消费者
+  （⚠️ 先把「有状态源」与「有判据读它」分开，别把判据侧读当生产 provider 落地）。
+  落码候选是 **`N006` AOT 真发布构建验证片**（先量 MSVC `vcvarsall.bat` 与最小 exe 宿主两道门）
+  或 **`Dsh.Acp` 工程开工**；**不要硬接 `sessionCreations`**（仍无生产写入点），
+  不要回 inbox／`C239`／`C251`；`C264` 生产装配点仍要等 B4 配置输入。

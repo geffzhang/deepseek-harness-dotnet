@@ -48,7 +48,7 @@ public sealed class SdkInitializeHandlerTests
     public async Task RejectsMalformedReasoningEffortAtTheWireBoundary()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub());
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
         Wire(pair, handler);
 
         JsonNode?[] malformed =
@@ -85,7 +85,7 @@ public sealed class SdkInitializeHandlerTests
     public async Task RejectsInvalidMaxTokensAtTheWireBoundary()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub());
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
         Wire(pair, handler);
 
         JsonNode?[] malformed =
@@ -125,7 +125,7 @@ public sealed class SdkInitializeHandlerTests
     public async Task ReturnsWireStableServerIdentityAndStoresTheResolvedRoute()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub());
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
         Wire(pair, handler);
 
         var parameters = new JsonObject
@@ -155,7 +155,7 @@ public sealed class SdkInitializeHandlerTests
     public async Task UnimplementedHandlersFailLoudlyInsteadOfSilentlySucceeding()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub());
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
         Wire(pair, handler);
 
         // ⚠️ 【§393 前置补齐】本片新增的未初始化闸门会挡住下面前五格；
@@ -171,7 +171,8 @@ public sealed class SdkInitializeHandlerTests
         (string Method, JsonObject Params)[] pending =
         [
             ("session/prompt", new JsonObject { ["sessionId"] = "s", ["contentBlocks"] = new JsonArray() }),
-            ("session/resume", new JsonObject { ["sessionId"] = "s" }),
+            // 【§401】`r` 缺席 ⇒ 仍走 fail-loud，本条的 Assert.Contains 逐字未改。
+            ("session/resume", new JsonObject { ["sessionId"] = "r" }),
             ("session/wait", new JsonObject { ["sessionId"] = "s" }),
             ("session/working-directory/get", new JsonObject { ["sessionId"] = "s" }),
             ("session/working-directory/set", new JsonObject { ["sessionId"] = "s", ["path"] = "/tmp" }),

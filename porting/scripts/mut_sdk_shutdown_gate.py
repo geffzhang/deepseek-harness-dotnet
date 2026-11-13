@@ -58,6 +58,11 @@ TESTS = {
     "T51": "SdkWaitSessionTests.AKnownSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult",
     "T52": "SdkWaitSessionTests.WaitIsStillExemptFromTheShutdownGateButTheLookupStillRuns",
     "T53": "SdkWaitSessionTests.TheHostEntryWiresTheRegistryBackedDirectory",
+    # 【§401】SdkResumeSessionTests 四条（31 → 35）。
+    "T54": "SdkResumeSessionTests.AKnownSessionIsRejectedWithTheUpstreamAlreadyOpenMessage",
+    "T55": "SdkResumeSessionTests.AnAbsentSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult",
+    "T56": "SdkResumeSessionTests.ResumeAndWaitReadTheSameDirectoryInOppositeDirections",
+    "T57": "SdkResumeSessionTests.TheHostEntryWiresTheRegistryBackedDirectoryForResume",
 }
 # ⚠️ 【§400】TESTS 扩到 31 条（SdkWaitSessionTests 四条），还原基线
 # `Total: 27` → `Total: 31`；新增判据带来的稳定 collateral 按 §198 逐条点名。
@@ -86,9 +91,21 @@ SHUTDOWN_BODY = """    public Task<JsonNode?> ShutdownAsync()
 PROMPT_GATE = """        RequireInitialized();
         RequireNotShuttingDown();
         var blocks = parameters["contentBlocks"] as JsonArray"""
+# ⚠️ 【§401】resume 现在先查会话目录，整段锚点随新块体重写
+#   （与 §400 的 WAIT_BODY 同族处置：按新块体重写，不放宽锚点）。
 RESUME_GATE = """        RequireInitialized();
         RequireNotShuttingDown();
+        if (_sessions.Has(sessionId))
+        {
+            throw new InvalidOperationException(
+                "SDK session is already open or opening: " + sessionId);
+        }
         throw new NotSupportedException("session/resume handler is not implemented (N016)");"""
+
+# M5 只删 `RequireNotShuttingDown()` 那一行，不碰 §401 的准入块。
+RESUME_SHUTDOWN_GATE = """        RequireInitialized();
+        RequireNotShuttingDown();
+        if (_sessions.Has(sessionId))"""
 GET_GATE = """        RequireInitialized();
         RequireNotShuttingDown();
         throw new NotSupportedException("working-directory get handler is not implemented (N016)");"""
@@ -108,14 +125,14 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M1",
         FLAG,
         "        _shuttingDown = false;",
-        ALL_NEW | {"T52"},
+        ALL_NEW | {"T52", "T56"},
     ),
     (
         # M2 改掉上游 :224 / :380 的逐字消息（宽变异）。
         "M2",
         SHUTDOWN_MESSAGE,
         'throw new InvalidOperationException("SDK server is closing");',
-        ALL_NEW | {"T52"},
+        ALL_NEW | {"T52", "T56"},
     ),
     (
         # M3 顺手给 wait 补门：上游 :241 明确没有 ⇒ 只有两格读 wait 的判据红。
@@ -128,7 +145,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
             throw new InvalidOperationException("unknown SDK session: " + _);
         }
         throw new NotSupportedException("session/wait handler is not implemented (N016)");""",
-        {"T46", "T48", "T52"},
+        {"T46", "T48", "T52", "T56"},
     ),
     (
         # M4 漏掉 prompt 那一格。
@@ -141,10 +158,10 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     (
         # M5 漏掉 resume 那一格（四条判据都发 resume ⇒ 宽红）。
         "M5",
-        RESUME_GATE,
+        RESUME_SHUTDOWN_GATE,
         """        RequireInitialized();
-        throw new NotSupportedException("session/resume handler is not implemented (N016)");""",
-        ALL_NEW | {"T52"},
+        if (_sessions.Has(sessionId))""",
+        ALL_NEW | {"T52", "T56"},
     ),
     (
         # M6 漏掉 working-directory get 那一格。
@@ -167,7 +184,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M8",
         GATE_HELPER,
         GATE_HELPER + "\n        RequireNotShuttingDown();",
-        {"T46", "T48", "T52"},
+        {"T46", "T48", "T52", "T56"},
     ),
     (
         # M9 shutdown 静默返回 `{}`：既有四条逐字钉 NotSupportedException 的判据一起红。
@@ -178,7 +195,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         _shuttingDown = true;
         return Task.FromResult<JsonNode?>(new JsonObject());
     }""",
-        {"T26", "T27", "T28", "T29"} | ALL_NEW | {"T52"},
+        {"T26", "T27", "T28", "T29"} | ALL_NEW | {"T52", "T56"},
     ),
 ]
 
@@ -260,7 +277,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 31" in restore_output
+        and "Total: 35" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

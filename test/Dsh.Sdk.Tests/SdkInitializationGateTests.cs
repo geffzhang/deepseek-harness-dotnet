@@ -34,8 +34,10 @@ public sealed class SdkInitializationGateTests
             new JsonObject { ["sessionId"] = "s", ["contentBlocks"] = new JsonArray() },
             "session/prompt handler is not implemented (N016)"),
         (
+            // 【§401】`r` 是这个世界里明确缺席的 id：resume 在场的会话会被
+            // `already open or opening` 抢在断言之前；断言逐字未改。
             "session/resume",
-            new JsonObject { ["sessionId"] = "s" },
+            new JsonObject { ["sessionId"] = "r" },
             "session/resume handler is not implemented (N016)"),
         (
             "session/wait",
@@ -73,7 +75,7 @@ public sealed class SdkInitializationGateTests
     public async Task BeforeInitializationTheFiveGuardedMethodsAllFailWithTheUpstreamMessage()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub());
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
         Wire(pair, handler);
 
         foreach (var (method, parameters, _) in Guarded())
@@ -103,7 +105,7 @@ public sealed class SdkInitializationGateTests
     public async Task AfterInitializationTheSameFiveMethodsReachTheNotImplementedBranch()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub());
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
         Wire(pair, handler);
 
         // 成功路径正对照：handshake 真的完成了，配置快照逐位正确。
@@ -140,7 +142,7 @@ public sealed class SdkInitializationGateTests
 
         // 未初始化档：独立 pair / handler，不共享状态。
         var cold = Pair.Create();
-        var coldHandler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub());
+        var coldHandler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
         Wire(cold, coldHandler);
         foreach (var (method, parameters, _) in Guarded())
         {
@@ -152,7 +154,7 @@ public sealed class SdkInitializationGateTests
 
         // 初始化档：另一套独立 pair / handler，先成功走完 handshake。
         var warm = Pair.Create();
-        var warmHandler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub());
+        var warmHandler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
         Wire(warm, warmHandler);
         Assert.Equal(
             ServerInfoJson,

@@ -90,7 +90,7 @@ public sealed class SdkInitializeRouteTests
     {
         var validator = new RecordingRouteValidator();
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(validator, new SdkSessionDirectoryStub());
+        var handler = new SdkInitializeHandler(validator, new SdkSessionDirectoryStub("r"));
         Wire(pair, handler);
 
         Assert.Equal(
@@ -137,7 +137,7 @@ public sealed class SdkInitializeRouteTests
                 Failure = new InvalidOperationException(text),
             };
             var pair = Pair.Create();
-            var handler = new SdkInitializeHandler(validator, new SdkSessionDirectoryStub());
+            var handler = new SdkInitializeHandler(validator, new SdkSessionDirectoryStub("r"));
             Wire(pair, handler);
 
             Assert.Equal(
@@ -171,7 +171,7 @@ public sealed class SdkInitializeRouteTests
             Failure = new InvalidOperationException(message),
         };
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(validator, new SdkSessionDirectoryStub());
+        var handler = new SdkInitializeHandler(validator, new SdkSessionDirectoryStub("r"));
         Wire(pair, handler);
 
         Assert.Equal(message, await FailureAsync(pair, "initialize", InitializeParams()));
@@ -201,7 +201,7 @@ public sealed class SdkInitializeRouteTests
                 FailAfterYield = asyncBoundary,
             };
             var pair = Pair.Create();
-            var handler = new SdkInitializeHandler(validator, new SdkSessionDirectoryStub());
+            var handler = new SdkInitializeHandler(validator, new SdkSessionDirectoryStub("r"));
             Wire(pair, handler);
 
             // 包装成新异常、吞掉、或改一个字都会让这条逐字断言红。
@@ -218,7 +218,7 @@ public sealed class SdkInitializeRouteTests
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var validator = new RecordingRouteValidator { Gate = gate };
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(validator, new SdkSessionDirectoryStub());
+        var handler = new SdkInitializeHandler(validator, new SdkSessionDirectoryStub("r"));
         Wire(pair, handler);
 
         var pending = pair.B.RequestAsync("initialize", InitializeParams());

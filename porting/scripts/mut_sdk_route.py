@@ -62,6 +62,11 @@ TESTS = {
     "T51": "SdkWaitSessionTests.AKnownSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult",
     "T52": "SdkWaitSessionTests.WaitIsStillExemptFromTheShutdownGateButTheLookupStillRuns",
     "T53": "SdkWaitSessionTests.TheHostEntryWiresTheRegistryBackedDirectory",
+    # 【§401】SdkResumeSessionTests 四条（31 → 35）。
+    "T54": "SdkResumeSessionTests.AKnownSessionIsRejectedWithTheUpstreamAlreadyOpenMessage",
+    "T55": "SdkResumeSessionTests.AnAbsentSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult",
+    "T56": "SdkResumeSessionTests.ResumeAndWaitReadTheSameDirectoryInOppositeDirections",
+    "T57": "SdkResumeSessionTests.TheHostEntryWiresTheRegistryBackedDirectoryForResume",
 }
 # ⚠️ 【§396】TESTS 扩到 23 条（SdkLlmRouteTests 六条），还原基线
 # `Total: 17` → `Total: 23`；新增判据带来的稳定 collateral 按 §198 逐条点名。
@@ -253,7 +258,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 31" in restore_output
+        and "Total: 35" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

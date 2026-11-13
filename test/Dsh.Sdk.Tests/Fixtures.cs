@@ -62,14 +62,33 @@ internal sealed class NoopRouteValidator : ISdkRouteValidator
 }
 
 /// <summary>
-/// §400：会话目录改成必填之后，既有 27 条判据用的「会话恒在场」替身。
+/// §400：会话目录改成必填之后，既有判据用的「会话恒在场」替身。
 /// ⚠️ 为什么是 `Present = true`：那些判据本来判的就是「闸门放行后 handler 自己
 /// fail-loud」，让目录恒在场才不会让新准入抢在断言之前；它不是「跳过校验」，
 /// 而是把判据固定在「已知会话」这一档。两档对比与宿主真实现由
-/// `SdkWaitSessionTests` 另落，不在这里虚增报数。
+/// `SdkWaitSessionTests`／`SdkResumeSessionTests` 另落，不在这里虚增报数。
 /// </summary>
-internal sealed class SdkSessionDirectoryStub : ISdkSessionDirectory
+/// <remarks>
+/// <para>
+/// ⚠️ 【§401 时效标注】`resume` 现在也要查同一张表，但方向**相反**：在场就抛
+/// `SDK session is already open or opening`。既有判据判的是「闸门放行后 handler
+/// 自己 fail-loud」，因此它们全都在构造时显式声明「`resume` 用的 wire id 是缺席的」：
+/// <c>new SdkSessionDirectoryStub("r")</c>，并把该判据的 `session/resume` 参数
+/// 从 `s` 换成 `r`。**断言逐字未改**，只把世界固定在「resume 缺席」档；
+/// `wait` 仍用 `s` 走「在场」档 ⇒ 同一台 server 上两个方法方向相反，
+/// 比把它们塞进一个恒真的全局开关更有牙齿。
+/// </para>
+/// <para>
+/// ⚠️ 显式按 id 分档，不用「调用序号」「方法名」这类隐式约定：夹具不该知道
+/// 谁在查它，也不该接管分发。`Present` 仍然是**缺省值**，`absentIds` 只是
+/// 逐 id 的覆盖层；两者都记进 <see cref="Calls"/>，判据逐位对撞。
+/// </para>
+/// </remarks>
+/// <param name="absentIds">无论 <see cref="Present"/> 为何都明确缺席的会话 id。</param>
+internal sealed class SdkSessionDirectoryStub(params string[] absentIds) : ISdkSessionDirectory
 {
+    private readonly HashSet<string> _absentIds = new(absentIds, StringComparer.Ordinal);
+
     /// <summary>这条会话在不在表里；缺省在场。</summary>
     public bool Present { get; set; } = true;
 
@@ -79,7 +98,7 @@ internal sealed class SdkSessionDirectoryStub : ISdkSessionDirectory
     public bool Has(string sessionId)
     {
         Calls.Add(sessionId);
-        return Present;
+        return !_absentIds.Contains(sessionId) && Present;
     }
 }
 

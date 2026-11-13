@@ -46,8 +46,9 @@ public sealed class SdkShutdownGateTests
             new JsonObject { ["sessionId"] = "s", ["contentBlocks"] = new JsonArray() },
             "session/prompt handler is not implemented (N016)"),
         (
+            // 【§401】`r` 缺席 ⇒ 健康档仍走 fail-loud；shutdown 档两道门先抛，id 不参与。
             "session/resume",
-            new JsonObject { ["sessionId"] = "s" },
+            new JsonObject { ["sessionId"] = "r" },
             ResumeNotImplemented),
         (
             "session/wait",
@@ -95,7 +96,7 @@ public sealed class SdkShutdownGateTests
     private static async Task<(Pair Pair, SdkInitializeHandler Handler)> ReadyAsync()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub());
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
         Wire(pair, handler);
         Assert.Equal(ServerInfoJson, await SuccessAsync(pair));
         return (pair, handler);
@@ -143,7 +144,7 @@ public sealed class SdkShutdownGateTests
     public async Task TheInitializationGateStillWinsOverTheShutdownGate()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub());
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
         Wire(pair, handler);
 
         // 未 initialize 也能调 shutdown（§393 例外），状态从此置位。
@@ -166,7 +167,7 @@ public sealed class SdkShutdownGateTests
     public async Task InitializeRemainsAvailableAfterShutdownWhileTheFourMethodsDoNot()
     {
         var pair = Pair.Create();
-        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub());
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"));
         Wire(pair, handler);
         Assert.Equal(ServerInfoJson, await SuccessAsync(pair));
         Assert.Equal(

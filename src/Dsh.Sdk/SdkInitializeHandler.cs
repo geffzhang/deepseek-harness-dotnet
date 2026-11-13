@@ -258,10 +258,41 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     }
 
     /// <inheritdoc />
-    public Task<JsonNode?> SessionResumeAsync(string _)
+    /// <remarks>
+    /// <para>
+    /// ⚠️ 【§401】上游 `server.ts:226-227` 的
+    /// `if (this.sessions.has(sessionId) || this.sessionCreations.has(sessionId))
+    /// throw new Error('SDK session is already open or opening: ' + sessionId)`
+    /// 在这里只落 **第一半**：`sessions.has` 复用 §400 的
+    /// <see cref="ISdkSessionDirectory"/>（生产实现读 `AgentRegistry`，有真实状态源）。
+    /// `sessionCreations`（「正在创建」）那一半**刻意不落**：本仓
+    /// `openSession`／`getOrCreateSession`／`createSession` 仍是 `N016` 的 `gap`，
+    /// `src` 里没有任何「正在创建会话」的写入点；硬加一张必填接缝只会得到
+    /// 「宿主注入恒空表、非空档全靠夹具」的类型面孤岛（§389／§356）。
+    /// 消息本身逐字照抄上游 —— 上游两个来源共用同一句 throw，所以第一半
+    /// 命中时文案完全一致；形状差见 `N022`。
+    /// </para>
+    /// <para>
+    /// 顺序是 **initialized → shuttingDown → 目录 → fail-loud**：两道门仍先赢，
+    /// 未初始化／shutdown 之后都不查目录（§393／§398 的既有断言逐字不改）。
+    /// 在场抛上游逐字消息；缺席**照旧** `NotSupportedException`，绝不返回 `{}`
+    /// 冒充恢复完成 —— 上游随后还要 `openSession(sessionId, true)`，那仍是 `N016` 的 `gap`。
+    /// </para>
+    /// <para>
+    /// ⚠️ 与 §400 的 `wait` **方向相反**：同一张会话目录，`wait` 查到缺席就拒绝、
+    /// 在场才继续；`resume` 查到在场就拒绝、缺席才继续。`SdkResumeSessionTests`
+    /// 用两档各自跑完的同一台 server 把这对相反后果钉住。
+    /// </para>
+    /// </remarks>
+    public Task<JsonNode?> SessionResumeAsync(string sessionId)
     {
         RequireInitialized();
         RequireNotShuttingDown();
+        if (_sessions.Has(sessionId))
+        {
+            throw new InvalidOperationException(
+                "SDK session is already open or opening: " + sessionId);
+        }
         throw new NotSupportedException("session/resume handler is not implemented (N016)");
     }
 

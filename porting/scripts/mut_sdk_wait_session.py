@@ -65,6 +65,11 @@ TESTS = {
     "T51": "SdkWaitSessionTests.AKnownSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult",
     "T52": "SdkWaitSessionTests.WaitIsStillExemptFromTheShutdownGateButTheLookupStillRuns",
     "T53": "SdkWaitSessionTests.TheHostEntryWiresTheRegistryBackedDirectory",
+    # 【§401】SdkResumeSessionTests 四条（31 → 35）。
+    "T54": "SdkResumeSessionTests.AKnownSessionIsRejectedWithTheUpstreamAlreadyOpenMessage",
+    "T55": "SdkResumeSessionTests.AnAbsentSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult",
+    "T56": "SdkResumeSessionTests.ResumeAndWaitReadTheSameDirectoryInOppositeDirections",
+    "T57": "SdkResumeSessionTests.TheHostEntryWiresTheRegistryBackedDirectoryForResume",
 }
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -80,7 +85,7 @@ REGISTRY_LOOKUP = """        return _ctx.Get<AgentRegistry>(AgentRegistry.Servic
             ?.Get(new SessionId(sessionId)) is not null;"""
 HOST_WIRING = "            new AgentRegistrySessionDirectory(ctx),"
 
-ALL_NEW = {"T50", "T51", "T52", "T53"}
+ALL_NEW = {"T50", "T51", "T52", "T53", "T56", "T57"}
 
 # (label, file_key, anchor, replacement, expected)
 MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
@@ -103,7 +108,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M3", "handler",
         "if (!_sessions.Has(_))",
         'if (!_sessions.Has("other"))',
-        {"T50", "T51"},
+        {"T50", "T51", "T56"},
     ),
     (
         # M4 把准入挪到 initialized 闸门之前：只有 T50 读「未初始化档先抛」。
@@ -117,7 +122,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M5", "directory",
         REGISTRY_LOOKUP,
         "        _ = sessionId;\n        return true;",
-        {"T53"},
+        {"T53", "T57"},
     ),
     (
         # M6 生产目录在 `agents` 服务缺席时抛，而不是返回 false。
@@ -134,7 +139,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M7", "server",
         HOST_WIRING,
         "            null!,",
-        {"T40", "T41", "T42", "T43", "T44", "T45", "T53"},
+        {"T40", "T41", "T42", "T43", "T44", "T45", "T53", "T57"},
     ),
 ]
 
@@ -218,7 +223,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 31" in restore_output
+        and "Total: 35" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

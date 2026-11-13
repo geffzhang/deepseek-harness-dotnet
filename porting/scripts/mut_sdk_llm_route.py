@@ -61,6 +61,11 @@ TESTS = {
     "T51": "SdkWaitSessionTests.AKnownSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult",
     "T52": "SdkWaitSessionTests.WaitIsStillExemptFromTheShutdownGateButTheLookupStillRuns",
     "T53": "SdkWaitSessionTests.TheHostEntryWiresTheRegistryBackedDirectory",
+    # 【§401】SdkResumeSessionTests 四条（31 → 35）。
+    "T54": "SdkResumeSessionTests.AKnownSessionIsRejectedWithTheUpstreamAlreadyOpenMessage",
+    "T55": "SdkResumeSessionTests.AnAbsentSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult",
+    "T56": "SdkResumeSessionTests.ResumeAndWaitReadTheSameDirectoryInOppositeDirections",
+    "T57": "SdkResumeSessionTests.TheHostEntryWiresTheRegistryBackedDirectoryForResume",
 }
 # ⚠️ 【§398】TESTS 扩到 27 条（SdkShutdownGateTests 四条），还原基线
 # `Total: 23` → `Total: 27`；新增判据带来的稳定 collateral 按 §198 逐条点名。
@@ -97,7 +102,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M2", "validator",
         HAS_ADAPTER_RETURN,
         "        _ = llm;\n        return false;",
-        ALL_NEW | {"T53"},
+        ALL_NEW | {"T53", "T57"},
     ),
     (
         # M3 丢掉 effort 映射（改成恒定的 low）：不支持的档位不再被 LlmRuntime 拒（窄）。
@@ -120,7 +125,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M5", "validator",
         "            Provider = route.Provider,",
         '            Provider = "other",',
-        ALL_NEW | {"T53"},
+        ALL_NEW | {"T53", "T57"},
     ),
     (
         # M6 把 model 写死（宽）：适配器逐位记录与两条逐字消息一起红。
@@ -157,7 +162,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M9", "server",
         "            new SdkLlmRouteValidator(ctx),",
         "            null!,",
-        ALL_NEW | {"T53"},
+        ALL_NEW | {"T53", "T57"},
     ),
 ]
 
@@ -241,7 +246,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 31" in restore_output
+        and "Total: 35" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:
