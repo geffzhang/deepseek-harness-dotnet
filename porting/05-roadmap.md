@@ -47266,3 +47266,94 @@ initialization is pending」用挂住的 `resolveModel()` 造情形，判 pendin
   另一条是 `C083` 的 `fs` 服务定义面，但仍要等 `attachments.fileHostPath`
   有真实消费者；`:1113` 的单格留作将来找齐同族两格再落。
   不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`。
+
+
+
+## §414 `!!js` 族换族探针：三格候选全被判重或无落差（2026-11-14，用户「继续」）
+
+**选片**：按 §413 下轮主推荐，从 B5 服务层**换族**到 `Dsh.Config` 的
+`C047`／`C059` `!!js` 族，逐格量三格候选能否「只靠现有 `Dsh.Config` 接缝就能成族」。
+`src`／`test` **0 改动**、零新增判据、零新增差异号、不跑变异、不跑整份重跑；
+只用第 270 次正式读数 `dsh-tests-270b.log` 做只读机检。
+
+**① 三格候选逐格判重（判据单位＝观察点）**：
+- **普通插件行 vs Group 行的不同后果**：上游 `internal/config` 插值钩子对普通行求值、
+  对树载体（group/include）跳过，理由是「组的 config 里装的是别人的配置行」。
+  本仓 `C059` 明记**整条钩子没接**，`JsExpression` 在
+  `YamlConfig.cs:234`／`JsonConfig.cs:157`／`EntryDocument.cs:282`／
+  `ProfileContext.cs:355` 四处都只是**数据搬运、没有求值器** ⇒ 两行都原样保留，
+  **没有落差**。落判据会成「结构恒真」；§198 说的是「结构恒真 ≠ 没得判」，
+  但这一刻确实挑不出有牙齿的等价后果（对照 §408 的 TCS 闸门同款判断）。
+- **写回保留字面量**：`test/Dsh.Config.Tests/ConfigDumpTests.cs:47`
+  `ComposesOverlayLayersInOrderPrintsExpressionsVerbatimAndLabelsEachSection`
+  已经走 `YamlConfig.Load` → dump → 再解析的**真入口**，`:87` 用
+  `Assert.IsType<JsExpression>(...)` 钉住、`:92` 逐字写明
+  「未求值：表达式文本原样往返成 `!!js` 标量」；
+  `YamlConfig.cs:422` 写回按同一个 `!!js` tag 还原标量；
+  JSON 侧 `test/Dsh.Config.Tests/JsonConfigTests.cs:113` 已钉
+  `"__jsExpr": "ctx.port ?? 3080"` 的写回，
+  `YamlConfigTests.cs:112` 已钉解析侧 ⇒ **已判过**，不重报。
+- **未知表达式 fail-loud 不吞错**：`test/Dsh.Loader.Tests/EntryUpdateTests.cs` 的
+  `Disabled_WhenTheFlagIsAnExpression_ShouldRefuseInsteadOfGuessing` 与
+  `test/Dsh.Boot.Host.Tests/BootTreeTests.cs:65` 的
+  `disabled: !!js "JSON.parse('invalid')"` 已判；
+  `IncludeInspectionTests.cs:203-260`（不求值／惰性表示逐格）、
+  `ConfigSchemaCollectionTests.cs:127/:319`、`SchemaProjectorTests.cs:407-764`
+  （`__jsExpr` schema 接受面）、`ConfigSchemaDocumentTests.cs:668-674`（诊断文案）
+  也已把「不求值」钉过 ⇒ **已判过**。
+
+⇒ 三格要么没有落差、要么判重，**三条独立观察点凑不成，按 §198 换族**。
+
+**② 按 §198 回头重判 `C264`（换族第二个候选）**：§397 记的
+「§369 那次收口只落在声明 + 测试真入口、生产装配仍零消费者」这句
+在 §404–§413 之后**仍准确**：`src/Dsh.AgentLoop/AgentLoop.cs:70` 的
+`AgentLoop.Plugin` 只把 `AgentLoopConfigSchema.Parse(config)` 提供成配置服务，
+`test/Dsh.AgentLoop.Tests/AgentLoopConfigLoadTests.cs` 已有 4 条真入口判据
+（坏配置装载期被拒＋合法档正对照、缺省 10／显式 4 两档逐位、agents 身份逐位、
+旧构造不回退）；余下的是上游 `ctx.plugin(AgentLoop, config)` 由 Cordis 解析
+六个 `static inject` 依赖的**依赖注入形状差硬缺口**，不是行为判据欠账。
+⇒ 补判据只会重复报数，要闭合必须改装配，属独立议题，本片不硬接。
+
+**③ 只读机检**：`compare_baseline_196.py /tmp/dsh-tests-270b.log` **49 格逐位一致**，
+`6285` / 5 / 0（总 `6290`）；`diff_register.py check` **418 条**／硬错误 0
+（21 `gap`／374 `accepted`／23 `resolved`）。
+⚠️ 按 §383「读数未变不堆时点快照」：`11-test-baseline.md` **0 改动**，
+`03-acceptance.md` 只换当前阶段标题，不新增「§414 当前实测」块。
+
+**账本**：`C047`／`C059`／`C264` 各追加【§414 复核】固化判重证据，
+**status 一条不改**、`02-differences.md` 由 `render` 刷新三条判词；
+`03-acceptance.md` 换标题；`05-roadmap.md` 追加 §414；`11-test-baseline.md` 0 改动；
+记忆与当日日记刷写。差异账仍 **418 条**、硬错误 0。
+
+⚠️ **本片判据沉淀**：
+① **换族到「老 gap」时先查已有判据文件，别只看差异账的 `decision`**：
+   `C047` 的文字说「配置值里原样保留」，但 `ConfigDumpTests` 早已把
+   YAML／JSON 两侧往返逐字钉成真入口判据 ⇒ 文字看起来是空格，判据面其实已铺满。
+② **「上游有互补行为」不等于「本仓有落差」**：上游插值钩子对普通行求值、
+   对树载体跳过；本仓整条钩子没接时两行同形，硬落「两档对比」会得到平凡绿。
+③ **「假收口」族的余下缺口要分清是「行为判据」还是「装配形状」**：
+   `C264` 的 4 条真入口已把可观察的一半钉完，余下是依赖注入，
+   补判据是重复报数，改装配才是另一片。
+④ **连续只读片要如实标注**：§409／§410／§413／§414 四片只读/探针之后，
+   下一片应尽量挑一条有生产改动可做的线，别再靠探针空转。
+
+⚠️ 余账（如实）：`ensure` 存在性检查／恢复＋`fs.resolve/stat/processPath` 服务、
+`working-directory` 消息源、`set` 业务实现＋串行器、`IWorkingDirectorySeam` 接线、
+装配期钩子、`admission.spec.ts` 4 次执行、`tool-working-directory` 工具声明、
+`SessionRecord`／`sessionCreations`／`openSession`、`createUserMessage`／`followup`、
+§398 四层缺口、`N016` 余 handler 与余 3 条事件订阅、`turn/end` 清 `record.failure`、
+`subagent.finished`／`SubagentStopReason`、动态装载（`C229`／`C220`）、
+`AttachmentStore`、`subagents`、`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、
+`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`、
+`C239` 永久 `accepted`、`C193` B4 argv 等；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：`!!js` 与 `C264` 两族至此逐格量到底，只读/探针片已连做多片，
+  再堆同类价值递减。主推荐**换到一条有生产改动可做的落码线**：
+  先做定向探针量 `packages/sdk/server/tests/plugin-apply.spec.ts`（16,845 字节）
+  里尚未逐格量过的判据，找「只靠 §411／§412 刚打开的
+  `ISdkNotificationSink` ＋ `SessionStore` 事件就能成族」的三格
+  （例如 `session/event` 通知与插件应用顺序的组合、重复事件订阅不叠加、
+  卸载后两种通知同时停止）；⚠️ 必须先找到生产消费者，
+  凑不成三条独立观察点就按 §198 换到 `shutdown.spec.ts`／`wait.spec.ts` 的
+  teardown 后果族。另一条是 `C083` 的 `fs` 服务定义面，
+  但仍要等 `attachments.fileHostPath` 有真实消费者。
+  不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`。
