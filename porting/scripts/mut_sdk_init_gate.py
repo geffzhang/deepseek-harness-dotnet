@@ -62,6 +62,10 @@ TESTS = {
     "T47": "SdkShutdownGateTests.TheInitializationGateStillWinsOverTheShutdownGate",
     "T48": "SdkShutdownGateTests.InitializeRemainsAvailableAfterShutdownWhileTheFourMethodsDoNot",
     "T49": "SdkShutdownGateTests.ASecondServerIsUnaffectedByAnotherOnesShutdown",
+    "T50": "SdkWaitSessionTests.AnUnknownSessionIsRejectedWithTheUpstreamMessage",
+    "T51": "SdkWaitSessionTests.AKnownSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult",
+    "T52": "SdkWaitSessionTests.WaitIsStillExemptFromTheShutdownGateButTheLookupStillRuns",
+    "T53": "SdkWaitSessionTests.TheHostEntryWiresTheRegistryBackedDirectory",
 }
 # ⚠️ 【§395】TESTS 扩到 17 条（SdkInitializeRouteTests 五条），
 # 还原基线 `Total: 12` → `Total: 17`；新增判据带来的稳定 collateral
@@ -70,6 +74,8 @@ TESTS = {
 # `Total: 17` → `Total: 23`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 # ⚠️ 【§398】TESTS 扩到 27 条（SdkShutdownGateTests 四条），还原基线
 # `Total: 23` → `Total: 27`；新增判据带来的稳定 collateral 按 §198 逐条点名。
+# ⚠️ 【§400】TESTS 扩到 31 条（SdkWaitSessionTests 四条），还原基线
+# `Total: 27` → `Total: 31`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -81,9 +87,14 @@ GATE_BODY = """    private void RequireInitialized()
         }
     }"""
 
+# ⚠️ 【§400】wait 现在先查会话目录，锚点随新块体重写。
 WAIT_BODY = """    public Task<JsonNode?> SessionWaitAsync(string _)
     {
         RequireInitialized();
+        if (!_sessions.Has(_))
+        {
+            throw new InvalidOperationException("unknown SDK session: " + _);
+        }
         throw new NotSupportedException("session/wait handler is not implemented (N016)");
     }"""
 
@@ -101,7 +112,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M1",
         'throw new InvalidOperationException("SDK server is not initialized");',
         'throw new InvalidOperationException("SDK server is not ready");',
-        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45", "T47"},
+        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45", "T47", "T50"},
     ),
     (
         # M2 整段废掉闸门：未初始化档五格变成 not implemented。
@@ -114,7 +125,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     {
         // MUTATION: gate disabled.
     }""",
-        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45", "T47"},
+        {"T27", "T29", "T33", "T37", "T41", "T42", "T43", "T44", "T45", "T47", "T50"},
     ),
     (
         # M3 顺手给 shutdown 补一道闸门：上游 shutdown() 明确没有门，
@@ -135,9 +146,13 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         WAIT_BODY,
         """    public Task<JsonNode?> SessionWaitAsync(string _)
     {
+        if (!_sessions.Has(_))
+        {
+            throw new InvalidOperationException("unknown SDK session: " + _);
+        }
         throw new NotSupportedException("session/wait handler is not implemented (N016)");
     }""",
-        {"T27", "T29"},
+        {"T27", "T29", "T50"},
     ),
     (
         # M5 让守卫有副作用（写脏 Route）：只有 T27 的「守卫不写状态」会红。
@@ -161,7 +176,8 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "        if (!Initialized)",
         "        if (Initialized)",
         {"T26", "T27", "T28", "T29", "T30", "T31", "T32", "T33", "T34", "T37",
-         "T41", "T42", "T43", "T44", "T45", "T46", "T47", "T48", "T49"},
+         "T41", "T42", "T43", "T44", "T45", "T46", "T47", "T48", "T49",
+         "T50", "T51", "T52", "T53"},
     ),
 ]
 
@@ -251,7 +267,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 27" in restore_output
+        and "Total: 31" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

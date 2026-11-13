@@ -1,0 +1,182 @@
+using System.Text.Json.Nodes;
+using Dsh.AgentLoop;
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Llm;
+using Dsh.Sdk.Protocol;
+
+namespace Dsh.Sdk.Tests;
+
+/// <summary>
+/// §400：上游 `packages/sdk/server/src/server.ts:242-243` 的
+/// `const rec = this.sessions.get(params.sessionId)` →
+/// `if (rec === undefined) throw new Error('unknown SDK session: ' + params.sessionId)`，
+/// 判据见 `server.spec.ts:154`／`:174`。
+/// </summary>
+/// <remarks>
+/// <para>
+/// ⚠️ **结构恒真的破法**：表恒空时只判「找不到」会让裸夹具也绿。所以本片用
+/// <see cref="SdkSessionDirectoryStub"/> 把**未知／已知两档各自跑完并对比**，
+/// 再配独立世界正对照；`unknown SDK session` 与 `is not implemented (N016)` 方向必须相反。
+/// </para>
+/// <para>
+/// ⚠️ **不造完整 `IAgent` 替身**（§198「换落点不补夹具」）：`AgentRegistry.Register`
+/// 会走 `AnnounceAsync`，需要一整套 `IAgent` 成员。生产目录的「已知会话」档改由
+/// 注入的 stub 覆盖；生产实现 <see cref="AgentRegistrySessionDirectory"/> 由
+/// <see cref="SdkServer.CreateHandlers(Dsh.Cordis.Context, ISdkImageStore?)"/> 装配，
+/// T53 走那个真入口钉住它没被跳过。
+/// </para>
+/// <para>
+/// ⚠️ **绝不返回 `{}` 冒充 `wait` 完成**：上游随后还要 `agent.whenIdle()` 与
+/// `subagents.waitForChildren`，那些仍是 `N016` 的 `gap`；在场档照旧 fail-loud。
+/// 期望值只抄上游字面量整句，不引用生产常量。
+/// </para>
+/// </remarks>
+public sealed class SdkWaitSessionTests
+{
+    private const string UnknownSession = "unknown SDK session: s";
+    private const string WaitNotImplemented = "session/wait handler is not implemented (N016)";
+    private const string NotInitialized = "SDK server is not initialized";
+    private const string ShuttingDown = "SDK server is shutting down";
+    private const string ShutdownNotImplemented = "shutdown handler is not implemented (N016)";
+    private const string ServerInfoJson =
+        "{\"serverInfo\":{\"name\":\"deepseek-harness-sdk-runtime\",\"version\":\"0.0.1\"}}";
+
+    private static JsonObject Baseline() =>
+        new() { ["cwd"] = ".", ["provider"] = "mock", ["model"] = "mock" };
+
+    private static JsonObject Wait() => new() { ["sessionId"] = "s" };
+
+    private static void Wire(Pair pair, ISdkRequestHandlers handler)
+    {
+        var dispatcher = new SdkRequestDispatcher(handler);
+        pair.A.OnRequest((method, parameters) => dispatcher.HandleAsync(method, parameters));
+        pair.Start();
+    }
+
+    private static async Task<string> FailureAsync(Pair pair, string method, JsonObject? parameters)
+    {
+        var failure = await Assert.ThrowsAsync<JsonRpcResponseError>(
+            () => pair.B.RequestAsync(method, parameters));
+        Assert.Equal(-32603, failure.Code);
+        return failure.Message;
+    }
+
+    private static async Task<string> SuccessAsync(Pair pair) =>
+        (await pair.B.RequestAsync("initialize", Baseline()))?.ToJsonString()
+        ?? throw new InvalidOperationException("initialize returned no result");
+
+    /// <summary>一条已接好线、且成功握手过的世界。</summary>
+    private static async Task<(Pair Pair, SdkSessionDirectoryStub Sessions)> ReadyAsync(bool present)
+    {
+        var pair = Pair.Create();
+        var sessions = new SdkSessionDirectoryStub { Present = present };
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), sessions);
+        Wire(pair, handler);
+        Assert.Equal(ServerInfoJson, await SuccessAsync(pair));
+        return (pair, sessions);
+    }
+
+    /// <summary>只让 `ResolveCallConfigAsync` 有一条可解析路由；不会被真的流调用。</summary>
+    private sealed class MinimalAdapter : LlmAdapter
+    {
+        public override IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options) =>
+            throw new NotSupportedException("unreachable");
+    }
+
+    [Fact]
+    public async Task AnUnknownSessionIsRejectedWithTheUpstreamMessage()
+    {
+        var pair = Pair.Create();
+        var sessions = new SdkSessionDirectoryStub { Present = false };
+        var handler = new SdkInitializeHandler(new NoopRouteValidator(), sessions);
+        Wire(pair, handler);
+
+        // 闸门必须先赢：未 initialize 时不会去查目录。
+        Assert.Equal(NotInitialized, await FailureAsync(pair, "session/wait", Wait()));
+        Assert.Empty(sessions.Calls);
+
+        Assert.Equal(ServerInfoJson, await SuccessAsync(pair));
+        Assert.Equal(UnknownSession, await FailureAsync(pair, "session/wait", Wait()));
+        Assert.Equal(["s"], sessions.Calls);
+
+        // 正对照：把同一台 server 的目录翻成「在场」，方向立刻反转到 fail-loud，
+        // 而不是「整条 wait 被废掉」。
+        sessions.Present = true;
+        Assert.Equal(WaitNotImplemented, await FailureAsync(pair, "session/wait", Wait()));
+        Assert.Equal(["s", "s"], sessions.Calls);
+        pair.Close();
+    }
+
+    [Fact]
+    public async Task AKnownSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult()
+    {
+        var (known, sessions) = await ReadyAsync(present: true);
+
+        // 不是 `unknown SDK session`，也不是静默返回 `{}`。
+        Assert.Equal(WaitNotImplemented, await FailureAsync(known, "session/wait", Wait()));
+        Assert.Equal(["s"], sessions.Calls);
+
+        // 独立世界正对照：另一台目录里没有这条会话的 server 仍走上游逐字消息。
+        var (unknown, _) = await ReadyAsync(present: false);
+        Assert.Equal(UnknownSession, await FailureAsync(unknown, "session/wait", Wait()));
+
+        known.Close();
+        unknown.Close();
+    }
+
+    [Fact]
+    public async Task WaitIsStillExemptFromTheShutdownGateButTheLookupStillRuns()
+    {
+        // §398 的例外：wait 没有 shuttingDown 门；本片新增的准入也不能被它抢先。
+        var (absent, _) = await ReadyAsync(present: false);
+        Assert.Equal(
+            ShutdownNotImplemented,
+            await FailureAsync(absent, "shutdown", new JsonObject()));
+        Assert.Equal(UnknownSession, await FailureAsync(absent, "session/wait", Wait()));
+
+        var (present, _) = await ReadyAsync(present: true);
+        Assert.Equal(
+            ShutdownNotImplemented,
+            await FailureAsync(present, "shutdown", new JsonObject()));
+        Assert.Equal(WaitNotImplemented, await FailureAsync(present, "session/wait", Wait()));
+
+        // 对照：§398 那四个有门的方法在 shutdown 之后仍走 `shutting down`。
+        Assert.Equal(
+            ShuttingDown,
+            await FailureAsync(present, "session/resume", new JsonObject { ["sessionId"] = "s" }));
+
+        absent.Close();
+        present.Close();
+    }
+
+    [Fact]
+    public async Task TheHostEntryWiresTheRegistryBackedDirectory()
+    {
+        // 宿主装配根：SdkServer.CreateHandlers 必须注入真目录，而不是跳过 wait 的准入。
+        var ctx = new Context();
+        var llm = new LlmRuntime(ctx);
+        llm.RegisterAdapter(["mock"], new MinimalAdapter());
+        _ = new AgentRegistry(ctx);
+
+        var bare = new Context();
+        var bareDirectory = new AgentRegistrySessionDirectory(bare);
+        Assert.False(bareDirectory.Has("s")); // 服务缺席时返回 false、不抛
+        Assert.False(new AgentRegistrySessionDirectory(ctx).Has("s")); // 服务在场但表为空
+
+        var pair = Pair.Create();
+        Wire(pair, SdkServer.CreateHandlers(ctx));
+        Assert.Equal(ServerInfoJson, await SuccessAsync(pair));
+        Assert.Equal(UnknownSession, await FailureAsync(pair, "session/wait", Wait()));
+
+        // 正对照：直接构造 handler、注入「在场」替身 ⇒ 走 fail-loud，
+        // 证明上面那条 `unknown` 是宿主目录真的接上了，不是所有 wait 都恒抛同一句。
+        var (known, _) = await ReadyAsync(present: true);
+        Assert.Equal(WaitNotImplemented, await FailureAsync(known, "session/wait", Wait()));
+
+        pair.Close();
+        known.Close();
+        await ctx.Fiber.DisposeAsync();
+        await bare.Fiber.DisposeAsync();
+    }
+}

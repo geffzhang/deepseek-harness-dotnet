@@ -58,11 +58,17 @@ TESTS = {
     "T47": "SdkShutdownGateTests.TheInitializationGateStillWinsOverTheShutdownGate",
     "T48": "SdkShutdownGateTests.InitializeRemainsAvailableAfterShutdownWhileTheFourMethodsDoNot",
     "T49": "SdkShutdownGateTests.ASecondServerIsUnaffectedByAnotherOnesShutdown",
+    "T50": "SdkWaitSessionTests.AnUnknownSessionIsRejectedWithTheUpstreamMessage",
+    "T51": "SdkWaitSessionTests.AKnownSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult",
+    "T52": "SdkWaitSessionTests.WaitIsStillExemptFromTheShutdownGateButTheLookupStillRuns",
+    "T53": "SdkWaitSessionTests.TheHostEntryWiresTheRegistryBackedDirectory",
 }
 # ⚠️ 【§396】TESTS 扩到 23 条（SdkLlmRouteTests 六条），还原基线
 # `Total: 17` → `Total: 23`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 # ⚠️ 【§398】TESTS 扩到 27 条（SdkShutdownGateTests 四条），还原基线
 # `Total: 23` → `Total: 27`；新增判据带来的稳定 collateral 按 §198 逐条点名。
+# ⚠️ 【§400】TESTS 扩到 31 条（SdkWaitSessionTests 四条），还原基线
+# `Total: 27` → `Total: 31`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -247,7 +253,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 27" in restore_output
+        and "Total: 31" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

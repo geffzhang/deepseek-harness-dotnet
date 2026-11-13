@@ -45897,3 +45897,103 @@ M4／M6／M7 逐格漏门各红两格；M9 让 shutdown 返回 `{}` 会连既有
   **不要**造完整 `IAgent` 替身。备选 `N006` AOT 真发布构建验证片（先量 MSVC `vcvarsall.bat`
   与最小 exe 宿主两道门）或 `Dsh.Acp` 工程开工。
   不要回 inbox／`C239`／`C251`；`C264` 生产装配点仍要等 B4 配置输入。
+
+
+## §400 `session/wait` 的 unknown SDK session 准入半边（2026-11-13，用户「继续」）
+
+**选片**：按 §399 铺好的路。§399 已把 21 条 `gap` 时点句全数收口，并明确写出
+「表恒空时只判『找不到』是结构恒真」这个破法：**未知／已知两档各自跑完并对比**
+＋独立世界正对照，且测试侧用 recording 接缝替身、**不造完整 `IAgent`**。
+
+**探针**：① `src` 全仓零工程引用 `Dsh.Sdk.csproj` ⇒ 给 `Dsh.Sdk` 加
+`Dsh.AgentLoop`／`Dsh.Session` 两条引用**无循环**；`Dsh.AgentLoop` 只依赖
+`Dsh.Ai`／`Dsh.Schema`／`Dsh.Session*`／`Dsh.SystemPrompt`／`Dsh.Tools`，不带 MAF；
+`Dsh.Architecture.Tests` 装载集合本就含这两个工程，`ReferenceIndependenceTests`
+只禁六个参考项目 ⇒ 护栏不受影响。
+② 上游 `:243` 逐字 `unknown SDK session: ${params.sessionId}`，
+`server.spec.ts:154`／`:174` 有判据。
+③ `AgentRegistry.Register(IAgent)` 会走 `AnnounceAsync`，要完整 `IAgent` 替身 ⇒
+确认「已知」档只能由注入接缝造，生产目录只负责接线。
+④ 既有 27 条判据里 `wait` 都期望 `session/wait handler is not implemented (N016)` ⇒
+新准入会抢在断言之前；用 `SdkSessionDirectoryStub { Present = true }` 把它们固定在
+「已知会话」这一档，断言逐字不改。
+
+**落码（`src/Dsh.Sdk`，零新建工程，`slnx` 仍 97）**：
+- 新建 `SdkSessionDirectory.cs`：必填接缝 `ISdkSessionDirectory.Has(string)` +
+  生产实现 `AgentRegistrySessionDirectory`（当场 `ctx.Get<AgentRegistry>(ServiceName)
+  ?.Get(new SessionId(sessionId)) is not null`；服务缺席返回 `false` 且不抛）。
+  ⚠️ 不另造平行表：上游 `assertLiveAgent` 查的也是 `ctx.agents.get(...)`。
+- `SdkServer.CreateHandlers` 改成多行装配，注入 `SdkLlmRouteValidator` ＋
+  `AgentRegistrySessionDirectory`；`SdkInitializeHandler` 的构造加**必填**第二参数
+  `ISdkSessionDirectory`（`ArgumentNullException.ThrowIfNull`），第三个仍是可选
+  `imageStore`。22 处既有构造补 stub、断言逐字未改。
+- `SessionWaitAsync` 在 `RequireInitialized()` 之后查目录，缺席抛上游逐字消息、
+  在场**照旧 `NotSupportedException` fail-loud**（绝不返回 `{}`）；
+  `wait` 仍**不**调 §398 的 `RequireNotShuttingDown()`。
+
+**判据（`SdkWaitSessionTests.cs` 4 条，27 → 31）**，全走帧层真入口：
+- T50 未知档逐字 `unknown SDK session: s` + 闸门顺序（未初始化档不查目录）+ stub 逐位记录 +
+  把同一台 server 的 `Present` 翻成 `true` 后方向反转到 fail-loud（正对照）。
+- T51 已知档走 `NotImplemented`、不返回 `{}`，配独立世界（另一台 `Present=false`）正对照。
+- T52 §398 例外仍成立：shutdown 之后 `wait` 查目录（两档分别 `unknown` / `NotImplemented`），
+  四个有门方法里的 `resume` 仍走 `SDK server is shutting down`。
+- T53 宿主真入口：真 `Context` + `LlmRuntime` + 最小适配器 + `AgentRegistry`（空表），
+  走 `SdkServer.CreateHandlers(ctx)` → `initialize` → `wait` 得逐字 `unknown`；
+  另判生产目录在「无 `agents` 服务」与「服务在场但表为空」两档都返回 `false` 不抛。
+
+⚠️ **结构恒真的破法**：既有 27 条判据用 `Present = true` 固定一档，
+新判据用 stub 造两档并逐位对比；T53 用真实宿主装配根证明生产目录没被跳过。
+「整条 `wait` 被废掉」与「所有 `wait` 都恒抛 `unknown`」都会红。
+
+**变异**：新建 `mut_sdk_wait_session.py` 7 条跨三生产文件
+（`SdkInitializeHandler.cs` / `SdkSessionDirectory.cs` / `SdkServer.cs`，`finally` 整表还原）：
+M3（查错 id）只红 T50+T51、M4（准入挪到闸门之前）只红 T50、
+M5（生产目录恒 true）与 M6（服务缺席时抛）只红 T53 是窄证据；
+M7（宿主装配根传 `null!`）连六条 §396 真入口判据一起红，按 §198 点名补 expected。
+⚠️ **新增判据第七次顶出旧脚本**：六部既有脚本 `TESTS` 扩到 31、`Total: 27` → `Total: 31`；
+`mut_sdk_init_gate.py`／`mut_sdk_shutdown_gate.py` 的 `WAIT_BODY` 锚点因 `wait` 块体改写而随行；
+`mut_sdk_llm_route.py` M9 的 `CreateHandlers` 单行锚点改成多行后收窄到注入那一行。
+首轮若干处按实测收 expected（详见当日日记）。⚠️ 新脚本 M1 的 `_ = _sessions;` 撞
+`CS0029`（`wait` 形参名 `_` 是 `string`，不能把 `ISdkSessionDirectory` 赋给它），
+按 §198 换成等价窄落点 `GC.KeepAlive(_sessions);` 后复跑
+`RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`（正式日志 `mut400_mut_sdk_wait_session.log`，
+首轮 `BUILD-FAIL` 留 `mut400a_mut_sdk_wait_session.log`）。这是继 §396 `CS0219`、
+§398 `CS0649` 之后第三次「变异片段自己撞编译诊断」。
+
+**第 262 次整份**：GA SDK 全量冷构建 **0 警告 0 错误**；
+首跑即全绿 `dsh-tests-262.log` 50 行：**48 工程 `6244` / 5 / 0（总 `6249`）**，
+与 `261` 逐格 `changed count 1`（`Dsh.Sdk.Tests` 27 → 31），其余 47 格逐位保持，
+**无 C294 偶发**。`diff_register.py check` 411 条／硬错误 0。
+
+**账本**：新增 **`N021` `accepted`**（`wait` 准入形状差）⇒ 差异账 **411 条**
+（21 `gap`／367 `accepted`／23 `resolved`）；`N016` 追加【§400 复核】并**保持 `gap`**；
+`11-test-baseline.md` 加 31/0 行 + 第 262 次记录；`03-acceptance.md` 换标题 +
+新增「§400 当前实测」块；记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **表恒空的结构恒真用「两档各自跑完」破**，而不是硬造完整 `IAgent` 替身（§198「换落点不补夹具」）；
+② **接缝必填、无缺省跳过**（§396 纪律延续），宿主装配根是唯一真实消费者；
+③ **生产目录要有真入口判据**：T53 走 `SdkServer.CreateHandlers` 真入口，
+   否则「接线」只是代码里的一行、没人钉；
+④ **新准入不能抢在既有断言之前**：把既有 27 条固定在「已知会话」档，
+   断言逐字不改、只补构造参数；
+⑤ **「只有这一遍才走的后果」跨片保持**：§398 的四格门与 `wait` 例外，
+   §400 的准入与 `wait` 例外要在同一条判据（T52）里同时钉住；
+⑥ **加工程引用前先核循环与护栏**：`src` 零引用 `Dsh.Sdk` + `Dsh.AgentLoop` 不带 MAF +
+   装载集合已含目标工程，三条合起来才成立；
+⑦ **变异脚本的锚点会随「表达式体 → 多行块体」失效**，按新块体重写而非放宽锚点。
+
+⚠️ 余账（如实）：`N016` 余 6 个 handler 业务实现（含 `wait` 的 `whenIdle`／
+`subagents.waitForChildren`）、投影结果与投递（§398 四层缺口）、
+`ctx.plugin(LlmDeepSeek)` 动态装载、`AttachmentStore` 本体、`subagents` 服务与
+`SubagentStopReason`、`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、
+`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`、
+`C239` 永久 `accepted`、`C193` B4 argv、i18n／toJSON、Boot.cs 三个输入、
+终端实机编码验证、语法级禁裸 ToString 扫描、跨边界降级记录、B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐 **`session/resume` 的「already open or opening」准入半边**——
+  上游 `:226-230` 逐字 `SDK session is already open or opening: <id>`，
+  可复用刚落地的 `ISdkSessionDirectory` 再加一个「opening 集合」状态；
+  ⚠️ 仍要先解决「集合非空」的正对照（`resume` 自身仍 fail-loud ⇒ 别造半截状态），
+  按 §198 先探针再定形态。备选 **`N006` AOT 真发布构建验证片**
+  （先量 MSVC `vcvarsall.bat` 与最小 exe 宿主两道门）或 `Dsh.Acp` 工程开工。
+  不要回 inbox／`C239`／`C251`；`C264` 生产装配点仍要等 B4 配置输入。

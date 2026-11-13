@@ -61,6 +61,28 @@ internal sealed class NoopRouteValidator : ISdkRouteValidator
     public Task ValidateAsync(SdkInitializeRoute route) => Task.CompletedTask;
 }
 
+/// <summary>
+/// §400：会话目录改成必填之后，既有 27 条判据用的「会话恒在场」替身。
+/// ⚠️ 为什么是 `Present = true`：那些判据本来判的就是「闸门放行后 handler 自己
+/// fail-loud」，让目录恒在场才不会让新准入抢在断言之前；它不是「跳过校验」，
+/// 而是把判据固定在「已知会话」这一档。两档对比与宿主真实现由
+/// `SdkWaitSessionTests` 另落，不在这里虚增报数。
+/// </summary>
+internal sealed class SdkSessionDirectoryStub : ISdkSessionDirectory
+{
+    /// <summary>这条会话在不在表里；缺省在场。</summary>
+    public bool Present { get; set; } = true;
+
+    /// <summary>每次查过的 sessionId，按调用顺序。</summary>
+    public List<string> Calls { get; } = [];
+
+    public bool Has(string sessionId)
+    {
+        Calls.Add(sessionId);
+        return Present;
+    }
+}
+
 /// <summary>上游 `transportPair()`：两个端点用两条相反的线接起来。</summary>
 internal sealed record Pair(
     JsonRpcLineTransport A,

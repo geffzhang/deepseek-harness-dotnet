@@ -54,7 +54,13 @@ TESTS = {
     "T47": "SdkShutdownGateTests.TheInitializationGateStillWinsOverTheShutdownGate",
     "T48": "SdkShutdownGateTests.InitializeRemainsAvailableAfterShutdownWhileTheFourMethodsDoNot",
     "T49": "SdkShutdownGateTests.ASecondServerIsUnaffectedByAnotherOnesShutdown",
+    "T50": "SdkWaitSessionTests.AnUnknownSessionIsRejectedWithTheUpstreamMessage",
+    "T51": "SdkWaitSessionTests.AKnownSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult",
+    "T52": "SdkWaitSessionTests.WaitIsStillExemptFromTheShutdownGateButTheLookupStillRuns",
+    "T53": "SdkWaitSessionTests.TheHostEntryWiresTheRegistryBackedDirectory",
 }
+# ⚠️ 【§400】TESTS 扩到 31 条（SdkWaitSessionTests 四条），还原基线
+# `Total: 27` → `Total: 31`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -64,7 +70,12 @@ GATE_HELPER = """        if (!Initialized)
         {
             throw new InvalidOperationException("SDK server is not initialized");
         }"""
+# ⚠️ 【§400】wait 现在先查会话目录，锚点随新块体重写。
 WAIT_BODY = """        RequireInitialized();
+        if (!_sessions.Has(_))
+        {
+            throw new InvalidOperationException("unknown SDK session: " + _);
+        }
         throw new NotSupportedException("session/wait handler is not implemented (N016)");"""
 SHUTDOWN_BODY = """    public Task<JsonNode?> ShutdownAsync()
     {
@@ -97,14 +108,14 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M1",
         FLAG,
         "        _shuttingDown = false;",
-        ALL_NEW,
+        ALL_NEW | {"T52"},
     ),
     (
         # M2 改掉上游 :224 / :380 的逐字消息（宽变异）。
         "M2",
         SHUTDOWN_MESSAGE,
         'throw new InvalidOperationException("SDK server is closing");',
-        ALL_NEW,
+        ALL_NEW | {"T52"},
     ),
     (
         # M3 顺手给 wait 补门：上游 :241 明确没有 ⇒ 只有两格读 wait 的判据红。
@@ -112,8 +123,12 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         WAIT_BODY,
         """        RequireInitialized();
         RequireNotShuttingDown();
+        if (!_sessions.Has(_))
+        {
+            throw new InvalidOperationException("unknown SDK session: " + _);
+        }
         throw new NotSupportedException("session/wait handler is not implemented (N016)");""",
-        {"T46", "T48"},
+        {"T46", "T48", "T52"},
     ),
     (
         # M4 漏掉 prompt 那一格。
@@ -129,7 +144,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         RESUME_GATE,
         """        RequireInitialized();
         throw new NotSupportedException("session/resume handler is not implemented (N016)");""",
-        ALL_NEW,
+        ALL_NEW | {"T52"},
     ),
     (
         # M6 漏掉 working-directory get 那一格。
@@ -152,7 +167,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         "M8",
         GATE_HELPER,
         GATE_HELPER + "\n        RequireNotShuttingDown();",
-        {"T46", "T48"},
+        {"T46", "T48", "T52"},
     ),
     (
         # M9 shutdown 静默返回 `{}`：既有四条逐字钉 NotSupportedException 的判据一起红。
@@ -163,7 +178,7 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
         _shuttingDown = true;
         return Task.FromResult<JsonNode?>(new JsonObject());
     }""",
-        {"T26", "T27", "T28", "T29"} | ALL_NEW,
+        {"T26", "T27", "T28", "T29"} | ALL_NEW | {"T52"},
     ),
 ]
 
@@ -245,7 +260,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 27" in restore_output
+        and "Total: 31" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

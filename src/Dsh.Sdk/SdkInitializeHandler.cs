@@ -82,6 +82,17 @@ namespace Dsh.Sdk;
 /// `AgentLoop` 工厂零生产消费者、`prompt` 仍 fail-loud 不能返回 `messageId`），
 /// 按 §356 不硬接，详见 `roadmap §398` 与 `N016`【§398 复核】。
 /// </para>
+/// <para>
+/// ⚠️ **【§400 时效标注】`session/wait` 现在有了第一格准入**：上游 `server.ts:242-243`
+/// 的 `const rec = this.sessions.get(params.sessionId); if (rec === undefined) throw new Error(
+/// 'unknown SDK session: ' + params.sessionId)` 由必填的
+/// <see cref="ISdkSessionDirectory"/> 承接，宿主装配根注入
+/// <see cref="AgentRegistrySessionDirectory"/>（读 `AgentRegistry`，不另造平行表）。
+/// `wait` 在 `RequireInitialized()` 之后查目录，缺席抛逐字消息、在场**照旧 fail-loud**
+/// （绝不返回 `{}` 冒充 `wait` 完成）；`wait` 仍不受 §398 的 `shuttingDown` 门影响。
+/// `whenIdle`／`subagents.waitForChildren` 与其余六个 handler 的业务实现仍是 `N016` 的 `gap`，
+/// 形状差见 `N021`。
+/// </para>
 /// </remarks>
 public sealed class SdkInitializeHandler : ISdkRequestHandlers
 {
@@ -96,20 +107,26 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
 
     private readonly ISdkImageStore? _imageStore;
     private readonly ISdkRouteValidator _routeValidator;
+    private readonly ISdkSessionDirectory _sessions;
 
     /// <summary>
-    /// 注入**必需的**路由校验器与可选的附件存储。校验器缺省不存在（§396 已把 §395 的
-    /// 过渡落点收口）；附件存储省略时按上游 `:364` 拒绝内联图片。
+    /// 注入**必需的**路由校验器与**必需的**会话目录、以及可选的附件存储。
+    /// 两者都没有默认值（§396 的同一条纪律：不让「缺省跳过」变成永久静默降级）；
+    /// 附件存储省略时按上游 `:364` 拒绝内联图片。
     /// 宿主请用 <see cref="SdkServer.CreateHandlers(Dsh.Cordis.Context, ISdkImageStore?)"/>。
     /// </summary>
     /// <param name="routeValidator">在写快照之前校验精确路由的实现。</param>
+    /// <param name="sessions">`wait` 用来判「本服务拥不拥有这条会话」的目录。</param>
     /// <param name="imageStore">可选的图片准入存储。</param>
     public SdkInitializeHandler(
         ISdkRouteValidator routeValidator,
+        ISdkSessionDirectory sessions,
         ISdkImageStore? imageStore = null)
     {
         ArgumentNullException.ThrowIfNull(routeValidator);
+        ArgumentNullException.ThrowIfNull(sessions);
         _routeValidator = routeValidator;
+        _sessions = sessions;
         _imageStore = imageStore;
     }
 
@@ -250,15 +267,29 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
 
     /// <inheritdoc />
     /// <remarks>
+    /// <para>
     /// ⚠️ §398：上游 `wait`（`server.ts:241`）**只**判 `!initialized`，
     /// 没有 `shuttingDown` 门；它靠 shutdown 清空 sessions 表后走 `unknown SDK session`。
-    /// 本仓会话表仍是 `N016` 的 `gap`，所以这里刻意**不**调
-    /// <see cref="RequireNotShuttingDown"/>，只保留原来的 fail-loud。
+    /// 本仓刻意**不**调 <see cref="RequireNotShuttingDown"/>；
     /// 把门顺手加到这里会让 `SdkShutdownGateTests` 红（§198「只有这一遍才走的后果」）。
+    /// </para>
+    /// <para>
+    /// ⚠️ 【§400】上游 `:242-243` 的第一格准入在这里落：
+    /// `const rec = this.sessions.get(params.sessionId); if (rec === undefined)
+    /// throw new Error('unknown SDK session: ' + params.sessionId)`。
+    /// 顺序是 **闸门 → 目录 → fail-loud**：未初始化时仍先抛 `not initialized`；
+    /// shutdown 之后目录照查（不受 §398 门影响），缺席仍抛 `unknown SDK session`。
+    /// 在场**照旧** `NotSupportedException` fail-loud —— 上游随后还要 `whenIdle()` 与
+    /// `subagents.waitForChildren`，那些是 `N016` 的 `gap`，这里绝不返回 `{}` 冒充完成。
+    /// </para>
     /// </remarks>
     public Task<JsonNode?> SessionWaitAsync(string _)
     {
         RequireInitialized();
+        if (!_sessions.Has(_))
+        {
+            throw new InvalidOperationException("unknown SDK session: " + _);
+        }
         throw new NotSupportedException("session/wait handler is not implemented (N016)");
     }
 

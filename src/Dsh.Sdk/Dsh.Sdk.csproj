@@ -22,6 +22,17 @@
     三个本仓工程引用。`Dsh.AgentLoop`／`Dsh.Session` 仍刻意不引（六个 handler 的业务实现
     与会话表仍是 `N016` 的 `gap`）；`ctx.plugin(LlmDeepSeek)` 动态装载也仍未落地。
     三条引用都不带 MAF：`Dsh.Llm` 只依赖 `Dsh.Ai` + `Dsh.Cordis`。
+
+    ⚠️ 【§400 时效标注】上一段「`Dsh.AgentLoop`／`Dsh.Session` 仍刻意不引」已作废
+    （按 §337 留作历史）：本片落 `session/wait` 的「unknown SDK session」准入半边，
+    生产目录 `AgentRegistrySessionDirectory` 要读 `AgentRegistry.Get(new SessionId(id))`，
+    于是新增 `Dsh.AgentLoop`／`Dsh.Session` 两条本仓引用。
+    ⚠️ 加之前逐格核过依赖方向：`src` 全仓零工程引用 `Dsh.Sdk.csproj` ⇒ **无循环引用**；
+    `Dsh.AgentLoop` 只依赖 `Dsh.Ai`／`Dsh.Schema`／`Dsh.Session*`／`Dsh.SystemPrompt`／
+    `Dsh.Tools`，不带 MAF；`Dsh.Architecture.Tests` 的装载集合本来就含这两个工程，
+    `ReferenceIndependenceTests` 只禁六个参考项目 ⇒ 护栏不受影响。
+    ⚠️ **仍然刻意不落** `IAgent` 的生产替身、`whenIdle`／`subagents.waitForChildren`
+    与六个 handler 的业务实现（仍是 `N016` 的 `gap`）；这里只回答「会话在不在表里」。
   -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
@@ -31,10 +42,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
     <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
     <ProjectReference Include="..\Dsh.Llm\Dsh.Llm.csproj" />
     <ProjectReference Include="..\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
   </ItemGroup>
 
 </Project>

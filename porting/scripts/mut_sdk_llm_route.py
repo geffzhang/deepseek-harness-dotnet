@@ -57,9 +57,15 @@ TESTS = {
     "T47": "SdkShutdownGateTests.TheInitializationGateStillWinsOverTheShutdownGate",
     "T48": "SdkShutdownGateTests.InitializeRemainsAvailableAfterShutdownWhileTheFourMethodsDoNot",
     "T49": "SdkShutdownGateTests.ASecondServerIsUnaffectedByAnotherOnesShutdown",
+    "T50": "SdkWaitSessionTests.AnUnknownSessionIsRejectedWithTheUpstreamMessage",
+    "T51": "SdkWaitSessionTests.AKnownSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult",
+    "T52": "SdkWaitSessionTests.WaitIsStillExemptFromTheShutdownGateButTheLookupStillRuns",
+    "T53": "SdkWaitSessionTests.TheHostEntryWiresTheRegistryBackedDirectory",
 }
 # ⚠️ 【§398】TESTS 扩到 27 条（SdkShutdownGateTests 四条），还原基线
 # `Total: 23` → `Total: 27`；新增判据带来的稳定 collateral 按 §198 逐条点名。
+# ⚠️ 【§400】TESTS 扩到 31 条（SdkWaitSessionTests 四条），还原基线
+# `Total: 27` → `Total: 31`；新增判据带来的稳定 collateral 按 §198 逐条点名。
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -91,7 +97,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M2", "validator",
         HAS_ADAPTER_RETURN,
         "        _ = llm;\n        return false;",
-        ALL_NEW,
+        ALL_NEW | {"T53"},
     ),
     (
         # M3 丢掉 effort 映射（改成恒定的 low）：不支持的档位不再被 LlmRuntime 拒（窄）。
@@ -114,7 +120,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
         "M5", "validator",
         "            Provider = route.Provider,",
         '            Provider = "other",',
-        ALL_NEW,
+        ALL_NEW | {"T53"},
     ),
     (
         # M6 把 model 写死（宽）：适配器逐位记录与两条逐字消息一起红。
@@ -146,10 +152,12 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
     ),
     (
         # M9 宿主装配根不再注入真校验器（宽）：六条真入口判据全部连红。
+        # ⚠️ 【§400】CreateHandlers 改成多行并多注入了会话目录，锚点收窄到那一行；
+        #    T53 也走 CreateHandlers ⇒ 按实测补进 expected。
         "M9", "server",
-        "        new SdkInitializeHandler(new SdkLlmRouteValidator(ctx), imageStore);",
-        "        new SdkInitializeHandler(null!, imageStore);",
-        ALL_NEW,
+        "            new SdkLlmRouteValidator(ctx),",
+        "            null!,",
+        ALL_NEW | {"T53"},
     ),
 ]
 
@@ -233,7 +241,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 27" in restore_output
+        and "Total: 31" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:
