@@ -45799,3 +45799,101 @@ M4／M6／M7 逐格漏门各红两格；M9 让 shutdown 返回 `{}` 会连既有
   备选 `session/wait` 的「unknown SDK session」准入半边（须先解决会话表非空，否则结构恒真），
   或 `shutdown` 的 once 合并与真清理（须先补 sessions／adapter／订阅的输入缺口）。
   不要回 inbox／`C239`／`C251`；`C264` 生产装配点仍要等 B4 配置输入。
+
+
+## §399 21 条 gap 时点句全数收口（2026-11-13，用户「继续」）
+
+**选片**：按 §398 下轮主推荐，逐格重判 `C229`／`C315` 这两条**不在 §395 11 条清单里**的时点句；
+§398 刚证伪「投影半边可独立成片」并动过 `Dsh.Sdk` 的 handler 面，按 §198
+「旧判断被证伪后回头重判它压住的其它族」顺手把剩余 `gap` 全数过完，
+避免像 §284–§305 那样「两次只核一半」。
+
+**形态**：**只读复核片** —— `src`／`test` 0 改动、零新增判据、不跑变异、不跑整份重跑。
+按 §383「读数未变不堆时点快照」，`03-acceptance.md` 只换当前阶段标题、
+不新增「§399 当前实测」块。
+
+### 两条主推荐逐格实测
+
+| 号 | 时点句 | 当前实测 | 判定 |
+| --- | --- | --- | --- |
+| `C229` | `generateConfigSchema` 的插件源是必填参数：本仓没有「包表 → 插件源」的实现 | `ConfigSchemaGeneration.cs:36` `OpenPlugins` 仍 `required` 无默认值；`PluginPackages.cs` 只挂 `pluginPackages` 服务、remarks 明写 `packageOf`／`replace`／`refresh` 依赖 `plugin.ts`；`IPluginSource.cs:64` `PluginTable` 是**宿主手填**的表且明写「不提供按字符串反射加载的默认实现」；`DshArgs.cs:465` 只有 `case "--dump-config-schema"` 解析旗标，`src` 零 `DumpConfigSchema` 消费者；`ConfigSchemaGeneratorTests.cs` 五条已判「只算一次」与「失败不开源」 | **理由部分过时、结论不变** |
+| `C315` | `workingDirectory` 服务未移植 ⇒ 接缝只开 `ensure` 一格 | `WorkingDirectorySeam.cs` 仍只有 `EnsureAsync` 一格；`src` 只有 `ToolRuntime.WorkingDirectoryServiceName` 常量与两处 `_ctx.Get<IWorkingDirectorySeam>` 消费（`:713` 桥、`:1925` RunCode 装配 `:1870`），**零 provider**；两处消费点都被判据覆盖（`ToolRuntimeStagedTests.cs` 三条 cwd、`RunCodeBridgeTests.cs:228` `request.Cwd`、`RunCodeCallsTests.cs:408` 取消档）；上游服务本体仍 225＋42 行 | **理由部分过时、结论不变** |
+
+⚠️ **两处「旧理由过时 ≠ 旧结论错」（§198）**：
+1. `C229` 的 `what` 写「`C036` 只定了 `IPluginSource` 这个形状」，
+   现在 `PluginTable` 与 `BootOptions.HostPlugins`／`RootInclude.HostPlugins` 都已落地；
+   但它们是「宿主显式交进来的表」，**不是**「按一份 `ProfileRuntimeResolution` 自动造插件源」，
+   给 `OpenPlugins` 默认值只会得到满屏 `unknownConfig` 的**绿色的错** ⇒ `status` 保持 `gap`。
+2. `C315` 的 `decision` 写「第三条暂时只在判据的替身下跑」已是历史：
+   本仓现在有**两处生产** `Get<IWorkingDirectorySeam>` 调用点，判据也覆盖了真实装配路径的
+   `request.Cwd`；缺口只到「服务本体未移植」，不扩散到闭包或工具层接缝 ⇒ `status` 保持 `gap`。
+
+### 剩余 8 条全数过完（§397 11 条 + 本片 10 条 = 21 条）
+
+| 号 | 类别 | 实测 | 判定 |
+| --- | --- | --- | --- |
+| `C059` | 时点句 | `EntryFileTree.cs:32` 仍逐字写「本仓没有这条钩子（`C059`）」；`!!js` 只作惰性标量形状与诊断文案，无求值器 | 未过期 |
+| `C363` | 时点句 | `AgentLoop.cs:345`／`:419`／`:423`／`:1169` 有 `agentLoop.resume(<id>)` **效果名**，但 `EffectTree`／`EnumerateEffects` 零命中 | 未过期（名字像 ≠ 语义等价） |
+| `N016` | 时点句 | §398 已追加【§398 复核】并**保持 `gap`**（6 个 handler 业务实现、投影四层缺口、动态装载、`AttachmentStore` 本体、`subagents` 服务仍缺） | 已收口，不重复追加 |
+| `C020`／`C047`／`C067`／`C215`／`C256` | 形状差／不可达，**无时点句** | 动态模块热替换、`!!js` 求值、模块型配置文件、`plugin tree failed to load` 标签、边界按类型识别 | 本片不预先改结论 |
+
+⇒ **21 条 `gap` 里已没有「待逐格重判的时点句」这一项余账**；
+`C083`／`C115`／`C119`／`C193`／`C198`／`C220`／`C224`／`C264`／`C313`／`C324`／`C357`
+由 §397 收口，`C229`／`C315`／`C059`／`C363`／`N016` 由本片收口，其余五条本就不是时点句。
+
+### 为什么本片不落码
+
+三处看似可落的候选逐格量过，都按 §356「输入缺口不硬接」否掉：
+1. **`plugin.ts` 包加载器 + 运行时 `PluginPackages.packageOf`／`replace`／`refresh`**（`C229`／`C220`）：
+   要自己找入口程序集、装载、按 `Plugin` 委托重建声明，还要处理 ALC／AOT 约束；
+   本仓到 B4 为止的插件表全由嵌入宿主 `BootOptions.Plugins` 提供 ⇒ 一片过宽。
+2. **`working-directory` 服务本体**（`C315`）：上游 225＋42 行，要回答「默认目录怎么算」
+   与「会话 header 的 cwd 怎么取」，而这两件事在本仓已有归属（`PtcRunRequest.Cwd`、会话 header）；
+   照抄就是往工具层写第二个答案 ⇒ 不硬接。
+3. **`session/wait` 的 `unknown SDK session` 准入半边**（§398 备选）：上游 `wait` 第一句
+   `const rec = this.sessions.get(params.sessionId)`，**表恒空时这一格结构恒真**
+   （只判「找不到」会让裸夹具也绿）。要造「已知会话」正对照，本仓 `AgentRegistry.Register(IAgent)`
+   需要一个完整 `IAgent` 替身（`Id`／`Options`／`Inbox`／`Status`／`Ctx`／`Cancel`／
+   `WhenIdleAsync`／维护任务…）；`Dsh.Sdk` 也尚未引 `Dsh.AgentLoop` ⇒ 按 §198
+   「换落点不补夹具」不在本片硬造。**但这条路已铺好，见下轮选片。**
+
+⚠️ 备选 `Dsh.Acp` 工程开工同样不硬接：`index.ts` 依赖外部 `@agentclientprotocol/sdk` 的
+`agent`／`ndJsonStream`／`RequestError`，本仓无等价物（§389 已否 `codec.ts`）。
+
+**账本**：`diff_register.py update` 给 `C229`／`C315`／`C059`／`C363` 逐条追加【§399 复核】
+（`title`／`status`／`test` 一字不改，原文按 §337 留历史），`render`／`check` 后仍是
+**410 条**（21 `gap`／366 `accepted`／23 `resolved`）、硬错误 0；
+`05-roadmap.md` 追加 §399；`03-acceptance.md` 只换第 5 行标题；
+`11-test-baseline.md` 加一条读数不变的只读复核记录；记忆与当日日记刷写。
+第 261 次正式读数 **`6240` / 5 / 0（总 `6245`）** 与 §398 块逐字保持。
+
+⚠️ **本片判据沉淀**：
+① **收族要全数过完**：§397 过了 11 条，本片补足 10 条，21 条 `gap` 时点句一次收口；
+② **旧理由过时 ≠ 旧结论错**（`C229`／`C315` 各一处），按 §337 留历史 + 时效标注、不改 `status`；
+③ **名字像 ≠ 语义等价**：`PluginTable` 有实现 ≠ 能按包表加载；有 `agentLoop.resume` 效果名
+   ≠ 有效果树枚举；有两处 `Get<IWorkingDirectorySeam>` ≠ 服务本体已移植；
+④ **「有判据覆盖」要说清是哪几条**：`C315` 的两处生产消费点逐条点名到文件行号，
+   避免把「零命中」误当欠账；
+⑤ **结构恒真先找正对照**：`session/wait` 表恒空时不能落码，硬造完整 `IAgent` 替身是补夹具（§198）；
+⑥ **零引用要说清缺哪一层**：`DumpConfigSchema` 零消费者要同时看旗标解析、
+   `OpenPlugins` 默认值与 `PluginTable` 的来源，三者合起来才成立。
+
+⚠️ 余账（如实，与 §398 同）：`N016` 余 6 个 handler 业务实现、投影结果与投递（四层缺口）、
+`ctx.plugin(LlmDeepSeek)` 动态装载、`AttachmentStore` 本体、`subagents` 服务与
+`SubagentStopReason`、`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、
+`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、`C239` 永久 `accepted`、
+`C193` B4 argv、i18n／toJSON、Boot.cs 三个输入、终端实机编码验证、
+语法级禁裸 ToString 扫描、跨边界降级记录、B4 收尾；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：主推荐**落 `session/wait` 的「unknown SDK session」准入半边**（§398 备选，
+  本片已把路铺好）——用依赖倒置接缝 `ISdkSessionDirectory.Has(string)`：
+  ① 生产实现 `AgentRegistrySessionDirectory` 查 `ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)
+  ?.Get(new SessionId(id)) is not null`，由 `SdkServer.CreateHandlers` 装配（给 `Dsh.Sdk` 加
+  `Dsh.AgentLoop`／`Dsh.Session` 引用，先核无循环引用与护栏）；
+  ② `SessionWaitAsync` 在 `RequireInitialized()` 之后查目录，缺席抛上游逐字
+  `unknown SDK session: <id>`，在场仍 `NotSupportedException` fail-loud（不返回 `{}` 冒充 `wait` 完成）；
+  ③ 判据必须**两档各自跑完并对比**（未知 / 已知）+ 独立世界正对照，
+  且 `wait` 仍不受 §398 的 `shuttingDown` 门影响（只有这一遍不走的后果）；
+  ④ 上游 `server.spec.ts:154`／`:174` 有判据，测试侧用 recording 接缝替身即可，
+  **不要**造完整 `IAgent` 替身。备选 `N006` AOT 真发布构建验证片（先量 MSVC `vcvarsall.bat`
+  与最小 exe 宿主两道门）或 `Dsh.Acp` 工程开工。
+  不要回 inbox／`C239`／`C251`；`C264` 生产装配点仍要等 B4 配置输入。

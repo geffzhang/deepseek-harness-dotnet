@@ -212,6 +212,20 @@
 ⚠️ 本片唯一新事实：`src` 非注释行里 `ctx.Plugin(AgentLoop.Plugin` 与 `new AgentLoop(` 均 **0 命中**
 （两处命中都在文档注释），即 §369 的「已收口」只落在声明侧与测试侧真入口，生产装配仍零消费者。
 
+记录时间：2026-11-13（§399 只读复核片，**读数不变**）。本片按 §398 下轮主推荐逐格重判
+`C229`／`C315`，并把 §397 未覆盖的 10 条 `gap` 全数过完 ⇒ **21 条 `gap` 的时点句一次收口**。
+结论全部仍成立（`C229`／`C315` 理由部分过时但 `status` 一字不改），
+`src`／`test` **0 改动**、零新增判据、不跑变异、**不跑整份重跑**。
+⇒ 第 261 次正式读数 `dsh-tests-261.log` 48 工程 **`6240` / 5 / 0（总 `6245`）**、
+逐工程表与 `changed count` 全部保持，本片不产生新表行。
+按 §383「读数未变时不堆时点快照」，`03-acceptance.md` 只换第 5 行标题、不新增当前实测块。
+`diff_register.py update` 给 `C229`／`C315`／`C059`／`C363` 追加【§399 复核】后
+`render`／`check` 仍是 **410 条**（21 `gap`／366 `accepted`／23 `resolved`）、硬错误 0；
+`slnx` 仍 **97**。
+⚠️ 本片新事实：`PluginTable` 是宿主手填的表（不是按 `ProfileRuntimeResolution` 自动造插件源）；
+`IWorkingDirectorySeam` 有**两处**生产消费点（`ToolRuntime.cs:713`／`:1925`）且都被判据覆盖；
+`DumpConfigSchema` 在 `src` 零消费者、`--dump-config-schema` 只解析旗标。
+
 记录时间：2026-11-13（第 261 次刷新，§398 shutdown 闸门组）。**整份重跑**：48 个测试工程，逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**。**首跑即全绿**，正式读数 `dsh-tests-261.log`（50 行、无红格）：**`6240`** 通过 / 5 跳过 / 0 失败（总计 **`6245`**），逐行相加＝合计；与第 260 次 `dsh-tests-260.log` 逐格对撞 **`changed count: 1`**，唯一变化格 `Dsh.Sdk.Tests` **23 → 27**（+4），其余 47 格逐位保持。⚠️ 本轮**无 C294 偶发**、无需单格连跑；`NO-SUMMARY(exit=2)` 的 `LeaseHolder`／`ProfileInitRacer` 按口径不计红格。GA SDK `11.0.100` 下先 `dotnet build-server shutdown` 再全量冷构建 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**；`slnx` **97**（本片零新建工程）；`Dsh.Architecture.Tests` 34/0/0 全绿；`diff_register.py check` **410 条**／硬错误 0；差异账新增 **`N020` `accepted`**（shutdown 形状差）⇒ **410 条**（21 `gap`／366 `accepted`／23 `resolved`），`N016` 追加【§398 复核】并**保持 `gap`**、`N017` 追加【§398 复核】；六部 SDK 服务层变异脚本全部 `ALL DISCRIMINATING`，逐条 `missed=[] extra=[]`、还原后 `27/0/0`。
 记录时间：2026-11-13（第 260 次刷新，§396 路由校验真接线）。**整份重跑**：48 个测试工程，逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**。**首跑即全绿**，正式读数 `dsh-tests-260.log`（50 行、无红格）：**`6236`** 通过 / 5 跳过 / 0 失败（总计 **`6241`**），逐行相加＝合计；与第 259 次 `dsh-tests-259b.log` 逐格对撞 **`changed count: 1`**，唯一变化格 `Dsh.Sdk.Tests` **17 → 23**（+6），其余 47 格逐位保持。⚠️ 本轮**无 C294 偶发**、无需单格连跑；`NO-SUMMARY(exit=2)` 的 `LeaseHolder`／`ProfileInitRacer` 按口径不计红格。GA SDK `11.0.100` 下先 `dotnet build-server shutdown` 再全量冷构建 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**（3 分 57 秒）；`slnx` **97**（本片零新建工程）；`Dsh.Architecture.Tests` 34/0/0 全绿（新增三条引用不触参考仓禁令、不把 MAF 拖进 `Dsh.Sdk`）；`diff_register.py check` **409 条**／硬错误 0；差异账新增 **`N019` `accepted`**（真接线形状差）⇒ **409 条**（21 `gap`／365 `accepted`／23 `resolved`），`N016` 追加【§396 复核】并**保持 `gap`**、`N018` 追加【§396 兑现】；五部 SDK 服务层变异脚本全部 `ALL DISCRIMINATING`，逐条 `missed=[] extra=[]`、还原后 `23/0/0`。
 记录时间：2026-11-13（第 259 次刷新，§395 路由校验半边）。**整份重跑**：48 个测试工程，逐工程**直接跑 exe**、`cwd` 钉仓库根、单工程上限 **120 秒**。⚠️ 首跑 `dsh-tests-259.log` 因沙箱重试被执行了**两遍**（100 行，两遍逐格一致、均全绿），按 `report_196.py`「同一工程取最后一次」判读有效、但为口径干净另跑 **`dsh-tests-259b.log`**（50 行、无红格）作正式读数：**`6230`** 通过 / 5 跳过 / 0 失败（总计 **`6235`**），逐行相加＝合计；与第 258 次 `dsh-tests-258b.log` 逐格对撞 **`changed count: 1`**，唯一变化格 `Dsh.Sdk.Tests` **12 → 17**（+5），其余 47 格逐位保持。⚠️ 本轮**无 C294 偶发**、无需单格连跑。GA SDK `11.0.100` 下先 `dotnet build-server shutdown` 再全量冷构建 `dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**（3 分 57 秒）；`slnx` **97**（本片零新建工程）；`Dsh.Architecture.Tests` 34/0/0 全绿；`diff_register.py check` **408 条**／硬错误 0；差异账新增 **`N018` `accepted`**（SDK 路由校验形状差）⇒ **408 条**（21 `gap`／364 `accepted`／23 `resolved`），`N016` 追加【§395 复核】并**保持 `gap`**；`mut_sdk_route.py` 8 条第二轮 `RED=8 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 `17/0/0`；`mut_sdk_prompt_content.py` 9 条、`mut_sdk_init_gate.py` 6 条、`mut_sdk_initialize.py` 7 条对齐 17 条基线后首轮即 `ALL DISCRIMINATING`。`NO-SUMMARY(exit=2)` 的 `LeaseHolder`／`ProfileInitRacer` 按口径不计红格。
