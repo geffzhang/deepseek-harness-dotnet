@@ -47169,3 +47169,100 @@ M7（去掉 `args.Length` 守卫）只红 T76。
   凑不成三条独立观察点就按 §198 换族。
   另一条是 `C083` 的 `fs` 服务定义面，但要等 `attachments.fileHostPath` 有真实消费者。
   不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`。
+
+
+
+## §413 B5 服务层余账定向探针：凑不成三格、按 §198 换族（2026-11-14，用户「继续」）
+
+**选片**：按 §412 下轮主推荐，量 `server.spec.ts` 余下判据里有没有
+「只靠 `ISdkSessionDirectory` ＋现有闸门／独立 sink 就能成族」的三格，
+并特别核 `shutdown` 的 `sessions.clear` 后果与 `session/prompt` 的 `messageId` 出口。
+`src`／`test` **0 改动**、零新增判据、零新增差异号、不跑变异、不跑整份重跑；
+只用第 270 次正式读数 `dsh-tests-270b.log` 做只读机检。
+
+**① 29 格逐格判重（数到格，`grep -n '\bit(' server.spec.ts`）**：
+- **已落 12 格**：`:327`／`:364`／`:385`／`:421`（图片准入与活代理复检，§394／§408）；
+  `:480`（`subagent.started`，§412）；`:1065`／`:1083`／`:1152`／`:1172`
+  （initialize 线边界与精确路由，§395／§396）；`:1187`
+  （`SdkRequestDispatcherTests.cs:165` 逐字 `unknown DeepSeek Harness SDK runtime method`）；
+  `:1002`／`:1023`（adapter owner 两格，§396）。
+- **卡硬缺口 16 格**：`:133` 需 `subagents.waitForChildren`；`:182`／`:1240` 需
+  `ensure` ＋ `fs.resolve/stat/processPath`（`N024` 四层缺口）；`:216` 需动态装载
+  `C229`／`C220`；`:287` 需逐会话串行器；`:456` 需完整 `IAgent` 替身（§400／§410）；
+  `:509`／`:1204` 需 `SessionRecord`／`sessionCreations`（§401 已证伪「opening 集合」孤岛）；
+  `:532`／`:604`／`:643`／`:689`／`:791`／`:888` 需 `subagents` 服务与
+  `SubagentStopReason` merge-extensible 开放联合；`:1276`／`:1296` 需 disposers 链。
+- **剩 1 格**：`:1113` pending 闸门（见下）。12 + 16 + 1 = 29，逐格相加＝合计。
+
+**② 两个点名候选按实测证伪（不硬接）**：
+- `shutdown` 的 `sessions.clear`：上游 `server.ts:304-310` 先置 `shuttingDown`，
+  再 `sessionCreations.clear()`／`sessions.clear()`，让**没有 shuttingDown 门**的
+  `wait` 改走 `unknown SDK session`。本仓 `ShutdownAsync` 只置位后 fail-loud；
+  `ISdkSessionDirectory` 是只读 `Has(string)`，生产实现 `AgentRegistrySessionDirectory`
+  读 `AgentRegistry` 活表，`src/Dsh.Sdk` 全仓零 `Clear`／零可变状态表。
+  ⇒ 清空后果在本仓**没有对应物**；硬加一张可变表会重演 §401 的类型面孤岛，
+  而「`wait` 不受 shuttingDown 门影响、目录照查」已由
+  `WaitIsStillExemptFromTheShutdownGateButTheLookupStillRuns` 判过（判重）。
+- `session/prompt` 的 `messageId` 出口：上游 `:196-212` 经 `createUserMessage` ＋
+  `rec.handle.agent.followup(message)` 返回 `{ messageId: message.id }`。
+  本仓 `src`／`test` 对 `messageId` **零命中**（只有 `InboxContract.MessageId` 类型），
+  `SessionPromptAsync` 在两道活代理检查之后仍 `NotSupportedException` fail-loud；
+  §398 量到的四层输入缺口（wire→`ContentBlock` 解码器、store 只存不返回 refs、
+  `AgentLoop` 工厂零生产消费者、`prompt` 不能返回 `messageId`）**一层没少**。
+
+**③ `:1113` 单格判重（不是三格）**：上游「rejects prompts while exact-route
+initialization is pending」用挂住的 `resolveModel()` 造情形，判 pending 窗口里
+`prompt` 抛 `SDK server is not initialized` 且 `sessions.size === 0`。
+本仓 `SdkInitializeRouteTests.TheValidatorRunsExactlyOnceBeforeAnySnapshotIsWritten`
+(`:216-232`) 已有 `TaskCompletionSource` 闸门并断过 `Initialized == false`／
+`Route` 快照未写，但**没在 pending 窗口里发任何 wire 方法**
+⇒ 「初始化在途时 prompt 走 `not initialized` 且目录／store 零调用」是一个未落的
+入口观察点（单元判据 ≠ 入口判据）。⚠️ 然而想凑成族时另外两格分别是
+「其它四个被守卫方法也被挡」（与 §393 `BeforeInitializationTheFiveGuardedMethods...`
+同一闸门状态）与「放行后 prompt 走 fail-loud」（与 §395
+`APromptAfterAFailedHandshake...` 的正对照同一观察点）⇒ 按 §198 判重不能虚增报数。
+⇒ **三条独立观察点凑不成，按 §198 换族**，本片不硬凑一片落码。
+
+**④ 只读机检**：`compare_baseline_196.py /tmp/dsh-tests-270b.log` **49 格逐位一致**，
+`6285` / 5 / 0（总 `6290`）；`report_196.py` 逐行相加＝合计；
+`diff_register.py check` **418 条**／硬错误 0（21 `gap`／374 `accepted`／23 `resolved`）。
+⚠️ 按 §383「读数未变不堆时点快照」：`11-test-baseline.md` **0 改动**，
+`03-acceptance.md` 只换当前阶段标题，不新增「§413 当前实测」块。
+
+**账本**：`N016` 追加【§413 复核／29 格判重矩阵 + 两个点名候选被证伪】，
+`status` 一条不改、`02-differences.md` 由 `render` 刷新一条判词；
+`03-acceptance.md` 换标题；`05-roadmap.md` 追加 §413；`11-test-baseline.md` 0 改动；
+记忆与当日日记刷写。差异账仍 **418 条**、硬错误 0。
+
+⚠️ **本片判据沉淀**：
+① **「看起来能成族」的两个点名候选都要先找生产消费者**：
+   `sessions.clear` 的后果需要一张可变表（本仓只有只读活表），
+   `messageId` 的出口需要四层输入缺口齐活 ⇒ 都不能硬接。
+② **判重数到格、还要量相加＝合计**：29 = 12 已落 + 16 硬缺口 + 1 单格；
+   只报「余 N 条」会把已落格与硬缺口混成一族。
+③ **单格空格 ≠ 一族**：`:1113` 的入口观察点真实存在，但另外两格与 §393／§395
+   同一闸门状态 ⇒ 按 §198 不虚增报数，宁可换族也不凑数。
+④ **同一闸门在「冷启动／失败后／在途」三种时刻的 `Initialized` 都是 false**：
+   后果没有落差时，造情形手段（TCS 闸门）本身不构成新观察点。
+
+⚠️ 余账（如实）：`ensure` 存在性检查／恢复＋`fs.resolve/stat/processPath` 服务、
+`working-directory` 消息源、`set` 业务实现＋串行器、`IWorkingDirectorySeam` 接线、
+装配期钩子、`admission.spec.ts` 4 次执行、`tool-working-directory` 工具声明、
+`SessionRecord`／`sessionCreations`／`openSession`、`createUserMessage`／`followup`、
+§398 四层缺口、`N016` 余 handler 与余 3 条事件订阅
+（`agent/error`／`agent/status`／`subagent/end`）、`turn/end` 清 `record.failure`、
+`subagent.finished`／`SubagentStopReason`、动态装载（`C229`／`C220`）、
+`AttachmentStore`、`subagents`、`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、
+`transport.spec.ts` 余 2 形状差、`N006` AOT 真发布构建、21 条 `gap`、
+`C239` 永久 `accepted`、`C193` B4 argv 等；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：B5 服务层余账至此逐格量到底，再堆同类探针价值递减。
+  主推荐**换族到别的模块做落码片**：先探 `Dsh.Config` 的 `C047`／`C059` `!!js` 族
+  —— `JsExpression` 在 `YamlConfig.cs:234`／`JsonConfig.cs:157`／
+  `EntryDocument.cs:282`／`ProfileContext.cs:355` 已是不可求值载体，
+  逐格量上游 config 插值判据里有没有「只靠现有 `Dsh.Config` 接缝就能成族」的三格
+  （例如普通插件行 vs Group 行的不同后果、写回时保留字面量、
+  未知表达式 fail-loud 且不吞错），⚠️ 必须先找到生产消费者、
+  凑不成三条独立观察点就按 §198 再换到 `C115` 的 `BlockEndChunk.Block` 共享面。
+  另一条是 `C083` 的 `fs` 服务定义面，但仍要等 `attachments.fileHostPath`
+  有真实消费者；`:1113` 的单格留作将来找齐同族两格再落。
+  不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`。
