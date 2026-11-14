@@ -68,6 +68,9 @@
     <ProjectReference Include="..\..\src\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <!-- §422：活引用的「不重挂载」热更新真入口在 Loader 的 Entry.UpdateAsync
+         （CommitVolatile → VolatileRef.Update），判据要造一棵内存配置树。 -->
+    <ProjectReference Include="..\..\src\Dsh.Loader\Dsh.Loader.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Schema\Dsh.Schema.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Scope\Dsh.Scope.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Format\Dsh.Session.Format.csproj" />

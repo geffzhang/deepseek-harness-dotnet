@@ -2,6 +2,7 @@ namespace Dsh.AgentLoop.Tests;
 
 using System.Text.Json.Nodes;
 using Dsh.Ai;
+using Dsh.Cosmokit;
 using Dsh.Infra;
 using Dsh.Session;
 using Dsh.Tools;
@@ -646,6 +647,78 @@ public sealed class ToolCallSchedulerTests
         Assert.False(await Bounded(pairedRun));
         Assert.Equal(["c1", "c2"], serialSetup.ResultCallIds());
         Assert.Equal(["c1", "c2", "c3"], pairedSetup.ResultCallIds());
+    }
+
+    /// <summary>
+    /// §422：稳定引用被 <c>VolatileRef.Update</c> 换过快照后，<b>下一组</b>工具调用
+    /// 采样到的是新预算（上游 <c>tool-calls.ts:132</c> 每组读一次 <c>get()</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>这一格判的是「未来」而不是「当前」。</b> 只断言
+    /// <c>config.MaxParallelToolCalls</c> 变了，对「调度器在构造时把 cap 抄成常量」
+    /// 的实现也全绿；这里让同一份 <c>AgentLoopConfig</c> 连喂三组独立调度器，
+    /// 每次都从 <c>() =&gt; Config.MaxParallelToolCalls</c> 读预算，于是
+    /// <c>2 → 1 → 2</c> 三档的起飞条数就是有牙齿的后果。
+    /// 每组配完整正对照（三条结果按模型序落盘），少了它「把整条调度废掉」也全绿。
+    /// </remarks>
+    [Fact]
+    public async Task AVolatileBudgetChangeIsSampledByTheNextToolGroup()
+    {
+        var live = VolatileRef.Create(2L);
+        var config = new AgentLoopConfig { LiveMaxParallelToolCalls = live };
+
+        async Task<string[]> GroupAsync(string prefix, int expectedStarts)
+        {
+            var setup = new Setup(cap: 2);
+            var tool = setup.Gated("p", parallel: true);
+            setup.Register(tool);
+
+            var run = new ToolCallScheduler(
+                    setup.Seam,
+                    setup.Session,
+                    agent: null,
+                    () => config.MaxParallelToolCalls)
+                .ExecuteAsync(
+                    1,
+                    1,
+                    [
+                        Call($"{prefix}1", "p", $"{prefix}1"),
+                        Call($"{prefix}2", "p", $"{prefix}2"),
+                        Call($"{prefix}3", "p", $"{prefix}3"),
+                    ],
+                    setup.Controller.Signal,
+                    _ => { });
+
+            await Until(() => setup.Starts().Length == expectedStarts, $"{prefix} 组应起 {expectedStarts} 条");
+            await Task.Delay(5);
+            var starts = setup.Starts();
+            Assert.Equal(expectedStarts, starts.Length);
+
+            // 正对照：放行之后整组跑完，三条结果按模型序落盘。
+            // ⚠️ FakeTool.Release 对还没建立闸门的 id 什么也不做，所以必须
+            // 按「真的开始了」逐条放行，不能一次把三条全放掉（第三条会被漏掉 ⇒ TIMEOUT）。
+            for (var index = 1; index <= 3; index++)
+            {
+                var id = $"{prefix}{index}";
+                await Until(() => setup.Starts().Contains(id), $"{id} 该已经开始");
+                tool.Release(id);
+            }
+
+            Assert.False(await Bounded(run));
+            Assert.Equal([$"{prefix}1", $"{prefix}2", $"{prefix}3"], setup.ResultCallIds());
+            return starts;
+        }
+
+        Assert.Equal(["a1", "a2"], await GroupAsync("a", 2));
+
+        VolatileRef.Update(live, VolatileRef.Create(1L));
+        Assert.Equal(1, config.MaxParallelToolCalls);
+        Assert.Equal(["b1"], await GroupAsync("b", 1));
+
+        // 换回 2 ⇒ 「只把新值缓存了一次」的实现会在这里露馅。
+        VolatileRef.Update(live, VolatileRef.Create(2L));
+        Assert.Equal(2, config.MaxParallelToolCalls);
+        Assert.Equal(["c1", "c2"], await GroupAsync("c", 2));
     }
 
     /// <summary>造一条模型给的调用。</summary>

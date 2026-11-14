@@ -1,6 +1,7 @@
 namespace Dsh.AgentLoop;
 
 using Dsh.Ai;
+using Dsh.Cosmokit;
 using Dsh.Session;
 
 /// <summary>启动器给某个配置代理指定的会话身份（上游 <c>LauncherAgentIdentity</c>）。</summary>
@@ -61,14 +62,49 @@ public sealed record ConfiguredAgent
 /// <c>ctx.Plugin(AgentLoop.Plugin, raw).AwaitAsync()</c> 就是装载期过 schema 那一步，
 /// 规范化结果由新构造重载读走；<b>不需要</b>等整条 B4 管线（本仓
 /// <c>SandboxPolicyService.Plugin</c> 早已给出同款装载接缝）。
-/// 但上游 <c>static inject</c> 的整套工厂装载仍没落地，<c>C264</c> 保持 <c>gap</c>。
-/// </para>
-/// </remarks>
-/// </remarks>
+    /// 但上游 <c>static inject</c> 的整套工厂装载仍没落地，<c>C264</c> 保持 <c>gap</c>。
+    /// ⚠️ **§422 时效标注**：上面「<c>C264</c> 保持 <c>gap</c>」是 §369 时点快照，
+    /// 按 §337 逐字保留；§419／§420 已把它推到 <c>resolved</c>。本片另收掉最后一个形状差：
+    /// <see cref="MaxParallelToolCalls"/> 不再是一份 init-only <see cref="int"/> 快照，
+    /// 而是经 <see cref="VolatileRef"/> 读活引用，让 Loader 的 <c>CommitVolatile</c>
+    /// 热更新能反映到已经发出去的 <see cref="AgentLoop.Config"/> 与调度器预算。
+    /// </para>
+    /// </remarks>
+    /// </remarks>
 public sealed record AgentLoopConfig
 {
+    private readonly int _maxParallelToolCalls = DefaultMaxParallelToolCalls;
+
+    /// <summary>
+    /// 装载层交给本配置的<b>稳定引用</b>（上游 <c>Volatile&lt;number&gt;</c>）。
+    /// 为 <see langword="null"/> 时 <see cref="MaxParallelToolCalls"/> 读 <c>init</c> 写下的快照。
+    /// </summary>
+    /// <remarks>
+    /// <b>必须留着引用本身，不能留 <c>Get()</c> 的结果。</b> Loader 的
+    /// <c>Entry.CommitVolatile</c> 用 <c>VolatileRef.Update(target, source)</c> 在<b>原对象</b>上换快照；
+    /// 插件已经把这个引用交给 <see cref="AgentLoop.Config"/> 与每个
+    /// <c>ReactLoopAgent.Config</c>，只有同一个实例才能看见热更新后的值。
+    /// §422 之前 <c>AgentLoopConfigSchema.FromResolved</c> 把引用压平成 init-only
+    /// <see cref="int"/>：探针实测 <c>Fiber.Config</c> 的 <c>VolatileRef</c> 已从
+    /// <c>4 → 1 → 2</c> 换过三趟，而 <c>AgentLoop.Config.MaxParallelToolCalls</c> 一路停在 4。
+    /// </remarks>
+    internal VolatileRef? LiveMaxParallelToolCalls { get; init; }
+
     /// <summary>每步最多同时在飞的安全并行调用数；省略时为 <see cref="DefaultMaxParallelToolCalls"/>。</summary>
-    public int MaxParallelToolCalls { get; init; } = DefaultMaxParallelToolCalls;
+    /// <remarks>
+    /// <b>读的是当前快照，不是构造时的值。</b> <c>ToolCallScheduler</c> 每组开跑前调一次
+    /// <c>() =&gt; Config.MaxParallelToolCalls</c>，与上游 <c>tool-calls.ts:132</c> 的
+    /// <c>ctx.agentLoop.config.maxParallelToolCalls.get()</c> 同形；本片之前那句「活委托」
+    /// <b>只有委托是活的</b>，委托读到的却是被压平的 int。
+    /// <c>agents</c> 仍是启动配置（见上游 <c>settings.spec.ts:34</c>），不在活引用里。
+    /// </remarks>
+    public int MaxParallelToolCalls
+    {
+        get => LiveMaxParallelToolCalls is { } live
+            ? AgentLoopConfigSchema.ReadInt(live.Get(), "maxParallelToolCalls")
+            : _maxParallelToolCalls;
+        init => _maxParallelToolCalls = value;
+    }
 
     /// <summary>插件启动时创建或恢复的代理。</summary>
     public IReadOnlyList<ConfiguredAgent> Agents { get; init; } = [];

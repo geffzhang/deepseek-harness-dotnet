@@ -100,9 +100,15 @@ public static class AgentLoopConfigSchema
     public static AgentLoopConfig FromResolved(object? resolved)
     {
         var data = (IDictionary<string, object?>)resolved!;
+        // ⚠️ §422：这里只把值收进 init 快照做「装载期 int32 守卫」，同时把**引用本身**
+        // 交给 AgentLoopConfig.LiveMaxParallelToolCalls。少这一行，Loader 的
+        // VolatileRef.Update 换掉的快照就没有任何消费者 —— §422 探针实测
+        // fiberCap 4→1→2 而 AgentLoop.Config 一路停在 4。
+        var cap = data["maxParallelToolCalls"];
         return new AgentLoopConfig
         {
             MaxParallelToolCalls = ReadInt(UnwrapVolatile(data["maxParallelToolCalls"]), "maxParallelToolCalls"),
+            LiveMaxParallelToolCalls = cap as VolatileRef,
             Agents = ReadAgents((IList<object?>)data["agents"]!),
         };
     }
@@ -147,7 +153,12 @@ public static class AgentLoopConfigSchema
     private static string? AsString(object? value) => value as string;
 
     /// <summary>把 schema 层认可的数收进 <see cref="int"/>（C265 的守卫点）。</summary>
-    private static int ReadInt(object? value, string name)
+    /// <remarks>
+    /// ⚠️ §422 起由 <see cref="AgentLoopConfig.MaxParallelToolCalls"/> 的活 getter 复用：
+    /// 热更新进来的新快照必须走<b>同一道</b> int32 守卫，否则 <c>3000000000</c>
+    /// 会在读预算时静默溢出，而装载期那条守卫只管得住初始值。
+    /// </remarks>
+    internal static int ReadInt(object? value, string name)
     {
         var number = value switch
         {

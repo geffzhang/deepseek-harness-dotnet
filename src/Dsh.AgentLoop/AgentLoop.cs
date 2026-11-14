@@ -193,6 +193,10 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
     /// 声明式入口（<c>static Config</c> ＋ 六个 <c>static inject</c> ＋ 一步造工厂），
     /// <c>C264</c> 随之改记 <c>resolved</c>；但**这个构造函数本身**仍收显式依赖，上面那段
     /// 「依赖显式交进来」的历史描述逐字保留。
+    /// ⚠️ **§422 时效标注**：上面「29 处 <c>new AgentLoop(...)</c> 调用点一字未动」仍成立，
+    /// 本片改的是构造函数<b>内部</b>：配置从 <c>new AgentLoopConfig { … }</c> 改成
+    /// <c>config with { Agents = … }</c>，只为把 <c>LiveMaxParallelToolCalls</c> 那个
+    /// 稳定引用带进 <see cref="Config"/>。签名与全部调用点不变。
     /// 上游那个 <c>runtime: { ctx }</c> 的"普通持有者"在这一版**不需要**：
     /// 它的用途是躲开 Cordis 把 <c>this.ctx</c> 按调用方重新绑定，而本仓的服务就是它自己的对象
     /// （<c>C247</c> 同一条理由）。
@@ -234,14 +238,17 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
         _llm = llm;
         _systemPrompt = systemPrompt;
 
-        _config = new AgentLoopConfig
+        // ⚠️ §422：用 `with` 而不是重新 new。`LiveMaxParallelToolCalls` 是稳定引用，
+        // 只搬 `MaxParallelToolCalls` 这个 int 就会把热更新断在这一行；上游
+        // `index.ts:370` 的 `maxParallelToolCalls: config.maxParallelToolCalls` 传的
+        // 同样是一个 Volatile 对象，不是它的 get() 结果。
+        _config = config with
         {
             Agents = AgentLoopAdmission.ApplyLauncherIdentities(
                 config.Agents,
                 ctx.Get<IReadOnlyDictionary<string, LauncherAgentIdentity>>(
                     AgentLoopAdmission.ConfiguredAgentIdentitiesKey,
                     strict: false)),
-            MaxParallelToolCalls = config.MaxParallelToolCalls,
         };
         AgentLoopAdmission.ValidateConfiguredAgents(_config.Agents);
 

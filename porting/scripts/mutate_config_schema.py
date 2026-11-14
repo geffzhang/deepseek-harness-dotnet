@@ -155,10 +155,14 @@ MUTATIONS = [
         [INT32, SCHEMA_MAX],
     ),
     (
-        "M12 record 层的缺省常量改成 0",
+        # §422：cap 已改成「活引用 / init 快照」两路 getter，缺省常量落在私有字段上。
+        # ⚠️ 改成 0 会让 `new AgentLoopConfig()` 的 cap 变成 0 ⇒ 调度器池子一条都不起、
+        # 判据挂到 300 秒 TIMEOUT（不是红）。按 §198「TIMEOUT 换落点、收窄到只碰目标分支」
+        # 改成 +1：一样破坏「两处缺省常量必须一致」，但 cap 仍是正数，仍只打 TWO_DEFAULTS。
+        "M12 record 层的缺省常量改成 11",
         [(CONFIG,
-          "    public int MaxParallelToolCalls { get; init; } = DefaultMaxParallelToolCalls;",
-          "    public int MaxParallelToolCalls { get; init; } = 0;")],
+          "    private readonly int _maxParallelToolCalls = DefaultMaxParallelToolCalls;",
+          "    private readonly int _maxParallelToolCalls = DefaultMaxParallelToolCalls + 1;")],
         [TWO_DEFAULTS],
     ),
 ]

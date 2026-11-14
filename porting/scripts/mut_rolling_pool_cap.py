@@ -75,8 +75,12 @@ POOL_WHILE = r"""            while (!aborted && nextToStart < group.Count && inF
 # 结算一条之后的补充调用（16 空格；首次填充那行是 12 空格，故唯一）。
 REPLENISH = r"""                await FillPoolAsync().ConfigureAwait(false);"""
 
-# 配置对象的 cap 属性（唯一）。
-CONFIG_PROP = r"""    public int MaxParallelToolCalls { get; init; } = DefaultMaxParallelToolCalls;"""
+# 配置对象 cap 的「无活引用」分支（唯一）。§422 起 cap 走
+# `LiveMaxParallelToolCalls is { } live ? ReadInt(...) : _maxParallelToolCalls`，
+# T3 造的是 `new AgentLoopConfig { MaxParallelToolCalls = 1/2 }`（无活引用），
+# 所以仍从这一行注入。replacement 保留对 `_maxParallelToolCalls` 的读取，
+# 免得私有字段变成「赋值但从未使用」触发警告即错误 ⇒ BUILD-FAILED。
+CONFIG_PROP = r"""            : _maxParallelToolCalls;"""
 
 MUTATIONS = [
     (
@@ -123,14 +127,16 @@ MUTATIONS = [
         #    T1/T2 把字面量直接传给调度器，绿得有理。
         "M6 配置 cap 恒为缺省值",
         [(CONFIG, CONFIG_PROP,
-          r"""    public int MaxParallelToolCalls { get => DefaultMaxParallelToolCalls; init { } }""")],
+          r"""            : _maxParallelToolCalls * 0 + DefaultMaxParallelToolCalls;""")],
         [T3],
     ),
     (
         # ⑦ 配置对象的 cap 恒为 1 ⇒ T3 的 paired agent（cap=2）红。
+        # ⚠️ §422：只改「无活引用」分支，`AgentLoopLiveCapTests` 与新调度器判据
+        # 都走活引用分支，绿得有理 ⇒ 按实测收 expected，不冒充宽证据。
         "M7 配置 cap 恒为 1",
         [(CONFIG, CONFIG_PROP,
-          r"""    public int MaxParallelToolCalls { get => 1; init { } }""")],
+          r"""            : _maxParallelToolCalls * 0 + 1;""")],
         [T3],
     ),
     (
@@ -160,22 +166,35 @@ _POOL = [
     "StopsReplenishingAfterAbortAndCommitsStartedResultsWithTheirContexts",
     "StopsReplenishingWhenAResultObserverMakesTheNextCallExclusive",
 ]
+# ⚠️ §422 对齐：`CONFIG_PROP` 现在锚在「无活引用」分支，M6／M7 只改
+# `new AgentLoopConfig { MaxParallelToolCalls = … }` 那条路；
+# `AgentLoopConfigSchemaTests` 的单元判据走 `Parse` ⇒ 带 `VolatileRef` ⇒ 活分支，
+# 对这两条变异**绿得有理**，按实测从 expected 收掉（§198「绿得有理就收窄」）。
+# 反过来 `TheLegacyConstructorKeepsItsExplicitConfigAndTheNewOverloadRequiresALoad`
+# 用的是显式 `new AgentLoopConfig { MaxParallelToolCalls = 7 }`，逐字打红。
+# 另：§422 新增的 `AVolatileBudgetChangeIsSampledByTheNextToolGroup` 连喂三组
+# 调度器，任何放宽／钉死 cap 的变异都会红，按 §198 只补不收窄。
+_LIVE_BUDGET = "AVolatileBudgetChangeIsSampledByTheNextToolGroup"
+_LEGACY = "TheLegacyConstructorKeepsItsExplicitConfigAndTheNewOverloadRequiresALoad"
 COLLATERAL = {
-    "M1": list(_POOL),
+    "M1": list(_POOL) + [
+        _LIVE_BUDGET,
+        "ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected",
+    ],
     "M2": _POOL + [
         "CommitsToolResultInModelOrderEvenWhenALaterCallSettlesFirst",
         "DerivedHistoryPairsCallsInModelOrderRegardlessOfToolCallLogInterleaving",
         "DoesNotRunAnExclusiveBarrierAfterAParallelGroupAborts",
         "RunsParallelSafeSiblingsConcurrently",
+        _LIVE_BUDGET,
     ],
-    "M3": list(_POOL),
-    "M4": list(_POOL),
-    "M6": ["AnExplicitParallelCountIsAcceptedAndUnwrapped"],
+    "M3": list(_POOL) + [_LIVE_BUDGET],
+    "M4": list(_POOL) + [_LIVE_BUDGET],
+    "M6": [_LEGACY],
     "M7": [
-        "AMissingParallelCountFallsToTheSchemaDefaultThroughTheVolatileWrap",
-        "AnExplicitParallelCountIsAcceptedAndUnwrapped",
         "ParallelDefaultMatchesTheSharedConstant",
         "TheSameDefaultConstantSurvivesEitherCopyBeingRemoved",
+        _LEGACY,
     ],
 }
 

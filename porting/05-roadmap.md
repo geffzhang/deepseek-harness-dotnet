@@ -48360,3 +48360,114 @@ AOT 真发布构建（不带差异号，两道门仍挡着）、21 条 `gap`、
   不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
   `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／
   `subagents` 服务本体。
+
+## §422 `maxParallelToolCalls` 活引用改造（用户授权架构片）
+
+**触发**：用户按 §421 尾提示明确授权「授权 maxParallelToolCalls 活引用改造」。
+§421 尾把这一步算作「要改 `AgentLoopConfig` 类型、29 处构造点、16 条单元判据与调度器契约」的
+独立架构决策；本片实测证明**改动面比那句判词小得多**，按 §198 逐格量完再落码。
+
+### ① 先重开探针，证伪「改动面」旧判词
+
+上游 oracle 是 `packages/core/agent-loop/tests/settings.spec.ts:28` 一条 `it` 里的三格后果：
+`live.update({ maxParallelToolCalls: 1 })` 之后 `entry.fiber === before`（不重挂载）、
+`ctx.agentLoop.config.maxParallelToolCalls.get()` 读成 1、`agents` 仍是 `[]`；
+再 `live.update({ maxParallelToolCalls: 0 })` 被拒且 `.get()` 仍是 1。
+`tool-calls.ts:132` 每组开跑前读一次 `.get()`，`index.ts:346` 的声明是
+`step(1).min(1).default(10).volatile()`，`index.ts:370` 把**同一个 Volatile 对象**传进 `this.config`。
+
+本仓的等价真入口不是 `Fiber.Update`（它会 `RestartAsync` 重跑 callback，而
+`AgentLoop.Plugin` 的 callback 重跑必撞 `prompt variable "provider" is already registered`，§419 实证），
+而是 Loader `Entry.UpdateAsync` → `CommitVolatile` → `VolatileRef.Update(target, source)`：
+`src/Dsh.Loader/Entry.cs:287` 已在原对象上换快照，`src/Dsh.Cosmokit/VolatileRef.cs:80` 的
+`Update` 明文写着「换的是快照，不是引用本身」。
+
+**临时 `_Probe422.cs` 六档实测**（跑完即删）：
+`0` ／ `1.5` 被 `CommitVolatile` 的 `ResolveConfig` 拦下、`3000000000` 之外的合法档逐位保真；
+改造前 `Fiber.Config` 的 `VolatileRef` 已经按 `4 → 1 → 1（0 被拒）→ 2` 换过三趟快照，
+而 `agentLoopConfig` 服务与 `AgentLoop.Config` 的 `MaxParallelToolCalls` **一路停在 4**；
+`sameFiber=True`、`sameLoop=True`、`state=Active`。⇒ 两处压平点被钉死：
+`AgentLoopConfigSchema.FromResolved` 的 `UnwrapVolatile(...)` 把引用读成 int，
+`AgentLoop` 构造里 `MaxParallelToolCalls = config.MaxParallelToolCalls` 又压平一次。
+**29 处 `new AgentLoop(...)` 全在 `test/`、`src` 0 命中；`ReactLoopAgent.cs:829` 的
+`() => Config.MaxParallelToolCalls` 与 `ToolCallScheduler.cs:177` 的每组 `_maxParallel()`
+本来就与上游同形** ⇒ 都不用改，构造签名一字未动。
+
+### ② 落码：三处，只加一个 internal 稳定引用通道
+
+- `src/Dsh.AgentLoop/AgentLoopConfig.cs`：新增 `internal VolatileRef? LiveMaxParallelToolCalls { get; init; }`；
+  `MaxParallelToolCalls` 从 init-only auto 属性改成两路 getter —— 有引用时
+  `AgentLoopConfigSchema.ReadInt(live.Get(), "maxParallelToolCalls")`，无引用时读私有 init 快照。
+  **留引用本身而不是 `Get()` 的结果**，这是 `VolatileRef.Update` 能被看见的唯一条件。
+- `src/Dsh.AgentLoop/AgentLoopConfigSchema.cs`：`FromResolved` 把 `cap as VolatileRef` 挂进配置
+  （`MaxParallelToolCalls = ReadInt(UnwrapVolatile(...))` 那行逐字保留，装载期 C265 守卫不变）；
+  `ReadInt` 由 `private` 放开到 `internal` 供活 getter **复用同一道守卫**。
+- `src/Dsh.AgentLoop/AgentLoop.cs`：`_config = config with { Agents = … }`，让 `with` 把
+  `LiveMaxParallelToolCalls` 带进已发布的 `AgentLoop.Config`；上游 `index.ts:370` 传的也是对象不是值。
+
+`Dsh.AgentLoop.Tests.csproj` 加 `Dsh.Loader` 引用（造内存配置树），`slnx` 仍 **99**、零新增工程。
+`C021`／`C264`／`C265` 各追加【§422 复核】、status 全不改、**零新增差异号**（§198 改钉等价后果）。
+
+### ③ 判据 4 条（522 → 526），判重到格
+
+- `AgentLoopLiveCapTests.cs` **3 条**，全部走 `Entry.UpdateAsync` 真入口：
+  ① 4→1→2 三档逐位（属性组合 ≠ 固定单点）＋同一 fiber／同一工厂／同一配置服务
+  （按 §419 旧探针反过来当 oracle：世界仍健康 ⇒ callback 没重跑）＋`agents` 仍空；
+  ② `0`／`1.5` 两档坏更新被 schema 拦下、引用不换、预算不动，配随后合法 1 可恢复的正对照；
+  ③ `3000000000` 热更新：快照真的换了，读预算时在 **C265 守卫第二次**抛
+  `invalid config: maxParallelToolCalls 3000000000 exceeds int32 range`，配随后合法 2 可恢复。
+  ⚠️ **按实测写形状**：坏 `0` 在本仓不会从 `UpdateAsync` 抛给调用方（`CommitVolatile` 记日志后
+  返回「已处理」、运行中引用完好），不照抄上游 `rejects.toThrow()` 的失败位置。
+- `ToolCallSchedulerTests.cs` 追加 **1 条** `AVolatileBudgetChangeIsSampledByTheNextToolGroup`：
+  同一 `AgentLoopConfig` 连喂三组独立调度器，`2 → 1 → 2` 三档的起飞条数各自有牙齿，
+  每组配「三条结果按模型序落盘」的完整正对照。只判「配置值变了」对「调度器构造时抄成常量」也全绿。
+  ⚠️ 造情形坑：`FakeTool.Release` 对还没建闸门的 id 什么也不做 ⇒ 必须按「真的开始了」逐条放行，
+  一次全放会让第三条永远等不到（首轮实测 TIMEOUT，改为 `Until(() => Starts().Contains(id))` 后绿）。
+
+### ④ 变异
+
+新建 `porting/scripts/mut_agent_loop_live_cap.py` **7 条**跨 4 个生产文件，沿用 §421 的
+「双跑 exe 取红单交集」抗 §252 偶发族：M1 掐断引用来源／M2 getter 改读 init 快照／
+M3 工厂改回 `new AgentLoopConfig { … }`／M4 放宽 int32 阈值／M5 活 getter 绕过 `ReadInt`／
+M6 调度器 cap 钉成 2／M7 `with` 里显式清空引用。第一轮 7 条全 RED、`restore_ok=True`、
+零 BUILD-FAIL；`expected` 由实测红单逐位生成，宽变异（M4／M6）按 §198 只补不收窄。
+对齐既有脚本：`mutate_config_schema.py` M12 锚点改指私有字段初始化器；
+`mut_rolling_pool_cap.py` 的 `CONFIG_PROP` 改指「无活引用」分支（replacement 保留字段读取，
+避免 CS0414 触发警告即错误）；`mut_agent_loop_cap.py`／`mut_agent_loop_injection.py` 的
+还原基线总数 522／519 → 526。
+
+### ⑤ 第 276 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-276.log` **51 行干净单遍**、
+49 工程 **`6307`** / 5 / 0（总 **`6312`**），与第 275 次逐格 **`changed count 1`**
+（`Dsh.AgentLoop.Tests` 522 → 526），其余 48 格逐位保持；`compare_baseline_196.py` 刷账后
+49 格逐位一致。差异账仍 **418 条**／硬错误 0（**20** `gap`／**374** `accepted`／**24** `resolved`）；
+`02` render；`03` 换标题 + 时效标注 + 新增「§422 当前实测」块；`05` 追加本片；
+`11` 加 `526 | 0` 行与第 276 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「改动面」判词也会过时**：§421 尾说要改 29 处构造点＋16 条单元判据＋调度器契约，
+   实测三处压平点里两处只在 `src`、调度器与 `ReactLoopAgent` 本来就活 ⇒ 探针先于落码省下整片返工。
+② **`Fiber.Update` ≠ 热更新**：它重启 callback；上游 `live.update` 走的是 Loader 的
+   volatile-only 快路径，判据必须走 `Entry.UpdateAsync`，否则「不重挂载」那一格根本造不出来。
+③ **结构恒真靠等价后果钉**：「callback 没重跑」用「同一工厂实例仍在 + §419 变量重复会炸」反证；
+   「未来调度器预算」用三组起飞条数而不是配置属性值。
+④ **一行两个方向的互补改写最窄**：M1（不挂引用）／M7（挂了又清）、
+   M4（放宽守卫）／M5（绕过守卫）。
+⑤ **隐藏变异残留**：被中断的脚本会把变异留在 `src` 里（`mut_agent_loop_cap.py --check`
+   不支持该参数、被杀后 `ReadInt` 成了 `9007199254740991d`），每轮开工前必须看 `git diff` 内容
+   ＋重建＋单格 exe，不能只看「源码文件存在」。
+
+⚠️ 余账（如实）：20 条 `gap` 未变；`ensure` 与 `fs` 服务、`working-directory`
+消息源、`set` 业务实现、`SessionRecord`／`sessionCreations`／`followup`、
+`subagents` 服务本体、`N016` 余 6 handler、`Dsh.Acp` 0 工程、AOT 真发布构建、
+`transport.spec.ts` 余 2 形状差；**行数口径 ≠ 验收通过率**。
+
+- **下轮选片提示（仍需用户给方向或授权）**：本片消耗了一次架构决策余量，
+  把 §421 尾的主推荐收掉；`C264` 保持 `resolved`、零新增差异号，
+  没有顺带解锁新的自动落码族。若要继续，仍需用户明确授权下列之一：
+  `Dsh.Acp` 0 工程（需外部 SDK）、AOT 真发布构建（ILCompiler 11.0 与 `Main` 两道门仍挡）、
+  `C193` B4 argv（需再授权）、`C363` 效果树枚举（`Fiber._disposables` private、
+  `IDisposalSlot` internal）。⚠️ 若都不授权，请直接给出新的方向，不要再按过时清单空转。
+  不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
+  `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／`subagents` 服务本体。

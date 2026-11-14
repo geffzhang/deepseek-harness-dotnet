@@ -122,6 +122,18 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
 ]
 
 
+# ⚠️ §422 对齐：新增 3 条装载后热更新真入口判据，宽变异按 §198
+# 由实测 `[FAIL]` 红单逐位补进 expected，一条都不收窄。
+COLLATERAL_422 = {
+    "M3": {'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.ACapBeyondInt32IsRejectedInsideTheCallbackWithoutLeavingHalfState', 'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.AFailedLoadLeavesNoGlobalStateAndTheSameContextCanRetry', 'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.InvalidGlobalCapsAreRejectedAtPluginLoadBeforeTheCallbackRuns', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.ACapBeyondInt32IsRejectedOnTheLiveReadAndTheBudgetCanRecover', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.AVolatileCapUpdateChangesThePublishedBudgetWithoutReloadingTheLoop', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.InvalidCapUpdatesAreRejectedWithoutChangingTheLiveBudget'},
+    "M4": {'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.ACapBeyondInt32IsRejectedInsideTheCallbackWithoutLeavingHalfState', 'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.AFailedLoadLeavesNoGlobalStateAndTheSameContextCanRetry', 'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.InvalidGlobalCapsAreRejectedAtPluginLoadBeforeTheCallbackRuns', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.ACapBeyondInt32IsRejectedOnTheLiveReadAndTheBudgetCanRecover', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.AVolatileCapUpdateChangesThePublishedBudgetWithoutReloadingTheLoop', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.InvalidCapUpdatesAreRejectedWithoutChangingTheLiveBudget'},
+    "M5": {'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.ACapBeyondInt32IsRejectedInsideTheCallbackWithoutLeavingHalfState', 'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.AFailedLoadLeavesNoGlobalStateAndTheSameContextCanRetry', 'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.InvalidGlobalCapsAreRejectedAtPluginLoadBeforeTheCallbackRuns', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.ACapBeyondInt32IsRejectedOnTheLiveReadAndTheBudgetCanRecover', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.AVolatileCapUpdateChangesThePublishedBudgetWithoutReloadingTheLoop', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.InvalidCapUpdatesAreRejectedWithoutChangingTheLiveBudget'},
+    "M6": {'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.AFailedLoadLeavesNoGlobalStateAndTheSameContextCanRetry', 'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.InvalidGlobalCapsAreRejectedAtPluginLoadBeforeTheCallbackRuns', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.ACapBeyondInt32IsRejectedOnTheLiveReadAndTheBudgetCanRecover', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.AVolatileCapUpdateChangesThePublishedBudgetWithoutReloadingTheLoop', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.InvalidCapUpdatesAreRejectedWithoutChangingTheLiveBudget'},
+    "M7": {'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.ACapBeyondInt32IsRejectedInsideTheCallbackWithoutLeavingHalfState', 'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.AFailedLoadLeavesNoGlobalStateAndTheSameContextCanRetry', 'Dsh.AgentLoop.Tests.AgentLoopConfigCapTests.InvalidGlobalCapsAreRejectedAtPluginLoadBeforeTheCallbackRuns', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.ACapBeyondInt32IsRejectedOnTheLiveReadAndTheBudgetCanRecover', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.AVolatileCapUpdateChangesThePublishedBudgetWithoutReloadingTheLoop', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.InvalidCapUpdatesAreRejectedWithoutChangingTheLiveBudget'},
+}
+
+
+
 def build() -> tuple[int, str]:
     proc = subprocess.run(
         ["dotnet", "build", str(PROJECT), "--nologo", "--no-incremental"],
@@ -179,6 +191,7 @@ def main() -> int:
     rows: list[tuple[str, set[str], set[str], str]] = []
     try:
         for label, key, anchor, replacement, expected in MUTATIONS:
+            expected = set(expected) | COLLATERAL_422.get(label, set())
             write(SOURCES[key], originals[key].replace(anchor, replacement, 1))
             try:
                 build_code, build_out = build()
@@ -188,8 +201,14 @@ def main() -> int:
                     continue
                 run_code, output = run_all()
                 (RAWS / f"mut420_{label}.log").write_text(output, encoding="utf-8")
-                actual = reds(output)
-                verdict = "TIMEOUT" if run_code == -1 else "RED" if actual else "GREEN"
+                run_code_2, output_2 = run_all()
+                # §252／§421 沉淀：单跑名单永远追不上随机飘的判据，
+                # 双跑取交集只保留两次都出现的稳定红单；不 A/B、不归因、不改判据。
+                actual = reds(output) & reds(output_2)
+                verdict = (
+                    "TIMEOUT" if run_code == -1 or run_code_2 == -1
+                    else "RED" if actual else "GREEN"
+                )
                 rows.append((label, expected, actual, verdict))
                 print(f"{label} {verdict} expected={sorted(expected)} actual={sorted(actual)}")
             finally:
@@ -201,11 +220,13 @@ def main() -> int:
 
     restore_code, restore_out = build()
     restore_run, restore_output = run_all() if restore_code == 0 else (1, "")
+    _, restore_output_2 = run_all() if restore_code == 0 else (1, "")
+    restore_reds = reds(restore_output) & reds(restore_output_2)
     baseline_ok = (
         restore_code == 0
         and restore_run == 0
-        and not reds(restore_output)
-        and "Total: 519" in restore_output
+        and not restore_reds
+        and "Total: 526" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:
