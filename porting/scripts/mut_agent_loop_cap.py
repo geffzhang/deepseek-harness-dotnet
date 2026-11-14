@@ -126,6 +126,18 @@ COLLATERAL_422 = {
 
 
 
+# ⚠️ §423 对齐：新增 3 条真代理活引用判据，宽变异按 §198
+# 由实测 `[FAIL]` 红单逐位补进 expected，一条都不收窄。
+COLLATERAL_423 = {
+    "M1": {'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AFactoryCreatedAgentReadsTheLiveBudgetAfterAVolatileUpdate', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AgentsCreatedBeforeAndAfterAnUpdateShareTheSameStableReference', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AnInvalidCapUpdateChangesNoAgentsBudget'},
+    "M2": {'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AFactoryCreatedAgentReadsTheLiveBudgetAfterAVolatileUpdate', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AgentsCreatedBeforeAndAfterAnUpdateShareTheSameStableReference', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AnInvalidCapUpdateChangesNoAgentsBudget'},
+    "M3": {'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AnInvalidCapUpdateChangesNoAgentsBudget'},
+    "M5": {'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AFactoryCreatedAgentReadsTheLiveBudgetAfterAVolatileUpdate', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AgentsCreatedBeforeAndAfterAnUpdateShareTheSameStableReference', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AnInvalidCapUpdateChangesNoAgentsBudget'},
+    "M6": {'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AFactoryCreatedAgentReadsTheLiveBudgetAfterAVolatileUpdate', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AgentsCreatedBeforeAndAfterAnUpdateShareTheSameStableReference', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AnInvalidCapUpdateChangesNoAgentsBudget'},
+    "M7": {'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AFactoryCreatedAgentReadsTheLiveBudgetAfterAVolatileUpdate', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AgentsCreatedBeforeAndAfterAnUpdateShareTheSameStableReference', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AnInvalidCapUpdateChangesNoAgentsBudget'},
+}
+
+
 def build() -> tuple[int, str]:
     proc = subprocess.run(
         ["dotnet", "build", str(PROJECT), "--nologo", "--no-incremental"],
@@ -183,7 +195,9 @@ def main() -> int:
     rows: list[tuple[str, set[str], set[str], str]] = []
     try:
         for label, key, anchor, replacement, expected in MUTATIONS:
-            expected = set(expected) | COLLATERAL_422.get(label, set())
+            expected = (set(expected)
+                        | COLLATERAL_422.get(label, set())
+                        | COLLATERAL_423.get(label, set()))
             write(SOURCES[key], originals[key].replace(anchor, replacement, 1))
             try:
                 build_code, build_out = build()
@@ -218,7 +232,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 526" in restore_output
+        and "Total: 529" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

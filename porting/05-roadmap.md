@@ -48471,3 +48471,114 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-276.log` **
   `IDisposalSlot` internal）。⚠️ 若都不授权，请直接给出新的方向，不要再按过时清单空转。
   不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
   `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／`subagents` 服务本体。
+
+## §423 真代理 Config 活引用判据（纯判据片，用户「继续」）
+
+**触发**：§422 交付后用户问「下一步怎么走」，按 §198 没照抄尾部的备选清单，
+而是重开只读探针复核；用户随后「继续」＝授权落主推荐。
+
+### ① 选片复核：§422 尾「没解锁新族」连续第五次过时
+
+先机检四条备选，确认都仍挡着：AOT 真发布构建（ILCompiler 缓存只有 8.0.x／10.0.x、
+无 11.0；`src` 全仓 `static Main(` / `OutputType>Exe` 零命中）、`Dsh.Acp` 0 工程、
+`C193`／`C363` 仍 `gap` 且要架构决策、`N016` 余 6 handler 是硬缺口。
+但按 §198「旧判断被证伪后回头重判它压住的其它族」回头量本仓 volatile 面：
+`src` 里**只有** `AgentLoopConfigSchema.cs:50` 一处 `.Volatile()` ⇒
+「其它插件也把 volatile 字段压平」根本不成立；上游 `tool-calls.spec.ts` 的
+rolling pool 四条 `it`（`:274`／`:279`／`:311`／`:342`）也早已逐格落完。
+**真正的空格在 §422 自己身上**：`AgentLoop.cs:867` 把 `_config` 传给
+`new ReactLoopAgent(...)`、`ReactLoopAgent.cs:162` 直接 `Config = config` ——
+生产链已贯通到真实代理，但 §422 的 4 条判据只钉到配置服务／工厂 `Config`／
+自建 `ToolCallScheduler`，**从没造过一个真代理**。对应上游
+`settings.spec.ts:28` 的「preserving composed agents and the running loop」
+与 `tool-calls.spec.ts:342` 的「applies the configured cap to every factory-created agent」。
+
+### ② 探针先于判据，并修正上一轮推断
+
+临时 `_Probe423.cs` 在 §422 的 Loader 世界里调 `AgentLoop.CreateAsync`，六格实测：
+`BEFORE loopCap=4 agentCap=4 sameConfig=True sameRef=True`；
+热更新 `4 → 1 → 2` 后 `agentCap` 逐档跟随，`sameLoop=True`／`sameAgent=True`／
+`sameFiber=True`；更新后造的第二个代理 `secondCap=1`，再更新到 2 时两个老代理都读到 2。
+⚠️ **上一轮推断被证伪**：真代理与工厂拿到的是**同一个 `AgentLoopConfig` 对象**，
+不是「两个对象共享一个引用」；而 `agentLoopConfig` 服务是 §422
+`config with { Agents = … }` 造出的**另一份**，三者共享同一个 `VolatileRef`。
+首版判据把服务与工厂 `Assert.Same` 写错了（实测红 1 条），按 §305 改成
+「工厂↔代理同一对象」＋「服务↔工厂同一引用」两段分别钉。
+
+### ③ 判据 3 条（526 → 529），`src` 0 改动
+
+`AgentLoopLiveAgentCapTests.cs` 复用 §422 的 Loader `Entry.UpdateAsync` 世界
+与 `AgentLoopFactoryTests` 的 `CreateAsync(SessionId, AgentOptions)` 轻夹具
+（只给 `Provider`／`Model`，不注册模型适配器、不跑一整步工具调用）：
+- ① `AFactoryCreatedAgentReadsTheLiveBudgetAfterAVolatileUpdate`：更新前造的代理
+  在 4→1→2 三档里逐档跟随（属性组合 ≠ 固定单点），`Assert.Same` 四件
+  （fiber／工厂／注册表里的代理实例／工厂与代理的 `Config`）钉住「换快照不是重挂载」。
+- ② `AgentsCreatedBeforeAndAfterAnUpdateShareTheSameStableReference`：
+  更新前后各造一个代理，两者 `Config` 都与 `loop.Config` 同一对象、
+  `LiveMaxParallelToolCalls` 同一引用，再一起经历 1→2 第二档 ⇒
+  「`CreateAsync` 把 cap 抄进私有副本」的实现会红。
+- ③ `AnInvalidCapUpdateChangesNoAgentsBudget`：`0`／`1.5` 两档坏更新判
+  工厂＋两个代理三处都不变，随后合法 2 全部带走作正对照。
+  少了「两个代理」半边，这条就退化成 §422 T101 的重复报数。
+
+### ④ 变异
+
+新建 `porting/scripts/mut_agent_loop_live_agent.py` **7 条**跨 4 个生产文件，
+沿用 §421／§422 的「双跑 exe 取红单交集」抗 §252 偶发族：
+M1 把 `AgentLoop.cs` 交给真代理的 `_config` 换成压平的新对象（只红本片三条）、
+M2 `ReactLoopAgent.cs` 收下配置时 `with { LiveMaxParallelToolCalls = null }`（只红本片三条）、
+M3 工厂 `Config` 属性改成每次返回 `with { Agents = … }` 副本（只红 ①② 的 `Assert.Same`）
+—— 三条是最窄的互补证据；M4～M7 是 §422 同族宽变异
+（工厂构造清引用／活 getter 改读 init 快照／`FromResolved` 不挂引用／放宽 int32 守卫），
+按 §198 由实测红单逐位补进 `expected`、一条不收窄。
+`expected` 由 `mut423_M*.log` 的 `[FAIL]` 全名逐位生成。
+
+### ⑤ §252 偶发族如实留痕
+
+首跑 `529 / 1 红`（`UnrenderableFailureSettlementTests...`）；单格连跑 5 次
+**3 绿 2 红**，两次飘的是另外两条不同判据
+（`LateExtensionPointContainmentTests...`、`FailedPathBoundaryRecoveryTests...`）。
+三次都不同 ⇒ 按 §252 不 A/B、不归因、不改判据、不收窄 `expected`、不扩名单，
+正式读数取干净单遍，变异脚本双跑取交集。
+
+### ⑥ 第 277 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-277b.log`
+**51 行干净单遍**、49 工程 **`6310`** / 5 / 0（总 **`6315`**），
+与第 276 次逐格 **`changed count 1`**（`Dsh.AgentLoop.Tests` 526 → 529），
+其余 48 格逐位保持；`compare_baseline_196.py` 刷账后 49 格逐位一致。
+⚠️ 首跑 `dsh-tests-277.log` 不干净：两条已知偶发红
+（`ConfiguredStartFailureEdgesTests.SuppressesAConfiguredResumeFailureThatLandsAfterTeardown`、
+`JsonlTwoProcessServiceTests.ALiveHolderExcludesWriteAccessAndItsCrashReleasesImmediately`）、
+`Dsh.Boot.AppBoot.Tests` TIMEOUT（已知挂起家族）、冷构建 `MSB3061`
+（卫星资源 dll 被残留 `testhost` 占用）。按 §252 不 A/B、不归因、不改判据；
+清掉残留进程后重跑冷构建得 0 警告 0 错误，另跑 `277b` 干净单遍作正式读数。
+差异账仍 **418 条**／硬错误 0（**20** `gap`／**374** `accepted`／**24** `resolved`）；
+`C021`／`C264` 各追加【§423 复核】、`status` 全不改、**零新增差异号**
+（本片是纯判据片，按 §198「改钉等价后果、不新增差异号」）。
+`02` render；`03` 换标题 + 时效标注 + 新增「§423 当前实测」块；
+`05` 追加本片；`11` 加 `529 | 0` 行与第 277 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「没解锁新族」要按观察点重判，不是按功能面判**：§422 收掉的是架构落差，
+   但它自己的 4 条判据留下了一个真入口空格；选片时先问「这条生产链哪一格没有观察点」。
+② **探针会推翻自己的推荐措辞**：上一轮说「两个对象共享引用」，实测是
+   「工厂与代理同一对象、服务是第三份」；判据按实测写，不照抄推荐里的形状。
+③ **`Assert.Same` 也是判据牙齿**：`Config` 属性返回副本这一变异只破引用相等，
+   值断言全绿 —— 结构与后果要分别钉。
+④ **判重边界**：同一条 `Entry.UpdateAsync` 接缝 ≠ 同一格观察点；
+   判过工厂 ≠ 判过工厂造出来的代理。
+
+⚠️ 余账（如实）：20 条 `gap` 未变；`ensure` 与 `fs` 服务、`working-directory`
+消息源、`set` 业务实现、`SessionRecord`／`sessionCreations`／`followup`、
+`subagents` 服务本体、`N016` 余 6 handler、`Dsh.Acp` 0 工程、AOT 真发布构建、
+`transport.spec.ts` 余 2 形状差；**行数口径 ≠ 验收通过率**。
+
+- **下轮选片提示（仍需用户给方向或授权）**：本片是纯判据片，没有消耗架构决策余量。
+  §422／§423 两条 volatile 链路（配置服务／工厂／真代理／调度器）到此都有入口判据，
+  这一族按观察点已收完；再往里补就是重复报数。要继续仍需用户明确授权：
+  `Dsh.Acp` 0 工程（需外部 SDK）、AOT 真发布构建（ILCompiler 11.0 与 `Main` 两道门仍挡）、
+  `C193` B4 argv（需再授权）、`C363` 效果树枚举（`Fiber._disposables` private、
+  `IDisposalSlot` internal）。⚠️ 若都不授权，请直接给出新的方向，不要再按过时清单空转。
+  不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
+  `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／`subagents` 服务本体。

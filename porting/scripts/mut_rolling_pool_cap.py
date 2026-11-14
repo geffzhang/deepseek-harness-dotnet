@@ -47,7 +47,11 @@ base.SOURCES = {"Dsh.AgentLoop": REPO / "src" / "Dsh.AgentLoop"}
 base.TEST = REPO / "test" / "Dsh.AgentLoop.Tests" / "Dsh.AgentLoop.Tests.csproj"
 base.RUNNER = REPO / "test" / "Dsh.AgentLoop.Tests" / "bin" / "Debug" / "net11.0" / "Dsh.AgentLoop.Tests.exe"
 base.TOTAL_FLOOR = 407
-base.UNSTABLE = {}
+# ⚠️ §423 三重证伪：§422 首轮把 `ClosesAnEnteredTurnAsBlocked...` 当成
+# M1 的稳定 extra 补进 COLLATERAL；§423 两轮复跑里它**连续两次 missed**
+# （不红）。按 §252 不 A/B、不归因，删 COLLATERAL 条目、按标号写进 UNSTABLE，
+# 让这个 teardown 竞态判据即使偶尔飘红也不计入判别性。
+base.UNSTABLE = {"M1": {"ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected"}}
 base.FLAKY = set(base.FLAKY) | {
     "AThrowingStepEndObserverCannotInterruptErrorFinalization",
     "CancelWithoutKeepInboxClearsTheQueueAndDropsTheLatch",
@@ -177,9 +181,10 @@ _POOL = [
 _LIVE_BUDGET = "AVolatileBudgetChangeIsSampledByTheNextToolGroup"
 _LEGACY = "TheLegacyConstructorKeepsItsExplicitConfigAndTheNewOverloadRequiresALoad"
 COLLATERAL = {
+    # §423：`ClosesAnEnteredTurnAsBlocked...` 连续两轮不红 ⇒ 从 expected 撤掉，
+    # 按标号写进上面的 `base.UNSTABLE`（§252 三重证伪，不收窄其它条目）。
     "M1": list(_POOL) + [
         _LIVE_BUDGET,
-        "ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected",
     ],
     "M2": _POOL + [
         "CommitsToolResultInModelOrderEvenWhenALaterCallSettlesFirst",
