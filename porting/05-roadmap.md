@@ -47681,3 +47681,164 @@ AOT 真发布构建（见下方口径问题）、21 条 `gap`、`C239`／`C193` 
   与上面那条账本口径收口。不要回 inbox／`C239`／`C251`，
   不要硬接 `sessionCreations`／`ensure`／`SessionRecord`／`SubagentStopReason`／
   `messageId`／`sessions.clear`／`subagents` 服务本体。
+
+## §417 只读账本时效收口：21 条 gap 复核矩阵重核 + `N006` 标签口径澄清（2026-11-14，用户「继续」）
+
+**选片**：按 §416 下轮主推荐，做两件事：① 按 §198 回头重判 §409 的
+21 条 `gap` 复核矩阵（§415／§416 之后轻量 `IAgent` 测试替身已可用、
+`AgentRegistry` 真入口已铺过，当年判「夹具重／结构性挡住／留余账另片重判」
+的时点句逐条重核）；② 量 `packages/sdk/server/tests/resume.spec.ts` 余账能否凑三格。
+⚠️ 两条主线逐格量完都**凑不成三条独立观察点** ⇒ 按 §198 换族到
+**只读账本时效收口**（§409 同型）。`src`／`test` **0 改动**、零新增判据、
+零新增差异号、不跑变异、不跑整份重跑；只用第 272 次正式读数
+`dsh-tests-272.log` 做只读机检。
+
+**① SDK `resume.spec.ts` 七格逐格判重（数到格、验相加）**：
+204 行 / 7 个 `it`（`:52`／`:85`／`:117`／`:125`／`:160`／`:189`／`:197`）。
+- `:197` 「validates the wire identity and requires initialization」——
+  `sessionId` 为 `undefined`／`''`／`17` 抛 `non-empty sessionId`、
+  未握手抛 `not initialized`。本仓 `SdkRequestDispatcherTests` 判过 resume
+  空/非字符串 sessionId 拒绝（§390）、`SdkInitializationGateTests` 判过
+  五格 `not initialized`（§393）、`SdkResumeSessionTests` 判过 `sessions.has`
+  准入（§401）⇒ **判重**。
+- 其余六格全部依赖 `sessionPersistence.open` 造持久工件、`SessionRecord`／
+  `sessionCreations`／`openSession`、`createUserMessage`／`followup`、
+  `server.wait`／`performShutdown` 的**业务实现**。本仓 `SessionResumeAsync`
+  在场档抛逐字 `already open`、缺席档仍 `NotImplemented`，`ShutdownAsync`
+  先置位后 fail-loud；`src` 对 `SessionRecord` 等只在 XML 注释里命中
+  ⇒ **硬缺口**（§401 已判「opening 集合」孤岛、§413 已判 `messageId` 四层缺口）。
+⇒ 6 + 1 = 7，凑不成三格。
+
+**② B3 `resume.spec.ts` 余三条复核（不重开）**：
+`packages/core/agent-loop/tests/resume.spec.ts` 1406 行，历片判
+「46 条已落 43、余 3 全部结构性挡住」。三条是**三种不同观察点**：
+`:705` 判 `loopFiber.getEffects()` 里 `agentLoop.lifecycle(<id>)` 在 dispose 后消失
+（`C363` 效果树枚举）；`:947` 是 `it.skipIf(process.platform === 'win32')`，
+注释写明靠 POSIX orphan-inode forfeit 释放被钉住的锁文件；`:979` 是
+`it.each(['resume','fork'])`，要整条持久化调度失败补偿夹具。
+§252／§254／§255 具名封口后，roadmap 至少 **12 处**反复写作
+「真·结构性挡住／凑不成三条独立观察点」。⚠️ §415／§416 解锁的是
+「测试侧轻量 `IAgent` 替身」与「`AgentRegistry` 真入口」，
+**不**解锁效果树枚举、跨平台锁语义、调度器补偿链中的任何一条 ⇒ 按 §198 不重开。
+
+**③ 21 条 `gap` 全字段复核标注机检**：
+按 §409 先例逐条抽 `title`／`what`／`cause`／`decision`／`test` 五个字段里的
+`【§NNN …】` 标注，取**最大章节号**（⚠️ 不能用「最后一次出现」：
+`decision` 里引用历史章节的 `【§367 …】` 会被误当成最新复核）。
+- 分布：**§397 ×7**（`C119`／`C193`／`C198`／`C220`／`C313`／`C324`／`C357`）、
+  **§406 ×4**（`C020`／`C067`／`C215`／`C224`）、
+  **§409 ×4**（`C115`／`C229`／`C256`／`C363`）、
+  **§414 ×3**（`C047`／`C059`／`C264`）、
+  **§407 ×2**（`C083`／`C315`）、**§416 ×1**（`N016`）；相加 **21**，
+  与 `diff_register.py check` 的 `21 gap` 逐位相符。零复核标注 **0 条**。
+- 全字段扫描与只扫 `decision` 结果**逐位一致** ⇒ 没有复核标注藏在别的字段里。
+- 对比 §409 的矩阵（§379×1／§397×9／§399×3／§406×5／§407×2／§408×1）：
+  变化全部来自 §409–§416 期间各片追加的新复核，不是条目丢失或状态改动。
+- ⚠️ 按 §409 沉淀①「矩阵只量标注年龄、不量结论有效性」：
+  逐格连读后 21 条时点句在 §416 后**全部仍成立**，没有需要改
+  `title`／`status` 的条目；最老的 §397 七条按当前生产代码重核也没过期。
+
+**④ 消费者零命中矩阵（实证，不凭印象）**：
+`src` 全仓（排除 `bin`／`obj`）逐 `.cs` 扫 16 个术语：
+- **0 命中**：`SubagentRuntime`／`drainDescendants`／`startActivation`／
+  `registerProvider`／`GetEffects`／`admitEncodedFile`。
+- **只在注释里命中**：`waitForChildren` 4 处（`SdkInitializeHandler.cs:93`／`:372`、
+  `SdkServer.cs:37`、`SdkSessionDirectory.cs:14`）、`SessionRecord` 1 处、
+  `sessionCreations` 2 处、`openSession` 6 处、`createUserMessage` 1 处
+  （`SdkPromptContent.cs:25`）、`fileHostPath`／`processPathFromHostPath` 各 1 处
+  （`LlmRuntime.cs:1083`／`:1085`）、`AttachmentStore` 3 处。
+- **`messageId` 34 处**全在 `Dsh.AgentLoop/InboxContract.cs` 等处，是
+  `UserMessage.MessageId`，**不是** SDK wire 的 `{ messageId }` 出口（§413 已证伪）。
+- ⚠️ `IWorkingDirectorySeam` 7 处是 `Dsh.Tools` 的另一条真实接缝
+  （`WorkingDirectorySeam.cs:29` + `ToolRuntime.cs:713`／`:1926`），
+  但注释逐字写明「唯一的生产消费者是 `run_code` 桥、桥要等定义面」，
+  与上游 `ctx.fs.processPathFromHostPath` 不是同一条接缝 ⇒ 不能顶替 `C083`。
+- `C083`：`FileReadPath(FileAttachmentRef) => null`（`LlmRuntime.cs:1094`）仍在；
+  `C363`：`Effect.cs:58` 只有 `IEffectHandle.Label`，无效果树枚举；
+  `C115`：`BlockEndChunk.Block` 开放共享面仍在（`StreamChunks.cs:191`）；
+  `C047`／`C059`：`JsExpression` 四处仍是数据搬运、无求值器；
+  `C264`：`AgentLoop.Plugin` 仍是配置服务、六个 `static inject` 依赖仍由调用方交进构造函数。
+  五条时点句按当前生产代码**逐条仍成立**。
+
+**⑤ §413 的 29 格矩阵按 §415／§416 重算**：
+§413 把 `:456` 判为「需完整 `IAgent` 替身（§400／§410）」的硬缺口；
+该格正是上游 `server.spec.ts:455` `forwards whole-agent status without
+attributing a turn outcome`，**已由 §415 落地**（`SdkSessionStatusTests.cs` 五条、
+`SdkServer.MountSessionStatusBridge`）。按 §337 不回改 §413 旧句，本片重算：
+**13 已落**（原 12 ＋ `:456`）＋ **15 硬缺口**（原 16 − `:456`）＋
+**1 单格**（`:1113` pending 闸门）= **29**，相加＝合计。
+⇒ 「当年判夹具重的时点句」里**只有这一格**被解锁，且已兑现；
+其余 15 格仍是 `subagents`／`SessionRecord`／`ensure`／disposers 硬缺口。
+
+**⑥ `N006` 标签口径收口（§416 尾提示点名的欠账）**：
+`differences.jsonl` 里 `N006` 的 `title` 逐字是
+「自定义 AIContent 子类在 AOT 下的序列化」（`accepted`），
+而 roadmap 余账有 **65 处** `N006` AOT`（真发布构建）把它当成
+「CI `aot` 车道 Native AOT 真发布构建」的差异号 —— **措辞误挂**。
+⚠️ 按 §337 不回改 65 处历史旧句；本片给 `N006` 追加【§417 复核】澄清，
+并把**当前与后续余账文字**改成不带差异号的「AOT 真发布构建」
+（§416 余账已先行这么写）。两道门重开实证：`global.json` 锁 GA
+`11.0.100`；本机 `~/.nuget/packages/microsoft.dotnet.ilcompiler` 只有
+8.0.19／8.0.22／10.0.4–10.0.9、**无 11.0**；`src` 全仓
+`static Main(` 与 `OutputType>Exe` **零命中** ⇒ 真发布构建仍不可解，
+也不由 `N006` 代它结账。`status` 保持 `accepted`。
+
+**⑦ 只读机检（不新增时点快照）**：
+- `compare_baseline_196.py dsh-tests-272.log`：**49 格逐位一致**，
+  实测 `6295` 通过 / 5 跳过 / 0 失败（总 `6300`），基线逐行相加同为 6295 / 5。
+- `diff_register.py check` **418 条**／硬错误 0
+  （21 `gap`／374 `accepted`／23 `resolved`），status 一条不改。
+- `slnx` **99**；`git status --short -- src test` **空** ⇒ `src`／`test` 0 改动。
+- ⚠️ 按 §383「读数未变不堆时点快照」：`11-test-baseline.md` **0 改动**
+  （第 272 次记录仍逐字准确），`03-acceptance.md` 只换当前阶段标题 +
+  追加一条【§417 账本口径时效标注】，**不新增当前实测块**。
+
+**账本**：四条 `diff_register.py update` 追加【§417 复核】
+（`N006`／`N016`／`C083`／`C363`）；`02-differences.md` 由 `render`
+刷新四条判词；`03-acceptance.md` 换标题 + 一条口径时效标注；
+`05-roadmap.md` 追加 §417；`11-test-baseline.md` 0 改动；记忆与当日日记刷写。
+差异账仍 **418 条**（21 `gap`／374 `accepted`／23 `resolved`）、硬错误 0。
+
+⚠️ **本片判据沉淀**：
+① **「最后复核标注」要按最大章节号取，不是最后一次出现**：
+   `decision` 里引用历史章节的 `【§367 …】` 会让 `tags[-1]` 把 `C224` 误报成 §367
+   （真值是 §406）；全字段扫描与只扫 `decision` 逐位一致也值得每次机检留证。
+② **旧判断被证伪后回头重判，要量到「哪一格被解锁」**：
+   §415／§416 解锁的是测试侧替身与注册表真入口，
+   §413 的 29 格里只有 `:456` 一格兑现，其余 15 格仍是硬缺口；
+   不能因为「前提被证伪」就推断整族都能落。
+③ **同名 `resume.spec.ts` 有两个、余账口径完全不同**：
+   SDK 版 7 格是「1 判重 + 6 硬缺口」，B3 版余 3 格是「三种不同观察点」；
+   报数前先核全路径。
+④ **「零命中」要区分注释与生产代码**：`waitForChildren`／`SessionRecord`／
+   `fileHostPath` 等都能 grep 到，但全在 XML 注释里；
+   `messageId` 34 处是 `UserMessage.MessageId`，不是 SDK wire 出口。
+⑤ **账本标签误挂按 §337 收口**：不回改 65 处历史旧句，
+   只在差异账追加澄清 + 当前/后续余账改文字，避免一次性重写历史快照。
+⑥ **只读片也要有实证内容**（§409 沉淀③）：七格逐格、21 条矩阵、
+   16 个术语的消费者扫描、65 处口径计数、AOT 两道门重开，才让时效收口有牙齿。
+
+⚠️ 余账（如实）：`ensure` 存在性检查／恢复＋`fs.resolve/stat/processPath` 服务、
+`working-directory` 消息源、`set` 业务实现＋串行器、`IWorkingDirectorySeam` 接线、
+装配期钩子、`admission.spec.ts` 余 5 条、`tool-working-directory` 工具声明、
+`SessionRecord`／`sessionCreations`／`openSession`、`createUserMessage`／`followup`、
+§398 四层缺口、`N016` 余 6 handler 与 `index.ts` apply/exit 编排、
+余 **2 条**事件订阅（`agent/error` 清 `record.failure`、
+`subagent/end → subagent.finished`）、`SubagentStopReason` 开放联合、
+`subagents` 服务本体、动态装载（`C229`／`C220`）、`AttachmentStore`、
+`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、`transport.spec.ts` 余 2 形状差、
+**AOT 真发布构建**（不带差异号，两道门仍挡着）、21 条 `gap`、
+`C239`／`C193` 等；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：B5 服务层、21 条 `gap`、两个 `resume.spec.ts`
+  至此都逐格量到底，再堆同类只读片价值递减。
+  主推荐**换回 B3 有生产改动可做的落码线**：按 §198 逐格重判
+  `contract-regressions.spec.ts`／`coverage-edges.spec.ts` 余账里
+  被判「单格／结构性挡住」的时点句（hostile getter、`vi.spyOn(deepFreeze)`、
+  `fc.assert` 随机属性框架、`:452` 哨兵），看 §415／§416 之后的新接缝
+  能否凑成三条独立观察点；⚠️ 先找生产消费者，凑不成按 §198 换族。
+  另一条是 `C083` 的 `fs` 服务定义面（仍等 `attachments.fileHostPath` 真实消费者）。
+  ⚠️ **AOT 真发布构建两道门本片重开仍不可解**（ILCompiler 无 11.0、
+  `src` 无 `Main`），不要把它当低成本片；`N006` 口径已收口、下轮别再回改。
+  不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
+  `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／
+  `subagents` 服务本体。
