@@ -48799,3 +48799,105 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-279.log` �
   不要再按过时清单空转。不要回 inbox／`C239`／`C251`，不要硬接
   `sessionCreations`／`ensure`／`SessionRecord`／`SubagentStopReason`／
   `messageId`／`sessions.clear`／`subagents` 服务本体。
+
+## §426 三档 deny+error 组合判据（纯判据片，用户「继续下一刀」）
+
+**触发**：§425 尾把 `:725`（双失败聚合）／`:411`（三档组合）／`:360`（pre/post 逐位）
+写成可挑的半空格。本片按 §198 **没照抄这张清单**，重开只读探针逐格量到断言与生产分支。
+
+### ① 三格逐格判重
+
+- **`:725` 这一刻没落差**：上游拦的是「记录补偿结果」那一次 `session/event` 写，
+  但本仓 prepare 失败时**零 `tool/result`**（§303 实测：补偿只在 resume／fork 边界，
+  `ALiveSchedulerFailureEndsTheTurnWithTheVerbatimUnknownError` 断言 `Assert.Empty(tool/result)`）
+  ⇒ 没有第二次写可拦，按 §198「这一刻没落差 ⇒ 换落点」排除。
+- **`:360` 不同族**：要另造 `gatedParallelTool` 乱序结算世界，判 `pre`／`post` 两条数组
+  在 `[c1,c2,c3]` 完成序下仍按模型序；观察面与三档组合不重叠，留下片。
+- **`:411` 是真空格**：本仓 `ToolInterceptionContextsTests.DenyShortCircuits...`
+  只判**单档 deny**（一次调用、一条结果），
+  `ToolResultPayloadTests.ForwardsAToolHarnessErrorOntoTheToolResultEvent`
+  只判**单档工具体抛错**，`Dsh.Tools.Tests` 的运行时层判据只判
+  `ToolExecutionResult` 返回值 ⇒ **「单档判过」≠「三档同一回合逐位对撞」**
+  （§198「属性组合 ≠ 固定单点」）。
+
+### ② 上游 `:411` 与本仓形状差
+
+上游 `gatedParallelTool('p')` ＋ `until(() => gated.started.length === 1)` 造窗口；
+本仓 c2 在 `pre-execute` 被 deny、c3 在 `pre-execute` 抛错，两条根本不进派发，
+`WhenIdleAsync()` 即可等收敛 ⇒ **造情形手段不同、观察面相同**，不新增差异号。
+上游 `info: { name, code, reason }` ⇒ 本仓 `new ToolErrorInfo(Name, Code, Reason)` 一比一；
+`post-execute` 的 `next()` ⇒ `((Func<object?>)args[^1]!)()`；
+`events(agent)` ⇒ `Session.SnapshotEvents()`。
+
+### ③ 探针先于判据（§305）
+
+临时 `_Probe426.cs` 实测：`pre=[c1,c2,c3]`、`post=[c1,c2]`、`started=[1]`、两趟请求、Idle、
+三条 `tool/result` 按模型序（c1 `completed`／`IsError=false`／`Error=null`；
+c2 `Error: blocked by policy` ＋ `ToolResultError { AutoReviewDeniedError, AUTO_REVIEW_DENIED, exact scope was not authorized }`；c3 `Error: pre exploded` ＋ `Error=null`）、
+`CompletedTurnEnd`，第二趟请求按模型序带着三类文本。
+⚠️ **deny 走 `StepKind.PostResult` 会进 `post-execute`、pre 瀑布抛错走 `FinalResult` 不进**，
+这正是上游 `post=['c1','c2']` 的成因 —— 变异 M1／M4 就是这条规则的两个互补方向。
+
+### ④ 判据 3 条（535 → 538），`src` 0 改动
+
+新建 `test/Dsh.AgentLoop.Tests/PreExecuteDenialOrderTests.cs`：
+① `DenyAndPreErrorStopDispatchButKeepAllThreeResultsInModelOrder`：`started=["1"]`、
+`pre=[c1,c2,c3]`、`post=[c1,c2]`、三条 `tool/call` 与三条 `tool/result` 的 id 逐位等于 `[c1,c2,c3]`，
+配「模型确实声明过三条／两趟请求／`CompletedTurnEnd`／Idle」的正对照；
+② `ADenyCarriesItsStructuredErrorWhileAPreErrorDoesNot`：第一档成功无载荷、
+第二档 `ToolResultError` 三字段逐字、第三档 `isError` 但 `Error=null`，
+**位置也是判据** —— 每条结果紧跟自己的 `tool/call`，且都在唯一 `turn/end` 之前；
+③ `TheTurnSettlesAndTheModelSeesAllThreeOutcomes`：第二趟请求三类文本按模型序，
+另造「撤掉注入」的**独立世界**判三条都真跑、三条都成功、`post=[c1,c2,c3]`。
+⚠️ 上游只判结果与两条数组，「把整条工具链废掉」也可能凑出形状 ⇒ 三条都配正对照。
+
+### ⑤ 变异
+
+新建 `porting/scripts/mut_pre_execute_denial_order.py` **7 条**，只改
+`src/Dsh.Tools/ToolRuntime.cs`／`ToolOutcomes.cs` 与 `src/Dsh.AgentLoop/ToolCallScheduler.cs`，
+落在三条接缝：`PrepareExecutionAsync` 的 deny 分支与 pre 瀑布 catch、
+`ToolOutcomes.Failure` 的消息模板／结构化身份、调度器的 `AppendToolResult`。
+M1（deny 也跳过 post）／M4（pre 抛错也进 post）是**同一条规则的两个互补方向**，
+是本片最窄的一对；M2 只丢 `deny.Info`、M3 只换拒绝理由；
+M5～M7 是宽变异，按 §198 由实测红单逐位补进 `expected`、不收窄
+（M7 删 `AppendToolResult` 的稳定 collateral 41 条，一条不少）。
+⚠️ 行尾纪律：两个 `Dsh.Tools` 文件是 CRLF、调度器是 LF，
+`read()` 归一、`write()` 按**原始行尾**写回（§425 起的做法）。
+定稿 `ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`；既有 8 部脚本 535 → 538 对齐，
+其中 `mut_tool_calls_failure_phase.py` 的 M5／M6／M7 三条宽变异连带打红本片判据，
+按 §198 由实测红单补 `COLLATERAL_426`（2／3／2 条）、复跑仍 `ALL DISCRIMINATING`。
+
+### ⑥ 第 280 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-280.log` 干净单遍、
+49 工程 **`6319`** / 5 / 0（总 **`6324`**），与第 279 次逐格
+**`changed count 1`**（`Dsh.AgentLoop.Tests` 535 → 538），其余 48 格逐位保持；
+`compare_baseline_196.py` 刷账后 49 格逐位一致。
+差异账仍 **418 条**／硬错误 0（**20** `gap`／**374** `accepted`／**24** `resolved`）；
+`C304`／`C030` 各追加【§426 复核】、`status` 保持 `accepted`、**零新增差异号**。
+`02` render；`03` 换标题 + 时效标注 + 新增「§426 当前实测」块；`05` 追加本片；
+`11` 加 `538 | 0` 行与第 280 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **半空格也要逐格重新量**，上一片的「可挑」不等于这一片的可落：
+   `:725` 因本仓形状根本没有那一次写而被排除。
+② **单档判过 ≠ 属性组合判过**：三档并存时 `post` 数组、结构化身份是否串台、
+   位置相邻都是新的独立观察点。
+③ **互补改写落在同一条规则上最窄**：deny 进 post／pre 抛错不进 post，
+   M1 与 M4 各自只翻一个方向就各自打红一条判据。
+④ **期望值不要靠手抄**：第一轮 `expected` 全空，由实测红单逐位生成，
+   41 条 collateral 一条不收窄。
+
+⚠️ 余账（如实）：20 条 `gap` 未变；`:360`（pre/post 两条数组逐位，要 gated 乱序结算）、
+`:725`（双失败聚合，本仓无第二次写可拦）、`:749`（child agent 隔离，夹具重）仍是余账；
+`ensure` 与 `fs` 服务、`working-directory` 消息源、`set` 业务实现、
+`SessionRecord`／`sessionCreations`／`followup`、`subagents` 服务本体、`N016` 余 6 handler、
+`Dsh.Acp` 0 工程、AOT 真发布构建、`transport.spec.ts` 余 2 形状差；**行数口径 ≠ 验收通过率**。
+
+- **下轮选片提示（仍需用户给方向或授权）**：本片是纯判据片，没有消耗架构决策余量。
+  `:360` 是最后一个能用纯判据片收的 `tool-calls.spec.ts` 空格（要造 gated 乱序结算世界）；
+  若它也判重，再往下就要用户明确授权 `Dsh.Acp` 0 工程／AOT 真发布构建／
+  `C193` B4 argv／`C363` 效果树枚举。⚠️ 若都不授权，请直接给出新的方向，
+  不要再按过时清单空转。不要回 inbox／`C239`／`C251`，不要硬接
+  `sessionCreations`／`ensure`／`SessionRecord`／`SubagentStopReason`／
+  `messageId`／`sessions.clear`／`subagents` 服务本体。
