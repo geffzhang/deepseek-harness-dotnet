@@ -47990,3 +47990,146 @@ AOT 真发布构建（不带差异号，两道门仍挡着）、21 条 `gap`、
   不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
   `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／
   `subagents` 服务本体。
+
+## §419 落码片：`C264` 依赖注入装配 —— `AgentLoop.FactoryPlugin` 声明六个 inject（2026-11-14，用户授权主推荐）
+
+**选片**：用户按 §418 尾的「下轮选片提示（需要用户给方向或授权）」明确授权主推荐
+「`C264` 依赖注入装配」。这是 §417／§418 连续两片只读如实标注「已没有能靠『继续』
+自动落码的三格族」之后，第一个由**用户授权架构决策**解锁的片。
+⚠️ 授权原文里给的二选一是「改 29 处构造点」还是「新增从 ctx 读服务的工厂入口」，
+本片按 §198 量完判重面与改动面后选**后者**。
+
+**① 判重面与改动面（§198）**：
+- `test/Dsh.Cordis.Tests/ServiceReadinessTests.cs` **8 条**判的是通用
+  `ctx.Inject` 机制（一个名叫 `store` 的假服务，只看 `ran` 布尔与 `FiberState`）；
+  `test/Dsh.AgentLoop.Tests/AgentLoopConfigLoadTests.cs` **4 条**（§369）判的是
+  `AgentLoop.Plugin` 的配置装载半边。⇒ 新判据必须落在
+  「`AgentLoop` 这一层的工厂有没有装配出来」上，不重测通用机制、不重测 `Parse`。
+- `grep -rn "new AgentLoop(" src test` 共 **29 处**，全部在 `test`，`src` **0 命中**。
+  改构造签名要牵动二十余个夹具文件，且带不来任何新的可观察后果 ⇒ 不改签名。
+- 六个 `ServiceName` 常量与上游 `packages/core/agent-loop/src/index.ts:342` 的
+  `static inject = ['agents','sessions','llm','tools','systemPrompt','sessionProjections']`
+  **逐字一致且同序**；`Dsh.Cordis` 已有完整 inject 机制（`Plugin.cs:61` 的 `inject:` 形参、
+  `Fiber.Inject`／`MergeInject`、`Fiber.cs:414` 就绪判定、`ReflectService.cs:176`）。
+- ⚠️ §418 点名的「既有夹具缺 `tools`」实测**属实但可绕**：`AgentLoopConfigLoadTests.StartAsync()`
+  挂了 `SessionStore`／`SessionProjectionRegistry`／`AgentRegistry` 三个 plugin，
+  另 `new LlmRuntime(ctx)`、`new PromptService(...)` —— 后两者构造里各自
+  `ctx.Provide(ServiceName, this)`，所以真缺的只有 `tools`。
+  但**不给** `AgentLoop.Plugin` 加 inject（那会让 §369 四条判据一起挂住），
+  而是另开一个入口 ⇒ 既有 4 条判据 **0 改动**。
+
+**② 落码（`src` 只改一个文件、零新增工程引用）**：
+- `src/Dsh.AgentLoop/AgentLoop.cs` 新增 `public const string ServiceName = "agentLoop"`
+  （上游 `super(ctx, 'agentLoop')`）与 `public static readonly Plugin FactoryPlugin`：
+  - 依赖表逐字六个名字、同序、value 全 `null`（不拦截）；
+  - callback 在六服务齐备后从 ctx **严格**读五个构造依赖
+    （`SessionStore`／`AgentRegistry`／`SessionProjectionRegistry`／
+    `ILlmCallSource`／`PromptService`）+ 已装载的 `AgentLoopConfig`；
+  - `new AgentLoop(ctx, config, ...)` → `ctx.Provide(ServiceName, loop)`；
+  - 返回 `Effect.Disposer(() => loop.DisposeAsync())`，寿命跟着插件 fiber。
+- `tools` **只作就绪闸门**：上游也是把它交给驱动器链（`tool-calls.ts` 的
+  `ctx.tools`）消费、不是构造参数；本仓 `Dsh.AgentLoop` 对 `tools` 零消费，
+  按 §356 不硬造一个假读取。
+- `AgentLoop.Plugin`（零 inject 的配置装载半边）与两个既有构造重载**一字未改**；
+  `Plugin` 的 remarks 与构造 remarks 里「因此不声明 inject」「`C264` 保持 `gap`」
+  等旧句按 §337 逐字保留，各追加一条【§419 时效标注】。
+- 新增 `using Dsh.Tools;` —— `Dsh.AgentLoop.csproj` 自 §232 起已引用 `Dsh.Tools`，
+  **零新增工程引用**，`slnx` 仍 **99**。
+
+**③ 探针先于判据（§305）**：临时 `_Probe419.cs` 三条 `[Fact]` 实测，跑完即删：
+- 六服务齐备 + 已装载配置 → `Active`、`agentLoop` 服务 present、`maxParallel=10`；
+- 只缺 `tools` → `Pending`、服务 null；补上 `ToolRuntime.Plugin` 后**同一个 fiber**
+  自动 `Active`、服务 present（§418 那一格）；
+- 六服务齐备但**未装载配置** → `InvalidOperationException: agent-loop config has not been loaded; load AgentLoop.Plugin first`、`Failed`、服务 null；
+- 六格「恰好只缺一个」占位矩阵 → **全部** `Pending`、服务 null；六个占位全在 +
+  已装载配置 → callback 真跑并抛 `agent-loop requires the sessions service`
+  （钉住「严格从 ctx 读」）；
+- 撤回 `tools` → `Pending`、服务 null、工厂槽 `FREE`（装配前是
+  `an agent factory is already registered`）；
+- ⚠️ **撤回后重挂载会撞 `prompt variable "provider" is already registered`** ——
+  `C359` 的既有形状（两条变量挂在提示词服务自己的 fiber 上、不由工厂撤下）。
+  按实测**不硬凑**「撤回→重挂载」对称档，本片不改它，只给 `C359` 追加复核。
+- `CreateAsync` 真入口实测可行（造出的代理在 `sessions`／`agents` 两张表里都在场）。
+- ⚠️ 删探针源后 `--no-incremental` 重建，全格回到 `519 / 0 / 0`。
+
+**④ 判据**：新建 `test/Dsh.AgentLoop.Tests/AgentLoopFactoryInjectionTests.cs` **5 条**
+（514 → **519**），全部走 `ctx.Plugin(AgentLoop.FactoryPlugin).AwaitAsync()` 真入口：
+- T88 六个 inject 名逐字／同序 + 只缺 `tools` 不装配、补齐后同一 fiber 自动装配；
+- T89 六服务逐个恰好只缺一个都不装配 + 六个都在时 callback 真跑并严格读服务的正对照
+  （少了正对照，「把整条装配废掉」会让六档全绿）；
+- T90 缺省 10／显式 4 两档配置 + `CreateAsync` 真造代理后两张注册表都在场；
+- T91 未装载配置时六服务齐备也 fail-loud（配置不在 inject 里，是 `AgentLoop` 层独有硬前提）；
+- T92 撤回一个 inject 服务 → 服务撤下／`Pending`／工厂槽释放，配独立世界正对照。
+⚠️ 既有 514 条断言一字未改。
+
+**⑤ 变异**：`porting/scripts/mut_agent_loop_injection.py` 7 条，只改 `AgentLoop.cs`
+的 `FactoryPlugin` 区块，`finally` 按原始字节还原、每轮 `--no-incremental` 重建、
+跑整个 `Dsh.AgentLoop.Tests.exe`（519 条）：
+- 第二轮 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、
+  既有 **514 条零 collateral**、`restore_ok=True`；
+- ★ M3（坏配置回落默认）**只红 T91**、M7（交换 inject 前两行）**只红 T88**
+  是两条最窄互补证据；M7 证明「顺序也是判据」；
+- ⚠️ M4 原设计（拆掉 `Effect.Disposer(() => loop.DisposeAsync())`）实测 **GREEN**：
+  `loop.DisposeAsync()` 与插件 fiber 自动卸载是**同一后果的两道门**
+  （构造里的 `_factorySlot`／`_transactions` 都挂在同一个插件 Ctx 上，
+  卸载时按组内逆序自己就会撤槽、拆账、撤投影）⇒ 按 §198
+  「删了绿先数别处有几道门」换落点（改成把 `llm` 从 `tools` 名下读），
+  不把这条绿冒充判别性证据。
+- `mut_sdk_*` 等跑 `Dsh.Sdk.Tests.exe` 的既有脚本不受影响；跑
+  `Dsh.AgentLoop.Tests.exe` 的既有脚本用 `TOTAL_FLOOR` **下界**口径，
+  新增判据只会让总数变大，无需对齐。
+
+**⑥ 第 273 次整份**：GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**
+（5 分 52 秒）；`dsh-tests-273.log` **51 行干净单遍**、49 工程
+**`6300` / 5 / 0**（总 **`6305`**）；与第 272 次逐格对撞 **`changed count 1`**
+（`Dsh.AgentLoop.Tests` 514 → 519），其余 48 格逐位保持。
+`compare_baseline_196.py` 49 格逐位一致。
+
+**账本**：`C264` status **`gap` → `accepted`**、追加【§419 复核】与落码判据；
+`C359` 追加【§419 复核】（保留 `resolved` 与原文）；`02` render；
+`03` 换标题 + 时效标注 + 新增「§419 当前实测」块；
+`05` 追加 §419；`11` 加 `519 | 0` 行与第 273 次记录；记忆与当日日记刷写。
+差异账仍 **418 条**／硬错误 0（**20** `gap`／**375** `accepted`／23 `resolved`）、
+**零新增差异号**。
+
+⚠️ **本片判据沉淀**：
+① **用户授权能解锁「结构性挡住」的片，但不能跳过判重**：§418 说「补判据会重复报数」，
+   成立的是「只补声明数组那一格」；本片把落点换到「`AgentLoop` 层的工厂后果」
+   才凑出五条独立观察点 —— 判重判的是**观察点**，不是「这个族能不能碰」。
+② **独立装配入口优于改签名**（§411／§412／§415 同款）：新增 `FactoryPlugin`
+   而不是给 `AgentLoop.Plugin` 加 inject，既有四条真入口判据 0 改动。
+③ **探针要量「后果」**：三世界探针钉住补齐 `tools` 后同一个 fiber 的
+   Pending → Active 反转，而不是只看 `validatorCalls` 之类的造情形手段。
+④ **「同一规则写了两遍」会让变异绿**：disposer 与 fiber 自动卸载是两道门，
+   删掉一道不红；按 §198 换落点、如实记 GREEN 理由，不收窄 `expected` 蒙混。
+⑤ **形状差如实标 `accepted` 不标 `resolved`**：上游一步、本仓两步，
+   「两步 vs 一步」逐字留在差异账；`resolved` 只在绿灯且等价时标。
+
+⚠️ 余账（如实）：`C264` 剩「两步 vs 一步」形状差；`N016` 余 6 handler、
+余 **2 条**事件订阅、`SessionRecord`／`sessionCreations`／`openSession`、
+`createUserMessage`／`followup`、`SubagentStopReason`／`subagents` 服务本体、
+`ensure` 与 `fs.resolve/stat/processPath`、`working-directory` 消息源、
+`set` 业务实现＋串行器、动态装载（`C229`／`C220`／`C315`）、
+`C363` 效果树枚举、**`Dsh.Acp` 0 工程**（需外部 SDK）、
+`transport.spec.ts` 余 2 形状差、AOT 真发布构建（不带差异号，两道门仍挡）、
+`C239`／`C193` 等；**行数口径 ≠ 验收通过率**。
+
+- **下轮选片提示（仍需用户给方向或授权）**：本片是授权解锁的落码片，
+  §417／§418 连续两片只读给出的结论仍成立 —— **没有能靠「继续」自动落码的三格族**。
+  主推荐 **由用户授权把两个 Plugin 合成一个**，做真正的
+  `ctx.plugin(AgentLoop, config)` 一步装好（消掉 `C264` 最后那道形状差）：
+  需要同时决定 ① `static Config` 与 `inject` 在同一插件上的加载次序
+  （§369 探针实测 `Fiber.ResolveConfig` 会把 `.Volatile()` 包成 `VolatileRef`，
+  `Parse` 二次校验必报 `expected number but got [object Object]`）；
+  ② 给 §369 四条判据夹具补 `tools` 并接受断言改写；
+  ③ 坏配置是否仍在 callback 之前被内核拦下。这一步会改生产装配语义、
+  牵动既有判据，属独立架构决策。
+  备选：`Dsh.Acp` 0 工程（上游 7 个文件全 import `@agentclientprotocol/sdk`，
+  需外部 SDK）、AOT 真发布构建（ILCompiler 无 11.0、`src` 无 `Main`）、
+  `C193` B4 argv（§377 已按用户决策落显式锚点，argv 解析需再授权）、
+  `C363` 效果树枚举（`Fiber._disposables` private、`IDisposalSlot` internal，
+  历片反复封口）。
+  ⚠️ 若以上都不授权，请直接给出新的方向，不要再按过时清单空转。
+  不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
+  `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／
+  `subagents` 服务本体。
