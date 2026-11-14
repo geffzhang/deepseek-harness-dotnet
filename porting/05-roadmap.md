@@ -47520,3 +47520,164 @@ M4 交换两档映射则五格全红。M5（订阅错事件名）／M6（宿主�
   或 `N006` 的 AOT 真发布构建这条非判据类工作。
   不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
   `SessionRecord`／`SubagentStopReason`。
+
+## §416 真 `AgentRegistry` 在场档的生产链闭合：服务层判据 60 → 65（2026-11-14，用户「继续」）
+
+**选片**：按 §415 下轮主推荐，逐格量
+`packages/sdk/server/tests/shutdown.spec.ts`（141 行）与 `wait.spec.ts`（217 行）
+的 teardown 后果族，找「只靠现有 `ISdkSessionDirectory`／`ISdkNotificationSink`／
+`SessionStore` 真入口就能成族」的三格。⚠️ 按 §198 **判重数到格**：
+`shutdown` 有 `:34` `it.each([1,2])` 2 条 ＋ `:107` `it.each([false,true])` 2 条 = **4**；
+`wait` 有 `:43` `it.each([1,2])` 2 条 ＋ `:99` 1 条 ＋ `:134` 四档 `it.each` 4 条 ＋
+`:182` 1 条 ＋ `:196` `it.each` 2 条 = **10**；相加 **14** 条。
+
+**① 14 格逐格判重／硬缺口**：
+- `:34`／`:107`（`shutdown`）：判 `server.shutdown()` 按血缘释放 parked descendants、
+  `agent/disposed` 的逆序、无关树保留、`drainDescendants` 失败后仍 dispose roots、
+  单失败原样透传／双失败 `AggregateError('SDK server teardown failed', errors)`。
+  ⚠️ 本仓 `src` 全仓对 `SubagentRuntime`／`drainDescendants`／`startActivation`／
+  `waitForChildren`／`registerProvider`／`NO_START_CAPABILITIES` **零命中**；
+  `ShutdownAsync` 只置位后 fail-loud（`SdkInitializeHandler.cs:446-450`），
+  没有 `index.ts` 的 apply／`exit(0)`／`disposers` 链编排 ⇒ **硬缺口**。
+  等价的「失败聚合成稳定消息 + 单失败原样透传」形状已由
+  `Dsh.Cli/RunProfile.cs` 的 `ProfileAggregateException` 与
+  `Dsh.AgentLoop/AgentLoopFailures.cs` 的 `AgentLoopAggregateException` 判过 ⇒ 那一格判重。
+- `:43`／`:99`／`:134`／`:182`／`:196`（`wait`）：全部依赖 `server.wait` 的业务实现
+  （本仓仍 `NotImplemented`）、`subagents` 服务、`createUserMessage`／`followup`、
+  `SessionRecord` 与 `turn/end` 清 `record.failure`。其中 `:182` 的
+  `turn/end.data.reason = {kind:'error', error:{message:...}}` 已由
+  `Dsh.AgentLoop.Tests/FinishErrorTurnEndTests.cs` 三条逐字判过 ⇒ **判重**；
+  `:134` 的 append 失败／恢复族已由 `FailedDurableAppendTests.cs`、
+  `FailedTurnSettlementTests.cs`、`FailedPathBoundaryRecoveryTests.cs` 判过 ⇒ **判重**；
+  其余各格的 `wait` reject 入口在本仓没有对应物 ⇒ **硬缺口**。
+- ⚠️ 按 §414 沉淀①先扫全仓 `test/` 再下结论（不只看 `decision`）：
+  `DisposalOutcomeTests`／`DisposalTwoStateContractTests`／`AbortedFinishEntryChainTests`
+  等判的是驱动器层后果，与「SDK shutdown/wait 编排」不是同一条入口。
+⇒ 按 §356 不硬接，按 §198 **凑不成三条独立观察点、换族**。
+
+**② 回头重判 §400 被旧判断压住的「生产目录在场档」**：
+- §400:45915 与 `SdkWaitSessionTests.cs` 头部都写「`AgentRegistry.Register(IAgent)`
+  会走 `AnnounceAsync`，要完整 `IAgent` 替身 ⇒ 按 §198 不补夹具」，
+  于是 T50／T51／T53／T54／T57／T62／T63／T67 的「已知会话」档**全部**由注入的
+  `SdkSessionDirectoryStub` 覆盖；四个宿主真入口只跑过**空表档**，
+  注释逐字写着「正对照：直接构造 handler、注入「在场」替身」。
+- ⚠️ **§415 已把这个前提证伪**：上游 `server.spec.ts:465` 自己用
+  `Pick<Agent,'id'|'session'> as Agent` 部分替身，本仓 `test/` 已有三份同形轻量
+  `TestAgent : IAgent`（`Dsh.AgentLoop.Tests/AgentStubs.cs:20`／
+  `Dsh.Approval.Tests/Harness.cs:28`／`Dsh.Session.CheckpointPolicy.Tests/Stubs.cs:99`），
+  `Dsh.Sdk.csproj` 自 §400 起已引用 `Dsh.AgentLoop`。
+  **§400 禁的是 `IAgent` 的「生产」替身，那条判据没被推翻**；
+  被推翻的是「因此连真注册表的在场档都不能在真入口判」这个推论。
+- ⚠️ 按 §414 沉淀②「上游有互补行为 ≠ 本仓有落差」的反向：这一刻的落差不是
+  「没有生产消费者」，而是「生产消费者一直立着、却从未被真入口判过」——
+  `AgentRegistrySessionDirectory.Has` 自 §400 起就存在，五个 `[Fact]` 补的是观察点。
+
+**③ 探针先于判据（§305）**：临时 `_Probe416.cs` 两条 `[Fact]` 实测
+① `AgentRegistry.Register(轻量 IAgent)` → `Has` true、`IEffectHandle.Dispose()` → false、
+换 id 重注册 → 逐位正确；② 真 `SdkServer.CreateHandlers(ctx)` 上
+`wait`／`resume` 从空表档反转到在场档、摘除后回退。
+⚠️ `AgentRegistry.Enter`（`:437-443`）逐字校验 `Id == Session.Id`，
+所以替身与 §415 的 `StatusAgent`（故意让两者不同）形状不同、
+用途也不同：`String(agent.session.id)` 判的是读哪个字段，注册表判的是键约束。
+探针跑完即删，不进交付。
+
+**④ 落码（`src` 行为 0 改动，零新建工程，`slnx` 仍 99）**：
+- 新建 `test/Dsh.Sdk.Tests/SdkRegistryBackedDirectoryTests.cs` 5 条（60 → **65**），
+  全走 `JsonRpcLineTransport.OnRequest` → `SdkRequestDispatcher` →
+  `SdkServer.CreateHandlers(ctx)` → `AgentRegistrySessionDirectory.Has` →
+  `AgentRegistry.Get` 真入口；夹具只注册／摘除真条目，**不注入任何 stub**。
+  每条先成功 `initialize`，按「空表 → 真表在场 → 摘除」三档各自跑完并对比。
+- T83 真注册表的在场档让 `wait`（`unknown SDK session: s` → `is not implemented`）
+  与 `resume`（`is not implemented` → `already open or opening`）**双向反转**，摘除回退。
+- T84 每次 `Has` 读活表、不缓存结果（注册 `s` → 摘除 → 注册 `t` → 摘除，四步逐位）。
+- T85 两个已注册 id 与一个未注册 id 逐位映射（`wait` 与换序的 `resume` 各一组数组），
+  避免「恒用第一个 id」／「表非空就恒 true」假绿。
+- T86 同一张真表被 `prompt`／`get` 消费且后果逐字不同
+  （`session agent was disposed outside the server: s` vs `unknown SDK session: s`；
+  在场档 `session/prompt ... (N016)` vs `working-directory get ... (N016)`）。
+- T87 `agents` 服务在 handler **装配之后**才挂载仍当场可见，钉「不缓存服务引用」。
+- ⚠️ 按 §337 给 `src/Dsh.Sdk/SdkSessionDirectory.cs` 与
+  `test/Dsh.Sdk.Tests/SdkWaitSessionTests.cs` 各追加【§416 时效标注】，
+  旧句逐字留历史；既有 60 条判据**断言一字未改**。
+
+**⑤ 变异**：新建 `mut_sdk_registry_directory.py` 7 条跨两个生产文件
+（`SdkSessionDirectory.cs` 的 `Has` ＋ `SdkServer.cs` 的 `CreateHandlers`）。
+首轮 5/7 判别，M2（恒 true）／M4（反转判定）各带 4 条**稳定 collateral**
+（既有 T53／T57／T62／T67 的空表档真入口）；`missed=[]` ⇒ 按 §198 只把四条
+补进 `expected`、不收窄任何一条，并在注释点名「宽变异、不冒充窄证据」。
+第二轮 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`。
+★ **M3**（`new SessionId(sessionId)` → 恒用 `"s"`）只红 T84／T85、
+**M5**（构造时缓存 `AgentRegistry` 服务引用）只红 T87，是两条最窄的互补证据；
+M6（缓存查询结果）与 M5 是「活引用」纪律的两个不同缓存点。
+⚠️ M1／M2 用 `GC.KeepAlive(_ctx)` 保留一次字段读取，避「字段只赋值未读取」
+的编译诊断（§396／§398 同款坑）。
+
+**⑥ 既有脚本对齐**：13 部 SDK 服务层脚本 `TESTS` 补 T83–T87、
+`baseline_ok` 的 `Total: 60` → `Total: 65`，分三批实测。
+⚠️ **新增判据第八次顶出旧脚本**：新判据走 `CreateHandlers` 真入口，
+于是改装配根／路由校验器／初始化闸门的宽变异连带红 T83–T87。
+按 §198 给 **8 部**脚本插入 `COLLATERAL_416` 映射并做集合并集，
+逐条按实测 `extra` 补，**原始 `expected` 一条都不收窄**（`missed=[]`）。
+⚠️ `mut_sdk_init_gate.py`／`mut_sdk_initialize.py` 的 `MUTATIONS` 是
+**4 元组**（无 `file_key`），首版合并代码按 5 元组写撞
+`ValueError: not enough values to unpack`，按实际形状改成
+`(label, anchor, replacement, expected | ...)` 后复跑通过 —— 这是
+「同名骨架形状不同」的又一次实例。最终 **14 部**脚本全部
+`ALL DISCRIMINATING`、零 `extra`、还原后 `65/0/0`。
+
+**⑦ 第 272 次整份**：GA SDK `11.0.100` 全量冷构建
+`dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**；
+`dsh-tests-272.log` **51 行干净单遍**、**49 工程 `6295` / 5 / 0（总 `6300`）**，
+与第 271 次逐格 `changed count 1`（`Dsh.Sdk.Tests` 60 → 65），其余 48 格逐位保持；
+`Dsh.Architecture.Tests` 34/0/0；`compare_baseline_196.py` 49 格逐位一致；
+`NO-SUMMARY(exit=2)` 的两个夹具按口径不计红格。首跑即干净单遍，
+无 §395 的沙箱两遍重跑、无 §252 的偶发红。
+
+**账本**：`N016`／`N028` 各追加【§416 复核】，**status 一条不改**、
+`02-differences.md` 由 `render` 刷新两条判词；`diff_register.py check`
+**418 条**／硬错误 0（21 `gap`／374 `accepted`／23 `resolved`）、**零新增差异号**
+（补判据片按 §387／§376 先例只改判据与时效标注）；`03-acceptance.md` 换标题 ＋
+新增「§416 当前实测」块；`05-roadmap.md` 追加 §416；
+`11-test-baseline.md` 加 `65 | 0` 行 ＋ 第 272 次记录；记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **「生产消费者一直立着」不等于「判据已铺满」**：`AgentRegistrySessionDirectory.Has`
+   自 §400 起就是生产实现，但四个宿主真入口只判过空表档；
+   判重要数到「哪一档、走哪条入口」，不能看「这个接缝有判据」就跳过。
+② **旧判断被证伪后要把它压住的所有族一次过完**：§415 证伪 `IAgent` 替身、
+   §416 才回头收掉 §400 的在场档；收一族要把同批候选全数过完（历史两次只核了一半）。
+③ **补判据片同样要有窄证据**：`src` 行为 0 改动也要靠定向变异证明有牙齿，
+   M3／M5 两条只红一格的互补改写是最窄证据。
+④ **新增判据顶出旧脚本时，collateral 用并集登记、不改原始 expected**：
+   8 部脚本的 `COLLATERAL_416` 既保留历史判别性证据，又让 `missed=[] extra=[]` 可核对。
+⑤ **同名骨架形状不同**：4 元组 / 5 元组 `MUTATIONS` 的合并代码不能照抄；
+   批量改脚本前先看类型注解，别让 `py_compile` 通过就以为运行时也对。
+⑥ **上游读哪个字段与注册表的键约束要分开**：§415 让 `Id` 与 `Session.Id` 不同
+   去钉 `String(agent.session.id)`，§416 的替身必须让两者相同才进得了
+   `AgentRegistry.Enter`；两族不是同一个夹具、更不是同一格观察点。
+
+⚠️ 余账（如实）：`ensure` 存在性检查／恢复＋`fs.resolve/stat/processPath` 服务、
+`working-directory` 消息源、`set` 业务实现＋串行器、`IWorkingDirectorySeam` 接线、
+装配期钩子、`admission.spec.ts` 余 5 条（要 `AttachmentStore` 本体）、
+`SessionRecord`／`sessionCreations`／`openSession`、`createUserMessage`／`followup`、
+§398 四层缺口、`N016` 余 6 handler 与 `index.ts` apply/exit 编排、
+余 **2 条**事件订阅（`agent/error` 清 `record.failure`、
+`subagent/end → subagent.finished`）、`SubagentStopReason` 开放联合、
+`subagents` 服务本体、动态装载（`C229`／`C220`）、`AttachmentStore`、
+`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、`transport.spec.ts` 余 2 形状差、
+AOT 真发布构建（见下方口径问题）、21 条 `gap`、`C239`／`C193` 等；
+**行数口径 ≠ 验收通过率**。
+⚠️ **账本口径问题（本片新发现，留待下轮收口）**：roadmap 余账多处把
+「AOT 真发布构建」挂在 `N006` 名下，但 `differences.jsonl` 里
+`N006` 实际是「自定义 AIContent 子类在 AOT 下的序列化」（`accepted`），
+不是发布构建；按 §337 不覆盖旧句，下轮应把余账文字改成不带差异号的表述。
+- **下轮选片提示**：B5 服务层的三条通知桥与生产目录在场档至此逐格收完，
+  再堆同类判据价值递减。主推荐**按 §198 回头重判 §409 的 21 条 `gap` 复核矩阵**：
+  §415／§416 之后轻量 `IAgent` 测试替身已可用、`AgentRegistry` 真入口已铺过，
+  当年判「夹具重／结构性挡住／留余账另片重判」的时点句要逐条重核，
+  同时量 `packages/sdk/server/tests/resume.spec.ts` 余账能否凑三格；
+  ⚠️ 先找生产消费者，凑不成三格按 §198 换族。
+  另一条是 `C083` 的 `fs` 服务定义面（仍等 `attachments.fileHostPath` 真实消费者）
+  与上面那条账本口径收口。不要回 inbox／`C239`／`C251`，
+  不要硬接 `sessionCreations`／`ensure`／`SessionRecord`／`SubagentStopReason`／
+  `messageId`／`sessions.clear`／`subagents` 服务本体。

@@ -27,6 +27,15 @@ namespace Dsh.Sdk.Tests;
 /// T53 走那个真入口钉住它没被跳过。
 /// </para>
 /// <para>
+/// ⚠️ **【§416 时效标注】** 按 §337 保留上一段作历史：本片的断言逐字未改，
+/// 但「生产目录的已知会话档只能由 stub 覆盖」这句已由 §416 补上另一半 ——
+/// `SdkRegistryBackedDirectoryTests` 五条判据用同形轻量 `IAgent` 替身
+/// 真注册进 `AgentRegistry`，在同一个 `SdkServer.CreateHandlers` 真入口上
+/// 钉住空表／在场／摘除三档与多个 id 的逐位映射。
+/// §400 禁的是 **`IAgent` 的生产替身**，不是测试侧替身；
+/// §415 证伪后本片按「旧判断被证伪后回头重判它压住的其它族」回头落这一族。
+/// </para>
+/// <para>
 /// ⚠️ **绝不返回 `{}` 冒充 `wait` 完成**：上游随后还要 `agent.whenIdle()` 与
 /// `subagents.waitForChildren`，那些仍是 `N016` 的 `gap`；在场档照旧 fail-loud。
 /// 期望值只抄上游字面量整句，不引用生产常量。

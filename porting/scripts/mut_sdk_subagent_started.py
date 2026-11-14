@@ -1,7 +1,7 @@
 """§412 定向变异：证明「session.created → subagent.started 通知桥」五条判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按原始字节还原 /
-显式 LF 读写 / 跑整个 `Dsh.Sdk.Tests.exe`（60 条）/ `[FAIL]` 未映射全名计入 `extra`。
+显式 LF 读写 / 跑整个 `Dsh.Sdk.Tests.exe`（65 条）/ `[FAIL]` 未映射全名计入 `extra`。
 
 ⚠️ 跨**两个**生产文件：`SdkSubagentStartedBridge.cs`（桥与常量）、
    `SdkServer.cs`（宿主装配根）。每条变异只改其中一个，
@@ -96,6 +96,12 @@ TESTS = {
     "T80": "SdkSessionStatusTests.TheHostEntryWiresTheRealJsonRpcSink",
     "T81": "SdkSessionStatusTests.DisposingTheBridgeStopsNotificationsAndUnknownShapesAreIgnored",
     "T82": "SdkSessionStatusTests.OnlyTheAgentStatusEventNameIsBridged",
+    # T83–T87 是 §416 新增五条（真 AgentRegistry 在场档的宿主真入口）。
+    "T83": "SdkRegistryBackedDirectoryTests.TheRealRegistryInvertsWaitAndResumeAcrossEmptyPresentAndDetached",
+    "T84": "SdkRegistryBackedDirectoryTests.TheDirectoryConsultsTheLiveRegistryOnEveryCallRatherThanCachingItsResult",
+    "T85": "SdkRegistryBackedDirectoryTests.TwoRegisteredIdsMapVerbatimAndAnUnregisteredIdStaysAbsent",
+    "T86": "SdkRegistryBackedDirectoryTests.TheSameRealRegistryGatesPromptAndGetWithTheirOwnVerbatimConsequences",
+    "T87": "SdkRegistryBackedDirectoryTests.ARegistryServiceMountedAfterHandlerAssemblyIsSeenImmediately",
 }
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -245,7 +251,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and "Total: 60" in restore_output
+        and "Total: 65" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

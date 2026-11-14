@@ -126,6 +126,12 @@ TESTS.update({
     "T80": "SdkSessionStatusTests.TheHostEntryWiresTheRealJsonRpcSink",
     "T81": "SdkSessionStatusTests.DisposingTheBridgeStopsNotificationsAndUnknownShapesAreIgnored",
     "T82": "SdkSessionStatusTests.OnlyTheAgentStatusEventNameIsBridged",
+    # T83–T87 是 §416 新增五条（真 AgentRegistry 在场档的宿主真入口）。
+    "T83": "SdkRegistryBackedDirectoryTests.TheRealRegistryInvertsWaitAndResumeAcrossEmptyPresentAndDetached",
+    "T84": "SdkRegistryBackedDirectoryTests.TheDirectoryConsultsTheLiveRegistryOnEveryCallRatherThanCachingItsResult",
+    "T85": "SdkRegistryBackedDirectoryTests.TwoRegisteredIdsMapVerbatimAndAnUnregisteredIdStaysAbsent",
+    "T86": "SdkRegistryBackedDirectoryTests.TheSameRealRegistryGatesPromptAndGetWithTheirOwnVerbatimConsequences",
+    "T87": "SdkRegistryBackedDirectoryTests.ARegistryServiceMountedAfterHandlerAssemblyIsSeenImmediately",
 })
 BY_FULL = {"Dsh.Sdk.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Sdk\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -233,6 +239,18 @@ MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     ),
 ]
 
+# 【§416】新增五条判据带来的稳定 collateral：这批判据走
+# `SdkServer.CreateHandlers(ctx)` 真入口，于是改装配根／路由校验器／
+# 初始化闸门的宽变异会连带红 T83–T87。逐条按实测 `extra` 补，
+# `missed=[]` ⇒ 原始 expected 一条都不收窄（§198），不冒充窄证据。
+COLLATERAL_416 = {
+    "M6": {"T83", "T84", "T85", "T86", "T87"},
+}
+MUTATIONS = [
+    (label, anchor, replacement, expected | COLLATERAL_416.get(label, set()))
+    for label, anchor, replacement, expected in MUTATIONS
+]
+
 
 def build() -> tuple[int, str]:
     proc = subprocess.run(
@@ -319,7 +337,7 @@ def main() -> int:
         and restore_run == 0
         and not reds(restore_output)
         and "Failed: 0" in restore_output
-        and "Total: 60" in restore_output
+        and "Total: 65" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

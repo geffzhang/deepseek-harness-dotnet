@@ -17,6 +17,17 @@ namespace Dsh.Sdk;
 /// `Cancel`／`WhenIdleAsync`／维护任务…）是 §198 说的「补夹具」，刻意不做。
 /// </para>
 /// <para>
+/// ⚠️ **【§416 时效标注】** 按 §337 保留上一段作历史：§415 已证伪
+/// 「因此连 <c>agent/status</c> 通知桥都不能落」，§416 进一步把
+/// <b>生产目录的真注册表在场档</b>在宿主真入口上闭合 ——
+/// `test/Dsh.Sdk.Tests/SdkRegistryBackedDirectoryTests.cs` 五条判据用
+/// 与 `Dsh.AgentLoop.Tests/AgentStubs.cs` 同形的轻量 `IAgent` 替身
+/// 调 `AgentRegistry.Register`，逐格钉住 `Has` 确实读活表。
+/// ⚠️ 本段禁的是 **`IAgent` 的生产替身**（给 `src` 造假实现），
+/// 那条判据至今成立、没被推翻；被推翻的只是「测试侧也不能有轻量替身」这个推论。
+/// 本片 `src` **行为 0 改动**。
+/// </para>
+/// <para>
 /// ⚠️ **必填，没有默认值**（§396 的同一条纪律）：宿主由
 /// <see cref="SdkServer.CreateHandlers(Dsh.Cordis.Context, ISdkImageStore?)"/>
 /// 注入 <see cref="AgentRegistrySessionDirectory"/>；直接构造 handler 的低层缝
