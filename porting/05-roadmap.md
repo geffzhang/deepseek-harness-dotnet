@@ -48693,3 +48693,109 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-278.log` **
   不要再按过时清单空转。不要回 inbox／`C239`／`C251`，不要硬接
   `sessionCreations`／`ensure`／`SessionRecord`／`SubagentStopReason`／
   `messageId`／`sessions.clear`／`subagents` 服务本体。
+
+## §425 PTC 直呼原生工具真入口判据（纯判据片，用户「继续」）
+
+**触发**：§424 尾把 `tool-calls.spec.ts` 余下 `:360`／`:383`／`:411`／`:725`／`:749`／`:909`
+写成「仍需逐 `it` 核」。用户问「下一刀怎么落」时，按 §198 **没照抄这张清单当结论**，
+重开只读探针把六格逐格量到断言与本仓夹具，给出主推荐后才落码。
+
+### ① 六格逐格判重（不是「都要核」）
+
+| 上游格 | 判重结论 |
+|---|---|
+| `:360` | 半空格：`ToolInterceptionContextsTests` 只判 `postCalls` 计数与结果模型序，没判 `pre`／`post` 两条数组逐位等于 `[c1,c2,c3]` |
+| `:383` | **判重**：`AppendsEachCallsContextsOnlyAfterAllToolResults` 已一比一（`ctx-c1`／`ctx-c2`、`firstCtx > lastResult`、下一趟请求带上） |
+| `:411` | 半空格：`DenyShortCircuits...` 与 `ForwardsAToolHarnessErrorOntoTheToolResultEvent` 各判单档，三档逐位组合没有 |
+| `:725` | 空格：双失败聚合保留原异常；`ALiveSchedulerFailureEndsTheTurnWithTheVerbatimUnknownError` 只判单失败 |
+| `:749` | 空格但夹具最重（两代理并发闸门＋`parentAgent`＋旁会话），且踩「不硬接 subagents 本体」的边界 |
+| `:909` | **真空格**：单元判据 ≠ 入口判据，见下 |
+
+### ② 真空格：`:909` 的循环真入口
+
+上游 `ptcModeHarness(adapter)` → `ctx.agentLoop.create` → `followup` → `waitForIdle`，
+判 `toolInvoked === false` 与 `events(agent)` 里那条 `tool/result` 的
+`{ name: 'ToolNotFoundError', code: 'UNKNOWN_TOOL' }`。本仓逐一点名：
+`Dsh.Tools.Tests/ModelPresentationTests.DeniesAModelDirectCallUnderPtcWithTheRouteInTheMessage`
+只判 `ToolRuntime.ExecuteAsync` 的返回值（**既不断言工具体没跑、也不落会话日志**）；
+`PerAgentPresentationTests` 判呈现／派发表；`RunCodeAbortTests` 判预先中止的
+`ABORTED_BEFORE_DISPATCH`；`ToolInterceptionContextsTests.DenyShortCircuits...` 是 native
+部署下策略门的 `deny`。⇒ **「运行时判过 / 呈现表判过 / 取消路径判过」≠「循环把拒绝落进会话」**。
+
+### ③ 探针先于判据（§305）
+
+临时 `_Probe425.cs` 用 `new ToolRuntime(ctx, new ToolRuntimeConfig(Mode: Ptc))` ＋
+一个只返回空日志的 `PtcRuntime` 子类（`WireSchemas` 在 PTC 分支的 `RequirePtcRuntime`
+是硬依赖）＋ `ReactLoopAgent` 真入口，实测两档：
+
+| 档 | `executions` | `header.tools` | `tool/result` | 终局 |
+|---|---|---|---|---|
+| PTC | `0` | `[run_code]` | 一条，`ToolNotFoundError`／`UNKNOWN_TOOL`／`IsError=true` | `CompletedTurnEnd`、Idle、两趟 |
+| Native | `1` | `[write]` | 一条，`written`／`IsError=false`／`Error=null` | 同上 |
+
+PTC 档第二趟请求的文本里带着逐字拒绝路由文案。⇒ 「折叠只 advertise `run_code`」
+与「工具体在 native 档真跑」是**同一条生产分支的两种后果**，不是两件独立的事。
+
+### ④ 判据 3 条（532 → 535），`src` 0 改动
+
+新建 `test/Dsh.AgentLoop.Tests/PtcDirectCallDenialTests.cs`：
+① `APTCDirectCallNeverRunsTheToolBodyWhileANativeOneDoes`：两档各自跑完并逐位对比
+（执行数、`header.tools`、结果逐字），配两档都声明过工具调用／两趟请求／`CompletedTurnEnd`／Idle 的正对照；
+② `APTCDenialIsRecordedAsTheOnlyUnknownToolResult`：助手确实声明过 `write`（防凭空造结果）、
+`ToolResultError` 的 `Name`／`Code`／`IsError`／文案逐字、位置夹在 `tool/call` 与 `turn/end` 之间；
+③ `TheDeniedTurnSettlesAndTheModelSeesTheDenial`：第二趟请求带拒绝文案、模型第二趟真回过话、
+折叠没被这次失败改写。**否定断言必配成功路径正对照**：上游 `expect(toolInvoked).toBe(false)`
+单独看，「把整条工具链废掉」也全绿。
+
+⚠️ **期望值只抄上游字面量**：第一版写 `Assert.Equal(ToolNotFoundError.ErrorCode, error.Code)`，
+把 oracle 钉在生产常量上，常量一改判据跟着改 —— 按 §198 改成字面量 `"UNKNOWN_TOOL"`。
+
+### ⑤ 变异
+
+新建 `porting/scripts/mut_ptc_direct_call_denial.py` **7 条**，只改 `src/Dsh.Tools` 下两个文件，
+落在四条接缝：`Collapses` 折叠判定、`WireSchemas` 的 PTC 可见表、`CreateExecution` 的
+折叠结局（StepKind／错误类型／文案）、`ToolNotFoundError.ErrorCode`。
+M1 把折叠判定恒置 `false`（最窄：PTC 档工具体真跑）；M3 只碰 `header.tools`；
+M5／M7 只碰文案／错误码；M4／M6 是宽变异，由实测红单逐位补进 `expected`、不收窄。
+⚠️ **M2 第一版把 `Collapses` 恒置 `true` 想让 native 正对照也折叠，实测 TIMEOUT**：
+本工程有闸门判据等工具体放行，工具体不跑就死等 4×120s ⇒ 按 §198「TIMEOUT 换落点、
+收窄到只碰目标分支」改成只换 `ToolRegistry.cs` 的错误码常量，不动任何执行路径。
+⚠️ 行尾纪律：`ToolRuntime.cs`／`ToolRegistry.cs` 在工作区是 CRLF，脚本 `read()` 归一换行，
+`write()` 按**原始行尾**写回，避免 §424 那种「内容没变却显示 M」的假变更。
+定稿 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING problems=0 restore_ok=True`，
+逐条 `missed=[] extra=[]`；既有 6 部脚本把 532 基线抬到 535。
+
+### ⑥ 第 279 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-279.log` 干净单遍、
+49 工程 **`6316`** / 5 / 0（总 **`6321`**），与第 278 次逐格
+**`changed count 1`**（`Dsh.AgentLoop.Tests` 532 → 535），其余 48 格逐位保持；
+`compare_baseline_196.py` 刷账后 49 格逐位一致。
+差异账仍 **418 条**／硬错误 0（**20** `gap`／**374** `accepted`／**24** `resolved`）；
+`C304` 追加【§425 复核】、`status` 保持 `accepted`、**零新增差异号**
+（纯判据片，按 §198「改钉等价后果、不新增差异号」）。
+`02` render；`03` 换标题 + 时效标注 + 新增「§425 当前实测」块；`05` 追加本片；
+`11` 加 `535 | 0` 行与第 279 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **清单不等于结论**：§424 尾写「六格仍需逐 `it` 核」，逐格量完才发现一格已判重、
+   三格半空格／夹具重，只有 `:909` 是能独立成片的真空格。
+② **单元判据 ≠ 入口判据**（第七次中招）：同一句拒绝在 `Dsh.Tools` 层判过返回值，
+   不等于循环真入口把它落进会话；选片要问「经过 `ReactLoopAgent → Session` 没有」。
+③ **oracle 不能是生产常量**：期望值读 `ToolNotFoundError.ErrorCode` 是死断言。
+④ **TIMEOUT 换落点**：让 native 工具体不跑会拖死闸门判据，改钉错误码常量即可。
+
+⚠️ 余账（如实）：20 条 `gap` 未变；`:360`／`:411`／`:725` 三个半空格仍在、
+`:749` 夹具重；`ensure` 与 `fs` 服务、`working-directory` 消息源、`set` 业务实现、
+`SessionRecord`／`sessionCreations`／`followup`、`subagents` 服务本体、`N016` 余 6 handler、
+`Dsh.Acp` 0 工程、AOT 真发布构建、`transport.spec.ts` 余 2 形状差；**行数口径 ≠ 验收通过率**。
+
+- **下轮选片提示（仍需用户给方向或授权）**：本片是纯判据片，没有消耗架构决策余量。
+  下一刀可在 `:725`（双失败聚合，要「提交前否决钩子」造第二次失败）、
+  `:411`（c1／c2 deny／c3 抛错三档组合，可复用 `DriverStack`）、
+  `:360`（`pre`／`post` 两条监听器数组逐位）三格半空格里挑一片继续判重；
+  若都要动架构，则需用户明确授权 `Dsh.Acp` 0 工程／AOT 真发布构建／
+  `C193` B4 argv／`C363` 效果树枚举。⚠️ 若都不授权，请直接给出新的方向，
+  不要再按过时清单空转。不要回 inbox／`C239`／`C251`，不要硬接
+  `sessionCreations`／`ensure`／`SessionRecord`／`SubagentStopReason`／
+  `messageId`／`sessions.clear`／`subagents` 服务本体。

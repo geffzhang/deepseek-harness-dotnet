@@ -1,7 +1,7 @@
 """§424 定向变异：证明 `it.each` 三档失败相位判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按原始字节还原 /
-显式 LF 读写 / 跑整个 `Dsh.AgentLoop.Tests.exe`（532 条）/
+显式 LF 读写 / 跑整个 `Dsh.AgentLoop.Tests.exe`（535 条）/
 `[FAIL]` 未映射全名计入 `extra` / 每轮双跑 exe 取红单交集（§252）
 + 一次 TIMEOUT 自愈重跑（§261）。
 
@@ -118,6 +118,21 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
 ]
 
 
+# §425：本片新增的 PTC 直呼真入口三条判据，被 M6（删 `AppendToolResult`）／
+# M7（不落 `tool/call`）两条宽变异连带打红 ⇒ 按 §198 只补不收窄。
+COLLATERAL_425 = {
+    "M6": {
+        "Dsh.AgentLoop.Tests.PtcDirectCallDenialTests.APTCDenialIsRecordedAsTheOnlyUnknownToolResult",
+        "Dsh.AgentLoop.Tests.PtcDirectCallDenialTests.APTCDirectCallNeverRunsTheToolBodyWhileANativeOneDoes",
+        "Dsh.AgentLoop.Tests.PtcDirectCallDenialTests.TheDeniedTurnSettlesAndTheModelSeesTheDenial",
+    },
+    "M7": {
+        "Dsh.AgentLoop.Tests.PtcDirectCallDenialTests.APTCDenialIsRecordedAsTheOnlyUnknownToolResult",
+        "Dsh.AgentLoop.Tests.PtcDirectCallDenialTests.APTCDirectCallNeverRunsTheToolBodyWhileANativeOneDoes",
+    },
+}
+
+
 def build() -> tuple[int, str]:
     proc = subprocess.run(
         ["dotnet", "build", str(PROJECT), "--nologo", "--no-incremental"],
@@ -178,6 +193,7 @@ def main() -> int:
     rows: list[tuple[str, set[str], set[str], str]] = []
     try:
         for label, key, anchor, replacement, expected in MUTATIONS:
+            expected = expected | COLLATERAL_425.get(label, set())
             write(SOURCES[key], originals[key].replace(anchor, replacement, 1))
             try:
                 build_code, build_out = build()
@@ -215,7 +231,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 532" in restore_output
+        and "Total: 535" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 
