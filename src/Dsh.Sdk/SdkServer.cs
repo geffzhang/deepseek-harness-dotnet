@@ -20,6 +20,16 @@ namespace Dsh.Sdk;
 /// `gap`。所以这里返回的是 <see cref="ISdkRequestHandlers"/>，不是一个假的 server 类。
 /// </para>
 /// <para>
+/// ⚠️ **【§415 时效标注】** 按 §337 保留上一段作历史：§411／§412／§415 已用
+/// <b>独立生命周期入口</b>逐条挂上 5 条订阅里的第 1／4／3 条
+/// （<c>session/event</c> → <c>session.event</c>、<c>session/created</c> →
+/// <c>subagent.started</c>、<c>agent/status</c> → <c>session.status</c>）。
+/// 仍是 <c>N016</c> <c>gap</c> 的是第 2／5 条（<c>agent/error</c> 清
+/// <c>record.failure</c>、<c>subagent/end</c> → <c>subagent.finished</c>）、
+/// <c>sessions</c>／<c>subagents</c> 表本体与六个 handler 的业务实现。
+/// <c>CreateHandlers</c> <b>至今不持有 transport</b>，这一点没变。
+/// </para>
+/// <para>
 /// ⚠️ **【§400】会话目录这一格不再是空的**：`wait` 的「unknown SDK session」准入需要一张
 /// 「本服务拥有的会话」表，本仓不另造平行表，而是注入
 /// <see cref="AgentRegistrySessionDirectory"/> 读已有的 `agents` 服务
@@ -76,4 +86,19 @@ public static class SdkServer
     /// <returns>监听器 effect 句柄。</returns>
     public static IEffectHandle MountSubagentStartedBridge(Context ctx, ISdkNotificationSink sink) =>
         SdkSubagentStartedBridge.Mount(ctx, sink);
+
+    /// <summary>
+    /// 【§415】把 <c>agent/status → session.status</c> 通知桥挂到宿主上下文。
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ 与 §411／§412 一样是**独立入口**：上游构造函数订阅 5 条事件，本仓按片逐条挂，
+    /// 不给请求分发面或已有桥改签名。接缝必填，形状差见 <c>N028</c>【§415 复核】。
+    /// 事件源是 <c>Dsh.AgentLoop</c> 的 <c>AgentEvents.EmitStatus</c>（自 §400 起已有工程引用），
+    /// 不新增工程引用、不落 <c>IAgent</c> 的生产替身。
+    /// </remarks>
+    /// <param name="ctx">代理事件所在的宿主上下文。</param>
+    /// <param name="sink">必填的通知出口。</param>
+    /// <returns>监听器 effect 句柄。</returns>
+    public static IEffectHandle MountSessionStatusBridge(Context ctx, ISdkNotificationSink sink) =>
+        SdkSessionStatusBridge.Mount(ctx, sink);
 }

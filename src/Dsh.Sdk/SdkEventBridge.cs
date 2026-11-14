@@ -25,6 +25,15 @@ namespace Dsh.Sdk;
 /// 不给 <c>CreateHandlers</c> 背 transport 参数。形状差见 <c>N028</c>。
 /// </para>
 /// <para>
+/// ⚠️ **【§415 时效标注】** 按 §337 保留上一段作历史：「其余四条」里
+/// <c>session/created</c> 已由 §412 落、<c>agent/status</c> 已由 §415 落，
+/// 因此现在只剩 <c>agent/error</c> 与 <c>subagent/end</c> 两条仍是 <c>N016</c> 的
+/// <c>gap</c>；<c>CreateHandlers</c> 不持有 transport 这一句至今成立。
+/// 另，本段「<c>agent/status</c> 需要完整 <c>IAgent</c> 替身、刻意不做」是
+/// §410／§411 当时换族的理由，§415 已按上游 <c>server.spec.ts:465</c> 的
+/// 部分替身形状把它证伪 —— 见 <see cref="SdkSessionStatusBridge"/> 的备注。
+/// </para>
+/// <para>
 /// <b>为什么这一条不需要 <c>IAgent</c> 替身（§400/§410 的判据）：</b>
 /// <c>session/event</c> 的实参是 <c>{ Session, SessionEvent }</c>
 /// （<c>SessionStore.ResolveEventCallbacks</c> 逐字），两个都能从公开真入口

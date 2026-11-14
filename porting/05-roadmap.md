@@ -47357,3 +47357,166 @@ initialization is pending」用挂住的 `resolveModel()` 造情形，判 pendin
   teardown 后果族。另一条是 `C083` 的 `fs` 服务定义面，
   但仍要等 `attachments.fileHostPath` 有真实消费者。
   不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`。
+
+## §415 SDK `agent/status → session.status` 通知桥：B5 第三条事件订阅（2026-11-14，用户「继续」）
+
+**选片**：按 §414 下轮主推荐，先做定向探针量
+`packages/sdk/server/tests/plugin-apply.spec.ts`（381 行 / 6 个 `it`）里尚未逐格量过的
+判据，找「只靠 §411／§412 刚打开的 `ISdkNotificationSink` ＋ `SessionStore` 事件
+就能成族」的三格；凑不成按 §198 换族。⚠️ §414 沉淀④已连标四片只读/探针，
+本片尽量挑一条**有生产改动可做**的落码线。
+
+**① `plugin-apply.spec.ts` 六格逐格判重／硬缺口（判据单位＝观察点）**：
+- `:173` 「serves initialize over the injected stdio pair」——
+  `SdkInitializeHandlerTests`／`SdkInitializeRouteTests` 已走
+  `JsonRpcLineTransport.OnRequest` → `SdkRequestDispatcher` → handler 的帧层真入口，
+  `serverInfo` 逐字钉过 ⇒ **判重**。
+- `:193` 「waits for Loader-owned adapter registration before initialize」——
+  `index.ts` 的 `ctx.get('loader')?.await()`，本仓动态装载（`C229`／`C220`）仍是硬缺口；
+  `ctx.plugin(Loader)`／`loader.create` 零对应物 ⇒ 按 §356 不硬接。
+- `:248` 「drives a session/prompt turn end-to-end」——`messageId` 出口已在 §413
+  按四层输入缺口证伪（wire→`ContentBlock` 解码器／store 只存不返回 refs／
+  `AgentLoop` 工厂零消费者／prompt 仍 fail-loud，本片一层没少）；
+  它顺带判的 `session.status` idle 末条**正是本片落的桥**的上游判据，
+  但整条 e2e 仍要 `createUserMessage`／`followup` ⇒ 不能冒充整格落地。
+- `:290`／`:333` 「answers shutdown before exiting 0 exactly once」／
+  「still disposes and exits once when the flush callback fails」——
+  `index.ts` 的 `disposeAndExit`（`exitTask ??=` → `transport.flush()` →
+  `rootFiber.dispose()` → `exit(0)`）与 `ctx.effect('jsonrpc.serve')` 的卸载回调；
+  本仓 `ShutdownAsync` 只置位后 fail-loud、无 apply 编排／exit hook／
+  `disposers` 链（§413 已判硬缺口）。帧层 `FlushAsync` 的回调错误原样透传
+  已由 `JsonRpcOutputTests.cs:54` 判过 ⇒ 那一格 **判重**，编排层仍是硬缺口。
+- `:355` 「stops serving on a bare fiber dispose (HMR-style unload)」——
+  同上；上游 `transport.close()` 只摘监听器，本仓 `JsonRpcLineTransport.Close()`
+  一比一同形且不阻止 `Notify`（上游 `transport.ts:87-92`／`:158` 也如此）
+  ⇒ 「close 后 notify 仍写帧」不是缺口，硬落会成结构恒真。
+
+**② §414 提示的三格通知候选逐格判重**：
+- 「`session/event` 通知与插件应用顺序的组合」——无 `apply` 编排；
+  §411 `TheHostEntryWiresTheRealJsonRpcSink` 已判「挂载 vs 不挂载」、
+  `DisposingTheBridgeStopsNotifications...` 已判「卸载后不发」⇒ **判重**。
+- 「重复事件订阅不叠加」——上游 `ctx.on` 无去重语义，本仓 `Context.On`
+  挂两次即两条监听器；§411／§412 已各自判过「dispose 后重挂第二台、
+  合法实参只发一条」⇒ **无落差 ＋ 判重**。
+- 「卸载后两种通知同时停止」——§411 `:164` 与 §412 `:165` 各自已判
+  dispose 停止，组合是**并集不是新观察点**；要「同时」还得新增统一装配入口，
+  属 `N028` 形状差 ⇒ **判重**。
+⇒ 按 §198 **凑不成三条独立观察点、换族**。
+
+**③ 按「旧判断被证伪后回头重判它压住的其它族」拆 status 桥两道前置条件**：
+- §410:46879-46885 与 §411:46948 判「两道前置条件没齐、解不开」：
+  ① 装配根没有 transport 参数；② 判据要发 `agent/status` 就得造完整 `IAgent` 替身。
+- **① 已由 §411／§412 解决**：`ISdkNotificationSink` ＋ 独立 `Mount*Bridge` 入口，
+  `CreateHandlers` 签名至今未动，既有十二部变异脚本的 `HOST_WIRING` 锚点不失效。
+- **② 被逐格证伪**：ⓐ 上游 `server.spec.ts:465` 自己就是
+  `{ id, session } satisfies Pick<Agent,'id'|'session'> as Agent` 的**部分替身** ＋
+  `ctx.emit('agent/status', { agent, status })`；ⓑ 本仓 `test/` 已有三份同形轻量
+  `TestAgent : IAgent`（`Dsh.AgentLoop.Tests/AgentStubs.cs:20`／
+  `Dsh.Approval.Tests/Harness.cs:28`／`Dsh.Session.CheckpointPolicy.Tests/Stubs.cs:99`），
+  只有 `Id`／`Session` 为真、其余成员一律抛；§410 尾提示本就把「复用已有替身形状、
+  不跨测试工程引用」列为可接受路径；ⓒ `Dsh.Sdk.csproj` 自 §400 起已引用
+  `Dsh.AgentLoop`（`SdkSessionDirectory` 那片加的），桥**零新增工程引用**；
+  ⓓ 全局监听器可达性由 `Dsh.AgentLoop.Tests/AgentEventsTests.cs:37-55` 的既有判据
+  实证（`new Context()` ＋ `ctx.On(AgentEventNames.Status, ...)` ＋
+  `AgentEvents.For(ctx, agent).EmitStatus(...)`）；ⓔ 上游 `runtime-types.ts:109`
+  的 `'idle' | 'running'` 对应本仓 `AgentContract.cs:21-28` 的封闭枚举两档。
+- ⚠️ **§400 禁的是 `IAgent` 的「生产」替身，那条判据没有被推翻**；
+  被推翻的是 §410／§411 把它扩大成的「因此连通知桥都不能落」这个推论。
+  这正是 §284–§305 反复出现的「旧判断被证伪后回头重判它压住的其它族」。
+
+**④ 落码（`src/Dsh.Sdk`，零新建工程、零新增工程引用、`slnx` 仍 99）**：
+- 新建 `SdkSessionStatusBridge.cs`：订阅 `AgentEventNames.Status`，认
+  `AgentStatusPayload`，发 `session.status` ＋
+  `{ sessionId: payload.Agent.Session.Id.ToString(), status: StatusText(payload.Status) }`；
+  `StatusText` 用 `switch` 表达式把封闭枚举显式映射成 `idle`／`running`，
+  不靠 `ToString().ToLowerInvariant()` 猜字面量。`ISdkNotificationSink` 必填（§396）。
+- `SdkServer.MountSessionStatusBridge(ctx, sink)` 独立入口；
+  `CreateHandlers` 与 §411／§412 两座桥一字不改。
+- `SdkEventBridge.cs`／`SdkServer.cs` 按 §337 追加【§415 时效标注】
+  （旧句「只落这一条订阅／其余四条仍是 gap」逐字留历史）。
+- 上游 `String(agent.session.id)` 取的是 **session.id 不是 agent.id**；
+  桥的备注写明判据必须让两者不同才不会假绿。
+
+**⑤ 判据（`SdkSessionStatusTests.cs` 5 条，55 → 60）**，全走
+`AgentEvents.For(ctx, agent).EmitStatus` → `AgentStatusPayload` → `agent/status`
+→ bridge → sink → 帧层 `Notify` 真发布入口，载荷由生产分发器自造、不手搓：
+- T78 running／idle 两档逐位＋顺序（上游 `server.spec.ts:471-474` 逐字），
+  两档数组逐位钉，避免「恒用第一档」假绿。
+- T79 **两台 agent 的 `Id` 与 `Session.Id` 故意不同**，逐位钉
+  `["session-alpha","session-beta"]` ⇒ 桥若误读 `payload.Agent.Id` 必红。
+- T80 宿主装配根真入口：真 `JsonRpcNotificationSink` 写出整句硬编码 wire 串，
+  配「不挂载桥的世界里不写帧」正对照。
+- T81 卸载后不再发 ＋ 畸形实参静默跳过（`ctx.Emit` 空／错类型），配合法正对照。
+- T82 只有 `agent/status` 事件名被桥：特意用**载荷类型完全正确但事件名不对**的
+  `AgentEventNames.Request` 钉「订阅事件名」而不是「认出 payload 就发」，配正对照。
+- ⚠️ 替身是 `Dsh.Sdk.Tests` 内部同形副本，不跨测试工程引用（§410 尾提示）。
+
+**⑥ 变异**：新建 `mut_sdk_session_status.py` 7 条跨两个生产文件，
+**首轮** `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`。
+★ M2（`status` 恒用 `"idle"`）只红 T78／T79／T81（含 running 档的三格）、
+M3（`sessionId` 误读 `agent.Id`）只红 T79，是两条最窄的互补证据；
+M4 交换两档映射则五格全红。M5（订阅错事件名）／M6（宿主传 `null!`）
+是宽变异，按实测收 `expected`、不冒充判别性证据。
+⚠️ T81 的畸形实参用**裸 `ctx.Emit`**：`AgentEvents.Emit` 自带逐条 try/catch，
+若在那一层发空实参数组，越界会被吞成 warning ⇒ M7 不红。
+既有 **12 部** SDK 服务层脚本 `TESTS` 补 T78–T82、`baseline_ok` 的
+`Total: 55` → `Total: 60`，全部实测 `ALL DISCRIMINATING`、
+零 `extra`、零新增 collateral；每批后按 `git diff` 内容核残留并单格复核 `60/0/0`。
+
+**⑦ 第 271 次整份**：GA SDK `11.0.100` 全量冷构建
+`dotnet build Dsh.slnx --nologo --no-incremental` **0 警告 0 错误**；
+`dsh-tests-271.log` **51 行干净单遍**、**49 工程 `6290` / 5 / 0（总 `6295`）**，
+与第 270 次 `270b` 逐格 `changed count 1`（`Dsh.Sdk.Tests` 55 → 60），
+其余 48 格逐位保持；`Dsh.Architecture.Tests` 34/0/0；
+`compare_baseline_196.py` 逐位一致；`NO-SUMMARY(exit=2)` 的两个夹具按口径不计红格。
+
+**账本**：`N016`／`N028` 各追加【§415 复核】，**status 一条不改**、
+`02-differences.md` 由 `render` 刷新两条判词；`diff_register.py check`
+**418 条**／硬错误 0（21 `gap`／374 `accepted`／23 `resolved`）、**零新增差异号**
+（同族第三条订阅按 §412 先例改钉等价后果）；`03-acceptance.md` 换标题 ＋
+新增「§415 当前实测」块；`05-roadmap.md` 追加 §415；
+`11-test-baseline.md` 加 `60 | 0` 行 ＋ 第 271 次记录；记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **「补夹具」的判断要分清「生产替身」与「测试替身」**：§400 禁的是给
+   `src` 造 `IAgent` 假实现；上游判据自己用的 `as Agent` 部分替身与本仓三份
+   既有 `TestAgent` 是测试侧同形件，把它扩大成「整族不可落」会白丢一族落码片。
+② **旧判断被证伪后回头重判它压住的其它族**：§410／§411 换族到 `session/event`
+   时压住的 `agent/status` 桥，两道前置条件里有一道会在后续片自己被解决
+   （§411 打开的独立入口）⇒ 每片收尾要回看「当时解不开的理由现在还成立吗」。
+③ **上游逐字读的是哪个字段，判据就要让候选字段真的不同**：
+   `String(agent.session.id)` 与 `String(agent.id)` 在同源夹具上完全同形；
+   让 `Id`／`Session.Id` 故意不同，M3 才能只红一格。
+④ **载荷类型正确但事件名不对也要判**：只测畸形实参会让「认出 payload 就发」
+   的实现全绿；T82 用真 `AgentStatusPayload` 发到 `AgentEventNames.Request` 补上这格。
+⑤ **同一行两个方向的互补改写是最窄证据**（M2／M3／M4）；
+   **`AgentEvents.Emit` 自带 try/catch**，畸形实参数组的越界判据必须走裸 `ctx.Emit`。
+⑥ **定向探针的诚实结论仍是「换族」**：`plugin-apply.spec.ts` 六格要么判重、
+   要么是 apply 编排层硬缺口，但按 §198 换族后**找到了真能落码的一族**，
+   没有为了兑现预告硬凑三格。
+
+⚠️ 余账（如实）：`ensure` 存在性检查／恢复＋`fs.resolve/stat/processPath` 服务、
+`working-directory` 消息源、`set` 业务实现＋串行器、`IWorkingDirectorySeam` 接线、
+装配期钩子、`admission.spec.ts` 的 `admitEncodedFile` 3 条与
+`admitPromptContent` 2 条（要 `AttachmentStore` 本体）、
+`SessionRecord`／`sessionCreations`／`openSession`、`createUserMessage`／`followup`、
+§398 四层缺口、`N016` 余 6 个 handler 与 `index.ts` 的 apply／exit 编排、
+余 **2 条**事件订阅（`agent/error` 清 `record.failure`、
+`subagent/end → subagent.finished`）、`SubagentStopReason` 开放联合、
+动态装载（`C229`／`C220`）、`AttachmentStore`、`subagents`、
+`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、`transport.spec.ts` 余 2 形状差、
+`N006` AOT 真发布构建、21 条 `gap`、`C239` 永久 `accepted`、`C193` B4 argv 等；
+**行数口径 ≠ 验收通过率**。
+- **下轮选片提示**：B5 服务层三条通知桥至此收完，
+  剩下两条订阅都是硬缺口（`SessionRecord`／`SubagentStopReason`），
+  再堆同类探针价值递减。主推荐**换族逐格量**
+  `packages/sdk/server/tests/shutdown.spec.ts`（141 行）与
+  `wait.spec.ts`（217 行）的 teardown 后果族：先按 §198 找
+  「只靠现有 `ISdkSessionDirectory`／`ISdkNotificationSink`／`SessionStore`
+  真入口就能成族」的三格；⚠️ 必须先找到生产消费者，
+  §413 已证伪的 `sessions.clear` 后果与 `messageId` 出口不要重接。
+  凑不成三格就换到 `C083` 的 `fs` 服务定义面
+  （仍等 `attachments.fileHostPath` 有真实消费者），
+  或 `N006` 的 AOT 真发布构建这条非判据类工作。
+  不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
+  `SessionRecord`／`SubagentStopReason`。
