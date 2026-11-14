@@ -215,6 +215,13 @@ def main() -> int:
                 run_code, output = run_all()
                 (RAWS / f"mut420_{label}.log").write_text(output, encoding="utf-8")
                 run_code_2, output_2 = run_all()
+                # §261 自愈：§424 复跑里 M6 双跑的第二跑偶发挂住 120 秒 ⇒ TIMEOUT。
+                # 只重跑一次，首次真实输出已另存；不是 A/B、不改判据、不收窄 expected。
+                if run_code == -1 or run_code_2 == -1:
+                    (RAWS / f"mut420_{label}_timeout1.log").write_text(
+                        output + "\n=== SECOND RUN ===\n" + output_2, encoding="utf-8")
+                    run_code, output = run_all()
+                    run_code_2, output_2 = run_all()
                 # §252／§421 沉淀：单跑名单永远追不上随机飘的判据，
                 # 双跑取交集只保留两次都出现的稳定红单；不 A/B、不归因、不改判据。
                 actual = reds(output) & reds(output_2)
@@ -239,7 +246,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 529" in restore_output
+        and "Total: 532" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

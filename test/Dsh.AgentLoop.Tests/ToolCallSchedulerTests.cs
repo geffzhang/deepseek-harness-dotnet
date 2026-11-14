@@ -721,6 +721,141 @@ public sealed class ToolCallSchedulerTests
         Assert.Equal(["c1", "c2"], await GroupAsync("c", 2));
     }
 
+    /// <summary>上游 <c>tool-calls.spec.ts:634</c> 的 <c>it.each(['execution-mode','prepare','finalize'])</c> 三档。</summary>
+    /// <remarks>
+    /// <b>属性组合 ≠ 固定单点</b>：三档必须各自跑完再逐位对比。第一档
+    /// （<c>execution-mode</c>）字典序最靠前、形状也最「少」——只判它时
+    /// 「prepare 与 finalize 都退化成 execution-mode」的实现照样全绿。
+    /// 上游同一个 <c>it</c> 里钉的是 <c>executed</c>／<c>sourceEventSeqs</c>／
+    /// 三条 <c>tool/result</c>；本仓按 §232 先例直接喂调度器，改钉等价后果：
+    /// <c>Starts()</c>（工具体跑过谁）、<c>Prepares()</c>（谁进了 prepare）、
+    /// <c>CallIds()</c>（谁落了 <c>tool/call</c>）、<c>ResultCallIds()</c>（谁提交了结果）。
+    /// ⚠️ <b>单元判据 ≠ 入口判据</b>：<c>KeepsCommittedResultsWhenFinalizeFails</c>
+    /// 只判 <c>finalize</c> 一档的「c1 不许回收」；<c>SchedulerFailureForkRecoveryTests</c>
+    /// 从 <c>resume.spec.ts:979</c> 的 fork 视角判 prepare 一档的补偿结果。
+    /// 三档「失败发生在哪一段 → 下一段有没有进」的逐位对比全仓没有。
+    /// </remarks>
+    [Fact]
+    public async Task FailurePhaseDeterminesHowFarTheSecondCallGets()
+    {
+        var shapes = new List<string>();
+        foreach (var phase in FailurePhases)
+        {
+            var setup = FailedSetup(phase, out var failure);
+            var run = setup.Schedule(
+                Call("c1", "p", "1"), Call("c2", "p", "2"), Call("c3", "p", "3"));
+            var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => Bounded(run));
+
+            Assert.Same(failure, thrown);
+            Assert.Equal($"{phase} failed", thrown.Message);
+            shapes.Add($"{phase}|starts={string.Join(",", setup.Starts())}"
+                + $"|prepares={string.Join(",", setup.Prepares())}"
+                + $"|calls={string.Join(",", setup.CallIds())}"
+                + $"|results={string.Join(",", setup.ResultCallIds())}");
+        }
+
+        Assert.Equal(
+            [
+                "execution-mode|starts=1|prepares=c1|calls=c1|results=c1",
+                "prepare|starts=1|prepares=c1,c2|calls=c1,c2|results=c1",
+                "finalize|starts=1,2|prepares=c1,c2|calls=c1,c2|results=c1",
+            ],
+            shapes);
+    }
+
+    /// <summary>三档共同的后果：只留第一条已提交结果，第三条连 <c>tool/call</c> 都没落。</summary>
+    /// <remarks>
+    /// <b>否定断言必配成功路径正对照</b>：每档都另起一个不注入失败的独立世界，
+    /// 三条结果按模型序全部落盘 —— 少了它，「把整条调度废掉、一律抛异常」也全绿。
+    /// 期望值逐字手算自上游 <c>results.map(...)</c> 与 <c>results[0].message</c>，
+    /// 不从本仓实现读常量。
+    /// </remarks>
+    [Fact]
+    public async Task EveryFailurePhaseKeepsExactlyTheFirstCommittedResult()
+    {
+        foreach (var phase in FailurePhases)
+        {
+            var setup = FailedSetup(phase, out _);
+            var run = setup.Schedule(
+                Call("c1", "p", "1"), Call("c2", "p", "2"), Call("c3", "p", "3"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Bounded(run));
+
+            Assert.Equal(["c1"], setup.ResultCallIds());
+            Assert.Single(setup.Details());
+            Assert.Equal("done-1", setup.Details()[0].Text);
+            Assert.False(setup.Details()[0].IsError);
+            Assert.DoesNotContain("c3", setup.CallIds());
+
+            var clean = CleanSetup();
+            var cleanRun = clean.Schedule(
+                Call("c1", "p", "1"), Call("c2", "p", "2"), Call("c3", "p", "3"));
+            Assert.False(await Bounded(cleanRun));
+            Assert.Equal(["c1", "c2", "c3"], clean.ResultCallIds());
+        }
+    }
+
+    /// <summary>三档各自的下一组仍能跑完（上游「恢复后继续一回合」的等价后果）。</summary>
+    /// <remarks>
+    /// 撤掉故障注入后在<b>同一套夹具</b>上再调度一组新调用，
+    /// 钉住「失败没有把在飞表／提交游标污染成永久坏状态」。
+    /// 上游这段是 <c>adapter.requests[1]</c> 的八项历史序列加
+    /// <c>turn/end completed</c>；本仓直接喂调度器，改钉结果逐位。
+    /// </remarks>
+    [Fact]
+    public async Task AFailedPhaseDoesNotPoisonTheFollowingGroup()
+    {
+        foreach (var phase in FailurePhases)
+        {
+            var setup = FailedSetup(phase, out _);
+            var failed = setup.Schedule(
+                Call("c1", "p", "1"), Call("c2", "p", "2"), Call("c3", "p", "3"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Bounded(failed));
+
+            setup.ExecutionModeFailure = null;
+            setup.BeforePrepare = null;
+            setup.FinalizeFailure = null;
+
+            var next = setup.Schedule(
+                Call("d1", "p", "4"), Call("d2", "p", "5"), Call("d3", "p", "6"));
+            Assert.False(await Bounded(next));
+            Assert.Equal(["c1", "d1", "d2", "d3"], setup.ResultCallIds());
+        }
+    }
+
+    private static readonly string[] FailurePhases = ["execution-mode", "prepare", "finalize"];
+
+    private static Setup CleanSetup()
+    {
+        var setup = new Setup(cap: 8);
+        setup.Register(setup.Immediate("p", parallel: true, execute: id => $"done-{id}"));
+        return setup;
+    }
+
+    /// <summary>照上游三档各替换一段接缝：对 <c>c2</c> 抛一次性异常。</summary>
+    private static Setup FailedSetup(string phase, out InvalidOperationException failure)
+    {
+        var setup = CleanSetup();
+        // ⚠️ CS1628：out 参数不能被 lambda 捕获 ⇒ 先落到局部变量，最后再赋给 out。
+        var error = new InvalidOperationException($"{phase} failed");
+        switch (phase)
+        {
+            case "execution-mode":
+                setup.ExecutionModeFailure = callId => callId == "c2" ? error : null;
+                break;
+            case "prepare":
+                setup.BeforePrepare = callId => callId == "c2"
+                    ? Task.FromException(error)
+                    : Task.CompletedTask;
+                break;
+            default:
+                setup.FinalizeFailure = callId => callId == "c2" ? error : null;
+                break;
+        }
+
+        failure = error;
+        return setup;
+    }
+
     /// <summary>造一条模型给的调用。</summary>
     /// <param name="callId">调用 id。</param>
     /// <param name="name">工具名。</param>
@@ -800,6 +935,13 @@ public sealed class ToolCallSchedulerTests
         {
             get => Seam.FinalizeFailure;
             set => Seam.FinalizeFailure = value;
+        }
+
+        /// <summary>§424：执行模式判定的故障注入（参数是 callId）。</summary>
+        public Func<string, Exception?>? ExecutionModeFailure
+        {
+            get => Seam.ExecutionModeFailure;
+            set => Seam.ExecutionModeFailure = value;
         }
 
         /// <summary>中止这一步（上游 <c>agent.cancel({kind:'user'})</c>）。</summary>
@@ -979,6 +1121,14 @@ public sealed class ToolCallSchedulerTests
         /// <summary>收尾段的故障注入：返回异常就由它抛（参数是 callId）。</summary>
         public Func<string, Exception?>? FinalizeFailure { get; set; }
 
+        /// <summary>
+        /// §424：执行模式判定的故障注入（参数是 callId）。上游
+        /// <c>tool-calls.spec.ts:634</c> 的 <c>it.each</c> 第一档把
+        /// <c>ctx.tools.executionMode</c> 换成对 c2 抛错的替身；
+        /// 本仓对应 <c>ToolCallScheduler.cs:291</c> 的 <c>_seam.ExecutionMode</c>。
+        /// </summary>
+        public Func<string, Exception?>? ExecutionModeFailure { get; set; }
+
         /// <summary>注册（同名替换）。</summary>
         /// <param name="tool">工具。</param>
         public void Register(FakeTool tool)
@@ -1011,8 +1161,15 @@ public sealed class ToolCallSchedulerTests
         }
 
         /// <inheritdoc />
-        public ToolExecutionMode ExecutionMode(ToolExecutionInput input) =>
-            Find(input.Name).Parallel ? ToolExecutionMode.Parallel : ToolExecutionMode.Exclusive;
+        public ToolExecutionMode ExecutionMode(ToolExecutionInput input)
+        {
+            if (ExecutionModeFailure?.Invoke(input.CallId.Value) is { } error)
+            {
+                throw error;
+            }
+
+            return Find(input.Name).Parallel ? ToolExecutionMode.Parallel : ToolExecutionMode.Exclusive;
+        }
 
         /// <summary>进到 prepare 的调用 id（快照）。</summary>
         /// <remarks>

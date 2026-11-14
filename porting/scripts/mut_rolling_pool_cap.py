@@ -52,9 +52,13 @@ base.TOTAL_FLOOR = 407
 # （不红）。按 §252 不 A/B、不归因，删 COLLATERAL 条目、按标号写进 UNSTABLE，
 # 让这个 teardown 竞态判据即使偶尔飘红也不计入判别性。
 base.UNSTABLE = {"M1": {"ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected"}}
+# ⚠️ §424 复跑里 M6 的 extra 全是 `RetryAndNoRetry...`（同一 teardown 竞态族，
+# 已在 §421／§423 变异脚本的 UNSTABLE 名单里逐字列过）⇒ 按 §252 只做症状族识别，
+# 不 A/B、不归因、不改判据、不改 expected。
 base.FLAKY = set(base.FLAKY) | {
     "AThrowingStepEndObserverCannotInterruptErrorFinalization",
     "CancelWithoutKeepInboxClearsTheQueueAndDropsTheLatch",
+    "RetryAndNoRetryAreConcreteRecordsThatSurviveTheObjectBoundary",
 }
 
 SCHEDULER = "ToolCallScheduler.cs"

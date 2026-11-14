@@ -48582,3 +48582,114 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-277b.log`
   `IDisposalSlot` internal）。⚠️ 若都不授权，请直接给出新的方向，不要再按过时清单空转。
   不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
   `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／`subagents` 服务本体。
+
+## §424 `it.each` 三档失败相位判据（纯判据片，用户「继续」）
+
+**触发**：§423 尾写「volatile 链路四条入口判据已收完，再补就是重复报数，需用户授权」。
+本片按 §198 **没照抄这句结论**，重开只读探针逐格复核，找到第六次「没解锁新族」的证伪点。
+
+### ① 选片复核：先排除三个「看起来是新族」的旧账
+
+- **`SchemaSimplifier` 在 `test/` 零命中**曾像是空格，但 `src/Dsh.Loader/Loader.cs:224`
+  的 `OnUpdateWriteBack` 是真实消费者（不是 §356 孤岛），且 `C057` 已在 §374 结账：
+  `Dsh.Schema.Tests/SimplifyTests.cs` 4 条 + `Dsh.Loader.Tests/ConfigWriteBackSimplifyTests.cs`
+  3 条、`_mut374.py` 10 条变异 ⇒ 判重，不重复报数。
+- **上游 `checkedVolatile` 放置守卫**（`vendor/schemastery/src/index.ts:486-523`）本仓
+  `SchemaResolver.ValidateVolatilePlacement` 已实现，且有 4 处判据
+  （`ContainerTests`／`ValidationMessageTests`／`SchemaProjectorTests`／`ConfigSchemaDocumentTests`）⇒ 判重。
+- §423 尾四项备选（AOT 两道门／`Dsh.Acp` 0 工程／`C193`／`C363`）机检后确认**仍挡着**，
+  且都需要架构授权或外部依赖 ⇒ 不按过时清单空转。
+
+### ② 真空格：`tool-calls.spec.ts:634` 的 `it.each` 三档
+
+逐格量上游 22 个 `it` 后，前三档之外的「失败相位」族露出来：
+`it.each(['execution-mode', 'prepare', 'finalize'] as const)` 把
+`ctx.tools.executionMode` / `scheduler.prepare` / `scheduler.finalize` 三段各自换成
+对 `c2` 抛错的替身，逐档钉 `executed`、三条 `tool/result` 的补偿码、
+`sourceEventSeqs`、末尾三事件、以及恢复后接着跑一回合。
+
+本仓逐格判重：
+- `ToolCallSchedulerTests.KeepsCommittedResultsWhenFinalizeFails` 只判 **finalize 一档**
+  的「c1 不许回收」，注释还明说补偿结果「是步主的活，不在这一层」；
+- `SchedulerFailureForkRecoveryTests` 从 `resume.spec.ts:979` 的 **fork 视角**判
+  prepare 一档的补偿结果与下一趟请求（3 条）；
+- ⇒ **三档「失败发生在哪一段 → 下一段有没有进」的逐位对比全仓没有**。
+
+### ③ 探针先于判据（§305）
+
+`ToolCallScheduler.cs` 里四段都有生产路径：`:102` 组首分类、`:291` 每次启动前重分类、
+`:221` `AppendToolCall`、`:224` `PrepareAsync`、`:207` `FinalizeAsync`、`:210` `AppendToolResult`。
+给 `FakeSeam` 加一个 `ExecutionModeFailure` 注入点（夹具扩展，不动 `src`）后，
+临时 `Probe424` 六格实测：
+
+| 档 | `Starts()` | `Prepares()` | `CallIds()` | `ResultCallIds()` | 异常 |
+|---|---|---|---|---|---|
+| execution-mode | `[1]` | `[c1]` | `[c1]` | `[c1]` | `Assert.Same` 原异常 |
+| prepare | `[1]` | `[c1,c2]` | `[c1,c2]` | `[c1]` | 同上 |
+| finalize | `[1,2]` | `[c1,c2]` | `[c1,c2]` | `[c1]` | 同上 |
+
+逐字对应上游 `executed` / `sourceEventSeqs` / 三条 `tool/result`。
+⚠️ **第一档字典序最靠前、形状也最「少」**：只判它时
+「prepare 与 finalize 都退化成 execution-mode」的实现照样全绿
+（§198「属性组合 ≠ 固定单点」）。
+
+### ④ 判据 3 条（529 → 532），`src` 0 改动
+
+判据落在 `ToolCallSchedulerTests.cs`（`Setup`／`FakeSeam` 是私有嵌套类，
+沿用 §422 先例追加到同一文件）：
+- ① `FailurePhaseDeterminesHowFarTheSecondCallGets`：三档形状逐位对撞 +
+  `Assert.Same(failure, thrown)` + 消息逐字；
+- ② `EveryFailurePhaseKeepsExactlyTheFirstCommittedResult`：三档各自
+  `ResultCallIds() == ["c1"]`、`done-1`／`IsError=False`、`c3` 连 `tool/call` 都没落，
+  每档配**独立世界**不注入失败的成功路径正对照（三条结果按模型序）；
+- ③ `AFailedPhaseDoesNotPoisonTheFollowingGroup`：撤掉注入后在**同一套夹具**
+  再调度 `d1/d2/d3`，三条结果按模型序落盘 —— 上游「恢复后继续一回合」的等价后果，
+  少了它「把整条调度废掉、一律抛异常」也全绿。
+
+### ⑤ 变异
+
+新建 `porting/scripts/mut_tool_calls_failure_phase.py` **7 条**只改 `ToolCallScheduler.cs`，
+沿用双跑取交集 + 一次 TIMEOUT 自愈：
+M1／M2 是 `:291` 重分类条件**同一行的两个互补方向**
+（组首恒不 break → execution-mode 注入失效／第二条起恒 break → 三档都只剩 c1），
+M3 把 `AppendToolCall` 挪到 `PrepareAsync` 之后（prepare 档 c2 不再留 `tool/call`），
+是最窄的三条；M4～M7 是宽变异（组首 mode 恒 Exclusive／跳过 `FinalizeAsync`／
+删 `AppendToolResult`／不落 `tool/call`），按 §198 由实测红单逐位补进 `expected`、不收窄。
+⚠️ 编译坑两处：① `out` 参数不能被 lambda 捕获（CS1628）⇒ `FailedSetup` 先落局部变量再赋值；
+② `ToolCallScheduler.cs` 在工作区是 CRLF，多行锚点写 LF ⇒ 变异脚本读入时归一换行，
+还原按 `newline="\n"` 写回（Git `text=auto` 归一化后内容逐字不变）。
+
+### ⑥ 第 278 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-278.log` **51 行干净单遍**、
+49 工程 **`6313`** / 5 / 0（总 **`6318`**），与第 277b 次逐格
+**`changed count 1`**（`Dsh.AgentLoop.Tests` 529 → 532），其余 48 格逐位保持；
+`compare_baseline_196.py` 刷账后 49 格逐位一致。
+差异账仍 **418 条**／硬错误 0（**20** `gap`／**374** `accepted`／**24** `resolved`）；
+`C030`／`C340` 各追加【§424 复核】、`status` 全不改、**零新增差异号**
+（纯判据片，按 §198「改钉等价后果、不新增差异号」）。
+`02` render；`03` 换标题 + 时效标注 + 新增「§424 当前实测」块；`05` 追加本片；
+`11` 加 `532 | 0` 行与第 278 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「收完了」要按观察点重判，不是按功能面判**：§423 收掉的是 volatile 链路，
+   但上游同一个 `describe` 里还留着一个 `it.each`；选片先逐 `it` 数到格。
+② **`it.each` 三档必须各自跑完并对比**：第一档字典序最「少」，只判它会假绿。
+③ **旧判断被证伪后回头重判它压住的其它族**：`SchemaSimplifier`／`checkedVolatile`
+   看起来像空格，逐格查账后都是已结账；这次回头量到的是 `tool-calls.spec.ts:634`。
+④ **夹具扩展 ≠ 硬造生产接缝**：只给 `FakeSeam` 加一个故障注入点就能造出
+   上游替换 `ctx.tools.executionMode` 的等价情形，`src` 一行没动。
+
+⚠️ 余账（如实）：20 条 `gap` 未变；`ensure` 与 `fs` 服务、`working-directory`
+消息源、`set` 业务实现、`SessionRecord`／`sessionCreations`／`followup`、
+`subagents` 服务本体、`N016` 余 6 handler、`Dsh.Acp` 0 工程、AOT 真发布构建、
+`transport.spec.ts` 余 2 形状差；**行数口径 ≠ 验收通过率**。
+
+- **下轮选片提示（仍需用户给方向或授权）**：本片是纯判据片，没有消耗架构决策余量。
+  `tool-calls.spec.ts` 里 `:360`／`:383`／`:411`／`:725`／`:749`／`:909` 几格
+  仍需逐 `it` 核到本仓 `Dsh.Tools.Tests` 的等价落点，不能凭关键词说「已落/未落」；
+  若都判重，再往下就要用户明确授权 `Dsh.Acp` 0 工程／AOT 真发布构建／
+  `C193` B4 argv／`C363` 效果树枚举。⚠️ 若都不授权，请直接给出新的方向，
+  不要再按过时清单空转。不要回 inbox／`C239`／`C251`，不要硬接
+  `sessionCreations`／`ensure`／`SessionRecord`／`SubagentStopReason`／
+  `messageId`／`sessions.clear`／`subagents` 服务本体。
