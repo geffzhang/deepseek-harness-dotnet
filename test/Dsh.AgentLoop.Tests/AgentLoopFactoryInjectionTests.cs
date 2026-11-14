@@ -10,31 +10,31 @@ using Dsh.Tools;
 using PromptService = Dsh.SystemPrompt.SystemPrompt;
 
 /// <summary>
-/// <c>C264</c> 的**注入装配判据**：<see cref="AgentLoop.FactoryPlugin"/> 把上游
-/// <c>static inject</c> 的六个服务交给 Cordis 解析，齐备后才从 ctx 读依赖造工厂。
+/// <c>C264</c> 的**一步装配判据**：<see cref="AgentLoop.Plugin"/> 同时声明上游的
+/// <c>static Config</c> 与六个 <c>static inject</c>，一次激活就把校验、依赖解析、
+/// 工厂构造与两个服务注册全做完。
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>裁决者</b>：上游 <c>packages/core/agent-loop/src/index.ts:342</c> 逐字
-/// <c>static inject = ['agents','sessions','llm','tools','systemPrompt','sessionProjections']</c>，
-/// <c>constructor(ctx, config)</c> 里 <c>super(ctx, 'agentLoop')</c> 把实例注册成服务。
-/// 本仓该形状曾长期是 <c>C264</c> 的 <c>gap</c>：§369 只落了配置装载，
-/// §397／§414／§418 三次复核都写明「要闭合必须改依赖注入装配，属独立议题」。
+/// <b>本文件由 §419 的五条改写而来（§420，用户授权「合成一个」）。</b> §419 那五条判的是
+/// 「先 <c>AgentLoop.Plugin</c> 装载配置、再 <c>FactoryPlugin</c> 装工厂」的**两步**链条；
+/// §420 把两个入口合成一个，其中「未装载配置时 fail-loud」那一格不再存在（配置就是这个
+/// Plugin 的入参），改钉「坏配置由内核在 callback 之前拦下、不留半装状态」。
+/// 五条仍然全部走 <c>ctx.Plugin(AgentLoop.Plugin, raw).AwaitAsync()</c> 真入口，
+/// 观察点换成一步装配独有的后果，不与 §419 重复报数，也不重测
+/// <c>ServiceReadinessTests</c> 的通用 inject 机制。
 /// </para>
 /// <para>
-/// <b>判重边界（§198）</b>：<c>test/Dsh.Cordis.Tests/ServiceReadinessTests.cs</c> 的 8 条
-/// 判的是通用 <c>ctx.Inject</c> 机制（一个名为 <c>store</c> 的假服务、只看 <c>ran</c>
-/// 布尔与 <c>FiberState</c>）；<c>AgentLoopConfigLoadTests.cs</c> 的 4 条判的是
-/// <c>AgentLoop.Plugin</c> 的配置装载半边。本片五条**全部**走
-/// <c>ctx.Plugin(AgentLoop.FactoryPlugin).AwaitAsync()</c> 真入口，观察的是
-/// 「<c>AgentLoop</c> 这一层的工厂有没有装配出来、占没占工厂槽、能不能真造代理」，
-/// 不重测通用机制，也不重测 <c>Parse</c>。
+/// <b>裁决者</b>：上游 <c>packages/core/agent-loop/src/index.ts:342</c> 的
+/// <c>static inject = ['agents','sessions','llm','tools','systemPrompt','sessionProjections']</c>、
+/// <c>:345</c> 的 <c>static Config</c> 与 <c>constructor(ctx, config)</c> 里的
+/// <c>super(ctx, 'agentLoop')</c>。
 /// </para>
 /// <para>
-/// <b>⚠️ 探针实测（§305 探针先于判据）</b>：撤回一个服务后**重新挂载**会撞
-/// <c>prompt variable "provider" is already registered</c> —— 那是 <c>C359</c> 的既有形状
-/// （两条变量挂在提示词服务自己的 fiber 上、不由工厂撤下）。本片不改它，
-/// T5 只钉**单向**卸载后果 + 独立世界正对照，不硬凑「撤回→重挂载」的对称档。
+/// <b>⚠️ 探针实证（§305）</b>：把 <c>Node</c> 挂给内核后，callback 里再调
+/// <c>Parse</c> 会二次撞 <c>VolatileRef</c>；改成读内核已校验的字典
+/// （<c>AgentLoopConfigSchema.FromResolved</c>）才可行。坏配置由内核的
+/// <c>ValidationException</c> 在 callback 之前拦下，与上游 <c>static Config</c> 同形。
 /// </para>
 /// </remarks>
 public sealed class AgentLoopFactoryInjectionTests
@@ -63,11 +63,8 @@ public sealed class AgentLoopFactoryInjectionTests
 
     private sealed record World(Context Ctx, Fiber? Tools);
 
-    /// <summary>挂六个真服务、可选装载配置。<c>llm</c>／<c>systemPrompt</c> 由构造期 Provide。</summary>
-    private static async Task<World> StartAsync(
-        bool withTools = true,
-        bool loadConfig = true,
-        long? maxParallel = null)
+    /// <summary>挂六个真服务。<c>llm</c>／<c>systemPrompt</c> 由构造期 Provide。</summary>
+    private static async Task<World> StartAsync(bool withTools = true)
     {
         var ctx = new Context();
         await ctx.Plugin(SessionStore.Plugin).AwaitAsync();
@@ -83,21 +80,36 @@ public sealed class AgentLoopFactoryInjectionTests
             await tools.AwaitAsync();
         }
 
-        if (loadConfig)
-        {
-            var raw = new Dictionary<string, object?>(StringComparer.Ordinal);
-            if (maxParallel is not null)
-            {
-                raw["maxParallelToolCalls"] = maxParallel.Value;
-            }
-
-            await ctx.Plugin(AgentLoop.Plugin, raw).AwaitAsync();
-        }
-
         return new World(ctx, tools);
     }
 
+    private static IDictionary<string, object?> Raw(long? maxParallel = null)
+    {
+        var data = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (maxParallel is not null)
+        {
+            data["maxParallelToolCalls"] = maxParallel.Value;
+        }
+
+        return data;
+    }
+
+    private static IDictionary<string, object?> Bad() => new Dictionary<string, object?>(StringComparer.Ordinal)
+    {
+        ["agents"] = new List<object?>
+        {
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["id"] = "main",
+                ["sessionId"] = "",
+            },
+        },
+    };
+
     private static AgentLoop? Factory(Context ctx) => ctx.Get<AgentLoop>(AgentLoop.ServiceName);
+
+    private static AgentLoopConfig? Loaded(Context ctx) =>
+        ctx.Get<AgentLoopConfig>(AgentLoop.ConfigServiceName);
 
     /// <summary>工厂槽是不是空着：空 → <c>FREE</c>；被占 → 逐字的重复注册消息。</summary>
     private static async Task<string> SlotAsync(AgentRegistry agents)
@@ -114,43 +126,80 @@ public sealed class AgentLoopFactoryInjectionTests
         }
     }
 
-    /// <summary>① 六个 inject 名逐字一致；只缺 <c>tools</c> 时不装配，补齐后同一 fiber 自动装配。</summary>
+    /// <summary>① 一次 Plugin 就把两个服务与工厂槽全部装好；缺省 10／显式 4 两档逐位。</summary>
     /// <remarks>
-    /// <b>只判声明数组是结构恒真</b>：把 <c>Inject</c> 写对但根本不接进 <c>Plugin</c> 也全绿；
-    /// 只判「缺 tools 不装配」时「整条装配被废掉」也全绿 ⇒ 两半必须一起判，
-    /// 且补齐后的正对照要落在**同一个** fiber 上（另起一个世界会把「依赖重新评估」放跑）。
-    /// 这一格正是 §418 用来判「改装配牵动夹具」的那条：既有夹具缺的只有 <c>tools</c>。
+    /// <b>「一步」的牙齿在装配前那一档</b>：挂 Plugin 之前两个服务都 null、工厂槽空着；
+    /// 只挂一次、<c>AwaitAsync()</c> 回来之后三者同时到位。少了装配前那档，
+    /// 「其实还有第二步」也全绿。两档配置是属性组合：只判缺省档时「一律写 10」也绿。
     /// </remarks>
     [Fact]
-    public async Task TheFactoryPluginDeclaresTheSixUpstreamInjectNamesAndWaitsForTools()
+    public async Task OnePluginAssemblyProvidesBothServicesAndOccupiesTheFactorySlot()
+    {
+        var values = new List<int>();
+        foreach (var (raw, expected) in new (IDictionary<string, object?> Raw, int)[]
+        {
+            (Raw(), 10),
+            (Raw(4L), 4),
+        })
+        {
+            var world = await StartAsync();
+            var agents = world.Ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+
+            Assert.Null(Factory(world.Ctx));
+            Assert.Null(Loaded(world.Ctx));
+            Assert.Equal("FREE", await SlotAsync(agents));
+
+            var fiber = world.Ctx.Plugin(AgentLoop.Plugin, raw);
+            await fiber.AwaitAsync();
+
+            Assert.Equal(FiberState.Active, fiber.State);
+            var loop = Factory(world.Ctx);
+            Assert.NotNull(loop);
+            Assert.NotNull(Loaded(world.Ctx));
+            Assert.Equal(expected, loop.Config.MaxParallelToolCalls);
+            Assert.Equal("an agent factory is already registered", await SlotAsync(agents));
+            values.Add(loop.Config.MaxParallelToolCalls);
+        }
+
+        Assert.Equal(new[] { 10, 4 }, values);
+    }
+
+    /// <summary>② 六个 inject 名逐字／同序；只缺 <c>tools</c> 时整条停在 Pending，补齐后自动激活。</summary>
+    /// <remarks>
+    /// <b>只判声明数组是结构恒真</b>：写对名字但没接进 <c>Plugin</c> 也全绿；
+    /// 只判「缺 tools 不装配」时「整条装配废掉」也全绿。正对照必须落在**同一个** fiber 上，
+    /// 且两个服务要同时出现 —— 这钉住的是「配置与工厂同属一次激活」，不是两步里的第二步。
+    /// </remarks>
+    [Fact]
+    public async Task TheSixUpstreamInjectNamesAreDeclaredInOrderAndToolsIsAReadyGate()
     {
         Assert.Equal(UpstreamInject, ServiceNames);
-        Assert.Equal(UpstreamInject, AgentLoop.FactoryPlugin.Inject.Keys.ToArray());
-        Assert.All(AgentLoop.FactoryPlugin.Inject.Values, value => Assert.Null(value));
+        Assert.Equal(UpstreamInject, AgentLoop.Plugin.Inject.Keys.ToArray());
+        Assert.All(AgentLoop.Plugin.Inject.Values, value => Assert.Null(value));
+        Assert.NotNull(AgentLoop.Plugin.Config);
 
         var world = await StartAsync(withTools: false);
-        var fiber = world.Ctx.Plugin(AgentLoop.FactoryPlugin);
+        var fiber = world.Ctx.Plugin(AgentLoop.Plugin, Raw());
         await fiber.AwaitAsync();
 
         Assert.Equal(FiberState.Pending, fiber.State);
         Assert.Null(Factory(world.Ctx));
+        Assert.Null(Loaded(world.Ctx));
 
-        // 正对照：只补 tools，不加任何新插件调用，同一个 fiber 应当自己从 Pending 走到 Active。
         await world.Ctx.Plugin(ToolRuntime.Plugin).AwaitAsync();
         await fiber.AwaitAsync();
 
         Assert.Equal(FiberState.Active, fiber.State);
         Assert.NotNull(Factory(world.Ctx));
+        Assert.NotNull(Loaded(world.Ctx));
     }
 
-    /// <summary>② 六个服务**逐个**恰好只缺一个都不装配；六个都在时 callback 真跑并严格读服务。</summary>
+    /// <summary>③ 六个服务逐个恰好只缺一个都不装配；六个都在时 callback 真跑并严格读服务。</summary>
     /// <remarks>
-    /// <b>属性组合 ≠ 固定单点</b>：只判 <c>tools</c> 那一档时「依赖表只认一个名字」也全绿。
-    /// 六档用占位对象造「恰好缺一个」，于是每档都单独证明那一个名字是硬依赖，
-    /// 且 callback 一次都没跑（<c>agentLoop</c> 服务始终为 null）。
-    /// 正对照把六个占位全摆上并装载配置：callback 必须跑，且因占位类型不对
-    /// fail-loud 抛 <c>agent-loop requires the sessions service</c> ——
-    /// 少了它，「把整条装配废掉」会让六档全绿。
+    /// 六档用占位对象造「恰好缺一个」，每档单独证明那一个名字是硬依赖，且 callback
+    /// 一次都没跑（两个服务始终 null）。正对照把六个占位全摆上：callback 必须跑，
+    /// 且因占位类型不对 fail-loud 抛 <c>agent-loop requires the sessions service</c>；
+    /// 少了它「把整条装配废掉」会让六档全绿。
     /// </remarks>
     [Fact]
     public async Task EachInjectedServiceIsAHardRequirementAndAllSixTogetherActivateTheCallback()
@@ -167,11 +216,12 @@ public sealed class AgentLoopFactoryInjectionTests
                 }
             }
 
-            var fiber = ctx.Plugin(AgentLoop.FactoryPlugin);
+            var fiber = ctx.Plugin(AgentLoop.Plugin, Raw());
             await fiber.AwaitAsync();
 
             Assert.Equal(FiberState.Pending, fiber.State);
             Assert.Null(Factory(ctx));
+            Assert.Null(Loaded(ctx));
             observed.Add(missing);
         }
 
@@ -183,8 +233,7 @@ public sealed class AgentLoopFactoryInjectionTests
             all.Provide(name, new object());
         }
 
-        await all.Plugin(AgentLoop.Plugin, new Dictionary<string, object?>()).AwaitAsync();
-        var allFiber = all.Plugin(AgentLoop.FactoryPlugin);
+        var allFiber = all.Plugin(AgentLoop.Plugin, Raw());
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => allFiber.AwaitAsync());
 
         Assert.Equal("agent-loop requires the sessions service", error.Message);
@@ -192,80 +241,57 @@ public sealed class AgentLoopFactoryInjectionTests
         Assert.Null(Factory(all));
     }
 
-    /// <summary>③ 装配出的工厂读的是已装载配置，并经 ctx 里那两个注册表真造出代理。</summary>
+    /// <summary>④ 坏配置由内核在 callback 之前拦下，两个服务与工厂槽都不留半装状态。</summary>
     /// <remarks>
-    /// <b>缺省 10／显式 4 两档都要跑完</b>：只判缺省档时「一律写 10」也全绿；
-    /// 只判显式档时「根本没读配置服务」也可能碰巧全绿。
-    /// <c>CreateAsync</c> 之后两张表里都得有那个 id —— 钉的是「工厂用的是 ctx 里的
-    /// <c>sessions</c>／<c>agents</c> 实例」，不是另造了一套私有表。
+    /// 声明式 <c>Config</c> 与上游 <c>static Config</c> 同形：校验发生在装载期、
+    /// 异常是 <c>ValidationException</c> 而不是 callback 里 <c>Parse</c> 的
+    /// <c>InvalidOperationException</c>。正对照另起一个世界用合法配置，
+    /// 钉住「不是整条装载被废掉」。
     /// </remarks>
     [Fact]
-    public async Task TheAssembledFactoryReadsItsConfigAndDrivesTheContextServices()
+    public async Task TheDeclaredConfigRejectsBadInputBeforeTheCallbackWithoutLeavingHalfState()
     {
-        var values = new List<int>();
-        foreach (var (raw, expected) in new (long?, int)[] { (null, 10), (4L, 4) })
-        {
-            var world = await StartAsync(maxParallel: raw);
-            await world.Ctx.Plugin(AgentLoop.FactoryPlugin).AwaitAsync();
+        var bad = await StartAsync();
+        var agents = bad.Ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+        var fiber = bad.Ctx.Plugin(AgentLoop.Plugin, Bad());
+        var error = await Assert.ThrowsAsync<ValidationException>(() => fiber.AwaitAsync());
 
-            var loop = Factory(world.Ctx);
-            Assert.NotNull(loop);
-            values.Add(loop.Config.MaxParallelToolCalls);
-
-            var id = new SessionId("factory-" + expected);
-            _ = await loop.CreateAsync(id);
-            Assert.NotNull(world.Ctx.Get<SessionStore>(SessionStore.ServiceName)!.Get(id));
-            Assert.NotNull(world.Ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Get(id));
-        }
-
-        Assert.Equal(new[] { 10, 4 }, values);
-    }
-
-    /// <summary>④ 没装载配置时六服务齐备也不装配，fail-loud 而不回落到默认配置。</summary>
-    /// <remarks>
-    /// 配置**不在** inject 里（上游六个名字里没有 <c>agentLoopConfig</c>），
-    /// 所以这一格是 <c>AgentLoop</c> 层独有的硬前提：依赖全齐也必须拒绝。
-    /// 正对照另起一个装载了配置的世界，钉住「不是整条装载被废掉」。
-    /// </remarks>
-    [Fact]
-    public async Task AnUnloadedConfigFailsLoudEvenWhenAllSixServicesArePresent()
-    {
-        var unloaded = await StartAsync(loadConfig: false);
-        var fiber = unloaded.Ctx.Plugin(AgentLoop.FactoryPlugin);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fiber.AwaitAsync());
-
-        Assert.Equal(
-            "agent-loop config has not been loaded; load AgentLoop.Plugin first",
-            error.Message);
+        Assert.StartsWith("invalid config:", error.Message, StringComparison.Ordinal);
+        Assert.Contains("expected string length >= 1", error.Message, StringComparison.Ordinal);
         Assert.Equal(FiberState.Failed, fiber.State);
-        Assert.Null(Factory(unloaded.Ctx));
+        Assert.Null(Factory(bad.Ctx));
+        Assert.Null(Loaded(bad.Ctx));
+        Assert.Equal("FREE", await SlotAsync(agents));
 
-        var loaded = await StartAsync();
-        var loadedFiber = loaded.Ctx.Plugin(AgentLoop.FactoryPlugin);
-        await loadedFiber.AwaitAsync();
+        var good = await StartAsync();
+        var goodFiber = good.Ctx.Plugin(AgentLoop.Plugin, Raw());
+        await goodFiber.AwaitAsync();
 
-        Assert.Equal(FiberState.Active, loadedFiber.State);
-        Assert.NotNull(Factory(loaded.Ctx));
+        Assert.Equal(FiberState.Active, goodFiber.State);
+        Assert.NotNull(Factory(good.Ctx));
+        Assert.NotNull(Loaded(good.Ctx));
     }
 
-    /// <summary>⑤ 撤回一个 inject 服务 → 工厂服务撤下、fiber 退回 Pending、工厂槽释放。</summary>
+    /// <summary>⑤ 撤回一个 inject 服务 → 两个服务一起撤、fiber 退回 Pending、工厂槽释放。</summary>
     /// <remarks>
-    /// <b>三条后果方向都要钉</b>：只判「服务 null」时「插件还活着但把服务藏了」也全绿；
-    /// 只判 Pending 时「服务没撤」也全绿；工厂槽那条则钉住 <c>loop.DisposeAsync()</c> 真跑过。
-    /// 正对照是不撤回的独立世界，证明这不是一个全局开关。
-    /// ⚠️ 探针实测：撤回后**重挂载**会撞 <c>prompt variable "provider" is already registered</c>
-    /// （<c>C359</c> 的既有形状，两条变量挂在提示词服务自己的 fiber 上），按实测不补对称档。
+    /// <b>两个服务都要判</b>：只判工厂服务时「配置服务没跟着走」也全绿 —— 那正是两步
+    /// 装配最容易漏的一格。工厂槽那条钉住 <c>loop.DisposeAsync()</c> 真跑过。
+    /// 正对照是不撤回的独立世界，证明这不是全局开关。
+    /// ⚠️ §419 探针实测：撤回后**重挂载**会撞
+    /// <c>prompt variable "provider" is already registered</c>（<c>C359</c> 既有形状），
+    /// 本片不改它，只钉单向卸载后果。
     /// </remarks>
     [Fact]
-    public async Task WithdrawingAnInjectedServiceUnloadsTheFactoryAndReleasesTheFactorySlot()
+    public async Task WithdrawingAnInjectedServiceUnloadsBothServicesAndReleasesTheFactorySlot()
     {
         var world = await StartAsync();
         var agents = world.Ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
-        var fiber = world.Ctx.Plugin(AgentLoop.FactoryPlugin);
+        var fiber = world.Ctx.Plugin(AgentLoop.Plugin, Raw());
         await fiber.AwaitAsync();
 
         Assert.Equal(FiberState.Active, fiber.State);
         Assert.NotNull(Factory(world.Ctx));
+        Assert.NotNull(Loaded(world.Ctx));
         Assert.Equal("an agent factory is already registered", await SlotAsync(agents));
 
         await world.Tools!.DisposeAsync();
@@ -273,14 +299,16 @@ public sealed class AgentLoopFactoryInjectionTests
 
         Assert.Equal(FiberState.Pending, fiber.State);
         Assert.Null(Factory(world.Ctx));
+        Assert.Null(Loaded(world.Ctx));
         Assert.Equal("FREE", await SlotAsync(agents));
 
         var control = await StartAsync();
-        var controlFiber = control.Ctx.Plugin(AgentLoop.FactoryPlugin);
+        var controlFiber = control.Ctx.Plugin(AgentLoop.Plugin, Raw());
         await controlFiber.AwaitAsync();
 
         Assert.Equal(FiberState.Active, controlFiber.State);
         Assert.NotNull(Factory(control.Ctx));
+        Assert.NotNull(Loaded(control.Ctx));
     }
 
     /// <summary>只用来占/探工厂槽，两个入口都不会被调用。</summary>

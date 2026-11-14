@@ -46,82 +46,50 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
     /// <summary><see cref="Plugin"/> 装载后提供的规范化配置服务名。</summary>
     public const string ConfigServiceName = "agentLoopConfig";
 
-    /// <summary><see cref="FactoryPlugin"/> 装配完成后提供的工厂服务名（上游 <c>super(ctx, 'agentLoop')</c>）。</summary>
+    /// <summary><see cref="Plugin"/> 装配完成后提供的工厂服务名（上游 <c>super(ctx, 'agentLoop')</c>）。</summary>
     public const string ServiceName = "agentLoop";
 
-    /// <summary>装载入口：把原始配置过 <see cref="AgentLoopConfigSchema.Parse"/> 后提供成服务。</summary>
+    /// <summary>
+    /// 唯一装载入口：一份声明同时带上游的 <c>static Config</c> 与 <c>static inject</c>，
+    /// 一步完成校验、依赖解析、工厂构造与服务注册（§420 / <c>C264</c> 收口）。
+    /// </summary>
     /// <remarks>
     /// <para>
-    /// ⚠️ **§369 / <c>C264</c>**：先例是 <c>SandboxPolicyService.Plugin</c>，但**不能照抄把
-    /// <c>Node</c> 挂给内核**。临时探针从 <c>ctx.Plugin(...)</c> 真入口实测：
-    /// <c>Fiber.ResolveConfig</c> 会把 <c>.Volatile()</c> 字段包成 <c>VolatileRef</c> 再交给
-    /// callback，<c>Parse</c> 二次校验必然报 <c>expected number but got [object Object]</c>；
-    /// 而坏配置又会在 callback 之前被内核的 <c>ValidationException</c> 拦下，
-    /// 「装载期由 schema 拒绝」与「规范化后交进构造」变成两条互不相干的路径。
+    /// <b>裁决者</b>：上游 <c>packages/core/agent-loop/src/index.ts:342</c> 的
+    /// <c>static inject = ['agents','sessions','llm','tools','systemPrompt','sessionProjections']</c>
+    /// 与 <c>:345</c> 的 <c>static Config</c>，以及 <c>constructor(ctx, config)</c> 里
+    /// <c>super(ctx, 'agentLoop')</c> 把实例注册成服务。本仓这一份 <see cref="Plugin"/>
+    /// 把三件事收在同一次激活里：六服务齐备才跑 callback、<c>Config</c> 由内核在 callback
+    /// 之前校验、callback 造出工厂并 <c>Provide</c> 成 <see cref="ServiceName"/>。
     /// </para>
     /// <para>
-    /// 所以这里把校验＋规范化<b>整趟</b>交给 <c>Parse</c>：
-    /// <c>ctx.Plugin(AgentLoop.Plugin, raw).AwaitAsync()</c> 就是上游
-    /// <c>static Config</c> 装载期那一步，坏配置在那里抛 <c>invalid config: …</c>，
-    /// 好配置才 <c>Provide</c> 成 <see cref="ConfigServiceName"/>，由新构造重载读走。
-    /// 上游 <c>static inject</c> 的六个服务是给构造函数解析依赖用的；本入口只装载配置，
-    /// 依赖仍由调用方显式交进 <see cref="AgentLoop"/>，因此不声明 inject。
-    /// ⚠️ **§419 时效标注**：上面「因此不声明 inject」说的是**本入口自己**的形状，
-    /// 按 §337 逐字保留作历史；§419 另开 <see cref="FactoryPlugin"/> 声明六个 inject、
-    /// 从 ctx 读依赖装工厂。这一份 <see cref="Plugin"/> 仍是零 inject 的配置装载入口，
-    /// §369 四条真入口判据逐字未改。
+    /// <b>⚠️ 按 §337 保留历史</b>：§369 的旧判词说「不能把 <c>Node</c> 挂给内核，因为
+    /// <c>Parse</c> 二次校验会撞 <c>VolatileRef</c>」；§419 的旧判词说「本入口只装载配置、
+    /// 因此不声明 inject，另开 <c>FactoryPlugin</c> 装工厂」。两句在各自时点都成立。
+    /// §420 探针重开实测：把 <c>Node</c> 挂给内核确实仍会让二次 <c>Parse</c> 报
+    /// <c>expected number but got [object Object]</c>，<b>但 callback 改成读内核已校验的
+    /// 那棵树就完全可行</b>（<see cref="AgentLoopConfigSchema.FromResolved"/> 先
+    /// <c>UnwrapVolatile</c> 再收字段）。于是「两步 vs 一步」的形状差被消掉，
+    /// <c>C264</c> 由 <c>accepted</c> 改记 <c>resolved</c>。
+    /// </para>
+    /// <para>
+    /// <b>依赖从 ctx 读，29 处 <c>new AgentLoop(...)</c> 调用点一字未动。</b>
+    /// <c>tools</c> 只作就绪闸门：上游由驱动器链 <c>tool-calls.ts</c> 的 <c>ctx.tools</c>
+    /// 消费、不是构造参数；本仓 <c>Dsh.AgentLoop</c> 对 <c>tools</c> 零消费，按 §356
+    /// 不硬造一个假读取。坏配置由内核的 <c>ValidationException</c> 在 callback 之前拦下，
+    /// 工厂槽与两个服务都不会留下半装状态。
+    /// </para>
+    /// <para>
+    /// <b>寿命跟着插件 fiber。</b> 两处 <c>ctx.Provide</c> 与构造里的两处 <c>ctx.Effect</c>
+    /// 都挂在本插件的子上下文上；返回的 disposer 在卸载时拆掉工厂（撤工厂槽、拆账、撤投影）。
     /// </para>
     /// </remarks>
     public static readonly Plugin Plugin = new(
         static (ctx, config) =>
         {
-            ctx.Provide(ConfigServiceName, AgentLoopConfigSchema.Parse(config));
-            return Effect.None.Instance;
-        },
-        "agent-loop");
+            var parsed = AgentLoopConfigSchema.FromResolved(config);
+            ctx.Provide(ConfigServiceName, parsed);
 
-    /// <summary>
-    /// 工厂装配入口：声明上游 <c>static inject</c> 的六个服务，等它们全部就绪后从上下文读出依赖、
-    /// 造出 <see cref="AgentLoop"/> 并注册成 <see cref="ServiceName"/> 服务（§419 / <c>C264</c>）。
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// <b>裁决者</b>：上游 <c>packages/core/agent-loop/src/index.ts:342</c> 逐字写着
-    /// <c>static inject = ['agents','sessions','llm','tools','systemPrompt','sessionProjections']</c>，
-    /// <c>constructor(ctx, config)</c> 里 <c>super(ctx, 'agentLoop')</c> 把实例注册成服务。
-    /// 本仓六个 <c>ServiceName</c> 常量与上游数组<b>逐字一致且同序</b>；这里按同一份依赖表
-    /// 把它们交给 <c>Dsh.Cordis</c> 解析：缺席的任何一个都会让 fiber 停在 PENDING，
-    /// callback 根本不跑。
-    /// </para>
-    /// <para>
-    /// <b>为什么是第二个入口，而不是给 <see cref="Plugin"/> 加 inject。</b>
-    /// <see cref="Plugin"/> 是 §369 的「配置装载」半边：它把原始配置过
-    /// <see cref="AgentLoopConfigSchema.Parse"/> 后提供成 <see cref="ConfigServiceName"/>，
-    /// 四条既有真入口判据直接走它，且那些夹具里<b>没有</b> <c>tools</c> 服务。
-    /// 给那一份声明加 inject 会让四条判据一起挂住，却带不来任何新的可观察后果。
-    /// 这里另开一个入口，于是「先装载配置、再等六服务装工厂」两步各自可钉；
-    /// 与上游「一个插件同时带 <c>Config</c> 与 <c>inject</c>、<c>ctx.plugin(AgentLoop, config)</c>
-    /// 一步装好」的<b>两步 vs 一步</b>形状差按实测留在 <c>C264</c>，不冒充等价物。
-    /// </para>
-    /// <para>
-    /// <b>依赖从 ctx 读，不改 29 处 <c>new AgentLoop(...)</c> 调用点。</b>
-    /// 五个构造依赖按服务名严格取一次；<c>tools</c> 只作就绪闸门——上游也是把它交给
-    /// 驱动器链（<c>tool-calls.ts</c> 的 <c>ctx.tools</c>）消费，不是构造函数参数；
-    /// 本仓 <c>Dsh.AgentLoop</c> 对 <c>tools</c> 零消费，按 §356 不硬造一个假读取。
-    /// 配置不在 inject 里：没装载时即使六服务齐备也要 <b>fail-loud</b>，
-    /// 而不是悄悄用一份默认配置继续装。
-    /// </para>
-    /// <para>
-    /// <b>寿命跟着插件 fiber。</b> <c>ctx.Provide</c> 与构造里的两处 <c>ctx.Effect</c> 都挂在
-    /// 本插件的子上下文上；返回的 disposer 在卸载时拆掉工厂（撤工厂槽、拆账、撤投影）。
-    /// </para>
-    /// </remarks>
-    public static readonly Plugin FactoryPlugin = new(
-        static (ctx, _) =>
-        {
-            var config = ctx.Get<AgentLoopConfig>(ConfigServiceName, strict: false)
-                ?? throw new InvalidOperationException(
-                    "agent-loop config has not been loaded; load AgentLoop.Plugin first");
             var sessions = ctx.Get<SessionStore>(SessionStore.ServiceName)
                 ?? throw new InvalidOperationException("agent-loop requires the sessions service");
             var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)
@@ -133,7 +101,7 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
             var systemPrompt = ctx.Get<PromptService>(PromptService.ServiceName)
                 ?? throw new InvalidOperationException("agent-loop requires the systemPrompt service");
 
-            var loop = new AgentLoop(ctx, config, sessions, agents, projections, llm, systemPrompt);
+            var loop = new AgentLoop(ctx, parsed, sessions, agents, projections, llm, systemPrompt);
             ctx.Provide(ServiceName, loop);
             return new Effect.Disposer(() => loop.DisposeAsync());
         },
@@ -146,7 +114,8 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
             [ToolRuntime.ServiceName] = null,
             [PromptService.ServiceName] = null,
             [SessionProjectionRegistry.ServiceName] = null,
-        });
+        },
+        AgentLoopConfigSchema.Node);
 
     private readonly Context _ctx;
     private readonly SessionStore _sessions;
@@ -216,10 +185,14 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
     /// 但「依赖显式交进来、不是从上下文里取」仍是本仓构造的形状（上游 <c>static inject</c>
     /// 那整套 <c>ctx.plugin(AgentLoop, config)</c> 工厂装载没有落地），<c>C264</c> 因此保持 <c>gap</c>。
     /// ⚠️ **§419 时效标注**：上面「工厂装载没有落地／<c>C264</c> 保持 <c>gap</c>」是
-    /// §369–§418 的时点快照，按 §337 逐字保留；§419 已落 <see cref="FactoryPlugin"/>
+    /// §369–§418 的时点快照，按 §337 逐字保留；§419 已落 <c>FactoryPlugin</c>
     /// （六个 inject ＋ 从 ctx 读依赖装工厂），<c>C264</c> 随之改记 <c>accepted</c>，
     /// 「两步 vs 一步」的剩余形状差逐字写在差异账里。但**这个构造函数本身**仍收显式依赖，
     /// 没有改成从 ctx 读——29 处 <c>new AgentLoop(...)</c> 调用点一字未动。
+    /// ⚠️ **§420 时效标注**：§420 把 <c>Plugin</c> 与 <c>FactoryPlugin</c> 合成一个
+    /// 声明式入口（<c>static Config</c> ＋ 六个 <c>static inject</c> ＋ 一步造工厂），
+    /// <c>C264</c> 随之改记 <c>resolved</c>；但**这个构造函数本身**仍收显式依赖，上面那段
+    /// 「依赖显式交进来」的历史描述逐字保留。
     /// 上游那个 <c>runtime: { ctx }</c> 的"普通持有者"在这一版**不需要**：
     /// 它的用途是躲开 Cordis 把 <c>this.ctx</c> 按调用方重新绑定，而本仓的服务就是它自己的对象
     /// （<c>C247</c> 同一条理由）。

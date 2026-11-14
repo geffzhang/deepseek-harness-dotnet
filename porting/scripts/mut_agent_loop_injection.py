@@ -1,25 +1,25 @@
-"""§419 定向变异：证明「C264 依赖注入装配」五条判据各自能红。
+"""§420 定向变异：证明「合成后的单个 AgentLoop.Plugin」判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按原始字节还原 /
 显式 LF 读写 / 跑整个 `Dsh.AgentLoop.Tests.exe`（519 条）/
 `[FAIL]` 未映射全名计入 `extra`。
 
-⚠️ 只改一个生产文件 `src/Dsh.AgentLoop/AgentLoop.cs`，且每条变异都落在
-   §419 新增的 `FactoryPlugin` 区块里：`AgentLoop.Plugin`（配置装载）、
-   两个既有构造重载与 29 处 `new AgentLoop(...)` 调用点一字不碰。
-   既有 514 条判据因此不应被连带打红（`extra` 为空是先验）。
-⚠️ ★ 两条最窄互补证据：
-   · M3（坏配置回落到默认）只红 T91；
-   · M7（交换 inject 前两行）只红 T88 —— 依赖集合没变、就绪判定不受影响，
-     只有「顺序也是判据」那一格抓得到。
-⚠️ M1（删 tools）／M2（删 sessionProjections）是按 §418 点名的「只缺 tools」
-   与六格矩阵设计的宽变异，按实测收 expected，不冒充判别性证据。
-⚠️ **M4 原设计（拆掉 `Effect.Disposer(() => loop.DisposeAsync())`）实测 GREEN**：
-   `loop.DisposeAsync()` 与插件 fiber 自动卸载是**同一后果的两道门** ——
-   `AgentLoop` 构造里的 `_factorySlot`／`_transactions` 都挂在同一个插件 Ctx 上，
-   插件卸载时按组内逆序自己就会撤工厂槽、拆账、撤投影，
-   于是 T92 的三条后果一条都没变。按 §198「删了绿先数别处有几道门」换落点
-   （改成把 `llm` 从 `tools` 名下读），不把这条绿冒充判别性证据。
+⚠️ §419 的脚本随合成一并改写：旧锚点全落在被删掉的 `FactoryPlugin` 区块上。
+   本片只改 `src/Dsh.AgentLoop/AgentLoop.cs`，每条变异都落在合成后的 `Plugin` 声明里。
+⚠️ 判据编号：T88–T92 是 §420 重写后的一步装配五条；T93–T96 是
+   `AgentLoopConfigLoadTests` 四条既有真入口判据（合成后夹具补了 tools、
+   异常改 ValidationException、成功路径改读服务）。后者会作为稳定 collateral，
+   按实测补进 expected、一条都不收窄。
+⚠️ ★ M2（交换 inject 前两行）是最窄证据：依赖集合没变、就绪判定不受影响，
+   只有「顺序也是判据」那一格抓得到。M4（把 FromResolved 换回 Parse）是
+   §369/§420 探针那条 VolatileRef 挡门的生产级证据，属宽变异、按实测收。
+⚠️ **§252 偶发族三重证伪**：第一轮 M5 多飘一条
+   `ConfiguredStartFailureEdgesTests.SuppressesAConfiguredResumeFailureThatLandsAfterTeardown`；
+   在 M5 变异状态下连跑 5 次 —— 3 次只红预期 6 条，另 2 次各飘**不同**判据
+   （`RequestErrorActionShapeTests` 的两条），且失败都是 teardown/object-boundary 竞态、
+   判据本身不引用 `AgentLoop.Plugin`。⇒ 列为 `UNSTABLE`、不计入判别性、
+   不归因、不收窄 `expected`；全格串行里另见 `ReactLoopAgentTests` 同族一条，
+   单跑该类 3 次全绿，一并留痕。
 
 用法：python porting/scripts/mut_agent_loop_injection.py
 """
@@ -40,19 +40,30 @@ PROJECT = REPO / "test/Dsh.AgentLoop.Tests/Dsh.AgentLoop.Tests.csproj"
 EXE = REPO / "test/Dsh.AgentLoop.Tests/bin/Debug/net11.0/Dsh.AgentLoop.Tests.exe"
 RAWS = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 
-# T88–T92 是 §419 新增五条；既有 514 条不列进表，若有 [FAIL] 会以全名计入 extra。
 TESTS = {
-    "T88": "AgentLoopFactoryInjectionTests.TheFactoryPluginDeclaresTheSixUpstreamInjectNamesAndWaitsForTools",
-    "T89": "AgentLoopFactoryInjectionTests.EachInjectedServiceIsAHardRequirementAndAllSixTogetherActivateTheCallback",
-    "T90": "AgentLoopFactoryInjectionTests.TheAssembledFactoryReadsItsConfigAndDrivesTheContextServices",
-    "T91": "AgentLoopFactoryInjectionTests.AnUnloadedConfigFailsLoudEvenWhenAllSixServicesArePresent",
-    "T92": "AgentLoopFactoryInjectionTests.WithdrawingAnInjectedServiceUnloadsTheFactoryAndReleasesTheFactorySlot",
+    "T88": "AgentLoopFactoryInjectionTests.OnePluginAssemblyProvidesBothServicesAndOccupiesTheFactorySlot",
+    "T89": "AgentLoopFactoryInjectionTests.TheSixUpstreamInjectNamesAreDeclaredInOrderAndToolsIsAReadyGate",
+    "T90": "AgentLoopFactoryInjectionTests.EachInjectedServiceIsAHardRequirementAndAllSixTogetherActivateTheCallback",
+    "T91": "AgentLoopFactoryInjectionTests.TheDeclaredConfigRejectsBadInputBeforeTheCallbackWithoutLeavingHalfState",
+    "T92": "AgentLoopFactoryInjectionTests.WithdrawingAnInjectedServiceUnloadsBothServicesAndReleasesTheFactorySlot",
+    "T93": "AgentLoopConfigLoadTests.AnInvalidConfigIsRejectedDuringPluginLoadBeforeTheConstructorRuns",
+    "T94": "AgentLoopConfigLoadTests.TheLoadedParallelCountReachesTheConstructorInBothShapes",
+    "T95": "AgentLoopConfigLoadTests.LoadedAgentsKeepTheirIdentitiesAndOrder",
+    "T96": "AgentLoopConfigLoadTests.TheLegacyConstructorKeepsItsExplicitConfigAndTheNewOverloadRequiresALoad",
 }
 BY_FULL = {"Dsh.AgentLoop.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.AgentLoop\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
+# §252 三重证伪后的偶发族：不 A/B、不归因、不改判据，只在统计里剔除。
+# 它们与本片所有变异落点无关，且每次飘的是不同判据。
+UNSTABLE = {
+    "Dsh.AgentLoop.Tests.ConfiguredStartFailureEdgesTests.SuppressesAConfiguredResumeFailureThatLandsAfterTeardown",
+    "Dsh.AgentLoop.Tests.RequestErrorActionShapeTests.RetryAndNoRetryAreConcreteRecordsThatSurviveTheObjectBoundary",
+    "Dsh.AgentLoop.Tests.RequestErrorActionShapeTests.TheWaterfallTurnsAbsenceAndWrongShapesIntoNamedErrors",
+    "Dsh.AgentLoop.Tests.ReactLoopAgentTests.CancelWithoutKeepInboxClearsTheQueueAndDropsTheLatch",
+}
+
 TOOLS_LINE = "            [ToolRuntime.ServiceName] = null,"
-PROJECTIONS_LINE = "            [SessionProjectionRegistry.ServiceName] = null,"
 ORDER_TWO = (
     "            [AgentRegistry.ServiceName] = null,\n"
     "            [SessionStore.ServiceName] = null,"
@@ -61,59 +72,52 @@ ORDER_TWO_BAD = (
     "            [SessionStore.ServiceName] = null,\n"
     "            [AgentRegistry.ServiceName] = null,"
 )
-CONFIG_READ = (
-    "            var config = ctx.Get<AgentLoopConfig>(ConfigServiceName, strict: false)\n"
-    '                ?? throw new InvalidOperationException(\n'
-    '                    "agent-loop config has not been loaded; load AgentLoop.Plugin first");'
-)
-CONFIG_READ_BAD = (
-    "            var config = ctx.Get<AgentLoopConfig>(ConfigServiceName, strict: false)\n"
-    "                ?? new AgentLoopConfig();"
-)
+CONFIG_SOURCE = "            var parsed = AgentLoopConfigSchema.FromResolved(config);"
+CONFIG_SOURCE_BAD = "            var parsed = AgentLoopConfigSchema.Parse(config);"
+CONFIG_PROVIDE = "            ctx.Provide(ConfigServiceName, parsed);"
+CONFIG_PROVIDE_BAD = "            GC.KeepAlive(parsed);"
+FACTORY_PROVIDE = "            ctx.Provide(ServiceName, loop);"
+FACTORY_PROVIDE_BAD = "            GC.KeepAlive(loop);"
 SESSIONS_READ = "            var sessions = ctx.Get<SessionStore>(SessionStore.ServiceName)"
 SESSIONS_READ_BAD = "            var sessions = ctx.Get<SessionStore>(LlmRuntime.ServiceName)"
-LLM_READ = "            var llm = ctx.Get<ILlmCallSource>(LlmRuntime.ServiceName)"
-LLM_READ_BAD = "            var llm = ctx.Get<ILlmCallSource>(ToolRuntime.ServiceName)"
-PROVIDE_LINE = "            ctx.Provide(ServiceName, loop);"
-PROVIDE_LINE_BAD = "            GC.KeepAlive(loop);"
-
-ALL_FIVE = {"T88", "T89", "T90", "T91", "T92"}
+SCHEMA_ARG = "        AgentLoopConfigSchema.Node);"
+SCHEMA_ARG_BAD = "        null);"
 
 # (label, file_key, anchor, replacement, expected)
 MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
     (
-        # M1 删掉 tools 依赖：六名字数组少一个、六格矩阵的 tools 档会激活、
-        # 撤回 tools 不再卸载 —— 正是 §418 点名的那一格。
-        "M1", "loop", TOOLS_LINE, "", {"T88", "T89", "T92"},
+        # M1 删掉 tools 依赖：名字数组少一个、六格矩阵的 tools 档会激活、
+        # 撤回 tools 不再卸载。
+        "M1", "loop", TOOLS_LINE, "", {"T89", "T90", "T92"},
     ),
     (
-        # M2 删掉 sessionProjections 依赖：名字数组少一个、矩阵末档会激活；
-        # 真装配档因该服务仍在场而照常成功。
-        "M2", "loop", PROJECTIONS_LINE, "", {"T88", "T89"},
+        # M2 交换 inject 前两行：依赖集合不变、就绪不受影响，只有顺序断言红。★ 最窄。
+        "M2", "loop", ORDER_TWO, ORDER_TWO_BAD, {"T89"},
     ),
     (
-        # M3 没装载配置时回落到默认配置：只有 T91 的 fail-loud 抓得到。★ 最窄。
-        "M3", "loop", CONFIG_READ, CONFIG_READ_BAD, {"T91"},
+        # M3 去掉声明式 Config：坏配置不再由内核拦、raw 字典也不带 schema 缺省值。
+        "M3", "loop", SCHEMA_ARG, SCHEMA_ARG_BAD,
+        {"T88", "T89", "T90", "T91", "T92", "T93", "T94", "T95", "T96"},
     ),
     (
-        # M4 把 llm 从 tools 名下读：真装配档一律 fail-loud（宽变异）。
-        # 原设计（拆 disposer）实测 GREEN，理由见文件头 —— 两道门，换落点不冒充窄证据。
-        "M4", "loop", LLM_READ, LLM_READ_BAD,
-        {"T88", "T90", "T91", "T92"},
+        # M4 把 FromResolved 换回 Parse：二次校验撞 VolatileRef（§369 挡门的生产级证据）。
+        "M4", "loop", CONFIG_SOURCE, CONFIG_SOURCE_BAD,
+        {"T88", "T89", "T90", "T91", "T92", "T93", "T94", "T95", "T96"},
     ),
     (
-        # M5 不把工厂注册成服务：所有「服务在场」断言都红（宽变异）。
-        "M5", "loop", PROVIDE_LINE, PROVIDE_LINE_BAD,
-        {"T88", "T90", "T91", "T92"},
+        # M5 不把工厂注册成服务。
+        "M5", "loop", FACTORY_PROVIDE, FACTORY_PROVIDE_BAD,
+        {"T88", "T89", "T91", "T92", "T94", "T96"},
     ),
     (
-        # M6 把 sessions 从 llm 名下读：真装配档一律 fail-loud（宽变异）。
-        "M6", "loop", SESSIONS_READ, SESSIONS_READ_BAD,
-        {"T88", "T90", "T91", "T92"},
+        # M6 不把规范化配置注册成服务。
+        "M6", "loop", CONFIG_PROVIDE, CONFIG_PROVIDE_BAD,
+        {"T88", "T89", "T91", "T92", "T93", "T94", "T95"},
     ),
     (
-        # M7 交换 inject 前两行：依赖集合不变、就绪不受影响，只有顺序断言红。★ 最窄。
-        "M7", "loop", ORDER_TWO, ORDER_TWO_BAD, {"T88"},
+        # M7 把 sessions 从 llm 名下读：真装配档一律 fail-loud。
+        "M7", "loop", SESSIONS_READ, SESSIONS_READ_BAD,
+        {"T88", "T89", "T91", "T92", "T93", "T94", "T95", "T96"},
     ),
 ]
 
@@ -139,7 +143,11 @@ def run_all() -> tuple[int, str]:
 
 
 def reds(output: str) -> set[str]:
-    return {BY_FULL.get(full, full) for full in FAIL_RE.findall(output)}
+    return {
+        BY_FULL.get(full, full)
+        for full in FAIL_RE.findall(output)
+        if full not in UNSTABLE
+    }
 
 
 def read(path: Path) -> str:
@@ -179,7 +187,7 @@ def main() -> int:
                     print(f"{label} BUILD-FAIL\n{build_out[-1200:]}")
                     continue
                 run_code, output = run_all()
-                (RAWS / f"mut419_{label}.log").write_text(output, encoding="utf-8")
+                (RAWS / f"mut420_{label}.log").write_text(output, encoding="utf-8")
                 actual = reds(output)
                 verdict = "TIMEOUT" if run_code == -1 else "RED" if actual else "GREEN"
                 rows.append((label, expected, actual, verdict))

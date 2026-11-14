@@ -81,7 +81,25 @@ public static class AgentLoopConfigSchema
             throw new InvalidOperationException($"invalid config: {result.Issues[0].Message}");
         }
 
-        var data = (IDictionary<string, object?>)result.Value!;
+        return FromResolved(result.Value);
+    }
+
+    /// <summary>把**内核已经校验并规范化**的配置树收成 <see cref="AgentLoopConfig"/>。</summary>
+    /// <param name="resolved"><c>Fiber.ResolveConfig</c> 交给插件 callback 的那棵树。</param>
+    /// <returns>规范化后的配置。</returns>
+    /// <remarks>
+    /// <b>⚠️ 这里不能再调 <see cref="Parse"/>（§369 探针实测，§420 复核仍成立）。</b>
+    /// 一旦把 <see cref="Node"/> 挂给 <c>Plugin.Config</c>，内核的 <c>SchemaResolver</c>
+    /// 会把 <c>.Volatile()</c> 字段包成 <see cref="VolatileRef"/> 再交给 callback；
+    /// 二次 <c>Node.Validate</c> 必报
+    /// <c>$.maxParallelToolCalls expected number but got [object Object]</c>。
+    /// 所以 <c>AgentLoop.Plugin</c> 走这一条：先 <see cref="UnwrapVolatile"/> 再收字段，
+    /// 校验只发生一次（内核在 callback 之前，与上游 <c>static Config</c> 由 Cordis 校验同形）。
+    /// <see cref="Parse"/> 仍给单元判据与其它调用方用，行为逐字不变。
+    /// </remarks>
+    public static AgentLoopConfig FromResolved(object? resolved)
+    {
+        var data = (IDictionary<string, object?>)resolved!;
         return new AgentLoopConfig
         {
             MaxParallelToolCalls = ReadInt(UnwrapVolatile(data["maxParallelToolCalls"]), "maxParallelToolCalls"),

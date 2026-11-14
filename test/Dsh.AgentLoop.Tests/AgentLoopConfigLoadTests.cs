@@ -5,6 +5,7 @@ using Dsh.Llm;
 using Dsh.Session;
 using Dsh.Session.Projection;
 using Dsh.SystemPrompt;
+using Dsh.Tools;
 
 using PromptService = Dsh.SystemPrompt.SystemPrompt;
 
@@ -33,9 +34,15 @@ using PromptService = Dsh.SystemPrompt.SystemPrompt;
 /// <para>
 /// <b>形状差仍在，<c>C264</c> 保持 <c>gap</c></b>：上游 <c>static inject</c> 的六个服务
 /// 由 Cordis 解析、<c>ctx.plugin(AgentLoop, config)</c> 一步装好工厂；本仓只落了
-/// 「配置装载」这一支，依赖仍由调用方显式交进构造函数。
-/// </para>
-/// </remarks>
+    /// 「配置装载」这一支，依赖仍由调用方显式交进构造函数。
+    /// ⚠️ **§420 时效标注**：上面「形状差仍在／保持 <c>gap</c>」是 §369 时点快照，
+    /// 按 §337 逐字保留。§420 已把 <c>Plugin</c> 与 <c>FactoryPlugin</c> 合成一个
+    /// 声明式入口（<c>static Config</c> ＋ 六个 <c>static inject</c> ＋ 一步造工厂），
+    /// <c>C264</c> 改记 <c>resolved</c>。本类四条判据的夹具补了 <c>tools</c>、
+    /// 坏配置异常改成内核的 <c>ValidationException</c>、成功路径改从
+    /// <c>agentLoop</c> 服务读工厂（一步入口已占住工厂槽，再 <c>new AgentLoop(...)</c> 会撞）。
+    /// </para>
+    /// </remarks>
 public sealed class AgentLoopConfigLoadTests
 {
     private sealed record Stack(
@@ -62,6 +69,10 @@ public sealed class AgentLoopConfigLoadTests
         // 不等 fire-and-forget 的配置驱动启动（§239 的失败由 reporter 咽下）。
         var llm = new LlmRuntime(ctx);
         var prompt = new PromptService(ctx, new SystemPromptConfig());
+
+        // ⚠️ §420：ToolRuntime.Plugin 依赖 systemPrompt，必须等 prompt 服务先 Provide 再挂；
+        // 否则它停在 PENDING，随后 AgentLoop.Plugin 的六服务就绪判定会缺 tools。
+        await ctx.Plugin(ToolRuntime.Plugin).AwaitAsync();
         return new Stack(ctx, sessions, agents, projections, llm, prompt);
     }
 
@@ -96,6 +107,14 @@ public sealed class AgentLoopConfigLoadTests
     private static AgentLoop FromLoaded(Stack stack) => new(
         stack.Ctx, stack.Sessions, stack.Agents, stack.Projections, stack.Llm, stack.Prompt);
 
+    /// <summary>
+    /// §420：一步入口已经造好工厂并占住工厂槽，成功路径只能从服务里读，
+    /// 再 <c>new AgentLoop(...)</c> 会撞「an agent factory is already registered」。
+    /// </summary>
+    private static AgentLoop LoadedFactory(Stack stack) =>
+        stack.Ctx.Get<AgentLoop>(AgentLoop.ServiceName)
+        ?? throw new InvalidOperationException("agent-loop factory has not been assembled");
+
     /// <summary>坏配置在<b>装载期</b>被拒，配置服务根本没提供出来。</summary>
     /// <remarks>
     /// 正对照是同一份 ctx 换合法配置后能装载成功；少了它，「把整条装载废掉」也全绿。
@@ -108,7 +127,9 @@ public sealed class AgentLoopConfigLoadTests
         var stack = await StartAsync();
         var bad = Raw(agents: new List<object?> { Agent("main", "") });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+        // §420：声明式 Config 由内核在 callback 之前校验，异常类型从 Parse 的
+        // InvalidOperationException 变成 ValidationException（与上游 static Config 同形）。
+        var error = await Assert.ThrowsAsync<ValidationException>(
             () => stack.Ctx.Plugin(AgentLoop.Plugin, bad).AwaitAsync());
         Assert.StartsWith("invalid config:", error.Message, StringComparison.Ordinal);
         Assert.Contains("expected string length >= 1", error.Message, StringComparison.Ordinal);
@@ -144,7 +165,7 @@ public sealed class AgentLoopConfigLoadTests
 
             var provided = Loaded(stack.Ctx);
             Assert.NotNull(provided);
-            var loop = FromLoaded(stack);
+            var loop = LoadedFactory(stack);
             actual.Add(loop.Config.MaxParallelToolCalls);
             Assert.Equal(expectedAgents, loop.Config.Agents.Count);
         }
@@ -213,6 +234,6 @@ public sealed class AgentLoopConfigLoadTests
         // 不把「重复注册」和「装载没生效」混成一个结论。
         var reloaded = await StartAsync();
         await reloaded.Ctx.Plugin(AgentLoop.Plugin, Raw(maxParallel: 3L)).AwaitAsync();
-        Assert.Equal(3, FromLoaded(reloaded).Config.MaxParallelToolCalls);
+        Assert.Equal(3, LoadedFactory(reloaded).Config.MaxParallelToolCalls);
     }
 }

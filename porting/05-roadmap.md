@@ -48133,3 +48133,117 @@ AOT 真发布构建（不带差异号，两道门仍挡着）、21 条 `gap`、
   不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
   `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／
   `subagents` 服务本体。
+
+## §420 落码片：两个 Plugin 合成一个，`C264` 由 `accepted` 改记 `resolved`（2026-11-14，用户授权）
+
+**选片**：用户按 §419 尾提示明确授权「把两个 Plugin 合成一个，让 `C264` 从 `accepted` → `resolved`」。
+这是 §417／§418 连续两片只读、§419 一次授权解锁之后的第二刀。按 §198 先复核尾提示本身：
+- ⚠️ **§419 尾点名的最大技术障碍被证伪**：它写「需决定 `Config` 与 `inject` 同插件的
+  加载次序（§369 实测 `Fiber.ResolveConfig` 把 `.Volatile()` 包成 `VolatileRef`、`Parse`
+  二次校验必报 `expected number but got [object Object]`）」。但
+  `Fiber.ResolveConfig`（`src/Dsh.Cordis/Fiber.cs:475`）只在
+  `Runtime?.Config is not { } schema`（即 `Plugin.Config` 非空）时才做 schema 校验；
+  §369 那个坑的前提是「挂了 schema **之后** callback 里再调一次 `Parse`」。
+  ⇒ 「下轮提示也会过时」这条沉淀第三次兑现。
+- `SandboxPolicyService.Plugin` 本来就是「inject ＋ 声明式 `Config`」共存的先例
+  （`Config = SandboxPolicyConfigSchema.Node`，callback 里 `Parse(config)`）。
+
+**① 探针先于判据（§305）**：临时 `_Probe420.cs` 六个世界，跑完即删。
+- A `Config=null` + callback `Parse` → `Active`、`max=4`；
+- B `Config=Node` + callback `Parse` → **`InvalidOperationException: invalid config: $.maxParallelToolCalls expected number but got [object Object]`**（§369 结论仍成立）；
+- C `Config=Node` + callback **直接读已校验字典** → `config` 是 `Dictionary`、
+  `maxParallelToolCalls` 是 `VolatileRef`、unwrap 后 `Int64 4` → `Active`；
+- D/E 坏配置：声明式由内核 `ValidationException: invalid config:\n - $.agents[0].sessionId expected string length >= 1 but got 0` 在 callback 之前拦；`Config=null` 则是 callback 里 `Parse` 的 `InvalidOperationException`；
+- F 一步造工厂（声明式 `Config` ＋ 六 inject ＋ 从 ctx 读服务 ＋ 两次 `Provide`）→ `Active`、`loop=present cfg=present`；
+- G 缺 `tools` → `Pending`。
+⇒ **真正的声明式 `static Config` ＋ `static inject` 一步装好可行**，`C264` 标 `resolved` 才诚实。
+
+**② 落码（`src` 只改两个文件、零新增工程引用、`slnx` 仍 99）**：
+- `src/Dsh.AgentLoop/AgentLoopConfigSchema.cs`：抽出 `public static AgentLoopConfig FromResolved(object?)`
+  （把 `Parse` 里 `Node.Validate` 之后的收字段段独立出来，仍先 `UnwrapVolatile` 再 `ReadInt`）；
+  `Parse` 改成 `return FromResolved(result.Value)`，**行为逐字不变**，16 条单元判据不受影响。
+- `src/Dsh.AgentLoop/AgentLoop.cs`：**删掉 `FactoryPlugin`**；唯一的 `AgentLoop.Plugin` 同时声明
+  六个 inject（逐字等于上游 `index.ts:342`、同序、value 全 `null`）、
+  `Config = AgentLoopConfigSchema.Node`、`Name = ServiceName`；callback 用
+  `FromResolved(config)` 得到规范化配置 → `Provide(ConfigServiceName, parsed)` → 从 ctx
+  严格读五个构造依赖 → `new AgentLoop(ctx, parsed, ...)` → `Provide(ServiceName, loop)` →
+  返回 `Effect.Disposer(() => loop.DisposeAsync())`。坏配置由内核在 callback 之前拦下，
+  不留半装服务。`tools` 仍只作就绪闸门（上游由 `tool-calls.ts` 的 `ctx.tools` 消费）。
+- **29 处 `new AgentLoop(...)` 调用点与两个既有构造重载一字未动**；`Plugin` remarks 与构造
+  remarks 的 §369／§419 旧判词按 §337 逐字保留、各加【§420 时效标注】。
+
+**③ 判据改写（用户授权改断言）**：两组共 9 条，条数不变 ⇒ 全格仍 **519**。
+- `AgentLoopConfigLoadTests.cs` 4 条：`StartAsync()` 补 `ToolRuntime.Plugin`
+  （⚠️ 实测坑：必须等 `new PromptService(...)` 先 Provide `systemPrompt` 再挂它，
+  否则 `ToolRuntime.Plugin` 的 inject 让激活推迟到异步迁移，随后 `AgentLoop.Plugin`
+  的六服务就绪判定会缺 `tools`，四条全红）；坏配置异常从 `InvalidOperationException`
+  改成内核的 `ValidationException`；成功路径从 `FromLoaded()` 改成 `LoadedFactory()`
+  读 `agentLoop` 服务（一步入口已占住工厂槽，再 `new AgentLoop(...)` 会撞
+  `an agent factory is already registered`）。
+- `AgentLoopFactoryInjectionTests.cs` 5 条**整体重写**为一步装配的独立观察点：
+  T88 一次 Plugin 就装好 `agentLoop`／`agentLoopConfig` 两个服务＋工厂槽（装配前三者皆空
+  的正对照，缺省 10／显式 4 两档）；T89 六名字逐字／同序＋`Config` 非空＋只缺 `tools`
+  整条 Pending、补齐后同一 fiber 激活且两服务同时出现；T90 六格「恰好只缺一个」矩阵＋
+  六个都在时 callback 真跑并严格读服务；T91 坏配置由内核 `ValidationException` 拦下、
+  `Failed`、两服务与工厂槽都无半装状态＋独立世界正对照；T92 撤回一个 inject 服务后
+  **两个服务一起撤**、`Pending`、工厂槽释放＋独立世界正对照。
+  §419 的「未装载配置 fail-loud」一格在合成后不再存在（配置就是 Plugin 的入参）。
+
+**④ 变异**：`porting/scripts/mut_agent_loop_injection.py` 按合成后的锚点重写
+（旧锚点全落在被删的 `FactoryPlugin` 区块上）。7 条第二轮
+`RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、
+`restore_ok=True`、既有 514 条零意外 collateral。
+- ★ M2（交换 inject 前两行）**只红 T89** 是最窄证据：依赖集合没变、就绪不受影响，
+  只有「顺序也是判据」抓得到。
+- M4（把 `FromResolved` 换回 `Parse`）是 §369／§420 探针那条 `VolatileRef` 挡门的
+  **生产级证据**，属宽变异、按实测收 `expected`，不冒充窄证据。
+- `AgentLoopConfigLoadTests` 四条作为稳定 collateral 按实测补进 `expected`，一条都不收窄。
+- ⚠️ **§252 偶发族三重证伪**：第一轮 M5 多飘一条
+  `ConfiguredStartFailureEdgesTests...`；在 M5 变异状态连跑 5 次，3 次只红预期 6 条、
+  2 次各飘**不同**判据（`RequestErrorActionShapeTests` 两条），失败都是 teardown／
+  object-boundary 竞态且判据不引用 Plugin ⇒ 列 `UNSTABLE` 留痕、不计入判别性、
+  不归因、不收窄 `expected`；全格另见 `ReactLoopAgentTests` 同族一条，单跑该类 3 次全绿。
+
+**⑤ 第 274 次整份**：GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；
+首跑 `dsh-tests-274.log` 的 `Dsh.AgentLoop.Tests` 有一条偶发红，单格连跑 5 次
+**4 绿 1 红** ⇒ 按 §252 不 A/B、不归因、另跑 `dsh-tests-274b.log`
+（51 行**干净单遍**）作正式读数：49 工程 **`6300` / 5 / 0**（总 **`6305`**），
+与第 273 次逐格 **`changed count 0`**；`compare_baseline_196.py` 49 格逐位一致。
+
+**账本**：`C264` status **`accepted` → `resolved`**、追加【§420 复核】与落码判据；
+`02` render；`03` 换标题 + 【§420 账本口径时效标注】，按 §383 **不新增当前实测块**；
+`05` 追加 §420；**`11-test-baseline.md` 0 改动**（读数与格数都没变）；记忆与当日日记刷写。
+差异账仍 **418 条**／硬错误 0（**20** `gap`／**374** `accepted`／**24** `resolved`）、
+**零新增差异号**。
+
+⚠️ **本片判据沉淀**：
+① **「下轮提示」第三次过时**：§419 尾把「挂 schema 必撞 VolatileRef」当成架构决策，
+   但坑的前提是「挂 schema 后还二次 Parse」；每片选片必须重开探针，不照抄判词。
+② **声明式 Config 与 inject 可以共存**：`SandboxPolicyService.Plugin` 是先例，
+   `FromResolved` 解掉二次校验；`resolved` 只在形状差真消失时才标。
+③ **装配顺序本身是判据**：`ToolRuntime.Plugin` 依赖 `systemPrompt`，挂早了会让
+   后续六服务就绪判定静默缺 `tools` —— 四条既有判据全红、且不报任何异常。
+④ **合成后成功路径不能再用 `new AgentLoop(...)`**：一步入口已占住工厂槽，
+   判据要改读服务而不是「放宽断言」。
+⑤ **偶发族按 §252 三重证伪后列 `UNSTABLE`**，不 A/B、不归因、不收窄 `expected`。
+
+⚠️ 余账（如实）：20 条 `gap` 未变（`N016` 余 6 handler、`C047`／`C059` 的 `!!js`、
+`C083` 文件读路径、`C115` `BlockEndChunk.Block`、`C193` 安装锚点、`C220`／`C229`
+插件源、`C363` 效果树枚举等）；`ensure` 与 `fs` 服务、`working-directory` 消息源、
+`set` 业务实现、`SessionRecord`／`sessionCreations`／`followup`、`subagents` 服务本体、
+`Dsh.Acp` 0 工程、AOT 真发布构建、`transport.spec.ts` 余 2 形状差；
+**行数口径 ≠ 验收通过率**。
+
+- **下轮选片提示（仍需用户给方向或授权）**：`C264` 已结账，§417／§418 给出的
+  「没有能靠『继续』自动落码的三格族」结论仍成立。新解锁的线索是
+  上游 `tool-calls.ts:132` 的 `ctx.agentLoop.config.maxParallelToolCalls.get()`：
+  本仓 `ReactLoopAgent.cs:829` 仍从构造时捕获的普通 `int` 读、不是经 `agentLoop`
+  服务读活引用，但 `MaxParallelToolCalls` 在 `test/` 已有 16 处命中、
+  `ToolCallSchedulerTests` 判过 1/2 两档 ⇒ 要凑三格得改生产语义引入活引用，
+  属独立架构决策。备选：`Dsh.Acp` 0 工程（需外部 SDK）、AOT 真发布构建
+  （ILCompiler 无 11.0、`src` 无 `Main`）、`C193` B4 argv（需再授权）、
+  `C363` 效果树枚举（`Fiber._disposables` private、`IDisposalSlot` internal）。
+  ⚠️ 若以上都不授权，请直接给出新的方向，不要再按过时清单空转。
+  不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
+  `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／
+  `subagents` 服务本体。
