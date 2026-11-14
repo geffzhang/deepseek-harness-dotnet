@@ -47842,3 +47842,151 @@ attributing a turn outcome`，**已由 §415 落地**（`SdkSessionStatusTests.c
   不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
   `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／
   `subagents` 服务本体。
+
+## §418 只读片：§417 尾提示的 B3 落码线被证伪、`:1113` 三世界探针实测（2026-11-14，用户「继续」）
+
+**选片**：按 §417 下轮主推荐换回 B3 有生产改动可做的落码线，逐格重判
+`contract-regressions.spec.ts`／`coverage-edges.spec.ts` 余账里被判
+「单格／结构性挡住」的时点句，并核 §415／§416 的新接缝能否凑三格。
+⚠️ 逐格量完发现**推荐本身基于过时快照**；再换族核 `:1113` 与 `C264`
+两条剩余候选，也都凑不成三格 ⇒ 按 §198 **不硬凑落码片**，改为只读收口。
+`src`／`test` **0 改动**、零新增判据、零新增差异号、不跑变异、
+不跑整份重跑；只用第 272 次正式读数 `dsh-tests-272.log` 做只读机检。
+
+**① §417 尾提示的四个点名时点句早已收口（证伪）**：
+- `vi.spyOn(values,'deepFreeze')` → `request-freeze.spec.ts :136`，
+  §304 三条按观察点收口（`test/Dsh.AgentLoop.Tests/FreezeRetryIdentityTests.cs`），
+  `:36458` 明记「`request-freeze` 整支清零」。
+- hostile getter／`:452` 哨兵 → `coverage-edges.spec.ts :452`，
+  §310 按观察点收口（`UnrenderableFailureSettlementTests.cs`），
+  `:37286` 明记 `coverage-edges` 余 **1 → 0**。
+- `fc.assert` 随机属性框架／`properties :115` 与
+  `contract-regressions.spec.ts :750` 编译期 `switch` 窄化 →
+  §311 收口（`:37427` 余 **1 → 0**）。
+- ⚠️ `05-roadmap.md:37429-37430` 逐字写着
+  「**上游 spec 支线余账 1 → 0 条，全部收口**（`resume`／
+  `contract-regressions`／`coverage-edges` 三支线皆 0）」；
+  `:37463` §312 开头再次确认。⇒ §417 尾提示未核到 §304／§310／§311，
+  把历片已清零的清单当成待落码余账，属**过时快照**，按 §198 换族。
+
+**② `:1113` 单格在真表在场档下的落差探针（§305 探针先于判据）**：
+§413 把 `:1113`「rejects prompts while exact-route initialization is pending」
+判为「一个未落的入口观察点、但凑不成三格」，沉淀④写
+「同一闸门在冷启动／失败后／在途三种时刻的 `Initialized` 都是 false，
+后果没有落差时，造情形手段（TCS 闸门）本身不构成新观察点」。
+§417 尾提示认为 §415／§416 的新接缝可能解锁它。
+临时 `test/Dsh.Sdk.Tests/_Probe418.cs` 一条 `[Fact]` 实测三个世界：
+- **A** 冷启动／空注册表；**B** `initialize` 在途
+  （`TaskCompletionSource` 挂住 `ISdkRouteValidator.ValidateAsync`）／空注册表；
+  **C** `initialize` 在途／**真 `AgentRegistry` 已注册 id=`s` 的活代理**
+  （§416 的同形轻量 `IAgent` 替身）。
+- 每个世界各发 `session/prompt`／`resume`／`wait`／
+  `session/working-directory/get`／`set` 五个方法，逐字记录消息与副作用读数。
+- 实测报告（逐字）：三个世界五格**全部** `SDK server is not initialized`；
+  `directoryCalls=0`、`initialized=False`、`routeProvider=''`；
+  放行 TCS 后 B／C 都返回 `{"serverInfo":{"name":"deepseek-harness-sdk-runtime",`
+  `"version":"0.0.1"}}`、`afterReleaseInitialized=True`、
+  `afterReleaseRouteProvider='mock'`，逐位相同。
+- ⚠️ 唯一差异 `validatorCalls`（A=0、B/C=1）是**造情形手段**
+  （pending 世界已发过一次 `initialize`），不是被守卫方法的后果；
+  按 §305 收窄到后果读数后 `Assert.Equal(Core(A), Core(B))`／
+  `Assert.Equal(Core(A), Core(C))` 两条都绿。
+⇒ §413 沉淀④在 §416 真表在场档下**仍成立**；`:1113` 仍是单格，
+按 §198 不虚增报数。探针跑完即删，不进交付。
+⚠️ 删源后首次单格 exe 仍报 **66** 条（dll 里还留着探针 `[Fact]`），
+`dotnet build --no-incremental` 重建后才回到 **65** ——
+「源码干净 ≠ 世界干净」这条纪律再次兑现。
+
+**③ `C264` 最后一条「有生产改动」候选按当前生产代码证伪**：
+`C264` 是 21 条 `gap` 里唯一被历片反复写作「要闭合必须改装配、
+属独立议题」的条目。逐格核：
+- 上游 `packages/core/agent-loop/src/index.ts:342` 逐字
+  `static inject = ['agents','sessions','llm','tools','systemPrompt','sessionProjections']`；
+  本仓六个 `ServiceName` 常量**逐字一致**：
+  `AgentRegistry.cs:49`／`SessionStore.cs:146`／`LlmRuntime.cs:36`／
+  `ToolRuntime.cs:50`／`SystemPrompt.cs:31`／
+  `SessionProjectionRegistry.cs:41`。
+- `Dsh.Cordis` 已有完整 inject 机制：`Plugin.cs:61` 的
+  `IReadOnlyDictionary<string, object?>? inject` 形参、`Plugin.Inject`、
+  `Fiber.Inject`／`MergeInject`（`:135`／`:145`）、`Fiber.cs:414` 就绪判定、
+  `ReflectService.cs:176` 的 `fiber.Inject.ContainsKey(name)`。
+- `AgentLoop.Plugin` 注释逐字写明「上游 `static inject` 的六个服务是给构造函数
+  解析依赖用的；本入口只装载配置，依赖仍由调用方显式交进 `AgentLoop`，
+  **因此不声明 inject**」。
+- ⚠️ **补判据会重复报数**：`test/Dsh.Cordis.Tests/ServiceReadinessTests.cs`
+  已有 **8 条**判过 inject 的「缺席不加载／就绪加载／撤回停用／替换重载／
+  可用性失败／重复声明／同名 Provide 抛／服务可用事件」通用行为；
+  `test/Dsh.AgentLoop.Tests/AgentLoopConfigLoadTests.cs` **4 条**（§369）
+  判过配置装载半边。剩下可观察的只有「`AgentLoop.Plugin.Inject` 逐字六个
+  服务名」这一格 ⇒ 按 §198 凑不成三条独立观察点。
+- ⚠️ **改装配也不是这一片能干净交付的形状**：
+  `AgentLoopConfigLoadTests.StartAsync()` 只挂了 `SessionStore`／
+  `SessionProjectionRegistry`／`AgentRegistry` 三个 plugin
+  （另 `new LlmRuntime(ctx)`、`new PromptService(...)`），**缺 `tools`** ⇒
+  一旦声明六个 inject，`ctx.Plugin(AgentLoop.Plugin, raw).AwaitAsync()`
+  会因依赖未就绪永远 pending，既有 4 条判据挂住；
+  `grep -rn "new AgentLoop(" src/ test/` 共 **29 处**调用点，
+  改构造签名会牵动二十余个夹具文件。
+⇒ 按 §198／§356 不硬接，本片零落码，`C264` 保持 `gap`。
+
+**④ 只读机检（不新增时点快照）**：
+- `compare_baseline_196.py dsh-tests-272.log`：**49 格逐位一致**，
+  实测 `6295` 通过 / 5 跳过 / 0 失败（总 `6300`），基线逐行相加同为 6295 / 5。
+- `diff_register.py check` **418 条**／硬错误 0
+  （21 `gap`／374 `accepted`／23 `resolved`），status 一条不改。
+- `slnx` **99**；`git status --short -- src test` **空**；
+  `Dsh.Sdk.Tests.exe` 重建后 **65 / 0 / 0**。
+- ⚠️ 按 §383「读数未变不堆时点快照」：`11-test-baseline.md` **0 改动**，
+  `03-acceptance.md` 只换当前阶段标题 + 一条【§418 账本口径时效标注】，
+  **不新增当前实测块**。
+
+**账本**：两条 `diff_register.py update` 追加【§418 复核】
+（`N016`／`C264`）；`02-differences.md` 由 `render` 刷新两条判词；
+`03-acceptance.md` 换标题 + 一条口径时效标注；`05-roadmap.md` 追加 §418；
+`11-test-baseline.md` 0 改动；记忆与当日日记刷写。
+差异账仍 **418 条**（21 `gap`／374 `accepted`／23 `resolved`）、硬错误 0。
+
+⚠️ **本片判据沉淀**：
+① **下轮选片提示也会过时**：§417 尾推荐照抄了 §34807 一带的老判词，
+   没核到 §304／§310／§311 已把三支线清零 ⇒ 每片收尾的「下轮提示」
+   必须先按当前 `test/` 与最近章节复核，别把历史快照当待办清单。
+② **「最后一条生产改动线」也要量判重面与改动面**：
+   `C264` 的六个服务名与 inject 机制都齐备，看似只差一行声明，
+   但通用机制已被 `ServiceReadinessTests` 8 条判过、配置半边已被
+   `AgentLoopConfigLoadTests` 4 条判过；`StartAsync()` 缺 `tools`、
+   `new AgentLoop(` 29 处 ⇒ 不是「一行能收」的片。
+③ **探针要量「后果」而不是「造情形手段」**：三世界唯一差异
+   `validatorCalls` 来自「有无发过 initialize」，首轮把它算进 `Core()`
+   会误报成有落差；按 §305 收窄到后果读数才得到正确结论。
+④ **删探针源后必须重建再复核**：dll 里残留的 `[Fact]` 会让单格多报一条，
+   「源码干净 ≠ 世界干净」再次兑现。
+⑤ **连续只读片要如实标注**：§417／§418 连做两片只读，
+   本片明写「当前所有可独立落码的族已收完」，不虚报推进。
+
+⚠️ 余账（如实）：`ensure` 存在性检查／恢复＋`fs.resolve/stat/processPath` 服务、
+`working-directory` 消息源、`set` 业务实现＋串行器、`IWorkingDirectorySeam` 接线、
+装配期钩子、`admission.spec.ts` 余 5 条、`tool-working-directory` 工具声明、
+`SessionRecord`／`sessionCreations`／`openSession`、`createUserMessage`／`followup`、
+§398 四层缺口、`N016` 余 6 handler 与 `index.ts` apply/exit 编排、
+余 **2 条**事件订阅（`agent/error` 清 `record.failure`、
+`subagent/end → subagent.finished`）、`SubagentStopReason` 开放联合、
+`subagents` 服务本体、动态装载（`C229`／`C220`）、`AttachmentStore`、
+`types.ts` 18 类型、**`Dsh.Acp` 0 工程**、`transport.spec.ts` 余 2 形状差、
+AOT 真发布构建（不带差异号，两道门仍挡着）、21 条 `gap`、
+`C239`／`C193` 等；**行数口径 ≠ 验收通过率**。
+- **下轮选片提示（需要用户给方向或授权）**：B3 上游 spec 支线、
+  B5 服务层、21 条 `gap`、两个 `resume.spec.ts`、`:1113`、
+  `C264` 至此逐格量到底，**已没有能靠「继续」自动落码的三格族**；
+  剩下的全是需要架构决策或外部依赖的议题。主推荐 **由用户授权 `C264`
+  的依赖注入装配**：改 `AgentLoop.Plugin` 声明六个 inject、
+  并决定是改 29 处构造点还是新增「从 ctx 读服务」的工厂入口；
+  这一步会改生产代码、牵动夹具，且通用 inject 行为已有 8 条判据，
+  需明确是否接受「按 `AgentLoop` 这层再判一遍」。
+  备选：`Dsh.Acp` 0 工程（上游 7 个文件全 import
+  `@agentclientprotocol/sdk`，需外部 SDK）、AOT 真发布构建
+  （ILCompiler 无 11.0、`src` 无 `Main`）、`C193` B4 argv
+  （§377 已按用户决策落显式锚点，argv 解析需再授权）。
+  ⚠️ 若以上都不授权，请直接给出新的方向，不要再按过时清单空转。
+  不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
+  `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／
+  `subagents` 服务本体。
