@@ -48247,3 +48247,116 @@ AOT 真发布构建（不带差异号，两道门仍挡着）、21 条 `gap`、
   不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
   `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／
   `subagents` 服务本体。
+
+## §421 落码片：上游装载期非法 cap 判据落地，服务层判据 519 → 522（2026-11-14，用户「继续」）
+
+**选片**：用户「继续」。按 §420 尾提示先重开探针量「`ctx.agentLoop.config.maxParallelToolCalls.get()`」这一族，
+并按 §198 把上一片的两处措辞与结论一起复核：
+- ⚠️ **上一片措辞不准**：本仓 `ReactLoopAgent.cs:829` 传的是
+  `() => Config.MaxParallelToolCalls` **活委托**，`ToolCallScheduler.RunGroupAsync`
+  （`ToolCallScheduler.cs:177`）也在每组开头读一次 `_maxParallel()`，与上游
+  `tool-calls.ts:132` 的 `ctx.agentLoop.config.maxParallelToolCalls.get()` 同形。
+  真正的落差是 §420 的 `FromResolved` 把 `VolatileRef` **压平成 `int` 快照** ——
+  `AgentLoopConfig.MaxParallelToolCalls` 是 init-only 属性，没有运行时更新路径；
+  要修得改 `AgentLoopConfig` 类型与调度器契约，属独立架构决策，按 §198 不擅自决定。
+- ⚠️ **按「旧判断被证伪后回头重判」回头量 §420 合成后解锁的族**：
+  上游 `packages/core/agent-loop/tests/tool-calls.spec.ts:274` 的
+  `rejects invalid global maxParallelToolCalls config at plugin load` 两档
+  （`0`／`1.5`）在本仓只有 `AgentLoopConfigSchemaTests` 的
+  `AParallelCountBelowOneIsRejected`／`AFractionalParallelCountIsRejected`
+  **单元判据**（直接驱动 `Parse`、抛 `InvalidOperationException`）。
+  §420 之前装载入口不挂声明式 `Config`，这条一比一判据根本立不起来；
+  §420 合成后 `Fiber.ResolveConfig` 才在 callback **之前**校验。
+  ⇒ §420 尾「没有能靠『继续』自动落码的三格族」**又一次过时**（连续第四次）。
+
+**① 探针先于判据（§305）**：临时 `_Probe421.cs` 六档＋重试，跑完即删。
+- `0` → `ValidationException: invalid config:\n - $.maxParallelToolCalls expected number >= 1 but got 0 (at maxParallelToolCalls)`；
+- `1.5` → `ValidationException: ... expected number multiple of 1 but got 1.5 (at maxParallelToolCalls)`；
+- `3000000000L` → `InvalidOperationException: invalid config: maxParallelToolCalls 3000000000 exceeds int32 range`
+  （`Node` 只有 `Step(1).Min(1).Default(10).Volatile()`、**没有 Max**，所以内核放行、
+  由 callback 里 `FromResolved` → `ReadInt` 在 `C265` 守卫处拒）；
+- 三条失败都是 `Failed`、两服务 null、工厂槽 FREE；
+- `int.MaxValue`／`1`／`2` → `Active`、cap 逐位保真、槽被占；
+- **同一 Context 先坏后好能重试成功**（内核失败与 callback 失败两路皆然），
+  且独立世界直接合法也成功。⚠️ 这一格有牙齿：§419 探针已实证
+  「只要 callback 跑过，重挂载必撞 `prompt variable "provider" is already registered`」，
+  所以重试成功反过来钉住**坏配置时 callback 根本没跑**。
+- 单元层 `Parse` 对 `0`／`1.5` 抛的是 `InvalidOperationException: invalid config: $.…`，
+  与真入口的 `ValidationException` 不同 ⇒ 「单元判据 ≠ 入口判据」再次成立。
+
+**② 落码（`src` 0 改动，纯判据片）**：新建
+`test/Dsh.AgentLoop.Tests/AgentLoopConfigCapTests.cs` **3 条**（519 → **522**），
+全部走 `ctx.Plugin(AgentLoop.Plugin, raw).AwaitAsync()` 真入口：
+- T97 `InvalidGlobalCapsAreRejectedAtPluginLoadBeforeTheCallbackRuns`：`0`／`1.5`
+  两档逐字钉 `min`／`step` 两条消息（属性组合 ≠ 固定单点）＋`Failed`＋
+  两服务与工厂槽无半装状态；正对照合法 `2` 能装配且 cap 生效。
+- T98 `ACapBeyondInt32IsRejectedInsideTheCallbackWithoutLeavingHalfState`：
+  `3000000000` 走 callback 里的 `C265` 守卫、逐字消息＋无半装；
+  正对照 `int.MaxValue` 合法且逐位保真（守卫恰好卡在 int32 边界）。
+- T99 `AFailedLoadLeavesNoGlobalStateAndTheSameContextCanRetry`：
+  同一 Context 在内核失败／callback 失败两条路径之后都能重试成功，且不撞
+  `prompt variable` 重复；独立世界直接成功是正对照（排除「必须失败一次」）。
+判重边界：§420 T91 判的是坏 `sessionId`（agents 子树），不是 cap 的 min／step；
+§420 T88 判的是缺省 10／显式 4 的合法装配，不是非法档的拒绝与重试。
+
+**③ 变异**：`porting/scripts/mut_agent_loop_cap.py` 7 条，跨
+`AgentLoopConfigSchema.cs`（声明式链、`ReadInt` 守卫、`UnwrapVolatile`）与
+`AgentLoop.cs`（`Plugin.Config` 声明、`Provide(ConfigServiceName)`）两个生产文件。
+- `expected` 由 `mut421_M*.log` 的 `[FAIL]` 全名**逐位自动生成**（§416 同款）：
+  M2（step 改成 2）／M5（去掉声明式 Config）／M6（去掉 `UnwrapVolatile`）
+  会连带打红 `AgentLoopConfigSchemaTests` 单元判据与既有装配判据，属**宽变异**，
+  按实测收 `expected`、一条都不收窄、不冒充判别性证据；
+  M1／M3／M4 是较窄的三条（分别只碰 min 档、min 档与 int32 边界）。
+- ⚠️ **§252 偶发族**：三轮定稿**分别飘了三条不同判据**
+  （`ConfiguredStartFailureEdgesTests...`、`AbortedFinishEntryChainTests...`、
+  `FinishErrorTurnEndTests...`），全是 teardown／终态链竞态、与本片锚点无关；
+  M4 变异状态连跑 5 次**全部只红稳定 3 条** ⇒ 三重证伪成立。
+  按记忆「这个家族不出事的轮次也是随机的」「名单是人记的，家族不是」，
+  与其无限扩 `UNSTABLE` 名单，改为**每轮双跑 exe 取红单交集**，
+  只保留两次都出现的稳定红单；不 A/B、不归因、不改判据、不收窄 `expected`。
+  最终 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、
+  `restore_ok=True`。
+
+**④ 第 275 次整份**：GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；
+`dsh-tests-275.log` **51 行干净单遍**、49 工程 **`6303` / 5 / 0**（总 **`6308`**），
+与第 274b 次逐格 **`changed count 1`**（`Dsh.AgentLoop.Tests` 519 → 522），
+其余 48 格逐位保持；`compare_baseline_196.py` 刷账后 49 格逐位一致。
+
+**账本**：`C264`（`resolved` 不变）与 `C265` 各追加【§421 复核】；
+差异账仍 **418 条**／硬错误 0（**20** `gap`／**374** `accepted`／**24** `resolved`）、
+**零新增差异号**；`02` render；`03` 换标题 + 时效标注 + 新增「§421 当前实测」块；
+`05` 追加 §421；`11` 加 `522 | 0` 行与第 275 次记录（第 274 次读数未变、按 §383 未记）；
+记忆与当日日记刷写。
+
+⚠️ **本片判据沉淀**：
+① **「下轮提示」连续第四次过时**：§420 尾说没有能自动落码的三格族，
+   但 §420 合成后 `Plugin.Config = Node` 才让上游 `:274` 的装载期拒绝立得起来 ⇒
+   每片选片必须重开探针、并按 §198 回头重判新解锁的族，不照抄判词。
+② **措辞也要复核**：「构造时捕获的普通 int」其实不对，本仓早就是活委托；
+   真落差是 `FromResolved` 把 `VolatileRef` 压平成 int 快照。
+③ **结构恒真 ≠ 没得判**：「坏配置时 callback 没跑」不靠异常类型猜，
+   靠「同一 Context 重试不撞 `prompt variable` 重复」这个有牙齿的等价后果钉住
+   （§419 的旧探针结论在这里反过来当 oracle 用）。
+④ **§252 偶发族用双跑取交集更稳**：名单永远追不上随机飘的判据，
+   双跑只保留稳定红单；不 A/B、不归因、不改判据。
+⑤ **`expected` 由日志生成**：宽变异按实测收，原始判据一条不收窄。
+
+⚠️ 余账（如实）：20 条 `gap` 未变；`ensure` 与 `fs` 服务、`working-directory`
+消息源、`set` 业务实现、`SessionRecord`／`sessionCreations`／`followup`、
+`subagents` 服务本体、`N016` 余 6 handler、`Dsh.Acp` 0 工程、AOT 真发布构建、
+`transport.spec.ts` 余 2 形状差；**行数口径 ≠ 验收通过率**。
+
+- **下轮选片提示（仍需用户给方向或授权）**：本片是**纯判据片**，
+  没有消耗任何架构决策余量，但也没有解锁新的自动落码族。
+  主推荐仍由用户授权「`maxParallelToolCalls` 活引用」：把
+  `AgentLoopConfig.MaxParallelToolCalls` 从 init-only `int` 改成经
+  `VolatileRef`／`Fiber.Update` 读活引用，让 HMR 配置更新能反映到调度器
+  （上游 `VolatileRef.Update` 换快照、老引用看到新值）；这一步要改
+  `AgentLoopConfig` 类型、29 处构造点、16 条单元判据与调度器契约，
+  属独立架构决策。备选：`Dsh.Acp` 0 工程（需外部 SDK）、AOT 真发布构建
+  （两道门仍挡）、`C193` B4 argv（需再授权）、`C363` 效果树枚举
+  （`Fiber._disposables` private、`IDisposalSlot` internal）。
+  ⚠️ 若以上都不授权，请直接给出新的方向，不要再按过时清单空转。
+  不要回 inbox／`C239`／`C251`，不要硬接 `sessionCreations`／`ensure`／
+  `SessionRecord`／`SubagentStopReason`／`messageId`／`sessions.clear`／
+  `subagents` 服务本体。
