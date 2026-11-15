@@ -49319,3 +49319,47 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（4 分 18 秒）；补�
 - **下轮选片提示**：按依赖顺序逐片推进 `packages/acp/acp/src` 余下六个文件，补齐清单仍是 `attachment` → `mcp-client` → `token-meter` → `subagent`，再落 `content.ts`／`updates.ts`／`model-control.ts`／`index.ts`／`session.ts`。⚠️ 每片开工前先按 §198 量该文件的输入面：没有生产消费者的服务仍不硬接，§356 授权消除的是纪律阻挡，不是上游形状与代码。
   次选仍是 `C193` B4 argv（按等价后果、不照抄不存在的旗标）／AOT 真发布构建（先确认 ILCompiler 11.0 与 exe 入口）。纯判据片余量已耗尽，不必再回 `tool-calls.spec.ts`／`cancel.spec.ts` 空转。
 
+
+## §431 MCP 声明面第二格：`mcp.ts` 的 `mountAcpMcpServers`
+
+按 §430 尾提示继续 ACP 面。本片零新建工程、`src` 只加一个文件，与 §430 的「新建两工程」不同。
+
+### ① 探针先证伪清单、再逐格量输入面
+
+上游 `packages/acp/acp/src` 七个文件里**没有** `attachment.ts`；§430 尾的 `attachment` → `mcp-client` → `token-meter` → `subagent` 是四个上游依赖包（`packages/attachment`／`packages/mcp`／`packages/telemetry` 等），不是待移植文件。逐个量 import：`content.ts` 要 `dsh-attachment` 的图片服务与 `dsh-agent` 的 `ModelSelection`；`updates.ts` 要 `assistantBlockToAcp`（回到 `content.ts`）；`mcp.ts` 要 `dsh-mcp-client`；`model-control.ts` 要 `dsh-agent` 的 `installModelSelection`；`index.ts`／`session.ts` 要前四者叠加。⚠️ 决定性事实：`packages/acp/acp/tests/mcp.spec.ts` 的夹具是 `captureContext()` —— `vi.fn` 捕获 `ctx.plugin(_, config)`，**不打开任何 MCP 传输**，判的是「ACP 声明 → `dsh-mcp-client` 配置」这一格 ⇒ 它是继 `codec.ts` 之后第二个可独立的声明面。
+
+### ② 用户 MCP SDK 线索的处置（本片已纳入探针与账本）
+
+用户给出 `ModelContextProtocol` 2.4.0。联网核实：MCP 官方 C# SDK 主包，2026-11-07 发布、Apache-2.0、目标 net8.0/net9.0/net10.0/netstandard2.0，依赖 `ModelContextProtocol.Core` 2.4.0 与 `Microsoft.Extensions.Caching/Hosting.Abstractions` 10.0.14；`ModelContextProtocol` 带 hosting/DI 扩展，`Core` 才是最小客户端 API。⚠️ 它是**协议传输层**，上游 `@deepseek-ai/dsh-mcp-client` 是 cordis 插件（工具命名空间 `mcp__<serverName>__<rawName>`、重连策略、服务注册），两者不是等价物。用户明确选择「登记线索，本片不引包」 ⇒ `Directory.Packages.props` **0 改动**、不新增形状差异号；后续「真 MCP 客户端」片再按 CPM 单点引入，并先验 net11.0 兼容与 AOT/Trim 分析器。
+
+### ③ 上游判据与判重
+
+`mcp.spec.ts` 4 条 `it` ＋ 一条 4 档 `it.each`：① 名称规范化（`Fancy server!` → `Fancy_server_[0-9a-f]{8}`、`!!!` → `server_[0-9a-f]{8}`）与 stdio/HTTP 两档字段逐位；② env 四档（重复名／空名／name 含 NUL／value 含 NUL）；③ header 大小写不敏感重复与畸形 URL；④ `__proto__` 作为合法键保留；⑤ `args: 'not-an-array'` 的 schema 失败包装成 `mcpServers[0] is invalid`。本仓 `.cs` 全仓对 `AcpMcp`／`McpServer`／`streamable-http`／`failOnStartupError` 零命中（只有 `SdkInitializeHandler` 的 `ServerName` 常量，无关）⇒ 无同族判据。
+
+### ④ 落码与形状差
+
+新建 `src/Dsh.Acp/AcpMcp.cs`：`AcpMcpServer` 三态声明联合、`AcpMcpClientConfig` 两态封闭记录、`NormalizeServerName`（NFKD → 非法字符折叠 → 去首尾 `_` → 截 20 → SHA256 前 8 位 → 截 32）、`EntriesToRecord`、`AssertHttpUrl`、`ValidateClientConfig<T>`；入口 `MountAcpMcpServersAsync` 先 `ResolveMcpConfigs` 全部声明、再逐个 `await plugin(config)`。
+⚠️ 形状差按 §198 改钉等价后果、不新增号：上游 `Object.create(null)` 为让 `__proto__` 作为普通键存活 ⇒ 本仓 `Dictionary<string,string>` 天然如此；上游 `McpClient.Config` 是 zod schema（会填 `toolCallTimeoutMs`／`reconnect` 等默认值）⇒ 本仓收成两态记录 ＋ 最小 schema 门，判据不抄默认值表。⚠️ 临时探针实测：本仓全局 `InvariantGlobalization=true` 下 `String.Normalize(FormKD)` 对非 ASCII 退化为恒等（`é` 不分解成 `e\u0301`）；上游判据的名字全是 ASCII，NFKD 对它们无影响 ⇒ 只钉 ASCII 规范化后果，未判分支如实写明、不冒充等价。
+
+### ⑤ 判据 5 条（3 → 8）
+
+新建 `test/Dsh.Acp.Tests/AcpMcpTests.cs`：`NormalizesHumanServerNamesAndPreservesBothStandardTransports`（两档逐位 ＋ 由 Python/JS 侧独立算出的 `Fancy_server_fc5fd8aa`／`server_e84c538e` 作 oracle）、`RejectsInvalidEnvironmentEntriesInEveryDocumentedShape`（4 档逐档各配合法 env 正对照）、`RejectsCaseInsensitiveDuplicateHeadersAndNonHttpUrls`、`KeepsPrototypeCollidingNamesAsOrdinaryDictionaryKeys`、`MapsProviderSchemaFailuresIntoIndexedDeclarationErrors`（索引 0/1 ＋ 第二条畸形时第一条也绝不先挂载的顺序后果）。⚠️ 否定断言必配成功路径正对照；独立 oracle ≠ 逐位相等。
+
+### ⑥ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_mcp.py` **10 条**：M1/M2 打 SHA256 与 slug 截断、M3/M4 打 env 四档、M5/M6/M7 打 header 判重／URL／键原名、M8 打 `__proto__` token 准入、M9/M10 打索引与 args schema 门。定稿 `RED=10 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 8/0/0。⚠️ 首轮三处按 §198 收口：M2 改的 `slug[..20]` 根本不在被判路径（`Fancy_server` 长 13 不进 `>20`）⇒ 换到整段截断规则；M5 撞上「`OrdinalIgnoreCase` 比较器 ＋ identity 小写化」两道门 ⇒ 生产代码删掉冗余比较器（更忠实上游 `new Set<string>()`），变异才有牙齿；M7 把键存成小写身份时 T1 也逐字判 `Authorization` ⇒ 如实把 `T131` 补进 `expected`，不收窄。既有 `mut_acp_codec.py` 的还原基线 3 → **8** 对齐并复跑 10 条全绿。
+不做进变异表的分支：重复规范化服务名、相对 command 路径、其余 transport、header 非法字符、非 ASCII 的 NFKD —— 上游无对应观察点，改掉是绿的，按 §430 先例如实留痕、不为凑数造断言。
+
+### ⑦ 第 285 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-285.log` 干净单遍（52 行）、**50** 工程 **`6336`** / 5 / 0（总 **`6341`**），与第 284 次逐格 **`changed count 1`**（`Dsh.Acp.Tests` 3 → 8），其余 49 格逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved`）；`N008` 追加【§431 复核】（含 SDK 线索登记）、status 不改、零新增差异号；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `8 | 0` 行与第 285 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **清单里的名字未必是文件名**：四个「补齐项」是上游依赖包，按 §198 先量再落，   避免照抄尾提示空转。
+② **有官方 SDK ≠ 有上游等价物**：传输层 SDK 与 cordis 插件不是一回事；   判据夹具捕获配置时，引包只会造无消费者依赖。
+③ **被判路径之外的行不算变异**：改了绿要先问「这一刻有没有落差」。
+④ **一条规则写两遍会吃掉判别性**：删掉冗余的比较器门，变异才咬得住。
+⑤ **collateral 如实补 `expected`**：不收窄、不伪造最窄证据。
+
+- **下轮选片提示**：继续按依赖顺序推进 ACP 余下文件。下一格主推荐 `updates.ts` 的 `toolCallUpdate`（纯 `SessionEvent` → `SessionUpdate` 投影，不依赖 `content.ts` 的图片服务），但开工前仍要按 §198 逐格量它的 `assistantUpdates`／`toolResultUpdate` 两条是否各自需要 `dsh-token-meter` 与 附件服务。次选 `model-control.ts`（需 `dsh-agent` 的 `installModelSelection`）／`content.ts`（需 `dsh-attachment` 服务，用户已给 SDK 线索但那是 MCP 不是附件）。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；§356 授权消除的是纪律阻挡，不是上游形状与代码。纯判据片余量已耗尽。
+
