@@ -1,7 +1,7 @@
 """§430 定向变异：证明 `Dsh.Acp` 0 工程第一格的三条判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按**原始行尾**还原 /
-跑整个 `Dsh.Acp.Tests.exe`（§430 三条 ＋ §431 五条 ＝ **8 条**）/
+跑整个 `Dsh.Acp.Tests.exe`（§430 三条 ＋ §431 五条 ＋ §432 五条 ＝ **13 条**）/
 `[FAIL]` 未映射全名计入 `extra` /
 每轮双跑 exe 取红单交集（§252）+ 一次 TIMEOUT 自愈重跑（§261）。
 
@@ -195,7 +195,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 8" in restore_output
+        and "Total: 13" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

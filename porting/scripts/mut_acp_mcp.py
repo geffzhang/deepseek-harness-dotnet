@@ -1,7 +1,7 @@
 """§431 定向变异：证明 `Dsh.Acp` 第二格（MCP 声明映射）的五条判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按**原始行尾**还原 /
-跑整个 `Dsh.Acp.Tests.exe`（8 条：§430 三条 + 本片五条）/
+跑整个 `Dsh.Acp.Tests.exe`（13 条：§430 三条 + 本片五条 + §432 五条）/
 `[FAIL]` 未映射全名计入 `extra` / 双跑 exe 取红单交集（§252）。
 
 ⚠️ 只改一个生产文件 `src/Dsh.Acp/AcpMcp.cs`。
@@ -213,7 +213,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 8" in restore_output
+        and "Total: 13" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

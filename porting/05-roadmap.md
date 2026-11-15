@@ -49363,3 +49363,53 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-285.log` �
 
 - **下轮选片提示**：继续按依赖顺序推进 ACP 余下文件。下一格主推荐 `updates.ts` 的 `toolCallUpdate`（纯 `SessionEvent` → `SessionUpdate` 投影，不依赖 `content.ts` 的图片服务），但开工前仍要按 §198 逐格量它的 `assistantUpdates`／`toolResultUpdate` 两条是否各自需要 `dsh-token-meter` 与 附件服务。次选 `model-control.ts`（需 `dsh-agent` 的 `installModelSelection`）／`content.ts`（需 `dsh-attachment` 服务，用户已给 SDK 线索但那是 MCP 不是附件）。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；§356 授权消除的是纪律阻挡，不是上游形状与代码。纯判据片余量已耗尽。
 
+
+## §432 标准 ACP 更新投影：`updates.ts`
+
+按 §431 尾主推荐继续 ACP 面。本片零新建工程、`src` 只加一个文件。
+
+### ① 逐格量三个导出函数的输入面
+
+`updates.ts` 导出 `assistantUpdates`／`toolCallUpdate`／`toolResultUpdate`。`assistantUpdates` 的 `usageUpdate` 要 `event.data.usage`、`session.requestContext()?.contextWindow`、`ctx.get('tokenMeter')` 三件事；`toolCallUpdate` 是零依赖纯函数；`toolResultUpdate` 走 `assistantBlockToAcp`，但上游 `updates.spec.ts` 的 `ctx` 是 `{ get: () => undefined }`、内容块是 reasoning／text，`assistantBlockToAcp` 对它们直接返回 undefined／text，**从不需要 `ctx.get('attachments')`**。⇒ 整份 `updates.spec.ts` 可独立成格，不必等 `content.ts`／附件片。
+本仓输入面全在场：`AssistantMessageEvent`／`ToolCallEvent`／`ToolResultEvent`、`Message.Id`／`Content`、`TokenUsage`、`RequestContext.ContextWindow`、`ReasoningBlock`／`TextBlock`／`ToolCallBlock` ⇒ 判据走真事件，不造假事件 DTO。
+⚠️ 判重：`edges.spec.ts:48-85` 有一条端到端更新序列（thought → usage → tool_call_update → message → usage，`rawInput: {}`），需要完整 harness ＋ token-meter ＋ 附件服务，是**另一格观察点**；本片只收 `updates.spec.ts` 的单元投影，不照抄它的序列。`bridge.spec.ts:89`／`turns.spec.ts` 的 usage/message 断言同理。
+
+### ② 落码
+
+新建 `src/Dsh.Acp/AcpUpdates.cs`：五态 `AcpSessionUpdate` 封闭联合（`agent_thought_chunk`／`agent_message_chunk`／`tool_call`／`tool_call_update`／`usage_update`）、`AcpTextContent`／`AcpToolCallContent`、`AcpUsageFacts(long? ContextWindow, Func<long>? Measure)`；`AssistantUpdates` 按块顺序投影并把 usage 更新追加在末尾，`ToolCallUpdate` 用 `ParseToolArguments`，`ToolResultUpdate` 按 `IsError` 定 `failed`／`completed`。
+
+### ③ 形状差与等价后果（不新增号）
+
+上游 `JSON.parse` 的失败兜底把畸形模型输出原样塞进 `rawInput`；本仓用 `JsonNode.Parse`。临时探针实测 `JsonNode.Parse("{")` 抛 `JsonReaderException : JsonException` ⇒ 生产代码 `catch (JsonException)` 才等价于上游 `catch`，不能只截精确类型（`Assert.Throws<JsonException>` 也会因精确匹配失败）。
+上游 `ctx.get('tokenMeter')`／`session.requestContext()` 在本仓收成 `AcpUsageFacts`：把两个「有没有」显式化，判据仍能钉住 `expect(meter.measure).not.toHaveBeenCalled()` 的后果（计量委托零调用／恰好一次）。
+⚠️ 上游三个函数里的 `async` 只由 `assistantBlockToAcp` 的 image 分支引入；那一支需要 `dsh-attachment` 服务，属于后续 `content.ts` 片。本片收成同步纯投影，并在代码与账本里如实写明**未落分支**，不冒充等价。
+
+### ④ 判据 5 条（8 → 13）
+
+新建 `test/Dsh.Acp.Tests/AcpUpdatesTests.cs`：`OmitsEmptyReasoningUnsupportedBlocksAndAbsentUsage`（补可见 text 正对照）、`RequiresBothMeasuredUsageAndContextCapacity`（两档属性组合 ＋ 三者齐备正对照 ＋ 计量调用计数 ＋ 无 usage 事件不报占用）、`PreservesMalformedToolArgumentsAsOpaqueRawInput`（畸形 `'{'` ＋ 合法 JSON 正对照 ＋ 五个字段逐字）、`ProjectsFailedResultWithoutHiddenReasoningContent`（failed ＋ completed 正对照）、`EmitsThoughtChunksInBlockOrderForNonEmptyReasoning`（位置也是判据，共用同一 message id）。
+⚠️ 上游 3 条 `it` 按观察点拆成 5 条：第 3 条同时测两个函数，不硬凑成一条；每条否定断言都配成功路径正对照，否则「整条投影被废掉」也全绿。
+
+### ⑤ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_updates.py` **10 条**：M1 打空 reasoning 省略、M2–M5 打 usage 门三道检查与计量委托、M6/M7 打畸形参数兜底与 `tool_call` 字段、M8/M9 打结果状态与可见内容、M10 打 thought/message 的块序投影。定稿 `RED=10 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 13/0/0。
+⚠️ M3 首轮把 capacity 模式门整段删掉触发 `CS8602`（编译器不再知道 `facts` 非空）⇒ 按 §198 换成「保留 `facts is null` 门、只放开 `ContextWindow` 缺席」，变异仍窄到只碰一条路且编译干净。既有 `mut_acp_codec.py`／`mut_acp_mcp.py` 的还原基线 8 → **13** 对齐并各复跑 10 条全绿。不做进变异表的分支：image 块投影、两个 `Type` 判别字面量、`ThrowIfNull` 守卫 —— 上游 `updates.spec.ts` 没有独立观察点，如实留痕、不凑数。
+
+### ⑥ 第 286 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-286d.log` 干净单遍（52 行）、**50** 工程 **`6341`** / 5 / 0（总 **`6346`**），与第 285 次逐格 **`changed count 1`**（`Dsh.Acp.Tests` 8 → 13），其余 49 格逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved`）；`N008` 追加【§432 复核】、status 不改、零新增差异号；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `13 | 0` 行与第 286 次记录；记忆与当日日记刷写。
+⚠️ 首跑 `286`／`286b`／`286c` 均撞 `Dsh.AgentLoop.Tests` 同族偶发红（`RequestErrorActionShapeTests`／`FinishErrorTurnEndTests`，`service "llm" has no isolation label`）；单格连跑 10 次 8 绿 2 红，按 §252 不 A/B、不归因、不改判据、不收窄 `expected`，保留四份日志，另跑干净单遍 `286d`（52 行、0 红格）作正式读数。
+
+⚠️ **本片沉淀**：
+① **尾提示只给了半个文件**：逐格量完发现 `assistantUpdates`／`toolResultUpdate`
+   在判据输入下也不打开服务，于是整份 spec 可一比一收，不必按函数名切片。
+② **真事件类型在场就不要造 DTO**：本仓三种 `SessionEvent` 全都在，
+   判据走真入口才不会把「单元判据」误当「入口判据」。
+③ **异常类型要量到派生类**：`JsonReaderException : JsonException`，
+   `catch` 基类与 `ThrowsAny` 才是上游 `catch` 的等价物。
+④ **删模式门会带走编译器的空值证明**：变异触发 `CS8602` 时，
+   保留那道与被测分支无关的门比加 `!` 更诚实。
+⑤ **端到端序列 ≠ 单元投影**：`edges.spec.ts` 是另一格观察点，
+   判重按观察点不按字段名。
+
+- **下轮选片提示**：ACP 面余 `content.ts`／`model-control.ts`／`index.ts`／`session.ts` 四个文件。主推荐先量 `content.ts` 的 `decodeImage`／`supportsAcpImagePrompts` 纯校验格（上游 `content.spec.ts` 12KB 有判据），开工前逐格量哪些格需要 `ctx.get('attachments')` 真服务、能否按 §198 改钉等价后果；次选 `model-control.ts` 的 `AcpModelControl` 配置映射（需 `dsh-agent` 的 `installModelSelection`）。`index.ts`／`session.ts` 是方法表本体，仍要四个依赖包叠加 ⇒ 留后。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
