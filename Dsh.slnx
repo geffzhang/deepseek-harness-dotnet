@@ -46,6 +46,7 @@
     <Project Path="src/Dsh.Sdk/Dsh.Sdk.csproj" />
     <Project Path="src/Dsh.Sdk.Protocol/Dsh.Sdk.Protocol.csproj" />
     <Project Path="src/Dsh.WorkingDirectory/Dsh.WorkingDirectory.csproj" />
+    <Project Path="src/Dsh.Acp/Dsh.Acp.csproj" />
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Dsh.Architecture.Tests/Dsh.Architecture.Tests.csproj" />
@@ -101,5 +102,6 @@
     <Project Path="test/Dsh.Sdk.Tests/Dsh.Sdk.Tests.csproj" />
     <Project Path="test/Dsh.Sdk.Protocol.Tests/Dsh.Sdk.Protocol.Tests.csproj" />
     <Project Path="test/Dsh.WorkingDirectory.Tests/Dsh.WorkingDirectory.Tests.csproj" />
+    <Project Path="test/Dsh.Acp.Tests/Dsh.Acp.Tests.csproj" />
   </Folder>
 </Solution>

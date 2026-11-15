@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    ACP 桥的**wire 编解码第一格**（上游 `packages/acp/acp/src/codec.ts` 35 行 +
+    `packages/acp/acp/tests/codec.spec.ts` 16 行的六档 `it.each`）。
+
+    §429 用户明确授权 `Dsh.Acp` 0 工程，并追加「§356 输入缺口授权消除」；
+    按 §429 的补齐清单，最小可独立格就是 codec —— 它只依赖 `TurnEndReason` 与
+    ACP 的 `StopReason` 字面量，不需要 `attachment`／`mcp-client`／`token-meter`／
+    `subagent` 任何一个服务。本片刻意**只收这一格**，不一次造齐上游七个 src 文件：
+    `index.ts`（540 行）／`session.ts`（566 行）／`content.ts`／`mcp.ts`／
+    `model-control.ts`／`updates.ts` 按依赖顺序逐片推进。
+
+    **为什么是独立工程。** 上游 ACP 面是独立包 `@deepseek-ai/dsh-acp`；把
+    `turnEndToStopReason` 塞进 `Dsh.Session` 会让会话内核认识 ACP 的 wire 词汇，
+    塞进 `Dsh.Sdk` 又会与 JSON-RPC 帧层混在一起。独立工程让「ACP 是否开工」
+    在 `Dsh.slnx` 与 `11-test-baseline.md` 里直接可见。
+
+    依赖只有 `Dsh.Session`（`TurnEndReason` 的封闭联合所在）。核过依赖方向：
+    `Dsh.Session` 零工程引用 `Dsh.Acp.csproj` ⇒ 无循环；不带 MAF、不引参考项目，
+    `ReferenceIndependenceTests` 只禁六个参考项目 ⇒ 护栏不受影响。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Acp</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+  </ItemGroup>
+
+</Project>

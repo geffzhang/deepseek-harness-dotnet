@@ -49274,3 +49274,48 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-283.log` �
   次选 `C193` B4 argv（按「等价后果」而非照抄不存在的旗标）、
   AOT 真发布构建（需先确认 ILCompiler 11.0 可获取 ＋ 新建 exe 入口）。
   纯判据片余量已耗尽，不必再回 `tool-calls.spec.ts`／`cancel.spec.ts` 空转。
+
+## §430 `Dsh.Acp` 0 工程第一格：`codec.ts` 的 `turnEndToStopReason`
+
+按 §429 尾主推荐落 `Dsh.Acp` 0 工程（§429 用户明确授权四项架构片 ＋「§356 输入缺口授权消除」）。本片是**架构片**：新建两个工程、`src` 有生产改动，与 §419–§428 的纯判据片不同。
+
+### ① 逐格量上游与判重
+
+上游 `packages/acp/acp/src` 七个文件：`codec.ts`（35 行）／`index.ts`（540）／`session.ts`（566）／`content.ts`／`mcp.ts`／`model-control.ts`／`updates.ts`。七个全 import `@agentclientprotocol/sdk`，前两个还要 `dsh-attachment`／`dsh-mcp-client`／`dsh-token-meter`／`dsh-subagent` 四个未移植服务。只有 `codec.ts` 是零服务依赖的纯翻译：输入 `TurnEndReason`（本仓 `src/Dsh.Session/SessionEventData.cs`，七个成员），输出 ACP `StopReason`（全仓实际只用到 `end_turn`／`max_tokens`／`cancelled` 三个字面量）。⇒ 按「每片只收一格」纪律收 codec，不一次造齐七文件。
+
+### ② 上游判据
+
+`packages/acp/acp/tests/codec.spec.ts` 一条 `it.each` 六档：`completed → end_turn`、`max-tokens → max_tokens`、`aborted{reason:{kind:'user'}} → end_turn`、`interrupted → cancelled`、`blocked → end_turn`、`error{error:{message:'failed',code:'UNKNOWN'}} → end_turn`。⚠️ 属性组合 ≠ 固定单点：只判第一档会全绿却漏掉整张映射表。上游 `codec.ts` 注释还写明 `cancelled` 只留给显式客户端取消／拆解，被 hook 或别的 owner 中止的回合是普通 quiescence ⇒ T2 把这一族单列。
+
+### ③ 落码
+
+新建 `src/Dsh.Acp/Dsh.Acp.csproj`（只引 `Dsh.Session`，AOT/Trim 分析器开启）与 `src/Dsh.Acp/AcpCodec.cs`：`AcpStopReason` 三值封闭枚举 ＋三个 wire 字面量常量，`TurnEndToStopReason` 把七个 `TurnEndReason` 成员逐个显式列出，`Wire()` 逐字映射回上游字符串。新建 `test/Dsh.Acp.Tests`（引 `Dsh.Acp`／`Dsh.Ai`／`Dsh.Session`）与 `AcpCodecTests.cs`。`Dsh.slnx` **99 → 101**；⚠️ `Dsh.Architecture.Tests.csproj` 装载集合**同步补一行** —— `GuardInventoryTests.TheGuardSeesExactlyTheSourceProjects` 用 `src/*/*.csproj` 双向反查输出目录，新增 `src` 工程少列一条就会红（实测补前 `src` 47 个 / 引用 46 条，补后 47/47、护栏 34/0/0）。
+
+### ④ 形状差与等价后果
+
+上游 `StopReason` 是 merge-extensible 的字符串字面量联合；本仓按「封闭事例组 → 联合」收成枚举再由 `Wire()` 逐字映射，判据期望值仍只抄上游字面量。上游 `switch` 的 `default` 兜开放变体与 seed-only `forked`；本仓 `TurnEndReason` 是 `public abstract record`、仍允许外部程序集派生 ⇒ 测试工程派生 `OpenTurnEndVariant : TurnEndReason`（`Kind = "dsh-extension"`），让 `_ => EndTurn` 真被走到。⚠️ 第一版 T3 只判 `forked`，而 `forked` 走的是自己的显式分支，`_` 分支从未被判 ⇒ 按 §198「自称钉住 default 其实没钉」改钉等价后果，不新增差异号。
+
+### ⑤ 判据 3 条（新工程 0 → 3）
+
+`AllSixLiveTurnEndingsMapToTheirAcpStopReason`（一比一六档逐位 wire 序列）、`AbortedIsOrdinaryQuiescenceWhileInterruptedIsCancelled`（四种 `AgentCancelCause` 逐档 ＋ `interrupted` ＋ 非 `end_turn` 正对照）、`SeedOnlyVariantsAndErrorPayloadsNeverChangeTheMapping`（`forked`、两种 `LlmFailure` 载荷、开放变体 ＋ `max_tokens`／`cancelled` 两条正对照）。⚠️ 否定断言必配成功路径正对照：否则「整张表塌成 `end_turn`」也能全绿。
+
+### ⑥ 变异
+
+新建 `porting/scripts/mut_acp_codec.py` **10 条**，只改 `AcpCodec.cs`、只跑 `Dsh.Acp.Tests.exe`，`--check` 锚点唯一、`--no-incremental`、`finally` 按原始行尾还原、双跑取红单交集。M1–M7 逐个改写七个显式分支、M8 打 `_ => EndTurn`、M9/M10 打 `Wire()` 两格字面量。定稿 `RED=10 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 3/0/0。M1／M5 只红 T1、M7／M8 只红 T3 是最窄证据。⚠️ `ArgumentNullException.ThrowIfNull(reason)` 与 `Wire` 的 `_ => throw new ArgumentOutOfRangeException(...)` 没有上游判据对应物，改掉是绿的 ⇒ 不进变异表、不当判别性证据、也不为凑数造没有上游对应的断言。
+
+### ⑦ 第 284 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（4 分 18 秒）；补清单后单独重建 `Dsh.Architecture.Tests` 同样 0 警告 0 错误、34/0/0。`dsh-tests-284.log` 干净单遍（52 行）、**50** 工程 **`6331`** / 5 / 0（总 **`6336`**），与第 283 次逐格 **`changed count 1`**（新增 `Dsh.Acp.Tests` 3/0/0），其余 49 格逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved`）；`N008` 追加【§430 复核】、status 不改、零新增差异号；`02` render；`03` 换标题＋时效标注＋新增当前实测块；`05` 追加本片；`11` 加 `3 | 0` 行与第 284 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **新建工程不是只改 `slnx`**：架构护栏的装载集合是「程序集清单＝规则列表」的唯一真源，
+   漏补一行会让新工程对全部规则隐形，且由 `GuardInventoryTests` 主动打红。
+② **自称钉住 `default` 不等于真走到 `_`**：本仓把封闭联合的每个成员显式列出后，
+   上游 `default` 的等价后果只能由外部程序集派生变体造出来。
+③ **开放变体是形状差的等价物，不是新差异号**：按 §198 改钉等价后果。
+④ **没有上游对应物的守卫不进变异表**：绿灯的变异不是「判据没牙齿」，
+   是「这一格本来就没有观察点」，如实留痕比凑数诚实。
+
+- **下轮选片提示**：按依赖顺序逐片推进 `packages/acp/acp/src` 余下六个文件，补齐清单仍是 `attachment` → `mcp-client` → `token-meter` → `subagent`，再落 `content.ts`／`updates.ts`／`model-control.ts`／`index.ts`／`session.ts`。⚠️ 每片开工前先按 §198 量该文件的输入面：没有生产消费者的服务仍不硬接，§356 授权消除的是纪律阻挡，不是上游形状与代码。
+  次选仍是 `C193` B4 argv（按等价后果、不照抄不存在的旗标）／AOT 真发布构建（先确认 ILCompiler 11.0 与 exe 入口）。纯判据片余量已耗尽，不必再回 `tool-calls.spec.ts`／`cancel.spec.ts` 空转。
+

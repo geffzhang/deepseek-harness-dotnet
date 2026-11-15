@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    §430 ACP codec 一格的判据（上游 `packages/acp/acp/tests/codec.spec.ts` 16 行）。
+    独立工程：`11-test-baseline.md` 里多出的一格就是「ACP 是否开工」的直接证据，
+    不塞进任何已有测试工程掩盖这个事实（与 §385／§392 新增工程同款理由）。
+
+    引用 `Dsh.Session`／`Dsh.Ai` 是为了构造 `AbortedTurnEnd` 与 `ErrorTurnEnd`
+    的载荷；两者都是 `Dsh.Acp` 的传递依赖，显式写出来让夹具的意图可读。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Acp.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Acp\Dsh.Acp.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+  </ItemGroup>
+
+</Project>
