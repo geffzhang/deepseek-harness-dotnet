@@ -19,6 +19,11 @@
     依赖只有 `Dsh.Session`（`TurnEndReason` 的封闭联合所在）。核过依赖方向：
     `Dsh.Session` 零工程引用 `Dsh.Acp.csproj` ⇒ 无循环；不带 MAF、不引参考项目，
     `ReferenceIndependenceTests` 只禁六个参考项目 ⇒ 护栏不受影响。
+
+    ⚠️【§437 时效标注】上面这段是 §430 开工时点的判词，逐字保留按 §337 留历史：
+    本工程自 §437 起还引用 `Dsh.AgentLoop`（见下方 ItemGroup 注释），因为上游
+    `@deepseek-ai/dsh-acp/src/model-control.ts` 本就 import `@deepseek-ai/dsh-agent`。
+    「不带 MAF、不引参考项目、护栏不受影响」三条结论仍然成立。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.Acp</RootNamespace>
@@ -29,6 +34,15 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <!--
+      §437：上游 `@deepseek-ai/dsh-acp/src/model-control.ts` 明确 import
+      `ModelSelection` / `ModelSelectionRef` / `installModelSelection`
+      自 `@deepseek-ai/dsh-agent` ⇒ ACP 包本来就依赖 agent 包。本仓
+      `Dsh.AgentLoop` 已有这三个真类型（ModelSelection.cs），按 §198
+      不另造 DTO。核过方向：`Dsh.AgentLoop.csproj` 零引用 `Dsh.Acp.csproj`
+      ⇒ 无循环；装载集合按 `src/*/*.csproj` 计数，加一条引用不改变 47/47。
+    -->
+    <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
   </ItemGroup>
 
 </Project>

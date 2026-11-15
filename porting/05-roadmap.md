@@ -49593,3 +49593,51 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 
 - **下轮选片提示**：`content.ts` 七条 `it` 已逐片收完 ⇒ `model-control.ts` 的 `AcpModelControl` 配置映射升为**主推荐**（237 行、`model-control.spec.ts` 5 条 `it`：缺席路由表示与值类型校验、合成未列出的当前路由与 reasoning 描述、目录暂不可用仍保留已选路由、拒绝未广告的 effort 并接受后续合法变更、provider 自有默认；需 `installModelSelection`／`LlmRuntime`／`SessionConfigOption`，开工前逐格量哪些能按 §198 改钉等价后果、不必硬接真 Agent scope）。`index.ts`（540 行）／`session.ts`（566 行）是方法表本体，需四个依赖包叠加 ⇒ 仍留后；`dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 仍未移植。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接。
 
+
+## §437 `model-control.ts` 静态配置投影
+
+按 §436 尾主推荐量 `model-control.ts`（237 行、`model-control.spec.ts` 5 条 `it`）。本片零新建工程、`src` 只加一个文件并给两个 csproj 各补一条 `Dsh.AgentLoop` 引用。
+
+### ① 探针与判重：按服务门切格，只收只读投影
+
+逐格量输入面：`modelValue` 是 `JSON.stringify([provider, model])`；`state()` 先 `resolveSelection` 裁字段、再并发列目录、合成未列出的当前路由、按 `routeAvailable` 决定要不要发 reasoning 选项；`options()` 是 `state()` 的选项部分。扫全仓 `test/`／`src/` 确认 `SessionConfigOption`／`modelValue`／`AcpModelControl` 零引用。
+⚠️ **真类型几乎全在场**：`Dsh.AgentLoop.ModelSelection`／`ModelSelectionRef`／`ModelSelectionInstaller.Install`（= `installModelSelection`）与 `Dsh.Ai` 的 `LlmProviderInfo`／`LlmModelInfo`／`LlmResolvedModelInfo.Reasoning`／`LlmCallConfig`／`ReasoningEffortId` 都在，按 §198 不另造 DTO ⇒ 给 `Dsh.Acp.csproj` 补一条 `Dsh.AgentLoop` 工程引用（上游 `@deepseek-ai/dsh-acp` 本就 import `@deepseek-ai/dsh-agent`；已核 `Dsh.AgentLoop` 零引用 `Dsh.Acp`、无循环，装载集合按 `src/*/*.csproj` 计数仍 47/47、护栏 34/0/0）。
+临时 `_Probe437.cs` 两条只读探针实测：`JsonEncodedText.Encode` ＋ `UnsafeRelaxedJsonEscaping` 逐字得到 `["private","unlisted"]` 与引号档 `["a\"b","c"]`；六个真类型都能构造，`ModelSelectionRef.Current` 引用相等、`ModelSelection` 逐值相等。⚠️ 探针首版 `Assert.Equal(1, ...Count)` 撞 `xUnit2013`，按已知编译坑改用 `Assert.Single`。
+⇒ 按 §434「按服务门切格，不按函数名切格」本片**只收只读投影链**，覆盖第 1／2／3／5 条 `it` 的 options 档；`set()` 变更面、`pinTurn`／`releaseTurn`／`install()` 属后续片，不提供方法、不假装成功。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Acp/AcpModelControl.cs`：`AcpConfigOption` 封闭联合（`AcpModelConfigOption` 的 `Groups` 是 provider 分组数组、`AcpReasoningConfigOption` 的 `Values` 是平铺值数组——上游两态形状不同）、`AcpConfigOptionValue`／`AcpConfigOptionGroup`、`AcpModelCatalog` 委托目录、`AcpModelControl` 的 `Snapshot`／`OptionsAsync`／`StateAsync`／`ResolveSelectionAsync`／`ModelValue`。
+⚠️ 形状差按 §198 改钉等价后果、不新增号：本仓 `Dsh.Llm.LlmRuntime` 是 `sealed`、上游 spec 用 `Partial<LlmRuntime>` 替身 ⇒ 收成委托记录，四个方法返回值仍是 `Dsh.Ai` 真类型；上游 `Promise.all` 并发与可选 `signal` 未落，判据只钉「每个 provider 都被精确查询、组顺序按目录顺序」；`JSON.stringify([provider, model])` → 无反射的 `JsonEncodedText.Encode` ＋ `UnsafeRelaxedJsonEscaping`（`JsonSerializer.Serialize` 在 `IsAotCompatible=true` 下会打红 IL2026／IL3050）。上游 `state()` 返回的 `Map<value, ModelSelection>` 只服务 `set()`，本片不落 `set()` ⇒ 只保留 `HashSet<string>` 键集合，不凭空造一个没有消费者的映射（`OptionsAsync` 也因此直接返回 `StateAsync()`）。
+
+### ③ 判据 5 条（32 → 37）
+
+新建 `test/Dsh.Acp.Tests/AcpModelControlTests.cs`：`AnAbsentRouteProjectsNoOptionsAndDoesNotTouchTheCatalog`（缺席 ⇒ 空选项、目录零调用，正对照写 `selection.current` 后真能投影）、`SynthesizesAnUnlistedRouteAndExposesReasoningDescriptions`（目录为空仍合成 group/name、currentValue 逐字＋引号档、reasoning 两档 description 与四个 wire 字面量）、`KeepsTheSelectedRouteWhenItsProviderCatalogIsUnavailable`（`listModels` 抛仍保留合成条目＋精确 provider 参数＋可见目录正对照）、`ExposesProviderDefaultAndDropsNonSelectionCallConfigFields`（`defaultEffort` 在场／缺席两档＋`resolveCallConfig` 只保留三字段，解析后路由与入参故意不同＋`Snapshot` 脱钩）、`AFirstResolutionFailureThrowsButALaterOneFallsBackToTheRoute`（`hasResolvedState` 兜底：首次失败不吞错、之后失败退回已选路由且不发 reasoning）。
+⚠️ 逐位相等判过 ≠ 独立 oracle 判过：`currentValue` 用「入参 mock/mock vs 解析后 resolved/exact」的错位档钉死；每条拒绝档都配成功路径正对照，先问「裸夹具会不会也绿」。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_model.py` **12 条**：M1 打 snapshot 脱钩、M2/M3/M4 打 wire 字面量与 `JSON.stringify` 等价物、M5/M6/M7 打目录分组与未列出路由合成、M8/M9/M10/M11 打 reasoning 投影与 `resolveSelection` 字段裁剪、M12 打首次/后续解析失败兜底。定稿 `RED=12 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 37/0/0。
+⚠️ M6 的合成项同时是两格判据的唯一组条目，真实连带 `T161`＋`T162` ⇒ 按 §198 如实补 `expected`、不收窄。M12 首版整段删掉 `if (!_hasResolvedState)` 门撞 **CS0414**（字段只被赋值、从未读取、警告即错误）⇒ 按 §299「同一行两个方向的互补改写最窄」改成把条件**反向**：字段仍被读取，首次失败不抛、后续失败反而抛。
+不做进变异表的分支：上游 `groups.filter` 的空组过滤在本片判据里**没有落差**（合成当前路由总让至少一组非空），按 §198 不造无牙齿的变异；`set()` 变更面与 turn/install 属后续片。
+既有 `mut_acp_codec.py`／`mut_acp_mcp.py`／`mut_acp_updates.py`／`mut_acp_content.py`／`mut_acp_prompt.py`／`mut_acp_image.py`／`mut_acp_assistant.py` 还原基线 32 → **37** 对齐并各复跑全绿（新判据不调用它们的被测路径，零 collateral）。
+
+### ⑤ 第 291 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-291.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6365`** / 5 / 0（总 **`6370`**），与第 290 次逐格 **`changed count 1`**（`Dsh.Acp.Tests` 32 → 37），其余 49 格逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved`）；`N008` 追加【§437 复核】、status 不改、零新增差异号；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `37 | 0` 行与第 291 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **上游依赖方向就是本仓依赖方向**：`dsh-acp` 本就 import `dsh-agent`，
+   补 `Dsh.AgentLoop` 引用比另造 `ModelSelection` DTO 忠实。
+② **sealed 真服务不等于可 fake**：委托记录保留真类型返回值，
+   比硬接 `LlmRuntime` 或造平行目录 DTO 都稳。
+③ **按服务门切格**：237 行里只读投影先收，变更面与 install 留后，
+   不一次吞下五个 `it`。
+④ **删门要看字段是否还被读**：CS0414 时把条件反向比删掉诚实，
+   同一行两个方向是最窄证据。
+⑤ **零消费者的映射不落**：`Map<value, ModelSelection>` 只服务 `set()`，
+   本片只留键集合，避免类型面孤岛。
+
+- **下轮选片提示**：`model-control.ts` 余下的 **`set()` 变更面**是主推荐（值类型校验 `requires a select value`、缺席路由 `no model selection`、未知 model／未知 config id、reasoning effort 拒绝未广告值并接受后续合法变更、provider 自有默认恢复、`serialize` 按接收顺序串行化并发变更且拒绝后不楔住）；次选 `pinTurn`／`releaseTurn` 的 turn 覆盖与 `install()` （`ModelSelectionInstaller.Install` 已在场）。`index.ts`（540 行）／`session.ts`（566 行）是方法表本体，需四个依赖包叠加 ⇒ 仍留后；`dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 仍未移植。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接。
+

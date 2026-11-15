@@ -1,0 +1,330 @@
+namespace Dsh.Acp.Tests;
+
+using Dsh.AgentLoop;
+using Dsh.Ai;
+
+/// <summary>
+/// ACP 标准配置选项的静态投影（上游
+/// <c>packages/acp/acp/tests/model-control.spec.ts</c>；<c>Dsh.Acp</c> 第八格）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>选片与判重：</b> §436 尾主推荐量 <c>model-control.ts</c>（237 行）。
+/// 扫全仓确认 <c>SessionConfigOption</c>／<c>modelValue</c>／<c>AcpModelControl</c>
+/// 零引用；本仓真类型 <c>Dsh.AgentLoop.ModelSelection</c>／<c>ModelSelectionRef</c>
+/// 与 <c>Dsh.Ai</c> 的目录／调用配置类型全在场，按 §198 不另造 DTO。
+/// 按 §434「按服务门切格」本片只收只读投影链
+/// （<c>snapshot</c>／<c>options</c>／<c>state</c>／<c>resolveSelection</c>／
+/// <c>modelValue</c>），覆盖 spec 第 1／2／3／5 条 <c>it</c> 的 options 档；
+/// <c>set()</c> 变更面、<c>pinTurn</c>／<c>releaseTurn</c> 与 <c>install()</c>
+/// 属后续片，<b>不提供方法、不假装成功</b>。
+/// </para>
+/// <para>
+/// <b>⚠️ 形状差按 §198 改钉等价后果、不新增号：</b> 本仓 <c>LlmRuntime</c> 是
+/// <c>sealed</c>、上游 spec 用 <c>Partial&lt;LlmRuntime&gt;</c> 替身 ⇒ 本片收成
+/// 委托记录，返回值仍是 <c>Dsh.Ai</c> 真类型；上游 <c>Promise.all</c> 并发与
+/// <c>signal</c> 未落，判据只钉「每个 provider 都被精确查询、组顺序按目录顺序」。
+/// <c>JSON.stringify([p,m])</c> 在本仓是 <c>JsonEncodedText.Encode</c> ＋
+/// <c>UnsafeRelaxedJsonEscaping</c>（<c>JsonSerializer.Serialize</c> 在
+/// <c>IsAotCompatible=true</c> 下会打红 IL2026／IL3050）。
+/// </para>
+/// <para>
+/// <b>⚠️ 逐位相等判过 ≠ 独立 oracle 判过：</b> currentValue 用「入参路由与
+/// <c>resolveCallConfig</c> 解析后的路由故意不同」的错位档钉死，
+/// 目录暂不可用档另配可见目录正对照；每条拒绝档都配成功路径正对照。
+/// </para>
+/// </remarks>
+public sealed class AcpModelControlTests
+{
+    private static ModelSelection Route(
+        string provider = "mock",
+        string model = "mock",
+        string? effort = null) => new()
+        {
+            Provider = provider,
+            Model = model,
+            ReasoningEffort = effort is null ? null : new ReasoningEffortId(effort),
+        };
+
+    private static LlmResolvedModelInfo Info(
+        string provider,
+        string model,
+        ReasoningEffortId? defaultEffort) => new()
+        {
+            Provider = provider,
+            Id = model,
+            Name = model,
+            Reasoning = new LlmModelReasoningInfo(
+                [
+                    new LlmReasoningEffortInfo(
+                        new ReasoningEffortId("low"), "Low", "Less thought."),
+                    new LlmReasoningEffortInfo(new ReasoningEffortId("high"), "High"),
+                ],
+                defaultEffort),
+        };
+
+    private sealed class Rig
+    {
+        public IReadOnlyList<LlmProviderInfo> Providers =
+            [new LlmProviderInfo("mock", "Mock")];
+
+        public List<string> ModelQueries = [];
+        public List<string> InfoQueries = [];
+        public int CallCalls;
+        public ModelSelection? LastCallInput;
+
+        public Func<string, ValueTask<IReadOnlyList<LlmModelInfo>>>? ModelsOverride;
+        public Func<ModelSelection, ValueTask<LlmCallConfig>>? CallOverride;
+        public Func<string, string, ValueTask<LlmResolvedModelInfo>>? InfoOverride;
+
+        public ValueTask<IReadOnlyList<LlmModelInfo>> ListModels(string provider)
+        {
+            ModelQueries.Add(provider);
+            return ModelsOverride is not null
+                ? ModelsOverride(provider)
+                : new ValueTask<IReadOnlyList<LlmModelInfo>>(
+                    new[]
+                    {
+                        new LlmModelInfo
+                        {
+                            Provider = provider,
+                            Id = "mock",
+                            Name = "Mock",
+                        },
+                    });
+        }
+
+        public ValueTask<LlmCallConfig> ResolveCallConfig(ModelSelection selection)
+        {
+            CallCalls++;
+            LastCallInput = selection;
+            return CallOverride is not null
+                ? CallOverride(selection)
+                : new ValueTask<LlmCallConfig>(new LlmCallConfig
+                {
+                    Provider = selection.Provider,
+                    Model = selection.Model,
+                    ReasoningEffort = new ReasoningEffortId("high"),
+                });
+        }
+
+        public ValueTask<LlmResolvedModelInfo> ResolveModelInfo(
+            string provider, string model)
+        {
+            InfoQueries.Add(provider + "/" + model);
+            return InfoOverride is not null
+                ? InfoOverride(provider, model)
+                : new ValueTask<LlmResolvedModelInfo>(
+                    Info(provider, model, new ReasoningEffortId("high")));
+        }
+
+        public AcpModelCatalog Catalog => new(
+            () => Providers, ListModels, ResolveCallConfig, ResolveModelInfo);
+
+        public AcpModelControl Control(ModelSelection? initial) => new(Catalog, initial);
+    }
+
+    /// <summary>
+    /// 一比一 <c>model-control.spec.ts:35-43</c>：无路由时 snapshot 为 undefined、
+    /// options 为空，且目录一次都没被碰；把 <c>selection.current</c> 设上后真能投影。
+    /// </summary>
+    [Fact]
+    public async Task AnAbsentRouteProjectsNoOptionsAndDoesNotTouchTheCatalog()
+    {
+        var rig = new Rig();
+        var control = rig.Control(null);
+
+        Assert.Null(control.Snapshot());
+        Assert.Empty(await control.OptionsAsync().AsTask());
+        Assert.Equal(0, rig.CallCalls);
+        Assert.Empty(rig.ModelQueries);
+        Assert.Empty(rig.InfoQueries);
+
+        // 正对照：外部写 selection.current 后，投影链真被走通。
+        control.Selection.Current = Route();
+        var options = await control.OptionsAsync().AsTask();
+        Assert.Collection(
+            options,
+            first => Assert.IsType<AcpModelConfigOption>(first),
+            second => Assert.IsType<AcpReasoningConfigOption>(second));
+        Assert.Equal(1, rig.CallCalls);
+        Assert.Equal(Route(), rig.LastCallInput);
+        Assert.Equal(Route(), control.Snapshot());
+    }
+
+    /// <summary>
+    /// 一比一 <c>model-control.spec.ts:46-65</c>：目录为空时当前路由仍被合成，
+    /// group/name 用 provider/model id，currentValue 是逐字的 JSON 数组，
+    /// reasoning 的 description 按「有没有」两档投影。
+    /// </summary>
+    [Fact]
+    public async Task SynthesizesAnUnlistedRouteAndExposesReasoningDescriptions()
+    {
+        var rig = new Rig { Providers = [] };
+        var control = rig.Control(Route("private", "unlisted", "high"));
+
+        var options = await control.OptionsAsync().AsTask();
+        Assert.Collection(
+            options,
+            first => Assert.IsType<AcpModelConfigOption>(first),
+            second => Assert.IsType<AcpReasoningConfigOption>(second));
+
+        var model = Assert.IsType<AcpModelConfigOption>(options[0]);
+        Assert.Equal("model", model.Id);
+        Assert.Equal("Model", model.Name);
+        Assert.Equal("model", model.Category);
+        Assert.Equal("select", model.Type);
+        Assert.Equal("[\"private\",\"unlisted\"]", model.CurrentValue);
+        var group = Assert.Single(model.Groups);
+        Assert.Equal("private", group.Group);
+        Assert.Equal("private", group.Name);
+        var entry = Assert.Single(group.Options);
+        Assert.Equal("[\"private\",\"unlisted\"]", entry.Value);
+        Assert.Equal("unlisted", entry.Name);
+        Assert.Null(entry.Description);
+        Assert.Empty(rig.ModelQueries);
+
+        var reasoning = Assert.IsType<AcpReasoningConfigOption>(options[1]);
+        Assert.Equal("reasoning_effort", reasoning.Id);
+        Assert.Equal("Reasoning effort", reasoning.Name);
+        Assert.Equal("thought_level", reasoning.Category);
+        Assert.Equal("select", reasoning.Type);
+        Assert.Equal("high", reasoning.CurrentValue);
+        Assert.Collection(
+            reasoning.Values,
+            low =>
+            {
+                Assert.Equal("low", low.Value);
+                Assert.Equal("Low", low.Name);
+                Assert.Equal("Less thought.", low.Description);
+            },
+            high =>
+            {
+                Assert.Equal("high", high.Value);
+                Assert.Equal("High", high.Name);
+                Assert.Null(high.Description);
+            });
+
+        // JSON.stringify 对引号输出 \"，不是默认编码器的 \u0022。
+        var quoted = new Rig { Providers = [] };
+        var quotedOptions = await quoted.Control(Route("a\"b", "c")).OptionsAsync().AsTask();
+        Assert.Equal(
+            "[\"a\\\"b\",\"c\"]",
+            Assert.IsType<AcpModelConfigOption>(quotedOptions[0]).CurrentValue);
+    }
+
+    /// <summary>
+    /// 一比一 <c>model-control.spec.ts:75-86</c>：某 provider 目录抛错时该组仍保留
+    /// 已选路由的合成条目，且 listModels 收到精确 provider id；配可见目录正对照。
+    /// </summary>
+    [Fact]
+    public async Task KeepsTheSelectedRouteWhenItsProviderCatalogIsUnavailable()
+    {
+        var rig = new Rig
+        {
+            ModelsOverride = _ => throw new InvalidOperationException("catalog unavailable"),
+        };
+        var control = rig.Control(Route());
+
+        var options = await control.OptionsAsync().AsTask();
+        Assert.Equal("mock", Assert.Single(rig.ModelQueries));
+        var model = Assert.IsType<AcpModelConfigOption>(options[0]);
+        var group = Assert.Single(model.Groups);
+        Assert.Equal("mock", group.Group);
+        Assert.Equal("Mock", group.Name);
+        var entry = Assert.Single(group.Options);
+        Assert.Equal("[\"mock\",\"mock\"]", entry.Value);
+        Assert.Equal("mock", entry.Name);
+
+        // 正对照：同一夹具换成可见目录，组仍非空且解析链继续走通。
+        rig.ModelsOverride = null;
+        var visible = await control.OptionsAsync().AsTask();
+        Assert.Equal("mock", Assert.IsType<AcpModelConfigOption>(visible[0]).Groups[0].Group);
+        Assert.Equal(2, rig.CallCalls);
+    }
+
+    /// <summary>
+    /// 一比一 <c>model-control.spec.ts:97-124</c> 的 provider 默认档，并钉
+    /// <c>resolveSelection</c> 只保留 Agent 自有的三字段：解析后的路由与入参故意不同，
+    /// 额外调用配置字段不得漏进 currentValue；snapshot 与内部状态脱钩。
+    /// </summary>
+    [Fact]
+    public async Task ExposesProviderDefaultAndDropsNonSelectionCallConfigFields()
+    {
+        var rig = new Rig
+        {
+            InfoOverride = (p, m) => new ValueTask<LlmResolvedModelInfo>(Info(p, m, null)),
+            CallOverride = _ => new ValueTask<LlmCallConfig>(new LlmCallConfig
+            {
+                Provider = "resolved",
+                Model = "exact",
+                ReasoningEffort = null,
+                Temperature = 0.5,
+                MaxTokens = 99,
+                Stop = ["x"],
+            }),
+        };
+        var control = rig.Control(Route());
+
+        var options = await control.OptionsAsync().AsTask();
+        var model = Assert.IsType<AcpModelConfigOption>(options[0]);
+        // 用解析后的路由，不是入参 mock/mock；且不含温度/上限/停止序列。
+        Assert.Equal("[\"resolved\",\"exact\"]", model.CurrentValue);
+        Assert.Equal("resolved/exact", Assert.Single(rig.InfoQueries));
+
+        var reasoning = Assert.IsType<AcpReasoningConfigOption>(options[1]);
+        Assert.Equal("", reasoning.CurrentValue);
+        Assert.Collection(
+            reasoning.Values,
+            providerDefault =>
+            {
+                Assert.Equal("", providerDefault.Value);
+                Assert.Equal("Provider default", providerDefault.Name);
+            },
+            low => Assert.Equal("low", low.Value),
+            high => Assert.Equal("high", high.Value));
+
+        // 正对照：defaultEffort 在场时没有 Provider default 档。
+        var withDefault = await new Rig().Control(Route()).OptionsAsync().AsTask();
+        Assert.DoesNotContain(
+            Assert.IsType<AcpReasoningConfigOption>(withDefault[1]).Values,
+            value => value.Value.Length == 0);
+
+        // snapshot 是脱钩副本，外部改动 selection 不影响已取出的快照。
+        var snapshot = control.Snapshot();
+        Assert.NotNull(snapshot);
+        Assert.NotSame(control.Selection.Current, snapshot);
+        Assert.Equal(control.Selection.Current, snapshot);
+    }
+
+    /// <summary>
+    /// 上游 <c>state()</c> 的 <c>hasResolvedState</c> 兜底：首次解析失败不吞错；
+    /// 曾成功过之后目录再失败则退回已选路由、不发 reasoning 选项。
+    /// </summary>
+    [Fact]
+    public async Task AFirstResolutionFailureThrowsButALaterOneFallsBackToTheRoute()
+    {
+        var rig = new Rig
+        {
+            CallOverride = _ => throw new InvalidOperationException("catalog down"),
+        };
+        var control = rig.Control(Route());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => control.OptionsAsync().AsTask());
+
+        // 正对照：同一夹具换成可解析目录，reasoning 选项真的出现。
+        rig.CallOverride = null;
+        var healthy = await control.OptionsAsync().AsTask();
+        Assert.IsType<AcpReasoningConfigOption>(healthy[1]);
+
+        // 之后再次失败：不抛、model 选项仍在、reasoning 选项缺席，且用已选路由。
+        var infoQueriesBefore = rig.InfoQueries.Count;
+        rig.CallOverride = _ => throw new InvalidOperationException("catalog down again");
+        var degraded = await control.OptionsAsync().AsTask();
+        var model = Assert.Single(degraded);
+        Assert.IsType<AcpModelConfigOption>(model);
+        Assert.Equal("[\"mock\",\"mock\"]", model.CurrentValue);
+        Assert.Equal(infoQueriesBefore, rig.InfoQueries.Count);
+    }
+}
