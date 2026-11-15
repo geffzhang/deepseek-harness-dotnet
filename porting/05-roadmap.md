@@ -49413,3 +49413,45 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-286d.log` �
 
 - **下轮选片提示**：ACP 面余 `content.ts`／`model-control.ts`／`index.ts`／`session.ts` 四个文件。主推荐先量 `content.ts` 的 `decodeImage`／`supportsAcpImagePrompts` 纯校验格（上游 `content.spec.ts` 12KB 有判据），开工前逐格量哪些格需要 `ctx.get('attachments')` 真服务、能否按 §198 改钉等价后果；次选 `model-control.ts` 的 `AcpModelControl` 配置映射（需 `dsh-agent` 的 `installModelSelection`）。`index.ts`／`session.ts` 是方法表本体，仍要四个依赖包叠加 ⇒ 留后。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §433 图片能力广告：`content.ts::supportsAcpImagePrompts`
+
+按 §432 尾主推荐量 `content.ts`。本片零新建工程、`src` 只加一个文件。
+
+### ① 探针先判重，再逐格量 7 条 `it`
+
+`content.spec.ts` 7 条 `it` 覆盖 `supportsAcpImagePrompts`（9 档）、`admitAcpPrompt` 的 wire 块校验／route 门／错误分类／取消／重建，与 `assistantBlockToAcp` 的投影。⚠️ 尾提示里的 `decodeImage` 被判重证伪：canonical base64 **已由 §394 `Dsh.Sdk.Tests/SdkPromptContentTests.NonCanonicalBase64IsRejectedBeforeAnyStoreCall` 判过**（`N017`），`SdkPromptContent.cs` 头注也明写「mimeType 白名单校验属上游 `AttachmentStore.validateImageBatch`，不在准入层」⇒ 按 §198 不重复报数。其余 6 条 `it` 要 `AttachmentError` 分类、取消信号、`saveImages`／`readImage` 与 `resource_link` 重建，属独立大片。
+⇒ 本片只收第 1 条 `it` 的 **9 档 capability 门**：它只依赖两个假服务（`ctx.get('attachments').imageLimits.mediaTypes` 与 `ctx.get('llm').resolveModelInfo`）与 provider/model 字符串，不需要任何真实附件服务或运输。本仓真类型 `LlmModelInfo.InputModalities` 三态（null=未知／空=明确不含／含 Image=明确含）与 `ModelModalities.Contains` 全在场，不另造 modality DTO。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Acp/AcpContent.cs`：`AcpImagePromptFacts` 用显式布尔位（`StoreMounted`／`LlmMounted`）表达服务缺席、媒体类型与查询委托始终非空（缺席时给占位值）；`RasterMediaTypes` 是上游 `IMAGE_MEDIA_TYPES` 四个 wire 字面量的封闭集合；`SupportsAcpImagePrompts` 依次判服务、路由、白名单 `.some`、模态，并把目录查询失败兜底成 `false`。
+⚠️ 形状差按 §198 改钉等价后果：上游 `ctx.get` 用 `undefined` 表达缺席 → 本仓布尔位（后果是返回 false 而不是空引用崩溃，判据能逐档断言而不靠异常）；上游异步 `resolveModelInfo` → 本仓同步委托，只钉「查询是否发生、参数是否精确、结果模态是否含 image」，并如实写明 `async` 未落、不冒充等价。
+
+### ③ 判据 4 条（13 → 17）
+
+新建 `test/Dsh.Acp.Tests/AcpContentTests.cs`：`AbsentStoreOrLlmNeverAdvertisesImageInput`、`MissingProviderOrModelNeverAdvertises`、`MediaWhitelistAndModelModalitiesAreBothRequired`（6 档逐档各配独立正对照）、`AllFourRasterMediaTypesAreRecognizedAndTheExactRouteIsResolved`（四个光栅字面量逐位 ＋ `resolveModelInfo` 参数逐字与调用计数 ＋ `.some` 混合语义）。
+⚠️ 属性组合 ≠ 固定单点：上游一条 `it` 里 9 档逐档跑完并对比，只判第一档或成功档会全绿却漏掉整张门表；本片按观察点拆成 4 条，每条拒绝都配成功路径正对照。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_content.py` **10 条**：M1/M2 打服务缺席门、M3/M4 打路由缺席门、M5 打白名单 `.some` 后果、M6 打白名单成员、M7/M10 打模态三态、M8 打目录失败兜底、M9 打精确路由参数。定稿 `RED=10 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 17/0/0。
+⚠️ 两处按 §198 收口：M4 的锚点是 `if` 条件**最后一项**（`|| model is null)` 带右括号），整行删除会破坏语法 ⇒ 换成 `|| false)`；M10 首版直接 `return info.InputModalities is not null` 触发 `CS8602`（编译器不再证明 `info` 非空）⇒ 保留 `info is not null` 门、只放开模态判定，与 §432 M3 同款、比加 `!` 诚实。既有 `mut_acp_codec.py`／`mut_acp_mcp.py`／`mut_acp_updates.py` 的还原基线 13 → **17** 对齐并各复跑 10 条全绿。
+不做进变异表的分支：canonical base64（已判过）、`AttachmentError` 分类、取消信号、`saveImages`／`readImage`、`resource_link` 重建 —— 本片只收 capability 广告一格。
+
+### ⑤ 第 287 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-287.log` 干净单遍（52 行）、**50** 工程 **`6345`** / 5 / 0（总 **`6350`**），与第 286 次逐格 **`changed count 1`**（`Dsh.Acp.Tests` 13 → 17），其余 49 格逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved`）；`N008` 追加【§433 复核】、status 不改、零新增差异号；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `17 | 0` 行与第 287 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **尾提示里的纯校验格可能已判过**：按 §198 先扫全仓 `test/` 与源码头注，
+   `decodeImage` 的 canonical base64 是 §394 的旧格，重复落就是虚增报数。
+② **真类型在场就不要造 DTO**：`LlmModelInfo.InputModalities` 三态与
+   `ModelModalities.Contains` 正好对应上游 `?.includes('image') === true`。
+③ **用布尔位表达缺席，让变异有干净落差**：`undefined` → null 会让放开检查的
+   变异退化成空引用崩溃；显式布尔位让「服务缺席」档返回错误的 true。
+④ **条件末项的锚点带右括号**：整行删除会 BUILD-FAIL，换 `|| false)` 才窄。
+⑤ **删门要看编译器是否还证明非空**：`CS8602` 时保留无关门比加 `!` 诚实。
+
+- **下轮选片提示**：`content.ts` 余下 6 条 `it` 的 `admitAcpPrompt`／`assistantBlockToAcp` 是下一段主推荐（需 `AttachmentError` 分类、取消信号、`saveImages`／`readImage` 与 `resource_link` 重建；开工前仍逐格量哪些能按 §198 改钉等价后果、不必硬接真服务）；次选 `model-control.ts` 的 `AcpModelControl` 配置映射（需 `dsh-agent` 的 `installModelSelection`）。`index.ts`／`session.ts` 是方法表本体，仍要四个依赖包叠加 ⇒ 留后。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
