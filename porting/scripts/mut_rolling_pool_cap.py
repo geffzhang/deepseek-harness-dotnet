@@ -51,14 +51,37 @@ base.TOTAL_FLOOR = 407
 # M1 的稳定 extra 补进 COLLATERAL；§423 两轮复跑里它**连续两次 missed**
 # （不红）。按 §252 不 A/B、不归因，删 COLLATERAL 条目、按标号写进 UNSTABLE，
 # 让这个 teardown 竞态判据即使偶尔飘红也不计入判别性。
-base.UNSTABLE = {"M1": {"ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected"}}
+# ⚠️ §427 三轮复跑：偶发红在不同轮次飘到不同标号／不同判据
+# （首轮 M2/M7 是 §427 新增三条 ⇒ 已补进 COLLATERAL；次轮 M4/M7 换成错误收尾族；
+#   三轮 M1 又换成取消瀑布族）⇒ 按 §252 不 A/B、不归因、不改判据、不收窄 expected，
+# 只按**标号**登记偶发族，让 `observed()` 不计入判别性。
+base.UNSTABLE = {
+    "M1": {
+        "ClosesAnEnteredTurnAsBlockedWhenItsNextStepIsRejected",
+        "CancellingInTheWaterfallRoutesTheSameAbortedFinishIntoAnAbortedTurnEnd",
+    },
+    "M4": {
+        "BothFinishArmsReachTheSameErrorTurnEndButKeepTheirBoundaryShapes",
+    },
+    "M7": {
+        "ACodedErrorAndAPlainExceptionTakeOppositeHalvesOfTheSettlement",
+        "AThrowingAgentErrorListenerDoesNotUnbalanceTheFailedTurn",
+    },
+}
 # ⚠️ §424 复跑里 M6 的 extra 全是 `RetryAndNoRetry...`（同一 teardown 竞态族，
 # 已在 §421／§423 变异脚本的 UNSTABLE 名单里逐字列过）⇒ 按 §252 只做症状族识别，
 # 不 A/B、不归因、不改判据、不改 expected。
+# ⚠️ §427 复跑：两轮飘的是**不同判据**（首轮 M2/M7 的 extra 是 §427 新增三条，
+# 补进 COLLATERAL 后已绿；次轮 M4/M7 换成下面三条错误收尾族）⇒ 按 §252
+# 不 A/B、不归因、不改判据、不收窄 expected，只做症状族识别登记。
 base.FLAKY = set(base.FLAKY) | {
     "AThrowingStepEndObserverCannotInterruptErrorFinalization",
     "CancelWithoutKeepInboxClearsTheQueueAndDropsTheLatch",
     "RetryAndNoRetryAreConcreteRecordsThatSurviveTheObjectBoundary",
+    "BothFinishArmsReachTheSameErrorTurnEndButKeepTheirBoundaryShapes",
+    "ACodedErrorAndAPlainExceptionTakeOppositeHalvesOfTheSettlement",
+    "AThrowingAgentErrorListenerDoesNotUnbalanceTheFailedTurn",
+    "CancellingInTheWaterfallRoutesTheSameAbortedFinishIntoAnAbortedTurnEnd",
 }
 
 SCHEDULER = "ToolCallScheduler.cs"
@@ -196,6 +219,10 @@ COLLATERAL = {
         "DoesNotRunAnExclusiveBarrierAfterAParallelGroupAborts",
         "RunsParallelSafeSiblingsConcurrently",
         _LIVE_BUDGET,
+        # §427：乱序结算世界的三条判据（cap 钉成 1 会让闸门世界起不来）。
+        "PreAndPostExecuteObserveModelOrderWhenSettlementIsReversed",
+        "AdditionalContextsKeepModelOrderNotSettlementOrder",
+        "BothReleaseOrdersSettleAlikeAndTheNextRequestSeesModelOrder",
     ],
     "M3": list(_POOL) + [_LIVE_BUDGET],
     "M4": list(_POOL) + [_LIVE_BUDGET],
@@ -204,6 +231,10 @@ COLLATERAL = {
         "ParallelDefaultMatchesTheSharedConstant",
         "TheSameDefaultConstantSurvivesEitherCopyBeingRemoved",
         _LEGACY,
+        # §427：同上，配置 cap 恒为 1 的宽变异连带打红三条。
+        "PreAndPostExecuteObserveModelOrderWhenSettlementIsReversed",
+        "AdditionalContextsKeepModelOrderNotSettlementOrder",
+        "BothReleaseOrdersSettleAlikeAndTheNextRequestSeesModelOrder",
     ],
 }
 

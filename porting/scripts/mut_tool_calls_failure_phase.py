@@ -1,7 +1,7 @@
 """§424 定向变异：证明 `it.each` 三档失败相位判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按原始字节还原 /
-显式 LF 读写 / 跑整个 `Dsh.AgentLoop.Tests.exe`（538 条）/
+显式 LF 读写 / 跑整个 `Dsh.AgentLoop.Tests.exe`（541 条）/
 `[FAIL]` 未映射全名计入 `extra` / 每轮双跑 exe 取红单交集（§252）
 + 一次 TIMEOUT 自愈重跑（§261）。
 
@@ -153,6 +153,36 @@ COLLATERAL_426 = {
 }
 
 
+# ⚠️ §427 对齐：新增乱序结算三条判据，调度器宽变异连带打红
+# ⇒ 按 §198 由实测红单逐位补、不收窄（M7 只红其中一条）。
+_OOO = "Dsh.AgentLoop.Tests.OutOfOrderSettlementOrderTests."
+COLLATERAL_427 = {
+    "M2": {
+        _OOO + "AdditionalContextsKeepModelOrderNotSettlementOrder",
+        _OOO + "BothReleaseOrdersSettleAlikeAndTheNextRequestSeesModelOrder",
+        _OOO + "PreAndPostExecuteObserveModelOrderWhenSettlementIsReversed",
+    },
+    "M4": {
+        _OOO + "AdditionalContextsKeepModelOrderNotSettlementOrder",
+        _OOO + "BothReleaseOrdersSettleAlikeAndTheNextRequestSeesModelOrder",
+        _OOO + "PreAndPostExecuteObserveModelOrderWhenSettlementIsReversed",
+    },
+    "M5": {
+        _OOO + "AdditionalContextsKeepModelOrderNotSettlementOrder",
+        _OOO + "BothReleaseOrdersSettleAlikeAndTheNextRequestSeesModelOrder",
+        _OOO + "PreAndPostExecuteObserveModelOrderWhenSettlementIsReversed",
+    },
+    "M6": {
+        _OOO + "AdditionalContextsKeepModelOrderNotSettlementOrder",
+        _OOO + "BothReleaseOrdersSettleAlikeAndTheNextRequestSeesModelOrder",
+        _OOO + "PreAndPostExecuteObserveModelOrderWhenSettlementIsReversed",
+    },
+    "M7": {
+        _OOO + "PreAndPostExecuteObserveModelOrderWhenSettlementIsReversed",
+    },
+}
+
+
 def build() -> tuple[int, str]:
     proc = subprocess.run(
         ["dotnet", "build", str(PROJECT), "--nologo", "--no-incremental"],
@@ -217,6 +247,7 @@ def main() -> int:
                 expected
                 | COLLATERAL_425.get(label, set())
                 | COLLATERAL_426.get(label, set())
+                | COLLATERAL_427.get(label, set())
             )
             write(SOURCES[key], originals[key].replace(anchor, replacement, 1))
             try:
@@ -255,7 +286,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 538" in restore_output
+        and "Total: 541" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

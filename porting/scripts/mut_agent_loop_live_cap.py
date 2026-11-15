@@ -114,6 +114,15 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
 
 # ⚠️ §423 对齐：新增 3 条真代理活引用判据，宽变异按 §198
 # 由实测 `[FAIL]` 红单逐位补进 expected，一条都不收窄。
+# ⚠️ §427 对齐：新增乱序结算三条判据，M6 的宽变异（活配置 getter 改读 init 快照）
+# 连带打红其中两条 ⇒ 按 §198 由实测红单逐位补、不收窄。
+COLLATERAL_427 = {
+    "M6": {
+        "Dsh.AgentLoop.Tests.OutOfOrderSettlementOrderTests.BothReleaseOrdersSettleAlikeAndTheNextRequestSeesModelOrder",
+        "Dsh.AgentLoop.Tests.OutOfOrderSettlementOrderTests.PreAndPostExecuteObserveModelOrderWhenSettlementIsReversed",
+    },
+}
+
 COLLATERAL_423 = {
     "M1": {'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AFactoryCreatedAgentReadsTheLiveBudgetAfterAVolatileUpdate', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AgentsCreatedBeforeAndAfterAnUpdateShareTheSameStableReference', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AnInvalidCapUpdateChangesNoAgentsBudget'},
     "M2": {'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AFactoryCreatedAgentReadsTheLiveBudgetAfterAVolatileUpdate', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AgentsCreatedBeforeAndAfterAnUpdateShareTheSameStableReference', 'Dsh.AgentLoop.Tests.AgentLoopLiveAgentCapTests.AnInvalidCapUpdateChangesNoAgentsBudget'},
@@ -179,7 +188,11 @@ def main() -> int:
     rows: list[tuple[str, set[str], set[str], str]] = []
     try:
         for label, key, anchor, replacement, expected in MUTATIONS:
-            expected = set(expected) | COLLATERAL_423.get(label, set())
+            expected = (
+                set(expected)
+                | COLLATERAL_423.get(label, set())
+                | COLLATERAL_427.get(label, set())
+            )
             write(SOURCES[key], originals[key].replace(anchor, replacement, 1))
             try:
                 build_code, build_out = build()
@@ -214,7 +227,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 538" in restore_output
+        and "Total: 541" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

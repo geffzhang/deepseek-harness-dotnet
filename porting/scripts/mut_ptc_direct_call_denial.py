@@ -1,7 +1,7 @@
 """§425 定向变异：证明 PTC 直呼真入口的三条判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按**原始行尾**还原 /
-跑整个 `Dsh.AgentLoop.Tests.exe`（538 条）/ `[FAIL]` 未映射全名计入 `extra` /
+跑整个 `Dsh.AgentLoop.Tests.exe`（541 条）/ `[FAIL]` 未映射全名计入 `extra` /
 每轮双跑 exe 取红单交集（§252）+ 一次 TIMEOUT 自愈重跑（§261）。
 
 ⚠️ 只改 `src/Dsh.Tools` 下两个生产文件，落在**四条不同的接缝**上：
@@ -225,7 +225,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 538" in restore_output
+        and "Total: 541" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

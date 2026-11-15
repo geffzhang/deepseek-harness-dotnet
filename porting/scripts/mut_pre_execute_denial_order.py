@@ -1,7 +1,7 @@
 """§426 定向变异：证明「放行 / deny / pre 抛错」三档组合判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按**原始行尾**还原 /
-跑整个 `Dsh.AgentLoop.Tests.exe`（538 条）/ `[FAIL]` 未映射全名计入 `extra` /
+跑整个 `Dsh.AgentLoop.Tests.exe`（541 条）/ `[FAIL]` 未映射全名计入 `extra` /
 每轮双跑 exe 取红单交集（§252）+ 一次 TIMEOUT 自愈重跑（§261）。
 
 ⚠️ 只改 `src/Dsh.Tools` 下两个文件与 `src/Dsh.AgentLoop/ToolCallScheduler.cs`，
@@ -116,6 +116,18 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
 ]
 
 
+# ⚠️ §427 对齐：M7 删 AppendToolResult 的宽变异连带打红乱序结算三条判据
+# ⇒ 按 §198 由实测红单逐位补、不收窄。
+_OOO = "Dsh.AgentLoop.Tests.OutOfOrderSettlementOrderTests."
+COLLATERAL_427 = {
+    "M7": {
+        _OOO + "AdditionalContextsKeepModelOrderNotSettlementOrder",
+        _OOO + "BothReleaseOrdersSettleAlikeAndTheNextRequestSeesModelOrder",
+        _OOO + "PreAndPostExecuteObserveModelOrderWhenSettlementIsReversed",
+    },
+}
+
+
 def build() -> tuple[int, str]:
     proc = subprocess.run(
         ["dotnet", "build", str(PROJECT), "--nologo", "--no-incremental"],
@@ -178,6 +190,7 @@ def main() -> int:
     rows: list[tuple[str, set[str], set[str], str]] = []
     try:
         for label, key, anchor, replacement, expected in MUTATIONS:
+            expected = expected | COLLATERAL_427.get(label, set())
             write(SOURCES[key], originals[key].replace(anchor, replacement, 1))
             try:
                 build_code, build_out = build()
@@ -215,7 +228,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 538" in restore_output
+        and "Total: 541" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

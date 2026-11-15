@@ -48901,3 +48901,114 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-280.log` �
   不要再按过时清单空转。不要回 inbox／`C239`／`C251`，不要硬接
   `sessionCreations`／`ensure`／`SessionRecord`／`SubagentStopReason`／
   `messageId`／`sessions.clear`／`subagents` 服务本体。
+
+## §427 乱序结算下的模型序判据（纯判据片，用户「继续」）
+
+**触发**：§426 尾把 `:360` 写成「最后一个能用纯判据片收的 tool-calls.spec.ts 空格」。
+用户先要求「探讨、不落码」，本片按 §198 **没照抄这句结论**，重开只读探针逐格量到生产分支，
+结果证伪了它 —— 不是「只剩一格」，而是**两格共用同一个世界**。
+
+### ① 逐格判重：`:383` 假绿、`:360` 与 `:230` 同源
+
+- **`:383` 此前记为已落其实假绿**：`ToolInterceptionContextsTests.
+  AppendsEachCallsContextsOnlyAfterAllToolResults` 判了 `['ctx-c1','ctx-c2']` 与位置，
+  但它的 `RegisterEcho` 直接 `Task.FromResult("echoed")` —— **顺序结算**。
+  上游标题是 **not settlement order**，用 `gatedParallelTool` + `release('2'); release('1')`；
+  顺序结算下「按完成序收集上下文」也会产出同样文本 ⇒ 这一半没判过（§198「属性组合 ≠ 固定单点」）。
+- **`:360` 的 post 数组与 `:230` 同源**：`ToolCallScheduler.CommitReadyAsync` 的
+  `while (committed < group.Count)` 里 `FinalizeAsync`（触发 post 瀑布）与 `AppendToolResult`
+  共用同一个游标，而 `CommitsToolResultInModelOrderEvenWhenALaterCallSettlesFirst` 已用 gated
+  乱序释放判过落盘序。单收 post 数组会虚增报数；真正的独立观察点是 **`pre` 数组**
+  （`StartCallAsync` 的启动游标，与 `committed` 不同源）、监听器拿到的身份，
+  以及「两条数组都等于模型声明序」这个独立 oracle。
+- ⇒ 两格共用同一个真入口 gated 世界，按 §198「收一族要把同批候选全数过完」合成一片。
+
+### ② 夹具：真入口，不能复用现成 Gated
+
+`ToolCallSchedulerTests.Setup.Gated` 是 `new ToolCallScheduler(FakeSeam, …)` 的**假接缝世界**，
+里面没有 `pre`／`post` 瀑布（§198「单元判据 ≠ 入口判据」）。本片沿用
+`ToolInterceptionContextsTests.StartDriverAsync` 的真 `ToolRuntime` + `ReactLoopAgent` 装配，
+工具体内挂异步 TCS 闸门，并显式声明 `IsConcurrencySafe = _ => true`
+（不声明会被 `ExecutionMode` 判独占，第一条挂住后面不启动 —— 探针首版就是这样超时的）。
+
+⚠️ **造情形手段必须有牙齿（§305）**：TCS 走 `RunContinuationsAsynchronously` 时连续
+`SetResult()` 的 continuation 顺序不确定 —— 探针首版「顺序释放」跑出 `completed=[3,1,2]`、
+「两条乱序释放」跑出 `[1,2]`。所以 **每次只放行一条、等它真的完成再放下一条**，
+并在每条判据里先断言 `Completed` 逐位等于释放序，证明世界真的乱了。
+少了这一格，「按完成序收集」的实现可以碰巧全绿。
+
+### ③ 探针实测（三档）
+
+| 世界 | `Completed` | `pre` / `post` | 结果 | 上下文 |
+|---|---|---|---|---|
+| 三条、释放 3→2→1 | `[3,2,1]` | `[c1,c2,c3]` / `[c1,c2,c3]` | `[c1,c2,c3]` | `ctx-c1/c2/c3`，在最后结果之后 |
+| 三条、释放 1→2→3 | `[1,2,3]` | 同上 | 同上 | 同上 |
+| 两条、释放 2→1 | `[2,1]` | `[c1,c2]` / `[c1,c2]` | `[c1,c2]` | `ctx-c1/c2`，在最后结果之后 |
+
+三档都是两趟请求、`CompletedTurnEnd`、Idle，第二趟按模型序带着工具结果与上下文文本。
+⇒ **完成序不同，但落盘与监听器的模型序不许跟着变**。
+
+### ④ 判据 3 条（538 → 541），`src` 0 改动
+
+新建 `test/Dsh.AgentLoop.Tests/OutOfOrderSettlementOrderTests.cs`：
+① `PreAndPostExecuteObserveModelOrderWhenSettlementIsReversed`：先钉 `Completed=[3,2,1]`，
+再钉 `pre`／`post` 逐位、与模型声明序的独立 oracle 对撞、三条结果与三条 `tool/call`、
+两趟请求与终局；
+② `AdditionalContextsKeepModelOrderNotSettlementOrder`：两条乱序释放判
+`['ctx-c1','ctx-c2']` 且位置在最后一条 `tool/result` 之后，另造顺序释放世界作正对照；
+③ `BothReleaseOrdersSettleAlikeAndTheNextRequestSeesModelOrder`：两档各自跑完逐位对比
+三条数组、结果、上下文，下一趟请求六段文本位置严格递增，回合收敛。
+⚠️ 上游只判数组文本，没有「完成序真的反了」的读数、没有独立 oracle、
+没有两档对比与下一趟请求 ⇒ 三条都配正对照。
+
+### ⑤ 变异
+
+新建 `porting/scripts/mut_out_of_order_settlement.py` **7 条**，只改
+`ToolCallScheduler.cs`（提交循环）与 `ToolRuntime.cs`（策略瀑布）。
+M1／M2 是 `var call = group[committed]` **同一行的两个互补方向**
+（恒取组首／恒取组末），是最窄的一对；M3 只碰上下文收集循环，
+M4／M7 只碰 post 瀑布是否发生；M5／M6 是宽变异，
+按 §198 由实测红单逐位补进 `expected`、不收窄（M5 稳定 collateral 44 条，一条不少）。
+⚠️ **M6 第一版改 post 瀑布的「默认动作」不红本片**：两个世界都挂了 post 监听器，
+默认动作根本走不到 ⇒ 按 §198「改的行不在被判路径上」换到 `AcceptContent` 分支丢
+`AdditionalContexts`，复跑才红 T120／T121（T119 不注入上下文，绿得有理）。
+⚠️ 刻意不碰 `ExecutionMode` 与工具体执行路径（§425 M2 的 TIMEOUT 教训）。
+行尾纪律：调度器 LF、`ToolRuntime.cs` CRLF，`read()` 归一、`write()` 按原始行尾写回。
+定稿 `ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`；既有 8 部脚本 538 → 541 对齐。
+
+### ⑥ 第 281 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-281.log` 干净单遍、
+49 工程 **`6322`** / 5 / 0（总 **`6327`**），与第 280 次逐格
+**`changed count 1`**（`Dsh.AgentLoop.Tests` 538 → 541），其余 48 格逐位保持；
+`compare_baseline_196.py` 刷账后 49 格逐位一致。
+差异账仍 **418 条**／硬错误 0（**20** `gap`／**374** `accepted`／**24** `resolved`）；
+`C030`／`C340` 各追加【§427 复核】、`status` 保持 `accepted`、**零新增差异号**。
+`02` render；`03` 换标题 + 时效标注 + 新增「§427 当前实测」块；`05` 追加本片；
+`11` 加 `541 | 0` 行与第 281 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「已落」要按观察点重判，不是按文本重判**：`:383` 的文本断言落过，
+   但「不是结算序」这一半在顺序夹具下永远绿 —— 假绿比空格更危险。
+② **同一条规则的多个观察面不能虚增报数**：`:360` 的 post 与 `:230` 共用
+   `committed` 游标 ⇒ 挑只有这一遍才走的后果（pre 的启动游标、监听器身份、上下文收集）。
+③ **造情形手段本身也要被断言**：连续 TCS 放行不等于完成序受控，
+   不钉 `Completed` 就会拿一个顺序世界冒充乱序世界。
+④ **变异锚点要在被判路径上**：M6 第一版改「没人用的默认动作」，
+   全红其它判据却一条本片都没碰 ⇒ 换落点，不冒充判别性证据。
+
+⚠️ 余账（如实）：20 条 `gap` 未变；`tool-calls.spec.ts` 至此只剩
+`:725`（双失败聚合，本仓 prepare 失败零 `tool/result`、可换落点但 `AggregateError` 无等价物）
+与 `:749`（child agent 隔离，夹具最重）；四项架构备选（AOT 两道门／`Dsh.Acp` 0 工程／
+`C193`／`C363`）实测仍挡着。`ensure` 与 `fs` 服务、`working-directory` 消息源、
+`set` 业务实现、`SessionRecord`／`sessionCreations`／`followup`、`subagents` 服务本体、
+`N016` 余 6 handler、`transport.spec.ts` 余 2 形状差；**行数口径 ≠ 验收通过率**。
+
+- **下轮选片提示（仍需用户给方向或授权）**：本片是纯判据片，没有消耗架构决策余量。
+  `tool-calls.spec.ts` 已收完到只剩两格挡着的，`src` 0 改动的纯判据片余量接近耗尽；
+  下一刀建议**换族**（例如 `resume.spec.ts` 的 resume 档、`transport.spec.ts` 余 2 形状差、
+  或 `:725` 换落点片先写探针量形状），否则需要用户明确授权
+  `Dsh.Acp` 0 工程／AOT 真发布构建／`C193` B4 argv／`C363` 效果树枚举。
+  ⚠️ 若都不授权，请直接给出新的方向，不要再按过时清单空转。不要回 inbox／`C239`／`C251`，
+  不要硬接 `sessionCreations`／`ensure`／`SessionRecord`／`SubagentStopReason`／
+  `messageId`／`sessions.clear`／`subagents` 服务本体。
