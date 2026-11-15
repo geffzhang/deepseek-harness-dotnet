@@ -49143,3 +49143,134 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-282.log` �
   ⚠️ 若都不授权，请直接给出新的方向，不要再按过时清单空转。不要回 inbox／`C239`／`C251`，
   不要硬接 `sessionCreations`／`ensure`／`SessionRecord`／`SubagentStopReason`／
   `messageId`／`sessions.clear`／`subagents` 服务本体。
+
+## §429 效果树枚举结账（用户明确授权四项架构片 ＋ §356 输入缺口消除）
+
+**触发**：§428 尾写「更稳妥的是用户明确授权 `Dsh.Acp` 0 工程／AOT 真发布构建／
+`C193` B4 argv／`C363` 效果树枚举」。用户**明确授权四项**，随后追加
+「**§356 输入缺口授权消除**」。本片按 §198 先逐格量四项，不照抄授权清单当结论，
+再收其中唯一能一比一、改动可控的一片。
+
+### ① 四项授权逐格判定矩阵
+
+| 授权项 | 上游面 | 本仓现状 | 判定 |
+|---|---|---|---|
+| `C363` 效果树枚举 | `vendor/cordis/src/fiber.ts` 的 `EffectMeta{label,children}`、`runner.collect`、`getEffects()`；`config-session-id.spec.ts:381-383`、`resume.spec.ts:705` | 只有 `IEffectHandle.Label`；`DeferredResumeFiberOwnershipTests` 头注自陈「剩下的只有 children 树这一层形状差」 | ✅ **本片收，`gap → resolved`** |
+| `C193` B4 argv | `apps/cli/src/bin.ts` 的 `runCli()` → `parseDshArgs(process.argv.slice(2))`；`INSTALL_ANCHOR = fileURLToPath(new URL('../package.json', import.meta.url))` | `InstallAnchorSource` 只解进程层环境变量与 `RunProfileOptions.InstallAnchor` | ⚠️ **上游 argv 里没有 `--install-anchor` 旗标** ⇒ 直接接旗标会造上游没有的形状；授权解除「不硬接」，不解除形状本身。留后，按等价后果落 |
+| `Dsh.Acp` 0 工程 | `packages/acp/acp/src` 7 个文件全部 import `@agentclientprotocol/sdk`，另依赖 `dsh-attachment`／`dsh-mcp-client`／`dsh-token-meter`／`dsh-subagent` | `src` 无 `Dsh.Acp`；`slnx` 99 | ⚠️ 原判「§356 输入缺口挡住」；**§356 授权消除后不再结构性挡住** ⇒ **下一刀主推荐**，按补齐清单逐格落 |
+| AOT 真发布构建 | 无 spec（构建产物） | ILCompiler 本地缓存最高 `10.0.14`（无 11.0）；全仓零 `static Main(`／`OutputType>Exe`；`IsAotCompatible=true` 已在多工程生效 | ⚠️ 两道门：联网包 ＋ 可执行入口；判据只能落在构建产物上、易成结构恒真 ⇒ 留后 |
+
+⚠️ **§356 授权消除的账**：`C083`／`N016`／`N008` 各追加【§429 授权复核】，
+记「输入缺口不再受纪律阻挡，但本片未落码 ⇒ status 不改」；
+`C193` 追加【§429 授权复核】记上游无旗标这一实测事实。
+授权不等于已落地，不虚报结账。
+
+### ② 上游权威实现与本仓形状差
+
+`fiber.ts` 三段：
+- `effect(execute, label)` 建 `meta = { label, children: [] }`；
+- `runner.collect(dispose)` 收下另一个 effect 的 wrapper 时
+  `this._disposables.delete(dispose)` ＋ `meta.children.push(dispose[symbols.effect])`；
+- `getEffects()` 返回 `[...this._disposables].map(d => d[symbols.effect]).filter(Boolean)`，
+  `finalizeDisposal` 里 `removeWrapper()` 让销毁后的 effect 不再被枚举。
+
+本仓 `Fiber._disposables` 是 `DisposableList<IDisposalSlot>`，`EffectHandle`
+实现 `IDisposalSlot`，但**没有 meta、没有 children、没有公开枚举**。
+`config-session-id.spec.ts:381-383` 判的是
+`resumeEffect?.children.map(child => child.label) === ['ctx.plugin()']`
+且 `loopFiber.getEffects().filter(label === 'ctx.plugin()')` 长度为 0 —— 是**真树**，不是扁平列表。
+
+### ③ 落码（架构片，`src` 有生产改动）
+
+- `Dsh.Cordis/Effect.cs`：新增 `EffectMeta(string Label)`（`Children` 是**活列表**）
+  与 `Effect.Child(IEffectHandle)` 形态；`IEffectHandle` 加 `Meta`／`IsDisposed`。
+- `Dsh.Cordis/EffectHandle.cs`：`case Effect.Child` 一次做完三件事 ——
+  `fiber.DetachEffect`（摘顶层）、`Meta.Children.Add`（挂树）、
+  `_disposers.Add`（交给 owner 的 disposer 拆）。
+- `Dsh.Cordis/Fiber.cs`：`GetEffects()` 返回活节点快照、`DetachEffect()`、
+  公开 `OwnerEffect`（子 fiber 在父 fiber 上的 `ctx.plugin()` 句柄）。
+- `Dsh.AgentLoop/AgentLoop.cs`：`StartConfiguredAgents` 的延后恢复 effect
+  由 `Effect.Disposer(() => fiber.DisposeAsync())` 改成
+  `Effect.Child(fiber.OwnerEffect)` ⇒ 与上游 `collect` 同归属。
+
+⚠️ **形状差等价物、不新增号**：上游 `removeWrapper()` 从 `_disposables` **删条目**；
+本仓保留条目供销毁状态诊断（`ResumeLifecycleEffectRetirementTests` 3 条与
+`DeferredResumeFiberOwnershipTests` 1 条读 `_disposing`），改由 `GetEffects()`
+按 `IsDisposed` 过滤。**可观察后果相同**（`resume.spec.ts:705` 的
+「`handle.dispose()` 之后那条消失」），且不推翻 4 条既有判据。
+§429 第一版真删条目实测把这 4 条打红 ⇒ 按 §198 改钉等价后果，不硬改既有判据。
+
+### ④ 探针先于判据（§305）
+
+临时 `_Probe429.cs` 两档实测（跑完即删、`--no-incremental` 重建清 dll）：
+- 基本树：`inner[]` → `outer[inner]` → `outer[inner];adopter[second]`
+  → `outer.DisposeAsync()` 后剩 `adopter[second]` → fiber 卸载后空。
+- 真插件入口 `ctx.Plugin(AgentLoop.Plugin, raw).AwaitAsync()` 的 `loopFiber`：
+  `ctx.provide("agentLoopConfig")[]`／`agentLoop.transactions()[]`／
+  `agentLoop.setFactory()[]`／`agentLoop.resume(main)[ctx.plugin()]`／
+  `ctx.provide("agentLoop")[]`；**顶层 `ctx.plugin()` 计数 0**；
+  `loopFiber.DisposeAsync()` 后整棵树空。
+- ⚠️ **`new AgentLoop(ctx,…)` 不行**：effects 挂在根 fiber 上，
+  那里还混着 `SessionStore` 等插件的 3 条 `ctx.plugin()` ⇒
+  「顶层零 `ctx.plugin()`」会被无关句柄打红。
+  ⇒ 判据必须走真插件入口（**单元判据 ≠ 入口判据**）。
+
+### ⑤ 判据 3 条（544 → 547）
+
+新建 `test/Dsh.AgentLoop.Tests/EffectTreeEnumerationTests.cs`：
+① `ADeferredResumeNestsItsChildFiberUnderTheLabeledOwnerEffect` —— 一比一
+`config-session-id.spec.ts:381-383`，`children` 逐位 `['ctx.plugin()']`、
+顶层 `DoesNotContain`、正对照「世界非空」、dispose 后树空；
+② `GetEffectsEnumeratesOnlyLiveEffectsAndRetiresDisposedOwners` ——
+`resume.spec.ts:705-718` 与 `cordis-lifecycle.spec.ts`，
+钉「顶层数组是快照、重新调用只看活节点」；
+③ `NestedChildrenFormARecursiveTreeWithoutDuplicatingTopLevelEntries` ——
+两层 `Effect.Child` 逐层身份、顶层只有最外层、销毁后整棵树退役。
+⚠️ 不把本仓探针读到的完整标签序列抄成 oracle —— 上游只判那两格。
+
+### ⑥ 变异
+
+新建 `porting/scripts/mut_effect_tree.py` **7 条**，只改
+`EffectHandle.cs`／`Fiber.cs`／`Effect.cs`／`AgentLoop.cs`（全 LF）。
+M1／M2／M5 是 `case Effect.Child` 三行里各去掉一件事／换错标签；
+M3 让枚举返回死条目、M7 让 `Children` 每次返回新空列表；
+M4 把真入口接线退回 `Effect.Disposer`；M6 是宽变异。
+定稿 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`。
+⚠️ **M7 第一版**把 `EffectHandle.Meta` 改成表达式体属性触发 `CS9124`
+（primary constructor 参数被捕获进封闭类型状态、BUILD-FAIL）⇒
+按 §198 换到 `EffectMeta.Children` 的活列表落点，复跑红三条。
+既有 10 部脚本 544 → 547 对齐。
+
+### ⑦ 第 283 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-283.log` 干净单遍、
+49 工程 **`6328`** / 5 / 0（总 **`6333`**），与第 282 次逐格
+**`changed count 1`**（`Dsh.AgentLoop.Tests` 544 → 547），其余 48 格逐位保持；
+`compare_baseline_196.py` 刷账后 49 格逐位一致。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved`）；
+`C363` 绿灯后 `gap → resolved`（本片唯一 status 变更）、**零新增差异号**；
+`C083`／`N016`／`N008`／`C193` 各追加【§429 授权复核】、status 不改。
+`02` render；`03` 换标题 + 时效标注 + 新增「§429 当前实测」块；`05` 追加本片；
+`11` 加 `547 | 0` 行与第 283 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **授权清单也要逐格判重**：四项里一项能一比一收、一项上游没那个形状、
+   一项授权后解锁但仍是独立大片、一项判据只能落在构建产物上。
+② **授权 ≠ 已落地**：§356 消除的是纪律阻挡，不是上游形状与代码；
+   账本只追加复核、不改 status、不虚报结账。
+③ **真入口的形状会变**：根 fiber 与插件 fiber 的顶层效果集合不同，
+   拿 `new AgentLoop` 冒充 `ctx.Plugin` 会让一比一断言被无关句柄打红。
+④ **改核心库先看谁在读它**：真删 `_disposables` 条目打红 4 条既有判据 ⇒
+   改钉等价后果（枚举时过滤），而不是硬改判据。
+⑤ **变异 BUILD-FAIL 先读错因**：`CS9124` 是 primary constructor 捕获，
+   换落点比改写法更稳。
+
+- **下轮选片提示（架构片序列已获授权）**：**主推荐 `Dsh.Acp` 0 工程** ——
+  §356 输入缺口已获授权消除，上游 `packages/acp/acp/src` 的最小可独立格是
+  `codec.ts`（35 行，`turnEndToStopReason` 把 `TurnEndReason` 映射成 ACP `StopReason`，
+  `codec.spec.ts` 16 行有判据）；逐格补齐清单按
+  `attachment` → `mcp-client` → `token-meter` → `subagent` 的依赖顺序推进，
+  每片只收一格、不一次造齐七文件。
+  次选 `C193` B4 argv（按「等价后果」而非照抄不存在的旗标）、
+  AOT 真发布构建（需先确认 ILCompiler 11.0 可获取 ＋ 新建 exe 入口）。
+  纯判据片余量已耗尽，不必再回 `tool-calls.spec.ts`／`cancel.spec.ts` 空转。

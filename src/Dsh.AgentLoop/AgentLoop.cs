@@ -479,7 +479,13 @@ public sealed class AgentLoop : AgentFactory, IAsyncDisposable
                         },
                         $"agentLoop.resume({agent.ConfigId})");
 
-                    return new Effect.Disposer(() => new ValueTask(fiber.DisposeAsync()));
+                    // ⚠️ 上游把子 fiber 的 `ctx.plugin()` wrapper 交给 owner effect 的 collect，
+                    // 于是它成为 `agentLoop.resume(main)` 的 child、不再出现在 loopFiber 顶层。
+                    // 本仓用 Effect.Child 走同一条归属：owner effect 的 disposer 负责拆子 fiber
+                    // （等价于原来的 fiber.DisposeAsync()，两者都只是 _disposeHandle.DisposeAsync()）。
+                    return new Effect.Child(
+                        fiber.OwnerEffect
+                        ?? throw new InvalidOperationException("deferred resume fiber has no owner effect"));
                 },
                 $"agentLoop.resume({agent.ConfigId})"));
         }

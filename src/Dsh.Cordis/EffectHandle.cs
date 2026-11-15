@@ -29,6 +29,12 @@ internal sealed class EffectHandle(Fiber fiber, Func<Effect> execute, string lab
     public string Label { get; } = label;
 
     /// <inheritdoc />
+    public EffectMeta Meta { get; } = new(label);
+
+    /// <inheritdoc />
+    public bool IsDisposed => _disposing;
+
+    /// <inheritdoc />
     public Task Settled { get; private set; } = Task.CompletedTask;
 
     /// <summary>执行 effect 体并收集清理条目。只调用一次。</summary>
@@ -54,6 +60,18 @@ internal sealed class EffectHandle(Fiber fiber, Func<Effect> execute, string lab
 
             case Effect.DeferredMany streamed:
                 Settled = CollectManyAsync(streamed.Items);
+                return;
+
+            // ⚠️ 上游 runner.collect 的三件事，一件都不能少：
+            // ① 从 fiber 顶层摘掉子句柄（否则 getEffects() 会同时看到它出现在两处）；
+            // ② 把它的活 meta 挂到本 effect 的 children；
+            // ③ 由本 effect 的 disposer 负责拆它（清理顺序因此是组内逆序的一部分）。
+            // 少做 ① 会让 config-session-id.spec.ts:383 的「顶层零 ctx.plugin()」永久为假；
+            // 少做 ③ 会在 fiber 卸载时丢掉子插件的整套拆除。
+            case Effect.Child child:
+                fiber.DetachEffect(child.Handle);
+                Meta.Children.Add(child.Handle.Meta);
+                _disposers.Add(() => child.Handle.DisposeAsync());
                 return;
 
             default:

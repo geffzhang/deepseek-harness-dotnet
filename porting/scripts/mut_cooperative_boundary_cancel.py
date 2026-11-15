@@ -1,7 +1,7 @@
 """§428 定向变异：证明协作边界显式取消的三条判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按**原始行尾**还原 /
-跑整个 `Dsh.AgentLoop.Tests.exe`（544 条）/ `[FAIL]` 未映射全名计入 `extra` /
+跑整个 `Dsh.AgentLoop.Tests.exe`（547 条）/ `[FAIL]` 未映射全名计入 `extra` /
 每轮双跑 exe 取红单交集（§252）+ 一次 TIMEOUT 自愈重跑（§261）。
 
 ⚠️ 只改两个生产文件：`ReactLoopAgent.cs`（装配上下文／中止收口／边界）与
@@ -213,7 +213,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 544" in restore_output
+        and "Total: 547" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

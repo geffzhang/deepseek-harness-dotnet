@@ -49,6 +49,34 @@ public abstract record Effect
     /// <summary>异步产出若干清理条目。</summary>
     /// <param name="Items">清理动作的异步序列。</param>
     public sealed record DeferredMany(IAsyncEnumerable<DisposableFn> Items) : Effect;
+
+    /// <summary>
+    /// 把一个已经挂在 fiber 上的子 effect 收为本次 effect 的**子项**。
+    /// </summary>
+    /// <param name="Handle">子 effect 的句柄（通常是 <c>ctx.plugin()</c>）。</param>
+    /// <remarks>
+    /// 上游 <c>runner.collect(dispose)</c> 在清理条目带着 <c>symbols.effect</c> 时，
+    /// 把它的 meta 推进 <c>meta.children</c> 并 <c>this._disposables.delete(dispose)</c>：
+    /// 子 effect 从此归 owner effect 所有，不再出现在 fiber 顶层。
+    /// 本仓用显式形态表达同一件事，避免让 <see cref="DisposableFn"/> 偷偷携带元数据。
+    /// </remarks>
+    public sealed record Child(IEffectHandle Handle) : Effect;
+}
+
+/// <summary>
+/// 效果树的一个诊断节点（上游 <c>EffectMeta</c>）。
+/// </summary>
+/// <param name="Label">effect 的标签。</param>
+/// <remarks>
+/// <b><see cref="Children"/> 是活列表，不是快照。</b>
+/// 上游 <c>getEffects()</c> 每次返回新的顶层数组，但每个 <c>meta</c> 是同一个对象，
+/// 它的 <c>children</c> 在被 collect 时原地增长。把它改成冻结数组会让
+/// 「注册子 effect 之后树有没有长出来」这一格永远绿。
+/// </remarks>
+public sealed record EffectMeta(string Label)
+{
+    /// <summary>本 effect 收下的子 effect 元数据，按收下顺序。</summary>
+    public List<EffectMeta> Children { get; } = [];
 }
 
 /// <summary>effect 的句柄：可以提前单独销毁它，也可以交给 fiber 在卸载时统一销毁。</summary>
@@ -56,6 +84,19 @@ public interface IEffectHandle : IAsyncDisposable, IDisposable
 {
     /// <summary>effect 的标签，出现在诊断里（如 <c>ctx.on("x")</c>）。</summary>
     string Label { get; }
+
+    /// <summary>本 effect 在效果树里的活节点（含子项）。</summary>
+    EffectMeta Meta { get; }
+
+    /// <summary>本 effect 是否已经进入销毁。</summary>
+    /// <remarks>
+    /// 上游 <c>finalizeDisposal</c> 用 <c>removeWrapper()</c> 把句柄从
+    /// <c>_disposables</c> 删掉；本仓的 <c>_disposables</c> 还承担
+    /// 「销毁状态诊断」这一层（既有判据读 <c>_disposing</c>），所以保留条目，
+    /// 由 <see cref="Fiber.GetEffects"/> 按这个标志过滤。
+    /// <b>可观察后果相同：getEffects() 只返回活着的 effect。</b>
+    /// </remarks>
+    bool IsDisposed { get; }
 
     /// <summary>
     /// 异步 setup 的完成信号；同步 effect 恒为已完成。

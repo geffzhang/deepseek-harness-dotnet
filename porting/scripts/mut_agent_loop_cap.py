@@ -114,6 +114,12 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
 
 # ⚠️ §422 对齐：新增 3 条装载后热更新真入口判据，宽变异按 §198
 # 由实测 `[FAIL]` 红单逐位补进 expected，一条都不收窄。
+COLLATERAL_429 = {
+    'M2': {'Dsh.AgentLoop.Tests.EffectTreeEnumerationTests.ADeferredResumeNestsItsChildFiberUnderTheLabeledOwnerEffect'},
+    'M5': {'Dsh.AgentLoop.Tests.EffectTreeEnumerationTests.ADeferredResumeNestsItsChildFiberUnderTheLabeledOwnerEffect'},
+    'M6': {'Dsh.AgentLoop.Tests.EffectTreeEnumerationTests.ADeferredResumeNestsItsChildFiberUnderTheLabeledOwnerEffect'},
+}
+
 COLLATERAL_422 = {
     "M1": {'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.AVolatileCapUpdateChangesThePublishedBudgetWithoutReloadingTheLoop', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.InvalidCapUpdatesAreRejectedWithoutChangingTheLiveBudget'},
     "M2": {'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.ACapBeyondInt32IsRejectedOnTheLiveReadAndTheBudgetCanRecover', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.AVolatileCapUpdateChangesThePublishedBudgetWithoutReloadingTheLoop', 'Dsh.AgentLoop.Tests.AgentLoopLiveCapTests.InvalidCapUpdatesAreRejectedWithoutChangingTheLiveBudget'},
@@ -197,7 +203,8 @@ def main() -> int:
         for label, key, anchor, replacement, expected in MUTATIONS:
             expected = (set(expected)
                         | COLLATERAL_422.get(label, set())
-                        | COLLATERAL_423.get(label, set()))
+                        | COLLATERAL_423.get(label, set())
+                        | COLLATERAL_429.get(label, set()))
             write(SOURCES[key], originals[key].replace(anchor, replacement, 1))
             try:
                 build_code, build_out = build()
@@ -232,7 +239,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 544" in restore_output
+        and "Total: 547" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

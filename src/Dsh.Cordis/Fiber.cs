@@ -298,6 +298,54 @@ public sealed class Fiber
         return handle;
     }
 
+    /// <summary>
+    /// 返回当前活着的效果树（上游 <c>Fiber.getEffects()</c>）。
+    /// </summary>
+    /// <returns>每个顶层 effect 一个活节点，按注册顺序。</returns>
+    /// <remarks>
+    /// <b>顶层数组是快照，节点本身是活的。</b>
+    /// 上游写的是 <c>[...this._disposables].map(dispose =&gt; dispose[symbols.effect])</c>：
+    /// 遍历期间新增的句柄不出现在这一次里，但已经拿到的 <c>meta</c> 与它的
+    /// <c>children</c> 会随后续 collect 原地变化。<see cref="DisposableList{T}"/> 的
+    /// 枚举器本来就是快照（§156），这里不额外复制节点。
+    /// <para>
+    /// ⚠️ <b>只返回活着的 effect。</b> 上游靠 <c>removeWrapper()</c> 把已销毁句柄从
+    /// <c>_disposables</c> 删掉；本仓保留条目供销毁状态诊断（<see cref="IEffectHandle.IsDisposed"/>），
+    /// 在这一层过滤。<c>resume.spec.ts:705</c> 的「<c>handle.dispose()</c> 之后
+    /// <c>getEffects()</c> 里那条消失」是这个过滤的后果，不是删条目的后果。
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<EffectMeta> GetEffects()
+    {
+        var result = new List<EffectMeta>();
+        foreach (var slot in _disposables)
+        {
+            if (slot is IEffectHandle handle && !handle.IsDisposed)
+            {
+                result.Add(handle.Meta);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>把一个 effect 句柄从 fiber 顶层摘掉（改归某个 owner effect 所有）。</summary>
+    /// <param name="handle">要摘掉的句柄。</param>
+    internal void DetachEffect(IEffectHandle handle)
+    {
+        if (handle is IDisposalSlot slot)
+        {
+            _ = _disposables.Delete(slot);
+        }
+    }
+
+    /// <summary>本 fiber 在父 fiber 上的 <c>ctx.plugin()</c> 句柄；根 fiber 为 <see langword="null"/>。</summary>
+    /// <remarks>
+    /// 上游 <c>this.dispose = parent.fiber.effect(...)</c> 把返回的 wrapper 交给
+    /// owner effect 的 <c>collect</c>；本仓用 <see cref="Effect.Child"/> 显式交回同一个句柄。
+    /// </remarks>
+    public IEffectHandle? OwnerEffect => _disposeHandle;
+
     /// <summary>等待当前生命周期迁移完成；有启动错误则抛出。</summary>
     /// <returns>本 fiber。</returns>
     public async Task<Fiber> AwaitAsync()
