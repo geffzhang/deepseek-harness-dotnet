@@ -1,7 +1,7 @@
 """§433 定向变异：证明 `Dsh.Acp` 第四格（图片能力广告）的四条判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按**原始行尾**还原 /
-跑整个 `Dsh.Acp.Tests.exe`（17 条：§430 三条 + §431 五条 + §432 五条 + 本片四条）/
+跑整个 `Dsh.Acp.Tests.exe`（22 条：§430 三条 + §431 五条 + §432 五条 + 本片四条 + §434 五条）/
 `[FAIL]` 未映射全名计入 `extra` / 双跑 exe 取红单交集（§252）。
 
 ⚠️ 只改一个生产文件 `src/Dsh.Acp/AcpContent.cs`。
@@ -38,6 +38,9 @@ TESTS = {
     "T142": "AcpContentTests.MissingProviderOrModelNeverAdvertises",
     "T143": "AcpContentTests.MediaWhitelistAndModelModalitiesAreBothRequired",
     "T144": "AcpContentTests.AllFourRasterMediaTypesAreRecognizedAndTheExactRouteIsResolved",
+    # ⚠️ §434 `DecodeImage` 与本片 `SupportsAcpImagePrompts` 共用同一份
+    # `RasterMediaTypes` 白名单 ⇒ M6 改成员会真实连带打红这一条。
+    "T147": "AcpPromptAdmissionTests.OnlyTheFourRasterMimeTypesPassTheWhitelist",
 }
 BY_FULL = {"Dsh.Acp.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -79,10 +82,11 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
      "        if (!facts.StoreMediaTypes.Any(RasterMediaTypes.Contains))\n",
      "        if (!facts.StoreMediaTypes.Any(_ => true))\n",
      {'T143'}),
+    # §434 与本片共用白名单 ⇒ webp 被换掉时两条判据都红，如实补进 expected、不收窄。
     ("M6", "content",
      "        \"image/webp\",\n",
      "        \"image/svg+xml\",\n",
-     {'T144'}),
+     {'T144', 'T147'}),
     ("M7", "content",
      "                && ModelModalities.Contains(info.InputModalities, ModelModality.Image);\n",
      "                && ModelModalities.Contains(info.InputModalities, ModelModality.Text);\n",
@@ -201,7 +205,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 17" in restore_output
+        and "Total: 22" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

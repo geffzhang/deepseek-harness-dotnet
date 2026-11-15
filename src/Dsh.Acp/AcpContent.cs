@@ -99,4 +99,15 @@ public static class AcpContent
             return false;
         }
     }
+
+    /// <summary>
+    /// ACP 光栅媒体白名单判定（<c>content.ts::imageMediaType</c> 的等价物）。
+    /// </summary>
+    /// <param name="wire">wire 上的 <c>mimeType</c> 字符串。</param>
+    /// <returns>是否属于四个受支持的光栅格式。</returns>
+    /// <remarks>
+    /// 与 <see cref="SupportsAcpImagePrompts"/> 共用同一份封闭集合，
+    /// 免得「广告能力」与「准入校验」两处各写一遍白名单。
+    /// </remarks>
+    internal static bool IsRasterMediaType(string wire) => RasterMediaTypes.Contains(wire);
 }

@@ -49455,3 +49455,46 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-287.log` �
 
 - **下轮选片提示**：`content.ts` 余下 6 条 `it` 的 `admitAcpPrompt`／`assistantBlockToAcp` 是下一段主推荐（需 `AttachmentError` 分类、取消信号、`saveImages`／`readImage` 与 `resource_link` 重建；开工前仍逐格量哪些能按 §198 改钉等价后果、不必硬接真服务）；次选 `model-control.ts` 的 `AcpModelControl` 配置映射（需 `dsh-agent` 的 `installModelSelection`）。`index.ts`／`session.ts` 是方法表本体，仍要四个依赖包叠加 ⇒ 留后。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §434 prompt wire 准入与文本重建：`admitAcpPrompt`
+
+按 §433 尾主推荐量 `content.ts` 余下 6 条 `it`。本片零新建工程、`src` 只加一个文件并给 `AcpContent.cs` 补一个 internal 白名单判定。
+
+### ① 探针：哪一段零服务依赖
+
+`admitAcpPrompt` 的结构是「第一遍全量校验 → 可选的图片持久化 → 第二遍按 wire 顺序重建」。关键量到：校验失败时异常抛在第一遍，**附件服务门还没走到**；纯 text／resource_link prompt 的 `images.length === 0` 会整段跳过 `ctx.get('attachments')`／`assertImageRoute`／`saveImages`／`resolveModelInfo`。⇒ 这两段零服务依赖，判据不必硬接真附件服务（与 §431 `captureContext`、§432 `ctx.get: () => undefined` 同型）。
+上游 `packages/attachment/attachment/src/error.ts` 的 `isImageAdmissionError` 是 9 个 code 的白名单，与 `ATTACHMENT_WRITE_FAILED`／`ATTACHMENT_CORRUPT` 的 internal 分类相对；那一支连同取消信号、`assistantBlockToAcp` 的 `readImage` 属后续片。本片在合法内联图片通过 wire 准入后 **fail-loud**（`NotSupportedException`），如实写明余账、不冒充「图片已可持久化」。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Acp/AcpPromptAdmission.cs`：`AcpContentFailureKind`（invalid/internal）与 `AcpContentException`、六态 `AcpPromptBlock` 封闭联合、`Admit` 两遍扫描、`DecodeImage` 的 mimeType 白名单＋canonical base64；给 `AcpContent` 补 `internal static IsRasterMediaType`，与 §433 的 `supportsAcpImagePrompts` 共用同一份封闭集合（一条规则只写一遍）。
+⚠️ 判重：`decodeImage` 的 canonical base64 已由 §394 `SdkPromptContentTests` 判过（`N017`），按 §198 不重复报数；ACP 侧 `imageMediaType` 的 mimeType 白名单是独立观察点（与 §433 的 `.some` 能力广告不是同一格）。输出直接用本仓真 `TextBlock`，不另造 DTO。
+⚠️ `resourceLinkText` 的 `JSON.stringify` 等价物：临时探针实测 `JsonSerializer.Serialize` 默认编码器把 `"` 写成 `\u0022`，需 `JavaScriptEncoder.UnsafeRelaxedJsonEscaping` 才逐字一致；而 `JsonSerializer.Serialize<T>(options)` 带 `RequiresUnreferencedCode`／`RequiresDynamicCode`，在 `IsAotCompatible=true` 的 `Dsh.Acp` 里直接打红 **IL2026／IL3050** ⇒ 改走无反射的 `JsonEncodedText.Encode(value, UnsafeRelaxedJsonEscaping)` ＋ 外层引号。
+
+### ③ 判据 5 条（17 → 22）
+
+新建 `test/Dsh.Acp.Tests/AcpPromptAdmissionTests.cs`：`RejectsUnsupportedWireBlocksBeforeAnyReconstruction`（audio／内嵌 resource）、`RequiresAdvertisedCapabilityBeforeAnyInlineImage`、`OnlyTheFourRasterMimeTypesPassTheWhitelist`（四个合法字面量＋tiff/svg 反例）、`RebuildsBaselineTextAndResourceLinksInWireOrder`（逐字期望＋引号转义＋两块顺序）、`RejectsWhitespaceOnlyPromptsAfterReconstruction`。
+⚠️ 改钉等价后果：合法内联图片通过准入后落到后续片 fail-loud，所以「白名单通过」被钉成「不抛 `AcpContentException`、而是 `NotSupportedException`」——白名单漏掉任一成员都会当场打红，不必为此硬接 `saveImages` 真服务。每条拒绝档都配成功路径正对照。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_prompt.py` **10 条**：M1/M2 打 audio／resource 拒绝、M3 打 capability 门、M4/M10 打 mimeType 白名单、M5/M6/M7/M9 打 `resource_link` 文本重建（引号转义／换行／编码器／累加）、M8 打空白 prompt 的 Trim 门。定稿 `RED=10 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 22/0/0，首轮即全绿、无需收口。
+不做进变异表的分支：canonical base64 反查（§394 已判过）、第一遍 `default` 的 unknown 块（上游 `v8 ignore` 未判）、图片持久化 fail-loud（本片有意留白）。
+既有 `mut_acp_codec.py`／`mut_acp_mcp.py`／`mut_acp_updates.py`／`mut_acp_content.py` 的还原基线 17 → **22** 对齐并各复跑 10 条全绿。⚠️ 第四部 `mut_acp_content.py` 的 M6 打白名单成员，因 §434 `DecodeImage` 与 §433 `SupportsAcpImagePrompts` 共用同一份 `RasterMediaTypes`，真实连带打红 §434 的 `OnlyTheFourRasterMimeTypesPassTheWhitelist` ⇒ 按 §198 把该判据映射进 `BY_FULL`、如实把 `T147` 补进 `expected`（不收窄），复跑 10 条全绿。
+
+### ⑤ 第 288 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（首跑 `build288.txt` 撞 1 条 `MSB3061` 文件占用警告、无残留 testhost 进程，重跑 `build288b.txt` 干净绿灯）；`dsh-tests-288.log` 干净单遍（52 行）、**50** 工程 **`6350`** / 5 / 0（总 **`6355`**），与第 287 次逐格 **`changed count 1`**（`Dsh.Acp.Tests` 17 → 22），其余 49 格逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved`）；`N008` 追加【§434 复核】、status 不改、零新增差异号；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `22 | 0` 行与第 288 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **按服务门切格，不按函数名切格**：`admitAcpPrompt` 的两遍扫描里有
+   一整段零服务依赖，先收它比把六条 `it` 一起吞下更稳。
+② **AOT 分析器会替你挑形状差**：`JsonSerializer.Serialize<T>(options)` 在
+   `IsAotCompatible=true` 下直接红，`JsonEncodedText.Encode` 才是无反射等价物。
+③ **默认 JSON 编码器 ≠ JSON.stringify**：`"` 的 `\u0022` 差异要靠探针量出来。
+④ **留白要 fail-loud 且写进账本**：图片持久化未落就抛、不冒充成功。
+⑤ **改钉等价后果让白名单有牙齿**：合法档钉「不抛 AcpContentException」，
+   不必为了正对照硬接真服务。
+
+- **下轮选片提示**：`content.ts` 图片持久化与 `assistantBlockToAcp` 是下一段主推荐（需 `AttachmentError` 的 9 个 image-admission code 分类、取消信号两侧、`saveImages`／`readImage` 与有序 `ImageAttachmentRef` 重建；开工前逐格量哪些能按 §198 改钉等价后果、不必硬接真服务）；次选 `model-control.ts` 的 `AcpModelControl` 配置映射（`model-control.spec.ts` 5 条 `it`、需 `installModelSelection`）。`index.ts`／`session.ts` 是方法表本体 ⇒ 留后。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
