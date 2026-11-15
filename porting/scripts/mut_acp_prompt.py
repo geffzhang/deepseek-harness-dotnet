@@ -1,14 +1,18 @@
 """§434 定向变异：证明 `Dsh.Acp` 第五格（wire 准入 + 文本重建）的五条判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按**原始行尾**还原 /
-跑整个 `Dsh.Acp.Tests.exe`（22 条：§430 三条 + §431 五条 + §432 五条 +
-§433 四条 + 本片五条）/ `[FAIL]` 未映射全名计入 `extra` /
+跑整个 `Dsh.Acp.Tests.exe`（28 条：§430 三条 + §431 五条 + §432 五条 +
+§433 四条 + §434 五条 + §435 六条）/ `[FAIL]` 未映射全名计入 `extra` /
 双跑 exe 取红单交集（§252）。
 
 ⚠️ 只改一个生产文件 `src/Dsh.Acp/AcpPromptAdmission.cs`。
 M1/M2 打 audio/resource 拒绝、M3 打 capability 门、M4/M10 打 mimeType 白名单、
 M5/M6/M7/M9 打 resource_link 文本重建（引号转义 / 换行 / 编码器 / 累加）、
-M8 打空白 prompt 的 Trim 门。每条 expected 只含本片判据。
+M8 打空白 prompt 的 Trim 门。
+⚠️ §435 起第一遍校验与第二遍重建被抽成**共享核心**：M1/M2/M4/M10 放开
+wire 拒绝分支会真实连带打红 §435 的 `T151`（服务零调用），按 §198 把
+`T151` 映射进 BY_FULL 并如实补进 expected；M8 锚点换到
+`HasMeaningfulContent`，M10 的跳过 DecodeImage 改写要构造 `AcpSavedImage`。
 
 不做进变异表的分支（写在当日日记，不当判别性证据）：
 canonical base64 反查（§394 已判过，按 §198 不重复报数）、
@@ -40,6 +44,13 @@ TESTS = {
     "T147": "AcpPromptAdmissionTests.OnlyTheFourRasterMimeTypesPassTheWhitelist",
     "T148": "AcpPromptAdmissionTests.RebuildsBaselineTextAndResourceLinksInWireOrder",
     "T149": "AcpPromptAdmissionTests.RejectsWhitespaceOnlyPromptsAfterReconstruction",
+    # §435 的「wire 校验失败时服务零调用」与本片共用第一遍 ValidateWire：
+    # 放开任一 wire 拒绝分支都会真实连带打红它，按 §198 如实补进 expected。
+    "T151": "AcpImageAdmissionTests.WireRejectionHappensBeforeAnyServiceCall",
+    # M10 跳过 DecodeImage 后批次里的字节变成空数组，§435 两格对批次字节
+    # 有逐位断言，按 §198 如实补进 expected。
+    "T150": "AcpImageAdmissionTests.RequiresMountedStoreAndResolvableRouteBeforeAnyWrite",
+    "T155": "AcpImageAdmissionTests.RebuildsImagesAndTextInWireOrderWithoutEmptyBlocks",
 }
 BY_FULL = {"Dsh.Acp.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -90,31 +101,35 @@ RESOURCE_LINE_NO_NEWLINE = (
 
 # (label, file_key, anchor, replacement, expected)
 MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
-    ("M1", "prompt", AUDIO_REJECT, AUDIO_FREE, {'T145'}),
-    ("M2", "prompt", RESOURCE_REJECT, RESOURCE_FREE, {'T145'}),
+    ("M1", "prompt", AUDIO_REJECT, AUDIO_FREE, {'T145', 'T151'}),
+    ("M2", "prompt", RESOURCE_REJECT, RESOURCE_FREE, {'T145', 'T151'}),
     ("M3", "prompt", CAPABILITY_GATE, "", {'T146'}),
     ("M4", "prompt",
      "        if (!AcpContent.IsRasterMediaType(block.MimeType))\n",
      "        if (block.MimeType.Length == 0)\n",
-     {'T147'}),
+     {'T147', 'T151'}),
     ("M5", "prompt", QUOTE_BODY, QUOTE_PLAIN, {'T148'}),
     ("M6", "prompt", RESOURCE_LINE, RESOURCE_LINE_NO_NEWLINE, {'T148'}),
     ("M7", "prompt",
      "            value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString() + \"\\\"\";\n",
      "            value, JavaScriptEncoder.Default).ToString() + \"\\\"\";\n",
      {'T148'}),
+    # §435 把 empty-prompt 门收进共享的 HasMeaningfulContent，锚点随之换落点：
+    # 只放开 Trim，空白文本就不再是空 prompt。
     ("M8", "prompt",
-     "            || content.OfType<TextBlock>().All(text => text.Text.Trim().Length == 0))\n",
-     "            || content.OfType<TextBlock>().All(text => text.Text.Length == 0))\n",
+     "            if (block is TextBlock text && text.Text.Trim().Length > 0) return true;\n",
+     "            if (block is TextBlock text && text.Text.Length > 0) return true;\n",
      {'T149'}),
     ("M9", "prompt",
      "                    pendingText += text.Text;\n",
      "                    pendingText = text.Text;\n",
      {'T148'}),
+    # §435 起 ValidateWire 返回 List<AcpSavedImage>；跳过 DecodeImage 的等价改写
+    # 要构造一个同类型元素，否则 BUILD-FAIL。
     ("M10", "prompt",
      "                    images.Add(DecodeImage(image));\n",
-     "                    images.Add([]);\n",
-     {'T147'}),
+     "                    images.Add(new AcpSavedImage([], image.MimeType));\n",
+     {'T147', 'T151', 'T150', 'T155'}),
 ]
 
 
@@ -223,7 +238,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 22" in restore_output
+        and "Total: 28" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

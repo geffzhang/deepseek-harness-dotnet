@@ -49498,3 +49498,50 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（首跑 `build288.txt` 
 
 - **下轮选片提示**：`content.ts` 图片持久化与 `assistantBlockToAcp` 是下一段主推荐（需 `AttachmentError` 的 9 个 image-admission code 分类、取消信号两侧、`saveImages`／`readImage` 与有序 `ImageAttachmentRef` 重建；开工前逐格量哪些能按 §198 改钉等价后果、不必硬接真服务）；次选 `model-control.ts` 的 `AcpModelControl` 配置映射（`model-control.spec.ts` 5 条 `it`、需 `installModelSelection`）。`index.ts`／`session.ts` 是方法表本体 ⇒ 留后。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §435 图片持久化全链：`admitAcpPrompt`
+
+按 §434 尾主推荐量 `content.ts` 的图片持久化与 `assistantBlockToAcp`。本片零新建工程、`src` 只加一个文件并把 §434 的两遍扫描抽成共享核心。
+
+### ① 探针与判重：四个观察点全仓零引用
+
+`content.spec.ts` 余下 `it` 的输入面逐格量完：第 3 条是 capability／store／route 门与精确目录参数；第 4 条是 `AttachmentError` 的 9 个 image-admission code 分类；第 5 条是写前／写后取消两侧；第 6 条含 image-only 重建；第 7 条 `assistantBlockToAcp` 是独立的 `readImage` 投影。扫全仓 `test/`／`src/` 确认 9 个 code 白名单、取消信号、有序 `ImageAttachmentRef` 重建、`readImage` 四个观察点**零引用**；`ImageAttachmentRef`／`ImageBlock`／`LlmModelInfo.InputModalities` 真类型都在 `Dsh.Ai`，按 §198 不另造 DTO。`C068` 仍是 `gap`、附件存储无生产消费者 ⇒ 按 §433／§434 同款用显式布尔位＋始终在场的委托表达服务缺席，不硬接真服务。
+⇒ 本片只收图片持久化全链（第 3／4／5 条 `it` ＋ 第 2 条 `saveImages.not.toHaveBeenCalled()` ＋ 第 6 条 image-only 与混合有序重建）；`assistantBlockToAcp` 的 `readImage` 留后续片，不一次吞六条 `it`。
+临时 `_Probe435.cs` 三条只读探针实测：写前／写后取消在 `CancellationTokenSource` ＋ `ThrowIfCancellationRequested` 下可造；`ImageAttachmentRef`／`ImageBlock` 逐值相等可作顺序 oracle；`LlmModelInfo.InputModalities` 三态与 `ModelModalities.Contains` 在场；结构化 `ICoded` ＋ `is` 模式对两个不同异常类型都成立、不依赖原型链。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Acp/AcpImageAdmission.cs`：`AcpAdmissionRoute`（provider/model）、`AcpSavedImage`（已解码字节＋wire mediaType）、`AcpAdmissionServices`（`StoreMounted`／`SaveImages`／`LlmMounted`／`ResolveModelInfo`）、`IAcpCodedAttachmentError` 接口与 `AcpAttachmentException`、`AcpAttachmentCodes` 的九个封闭 code、`AdmitAsync` 全链。顺序与上游逐行对齐：第一遍 wire 校验 → 服务门 → `AssertImageRouteAsync` → 写前取消 → `saveImages` 异常分类 → 写后取消 → 第二遍按 wire 顺序重建 → empty prompt 门。
+⚠️ **共享核心、一条规则只写一遍**：把 §434 的第一遍校验抽成 `AcpPromptAdmission.ValidateWire`、第二遍抽成 `Rebuild(prompt, refs)`、empty 门抽成 `HasMeaningfulContent`，`Quote`／`DecodeImage` 保持单一真源；§434 的 `Admit` 语义与 22 条判据**零改动**、仍作零服务基线入口。⚠️ **顺带修正 §434 的形状差**：§434 的 empty 门写成 `content.OfType<TextBlock>().All(...)`，对只含图片的 content 会因空序列返回 `true` 而误判空 prompt；现按上游 `content.some(image || text.trim() > 0)` 改成 `HasMeaningfulContent`，任一 `ImageBlock` 即为非空。基线格行为不变（它永远不产生图片块）。
+⚠️ 形状差按 §198 改钉等价后果、不新增号：上游 `AbortController.abort(reason)` 抛调用方给的那个 `Error`，C# `CancellationToken` 无自定义 reason ⇒ 判据改钉 「写前取消 store 零调用但目录查询已发生」「写后取消 store 恰好一次且内容未重建」；上游 `isImageAdmissionError` 是跨重复安装包边界的结构化判定（`'code' in error`、不按原型链），本仓用 `IAcpCodedAttachmentError` ＋ `is` 模式，判据用 `ForeignCodedException` 反例钉死。本仓刻意保留两个入口（零服务基线格与生产完整链），如实登记、不冒充单一入口等价。
+
+### ③ 判据 6 条（22 → 28）
+
+新建 `test/Dsh.Acp.Tests/AcpImageAdmissionTests.cs`：`RequiresMountedStoreAndResolvableRouteBeforeAnyWrite`（services 全缺席／`StoreMounted=false`／route null／`LlmMounted=false` 四档＋精确参数正对照）、`WireRejectionHappensBeforeAnyServiceCall`（mimeType／base64 两档／audio／resource 五档，两个服务委托逐档零调用）、`CatalogFailuresAreInternalWhileMissingModalitiesAreInvalid`（目录抛 internal＋模态 null／空／仅 Text 三态 invalid＋含 Image 成功）、`NinePolicyCodesStayInvalidWhileWriteFaultsBecomeInternal`（九个 code 逐位＋三个耐久写故障＋跨包结构化反例）、`CancellationOnBothSidesNeverQueuesContent`（写前／写后＋不取消正对照）、`RebuildsImagesAndTextInWireOrderWithoutEmptyBlocks`（image-only／混合五块逐位＋批次同序＋开头图片不造空文本块）。
+⚠️ 每条拒绝档都在**同一个夹具**上再发一条合法 prompt，确认真能走到 write 并重建（否定断言必配成功路径正对照）；服务缺席档的委托仍在场，于是放开门的变异得到「委托真的被调用」而不是空引用崩溃。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_image.py` **12 条**：M1/M2 打服务门、M3 打精确路由参数、M4 打目录失败分类、M5 打模态三态、M6/M7/M8 打九个 code 的结构化分类与消息透传、M9/M10 打写前／写后取消两侧、M11 打图片处 `FlushText()`、M12 打含图片时的 empty 门。定稿 `RED=12 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 28/0/0。
+⚠️ M12 打的是 §435 修正过的**共享** empty 门，实测真实连带 `T150`／`T151`／`T152`／`T154`／`T155` 五条 image-only 成功路径 ⇒ 按 §198 如实把五格补进 `expected`、不收窄、不伪造最窄证据。不做进变异表的分支：`T151` 的 wire 校验拒绝分支本身已由 `mut_acp_prompt.py` M1/M2/M4/M10 覆盖，本片只新增「服务零调用」观察点，按 §198 不重复造同族证据。
+既有 `mut_acp_codec.py`／`mut_acp_mcp.py`／`mut_acp_updates.py`／`mut_acp_content.py`／`mut_acp_prompt.py` 还原基线 22 → **28** 对齐并各复跑全绿。⚠️ `mut_acp_prompt.py` 因共享核心重构需换两处锚点：M8 从 `OfType<TextBlock>().All(...)` 换到 `HasMeaningfulContent`，M10 的跳过 `DecodeImage` 改写要构造 `AcpSavedImage`（`List<byte[]>` 已改成 `List<AcpSavedImage>`，原 `images.Add([])` 会 BUILD-FAIL）；M1/M2/M4/M10 放开 wire 拒绝分支真实连带打红 `T151`，M10 的空字节批次还连带 `T150`／`T155`，按 §198 把四个判据映射进 `BY_FULL` 并如实补进 `expected`。
+
+### ⑤ 第 289 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-289d.log` 干净单遍（52 行）、**50** 工程 **`6356`** / 5 / 0（总 **`6361`**），与第 288 次逐格 **`changed count 1`**（`Dsh.Acp.Tests` 22 → 28），其余 49 格逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致。⚠️ §252 偶发族：`dsh-tests-289.log` 被环境重跑成 104 行（首遍 `Dsh.AgentLoop.Tests` 偶发红 1、次遍全绿），`289b`／`289c` 单遍也各撞 1 个偶发红；该格单跑 10 次 8 绿 2 红、红名恒为 `UnrenderableFailureSettlementTests.ADurableFailureKeepsItsFactsWhenTheErrorChainIsUnrenderable`。按 §252 不 A/B、不归因、不改判据、不收窄 `expected`，四份日志全部保留，另取 `289d` 干净单遍作正式读数。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved`）；`N008` 追加【§435 复核】、status 不改、零新增差异号；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `28 | 0` 行与第 289 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **判重数到观察点**：尾提示里的四个名字要扫全仓 `test/`／`src/` 核到
+   零引用，不能只凭「上游 spec 有这一条」就落码。
+② **真类型在场就不造 DTO**：`ImageAttachmentRef`／`ImageBlock`／
+   `LlmModelInfo` 三态正好对应上游，夹具直接复用。
+③ **结构化判定不是原型链判定**：`isImageAdmissionError` 的跨包语义
+   要造一个不同异常类型的反例才有牙齿。
+④ **共享核心会放大 collateral**：抽 `ValidateWire`／`Rebuild` 后，
+   既有变异脚本的锚点与 `expected` 都要按实测重对齐，不收窄。
+⑤ **旧格的形状差会在新格咬人**：§434 的 empty 门对只含图片的 content
+   误判为空，只有 §435 真造出图片块才会暴露 ⇒ 旧结论要回头重判。
+
+- **下轮选片提示**：`content.ts::assistantBlockToAcp` 的 `readImage` 投影是下一段主推荐（`content.spec.ts:208-231`：空文本／非空文本／reasoning 三档、store 缺席 internal、`readImage` 失败 internal 且逐字消息、成功档 base64＋mimeType 逐位；开工前按 §198 逐格量哪些能改钉等价后果、不必硬接真服务）；次选 `model-control.ts` 的 `AcpModelControl` 配置映射（`model-control.spec.ts` 5 条 `it`、需 `installModelSelection`）。`index.ts`／`session.ts` 是方法表本体 ⇒ 留后。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+

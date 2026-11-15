@@ -64,18 +64,18 @@ public sealed record AcpUnknownPromptBlock(string Type) : AcpPromptBlock;
 /// <summary>
 /// 把一条 ACP prompt 准入成有序的 durable 核心内容
 /// （上游 <c>packages/acp/acp/src/content.ts::admitAcpPrompt</c> 的
-/// **wire 准入与文本重建**一格）。
+/// **零服务基线格**）。
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>本片边界。</b> 上游 <c>admitAcpPrompt</c> 在 <c>images.length &gt; 0</c> 时还要
-/// <c>ctx.get('attachments')</c>、<c>assertImageRoute</c>、<c>saveImages</c>、
-/// 取消信号与 <c>AttachmentError</c> 分类；那一支连同
-/// <c>assistantBlockToAcp</c> 的 <c>readImage</c> 属后续片。本片只收
-/// 「第一遍 wire 块校验（校验失败时服务门还没走到）」与
-/// 「<c>images.length === 0</c> 的第二遍文本重建」——这两段**零服务依赖**，
-/// 判据因此不必硬接真附件服务。合法图片通过校验后本仓在此 fail-loud，
-/// 如实写明余账，不冒充「图片已可持久化」。
+/// <b>本仓的两个入口。</b> 上游是单一 <c>admitAcpPrompt(ctx, route, prompt,
+/// imageEnabled, signal)</c>。本仓把「没有 <c>ctx</c> 的零服务基线格」留在
+/// <see cref="Admit"/>，把带附件服务／模型目录／取消信号的完整链放在
+/// <see cref="AcpImageAdmission.AdmitAsync"/>；两者共用本文件的
+/// <c>ValidateWire</c>（第一遍 wire 校验）与 <c>Rebuild</c>（第二遍按 wire 顺序重建），
+/// 一条规则只写一遍。§434 只有基线格，§435 补上完整链后 <see cref="Admit"/>
+/// 仍刻意保留：它没有服务可持久化图片，因此合法图片在这里继续 fail-loud，
+/// 而不是假装成功。生产路径应走 <see cref="AcpImageAdmission.AdmitAsync"/>。
 /// </para>
 /// <para>
 /// <b>⚠️ 判重与等价后果：</b> <c>decodeImage</c> 的 canonical base64
@@ -90,28 +90,62 @@ public sealed record AcpUnknownPromptBlock(string Type) : AcpPromptBlock;
 /// 带 <c>RequiresUnreferencedCode</c>／<c>RequiresDynamicCode</c>，在
 /// <c>IsAotCompatible=true</c> 的本工程会直接打红 IL2026／IL3050，所以走
 /// <c>JsonEncodedText</c> 这条无反射路径。输出直接用本仓真
-/// <see cref="TextBlock"/>，不另造 DTO。
+/// <see cref="TextBlock"/>／<see cref="ImageBlock"/>，不另造 DTO。
+/// </para>
+/// <para>
+/// <b>⚠️ §435 修正的形状差：</b> §434 的 empty-prompt 门写成
+/// <c>content.OfType&lt;TextBlock&gt;().All(...)</c>，对「只含图片」的 content
+/// 会因空序列返回 <c>true</c> 而误判为空 prompt。上游判的是
+/// <c>content.some(block =&gt; block.type === 'image' || text.trim() &gt; 0)</c>，
+/// 本仓改成 <see cref="HasMeaningfulContent"/>：任一 <see cref="ImageBlock"/>
+/// 即为非空。基线格行为不变（它永远不产生图片块）。
 /// </para>
 /// </remarks>
 public static class AcpPromptAdmission
 {
-
-    /// <summary>校验并按 wire 顺序重建一条 ACP prompt。</summary>
+    /// <summary>校验并按 wire 顺序重建一条零服务依赖的 ACP prompt。</summary>
     /// <param name="prompt">不可信的 wire 内容块。</param>
     /// <param name="imageEnabled">初始化时广告的图片能力。</param>
     /// <returns>有序的核心内容块。</returns>
     /// <exception cref="AcpContentException">任一 wire 块不合法，或重建后 prompt 为空。</exception>
     /// <exception cref="NotSupportedException">
-    /// 合法内联图片通过了 wire 准入，但图片持久化尚未移植（后续片）。
+    /// 合法内联图片通过了 wire 准入，但此入口没有服务可持久化图片；
+    /// 完整链见 <see cref="AcpImageAdmission.AdmitAsync"/>。
     /// </exception>
     public static IReadOnlyList<ContentBlock> Admit(
         IReadOnlyList<AcpPromptBlock> prompt,
         bool imageEnabled)
     {
-        ArgumentNullException.ThrowIfNull(prompt);
+        var images = ValidateWire(prompt, imageEnabled);
 
-        // 第一遍：所有块与图片都校验完，才开始任何有序写入。
-        var images = new List<byte[]>(prompt.Count);
+        if (images.Count > 0)
+        {
+            // ⚠️ 此入口没有 ctx，无法持久化；完整链在 AcpImageAdmission.AdmitAsync。
+            throw new NotSupportedException(
+                "the zero-service admission entry cannot persist images; use AcpImageAdmission.AdmitAsync");
+        }
+
+        var content = Rebuild(prompt, []);
+        if (!HasMeaningfulContent(content))
+        {
+            throw new AcpContentException("empty prompt", AcpContentFailureKind.Invalid);
+        }
+
+        return content;
+    }
+
+    /// <summary>
+    /// 第一遍：所有块与图片都校验完，才开始任何有序写入
+    /// （上游 <c>admitAcpPrompt</c> 的 <c>images.push(decodeImage(block))</c> 循环）。
+    /// </summary>
+    /// <param name="prompt">wire 块。</param>
+    /// <param name="imageEnabled">是否广告过内联图片能力。</param>
+    /// <returns>按 wire 顺序排列的已解码存图请求。</returns>
+    internal static List<AcpSavedImage> ValidateWire(
+        IReadOnlyList<AcpPromptBlock> prompt,
+        bool imageEnabled)
+    {
+        var images = new List<AcpSavedImage>(prompt.Count);
         foreach (var block in prompt)
         {
             switch (block)
@@ -148,16 +182,31 @@ public static class AcpPromptAdmission
             }
         }
 
-        if (images.Count > 0)
-        {
-            // ⚠️ 上游在这里走附件服务；那一支属后续片，此处不假装成功。
-            throw new NotSupportedException(
-                "ACP inline image persistence is not ported yet (§435)");
-        }
+        return images;
+    }
 
-        // 第二遍：文本与 resource_link 按 wire 顺序拼进同一个 TextBlock。
+    /// <summary>
+    /// 第二遍：文本与 resource_link 按 wire 顺序拼进同一个 TextBlock，
+    /// 图片处先 flush 文本再按 <paramref name="refs"/> 的顺序插入 <see cref="ImageBlock"/>。
+    /// </summary>
+    /// <param name="prompt">wire 块（已通过第一遍校验）。</param>
+    /// <param name="refs">持久化后按同样顺序返回的 durable 引用。</param>
+    /// <returns>有序核心内容块。</returns>
+    internal static IReadOnlyList<ContentBlock> Rebuild(
+        IReadOnlyList<AcpPromptBlock> prompt,
+        IReadOnlyList<ImageAttachmentRef> refs)
+    {
         var content = new List<ContentBlock>();
         var pendingText = string.Empty;
+        var imageIndex = 0;
+
+        void FlushText()
+        {
+            if (pendingText.Length == 0) return;
+            content.Add(new TextBlock(pendingText));
+            pendingText = string.Empty;
+        }
+
         foreach (var block in prompt)
         {
             switch (block)
@@ -172,27 +221,34 @@ public static class AcpPromptAdmission
                         + " uri=" + Quote(link.Uri) + "]\n";
                     break;
 
+                case AcpImagePromptBlock:
+                    FlushText();
+                    content.Add(new ImageBlock(refs[imageIndex++]));
+                    break;
+
                 default:
                     // 第一遍已拒掉所有其它块。
                     break;
             }
         }
 
-        if (pendingText.Length > 0)
-        {
-            content.Add(new TextBlock(pendingText));
-        }
-
-        if (content.Count == 0
-            || content.OfType<TextBlock>().All(text => text.Text.Trim().Length == 0))
-        {
-            throw new AcpContentException("empty prompt", AcpContentFailureKind.Invalid);
-        }
-
+        FlushText();
         return content;
     }
 
-    private static byte[] DecodeImage(AcpImagePromptBlock block)
+    /// <summary>上游 <c>content.some(image || text.trim() &gt; 0)</c> 的等价物。</summary>
+    internal static bool HasMeaningfulContent(IReadOnlyList<ContentBlock> content)
+    {
+        foreach (var block in content)
+        {
+            if (block is ImageBlock) return true;
+            if (block is TextBlock text && text.Text.Trim().Length > 0) return true;
+        }
+
+        return false;
+    }
+
+    private static AcpSavedImage DecodeImage(AcpImagePromptBlock block)
     {
         if (!AcpContent.IsRasterMediaType(block.MimeType))
         {
@@ -220,7 +276,7 @@ public static class AcpPromptAdmission
                 AcpContentFailureKind.Invalid);
         }
 
-        return data;
+        return new AcpSavedImage(data, block.MimeType);
     }
 
     private static string Quote(string value) =>
