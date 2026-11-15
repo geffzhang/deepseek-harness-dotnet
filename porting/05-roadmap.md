@@ -49012,3 +49012,134 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-281.log` �
   ⚠️ 若都不授权，请直接给出新的方向，不要再按过时清单空转。不要回 inbox／`C239`／`C251`，
   不要硬接 `sessionCreations`／`ensure`／`SessionRecord`／`SubagentStopReason`／
   `messageId`／`sessions.clear`／`subagents` 服务本体。
+
+## §428 协作边界显式取消判据（纯判据片，用户「继续」）
+
+**触发**：§427 尾给了三个换族方向（`resume.spec.ts` 的 resume 档／
+`transport.spec.ts` 余 2 形状差／`:725` 换落点）并说「纯判据片余量接近耗尽」。
+用户说「继续」，本片按 §198 **没照抄这张清单当结论**，重开只读探针逐格重判。
+
+### ① 四个候选逐格证伪（清单 ≠ 结论）
+
+- **`transport.spec.ts` 余 2**：§410 已判是「非 Error 抛值」永久形状差
+  （JS 能 `throw 'string'`、C# 只能抛 `Exception`）⇒ 本轮重开无变化，不硬造判据。
+- **`core/agent-loop/resume.spec.ts` resume 档**：`:979` 的 resume／fork 两档
+  由 §306／§308 收口，`:776`／`:811`／`:866` 的 owner unload 三格由 §252 收口；
+  47 格逐格数完没有可独立成族的新空格。
+- **`tool-calls.spec.ts:725` 换落点**：上游「prepare 抛错 ＋ 记录补偿结果也抛错 ⇒
+  `AggregateError` 保留原异常」，本仓 §426 探针量到 prepare 失败零 `tool/result`；
+  而其等价后果（两条失败逐位都在、`agent/error` 恰好一条、回合以 error 收口）
+  已被 `StepStreamingTests.PreservesTheStreamFailureWhenItsDurableSettlementIsRejected`
+  一比一判过 ⇒ 判重。
+- **`:749`／`wait.spec.ts`／`shutdown.spec.ts`**：需 `ctx.subagents` 服务本体与
+  `disposers` 链；`system-prompt-admission.spec.ts` 需 `installModelSelection`／
+  `toPiContext`／`deferLoading`（§30432、§413 已判）⇒ 按 §356 不硬接。
+
+⚠️ 顺带把 `tool-calls.spec.ts` 21 格重新数到格：19 格已落（含 `:522` 的停泊上下文
+与 `:808` 的 drain），确实只剩 `:725`／`:749` —— 这次 §427 尾的判词是准确的。
+**判词准确 ≠ 还有能落的族**，所以按 §198 换族而不是硬凑。
+
+### ② 真空格：`cancel.spec.ts:1080` 的五档 `it.each`
+
+上游 `it.each(['pre-step','system-prompt','request','stopping','tool'])`
+每个阶段挂一个 `blockUntilAbort(signal)` 监听器，`cancel({kind:'user'})` 之后
+末条 `turn/end` 的 reason 都逐字等于 `{kind:'aborted', reason:{kind:'user'}}`；
+`system-prompt`／`tool` 两档还额外判 `context.signal`／`exec.signal` 不是 `undefined`。
+本仓逐格判重：`PreStepAssemblyAbortTests.ACancelDuringTheHeldPreStepWindowBeatsAReleasedEnterDecision`
+只落 **pre-step 单档**；`stopping`／`request`／`tool` 三档在 `test/` 零命中，
+`cancel.spec.ts:1080` 在 `05-roadmap.md` 零引用。
+⇒ 「五档同一后果」这一半没判过（§198「属性组合 ≠ 固定单点」），
+与 §427 证伪 `:383` 假绿同形。
+
+### ③ 探针实测（§305 先于判据）
+
+生产面：`AgentEventNames.PreStep`／`Request` 是异步瀑布且载荷都带 `CancellationToken`；
+`TurnStopping` 走 `SerialAsync`（`EventService.SerialAsync` 会 `await` 监听器返回的 Task）；
+工具体 `ToolRunContext.Signal` 是 `AbortSignal`；`AssembleContext.Signal` 是
+`CancellationToken?`，但 `SystemPrompt.Assemble` 是**同步**瀑布。
+
+| 档 | 可挂住 | cancel 后信号 | 终局 | 边界 | 请求/用户/助手消息 |
+|---|---|---|---|---|---|
+| pre-step | ✓ | `aborted=True` | `AbortedTurnEnd` | `turn/start,turn/end` | 0/0/0 |
+| request | ✓ | `aborted=True` | `AbortedTurnEnd` | +`step/start,step/end` | 0/0/0 |
+| stopping | ✓ | `aborted=True` | `AbortedTurnEnd` | +`step/start,step/end` | 1/1/1 |
+| tool | ✓ | `AbortSignal.IsAborted=True` | `AbortedTurnEnd` | +`step/start,step/end` | 1/1/1 |
+| system-prompt | 同步瀑布挂不住 | `Signal` 在场、`CanBeCanceled=True` | 正常 `CompletedTurnEnd` | 完整 | 1/1/1 |
+
+五档 `assemble` 都恰好命中 1 次且带同一回合 token。
+⇒ **阶段不同、落盘形状不同，但显式用户取消的终局不许跟着变**。
+
+### ④ 判据 3 条（541 → 544），`src` 0 改动
+
+新建 `test/Dsh.AgentLoop.Tests/CooperativeBoundaryCancellationTests.cs`：
+① `EveryHeldCooperativeBoundarySettlesFromTheExplicitUserCancel`：三个新档逐位对比
+`AbortedTurnEnd(new UserAgentCancel())`＋Idle，先钉闸门命中一次、取消前
+`WhenIdleAsync()` 未完成、载荷信号 false→true；已落的 pre-step 档在同一世界作正对照，
+不虚增报数。
+② `TheExplicitTurnSignalReachesEveryBoundaryAndTheAssemblyContext`：
+`AssembleContext.Signal` 在场／`CanBeCanceled`／与各边界载荷是**同一个 token**／
+取消后置位；`tool` 档改钉 `AbortSignal.IsAborted`；`agent/error` 零条。
+③ `ACancelledCooperativeTurnKeepsItsStageShapeAndServesTheNextPrompt`：
+三档 `boundaries|requests|userMsgs|assistantMsgs` 逐位 oracle 对撞（取自探针实测表），
+取消后第二趟 prompt 真开一个 `CompletedTurnEnd` 回合（否定断言配正对照）。
+
+⚠️ **形状差写明等价物、改钉后果、不新增号**：`C246` 已登记 `Assemble` 同步化 ⇒
+`system-prompt` 档不硬挂闸门（同步阻塞占住驱动线程），只判它唯一能观察的
+`AssembleContext.Signal` 在场与身份；上游 `exec.signal` 必有 ⇒ 本仓 `AbortSignal`
+不比类型、只比 `IsAborted`；`waitForIdle` ⇒ `WhenIdleAsync()` ＋有界等待。
+
+### ⑤ 变异
+
+新建 `porting/scripts/mut_cooperative_boundary_cancel.py` **7 条**，只改
+`ReactLoopAgent.cs`（装配上下文／中止收口／边界）与 `AgentEvents.cs`（两个瀑布载荷），
+两者都是 LF。M1 只丢 `AssembleContext.Signal`；M2／M3 只把 stopping／request 载荷
+换成 `CancellationToken.None`；M4 是 abort catch 判据**同一行的互补方向**；
+M7 只删 stopping 瀑布之后那道信号门 —— 五条窄变异。M5（丢 cause）／M6（不落
+`step/start`）是宽变异，按 §198 由实测红单逐位补 `expected`、不收窄。
+⚠️ **M4 第一版写 `catch (OperationCanceledException)` 对本片零落差**：
+`ThrowIfCancellationRequested()` 抛的正好就是 OCE，取消时仍走第一个 catch，
+只红一条既有判据、本片一条都没碰 ⇒ 按 §198「改的行不在被判路径上」换到
+同一行互补方向 `when (!signal.IsCancellationRequested)`，复跑红 58 条含本片三条。
+⚠️ 刻意不碰 `ToolRuntime.CallSignal`／`ExecutionMode`／工具体执行路径
+（§425 M2 的 TIMEOUT 教训）。
+定稿 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`；
+既有 9 部脚本 541 → 544 对齐（含 `mut_rolling_pool_cap.py` 的 `TOTAL_FLOOR` 口径）。
+
+### ⑥ 第 282 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-282.log` 干净单遍、
+49 工程 **`6325`** / 5 / 0（总 **`6330`**），与第 281 次逐格
+**`changed count 1`**（`Dsh.AgentLoop.Tests` 541 → 544），其余 48 格逐位保持；
+`compare_baseline_196.py` 刷账后 49 格逐位一致。
+差异账仍 **418 条**／硬错误 0（**20** `gap`／**374** `accepted`／**24** `resolved`）；
+`C246`／`C162` 各追加【§428 复核】、`status` 保持 `accepted`、**零新增差异号**。
+`02` render；`03` 换标题 + 时效标注 + 新增「§428 当前实测」块；`05` 追加本片；
+`11` 加 `544 | 0` 行与第 282 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **换族清单也要逐格判重**：§427 尾三个方向里两个是「已判重／永久形状差」，
+   照抄清单会白跑一片；判词准确不等于还有可落的格。
+② **属性组合只判一档是假绿**：`:1080` 五档与 §427 的 `:383` 同形，
+   「单档判过」不能替代「五档逐位对比」。
+③ **造情形手段本身也要被断言**：闸门命中一次、取消前 idle 未完成、
+   载荷信号 false→true，少了这三格「整条循环被废掉」也能全绿。
+④ **形状差要挑唯一有牙齿的等价后果**：`Assemble` 同步挂不住，
+   但 `AssembleContext.Signal` 的在场与身份仍是可观察、可被变异打红的一格。
+⑤ **变异零落差先问「这一刻有没有落差」**：M4 第一版改在被判路径上，
+   却因为异常类型恰好相等而全绿 ⇒ 换互补方向，不冒充判别性证据。
+
+⚠️ 余账（如实）：20 条 `gap` 未变；`tool-calls.spec.ts` 仍只剩
+`:725`（双失败聚合，本仓 prepare 失败零 `tool/result`）与
+`:749`（child agent 隔离，夹具最重）；四项架构备选（AOT 两道门／`Dsh.Acp` 0 工程／
+`C193`／`C363`）实测仍挡着。`ensure` 与 `fs` 服务、`working-directory` 消息源、
+`set` 业务实现、`SessionRecord`／`sessionCreations`／`followup`、`subagents` 服务本体、
+`N016` 余 6 handler、`transport.spec.ts` 余 2 形状差；**行数口径 ≠ 验收通过率**。
+
+- **下轮选片提示（仍需用户给方向或授权）**：本片是纯判据片，没有消耗架构决策余量。
+  `cancel.spec.ts` 的 `:119` 四档取消原因与 `loop.spec.ts:775`／`:904` 两档
+  runtime-context 属性组合仍可做「只判一档」候选，但都需先写探针量本仓生产面；
+  `src` 0 改动的纯判据片余量已接近耗尽 ⇒ 更稳妥的是用户明确授权
+  `Dsh.Acp` 0 工程／AOT 真发布构建／`C193` B4 argv／`C363` 效果树枚举。
+  ⚠️ 若都不授权，请直接给出新的方向，不要再按过时清单空转。不要回 inbox／`C239`／`C251`，
+  不要硬接 `sessionCreations`／`ensure`／`SessionRecord`／`SubagentStopReason`／
+  `messageId`／`sessions.clear`／`subagents` 服务本体。

@@ -1,7 +1,7 @@
 """§427 定向变异：证明乱序结算下的模型序判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按**原始行尾**还原 /
-跑整个 `Dsh.AgentLoop.Tests.exe`（541 条）/ `[FAIL]` 未映射全名计入 `extra` /
+跑整个 `Dsh.AgentLoop.Tests.exe`（544 条）/ `[FAIL]` 未映射全名计入 `extra` /
 每轮双跑 exe 取红单交集（§252）+ 一次 TIMEOUT 自愈重跑（§261）。
 
 ⚠️ 只改两个生产文件：`ToolCallScheduler.cs`（提交循环）与 `ToolRuntime.cs`（策略瀑布）。
@@ -212,7 +212,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 541" in restore_output
+        and "Total: 544" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

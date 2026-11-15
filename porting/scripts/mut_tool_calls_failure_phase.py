@@ -1,7 +1,7 @@
 """§424 定向变异：证明 `it.each` 三档失败相位判据各自能红。
 
 同套纪律：锚点唯一 / `--no-incremental` / `finally` 按原始字节还原 /
-显式 LF 读写 / 跑整个 `Dsh.AgentLoop.Tests.exe`（541 条）/
+显式 LF 读写 / 跑整个 `Dsh.AgentLoop.Tests.exe`（544 条）/
 `[FAIL]` 未映射全名计入 `extra` / 每轮双跑 exe 取红单交集（§252）
 + 一次 TIMEOUT 自愈重跑（§261）。
 
@@ -286,7 +286,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 541" in restore_output
+        and "Total: 544" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 
