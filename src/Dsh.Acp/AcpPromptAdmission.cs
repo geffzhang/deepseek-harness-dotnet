@@ -26,11 +26,32 @@ public sealed class AcpContentException : Exception
         Kind = kind;
     }
 
+    /// <summary>构造一条带因果链的稳定协议面失败（上游 <c>ErrorOptions { cause }</c>）。</summary>
+    /// <param name="message">不含原始字节或宿主机路径的原因。</param>
+    /// <param name="kind">请求失败分类。</param>
+    /// <param name="innerException">底层存储异常，留给诊断链。</param>
+    public AcpContentException(
+        string message,
+        AcpContentFailureKind kind,
+        Exception innerException)
+        : base(message, innerException)
+    {
+        Kind = kind;
+    }
+
     /// <summary>协议处理器据此选择 invalid params 还是 internal failure。</summary>
     public AcpContentFailureKind Kind { get; }
 }
 
-/// <summary>一条 ACP prompt 的 wire 内容块（上游 ACP <c>ContentBlock</c> 封闭联合）。</summary>
+/// <summary>
+/// 一条 ACP wire 内容块（上游 ACP <c>ContentBlock</c> 封闭联合）。
+/// </summary>
+/// <remarks>
+/// 上游 prompt 输入（<c>admitAcpPrompt</c>）与 assistant 输出
+/// （<c>assistantBlockToAcp</c>）用的是**同一个** <c>AcpContentBlock</c> 类型，
+/// 所以 §436 的 <c>AcpAssistantContent.AssistantBlockToAcpAsync</c> 直接复用这个
+/// 联合返回 <c>AcpTextPromptBlock</c>／<c>AcpImagePromptBlock</c>，不另造 DTO。
+/// </remarks>
 public abstract record AcpPromptBlock;
 
 /// <summary>可见文本块。</summary>

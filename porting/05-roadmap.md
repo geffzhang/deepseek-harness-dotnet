@@ -49545,3 +49545,51 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 
 - **下轮选片提示**：`content.ts::assistantBlockToAcp` 的 `readImage` 投影是下一段主推荐（`content.spec.ts:208-231`：空文本／非空文本／reasoning 三档、store 缺席 internal、`readImage` 失败 internal 且逐字消息、成功档 base64＋mimeType 逐位；开工前按 §198 逐格量哪些能改钉等价后果、不必硬接真服务）；次选 `model-control.ts` 的 `AcpModelControl` 配置映射（`model-control.spec.ts` 5 条 `it`、需 `installModelSelection`）。`index.ts`／`session.ts` 是方法表本体 ⇒ 留后。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §436 `assistantBlockToAcp`：`readImage` 投影
+
+按 §435 尾主推荐收 `content.spec.ts:208-231` 第 7 条 `it`。本片零新建工程、`src` 只加一个文件并给 `AcpPromptAdmission.cs` 补一个带因果链的构造重载。`content.ts` 七条 `it` 至此逐片收完。
+
+### ① 探针与判重：输出面方向相反才判成独立格
+
+逐格量输入面：空 text → undefined、非空 text → wire text、reasoning → undefined、image + store 缺席 → internal、readImage 失败 → internal 且逐字消息、成功档 → `data: 'AQ=='`, `mimeType: 'image/png'`。上游 `types.ts` 的 `StoredImageAttachment { ref, data }` 与 `index.ts::readImage(ref, signal?)` 一并量到：`assistantBlockToAcp` 用的是 **读回的** `stored.ref.mediaType`，不是入参 `block.attachment`；且调用时不传 `signal`。
+扫全仓 `test/`／`src/` 确认 `readImage` 投影零引用。⚠️ §432 `AcpUpdates.AssistantUpdates` 虽内联了 text／reasoning 过滤，但那是 `AcpSessionUpdate` 输出面，且 **reasoning 方向相反**（非空 reasoning 发 thought chunk，本片一律 undefined）⇒ 按 §198 是独立观察点，但同一条过滤规则不虚增报数；canonical base64 的**解码**已由 §394 `SdkPromptContent` 判过（`N017`），本片是**编码**方向、不重复报数。
+临时 `_Probe436.cs` 四条只读探针实测：`Convert.ToBase64String([1]) == 'AQ=='`，四个 `ImageMediaType.ToWire()` 字面量逐字；`AcpTextPromptBlock`／`AcpImagePromptBlock` 逐值相等可作 wire oracle；`Exception(message, inner)` 保留 `InnerException`；六种真 core 块都能构造。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Acp/AcpAssistantContent.cs`：`AcpStoredImage`（读回 ref ＋字节）、`AcpDeliveryServices`（`StoreMounted` ＋ 始终在场的 `ReadImage` 委托）、`AssistantBlockToAcpAsync` 全链。顺序与上游逐行对齐：非空 text 直接返回 wire text；非 image 块一律 `null`；image 才查服务门；读失败包 internal 且带因果链；成功档把读回字节编码成 canonical base64、把读回 ref 的媒体类型写进 `mimeType`。
+⚠️ 形状差按 §198 改钉等价后果、不新增号：`ErrorOptions { cause }` → `Exception.InnerException`（判据用 `Assert.Same` 钉原始异常身份）；`Uint8Array` → `byte[]`；`Buffer.from(data).toString('base64')` → `Convert.ToBase64String`；`stored.ref.mediaType` 的字面量由 `ImageMediaTypes.ToWire()` 给出；`readImage` 的可选 signal 在本入口不传，本仓委托同样不带取消参数。返回值**复用** §434 的 `AcpPromptBlock` 封闭联合——上游 prompt 输入与 assistant 输出本就是同一个 `AcpContentBlock` 类型，不另造 DTO；给 `AcpContentException` 补一个带 `innerException` 的构造重载承载因果链。
+⚠️ `C068` 仍是 `gap`、附件存储无生产消费者 ⇒ 沿用 §433／§435 的显式布尔位＋始终在场委托，放开门的变异得到「委托真的被调用」而不是空引用崩溃。
+
+### ③ 判据 4 条（28 → 32）
+
+新建 `test/Dsh.Acp.Tests/AcpAssistantContentTests.cs`：`ProjectsOnlyNonEmptyVisibleTextAndNeverTouchesTheStore`（空串／hello／空白串／reasoning／file／tool-call 六档，服务逐档零调用，末尾 image 成功正对照）、`RequiresAMountedStoreBeforeReadingAssistantImages`（服务整体缺席／布尔位缺席两档＋逐字消息＋零调用＋挂上 store 的正对照）、`ReadFailuresBecomeInternalWithTheExactProtocolMessage`（结构化附件错误／普通异常两档＋逐字消息＋`Assert.Same` cause＋精确 ref 逐值＋成功正对照）、`DeliversVerifiedBytesAndTheReadBackMediaType`（入参 gif／读回 jpeg 的错位档、四个光栅字面量逐位）。
+⚠️ 空白文本档特意钉**不是 Trim 语义**（上游只判 `length === 0`），与 §434 的空白 prompt `Trim()` 门方向相反；每条拒绝档都在同一夹具上换成成功委托再发一次，确认真能读回并投影。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_assistant.py` **12 条**：M1/M2/M3 打 text 三档与非 image 块的 undefined 门、M4/M5/M6 打 store 门、M7/M8/M9 打读失败 internal 的逐字消息／cause 链／catch 范围、M10/M11/M12 打成功档的读回 mediaType 与读回字节。定稿 `RED=12 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 32/0/0。
+⚠️ M8 首版直接删掉三参构造的 `error` 触发 **CS0168**（catch 变量未使用、警告即错误），按 §432 M3 同款改为「保留变量使用、只把 `InnerException` 换成派生物」，只钉因果链身份、比加 `_` 诚实且更窄。不做进变异表的分支：canonical base64 解码（§394 已判）、§432 的 text 过滤（输出面不同、不重复报数）。
+既有 `mut_acp_codec.py`／`mut_acp_mcp.py`／`mut_acp_updates.py`／`mut_acp_content.py`／`mut_acp_prompt.py`／`mut_acp_image.py` 还原基线 28 → **32** 对齐并各复跑全绿（新判据不调用它们的被测路径，零 collateral）。
+
+### ⑤ 第 290 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-290b.log` 干净单遍（52 行）、**50** 工程 **`6360`** / 5 / 0（总 **`6365`**），与第 289 次逐格 **`changed count 1`**（`Dsh.Acp.Tests` 28 → 32），其余 49 格逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致。
+⚠️ §252 偶发族：`dsh-tests-290.log` 被环境重跑成 104 行（首遍全绿、次遍 `Dsh.AgentLoop.Tests` 偶发红 1）；该格在 §435 已单跑 10 次取证（8 绿 2 红、红名恒为 `UnrenderableFailureSettlementTests.ADurableFailureKeepsItsFactsWhenTheErrorChainIsUnrenderable`）⇒ 不重复 A/B、不归因、不改判据、不收窄 `expected`，两份日志保留，另取 `290b` 干净单遍作正式读数。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved`）；`N008` 追加【§436 复核】、status 不改、零新增差异号；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `32 | 0` 行与第 290 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **方向相反才判成独立格**：§432 reasoning 发 thought chunk、本片 undefined，
+   同一过滤规则在新输出面上仍是独立观察点，但按 §198 不虚增报数。
+② **上游取的是读回的 ref**：`stored.ref.mediaType` 与入参 ref 故意错位，
+   比照抄 spec 里两者相同的夹具更有牙齿。
+③ **cause 链要钉身份**：`ErrorOptions { cause }` 的等价物是
+   `InnerException`，`Assert.Same` 比「非空」更能挡住派生包装。
+④ **删 catch 变量会撞 CS0168**：警告即错误下要保留变量使用，
+   只改被测后果，别让 BUILD-FAIL 冒充判别性证据。
+⑤ **wire 类型双向复用**：上游 prompt 输入与 assistant 输出是同一个联合，
+   本仓直接复用 `AcpPromptBlock`，不另造输出 DTO。
+
+- **下轮选片提示**：`content.ts` 七条 `it` 已逐片收完 ⇒ `model-control.ts` 的 `AcpModelControl` 配置映射升为**主推荐**（237 行、`model-control.spec.ts` 5 条 `it`：缺席路由表示与值类型校验、合成未列出的当前路由与 reasoning 描述、目录暂不可用仍保留已选路由、拒绝未广告的 effort 并接受后续合法变更、provider 自有默认；需 `installModelSelection`／`LlmRuntime`／`SessionConfigOption`，开工前逐格量哪些能按 §198 改钉等价后果、不必硬接真 Agent scope）。`index.ts`（540 行）／`session.ts`（566 行）是方法表本体，需四个依赖包叠加 ⇒ 仍留后；`dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 仍未移植。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接。
+
