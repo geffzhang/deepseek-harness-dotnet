@@ -81,7 +81,7 @@ CHOICES_GATE = (
     "            }\n"
     "\n"
     "            await ResolveSelectionAsync(selected);\n"
-    "            Selected = selected;\n"
+    "            _selected = selected;\n"
 )
 CHOICES_GATE_INVERTED = (
     "            if (state.Choices.TryGetValue(text, out var selected))\n"
@@ -90,12 +90,12 @@ CHOICES_GATE_INVERTED = (
     "            }\n"
     "\n"
     "            await ResolveSelectionAsync(selected!);\n"
-    "            Selected = selected!;\n"
+    "            _selected = selected!;\n"
 )
 
 MODEL_COMMIT = (
     "            await ResolveSelectionAsync(selected);\n"
-    "            Selected = selected;\n"
+    "            _selected = selected;\n"
 )
 MODEL_COMMIT_SKIPPED = "            await ResolveSelectionAsync(selected);\n"
 
@@ -121,14 +121,14 @@ EFFORT_ASSIGN_DROPPED = "                ReasoningEffort = null,\n"
 # ⚠️ 首版只锚到 `Model = current.Model,` 就把尾部的对象初始化式留下了
 # ⇒ BUILD-FAIL。整段锚定才能安全换成「不提交 resolved 选择」。
 SELECTION_COMMIT = (
-    "            Selected = await ResolveSelectionAsync(new ModelSelection\n"
+    "            _selected = await ResolveSelectionAsync(new ModelSelection\n"
     "            {\n"
     "                Provider = current.Provider,\n"
     "                Model = current.Model,\n"
     "                ReasoningEffort = providerDefault ? null : new ReasoningEffortId(text),\n"
     "            });\n"
 )
-SELECTION_COMMIT_SKIPPED = "            Selected = current;\n"
+SELECTION_COMMIT_SKIPPED = "            _selected = current;\n"
 
 TAIL_RECOVERY = (
     "        _tail = result.ContinueWith(\n"
@@ -275,7 +275,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 42" in restore_output
+        and "Total: 47" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

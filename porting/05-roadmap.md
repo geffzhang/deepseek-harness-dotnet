@@ -49686,3 +49686,48 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 
 - **下轮选片提示**：`model-control.ts` 余下的 **`pinTurn`／`releaseTurn`** turn 覆盖与 **`install()`** 是主推荐（`ModelSelectionInstaller.Install` 已在场，需逐格量 turn 优先级、只释放精确完成回合、与 Agent scope 的接缝；开工前按 §198 判重、不必硬接真 Agent ctx）；次选 `index.ts`（540 行）／`session.ts`（566 行）方法表本体的只读输入面探针（需四个依赖包叠加，仍不宜一次吞下）。`content.ts`／`mcp.ts`／`updates.ts` 余账、`dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 仍未移植。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接。
 
+
+## §439 `model-control.ts` 的 `pinTurn`／`releaseTurn` 回合覆盖
+
+按 §438 尾主推荐量 `pinTurn`／`releaseTurn`。本片零新建工程、`src` 只改 `AcpModelControl.cs`、`test` 只加一个判据文件。`model-control.ts` 至此除 `install()`（零判据留白）外全部收完。
+
+### ① 探针与判重：getter 语义与零判据的薄包装
+
+逐格量输入面：`pinTurn(turn, selection)` 存 `{ turn, selection: {...selection} }`；`releaseTurn(turn)` 只在 `turnSelection?.turn === turn` 时清空；构造里的 `getCurrent = () => this.turnSelection?.selection ?? this.selected` 把「回合覆盖优先于 selected」写进 `selection.current` 的 **getter**；`setCurrent(value)` 只写 `this.selected`。`snapshot()`／`state()`／`set()` 都读 `this.selected`，不受覆盖影响。
+扫全仓确认 `PinTurn`／`ReleaseTurn`／`TurnSelection` 零引用。⚠️ **上游 spec 对 `install()` 零判据**（5 条 `it` 一次都不调），按 §198「判据零判据的薄包装落了也是孤岛」本片不落 `install()`，不提供方法、不假装成功。
+⚠️ **形状差**：本仓 `Dsh.AgentLoop.ModelSelectionRef.Current` 是自动属性、无法注入 getter 逻辑 ⇒ `Selection` 收成委托视图 `AcpSelectionView`，两个委托由控制器闭包提供同一语义（临时 `_Probe439.cs` 两条只读探针实测：委托 getter 看到最新字段状态、setter 写 selected、release 后回 selected；`with` 副本与调用方脱钩）。将来落 `install()` 时再在视图与 `ModelSelectionRef` 之间做适配。
+
+### ② 落码与形状差（不新增号）
+
+`AcpModelControl` 加 `_selected` 字段与 `_turnSelection` 字段，`Selected` 属性删除（读写点全部改为显式 `_selected`）；`PinTurn` 存 `new AcpPinnedTurn(turn, selection with { })`、`ReleaseTurn` 只在回合号精确匹配时清空；`Snapshot()`／`StateAsync()`／`SetCoreAsync()` 读 `_selected`。新增顶层 record `AcpPinnedTurn`。⚠️ 上下游差异如实登记：视图的 `Assembled`（上游 `assembled: undefined`）本仓不落；可选 `signal` 仍留后。
+
+### ③ 判据 5 条（42 → 47）
+
+新建 `test/Dsh.Acp.Tests/AcpTurnOverrideTests.cs`：`PinningATurnOverridesTheConsumedRouteUntilItsExactRelease`（pin 覆盖、release(2) 不释放、release(3) 释放、再 release(3) 空操作）、`SnapshotAndOptionsStayOnTheSelectedRouteWhileATurnIsPinned`（覆盖期间两条读点仍按 selected）、`ThePinnedRouteIsADetachedCopyOfTheInput`、`RepeatedPinsReplaceTheEarlierTurnOverride`（早回合的 release 不再匹配）、`WritingTheConsumedRouteUpdatesTheSelectedState`（外部写落到 selected，覆盖在钉住期间仍优先、释放后回到刚写进的路由）。每条「不匹配不释放」都配「精确释放」正对照。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_turn.py` 9 条：M1 打 pin 的回合号、M2/M3 打 release 的精确回合门与清空、M4 打 pin 赋值、M5/M7/M8 打对外读点与 selected 的边界、M6 打视图 setter 同步、M9 打重复 pin 的替换语义。定稿 `RED=9 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 47/0/0。
+⚠️ **首轮「存引用而非副本」按实测 GREEN 并删除**：上游 `{ ...selection }` 副本防的是「调用方随后改写入参对象」，而本仓 `ModelSelection` 是不可变 record、`with` 产生新实例 ⇒ 副本与引用在 C# 观察面上无任何落差，按 §198「变异挑的东西本来就观测不到」不造无牙齿变异、落进账本而非变异表。
+⚠️ 三处真实连带按 §198 如实补 `expected`：M1（pin 回合号）／M3（release 不清空）／M4（pin 不赋值）让五格共享读点全红；M5（snapshot 别名）只有 §437 的 `NotSame` 才红（T171 用逐值 `Equal` 不红）；M6（视图 setter 死掉）连带 §437 判据 1 与 §438 判据 1 的正对照。
+既有九部 ACP 变异脚本还原基线 42 → **47** 对齐并各复跑全绿；`mut_acp_model.py`／`mut_acp_set.py` 与本片共用同一生产文件，其 `Selected` → `_selected` 锚点随本片重构改名（幂等修正脚本），九部必须串行运行。
+
+### ⑤ 第 293 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-293.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6375`** / `5` / 0（总 **`6380`**），与第 292 次逐格 **`changed count 3`**（`Dsh.Acp.Tests` 42 → 47）（`Dsh.Boot.AppBoot.Tests` 426/0 → 424/2；`Dsh.HomePaths.Tests` 26/0 → 25/1，两格为环境相关跳过档、账本早有记载、非本片引入），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved`）；`N008` 追加【§439 复核】、status 不改、零新增差异号；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `47 | 0` 行与第 293 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **不可变 record 上「防改写副本」没有观察后果**：上游 TS 的可变
+   对象差异到 C# 测不到，别硬造变异，如实落账。
+② **spec 零判据的薄包装不落**：`install()` 是类型面孤岛，
+   等有判据的片再落。
+③ **自动属性无法注入 getter**：委托视图是 `ModelSelectionRef` 的
+   等价形状差，语义由闭包提供。
+④ **重构共享生产文件要幂等改名锚点**：`Selected` → `_selected`
+   波及两部共用脚本，九部必须串行。
+⑤ **判据的观察面决定变异落点**：snapshot 别名只被引用身份断言
+   （`NotSame`）约束，逐值 `Equal` 测不到。
+
+- **下轮选片提示**：`model-control.ts` 已收完（`pinTurn`／`releaseTurn` 落地、`install()` 零判据留白）⇒ ACP 面仅剩 **`index.ts`（540 行）／`session.ts`（566 行）方法表本体**两个大格。它们需要四个依赖包叠加（cordis／agent／mcp-client／token-meter），按 §198「每片先量输入面」先做**只读输入面探针**、量哪一段能独立落码（例如 `session.ts` 的某个纯投影函数或 `index.ts` 的装配顺序常量），仍不宜一次吞下；次选 `content.ts`／`mcp.ts`／`updates.ts` 余账逐格复核（可能已被 §432–§436 判过）。`dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 仍未移植。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+

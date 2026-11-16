@@ -47,10 +47,10 @@ FAIL_RE = re.compile(r"^\s+(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 UNSTABLE: set[str] = set()
 
 SNAPSHOT_DETACHED = (
-    "    public ModelSelection? Snapshot() => Selected is null ? null : Selected with { };\n"
+    "    public ModelSelection? Snapshot() => _selected is null ? null : _selected with { };\n"
 )
 SNAPSHOT_ALIAS = (
-    "    public ModelSelection? Snapshot() => Selected is null ? null : Selected;\n"
+    "    public ModelSelection? Snapshot() => _selected is null ? null : _selected;\n"
 )
 
 QUOTE_ENCODER = "            value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString() + \"\\\"\";\n"
@@ -249,7 +249,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 42" in restore_output
+        and "Total: 47" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

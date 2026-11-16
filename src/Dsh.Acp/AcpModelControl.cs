@@ -137,11 +137,44 @@ public sealed record AcpModelCatalog(
 /// §433/§435 是 content 准入，均非同一观察点。
 /// </para>
 /// </remarks>
+/// <summary>一条回合级路由覆盖（上游 <c>turnSelection: { turn, selection }</c>）。</summary>
+/// <param name="Turn">被钉住的 Agent 回合。</param>
+/// <param name="Selection">该回合每次装配要用的精确路由副本。</param>
+public sealed record AcpPinnedTurn(int Turn, ModelSelection Selection);
+
+/// <summary>
+/// 控制器对外暴露的可变选择视图（上游 <c>selection</c> 对象：
+/// <c>get current()</c> 返回回合覆盖 ?? selected，<c>set current()</c> 写 selected）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>⚠️ 形状差按 §198 改钉等价后果、不新增号：</b> 本仓
+/// <c>Dsh.AgentLoop.ModelSelectionRef.Current</c> 是自动属性、无法注入 getter
+/// 逻辑；上游把「回合覆盖优先于 selected」写进 <c>selection.current</c> 的
+/// getter ⇒ 本仓收成两个委托（<c>Func&lt;ModelSelection?&gt;</c>／
+/// <c>Action&lt;ModelSelection?&gt;</c>），由控制器闭包提供语义。
+/// 将来落 <c>install()</c> 时再在视图与 <c>ModelSelectionRef</c> 之间做适配。
+/// </para>
+/// </remarks>
+public sealed class AcpSelectionView(
+    Func<ModelSelection?> getCurrent,
+    Action<ModelSelection?> setCurrent)
+{
+    /// <summary>下一步进装配要用的选择：回合覆盖优先，其次才是 selected。</summary>
+    public ModelSelection? Current
+    {
+        get => getCurrent();
+        set => setCurrent(value);
+    }
+}
+
 public sealed class AcpModelControl
 {
     private readonly AcpModelCatalog _catalog;
     private bool _hasResolvedState;
     private Task _tail = Task.CompletedTask;
+    private ModelSelection? _selected;
+    private AcpPinnedTurn? _turnSelection;
 
     /// <summary>构造一份配置控制器。</summary>
     /// <param name="catalog">LLM 目录入口。</param>
@@ -150,21 +183,40 @@ public sealed class AcpModelControl
     {
         ArgumentNullException.ThrowIfNull(catalog);
         _catalog = catalog;
-        Selection = new ModelSelectionRef { Current = initial };
+        _selected = initial;
+        Selection = new AcpSelectionView(
+            () => _turnSelection?.Selection ?? _selected,
+            value => _selected = value);
     }
 
-    /// <summary>供 Agent 请求装配消费的可变选择引用（上游 <c>selection</c>）。</summary>
-    public ModelSelectionRef Selection { get; }
+    /// <summary>供 Agent 请求装配消费的可变选择视图（上游 <c>selection</c>）。</summary>
+    public AcpSelectionView Selection { get; }
 
-    private ModelSelection? Selected
+    /// <summary>
+    /// 把一条回合路由钉在当前覆盖上，直到精确完成回合被释放
+    /// （上游 <c>pinTurn(turn, selection)</c>；存的是副本）。
+    /// </summary>
+    /// <param name="turn">被钉住的 Agent 回合。</param>
+    /// <param name="selection">精确的 prompt 准入路由。</param>
+    public void PinTurn(int turn, ModelSelection selection)
     {
-        get => Selection.Current;
-        set => Selection.Current = value;
+        ArgumentNullException.ThrowIfNull(selection);
+        _turnSelection = new AcpPinnedTurn(turn, selection with { });
+    }
+
+    /// <summary>只释放精确完成回合的路由覆盖（上游 <c>releaseTurn(turn)</c>）。</summary>
+    /// <param name="turn">完成的 Agent 回合。</param>
+    public void ReleaseTurn(int turn)
+    {
+        if (_turnSelection?.Turn == turn)
+        {
+            _turnSelection = null;
+        }
     }
 
     /// <summary>取一份与内部状态脱钩的选择副本；无路由时返回 <see langword="null"/>。</summary>
     /// <returns>独立的 <see cref="ModelSelection"/> 副本。</returns>
-    public ModelSelection? Snapshot() => Selected is null ? null : Selected with { };
+    public ModelSelection? Snapshot() => _selected is null ? null : _selected with { };
 
     /// <summary>投影当前全部标准配置选项。</summary>
     /// <returns>model 选项，以及精确路由声明了推理强度时的 reasoning 选项。</returns>
@@ -191,7 +243,7 @@ public sealed class AcpModelControl
             throw new AcpModelConfigException($"{configId} requires a select value");
         }
 
-        var current = Selected;
+        var current = _selected;
         if (current is null)
         {
             throw new AcpModelConfigException("this session has no model selection");
@@ -206,7 +258,7 @@ public sealed class AcpModelControl
             }
 
             await ResolveSelectionAsync(selected);
-            Selected = selected;
+            _selected = selected;
         }
         else if (configId == ReasoningConfigId)
         {
@@ -221,7 +273,7 @@ public sealed class AcpModelControl
                     $"unknown reasoning effort for {current.Provider}/{current.Model}: {text}");
             }
 
-            Selected = await ResolveSelectionAsync(new ModelSelection
+            _selected = await ResolveSelectionAsync(new ModelSelection
             {
                 Provider = current.Provider,
                 Model = current.Model,
@@ -254,7 +306,7 @@ public sealed class AcpModelControl
 
     private async Task<AcpConfigState> StateAsync()
     {
-        var selected = Selected;
+        var selected = _selected;
         if (selected is null)
         {
             return new AcpConfigState([], []);
