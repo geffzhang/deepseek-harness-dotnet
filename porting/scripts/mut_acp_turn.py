@@ -47,6 +47,13 @@ TESTS = {
     "T172": "AcpTurnOverrideTests.ThePinnedRouteIsADetachedCopyOfTheInput",
     "T173": "AcpTurnOverrideTests.RepeatedPinsReplaceTheEarlierTurnOverride",
     "T174": "AcpTurnOverrideTests.WritingTheConsumedRouteUpdatesTheSelectedState",
+    "T175": "AcpSessionListTests.RejectsEveryMalformedDecodedListCursor",
+    "T176": "AcpSessionListTests.RejectsInvalidAndNonCanonicalCursorEncodings",
+    "T177": "AcpSessionListTests.RejectsACreatedAtOutsideTheSafeIntegerRange",
+    "T178": "AcpSessionListTests.PaginatesResumableSessionsWithAnOpaqueDeterministicCursor",
+    "T179": "AcpSessionListTests.OrdersNewestFirstAndBreaksTiesBySessionId",
+    "T180": "AcpSessionListTests.RequiresOneAbsolutePrimaryWorkspace",
+    "T181": "AcpSessionListTests.ResolvesOnlyPositivePageSizes",
 }
 BY_FULL = {"Dsh.Acp.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -220,7 +227,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 47" in restore_output
+        and "Total: 54" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

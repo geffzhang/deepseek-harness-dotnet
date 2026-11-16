@@ -49731,3 +49731,52 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 
 - **下轮选片提示**：`model-control.ts` 已收完（`pinTurn`／`releaseTurn` 落地、`install()` 零判据留白）⇒ ACP 面仅剩 **`index.ts`（540 行）／`session.ts`（566 行）方法表本体**两个大格。它们需要四个依赖包叠加（cordis／agent／mcp-client／token-meter），按 §198「每片先量输入面」先做**只读输入面探针**、量哪一段能独立落码（例如 `session.ts` 的某个纯投影函数或 `index.ts` 的装配顺序常量），仍不宜一次吞下；次选 `content.ts`／`mcp.ts`／`updates.ts` 余账逐格复核（可能已被 §432–§436 判过）。`dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 仍未移植。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §440 `index.ts` 尾部的会话列表游标／排序／workspace 校验面
+
+按 §439 尾主推荐量 `index.ts`／`session.ts` 两个大格。本片零新建工程、`src` 只加一个文件、`test` 只加一个判据文件。`index.ts` 主体是完整 JSON-RPC 桥，`session.ts` 主体是 `AcpSession` 类。
+
+### ① 探针与判重：两个大格的输入面
+
+逐格量输入面：`index.ts`（540 行）的 `apply()` 是完整桥本体（cordis 事件接线、stdio 传输、八个方法处理器）；`session.ts`（566 行）的 `AcpSession` 类同样依赖 `ctx.agents`／`ctx.sessions`／`ctx.get('subagents')`。两者都需要 cordis／agent／mcp-client／token-meter 四个包叠加，**不宜一次吞下**。
+但两文件**尾部**那组纯函数零依赖：游标编解码、排序键比较、workspace 校验。它们各有独立观察面（上游 `bridge.spec.ts` 第 348／406／419／950 条 `it`），本片只落这一段，桥本体与 `AcpSession` 类**不提供方法、不假装成功**。
+
+扫全仓确认 `SessionListCursor`／`nextCursor`／`base64url`／`additionalDirectories` 零引用；`Dsh.Cordis` 与 `Dsh.Session.Persistence` 里的 `cursor` 是事件序号游标，不是同一观察点；§432–§439 的 ACP 面（update 投影／content 准入／图片持久化／model 配置投影）均非同一观察点。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Acp/AcpSessionList.cs`：`AcpSessionListCursor`／`AcpListedSession` 两个记录；静态类 `AcpSessionList` 带 `ResolvePageSize`／`DecodeCursor`／`EncodeCursor`／`Sort`／`IsAfterCursor`／`Paginate`／`ValidateWorkspace`／`CompareSessionIds`。
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① 上游游标是 `base64url(JSON.stringify([createdAt, sessionId]))`，解码要求**规范形态**（重编码后必须逐字相同）；本仓用 `Utf8JsonWriter` ＋ `Convert.ToBase64String` 的 URL-safe 字母表实现同一语义；
+② `createdAt` 从 JS `number`（安全整数）落到 `long`，上界取 `MaxSafeInteger`＝2^53−1，小数与非整数一律拒；
+③ `Buffer.compare`（UTF-8 字节序）落到 `StringComparer.Ordinal`——ASCII 会话 id 完全一致，增补平面有差异，本片只钉 ASCII 可观察面；
+④ 上游可选 `signal` 与 `sameDirectory`（需真实路径实体的 realpath 语义、无纯函数等价面）仍留后、不冒充等价；
+⑤ 上游 `bridge.spec.ts:373` 那条「过滤不可恢复的持久化头与规范化缺失的工作目录」依赖桥本体的会话注册表与持久化头，**不是纯函数面** ⇒ 本片不落。
+
+### ③ 判据 7 条（47 → 54）
+
+新建 `test/Dsh.Acp.Tests/AcpSessionListTests.cs`：`RejectsEveryMalformedDecodedListCursor`（上游 `it.each` 五档：`null`／`[]`／非数字首项／负数／空 id，各档命中不同分支）、`RejectsInvalidAndNonCanonicalCursorEncodings`（非法字母表＋非规范编码）、`RejectsACreatedAtOutsideTheSafeIntegerRange`、`PaginatesResumableSessionsWithAnOpaqueDeterministicCursor`、`OrdersNewestFirstAndBreaksTiesBySessionId`、`RequiresOneAbsolutePrimaryWorkspace`、`ResolvesOnlyPositivePageSizes`。
+⚠️ 否定断言必配成功路径正对照：五档畸形游标每一档都配「同形状的合法游标真能解码」；非规范编码配「规范编码真能解码」；workspace 拒绝档配「空额外目录真能放行」；页大小拒绝档配「正整数真能解析」。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_session_list.py` 14 条：M1–M6 打游标六道解码门（字母表、数组形状、负数、安全整数上界、空 id、规范形态）、M7–M10 打排序方向／同刻次序／续接方向／同刻续接档、M11/M12 打分页条数与下一页游标取项、M13–M15 打 workspace 绝对路径门／额外目录门／页大小门。定稿 `RED=14 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 54/0/0。
+既有十部 ACP 变异脚本还原基线 47 → **54** 对齐并各复跑全绿；本片与 `mut_acp_turn.py`／`mut_acp_model.py`／`mut_acp_set.py` 共用 `Dsh.Acp` 工程（不是同一生产文件，但 build 会互相踩）⇒ 必须串行运行。
+
+### ⑤ 第 294 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-294.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6382`** / `5` / 0（总 **`6387`**），与第 293 次逐格 **`changed count 1`**（`Dsh.Acp.Tests` 47 → 54），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§440 复核】、status 不改、零新增差异号；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `54 | 0` 行与第 294 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **大文件按输入面切格，不按类切格**：`index.ts`／`session.ts` 的主体   依赖四个包，但尾部纯函数段零依赖且有独立判据 ⇒ 先落纯函数段，
+   主体留白不假装成功。
+② **不透明游标的可观察面是「规范形态」**：重编码必须逐字相同，
+   这是上游拒非规范编码的唯一依据，别只测「能解出来」。
+③ **上游的多档 `it.each` 要逐档落到不同分支**：五档畸形游标若
+   共用一个分支，改一处门会同时放过多档，判据就失去分辨力。
+
+- **下轮选片提示**：ACP 面本片后又少一格，剩余待落的是 `index.ts` **桥本体**（`apply()`：八个方法处理器 ＋ cordis 事件接线 ＋ stdio 传输）与 `session.ts` 的 **`AcpSession` 类**（prompt 准入／回合结算／取消／teardown）。这两格都需要 cordis／agent／session-persistence 叠加，**必须先量输入面**：看 `Dsh.Cordis` 的事件服务能否支撑 `ctx.on("session/event")` 这类订阅、`Dsh.AgentLoop` 的 `Agent` 是否已有 `followup`／`cancel`／`whenIdle`／`status` 这四个入口、`ctx.agents.create`／`resume` 是否已有等价物；缺哪个就只落能落的那半边，不硬接。另可先做 **`session.ts` 的 `selectionFor`**（恢复日志里的路由，上游 `bridge.spec.ts:302`／`:317` 两条判据）：它只依赖 `Session.RequestHeader()`（本仓已在场）与 `EpochHeader.AdapterDefaults`，**零新增依赖**，是 ACP 面下一个可独立落的纯函数格。再往后 `dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 仍未移植。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
