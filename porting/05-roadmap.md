@@ -49780,3 +49780,57 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：ACP 面本片后又少一格，剩余待落的是 `index.ts` **桥本体**（`apply()`：八个方法处理器 ＋ cordis 事件接线 ＋ stdio 传输）与 `session.ts` 的 **`AcpSession` 类**（prompt 准入／回合结算／取消／teardown）。这两格都需要 cordis／agent／session-persistence 叠加，**必须先量输入面**：看 `Dsh.Cordis` 的事件服务能否支撑 `ctx.on("session/event")` 这类订阅、`Dsh.AgentLoop` 的 `Agent` 是否已有 `followup`／`cancel`／`whenIdle`／`status` 这四个入口、`ctx.agents.create`／`resume` 是否已有等价物；缺哪个就只落能落的那半边，不硬接。另可先做 **`session.ts` 的 `selectionFor`**（恢复日志里的路由，上游 `bridge.spec.ts:302`／`:317` 两条判据）：它只依赖 `Session.RequestHeader()`（本仓已在场）与 `EpochHeader.AdapterDefaults`，**零新增依赖**，是 ACP 面下一个可独立落的纯函数格。再往后 `dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 仍未移植。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §441 `session.ts` 的 `selectionFor` 恢复面
+
+按 §440 尾主推荐量 `session.ts`。本片零新建工程、`src` 只加一个文件、`test` 只加一个判据文件。`session.ts` 主体是 `AcpSession` 类。
+
+### ① 探针与判重：`selectionFor` 是零新增依赖的那一格
+
+逐格量输入面：`session.ts`（566 行）的 `AcpSession` 类依赖 `ctx.agents`／`ctx.sessions`／`ctx.get('subagents')`，且要 cordis／agent／mcp-client／token-meter 四个包叠加，**不宜一次吞下**。但 `session.ts:78-92` 的 `selectionFor` 这**一个**纯函数的输入只有：`agent.session.requestHeader()`（本仓 `Session.RequestHeader()` 返回 `EpochHeader?`，已在场）与 `EpochHeader.AdapterDefaults` ⇒ **零新增依赖**。
+
+扫全仓确认 `selectionFor`／`AcpSession`／`fallbackSelection` 零引用；`Dsh.Acp` 里 `ReasoningEffort` 只出现在 `AcpModelControl.cs`——那是「**当前选择**」的配置投影与变更面（§437–§439），本条读的是「**从日志恢复的路由**」，不是同一观察点；§432–§440 的 ACP 面均非同一观察点。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Acp/AcpSessionSelection.cs`：静态类 `AcpSessionSelection`，方法 `Restore(EpochHeader? logged, ModelSelection? fallback)`。三态：
+① 日志里**没有**请求头 ⇒ 整条退回部署配置（连 provider／model 都不从日志取）；
+② 日志里有请求头、且 `config.reasoningEffort` 缺席 ⇒ 恢复 provider／model，**不带**推理强度（让所选模型走它自己的默认行为）；
+③ 日志里的强度是**适配器物化**的（`adapterDefaults.reasoningEffort === true`）⇒ 同样不带——那档强度属于日志里那次调用的适配器默认值，不是用户选的，恢复成「用户选的低档」是编造出一档不存在的选择；
+④ 其余 ⇒ 恢复 provider／model，并把日志里的强度原样带回来。
+
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① 上游 `selectionFor` 的入参是**结构化子集**（只要 `config` 上的 provider／model／reasoningEffort 与 `adapterDefaults.reasoningEffort`），而调用点传的是整个 `agent.session.requestHeader()`；本仓取 `EpochHeader` 全形——其 `Config` 就是 `LlmCallConfig`、`AdapterDefaults` 就是 `LlmCallConfigAdapterDefaults`，字段与上游逐个对应 ⇒ 本仓这条纯函数与上游**观察面完全一致**，不另造 DTO；
+② 上游 `adapterDefaults.reasoningEffort` 的类型是 `{ reasoningEffort?: true }`（值只能是真，`false` 不是合法值）；本仓 `LlmCallConfigAdapterDefaults.ReasoningEffort` 是 `bool`，但语义上仍是「真」或「缺席」（`CanonicalHeader` 会把两项皆假的默认值对象规范化成缺席）⇒ `=== true` 这一门在本仓就是 `AdapterDefaults?.ReasoningEffort == true`；
+③ 上游 `AcpSession` 类（prompt 准入／回合结算／取消／teardown）与 `index.ts` 桥本体仍留后、不冒充等价。
+
+### ③ 判据 7 条（54 → 61）
+
+新建 `test/Dsh.Acp.Tests/AcpSessionSelectionTests.cs`：`FallsBackToTheDeploymentSelectionWhenNoRequestHeaderWasLogged`（上游 `bridge.spec.ts:302`）、`HasNoSelectionWhenNeitherTheLogNorTheDeploymentHasOne`、`RestoresAnExplicitlySelectedReasoningEffort`（上游 `bridge.spec.ts:317`）、`RestoresTheRouteWithoutReasoningEffortWhenTheLogHasNone`、`DropsAnAdapterMaterializedReasoningEffort`、`KeepsTheReasoningEffortWhenOnlyTokenLimitsWereMaterialized`、`RestoresTheLoggedRouteVerbatimWithoutMutatingTheLoggedHeader`。
+⚠️ 否定断言必配成功路径正对照：退回部署配置配「日志里有请求头时取自日志」、丢弃物化强度配「同形状但无物化标记 ⇒ 必须带回来」、日志里没有 effort 配「部署配置的 effort 不得渗入」。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_session_selection.py` 7 条：M1 打「日志缺席 ⇒ 退回部署配置」门、M2 打「两边都没有 ⇒ 没有路由」门、M3/M4 打 provider 与 model 门、M5 打「effort 缺席 ⇒ 不带」门、M6 打「适配器物化 ⇒ 不带」门、M7 打物化判定的方向。定稿 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 61/0/0。
+⚠️ 首轮五条按实测修正并落账：①「把 `if (logged is null)` 换成 `if (false)`」BUILD-FAIL（本工程把警告当错误 ⇒ CS0162 不可达代码 ＋ CS8602 可能空引用）⇒ 换落点为「退回 `null`」；
+②「日志缺席」与「两边都没有」两条的锚点原本相同、互相顶掉 ⇒ 前者锚在 `return fallback;` 一行、后者锚整个 `if` 块；
+③「无脑照抄 `config.ReasoningEffort`」按实测 GREEN（effort 缺席时照抄出来仍是 `null` ⇒ 那个方向本来就观测不到）⇒ 按 §198 换落点为「缺席时从部署配置取」（那正是这条门要防的渗入）；
+④ provider／model 与物化方向两条的期望集按实测补全（真实连带 T185／T186 与 T184／T188）。
+
+既有十一部 ACP 变异脚本还原基线 54 → **61** 对齐并各复跑全绿；本片与 `mut_acp_session_list.py`／`mut_acp_turn.py`／`mut_acp_model.py`／`mut_acp_set.py` 共用 `Dsh.Acp` 工程（不是同一生产文件，但 build 会互相踩）⇒ 必须串行运行。
+
+### ⑤ 第 295 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-295.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6389`** / `5` / 0（总 **`6394`**），与第 294 次逐格 **`changed count 1`**（`Dsh.Acp.Tests` 54 → 61），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§441 复核】、status 不改、零新增差异号；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `61 | 0` 行与第 295 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「零新增依赖」是选片的最强信号**：一个大格里只要有一个函数的输入   全部落在本仓已存在的类型上，它就能单独成片——哪怕同文件的其余部分
+   要四个包叠加。**先按输入面逐个函数量，别按文件／按类切**。
+② **同一个文件里的两个面可能完全不同族**：`AcpModelControl` 读的是   「当前选择」（可变、活路由），`AcpSessionSelection` 读的是「日志里恢复的   路由」（不可变、快照）⇒ 判重要按**观察面**判，不按字段名判。
+③ **「照抄」常常没有可观察后果**：effort 缺席时照抄 `config.ReasoningEffort`    出来仍是 `null` ⇒ 首轮该变异 GREEN ⇒ 按 §198 换落点为   「缺席时从部署配置取」，那才是这条门真正要防的渗入。
+
+- **下轮选片提示**：ACP 面本片后又少一格，剩余待落的是 `index.ts` **桥本体**（`apply()`：八个方法处理器 ＋ cordis 事件接线 ＋ stdio 传输）与 `session.ts` 的 **`AcpSession` 类**（prompt 准入／回合结算／取消／teardown）。这两格都需要 cordis／agent／session-persistence 叠加，**必须先量输入面**：看 `Dsh.Cordis` 的事件服务能否支撑 `ctx.on("session/event")` 这类订阅、`Dsh.AgentLoop` 的 `Agent` 是否已有 `followup`／`cancel`／`whenIdle`／`status` 这四个入口、`ctx.agents.create`／`resume` 是否已有等价物；缺哪个就只落能落的那半边，不硬接。另可先做 `session.ts` 里**同样零新增依赖**的那几段纯函数（按同一把尺子逐个量：输入是否全部落在本仓已有类型上），再往后 `dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 仍未移植。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+

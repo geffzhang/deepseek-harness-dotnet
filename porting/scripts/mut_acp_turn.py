@@ -54,6 +54,13 @@ TESTS = {
     "T179": "AcpSessionListTests.OrdersNewestFirstAndBreaksTiesBySessionId",
     "T180": "AcpSessionListTests.RequiresOneAbsolutePrimaryWorkspace",
     "T181": "AcpSessionListTests.ResolvesOnlyPositivePageSizes",
+    "T182": "AcpSessionSelectionTests.FallsBackToTheDeploymentSelectionWhenNoRequestHeaderWasLogged",
+    "T183": "AcpSessionSelectionTests.HasNoSelectionWhenNeitherTheLogNorTheDeploymentHasOne",
+    "T184": "AcpSessionSelectionTests.RestoresAnExplicitlySelectedReasoningEffort",
+    "T185": "AcpSessionSelectionTests.RestoresTheRouteWithoutReasoningEffortWhenTheLogHasNone",
+    "T186": "AcpSessionSelectionTests.DropsAnAdapterMaterializedReasoningEffort",
+    "T187": "AcpSessionSelectionTests.KeepsTheReasoningEffortWhenOnlyTokenLimitsWereMaterialized",
+    "T188": "AcpSessionSelectionTests.RestoresTheLoggedRouteVerbatimWithoutMutatingTheLoggedHeader",
 }
 BY_FULL = {"Dsh.Acp.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -227,7 +234,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 54" in restore_output
+        and "Total: 61" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 
