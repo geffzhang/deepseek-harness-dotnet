@@ -49834,3 +49834,64 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：ACP 面本片后又少一格，剩余待落的是 `index.ts` **桥本体**（`apply()`：八个方法处理器 ＋ cordis 事件接线 ＋ stdio 传输）与 `session.ts` 的 **`AcpSession` 类**（prompt 准入／回合结算／取消／teardown）。这两格都需要 cordis／agent／session-persistence 叠加，**必须先量输入面**：看 `Dsh.Cordis` 的事件服务能否支撑 `ctx.on("session/event")` 这类订阅、`Dsh.AgentLoop` 的 `Agent` 是否已有 `followup`／`cancel`／`whenIdle`／`status` 这四个入口、`ctx.agents.create`／`resume` 是否已有等价物；缺哪个就只落能落的那半边，不硬接。另可先做 `session.ts` 里**同样零新增依赖**的那几段纯函数（按同一把尺子逐个量：输入是否全部落在本仓已有类型上），再往后 `dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 仍未移植。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §442 ACP 桥的机器权限策略面（`index.ts` 的权限应答映射）
+
+按 §441 尾主推荐量 `session.ts`（566 行）与 `index.ts`（540 行）里**剩余**的函数。本片零新建工程、`src` 只加一个文件、`test` 只加一个判据文件。
+
+### ① 探针与判重：哪一个格零新增依赖
+
+§441 沉淀的尺子是「零新增依赖」。本片**逐个函数**量两个大格里剩下的函数：
+
+| 候选 | 输入面 | 零新增依赖 | 上游直接判据 | 结论 |
+|---|---|---|---|---|
+| `AcpSession` 类本体 | cordis＋agent＋mcp-client＋token-meter 四包叠加 | ✗ | 有 | 缺依赖，须先补 |
+| `index.ts` 桥本体（八方法＋stdio） | JSON-RPC SDK＋cordis 事件接线 | ✗ | 有 | 缺依赖 |
+| `sameDirectory` | `string?`＋`string` | ✓ | **无**（只能经 `resumeSession` 间接覆盖） | ⚠️ 物理身份半边本机造不出符号链接 ⇒ 判据无牙齿 |
+| `agentOptions`／`initialSelection` | `AcpConfig`（本仓无此类型） | ✗ | 无 | 薄包装，落了是孤岛 |
+| **ACP 权限应答映射**（`index.ts:159-177`） | `ToolCallId?`／`SessionId`／客户端回的两个选项 id — **全在本仓已有类型上** | ✓ | **5 条直接判据** | ✅ **选定** |
+
+⚠️ 判重（关键）：本仓 `Dsh.Approval` 也在处理审批结局，但那是**另一个观察面**——那层判「**链内派发**」（应答者抛异常／非词表返回值／信号竞速），结果一律归成 `unavailable`（失败关闭）；本条判「**客户端选了什么**」——未知选项 id 归成 `rejected`（拒绝）而**不是**失败关闭。上游那句注释把它写死了：「never infers a durable grant from an unknown client response」。两层连**失败方向**都相反：那层说「没人应答」，这层说「客户端明确选了别的」。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Acp/AcpPermissionPolicy.cs`：静态类 `AcpPermissionPolicy`，六个上游字面量常量（`allow-once`／`reject-once`／两个名字／两个 kind）、两态封闭枚举 `AcpPermissionOutcome`（`Selected`／`Cancelled`）、`AcpPermissionOption`／`AcpPermissionAnswer`／`AcpPermissionRequest` 三个记录，方法 `AdvertisedOptions()`／`Map(answer)`／`RequestAsync(sessionId, callId, ask)`。
+
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① 上游应答联合是 `{ outcome: { outcome: 'selected', optionId } }` 或 `{ outcome: { outcome: 'cancelled' } }` ⇒ 本仓收成两态封闭枚举＋一条可选的选项 id；
+② 上游那层「客户端报错 ⇒ 捕获 ⇒ 返回 `unavailable`」在本仓是调用方给的委托抛异常 ⇒ 本片把「客户端报错」收成一条**显式的**失败关闭出口（委托抛异常 ⇒ `Unavailable`）；
+③ 上游 `optionId` 是客户端自定义的字符串、**不是封闭词表** ⇒ 本仓保留为自由字符串、**不造枚举**——枚举会把「客户端随便回了个 id」变成非法值，而那正是这条门要防的渗入；
+④ 上游「没有 `callId` ⇒ 交回链上下一个应答者」在本仓收成显式的 `Unavailable`：没有工具调用身份就没有「这次批准的是哪一次调用」，无法问、也不该被当成拒绝；
+⑤ 上游「谁拥有这个代理」那道门（`ownedRecord`）依赖桥本体的会话注册表 ⇒ 本片落不了，**留白不假装成功**。
+
+### ③ 判据 5 条（61 → 66）
+
+新建 `test/Dsh.Acp.Tests/AcpPermissionPolicyTests.cs`：`MapsTheTwoAdvertisedOneShotChoices`（上游 `approval.spec.ts:29`）、`MapsCancellationAndUnknownChoicesWithoutGrantingAccess`（上游 `:53`）、`FailsClosedWhenTheClientErrorsThePermissionRequest`（上游 `:61`）、`DelegatesRequestsThatHaveNoProtocolToolCallIdentity`（上游 `:86`）、`SendsTheSessionAndTheToolCallIdentityWithTheAdvertisedOptions`。
+⚠️ 否定断言必配成功路径正对照：未知选项 id 被拒 ⇒ 配「广告过的放行 id 确实放行」；客户端报错 ⇒ 失败关闭 ⇒ 配「同一委托形状、答得上来 ⇒ 放行」；没有工具调用身份 ⇒ 不提问 ⇒ 配「有身份 ⇒ 客户端被问、答什么算什么」。
+⚠️ 不落的上游判据：上游 `approval.spec.ts:68` 那条「同 id 冒充者不得接管这次提问」依赖桥本体的会话注册表 ⇒ 留白。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_permission.py` 7 条：M1 打「只有 `allow-once` 能放行」门、M2 打「广告过的拒绝 id 不得被当成放行」、M3 打「取消 ⇒ 取消（不是拒绝）」门、M4 打「没有协议工具调用身份 ⇒ 不提问」门、M5 打「客户端报错 ⇒ 失败关闭」门、M6 打「广告的选项类别」、M7 打「提问请求带着工具调用身份」。定稿 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 66/0/0。
+⚠️ 首轮四条按实测修正并落账：
+① 「把 `if (callId is null)` 换成 `if (false)`」按实测 **BUILD-FAIL**（本工程把警告当错误 ⇒ 空 `if` 体让下面的 `callId.Value` 变成不可达代码 CS0162、编译器随即认为它可为 null CS8629）⇒ 换落点为「没有身份也照样问、但不放行」；
+② M5 未映射（`TESTS` 里写成了 `FailsClosedWhenTheClientErrorsPermissionRequest`，真实方法名多一个 `The`）⇒ 修正映射；
+③ M1 期望集首轮写了 `{T189, T190}`，按实测只打 T190（T189 断言的是**广告的选项**与两个映射，M1 只改映射那一支）⇒ 期望集收成 `{T190}`；
+④ M2 期望集首轮写了 `{T189, T190}`，按实测是 `{T189, T193}`（改掉 `RejectOnceOptionId` 会连带 T193——那条也断言了两个选项 id；T190 那条用的是 `'reject-once'` 之外的 id，不受这次改动影响）。
+
+既有十二部 ACP 变异脚本还原基线 61 → **66** 对齐并各复跑全绿；本片与 `mut_acp_session_list.py`／`mut_acp_turn.py`／`mut_acp_model.py`／`mut_acp_set.py`／`mut_acp_session_selection.py` 共用 `Dsh.Acp` 工程（不是同一生产文件，但 build 会互相踩）⇒ 必须串行运行。
+
+### ⑤ 第 296 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-296.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6394`** / `5` / 0（总 **`6399`**），与第 295 次逐格 **`changed count 1`**（`Dsh.Acp.Tests` 61 → 66），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§442 复核】、status 不改、零新增差异号；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `66 | 0` 行与第 296 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「零新增依赖」要找的是「可独立成片的**那一小段**」，不是「可独立成片的文件」**：   本片候选里有四个都零新增依赖（`sameDirectory`／`agentOptions`／`initialSelection`／权限映射），但只有**权限映射**同时满足「上游有直接判据」＋「判据有安全牙齿」⇒ **尺子要加第二维：上游 spec 有没有直接判这条的 `it`**。
+② **零判据的薄包装是负资产**：`agentOptions`／`initialSelection` 输入面清晰、   零新增依赖，但上游 `bridge.spec.ts` 对它们**零判据** ⇒ 落了是孤岛（§439 的「`install()` 零判据」是同款教训）。
+③ **判重要连**失败方向**一起比**：本仓 `Dsh.Approval` 与本条都产出 `ApprovalOutcome`，光看返回类型会以为重复；但两层的**失败方向相反**（`unavailable` vs `rejected`）⇒ 是两个观察面。
+
+- **下轮选片提示**：ACP 面本片后又少一格，剩余待落的是 `index.ts` **桥本体**（`apply()`：八个方法处理器 ＋ cordis 事件接线 ＋ stdio 传输）与 `session.ts` 的 **`AcpSession` 类**（prompt 准入／回合结算／取消／teardown）。这两格都需要 cordis／agent／session-persistence 叠加，**必须先量输入面**：看 `Dsh.Cordis` 的事件服务能否支撑 `ctx.on("session/event")` 这类订阅、`Dsh.AgentLoop` 的 `Agent` 是否已有 `followup`／`cancel`／`whenIdle`／`status` 这四个入口、`ctx.agents.create`／`resume` 是否已有等价物；缺哪个就只落能落的那半边，不硬接。探针已量到 `Dsh.AgentLoop.IAgent` **已有** `Status`／`WhenIdleAsync`／`Followup`／`Cancel`（`AgentContract.cs:113`），`Dsh.Cordis.Context` **已有** `Waterfall`／`On`（`Context.cs:252`）⇒ 下片可先量「**谁拥有这个代理**那道门」能否用 `IAgent` 引用相等独立成片（上游 `ownedRecord` 依赖桥本体会话注册表，但**同 id 冒充者**那条判定也许可只用 `IAgent` 引用）。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
