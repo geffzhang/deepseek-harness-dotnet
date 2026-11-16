@@ -34,6 +34,12 @@ TESTS = {
     "T162": "AcpModelControlTests.KeepsTheSelectedRouteWhenItsProviderCatalogIsUnavailable",
     "T163": "AcpModelControlTests.ExposesProviderDefaultAndDropsNonSelectionCallConfigFields",
     "T164": "AcpModelControlTests.AFirstResolutionFailureThrowsButALaterOneFallsBackToTheRoute",
+    # ⚠️ §438 起本脚本与 mut_acp_set.py 共用 AcpModelControl.cs：
+    # M8（provider default 展示名）与 M11（丢弃 resolved effort）真实连带
+    # 打红 §438 的三格判据。按 §198 映射进 BY_FULL 并如实补进 expected。
+    "T167": "AcpModelSetTests.RejectsUnadvertisedEffortsAndAcceptsLaterValidChanges",
+    "T168": "AcpModelSetTests.RestoresTheProviderOwnedReasoningDefault",
+    "T169": "AcpModelSetTests.SerializesInReceiveOrderAndNeverWedgesAfterRejection",
 }
 BY_FULL = {"Dsh.Acp.Tests." + name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -129,10 +135,11 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
     # 未列出路由的合成项同时是 T161 与 T162 的唯一组条目，真实连带两格。
     ("M6", "model", SYNTHESIZED_ENTRY, SYNTHESIZED_ENTRY_REMOVED, {'T161', 'T162'}),
     ("M7", "model", CATALOG_FALLBACK, CATALOG_RETHROW, {'T162'}),
-    ("M8", "model", PROVIDER_DEFAULT, PROVIDER_DEFAULT_WRONG, {'T163'}),
+    ("M8", "model", PROVIDER_DEFAULT, PROVIDER_DEFAULT_WRONG, {'T163', 'T168'}),
     ("M9", "model", EFFORT_DESCRIPTION, EFFORT_DESCRIPTION_DROPPED, {'T161'}),
     ("M10", "model", RESOLVED_MODEL, INPUT_MODEL, {'T163'}),
-    ("M11", "model", RESOLVED_EFFORT, NO_EFFORT, {'T161'}),
+    ("M11", "model", RESOLVED_EFFORT, NO_EFFORT,
+     {'T161', 'T167', 'T168', 'T169'}),
     ("M12", "model", FIRST_FAILURE_GATE, FIRST_FAILURE_GATE_INVERTED, {'T164'}),
 ]
 
@@ -242,7 +249,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 37" in restore_output
+        and "Total: 42" in restore_output
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

@@ -49641,3 +49641,48 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；`dsh-tests-291.log` �
 
 - **下轮选片提示**：`model-control.ts` 余下的 **`set()` 变更面**是主推荐（值类型校验 `requires a select value`、缺席路由 `no model selection`、未知 model／未知 config id、reasoning effort 拒绝未广告值并接受后续合法变更、provider 自有默认恢复、`serialize` 按接收顺序串行化并发变更且拒绝后不楔住）；次选 `pinTurn`／`releaseTurn` 的 turn 覆盖与 `install()` （`ModelSelectionInstaller.Install` 已在场）。`index.ts`（540 行）／`session.ts`（566 行）是方法表本体，需四个依赖包叠加 ⇒ 仍留后；`dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 仍未移植。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接。
 
+
+## §438 `model-control.ts` 的 `set()` 变更面与 `serialize`
+
+按 §437 尾主推荐量 `set()`／`serialize()`。本片零新建工程、`src` 只改 `AcpModelControl.cs`、`test` 只加一个判据文件。
+
+### ① 探针与判重：旧理由过时 ⇒ 结论要重判
+
+逐格量输入面：`set(configId, value)` 先判 `typeof value !== 'string'` 与「本会话尚无路由」，再分 model（查 `state.choices`、验证、提交）、reasoning（查 `resolveModelInfo`、判未广告 effort、provider 默认）、未知 config id 三条路；`serialize` 用 `tail.then(...)` 按接收顺序串行，且 `tail` 在任何拒绝后都恢复。扫全仓确认 `AcpModelConfigError`／`serialize`／`unknown model option` 零引用。
+⚠️ **按 §198 回头重判 §437 压住的判断**：§437 因「本片不落 `set()`」把上游 `state()` 的 `Map<value, ModelSelection>` 收成 `HashSet<string>` 键集合，理由是「不造零消费者映射」。§438 真的落了 `set(configId='model', value)`，映射有了消费者 ⇒ `StateAsync()` 改回 `AcpConfigState(Choices, Options)` 与 `Dictionary<string, ModelSelection>`；`OptionsAsync()` 仍返回同一份 options，§437 的 5 条判据零改动全绿。代码注释按 §337 追加【§438 时效标注】、不回改历史判词。
+临时 `_Probe438.cs` 两条只读探针实测：`ContinueWith`＋`Unwrap` 的 `Task` 链按接收顺序串行，且拒绝后第四个操作仍成功；`object? value is string` 门可造 `false` 档。⚠️ 探针首版 `Assert.True("low" is string)` 撞 `CS0183`（编译期恒真），改成装箱后再判。
+
+### ② 落码与形状差（不新增号）
+
+给 `src/Dsh.Acp/AcpModelControl.cs` 加 `AcpModelConfigException`、`SetAsync`／`SetCoreAsync`／`Serialize<T>` 与两个标准 id 常量。`SetCoreAsync` 顺序与上游逐行对齐：值类型 → 缺席路由 → model 查表／reasoning 校验／未知 id → 变更后重新 `StateAsync()` 返回完整选项。`Serialize<T>` 用 `_tail.ContinueWith(...).Unwrap()` 排队，并把 `_tail` 设为「吞掉任何结果」的 continuation。
+⚠️ 形状差按 §198 改钉等价后果、不新增号：上游 `value: unknown` 在本仓是 `object?`（否则造不出 `false` 档）；`tail.then(operation)` ＋ `result.then(() => undefined, () => undefined)` 在本仓是 `ContinueWith`＋`Unwrap` 的 `Task` 链（`ContinueWith` 对 faulted 前驱仍执行，所以「吞异常」这一步由链本身保证）；`ValueTask` 包装让 §437 判据的 `.AsTask()` 继续可用。上游可选 `signal` 仍未落；`pinTurn`／`releaseTurn`／`install()` 不提供方法、不假装成功。
+
+### ③ 判据 5 条（37 → 42）
+
+新建 `test/Dsh.Acp.Tests/AcpModelSetTests.cs`：`RejectsNonSelectValuesAndAnAbsentRouteBeforeMutation`、`RejectsUnknownModelAndConfigIdsWithoutMutating`（逐字消息＋`selection.current` 不变）、`RejectsUnadvertisedEffortsAndAcceptsLaterValidChanges`（拒绝后合法变更仍成功，另钉「模型不声明 reasoning」与「defaultEffort 在场时空串不算默认」两档）、`RestoresTheProviderOwnedReasoningDefault`（恢复后 `selection.current` 无 effort）、`SerializesInReceiveOrderAndNeverWedgesAfterRejection`（一次性闸门让第一个 set 停在中途、第二个排队；顺序颠倒会让 model 切换覆盖掉 effort）。
+⚠️ 每条拒绝档都在同一夹具上再发一次合法变更，确认真能改状态；并发档另配「拒绝后仍成功」的后续档。夹具的 `ResolveCallConfig` 只回显 selection 的 effort（不凭空加 `high`），否则 provider 默认恢复档会假绿。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_set.py` **12 条**：M1/M2 打值类型与缺席路由、M3/M4 打未知 model／config id 的逐字消息、M5/M6 打查表门与 model 提交、M7/M8/M9/M10 打 effort 校验与 provider 默认恢复、M11/M12 打串行链的拒绝恢复与接收顺序。定稿 `RED=12 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 42/0/0。
+⚠️ 三处按 §198 收口：M5 首版只翻转 `if (!TryGetValue(...))` 撞 **CS8604**（反向门下 `out var selected` 可空）⇒ 整段锚定并显式标注；M6/M9/M10 的真实连带 `T169`（并发档共享 model 提交／effort 赋值）如实补进 `expected`、不收窄；M11 首版把 `_tail` 换成 `result` 在 C# 里**没有落差**（`ContinueWith` 对 faulted 前驱仍执行，队列不会楔住）⇒ 换成「每个操作都不排在前一个之后」才真正打掉串行后果。M10 首版只锚到对象初始化式的半截导致 BUILD-FAIL ⇒ 整段锚定。
+既有 `mut_acp_codec.py`／`mut_acp_mcp.py`／`mut_acp_updates.py`／`mut_acp_content.py`／`mut_acp_prompt.py`／`mut_acp_image.py`／`mut_acp_assistant.py`／`mut_acp_model.py` 还原基线 37 → **42** 对齐并各复跑全绿。⚠️ `mut_acp_model.py` 与本片共用同一个生产文件，必须串行运行；其 M8（provider default 展示名）与 M11（丢弃 resolved effort）真实连带打红 §438 判据，按 §198 把连带格补进 `expected`。
+
+### ⑤ 第 292 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-292.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6373`** / 2 / 0（总 **`6375`**），与第 291 次逐格 **`changed count 3`**（`Dsh.Acp.Tests` 37 → 42，另 `Dsh.Boot.AppBoot.Tests` 424/2 → 426/0、`Dsh.HomePaths.Tests` 25/1 → 26/0 两格环境相关跳过档转通过，账本早有记载、非本片引入），其余 47 格逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved`）；`N008` 追加【§438 复核】、status 不改、零新增差异号；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `42 | 0` 行与第 292 次记录；记忆与当日日记（2026-11-16）刷写。
+
+⚠️ **本片沉淀**：
+① **旧理由过时 ≠ 旧结论还成立**：§437 的「零消费者映射」判断在
+   §438 落 `set()` 当天就过期，键集合必须改回真映射。
+② **改共享生产文件要回头重对齐全部既有脚本**：同一文件的两部变异
+   脚本必须串行，且 `expected` 会真实连带新判据。
+③ **删门要看编译器是否还证明非空**：翻转 `TryGetValue` 会撞 CS8604，
+   整段锚定比只改一行诚实。
+④ **C# 的 ContinueWith 对 faulted 仍执行**：上游靠 `then(..., ...)` 
+   吞异常，本仓链本身就有这个后果 ⇒ 变异要换落点才有落差。
+⑤ **夹具默认别凭空加 effort**：否则 provider 默认恢复档会假绿。
+
+- **下轮选片提示**：`model-control.ts` 余下的 **`pinTurn`／`releaseTurn`** turn 覆盖与 **`install()`** 是主推荐（`ModelSelectionInstaller.Install` 已在场，需逐格量 turn 优先级、只释放精确完成回合、与 Agent scope 的接缝；开工前按 §198 判重、不必硬接真 Agent ctx）；次选 `index.ts`（540 行）／`session.ts`（566 行）方法表本体的只读输入面探针（需四个依赖包叠加，仍不宜一次吞下）。`content.ts`／`mcp.ts`／`updates.ts` 余账、`dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 仍未移植。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接。
+

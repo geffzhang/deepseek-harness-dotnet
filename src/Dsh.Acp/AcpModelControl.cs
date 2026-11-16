@@ -53,6 +53,16 @@ public sealed record AcpReasoningConfigOption(
     : AcpConfigOption(
         "reasoning_effort", "Reasoning effort", "thought_level", "select", CurrentValue);
 
+/// <summary>调用方可纠正的会话配置失败（上游 <c>AcpModelConfigError</c>）。</summary>
+public sealed class AcpModelConfigException : Exception
+{
+    /// <summary>构造一条稳定的配置失败。</summary>
+    /// <param name="message">不含凭据或宿主机路径的原因。</param>
+    public AcpModelConfigException(string message) : base(message)
+    {
+    }
+}
+
 /// <summary>
 /// <c>model-control.ts</c> 需要的 LLM 目录入口（上游 <c>LlmRuntime</c> 的四个方法）。
 /// </summary>
@@ -81,7 +91,7 @@ public sealed record AcpModelCatalog(
 
 /// <summary>
 /// 把一个 Agent 的 provider/model/reasoning 选择投影成标准 ACP 配置选项
-/// （上游 <c>packages/acp/acp/src/model-control.ts</c> 的**静态配置投影**一格）。
+/// （上游 <c>packages/acp/acp/src/model-control.ts</c> 的**配置投影与变更面**）。
 /// </summary>
 /// <remarks>
 /// <para>
@@ -93,6 +103,16 @@ public sealed record AcpModelCatalog(
 /// <c>serialize</c> 接收顺序与拒绝后恢复）、<c>pinTurn</c>／<c>releaseTurn</c>
 /// 与 <c>install()</c>（<c>ModelSelectionInstaller.Install</c>）属后续片，
 /// <b>不提供方法、不假装成功</b>，余账如实写进 <c>N008</c>。
+/// </para>
+/// <para>
+/// <b>⚠️【§438 时效标注】</b> 上面这段是 §437 开工时点的边界判词，按 §337
+/// 逐字保留作历史：§438 已补上 <c>set()</c> 变更面与
+/// <c>serialize</c> 的接收顺序／拒绝后恢复，并把 <c>state()</c> 的
+/// <c>Map&lt;value, ModelSelection&gt;</c> 真映射落回来（§437 曾因「不落
+/// <c>set()</c>」把它收成键集合）。<c>OptionsAsync</c> 的语义与 §437 判据
+/// 全部不变。仍<b>未提供</b>的是 <c>pinTurn</c>／<c>releaseTurn</c> 与
+/// <c>install()</c>（<c>ModelSelectionInstaller.Install</c> 已在场），
+/// 以及上游的可选 <c>signal</c>；余账如实写进 <c>N008</c>。
 /// </para>
 /// <para>
 /// <b>⚠️ 真类型在场就不造 DTO：</b> <see cref="ModelSelection"/>／
@@ -121,6 +141,7 @@ public sealed class AcpModelControl
 {
     private readonly AcpModelCatalog _catalog;
     private bool _hasResolvedState;
+    private Task _tail = Task.CompletedTask;
 
     /// <summary>构造一份配置控制器。</summary>
     /// <param name="catalog">LLM 目录入口。</param>
@@ -147,14 +168,96 @@ public sealed class AcpModelControl
 
     /// <summary>投影当前全部标准配置选项。</summary>
     /// <returns>model 选项，以及精确路由声明了推理强度时的 reasoning 选项。</returns>
-    public ValueTask<IReadOnlyList<AcpConfigOption>> OptionsAsync() => StateAsync();
+    public ValueTask<IReadOnlyList<AcpConfigOption>> OptionsAsync() =>
+        new(Serialize(async () => (await StateAsync()).Options));
 
-    private async ValueTask<IReadOnlyList<AcpConfigOption>> StateAsync()
+    /// <summary>设置一个已广告的选项，返回串行化变更后的完整选项状态。</summary>
+    /// <param name="configId">标准选项 id。</param>
+    /// <param name="value">不透明的选择值；非字符串一律按调用方错误拒绝。</param>
+    /// <returns>变更后的全部标准选项。</returns>
+    /// <exception cref="AcpModelConfigException">值类型、路由、选项 id 或 effort 不合法。</exception>
+    public ValueTask<IReadOnlyList<AcpConfigOption>> SetAsync(string configId, object? value) =>
+        new(Serialize(() => SetCoreAsync(configId, value)));
+
+    private sealed record AcpConfigState(
+        Dictionary<string, ModelSelection> Choices,
+        IReadOnlyList<AcpConfigOption> Options);
+
+    private async Task<IReadOnlyList<AcpConfigOption>> SetCoreAsync(
+        string configId, object? value)
+    {
+        if (value is not string text)
+        {
+            throw new AcpModelConfigException($"{configId} requires a select value");
+        }
+
+        var current = Selected;
+        if (current is null)
+        {
+            throw new AcpModelConfigException("this session has no model selection");
+        }
+
+        if (configId == ModelConfigId)
+        {
+            var state = await StateAsync();
+            if (!state.Choices.TryGetValue(text, out var selected))
+            {
+                throw new AcpModelConfigException($"unknown model option: {text}");
+            }
+
+            await ResolveSelectionAsync(selected);
+            Selected = selected;
+        }
+        else if (configId == ReasoningConfigId)
+        {
+            var info = await _catalog.ResolveModelInfo(current.Provider, current.Model);
+            var reasoning = info.Reasoning;
+            var providerDefault = text.Length == 0 && reasoning?.DefaultEffort is null;
+            if (reasoning is null
+                || (!providerDefault
+                    && !reasoning.Efforts.Any(effort => effort.Id.Value == text)))
+            {
+                throw new AcpModelConfigException(
+                    $"unknown reasoning effort for {current.Provider}/{current.Model}: {text}");
+            }
+
+            Selected = await ResolveSelectionAsync(new ModelSelection
+            {
+                Provider = current.Provider,
+                Model = current.Model,
+                ReasoningEffort = providerDefault ? null : new ReasoningEffortId(text),
+            });
+        }
+        else
+        {
+            throw new AcpModelConfigException($"unknown session config option: {configId}");
+        }
+
+        return (await StateAsync()).Options;
+    }
+
+    /// <summary>上游 <c>serialize</c>：按接收顺序串行化，拒绝后不楔住队列。</summary>
+    private Task<T> Serialize<T>(Func<Task<T>> operation)
+    {
+        var result = _tail.ContinueWith(
+            _ => operation(),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default).Unwrap();
+        _tail = result.ContinueWith(
+            _ => { },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return result;
+    }
+
+    private async Task<AcpConfigState> StateAsync()
     {
         var selected = Selected;
         if (selected is null)
         {
-            return [];
+            return new AcpConfigState([], []);
         }
 
         ModelSelection resolved;
@@ -176,9 +279,10 @@ public sealed class AcpModelControl
             routeAvailable = false;
         }
 
-        // 上游 state() 返回 Map<value, ModelSelection> 供 set() 查表；本片不落 set()，
-        // 只需要「哪些值已广告」这一个键集合，不凭空造一个没有消费者的映射。
-        var advertised = new HashSet<string>(StringComparer.Ordinal);
+        // ⚠️ §438 起 set(configId='model', value) 真的要按 value 查回整条选择，
+        // 所以 §437 那个「只留键集合」的判断到此过期，改回上游的
+        // Map<value, ModelSelection>（旧理由过时 ⇒ 结论要重判，见 §198）。
+        var choices = new Dictionary<string, ModelSelection>(StringComparer.Ordinal);
         var groups = new List<AcpConfigOptionGroup>();
         foreach (var provider in _catalog.ListProviders())
         {
@@ -197,7 +301,11 @@ public sealed class AcpModelControl
             foreach (var model in models)
             {
                 var value = ModelValue(provider.Id, model.Id);
-                advertised.Add(value);
+                choices[value] = new ModelSelection
+                {
+                    Provider = provider.Id,
+                    Model = model.Id,
+                };
                 entries.Add(new AcpConfigOptionValue(value, model.Name, model.Description));
             }
 
@@ -205,9 +313,13 @@ public sealed class AcpModelControl
         }
 
         var currentValue = ModelValue(resolved.Provider, resolved.Model);
-        if (!advertised.Contains(currentValue))
+        if (!choices.ContainsKey(currentValue))
         {
-            advertised.Add(currentValue);
+            choices[currentValue] = new ModelSelection
+            {
+                Provider = resolved.Provider,
+                Model = resolved.Model,
+            };
             var index = groups.FindIndex(group => group.Group == resolved.Provider);
             if (index < 0)
             {
@@ -254,7 +366,7 @@ public sealed class AcpModelControl
             }
         }
 
-        return options;
+        return new AcpConfigState(choices, options);
     }
 
     /// <summary>验证精确路由，并只保留 Agent 自有的三个选择字段。</summary>
@@ -268,6 +380,12 @@ public sealed class AcpModelControl
             ReasoningEffort = call.ReasoningEffort,
         };
     }
+
+    /// <summary>标准 model 选项 id。</summary>
+    internal const string ModelConfigId = "model";
+
+    /// <summary>标准 reasoning effort 选项 id。</summary>
+    internal const string ReasoningConfigId = "reasoning_effort";
 
     /// <summary>DSH 的 effort id 非空，所以空串是「沿用 provider 默认」的独立档。</summary>
     internal const string ProviderDefaultReasoningValue = "";
