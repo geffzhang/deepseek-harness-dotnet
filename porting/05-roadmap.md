@@ -51001,3 +51001,101 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（首轮报 2 个，仍�
 ⚠️ 量候选时**先 grep 本仓 `src/` 有无对应实现**、**先确认依赖方向**、
 **并数清「纯类直呼」占几条**（本片就是 5 里 3 条）。
 
+
+## §462 凭据引用与键的语法（`credentials/credentials`）
+
+落 `credentialRef`／`isCredentialRefName`／`isCredentialKeySegment`／`credentialKey`／
+`credentialKeyScope`／`credentialKeyId` 与两个品牌类型。
+**8 条判据里 3 条一对一、5 条补充**。
+
+### ① 3 条一对一 ＋ 5 条补充
+
+上游 `credentials.spec.ts` 8 条里，纯函数直呼只有前 3 条：
+
+| 上游判据 | 本仓 |
+|---|---|
+| `brands POSIX shell identifiers` | ✓ 一对一 |
+| `rejects every other shape` | ✓ 一对一 |
+| `answers whether credentialKey would accept the segment` | ✓ 一对一 |
+| 其余 5 条（`mounts as ctx.credentials...` 等） | ✗ 留后（依赖 Context） |
+
+**本片落的另外 5 条是补充判据**，都对应上游「只在注释／文档里写、没有判据」的契约：
+
+1. **两语法故意不相交**（上游注释 `keeps this grammar disjoint from CredentialRef`）——
+   引用允许大写与下划线、键段是小写 slug。一旦有人把两个正则写成同一个，
+   `/` 就不再是可靠分隔符。
+2. **`IsReferenceName` 与 `Ref` 必须给同一答案**（上游函数文档写「true when credentialRef
+   would accept it」，但没有判据钉两者一致）。分岔的表现是「探测说可以、真用却抛」。
+3. **键构造与拆分往返**（`credentialKeyScope` 注释说「不可能切短」，无判据）。
+4. **键两段都被校验**——只校验第一段是很容易写出的 bug。
+5. **两正则都不放行带尾随换行的名字**。
+
+⚠️ **这 5 条是补充判据，报数时必须与 3 条一对一分开写。**
+
+### ② 沿用 §461 的行尾锚教训
+
+上游 `/^[A-Za-z_][A-Za-z0-9_]*$/` 与 `/^[a-z][a-z0-9-]*$/` 在 JS（无 `m`）里 `$` **只匹配真正末尾**；
+而 .NET 的 `$` 还会匹配「末尾换行**之前**」⇒ 带尾随换行的名字会被静默放过。
+
+本仓直接用 `\A…\z`，**没有重犯**。判据⑤ 与变异 M5／M6 正钉它（把任一锚改回 `$` 立刻变红）。
+§461 是当场撞上才发现的，这次是**先查上游正则、直接按对的写**。
+
+### ③ 一个测试覆盖缺口（当场发现并补）
+
+变异 M4 把键段后续字符类 `[a-z0-9-]` 改成 `[a-z0-9_-]`（混进下划线，两语法就相交了），
+首轮 **GREEN**。原因：上游那 6 档无效串里**没有「小写开头但含下划线」的**——
+`My_Proxy` 被拒是因为**大写**，不是下划线。
+
+在 T395 内补一档 `a_b`（同一观察点的另一半后果、**不新增条数**）后 M4 转红。
+
+**「红不了」不等于判据写得差，可能是夹具没走到那条路。** 这是 §460 那条教训的第二次命中。
+
+### ④ 落码
+
+新建 `src/Dsh.Infra/CredentialGrammar.cs`：`CredentialGrammar` 六函数
+（`Ref`／`IsReferenceName`／`IsKeySegment`／`Key`／`KeyScope`／`KeyId`）＋ 两个私有 `Regex`，
+以及 `CredentialRef`／`CredentialKey` 两个 `readonly struct` 品牌。
+
+⚠️ 形状差（§198）：`toThrow(TypeError)` → `ArgumentException`（C# 惯例）；
+`Branded<'CredentialRef'>` → 只由语法函数构造的 `readonly struct`——判据的观察点是
+**语法是否被接受**，不是品牌的运行时表示。
+
+### ⑤ 变异（8 条，首轮全部 RED 但期望集要重抄）
+
+新建 `porting/scripts/mut_credential_grammar.py` 8 条，定稿 
+`RED=8 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 206/0/0。
+
+⚠️ 首轮 M1／M2／M4 的期望集**写错了**：我按「应该会红哪几条」猜，实测红的不是那几条。
+**期望集必须按实测重抄**，不能靠推断。
+
+### ⑥ 第 314 次整份：首次量化偶发失败率
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-314.log`（52 行、干净单遍、无红格）、
+**50** 工程 **`6601`** / `5` / 0（总 **`6606`**），
+与第 313 次逐格 **`changed count 1`**（`Dsh.Infra.Tests` 198 → 206）
+，其余逐位保持。
+
+⚠️ **`Dsh.AgentLoop.Tests` 又报偶发。这次我量化了失败率：**
+连跑 **12 次独立运行、2 次失败（约 17%）**。此前只记「该工程有偶发」，从未测过——
+17% 意味着每次整份约有六分之一概率撞到，**这不是可以忽略的噪声**。
+日志仍只记汇总行、**未捕获具体用例名**，所以依旧无法点名是哪一条。
+
+### ⑦ 账本
+
+`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、
+装载集合仍 47/47。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／
+**25** `resolved**）；`N008` 追加【§462 复核】、status 不改；`02` render；
+`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `206 | 0` 行与第 314 次记录。
+
+⚠️ **本片沉淀**：
+① **补充判据必须与一对一判据分开报数**（承接 §461）；
+② **上游正则里的 `$` 要主动查、不要等撞上**——§461 是撞上才发现的，本片是先查再写；
+③ **期望集必须按实测重抄**，按推断写的必然错（本片 M1／M2／M4 全错）；
+④ **偶发失败率要量化**：「有偶发」是废话，17% 才是可判断的信息。
+
+- **下轮选片提示**：`plugin-market-index`（440 行／16 条）位于 `packages/util/` 下，未探过；
+`storage/storage-sqlite`（443／17）大概率要真实数据库；`credentials` 的服务本体（`resolve`／
+`describe`／`set`／`unset`）与 `spill/spill` 的 `SpillStore` 都随服务留后。
+⚠️ 量候选时**先 grep 本仓 `src/`**、**先确认依赖方向**、**数清「纯函数直呼」占几条**、
+**并先读一遍上游正则的锚**（行尾锚是第三次会撞的坑）。
+
