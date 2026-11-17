@@ -50570,3 +50570,69 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：`util` 下还剩 `values`（308 行，最可能有独立纯函数组）、`timeout`（本仓已有 `Dsh.Guard.TimeoutPolicy`，**需先判重**）、`brand`（39 行，可能只有类型）、`workspace-path`（124 行，本仓 `Dsh.Boot` 可能已有路径工具、需判重）。另可回看 `subagent/catalog.ts`（只差事件类型 ＋ 投影定义）、`subagent/list-children.ts`（133 行）。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §454 弱键强值表（`util/values` 的 `WeakMapWithValues`）
+
+§453 尾推荐量 `util/values`（`index.ts` 308 行 ＋ `partial-json.ts` 666 行）。本片零新建工程、`src`／`test` 各只加一个文件。
+
+### ① 探针与判重
+
+| 单元 | 行数 | 判据 | 零依赖 | 直呼判据 |
+|---|---|---|---|---|
+| `snapshotJsonValue`／`isJsonValue`／`deepEqualJson`／`deepFreeze`／`assertNever` | ~140 | **0 条** | ✓ | ✗ |
+| `partial-json.ts`（整文件） | 666 | 64 条 | ✓ | ✓（独立大格） |
+| **`WeakMapWithValues`** | **~60** | **3 条** | **✓** | **✓** |
+
+`index.ts` 里那五个纯函数**一条直接判据都没有**——它们只被 `partial-json.spec.ts` 间接用到（那条 spec 测的是解析器，不是它们）⇒ 按 §446 的闸过不了。`partial-json.ts` 是独立的一大格（666 行、64 条判据），留后。
+
+⚠️ **判重（关键）**：本仓有 9 处 `ConditionalWeakTable` 用法（`CallConfig`／`Entry`／`ScopedCarrier`／`ScopeGraph`／`SessionStore`／`SessionProjectionRegistry`／`ToolRuntime` 等），但它们**全是「弱键 → 值」的单向表**。本类多出来的是那条语义：**另外维护一个按插入序的强引用值集合，并能在键被回收后仍迭代到值**。那不是同一观察点。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Infra/WeakMapWithValues.cs`：`ConditionalWeakTable` 弱键 ＋ 插入序 `HashSet` 强值；`Values`（活引用）／`Get`／`Has`／`Set`（链式）／`Delete`／`Clear`。
+
+⚠️ **本片最关键的一处形状差：`ConditionalWeakTable` 要求值是引用类型，而上游 `TValue` 无约束**（判据里就有 `Value = string`）。
+
+第一次编译直接撞到 **CS0452**。正确处置是**表里存 `object?`、取回时强转**（值类型走一次装箱），而**不是**给本类加 `where TValue : class`——后者会让那条上游判据在类型上根本写不出来。
+
+其余两条：`WeakMap` → `ConditionalWeakTable`（都按引用持有键、都不阻止回收；后者用 `AddOrUpdate` 表达覆盖、`Remove` 代替 `delete`、`clear` 靠换实例）；`Values` 暴露内部 `HashSet` 的**活引用**（`IReadOnlySet`），不是快照。
+
+### ③ 判据 3 条（78 → 81）
+
+新建 `test/Dsh.Infra.Tests/WeakMapWithValuesTests.cs`，逐条对应上游 3 条 `it`：弱键查得＋强值按插入序迭代、同一关联不重排＋换不同值必须替换旧值、删一条关联同时清查得与强值（配「从未出现过的键返 `false`」）＋`Clear` 后仍可用。
+
+### ④ 变异（首轮两处处理）
+
+新建 `porting/scripts/mut_weak_map_values.py` 5 条：M2 替换不清旧值／M3 `Delete` 不清值／M4 `Delete` 的 `false` 分支／M5 `Clear` 不换表／M6 `Values` 返回快照。定稿 `RED=5 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 81/0/0。
+
+⚠️ **首轮两处处理，一处删条、一处「补断言让不可观测变可观测」**：
+
+① **「同一个值短路」按 §198 删条**：C# 的 `HashSet<T>.Add` 对已在集合里的元素是**空操作**，`Remove` 后再加同一条在只有一条时迭代结果仍相同 ⇒ 不可观测。**上游那条判据在 JS 里是必要的**——JS 的 `Set.delete` + `Set.add` 会**把元素挪到末尾**，而 C# 的 `HashSet` 不会。这是又一处「载体差让一门变异失去意义」。
+
+② **「`Values` 返回快照」首轮 GREEN**——原判据每次都重新读属性（`Assert.Equal([a, b], values.Values)`），快照也能满足。处置是**在 T273 里补一条「先取引用再 `set`、旧引用必须看到新值」的断言**：
+
+```
+var live = values.Values;
+values.Set(thirdKey, thirdValue);
+Assert.Contains(thirdValue, live);   // 活引用才看得到
+```
+
+**这补的是同一观察点的另一半后果，不新增判据条数**（基线仍 81）。补完之后 M6 当场变红。
+
+⚠️ 本片**不改任何既有变异脚本的基线**：`mut_weak_map_values.py` 与 §450–§453 共用 `Dsh.Infra.Tests` 工程，必须串行。
+
+### ⑤ 第 308 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-308.log` 干净单遍（52 行、**无红格、无偶发族出现**——这是最近几片里第一次做到）、**50** 工程 **`6476`** / `5` / 0（总 **`6481`**），与第 307 次逐格 **`changed count 1`**（`Dsh.Infra.Tests` 78 → 81），其余逐位保持。
+
+`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§454 复核】、status 不改；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `81 | 0` 行与第 308 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「上游判据是必要的」不等于「本仓也需要那一门」**：JS 的 `Set.delete`+`add`    会把元素挪到末尾，所以上游要那条「同值不重排」的分支；C# 的 `HashSet.Add`    对已在集合里的元素是空操作，那条分支在本仓**没有可观察后果**。   这类「语言语义差让守卫失去意义」的情形，删条并写明理由比留着更诚实。
+② **「GREEN 的变异」有两种修法，要选对**：能**补一条同观察点的断言**让它变红的，   比删条更有价值——本片 M6 就是这样救回来的（补「活引用」断言、不新增条数）。   只有确实不可观测（M1）才删。
+③ **「活引用 vs 快照」是个反复出现的陷阱**（§438 的    `SessionStore.MessageProjections` 同款）：每次读到「暴露内部集合的只读视图」   都要问一句「判据是每次重读属性，还是持有引用」。
+④ **编译期错误也会暴露形状差**：CS0452（`ConditionalWeakTable` 要求引用类型）   逼出了「存 `object?` 而不是加 `where` 约束」这个决定——   加约束的写法更「干净」，但它会让上游的一条判据写不出来。
+
+- **下轮选片提示**：`util` 下还剩 `partial-json.ts`（666 行、64 条判据，是独立大格、**值得单独一片**）、`timeout`（本仓已有 `Dsh.Guard.TimeoutPolicy`，**需先判重**）、`brand`（39 行，可能只有类型）、`workspace-path`（124 行，本仓 `Dsh.Boot` 可能已有路径工具、需判重）、`home-paths`、`crypto`、`atomic-write`。另可回看 `subagent/catalog.ts`（只差事件类型 ＋ 投影定义）、`subagent/list-children.ts`（133 行）。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
