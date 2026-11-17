@@ -50748,3 +50748,66 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：`util` 下已无可切分的小格（`partial-json` 已整体落）。下一步只有两条路：①插件类（`guard/repeat-tool-reminder` 240 行／20 条、`fs/fs-observation-policy` 159／23、`goal/command-goal` 198／13，都是 `apply(ctx,config)`，须先确认 `Dsh.Cordis` 插件基座能否承载集成判据）；②`subagent` 族（`list-children` 133 行／22 条是集成判据、`catalog.ts` 只差事件类型＋投影定义）。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接。
 
+
+## §459 spill 通知的格式化与识别（`spill-policy/notice.ts`）
+
+本片落同仓 `spill-policy` 的一个**纯函数文件**（59 行、2 个函数、6 条判据、零新增依赖）。落片之前先把两条路探到底了。
+
+### ① 探针：两条路都堵住了
+
+**`subagent/catalog.ts`（170 行、8 条判据）**——§448 曾判「不选」，理由是「两条判据都经 fold」。本轮逐个量过，实际是 **5 条可直呼／3 条集成**（`establishExternalCatalogChild` 1 条、`onChanged` 通知 1 条、`restore` 拒绝 12 档 1 条）。措辞不精确，**但结论仍然对**，
+真正的硬障碍在依赖面：投影定义要接 `ProjectionDefinition`（该族在已落成的 `Dsh.Session.Projection`）；判据 3／5／8 都要求 `stateSchema.parse(JSON.stringify(state))` 往返相等（要 zod 式运行时校验）；判据 3 还要 `ChunkedList` 块边界（64 → 130 跨块）与上游一致。
+⇒ **收益 5 条判据、成本高于一个普通片。** 留后。
+
+**插件类三候选**——先确认基座够用：`Dsh.Cordis` 有 3563 行源码／1605 行判据，`Plugin` 是委托形态、`Fiber` 管生命周期、`ServiceConfig` 合并都在。
+但三个候选的判据**全部要起真实服务栈**，而**决定性证据是本仓 `src/` 零命中**：
+
+| 候选 | 行数 | 判据 | 依赖 | 本仓 `src/` 命中 |
+|---|---|---|---|---|
+| `guard/repeat-tool-reminder` | 240 | 20 | `AgentLoop` ＋ `MockAdapter` ＋ 真实 agent 循环 | `CreateInboxStub` **0** |
+| `fs/fs-observation-policy` | 159 | 23 | `FsWriteIntent`／`FsObservation` | 两者 **0** |
+| `goal/command-goal` | 198 | 13 | `CommandRuntime`／`GoalService`／`Loader` | 前两者 **0** |
+
+⇒ **这些服务本身还没落到本仓**，不是「基座不够」。硬落只能自造服务，那是服务实现而不是判据移植，超出「一片 = 一格判据」的范围。
+
+### ② 落码
+
+新建 `src/Dsh.Infra/SpillNotice.cs`：`FormatSpillNotice`／`HasSpillNotice` 两个纯函数＋ 私有的 `IsOmission`／`MatchTrailingImageNotice`／`IsSafeIntegerText`／`TryParseCount`＋ `SpillNoticeRef` 记录。**零新增依赖**——只用到 §451 已落的 `OutputRetentionText.DescribeOmitted`。
+
+### ③ 两处真实的跨语言行为差（都由判据当场抓出）
+
+**JS 的 `String.indexOf(x, startIndex)` 在越界时返回 `-1`，C# 的 `IndexOf` 会抛 `ArgumentOutOfRangeException`。**
+
+- `candidate.IndexOf(Location, 1)`：候选只有 1 个字符时 `startIndex == length` ⇒ 抛。
+- `text.IndexOf(GuidanceSeparator, start + location + Location.Length)`：起点可能正好落在结尾 ⇒ 抛。
+
+上游是 `candidate.indexOf(LOCATION, OPEN.length)`，两个参数在 JS 里越界是安全值。两处都改成**先夹住长度再查**。
+
+### ④ 另一处要写明形状差：计数偏移从叙述里算
+
+上游 `COUNT_OFFSET`／`COUNT_SUFFIX` 是拿 `describeOmitted({exact,0},'bytes')` 找 `'0'` 的位置**动态算出来**的。本仓同样动态计算——写死成 `"(Omitted ".Length` 会在叙述文案变化时**静默错位**，而 `hasSpillNotice` 的精确性正是靠这个偏移。变异 M8 就是钉它（写死成 0 ⇒ 5 条判据红）。
+
+### ⑤ 判据 6 条（178 → 184）
+
+历史拼写互证、三种省略形态全认出、整图省略＋拒前导零＋拒超安全整数、定位符与指引不透明（含括号换行）、两万段非通知前缀后仍认出末尾通知、12 档拒绝。
+
+### ⑥ 变异（首轮 8 条，删 1 条）
+
+新建 `porting/scripts/mut_spill_notice.py` 7 条，定稿 `RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 184/0/0。
+
+⚠️ **M6（「候选必须以 `(` 开头」）按 §198 删条**：这一门被更早的切片条件盖住 —— 候选段本来就是从前缀之后切出来的，去掉这道判断行为不变 ⇒ 不可观测。
+
+### ⑦ 第 311 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（首次冷构建报过 1 个警告、二次为 0，判为增量缓存残留并已复验）；正式读数 `dsh-tests-311.log` **干净单遍 52 行、无红格、无偶发族**、**50** 工程 **`6579`** / `5` / 0（总 **`6584`**），与第 310 次逐格 **`changed count 1`**（`Dsh.Infra.Tests` 178 → 184），其余逐位保持。
+
+`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§459 复核】、status 不改；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `184 | 0` 行与第 311 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「基座够不够」和「服务在不在」是两件事**：`Dsh.Cordis` 完全能承载插件，但三个候选依赖的服务本仓一个都没落。**探针要查 `src/` 里有没有那个服务名，而不是只看基座。**
+② **越界行为是 C# 与 JS 的又一个系统性差异**：`indexOf` 越界返回 -1 vs 抛异常。这一片撞到两处，说明凡是从 JS 移植的字符串扫描都要查这个。
+③ **「动态算出来的常量」要跟着动态算**：`COUNT_OFFSET` 写死会在文案变化时静默错位，而那种错位不会报错、只会让识别悄悄失效。
+
+- **下轮选片提示**：同包 `retention.ts`（104 行、8 条判据、判据文件 `retention.spec.ts`）**已量过是纯函数直呼**（`retainContent` 只依赖 `AttachmentId` 品牌＋一个 price 回调）⇒ **是理想的下一片**。再往后 `spill/spill`（138 行／3 条）也很小。
+⚠️ 量候选时**先 grep 本仓 `src/` 有无对应实现**（`home-paths`／`timeout` 都已落过）。
+
