@@ -50253,3 +50253,70 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：`dsh-chunked-list` 落了之后，`subagent/catalog.ts` 的`subagentCatalogEntries`（纯投影：`version` 剔除、`childId→id`、`childCreatedAt→createdAt`、`unknown` 模式保留）已经只剩「投影定义对象 ＋ `fold`」这一层缺口——可先量本仓 `Dsh.Session.Projection.SessionProjectionRegistry` 能不能直接承载它。另可继续量 `subagent` 的 `descriptor.ts`（269 行，预设组合与 schema 校验）与 `structured.ts` 的 schema 子集校验（`JsonSchemaError` 那条，可能不依赖真子代理运行）。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §449 子代理描述符快照与折叠（`descriptor.ts`）
+
+§448 尾推荐量 `catalog.ts` 的 `subagentCatalogEntries`，量完否掉；改量同包 `descriptor.ts`。本片零新建工程、`src`／`test` 各只加一个文件。
+
+### ① 探针与判重：为什么 `catalog.ts` 仍然不选
+
+`catalog.spec.ts` 那两条看起来最对口的判据——`:128` 与 `:141`——都是这种形状：
+
+```
+expect(subagentCatalogProjectionDefinition.wire.view(fold(events))).toEqual([...])
+```
+
+它们经 `fold(events)`（要整套投影注册链）与 `subagentCatalogProjectionDefinition`（含 zod `stateSchema`／`viewSchema`）。**`wire.view` 那个纯函数没有一条判据直呼**——只落它就必须自造期望值，而期望值只能抄上游。⇒ 按 §446 加严的那道闸，它仍然过不了。
+
+同包 `descriptor.ts` 则相反：`service.spec.ts:460` 与 `:520` 两条判据**全部直呼** `foldSubagentDescriptor`／`snapshotSubagentDescriptor`，输入是「事件数组」与「描述符字典」两种纯值。
+
+⚠️ **判重（关键）：** `ReleasedV0PayloadValidation.SubagentDescriptorValue` 也校验同名的 payload，但两条不是同一观察点：
+
+| | `ReleasedV0PayloadValidation` | 本片 |
+|---|---|---|
+| 场景 | 格式迁移期，按 V0 released schema 校验磁盘数据 | 运行时解析活日志 |
+| version 不符 | 拒（格式迁移不许出现非 3） | **返回 `null`**（这个运行时读不懂，是正常的跨版本情形） |
+| 快照侧 | 无 | 脱钩深拷贝 |
+
+把「版本不符」和「数据坏了」混成同一件事，会让**新版本写下的日志在旧运行时里抛错**——这正是本片最要紧的那条分流。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.AgentLoop/SubagentDescriptors.cs`：`Version`＝3、`EventType`、`SubagentDescriptor`（判别联合收拢成一个记录）、`SubagentDescriptorMode` 两态、`SubagentDescriptorException`、`Fold`／`Snapshot`／`Parse`。
+
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① 上游 `SubagentDescriptorData` 是判别联合（`one-shot`／`continuable`）⇒ 一个记录 ＋ 两态枚举（与 §447 的 `AgentOptions.SubagentDepth` 同款处置）；
+② 上游 `{ ...x !== undefined ? { k: x } : {} }` 表达「键缺席」⇒ 本仓 `null`；
+③ 上游 `snapshotJsonValue` 做 JSON 往返判断「能否无损序列化」（`Symbol` 会失败）⇒ **`JsonNode` 天生是 JSON 纯值、构造不出不可序列化的值**，这条改钉成「快照是脱钩深拷贝」（判据用 `Assert.NotSame` 钉）；
+④ `fold` 只看**第一条** `subagent/descriptor`（建立者只追加一条，后面的不能改写）。
+
+### ③ 判据 3 条（552 → 555）
+
+新建 `test/Dsh.AgentLoop.Tests/SubagentDescriptorTests.cs`：`OmitsAbsentFieldsRecoversACompletePayloadAndRejectsUnsupportedVersions`（上游 `service.spec.ts:460`）、`RejectsAMalformedPayloadWithTheExactMessage`（上游 `:520` 的 12 档 `it.each`）、`FoldsOnlyTheFirstDescriptorEvent`（上游 `descriptor.ts` 的核心纪律）。
+
+⚠️ **12 档逐字消息全部抄上游**：`payload must be an object`（三档：字符串／`null`／数组）、`version must be a number`（两档）、`mode must be "one-shot" or "continuable"`（两档）、`provider must be a string`、`label must be a string`、`payload has unknown field "extra"`、`toolFilter must be an object`、`toolFilter must declare allow and/or deny`、`toolFilter.allow must be an array of strings`。
+
+⚠️ **首轮一条红暴露了一个真问题**：`JsonNode.Parse("null")` 返回的是 **null 引用**，而 `Parse` 开头写了 `ArgumentNullException.ThrowIfNull(payload)` ⇒ 那一档拿到的是`ArgumentNullException` 而不是 `SubagentDescriptorException`。上游的语义是「载荷不是对象」（判据里 `null payload` 与 `string payload` 同一句话）。修正：入参改成 `JsonNode?`、`null` 落到「不是 `JsonObject`」那条分支。
+
+### ④ 变异
+
+新建 `porting/scripts/mut_subagent_descriptor.py` 8 条：M1 打「版本不符 ⇒ `null`」的分流、M2 打 `version` 类型、M3 打 `mode` 字面量、M4 打未知字段拒绝、M5 打 `continuable` 的 `label` 必填、M6 打 `toolFilter` 必须给一侧、M7 打 `fold` 只看第一条、M8 打 `Snapshot` 的脱钩深拷贝。定稿 `RED=8 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 555/0/0（**一次定稿零修正**）。
+⚠️ 本工程有一条**已登记的偶发红**（`AgentInitiatorTests` 的 `StopsNewBoundariesDrainsActiveTasksAndInvalidatesRetainedReferences`）——本片首次单跑时撞到过一次，连跑三次全绿证实与本片无关。脚本照既有纪律**取两次运行的红单交集**，偶发红自然被滤掉。
+
+⚠️ 本片**不改任何既有变异脚本的基线**：`mut_subagent_descriptor.py` 与 §447 的 `mut_subagent_depth.py` 都跑 `Dsh.AgentLoop.Tests`，而 ACP 族十五部跑 `Dsh.Acp.Tests`、§445／§446 跑 `Dsh.Ai.Tests`、§448 跑 `Dsh.Session.Projection.Tests`。
+
+### ⑤ 第 303 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-303.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6422`** / `5` / 0（总 **`6427`**），与第 302 次逐格 **`changed count 1`**（`Dsh.AgentLoop.Tests` 552 → 555），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§449 复核】、status 不改、零新增差异号；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `555 | 0` 行与第 303 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「有判据」要看判据调的是谁**：`catalog.spec.ts` 看起来有两条判据判   `wire.view`，但它们经 `fold`／投影定义；那个纯函数本身一条直呼都没有。   这条闸（§446 引入）已经连续否掉三个候选，是这几片最省钱的一条纪律。
+② **「版本不符」与「数据坏了」必须是两条路**：前者返回 `null`（读不懂），   后者抛（坏了）。混起来会让新版本日志在旧运行时里炸——而这不是假设，   上游注释与判据都把这条写死了。
+③ **载体收窄会消掉一整类校验**：`JsonNode` 天生 JSON 纯值 ⇒    「不可无损序列化」这条在类型上不可能发生。正确做法不是硬造一个同形守卫，   而是改钉成实际可达的后果（这里是「快照是脱钩深拷贝」）。
+④ **`null` 字面量会伪装成「参数缺失」**：`JsonNode.Parse("null")` 给的是 null 引用，   一句 `ThrowIfNull` 就把「载荷不是对象」变成了 `ArgumentNullException`。   这类「类型层面的合理守卫吃掉语义」的坑，只有逐字断言消息才抓得住。
+
+- **下轮选片提示**：`subagent` 还剩 `descriptor.ts` 之外的 17 个文件。`structured.ts` 的 schema 子集校验（`JsonSchemaError`／`a schema outside the subset loud, before any child exists`）值得先量——它可能不需要真子代理运行；`catalog.ts` 现在只差「投影定义对象 ＋ `fold`」那一层，可量本仓 `SessionProjectionRegistry` 能否直接承载（§448 已把 `ChunkedList` 落好）；`manager.ts`（1493）／`index.ts`（655）是服务本体、必须服务叠加。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
