@@ -50390,3 +50390,65 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：`util` 下还有 `output-retention`（460 行，本仓无对应）、`values`（308）、`timeout`（本仓已有 `Dsh.Guard.TimeoutPolicy`，需先判重）、`deque`（95，本仓 `Dsh.Boot.AppBoot` 有零散 deque 用法但非同一面）。`output-retention` 最值得先量——它可能是纯字符串/行裁剪逻辑、零服务依赖。另可继续 `subagent` 的 `catalog.ts`（只差事件类型 ＋ 投影定义）或 `manager.ts` 之外的 `list-children.ts`（133 行）。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §451 留存量叙述与截断（`util/output-retention` 的三个纯函数）
+
+§450 尾推荐量整个 `util/output-retention`（460 行、41 条判据）。本片零新建工程、`src`／`test` 各只加一个文件。
+
+### ① 探针：为什么只落其中三个纯函数
+
+| 单元 | 行数 | 判据 | 输入面 | 零新增依赖 |
+|---|---|---|---|---|
+| `ItemRetainer`（类） | 101 | 6 条 | 状态机 ＋ 逐项 push | ✓ 但含状态 |
+| `TextRetainer`（类） | 165 | 26 条 | 按字节推进 ＋ UTF-8 边界 | ✓ 但含状态 |
+| **`describeOmitted`** | 11 | **3 条** | `Omitted` ＋ 单位名词 | **✓** |
+| **`formatRetentionNotice`** | 18 | **4 条** | `Omitted` ＋ 回调 | **✓** |
+| **`truncateWithoutSplittingSurrogatePair`** | 12 | **4 条** | 字符串 ＋ 整数 | **✓** |
+
+两个 retainer 是**按字节推进的状态机**，26 条判据里有大量多字节边界档（2/4 字节码点的头切、尾切、跨中缝不重组、畸形延续串）。它们不是「零依赖」而是「零依赖但有状态」——本片按 §446 的闸只落三个纯函数，两个类**不提供方法、不假装成功**。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Infra/OutputRetentionText.cs`：`Omitted` 记录 ＋ `OmittedKind` 三态 ＋ 三个静态工厂（`None`／`Exact`／`Unknown`）／`DescribeOmitted` ／ `FormatRetentionNotice` ／ `TruncateWithoutSplittingSurrogatePair`。
+
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① `Omitted` 判别联合 → 记录 ＋ 三态枚举 ＋ 静态工厂。**代价要写明**：上游用联合让「`unknown` 却带 count」在类型上不可表达，C# 收成记录后那个非法状态又能写了；补偿是三个工厂覆盖了全部合法构造。
+② **C# 枚举可被强转成未命名值 ⇒ `switch` 表达式不穷尽**。第一次编译就撞到 **CS8524**（`(OmittedKind)3` 未处理）。正确处置是**显式 `_ => throw`**，而不是 `_ => string.Empty`——后者会把一个坏值变成「什么都没省略」的假话。
+③ `recovery` 回调收**整份 `Omitted`**，不是已拼好的叙述句。上游那条判据 `passes the full notice to the recovery builder (limit as a head/tail pair)` 钉的正是这一点：恢复措辞要按 `kept`／`limit`／`strategy` 组句，只传句子会让这个能力无处落地。**本片初稿写成 `Func<string,string>`，读判据时才发现丢了这半**。
+④ 上游用正则匹配「高代理区结尾」；本仓用 `char.IsHighSurrogate(capped[^1])`——对 `0xD800–0xDBFF` 的判定完全等价，且不引正则开销。
+
+### ③ 判据 11 条（42 → 53）
+
+新建 `test/Dsh.Infra.Tests/OutputRetentionTextTests.cs`，逐条对应上游：`describeOmitted` 3 条、`formatRetentionNotice` 4 条、`truncateWithoutSplittingSurrogatePair` 4 条。
+
+⚠️ 三处判据牙齿值得单独记：
+- **「未知省略不打数字」配了「不含任何数字」的正对照**：只断言那句字面量的话，  一个「编个 0 出来」的实现也可能通过（本片变异 M2 正是这么打的，而且真红了）；
+- **半边为空那两档各配一条空格断言**：`Assert.Equal` 已经钉住整句，  但再加 `.StartsWith(' ')`／`.EndsWith(' ')` 让「多一个空格」这类差异不可逃；
+- **末条是性质式断言**：`for maxChars` 遍历全范围，断言「不长于上限」＋  「不以孤立高代理结尾」＋「确实原文本的前缀」三条。这比逐个档位列举强得多——  它覆盖了整个输入空间，而 M8 变异（去掉检测）正是被这条抓住的。
+
+### ④ 变异（首轮四处修正）
+
+新建 `porting/scripts/mut_output_retention_text.py` 8 条：M1 exact 数字／M2 unknown 编数字／M3 none 打 0／M4 少连接空格／M5 去掉前半过滤／M6 去掉后半过滤／M7 cap 提前返回失效／M8 去掉孤立高代理检测。定稿 `RED=8 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 53/0/0。
+
+⚠️ **首轮四处修正**：
+① M1（`exact` 打印 0）期望集首轮 `{T237}`，实测连带 T240／T242／T243 —— 那三条都经 `Format` 走同一个 `exact` 分支；
+② M3（`none` 打印 0）连带 T241；③ M4（少一个空格）连带 T243；
+④ **M7 首轮落点「cap 边界 `<=` → `<`」GREEN**：`("abc", 3)` 上 `3 < 3` 为假 ⇒ 走截断路径，但 `text[..3]` 仍是 `"abc"` ⇒ **同值、观测不到**。换落点为「提前返回那支恒不生效」（`&& false`），实测只红 T245（其余档的输入本就短于上限）⇒ 按实测收 `{T245}`。
+
+⚠️ 本片**不改任何既有变异脚本的基线**：`mut_output_retention_text.py` 与 §450 的 `mut_code_language.py` 都跑 `Dsh.Infra.Tests`，而 ACP 族十五部跑 `Dsh.Acp.Tests`、§445／§446 跑 `Dsh.Ai.Tests`、§447／§449 跑 `Dsh.AgentLoop.Tests`、§448 跑 `Dsh.Session.Projection.Tests`。
+
+### ⑤ 第 305 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-305.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6448`** / `5` / 0（总 **`6453`**），与第 304 次逐格 **`changed count 1`**（`Dsh.Infra.Tests` 42 → 53），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§451 复核】、status 不改、零新增差异号；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `53 | 0` 行与第 305 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「零依赖」不等于「能落」**：两个 retainer 也是零外部依赖，但有状态机与    26 条多字节边界档。本片只取其中三个纯函数——**格切得够小才落得干净**。
+② **C# 的枚举比 TS 的联合宽一格**：判别联合收成「记录＋枚举」之后，   「非法状态可表达」与「switch 不穷尽」是两个必须显式补偿的代价。   前者靠静态工厂、后者靠 `_ => throw`（**不能 `_ => 空串`**）。
+③ **判据读得细会改签名**：本片初稿把 `recovery` 写成 `Func<string,string>`，   读上游那条 `passes the full notice` 才发现它要的是整份元数据。   这类「签名丢了一半能力」的错，只有逐条读判据才抓得到。
+④ **性质式断言比列举档位强**：末条 `for maxChars` 遍历全范围的三条断言，   覆盖整个输入空间，比逐个档位写 `Assert.Equal` 更省也更严。
+
+- **下轮选片提示**：`output-retention` 还剩两个 retainer 类（`ItemRetainer` 6 条／`TextRetainer` 26 条判据）——它们是**有状态**的，但状态极简单（几个计数器 ＋ 一个窗口），可以按「新建一个类 ＋ 逐档判据」的方式落；`TextRetainer` 那 26 条多字节边界档是本仓少有的「字节级」判据，价值高。另可量 `util/values`（308 行）、`util/deque`（95 行），或回看 `subagent/catalog.ts`（只差事件类型 ＋ 投影定义）。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
