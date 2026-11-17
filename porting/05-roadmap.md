@@ -50636,3 +50636,62 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：`util` 下还剩 `partial-json.ts`（666 行、64 条判据，是独立大格、**值得单独一片**）、`timeout`（本仓已有 `Dsh.Guard.TimeoutPolicy`，**需先判重**）、`brand`（39 行，可能只有类型）、`workspace-path`（124 行，本仓 `Dsh.Boot` 可能已有路径工具、需判重）、`home-paths`、`crypto`、`atomic-write`。另可回看 `subagent/catalog.ts`（只差事件类型 ＋ 投影定义）、`subagent/list-children.ts`（133 行）。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §455 工作区路径与文件地址（`util/workspace-path`）
+
+§454 尾主推荐量 `util/partial-json.ts`（666 行、64 条判据）——**留作独立一片**。本片落同包 `workspace-path`（236 行、11 个纯函数、27 条判据全部直呼、零依赖）。
+
+### ① 探针：为什么 `partial-json` 要单开一片
+
+`partial-json.ts` 是一个**字符级增量解析状态机**：`scan()` 逐字符推进 9 个状态（root／key-or-end／key-only／key／colon／value／string／scalar／nested／comma-or-end），外加二分块定位（`chunkAt`）、惰性解码（`readString` 的 `materialize` 双路）、以及一套变更检测缓存（`#reads` ＋ `refresh`）。64 条判据分 10 组。
+
+**规模是前几片的 4–6 倍。** 按既有纪律「宁可分解也不硬做一半」，本片不碰它；同包 `workspace-path` 是 11 个纯字符串函数，正合适。
+
+### ② 落码与两个真实的跨语言行为差
+
+新建 `src/Dsh.Infra/WorkspacePath.cs`：`WorkspacePath` 静态类（6 个路径辅助）＋ `FileAddressCodec`（5 个地址辅助 ＋ 3 个私有辅助）＋ `FileAddress` 记录。
+
+⚠️ **本片最大的价值是两个判据当场抓出来的行为差**：
+
+**① `encodeURIComponent` ≠ `Uri.EscapeDataString`。** JS 不编码 `A-Z a-z 0-9 - _ . ! ~ * 撇号 ( )`；.NET 不编码 `A-Z a-z 0-9 - _ . ~`——**少了那五个**。于是 JS 的 encodeURIComponent 对 a!b 输出 a!b，而 .NET 的 EscapeDataString 对 a!b 输出 a%21b。地址是要落盘、要与已有日志比对的，逐字节形状不能变 ⇒ 自写 `EncodeUriComponent`。
+
+**② `Uri.UnescapeDataString` 对「截断的多字节序列」不抛，而 `decodeURIComponent` 抛 `URIError: URI malformed`。** `%E0%A4%A` 在 .NET 里解成字面 `%E0%A4%A`、在 JS 里抛。后果很严重：**非法地址会被当成合法路径放行**（上游那条 `rejects ... a malformed escape` 判据正钉这一档，首轮就是它红的）。
+
+处置是自写 `IsWellFormedUtf8Escape`：把 `%XX` 还原成字节，再用**严格模式的 `UTF8Encoding`** 解一次——截断序列必然抛。
+
+⚠️ **中间还走过一条弯路**：第一版用「解码后重新编码、与原文比对」，结果**引入 6 条新红**——`a+b.txt` 的 `+`、UNC 的 `:` 都会被误判（因为它们编码后的写法与原文不同）。教训：**「往返比对」不是判良构的正确工具，严格解码才是。**
+
+### ③ 判据 27 条（81 → 108）
+
+新建 `test/Dsh.Infra.Tests/WorkspacePathTests.cs`，逐条对应上游 27 条 `it`（`index.spec.ts` 10 ＋ `file-address.spec.ts` 13 ＋ `file-media-url.spec.ts` 4）。
+
+⚠️ 一处**补断言而非新增条数**（与 §454 同样的手法）：上游没有直测`! ' ( ) *` 那五个字符的判据，于是在 T286 内补了一条「它们保持字面」的断言——基线仍 108，而变异 M7 从 GREEN 变红。
+
+### ④ 变异（首轮四处修正，一条删条）
+
+新建 `porting/scripts/mut_workspace_path.py` 10 条，定稿 `RED=10 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 108/0/0。
+
+⚠️ 首轮两处 GREEN：
+① **盘符判定 `== 2` → `>= 2`**：本片判据没有 `C:xx` 形态的档 ⇒ **按 §198 删条**；
+② **保留集收窄**（`! ' ( ) *` 被编码）：上游没测 ⇒ **在 T286 内补断言后变红**。
+
+另三处按实测补连带：M1（Windows 风格判定）连带 T281、M8（UNC 标记）连带 T291、M10（POSIX 前导斜杠）连带 T295。
+
+### ⑤ 第 309 次整份与账本（一个必须记的工程风险）
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-309.log` 干净单遍（52 行、**无红格、无偶发族**）、**50** 工程 **`6503`** / `5` / 0（总 **`6508`**），与第 308 次逐格 **`changed count 1`**（`Dsh.Infra.Tests` 81 → 108），其余逐位保持。
+
+⚠️ **本片撞到一个新的工程风险，已处置并记账**：上一轮变异脚本的**后台任务被中断**，`finally` 没机会执行 ⇒ **源码里残留了 M1 的变体**（`|| false && ...`）。它没有被 `git status` 发现（文件本来就是未跟踪的新文件，看不出内容差异），而是**「Debug 基线跑出 3 条红、Release 全绿」这个不一致**暴露的。
+
+**处置与纪律**：手工比对源码恢复变体 → 重建 → Debug 基线回到 108/0/0。今后变异脚本被中断后，**必须显式核一遍源码内容**（例如 `grep` 变异标记），不能只依赖 `git status` 或「反正脚本会还原」。
+
+`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§455 复核】、status 不改；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `108 | 0` 行与第 309 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **跨语言移植最危险的地方是「同名不同义的标准库」**：`encodeURIComponent` 与 `Uri.EscapeDataString` 名字相近、都叫「URL 编码」，但保留字符集差五个；`decodeURIComponent` 与 `Uri.UnescapeDataString` 都叫「URL 解码」，但一个抛异常一个不抛。**判据是唯一的探测器**——不写那 18 档非法地址，这个洞会一直留在生产里。
+② **「往返比对」不是判良构的正确工具**：它会因为编码写法的合法差异误判（`+`、`:`）。良构判定只能靠**严格解码**。
+③ **后台任务中断会留下脏源码**：`finally` 在进程被杀时不执行。变异脚本被中断后必须显式核源码，且**新旧基线不一致（Debug vs Release）是最灵敏的信号**。
+
+- **下轮选片提示**：`util/partial-json.ts`（666 行、64 条判据）**必须单独一片**，建议先只落 `scan` ＋ 结构化字段定位（对应 `sealed views`／`keys and whitespace` 那两组 15 条判据），把惰性解码与变更检测留在下一片。另可量 `util/timeout`（212 行，本仓已有 `Dsh.Guard.TimeoutPolicy`，**需先判重**）、`util/home-paths`（197 行）、`subagent/list-children.ts`（133 行）、`subagent/catalog.ts`（只差事件类型 ＋ 投影定义）。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
