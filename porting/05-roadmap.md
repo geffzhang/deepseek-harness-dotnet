@@ -50195,3 +50195,61 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：`dsh-subagent` 还剩 18 个文件，其中 `catalog.ts`（170 行）／`descriptor.ts`（269）／`structured.ts`（155）／`projection-types.ts`（86）值得先量——它们是数据整形与 schema，可能零服务依赖；`manager.ts`（1493）／`index.ts`（655）／`types.ts`（356）是服务本体与类型墙，必须服务叠加。另可回看 `token-meter` 的 `surface-fold.ts`（142 行）：`analyzeNode` 与 `collectProjectedAttachments` 是纯函数，但依赖 `deriveEventMessage`，要先看本仓 `Dsh.Session` 有没有等价物。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §448 持久分块列表（`dsh-chunked-list`）
+
+§447 尾主推荐先量 `dsh-subagent` 的 `catalog.ts`／`structured.ts`，量完否掉后落到它们下面那一层。本片零新建工程、`src`／`test` 各只加一个文件，都落在**既有**的 `Dsh.Session.Projection`／`Dsh.Session.Projection.Tests` 里。
+
+### ① 探针与判重：为什么不下 `catalog.ts`、而要下到 `chunked-list`
+
+| 候选 | 行数 | 输入面 | 零新增依赖 | 上游直呼判据 |
+|---|---|---|---|---|
+| `subagent/catalog.ts` | 170 | `dsh-chunked-list` 整包 ＋ 投影注册表 ＋ zod | ✗ | 部分（经 `fold`） |
+| `subagent/structured.ts` | 155 | 子代理运行 ＋ tools 注册 ＋ PTC 模式 | ✗ | ✗（30 余条全要运行） |
+| `subagent/projection-types.ts` | 86 | 纯类型 | — | ✗（无判据） |
+| **`util/chunked-list/src/index.ts`** | **58** | 仅 `T` ＋ 一个容量常数 | **✓** | **✓（5 条全部直呼）** |
+
+`catalog.ts` 的 `subagentCatalogProjectionDefinition` 要 `fold(events)`（投影注册表）与 `appendChunkedList`／`iterateChunkedList`（`dsh-chunked-list`）；`structured.ts` 的 30 余条判据全部跑真子代理。⇒ 都过不了闸。但 `catalog.ts` 依赖的那一层本身是独立的一格：**58 行、3 个纯函数、5 条判据全部直呼它们**。
+
+⚠️ 判重：全仓 `ChunkedList`／`AppendChunkedList`／`IterateChunkedList`／`ChunkCapacity` 零引用；`ProjectionUnit`／`SessionProjectionRegistry` 是投影注册与解释器骨架、**没有**分块列表；`Dsh.Session.Persistence.Jsonl` 的日志追加是文件级的、不是内存分块 ⇒ 不是同一观察点。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Session.Projection/ChunkedList.cs`：`ChunkedLists`（`ChunkCapacity`＝64）、不可变 `ChunkedList<T>`（`Values`／`Previous`）、`Append`（最多复制一块）、`Iterate`（链栈反向展开）、`ChunkedListRules.Validate`（替代 zod schema）＋ `ChunkedListFailureKind` 五态＋ `ChunkNode<T>`。
+
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① 上游 `ChunkedList<T>` 是**接口** ＋ 对象字面量构造 ⇒ 本仓不可变类，观察面一致；
+② 上游 `previous?: X | undefined` 区分「字段缺席」与「显式 `undefined`」，C# 只有 `null` ⇒ 收成「`null` = 没有更早的块」。**这是行为等价的**：`iterate` 与 `append` 都不区分这两种；
+③ 上游 `chunkedListSchema(valueSchema)` 是**递归 zod schema**（`z.lazy` ＋ `.min(1).max(64)` ＋ `.strict()` ＋ `ZodError`），本仓没有 zod ⇒ 收成返回**第一处失败成因**的纯函数（`EmptyChunk`／`OversizedChunk`／`UnknownField`／`InvalidValue`／`InvalidPrevious` 五态）。**这是载体差不是行为差**：`ZodError` 在本仓没有等价物，但「非法检查点必须被拒」这条后果逐档保留，且上游那 8 档 `it.each` 逐档映射到五类成因；
+④ `iterateChunkedList` 是生成器 ⇒ 本仓返回按插入顺序的完整快照。上游注释写明「O(N) time and O(N / 64) scratch space」——本仓只用一个链栈，空间量级相同。
+
+### ③ 判据 5 条（39 → 44）
+
+新建 `test/Dsh.Session.Projection.Tests/ChunkedListTests.cs`：`IteratesAnEmptyListAndRetainsNullValues`（上游 `:6`）、`KeepsEveryPrefixUnchangedAcrossChunkRolloversAndDivergentAppends`（上游 `:11`）、`RetainsStoredObjectsByReference`（上游 `:31`）、`RestoresJsonCheckpointsAndAppendsAtAndAfterRollover`（上游 `:37`）、`RejectsAnInvalidCheckpoint`（上游 `:46` 的 8 档 `it.each`）。
+
+⚠️ **结构共享那条判据是本片的核心**：上游写的是 `prefixes[64].previous === prefixes[63]` 与 `prefixes[65].previous === prefixes[63]`——即「翻转只发生在第 65 个值、且新块的 `previous` 指向**翻转前那个头**」，同一块内的两次追加共享同一个 `previous`。本仓用 `Assert.Same` 逐档钉。
+
+⚠️ **判据逼出了一个真实的逻辑缺口**：本片首轮 `Validate` 只判「非最后一块必须声明 `HasPrevious`」，于是「最后一块声明了 `HasPrevious` 却拿不出下一块」这种**链在半截断掉**的检查点会漏过。正对照一写就红（`InvalidPrevious` 期望 `null` 实得）。修正成**双向判定**：`isLast == node.HasPrevious` ⇒ 非法。这条修正不是为了让测试变绿，是那条正对照补上了一个真实的漏判。
+
+### ④ 变异
+
+新建 `porting/scripts/mut_chunked_list.py` 8 条：M1 打容量门（`>=` → `>`）、M2 打「没满时共享更早的块」（`previous` 指向自己）、M3 打 `Iterate` 的反向展开顺序、M4 打空块校验、M5 打超容量校验、M6 打未知字段校验、M7 打链完整性双向判定、M8 打值校验。定稿 `RED=8 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 44/0/0。
+⚠️ 首轮三条期望集按实测补全：M1／M2／M3 都**连带 T217**——`RestoresJsonCheckpointsAndAppendsAtAndAfterRollover` 也构造 130 个值、每轮摊平校验并逐位断言 0..129 的顺序，所以容量门／链共享／展开顺序任一坏掉它都红。
+
+⚠️ 本片**不改任何既有变异脚本的基线**：`mut_chunked_list.py` 跑 `Dsh.Session.Projection.Tests`，而 ACP 族十五部跑 `Dsh.Acp.Tests`、§445／§446 跑 `Dsh.Ai.Tests`、§447 跑 `Dsh.AgentLoop.Tests`——四个工程互不影响。
+
+### ⑤ 第 302 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-302.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6419`** / `5` / 0（总 **`6424`**），与第 301 次逐格 **`changed count 1`**（`Dsh.Session.Projection.Tests` 39 → 44），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§448 复核】、status 不改、零新增差异号；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `44 | 0` 行与第 302 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「依赖太重」时要往下再走一层**：`catalog.ts` 过不了闸，但它依赖的 `chunked-list` 58 行、5 条判据全直呼 ⇒ 那一层才是可落格。   这比「换族」更省——问题往往不是族不对，是**格切得太高**。
+② **「载体差」要连判据的语义一起搬**：zod schema 在本仓没有等价物，   但上游那 8 档 `it.each` 可以逐档映射到五类成因；只要「会不会被拒」   与「拒在哪一类」都保留，载体换成返回错误码的纯函数并不损失牙齿。
+③ **结构共享是可以直接判的**：`Assert.Same` 比「迭代结果相等」强得多——   一个每次全量复制的实现迭代结果完全相同，只有引用相等能抓住它。   上游那条 `prefixes[64].previous === prefixes[63]` 正是这个意思。
+④ **正对照会逼出真实的漏判**：本片首轮 `Validate` 漏了「最后一块声明了    `HasPrevious` 却拿不出下一块」，是正对照（而不是变异）先把它逼出来的。   修正成 `isLast == node.HasPrevious` 之后，M7 才有一条真正的落点。
+
+- **下轮选片提示**：`dsh-chunked-list` 落了之后，`subagent/catalog.ts` 的`subagentCatalogEntries`（纯投影：`version` 剔除、`childId→id`、`childCreatedAt→createdAt`、`unknown` 模式保留）已经只剩「投影定义对象 ＋ `fold`」这一层缺口——可先量本仓 `Dsh.Session.Projection.SessionProjectionRegistry` 能不能直接承载它。另可继续量 `subagent` 的 `descriptor.ts`（269 行，预设组合与 schema 校验）与 `structured.ts` 的 schema 子集校验（`JsonSchemaError` 那条，可能不依赖真子代理运行）。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
