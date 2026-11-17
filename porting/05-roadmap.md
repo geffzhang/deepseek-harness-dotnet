@@ -50695,3 +50695,56 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：`util/partial-json.ts`（666 行、64 条判据）**必须单独一片**，建议先只落 `scan` ＋ 结构化字段定位（对应 `sealed views`／`keys and whitespace` 那两组 15 条判据），把惰性解码与变更检测留在下一片。另可量 `util/timeout`（212 行，本仓已有 `Dsh.Guard.TimeoutPolicy`，**需先判重**）、`util/home-paths`（197 行）、`subagent/list-children.ts`（133 行）、`subagent/catalog.ts`（只差事件类型 ＋ 投影定义）。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §458 惰性扫描视图（`util/values/partial-json.ts`）
+
+§455 的建议「先只落 `scan` ＋ 结构化字段定位（15 条判据）」**被实测否掉了**，本片改为整体落。
+
+### ① 为什么切不开
+
+`sealed views` 组 10 条判据全靠 `snapshotOf(view)` 一次读**全部读取器**（`has`／`complete`／`stringLength`／`textPrefix`／`stringExceeds`／`text`／`value`）；`fragmentation` 组还要「逐字符 vs 1-3 字符分片 vs 整体惰性」三种扫描结果与全量快照**逐字段相等**。只落扫描器不落读取器，这两组一条判据都写不出来。
+
+### ② 落码
+
+新建 `src/Dsh.Infra/PartialArguments.cs`（1319 行）：`PartialArguments` 的 16 个公开成员＋ 9 状态扫描器（`Root`／`KeyOrEnd`／`KeyOnly`／`Key`／`Colon`／`Value`／`String`／`Scalar`／`Nested`／`CommaOrEnd`／`Closed`／`Invalid`）＋ 惰性内容读取（`ReadString`）＋ 二分块定位（`ChunkAt`／`Slice`，只物化被请求的那一段）＋ 变更检测（`Remember`／`RefreshRead`）。
+
+### ③ 四个真缺陷（全在 `ReadString`，不是最初怀疑的 `StringBoundary`）
+
+1. **`type` 判据写错**：简单转义分支我写成 `remaining.Length > 1`，上游是 `type !== undefined`。反斜杠恰是块内最后一个字符时 `remaining.Length == 1`、但 `type` 已从下一块取到 ⇒ 那一档**能解**，却被落进 invalid 分支。
+2. **`return` 判据同错**：`if (remaining[0]=='\' && remaining.Length==1 && entry.End<0) return;` 应为 `type == (char)0`，否则「反斜杠在块尾、下一块已到达」被错误 return，转义永远解不出。
+3. **`baseOffset` 没每轮重算**：解码一个转义后 `read.At` 跨块，沿用上一轮 base 会算错块内偏移。
+4. **`null` 与「解析失败」歧义**：一个 `null` 字段曾被当成畸形值 ⇒ `TryParseJson` 改 `out` ＋ `ParsedDone`。
+
+前两个是**同一个错误的两次重复**——都把「`type` 有没有值」误写成「`remaining` 有多长」。
+
+### ④ 测试侧也修了两个真错误（不推给生产代码）
+
+- **`snapshotOf` 的求值顺序是契约**：上游 `length/prefix/exceeds/text/value` 是 `const` 先算、`has/complete` 在对象字面量里**后算**。非法转义的 `invalidAt` 由 `text` 读取时置上，所以 `complete` 必须**后读**才是 `false`。我一开始把 `has/complete` 放前面 ⇒ 3 条判据永远对不上。
+- **`KeepsASplitEscape` 三条 `it.each` 的期望字面量照抄错**：JS 那档是 4 个字符，照抄成 C# 的字面量会多一个反斜杠。
+
+### ⑤ 变异（首轮 12 条，删 2 条、改钉 1 条）
+
+新建 `porting/scripts/mut_partial_arguments.py` 10 条，定稿 `RED=10 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 178/0/0。
+
+⚠️ **M7（长度缓存快路径）与 M11（`Equals` 的 sealed 比较）按 §198 删条**：M7 只影响性能、答案不变；M11 的后果被更强的不等断言盖住（`DistinguishesAStreamingView...` 用 `NotEqual`，去掉 sealed 比较后仍不等）。
+
+⚠️ **M10 改钉落点**（值得单记）：我原以为「偏移写错」会让**增量冲突**那三档红，实测红的却是**相符片段封存**那三档——因为偏移错了，本应相符的片段被判成不相符、于是 `Settle` 走了 `FromText` 分支、不再是同一个实例。**判据钉的是「同一实例」而不是「冲突」。**
+
+### ⑥ 第 310 次整份与一个必须更正的记账
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-310.log` 干净单遍（52 行）、**50** 工程 **`6573`** / `5` / 0（总 **`6578`**），与第 309 次逐格 **`changed count 1`**（`Dsh.Infra.Tests` 108 → 178），其余逐位保持。
+
+⚠️ **「偶发族」的记账要更正**：正式读数里 `Dsh.AgentLoop.Tests` 报 1 条失败，我连跑 5 次，**4 次失败、涉及三条不同的用例**（`UnrenderableFailureSettlementTests`／`ConfiguredStartFailureEdgesTests`／`AbortedFinishEntryChainTests`）。此前只记了 `AgentInitiatorTests` 与 `CancellingInTheWaterfall...` 两条是**不完整的**——该工程有多个时序偶发用例；而且失败率比记录的 20% 高得多。重跑到全绿后替换 ⇒ 正式读数 6573/5/0。
+
+`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§458 复核】、status 不改；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `178 | 0` 行与第 310 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「能不能切」要用判据实测，不能靠文件结构推断**：`partial-json` 看着像「扫描器 ＋ 读取器」两层，但每一组的判据都要两侧同时存在 ⇒ 切了就没有可写的判据。
+② **同一种错误会重复出现**：`type !== undefined` 被我两次写成「长度比较」，两次都在同一处语义上。**改完一处要问「同一个判据还有别的地方吗」。**
+③ **测试的求值顺序也是契约**：`snapshotOf` 里 `has/complete` 必须后读，否则懒置的 `invalidAt` 永远看不到。这类「顺序敏感」在别的片上也会遇到。
+④ **「偶发」的记账要带用例名与失败率**：只写「某工程有偶发」会在下次撞到新用例时误判，也会低估严重性。
+⑤ **只重建被测工程、不重建测试工程 ⇒ 测试还在跑旧 DLL**。本片为此白折腾两轮。
+
+- **下轮选片提示**：`util` 下已无可切分的小格（`partial-json` 已整体落）。下一步只有两条路：①插件类（`guard/repeat-tool-reminder` 240 行／20 条、`fs/fs-observation-policy` 159／23、`goal/command-goal` 198／13，都是 `apply(ctx,config)`，须先确认 `Dsh.Cordis` 插件基座能否承载集成判据）；②`subagent` 族（`list-children` 133 行／22 条是集成判据、`catalog.ts` 只差事件类型＋投影定义）。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接。
+
