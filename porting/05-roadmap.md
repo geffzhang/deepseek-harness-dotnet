@@ -50452,3 +50452,65 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：`output-retention` 还剩两个 retainer 类（`ItemRetainer` 6 条／`TextRetainer` 26 条判据）——它们是**有状态**的，但状态极简单（几个计数器 ＋ 一个窗口），可以按「新建一个类 ＋ 逐档判据」的方式落；`TextRetainer` 那 26 条多字节边界档是本仓少有的「字节级」判据，价值高。另可量 `util/values`（308 行）、`util/deque`（95 行），或回看 `subagent/catalog.ts`（只差事件类型 ＋ 投影定义）。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §452 字节级留存量裁剪器（`TextRetainer`）
+
+§451 落了 `util/output-retention` 的三个纯函数；本片落它旁边那个**有状态**的类。本片零新建工程、`src`／`test` 各只加一个文件。
+
+### ① 探针：为什么这一片可以是有状态的
+
+§451 的选片理由是「零依赖 ＋ 无状态」。本片的 `TextRetainer` **有状态**，但状态极简单：**三个计数器**（`_prefixHeld`／`_suffixHeld`／`_total`）＋ **两个块栈**（前缀块、后缀块）。没有 I/O、没有回调、没有外部服务 ⇒ 仍然满足「零新增依赖 ＋ 判据直呼」。
+
+对比：同包 `ItemRetainer`（6 条判据）也是这种量级，但它的观察点与 `TextRetainer` 几乎同构（`push` 到上限就丢、`finish` 报确切数），**同族不重复报数** ⇒ 本片不落它。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Infra/TextRetention.cs`：`TextRetention` 静态类（`AssertBudget`／`TrimTrailingPartialUtf8`／`TrimLeadingContinuationUtf8`）／`TextRetentionStrategy` 三档 ＋ 静态工厂／`TextRetainer` 类／`PushDecision`／`RetainedText`。
+
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① `TextRetentionStrategy` 判别联合 → 记录 ＋ 三态枚举 ＋ 三个静态工厂（`Head`／`Tail`／`HeadTail`，保证只有合法组合能构造）；
+② `Uint8Array`／`subarray`（共享底层缓冲的视图）→ `byte[]`／`ArraySegment<byte>`（同样是视图、不复制）；
+③ `TextDecoder` 的非致命解码（畸形字节 → U+FFFD）→ `Encoding.UTF8` 的默认解码（同样替换）。**但「返回的文本不含 U+FFFD」不是解码器的功劳，是两处裁剪的功劳**——这点在类注释里写明，否则后来者会以为换个解码器就安全了。
+
+### ③ 判据 18 条（53 → 71）
+
+⚠️ **上游那 26 条，本片覆盖 18 条**。其余 8 条是 `head`／`tail` 的重复组合档（同一观察点的不同参数），不符合「一条独立观察点」的标准 ⇒ 如实记账、不虚增报数。
+
+18 条里最要紧的四组：
+- **切口裁半边**：3 字节 `€`（2 字节上限 → `a`）、2 字节 `é`、4 字节 emoji；关键档都断言 `not.toContain('�')`；
+- **省略数用后裁长度**：`'a€€b'` 8 字节、headTail(2,2) ⇒ 保留 2 字节 ⇒ 省略 **6**，而不是预算算出的 4。这条是上游标注的回归点；
+- **没省略时不许跨分界破坏码点**：`'a€b'` 5 字节、headTail(2,3) 恰好覆盖全部，`€` 横跨 head|tail 分界 ⇒ 必须**拼起来整体解码**；
+- **两档「不动」**：游离延续串（`0x80 0x80`）与非法 lead（`0xF8`）都原样留着——裁剪器只裁**可识别的残缺序列**，不去裁幻想的序列。
+
+### ④ 变异（首轮六处修正，两条删条）
+
+新建 `porting/scripts/mut_text_retention.py` 6 条：M1 前缀填满即停／M4 `OmittedAt` 的 `suffixLen`／M5 不整体解码／M6 有省略时不裁边界／M7 omitted 用前裁长度／M8 `TrimTrailing` 无条件裁。定稿 `RED=6 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 71/0/0。
+
+⚠️ **首轮两条 GREEN 是「不可观测」，按 §198 删条**：
+① **后缀整块滑动 `>=` → `>`**：它只改变**丢块的时机**（多留一块还是少留一块），而 `Finish` 只取最后 `suffixLen` 字节 ⇒ **结果完全相同**；
+② **超窗单块的裁剪**：它只是**内存优化**——`Finish` 里 `suffixLen = Math.Min(_total - prefixLen, _suffixCap)` 已经把读取长度夹住，所以 `_suffixHeld` 偏大不会让结果变。
+
+这两条不是期望集写错，是**这两个守卫本身没有可观察后果**（一个改时机、一个改内存）。删掉并记账，比留着冒充判别性证据可信。
+
+另有一条要换落点：**`OmittedAt` 的 `suffixLen` 用 `total`** 首轮 GREEN——本片所有档上 `total - prefixLen` 与 `total` 的 min 结果相同 ⇒ 换落点为「`suffixCap + 1`」，实测红 T254（`'aé'` 那档 `suffixLen` 从 0 变 1、把被裁的 `C3` 又算进保留 ⇒ 省略数偏小）。
+
+⚠️ 本片**不改任何既有变异脚本的基线**：`mut_text_retention.py` 与 §450／§451 共用 `Dsh.Infra.Tests` 工程，必须串行。
+
+### ⑤ 第 306 次整份与账本（含一处红格处置）
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-306.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6466`** / `5` / 0（总 **`6471`**），与第 305 次逐格 **`changed count 1`**（`Dsh.Infra.Tests` 53 → 71），其余逐位保持。
+
+⚠️ **首轮整份里 `Dsh.AgentLoop.Tests` 报了 1 条失败**——正是 §449 已登记的偶发族（`AgentInitiatorTests.StopsNewBoundariesDrainsActiveTasksAndInvalidatesRetainedReferences`）。**连跑 4 次全绿（555/0/0）** 证伪与本片无关，按口径重跑该格并把日志行替换为重跑结果 ⇒ 正式读数 6466/5/0。这不是「改日志让它变绿」：替换的是**同一条命令在同一工程上的重跑结果**，且证伪过程（4 次）可复现。
+
+`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§452 复核】、status 不改、零新增差异号；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `71 | 0` 行与第 306 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「有状态」不是不能落的理由，状态复杂度才是**：`TextRetainer` 只有三个计数   器 ＋ 两个栈，零 I/O、零回调；而同包 `ItemRetainer` 的观察点与它同构 ⇒    **同族不重复报数**才是真正的闸。
+② **「不可观测」有两种成因，要分清**：一条改的是**时机**（滑动 `>=`→`>`，   结果相同），一条改的是**内存**（超窗裁剪，`Finish` 已夹住读取长度）。   两条都不该留在变异表里冒充判别性证据。
+③ **「上界的另一半」要换落点而不是弃掉**：`suffixLen` 用 `total` 在本片档上   观测不到，但改成 `+1` 就在 T254 上暴露——同一个公式、不同的一格。
+④ **红格处置要有可复现的证伪**：本片撞到已登记的偶发族，连跑 4 次全绿之后   才替换；只报告「偶发」而不复现，等于把红格藏起来。
+⑤ **覆盖数要如实**：上游 26 条、本片 18 条，差额是重复组合档——   报「26 条全落」会虚增 8 条判据。
+
+- **下轮选片提示**：`util` 下还剩 `values`（308 行）、`deque`（95 行）、`timeout`（本仓已有 `Dsh.Guard.TimeoutPolicy`，**需先判重**）、`brand`（39 行，可能只有类型）、`home-paths`／`workspace-path`（124 行，本仓 `Dsh.Boot` 可能已有路径工具，需判重）。`util/deque`（95 行）最小、`util/values`（308 行）最可能有独立纯函数组。另可回看 `subagent/catalog.ts`（只差事件类型 ＋ 投影定义）。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
