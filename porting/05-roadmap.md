@@ -50006,3 +50006,72 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：ACP 面本片后又少一格，但**桥本体仍整块未落**——`index.ts` 的 `apply()`（八个方法处理器 ＋ cordis 事件接线 ＋ stdio 传输）与 `session.ts` 的 `AcpSession` 类（prompt 准入／回合结算／取消／teardown）都还需 JSON-RPC SDK／mcp-client／token-meter 叠加，**必须先量输入面**，缺哪个就只落能落的那半边、不硬接。探针已反复量到上游 11 个 spec 文件共 134 条 `it`，纯函数/投影格已覆盖大半；余下几乎都是桥本体编排与 teardown。下片可先量 `model-control.ts::install`（§437 曾以「零判据」留白）是否有间接判据可改钉，或换族去看 `dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 的输入面。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §445 `token-meter` 的固定密度估算面（`estimate.ts`）
+
+§444 尾主推荐先量 `model-control.ts::install`，量完否掉后换族到 `dsh-token-meter`。本片零新建工程、`src` 只加一个文件、`test` 只加一个判据文件。
+
+### ① 探针与判重：为什么否掉 `install`、为什么只落 `estimate.ts`
+
+`install()` 全文只有一行 `installModelSelection(agentCtx, this.selection)`；那个函数在上游 `packages/core/agent/src/model-selection.ts`（三个监听器：装配快照／请求改写／前步通知），本仓已完整落地为 `ModelSelectionInstaller.Install`，并有 `ModelSelectionTests.cs` 判据 ⇒ §437 记的「零判据」已过时，而落 `install()` 只是转调、属于薄包装 ⇒ **不选**。
+
+`dsh-token-meter` 整包：11 个源文件、88 条 `it`。逐文件量输入面：
+
+| 文件 | 行数 | 输入面 | 零新增依赖 | 上游直接判据 |
+|---|---|---|---|---|
+| `index.ts`（服务本体） | 342 | 会话日志＋投影注册表＋LLM 服务 | ✗ | 有 |
+| `turn-usage.ts` | 274 | 同上 | ✗ | 有 |
+| `usage-projection.ts` | 218 | 投影注册表 | ✗ | 有 |
+| `breakdown-projection.ts` | 189 | 投影注册表＋附件 | ✗ | 有 |
+| `surface-fold.ts` | 142 | 会话日志 | ✗ | 间接 |
+| `surface-projection.ts` | 96 | 投影注册表 | ✗ | 有 |
+| `route-pricing.ts` | 76 | `surface-fold` ＋ `estimate` | ✗ | 有 |
+| `projection.ts` | 77 | 类型 | — | 无（纯类型） |
+| `client.ts` | 9 | 类型 | — | 无 |
+| **`estimate.ts`** | **102** | `ContentBlock`／`Message`／`ToolSchema` | **✓** | **3 条直接判据** |
+
+只有 `estimate.ts` 五项全落在本仓已有类型上，且上游有精确数值判据（5／6／7／13／6／28）⇒ 落它。
+
+⚠️ 判重：全仓 `CharsPerToken`／`EstimateContent`／`EstimateMessage`／`EstimateSystemMessage`／`EstimateToolsTokens` 零引用；`AcpUpdates` 读的是 `tokenMeter.measure()` 的结果（那条服务本仓没有），不是同一观察点；`ContainerJson`／`ClrJson`／`JsJsonText` 是 JSON 编解码、不产出 token 数。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Ai/TokenEstimate.cs`：三个上游字面量常量（`CharsPerToken`＝4／`BlockOverhead`＝4／`RoleOverhead`＝4）＋ 五个纯函数。
+
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① 结构定价：上游 `JSON.stringify(block)`（JS 字面量键顺序、驼峰键名）⇒ 本仓 `Utf8JsonWriter` ＋ `JavaScriptEncoder.UnsafeRelaxedJsonEscaping` **逐个子类手写**紧凑 JSON。为什么不用 `JsonSerializer`：反射序列化在本工程触发 `IL2026`（trim）与 `IL3050`（AOT），本仓把警告当错误。于是那两条依赖「JS 字面量形状」的判据（unknown 块、system 里的非文本块）**改钉**成同一规则下的本仓形状：仍断言「结构开销 4 ＋ ceil(JSON 长度 / 4)」，JSON 串换成本仓那个——定价规则是行为、JS 字面量是载体；
+② `Math.ceil(x / 4)` ⇒ 整数运算 `(x + 3) / 4`（非负数逐位相同、不引浮点）；字符串长度两侧都是 UTF-16 码元数（`string.Length`）；
+③ `estimateToolsTokens` 入参从整个 `EpochHeader` 收成 `IReadOnlyList<ToolSchema>?`：该函数只读 `header.Tools` 一格，而 `EpochHeader` 在 `Dsh.Session`、`Dsh.Session` 引用 `Dsh.Ai`（方向相反）⇒ 观察面完全一致（缺席与空列表都归 0）且不引入反向依赖；
+④ 图片块的 `Offloaded` 天然不进 JSON ⇒ 与上游 `const { offloaded, ...reference } = block` 等价；
+⑤ `token-meter` 的服务本体与五个投影仍**不提供方法、不假装成功**。
+
+### ③ 判据 4 条（233 → 237）
+
+新建 `test/Dsh.Ai.Tests/TokenEstimateTests.cs`：`PricesEveryContentBlockShapeUnderTheFixedHeuristic`（上游 `context-breakdown-projection.spec.ts:539`）、`PricesUnrecognizedStructuresByTheirStructuralJson`（上游 `:544`）、`PricesTheSystemNodeWithoutBlockOverheadAndAnEmptyPromptToZero`（上游 `:548`）、`PricesTheEnvelopeToolSchemasAndAbsentToolsToZero`（上游 `:562`）。
+⚠️ 否定断言必配成功路径正对照：结构分支配「卸载标记不改价」＋「file 块价 > 0」；system 节点配「同文本走 user 角色 ⇒ 5 ＋ 4 ＝ 9」；工具 schema 配「描述更长 ⇒ 价更高」的单调性。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_token_estimate.py` 9 条：M1 打密度常数、M2 打块结构开销、M3 打角色框架开销、M4 打 reasoning 分支、M5 打 tool-call 双段相加、M6 打 system 空内容归 0、M7 打 `estimateMessage` 的 system 路由、M8 打工具 schema 空列表归 0、M9 打 ceil 的舍入方向。定稿 `RED=9 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 237/0/0。
+⚠️ 首轮三条按实测修正并落账：
+① M1（密度 4→3）首轮 `{T200}`，实测连带 T202（system 价 `ceil(8/3)+4` 也变）⇒ `{T200, T202}`；
+② M2（`BlockOverhead` 4→5）首轮 `{T200, T201}`，实测 T201 **不红**——那三条钉的是**相对关系**（`>= BlockOverhead+1`、offloaded 相等、file > 0），常数加一后仍成立；而 T202 的红来自 user 正对照（5+4→5+5）⇒ `{T200, T202}`；
+③ M9（ceil → 向下取整）首轮四条，实测只红 T200——其余档字符数恰被 4 整除（`abcd`=4、`abcdefgh`=8），向下取整不变；只有 tool-call 的 `ceil(7/4)` 变⇒ `{T200}`。
+
+⚠️ 本片**不改任何既有变异脚本的基线**：`mut_token_estimate.py` 跑 `Dsh.Ai.Tests`，而 ACP 族十五部（`mut_acp_*.py`）跑 `Dsh.Acp.Tests`——两个工程互不影响。这与 §442–§444 每片都必须把 ACP 族基线往上对齐的情况不同，是本仓第一次动非 ACP 测试工程。
+
+### ⑤ 第 299 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-299.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6404`** / `5` / 0（总 **`6409`**），与第 298 次逐格 **`changed count 1`**（`Dsh.Ai.Tests` 233 → 237），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§445 复核】、status 不改、零新增差异号；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `237 | 0` 行与第 299 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「零判据」这个理由会过期，要回头重判**：§437 把 `install()` 记为「零判据留白」，   但真正的原因是它依赖的 `installModelSelection` 当时没落；等它落了，   `install()` 就变成一行转调——理由过期不等于结论该翻（结论仍是「不落」），   但**理由必须换成「薄包装」**。
+② **AOT/Trim 纪律会把「顺手用 JsonSerializer」这条路堵死**：   结构定价看起来该用 `JsonSerializer`，实际触发 IL2026／IL3050；   逐子类手写反而更贴近上游那个对象字面量，且不必为序列化引入反射。
+③ **「改钉」要连判据的牙齿一起改**：上游那两档断言的是 JS 字面量的具体长度，   本仓换成自有形状后，若不改成「同一规则下的本仓形状」就会变成两个魔数对撞；   改成规则式（4 ＋ ceil(len/4) ＋ 单调性正对照）之后，变异仍能逐条判别。
+④ **变异期望集要按「判据钉的是什么」推，不是按「改了哪个常数」推**：   M2 改 `BlockOverhead` 却没红 T201，因为那三条钉的是相对关系——   「改了常数 ⇒ 所有用它的判据都红」是错的直觉。
+
+- **下轮选片提示**：`token-meter` 还剩 7 个文件（服务本体 ＋ 五投影 ＋ `route-pricing`），全都需要投影注册表或服务叠加 ⇒ **必须先量输入面**，缺哪个就只落能落的那半边、不硬接。`route-pricing.ts`（76 行）是最接近的一格，但它依赖 `surface-fold` 的 `MeterSurfaceNode` 与 `pricing.priceImages`（路由声明），要先看 `Dsh.Ai` 有没有 `LlmImageRequestPricing` 的等价物。另可换族看 `dsh-attachment`（`admission.ts`／`request-projection.ts` 是纯投影候选）或 `dsh-subagent` 的 `catalog.ts`／`control-types.ts`（可能只有类型）。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
