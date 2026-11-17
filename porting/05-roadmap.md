@@ -50075,3 +50075,66 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：`token-meter` 还剩 7 个文件（服务本体 ＋ 五投影 ＋ `route-pricing`），全都需要投影注册表或服务叠加 ⇒ **必须先量输入面**，缺哪个就只落能落的那半边、不硬接。`route-pricing.ts`（76 行）是最接近的一格，但它依赖 `surface-fold` 的 `MeterSurfaceNode` 与 `pricing.priceImages`（路由声明），要先看 `Dsh.Ai` 有没有 `LlmImageRequestPricing` 的等价物。另可换族看 `dsh-attachment`（`admission.ts`／`request-projection.ts` 是纯投影候选）或 `dsh-subagent` 的 `catalog.ts`／`control-types.ts`（可能只有类型）。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §446 图片请求投影的纯几何（`request-projection.ts`）
+
+§445 尾主推荐先量 `token-meter` 剩下的 7 个文件，量完否掉后换族到 `dsh-attachment`。本片零新建工程、`src` 只加一个文件、`test` 只加一个判据文件。
+
+### ① 探针与判重：为什么 `route-pricing` 不选、为什么 `request-projection` 能落
+
+`route-pricing.ts`（76 行）是 `token-meter` 里最接近独立的一格，但两道闸都过不了：
+
+- **输入面**：它要 `MeterSurfaceNode`（来自 `surface-fold.ts`，本仓没有），而那个节点的 `heuristicTokens`／`imageStructuralTokens` 又依赖 `estimateMessage`／`estimateStructuralBlock`（§445 刚落）；
+- **判据面**：`route-pricing.spec.ts` 9 条 `it` **全部**经 `meter.measure(session)`（要整个 meter 服务 ＋ 会话日志 ＋ 投影注册表），没有一条直接调 `priceSurface` ⇒ 落了只能靠自造判据，违反「期望值只抄上游字面量」。
+
+换族到 `dsh-attachment`（6 个源文件、24 条 `it`）：`request-projection.ts` 62 行、2 个纯函数，输入是三个正整数、输出两个整数 ⇒ **零新增依赖**；`request-projection.spec.ts` 5 条 `it` 全部直接调它们，期望值是逐档字面量 ⇒ 落它。
+
+⚠️ 判重：全仓 `RequestImageDimensions`／`LongEdgeDimensions`／`ProjectedDimensions`／`MaxPixels` 零引用；`ContentProjections.ProjectImagesForTextModel` 是「图片块换占位文本」的请求投影、**不改尺寸**，不是同一观察点。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Ai/RequestImageProjection.cs`：`ProjectedDimensions`（`readonly record struct`）、`RequestImageDimensions(width, height, maxPixels)`、`LongEdgeDimensions(width, height, longEdge)`、私有 `JsRound`。
+
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① 上游返回对象字面量 `{width, height}` ⇒ `readonly record struct`（值语义、可逐位比较，观察面一致）；
+② **`Math.round` ≠ `Math.Round`**：JS 是「加 0.5 后向下取整」、`.5` 一律向上；.NET 默认银行家舍入 ⇒ 显式写 `(int)Math.Floor(value + 0.5)`。这条是**行为差**：只在恰好 `.5` 的输入上暴露；
+③ `Math.floor` 与 `Math.Floor(double)` 一致，但结果要显式转 `int`，并保持上游 `Math.max(1, …)` 的下界；
+④ 两个函数的消费者（`attachment-local/src/normalization.ts` 的像素预算、`llm-deepseek/src/request-pricing.ts` 与 `image-tokens.ts`）仍**不提供方法、不假装成功**。
+
+### ③ 判据 5 条（237 → 242）
+
+新建 `test/Dsh.Ai.Tests/RequestImageProjectionTests.cs`：`ProjectsSourcesUnderThePixelBudget`（上游 `:6` 的 `it.each` 四档）、`ProjectsAPortraitWithinTheSameBudget`（上游 `:23`）、`RoundsAPortraitInwardWhenIntegerRoundingCrossesTheCap`（上游 `:31`）、`KeepsTheLongEdgeExactAndRoundsTheShortEdge`（上游 `:37`）、`NeverEnlargesASourceAtOrBelowTheLongEdge`（上游 `:45`）。
+⚠️ 期望值全部**逐字抄上游**、不去推算；四档那一组还额外断言「乘积 ≤ 640000」（上游同一档也断言了这一条）。
+
+### ④ 变异（首轮四条 GREEN，全部换落点或删）
+
+新建 `porting/scripts/mut_request_projection.py` 6 条：M1 打缩放的「不放大」上限、M2 打横图短边比例、M3 打横图回退循环、M4 打长边精确的分支方向、M5 打 `JsRound` 的 `.5` 向上、M6 打竖图短边比例。定稿 `RED=6 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 242/0/0。
+
+⚠️ **首轮四条 GREEN 是本片最有价值的发现**（比六条红更能说明判据形状）：
+
+| 首轮落点 | 为什么 GREEN | 处置 |
+|---|---|---|
+| `Math.Floor(width*scale)` → `JsRound` | 3840x2160 上 floor 给 1066、round 给 1067，但 `1067*600 = 640200` 超预算 ⇒ **回退循环把差吞掉**，最终仍是 1066 | 换落点为「横图短边比例反转」（回退救不回来） |
+| `longEdge >= max` → `>` | 恰好相等时两个分支返回**同一个尺寸** ⇒ 本门不可观测 | **删掉该条变异**，理由写进账本而非保留假绿 |
+| `JsRound` → `Math.Round`（银行家舍入） | 全表唯一 `.5` 档是 `1131*2048/4096 = 565.5`，而银行家舍入在整数部分为偶（566）时恰好也给 566，与 JS 同值 | 换落点为**截断**（去掉 +0.5） |
+| 去掉短边下界 `Math.max(1, …)` | 现有档里没有任何一个算出 0（只有极端宽高比才触发，而期望值必须逐字抄上游、不能自造输入） | 换落点为「竖图短边比例反转」 |
+
+另有一条期望集按实测修正：截断那条打的是**全局函数**，四条尺寸判据都经它 ⇒ 期望集从 `{T207}` 扩到 `{T204, T205, T206, T207}`。
+
+⚠️ 本片**不改任何既有变异脚本的基线**：`mut_request_projection.py` 跑 `Dsh.Ai.Tests`，而 ACP 族十五部（`mut_acp_*.py`）跑 `Dsh.Acp.Tests`——两个工程互不影响（与 §445 相同）。
+
+### ⑤ 第 300 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-300.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6409`** / `5` / 0（总 **`6414`**），与第 299 次逐格 **`changed count 1`**（`Dsh.Ai.Tests` 237 → 242），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§446 复核】、status 不改、零新增差异号；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `242 | 0` 行与第 300 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「有直接判据」要问「判据调的是不是我落的那一个函数」**：`route-pricing` 的   9 条判据全都经 `meter.measure()`，形式上「有判据」，实质上一条都没直呼    `priceSurface` ⇒ 落了只能自造期望值。这条闸比「有没有 `it`」更严。
+② **变异 GREEN 的第一问是「此刻有没有落差」，不是「期望集写错了」**：本片四条    GREEN 里三条是**上游代码本身就有冗余/同值**（回退循环吞掉取整差、银行家舍入   恰好在唯一 `.5` 档同值、`>=`/`>` 在相等处同值），第四条是**现有判据输入   造不出**。这些都不是调期望集能解决的。
+③ **「删掉一条变异」是正当结论**：`>=`→`>` 这一格在两个分支返回同一尺寸时   根本不可观测——把它留在表里只会让「6/6 全红」变成一句不诚实的话。   按 §198 删掉并记账，比保留假绿可信。
+④ **全局函数的变异会连带全族**：`JsRound` 换成截断后四条尺寸判据全红，   期望集必须先想清楚「这个函数被几条判据共用」。
+
+- **下轮选片提示**：`dsh-attachment` 还剩 5 个文件——`admission.ts`（74 行）与 `error.ts`（86 行）是纯校验／错误分类候选，`brand.ts`（27）与 `types.ts`（163）大概率只有类型；`index.ts`（265）是服务本体、要真服务叠加。`admission.spec.ts` 10 条 `it` 与 `index.spec.ts` 9 条 是全包判据主体，**必须先量它们是否直呼纯函数**。另可回看 `token-meter` 的 `surface-fold.ts`（142 行）——它的 `analyzeNode` 与 `collectProjectedAttachments` 是纯函数，但依赖 `deriveEventMessage`（会话事件推导），要先看本仓 `Dsh.Session` 有没有等价物。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
