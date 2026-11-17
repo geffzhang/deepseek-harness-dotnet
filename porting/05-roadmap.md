@@ -50320,3 +50320,73 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：`subagent` 还剩 `descriptor.ts` 之外的 17 个文件。`structured.ts` 的 schema 子集校验（`JsonSchemaError`／`a schema outside the subset loud, before any child exists`）值得先量——它可能不需要真子代理运行；`catalog.ts` 现在只差「投影定义对象 ＋ `fold`」那一层，可量本仓 `SessionProjectionRegistry` 能否直接承载（§448 已把 `ChunkedList` 落好）；`manager.ts`（1493）／`index.ts`（655）是服务本体、必须服务叠加。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §450 文件扩展名到语言表（`util/code-language`）
+
+§449 尾推荐量 `structured.ts` 的 schema 子集校验，量完否掉后换到 `util` 层。本片零新建工程、`src`／`test` 各只加一个文件。
+
+### ① 探针与判重：为什么 `structured.ts` 与 `catalog.ts` 都不选
+
+**`structured.ts` 的 schema 子集校验：本仓早已整族落过。** 那个校验器在 `packages/core/tools/src/json-schema.ts`（656 行、25 条判据），而本仓 `Dsh.Tools` 有一整套等价物：
+
+| 本仓文件 | 行数 |
+|---|---|
+| `JsonSchemaGuard.cs` | 675 |
+| `JsonSchemaValueValidation.cs` | 590 |
+| `AuthorSchema.cs` | 721 |
+| `JsonSchemaNode.cs` | 119 |
+| `JsonSchemaError.cs` | 60 |
+
+共 2165 行实现 ＋ 35 条判据（`JsonSchemaSubsetTests` 17／`JsonSchemaValueValidationTests` 18）。按 §198 **不重复报数**。
+
+**`catalog.ts` 仍差两层**：`subagent/catalog` 事件在本仓没有具名子类（只有 `UnknownSessionEvent` 兜底），且 `wire.view` 无判据直呼（§448／§449 已两次否掉）。要落它得先造事件类型 ＋ 投影定义对象，是跨族扩张。
+
+**换到 `util/code-language`**：233 行、2 个纯函数 ＋ 三张数据表；15 条判据**全部直呼** `languageForPath`／`readLangHintForPath`／`CODE_HIGHLIGHT_EXTENSIONS`，输入是纯路径字符串 ⇒ 三条闸全过。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Infra/CodeLanguage.cs`：60 语言的扩展名表、反查字典、短 id 表、例外表、`CodeHighlightExtensions`、`LanguageForPath`、`ReadLangHintForPath`、私有 `ExtensionForPath`、构造期 `BuildLanguages`。
+
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① 三张表 → `IReadOnlyDictionary`／`Dictionary` ＋ `StringComparer.Ordinal`；
+② **「用 Map 而不是对象」那条纪律在 C# 是天然满足的**：上游为这件事写了两处长注释（`foo.constructor` 会命中原型成员、`foo.__proto__` 会拿到非字符串），并有两档判据。C# 的 `Dictionary` 不查原型链 ⇒ **不需要额外守卫**。本仓**保留那 4 档判据**（`foo.constructor` 等必须 miss）——它们钉的是**行为后果**而非「有没有写守卫」。这正是载体差与行为差的分别；
+③ 上游返回 `undefined` ⇒ 本仓 `null`。
+
+### ③ 判据 15 条（27 → 42）
+
+新建 `test/Dsh.Infra.Tests/CodeLanguageTests.cs`，逐条对应上游 `code-language.spec.ts` 的 15 条 `it`：55 档代表性路径（含 `Makefile` 必须 miss）、共识扩展名 6 档、预览注册表额外 13 个后缀、大小写与 Windows 分隔符、「最后一段最后一个点」4 档、dotfile/无后缀/尾点/未知 4 档、原型键 4 档、证书锁 5 个后缀、TSV、读卡短提示 16 档、语言短 id 12 档、每后缀都有短 id、恰好同步返回 null、后缀唯一、每后缀可解析回语言。
+
+⚠️ 判据里有一组**成对的正对照**必须留着：`ReturnsNullForADotfile...` 那条一边断言 `.gitignore` 为 `null`，一边断言 **`.env` 解析成 `dotenv`**——少了后半句，「dotfile 一律拒」也能通过，而那会把 `.env` 这条合法情形一起灭掉。
+
+### ④ 变异（首轮五处修正）
+
+新建 `porting/scripts/mut_code_language.py` 5 条：M2 打小写归一、M3 打无点返回 null、M4 打短 id 例外表的优先级、M5 打 `CodeHighlightExtensions` 的唯一性、M6 打证书后缀不登记。定稿 `RED=5 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 42/0/0。
+
+⚠️ **首轮 8 条里 5 条要处理，其中两条是「这个方向根本不可观测」**：
+
+①「先找点再切分隔符」**BUILD-FAIL**（变量声明顺序错）⇒ 换落点；
+② 换成「整条路径找点」后**仍 GREEN**——`a.py.bak`／`archive.tar.gz`／
+   `/dir.py/plain` 在两种写法下**都 miss** ⇒ 按 §198 **删掉该条**；
+③「表内重复检测」删守卫**GREEN**——本片那张表**确实没有重复**，删守卫与保留
+   行为相同 ⇒ 按 §198 **删掉该条**并记账；
+④「`Makefile` 也认」**GREEN**——它与 M3（无点返 null）是**同一落点**：
+   `Makefile` 走 `dot < 0` 分支、根本没到查表那一步 ⇒ 删掉（M3 已覆盖）；
+⑤ M2（小写归一）期望集漏 T223、M6（塞 `pem`）漏 T233／T234 ⇒ 按实测补连带。
+
+⚠️ 本片**不改任何既有变异脚本的基线**：`mut_code_language.py` 跑 `Dsh.Infra.Tests`，而 ACP 族十五部跑 `Dsh.Acp.Tests`、§445／§446 跑 `Dsh.Ai.Tests`、§447／§449 跑 `Dsh.AgentLoop.Tests`、§448 跑 `Dsh.Session.Projection.Tests`。
+
+### ⑤ 第 304 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-304.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6437`** / `5` / 0（总 **`6442`**），与第 303 次逐格 **`changed count 1`**（`Dsh.Infra.Tests` 27 → 42），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§450 复核】、status 不改、零新增差异号；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `42 | 0` 行与第 304 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **判重要先搜「本仓有没有整族落过」**：`structured.ts` 的 schema 校验看着是   subagent 的活，实际落在 `core/tools`，而本仓 `Dsh.Tools` 已有 2165 行等价物。   这类「同一份上游代码被两个包共用」的情形，只按包名判重必然重复劳动。
+② **「载体差」与「行为差」必须分开记账**：上游为「用 Map 不用对象」写了两处   长注释，但那条纪律在 C# 是**天然满足**的。保留判据（行为后果）、   去掉守卫（载体手段），并在注释里写明——这比「照着抄一个守卫」诚实得多。
+③ **「不可观测」是正当的删条理由，但它要经证伪**：本片两条 GREEN 里，   一条是「表里确实没重复」（数据决定），一条是「与另一条变异同落点」   （结构决定）。两条都不是期望集写错，删掉并记账比留着冒充判别性证据可信。
+④ **数据表类判据要有「成对正对照」**：`.gitignore` → null 与 `.env` → dotenv    必须写在同一条判据里，否则一条「全部 dotfile 都拒」的实现也能通过。
+
+- **下轮选片提示**：`util` 下还有 `output-retention`（460 行，本仓无对应）、`values`（308）、`timeout`（本仓已有 `Dsh.Guard.TimeoutPolicy`，需先判重）、`deque`（95，本仓 `Dsh.Boot.AppBoot` 有零散 deque 用法但非同一面）。`output-retention` 最值得先量——它可能是纯字符串/行裁剪逻辑、零服务依赖。另可继续 `subagent` 的 `catalog.ts`（只差事件类型 ＋ 投影定义）或 `manager.ts` 之外的 `list-children.ts`（133 行）。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
