@@ -49895,3 +49895,61 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：ACP 面本片后又少一格，剩余待落的是 `index.ts` **桥本体**（`apply()`：八个方法处理器 ＋ cordis 事件接线 ＋ stdio 传输）与 `session.ts` 的 **`AcpSession` 类**（prompt 准入／回合结算／取消／teardown）。这两格都需要 cordis／agent／session-persistence 叠加，**必须先量输入面**：看 `Dsh.Cordis` 的事件服务能否支撑 `ctx.on("session/event")` 这类订阅、`Dsh.AgentLoop` 的 `Agent` 是否已有 `followup`／`cancel`／`whenIdle`／`status` 这四个入口、`ctx.agents.create`／`resume` 是否已有等价物；缺哪个就只落能落的那半边，不硬接。探针已量到 `Dsh.AgentLoop.IAgent` **已有** `Status`／`WhenIdleAsync`／`Followup`／`Cancel`（`AgentContract.cs:113`），`Dsh.Cordis.Context` **已有** `Waterfall`／`On`（`Context.cs:252`）⇒ 下片可先量「**谁拥有这个代理**那道门」能否用 `IAgent` 引用相等独立成片（上游 `ownedRecord` 依赖桥本体会话注册表，但**同 id 冒充者**那条判定也许可只用 `IAgent` 引用）。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §443 ACP 桥的代理所有权门（`ownedRecord`）
+
+§442 曾把 `index.ts:109-112` 的 `ownedRecord` 留白（同 id 冒充者依赖桥本体会话注册表）。本片把那道门拆成两半再量，零新建工程、`src` 只加一个文件、`test` 只加一个判据文件。
+
+### ① 探针与判重：留白的那道门拆开后能落
+
+上游 `ownedRecord(agent)` 两步：`sessions.get(agent.session.id)` 查注册表、`record.owns(agent)` 判引用相等（`this.agent === agent`）。§442 以为它整体依赖桥本体；本片量到只有「注册表查询」需要桥本体，判等那半边是纯函数 ⇒
+
+| 半边 | 上游 | 本仓 | 新增依赖 |
+|---|---|---|---|
+| 注册表查询 | `sessions.get(id)` | 调用方给的委托 `resolveOwner(SessionId)` | 零 |
+| 身份判等 | `record.owns(agent)` ⇒ `this.agent === agent` | `Owns` 的 `ReferenceEquals` | 零 |
+| 门失败的后果 | `return next()`（交回链上下一个应答者） | 显式 `ApprovalOutcome.Unavailable`（不提问、不放行） | 零 |
+
+**上游直接判据**：`approval.spec.ts:68` 用「session id 完全相同、对象不同」的伪造 agent 钉死这格——光比 id 字符串会通过，只有比引用才会拒。**安全牙齿**：同 id 冒充者不得接管一次权限提问。三条件齐备 ⇒ 落它。
+
+⚠️ 判重：本仓 `Dsh.Approval` 判「链内派发」（应答者抛异常／非词表返回值／信号竞速，一律 `unavailable`），`AcpPermissionPolicy` 判「客户端选了什么」（未知选项 id 归 `rejected`），本条判「眼前这个代理是不是注册的那一个」（同 id 冒充者归 `unavailable` 且不提问）——三个观察面互不重合。
+⚠️ 与 `AgentRegistry.IsOwnedBy` 也不是同一面：那条判「子代理是不是由**那一个父代理**创建」（条目上的 `Owner` 引用，运行时谱系）；本条判「这个 id 登记的代理是不是**眼前这一个**」（条目上的 `Agent` 引用，身份防冒）。两档失败方向不同：前者问「谁创建了我」，后者问「你是不是就是他」；并起来会让「根代理拥有自己」与「同 id 冒充者」互相顶掉。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Acp/AcpOwnershipGate.cs`：`Owns(IAgent? registered, IAgent candidate)` 引用相等纯函数；`RequestOwnedAsync(candidate, callId, resolveOwner, ask)` 把「按 id 查表 → 引用相等 → 提问」串起来，两道门都短路在 `ask` 之前。
+
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① `sessions.get(agent.session.id)` ⇒ 委托 `resolveOwner(SessionId)`；
+② `record?.owns(agent) === true` ⇒ `Owns` 的引用相等（不比 id、不比 `Equals`）；
+③ `record === undefined || callId === undefined ⇒ return next()` ⇒ 显式 `Unavailable`（本仓没有「链上下一个应答者」这一层可交回，等价后果是「不提问、也不放行」）；
+④ 桥本体的注册表与 JSON-RPC 连接仍**不提供方法、不假装成功**。
+
+### ③ 判据 3 条（66 → 69）
+
+新建 `test/Dsh.Acp.Tests/AcpOwnershipGateTests.cs`：`OwnsComparesTheReferenceNotTheId`（上游 `session.ts:179` 的 `owns`）、`RejectsASameIdImpostorWithoutAsking`（上游 `approval.spec.ts:68`）、`RejectsAnUnregisteredAgentWithoutAsking`（上游 `index.ts:160` 的 `record === undefined`）。夹具 `StubAgent` 只有 id 与会话是活的，其余成员读到就炸——避免一个从未被写过的空 inbox 让「客户端没被问」的断言假绿。
+⚠️ 否定断言必配成功路径正对照：同 id 冒充、未登记两条拒绝档都配同一个 `resolveOwner`／`ask` 形状下「真 owner 被问且放行」的对照档。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_ownership.py` 4 条：M1 打 `Owns` 改成比 id（同 id 冒充者渗入）、M2 打 `Owns` 把未登记当成拥有、M3 打门命中时先问一次再拒（短路被破）、M4 打成功路径本身（真 owner 也一律 `Unavailable`）。定稿 `RED=4 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 69/0/0。
+⚠️ 首轮三条按实测修正并落账：
+①「把 `if (!Owns(...))` 换成 `if (false)`」按实测 **BUILD-FAIL**（本工程把警告当错误 ⇒ CS0162 不可达代码）⇒ 换落点为 `Owns` 的 `registered is null` 半边；
+②「门命中时先问一次再拒」期望集首轮只写 `{T196}`，按实测是 `{T195, T196}`（冒充者那档 `registered` 也非 null，门照样命中）；
+③「门之后插一次 ask」按实测 **GREEN**（冒充者在门那里就 return 了，根本走不到门之后那行）⇒ 换落点为成功路径本身。
+
+既有十三部 ACP 变异脚本还原基线 66 → **69** 对齐并各复跑全绿；十四部共用 `Dsh.Acp` 工程（不是同一生产文件，但 build 会互相踩）⇒ 必须串行运行。
+
+### ⑤ 第 297 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-297.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6397`** / `5` / 0（总 **`6402`**），与第 296 次逐格 **`changed count 1`**（`Dsh.Acp.Tests` 66 → 69），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§443 复核】、status 不改、零新增差异号；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `69 | 0` 行与第 297 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「依赖桥本体」要先拆到半边再判**：§442 把 `ownedRecord` 整体留白，   本片把「注册表查询」与「引用相等判等」拆开，发现只有前者需要桥本体、   后者是纯函数；把查询收成委托后整道门就能独立成片。
+② **「同一 id 不同对象」必须比引用**：比 id 字符串、比 `Equals` 都挡不住   冒充者——判据要用两个同 id 的独立对象钉死，正对照才是同一个引用。
+③ **变异落点必须在被判路径上**：门之后的插桩对「门那里就 return」的档   根本观测不到（GREEN）；要打「客户端被问」就得把落点放在门命中时，   要打成功路径就放门通过之后。
+
+- **下轮选片提示**：ACP 面本片后又少半格，但**桥本体仍整块未落**——`index.ts` 的 `apply()`（八个方法处理器 ＋ cordis 事件接线 ＋ stdio 传输）与 `session.ts` 的 `AcpSession` 类（prompt 准入／回合结算／取消／teardown）都还需 JSON-RPC SDK／mcp-client／token-meter 叠加，**必须先量输入面**，缺哪个就只落能落的那半边、不硬接。探针已量到 `Dsh.AgentLoop.IAgent` 已有 `Status`／`WhenIdleAsync`／`Followup`／`Cancel`（`AgentContract.cs:113`）、`Dsh.Cordis.Context` 已有 `Waterfall`／`On`（`Context.cs:252`）⇒ 下片可先量「`ctx.on('agent/inbox/claimed')`／`agent/error`／`agent/status`那三个 ownedRecord 分发点」能否用本片 `AcpOwnershipGate.Owns` ＋ `Context.Waterfall` 独立成片（它们与权限门共用同一道引用相等判等，但观察的是**事件分发**而不是**提问准入**）。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
