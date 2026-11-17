@@ -49953,3 +49953,56 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 
 - **下轮选片提示**：ACP 面本片后又少半格，但**桥本体仍整块未落**——`index.ts` 的 `apply()`（八个方法处理器 ＋ cordis 事件接线 ＋ stdio 传输）与 `session.ts` 的 `AcpSession` 类（prompt 准入／回合结算／取消／teardown）都还需 JSON-RPC SDK／mcp-client／token-meter 叠加，**必须先量输入面**，缺哪个就只落能落的那半边、不硬接。探针已量到 `Dsh.AgentLoop.IAgent` 已有 `Status`／`WhenIdleAsync`／`Followup`／`Cancel`（`AgentContract.cs:113`）、`Dsh.Cordis.Context` 已有 `Waterfall`／`On`（`Context.cs:252`）⇒ 下片可先量「`ctx.on('agent/inbox/claimed')`／`agent/error`／`agent/status`那三个 ownedRecord 分发点」能否用本片 `AcpOwnershipGate.Owns` ＋ `Context.Waterfall` 独立成片（它们与权限门共用同一道引用相等判等，但观察的是**事件分发**而不是**提问准入**）。⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §444 ACP 桥的会话所有权门（`ownsSession`）
+
+§443 尾主推荐原是量三个 agent 事件分发点。本片探针先判重再选片，零新建工程、`src` 只加一个文件、`test` 只加一个判据文件。
+
+### ① 探针与判重：为什么选 session/event 而不是三个 agent 分发点
+
+§443 尾推荐量 `agent/inbox/claimed`／`agent/error`／`agent/status` 三个 `ownedRecord` 分发点。只读探针的结论是**不选**：
+
+- 上游 spec 里**没有直接判据**——`dispose.spec.ts:237` 与 `turns.spec.ts:216` 两处 `ctx.on` 是测试自己加的观察者，判的是「等 running」与「收集 failures」，不是判桥本体的分发门；按 §442「零判据的薄包装是负资产」落了是孤岛。
+- 三个 `onInboxClaimed`／`onAgentError`／`onAgentStatus` 方法都在本仓尚不存在的 `AcpSession` 类上，硬接会假装成功。
+
+但同一面的 `session/event` 监听器有**一正一反两条直接判据**：`edges.spec.ts:89`「ignores events from agents the bridge does not own」（非拥有会话零 update）与 `:102`「delivers output from a bridge-owned session driven by another in-process producer」（同会话引用、不同 producer 照样放行）。其门 `ownsSession` 只比 `Session` 引用（`this.agent.session === session`），输入全在本仓已有类型上 ⇒ 零新增依赖 ⇒ 落它。
+
+⚠️ 与 §443 的代理所有权门**不是同一格**：那条比 `IAgent` 引用、失败后果是「不提问」；本条比 `Session` 引用、失败后果是「不产出 session/update」。上游也是两个不同的方法（`owns` vs `ownsSession`）与两条不同的判据（`approval.spec.ts:68` vs `edges.spec.ts:89`）。关键差别：同一个会话可以由进程内另一个 producer 驱动（`edges.spec.ts:102`），只要 `Session` 引用是同一个就照样放行——用代理门顶替会话门会把这条合法情形误拒。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Acp/AcpSessionOwnership.cs`：`OwnsSession(Session? registered, Session candidate)` 引用相等纯函数；`Dispatch(candidate, resolveOwner, dispatch)` 把「按 id 查表 → 引用相等 → 送进输出投影」串起来，门短路在投影之前。
+
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① `sessions.get(session.header.id)` ⇒ 委托 `resolveOwner(SessionId)`；
+② `record?.ownsSession(session) === true` ⇒ `OwnsSession` 的引用相等（不比 id、不比 `Equals`）；
+③ 上游「门没过就什么都不做」⇒ `dispatch` 不被调用——本仓没有桥本体的输出投影（`assistantUpdates`／`toolCallUpdate`／`notify`，依赖 token-meter 与 JSON-RPC 连接）可触发，等价后果是「零 session/update、零通知」；
+④ 桥本体仍**不提供方法、不假装成功**。
+
+### ③ 判据 3 条（69 → 72）
+
+新建 `test/Dsh.Acp.Tests/AcpSessionOwnershipTests.cs`：
+`OwnsSessionComparesTheReferenceNotTheId`（上游 `session.ts:188` 的 `ownsSession`）、`IgnoresEventsFromSessionsTheBridgeDoesNotOwn`（上游 `edges.spec.ts:89`）、`IgnoresEventsWhenNoSessionIsRegistered`（上游 `index.ts:136` 的 `record === undefined`）。
+⚠️ 否定断言必配成功路径正对照：非拥有会话零分发配「同对象分发恰好一次」＋「同 id 冒充仍零分发」；未登记零分发配「登记了就分发一次」。
+
+### ④ 变异与既有脚本对齐
+
+新建 `porting/scripts/mut_acp_session_ownership.py` 4 条：M1 打 `OwnsSession` 改成比 id（同 id 冒充会话渗入）、M2 打 `OwnsSession` 把未登记当成拥有、M3 打门命中时仍分发事件、M4 打门通过后不分发（成功路径正对照）。定稿 `RED=4 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 72/0/0。
+⚠️ 首轮一条按实测修正并落账：M2 的期望集首轮只写 `{T197, T199}`，按实测多了 T198——foreign 档的 `resolveOwner` 也返回 null ⇒ 那半边一放宽，冒充会话照样分发 ⇒ 期望集收成 `{T197, T198, T199}`。其余三条一次定稿，§443 首轮三条的修正经验（不用 `if (false)` 避免 CS0162、落点放在被判路径上）已内化。
+
+既有十四部 ACP 变异脚本还原基线 69 → **72** 对齐并各复跑全绿；十五部共用 `Dsh.Acp` 工程（不是同一生产文件，但 build 会互相踩）⇒ 必须串行运行。
+
+### ⑤ 第 298 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-298.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6400`** / `5` / 0（总 **`6405`**），与第 297 次逐格 **`changed count 1`**（`Dsh.Acp.Tests` 69 → 72），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§444 复核】、status 不改、零新增差异号；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `72 | 0` 行与第 298 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「有直接判据」是选片的第一道闸**：三个 agent 事件分发点虽然零新增依赖，   但上游 spec 零判据 ⇒ 落了是孤岛；同一面的 `session/event` 有一正一反两条   判据 ⇒ 才是本片该落的格。
+② **引用相等门要按对象类型分格**：`IAgent` 门（§443）与 `Session` 门（本片）   观察的是不同对象、不同后果；互相当等价物会把「同会话不同 producer」这条   合法情形误拒。
+③ **变异落点仍要在被判路径上**：门命中时先分发（M3）与门通过后不分发（M4）   是两个互补方向，分别钉住「拒绝档零分发」与「成功档恰好一次」；期望集   要按实测补全连带档（M2 连带 T198）。
+
+- **下轮选片提示**：ACP 面本片后又少一格，但**桥本体仍整块未落**——`index.ts` 的 `apply()`（八个方法处理器 ＋ cordis 事件接线 ＋ stdio 传输）与 `session.ts` 的 `AcpSession` 类（prompt 准入／回合结算／取消／teardown）都还需 JSON-RPC SDK／mcp-client／token-meter 叠加，**必须先量输入面**，缺哪个就只落能落的那半边、不硬接。探针已反复量到上游 11 个 spec 文件共 134 条 `it`，纯函数/投影格已覆盖大半；余下几乎都是桥本体编排与 teardown。下片可先量 `model-control.ts::install`（§437 曾以「零判据」留白）是否有间接判据可改钉，或换族去看 `dsh-attachment` 真服务（`C068`）／`dsh-token-meter`／`dsh-subagent` 的输入面。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
