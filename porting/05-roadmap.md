@@ -50903,3 +50903,101 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 再往后可量 `storage/storage`（333 行／5 条）、`credentials/credentials`（408 行／8 条）。
 ⚠️ 量候选时**先 grep 本仓 `src/` 有无对应实现**，并**先确认依赖方向**。
 
+
+## §461 存储后端注册表（`storage/storage`）
+
+落 `BackendRegistry`／`StorageError`／`storageBackendServiceKey`／`UNIT_NAME_RE`。
+**6 条判据里 3 条一对一、3 条自造**——这个区分必须写清，见下。
+
+### ① 先否掉 `spill/spill`
+
+§460 尾推荐把它列为首选，但它的 3 条判据全依赖 `Context`，钉的是「**类插件**注册服务、
+二次加载抛、dispose 释放」。而本仓 **C036 已把三形态收敛为单一委托**（`status: accepted`，
+理由是「类形态用构造时捕获依赖的闭包表达」），且 `src/` 里**没有任何 `abstract class *Store`**、
+`Reflect.Set` 走的是 `Provide` ＋ `Set` 另一套机制 ⇒ **不可落**。
+
+改量 `storage/storage`：5 条判据里 **3 条是纯类直呼**。
+
+### ② 3 条一对一 ＋ 3 条自造（本片的记账重点）
+
+上游 `registry.spec.ts` 的 5 条里，能纯类直呼的是：
+
+| 上游判据 | 本仓 |
+|---|---|
+| `registers, resolves, and disposes names` | ✓ 一对一 |
+| `rejects duplicate names` | ✓ 一对一 |
+| `derives stable lifecycle service keys` | ✓ 一对一 |
+| `mounts on the context...`（依赖 Context） | ✗ 留后 |
+| `ignores a stale disposer...`（依赖 Context） | ✗ 留后 |
+
+**但本片落了 6 条**，多的 3 条是我判断「契约必须存在、上游却没写判据」的行为：
+
+- **陈旧 disposer 不删继任者**：上游那条判据依赖 `Context`（顺手用了真实服务），
+  但**注册表 disposer 的身份守卫是 `Register` 自己的契约**，不需要 Context 就能观察。
+- **摘名不关后端**：上游只在注释里写「disposal does NOT close the backend」，**没有判据**。
+  落地它是因为「一旦在 disposer 里顺手 Close，重新注册会拿到已关闭的后端」。
+- **`UNIT_NAME_RE` 拒尾随换行**：上游这个常量**零判据**。
+
+⚠️ **这 3 条是自造判据，报数时必须分开写。** 混称「上游 6 条」会让账本失真——
+下一个人来核账时会找不到对应的上游判据。
+
+### ③ 一个跨语言差异：`$` 与行尾锚
+
+上游 `/^[a-z][a-z0-9_]*$/` 在 JS（无 `m` 标志）里 `$` **只匹配真正的末尾**。
+而在 .NET 里 `$` 还会匹配「末尾换行**之前**」⇒ `"abc\n"` 会被 `^[a-z][a-z0-9_]*$` **静默放过**。
+
+本仓常量必须用「反斜杠 A ＋ 反斜杠 z」这对锚。判据③ 正是钉这一点：
+把 z 锚改回 `$` 立刻变红（变异 M6）。
+
+**这类差异不会报错、只会让校验悄悄放宽**，比崩溃更难发现。
+
+### ④ 落码
+
+新建 `src/Dsh.Infra/StorageRegistry.cs`：`StorageContract`（`UnitNamePattern`／
+`StorageBackendServiceKey`）、`StorageErrorCode` 枚举、`StorageError : Exception`、
+`StorageBackend` 抽象类、`BackendRegistry`（`Register`／`Get`／`Names`）。
+
+⚠️ 两处形状差（§198）：`StorageError extends Error` 带字符串联合 `code` → 枚举
+（判据断言枚举值，与上游断言对象上的 code 是同一观察点）；`StorageBackend` 结构化接口
+（TS 鸭子类型）→ 抽象类（C# 名义类型，判据要 `Assert.Same` 那种身份比较）。
+
+### ⑤ 变异（首轮 8 条，两条删）
+
+新建 `porting/scripts/mut_storage_registry.py` 6 条，定稿 
+`RED=6 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 198/0/0。
+
+⚠️ 删的两条：**M7（`Names` 顺序反转）不可观测**——判据里只注册过一个名字；
+**M8（disposer 什么都不做）与 M4 是同一观察点**——都改 disposer 的删名，重复钉没有额外证据。
+
+### ⑥ 第 313 次整份与一个记账限制
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（首轮报 2 个，仍是 **MSB3061** 文件占用、
+不是代码警告，再跑即 0）；正式读数 `dsh-tests-313.log`（52 行、干净单遍、无红格）、
+**50** 工程 **`6593`** / `5` / 0（总 **`6598`**），
+与第 312 次逐格 **`changed count 1`**（`Dsh.Infra.Tests` 192 → 198）
+，其余逐位保持。
+
+⚠️ **这次的偶发记账有个限制**：`Dsh.AgentLoop.Tests` 报过 1 条失败，连跑 8 次全绿后替换，
+但**本次运行日志只记汇总行、没捕获具体用例名**（与 §458 那次能读到 `[FAIL]` 不同）
+⇒ 只能记「该工程有偶发」、**无法点名**。这是本轮记账的实际限制，不掩饰。
+
+### ⑦ 账本
+
+`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、
+装载集合仍 47/47。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／
+**25** `resolved**）；`N008` 追加【§461 复核】、status 不改；`02` render；
+`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `198 | 0` 行与第 313 次记录。
+
+⚠️ **本片沉淀**：
+① **自造判据必须与一对一判据分开报数**：上游只在注释里写、没写判据的契约，
+   落地时必须标注来源是「注释 + 本片判断」，否则账本会失真。
+② **行尾锚是又一个静默放宽的坑**：`$` 在 .NET 里会匹配末尾换行之前，
+   把非法名字放过去而不报错。**凡是从 JS 正则搬过来的都该查锚**。
+③ **先否掉候选要写清「为什么不可落」**：`spill/spill` 被 C036 消解，
+   这个理由下次还会用到，不写会重复探。
+
+- **下轮选片提示**：`storage/storage-sqlite`（443 行／17 条）是独立一格但大概率要真实数据库；
+`credentials/credentials`（408 行／8 条）未探过；`plugin-market-index`（440／16）未探过。
+⚠️ 量候选时**先 grep 本仓 `src/` 有无对应实现**、**先确认依赖方向**、
+**并数清「纯类直呼」占几条**（本片就是 5 里 3 条）。
+
