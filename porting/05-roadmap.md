@@ -50138,3 +50138,60 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：`dsh-attachment` 还剩 5 个文件——`admission.ts`（74 行）与 `error.ts`（86 行）是纯校验／错误分类候选，`brand.ts`（27）与 `types.ts`（163）大概率只有类型；`index.ts`（265）是服务本体、要真服务叠加。`admission.spec.ts` 10 条 `it` 与 `index.spec.ts` 9 条 是全包判据主体，**必须先量它们是否直呼纯函数**。另可回看 `token-meter` 的 `surface-fold.ts`（142 行）——它的 `analyzeNode` 与 `collectProjectedAttachments` 是纯函数，但依赖 `deriveEventMessage`（会话事件推导），要先看本仓 `Dsh.Session` 有没有等价物。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §447 子代理委派深度账（`depth.ts` ＋ `resolveChildDepth`）
+
+§446 尾主推荐先量 `dsh-attachment` 的 `admission.ts`／`error.ts`，量完否掉后换族到 `dsh-subagent`。本片零新建工程、`src` 只加一个文件（另给 `AgentOptions` 补一个字段）、`test` 只加一个判据文件。
+
+### ① 探针与判重：为什么 attachment 不选、为什么深度账能落
+
+`dsh-attachment` 两处都过不了闸：
+
+- `admission.ts` 的两个入口 `admitEncodedImages`／`admitEncodedFile` 都要`AttachmentStore` 真服务（`saveImages`／`saveFile`）⇒ 硬接不了；其中唯一纯的 `decodeCanonicalBase64` 的语义**已由 §394 `SdkPromptContent.DecodeCanonicalBase64` 判过**（§434／§436 头注均声明），按 §198 不重复报数。
+- `error.ts` 的 `isImageAdmissionError` 本仓**已落**：`AcpAttachmentCodes.IsImageAdmissionError`（九码集合 ＋ `IAcpCodedAttachmentError` 结构化判定），`AcpImageAdmissionTests` 已用 `ForeignCodedException` 钉住「同 code 不同类型仍同类」那一条。剩下的 `isAttachmentError` 只有一条判据、且要另造一个十七码集合（与既有九码集合重复）⇒ 凑不成三条独立观察点。
+
+换族到 `dsh-subagent`（19 个源文件、约 300 条 `it`）。逐文件量后只有深度账三条闸全过：**零新增依赖**（输入只有 `AgentOptions.SubagentDepth` 与 `SessionHeader.DelegationDepth`，两个字段都已在场）＋ **上游直呼判据**（`child-agent.spec.ts` 两条 `it` 直接调 `resolveChildDepth`，不经过服务）＋ **判据有牙齿**（抛错消息逐字，含「头 3 运行时 1 ⇒ 仍 3」这条防降级）。
+
+⚠️ 判重：全仓 `DelegationDepthOf`／`ResolveChildDepth`／`AssertSubagentMaxDepth` 零引用；`SessionHeaderRules` 那条「`delegationDepth` 非负安全整数」是**会话边界**的头部校验（创建与持久化加载都过它），本条读的是「父深度 → 子深度」的**委派计算**（含运行时可加深与 `maxDepth` 上限）⇒ 观察点不同。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.AgentLoop/SubagentDepth.cs`：`MaxSafeInteger` 常量、`SubagentDepthFailureKind` 三态、`SubagentDepthException`、`DelegationDepthOf`／`ResolveChildDepth`／`AssertSubagentMaxDepth`；并给 `AgentOptions` 补 `SubagentDepth`（上游 `declare module` 的那一格）。
+
+⚠️ 形状差按 §198 改钉等价后果、不新增号：
+① `declare module` 扩展 ⇒ 并进同一个 record（`C250`）；
+② 上游抛 `TypeError`／`RangeError`／`SubagentDepthError` ⇒ 本仓一个异常类三态（`C297`），**消息文本逐字抄上游**（三条：`agent subagentDepth must be a non-negative safe integer`／`subagent child depth exceeds the safe-integer range`／`subagent depth {n} exceeds maxDepth {m}`）；
+③ **⚠️ 承载类型更窄 ⇒ 两条判据改钉（本片最重要的形状差）**：上游深度是 JS `number`（安全整数域 2^53−1），本仓是 `int`（2^31−1）⇒
+   - 「运行时深度**超出**安全整数」这一半**恒假**——`int` 域内每个值都安全，写出来编译器直接 **CS0652**（与整数常量比较无意义）；
+   - 上游 `it.each` 五档里 `Number.NaN`／`Number.POSITIVE_INFINITY`／`0.5`／`-0` 在 `int?` 上**不可表达** ⇒ 如实记账，不假装判过；
+   - 但「子深度越出范围」**仍可触发**，触发点从 2^53 移到 2^31 ⇒ 那一档保留并真的判（用 `int.MaxValue` 的父深度）；
+④ 子深度 +1 用 **`long` 中间量**判：`int.MaxValue + 1` 在 `int` 上会回绕成负数，把「溢出」伪装成「合法的小深度」。
+
+### ③ 判据 5 条（547 → 552）
+
+新建 `test/Dsh.AgentLoop.Tests/SubagentDepthTests.cs`：`RejectsAnInvalidRuntimeDepth`（上游 `child-agent.spec.ts:81` 的 `it.each`）、`RejectsAChildDepthBeyondTheExactIntegerRange`（上游 `:87`）、`KeepsThePersistedHeaderAsAMonotoneFloor`（上游 `depth.ts` 的核心语义）、`EnforcesTheOptionalMaxDepthCap`（上游 `SubagentDepthError` 的两个分量）、`ValidatesTheConfiguredMaxDepth`（上游 `service.spec.ts:276`）。
+⚠️ 否定断言必配成功路径正对照：负值两档配「合法正深度读得出来」；溢出档配「小一档能正常 +1」；上限档配「恰好相等放行」＋「不给上限放行」。
+⚠️ 「头 3 运行时 1 ⇒ **仍 3**」这条是本片最关键的断言：上游注释写死了理由是「counting it from zero would let a resumed child delegate as if it were top-level」。
+
+### ④ 变异
+
+新建 `porting/scripts/mut_subagent_depth.py` 6 条：M1 打运行时深度的负值门、M2 打「头部是单调地板」（`max` → 运行时优先）、M3 打子深度溢出门、M4 打 `maxDepth` 的严格大于、M5 打上限校验的负值门、M6 打上限错误消息的两个分量。定稿 `RED=6 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 552/0/0。
+⚠️ 本片**零修正一次定稿**。首轮注释里我曾预判 M5（上限校验的负值门）会 GREEN、理由是「本片判据只给 -1」——**实测证伪**：`T213` 正是拿 -1 做拒绝档，所以 `value < -1` 会让它漏过、判据当场红。这条预判偏差已记进脚本注释。
+
+⚠️ 本片**不改任何既有变异脚本的基线**：`mut_subagent_depth.py` 跑 `Dsh.AgentLoop.Tests`，而 ACP 族十五部跑 `Dsh.Acp.Tests`、§445／§446 两个脚本跑 `Dsh.Ai.Tests`——三个工程互不影响。
+
+### ⑤ 第 301 次整份与账本
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-301.log` 干净单遍（52 行、无偶发红族）、**50** 工程 **`6414`** / `5` / 0（总 **`6419`**），与第 300 次逐格 **`changed count 1`**（`Dsh.AgentLoop.Tests` 547 → 552），其余逐位保持；`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。
+差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§447 复核】、status 不改、零新增差异号；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `552 | 0` 行与第 301 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「承载类型更窄」是一类系统性形状差，必须逐条盘**：上游用 JS `number` 的字段   落到 C# 的 `int` 之后，「超出安全整数」那半判断变成恒假（编译器会直接报 CS0652 拦住你），`NaN`／`Infinity`／小数／负零四档不可表达。正确做法不是   硬凑一个同形的守卫，而是**改钉成实际可达的那一档**（这里是 `int.MaxValue`    的父深度）并**如实记账不可表达的那几档**。
+② **`int` 的溢出会伪装成合法值**：`int.MaxValue + 1` 回绕成 `int.MinValue`，   于是「越界」变成一个「看起来很正常的负数深度」⇒ 中间量必须用 `long`。
+③ **判据要早于副作用**：上游那条断言 `provider.startCount === 0` 说明   深度校验必须发生在任何服务启动之前——这条纪律在本片体现为   `AssertSubagentMaxDepth` 是纯函数、不触任何状态。
+④ **预判也要落到纸面再验**：我在脚本注释里写「M5 会 GREEN」，实测 RED。   记下偏差本身就是判据质量的一部分。
+
+- **下轮选片提示**：`dsh-subagent` 还剩 18 个文件，其中 `catalog.ts`（170 行）／`descriptor.ts`（269）／`structured.ts`（155）／`projection-types.ts`（86）值得先量——它们是数据整形与 schema，可能零服务依赖；`manager.ts`（1493）／`index.ts`（655）／`types.ts`（356）是服务本体与类型墙，必须服务叠加。另可回看 `token-meter` 的 `surface-fold.ts`（142 行）：`analyzeNode` 与 `collectProjectedAttachments` 是纯函数，但依赖 `deriveEventMessage`，要先看本仓 `Dsh.Session` 有没有等价物。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+

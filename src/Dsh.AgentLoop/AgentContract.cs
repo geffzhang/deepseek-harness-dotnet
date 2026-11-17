@@ -46,6 +46,18 @@ public sealed record AgentOptions
 
     /// <summary>每次对话模型请求的输出 token 上限。</summary>
     public int? MaxTokens { get; init; }
+
+    /// <summary>
+    /// 委派深度：顶层代理为 0，子代理为父深度 ＋ 1（上游 <c>dsh-subagent</c>
+    /// 用 <c>declare module</c> 往 <c>AgentOptions</c> 上补的那一格）。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 这个字段不属于 agent-loop 自己的语义，而是 subagent 包扩展出来的。</b>
+    /// 上游的写法是声明合并（<c>declare module '@deepseek-ai/dsh-agent'</c>），
+    /// 好处是 <c>dsh-agent</c> 不必认识「子代理」这个概念；C# 没有声明合并，
+    /// 按 `C250` 的处置并进同一个 record。
+    /// </remarks>
+    public int? SubagentDepth { get; init; }
 }
 
 /// <summary>取消一个活跃代理时调用方给的选项（上游 <c>CancelOptions</c>）。</summary>
