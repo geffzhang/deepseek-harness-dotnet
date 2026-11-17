@@ -50514,3 +50514,59 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 - **下轮选片提示**：`util` 下还剩 `values`（308 行）、`deque`（95 行）、`timeout`（本仓已有 `Dsh.Guard.TimeoutPolicy`，**需先判重**）、`brand`（39 行，可能只有类型）、`home-paths`／`workspace-path`（124 行，本仓 `Dsh.Boot` 可能已有路径工具，需判重）。`util/deque`（95 行）最小、`util/values`（308 行）最可能有独立纯函数组。另可回看 `subagent/catalog.ts`（只差事件类型 ＋ 投影定义）。
 ⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
 
+
+## §453 环形双端队列（`util/deque`）
+
+§452 尾主推荐量 `util/deque`（95 行）与 `util/values`（308 行）。deque 更小、7 条判据**全部直呼**、零依赖 ⇒ 落它。本片零新建工程、`src`／`test` 各只加一个文件。
+
+### ① 探针与判重
+
+`deque.spec.ts` 的 7 条 `it` 全部直接 `new Deque<T>()` 后调 `pushBack`／`pushFront`／`popFront`，没有一条经过服务或上下文 ⇒ 满足「直呼判据」闸。
+
+⚠️ 判重：全仓 `Deque`／`PushBack`／`PushFront`／`PopFront` 零引用。本仓的 `Queue<T>`／`List<T>` 用法是标准库容器，**没有**环形缓冲的两条关键语义：「删除即清引用」（否则被移出的对象一直被槽位拽住）与「存活降到容量 1/4 时收缩」。
+
+### ② 落码与形状差（不新增号）
+
+新建 `src/Dsh.Infra/Deque.cs`：`Deque<T>` 类（`MinCapacity`＝16／`Count`／`Capacity`／`PushBack`／`PushFront`／`PopFront`／`Clear`／私有 `EnsureCapacity`／`Compact`／`Resize`）。
+
+⚠️ **本片最要紧的形状差是「容量可观测」**：上游判据用**反射读私有 `buffer`** 断言容量（`backingStorage(deque).toHaveLength(16)`）。本仓把它提升成公开只读 `Capacity` 属性。
+
+这不是「为了测试暴露实现」，而是：**内存行为没有第二个可观测面**。那条后果（稀疏存储会在存活条目降到容量 1/4 时收缩）只能从容量看出来；不给这个查询点，就只能靠反射或者放弃这条判据。
+
+其余两条形状差：`Array<T | undefined>` → `T[]`（值类型槽位用 `default` ＋ `_count` 判有效范围）；`size` → `Count`。
+
+### ③ 判据 7 条（71 → 78）
+
+新建 `test/Dsh.Infra.Tests/DequeTests.cs`，逐条对应上游 7 条 `it`：FIFO 移出（含空队列返 `default`）、前插排在现有头之前、跨数组边界回绕不扩容、**跨回绕＋扩容＋稀疏收缩保持顺序且容量回到 16**、被移出的引用在收缩前已清（配「容量仍是 16」的对照）、`Clear` 换新缓冲且之后可用、`Count` 区分「空队列」与「一个 null 条目」。
+
+⚠️ 有一处**改钉要写明**：上游那条 `releases a removed reference before sparse compaction` 用反射断言「槽位里已经没有那个对象」。C# 没有可观测的槽位读取 ⇒ 本仓保留的是**这条判据的另一半后果**（弹出后容量仍是 16，即没触发收缩；再弹一条队列即空），并在判据注释里明说这一点。**不假装判过「槽位已清」**——那条在本仓只能靠代码审查。
+
+### ④ 变异（首轮四处修正，一条删条）
+
+新建 `porting/scripts/mut_deque.py` 5 条：M1 尾部环形回绕／M2 头部环形回绕／M3 扩容门／M4 1/4 收缩门／M5 `Clear` 换新缓冲。定稿 `RED=5 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 78/0/0。
+
+⚠️ **「resize 的环形拷贝」按 §198 删条**：本片两个会触发 resize 的档（T269 的 32 条推入、T271 的 64 条推入）**都没有先 pop**，所以 resize 时 `_head` 必为 0，拷不拷回绕**完全等价**。要造出「head 非 0 且 resize」需要「先 pop 若干再推到满」的组合，而现有判据没有那一档。
+
+另三处按实测修正：M1 只红 T268（T269 先扩容、走不同路径）；M3 连带 T271（它也需扩容）；M4 只红 T269（T271 的 `Clear` 断言不依赖收缩）。
+
+⚠️ 本片**不改任何既有变异脚本的基线**：`mut_deque.py` 与 §450／§451／§452 共用 `Dsh.Infra.Tests` 工程，必须串行。
+
+### ⑤ 第 307 次整份与账本（第二个偶发族）
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-tests-307.log` 干净单遍（52 行）、**50** 工程 **`6473`** / `5` / 0（总 **`6478`**），与第 306 次逐格 **`changed count 1`**（`Dsh.Infra.Tests` 71 → 78），其余逐位保持。
+
+⚠️ **首轮整份里 `Dsh.AgentLoop.Tests` 又报 1 条失败——但不是同一条**：§449／§452 记的是 `AgentInitiatorTests.StopsNewBoundariesDrainsActiveTasksAndInvalidatesRetainedReferences`，这次是 `AbortedFinishEntryChainTests.CancellingInTheWaterfallRoutesTheSameAbortedFinishIntoAnAbortedTurnEnd`。
+连跑 6 次里 **1 次复现（约 20%）** ⇒ 确系时序偶发、与本片无关；按口径重跑到全绿并替换日志行 ⇒ 正式读数 6473/5/0。
+
+**这一步值得单记：偶发族不止一个。** 前几片只见过 `AgentInitiatorTests`，这次撞到的是另一条。以后记「已登记的偶发族」时要写清**具体用例名**而不是「AgentLoop 有个偶发」——否则下一次撞到新的一条，会被误当成旧的那条。
+
+`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合仍 47/47。差异账仍 **418 条**／硬错误 0（**19** `gap`／**374** `accepted`／**25** `resolved**）；`N008` 追加【§453 复核】、status 不改；`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `78 | 0` 行与第 307 次记录；记忆与当日日记刷写。
+
+⚠️ **本片沉淀**：
+① **「不可观测的私有状态」有两种正当处置**：能提升成公开查询点的就提升   （`Capacity`——内存行为没有第二个观察面）；提不成的就**如实改钉成它的另一半   后果并写明**（「槽位已清」在 C# 只能靠代码审查）。
+② **「偶发族」要记具体用例名**：`AgentLoop` 里有两条不同的时序偶发，   只记「这个工程有偶发」会在下次撞到新的那条时误判成旧的。
+③ **「两个触发点都不满足前提」⇒ 删条**：resize 的环形拷贝要「head 非 0」才有意义，   而两个 resize 档都没 pop 过 ⇒ 这一门在本片判据集上不可能红。
+
+- **下轮选片提示**：`util` 下还剩 `values`（308 行，最可能有独立纯函数组）、`timeout`（本仓已有 `Dsh.Guard.TimeoutPolicy`，**需先判重**）、`brand`（39 行，可能只有类型）、`workspace-path`（124 行，本仓 `Dsh.Boot` 可能已有路径工具、需判重）。另可回看 `subagent/catalog.ts`（只差事件类型 ＋ 投影定义）、`subagent/list-children.ts`（133 行）。
+⚠️ 每片先量输入面，无生产消费者的服务仍不硬接；纯判据片余量已耗尽。
+
