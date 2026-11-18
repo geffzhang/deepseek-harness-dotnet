@@ -52178,3 +52178,30 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（首跑被 SIGTERM 打�
   它最费工：要造「写到一半失败」「并发写同一文件」「临时文件被看见」等情形。
   建议下一片**先量它的判据需要哪些造情形手段**，再决定是一片还是两片。
 
+## §475 fs-local 原子写（第 327 次，2026-11-18）
+
+「补服务栈」路线下 `fs-local` 的**第五片、也是最后一片**。落 `writeFileAtomic` 17 条上游判据 ＋ 补充 1 条 = **18 条**；`fs-local` 累计 68 条／74 条。零新建工程；`src` 新加 `Dsh.Tools/LocalFsWrite.cs`（`FsWriteInternals` 10 个注入缝 ＋ `WriteAtomicAsync` ＋ `ThrowGuardedCreateFailureAsync` ＋ Win32 DACL 复制/安全替换）；`test` 加 `LocalFsWriteTests.cs`（`Dsh.Tools.Tests` `437 | 5` → **`454 | 6`**）。
+
+### ① 为什么这一片能落全（和 §473 的注入缺口完全不同）
+上游把 Windows DACL 复制、安全替换、硬链接发布、故障场景都收敛在 `FsIoInternals`——**生产函数签名自带的参数**，不是 `vi.doMock` 模块替换。`platform: 'win32'` 注入甚至让 win32 专属分支在本机可跑 ⇒ 17 条只剩 1 条 POSIX mode 本机跳过。
+
+DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCompatible` ＋ 警告即错误下，加 `[SupportedOSPlatform("windows")]` 守卫即 0 警告，运行时通过。
+
+### ② 五处生产代码修正由判据倒逼（不是照抄上游就对）
+1. 暂存目录要**独占创建**：.NET `Directory.CreateDirectory` 幂等，须先判存在并抛 `EEXIST`（否则「预置暂存路径不被 clobber」那条落空）；
+2. `FileShare.None` → `Read`：`CreateNew` 已保证独占创建（O_EXCL），但 `inspectTemp` 钩子要能读临时文件；
+3. 缺失目标的默认检查实现原样返回 `IsFile=false`，被误判成「目标不是普通文件」⇒ 必须抛 `ENOENT`；
+4. Node `rename` 覆盖同名、.NET `File.Move` 不覆盖 ⇒ 用 `overwrite: true`；
+5. `AccessControlSections.All` 需 `SeSecurityPrivilege`（本机实测抛 `PrivilegeNotHeldException`），用 `Access` 与上游 `ReplaceFileW` 保 ACL 语义等价。
+
+### ③ 一处形状差：Node 句柄不持锁
+上游 `handle.writeFile` 不持有 OS 级锁，`inspectTemp` 里 `readFile(tempPath)` 可直接读；本仓 `FileStream` 持写句柄，且 Windows 共享检查**双向**（`File.ReadAllText` 默认 `FileShare.Read` 不容忍仍打开的写句柄）⇒ 测试钩子用 `FileShare.ReadWrite` 显式打开。
+
+### ④ 补一个上游没钉的窗口
+上游只测「入口已中止」，但 `throwIfAborted` 在发布前还写了一遍。用 `InspectTemp` 在写完后取消，正好落在「暂存后、发布前」窗口；没有这条，删掉那道门（变异 M7）没有任何判据变红。与 §473 补「读中途取消」同类。
+
+### ⑤ 变异：8 条全部判别性
+`mut_local_fs_write.py` 8 条 `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 460/0/0。M6（不调 `inspectTemp`）连带 T518（靠该钩子取消的那条），按 collateral 补进 expected——**连带如实补，不冒充独立证据**。
+
+第 327 次整份：GA 冷构建 **0 警告 0 错误**、`dsh-tests-327.log` **干净单遍零失败**、50 工程 6714/12/0（总 6726）、逐格 `changed count 1`（只有 `Dsh.Tools.Tests` 437 → 454、跳过 5 → 6），其余 49 个工程逐位保持，compare 50 格一致、护栏 34/0/0。差异账 418 条／硬错误 0、零新增号；`N008` 追加【§475 复核】、status 不改；`02` render 幂等。
+
