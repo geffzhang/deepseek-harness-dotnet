@@ -51099,3 +51099,81 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；正式读数 `dsh-test
 ⚠️ 量候选时**先 grep 本仓 `src/`**、**先确认依赖方向**、**数清「纯函数直呼」占几条**、
 **并先读一遍上游正则的锚**（行尾锚是第三次会撞的坑）。
 
+
+## §463 子代理最终输出选择（`subagent/assistant-output.ts`）
+
+**目标切换到「把核心运行时做到可交付」**，所以选片标准从「哪格容易落」变成「哪块是核心」。
+`subagent`（10,154 行）是唯一既大又属核心的未落模块；本片落它内部**唯一不需要 `Context`** 的一格。
+
+### ① 为什么这一格能落、其他不能
+
+`subagent/subagent` 本体 5143 行、约 340 条判据，其中绝大多数要起服务栈
+（`manager`／`lifecycle`／`activation`／`out-of-process`）。
+`assistant-output.ts` 的 7 条判据**输入是会话事件数组、输出是内容块**，零 Context。
+
+### ② 零新增依赖（这次是探查的功劳）
+
+本来担心要新造流记录类型。探查后发现两件东西**都在场**：
+
+- `Dsh.Ai.AssistantStreams.JoinText` **就是**上游 `joinAssistantStreamText`——
+  语义逐条相同：只取 `TextChunksRecord` 与 `TextDeltaChunk`，推理与工具参数不参与。
+- `ContentBlock`／`AssistantMessage`／`AssistantMessageEvent`／`AssistantAttemptEvent` 都已落地。
+
+⇒ **本片没有新造任何类型**，纯落 75 行逻辑 ＋ 7 条判据。
+
+### ③ 落点：第一次不在 `Dsh.Infra`
+
+前 14 片（§450–§462）都在 `Dsh.Infra`。本片不行：要 `ContentBlock`（`Dsh.Ai`）
+与 `SessionEvent`（`Dsh.Session`），而 **`Dsh.Infra` 是最底层、两者都不能引**（§460 撞过）。
+
+落 `Dsh.AgentLoop`——它同时引用二者，且已承载 `SubagentDepth`／`SubagentDescriptors`
+两个同族文件。**这是本片的工程差异，账本里写明了。**
+
+### ④ 一条容易被写错的语义
+
+上游对 `assistant/message` 与 `assistant/attempt` **都用** `joinAssistantStreamText`。
+后者是「到结算但没产生可见历史」的尝试，**它的流里仍有模型真正吐出来的文本**。
+
+只喂前者（message）会让「只有 attempt、没有 message 的一次运行」丢掉全部流式文本。
+变异 M2 正钉它（把 attempt 分支改成空 `break` ⇒ T404 立刻红）。
+
+### ⑤ 变异：4 条定稿，为对抗偶发做了三次交集
+
+新建 `porting/scripts/mut_subagent_output.py` 4 条，定稿 
+`RED=4 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 562/0/0。
+
+⚠️ **首轮 6 条里两条按 §198 删条**：
+
+- **M3（空文本也算片段）不可观测**：空串加进列表后 `string.Concat` 结果不变。
+- **M6（`case AssistantAttemptEvent _:`）编译报无法访问代码**，且与 M2 语义重复。
+
+⚠️ **本片首次对变异做「连跑三次取交集」**：因为 `Dsh.AgentLoop.Tests` 有 17% 偶发
+（§462 量化），单跑一次的红单可能来自偶发而非变异。三次交集才判定 RED。
+基线重建同样做成三次一致。
+
+### ⑥ 第 315 次整份
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（首轮报 7 个、**全部是 MSB3061 文件占用**、
+无代码警告）。正式读数 `dsh-tests-315.log`（52 行、**干净单遍、无红格、无偶发族出现**）、
+**50** 工程 **`6608`** / `5` / 0（总 **`6613`**），
+与第 314 次逐格 **`changed count 1`**——**只有 `Dsh.AgentLoop.Tests` 555 → 562**，
+其余 49 个工程逐位保持。
+
+### ⑦ 账本
+
+`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、
+装载集合仍 47/47。差异账仍 **418 条**／硬错误 0；`N008` 追加【§463 复核】、status 不改；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `562 | 0` 行与第 315 次记录。
+
+⚠️ **本片沉淀**：
+① **切目标会改变选片标准**：之前按「哪格容易」挑，现在按「哪块是核心」挑——
+   同一个 `subagent` 之前被否两次（§457 因集成判据、§459 因依赖未落），
+   这次是因为**翻到了它内部唯一不需 Context 的角落**。**大模块不等于全是集成判据。**
+② **「要新造类型」的预感要先验证**：本片原以为要造流记录类型，探查后发现 `JoinText` 已在。
+③ **有偶发的工程里做变异必须多次取交集**，否则会把偶发当判别性证据。
+
+- **下轮选片提示（继续服务「核心可交付」）**：`subagent` 剩下的大块（`manager` 1493 行、
+`child-agent` 291 行、`descriptor` 已落、`projection` 190 行）逐一看有没有纯函数角；
+`structure.ts`（155 行）未探；`control-types.ts`（149 行）是纯类型。
+⚠️ 若某块确实全要 Context，就**如实记下它需要服务栈**，不要硬造。
+
