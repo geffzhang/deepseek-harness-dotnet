@@ -33,7 +33,7 @@ TESTS = {
     "T427": "MarketInstallTargetTests.OmitsThePathSegmentEntirelyWhenTheDirectoryIsAbsent",
 }
 BY_FULL = {"Dsh.Infra.Tests." + name: tid for tid, name in TESTS.items()}
-FAIL_RE = re.compile(r"^\s+(Dsh\.Infra\.Tests\.MarketInstallTargetTests\.[A-Za-z0-9_]+)", re.M)
+FAIL_RE = re.compile(r"^\s+(Dsh\.Infra\.Tests\.MarketInstallTargetTests\.[A-Za-z0-9_]+) \[FAIL\]", re.M)
 
 # ── M1 npm 规格漏版本 ─────────────────────────────────────────────────────
 NPM_SPEC = '                $"{name}@{version.Version}",\n'

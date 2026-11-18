@@ -51782,3 +51782,111 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**。正式读数 `dsh-test
   然后按 `probe`／`listDirectory`／`readWholeText` 一组一组推。
   ⚠️ `writeFileAtomic` 那组（临时文件安全、并发）最费工，应放最后。
 
+
+## §471 立文件系统夹具（`Dsh.TestSupport/Fixtures/FileSystemFixture.cs`）
+
+本片**不落被测判据，只立共享底座**。`fs-local` 剩下 150 余条判据都要真实文件系统，
+后续三到四片与 `tool-fs`／`tool-fs-search` 共用这一层。
+
+### ① 为什么放进 Dsh.TestSupport
+
+`Dsh.AgentLoop.Tests` 里同一个 `TempRoot` **已经被私有地重复定义过三次**
+（`ConfiguredStartFailureEdgesTests`／`EarlyFactoryTests`／`PhysicalResumeTests`），
+每份都只有「建目录 ＋ 删目录」。
+
+fs 族需要的操作多得多：写读、`mkdir`、**符号链接**（文件与目录）、`stat`、`realpath`、
+`readdir`、只读位可还原。再各写一份就是**第四次重复**。
+
+**夹具是共享资产，不是每个文件的自留地。**
+
+能力覆盖按上游 `fsio.spec.ts` 的实际用量定：
+
+| 操作 | 上游用量 |
+|---|---|
+| `writeFile` | 57 |
+| `stat` | 33 |
+| `mkdir` | 20 |
+| `symlink` | 17 |
+| `readFile` | 17 |
+| `realpath` | 10 |
+| `readdir` | 7 |
+| `chmod` | 7 |
+
+### ② 符号链接：按平台跳过，**不用能力探测**
+
+Windows 上建符号链接需要管理员权限或开发者模式。上游的处理是
+`it.skipIf(process.platform === 'win32')`——**整整一族判据在 Windows 上不跑**。
+
+我最初写了「能力探测」（真去建一个链接看结果）。**这是错的**，实测暴露得很清楚：
+
+> 探测依赖夹具自身的 `PathOf`／`WriteText`／`Symlink`。夹具一被变异（比如 `PathOf` 改坏），
+> 探测就给出错误结论 → `Assert.SkipWhen` 判错 → **整族判据静默通过**。
+> 实测：变异 M1/M3/M4/M5/M6/M7/M8 下，T452 全部变红而不是跳过。
+
+**跳过必须基于不依赖被测对象的事实。** 最终改为 `OperatingSystem.IsWindows()`，
+与上游同形。代价是：开了开发者模式的 Windows 上也跳——但那比「探测骗人」安全。
+
+### ③ 本片最大的收获：5 个既有脚本的正则缺陷
+
+写夹具的变异脚本时，我发现自己的 `FAIL_RE` **没有锚定 `[FAIL]`**：
+
+```python
+# 错的：会把 [SKIP] 也匹配成红单
+r"^\s+(Dsh\.TestSupport\.Tests\.FileSystemFixtureTests\.[A-Za-z0-9_]+)"
+```
+
+而同一份输出里确实有 `[SKIP]` 行。于是「跳过」被当成「红」——整张判别性表格全错。
+
+**顺手检查了全部 70 个变异脚本**，发现 **5 个有同样缺陷**：
+`mut_filesystem_service`／`mut_fs_vocabulary`／`mut_literal_edit`／
+`mut_market_install`／`mut_subagent_settlement`。已全部加上 `\[FAIL\]` 锚定。
+
+**并且**：这些工程的 `Skipped` 一直是 **0**，所以**历史结论没有失真**——
+但这**是运气，不是设计**。以后但凡有一个 `it.skipIf` 落进去，结论就会静默错。
+
+顺带修正了 2 个过期基线（`mut_fs_vocabulary`／`mut_filesystem_service` 硬编码的
+`Total: 377` → `399`，因为后续片增加了判据）。
+
+### ④ 变异：最终 3 条，四条按 §198 删条
+
+新建 `porting/scripts/mut_filesystem_fixture.py`，定稿 
+`RED=3 GREEN=0 OTHER=0 ALL DISCRIMINATING`。
+
+⚠️ **首轮 8 条里四条不可观测，已删**：
+
+| 变异 | 为什么不可观测 |
+|---|---|
+| M1 `PathOf` 不换分隔符 | `Path.Combine` 对 `/` **本就容忍**，Windows 上行为不变 |
+| M3 `ListNames` 不排序 | NTFS 枚举顺序**恰好已排序** |
+| M6 `Dispose` 不幂等 | 第二次删除时目录已不存在、异常被吞 ⇒ 行为不变 |
+| M4 `LinkExists` 恒 false | 只影响符号链接那条，而它**在本机跳过** |
+
+**第三条尤其值得记**：`_disposed` 标志位看着像幂等的实现，但**幂等实际靠的是吞异常**，
+不是靠标志位——所以去掉标志位行为不变。夹具的「看起来该有用」的代码也可能没用。
+
+### ⑤ 第 323 次整份
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**。正式读数 `dsh-tests-323.log`
+（52 行、干净单遍、零失败）、**50** 工程 **`6659`** / `6` / 0
+（总 **`6665`**），与第 322 次逐格 **`changed count 1`**——
+**只有 `Dsh.TestSupport.Tests` 149 → 155（含 +1 跳过）**，其余 49 个工程逐位保持。
+
+### ⑥ 账本
+
+`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合 47/47。
+差异账仍 **418 条**／硬错误 0；`N008` 追加【§471 复核】、status 不改；`02` render；
+`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `155 | 1` 行与第 323 次记录。
+
+⚠️ **本片沉淀**：
+① **跳过条件必须是「不依赖被测对象」的事实**——能力探测看着优雅，实则把夹具的实现
+   变成了判据能否运行的前提，一变异就静默全绿。
+② **正则要锚定到判别字段**：`[FAIL]` 与 `[SKIP]` 在同一份输出里，
+   松散匹配会把「跳过」变成「红」。**这个缺陷在本仓 5 个脚本里同时存在过。**
+③ **「看起来有用」的代码可能没用**：夹具的 `_disposed` 标志位看着是幂等实现，
+   实际幂等靠吞异常——去掉标志位行为不变（M6 实测）。
+
+- **下一步**：夹具已立。可以开始推 `fs-local` 的 `resolveLocalTarget`／`probe`／
+  `listDirectory`／`readWholeText` 这几组（它们共用同一套夹具能力）。
+  ⚠️ 建议**先量这几组各多少条**，再决定一片推几组；`writeFileAtomic`（临时文件安全、并发）
+  仍放最后。
+

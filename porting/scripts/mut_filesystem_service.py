@@ -43,7 +43,7 @@ TESTS = {
     "T439": "FileSystemServiceTests.ContainsTreatsPathSegmentsNotRawPrefixes",
 }
 BY_FULL = {"Dsh.Tools.Tests." + name: tid for tid, name in TESTS.items()}
-FAIL_RE = re.compile(r"^\s+(Dsh\.Tools\.Tests\.FileSystemServiceTests\.[A-Za-z0-9_]+)", re.M)
+FAIL_RE = re.compile(r"^\s+(Dsh\.Tools\.Tests\.FileSystemServiceTests\.[A-Za-z0-9_]+) \[FAIL\]", re.M)
 
 # ── M1 watch 不拒绝（静默成功）────────────────────────────────────────────
 WATCH_REJECT = '''        return Task.FromException<Func<Task>>(
@@ -173,7 +173,7 @@ def main() -> int:
     baseline_ok = (
         restore_code == 0
         and all(code == 0 for code, _ in restore_outs)
-        and all("Total: 389" in out for _, out in restore_outs)
+        and all("Total: 399" in out for _, out in restore_outs)
         and not (reds(restore_outs[0][1]) & reds(restore_outs[1][1]))
     )
     print(f"RESTORE build={restore_code} baseline_ok={baseline_ok}")

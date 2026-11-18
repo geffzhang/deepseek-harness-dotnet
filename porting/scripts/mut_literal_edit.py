@@ -38,7 +38,7 @@ TESTS = {
     "T449": "LiteralEditTests.RestoreLineEndingsIsIdentityForLfAndKeepsBlankLines",
 }
 BY_FULL = {"Dsh.Tools.Tests." + name: tid for tid, name in TESTS.items()}
-FAIL_RE = re.compile(r"^\s+(Dsh\.Tools\.Tests\.LiteralEditTests\.[A-Za-z0-9_]+)", re.M)
+FAIL_RE = re.compile(r"^\s+(Dsh\.Tools\.Tests\.LiteralEditTests\.[A-Za-z0-9_]+) \[FAIL\]", re.M)
 
 # ── M1 空查找串不先拒 ─────────────────────────────────────────────────────
 EMPTY_GUARD = '        if (oldNormalized.Length == 0)\n        {\n            throw new FsError("old_string must be a non-empty string", "FS_EDIT_NOT_FOUND");\n        }\n'

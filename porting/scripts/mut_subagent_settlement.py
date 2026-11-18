@@ -42,7 +42,7 @@ TESTS = {
 }
 BY_FULL = {"Dsh.AgentLoop.Tests." + name: tid for tid, name in TESTS.items()}
 # Theory 带参，失败行形如 `[FAIL]` 但名字含 `(label: "...")`，用宽松匹配再归并。
-FAIL_RE = re.compile(r"^\s+(Dsh\.AgentLoop\.Tests\.SubagentSettlementMessageTests\.[A-Za-z0-9_]+)", re.M)
+FAIL_RE = re.compile(r"^\s+(Dsh\.AgentLoop\.Tests\.SubagentSettlementMessageTests\.[A-Za-z0-9_]+) \[FAIL\]", re.M)
 
 # ── M1 completed 不分可续 ─────────────────────────────────────────────────
 COMPLETED_SPLIT = '''            SubagentStopReason.Completed => continuable
