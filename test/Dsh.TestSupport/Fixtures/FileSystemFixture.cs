@@ -211,6 +211,43 @@ public sealed class FileSystemFixture : IDisposable
         };
     }
 
+    /// <summary>
+    /// 尽可能把一个目录设成「不可列」，返回还原动作。
+    /// </summary>
+    /// <param name="absoluteDirectory">目录的绝对路径。</param>
+    /// <returns>还原动作。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 这是「尽力而为」，不是保证。</b> Windows 上没有 POSIX 那种 <c>mode 000</c>：
+    /// 改 ACL 要 .NET 的 <c>DirectorySecurity</c>（需要额外包且受权限影响）。
+    /// 本仓的做法是**把目录设成只读**——它在某些环境会阻止列举，在另一些（管理员/root-like）
+    /// 不会。
+    /// </para>
+    /// <para>
+    /// 所以判据必须写成「**列出来了就不判、抛了就必须是权限码**」（上游自己也这么写）。
+    /// 夹具只负责「提供一个可能受限的目录」，不负责「保证它一定受限」。
+    /// </para>
+    /// </remarks>
+    public static Action TryMakeReadOnlyDirectory(string absoluteDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(absoluteDirectory);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            // POSIX：真正的 mode 变更要外部进程（chmod），本仓不调外部命令 ⇒ 无操作。
+            return static () => { };
+        }
+
+        var attributes = File.GetAttributes(absoluteDirectory);
+        File.SetAttributes(absoluteDirectory, attributes | FileAttributes.ReadOnly);
+
+        return () =>
+        {
+            var current = File.GetAttributes(absoluteDirectory);
+            File.SetAttributes(absoluteDirectory, current & ~FileAttributes.ReadOnly);
+        };
+    }
+
     /// <summary>取一个路径的规范真实路径（上游 <c>realpath</c>）。</summary>
     /// <param name="relative">相对路径。</param>
     /// <returns>规范化后的绝对路径。</returns>
