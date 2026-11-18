@@ -52336,3 +52336,32 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 
 第 331 次整份：GA 冷构建 **0 警告 0 错误**（首跑 14 条 `MSB3061` 文件占用、重跑干净）、`dsh-tests-331.log` **干净单遍零失败**、50 工程 6754/12/0（总 6766）、逐格 `changed count 1`（只有 `Dsh.Tools.Tests` 481 → 494），其余 49 个工程逐位保持，compare 50 格一致、护栏 34/0/0。差异账 418 条／硬错误 0、零新增号；`N008` 追加【§479 复核】、status 不改；`02` render 幂等。
 
+## §480 沙箱可写根与错误词汇（第 332 次，2026-11-19）
+
+「补服务栈」路线继续落 `tool-bash` 前置的第四片。落 `canonicalPath`／`writableRoots` 4 条 ＋ `SandboxUnavailableError` 3 条 ＋ 补充 1 条 = **8 条**。零新建工程；`src` 新加 `Dsh.Tools/SandboxRoots.cs` 与 `Dsh.Tools/SandboxUnavailableError.cs`；`test` 加两个判据文件（`Dsh.Tools.Tests` `494 | 6` → **`502 | 6`**）。
+
+### ① 判重：名字相近不等于已落
+本仓已有 `Dsh.Sandbox.Policy`（20 条判据）与 `Dsh.Sandbox.Escalation`，看包名容易以为 `dsh-sandbox` 已经落了。但 `CanonicalPath`／`WritableRoots`／`SandboxUnavailableError` **全仓零命中**——那是基包独有的两块。
+
+§198 的「判重按观察点不按字段名」在这里的表现是**按能力语义判**，不是按包名判。
+
+### ② 三条核心语义
+1. **模式到允许名单只有一个家**：`workspace-write` 的含义就是「工作区根 ＋ 平台临时区」，fs 栅栏与 Seatbelt 档案都从这里推导。否则「写工具写不了 `/tmp` 而 bash 能」这种不对称会悄无声息地出现
+2. **必须规范化**：执行层比较的是**解析后**的路径（`/tmp` 在 darwin 上就是 `/private/tmp`），按字面拼写给出的授权**谁也匹配不上**。解析失败时**原样返回拼写**——缺失的根在存在之前匹配不了任何东西，编后备值等于授予一条调用方从未指名的路径
+3. **fail closed**：请求了受限模式却装不出后端时，**静默不加限制地跑**是最坏的处置（调用方以为关起来了，实际没有），唯一选择是拒绝执行
+
+### ③ 一处形状差：没有跨平台 realpath
+上游 `realpathSync.native` 走**逐段查表**直到遇到不存在的分量；.NET 的 `ResolveLinkTarget` 只解一层、且对不存在路径抛异常。本片用 `GetFullPath` 折叠 `.`／`..` 再循环解链接。
+
+**判据只钉「解析失败时原样返回」这一半**——「符号链接被完整解析」那一半在本仓没有对等判据，如实记账、不声称。
+
+### ④ 一条平台差异导致的判据缺口
+去重那条在 Windows 上**测不到**：`/tmp` 解析成盘符根下的 `\tmp`、`GetTempPath()` 在用户目录，三个候选互异 ⇒ 去掉去重也不红（变异 M3 实测）。
+
+补了一条「工作区根**就是**临时区」的用例，让重复必然发生。**这类「判据在本平台测不到」要补造情形，不是记成缺口。**
+
+### ⑤ 变异：7 条全部判别性
+`mut_sandbox_roots.py` 7 条 `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 508/0/0。
+
+第 332 次整份：GA 冷构建 **0 警告 0 错误**、`dsh-tests-332.log` **干净单遍零失败**、50 工程 6762/12/0（总 6774）、逐格 `changed count 1`（只有 `Dsh.Tools.Tests` 494 → 502），其余 49 个工程逐位保持，compare 50 格一致、护栏 34/0/0。差异账 418 条／硬错误 0、零新增号；`N008` 追加【§480 复核】、status 不改；`02` render 幂等。
+
