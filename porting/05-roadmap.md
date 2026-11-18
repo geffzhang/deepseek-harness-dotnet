@@ -52262,3 +52262,39 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 
 第 329 次整份：GA 冷构建 **0 警告 0 错误**、`dsh-tests-329.log` **干净单遍零失败**、50 工程 6738/12/0（总 6750）、逐格 `changed count 1`（只有 `Dsh.Tools.Tests` 470 → 478），其余 49 个工程逐位保持，compare 50 格一致、护栏 34/0/0。差异账 418 条／硬错误 0、零新增号；`N008` 追加【§477 复核】、status 不改；`02` render 幂等。
 
+## §478 作业归档准入的 job 族（第 330 次，2026-11-18）
+
+「补服务栈」路线继续落 `tool-bash` 前置的第二片。落 `installJobArchiveAdmission` 3 条。零新建工程；`src` 新加 `Dsh.Tools/JobRegistry.cs`（`JobRegistry` 部分接缝 ＋ `JobStatus`／`JobView` ＋ `JobArchiveAdmission` ＋ 自带 `SettleAsync`），并给 `Dsh.Session/SessionActivity.cs` 加 `SessionActivityKinds.Job`；`test` 加 `JobArchiveAdmissionTests.cs`（`Dsh.Tools.Tests` `478 | 6` → **`481 | 6`**）。
+
+### ① 判重是本片最关键的一步
+`Dsh.AgentLoop/ArchiveAdmission.cs` 已经落过**同一对事件**（`workspace/session-activity`／`workspace/session-stop`）的 `turn` 族。按能力名看这是重复，按**族**看不是：
+
+| | `turn` 族（已落） | `job` 族（本片） |
+|---|---|---|
+| 答什么 | 有没有代理在跑 | 是哪几个作业 |
+| 载荷 | 无条目 | 每条 `Id` ＋ `Label` |
+| 过滤 | 按会话查代理 | **同时**按 owner 与状态（`List` 也返回无主与别人的） |
+| 生产方拒绝取消 | 不适用 | **吞掉并继续杀其余**（要记 warn） |
+
+§198 的「判重数到格」在这里就是**数到族与载荷**，不是数到函数名。
+
+### ② `SessionActivityKinds.Job` 原先刻意不存在
+那个类的注释明写「不先写 `job`，避免给没有提供方的事件值留假象」。本片落的正是它的提供方——**常量到这一刻才有真实含义**。现在才加它不是补漏，是按原定顺序走。
+
+### ③ 四个核心语义
+1. **只报本会话拥有的、还没结算的**
+2. **逐条带 label**——归档确认要把标签列给用户看
+3. **生产方拒绝取消不能中断整轮**：会话一归档，某个生产方不配合不能拖着别人的作业继续跑
+4. **没有作业也要 `await next()`**：早返回会让内层提供方的条目整批消失，「这个会话没有作业」被读成「什么都没有」
+
+### ④ 刻意只落部分接缝
+上游 `JobRegistry` 还有 `start`／`get`／`read`／`readAt`／`wait`／`remove`／`attachController`／事件流，前置是作业环形缓冲、输出分道、订阅、持久化记录——**本仓都没有**。本片只落归档准入真正调用的 `List`／`Kill`，并注明它是部分的。硬落整面会变成「先造一堆空壳」。
+
+### ⑤ 分层约束
+`SettleAsync` 在 `Dsh.AgentLoop`（L5），本层是 L4 ⇒ **自带一份**，而不是把依赖方向反过来。与 `ToolRuntime.SettleAsync` 同族理由。
+
+### ⑥ 变异：6 条全部判别性
+`mut_job_archive_admission.py` 6 条 `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 487/0/0。M4（早返回）连带 T544（内层 `turn` 条目消失）按实测补。
+
+第 330 次整份：GA 冷构建 **0 警告 0 错误**、`dsh-tests-330.log` **干净单遍零失败**、50 工程 6741/12/0（总 6753）、逐格 `changed count 1`（只有 `Dsh.Tools.Tests` 478 → 481），其余 49 个工程逐位保持，compare 50 格一致、护栏 34/0/0。改 `Dsh.Session` 的影响面已实测：`Dsh.AgentLoop.Tests` 573 条全绿。差异账 418 条／硬错误 0、零新增号；`N008` 追加【§478 复核】、status 不改；`02` render 幂等。
+

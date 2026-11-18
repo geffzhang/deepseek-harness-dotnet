@@ -58,6 +58,23 @@ public static class SessionActivityKinds
 {
     /// <summary>会话自己的代理在跑一个回合（含等审批、等回答）。</summary>
     public const string Turn = "turn";
+
+    /// <summary>
+    /// 会话拥有的后台作业还没结算（§478 加）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这一族与 <see cref="Turn"/> 不同型：它**逐条有身份**。</b> <c>turn</c> 只答"有没有"，
+    /// 所以 <see cref="SessionActivity.Items"/> 缺席；<c>job</c> 要答"是哪几个"——
+    /// 归档确认对话框要把作业标签列给用户看，于是每条带 <c>Id</c> 与 <c>Label</c>。
+    /// </para>
+    /// <para>
+    /// <b>现在才加它是刻意的。</b> 本类原先的注释写明「不先写 <c>job</c>，避免给没有提供方的事件值
+    /// 留假象」；§478 落的归档准入正是它的提供方（`JobRegistry` 一旦存在就会装这两条监听器），
+    /// 于是这个常量到这一刻才有真实含义。
+    /// </para>
+    /// </remarks>
+    public const string Job = "job";
 }
 
 /// <summary>Workspace 注册表与各提供方之间的两条事件名。</summary>
