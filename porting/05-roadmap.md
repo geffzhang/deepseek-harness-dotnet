@@ -52234,3 +52234,31 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 
 第 328 次整份：GA 冷构建 **0 警告 0 错误**、`dsh-tests-328.log` **干净单遍零失败**、50 工程 6730/12/0（总 6742）、逐格 `changed count 1`（只有 `Dsh.Tools.Tests` 454 → 470），其余 49 个工程逐位保持，compare 50 格一致、护栏 34/0/0。差异账 418 条／硬错误 0、零新增号；`N008` 追加【§476 复核】、status 不改；`02` render 幂等。
 
+## §477 dsh-shell 渲染契约与执行器接缝（第 329 次，2026-11-18）
+
+「补服务栈」路线**落工具层前置包**的第一片。落 `parseExitStatus` 4 条 ＋ `ShellExecutor` 抽象服务 3 条 ＋ 补充 1 条 = **8 条**。零新建工程；`src` 新加 `Dsh.Tools/ShellRender.cs`（`ParseExitStatus` ＋ `ParsedExitStatus`）与 `Dsh.Tools/ShellExecutor.cs`（抽象类 ＋ 七个记录／枚举 ＋ `IShellProcess`／`IShellExecution`）；`test` 加两个判据文件（`Dsh.Tools.Tests` `470 | 6` → **`478 | 6`**）。
+
+### ① 为什么选 dsh-shell
+`tool-bash` 122 条实测缺五个前置（`dsh-shell`／`dsh-jobs`／`dsh-subprocess`／`dsh-sandbox`／`dsh-shell-env`）。`dsh-shell` 是其中最薄的（377 行、7 条判据），且**只依赖已落类型**。先啃最大的前置会反复返工。
+
+### ② 技术量：标记识别必须「前导换行 ＋ 串尾」
+放宽一点，命令自己打印的那行 `[exit code: 5]` 会被读成失败、**而且从 body 里消失**——那是真实的静默数据损坏。真实标记总独占最后一行、且渲染器追加时带 `\n`。
+
+**被消费的标记要从 body 删掉**（终端把退出状态画成独立药丸，留着会出现两次），但**超时／沙箱拒绝这类没有药丸的标记留在 body**（删了就丢信息）。
+
+### ③ `ShellExecutor` 是 task-free 接缝
+`ExecuteAsync` 返回**活句柄**，作业语义归 `dsh-jobs`。所以「前台」是**调用方等什么**决定的：等 `ResultAsync` 就是前台跑、留句柄就是后台跑。基类的 `SandboxMode` 返回 `null` 而不是挑一个默认——上层会把「没限制」当成「限制了」。
+
+### ④ 一处结构性不可观测，如实删条
+上游把 signal 判定放在 exit 之前。我原以为这是判据缺口、写了条「两者同时存在」的用例——**跑出来才确认不可能**：两个正则都锚定串尾，一个字符串只有一个结尾，两个标记不可能同时匹配。
+
+**这不是缺口，是冗余逻辑。** 按 §198 删条并写明。
+
+### ⑤ 一条补上游真缺口
+上游判据都让标记**恰在串尾**，去掉 `$` 也不影响匹配。补「前导换行有了但标记后面还有内容」的用例钉住锚定——这是真能红的那条（变异 M2 实测）。
+
+### ⑥ 变异：6 条全部判别性
+`mut_shell_render.py` 6 条 `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 484/0/0。M7 连带 T536／T537／T543（三条都依赖「无标记 ⇒ 0」）按 collateral 补齐。
+
+第 329 次整份：GA 冷构建 **0 警告 0 错误**、`dsh-tests-329.log` **干净单遍零失败**、50 工程 6738/12/0（总 6750）、逐格 `changed count 1`（只有 `Dsh.Tools.Tests` 470 → 478），其余 49 个工程逐位保持，compare 50 格一致、护栏 34/0/0。差异账 418 条／硬错误 0、零新增号；`N008` 追加【§477 复核】、status 不改；`02` render 幂等。
+
