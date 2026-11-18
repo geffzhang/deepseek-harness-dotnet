@@ -52298,3 +52298,41 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 
 第 330 次整份：GA 冷构建 **0 警告 0 错误**、`dsh-tests-330.log` **干净单遍零失败**、50 工程 6741/12/0（总 6753）、逐格 `changed count 1`（只有 `Dsh.Tools.Tests` 478 → 481），其余 49 个工程逐位保持，compare 50 格一致、护栏 34/0/0。改 `Dsh.Session` 的影响面已实测：`Dsh.AgentLoop.Tests` 573 条全绿。差异账 418 条／硬错误 0、零新增号；`N008` 追加【§478 复核】、status 不改；`02` render 幂等。
 
+## §479 shell 环境变量注册表（第 331 次，2026-11-18）
+
+「补服务栈」路线继续落 `tool-bash` 前置的第三片。落 `ShellEnvRegistry` 11 条上游判据 ＋ 补充 2 条 = **13 条**。零新建工程；`src` 新加 `Dsh.Tools/ShellEnvRegistry.cs`；`test` 加 `ShellEnvRegistryTests.cs`（`Dsh.Tools.Tests` `481 | 6` → **`494 | 6`**）。
+
+### ① 核心是一条「受信环境」边界
+执行器会先**丢弃**环境里所有 `DSH_*`，再注入这份快照——于是「进程里恰好残留一个旧的 `DSH_SESSION_ID`」不会变成一个谎报的会话。
+
+### ② 保留键必须独立成规则
+内置五个键（`DSH_HOME`／`DSH_SHELL`／`DSH_SESSION_ID`／`DSH_PROFILE`／`DSH_PROFILE_DIR`）是保留的：插件抢先声明 `DSH_HOME` 会让「家目录在哪」由某个插件决定，那是权限提升。
+
+**关键在于「独立」**：一个从未被占用的保留键（比如没配 profile 时的 `DSH_PROFILE`）也必须拒——否则「今天没人占、明天有人占」会让同一个插件在不同部署上表现不同。
+
+### ③ 声明必须在注册时就查得出
+贡献者要把键声明齐，「谁能写哪个键」才能在第一条命令跑起来之前查出来。等到某次 `collect` 撞车，报错会挂在一次**用户命令**上，看起来像 shell 坏了。
+
+### ④ 一处真实语义修正（判据实测抓出）
+`Register` 必须收**调用方 ctx**。上游 `this.ctx.effect(...)` 里的 `this.ctx` 是**当前活跃 fiber**（即调用方）；本仓 `Context` 是显式对象、没有那个概念。
+
+**不传调用方就会把注册挂在注册表自己的 fiber 上——插件卸载时贡献不会消失。** 首轮 T555 实测就红在这里，这是本片唯一一次真写错。
+
+### ⑤ 三处形状差（不新增差异号）
+| | 上游 | 本仓 | 为什么 |
+|---|---|---|---|
+| `dshHome` | 缺省走 `$DSH_HOME`／`~/.dsh` | 调用方传已解析路径 | `Dsh.HomePaths` 与 `Dsh.Tools` 同为 L5，不能互引 |
+| 会话 id | `execution.agent.session.header.id` | 注入的取值函数 | 本仓 `ToolExecution.Agent` 是 `object?` |
+| `ProfileContext` | 八个字段 | 只 `Name`／`Dir` | 其余前置是 app-boot 的 profile 装配，未落 |
+
+### ⑥ 两条补上游真缺口（变异实测发现）
+- **排序**：上游两个贡献者的注册序**恰等于字典序**，去掉排序也不红 ⇒ 补「反向注册」用例
+- **所有权释放**：上游只判「注销后变量消失」，**泄漏的键所有权**要到「之后再注册同一键」才暴露 ⇒ 补用例。否则一个插件卸载后它的键再也注册不了，报的还是「已被 own」而那个 owner 早已不存在
+
+### ⑦ 一条结构性不可观测
+`Collect` 里贡献者的遍历序——**键所有权互斥 ⇒ 各贡献者键集合两两不相交 ⇒ 遍历序不影响结果**。可观测的是 `List()` 的排序（M8 改锚点后能红）。
+
+`mut_shell_env_registry.py` 10 条 `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 500/0/0。
+
+第 331 次整份：GA 冷构建 **0 警告 0 错误**（首跑 14 条 `MSB3061` 文件占用、重跑干净）、`dsh-tests-331.log` **干净单遍零失败**、50 工程 6754/12/0（总 6766）、逐格 `changed count 1`（只有 `Dsh.Tools.Tests` 481 → 494），其余 49 个工程逐位保持，compare 50 格一致、护栏 34/0/0。差异账 418 条／硬错误 0、零新增号；`N008` 追加【§479 复核】、status 不改；`02` render 幂等。
+
