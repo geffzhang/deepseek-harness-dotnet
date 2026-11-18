@@ -74,7 +74,29 @@ public sealed class ReflectService
     /// </remarks>
     private readonly ConcurrentDictionary<object, ServiceImpl> _store =
         new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<string, PropertyKind> _props = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, PropertyKind> _props = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 串行化「注册／撤下一个服务」的整条同步路径。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 为什么必须有这把锁。</b> 注册要写四处共享状态：
+    /// <c>_props</c>（服务名→种类）、<c>IsolateScope._own</c>（名字→隔离标签）、
+    /// <c>_store</c>（标签→实现）、以及 <see cref="Fiber"/> 自己的 <c>StoreMutable</c>
+    /// （名字→实现）。前三处已换成并发容器，**但 <c>Fiber.StoreMutable</c> 是普通
+    /// <c>Dictionary</c>**；并发注册到同一个 fiber 时它会在 <c>TryInsert</c> 里崩
+    /// （实测 300 轮 × 16 并发出现数十次 <c>IndexOutOfRangeException</c>／
+    /// <c>Collection was modified</c>）。
+    /// </para>
+    /// <para>
+    /// <b>为什么锁在这里而不是改 <c>Fiber</c> 的容器。</b> <c>StoreOrThrow()</c> 把
+    /// <c>Dictionary</c> 暴露在方法签名上、有七个使用点；只为一处并发写去改公开形状，
+    /// 代价大于在唯一的写入口加一把锁。锁只覆盖**同步部分**——<c>WithdrawAsync</c>
+    /// 要 await 依赖者结算，那把 await 放在锁外。
+    /// </para>
+    /// </remarks>
+    private readonly Lock _registrationLock = new();
 
     /// <summary>创建服务解析层。全应用一份，按调用方上下文解析作用域。</summary>
     internal ReflectService()
@@ -314,26 +336,32 @@ public sealed class ReflectService
 
     private Effect Register(Context caller, string name, object? value, Func<Context, bool>? check)
     {
-        if (_props.TryGetValue(name, out var kind) && kind != PropertyKind.Service)
+        // ⚠️ 先查后写必须是原子的：并发注册同一个名字时，`TryGetValue` 与 `[name] =`
+        // 之间被别的线程插入会让「已声明为别的种类」这条检查失效。
+        // `AddOrUpdate` 返回**最终落地的值**，用它判别比「查一次再写」可靠。
+        var declared = _props.AddOrUpdate(name, PropertyKind.Service, (_, existing) => existing);
+        if (declared != PropertyKind.Service)
         {
-            throw new InvalidOperationException($"property \"{name}\" is already declared as {kind}");
+            throw new InvalidOperationException($"property \"{name}\" is already declared as {declared}");
         }
 
-        _props[name] = PropertyKind.Service;
-
-        caller.Root.IsolateMap.EnsureRootLabel(name);
-        var key = caller.IsolateMap[name]
-            ?? throw new InvalidOperationException($"service \"{name}\" has no isolation label");
-
-        if (_store.TryGetValue(key, out var existing))
+        object key;
+        lock (_registrationLock)
         {
-            throw new InvalidOperationException(
-                $"service \"{name}\" has been registered at <{existing.Fiber.Name}>");
-        }
+            caller.Root.IsolateMap.EnsureRootLabel(name);
+            key = caller.IsolateMap[name]
+                ?? throw new InvalidOperationException($"service \"{name}\" has no isolation label");
 
-        var impl = new ServiceImpl(name, caller.Fiber, value, check);
-        _store[key] = impl;
-        caller.Fiber.StoreOrThrow()[name] = impl;
+            if (_store.TryGetValue(key, out var existing))
+            {
+                throw new InvalidOperationException(
+                    $"service \"{name}\" has been registered at <{existing.Fiber.Name}>");
+            }
+
+            var registered = new ServiceImpl(name, caller.Fiber, value, check);
+            _store[key] = registered;
+            caller.Fiber.StoreOrThrow()[name] = registered;
+        }
 
         if (caller.Fiber.State == FiberState.Active)
         {
@@ -363,6 +391,10 @@ public sealed class ReflectService
         }
 
         // 先确保自己能读到自己，再摘掉快照——否则撤下过程中读自己会拿到 null。
-        caller.Fiber.StoreMutable?.Remove(name);
+        // ⚠️ `StoreMutable` 是普通 Dictionary，必须与注册共用同一把锁。
+        lock (_registrationLock)
+        {
+            caller.Fiber.StoreMutable?.Remove(name);
+        }
     }
 }

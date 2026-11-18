@@ -74,6 +74,25 @@ public sealed class EventService
 
     private readonly Context _root;
     private readonly Dictionary<string, List<EventHook>> _hooks = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 保护 <see cref="_hooks"/> 与每个钩子列表的锁。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 为什么必须加这把锁。</b> 注册（<c>On</c>／<c>Once</c>）与分发（<c>Emit</c>）
+    /// 会从不同线程同时进来：前者往 <c>Dictionary</c> 里写新键、往列表里 <c>Add</c>／<c>Insert</c>，
+    /// 后者正在遍历同一个列表。普通 <c>Dictionary</c> 与 <c>List</c> 都不是线程安全的，
+    /// 症状是 <c>Collection was modified</c>／<c>IndexOutOfRangeException</c>／数组越界，
+    /// 而且**只在压力下偶发**——本仓实测 400 轮 16 并发里有数十次。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 锁的粒度是「整张表 ＋ 列表」，不是只锁字典。</b> 只把字典换成
+    /// <c>ConcurrentDictionary</c> 不够：列表本身仍在被并发 <c>Add</c> 与遍历。
+    /// 分发时取一份快照再在锁外调用回调，避免用户回调在持锁状态下重入注册。
+    /// </para>
+    /// </remarks>
+    private readonly Lock _hooksLock = new();
     private readonly List<Context> _dispatching = [];
 
     /// <summary>当前正在分发的上下文（上游监听器里的 `this`）。</summary>
@@ -153,9 +172,13 @@ public sealed class EventService
                 $"ctx.on({JsonText.Quote(name)})");
         }
 
-        if (!_hooks.TryGetValue(name, out var hooks))
+        List<EventHook> hooks;
+        lock (_hooksLock)
         {
-            _hooks[name] = hooks = [];
+            if (!_hooks.TryGetValue(name, out hooks!))
+            {
+                _hooks[name] = hooks = [];
+            }
         }
 
         return Register(caller, $"ctx.on({JsonText.Quote(name)})", hooks, callback, prepend, global);
@@ -502,9 +525,16 @@ public sealed class EventService
             Emit(null, "internal/dispatch", mode, name, args, dispatchContext);
         }
 
-        if (!_hooks.TryGetValue(name, out var hooks))
+        List<EventHook> hooks;
+        lock (_hooksLock)
         {
-            return [];
+            if (!_hooks.TryGetValue(name, out hooks!))
+            {
+                return [];
+            }
+
+            // 取快照：后面要在**锁外**调用用户回调，否则回调里再注册就会自死锁。
+            hooks = [.. hooks];
         }
 
         var filter = dispatchContext?.EventFilter;
@@ -531,13 +561,16 @@ public sealed class EventService
             () =>
             {
                 var hook = new EventHook(caller, callback, global);
-                if (prepend)
+                lock (_hooksLock)
                 {
-                    hooks.Insert(0, hook);
-                }
-                else
-                {
-                    hooks.Add(hook);
+                    if (prepend)
+                    {
+                        hooks.Insert(0, hook);
+                    }
+                    else
+                    {
+                        hooks.Add(hook);
+                    }
                 }
 
                 return new Effect.Disposer(() =>
@@ -548,12 +581,15 @@ public sealed class EventService
             },
             label);
 
-    private static void Unregister(List<EventHook> hooks, EventCallback callback)
+    private void Unregister(List<EventHook> hooks, EventCallback callback)
     {
-        var index = hooks.FindIndex(hook => ReferenceEquals(hook.Callback, callback));
-        if (index >= 0)
+        lock (_hooksLock)
         {
-            hooks.RemoveAt(index);
+            var index = hooks.FindIndex(hook => ReferenceEquals(hook.Callback, callback));
+            if (index >= 0)
+            {
+                hooks.RemoveAt(index);
+            }
         }
     }
 

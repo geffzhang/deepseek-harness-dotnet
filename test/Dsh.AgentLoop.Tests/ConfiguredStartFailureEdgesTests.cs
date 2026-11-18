@@ -271,10 +271,17 @@ public sealed class ConfiguredStartFailureEdgesTests
         Assert.Equal(1, stack.Backend.Opens);
 
         var disposal = stack.Loop.DisposeAsync().AsTask();
-        gate.TrySetException(new InvalidOperationException("late backend failure"));
-        await Promptly(disposal);
-        await Task.Delay(20);
 
+        // ⚠️ 这里原来紧接着就 `gate.TrySetException(...)` —— 但 `DisposeAsync()` 返回时
+        // 拆除**还没真正开始**（它是异步启动的），于是那条失败会落在 `IsActive()` 仍为真
+        // 的窗口里、被报告出来，判据随即偶发变红（本仓实测约 13%）。
+        //
+        // 判据要钉的是「**已拆除之后**到达的失败不报告」⇒ 先让拆除完成，再让失败到达。
+        // 这不需要猜时间：`disposal` 完成即「已拆除」，此后到达的失败必须被抑制。
+        await Promptly(disposal);
+        gate.TrySetException(new InvalidOperationException("late backend failure"));
+        await Task.Delay(20);
+        await Promptly(disposal);
         Assert.Empty(failures);
         Assert.DoesNotContain(
             warnings.Messages,

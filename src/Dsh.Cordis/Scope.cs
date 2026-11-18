@@ -1,5 +1,7 @@
 namespace Dsh.Cordis;
 
+using System.Collections.Concurrent;
+
 /// <summary>
 /// 服务名的隔离作用域映射：名字 → 作用域标签。
 /// </summary>
@@ -23,7 +25,7 @@ namespace Dsh.Cordis;
 public sealed class IsolateScope
 {
     private IsolateScope? _parent;
-    private readonly Dictionary<string, object> _own;
+    private readonly ConcurrentDictionary<string, object> _own;
 
     internal IsolateScope()
         : this(parent: null)
@@ -33,7 +35,7 @@ public sealed class IsolateScope
     private IsolateScope(IsolateScope? parent)
     {
         _parent = parent;
-        _own = new Dictionary<string, object>(StringComparer.Ordinal);
+        _own = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
     }
 
     private IsolateScope(IsolateScope parent, string name, object label)
