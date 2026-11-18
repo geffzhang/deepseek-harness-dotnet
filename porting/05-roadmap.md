@@ -51177,3 +51177,93 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（首轮报 7 个、**�
 `structure.ts`（155 行）未探；`control-types.ts`（149 行）是纯类型。
 ⚠️ 若某块确实全要 Context，就**如实记下它需要服务栈**，不要硬造。
 
+
+## §464 子代理结算通知（`subagent/continuation-messages.ts`）
+
+继续服务「核心运行时可交付」。这是 `subagent` 内部**第二处可落之处**。
+
+### ① 又否掉一个：`structured.ts`
+
+它 155 行、判据不少，但 `attachStructuredRuntime` 要 `childCtx.tools.register`、
+`systemPrompt.section`、`tools/result` 事件订阅——**全依赖服务栈**，只有两个常量是纯的。
+**如实记下：这一块需要服务栈，不硬造。**
+
+### ② 4 条一对一 ＋ 7 条补充
+
+上游 `continuation-messages.spec.ts` 4 条全部一比一落（只报收尾文本两档、无收尾三形态、
+保序保字节、结构化＋诊断顺序）。**另 7 条是补充**，都对应上游注释里写明、但没有判据的语义：
+
+- 五种结束方式各自措辞，且只有 `completed` 分「可续／不可续」（其余四种都不该让父代理以为任务完成）
+- `Unknown` 兜底按「异常结束」叙述，**不静默当成功**（上游那条 `default` 分支的注释明说）
+- 来源 kind 是 `subagent-settled`、form 是 `notice`、summary 走 `ContextSummaries.Bound`
+- `agent-message` 是**另一种 kind** 且 form 恒为 `relay`
+
+### ③ 一个必要的结构改动（本片唯一改既有文件）
+
+上游能在 subagent 模块里用 `declare module` 声明 `agent-message`／`subagent-settled` 两个 kind
+（JS 的 merge-extensible）。**C# 没有这个能力**，而 `MessageSources.FormOf` 在 `Dsh.Ai`、
+不能引用 `Dsh.AgentLoop`。
+
+⇒ 两个来源记录**必须放进 `Dsh.Ai/Messages.cs`** 并给 `FormOf` 加两个分支。
+这不是越界修改：`Messages.cs` 的注释本来就写着「每个生产者在自己模块里声明自己的 kind」，
+在 C# 里「自己模块」的边界就是**能引用 `MessageSource` 的那一层**。
+
+整份实测：`Dsh.Ai.Tests` 等工程**零变化**，新分支不影响任何既有判据。
+
+### ④ AOT 取舍：`ContainerJson` 而不是 `JsonSerializer`
+
+上游 `JSON.stringify(terminal.structured)` 对任意值都能序列化。本仓直接调
+`JsonSerializer.Serialize` 会撞 **IL2026／IL3050**（本仓 IsAotCompatible ＋ 警告即错误）。
+
+改用 `ContainerJson.TryEncode`：只认一组封闭 CLR 形状，不认识就**明确报告失败**
+而不是产出 `{}`。这是本仓既有取舍（剪裁后静默产出空对象比一次明确拒绝更糟）。
+判据里那档 `{answer:42}` 仍逐字对齐上游期望。
+
+### ⑤ 变异：7 条定稿，M3 因改结构删条
+
+新建 `porting/scripts/mut_subagent_settlement.py` 7 条，定稿 
+`RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING`、逐条 `missed=[] extra=[]`、还原后 573/0/0。
+
+⚠️ **M3（推理块也进 `closingText`）按 §198 删条**：它要把整个 `if` 换成 `else-if` 链，
+那属于**改结构**而不是窄锚定变异，写出来的 replacement 直接编译失败。
+**窄锚定做不出来的，就不冒充判别性证据。**
+
+### ⑥ 偶发族这次点名了（重要更正）
+
+跑测试时抓到了具体用例名：
+
+> `Dsh.AgentLoop.Tests.RequestErrorActionShapeTests.TheWaterfallTurnsAbsenceAndWrongShapesIntoNamedErrors`
+
+而且我把本片改动 **stash 掉**后跑 10 次，**失败 4 次（40%）** ⇒ **与本片改动无关，是既有问题**。
+这比 §462 量化的 17% 更高——此前一直只记「无法点名」，现在有了名字与更准的比例。
+
+### ⑦ 第 316 次整份
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（连 MSB3061 都没有）。
+正式读数 `dsh-tests-316.log`（52 行、干净单遍、无红格）、**50** 工程 **`6619`** / `5` / 0
+（总 **`6624`**），与第 315 次逐格 **`changed count 1`**——
+**只有 `Dsh.AgentLoop.Tests` 562 → 573**，其余 49 个工程逐位保持。
+
+⚠️ **改了 `Dsh.Ai/Messages.cs` 但没有引起 `Dsh.Ai.Tests` 任何变化**——这正是「新增分支不影响
+既有判据」的实测证据。
+
+### ⑧ 账本
+
+`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、
+装载集合仍 47/47。差异账仍 **418 条**／硬错误 0；`N008` 追加【§464 复核】、status 不改；
+`02` render；`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 加 `573 | 0` 行与第 316 次记录。
+
+⚠️ **本片沉淀**：
+① **JS 的 merge-extensible 在 C# 有真实代价**：上游「在哪个模块声明 kind 都行」，
+   本仓必须放在**能引用 `MessageSource` 的那一层**——这不是设计退化，是名义类型 + 单继承的必然。
+② **改既有文件要拿整份实测证明零回归**：本片改了 `Messages.cs`，靠 `changed count 1` 证明
+   其余 49 个工程逐位不变，而不是靠「我觉得不影响」。
+③ **偶发率要反复量**：§462 是 17%，本片 stash 后测出 40%——同一个族，两次测出不同值，
+   **说明它在加重**，单次测量不足以下结论。
+
+- **下轮选片提示（继续服务「核心可交付」）**：`subagent` 剩下的大块（`manager` 1493 行、
+`child-agent` 291 行、`projection` 190 行、`control-types` 149 行、`list-children` 133 行）
+逐一看有没有纯函数角；`descriptor`／`depth`／`archive-admission`／`assistant-output`／
+`continuation-messages` 已落。
+⚠️ 若某块确实全要 Context，就**如实记下它需要服务栈**——`structured.ts` 已按此处理。
+

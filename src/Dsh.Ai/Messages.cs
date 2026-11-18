@@ -296,6 +296,38 @@ public sealed record ToolRegistryMessageSource : MessageSource
     public MessageSourceForm? Form { get; init; }
 }
 
+/// <summary>
+/// 一个 agent 发给另一个 agent 的消息的来源（上游 <c>AgentMessageSource</c>）。
+/// </summary>
+/// <param name="SenderSessionId">产生这条消息的 agent 的会话 id。</param>
+/// <remarks>
+/// <b>⚠️ 与 <see cref="SubagentSettledMessageSource"/> 故意是不同的 <c>kind</c>。</b>
+/// 上游注释写明原因：agent 消息是**发送方选择的内容**，而结算是**管理器在陈述孩子成了什么**；
+/// 一份把两者合并的转录会把孩子没说过的话算到它头上。
+/// </remarks>
+public sealed record AgentMessageSource(string SenderSessionId) : MessageSource
+{
+    /// <inheritdoc />
+    public override string Kind => "agent-message";
+
+    /// <summary>这条来源的 form 恒为 <c>relay</c>（另一个 agent 转达过来的内容）。</summary>
+    public MessageSourceForm Form { get; init; } = RelayMessageSourceForm.Instance;
+}
+
+/// <summary>
+/// 运行时自己对孩子结算的叙述来源（上游 <c>SubagentSettledMessageSource</c>）。
+/// </summary>
+/// <param name="Summary">孩子如何结束的一句话说明（**已被 <see cref="ContextSummaries.Bound"/> 截断**）。</param>
+/// <param name="SenderSessionId">那个结束了的孩子的会话 id。</param>
+public sealed record SubagentSettledMessageSource(string Summary, string SenderSessionId) : MessageSource
+{
+    /// <inheritdoc />
+    public override string Kind => "subagent-settled";
+
+    /// <summary>这条来源的 form 恒为 <c>notice</c>（不展开这一行也能读懂的说明）。</summary>
+    public MessageSourceForm Form { get; init; } = new NoticeMessageSourceForm(Summary);
+}
+
 /// <summary>本仓**不建模**的来源：保留原始 JSON 文本，只读不再解读。</summary>
 /// <param name="SourceKind">线上的判别字段值。</param>
 /// <param name="RawJson">这个来源对象的原始 JSON 文本（含 <c>kind</c> 本身）。</param>
@@ -708,6 +740,8 @@ public static class MessageSources
         ArgumentNullException.ThrowIfNull(source);
         return source switch
         {
+            AgentMessageSource agentMessage => agentMessage.Form,
+            SubagentSettledMessageSource settled => settled.Form,
             PluginMessageSource plugin => plugin.Form,
             RuntimeContextMessageSource runtime => runtime.Form,
             ModelSelectionMessageSource selection => selection.Form,
