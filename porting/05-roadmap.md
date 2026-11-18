@@ -51267,3 +51267,86 @@ GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（连 MSB3061 都没有�
 `continuation-messages` 已落。
 ⚠️ 若某块确实全要 Context，就**如实记下它需要服务栈**——`structured.ts` 已按此处理。
 
+
+## §465 修复判据的时序脆弱假设（治偶发，不是移植）
+
+上片（§464）收尾时我标出一个风险：**40% 的偶发失败率已经不是噪声**，靠「连跑三次取交集」
+绕过它，迟早会掩盖真实回归。本片就是去治它。
+
+### ① 根因：等时间而不是等状态
+
+`AgentInitiatorTests.StopsNewBoundariesDrainsActiveTasksAndInvalidatesRetainedReferences`：
+
+```
+var disposal = harness.Fiber.DisposeAsync();
+await SettleAsync();            // ← 固定 8 次 Task.Yield
+Assert.Throws<InvalidOperationException>(...);   // ← 依赖 dispose 已推进到拒新边界
+```
+
+`SettleAsync` 是 `for (i < 8) await Task.Yield()`。它只保证「给了别人机会」，
+**不保证 `DisposeInitiatorsCoreAsync` 已经跑过 `CloseInitiators()`**。机器负载稍慢，8 次就够不着。
+
+而生产代码里 `RunWithInitiator` 的第一句判断就是 `if (_state != Active) throw`
+⇒ **「抛了」本身就是一个可观察状态**，根本不需要猜时间。
+
+### ② 修复：等状态
+
+把固定让步换成有界轮询 `WaitUntilBoundariesAreRefusedAsync`：反复试 `WithInitiator`，
+直到它抛出 `DisposedInitiatorMessage` 为止；**等不到就当场红**，而不是继续往下跑出一串误报。
+
+**只改测试，未动一行生产代码**（`src/` 0 改动）——这本身就说明：偶发是测试的假设脆弱，不是生产 bug。
+
+### ③ 修复必须证明「没把判据改弱」
+
+这是我最在意的一点。变绿有两种可能：修好了，或者把断言放松了。
+
+**变异反证**：把生产代码 `CloseInitiators` 的条件改成 `&& false`（模拟「dispose 不拒新边界」），
+该判据**立刻稳定变红**（12 条里 1 红）；还原后 573/0/0。
+
+⇒ 判据现在**既稳定又多能抓 bug**，不是被放松了。
+
+### ④ 效果与未解决的部分
+
+| 指标 | 修复前 | 修复后 |
+|---|---|---|
+| 整份 30 次失败率 | 40% | **13%** |
+| `AgentInitiatorTests` 单类偶发 | 有 | **无** |
+| `RequestErrorActionShapeTests` 单类偶发 | ~4% | **~4%（仍在）** |
+
+⚠️ **如实记下没修完的部分**：`RequestErrorActionShapeTests` 自身约 4% 偶发仍在
+（单类 25 次仍 1 次）；另有两条（`ConfiguredStartFailureEdgesTests`／
+`FailedPathBoundaryRecoveryTests`）单类 0/25、**只在整份跑时偶发**——跨类干扰，未定位。
+**整份仍有 13%，不是零。**
+
+### ⑤ 一个被证伪的假设
+
+我先怀疑是 xunit 按类并行导致的，加了 `xunit.runner.json` 关掉类间并行——**仍然偶发（3/20）**。
+假设被推翻，配置已还原。**猜错的假设要写下来，否则下一个人会重猜一遍。**
+
+### ⑥ 第 317 次整份
+
+GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**（首轮 19 个全是 MSB3061 文件占用、无代码警告）。
+正式读数 `dsh-tests-317.log`（52 行、干净单遍、无红格）、**50** 工程 **`6619`** / `5` / 0
+（总 **`6624`**），与第 316 次逐格 **`changed count 1`**——**50 个工程全部逐位不变**。
+
+**这条 `changed count 0` 正是修测试该有的形状**：判据数不变，只让它稳定。
+
+### ⑦ 账本
+
+`compare_baseline_196.py` 刷账后 50 格逐位一致；`Dsh.Architecture.Tests` 34/0/0、装载集合 47/47。
+差异账仍 **418 条**／硬错误 0；`N008` 追加【§465 复核】、status 不改；`02` render；
+`03` 换标题＋时效标注＋当前实测块；`05` 追加本片；`11` 更新第 317 次记录。
+
+⚠️ **本片沉淀**：
+① **「等时间」的测试迟早会偶发**：固定次数让步只保证「给了机会」，不保证状态到位。
+   **凡是有可观察状态的，就等状态**；等不到就当场红。
+② **修偶发必须证明判据没被改弱**：变绿可能是修好了、也可能是放松了断言——
+   用变异反证（改坏生产代码看它还红不红）是唯一可靠的办法。
+③ **猜错的假设要写进账本**：我先猜「类间并行」，被实测推翻；不写下来下一个人会重猜。
+④ **修不完的部分要如实留账**：40% → 13% 是进步，但 13% 不是零，剩下的病因有名字。
+
+- **下轮建议**：剩余偶发（`RequestErrorActionShapeTests` 自身 ~4% ＋ 两条跨类干扰）
+**可以继续治，但不建议现在就钻**——单片收益已从「降 27 个点」降到「再降若干点」，
+而移植主线（`subagent` 剩 `manager` 1493 行、`child-agent` 291 行、`projection` 190 行等）
+更贴近「核心可交付」。**若下片继续移植，变异脚本仍建议连跑三次取交集**，直到偶发彻底清零。
+

@@ -261,7 +261,11 @@ public sealed class AgentInitiatorTests
         });
 
         var disposal = harness.Fiber.DisposeAsync();
-        await SettleAsync();
+
+        // ⚠️ 这里原来 `await SettleAsync()`（固定 8 次让出）——那只是「给了别人机会」，
+        // 不保证 dispose 已推进到拒绝新边界，是该判据约 40% 偶发的根因。
+        // 改成等**可观察状态**：作用域一旦离开 Active，WithInitiator 就同步抛。
+        await WaitUntilBoundariesAreRefusedAsync(service, initiator);
 
         var opening = Assert.Throws<InvalidOperationException>(
             () => service.WithInitiator<int>(initiator, () => 1));
@@ -413,6 +417,47 @@ public sealed class AgentInitiatorTests
         {
             await Task.Yield();
         }
+    }
+
+    /// <summary>
+    /// 等到发起者作用域**真的**开始拒绝新边界，再往下断言。
+    /// </summary>
+    /// <param name="service">被释放的那个服务。</param>
+    /// <param name="initiator">一个用于探测的发起者。</param>
+    /// <returns>等待的完成。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 为什么不能用「固定次 <see cref="Task.Yield"/>」当等待。</b>
+    /// <see cref="SettleAsync"/> 让出的次数是凭经验写的——它只保证「给了别人机会」，
+    /// 不保证 <c>DisposeAsync</c> 已经推进到 <c>CloseInitiators()</c>。
+    /// 机器负载或线程池调度稍慢时，8 次让出可能不够，于是紧接着的
+    /// <c>Assert.Throws</c> 就红了。这正是那条判据此前约 40% 偶发的根因。
+    /// </para>
+    /// <para>
+    /// <b>等状态而不是等时间。</b> 作用域一旦离开 <c>Active</c>，<c>WithInitiator</c> 就同步抛；
+    /// 所以「抛了」本身就是一个**可观察的状态**。这里用有界轮询去等它，
+    /// 等不到就当场红（而不是继续往下跑出一串误报）。
+    /// </para>
+    /// </remarks>
+    private static async Task WaitUntilBoundariesAreRefusedAsync(AgentRegistry service, TestAgent initiator)
+    {
+        for (var attempt = 0; attempt < 2000; attempt++)
+        {
+            try
+            {
+                _ = service.WithInitiator<int>(initiator, () => 1);
+            }
+            catch (InvalidOperationException error)
+                when (error.Message == AgentRegistry.DisposedInitiatorMessage)
+            {
+                return;
+            }
+
+            await Task.Yield();
+        }
+
+        throw new InvalidOperationException(
+            "initiator scope never reached the state that refuses new boundaries");
     }
 
     /// <summary>让"挂住"变成一条失败的断言，而不是等到 xunit 的整轮超时。</summary>
