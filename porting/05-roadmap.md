@@ -52205,3 +52205,32 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 
 第 327 次整份：GA 冷构建 **0 警告 0 错误**、`dsh-tests-327.log` **干净单遍零失败**、50 工程 6714/12/0（总 6726）、逐格 `changed count 1`（只有 `Dsh.Tools.Tests` 437 → 454、跳过 5 → 6），其余 49 个工程逐位保持，compare 50 格一致、护栏 34/0/0。差异账 418 条／硬错误 0、零新增号；`N008` 追加【§475 复核】、status 不改；`02` render 幂等。
 
+## §476 tool-fs 结果期 diff 与受保护改动诊断（第 328 次，2026-11-18）
+
+「补服务栈」路线**转出 `fs-local`、换到 `tool-fs` 包的第一片**。落 `computeHunkDiffs`／`diffsFromMeta` ＋ `remediateFsError` 共 **16 条**（`diff.spec.ts` 12 ＋ `error.spec.ts` 4）。零新建工程；`src` 新加 `Dsh.Tools/FsResultDiff.cs`（`ComputeHunkDiffs` ＋ `DiffContext = 3` ＋ 私有 `MyersDiff`／`Backtrack`／`GroupHunks`／`SplitLines` ＋ `DiffsFromMeta`／`PathFromMeta`）与 `Dsh.Tools/FsDiagnostics.cs`（`RemediateFsError`）；`test` 加两个对应判据文件（`Dsh.Tools.Tests` `454 | 6` → **`470 | 6`**）。
+
+### ① 为什么选这一片
+`tool-fs` 202 条里，`diff.spec.ts`（12）与 `error.spec.ts`（4）是**纯函数、依赖最小**；余 186 条（`tools` 71／`read-image` 40／`integration` 35／`read-render` 31 等）都要 `subprocess`／`sandbox`／`llm`／`jobs` 等未落服务。先拿能独立站住的那 16 条。
+
+### ② 技术量在 Myers 差分与上下文分组
+- **逐行比对不行**：中间插一行之后，后面每一行都会被标成改动、整段后半染色。要用 Myers 找最短编辑脚本。
+- **分组规则**：两处改动间隔 **> 2×context(=6)** 才分两张卡片，与上游 `structuredPatch` 同语义。改 line3 与 line16（相隔 12 行）**必须**是两个 hunk；相隔 2 行的两处会并成一张（分开反而重复上下文）。
+- **上下文边界**：尾部相等行只保留 `context` 行 —— `end + context - 1`，写成 `+ context` 会多带一行（首轮实测红两条）。
+
+### ③ `null` 与空串是两件事
+`oldText: null` 是「拿不到旧内容」（新建／纯插入），空串是「文件原本是空的」。压成一个 `string` 会让 UI 把「新建」画成「把一个空文件改成这些内容」。判据对此有专门两条。
+
+### ④ 诊断层只改话术、不改码
+- `FS_STALE_VERSION`：**保留** `provider` 的理由并追加复读补救 —— 那个理由本身是信息。
+- `FS_NOT_OBSERVED`：**整句换掉** —— `provider` 会写「edit requires reading first」、write 会写「cannot overwrite without reading first」，模型不需要读两种。
+- 其余码与非 `FsError`：**原样返回同一个对象**。把任意异常包成 `FsError` 会伪造一个并不存在的分类。
+
+### ⑤ 两处刻意不虚报
+- `pathFromMeta` 上游**零判据覆盖**：本片不为它编判据，也不声称它被验过。
+- `MyersDiff` 的**大文件性能**未被判据约束：如实记账，不声称。
+
+### ⑥ 变异：10 条全部判别性
+`mut_fs_result_diff.py` 10 条 `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 476/0/0。两处按实测收口：M5（不做 Myers）连带 T524（`x`→`y` 单行也被标成删改对）；M10（非 `FsError` 也包成 `FsError`）只命中 T534，**T533 走不到那个分支、绿得有理**，不算进期望。
+
+第 328 次整份：GA 冷构建 **0 警告 0 错误**、`dsh-tests-328.log` **干净单遍零失败**、50 工程 6730/12/0（总 6742）、逐格 `changed count 1`（只有 `Dsh.Tools.Tests` 454 → 470），其余 49 个工程逐位保持，compare 50 格一致、护栏 34/0/0。差异账 418 条／硬错误 0、零新增号；`N008` 追加【§476 复核】、status 不改；`02` render 幂等。
+
