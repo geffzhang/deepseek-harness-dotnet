@@ -23,7 +23,7 @@ public sealed class UnionShapeTests
 {
     /// <summary>今天真正写成联合的类型（全名与元数据一致：嵌套类型用 <c>+</c>）。</summary>
     /// <remarks>
-    /// 只有十五个，而且每一个都有独立理由：
+    /// 只有十六个，而且每一个都有独立理由：
     /// <list type="bullet">
     /// <item><description><c>Dsh.AgentLoop.AssistantStreamFrame</c>（3 支）／<c>AssistantStreamOutcome</c>（2 支）—— §231 落的实时流帧与它的结局：前者是"开始／增量／结束"三个各有载荷的形态，后者是"提交了（带序号）／放弃了（什么都不带）"。上游两个都是字面量联合，本仓按同一条判据收成联合；**帧不是** <c>AgentEventPayload</c> 那种要过 <c>object?</c> 边界的值，它活在载荷里面，只被按事例分派。</description></item>
     /// <item><description><c>Dsh.Cmdline.DshParseResult</c> —— 两种结局，消费方按结局分派后再也不看它。</description></item>
@@ -36,6 +36,7 @@ public sealed class UnionShapeTests
     /// <item><description><c>Dsh.Tools.ToolCallView</c>（3 支）／<c>ToolResultView</c>（8 支）—— §196 落的渲染意图词表：上游 <c>card</c> 是判别字符串，本仓的判别是事例类型。结果侧那八支是**展平**的（上游把 <c>SearchResultView</c>／<c>WebResultView</c> 嵌在联合里，TS 会自动展平，C# 不能把联合当事例），所以 <c>Card</c> 留在记录上——它比事例类型**粗**（两个检索共用一个 <c>search</c>），不是同一件事写两遍。</description></item>
     /// <item><description><c>Dsh.Tools.ToolSchedulerStep</c>（3 支）—— §232 落的调度门面：第 1／2 步的结论要么是"还没跑，去派发"，要么是"有结论了，策略还看得见（<c>PostResult</c>）／已经绕过策略（<c>FinalResult</c>）"。**第三支不能并成布尔**：那会把"这条结论是管线失败"变成一个参数，而调用点可以把 <c>false</c> 传成 <c>true</c>（§204 的老坑）。它与 <c>StagedStep</c> 的分工见 <c>C340</c>：开出去的是能力，阶段的形状仍留在程序集内。</description></item>
     /// <item><description><c>Dsh.Tools.ToolExecutionResult</c>（2 支）—— §196 落的那条：成功与失败的 <c>value</c>／<c>error</c> 互斥（上游写成 <c>?: never</c>），一条记录加可空字段会造出"失败却带成功值"这个状态。</description></item>
+    /// <item><description><c>Dsh.Tools.WindowsRunnerResult</c>（2 支）—— §483 落的 runner 直接结果：「目标退出了（带退出码）」与「runner 自己失败了（带错误记录）」互斥。这一族<strong>不过</strong> <c>object?</c> 边界（父进程与 runner 经 IPC 消息分派），所以联合的穷尽性检查用得上；写成抽象记录的话，"既有退出码又有错误"就只是一个能构造出来的状态。</description></item>
     /// </list>
     /// <para>
     /// <b>同一份代码里还有两台状态机没换（<c>JsonSchemaValueValidation.ValueFrame</c> 与
@@ -61,6 +62,7 @@ public sealed class UnionShapeTests
         "Dsh.Tools.ToolResultView",
         "Dsh.Tools.ToolSchedulerStep",
         "Dsh.Tools.TsTypes+DocumentPart",
+        "Dsh.Tools.WindowsRunnerResult",
     ];
 
     /// <summary>明确**不许**写成联合的类型，每条都带着"为什么"。空集合会让这条判据变成哑的。</summary>

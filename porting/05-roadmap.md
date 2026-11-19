@@ -52398,3 +52398,24 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 334 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6797/12/0**，`changed count 1`；护栏 34/0/0、`N008` 418 条、`slnx` 101、`differences.jsonl` 均不变。
 
 **下一步**：`subprocess-local` 余组仍要真进程与未落服务。建议在 `Dsh.Tools` 里继续找同类「注入缝天然存在」的纯状态机（`output`／`runner-protocol` 面），或评估给 subprocess 开显式注入缝——那是改设计，需单独评估。
+## §483 subprocess-local 的闭合私有传输协议层（第 335 次整份，2026-11-19）
+
+**选片过程（判重先于落码）**：按 §482 留下的方向逐个核 `subprocess-local`：① `output.ts`（313 行）的 `OutputCollector` tail/spill 依赖**真文件系统**与随机文件名，且上游判据无注入缝 ⇒ 不作本片；② `runner-launch.ts`（315 行）的 `resolveWindowsExecutable` 确实有 `exists` 注入缝，但路径语义与平台相关面较宽 ⇒ 先选更纯的 `runner-protocol.ts`；③ `runner-protocol.ts`（273 行）自述“Closed private transports shared by the native subprocess runner”，**纯协议层、零进程依赖、零平台依赖** ⇒ 理想切片。**判重**：全仓搜 `RunnerError`／`SerializedRunner`／`WindowsStartRequest`／`TerminateRequest`／`LaunchRequest`／`hasExactKeys` → **零命中**；`Dsh.Sdk.Protocol` 与 `Dsh.Session.Format.V1ToV2` 的既有严格键校验是**不同观察面**（JSON-RPC 与 session header，不是 runner 私有协议）。
+
+**落点**：零新建工程。`src` 只加 `src/Dsh.Tools/RunnerProtocol.cs`（解析／检查／序列化公共面）；`test` 加 `RunnerProtocolTests.cs`（T591–T601，**11 条**）。`Dsh.Tools.Tests` **537 → 548**（`Total: 543 → 554`，跳过仍 6）；50 工程总 **6808/12/0**，`changed count 1`。护栏登记：`test/Dsh.Architecture.Tests/UnionShapeTests.cs` 加 `Dsh.Tools.WindowsRunnerResult` 进 `UnionsToday`（计数文字「十五个」改「十六个」）。
+
+**六个核心语义**：① **键集合必须恰好是允许的那几个**（**多一个键也拒**）——跨进程协议的未受信边界；② **可选字段必须是字符串**（env 的每个值）；③ **控制通道只认 `"pipe"`**，其余值一律拒；④ **受限错误字段（`code`/`syscall`/`path`）非字符串丢弃而不是转换**（不报错、不变成字符串）；⑤ **检查顺序是契约的一部分**（上游 `parseErrorResult` 先问形状、再问类型 ⇒ `invalid error result` vs `unknown error result` 两段不同文案）；⑥ **缺席不等于默认值也不等于空串**（控制通道缺席就是没有；可选错误字段缺席就是 `Exception.Data` 里没有这一项）。
+
+**保留不落的半边（如实留后）**：`createLinuxLaunchFiles`／`consumeLinuxLaunchRequest`／`writeLinuxStartupError`／`readLinuxStartupError` 的文件 I/O 一半与 `cleanupLinuxLaunchFiles`——需真文件系统、POSIX 权限位，且上游判据用 `vi.spyOn(JSON, 'stringify')` 注入序列化失败（**改设计**）⇒ 不声明其后果。同样留后的还有上游完整测试文件里的“创建→消费→报告→清理一个私有交换”与“中途失败时删除私有目录”两条。
+
+**形状差（不新增差异号）**：① 输入用 `JsonNode?` 而非 `object?`——`JsonNode` 能区分“键在那里但值是 `null`”与“键不在那里”，`object?` 做不到；② `.NET` 的 `Exception` **没有 `Name` 属性**（那是 Java `Throwable` 的形状），本仓 `RunnerError` 自带 `Name`（被携带的数据），普通异常序列化时取 CLR 类型名；③ `Exception.Data` 承载 Node 形状字段（沿用本仓既有约定，`Dsh.Boot.AppBoot` 的 `FailLoud` 崩溃诊断就靠它读 `code`/`syscall`/`path`）；④ `WindowsRunnerResult` 用 C# 15 `union`（两支互斥、不过 `object?` 边界 ⇒ `CS8509` 穷尽性检查用得上），`LinuxStartupError` 用普通 record（上游是单支标签联合）。
+
+**一处判据写错、实现对（实测拿到的）**：首轮 `StrictlyRejectsMalformedLinuxMessages` 红的是**判据**——上游 `readLinuxStartupError` 先 `isRecord` 检查 → `invalid startup error`，再进 `parseErrorResult` → `invalid error result`；本仓实现顺序正确，故把期望文案改为 `subprocess runner emitted an invalid startup error`。
+
+**工具坑**：① `Throws` helper 改用**逐字相等**（不是子串）——上游用 `toThrow('…')` 子串匹配，但本仓有**九段互不相同**的文案，子串匹配会把 Linux 侧与 Windows 侧混成一条；② `RunnerError.Name` 不能写 `new`/`override`——`.NET` 的 `Exception` 根本没有 `Name`（仓内 `FsError` 能用 `new string Name` 是因为它派生自 `HarnessError`）；③ `JsonValueKind` 需 `using System.Text.Json;`（`System.Text.Json.Nodes` 不带它）。
+
+**变异**：新建 `mut_runner_protocol.py` **12 条** `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 548/0/0（脚本按 `Total: 554` 判基线）。三条期望集按**实测**收口而非凭猜测：M2（可选键不进允许名单）actual=`['T591','T594']`——`control` 变成“多出来的键”，供载荷里带可选键的判据都红，T592/T593 的载荷不带 `control` ⇒ 绿得有理；M5（错误字段的可选键不进名单）actual=`['T594']`——T596/T600 的失败载荷里错误字段多一个 `cause`（本来就不在可选名单里）⇒ 仍被拒；M6（错误字段少一个必填键）actual=`['T594','T596','T599']`——`message` 不再必填 ⇒ 凡“错误字段合法”的判据都红。另外 M11 首版是**假变异**（无语义变化）、改为“环境里出现非字符串的值也放过”；更重要的是**期望集不完整**（`missed=['T597']`）——M11 的锚点命中的是**两侧共用**的 `ReadStringRecord` helper，但 T597 原本没有“env 值非字符串”的载荷 ⇒ 只有 T596 红；修正是**给判据补载荷**（给 T597 补一条 `{ "type": "start", "cwd": "C:\\x", "env": { "A": 1 } }`），而不是放宽期望集。
+
+**验收**：第 335 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6808/12/0**（逐行相加＝合计 6820），`changed count 1`；护栏 34/0/0、`N008` 418 条、`slnx` 101、`differences.jsonl` 均不变。
+
+**下一步**：`subprocess-local` 的文件 I/O 半边（建私有目录／写 0600／清理残留）依赖真文件系统与 POSIX 权限位，且上游判据用 `vi.spyOn(JSON, 'stringify')` 注入序列化失败（**改设计**）⇒ 如实留后、不声明其后果；可接受的下一步是给 subprocess 开显式注入缝（改设计，需单独评估）或继续找纯流状态机。

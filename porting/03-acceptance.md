@@ -4,6 +4,8 @@
 
 ### （上一阶段）（sandbox runner 失败诊断（§481）：归因先排除 cwd 歧义 + 空白签名不算证据 + 返回原始致命行
 subprocess-local 的 Linux scope 选择状态机（§482）：注入式宿主观测 + 先读后探 + 代数失效 + 按裁决只 consult 需要的观测
+subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是允许的那几个 + 受限错误字段非字符串丢弃 + 检查顺序是契约的一部分
+> ⚠️ **§483 当前实测（第 335 次整份，2026-11-19）**：下方「§482 当前实测」是**第 334 次**时点快照；与第 334 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **537 → 548（`Total: 554`，跳过仍 6）**。本段落 11 条判据已按实测读数刷新，账本口径时效以此为准。
 > ⚠️ **§482 当前实测（第 334 次整份，2026-11-19）**：下方「§481 当前实测」是**第 333 次**时点快照；与第 333 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **525 → 537（跳过仍 6）**。本段落 12 条判据（11 个场景 ＋ 1 条观测次数）已按实测读数刷新，账本口径时效以此为准。
 > ⚠️ **§481 当前实测（第 333 次整份，2026-11-19）**：下方「§480 当前实测」是**第 332 次**时点快照；与第 332 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **502 → 525（跳过仍 6，Theory 展开 23 例）**。本段落 11 条上游判据（含 4 组 `it.each`）已按实测读数刷新，账本口径时效以此为准。
 ### （上一阶段）（**沙箱可写根与错误词汇（§480）：** 「补服务栈」路线继续落 `tool-bash` 前置的第四片）。落 `canonicalPath`／`writableRoots` 4 条 ＋ `SandboxUnavailableError` 3 条 ＋ 补充 1 条 = **8 条**。§477 `dsh-shell`、§478 `dsh-jobs` 归档准入、§479 `dsh-shell-env`、本片 `dsh-sandbox` 的根与词汇面；`tool-bash` 还缺 `dsh-subprocess`（321 条，最大）。**落码** 新建 `src/Dsh.Tools/SandboxRoots.cs`（`CanonicalPath` ＋ `WritableRoots`）与 `src/Dsh.Tools/SandboxUnavailableError.cs`（`SandboxVocabulary.Unavailable` ＋ 结构化错误）；零新建工程。⚠️ **判重**：本仓已有 `Dsh.Sandbox.Policy`（20 条）与 `Dsh.Sandbox.Escalation`，但本片两项**都不是它们**——全仓零命中，是 `dsh-sandbox` 基包独有的「模式→允许名单」与「fail-closed 错误身份」。`dsh-sandbox` 共 26 条，余 18 条（`escalation` 12／`diagnostics` 7 ＋ 词汇 2）留后。⚠️ **核心语义一：模式到允许名单只有一个家**——`workspace-write` 的含义就是「工作区根 ＋ 平台临时区」，fs 栅栏与 Seatbelt 档案都从这里推导，否则「写工具写不了 `/tmp` 而 bash 能」这种不对称会悄无声息地出现。⚠️ **核心语义二：必须规范化**——执行层比较的是**解析后**的路径（`/tmp` 在 darwin 上就是 `/private/tmp`），按字面拼写给出的授权**谁也匹配不上**；解析失败时**原样返回拼写**（缺失的根在存在之前匹配不了任何东西，这是保守结果；编后备值等于授予一条调用方从未指名的路径）。⚠️ **核心语义三：fail closed**——请求了受限模式却装不出后端时，**静默不加限制地跑**是最坏的处置（调用方以为关起来了，实际没有），唯一选择是拒绝执行；错误必须带稳定 `code`，消费者靠它区分「缺约束」与「命令失败」。⚠️ **一处形状差（不新增差异号）**：本仓无跨平台 `realpathSync.native` 等价物——.NET 的 `ResolveLinkTarget` 只解一层且对不存在路径抛异常，本片用 `GetFullPath` 折叠 `.`／`..` 再循环解链接；判据只钉「解析失败时原样返回」，那是这条语义**唯一可跨平台观测**的那一半。⚠️ **一条平台差异导致的不可观测**：去重判据在 Windows 上测不到（`/tmp` 解析成盘符根下的 `\tmp`、`GetTempPath()` 在用户目录 ⇒ 三个候选互异 ⇒ 去掉去重也不红，变异 M3 实测）；补了一条「工作区根**就是**临时区」的用例让重复必然发生。**变异** `mut_sandbox_roots.py` 7 条 `ALL DISCRIMINATING`；`Dsh.Tools.Tests` **494 → 502（跳过仍 6）**。
@@ -310,6 +312,18 @@ subprocess-local 的 Linux scope 选择状态机（§482）：注入式宿主观
 
 下表里**加粗的行每次收批都重算**；其余行仍是方案期的规划值，等 B5 之后再重算（口径不变：宁可留空也不填假数）。
 
+> ⚠️ **§483 当前实测（第 335 次整份，正式读数 `dsh-tests-335.log`）**：
+> 上面这段是本节最新指引；下方「§482 当前实测」是**第 334 次**时点快照，
+> 按 §337 逐字保留作历史，不要拿它当当前读数。
+> GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；
+> `dsh-tests-335.log` 干净单遍（52 行、无偶发红族）、
+> **50** 工程 **`6808`** 通过 / `12` 跳过 / 0 失败（总计 **`6820`**），逐行相加＝合计；
+> 与第 334 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **537 → 548（`Total: 543 → 554`，跳过仍 6）**，其余逐位保持。
+> `compare_baseline_196.py` 刷账后 50 格逐位一致；`diff_register.py check` **418 条**／硬错误 0
+> （**19** `gap`／**374** `accepted`／**25** `resolved`**）；`slnx` **101**、`Dsh.Architecture.Tests` 34/0/0、
+> CPM 0 改动、零 `unsafe`、AOT/Trim 分析器绿灯。
+> §483 新增 union `Dsh.Tools.WindowsRunnerResult` 已登记进 `UnionShapeTests` 的 `UnionsToday`（计数由「十五个」改为「十六个」）。
+> 
 > ⚠️ **§482 当前实测（第 334 次整份，正式读数 `dsh-tests-334.log`）**：
 > 上面这段是本节最新指引；下方「§481 当前实测」是**第 333 次**时点快照，
 > 按 §337 逐字保留作历史，不要拿它当当前读数。
