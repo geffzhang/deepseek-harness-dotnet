@@ -62,6 +62,10 @@ public sealed class PosixProcessInspectorTests
         public Dictionary<string, List<string>> Dirs { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, string> Links { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, FileStatus> Devices { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>`/proc/&lt;pid&gt;/mem` 的内容（键是路径）。</summary>
+        public Dictionary<string, byte[]> Memories { get; } = new(StringComparer.Ordinal);
+
         public List<(int Pid, string Signal)> Kills { get; } = [];
 
         public string Ps { get; set; } = string.Empty;
@@ -72,6 +76,9 @@ public sealed class PosixProcessInspectorTests
 
         /// <summary>让 <c>exec</c> 抛（用来造「ps 不在了」）。</summary>
         public Exception? ExecFailure { get; set; }
+
+        private readonly Dictionary<int, string> _openFiles = [];
+        private int _nextFd = 10;
 
         public string ReadFile(string path) =>
             Files.TryGetValue(path, out var value) ? value : throw new InvalidOperationException($"missing {path}");
@@ -92,12 +99,36 @@ public sealed class PosixProcessInspectorTests
         public FileStatus Stat(string path) =>
             Devices.TryGetValue(path, out var value) ? value : throw new InvalidOperationException($"missing {path}");
 
-        public int Open(string path) => throw new InvalidOperationException($"missing {path}");
+        public int Open(string path)
+        {
+            if (!Memories.ContainsKey(path))
+            {
+                throw new InvalidOperationException($"missing {path}");
+            }
 
-        public int Read(int fd, byte[] buffer, int length, long position) =>
-            throw new InvalidOperationException("bad fd");
+            var fd = _nextFd++;
+            _openFiles[fd] = path;
+            return fd;
+        }
 
-        public void Close(int fd) { }
+        public int Read(int fd, byte[] buffer, int length, long position)
+        {
+            if (!_openFiles.TryGetValue(fd, out var path) || !Memories.TryGetValue(path, out var source))
+            {
+                throw new InvalidOperationException("bad fd");
+            }
+
+            var count = (int)Math.Min(source.Length - position, length);
+            if (count <= 0)
+            {
+                return 0;
+            }
+
+            Array.Copy(source, position, buffer, 0, count);
+            return count;
+        }
+
+        public void Close(int fd) => _openFiles.Remove(fd);
 
         public string Exec(string file, IReadOnlyList<string> arguments)
         {
@@ -362,5 +393,320 @@ public sealed class PosixProcessInspectorTests
         var unsupported = Assert.Throws<ArgumentOutOfRangeException>(
             () => ProcessInspectors.Create("freebsd", "x64", fake));
         Assert.Contains("unsupported on platform freebsd", unsupported.Message, StringComparison.Ordinal);
+    }
+
+    // ── §487：Linux stdin 等待内核探针（补 C372）──────────────────────────
+
+    /// <summary>造一行 <c>syscall</c>（等价于上游 <c>syscall()</c> 帮手）。</summary>
+    private static string Syscall(int number, params long[] arguments)
+    {
+        var six = arguments.Take(6).ToList();
+        while (six.Count < 6)
+        {
+            six.Add(0);
+        }
+
+        return $"{number} {string.Join(' ', six.Select(value => $"0x{value:x}"))}";
+    }
+
+    /// <summary>
+    /// 一比一：<c>detects supported kernel ABI waits across non-leader threads</c>。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这条判据把四类等待系统调用各钉一次</b>：read（<c>x64</c> 的 0／<c>arm64</c> 的 63）、
+    /// pselect（fd_set 位读）、poll（pollfd 数组）、epoll_wait（fdinfo 的 <c>tfd: 0</c>）。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 输入是精心构造的：每个"命中"用例都必须<strong>只有一条通路</strong>能给出
+    /// <see langword="true"/>。</b> 首版判据在这里栽过——`pselect` 用 `nfds=0` 的输入，
+    /// 变异"不查 nfds"仍然返回 false（因为 `address==0` 那道门先挡住了）⇒ 判据绿得毫无意义。
+    /// 现在每个用例的**非目标参数都取非零、非命中值**，于是只有目标那条分支能翻盘。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void DetectsSupportedKernelAbiWaitsAcrossNonLeaderThreads()
+    {
+        var fake = new FakeInternals();
+        fake.Dirs["/proc"] = ["100", "101"];
+        fake.Files["/proc/100/stat"] = Stat(100, 77, 100, 77, "1");
+        fake.Files["/proc/101/stat"] = Stat(101, 77, 100, 77, "2");
+        fake.Dirs["/proc/100/task"] = ["100"];
+        fake.Dirs["/proc/101/task"] = ["101", "102"];
+        fake.Links["/proc/100/fd/0"] = "/dev/pts/1";
+        fake.Devices["/proc/100/fd/0"] = new FileStatus(99, IsCharacterDevice: true);
+        fake.Links["/proc/101/task/102/fd/0"] = "/dev/pts/1";
+        fake.Devices["/proc/101/task/102/fd/0"] = new FileStatus(99, IsCharacterDevice: true);
+
+        var inspector = ProcessInspectors.Create("linux", "x64", fake);
+
+        // 领头线程在跑 / 内核拒答 ⇒ 跳过；非领头线程在 read fd 0 ⇒ 才算。
+        fake.Files["/proc/100/task/100/syscall"] = "running";
+        fake.Files["/proc/101/task/101/syscall"] = "-1 0x0";
+        fake.Files["/proc/101/task/102/syscall"] = Syscall(0, 0);
+        Assert.True(inspector.IsStdinWaiting(77, 100));
+
+        // arm64 的 read（63）在 x64 实例上也要认——用户态模拟。
+        fake.Files["/proc/101/task/102/syscall"] = Syscall(63, 0);
+        Assert.True(inspector.IsStdinWaiting(77, 100));
+
+        // pselect（270）：a0 >= 1 且 fd_set 首字节最低位是 1。
+        // ⚠️ a1 取非零地址：否则 `address == 0` 那道门会替 nfds 判定兜底，让"不查 nfds"的变异绿掉。
+        // ⚠️ 数组要**比 8 字节长且末字节不是 1**：首版用 0x11 长、把 1 放在 0x10（正好是末字节），
+        //    "判末字节"的变异于是也命中 ⇒ 判据绿得毫无意义。
+        fake.Files["/proc/101/task/102/syscall"] = Syscall(270, 1, 0x10);
+        var fdSet = new byte[0x20];
+        fdSet[0x10] = 1;
+        fake.Memories["/proc/101/mem"] = fdSet;
+        Assert.True(inspector.IsStdinWaiting(77, 100));
+
+        // poll（7）：a1 >= 1（nfds）且 pollfd[0].fd == 0 带 POLLIN。
+        // ⚠️ a0 取非零地址、nfds 取 1：两个都在，才只有"两条都查"才命中。
+        var poll = new byte[8];
+        BitConverter.GetBytes(0).CopyTo(poll, 0);
+        BitConverter.GetBytes((short)1).CopyTo(poll, 4);
+        fake.Files["/proc/101/task/102/syscall"] = Syscall(7, 0x20, 1);
+        var pollMemory = new byte[0x20 + 8];
+        poll.CopyTo(pollMemory, 0x20);
+        fake.Memories["/proc/101/mem"] = pollMemory;
+        Assert.True(inspector.IsStdinWaiting(77, 100));
+
+        // epoll_wait（232）：a2 >= 1（maxevents）且 fdinfo 里有 `tfd: 0`。
+        fake.Files["/proc/101/task/102/syscall"] = Syscall(232, 5, 0, 1);
+        fake.Files["/proc/101/task/102/fdinfo/5"] = "pos: 0\ntfd: 0 events: 19\n";
+        Assert.True(inspector.IsStdinWaiting(77, 100));
+
+        // `tfd: 10` 不能命中（词界）：去掉 `\b` 会误报。
+        fake.Files["/proc/101/task/102/fdinfo/5"] = "pos: 0\ntfd: 10 events: 19\n";
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+    }
+
+    /// <summary>
+    /// 一比一：<c>uses the waiting thread fd table and recognizes the controlling-terminal alias</c>。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 两件事：</b>① 比的是**那个线程自己的** fd 0，不是进程的（<c>/proc/100/fd/0</c> 指向
+    /// pts/1 不算数，<c>/proc/100/task/100/fd/0</c> 指向 pipe 才是判据）；② <c>/dev/tty</c> 是
+    /// "当前控制终端"的别名，看到它就直接采信该进程自己的 <c>tty_nr</c>，不按设备号比。
+    /// </remarks>
+    [Fact]
+    public void UsesTheWaitingThreadFdTableAndRecognizesTheControllingTerminalAlias()
+    {
+        var fake = new FakeInternals();
+        fake.Dirs["/proc"] = ["100"];
+        fake.Files["/proc/99/stat"] = Stat(99, 99, 99, 77, "0");
+        fake.Files["/proc/100/stat"] = Stat(100, 77, 100, 77, "1");
+        fake.Dirs["/proc/100/task"] = ["100"];
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(0, 0);
+        fake.Links["/proc/99/fd/0"] = "/dev/pts/1";
+        fake.Devices["/proc/99/fd/0"] = new FileStatus(99, IsCharacterDevice: true);
+        fake.Links["/proc/100/fd/0"] = "/dev/pts/1";
+        fake.Devices["/proc/100/fd/0"] = new FileStatus(99, IsCharacterDevice: true);
+
+        var inspector = ProcessInspectors.Create("linux", "x64", fake);
+
+        // 线程的 fd 0 是管道 ⇒ 不是在等终端（进程的 fd 0 是 pts/1 也不算数）。
+        fake.Links["/proc/100/task/100/fd/0"] = "pipe:[123]";
+        fake.Devices["/proc/100/task/100/fd/0"] = new FileStatus(0, IsCharacterDevice: false);
+        Assert.False(inspector.IsStdinWaiting(77, 99));
+
+        // 读不到线程的 fd 0 ⇒ 同样不声称。
+        fake.Links.Remove("/proc/100/task/100/fd/0");
+        Assert.False(inspector.IsStdinWaiting(77, 99));
+
+        // `/dev/tty` 别名 ⇒ 采信该进程自己的 tty_nr（99）。
+        fake.Links["/proc/100/task/100/fd/0"] = "/dev/tty";
+        Assert.True(inspector.IsStdinWaiting(77, 99));
+
+        // 另一个 PTY（rdev 100 ≠ 99）⇒ 不是同一个终端。
+        fake.Links["/proc/100/task/100/fd/0"] = "/dev/pts/2";
+        fake.Devices["/proc/100/task/100/fd/0"] = new FileStatus(100, IsCharacterDevice: true);
+        Assert.False(inspector.IsStdinWaiting(77, 99));
+    }
+
+    /// <summary>
+    /// 一比一：<c>fails closed on unsupported, malformed, unreadable, or non-stdin waits</c>。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 每个用例都要让"该拒"与"错放"后果不同。</b> 首版有几条栽在这里：
+    /// </para>
+    /// <list type="bullet">
+    /// <item><c>mips</c> 那条用了 <c>read a0=2</c>——即使把表退回 x64，"read 但 a0≠0"也是 false，
+    /// 于是"不支持架构也去查表"这个变异绿掉。现在改成 <c>read a0=0</c>：只有"真的没有表"才 false。</item>
+    /// <item><c>pselect nfds=0</c> 那条用了 <c>a1=0</c>——"不查 nfds"也因 <c>address==0</c> 而 false。
+    /// 现在改成 <c>nfds=0 且 a1 非零</c>。"不查 nfds"会去读内存，若那块内存首字节是 1 就会误报。</item>
+    /// <item><c>poll</c>／<c>epoll</c> 同理：count 参数清零但地址／fd 非零。</item>
+    /// </list>
+    /// </remarks>
+    [Fact]
+    public void FailsClosedOnUnsupportedMalformedUnreadableOrNonStdinWaits()
+    {
+        var fake = new FakeInternals();
+        fake.Dirs["/proc"] = ["100"];
+        fake.Files["/proc/100/stat"] = Stat(100, 77, 100, 77, "1");
+        fake.Dirs["/proc/100/task"] = ["100"];
+        fake.Links["/proc/100/fd/0"] = "/dev/pts/1";
+        fake.Devices["/proc/100/fd/0"] = new FileStatus(99, IsCharacterDevice: true);
+        fake.Links["/proc/100/task/100/fd/0"] = "/dev/pts/1";
+        fake.Devices["/proc/100/task/100/fd/0"] = new FileStatus(99, IsCharacterDevice: true);
+
+        // ⚠️ 这块 mem 的**首字节是 1**、且 pollfd 处放的是 fd 0 + POLLIN。
+        //    于是"漏查 count／nfds"的变异会真的命中 ⇒ 判据有牙齿。
+        var memory = new byte[0x40];
+        memory[0x10] = 1;
+        BitConverter.GetBytes(0).CopyTo(memory, 0x20);
+        BitConverter.GetBytes((short)1).CopyTo(memory, 0x24);
+        fake.Memories["/proc/100/mem"] = memory;
+        fake.Files["/proc/100/task/100/fdinfo/5"] = "pos: 0\ntfd: 0 events: 19\n";
+
+        // 不支持的架构 ⇒ 没有表 ⇒ 不声称。⚠️ 用 `read a0=0`：这不是"a0≠0 自然否"，而是"没有表"。
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(0, 0);
+        Assert.False(ProcessInspectors.Create("linux", "mips", fake).IsStdinWaiting(77, 100));
+
+        var inspector = ProcessInspectors.Create("linux", "x64", fake);
+
+        // x64 的 read 但读的是 fd 2 ⇒ 不等 stdin。
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(0, 2);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // pselect 但 nfds = 0，而地址非零（"不查 nfds"会去读那块首字节为 1 的内存 ⇒ 误报）。
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(270, 0, 0x10);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // poll 但 nfds = 0，地址非零且那块正好是 fd 0 + POLLIN。
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(7, 0x20, 0);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // poll 但地址是 0。
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(7, 0, 1);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // poll 地址非零、nfds = 1，但 mem 里那一项不是 fd 0（用另一块内存）。
+        var noStdinPoll = new byte[0x40];
+        BitConverter.GetBytes(2).CopyTo(noStdinPoll, 0x20);
+        BitConverter.GetBytes((short)1).CopyTo(noStdinPoll, 0x24);
+        fake.Memories["/proc/100/mem"] = noStdinPoll;
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(7, 0x20, 1);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // epoll_wait 但 maxevents = 0，而 fdinfo 里**确实**有 `tfd: 0`（"不查 maxevents"会误报）。
+        fake.Memories["/proc/100/mem"] = memory;
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(232, 5, 0, 0);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // 未知号。
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(999);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // 非数字的 syscall 行。
+        fake.Files["/proc/100/task/100/syscall"] = "not-a-number 0x0";
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // task 目录读不到。
+        fake.Dirs.Remove("/proc/100/task");
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // 组内多一个进程：它的 pgrp 不匹配，但**它的线程在 read fd 0**。
+        // ⚠️ 这一条是"不按 pgrp 过滤"变异的唯一观察点——它的终端设备也指向同一个 pts。
+        fake.Dirs["/proc"] = ["100", "200"];
+        fake.Files["/proc/200/stat"] = Stat(200, 88, 200, 88, "2");
+        fake.Dirs["/proc/200/task"] = ["200"];
+        fake.Files["/proc/200/task/200/syscall"] = Syscall(0, 0);
+        fake.Links["/proc/200/fd/0"] = "/dev/pts/1";
+        fake.Devices["/proc/200/fd/0"] = new FileStatus(99, IsCharacterDevice: true);
+        fake.Links["/proc/200/task/200/fd/0"] = "/dev/pts/1";
+        fake.Devices["/proc/200/task/200/fd/0"] = new FileStatus(99, IsCharacterDevice: true);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+    }
+
+    /// <summary>
+    /// 一比一：<c>contains unreadable syscall, memory, and fdinfo boundaries</c>。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 四道边界各钉一次</b>：stat 读不到、<c>tty_nr</c> 是 0（没有终端）、进程 fd 0 认不出、
+    /// <c>mem</c> 打不开（fd_set 读不了）、<c>fdinfo</c> 读不到。
+    /// </remarks>
+    [Fact]
+    public void ContainsUnreadableSyscallMemoryAndFdinfoBoundaries()
+    {
+        var fake = new FakeInternals();
+        fake.Dirs["/proc"] = ["100"];
+        fake.Files["/proc/100/stat"] = Stat(100, 77, 100, 77, "1");
+        fake.Dirs["/proc/100/task"] = ["100"];
+        var inspector = ProcessInspectors.Create("linux", "x64", fake);
+
+        // shell 的 stat 读不到。
+        fake.Files.Remove("/proc/100/stat");
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // tty_nr 是 0 ⇒ 没有终端可等。
+        fake.Files["/proc/100/stat"] = Stat(100, 77, 100, 77, "1", 1, "S", 0);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // 有 tty_nr 但 fd 0 认不出。
+        fake.Files["/proc/100/stat"] = Stat(100, 77, 100, 77, "1");
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+        fake.Links["/proc/100/fd/0"] = "/dev/pts/1";
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // fd 0 都认得出，但 mem 打不开（pselect 的 fd_set 读不了）。
+        fake.Devices["/proc/100/fd/0"] = new FileStatus(99, IsCharacterDevice: true);
+        fake.Links["/proc/100/task/100/fd/0"] = "/dev/pts/1";
+        fake.Devices["/proc/100/task/100/fd/0"] = new FileStatus(99, IsCharacterDevice: true);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(270, 1, 0x10);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // epoll 但 fdinfo 读不到。
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(232, 5, 0, 1);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // poll 但 pollfd 里那一项不是 fd 0。
+        var noStdinPoll = new byte[0x28];
+        BitConverter.GetBytes(2).CopyTo(noStdinPoll, 0x20);
+        BitConverter.GetBytes((short)1).CopyTo(noStdinPoll, 0x24);
+        fake.Memories["/proc/100/mem"] = noStdinPoll;
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(7, 0x20, 1);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+
+        // poll 但那一项是 fd 0、**events 不含 POLLIN**（只有 POLLOUT = 0x4）。
+        // ⚠️ 这一条是"不查 events 位"变异的唯一观察点：只看 fd == 0 就会误报。
+        var writeOnlyPoll = new byte[0x28];
+        BitConverter.GetBytes(0).CopyTo(writeOnlyPoll, 0x20);
+        BitConverter.GetBytes((short)4).CopyTo(writeOnlyPoll, 0x24);
+        fake.Memories["/proc/100/mem"] = writeOnlyPoll;
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(7, 0x20, 1);
+        Assert.False(inspector.IsStdinWaiting(77, 100));
+    }
+
+    /// <summary>
+    /// 补判据：<c>tty_nr</c> 按 <b>32 位无符号</b> 重解释后才与 <c>st_rdev</c> 可比。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 这条守的是 <c>&gt;&gt;&gt; 0</c> 那一半。</b> <c>/proc/&lt;pid&gt;/stat</c> 把
+    /// <c>tty_nr</c> 写成**有符号** 32 位，而 <c>stat(2)</c> 的 <c>st_rdev</c> 是非负的同一批位。
+    /// 一个高位为 1 的设备号（比如内核编码里带主次设备号的那种）在两处渲染成不同的十进制数——
+    /// 不在比较前拉回无符号，就永远比不中，探针会把"确实在等终端"报成"不等"。
+    /// </remarks>
+    [Fact]
+    public void ReinterpretsTheSignedTtyNrAsUnsignedBeforeComparing()
+    {
+        var fake = new FakeInternals();
+        fake.Dirs["/proc"] = ["100"];
+        // tty_nr = -99（有符号渲染）；同一批位的无符号值是 4294967197。
+        fake.Files["/proc/100/stat"] = Stat(100, 77, 100, 77, "1", 1, "S", -99);
+        fake.Dirs["/proc/100/task"] = ["100"];
+        fake.Files["/proc/100/task/100/syscall"] = Syscall(0, 0);
+        fake.Links["/proc/100/fd/0"] = "/dev/pts/1";
+        fake.Devices["/proc/100/fd/0"] = new FileStatus(4294967197, IsCharacterDevice: true);
+        fake.Links["/proc/100/task/100/fd/0"] = "/dev/pts/1";
+        fake.Devices["/proc/100/task/100/fd/0"] = new FileStatus(4294967197, IsCharacterDevice: true);
+
+        var inspector = ProcessInspectors.Create("linux", "x64", fake);
+
+        // 不拉回无符号：terminalDevice = -99，rdev 转成 4294967197 ⇒ 比不中 ⇒ 误报"不等"。
+        Assert.True(inspector.IsStdinWaiting(77, 100));
     }
 }

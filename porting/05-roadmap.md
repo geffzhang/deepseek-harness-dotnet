@@ -52478,3 +52478,27 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 339 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6845/12/0**（逐行相加＝合计 6857），`changed count 1`（只 `Dsh.Tools.Tests` 577 → 585）；护栏 34/0/0、`slnx` 101；差异账 420 条／硬错误 0（新增 `C372`），`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：`subprocess-local` 剩下的是三族：① Linux 的 `isStdinWaiting` 内核探针（`C372`，接口已备好五个方法、不需要改设计）；② 要真进程/真终端的一族（`linux-execve`／`shell-activity`／`control`／`process-exit`／`windows-job`／`spawn`／`terminal`）；③ 要真文件系统 ＋ POSIX 权限位的一族（§483 留后的私有交换文件 I/O、`output.ts` 的 spill）。补 `C371` 那六条 P/Invoke 与 `C372` 的内核探针都是独立、边界清晰的路线。
+## §487 subprocess-local 的 Linux stdin 等待内核探针（第 340 次整份，2026-11-19）
+
+**选片**：§486 把这条记成 `C372`（`gap`）并写明「接口已备好五个方法、不需要改设计」——本片就是把它闭合。判重不需要再做：`C372` 的 `what` 已逐项列清留后范围，而 §486 落的 `IProcessInspectorInternals` 正好备好了 `ReadLink`／`Stat`／`Open`／`Read`／`Close` 五样。零新建工程、零接口改动。
+
+**落点**：`src` 只改 `src/Dsh.Tools/PosixProcessInspector.cs`（新增 `SyscallTable` 记录 ＋ x64／arm64 两张表 ＋ `SyscallTablesFor` ＋ `SyscallInfo` ＋ `ReadSyscall`／`ReadMemory`／`FdSetHasStdin`／`PollHasStdin`／`EpollHasStdin`／`SyscallWaitsOnStdin`／`ReadLinuxTerminalDevice`／`LinuxDeviceNumber`，并把 `LinuxProcessInspector.IsStdinWaiting` 从恒 `false` 换成真探针）；`test` 只改 `PosixProcessInspectorTests.cs`（T638–T642，**5 条 `[Fact]`**，并把 fake 的 `Open`／`Read`／`Close` 从「一律抛」换成真的 fd 表 ＋ `memories`）。`Dsh.Tools.Tests` **585 → 590**（`Total: 591 → 596`，跳过仍 6）；50 工程总 **6850/12/0**，`changed count 1`。差异账**条数不变**（420），但 `C372` 由 `gap` 转 **`resolved`**（20 gap / 374 accepted / **26 resolved**）。
+
+**五个核心语义**：① **`read` 与其余三类判的不是同一件事**——`read` 只看 `a0 == 0`（在哪个 fd 上读）；select／pselect／poll／ppoll／epoll 要先看**条目数 ≥ 1**（那个集合非空），再进内存找 fd 0。混成一条会让「在 fd 5 上 read」被误判成等 stdin；② **`running` 与 `-1 ` 是两种「读不到」**——前者是线程在用户态跑、后者是内核拒绝透露，都不是「它在等 fd 0」；③ **`tty_nr` 要按 32 位无符号重解释**——`/proc/<pid>/stat` 写成有符号、`stat(2)` 的 `st_rdev` 是非负的同一批位，不拉回无符号就永远比不中；④ **`/dev/tty` 是别名，不能按设备号比**——它是「当前控制终端」的别名，`stat` 给的是别名设备，所以看到它就直接采信该进程自己的 `tty_nr`；⑤ **poll 的 nfds 上限 1024 是防撒谎**——`count` 来自目标进程的寄存器，**不可信**，不设上限会让一个撒谎的 nfds 去读好几个 GB 的 `mem`。
+
+**一处实现 bug 由判据抓出**：`NumberStyles.HexNumber` **不认 `0x` 前缀**，而 `/proc/<pid>/task/<tid>/syscall` 写成 `0x10` ⇒ 每个参数都解析失败（连 `0x0` 都失败），于是 `ReadSyscall` 恒返回 `null`、探针永远 `false`。首轮两条判据同时红（`Detects…`／`Uses…`）把它逼出来；修法是解析前剥 `0x`。**这是本片唯一实现改动，其余全是判据问题。**
+
+**首版判据牙齿严重不足（12 条变异里 12 条 GREEN）**：这是本片最重要的教训。逐条诊断后，修的全是**判据输入**而不是期望集：
+- `pselect` 用 `nfds=0` 且 `a1=0` ⇒ 「不查 nfds」也因 `address==0` 那道门而 false。改成 `nfds=0 且 a1 非零`。
+- `mips` 用 `read a0=2` ⇒ 即使退回 x64 表也是「a0≠0 ⇒ false」。改成 `read a0=0`，只有「真的没有表」才 false。
+- `fd_set` 用 0x11 长、把 1 放在 0x10（正好是末字节）⇒ 判末字节的变异也命中。改成 0x20 长、末字节为 0。
+- 补两个用例：「fd 0 但只有 POLLOUT」（钉 events 位）、「组内 pgrp 不匹配但它的线程在 read fd 0」（钉 pgrp 过滤）。
+- 另补 T642 专钉「`tty_nr` 按无符号重解释」。
+
+**删掉的 5 条假变异**：`running` 不当读不到（后续解析也失败 ⇒ 语义无变化）、`-1 ` 同类、poll 的冗余 count 守卫（`PollHasStdin` 内部已查）、`\b` 词界（fdinfo 里 `tfd:` 后总是空格）、poll 1024 上限（判据里 count 最大是 1）、mem 描述符不关（无观察点）。
+
+**变异**：新建 `mut_linux_stdin_wait.py` **12 条** `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 590/0/0（脚本按 `Total: 596` 判基线）。三条 expected 按实测收：M1／M2／M7 各连带 T642（都走 `read` 分支）；M3／M5／M16 按实测收窄到单条。
+
+**验收**：第 340 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6850/12/0**（逐行相加＝合计 6862），`changed count 1`（只 `Dsh.Tools.Tests` 585 → 590）；护栏 34/0/0、`slnx` 101；差异账 420 条／硬错误 0（`C372` 转 `resolved`），`02` render 幂等；零 `unsafe`、零新建工程。
+
+**下一步**：`subprocess-local` 剩两族——① 要真进程/真终端的一族（`linux-execve`／`shell-activity`／`control`／`process-exit`／`windows-job`／`spawn`／`terminal`）；② 要真文件系统 ＋ POSIX 权限位的一族（§483 留后的私有交换文件 I/O、`output.ts` 的 spill）。补 `C371` 那六条 Win32 P/Invoke 仍是独立路线。

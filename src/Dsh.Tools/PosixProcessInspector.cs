@@ -269,6 +269,395 @@ public static class ProcessInspectors
     public static bool IsQuiescent(string? state) =>
         state is { Length: 1 } && state[0] is 'Z' or 'X' or 'x';
 
+    // ── Linux stdin 等待探针（§487，补 C372）────────────────────────────
+
+    /// <summary>一套内核 ABI 的 syscall 号（上游 <c>SyscallTable</c>）。</summary>
+    /// <remarks>
+    /// <b>⚠️ 为什么是"一套"而不是一组常量。</b> `/proc/&lt;pid&gt;/task/&lt;tid&gt;/syscall` 写的是
+    /// **内核 ABI 的号**，而用户态模拟（qemu-user、Rosetta 之类）可以让一个 <c>arm64</c> 进程在
+    /// <c>x64</c> 内核上跑，于是 <c>process.arch</c> 与真实 ABI 不一致。上游为此遍历**所有受支持的**
+    /// 表，本仓照抄——判据里 <c>syscall(63, 0)</c>（arm64 的 read）在 <c>x64</c> 实例上也要认出来。
+    /// </remarks>
+    /// <param name="Read">read 的号。</param>
+    /// <param name="Select">select 的号；这套 ABI 没有 select 时为 <see langword="null"/>。</param>
+    /// <param name="Pselect">pselect 的号。</param>
+    /// <param name="Poll">poll 的号；没有时为 <see langword="null"/>。</param>
+    /// <param name="Ppoll">ppoll 的号。</param>
+    /// <param name="EpollWait">epoll_wait 的号；没有时为 <see langword="null"/>。</param>
+    /// <param name="EpollPwait">epoll_pwait 的号。</param>
+    public sealed record SyscallTable(
+        int Read,
+        int? Select,
+        int Pselect,
+        int? Poll,
+        int Ppoll,
+        int? EpollWait,
+        int EpollPwait);
+
+    /// <summary>x64 的 syscall 号表。</summary>
+    public static readonly SyscallTable X64Syscalls =
+        new(Read: 0, Select: 23, Pselect: 270, Poll: 7, Ppoll: 271, EpollWait: 232, EpollPwait: 281);
+
+    /// <summary>arm64 的 syscall 号表（这套 ABI 没有 select／poll／epoll_wait）。</summary>
+    public static readonly SyscallTable Arm64Syscalls =
+        new(Read: 63, Select: null, Pselect: 72, Poll: null, Ppoll: 73, EpollWait: null, EpollPwait: 22);
+
+    /// <summary>今天受支持的全部 syscall 表。</summary>
+    public static readonly IReadOnlyList<SyscallTable> SupportedSyscallTables = [X64Syscalls, Arm64Syscalls];
+
+    /// <summary>
+    /// 给定架构名，排出要挨个试的 syscall 表：**主表在前、其余受支持表在后**。
+    /// </summary>
+    /// <param name="architecture">CPU 架构名（<c>x64</c>／<c>arm64</c>）。</param>
+    /// <returns>要试的表；这个架构不支持时为 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// <b>⚠️ 主表在前、其余在后，顺序有后果。</b> 同一个号在不同 ABI 上含义可能不同
+    /// （<c>0</c> 在 x64 是 read、在 arm64 是 io_setup），所以先按"声明的架构"解释、
+    /// 对不上再按其余表解释，是对"这个进程大概是什么 ABI"这一先验的尊重。
+    /// </remarks>
+    public static IReadOnlyList<SyscallTable>? SyscallTablesFor(string architecture)
+    {
+        ArgumentNullException.ThrowIfNull(architecture);
+
+        SyscallTable? primary = architecture switch
+        {
+            "x64" => X64Syscalls,
+            "arm64" => Arm64Syscalls,
+            _ => null,
+        };
+
+        if (primary is null)
+        {
+            return null;
+        }
+
+        var tables = new List<SyscallTable>(SupportedSyscallTables.Count) { primary };
+        foreach (var table in SupportedSyscallTables)
+        {
+            if (!ReferenceEquals(table, primary))
+            {
+                tables.Add(table);
+            }
+        }
+
+        return tables;
+    }
+
+    /// <summary>一个线程当前在哪个 syscall 上（上游 <c>SyscallInfo</c>）。</summary>
+    /// <param name="Number">syscall 号。</param>
+    /// <param name="Arguments">前六个参数。</param>
+    public sealed record SyscallInfo(int Number, IReadOnlyList<long> Arguments);
+
+    /// <summary>
+    /// 读一个线程的 <c>/proc/&lt;pid&gt;/task/&lt;tid&gt;/syscall</c>（上游 <c>readSyscall</c>）。
+    /// </summary>
+    /// <param name="internals">可注入的进程表操作。</param>
+    /// <param name="pid">进程号。</param>
+    /// <param name="tid">线程号。</param>
+    /// <returns>读到的 syscall；线程在跑或读不到时为 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>两种"读不到"要认得出来。</b> <c>running</c> 表示线程正在用户态跑（没有 syscall）；
+    /// <c>-1 </c> 前缀表示内核拒绝透露（比如调用方权限不够）。两者都不是"它在等 fd 0"。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 参数是十六进制。</b> <c>fields.slice(1, 7)</c> 按 16 进制解析成六个参数；
+    /// 按十进制解析会把 <c>0x10</c> 读成 <c>16</c> 之外的别的东西（其实是读成 0，因为 <c>0x10</c>
+    /// 不是合法十进制）——于是 fd_set 的地址变成 0，探针永远说"不等"。
+    /// </para>
+    /// </remarks>
+    public static SyscallInfo? ReadSyscall(IProcessInspectorInternals internals, int pid, int tid)
+    {
+        ArgumentNullException.ThrowIfNull(internals);
+
+        string text;
+        try
+        {
+            text = internals.ReadFile($"{ProcRoot}/{pid}/task/{tid}/syscall").Trim();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+
+        if (text.Length == 0
+            || string.Equals(text, "running", StringComparison.Ordinal)
+            || text.StartsWith("-1 ", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var fields = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (!int.TryParse(fields[0], System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var number))
+        {
+            return null;
+        }
+
+        var arguments = new List<long>(6);
+        for (var index = 1; index < 7 && index < fields.Length; index++)
+        {
+            // ⚠️ `NumberStyles.HexNumber` **不认 `0x` 前缀**，而 `/proc/.../syscall` 写成 `0x10`。
+            //    直接传会解析失败（连 `0x0` 都失败），于是每个参数都变成"读不到"⇒ 探针永远 false。
+            var field = fields[index];
+            if (field.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            {
+                field = field[2..];
+            }
+
+            if (!long.TryParse(field, System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture, out var value))
+            {
+                return null;
+            }
+
+            arguments.Add(value);
+        }
+
+        return new SyscallInfo(number, arguments);
+    }
+
+    /// <summary>
+    /// 从 <c>/proc/&lt;pid&gt;/mem</c> 读一段（上游 <c>readMemory</c>）。
+    /// </summary>
+    /// <param name="internals">可注入的进程表操作。</param>
+    /// <param name="pid">进程号。</param>
+    /// <param name="address">用户态地址。</param>
+    /// <param name="length">要读的字节数。</param>
+    /// <returns>读到的字节；打不开／读不了时为 <see langword="null"/>。</returns>
+    /// <remarks><b>描述符一定要关。</b> <c>mem</c> 是真实文件描述符，泄漏会一直攒到进程退出。</remarks>
+    internal static byte[]? ReadMemory(IProcessInspectorInternals internals, int pid, long address, int length)
+    {
+        var fd = -1;
+        var opened = false;
+        try
+        {
+            fd = internals.Open($"{ProcRoot}/{pid}/mem");
+            opened = true;
+            var buffer = new byte[length];
+            var count = internals.Read(fd, buffer, length, address);
+            return count >= buffer.Length ? buffer : buffer[..Math.Max(count, 0)];
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+        finally
+        {
+            if (opened)
+            {
+                internals.Close(fd);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 一个 <c>fd_set</c> 里是否含 fd 0（上游 <c>fdSetHasStdin</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>只读 8 字节、只看首字节的最低位。</b> <c>fd_set</c> 是位图，fd 0 落在第一个字节的
+    /// bit 0。上游写的是 <c>memory[0] % 2 === 1</c>——判奇偶就够了，不必关心其余 63 位。
+    /// 地址为 0 直接否（那是"没有这个缓冲区"，不是"缓冲区里没有 fd 0"）。
+    /// </remarks>
+    internal static bool FdSetHasStdin(IProcessInspectorInternals internals, int pid, long address)
+    {
+        if (address == 0)
+        {
+            return false;
+        }
+
+        var memory = ReadMemory(internals, pid, address, 8);
+        return memory is { Length: > 0 } && (memory[0] & 1) == 1;
+    }
+
+    /// <summary>
+    /// 一个 <c>pollfd</c> 数组里是否含"等 fd 0 的读事件"（上游 <c>pollHasStdin</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 有上限：最多扫 1024 个条目。</b> 上游写 <c>Math.min(count, 1024) * 8</c>。
+    /// <c>count</c> 是调用方传进来的 nfds，来自目标进程的寄存器——**不可信**。
+    /// 不设上限的话一个撒谎的 nfds 会让这里去读好几个 GB 的 <c>/proc/&lt;pid&gt;/mem</c>。
+    /// </para>
+    /// <para>
+    /// <b>每个条目 8 字节：<c>fd</c> 在偏移 0（int32），<c>events</c> 在偏移 4（int16）。</b>
+    /// 命中条件是 <c>fd == 0</c> <b>且</b> <c>events &amp; POLLIN</c>（<c>0x001</c>）。
+    /// 只看 fd 不看事件会把"等 fd 0 写"也当成本地读等待。
+    /// </para>
+    /// </remarks>
+    internal static bool PollHasStdin(IProcessInspectorInternals internals, int pid, long address, long count)
+    {
+        if (address == 0 || count <= 0)
+        {
+            return false;
+        }
+
+        var memory = ReadMemory(internals, pid, address, (int)Math.Min(count, 1024) * 8);
+        if (memory is null)
+        {
+            return false;
+        }
+
+        for (var offset = 0; offset + 8 <= memory.Length; offset += 8)
+        {
+            var fd = BitConverter.ToInt32(memory, offset);
+            var events = BitConverter.ToInt16(memory, offset + 4);
+            if (fd == 0 && (events & 0x001) != 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 一个 epoll 实例是否在等 fd 0（上游 <c>epollHasStdin</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>认的是 <c>fdinfo</c> 里那一行 <c>tfd: 0</c>。</b> 内核把每个被监听的 target fd 写在
+    /// <c>tfd:</c> 后面；<c>\b</c> 那条词界保证 <c>tfd: 10</c> 不会命中。
+    /// </remarks>
+    internal static bool EpollHasStdin(IProcessInspectorInternals internals, int pid, int tid, long epfd)
+    {
+        string text;
+        try
+        {
+            text = internals.ReadFile($"{ProcRoot}/{pid}/task/{tid}/fdinfo/{epfd}");
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+
+        foreach (var line in text.Split('\n'))
+        {
+            if (System.Text.RegularExpressions.Regex.IsMatch(
+                    line.Trim(),
+                    @"^tfd:\s+0\b",
+                    System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 一个 syscall 是不是在等 stdin（上游 <c>syscallWaitsOnStdin</c>）。
+    /// </summary>
+    /// <param name="internals">可注入的进程表操作。</param>
+    /// <param name="pid">进程号。</param>
+    /// <param name="tid">线程号。</param>
+    /// <param name="syscall">读到的那次 syscall。</param>
+    /// <param name="tables">要挨个试的 syscall 表。</param>
+    /// <returns>是否在等 fd 0。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ <c>read</c> 与其余三类判的不是同一件事。</b> <c>read</c> 只看**第一个参数是不是 0**
+    /// （在哪个 fd 上读）；select／pselect／poll／ppoll／epoll 要先看**条目数 ≥ 1**（那个集合非空），
+    /// 再去内存里找 fd 0。把两者混成一条会让"在 fd 5 上 read"被误判成等 stdin。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 参数可能不足六个。</b> 上游用 <c>const [a0 = 0, a1 = 0, a2 = 0] = syscall.args</c>
+    /// 兜底；本仓同义——缺的当 0，于是"参数不全"自然落到"不等"。
+    /// </para>
+    /// </remarks>
+    internal static bool SyscallWaitsOnStdin(
+        IProcessInspectorInternals internals,
+        int pid,
+        int tid,
+        SyscallInfo syscall,
+        IReadOnlyList<SyscallTable> tables)
+    {
+        var a0 = syscall.Arguments.Count > 0 ? syscall.Arguments[0] : 0;
+        var a1 = syscall.Arguments.Count > 1 ? syscall.Arguments[1] : 0;
+        var a2 = syscall.Arguments.Count > 2 ? syscall.Arguments[2] : 0;
+
+        foreach (var table in tables)
+        {
+            if (syscall.Number == table.Read)
+            {
+                return a0 == 0;
+            }
+
+            if (syscall.Number == table.Select || syscall.Number == table.Pselect)
+            {
+                return a0 >= 1 && FdSetHasStdin(internals, pid, a1);
+            }
+
+            if (syscall.Number == table.Poll || syscall.Number == table.Ppoll)
+            {
+                return a1 >= 1 && PollHasStdin(internals, pid, a0, a1);
+            }
+
+            if (syscall.Number == table.EpollWait || syscall.Number == table.EpollPwait)
+            {
+                return a2 >= 1 && EpollHasStdin(internals, pid, tid, a0);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 认出一个成员进程的 stdin 指向哪个终端设备（上游 <c>readLinuxTerminalDevice</c>）。
+    /// </summary>
+    /// <param name="internals">可注入的进程表操作。</param>
+    /// <param name="pid">进程号。</param>
+    /// <param name="ttyDevice">该进程 stat 里的 <c>tty_nr</c>。</param>
+    /// <param name="tid">线程号；给了就看那个线程的 fd 0。</param>
+    /// <returns>终端设备号；认不出时 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ <c>/dev/tty</c> 不能按设备号比。</b> 它是"当前控制终端"的别名，<c>stat</c> 给的是
+    /// 别名设备而不是被选中的那个 PTY。所以看到链接目标是 <c>/dev/tty</c> 时，直接采信那个进程自己的
+    /// <c>tty_nr</c>——那是唯一可比的终端身份。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ <c>tty_nr</c> 是有符号 32 位、<c>st_rdev</c> 是非负。</b> 同一批位两处渲染不同，
+    /// 所以要 <c>&gt;&gt;&gt; 0</c>（本仓用 <c>(uint)</c>）把它拉回无符号再比；
+    /// 直接比会让有 TTY 的进程一律认不出（高位为 1 时差 2³²）。
+    /// </para>
+    /// </remarks>
+    internal static long? ReadLinuxTerminalDevice(
+        IProcessInspectorInternals internals,
+        int pid,
+        long ttyDevice,
+        int? tid = null)
+    {
+        var terminalDevice = LinuxDeviceNumber(ttyDevice);
+        if (terminalDevice == 0)
+        {
+            return null;
+        }
+
+        var path = tid is { } thread
+            ? $"{ProcRoot}/{pid}/task/{thread}/fd/0"
+            : $"{ProcRoot}/{pid}/fd/0";
+
+        try
+        {
+            if (string.Equals(internals.ReadLink(path), "/dev/tty", StringComparison.Ordinal))
+            {
+                return terminalDevice;
+            }
+
+            var status = internals.Stat(path);
+            return status.IsCharacterDevice && LinuxDeviceNumber(status.Rdev) == terminalDevice
+                ? terminalDevice
+                : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary><c>/proc/&lt;pid&gt;/stat</c> 的 <c>tty_nr</c> 按 32 位无符号重解释。</summary>
+    internal static long LinuxDeviceNumber(long value) => (uint)value;
+
     /// <summary>按平台建检查器（上游 <c>createProcessInspector</c>）。</summary>
     /// <param name="platform">目标平台名（<c>linux</c>／<c>darwin</c>／<c>win32</c>）。</param>
     /// <param name="architecture">CPU 架构名（Linux 的 syscall 表要用；本片只落形状）。</param>
@@ -452,14 +841,31 @@ public static class ProcessInspectors
 /// <summary>
 /// Linux 进程表检查器（上游 <c>LinuxProcessInspector</c>）。
 /// </summary>
-/// <param name="architecture">CPU 架构名（上游的 syscall 表要用；本片未落那半边）。</param>
-/// <param name="internals">可注入的进程表操作。</param>
-public sealed class LinuxProcessInspector(
-    string architecture,
-    IProcessInspectorInternals internals) : IProcessInspector
+/// <remarks>
+/// <b>⚠️ <paramref name="architecture"/> 存成显式字段而不是主构造参数捕获。</b>
+/// 它同时要进 <see cref="Architecture"/> 属性、又要被 <see cref="IsStdinWaiting"/>
+/// 读，主构造参数两用会触发 <c>CS9124</c>。
+/// </remarks>
+public sealed class LinuxProcessInspector : IProcessInspector
 {
+    private readonly string _architecture;
+    private readonly IProcessInspectorInternals _internals;
+
+    /// <summary>建检查器。</summary>
+    /// <param name="architecture">CPU 架构名（决定先试哪套 syscall 表）。</param>
+    /// <param name="internals">可注入的进程表操作。</param>
+    public LinuxProcessInspector(string architecture, IProcessInspectorInternals internals)
+    {
+        ArgumentNullException.ThrowIfNull(architecture);
+        ArgumentNullException.ThrowIfNull(internals);
+
+        _architecture = architecture;
+        _internals = internals;
+        Architecture = architecture;
+    }
+
     /// <summary>本实例的 CPU 架构名。</summary>
-    public string Architecture { get; } = architecture;
+    public string Architecture { get; }
 
     /// <inheritdoc />
     /// <remarks>
@@ -468,22 +874,89 @@ public sealed class LinuxProcessInspector(
     /// </remarks>
     public int? ForegroundPgid(int shellPid)
     {
-        var tpgid = ProcessInspectors.ReadLinuxStat(internals, shellPid)?.Tpgid;
+        var tpgid = ProcessInspectors.ReadLinuxStat(_internals, shellPid)?.Tpgid;
         return tpgid is { } value && value > 0 ? value : null;
     }
 
     /// <inheritdoc />
     /// <remarks>
-    /// <b>⚠️ 本片只落 fail-closed 的形状。</b> 真正的内核探针（syscall 号表 ＋ fd_set ＋ epoll）
-    /// 留后（<c>C372</c>）；这里恒 <see langword="false"/>，即"不声称 stdin 在等"。
-    /// 这个方向是安全的：<c>false</c> 只是"没证据"，不会让调用方误以为要等。
+    /// <para>
+    /// <b>⚠️ 判据链是「终端身份 → 组内每个线程的 syscall → 参数指向的 fd 集合」。</b>
+    /// 少任何一环都会把"这个组的 stdin 指在别处"误判成"它在等 stdin"：
+    /// </para>
+    /// <list type="number">
+    /// <item><description>
+    /// <b>先认终端的设备号</b>（<see cref="ProcessInspectors.ReadLinuxTerminalDevice"/>）。认不出就
+    /// <see langword="false"/>——没有终端就没有"终端输入"这回事。注意这里用**每个成员自己的**
+    /// <c>tty_nr</c> 与**它自己的** fd 0 比对，不是拿 shell 的终端号去比成员的。
+    /// </description></item>
+    /// <item><description>
+    /// <b>遍历 <c>/proc</c> 里 <c>pgrp</c> 匹配的每个进程的每个线程</b>。看线程而不是进程，是因为
+    /// 阻塞在 read 上的可能不是领头线程。
+    /// </description></item>
+    /// <item><description>
+    /// <b>那个线程的 fd 0 必须指向**同一个**终端设备</b>，才让它的 syscall 参与判断。这一条挡住
+    /// "同一个组里另一个成员的 stdin 是管道"这种情形。
+    /// </description></item>
+    /// </list>
+    /// <para>
+    /// <b>⚠️ 任何一环读不到都退成 <see langword="false"/>。</b> 这是 fail-closed 的方向：
+    /// <c>false</c> 只是"没证据"，不会让调用方误以为要等；反过来硬说 <c>true</c> 会让等待路径空转。
+    /// </para>
     /// </remarks>
-    public bool IsStdinWaiting(int pgid, int shellPid) => false;
+    public bool IsStdinWaiting(int pgid, int shellPid)
+    {
+        // 声明的架构不支持 ⇒ 连表都没有 ⇒ 不声称。
+        var tables = ProcessInspectors.SyscallTablesFor(_architecture);
+        if (tables is null)
+        {
+            return false;
+        }
+
+        // 用 shell 自己的终端身份做基准：没有终端就没什么可等的。
+        var shell = ProcessInspectors.ReadLinuxStat(_internals, shellPid);
+        if (shell is null)
+        {
+            return false;
+        }
+
+        var terminalDevice = ProcessInspectors.ReadLinuxTerminalDevice(
+            _internals, shellPid, shell.TtyDevice);
+        if (terminalDevice is null)
+        {
+            return false;
+        }
+
+        foreach (var pid in NumericEntries(_internals, ProcessInspectors.ProcRoot) ?? [])
+        {
+            var process = ProcessInspectors.ReadLinuxStat(_internals, pid);
+            if (process?.Pgrp != pgid)
+            {
+                continue;
+            }
+
+            foreach (var tid in NumericEntries(_internals, $"{ProcessInspectors.ProcRoot}/{pid}/task") ?? [])
+            {
+                var syscall = ProcessInspectors.ReadSyscall(_internals, pid, tid);
+                if (syscall is null
+                    || !ProcessInspectors.SyscallWaitsOnStdin(_internals, pid, tid, syscall, tables)
+                    || ProcessInspectors.ReadLinuxTerminalDevice(
+                        _internals, pid, process.TtyDevice, tid) != terminalDevice)
+                {
+                    continue;
+                }
+
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <inheritdoc />
     public bool IsAlive(ProcessIdentity identity)
     {
-        var stat = ProcessInspectors.ReadLinuxStat(internals, identity.Pid);
+        var stat = ProcessInspectors.ReadLinuxStat(_internals, identity.Pid);
         return stat is not null
             && stat.Started == identity.Started
             && !ProcessInspectors.IsQuiescent(stat.State);
@@ -493,14 +966,14 @@ public sealed class LinuxProcessInspector(
     /// <exception cref="InvalidOperationException"><c>/proc</c> 目录读不到。</exception>
     public IProcessSnapshot Snapshot()
     {
-        var pids = NumericEntries(internals, ProcessInspectors.ProcRoot)
+        var pids = NumericEntries(_internals, ProcessInspectors.ProcRoot)
             ?? throw new InvalidOperationException("Cannot inspect processes: /proc directory is unreadable");
 
         var complete = true;
         var rows = new List<ProcessInspectors.ProcessRow>(pids.Count);
         foreach (var pid in pids)
         {
-            var stat = ProcessInspectors.ReadLinuxStat(internals, pid);
+            var stat = ProcessInspectors.ReadLinuxStat(_internals, pid);
             if (stat is null)
             {
                 // 读不懂／读不到的行 ⇒ 这次扫描不完整，但**不丢它**：
@@ -518,23 +991,23 @@ public sealed class LinuxProcessInspector(
 
     /// <inheritdoc />
     public void SignalGroup(int pgid, SubprocessTerminalSignal signal) =>
-        internals.Kill(-pgid, SubprocessTerminalSignals.ToWire(signal));
+        _internals.Kill(-pgid, SubprocessTerminalSignals.ToWire(signal));
 
     /// <inheritdoc />
     public void SignalProcess(ProcessIdentity identity, ProcessTerminationSignal signal)
     {
         if (IsAlive(identity))
         {
-            internals.Kill(identity.Pid, ProcessTerminationSignals.ToWire(signal));
+            _internals.Kill(identity.Pid, ProcessTerminationSignals.ToWire(signal));
         }
     }
 
-    private static List<int>? NumericEntries(IProcessInspectorInternals internals, string path)
+    private static List<int>? NumericEntries(IProcessInspectorInternals _internals, string path)
     {
         try
         {
             var result = new List<int>();
-            foreach (var entry in internals.ReadDir(path))
+            foreach (var entry in _internals.ReadDir(path))
             {
                 if (ProcessInspectors.IsAllDigits(entry)
                     && int.TryParse(entry, System.Globalization.NumberStyles.Integer,
