@@ -4,6 +4,8 @@
 
 ### （上一阶段）（sandbox runner 失败诊断（§481）：归因先排除 cwd 歧义 + 空白签名不算证据 + 返回原始致命行
 subprocess-local 的 Linux scope 选择状态机（§482）：注入式宿主观测 + 先读后探 + 代数失效 + 按裁决只 consult 需要的观测
+subprocess-local 的有界输出尾窗口（§488）：尾窗口按字节精确 + lossy 看整流坐标 vs 窗口起点 + 恰好等于上限不算截断
+> ⚠️ **§488 当前实测（第 341 次整份，2026-11-19）**：下方「§487 当前实测」是**第 340 次**时点快照；与第 340 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **590 → 595（`Total: 601`，跳过仍 6）**。本段落 5 条判据已按实测读数刷新，账本口径时效以此为准。
 subprocess-local 的 Linux stdin 等待内核探针（§487，闭合 C372）：read 只看 a0 而 select／poll／epoll 先看条目数 + `/dev/tty` 别名 + tty_nr 按无符号重解释
 > ⚠️ **§487 当前实测（第 340 次整份，2026-11-19）**：下方「§486 当前实测」是**第 339 次**时点快照；与第 339 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **585 → 590（`Total: 596`，跳过仍 6）**。本段落 5 条判据已按实测读数刷新，账本口径时效以此为准。
 subprocess-local 的 Linux／macOS 进程表检查器（§486）：stat 按括号定位 + 组装三态 + 枚举失败必须抛 + macOS 发信号前重读表
@@ -320,6 +322,18 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 
 下表里**加粗的行每次收批都重算**；其余行仍是方案期的规划值，等 B5 之后再重算（口径不变：宁可留空也不填假数）。
 
+> ⚠️ **§488 当前实测（第 341 次整份，正式读数 `dsh-tests-341.log`）**：
+> 上面这段是本节最新指引；下方「§487 当前实测」是**第 340 次**时点快照，
+> 按 §337 逐字保留作历史，不要拿它当当前读数。
+> GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；
+> `dsh-tests-341.log` 干净单遍（52 行、无偶发红族）、
+> **50** 工程 **`6855`** 通过 / `12` 跳过 / 0 失败（总计 **`6867`**），逐行相加＝合计；
+> 与第 340 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **590 → 595（`Total: 596 → 601`，跳过仍 6）**，其余 49 格逐位保持。
+> `diff_register.py check` **421 条**／硬错误 0（**21** `gap`／**374** `accepted`／**26** `resolved`；新增 `C373` 记落盘半边留后）；
+> `slnx` **101**、`Dsh.Architecture.Tests` 34/0/0、CPM 0 改动、零 `unsafe`、AOT/Trim 分析器绿灯。
+> §488 不新增 union（`UnionShapeTests` 的 `UnionsToday` 不变，仍十六个）。
+> ⚠️ **12 条上游 `OutputCollector` 判据不声明后果**：`describe('output truncation and spill')` 的 4 条 ＋ `contains close failures…`／`discards a spill…`／`does not create a spill…`／`contains cleanup failures…`／`keeps collecting…(ENOENT/ENOTDIR)`／`withdraws a spill…(ENOSPC)`／`does not unlink…(EEXIST)`／`contains a reporter that throws…`——都要真文件系统与 `vi.spyOn(fs)`，见 `C373`。
+> 
 > ⚠️ **§487 当前实测（第 340 次整份，正式读数 `dsh-tests-340.log`）**：
 > 上面这段是本节最新指引；下方「§486 当前实测」是**第 339 次**时点快照，
 > 按 §337 逐字保留作历史，不要拿它当当前读数。

@@ -52502,3 +52502,22 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 340 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6850/12/0**（逐行相加＝合计 6862），`changed count 1`（只 `Dsh.Tools.Tests` 585 → 590）；护栏 34/0/0、`slnx` 101；差异账 420 条／硬错误 0（`C372` 转 `resolved`），`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：`subprocess-local` 剩两族——① 要真进程/真终端的一族（`linux-execve`／`shell-activity`／`control`／`process-exit`／`windows-job`／`spawn`／`terminal`）；② 要真文件系统 ＋ POSIX 权限位的一族（§483 留后的私有交换文件 I/O、`output.ts` 的 spill）。补 `C371` 那六条 Win32 P/Invoke 仍是独立路线。
+## §488 subprocess-local 的有界输出尾窗口（第 341 次整份，2026-11-19）
+
+**选片过程（判重先于落码）**：§487 之后 `subprocess-local` 的纯逻辑候选只剩三处，逐个核过：① `control-spawn.ts` 的 `controlEnvironment` 语义清楚但上游判据全要真子进程 ＋ `Context` ＋ 真 fd 7 socket；② `subprocess/src/control.ts` 的 `openInheritedControlChannel` 靠 `vi.mock('node:net')`（**C# 没有模块导出替换面**）⇒ 要落就得为测试开启动缝，改设计；③ `output.ts` 的 `OutputCollector` 有 15 条判据、其中 **14 条要真文件系统**（`spillOptions()` 用 `mkdtempSync` 造目录、`vi.spyOn(fs)` 注入 `closeSync`／`openSync`／`writeSync` 失败），但余下那 1 条（`retains a byte-exact tail across uneven chunk boundaries`）上游**本来就是 `spill` 传 `undefined` 的纯内存用例**；再看 `readFrom` 那条虽带 spill options，**断言的每一项都与落盘无关**。⇒ 切出「**内存尾窗口**」这一片：`Push`／`ReadFrom`／`Snapshot`／`Finalize` 全部纯内存，落盘整个留后。**判重**：`OutputCollector`／`ReadFrom`／`OutputTail`／`BoundedTail`／`SpillOptions`／`LogSpillFailure` 全仓**零命中**；`CollectedOutput`（`Text`／`Truncated`）已在 `ShellExecutor.cs:132` 存在，本片**复用**而不重复定义。
+
+**落点**：零新建工程。`src` 只加 `src/Dsh.Tools/OutputTail.cs`（`OutputTail` 类 ＋ `OutputTailRead` 记录，复用既有 `CollectedOutput`）；`test` 加 `OutputTailTests.cs`（T643–T647，**5 条**）。`Dsh.Tools.Tests` **590 → 595**（`Total: 596 → 601`，跳过仍 6）；50 工程总 **6855/12/0**，`changed count 1`。差异账 **420 → 421**（新增 `C373`，`gap`）。
+
+**四个核心语义**：① **尾窗口按字节精确，不能按整块丢**——一条诊断尾（语言服务器的 stderr）要求「恰好最后 `maxBytes` 字节」，与流怎么分块无关。只按整块丢会让保留的窗口**短于**上限；溢出的第一块要按字节裁（T643 的 12 字节/上限 10 就是这条：整块丢会留 8 字节而不是 10）；② **`readFrom` 的 lossy 判据看「整流坐标 vs 窗口起点」**——`windowStart = TotalBytes - 窗口字节数`，比它更早的偏移已经在内存里不存在；把 lossy 报成非 lossy 会让调用方以为没漏字节，而缺口在没有落盘的部署里**永久丢失**；③ **`Truncated` 只在真丢过字节时为真**——恰好等于上限不算截断（T646）；④ **负上限当场抛**——负数会让 `while (_bytes > _maxBytes)` 每轮都成立、裁剪量算出负数，于是要么死循环要么裁更多（T647）。
+
+**形状差（不新增差异号）**：上游 `Buffer` ⇒ `ReadOnlySpan<byte>`（`Push`）与 `byte[]`（`Snapshot`），`text` 用 `Encoding.UTF8.GetString`（上游 `Buffer.prototype.toString('utf8')` 的同义）；上游 `readFrom` 返回的匿名对象里那个**可选 `spillPath`** 本仓**没有**——加一个恒 `null` 的字段会让「有落盘」与「没落盘」在类型上分不开；上游 `OutputCollector` 的 `constructor(maxBytes, label, spill)` 三参数本仓收成 `OutputTail(maxBytes)`（`label` 只用于落盘文件名与失败上报文案，落盘留后 ⇒ 它没有消费者）。
+
+**一处变异体编译不过**：M3（裁剪不置 `dropped`）首版写成 `_dropped = _dropped;`，触发 **CS1717 自赋值**。改成 `_dropped = _maxBytes == int.MinValue;`（恒 false 但不是自赋值）。**与 §486 的 M1／M5 同一类教训**：变异体本身要能编译，改的是「怎么让它语义变而语法仍合法」。
+
+**两条变异被删（可观察域等价）**：M7（`(int)fromByte` 而非 `(int)(fromByte - windowStart)`）与 M8（`Math.Max(0, …)` 代替 lossy 分支）——在**非 lossy** 时 `fromByte >= windowStart` ⇒ 两式相等；在**lossy** 时 M8 的 `Math.Max(0, …)` 也归 0，与"返回整个窗口"同果。两者在可观察域**不可区分**，删掉并在注释里写明。
+
+**变异**：新建 `mut_output_tail.py` **12 条** `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 595/0/0（脚本按 `Total: 601` 判基线）。四条 expected 按实测收：M1 连带 T644（窗口起点偏 ⇒ lossy 判据跟着变）；M2 只连带 T645（T643 那 4 字节里首尾同质，裁尾恰好也是同一串，绿得有理）；M3／M12 各连带 T647（那条也断言 `Truncated`）；M9 只连带 T644（T646 里 chunk 与 maxBytes 相等 ⇒ `Math.Min` 不改变结果）。
+
+**验收**：第 341 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6855/12/0**（逐行相加＝合计 6867），`changed count 1`（只 `Dsh.Tools.Tests` 590 → 595）；护栏 34/0/0、`slnx` 101；差异账 421 条／硬错误 0（新增 `C373`），`02` render 幂等；零 `unsafe`、零新建工程。
+
+**下一步**：`subprocess-local` 剩两族——要真进程/真终端（`linux-execve`／`shell-activity`／`control`／`process-exit`／`windows-job`／`spawn`／`terminal`）、要真文件系统 ＋ POSIX 权限位（`C373` 的落盘半边、§483 留后的私有交换 I/O）。补 `C371` 那六条 Win32 P/Invoke 仍是独立路线。
