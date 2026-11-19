@@ -52540,3 +52540,22 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 342 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6859/12/0**（逐行相加＝合计 6871），`changed count 1`（只 `Dsh.Tools.Tests` 595 → 599）；护栏 34/0/0、`slnx` 101；差异账 422 条／硬错误 0（新增 `C374`），`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：`subprocess-local` 剩下的**全部**属于两族——要真进程/真终端（`linux-execve`／`shell-activity`／`control`／`process-exit`／`spawn`／`terminal`／`C374` 的 `launchWindowsJob`）、要真文件系统 ＋ POSIX 权限位（`C373` 的落盘半边、§483 的私有交换 I/O）。`C371` 那六条 Win32 P/Invoke 与 `C374` 的 IPC 抽象是两条独立的前置路线。
+## §490 subprocess 主包的子进程环境脱敏（第 343 次整份，2026-11-19）
+
+**选片过程（判重先于落码）**：§489 之后 `subprocess-local` 剩的全是要真进程/真 fs 的，于是回头看 `subprocess` **主包**（`src/` 只有 `control.ts`／`index.ts`／`types.ts` 三份共 498 行）。三份里唯一有实现的是 `index.ts` 的 `scrubbedParentEnv` ＋ `SENSITIVE_ENV_PATTERN` ＋ `SubprocessExecutableNotFoundError`（后者已在 §481 落过 `SandboxUnavailableError` 一族时核过位置）。`scrubbedParentEnv` 是**纯函数**：只读父环境、造一份新字典，判据 `tests/service.spec.ts` 的 `scrubbedParentEnv drops credential-shaped and DSH_ names (case-insensitively) but keeps PATH` 逐字钉住五个探针。⇒ 切出「子进程环境脱敏」这一片。
+
+**⚠️ 一处关键判重：代理覆盖那半边本仓已有等价物。** 上游 `scrubbedParentEnv` 在脱敏之后还要叠一层 `proxyEnvironmentForChild()`（把代理名字恢复成用户导出的那一份、并补子进程 Node 需要的 `NODE_USE_ENV_PROXY` 标志位）。本仓 `src/Dsh.Http.Proxy/ChildEnvironment.cs` 的 `ProxyEnvironmentForChild(policy, inherited)` **已经落了那份覆盖层**，判据 `Dsh.Http.Proxy.Tests.ChildEnvironmentTests` **9 条全绿**（本次实测复核）。所以本片**只写脱敏那一半**、**不新增差异条目**——上游那半边在本仓有等价物，只是落点不在同一个程序集（`Dsh.Tools` **不引** `Dsh.Http.Proxy`，架构护栏不允许；分工是「脱敏在工具层、代理覆盖在 HTTP 层」，调用方叠两遍）。⚠️ 上游那个 `NODE_USE_ENV_PROXY` 本仓**刻意不写**，理由已在 `C211` 记过（本仓不 spawn Node，那个变量的唯一读者不存在）。
+
+**落点**：零新建工程。`src` 只加 `src/Dsh.Tools/ScrubbedEnvironment.cs`（`SensitiveNameFragments`／`EnvironmentPrefix`／`IsSensitiveName`／`IsHarnessName`／`Scrub`）；`test` 加 `ScrubbedEnvironmentTests.cs`（T652–T656，**5 条**）。`Dsh.Tools.Tests` **599 → 604**（`Total: 605 → 610`，跳过仍 6）；50 工程总 **6864/12/0**，`changed count 1`。差异账**不变**（422 条）。
+
+**四个核心语义**：① **两把刀都大小写不敏感**——Windows 的环境名不区分大小写，父进程里一个 `dsh_scrub_probe_lower` 若不按不敏感匹配就会活下来，而子进程读 `$env:DSH_*` 时又能读到它，脱敏形同虚设；② **凭据匹配是一条启发式，不是白名单**——上游只有 `/KEY|PASSWORD|SECRET|TOKEN/i` 一条正则覆盖全仓每个 spawner，它**误伤** `KEYBOARD_LAYOUT`（含 `KEY`），上游接受这个误伤，因为反过来（漏掉一个真凭据）是密钥泄漏；③ **显式传入的条目在脱敏之后合入**——一个**故意**转发的凭据能活下来，因为它走 spec 的显式 `env`、那一层在 scrub 之后才 merge。所以本函数**只读父环境、不接受「额外条目」参数**——加了就会诱导调用方把显式值也送进脱敏、于是它被悄悄抹掉；④ **`DSH_` 前缀必须带下划线**——只判 `DSH` 会让一个名叫 `DSHARP_HOME` 的变量被误杀，而那可能是别的工具的正常配置。
+
+**形状差（不新增差异号）**：上游读模块级 `process.env`、返回 `Record<string, string>` ⇒ 本仓收一个 `IReadOnlyDictionary<string, string?>`、返回 `IReadOnlyDictionary<string, string>`。**这不是为测试方便**——上游那半边本来就是纯的（`Object.entries` 造新对象），读 `process.env` 只是「从哪儿取父环境」，不是语义的一部分。于是判据不用改真实进程环境、也不用 `try/finally` 恢复。`SENSITIVE_ENV_PATTERN`（一条正则）⇒ `SensitiveNameFragments` 字符串数组 ＋ `IsSensitiveName`（`Contains(..., OrdinalIgnoreCase)`）——本仓不用 `Regex` 是为了避开 AOT/Trim 下的正则编译路径，而四个片段的 `Contains` 与那条正则的语义逐字等价。
+
+**一处判据写法（实测）**：上游那条判据改 `process.env` 再断言、`finally` 里逐个 `delete`。本仓落成纯函数后不需要那套 `try/finally`，但**多补了三条**上游没有的：四个片段**各自**都要认出（只测两个会让另外两个写错也不红）、`DSH` 无下划线不算（绑住 `DSHARP_HOME` 那条误杀边界）、脱敏**幂等**（调用方可能在多层之间传递环境）。
+
+**变异**：新建 `mut_scrubbed_environment.py` **10 条** `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 604/0/0（脚本按 `Total: 610` 判基线）。两条 expected 按实测收：M6／M7（两个判断取反）各连带 T656（幂等那条里也有 `API_KEY` 与 `DSH_X`）。M8 首版写成强转 `(Dictionary<string,string>)parent`——那是 **BUILD-FAIL 不是判别性证据**，改成「在可变入参上直接删键」的可编译版本后红在 T655（那条断言入参没被改）。
+
+**验收**：第 343 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6864/12/0**（逐行相加＝合计 6876），`changed count 1`（只 `Dsh.Tools.Tests` 599 → 604）；护栏 34/0/0、`slnx` 101；差异账 422 条／硬错误 0（**不变**），`02` render 幂等；零 `unsafe`、零新建工程。
+
+**下一步**：`subprocess-local` 与 `subprocess` 主包里剩下的**全部**属于两族——要真进程/真终端（`linux-execve`／`shell-activity`／`control`／`process-exit`／`spawn`／`terminal`／`C374` 的 `launchWindowsJob`）、要真文件系统 ＋ POSIX 权限位（`C373` 的落盘半边、§483 的私有交换 I/O）。`C371` 那六条 Win32 P/Invoke 与 `C374` 的 IPC 抽象是两条独立前置路线。

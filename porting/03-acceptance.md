@@ -4,6 +4,8 @@
 
 ### （上一阶段）（sandbox runner 失败诊断（§481）：归因先排除 cwd 歧义 + 空白签名不算证据 + 返回原始致命行
 subprocess-local 的 Linux scope 选择状态机（§482）：注入式宿主观测 + 先读后探 + 代数失效 + 按裁决只 consult 需要的观测
+subprocess 主包的子进程环境脱敏（§490）：两把刀都大小写不敏感 + 凭据匹配是启发式（故意误伤） + 显式条目在脱敏之后合入
+> ⚠️ **§490 当前实测（第 343 次整份，2026-11-19）**：下方「§489 当前实测」是**第 342 次**时点快照；与第 342 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **599 → 604（`Total: 610`，跳过仍 6）**。本段落 5 条判据已按实测读数刷新，账本口径时效以此为准。
 subprocess-local 的 Windows Job 能力探测（§489）：每次 spawn 都重查 + 抛就返回 false 不冒泡 + 显式入口胜过解析函数
 > ⚠️ **§489 当前实测（第 342 次整份，2026-11-19）**：下方「§488 当前实测」是**第 341 次**时点快照；与第 341 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **595 → 599（`Total: 605`，跳过仍 6）**。本段落 4 条判据已按实测读数刷新，账本口径时效以此为准。
 subprocess-local 的有界输出尾窗口（§488）：尾窗口按字节精确 + lossy 看整流坐标 vs 窗口起点 + 恰好等于上限不算截断
@@ -324,6 +326,18 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 
 下表里**加粗的行每次收批都重算**；其余行仍是方案期的规划值，等 B5 之后再重算（口径不变：宁可留空也不填假数）。
 
+> ⚠️ **§490 当前实测（第 343 次整份，正式读数 `dsh-tests-343.log`）**：
+> 上面这段是本节最新指引；下方「§489 当前实测」是**第 342 次**时点快照，
+> 按 §337 逐字保留作历史，不要拿它当当前读数。
+> GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；
+> `dsh-tests-343.log` 干净单遍（52 行、无偶发红族）、
+> **50** 工程 **`6864`** 通过 / `12` 跳过 / 0 失败（总计 **`6876`**），逐行相加＝合计；
+> 与第 342 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **599 → 604（`Total: 605 → 610`，跳过仍 6）**，其余 49 格逐位保持。
+> `diff_register.py check` **422 条**／硬错误 0（**22** `gap`／**374** `accepted`／**26** `resolved`；**本片不新增条目**）；
+> `slnx` **101**、`Dsh.Architecture.Tests` 34/0/0、CPM 0 改动、零 `unsafe`、AOT/Trim 分析器绿灯。
+> §490 不新增 union（`UnionShapeTests` 的 `UnionsToday` 不变，仍十六个）。
+> ⚠️ **代理覆盖半边不重复实现**：上游 `scrubbedParentEnv` 的第二半（`proxyEnvironmentForChild`）本仓已由 `Dsh.Http.Proxy/ChildEnvironment.ProxyEnvironmentForChild` 承担，判据 `Dsh.Http.Proxy.Tests.ChildEnvironmentTests` 9 条全绿（本次复核）。`Dsh.Tools` 不引 `Dsh.Http.Proxy`（架构护栏），分工是「脱敏在工具层、代理覆盖在 HTTP 层」，调用方叠两遍。
+> 
 > ⚠️ **§489 当前实测（第 342 次整份，正式读数 `dsh-tests-342.log`）**：
 > 上面这段是本节最新指引；下方「§488 当前实测」是**第 341 次**时点快照，
 > 按 §337 逐字保留作历史，不要拿它当当前读数。
