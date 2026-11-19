@@ -4,6 +4,8 @@
 
 ### （上一阶段）（sandbox runner 失败诊断（§481）：归因先排除 cwd 歧义 + 空白签名不算证据 + 返回原始致命行
 subprocess-local 的 Linux scope 选择状态机（§482）：注入式宿主观测 + 先读后探 + 代数失效 + 按裁决只 consult 需要的观测
+一次落盘的决策状态机（§493）：首次溢出才开且回填 + 超上限当场弃掉不再重开 + 关失败留句柄给 Seal 重试 + 开失败绝不 unlink 别人的路径
+> ⚠️ **§493 当前实测（第 346 次整份，2026-11-19）**：下方「§492 当前实测」是**第 345 次**时点快照；与第 345 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **635 → 649（`Total: 642 → 656`，跳过仍 7）**。本段落 14 条判据已按实测读数刷新，账本口径时效以此为准。
 私有 shell 生命周期文件的准备（§492）：四条判定各一条 + 两份启动脚本逐字全文 + 每处安全护栏各一条钉子 + 独立 oracle 逐位校对
 > ⚠️ **§492 当前实测（第 345 次整份，2026-11-19）**：下方「§491 当前实测」是**第 344 次**时点快照；与第 344 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **623 → 635（`Total: 629 → 642`，跳过 6 → 7）**。本段落 12 条判据已按实测读数刷新，账本口径时效以此为准。
 Windows 进程表的真实 Win32 绑定（§491，闭合 C371）：EntryPoint 必须显式给 + dwSize 必填（缺了静默空表） + 读不到≠空表≠已退出 + 两把句柄失败路径也要还
@@ -402,6 +404,19 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 > §485 不新增 union（`UnionShapeTests` 的 `UnionsToday` 不变，仍十六个）。
 > ⚠️ **留后不声明后果**：`spawnRunnerInvocation`／`runnerInvocationAvailable`／`runnerEnvironment` 要 Node 运行时（`process.execPath`／`import.meta.resolve('tsx/esm')`／`process.pkg`），`targetEnvironment` 要 `scrubbedParentEnv()`；上游那条 `it` 后半段用 `mkdtempSync` 造真文件测默认 `executableCandidateExists`，同样留后。
 > 
+> ⚠️ **§493 当前实测（第 346 次整份，正式读数 `dsh-tests-346.log`）**：
+> 上面这段是本节最新指引；下方「§492 当前实测」是**第 345 次**时点快照，
+> 按 §337 逐字保留作历史，不要拿它当当前读数。
+> GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；
+> `dsh-tests-346.log` 干净单遍、**50** 工程通过 / `13` 跳过 / 0 失败，逐行相加＝合计；
+> 与第 345 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **635 → 649（`Total: 642 → 656`）**，其余 49 格逐位保持。
+> `diff_register.py check` **423 条**／硬错误 0（**22** `gap`／**374** `accepted`／**27** `resolved`；`C373` 仍 `gap` 但已写明「决策状态机已落、真 fs 实现留后」），`02` render 幂等；
+> `slnx` **101**、`Dsh.Architecture.Tests` 34/0/0、CPM 0 改动、零 `unsafe`、AOT/Trim 分析器绿灯。
+> ⚠️ **本片把落盘的「怎么落」提成 `IOutputSpillStore`**，理由写在 `C373`：上游 `OutputCollector` 的落盘输入本来就是注入的
+> （`SpillOptions` 经 `prepareManagedProcessBinding(internals)` 解析，`internals` 是 `SpawnInternals` 的一部分），
+> 本仓只是把「从哪儿落盘」再往前推一格到「怎么落」——**同一个缝、同一层**，不是为测试后开。
+> §493 不新增 union（`UnionShapeTests` 的 `UnionsToday` 不变，仍十六个）。
+>
 > ⚠️ **§492 当前实测（第 345 次整份，正式读数 `dsh-tests-345.log`）**：
 > 上面这段是本节最新指引；下方「§491 当前实测」是**第 344 次**时点快照，
 > 按 §337 逐字保留作历史，不要拿它当当前读数。

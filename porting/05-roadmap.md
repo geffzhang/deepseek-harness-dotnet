@@ -52603,3 +52603,27 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 345 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6895/13/0**（逐行相加＝合计 6908），`changed count 1`（只 `Dsh.Tools.Tests` 623/6 → 635/7）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0（新增 `C375`：落盘与状态机半边留后），`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：`subprocess-local` 剩下的**全部**属于两族——要真进程/真终端（`linux-execve`／`shell-activity` 的 shell 侧／`control`／`process-exit`／`spawn`／`terminal`／`C374` 的 `launchWindowsJob`）、要真文件系统 ＋ POSIX 权限位（`C373` 的落盘半边、`C375` 的私有目录与状态机、§483 的私有交换 I/O）。`C374` 的 IPC 抽象是唯一还没动的独立前置路线。
+
+## §493 一次落盘的决策状态机（第 346 次整份，2026-11-19）
+
+**选片过程（判重先于落码）**：§492 之后回头看 `C373`——`OutputCollector` 的落盘半边。§488 只落了内存尾窗口，落盘整个留后，理由是「那半边全程摸真文件系统 ＋ 上游 14 条判据靠 `vi.spyOn(fs)`，C# 没有模块导出替换面」。**但 `C373` 的 decision 已经写明落点**：「新增 `IOutputSpill` 抽象作为**生产构造签名**的一部分，实现落真 fs，判据注入假实现——**但要先证明那个抽象在真实调用点上也自然（否则就是为测试开缝）**」。本片就是去证那件事。
+
+**判重 ＋ 那条前提的实证**：`OutputSpillState`／`IOutputSpillStore`／`OutputCollector` 在 `src/` 与 `test/` **零命中**（`OutputTail` 是 §488 的内存半边，观察点不同）。而「那个抽象自然吗」的答案是**自然**：上游 `OutputCollector` 的落盘输入本来就是注入的——`SpillOptions` 的 `dir`／`maxBytes`／`onFailure` 经 `prepareManagedProcessBinding(internals)` 解析，而 `internals` 是 `SpawnInternals` 的一部分、被 `spawnSubprocess`／`bindManagedProcess` 逐层传进来。本仓只是把那个「从哪儿落盘」再往前推一格到「怎么落」——**同一个缝、同一层**。
+
+**落点**：零新建工程。`src` 加 `src/Dsh.Tools/OutputSpillState.cs`（`OutputSpillState`／`IOutputSpillStore`）；`test` 加 `OutputSpillStateTests.cs`（T687–T700，**14 条**）。`Dsh.Tools.Tests` **635 → 649**（`Total: 642 → 656`，跳过仍 7）；50 工程总 **6909/13/0**，`changed count 1`。差异账 **423 条不变**（`C373` 仍 `gap`，但已写明「决策状态机已落、真 fs 实现与门面留后」）。
+
+**六个核心语义**：① **首次溢出才开，且开时要把已收集的块回填**——落盘的目的是保住**完整流**，不回填就只有溢出之后的部分，那仍然不是完整流；② **开了之后每块都追加（不溢出也追加）**——上游的门是 `overflows || spillFd !== undefined`，只在溢出时写会把落盘变成「每隔几块的稀疏采样」；③ **整流超上限当场弃掉、删文件、不再重开**——超过上限之后落盘**再也救不回完整流**，重开只会造一个注定不完整的文件；④ **关失败要撤 `Path` 但把句柄留着给 `Seal` 重试**——撤 `Path` 是因为那个文件可能少了尾巴（让调用方拿到一个不完整的「完整流」比拿不到更坏），留句柄是因为一个没关的描述符会一直占着（Windows 上还锁文件）；⑤ **开失败绝不 unlink 一个本进程没建过的路径**——共享 tmp 目录里别人可以预置同名 symlink，路径**只在开成功之后才发布**；⑥ **报告者自己抛也要 contain**——它同样跑在流的 `'data'` 监听里，抛出去就是未捕获异常。
+
+**形状差（不新增号）**：上游那五个 `node:fs` 动作（`openSync`／`writeSync`／`closeSync`／`unlinkSync`／`rmdirSync`）本仓只收四个（`Open`／`Write`／`Close`／`Remove`——没有 `rmdirSync`，那是默认落盘目录的清理，属真 fs 那半边）。**不是偷懒**：真正参与**决策**的只有「开」与「写」的成败；「关」的成败决定 `Path` 撤不撤，「删」的成败完全不影响结果（上游注释原话：`A failed unlink leaves at most maxSpillBytes behind`）。把五个都摆出来会让每个实现都得写一堆空方法。`byte[]` ⇒ `ReadOnlySpan<byte>`；句柄是 `object?`（上游是 `number` 文件描述符，本仓不预设实现是 fd 还是 `FileStream`）。
+
+**两处变异修正**：
+① **M13（`Seal` 不幂等）是假变异**——去掉 `if (_handle is null) return;` 之后，`handle is not null &&` 那层判断兜住了同一件事，**没有语义变化** ⇒ 删掉。
+② **M8 首版是空转**——我写 `_path = path ?? _path`，但失败分支早就 `return` 了，那句根本走不到 ⇒ 改成在**失败分支里**发布路径才真的造出落差。
+
+**一处假实现的观察点先写错了**：`FakeStore.RemoveCalls` 原本记「真删成功几次」，而判据要的是「被调用几次」——`FailNextRemove` 时它不计数，于是 `contains cleanup failures` 那条**误红**（我一开始以为是实现的 bug，查了三轮才定位到是假实现）。教训：**假实现的每个计数器都要先问「它数的是哪件事」**。
+
+**三对互补改写的共用锚点**：M1／M2（同一段门）、M6／M10（同一段删文件）、M11／M12（同一个文件名函数）各共用一段锚点，但各自替换成**不同的错法**、expected 也不同——这是合法的互补改写，不是重复变异。
+
+**验收**：第 346 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6909/13/0**（逐行相加＝合计 6922），`changed count 1`（只 `Dsh.Tools.Tests` 635 → 649）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0（`C373` 仍 `gap` 但内容细化），`02` render 幂等；零 `unsafe`、零新建工程；变异 **14 条 `ALL DISCRIMINATING`**。
+
+**下一步**：`C373` 剩下的**全部**是真 fs —— `IOutputSpillStore` 的真实现（`mkdtempSync` 私有目录 ＋ `openSync(file,'wx',0o600)` ＋ 三个写/关/删动作）、`privateSpillDir()` 的懒建与进程退出清理、`prepareManagedProcessBinding` 的默认值解析、`logSpillFailure` 两条日志文案；外加「把 `OutputTail` 与 `OutputSpillState` 合成一个 `OutputCollector` 门面」。后者的前置就是前者——没有真 store 时门面只能接一个假实现，没有消费者。与 `C375` 同族（都要真文件系统 ＋ POSIX 权限位）。
