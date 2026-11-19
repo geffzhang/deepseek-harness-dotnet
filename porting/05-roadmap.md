@@ -52521,3 +52521,22 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 341 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6855/12/0**（逐行相加＝合计 6867），`changed count 1`（只 `Dsh.Tools.Tests` 590 → 595）；护栏 34/0/0、`slnx` 101；差异账 421 条／硬错误 0（新增 `C373`），`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：`subprocess-local` 剩两族——要真进程/真终端（`linux-execve`／`shell-activity`／`control`／`process-exit`／`windows-job`／`spawn`／`terminal`）、要真文件系统 ＋ POSIX 权限位（`C373` 的落盘半边、§483 留后的私有交换 I/O）。补 `C371` 那六条 Win32 P/Invoke 仍是独立路线。
+## §489 subprocess-local 的 Windows Job 能力探测（第 342 次整份，2026-11-19）
+
+**选片过程（判重先于落码）**：§488 之后 `subprocess-local` 的纯逻辑候选只剩 `windows-job.ts` 与三处要真进程/真 fs 的。核 `windows-job.ts`：它的 `WindowsJobInternals`（上游注释「Test seams for runner launch and dynamic capability checks」）五个缝全可注入，而 `probeWindowsJob` 是**纯决策函数**——解析 runner 入口 → 探它可不可用 → 加载 Win32 绑定 → 探当前 token 的 Job 支持，任何一步抛就返回 false。上游 `describe('Windows Job capability')` 的三条判据里，**第 2／3 条纯注入**（`rechecks…`／`falls back…`），第 1 条靠 `vi.doMock` 走默认路径（C# 无对应面，与 §488 的 `C373` 同类限制）。⇒ 切出「能力探测」这一片，`launchWindowsJob` 那 20 余条留后。**判重**：`probeWindowsJob`／`WindowsJobInternals`／`WindowsJobCapability`／`JobCapability` 全仓**零命中**；`src/Dsh.Tools/JobRegistry.cs` 是 `dsh-jobs` 的**作业注册表**（后台任务生命周期 `JobStatus`），与 Windows **Job 对象**（内核进程容纳）不是同一观察点——按 §198「按观察点不按名字判重」，确认不冲突。
+
+**落点**：零新建工程。`src` 只加 `src/Dsh.Tools/WindowsJobProbe.cs`（`WindowsJobProbe.Probe` ＋ `RunnerInvocation` 记录 ＋ `ProcessBindings` ＋ `WindowsJobInternals`）；`test` 加 `WindowsJobProbeTests.cs`（T648–T651，**4 条**）。`Dsh.Tools.Tests` **595 → 599**（`Total: 601 → 605`，跳过仍 6）；50 工程总 **6859/12/0**，`changed count 1`。差异账 **421 → 422**（新增 `C374`，`gap`）。
+
+**四个核心语义**：① **这个探测是「每次 spawn 都重查」而不是「启动时查一次」**——同一次运行里 Job 支持会变（当前进程一旦被放进一个带 `JOB_OBJECT_LIMIT_BREAKAWAY_OK` 的外层 Job 之后就不能再嵌套）。判据断的是**三个缝各被调用两次**，不是「两次都返回 true」——后者在缓存实现里也成立，证明不了重查；② **抛就返回 false，不向上冒**——这是能力探测不是执行：答「不能」就该走普通 spawn。把探测异常冒出去会让一次本来能用的普通 spawn 因为一个可选优化失败而整体失败；③ **显式 `RunnerInvocation` 胜过解析函数**（`??` 链的后果：两个都给了的时候解析函数**根本不该被调用**）——否则一个只想「用它自己算好的入口」的调用方会付出一次多余解析，而那一步在某些沙箱里会抛，于是显式值被解析失败连带毁掉；④ **默认值整族如实抛 `NotSupportedException`**——`ResolveDefault`（上游要 `process.execPath` ＋ `import.meta.resolve('tsx/esm')`）、`LoadDefault`／`ProbeCurrentTokenJobSupportDefault`（上游要 koffi 绑 kernel32，见 `C371`）。让 `Probe` 稳定地说「不可用」，**不编假路径**。
+
+**形状差（不新增差异号）**：上游 `RunnerInvocation = [string, ...string[]]` ⇒ `record RunnerInvocation(string Program, IReadOnlyList<string> Arguments)`；`WindowsJobInternals` 的五个可选属性都是函数类型 ⇒ `Func<>`／`Action<>` 的 `init` 属性；`loadWin32ProcessBindings()` 返回的结构化绑定对象 ⇒ `object`（本仓没有那半边，只需要一个可传递的句柄）；`probeCurrentTokenJobSupport(api)` 返回 void ⇒ `Action<object?>`。
+
+**一处判据覆盖面被自己低估（实测推翻）**：我一开始把 M7（探可用性恒 `true`）与 M9（绑定加载不抛）标成「无判据可观察」——理由是「默认入口恒抛、走不到那一步」。实测两条都红在 **T650**：那两条判据是**直接调** `RunnerInvocation.IsAvailable`／`ProcessBindings.LoadDefault`，不经 `Probe` 的 catch。教训：判「不可观察」前先看判据是不是直接调了那个成员，而不是只看它有没有穿过主路径。
+
+**一处变异被删（多锚点扭曲）**：「结果缓存只查一次」那条变异需要给类加一个静态字段（原始代码里没有），而本脚本一条变异只换一个锚点。硬凑两处锚点会让变异体要么编译不过、要么第二处不生效——那两条都是在骗自己。它要观察的东西（「每个缝各调两次」）已被 M2／M4 覆盖同一面（少调一次就红）。
+
+**变异**：新建 `mut_windows_job_probe.py` **9 条** `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 599/0/0（脚本按 `Total: 605` 判基线）。七条 expected 按实测收：M2／M3 红在 T648（它断调用次数；T649 的 ②③ 反而"绿得有理"）、M5 连带 T648、M6 连带 T649、M8 连带 T651、M7／M9 红在 T650。
+
+**验收**：第 342 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6859/12/0**（逐行相加＝合计 6871），`changed count 1`（只 `Dsh.Tools.Tests` 595 → 599）；护栏 34/0/0、`slnx` 101；差异账 422 条／硬错误 0（新增 `C374`），`02` render 幂等；零 `unsafe`、零新建工程。
+
+**下一步**：`subprocess-local` 剩下的**全部**属于两族——要真进程/真终端（`linux-execve`／`shell-activity`／`control`／`process-exit`／`spawn`／`terminal`／`C374` 的 `launchWindowsJob`）、要真文件系统 ＋ POSIX 权限位（`C373` 的落盘半边、§483 的私有交换 I/O）。`C371` 那六条 Win32 P/Invoke 与 `C374` 的 IPC 抽象是两条独立的前置路线。

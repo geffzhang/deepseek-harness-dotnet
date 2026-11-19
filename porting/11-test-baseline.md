@@ -9,6 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
+| 599 | 6 | `Dsh.Tools.Tests` | §489 Windows Job 能力探测 4 条（上游 `subprocess-local/src/windows-job.ts` 的 `probeWindowsJob`；判据 `tests/windows-job.spec.ts` 的 `describe('Windows Job capability')` 里 2 条纯注入 ＋ 本仓补 2 条）：每次 spawn 都重查（三个缝各调两次）、任何一步抛都返回 false 不冒泡、显式入口胜过解析函数、默认值整族抛 NotSupportedException 而 Probe 兜住；从 595 增 4（`Total: 605` 是「通过＋跳过」的合计，通过数 599）
 | 595 | 6 | `Dsh.Tools.Tests` | §488 有界输出尾窗口 5 条（上游 `subprocess-local/src/output.ts` 的 `OutputCollector` 内存半边；判据 `tests/spawn.spec.ts` 的 `describe('OutputCollector')` 里 3 条不碰文件系统的 ＋ 本仓补 2 条）：尾窗口按字节精确（整块丢会短于上限）、增量读的 lossy 判据看整流坐标 vs 窗口起点、恰好等于上限不算截断、负上限当场抛；从 590 增 5（`Total: 601` 是「通过＋跳过」的合计，通过数 595）
 | 590 | 6 | `Dsh.Tools.Tests` | §487 Linux stdin 等待内核探针 5 条（上游 `subprocess-local/src/process-inspector.ts` 的 `isStdinWaiting`；判据 `tests/process-inspector.spec.ts` 的 4 条 ＋ 本仓补 1 条）：read 只看 a0 而 select／poll／epoll 要先看条目数 ≥ 1、`running` 与 `-1 ` 是两种读不到、按架构查 syscall 表且主表在前、fd_set 判首字节最低位、pollfd 逐 8 字节查 fd 0 ＋ POLLIN 且 nfds 上限 1024、epoll 认 fdinfo 的 `tfd: 0`、`/dev/tty` 别名采信自己的 tty_nr、tty_nr 按无符号重解释；从 585 增 5（`Total: 596` 是「通过＋跳过」的合计，通过数 590）
 | 585 | 6 | `Dsh.Tools.Tests` | §486 Linux／macOS 进程表检查器 8 例（上游 `subprocess-local/src/process-inspector.ts` 的 Linux／macOS 半边；判据 `tests/process-inspector.spec.ts` 的 6 条）：stat 必须按括号定位（`comm` 里有空格）、状态必须单字符、`linuxProcessGroupHasLiveMembers` 三态（有活成员／全僵尸／证明不了）、枚举失败必须抛而不是给空快照、只摘根子树且子孙优先、父指针成环不死循环、僵尸在表里但永不可发信号、macOS 每次发信号前重读表、不支持平台当场抛；从 577 增 8（`Total: 591` 是「通过＋跳过」的合计，通过数 585）
