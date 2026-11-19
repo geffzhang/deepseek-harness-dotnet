@@ -9,6 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
+| 623 | 6 | `Dsh.Tools.Tests` | §491 Windows 进程表的真实 Win32 绑定 19 条（上游 `subprocess-local/src/windows-inspector.ts` 的 `win32Bindings()` 半边；判据 `tests/windows-inspector.spec.ts` 末尾 `describe('WindowsProcessInspector over the real koffi bindings')` 那 **2 条 win32 专属** ＋ 本仓补 17 条）：`PROCESSENTRY32W` 的 ABI 尺寸 568 逐位钉住且守卫真会抛、启动身份是 `high:low` 十进制对、`dwSize` 必填（缺了会静默空表）、快照句柄无效 ⇒ 空表而不是抛且不去枚举、快照/进程句柄即使失败也要还、`GetProcessTimes` 失败与等待意外值都算读不到、`WAIT_TIMEOUT` ⇒ 仍在跑而 `WAIT_OBJECT_0` ⇒ 已退出、访问掩码带 `SYNCHRONIZE` 且不继承、快照标志是 `TH32CS_SNAPPROCESS`、逐行读到底、真实进程树与直接读到的状态同源；从 604 增 19（`Total: 629` 是「通过＋跳过」的合计，通过数 623） |
 | 604 | 6 | `Dsh.Tools.Tests` | §490 子进程环境脱敏 5 条（上游 `subprocess/src/index.ts` 的 `scrubbedParentEnv`；判据 `tests/service.spec.ts` 的 1 条 ＋ 本仓补 4 条）：两把刀都大小写不敏感、四个凭据片段各自都要认（启发式故意误伤 `KEYBOARD_LAYOUT`）、`DSH_` 前缀必须带下划线、null 值丢掉但空串留下、不改入参、脱敏幂等；从 599 增 5（`Total: 610` 是「通过＋跳过」的合计，通过数 604）
 | 599 | 6 | `Dsh.Tools.Tests` | §489 Windows Job 能力探测 4 条（上游 `subprocess-local/src/windows-job.ts` 的 `probeWindowsJob`；判据 `tests/windows-job.spec.ts` 的 `describe('Windows Job capability')` 里 2 条纯注入 ＋ 本仓补 2 条）：每次 spawn 都重查（三个缝各调两次）、任何一步抛都返回 false 不冒泡、显式入口胜过解析函数、默认值整族抛 NotSupportedException 而 Probe 兜住；从 595 增 4（`Total: 605` 是「通过＋跳过」的合计，通过数 599）
 | 595 | 6 | `Dsh.Tools.Tests` | §488 有界输出尾窗口 5 条（上游 `subprocess-local/src/output.ts` 的 `OutputCollector` 内存半边；判据 `tests/spawn.spec.ts` 的 `describe('OutputCollector')` 里 3 条不碰文件系统的 ＋ 本仓补 2 条）：尾窗口按字节精确（整块丢会短于上限）、增量读的 lossy 判据看整流坐标 vs 窗口起点、恰好等于上限不算截断、负上限当场抛；从 590 增 5（`Total: 601` 是「通过＋跳过」的合计，通过数 595）

@@ -52559,3 +52559,25 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 343 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6864/12/0**（逐行相加＝合计 6876），`changed count 1`（只 `Dsh.Tools.Tests` 599 → 604）；护栏 34/0/0、`slnx` 101；差异账 422 条／硬错误 0（**不变**），`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：`subprocess-local` 与 `subprocess` 主包里剩下的**全部**属于两族——要真进程/真终端（`linux-execve`／`shell-activity`／`control`／`process-exit`／`spawn`／`terminal`／`C374` 的 `launchWindowsJob`）、要真文件系统 ＋ POSIX 权限位（`C373` 的落盘半边、§483 的私有交换 I/O）。`C371` 那六条 Win32 P/Invoke 与 `C374` 的 IPC 抽象是两条独立前置路线。
+
+## §491 Windows 进程表的真实 Win32 绑定（第 344 次整份，2026-11-19）
+
+**选片过程（判重先于落码）**：§490 之后 `subprocess-local` 与 `subprocess` 主包剩下的全部属于两族——要真进程/真终端、要真文件系统 ＋ POSIX 权限位。回到留在 `C371` 里的那条路：Windows 进程检查器的默认 internals 走 koffi 绑 kernel32，本仓 §484 只落了**决策逻辑**、默认那两个方法**抛 `PlatformNotSupportedException`**。`C371` 原文已写明落点与可行性（「`JsonlWriteLease` 的 `CreateSemaphoreW` 一族是既有先例，说明 `DllImport` ＋ `nint` 句柄在零 `unsafe` 下可行」）。于是本片照那条落点办。
+
+**判重**：`Toolhelp32`／`Process32FirstW`／`Process32NextW`／`OpenProcess`／`GetProcessTimes`／`FILETIME`／`PROCESSENTRY32W` 在 `src/` 与 `test/` **零命中**（`JsonlWriteLease` 里那两条 `WaitForSingleObject`／`CloseHandle` 是**命名信号量**路径，观察点不同：它要的是「锁有没有被别人持有」，不是「进程还在不在」）。⇒ 六条 P/Invoke 确实是空的，不是已有实现的别名。
+
+**落点**：零新建工程。`src` 加 `src/Dsh.Tools/WindowsProcessTable.cs`（`WindowsProcessTable` ／ `ProcessEntry32W` ／ `WindowsFileTime` ／ `IWin32ProcessBindings` ／ `Kernel32ProcessBindings`）；`WindowsProcessInspectorDefaults.RealWindowsProcessInternals` 的两个方法从「抛」改成「调真实绑定」。`test` 加 `WindowsProcessTableTests.cs`（T657–T674b，**19 条**）。`Dsh.Tools.Tests` **604 → 623**（`Total: 610 → 629`，跳过仍 6）；50 工程总 **6883/12/0**，`changed count 1`。差异账 **422 条不变**，`C371` 由 `gap` 转 **`resolved`**（21 gap／374 accepted／27 resolved）。
+
+**六个核心语义**：① **`EntryPoint` 必须显式给**——本仓的方法名带 `Native` 后缀（为不与接口成员重名），而 `DllImport` 默认拿**方法名**当导出名，漏了就去 kernel32 里找一个叫 `CreateToolhelp32SnapshotNative` 的导出；那个错会一路冒到调用方、看起来像「Windows 上没有这个 API」。**这是判据抓出来的真实 bug**（T657 首跑 6 条红，全是 `EntryPointNotFoundException`）。② **`dwSize` 必须填 568**——实测不填会让 `Process32FirstW` 失败（错误码 24 `ERROR_INSUFFICIENT_BUFFER`），而那会让枚举**静默返回空表**，读起来像「这张表是空的」，拆除路径会以为树已经空了。③ **读不到 ≠ 空表 ≠ 已退出**——快照句柄无效 ⇒ 空表（不抛，因为那是「没查到」）；进程句柄打不开／`GetProcessTimes` 失败／等待返回意外值 ⇒ `null`（漏检）；`WAIT_OBJECT_0` ⇒ 读到状态但 `Active=false`（已退出）。三者混一混就会让拆除链误判。④ **两把句柄即使在失败路径上也要还**（`finally`）——泄漏一次就少一个内核句柄，跑够几万次拆除轮询会撞上句柄上限，届时连拍快照本身都失败。⑤ **启动身份是 `high:low` 的十进制对**——写成 `low:high` 会让两侧算出不同的身份，而身份正是围住 PID 复用的那把锁；写成十六进制同理。⑥ **`active` 的方向是「仍在跑」**——零超时等待返回 `WAIT_TIMEOUT` 才是活着，`WAIT_OBJECT_0` 是已经退出；方向写反会让拆除路径一直等一个已经没了的进程。
+
+**形状差（不新增差异号）**：上游用 koffi 的 `alloc` ／ `encode` ／ `decode` 手工搬内存 ⇒ 本仓用 `[StructLayout]` ＋ `ref` 参数让封送器直接管那块内存。**这不是偷懒**——koffi 那套手工分配是它的 FFI 形状逼出来的（koffi 的 struct 就是一块裸内存）；C# 的封送器能把结构体映射到连续内存，于是**零 `unsafe`、零手工分配**。上游那两条「koffi 类型注册表是进程全局的、必须缓存」的顾虑在本仓不存在（`DllImport` 是编译期绑定）。上游 `Win32Bindings` 是模块私有的、**没有针对它的判据** ⇒ 本仓放宽成 `internal` ＋ `InternalsVisibleTo`，好让「读不到时怎么办」这一族语义可判——真实调用里「快照句柄无效」几乎不可达（上游自己的注释就说它 `not producible through the public API`），不开口子就只剩注释自证。
+
+**一处判据牙齿缺口（自查补上）**：`T665` 首版只断言「结果是空表」，那么一个「不检查无效句柄、直接拿去枚举」的实现**也是绿的**——而拿无效句柄去枚举是未定义行为。补了两句 `Assert.Equal(0, bindings.FirstCalls)` ／ `NextCalls`，并新增变异 **M16** 专门钉它。
+
+**变异**：新建 `mut_windows_process_table.py` **16 条** `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 623/0/0（脚本按 `Total: 629` 判基线）。三条按实测收窄：M6 首版只删掉「意外值 ⇒ 读不到」的判断，**不够**——`Active` 仍按 `wait` 算，T669 的「已退出」那半照样绿，必须**同时**把 `Active` 写成恒真才真的是「一律当成活的」；M9 原判会连带 T673，实测不连带（T673 用注入绑定，不看 `dwSize`）；M7／M8 原判会连带 T674，实测同源 ⇒ 不连带（T674 钉「两树同源」，格式由 T660 独占）。
+
+**一处工程坑**：Windows 上 `dotnet build` 返回后 MSBuild 节点偶尔还占着刚写过的源文件句柄 ⇒ 变异脚本写回撞 `PermissionError`，**看起来像变异失败、其实只是锁**。脚本加了 `wait_writable()` 探测 ＋ 写回退避重试。
+
+**验收**：第 344 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6883/12/0**（逐行相加＝合计 6895），`changed count 1`（只 `Dsh.Tools.Tests` 604 → 623）；护栏 34/0/0、`slnx` 101；差异账 422 条／硬错误 0（`C371` 转 `resolved`），`02` render 幂等；零 `unsafe`、零新建工程。⚠️ 批量跑里 `Dsh.Loader.Tests` 报过 `Failed: 1`，**单独重跑 81/0/0** —— 既有账本已记过的偶发红族（按 §129 的处置：看单独重跑，不在批量输出上找根因）。
+
+**下一步**：`subprocess-local` 剩下的**全部**属于两族——要真进程/真终端（`linux-execve`／`shell-activity`／`control`／`process-exit`／`spawn`／`terminal`／`C374` 的 `launchWindowsJob`）、要真文件系统 ＋ POSIX 权限位（`C373` 的落盘半边、§483 的私有交换 I/O）。`C371` 已闭合 ⇒ `windows-job` 那 20 余条判据的锁解开了一半（`C374` 的 IPC 抽象仍是独立路线）。

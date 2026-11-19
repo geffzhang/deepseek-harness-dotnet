@@ -221,10 +221,10 @@ public static class ProcessTerminationSignals
 /// 稳定的伪组：它让「等提示符」的路径可以比较前台身份，而真正发信号时仍然针对整棵树。
 /// </para>
 /// <para>
-/// <b>⚠️ 本片不落 Toolhelp32 那半边。</b> 上游的默认 internals 走 koffi 绑
-/// <c>CreateToolhelp32Snapshot</c>／<c>Process32FirstW</c>／<c>OpenProcess</c>／
-/// <c>GetProcessTimes</c>／<c>WaitForSingleObject</c>。本片只落**决策逻辑**，
-/// 真实进程表绑定与那两条平台专属判据如实留后（见 <c>WindowsProcessInspectorDefaults</c>）。
+/// <b>⚠️ Toolhelp32 那半边在 <see cref="WindowsProcessTable"/>。</b> 上游的默认 internals
+/// 走 koffi 绑 <c>CreateToolhelp32Snapshot</c>／<c>Process32FirstW</c>／<c>OpenProcess</c>／
+/// <c>GetProcessTimes</c>／<c>WaitForSingleObject</c>；本仓用 <c>DllImport</c> 落同一组调用
+/// （§491），零 <c>unsafe</c>、零手工内存分配。
 /// </para>
 /// </remarks>
 public sealed class WindowsProcessInspector : IProcessInspector
@@ -436,22 +436,16 @@ public static class WindowsNativeHandle
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>⚠️ 本片只落 taskkill 那半边。</b> 上游的默认 internals 三件事：
-/// 进程表枚举（Toolhelp32 ＋ koffi）、进程状态（<c>OpenProcess</c> ＋
-/// <c>GetProcessTimes</c> ＋ <c>WaitForSingleObject</c>）、taskkill。
-/// 本片落<strong>决策逻辑</strong> ＋ <strong>taskkill 的参数拼装</strong>；
-/// 前两件事的真实 Win32 绑定如实留后。
-/// </para>
-/// <para>
-/// <b>留后的原因与后果。</b> Toolhelp32 那半边要 P/Invoke 一组结构体（<c>PROCESSENTRY32W</c> 的
-/// ABI 布局还要钉 <c>568</c> 字节），而本仓的零 <c>unsafe</c> 铁律下最省事的做法是
-/// <see cref="System.Runtime.InteropServices.StructLayoutAttribute"/> ＋ 委托封送——
-/// 那是一整片带真实 ABI 风险的活儿，且它的判据**只能在 Windows 上真跑**（上游那两条
-/// <c>win32</c> 专属判据正是如此）。本片不声明那两条判据的后果。
+/// <b>三件事都落了。</b> 上游的默认 internals 三件事：进程表枚举（Toolhelp32 ＋ koffi）、
+/// 进程状态（<c>OpenProcess</c> ＋ <c>GetProcessTimes</c> ＋ <c>WaitForSingleObject</c>）、
+/// taskkill。前两件的真实 Win32 绑定在 <see cref="WindowsProcessTable"/>（§491），
+/// 本类负责 taskkill 的参数拼装与无窗口启动。
 /// </para>
 /// <para>
 /// <b>为什么读不到时<strong>抛</strong>而不是静默返回空。</b> 静默空会被读成「进程表是空的」，
 /// 那比抛更坏——拆除路径会以为树已经空了。抛出来让调用方知道「这次没读到」。
+/// <b>但「句柄打不开」是另一回事</b>：那说的是「这个进程读不到」，
+/// 不是「表是空的」，所以它给 <see langword="null"/>（漏检），不抛。
 /// </para>
 /// </remarks>
 public static class WindowsProcessInspectorDefaults
@@ -529,13 +523,9 @@ public static class WindowsProcessInspectorDefaults
 
     private sealed class RealWindowsProcessInternals : IWindowsProcessInternals
     {
-        public IReadOnlyList<ProcessEntry> Snapshot() =>
-            throw new PlatformNotSupportedException(
-                "the Windows process table enumeration is not ported yet; inject Windows process internals");
+        public IReadOnlyList<ProcessEntry> Snapshot() => WindowsProcessTable.Snapshot();
 
-        public WindowsProcessState? ProcessState(int pid) =>
-            throw new PlatformNotSupportedException(
-                "the Windows process state query is not ported yet; inject Windows process internals");
+        public WindowsProcessState? ProcessState(int pid) => WindowsProcessTable.ProcessState(pid);
 
         public void Taskkill(int pid, bool force)
         {

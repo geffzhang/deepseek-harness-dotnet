@@ -4,6 +4,8 @@
 
 ### （上一阶段）（sandbox runner 失败诊断（§481）：归因先排除 cwd 歧义 + 空白签名不算证据 + 返回原始致命行
 subprocess-local 的 Linux scope 选择状态机（§482）：注入式宿主观测 + 先读后探 + 代数失效 + 按裁决只 consult 需要的观测
+Windows 进程表的真实 Win32 绑定（§491，闭合 C371）：EntryPoint 必须显式给 + dwSize 必填（缺了静默空表） + 读不到≠空表≠已退出 + 两把句柄失败路径也要还
+> ⚠️ **§491 当前实测（第 344 次整份，2026-11-19）**：下方「§490 当前实测」是**第 343 次**时点快照；与第 343 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **604 → 623（`Total: 629`，跳过仍 6）**。本段落 19 条判据已按实测读数刷新，账本口径时效以此为准。
 subprocess 主包的子进程环境脱敏（§490）：两把刀都大小写不敏感 + 凭据匹配是启发式（故意误伤） + 显式条目在脱敏之后合入
 > ⚠️ **§490 当前实测（第 343 次整份，2026-11-19）**：下方「§489 当前实测」是**第 342 次**时点快照；与第 342 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **599 → 604（`Total: 610`，跳过仍 6）**。本段落 5 条判据已按实测读数刷新，账本口径时效以此为准。
 subprocess-local 的 Windows Job 能力探测（§489）：每次 spawn 都重查 + 抛就返回 false 不冒泡 + 显式入口胜过解析函数
@@ -398,6 +400,18 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 > §485 不新增 union（`UnionShapeTests` 的 `UnionsToday` 不变，仍十六个）。
 > ⚠️ **留后不声明后果**：`spawnRunnerInvocation`／`runnerInvocationAvailable`／`runnerEnvironment` 要 Node 运行时（`process.execPath`／`import.meta.resolve('tsx/esm')`／`process.pkg`），`targetEnvironment` 要 `scrubbedParentEnv()`；上游那条 `it` 后半段用 `mkdtempSync` 造真文件测默认 `executableCandidateExists`，同样留后。
 > 
+> ⚠️ **§491 当前实测（第 344 次整份，正式读数 `dsh-tests-344.log`）**：
+> 上面这段是本节最新指引；下方「§490 当前实测」是**第 343 次**时点快照，
+> 按 §337 逐字保留作历史，不要拿它当当前读数。
+> GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；
+> `dsh-tests-344.log` 干净单遍（52 行）、**50** 工程 **`6883`** 通过 / `12` 跳过 / 0 失败（总计 **`6895`**），逐行相加＝合计；
+> 与第 343 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **604 → 623（`Total: 610 → 629`，跳过仍 6）**，其余 49 格逐位保持。
+> `compare_baseline_196.py` 刷账后 50 格逐位一致；`diff_register.py check` **422 条**／硬错误 0（**21** `gap`／**374** `accepted`／**27** `resolved`；`C371` 由 `gap` 转 `resolved`），`02` render 幂等；
+> `slnx` **101**、`Dsh.Architecture.Tests` 34/0/0、CPM 0 改动、零 `unsafe`、AOT/Trim 分析器绿灯。
+> ⚠️ 批量跑里 `Dsh.Loader.Tests` 报过 `Failed: 1`，**单独重跑 81/0/0** —— 既有偶发红族（§129 的处置：看单独重跑，不在批量输出上找根因）。
+> ⚠️ **上游那两条 `win32` 专属判据已真跑**（`walks the live process table from the test runner itself`／`reports unreadable identities for absent processes and no-ops tree signalling`），落成 T657／T658，`C371` 随之闭合。
+> §491 不新增 union（`UnionShapeTests` 的 `UnionsToday` 不变，仍十六个）。
+>
 > ⚠️ **§484 当前实测（第 337 次整份，正式读数 `dsh-tests-337.log`）**：
 > 上面这段是本节最新指引；下方「§483 当前实测」是**第 335 次**时点快照，
 > 按 §337 逐字保留作历史，不要拿它当当前读数。
