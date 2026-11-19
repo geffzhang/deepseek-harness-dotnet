@@ -52581,3 +52581,25 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 344 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6883/12/0**（逐行相加＝合计 6895），`changed count 1`（只 `Dsh.Tools.Tests` 604 → 623）；护栏 34/0/0、`slnx` 101；差异账 422 条／硬错误 0（`C371` 转 `resolved`），`02` render 幂等；零 `unsafe`、零新建工程。⚠️ 批量跑里 `Dsh.Loader.Tests` 报过 `Failed: 1`，**单独重跑 81/0/0** —— 既有账本已记过的偶发红族（按 §129 的处置：看单独重跑，不在批量输出上找根因）。
 
 **下一步**：`subprocess-local` 剩下的**全部**属于两族——要真进程/真终端（`linux-execve`／`shell-activity`／`control`／`process-exit`／`spawn`／`terminal`／`C374` 的 `launchWindowsJob`）、要真文件系统 ＋ POSIX 权限位（`C373` 的落盘半边、§483 的私有交换 I/O）。`C371` 已闭合 ⇒ `windows-job` 那 20 余条判据的锁解开了一半（`C374` 的 IPC 抽象仍是独立路线）。
+
+## §492 私有 shell 生命周期文件的准备（第 345 次整份，2026-11-19）
+
+**选片过程（判重先于落码）**：§491 闭合 `C371` 之后，`subprocess-local` 剩下的大多要真进程/真终端或真文件系统。回头看 `shell-activity.ts`（131 行）与它的两份判据：`shell-activity.spec.ts`（157 行）全要真 bash／zsh，但 `shell-activity-files.spec.ts`（81 行）里有**一半是纯的**——四条判定（`shellActivity !== true`／`win32`／argv 不是恰好两段／第二段不是 `-i`／可执行名不是 bash 或 zsh）与两份启动脚本的**逐字内容**都不碰文件系统。⇒ 切出「判定 ＋ 启动参数 ＋ 脚本内容」这一片。
+
+**判重**：`ShellActivity`／`PrepareShellActivity`／`SubprocessTerminalActivity`／`TerminalActivityState`／`ShellActivitySpawnSpec` 在 `src/` 与 `test/` **零命中**。`terminal.ts` 那一整片（1006 行判据）尚未落，所以 `SubprocessTerminalSpawnSpec` 也不存在——本片只定义**它用到的两个字段**（`Argv`／`ShellActivity`），另外七个字段属于 terminal 那一整片。`SubprocessTerminalSignal` 是 §484 落的，观察点不同不复用。
+
+**落点**：零新建工程。`src` 加 `src/Dsh.Tools/ShellActivityIntegration.cs`（`ShellActivityIntegration`／`SubprocessTerminalActivity`／`TerminalActivityState`／`TerminalActivityStates`／`ShellActivitySpawnSpec`／`ShellActivityLaunch`／`ShellKind`）；`test` 加 `ShellActivityIntegrationTests.cs`（T675–T686，**12 条**）与 `ShellActivityOracleDumpTests.cs`（1 条，只在 `DSH_ORACLE_DUMP` 下跑，**不占报数但是跳过 +1**）。`Dsh.Tools.Tests` **623 → 635**（`Total: 629 → 642`，跳过 6 → **7**）；50 工程总 **6895/13/0**，`changed count 1`。差异账 **422 → 423**（新增 `C375` `gap`）。
+
+**⚠️ 本片最重要的动作：用独立 oracle 校对，抓出一个真 bug。** 逐字判据的期望值是我从上游源码抄的——**抄错的话「实现与期望一起错」，判据照样绿**。所以另做一件事：写一个一次性 `ShellActivityOracleDumpTests`（只在环境变量开启时导出），把本仓生成的脚本倒成 JSON，再写 `_oracle492.mjs` **真执行上游 `prepareShellActivity`**（`node --experimental-transform-types` 直接 import 那个 TS 文件）逐位比对。首轮报 3 处 MISMATCH，其中两处是我的比对脚本归一化把行内 `\n`／`\ ` 当路径分隔符误改（假差异），**一处是真 bug**：上游 `PS0` 那行末尾的 `)` 是 `$(builtin printf …)` 的**闭合括号**，我照源码抄时漏了。少了它 `PS0` 里就是一段未闭合的命令替换——整条提示符会坏、活动状态从此永不更新，而调用方只会看到 `unknown`。修完后 `ALL MATCH`（bash 22 行、zsh 26 行、argv、env、四条判定全对）。
+
+**四个核心语义**：① **四条判定各一条，缺一条就会在别人的 shell 上动手**——`shellActivity` 非真（调用方没要求）／`win32`（那套机制不存在）／argv 不是**恰好两段**（多一段就是用户自己给了参数，`-l` 是登录 shell）／第二段不是**恰好** `-i`；② **可执行名只认 bash 与 zsh，且按 basename**——按整串认会把绝对路径全判成「不认识」，而那正是最常见的调用形状；③ **脚本内容是契约不是实现细节**——那份 bashrc／.zshenv 会被真 shell 逐行执行，少一个 `builtin` 就被用户的同名函数劫持（`trap`／`printf`），少一层引号就会在带空格或撇号的 `ZDOTDIR` 上断成两段；④ **`idle` 要正面证据、证明不了必须 `unknown`**——把 `unknown` 读成 `idle` 会让回收路径在一个还在跑的 shell 上动手。
+
+**形状差（不新增号）**：上游那个 class 同时管三件事（启动参数／状态文件读写与状态机／私有目录的建立删除），本仓只落**启动参数**那一半，且记录里**没有** `Inspect`／`Dispose`——加一个恒抛的 `Inspect` 会把「本仓没有这条能力」伪装成「有但坏了」。`SubprocessTerminalSpawnSpec` 的 9 个字段本仓只留 2 个（另外 7 个本片两条判据一个都不读，上游实现也不读；抄进来会让「这个 spec 是谁的形状」失去答案）。`PosixBaseName` 自带而不借 `Path.GetFileName`——后者在 Windows 语义下会把 `a\b` 切成 `b`，而 POSIX 上那是一个合法的单段名。
+
+**一处判据牙齿缺口（自查补上）**：变异 **M17**（PS0 那行去掉闭合括号）首轮**只红了 T678，T679 没红**——那暴露 `T679`（「每处安全护栏各一条钉子」）原先没钉 PS0 那个 `)`。补第 ⑨ 条断言后再跑 M17 才红。这正是「逐字判据」与「逐条语义判据」分工的意义：前者保证全文一致，后者保证每个护栏都被**理解**。
+
+**变异**：新建 `mut_shell_activity.py` **17 条** `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原后 635/0/0（脚本按 `Total: 642` 判基线）。**删掉两条假变异**：M3（`Count != 2` → `< 2`）与 M4（第二段 `Equals` → `StartsWith`）——前者对「恰好两段」与「三段」给出同一答案（`< 2` 对 3 也是 false），后者在本仓所有判据输入上同果（没有 `-interactive` 这类输入）⇒ **都是「没有语义变化」，不是判据缺牙齿**。**三处 expected 按实测收窄**：M6（`quote` 改 ⇒ 逐字脚本全变 ⇒ 连带 T678／T679）、M8（`--rcfile` 位置变 ⇒ `T684` 的路径断言变）、M14（`T680` 用 `originalZdotdir: null`，恒 `unset` 也是 `unset` ⇒ 不连带）。
+
+**验收**：第 345 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6895/13/0**（逐行相加＝合计 6908），`changed count 1`（只 `Dsh.Tools.Tests` 623/6 → 635/7）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0（新增 `C375`：落盘与状态机半边留后），`02` render 幂等；零 `unsafe`、零新建工程。
+
+**下一步**：`subprocess-local` 剩下的**全部**属于两族——要真进程/真终端（`linux-execve`／`shell-activity` 的 shell 侧／`control`／`process-exit`／`spawn`／`terminal`／`C374` 的 `launchWindowsJob`）、要真文件系统 ＋ POSIX 权限位（`C373` 的落盘半边、`C375` 的私有目录与状态机、§483 的私有交换 I/O）。`C374` 的 IPC 抽象是唯一还没动的独立前置路线。

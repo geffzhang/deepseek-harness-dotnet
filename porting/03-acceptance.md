@@ -4,6 +4,8 @@
 
 ### （上一阶段）（sandbox runner 失败诊断（§481）：归因先排除 cwd 歧义 + 空白签名不算证据 + 返回原始致命行
 subprocess-local 的 Linux scope 选择状态机（§482）：注入式宿主观测 + 先读后探 + 代数失效 + 按裁决只 consult 需要的观测
+私有 shell 生命周期文件的准备（§492）：四条判定各一条 + 两份启动脚本逐字全文 + 每处安全护栏各一条钉子 + 独立 oracle 逐位校对
+> ⚠️ **§492 当前实测（第 345 次整份，2026-11-19）**：下方「§491 当前实测」是**第 344 次**时点快照；与第 344 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **623 → 635（`Total: 629 → 642`，跳过 6 → 7）**。本段落 12 条判据已按实测读数刷新，账本口径时效以此为准。
 Windows 进程表的真实 Win32 绑定（§491，闭合 C371）：EntryPoint 必须显式给 + dwSize 必填（缺了静默空表） + 读不到≠空表≠已退出 + 两把句柄失败路径也要还
 > ⚠️ **§491 当前实测（第 344 次整份，2026-11-19）**：下方「§490 当前实测」是**第 343 次**时点快照；与第 343 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **604 → 623（`Total: 629`，跳过仍 6）**。本段落 19 条判据已按实测读数刷新，账本口径时效以此为准。
 subprocess 主包的子进程环境脱敏（§490）：两把刀都大小写不敏感 + 凭据匹配是启发式（故意误伤） + 显式条目在脱敏之后合入
@@ -400,6 +402,18 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 > §485 不新增 union（`UnionShapeTests` 的 `UnionsToday` 不变，仍十六个）。
 > ⚠️ **留后不声明后果**：`spawnRunnerInvocation`／`runnerInvocationAvailable`／`runnerEnvironment` 要 Node 运行时（`process.execPath`／`import.meta.resolve('tsx/esm')`／`process.pkg`），`targetEnvironment` 要 `scrubbedParentEnv()`；上游那条 `it` 后半段用 `mkdtempSync` 造真文件测默认 `executableCandidateExists`，同样留后。
 > 
+> ⚠️ **§492 当前实测（第 345 次整份，正式读数 `dsh-tests-345.log`）**：
+> 上面这段是本节最新指引；下方「§491 当前实测」是**第 344 次**时点快照，
+> 按 §337 逐字保留作历史，不要拿它当当前读数。
+> GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；
+> `dsh-tests-345.log` 干净单遍、**50** 工程通过 / `12` 跳过 / 0 失败，逐行相加＝合计；
+> 与第 344 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **623 → 635（`Total: 629 → 642`）**，其余 49 格逐位保持。
+> `diff_register.py check` **423 条**／硬错误 0（**22** `gap`／**374** `accepted`／**27** `resolved`；新增 `C375` 记落盘与状态机半边留后），`02` render 幂等；
+> `slnx` **101**、`Dsh.Architecture.Tests` 34/0/0、CPM 0 改动、零 `unsafe`、AOT/Trim 分析器绿灯。
+> ⚠️ **本片用独立 oracle 抓出一个真 bug**：上游 `PS0` 那行末尾的 `)` 是 `$(builtin printf …)` 的闭合括号，照源码抄时漏了。
+> 那个 bug 只有「真执行上游 `prepareShellActivity` 再逐位对」才抓得到 —— 逐字判据抓不出来，因为期望值也是自抄的。
+> §492 不新增 union（`UnionShapeTests` 的 `UnionsToday` 不变，仍十六个）。
+>
 > ⚠️ **§491 当前实测（第 344 次整份，正式读数 `dsh-tests-344.log`）**：
 > 上面这段是本节最新指引；下方「§490 当前实测」是**第 343 次**时点快照，
 > 按 §337 逐字保留作历史，不要拿它当当前读数。
