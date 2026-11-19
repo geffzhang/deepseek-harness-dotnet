@@ -52365,3 +52365,21 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 
 第 332 次整份：GA 冷构建 **0 警告 0 错误**、`dsh-tests-332.log` **干净单遍零失败**、50 工程 6762/12/0（总 6774）、逐格 `changed count 1`（只有 `Dsh.Tools.Tests` 494 → 502），其余 49 个工程逐位保持，compare 50 格一致、护栏 34/0/0。差异账 418 条／硬错误 0、零新增号；`N008` 追加【§480 复核】、status 不改；`02` render 幂等。
 
+## §481 sandbox runner 失败诊断（第 333 次整份，2026-11-19）
+
+**判据来源**：`packages/sandbox/sandbox/tests/diagnostics.spec.ts`——11 个 `it`（其中 4 组 `it.each` 展开 2+3+7+4 趟，xUnit Theory 实跑 23 例）。全部一比一落 `test/Dsh.Tools.Tests/SandboxDiagnosticsTests.cs`。判重：`IsRunnerSpawnFailure`／`ClassifyRunnerFailure`／`MatchesSignature`／`RunnerFailureRule`／`EXECUTABLE_SPAWN_CODES` 全仓零命中，真缺口（本仓已有 `Dsh.Sandbox.Policy`／`Escalation`，但那是策略与升级，不是**观察到的失败如何归因**）。
+
+**落点**：零新建工程。`src` 只加 `src/Dsh.Tools/SandboxDiagnostics.cs`（三个纯函数 + `RunnerFailureRule`／`RunnerFailureMatch`／`RunnerSpawnError`），复用 `Dsh.Tools` 现有引用面。`Dsh.Tools.Tests` **502 → 525**（跳过仍 6）；51 工程总 **6785/12/0**，`changed count 1`。
+
+**三条核心语义**：
+1. **归因先排除 cwd 歧义**：ENOENT 可能是工作目录缺失，也可能是 runner 缺失。只有 cwd 可用时，`spawn <runner>` 的 syscall 与恰好等于 argv[0] 的 error path 才能归因。资源类码（EMFILE/ENOMEM）、非 spawn syscall、程序不符、字段非字符串一概拒绝——**撒谎的归因比不归因更糟**。
+2. **空白签名不算证据**：`['', ' ', '\t']` 若不过滤，任何非空 stderr 行都命中 →「exit 125 + 一行无害通知」被误报成沙箱基础设施故障。但过滤时不能连整条规则丢掉，旁边有效签名仍要生效。信息行按**整行精确相等**排除（加了后缀就不算信息行）、致命签名按子串匹配。
+3. **返回原始大小写行**：明细给人看，不能返回 `lowered`（M9 实测：返回小写行会让含大写 `ABI`／`Permission denied` 的逐字相等断言失败）。
+
+**形状差（不新增差异号）**：上游 error 是 `unknown` 属性对象，本仓用强类型 `RunnerSpawnError(object? Code, Path, Syscall)`——字段用 `object?` 是有意的，判据要造 `code: 2`／`path: 1` 来验证「拒绝把不可信字段当证据」。cwd 的 POSIX `X_OK` 只落「存在且是目录」一半（Windows 无对等语义，判据只钉 missing/file），**不声称完整**。
+
+**变异**：`mut_sandbox_diagnostics.py` 10 条 `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原 531/0/0。三条按实测收口：M7（不清空空白签名）连带 T574、M8 不含 T576（只喂一行 fatal，绿得有理）、M9 连带 T575/T576（含大写行）。**两个工具坑**：① Theory 失败行名字带 `(code: "...")` 后缀，`FAIL_RE` 漏匹配使 M2/M10 假绿；② M6 去掉整个退出码门后 `exitCode.Value` 触发 CS8629，改为保留 null 检查、只放行 0。
+
+**验收**：第 333 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6785/12/0**，`changed count 1`；护栏 34/0/0、`N008` 418 条、`slnx` 101、`differences.jsonl` 均不变。
+
+**`tool-bash` 前置进度 5/6**：`dsh-shell`（§477）→ `dsh-jobs`（§478）→ `dsh-shell-env`（§479）→ `dsh-sandbox` roots/词汇（§480）→ `dsh-sandbox` 诊断（本片）→ 只剩 `dsh-subprocess`（321 条，最大）。本片把 `dsh-sandbox` 的两块纯逻辑收干净；下一片可补 `escalation`（12 条，与 `Dsh.Sandbox.Escalation` 有重叠面需逐条核）或直接啃 `subprocess`。
