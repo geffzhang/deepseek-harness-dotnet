@@ -2,7 +2,9 @@
 
 验收是**体检报告**，不是"我感觉挺好"。
 
-sandbox runner 失败诊断（§481）：归因先排除 cwd 歧义 + 空白签名不算证据 + 返回原始致命行
+### （上一阶段）（sandbox runner 失败诊断（§481）：归因先排除 cwd 歧义 + 空白签名不算证据 + 返回原始致命行
+subprocess-local 的 Linux scope 选择状态机（§482）：注入式宿主观测 + 先读后探 + 代数失效 + 按裁决只 consult 需要的观测
+> ⚠️ **§482 当前实测（第 334 次整份，2026-11-19）**：下方「§481 当前实测」是**第 333 次**时点快照；与第 333 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **525 → 537（跳过仍 6）**。本段落 12 条判据（11 个场景 ＋ 1 条观测次数）已按实测读数刷新，账本口径时效以此为准。
 > ⚠️ **§481 当前实测（第 333 次整份，2026-11-19）**：下方「§480 当前实测」是**第 332 次**时点快照；与第 332 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **502 → 525（跳过仍 6，Theory 展开 23 例）**。本段落 11 条上游判据（含 4 组 `it.each`）已按实测读数刷新，账本口径时效以此为准。
 ### （上一阶段）（**沙箱可写根与错误词汇（§480）：** 「补服务栈」路线继续落 `tool-bash` 前置的第四片）。落 `canonicalPath`／`writableRoots` 4 条 ＋ `SandboxUnavailableError` 3 条 ＋ 补充 1 条 = **8 条**。§477 `dsh-shell`、§478 `dsh-jobs` 归档准入、§479 `dsh-shell-env`、本片 `dsh-sandbox` 的根与词汇面；`tool-bash` 还缺 `dsh-subprocess`（321 条，最大）。**落码** 新建 `src/Dsh.Tools/SandboxRoots.cs`（`CanonicalPath` ＋ `WritableRoots`）与 `src/Dsh.Tools/SandboxUnavailableError.cs`（`SandboxVocabulary.Unavailable` ＋ 结构化错误）；零新建工程。⚠️ **判重**：本仓已有 `Dsh.Sandbox.Policy`（20 条）与 `Dsh.Sandbox.Escalation`，但本片两项**都不是它们**——全仓零命中，是 `dsh-sandbox` 基包独有的「模式→允许名单」与「fail-closed 错误身份」。`dsh-sandbox` 共 26 条，余 18 条（`escalation` 12／`diagnostics` 7 ＋ 词汇 2）留后。⚠️ **核心语义一：模式到允许名单只有一个家**——`workspace-write` 的含义就是「工作区根 ＋ 平台临时区」，fs 栅栏与 Seatbelt 档案都从这里推导，否则「写工具写不了 `/tmp` 而 bash 能」这种不对称会悄无声息地出现。⚠️ **核心语义二：必须规范化**——执行层比较的是**解析后**的路径（`/tmp` 在 darwin 上就是 `/private/tmp`），按字面拼写给出的授权**谁也匹配不上**；解析失败时**原样返回拼写**（缺失的根在存在之前匹配不了任何东西，这是保守结果；编后备值等于授予一条调用方从未指名的路径）。⚠️ **核心语义三：fail closed**——请求了受限模式却装不出后端时，**静默不加限制地跑**是最坏的处置（调用方以为关起来了，实际没有），唯一选择是拒绝执行；错误必须带稳定 `code`，消费者靠它区分「缺约束」与「命令失败」。⚠️ **一处形状差（不新增差异号）**：本仓无跨平台 `realpathSync.native` 等价物——.NET 的 `ResolveLinkTarget` 只解一层且对不存在路径抛异常，本片用 `GetFullPath` 折叠 `.`／`..` 再循环解链接；判据只钉「解析失败时原样返回」，那是这条语义**唯一可跨平台观测**的那一半。⚠️ **一条平台差异导致的不可观测**：去重判据在 Windows 上测不到（`/tmp` 解析成盘符根下的 `\tmp`、`GetTempPath()` 在用户目录 ⇒ 三个候选互异 ⇒ 去掉去重也不红，变异 M3 实测）；补了一条「工作区根**就是**临时区」的用例让重复必然发生。**变异** `mut_sandbox_roots.py` 7 条 `ALL DISCRIMINATING`；`Dsh.Tools.Tests` **494 → 502（跳过仍 6）**。
 > ⚠️ **【§480 账本口径时效标注】** 保留下方 §479／§478／§477 等所有历史章节的旧判词逐字不改，按 §337 留历史。本片**没有新建工程**：`Dsh.slnx` 仍 **101**、`Dsh.Architecture.Tests.csproj` 装载集合仍 47/47（护栏 34/0/0）、`Directory.Packages.props` 0 改动；`src` 只加 `SandboxRoots.cs` 与 `SandboxUnavailableError.cs`，`test` 只加 `SandboxRootsTests.cs` 与 `SandboxVocabularyTests.cs`。⚠️ 本片是「补服务栈」路线继续落 `tool-bash` 前置的第四片；`Dsh.Tools.Tests` 由 `494 | 6` 变为 `502 | 6`（新增 7 条上游判据 ＋ 1 条补充，跳过不变）。⚠️ **判重结论要看清**：本仓已有 `Dsh.Sandbox.Policy`（20 条判据）与 `Dsh.Sandbox.Escalation`，名字相近容易误判为「已落」；但 `CanonicalPath`／`WritableRoots`／`SandboxUnavailableError` 全仓**零命中**——那是 `dsh-sandbox` 基包独有的两块。§198 的「判重按观察点不按字段名」在这里的表现是**按能力语义**判，不是按包名判。⚠️ **`dsh-sandbox` 26 条只落 7 条**：`escalation.spec.ts`（12）、`diagnostics.spec.ts`（7）、`vocabulary.spec.ts` 余 2 条都留后——`diagnostics` 需要 runner 失败签名规则（本仓无 runner），`escalation` 与已有的 `Dsh.Sandbox.Escalation` 有重叠面要逐条核，都不是「照着抄就能过」的。**留后、不声明其后果。** ⚠️ **`CanonicalPath` 的形状差必须写明**：上游 `realpathSync.native` 走**逐段查表**直到遇到不存在的分量；.NET 没有等价物（`ResolveLinkTarget` 只解一层、且对不存在路径抛异常）。本片用 `GetFullPath` ＋ 循环解链接，**判据只钉「解析失败时原样返回」这一半**——「符号链接被完整解析」那一半在本仓没有对等判据，如实记账、不声称。⚠️ **一条平台差异导致的判据缺口**：去重那条在 Windows 上不可观测（三个候选互异），补的 `DeduplicatesWhenTheWorkspaceRootIsItselfATempArea` 把工作区根设成临时区，让重复必然发生。这类「判据在本平台测不到」要**补造情形**而不是记成缺口。⚠️ **账本卫生**：新增文件走 `git add -A` 单 commit；变异脚本用 r-字符串锚点、`--check` 先验唯一；账本 CRLF 按字节插入；差异只经 `diff_register.py`。第 332 次整份 GA 冷构建 0 警告 0 错误、`dsh-tests-332.log` 干净单遍零失败；逐格 `changed count 1`，只有 `Dsh.Tools.Tests` 494 → 502，其余 49 个工程逐位保持；护栏 34/0/0、N008 418 条不变。⚠️ **日期已跨到 2026-11-19**：当日日记新建 `2026-11-19.md`（前几片的日记在 `2026-11-18.md`，按日期分开）。
@@ -307,6 +309,18 @@ sandbox runner 失败诊断（§481）：归因先排除 cwd 歧义 + 空白签�
 **下一片**：本片把 `ToolRuntime` 四道 `ctx.get` 里的 `sandboxPolicy` 补齐了，剩三道——`workingDirectory`（本仓有 `workspace/*` 事件但**没有判据可搬**）、`approval`（`C024` 自建）、`ptcRuntime`（无移植计划）⇒ `guard/timeout-policy`（81 行 / 7 个 `it`）**仍只差** `tools/execute` 的 waterfall 与 `ctx.tools.get(name, agent)?.timeoutMs` 两样，两样都长在 `ToolRuntime`（`index.ts` 808–1993）上。`ptc.ts`（792）仍要它 ＋ 两个没有移植计划的上游包（上游 `ptc.spec.ts` **2,528 行 / 100 个 `it`**，是 B3 里最大的一份）；`agent-loop` 本体 1,731 行同理"整块等" `ReactLoopAgent`。⇒ **B3 的下一个可动片要么是装配层（`Context` ＋ 会话日志 ＋ 审批面），要么是 §198 已证伪的那三个"看起来自立"的**——所以动装配层之前，先按 §198 的做法**读 spec 的夹具**再决定，别按包名或行数猜。
 
 下表里**加粗的行每次收批都重算**；其余行仍是方案期的规划值，等 B5 之后再重算（口径不变：宁可留空也不填假数）。
+
+> ⚠️ **§482 当前实测（第 334 次整份，正式读数 `dsh-tests-334.log`）**：
+> 上面这段是本节最新指引；下方「§481 当前实测」是**第 333 次**时点快照，
+> 按 §337 逐字保留作历史，不要拿它当当前读数。
+> GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；
+> `dsh-tests-334.log` 干净单遍（52 行、无偶发红族）、
+> **50** 工程 **`6797`** 通过 / `12` 跳过 / 0 失败（总计 **`6809`**），逐行相加＝合计；
+> 与第 333 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **525 → 537（跳过仍 6）**，其余逐位保持。
+> `compare_baseline_196.py` 刷账后 50 格逐位一致；`diff_register.py check` **418 条**／硬错误 0
+> （**19** `gap`／**374** `accepted`／**25** `resolved**）；`slnx` **101**、`Dsh.Architecture.Tests` 34/0/0、
+> CPM 0 改动、零 `unsafe`、AOT/Trim 分析器绿灯。
+>
 
 > ⚠️ **§481 当前实测（第 333 次整份，正式读数 `dsh-tests-333.log`）**：
 > 上面这段是本节最新指引；下方「§480 当前实测」是**第 332 次**时点快照，

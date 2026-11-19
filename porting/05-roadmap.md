@@ -52383,3 +52383,18 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 333 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6785/12/0**，`changed count 1`；护栏 34/0/0、`N008` 418 条、`slnx` 101、`differences.jsonl` 均不变。
 
 **`tool-bash` 前置进度 5/6**：`dsh-shell`（§477）→ `dsh-jobs`（§478）→ `dsh-shell-env`（§479）→ `dsh-sandbox` roots/词汇（§480）→ `dsh-sandbox` 诊断（本片）→ 只剩 `dsh-subprocess`（321 条，最大）。本片把 `dsh-sandbox` 的两块纯逻辑收干净；下一片可补 `escalation`（12 条，与 `Dsh.Sandbox.Escalation` 有重叠面需逐条核）或直接啃 `subprocess`。
+## §482 subprocess-local 的 Linux scope 选择状态机（第 334 次整份，2026-11-19）
+
+**选片过程（判重先于落码）**：本轮先按上一片的方向核 `dsh-sandbox/escalation` 的 12 条上游判据——本仓 `Dsh.Sandbox.Escalation/Escalation.cs` 已把 `escalation.ts` 的**全部 8 个导出**（`WiderModes`／`Targets`／`ValidateArguments`／`DenialMarker`／`HintMarker`／`PermissionsDescription`／`ApproveAsync` 及所有类型）逐字落地，且 `Dsh.Sandbox.Escalation.Tests` 已有 **17 个 Fact/Theory（实跑 18 例，全绿）**，含 5 条本仓补充（BOM 空白、越界有效模式、signal 转发等）。**12/12 全有对应观察点 ⇒ 判重结论：这一片已经完整落地，不重复落。** 又试 `process-exit`／`control`（都要 execa + loader-smoke + 真起进程 + 未落 inspector），最后选 `linux-scope-selector.ts`：宿主观测经 `ILinuxScopeObservations` 四回调**注入**——这是生产签名自带的缝（上游注释明说「运行时提供真检查、测试脚本化」），不是为测试后开的——零真进程、零平台依赖，本机 Windows 可跑全部 Linux 场景、零 `skipIf`。判重：`LinuxScopeSelector`／`LinuxScopeDecision`／`LinuxProbeTrigger`／`systemd-run` 全仓零命中，真缺口。
+
+**落点**：零新建工程。`src` 只加 `src/Dsh.Tools/LinuxScopeSelector.cs`（状态机 + 注入接口 + 两个联合子类 + trigger 投影）；`test` 加 `LinuxScopeSelectorTests.cs`（11 个场景逐条 ＋ 1 条观测次数）。`Dsh.Tools.Tests` **525 → 537**（跳过仍 6）；50 工程总 **6797/12/0**，`changed count 1`。
+
+**四个核心语义**：① **先读 listener/launcher 再探测**——探测期间才起来的 manager 要算「新监听者」，顺序不可换（M2 实测调换后 T587 红）；② scope 启动却没起来 ⇒ **只在代数相同时重探**，旧代数（已被更新裁决取代）的失败必须忽略（M6）；③ 正面裁决每次启动都确认 manager，但 launcher 变了要重探；④ 负面裁决只在「换了 listener」时重探，「没人监听／还是那个 listener」直接退回。观测次数那条钉住「每个裁决只 consult 它需要的观测」：负面不 confirm、正面不重读 listener。
+
+**形状差（不新增差异号）**：上游 `LiteralArgvOptions = readonly string[]` 在本仓就是 `IReadOnlyList<string>`；`LinuxScopeDecision` 联合用抽象 record ＋ `ScopeDecision`／`FallbackDecision` 两子类（与 `ToolDecisions` 同款），reason 存逐字线格式串供 summary 逐字断言。
+
+**变异**：`mut_linux_scope_selector.py` 10 条 `ALL DISCRIMINATING`、`missed=[] extra=[]`、还原 543/0/0。M1 原锚点「提前 return + switch」触发 CS0162 不可达代码，改锚点为「正面裁决也每次重探」。M3/M5/M7/M9 的 extra 按实测补——都是同族连带（reason 串变了会让所有正面场景红、探测失败当 available 会改变 fallback 链）；M5 的 T589 绿得有理（那里 listener 本来就相同），不硬算进期望。
+
+**验收**：第 334 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6797/12/0**，`changed count 1`；护栏 34/0/0、`N008` 418 条、`slnx` 101、`differences.jsonl` 均不变。
+
+**下一步**：`subprocess-local` 余组仍要真进程与未落服务。建议在 `Dsh.Tools` 里继续找同类「注入缝天然存在」的纯状态机（`output`／`runner-protocol` 面），或评估给 subprocess 开显式注入缝——那是改设计，需单独评估。
