@@ -4,6 +4,8 @@
 
 ### （上一阶段）（sandbox runner 失败诊断（§481）：归因先排除 cwd 歧义 + 空白签名不算证据 + 返回原始致命行
 subprocess-local 的 Linux scope 选择状态机（§482）：注入式宿主观测 + 先读后探 + 代数失效 + 按裁决只 consult 需要的观测
+subprocess-local 的 Linux／macOS 进程表检查器（§486）：stat 按括号定位 + 组装三态 + 枚举失败必须抛 + macOS 发信号前重读表
+> ⚠️ **§486 当前实测（第 339 次整份，2026-11-19）**：下方「§485 当前实测」是**第 338 次**时点快照；与第 338 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **577 → 585（`Total: 591`，跳过仍 6）**。本段落 8 例判据已按实测读数刷新，账本口径时效以此为准。
 subprocess-local 的 Windows 可执行文件解析（§485）：探测序列逐位相等是契约 + 引号段可含分号 + 四种搜索根各有前缀规则 + PATH 两级回退
 > ⚠️ **§485 当前实测（第 338 次整份，2026-11-19）**：下方「§484 当前实测」是**第 337 次**时点快照；与第 337 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **562 → 577（`Total: 583`，跳过仍 6）**。本段落 15 条判据已按实测读数刷新，账本口径时效以此为准。
 subprocess-local 的 Windows 进程表检查器（§484）：进程表只在需要它的问句上枚举一次 + 子孙优先且身份读不到的成员不进结果 + PID 复用围栏读信号前一刻
@@ -316,6 +318,18 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 
 下表里**加粗的行每次收批都重算**；其余行仍是方案期的规划值，等 B5 之后再重算（口径不变：宁可留空也不填假数）。
 
+> ⚠️ **§486 当前实测（第 339 次整份，正式读数 `dsh-tests-339.log`）**：
+> 上面这段是本节最新指引；下方「§485 当前实测」是**第 338 次**时点快照，
+> 按 §337 逐字保留作历史，不要拿它当当前读数。
+> GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；
+> `dsh-tests-339.log` 干净单遍（52 行、无偶发红族）、
+> **50** 工程 **`6845`** 通过 / `12` 跳过 / 0 失败（总计 **`6857`**），逐行相加＝合计；
+> 与第 338 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **577 → 585（`Total: 583 → 591`，跳过仍 6）**，其余 49 格逐位保持。
+> `diff_register.py check` **420 条**／硬错误 0（**21** `gap`／**374** `accepted`／**25** `resolved`；新增 `C372` 记 Linux `isStdinWaiting` 内核探针留后）；
+> `slnx` **101**、`Dsh.Architecture.Tests` 34/0/0、CPM 0 改动、零 `unsafe`、AOT/Trim 分析器绿灯。
+> §486 不新增 union（`UnionShapeTests` 的 `UnionsToday` 不变，仍十六个）。
+> ⚠️ **4 条上游判据不声明后果**：`detects supported kernel ABI waits across non-leader threads`／`uses the waiting thread fd table and recognizes the controlling-terminal alias`／`fails closed on unsupported, malformed, unreadable, or non-stdin waits`／`contains unreadable syscall, memory, and fdinfo boundaries`——都要 Linux 的 syscall 表 ＋ fd_set ＋ epoll，见 `C372`。
+> 
 > ⚠️ **§485 当前实测（第 338 次整份，正式读数 `dsh-tests-338.log`）**：
 > 上面这段是本节最新指引；下方「§484 当前实测」是**第 337 次**时点快照，
 > 按 §337 逐字保留作历史，不要拿它当当前读数。
