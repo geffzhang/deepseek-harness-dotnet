@@ -4,6 +4,8 @@
 
 ### （上一阶段）（sandbox runner 失败诊断（§481）：归因先排除 cwd 歧义 + 空白签名不算证据 + 返回原始致命行
 subprocess-local 的 Linux scope 选择状态机（§482）：注入式宿主观测 + 先读后探 + 代数失效 + 按裁决只 consult 需要的观测
+subprocess-local 的 Windows 可执行文件解析（§485）：探测序列逐位相等是契约 + 引号段可含分号 + 四种搜索根各有前缀规则 + PATH 两级回退
+> ⚠️ **§485 当前实测（第 338 次整份，2026-11-19）**：下方「§484 当前实测」是**第 337 次**时点快照；与第 337 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **562 → 577（`Total: 583`，跳过仍 6）**。本段落 15 条判据已按实测读数刷新，账本口径时效以此为准。
 subprocess-local 的 Windows 进程表检查器（§484）：进程表只在需要它的问句上枚举一次 + 子孙优先且身份读不到的成员不进结果 + PID 复用围栏读信号前一刻
 > ⚠️ **§484 当前实测（第 337 次整份，2026-11-19）**：下方「§483 当前实测」是**第 335 次**时点快照；与第 335 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **548 → 562（`Total: 568`，跳过仍 6）**。本段落 13 条判据（11 条 host-independent ＋ 2 条形状差 ＋ 1 条判据缺口）已按实测读数刷新，账本口径时效以此为准。
 subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是允许的那几个 + 受限错误字段非字符串丢弃 + 检查顺序是契约的一部分
@@ -314,6 +316,18 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 
 下表里**加粗的行每次收批都重算**；其余行仍是方案期的规划值，等 B5 之后再重算（口径不变：宁可留空也不填假数）。
 
+> ⚠️ **§485 当前实测（第 338 次整份，正式读数 `dsh-tests-338.log`）**：
+> 上面这段是本节最新指引；下方「§484 当前实测」是**第 337 次**时点快照，
+> 按 §337 逐字保留作历史，不要拿它当当前读数。
+> GA SDK `11.0.100` 全量冷构建 **0 警告 0 错误**；
+> `dsh-tests-338.log` 干净单遍（52 行、无偶发红族）、
+> **50** 工程 **`6837`** 通过 / `12` 跳过 / 0 失败（总计 **`6849`**），逐行相加＝合计；
+> 与第 337 次逐格 **`changed count 1`**：`Dsh.Tools.Tests` **562 → 577（`Total: 568 → 583`，跳过仍 6）**，其余 49 格逐位保持。
+> `diff_register.py check` **419 条**／硬错误 0（**20** `gap`／**374** `accepted`／**25** `resolved`；本片**不新增**条目——留后的是 Node 运行时那四样，属「本仓没有对等物」）；
+> `slnx` **101**、`Dsh.Architecture.Tests` 34/0/0、CPM 0 改动、零 `unsafe`、AOT/Trim 分析器绿灯。
+> §485 不新增 union（`UnionShapeTests` 的 `UnionsToday` 不变，仍十六个）。
+> ⚠️ **留后不声明后果**：`spawnRunnerInvocation`／`runnerInvocationAvailable`／`runnerEnvironment` 要 Node 运行时（`process.execPath`／`import.meta.resolve('tsx/esm')`／`process.pkg`），`targetEnvironment` 要 `scrubbedParentEnv()`；上游那条 `it` 后半段用 `mkdtempSync` 造真文件测默认 `executableCandidateExists`，同样留后。
+> 
 > ⚠️ **§484 当前实测（第 337 次整份，正式读数 `dsh-tests-337.log`）**：
 > 上面这段是本节最新指引；下方「§483 当前实测」是**第 335 次**时点快照，
 > 按 §337 逐字保留作历史，不要拿它当当前读数。

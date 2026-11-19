@@ -9,6 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
+| 577 | 6 | `Dsh.Tools.Tests` | §485 Windows 可执行文件解析 15 条（上游 `subprocess-local/src/runner-launch.ts` 的 `resolveWindowsExecutable` 一族；判据 `tests/spawn-runner.spec.ts` 的 `resolves Windows executables with target-cwd and PATH search semantics` 的**纯逻辑前大半** ＋ 本仓补 2 条）：探测序列逐位相等是契约（不是「最终找到了」）、引号段可含分号、未闭合引号吃到串尾、空段跳过、四种搜索根的前缀规则（UNC／根相对／盘符相对同盘才相对 cwd／盘符绝对）、`NoDefaultCurrentDirectoryInExePath` 挡住当前目录、PATH 两级回退、带扩展名先试原名、`.com` 先于 `.exe`、末尾点不补分隔符；从 562 增 15（`Total: 583` 是「通过＋跳过」的合计，通过数 577）
 | 562 | 6 | `Dsh.Tools.Tests` | §484 Windows 进程表检查器 13 条（上游 `subprocess-local/src/windows-inspector.ts`；判据 `tests/windows-inspector.spec.ts` 的 **11 条 host-independent** ＋ 本仓补 2 条形状差 ＋ 1 条判据缺口）：进程表只在需要它的问句上枚举一次（存活是逐句柄问题，只问存活不付 Toolhelp32）、子孙优先且身份读不到的成员不进结果、根缺席给空树、父指针成环不死循环、shell PID 顶替伪前台组且永远不证明 stdin 等待、SIGKILL⇒`/F` 其余⇒优雅、PID 复用围栏、`nint?` 的 NULL／全 1 无效句柄；从 548 增 14（`Total: 568` 是「通过＋跳过」的合计，通过数 562）
 | 548 | 6 | `Dsh.Tools.Tests` | §483 subprocess runner 的闭合私有协议层 11 条（上游 `runner-protocol.ts` 的 `closed runner protocol` 五条 `it` 及 `serializes only the private protocol diagnostic fields` 的字段面）：键集合恰好是允许的那几个（多一个键也拒）、可选字段必须是字符串、控制通道只认 `"pipe"`、受限错误字段（`code`/`syscall`/`path`）非字符串丢弃而不是转换、检查顺序是契约的一部分（先形状后类型 ⇒ 两段不同文案）、缺席不等于默认值也不等于空串；从 537 增 11（`Total: 554` 是「通过＋跳过」的合计，通过数 548）
 | 537 | 6 | `Dsh.Tools.Tests` | §482 Linux scope 选择状态机 12 条（上游 `linux-scope-selector.spec.ts` 的 11 个 it.each 场景 ＋ 1 条观测次数，宿主观测全部注入、本机 Windows 可跑全部 Linux 场景）：先读后探的时序、代数失效、四分支 reason、按裁决只 consult 需要的观测；从 525 增 12
