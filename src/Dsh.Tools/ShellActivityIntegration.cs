@@ -40,6 +40,24 @@ public static class TerminalActivityStates
         TerminalActivityState.Unknown => "unknown",
         _ => throw new ArgumentOutOfRangeException(nameof(state), state, "unknown terminal activity state"),
     };
+
+    /// <summary>
+    /// 把状态记录里的<strong>正面证据词</strong>解析回枚举（上游正则只捕获 <c>idle</c>／<c>busy</c>）。
+    /// </summary>
+    /// <param name="wire">证据词。</param>
+    /// <returns>对应的状态；不认识的一律 <see cref="TerminalActivityState.Unknown"/>。</returns>
+    /// <remarks>
+    /// <b>⚠️ 只认这两个词，而且不认识就给 <see cref="TerminalActivityState.Unknown"/>。</b>
+    /// 上游正则的第三组是 <c>(idle|busy)</c>——<c>unknown</c> <strong>不会</strong>出现在记录里，
+    /// 它是「证明不了」的兜底。所以这里接受 <c>unknown</c> 只是为了对称，不认识时同样给兜底，
+    /// 不让一个拼错的状态词被读成「有证据」。
+    /// </remarks>
+    public static TerminalActivityState Parse(string wire) => wire switch
+    {
+        "idle" => TerminalActivityState.Idle,
+        "busy" => TerminalActivityState.Busy,
+        _ => TerminalActivityState.Unknown,
+    };
 }
 
 /// <summary>

@@ -52727,3 +52727,28 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 351 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6988/13/0**（逐行相加＝合计 7001，**全仓首次破 7000 用例**），`changed count 1`（只 `Dsh.Tools.Tests` 716 → 728）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0；`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：走 WSL 路线开 `C373`／`C375` 的真 fs 半边。`C375` 更小（`mkdtempSync`／`0600`+`wx` 写脚本／递归删除／symlink 防御），建议先它。
+
+## §499 私有 shell 生命周期文件：走真 WSL 验 POSIX，闭合 `C375`（第 352 次整份，2026-11-20）
+
+**选片**：`C375` 的 decision 早写好落点（`IPosixFileSystem` 四动作 ＋ 状态机 ＋ 准备层）。§498 发现的 WSL 可用性让这一片从「只能跳过」变成「可真验」。
+
+**落码**：三个新文件、零新建工程。
+- `src/Dsh.Tools/PosixFileSystem.cs`：`IPosixFileSystem`（`MakeTempDirectory`／`WriteFileExclusive`／`ReadText`／`RemoveTree`）＋ `WslPosixFileSystem`（走 `wsl.exe -e sh -c`，参数经 `DSH_ARG_*` 环境变量传、不拼进命令串）
+- `src/Dsh.Tools/ShellActivityState.cs`：`Invalidate`／`Inspect(pid)`／`Dispose` 与整串锚定的 `^(\d+):(\d+):(idle|busy)\n?$`
+- `src/Dsh.Tools/ShellActivityPreparation.cs`：`Prepare`（判定 → `mkdtemp` → 写脚本 → bash 换 `--rcfile`／zsh 改 `ZDOTDIR`；失败先删目录再抛）
+
+判据 **22 用例**（11 条状态机注入假 fs 零文件系统 ＋ 11 条走真 WSL）；变异 **13 条 `ALL DISCRIMINATING`**。
+
+**WSL 后端是本片的核心手段**：本机是 Windows，但 `wsl.exe` 给真 Linux 内核与真 `chmod`，于是判据在 Windows 上跑 .NET 测试、验的却是真 POSIX 语义。`WslPosixFileSystem` 把参数经环境变量送进 `sh -c`（不拼命令串），避掉「转义错一层就写坏文件」。
+
+**两处实测抓出的真 bug**：
+- **`set -C` 配 `>|` 是显式 clobber**，正好绕过 noclobber ⇒ `wx` 的拒绝语义整个消失，已存在文件被静默覆盖。必须配 `>`。这是判据 `TheExclusiveWriteUsesOwnerOnlyPermissionsAndRefusesAnExistingPath` 直接抓出来的。
+- **WSL 可用性探测自己不清理**：`WslAvailable` 里 `MakeTempDirectory` 不删，一轮变异（13 次 × 2 轮 + 整份）在 WSL 里留下 **586 个孤儿目录**。修法是 `finally { RemoveTree(probe) }`。**探测本身也必须守自己的资源纪律。**
+
+**一处判据牙齿缺口（变异逼出、当场补）**：`AnUnsupportedLaunchCreatesNoDirectoryAtAll` 原先只断言 `Assert.Null(...)`，于是「先建目录再判不支持」也能全绿（M9 实测绿）。补一个 `CountingFileSystem` 断言 `MakeCalls == 0` 后 M9 才红。
+
+**三处假变异按实测删/改**：M2（正则允许 `unknown` 词）无落差（`Parse` 不认识就给 Unknown）；M15（`rm -rf` → `rm -r`）被 `|| true` 兜住；M4 首版 `ReferenceEquals` 对 interned `string.Empty` 仍相等 ⇒ 换成「永不相等」的写法才造出落差。
+
+**验收**：第 352 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7010/13/0**（逐行相加＝合计 7023），`changed count 1`（只 `Dsh.Tools.Tests` 728 → 750）；护栏 34/0/0、`slnx` 101；差异账 423 条不变但 `C375` 由 `gap` 转 **`resolved`**（21 gap／374 accepted／28 resolved），`02` render 幂等；零 `unsafe`、零新建工程、WSL 零残留。
+
+**下一步**：`C373` 现在只差它的真 fs 半边的具体落地——`IOutputSpillStore` 的真实现（`mkdtempSync` ＋ `openSync(file,'wx',0o600)` ＋ 写/关/删）可以直接复用本片的 `WslPosixFileSystem`，`privateSpillDir()` 的懒建与退出清理同族。这是下一个该收的 gap。
