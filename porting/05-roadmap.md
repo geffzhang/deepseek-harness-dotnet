@@ -52953,3 +52953,21 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 359 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7111/13/0**（逐行相加＝合计 7124），`changed count 1`（只 `Dsh.Tools.Tests` 832 → 851）；护栏 34/0/0、`slnx` 101；差异账 423 条不变但 `C374` 由 `gap` 转 **`resolved`**（18 gap／374 accepted／31 resolved），`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：`C374` 闭合后 `subprocess-local` 的 gap 基本见底。剩 18 条 gap 的性质：`C315`／`N016`／`C083`（附件半）是「服务本体未移植」型需新消费方；`C047`／`C059`／`C067` 是配置求值族（已接受的取舍）；`C020`／`C115`／`C119`／`C193`／`C198`／`C215`／`C220`／`C224`／`C229` 是 B0 时代的形状差。
+
+## §508 继承来的控制通道（第 360 次整份，2026-11-20）
+
+**选片**：`C374` 闭合后先探了 `C315`（`workingDirectory` 服务本体）与 `C083`（附件那半）——两条都依赖三个未移植的服务（`fs`／`sessionProjections`／`systemPrompt` 与 `attachments`），是**服务本体**而非纯逻辑，照抄会写成第二个 cwd 答案（`C315` 的 decision 已判）。于是转去看 `subprocess` 包本身还剩什么：`egress.spec.ts`（163 行）全要真 HTTP 服务器 ＋ 真子进程；`control.spec.ts`（29 行）**完全没落且是纯逻辑**。
+
+**落码**：新建 `src/Dsh.Tools/ControlChannel.cs`（`Open<T>`），零新建工程。判据 `test/Dsh.Tools.Tests/ControlChannelTests.cs` **5 方法 / 11 用例**。变异 `porting/scripts/mut_control_channel.py` **6 条 `ALL DISCRIMINATING`**、还原基线绿。
+
+**四条核心语义**：
+1. **「先删标记，再校验」的顺序是契约**。上游 `Reflect.deleteProperty(...)` 在 `if (marker !== 'pipe') throw` **之前** —— 一个非法标记也会被删掉。反过来写（先校验后删）会让非法标记留在环境里，目标进程继承到它、又试一次、再失败一次，而**第二次失败发生在完全不同的地方，看起来像另一个 bug**。
+2. **标记必须<u>恰好</u>是 `'pipe'`**。不是「非空」、不是「真值」——`null`／`invalid`／空串／`PIPE`／`true`／`pipe `（尾随空格）全拒。任何模糊接受都会让一个没请求过的启动拿到一条不存在的描述符，而那在 `Socket` 构造时才炸。
+3. **fd 是 7**：0–2 是三件套、3 是 IPC、4–6 是目标流，7 是唯一剩下的。
+4. **只能开一次**：第一次删掉了标记 ⇒ 第二次没标记可读 ⇒ 必失败，且**不得再调打开动作**（否则拿到两条指向同一 fd 的流）。
+
+**一处判据设计上的自觉**：`AnIllegalMarkerIsRemovedEvenThoughTheOpenIsRejected` 单独拎出来只判「删了没有」。因为那条 Theory 的每个用例虽然都断言了「标记被删」，但它与「拒绝」捆在一起——**一个「先校验、失败就 return（不删）」的实现会让每一条都绿**，因为拒绝照样发生。所以另起一条：放非法标记、忽略异常、只检查环境是否空了。
+
+**验收**：第 360 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7122/13/0**（逐行相加＝合计 7135），`changed count 1`（只 `Dsh.Tools.Tests` 851 → 862）；护栏 34/0/0、`slnx` 101；差异账 423 条不变（本片补覆盖、不填 gap、不新增差异号）；零 `unsafe`、零新建工程。
+
+**下一步**：`subprocess` 包剩 `egress.spec.ts`（要真 HTTP 服务器 ＋ 真子进程，属真进程族）。18 条 gap 里能纯逻辑落的已经不多——`C315`／`C083`／`N016` 都要新服务或新消费方，`C047`／`C059`／`C067` 是已接受的取舍，其余是 B0 时代形状差。
