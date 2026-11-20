@@ -52889,3 +52889,31 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 358 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7092/13/0**（逐行相加＝合计 7105），与 §504 **逐位相同**（`changed count 0`——这正是「修 gap 不加判据」的预期）；护栏 34/0/0、`slnx` 101；差异账 423 条不变但 `C256` 由 `gap` 转 **`resolved`**（19 gap／374 accepted／30 resolved），`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：gap 已降到 19。`subprocess-local` 只剩 `C374` 的事件面（设计决策）。其余 gap 里 `C315`（`workingDirectory` 服务）、`N016`（SDK 七个 handler）都是「服务本体未移植」型，需要新消费方而不只是加判据。
+
+## §506 只读账本时效收口：19 条 gap 逐格实测（2026-11-20）
+
+**选片**：`C374` 纯逻辑见底后，19 条 gap 里有 6 条的复核时点停在 §397–§409，而这期间 `Dsh.Tools` 因 §477–§505 共 29 片大改。按 §409／§417 同型的**只读收口**做一次逐格实测——`src`／`test` **零改动**、零新增判据、不跑变异。
+
+**做法**：每条 gap 不是「凭记忆说仍成立」，而是**逐条量**：把 `what`／`decision` 里点名的符号在 `src/` 里 grep 一遍确认还在原位；对「删掉它没有判据会红」这类**可实测的声明**做机检变异并还原。
+
+### 逐格结果：19 条全部「结论未过期」，但发现两处需要标注
+
+**① `C215` 机检复验（本片新做）**：`Boot.cs:103` 常量与 `:155` 的 `stage = PluginTreeFailedToLoad;` 都在；删掉那行后 `Dsh.Boot.Host.Tests` 跑出 **37 / 0 / 0、零 `[FAIL]`**，按字节还原后同样 37/0/0。§406 那次是当时时点，本次是**独立复验**——「能走到第二个标签的路径为零」在 2026-11-20 仍成立。
+
+**② `C083` 的 `what` 措辞<u>部分</u>过期**（本片唯一发现的实质过期）：
+原文写「附件与文件系统服务都还没移植」，但 §470–§475 已经把 `Dsh.Tools/FileSystem.cs` 与 `LocalFs*` 系列落完——**文件系统那半已落地**，`grep -rn 'Attachment' src/` 仍空 ⇒ **附件那半仍未**。按 §337 保留原文，在复核标注里写清两半的现状。`status` 仍 `gap`（附件服务确实没移植）。
+
+**其余 17 条的实测要点**（都写在各自的 §506 标注里）：
+- `C020`／`C047`／`C059`／`C067`：HMR／`!!js`／动态 import 在 `src/` 仍零命中；
+- `C115`：`BlockEndChunk.Block` 在 `StreamChunks.cs:191`，唯一消费点 `AssistantStream.cs:634` 只读可见性、不改它，**插件块类型仍零命中**；
+- `C119`／`C220`／`C229`：`typert`／`PluginPackages`／`GenerateConfigSchema` 仍无实现（`C229` 的零命中正是它记的状态）；
+- `C193`／`C198`／`C224`：`InstallAnchorSource`／`PackageNames.BarePackageName`／`SchemaMeta` 都在原位；
+- `C313`／`C315`／`C324`／`C357`：`ResolveSandboxPolicy(object?)`(`ToolRuntime.cs:1916`)／`EnsureAsync` 一格／`WatchAsync`(`PtcRunBridge.cs:499`)／`AbortedFinish`(`LlmRuntime.cs:1037`) 都在原处，§477–§505 期间未被改动；
+- `C374`：§502–§504 三次推进后，缺口从「整片编排」缩到**只剩 `IChildProcessEvents` 事件面**；
+- `N016`：`SdkServer` 仍只有协议层骨架。
+
+**为什么这一片值得做**：19 条里有 6 条隔了 88 片没核，而 `Dsh.Tools` 在这期间换了三个大面（`subprocess`→`sandbox`→`tool-fs`→`subprocess-local`）。「旧复核时点 + 大改」正是 §198 说的最该回头量一次的处境。本片量完，19 条全部确认未过期，只有 `C083` 的一处措辞需要标注两半现状。
+
+**验收**：`src`／`test` **零改动**（40 行 `git diff --stat src/ test/` 为空）、零新增判据、不跑变异 —— 读数必然与 §505 逐位相同，故不重跑全仓。差异账 423 条不变（19 gap／374 accepted／30 resolved），19 条 gap 各追加一条 §506 实测标注，`02` render 幂等、纯 LF。
+
+**下一步**：gap 19 条里，`C374` 的事件面是唯一有明确落点但需要设计决策的；`C315`／`N016`／`C083`（附件半）都是「服务本体未移植」型，需要新消费方；`C047`／`C059`／`C067` 是配置求值族（集合型，且与「本仓拒绝 `!!js`」是一条已接受的取舍）。
