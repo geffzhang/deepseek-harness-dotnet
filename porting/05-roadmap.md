@@ -53192,3 +53192,20 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 形状差：上游 Symbol.for('dsh.typert.owned-value') 进程级全局符号 ⇒ 本仓接口身份；判据用「另一个类实现同一接口」验证跨 bundle 认出，而不是看具体类型。
 - 变异 7 条：M4 缩进写错（8 空格写成 12）锚点失配、M7 连带 T945（null 载荷那条也用 Value），按实测修。最终 RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING。
 - 后台整份仍报 failed 但日志 done（sandbox probe.invalid:80），按日志判读。第 369 次：50 工程 7204/13/0（合计 7217），changed count 1（Dsh.Tools.Tests 939 → 944）。
+
+## §520 subagent diagnostic（2026-11-21）
+
+- `typert/protocol.spec.ts`（500 行）要 source transform/Cordis/编译期类型断言，`remote-info.spec.ts` 要 zod lazy getter——不是纯逻辑，不硬落；`json-value.ts` 纯但上游无 spec，不自建。转 `subagent` 类目，落 `run-settlement.spec.ts` 里的 `limitSubagentDiagnostic`（8 条判据、6 条变异 `ALL DISCRIMINATING`）。
+- 判重：本仓已落 createSettlementMessage / ResolveChildDepth / FinalAssistantOutput，那几个 spec 不是缺口。
+- 核心：UTF-8 4 KiB 预算、后缀算在预算内、切点回退到码点边界不切出 U+FFFD。
+- 变异纪律：M1/M6 GREEN 靠补两条"只在这一档分叉"的判据咬住；M7 真不可达删变异。
+- §510 盘点口径：`subagent` 从「未覆盖」变为「已建覆盖（仅 diagnostic 裁剪一片）」，其余大量 spec 未落。
+
+### §520 当日日记（2026-11-21）
+
+- 先探 typert/protocol.spec.ts（500 行，要 source transform/Cordis/类型断言）与 remote-info（zod lazy）⇒ 不是纯逻辑不硬落；json-value.ts 纯但上游无 spec ⇒ 不自建。转 subagent，落 run-settlement.spec.ts 里的 limitSubagentDiagnostic。
+- 判重：本仓已落 createSettlementMessage/ResolveChildDepth/FinalAssistantOutput，那几个 spec 不是缺口；diagnostic 裁剪零命中。
+- 判据 8 条：首版一条自建判据前提写错（只 4083 字节没超界、根本不裁剪），补到超预算后真判。
+- 变异 7→6：M1/M6 首版 GREEN（判据串远超两档预算、不分叉）⇒ 补「4096 个中文字」（UTF-16 不超、UTF-8 超）与「5000 个 x」（>4096 <8192）两条判据后真红；M7 去回退守卫真不可达 ⇒ 删变异留守卫；M3 while(false) 撞 CS0162 改 `prefixBytes < -1`。M1-M6 按实测逐条重设 expected。最终 RED=6 GREEN=0 OTHER=0 ALL DISCRIMINATING。
+- 基线脚本里「只在这一档分叉」用了英文双引号导致 SyntaxError，改中文引号后过。
+- 后台整份仍报 failed 但日志 done（sandbox probe.invalid:80），按日志判读。第 370 次：50 工程 7212/13/0（合计 7225），changed count 1（Dsh.Tools.Tests 944 → 952）。

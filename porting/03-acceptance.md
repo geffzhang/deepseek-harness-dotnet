@@ -1917,3 +1917,12 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **核心语义**：① 值原样保留、不包装不改；② 释放**幂等**——显式 dispose 两次、再 `using` 作用域一次，只 release 一次；③ 判别走**接口＋标记严格 true**——`null`、数字、普通对象、只实现接口但标记 false 的全拒；④ 跨 bundle 共享身份——上游 `Symbol.for('dsh.typert.owned-value')` 让独立打包的 provider 与 gateway 拿到同一符号，本仓用**另一个类实现同一接口**来验证判别不看具体类型；⑤ 释放后仍是 owned（身份不变）。
 - **形状差（不假装一比一）**：C# 没有 `Symbol.for` 的进程级全局符号注册表，用**接口身份**作为跨 bundle 的共享契约；`TYPERT_OWNED_VALUE` 的字面量保留为诊断常量 `MarkerName`，判别不靠字符串比较。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 369 次整份 **50 工程 7204 通过 / 13 跳过 / 0 失败**（合计 7217），`changed count 1`（只 `Dsh.Tools.Tests` 939 → 944），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §520 子代理诊断字节裁剪落位（2026-11-21）
+
+- **选片**：先探 `typert/protocol.spec.ts`（500 行，要 execFileSync source transform/Cordis/编译期类型断言）与 `remote-info.spec.ts`（zod lazy getter/codec），都不是纯逻辑 ⇒ 不硬落；`json-value.ts` 虽纯但**上游无 spec** ⇒ 按 §508/§509 纪律不自建大量断言当移植。转 `subagent` 类目，`run-settlement.spec.ts` 里的 `limitSubagentDiagnostic` 是自洽纯函数，落它。
+- **判重**：本仓已落 `createSettlementMessage`（`SubagentSettlementMessage.cs`）、`ResolveChildDepth`（`SubagentDepth.cs`）、`FinalAssistantOutput`（`SubagentAssistantOutput.cs`）——这些 spec 不是缺口；`diagnostic truncated`／`MAX_SUBAGENT_DIAGNOSTIC_BYTES` 零命中。
+- **落码**：`src/Dsh.Tools/SubagentDiagnostic.cs`（`Limit`＋`MaxBytes`＋`TruncationSuffix`）；判据 `test/Dsh.Tools.Tests/SubagentDiagnosticTests.cs` 8 条（上游 2 条核心行为 ＋ 自建 6 条边界），变异 6 条 `ALL DISCRIMINATING`。
+- **核心语义**：① 按 **UTF-8 字节**给 4 KiB 预算，不是 UTF-16 码元（中文/emoji 会系统性超预算）；② 后缀 `\n[diagnostic truncated]` 算在预算内，前缀只用剩下的；③ 切点可能落在多字节序列中间，必须往回退到码点起点（跳过 continuation byte `0b10xxxxxx`）再解码，否则出现假 U+FFFD；④ 未超界原文返回。
+- **判据牙齿（两处 GREEN 补判据）**：M1（改 UTF-16 判定）与 M6（预算翻倍）首版 GREEN——判据里的串都远超两档预算、不产生分叉。补 `TheByteBudgetIsUtf8NotUtf16`（4096 个中文字：UTF-16 不超、UTF-8 超）与 `ABudgetJustAboveTheCeilingStillTruncates`（5000 个 x：>4096 但 <8192）后才真红。M7（去回退守卫）GREEN 且确认真不可达 ⇒ 删变异留守卫。一条自建判据 `ASingleEmojiAtTheBoundaryIsPreservedIntact` 首版前提写错（只 4083 字节没超界、根本不裁剪），补到超预算后真判。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 370 次整份 **50 工程 7212 通过 / 13 跳过 / 0 失败**（合计 7225），`changed count 1`（只 `Dsh.Tools.Tests` 944 → 952），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
