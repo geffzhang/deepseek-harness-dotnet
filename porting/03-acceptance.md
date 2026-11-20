@@ -1909,3 +1909,11 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **形状差（不假装一比一）**：上游 JS 对象可变，所以 `map` 重建记录是对的防御；本仓 `DeliveryRecord` 是**不可变 record**，调用方根本改不了记录内容，"复制记录 vs 直接引用"没有可观察后果 ⇒ 变异 M7 GREEN 后删除、不冒充判别性证据。保留「返回数组本身是副本」（调方改 `Records[i]` 不影响存储）这条有牙齿的判据。
 - **两处判据自纠**：`Records` 类型从 `IReadOnlyList` 改成数组（否则上游 `first.records[0]=...`／`splice` 那条副本判据写不出来）；其余按上游期望逐字抄。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 368 次整份 **50 工程 7199 通过 / 13 跳过 / 0 失败**（合计 7212），`changed count 1`（只 `Dsh.Tools.Tests` 931 → 939），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §519 typert owned-value 落位（2026-11-21）
+
+- **选片**：`schedule/serial-delivery.spec.ts`（104 行）只有 1 条 `it`、要真 AgentLoop/Context/storage/`setImmediate`，不是纯逻辑 ⇒ 不硬落。换 `typert` 类目（§510 盘点未覆盖、8,715 行 spec），挑最小的 `protocol/tests/owned-value.spec.ts`（27 行全落）——纯值语义与幂等释放，判重本仓零对应实现。
+- **落码**：`src/Dsh.Tools/TypertOwnedValue.cs`（`ITypertOwnedValue` ＋ `TypertOwnedValues.IsOwned` ＋ `OwnedValue<T>`）；判据 `test/Dsh.Tools.Tests/TypertOwnedValueTests.cs` 5 条（上游 2 条全落 ＋ 自建 3 条边界），变异 7 条 `ALL DISCRIMINATING`。
+- **核心语义**：① 值原样保留、不包装不改；② 释放**幂等**——显式 dispose 两次、再 `using` 作用域一次，只 release 一次；③ 判别走**接口＋标记严格 true**——`null`、数字、普通对象、只实现接口但标记 false 的全拒；④ 跨 bundle 共享身份——上游 `Symbol.for('dsh.typert.owned-value')` 让独立打包的 provider 与 gateway 拿到同一符号，本仓用**另一个类实现同一接口**来验证判别不看具体类型；⑤ 释放后仍是 owned（身份不变）。
+- **形状差（不假装一比一）**：C# 没有 `Symbol.for` 的进程级全局符号注册表，用**接口身份**作为跨 bundle 的共享契约；`TYPERT_OWNED_VALUE` 的字面量保留为诊断常量 `MarkerName`，判别不靠字符串比较。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 369 次整份 **50 工程 7204 通过 / 13 跳过 / 0 失败**（合计 7217），`changed count 1`（只 `Dsh.Tools.Tests` 939 → 944），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

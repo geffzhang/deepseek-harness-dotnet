@@ -53177,3 +53177,18 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 两处自纠：Records 类型 IReadOnlyList → 数组（否则副本判据写不出来）；新增实现追加时误留 LF 混入 CRLF，统一归一。
 - 变异 10→9：M7（不复制记录）GREEN 且确认真形状差——上游 JS 对象可变需复制，本仓 record 不可变天然免疫 ⇒ 删变异；保留「返回数组是副本」判据（M1 实红）。M1/M2/M4/M5/M6/M8 按实测补/收 expected。
 - 统计命令第一次 SIGTERM，重跑得 projects=50 passed=7199。后台整份仍报 failed 但日志 done（sandbox probe.invalid:80），按日志判读。第 368 次：50 工程 7199/13/0（合计 7212），changed count 1（Dsh.Tools.Tests 931 → 939）。
+
+## §519 typert owned-value（2026-11-21）
+
+- 换 `typert` 类目（§510 盘点未覆盖、8,715 行 spec）第一片：落 `protocol/tests/owned-value.spec.ts`（27 行全落），5 条判据、7 条变异 `ALL DISCRIMINATING`。
+- `schedule/serial-delivery.spec.ts`（104 行）只有 1 条要真 AgentLoop/Context/storage 的判据，不是纯逻辑，按纪律不硬落。
+- 形状差：`Symbol.for` → 接口身份；标记字面量保留为诊断常量、判别不靠字符串。
+- §510 盘点口径：`typert` 从「未覆盖」变为「已建覆盖（仅 owned-value 一片）」，其余 15 个 spec 未落（protocol 500/remote-* 497、registry 740、loader 849、generator 大部）。
+
+### §519 当日日记（2026-11-21）
+
+- 先探 schedule/serial-delivery.spec.ts（104 行）：只有 1 条 it、要真 AgentLoop/Context/storage/setImmediate，不是纯逻辑 ⇒ 不硬落，换类目。
+- typert 类目（8,715 行 spec、§510 未覆盖）第一片：owned-value.spec.ts（27 行全落）。实现踩两个 C# 语法坑：namespace 里不能裸放 const/方法（包进 static class TypertOwnedValues）；Dispose 里 if(false) 撞 CS0162，改 `_active && false`。
+- 形状差：上游 Symbol.for('dsh.typert.owned-value') 进程级全局符号 ⇒ 本仓接口身份；判据用「另一个类实现同一接口」验证跨 bundle 认出，而不是看具体类型。
+- 变异 7 条：M4 缩进写错（8 空格写成 12）锚点失配、M7 连带 T945（null 载荷那条也用 Value），按实测修。最终 RED=7 GREEN=0 OTHER=0 ALL DISCRIMINATING。
+- 后台整份仍报 failed 但日志 done（sandbox probe.invalid:80），按日志判读。第 369 次：50 工程 7204/13/0（合计 7217），changed count 1（Dsh.Tools.Tests 939 → 944）。
