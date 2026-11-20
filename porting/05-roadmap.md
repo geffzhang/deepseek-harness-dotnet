@@ -52648,3 +52648,22 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 347 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6931/13/0**（逐行相加＝合计 6944），`changed count 1`（只 `Dsh.Tools.Tests` 649 → 671）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0（`C374` 仍 `gap`，decision 细化成「owner 层已落、事件编排留后」），`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：`C374` 剩编排层——前置是 `IChildProcessEvents` 完整事件抽象（须先证明在真实调用点自然）、`C371` 余下的 Job 对象 P/Invoke（`CreateJobObject`／`AssignProcessToJobObject` 一族）、runner 入口解析的 .NET 等价物。若不想碰事件面，可转 `C373` 那半（真 fs ＋ POSIX 权限位）或 `C375`（私有目录 ＋ 0600/wx 写脚本）——三者同族，都是「前面纯逻辑已落、就差真资源」。
+
+## §495 spawn 规格校验：三条规则的边界与顺序（第 348 次整份，2026-11-20）
+
+**选片**：继续在 `subprocess-local/src/spawn.ts` 里找纯逻辑。判重发现 `validateSubprocessSpec` 零命中——三条规则（graceMs 有界、已中止信号、argv[0] 非空）不碰进程、不碰文件系统，判据虽嵌在 `spawn.spec.ts` 的 `describe('spawnSubprocess')` 下，但调用的只是这个函数本身。这一片不新增差异条目（原生就属于 spawn 的既有语义）。
+
+**落码**：新建 `src/Dsh.Tools/SpawnSpecValidation.cs`（`SpawnSpecValidation` ＋ `SpawnSpecToValidate` ＋ `ISpawnAbortSignal` ＋ `SpawnSpecValidationException`），零新建工程。判据 `test/Dsh.Tools.Tests/SpawnSpecValidationTests.cs` **13 方法 / 19 用例**。变异 `porting/scripts/mut_spawn_spec_validation.py` **11 条 `ALL DISCRIMINATING`**、还原基线绿。
+
+**三条规则 ＋ 顺序**：① graceMs 必须正、有限、不超过 `MAX_TIMER_DELAY_MS = 2147483647`（Node `setTimeout` 的钳制边界：超过它会被静默钳成 1ms）；0／负数／NaN／±∞／MAX+1 全拒，恰好 MAX 与 1ms 收。② 已中止信号 ⇒ 稳定错误 `aborted before spawn: <reason>`；reason 走**受保护 Stringify**（字符串原样、null 用缺省、ToString 抛异常也不许逃出错误边界）。③ argv[0] 必须非空。三者顺序是契约：grace → aborted → argv。
+
+**三个关键判断**：
+- **符号常量不能只在判据里用符号常量断言**。M4（把 `MAX_TIMER_DELAY_MS` 改小 1）首版只红了我新加的「MAX+1」判据——但那个判据的消息文本写死了 2147483647 ⇒ 它也红；而「恰好 MAX」那条用的是符号常量、跟着一起变小 ⇒ 仍绿。补 `TheTimerCeilingIsPinnedToTheSetTimeoutLimit`（断言字面值 2147483647）才把常量本身钉死。**判据引用符号常量时，改常量会让判据跟着自洽——必须另有一条钉字面值**。
+- **reason 的 catch 是契约不是防御性冗余**。上游 `String(reason ?? 'aborted')` 放在 try/catch 里：调用方给的 reason 是任意对象，`Symbol.toPrimitive` 可以抛。M6（让 catch rethrow）被 T726 抓出——错误边界被击穿。
+- **两条假变异按实测删/改**：M9（argv 空数组改成空串）无落差，因为下一行 `IsNullOrEmpty` 照样拒；M7 首版 `Reason!.ToString()!` 在 null 时抛 NRE 被 catch 兜回 fallback ⇒ 空转，改成 `?.ToString() ?? "wrong"` 才造出落差。
+
+**四处 expected 按实测收窄/补连带**：M3（去掉 <=0）连带 T732（顺序判据的 grace=0 现在落到 aborted 分支）；M4 连带 T721（消息文本含常量）；M8（fallback 空串）连带 T726；M11/M12（把 argv/abort 早返回插到 grace 之前）连带一批原本测 grace/aborted 的判据。删 M9。
+
+**验收**：第 348 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6950/13/0**（逐行相加＝合计 6963），`changed count 1`（只 `Dsh.Tools.Tests` 671 → 690）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0；`02` render 幂等；零 `unsafe`、零新建工程。
+
+**下一步**：`spawn.ts` 里剩下的纯逻辑还有 `killGroup`（信号与 pid 边界）、`childEnv`（环境合并不含 `DSH_`）、`bindManagedProcess` 的状态机（部分已由 §494 的 owner 覆盖）。要真资源的仍是 `C373`／`C375`（真 fs ＋ POSIX 权限位）与 `C374` 编排层（真 IPC/事件面）。
