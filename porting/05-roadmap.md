@@ -52794,3 +52794,23 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 354 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7037/13/0**（逐行相加＝合计 7050），`changed count 1`（只 `Dsh.Tools.Tests` 765 → 777）；护栏 34/0/0、`slnx` 101；差异账 423 条不变（本片不新增差异号：这是补覆盖不是填缺口）；零 `unsafe`、零新建工程。
 
 **下一步**：`subprocess-local` 的纯逻辑面基本落完。剩下三条重路线：① `C374` 编排层（真 IPC ＋ `IChildProcessEvents`）；② `C371` 余下 Job 对象 P/Invoke（`CreateJobObject`／`AssignProcessToJobObject` —— Windows 上可真跑，不需 WSL）；③ `OutputTail` ＋ `OutputSpillState` 合成 `OutputCollector` 门面（前置是 `bindManagedProcess`，与 `C374` 同批）。②在 Windows 上是本机可验的真能力，建议优先。
+
+## §502 Windows Job 对象的三条真绑定（第 355 次整份，2026-11-20）
+
+**选片**：§489 的 `ProcessBindings.LoadDefault`／`ProbeCurrentTokenJobSupportDefault` 一直抛 `NotSupportedException`，`C374` 的 decision 把「`C371` 余下的 Job 对象 P/Invoke」列为前置。§499／§500 证明了「真资源可以真验」，而这一条的资源在 **Windows 本机**（不需 WSL）。
+
+**落码**：新建 `src/Dsh.Tools/WindowsJobObject.cs`（`WindowsJobObject.ProbeCurrentTokenJobSupport` ＋ `IWin32JobBindings` ＋ `Kernel32JobBindings` ＋ 三个 ABI 结构体 ＋ `WindowsJobObjectException`），并把 `WindowsJobProbe` 的两个默认实现接上真绑定。零新建工程。判据 `test/Dsh.Tools.Tests/WindowsJobObjectTests.cs` **8 方法 / 9 用例**（其中一条真跑）。变异 `porting/scripts/mut_windows_job_object.py` **8 条 `ALL DISCRIMINATING`**、还原基线绿。
+
+**核心语义**：① 探测是**三步**——建匿名 Job → 设 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` → 关句柄，**任一步失败都抛**。只建不设会报「支持」然后在真 spawn 时才失败，那时调用方已在等输出。② 设限额失败要**先关句柄再抛**——否则每次探测漏一个内核句柄。③ **先读 `GetLastError` 再关句柄**：`CloseHandle` 会覆写它。④ 无效句柄（0 与 -1）都算建失败。
+
+**⚠️ 一处真实 ABI bug（探针实测抓出）**：首版 `BasicLimitInformation` 把 `LimitFlags`／`ActiveProcessLimit` 之类写成 `long`，整个结构体胀到 **160** 字节，`SetInformationJobObject` 返回 **`ERROR_BAD_LENGTH`(24)**——那个错看起来像「这个 Job 不接受这个限额」，很容易被误读成「不支持」。正确布局是 `BASIC_LIMIT_INFORMATION`(64) ＋ `IO_COUNTERS`(48) ＋ 4×`nuint`(32) = **144**（与上游 `JOBOBJECT_EXTENDED_LIMIT_SIZE` 逐位一致）。布局由会抛的 `EnsureExtendedLimitLayout` 钉住，不是注释——与 §491 的 `EnsureProcessEntry32WLayout` 同形。
+
+**⚠️ 一处假实现的失真（变异逼出）**：M7（先关句柄再读错误码）首跑 GREEN。原因是我的 `FakeBindings.CloseHandle` 不改 `Error`，而**真 `CloseHandle` 会覆写 `GetLastError`**。让假实现照做（成功时把 `Error` 置 0）后 M7 才红。**假实现要比它的名字更像真的**——「它只是个 stub」不是借口，因为被仿冒的语义正好是被判的那条。
+
+**一处既有判据按实更新**：`WindowsJobProbeTests.AProbeWithoutSeamsReportsUnavailableInsteadOfThrowing` 原来断言「`LoadDefault`／`ProbeCurrentTokenJobSupportDefault` 都抛」，现在它们有真实现了。改成只钉两件事：① `Probe()` 整体仍返回 false（因为 `RunnerInvocation.ResolveDefault` 仍抛）；② 那个抛被 catch 兜住。「绑定已真落」由 `WindowsJobObjectTests` 单独钉，两条判据各自职责分明。
+
+**两处 expected 按实测补**：M5（信息类号写错）与 M6（长度写错）都连带 T807（真跑那条也会红——真调真失败）。
+
+**验收**：第 355 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7046/13/0**（逐行相加＝合计 7059），`changed count 1`（只 `Dsh.Tools.Tests` 777 → 786）；护栏 34/0/0、`slnx` 101；差异账 423 条不变，`C374` 仍 `gap` 但缺口从「Job 绑定 ＋ 事件面」缩到「**runner 入口 ＋ 事件面**」；零 `unsafe`、零新建工程。
+
+**下一步**：`C374` 现在只差两样——**私有 runner 入口的 .NET 等价物**（上游 `process.execPath` ＋ `import.meta.resolve('tsx/esm')`）与 **`IChildProcessEvents` 事件面**（20 余条判据都建在 `FakeChild extends EventEmitter` 上）。前者更小、也更靠近「真跑一次 Windows Job 容纳」这个目标；后者要先证明抽象在真实调用点自然。建议下一步先做 runner 入口。

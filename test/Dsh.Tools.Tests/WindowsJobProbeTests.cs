@@ -124,24 +124,30 @@ public sealed class WindowsJobProbeTests
     /// </summary>
     /// <remarks>
     /// <b>⚠️ 这条替代上游第 1 条判据（`uses the production dependency paths by default`）。</b>
-    /// 上游用 <c>vi.doMock</c> 替换模块导出，C# 无对应面；本仓的默认值整族都没有对等物
-    /// （见 <c>C371</c>／<c>C373</c> 记的 Node 运行时与 Win32 绑定）。于是把可观察面挪到
+    /// 上游用 <c>vi.doMock</c> 替换模块导出，C# 无对应面。于是把可观察面挪到
     /// **「默认路径走不通时行为是什么」**上：必须返回 false 而不是抛。
     /// <para>
-    /// 这是这个函数唯一的对外契约：上层问「能不能走快路径」，答「不能」。
+    /// <b>⚠️ §502 更新：Win32 Job 绑定已真落。</b> <c>ProcessBindings.LoadDefault</c> 与
+    /// <c>ProbeCurrentTokenJobSupportDefault</c> 现在走真的 kernel32（§502 的
+    /// <see cref="WindowsJobObject"/>），**不再抛**。所以本条只剩两件事要判：
+    /// ① <b>默认路径整体仍报不可用</b>——因为 <c>RunnerInvocation.ResolveDefault</c> 仍抛
+    /// （私有 runner 入口的 .NET 等价物属 <c>C374</c> 编排层，未落）；
+    /// ② <b>那个抛被 catch 兜住、不冒给调用方</b>。
+    /// </para>
+    /// <para>
+    /// <b>为什么不把「绑定已经真落」也钉在这里。</b> 那由 <c>WindowsJobObjectTests</c> 单独钉
+    /// （含一条真跑）。本条的职责只有「Probe 永不抛」这一条对外契约。
     /// </para>
     /// </remarks>
     [Fact]
     public void AProbeWithoutSeamsReportsUnavailableInsteadOfThrowing()
     {
-        // 不传任何缝 ⇒ 默认解析抛 ⇒ 必须被 catch 兜住。
+        // 不传任何缝 ⇒ 默认解析仍抛（runner 入口未落）⇒ 必须被 catch 兜住。
         Assert.False(WindowsJobProbe.Probe());
         Assert.False(WindowsJobProbe.Probe(null));
 
-        // 两个默认实现各自也都要抛（它们是「没有对等物」的诚实表达，不是静默返回假值）。
+        // runner 入口解析仍然「没有对等物」：抛是诚实表达，不是静默返回假值。
         Assert.Throws<NotSupportedException>(() => RunnerInvocation.ResolveDefault());
-        Assert.Throws<NotSupportedException>(() => ProcessBindings.LoadDefault());
-        Assert.Throws<NotSupportedException>(() => ProcessBindings.ProbeCurrentTokenJobSupportDefault(null));
 
         // 探可用性恒 false：本仓没有可探的入口，说 true 会让上层去调一个不存在的 runner。
         Assert.False(RunnerInvocation.IsAvailable(new RunnerInvocation("/anything", [])));

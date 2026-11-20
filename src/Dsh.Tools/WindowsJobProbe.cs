@@ -124,16 +124,14 @@ public static class ProcessBindings
     /// <summary>加载 Win32 进程绑定。</summary>
     /// <returns>永不返回。</returns>
     /// <exception cref="NotSupportedException">总是抛出。</exception>
-    public static object LoadDefault() =>
-        throw new NotSupportedException(
-            "subprocess-local: Win32 Job bindings are not ported (see C371)");
+    public static object LoadDefault() => Kernel32JobBindings.Shared;
 
     /// <summary>探当前 token 的 Job 支持。</summary>
     /// <param name="bindings">绑定对象。</param>
-    /// <exception cref="NotSupportedException">总是抛出。</exception>
+    /// <exception cref="WindowsJobObjectException">三步之一失败。</exception>
     public static void ProbeCurrentTokenJobSupportDefault(object? bindings) =>
-        throw new NotSupportedException(
-            "subprocess-local: Win32 Job support probing is not ported (see C371)");
+        WindowsJobObject.ProbeCurrentTokenJobSupport(
+            bindings as IWin32JobBindings ?? Kernel32JobBindings.Shared);
 }
 
 /// <summary>
