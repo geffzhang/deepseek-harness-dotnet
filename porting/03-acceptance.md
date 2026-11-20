@@ -1885,3 +1885,12 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **判据期望的自纠（逐字对照上游）**：首版把完整 tool step 的 `after(assistant)` 写成 true 是错的——上游 `classifies closed and open single-call steps` 明确 `after(assistant)=false`、`after(result)=true`；「中性节点闭合后」也应看 `after(result)` 而不是 `after(neutral)`（那个切永远不平衡）。用真 Session 探针打印 `seq/before/after/events` 定位，而不是猜测。
 - **变异**：9 条 `ALL DISCRIMINATING`（`porting/scripts/mut_tool_pairing_balance.py`）。M6（缓存长度回退不触发重建）GREEN ⇒ 确认本仓 surface 语义下不可达（防御分支保留，但删掉这条变异，不冒充判别性证据）；M10（不在表面不抛）用 `return false` 保持可编译，不用会触发 CS8629 的裸删。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 365 次整份 **50 工程 7175 通过 / 13 跳过 / 0 失败**（合计 7188），`changed count 1`（只 `Dsh.Tools.Tests` 908 → 915），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §516 every-occurrence 固定频率决议落位（2026-11-20）
+
+- **选片**：按 §510 盘点转 `schedule` 类目（6,066 行）。判重零命中、零测试工程、差异账无独立 schedule gap。上游 `schedule/schedule` 的 20 个 spec 里 `recurrence.spec.ts`（55 行）与 `domain.spec.ts` 的 `:359-370`、`domain-restart.spec.ts` 的 `:47` 都是 **纯逻辑**——`resolveEveryOccurrence` 的具体期望/property/持久化后重算，不需要真存储或时区数据库。`malformed-unit.spec.ts` 等要真文件系统，留后。
+- **落码**：`src/Dsh.Tools/EveryOccurrenceResolver.cs`（`Resolve(everySeconds, scheduledAtIso, acceptedAtMs)` + `RecurringOccurrence`）；判据 `test/Dsh.Tools.Tests/EveryOccurrenceResolverTests.cs` 9 条，变异 10 条 `ALL DISCRIMINATING`。
+- **核心语义**：① **不枚举错过的发生点**——`steps = floor((acceptedAt - target)/interval)` 是 O(1)，不随停机时长增长；② 单位一律毫秒、间隔是秒数 ×1000，乘法后必须仍是正整数安全整数；③ 决策时刻必须是四位年份范围内可表示的瞬间；④ 决策不能早于当前锚点；⑤ 算术结果必须落在 `[target, acceptedAt]`；⑥ 下一个点越出四位年份上界时**省略** `nextScheduledAt` 而非抛或夹断；⑦ 带偏移的 ISO 锚点规整成 UTC `...Z`。
+- **形状差**：上游 `ScheduleLogError.code = 'corrupt_schedule_log'` 是全包共用固定码，上游自己的判据用 `toThrow(/acceptedAt/)` 那样的子串 ⇒ 本仓错误用逐字 message、不伪造无区分度的 code。
+- **两条 GREEN 变异的处置**：M2/M3（去掉年份上下界）GREEN ⇒ 补 `RejectsAcceptedAtOutsideTheFourDigitYearRange` 后真红；M8（去掉 occurrence 算术守卫）GREEN 且确认**输入已由前四道门限住、该守卫在 bounded 输入下真不可达**（上游 `v8 ignore next -- bounded operands` 同款）⇒ 删变异、保留守卫代码，不冒充判别性证据。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 366 次整份 **50 工程 7184 通过 / 13 跳过 / 0 失败**（合计 7197），`changed count 1`（只 `Dsh.Tools.Tests` 915 → 924），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

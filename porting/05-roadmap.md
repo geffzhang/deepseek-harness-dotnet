@@ -53136,3 +53136,17 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 判据首版 6/7 红：`after(assistant)` 期望写成 true 是错的（上游明确 false）；闭合后的 `after(neutral)` 也不对（那个切永远不平衡，要看 `after(result)`）。写探针打印 `raw/surface/before/after/events` 定位——确认**实现一直是对的，错的是期望**。逐字对照上游 8 条 it 修正后全绿。
 - 变异 10→9 条：M6（缓存长度回退）GREEN 且本仓 surface 语义下不可达 ⇒ 删；M10（删 throw）撞 CS8629 ⇒ 改 `return false`。其余按实测补 expected（M1 红全 7 条、M8 红全 7 条）。最终 `RED=9 GREEN=0 OTHER=0 ALL DISCRIMINATING`。
 - 后台整份仍报 failed 但日志 `done`（sandbox probe.invalid:80），按日志判读。第 365 次：50 工程 7175/13/0（合计 7188），changed count 1（Dsh.Tools.Tests 908 → 915）。
+
+## §516 every-occurrence 固定频率决议（2026-11-20）
+
+- 按 §510 盘点转 `schedule` 类目第一片：落 `schedule/src/domain.ts` 的 `resolveEveryOccurrence`（40 行纯函数），9 条判据（上游 `recurrence.spec.ts` property ＋ `domain.spec.ts:359-370` 具体期望 ＋ `domain-restart.spec.ts:47` 持久化后重算）、10 条变异 `ALL DISCRIMINATING`。
+- `createEveryScheduleRecord`／`foldScheduleEvents` 依赖 `domain.ts`（1,896 行）大部，未落；`schedule` 其余 19 个 spec（约 6,000 行）多为服务编排/真存储/时区型，未落。
+- §510 盘点口径：`schedule` 从「未覆盖」变为「已建覆盖（仅 every-occurrence 决议纯逻辑）」，不是「每条判据都落了」。
+- 变异纪律再应用：GREEN 先问落差——年份边界 GREEN 补判据后红；occurrence 算术守卫真不可达 ⇒ 删变异留守卫。
+
+### §516 当日日记（2026-11-20）
+
+- 转 schedule 类目。判重零命中、无测试工程、差异账无独立 gap。从 20 个 spec 里挑出纯逻辑的 resolveEveryOccurrence（recurrence property + domain.spec:359-370 + domain-restart:47），不碰真存储/真时区那批。
+- 实现一次编译过；判据 8 条首版全绿。变异 11 条：M2/M3（年份上下界）GREEN ⇒ 补 RejectsAcceptedAtOutsideTheFourDigitYearRange 后真红；M8（occurrence 算术守卫）GREEN 且确认真不可达（前面四道门已限住输入，上游 v8 ignore next 同款）⇒ 删变异留守卫；M9 `if(false)` 撞 CS0162 ⇒ 改 `next < -1`。最终 RED=10 GREEN=0 OTHER=0 ALL DISCRIMINATING。
+- ISO 格式化用 DateTimeOffset.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'") 与 JS toISOString 对齐；带偏移锚点靠 DateTimeStyles.AdjustToUniversal 规整。
+- 后台整份仍报 failed 但日志 done（sandbox probe.invalid:80），按日志判读。第 366 次：50 工程 7184/13/0（合计 7197），changed count 1（Dsh.Tools.Tests 915 → 924）。
