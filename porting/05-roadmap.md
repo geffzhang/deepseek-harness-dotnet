@@ -53013,3 +53013,49 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：`src`／`test` **零改动**（`git diff --stat src/ test/` 为空）、零新增判据 ⇒ 读数与 §508 逐位相同（50 工程 7122/13/0，合计 7135），故不重跑全仓。差异账 423 条不变。`03-acceptance.md` 加一段覆盖映射。
 
 **下一步**：`subprocess` 包与 `subprocess-local` 包的可落面**已全部落地或已记账**。18 条 gap 全部是「需要新服务/新消费方」或「已接受的取舍」或「B0 时代形状差」。下一步该换包——或者做一次全仓范围的「哪些包的 spec 还没被本仓覆盖」盘点。
+
+## §510 全仓 spec 覆盖盘点：范围内 51.7% 的行已建覆盖（2026-11-20）
+
+**为什么做这一片**：§508／§509 之后，`subprocess` 与 `subprocess-local` 两个包的可落面已全部落地或已记账。继续逐个包啃已经没有方向感——缺一份「上游还有多少 spec 本仓一条判据都没有对应」的量化答案。本片只读、零代码。
+
+### 口径（三条，都可复算）
+
+1. **全部 spec**：`find packages -name '*.spec.ts'`（不含 `node_modules`）⇒ **1505 文件 / 465,794 行**。
+2. **范围外**：`00-reference.md` §1 明确「U 产品 UI 明确不做」，加上 `experimental`／`browser-use`／`computer-use`／`web`／`document` 这些未纳入批次的类目 ⇒ **598 文件 / 136,921 行**。
+3. **范围内**：**907 文件 / 328,873 行**（口径 1 减口径 2）。
+
+### 结论
+
+| 口径 | 文件 | 行数 |
+|---|---|---|
+| 已建覆盖（本仓有对应测试工程的类目） | **483 / 907 = 53.3%** | **170,185 / 328,873 = 51.7%** |
+| 未建覆盖 | 424 文件 | 158,688 行 |
+
+「已建覆盖」的 15 个类目：`core`／`session`／`util`／`guard`／`fs`／`subprocess`／`sandbox`／`llm`／`boot`／`sdk`／`acp`／`ptc-runtime`／`shell`／`jobs`／`test-support`——它们各自有对应的本仓测试工程（共 50 个，5,128 条 `[Fact]`/`[Theory]`）。
+
+### 未建覆盖的 31 个类目（按行数降序前 12）
+
+| 类目 | 文件 | 行数 | 说明 |
+|---|---:|---:|---|
+| `api` | 94 | 40,262 | **最大的单块**：`session-controller`(18,424) ＋ `gateway`(11,251) |
+| `subagent` | 43 | 22,071 | 子代理编排 |
+| `context` | 10 | 9,211 | `agent-instructions`(5,923 单文件) |
+| `typert` | 17 | 8,688 | 类型生成器 |
+| `session-query` | 11 | 6,454 | 会话查询 |
+| `schedule` | 19 | 6,066 | 调度 |
+| `compaction` | 13 | 6,015 | 上下文压缩 |
+| `credentials` | 16 | 4,737 | 凭据 |
+| `skill` | 8 | 4,701 | 技能 |
+| `host` | 17 | 4,601 | 宿主 |
+| `extensions` | 19 | 4,525 | 扩展 |
+| `terminal` | 7 | 3,938 | 真终端 |
+
+其余 19 个类目（`interaction`／`ssh`／`bundle`／`goal`／`mcp`／`workflow`／`lsp`／`attachment`／`spill`／`plan`／`workspace`／`deliverables`／`storage`／`feedback`／`preset`／`todo`／`settings`／`telemetry`／`identity`）合计 100,384 行。
+
+### 三条判断
+
+1. **51.7% 不是一个「完成度」**。它是「本仓建立了对应测试工程的类目所承载的 spec 行数占比」——一个类目「有测试工程」不等于「那个工程的每一条上游判据都落了」。本仓那 5,128 条判据里，还有相当一部分是自建的行为断言（`C375` 的状态机、`§507` 的事件编排都不在上游 spec 里）。
+2. **未覆盖的 31 个类目里，`api` 一块就占 40,262 行（25%）**。`session-controller` 与 `gateway` 是 B5 之后的产品面，不在 B0–B5 脊柱口径里（`00-reference.md` 的 58,405 行脊柱不含它们）。
+3. **继续啃的顺序建议**：`terminal`（3,938 行，且能与已落的 `subprocess-local` 那套接上——真终端是它唯一的缺口）、`compaction`（6,015 行，纯逻辑成分高）、`schedule`（6,066 行）。`api` 那一块要等 B5 之后的装配决策，不适合现在动。
+
+**验收**：`src`／`test` **零改动**（`git diff --stat src/ test/` 为空）、零新增判据 ⇒ 读数与 §509 逐位相同（50 工程 7122/13/0，合计 7135），故不重跑全仓。差异账 423 条不变。
