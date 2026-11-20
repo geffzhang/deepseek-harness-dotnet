@@ -52752,3 +52752,27 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 352 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7010/13/0**（逐行相加＝合计 7023），`changed count 1`（只 `Dsh.Tools.Tests` 728 → 750）；护栏 34/0/0、`slnx` 101；差异账 423 条不变但 `C375` 由 `gap` 转 **`resolved`**（21 gap／374 accepted／28 resolved），`02` render 幂等；零 `unsafe`、零新建工程、WSL 零残留。
 
 **下一步**：`C373` 现在只差它的真 fs 半边的具体落地——`IOutputSpillStore` 的真实现（`mkdtempSync` ＋ `openSync(file,'wx',0o600)` ＋ 写/关/删）可以直接复用本片的 `WslPosixFileSystem`，`privateSpillDir()` 的懒建与退出清理同族。这是下一个该收的 gap。
+
+## §500 落盘的真 POSIX 实现：闭合 `C373`（第 353 次整份，2026-11-20）
+
+**选片**：`C373` 的 decision 在 §493 就把剩余落点写死了（真 store ＋ `privateSpillDir()` 懒建与退出清理 ＋ `prepareManagedProcessBinding` 默认值）。§499 铺好的 `WslPosixFileSystem` 让这一片可以直接接上。
+
+**落码**：三个新文件、零新建工程。
+- `src/Dsh.Tools/WslOutputSpillStore.cs`：`IOutputSpillStore` 的真实现（`set -C` ＋ `>` 独占创建 ＋ `umask 077` 给 600、`>>` 追加、`rm -f` 删）
+- `src/Dsh.Tools/PrivateSpillDirectory.cs`：懒建（`Ensure`）＋ 退出清理（`rmdir` 非递归，非空自然失败）
+- `src/Dsh.Tools/ManagedProcessBindingPreparation.cs`：`spillDir ?? privateSpillDir()` 与缺省上报者（接 §498 的 stderr 行）
+
+判据 **15 用例**（7 条 store ＋ 8 条目录与绑定，全走真 WSL）；变异 **12 条 `ALL DISCRIMINATING`**。
+
+**一处如实记账的语义收窄**：`wsl.exe` 子进程无状态、无法长期持有描述符 ⇒ `handle` 在本实现里是**路径**、`Close` 是 no-op。上游「`closeSync` 失败就撤 `spillPath`」这个故障模式在此**不存在**——它变成「每次 `Write` 都可能失败」，而失败走 `Discard`，后果相同（撤路径＋删文件）。**不是降低标准，是把同一个故障面挪到更早的观测点**；这条写进类注释与差异账，不假装完整。
+
+**三处关键判断**：
+- **`rmdir` 而不是 `rm -rf`**。上游注释写明：从没落过盘的目录是空的、删它安全；装着已完成落盘文件的目录**要留着**（内容还在被外部读）。`rmdir` 对非空目录失败，正好是想要的语义。M8 把 `rmdir` 换成 `rm -rf` ⇒ T789 红（它断言有文件的目录必须留着）。
+- **字节经 base64 送进 sh**。落盘内容可能有 NUL 与换行，直接塞环境变量会被截断 ⇒ `printf '%s' "$B64" | base64 -d >> path`。判据 `WritesAppendInOrderIncludingNulAndNewlines` 喂 `"first\nsecond\u0000third"` 逐字节核对。
+- **懒建只建一次**。同一个进程里所有 spawn 共用一个目录（上游那个模块级 `defaultSpillDir`）；每次 spawn 新建既浪费又让退出清理管不全。M7 改成每次新建 ⇒ T788 红。
+
+**三处 expected 按实测修**：M6（开失败不报原因）连带 T781（它也断言 `IsType<IOException>(failure)`）；M11 首版去掉 `??` 后三元表达式推断不出委托类型（CS8917）⇒ 加 `(Action<Exception, string>)` 显式转换；M12 直接删写 stderr 那句。
+
+**验收**：第 353 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7025/13/0**（逐行相加＝合计 7038），`changed count 1`（只 `Dsh.Tools.Tests` 750 → 765）；护栏 34/0/0、`slnx` 101；差异账 423 条不变但 `C373` 由 `gap` 转 **`resolved`**（20 gap／374 accepted／29 resolved），`02` render 幂等；零 `unsafe`、零新建工程、WSL 零残留。
+
+**下一步**：`subprocess-local` 的 gap 只剩 20 条，其中最重的是 `C374` 的编排层（真 IPC ＋ 事件面）与 `C371` 余下的 Job 对象 P/Invoke。另有一条独立路线：把 `OutputTail` ＋ `OutputSpillState` 合成 `OutputCollector` 门面，前置正是 `bindManagedProcess` 的编排（`C374`），所以它与 `C374` 同批更合理。

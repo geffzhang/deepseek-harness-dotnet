@@ -151,6 +151,23 @@ public sealed class WslPosixFileSystem : IPosixFileSystem
     /// </remarks>
     internal string RunForTest(string script) => RunScript(script, []);
 
+    /// <summary>
+    /// 跑一段 sh 脚本并把参数经环境变量送进去（本程序集内的通用通道）。
+    /// </summary>
+    /// <param name="script">sh 脚本。</param>
+    /// <param name="environment">要透传的 <c>DSH_ARG_*</c> 变量。</param>
+    /// <param name="checkExit">非零退出是否抛。</param>
+    /// <returns>stdout。</returns>
+    /// <remarks>
+    /// <b>⚠️ 参数必须走环境变量而不是拼进脚本串。</b> 落盘文件里可能有 NUL、换行、引号；
+    /// 拼进 <c>sh -c</c> 就要再做一次 shell 转义，那是「转义错一层就写坏文件」的经典坑。
+    /// </remarks>
+    internal string RunWithEnvironment(
+        string script,
+        (string Name, string Value)[] environment,
+        bool checkExit = false)
+        => RunScript(script, environment, checkExit);
+
     /// <summary>把 Windows 盘符路径转成 WSL 视角（只对 <c>X:\...</c> 形式生效）。</summary>
     private static string ToWslPath(string path)
     {
