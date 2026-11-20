@@ -52776,3 +52776,21 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 353 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7025/13/0**（逐行相加＝合计 7038），`changed count 1`（只 `Dsh.Tools.Tests` 750 → 765）；护栏 34/0/0、`slnx` 101；差异账 423 条不变但 `C373` 由 `gap` 转 **`resolved`**（20 gap／374 accepted／29 resolved），`02` render 幂等；零 `unsafe`、零新建工程、WSL 零残留。
 
 **下一步**：`subprocess-local` 的 gap 只剩 20 条，其中最重的是 `C374` 的编排层（真 IPC ＋ 事件面）与 `C371` 余下的 Job 对象 P/Invoke。另有一条独立路线：把 `OutputTail` ＋ `OutputSpillState` 合成 `OutputCollector` 门面，前置正是 `bindManagedProcess` 的编排（`C374`），所以它与 `C374` 同批更合理。
+
+## §501 Linux execve 的决策半边（第 354 次整份，2026-11-20）
+
+**选片**：`linux-execve.ts` 的三条判据全被 `describe.skipIf(process.platform !== 'linux')` 挡在 Linux 上，但被判的**决策**（清哪些 fd、什么时候放弃、errno 折成什么形状）与平台无关——真正需要 Linux 的只是那两个 libc 符号。把 `fcntl`／`execve`／`errno` 做成注入缝，这一段就零平台依赖。
+
+**落码**：新建 `src/Dsh.Tools/LinuxExecveBinding.cs`（`LinuxExecveBinding.Execute`／`NodeError` ＋ `LinuxExecveSeams` ＋ `LinuxExecveException`），零新建工程。判据 `test/Dsh.Tools.Tests/LinuxExecveBindingTests.cs` **9 方法 / 12 用例**。变异 `porting/scripts/mut_linux_execve.py` **12 条 `ALL DISCRIMINATING`**、还原基线绿。
+
+**核心语义**：① **逐 fd 读标志再按需清 `FD_CLOEXEC`**——`execve` 成功会替换进程映像，标了 cloexec 的描述符会被内核关掉；标准三件套与可选的 fd 7 必须活到新映像里。漏掉一个的表现是「子进程的输出忽然没了」而**没有任何报错**。② 标志为 0 就不改、只清那一位其余原样保留。③ **读标志失败与清标志失败都绝不调 `execve`**——清不掉就意味着那条流注定丢失，而替换映像不可撤销，宁可当场抛错。④ argv 与 envp 各补结尾 null、env 折成 `key=value`。⑤ **errno 取负**成 libuv 约定的码（`ENOENT` ⇒ `-2`），认不出的给 `UNKNOWN` **不猜**（猜错会把一个真实故障标成另一个故障的码）。
+
+**一处坑（写判据时自抓）**：首版 `Recorder` 的标志表漏了 fd 7，于是 `control: true` 那例的 `fcntl` 序列少一趟、逐位对不上。上游那个夹具写的是 `[1, 0, 5][fd]` ⇒ fd 7 落到 `undefined` 而不是「有 cloexec」，本仓必须显式给 `[7] = 1`。**夹具的默认值也是判据的一部分。**
+
+**一处编译坑**：`Assert.Equal(["tool", "literal arg", null], call.Argv)` 对 `string?[]` 报 `CS8631`（可空性与 `IEquatable` 约束不匹配）⇒ 改成逐位 `Assert.Equal(index)` ＋ `Assert.Null`。
+
+**四处 expected 按实测修**：M1（不清 cloexec）不红 T798（它只断言「不碰 fd 7」）⇒ 换成 T799/T800；M4（flags==0 也清）连带 T795；M5（`|` 而非 `&~`）连带 T795/T800；M10（errno 不取负）连带 T802。
+
+**验收**：第 354 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7037/13/0**（逐行相加＝合计 7050），`changed count 1`（只 `Dsh.Tools.Tests` 765 → 777）；护栏 34/0/0、`slnx` 101；差异账 423 条不变（本片不新增差异号：这是补覆盖不是填缺口）；零 `unsafe`、零新建工程。
+
+**下一步**：`subprocess-local` 的纯逻辑面基本落完。剩下三条重路线：① `C374` 编排层（真 IPC ＋ `IChildProcessEvents`）；② `C371` 余下 Job 对象 P/Invoke（`CreateJobObject`／`AssignProcessToJobObject` —— Windows 上可真跑，不需 WSL）；③ `OutputTail` ＋ `OutputSpillState` 合成 `OutputCollector` 门面（前置是 `bindManagedProcess`，与 `C374` 同批）。②在 Windows 上是本机可验的真能力，建议优先。
