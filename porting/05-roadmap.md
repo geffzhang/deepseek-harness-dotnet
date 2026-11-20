@@ -52814,3 +52814,25 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 355 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7046/13/0**（逐行相加＝合计 7059），`changed count 1`（只 `Dsh.Tools.Tests` 777 → 786）；护栏 34/0/0、`slnx` 101；差异账 423 条不变，`C374` 仍 `gap` 但缺口从「Job 绑定 ＋ 事件面」缩到「**runner 入口 ＋ 事件面**」；零 `unsafe`、零新建工程。
 
 **下一步**：`C374` 现在只差两样——**私有 runner 入口的 .NET 等价物**（上游 `process.execPath` ＋ `import.meta.resolve('tsx/esm')`）与 **`IChildProcessEvents` 事件面**（20 余条判据都建在 `FakeChild extends EventEmitter` 上）。前者更小、也更靠近「真跑一次 Windows Job 容纳」这个目标；后者要先证明抽象在真实调用点自然。建议下一步先做 runner 入口。
+
+## §503 私有 runner 的父侧启动事实（第 356 次整份，2026-11-20）
+
+**选片**：§502 把 `C374` 的缺口缩到「runner 入口 ＋ 事件面」。入口解析里真正需要 Node 的只有 `process.execPath` 与 `import.meta.resolve('tsx/esm')` 这一句，**它周围**全是纯逻辑：环境怎么造、选择器怎么消费、目标 argv 怎么切、stdio 数组怎么排、一条调用可不可用。本片把这一圈全落。
+
+**落码**：新建 `src/Dsh.Tools/RunnerLaunch.cs`（`ConsumeSelection`／`ParseTargetArgv`／`BuildEnvironment`／`BuildStdio`／`InvocationAvailable`／`IsAbsolute` ＋ `RunnerStdioSpec` ＋ `IRunnerPathProbe`），零新建工程。判据 `test/Dsh.Tools.Tests/RunnerLaunchTests.cs` **25 方法 / 37 用例**。变异 `porting/scripts/mut_runner_launch.py` **19 条 `ALL DISCRIMINATING`**、还原基线绿。
+
+**五个核心语义**：① **选择器的「读」与「删」是一件事**——目标进程继承这份环境，留着选择器会让它自己以为是 runner。② **目标 argv 要求分隔符在<u>首位</u>**，不是「找到第一个 `--`」——后者会让一个以 `--` 开头的目标程序被当成分隔符吃掉。③ **必须剔 `NODE_*` 与 `TSX_*`**：环境里的 `NODE_OPTIONS` 会被 runner「再执行一遍」（它也是 Node 进程），一个用户塞进去的 `--require` 钩子会在 runner 里跑起来，而 runner 正要还原目标状态——**这是一条权限边界，不是洁癖**。剔除按**大写前缀且带下划线**判（`NODE` 与 `NODEX_FOO` 都该活着）。④ **只有源码入口（`.ts`）才补 `TSX_TSCONFIG_PATH`**，且环境里的同名项要**先被剔除再补**（否则一个 ambient 值会冒充源码形态的配置）。⑤ **stdio 两条分支形状完全不同**：直接启动最多补齐到 fd 7 再放 `overlapped`；ipc 前三槽全 `ignore` ＋ fd 3 是 `ipc` ＋ 目标三条流搬到 fd 4–6 且 `inherit` 映射成**描述符 1／2**（不是字符串 `"inherit"`）。少一格或错一格，目标就少一条流——**而那不会有任何报错**。
+
+**一处判据自纠**：首版把 `PipeAll` 的 `Stderr` 设成 `Inherit` 却在期望里写 `"pipe"`，两条 stdio 判据当场红。上游那张表里 `stderr: 'inherit'` 映射的正是 `2`。**期望值只能从上游的行为表抄，不能凭「看起来应该」写。**
+
+**一处编译坑**：`[InlineData(new string[]{...})]` 不能当特性实参（CS0182）⇒ 把那条 Theory 拆成三个独立 `[Fact]`。
+
+**七处 expected 按实测收窄/补**：M4（不要求至少一段）在空 argv 上抛的是 `ArgumentOutOfRangeException` 而非 `ArgumentException` ⇒ T817 不红；M5（不剔控制前缀）与 M10（源码入口不补 tsconfig）都连带 T823（它也断言 ambient `TSX_TSCONFIG_PATH` 被剔）；M14/M15 连带三条 ipc 形状判据；M16（无条件追 `overlapped`）不红 T829（它只断言「带控制时有」）；M18（异常往上冒）连带 T832。
+
+**验收**：第 356 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7083/13/0**（逐行相加＝合计 7096），`changed count 1`（只 `Dsh.Tools.Tests` 786 → 823）；护栏 34/0/0、`slnx` 101；差异账 423 条不变，`C374` 仍 `gap` 但缺口缩到「**入口解析的运行时等价物** ＋ 事件面」——**纯逻辑部分已全部落完**；零 `unsafe`、零新建工程。
+
+**下一步**：`C374` 的纯逻辑已经见底。剩下两样都不是「再读一遍源码就能落」的：
+- **入口解析**要 `process.execPath` 与 `import.meta.resolve` 的等价物——那要么引 Node 运行时（本仓没有），要么改成「由装配层传入」（那就变成 `C374` 的装配决策，而不是移植）。
+- **事件面**要把 `ChildProcess` 的 `message`／`spawn`／`error`／`exit`／`disconnect` 抽象成接口，且**先证明它在真实调用点自然**（§494 的 `IWindowsJobRunner` 就是那种证明的样板：三成员、窄面、真实存在的属性）。
+
+建议下一步换族：`subprocess-local` 的库面已经接近见底，`C374` 剩下的两块都需要架构决策而非照抄。可以转向其他包的 gap（`C315` 的 `workingDirectory` 服务、`N016` 的 SDK 七个 handler），或做一次只读的账本时效收口（21 条 gap 已积了几片没复核）。
