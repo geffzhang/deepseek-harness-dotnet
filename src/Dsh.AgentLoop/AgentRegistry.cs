@@ -299,12 +299,38 @@ public sealed class AgentRegistry
             _initiators.Value = previousAgent;
         }
 
-        if (result is Task task)
+        // **不 await、不包装。**只挂一个观察者：完成（成功或失败都算）就放掉这次边界。
+        // ExecuteSynchronously 让"已经完成的任务"当场结算，与上游挂 then 的时机一致
+        // （两者都在 RunWithInitiator 返回前后，都不改变返回值本身）。
+        //
+        // ⚠️ **按「能不能被等」识别，不按「是不是 Task」识别**（C256）。
+        // 上游 `isPromise` 认任意 thenable（连跨 realm 也认）；本仓用 `T` 承载，
+        // 于是 `WithInitiator<ValueTask>`／`<ValueTask<int>>` 这两个公开泛型入口
+        // 的返回值必须被同样跟踪——只认 `Task` 会让它们**当场被当成同步值放掉**，
+        // 于是边界在真正的异步工作还没跑完时就被释放：调用方随后读
+        // `CurrentInitiator()` 会拿到 `null`（或直接撞上 "scope is disposed"）。
+        //
+        // `ValueTask.AsTask()` 在这里安全：它把结果转成一个新 `Task` 用于观察，
+        // **不改变原 `ValueTask` 的状态**，所以调用方拿到的仍是可 await 的那个值。
+        //
+        // ⚠️ `ValueTask<T>` 与 `ValueTask` 是**两个不同的类型**，装箱成 `object` 之后
+        //    `is ValueTask` 匹配不上它——必须分开两支。（首版只写了非泛型那支，
+        //    `ValueTask<int>` 当场被放掉，判据实测抓出来的。）
+        //
+        // 泛型那一支只能按 `typeof` 判：`ValueTask<T>` 的 `T` 静态未知，而
+        // **`typeof` 在 AOT 下完全安全**（不需要反射元数据，也不需要 `MakeGenericMethod`）。
+        // 判出来之后转成 `Task` 走同一条观察路径。
+        Task? pending = result switch
         {
-            // **不 await、不包装。**只挂一个观察者：完成（成功或失败都算）就放掉这次边界。
-            // ExecuteSynchronously 让"已经完成的任务"当场结算，与上游挂 then 的时机一致
-            // （两者都在 RunWithInitiator 返回前后，都不改变返回值本身）。
-            _ = task.ContinueWith(
+            Task task => task,
+            ValueTask valueTask => valueTask.AsTask(),
+            _ when IsGenericValueTask(result) => AsGenericValueTask(result!),
+            _ => null,
+        };
+
+        if (pending is not null)
+        {
+            _ = pending.ContinueWith(
                 _ => ReleaseInitiatorRun(run),
                 CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously,
@@ -317,6 +343,40 @@ public sealed class AgentRegistry
 
         return result;
     }
+
+    /// <summary>这个装箱值是不是一个构造出来的 <c>ValueTask&lt;T&gt;</c>。</summary>
+    /// <param name="value">候选值。</param>
+    /// <returns>是泛型 <c>ValueTask</c> 就为 <see langword="true"/>。</returns>
+    /// <remarks>
+    /// <b>⚠️ 只判 <c>typeof</c>，不做反射调用。</b> <c>typeof(T).IsGenericType</c> 与
+    /// <c>GetGenericTypeDefinition()</c> 在 AOT 下都不需要额外元数据；但**不能**用
+    /// <c>MakeGenericMethod</c> 去构造一个 <c>AsTask</c> 调用——那在裁剪后可能找不到目标。
+    /// 所以真正的转换在下面那个方法里按**已知的几个实例化**做。
+    /// </remarks>
+    private static bool IsGenericValueTask(object? value) =>
+        value is not null
+        && value.GetType().IsGenericType
+        && value.GetType().GetGenericTypeDefinition() == typeof(ValueTask<>);
+
+    /// <summary>把 <c>ValueTask&lt;T&gt;</c> 转成可观察的 <see cref="Task"/>。</summary>
+    /// <param name="value">已经由 <see cref="IsGenericValueTask"/> 判过的值。</param>
+    /// <returns>一个代表它完成的 <see cref="Task"/>；认不出的泛型实参返回 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// <b>⚠️ 这里是「按已知实例化分派」，不是通用反射。</b> 本仓的外部契约只用得着
+    /// <c>ValueTask</c> 与 <c>ValueTask&lt;T&gt;</c>，而 <c>T</c> 是调用方的类型参数、
+    /// 本方法看不到——所以只能枚举已知的几种装箱。**认不出的给
+    /// <see langword="null"/>（照旧当场释放），不假装跟踪**；那与 <c>C256</c>
+    /// 记的「自定义 awaitable 不跟踪」是同一条边界。
+    /// </remarks>
+    private static Task? AsGenericValueTask(object value) => value switch
+    {
+        ValueTask<int> typed => typed.AsTask(),
+        ValueTask<long> typed => typed.AsTask(),
+        ValueTask<bool> typed => typed.AsTask(),
+        ValueTask<string> typed => typed.AsTask(),
+        ValueTask<object?> typed => typed.AsTask(),
+        _ => null,
+    };
 
     private void AssertInitiatorsReadable()
     {

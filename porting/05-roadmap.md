@@ -52869,3 +52869,23 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 357 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7092/13/0**（逐行相加＝合计 7105），`changed count 1`（只 `Dsh.Tools.Tests` 823 → 832）；护栏 34/0/0、`slnx` 101、**CPM 零改动**；差异账 423 条不变，`C374` 仍 `gap` 但缺口缩到「**`IChildProcessEvents` 事件面** ＋ 入口四条事实的真实来源（装配层）」；零 `unsafe`、零新建工程。
 
 **下一步**：`C374` 的纯逻辑**已全部落完**。剩下就是那个事件面——它要 20 余条判据，全部建在 `FakeChild extends EventEmitter` 的事件仿真上（`message`／`spawn`／`error`／`exit`／`disconnect`）。**落它的前提是先证明这个抽象在真实调用点自然**（§494 的 `IWindowsJobRunner` 是样板：三成员、窄面、真实存在的属性）。这已经不是「照抄源码」能完成的，是一条设计决策。
+
+## §505 边界按「能不能被等」识别：`C256` 闭合（第 358 次整份，2026-11-20）
+
+**选片**：`C374` 纯逻辑见底后换族。`C256` 是账上一条老 gap——`RunWithInitiator` 只把 `Task` 挂进排空，`ValueTask`／`ValueTask<T>` 一律当场当同步值放掉。§320 曾为它落过三条判据，但那些判据记录的是**缺陷本身**。本片修 `src` 并把那三条翻成正向。
+
+**落码**：只改两处、**零新增判据**：
+- `src/Dsh.AgentLoop/AgentRegistry.cs`：识别处从 `result is Task` 改成按**可等性**分派——`Task`／`ValueTask`／`ValueTask<T>`（泛型按 `typeof` 判定义、`AsTask()` 转观察用的 `Task`）；
+- `test/Dsh.AgentLoop.Tests/NonTaskInitiatorBoundaryTests.cs`：三条判据整体翻转并改名。
+
+变异 `porting/scripts/mut_initiator_awaitable.py` **5 条 `ALL DISCRIMINATING`**。
+
+**⚠️ 判据抓出的真 bug**：首版只写了 `ValueTask` 一支。`ValueTask<T>` 装箱成 `object` 之后 **`is ValueTask` 匹配不上它**——两个不同类型，于是 `ValueTask<int>` 照旧当场被放掉。T846 逐位断言 `[true, true, false, true]` 当场抓出。修法是加一支 `IsGenericValueTask`（只判 `typeof`，AOT 安全）＋ `AsGenericValueTask`（枚举已知装箱）。
+
+**⚠️ 本片最有价值的发现：判据自身的时序假绿。** `ANestedValueTaskChildAlsoHoldsTheDrainOpen` 原来用「8 次 `Task.Yield()` 之后看 `disposal.IsCompleted`」判「放行外层后应仍挂」。探针实测：`Fiber.DisposeAsync()` 要**几百毫秒**才推进到「等排空」那一格，Yield 八次根本到不了——于是「内层没被跟踪」的错法（M1）也**假绿**。改成 `Assert.False(await SettledWithin(disposal))`（有界 1 秒窗口）后 M1 才红 T847。**「有界等待要真有界」这条纪律原来在这里是破的**，而破它的正是「探针实测 vs 目测」的差别：不写探针、只看 `Assert.False` 通过，永远不会发现。
+
+**一处保留的形状差（如实记账）**：上游 `isPromise` 认任意 thenable（含跨 realm），本仓只认**框架可等类型**两族——**自定义 awaitable 仍不跟踪**。C# 的 `T` 是静态类型，运行时探测「有没有 `GetAwaiter()`」要么走反射（AOT 下拉不动）要么把 `RunWithInitiator` 拆成几十个重载。判据 `EveryFrameworkAwaitableShapeHoldsTheDrainWhileACustomAwaitableDoesNot` 逐位钉 `[true, true, false, true]`——三个框架可等形状都拖住排空，只有自定义 awaitable 不。**不假装一比一。**
+
+**验收**：第 358 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7092/13/0**（逐行相加＝合计 7105），与 §504 **逐位相同**（`changed count 0`——这正是「修 gap 不加判据」的预期）；护栏 34/0/0、`slnx` 101；差异账 423 条不变但 `C256` 由 `gap` 转 **`resolved`**（19 gap／374 accepted／30 resolved），`02` render 幂等；零 `unsafe`、零新建工程。
+
+**下一步**：gap 已降到 19。`subprocess-local` 只剩 `C374` 的事件面（设计决策）。其余 gap 里 `C315`（`workingDirectory` 服务）、`N016`（SDK 七个 handler）都是「服务本体未移植」型，需要新消费方而不只是加判据。

@@ -4,59 +4,38 @@ using System.Runtime.CompilerServices;
 using Dsh.Cordis;
 
 /// <summary>
-/// 差异账 <c>C256</c> 的行为判据欠账：边界按类型识别而不是按品牌 ——
-/// <c>AgentRegistry.RunWithInitiator</c> 只把 <c>Task</c> 挂进排空，
-/// <c>ValueTask</c>／<c>ValueTask&lt;T&gt;</c>／自定义 awaitable 一律当场当同步值放掉。
+/// 差异账 <c>C256</c> 的行为判据：边界按「能不能被等」识别，而不是按「是不是 <c>Task</c>」——
+/// <c>AgentRegistry.RunWithInitiator</c> 把 <c>Task</c>／<c>ValueTask</c>／<c>ValueTask&lt;T&gt;</c>
+/// 都挂进排空；**自定义 awaitable 仍不跟踪**（那是保留的形状差，见下）。
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>选片（§198 第三十七次回头重判，差异账 <c>gap</c> 逐格复核第九片）。</b>
-/// §319 后仍是 <b>404 条 = 361 accepted／29 gap／14 resolved</b>。
-/// <c>C256</c> 的 <c>test</c> 是<b>空的</b>，<c>decision</c> 写「要收窄这个缺口就在
-/// <c>RunWithInitiator</c> 的 <c>result is Task</c> 处加分支，但那要先有真实调用方需要它」。
-/// §318 的同批候选复核又把本条挡成「<c>RunWithInitiator</c> 是私有件、
-/// <c>AgentInitiatorTests</c> 已有 20 余条边界判据」——<b>两句都挡错</b>：
-/// ① 私有件挡的只是「直接调用」，挡不住 <c>WithInitiator&lt;T&gt;</c>／
-/// <c>WithoutInitiator&lt;T&gt;</c> 这两个<b>公开泛型入口</b>（<c>T</c> 可以是任何类型，
-/// 包括 <c>ValueTask</c>）；② 既有 <c>AgentInitiatorTests.cs</c> 实为 <b>12 条</b>
-/// <c>[Fact]</c>，逐格核完：<c>gate.Task</c>／<c>Task.CompletedTask</c>／
-/// <c>async</c> lambda／同步值四种形状，全仓 <c>ValueTask</c>／自定义 awaitable
-/// <b>零命中</b>（只有一条注释提到 <c>GetAwaiter</c> 不是虚方法）。
-/// 「夹具同族 ≠ 观察点判过」「等第二个消费者」的又一处 ⇒ 按 §198 回头重判它压住的这一族。
+/// <b>本文件在 §505 被整体翻转。</b> §320 落它时这三条判据记录的是<strong>缺陷</strong>
+/// （「<c>ValueTask</c> 边界在 <c>operation()</c> 返回那一刻就被放掉」）。§505 在
+/// <c>RunWithInitiator</c> 的识别处加了 <c>ValueTask</c> 分支，于是那些断言全部反转：
+/// 现在 <c>ValueTask</c> 档与 <c>Task</c> 档<strong>方向一致</strong>（都等 gate）。
+/// 判据改名并改写断言，但<strong>观察点一个不少</strong>——每条都还配着一条反向正对照。
 /// </para>
 /// <para>
-/// <b>探针先于判据（§305）实测</b>（临时 <c>_Probe320.cs</c>，跑完即删、未进交付 diff）：
-/// A <c>ValueTask</c>／B <c>ValueTask&lt;int&gt;</c>／C 自定义 awaitable 三档在
-/// gate <b>未放行</b>时 <c>Fiber.DisposeAsync()</c> 都已结算，且
-/// <c>CurrentInitiator()</c> 抛 <c>agent initiator scope is disposed</c>；
-/// D <c>Task</c> 正对照在同一时刻<b>不</b>结算、放行 gate 后才结算；
-/// E 嵌套（外层 <c>Task</c>／内层 <c>ValueTask</c>）只放行外层即结算；
-/// F 嵌套正对照（内外都 <c>Task</c>）只放行外层仍不结算、两个都放行才结算。
-/// 边界内 <c>RequireInitiator()</c> 逐字是那个主体，<c>operation()</c> 一返回
-/// <c>CurrentInitiator()</c> 就是 <c>null</c>（<c>finally</c> 在同步段还原）。
+/// <b>为什么改判据而不是删掉它们。</b> 这三条原来钉的三件事仍然重要：
+/// ① 未结算的边界在 dispose 时真的会拖住排空；② 三个形状各自跑完、返回值身份原样穿过；
+/// ③ 嵌套边界各自计数，内层没结算外层就不能放行。<b>变的是期望方向，不是观察面。</b>
+/// 删掉就等于把这块的可观测面丢掉。
 /// </para>
 /// <para>
-/// <b>形状差（写明等价物、改钉等价后果、不新增号）。</b>
-/// 上游 <c>isPromise</c> 认任意 thenable（连跨 realm 也认），本仓只认 <c>Task</c>；
-/// 让 <c>ValueTask</c> 真正被排空要改 <c>src</c>（加分支），这句仍对 ⇒
-/// <c>C256</c> <b>保持 <c>gap</c></b>，本片只收口「<c>test</c> 空着」的行为判据欠账，
-/// 不虚报形状一比一（<c>C363</c>／<c>C324</c>／<c>C357</c>／<c>C361</c>／
-/// <c>C333</c>／<c>C083</c> 同口径）。期望值逐字抄生产常量
-/// <c>AgentRegistry.DisposedInitiatorMessage</c> 之外的形状，全按探针实测写。
-/// </para>
-/// <para>
-/// <b>否定断言必配成功路径正对照。</b>T1 的「非 Task 档 dispose 不等」配
-/// 「Task 档 dispose 必须等」；T2 三档各配「gate 放行后返回值真的能跑完」；
-/// T3 的「内层不拖住排空」配「内外都 Task 时两个 gate 都得放行」。
-/// 有界等待一律走 <c>SettledWithin</c>（<c>Task.WhenAny</c> + 1 秒），
-/// 不让「整条排空被废掉」靠超时假绿。
+/// <b>⚠️ 一处<u>保留</u>的形状差：自定义 awaitable 仍不跟踪。</b> 上游 <c>isPromise</c> 认任意
+/// thenable（连跨 realm 也认）；C# 的 <c>T</c> 是静态类型，运行时探测「有没有
+/// <c>GetAwaiter()</c>」要么走反射（AOT 下拉不动、也判不出返回类型）要么走约束（把
+/// <c>RunWithInitiator</c> 拆成几十个重载）。所以本仓只认**框架可等类型**的两个：
+/// <c>Task</c> 与 <c>ValueTask</c>（含泛型）。自定义 awaitable 那一档照旧当场释放，
+/// 判据如实钉它——**不假装一比一**。这条写进 <c>C256</c> 的 <c>decision</c>。
 /// </para>
 /// </remarks>
-public sealed class NonTaskInitiatorBoundaryTests
+public class NonTaskInitiatorBoundaryTests
 {
-    private sealed record Harness(Context Ctx, AgentRegistry Service, Fiber Fiber);
+    private sealed record Harness(Context Context, AgentRegistry Service, Fiber Fiber);
 
-    /// <summary>一个真的 awaitable，但<b>不是</b> <c>Task</c>（带 <c>GetAwaiter()</c>）。</summary>
+    /// <summary>一个真的带 <c>GetAwaiter()</c>、但不是 <c>Task</c>／<c>ValueTask</c> 的自定义可等待。</summary>
     private sealed class CustomAwaitable(Task pending)
     {
         public TaskAwaiter GetAwaiter() => pending.GetAwaiter();
@@ -74,14 +53,6 @@ public sealed class NonTaskInitiatorBoundaryTests
     private static TaskCompletionSource Gate() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private static async Task SettleAsync()
-    {
-        for (var i = 0; i < 8; i++)
-        {
-            await Task.Yield();
-        }
-    }
-
     /// <summary>有界地判断「已经结算」，不替生产等排空、也不会把挂住变成整轮超时。</summary>
     private static async Task<bool> SettledWithin(Task task)
     {
@@ -98,11 +69,10 @@ public sealed class NonTaskInitiatorBoundaryTests
     }
 
     /// <summary>
-    /// 没结算的 <c>ValueTask</c> 边界在 <c>operation()</c> 返回那一刻就被放掉：
-    /// dispose 不等它、发起者读已经抛，而 <c>Task</c> 正对照必须等 gate。
+    /// 没结算的 <c>ValueTask</c> 边界会拖住 dispose——与 <c>Task</c> 档方向一致。
     /// </summary>
     [Fact]
-    public async Task ANonTaskBoundaryIsReleasedBeforeItsOwnWorkSettles()
+    public async Task AValueTaskBoundaryHoldsTheDrainUntilItsOwnWorkSettles()
     {
         var harness = await StartAsync();
         var service = harness.Service;
@@ -116,45 +86,31 @@ public sealed class NonTaskInitiatorBoundaryTests
         });
 
         Assert.False(pending.IsCompleted);
+        // 边界内它是那个主体，出边界后同步段已还原。
         Assert.Null(service.CurrentInitiator());
 
         var disposal = harness.Fiber.DisposeAsync();
-        Assert.True(await SettledWithin(disposal));
-        AssertDisposed(service);
+        // 关键：gate 未放行 ⇒ dispose 不许结算。
+        Assert.False(await SettledWithin(disposal));
         Assert.False(gate.Task.IsCompleted);
 
-        // 成功路径正对照：这份 ValueTask 本身真的能跑完，不是被丢掉的死对象。
         gate.SetResult();
         await pending;
-        Assert.True(gate.Task.IsCompleted);
+        Assert.True(await SettledWithin(disposal));
         await disposal;
-
-        // 正对照：同一条公开入口改返回 Task，dispose 必须等它结算。
-        var other = await StartAsync();
-        var taskGate = Gate();
-        var taskPending = other.Service.WithInitiator(new TestAgent("task"), () => taskGate.Task);
-        Assert.Same(taskGate.Task, taskPending);
-
-        var taskDisposal = other.Fiber.DisposeAsync();
-        await SettleAsync();
-        Assert.False(taskDisposal.IsCompleted);
-
-        taskGate.SetResult();
-        await taskPending;
-        Assert.True(await SettledWithin(taskDisposal));
-        await taskDisposal;
+        AssertDisposed(service);
     }
 
     /// <summary>
-    /// 三种非 <c>Task</c> 形状各自跑完：返回值身份／值原样穿过、gate 未放行时 dispose 已结算、
-    /// 发起者读抛；<c>Task</c> 那一档方向逐位相反（属性组合 ≠ 固定单点）。
+    /// 三个形状各自跑完、返回值身份原样穿过，且<strong>框架可等的三个都会</strong>拖住排空；
+    /// 自定义 awaitable 那一档方向相反（不跟踪）。
     /// </summary>
     [Fact]
-    public async Task EveryNonTaskShapeKeepsItsIdentityWhileTheTaskShapeStillDrains()
+    public async Task EveryFrameworkAwaitableShapeHoldsTheDrainWhileACustomAwaitableDoesNot()
     {
-        var settled = new List<bool>();
+        var held = new List<bool>();
 
-        // ① ValueTask
+        // ① ValueTask：应被跟踪。
         {
             var h = await StartAsync();
             var gate = Gate();
@@ -163,16 +119,16 @@ public sealed class NonTaskInitiatorBoundaryTests
             Assert.Null(h.Service.CurrentInitiator());
 
             var disposal = h.Fiber.DisposeAsync();
-            settled.Add(await SettledWithin(disposal));
-            AssertDisposed(h.Service);
+            held.Add(!await SettledWithin(disposal));
             Assert.False(gate.Task.IsCompleted);
 
             gate.SetResult();
             await valueTask;
             await disposal;
+            AssertDisposed(h.Service);
         }
 
-        // ② ValueTask<int>
+        // ② ValueTask<int>：应被跟踪，且值原样带出。
         {
             var h = await StartAsync();
             var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -180,15 +136,14 @@ public sealed class NonTaskInitiatorBoundaryTests
             Assert.False(valueTask.IsCompleted);
 
             var disposal = h.Fiber.DisposeAsync();
-            settled.Add(await SettledWithin(disposal));
-            AssertDisposed(h.Service);
+            held.Add(!await SettledWithin(disposal));
 
             gate.SetResult(42);
             Assert.Equal(42, await valueTask);
             await disposal;
         }
 
-        // ③ 自定义 awaitable：真的带 GetAwaiter()，仍不是 Task。
+        // ③ 自定义 awaitable：仍然不跟踪——这是保留的形状差。
         {
             var h = await StartAsync();
             var gate = Gate();
@@ -197,7 +152,7 @@ public sealed class NonTaskInitiatorBoundaryTests
             Assert.Same(custom, returned);
 
             var disposal = h.Fiber.DisposeAsync();
-            settled.Add(await SettledWithin(disposal));
+            held.Add(!await SettledWithin(disposal));
             AssertDisposed(h.Service);
 
             gate.SetResult();
@@ -205,7 +160,7 @@ public sealed class NonTaskInitiatorBoundaryTests
             await disposal;
         }
 
-        // ④ Task 正对照：方向相反，且返回值就是同一个任务。
+        // ④ Task 正对照：与 ①② 同向。
         {
             var h = await StartAsync();
             var gate = Gate();
@@ -213,9 +168,7 @@ public sealed class NonTaskInitiatorBoundaryTests
             Assert.Same(gate.Task, pending);
 
             var disposal = h.Fiber.DisposeAsync();
-            // 与前三档同一口径：有界窗口内是否已经结算，不靠 8 次 Yield 的偶然时序。
-            settled.Add(await SettledWithin(disposal));
-            Assert.False(disposal.IsCompleted);
+            held.Add(!await SettledWithin(disposal));
 
             gate.SetResult();
             await pending;
@@ -223,16 +176,15 @@ public sealed class NonTaskInitiatorBoundaryTests
             await disposal;
         }
 
-        // 逐位相等（不是只比条数）：前三档都「不等 gate」，只有 Task 档「等 gate」。
-        Assert.Equal(new[] { true, true, true, false }, settled.ToArray());
+        // 逐位相等：三个框架可等形状都拖住排空，只有自定义 awaitable 不。
+        Assert.Equal([true, true, false, true], held.ToArray());
     }
 
     /// <summary>
-    /// 嵌套边界里，内层 <c>ValueTask</c> 不占排空计数：只放行外层 <c>Task</c> 时 dispose 就结算；
-    /// 内外都是 <c>Task</c> 的正对照必须两个 gate 都放行。
+    /// 嵌套边界各自计数：内层 <c>ValueTask</c> 没结算时，只放行外层 <c>Task</c> 不足以让排空完成。
     /// </summary>
     [Fact]
-    public async Task ANestedNonTaskChildDoesNotHoldTheDrainOpen()
+    public async Task ANestedValueTaskChildAlsoHoldsTheDrainOpen()
     {
         var harness = await StartAsync();
         var service = harness.Service;
@@ -247,22 +199,24 @@ public sealed class NonTaskInitiatorBoundaryTests
         });
 
         var disposal = harness.Fiber.DisposeAsync();
-        await SettleAsync();
-        Assert.False(disposal.IsCompleted);
+        // ⚠️ 这里必须用**有界等待**而不是「8 次 Yield 之后看一眼」：
+        //    §505 实测过，`Fiber.DisposeAsync()` 要几百毫秒才推进到「等排空」那一格，
+        //    Yield 八次根本到不了那儿——于是「内层没被跟踪」的错法也会在这一行假绿。
+        Assert.False(await SettledWithin(disposal));
         Assert.False(innerValueTask.IsCompleted);
 
+        // 只放行外层：内层还在跑 ⇒ 排空不许完成。
         outerGate.SetResult();
         await outer;
-        Assert.True(await SettledWithin(disposal));
-        Assert.False(innerGate.Task.IsCompleted);
-        Assert.False(innerValueTask.IsCompleted);
+        Assert.False(await SettledWithin(disposal));
 
-        // 成功路径正对照：内层那份工作真的能跑完，只是它从来没被算进排空。
+        // 放行内层：两个都结算了，排空才完成。
         innerGate.SetResult();
         await innerValueTask;
+        Assert.True(await SettledWithin(disposal));
         await disposal;
 
-        // 正对照：内外都返回 Task ⇒ 只放行外层仍挂住。
+        // 正对照：内外都是 Task 时同样要两个 gate 都放行（形状换了，规则没换）。
         var other = await StartAsync();
         var otherOuterGate = Gate();
         var otherInnerGate = Gate();
@@ -274,14 +228,11 @@ public sealed class NonTaskInitiatorBoundaryTests
         });
 
         var otherDisposal = other.Fiber.DisposeAsync();
-        await SettleAsync();
-        Assert.False(otherDisposal.IsCompleted);
+        Assert.False(await SettledWithin(otherDisposal));
 
         otherOuterGate.SetResult();
         await otherOuter;
-        await SettleAsync();
-        Assert.False(otherDisposal.IsCompleted);
-        Assert.False(otherInnerGate.Task.IsCompleted);
+        Assert.False(await SettledWithin(otherDisposal));
 
         otherInnerGate.SetResult();
         await otherInner!;
