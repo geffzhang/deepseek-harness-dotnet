@@ -52836,3 +52836,36 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - **事件面**要把 `ChildProcess` 的 `message`／`spawn`／`error`／`exit`／`disconnect` 抽象成接口，且**先证明它在真实调用点自然**（§494 的 `IWindowsJobRunner` 就是那种证明的样板：三成员、窄面、真实存在的属性）。
 
 建议下一步换族：`subprocess-local` 的库面已经接近见底，`C374` 剩下的两块都需要架构决策而非照抄。可以转向其他包的 gap（`C315` 的 `workingDirectory` 服务、`N016` 的 SDK 七个 handler），或做一次只读的账本时效收口（21 条 gap 已积了几片没复核）。
+
+## §504 私有 runner 入口的三形态选择（第 357 次整份，2026-11-20）
+
+**选片**：`C374` 缺口在 §503 后缩到「runner 入口 ＋ 事件面」。入口里真正需要 Node 的只有 `process.execPath` 与 `import.meta.resolve('tsx/esm')`，而**三分支的产物形状是确定的**。本片把那三条落下来，四条事实改由装配层提供。
+
+**落码**：新建 `src/Dsh.Tools/RunnerInvocationResolution.cs`（`Resolve(RunnerEntryFacts)` ＋ `RunnerEntryFacts`），零新建工程。判据 `test/Dsh.Tools.Tests/RunnerInvocationResolutionTests.cs` **8 方法 / 9 用例**。变异 `porting/scripts/mut_runner_invocation.py` **8 条 `ALL DISCRIMINATING`**、还原基线绿。
+
+### ⚠️ 两个 embedding 包都实测否掉（这是本片最重要的产出）
+
+用户先后给了两个包。都做了完整实测，结论都是**不该引**：
+
+**① `Microsoft.JavaScript.LibNode` 26.1.2 —— 纯 native，零托管 API。**
+- 在 `IsAotCompatible` + 警告即错误 + 零 unsafe 下能编译（0 警告，因为包里没有托管代码可分析）；
+- 包内容只有 `libnode.dll`（**111 MB**），`NativeLibrary.Load` 成功，`napi_*`（224 个 C ABI）、`node_module_register`、`uv_run` 导出都在；
+- **但没有 `node_start`**：embedding 入口只有 C++ mangled 的 `node::Start`，参数是 `std::vector<std::string>` 一类 C++ 类型——零 `unsafe` 铁律下不可 P/Invoke。
+
+**② `Microsoft.JavaScript.NodeApi` 0.9.43 —— 真托管 API，能跑，但给出的值不对。**
+- 在 `IsAotCompatible` + `EnableTrimAnalyzer` + `EnableAotAnalyzer` + 警告即错误 + 零 unsafe 下 **0 警告编译**；
+- 嵌入式 Node **真能跑**：`NodeEmbeddingPlatform` + `NodeEmbeddingThreadRuntime`（命名空间 `Microsoft.JavaScript.NodeApi.Runtime`），打出 `Hello from embedded Node!`，取到 `version = v26.13.1`；
+- **但 `process.execPath` = `C:\Users\...\dotnetup\dotnet\dotnet.exe`** —— libnode 被嵌进 .NET 进程，Node 看到的 `execPath` 就是**宿主进程**。而上游要 `execPath` 的**唯一用途**是拿它去 `spawn(invocation[0], ...)` 起 runner 子进程；用 `dotnet.exe` 去 spawn 起的是另一个 .NET 进程。**这不是「值不精确」，是语义层面不可用**；
+- 另两条路撞包内限制：非空 `MainScript`（`.mjs` 与 `.cjs` 都试）抛 `A Callback scope cannot be created without a parent scope`；`Import("global", "module")` 抛 `JSException: Invalid argument`（`JSReference` 内部）。
+
+**③ 一条独立事实**：`import.meta.resolve('tsx/esm')` 的**正确值取决于运行环境的包布局**——本仓（C# 仓）与 dsh 仓实测都报 `ERR_MODULE_NOT_FOUND`（都没装 tsx）。所以在 .NET 仓里这个值**没有「正确答案」可言**，无论用不用那两个包。由部署环境提供才是诚实的。
+
+**结论**：两个包都**不引**（CPM 零改动）。四条事实走 `RunnerEntryFacts` 注入。
+
+**五个核心语义**：① 打包形态 `[execPath]`，且**优先于其余两支**（那个 `if ('pkg' in process)` 在最前面）；② 构建产物形态 `[execPath, builtEntry]` 且**绝不带 `--import`**；③ 源码形态 `[execPath, '--import', tsxEntry, selfEntry]`，**参数顺序是契约**；④ 源码形态不传 builtEntry（两支互斥）；⑤ **上游那个不对称必须忠实**——tsx 入口保持 **file URL**（上游没对它做 `fileURLToPath`），而构建产物入口是**路径**。两边「看着该一样」，统一了会让 `--import` 收到一个 Windows 路径而 Node 在 ESM loader 里按 URL 解析它。
+
+**四处 expected 按实测修**：M1 首版 `if (false)` 让后续 `return` 成不可达代码（CS0162）⇒ 改 `facts.Packaged && false`；M3/M5 连带 T844（`Arguments[1]` 断言）、M6 连带 T841/T842（参数数量变了）、M8 连带 T844（索引越界）。
+
+**验收**：第 357 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7092/13/0**（逐行相加＝合计 7105），`changed count 1`（只 `Dsh.Tools.Tests` 823 → 832）；护栏 34/0/0、`slnx` 101、**CPM 零改动**；差异账 423 条不变，`C374` 仍 `gap` 但缺口缩到「**`IChildProcessEvents` 事件面** ＋ 入口四条事实的真实来源（装配层）」；零 `unsafe`、零新建工程。
+
+**下一步**：`C374` 的纯逻辑**已全部落完**。剩下就是那个事件面——它要 20 余条判据，全部建在 `FakeChild extends EventEmitter` 的事件仿真上（`message`／`spawn`／`error`／`exit`／`disconnect`）。**落它的前提是先证明这个抽象在真实调用点自然**（§494 的 `IWindowsJobRunner` 是样板：三成员、窄面、真实存在的属性）。这已经不是「照抄源码」能完成的，是一条设计决策。
