@@ -52685,3 +52685,19 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 349 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6965/13/0**（逐行相加＝合计 6978），`changed count 1`（只 `Dsh.Tools.Tests` 690 → 705）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0；`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：`spawn.ts` 剩 `killGroup`（信号与 pid 边界，绝不抛）、`bindManagedProcess` 状态机（部分由 §494 owner 覆盖）。要真资源的仍是 `C373`／`C375`（真 fs ＋ POSIX 权限位）与 `C374` 编排层（真 IPC/事件面）。
+
+## §497 按平台语义给进程树发信号（第 350 次整份，2026-11-20）
+
+**选片**：`spawn.ts` 的 `signalTree` 是纯决策——选哪条路、失败了往哪儿退。判重确认 PID 边界与 taskkill argv 已由 §484 落（`ShouldSkipTaskkill`／`TaskkillArguments`），所以本片只补**分派与兜底结构**，三个真动作走注入缝。不新增差异条目。
+
+**落码**：新建 `src/Dsh.Tools/ProcessTreeSignal.cs`（`ProcessTreeSignal.Signal` ＋ `ProcessTreeSignalSeams`），零新建工程。判据 `test/Dsh.Tools.Tests/ProcessTreeSignalTests.cs` **9 方法 / 11 用例**。变异 `porting/scripts/mut_process_tree_signal.py` **9 条 `ALL DISCRIMINATING`**、还原基线绿。
+
+**核心语义**：① Windows 只调一次 taskkill、参数是**正的根 pid**（不是组信号那种负 pid）；② POSIX 用**负 pid** 发整个进程组——少了负号只杀掉组长，子孙会活下来，这是进程泄漏最常见的形状，只能靠断言「传进去的是负数」来钉；③ 组信号失败退到**直接给 child 发一次**；④ child 也失败就**吞掉**（拆除必须幂等，一次投递失败不能让调用方卡在半拆状态）；⑤ 未发布的 pid 两平台都什么都不做；⑥ 组信号成功后绝不碰 child。
+
+**四条 expected 按实测收窄/补连带**：M1（平台写反）连带 T752/T753（POSIX 的组/child 路径判据在 win32 下也红）；M2（不取负）只红 T750/T751/T752（组仍成功 ⇒ T753/T754 不红）；M8（先 child 后组）连带 T751/T752；M9（组成功后仍调 child）连带 T751。
+
+**一处判据修正（写判据时就发现）**：最初想钉「taskkill 抛异常也不冒出去」，但上游 `taskkillProcessTree` 用的是 `spawnSync`——**它本身从不抛**（缺失二进制只是返回非零结果）。所以「不查结果」是 spawnSync 的属性，不是 `signalTree` 的 try/catch。改成钉「Windows 只调 taskkill 一次、参数是正根 pid、不碰组信号」，那才是 `signalTree` 真正的契约。**不要给实现加一层上游没有的 try/catch 来让判据好写。**
+
+**验收**：第 350 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6976/13/0**（逐行相加＝合计 6989），`changed count 1`（只 `Dsh.Tools.Tests` 705 → 716）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0；`02` render 幂等；零 `unsafe`、零新建工程。
+
+**下一步**：`spawn.ts` 剩 `bindManagedProcess` 状态机的编排半边（部分由 §494 owner 覆盖）、`killGroup` 的零 pid 语义（与 `signalTree` 的 null 略不同）。要真资源的仍是 `C373`／`C375`（真 fs ＋ POSIX 权限位）与 `C374` 编排层（真 IPC/事件面）。
