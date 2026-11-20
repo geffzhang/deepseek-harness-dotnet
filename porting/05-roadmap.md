@@ -53091,3 +53091,18 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 三处自纠：① `nameof(Rows)` 给出 PascalCase "Rows"，与上游报错文案 "rows" 分叉 ⇒ 改用小写字面量；② 改小写后忘记同步跳过判断 `name == nameof(PromptTailGraceMs)`，导致 `promptTailGraceMs=0` 被当普通字段拒（6 条红）⇒ 同步改小写；③ 删掉一个写错的死工厂（`with` 结果上 invoke override 不改原对象）。
 - 变异 12 条：M4（2^53 上界）/M5（正值放宽成非零）GREEN ⇒ 补 `RejectsAValueBeyondTheSafeIntegerUpperBound`／`RejectsNegativeValues` 后真红；M10/M12 用 `if (false)` 撞 CS0162（不可达）⇒ 改成可编译的恒假条件（`?.Length < 0` / `name.Length == 0`）；M12 连带 7 条如实补进 expected（含新建上界判据的正对照）。最终 `RED=12 GREEN=0 OTHER=0 ALL DISCRIMINATING`。
 - 全仓第 362 次：50 工程 7148/13/0（合计 7161），changed count 1（只 Dsh.Tools.Tests 876 → 888）。后台任务报 failed 是 sandbox 非阻塞网络探测（probe.invalid:80），日志 `done`，按日志判读。
+
+## §513 BoundedTextBuffer（2026-11-20）
+
+- 从 `session-buffer.spec.ts`（297 行）切出**只测 `session['scrollback']` 私有字段的那两组判据**（13 条判据、8 条变异 `ALL DISCRIMINATING`）。它们是 `BoundedTextBuffer` 的纯逻辑，不需要真 pty。
+- 另加：尾空行计入行界、consume 重置、恰好边界、多字节码点驱逐、逐字符过合并翻转点等边界判据。
+- 判据用上游 `ReferenceBuffer` 作**独立 oracle**（另一种算法），不用「同一算法写两遍」；两条硬编码期望锚定 oracle 自身。首版 oracle 误用 `EnumerateRunes`（替换孤立代理）导致 9 条集体红，修正后全绿。
+- `terminal` 类目累计已落 **约 170 行 spec**（sanitize 76 + config 86 + session-buffer 两组约 8）。`session-buffer.spec.ts` 余下判据与 `session.spec.ts`/`index.spec.ts`/`local.spec.ts`/`service.spec.ts` 仍要真 pty（`LocalPtySession` 完整状态机），未落。
+- 本仓 `OutputTail`（字节坐标流窗口）与 `BoundedTextBuffer`（文本行/字节双界缓冲）是上游两个包的两个类，不合并。
+
+### §513 当日日记（2026-11-20）
+
+- 探 `session-buffer.spec.ts`（297 行）：4 条 it + it.each 3 趟全建在 `LocalPtySession`/`LocalSendOperation`/`startSend`/`operation.done` 上（要落就是半个 793 行会话状态机），但最后两组直接操作 `session['scrollback']` 私有字段，只测 `BoundedTextBuffer` 的纯逻辑——切这一块。
+- 实现一次编译过（3 处 `char` 模式匹配要加 `(char)0x…` 转换，C# 把字面量推成 int）。判据首版 9 条红：独立 oracle 用 `EnumerateRunes()` 把孤立代理换成 U+FFFD，而 JS `Array.from` 保留孤立代理——改成手写码元分组（high+low 合成 4 字节、孤立代理 3 字节）后 13 条全绿。
+- 变异 10 条：M5（尾块不合并）/M6（均摊复制阈值）GREEN 且确认纯性能无可见后果 ⇒ 删；其余 8 条按实测补/收 expected（M1/M3/M4 连带 T897；M7 从 T902 收窄，因 consume 后紧接的 append 又触发新截断）。最终 `RED=8 GREEN=0 OTHER=0 ALL DISCRIMINATING`。
+- 两次后台整份都报 failed 但实际是 sandbox 非阻塞网络探测（probe.invalid:80）+ 日志 `done`，按日志判读。第 363 次：50 工程 7161/13/0（合计 7174），changed count 1（Dsh.Tools.Tests 888 → 901）。

@@ -1854,3 +1854,14 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **变异**：12 条 `ALL DISCRIMINATING`（`porting/scripts/mut_terminal_bash_config.py`）。M4（去掉 2^53 上界）/M5（正值放宽成非零）GREEN ⇒ 补 `RejectsAValueBeyondTheSafeIntegerUpperBound`／`RejectsNegativeValues` 后真红；M12（去掉 promptTailGrace 跳过）连带 7 条（含自建上界判据的正对照）。
 
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 362 次整份 **50 工程 7148 通过 / 13 跳过 / 0 失败**（合计 7161），`changed count 1`（只 `Dsh.Tools.Tests` 876 → 888），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §513 BoundedTextBuffer 落位（2026-11-20）
+
+- **选片**：`session-buffer.spec.ts`（297 行）里只有最后两组判据直接操作 `session['scrollback']`（私有字段），**不碰 pty/进程状态**——它们是 `BoundedTextBuffer`（`session.ts` 内部的 private class）的纯逻辑判据。其余判据全建在 `LocalPtySession` + `LocalSendOperation` + `startSend`/`operation.done` 上，要落就是半个 793 行的会话状态机，本片不碰。
+- **判重**：本仓 `OutputTail` 是 subprocess-local 的**字节坐标**流窗口，与这里的**文本**缓冲（行/字节双界、读按行 offset）是上游两个包的两个类，不合并。本仓零 `BoundedTextBuffer`/`ScrollbackBuffer` 实现。
+- **落码**：`src/Dsh.Tools/BoundedTextBuffer.cs`（链表分块 + 字节/行双界驱逐 + surrogate pair 跨块保留 + 均摊复制 + consume/snapshot）；判据 `test/Dsh.Tools.Tests/BoundedTextBufferTests.cs` 13 条（上游两组判据 + 追加边界：尾空行计入行界、consume 重置、恰好边界不截、多字节按码点驱逐、逐字符推过合并翻转点）。
+- **独立 oracle**：判据照抄上游 `ReferenceBuffer`（eager line-first 截断 + 从尾部逐字符数 UTF-8 字节），与实现的「链表分块 + 从头部驱逐」是两种算法，做到**独立 oracle 判过**而非「同一算法写两遍」。另用两条硬编码期望（`y+b×4094+z\ud800\udfff`、`b\n\n`）锚定 oracle 自身的可信度。
+- **一处 oracle 自纠**：首版用 C# `EnumerateRunes()` 分组，它把孤立代理换成 U+FFFD，而 JS `Array.from` 保留孤立代理 ⇒ 9 条集体红。改成手写码元分组（high+low 合成 4 字节、孤立代理 3 字节）后全绿。这正是「独立 oracle」有价值的地方——错会集体暴露，不会被同错掩盖。
+- **核心语义**：① 驱逐只从头发生、head 只前进 `start` 指针，均摊到已丢弃文本；② OSC/CSI 已洗净的文本可含孤立代理，复制时不替换；③ append 时上一块尾 high + 新块首 low ⇒ 两个 3 字节代理合成一个 4 字节码点、字节计数减 2；④ 驱逐时若起始码元是 high 且下一码元（可能跨块）是 low ⇒ 一次驱 2 个码元、减 4 字节，绝不拆 pair；⑤ 行界按 `\n` 数、驱逐时同步减；⑥ 字节上界与行界任一越界就驱，截断标志 sticky 到 consume；⑦ consume 后一切归零。
+- **变异**：8 条 `ALL DISCRIMINATING`（`porting/scripts/mut_bounded_text_buffer.py`）。M5（尾块不合并）/M6（均摊复制阈值加倍）GREEN 且确认是**纯性能变异、无可见文本后果**⇒ 删除，不冒充判别性证据。M1/M3/M4 连带 T897、M7 从 T902 收窄（consume 后紧接着的 append 又触发新截断，看不出旧标志）。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 363 次整份 **50 工程 7161 通过 / 13 跳过 / 0 失败**（合计 7174），`changed count 1`（只 `Dsh.Tools.Tests` 888 → 901），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
