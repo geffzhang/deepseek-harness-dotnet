@@ -52971,3 +52971,45 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 360 次 GA 冷构建 **0 警告 0 错误**；50 工程 **7122/13/0**（逐行相加＝合计 7135），`changed count 1`（只 `Dsh.Tools.Tests` 851 → 862）；护栏 34/0/0、`slnx` 101；差异账 423 条不变（本片补覆盖、不填 gap、不新增差异号）；零 `unsafe`、零新建工程。
 
 **下一步**：`subprocess` 包剩 `egress.spec.ts`（要真 HTTP 服务器 ＋ 真子进程，属真进程族）。18 条 gap 里能纯逻辑落的已经不多——`C315`／`C083`／`N016` 都要新服务或新消费方，`C047`／`C059`／`C067` 是已接受的取舍，其余是 B0 时代形状差。
+
+## §509 只读核对：`egress.spec.ts` 不是缺口，已由 `ChildEnvironmentTests` 覆盖（2026-11-20）
+
+**选片背景**：§508 之后我打算落 `subprocess/tests/egress.spec.ts`（163 行，是那个包最后一个没落的面）。它是**端到端**的：起真 HTTP 代理服务器、spawn 真子进程、验「子进程的流量真的走了代理」。看起来属于「真进程族」。
+
+**逐条核下来，结论是：它不是缺口，已经覆盖了。**
+
+### 关键发现：那五条判据全依赖一个本仓**已接受不写**的键
+
+`egress.spec.ts` 的五条 `it` 都要 `NODE_USE_ENV_PROXY` 在场才能过——那正是 `C211` 记的键：上游写它、本仓**已接受不写**。
+
+`C211` 的理由（`Dsh.Http.Proxy/ChildEnvironment.cs:60` 逐字写着）：那个标志位让 Node 22.21+/24+ 在读变量之前解析 `HTTP_PROXY`，scheme 不是 `http(s)` 时直接退出；**本仓不 spawn Node**，这个变量的唯一读者在这里不存在。留一个没人读的标志位只会让下一次移植以为它是契约的一部分。
+
+所以那五条在本仓**结构性不可能通过**——不是「未落」，是「已接受的取舍」。
+
+### 但五条判据的**语义**已被本仓 9 条覆盖
+
+逐条映射（`test/Dsh.Http.Proxy.Tests/ChildEnvironmentTests.cs`）：
+
+| 上游 `egress.spec.ts` | 本仓对应判据 |
+|---|---|
+| ① `a child Node honors the proxy the user exported` | `HandsTheChildTheUsersOwnValueRatherThanThisProcessNormalization` |
+| ② `a child Node reaches a proxy the user gave only as ALL_PROXY` | `FillsASchemeTheUserNamedInNeitherCasing` |
+| ③ `keeps a proxy the user set for another tool, and fills only a scheme they never named` | `HandsTheChildTheUsersOwnValue…` ＋ `FillsAScheme…`（两条合起来才是完整语义） |
+| ④ `gives a child the same routing as its parent for a scheme the user never named` | `FillsASchemeTheUserNamedInNeitherCasing` |
+| ⑤ `adds nothing when no proxy is active` | `AddsNothingWhenNoPolicyIsInstalled` |
+
+另有 **3 条本仓独有**（上游没有的观察点）：`WritesNoNodeOnlyFlag`（`C211` 的唯一判据——判「键不存在」而不是「值为空」）、`RemovesTheCasingTheUserDidNotNameRatherThanEmptyingIt`（`named` 按格算、赋值按**名字**做 ⇒ 未写的那个大小写是**删除**不是空串）、`HandsBothCasingsTheSameValueWhenTheSnapshotFolds`、`AddsNothingWhenThePolicyProxiesNothing`、`AddsNothingWithoutARecordOfWhatTheUserExported`、`ClearedProxyEnvNamesEveryProxyVariableForRemoval`。
+
+**逐条读完的结论**：上游那五条要验的每一件事，本仓都有一条判据在原地钉着——而且钉得比上游更细（多出大小写折叠、`named` 的按名赋值、空策略、无记录四种边界）。
+
+### 为什么不「补落」那五条
+
+补落只有一种做法：在 `Dsh.Http.Proxy.Tests` 里再起一个真 HTTP 服务器 + 真子进程，验「子进程真的走了代理」。但：
+1. **前提是写 `NODE_USE_ENV_PROXY`**——那是 `C211` 明令不写的；写了就等于推翻那条 accepted 决定，而推翻它的理由（本仓不 spawn Node）今天仍然成立；
+2. 本仓不 spawn Node ⇒ 那条端到端链路**没有被测对象**。真起一个 `node` 子进程去验代理，验的是**本机装了 node 这个事实**，不是本仓的移植正确性。
+
+所以本片**只做记账，零代码**。这一片的产出是「确认它不是缺口」，避免以后有人重做一遍。
+
+**验收**：`src`／`test` **零改动**（`git diff --stat src/ test/` 为空）、零新增判据 ⇒ 读数与 §508 逐位相同（50 工程 7122/13/0，合计 7135），故不重跑全仓。差异账 423 条不变。`03-acceptance.md` 加一段覆盖映射。
+
+**下一步**：`subprocess` 包与 `subprocess-local` 包的可落面**已全部落地或已记账**。18 条 gap 全部是「需要新服务/新消费方」或「已接受的取舍」或「B0 时代形状差」。下一步该换包——或者做一次全仓范围的「哪些包的 spec 还没被本仓覆盖」盘点。
