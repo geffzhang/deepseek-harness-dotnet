@@ -1833,3 +1833,14 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
    反向的题也要问：**如果只拷"规则的形式"（不含依赖），测试应该绿——而且必须能抓到真违规。** 抓的办法是故意注掉一条 `[Fact]` 里的断言，看它会不会变红；不会变红的那条规则等于不存在。
 7. 如果明天有人拿参考 E 的 `.jsonl` 录音当我们的语料，**`diff_corpus verify` 会红吗**？
    **正确答案是"会"**——它录的是它自己运行时的期望值，不是 dsh 的。如果绿了，说明我们的语料比对其实在比"某种合理结构"，而不是"与 dsh 逐字节一致"。这条题守的是语料纪律，不是代码。
+
+## §511 TerminalSanitizer 落位（2026-11-20）
+
+- **选片依据**：§510 盘点把 `terminal` 类目（3,938 行 spec）列为「最顺的下一步」——它能与已落的 `subprocess-local` 接上。上游两个包中 `terminal-bash/tests/sanitize.spec.ts`（76 行）是纯逻辑状态机，不需要真 pty，先落它；`config.spec.ts`（86 行）与 `session*.spec.ts`（2,123 行，要真 pty）留后续。
+- **不碰 T004**：路线图 §53 禁的是「控制台装饰库」。本片做的是**减**——剥掉 pty 输出里的 CSI/OSC/两字节转义，让 headless 的纯文本输出不被 ANSI 污染；不产生光标移动、颜色、框线，是 `subprocess-local` 那一族的终端缺口，不是装饰。
+- **落码**：`src/Dsh.Tools/TerminalSanitizer.cs` —— `TerminalSanitizer.Push/Flush` + `NormalizeTerminalText` + `SanitizedChunk`；判据 `test/Dsh.Tools.Tests/TerminalSanitizerTests.cs` 14 条（上游 6 个 `it` 全落 + 自建 `TwoMarkersInOneChunkLeaveOnlyTheLastPromptTail`，后者由变异 M9 的 GREEN 逼出）。
+- **核心语义**：① pty 的 data 块在任意位置切断转义，未完成序列必须留在 `_pending` 等下一块；② OSC 的 BEL 与 ST 都可能终止，取先到的那个；③ `133;D;` 私有标记只在**终止字节到达时**才认，认出后本块报 `prompt=true` 且其后的可打印正文进 `promptTail`（后续块不再报 `prompt`）；④ 独立 CR 跨块携带、flush 补 LF；⑤ 上界按 **UTF-8 字节数**（`Buffer.byteLength`）而非 UTF-16 码元；⑥ 超界不简单清空，而是进入丢弃态一路丢到该序列的终止符（OSC 的 BEL/ST、CSI 的 0x40–0x7e 终字节）。
+- **`promptTail` 的 null/空串是两件事**：上游返回 `...includePromptTail ? { promptTail } : {}`，键有时在有时不在。本仓用 `null` 表示「键不在」、空串表示「键在、尾巴还没来」；合成一个 string 会把「标记刚到、尾巴在下一块」与「从未见标记」判成同一件事。
+- **判据牙齿**：`TheByteBoundCountsUtf8BytesNotUtf16CodeUnits` 首版用 `\x1b]0;` + 汉字，两种口径下一块都吐 `tail`，是没有牙齿的假判据；改成「超界 OSC 的内容以 `133;D;` 开头且 UTF-16 不超界」，才造出分叉——UTF-8 口径丢弃它（`prompt=false`）、UTF-16 口径会认出它（`prompt=true`）。实测把 `Encoding.UTF8.GetByteCount` 改成 `.Length` 后只有这一条红。
+- **变异**：9 条 `ALL DISCRIMINATING`（`porting/scripts/mut_terminal_sanitizer.py`）。M9（`promptTail.Clear()` 删掉）首跑 GREEN ⇒ 补 `TwoMarkersInOneChunkLeaveOnlyTheLastPromptTail` 后真红；M10（OSC 终止符长度判错）GREEN 且确认为**假变异**（差只影响 `content` 末尾，下游只做 `StartsWith`，无可观察后果）⇒ 删除，不冒充判别性证据。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 361 次整份 **50 工程 7136 通过 / 13 跳过 / 0 失败**（合计 7149），`changed count 1`（只 `Dsh.Tools.Tests` 862 → 876，+14），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

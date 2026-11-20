@@ -53059,3 +53059,20 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 3. **继续啃的顺序建议**：`terminal`（3,938 行，且能与已落的 `subprocess-local` 那套接上——真终端是它唯一的缺口）、`compaction`（6,015 行，纯逻辑成分高）、`schedule`（6,066 行）。`api` 那一块要等 B5 之后的装配决策，不适合现在动。
 
 **验收**：`src`／`test` **零改动**（`git diff --stat src/ test/` 为空）、零新增判据 ⇒ 读数与 §509 逐位相同（50 工程 7122/13/0，合计 7135），故不重跑全仓。差异账 423 条不变。
+
+## §511 terminal 类目首次落码（2026-11-20）
+
+- 上游 `terminal` 类目（两个包、7 个 spec 文件、3,938 行）此前在本仓零对应测试工程。§510 盘点后定「最顺的下一步」，本片先落纯逻辑的 `terminal-bash/tests/sanitize.spec.ts`（76 行，`TerminalSanitizer` 跨块状态机）。
+- `config.spec.ts`（86 行，配置校验 + 方言解析，pwsh 路径需 seam）与 `session.spec.ts`/`index.spec.ts`/`local.spec.ts`/`service.spec.ts`（3,236 行，要真 pty）留后续。
+- 落位 `Dsh.Tools`（与 `shell`/`subprocess`/`fs` 同列，均属 B6+ 产品能力的工具族）；不新建测试工程、`slnx` 仍 101。
+- 14 条判据（上游 6 个 `it` 全落 + 1 条自建双标记判据），9 条变异 `ALL DISCRIMINATING`。
+- **§510 盘点口径更新**：`terminal` 类目从「未覆盖」变为「已建覆盖（仅 sanitize 一片）」。注意这与「类目每条判据都落了」不是一回事——`terminal` 其余 3,862 行仍未落。
+
+### §511 当日日记（2026-11-20）
+
+- 开局核状态：HEAD `9f2d867`（§510），工作树干净，无 502 中断残留。
+- 探 `terminal` 包：两个包 7 个 spec 文件 3,938 行；`sanitize.spec.ts`（76 行）与 `config.spec.ts`（86 行）纯逻辑，其余 3,236 行要真 pty。先落 sanitize。
+- 判重：本仓零终端测试工程；差异账无 terminal 相关 gap（只有 §510 盘点把 terminal 列为未覆盖类目）。路线图 §53 的 T004 禁的是控制台装饰库，本片做的是剥控制序列，不冲突。
+- 实现一次编译通过；判据首版 13 条全绿，但对 `TheByteBoundCountsUtf8BytesNotUtf16CodeUnits` 的两组期望产生怀疑：UTF-8/UTF-16 两种口径下一块都吐 `tail`，是没有牙齿的断言。改成「超界 OSC 内容以 `133;D;` 开头且 UTF-16 不超界」，实测把 `Encoding.UTF8.GetByteCount` 改成 `.Length` 后只有这一条红。
+- 变异 10 条中发现 M9（删 `promptTail.Clear()`）GREEN —— 没有「同块双标记」判据，补 `TwoMarkersInOneChunkLeaveOnlyTheLastPromptTail` 后真红；M10（OSC 终止符长度判错）GREEN 且确认无可观察后果（差只影响 `content` 末尾、下游只做 `StartsWith`），删除不冒充判别性证据。最终 9 条 `ALL DISCRIMINATING`。
+- 全仓第 361 次：50 工程 7136/13/0（合计 7149），changed count 1（只 Dsh.Tools.Tests 862 → 876）。
