@@ -52701,3 +52701,29 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 350 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6976/13/0**（逐行相加＝合计 6989），`changed count 1`（只 `Dsh.Tools.Tests` 705 → 716）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0；`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：`spawn.ts` 剩 `bindManagedProcess` 状态机的编排半边（部分由 §494 owner 覆盖）、`killGroup` 的零 pid 语义（与 `signalTree` 的 null 略不同）。要真资源的仍是 `C373`／`C375`（真 fs ＋ POSIX 权限位）与 `C374` 编排层（真 IPC/事件面）。
+
+## §498 落盘失败的两条日志文案（第 351 次整份，2026-11-20）
+
+**选片**：`C373` 的 decision 列了「两条日志文案」是纯逻辑可落的部分。判重零命中。本片只落**文案怎么拼**（纯字符串），不落落盘与 stderr 写——那些属 `C373` 的真 fs 半边。
+
+**落码**：新建 `src/Dsh.Tools/SpillFailureMessages.cs`（`SpillFailureMessages.LogMessage` ＋ `StderrLine`），零新建工程。判据 `test/Dsh.Tools.Tests/SpillFailureMessagesTests.cs` **8 方法 / 12 用例**。变异 `porting/scripts/mut_spill_failure_messages.py` **9 条 `ALL DISCRIMINATING`**、还原基线绿。
+
+**两条模板互不相同**：① `logSpillFailure` 给有 logger 的 owner——点名 owner 与流名、骨架含「只保留内存尾部且**不报完整输出路径**」、**只有 ENOENT** 才追加「临时清理器删了空目录是常见原因」（ENOSPC／EACCES／null／空串／小写 `enoent` 都不追加——Node 的 errno code 全大写）；② `reportSpillFailureToStderr` 给没有 logger 的裸调用方——带 `dsh-subprocess-local:` 前缀、附 `String(error)`、**不带行尾换行**（写不写由调用方决定）。
+
+**一处判据牙齿缺口（变异逼出、当场补）**：`TheEnoentMessageIsTheSkeletonPlusTheHint` 用 `EndsWith(SpillFailureMessages.RemovedDirectoryHint)` 断言——M4 改**提示常量本身**时，判据跟着自洽仍绿。这正是 §495 记过的「符号常量不能只在判据里用符号常量断言」。补 `Assert.EndsWith("is the usual cause.")` 与 `Contains("a temporary-file cleaner removing it while empty")` 两条字面值断言后 M4 才红 T760。**同一类坑两周内第二次出现，要当默认检查项。**
+
+**四处 expected 按实测收窄/补**：M2（任何 code 都追加）不红 T760（ENOENT 那支仍对）、M4 补 T760（补了字面值后）、M8（两模板合一）连带 T761、M9（label 写死 stdout）不红 T760（T760 的 label 就是 stdout）。
+
+### ⚠️ 本轮重大环境发现：WSL 可用 ⇒ POSIX 判据不再只能跳过
+
+用户指出 Windows 有 WSL。实测确认：`wsl -e sh -c '...'` 返回 **Linux 内核、root（uid 0）、`chmod 700` 生效、symlink 可建可读**。这推翻了此前多片反复写的「POSIX 权限位那几条只能跳过」的判断——**那是错的**。
+
+两个约束要记：① **WSL 里没有 dotnet**（`which dotnet` 空），所以判据仍在 Windows 侧跑 .NET 测试；② 但 WSL 能挂载仓库（`/mnt/e/GitHub/deepseek-harness-dotnet/Dsh.slnx` 可读），且可经 `wsl.exe` 子进程执行任意 sh 命令。
+
+于是 POSIX 族（`C373` 的 `0600`／`wx` 独占创建、`C375` 的 `mkdtempSync`＋递归删除＋symlink 防御、§474 留后的 5 条 symlink 判据）**做法是：生产实现走 `wsl.exe` 子进程作真 POSIX 后端，判据在 Windows 上跑却能验真 POSIX 语义**。下一片起照此办。
+
+⚠️ **安全策略约束（用户需自行解除）**：`wsl.exe` 曾在 Program Blacklist 里被拦（`SANDBOX BLACKLIST`），用户放开后本片实测可用。若后续再被拦，需在 安全中心 → 命令安全 → 程序黑名单 移除 `wsl.exe`。
+
+**验收**：第 351 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6988/13/0**（逐行相加＝合计 7001，**全仓首次破 7000 用例**），`changed count 1`（只 `Dsh.Tools.Tests` 716 → 728）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0；`02` render 幂等；零 `unsafe`、零新建工程。
+
+**下一步**：走 WSL 路线开 `C373`／`C375` 的真 fs 半边。`C375` 更小（`mkdtempSync`／`0600`+`wx` 写脚本／递归删除／symlink 防御），建议先它。
