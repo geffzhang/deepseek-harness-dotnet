@@ -52627,3 +52627,24 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 346 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6909/13/0**（逐行相加＝合计 6922），`changed count 1`（只 `Dsh.Tools.Tests` 635 → 649）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0（`C373` 仍 `gap` 但内容细化），`02` render 幂等；零 `unsafe`、零新建工程；变异 **14 条 `ALL DISCRIMINATING`**。
 
 **下一步**：`C373` 剩下的**全部**是真 fs —— `IOutputSpillStore` 的真实现（`mkdtempSync` 私有目录 ＋ `openSync(file,'wx',0o600)` ＋ 三个写/关/删动作）、`privateSpillDir()` 的懒建与进程退出清理、`prepareManagedProcessBinding` 的默认值解析、`logSpillFailure` 两条日志文案；外加「把 `OutputTail` 与 `OutputSpillState` 合成一个 `OutputCollector` 门面」。后者的前置就是前者——没有真 store 时门面只能接一个假实现，没有消费者。与 `C375` 同族（都要真文件系统 ＋ POSIX 权限位）。
+
+## §494 Windows Job runner 持有者的七条语义（第 347 次整份，2026-11-20）
+
+**选片**：`C374` 的 decision 早写明前置——「`C371` 那六条 P/Invoke ＋ 一个抽象，且要先证明抽象在真实调用点自然」。`C371` 已于 §491 闭合。本片把 `windows-job.ts` 的 **`WindowsJobOwner`** 那一层切下来：它只碰 runner 的 `connected`／`send`／`kill` 三个**天生成员**，比 decision 设想的 `IChildProcessEvents` 更窄，且在任何真实 runner 进程上都天然成立——于是「抽象自然」这个前置在这个更小的面上直接满足，不需要为测试开缝。完整事件编排（`message`／`spawn`／`exit`／`disconnect` 五类事件 ＋ fd 4–7 的 stdio 搬运）仍留后。
+
+**落码**：新建 `src/Dsh.Tools/WindowsJobOwner.cs`（`IWindowsJobRunner` 窄 seam ＋ `WindowsJobOwner` ＋ `WindowsDirectResultKind` ＋ 终止消息），零新建工程。判据 `test/Dsh.Tools.Tests/WindowsJobOwnerTests.cs` **19 个方法 / 22 用例**（Theory 展开 3）。变异 `porting/scripts/mut_windows_job_owner.py` **16 条 `ALL DISCRIMINATING`**、还原基线绿。
+
+**七条语义**：① 取消原因只记第一次（先到先得，后到的 null 也不覆盖）；② 终止消息只投递一次；③ 断连时早返回、不发也不抛，但 reason 照记；④ 投递失败（回调非 null 或 `send` 同步抛）先 `failInfrastructure` **再**同步强杀；⑤ 宿主退出强杀吞掉 kill 失败（宿主还要处理别的 runner）；⑥ 直接结果已到之后，迟到回执的失败不再算故障（race 已落地的结果不该被一封迟到的回执推翻）；⑦ `mapStartFailure` 把「启动被取消」还原成原始 reason——object／显式 null／不传三态必须用独立 bool 分开。
+
+**三个关键判断**：
+- **窄 seam 是选片成立的前提**。owner 不订阅任何事件，所以不必把整个 `ChildProcess` 事件面抽象进来（那会把判据变成「测我自己的假实现」）。这正是 §198「判重按观察点」在 seam 设计上的用法。
+- **`null` reason 必须独立闩**。上游 `cancellationReason?: unknown` 的「不传」与「传 null」都要还原成功，本仓 reason 用 `object?` ⇒ 两者都是 null，只能靠 `CancellationReasonSet` 这个 bool 分开。M2（拿 reason 是否 null 当闩）被 T713／T714 抓出。
+- **一处判据牙齿缺口由变异逼出**：M15 首版（name/message 放宽）全绿——原判据只钉了三个可选字段，没钉 name 与 message 本身。补 `TheCancellationShapeRequiresTheExactNameAndMessage` 后 M15 才红。逐字语义判据（保证全文一致）与逐格护栏判据（保证每格被理解）的分工再次应验。
+
+**三处实测修正**：M11 首版只去 null 门 ⇒ `error` 可空传进 `Action<Exception>` 触发 CS8604（编译失败冒充红单），改成锚点连 `failInfrastructure` 一起换、变异体用 `??` 兜住；M13 首版把 latch 判断也去了（过头）⇒ 收窄成只去形状判断；M14 首版（`code is null or "ANY"`）匹配不到实测的 ENOENT ⇒ 换成真放宽成恒真。删 M17（构造里的未观察拒绝延续在本仓无可观察后果，假变异）。连带 expected 按实测补：M1→T713、M2→T714、M6→T710、M8→T705/T706/T710（都走同一条回调/强杀路径）。
+
+⚠️ **一次工具坑**：首轮用整份 exe 跑变异（每次约 300s × 34 次）被超时 SIGTERM，还原块没执行，源文件残留 M2 变异（`_cancellationReason is not null`）。`--check` 锚点自检发现后手工还原。改 `-class` 只跑目标类（22 用例 < 1s）后不再超时。**长脚本的还原必须能扛中断**：`--check` 既是锚点检查，也是「上次是否被污染」的自检。
+
+**验收**：第 347 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6931/13/0**（逐行相加＝合计 6944），`changed count 1`（只 `Dsh.Tools.Tests` 649 → 671）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0（`C374` 仍 `gap`，decision 细化成「owner 层已落、事件编排留后」），`02` render 幂等；零 `unsafe`、零新建工程。
+
+**下一步**：`C374` 剩编排层——前置是 `IChildProcessEvents` 完整事件抽象（须先证明在真实调用点自然）、`C371` 余下的 Job 对象 P/Invoke（`CreateJobObject`／`AssignProcessToJobObject` 一族）、runner 入口解析的 .NET 等价物。若不想碰事件面，可转 `C373` 那半（真 fs ＋ POSIX 权限位）或 `C375`（私有目录 ＋ 0600/wx 写脚本）——三者同族，都是「前面纯逻辑已落、就差真资源」。
