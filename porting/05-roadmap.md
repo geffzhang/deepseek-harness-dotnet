@@ -52667,3 +52667,21 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 **验收**：第 348 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6950/13/0**（逐行相加＝合计 6963），`changed count 1`（只 `Dsh.Tools.Tests` 671 → 690）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0；`02` render 幂等；零 `unsafe`、零新建工程。
 
 **下一步**：`spawn.ts` 里剩下的纯逻辑还有 `killGroup`（信号与 pid 边界）、`childEnv`（环境合并不含 `DSH_`）、`bindManagedProcess` 的状态机（部分已由 §494 的 owner 覆盖）。要真资源的仍是 `C373`／`C375`（真 fs ＋ POSIX 权限位）与 `C374` 编排层（真 IPC/事件面）。
+
+## §496 子进程环境的显式合并层（第 349 次整份，2026-11-20）
+
+**选片**：继续在 `spawn.ts` 找纯逻辑。判重发现本仓已有 `ScrubbedEnvironment`（§490，脱敏起点）与 `Dsh.Http.Proxy/ChildEnvironment`（代理覆盖），但 `childEnv` 的**合并半边**（显式条目怎么盖到已脱敏基准上）零命中——这是不同观察点，不重复实现。切入点是把 `scrubbedParentEnv()` 的结果与 `platform` 都做成入参，于是零真环境、零进程可落。
+
+**落码**：新建 `src/Dsh.Tools/ChildEnvironmentMerge.cs`（`ChildEnvironmentMerge.Merge`），零新建工程。判据 `test/Dsh.Tools.Tests/ChildEnvironmentMergeTests.cs` **12 方法 / 15 用例**。变异 `porting/scripts/mut_child_environment_merge.py` **7 条 `ALL DISCRIMINATING`**、还原基线绿。
+
+**核心语义**：① POSIX 按大小写敏感 spread，显式同名覆盖（非 win32 的三个平台标记 Theory 全走这条）；② Windows 按大写归一——显式 `Path` 要盖掉继承的 `PATH`，且**保留显式键的拼写**（判据逐位钉 `['Path']`）；③ 基准自带两个大小写变体时只留最后一个；④ `null` 是墓碑（替换继承值为 null 并保留键，由下游 spawn 跳过），空串不是墓碑；⑤ 两平台都不改入参。
+
+**两处真 bug 由判据抓出/变异逼出**：
+- **.NET 字典覆盖会保留首次插入的键拼写**。首版用 `Dictionary<string,string?>(StringComparer.OrdinalIgnoreCase)` 直接覆盖，`Path` 盖 `PATH` 后键仍是 `PATH`——而上游 `entries.filter(...).push([key,value])` + `Object.fromEntries` 是**新键拼写胜出**。`WindowsExplicitKeySpellingIsPreservedNotTheInheritedOne` 逐位抓出。修法：先按大写归一 `RemoveAll` 移除继承变体，再以显式键拼写插入。这是真实语义差，不是实现细节。
+- **M3/M5 是假变异**：改动大小写归一比较后，合并层第二道「基准大小写变体折叠」把落差兜住了 ⇒ 全绿。删。另删 M8（只加注释）、M9（落点不在 T747 的 Windows 路径）、M11（`Find` 改动无落差）——五条假变异按实测删。
+
+**五处 expected 按实测补连带**：M1→T742、M2→T743/T746、M4→T738/T740/T742、M7→T745、M10→按 Windows 分支实际覆盖面收窄。
+
+**验收**：第 349 次 GA 冷构建 **0 警告 0 错误**；50 工程 **6965/13/0**（逐行相加＝合计 6978），`changed count 1`（只 `Dsh.Tools.Tests` 690 → 705）；护栏 34/0/0、`slnx` 101；差异账 423 条／硬错误 0；`02` render 幂等；零 `unsafe`、零新建工程。
+
+**下一步**：`spawn.ts` 剩 `killGroup`（信号与 pid 边界，绝不抛）、`bindManagedProcess` 状态机（部分由 §494 owner 覆盖）。要真资源的仍是 `C373`／`C375`（真 fs ＋ POSIX 权限位）与 `C374` 编排层（真 IPC/事件面）。
