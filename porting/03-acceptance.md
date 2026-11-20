@@ -1844,3 +1844,13 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **判据牙齿**：`TheByteBoundCountsUtf8BytesNotUtf16CodeUnits` 首版用 `\x1b]0;` + 汉字，两种口径下一块都吐 `tail`，是没有牙齿的假判据；改成「超界 OSC 的内容以 `133;D;` 开头且 UTF-16 不超界」，才造出分叉——UTF-8 口径丢弃它（`prompt=false`）、UTF-16 口径会认出它（`prompt=true`）。实测把 `Encoding.UTF8.GetByteCount` 改成 `.Length` 后只有这一条红。
 - **变异**：9 条 `ALL DISCRIMINATING`（`porting/scripts/mut_terminal_sanitizer.py`）。M9（`promptTail.Clear()` 删掉）首跑 GREEN ⇒ 补 `TwoMarkersInOneChunkLeaveOnlyTheLastPromptTail` 后真红；M10（OSC 终止符长度判错）GREEN 且确认为**假变异**（差只影响 `content` 末尾，下游只做 `StartsWith`，无可观察后果）⇒ 删除，不冒充判别性证据。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 361 次整份 **50 工程 7136 通过 / 13 跳过 / 0 失败**（合计 7149），`changed count 1`（只 `Dsh.Tools.Tests` 862 → 876，+14），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §512 terminal-bash config 落位（2026-11-20）
+
+- **选片**：§511 落了 `sanitize.spec.ts`（76 行），这是 `terminal` 类目剩下的另一块纯逻辑——`config.spec.ts`（86 行，`resolveConfig` + `validateConfig`）。其余 3,236 行要真 pty，留后续。
+- **落码**：`src/Dsh.Tools/TerminalBashConfig.cs`（`TerminalBashConfig` record + `TerminalBashConfigRules` + `TerminalShellDialect`）；判据 `test/Dsh.Tools.Tests/TerminalBashConfigTests.cs` 12 条（上游 10 个 `it` 全落 + 2 条自建：2^53 上界、负值，均由变异 GREEN 逼出）。
+- **核心语义**：① 方言解析里**空串与未设都选方言默认**（Schemastery 把缺席的可选数组 materialize 成 `[]`，当「显式空参数」会让真实 bash 非交互启动、拿不到受控 prompt）；② 显式 shellPath/shellArgs 非空则胜过方言默认；③ 每个生效数值字段须**正整数安全整数**（`Number.isSafeInteger` + `> 0`），`promptTailGraceMs` 例外（0 合法、非 0 须 ≥ 一个 pollIntervalMs）；④ `maxReadBytes ≤ scrollbackMaxBytes`、`handoffGraceMs ≥ pollIntervalMs` 两条组合界；⑤ **检查顺序是契约**（backendType → shellPath → 数值字段 → promptTailGrace → 两个组合界）。
+- **形状差（不假装一比一）**：上游 `resolvePwshPath()` 来自 `dsh-pwsh-local`，本仓没有那个包也不 spawn PowerShell ⇒ 做成 `Func<string>` seam，默认抛 `NotSupportedException`（与 §504 `execPath` 由装配层提供同型），方言解析逻辑照常可判。数值字段用 `double?`（上游 JS `number` 可为小数，`rows: 1.5` 判据要有对象可拒），`null` 对应 `undefined`。错误文案的字段名用**小写字面量**而非 `nameof`（PascalCase 的 `Rows` 会与上游 `rows` 分叉）。
+- **变异**：12 条 `ALL DISCRIMINATING`（`porting/scripts/mut_terminal_bash_config.py`）。M4（去掉 2^53 上界）/M5（正值放宽成非零）GREEN ⇒ 补 `RejectsAValueBeyondTheSafeIntegerUpperBound`／`RejectsNegativeValues` 后真红；M12（去掉 promptTailGrace 跳过）连带 7 条（含自建上界判据的正对照）。
+
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 362 次整份 **50 工程 7148 通过 / 13 跳过 / 0 失败**（合计 7161），`changed count 1`（只 `Dsh.Tools.Tests` 876 → 888），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

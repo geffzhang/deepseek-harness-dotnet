@@ -53076,3 +53076,18 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 实现一次编译通过；判据首版 13 条全绿，但对 `TheByteBoundCountsUtf8BytesNotUtf16CodeUnits` 的两组期望产生怀疑：UTF-8/UTF-16 两种口径下一块都吐 `tail`，是没有牙齿的断言。改成「超界 OSC 内容以 `133;D;` 开头且 UTF-16 不超界」，实测把 `Encoding.UTF8.GetByteCount` 改成 `.Length` 后只有这一条红。
 - 变异 10 条中发现 M9（删 `promptTail.Clear()`）GREEN —— 没有「同块双标记」判据，补 `TwoMarkersInOneChunkLeaveOnlyTheLastPromptTail` 后真红；M10（OSC 终止符长度判错）GREEN 且确认无可观察后果（差只影响 `content` 末尾、下游只做 `StartsWith`），删除不冒充判别性证据。最终 9 条 `ALL DISCRIMINATING`。
 - 全仓第 361 次：50 工程 7136/13/0（合计 7149），changed count 1（只 Dsh.Tools.Tests 862 → 876）。
+
+## §512 terminal-bash config（2026-11-20）
+
+- 紧接 §511（`sanitize.spec.ts`），落 `terminal` 类目的第二块纯逻辑 `config.spec.ts`（86 行，`resolveConfig` + `validateConfig`），12 条判据（上游 10 个 `it` 全落 + 2 条自建）、12 条变异 `ALL DISCRIMINATING`。
+- `resolvePwshPath` 做成注入缝（默认抛 `NotSupportedException`），本仓不 spawn PowerShell、也不伪造一个不存在的可执行路径。与 §504 `execPath` 由装配层提供同型。
+- 至此 `terminal` 类目已落 **162 行 spec**（sanitize 76 + config 86），余 3,776 行要真 pty（`session.spec.ts` 1,726 / `index.spec.ts` 749 / `local.spec.ts` 400 / `service.spec.ts` 604 / `session-buffer.spec.ts` 297）。
+- §510 盘点口径：`terminal` 仍属「已建覆盖」类目（仅两块纯逻辑），不是「每条判据都落了」。
+
+### §512 当日日记（2026-11-20）
+
+- 承接 §511（`sanitize.spec.ts` 落位），落 `terminal` 类目剩下的另一块纯逻辑 `config.spec.ts`（86 行）。
+- 判重：本仓零方言解析/默认值实现、零 safe-integer 公共工具（各处自带 `MaxSafeInteger` 常量）。`resolvePwshPath` 来自上游 `dsh-pwsh-local`，本仓没有 ⇒ 做成 `Func<string>` seam，默认抛 `NotSupportedException`。
+- 三处自纠：① `nameof(Rows)` 给出 PascalCase "Rows"，与上游报错文案 "rows" 分叉 ⇒ 改用小写字面量；② 改小写后忘记同步跳过判断 `name == nameof(PromptTailGraceMs)`，导致 `promptTailGraceMs=0` 被当普通字段拒（6 条红）⇒ 同步改小写；③ 删掉一个写错的死工厂（`with` 结果上 invoke override 不改原对象）。
+- 变异 12 条：M4（2^53 上界）/M5（正值放宽成非零）GREEN ⇒ 补 `RejectsAValueBeyondTheSafeIntegerUpperBound`／`RejectsNegativeValues` 后真红；M10/M12 用 `if (false)` 撞 CS0162（不可达）⇒ 改成可编译的恒假条件（`?.Length < 0` / `name.Length == 0`）；M12 连带 7 条如实补进 expected（含新建上界判据的正对照）。最终 `RED=12 GREEN=0 OTHER=0 ALL DISCRIMINATING`。
+- 全仓第 362 次：50 工程 7148/13/0（合计 7161），changed count 1（只 Dsh.Tools.Tests 876 → 888）。后台任务报 failed 是 sandbox 非阻塞网络探测（probe.invalid:80），日志 `done`，按日志判读。
