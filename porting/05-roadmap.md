@@ -53121,3 +53121,18 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 两处判据自纠：`CodePointLength("\ud800\udfff")` 期望 2 是错的（合法代理对一个码点，JS Array.from 也是 1），改 1 并补孤立 high 的例子；`Assert.DoesNotContain(char,string,StringComparison)` 无此重载，改 `Assert.False(Contains)`。
 - 变异 11 条：M1（配置码点按 UTF-16）连带 T906/T907 如实补 expected；M1 首版 `if(false)` 撞 CS1519（多行条件截断）⇒ 改成 `if(false && 原条件)`。最终 `RED=11 GREEN=0 OTHER=0 ALL DISCRIMINATING`。
 - 后台整份仍报 failed 但日志 `done`（sandbox 非阻塞 probe.invalid:80），按日志判读。第 364 次：50 工程 7168/13/0（合计 7181），changed count 1（Dsh.Tools.Tests 901 → 908）。
+
+## §515 tool-pairing balance（2026-11-20）
+
+- 继续 `compaction` 类目第二片：落 `compaction/src/tool-pairing.ts`（126 行）的工具调用/结果配对平衡，7 条判据（上游 8 条 `it` 的行为面）、9 条变异 `ALL DISCRIMINATING`。
+- seam 沿用本仓已有的 `ISessionSurface`／`Session.EventAt`（§507 样板第三次应用：先列上游每一处用法，确认抽象不多不少才开缝），判据用真 Session，不造假。
+- 判据期望首版写错两处（`after(assistant)` 与闭合后的 `after(neutral)`），用探针打印实际 seq/before/after 逐字对照上游修正。
+- `compaction` 其余面：`compaction-basic`（2,321＋935＋494＋80＋149 行）、`command-compact`（281＋186 行）、image-offload 主 spec（472 行）未落，多为服务编排/插件装载型；tool-pairing 的**缓存刷新与表面身份**两组判据（约 250 行）也要更深的 surface 操作，本片落的是配对边界与损坏表面等行为面。
+
+### §515 当日日记（2026-11-20）
+
+- 继续 compaction 第二片：tool-pairing.ts（126 行）。判重发现 seam 天然——上游只问 `session.surface.nodes` 与 `eventAt(seq)`，本仓 `ISessionSurface`／`Session.EventAt` 早已有之（§507 第三次应用）。
+- 实现编译踩 `Session` 命名空间冲突（Dsh.Session 既是命名空间又有 Session 类），全部改用 `global::Dsh.Session.*` 全限定 + 具体事件类型别名。
+- 判据首版 6/7 红：`after(assistant)` 期望写成 true 是错的（上游明确 false）；闭合后的 `after(neutral)` 也不对（那个切永远不平衡，要看 `after(result)`）。写探针打印 `raw/surface/before/after/events` 定位——确认**实现一直是对的，错的是期望**。逐字对照上游 8 条 it 修正后全绿。
+- 变异 10→9 条：M6（缓存长度回退）GREEN 且本仓 surface 语义下不可达 ⇒ 删；M10（删 throw）撞 CS8629 ⇒ 改 `return false`。其余按实测补 expected（M1 红全 7 条、M8 红全 7 条）。最终 `RED=9 GREEN=0 OTHER=0 ALL DISCRIMINATING`。
+- 后台整份仍报 failed 但日志 `done`（sandbox probe.invalid:80），按日志判读。第 365 次：50 工程 7175/13/0（合计 7188），changed count 1（Dsh.Tools.Tests 908 → 915）。

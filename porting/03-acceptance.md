@@ -1876,3 +1876,12 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **两处自纠**：① `CodePointLength("\ud800\udfff")` 期望写成 2 是错的——那是合法代理对、一个码点（JS `Array.from` 也是 1），改期望并补一条真正孤立 high 的例子；② `Assert.DoesNotContain(char,string,StringComparison)` 无此重载，改 `Assert.False(text.Contains(...))`。
 - **变异**：11 条 `ALL DISCRIMINATING`（`porting/scripts/mut_tool_result_prune.py`，跨两个源文件）。M1（配置码点按 UTF-16）连带 T906/T907（它们也用 CodePointLength），如实补进 expected。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 364 次整份 **50 工程 7168 通过 / 13 跳过 / 0 失败**（合计 7181），`changed count 1`（只 `Dsh.Tools.Tests` 901 → 908），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §515 tool-pairing balance 落位（2026-11-20）
+
+- **选片**：继续 `compaction` 类目，`compaction/tests/tool-pairing.spec.ts`（424 行）的 8 条 `it` 全建在真 Session 上——上游只问 `session.surface.nodes` 与 `session.eventAt(seq)` 两件事。本仓的 `ISessionSurface`（`Nodes`／`ReplaceGeneration`）与 `Session.EventAt` 早已存在且被表面折叠使用 ⇒ seam 在真实调用点自然成立（§507 样板第三次应用），不是为测试开的缝。
+- **落码**：`src/Dsh.Tools/ToolPairingBalance.cs`（`Before`／`After` ＋ `ConditionalWeakTable<Session, BalanceCache>` 对应上游 `WeakMap`）；判据 `test/Dsh.Tools.Tests/ToolPairingBalanceTests.cs` 7 条（用真 Session/真表面，不造假 seam），变异 9 条 `ALL DISCRIMINATING`。
+- **核心语义**：① delta 只看 assistant 消息里的 tool-call 块数（＋N）与 tool/result（−1），中性节点 0；② 从 `[true]` 空表面前切起逐 seq 折叠，每步记 `inProgress==0` 为平衡；③ 负数当场抛（孤立 result），**先验证 unseen tail 全段、再写回 live cache**（失败不留半途状态）；④ 一次表面替换（`ReplaceGeneration` 变）就重建，只增长才增量折叠；⑤ seq 不在当前表面抛；⑥ 「assistant 之后的切不平衡、result 之后才平衡」是逐切固定的，不随后续追加而改变——探针实测钉住这一点。
+- **判据期望的自纠（逐字对照上游）**：首版把完整 tool step 的 `after(assistant)` 写成 true 是错的——上游 `classifies closed and open single-call steps` 明确 `after(assistant)=false`、`after(result)=true`；「中性节点闭合后」也应看 `after(result)` 而不是 `after(neutral)`（那个切永远不平衡）。用真 Session 探针打印 `seq/before/after/events` 定位，而不是猜测。
+- **变异**：9 条 `ALL DISCRIMINATING`（`porting/scripts/mut_tool_pairing_balance.py`）。M6（缓存长度回退不触发重建）GREEN ⇒ 确认本仓 surface 语义下不可达（防御分支保留，但删掉这条变异，不冒充判别性证据）；M10（不在表面不抛）用 `return false` 保持可编译，不用会触发 CS8629 的裸删。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 365 次整份 **50 工程 7175 通过 / 13 跳过 / 0 失败**（合计 7188），`changed count 1`（只 `Dsh.Tools.Tests` 908 → 915），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
