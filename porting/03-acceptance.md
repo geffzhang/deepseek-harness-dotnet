@@ -1894,3 +1894,10 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **形状差**：上游 `ScheduleLogError.code = 'corrupt_schedule_log'` 是全包共用固定码，上游自己的判据用 `toThrow(/acceptedAt/)` 那样的子串 ⇒ 本仓错误用逐字 message、不伪造无区分度的 code。
 - **两条 GREEN 变异的处置**：M2/M3（去掉年份上下界）GREEN ⇒ 补 `RejectsAcceptedAtOutsideTheFourDigitYearRange` 后真红；M8（去掉 occurrence 算术守卫）GREEN 且确认**输入已由前四道门限住、该守卫在 bounded 输入下真不可达**（上游 `v8 ignore next -- bounded operands` 同款）⇒ 删变异、保留守卫代码，不冒充判别性证据。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 366 次整份 **50 工程 7184 通过 / 13 跳过 / 0 失败**（合计 7197），`changed count 1`（只 `Dsh.Tools.Tests` 915 → 924），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §517 投递历史追加裁剪落位（2026-11-20）
+
+- **选片**：继续 `schedule` 类目，`delivery-history.spec.ts`（300 行）里 4 条直接测 `appendDelivery` 的判据是纯逻辑（其余 10 条要真 storage/facility/service）。落 `src/Dsh.Tools/DeliveryHistory.cs` 的 `Append`；判据 7 条（4 条上游 ＋ 3 条自建 legacy/快照边界），变异 9 条 `ALL DISCRIMINATING`。
+- **核心语义**：① 这是**唯一写入路径**——domain 每次写入发布 whole-unit 文档，无界数组会让每次确认撑大文档，而读路径自己没有上界（超限文档会拒绝打开），所以窗口与条数上限在追加时一次收口；② 天窗口从**本次新确认的 deliveredAt** 回推，不是从最后一条旧记录（M9 实测分叉）；③ 条数上限只留最新的；④ 两个标志不是一回事——`EarlierRecordsUnavailable` 是"可能拿不到"（legacy 可置位、sticky），`EarlierRecordsPruned` 是"这次 append 真丢过"（**legacy unavailable 不能推断成 pruned**）；⑤ 历史里每条 prompt 是发送当时的快照，新记录用当前任务 prompt。
+- **判据牙齿**：M6（unavailable 只取裁剪结果、丢掉 legacy sticky）连带 T930（legacy 单条回退那条也依赖该标志），M9（floor 改从旧记录算起）实红 T929——两条最初 expected 为空，按实测补进。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 367 次整份 **50 工程 7191 通过 / 13 跳过 / 0 失败**（合计 7204），`changed count 1`（只 `Dsh.Tools.Tests` 924 → 931），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

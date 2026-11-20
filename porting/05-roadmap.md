@@ -53150,3 +53150,16 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 实现一次编译过；判据 8 条首版全绿。变异 11 条：M2/M3（年份上下界）GREEN ⇒ 补 RejectsAcceptedAtOutsideTheFourDigitYearRange 后真红；M8（occurrence 算术守卫）GREEN 且确认真不可达（前面四道门已限住输入，上游 v8 ignore next 同款）⇒ 删变异留守卫；M9 `if(false)` 撞 CS0162 ⇒ 改 `next < -1`。最终 RED=10 GREEN=0 OTHER=0 ALL DISCRIMINATING。
 - ISO 格式化用 DateTimeOffset.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'") 与 JS toISOString 对齐；带偏移锚点靠 DateTimeStyles.AdjustToUniversal 规整。
 - 后台整份仍报 failed 但日志 done（sandbox probe.invalid:80），按日志判读。第 366 次：50 工程 7184/13/0（合计 7197），changed count 1（Dsh.Tools.Tests 915 → 924）。
+
+## §517 delivery-history append（2026-11-20）
+
+- 继续 `schedule` 类目第二片：落 `delivery-history.ts` 的 `appendDelivery`（写入裁剪半边），7 条判据（上游 4 条纯逻辑判据 ＋ 3 条自建边界）、9 条变异 `ALL DISCRIMINATING`。`deliveryHistoryPage`（游标分页）与依赖真 storage/service 的 10 条判据未落。
+- 关键边界：天窗口从新确认回推；`EarlierRecordsUnavailable` 与 `EarlierRecordsPruned` 分开、legacy unavailable 不推断成 pruned；prompt 是每条记录的快照。
+- §510 盘点口径：`schedule` 已落两块纯逻辑（every-occurrence 决议、delivery append），其余 18 个 spec 未落。
+
+### §517 当日日记（2026-11-20）
+
+- 继续 schedule 第二片：delivery-history.spec.ts（300 行）里只有 4 条直接测 appendDelivery 是纯逻辑，落写入裁剪半边；deliveryHistoryPage 与要真 storage/service 的 10 条留后。
+- 实现一次编译过（一个命名参数 PascalCase 自纠）。判据 7 条首版全绿。变异 9 条：M6（unavailable 丢 legacy sticky）连带 T930、M9（floor 从旧记录算起）实红 T929——两条初版 expected 为空，按实测补。最终 RED=9 GREEN=0 OTHER=0 ALL DISCRIMINATING。
+- 关键语义实测分叉：天窗口必须从**新确认的 deliveredAt** 回推而非最后一条旧记录；legacy unavailable 不能推断成 pruned（两个标志职责分明）；每条历史 prompt 是发送当时快照。
+- 后台整份仍报 failed 但日志 done（sandbox probe.invalid:80），按日志判读。第 367 次：50 工程 7191/13/0（合计 7204），changed count 1（Dsh.Tools.Tests 924 → 931）。
