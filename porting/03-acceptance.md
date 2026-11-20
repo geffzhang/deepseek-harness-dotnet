@@ -1865,3 +1865,14 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **核心语义**：① 驱逐只从头发生、head 只前进 `start` 指针，均摊到已丢弃文本；② OSC/CSI 已洗净的文本可含孤立代理，复制时不替换；③ append 时上一块尾 high + 新块首 low ⇒ 两个 3 字节代理合成一个 4 字节码点、字节计数减 2；④ 驱逐时若起始码元是 high 且下一码元（可能跨块）是 low ⇒ 一次驱 2 个码元、减 4 字节，绝不拆 pair；⑤ 行界按 `\n` 数、驱逐时同步减；⑥ 字节上界与行界任一越界就驱，截断标志 sticky 到 consume；⑦ consume 后一切归零。
 - **变异**：8 条 `ALL DISCRIMINATING`（`porting/scripts/mut_bounded_text_buffer.py`）。M5（尾块不合并）/M6（均摊复制阈值加倍）GREEN 且确认是**纯性能变异、无可见文本后果**⇒ 删除，不冒充判别性证据。M1/M3/M4 连带 T897、M7 从 T902 收窄（consume 后紧接着的 append 又触发新截断，看不出旧标志）。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 363 次整份 **50 工程 7161 通过 / 13 跳过 / 0 失败**（合计 7174），`changed count 1`（只 `Dsh.Tools.Tests` 888 → 901），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §514 tool-result pruning 落位（2026-11-20）
+
+- **选片**：按 §510 盘点转 `compaction` 类目（6,015 行）。五个子包中 `compaction-image-offload/projection.spec.ts` 已在 §371 落（`ImageOffloadProjection`）；`compaction-tool-result-pruner` 的 `tool-result-pruner.spec.ts`（280 行）里**配置解析 + 内容变换**两组（6 条 `it`）不需要真 Context/Session/TokenMeter——先落这两组。会话事务那 3 条（要真 Session ＋ TokenMeter 定价 ＋ `compaction/prune` 影子事件）留后续。
+- **判重**：本仓零 `codePointLength`/`PRUNE_MARKER`/`thresholdChars` 实现（`grep` 唯一命中是 ForkResultTests 的无关词）。
+- **落码**：`src/Dsh.Tools/ToolResultPruneConfig.cs`（`PRUNE_MARKER`／`DEFAULTS`／`codePointLength`／`Resolve` ＋ `ToolResultPruneBudgets`）与 `src/Dsh.Tools/ToolResultPruneTransform.cs`（`MeasureContent`／`PruneContent`）；判据 `test/Dsh.Tools.Tests/ToolResultPruneTests.cs` 7 条，变异 11 条 `ALL DISCRIMINATING`。
+- **核心语义**：① 单位一律 **Unicode 码点**（emoji 算 1，不按 UTF-16 码元），head/tail 边界不拆代理对（grapheme cluster 仍可切，与上游一致）；② 配置输入用**字典**而非强类型 record，以保住「未知键要抛」那条（`{ threshold: 10 }`）；③ 整数校验在 **double 上**做——`(int)1.5` 静默截断成 1 会让 `Number.isInteger(1.5)` 那条假绿；④ `headChars + marker + tailChars ≤ thresholdChars` 是组合界；⑤ 非文本块（reasoning/tool-call）不计数、不裁剪，但**原样保序穿过**；⑥ 超预算才裁、预算内返回 null；⑦ marker 只插一次；⑧ 替换后必须更小且在上界内（不变量守卫）。
+- **形状差（不假装一比一）**：上游 `deepFreeze(structuredClone(...))` 既 detached 又运行时冻结；C# 的 `ToolResultPruneBudgets` 是不可变 record（值语义），detached 天然成立，**`Object.isFrozen` 在 CLR 无对应、不伪造**。判据只钉「改 raw 不影响 resolved」的可观察后果。
+- **两处自纠**：① `CodePointLength("\ud800\udfff")` 期望写成 2 是错的——那是合法代理对、一个码点（JS `Array.from` 也是 1），改期望并补一条真正孤立 high 的例子；② `Assert.DoesNotContain(char,string,StringComparison)` 无此重载，改 `Assert.False(text.Contains(...))`。
+- **变异**：11 条 `ALL DISCRIMINATING`（`porting/scripts/mut_tool_result_prune.py`，跨两个源文件）。M1（配置码点按 UTF-16）连带 T906/T907（它们也用 CodePointLength），如实补进 expected。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 364 次整份 **50 工程 7168 通过 / 13 跳过 / 0 失败**（合计 7181），`changed count 1`（只 `Dsh.Tools.Tests` 901 → 908），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

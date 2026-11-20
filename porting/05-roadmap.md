@@ -53106,3 +53106,18 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 实现一次编译过（3 处 `char` 模式匹配要加 `(char)0x…` 转换，C# 把字面量推成 int）。判据首版 9 条红：独立 oracle 用 `EnumerateRunes()` 把孤立代理换成 U+FFFD，而 JS `Array.from` 保留孤立代理——改成手写码元分组（high+low 合成 4 字节、孤立代理 3 字节）后 13 条全绿。
 - 变异 10 条：M5（尾块不合并）/M6（均摊复制阈值）GREEN 且确认纯性能无可见后果 ⇒ 删；其余 8 条按实测补/收 expected（M1/M3/M4 连带 T897；M7 从 T902 收窄，因 consume 后紧接的 append 又触发新截断）。最终 `RED=8 GREEN=0 OTHER=0 ALL DISCRIMINATING`。
 - 两次后台整份都报 failed 但实际是 sandbox 非阻塞网络探测（probe.invalid:80）+ 日志 `done`，按日志判读。第 363 次：50 工程 7161/13/0（合计 7174），changed count 1（Dsh.Tools.Tests 888 → 901）。
+
+## §514 tool-result pruning（2026-11-20）
+
+- 按 §510 盘点转 `compaction` 类目（6,015 行）第一片：落 `compaction-tool-result-pruner` 的**配置解析 + 内容变换**（7 条判据、11 条变异 `ALL DISCRIMINATING`）。会话事务 3 条（要真 Session ＋ TokenMeter）留后。
+- `compaction-image-offload/projection.spec.ts`（140 行）已在 §371 完整落（`ImageOffloadProjection`），本片不重复。
+- `compaction` 其余面：`compaction-basic`（2,321＋935＋494＋80＋149 行）、`compaction/tests/tool-pairing.spec.ts`（424 行）、`command-compact`（281＋186 行）、image-offload（472 行）未落，多为服务编排/插件装载型。
+- §510 盘点口径：`compaction` 从「未覆盖」变为「已建覆盖（仅 tool-result-pruner 纯逻辑 ＋ image-offload projection）」，不是「每条判据都落了」。
+
+### §514 当日日记（2026-11-20）
+
+- 按 §510 盘点转 compaction 类目（6,015 行）。判重发现 image-offload projection 已在 §371 落，不重复；tool-result-pruner 的配置＋内容变换两组不依赖 Context/Session/TokenMeter，切这 6 条 `it`（会话事务 3 条留后）。
+- 实现两文件一次编译过。`(int)1.5` 静默截断这个坑在写配置时自己发现：整数校验必须在 double 上做，否则 `tailChars:1.5` 那条判据假绿。配置输入用字典而非 typed record，以保住「未知键要抛」。
+- 两处判据自纠：`CodePointLength("\ud800\udfff")` 期望 2 是错的（合法代理对一个码点，JS Array.from 也是 1），改 1 并补孤立 high 的例子；`Assert.DoesNotContain(char,string,StringComparison)` 无此重载，改 `Assert.False(Contains)`。
+- 变异 11 条：M1（配置码点按 UTF-16）连带 T906/T907 如实补 expected；M1 首版 `if(false)` 撞 CS1519（多行条件截断）⇒ 改成 `if(false && 原条件)`。最终 `RED=11 GREEN=0 OTHER=0 ALL DISCRIMINATING`。
+- 后台整份仍报 failed 但日志 `done`（sandbox 非阻塞 probe.invalid:80），按日志判读。第 364 次：50 工程 7168/13/0（合计 7181），changed count 1（Dsh.Tools.Tests 901 → 908）。
