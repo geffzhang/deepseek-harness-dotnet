@@ -53163,3 +53163,17 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 实现一次编译过（一个命名参数 PascalCase 自纠）。判据 7 条首版全绿。变异 9 条：M6（unavailable 丢 legacy sticky）连带 T930、M9（floor 从旧记录算起）实红 T929——两条初版 expected 为空，按实测补。最终 RED=9 GREEN=0 OTHER=0 ALL DISCRIMINATING。
 - 关键语义实测分叉：天窗口必须从**新确认的 deliveredAt** 回推而非最后一条旧记录；legacy unavailable 不能推断成 pruned（两个标志职责分明）；每条历史 prompt 是发送当时快照。
 - 后台整份仍报 failed 但日志 done（sandbox probe.invalid:80），按日志判读。第 367 次：50 工程 7191/13/0（合计 7204），changed count 1（Dsh.Tools.Tests 924 → 931）。
+
+## §518 delivery paging（2026-11-20）
+
+- 继续 `schedule` 类目第三片：落 `deliveryHistoryPage` 的游标分页纯算法＋limit 校验，8 条判据、9 条变异 `ALL DISCRIMINATING`。至此 `delivery-history.spec.ts`（300 行）里所有纯逻辑判据已落（§517 追加裁剪 ＋ 本片分页），余下要真 storage/service。
+- 关键边界：按追加顺序而非时钟排序；排他游标；unknown cursor 是失败分支不是空页；nextBefore 只在前面还有记录时给；limit 不默认不转换。
+- 形状差：上游 JS 对象可变需复制记录，本仓不可变 record 天然免疫（M7 GREEN 后删），只保留数组副本这条有牙齿的判据。
+- §510 盘点口径：`schedule` 已落三块纯逻辑（every-occurrence 决议、delivery 追加裁剪、delivery 分页），其余 18 个 spec 未落。
+
+### §518 当日日记（2026-11-20）
+
+- 继续 schedule 第三片：deliveryHistoryPage 游标分页 + limit 校验。在 DeliveryHistory.cs 上加 DeliveryHistoryPage/DeliveryPageResult；判据 8 条、变异 9 条 ALL DISCRIMINATING。
+- 两处自纠：Records 类型 IReadOnlyList → 数组（否则副本判据写不出来）；新增实现追加时误留 LF 混入 CRLF，统一归一。
+- 变异 10→9：M7（不复制记录）GREEN 且确认真形状差——上游 JS 对象可变需复制，本仓 record 不可变天然免疫 ⇒ 删变异；保留「返回数组是副本」判据（M1 实红）。M1/M2/M4/M5/M6/M8 按实测补/收 expected。
+- 统计命令第一次 SIGTERM，重跑得 projects=50 passed=7199。后台整份仍报 failed 但日志 done（sandbox probe.invalid:80），按日志判读。第 368 次：50 工程 7199/13/0（合计 7212），changed count 1（Dsh.Tools.Tests 931 → 939）。

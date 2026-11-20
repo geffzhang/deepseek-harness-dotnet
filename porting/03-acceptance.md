@@ -1901,3 +1901,11 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **核心语义**：① 这是**唯一写入路径**——domain 每次写入发布 whole-unit 文档，无界数组会让每次确认撑大文档，而读路径自己没有上界（超限文档会拒绝打开），所以窗口与条数上限在追加时一次收口；② 天窗口从**本次新确认的 deliveredAt** 回推，不是从最后一条旧记录（M9 实测分叉）；③ 条数上限只留最新的；④ 两个标志不是一回事——`EarlierRecordsUnavailable` 是"可能拿不到"（legacy 可置位、sticky），`EarlierRecordsPruned` 是"这次 append 真丢过"（**legacy unavailable 不能推断成 pruned**）；⑤ 历史里每条 prompt 是发送当时的快照，新记录用当前任务 prompt。
 - **判据牙齿**：M6（unavailable 只取裁剪结果、丢掉 legacy sticky）连带 T930（legacy 单条回退那条也依赖该标志），M9（floor 改从旧记录算起）实红 T929——两条最初 expected 为空，按实测补进。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 367 次整份 **50 工程 7191 通过 / 13 跳过 / 0 失败**（合计 7204），`changed count 1`（只 `Dsh.Tools.Tests` 924 → 931），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §518 保存投递分页落位（2026-11-20）
+
+- **选片**：继续 `schedule` 类目第三片，落上一片留下的 `deliveryHistoryPage` 纯算法＋service 层的 limit 校验。在 `src/Dsh.Tools/DeliveryHistory.cs` 上加 `DeliveryHistoryPage.Read/ValidateLimit` 与 `DeliveryPageResult`；判据 `test/Dsh.Tools.Tests/DeliveryHistoryPageTests.cs` 8 条（上游 103 条跨页/clock rollback、unknown cursor、两组 limit 判据的行为面），变异 9 条 `ALL DISCRIMINATING`。
+- **核心语义**：① **按追加顺序分页、返回时反转成 newest-first**，不看 deliveredAt——上游判据专门覆盖"clock rollback"（墙上时钟倒退），按时间戳排会把后到的旧时钟记录排到前面；② `before` 是**排他游标**，从游标位置往前取 limit 条、不含游标；③ 游标找不到是显式失败 `delivery_cursor_not_found`，与「查到了但是空页」不同（合成空 records 会让拼错的游标被当成正常翻页）；④ `nextBefore` 只在 `start>0`（前面还有更早记录）时给，取返回页最旧那条；⑤ limit 必须 1–100 的正整数安全整数，远端给 null/字符串/超界都不默认不转换。
+- **形状差（不假装一比一）**：上游 JS 对象可变，所以 `map` 重建记录是对的防御；本仓 `DeliveryRecord` 是**不可变 record**，调用方根本改不了记录内容，"复制记录 vs 直接引用"没有可观察后果 ⇒ 变异 M7 GREEN 后删除、不冒充判别性证据。保留「返回数组本身是副本」（调方改 `Records[i]` 不影响存储）这条有牙齿的判据。
+- **两处判据自纠**：`Records` 类型从 `IReadOnlyList` 改成数组（否则上游 `first.records[0]=...`／`splice` 那条副本判据写不出来）；其余按上游期望逐字抄。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 368 次整份 **50 工程 7199 通过 / 13 跳过 / 0 失败**（合计 7212），`changed count 1`（只 `Dsh.Tools.Tests` 931 → 939），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

@@ -103,3 +103,127 @@ public static class DeliveryHistory
         System.Globalization.CultureInfo.InvariantCulture,
         System.Globalization.DateTimeStyles.AdjustToUniversal).ToUnixTimeMilliseconds();
 }
+
+
+/// <summary>一页保存投递（newest-first），或一次非变更的查询失败。</summary>
+/// <remarks>
+/// <b>⚠️ 成功与失败是联合的两个分支，不是一个「空页」。</b> 游标找不到是
+/// <c>delivery_cursor_not_found</c>，与「查到了但是空页」不同——后者是合法结果（比如
+/// 游标正好是最旧那条、之前没有更多），前者是错误输入。合成一个「空 records」会让
+/// 调用方把拼错的游标当成正常翻页。
+/// </remarks>
+public sealed record DeliveryPageResult
+{
+    /// <summary>失败码；成功时为 <see langword="null"/>。</summary>
+    public string? Code { get; init; }
+
+    /// <summary>返回的记录（newest-first）；失败时为 <see langword="null"/>。</summary>
+    public DeliveryRecord[]? Records { get; init; }
+
+    /// <summary>更早记录是否可能拿不到。</summary>
+    public bool EarlierRecordsUnavailable { get; init; }
+
+    /// <summary>是否真的因裁剪丢过记录。</summary>
+    public bool EarlierRecordsPruned { get; init; }
+
+    /// <summary>当前保留策略。</summary>
+    public (int Days, int Records)? Retention { get; init; }
+
+    /// <summary>继续往前翻的排他游标；前面没有更多记录时省略。</summary>
+    public MessageId? NextBefore { get; init; }
+
+    /// <summary>这是不是一次失败查询。</summary>
+    public bool IsFailure => Code is not null;
+
+    /// <summary>构造一个游标未找到的失败结果。</summary>
+    public static DeliveryPageResult CursorNotFound() => new() { Code = "delivery_cursor_not_found" };
+}
+
+/// <summary>
+/// 保存投递的分页读取（上游 <c>schedule/src/delivery-history.ts</c> 的
+/// <c>deliveryHistoryPage</c> ＋ service 层的 limit 校验）。
+/// </summary>
+/// <remarks>
+/// <b>⚠️ 按追加顺序分页、返回时反转，不看 deliveredAt 时钟。</b> 上游那条判据专门覆盖
+/// "clock rollback"——投递的墙上时钟可能倒退，但追加顺序才是模型看到的历史顺序。
+/// 按时间戳排序会把后到的旧时钟记录排到前面，模型读到的历史就反了。
+/// <para>
+/// <b>⚠️ <c>before</c> 是排他游标。</b> 从游标所在位置往前取 limit 条，不含游标本身；
+/// 游标找不到就是失败结果而不是「从头开始」。
+/// </para>
+/// <para>
+/// <b>⚠️ <c>nextBefore</c> 只在前面还有更早记录时给。</b> 取返回页最旧那条作为下一次的
+/// 排他游标；若起始位置已经是 0（没有更早记录）就不给，让调用方知道翻到底了。
+/// </para>
+/// </remarks>
+public static partial class DeliveryHistoryPage
+{
+    /// <summary>校验远端的显式 limit（1–100 的正整数安全整数）。</summary>
+    /// <param name="limit">远端给的页大小（object，避免强类型把非法值在构造时吞掉）。</param>
+    /// <exception cref="ArgumentException">limit 非法。</exception>
+    public static void ValidateLimit(object? limit)
+    {
+        if (limit is not double number
+            || !double.IsFinite(number)
+            || number != Math.Floor(number)
+            || number < 1
+            || number > 100)
+        {
+            throw new ArgumentException("invalid_rule: history limit must be a safe integer from 1 through 100");
+        }
+    }
+
+    /// <summary>读取一页。</summary>
+    /// <param name="history">当前保存的历史（旧→新）。</param>
+    /// <param name="limit">页大小（已校验）。</param>
+    /// <param name="before">排他游标；<see langword="null"/> 表示从最新一端开始。</param>
+    /// <param name="retention">当前保留策略，原样回给调用方。</param>
+    /// <returns>一页记录或游标未找到。</returns>
+    public static DeliveryPageResult Read(
+        RetainedDeliveryHistory history,
+        int limit,
+        MessageId? before,
+        (int Days, int Records) retention)
+    {
+        var end = before is null
+            ? history.Records.Count
+            : IndexOf(history.Records, before.Value);
+        if (end < 0)
+        {
+            return DeliveryPageResult.CursorNotFound();
+        }
+
+        var start = Math.Max(0, end - limit);
+        // 重建对象而不是直接给引用：调用方改返回页不影响保存的历史。
+        var page = history.Records
+            .Skip(start)
+            .Take(end - start)
+            .Reverse()
+            .Select(record => new DeliveryRecord(
+                record.ScheduledAt, record.DeliveredAt, record.MessageId, record.Prompt))
+            .ToArray();
+        var oldest = page.Length == 0 ? (MessageId?)null : page[^1].MessageId;
+
+        return new DeliveryPageResult
+        {
+            Records = page,
+            EarlierRecordsUnavailable = history.EarlierRecordsUnavailable,
+            EarlierRecordsPruned = history.EarlierRecordsPruned,
+            Retention = retention,
+            NextBefore = oldest is not null && start > 0 ? oldest : null,
+        };
+    }
+
+    private static int IndexOf(IReadOnlyList<DeliveryRecord> records, MessageId cursor)
+    {
+        for (var i = 0; i < records.Count; i += 1)
+        {
+            if (records[i].MessageId == cursor)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+}
