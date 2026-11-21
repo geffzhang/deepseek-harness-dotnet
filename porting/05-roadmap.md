@@ -53453,3 +53453,21 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 形状差：TS 的 `0x800704c7 | 0` 把常量压成有符号数（-2147023673），C# 用 `unchecked((int)0x800704c7)`；`(hr >>> 0).toString(16)` 用 `(uint)hr:x`。
 - **一次 flaky 记录**：第 386 次整份跑出 Dsh.Loader.Tests Failed: 1。单跑 3 次 + 连跑 5 次全绿，重跑整份也全绿 ⇒ 并发所致偶发、非本片回归。验收改用重跑日志（386b）。教训：整份跑出现陌生工程失败时，先单跑确认，不要急着回滚自己的改动。
 - 第 386 次（重跑）：50 工程 7344/13/0（合计 7357），changed count 1（Dsh.Tools.Tests 1076 → 1084，+8）。
+
+## §537 public url（2026-11-21）
+
+- 第二轮清单第 9 项：`parsePublicUrl`（32 行 spec / 2 it / 11 断言全落），7 变异 `ALL DISCRIMINATING`。
+- 六道判定顺序固定：空白/控制字符 → 绝对 http(s) → 无 query/fragment → 有 host → 无 userinfo → 可解析。
+- **自己切 authority 而不交给 URL 解析器**：WHATWG `URL` 会接受带凭据与空 authority 的形式，那是公布根 URL 的陷阱（密码会印在页面上）。
+- 形状差：`URL.parse` 返回 null vs `Uri` 抛异常 ⇒ `Uri.TryCreate` bool 表达；判据钉 `AbsoluteUri`（IPv6、端口、路径大小写实测一致）。
+- 变异：M7 `&& value.Length < 0` 撞 CS0162（out 变量确定赋值）⇒ 改「塞兜底 Uri 不抛」的可达形式。
+- §510 盘点口径：bundle/web-app 从「未覆盖」变为「已建覆盖（仅 public-url 一片）」。
+
+### §537 当日日记（2026-11-21）
+
+- 第二轮清单第 9 项 parsePublicUrl（32 行 spec / 2 it / 11 断言）。这是清单里唯一有真实形状差的一片：URL.parse 返回 null vs Uri 抛异常。用 Uri.TryCreate 的 bool 表达"不可解析"，判据钉 AbsoluteUri。
+- 实测验证形状差可控：5 组接受值（含 IPv6 `[::1]:8443`、`HTTPS://app.example/UI` → 小写 scheme + 保留 UI 大小写、端口 8443 保留）全部用 AbsoluteUri 对上，说明本片可以钉全串而不必退化成只钉 Host/Path。
+- 设计要点：前五道判定**故意不用 Uri**，自己切 authority 查 `@` 与空。原因是 WHATWG URL 会接受带凭据（`https://user@example.com/`）与空 authority（`https:///ui`）的形式——一个带凭据的对外地址会把密码印在页面上。
+- 变异：M7 首版 `&& value.Length < 0` 撞 CS0162（out 变量的确定赋值让后续不可达），改「塞兜底 new Uri("https://invalid.local/") 不抛」的可达形式。
+- Release 冷构建第一次被 SIGTERM 中断，重跑通过（0 警告 0 错误）。
+- 第 387 次：50 工程 7355/13/0（合计 7368），changed count 1（Dsh.Tools.Tests 1084 → 1095，+11）。

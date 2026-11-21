@@ -2064,3 +2064,13 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **判据牙齿**：M6（`check` 判 `<= 0`）实测连带 4 条——`S_FALSE`=0 也被当失败 ⇒ 按实测补全 expected。
 - **⚠️ 一次 flaky 记录**：第 386 次整份跑出 `Dsh.Loader.Tests Failed: 1`（与本片无关的既有工程）。单跑 3 次 + 连跑 5 次全绿，重跑整份也全绿 ⇒ 并发引发的偶发，非回归。验收改用重跑日志。
 - **验收读数**：Release 冷构建 0 警告 0 错误；整份 **50 工程 7344 通过 / 13 跳过 / 0 失败**（合计 7357），`changed count 1`（只 `Dsh.Tools.Tests` 1076 → 1084，+8），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §537 对外公布根 URL 解析落位（2026-11-21）
+
+- **选片**：第二轮清单第 9 项 `parsePublicUrl`（bundle/web-app，32 行 spec / 2 条 it、11 条断言，实现 39 行零 import），**唯一有真实形状差的一片**。本仓零判重。
+- **落码**：`src/Dsh.Tools/PublicUrl.cs`；判据 `test/Dsh.Tools.Tests/PublicUrlTests.cs` 11 条（5 接受 ＋ 5 拒绝分支 ＋ 1 不可解析，上游全落），变异 7 条 `ALL DISCRIMINATING`。
+- **六道判定顺序固定**（顺序影响报哪条错误）：控制字符/ASCII 空白 → 绝对 http(s) → 无 query/fragment → 有 host → 无 userinfo → 可解析。
+- **⚠️ 为什么要自己切 authority 而不交给 URL 解析器。** WHATWG 的 `URL` 会接受 `https://user@example.com/`（带凭据）和 `https:///ui`（空 authority 被当成 host-less）。这些是**公布根 URL 的陷阱**——一个带凭据的对外地址会把密码印在页面上。所以前五道判定直接读原始串，不依赖解析器的宽容。
+- **形状差（本片核心）**：① `URL.parse('https://[broken/')` 返回 **null**，C# `new Uri(...)` **抛 `UriFormatException`** ⇒ 用 `Uri.TryCreate` 的 bool 返回表达"不可解析"；② 判据钉 `href`，C# 等价物是 `Uri.AbsoluteUri`——对 host 小写、端口保留、路径大小写保留这些行为两者一致（5 组接受值已实测覆盖，含 IPv6 `[::1]:8443` 与 `HTTPS://app.example/UI` → `https://app.example/UI/`）。
+- **判据牙齿**：M7 首版用 `&& value.Length < 0` 关掉 `TryCreate` 失败分支，撞 **CS0162 不可达**（`out var url` 的确定赋值让后续代码不可达）⇒ 改为「失败时塞一个兜底 `new Uri("https://invalid.local/")` 而不抛」的可达形式。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 387 次整份 **50 工程 7355 通过 / 13 跳过 / 0 失败**（合计 7368），`changed count 1`（只 `Dsh.Tools.Tests` 1084 → 1095，+11），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
