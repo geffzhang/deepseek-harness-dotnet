@@ -2153,3 +2153,46 @@ Release 冷构建 0 警告 0 错误；第 389 次整份 **50 工程 7408 通过 
 ### 验收读数
 
 **只改注释与新增账本，零逻辑改动**。Release 编译 0 警告 0 错误；受影响四个工程全绿：`Dsh.Tools.Tests` 1155、`Dsh.Acp.Tests` 72、`Dsh.Ai.Tests` 242、`Dsh.Session.Tests` 357（共 1826 条），判据总数与全仓读数不变（7408/13/0）。护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变。
+
+## §541 corpus 语料落地：工具 + 首批两条 + 一个真缺陷（2026-11-21）
+
+P0 剩余项。**结论不是"录了 13 条"，而是"打通了录制链路、录成两条、并因此抓到一个真实行为差"。**
+
+### 一、先说两端取证（决定了为什么只录成两条）
+
+- **参照实现端**：Node `v22.22.2` / pnpm `11.28.5` 在；`node_modules` 原本不存在，本次 `pnpm install --prefer-offline --ignore-scripts` 装通（15 分 25 秒）。**关键增量：`tsx apps/cli/src/bin.ts` 可直跑源码，无需全量 build** ⇒ 参照实现从此可用。
+- **被测方端**：`grep "session_event"` 在 `src/` 零命中 ⇒ **C# 没有 stream-json 输出层**，9 条 LLM/会话语料没有被测方；`config-dump-web` 需要 profile 装配层（`ProfileBoot` 未接）。**只有 config-dump 这一族有真被测方**（`Dsh.Config/ConfigDump.cs` 已落）。
+
+### 二、交付物
+
+1. **`porting/scripts/diff_corpus.py`**——`corpus/README.md` 描述了却从未落地的工具，现已实现并自测：
+   - `list` / `record` / `verify`；遵守 stdin 的 `payload` 约定；
+   - **拒绝无 `note` 的语料**（README 第 4 条）；
+   - 按字节比较、定位第一处不同；**不提供 `--json-canonical`**（第 2 条，注释说明为何不加）。
+2. **`porting/scripts/record_config_dump.py`**——调上游 `renderConfigDump` 录制，并把临时目录路径占位成 `{{corpus-dir}}`（否则每次录出的期望值都带不同绝对路径，语料不可复现；**已验证连录两次逐字节一致**）。
+3. **两条语料**（均由参照实现产出，非手写）：
+   - `config-patch-precedence`（235 字符）：多层 patch 改同一行，守来源注释按层标注与 `!!js` 原样保留。
+   - `config-dump-insert-absolute`（101 字符）：insert 新增行，守「插入行来源是插入层」。
+   - 两条都**刻意避开 `loadOverlayPatches` 的相对插件名→file URL 转换**（C# 侧未移植那一段，`ConfigDumpTests` 的注释已说明）。
+4. **`test/Dsh.Config.Tests/ConfigDumpCorpusTests.cs`**——把 `corpus/` 与 C# 实现接上，逐字节比较。
+
+### 三、⚠️ 抓到一个真实行为差（本片最重要的产出）
+
+语料一跑就红：C# 输出 `\r\n`，上游 `\n`。
+
+- 根因：`YamlConfig.Dump` 用 `StringWriter` + YamlDotNet `Emitter`。**`Emitter` 在 YamlDotNet 18.1 上不读 `StringWriter.NewLine`**，Windows 上仍产出 CRLF；而上游 `js-yaml` 的 `dump` 恒用 LF，`--dump-config` 的字节是契约（`T001`/`T004`）。
+- **这是 `C180`（JSON 写回换行必须手写 `\n`）在 YAML 侧的同一条漏网之处**——之前只修了 JSON，YAML 没修。
+- 修法：`NewLine = "\n"` ＋ 返回前把 `\r\n` 折成 `\n`。登记 **`C376`**（差异账 423 → 424）。
+- **如果没有这两条语料，这个缺陷会一直躺着**：既有 107 条 `Dsh.Config.Tests` 全绿，因为它们都在比较"解析后的结构"，没有一条比字节。
+
+### 四、验收读数
+
+Release 冷构建 0 警告 0 错误；第 390 次整份 **50 工程 7410 通过 / 13 跳过 / 0 失败**（合计 7423），`changed count 2`（`Dsh.Config.Tests` 107 → 109 增 2；其余工程不变），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 **424 条**（新增 `C376`）。
+
+### 五、剩余 11 条语料的解锁条件（已记入 `porting/15-corpus-status.md`）
+
+1. 9 条 LLM/会话语料 ⇒ 需先落 `stream-json` 输出层（上游 `apps/cli` headless profile）。
+2. `config-dump-web` ⇒ 需 profile 装配层（读 `cordis.yml` + bundle patch 层）。
+3. BOM×2 与截断 ⇒ 需可跑的被测程序（P1 `terminal` 真 pty 会带来这条链）。
+
+**在此之前不要往 `corpus/` 放任何 `.expected.json`**——没有被测方的期望值只是死数据。

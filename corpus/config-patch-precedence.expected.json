@@ -1,0 +1,11 @@
+# == base.yml, patched by surface.yml
+- id: shared
+  name: ./noop.mjs
+  config:
+    value: surface
+    key: !!js process.env.DSH_DUMP_SPEC
+# == base.yml, patched by user.yml
+- id: untouched
+  name: ./noop.mjs
+  config:
+    value: user

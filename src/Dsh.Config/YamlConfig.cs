@@ -104,7 +104,12 @@ public static class YamlConfig
     /// <returns>YAML 文本。</returns>
     public static string Dump(object? value)
     {
-        var writer = new StringWriter(CultureInfo.InvariantCulture);
+        // ⚠️ 输出归一成 LF：上游 `js-yaml` 的 `dump` 恒用 `\n`，而 `--dump-config` 的字节
+        // 是契约（T001/T004 要求 LF）。两条都得做——
+        // ① `StringWriter.NewLine` 设 `"\n"`：它管的是 writer 自己的行尾；
+        // ② YamlDotNet 18.1 的 `Emitter` **不读** `NewLine`，在 Windows 上仍产出 `\r\n`，
+        //    所以最后把 CRLF 折成 LF。这是 `C180`（JSON 写回换行）在 YAML 侧的同一条漏网之处。
+        var writer = new StringWriter(CultureInfo.InvariantCulture) { NewLine = "\n" };
         var emitter = new Emitter(writer);
 
         emitter.Emit(new StreamStart());
@@ -113,7 +118,7 @@ public static class YamlConfig
         emitter.Emit(new DocumentEnd(true));
         emitter.Emit(new StreamEnd());
 
-        return writer.ToString();
+        return writer.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
     private static object? Build(IParser parser, Dictionary<string, object?> anchors)

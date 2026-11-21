@@ -53548,3 +53548,28 @@ P0 跨片一致性复盘做完了，两个发现都值得记。
 工具：audit_zero_ref.py（零引用断言审计，可重跑）；audit_duplicate_semantics.py（通用重复行扫描，价值有限——找到的多是 isRecord/error.message 这类语言惯用法，不是业务逻辑，保留作取证用）。
 
 零逻辑改动；受影响 4 工程 1826 条全绿，全仓读数不变（7408/13/0）。
+
+## §541 corpus 语料落地（2026-11-21）
+
+- **录制链路打通**：`pnpm install`（15 分 25 秒）后 `tsx apps/cli/src/bin.ts` 可直跑，**无需全量 build** ⇒ 参照实现可用。
+- **工具**：`diff_corpus.py`（list/record/verify，拒绝无 note，无 `--json-canonical`）＋ `record_config_dump.py`（临时目录占位 `{{corpus-dir}}`，已验证可复现）。
+- **录成 2 条**：`config-patch-precedence`、`config-dump-insert-absolute`；C# 侧 `ConfigDumpCorpusTests` 逐字节通过。
+- **⚠️ 因此抓到一个真实行为差**：`YamlConfig.Dump` 经 YamlDotNet Emitter 在 Windows 产出 CRLF，上游恒 LF ⇒ 登记 **`C376`**（`C180` 在 YAML 侧的漏网）。**既有 107 条 Config 判据全绿却没发现，因为它们都比结构、不比字节——这正是语料的价值。**
+- 剩余 11 条解锁条件：9 条需 `stream-json` 输出层；`config-dump-web` 需 profile 装配层；BOM×2 与截断需 P1 terminal 的进程链。
+
+### 下一步
+
+**P1 `terminal` 真 pty**（3,236 行）：它同时解锁 BOM 两条语料与「进程→流→渲染」链，且能接已落的 `subprocess-local`。
+
+### §541 当日日记（2026-11-21）
+
+**这片的收获比预期大得多：语料不只是"补覆盖率"，它一跑就抓到一个既有 107 条判据全都看不见的真缺陷。**
+
+- 参照实现终于能跑：pnpm install 装了 15 分 25 秒，但关键发现是 `tsx apps/cli/src/bin.ts` 能直跑源码，**不需要全量 build**。这打开了合法录语料的路。
+- 但有测方缺：`grep "session_event"` 在 src/ 零命中 ⇒ 9 条 LLM/会话语料没有被测方；config-dump-web 需 profile 装配层。所以只录了 config-dump 这一族的两条。
+- **语料一跑就红**：C# 出 `\r\n`、上游 `\n`。根因是 `YamlConfig.Dump` 的 YamlDotNet Emitter 不读 `StringWriter.NewLine`（18.1 上仍产 CRLF）。这是 C180（JSON 写回换行手写 \n）在 YAML 侧的漏网之处——之前只修了 JSON。登记 C376。
+- **为什么既有 107 条没抓到**：它们比的是"解析后的结构"，没有一条比字节。语料比字节。这句话值得记下来——它解释了为什么纯逻辑判据再多也替代不了语料。
+- 工具落地：diff_corpus.py（list/record/verify，拒绝无 note，刻意不提供 --json-canonical）＋ record_config_dump.py（临时目录占位 {{corpus-dir}}，验证过连录两次一致）。
+- 两条语料刻意避开 loadOverlayPatches 的相对插件名转换（本仓未移植），只用已存在 id 打补丁或用绝对 file URL 插入。
+- 第 390 次：50 工程 7410/13/0（合计 7423），changed count 1（Dsh.Config.Tests 107 → 109），差异账 424 条。
+- 下一步 P1 terminal 真 pty：它同时解锁 BOM 两条语料与"进程→流→渲染"链。

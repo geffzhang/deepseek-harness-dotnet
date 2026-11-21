@@ -27,8 +27,9 @@
 | `session-unknown-ignorable-event` | `ignorable` 事件 → 跳过但保留 | 同上 | 待录 |
 | `session-tail-corruption` | 尾部半条记录 → 丢弃尾部并报告，不猜 | 上游 `repair` 相关测试 | 待录 |
 | `session-fork-resume` | 分叉点与恢复位置 | `fork.spec.ts`、`resume.spec.ts` | 待录 |
-| `config-dump-web` | `--dump-config` 完整插件树文本（行序、缩进、id 排序） | 上游实跑 `dsh --profile web --dump-config` | 待录 |
-| `config-patch-precedence` | 四层 patch 覆盖优先级 | 上游 `app-boot` 测试 | 待录 |
+| `config-dump-web` | `--dump-config` 完整插件树文本（行序、缩进、id 排序） | 上游实跑 `dsh --profile web --dump-config` | 待录（需 profile 装配层） |
+| `config-dump-insert-absolute` | insert 新增行，插件名用绝对 file URL；守「插入行来源是插入层」 | 参照实现 `renderConfigDump` | **已录**（§541，新增） |
+| `config-patch-precedence` | 四层 patch 覆盖优先级 | 上游 `app-boot` 测试 | **已录**（§541） |
 | `stdio-bom-leading` | 流首 UTF-8 BOM 剥离（`E001`） | 需上游构造 | 待录 |
 | `bom-split-across-chunks` | BOM 跨 chunk（首 chunk 仅 `0xEF`）（`E001`） | 需上游构造 | 待录 |
 
@@ -69,3 +70,24 @@ python <skill>/scripts/diff_corpus.py record --cmd "<运行命令>" --corpus cor
 # 逐条比对（自动归一化行尾/BOM/尾随空白；失败即列出差异）
 python <skill>/scripts/diff_corpus.py verify --cmd "<运行命令>" --corpus corpus/
 ```
+
+## 录制工具（§541 落地）
+
+`porting/scripts/diff_corpus.py` 现已可用：
+
+```
+python porting/scripts/diff_corpus.py list   --dir corpus
+python porting/scripts/diff_corpus.py record --dir corpus --program "<参照实现命令>"
+python porting/scripts/diff_corpus.py verify --dir corpus --program "<被测程序命令>"
+```
+
+- 遵守本 README 的 stdin 约定（有 `payload` 键送该值，否则整份文件）。
+- **拒绝无 `note` 的语料**（第 4 条）。
+- 按字节比较并定位第一处不同；**没有 `--json-canonical`**（第 2 条，也不打算加）。
+
+config-dump 类语料的录制另需 `porting/scripts/record_config_dump.py`（调上游 `renderConfigDump`，
+并把临时目录路径占位成 `{{corpus-dir}}` 以保证可复现）。
+
+**已录两条**（`config-patch-precedence`、`config-dump-insert-absolute`），C# 侧在
+`test/Dsh.Config.Tests/ConfigDumpCorpusTests.cs` 逐字节校验通过。
+两条都**刻意避开 `loadOverlayPatches` 的相对插件名转换**（本仓未移植那一段）。

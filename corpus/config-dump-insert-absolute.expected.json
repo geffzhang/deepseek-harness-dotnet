@@ -1,0 +1,6 @@
+# == base.yml
+- id: a
+  name: ./noop.mjs
+# == added.yml
+- id: added
+  name: file:///corpus/added.mjs

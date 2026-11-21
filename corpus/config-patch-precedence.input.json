@@ -1,0 +1,16 @@
+{
+  "note": "多层 patch 覆盖：base 被 surface 改同一行的 config，user 再改另一行。守 renderConfigDump 的合成顺序、来源注释按层标注、!!js 表达式原样保留（不求值）。只用已存在的 id 打补丁，不新增 insert 行 —— 避开本仓未移植的相对插件名转换。",
+  "payload": {
+    "base": "- id: shared\n  name: ./noop.mjs\n  config:\n    value: base\n    key: !!js process.env.DSH_DUMP_SPEC\n- id: untouched\n  name: ./noop.mjs\n",
+    "layers": [
+      {
+        "label": "surface.yml",
+        "content": "- id: shared\n  config:\n    value: surface\n    key: !!js process.env.DSH_DUMP_SPEC\n"
+      },
+      {
+        "label": "user.yml",
+        "content": "- id: untouched\n  config:\n    value: user\n"
+      }
+    ]
+  }
+}

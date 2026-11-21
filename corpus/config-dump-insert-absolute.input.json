@@ -1,0 +1,12 @@
+{
+  "note": "insert 新增一行，插件名用绝对 file URL。守「插入行的来源是插入层」这条标注规则，且不依赖 loadOverlayPatches 的相对名→file URL 转换（本仓未移植那一段）。",
+  "payload": {
+    "base": "- id: a\n  name: ./noop.mjs\n",
+    "layers": [
+      {
+        "label": "added.yml",
+        "content": "- insert:\n    - id: added\n      name: 'file:///corpus/added.mjs'\n"
+      }
+    ]
+  }
+}
