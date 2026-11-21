@@ -9,6 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
+| 1010 | 7 | `Dsh.Tools.Tests` | §529 git numstat 解析 4 条（上游 `deliverables/workspace-changes/tests/numstat.spec.ts` 4 条全落）：记录以 **NUL 结尾**（缺结尾=输出截断，直接抛）；**只有前两个 tab 是分隔符**（文件名可含 tab）；重命名记录=空 path + 旧路径 + 新路径三条，缺段即抛；`-` 是二进制哨兵（added/deleted 折 0）。形状差：`Number()` 的 NaN 用 `int.TryParse` 兜 0。从 1006 增 4（`Total: 1017` 是「通过＋跳过」合计，通过数 1010）
 | 1006 | 7 | `Dsh.Tools.Tests` | §528 脱离式运行静默追踪 5 条（上游 `experimental/hook-protocol/tests/detached.spec.ts` 5 条全落）：drain 先取消再等（abort 让仍在跑的 hook 进程被杀）；追踪整条链不只进程退出；drain 期间新追踪的链用**收集窗口**确定性等到；被拒链在结算记账里吸收、drain 不为某链失败而抛。形状差：abort reason 不在 signal 上 ⇒ Reason 单独记、钉等价后果。**异步判据：变异脚本三次取交集**；二次空判定/延迟是真冗余（变异 GREEN），保留不当证据。从 1001 增 5（`Total: 1013` 是「通过＋跳过」合计，通过数 1006）
 | 1001 | 7 | `Dsh.Tools.Tests` | §527 JSON 序列化字节计量 8 条（上游 `ptc-runtime-node/tests/output-json.spec.ts` 前 5 条算法判据展开）：不物化完整转义串、逐码点计 JSON 序列化字节、越预算立即停；转义按 JS JSON.stringify（引号/反斜杠/常见控制字符 2 字节、其他控制字符与孤立代理 6 字节、代理对 4 字节、其余 UTF-8）；码点边界切前缀；值是迭代栈遍历不是递归（5000 层深嵌套不爆栈）；undefined 失败而非当 null。第 6 条 intrinsics 防全局篡改是 JS 特有、C# 无可变原型链 ⇒ 真形状差不落。从 993 增 8（`Total: 1008` 是「通过＋跳过」合计，通过数 1001）
 | 993 | 7 | `Dsh.Tools.Tests` | §526 hook 方言匹配 14 条（上游 `experimental/hook-protocol/tests/matcher.spec.ts` 10 it、 Theory 展开共 14 执行判据全落）：缺省/空/`*` 是 match-all 哨兵；**Claude 方言**纯 `[A-Za-z0-9_|]+` 是字面量精确匹配（竖线精确择一）、非词字符走非锚定正则；**Codex 方言**一切模式都是非锚定正则（`Bash` 命中 `BashOutput` 子串）；非法正则不抛返回 false＋配置期逐字诊断 `invalid {mode} regex matcher {JSON}`；组选择过滤空 hooks、保序留原引用。形状差：JSON.stringify → 手写字符串转义（AOT+Trim 下 JsonSerializer.Serialize 触发 IL2026/IL3050）。从 979 增 14（`Total: 1000` 是「通过＋跳过」合计，通过数 993）

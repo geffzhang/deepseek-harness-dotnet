@@ -53325,3 +53325,19 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 变异脚本改动过程踩了多次坑：M4 想整块替换空分支，反复撞 CS0162（不可达）/CS0219（变量未用）；改成只把 `sawEmpty` 初值 true 最简。最后 M4 仍 GREEN ⇒ 反证「窗口是唯一真保障」，二次空判定/Delay 是防御性冗余，保留但不冒充证据。
 - 异步判据纪律落成：变异脚本对异步判据 **三次取交集**（稳定红才算）；本片已把这个写进 03-acceptance。
 - 第 378 次：50 工程 7266/13/0（合计 7279），changed count 1（Dsh.Tools.Tests 1001 → 1006）。
+
+## §529 git numstat 解析（2026-11-21）
+
+- 第二轮盘点后首片：`parseNumstat`（35 行 spec / 4 判据全落），6 变异 `ALL DISCRIMINATING`。
+- 核心：NUL 结尾强制、只有前两个 tab 分隔、重命名三段式、`-` 二进制哨兵。
+- 形状差：`Number()` 的 NaN 用 `int.TryParse` 兜 0。
+- 第二轮盘点 top 10 其余候选：preset display、timed-wait、workflow meta、output-ledger、plugin-manager registry、deepseek image-tokens、win32 dialog、public-url、install-spec。
+- §510 盘点口径：deliverables/workspace-changes 从「未覆盖」变为「已建覆盖（仅 numstat 一片）」。
+
+### §529 当日日记（2026-11-21）
+
+- §528 后 Explore 清单已落完，重跑第二轮系统盘点（1505 spec → 排除禁用依赖 → 只留 25-200 行实现 → 人工判读 → C# 判重），产出 top 10 新候选并登记两处形状差（PtcRunResult 参数序、URL→Uri 不等价）。
+- 首片落 numstat（52 行 / 4 判据）：零依赖零形状差，一次编译过、4 判据全绿、6 变异一次全红。
+- 关键语义：NUL 结尾强制、只有前两个 tab 分隔（文件名可含 tab）、重命名三段式、`-` 二进制哨兵。
+- 第 379 次：50 工程 7270/13/0（合计 7283），changed count 1（Dsh.Tools.Tests 1006 → 1010）。
+- 第二轮待落清单（按 Explore 建议顺序）：preset display → timed-wait → output-ledger → workflow meta → plugin-manager registry → deepseek image-tokens → win32 dialog → public-url → install-spec。

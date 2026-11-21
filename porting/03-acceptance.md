@@ -1994,3 +1994,11 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **形状差**：上游 `abort(new Error('hook bridge disposed'))` 让 `signal.reason` 带原因串；C# `Cancel()` 不能在取消时刻携带 reason ⇒ `Reason` 单独记在追踪器上，判据钉「已取消 + Reason 含该串」的等价后果，不伪造 signal 对象。
 - **⚠️ 本片最重要的教训：异步判据必须连跑多次才可信。** 实现初版只靠「快照→await→重查是否空」，迟到链偶发漏掉（实测 25 次里约 40% 失败）；`Task.Yield` 让它更糟（C# 的 Yield 只重排当前续体，不保证别的续体已跑）。最终改「收集窗口」才确定性通过（25/25）。变异反证：去掉第二次空判定/延迟仍绿 ⇒ 窗口是唯一真保障，那两处按防御性冗余保留、不冒充判别证据。变异脚本对异步判据用**三次取交集**。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 378 次整份 **50 工程 7266 通过 / 13 跳过 / 0 失败**（合计 7279），`changed count 1`（只 `Dsh.Tools.Tests` 1001 → 1006），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §529 git numstat 解析落位（2026-11-21）
+
+- **第二轮盘点**：§528 后 Explore 清单已落完，重跑系统盘点（1505 spec → 四道闸门 → top 10 新候选）。首片取 `parseNumstat`（deliverables/workspace-changes，35 行 spec / 4 判据，实现 52 行零 import），零依赖零形状差。
+- **落码**：`src/Dsh.Tools/Numstat.cs`（`NumstatParser.Parse` ＋ `NumstatEntry`）；判据 `test/Dsh.Tools.Tests/NumstatParserTests.cs` 4 条（上游全落），变异 6 条 `ALL DISCRIMINATING`（一次全红）。
+- **核心语义**：① 记录以 **NUL 结尾**，缺结尾即"输出被截断"、直接抛（半条记录会静默丢文件）；② **只有前两个 tab 是分隔符**——文件名可含 tab（判据钉 `a\tb.txt`、`old\tx`/`new\ty`）；③ 重命名记录：首条 path 为空、紧跟旧路径与新路径两条独立记录，缺一段即 `malformed numstat rename record`；④ `-` 是二进制哨兵（added/deleted 折 0）。
+- **形状差**：上游 `Number()` 对非数字给 `NaN`（仍是 number），C# `int` 装不下 ⇒ 用 `int.TryParse` 失败取 0；判据只喂合法数字与 `-`，不改变任何覆盖结果。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 379 次整份 **50 工程 7270 通过 / 13 跳过 / 0 失败**（合计 7283），`changed count 1`（只 `Dsh.Tools.Tests` 1006 → 1010），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
