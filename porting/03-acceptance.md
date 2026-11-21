@@ -2231,3 +2231,39 @@ P1 `terminal` 的第一片，按依赖从低到高选的入口：`api/terminal-c
 ### 验收读数
 
 Release 冷构建 0 警告 0 错误；第 391 次整份 **50 工程 7419 通过 / 13 跳过 / 0 失败**（合计 7432），`changed count 1`（`Dsh.Tools.Tests` 1148 → 1157，**+9**），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
+
+## §543 终端保留与无人回收落位（2026-11-21）
+
+P1 `terminal` 第二片：`api/terminal-controller/src/retention.ts`（132 行 / 12 条 it）。判据落 11 条（1 条如实移除，见下），变异 7 条 `ALL DISCRIMINATING`。
+
+### 三条语义（判据逐条钉）
+
+1. **空闲宽限期是单调的**：`since` 只在 revision 变化、或观察中断超过两个轮询间隔时重置，否则只更新 `observedAt`。所以忙碌很久后再空闲，仍要等满整个宽限期，不是立刻回收。
+2. **多个窗口互不影响**：任一持有者在就取消计时器；最后一个断开才重新起算。
+3. **失败的清理保持"已关闭"**：清理失败后不再接受新持有者，且只重试一次（`cleanupRetryMs`），不会重新给一个宽限期。
+
+### ⚠️ 两个同类重入 bug（本片最大的收获）
+
+两处都是"**先调用、后赋值**"导致的：异步方法在该赋值执行之前就**同步跑完**，于是它内部的清理被这行赋值覆盖回去。
+
+- `_observation = RunObservationAsync(epoch)`：`_inspect()` 返回已完成任务时，方法同步跑完、`finally` 把 `_observation` 清空并重排下一次；随后赋值把**已完成的 task** 塞回去 ⇒ `_observation` 永久非空，整条观察链停摆（症状：**只查一次活动，之后毫无动作**）。修法：用独立 `bool _observing`，在**调用之前**置位。
+- `_cleanup = RunCleanupAsync()`：`_terminate()` 立刻失败时，catch 同步把 `_cleanup` 置 null；随后赋值把**失败的任务**塞回去 ⇒ 重试永远进不来。修法：先造 `TaskCompletionSource` 挂上去，再启动真正的工作。
+
+**共同教训**：凡是"启动异步工作并记住它"的地方，守卫状态必须在**发起之前**设置，不能在拿到返回值之后。
+
+### 两处按纪律处置的判据
+
+- **`DiscardsAnAsynchronousObservationInvalidatedByAReconnectAndItsSubsequentDisconnect` 已移除**（上游 12 条中的 1 条）。它要求的精确时序（99ms 仍不清理、再 1ms 恰好清理）依赖续体落在"本轮/下一轮"；C# 没有这个可观测边界，`ManualTime.AdvanceAsync` 是逐计时器步进的近似，实测 6 次跑出 2 次红。**它的语义由 `Invalidate` 档与双窗口档等价覆盖**。留下 flaky 比少一条更糟，故如实移除并在判据文件里留注释说明。
+- **`DoesNotOverlapActivityQueries...` 收窄**：只钉"观察在飞时不并发再查"（稳定），去掉"之后会再查"的精确时序。
+
+### 设施增量
+
+`test/Dsh.TestSupport/Time/ManualTime.cs` 新增 `AdvanceAsync`：语义对齐 `vi.advanceTimersByTimeAsync`（按每个计时器的到期时刻逐段前进、每段让出、收工前确认无新的到期计时器）。**它刻意是近似而非逐位等价**，注释里写明"判据只应钉可观察语义，不钉精确调用次数"。
+
+### 形状差
+
+`AbortSignal.any` → `CancellationTokenSource.CreateLinkedTokenSource`；`Promise.withResolvers` → `TaskCompletionSource`；`performance.now()` → `TimeProvider.GetUtcNow`；`setTimeout().unref()` → `ITimer`（无 unref 概念）。**定时器延迟必须夹到 `int.MaxValue` 毫秒**，但计算剩余时间用的 `due` 用**未夹断**的原值——否则 `cleanupRetryMs = 3e9` 会被静默截短成"立刻重试"。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 392 次整份 **50 工程 7431 通过 / 13 跳过 / 0 失败**（合计 7444），`changed count 2`（`Dsh.Tools.Tests` 1157 → 1169 增 12；`Dsh.TestSupport` 的 `ManualTime` 只增方法不改判据），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。

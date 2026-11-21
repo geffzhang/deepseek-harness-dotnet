@@ -76,6 +76,92 @@ public sealed class ManualTime : TimeProvider
         _now = target;
     }
 
+    /// <summary>
+    /// 把时间往前拨，并在每一段之后让出执行权——给"回调里启动异步工作"的代码用。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么需要它。</b> 上游对应的是 <c>vi.advanceTimersByTimeAsync</c>：它不只触发计时器，
+    /// 还会把触发后产生的微任务跑到静止。本夹具的 <see cref="Advance"/> 是同步的，回调里
+    /// <c>await</c> 出去的异步工作（例如"查一次活动状态"）在它返回时还没落地。
+    /// 判据要断言那之后的结论，就必须先让微任务跑完——所以另开一个异步版本，而不是把
+    /// <see cref="Advance"/> 改成异步（同步推进对只关心触发顺序的判据更精确）。
+    /// </remarks>
+    /// <param name="delta">前进的时长。</param>
+    /// <returns>推进并让出之后的任务。</returns>
+    public async Task AdvanceAsync(TimeSpan delta)
+    {
+        // 对齐 `vi.advanceTimersByTimeAsync` 的**主要**语义：时间按每个计时器的到期时刻
+        // 逐段前进，每段之后让出执行权，让回调里启动的异步工作有机会排下一次。
+        //
+        // ⚠️ 它是近似，不是逐位等价：C# 的续体调度没有可观测的"本轮 vs 下一轮"边界，
+        // 因此"某一次续体究竟落在本轮还是下一轮"可能摆动。判据只应钉**可观察的语义**
+        // （断开期间不并发查询、推进之后会再查），而不是精确的调用次数。
+        var target = GetUtcNow() + delta;
+        await Task.Yield();
+
+        while (true)
+        {
+            var next = NextDue(target);
+            if (next is null)
+            {
+                if (GetUtcNow() < target)
+                {
+                    Advance(target - GetUtcNow());
+                }
+
+                await Task.Yield();
+                if (NextDue(target) is null)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            Advance(next.Value - GetUtcNow());
+            await Task.Yield();
+        }
+
+        if (GetUtcNow() < target)
+        {
+            Advance(target - GetUtcNow());
+        }
+    }
+    /// <summary>是否还有计时器会落在给定时刻之前（用于判断要不要再推进一轮）。</summary>
+    private bool HasTimerDueAtOrBefore(DateTimeOffset target)
+    {
+        foreach (var timer in _timers)
+        {
+            if (timer.Armed && timer.DueAt <= target)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    /// <summary>下一个会落在 <paramref name="target"/> 之前（含）的到期时刻。</summary>
+    /// <param name="target">推进目标时刻。</param>
+    /// <returns>到期时刻；没有则为 null。</returns>
+    private DateTimeOffset? NextDue(DateTimeOffset target)
+    {
+        DateTimeOffset? best = null;
+        foreach (var timer in _timers)
+        {
+            if (!timer.Armed || timer.DueAt > target)
+            {
+                continue;
+            }
+
+            if (best is null || timer.DueAt < best)
+            {
+                best = timer.DueAt;
+            }
+        }
+
+        return best;
+    }
+
     private sealed class ManualTimer : ITimer
     {
         private readonly ManualTime _owner;
