@@ -1934,3 +1934,11 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **核心语义**：① 跨进程后端**什么启动特性都不能兑现**（agentOptions/agentPreset/outputSchema/depthLimit 全 false）——服务在 start 之前就拒绝需要它们的请求，绝不"先答应、再忽略"；② 广告是共享的不可变实例；③ 时序界限必须是正数有限值（零/负/NaN/±Infinity 都拒），错误文案逐字 `${prefix}: ${name} must be a positive finite number`。
 - **形状差**：上游 `Object.isFrozen` 用只有 `init` 访问器的 record 表达（编译期挡住改写，比运行时冻结更早）；`Object.isFrozen` 不伪造。
 - **验收读数（第 371 次有一次 flaky，已重跑取干净读数）**：首跑 `Dsh.AgentLoop.Tests` 1 条偶发红（与本次只改 Dsh.Tools 无关），单工程连跑 4 次全绿确认 flaky，整份重跑取干净读数。Release 冷构建 0 警告 0 错误；第 371 次正式 **50 工程 7215 通过 / 13 跳过 / 0 失败**（合计 7228），`changed count 1`（只 `Dsh.Tools.Tests` 952 → 955），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §522 菜单候选子序列排序落位（2026-11-21）
+
+- **选片**：`context/time-context` 两个候选因形状差不能自立落（消息源无 clientTimeZone 载流、Intl formatter/平台 IANA 不在真实调用点自然）。用 Explore 系统搜全 1505 个 spec（833 个 import 干净、收敛到 46 个候选逐一判读），选中 `client/ui-primitives/tests/rank-by-name.client.spec.ts`（56 行 / 6 判据）——`rankByName` 实现零 import、纯算法、本仓零判重。
+- **落码**：`src/Dsh.Tools/SubsequenceRanker.cs`（`RankByName<T>` ＋ `INamedRankItem`）；判据 `test/Dsh.Tools.Tests/SubsequenceRankerTests.cs` 6 条（上游 6 条全落），变异 10 条 `ALL DISCRIMINATING`。
+- **核心语义**：① query 必须是候选名或 label 的**大小写不敏感有序子序列**；② 对齐分是 O(name×query) DP——边界（名字开头、`-`/`_` 之后）与相邻命中加权、跳字按位置扣分，**同一个字符分别按相邻/跳字两条路径取更强**（`aab` vs `ab` 那条专钉贪心会错）；③ 前缀命中优先、再分数降序、再源顺序（index 是显式 tiebreaker，不依赖排序稳定性）；④ 空 query 返回**输入列表同一引用**（`toBe(items)`）；⑤ label 作第二键、取较强分、任一键前缀即 prefix；⑥ 返回原对象、载荷不变。
+- **判据牙齿**：M6（prefix 不算）与 M8（prefix 排序不算）都咬住 T958/T959，而 T961（label prefix）靠 score 另一条路径也能过——如实收窄 expected，不强求每条判据覆盖每个语义；prefix 语义已由 T959 咬住。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 372 次整份 **50 工程 7221 通过 / 13 跳过 / 0 失败**（合计 7234），`changed count 1`（只 `Dsh.Tools.Tests` 955 → 961），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

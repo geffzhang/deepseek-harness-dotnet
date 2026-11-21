@@ -53224,3 +53224,17 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 形状差：Object.isFrozen → init-only record 编译期不可变。
 - **flaky 纪律**：首跑全仓 dsh-tests-371.log 报 Dsh.AgentLoop.Tests 1 条红（本次只改 Dsh.Tools，按理无关）。单工程连跑 4 次全绿确认偶发；整份重跑 dsh-tests-371b.log 取干净读数 7215/13/0。**不把带红的日志当基线报数**，账本/对撞都用 371b。
 - 第 371 次正式：50 工程 7215/13/0（合计 7228），changed count 1（Dsh.Tools.Tests 952 → 955）。
+
+## §522 subsequence ranker（2026-11-21）
+
+- 换到 client/ui-primitives 类目：落 `rankByName`（56 行 spec / 6 判据全落），实现零 import 的 O(name×query) 子序列 DP，10 条变异 `ALL DISCRIMINATING`。
+- 选片方法：Explore 系统搜 1505 个 spec → 833 个 import 干净 → 46 个高相关候选逐一判读 → 选中本片。context/time-context 两候选因消息源形状差 + Intl 平台依赖不落。
+- 核心：边界/相邻/跳字加权 DP、前缀优先、源序 tiebreaker、空 query 同引用、label 双键取较强。
+- §510 盘点口径：client/ui-primitives 从「未覆盖」变为「已建覆盖（仅 rankByName 一片）」。
+
+### §522 当日日记（2026-11-21）
+
+- context/time-context 两个候选（request-zone、timestamp）因消息源形状差 + Intl 平台依赖不落。用 Explore 系统搜 1505 个 spec（833 import 干净 → 46 高相关候选逐一读），选中 rank-by-name.client.spec.ts（56 行 / 6 判据）。这是选片方法的一次升级：先系统性枚举再判读，不再逐个盲探。
+- 实现踩坑：集合表达式 `[item.Name]` 在三元里推不出类型 ⇒ 显式 `string[]`；辅助方法 Named() 与 record Named 同名 ⇒ 改名 NamesOf；全局替换又误伤 `new Named(...)` ⇒ 手动修回（两处）。
+- 判据 6 条全绿；变异 10 条：M4/M5/M6/M8/M9 按实测重设 expected（M6/M8 没咬住 T961——label 判据靠 score 另一条路径也能过，如实收窄，prefix 语义由 T959 咬住）。最终 RED=10 ALL DISCRIMINATING。
+- Release 冷构建这次用时 6:54（机器慢）。第 372 次：50 工程 7221/13/0（合计 7234），changed count 1（Dsh.Tools.Tests 955 → 961）。

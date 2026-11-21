@@ -9,6 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
+| 961 | 7 | `Dsh.Tools.Tests` | §522 菜单候选子序列排序 6 条（上游 `client/ui-primitives/tests/rank-by-name.client.spec.ts` 6 条全落）：query 是名字/label 的大小写不敏感有序子序列；对齐分是 O(name×query) DP（边界/相邻加权、跳字扣分、同字符取相邻与跳字两条路径的较强者）；前缀优先→分数降序→源序 tiebreaker；空 query 返回输入列表**同一引用**；label 作第二键取较强分、任一键前缀即 prefix；返回原对象载荷不变。从 955 增 6（`Total: 968` 是「通过＋跳过」合计，通过数 961）
 | 955 | 7 | `Dsh.Tools.Tests` | §521 跨进程能力广告与时序校验 3 条（上游 `subagent/tests/out-of-process.spec.ts` 的 `NO_START_CAPABILITIES` 与 `assertPositiveFinite` 两组）：跨进程后端四项启动特性（agentOptions/agentPreset/outputSchema/depthLimit）全 false——在 start 之前就拒绝需要它们的请求、绝不先答应再忽略；广告是共享不可变实例；时序界限须正数有限值（零/负/NaN/±Infinity 全拒）、错误文案逐字。形状差：Object.isFrozen → init-only record、不伪造运行时冻结。从 952 增 3（`Total: 962` 是「通过＋跳过」合计，通过数 955）
 | 952 | 7 | `Dsh.Tools.Tests` | §520 子代理诊断字节裁剪 8 条（上游 `subagent/tests/run-settlement.spec.ts` 的 `bounds multibyte diagnostics` 核心 ＋ 自建 6 条边界）：按 **UTF-8 字节**给 4 KiB 预算（不是 UTF-16 码元）；后缀 `\n[diagnostic truncated]` 算在预算内；切点落在多字节序列中间时往回退到码点起点（跳 continuation byte `0b10xxxxxx`）再解码、不切出假 U+FFFD；未超界原文返回。两条「只在这一档分叉」的判据咬住 UTF-8-vs-UTF16 与 4096-vs-8192 预算（M1/M6 靠它们才红）。从 944 增 8（`Total: 959` 是「通过＋跳过」合计，通过数 952）
 | 944 | 7 | `Dsh.Tools.Tests` | §519 typert owned-value 5 条（上游 `typert/protocol/tests/owned-value.spec.ts` 27 行全落 ＋ 自建 3 条边界）：值原样保留；释放**幂等**（显式 dispose 两次＋using 作用域一次只 release 一次）；判别走**接口＋标记严格 true**（null/数字/普通对象/标记 false 全拒）；跨 bundle 共享身份——上游 `Symbol.for('dsh.typert.owned-value')`，本仓用另一个类实现同一接口来验证判别不看具体类型；释放后仍是 owned。形状差：`Symbol.for` → 接口身份、标记字面量只作诊断常量。从 939 增 5（`Total: 951` 是「通过＋跳过」合计，通过数 944）
