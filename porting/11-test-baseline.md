@@ -9,6 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
+| 1001 | 7 | `Dsh.Tools.Tests` | §527 JSON 序列化字节计量 8 条（上游 `ptc-runtime-node/tests/output-json.spec.ts` 前 5 条算法判据展开）：不物化完整转义串、逐码点计 JSON 序列化字节、越预算立即停；转义按 JS JSON.stringify（引号/反斜杠/常见控制字符 2 字节、其他控制字符与孤立代理 6 字节、代理对 4 字节、其余 UTF-8）；码点边界切前缀；值是迭代栈遍历不是递归（5000 层深嵌套不爆栈）；undefined 失败而非当 null。第 6 条 intrinsics 防全局篡改是 JS 特有、C# 无可变原型链 ⇒ 真形状差不落。从 993 增 8（`Total: 1008` 是「通过＋跳过」合计，通过数 1001）
 | 993 | 7 | `Dsh.Tools.Tests` | §526 hook 方言匹配 14 条（上游 `experimental/hook-protocol/tests/matcher.spec.ts` 10 it、 Theory 展开共 14 执行判据全落）：缺省/空/`*` 是 match-all 哨兵；**Claude 方言**纯 `[A-Za-z0-9_|]+` 是字面量精确匹配（竖线精确择一）、非词字符走非锚定正则；**Codex 方言**一切模式都是非锚定正则（`Bash` 命中 `BashOutput` 子串）；非法正则不抛返回 false＋配置期逐字诊断 `invalid {mode} regex matcher {JSON}`；组选择过滤空 hooks、保序留原引用。形状差：JSON.stringify → 手写字符串转义（AOT+Trim 下 JsonSerializer.Serialize 触发 IL2026/IL3050）。从 979 增 14（`Total: 1000` 是「通过＋跳过」合计，通过数 993）
 | 979 | 7 | `Dsh.Tools.Tests` | §525 hook 输出合并 10 条（上游 `experimental/hook-protocol/tests/merge.spec.ts` 12 条 it 合成 10 判据全落）：权限 deny > ask > allow 且与顺序无关（block→deny、approve→allow、空列表中性 none）；**只暴露获胜档理由**（ask 理由在 deny 获胜时丢弃，按档位分桶取 maxRank 用空行连接）；停机粘在第一个 continue:false、捕获其 stopReason；context/system 保序跳空不合并。从 969 增 10（`Total: 986` 是「通过＋跳过」合计，通过数 979）
 | 969 | 7 | `Dsh.Tools.Tests` | §524 相对时间分桶 3 条（上游 `client/ui-primitives/tests/relative-time.client.spec.ts` 3 条全落）：`diff=max(0,now-at)`、未来当现在；边界走较粗档（`diff<门槛`）；月 30 天、年 365 天固定换算；只返回 (unit,n) 不产字符串（文案留各插件本地化）。形状差：unit 字符串联合 → enum。从 966 增 3（`Total: 976` 是「通过＋跳过」合计，通过数 969）

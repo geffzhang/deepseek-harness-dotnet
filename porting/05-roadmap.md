@@ -53294,3 +53294,18 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 编译坑：诊断串用 JsonSerializer.Serialize<T> 触发 AOT IL2026/IL3050 ⇒ 手写 JSON 字符串转义（引号/反斜杠/控制字符与 JS 一致）。一次安全策略拦了首个编译命令，换 tail 写法继续。
 - 变异：M4（Contains 替 Split.Contains）、M8（手写引号替 JSON 转义）GREEN 真无落差（对判据里的普通模式等价）删；M1/M2/M5 按实测补/收。
 - 第 376 次：50 工程 7253/13/0（合计 7266），changed count 1（Dsh.Tools.Tests 979 → 993）。Dsh.Tools.Tests 首次破 1000 总行（993 通过 + 7 跳过）。
+
+## §527 JSON 序列化字节计量（2026-11-21）
+
+- 沿 Explore 清单落 output-json 三个纯函数（110 行 spec / 6 判据，落前 5 条算法判据、8 条 Fact），8 变异 `ALL DISCRIMINATING`。
+- 第 6 条 intrinsics 防篡改判据是 JS 特有（可变原型链），C# 无可观察对应 ⇒ 真形状差不落、不伪造。
+- 核心：逐码点计 JSON 字节不物化转义串；引号/控制字符/代理对按 JS 规则；码点边界切前缀；迭代栈遍历不爆栈；undefined 失败。
+- 坑：M1/M4 门槛 GREEN 真无落差删变异；M3/M5 if(false) 撞 CS0162 改恒假。
+- §510 盘点口径：ptc-runtime-node 从「未覆盖」变为「已建覆盖（仅 output-json 一片）」。
+
+### §527 当日日记（2026-11-21）
+
+- 沿 Explore 清单落 output-json 三函数（110 行 spec / 6 判据）。第 6 条 intrinsics 防全局篡改是 JS 特有（可变原型链），C# 无对应 ⇒ 真形状差不落。落前 5 条算法判据展开成 8 Fact。
+- 实现：PtcJsonValue 封闭层次 + Undefined sentinel + JsonByteMeter（逐码点计转义字节、码点边界切前缀、迭代栈遍历 JSON 树不爆栈）。判据 8 条全绿。
+- 变异 10→8：M1/M4 门槛 GREEN 真无落差（合法输入不触门槛、循环保护兜住）删；M3/M5 if(false) 撞 CS0162 改 && false；M2/M6/M7/M9 按实测补/收。有两次 expected 字符串顺序写错致 patch 未落（assert 拦住），改 Edit 精确修。
+- 第 377 次：50 工程 7261/13/0（合计 7274），changed count 1（Dsh.Tools.Tests 993 → 1001，通过数破 1000）。Release 冷构建 4:24。
