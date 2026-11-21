@@ -96,9 +96,9 @@ public sealed class RegistryPlanTests
         Assert.Equal([Corp, Mirror], RegistryPlan.Plan(new PluginRegistries(Corp, [Mirror, Mirror], RegistryPlan.OfficialNpmRegistry)));
     }
 
-    private static readonly ParsedInstallSpec NameSpec = new(InstallSpecKind.Name);
-    private static readonly ParsedInstallSpec GitSpec = new(InstallSpecKind.Git, "github.com");
-    private static readonly ParsedInstallSpec TarballSpec = new(InstallSpecKind.Tarball, "cdn.example.com");
+    private static readonly ParsedInstallSpec NameSpec = new(InstallSpecKind.Registry, "dsh-x", Name: "dsh-x");
+    private static readonly ParsedInstallSpec GitSpec = new(InstallSpecKind.Git, "github:acme/dsh-x", Host: "github.com");
+    private static readonly ParsedInstallSpec TarballSpec = new(InstallSpecKind.Tarball, "https://cdn.example.com/dsh-x-1.0.0.tgz", Host: "cdn.example.com");
 
     private const string RegistryLog =
         "ERR_PNPM_META_FETCH_FAIL  GET https://registry.npmjs.org/dsh-x: getaddrinfo ENOTFOUND registry.npmjs.org";

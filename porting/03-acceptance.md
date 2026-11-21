@@ -2074,3 +2074,13 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **形状差（本片核心）**：① `URL.parse('https://[broken/')` 返回 **null**，C# `new Uri(...)` **抛 `UriFormatException`** ⇒ 用 `Uri.TryCreate` 的 bool 返回表达"不可解析"；② 判据钉 `href`，C# 等价物是 `Uri.AbsoluteUri`——对 host 小写、端口保留、路径大小写保留这些行为两者一致（5 组接受值已实测覆盖，含 IPv6 `[::1]:8443` 与 `HTTPS://app.example/UI` → `https://app.example/UI/`）。
 - **判据牙齿**：M7 首版用 `&& value.Length < 0` 关掉 `TryCreate` 失败分支，撞 **CS0162 不可达**（`out var url` 的确定赋值让后续代码不可达）⇒ 改为「失败时塞一个兜底 `new Uri("https://invalid.local/")` 而不抛」的可达形式。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 387 次整份 **50 工程 7355 通过 / 13 跳过 / 0 失败**（合计 7368），`changed count 1`（只 `Dsh.Tools.Tests` 1084 → 1095，+11），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §538 安装说明读取与失败归类落位（2026-11-21）
+
+- **选片**：第二轮清单**最后一项** `parseInstallSpec`（boot/plugin-manager，83 行 spec / 6 条 it）。同时合并同包的 `classifyInstallFailure`（44 行 / 2 条 it、17 断言）——上游两个 spec 覆盖同一模块族，Explore 也建议并入一片。
+- **落码**：`src/Dsh.Tools/InstallSpec.cs`（`ParseInstallSpec`/`DependencySpec`/`ClassifyInstallFailure` ＋ `ParsedInstallSpec` 四 kind ＋ `InvalidInstallSpecException` ＋ `InstallFailureFacts`）；判据 `test/Dsh.Tools.Tests/InstallSpecTests.cs` 45 条（上游 6 条 it 全落 ＋ 自建 1 条顺序判据），变异 10 条 `ALL DISCRIMINATING`。
+- **⚠️ 本片做了一次跨片重构**：§534 曾落过一个**最小投影** `ParsedInstallSpec(Kind, Host)`（只三值 kind）。本片落完整四 kind 版后，删掉 §534 的最小投影、让它复用完整版（`InstallSpecKind.Name` → `Registry`、`Spec` 必填），并同步更新 §534 的 14 条判据。重构后 §534 判据全绿、无回归。
+- **核心语义**：① **路径必须是绝对路径**——Host 的工作目录对"在浏览器里打字的人"毫无意义，相对路径若相对 profile 解析会指到 profile 里面去；② git/tarball 的 `Host` 是 pnpm 取回它的主机，**没有任何 registry 能替代**（只有它们的依赖才从 registry 来）；③ 未知的 `https://` 形式既不是 git 仓库也不是 tarball ⇒ 拒；④ 包名有 214 字符上限且必须小写 URL 安全。
+- **失败归类的顺序敏感**：先看"怎么结束的"（超时优先、spawn `ENOENT` 即 pnpm 未装），再按 `LogKinds` **顺序**逐条匹配——`build-blocked` 必须先于泛化的 `network`，`unknown`（Git HTTP 401/403/404）必须先于 `network`。判据补了一条"同一行同时命中 build-blocked 与 not-found 时报更具体的 build-blocked"来咬住顺序。
+- **形状差**：`isAbsolute` 是"POSIX 或 Win32 任一"，.NET 的 `Path.IsPathFullyQualified` 依当前 OS ⇒ 复用本仓 `WorkspacePath.IsAbsoluteWorkspacePath`（同为双拼）。`resolve` → `Path.GetFullPath`，`homedir()` → `Environment.GetFolderPath(UserProfile)`。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 388 次整份 **50 工程 7400 通过 / 13 跳过 / 0 失败**（合计 7413，**通过数破 7400**），`changed count 1`（`Dsh.Tools.Tests` 1095 → 1140，+45），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

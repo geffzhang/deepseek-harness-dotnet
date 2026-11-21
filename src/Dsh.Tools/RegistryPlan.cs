@@ -2,26 +2,6 @@ using System.Text.RegularExpressions;
 
 namespace Dsh.Tools;
 
-/// <summary>安装说明的形态（上游 <c>ParsedInstallSpec</c> 的最小投影）。</summary>
-public enum InstallSpecKind
-{
-    /// <summary>npm 包名。</summary>
-    Name,
-
-    /// <summary>git 规格（shorthand / git URL / 托管仓库 URL）。</summary>
-    Git,
-
-    /// <summary>tarball（本地或 HTTP）。</summary>
-    Tarball,
-}
-
-/// <summary>
-/// 一次安装的说明（上游 <c>ParsedInstallSpec</c> 的匹配相关投影，只保留 kind 与 host）。
-/// </summary>
-/// <param name="Kind">形态。</param>
-/// <param name="Host">git/tarball 取回时用的主机；包名没有。</param>
-public sealed record ParsedInstallSpec(InstallSpecKind Kind, string? Host = null);
-
 /// <summary>一次安装失败能否被另一个 registry 改变（上游 <c>attributeFailure</c> 的返回）。</summary>
 public enum FailureAttribution
 {

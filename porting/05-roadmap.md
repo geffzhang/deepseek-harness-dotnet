@@ -53471,3 +53471,21 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 变异：M7 首版 `&& value.Length < 0` 撞 CS0162（out 变量的确定赋值让后续不可达），改「塞兜底 new Uri("https://invalid.local/") 不抛」的可达形式。
 - Release 冷构建第一次被 SIGTERM 中断，重跑通过（0 警告 0 错误）。
 - 第 387 次：50 工程 7355/13/0（合计 7368），changed count 1（Dsh.Tools.Tests 1084 → 1095，+11）。
+
+## §538 install spec（2026-11-21）
+
+- **第二轮清单收尾**：parseInstallSpec（83 行 spec / 4 it）＋ classifyInstallFailure（2 it / 17 断言）合并落一片，10 变异 `ALL DISCRIMINATING`。
+- **跨片重构**：§534 的最小投影 ParsedInstallSpec 被删除、改为复用本片完整四 kind 版；§534 的 14 条判据同步更新后全绿。
+- 核心：路径必须绝对（相对路径相对 profile 会装进配置目录）；git/tarball 的 host 无 registry 可替代；未知 https 形式拒；包名 214 上限 + 小写 URL 安全。
+- 失败归类顺序敏感：超时优先 → spawn ENOENT 即 pnpm 未装 → 按 LogKinds 顺序（build-blocked 先于 network、401/403/404 归 unknown 也先于 network）。
+- 形状差：isAbsolute 用 WorkspacePath.IsAbsoluteWorkspacePath（双拼），resolve → GetFullPath，homedir → GetFolderPath(UserProfile)。
+- §510 盘点口径：第二轮清单 10 项全部落完；boot/plugin-manager 已建覆盖 3 块（registry §534、install-spec §538 含 install-failure）。
+
+### §538 当日日记（2026-11-21）
+
+- **第二轮清单收尾**：install-spec（83 行 spec / 4 it）＋ classifyInstallFailure（2 it / 17 断言）合并落一片，45 条判据、10 变异全判别。全仓通过数破 7400（7400/13/0，合计 7413）。
+- **本片最重要的动作是跨片重构**：§534 落过一棵最小投影 ParsedInstallSpec(Kind, Host)（只三值 kind）。本片落完整四 kind 版（Registry/Path/Tarball/Git + name/range/path/host）后，我删掉 §534 的最小投影、让它复用完整版，并同步更新 §534 的 14 条判据（Name→Registry、Spec 必填、Host 命名参数）。重构后 §534 判据全绿、无回归——这比"两个同名类型并存"干净得多。
+- 判据牙齿：M10（把 build-blocked 与 not-found 的顺序颠倒）首轮 GREEN。这不是冗余，是现有判据没有一行日志同时命中两个模式。按纪律**补判据**而不是删变异：新增"同一行同时命中时报更具体的 build-blocked"，M10 立刻咬住。
+- 脚本坑：M10 的锚点含正则里的反斜杠，repr() 写进文件又把 \n 变成真换行、三引号块第一次也过度转义（\\b 写成四个反斜杠）。最后直接从源文件切真实文本拼进三引号块才对。
+- 读数修正：实测 1140 通过（我先前写 1139），因为补的那条判据也计 1 条。基线表已按实测改。
+- 第 388 次：50 工程 7400/13/0（合计 7413），changed count 1（Dsh.Tools.Tests 1095 → 1140，+45）。
