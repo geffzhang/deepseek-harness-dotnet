@@ -2036,3 +2036,12 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **核心语义**：① 校验的是**调用方给的数据**，不是脚本（模型写的 JS 只在受限 PTC 进程里跑）；② **未知字段按名字拒绝**，不是"接受后忽略"——拼错的 `whenToUse` 被静静忽略会让作者以为它生效；③ **一次抛出列全所有违规**（`"; "` 连接），作者改一次就该看到全部问题；④ 返回值是**规范化副本、绝不别名调用方对象**（判据钉"改输入不影响结果"）。
 - **判据牙齿**：M4（`whenToUse` 类型检查的第一个分支）GREEN 且确认真无落差——第二个 `else if`（`JsonValue` 非字符串）冗余覆盖同一输入，删变异。M1/M4/M5 首版用 `&& false` 撞 CS0162 不可达 ⇒ 改为"不追加违规/返回空列表"的可达变异形式。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 383 次整份 **50 工程 7289 通过 / 13 跳过 / 0 失败**（合计 7302），`changed count 1`（只 `Dsh.Tools.Tests` 1022 → 1029），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §534 registry 选择与失败归因落位（2026-11-21）
+
+- **选片**：第二轮清单第 6 项 registry（boot/plugin-manager，117 行 spec / 14 条 it，判据最多的一片；实现 98 行）。本仓零判重（无 `Dsh.PluginManager` 项目）。
+- **落码**：`src/Dsh.Tools/RegistryPlan.cs`（`Normalize`/`Plan`/`Attribute` ＋ `ParsedInstallSpec` 最小投影）；判据 `test/Dsh.Tools.Tests/RegistryPlanTests.cs` 14 条（上游全落 ＋ 自建 1 条去重边界），变异 8 条 `ALL DISCRIMINATING`。
+- **核心语义**：① **私有 registry 绝不回落到公共 registry**（查不到就转问公共源等于泄漏私有包名与依赖拓扑）；② pnpm 自己的 registry（null）归属看它指向什么——只有已知公共时才进集合参与回落，指向私有/未知时单独问、且选了公共源也不回落到它；③ 同一 registry 只问一次；④ **失败归因只读"错误行"**——`WARN deprecated ... https://github.com/...` 里的 host 只是警告里的链接，按整段日志找 host 会把"registry 超时"错判成"git 主机不可达"，于是永远不去换源重试。
+- **形状差两处**：① `URL` → `System.Uri`（IPv6 字面量、默认端口省略等有差异，本片按 `scheme://host[:port]/path` 手工拼，判据钉 `AbsoluteUri` 等价值）；② **`undefined` vs `null` 必须用重载区分**——C# 无法在单个 `string?` 参数上区分"没传"与"传了 null"，而二者语义不同（前者用配置首选、后者是 pnpm 自己的 registry）。用 `Plan(configured)` 与 `Plan(requested, configured)` 两个重载表达。
+- **判据牙齿**：M4（去重）首轮 GREEN——因为上游 T1037 的重复项恰好等于首选，被"排除首选"那一步掩盖 ⇒ **补一条"重复项不是首选"的断言**（`{registry:CORP, fallback:[MIRROR,MIRROR]}` → `[CORP, MIRROR]`）后咬住。M6（私有 own 的早退）经分析**真无落差**——去掉后走 `!keys.Contains(firstKey)` 分支给出同样结果，删变异。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 384 次整份 **50 工程 7303 通过 / 13 跳过 / 0 失败**（合计 7316），`changed count 1`（只 `Dsh.Tools.Tests` 1029 → 1043），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。**全仓通过数首破 7300。**

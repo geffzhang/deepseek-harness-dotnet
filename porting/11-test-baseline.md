@@ -9,6 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
+| 1043 | 7 | `Dsh.Tools.Tests` | §534 registry 选择与失败归因 14 条（上游 `boot/plugin-manager/tests/registry.spec.ts` 14 条 it 全落 ＋ 自建去重边界 1 条）：**私有 registry 绝不回落到公共源**（泄漏包名与依赖拓扑）；pnpm 自己的 registry 按「指向什么」决定归属；同一 registry 只问一次；**失败归因只读错误行**（警告里的链接 host 不算）。形状差：`URL`→`System.Uri` 手工拼 `scheme://host[:port]/path`；**`undefined` vs `null` 用两个重载区分**（C# 单参数分不开，语义不同）。从 1029 增 14（`Total: 1050` 是「通过＋跳过」合计，通过数 1043）；全仓通过数首破 7300。
 | 1029 | 7 | `Dsh.Tools.Tests` | §533 工作流元数据校验 7 条（上游 `workflow/workflow-ptc/tests/meta.spec.ts` 7 条全落）：校验**调用方给的数据**不是脚本；**未知字段按名字拒绝**（不接受后忽略）；**一次抛出列全所有违规**（`; ` 连接）；返回**规范化副本、绝不别名**调用方对象。顺带落 10 行 `WorkflowError`（code=`META_INVALID`）。从 1022 增 7（`Total: 1036` 是「通过＋跳过」合计，通过数 1029）
 | 1022 | 7 | `Dsh.Tools.Tests` | §532 PTC 外层输出账本 2 条（上游 `ptc-runtime-node/tests/output-ledger.spec.ts` 2 条 it 全落）：账本记**整个 logs 数组**的 JSON 字节（起点 2=`[]` + 每条分隔逗号）；超限**换诊断而非截断**（先留诊断空间、再把剩余预算贪心填日志前缀）；完成值单独占预算、塞不进整体降级 output-limit。复用 §527 的 `JsonByteMeter`。形状差：`Value` 是 `JsonNode?` ⇒ `Success` 接 JsonNode、经 `FromJsonNode` 转 PtcJsonValue 计量；`JsonValue` 底层可能是 `JsonElement`，必须先 `TryGetValue<JsonElement>`。从 1020 增 2（`Total: 1029` 是「通过＋跳过」合计，通过数 1022）
 | 1020 | 7 | `Dsh.Tools.Tests` | §531 前台问题等待 6 条（上游 `interaction/user-questions/tests/timed-wait.spec.ts` 6 条全落）：**认领暂停宿主时钟**（有界面展示时不超时）；最后一个认领释放后按**剩余时长**重计；父取消只结束本等待、不取消父本身；已取消/已过期不接受认领（不留定时器）；消费方 return 也释放认领。形状差：`vi.useFakeTimers()` → 注入 `TimeProvider`（本仓 `ManualTime`），判据确定性、连跑稳定。从 1014 增 6（`Total: 1027` 是「通过＋跳过」合计，通过数 1020）

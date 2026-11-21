@@ -53403,3 +53403,20 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 变异踩坑：M1/M4/M5 首版都用 `&& false` 想关掉某个检查，结果要么撞 CS0162 不可达、要么让后续变量失效。**教训：想「关掉一个分支」不要用 &&false，改成「不追加违规」或「返回空列表」这种语义等价的显式写法。**
 - M4（whenToUse 第一分支）最后确认真无落差：第二个 else if（JsonValue 非字符串）冗余覆盖同一输入，删变异。
 - 第 383 次：50 工程 7289/13/0（合计 7302），changed count 1（Dsh.Tools.Tests 1022 → 1029）。
+
+## §534 registry plan（2026-11-21）
+
+- 第二轮清单第 6 项、判据最多的一片：registry（117 行 spec / 14 it 全落），8 变异 `ALL DISCRIMINATING`。
+- 核心：私有 registry 绝不回落公共源；pnpm 自己的 registry 按"指向什么"决定归属；同一 registry 只问一次；失败归因只读错误行（警告里的链接 host 不算）。
+- 形状差：`URL`→`System.Uri` 手工拼 `scheme://host[:port]/path`；**`undefined` vs `null` 用两个重载区分**（C# 单参数分不开）。
+- 判据牙齿：M4 首轮 GREEN 因重复项恰好等于首选被掩盖 ⇒ 补"重复项非首选"断言；M6 真无落差删。
+- §510 盘点口径：boot/plugin-manager 从「未覆盖」变为「已建覆盖（仅 registry 一片）」。
+
+### §534 当日日记（2026-11-21）
+
+- 第二轮清单判据最多的一片：registry（117 行 spec / 14 it）。三函数 Normalize/Plan/Attribute 全落，14 判据 + 8 变异全判别。全仓通过数首破 7300（7303）。
+- **形状差里最有价值的一条**：`undefined` 与 `null` 语义不同（前者"没传"用配置首选、后者是 pnpm 自己的 registry），而 C# 单个 `string?` 参数分不开 ⇒ 用两个重载 `Plan(configured)` / `Plan(requested, configured)` 表达。上游 spec 同时钉了两种，逼出这个设计。
+- 另一形状差：`URL`→`System.Uri`。IPv6 字面量、默认端口省略等有差异，按 `scheme://host[:port]/path` 手工拼，判据钉等价值。
+- 判据牙齿：M4（去重）首轮 GREEN——上游 T1037 的重复项恰好等于首选，被「排除首选」掩盖 ⇒ 补一条「重复项非首选」（`{registry:CORP, fallback:[MIRROR,MIRROR]}` → `[CORP, MIRROR]`）才咬住。M6（私有 own 早退）真无落差删（后面分支同结果）。
+- 编译坑：xUnit 分析器禁止 `Assert.True(regex.IsMatch(...))` ⇒ 改用 `Assert.Matches`。
+- 第 384 次：50 工程 7303/13/0（合计 7316），changed count 1（Dsh.Tools.Tests 1029 → 1043）。
