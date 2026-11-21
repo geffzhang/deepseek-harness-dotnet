@@ -53209,3 +53209,18 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 变异 7→6：M1/M6 首版 GREEN（判据串远超两档预算、不分叉）⇒ 补「4096 个中文字」（UTF-16 不超、UTF-8 超）与「5000 个 x」（>4096 <8192）两条判据后真红；M7 去回退守卫真不可达 ⇒ 删变异留守卫；M3 while(false) 撞 CS0162 改 `prefixBytes < -1`。M1-M6 按实测逐条重设 expected。最终 RED=6 GREEN=0 OTHER=0 ALL DISCRIMINATING。
 - 基线脚本里「只在这一档分叉」用了英文双引号导致 SyntaxError，改中文引号后过。
 - 后台整份仍报 failed 但日志 done（sandbox probe.invalid:80），按日志判读。第 370 次：50 工程 7212/13/0（合计 7225），changed count 1（Dsh.Tools.Tests 944 → 952）。
+
+## §521 out-process 能力广告与时序校验（2026-11-21）
+
+- 继续 `subagent` 类目第二片：落 `out-of-process.spec.ts` 里的 `NO_START_CAPABILITIES` 与 `assertPositiveFinite`（3 条判据、8 条变异 `ALL DISCRIMINATING`）。`assertUsableCwd` 要真文件系统、`settleRunResult`/`subprocessRunHandle` 要 async 状态机，未落。
+- 形状差：Object.isFrozen → init-only record（编译期不可变）。
+- 验收纪律：首跑全仓 `Dsh.AgentLoop.Tests` 1 条偶发红（本次只改 Dsh.Tools），单工程连跑 4 次全绿确认 flaky 后**整份重跑取干净读数**，不把带红的日志当基线报数。
+- §510 盘点口径：`subagent` 已落两块纯逻辑（诊断字节裁剪、out-process 能力广告/时序校验），其余大量 spec 未落。
+
+### §521 当日日记（2026-11-21）
+
+- 继续 subagent 第二片：out-of-process.spec.ts（169 行）里只有 NO_START_CAPABILITIES 与 assertPositiveFinite 是纯逻辑；assertUsableCwd 要真文件系统、settleRunResult/subprocessRunHandle 要 async 状态机，不落。
+- 落 SubagentOutProcess.cs + 判据 3 条 + 变异 8 条 ALL DISCRIMINATING（四项能力各翻一个、shared 改每次 new、finite/positive 各去一半、错误文案），一次全红无 GREEN。
+- 形状差：Object.isFrozen → init-only record 编译期不可变。
+- **flaky 纪律**：首跑全仓 dsh-tests-371.log 报 Dsh.AgentLoop.Tests 1 条红（本次只改 Dsh.Tools，按理无关）。单工程连跑 4 次全绿确认偶发；整份重跑 dsh-tests-371b.log 取干净读数 7215/13/0。**不把带红的日志当基线报数**，账本/对撞都用 371b。
+- 第 371 次正式：50 工程 7215/13/0（合计 7228），changed count 1（Dsh.Tools.Tests 952 → 955）。

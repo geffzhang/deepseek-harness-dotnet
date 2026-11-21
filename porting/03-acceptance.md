@@ -1926,3 +1926,11 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **核心语义**：① 按 **UTF-8 字节**给 4 KiB 预算，不是 UTF-16 码元（中文/emoji 会系统性超预算）；② 后缀 `\n[diagnostic truncated]` 算在预算内，前缀只用剩下的；③ 切点可能落在多字节序列中间，必须往回退到码点起点（跳过 continuation byte `0b10xxxxxx`）再解码，否则出现假 U+FFFD；④ 未超界原文返回。
 - **判据牙齿（两处 GREEN 补判据）**：M1（改 UTF-16 判定）与 M6（预算翻倍）首版 GREEN——判据里的串都远超两档预算、不产生分叉。补 `TheByteBudgetIsUtf8NotUtf16`（4096 个中文字：UTF-16 不超、UTF-8 超）与 `ABudgetJustAboveTheCeilingStillTruncates`（5000 个 x：>4096 但 <8192）后才真红。M7（去回退守卫）GREEN 且确认真不可达 ⇒ 删变异留守卫。一条自建判据 `ASingleEmojiAtTheBoundaryIsPreservedIntact` 首版前提写错（只 4083 字节没超界、根本不裁剪），补到超预算后真判。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 370 次整份 **50 工程 7212 通过 / 13 跳过 / 0 失败**（合计 7225），`changed count 1`（只 `Dsh.Tools.Tests` 944 → 952），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §521 跨进程能力广告与时序校验落位（2026-11-21）
+
+- **选片**：继续 `subagent` 类目，`out-of-process.spec.ts`（169 行）里两组是纯逻辑：`NO_START_CAPABILITIES`（四项全 false 的能力广告）与 `assertPositiveFinite`（正数有限校验）。`assertUsableCwd` 要真文件系统、`settleRunResult`/`subprocessRunHandle` 要 async 状态机，按纪律不落。判重本仓零对应。
+- **落码**：`src/Dsh.Tools/SubagentOutProcess.cs`；判据 `test/Dsh.Tools.Tests/SubagentOutProcessTests.cs` 3 条，变异 8 条 `ALL DISCRIMINATING`。
+- **核心语义**：① 跨进程后端**什么启动特性都不能兑现**（agentOptions/agentPreset/outputSchema/depthLimit 全 false）——服务在 start 之前就拒绝需要它们的请求，绝不"先答应、再忽略"；② 广告是共享的不可变实例；③ 时序界限必须是正数有限值（零/负/NaN/±Infinity 都拒），错误文案逐字 `${prefix}: ${name} must be a positive finite number`。
+- **形状差**：上游 `Object.isFrozen` 用只有 `init` 访问器的 record 表达（编译期挡住改写，比运行时冻结更早）；`Object.isFrozen` 不伪造。
+- **验收读数（第 371 次有一次 flaky，已重跑取干净读数）**：首跑 `Dsh.AgentLoop.Tests` 1 条偶发红（与本次只改 Dsh.Tools 无关），单工程连跑 4 次全绿确认 flaky，整份重跑取干净读数。Release 冷构建 0 警告 0 错误；第 371 次正式 **50 工程 7215 通过 / 13 跳过 / 0 失败**（合计 7228），`changed count 1`（只 `Dsh.Tools.Tests` 952 → 955），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
