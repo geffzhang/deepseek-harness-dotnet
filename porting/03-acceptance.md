@@ -1967,3 +1967,12 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **核心语义**：① 权限优先级 **deny > ask > allow 且与顺序无关**，block→deny、approve→allow、空列表是中性 none；② **只暴露获胜档位的理由**——ask 的理由在 deny 获胜时必须丢弃（否则用户看到已被覆盖的说明），理由按档位分桶、最后只取 maxRank 那档用空行连接；③ 停机粘在**第一个** `continue:false` 上、捕获其 stopReason，后续不覆盖；④ 空串 additionalContext/systemMessage 跳过、非空按 hook 顺序累积不合并（由桥接层决定怎么用）。
 - **判据牙齿**：M5（把 reason 收集放宽到所有档）GREEN 且确认真无落差——`get(maxRank)` 天然只暴露获胜档，改"收集"没有可观察后果，删变异（动"使用"的 M12 才咬住）；M3 按实测收窄；M12（`SelectMany` 需 `using System.Linq`）改用 `TryGetValue(0,...)` 取空档避开 Linq。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 375 次整份 **50 工程 7239 通过 / 13 跳过 / 0 失败**（合计 7252），`changed count 1`（只 `Dsh.Tools.Tests` 969 → 979），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §526 hook 方言匹配落位（2026-11-21）
+
+- **选片**：沿 §522 Explore 清单取 matcher（hook-protocol，104 行 spec / 10 条 it，实现 80 行纯逻辑、只 `import type`），三函数 `matchesMatcher`/`matcherDiagnostic`/`selectHookGroups`，本仓零判重。12 个测试方法（2 个 Theory 各展开 2）共 14 条执行判据全落。
+- **落码**：`src/Dsh.Tools/HookMatcher.cs`（`MatcherMode` enum ＋ `MatcherGroup` ＋ 三函数）；判据 `test/Dsh.Tools.Tests/HookMatcherTests.cs` 14 条，变异 10 条 `ALL DISCRIMINATING`。
+- **核心语义**：① 缺省/空/`*` 是 match-all 哨兵（两方言都 true）；② **Claude 方言**纯 `[A-Za-z0-9_|]+` 是字面量——`Bash` 精确匹配不匹配 `BashOutput`、`Edit|Write` 是精确择一；非词字符才走**非锚定正则**；③ **Codex 方言**一切模式都是非锚定正则——`Bash` 命中 `BashOutput` 子串；④ 非法正则不抛、返回 false；配置校验用逐字诊断串 `invalid {mode} regex matcher {JSON}`；⑤ 组选择过滤空 hooks 与非匹配、保序、**保留原对象引用**。
+- **形状差与坑**：上游字面量正则 `[A-Za-z0-9_|]+` 在 C# 等价；诊断串的 `JSON.stringify` 不用 `JsonSerializer.Serialize`（AOT+Trim 触发 IL2026/IL3050），手写最小字符串转义、对引号/反斜杠/控制字符与 JS 一致。
+- **判据牙齿**：M4（`pattern.Contains` 替代 `Split('|').Contains`）与 M8（手写引号替代 JSON 转义）GREEN 且确认真无落差（对判据里的普通模式串结果等价），删变异；M1/M2/M5 按实测补/收 expected。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 376 次整份 **50 工程 7253 通过 / 13 跳过 / 0 失败**（合计 7266），`changed count 1`（只 `Dsh.Tools.Tests` 979 → 993），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

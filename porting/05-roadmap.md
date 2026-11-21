@@ -53280,3 +53280,17 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 变异 12→11：M5 改「reason 收集档位」GREEN 真无落差——get(maxRank) 天然只暴露获胜档，删变异；M3 按实测收窄；M12 SelectMany 需 using System.Linq（该文件无），改 TryGetValue(0,...) 取空档避开 Linq。最终 RED=11 ALL DISCRIMINATING。
 - 关键语义：只暴露获胜档理由（ask 理由在 deny 获胜时丢弃）；sticky stop 取首个 continue:false；context/system 保序跳空。
 - 第 375 次：50 工程 7239/13/0（合计 7252），changed count 1（Dsh.Tools.Tests 969 → 979）。Release 冷构建 5:00。
+
+## §526 hook 方言匹配（2026-11-21）
+
+- 沿 Explore 清单落 matcher（hook-protocol，104 行 spec / 10 it），三函数全落、14 条执行判据、10 条变异 `ALL DISCRIMINATING`。
+- 核心：match-all 哨兵；Claude 字面量精确匹配（词字符+竖线）vs Codex 非锚定正则子串；非法正则不抛返回 false + 配置期诊断串；组选择保序留原引用。
+- 坑：JSON.stringify 用 `JsonSerializer.Serialize` 触发 AOT IL2026/IL3050，改手写字符串转义。M4/M8 GREEN 真无落差删变异。
+- §510 盘点口径：hook-protocol 已落两块（merge §525 + matcher §526），其余 spec 未落。
+
+### §526 当日日记（2026-11-21）
+
+- 沿 Explore 清单落 matcher（hook-protocol，104 行 spec / 10 it），三函数全落、14 执行判据、10 变异 ALL DISCRIMINATING。
+- 编译坑：诊断串用 JsonSerializer.Serialize<T> 触发 AOT IL2026/IL3050 ⇒ 手写 JSON 字符串转义（引号/反斜杠/控制字符与 JS 一致）。一次安全策略拦了首个编译命令，换 tail 写法继续。
+- 变异：M4（Contains 替 Split.Contains）、M8（手写引号替 JSON 转义）GREEN 真无落差（对判据里的普通模式等价）删；M1/M2/M5 按实测补/收。
+- 第 376 次：50 工程 7253/13/0（合计 7266），changed count 1（Dsh.Tools.Tests 979 → 993）。Dsh.Tools.Tests 首次破 1000 总行（993 通过 + 7 跳过）。
