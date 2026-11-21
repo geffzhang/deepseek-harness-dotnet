@@ -53372,3 +53372,19 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 变异踩坑：M6 我一度改的是从未被 MUTATIONS 引用的死常量 UNREGISTER（注释还写错语义），真正锚点是 CANCELLED_GUARD；if(false) 在 yield break 前撞 CS0162 ⇒ 改「两个都取消才退出」的可达弱化形式。
 - 无落差确认：M2（夹 0，ManualTime 拨表不会让 remaining 为负）、M5（过期守卫，构造期定时器已在 Advance 时 Close，第一道取消守卫就短路）都删变异。
 - 第 381 次：50 工程 7280/13/0（合计 7293），changed count 1（Dsh.Tools.Tests 1014 → 1020）。
+
+## §532 output ledger（2026-11-21）
+
+- 第二轮清单第 4 项：`OutputLedger`（26 行 spec / 2 it 全落），**复用 §527 的 JsonByteMeter**，6 变异 `ALL DISCRIMINATING`。
+- 核心：账本记整个 logs 数组的 JSON 字节（起点 2 + 每條分隔逗号）；超限换诊断而非截断（留诊断空间 + 贪心填日志前缀）；完成值单独占预算、塞不进就降级 output-limit。
+- 形状差：`PtcRunResult.Value` 是 `JsonNode?` ⇒ Success 接 JsonNode、计量时经 FromJsonNode 转换；`JsonValue` 底层可能是 JsonElement，必须先 TryGetValue<JsonElement>。
+- **方法教训**：首轮 5/7 变异 GREEN ⇒ 判据牙齿不足，补强判据（紧预算 + 精确截断断言）而非删变异；只有确认无观察后果的 M3 才删。
+- §510 盘点口径：ptc-runtime-node 已落两块（output-json §527、output-ledger §532）。
+
+### §532 当日日记（2026-11-21）
+
+- 第二轮清单第 4 项 OutputLedger（26 行 spec / 2 it）。直接复用 §527 的 JsonByteMeter —— 上上片的工具函数真的可复用，这是本片最值得记的验证点。
+- 实现坑两处：① PtcRunResult.Value 是 JsonNode? 而 JsonByteMeter 吃 PtcJsonValue ⇒ 写 FromJsonNode 边界转换；② JsonValue.Create(1) 的 TryGetValue<double> 取不到（底层是 JsonElement）⇒ 先 TryGetValue<JsonElement> 再分支。
+- **本片最重要的方法教训**：首轮 7 条变异有 5 条 GREEN。逐条分析后判定是「判据牙齿不足」而非「实现有冗余」，处置是**补强判据**：T1020 加 17 字节紧预算（咬住起点字节与分隔符）、T1021 加「诊断完整保留 + 长串不得整条出现 + 60 预算精确截到 2 单元半字符」（咬住 limit 留空间与截前缀）。补强后 6 条全红。
+- 唯一删掉的 M3（_bytes 不累加 separator）经分析确认真无落差：预算计算里 separator 照样扣，只影响累加记账不影响接纳判定。
+- 第 382 次：50 工程 7282/13/0（合计 7295），changed count 1（Dsh.Tools.Tests 1020 → 1022）。

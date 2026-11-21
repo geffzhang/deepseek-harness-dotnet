@@ -2019,3 +2019,12 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **形状差：时间源注入。** 上游靠 `vi.useFakeTimers()` 拦截全局 `setTimeout`/`Date.now()`；C# 无可拦截的全局定时器，改用注入的 `TimeProvider`，判据用本仓 `ManualTime` 夹具（只拨表才触发）——因此**判据是确定性的**，不受 §528 那类 flaky 影响（连跑 3 次稳定）。
 - **判据牙齿**：M2（剩余时间夹 0）与 M5（已过期守卫）GREEN 且确认真无落差——`ManualTime` 拨表严格 ≤ target 所以 remaining 永不为负；过期等待在构造期排的定时器已在 `Advance` 时触发 `Close`，第一道取消守卫就短路，过期守卫对现有判据冗余，两者都删变异。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 381 次整份 **50 工程 7280 通过 / 13 跳过 / 0 失败**（合计 7293），`changed count 1`（只 `Dsh.Tools.Tests` 1014 → 1020），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §532 PTC 外层输出账本落位（2026-11-21）
+
+- **选片**：第二轮清单第 4 项 `OutputLedger`（ptc-runtime-node，26 行 spec / 2 条 it，实现 66 行），**直接复用 §527 已落的 `JsonByteMeter`**——验证了上上片工具函数真的可复用。本仓零判重。
+- **落码**：`src/Dsh.Tools/OutputLedger.cs`（`Admit`/`Success`/`Failure`/`Limit` ＋ `JsonNode → PtcJsonValue` 的 `FromJsonNode` 边界转换）；判据 `test/Dsh.Tools.Tests/OutputLedgerTests.cs` 2 条（上游 2 条 it 全落），变异 6 条 `ALL DISCRIMINATING`。
+- **核心语义**：① 账本记的是**整个 logs 数组**的 JSON 字节（起点 2 = `[]`，每条先算分隔逗号）；② 超限**不是截断而是换一条诊断**——先给固定诊断留空间，再把剩余预算贪心填日志（整条放得下就放，放不下截前缀，截不出就停）；③ 完成值单独占预算，塞不进就整体降级 output-limit（悄悄丢值会让模型以为没返回值）。
+- **形状差**：本仓 `PtcRunResult.Value` 是 `JsonNode?`（不是 `PtcJsonValue`），因此 `Success` 接 `JsonNode?` 并在计量时经 `FromJsonNode` 转成 `PtcJsonValue`；`value !== undefined` 用 `ValuePresent` 表态（§361/C332）。`JsonValue` 底层可能是 `JsonElement`，`FromJsonValue` 必须先用 `TryGetValue<JsonElement>` 再分支，否则 `JsonValue.Create(1)` 会抛"unsupported JSON scalar"。
+- **⚠️ 本片最重要的方法教训：5/7 变异首轮 GREEN 是判据牙齿不足，处置是补强判据而不是删变异。** 首轮 M1（起点字节）、M2（分隔符）、M3（字节累加）、M5（limit 留空间）、M6（截前缀）全绿。逐条分析后补强：T1020 加 17 字节紧预算用例（咬住 M1/M2）；T1021 加"诊断完整保留 + 长串不得整条出现 + 60 预算下精确截到 2 单元＋半字符"（咬住 M5/M6）。补强后 M3 仍绿且确认真无落差（预算计算里 separator 照样扣，只影响累加记账不影响接纳判定）⇒ 删 M3。**只有"分析后确认无观察后果"的才删，不能因为麻烦就删。**
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 382 次整份 **50 工程 7282 通过 / 13 跳过 / 0 失败**（合计 7295），`changed count 1`（只 `Dsh.Tools.Tests` 1020 → 1022），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
