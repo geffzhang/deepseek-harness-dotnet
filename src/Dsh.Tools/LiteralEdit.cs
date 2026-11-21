@@ -31,10 +31,14 @@ public enum LineEndings
 /// 本片只落**纯字符串的那一块**：字面量编辑与行尾处理。其余留后。
 /// </para>
 /// <para>
-/// <b>⚠️ 判重：</b> 全仓 <c>ApplyLiteralEdit</c>／<c>NormalizeLineEndings</c>／
+/// <b>⚠️ 判重（§470 落片时）：</b> 全仓 <c>ApplyLiteralEdit</c>／<c>NormalizeLineEndings</c>／
 /// <c>RestoreLineEndings</c>／<c>CountOccurrences</c> 零引用；按**功能**再查
 /// <c>FS_EDIT_NOT_FOUND</c>／<c>FS_AMBIGUOUS_EDIT</c>／<c>old_string</c> 也是零命中
 /// （§467 的教训：只按导出名判重会漏）。
+/// <para>
+/// <b>后续：<c>RestoreLineEndings</c> 已被 §474 的 <c>LocalFsListTests</c> 复用</b>——
+/// 这正是「纯字符串块该被别处拿去用」的样子，与本片判重意图一致。
+/// </para>
 /// </para>
 /// <para>
 /// <b>⚠️ 三条容易写错的规则：</b>

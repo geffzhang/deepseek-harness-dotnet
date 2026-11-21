@@ -20,9 +20,14 @@ using Dsh.Ai;
 /// （<c>tool-fs</c>／<c>tool-fs-search</c>）本来就归它管 ⇒ 语义与依赖都合适。
 /// </para>
 /// <para>
-/// <b>⚠️ 判重：</b> 全仓 <c>FsTargetKey</c>／<c>FsVersion</c>／<c>FsError</c> 零引用
+/// <b>⚠️ 判重（§466 落片时）：</b> 全仓 <c>FsTargetKey</c>／<c>FsVersion</c>／<c>FsError</c> 零引用
 /// （<c>Dsh.AtomicWrite</c> 的 <c>AtomicFileErrorCode</c> 是**按 errno 分类的另一件事**，
 /// 不是这一层）。
+/// <para>
+/// <b>后续：这三个类型已被同族正常复用</b>——§469 <c>FileSystem.cs</c> 用 <c>FsVersion</c>／
+/// <c>FsError</c>／<c>FsTargetKey</c> 作抽象层签名，§472 起的 <c>LocalFs*</c> 族用 <c>FsVocabulary.TargetKey</c>。
+/// 上面那条「零引用」是**落片那一刻的快照**，不是「不许别处用」的约束。
+/// </para>
 /// </para>
 /// <para>
 /// <b>⚠️ 形状差按 §198 改钉等价后果、不新增号：</b>

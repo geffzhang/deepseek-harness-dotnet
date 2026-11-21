@@ -41,8 +41,12 @@ public sealed record PathLinkInfo(FsVersion Version, int Mode, FsPathType Type, 
 /// 本片**不声明它们的后果**。
 /// </para>
 /// <para>
-/// <b>⚠️ 判重：</b> 全仓 <c>LocalTarget</c>／<c>ResolveLocalTarget</c>／<c>ProbeNoFollow</c>
+/// <b>⚠️ 判重（§472 落片时）：</b> 全仓 <c>LocalTarget</c>／<c>ResolveLocalTarget</c>／<c>ProbeNoFollow</c>
 /// 零引用（§467 的教训：按功能也查过 <c>realpath</c> 相关的既有实现，没有同族）。
+/// <para>
+/// <b>后续：<c>LocalTarget</c> 已被同族的 <c>LocalFsList</c>／<c>LocalFsRead</c> 正常复用</b>
+/// （§474 起）——这是本片作为「fs-local 族地基」的预期用法。
+/// </para>
 /// </para>
 /// <para>
 /// <b>⚠️ 三条核心语义（都是判据直接钉的）：</b>

@@ -2108,3 +2108,48 @@ M5（去掉环守卫）让 `Walk` 无限递归 → **栈溢出、进程崩溃**�
 ### 验收读数
 
 Release 冷构建 0 警告 0 错误；第 389 次整份 **50 工程 7408 通过 / 13 跳过 / 0 失败**（合计 7421），`changed count 1`（`Dsh.Tools.Tests` 1140 → 1148，+8），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变。
+
+## §540 跨片一致性复盘落位（2026-11-21）
+
+§539 第三轮盘点判定的 P0：**只读 + grep 成本，防的是"两个同名/同语义实现并存"这类最贵的缺陷**。产物 `porting/14-cross-slice-audit.md`。
+
+### 一、「零引用」判定断言复核（28 条）
+
+脚本 `porting/scripts/audit_zero_ref.py`（只读可重跑）。**发现 6 条断言的时点已过时**——它们写的是"落片那一刻零引用"，但后来的片**合法复用**了这些符号：
+
+| 文件 | 符号 | 落片 | 复用方 |
+|---|---|---|---|
+| `FsVocabulary.cs` | `FsTargetKey`/`FsVersion`/`FsError` | §466 | §469 `FileSystem.cs`、§472+ `LocalFs*` |
+| `LiteralEdit.cs` | `RestoreLineEndings` | §470 | §474 `LocalFsListTests` |
+| `LocalFsio.cs` | `LocalTarget` | §472 | §474 `LocalFsList`/`LocalFsRead` |
+| `RequestImageProjection.cs` | `LongEdgeDimensions`/`ProjectedDimensions` | §446 | §535 `DeepSeekImageTokens` |
+| `AcpModelControl.cs` | `AcpModelControl` | §437 | §438 `AcpModelSetTests`/`AcpTurnOverrideTests` |
+| `SessionPrefixHash.cs` | `prefixHash` | — | 上游无此名；本仓同名是 JSON 字段字符串（澄清） |
+
+**为什么这是真风险**：注释读起来像永久约束，实际只是快照。后来者会误以为"不许别处用"，于是写出第二份实现——这正是本文件第二节要防的东西。
+
+**规则落定**：判重注释一律写成「⚠️ 判重（§N 落片时）：… 零引用」；被复用时补一段「后续：…已被 §M 复用」。
+
+### 二、同语义多处实现对照表
+
+**核心发现：上游 `[stderr]` 段渲染独立写了六遍。**
+- `jobs/tool-jobs/src/render.ts` `renderModelDelta`（＋spill 通知）
+- `shell/tool-bash/src/background.ts` `ringDelta`（**本仓 §539 已落**）
+- `shell/tool-pwsh/src/background.ts` `ringDelta`（与上条逐字相同）
+- `shell/bash-local/src/index.ts` 内联（＋providerFailure）
+- `shell/pwsh-local/src/index.ts` 内联（与上条逐字相同，连注释都一样）
+- `shell/tool-bash/src/render.ts` ＋ `shell/tool-pwsh/src/render.ts` 的 `format`（＋`(no output)` 兜底与 exit/sandbox 标记）
+
+**六处的分隔规则逐字一致**：`separator = out.Length > 0 && !out.EndsWith('\n') ? "\n" : ""`。
+
+**C# 侧现状**：只有 `RingDelta.Render`（§539）一份，对应上游第 2 处。
+
+**⚠️ 将来落 #1/#3/#4/#5/#6 的硬约束**：核心拼接必须复用 `RingDelta.Render`，额外包装（spill 通知 / providerFailure / exit 标记）只允许在外层做；每落一处新包装补一条判据钉「核心拼接与 `RingDelta.Render` 逐字一致」。
+
+### 三、已排查确认无重复
+
+`JsRound`（§446 唯一定义，§535 复用）、`JsonByteMeter`（§527 定义，§532 复用）、`WorkspacePath.IsAbsoluteWorkspacePath`（§537/§538 共用）；`ParsedInstallSpec` 的最小投影已在 §538 删除。
+
+### 验收读数
+
+**只改注释与新增账本，零逻辑改动**。Release 编译 0 警告 0 错误；受影响四个工程全绿：`Dsh.Tools.Tests` 1155、`Dsh.Acp.Tests` 72、`Dsh.Ai.Tests` 242、`Dsh.Session.Tests` 357（共 1826 条），判据总数与全仓读数不变（7408/13/0）。护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变。

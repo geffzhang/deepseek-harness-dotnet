@@ -9,7 +9,9 @@ using System.Text;
 /// </summary>
 /// <remarks>
 /// <para>
-/// ⚠️ **上游 <c>prefixHash</c> 零命中**：dsh 参照仓里没有这个名字，
+/// ⚠️ **上游 <c>prefixHash</c> 零命中**（指的是上游 TS 仓里没有这个符号；本仓
+/// <c>Dsh.Agent.Maf</c> 里同名的 <c>prefixHash</c> 是 JSON 字段名字符串，不是重复实现）：
+/// dsh 参照仓里没有这个名字，
 /// 也没有直接对应的缓存键实现；它是本仓 <c>C026.decision</c> 的设计概念
 /// （「dsh 日志前缀哈希 ＋ MAF 包版本 ＋ schema 版本」）。
 /// 本类型按该决策落地，不假装逐字复刻一个读不到的上游实现。

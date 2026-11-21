@@ -53519,3 +53519,32 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - **本片最重要的教训**：M5（去掉环守卫）让 Walk 无限递归 → 栈溢出崩溃，旧变异脚本把「没有 FAIL 行」当 GREEN，明明咬住了却报未判别。修法是 run_all 检查 returncode 非零且无 Total 行 ⇒ 返回 -2 当 CRASH，并把 CRASH 计为判别成功、报告里注明形态。这条比片本身更值钱。
 - 第 389 次：50 工程 7408/13/0（合计 7421），changed count 1（Dsh.Tools.Tests 1140 → 1148，+8）。
 - 下一步按 roadmap §539 的 P0/P1 建议走：先做 28 片跨片一致性复盘 + corpus 语料落地，再上 terminal 真 pty。
+
+## §540 跨片一致性复盘（2026-11-21）
+
+P0 完成，产物 `porting/14-cross-slice-audit.md`，脚本 `audit_zero_ref.py`。
+
+- **「零引用」断言 28 条复核：6 条时点已过时**（FsVocabulary/LiteralEdit/LocalFsio/RequestImageProjection/AcpModelControl/SessionPrefixHash）。全部来自更晚的片合法复用。已逐条补「后续：已被 §M 复用」。
+- **规则**：「零引用」是落片那一刻的快照，不是禁止复用的约束；判重注释写「⚠️ 判重（§N 落片时）」。
+- **核心发现：上游 `[stderr]` 渲染写了六遍**（tool-jobs/render、tool-bash/background、tool-pwsh/background、bash-local 内联、pwsh-local 内联、tool-bash/render + tool-pwsh/render）。六处分隔规则逐字一致。
+- **C# 侧只有 `RingDelta.Render` 一份**（§539）。将来落其余五处 **必须复用核心拼接、只在外层做包装**，并补判据钉一致性。
+- 零逻辑改动；受影响 4 工程 1826 条全绿，全仓读数不变。
+
+### 下一步（P0 剩余 + P1）
+
+- **P0 剩余**：`corpus/` 13 条语料落地（≥9 条可从上游 golden 免费获得）——项目唯一的端到端等价证据。
+- **P1**：`terminal` 补 `session.spec.ts`/`service.spec.ts`（3,236 行，真 pty），接已落的 `subprocess-local`。
+
+### §540 当日日记（2026-11-21）
+
+P0 跨片一致性复盘做完了，两个发现都值得记。
+
+**发现一：「零引用」断言会悄悄过时。** 28 条里 6 条的时点已过——全是后来的片合法复用了旧片的导出（§466 的 FsError 被 §469 用、§470 的 RestoreLineEndings 被 §474 用、§446 的 LongEdgeDimensions 被 §535 用、§437 的 AcpModelControl 被 §438 用）。这在仓里是**正常且期望的**，但注释写的是"零引用"，读起来像永久约束。后来者会以为不许别处用，于是写第二份。已逐条补「后续：已被 §M 复用」，并把规则改成「⚠️ 判重（§N 落片时）」。
+
+**发现二：上游自己就有六处 `[stderr]` 渲染。** tool-jobs/render、tool-bash/background、tool-pwsh/background、bash-local 内联、pwsh-local 内联、tool-bash/render + tool-pwsh/render —— 六处，分隔规则逐字一样。C# 侧我只落了 RingDelta.Render 一份（§539），对应上游第 2 处。对照表已写进 porting/14-cross-slice-audit.md，并定下硬约束：将来落其余五处必须复用核心拼接、只在外层做包装（spill 通知 / providerFailure / exit 标记），每处补一条判据钉一致性。
+
+这条发现印证了 Explore 的判断：上游的文件结构不能照搬成 C# 的文件结构。六份独立实现是不同 shell 各自演进的结果，不是设计。
+
+工具：audit_zero_ref.py（零引用断言审计，可重跑）；audit_duplicate_semantics.py（通用重复行扫描，价值有限——找到的多是 isRecord/error.message 这类语言惯用法，不是业务逻辑，保留作取证用）。
+
+零逻辑改动；受影响 4 工程 1826 条全绿，全仓读数不变（7408/13/0）。

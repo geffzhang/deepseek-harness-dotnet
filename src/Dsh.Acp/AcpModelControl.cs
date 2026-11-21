@@ -131,10 +131,15 @@ public sealed record AcpModelCatalog(
 /// <c>["private","unlisted"]</c>。
 /// </para>
 /// <para>
-/// <b>⚠️ 判重：</b> 全仓 <c>test/</c>／<c>src/</c> 里
+/// <b>⚠️ 判重（§437 落片时）：</b> 全仓 <c>test/</c>／<c>src/</c> 里
 /// <c>SessionConfigOption</c>／<c>modelValue</c>／<c>AcpModelControl</c>
 /// 零引用；§432 <c>AcpUpdates</c> 是 session update 投影、
 /// §433/§435 是 content 准入，均非同一观察点。
+/// <para>
+/// <b>后续：<c>AcpModelControl</c> 已被 §438 起的 <c>AcpModelSetTests</c>／
+/// <c>AcpTurnOverrideTests</c> 正常复用</b>——§438 落的正是它的 <c>set()</c> 变更面，
+/// 复用同一类型是预期而非重复实现。
+/// </para>
 /// </para>
 /// </remarks>
 /// <summary>一条回合级路由覆盖（上游 <c>turnSelection: { turn, selection }</c>）。</summary>

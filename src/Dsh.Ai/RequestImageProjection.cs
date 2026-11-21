@@ -15,7 +15,8 @@ namespace Dsh.Ai;
 /// </para>
 /// <para>
 /// <b>⚠️ 判重：</b> 全仓 <c>src/</c>／<c>test/</c> 里 <c>RequestImageDimensions</c>／
-/// <c>LongEdgeDimensions</c>／<c>ProjectedDimensions</c>／<c>MaxPixels</c> 零引用；
+/// <c>LongEdgeDimensions</c>／<c>ProjectedDimensions</c>／<c>MaxPixels</c> 零引用
+/// （**后续：§535 <c>DeepSeekImageTokens</c> 已复用 <c>LongEdgeDimensions</c>／<c>ProjectedDimensions</c>**）；
 /// <c>ContentProjections.ProjectImagesForTextModel</c> 是「把图片块换成占位文本」的
 /// 请求投影（<c>C</c> 族语义），**不改尺寸**，不是同一观察点；
 /// <c>ImageBlock.Offloaded</c> 是卸载标记，也不是。
