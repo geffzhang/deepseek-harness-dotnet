@@ -53341,3 +53341,18 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 关键语义：NUL 结尾强制、只有前两个 tab 分隔（文件名可含 tab）、重命名三段式、`-` 二进制哨兵。
 - 第 379 次：50 工程 7270/13/0（合计 7283），changed count 1（Dsh.Tools.Tests 1006 → 1010）。
 - 第二轮待落清单（按 Explore 建议顺序）：preset display → timed-wait → output-ledger → workflow meta → plugin-manager registry → deepseek image-tokens → win32 dialog → public-url → install-spec。
+
+## §530 preset display（2026-11-21）
+
+- 第二轮清单第 2 项：`presetDisplayText`/`isBuiltInPreset`（30 行 spec / 3 判据全落），4 变异 `ALL DISCRIMINATING`。
+- 核心：用户自定义永不翻译；只有"内置且未公布 name"走字典；name 缺席 vs 空串是两分支（必须 string? 不能用 IsNullOrEmpty）；描述缺席不带字段。
+- M5（cordis 键串台）无判据覆盖 ⇒ 按纪律删掉、不冒充判别证据。
+- **中断恢复纪律（新增）**：变异脚本被强杀时 finally 不保证执行，中断后第一件事是核对源码关键行是否回到原状。
+- §510 盘点口径：preset/agent-preset-registry 从「未覆盖」变为「已建覆盖（仅 display 一片）」。
+
+### §530 当日日记（2026-11-21）
+
+- 第二轮清单第 2 项 preset display（30 行 spec / 3 判据）。实现一次编译过，判据 4 条（上游 3 + 自建空串边界）全绿。
+- **中断事故与恢复**：跑变异脚本时用户打断，源码停在 M1 变异态（`preset.Name is null &&` 被删）。恢复时先逐项核对 7 条关键行（IsBuiltIn 完整、Text 判定、兜底用 id、cordis 键、无 IsNullOrEmpty/string.Empty 残留、cordis 未串台），确认全部回到原状后才重跑。**新纪律：变异脚本被强杀时 finally 不保证执行，中断后第一件事是核对源码而非继续。**
+- 变异：M5（cordis 键串台）无判据覆盖 ⇒ 按纪律删掉、不冒充判别证据；M3（兜底改空串）连带 T1011（自定义元数据也走兜底）⇒ 补 expected。最终 RED=4 ALL DISCRIMINATING。
+- 第 380 次：50 工程 7274/13/0（合计 7287），changed count 1（Dsh.Tools.Tests 1010 → 1014）。

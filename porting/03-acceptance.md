@@ -2002,3 +2002,11 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **核心语义**：① 记录以 **NUL 结尾**，缺结尾即"输出被截断"、直接抛（半条记录会静默丢文件）；② **只有前两个 tab 是分隔符**——文件名可含 tab（判据钉 `a\tb.txt`、`old\tx`/`new\ty`）；③ 重命名记录：首条 path 为空、紧跟旧路径与新路径两条独立记录，缺一段即 `malformed numstat rename record`；④ `-` 是二进制哨兵（added/deleted 折 0）。
 - **形状差**：上游 `Number()` 对非数字给 `NaN`（仍是 number），C# `int` 装不下 ⇒ 用 `int.TryParse` 失败取 0；判据只喂合法数字与 `-`，不改变任何覆盖结果。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 379 次整份 **50 工程 7270 通过 / 13 跳过 / 0 失败**（合计 7283），`changed count 1`（只 `Dsh.Tools.Tests` 1006 → 1010），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §530 预设显示文案解析落位（2026-11-21）
+
+- **选片**：第二轮盘点清单第 2 项 `presetDisplayText`/`isBuiltInPreset`（preset/agent-preset-registry，30 行 spec / 3 判据，实现 73 行、"a pure fold with no imports"），零依赖零形状差，本仓零判重。
+- **落码**：`src/Dsh.Tools/PresetDisplay.cs`（`PresetDisplay.Text`/`IsBuiltInPreset` ＋ `BuiltInPresetCopyKey` enum ＋ 两个 record）；判据 `test/Dsh.Tools.Tests/PresetDisplayTests.cs` 4 条（上游 3 条 ＋ 自建 1 条空串边界），变异 4 条 `ALL DISCRIMINATING`。
+- **核心语义**：① **用户自定义元数据永不翻译**——他自己写的字，翻成别的语言等于改写他说的话；② 只有"**内置且未公布 name**"才走字典键（standard/ptc/minimal/cordis 四张表）；③ `name` 缺席（null）与空串是**两个不同分支**：空串是"公布了、内容为空"，属自定义，必须用 `string?` 而非 `IsNullOrEmpty` 判断；④ 描述缺席时不带这一项（C# 用 null 表达）。
+- **⏸ 中断恢复教训**：本轮执行变异脚本时被中断，源码停在 M1 变异态（`preset.Name is null &&` 被删）。恢复时先核对 7 项关键行逐一比对原文，确认完全回到原状后才重跑。**变异脚本在 try/finally 里还原，但进程被强杀时 finally 不保证执行——中断后第一件事必须是核对源码而非继续。**
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 380 次整份 **50 工程 7274 通过 / 13 跳过 / 0 失败**（合计 7287），`changed count 1`（只 `Dsh.Tools.Tests` 1010 → 1014），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
