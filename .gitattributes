@@ -4,3 +4,8 @@
 # Shell scripts must be LF on checkout: core.autocrlf=true would otherwise hand
 # bash a CRLF script, which fails with `$'\r': command not found`.
 *.sh text eol=lf
+
+# 差分语料必须是 LF：`.expected.json` 的**字节**就是契约（README 第 2 条），
+# 被 `text=auto` 转成 CRLF 后语料会静默失效。同理 diff-*.log 之类的取证日志不进来。
+corpus/*.json -text
+corpus/*.jsonl -text
