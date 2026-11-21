@@ -2045,3 +2045,12 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **形状差两处**：① `URL` → `System.Uri`（IPv6 字面量、默认端口省略等有差异，本片按 `scheme://host[:port]/path` 手工拼，判据钉 `AbsoluteUri` 等价值）；② **`undefined` vs `null` 必须用重载区分**——C# 无法在单个 `string?` 参数上区分"没传"与"传了 null"，而二者语义不同（前者用配置首选、后者是 pnpm 自己的 registry）。用 `Plan(configured)` 与 `Plan(requested, configured)` 两个重载表达。
 - **判据牙齿**：M4（去重）首轮 GREEN——因为上游 T1037 的重复项恰好等于首选，被"排除首选"那一步掩盖 ⇒ **补一条"重复项不是首选"的断言**（`{registry:CORP, fallback:[MIRROR,MIRROR]}` → `[CORP, MIRROR]`）后咬住。M6（私有 own 的早退）经分析**真无落差**——去掉后走 `!keys.Contains(firstKey)` 分支给出同样结果，删变异。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 384 次整份 **50 工程 7303 通过 / 13 跳过 / 0 失败**（合计 7316），`changed count 1`（只 `Dsh.Tools.Tests` 1029 → 1043），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。**全仓通过数首破 7300。**
+
+## §535 DeepSeek 视觉 token 计价落位（2026-11-21）
+
+- **选片**：第二轮清单第 7 项 image-tokens（llm/llm-deepseek，79 行 spec / 9 条 it，实现 157 行），**判据最硬的一片**——13 组数值直接抄自 provider 文档公布的参考值（api-docs.deepseek.com，Token & Token Usage，v41 配置），不是作者自证形状。
+- **落码**：`src/Dsh.Tools/DeepSeekImageTokens.cs`（`Count`/`RequestImageDimensions` ＋ 内部 `ResizeOnce`/`SafeResize`/`SolveResizeRatio`）；判据 `test/Dsh.Tools.Tests/DeepSeekImageTokensTests.cs` 9 条 it（Theory 展开共 33 条断言组，上游全落），变异 7 条 `ALL DISCRIMINATING`。
+- **核心语义**：① provider 把总像素低于 544×544 的图**先放大**，对齐 14px patch，每轴 3:1 降采样成 token 单元，一张图封顶 1024 tokens（预算内解保比例最大网格）；② 计数**精确**（该配置无对齐 pad、无宽高比夹取）；③ **结果是迭代到不动点的**——一次投影后再投影可能跨过 token 单元边界（判据 `(12,1123)→380`、`(89,2076)→254` 钉这一档）；④ 请求尺寸：网格装得下就发原图，否则发解出网格的长边（`RequestImageDimensions(1224,1429)→1187×1386`，而源图 token=959、发出后=992）。
+- **复用**：`RequestImageDimensions` 直接调本仓既有的 `RequestImageProjection.LongEdgeDimensions`（`Dsh.Ai`），没有重写长边投影。形状差：上游返回字面量 `{width,height}`，本仓用 `ProjectedDimensions`（值语义 record struct），观察面一致；`Math.round`（.5 向上）在那侧已用 `JsRound` 对齐。
+- **判据牙齿**：M6（fixpoint 分支返回 `next.NumTokens` 而非 `result.NumTokens`）GREEN —— 走到这条分支时两者**必然相等**（`SameResize` 已判全部字段），真无落差，删变异。其余 7 条按实测对齐 expected（`Math.trunc`/放大门槛/常量替换的连带面比预想广）。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 385 次整份 **50 工程 7336 通过 / 13 跳过 / 0 失败**（合计 7349），`changed count 1`（只 `Dsh.Tools.Tests` 1043 → 1076，**+33**），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

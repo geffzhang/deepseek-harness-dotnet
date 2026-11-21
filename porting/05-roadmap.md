@@ -53420,3 +53420,20 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 判据牙齿：M4（去重）首轮 GREEN——上游 T1037 的重复项恰好等于首选，被「排除首选」掩盖 ⇒ 补一条「重复项非首选」（`{registry:CORP, fallback:[MIRROR,MIRROR]}` → `[CORP, MIRROR]`）才咬住。M6（私有 own 早退）真无落差删（后面分支同结果）。
 - 编译坑：xUnit 分析器禁止 `Assert.True(regex.IsMatch(...))` ⇒ 改用 `Assert.Matches`。
 - 第 384 次：50 工程 7303/13/0（合计 7316），changed count 1（Dsh.Tools.Tests 1029 → 1043）。
+
+## §535 DeepSeek image tokens（2026-11-21）
+
+- 第二轮清单第 7 项、判据最硬的一片：image-tokens（79 行 spec / 9 it），Theory 展开 33 条断言组，7 变异 `ALL DISCRIMINATING`。
+- 判据来源是 **provider 文档公布的参考值**（100×100→184、1920×1080→968 等 13 组），不是作者自证。
+- 核心：<544×544 先放大、14px patch、3:1 降采样、封顶 1024（解保比例最大网格）；计数精确；**迭代到不动点**（跨 token 单元边界那一档）；请求尺寸发长边、源图与发出后 token 可能不同。
+- 复用本仓 `RequestImageProjection.LongEdgeDimensions`，未重写长边投影。
+- 变异：M6（fixpoint 分支返 next 而非 result）GREEN 真无落差（`SameResize` 已确保相等）删；其余按实测对齐 expected。
+- §510 盘点口径：llm/llm-deepseek 从「未覆盖」变为「已建覆盖（仅 image-tokens 一片）」。
+
+### §535 当日日记（2026-11-21）
+
+- 第二轮清单第 7 项、判据最硬的一片：image-tokens（79 行 spec / 9 it）。Theory 展开 33 条断言组，一次全绿 —— 因为判据是 provider 文档公布的参考值，实现只是逐字移植，没有"我猜对了吗"的空间。
+- 复用本仓已有的 RequestImageProjection.LongEdgeDimensions（Dsh.Ai），没重写长边投影；只在类型形状上做 ProjectedDimensions 的嵌套引用修正（它嵌在 RequestImageProjection 里，不是独立类型）。
+- 13 组数值 + 6 条不变量 + 4 组不变尺寸 + 5 组降采样尺寸，全部对上。判据最硬也最省事：不需要为它设计紧预算之类的牙齿补强。
+- 变异：M6（fixpoint 分支返 next.NumTokens 而非 result.NumTokens）GREEN —— SameResize 已确保两者全字段相等，真无落差，删。其余 7 条按实测对齐 expected（Math.trunc/放大门槛/常量的连带面比预想广）。
+- 第 385 次：50 工程 7336/13/0（合计 7349），changed count 1（Dsh.Tools.Tests 1043 → 1076，+33）。
