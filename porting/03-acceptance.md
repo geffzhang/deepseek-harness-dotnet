@@ -1942,3 +1942,11 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **核心语义**：① query 必须是候选名或 label 的**大小写不敏感有序子序列**；② 对齐分是 O(name×query) DP——边界（名字开头、`-`/`_` 之后）与相邻命中加权、跳字按位置扣分，**同一个字符分别按相邻/跳字两条路径取更强**（`aab` vs `ab` 那条专钉贪心会错）；③ 前缀命中优先、再分数降序、再源顺序（index 是显式 tiebreaker，不依赖排序稳定性）；④ 空 query 返回**输入列表同一引用**（`toBe(items)`）；⑤ label 作第二键、取较强分、任一键前缀即 prefix；⑥ 返回原对象、载荷不变。
 - **判据牙齿**：M6（prefix 不算）与 M8（prefix 排序不算）都咬住 T958/T959，而 T961（label prefix）靠 score 另一条路径也能过——如实收窄 expected，不强求每条判据覆盖每个语义；prefix 语义已由 T959 咬住。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 372 次整份 **50 工程 7221 通过 / 13 跳过 / 0 失败**（合计 7234），`changed count 1`（只 `Dsh.Tools.Tests` 955 → 961），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §523 有界输出环落位（2026-11-21）
+
+- **选片**：沿 §522 Explore 清单取 `OutputRing`（jobs-local，66 行 spec / 5 判据，实现 114 行，零运行时依赖、`Buffer` ↔ `Encoding.UTF8` 一一对应），本仓零判重。
+- **落码**：`src/Dsh.Tools/OutputRing.cs`（`Append`/`Trim`/`ReadFrom` ＋ `JobAppendOptions`/`OutputChunk`/`OutputRead`）；判据 `test/Dsh.Tools.Tests/OutputRingTests.cs` 5 条（上游 5 条全落），变异 11 条 `ALL DISCRIMINATING`。
+- **核心语义**：① 偏移是**绝对 UTF-8 字节**（`'héllo'` 6 字节，下一块从 6 起；用 UTF-16 码元会全错）；② 淘汰只整块、偏移永不回退，`earliest` 单调前进、无保留块时等于 `total`；③ 单个超大块只留 **UTF-8 安全尾部**（从 `len-cap` 起跳 continuation byte）、`at` 推进到尾部起点、打 `gapBefore`；④ `readFrom` 返回**整个重叠块**（从块中间读仍给整块与原始 `at`）、`next` 总是 `total`、`lossy = from < earliest`（判的是"请求前是否丢过字节"，不是"这次有没有返回块"）；⑤ 空块返回 false、`cap` 可变 re-trim 不影响 `total`、空环 trim 是 no-op。
+- **判据牙齿**：4 条变异用 `if(false)` 撞 CS0162（不可达后续代码），改为 `&& false` 恒假形式；M6/M7/M9 首版 expected 过宽（earliest/readFrom 重叠/next 各自只咬部分判据），按实测收窄；M10（total 不累加）补全 5 条。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 373 次整份 **50 工程 7226 通过 / 13 跳过 / 0 失败**（合计 7239），`changed count 1`（只 `Dsh.Tools.Tests` 961 → 966），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

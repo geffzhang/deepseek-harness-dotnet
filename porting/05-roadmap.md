@@ -53238,3 +53238,17 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 实现踩坑：集合表达式 `[item.Name]` 在三元里推不出类型 ⇒ 显式 `string[]`；辅助方法 Named() 与 record Named 同名 ⇒ 改名 NamesOf；全局替换又误伤 `new Named(...)` ⇒ 手动修回（两处）。
 - 判据 6 条全绿；变异 10 条：M4/M5/M6/M8/M9 按实测重设 expected（M6/M8 没咬住 T961——label 判据靠 score 另一条路径也能过，如实收窄，prefix 语义由 T959 咬住）。最终 RED=10 ALL DISCRIMINATING。
 - Release 冷构建这次用时 6:54（机器慢）。第 372 次：50 工程 7221/13/0（合计 7234），changed count 1（Dsh.Tools.Tests 955 → 961）。
+
+## §523 output ring（2026-11-21）
+
+- 沿 §522 Explore 清单落 `OutputRing`（jobs-local，66 行 spec / 5 判据全落），11 条变异 `ALL DISCRIMINATING`。与 §520 的诊断字节裁剪同族（UTF-8 安全切点），但这片是绝对字节偏移记账＋整块淘汰＋非消费读取的状态机。
+- 核心：绝对 UTF-8 偏移；整块淘汰、earliest 单调；超大块留安全尾部＋gapBefore；readFrom 返回整个重叠块、next 总等于 total、lossy 看请求偏移前是否丢过。
+- 陷阱：`if(false)` 变异撞 CS0162，改恒假 `&& false` 形式；record 的 `IReadOnlyList` 成员是引用相等，判据按序列/标量分别断言。
+- §510 盘点口径：jobs-local 从「未覆盖」变为「已建覆盖（仅 ring 一片）」。
+
+### §523 当日日记（2026-11-21）
+
+- 沿 §522 Explore 清单落 OutputRing（jobs-local，66 行 spec / 5 判据全落）。与 §520 诊断裁剪同族 UTF-8 安全切点，但这片是绝对偏移记账＋整块淘汰＋非消费读取状态机。
+- 实现一次编译过。判据踩坑：JS 的 undefined 直接抄进来 ⇒ 改 null；record 对 IReadOnlyList 成员是引用相等、整对象 Assert.Equal 全红 ⇒ 写 AssertRead 辅助按序列/标量分别断言。
+- 变异 11 条：M1/M3/M4/M5 用 if(false) 撞 CS0162 ⇒ 改 && false 恒假形式；M6/M7/M9 expected 过宽按实测收窄；M10 total 不累加补全 5 条。最终 RED=11 ALL DISCRIMINATING。
+- 一次 grep 命令被安全策略拦截（未影响工作）；Release 冷构建 5:50。第 373 次：50 工程 7226/13/0（合计 7239），changed count 1（Dsh.Tools.Tests 961 → 966）。
