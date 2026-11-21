@@ -53573,3 +53573,35 @@ P0 跨片一致性复盘做完了，两个发现都值得记。
 - 两条语料刻意避开 loadOverlayPatches 的相对插件名转换（本仓未移植），只用已存在 id 打补丁或用绝对 file URL 插入。
 - 第 390 次：50 工程 7410/13/0（合计 7423），changed count 1（Dsh.Config.Tests 107 → 109），差异账 424 条。
 - 下一步 P1 terminal 真 pty：它同时解锁 BOM 两条语料与"进程→流→渲染"链。
+
+## §542 terminal follower（2026-11-21）
+
+P1 terminal 入口片：`api/terminal-controller/src/stream.ts`（87 行 / 9 it），判据 9、变异 7 `ALL DISCRIMINATING`。
+
+- 核心：慢消费者显式失败（不无限缓冲）；`closed`/`finished`/`failure` 三态独立（已结束的 `fail` 忽略、`finish` 后的 `fail` 先交付完再抛、消费者提前停止会关闭附着）；字节计量按 `JSON.stringify(frame)` 全量。
+- 形状差：async generator → `IAsyncEnumerable`；`AbortSignal` → `CancellationToken`（取消由 token 唤醒，不需要监听器）；**已取消的请求要在进入循环前 `yield break`**；**`Deque<T>.PopFront()` 对值元组的 `T?` 不是 `Nullable<T>`，判空用 `Count`**。
+- 变异处置：M3（finished 后收 push）被字节上限掩盖 ⇒ 删并注明；M9（exitCode 不写 null）预期不咬 ⇒ 脚本新增「expected 为空集即预期不咬」计账；M8 以 CRASH 形态被判。
+- **flaky 处置**：首版用固定 `Task.Delay(30)` 猜时序，整份 1/3 失败 ⇒ 加 `IsWaiting` 可观测信号、判据轮询等待，改后连跑 5 次 + 两次全仓读数一致。
+
+### terminal 类目的后续顺序
+
+`retention.ts`（132 行 / 12 it）→ `shells.ts`（66 行）→ `terminal.ts`（238 行 / 21 it）→ `index.ts`（353 行 / controller 46 it）。
+`model.client.spec`（30 it）、`recovery.client.spec`（45 it）属 client 层，按 §510 范围声明排在最后。
+
+### §542 当日日记（2026-11-21）
+
+P1 terminal 第一片落地：`stream.ts` 的 TerminalFollower（87 行 / 9 it）。选择顺序是按依赖从低到高——stream 只依赖 Deque 与 TerminalFrame，是整个类目入口，落它等于先把"进程→流→渲染"的下游接好。
+
+三件值得记的事：
+
+**① 一个真实的语义坑，先红后修。** 上游 read() 在进循环**之前**就有 `if (signal.aborted) abort()`。我最初只在挂起处检查取消，于是"缓冲里有货、请求一开始就取消"这一档会照旧交付——判据立刻抓到（T1116）。这类"检查放在循环内还是循环前"的差异，只有靠真实并发判据才能发现。
+
+**② flaky 不能靠重跑掩盖。** 首版判据用固定 Task.Delay(30) 猜"读已挂起"，整份跑有 1/3 概率失败。我没有"重跑一次绿了就当过了"，而是给实现加了可观测信号 IsWaiting（锁内读 _wake is not null），判据改成轮询等它变 true。改完后连跑 5 次全绿、两次全仓读数完全一致。这条纪律值得写进 MEMORY。
+
+**③ Deque<T> 的 T? 陷阱。** `_queue.PopFront()` 返回 `T?`，但当 T 是值元组 (TerminalFrame, int) 时，`T?` 不是 Nullable<T> 而是元组本身——`is not null` 判空会失效。改用 `Count > 0`。
+
+变异处置三处：M3（finished 后收 push）被字节上限掩盖（判据里 maxBytes 恰好等于一帧，那次 push 先撞上限），删并注明；M9（exitCode 不写 null）预期不咬（判据是自证式计量），于是脚本新增"expected 为空集即预期不咬"的计账；M8（finally 不 close）以 CRASH 形态被判——§539 落地的崩溃识别第二次派上用场。
+
+第 391 次：50 工程 7419/13/0（合计 7432），changed count 1（Dsh.Tools.Tests 1148 → 1157，+9），差异账 424 条不变。
+
+terminal 类目后续顺序：retention.ts（132/12）→ shells.ts（66）→ terminal.ts（238/21）→ index.ts（353/controller 46 it）。client 层的 model/recovery（30/45 it）按范围声明排最后。

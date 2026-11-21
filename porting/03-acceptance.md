@@ -2196,3 +2196,38 @@ Release 冷构建 0 警告 0 错误；第 390 次整份 **50 工程 7410 通过 
 3. BOM×2 与截断 ⇒ 需可跑的被测程序（P1 `terminal` 真 pty 会带来这条链）。
 
 **在此之前不要往 `corpus/` 放任何 `.expected.json`**——没有被测方的期望值只是死数据。
+
+## §542 终端输出跟随者落位（2026-11-21）
+
+P1 `terminal` 的第一片，按依赖从低到高选的入口：`api/terminal-controller/src/stream.ts`（87 行 / 9 条 it）。
+
+### 为什么先落这一片
+`stream.ts` 只依赖 `Deque`（本仓 §已有）与 `TerminalFrame` 形状，是整个 terminal 类目里**依赖最少**的一块；它又是"进程 → 流 → 渲染"链的输出端，落它等于先把下游接好。
+
+### 核心语义（三条不变量）
+
+1. **慢消费者显式失败，不无限缓冲。** 超过 `maxBytes` 就 `fail` 掉**这一个附着**；它失效不影响终端本身，稍后重新附着从屏幕快照恢复。
+2. **三态各自独立**：`closed`（消费者走了）、`finished`（进程正常结束）、`failure`（失败）。判据钉了三处微妙区别——已结束后再来的 `fail` 被忽略；`finish` 之后来的 `fail` 必须**先交付完已排队帧**再抛；消费者提前停止会让附着关闭并丢弃后续输出。
+3. **字节计量按 `JSON.stringify(frame)` 全量形状。** 判据用 `maxBytes = JsonByteLength(frame)` 恰好卡住上限，所以计量算错一个字节就会被抓到。
+
+### 形状差
+
+- `async generator` → `IAsyncEnumerable<T>`；`AbortSignal` → `CancellationToken`。
+- 上游用 `signal.addEventListener('abort')` 唤醒挂起的读；C# 用 `TaskCompletionSource` 在同一时刻完成"有数据可按 / 已结束 / 已取消"三件事，取消由 token 自己唤醒，不需要额外监听器。
+- **⚠️ 已取消的请求必须在进入循环前就 `yield break`**：上游在循环前有 `if (signal.aborted) abort()`，只在挂起处检查会漏掉"缓冲里有货、请求一开始就取消"这一档（本片实测先红后修）。
+- **⚠️ `Deque<T>.PopFront()` 对值元组的 `T?` 不是 `Nullable<T>`** ⇒ 判空必须用 `Count > 0`，不能 `is not null`。
+
+### 判据与变异
+
+判据 9 条（上游全落），变异 7 条 `ALL DISCRIMINATING`。两处按纪律处置：
+- **M3（`finished` 后收 push）不可分辨**：判据里 `maxBytes` 恰好等于一帧，`finish` 后那次 push 会先撞字节上限被拒，于是"收不收"这一档在判据下测不到 ⇒ 删变异并在判据里注明。
+- **M9（`info.exitCode` 不写 `null`）预期不咬**：判据用自证式字节计量，无法分辨 ⇒ 脚本新增"expected 为空集即预期不咬"的计账，不算失败也不混进判别统计。
+- **M8（`finally` 不 close）以 CRASH 形态被判**：不关闭导致读永远不结束、测试超时/崩溃。脚本的崩溃识别（§539 落地）在这里第二次派上用场。
+
+### ⚠️ 一次 flaky 处置（本片第二重要的教训）
+
+首版判据用固定 `Task.Delay(30)` 猜"读已挂起"，整份跑 1/3 概率失败。**没有靠重跑掩盖**，而是给实现加了一个可观测信号 `IsWaiting`（锁内读 `_wake is not null`），判据改成"轮询等它变为 true（最多 2 秒）"。改完后整份**连跑 5 次全绿**、两次全仓读数完全一致。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 391 次整份 **50 工程 7419 通过 / 13 跳过 / 0 失败**（合计 7432），`changed count 1`（`Dsh.Tools.Tests` 1148 → 1157，**+9**），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
