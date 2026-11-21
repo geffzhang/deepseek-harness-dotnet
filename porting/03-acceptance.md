@@ -2010,3 +2010,12 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **核心语义**：① **用户自定义元数据永不翻译**——他自己写的字，翻成别的语言等于改写他说的话；② 只有"**内置且未公布 name**"才走字典键（standard/ptc/minimal/cordis 四张表）；③ `name` 缺席（null）与空串是**两个不同分支**：空串是"公布了、内容为空"，属自定义，必须用 `string?` 而非 `IsNullOrEmpty` 判断；④ 描述缺席时不带这一项（C# 用 null 表达）。
 - **⏸ 中断恢复教训**：本轮执行变异脚本时被中断，源码停在 M1 变异态（`preset.Name is null &&` 被删）。恢复时先核对 7 项关键行逐一比对原文，确认完全回到原状后才重跑。**变异脚本在 try/finally 里还原，但进程被强杀时 finally 不保证执行——中断后第一件事必须是核对源码而非继续。**
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 380 次整份 **50 工程 7274 通过 / 13 跳过 / 0 失败**（合计 7287），`changed count 1`（只 `Dsh.Tools.Tests` 1010 → 1014），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §531 前台问题等待落位（2026-11-21）
+
+- **选片**：第二轮清单第 3 项 `TimedQuestionWait`（interaction/user-questions，108 行 spec / 6 判据，实现 83 行运行时零 import），三态 fold（定时器＋认领集合）。本仓零判重。
+- **落码**：`src/Dsh.Tools/TimedQuestionWait.cs`（`AttachAsync`/`Close`/`Schedule` ＋ `RemainingFrame`）；判据 `test/Dsh.Tools.Tests/TimedQuestionWaitTests.cs` 6 条（上游全落），变异 4 条 `ALL DISCRIMINATING`。
+- **核心语义**：① **认领会暂停宿主时钟**——有回答界面展示时不能因"用户还没答"就超时；② **最后一个**认领释放后按**剩余时长**重新计时（认领期间过掉的时间照样扣掉）；③ **父取消只结束这个等待、不取消父本身**（反向传播会让一次超时炸掉整条 Turn）；④ 已取消或已到期的等待不接受认领（流立刻完成、不留定时器）；⑤ 消费方 return 也释放认领（`DisposeAsync`）。
+- **形状差：时间源注入。** 上游靠 `vi.useFakeTimers()` 拦截全局 `setTimeout`/`Date.now()`；C# 无可拦截的全局定时器，改用注入的 `TimeProvider`，判据用本仓 `ManualTime` 夹具（只拨表才触发）——因此**判据是确定性的**，不受 §528 那类 flaky 影响（连跑 3 次稳定）。
+- **判据牙齿**：M2（剩余时间夹 0）与 M5（已过期守卫）GREEN 且确认真无落差——`ManualTime` 拨表严格 ≤ target 所以 remaining 永不为负；过期等待在构造期排的定时器已在 `Advance` 时触发 `Close`，第一道取消守卫就短路，过期守卫对现有判据冗余，两者都删变异。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 381 次整份 **50 工程 7280 通过 / 13 跳过 / 0 失败**（合计 7293），`changed count 1`（只 `Dsh.Tools.Tests` 1014 → 1020），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

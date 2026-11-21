@@ -53356,3 +53356,19 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - **中断事故与恢复**：跑变异脚本时用户打断，源码停在 M1 变异态（`preset.Name is null &&` 被删）。恢复时先逐项核对 7 条关键行（IsBuiltIn 完整、Text 判定、兜底用 id、cordis 键、无 IsNullOrEmpty/string.Empty 残留、cordis 未串台），确认全部回到原状后才重跑。**新纪律：变异脚本被强杀时 finally 不保证执行，中断后第一件事是核对源码而非继续。**
 - 变异：M5（cordis 键串台）无判据覆盖 ⇒ 按纪律删掉、不冒充判别证据；M3（兜底改空串）连带 T1011（自定义元数据也走兜底）⇒ 补 expected。最终 RED=4 ALL DISCRIMINATING。
 - 第 380 次：50 工程 7274/13/0（合计 7287），changed count 1（Dsh.Tools.Tests 1010 → 1014）。
+
+## §531 timed wait（2026-11-21）
+
+- 第二轮清单第 3 项：`TimedQuestionWait`（108 行 spec / 6 判据全落），4 变异 `ALL DISCRIMINATING`。
+- 核心：认领暂停宿主时钟；最后一个认领释放后按**剩余时长**重计；父取消只结束本等待不取消父；已取消/已过期不接受认领；消费方 return 也释放认领。
+- 形状差：`vi.useFakeTimers()` → 注入 `TimeProvider`（用本仓 `ManualTime`），判据确定性、连跑 3 次稳定。
+- 变异：M2（夹 0）、M5（过期守卫）GREEN 真无落差删；M6 首版误用死定义常量（UNREGISTER 从未被 MUTATIONS 引用），修正为实际锚点 CANCELLED_GUARD 后一次红。
+- §510 盘点口径：interaction/user-questions 从「未覆盖」变为「已建覆盖（仅 timed-wait 一片）」。
+
+### §531 当日日记（2026-11-21）
+
+- 第二轮清单第 3 项 timed-wait（108 行 spec / 6 判据）。上游靠 vi.useFakeTimers 拦截全局定时器；本仓沿用 ManualTime + 注入 TimeProvider 的先例，判据因此确定性——6 条全绿且连跑 3 次稳定，没有 §528 那种 flaky。
+- 实现坑：初版 _hasParent 字段冗余、_parent 声明位置错、Abort 要求非 null reason（用 ?? new OperationCanceledException() 兜，与 AbortSignal.Any 同款）；缺 using Dsh.Infra。
+- 变异踩坑：M6 我一度改的是从未被 MUTATIONS 引用的死常量 UNREGISTER（注释还写错语义），真正锚点是 CANCELLED_GUARD；if(false) 在 yield break 前撞 CS0162 ⇒ 改「两个都取消才退出」的可达弱化形式。
+- 无落差确认：M2（夹 0，ManualTime 拨表不会让 remaining 为负）、M5（过期守卫，构造期定时器已在 Advance 时 Close，第一道取消守卫就短路）都删变异。
+- 第 381 次：50 工程 7280/13/0（合计 7293），changed count 1（Dsh.Tools.Tests 1014 → 1020）。

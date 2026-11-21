@@ -9,6 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
+| 1020 | 7 | `Dsh.Tools.Tests` | §531 前台问题等待 6 条（上游 `interaction/user-questions/tests/timed-wait.spec.ts` 6 条全落）：**认领暂停宿主时钟**（有界面展示时不超时）；最后一个认领释放后按**剩余时长**重计；父取消只结束本等待、不取消父本身；已取消/已过期不接受认领（不留定时器）；消费方 return 也释放认领。形状差：`vi.useFakeTimers()` → 注入 `TimeProvider`（本仓 `ManualTime`），判据确定性、连跑稳定。从 1014 增 6（`Total: 1027` 是「通过＋跳过」合计，通过数 1020）
 | 1014 | 7 | `Dsh.Tools.Tests` | §530 预设显示文案解析 4 条（上游 `preset/agent-preset-registry/tests/display.spec.ts` 3 条 ＋ 自建空串边界 1 条）：**用户自定义元数据永不翻译**；只有「内置且未公布 name」才走字典键（standard/ptc/minimal/cordis）；`name` 缺席与空串是**两个不同分支**（空串属自定义，必须 `string?` 而非 IsNullOrEmpty）；描述缺席时不带这一项。从 1010 增 4（`Total: 1021` 是「通过＋跳过」合计，通过数 1014）
 | 1010 | 7 | `Dsh.Tools.Tests` | §529 git numstat 解析 4 条（上游 `deliverables/workspace-changes/tests/numstat.spec.ts` 4 条全落）：记录以 **NUL 结尾**（缺结尾=输出截断，直接抛）；**只有前两个 tab 是分隔符**（文件名可含 tab）；重命名记录=空 path + 旧路径 + 新路径三条，缺段即抛；`-` 是二进制哨兵（added/deleted 折 0）。形状差：`Number()` 的 NaN 用 `int.TryParse` 兜 0。从 1006 增 4（`Total: 1017` 是「通过＋跳过」合计，通过数 1010）
 | 1006 | 7 | `Dsh.Tools.Tests` | §528 脱离式运行静默追踪 5 条（上游 `experimental/hook-protocol/tests/detached.spec.ts` 5 条全落）：drain 先取消再等（abort 让仍在跑的 hook 进程被杀）；追踪整条链不只进程退出；drain 期间新追踪的链用**收集窗口**确定性等到；被拒链在结算记账里吸收、drain 不为某链失败而抛。形状差：abort reason 不在 signal 上 ⇒ Reason 单独记、钉等价后果。**异步判据：变异脚本三次取交集**；二次空判定/延迟是真冗余（变异 GREEN），保留不当证据。从 1001 增 5（`Total: 1013` 是「通过＋跳过」合计，通过数 1006）
