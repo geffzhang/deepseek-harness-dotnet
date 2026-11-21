@@ -1950,3 +1950,12 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **核心语义**：① 偏移是**绝对 UTF-8 字节**（`'héllo'` 6 字节，下一块从 6 起；用 UTF-16 码元会全错）；② 淘汰只整块、偏移永不回退，`earliest` 单调前进、无保留块时等于 `total`；③ 单个超大块只留 **UTF-8 安全尾部**（从 `len-cap` 起跳 continuation byte）、`at` 推进到尾部起点、打 `gapBefore`；④ `readFrom` 返回**整个重叠块**（从块中间读仍给整块与原始 `at`）、`next` 总是 `total`、`lossy = from < earliest`（判的是"请求前是否丢过字节"，不是"这次有没有返回块"）；⑤ 空块返回 false、`cap` 可变 re-trim 不影响 `total`、空环 trim 是 no-op。
 - **判据牙齿**：4 条变异用 `if(false)` 撞 CS0162（不可达后续代码），改为 `&& false` 恒假形式；M6/M7/M9 首版 expected 过宽（earliest/readFrom 重叠/next 各自只咬部分判据），按实测收窄；M10（total 不累加）补全 5 条。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 373 次整份 **50 工程 7226 通过 / 13 跳过 / 0 失败**（合计 7239），`changed count 1`（只 `Dsh.Tools.Tests` 961 → 966），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §524 相对时间分桶落位（2026-11-21）
+
+- **选片**：沿 §522 Explore 清单取 `relativeTime`（client/ui-primitives，31 行 spec / 3 判据全落，实现 36 行，纯算术分桶、不用 Date/Intl），本仓零判重。
+- **落码**：`src/Dsh.Tools/RelativeTime.cs`（`RelativeTimeCalculator.Of` ＋ `RelativeTimeUnit` enum ＋ `RelativeTime` record）；判据 `test/Dsh.Tools.Tests/RelativeTimeTests.cs` 3 条（上游全落），变异 7 条 `ALL DISCRIMINATING`。
+- **核心语义**：① `diff = max(0, now-at)`、未来时刻当"现在"（不返回负距离）；② 边界走较粗一档（`diff < 门槛`，恰好 1 分钟落 minutes、1 小时落 hours……），月按 30 天、年按 365 天固定换算；③ **分桶在这里、文案在插件**——同一会话两处界面必须显示一致的时间桶，但 "now/5min/3h/2d/4mo/1y" 的措辞是各插件的本地化职责，故只返回 `(unit, n)` 不产字符串。
+- **形状差**：上游 `unit` 是字符串联合，本仓用封闭 enum；`now` 注入保证纯函数不变。
+- **判据牙齿**：M1（去掉 max）GREEN 且确认真无落差——负数 diff 在 C# 的比较链里仍落 now 档（与去掉 max 的 JS 同款），删变异保留代码；M7（年除改 366）只咬住边界判据、不咬 400 天那条（400/366 仍为 1），按实测收窄。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 374 次整份 **50 工程 7229 通过 / 13 跳过 / 0 失败**（合计 7242），`changed count 1`（只 `Dsh.Tools.Tests` 966 → 969），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

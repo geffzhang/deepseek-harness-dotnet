@@ -9,6 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
+| 969 | 7 | `Dsh.Tools.Tests` | §524 相对时间分桶 3 条（上游 `client/ui-primitives/tests/relative-time.client.spec.ts` 3 条全落）：`diff=max(0,now-at)`、未来当现在；边界走较粗档（`diff<门槛`）；月 30 天、年 365 天固定换算；只返回 (unit,n) 不产字符串（文案留各插件本地化）。形状差：unit 字符串联合 → enum。从 966 增 3（`Total: 976` 是「通过＋跳过」合计，通过数 969）
 | 966 | 7 | `Dsh.Tools.Tests` | §523 有界输出环 5 条（上游 `jobs/jobs-local/tests/ring.spec.ts` 5 条全落）：偏移是**绝对 UTF-8 字节**；淘汰只整块、earliest 单调前进（无保留块时等于 total）；单个超大块只留 UTF-8 安全尾部（跳 continuation byte）、at 推进＋gapBefore；readFrom 返回**整个重叠块**、next 总等于 total、lossy = from<earliest（请求前是否丢过）；空块返回 false、re-trim 不影响 total、空环 trim 是 no-op。从 961 增 5（`Total: 973` 是「通过＋跳过」合计，通过数 966）
 | 961 | 7 | `Dsh.Tools.Tests` | §522 菜单候选子序列排序 6 条（上游 `client/ui-primitives/tests/rank-by-name.client.spec.ts` 6 条全落）：query 是名字/label 的大小写不敏感有序子序列；对齐分是 O(name×query) DP（边界/相邻加权、跳字扣分、同字符取相邻与跳字两条路径的较强者）；前缀优先→分数降序→源序 tiebreaker；空 query 返回输入列表**同一引用**；label 作第二键取较强分、任一键前缀即 prefix；返回原对象载荷不变。从 955 增 6（`Total: 968` 是「通过＋跳过」合计，通过数 961）
 | 955 | 7 | `Dsh.Tools.Tests` | §521 跨进程能力广告与时序校验 3 条（上游 `subagent/tests/out-of-process.spec.ts` 的 `NO_START_CAPABILITIES` 与 `assertPositiveFinite` 两组）：跨进程后端四项启动特性（agentOptions/agentPreset/outputSchema/depthLimit）全 false——在 start 之前就拒绝需要它们的请求、绝不先答应再忽略；广告是共享不可变实例；时序界限须正数有限值（零/负/NaN/±Infinity 全拒）、错误文案逐字。形状差：Object.isFrozen → init-only record、不伪造运行时冻结。从 952 增 3（`Total: 962` 是「通过＋跳过」合计，通过数 955）

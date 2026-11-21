@@ -53252,3 +53252,17 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 实现一次编译过。判据踩坑：JS 的 undefined 直接抄进来 ⇒ 改 null；record 对 IReadOnlyList 成员是引用相等、整对象 Assert.Equal 全红 ⇒ 写 AssertRead 辅助按序列/标量分别断言。
 - 变异 11 条：M1/M3/M4/M5 用 if(false) 撞 CS0162 ⇒ 改 && false 恒假形式；M6/M7/M9 expected 过宽按实测收窄；M10 total 不累加补全 5 条。最终 RED=11 ALL DISCRIMINATING。
 - 一次 grep 命令被安全策略拦截（未影响工作）；Release 冷构建 5:50。第 373 次：50 工程 7226/13/0（合计 7239），changed count 1（Dsh.Tools.Tests 961 → 966）。
+
+## §524 relative-time（2026-11-21）
+
+- 沿 Explore 清单落 `relativeTime`（client/ui-primitives，31 行 spec / 3 判据全落），7 条变异 `ALL DISCRIMINATING`。
+- 核心：未来当现在；边界走较粗档（< 而非 <=）；月 30 天、年 365 天固定换算；只返回 (unit,n)，文案留各插件本地化。
+- 形状差：unit 字符串联合 → enum。M1 去 max GREEN 真无落差（负数仍落 now 档）删变异。
+- 这是 client/ui-primitives 类目第二片（§522 rankByName ＋ 本片）。
+
+### §524 当日日记（2026-11-21）
+
+- 沿 Explore 清单落 relativeTime（client/ui-primitives，31 行 spec / 3 判据全落，36 行纯算术实现）。判据 3 条全绿。
+- 变异 8→7：M1 去 max GREEN 且真无落差（C# 负数 diff 仍落 now 档，与去 max 的 JS 同款）⇒ 删变异；M2/M6 补 extra、M7 按实测收窄（400/366 仍为 1，不咬 magnitude 那条）。最终 RED=7 ALL DISCRIMINATING。
+- 形状差：unit 字符串联合 → enum；只返回 (unit,n) 不产文案（本地化留插件）。
+- 第 374 次：50 工程 7229/13/0（合计 7242），changed count 1（Dsh.Tools.Tests 966 → 969）。Release 冷构建 6:55。
