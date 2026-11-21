@@ -53266,3 +53266,17 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 变异 8→7：M1 去 max GREEN 且真无落差（C# 负数 diff 仍落 now 档，与去 max 的 JS 同款）⇒ 删变异；M2/M6 补 extra、M7 按实测收窄（400/366 仍为 1，不咬 magnitude 那条）。最终 RED=7 ALL DISCRIMINATING。
 - 形状差：unit 字符串联合 → enum；只返回 (unit,n) 不产文案（本地化留插件）。
 - 第 374 次：50 工程 7229/13/0（合计 7242），changed count 1（Dsh.Tools.Tests 966 → 969）。Release 冷构建 6:55。
+
+## §525 hook 输出合并（2026-11-21）
+
+- 沿 Explore 清单落 `mergeHookOutputs`（experimental/hook-protocol，101 行 spec / 12 条 it 合成 10 判据全落），11 条变异 `ALL DISCRIMINATING`。
+- 核心：deny > ask > allow 优先级 fold、block/approve 归一；只暴露获胜档理由（ask 理由在 deny 获胜时丢弃）；sticky stop 取首个 continue:false；context/system 保序跳空。
+- 变异纪律：M5 改"收集档位"GREEN 真无落差（get(maxRank) 天然只暴露获胜档）删变异；M12 动"使用"才咬住。
+- §510 盘点口径：hook-protocol 从「未覆盖」变为「已建覆盖（仅 merge 一片）」。
+
+### §525 当日日记（2026-11-21）
+
+- 沿 Explore 清单落 mergeHookOutputs（hook-protocol，101 行 spec / 12 it 合成 10 判据全落）。实现一次编译过，判据 10 条全绿。
+- 变异 12→11：M5 改「reason 收集档位」GREEN 真无落差——get(maxRank) 天然只暴露获胜档，删变异；M3 按实测收窄；M12 SelectMany 需 using System.Linq（该文件无），改 TryGetValue(0,...) 取空档避开 Linq。最终 RED=11 ALL DISCRIMINATING。
+- 关键语义：只暴露获胜档理由（ask 理由在 deny 获胜时丢弃）；sticky stop 取首个 continue:false；context/system 保序跳空。
+- 第 375 次：50 工程 7239/13/0（合计 7252），changed count 1（Dsh.Tools.Tests 969 → 979）。Release 冷构建 5:00。

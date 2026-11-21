@@ -1959,3 +1959,11 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **形状差**：上游 `unit` 是字符串联合，本仓用封闭 enum；`now` 注入保证纯函数不变。
 - **判据牙齿**：M1（去掉 max）GREEN 且确认真无落差——负数 diff 在 C# 的比较链里仍落 now 档（与去掉 max 的 JS 同款），删变异保留代码；M7（年除改 366）只咬住边界判据、不咬 400 天那条（400/366 仍为 1），按实测收窄。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 374 次整份 **50 工程 7229 通过 / 13 跳过 / 0 失败**（合计 7242），`changed count 1`（只 `Dsh.Tools.Tests` 966 → 969），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §525 hook 输出合并落位（2026-11-21）
+
+- **选片**：沿 §522 Explore 清单取 `mergeHookOutputs`（experimental/hook-protocol，101 行 spec / 12 条 it，实现 100 行纯 fold、只 `import type`），本仓零判重。12 条按族合成 10 条判据全落。
+- **落码**：`src/Dsh.Tools/HookOutcomeMerger.cs`（`Merge` ＋ `HookOutput`/`MergedHookOutcome`/`MergedDecision`）；判据 `test/Dsh.Tools.Tests/HookOutcomeMergerTests.cs` 10 条，变异 11 条 `ALL DISCRIMINATING`。
+- **核心语义**：① 权限优先级 **deny > ask > allow 且与顺序无关**，block→deny、approve→allow、空列表是中性 none；② **只暴露获胜档位的理由**——ask 的理由在 deny 获胜时必须丢弃（否则用户看到已被覆盖的说明），理由按档位分桶、最后只取 maxRank 那档用空行连接；③ 停机粘在**第一个** `continue:false` 上、捕获其 stopReason，后续不覆盖；④ 空串 additionalContext/systemMessage 跳过、非空按 hook 顺序累积不合并（由桥接层决定怎么用）。
+- **判据牙齿**：M5（把 reason 收集放宽到所有档）GREEN 且确认真无落差——`get(maxRank)` 天然只暴露获胜档，改"收集"没有可观察后果，删变异（动"使用"的 M12 才咬住）；M3 按实测收窄；M12（`SelectMany` 需 `using System.Linq`）改用 `TryGetValue(0,...)` 取空档避开 Linq。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 375 次整份 **50 工程 7239 通过 / 13 跳过 / 0 失败**（合计 7252），`changed count 1`（只 `Dsh.Tools.Tests` 969 → 979），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。

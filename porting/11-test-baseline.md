@@ -9,6 +9,7 @@
 
 | 通过 | 跳过 | 工程 |
 |---:|---:|---|
+| 979 | 7 | `Dsh.Tools.Tests` | §525 hook 输出合并 10 条（上游 `experimental/hook-protocol/tests/merge.spec.ts` 12 条 it 合成 10 判据全落）：权限 deny > ask > allow 且与顺序无关（block→deny、approve→allow、空列表中性 none）；**只暴露获胜档理由**（ask 理由在 deny 获胜时丢弃，按档位分桶取 maxRank 用空行连接）；停机粘在第一个 continue:false、捕获其 stopReason；context/system 保序跳空不合并。从 969 增 10（`Total: 986` 是「通过＋跳过」合计，通过数 979）
 | 969 | 7 | `Dsh.Tools.Tests` | §524 相对时间分桶 3 条（上游 `client/ui-primitives/tests/relative-time.client.spec.ts` 3 条全落）：`diff=max(0,now-at)`、未来当现在；边界走较粗档（`diff<门槛`）；月 30 天、年 365 天固定换算；只返回 (unit,n) 不产字符串（文案留各插件本地化）。形状差：unit 字符串联合 → enum。从 966 增 3（`Total: 976` 是「通过＋跳过」合计，通过数 969）
 | 966 | 7 | `Dsh.Tools.Tests` | §523 有界输出环 5 条（上游 `jobs/jobs-local/tests/ring.spec.ts` 5 条全落）：偏移是**绝对 UTF-8 字节**；淘汰只整块、earliest 单调前进（无保留块时等于 total）；单个超大块只留 UTF-8 安全尾部（跳 continuation byte）、at 推进＋gapBefore；readFrom 返回**整个重叠块**、next 总等于 total、lossy = from<earliest（请求前是否丢过）；空块返回 false、re-trim 不影响 total、空环 trim 是 no-op。从 961 增 5（`Total: 973` 是「通过＋跳过」合计，通过数 966）
 | 961 | 7 | `Dsh.Tools.Tests` | §522 菜单候选子序列排序 6 条（上游 `client/ui-primitives/tests/rank-by-name.client.spec.ts` 6 条全落）：query 是名字/label 的大小写不敏感有序子序列；对齐分是 O(name×query) DP（边界/相邻加权、跳字扣分、同字符取相邻与跳字两条路径的较强者）；前缀优先→分数降序→源序 tiebreaker；空 query 返回输入列表**同一引用**；label 作第二键取较强分、任一键前缀即 prefix；返回原对象载荷不变。从 955 增 6（`Total: 968` 是「通过＋跳过」合计，通过数 961）
