@@ -53489,3 +53489,33 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 脚本坑：M10 的锚点含正则里的反斜杠，repr() 写进文件又把 \n 变成真换行、三引号块第一次也过度转义（\\b 写成四个反斜杠）。最后直接从源文件切真实文本拼进三引号块才对。
 - 读数修正：实测 1140 通过（我先前写 1139），因为补的那条判据也计 1 条。基线表已按实测改。
 - 第 388 次：50 工程 7400/13/0（合计 7413），changed count 1（Dsh.Tools.Tests 1095 → 1140，+45）。
+
+## §539 第三轮盘点（2026-11-21）
+
+**结论：纯逻辑小片方向已枯竭，不是"快枯竭"。**
+
+- 漏斗：1505 spec → 776 过闸门 → 397 个 25–200 行实现 → 109 未落 → 68 干净 → **13 在范围内 → 6 个判据 ≥4**。
+- A+B 档共 10 个；**严格范围内只有 6 个**（1 A + 5 B）。A 档 5 个里 4 个在 `client`/`experimental`（roadmap 明确不移植）。
+- 判据密度断崖：68 个干净候选里仅 14 个 `it` ≥8，9 个在范围外。其余大量是 2–4 条 `it` 的薄片。
+- C 档 ≈28 个结构性不可落：框架耦合 / Proxy 语义 / JS 运行时 shim（搬过来是负价值）/ 判据 ≤2 条。
+
+**本轮落的两片**：`ringDelta`（27 行 / 1 it，补 OutputRing 配套）＋ `flattenLineage`（88 行 / 5 it，A 档唯一在范围内），判据 8 条、变异 7 条全判别。
+
+**下一步建议顺序（与继续捞小片相反）**：
+1. **P0 跨片一致性复盘**：把「零引用」类判重注释逐条重跑（`SpillNotice`/`ContentRetention`/`SubagentDiagnostic`/`OutputRing` 等 ≈12 处）——这些断言会随新片悄悄失效，而它们是防重复实现的第一道闸门。
+2. **P0 `corpus/` 13 条语料落地**：这是项目唯一的端到端等价证据；纯逻辑片再多也补不上（`retainContent`/`relativeTime` 这类片在 corpus 里一条都对应不上）。
+3. **P1 `terminal` 类目补 `session.spec.ts`/`service.spec.ts`**（3,236 行，要真 pty）：roadmap 自己排的第一顺位，且能与已落的 `subprocess-local`（`RunnerLaunch`/`RunnerProtocol`/`WindowsJob*`）接上。
+4. **P2 `compaction` 的编排面**：已落 `tool-result-pruner`(§514)/`tool-pairing`(§515)，剩下正好是编排。
+5. **可选 P3**：`encoding` 选择器 / `pump` / `notifier` 三个 B 档小片（严格范围内仅存）。
+6. **不建议**：`client/ui` 的 `menu.ts`(27 it)/`regions.ts`(12 it)/`columns.ts`(8 it) 判据质量最好但违反范围声明；若要做，先显式改范围声明并记差异号。
+
+§539 落位：`src/Dsh.Tools/RingDelta.cs` ＋ `SessionLineage.cs`，判据 8、变异 7 全判别；第 389 次 7408/13/0（合计 7421）。
+
+### §539 当日日记（2026-11-21）
+
+- 第三轮盘点做完。结论很硬：纯逻辑小片已枯竭。1505 spec 里筛到最后，A+B 档只剩 10 个，严格范围内只有 6 个（1 A + 5 B）。A 档 5 个里 4 个在 client/experimental（roadmap 第 50/51 行明确不移植）。
+- 我自己复核了 Explore 给的两个风险点：SpillNotice 的「零引用」断言仍然成立（只在 test 里引用，src 零引用，断言本意如此）；但 ringDelta 确实是「同语义多处实现」的真缺口——`tool-jobs/render.ts` 的 renderModelDelta 与 `tool-bash/background.ts` 的 ringDelta 上游各写一遍，C# 侧一个都没落。所以本轮把 ringDelta 落了，顺带补上 OutputRing(§523) 的配套。
+- 另落了 A 档唯一在范围内的 flattenLineage（88 行 / 5 it）。
+- **本片最重要的教训**：M5（去掉环守卫）让 Walk 无限递归 → 栈溢出崩溃，旧变异脚本把「没有 FAIL 行」当 GREEN，明明咬住了却报未判别。修法是 run_all 检查 returncode 非零且无 Total 行 ⇒ 返回 -2 当 CRASH，并把 CRASH 计为判别成功、报告里注明形态。这条比片本身更值钱。
+- 第 389 次：50 工程 7408/13/0（合计 7421），changed count 1（Dsh.Tools.Tests 1140 → 1148，+8）。
+- 下一步按 roadmap §539 的 P0/P1 建议走：先做 28 片跨片一致性复盘 + corpus 语料落地，再上 terminal 真 pty。

@@ -2084,3 +2084,27 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **失败归类的顺序敏感**：先看"怎么结束的"（超时优先、spawn `ENOENT` 即 pnpm 未装），再按 `LogKinds` **顺序**逐条匹配——`build-blocked` 必须先于泛化的 `network`，`unknown`（Git HTTP 401/403/404）必须先于 `network`。判据补了一条"同一行同时命中 build-blocked 与 not-found 时报更具体的 build-blocked"来咬住顺序。
 - **形状差**：`isAbsolute` 是"POSIX 或 Win32 任一"，.NET 的 `Path.IsPathFullyQualified` 依当前 OS ⇒ 复用本仓 `WorkspacePath.IsAbsoluteWorkspacePath`（同为双拼）。`resolve` → `Path.GetFullPath`，`homedir()` → `Environment.GetFolderPath(UserProfile)`。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 388 次整份 **50 工程 7400 通过 / 13 跳过 / 0 失败**（合计 7413，**通过数破 7400**），`changed count 1`（`Dsh.Tools.Tests` 1095 → 1140，+45），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §539 第三轮盘点与两片落位（2026-11-21）
+
+### 第三轮盘点结论：纯逻辑小片已枯竭
+
+- **漏斗数字**（可复算）：1505 spec → 1234 能解析到实现 → 776 过禁用 import 闸门 → **397** 个实现 25–200 行 → 159 个非 TSX/DOM → 119 个 C# 零命中 → **109** 与 249 条已落清单交叉后仍未落 → **68** 个干净 → **13** 个在移植范围内 → **6** 个判据 ≥4 条。
+- **A+B 档共 10 个；严格范围内只有 6 个（1 A + 5 B）**。A 档 5 个里 4 个落在 `packages/client` / `packages/experimental`——roadmap 第 50/51 行明确写着这两棵树不移植（90,566 + 56,642 行）。
+- **判据密度断崖**：剩下 68 个干净候选里只有 14 个 `it` 数 ≥8，其中 9 个在 client/experimental。再往下是大量 2–4 条 `it` 的薄片。
+- **形状差开始普遍化**：`api-request-trust.ts` 整片建在 WHATWG URL 归一化上（`LOCALHOST:3080`、IPv6 加括号、zone id）；`office/cache.ts` 密到 `AbortSignal.any` 语义无法对齐；`compare.ts` 直接 import `diff`。
+- **C 档 ≈28 个全部结构性不可落**：框架耦合（`defineStore`/`createSnapshotStore`）、Proxy 语义无对应物、JS/Node 运行时 shim（`EventEmitter`/`crypto`/`timers` 重实现——搬到 C# 是负价值）、判据 ≤2 条。
+
+### 本轮实际落的两片（严格范围内仅存的高价值项）
+
+- **§539a `ringDelta`**（tool-bash，27 行内 / 1 条 it）：三片之一，`src/Dsh.Tools/RingDelta.cs`，判据 3 条（上游 1 ＋ 自建 2 边界）。核心：stdout 按序拼、所有 stderr 收进末尾一个 `[stderr]` 段，**分隔换行只在 stdout 非空且不以换行结尾时补**——这样"前台停止等待时交出的输出"与之后 `job_output` 读到的形状逐字一致。这与已落的 `OutputRing`（§523）天然配套，正好补上 Explore 指出的"同语义多处实现"缺口。
+- **§539b `flattenLineage`**（session-controller，88 行 / 5 条 it）：**A 档唯一在移植范围内的候选**，`src/Dsh.Tools/SessionLineage.cs`，判据 5 条（上游全落）。三条不变量：输入顺序权威（不按时间戳重排）、孤儿降级为根绝不丢、环 fail-soft（每条都输出且不死循环）。
+- 两片合并一个变异脚本，7 条全判别。
+
+### ⚠️ 变异脚本的新盲点（本片最重要教训）
+
+M5（去掉环守卫）让 `Walk` 无限递归 → **栈溢出、进程崩溃**。旧脚本把"没有 FAIL 行"当成 GREEN ⇒ 明明咬住了却报"未判别"。修法：`run_all` 检查 `returncode != 0 且无 "Total:"` 就返回 `-2`（CRASH），并把 CRASH 计为判别成功（在报告里显式注明形态）。**教训：变异可能以"进程崩溃"而非"判据变红"的形式被观察到，脚本必须能识别。**
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 389 次整份 **50 工程 7408 通过 / 13 跳过 / 0 失败**（合计 7421），`changed count 1`（`Dsh.Tools.Tests` 1140 → 1148，+8），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变。
