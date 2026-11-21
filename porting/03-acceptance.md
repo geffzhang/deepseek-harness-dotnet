@@ -2028,3 +2028,11 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **形状差**：本仓 `PtcRunResult.Value` 是 `JsonNode?`（不是 `PtcJsonValue`），因此 `Success` 接 `JsonNode?` 并在计量时经 `FromJsonNode` 转成 `PtcJsonValue`；`value !== undefined` 用 `ValuePresent` 表态（§361/C332）。`JsonValue` 底层可能是 `JsonElement`，`FromJsonValue` 必须先用 `TryGetValue<JsonElement>` 再分支，否则 `JsonValue.Create(1)` 会抛"unsupported JSON scalar"。
 - **⚠️ 本片最重要的方法教训：5/7 变异首轮 GREEN 是判据牙齿不足，处置是补强判据而不是删变异。** 首轮 M1（起点字节）、M2（分隔符）、M3（字节累加）、M5（limit 留空间）、M6（截前缀）全绿。逐条分析后补强：T1020 加 17 字节紧预算用例（咬住 M1/M2）；T1021 加"诊断完整保留 + 长串不得整条出现 + 60 预算下精确截到 2 单元＋半字符"（咬住 M5/M6）。补强后 M3 仍绿且确认真无落差（预算计算里 separator 照样扣，只影响累加记账不影响接纳判定）⇒ 删 M3。**只有"分析后确认无观察后果"的才删，不能因为麻烦就删。**
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 382 次整份 **50 工程 7282 通过 / 13 跳过 / 0 失败**（合计 7295），`changed count 1`（只 `Dsh.Tools.Tests` 1020 → 1022），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §533 工作流元数据校验落位（2026-11-21）
+
+- **选片**：第二轮清单第 5 项 `validateMeta`（workflow/workflow-ptc，89 行 spec / 7 判据，实现 82 行），零 I/O 零上下文。本仓零判重（`ValidateMetadata` 是 Boot.AppBoot 的私有方法、校验 loader patch，非同一函数）。
+- **落码**：`src/Dsh.Tools/WorkflowMeta.cs`（`WorkflowMetaValidator.Validate` ＋ `WorkflowError`（新落，10 行）＋ `WorkflowMeta`/`WorkflowPhase` record）；判据 `test/Dsh.Tools.Tests/WorkflowMetaValidatorTests.cs` 7 条（上游全落），变异 6 条 `ALL DISCRIMINATING`。
+- **核心语义**：① 校验的是**调用方给的数据**，不是脚本（模型写的 JS 只在受限 PTC 进程里跑）；② **未知字段按名字拒绝**，不是"接受后忽略"——拼错的 `whenToUse` 被静静忽略会让作者以为它生效；③ **一次抛出列全所有违规**（`"; "` 连接），作者改一次就该看到全部问题；④ 返回值是**规范化副本、绝不别名调用方对象**（判据钉"改输入不影响结果"）。
+- **判据牙齿**：M4（`whenToUse` 类型检查的第一个分支）GREEN 且确认真无落差——第二个 `else if`（`JsonValue` 非字符串）冗余覆盖同一输入，删变异。M1/M4/M5 首版用 `&& false` 撞 CS0162 不可达 ⇒ 改为"不追加违规/返回空列表"的可达变异形式。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 383 次整份 **50 工程 7289 通过 / 13 跳过 / 0 失败**（合计 7302），`changed count 1`（只 `Dsh.Tools.Tests` 1022 → 1029），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
