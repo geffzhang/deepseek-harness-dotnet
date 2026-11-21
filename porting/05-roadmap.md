@@ -53437,3 +53437,19 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 13 组数值 + 6 条不变量 + 4 组不变尺寸 + 5 组降采样尺寸，全部对上。判据最硬也最省事：不需要为它设计紧预算之类的牙齿补强。
 - 变异：M6（fixpoint 分支返 next.NumTokens 而非 result.NumTokens）GREEN —— SameResize 已确保两者全字段相等，真无落差，删。其余 7 条按实测对齐 expected（Math.trunc/放大门槛/常量的连带面比预想广）。
 - 第 385 次：50 工程 7336/13/0（合计 7349），changed count 1（Dsh.Tools.Tests 1043 → 1076，+33）。
+
+## §536 win32 dialog（2026-11-21）
+
+- 第二轮清单第 8 项：win32-dialog-logic（106 行 spec / 5 it / 24 断言全落），7 变异 `ALL DISCRIMINATING`。
+- 核心：CoInit 成功后必须恰好 CoUninit 一次（每条路径含 S_FALSE）、CoInit 失败绝不配对 CoUninit；对话框每路径 release；Alt 合成夹在 onShowing 与 Show 之间；取消映射 null 且不取结果；check 判 `hr < 0`。
+- 形状差：`0x800704c7|0` / `0x80004005|0` 用 `unchecked((int)0x...)`；`(hr>>>0).toString(16)` → `(uint)hr:x`。
+- 教训：整份跑出既有工程 `Dsh.Loader.Tests` 偶发 1 红（单跑/重跑全绿，并发所致非回归）⇒ 验收用重跑日志。
+- §510 盘点口径：host/directory-picker-native 从「未覆盖」变为「已建覆盖（仅 dialog-logic 一片）」。
+
+### §536 当日日记（2026-11-21）
+
+- 第二轮清单第 8 项 win32-dialog-logic（106 行 spec / 5 it / 24 断言）。这片是"纯 sequencing over injectable bindings"的样板：C# 用两个接口（IWin32FolderDialog / IWin32DialogBindings）+ finally 表达，判据用记录调用序列的 List<string> 验证顺序，一次全绿。
+- 一个我特意盯住的判据细节：**CoInit 失败时绝不能配对 CoUninit**。C# 的写法（Check 在 try 之外、CoUninit 在 try/finally）自然满足，但这是上游专门钉的不变量。
+- 形状差：TS 的 `0x800704c7 | 0` 把常量压成有符号数（-2147023673），C# 用 `unchecked((int)0x800704c7)`；`(hr >>> 0).toString(16)` 用 `(uint)hr:x`。
+- **一次 flaky 记录**：第 386 次整份跑出 Dsh.Loader.Tests Failed: 1。单跑 3 次 + 连跑 5 次全绿，重跑整份也全绿 ⇒ 并发所致偶发、非本片回归。验收改用重跑日志（386b）。教训：整份跑出现陌生工程失败时，先单跑确认，不要急着回滚自己的改动。
+- 第 386 次（重跑）：50 工程 7344/13/0（合计 7357），changed count 1（Dsh.Tools.Tests 1076 → 1084，+8）。

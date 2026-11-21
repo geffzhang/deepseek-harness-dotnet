@@ -2054,3 +2054,13 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **复用**：`RequestImageDimensions` 直接调本仓既有的 `RequestImageProjection.LongEdgeDimensions`（`Dsh.Ai`），没有重写长边投影。形状差：上游返回字面量 `{width,height}`，本仓用 `ProjectedDimensions`（值语义 record struct），观察面一致；`Math.round`（.5 向上）在那侧已用 `JsRound` 对齐。
 - **判据牙齿**：M6（fixpoint 分支返回 `next.NumTokens` 而非 `result.NumTokens`）GREEN —— 走到这条分支时两者**必然相等**（`SameResize` 已判全部字段），真无落差，删变异。其余 7 条按实测对齐 expected（`Math.trunc`/放大门槛/常量替换的连带面比预想广）。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 385 次整份 **50 工程 7336 通过 / 13 跳过 / 0 失败**（合计 7349），`changed count 1`（只 `Dsh.Tools.Tests` 1043 → 1076，**+33**），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
+
+## §536 Win32 文件夹选择 sequencing 落位（2026-11-21）
+
+- **选片**：第二轮清单第 8 项 win32-dialog-logic（host/directory-picker-native，106 行 spec / 5 条 it、24 处断言，实现 147 行）。**"纯 sequencing over injectable bindings"的样板**——真实 koffi 绑定只在真 win32 进程加载，这一层只表达调用顺序与清理契约，于是每条结果路径都能在任何平台测。本仓零判重。
+- **落码**：`src/Dsh.Tools/Win32FolderDialog.cs`（`IWin32FolderDialog`/`IWin32DialogBindings` 两个接口 ＋ `RunFolderDialog` ＋ 三个 `FOS_*` 与 `HResultCancelled` 常量）；判据 `test/Dsh.Tools.Tests/Win32FolderDialogTests.cs` 5 条 it（Theory 展开共 8 条，上游全落），变异 7 条 `ALL DISCRIMINATING`。
+- **核心语义**：① **CoInitializeEx 成功后必须恰好 CoUninitialize 一次、每一条路径**（含 `S_FALSE` 重入）；而 **CoInitializeEx 失败时绝不能配对 CoUninitialize**；② 对话框在每条路径上都要 `release`（`finally` 保证）；③ **前台 Alt 合成夹在 `onShowing` 与阻塞的 `Show` 之间**（顺序：DPI → CoInit → CreateDialog → SetOptions → SetTitle → onShowing → PressAlt → Show → ResultPath → Release → CoUninit）；④ `HRESULT_CANCELLED` 映射成 null 且**不取结果**但仍释放与反初始化；⑤ `check` 判 `hr < 0`（`S_FALSE`=0 是成功）。
+- **形状差**：`0x800704c7 | 0` 与 `0x80004005 | 0` 在 TS 里被压成有符号数 ⇒ C# 用 `unchecked((int)0x...)`；错误消息里的 `(hr >>> 0).toString(16)` 用 `(uint)hr:x` 等价表达。
+- **判据牙齿**：M6（`check` 判 `<= 0`）实测连带 4 条——`S_FALSE`=0 也被当失败 ⇒ 按实测补全 expected。
+- **⚠️ 一次 flaky 记录**：第 386 次整份跑出 `Dsh.Loader.Tests Failed: 1`（与本片无关的既有工程）。单跑 3 次 + 连跑 5 次全绿，重跑整份也全绿 ⇒ 并发引发的偶发，非回归。验收改用重跑日志。
+- **验收读数**：Release 冷构建 0 警告 0 错误；整份 **50 工程 7344 通过 / 13 跳过 / 0 失败**（合计 7357），`changed count 1`（只 `Dsh.Tools.Tests` 1076 → 1084，+8），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
