@@ -53309,3 +53309,19 @@ DACL API 可行性**先验证再落**：`FileInfo.GetAccessControl` 在 `IsAotCo
 - 实现：PtcJsonValue 封闭层次 + Undefined sentinel + JsonByteMeter（逐码点计转义字节、码点边界切前缀、迭代栈遍历 JSON 树不爆栈）。判据 8 条全绿。
 - 变异 10→8：M1/M4 门槛 GREEN 真无落差（合法输入不触门槛、循环保护兜住）删；M3/M5 if(false) 撞 CS0162 改 && false；M2/M6/M7/M9 按实测补/收。有两次 expected 字符串顺序写错致 patch 未落（assert 拦住），改 Edit 精确修。
 - 第 377 次：50 工程 7261/13/0（合计 7274），changed count 1（Dsh.Tools.Tests 993 → 1001，通过数破 1000）。Release 冷构建 4:24。
+
+## §528 detached runs（2026-11-21）
+
+- Explore 清单收尾：落 `createDetachedRuns`（hook-protocol，68 行 spec / 5 判据全落），5 条变异 `ALL DISCRIMINATING`。
+- 核心：drain 先取消再等；追踪整条链不只进程；drain 期间迟到链用收集窗口确定性等到；被拒链吸收不炸 drain。
+- 形状差：abort reason 不在 signal 上 ⇒ Reason 单独记、钉等价后果。
+- **异步判据纪律**：初版快照重查方案偶发漏（约 40% 失败），`Task.Yield` 无效；改收集窗口后 25/25 稳定。变异脚本对异步判据三次取交集；窗口外的二次空判定/延迟是真冗余（变异 GREEN），保留但不当判别证据。
+- §510 盘点口径：hook-protocol 已落三块（merge §525、matcher §526、detached §528）。
+
+### §528 当日日记（2026-11-21）
+
+- Explore 清单收尾：createDetachedRuns（68 行 spec / 5 判据）。异步 quiescence 状态机，C# 用 CTS+Task 落。
+- **本片最大的教训**：初版「快照→await→重查是否空」偶发漏迟到链（25 次里约 40% 红）；`Task.Yield` 反而更糟（C# 的 Yield 只重排当前续体）。最终用「drain 期间收集窗口 `_draining`」才确定性通过（25/25，随后 15/15）。
+- 变异脚本改动过程踩了多次坑：M4 想整块替换空分支，反复撞 CS0162（不可达）/CS0219（变量未用）；改成只把 `sawEmpty` 初值 true 最简。最后 M4 仍 GREEN ⇒ 反证「窗口是唯一真保障」，二次空判定/Delay 是防御性冗余，保留但不冒充证据。
+- 异步判据纪律落成：变异脚本对异步判据 **三次取交集**（稳定红才算）；本片已把这个写进 03-acceptance。
+- 第 378 次：50 工程 7266/13/0（合计 7279），changed count 1（Dsh.Tools.Tests 1001 → 1006）。

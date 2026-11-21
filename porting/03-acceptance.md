@@ -1985,3 +1985,12 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 - **核心语义**：① 不物化完整转义文本、逐码点计 JSON 序列化字节、越预算立即停（hostile 1 万引号串不撑内存）；② 转义按 JS `JSON.stringify`：引号/反斜杠/常见控制字符 2 字节、其他控制字符与孤立代理 6 字节、代理对 4 字节、其余 UTF-8；③ 切前缀只在完整码点边界；④ 值是**迭代栈遍历**不是递归（5000 层深嵌套不爆栈）；⑤ `undefined` 失败而非当 null 序列化。
 - **判据牙齿**：M1（`max<2` 门槛）与 M4（truncate 门槛）GREEN 真无落差（合法输入不触门槛 / 循环保护兜住）⇒ 删变异；M3/M5（超预算不返回/不 break）用 `if(false)` 撞 CS0162 ⇒ 改 `&& false` 恒假；M2/M6/M7/M9 按实测补/收。
 - **验收读数**：Release 冷构建 0 警告 0 错误；第 377 次整份 **50 工程 7261 通过 / 13 跳过 / 0 失败**（合计 7274），`changed count 1`（只 `Dsh.Tools.Tests` 993 → 1001），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。`Dsh.Tools.Tests` 通过数破 1000。
+
+## §528 脱离式运行静默追踪落位（2026-11-21）
+
+- **选片**：Explore 清单最后一项 `createDetachedRuns`（hook-protocol，68 行 spec / 5 判据，实现 62 行零 import）。异步 quiescence 状态机，C# 用 `CancellationTokenSource`＋`Task` 自然对应，本仓零判重。
+- **落码**：`src/Dsh.Tools/DetachedRuns.cs`；判据 `test/Dsh.Tools.Tests/DetachedRunsTests.cs` 5 条（上游全落），变异 5 条 `ALL DISCRIMINATING`。
+- **核心语义**：① drain **先取消再等**（abort 让仍在跑的 hook 进程被杀，而不是等它自然超时）；② 追踪的是**整条链**（运行＋后续副作用），不只是进程退出；③ **drain 期间新追踪的链必须被等到**——用收集窗口（`_draining` 集合）保证确定性；④ 被拒的链在结算记账里被吸收，drain 绝不为某条链失败而抛。
+- **形状差**：上游 `abort(new Error('hook bridge disposed'))` 让 `signal.reason` 带原因串；C# `Cancel()` 不能在取消时刻携带 reason ⇒ `Reason` 单独记在追踪器上，判据钉「已取消 + Reason 含该串」的等价后果，不伪造 signal 对象。
+- **⚠️ 本片最重要的教训：异步判据必须连跑多次才可信。** 实现初版只靠「快照→await→重查是否空」，迟到链偶发漏掉（实测 25 次里约 40% 失败）；`Task.Yield` 让它更糟（C# 的 Yield 只重排当前续体，不保证别的续体已跑）。最终改「收集窗口」才确定性通过（25/25）。变异反证：去掉第二次空判定/延迟仍绿 ⇒ 窗口是唯一真保障，那两处按防御性冗余保留、不冒充判别证据。变异脚本对异步判据用**三次取交集**。
+- **验收读数**：Release 冷构建 0 警告 0 错误；第 378 次整份 **50 工程 7266 通过 / 13 跳过 / 0 失败**（合计 7279），`changed count 1`（只 `Dsh.Tools.Tests` 1001 → 1006），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 423 条不变（补覆盖，不填 gap、不新增差异号）。
