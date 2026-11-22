@@ -2895,3 +2895,50 @@ Release 冷构建 0 警告 0 错误（5 分 54 秒）；Debug 构建 0 错误；
 **⚠️ 耗时观察**：`run_tests_exe_196.py` 单跑 **2 分 18 秒**（54 个已编译 exe 直接执行）；
 Release 冷构建 5 分 54 秒；Debug 增量构建 3 分 9 秒。**之前记的"10–14 分钟"是构建与跑测串在
 一条命令里的合计**，不是跑测本身。
+
+## §566 载具第二层：下行写入（`RemoteStreamWriter`，2026-11-22）
+
+把 `IAsyncEnumerable<T>` 翻译成帧序列（上游 `cancellableStream`）。判据 11 条、变异 6 条 `ALL DISCRIMINATING`，**变异只花 24.5 秒**（§565 的提速第一次真正派上用场）。
+
+### 这一层解决什么
+
+异步迭代器的语义比帧丰富：它有"下一次取值"（可挂起）、"提前放弃"（`return`）、"抛错"（区分业务错与取消）三种出口，而帧只有 `next` / `end` / `error`。翻译的关键**不在映射，而在哪一种迭代器出口该落到哪一种帧、以及收尾顺序**。
+
+### 四条纪律
+
+| # | 纪律 | 上游依据 |
+|---|---|---|
+| 1 | **取消要能打断"卡在 `MoveNextAsync`"的流** | 只查 `signal.IsCancellationRequested` 不够——挂住的那次等待永远回不到循环体。上游用 `Promise.race`，本仓用 `Task.WhenAny` |
+| 2 | **取消与业务失败要分开** | `streamAbortFailure`：中止原因本身是失败就原样抛，否则包装成"已取消"。两者对调用方含义完全不同 |
+| 3 | **收尾先关上行、再退方法自己的迭代器** | 上游注释：*"The uplink closes first so a method blocked on `uplink.next()` unwinds before its iterator is asked to return."* |
+| 4 | **正常结束 → `end`；抛错 → `error`** | 两者都是流的终点，区别只在调用方拿到成功还是失败 |
+
+### 两个重载，语义不同
+
+- `WriteAsync`：异常**冒给调用方**（载具可能想自己处理）；
+- `WriteTerminatedAsync`：异常**变成 `error` 帧**——`流的失败是流的内容，不是载具的故障`。上游取后者。
+
+### ⚠️ 三处判据/变异自身的错（都值得记）
+
+**① 判据在循环体里取消 ⇒ 死锁。**
+`CancellationInterruptsAStreamStuckInMoveNext` 最初写成在 `await foreach` 的循环体里 `CancelAsync`。
+但 `Never()` 永不产出 ⇒ **循环体一次都不进** ⇒ 取消永不被调用 ⇒ 整轮挂死。
+改成"从独立的并行路径取消 + 有界等待（`Task.WhenAny(consume, Task.Delay(5000))`）"。
+**教训：测"取消能打断挂起"的判据，取消动作本身不能挂在被取消的那条路径上。**
+
+**② 两个重载各有一份收尾逻辑，判据只覆盖了一个。**
+M5（去掉 `WriteAsync` 的上行关闭）只咬 T1255，漏 T1256——因为 `ClosesTheUplinkEvenWhenTheStreamFails` 走的是 `WriteTerminatedAsync`，它的上行关闭是**另一处代码**。
+补了两条判据（成功/失败各一条，都打 `WriteTerminatedAsync`）+ 加 M7 变异，才覆盖第二个重载。
+**教训：看到"两个方法各有一份同样的代码"，判据就必须各覆盖一份。**
+
+**③ 只换注释的变异是无效变异。**
+M7 第一版锚点取的是那句注释 `// 见 WriteAsync 的同处说明。`，替换成 `// 变异：不关上行`——**行为完全没变**，所以 GREEN。
+白跑一轮才反应过来：变异必须删/改**真正的调用**，不能只动注释。
+这与 §565 那个「`BuildProjectReferences=false` 假绿」是同一族：**动作看着做了，实际没生效。**
+
+### 验收读数
+
+Release 冷构建 0 错误（1 分 39 秒）；Debug 构建 0 错误；
+第 410 次整份 **51 工程 7607 通过 / 13 跳过 / 0 失败**（合计 7620），
+`changed count 1`（`Dsh.Rpc.Tests` 11 → 22，增 11），
+护栏 34/0/0、`slnx` 103、零 unsafe；差异账 426 条不变。
