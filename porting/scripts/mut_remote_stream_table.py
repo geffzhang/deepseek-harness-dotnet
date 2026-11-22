@@ -17,9 +17,14 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mut_support import build_source_only, install_output, locate_output  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
 SOURCES = {"t": REPO / "src/Dsh.Rpc.Contract/RemoteStreamTable.cs"}
 PROJECT = REPO / "test/Dsh.Rpc.Tests/Dsh.Rpc.Tests.csproj"
+SOURCE_PROJECT = REPO / "src/Dsh.Rpc.Contract/Dsh.Rpc.Contract.csproj"
+TEST_OUTPUT = REPO / "test/Dsh.Rpc.Tests/bin/Debug/net11.0"
 EXE = REPO / "test/Dsh.Rpc.Tests/bin/Debug/net11.0/Dsh.Rpc.Tests.exe"
 RAWS = Path(os.environ.get("TEMP", r"C:/Users/geffz/AppData/Local/Temp"))
 
@@ -98,11 +103,19 @@ MUTATIONS = [
 
 
 def build() -> tuple[int, str]:
-    proc = subprocess.run(
-        ["dotnet", "build", str(PROJECT), "--no-restore"], cwd=str(REPO), capture_output=True,
-        text=True, encoding="utf-8", errors="replace",
-    )
-    return proc.returncode, proc.stdout + proc.stderr
+    """只建被变异的 src 工程，再把产物装进测试输出目录。
+
+    ⚠️ 不用 `-p:BuildProjectReferences=false`（那会让测试链接到旧 DLL ⇒ 假绿）。
+    见 `mut_support.py` 顶部那段否决记录。
+    """
+    ok, output = build_source_only(REPO, SOURCE_PROJECT)
+    if not ok:
+        return 1, output
+    try:
+        install_output(locate_output(REPO, SOURCE_PROJECT, "Dsh.Rpc.Contract"), TEST_OUTPUT)
+    except (FileNotFoundError, RuntimeError) as error:
+        return 1, f"{output}\nINSTALL FAILED: {error}"
+    return 0, output
 
 
 def wait_writable(path: Path, attempts: int = 40) -> None:
@@ -120,7 +133,11 @@ def run_all() -> tuple[int, str]:
     try:
         proc = subprocess.run(
             [str(EXE)], cwd=str(REPO), capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=120,
+            # ⚠️ 超时从 120s 收到 20s：正常跑测只要 ~0.7s，而"完成信号不落地"那类变异
+            #    会让 DisposeAsync 永远等下去（实测 M4/M6/M7 各挂 120s×2 = 245s）。
+            #    挂起本身是**有效的判别结果**（进程不返回 ⇒ CRASH），8s 足够区分
+            #    「慢」与「死锁」（正常跑测 0.7s，差一个数量级）。
+            encoding="utf-8", errors="replace", timeout=8,
         )
     except subprocess.TimeoutExpired:
         return -1, "TIMEOUT"
@@ -197,7 +214,10 @@ def main() -> int:
                     rows.append((label, expected, set(), "BUILD-FAIL"))
                     print(f"{label} BUILD-FAIL\n{build_out[-700:]}")
                     continue
-                outs = [run_all() for _ in range(2)]
+                # ⚠️ 首次超时就够了：挂起是确定性的判别结果（死锁不会"下次就好"），
+                #    再等一次只是把 8s 变成 16s。崩溃/超时都不重试。
+                first = run_all()
+                outs = [first] if first[0] in (-1, -2) else [first, run_all()]
                 (RAWS / f"mut564_{label}.log").write_text(outs[0][1], encoding="utf-8")
                 union: set[str] = set()
                 crashed = False
