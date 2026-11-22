@@ -2995,3 +2995,84 @@ Release 冷构建 0 错误；Debug 构建 0 错误；
 第 411 次整份 **51 工程 7619 通过 / 13 跳过 / 0 失败**（合计 7632），
 `changed count 1`（`Dsh.Rpc.Tests` 22 → 34，增 12），
 护栏 34/0/0、`slnx` 103、零 unsafe；差异账 426 条不变。
+
+## §568 压缩 checkpoint 契约 ＋ `StructUnion` 引入（2026-11-22）
+
+两个小包之一（`compaction/brand.ts` 12 行 ＋ `checkpoint.ts` 51 行）。判据 13 条、变异 6 条全判别。同时装上了 `StructUnion 0.7.0`。
+
+### 筛候选的方法改了（§554 的教训生效）
+
+§554 记过：`--small` 清单里 5 个候选 4 个打开才发现不可落，**spec 数与行数不足以筛出"能落的小包"，要看它是否自带纯逻辑内核**。
+
+这次照做。`compaction/index.ts`（195 行）第一行就是
+`import { Context, Service } from '@deepseek-ai/cordis'`，还要 `Session`/`SessionSeq` ⇒ **装配壳，跳过**。
+而 `checkpoint.ts` 自己的注释写着 *"a pure type/value/predicate outlet (no cordis imports, no module augmentation)"* ⇒ 落它。
+
+**同一个包里"判据自立"与"要真宿主"两半的比重，决定了切法。** 这是本轮唯一的方法论收获。
+
+### ⚠️ 一次从 TS 反推 C# 造成的幻影（用户点破的）
+
+我最初按上游的形状写了 `IsCheckpoint`：**先看类型，再看 `Kind` 字符串**，理由是
+"持久化读回来的可能是另一个类型、带同一个 Kind"。还为它写了一条判据
+`CannotRecoverTheIdFromAPersistedLookalike`，钉"能判出是 checkpoint 但取不出 id"。
+
+**那个场景在本仓不存在。** 查证结果：
+`MessageReader.ReadSource` 按 `kind` 分派，认识的 kind 分派成具体类型，
+不认识的落到 `OpaqueMessageSource(SourceKind, RawJson)`——**保留原始 JSON，字段读得出来**。
+本仓只有三种落点，没有"半认识的伪类型"那一格。
+
+用户的话是这件事的根因：
+> C# 这条路和 TS 是反的。TS 从结构出发、名义类型是补丁；C# 从名义出发、结构是补丁。
+> 所以别指望找到 1:1 对等物。
+
+上游 <c>isCompactCheckpointSource</c> 判 `source.kind === 'compact-checkpoint'`——**字符串比较**，
+因为 TS 的类型在运行期被擦除，结构是唯一真相。本仓相反：`CompactCheckpointMessageSource`
+是一个真类型，**类型就是身份**，`Kind` 只是它在线上与持久记录里的名字。
+
+改后的判别是个 `switch`：类型为主、`OpaqueMessageSource` 的 kind 比对为补丁（读侧还没学会这个 kind 的暂存态）。
+`AsCheckpoint` 只做一次 `as`，**不解析、不兜底、不造对象**——正确修法是让 `MessageReader` 认识这个 kind（分派一行）。
+
+这条已写进代码注释与 MEMORY，作为"不能从 TS 形状反推 C#"的具体案例。
+
+### 判据抓到的真 bug：`Equals` 比内部字段
+
+`CompactionId` 的 `Equals` 最初写成 `string.Equals(_value, other._value, Ordinal)`。
+于是 `default(CompactionId)`（`_value` 是 null）与 `new CompactionId("")`（`_value` 是空串）**不相等**——
+而注释写着"空串与默认值是同一件事（都没有 id）"。**注释与实现对不上，判据直接抓住。**
+
+改成比 `Value` 之后一致。这与 `Dsh.Ai.MessageId` 的纪律同源。
+
+### `StructUnion 0.7.0`（用户指定）
+
+**装之前先验了什么**（本仓 AOT + 零 unsafe + 警告即错误三条硬约束，装错代价大）：
+
+1. **它是纯构建期依赖**。README：*"StructUnion is needed only at build time: `[StructUnion]` and
+   `[StructUnionOptions]` are left out of your compiled assembly, and the generated code does not
+   reference `StructUnion.dll`."* ⇒ 不携带运行时契约，不引入 AOT 障碍。
+2. **有 `net11.0` 目标**；生成器在 `analyzers/dotnet/cs/`。
+3. **实测定性**：建一次性工程，把 `IsAotCompatible`、`EnableTrimAnalyzer`、`EnableAotAnalyzer`、
+   `TreatWarningsAsErrors`、`AllowUnsafeBlocks=false` **全部打开**，编译通过、零警告、运行正确
+   （`Match` 分派对、`Marshal.SizeOf<ProbeFrame>()=24`、相等性正确）。
+
+**落法**：版本进 `Directory.Packages.props`（CPM 强制，`--version` 会报 NU1008），
+并且**必须配 `PrivateAssets="all"`**（包自己的文档要求，否则会流到下游工程）。
+
+**必须收窄的一条**：不使用带 `ref struct` 字段的变体——那要 `Unsafe` 支撑，而本仓"零 unsafe"是硬约束。
+
+**⚠️ 尚未装进任何工程。** 装包不等于该用它。`RemoteFrame`（7 个变体）看起来像候选，但
+`UnionShapeTests` 才是判"该不该写成联合"的地方，而 `RemoteFrame` 目前不在它的任何一张表里。
+**这是待决策的设计问题，不该在"装包"这一步顺手决定**，留给下一片单独做。
+
+### 护栏拦了一次（好事）
+
+第 412 次跑出 5 条红，全在 `Dsh.Architecture.Tests`：
+> 护栏看不见这些 src 工程（漏了 ProjectReference？）：Dsh.Compaction
+
+加一条 `ProjectReference` 后恢复。护栏的设计是对的：**新增 src 工程必须被护栏看见**，否则那条工程就落在所有架构规则之外。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；
+第 413 次整份 **52 工程 7632 通过 / 13 跳过 / 0 失败**（合计 7645），
+`changed count 2`（新增 `Dsh.Compaction` 与 `Dsh.Compaction.Tests`，后者 13 条），
+护栏 34/0/0、`slnx` 105、零 unsafe；差异账 426 条不变。

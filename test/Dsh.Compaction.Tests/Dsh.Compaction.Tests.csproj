@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Compaction 的纯契约测试（§568）：事务身份与 checkpoint 来源。
+
+    上游 `compaction/packages/.../checkpoint.ts` 没有独立 spec 文件——那 51 行
+    是被 `index.ts` 的测试覆盖的。本仓把它单独判，理由是那 51 行**不依赖 Context**，
+    而 `index.ts` 的 195 行全依赖。**同一个包里"判据自立"与"要真宿主"两半的比重决定了切法。**
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Compaction.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Compaction\Dsh.Compaction.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -77,6 +77,7 @@
     <ProjectReference Include="..\..\src\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
     <ProjectReference Include="..\..\src\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Acp\Dsh.Acp.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Compaction\Dsh.Compaction.csproj" />
   </ItemGroup>
 
 </Project>

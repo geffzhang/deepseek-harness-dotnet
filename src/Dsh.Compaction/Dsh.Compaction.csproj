@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    压缩（compaction）的**纯契约**部分：事务身份与 checkpoint 来源。
+    上游 `packages/compaction/compaction/src/{brand,checkpoint}.ts`（`brand.ts` 12 行 ＋ `checkpoint.ts` 51 行）。
+
+    只落这两个文件，不落 `index.ts`（195 行）。理由写在 §567 的方法论里：
+    `index.ts` 第一行是 `import { Context, Service } from '@deepseek-ai/cordis'`，
+    还要 `Session`／`SessionSeq`——那是**装配壳**，判据全要一个真的 `Context` 与真会话日志。
+    而 `checkpoint.ts` 的自己的注释就写着 "a pure type/value/predicate outlet
+    (no cordis imports, no module augmentation)"。**同一个包里"判据自立"与"要真宿主"两半的比重，
+    决定了切法。**
+
+    为什么单独开一个工程而不是塞进 `Dsh.Ai`：压缩是 `packages/compaction`，
+    `Dsh.Ai` 是 `packages/llm`。上游把 `MessageSource` 的形状留在 llm，把
+    "谁是压缩 checkpoint"这件事留给 compaction——本仓照这个分界。
+    `Dsh.Ai/StreamChunks.cs:280` 早就在文档里点名了 `Dsh.Compaction` 这个名字。
+
+    依赖方向：只引 `Dsh.Ai`（取 `MessageSource`）。不引 `Dsh.Session`——checkpoint 是
+    **消息来源**的一种，不是会话记录的一种；它出现在会话里，但不认识会话。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Compaction</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+  </ItemGroup>
+
+</Project>

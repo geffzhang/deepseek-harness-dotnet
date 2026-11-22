@@ -54300,3 +54300,25 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
 **载具剩下的都卡在同一件事上**：第 2/6/7/8/9 步要 `Peer` 和 `Context`——那是 Cordis 与连接层的对象，本仓的连接层还不存在。传输适配器（`wireStream` 两方法）也依赖它。
 
 所以下一步要么先把连接层的最小骨架立起来（`Peer` 的身份与生命周期），要么转去做别的。**这已经是设计决策，不是实现细节了。**
+
+## §568 压缩 checkpoint 契约 ＋ `StructUnion`（2026-11-22）
+
+`compaction/{brand,checkpoint}.ts`（12 ＋ 51 行）。判据 13、变异 6 全判别。同时装上 `StructUnion 0.7.0`。
+
+- **筛候选按 §554 的教训**：`index.ts` 首行 `import { Context, Service } from '@deepseek-ai/cordis'` ⇒ 装配壳跳过；
+  `checkpoint.ts` 自注 "a pure type/value/predicate outlet (no cordis imports)" ⇒ 落它。
+- **⚠️ 从 TS 反推 C# 造出的幻影（用户点破）**：我曾按上游写"先看类型、再看 Kind"，理由是"持久记录可能是另一个类型"。
+  查证 `MessageReader.ReadSource` 按 kind 分派、未知落 `OpaqueMessageSource(RawJson)` ⇒ **那个场景根本不存在**。
+  **TS 从结构出发、名义类型是补丁；C# 从名义出发、结构是补丁。不能 1:1 对等映射。**
+- **判据抓到的真 bug**：`Equals` 比内部字段 ⇒ `default` 与 `new("")` 不等，与注释矛盾。
+- **`StructUnion` 装前验了三条**：纯构建期（不产生运行时依赖）／有 `net11.0`／在
+  AOT＋Trim＋警告即错误＋`AllowUnsafeBlocks=false` 全开下实测通过。
+  版本进 CPM，**必须配 `PrivateAssets="all"`**；**不使用 `ref struct` 变体**（要 `Unsafe`，与零 unsafe 冲突）。
+  **⚠️ 尚未装进任何工程**——`RemoteFrame` 该不该用它是个待决策的设计问题，留给下一片。
+- 护栏拦了一次：新增 src 工程必须被护栏看见（加 `ProjectReference`）。
+
+### 下一片：`RemoteFrame` 该不该写成 union
+
+`UnionShapeTests` 已有 16 个"必须是联合"与一批"不许是联合"（后者含 `MessageSource`——插件扩展点）。
+`RemoteFrame` 不在任何一张表里 ⇒ 这是它的决策点，要按三条既有理由逐条判：
+① 是否插件扩展点；② 是否跨 `object?` 边界；③ 是否有共享成员或身份语义。

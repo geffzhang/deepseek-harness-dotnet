@@ -92,6 +92,25 @@
   </ItemGroup>
 
   <!--
+    判别联合的 source generator（§568 引入，用户指定 0.7.0）。
+
+    **为什么它可以进**（与下面"显式不引入"那段的分界）：
+    它是**纯构建期**依赖——README 明写 "StructUnion is needed only at build time:
+    `[StructUnion]` and `[StructUnionOptions]` are left out of your compiled assembly,
+    and the generated code does not reference StructUnion.dll"。
+    所以它不携带运行时契约、不带第二套约定、不引入 AOT 障碍（生成的是普通 struct）。
+    这与 `ZeroAlloc.*` 那类"把一整套运行时生态搬进来"不同。
+
+    **必须配 `PrivateAssets="all"`**——它自己的文档要求的，否则会流到下游工程。
+
+    ⚠️ **不使用带 `ref struct` 字段的变体**：本仓"零 unsafe"是硬约束，
+    而 `Span<T>` 字段的联合要 `Unsafe` 支撑。使用时只用普通 value 变体。
+  -->
+  <ItemGroup Label="代码生成（纯构建期，不产生运行时依赖）">
+    <PackageVersion Include="StructUnion" Version="0.7.0" />
+  </ItemGroup>
+
+  <!--
     显式不引入（各有理由，写入 05-roadmap.md 技术选型表）：
     FluentAssertions / AwesomeAssertions  → 断言风格分裂，只用 xunit 内置断言
     Spectre.Console                        → 机器可读通道必须纯文本（T001/T004）
