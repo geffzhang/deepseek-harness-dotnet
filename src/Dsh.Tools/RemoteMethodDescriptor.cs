@@ -1,0 +1,108 @@
+namespace Dsh.Tools;
+
+/// <summary>
+/// 把一个公开实例方法标记为可经 RPC 表面调用的远端方法（上游 <c>typert/protocol</c> 的
+/// <c>@Remote</c> 装饰器）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>⚠️ 这个标注只是一个标记，不携带调用信息。</b> 上游的 <c>@Remote</c> 往类原型上写一个
+/// 版本化描述符（<c>RemoteMethodDescriptorV1</c>），而真正的调用契约（参数名、codec、
+/// 是否流、上行 codec）由 <c>typert/generator</c> 从 TypeScript AST **编译期生成**。
+/// </para>
+/// <para>
+/// <b>⚠️ 本仓没有生成器（见差异账 <c>C081</c>／<c>N030</c>）。</b> 所以标注只承担"这个方法要
+/// 暴露"这一件事，其余信息必须由调用方在 <see cref="RemoteMethodDescriptor"/> 里**手写**。
+/// 手写必然可能与实现脱节——这正是 <see cref="RemoteDescriptorGuard"/> 存在的理由。
+/// </para>
+/// </remarks>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = true)]
+public sealed class RemoteMethodAttribute : Attribute
+{
+    /// <summary>创建一个远端方法标注。</summary>
+    public RemoteMethodAttribute()
+    {
+    }
+
+    /// <summary>创建一个带显式导出名的远端方法标注。</summary>
+    /// <param name="exportName">线上的方法名；省略时用方法本身的名字。</param>
+    /// <remarks>
+    /// <b>⚠️ 导出名与方法名可以不同。</b> 上游 <c>RemoteMethodMarker.exportName</c> 就是这个意思——
+    /// 实现改名而线上名保持不变，是 API 兼容的常规手段。
+    /// </remarks>
+    public RemoteMethodAttribute(string exportName) => ExportName = exportName;
+
+    /// <summary>线上的方法名；<see langword="null"/> 表示与方法名相同。</summary>
+    public string? ExportName { get; }
+}
+
+/// <summary>
+/// 一个远端方法的**调用契约**（上游 <c>typert/protocol</c> 的 <c>InvocationDescriptor</c> 的本仓投影）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>⚠️ 与上游的结构性差异（<c>N030</c>）：这个对象是**手写**的，不是生成的。</b>
+/// 上游 15 个字段里的三个在运行期被类型擦除（参数名、<c>acceptsUndefined</c>、
+/// 上行 codec 的 <c>In</c> 类型参数），只能用编译期生成器拿；本仓拿不到，于是退化为手写。
+/// </para>
+/// <para>
+/// <b>⚠️ 少了三个字段，如实记账：</b>
+/// ① 无 <c>acceptsUndefined</c>（复用 <c>C004</c> 的 <c>Optional&lt;T&gt;</c> 语义）；
+/// ② 无 <c>strict</c> codec 的 <c>encode/decode</c> 钩子（二进制附件通道见 <c>N029</c>）；
+/// ③ 无 <c>sourceLocation</c>（手写没有源码位置可记）。
+/// </para>
+/// </remarks>
+public sealed record RemoteMethodDescriptor
+{
+    /// <summary>承载这个方法的服务键（上游 <c>service</c>）。</summary>
+    public required string Service { get; init; }
+
+    /// <summary>线上命名空间；省略时等于 <see cref="Service"/>（上游 <c>namespace</c>）。</summary>
+    public string? Namespace { get; init; }
+
+    /// <summary>公开实例方法名（上游 <c>method</c>）。</summary>
+    public required string Method { get; init; }
+
+    /// <summary>导出名与实现名不同时的实现成员（上游 <c>implementation</c>）。</summary>
+    public string? Implementation { get; init; }
+
+    /// <summary>
+    /// 是否流方法（上游 <c>mode?: 'stream'</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 这是"一元还是流"的**唯一**判决依据</b>——上游用
+    /// <c>descriptor.mode !== undefined</c> 在两处互斥诊断，不看端点名、不看调用哪个方法。
+    /// </remarks>
+    public bool IsStream { get; init; }
+
+    /// <summary>有序的业务参数（上游 <c>parameters</c>）。</summary>
+    public IReadOnlyList<RemoteParameterDescriptor> Parameters { get; init; } = [];
+
+    /// <summary>
+    /// 传输取消信号是否占用一个方法参数位（上游 <c>cancellation?: { parameter: 'signal' }</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 上游的原则：取消信号进参数列表，但不进线上 args。</b> 同一原则也适用于上行——
+    /// 方法通过 <c>RemoteInvocation.uplink()</c> 读上行项，所以没有任何上行项进入参数列表。
+    /// </remarks>
+    public bool HasCancellationParameter { get; init; }
+}
+
+/// <summary>
+/// 一个业务参数的契约（上游 <c>InvocationParameterDescriptor</c> 的本仓投影）。
+/// </summary>
+/// <remarks>
+/// <b>⚠️ <see cref="Name"/> 是**方法参数的源码名**，<see cref="Wire"/> 是线上字段名。</b>
+/// 两者默认相同，但可以不同——上游的默认规则是 <c>wire ?? name</c>。
+/// </remarks>
+public sealed record RemoteParameterDescriptor
+{
+    /// <summary>源码层参数名（上游 <c>name</c>）。</summary>
+    public required string Name { get; init; }
+
+    /// <summary>线上 <c>args</c> 对象里的键（上游 <c>wire</c>）；省略时等于 <see cref="Name"/>。</summary>
+    public string? Wire { get; init; }
+
+    /// <summary>线上字段名（已应用 <c>wire ?? name</c> 的默认规则）。</summary>
+    public string WireName => Wire ?? Name;
+}

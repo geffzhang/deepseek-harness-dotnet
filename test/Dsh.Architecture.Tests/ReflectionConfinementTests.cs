@@ -25,11 +25,31 @@ public sealed class ReflectionConfinementTests
 {
     /// <summary>今天真正带反射的程序集。</summary>
     /// <remarks>
-    /// 只有 <c>Dsh.Ai</c>：<c>Attribution.cs</c> 用 <c>assembly.GetCustomAttribute&lt;…&gt;()</c>
+    /// <para>
+    /// <c>Dsh.Ai</c>：<c>Attribution.cs</c> 用 <c>assembly.GetCustomAttribute&lt;…&gt;()</c>
     /// 读自己的程序集版本。它是一次反射，理由独立（上游读 <c>package.json</c>），所以进允许列表；
     /// 但它不能靠"落在 <c>Dsh.Boot</c> 前缀里"混进去——那是另一件事。
+    /// </para>
+    /// <para>
+    /// <c>Dsh.Tools</c>（<b>§562 显式决策，2026-11-22</b>）：<c>RemoteDescriptorGuard</c> 用
+    /// <c>Type.GetMethod</c>／<c>GetMethods</c>／<c>GetCustomAttribute</c> 校验手写的
+    /// <c>RemoteMethodDescriptor</c> 与真实方法实现是否一致。**这次反射是不可替代的**——
+    /// 差异账 <c>N030</c> 的整条论证依赖"运行期能看见方法参数列表"这件事，
+    /// 而参数名在运行期只存在于元数据里，没有非反射的读法。
+    /// </para>
+    /// <para>
+    /// <b>为什么不是把规则放宽，而是加进名单：</b>允许列表里本来就有 <c>Dsh.Tools</c>
+    /// （它是工具运行时的宿主，反射是它的合理能力之一）；这次变动的是"今日实际使用者"，
+    /// 而那一条断言的存在意义正是**逼出一次显式决定**。决定已做出并记录于此，
+    /// 不是为了让红线变绿。
+    /// </para>
+    /// <para>
+    /// <b>代价（如实记）：</b><c>Dsh.Tools</c> 现在带反射，AOT 车道因此多一处
+    /// <c>DynamicallyAccessedMembers</c> 标注要求——已在 <c>RemoteDescriptorGuard</c> 的参数上标好，
+    /// 且构建在 <c>aot</c> 车道跑过（IL2070 是这次构建第一次报出来的，正是它逼我们补的标注）。
+    /// </para>
     /// </remarks>
-    private static readonly string[] ReflectiveAssembliesToday = ["Dsh.Ai"];
+    private static readonly string[] ReflectiveAssembliesToday = ["Dsh.Ai", "Dsh.Tools"];
 
     private static FileStream Open(string assemblyName) =>
         File.OpenRead(Path.Combine(AppContext.BaseDirectory, assemblyName + ".dll"));

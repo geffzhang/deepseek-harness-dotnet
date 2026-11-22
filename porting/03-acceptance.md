@@ -2699,3 +2699,64 @@ M6 第一次跑出来是 GREEN，我以为是判据不够。查下去发现是**
 ### 验收读数
 
 Release 冷构建 0 警告 0 错误；第 405 次整份 **50 工程 7565 通过 / 13 跳过 / 0 失败**（合计 7578），`changed count 1`（`Dsh.Tools.Tests` 1289 → 1303，增 14），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
+
+## §562 descriptor 一致性守卫（`N030` 的落地件，2026-11-22）
+
+按 §561 的建议，先落**唯一不依赖载具**的部件：手写的 `RemoteMethodDescriptor` 与真实方法实现的一致性守卫。判据 13 条、变异 6 条 `ALL DISCRIMINATING`。
+
+### 为什么先做这个
+
+`N030` 的论证是"手写 descriptor 必然与实现脱节"。这条风险一旦发生，后果**很隐蔽**：线上调用少传一个参数，运行期才炸，且炸在调用方。守卫是 descriptor 这条路的前置保险——**先有守卫，再写 descriptor，才不会边写边脱节。**
+
+### 契约与守卫
+
+- `RemoteMethodAttribute`：标记"这个方法要暴露"（上游 `@Remote`）。
+- `RemoteMethodDescriptor`：手写的调用契约（上游 `InvocationDescriptor` 的本仓投影）。
+  **没有 `acceptsUndefined`**（复用 `C004` 的 `Optional<T>`）、**没有 `strict` codec 钩子**（`N029`）、**没有 `sourceLocation`**。
+- `RemoteDescriptorGuard.Check`：单条校验（方法存在 → 参数个数 → 参数名 → 取消位名）。
+- `RemoteDescriptorGuard.CheckType`：**双向扫描** + 逐条 Check。
+
+### 校验顺序有意
+
+方法都找不到时逐参数比对毫无意义。**先找方法，找不到就返回**——否则报一堆"第 3 个参数对不上"会把真正的原因（方法名写错）埋在噪音里。同理，个数对不上就直接返回，不再逐参数比：后面的错位全是这一个原因派生的。
+
+### 双向扫描的两个方向都会出错
+
+| 方向 | 后果 | 隐蔽程度 |
+|---|---|---|
+| 标了标注但没描述符 | 方法声称要暴露，线上却不可达，而开发者**以为可达** | **最隐蔽** |
+| 有描述符但没标注 | 契约指向一个没被声明为远端的方法（改名后常见） | 中 |
+
+### ⚠️ 两处真实约束（都是构建第一次报出来的）
+
+1. **AOT 车道**：`Type.GetMethod`／`GetMethods` 要求被检类型标注 `DynamicallyAccessedMembers(PublicMethods)`，否则 **IL2070**。这是 `C022` 的纪律在起作用，不是障碍——调用点本就持有具体类型，标注只是把意图显式化。
+2. **异步迭代器的取消位**：样例服务里的 `IAsyncEnumerable` 方法必须给 `CancellationToken` 参数加 `[EnumeratorCancellation]`，否则 **CS8425**（本仓警告即错误）。
+
+### ⚠️ 护栏拦了一次，这是它该做的
+
+`ReflectionConfinementTests.OnlyTheAllowedSourceAssembliesUseReflection` 红了：
+> 今天真正带反射的程序集是 `[Dsh.Ai, Dsh.Tools]`，钉的是 `[Dsh.Ai]` —— 变了就要显式决定。
+
+这不是拦错，是**逼出一次决定**。做了显式决策并把理由写进 `ReflectiveAssembliesToday` 的注释：
+
+- **允许列表本来就有 `Dsh.Tools`**（它是工具运行时宿主），变的是"今日实际使用者"；
+- 这次反射**不可替代**：`N030` 的整条论证依赖"运行期能看见方法参数列表"，而参数名在运行期只存在于元数据里；
+- **代价如实记**：`Dsh.Tools` 现在带反射，AOT 车道多一处标注要求（已补）。
+
+### ⚠️ 判据自身的一个缺口（写变异时暴露的）
+
+首轮变异里 **M3（去掉末尾取消参数名检查）是 GREEN**。查下去发现 `AccountsForTheCancellationParameterSlot` 只判"取消位是否计入个数"，**不判那个参数叫什么**——也就是代码里有一道没有判据覆盖的检查。
+
+处理方式是**补判据**（`ReportsAMisnamedTrailingCancellationParameter`），不是记"预期不咬"。补完之后 M3 红了、13 条判据无死角。
+
+同一轮里 `ReportsADescriptorForAnUnmarkedMethod` 也暴露了同类问题：它只断言 `DoesNotContain`，**没有真正钉住反向扫描**。补了两条（`ReportsADescriptorWhoseMethodIsNotMarked`、`ReportsADescriptorForAMethodThatExistsButIsUnmarked`）之后 M6 才咬。
+
+**⇒ 教训：判据写"某件事不该报"是不足以覆盖那条逻辑的，必须有一条"该报的时候真的报了"。**
+
+### 残余风险（如实登记）
+
+守卫**判不出类型与 codec 是否匹配**。判据里专门有一条 `CannotDetectATypeCodecMismatch` 把这件事钉成"已知边界"，防止后来的人误以为"守卫绿了就等于契约对了"。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 407 次整份 **50 工程 7578 通过 / 13 跳过 / 0 失败**（合计 7591），`changed count 2`（`Dsh.Tools.Tests` 1303 → 1316，增 13；`Dsh.Architecture.Tests` 读数不变但决策已记录），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 426 条不变。
