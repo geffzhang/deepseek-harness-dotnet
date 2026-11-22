@@ -53970,3 +53970,37 @@ Europe/London  -> ERR TimeZoneNotFoundException
 还有一处辨析我写进了注释：上游 `catch` 的是 `MISSING_CREDENTIAL`，而断言抛的是 `INVALID_CREDENTIAL`，两者不同分支。多写一个 catch 会把"坏"也吞掉——这是那种"看着更稳妥、实际更糟"的写法。
 
 第 403 次：50 工程 7530/13/0（合计 7543），changed count 1（Dsh.Tools.Tests 1261 → 1268，+7）。
+
+## §555 SPA 静态服务的路由判定（2026-11-22）
+
+`host/frontend-static` 的 `serveStatic` 纯逻辑核 → `StaticRouteResolution`。判据 21（**全自建**，上游只有一条 e2e）、变异 6 全判别。
+
+- 判定顺序是判据：方法（403/405 之别）→ 穿越 → 分派 → MIME。
+- **真实 C# 与 Node 差异**：`Path.Combine(root, "/app.js")` 返回 `/app.js`（丢弃第一段），Node `join` 拼成 `root/app.js` ⇒ 必须先 `TrimStart('/', '\\')`，否则每条正常请求都 403。首轮 21 条里 8 条红全因此。
+- 穿越拼后缀必须用平台分隔符（M3 实测：换成 `'/'` 后 5 条同时红＝整个前端 403）。
+- 404 只认 `FileNotFoundException`/`DirectoryNotFoundException`；`UnauthorizedAccessException` 必须上抛。
+- 首版 `IsStaticMiss` 写成 `UnauthorizedAccessException and not FileNotFoundException`（恒真）——写判据时才发现。
+
+### 盘点脚本升级
+
+`survey_coverage.py` 加了装配壳检测（读首 40 行看 `static inject`/`apply()`/`export default class`/`export {}`/`registerProvider(`）：67 个小包滤掉 9 个壳，候选降到 58。
+
+### §555 当日日记（2026-11-22）
+
+上轮我说"给盘点脚本加装配壳检测"，这轮先做了这件事：读实现首 40 行，命中 `static inject`／`apply()`／`export default class`／`export {}`／`registerProvider(` 任一即判为壳。67 个小包滤掉 9 个，候选降到 58。
+
+**然后从剩下的候选里挑到了 `host/frontend-static`，这是这几轮里质量最高的一片**——21 条判据、6 条变异全判别，而且抓出了一个真实的跨语言 bug。
+
+**那个 bug 值得细说**。上游是 `join(distRoot, pathname)`，Node 里 `join(root, '/app.js')` 拼成 `root/app.js`。我照直觉写成 `Path.Combine(root, pathname)`——C# 里它**返回 `/app.js`**，因为带前导分隔符的第二段被当成绝对路径、第一段直接丢弃。
+
+后果不是一个小偏差：**每一条正常请求都被判成"落在 root 之外"，整个前端 403**。首轮 21 条判据里有 8 条红，全因这一处。
+
+这类差异靠读代码看不出来（两边都是"拼路径"，语义看着一样），只能靠判据。而且它正好印证了方法论里那条：**位置也是判据**——`/app.js` 这种带前导斜杠的真实请求路径，就是最容易漏测的那一格。
+
+**另一处是上游注释里点名的 Windows 坑**：穿越判定拼后缀必须用平台分隔符。M3 变异把它换成 `'/'`，5 条判据同时红——真实后果就是"整个前端 403"。
+
+**还有一处是我自己的逻辑错**：`IsStaticMiss` 第一版写成 `error is UnauthorizedAccessException and not FileNotFoundException`。这个表达式**恒为 true**（两个类型不重叠，`and not` 永远成立），所以权限错误会被当成 404。而我注释里写的恰恰是"权限错误必须上抛"——代码与注释矛盾，光看代码看不出来，是写判据时才发现的。
+
+第 404 次：50 工程 7551/13/0（合计 7564），changed count 1（Dsh.Tools.Tests 1268 → 1289，+21）。
+
+**这轮的性价比终于回来了**：21 条判据，比 §554 的 7 条多三倍，而时间差不多。差别在于选片——`frontend-static` 有纯逻辑内核（虽然判据绑在 e2e 上，但逻辑本身可独立测），而 §554 挑的那几个都是装配壳。**壳检测器确实有用。**

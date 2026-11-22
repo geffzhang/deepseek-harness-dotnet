@@ -88,6 +88,57 @@ def source_lines(repo: Path, key: str) -> int:
     return total
 
 
+
+# 装配壳的特征：只做"把配置注册进某个 registry"，自身没有可独立判定的算法。
+# 判据（正则，命中任一即视为装配壳）：
+#   - `static inject = [...]`：声明依赖，典型的插件形态
+#   - `export function apply(` / `export default class ... {`：cordis 插件入口
+#   - `export {}`（空模块）：没有运行时接口
+#   - `registerProvider(` / `registerConfigurableProviders(`：注册即全部行为
+SHELL_PATTERNS = [
+    re.compile(r"static\s+inject\s*="),
+    re.compile(r"export\s+function\s+apply\s*\("),
+    re.compile(r"export\s+default\s+class\s+\w+"),
+    re.compile(r"^export\s*\{\s*\}$", re.M),
+    re.compile(r"\.register(Provider|ConfigurableProviders)\s*\("),
+]
+
+
+def looks_like_shell(repo: Path, key: str) -> bool:
+    """这个包是不是"装配壳"（只有注册、没有可独立判定的内核）。"""
+    root = repo / "packages" / key
+    if not root.is_dir():
+        return False
+    skip = {"node_modules", "fixtures", "dist", "build", "obj", "bin", ".pnpm"}
+    sources: list[Path] = []
+    stack = [root / "src"]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = list(os.scandir(current))
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name not in skip:
+                    stack.append(Path(entry.path))
+                continue
+            if entry.name.endswith(".ts") and not entry.name.endswith((".spec.ts", ".test.ts", ".e2e.ts")):
+                sources.append(Path(entry.path))
+    if not sources:
+        return False
+    # 只看首 40 行：装配壳的标志都在文件开头，往深了看会误判"内部有个 helper 的纯函数包"。
+    for source in sources:
+        try:
+            head = source.read_text(encoding="utf-8", errors="replace").splitlines()[:40]
+        except OSError:
+            continue
+        text = "\n".join(head)
+        if any(pattern.search(text) for pattern in SHELL_PATTERNS):
+            return True
+    return False
+
+
 def touched_subpackages(port: Path) -> set[str]:
     """从账本里抽出被提到过的 `父/子` 包名。"""
     roadmap = port / "porting" / "05-roadmap.md"
@@ -131,13 +182,18 @@ def main() -> int:
         print(f"{'包':<34}{'spec':>5}{'实现行':>8}")
         print("-" * 49)
         small = []
+        shells = 0
         for name, spec_n in pending:
             lines = source_lines(repo, name)
-            if lines <= 600:
-                small.append((name, spec_n, lines))
+            if lines > 600:
+                continue
+            if looks_like_shell(repo, name):
+                shells += 1
+                continue
+            small.append((name, spec_n, lines))
         for name, spec_n, lines in sorted(small, key=lambda item: item[2]):
             print(f"{name:<34}{spec_n:>5}{lines:>8}")
-        print(f"\n小包候选：{len(small)} 个")
+        print(f"\n小包候选（已滤掉装配壳）：{len(small)} 个，另滤掉 {shells} 个壳")
 
     print(f"\n未落（粗判）：{len(pending)} 包 / {sum(n for _, n in pending)} spec")
     print(f"已碰（粗判）：{len(done)} 包 / {sum(n for _, n in done)} spec")

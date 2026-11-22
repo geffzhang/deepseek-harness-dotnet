@@ -2624,3 +2624,40 @@ Release 冷构建 0 警告 0 错误；第 402 次整份 **50 工程 7523 通过 
 ### 验收读数
 
 Release 冷构建 0 警告 0 错误；第 403 次整份 **50 工程 7530 通过 / 13 跳过 / 0 失败**（合计 7543），`changed count 1`（`Dsh.Tools.Tests` 1261 → 1268，增 7），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
+
+## §555 SPA 静态服务的路由判定落位（2026-11-22）
+
+`host/frontend-static` 的 `serveStatic` 里**不碰 HTTP 对象**的那半，落成 `StaticRouteResolution`。判据 21 条（**全部自建**——上游只有一条 e2e）、变异 6 条 `ALL DISCRIMINATING`。
+
+### 为什么值得单独落
+
+上游那一条判据是真起 HTTP server 的 e2e（`timeout: 60_000`）。但这段逻辑是**安全边界**：判错的后果是"能读到 dist 之外的任意文件"。不测等于没写。
+
+### 判定顺序本身就是判据
+
+方法 → 穿越 → 分派 → MIME。顺序不能换：
+
+- **方法在前**：`POST /../../etc/passwd` 得到 **405 而不是 403**。两者都挡住，但 405 准确表达"这个座位只读"；顺序反了会让调用方以为"路径有问题"而跑去改路径，实际是方法不对。
+- **穿越在分派之前**：先确认目标落在 root 内，再决定它是 index 还是静态文件。
+
+### ⚠️ 一处真实的 C# 与 Node 差异（判据抓出来的）
+
+`Path.Combine(root, "/app.js")` 在 C# 里**返回 `/app.js`**——它把带前导分隔符的第二段当绝对路径、直接丢弃第一段。而 Node 的 `join(root, '/app.js')` 拼成 `root/app.js`。
+
+后果：不做处理的话，**每一条正常请求都会被判成"落在 root 之外"**（403）。修法是先 `TrimStart('/', '\\')` 再拼。这是探针式判据的价值——首轮 21 条里有 8 条红，全因这一处。
+
+### ⚠️ 另一处上游点名的 Windows 坑
+
+穿越判定拼后缀必须用**平台分隔符**：`resolve()` 在 Windows 上产出反斜杠路径，用 `'/'` 拼后缀会把每一条合法子路径都判成穿越。本仓用 `Path.DirectorySeparatorChar` 表达同一件事。M3 变异实测：换成 `'/'` 之后 5 条判据同时红——真实后果就是"整个前端 403"。
+
+### 404 只认"不存在/不是文件"那一族
+
+权限（`UnauthorizedAccessException`）与磁盘 I/O 失败必须**往上抛**。把 `EACCES` 糊成 404 会让"配置错了"看起来像"文件没了"，排查方向完全错。这条我第一版写成了 `UnauthorizedAccessException and not FileNotFoundException`——**恒为 true 的逻辑错**，光看代码看不出来，是写判据时才发现的。
+
+### 盘点脚本升级
+
+本片开头先给 `survey_coverage.py` 加了**装配壳检测**：读实现文件首 40 行，命中 `static inject`／`export function apply(`／`export default class`／`export {}`／`registerProvider(` 任一即判为壳。结果：67 个小包里滤掉 9 个壳，候选降到 58 个。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 404 次整份 **50 工程 7551 通过 / 13 跳过 / 0 失败**（合计 7564），`changed count 1`（`Dsh.Tools.Tests` 1268 → 1289，增 21），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
