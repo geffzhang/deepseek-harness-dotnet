@@ -42,6 +42,7 @@
     <ProjectReference Include="..\..\src\Dsh.Scope\Dsh.Scope.csproj" />
     <ProjectReference Include="..\..\src\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Tools\Dsh.Tools.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.HomePaths\Dsh.HomePaths.csproj" />
   </ItemGroup>
 
 </Project>

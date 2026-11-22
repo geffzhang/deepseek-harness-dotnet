@@ -53899,3 +53899,38 @@ Europe/London  -> ERR TimeZoneNotFoundException
 第 401 次：50 工程 7512/13/0（合计 7525），changed count 1（Dsh.Tools.Tests 1245 → 1250，+5）。
 
 **下一步该继续这种打法**：从 77 个小包候选里挑，一片一个，确定性收尾。候选里 `identity/anonymous-user-id`（100 行）、`skill/skill-office`（95 行）、`ssh/fs-ssh`（107 行）都不错。
+
+## §553 两个小包（2026-11-22）
+
+按 §552 打法一轮两个：`identity/anonymous-user-id`（100 行 / 9 it）＋ `util/lazy-require`（24 行 / 2 it）。判据 11、变异 7 全判别。
+
+- **匿名 id 必须随机、不能推导**：接缝是注入 UUID 生成器。作用域是 harness home（非机器）；持久化 best-effort（只读 home 仍返回可用 id）；排他创建 `wx` 裁决并发首启，输者重读赢家。
+- **判据自纠**：`AdoptsAConcurrentWinner` 最初一上来就摆好赢家文件，导致 `ReadPersisted` 提前成功、走不到"排他失败→重读"路径（M4 不咬）。改成"铸 id 那一刻写赢家文件"才复现真实窗口。
+- **懒加载是 `Lazy<T>` 的反面**：失败不缓存。`Lazy<T>` 默认缓存异常，那会让用户装上依赖后必须重启进程（丢掉会话）。
+- M1 同族不咬：memo 键相同也不影响"不同 home 不同 id"，因为文件路径本身不同。
+
+**新增引用**：`Dsh.Tools` → `Dsh.HomePaths`；测试工程直接引用（否则运行期缺程序集）。
+
+### 下一片
+
+继续 `survey_coverage.py --small`：`skill/skill-office`（95 行 / 2 spec）、`ssh/fs-ssh`（107 行 / 1 spec）在候选里。
+
+### §553 当日日记（2026-11-22）
+
+上一轮我说"一轮做 2–3 个小包"，这轮做了两个：匿名用户 id（100 行 / 9 条判据）和惰性加载（24 行 / 2 条）。
+
+**匿名 id 这片最值得记的不是实现，是那条约束**：上游明确写 "never derived from the hostname, network address, git remote, or any other identifying source"。任何"用机器信息哈希出来"的写法都会把匿名 id 变成**可关联的指纹**——那正好是它要避免的事。所以我把它做成注入 UUID 生成器的接缝，而不是内部算。
+
+三条语义都是"看起来能简化、但简化了会错"的：作用域是 harness home 而非机器（共用 `$DSH_HOME` 的进程必须报同一个 id）；持久化 best-effort（只读 home 也要返回可用 id，否则遥测被磁盘权限阻塞）；排他创建 `wx` 是并发首启的裁决方式（输的那个重读赢家）。
+
+**一处判据我自己写错，而且错得很典型**：`AdoptsAConcurrentWinner` 我第一版**一上来就把赢家的文件摆好**。看着挺合理——"模拟赢家已经写下"。但那样 `ReadPersisted` 在进入创建分支**之前**就成功了，判据根本走不到"排他失败 → 重读"那条路径。M4 变异实测不咬，我才发现。
+
+改成"在铸 id 的那一刻把赢家文件写好"（用注入的生成器做这件事）才复现上游说的 "exclusive create loses to an id written after the initial read"。
+
+**教训**：测并发窗口的判据，必须让**前一次读**发生在窗口之前。如果一上来就把终态摆好，被测的那条路径根本没被走到——而这种"判据没走到目标路径"的失败，表现是**变异不咬**，不是判据变红。比红更难发现。
+
+惰性加载那片很短，但那条差别很实：.NET 的 `Lazy<T>` 默认**缓存异常**，而这个工具要的是**失败不缓存**。原因是它服务于可选依赖——失败若被缓存，用户装上依赖后必须重启进程，而重启会丢掉当前会话。
+
+第 402 次：50 工程 7523/13/0（合计 7536），changed count 1（Dsh.Tools.Tests 1250 → 1261，+11）。
+
+**两片合计只用了三分之一的时间**，其余是 Release 冷构建 + 全仓验证的固定开销（约 10 分钟）。所以下一轮可以再推 2–3 个。
