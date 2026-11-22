@@ -82,6 +82,18 @@ public sealed class UnionShapeTests
     /// ③ <b>有共享成员或身份语义</b>——<c>RetryOutcome</c> 的单例是为了 <c>Assert.Same</c> 与引用比较；
     /// <c>ResolvedRetryPolicy</c>／<c>RetryPolicyConfig</c>／<c>LlmRetryEventData</c> 是带共享字段的载体；
     /// <c>SessionEvent</c>／<c>SessionJsonValue</c> 是落盘载体。
+    /// <para>
+    /// <b><c>Dsh.Rpc.RemoteFrame</c> 属于第 ③ 条（§569 判定）：七个事例全部共享
+    /// <c>StreamId</c>，而联合的事例是封闭集、不带共享基类成员。</b> 它的形态与
+    /// <c>StreamChunk</c> 同族——都是"流上的一帧"，每帧都必须回答"我属于哪条流"。
+    /// 改成联合只有两个代价可选：每个事例重复声明 <c>StreamId</c>（七个字段，改一处要改七处），
+    /// 或在外层包一个 <c>(StreamId, 联合)</c> 记录（于是"取流 id"从属性读变成两跳）。
+    /// <b>两条都不如现状。</b>
+    /// 另一层理由：本仓 <c>src</c> 里没有一分派这七支的地方（只有测试在用 <c>is</c>／<c>OfType</c>），
+    /// 而联合的全部价值是穷尽性检查——<b>分派点为零时，这个价值也为零</b>。
+    /// <b>实测证据（§569）</b>：把它临时改成 <c>union</c> 并尝试编译，<c>Dsh.Rpc.Contract</c> 报 <b>16 个 CS 错误</b>——union 的事例不能携带共享基类成员，所以那七个事例连 <c>StreamId</c> 都拿不到。
+    /// 这条不是"风格偏好"，是**语言层面不可行**。
+    /// </para>
     /// </remarks>
     private static readonly string[] MustNotBeUnions =
     [
@@ -101,6 +113,7 @@ public sealed class UnionShapeTests
         "Dsh.Session.TurnEndReason",
         "Dsh.Session.AgentCancelCause",
         "Dsh.Session.Projection.ProjectionUnit",
+        "Dsh.Rpc.RemoteFrame",
     ];
 
     /// <summary>该是联合的都已经是，而且不多不少。</summary>
