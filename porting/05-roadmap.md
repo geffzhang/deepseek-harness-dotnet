@@ -53734,3 +53734,32 @@ terminal 剩两块：`terminal.ts` 的输入泵（§547）、`index.ts`（353 �
 第 396 次：50 工程 7458/13/0（合计 7471），changed count 1（Dsh.Tools.Tests 1186 → 1196，+10）。
 
 `terminal.ts` 至此收全。只剩 `index.ts`（353 行 / controller 46 it）——控制器装配。
+
+## §548 终端配置 schema（2026-11-21）
+
+`index.ts` 第一块：`TerminalController.Config` 的 schema 与解析 → `TerminalConfigSchema` ＋ `TerminalConfig`。判据 9 用例、变异 7 条全判别。
+
+- 选片理由：`index.ts` 依赖 Context/Agent/sandboxPolicy/workingDirectory/RPC，**Config 解析只依赖 schema**，可干净独立落，且补上 §545 跳过的那条判据。
+- 判决核心：三个时长的 min 不一致——`unattendedTimeoutMs` 是 **0**（禁用回收），另外两个是 **1**（0 间隔=忙等）。上界照抄 `MAX_SAFE_INTEGER`。
+- M6 预期不咬（`shell.args` 的缺省在 schema 与读取回退里各写一遍）。
+- 新增 `Dsh.Tools` → `Dsh.Schema` 引用（L5→L2，护栏通过）。
+
+### index.ts 剩余（下一片评估）
+
+`TerminalController` 主体 46 it 依赖：`Context`/`Agent`（已有等价）、`sandboxPolicy`/`workingDirectory`（部分有）、**`TypertRemoteService`/`RemoteStream`（本仓无 RPC 框架）**。按 `LlmRuntime` 的先例（`C082`），落地方式是"方法一个不少、去掉 RPC 暴露层"。剩余：`environment`/`shells`/`list`/`create`/`retain`/`attach`/`rename`/`close` ＋ 会话限额与清理。
+
+### §548 当日记（2026-11-21）
+
+`index.ts` 是 terminal 类目最后一块，353 行 / 46 it，依赖 Context、Agent、sandboxPolicy、workingDirectory、zod schema 和 RPC 表面。全量一次落不现实，所以我先做了减法：**Config 解析只依赖 schema，不碰任何宿主服务**，是最干净的一刀，而且它正好补上 §545 我跳过的那条判据（当时判断"属 index.ts，不在这片范围"）。
+
+**判决核心是三个时长字段的 min 不一致**：`unattendedTimeoutMs` 允许 0（禁用回收），另外两个必须 ≥1（0 间隔=忙等）。这个不对称很容易被"顺手统一"掉——统一之后要么禁用回收没法配，要么忙等成了合法值。判据把它单独钉住。
+
+另一个细节：上界是 `Number.MAX_SAFE_INTEGER` 而不是 `long.MaxValue`。本仓实际用 `int` 存，更小的界同样有效，但**字面量必须照抄**——否则"恰好等于"和"大 1"之间就没有分界了。判据正是用 `+1` 打红。
+
+**M6 的"预期不咬"值得一提**：去掉 schema 里 `shell.args` 的 `.Default([])` 不红，因为 `ReadStrings` 自己也有一层回退。同一规则写了两遍——这是刻意的（删任一处都要有判据能打红），所以单改一处不构成可观测差异。按 §542 的口径记「expected 为空集 ⇒ 预期不咬」，不硬凑。
+
+顺带新增了 `Dsh.Tools`(L5) → `Dsh.Schema`(L2) 的引用，向下依赖，护栏 34/0/0 通过。
+
+第 397 次：50 工程 7467/13/0（合计 7480），changed count 1（Dsh.Tools.Tests 1196 → 1205，+9）。
+
+**index.ts 剩余**：`TerminalController` 主体 46 it。依赖里 `TypertRemoteService`/`RemoteStream` 本仓没有——按 `LlmRuntime` 的先例（`C082`）应该是"方法一个不少、去掉 RPC 暴露层"。这是一片需要先定形状的活，不适合赶时间硬上。

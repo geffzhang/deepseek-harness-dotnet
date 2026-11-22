@@ -44,6 +44,7 @@
       生产方。上一片把取消原语整体上移到 L1 就是为了这一格——两个 L5 不能互相引用（§195）。
     -->
     <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+    <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
     <!--
       B3.9a 新增的两条边，都只为注册表那一半：`ScopedLayers`/`NamedEntries`/`AnonymousEntries`

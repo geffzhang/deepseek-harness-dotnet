@@ -2378,3 +2378,37 @@ P1 `terminal` 第五片：`terminal.ts` 的**输入泵**（§546 留后的那一
 ### 验收读数
 
 Release 冷构建 0 警告 0 错误；第 396 次整份 **50 工程 7458 通过 / 13 跳过 / 0 失败**（合计 7471），`changed count 1`（`Dsh.Tools.Tests` 1186 → 1196，增 10），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
+
+## §548 终端配置 schema 落位（2026-11-21）
+
+`index.ts` 的第一块，也是最独立的一块：`TerminalController.Config` 的 schema 与解析。判据 9 个用例、变异 7 条 `ALL DISCRIMINATING`。
+
+### 为什么先切这一块
+
+`index.ts` 353 行 / 46 it，依赖 `Context`／`Agent`／`sandboxPolicy`／`workingDirectory`／zod schema／RPC 表面。其中 **Config 解析只依赖 schema**，不碰任何宿主服务 ⇒ 可以干净地独立落，而且它正好补上 §545 跳过的那条判据（`shell resolution` 段第 1 条）。
+
+### 三个时长字段的「允许 0」不一致（本片的判决核心）
+
+| 字段 | min | 为什么 |
+|---|---|---|
+| `unattendedTimeoutMs` | **0** | 0 = 禁用自动回收，是合法配置 |
+| `activityPollIntervalMs` | 1 | 0 间隔等于忙等 |
+| `cleanupRetryMs` | 1 | 同上 |
+
+把三者写成同一个下限，要么让"禁用回收"无法配置，要么让忙等成为合法值。判据把这一档单独钉住。
+
+### 上界是 `MAX_SAFE_INTEGER`，不是 `long.MaxValue`
+
+上游用 `Number.MAX_SAFE_INTEGER`（2^53−1），判据用 `MAX_SAFE_INTEGER + 1` 打红。本仓用 `int` 存这些值，更小的界在这里同样有效——但**上界字面量必须照抄**，否则"恰好等于"与"大 1"之间没有分界。
+
+### 一处诚实的"预期不咬"
+
+M6（去掉 `shell.args` 的 `.Default([])`）不红：因为 `ReadStrings` 自己也有一层"缺省回退到空列表"。**同一规则写了两遍**（刻意——删任一处都要有判据能打红），所以单改 schema 那一处不构成可观测差异。脚本按 §542 的口径记「expected 为空集 ⇒ 预期不咬」。
+
+### 新增工程引用
+
+`Dsh.Tools`（L5）引用 `Dsh.Schema`（L2）——向下依赖，架构护栏 34/0/0 通过。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 397 次整份 **50 工程 7467 通过 / 13 跳过 / 0 失败**（合计 7480），`changed count 1`（`Dsh.Tools.Tests` 1196 → 1205，增 9），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
