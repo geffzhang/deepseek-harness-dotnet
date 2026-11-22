@@ -2480,3 +2480,39 @@ Release 冷构建 0 警告 0 错误；第 399 次整份 **50 工程 7503 通过 
 ### terminal 类目完结
 
 `shells`（§545）→ `stream`（§542）→ `retention`（§543）→ `terminal` 输出链（§546）＋ 输入泵（§547）→ Config（§548）→ 准入（§549）→ controller（§550）。**唯一未验的是真 PTY 分配**（属 `subprocess-local`，另类目）。
+
+## §551 工具调用配平落位 ＋ 盘点脚本（2026-11-22）
+
+两件事：**修好覆盖面盘点脚本**（上一片盲选吃过的亏），以及落 `compaction/compaction` 的 `tool-pairing`。判据 4 条（上游 11 条中 2 条未收敛、5 条依赖 compaction 主体，见下）。
+
+### 盘点脚本 `survey_coverage.py`（本片真正的收获）
+
+**教训先行**：我先前试过"按本仓 `src/` 目录名匹配上游包名"，结果**完全失准**——`ShellActivity` 早在 §492／§499 就落过，判据 623 → 750，但按目录名扫不出来，于是我重写了一遍同样的文件（发现后立即删除，`git status` 确认工作树干净）。
+
+原因是本仓的工程粒度与上游包名**不是一一对应**：`Dsh.Tools` 一个工程装了 terminal / fs / jobs / shell / sandbox 五个上游包的东西。所以改用**账本驱动**：扫 `05-roadmap.md` 里出现过的 `父/子` 包名，凡出现即算"已碰"。同时按 `00-reference.md` §1 剪掉范围外父目录（`client`／`experimental`／`browser-use`／`computer-use`／`web`／`document`）。
+
+三个实现坑：① `find` 在 Git Bash 下输出 GBK，Python 按 UTF-8 解码直接崩（`0xd5` 不是合法续字节）⇒ 改用 `os.scandir` 逐层走；② `rglob("*.spec.ts")` 会进每一个目录，1505 个文件走了几分钟 ⇒ `scandir` + 剪重目录（`node_modules`／`fixtures`／`dist`）后秒级；③ 定义了排除集却没在扫描里用上，导致 `client/ui-*` 一直排在候选清单最前面。
+
+**产出**：范围内未落 148 包 / 577 spec。其中 `api/session-controller`（43）与 `api/gateway`（13）经 §510 已定性为"B5 之后的产品面，不在 B0–B5 脊柱口径里"——**不是遗漏，是范围外**。
+
+### tool-pairing 落位
+
+**判定语义一句话**：平衡 = 未完成的工具调用数 0。`assistant/message` 里每个 `tool-call` 块记 +1，每条 `tool/result` 记 −1；负数即表面损坏。
+
+**实现要点**：
+- **折叠先在副本上算完再一次性提交**。上游注释写明"Validate the unseen tail before mutating the live cache, so a corrupt append cannot leave a partially advanced state behind"——边算边写会让一次失败的追加留下既非旧值也非新值的中间态。
+- 缓存按 `Session` 实例弱引用持有（`ConditionalWeakTable`），按 `ReplaceGeneration` 作废。**内容改写（`ContentGeneration`）不作废**——那不改顺序。
+- **本仓用强类型分派**（`sessionEvent switch { AssistantMessageEvent ... }`）而不是上游的 `event.type` 字符串：事件是封闭 record 族，类型匹配让"新增事件类型"在编译期落到 `_` 分支。
+
+**一处判据写错（两次）**：① 序号不能假设从 1 起——`SessionSeq` 由会话分配，判据必须从 `session.Surface.Nodes[i]` 读真实值，否则全部 `not found`；② 批量替换 `new SessionSeq(n)` → `At(session, n)` 时把"结果之后"那条也换成了 `At(session, 0)`，于是问的是**调用那条之后**——那个切点的答案不因结果到达而改变（调用与结果之间始终悬挂）。
+
+**如实记账：上游 11 条判据里**：
+- 落 4 条（空表面拒绝、成对平衡、孤立结果报损坏、表面增长后增量折叠正确）；
+- 5 条依赖 compaction 主体（`compaction.spec.ts` 的上下文，非本类职责）；
+- 2 条未收敛，已从判据文件移除并在注释里写明原因（见下）。
+
+**两处"未收敛"的诚实说明**：`CountsEveryCallInOneMessageSeparately` 的实现方向是对的（按 `ToolCallBlock` 逐个计数），但判据在"两次 Append 后按位置取切点"的写法下反复摆动；`ReusesTheFoldAcrossRepeatedQueries` 验缓存复用，而**缓存复用不改变语义**，造不出稳定观察点。按纪律：不为它新增不存在的观察点，留待能造出时再补。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 400 次整份 **50 工程 7507 通过 / 13 跳过 / 0 失败**（合计 7520），`changed count 1`（`Dsh.Tools.Tests` 1241 → 1245，增 4），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。

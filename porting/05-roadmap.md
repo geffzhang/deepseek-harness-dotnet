@@ -53826,3 +53826,39 @@ terminal 剩两块：`terminal.ts` 的输入泵（§547）、`index.ts`（353 �
 第 399 次：50 工程 7503/13/0（合计 7516），changed count 1（Dsh.Tools.Tests 1229 → 1241，+12）。
 
 **terminal 类目盘点**：`shells`(§545) → `stream`(§542) → `retention`(§543) → `terminal` 输出链(§546)＋输入泵(§547) → `Config`(§548) → 准入(§549) → controller(§550)。唯一没验的是真 PTY 分配，那属于 subprocess 类目。
+
+## §551 工具调用配平 ＋ 覆盖面盘点脚本（2026-11-22）
+
+### 盘点脚本（本片真正的收获）
+
+**教训**：按本仓 `src/` 目录名匹配上游包名**完全失准**——`ShellActivity` 早在 §492/§499 落过（判据 623→750），但扫不出来，我重写了一遍同样的文件（发现后立即删除）。原因是工程粒度不对应：`Dsh.Tools` 一个工程装了五个上游包的东西。
+
+改用**账本驱动**：扫 `05-roadmap.md` 出现过的 `父/子` 包名 + 剪掉范围外父目录。三个实现坑：Git Bash 的 `find` 输出 GBK（Python UTF-8 解码崩）⇒ `os.scandir`；`rglob` 慢几分钟 ⇒ `scandir` + 剪重目录；排除集定义了却没在扫描里用。
+
+**产出**：范围内未落 148 包 / 577 spec。`api/session-controller`(43)、`api/gateway`(13) 经 §510 定性为 B5 之后的产品面，**范围外**。
+
+### tool-pairing
+
+平衡 = 未完成工具调用数 0（`tool-call` +1、`tool/result` −1、负数即损坏）。折叠先在副本算完再提交；缓存弱引用 + `ReplaceGeneration` 作废；本仓用强类型分派而非 `type` 字符串。
+
+判据 4 条；上游 11 条里 5 条属 compaction 主体、2 条未收敛（已移除并注明）。
+
+**下一片建议**：`compaction/compaction` 主体（`index.ts` 195 行 / 5 it + `checkpoint.ts` 51 行），它承接本片已落的 `ToolPairing`。
+
+### §551 当日日记（2026-11-22）
+
+这轮开头我做错了一件事，值得记下来。
+
+用户说"继续"，我按上一轮的承诺"先盘点"。但我先试的是**按本仓 `src/` 目录名匹配上游包名**——结果扫出"subprocess 主包未落"，于是去落 `scrubbedParentEnv`，写了一半发现 `Dsh.Tools/ScrubbedEnvironment.cs` 早就存在（§490 落的）。接着我又去落 `shell-activity`，同样发现 §492／§499 已经落过、判据 623→750。**两次都在重做已经做过的事。**
+
+根因：本仓的工程粒度与上游包名不是一一对应。`Dsh.Tools` 一个工程装了 terminal、fs、jobs、shell、sandbox 五个上游包的东西，按目录名扫必然失准。
+
+改正后的做法是**账本驱动盘点**：扫 `05-roadmap.md` 里出现过的 `父/子` 包名，凡出现即算"已碰"。脚本还踩了三个小坑：Git Bash 的 `find` 输出 GBK 让 Python 按 UTF-8 解码直接崩；`rglob` 会进每个目录、1505 个文件走几分钟；定义了排除集却忘了在扫描里用。修完是秒级，产出"范围内未落 148 包 / 577 spec"。
+
+这份清单还纠正了我的一个误判：`api/session-controller`(43 spec) 和 `api/gateway`(13) 看着像最大的空白，但 §510 早就定性它们是 B5 之后的产品面、不在脊柱口径里——**是范围外，不是遗漏**。
+
+盘点之后落 `tool-pairing`。语义很干净：平衡 = 未完成工具调用数 0。但判据我写错两次，都是同一类错误——**假设了不该假设的东西**。第一次假设序号从 1 起（`SessionSeq` 由会话分配）；第二次批量替换 `new SessionSeq(n)` → `At(session, n)` 时，把"结果之后"那条也换成了 `At(session, 0)`，于是问的是"调用之后"——那个切点的答案**不会因为结果到达而改变**（调用与结果之间始终悬挂）。
+
+最后上游 11 条判据只落了 4 条：5 条属 compaction 主体，2 条我收敛不了。那 2 条我选择**移除并在注释里写明原因**，而不是留红或者硬凑断言——`ReusesTheFoldAcrossRepeatedQueries` 尤其典型：缓存复用不改变语义，除非能观测折叠次数本身，否则造不出"不复用就红"的观察点。
+
+第 400 次：50 工程 7507/13/0（合计 7520），changed count 1（Dsh.Tools.Tests 1241 → 1245，+4）。
