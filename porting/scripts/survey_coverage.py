@@ -59,6 +59,35 @@ def spec_counts(repo: Path) -> dict[str, int]:
     return counts
 
 
+def source_lines(repo: Path, key: str) -> int:
+    """一个包的实现行数（排除 spec / fixtures / 重目录）。"""
+    root = repo / "packages" / key
+    if not root.is_dir():
+        return 0
+    total = 0
+    skip = {"node_modules", "fixtures", "dist", "build", "obj", "bin", ".pnpm"}
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = list(os.scandir(current))
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name not in skip:
+                    stack.append(Path(entry.path))
+                continue
+            if not entry.name.endswith(".ts") or entry.name.endswith((".spec.ts", ".test.ts", ".e2e.ts")):
+                continue
+            try:
+                with open(entry.path, "r", encoding="utf-8", errors="replace") as handle:
+                    total += sum(1 for _ in handle)
+            except OSError:
+                continue
+    return total
+
+
 def touched_subpackages(port: Path) -> set[str]:
     """从账本里抽出被提到过的 `父/子` 包名。"""
     roadmap = port / "porting" / "05-roadmap.md"
@@ -77,6 +106,8 @@ def main() -> int:
     parser.add_argument("--repo", default=r"E:/GitHub/deepseek-harness")
     parser.add_argument("--port", default=str(Path(__file__).resolve().parents[2]))
     parser.add_argument("--top", type=int, default=20)
+    parser.add_argument("--small", action="store_true",
+                        help='只列实现 ≤600 行的包（按行数升序），适合当一片能收的候选')
     args = parser.parse_args()
 
     repo, port = Path(args.repo), Path(args.port)
@@ -94,6 +125,19 @@ def main() -> int:
     print("-" * 41)
     for name, n in sorted(pending, key=lambda item: -item[1])[: args.top]:
         print(f"{name:<34}{n:>5}")
+
+    if args.small:
+        print("\n=== 小包候选（实现 ≤600 行，按行数升序）===")
+        print(f"{'包':<34}{'spec':>5}{'实现行':>8}")
+        print("-" * 49)
+        small = []
+        for name, spec_n in pending:
+            lines = source_lines(repo, name)
+            if lines <= 600:
+                small.append((name, spec_n, lines))
+        for name, spec_n, lines in sorted(small, key=lambda item: item[2]):
+            print(f"{name:<34}{spec_n:>5}{lines:>8}")
+        print(f"\n小包候选：{len(small)} 个")
 
     print(f"\n未落（粗判）：{len(pending)} 包 / {sum(n for _, n in pending)} spec")
     print(f"已碰（粗判）：{len(done)} 包 / {sum(n for _, n in done)} spec")
