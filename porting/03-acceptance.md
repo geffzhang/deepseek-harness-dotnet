@@ -2305,3 +2305,46 @@ P1 `terminal` 第三片：`api/terminal-controller/src/shells.ts`（66 行）。
 ### 验收读数
 
 Release 冷构建 0 警告 0 错误；第 394 次整份 **50 工程 7442 通过 / 13 跳过 / 0 失败**（合计 7455），`changed count 1`（`Dsh.Tools.Tests` 1169 → 1180，增 11），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
+
+## §546 浏览器终端主链落位（2026-11-21）
+
+P1 `terminal` 第四片：`api/terminal-controller/src/terminal.ts` 的**输出与生命周期主链**。判据 6 条、变异 7 条 `ALL DISCRIMINATING`。
+
+### 先做探针，再决定屏幕怎么落
+
+`terminal.ts` 依赖 `@xterm/headless` + `@xterm/addon-serialize`（真 VT 仿真器）。本仓第三方包纪律不允许为它引新依赖，所以先用参照实现跑了一组探针，量清"判据到底需要屏幕的哪些能力"：
+
+| 输入 | 上游 serialize 输出 |
+|---|---|
+| `[]` | `""` |
+| `["last output"]` | `"last output"` |
+| `["hello\r\n","world"]` | `"hello\r\nworld"` |
+| `["hello\r\n"]` | `"hello\u001b[1B\u001b[5D"` ← **真 xterm 补光标序列** |
+| `["\uFEFF中文"]` | `"中文"` ← BOM 在**屏幕**剥离 |
+
+**结论**：判据只对 `"last output"`（精确）与 `includes("world")`（包含）两处用屏幕值，都不需要 VT 能力 ⇒ **可以落"够用的最小屏幕"**（按行累积 + `\r` 回行首覆盖）。但 `["hello\r\n"]` 那一档**不复现**（上游补光标序列），这是**已知不等价**，已写进 `ITerminalScreen` 的注释，避免以后被当成实现缺陷。
+
+### 一个必须写清的 BOM 方向
+
+同一份探针顺带确认：`\uFEFF中文` 在**屏幕**里被剥离、但在 **output 帧**里保留（上游 `TextDecoder(..., { ignoreBOM: true })`）。这与 `E001`（stdio 的 stdin 首 BOM **必须**剥离）**方向相反**。判据 `PreservesALeadingUtf8BomInTheTerminalOutputStream` 专门钉终端这一侧，注释里点明别把 `E001` 的结论搬过来。
+
+### 本片范围与留后
+
+**落**：输出解码（含 split UTF-8 与 EOF 冲刷）、屏幕累积、快照/状态帧、退出与失败状态、排空、关闭共享与重试、BOM 保留。
+**留 §547**：输入泵（write/resize/ack 序列、半关闭、控制器移交）—— 它需要 `ITerminalInput` 的迭代器中断语义，是另一组判据。
+
+### 三处按纪律处置
+
+1. **`AttachAsync` 的顺序**：先加入跟随者集合、再设 controller、**只**返回快照。若在中间 `BroadcastState()`，客户端会先收到 state 再收到 snapshot（判据实测红）。
+2. **`CloseProcessAsync` 用"先挂闸门"的守卫**（§544 异步守卫）：先 `TaskCompletionSource` 挂上去再启动清理，否则首次同步失败会把"已失败任务"塞回 `_closing`，重试永不进入。
+3. **`StrictUtf8StreamDecoder` 必须一次 `Convert`**：先 `GetCharCount` 再 `GetChars` 会推进两次解码器内部状态，导致 EOF 时那个不完整序列被吃掉、U+FFFD 丢失（判据实测红，改成单次 `Convert` 后绿）。
+
+### ⚠️ 一次变异事故（方法论坑 ⑧ 的现场复现）
+
+变异脚本第一次跑被 SIGTERM 强杀，**M5 的变异没有被还原**（源码里留了 `ExitCode = 0`）。下一轮 `--check` 报 M5 锚点不匹配才暴露。按纪律逐项核对 7 个锚点后手工恢复，再确认 6/6 全绿、Release 冷构建干净。
+
+**教训**：变异被强杀后**必须逐项复核源码**，不能只看"下一轮锚点检查过了"——锚点检查只验锚点存在，不验"没有多余改动"。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 395 次整份 **50 工程 7448 通过 / 13 跳过 / 0 失败**（合计 7461），`changed count 1`（`Dsh.Tools.Tests` 1180 → 1186，增 6），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。

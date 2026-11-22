@@ -68,6 +68,20 @@ public sealed record TerminalFrame(
     /// <summary>一帧 output。</summary>
     public static TerminalFrame Output(long sequence, string data) => new(TerminalFrameType.Output, sequence, data);
 
+    /// <summary>一次附着的首个完整屏幕快照。</summary>
+    /// <param name="sequence">当前序号。</param>
+    /// <param name="screen">屏幕文本。</param>
+    /// <param name="info">宿主侧状态。</param>
+    /// <param name="writable">本附着是否可写。</param>
+    public static TerminalFrame ForSnapshot(long sequence, string screen, WebTerminalInfo info, bool writable) =>
+        new(TerminalFrameType.Snapshot, sequence, Screen: screen, Info: info, Writable: writable);
+
+    /// <summary>宿主侧状态变化帧。</summary>
+    /// <param name="info">宿主侧状态。</param>
+    /// <param name="writable">本附着是否可写。</param>
+    public static TerminalFrame ForState(WebTerminalInfo info, bool writable) =>
+        new(TerminalFrameType.State, Info: info, Writable: writable);
+
     /// <summary>
     /// 这一帧的 UTF-8 字节数，按上游 <c>Buffer.byteLength(JSON.stringify(frame))</c> 计。
     /// </summary>

@@ -53669,3 +53669,38 @@ terminal 剩：shells.ts（66 行）→ terminal.ts（238/21）→ index.ts（35
 第 394 次：50 工程 7442/13/0（合计 7455），changed count 1（Dsh.Tools.Tests 1169 → 1180，+11）。
 
 terminal 只剩 `terminal.ts`（238 行/21 it）与 `index.ts`（353 行/46 it）——两者都是终端生命周期本体与控制器装配，需要真 pty。
+
+## §546 BrowserTerminal 主链（2026-11-21）
+
+`terminal.ts` 的输出与生命周期主链落位：判据 6、变异 7 `ALL DISCRIMINATING`。
+
+- **先探针后落码**：用参照实现量出判据只需要"`last output` 精确"与 "`includes(world)`"两档屏幕能力 ⇒ 可落最小文本屏幕（按行累积 + `\r` 回行首覆盖），不引 VT 库。**已知不等价**：`["hello\r\n"]` 上游补 `\u001b[1B\u001b[5D`，本仓不补（判据未断言该档，已写进 `ITerminalScreen` 注释）。
+- **BOM 方向相反**：屏幕剥离、output 帧保留（`ignoreBOM: true`）；与 `E001`（stdin 首 BOM 必须剥离）不是同一条通道。
+- 三处纪律处置：`AttachAsync` 先加 follower 再设 controller、只返回快照（否则 state 早于 snapshot）；`CloseProcessAsync` 用"先挂闸门"守卫；`StrictUtf8StreamDecoder` 必须单次 `Convert`（先 `GetCharCount` 再 `GetChars` 会吃掉 EOF 残留）。
+- **变异事故**：脚本被 SIGTERM 后 M5 未还原，`--check` 报锚点不匹配才暴露。**教训：强杀后必须逐项复核源码**。
+
+### terminal 剩余
+
+`terminal.ts` 的**输入泵**（write/resize/ack、半关闭、控制器移交）→ §547；`index.ts`（353 行 / controller 46 it）→ 最后。
+
+### §546 当日日记（2026-11-21）
+
+`terminal.ts` 是我这两轮里最需要"先想清楚再动手"的一片，因为它撞上了第三方包纪律：上游靠 `@xterm/headless` 做真 VT 仿真，本仓不能为它引新依赖。
+
+**做法：先探针，再决定。** 我用参照实现跑了 7 组输入，量出 serialize 的实际输出。这一步救了很多时间——如果直接上手写 VT 子集，会写一堆判据用不到的代码，还可能写错方向。探针结果是：
+
+- `["last output"]` → 原样；`["hello\r\n","world"]` → `"hello\r\nworld"`（判据要的 hello/world 都在）
+- `["hello\r\n"]` → 带 `\u001b[1B\u001b[5D`（真 xterm 补光标定位）
+- `["\uFEFF中文"]` → 屏幕里 BOM 不见了
+
+于是判断成立：判据只在 2 处用屏幕值，都不需要 VT 能力 ⇒ 落"够用的最小屏幕"，并把 `["hello\r\n"]` 那档写成**已知不等价**。
+
+**顺带查清一个容易搞反的事**：终端输出流的 BOM 是**保留**的（`ignoreBOM: true`），而 `E001` 说 stdio 的 stdin 首 BOM **必须剥离**。同一个 BOM，两条通道方向相反。这句话我在判据注释里写了两遍——因为将来有人看到 `E001` 很可能顺手把终端这边也改错。
+
+**三个先红后修的点**：① `AttachAsync` 里先 `BroadcastState()` 再返回快照，客户端会先收 state 后收 snapshot；② `CloseProcessAsync` 犯了一次 §544 说的异步守卫错（在 lock 内启动清理）；③ `StrictUtf8StreamDecoder` 先 `GetCharCount` 再 `GetChars`——两次调用都推进解码器状态，EOF 时那个不完整序列被吃掉，U+FFFD 丢了。改成单次 `Convert`。
+
+**一次真实的变异事故**：脚本被 SIGTERM 强杀，M5 的变异没还原，源码里留了 `ExitCode = 0`。直到下一轮 `--check` 报锚点不匹配才暴露。这正好是方法论坑 ⑧ 的现场——**强杀后必须逐项复核源码，不能只信锚点检查**（锚点检查只验锚点存在，不验没有多余改动）。已按 7 个锚点逐项核对后恢复。
+
+第 395 次：50 工程 7448/13/0（合计 7461），changed count 1（Dsh.Tools.Tests 1180 → 1186，+6）。
+
+terminal 剩两块：`terminal.ts` 的输入泵（§547）、`index.ts`（353 行 / controller 46 it）。
