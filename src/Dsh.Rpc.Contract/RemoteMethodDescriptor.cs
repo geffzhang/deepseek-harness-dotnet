@@ -124,6 +124,38 @@ public sealed record RemoteParameterDescriptor
     /// <summary>线上 <c>args</c> 对象里的键（上游 <c>wire</c>）；省略时等于 <see cref="Name"/>。</summary>
     public string? Wire { get; init; }
 
+    /// <summary>
+    /// 这个参数是纯 JSON，还是需要一次 Host 侧 lookup（上游 <c>source: 'json' | 'lookup'</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ lookup 参数的门槛比 JSON 参数高两条</b>（上游 <c>assertExactArguments</c> 的
+    /// <c>acceptsMissing</c> 只收 <c>source === 'json'</c>）：
+    /// ① lookup id **永不可缺**——缺了就没有东西可查，不是"用默认值"；
+    /// ② lookup 不走 codec 解码（它的值由查找器解析，不来自线上 JSON）。
+    /// </remarks>
+    public RemoteParameterSource Source { get; init; } = RemoteParameterSource.Json;
+
+    /// <summary>
+    /// 这个 JSON 字段允许缺席（上游 <c>acceptsUndefined: true</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 与 <c>C004</c> 的关系：</b> 上游用这个字段区分 <c>T | undefined</c> 与
+    /// <c>T</c>（运行期类型擦除，只有编译期生成器知道）。本仓没有生成器（<c>N030</c>），
+    /// 所以这里<strong>手写</strong>，语义仍是"缺席合法，缺席即 undefined"——
+    /// 落到实体值上由 <c>C004</c> 的 <c>Optional&lt;T&gt;</c> 承载。
+    /// </remarks>
+    public bool AcceptsUndefined { get; init; }
+
     /// <summary>线上字段名（已应用 <c>wire ?? name</c> 的默认规则）。</summary>
     public string WireName => Wire ?? Name;
+}
+
+/// <summary>一个参数的值从哪来（上游 <c>source</c>）。</summary>
+public enum RemoteParameterSource
+{
+    /// <summary>线上 <c>args</c> 里的 JSON 值。</summary>
+    Json,
+
+    /// <summary>由 Host 侧查找器按 id 解析（上游 <c>lookup</c>）。</summary>
+    Lookup,
 }

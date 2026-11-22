@@ -2942,3 +2942,56 @@ Release 冷构建 0 错误（1 分 39 秒）；Debug 构建 0 错误；
 第 410 次整份 **51 工程 7607 通过 / 13 跳过 / 0 失败**（合计 7620），
 `changed count 1`（`Dsh.Rpc.Tests` 11 → 22，增 11），
 护栏 34/0/0、`slnx` 103、零 unsafe；差异账 426 条不变。
+
+## §567 准入流水第 4–5 步：参数准入（2026-11-22）
+
+`assertExactArguments`（键集）＋ `validateArguments`（值形状）。判据 12 条、变异 6 条全判别。
+
+### 为什么只做这两步
+
+§559 的表一列出了准入流水的 10 步，其中第 2、6、7、8、9 步依赖 `Peer`、`Context`、访问控制与 lookup 解析——**本仓都还没有这些对象**（`C081` 的载具未落）。第 4–5 步是唯一**不依赖任何外部对象**的部分：输入是两个参数（args 与 descriptor），输出是一个判定。
+
+### 两步不能合并
+
+上游分开写，本仓照办：
+
+- `AssertExactArguments` 只看**键集**（多了、少了）；
+- `ValidateArguments` 才看**值的形状**（无损 JSON）。
+
+理由很实际：**键集错了给出的诊断（"缺了 settingsNs"）比值错了（"第 2 个字段不是 JSON-safe"）有用得多。** 混在一起会把前者埋掉。
+
+### ⚠️ 三档缺席规则（这一块唯一不好推的地方）
+
+上游 `acceptsMissing` 那段注释里有三层，逐条落地：
+
+| 档 | 规则 | 上游依据 |
+|---|---|---|
+| 1 | 显式声明 `acceptsUndefined` ⇒ 允许缺席 | 编译期生成器知道 `T \| undefined` |
+| 2 | **弱描述符**（codec 是 `src-json`）⇒ 一律允许缺席 | *"a weak descriptor reads parameter names from the JavaScript signature and cannot see which are optional"* |
+| 3 | **lookup id 永不可缺** | 缺了就没有东西可查，不是"用默认值" |
+
+**档 3 的边界很有意思**：即使一个 lookup 参数同时标了 `AcceptsUndefined`，它**仍然必填**。两个属性不是叠加关系——上游的过滤器是 `source === 'json' && (acceptsUndefined === true || codec.mode === 'src-json')`，lookup 根本进不去那个集合。判据 `AllowsAMissingLookupIdWhenItIsAlsoDeclaredAcceptsUndefined` 专门钉这一格。
+
+**⚠️ 本仓的必填校验比上游弱，如实记账。** 上游能用 `strict` codec 判定"这个参数必填"，本仓没有 `strict`（`N029`）⇒ 档 2 对**所有** JSON 参数都成立。这意味着本仓默认所有 JSON 参数都可缺，只有显式声明 `AcceptsUndefined` 才与上游一致。**这是能力的缺失，不是设计选择**，已在代码注释与差异账方向登记（`N030` 的延伸）。
+
+### 两个刻意的收紧/放宽
+
+- **`ValidateArguments` 按 descriptor 顺序返回，不按 args 顺序**。参数最终要塞进方法的参数列表，顺序错位就等于类型串台。判据 `ValidatesInDescriptorOrderNotArgumentOrder` 钉这一格。
+- **lookup 参数不进 JSON 校验循环**。它的值由查找器按 id 解析（第 9 步），不来自线上 JSON——塞进去会得出"lookup id 必须是 JSON-safe"这种无意义结论。
+
+### 一处诚实说明：JSON 安全那一半在本仓退化
+
+上游 `assertJsonValue` 手工遍历那棵树，挡的是 NaN、循环引用、稀疏数组、非数据属性、symbol 键。**这些在 JSON 文本里根本写不出来**——`JsonElement` 由解析器产出，结构上不可能出现它们。所以本仓这一步退化为"确认它不是 `Undefined` 占位符"。
+
+这不是偷懒，是**输入形态不同带来的自然结果**：上游的入参是活对象（可能被同进程的恶意 Proxy 弄成任意形状），本仓的入参已经是解析过的 JSON。
+
+### 扩展了 descriptor 契约
+
+`RemoteParameterDescriptor` 补了 `Source`（`Json` / `Lookup`）与 `AcceptsUndefined` 两个字段——它们是 §563 里因"没有 codec"而省略的，现在参数校验需要它们了。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；
+第 411 次整份 **51 工程 7619 通过 / 13 跳过 / 0 失败**（合计 7632），
+`changed count 1`（`Dsh.Rpc.Tests` 22 → 34，增 12），
+护栏 34/0/0、`slnx` 103、零 unsafe；差异账 426 条不变。
