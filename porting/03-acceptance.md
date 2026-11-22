@@ -2412,3 +2412,34 @@ M6（去掉 `shell.args` 的 `.Default([])`）不红：因为 `ReadStrings` 自�
 ### 验收读数
 
 Release 冷构建 0 警告 0 错误；第 397 次整份 **50 工程 7467 通过 / 13 跳过 / 0 失败**（合计 7480），`changed count 1`（`Dsh.Tools.Tests` 1196 → 1205，增 9），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
+
+## §549 终端准入规则与会话记账落位（2026-11-21）
+
+`index.ts` controller 主体的第一块，取其中**完全不碰宿主服务**的那些判断：`TerminalAdmission`（身份/尺寸/标题）＋ `OwnedSessionLedger`（会话记账）。判据 24 个用例、变异 10 条 `ALL DISCRIMINATING`。
+
+### 为什么切这一刀
+
+`TerminalController` 的 46 it 里，大部分要真 `spawnTerminal`、`Agent` fiber、`TypertRemoteService`。但**请求到达后的第一道门**全是纯规则：身份是否合法、尺寸是否越界、标题是否合规、"这个身份是不是已经关闭过"、名额还有没有。这些判断的错误文本被上游判据逐字钉住，集中在一处才好守。
+
+### 三条容易写错的规则
+
+1. **身份正则 `^[\w-]{1,128}$` 的长度上限是真的**。判据里有 `../terminal` 这一档——只检查"非空"不够，路径分隔符也必须拒。
+2. **尺寸下限不对称：列 ≥ 2、行 ≥ 1**。一列宽的终端没有意义（光标无处置放），一行高是合法的。上游判据用 `cols: 1` 与 `rows: 0` 分别打红两侧。
+3. **标题长度按原始串算、存的是去空白后的值**。上游 `title.trim().length === 0 || title.length > 120` 再 `rename(title.trim())`——**两个长度用的不是同一个串**。全空白被第一条挡掉，121 字符被第二条挡掉。
+
+### 记账的两个关键
+
+- **数量上限按"已提交 + 待分配 + 失败待清理"三者之和算**。只看已提交的话，同时发起 N 个创建就能突破上限——此刻它们都还在 pending 里。
+- **`closedIds` 是单调集合，close 之后永不移除**。它挡的是"关闭之后又来的创建/附着"；若随终端一起删除，关闭过的身份就能被重新创建，而判据要求一直拒绝。
+
+### 一处 `ArgumentException` 的坑
+
+`ArgumentException(message, paramName)` 会把 `Message` 变成 `"Invalid terminal identity (Parameter 'id')"`——**追加了参数名**，上游的逐字文本就对不上了。必须用裸 `ArgumentException(message)`。这是判据实测抓出来的（首轮全红）。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 398 次整份 **50 工程 7491 通过 / 13 跳过 / 0 失败**（合计 7504），`changed count 1`（`Dsh.Tools.Tests` 1205 → 1229，增 24），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
+
+### `index.ts` 仍未落的部分
+
+`environment`／`shells`／`list`／`create`／`retain`／`attach`／`close`／`disposeOwner`／`spawn` 的**宿主接线**。它们依赖 `TypertRemoteService`／`RemoteStream`（本仓无 RPC 载具）与 `Agent` 的 effect 生命周期；按 `LlmRuntime` 的 `C082` 先例，落地形态是"方法一个不少、去掉 RPC 暴露层"，仍待一片。

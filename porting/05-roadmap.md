@@ -53763,3 +53763,34 @@ terminal 剩两块：`terminal.ts` 的输入泵（§547）、`index.ts`（353 �
 第 397 次：50 工程 7467/13/0（合计 7480），changed count 1（Dsh.Tools.Tests 1196 → 1205，+9）。
 
 **index.ts 剩余**：`TerminalController` 主体 46 it。依赖里 `TypertRemoteService`/`RemoteStream` 本仓没有——按 `LlmRuntime` 的先例（`C082`）应该是"方法一个不少、去掉 RPC 暴露层"。这是一片需要先定形状的活，不适合赶时间硬上。
+
+## §549 终端准入与会话记账（2026-11-21）
+
+`index.ts` controller 主体第一块：`TerminalAdmission`（身份/尺寸/标题）＋ `OwnedSessionLedger`（会话记账）。判据 24 用例、变异 10 条全判别。
+
+- 选片：46 it 里大部分要真 spawn / Agent fiber / RPC，但**请求第一道门**全是纯规则，且错误文本被逐字钉住。
+- 三条易错：身份正则长度上限 128（`../terminal` 必须拒）；尺寸下限不对称（列≥2、行≥1）；标题**长度按原串、存 trim 值**（两个长度不同串）。
+- 记账两点：上限按"已提交+待分配+失败待清理"三者之和（只看已提交则并发能突破）；`closedIds` 单调永不移除（否则关闭过的身份能重建）。
+- 坑：`ArgumentException(m, paramName)` 会追加 `(Parameter 'x')`，破坏逐字文本 ⇒ 用裸 message。
+
+### index.ts 剩余
+
+`environment`/`shells`/`list`/`create`/`retain`/`attach`/`close`/`disposeOwner`/`spawn` 的宿主接线，依赖 `TypertRemoteService`/`RemoteStream` 与 `Agent` effect；按 `LlmRuntime` 的 `C082` 先例「方法一个不少、去掉 RPC 暴露层」。
+
+### §549 当日日记（2026-11-21）
+
+`index.ts` 46 it，大部分要真 spawn、Agent fiber、RPC 载具。我没硬啃整块，而是把其中**完全不碰宿主服务**的判断抽出来——身份、尺寸、标题、关闭隔离、名额与路由。这些恰好是"请求到达后的第一道门"，也是上游判据用 `spawnTerminal` 零调用来钉的那一层。
+
+三条规则值得记，都是容易写顺手的：
+
+1. **身份正则的长度上限是真的**。`^[\w-]{1,128}$` 里那个 128 不能省；判据有 `../terminal` 一档，说明只检查非空不够。
+2. **尺寸下限不对称：列 ≥ 2、行 ≥ 1**。一列宽的终端没意义（光标无处置放），一行高合法。判据用 `cols:1` 和 `rows:0` 分别打红两侧——写成同一个下限会漏掉一边。
+3. **标题长度按原始串算、存的是去空白值**。上游 `title.trim().length === 0 || title.length > 120` 再 `rename(title.trim())`——两个长度用的不是同一个串。我一开始想"都是用 trim 后的不就一致了"，那样 121 字符带空白边就会漏放。
+
+记账那边两点：上限要按"已提交＋待分配＋失败待清理"三者之和算（只看已提交，并发创建就能突破）；`closedIds` 必须单调、close 之后永不移除（否则关闭过的身份能被重建）。
+
+**一个 C# 特有的坑**：`ArgumentException(message, paramName)` 会把 `Message` 变成 `"Invalid terminal identity (Parameter 'id')"`——追加了参数名，上游的逐字文本就对不上，首轮判据全红。改用裸 `ArgumentException(message)` 才是等价的。
+
+第 398 次：50 工程 7491/13/0（合计 7504），changed count 1（Dsh.Tools.Tests 1205 → 1229，+24）。
+
+`index.ts` 还剩宿主接线那半边：`environment`/`shells`/`list`/`create`/`retain`/`attach`/`close`/`spawn` + `disposeOwner`。它们要 `TypertRemoteService`/`RemoteStream` 与 Agent effect——按 `LlmRuntime` 的 `C082` 先例做"方法一个不少、去掉 RPC 暴露层"。这是另一片，需要先定形状。
