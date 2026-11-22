@@ -53934,3 +53934,39 @@ Europe/London  -> ERR TimeZoneNotFoundException
 第 402 次：50 工程 7523/13/0（合计 7536），changed count 1（Dsh.Tools.Tests 1250 → 1261，+11）。
 
 **两片合计只用了三分之一的时间**，其余是 Release 冷构建 + 全仓验证的固定开销（约 10 分钟）。所以下一轮可以再推 2–3 个。
+
+## §554 DeepSeek API-key 门控的模型发现（2026-11-22）
+
+`llm/llm-deepseek-api-key` 的 `discoverModels` 面。判据 7（3 上游 + 4 自建）、变异 3 全判别。
+
+- **唯一判决点**：「缺凭据」→ 空目录（不抛）；「凭据有问题」→ 抛 `INVALID_CREDENTIAL`。前者是"还没配"，后者是"配错了"，混在一档会让用户永远不去修 key。
+- 空串按"缺"处理（上游 `it.each([undefined, ''])`）。
+- 语义辨析：上游 catch 的是 `MISSING_CREDENTIAL`，而断言抛 `INVALID_CREDENTIAL`——两者不同分支，多写一个 catch 会把"坏"也吞掉。
+
+### 盘点教训（本片最大收获）
+
+`--small` 清单里 5 个候选，**4 个打开后才发现不可落**：`preset/agent-preset`（装配壳，主体 1070 行未落）、`util/launch-environment`（**本仓已落**、账本记录陈旧）、`skill/skill-office`（判据依赖真 assets 与 cordis 装配）、`ssh/sandbox-ssh`（缺 `SandboxProvider` 基类）、`bundle/sdk-minimal`（空模块）。
+
+**结论：spec 数与行数不足以筛出"能落的小包"，还要看它是否自带纯逻辑内核。下一轮起先读实现首 20 行再定。**
+
+### §554 当日日记（2026-11-22）
+
+这轮产出不多（7 条判据），但它暴露了一个方法论问题，值得单独记。
+
+**我按 `--small` 清单挑了 5 个候选，4 个打开后才发现不可落**：
+
+- `preset/agent-preset`——只是装配壳，主体 `agent-preset-registry` 1070 行未落；
+- `util/launch-environment`——**本仓已经落过了**（`Dsh.LaunchEnvironment`，14 条判据），而账本里几处还写着"还没建"；
+- `skill/skill-office`——判据强依赖真 assets 目录与 cordis 装配，拆不出纯逻辑；
+- `ssh/sandbox-ssh`——依赖 `SandboxProvider` 基类与 `SandboxUnavailableError`，本仓都没有；
+- `bundle/sdk-minimal`——空模块（`export {}`），根本没有运行时接口。
+
+**结论：spec 数与实现行数不足以筛出"能落的小包"**。同样的 30 行，可能是 `util/time` 那种纯函数（一次过），也可能是 `agent-preset` 那种装配壳（无从下手）。差别的判据是**它是否自带纯逻辑内核**——而不是它有多小。
+
+下一轮起，筛候选前先读实现的首 20 行；看到 `export default class X { static inject = [...] }` 加一个 `apply()` 就知道是装配壳，直接跳过。
+
+**落成的这片**（`llm/llm-deepseek-api-key`）本身有个漂亮的判决点：「缺凭据」与「凭据有问题」必须分开。前者返回空目录（用户只是想看有哪些模型可选），后者抛错（那是配错了，静默返空会让他永远不去修 key）。空串归前者——环境变量被导出成空值是常见的事。
+
+还有一处辨析我写进了注释：上游 `catch` 的是 `MISSING_CREDENTIAL`，而断言抛的是 `INVALID_CREDENTIAL`，两者不同分支。多写一个 catch 会把"坏"也吞掉——这是那种"看着更稳妥、实际更糟"的写法。
+
+第 403 次：50 工程 7530/13/0（合计 7543），changed count 1（Dsh.Tools.Tests 1261 → 1268，+7）。

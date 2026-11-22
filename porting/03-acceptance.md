@@ -2585,3 +2585,42 @@ M1（memo 改用固定键）只咬 T1193（同 home 复用），**不咬** T1194
 Release 冷构建 0 警告 0 错误；第 402 次整份 **50 工程 7523 通过 / 13 跳过 / 0 失败**（合计 7536），`changed count 1`（`Dsh.Tools.Tests` 1250 → 1261，增 11），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
 
 **新增工程引用**：`Dsh.Tools` → `Dsh.HomePaths`（L5→L2 旁支，向下依赖，护栏通过）；测试工程直接引用它，否则运行期缺程序集。
+
+## §554 DeepSeek API-key 门控的模型发现（2026-11-22）
+
+`llm/llm-deepseek-api-key` 的 `discoverModels` 面落位。判据 7 条（3 上游 + 4 自建）、变异 3 条 `ALL DISCRIMINATING`。
+
+### 唯一判决点：「缺凭据」与「凭据有问题」必须分开
+
+| 情形 | 行为 | 为什么 |
+|---|---|---|
+| 没配 / 配了空串 | 返回**空模型目录** | 没配 key 的用户只是想看看有哪些模型可选；把"你还没配"渲染成一次发现失败，会让设置页首次打开就报错 |
+| 含换行等 HTTP 头发不出去的字符 | **抛** `INVALID_CREDENTIAL` | 那是"配错了"不是"还没配"；静默返回空列表会让用户以为这个 provider 没有模型，永远不会去修 |
+
+**空串按"缺"处理**：上游判据 `it.each([undefined, ''])` 把两者归为同一档——环境变量被导出成空值是常见的事，与"从没配过"在意图上是一回事。
+
+### 一处语义辨析（写进实现注释）
+
+上游 `catch (error) { if (code === 'MISSING_CREDENTIAL') return []; throw error }` 捕获的是 `MISSING_CREDENTIAL`，而 `assertUsableApiKey` 抛的是 `INVALID_CREDENTIAL`。**两者不在同一个分支**：「缺」由前置判定直接返回空，「坏」从断言里抛出来。所以本仓的 `Discover` 只在前置判定为 null 时短路，不做额外的 catch——多写一个 catch 会把「坏」也吞掉。
+
+### 判据自建部分
+
+除 3 条上游外，补了 4 条：① key 绝不进诊断消息（只报凭据引用名）；② 缺凭据时**连目录都不构造**（那通常是一次网络发现）；③ 可用 key 首尾空白被规范化；④ 空串与 null 同档（上游 `it.each` 的语义在本仓落成 `[Theory]`）。
+
+### 本轮的盘点教训（重要）
+
+按 `--small` 清单挑了 5 个候选，**4 个在打开之后才发现不可落**：
+
+| 候选 | 实际 |
+|---|---|
+| `preset/agent-preset` | 只是装配小包，主体 `agent-preset-registry`（1070 行）未落 |
+| `util/launch-environment` | **本仓已落**（`Dsh.LaunchEnvironment`，14 条判据），账本里几处还写着"还没建"——陈旧记录 |
+| `skill/skill-office` | 判据强依赖真 assets 目录与 cordis 装配，拆不出纯逻辑 |
+| `ssh/sandbox-ssh` | 依赖 `SandboxProvider` 基类与 `SandboxUnavailableError`，本仓都没有 |
+| `bundle/sdk-minimal` | 空模块（`export {}`），无运行时接口 |
+
+**结论：spec 数与实现行数不足以筛出"能落的小包"**，还得看它是否**自带纯逻辑内核**（而非装配/绑定）。下一轮起，筛候选时要先读实现的首 20 行，看有没有可独立判定的函数族。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 403 次整份 **50 工程 7530 通过 / 13 跳过 / 0 失败**（合计 7543），`changed count 1`（`Dsh.Tools.Tests` 1261 → 1268，增 7），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
