@@ -34,6 +34,7 @@ public sealed class BrowserTerminal : IAsyncDisposable
     private readonly Task _drained;
     private long _sequence;
     private bool _exited;
+    private bool _processCompleted;
     private Task? _closing;
     private TerminalRetention? _retention;
     private TerminalFollower? _controller;
@@ -114,6 +115,7 @@ public sealed class BrowserTerminal : IAsyncDisposable
     /// <param name="signal">附着取消；**永不终止进程**。</param>
     /// <returns>屏幕基线，随后是输出与每附着的状态帧。</returns>
     public async IAsyncEnumerable<TerminalFrame> AttachAsync(
+        IAsyncEnumerator<TerminalInput>? input,
         TerminalLimits limits,
         [EnumeratorCancellation] CancellationToken signal = default)
     {
@@ -127,15 +129,46 @@ public sealed class BrowserTerminal : IAsyncDisposable
             // ⚠️ 先加入跟随者集合、再设 controller，最后**只**返回快照：
             // 快照自己带了 `writable`，不需要额外广播一帧 state（上游同语义）。
             // 若在这里 BroadcastState，客户端会先收到 state 再收到 snapshot，顺序反了。
+            TerminalFollower[] others;
+            TerminalFrame snapshot;
             lock (_gate)
             {
                 _followers.Add(follower);
                 _controller = follower;
+                snapshot = TerminalFrame.ForSnapshot(
+                    _sequence, _screen.Serialize(), Info, Writable(follower));
+
+                // ⚠️ 把"输入控制已易主"广播给**除新附着之外**的旧附着：
+                // 它们要立刻看到 `writable: false`（判据要求旧附着紧接着收到这一帧）。
+                // 新附着不广播——它的快照已经带了 `writable: true`，再推一帧 state 会让
+                // 客户端先收到 state 再收到 snapshot（§546 那条红过的坑）。
+                others = [.. _followers.Where(candidate => !ReferenceEquals(candidate, follower))];
             }
 
-            return TerminalFrame.ForSnapshot(
-                _sequence, _screen.Serialize(), Info, Writable(follower));
+            foreach (var other in others)
+            {
+                other.Push(TerminalFrame.ForState(Info, Writable(other)));
+            }
+
+            return snapshot;
         }).ConfigureAwait(false);
+
+        Task commands = Task.CompletedTask;
+        if (input is not null)
+        {
+            commands = ConsumeInputAsync(input, follower, limits, signal).ContinueWith(
+                static task =>
+                {
+                    // 输入侧的失败报给**这个附着**（不影响终端本身）。
+                    if (task.IsFaulted)
+                    {
+                        _ = task.Exception;
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.None,
+                TaskScheduler.Default);
+        }
 
         try
         {
@@ -158,8 +191,140 @@ public sealed class BrowserTerminal : IAsyncDisposable
             follower.Close();
             if (wasController) BroadcastState();
 
-            // 与上游一致：不在这里等输入泵（本片没有），只清附着。
-            _ = limits;
+            // ⚠️ 顺序要紧：先 `return` 掉输入迭代器（它会唤醒挂起的 `MoveNextAsync`），
+            // 再等输入泵收尾。反过来的话，泵可能永远挂在一次读上，detach 就卡住。
+            if (input is not null) await input.DisposeAsync().ConfigureAwait(false);
+            await commands.ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// 输入泵：逐条校验并执行，成功则回 ack，被拒绝则回带原因的 ack。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 拒绝不是失败。</b> 三种拒绝（read-only / not-running / 半关闭）都要**回 ack 而不是抛**——
+    /// 客户端据此知道"这条命令没被执行"，而连接本身仍然健康。只有序号断档、超限、
+    /// provider 报错才让整个附着失败（判据逐档钉住）。
+    /// </remarks>
+    private async Task ConsumeInputAsync(
+        IAsyncEnumerator<TerminalInput> input,
+        TerminalFollower follower,
+        TerminalLimits limits,
+        CancellationToken signal)
+    {
+        long sequence = 0;
+        while (true)
+        {
+            bool hasNext;
+            try
+            {
+                hasNext = await input.MoveNextAsync().ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                follower.Fail(error);
+                return;
+            }
+
+            if (!hasNext || signal.IsCancellationRequested || !follower.Active) return;
+
+            var command = input.Current;
+            if (command.Sequence != ++sequence)
+            {
+                follower.Fail(new InvalidOperationException("Terminal input sequence has a gap"));
+                return;
+            }
+
+            try
+            {
+                await EnqueueAsync(async () =>
+                {
+                    if (signal.IsCancellationRequested) throw new OperationCanceledException(signal);
+
+                    RequireController(follower);
+                    switch (command.Kind)
+                    {
+                        case TerminalInputKind.Write:
+                            if (System.Text.Encoding.UTF8.GetByteCount(command.Data ?? string.Empty) > limits.MaxInputBytes)
+                            {
+                                throw new InvalidOperationException("Terminal input exceeds the configured limit");
+                            }
+
+                            _retention?.Invalidate();
+                            await _handle.WriteAsync(command.Data ?? string.Empty, signal).ConfigureAwait(false);
+                            break;
+                        case TerminalInputKind.Resize:
+                            if (command.Cols < 2 || command.Cols > limits.MaxCols
+                                || command.Rows < 1 || command.Rows > limits.MaxRows)
+                            {
+                                throw new InvalidOperationException("Terminal dimensions exceed the configured limits");
+                            }
+
+                            await _handle.ResizeAsync(command.Cols, command.Rows, signal).ConfigureAwait(false);
+                            _screen.Resize(command.Cols, command.Rows);
+                            Info = Info with { Cols = command.Cols, Rows = command.Rows };
+                            BroadcastState();
+                            break;
+                        default:
+                            throw new InvalidOperationException("unknown terminal input kind");
+                    }
+                }).ConfigureAwait(false);
+
+                follower.Push(TerminalFrame.ForAck(command.Sequence));
+            }
+            catch (TerminalControlUnavailableException refusal)
+            {
+                follower.Push(TerminalFrame.ForAck(command.Sequence, refusal.Reason));
+            }
+            catch (Exception error) when (IsExited() && error is not InvalidOperationException)
+            {
+                // 进程已退出：这条命令没执行，但连接不因此失败。
+                _ = error;
+                follower.Push(TerminalFrame.ForAck(command.Sequence, TerminalRefusals.NotRunning));
+            }
+            catch (Exception error)
+            {
+                // ⚠️ 校验失败（序号断档已在上面单独处理；尺寸/字节超限在这里）与 provider 报错
+                // 都要**让这个附着失败**，而不是回一条 ack 了事——判据要求这种情况 `next()` 抛。
+                follower.Fail(error);
+                return;
+            }
+        }
+    }
+
+    private bool IsExited()
+    {
+        lock (_gate)
+        {
+            return _exited || _processCompleted || Info.State != "running";
+        }
+    }
+
+    private void RequireController(TerminalFollower follower)
+    {
+        bool exited;
+        Task? closing;
+        string state;
+        TerminalFollower? controller;
+        bool active;
+        lock (_gate)
+        {
+            exited = _exited || _processCompleted;
+            closing = _closing;
+            state = Info.State;
+            controller = _controller;
+            active = follower.Active;
+        }
+
+        if (exited || closing is not null || state != "running")
+        {
+            throw new TerminalControlUnavailableException("Terminal is not running", TerminalRefusals.NotRunning);
+        }
+
+        if (!ReferenceEquals(controller, follower) || !active)
+        {
+            throw new TerminalControlUnavailableException(
+                "Terminal input is controlled by another attachment", TerminalRefusals.ReadOnly);
         }
     }
 
@@ -280,6 +445,27 @@ public sealed class BrowserTerminal : IAsyncDisposable
         }
     }
 
+    private Task EnqueueAsync(Func<Task> operation)
+    {
+        Task pending;
+        lock (_gate)
+        {
+            pending = _operations.ContinueWith(
+                async _ => await operation().ConfigureAwait(false),
+                CancellationToken.None,
+                TaskContinuationOptions.None,
+                TaskScheduler.Default).Unwrap();
+
+            _operations = pending.ContinueWith(
+                static _ => { },
+                CancellationToken.None,
+                TaskContinuationOptions.None,
+                TaskScheduler.Default);
+        }
+
+        return pending;
+    }
+
     private Task<T> EnqueueAsync<T>(Func<T> operation)
     {
         Task<T> pending;
@@ -307,6 +493,22 @@ public sealed class BrowserTerminal : IAsyncDisposable
         var decoder = new StrictUtf8StreamDecoder();
         // `Done` 失败（启动失败/传输中断）要在下面转成 failed 状态，故保留异常。
         var outcome = _handle.Done;
+
+        // ⚠️ `Done` 一完成就标记"进程已完成"，**不等输出排空**：
+        // 上游语义是"进程完成之后、输出还在排空"这段时间里输入要被拒绝（`not-running`），
+        // 而 `info.state` 此刻仍然是 `running`（要等排空结束才变 `exited`）。
+        // 两个事实分开记，否则这段时间的输入会被错误地接受。
+        _ = outcome.ContinueWith(
+            _ =>
+            {
+                lock (_gate)
+                {
+                    _processCompleted = true;
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.None,
+            TaskScheduler.Default);
 
         Exception? failure = null;
         try

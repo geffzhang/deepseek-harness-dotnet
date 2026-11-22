@@ -53704,3 +53704,33 @@ terminal 只剩 `terminal.ts`（238 行/21 it）与 `index.ts`（353 行/46 it�
 第 395 次：50 工程 7448/13/0（合计 7461），changed count 1（Dsh.Tools.Tests 1180 → 1186，+6）。
 
 terminal 剩两块：`terminal.ts` 的输入泵（§547）、`index.ts`（353 行 / controller 46 it）。
+
+## §547 终端输入泵（2026-11-21）
+
+`terminal.ts` 的输入泵落位：判据 10 用例、变异 7 条全判别。`terminal.ts` 至此收全（输出链 §546 ＋ 输入泵 §547）。
+
+- **拒绝不是失败**：read-only／not-running／半关闭都回带原因的 ack；只有序号断档、字节/尺寸超限、provider 报错才让附着失败。
+- 三点关键：① `processCompleted`（Done 完成）与 `exited`（输出排空完）是**两个事实**，前者生效时 `state` 仍是 running；② 控制器移交要广播降级给**除新附着外**的旧附着（§546 去掉广播后旧附着收不到 `writable:false`）；③ detach 先 `input.DisposeAsync()` 唤醒挂起读、再 `await commands`。
+- 判据自身的问题：夹具只 `Emit` 不 `EndOutput` ⇒ `consume` 永不退出 ⇒ 判据死等。上游是 `output.end('FINAL OUTPUT')`（写入并结束）。
+
+### terminal 剩余
+
+只剩 `index.ts`（353 行 / controller 46 it）——整个控制器装配（Config 解析、list/create/rename/close、限额、error 映射）。
+
+### §547 当日日记（2026-11-21）
+
+输入泵这片比预想的费劲，原因不在实现本身，而在**判据挂起**这种最难查的失败形态——没有红，只是永远不结束。
+
+**核心语义一句话**：拒绝不是失败。read-only / not-running / 半关闭三档都回一条带原因的 ack，连接仍然健康；只有序号断档、超限、provider 报错才让附着失败。这条把"用户误操作"和"连接坏了"分开——否则一次过期输入就能炸掉整条流。
+
+**三个坑，都是先红后修**：
+
+1. `processCompleted` 与 `exited` 必须是两个事实。上游允许"进程已完成、输出还在排空"这段时间继续收 output，但输入要被拒。我最初只看 `_exited`（要等排空完才置位），于是这段时间的输入被错误接受。
+2. §546 我为了修"新附着先收 state 后收 snapshot"，把 `BroadcastState()` 整个去掉了。这留下一个坑：旧附着收不到 `writable: false`，控制器移交判据直接挂起。正解是**只广播给除新附着之外的旧附着**——新附着的快照已经带了 `writable: true`。这是跨片修正，说明"去掉一个动作"要看它还有没有别的职责。
+3. detach 顺序：先 `input.DisposeAsync()` 唤醒挂起的读，再 `await commands`。反了就是死等。
+
+**还有一次是判据自己写错**：`RefusesQueuedInput` 一直挂，查了半天发现夹具只 `Emit("FINAL OUTPUT")` 没结束输出流，`consume` 的 `await foreach` 永不退出，`exited` 状态永不发布。上游那行是 `output.end('FINAL OUTPUT')`——写入**并结束**。仿夹具时漏掉一个动作，判据就变成死等。这类错误不会给红，只给超时，定位成本极高。
+
+第 396 次：50 工程 7458/13/0（合计 7471），changed count 1（Dsh.Tools.Tests 1186 → 1196，+10）。
+
+`terminal.ts` 至此收全。只剩 `index.ts`（353 行 / controller 46 it）——控制器装配。

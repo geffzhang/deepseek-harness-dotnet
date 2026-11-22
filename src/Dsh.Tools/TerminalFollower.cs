@@ -65,6 +65,12 @@ public sealed record TerminalFrame(
     bool? Writable = null,
     string? Refusal = null)
 {
+    /// <summary>一条输入命令的确认（上游 `ack`）。</summary>
+    /// <param name="sequence">被确认的命令序号。</param>
+    /// <param name="refusal">拒绝原因；为空表示已接受。</param>
+    public static TerminalFrame ForAck(long sequence, string? refusal = null) =>
+        new(TerminalFrameType.Ack, sequence, Refusal: refusal);
+
     /// <summary>一帧 output。</summary>
     public static TerminalFrame Output(long sequence, string data) => new(TerminalFrameType.Output, sequence, data);
 

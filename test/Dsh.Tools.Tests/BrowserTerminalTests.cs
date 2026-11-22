@@ -119,7 +119,7 @@ public sealed class BrowserTerminalTests
         BrowserTerminal terminal, FakeHandle handle)
     {
         var abort = new CancellationTokenSource();
-        var iterator = terminal.AttachAsync(Limits, abort.Token).GetAsyncEnumerator();
+        var iterator = terminal.AttachAsync(null, Limits, abort.Token).GetAsyncEnumerator();
         Assert.True(await iterator.MoveNextAsync());
         return (terminal, handle, abort, iterator, iterator.Current);
     }

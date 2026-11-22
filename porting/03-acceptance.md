@@ -2348,3 +2348,33 @@ P1 `terminal` 第四片：`api/terminal-controller/src/terminal.ts` 的**输出�
 ### 验收读数
 
 Release 冷构建 0 警告 0 错误；第 395 次整份 **50 工程 7448 通过 / 13 跳过 / 0 失败**（合计 7461），`changed count 1`（`Dsh.Tools.Tests` 1180 → 1186，增 6），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
+
+## §547 终端输入泵落位（2026-11-21）
+
+P1 `terminal` 第五片：`terminal.ts` 的**输入泵**（§546 留后的那一半）。判据 10 个用例、变异 7 条 `ALL DISCRIMINATING`。
+
+### 核心语义：拒绝不是失败
+
+三档拒绝都**回一条带原因的 ack**，连接仍然健康：
+
+| 情形 | ack |
+|---|---|
+| 另一个附着持有输入控制 | `refusal: read-only` |
+| 进程已完成（含输出仍在排空） | `refusal: not-running` |
+| 输入通道半关闭 | 不再读，输出继续 |
+
+只有**序号断档、字节/尺寸超限、provider 报错**才让整个附着失败（`next()` 抛）。这条区分是本组最重要的判据边界——把拒绝当成失败，客户端会在一次误操作后整条连接崩掉。
+
+### 三个关键实现点
+
+1. **`processCompleted` 与 `exited` 必须是两个事实。** 上游语义是"进程完成之后、输出还在排空"这段时间里输入要被拒（`not-running`），而 `info.state` 此刻仍是 `running`。若只用 `_exited`，这段时间的输入会被错误接受（实测红）。
+2. **控制器移交要广播降级。** §546 为了修"新附着先收 state 后收 snapshot"而完全去掉了 `BroadcastState()`，结果旧附着收不到 `writable: false`（本片实测挂起）。正解：**只广播给除新附着之外的旧附着**——新附着的快照已带 `writable: true`，再推一帧会让顺序反掉。
+3. **detach 的顺序**：先 `input.DisposeAsync()`（唤醒挂起的 `MoveNextAsync`），再 `await commands`。反过来的话输入泵可能永远挂在一次读上，detach 卡死。
+
+### 一处判据自身的问题（值得记）
+
+`RefusesQueuedInputOnceTheProcessCompletesWhileOutputIsStillDraining` 起初一直挂：因为我在夹具里只 `Emit("FINAL OUTPUT")` 而**没结束输出流**，于是 `consume` 的 `await foreach` 永不退出、`exited` 状态永不发布。上游那一行是 `output.end('FINAL OUTPUT')`——**写入并结束**。夹具仿错了一个动作，判据就变成死等。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 396 次整份 **50 工程 7458 通过 / 13 跳过 / 0 失败**（合计 7471），`changed count 1`（`Dsh.Tools.Tests` 1186 → 1196，增 10），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
