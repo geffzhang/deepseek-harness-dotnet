@@ -109,6 +109,25 @@ public sealed class StaticRouteResolutionTests
         Assert.Equal(StaticRouteResolution.OctetStreamMime, Resolve("GET", path).Mime);
     }
 
+    [Theory]
+    [InlineData("app.JS", "text/javascript; charset=utf-8")]
+    [InlineData("APP.CSS", "text/css; charset=utf-8")]
+    public void MatchesExtensionsCaseInsensitively(string path, string expected)
+    {
+        // MIME 查表按**大小写不敏感**：`.JS` 与 `.js` 是同一个类型。
+        // 这条直接问 `MimeFor`，不经过 `Resolve`——它是 public 的独立能力，
+        // 别的地方（比如别的前端静态服务）也会直接用它。
+        Assert.Equal(expected, StaticRouteResolution.MimeFor(path));
+    }
+
+    [Fact]
+    public void MimeForHandlesPathsWithoutAnExtension()
+    {
+        // 没有扩展名的路径：不用 Path.GetExtension 的空串去查表，直接落 octet-stream。
+        Assert.Equal(StaticRouteResolution.OctetStreamMime, StaticRouteResolution.MimeFor("LICENSE"));
+        Assert.Equal(StaticRouteResolution.OctetStreamMime, StaticRouteResolution.MimeFor("/a/b/README"));
+    }
+
     [Fact]
     public void TreatsAMissingFileAsA404ButNotAPermissionFailure()
     {
