@@ -53606,6 +53606,18 @@ P1 terminal 第一片落地：`stream.ts` 的 TerminalFollower（87 行 / 9 it�
 
 terminal 类目后续顺序：retention.ts（132/12）→ shells.ts（66）→ terminal.ts（238/21）→ index.ts（353/controller 46 it）。client 层的 model/recovery（30/45 it）按范围声明排最后。
 
+## §544 方法论整理（2026-11-21，只读片）
+
+把 §542／§543 踩到的两类事故提炼成**可复用的判决方式**，新建 `porting/16-methodology.md`：
+
+1. **异步守卫**：`_x = RunAsync()` 形态的致命赋值顺序。`RunAsync()` 若同步跑完，其 `finally` 会先清空守卫、随后那行赋值把已完成 Task 塞回去 ⇒ 整条链停摆。两种症状（只跑一次 / 重试永不进入）与两种修法（调用前 `bool` 置位 / 先挂 `TaskCompletionSource`）都写进去了，并说明**为什么 TS 侧不容易踩到**（async 必先 yield）。
+2. **可控时钟只是近似**：`ManualTime` vs `vi.useFakeTimers` 的能力差距；纪律是"判据只钉可观察语义、不钉精确次数"，摆动不可收敛的断言**如实移除并注明等价覆盖**，绝不靠重跑或 `>=` 掩盖。附"另加可观测信号代替猜时序"的解法（§542 `IsWaiting`）。
+3. **编译失败会跑旧二进制 ⇒ 假绿**：先 `grep 'error CS'` 为空且见「已成功生成」再信判据。
+
+另附一张索引表，把散在逐片叙述里的判决方式（判重注释时效、同语义多处实现、语料 vs 判据、形状差口径、变异预期不咬、变异以崩溃形式出现）归到一处。
+
+本片**零代码改动**，判据数与全仓读数不变。
+
 ## §543 terminal retention（2026-11-21）
 
 `api/terminal-controller/src/retention.ts`（132 行 / 12 it）落 11 条判据、7 变异全判别。
