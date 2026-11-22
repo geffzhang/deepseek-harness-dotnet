@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Rpc 的行为测试：逻辑流表的关联与生命周期（§564）。
+
+    上游的流表住在 `api/gateway/src/stream-server.ts` 的 `RemoteStreamMuxConnection` 里，
+    但它判的那五条纪律与 socket 无关——迟到帧丢弃、重复 open、先登记后异步、失败传播、
+    关闭拍快照。把它们从 socket 里拔出来单独判，正是
+    `18-rpc-carrier-assessment.md` 第三节第 7 条"两个 Channel 交叉对拼"的同一手法：
+    不启进程、不开端口。
+
+    ⚠️ 没有 `DisableParallelization`：这个测试类不碰进程环境、不碰文件系统，
+       每条判据自带一张独立的表。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Rpc.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Rpc.Contract\Dsh.Rpc.Contract.csproj" />
+  </ItemGroup>
+
+</Project>

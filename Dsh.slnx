@@ -85,6 +85,7 @@
     <Project Path="test/Dsh.Approval.Tests/Dsh.Approval.Tests.csproj" />
     <Project Path="test/Dsh.Cmdline.Tests/Dsh.Cmdline.Tests.csproj" />
     <Project Path="test/Dsh.HomePaths.Tests/Dsh.HomePaths.Tests.csproj" />
+    <Project Path="test/Dsh.Rpc.Tests/Dsh.Rpc.Tests.csproj" />
     <Project Path="test/Dsh.Http.Proxy.Tests/Dsh.Http.Proxy.Tests.csproj" />
     <Project Path="test/Dsh.LaunchEnvironment.Tests/Dsh.LaunchEnvironment.Tests.csproj" />
     <Project Path="test/Dsh.Boot.Cmdline.Tests/Dsh.Boot.Cmdline.Tests.csproj" />
