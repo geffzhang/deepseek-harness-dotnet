@@ -70,6 +70,7 @@ public sealed class TerminalRetention : IDisposable
     private bool _closing;
     private bool _disposed;
     private Task? _cleanup;
+    private Task? _reportedCleanup;
 
     /// <summary>创建一个所有者，并立刻安排首次调度。</summary>
     /// <param name="policy">部署的时序选择。</param>
@@ -179,6 +180,7 @@ public sealed class TerminalRetention : IDisposable
         lock (_gate)
         {
             _cleanup = cleanup.Task;
+            _reportedCleanup = null; // 新一次清理：允许它自己再报一次失败
         }
 
         _ = RunCleanupAsync(cleanup);
@@ -303,6 +305,15 @@ public sealed class TerminalRetention : IDisposable
 
     private void ObserveCleanupFailure(Task cleanup)
     {
+        // ⚠️ 同一个清理任务只报一次失败。两个调用点（定时器到点的 closing 分支、观察判定到点）
+        // 都可能拿到**同一个** `Close()` 返回值；各挂一条 continuation 会让诊断回调被调两次，
+        // 而上游语义是"每次清理失败报一次"。
+        lock (_gate)
+        {
+            if (ReferenceEquals(_reportedCleanup, cleanup)) return;
+            _reportedCleanup = cleanup;
+        }
+
         _ = cleanup.ContinueWith(
             static (task, state) => ((Action<Exception>)state!)(task.Exception!.GetBaseException()),
             _failed,

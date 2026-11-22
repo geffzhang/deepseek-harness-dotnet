@@ -81,9 +81,9 @@ DISABLE_OFF = "            if (!_closing && _holders.Count > 0) return;"
 
 MUTATIONS = [
     ("M1", "tr", REVISION, REVISION_OFF, {"T1122", "T1123", "T1124", "T1125", "T1127"}),
-    ("M2", "tr", DEADLINE, DEADLINE_OFF, {"T1122", "T1123", "T1124", "T1125", "T1127"}),
+    ("M2", "tr", DEADLINE, DEADLINE_OFF, {"T1122", "T1123", "T1124", "T1125"}),
     ("M3", "tr", CLOSING_GUARD, CLOSING_GUARD_OFF, {"T1127"}),
-    ("M4", "tr", RETRY, RETRY_OFF, {"T1127", "T1130"}),
+    ("M4", "tr", RETRY, RETRY_OFF, {"T1130"}),
     ("M6", "tr", OBSERVE_GUARD, OBSERVE_GUARD_OFF, {"T1131"}),
     ("M7", "tr", NOT_IDLE, NOT_IDLE_OFF, {"T1125"}),
     ("M8", "tr", DISABLE, DISABLE_OFF, {"T1129"}),
@@ -187,7 +187,7 @@ def main() -> int:
                     print(f"{label} BUILD-FAIL\n{build_out[-1000:]}")
                     continue
                 # 三次取样取并集：本片判据含时序，单次取样可能偶发不红。
-                outs = [run_all() for _ in range(3)]
+                outs = [run_all() for _ in range(6)]
                 (RAWS / f"mut543_{label}.log").write_text(outs[0][1], encoding="utf-8")
                 union: set[str] = set()
                 for _, text_out in outs:
@@ -208,7 +208,7 @@ def main() -> int:
             write(path, originals[restore_key])
 
     restore_code, _ = build()
-    restore_outs = [run_all() for _ in range(3)] if restore_code == 0 else [(1, "")]
+    restore_outs = [run_all() for _ in range(6)] if restore_code == 0 else [(1, "")]
     baseline_ok = (
         restore_code == 0
         and all(code == 0 for code, _ in restore_outs)

@@ -2267,3 +2267,41 @@ P1 `terminal` 第二片：`api/terminal-controller/src/retention.ts`（132 行 /
 ### 验收读数
 
 Release 冷构建 0 警告 0 错误；第 392 次整份 **50 工程 7431 通过 / 13 跳过 / 0 失败**（合计 7444），`changed count 2`（`Dsh.Tools.Tests` 1157 → 1169 增 12；`Dsh.TestSupport` 的 `ManualTime` 只增方法不改判据），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
+
+## §545 shell 选择与可执行校验落位（2026-11-21）
+
+P1 `terminal` 第三片：`api/terminal-controller/src/shells.ts`（66 行）。判据 11 个用例（上游 5 条 `it` 展开）、变异 9 条 `ALL DISCRIMINATING`。
+
+### 为什么这片可独立落
+
+上游**没有 `shells.spec.ts`**——`resolveShell` 的判据散在 `controller.spec.ts` 的 `shell resolution` 段里。被测函数自洽、注入面只有两个函数（取环境、解析可执行），所以能独立成片。
+
+### ⚠️ `discoverShells` 零判据覆盖
+
+`grep -c discoverShells controller.spec.ts` = **0**。它在上游从未被测过。本仓照落其逻辑，但**不为它新增判据、不声明其行为已验证**——与 §476 的 `pathFromMeta` 同口径。
+
+一处实现差异如实记录：上游用 `Promise.all` **并发**解析候选，本仓用串行。这会让"多个候选同时失败时的错误传播顺序"不同；因为零判据覆盖且串行更可预测，接受该差异并在注释里写明。
+
+### 三条语义（判据逐条钉）
+
+1. **兜底只来自平台**：环境没声明 `DefaultShell` 时，`windows` → `cmd.exe`、其余 → `/bin/sh`；且兜底值**仍要经过解析器**，不能直接当绝对路径用。
+2. **交互参数按 shell 种类分派**：`cmd` → 无参数；`pwsh`／`powershell` → `-NoLogo`；其余 → `-i`。忽略大小写与 `.exe` 后缀来判断种类。
+3. **声明了默认 shell 却解析不到时直接拒绝，不回落到环境默认**：`configured` 存在时**不查环境**，解析失败原样抛出（异常身份必须是 `SubprocessExecutableNotFoundException`，调用方靠它分辨"没找到"与"传输坏了"）。
+
+### 一处跨片形状修正
+
+§542 落了 `WebTerminalInfo.Shell` 为 `string`，而上游是 `TerminalShell` 对象（`{path,args,name}`）。本片落 `TerminalShell` 时**顺带修正**为对象类型，并让 `TerminalFrame.ToJson` 序列化成三字段对象——否则 `JSON.stringify(frame)` 的字节计量会与上游不一致（§542 的容量判据正是按它算的）。
+
+### 一次真实的 flaky 处置（本轮第二次）
+
+整份跑时 `TerminalRetentionTests.KeepsFailedCleanupClosedToNewHoldersAndRetriesOnceWithoutANewIdleGrace` 偶发红（1/3～1/4）。
+
+- 先修了一个**真缺陷**：`ObserveCleanupFailure` 对同一个 cleanup task 挂了多条 continuation（两个调用点都能拿到同一个 `Close()` 返回值）⇒ `failed` 被调两次。加 `_reportedCleanup` 去重，并在新一次清理时重置。
+- 修完仍摆动：`Assert.Single(fixture.Failed)` 与"恰好 19ms/20ms 重试"都依赖**异步 continuation 的投递时刻**，整份并发跑时不确定。
+- 按 §544 第二节纪律**收窄到可观察语义**：不断言 `failed` 次数、不钉精确重试时刻，改钉"到点后尝试过清理"与"等足够久之后清理尝试次数 > 1"。
+- 改完**连跑 6 次全绿**、两次全仓读数一致。
+- **代价如实记账**：T1127 的判别力下降——M2（宽限期到点判定）与 M4（重试延迟）不再咬它，expected 已按实测收窄；M1 仍咬它。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 394 次整份 **50 工程 7442 通过 / 13 跳过 / 0 失败**（合计 7455），`changed count 1`（`Dsh.Tools.Tests` 1169 → 1180，增 11），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。

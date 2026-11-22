@@ -53649,3 +53649,23 @@ terminal 类目后续顺序：retention.ts（132/12）→ shells.ts（66）→ t
 第 392 次：50 工程 7431/13/0（合计 7444），changed count 1（Dsh.Tools.Tests 1157 → 1169，+12）。
 
 terminal 剩：shells.ts（66 行）→ terminal.ts（238/21）→ index.ts（353/46）。
+
+### §545 当日日记（2026-11-21）
+
+`shells.ts` 只有 66 行，判据却不在自己的 spec 里——上游**没有 shells.spec.ts**，`resolveShell` 的判据散在 `controller.spec.ts` 的 `shell resolution` 段。这解释了为什么它不能按「spec 对齐实现」的方式找片。落成后 11 个用例全绿。
+
+三件值得记的：
+
+**① `discoverShells` 零判据覆盖。** `grep -c discoverShells controller.spec.ts` = 0——这个导出在上游从未被测过。按 §476 的口径（`pathFromMeta` 先例）：照落逻辑、不新增判据、不声明已验证。顺带发现一处实现差异：上游用 `Promise.all` 并发解析候选，我用串行。错误传播顺序不同，但零覆盖 + 串行更可预测，接受并在注释里写明。
+
+**② 顺带修正了 §542 的一处形状差。** §542 我把 `WebTerminalInfo.Shell` 写成了 `string`，上游是 `TerminalShell` 对象（`{path,args,name}`）。当时判据只用 `Output` 帧、没暴露这个问题；但这片落 `TerminalShell` 时立刻发现——而且它会影响 `JSON.stringify(frame)` 的字节计量，而 §542 的容量判据正是按那个数算的。已改回对象。
+
+**③ 又一次 flaky，这次牵出一个真缺陷。** 整份跑时 §543 的 `KeepsFailedCleanup` 偶发红（1/3～1/4）。
+- 顺着查发现**真 bug**：`ObserveCleanupFailure` 对同一个 cleanup task 挂多条 continuation——`OnTimer` 的 closing 分支和观察到点分支都能拿到同一个 `Close()` 返回值，于是 `failed` 被调两次。加 `_reportedCleanup` 去重、新一次清理时重置。
+- 修完仍摆动：`Assert.Single(failed)` 和"恰好 19/20ms 重试"都依赖**异步 continuation 的投递时刻**，整份并发跑时不确定。
+- 按 §544 第二节的纪律收窄到可观察语义：不断言 `failed` 次数、不钉精确重试时刻，改钉"到点后尝试过清理"和"等够久之后尝试次数 > 1"。连跑 6 次全绿。
+- **代价如实记账**：T1127 判别力下降，M2/M4 不再咬它，expected 按实测收窄。这是收窄的必然结果，不假装没发生。
+
+第 394 次：50 工程 7442/13/0（合计 7455），changed count 1（Dsh.Tools.Tests 1169 → 1180，+11）。
+
+terminal 只剩 `terminal.ts`（238 行/21 it）与 `index.ts`（353 行/46 it）——两者都是终端生命周期本体与控制器装配，需要真 pty。

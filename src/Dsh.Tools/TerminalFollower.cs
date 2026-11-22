@@ -24,7 +24,7 @@ public enum TerminalFrameType
 /// <summary>宿主拥有的终端状态（上游 <c>WebTerminalInfo</c>）。</summary>
 /// <param name="Id">终端身份。</param>
 /// <param name="Title">标题。</param>
-/// <param name="Shell">shell 种类。</param>
+/// <param name="Shell">shell 配置（上游 <c>TerminalShell</c>：path/args/name 三字段对象）。</param>
 /// <param name="Cwd">初始工作目录；shell 内部 cd 不更新此字段。</param>
 /// <param name="Cols">列数。</param>
 /// <param name="Rows">行数。</param>
@@ -34,7 +34,7 @@ public enum TerminalFrameType
 public sealed record WebTerminalInfo(
     string Id,
     string Title,
-    string Shell,
+    TerminalShell Shell,
     string Cwd,
     int Cols,
     int Rows,
@@ -121,13 +121,37 @@ public sealed record TerminalFrame(
         return builder.ToString();
     }
 
+    private static string ShellJson(TerminalShell shell)
+    {
+        var builder = new StringBuilder();
+        builder.Append('{');
+        AppendKey(builder, "path", shell.Path, first: true);
+        builder.Append(",\"args\":[");
+        for (var index = 0; index < shell.Args.Count; index += 1)
+        {
+            if (index > 0) builder.Append(',');
+            AppendQuoted(builder, shell.Args[index]);
+        }
+
+        builder.Append(']');
+        AppendKey(builder, "name", shell.Name);
+        builder.Append('}');
+        return builder.ToString();
+    }
+
+    private static void AppendRawValue(StringBuilder builder, string key, string raw)
+    {
+        AppendQuoted(builder, key);
+        builder.Append(':').Append(raw);
+    }
+
     private static string InfoJson(WebTerminalInfo info)
     {
         var builder = new StringBuilder();
         builder.Append('{');
         AppendKey(builder, "id", info.Id, first: true);
         AppendKey(builder, "title", info.Title);
-        AppendKey(builder, "shell", info.Shell);
+        AppendRawValue(builder, "shell", ShellJson(info.Shell));
         AppendKey(builder, "cwd", info.Cwd);
         AppendKey(builder, "cols", info.Cols);
         AppendKey(builder, "rows", info.Rows);
