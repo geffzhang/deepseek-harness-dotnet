@@ -45,6 +45,7 @@
     -->
     <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
     <ProjectReference Include="..\Dsh.HomePaths\Dsh.HomePaths.csproj" />
+    <ProjectReference Include="..\Dsh.Rpc.Contract\Dsh.Rpc.Contract.csproj" />
     <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
     <!--

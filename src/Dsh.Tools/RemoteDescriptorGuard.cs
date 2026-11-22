@@ -1,6 +1,7 @@
 namespace Dsh.Tools;
 
 using System.Diagnostics.CodeAnalysis;
+using Dsh.Rpc;
 using System.Reflection;
 
 /// <summary>
@@ -183,5 +184,5 @@ public static class RemoteDescriptorGuard
     }
 
     private static string Describe(RemoteMethodDescriptor descriptor) =>
-        $"{descriptor.Namespace ?? descriptor.Service}/{descriptor.Method}";
+        $"{descriptor.Namespace ?? descriptor.Service}/{descriptor.WireMethod}";
 }

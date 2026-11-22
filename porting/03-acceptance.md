@@ -2760,3 +2760,73 @@ Release 冷构建 0 警告 0 错误；第 405 次整份 **50 工程 7565 通过 
 ### 验收读数
 
 Release 冷构建 0 警告 0 错误；第 407 次整份 **50 工程 7578 通过 / 13 跳过 / 0 失败**（合计 7591），`changed count 2`（`Dsh.Tools.Tests` 1303 → 1316，增 13；`Dsh.Architecture.Tests` 读数不变但决策已记录），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 426 条不变。
+
+## §563 远端方法样板：`Dsh.Rpc.Contract` ＋ `LlmRuntime` 三个 `@Remote` 方法（2026-11-22）
+
+把「标注 + 手写 descriptor + 守卫」这条链**第一次完整跑通**。判据 7 条（联调面）、新增工程 1 个（`Dsh.Rpc.Contract`）。
+
+### 为什么要新开一个工程
+
+契约（标注 + 描述符）原本落在 `Dsh.Tools`（L5），但它的**第二个消费者是 `Dsh.Llm`（L3）**——
+`ListProviders` / `ListConfigurableProviders` / `DiscoverModelsAsync` 三个上游 `@Remote` 方法。
+若契约住 L5，L3 就得**向上引用**，那是分层破口。
+
+所以新建 `Dsh.Rpc.Contract`（L1/L2 之间的旁支，**零依赖**）：契约在下、守卫（要反射）留在 `Dsh.Tools`。
+两边都是向下引用。这也顺带回答了"为什么不并进 `Dsh.Infra`"——那里是 OS 边界，
+而 RPC 契约连"文件"这个词都不该知道。
+
+### 联调抓到的第一个真问题（守卫当场生效）
+
+`EveryDescriptorMatchesTheRealMethodSignature` 一上来就红，报了五条：
+> `LlmRuntime.ListProviders carries [RemoteMethod] but has no descriptor`
+> `llm/listProviders: type LlmRuntime has no public instance method 'listProviders'`
+
+**根因：上游是 TypeScript（camelCase），C# 公开方法按规范是 PascalCase。**
+我最初把 descriptor 的 `Method` 写成线上名 `listProviders`，于是守卫去 C# 类型里找一个叫
+`listProviders` 的方法——当然找不到。
+
+修法是给 `RemoteMethodDescriptor` 加 `ExportName` 字段，语义分开：
+
+| 字段 | 含义 | 例 |
+|---|---|---|
+| `Method` | C# 实现名（PascalCase） | `DiscoverModelsAsync` |
+| `ExportName` | 线上端点名（沿用上游 camelCase） | `discoverModels` |
+| `WireMethod` | `ExportName ?? Method`（只在 `EndpointOf` 里回落一次） | — |
+
+**⚠️ 不能靠"把首字母转小写"猜**——`DiscoverModelsAsync` 的线上名是 `discoverModels`（去掉了 `Async` 后缀）。
+这是 `N030` 预警的"脱节"最直接的一种形态，**守卫在第一次联调就抓住了**。
+
+### 三个方法的契约
+
+| 端点 | 实现名 | 参数 | 取消位 |
+|---|---|---|---|
+| `llm/listProviders` | `ListProviders` | 无 | 否 |
+| `llm/listConfigurableProviders` | `ListConfigurableProviders` | 无 | 否 |
+| `llm/discoverModels` | `DiscoverModelsAsync` | `settingsNs` / `request` | **是**（末尾，不进线上） |
+
+`discoverModels` 那条正好验证了 `HasCancellationParameter`：上游
+`remoteDiscoverModels(settingsNs, request, signal)` 的 signal 占末尾参数位，
+但线上 `args` 只有两个业务字段。
+
+### ⚠️ 一次假绿，正是纪律里那条
+
+给 `Dsh.Tools.Tests` 编译时我看到 `error CS` 有 22 个，但测试**跑出了 13/13 全绿**。
+原因：契约迁到 `Dsh.Rpc` 命名空间后，测试文件缺 `using` 与工程引用，编译失败 ⇒ **跑的是上一次的二进制**。
+补上 `using Dsh.Rpc;` 与 `ProjectReference` 之后才是真结果（仍是 13/13，但这次是真绿）。
+
+这条已在 `16-methodology.md` 第三节记过，这轮又踩了一次——**"改了代码却全绿"必须先确认 build 真的成功**。
+
+### 判据自身也改了一次
+
+`ExportsDiscoverModelsUnderTheUpstreamEndpointName` 最初断言 `descriptor.Implementation == "DiscoverModelsAsync"`，
+加了 `ExportName` 之后 `Implementation` 变成冗余字段，断言失效。改成同时钉 `Method`（实现名）与
+`WireMethod`（线上名）两个事实。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 408 次整份 **50 工程 7585 通过 / 13 跳过 / 0 失败**（合计 7598），
+`changed count 2`（`Dsh.Tools.Tests` 1316 → 1323 增 7；`Dsh.Llm.Tests` 99 → 106 增 7），
+护栏 34/0/0、`slnx` 102、零 unsafe；差异账 426 条不变。
+
+**⚠️ 口径说明**：那个"50 工程"是**测试工程**数，不是 `src` 工程数。`Dsh.Rpc.Contract` 是纯契约库、
+没有独立测试工程（判据分布在 `Dsh.Tools.Tests` 与 `Dsh.Llm.Tests` 两处），所以这个数字不变是正确的。

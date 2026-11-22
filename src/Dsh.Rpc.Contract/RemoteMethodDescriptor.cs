@@ -1,4 +1,4 @@
-namespace Dsh.Tools;
+namespace Dsh.Rpc;
 
 /// <summary>
 /// 把一个公开实例方法标记为可经 RPC 表面调用的远端方法（上游 <c>typert/protocol</c> 的
@@ -60,10 +60,31 @@ public sealed record RemoteMethodDescriptor
     /// <summary>线上命名空间；省略时等于 <see cref="Service"/>（上游 <c>namespace</c>）。</summary>
     public string? Namespace { get; init; }
 
-    /// <summary>公开实例方法名（上游 <c>method</c>）。</summary>
+    /// <summary>
+    /// C# 侧的公开实例方法名（上游 <c>method</c> 的**实现**那一半）。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 这里是 PascalCase，不是线上的 camelCase。</b> 上游是 TypeScript，方法名本来
+    /// 就是 camelCase，一个字段就够；C# 的公开方法按规范是 PascalCase，而线上端点名沿用
+    /// 上游的 camelCase。<b>两者必须分开记，不能靠"转换成小写首字母"猜</b>——
+    /// 猜不准（<c>DiscoverModelsAsync</c> 的线上名是 <c>discoverModels</c>，去掉了 Async 后缀）。
+    /// </remarks>
     public required string Method { get; init; }
 
-    /// <summary>导出名与实现名不同时的实现成员（上游 <c>implementation</c>）。</summary>
+    /// <summary>
+    /// 线上端点名（上游 <c>RemoteMethodMarker.exportName</c>）；省略时等于 <see cref="Method"/>。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 与上游的一处结构性差异（<c>N030</c> 的延伸）。</b> 上游的实现名与导出名默认同一套
+    /// 命名规范（都是 camelCase），所以 <c>exportName</c> 只在少数别名场景出现；
+    /// 本仓每个方法都要过一次 <c>PascalCase → camelCase</c> 的命名边界，所以这个字段**几乎总要显式给**。
+    /// </remarks>
+    public string? ExportName { get; init; }
+
+    /// <summary>线上端点名（已应用 <c>ExportName ?? Method</c> 的默认规则）。</summary>
+    public string WireMethod => ExportName ?? Method;
+
+    /// <summary>实现成员名（上游 <c>implementation</c>）；省略时等于 <see cref="Method"/>。</summary>
     public string? Implementation { get; init; }
 
     /// <summary>

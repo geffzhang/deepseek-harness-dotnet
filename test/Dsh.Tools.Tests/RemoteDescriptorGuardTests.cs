@@ -1,5 +1,7 @@
 namespace Dsh.Tools.Tests;
 
+using Dsh.Rpc;
+
 /// <summary>
 /// 手写 descriptor 与实现一致性的守卫判据（差异账 <c>N030</c>）。
 /// </summary>

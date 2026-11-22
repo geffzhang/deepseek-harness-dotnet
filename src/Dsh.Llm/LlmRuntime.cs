@@ -2,6 +2,7 @@ namespace Dsh.Llm;
 
 using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Rpc;
 
 /// <summary>一个 provider 端点探查入口：给定草稿端点与一次性凭据，返回它公布的模型。</summary>
 /// <param name="request">端点、协议与凭据。</param>
@@ -34,6 +35,37 @@ public sealed class LlmRuntime : ILlmCallSource
 {
     /// <summary>服务名（<c>ctx.get('llm')</c>）。</summary>
     public const string ServiceName = "llm";
+
+    /// <summary>本服务三个远端方法的调用契约（上游 @Remote 三个方法的描述符，差异账 C081）。</summary>
+    public static RemoteMethodCatalog RemoteMethods { get; } = new(
+    [
+        new RemoteMethodDescriptor
+        {
+            Service = ServiceName,
+            Method = "ListProviders",
+            ExportName = "listProviders",
+            Parameters = [],
+        },
+        new RemoteMethodDescriptor
+        {
+            Service = ServiceName,
+            Method = "ListConfigurableProviders",
+            ExportName = "listConfigurableProviders",
+            Parameters = [],
+        },
+        new RemoteMethodDescriptor
+        {
+            Service = ServiceName,
+            Method = "DiscoverModelsAsync",
+            ExportName = "discoverModels",
+            Parameters =
+            [
+                new RemoteParameterDescriptor { Name = "settingsNs" },
+                new RemoteParameterDescriptor { Name = "request" },
+            ],
+            HasCancellationParameter = true,
+        },
+    ]);
 
     /// <summary>环绕每次流式模型调用的 waterfall 事件名。</summary>
     public const string StreamEvent = "llm/stream";
@@ -200,6 +232,7 @@ public sealed class LlmRuntime : ILlmCallSource
 
     /// <summary>描述有适配器的 provider 路由。</summary>
     /// <returns>按注册顺序排列的展示元数据。</returns>
+    [RemoteMethod]
     public IReadOnlyList<LlmProviderInfo> ListProviders()
     {
         var providers = new List<LlmProviderInfo>(_adapters.Count);
@@ -374,6 +407,7 @@ public sealed class LlmRuntime : ILlmCallSource
 
     /// <summary>列出每一个已声明的可配置 provider，不论是否已启用。</summary>
     /// <returns>按声明顺序排列的目录项副本。</returns>
+    [RemoteMethod]
     public IReadOnlyList<LlmConfigurableProvider> ListConfigurableProviders() =>
         [.. _directory.Values.Select(DirectoryEntries.Detach)];
 
@@ -429,6 +463,7 @@ public sealed class LlmRuntime : ILlmCallSource
     /// 请求描述的是一份**草稿**而不是已存储的路由，所以这里既不读也不写设置与凭据：
     /// 调用方自己持有这两者，而回复只是"可以采纳的候选元数据"。
     /// </remarks>
+    [RemoteMethod("discoverModels")]
     public async Task<IReadOnlyList<LlmDiscoveredModel>> DiscoverModelsAsync(
         string settingsNs,
         LlmModelDiscoveryRequest request,

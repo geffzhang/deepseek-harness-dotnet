@@ -54081,3 +54081,60 @@ M6 第一次跑出来是 GREEN。我的第一反应是"判据不够，得补强"
 第 407 次：50 工程 7578/13/0（合计 7591），changed count 2（Dsh.Tools.Tests 1303 → 1316，+13）。
 
 **下一步**：载具本体仍可以等，但 descriptor 这条路现在有守卫了，可以先落一条真实远端方法当样板——那会第一次把"标注 + 手写 descriptor + 守卫"这条链跑通。
+
+## §563 远端方法样板（2026-11-22）
+
+「标注 + 手写 descriptor + 守卫」第一次完整跑通。判据 7 条、新增工程 `Dsh.Rpc.Contract`。
+
+- **新开工程的理由**：契约的第二个消费者是 `Dsh.Llm`（L3），若契约住 `Dsh.Tools`（L5）就是向上引用。
+  `Dsh.Rpc.Contract` 放在 L1/L2 之间的旁支、零依赖，两边都向下引用。
+- **联调抓到的真问题**：上游 camelCase vs C# PascalCase。descriptor 的 `Method` 必须是**实现名**，
+  线上名另立 `ExportName`。**不能靠首字母转小写猜**——`DiscoverModelsAsync` 的线上名是 `discoverModels`（去掉 Async）。
+- 三个方法：`listProviders` / `listConfigurableProviders` / `discoverModels`，
+  最后一条验证了 `HasCancellationParameter`（末尾 signal 不进线上 args）。
+- **一次假绿**：编译失败（缺 using）却跑出旧二进制全绿。纪律里那条"改了代码却全绿先确认 build 成功"，又踩了一次。
+
+### 下一步
+
+载具本体（`wireStream` 两方法 + 准入 10 步）仍未落。但 descriptor 这条路已经**有守卫、有样板、有判据**——
+载具落地时可以直接消费 `LlmRuntime.RemoteMethods`。
+
+### §563 当日日记（2026-11-22）
+
+这条链第一次完整跑通：**标注 → 手写 descriptor → 守卫校验**。7 条判据。
+
+**新开一个工程是被逼的。** 契约原本落在 `Dsh.Tools`（L5），但它的第二个消费者是
+`Dsh.Llm`（L3）——那三个 `@Remote` 方法在那边。若契约住 L5，L3 就得向上引用，那是分层破口。
+所以新建 `Dsh.Rpc.Contract`（零依赖的旁支），契约在下、守卫（要反射）留 L5。两边都向下。
+这也顺带答了一个问题：**为什么不并进 `Dsh.Infra`**——那里是 OS 边界，而 RPC 契约连"文件"
+这个词都不该知道。
+
+**联调当场抓到真问题，这次守卫没白写。**
+
+`EveryDescriptorMatchesTheRealMethodSignature` 一上来就红，报了五条，核心是这条：
+> `llm/listProviders: type LlmRuntime has no public instance method 'listProviders'`
+
+根因很朴素：**上游是 TypeScript，方法名是 camelCase；C# 公开方法按规范是 PascalCase。**
+我把 descriptor 的 `Method` 填成线上名 `listProviders`，守卫就去 C# 类型里找一个叫
+`listProviders` 的方法——当然找不到。
+
+修法是给 descriptor 加 `ExportName`，把两个名字分开：`Method` 记实现名、`ExportName` 记线上名、
+`WireMethod` 做回落。**关键是别想"把首字母转小写就行"**——`DiscoverModelsAsync` 的线上名是
+`discoverModels`，去掉了 `Async` 后缀。靠猜一定错。
+
+这正是 `N030` 预警的"脱节"最直接的形态。上一片写守卫的时候它还只是纸面论证，
+这一篇它就抓到了第一个真 bug。
+
+**又一次假绿，而且是同一条纪律。**
+
+给 `Dsh.Tools.Tests` 编译时我注意到 `error CS` 有 22 个，但测试跑出了 13/13 全绿。
+原因：契约迁到 `Dsh.Rpc` 命名空间后测试文件缺 `using`，编译失败 ⇒ 跑的是上一次的二进制。
+
+补上之后仍是 13/13——但这次是真绿。方法论第三节写过"编译失败时跑的是旧二进制 ⇒ 假绿"，
+我又踩了一次。**看到"改了代码却全绿"，先确认 build 真的成功。**
+
+第 408 次：50 工程 7585/13/0（合计 7598），Dsh.Llm.Tests 99 → 106（+7），
+Dsh.Tools.Tests 保持 1323。
+
+**下一步**：载具本体还没落，但 descriptor 这条路现在有守卫、有样板、有判据。
+载具落地时可以直接消费 `LlmRuntime.RemoteMethods`——那份契约已经是被校验过的了。
