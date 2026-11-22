@@ -2443,3 +2443,40 @@ Release 冷构建 0 警告 0 错误；第 398 次整份 **50 工程 7491 通过 
 ### `index.ts` 仍未落的部分
 
 `environment`／`shells`／`list`／`create`／`retain`／`attach`／`close`／`disposeOwner`／`spawn` 的**宿主接线**。它们依赖 `TypertRemoteService`／`RemoteStream`（本仓无 RPC 载具）与 `Agent` 的 effect 生命周期；按 `LlmRuntime` 的 `C082` 先例，落地形态是"方法一个不少、去掉 RPC 暴露层"，仍待一片。
+
+## §550 终端控制器落位（2026-11-21）
+
+`index.ts` 的最后一块：`TerminalController` 的会话记账与生命周期。判据 12 个用例、变异 8 条 `ALL DISCRIMINATING`。**`terminal` 类目至此收全。**
+
+### 与上游的结构性差异（`C082` 同族）
+
+上游继承 `TypertRemoteService` 并给每个方法挂 `@Remote`，因为渲染进程要调它们。本仓的 RPC 载具还没移植，这一层是纯进程内对象：**方法一个不少**，少的是"暴露给远端"那层包装（`AttachAsync` 直接返回帧序列，而不是 `RemoteStream`）。
+
+### 进程分配是注入的，不是自建
+
+上游在 `spawn` 里调 `subprocess.spawnTerminal({...})`。本仓的 `subprocess-local` 尚未落地，所以控制器接 `ITerminalProcessAllocator`。这不是"少做一步"——真 PTY 分配（含前台组检查、会话静止、信号投递）是 subprocess 包的一整个深度原语，塞进控制器会让两层职责混在一起。注入点的形状照抄上游那一次调用的入参。
+
+**如实记账**：真 PTY 分配本身**不在本片验证范围**内。判据用桩替换分配器，驱动的是记账与生命周期。
+
+### 三条实现要点
+
+1. **关闭的顺序不能反**：先 `MarkClosed` 挡住后续请求，再等"进行中的创建"。上游注释写明 "close owns it even if create then rejects"——创建失败时 close 仍要负责清理它可能已经派出的进程。
+2. **会话级与宿主级两层清理都要先等进行中的创建**，否则会在进程还没分配完时去删一个不存在的记录。
+3. **`List` 的参数是 `sessionId` 而不是 Agent**：列历史终端不该把一个已离线的会话重新激活起来。
+
+### 两处「预期不咬」如实记录
+
+- **M4（关闭不记 `closedIds`）** 与 **M6（重复关闭重复终止）** 都**不红**：因为 `Release` 已经把终端移出表，后续路径走的是"终端不存在"而不是"已关闭"；重复关闭同理走不到第二次 `CloseAsync`。这是「删了绿先数别处几道门」——另有等价的门挡住了，不是判据缺失。我先补强了判据（钉错误文本、钉 terminate 计数），仍不咬，才按 §542 口径记「预期不咬」。
+- **M5 的连带项不稳**：不终止进程会连带影响上限判据，但三次取样里有时咬有时不咬（受并发调度影响）。按 3 次取样的实测收窄到稳定的两项。
+
+### 一处判据自身写错
+
+`ReportsCancellationBeforeTouchingTheAllocator` 起初断言"已取消的 signal 不触达分配器"。**上游不是这样**：它把 `AbortSignal.any([signal, ...])` 直接交给 `spawnTerminal`，由分配那一层自己拒绝（那是唯一能安全回滚的地方）。改成钉"分配器收到的是已取消的信号"，并记录原因。
+
+### 验收读数
+
+Release 冷构建 0 警告 0 错误；第 399 次整份 **50 工程 7503 通过 / 13 跳过 / 0 失败**（合计 7516），`changed count 1`（`Dsh.Tools.Tests` 1229 → 1241，增 12），护栏 34/0/0、`slnx` 101、零 unsafe；差异账 424 条不变。
+
+### terminal 类目完结
+
+`shells`（§545）→ `stream`（§542）→ `retention`（§543）→ `terminal` 输出链（§546）＋ 输入泵（§547）→ Config（§548）→ 准入（§549）→ controller（§550）。**唯一未验的是真 PTY 分配**（属 `subprocess-local`，另类目）。

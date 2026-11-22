@@ -53794,3 +53794,35 @@ terminal 剩两块：`terminal.ts` 的输入泵（§547）、`index.ts`（353 �
 第 398 次：50 工程 7491/13/0（合计 7504），changed count 1（Dsh.Tools.Tests 1205 → 1229，+24）。
 
 `index.ts` 还剩宿主接线那半边：`environment`/`shells`/`list`/`create`/`retain`/`attach`/`close`/`spawn` + `disposeOwner`。它们要 `TypertRemoteService`/`RemoteStream` 与 Agent effect——按 `LlmRuntime` 的 `C082` 先例做"方法一个不少、去掉 RPC 暴露层"。这是另一片，需要先定形状。
+
+## §550 终端控制器（2026-11-21）——terminal 类目完结
+
+`index.ts` 最后一块：`TerminalController` 的会话记账与生命周期。判据 12 用例、变异 8 条全判别。
+
+- **`C082` 同族**：无 RPC 表面，方法一个不少。
+- **进程分配注入**（`ITerminalProcessAllocator`）：真 PTY 属 `subprocess-local`，**不在本片验证范围**——判据用桩驱动记账与生命周期。
+- 三条要点：关闭先 `MarkClosed` 再等 pending（create 失败时 close 仍负责清理）；两层清理都先等创建；`List` 收 `sessionId` 不收 Agent（不激活离线会话）。
+- 两处预期不咬（M4/M6）：`Release` 已使终端不可达，另有等价门——先补强判据仍不咬才记账。
+- 判据自身写错一处：上游**不**在控制器里替分配器挡取消（交给 `spawnTerminal` 自己拒绝）。
+
+### terminal 类目完结盘点
+
+`shells`(§545) → `stream`(§542) → `retention`(§543) → `terminal` 输出链(§546)＋输入泵(§547) → `Config`(§548) → 准入(§549) → controller(§550)。
+
+**未验的只有真 PTY 分配**（`subprocess-local` 归入 subprocess 类目）。下一步可回到盘点表选新类目。
+
+### §550 当日日记（2026-11-21）——terminal 类目收尾
+
+`index.ts` 的最后一块落完，`terminal` 类目从 §542 到 §550 一共九片，到这里算告一段落。
+
+这片的核心判断是**接一个注入点而不是自建 PTY**。上游 `spawn` 里调 `subprocess.spawnTerminal`，那个原语包含分配终端进程、检查/信号前台进程组、判断会话静止——三件事互为依赖，塞进控制器会让两层职责糊在一起。所以我定义 `ITerminalProcessAllocator`，形状照抄上游那一次调用的入参。代价是**真 PTY 分配不在本片验证范围内**，这一点我写进了账本和文件注释，不假装验过。
+
+三条实现要点都是顺序问题：关闭必须先 `MarkClosed` 再等 pending（上游注释写明 create 失败时 close 仍要负责清理它已派出的进程）；两层清理都要先等进行中的创建；`List` 收 `sessionId` 不收 Agent（列历史终端不该激活离线会话）。
+
+**两处「预期不咬」是我这轮最想记的**。M4（关闭不记 `closedIds`）和 M6（重复关闭重复终止）都不红——因为 `Release` 已经把终端移出表，后续路径走的是"终端不存在"而不是"已关闭"。我第一反应是"判据缺了"，于是补强：钉错误文本必须是 "was closed in this Session"、钉 terminate 计数。补完仍不红，才确认是「另有等价的门挡住了」。这正是方法论里"删了绿先数别处几道门"的现场。
+
+**一处判据自己写错**：我断言"已取消的 signal 不触达分配器"，查上游才发现它**不**在控制器里挡取消，而是把组合后的 signal 交给 `spawnTerminal` 由那一层自己拒绝（那是唯一能安全回滚的地方）。改成钉"分配器收到的是已取消的信号"，并把原因写进判据注释。
+
+第 399 次：50 工程 7503/13/0（合计 7516），changed count 1（Dsh.Tools.Tests 1229 → 1241，+12）。
+
+**terminal 类目盘点**：`shells`(§545) → `stream`(§542) → `retention`(§543) → `terminal` 输出链(§546)＋输入泵(§547) → `Config`(§548) → 准入(§549) → controller(§550)。唯一没验的是真 PTY 分配，那属于 subprocess 类目。
