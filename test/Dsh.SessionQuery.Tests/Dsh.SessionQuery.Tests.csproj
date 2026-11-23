@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.SessionQuery 的纯判定测试（§598）：过滤谓词 ＋ 字面文本正则编译。
+
+    上游 `packages/session-query/session-query` 共 2201 行 12 个文件，本仓只判
+    `filters.ts`（243）的三个判定入口与 `config.ts`（57）的错误分类。
+    其余（`index`／`observation`／`corpus`／`tracing`／`cold-read`）要读会话日志、
+    要持缓存、要发追踪事件；`session-query-sqlite`（1781 行）整包依赖 `node:sqlite`。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.SessionQuery.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.SessionQuery\Dsh.SessionQuery.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+  </ItemGroup>
+
+</Project>
