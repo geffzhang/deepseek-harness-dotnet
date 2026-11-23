@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    LSP base-protocol 的**报文分帧**：`Content-Length` 分隔的 JSON-RPC。
+    上游 `packages/lsp/lsp-stdio/src/framing.ts`（102 行）。
+
+    只落这一个文件，不落 `connection.ts`（323）／`index.ts`（381）／`instance.ts`（350）／
+    `host.ts`（124）／`translate.ts`（235）／`protocol.ts`（80）／`abort.ts`（48）。
+    理由：那些文件要与子进程的 stdin/stdout 打交道、要维护连接状态机、要持能力协商结果。
+    而 `framing.ts` 的输入输出只有字节：`encodeMessage(obj) → byte[]`、
+    `Decoder.Push(bytes) → 完整消息列表`。**判据不需要一个真的进程。**
+
+    为什么不依赖任何本仓工程：`Buffer` 用 `byte[]` 代替，`JSON.stringify/parse` 用
+    `System.Text.Json` 代替，**没有领域类型**需要引用。
+
+    上游注释把安全意图讲得很清楚：*"bounding the header and total message size so a hostile
+    or broken server cannot exhaust memory"*——**两个上限都是功能，不是优化。**
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Lsp.Stdio</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Lsp.Stdio 的纯逻辑测试（§600）：LSP 报文分帧。
+
+    上游 `packages/lsp/lsp-stdio` 共 1643 行 8 个文件，本仓只判 `framing.ts`（102 行）。
+    其余（`connection`／`index`／`instance`／`host`／`translate`／`protocol`／`abort`）
+    要与子进程 stdin/stdout 打交道、要维护连接状态机、要持能力协商结果。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Lsp.Stdio.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Lsp.Stdio\Dsh.Lsp.Stdio.csproj" />
+  </ItemGroup>
+
+</Project>

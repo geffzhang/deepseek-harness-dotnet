@@ -5355,3 +5355,85 @@ Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 第 435 次整份 **57 工程 7901 通过 / 13 跳过 / 0 失败**（合计 7914），
 `changed count 2`（`Dsh.SessionQuery` 增校验与拷贝；`.Tests` 38 → 54），
 零 unsafe；差异账 426 条不变。
+
+## §600 LSP 报文分帧（2026-11-22）
+
+判据 21 条（新工程 `Dsh.Lsp.Stdio.Tests`）、变异 5 条**全判别**（23 秒——最快的一次）。
+
+### 选片：又一个零覆盖的组
+
+`packages/lsp` 在本仓完全不存。上游 `lsp-stdio` 共 1643 行 8 个文件，**只落 `framing.ts`（102 行）**：
+
+| 文件 | 行 | 落不落 |
+|---|---|---|
+| `framing.ts` | 102 | ✅ 输入输出只有字节 |
+| `connection`／`index`／`instance`／`host`／`translate`／`protocol`／`abort` | 1541 | ✗ 要与子进程 stdin/stdout 打交道、维护连接状态机 |
+
+### 两个内存上限是安全性质，不是可调参数
+
+上游注释：*"bounding the header and total message size so a hostile or broken server cannot
+exhaust memory"*。
+
+**没有上限时，一个永不发送分隔符的服务端会让缓冲区无限增长**——那不是"慢"，
+是**进程被 OOM 杀掉**。所以：
+
+- **头 64 KiB**（`1 << 16`）：防空闲对端一直发字节而不发 `\r\n\r\n`；
+- **单条消息上限**（构造参数）：防一条超长消息。
+
+两者各有专判据，且**都做了边界检查**（分隔符正好落在上限处是合法的）。
+
+### `Content-Length` 数的是字节数
+
+上游用 `Buffer.from(json, 'utf8').length`。**对纯 ASCII 内容字符数等于字节数，
+但只要有一个汉字，字节数是字符数的三倍。**
+
+用字符数会让对端读到一个**被截断的 JSON**，然后报语法错——而那个错看起来像
+"消息格式不对"，不像是我们的编码器算错了长度。
+
+判据 `EncodesWithTheByteLengthNotTheCharacterCount` 用 `{"text":"中文"}` 构造，
+并额外交互验证 `declared > 字符数`（证明这条判据不是恒真的）。
+
+### 状态机：一次 `Push` 可能解出多条
+
+上游用 `for (;;)` 循环直到 `next()` 报告"字节不够"。
+
+**漏掉循环会让一次读到两条消息时只处理第一条**，剩下的留在缓冲区里等下一次读——
+而如果对端不再发，它就**永远留在那里**。判据
+`DecodesTwoFramesArrivingInOneChunk` 专门钉这一格。
+
+另有一条逐字节喂的判据（`DecodesAFrameSplitAcrossManyChunks`）钉"任意位置断开都能接上"。
+
+### ⚠️ 一处 AOT 约束（C# 特有）
+
+`JsonSerializer.SerializeToUtf8Bytes<T>` 在 AOT/Trim 下触发 **IL2026 / IL3050**，而本仓
+"警告即错误"。改用 `JsonElement.WriteTo(Utf8JsonWriter)`：
+
+**它是"已解析文档"的原样回写，不需要类型元数据**——两条分析器都满意，
+而且语义上更贴切（我们只是把一棵已有的树写出去，不是序列化某个 CLR 类型）。
+
+### ⚠️ 两轮变异调整，两次都是"变异没打到关键处"
+
+1. **M1 首轮 GREEN**：我把 `Utf8JsonWriter` 换成 `Encoding.UTF8.GetBytes(...)`——
+   **两者都算字节数**，根本没变成"用字符数"。改成让 `Content-Length` 用
+   `message.GetRawText().Length` 之后才红。
+2. **M1 第二轮漏 `HandlesAMultibyteBody`**：查下来那条判据用的是**测试自己的 `Frame` 辅助方法**
+   （自己算字节数），不经过被测代码的编码器——它守的是**解码端**"按字节切"。
+   **这是判据分工正确，不是缺口**，按实测修正预期。
+
+**第二次尤其值得记：判据名里有 "multibyte" 不等于它测的是编码端。**
+名字描述的是**场景**，不是**被测对象**——两者很容易被混为一谈。
+
+### 顺手改了骨架的一处限制
+
+变异骨架原来要求锚点**恰好命中 1 处**、且只替换第一处。本片 M1 的锚点在
+`EncodeMessage` 与 `Frame` 两处都出现，**必须同时改**（否则两条路径算出的长度不一致，
+测的就不是"用字符数"这个错误）。
+
+改成：**至少命中 1 处**、**全部替换**。命中 0 处才是问题。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
+第 436 次整份 **58 工程 7922 通过 / 13 跳过 / 0 失败**（合计 7935），
+`changed count 4`（新增 `Dsh.Lsp.Stdio` 与 `.Tests`；`slnx` 115 → 117），
+零 unsafe；差异账 426 条不变。
