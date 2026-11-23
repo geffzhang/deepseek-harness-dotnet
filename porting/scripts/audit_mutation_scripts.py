@@ -40,45 +40,85 @@ import re  # noqa: E402
 SCRIPTS = Path(__file__).parent
 REPO = SCRIPTS.parent.parent
 
-# 脚本名 → 它服务的那条判据所在的用例文件（相对仓库根）。
-# ⚠️ 没列在这里的脚本不做标签表核对（它们可能用别的抽取方式，或标签表就是手写的两份之一）。
-TAG_TABLE_TARGETS: dict[str, str] = {
-    "mut_lookup_resolver.py": "test/Dsh.Rpc.Host.Tests/RemoteLookupResolverTests.cs",
-    "mut_receiver_resolver.py": "test/Dsh.Rpc.Host.Tests/RemoteReceiverResolverTests.cs",
-    "mut_remote_access.py": "test/Dsh.RemoteAccess.Tests/RemoteAccessDeciderTests.cs",
-    "mut_rpc_peer.py": "test/Dsh.Rpc.Host.Tests/PeerTests.cs",
-    "mut_wire_stream.py": "test/Dsh.Rpc.Host.Tests/WireStreamTests.cs",
-    "mut_compactable_range.py": "test/Dsh.Compaction.Tests/CompactableRangeSelectorTests.cs",
-    "mut_summary_framing.py": "test/Dsh.Compaction.Tests/SummaryFramingTests.cs",
-}
-
 
 def stale_tag_tables() -> list[str]:
-    """核对已知脚本的标签表与用例方法是否一一对应。"""
+    """核对**每一个带 `TAGS` 表的脚本**，标签表与它跑的测试方法是否一一对应（§591）。
+
+    **⚠️ §591 之前这个检查只覆盖手工登记的 8 个脚本，而实际有 24 个脚本带 `TAGS` 表。**
+    剩下 16 个里，`mut_static_route.py` **有两个方法没有标签**——它们的 `[FAIL]` 行会被
+    `if short in TAGS` 静默丢弃 ⇒ **那两条变异永远判 GREEN**。这正是 §575 记录过的缺陷形态，
+    在无人守卫的地方又长出来了。
+
+    **⚠️ 一个脚本可以跑多个 `-class`。** `mut_small_packages_a.py` 同时跑
+    `AnonymousUserIdTests` 与 `LazyLoadTests`，标签表覆盖两者的并集。
+    只按单个类核对会误报"stale tag"（§591 首轮就误报了这一个）——
+    **所以必须把所有 `-class` 的方法取并集再比。**
+
+    **⚠️ 为什么是「报告」而不是「自动补 tag」。** 补 tag 要猜编号，而编号错了不会报错，
+    只会让 `reds()` 把两条不同的判据混成一个——那是更隐蔽的错误。
+
+    :returns: 问题描述列表。
+    """
     problems: list[str] = []
-    for name, relative in sorted(TAG_TABLE_TARGETS.items()):
-        script = SCRIPTS / name
-        if not script.is_file():
-            problems.append(f"{name}: script not found")
+    for script in sorted(SCRIPTS.glob("mut_*.py")):
+        if script.name == "mut_support.py":
+            continue
+        txt = script.read_text(encoding="utf-8")
+        table_m = re.search(r"^TAGS = \{(.*?)^\}", txt, re.S | re.M)
+        if not table_m:
+            continue
+        tags = dict(re.findall(r'"([A-Za-z0-9_]+)": "(T\d+)"', table_m.group(1)))
+
+        proj_m = re.search(r'EXE = REPO / "test/([^/]+)/', txt)
+        if not proj_m:
+            problems.append(f"{script.name}: has a TAGS table but cannot locate its test project")
             continue
 
-        text = script.read_text(encoding="utf-8")
-        table = set(re.findall(r'^\s+"([A-Za-z0-9_]+)": "T\d+",', text, re.M))
-        if not table:
-            problems.append(f"{name}: no tag table found (format changed?)")
+        classes = re.findall(r'-class", "([A-Za-z.]+)"', txt)
+        # ⚠️ 没有 -class ⇒ 脚本跑**整个工程**（§591）。
+        #
+        # **这类脚本只核对一半**：表里每一项都要能在工程里找到对应方法（防 stale），
+        # **但不核对"有没有方法漏标签"**——因为跑整工程的脚本，它的 `TAGS` 本来就只覆盖
+        # 它变异会打到的那些类，未列出的方法失败不会被它关心。
+        #
+        # ⚠️ 第一版对这类脚本也核了"漏标签"，于是把整个工程的几百个方法全报成 untagged
+        # （输出 54KB）——**那是把检查做过头**，会让真正的缺陷淹在噪音里。
+        whole_project = not classes
+        files: list[Path] = []
+        if classes:
+            for full in classes:
+                files.append(REPO / "test" / proj_m.group(1) / (full.split(".")[-1] + ".cs"))
+        else:
+            files = sorted((REPO / "test" / proj_m.group(1)).glob("*Tests.cs"))
+
+        methods: set[str] = set()
+        missing_files: list[str] = []
+        for candidate in files:
+            if not candidate.is_file():
+                missing_files.append(candidate.stem)
+                continue
+            methods |= set(re.findall(
+                r"public (?:async )?(?:Task|void) ([A-Za-z0-9_]+)\(",
+                candidate.read_text(encoding="utf-8")))
+
+        if missing_files:
+            problems.append(f"{script.name}: cannot locate {', '.join(missing_files)}")
+            continue
+        if not methods:
+            scope = ", ".join(classes) if classes else f"all *Tests.cs in {proj_m.group(1)}"
+            problems.append(f"{script.name}: no test methods found for {scope}")
             continue
 
-        test_file = REPO / relative
-        if not test_file.is_file():
-            problems.append(f"{name}: test file not found: {relative}")
-            continue
-
-        methods = set(re.findall(
-            r"public (?:async )?(?:Task|void) ([A-Za-z0-9_]+)\(", test_file.read_text(encoding="utf-8")))
-        for missing in sorted(methods - table):
-            problems.append(f"{name}: test method {missing} has no tag (failures would be dropped)")
-        for stale in sorted(table - methods):
-            problems.append(f"{name}: tag {stale} names a method the test file does not have")
+        untagged = [] if whole_project else sorted(methods - set(tags))
+        unknown = sorted(set(tags) - methods)
+        if untagged:
+            problems.append(
+                f"{script.name}: these test methods have no tag "
+                f"(their failures would be silently dropped): {', '.join(untagged)}")
+        if unknown:
+            problems.append(
+                f"{script.name}: the tag table names methods the tests do not have "
+                f"(stale copy?): {', '.join(unknown)}")
     return problems
 
 

@@ -4578,3 +4578,72 @@ public (?:async )?(?:Task|void) ([A-Za-z0-9_]+)\
 四个近期脚本 `--check` 全通过；`mut_token_estimator.py` 实跑
 `baseline_ok=True expected=15`、`ALL DISCRIMINATING`（确认改动未破坏既有脚本）；
 `audit_mutation_scripts.py` 现在输出 19 条硬编码提醒（仍待迁移）＋ 0 条数字不符。
+
+## §591 标签表检查的覆盖缺口（2026-11-22）
+
+零新增判据。承接 §590 那条"工具自身的正确性也要被怀疑"。
+
+### 问题：检查只盖了三分之一
+
+审计里核对标签表的函数（`assert_tag_table_matches`，§575 落）只对**手工登记的 8 个脚本**生效，
+而实际有 **24 个脚本**带 `TAGS` 表。
+
+**剩下 16 个里，`mut_static_route.py` 有两个方法没有标签**：
+
+```
+these test methods have no tag (their failures would be silently dropped):
+  MatchesExtensionsCaseInsensitively, MimeForHandlesPathsWithoutAnExtension
+```
+
+**这正是 §575 记录过的缺陷形态，在无人守卫的地方又长出来了。**
+这两个方法的变异**永远判 GREEN**——它们的 `[FAIL]` 行被 `if short in TAGS` 静默丢弃。
+
+已补上两条标签（`T1213`／`T1214`）。
+
+### 改法：自动发现，取消手工登记
+
+`stale_tag_tables()` 改成遍历**所有**带 `TAGS = {` 的脚本，从脚本自己的
+`EXE` 路径与 `-class` 参数推断被测文件。
+
+**⚠️ 一个脚本可以跑多个 `-class`。** `mut_small_packages_a.py` 同时跑
+`AnonymousUserIdTests` 与 `LazyLoadTests`，标签表覆盖两者的**并集**。
+按单个类核对会误报"stale tag"——**首轮就误报了这一个**。所以方法集必须取并集。
+
+### ⚠️ 一次"做过头"的修正（值得记）
+
+对**跑整工程**的脚本（没有 `-class`），我第一版让它们核对"工程内所有 `*Tests.cs` 有没有漏标签"。
+
+结果输出 **54KB**——整个工程的几百个方法全被报成 `untagged`。**那是把检查做过头，
+会让真正的缺陷淹在噪音里。**
+
+改法：跑整工程的脚本**只核对一半**——表里每一项都要能找到对应方法（防 stale），
+**但不核对"有没有方法漏标签"**。理由：跑整工程的脚本，它的 `TAGS` 本来就只覆盖
+它变异会打到的那些类，未列出的方法失败不会被它关心。
+
+**"检查更全面"不等于"检查更好"。** 一个噪音太大的检查等于没有检查。
+
+### 验证过它真能抓
+
+删掉 `mut_wire_stream.py` 的一个真实标签：
+
+```
+mut_wire_stream.py: these test methods have no tag
+  (their failures would be silently dropped): RoutesAPlainEndpointToTheCallPath
+```
+
+名字直接点出来。之后从备份恢复，`git status` 干净。
+
+### ⚠️ 一处操作纪律的自我纠正
+
+验证时我先用了 `git checkout -- <file>` 恢复临时改动。**MEMORY 里明确记过要禁用这个命令**
+（它会丢弃工作区所有未提交改动，而不只是我以为的那一处）。
+
+改用 `cp` 备份 + 恢复，事后 `git status` 确认干净。
+
+**这类"顺手用了一个记录里禁止的命令"最容易在赶进度时发生**——而它的代价是不可逆的。
+
+### 验收读数
+
+本片只改 2 个 Python 脚本（`audit_mutation_scripts.py`、`mut_static_route.py`），
+`src/` 与 `test/` 零改动；
+审计现在输出 **19 条**（全是硬编码条数，待迁移）＋ **0 条**标签表问题。

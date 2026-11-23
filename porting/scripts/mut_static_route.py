@@ -37,6 +37,8 @@ TAGS = {
     "MapsKnownExtensionsToTheirTypes": "T1210",
     "ShipsUnknownExtensionsAsOctetStream": "T1211",
     "TreatsAMissingFileAsA404ButNotAPermissionFailure": "T1212",
+    "MatchesExtensionsCaseInsensitively": "T1213",
+    "MimeForHandlesPathsWithoutAnExtension": "T1214",
 }
 
 METHOD_CHECK = """        if (!string.Equals(request.Method, "GET", StringComparison.Ordinal)
