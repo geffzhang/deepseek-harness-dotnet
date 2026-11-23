@@ -16,7 +16,7 @@
     "谁是压缩 checkpoint"这件事留给 compaction——本仓照这个分界。
     `Dsh.Ai/StreamChunks.cs:280` 早就在文档里点名了 `Dsh.Compaction` 这个名字。
 
-    依赖方向：只引 `Dsh.Ai`（取 `MessageSource`）。不引 `Dsh.Session`——checkpoint 是
+    依赖方向：引 `Dsh.Ai`（`MessageSource`）、`Dsh.Session`（表面与事件）、`Dsh.Tools`（工具配对）。
     **消息来源**的一种，不是会话记录的一种；它出现在会话里，但不认识会话。
   -->
   <PropertyGroup>
@@ -28,6 +28,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Tools\Dsh.Tools.csproj" />
   </ItemGroup>
 
 </Project>

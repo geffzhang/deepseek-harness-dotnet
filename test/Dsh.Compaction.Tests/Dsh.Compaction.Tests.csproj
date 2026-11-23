@@ -23,6 +23,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dsh.Compaction\Dsh.Compaction.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Tools\Dsh.Tools.csproj" />
   </ItemGroup>
 
 </Project>

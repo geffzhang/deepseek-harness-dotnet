@@ -3623,3 +3623,66 @@ Release 冷构建 0 错误；Debug 构建 0 错误；
 第 419 次整份 **54 工程 7694 通过 / 13 跳过 / 0 失败**（合计 7707），
 `changed count 2`（`Dsh.Rpc.Host` 增 `WireStream`；`Dsh.Rpc.Host.Tests` 34 → 44），
 护栏 34/0/0、`slnx` 109、零 unsafe；差异账 426 条不变。
+
+## §577 可压缩区间选址（2026-11-22）
+
+判据 11 条（`Dsh.Compaction.Tests` 13 → 24）、变异 5 条**全判别、无一条无法分辨**（231 秒）。
+
+### 先查证：`compaction/index.ts` 不是"195 行的主体"
+
+上一轮我以为它是主体。查完发现**判断错了**：`CompactionEngine extends Service` 是一个**纯抽象端口**
+——三个 `abstract` 方法（`compactIfNeeded` / `compactNow` / `compactRegion`），**没有实现体**。
+真正的压缩逻辑在四个后端包里，`compaction-basic` 有 1715 行。
+
+这个纠正有意义：**端口本身落了也只是个基类**，而 `region.ts` 里那个 `selectCompactableRange`
+才是"压哪一段"的真正内核。
+
+### 落了什么
+
+`RegionSelector`（`CompactableRangeSelector.Select`）＋ 两个最小契约（`TokenMeasurement` / `TokenSurfaceNode`）。
+
+**输入是"当前表面 + 每节点计价 + 保留预算"，输出是一段区间或 `null`。**
+不写日志、不调模型、不认识 Agent ⇒ 判据能自立。
+
+`RegionSelector` 依赖本仓已有的 `Session.Surface.Nodes`（§551 起）与
+`ToolPairing.BalancedBefore`（§551 落的）——**没有造任何新基础件**。
+
+### 三条约束，缺一条都会压坏东西
+
+1. **保留至少 `retainTokens` 的近期尾巴**——从尾部反向累加，够预算就停。压掉整个对话会把"刚才在做什么"一起抹掉。
+2. **绝不切开 assistant 的工具调用与它的结果**——收尾切点收缩到配平位置。切开之后模型会看到
+   "调用了工具但没有结果"，那是**畸形历史**，下一次请求可能直接被拒。
+3. **开头的 `system/message` 不纳入区间**——系统提示词不属于"可压缩的对话历史"。
+
+### 一处比上游保守的处置
+
+上游用非空断言取表面首个节点的事件（注释写"表面节点都是当前日志序号，所以事件一定存在"）。
+本仓 `IsSystemHead` 用 `EventAt` 的**可空返回**，找不到时按"不是系统消息"处理——
+即**把它当成可压缩内容**（多压一个节点好过静默跳过）。真正的表面一致性问题由
+`ToolPairing` 在其他切点上暴露。
+
+### ⚠️ 判据第一版场景选错了（M3 首轮不咬）
+
+`StopsShrinkingAtAToolPairBoundary` 第一版用表面 `[调用 c1] [结果 c1] [轮次 x]`。问题有两个：
+
+1. **那个表面上每个切点本来就平衡**，收缩分支一次都没被触发 ⇒ 去掉收缩不影响结果；
+2. 它断言的 `BalancedAfter(range.End)` 是**必然成立**的性质（结果已到即配对完整），
+   所以那条断言即使不收缩也照红不起来。
+
+**"断言了一个必然成立的性质"是判据失效的典型形态**——它看起来在钉某件事，实际什么都没钉。
+
+改成两条互补的判据：
+
+- `ShrinksFurtherWhenTheDefaultCutWouldSplitAPair`：表面 `[轮次 a] [调用 c1] [结果 c1]`、预算 10
+  ⇒ 默认切点落在"结果 c1 之前"，那里 c1 的调用还悬挂着 ⇒ **必须往前缩到"调用 c1 之前"**。
+  断言具体的 `Start`/`End`，不是"切点平衡"。
+- `StopsShrinkingAtAToolPairBoundary`：断言"没有多压"，也钉具体位置。
+
+改完之后 M3 立刻变红。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；
+第 420 次整份 **54 工程 7705 通过 / 13 跳过 / 0 失败**（合计 7718），
+`changed count 2`（`Dsh.Compaction` 增选区逻辑；`Dsh.Compaction.Tests` 13 → 24），
+护栏 34/0/0、`slnx` 109、零 unsafe；差异账 426 条不变。
