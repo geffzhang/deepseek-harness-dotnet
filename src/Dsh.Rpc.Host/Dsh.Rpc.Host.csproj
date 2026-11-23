@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    RPC 连接层的 **Host 侧骨架**：Peer（连接对端）的身份与生命周期。
+    上游 `typert/protocol` 的 `PeerScope`（在 `types.ts` 里，与 `RemoteInvocation` 相邻）。
+
+    这一层回答一个问题：**"一个被连接层接进来的对端是什么"**——
+    一个有身份、有作用域、有取消信号、能被释放的连接会话。它**不做**业务判定，
+    也不认识任何具体的 driver（谁能连进来由连接层自己决定）。
+
+    为什么单独开工程而不是并进 `Dsh.Rpc.Contract`：契约层是**零依赖**的纯形状，
+    而这一层要 `Dsh.Cordis.Context`（连接期注册与释放都靠它）。分开之后
+    `Dsh.Llm`（L3）这种只需要契约的工程不必被迫拉进内核层。
+
+    依赖方向：`Dsh.Rpc.Contract`（形状）＋ `Dsh.Cordis`（L2 内核，作用域与释放）。
+    不引 `Dsh.Session`——Peer 不认识会话；会话是 `resolveReceiverContext` 之后的事。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Rpc.Host</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Rpc.Contract\Dsh.Rpc.Contract.csproj" />
+  </ItemGroup>
+
+</Project>

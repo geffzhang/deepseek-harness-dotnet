@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Rpc.Host 的判据（§571）：Peer 的身份与生命周期。
+
+    这里判的是**连接会话的语义**，不是协议帧的内容：
+    一个 Peer 注册的东西是否随它释放、信号是否在释放时取消、
+    并发释放是否共享同一次收尾。三条都不需要真 socket。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Rpc.Host.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Rpc.Host\Dsh.Rpc.Host.csproj" />
+  </ItemGroup>
+
+</Project>

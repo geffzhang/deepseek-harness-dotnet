@@ -54355,3 +54355,26 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
 - 代价是实的：多一个第三方生成器；事例从 `sealed record` 变 struct（失去 `with`／引用相等／可为 null）；
   禁用 `ref struct` 变体（要 `Unsafe`，与零 unsafe 冲突）。
 - 重启条件：出现「高频 + 小载荷 + 不依赖 record 语义」的判别集，**且先有性能基线**。
+
+## §571 连接层骨架：`Peer`（2026-11-22）
+
+判据 13、变异 7（4 真判别 + 2 如实记为无法分辨）。
+
+- **⚠️ 纠错**：我前几片反复写"卡在 `Peer` 与 `Context`，本仓都没有"——**后半句是错的**。
+  `Dsh.Cordis` 有 3633 行（`Context`/`Fiber`/`Effect`/`Registry`/`Reflect`/`Isolate` 全在），
+  `Dsh.Session` 6950 行。**真正缺的只有 `Peer`（本片落的）、访问控制决策器、lookup 注册表。**
+- 落了 `Peer`（`Id`/`Context`/`Principal`/`Signal`/`Interactions`）＋ `PeerId`/`PrincipalKind`。
+- **两个设计决定**：`Context` 用 `Inject` 建独立 Fiber（`Extend` 会共享父 Fiber ⇒ 无法单独撤下 ⇒ 悬空注册）；
+  `Interactions` 默认 `None`（**多给能力比少给危险**）。
+- **释放顺序**：先取消信号、再撤作用域（反过来会"边撤边用"）。
+- **⚠️ 判据第一版假设错了**：以为"Peer 注册的服务在父上下文查不到"，实际 Cordis 的服务是**全局可见**、
+  按 isolate 索引——作用域管的是**撤下时机**不是可见性。改成判"释放后撤下"。
+  **这是判据写错不是实现写错。**
+- **两条变异如实记为无法分辨**：M4（两次释放之间没有可靠插入点）、
+  M6（`CTS.Dispose` 的可观察后果只有句柄归还；`Register` 在源已释放时**不抛**，实测）。
+- **一处跨工程假绿**：M7 变异 Contract 但只装 Host 产物 ⇒ 跑旧依赖 DLL。修法两个都装（与 §565 同族）。
+
+### 现在解开了什么
+
+准入流水第 2 步（`assertPeerLive`）与第 6 步（访问控制读 `Peer.Principal`）**现在有对象可依**；
+第 7–8 步（`resolveReceiverContext`）要的 `Context` 本来就有。**剩余门槛只有访问决策器与 lookup 注册表。**

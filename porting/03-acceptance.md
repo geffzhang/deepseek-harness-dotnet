@@ -3188,3 +3188,79 @@ Release 冷构建 0 错误；Debug 构建 0 错误；
 本片要额外说清的是**省的是哪一份分配**：原生 union 的**联合值本身不装箱**
 （`sizeof=8`，引用 + 标签），分配来自**每个事例的 record**；`StructUnion` 省的是那一次。
 把这一点写成"消除装箱"会让人以为联合值在装箱，那是错的。
+
+## §571 连接层骨架：`Peer` 的身份与生命周期（2026-11-22）
+
+按用户指示"立 Cordis/连接层的最小骨架，解开卡住的那一大片"。判据 13 条、变异 7 条（4 真判别 + 2 如实记为无法分辨）。
+
+### ⚠️ 先纠一个我自己的错账
+
+前几片我反复写"卡在 `Peer` 与 `Context`，本仓都没有"。**这句话的后半是错的。**
+
+查证结果：`Dsh.Cordis` 有 **3633 行 / 15 个文件**——`Context`（服务解析、`Provide`/`SetService`、
+事件 `On`/`Emit`/`Waterfall`、`Isolate`/`WithIntercept`、`Inject`/`Plugin`）、`Fiber`、`Effect`、
+`EventService`、`RegistryService`、`ReflectService`、`IsolateScope`、`InterceptScope` 全在。
+`Dsh.Session` 有 **6950 行**，`SessionStore` 存在。
+
+**真正缺的只有三样**：`Peer`（本片落的）、访问控制决策器、lookup 注册表。前两片我把
+"缺 `Peer`"误推成"缺 `Context`"，这个误判让我绕了远路——**它本该更早被查证。**
+
+### 落了什么
+
+`src/Dsh.Rpc.Host/Peer.cs` ＋ `src/Dsh.Rpc.Contract/PeerIdentity.cs`。
+
+`Peer` 五个成员，各自回答一个问题：
+
+| 成员 | 回答 | 上游依据 |
+|---|---|---|
+| `Id` | 谁 | 诊断与日志的锚点 |
+| `Context` | 它注册的东西住哪儿 | *"Connection-lifetime registrations; disposed with the Peer."* |
+| `Principal` | 它被允许做什么 | *"the authorization layer reads only this"* |
+| `Signal` | 它结束了吗 | *"Remote streams that speak for the Peer end with it"* |
+| `Interactions` | 能不能收转发事件 | *"this does not grant business permissions"* |
+
+### 两个设计决定
+
+**① `Context` 用 `Inject` 建独立 Fiber，不用 `Extend`。**
+后者共享父 Fiber，于是 Peer 注册的东西**无法单独撤下**——那正是"断开后留悬空注册"的入口。
+
+**② `Interactions` 默认 `None`。**
+上游形状里它是必填的 `'answer' | 'none'`；本仓给"不给"作默认，因为**多给一项能力比少给一项危险**。
+
+### 释放顺序有意：先取消信号，再撤作用域
+
+反过来的话，一条正卡在"等 Peer 结束"上的流会先看到自己的服务被撤掉，收尾时读到一个已失效的服务——**"边撤边用"是最难查的收尾竞态**。
+
+竞态调用共享同一次完成（上游：*"racing calls share one completion"*），并在 `finally` 里
+`TrySetResult`，保证即使中途抛了，并发的第二个调用者也能走掉。
+
+### ⚠️ 判据的第一版假设错了（问过 Cordis 才知道）
+
+我写了两条判据断言"Peer 注册的服务**不**出现在父上下文里"，然后它们红了。
+
+查 `ReflectService`：服务存在**全局** `_store`，按 `IsolateMap` 的键索引——**可见性是全局的，
+作用域管的是撤下时机，不是可见性**。所以"父查不到"不是 Cordis 的语义，是我的假设错了。
+
+改成判"释放后撤下"（前：同进程可见是设计如此；后：谁都查不到），这才是"不留悬空注册"的真实含义。
+另一条同源修正：不判"两个 Peer 互相看不见"，判"释放一个不影响另一个"。
+
+**这是"判据写错"而不是"实现写错"，我改的是判据。**
+
+### 两条变异如实记为"本片无法分辨"
+
+- **M4**（并发释放不等第一次收尾）：`DisposeAsync` 第一次调用在 `await` 处让出后，第二次进入时第一次往往已跑完——两次调用之间没有可靠的插入点。要分辨必须在第一次内部注入延迟，那要改生产代码。**不硬凑。**
+- **M6**（`_signal.Dispose()` 不执行）：我一度想用"释放后 `Register` 抛 `ObjectDisposedException`"来钉，**那个前提是错的**——.NET 的 `CancellationToken.Register` 在源已释放时不抛，静默返回默认 registration（实测）。`Dispose` 的可观察后果只有"句柄归还"，进程内不可断言。
+
+两条都写进了脚本注释与判据注释，绿是期望，不算漏判。
+
+### 一处跨工程假绿，已被骨架拦下
+
+M7 变异的是 `Dsh.Rpc.Contract`，而 `build()` 原本只装 `Dsh.Rpc.Host` 的产物——测试于是跑**旧的依赖 DLL**。
+与 §565 那条同族。修法：两个产物都装，注释写明"跨工程变异必须连依赖一起换"。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；
+第 415 次整份 **53 工程 7645 通过 / 13 跳过 / 0 失败**（合计 7658），
+`changed count 2`（新增 `Dsh.Rpc.Host` 与 `Dsh.Rpc.Host.Tests`，后者 13 条），
+护栏 34/0/0、`slnx` 107、零 unsafe；差异账 426 条不变。
