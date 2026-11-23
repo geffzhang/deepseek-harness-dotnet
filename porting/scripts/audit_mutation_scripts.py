@@ -173,11 +173,69 @@ def stale_baseline_counts() -> list[str]:
     return problems
 
 
+def tag_name_collisions() -> list[str]:
+    """查出「多类脚本里出现同名测试方法」的脚本（§593）。
+
+    **⚠️ 为什么这是一个隐患。** `reds()` 从 `[FAIL]` 行里取出**完整方法名**后，用
+    `method.rsplit(".", 1)[-1]` 取**短名**再查 `TAGS`。若一个脚本同时跑两个测试类
+    （`-class A -class B`），而两个类里有**同名方法**，那么：
+
+    - `A.Foo [FAIL]` 与 `B.Foo [FAIL]` 都会查 `TAGS["Foo"]`；
+    - 拿到**同一个标签号** ⇒ `reds()` 返回的集合把两条判据混成一个。
+
+    后果：一条变异**只红 A.Foo 却被算成"红了 Foo"**，而另一条只红 B.Foo 的变异也会被算成
+    "红了 Foo" ⇒ **两者都无法与对方区分**。这是"判据互相冒充"，比漏判更难发现，
+    因为报告里数字是对的、名字也是对的。
+
+    **§593 实测：当前 0 个脚本有这个问题。** 做这个检查是为了在它出现时立刻报出来，
+    而不是等某次变异莫名其妙"全判别"却发现不了原因。
+
+    :returns: 问题描述列表。
+    """
+    problems: list[str] = []
+    for script in sorted(SCRIPTS.glob("mut_*.py")):
+        if script.name == "mut_support.py":
+            continue
+        txt = script.read_text(encoding="utf-8")
+        classes = re.findall(r'-class", "([A-Za-z.]+)"', txt)
+        if len(classes) < 2:
+            continue
+        proj_m = re.search(r'EXE = REPO / "test/([^/]+)/', txt)
+        if not proj_m:
+            continue
+        table_m = re.search(r"^TAGS = \{(.*?)^\}", txt, re.S | re.M)
+        if not table_m:
+            continue
+        tagged = set(re.findall(r'"([A-Za-z0-9_]+)":', table_m.group(1)))
+
+        per_class: dict[str, set[str]] = {}
+        for full in classes:
+            klass = full.split(".")[-1]
+            candidate = REPO / "test" / proj_m.group(1) / (klass + ".cs")
+            if not candidate.is_file():
+                continue
+            per_class[klass] = tagged & set(re.findall(
+                r"public (?:async )?(?:Task|void) ([A-Za-z0-9_]+)\(",
+                candidate.read_text(encoding="utf-8")))
+
+        names = sorted(per_class)
+        for i in range(len(names)):
+            for j in range(i + 1, len(names)):
+                shared = per_class[names[i]] & per_class[names[j]]
+                if shared:
+                    problems.append(
+                        f"{script.name}: {names[i]} and {names[j]} both define "
+                        f"{', '.join(sorted(shared))} — one tag would cover two tests "
+                        f"(reds() looks them up by short name)")
+    return problems
+
+
 def main() -> int:
     hardcoded = audit_hardcoded_baseline(SCRIPTS)
     stale = stale_tag_tables()
     counts = stale_baseline_counts()
-    problems = hardcoded + stale + counts
+    collisions = tag_name_collisions()
+    problems = hardcoded + stale + counts + collisions
 
     if not problems:
         print("✅ 所有已登记脚本都从事实来源取条数与标签")

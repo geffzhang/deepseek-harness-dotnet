@@ -4721,3 +4721,167 @@ Failed X_Narrates_Total: 5, Errors: 1, Failed: 2, ...     ← 一个测试名里
 本片只改 3 个 Python 脚本，`src/` 与 `test/` 零改动；
 `mut_token_estimator.py` 实跑 `baseline_ok=True`、`ALL DISCRIMINATING`；
 `report_196.py`／`compare_baseline_196.py` 对第 431 次日志的输出**逐位不变**。
+
+## §593 `FAIL_RE` 与短名查找（2026-11-22）
+
+零新增判据。上一轮列的最后一项。**结论是它本身安全，但查出一个潜在隐患，并把它做成了守卫。**
+
+### 一、`FAIL_RE` 实测是安全的
+
+仓库里有 **111 种** `FAIL_RE` 形态，全部以 `^\s+` 锚定行首。用**真实失败输出**（临时造一条）。
+
+```csharp
+[Fact] public void DeliberateFailure() => Assert.Equal("expected-value", "actual-value");
+```
+
+实测失败行：
+
+```
+    Dsh.TokenMeter.Tests.TempFailureProbeTests.DeliberateFailure [FAIL]
+      Assert.Equal() Failure: Strings differ
+      Expected: "expected-value"
+      Actual:   "actual-value"
+      Stack Trace:
+```
+
+**失败消息的续行都带更深缩进且不含方法名**，而 `^\s+<全名> [FAIL]` 只认这一种形状。
+四种污染尝试全部拒绝：
+
+| 输入 | 结果 |
+|---|---|
+| 行首无缩进 | 拒绝 |
+| 注释里的 `// see Xxx [FAIL]` | 拒绝 |
+| 别的类名 | 拒绝 |
+| `[FAIL]` 后跟 `(retried)` / `[timeout]` | 仍匹配（**不影响**：`findall` 只取方法名） |
+
+**临时探测文件已删，`git status` 确认干净。**
+
+### 二、真隐患：`reds()` 用短名查表
+
+`reds()` 的写法：
+
+```python
+for method in FAIL_RE.findall(output):
+    short = method.rsplit(".", 1)[-1]     # ← 丢掉类名
+    if short in TAGS:
+        tags.add(TAGS[short])
+```
+
+**若一个脚本跑两个 `-class`，而两个类里有同名方法**，那么 `A.Foo [FAIL]` 与 `B.Foo [FAIL]`
+会查到**同一个标签号** ⇒ `reds()` 把两条判据混成一个。
+
+后果比漏判更难发现：**报告里数字对、名字对，只是两条判据在互相冒充**。
+一条只红 `A.Foo` 的变异会被算成"红了 Foo"，另一条只红 `B.Foo` 的也这样——**两者无法区分**。
+
+**§593 实测：当前 0 个脚本有这个问题。** 但这是隐患不是现状，所以做成守卫。
+
+### 三、做成 `tag_name_collisions()`
+
+扫描每个多类脚本，取各类「实际存在且在 `TAGS` 里」的方法集，两两求交，非空就报：
+
+```
+mut_small_packages_a.py: AnonymousUserIdTests and LazyLoadTests both define
+  CreatesPersistsAndReturnsABareUuidLineOnFirstUse
+  — one tag would cover two tests (reds() looks them up by short name)
+```
+
+**注入验证过它能抓**（临时在 `LazyLoadTests` 里加一个同名方法）。
+
+### ⚠️ 一次恢复失败与它的补救
+
+注入验证后我要还原 `LazyLoadTests.cs`，`cp` 报了 `Permission denied`
+（文件被构建进程占用），**测试文件当时仍带着那行注入的方法**。
+
+改用 `Edit` 精确删掉那 3 行，`git status` 确认干净，再跑三项检查确认全绿。
+
+**教训：注入式验证的"还原"环节必须验证，不能假设它成功了。**
+这次若没查 `git status`，就会把一个多余方法提交进去——而它会**改变 `LazyLoadTests` 的判据数**
+（9 → 10），进而让 `mut_small_packages_a` 的基线判定出错。
+
+### 验收读数
+
+本片只改 1 个 Python 脚本（`audit_mutation_scripts.py`），`src/` 与 `test/` **零改动**；
+三项新增检查（标签表 / 条数 / 撞车）全部干净；
+`FAIL_RE` 沿用原状——**实测无需修改，如实记录而不为"有产出"去动它**。
+
+## §593 `FAIL_RE` 与短名查找（2026-11-22）
+
+零新增判据。上一轮列的最后一项。**结论是它本身安全，但查出一个潜在隐患，并把它做成了守卫。**
+
+### 一、`FAIL_RE` 实测是安全的
+
+仓库里有 **111 种** `FAIL_RE` 形态，全部以 `^\s+` 锚定行首。用**真实失败输出**（临时造一条）。
+
+```csharp
+[Fact] public void DeliberateFailure() => Assert.Equal("expected-value", "actual-value");
+```
+
+实测失败行：
+
+```
+    Dsh.TokenMeter.Tests.TempFailureProbeTests.DeliberateFailure [FAIL]
+      Assert.Equal() Failure: Strings differ
+      Expected: "expected-value"
+      Actual:   "actual-value"
+      Stack Trace:
+```
+
+**失败消息的续行都带更深缩进且不含方法名**，而 `^\s+<全名> [FAIL]` 只认这一种形状。
+四种污染尝试全部拒绝：
+
+| 输入 | 结果 |
+|---|---|
+| 行首无缩进 | 拒绝 |
+| 注释里的 `// see Xxx [FAIL]` | 拒绝 |
+| 别的类名 | 拒绝 |
+| `[FAIL]` 后跟 `(retried)` / `[timeout]` | 仍匹配（**不影响**：`findall` 只取方法名） |
+
+**临时探测文件已删，`git status` 确认干净。**
+
+### 二、真隐患：`reds()` 用短名查表
+
+`reds()` 的写法：
+
+```python
+for method in FAIL_RE.findall(output):
+    short = method.rsplit(".", 1)[-1]     # ← 丢掉类名
+    if short in TAGS:
+        tags.add(TAGS[short])
+```
+
+**若一个脚本跑两个 `-class`，而两个类里有同名方法**，那么 `A.Foo [FAIL]` 与 `B.Foo [FAIL]`
+会查到**同一个标签号** ⇒ `reds()` 把两条判据混成一个。
+
+后果比漏判更难发现：**报告里数字对、名字对，只是两条判据在互相冒充**。
+一条只红 `A.Foo` 的变异会被算成"红了 Foo"，另一条只红 `B.Foo` 的也这样——**两者无法区分**。
+
+**§593 实测：当前 0 个脚本有这个问题。** 但这是隐患不是现状，所以做成守卫。
+
+### 三、做成 `tag_name_collisions()`
+
+扫描每个多类脚本，取各类「实际存在且在 `TAGS` 里」的方法集，两两求交，非空就报：
+
+```
+mut_small_packages_a.py: AnonymousUserIdTests and LazyLoadTests both define
+  CreatesPersistsAndReturnsABareUuidLineOnFirstUse
+  — one tag would cover two tests (reds() looks them up by short name)
+```
+
+**注入验证过它能抓**（临时在 `LazyLoadTests` 里加一个同名方法）。
+
+### ⚠️ 一次恢复失败与它的补救
+
+注入验证后我要还原 `LazyLoadTests.cs`，`cp` 报了 `Permission denied`
+（文件被构建进程占用），**测试文件当时仍带着那行注入的方法**。
+
+改用 `Edit` 精确删掉那 3 行，`git status` 确认干净，再跑三项检查确认全绿。
+
+**教训：注入式验证的"还原"环节必须验证，不能假设它成功了。**
+这次若没查 `git status`，就会把一个多余方法提交进去——而它会**改变 `LazyLoadTests` 的判据数**
+（9 → 10），进而让 `mut_small_packages_a` 的基线判定出错。
+
+### 验收读数
+
+本片只改 1 个 Python 脚本（`audit_mutation_scripts.py`），`src/` 与 `test/` **零改动**；
+三项新增检查（标签表 / 条数 / 撞车）全部干净；
+`FAIL_RE` 沿用原状——**实测无需修改，如实记录而不为"有产出"去动它**。
