@@ -174,7 +174,7 @@ def install_output(source_dll: Path, test_output_dir: Path) -> None:
 
 def assert_tag_table_matches(
     tags: dict[str, str],
-    test_file: Path,
+    test_file: Path | list[Path],
     *,
     method_pattern: str = r"public (?:async )?(?:Task|void) ([A-Za-z0-9_]+)\(",
 ) -> list[str]:
@@ -194,18 +194,25 @@ def assert_tag_table_matches(
 
     所以把它做成启动时必跑的断言：**表对不上就拒绝开跑**，而不是让它在判定阶段静默变假。
 
+    **⚠️ `test_file` 可以是**多个**文件（§597）。** 一个变异脚本可以跑多个 `-class`
+    （`mut_windows_acl.py` 同时跑 SID 与路径边界两个类），那时标签表覆盖的是**两者的并集**。
+    只传一个文件会把另一个类的方法全报成"表里有、文件没有"。
+
     :param tags: `{方法名: 编号}` 标签表。
-    :param test_file: 对应用例文件。
+    :param test_file: 对应用例文件；可传列表，方法集取并集。
     :param method_pattern: 从用例文件里抽方法名的正则（第 1 组是名字）。
     :returns: 问题列表；**空列表表示对得上**。
     """
     import re
 
-    if not test_file.is_file():
-        return [f"test file not found: {test_file}"]
+    files = [test_file] if isinstance(test_file, Path) else list(test_file)
+    missing = [f for f in files if not f.is_file()]
+    if missing:
+        return [f"test file not found: {', '.join(str(f) for f in missing)}"]
 
-    source = test_file.read_text(encoding="utf-8")
-    methods = set(re.findall(method_pattern, source))
+    methods: set[str] = set()
+    for f in files:
+        methods |= set(re.findall(method_pattern, f.read_text(encoding="utf-8")))
     table = set(tags)
 
     problems: list[str] = []
@@ -220,7 +227,8 @@ def assert_tag_table_matches(
             "the tag table names methods this file does not have (stale copy?): "
             + ", ".join(unknown))
     if not methods:
-        problems.append(f"no test methods matched {method_pattern!r} in {test_file.name}")
+        names = ", ".join(f.name for f in files)
+        problems.append(f"no test methods matched {method_pattern!r} in {names}")
     return problems
 
 

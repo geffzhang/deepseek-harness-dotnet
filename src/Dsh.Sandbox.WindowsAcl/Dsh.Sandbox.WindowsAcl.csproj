@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Windows ACL 沙箱的**纯逻辑**部分：写身份 SID 的确定性推导 ＋ 目录边界判定。
+    上游 `packages/sandbox/sandbox-windows-acl/src/{workspace-sid,path-boundary}.ts`（54 ＋ 40 行）。
+
+    只落这两个文件，不落 `index.ts`（447）／`acl.ts`（448）／`ffi.ts`（314）／
+    `token.ts`（243）／`grant.ts`（141）／`runner.ts`（229）。理由：那些模块的每个导出函数
+    第一个参数都是 `Win32Bindings` 或 `NativePtr`——**它们是对 Win32 FFI 的薄封装**，
+    判据必须有一个真的绑定表才能跑。
+
+    而这两个文件的导出签名只有 `string` 进、`string`/`void` 出：
+    - `workspaceWriteSid(path) → SID`：纯 sha256 算术；
+    - `assertTempRootOutsideWorkspace(root, temp)`：纯路径包含关系判定。
+    上游自己的注释也把语义讲得很满（"the SID string itself is not a secret"、
+    "canonicalization converges case/alias spellings"），说明这两处是**规则**而非**调用**。
+
+    依赖方向：**零 ProjectReference**。SID 用 `System.Security.Cryptography.SHA256`，
+    路径判定用 `System.IO.Path`／`Path.GetFullPath`——都是 BCL，不需要任何本仓工程。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Sandbox.WindowsAcl</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+</Project>

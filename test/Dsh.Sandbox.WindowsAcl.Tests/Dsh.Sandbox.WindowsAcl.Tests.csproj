@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Sandbox.WindowsAcl 的纯逻辑测试（§597）：写身份 SID 推导 ＋ 目录边界判定。
+
+    上游 `packages/sandbox/sandbox-windows-acl` 共 2183 行、11 个文件，本仓只判
+    `workspace-sid.ts`（54）与 `path-boundary.ts`（40）。理由写在工程文件里：
+    其余 9 个文件的每个导出都把 `Win32Bindings`／`NativePtr` 当第一个参数，
+    判据必须有一张真的 Win32 绑定表才能跑。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Sandbox.WindowsAcl.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Sandbox.WindowsAcl\Dsh.Sandbox.WindowsAcl.csproj" />
+  </ItemGroup>
+
+</Project>

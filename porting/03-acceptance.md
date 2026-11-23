@@ -5121,3 +5121,98 @@ dotnet build <该工程> --no-restore      # 必须「已成功生成」
 
 本片零代码改动、零判据；两份临时分析脚本已删；
 `git status` 干净。
+
+## §597 Windows ACL 的写身份 SID 与目录边界（2026-11-22）
+
+判据 26 条（新工程 `Dsh.Sandbox.WindowsAcl.Tests`）、变异 5 条**全判别**（21 秒——最快的一次）。
+
+### 选片依据：§596 清单里第一个真正可自立的
+
+上游 `sandbox-windows-acl` 共 2183 行、11 个文件。**只落 2 个文件 94 行**：
+
+| 文件 | 行 | 落不落 | 理由 |
+|---|---|---|---|
+| `workspace-sid.ts` | 54 | ✅ | 导出签名 `string → string`，纯 sha256 算术 |
+| `path-boundary.ts` | 40 | ✅ | 导出签名 `string, string → void`，纯路径判定 |
+| `acl.ts` | 448 | ✗ | 每个导出第一个参数是 `Win32Bindings`／`NativePtr` |
+| `ffi.ts`／`token.ts`／`grant.ts`／`runner.ts`／`index.ts` | 1574 | ✗ | 同上 |
+
+**判据：导出的第一个参数是不是 FFI 句柄。** 是 ⇒ 判据要一张真的 Win32 绑定表；不是 ⇒ 能自立。
+
+### 写身份 SID：确定性是功能，不是优化
+
+上游注释：*"Every confined execution of the same workspace — across sessions, server restarts,
+and calls — carries the SAME write SID, so the workspace-root ACE materializes once per workspace
+per machine … instead of once per session."*
+
+**换成随机 SID 不是"慢一点"**：一个有几千个文件的工作区，每会话都要遍历改一遍 DACL，
+那是**可观察的行为差异**。
+
+四条实现细节都钉住了：
+
+1. **小端读 <c>uint32</c>**——换成大端会给同一路径算出不同 SID，而那种不一致
+   只在同机双跑时暴露；
+2. **取模 30 位 + 1**——`+1` 保证非零（SID 里的 0 表示"空"），30 位是与 ACE 层的形状约定；
+3. **临时 SID 多一个固定第三子权限 `1`**——域分隔，让它与任何两子权限的工作区 SID 形状不同；
+4. **哈希输入加 `"temp "` 前缀**——第二层域分隔，即使临时目录路径恰好等于工作区路径，
+   两者算出的子权限也不同。
+
+**第 3、4 条是两层保护，判据 `ATempPathThatEqualsAWorkspacePathStillGetsADifferentSid` 专门钉它。**
+
+### 目录边界：防的是能力泄漏，不是路径写错
+
+两条断言背后是同一个风险：**工作区写权限与临时目录写权限一旦重叠，两种能力合并成一种，
+撤销不再生效。**
+
+**必须双向判**——两个方向泄漏的东西不同：
+
+- 可写目录**包含**临时目录 ⇒ 临时继承了工作区 ACE ⇒ **撤销后仍可写**；
+- 临时目录**包含**可写目录 ⇒ 可写目录继承了临时 ACE ⇒ **它随临时权限被撤销**，
+  工作区写能力被意外拿掉。
+
+**`ContainsDirectory` 的三个条件缺一不可**，其中第 2 条（`IsPathRooted`）最容易被漏：
+跨卷时 `GetRelativePath` 返回**绝对路径**，它同样不以 `..` 开头——只判第 3 条会把
+"另一个盘上的任意目录"判成"在根里"。
+
+判据 `ContainsDirectoryDoesNotConfuseAStringPrefix` 钉另一件事：`demo2` 与 `demo`
+只差一个字符，**按字符串前缀判会误报**，而那是会拒绝合法配置的错。
+
+### 一处必须明说的局限
+
+判据里钉的 SID 具体值（`S-1-4-105015370-174601073`）是**我用 Python 按同一算法算的**，
+不是上游运行时的真实输出——本机没有 TS 运行时。
+
+**所以这一格证明的是"本仓实现符合我理解的算法"，不是"与上游逐字节一致"。**
+小端、取模、`+1`、域分隔这四条都从上游源码逐字读出，但**没有端到端对撞过**。
+如实记在这里，不假装它是等价性证据。
+
+### 顺手补了工具的一个限制
+
+`assert_tag_table_matches` 只接受**一个**测试文件，而本片脚本跑**两个类**
+（SID ＋ 路径边界）。§591 那次是靠"取并集"绕过的，这次让它直接支持列表：
+
+```python
+assert_tag_table_matches(TAGS, [sid_file, path_file])
+```
+
+同时 `EXPECTED_TEST_COUNT` 也要改成两个类之和（只数一个会让 `baseline_ok` 恒假——
+首轮就是这么红的）。
+
+### ⚠️ 一处变异不可分辨（如实记录）
+
+第一版 M2 是"取模后不加 1"，预期红 `EverySubauthorityIsNonZeroAndWithinThirtyBits`——**没红**。
+
+原因：去掉 `+1` 后 `raw % MOD` 落在 `[0, 2^30-2]`，**几乎不会恰好是 0**。
+要抓住它得构造"sha256 前 4 字节恰为 0"的路径，那不可行。
+
+**改成"30 位→32 位"（`return raw`）之后立刻红**——那突破的是上限，判据抓得住。
+
+**结论：`+1` 那条在现有判据下不可分辨，是取舍不是缺漏。** 代码里保留 `+1`（上游如此），
+但知道它没有判据守着。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
+第 432 次整份 **56 工程 7847 通过 / 13 跳过 / 0 失败**（合计 7860），
+`changed count 5`（新增 `Dsh.Sandbox.WindowsAcl` 与 `.Tests` 两个工程；`slnx` 111 → 113；
+`mut_support.py` 支持多文件），零 unsafe；差异账 426 条不变。
