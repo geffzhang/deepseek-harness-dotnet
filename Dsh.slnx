@@ -28,6 +28,7 @@
     <Project Path="src/Dsh.HomePaths/Dsh.HomePaths.csproj" />
     <Project Path="src/Dsh.Rpc.Contract/Dsh.Rpc.Contract.csproj" />
     <Project Path="src/Dsh.Compaction/Dsh.Compaction.csproj" />
+    <Project Path="src/Dsh.TokenMeter/Dsh.TokenMeter.csproj" />
     <Project Path="src/Dsh.Rpc.Host/Dsh.Rpc.Host.csproj" />
     <Project Path="src/Dsh.RemoteAccess/Dsh.RemoteAccess.csproj" />
     <Project Path="src/Dsh.Boot.Cmdline/Dsh.Boot.Cmdline.csproj" />
@@ -90,6 +91,7 @@
     <Project Path="test/Dsh.HomePaths.Tests/Dsh.HomePaths.Tests.csproj" />
     <Project Path="test/Dsh.Rpc.Tests/Dsh.Rpc.Tests.csproj" />
     <Project Path="test/Dsh.Compaction.Tests/Dsh.Compaction.Tests.csproj" />
+    <Project Path="test/Dsh.TokenMeter.Tests/Dsh.TokenMeter.Tests.csproj" />
     <Project Path="test/Dsh.Rpc.Host.Tests/Dsh.Rpc.Host.Tests.csproj" />
     <Project Path="test/Dsh.RemoteAccess.Tests/Dsh.RemoteAccess.Tests.csproj" />
     <Project Path="test/Dsh.Http.Proxy.Tests/Dsh.Http.Proxy.Tests.csproj" />

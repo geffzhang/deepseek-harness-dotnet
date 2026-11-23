@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Token 计价的**纯估算**部分：固定密度启发式。
+    上游 `packages/llm/token-meter/src/estimate.ts`（102 行）与 `types.ts`（`TokenMeasurement` 系列）。
+
+    只落 `estimate.ts`，不落 `index.ts`（342 行）与那三个投影文件。理由与 §577／§578 的切法一致：
+    `index.ts` 是 `Service` 装配（要 `Context`、要订阅会话事件、要维护跨轮的计量状态），
+    三个投影要读会话表面并产出可见的分解视图——**它们都需要一个真的宿主**。
+    而 `estimate.ts` 的模块注释自己写着它是 "Fixed-density heuristic token pricing **shared by the
+    meter service and the pure context-breakdown projection**, so both surfaces price identical
+    content to identical numbers"——**"shared by" 正是"纯函数"的同义词**。
+
+    为什么单独开一个工程而不是塞进 `Dsh.Ai`：上游它就在 `packages/llm/token-meter` 这个独立包里。
+    计价规则会随 provider 演进而变（密度、结构开销），把它与消息类型定义放在一个工程里，
+    会让"改一个估算常量"看起来像"改消息模型"。
+
+    依赖方向：只引 `Dsh.Ai`（`ContentBlock` / `Message`）。**不引 `Dsh.Session`**——
+    `EpochHeader` 那一项（工具 schema 计价）在本仓收成一个 JSON 字符串参数，
+    因为工具 schema 的估价值只取决于它的字符数。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.TokenMeter</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+  </ItemGroup>
+
+</Project>

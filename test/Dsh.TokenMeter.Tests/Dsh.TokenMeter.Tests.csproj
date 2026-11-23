@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.TokenMeter 的纯估算测试（§584）：固定密度启发式计价。
+
+    上游 `packages/llm/token-meter` 有 1579 行、7 个文件。本仓只判 `estimate.ts`（102 行）——
+    它的模块注释自己写着 "shared by the meter service and the pure context-breakdown projection,
+    so both surfaces price identical content to identical numbers"：
+    **"shared by" 就是"纯函数"的同义词。** 其余六个文件是 Service 装配与三个投影，都要真宿主。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.TokenMeter.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.TokenMeter\Dsh.TokenMeter.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
+  </ItemGroup>
+
+</Project>
