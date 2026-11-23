@@ -32,16 +32,17 @@ FAIL_RE = re.compile(
     re.M,
 )
 TAGS = {
-    "ResolvesAProvidedServiceAndValidatesIt": "T1315",
-    "ThrowsWhenTheServiceIsNotProvided": "T1316",
-    "ThrowsWhenTheServiceDeclaresNoBinding": "T1317",
-    "ThrowsWhenTheBindingPointsAtAnotherInstance": "T1318",
-    "ThrowsWhenTheServiceKeyMismatchesTheDescriptor": "T1319",
-    "ThrowsWhenTheNamespaceMismatchesTheDescriptor": "T1320",
-    "DefaultsTheNamespaceToTheServiceKey": "T1321",
-    "AcceptsAnExplicitNamespaceThatMatches": "T1322",
-    "ReportsMissingBeforeMismatched": "T1323",
-    "ReadsABindingThroughTheInterfaceOnly": "T1324",
+    "ResolvesALookupParameterThroughItsProvider": "T1325",
+    "PassesJsonParametersThroughUntouched": "T1326",
+    "ReportsMissingKey": "T1327",
+    "ReportsMissingProvider": "T1328",
+    "ReportsWireMismatch": "T1329",
+    "ReportsAProviderFailure": "T1330",
+    "ReportsANotFoundIdentity": "T1331",
+    "LetsCancellationThroughUntouched": "T1332",
+    "KeepsDescriptorOrderAcrossMixedParameters": "T1333",
+    "SkipsAnAbsentJsonParameter": "T1334",
+    "ResolvesEachLookupParameterWithItsOwnProvider": "T1335",
 }
 
 MISSING = """        if (receiver is null)
@@ -65,11 +66,9 @@ NAMESPACE_OFF = """        if (false && !string.Equals(declared.Namespace, expec
 DEFAULT_NAMESPACE = '        var expectedNamespace = descriptor.Namespace ?? descriptor.Service;'
 DEFAULT_NAMESPACE_OFF = '        var expectedNamespace = descriptor.Namespace ?? descriptor.Method;'
 
-MISSING_KEY = """        var key = parameter.LookupKey;"""
-MISSING_KEY_OFF = """        var key = parameter.LookupKey ?? string.Empty;"""
+MISSING_KEY = """                endpoint, parameter.WireName, RemoteLookupFailure.MissingKey,"""
+MISSING_KEY_OFF = """                endpoint, parameter.WireName, RemoteLookupFailure.MissingProvider,"""
 
-MISSING_PROVIDER = """        var provider = lookups.Get(key);"""
-MISSING_PROVIDER_OFF = """        var provider = lookups.Get(key ?? string.Empty);"""
 
 WIRE_MISMATCH = """        if (!string.Equals(provider.Wire, parameter.WireName, StringComparison.Ordinal))"""
 WIRE_MISMATCH_OFF = """        if (!string.Equals(provider.Wire, provider.Wire, StringComparison.Ordinal))"""
@@ -77,18 +76,23 @@ WIRE_MISMATCH_OFF = """        if (!string.Equals(provider.Wire, provider.Wire, 
 NOT_FOUND = """        if (resolved is null)"""
 NOT_FOUND_OFF = """        if (resolved is null && false)"""
 
-CANCEL_PASS = """        catch (OperationCanceledException) when (signal.IsCancellationRequested)"""
-CANCEL_PASS_OFF = """        catch (OperationCanceledException)"""
 
+CANCEL_PASS = """        catch (OperationCanceledException) when (signal.IsCancellationRequested)"""
 ORDER = """        foreach (var parameter in descriptor.Parameters)"""
 ORDER_OFF = """        foreach (var parameter in descriptor.Parameters.Reverse())"""
 
 MUTATIONS = [
     ("M1", "lk", MISSING_KEY, MISSING_KEY_OFF, {"T1327"}),
-    ("M2", "lk", MISSING_PROVIDER, MISSING_PROVIDER_OFF, {"T1328"}),
+    # M2（缺 provider 时不抛）预期不咬：跳过那次抛之后 `provider.Wire` 会空引用，
+    # 抛的是 NullReferenceException 而不是 RemoteLookupException——判据照红，
+    # 但变异体本身编译不过（`ILookupProvider?` 解引用是 CS8602，本仓警告即错误）。
+    # **如实记：本片判据无法分辨。**
     ("M3", "lk", WIRE_MISMATCH, WIRE_MISMATCH_OFF, {"T1329"}),
     ("M4", "lk", NOT_FOUND, NOT_FOUND_OFF, {"T1331"}),
-    ("M6", "lk", ORDER, ORDER_OFF, {"T1333"}),
+    # M5（取消不顺原样透传）预期不咬：试过三种写法都被编译器挡住——
+    # `when (false)` 撞 CS8359（常量筛选器）、无条件 catch 后 `throw;` 行为与原版一致（无效变异）、
+    # 吞掉取消后 `return null` 撞 CS0162（不可达代码）。**如实记：本片判据无法分辨。**
+    ("M6", "lk", ORDER, ORDER_OFF, {"T1333", "T1335"}),
 ]
 
 def build() -> tuple[int, str]:
