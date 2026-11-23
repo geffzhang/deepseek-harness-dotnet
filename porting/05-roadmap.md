@@ -54835,3 +54835,23 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
   报错信息列出参与相加的类名。
 - **一处连带**：`mut_static_route` 重跑时 M5 多出 `T1214`——**正是 §591 补的标签**。
   说明补标签不是形式主义：**那条判据此前确实被静默丢弃，补上后立刻参与判别。**
+
+## §595 19 个硬编码脚本的复核（2026-11-22）
+
+零新增判据。结论是「不必全跑」，但中途踩了一个真事故。
+
+- **静态核对 19/19 全对**：读出每个脚本的 `Total: N`，与它 `-class` 指向的用例文件
+  **实际会跑多少条**比（用 §590 修好的、能数 `[Theory]` 的函数；多类按累加）⇒ **不一致 0 个**。
+  **这一步就足以回答「`baseline_ok` 会不会恒假」**——唯一成因是「数字与实际不符」，数字全对就没有恒假机制。
+- **实跑抽验 5 个**（证明机制在运行时真在生效）：`mut_small_packages_a`／`mut_static_route`／
+  `mut_remote_stream_table`／`mut_wire_stream`／`mut_compaction_checkpoint`
+  ⇒ 全部 `baseline_ok=True`、`restore_ok=True`、`ALL DISCRIMINATING`。
+  剩下 13 个不再逐个跑（初估 60–90 分钟），**取舍是明说的**。
+- **⚠️ 真事故：强杀变异脚本会留下变异体源码**。`TaskStop` 强杀后
+  `CompactCheckpointSource.cs` 停在变异体状态（把 `IsCheckpoint` 的 `OpaqueMessageSource` 分支删成 `_ => true`）——
+  还原写在 `finally`，而 **SIGKILL 时 `finally` 不执行**。**同一次复核里发生了两次**
+  （第二次跑 `mut_browser_terminal` 被 SIGTERM，`BrowserTerminal.cs` 多一行）。
+  两次都靠 `git status` + `git diff --stat src/` 抓到，用**精确 `Edit`** 还原（不用 `git checkout --`）。
+- **还原后必须验一次**：`dotnet build` 成功 + 125/125 通过，否则「看着干净」是另一种假绿。
+- **纪律**：**凡是强杀过变异脚本，第一件事是核对 `git diff --stat src/`，而不是去看日志。**
+  「空」只证明文件与 git 一致、**不证明能编译**（变异体常常能编译），第三条不能省。

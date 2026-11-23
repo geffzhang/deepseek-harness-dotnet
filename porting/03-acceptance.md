@@ -4967,3 +4967,86 @@ baseline says Total: 9 but AnonymousUserIdTests + LazyLoadTests actually run 11
 
 本片只改 3 个 Python 脚本，`src/` 与 `test/` 零改动；
 三项新增检查（条数 / 标签 / 撞车）全部干净。
+
+## §595 19 个硬编码脚本的复核（2026-11-22）
+
+零新增判据。**做的是上一轮提议的第二件事**，但结论是「不必全跑」，而且中途踩了一个真事故。
+
+### 一、静态核对：19 个的条数全部对得上
+
+不实跑，先做能静态做完的事：读出每个脚本的 `Total: N`，与它 `-class` 指向的用例文件
+**实际会跑多少条**比（用 §590 修好的、能数 `[Theory]` 的那个函数；多类的按累加）。
+
+| 结果 | 数量 |
+|---|---|
+| 数字与用例文件一致 | **19 / 19** |
+| 不一致 | **0** |
+
+其中 `mut_small_packages_a.py`（两个类，11 条）与 `mut_remote_stream_table.py`
+（跑整个工程，34 条）都在 §590/§594 修正过，现在全对。
+
+**这一步就足以回答"`baseline_ok` 会不会恒假"**——它的唯一成因是"数字与实际不符"。
+数字全对，就没有恒假的**机制**。
+
+### 二、实跑抽验：5 个确认机制在运行时确实生效
+
+静态核对只能证明"数对"，不能证明"这套判定在运行时真的在工作"。所以抽验了 5 个：
+
+| 脚本 | `baseline_ok` | 变异结论 |
+|---|---|---|
+| `mut_small_packages_a.py` | True | 7 红 0 绿 全判别 |
+| `mut_static_route.py` | True | 6 红 0 绿 全判别 |
+| `mut_remote_stream_table.py` | True | 7 红 0 绿 全判别 |
+| `mut_wire_stream.py` | True | 5 红 0 绿 全判别 |
+| `mut_compaction_checkpoint.py` | True | 6 红 0 绿 全判别 |
+
+**5 个全部 `baseline_ok=True`、`restore_ok=True`、`ALL DISCRIMINATING`。**
+
+剩下 13 个只在静态层面验过条数，**不再逐个实跑**——
+理由：初估 15 个要 60–90 分钟（每个 7 条变异 × 每条改源码+编译+装 DLL+跑测试+还原），
+而静态核对已经把"恒假机制"排除了。**这个取舍是明说的，不是省事。**
+
+### 三、⚠️ 真事故：强杀变异脚本会留下变异体源码
+
+这是本片最重要的一条。
+
+**批量跑被 `TaskStop` 强杀后，`src/Dsh.Compaction/CompactCheckpointSource.cs`
+停在变异体状态**——那个变异把 `IsCheckpoint` 的 `OpaqueMessageSource` 分支整段删成 `_ => true`。
+
+原因：变异脚本的还原写在 `finally` 里，而**进程被 SIGKILL 时 `finally` 不执行**。
+
+**这不是新知识**——MEMORY 里早有「变异脚本被强杀时 finally 不执行 ⇒ 中断后先逐项核对源码回原状」。
+但这次是**我自己主动强杀**，差点直接去写账本而没核对。
+
+**同一事故在同一次复核里发生了两次**：
+
+1. 第一次强杀 `_batch595.py` ⇒ `CompactCheckpointSource.cs` 残留；
+2. 跑 `mut_browser_terminal.py` 时命令被 SIGTERM ⇒ `BrowserTerminal.cs` 残留（多了一行
+   `await _handle.TerminateAsync()`）。
+
+两次都靠 `git status --short` + `git diff --stat src/` 抓到，用**精确 `Edit`** 还原
+（不用 `git checkout --`，那条命令会丢弃工作区全部未提交改动）。
+
+**还原后必须验一次**：`dotnet build` 成功 + `Dsh.Compaction.Tests` 125/125 通过，
+否则"看着干净"可能是另一种假绿。
+
+### 四、纪律（补进执行流程）
+
+**凡是强杀过一个变异脚本，第一件事是核对 `git diff --stat src/` 是否为空，而不是去看日志。**
+
+三个动作顺序固定：
+
+```
+git status --short                      # 看有没有改动的源文件
+git diff --stat src/                    # 必须为空
+dotnet build <该工程> --no-restore      # 必须「已成功生成」
+```
+
+**「空」只证明文件内容与 git 一致，不证明它能编译**——而变异体常常是能编译的，
+所以第三条不能省。
+
+### 验收读数
+
+本片零新增判据、零生产代码改动（`src/` 最终与 HEAD 一致）；
+5 个脚本实跑验证、19 个静态核对；
+两份临时脚本（`_batch595.py`／`_batch595.out`）已删。
