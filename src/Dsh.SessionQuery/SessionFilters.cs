@@ -160,7 +160,7 @@ public static class SessionFilters
     {
         SessionIdFilter id => id.Values.Contains(record.Header.Id),
         SessionCwdFilter cwd => cwd.Values.Contains(record.Header.Cwd),
-        SessionCreatedAtFilter createdAt => InRange(record.Header.CreatedAt, createdAt.Range),
+        SessionCreatedAtFilter createdAt => InRange(record.Header.CreatedAt, ValidateRange(createdAt.Kind, createdAt.Range)),
         SessionParentFilter parent => parent.Values.Contains(record.Header.ParentSession),
         SessionAvailabilityFilter availability => availability.Values.Contains(AvailabilityOf(record)),
         _ => throw UnsupportedFilter(filter.Kind),
@@ -172,13 +172,47 @@ public static class SessionFilters
     /// <returns>通过时为 <see langword="true"/>。</returns>
     private static bool MatchesEvent(SessionEventResultFilter filter, SessionEventSearchDocument document) => filter switch
     {
-        SessionSeqFilter seq => InRange(document.Seq, seq.Range),
-        SessionTimeFilter time => InRange(document.Timestamp, time.Range),
+        SessionSeqFilter seq => InRange(document.Seq, ValidateRange(seq.Kind, seq.Range)),
+        SessionTimeFilter time => InRange(document.Timestamp, ValidateRange(time.Kind, time.Range)),
         SessionEventTypeFilter type => type.Values.Contains(document.EventType),
         SessionSurfaceFilter surface => surface.Values.Contains(document.Surface),
         SessionTextFilter text => CompileTextFilter(text.Text).IsMatch(document.Text),
         _ => throw UnsupportedFilter(filter.Kind),
     };
+
+    /// <summary>
+    /// 校验一个区间，非法就抛（上游 <c>validateRange</c>）。
+    /// </summary>
+    /// <param name="kind">条件的 kind 标签（只用于错误消息）。</param>
+    /// <param name="range">要校验的区间。</param>
+    /// <returns>原区间（便于串在判定表达式里）。</returns>
+    /// <exception cref="SessionQueryException">当 <c>From &gt; To</c>。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 这一处是 §599 补的缺口。</b> §598 落判定时只写了 <see cref="InRange"/>，
+    /// 漏了上游在 `created-at`／`seq`／`time` 三个分支里都有的 `validateRange` 调用。
+    /// </para>
+    /// <para>
+    /// <b>后果是"静默返回空"而不是报错。</b> 一个 <c>From=500, To=100</c> 的区间在数学上
+    /// 不可能有解，<see cref="InRange"/> 会老老实实返回 false ⇒ 一整批记录被过滤掉。
+    /// 调用方看到的是**零结果**，而零结果与"确实没有数据"**长得完全一样**——
+    /// 于是用户会以为"这个会话没有相关内容"，而不是"我参数给反了"。
+    /// </para>
+    /// <para>
+    /// 上游把校验放在**判定之前**，正是为了让"参数错"与"没数据"在可观察层面分开。
+    /// </para>
+    /// </remarks>
+    private static SessionResultRange ValidateRange(string kind, SessionResultRange range)
+    {
+        if (range.From is not null && range.To is not null && range.From.Value > range.To.Value)
+        {
+            throw new SessionQueryException(
+                $"session {kind} filter from must be less than or equal to to",
+                SessionQueryErrorCode.InvalidFilter);
+        }
+
+        return range;
+    }
 
     /// <summary>范围判定（上下界都是**含**）。</summary>
     /// <param name="value">待判定的值。</param>

@@ -29,7 +29,10 @@ from mut_support import (  # noqa: E402
 )
 
 REPO = Path(__file__).resolve().parents[2]
-SOURCES = {"sf": REPO / "src/Dsh.SessionQuery/SessionFilters.cs"}
+SOURCES = {
+    "sf": REPO / "src/Dsh.SessionQuery/SessionFilters.cs",
+    "mf": REPO / "src/Dsh.SessionQuery/SessionFilterMaterializer.cs",
+}
 SOURCE_PROJECT = REPO / "src/Dsh.SessionQuery/Dsh.SessionQuery.csproj"
 EXE = REPO / "test/Dsh.SessionQuery.Tests/bin/Debug/net11.0/Dsh.SessionQuery.Tests.exe"
 TEST_OUTPUT = REPO / "test/Dsh.SessionQuery.Tests/bin/Debug/net11.0"
@@ -40,6 +43,7 @@ TEST_FILES = [
     REPO / "test/Dsh.SessionQuery.Tests/SessionFilterTests.cs",
     REPO / "test/Dsh.SessionQuery.Tests/TextFilterTests.cs",
     REPO / "test/Dsh.SessionQuery.Tests/EventFilterTests.cs",
+    REPO / "test/Dsh.SessionQuery.Tests/FilterMaterializerTests.cs",
 ]
 EXPECTED_TEST_COUNT = sum(count_test_methods(f) for f in TEST_FILES)
 RAWS = Path(os.environ.get("TEMP", r"C:/Users/geffz/AppData/Local/Temp"))
@@ -86,6 +90,22 @@ TAGS = {
     "TextFilterDoesNotInjectRegex": "T1564",
     "TextAndMetadataClausesAreAnded": "T1565",
     "RejectsNullDocuments": "T1567",
+    "CopiesTheSessionIdValues": "T1568",
+    "CopiesTheAvailabilityValues": "T1569",
+    "CopiesTheEventTypeValues": "T1570",
+    "CopiesTheSurfaceValues": "T1571",
+    "CopiesTheText": "T1572",
+    "RejectsAnInvertedSessionRange": "T1573",
+    "RejectsAnInvertedEventRange": "T1574",
+    "AnInvertedRangeIsClassifiedAsAnInvalidFilter": "T1575",
+    "AcceptsAnEqualRange": "T1576",
+    "AcceptsAnOpenRangeOnEitherSide": "T1577",
+    "RejectsAnUnknownSessionFilterKind": "T1578",
+    "RejectsAnUnknownEventFilterKind": "T1579",
+    "AcceptsAnEmptyFilterList": "T1580",
+    "AcceptsAnEmptyValuesList": "T1581",
+    "RejectsNullFilters": "T1582",
+    "AnInvertedRangeFailsTheFilterRunItselfInsteadOfReturningNothing": "T1583",
 }
 
 MISSING = """        if (receiver is null)
@@ -220,12 +240,56 @@ EMPTY_OFF = """        if (trimmed.Length == 0)
             return new System.Text.RegularExpressions.Regex(".*");
         }"""
 
+RANGE_CHECK = """    private static SessionResultRange ValidateRange(string kind, SessionResultRange range)
+    {
+        if (range.From is not null && range.To is not null && range.From.Value > range.To.Value)
+        {
+            throw new SessionQueryException(
+                $"session {kind} filter from must be less than or equal to to",
+                SessionQueryErrorCode.InvalidFilter);
+        }
+
+        return range;
+    }"""
+RANGE_CHECK_OFF = """    private static SessionResultRange ValidateRange(string kind, SessionResultRange range)
+    {
+        return range;
+    }"""
+
+MATERIALIZE_RANGE = """    private static SessionResultRange CopyRange(string kind, SessionResultRange range)
+    {
+        if (range.From is not null && range.To is not null && range.From.Value > range.To.Value)
+        {
+            throw InvalidFilter($"session {kind} filter from must be less than or equal to to");
+        }
+
+        return range;
+    }"""
+MATERIALIZE_RANGE_OFF = """    private static SessionResultRange CopyRange(string kind, SessionResultRange range)
+    {
+        return range;
+    }"""
+
+DEEP_COPY = """        ArgumentNullException.ThrowIfNull(values, $"session {kind} filter values");
+        return [.. values];
+    }
+
+    /// <summary>拷贝一组可空**引用**值"""
+DEEP_COPY_OFF = """        ArgumentNullException.ThrowIfNull(values, $"session {kind} filter values");
+        return values;
+    }
+
+    /// <summary>拷贝一组可空**引用**值"""
+
 MUTATIONS = [
     ("M1", "sf", ESCAPE, ESCAPE_OFF, {"T1545", "T1546", "T1547", "T1554", "T1564"}),
     ("M2", "sf", WHITESPACE, WHITESPACE_OFF, {"T1548", "T1554", "T1563"}),
     ("M3", "sf", AND_OR, AND_OR_OFF, {"T1531", "T1532", "T1533", "T1535", "T1536", "T1537", "T1538", "T1539", "T1557", "T1558", "T1559", "T1560", "T1561", "T1562", "T1563", "T1564", "T1565", "T1566"}),
     ("M4", "sf", INCLUSIVE, INCLUSIVE_OFF, {"T1535", "T1557"}),
     ("M5", "sf", EMPTY, EMPTY_OFF, {"T1551", "T1552"}),
+    ("M6", "sf", RANGE_CHECK, RANGE_CHECK_OFF, {"T1583"}),
+    ("M7", "mf", MATERIALIZE_RANGE, MATERIALIZE_RANGE_OFF, {"T1573", "T1574", "T1575"}),
+    ("M8", "mf", DEEP_COPY, DEEP_COPY_OFF, {"T1568", "T1570"}),
 ]
 
 
@@ -262,7 +326,8 @@ def run_all() -> tuple[int, str]:
         proc = subprocess.run(
             [str(EXE), "-class", "Dsh.SessionQuery.Tests.SessionFilterTests",
             "-class", "Dsh.SessionQuery.Tests.TextFilterTests",
-            "-class", "Dsh.SessionQuery.Tests.EventFilterTests"], cwd=str(REPO), capture_output=True, text=True,
+            "-class", "Dsh.SessionQuery.Tests.EventFilterTests",
+            "-class", "Dsh.SessionQuery.Tests.FilterMaterializerTests"], cwd=str(REPO), capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=8,
         )
     except subprocess.TimeoutExpired:
