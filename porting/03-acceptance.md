@@ -3826,3 +3826,74 @@ RESTORE build=0 baseline_ok=False expected=11
 第 422 次整份 **54 工程 7718 通过 / 13 跳过 / 0 失败**（合计 7731）——
 **与第 421 次逐位相同**，符合预期（脚本改动不影响测试结果）；
 护栏 34/0/0、`slnx` 109、差异账 426 条不变。
+
+## §580 压缩策略解析与预算换算（2026-11-22）
+
+判据 17 条（`Dsh.Compaction.Tests` 37 → 54）、变异 5 条**全判别**（213 秒）。
+**这是第一个用 §579 新骨架写的变异脚本**——条数与标签都从用例文件数出来。
+
+### 先判断：这一块值不值得落
+
+上一轮我说过"配置面可能大半是 schema 声明，如果确实以声明为主就如实报告没有内核"。读完的结论是**它有两个真内核**：
+
+| 落了 | 没落 |
+|---|---|
+| `resolveTargetPolicy`（覆盖合并 + 三级回退） | `resolveConfig` 的 `validateKeys`／`assertNonNegativeInteger` 那类字段校验 |
+| `resolveCompactSpec`（预算换算 + 五道容量约束） | — |
+
+**为什么不落字段校验**：上游用 `validateKeys(config, BASIC_COMPACT_CONFIG_KEYS, …)` 挡住未知键、
+用 `assertPositiveInteger` 挡类型错误——这些都是**动态语言替类型系统做的事**。本仓是强类型 C#，
+一个 `record` 加 `required` 已经让"传了个字符串给整数"在编译期不可能。**照搬会造出一堆恒真的断言。**
+
+### 五道容量约束（`resolveCompactSpec` 的价值所在）
+
+1. `contextWindow` 必须是正整数；
+2. `reservedCompletionTokens` 必须是非负整数；
+3. **消息预算**（窗口减预留输出）必须 &gt; 0；
+4. **压力预算**（消息预算减留白）必须 &gt; 0；
+5. **保留预算必须小于阈值**。
+
+**⚠️ 第 4、5 条是这一片最要紧的。** 它们不会"自相矛盾地失败"，而是**表现为"压缩从不触发"**：
+压力阈值算出来比保留量还小，于是每次判定都是"还没到阈值"，而实际上下文一直在涨。
+
+那种现象在运行期看起来像"压缩策略太保守"——很难追到配置上。判据里专门有两条钉这两格
+（`RejectsHeadroomThatConsumesTheRemainingMessageBudget`、`RejectsRetentionThatMeetsOrExceedsTheThreshold`）。
+
+### 三条容易写错的语义
+
+**① 阈值取「窗口比例」与「压力预算」的较小者。** 两者都可能成为瓶颈，取小的才保证压缩在真正撑爆之前触发。
+
+**② 保留量按「消息预算」算，不是按整个窗口。** 预留的输出 token 里不该有保留的份额。
+
+**③ 覆盖的保留形式会整体替换顶层的。** 覆盖项只写 `retainRatio` 时，顶层显式给的 `retainTokens`
+**会被丢掉**——两种形式互斥，混写无意义。判据 `LetsAnOverrideRetainRatioReplaceTheTopLevelTokenCount`
+钉这一格，变异 M5 打的也是它。
+
+### 一处比上游更简单的表达
+
+上游 `ResolvedRetention` 是一个联合类型 `<c>{retainTokens} | {retainRatio}</c>`。本仓用
+`Retention` 类加两个静态构造（`ByTokens` / `ByRatio`），字段各自可空但**构造时不接受同时给两个**。
+
+这不是"少做了校验"，而是**把互斥性放进类型**：上游靠"上游代码不会同时设两个"这个约定，
+本片靠"两种构造器各自只填一个"。约定要靠人守，构造器不用。
+
+### 新骨架首次生效
+
+脚本里没有一行手抄的条数：
+
+```
+TEST_FILE = REPO / "test/Dsh.Compaction.Tests/CompactionPolicyResolverTests.cs"
+EXPECTED_TEST_COUNT = count_test_methods(TEST_FILE)
+```
+
+运行输出 `RESTORE build=0 baseline_ok=True expected=17`——**17 是从用例文件数出来的**（§578 那种
+"脚本写 11、实际 13" 的漂移在这条路径上不可能发生）。
+
+标签表 17 项也是生成时从用例文件抽的，`--check` 阶段还会双向核对一次。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；
+第 423 次整份 **54 工程 7735 通过 / 13 跳过 / 0 失败**（合计 7748），
+`changed count 2`（`Dsh.Compaction` 增策略解析；`Dsh.Compaction.Tests` 37 → 54），
+护栏 34/0/0、`slnx` 109、零 unsafe；差异账 426 条不变。
