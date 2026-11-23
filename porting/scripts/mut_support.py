@@ -314,11 +314,31 @@ def baseline_ok(
         return False, [f"{prefix}no test output captured"]
 
     for index, output in enumerate(outputs):
-        match = re.search(r"Total: (\d+), Errors: (\d+), Failed: (\d+)", output)
+        # ⚠️ **必须锚定到真实汇总行的形状**（§592）。
+        #
+        # 原来的正则只是 `Total: (\d+), Errors: (\d+), Failed: (\d+)` 加 `re.search`——
+        # **任意位置出现就算匹配**。实测会误吃这两种文本：
+        #
+        #   Expected: Total: 99, Errors: 0, Failed: 0     ← 一条判据的失败消息
+        #   Failed SomeTest_Narrates_Total: 5, ...        ← 一个测试名里带这段字
+        #
+        # 前者的后果最直接：`total` 被读成 99 而实际是 11 ⇒ 报"条数不对"，
+        # 而排查方向会指向脚本（"是不是抄错了"），真正的原因是**读错了一行**。
+        #
+        # 真实汇总行的形状（`cat -A` 实测）：
+        #     `   Dsh.Compaction.Tests  Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 0.257s`
+        # 所以锚定三点：**行首**、`Total:` 之前是"工程名 + 两个空格"、**尾部必须跟完整字段**。
+        match = re.search(
+            r"^\s*\S+\s+Total: (\d+), Errors: (\d+), Failed: (\d+), "
+            r"Skipped: (\d+), Not Run: (\d+)",
+            output,
+            re.M)
         if match is None:
-            problems.append(f"{prefix}run {index}: no 'Total: N, Errors: N, Failed: N' summary line")
+            problems.append(
+                f"{prefix}run {index}: no 'Total: N, Errors: N, Failed: N, Skipped: N, Not Run: N' "
+                f"summary line")
             continue
-        total, errors, failed = (int(value) for value in match.groups())
+        total, errors, failed = (int(value) for value in match.groups()[:3])
         if total != expected_count:
             problems.append(
                 f"{prefix}run {index}: ran {total} tests but the test file has {expected_count} "

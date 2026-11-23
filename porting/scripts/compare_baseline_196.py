@@ -23,9 +23,17 @@ ZH = re.compile(
 ZH_FAIL = re.compile(
     r"失败!\s*-\s*失败:\s*(?P<failed>\d+)，通过:\s*(?P<passed>\d+)，"
     r"已跳过:\s*(?P<skipped>\d+)，总计:\s*(?P<total>\d+)")
+# ⚠️ **行首锚定**（§592）。真实汇总行的形状是
+#     `   Dsh.Acp.Tests  Total: 72, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 0.3s`
+# 所以要求 `Total:` 之前是「行首 + 缩进 + 工程名 + 空白」。
+#
+# 不加锚定的话，一条**判据的失败消息**（`Expected: Total: 99, Errors: 0, Failed: 0, Skipped: 0`）
+# 会先被匹配 ⇒ `passed = 99 - failed - skipped - errors` 虚高，而报出来的现象是
+# "这个工程的条数对不上基线"——**排查方向会指向代码，真正的原因是读错了一行**。
 EN = re.compile(
-    r"Total:\s*(?P<total>\d+),\s*Errors:\s*(?P<errors>\d+),\s*Failed:\s*(?P<failed>\d+),"
-    r"\s*Skipped:\s*(?P<skipped>\d+)")
+    r"^\s*[^\s:]+\s+Total:\s*(?P<total>\d+),\s*Errors:\s*(?P<errors>\d+),"
+    r"\s*Failed:\s*(?P<failed>\d+),\s*Skipped:\s*(?P<skipped>\d+)",
+    re.M)
 
 
 def parse_log(path):

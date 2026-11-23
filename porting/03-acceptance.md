@@ -4647,3 +4647,77 @@ mut_wire_stream.py: these test methods have no tag
 本片只改 2 个 Python 脚本（`audit_mutation_scripts.py`、`mut_static_route.py`），
 `src/` 与 `test/` 零改动；
 审计现在输出 **19 条**（全是硬编码条数，待迁移）＋ **0 条**标签表问题。
+
+## §592 汇总行正则的误匹配（2026-11-22）
+
+零新增判据。上一轮列的第二项，查下去发现**三处**同样的缺陷。
+
+### 问题：`Total:` 正则会吃掉失败消息里的文本
+
+三处正则都只有 `Total: (\d+), Errors: (\d+), Failed: (\d+)` 加 `search`，**任意位置出现就算匹配**：
+
+| 文件 | 用途 |
+|---|---|
+| `mut_support.py` 的 `baseline_ok` | 判定变异脚本的恢复基线 |
+| `report_196.py` 的 `EN` | 统计全仓每个工程的条数 |
+| `compare_baseline_196.py` 的 `EN` | 与基线表对撞 |
+
+**实测会误吃两种文本**：
+
+```
+Expected: Total: 99, Errors: 0, Failed: 0, Skipped: 0     ← 一条判据的失败消息
+Failed X_Narrates_Total: 5, Errors: 1, Failed: 2, ...     ← 一个测试名里带这段字
+```
+
+**后果**：`total` 被读成 99 而实际是 11；`report_196.py` 里 `passed = total - failed - skipped - errors`
+会算出 98（虚高）。而报出来的现象是"这个工程的条数对不上基线"——
+**排查方向会指向代码或脚本，真正的原因是读错了一行**。
+
+### 修法：锚定到真实汇总行的形状
+
+`cat -A` 实测真实汇总行：
+
+```
+   Dsh.Acp.Tests  Total: 72, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 0.313s$
+```
+
+锚定三点：**行首**、`Total:` 之前是"工程名 + 空白"、尾部必须跟完整的 `Skipped:`（`report_196` 那边）。
+
+**⚠️ 第一次锚定写错了**：用 `^\s*\S+\s+Total:`——而 `Expected:` 也是 `\S+`，**照样匹配**。
+
+第二次才想到区分点：**汇总行里 `Total:` 之前是工程名，不含冒号；失败消息里是 `Expected:`，含冒号。**
+改成 `^\s*[^\s:]+\s+Total:` 之后四种情况全部正确：
+
+| 输入 | 结果 |
+|---|---|
+| `   Dsh.Acp.Tests  Total: 72, ...` | ✅ 匹配 |
+| `      Expected: Total: 99, ...` | ✅ 拒绝 |
+| `     Actual:   Total: 3, ...` | ✅ 拒绝 |
+| `  Failed X_Narrates_Total: 5, ...` | ✅ 拒绝 |
+
+### 修正后结果逐位不变
+
+`report_196.py dsh-tests-431.log` 仍是 `55 工程 7821/13/0（7834）`，
+`compare_baseline_196.py` 仍报"逐位一致"。
+
+**这正是正确的修正形态：只收紧误匹配，不改变正确路径的结果。**
+若结果变了，说明我改坏了一条正常的匹配。
+
+### ⚠️ 一次被转义骗过的排查
+
+中间我用 `python -c` 在命令行里复现正则，打印出来是 `Total:/s*(?P<total>/d+)`——
+`\s` 变成了 `/s`、`\d` 变成了 `/d`，于是"匹配不到"。
+
+**我差点据此得出"这个正则没问题"的结论。** 后来改成读 `report_196.py` 模块里**真实的 `EN.pattern`**，
+才看到它确实会匹配 `Total: 99`。
+
+**这是转义坑的第 N 次，但形态是新的**：以前是"写文件时被转义污染"，这次是
+"**验证时被转义污染，从而得出反向结论**"。后者更危险——它让人以为问题不存在。
+
+纪律：**验证正则行为时，不要用命令行内联字符串；要么写文件，要么直接读被测模块的真实 pattern。**
+
+### 验收读数
+
+本片只改 3 个 Python 脚本，`src/` 与 `test/` 零改动；
+`mut_token_estimator.py` 实跑 `baseline_ok=True`、`ALL DISCRIMINATING`；
+`report_196.py`／`compare_baseline_196.py` 对第 431 次日志的输出**逐位不变**。
