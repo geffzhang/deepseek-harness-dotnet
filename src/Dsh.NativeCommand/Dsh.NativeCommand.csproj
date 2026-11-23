@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    XDG desktop-entry 的**纯解析**部分。
+    上游 `packages/util/native-command/src/desktop-entry.ts`（76 行）里的两个纯函数：
+
+    - `desktopEntryFields(text)` —— 解析 `[Desktop Entry]` 主段的字段（纯字符串处理）；
+    - `desktopDataDirectories(home, env)` —— 按桌面规范解析数据目录优先级（纯路径逻辑）。
+
+    不落同文件的 `readIcon`／`desktopApplicationIcon`：那两个要读文件系统（`stat`／`readFile`），
+    判据必须有一个真的目录树。
+
+    也不落同包其余文件（`path-opener.ts` 315／`file-applications-windows.ts` 276／
+    `file-applications.ts` 200／`file-applications-linux.ts` 66／`runner.ts` 44）——
+    它们要么起子进程，要么读注册表。
+
+    ⚠️ **本机是 Windows，而 `.desktop` 是 Linux 概念。** 落它不是为了在 Windows 上跑，
+    而是因为**上游行为是跨平台的、解析规则本身就是契约**：一个 `.desktop` 文件的
+    段/键/注释规则在任何平台上都是同一份规范。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.NativeCommand</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.NativeCommand 的纯逻辑测试（§602）：XDG desktop-entry 解析。
+
+    上游 `packages/util/native-command` 共 1036 行 7 个文件，本仓只判
+    `desktop-entry.ts`（76 行）里的两个纯函数（字段解析 ＋ 数据目录优先级）。
+    其余要么起子进程、要么读注册表、要么读文件系统。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.NativeCommand.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.NativeCommand\Dsh.NativeCommand.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -72,6 +72,7 @@
     <ProjectReference Include="..\..\src\Dsh.Sandbox.WindowsAcl\Dsh.Sandbox.WindowsAcl.csproj" />
     <ProjectReference Include="..\..\src\Dsh.SessionQuery\Dsh.SessionQuery.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Lsp.Stdio\Dsh.Lsp.Stdio.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.NativeCommand\Dsh.NativeCommand.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Guard.TimeoutPolicy\Dsh.Guard.TimeoutPolicy.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.CheckpointPolicy\Dsh.Session.CheckpointPolicy.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Ptc.Runtime\Dsh.Ptc.Runtime.csproj" />
