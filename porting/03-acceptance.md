@@ -3686,3 +3686,74 @@ Release 冷构建 0 错误；Debug 构建 0 错误；
 第 420 次整份 **54 工程 7705 通过 / 13 跳过 / 0 失败**（合计 7718），
 `changed count 2`（`Dsh.Compaction` 增选区逻辑；`Dsh.Compaction.Tests` 13 → 24），
 护栏 34/0/0、`slnx` 109、零 unsafe；差异账 426 条不变。
+
+## §578 摘要准入与包装（2026-11-22）
+
+判据 13 条（`Dsh.Compaction.Tests` 24 → 37）、变异 5 条**全判别**（169 秒）。
+
+### 切法：三个纯函数，不碰一次模型调用
+
+上游 `compaction-basic/summarizer.ts`（221 行）里有两类东西：
+
+| 落 | 不落 |
+|---|---|
+| `summaryText` / `frameSummary` / `finishError` | `summarizeWithLlm`（要 `Context` 与 `ctx.llm.stream`） |
+
+前三者合起来是"把模型输出变成 checkpoint 内容"的**全部翻译规则**，都不需要一次真实调用。
+切法与 §554／§572／§574／§576 同一条：**判据自立的部分 versus 要真宿主的部分。**
+
+### 三条落地语义
+
+**① 含图则抛错，而不是过滤。** 上游注释：*"Reject visual output and keep only text"*——**先拒再留**。
+理由很具体：一条替换掉的 user 消息会在**每一次后续请求**里被重放，一个图片引用在里面意味着
+那张图要一直可解析——而它可能已被 `compaction-image-offload` 卸载、也可能超出保留期。
+**悄悄丢图会让摘要缺一块而不自知；抛出来则能让上层重试或降级。**
+
+**② 框架三段而不是一段。** 摘要是多个文本块，拼成一个大字符串会丢掉"若干独立条目"这个结构，
+而很多 provider 对单条消息里的长文本会做额外截断。保留块边界意味着结构化条目原样进入请求。
+
+**③ `max-tokens` 必须算失败。** 上游注释：*"summarization truncated at the token cap (incomplete
+checkpoint)"*。截断的 checkpoint 会**静默丢失对话的尾巴**——而压缩的目的正是"让后来的模型知道之前
+发生了什么"。**丢掉尾巴的摘要比不压缩更糟：它看起来完整、实际缺一段。**
+
+而 `stop` / `tool-calls` / 未知终态都算成功：工具调用出现在摘要输出里虽然意外，但那不是"摘要不可用"
+的证据——内容由 `SummaryText` 判（它会发现"没有文本"）。**两件事分开判，诊断才能说清是"调用失败"
+还是"输出没用"。**
+
+### `CheckpointPreamble` 的每一句都在防一件具体的事
+
+不是客套文字：
+
+- "automatically generated checkpoint … to free up context"——说明来历，模型不会误以为这是用户的新要求；
+- "Treat the captured context as established background and build on it"——
+  防模型把摘要**当成待办**去重述（压缩后最常见的退化）；
+- "Continue the task directly … without acknowledging this checkpoint"——
+  防模型开头说"我看到你提供了一份摘要"，那是纯粹的浪费。
+
+### ⚠️ 三处我自己的错（都是转义）
+
+本片在变异脚本上又踩了字面反斜杠的坑，形态值得记：
+
+1. **锚点里写了两个转义换行**：经过 Python 三引号求值变成**真实换行**，而源文件里是**字面反斜杠加 n** ⇒ 锚点命中 0 次。
+   修法：锚点定义用**原始字符串前缀**（`r` 加三引号）。
+2. **替换体里用了带转义换行的 `string.Join`** ⇒ 同一个坑 ⇒ 替换后 C# 里出现真换行 ⇒ **CS1010 常量中有换行符**。
+   修法：改用 `string.Concat`，不涉及转义字符。
+3. **`Total: 11` 忘了改成 `Total: 13`**（从 §577 复制脚本时留下的）⇒ `baseline_ok` 恒假。
+   这是 §575 那类"抄模板没换干净"的同一个病，只不过这次表现成基线判定失败而不是假绿。
+
+**第 3 条说明 §575 的 `assert_tag_table_matches` 只覆盖了标签表，覆盖不到"基线条数"。**
+已记入待办：`mut_support` 应当再提供一个基线条数核对，或者更彻底——把基线条数从脚本里消掉，
+改成运行时从测试程序集数出来。
+
+### 一处流程失误
+
+本片第一次写账本时，账本文本里出现了三引号字符串的写法，把整个 Python 脚本弄成语法错误
+（`invalid character '。'`）。结果是**账本与基线行都没写进去**，而我差一点在没核对的情况下提交。
+修法：账本文本里不写三引号字面，改用"原始字符串前缀"这样的描述。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；
+第 421 次整份 **54 工程 7718 通过 / 13 跳过 / 0 失败**（合计 7731），
+`changed count 2`（`Dsh.Compaction` 增摘要框架；`Dsh.Compaction.Tests` 24 → 37），
+护栏 34/0/0、`slnx` 109、零 unsafe；差异账 426 条不变。
