@@ -5589,3 +5589,112 @@ Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 第 438 次整份 **59 工程 7982 通过 / 13 跳过 / 0 失败**（合计 7995），
 `changed count 4`（新增 `Dsh.NativeCommand` 与 `.Tests`；`slnx` 117 → 119），
 零 unsafe；差异账 426 条不变。
+
+## §603 压缩闭环：摘要调用与会话写入（2026-11-22）
+
+判据 15 条（`Dsh.Compaction.Tests` 125 → 140）、变异 5 条**全判别**（127 秒）。
+**本片补的是整条压缩链最后一个缺口**——也是最大的一块欠账。
+
+### 缺口是什么
+
+前面各片把压缩拆成了可判的零件：
+
+| 片 | 落了什么 |
+|---|---|
+| §584 | 计价（固定密度启发式） |
+| §586 | 表面计价（会话 → `TokenMeasurement`） |
+| §577 | 选区（挑出可压区间） |
+| §580 | 预算（窗口 → 阈值） |
+| §587 | 判定（该不该压） |
+| §582／§583 | 图片卸载、命令判定 |
+
+**但它们全是"准备"。没有一片真的去调模型、改历史、把结果记进日志。**
+那些判定在没有闭环时永远是空转——而这件事在账本里一直只是"待办"，没有被当作缺口写下来。
+
+本片落 `CompactSurfaceRegion.CompactAsync`：一次完整的事务。
+
+### 事务的六个步骤，顺序有理由
+
+1. **校验区间**——在任何写入之前。非法区间不该留下痕迹；
+2. **写 `compaction/start`**——**先落盘，再干活**；
+3. **摘要**——调模型，可恢复的失败修完重试；
+4. **校验稳定性**——摘要期间表面可能被改过；
+5. **提交**——遮蔽旧节点、插入 checkpoint；
+6. **写 `compaction/end`**——**成功或失败都要写**。
+
+**⚠️ 第 2 步必须在第 3 步之前。** 若先摘要再落 start，一次崩溃会留下
+"历史被改了一半而日志里没有任何记录"的局面——那比压缩失败严重得多。
+
+**⚠️ 第 6 步没有例外。** 只写 start 不写 end 会让日志永远停在"进行中"，
+恢复时无法区分"崩在途中"（要重做）与"跑完了但失败"（不能重做）。
+
+### ⚠️ 一处架构约束让我改了实现
+
+第一次实现时把 `CompactionStartEvent` 继承 `SessionEvent`——`Append` 直接拒绝：
+
+```
+event type "CompactionStartEvent" has no snapshot rule;
+either detach its mutable fields or register it as having none
+```
+
+**本仓的会话事件必须显式登记**（`ImmutableSurfaceTypes` 是硬编码的 `FrozenSet`），
+而 `Dsh.Session` **不能引用 `Dsh.Compaction`**（依赖方向）。
+
+上游用 TypeScript 的模块增强（`declare module`）把载荷类型留在各自的包里；
+本仓没有那个机制。**解法**：`compaction/start` 与 `compaction/end` 在会话日志里
+以 `UnknownSessionEvent`（不透明 JSON 树）存在——它**已登记在 `DetachedTypes` 里**——
+而压缩域提供 `CompactionStart`／`CompactionEnd` 强类型包装与 `CompactionEventReader` 回读。
+
+**类型安全留在需要它的那一侧，日志格式保持中立。** 这不是偷懒，是依赖方向的必然结果。
+
+### 摘要是一道缝，不是一个实现
+
+`Summarizer` 做成委托而不是抽象类，理由写在类型里：抽象基类会诱使实现方塞状态
+（重试计数、缓存），而那些状态属于外层循环。
+
+**判据因此不需要一个真的模型服务**——上游把它做成缝正是为了这个。
+
+### 两条守卫，各防一种"看起来成功"的错
+
+**① 摘要必须比被遮蔽的内容更小。**
+
+上游注释：*"comparing it against the span's route price asks the real question —
+does the replacement lower the next request's pressure."*
+
+一条"摘要比原文还长"的压缩会让下一次请求**更大**——那是负优化，而它看起来是成功的
+（历史确实被替换了）。判据 `RejectsASummaryThatIsNotSmallerThanTheShadowedContent` 钉它。
+
+**② 摘要期间表面不能被改动。**
+
+摘要是一次模型调用，可能几秒到几十秒。用旧的索引去遮蔽新的表面会切错位置——
+**而错位之后没有任何症状：压缩成功，只是扔掉了不该扔的那段。**
+
+### ⚠️ 三次判据/夹具的自我纠正
+
+**① 夹具的历史块太小。** 第一版每条消息只有 1 个字符，而带框架的摘要有 100+ token ⇒
+尺寸守卫把**每一条**判据都打成红。改成每条 1200 字符（真实会话的规模）。
+
+**② `Surface.Nodes` 是实时视图，不是快照。** 测试里 `var nodes = session.Surface.Nodes;`
+在压缩后读到的是**压缩后**的列表（`[4,2]` 只剩 2 项），于是"起点序号"的断言全错。
+改成 `.ToArray()` 物化。
+
+**③ 稳定性判据的第一版测错了场景。** 我让摘要在中途**追加**一条消息，期望它被判"表面已变"——
+但它**应该**通过：追加不移动前段，`[start..end]` 仍是同一段。
+真正危险的是**前段被替换**（索引错位）。改成替换 `nodes[0]` 之后判据才红。
+
+**这三条都是"判据在验一件实现本来就不该做的事"。** 加起来花了三轮才对齐。
+
+### 一条实现缺陷（判据抓出来的）
+
+`CancellationIsNotRetried` 首轮红：取消被包装成 `CompactionTransactionException`。
+
+**这是真缺陷**：调用方靠 `catch (OperationCanceledException)` 区分"用户取消"与"压缩失败"，
+而两者的处理完全不同（前者什么都不做，后者要检查历史）。改成**取消原样透传**，
+但 end 仍然要写（收尾失败不盖掉取消）。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
+第 439 次整份 **59 工程 7997 通过 / 13 跳过 / 0 失败**（合计 8010），
+`changed count 2`（`Dsh.Compaction` 增三个文件；`.Tests` 125 → 140），
+零 unsafe；差异账 426 条不变；`src/` **没有既有文件被修改**。
