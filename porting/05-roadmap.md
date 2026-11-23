@@ -54378,3 +54378,30 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
 
 准入流水第 2 步（`assertPeerLive`）与第 6 步（访问控制读 `Peer.Principal`）**现在有对象可依**；
 第 7–8 步（`resolveReceiverContext`）要的 `Context` 本来就有。**剩余门槛只有访问决策器与 lookup 注册表。**
+
+## §572 访问判定链：准入流水第 6 步（2026-11-22）
+
+`packages/api/remote-access`（424 行）的判定链。判据 18、变异 7 全判别，**25 秒**。
+
+- **切法**：只落 `decide`/`allows`/`snapshotFor`；不落 `AccessFollower`（86 行）／`follow` 流／`invalidate` 通知——那些要 `AbortSignal` 与订阅表。
+- **三道门顺序不可换**：owner 放行 → `remoteAccess/follow` 放行（Peer 要能读自己快照）→ **没策略 ⇒ 拒绝**（`no-allow`）。
+  **第 3 条是核心：缺省是关。**
+- 五条细节：每个资源都要过（任一拒即整体拒）／空资源列表 ⇒ 允许／**条件只在资源与动作都匹配时调用**（它可能查库计费）／只记第一份拒绝／策略失败容纳在一次问话里。
+- **⚠️ 三处自己的错**：① 判据用 owner 测 follow 门 ⇒ 门 1 先命中，等于没测（M2 首轮 GREEN），改非 owner + 不注册策略；
+  ② `?? static (_,_) => {}` 语法不合法；③ 一条判据名字起错——动作不在角色表时 `Explain` **会**被问一次（兜底），断言改成实际语义。
+- **结构性差异**：上游资源是 merge-extensible 映射，本仓用 `kind` + 可选 `id`——**不从 TS merge 反推 C#**（§568 教训）。
+
+### 准入流水现状
+
+| 步骤 | 状态 |
+|---|---|
+| 1 endpoint 解析 | ✅ |
+| 2 `assertPeerLive` | ✅ §571 |
+| 3 descriptor 查找 | ✅ `RemoteMethodCatalog` |
+| 4–5 参数准入 | ✅ §567 |
+| **6 访问控制** | ✅ **本片** |
+| 7–8 `resolveReceiverContext` / `validateBinding` | ❌ 要 receiver 解析（`Context.Get`） |
+| 9 lookup 解析 | ❌ 缺注册表 |
+| 10 调用 | ✅ 手写 descriptor 已能描述 |
+
+**只剩第 7–8 与第 9 步。** 两者都不依赖传输。

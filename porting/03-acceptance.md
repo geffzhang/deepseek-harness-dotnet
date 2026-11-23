@@ -3264,3 +3264,62 @@ Release 冷构建 0 错误；Debug 构建 0 错误；
 第 415 次整份 **53 工程 7645 通过 / 13 跳过 / 0 失败**（合计 7658），
 `changed count 2`（新增 `Dsh.Rpc.Host` 与 `Dsh.Rpc.Host.Tests`，后者 13 条），
 护栏 34/0/0、`slnx` 107、零 unsafe；差异账 426 条不变。
+
+## §572 访问判定链：准入流水第 6 步（2026-11-22）
+
+上游 `packages/api/remote-access`（424 行）的**判定链**。判据 18 条、变异 7 条全判别，
+**变异只花 25 秒**。
+
+### 切法：只落判定链，不落整包
+
+§554 的教训再次生效。`RemoteAccessService` 有两半：
+
+| 一半 | 内容 | 依赖 |
+|---|---|---|
+| **判定链** | `decide` / `allows` / `snapshotFor` | 输入四个值，输出一个决定 |
+| 装配 | `AccessFollower`（86 行）／`follow`（`@Remote({mode:'stream'})`）／`invalidate` 通知 | `AbortSignal`、订阅者表、发帧 |
+
+只落前者。后者的前置是真连接层（§571 的 `Peer` 有了，但事件流与订阅表还没）。
+
+### 三道门，顺序不可换
+
+1. **owner 直接放行**——本地用户的操作不该被自己的授权层挡住。
+2. **`remoteAccess/follow` 直接放行**——每个 Peer 都要能读自己的快照，否则它看不见自己有什么权限。
+3. **没注册策略 ⇒ 拒绝**（`no-allow`）——**缺省是关，不是开**。
+
+第 3 条是这一片最重要的语义：把一个非 owner 的 Peer 接进来是连接层的事，而它"能做什么"必须由策略**显式**给出。
+
+### 五条落地细节
+
+- **每一个资源都必须通过**：一次调用触碰多份资源时，任一拒绝即整体拒绝——放行会让调用方以为自己碰得到全部。
+- **空资源列表 ⇒ 允许**：不触碰资源的动作（如 `listProviders`）在资源维度上没有可拒的东西。
+- **条件的三个 "only"**：资源不匹配的绑定**不调用**条件、角色动作表里没有这个动作的**不调用**、没有条件的直接允许。条件可能查库、可能计费，不该被无谓执行。
+- **只记第一份拒绝**（上游 `refusal ??= decision`）：后续绑定的理由不覆盖它。
+- **策略失败被容纳在一次问话里**：一条坏规则不该让整条共享事件流崩掉（上游注释原话）。
+
+### ⚠️ 三处我自己的错
+
+**① 判据用 owner 测 follow 门，等于没测（M2 首轮 GREEN）。**
+`AllowsTheFollowActionSoARpeerCanReadItsOwnSnapshot` 第一版用 `PrincipalKind.Owner`，于是**门 1 先命中**，
+follow 那道门根本没走到。改成非 owner 身份 + 不注册策略——那样只有门 2 能救它。
+**这是"判据写错"，与 §571 那次同类。**
+
+**② `?? static (_, _) => { }` 语法不合法。** C# 的 `??` 右侧不能直接跟 lambda，改成静态方法引用。
+
+**③ 一处观察值得记**：`UsesTheDefaultWordWhenNoConditionRanAndExplainIsSilent` 这条判据的名字起错了。
+它本意是"没有条件跑过 ⇒ 用默认词"，但实测发现**动作不在角色表里时 `Explain` 会被问一次**——
+那是"角色表都没命中"的兜底（上游 `evaluation.refusal ?? this.explain(...)`）。
+判据的断言改成了实际语义（`explained == 1`），注释里写清了这个反直觉点。**名字保留是为了让后来人看到这次修正。**
+
+### 与上游的一处结构性差异
+
+上游的 `RemoteAccessResource` 是 `TypertResourceKind` 上的 **merge-extensible 映射**（各 domain 用 `declare module` 加一种 kind）。本仓没有那个机制，**也不该为它造一个开放映射**——那会造出"看起来能扩展、其实没人扩展"的空壳。改用 `kind` 字符串 + 可选 `id`：`global` 是唯一天生无 id 的那种，其余 kind 带 id，"哪些 kind 合法"由注册方在建立绑定时给出。
+
+这是 §568 那条教训的直接应用：**不从 TS 的 merge 结构反推 C#**。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；
+第 416 次整份 **54 工程 7663 通过 / 13 跳过 / 0 失败**（合计 7676），
+`changed count 2`（新增 `Dsh.RemoteAccess` 与 `Dsh.RemoteAccess.Tests`，后者 18 条），
+护栏 34/0/0、`slnx` 109、零 unsafe；差异账 426 条不变。

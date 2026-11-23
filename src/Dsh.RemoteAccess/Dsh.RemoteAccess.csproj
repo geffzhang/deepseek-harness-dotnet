@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    远端访问控制（上游 `packages/api/remote-access`，424 行）的**判定链**：
+    `decide` / `allows` / `snapshotFor` 三条纯判定，不含快照流与通知。
+
+    为什么只落判定链、不落整包：
+      `RemoteAccessService` 的另一半是装配——`AccessFollower`（86 行）靠 `AbortSignal` 与
+      事件唤醒、`follow`（`@Remote({mode:'stream'})`）要发帧、`invalidate` 要通知订阅者。
+      那部分要连接层与 `Context`，而**判定链的输入只有四个值**（principal / action /
+      resources / args），输出一个决策。**同一个包里"判据自立"与"要真宿主"两半的比重，决定了切法**（§554）。
+
+    ⚠️ 与上游的一处结构性差异（§568 的教训，不反推）：
+      上游的 `RemoteAccessResource` 是 `TypertResourceKind` 上的 **merge-extensible 映射**
+      （`declare module` 给每个 domain 加一种 kind）。本仓没有那个机制，也不该为它造一个开放映射
+      ——**用 `kind` 字符串 + 可选 `id` 表达同一件事**：`global` 是无 id 的那种，
+      其余 kind 都带 id，而"哪些 kind 合法"由注册方在建立绑定时给出，不由类型系统枚举。
+
+    依赖方向：只引 `Dsh.Rpc.Contract`（`PrincipalKind`）。不引 `Dsh.Cordis`——
+      **判定链不认识 Context**，那是 `allows` 从调用上下文取 principal 的事，属于装配层。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.RemoteAccess</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Rpc.Contract\Dsh.Rpc.Contract.csproj" />
+  </ItemGroup>
+
+</Project>
