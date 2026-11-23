@@ -28,6 +28,8 @@
     <!-- §606：装配层判据要走真实的事件分发。 -->
     <ProjectReference Include="..\..\src\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <!-- §607：`/compact` 判据要解析命令行。 -->
+    <ProjectReference Include="..\..\src\Dsh.Commands\Dsh.Commands.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Commands 的纯解析测试（§607）。
+    上游 `packages/interaction/commands` 共 692 行 3 个文件，本仓只判 `parseCommand`（13 行）。
+    其余是 `CommandRuntime`（`TypertRemoteService`：注册表、作用域层、UI 请求生命周期）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Commands.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Commands\Dsh.Commands.csproj" />
+  </ItemGroup>
+
+</Project>

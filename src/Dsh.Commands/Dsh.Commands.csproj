@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    斜杠命令的**解析**部分：把一行文本解析成"命令名 + 原始输入"。
+    上游 `packages/interaction/commands/src/index.ts` 的 `parseCommand`（13 行）与其类型。
+
+    只落解析，不落 `CommandRuntime`（533 行里的绝大部分）——那是一个
+    `TypertRemoteService`，要命令注册表、作用域层、诊断、UI 请求的生命周期。
+
+    依赖方向：**零 ProjectReference**。`parseCommand` 的输入输出都是字符串。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Commands</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+</Project>

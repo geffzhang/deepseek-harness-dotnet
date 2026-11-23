@@ -33,6 +33,8 @@
          Compaction → AgentLoop → Session，没有环。 -->
     <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
     <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <!-- §607：`/compact` 要从命令行原文里取出参数。 -->
+    <ProjectReference Include="..\Dsh.Commands\Dsh.Commands.csproj" />
     <ProjectReference Include="..\Dsh.TokenMeter\Dsh.TokenMeter.csproj" />
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
     <ProjectReference Include="..\Dsh.Tools\Dsh.Tools.csproj" />

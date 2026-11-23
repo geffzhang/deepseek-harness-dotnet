@@ -5938,3 +5938,82 @@ Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 零 unsafe；差异账 426 条不变。
 
 **压缩链到此**：判定 → 循环 → 事务 → 实证 → **挂到代理事件上**。
+
+## §607 `/compact` 处理链与斜杠解析（2026-11-22）
+
+判据 26 条（新工程 `Dsh.Commands.Tests` 14 ＋ `Dsh.Compaction.Tests` 176 → 188）、
+变异 5 条（命令解析 4 条 ＋ 压缩命令 1 条，**全判别**）。
+
+### 这一片把三段落接通
+
+§583 的判定与措辞、§605 的人工压缩入口、以及**从未落过的命令解析**——三段一直是散的。
+本片落 `CommandLine.Parse`（13 行的正则）与 `CompactCommand.ExecuteAsync`（把三段串起来）。
+
+### 斜杠解析：一条正则，五个语义点
+
+```
+^/([a-z][a-z0-9_-]*)(?=$|[\t\n\r ])
+```
+
+1. **斜杠必须在行首**——`please run /compact` 是对话，不是命令；
+2. **名字必须以小写字母开头**，其后只允许小写字母／数字／下划线／连字符。
+   **命名空间刻意保持窄**：允许大写会让 `/Compact` 与 `/compact` 变成两个命令，
+   而它们在用户看来是同一个；
+3. **结尾前瞻是核心**——名字必须在第一个非名字字符处停下。
+   **去掉它，`/my.cmd` 会变成"命令 `my` + 参数 `.cmd`"**（本片 M1 正是这么红的）；
+4. **四个空白字符都要认**（`\t`／`\n`／`\r`／空格）。只认空格会让 `/compact\tx` 被判成
+   "不是命令"，而 tab 分隔在某些输入法里很常见；
+5. **`rawInput` 保留分隔空白**。`/compact now` 拿到 `" now"`（前导一个空格），不是 `"now"`。
+
+**第 5 点为什么不能在这里 trim**："有没有参数"与"参数是什么"是两件事：
+零参命令要判的是"去掉空白之后还有没有内容"（§583 的 `RejectArguments` 正是这么做的），
+而带参命令可能**需要**知道原始分隔。**在解析层提前 trim 会让下游再也拿不到原文。**
+
+三段刚好接上：解析保留 `" now"` → 命令层 `trim()` 消化掉 → 判定"带了参数" → 回用法提示。
+
+### ⚠️ 两处删掉死代码
+
+**① `catch (Exception)` 分支不可达。** 我最初写了一个"未识别异常折成 `CompactCommandException`"
+的分支——那**违背上游**（最后一句是 `throw error`，未识别异常要原样抛）。
+而且它**不可达**：`CompactSurfaceRegion` 已经把任何异常包成 `CompactionTransactionException`。
+
+**删掉它，让意外异常原样冒出去**——宿主会把它当故障（日志、上报），
+而不是当成一条"压缩失败了"的用户消息。同时删掉了那个只为一处服务的异常类型。
+
+**② 那两条判据的靶子换了。** `AnUnrecognisedFailureIsRethrownRatherThanFolded` 改名为
+`AnUnexpectedExceptionIsClassifiedByItsStage`——它验的是"可分类异常归到正确档位"，
+而那才是**可达**的那一半。原名描述的是一条不存在的路径。
+
+### ⚠️ 一处工程边界：一个 exe 不能跑另一个工程的类
+
+第一版变异脚本同时传两个 `-class`（`CommandLineTests` 与 `CompactCommandTests`），
+期望 26 条——**实跑只 12 条**，`baseline_ok=False`，于是**五条变异全部显示 GREEN**。
+
+根因：那两个类分属 **两个测试工程**（`Dsh.Commands.Tests.exe` 与 `Dsh.Compaction.Tests.exe`）。
+`-class` 只在**一个 exe 内**筛选。
+
+拆成两个变异脚本之后各自 `baseline_ok=True`。
+
+**⚠️ 这次"全绿"是 `baseline_ok=False` 引起的**——§604 记过的那个坑的**另一种形态**：
+那次是编译失败跑旧二进制，这次是**基线判定失败让所有变异都显示为通过**。
+共同点：**一个本应报警的信号被当成了"没问题"。**
+
+### ⚠️ 两处变异预期靠实测修正
+
+- **M1（去掉前瞻）** 我预期红 `TheNameStopsAtTheFirstNonNameCharacter`——**错的**：
+  `/compacted now` 去掉前瞻后 `compacted` 仍被完整匹配（后面是空格，正则自然停）。
+  实际红的是 `RejectsADottedOrSlashedName`（`/my.cmd` 变成了"命令 `my` + 参数 `.cmd`"）。
+  **那条判据才是前瞻的关键证明。**
+- **M4（`rawInput` 被 trim）** 预期两条，实际三条（`TheNameStopsAtTheFirstNonNameCharacter`
+  也受影响——它断言 `" now"`）。
+
+两处都按实测改，**没有为了贴合预期去改判据**。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
+第 444 次整份 **60 工程 8059 通过 / 13 跳过 / 0 失败**（合计 8072），
+`changed count 6`（新增 `Dsh.Commands` 与 `.Tests`；`Dsh.Compaction` 增 `CompactCommand`；
+`slnx` 119 → 121），零 unsafe；差异账 426 条不变。
+
+**压缩链的最后一段线接上了**：一行文本 → 解析 → 零参校验 → 人工压缩 → 措辞。

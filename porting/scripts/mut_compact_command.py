@@ -1,9 +1,10 @@
-r"""§583 定向变异：/compact 命令判定与措辞。
+r"""§600 定向变异：LSP 报文分帧。
 
-只改 src/Dsh.Compaction/CompactCommandOutcome.cs（取消优先 / 零参校验 / 六条措辞）。
+只改 src/Dsh.Lsp.Stdio/LspFraming.cs
+（字符数当字节数 / 头上限失效 / 消息上限失效 / 不解析多条 / 头名大小写敏感）。
 
-M1 取消不优先、M2 零参校验不 trim、M3 commit 措辞说成重试即可、
-M4 空结局编一个答复、M5 persistence 措辞不说压缩已成功。
+M1 用字符数当 Content-Length、M2 头上限失效、M3 消息上限失效、
+M4 不解析多条（漏循环）、M5 头名大小写敏感。
 
 用法：python porting/scripts/mut_compact_command.py [--check|--only M1]
 """
@@ -28,33 +29,36 @@ from mut_support import (  # noqa: E402
 )
 
 REPO = Path(__file__).resolve().parents[2]
-SOURCES = {"cc": REPO / "src/Dsh.Compaction/CompactCommandOutcome.cs"}
+SOURCES = {"cc": REPO / "src/Dsh.Compaction/CompactCommand.cs"}
 SOURCE_PROJECT = REPO / "src/Dsh.Compaction/Dsh.Compaction.csproj"
 EXE = REPO / "test/Dsh.Compaction.Tests/bin/Debug/net11.0/Dsh.Compaction.Tests.exe"
 TEST_OUTPUT = REPO / "test/Dsh.Compaction.Tests/bin/Debug/net11.0"
 
 # ⚠️ 判据条数**从用例文件数出来**，不手抄（§578 的教训：手抄的 11 与实际的 13 不一致 ⇒ 基线恒假）。
-TEST_FILE = REPO / "test/Dsh.Compaction.Tests/CompactCommandOutcomeTests.cs"
-EXPECTED_TEST_COUNT = count_test_methods(TEST_FILE)
+# ⚠️ 本脚本只跑**压缩工程**的那个类（§607）。
+#    命令解析的类在 `Dsh.Commands.Tests.exe` 里——**一个 exe 不能跑另一个工程的类**，
+#    所以它由 `mut_command_line.py` 单独覆盖。
+TEST_FILES = [REPO / "test/Dsh.Compaction.Tests/CompactCommandTests.cs"]
+EXPECTED_TEST_COUNT = sum(count_test_methods(f) for f in TEST_FILES)
 RAWS = Path(os.environ.get("TEMP", r"C:/Users/geffz/AppData/Local/Temp"))
 
 FAIL_RE = re.compile(
-    r"^\s+(Dsh\.Compaction\.Tests\.CompactCommandOutcomeTests\.[A-Za-z0-9_]+)(?:\(.*\))? \[FAIL\]",
+    r"^\s+(Dsh\.Compaction\.Tests\.CompactCommandTests\.[A-Za-z0-9_]+)(?:\(.*\))? \[FAIL\]",
     re.M,
 )
 TAGS = {
-    "AcceptsAnArgumentFreeInvocation": "T1411",
-    "RejectsAnyRealArgumentWithUsage": "T1412",
-    "ReportsNothingToCompactAsSuccess": "T1413",
-    "ReportsTheTwoCountsOnSuccess": "T1414",
-    "LetsCancellationWinOverEveryFailureClass": "T1415",
-    "ExplainsEveryFailureKindDistinctly": "T1416",
-    "TellsTheUserToInspectStateAfterACommitFailure": "T1417",
-    "SaysPersistenceFailedAfterASuccessfulCompaction": "T1418",
-    "ExplainsBusyAsUnavailabilityNotBreakage": "T1419",
-    "MentionsTheSessionLogForRecoverableFailures": "T1420",
-    "ClassifiesEveryFailureKindAsAnError": "T1421",
-    "ThrowsOnAnEmptyOutcomeInsteadOfInventingAnAnswer": "T1422",
+    "AnArgumentFreeInvocationCompacts": "T1820",
+    "AWhitespaceOnlyTailStillCountsAsArgumentFree": "T1821",
+    "AnyRealArgumentReturnsTheUsageHint": "T1822",
+    "TheParsedTailFeedsStraightIntoTheCommand": "T1823",
+    "AParsedArgumentIsRejectedByTheCommand": "T1824",
+    "NothingToCompactIsReportedAsSuccess": "T1825",
+    "CancellationIsReportedAsCancelled": "T1826",
+    "AFailingSummaryIsReportedAsASummaryFailure": "T1827",
+    "TheSuccessMessageCarriesBothCounts": "T1828",
+    "AnUnexpectedExceptionIsClassifiedByItsStage": "T1829",
+    "RejectsANullHost": "T1830",
+    "TheCommandNameAndDescriptionAreStable": "T1831",
 }
 
 MISSING = """        if (receiver is null)
@@ -78,34 +82,33 @@ NAMESPACE_OFF = """        if (false && !string.Equals(declared.Namespace, expec
 DEFAULT_NAMESPACE = '        var expectedNamespace = descriptor.Namespace ?? descriptor.Service;'
 DEFAULT_NAMESPACE_OFF = '        var expectedNamespace = descriptor.Namespace ?? descriptor.Method;'
 
-CANCEL_FIRST = """        // ⚠️ 取消优先——在一切类型判断之前。
-        if (outcome.Cancelled) return CompactCommandResult.Cancelled();"""
-CANCEL_FIRST_OFF = """        // 变异：取消放到分类之后（这里不先返回）。"""
+ESCAPE = """            escaped[index] = System.Text.RegularExpressions.Regex.Escape(parts[index]);"""
+ESCAPE_OFF = """            escaped[index] = parts[index];"""
 
-TRIM = """        var trimmed = rawInput?.Trim();"""
-TRIM_OFF = """        var trimmed = rawInput;"""
+WHITESPACE = """        var pattern = string.Join(@"\s+", escaped);"""
+WHITESPACE_OFF = """        var pattern = string.Join(" ", escaped);"""
 
-COMMIT_TEXT = """        CompactionFailureKind.Commit =>
-            "Compaction did not finish cleanly; some session history may have changed. "
-            + "Inspect the current session state before retrying.","""
-COMMIT_TEXT_OFF = """        CompactionFailureKind.Commit =>
-            "Compaction did not finish cleanly. Retry the command.","""
-
-EMPTY_THROW = """            _ => throw new InvalidOperationException(
-                "a compaction attempt must report a result, a recognised failure, or cancellation"),"""
-EMPTY_THROW_OFF = """            _ => CompactCommandResult.Failure("Compaction failed."),"""
-
-PERSIST_TEXT = """        CompactionFailureKind.Persistence =>
-            "Compaction finished, but the session could not be saved.","""
-PERSIST_TEXT_OFF = """        CompactionFailureKind.Persistence =>
-            "The session could not be saved.","""
+STAGE_MAP = r"""        error.Stage switch
+        {
+            "validate" => CompactionFailureKind.Changed,
+            "summary" => CompactionFailureKind.Summary,
+            "commit" => CompactionFailureKind.Commit,
+            // ⚠️ 不认识的阶段按"提交没干净"处理——那是**最保守**的一档
+            //    （它要求用户"先检查会话状态再重试"），而不是最轻的一档。
+            _ => CompactionFailureKind.Commit,
+        };"""
+STAGE_MAP_OFF = r"""        error.Stage switch
+        {
+            "validate" => CompactionFailureKind.Changed,
+            "summary" => CompactionFailureKind.Commit,
+            "commit" => CompactionFailureKind.Commit,
+            // ⚠️ 不认识的阶段按"提交没干净"处理——那是**最保守**的一档
+            //    （它要求用户"先检查会话状态再重试"），而不是最轻的一档。
+            _ => CompactionFailureKind.Commit,
+        };"""
 
 MUTATIONS = [
-    ("M1", "cc", CANCEL_FIRST, CANCEL_FIRST_OFF, {"T1415"}),
-    ("M2", "cc", TRIM, TRIM_OFF, {"T1411"}),
-    ("M3", "cc", COMMIT_TEXT, COMMIT_TEXT_OFF, {"T1417"}),
-    ("M4", "cc", EMPTY_THROW, EMPTY_THROW_OFF, {"T1422"}),
-    ("M5", "cc", PERSIST_TEXT, PERSIST_TEXT_OFF, {"T1418"}),
+    ("M1", "cc", STAGE_MAP, STAGE_MAP_OFF, {"T1827", "T1829"}),
 ]
 
 
@@ -140,7 +143,7 @@ def wait_writable(path: Path, attempts: int = 40) -> None:
 def run_all() -> tuple[int, str]:
     try:
         proc = subprocess.run(
-            [str(EXE), "-class", "Dsh.Compaction.Tests.CompactCommandOutcomeTests"], cwd=str(REPO), capture_output=True, text=True,
+            [str(EXE), "-class", "Dsh.Compaction.Tests.CompactCommandTests"], cwd=str(REPO), capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=8,
         )
     except subprocess.TimeoutExpired:
@@ -188,16 +191,21 @@ def main() -> int:
     for row in MUTATIONS:
         label, key, anchor, replacement = row[0], row[1], row[2], row[3]
         count = originals[key].count(anchor)
-        if count != 1:
-            print(f"ANCHOR {label}: expected 1 hit in {key}, got {count}")
+        # ⚠️ 允许**多处**命中（§600）。`BYTE_COUNT` 那条锚点在 `EncodeMessage` 与 `Frame`
+        #    两处都出现——**必须同时改**，否则两条路径算出的 Content-Length 不一致，
+        #    那样测的就不是"用字符数"这个错误了。命中 0 处才是问题。
+        if count < 1:
+            print(f"ANCHOR {label}: expected at least 1 hit in {key}, got {count}")
             problems += 1
         if anchor == replacement:
             print(f"NO-OP {label}")
             problems += 1
     # ⚠️ 标签表核对（§575 的教训）：表里若是别的类的方法名，匹配到的 FAIL 行会被
     #    静默丢弃，而结果看起来与"真的全绿"完全一样。对不上就拒绝开跑。
-    tag_problems = assert_tag_table_matches(
-        TAGS, REPO / "test/Dsh.Compaction.Tests/CompactCommandOutcomeTests.cs")
+    # ⚠️ 本脚本只跑**压缩工程**的那个类（§607）。
+#    命令解析的类在 `Dsh.Commands.Tests.exe` 里——**一个 exe 不能跑另一个工程的类**，
+#    所以它由 `mut_command_line.py` 单独覆盖。
+    tag_problems = assert_tag_table_matches(TAGS, TEST_FILES)
     for problem in tag_problems:
         print(f"TAGS {problem}")
     problems += len(tag_problems)
@@ -219,7 +227,8 @@ def main() -> int:
         for row in mutations:
             label, key, anchor, replacement, expected = row[0], row[1], row[2], row[3], row[4]
             wait_writable(SOURCES[key])
-            write(SOURCES[key], originals[key].replace(anchor, replacement, 1))
+            # ⚠️ 全部替换（§600）：锚点多处命中时只改一处会留下不一致。
+            write(SOURCES[key], originals[key].replace(anchor, replacement))
             try:
                 build_code, build_out = build()
                 if build_code != 0:
@@ -228,7 +237,7 @@ def main() -> int:
                     continue
                 first = run_all()
                 outs = [first] if first[0] in (-1, -2) else [first, run_all()]
-                (RAWS / f"mut583_{label}.log").write_text(outs[0][1], encoding="utf-8")
+                (RAWS / f"mut607_{label}.log").write_text(outs[0][1], encoding="utf-8")
                 union: set[str] = set()
                 crashed = False
                 for code, text_out in outs:
