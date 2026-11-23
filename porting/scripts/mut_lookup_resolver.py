@@ -18,7 +18,12 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mut_support import build_source_only, install_output, locate_output  # noqa: E402
+from mut_support import (  # noqa: E402
+    assert_tag_table_matches,
+    build_source_only,
+    install_output,
+    locate_output,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 SOURCES = {"lk": REPO / "src/Dsh.Rpc.Host/RemoteLookupResolver.cs"}
@@ -180,6 +185,14 @@ def main() -> int:
         if anchor == replacement:
             print(f"NO-OP {label}")
             problems += 1
+    # ⚠️ 标签表核对（§575 的教训）：表里若是别的类的方法名，匹配到的 FAIL 行会被
+    #    静默丢弃，而结果看起来与"真的全绿"完全一样。对不上就拒绝开跑。
+    tag_problems = assert_tag_table_matches(
+        TAGS, REPO / "test/Dsh.Rpc.Host.Tests/RemoteLookupResolverTests.cs")
+    for problem in tag_problems:
+        print(f"TAGS {problem}")
+    problems += len(tag_problems)
+
     if problems:
         print(f"ANCHOR CHECK problems={problems}")
         return 2

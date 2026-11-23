@@ -108,3 +108,54 @@ def install_output(source_dll: Path, test_output_dir: Path) -> None:
         raise RuntimeError(
             f"copied {target.name} has {target.stat().st_size} bytes "
             f"but the source has {source_dll.stat().st_size} — the copy did not take effect")
+
+def assert_tag_table_matches(
+    tags: dict[str, str],
+    test_file: Path,
+    *,
+    method_pattern: str = r"public (?:async )?(?:Task|void) ([A-Za-z0-9_]+)\(",
+) -> list[str]:
+    """核对「方法名 → 编号」标签表与测试文件里的方法一一对应。
+
+    **⚠️ 为什么需要这个函数（§575 的教训）。** 变异脚本的骨架是从别的脚本抄来的模板，
+    而 `TAGS` 那张表**也是抄来的**。抄完之后如果忘了替换，链路会这样断：
+
+    1. `FAIL_RE` 正确匹配到本片的 FAIL 行；
+    2. `TAGS[方法名]` 查不到（表里全是**另一个类**的方法名）；
+    3. 那一项被 `if short in TAGS` 的守卫**静默跳过**；
+    4. `reds()` 返回空集合 ⇒ **判定 GREEN**。
+
+    **这个假的绿和真的绿长得完全一样。** §575 为此白花了整整一轮：上一轮我把注意力全放在
+    「变异有没有生效」（写入／构建／安装／执行／正则五个环节都查了，都没问题），
+    而缺口在第六个环节「生效之后结果有没有被读出来」。
+
+    所以把它做成启动时必跑的断言：**表对不上就拒绝开跑**，而不是让它在判定阶段静默变假。
+
+    :param tags: `{方法名: 编号}` 标签表。
+    :param test_file: 对应用例文件。
+    :param method_pattern: 从用例文件里抽方法名的正则（第 1 组是名字）。
+    :returns: 问题列表；**空列表表示对得上**。
+    """
+    import re
+
+    if not test_file.is_file():
+        return [f"test file not found: {test_file}"]
+
+    source = test_file.read_text(encoding="utf-8")
+    methods = set(re.findall(method_pattern, source))
+    table = set(tags)
+
+    problems: list[str] = []
+    untagged = sorted(methods - table)
+    unknown = sorted(table - methods)
+    if untagged:
+        problems.append(
+            "these test methods have no tag (their failures would be silently dropped): "
+            + ", ".join(untagged))
+    if unknown:
+        problems.append(
+            "the tag table names methods this file does not have (stale copy?): "
+            + ", ".join(unknown))
+    if not methods:
+        problems.append(f"no test methods matched {method_pattern!r} in {test_file.name}")
+    return problems

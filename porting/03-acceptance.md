@@ -3495,8 +3495,23 @@ TAGS = {
 表里有、测试没有: []
 ```
 
-**这个核对应该写进脚本骨架。** 一张对不上的标签表会让「变异有效」这件事**静默变成假**，
-而它看起来和真的完全一样——这正是本片踩的坑。已记为待办（下一片把它加进 `mut_support`）。
+**这个核对已经写进骨架了**（本片落地，不是待办）：`mut_support.assert_tag_table_matches`，
+在 `--check` 阶段跑，**表对不上就拒绝开跑**。
+
+它做两件反向核对：表的项在用例里找得到、用例的方法在表里有标签。任一侧落空都报问题并返回 2。
+
+**验证过它真的能拦**：临时把一项换成 §573 的名字，脚本输出
+
+```
+TAGS these test methods have no tag (their failures would be silently dropped): ReportsWireMismatch
+TAGS the tag table names methods this file does not have (stale copy?): ResolvesAProvidedServiceAndValidatesIt
+ANCHOR CHECK problems=2
+```
+
+并拒绝开跑。还原后 `ANCHOR CHECK OK`，完整变异重跑仍是 `RED=4 GREEN=0 OTHER=0 ALL DISCRIMINATING`。
+
+**为什么放在 `--check` 而不是判定阶段**：判定阶段发现问题时，那一轮已经花了几分钟；
+而标签表对不上是**抄模板时就能发现**的错误，代价应该是一秒。
 
 ### 修好之后的真实结果
 
