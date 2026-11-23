@@ -5846,3 +5846,95 @@ Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 零 unsafe；差异账 426 条不变；`src/` **无既有文件被修改**。
 
 **压缩链到此真正闭环**：判定（何时压）→ 循环（压几次）→ 事务（怎么压）→ 实证（压得动）。
+
+## §606 压缩装配：挂到代理事件上（2026-11-22）
+
+判据 12 条（`Dsh.Compaction.Tests` 164 → 176）、变异 5 条（**4 判别 + 1 记为空集**，69 秒）。
+
+### 先纠正我上一轮的判断
+
+上一轮我说"上层接线是另一个量级的工程"——**那是错的，因为我没查**。
+
+查下去：`Dsh.AgentLoop` 里**已经有** `IAgent`（含 `RunMaintenanceAsync`／`WhenIdleAsync`／`Status`）、
+`AgentEvents.PreStepAsync`／`RequestErrorAsync` 瀑布、`AgentEventNames.PreStep` 常量、
+`AgentPreStepPayload`／`AgentRequestErrorPayload` 载荷、以及 `RequestErrorAction.Retry`。
+
+**接线需要的东西一件不缺。**（`Dsh.Agent.Maf` 反而是**反向**适配——它把 dsh 的会话暴露给 MAF，
+文档写得很清楚："MAF 的 `AgentSession` 只是按日志前缀哈希缓存出来的派生物，dsh 的权威是追加事件日志"。）
+
+### 两个挂点
+
+- **`agent/pre-step`**（压力）：每步之前问一次该不该压。绝大多数压缩发生在这里；
+- **`agent/request-error`**（溢出）：provider 已经拒了请求，阈值判断失效。
+
+### ⚠️ 一处行为纠偏：pre-step 的顺序
+
+我最初实现成"**先取内层决定、被否决就不压**"，并写了判据去守它。
+
+**查上游才发现顺序是反的**：`if (!signal.aborted) { compactIfNeeded(...) } return next()`——
+**它不看内层决定**。理由是充分的：
+
+1. pre-step 是一条瀑布，内层的决定要等**所有**监听器跑完才知道。若压缩等决定，
+   它就得排在瀑布**之后**——那时这一层已经不在瀑布里了，没法"参与决定"；
+2. 更实际："这一步会不会被否决"**不该**决定"要不要腾地方"。压力是持续的，
+   省下这一次压缩，下一次仍旧要压。
+
+改回上游顺序后，那两条判据（"被否决就不压"、"空批次就不压"）**结论整个反转**——
+改成"压缩照跑，只是不改内层决定"，并新增"中止时不压"（上游唯一的门槛）。
+
+**这是本仓少见的"实现偏离上游、还自己写判据把偏离固化"的情况。**
+判据是照着我的实现写的，所以它一直绿——**它守的是我，不是上游。**
+
+### ⚠️ 五层判断，我第一版只有一层
+
+`request-error` 上游有 5 层门槛，我最初只实现了"压完就重试"：
+
+| 层 | 判断 | 缺了会怎样 |
+|---|---|---|
+| 1 | `code != CONTEXT_WINDOW_EXCEEDED` 就交回 | **认证失败、限流、网络错都被当成溢出**——压缩无用还白花一次调用，甚至盖掉真错 |
+| 2 | `signal.aborted` 就交回 | 中止后压的东西没人要 |
+| 3 | `retries >= maxOverflowRetries` 就交回 | **无限重试** |
+| 4 | `replaceGeneration <= generation` 就交回 | "压了但表面没变"⇒ 下次以同样内容再失败一次 |
+| 5 | 压失败但代数已变 ⇒ **仍然重试** | 丢掉已经落盘的免模型裁剪 |
+
+第 5 层最容易被漏——上游注释写得很细：*"A model-free prune can land before later summary work
+fails. That durable reduction is sufficient retry proof; do not discard it just because the
+optional second phase threw."*
+
+**"免模型裁剪已经落盘"是一次真实的缩减**，不该因为后面的摘要失败就丢掉它。
+
+### ⚠️ 一处变异记为两层保护（M4）
+
+M4（删掉 pre-step 的中止判断）——**GREEN**。
+
+查下去：中止信号有**两道拦截**——插件层的 `if (Signal.IsCancellationRequested)`，
+以及 `AutomaticCompaction` 里的 `ThrowIfCancellationRequested`。删一道，另一道还在。
+
+**这与 §582 的"两层等价保护"同类**：单独打一层不咬，记为空集并注明理由。
+
+### ⚠️ 一次"编译失败的假绿"被我当场抓住
+
+改测试时 `code` 参数没加进方法签名，编译 2 个错误——而 `grep -c "error CS"` 返回 **2**，
+我看到了，没直接跑测试。
+
+**这正是 §604 记下的坑，这次没有上当。** 那条纪律（构建检查用 `grep "error"` 而不是
+`grep "error CS"`）在这一片生效了。
+
+### ⚠️ 一处判据靶子不隔离（M2 首轮 GREEN）
+
+`OverflowRetriesAreBoundedByTheBudget` 原本用"同一会话连请求两次"，期望第二次被预算拦住。
+但第一次压完之后**已经没得压了**，"没改动历史"那条也会让它返回 `NoRetry`——
+**两条规则给同一个答案，判据分辨不出预算有没有生效**。
+
+补一条 `MaxOverflowRetries = 0` ⇒ 第一次就该交回。补完 M2 才红。
+
+**"两个原因给出同一个结果"是判据隔离性不足的典型形态。**
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
+第 443 次整份 **59 工程 8033 通过 / 13 跳过 / 0 失败**（合计 8046），
+`changed count 4`（`Dsh.Compaction` 增插件 ＋ 两个工程引用；`.Tests` 164 → 176 ＋ 两个引用），
+零 unsafe；差异账 426 条不变。
+
+**压缩链到此**：判定 → 循环 → 事务 → 实证 → **挂到代理事件上**。

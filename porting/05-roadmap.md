@@ -55075,3 +55075,29 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
   M4 在 `expected` 记空集。**与 §582/§598 不同类：那两次是「变异打歪」，这是「本片确实无法分辨」。**
 - **⚠️ 夹具规模不达标让 5 条判据一起红**：`SessionWith(10)` 只约 4000 token < 8192 ⇒ 判定层直接返回
   ⇒ 循环一次没跑（`priceCalls=1`）。改 30 轮后全绿。**「先证明夹具成立」的又一次兑现。**
+
+## §606 压缩装配：挂到代理事件上（2026-11-22）
+
+判据 12（164 → 176）、变异 5（**4 判别 + 1 记为空集**，69 秒）。
+
+- **先纠正上一轮的判断**：我说过"上层接线是另一个量级"——**错的，因为没查**。
+  `Dsh.AgentLoop` 里**已有** `IAgent`（含 `RunMaintenanceAsync`／`WhenIdleAsync`）、
+  `AgentEvents.PreStepAsync`／`RequestErrorAsync` 瀑布、载荷类型、`RequestErrorAction.Retry`。
+  **一件不缺。**（`Dsh.Agent.Maf` 是**反向**适配——把 dsh 会话暴露给 MAF。）
+- **两个挂点**：`agent/pre-step`（压力，绝大多数压缩在这里）／`agent/request-error`（溢出）。
+- **⚠️ 一处行为纠偏：pre-step 的顺序**。我最初实现"先取内层决定、被否决就不压"并写判据守它；
+  **上游是 `if (!signal.aborted) compact(...) return next()`——不看内层决定**。
+  理由：①瀑布内层决定要等所有监听器跑完，等它就得排到瀑布之后、那就不在瀑布里了；
+  ②**"这步会不会被否决"不该决定"要不要腾地方"**（压力是持续的）。
+  改回后那两条判据**结论整个反转**。**这是少见的「实现偏离上游、还自己写判据把偏离固化」——
+  判据守的是我，不是上游。**
+- **⚠️ 五层判断我第一版只有一层**：①**只认 `CONTEXT_WINDOW_EXCEEDED`**（否则认证/限流/网络错
+  都被当溢出，压缩无用还盖掉真错）／②`signal.aborted`／③**`retries >= maxOverflowRetries`**（否则无限重试）／
+  ④`replaceGeneration` 没变就交回／⑤**压失败但代数已变仍重试**（上游：免模型裁剪可能已落盘，
+  "that durable reduction is sufficient retry proof"）。
+- **⚠️ M4 记为两层保护**：删掉插件层中止判断仍 GREEN——`AutomaticCompaction` 里还有
+  `ThrowIfCancellationRequested`。**与 §582 同类，单独打一层不咬。**
+- **⚠️ M2 首轮 GREEN 是判据隔离不足**：原判据用"同一会话两次请求"，但压完后"没得压了"也会返回
+  `NoRetry` ⇒ **两条规则给同一答案**。补 `MaxOverflowRetries = 0` 才红。
+  **「两个原因给出同一个结果」是判据隔离性不足的典型形态。**
+- **§604 的构建检查纪律生效了**：`code` 参数漏加导致 2 个编译错误，被 `grep "error"` 抓到，没跑旧二进制。

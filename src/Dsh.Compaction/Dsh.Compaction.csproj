@@ -28,6 +28,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <!-- ⚠️ §606：装配层要挂到代理事件上。这两个引用**只为 CompactionPlugin 而加**——
+         纯逻辑的十几个文件一个都不需要它们。依赖方向仍然是单向的：
+         Compaction → AgentLoop → Session，没有环。 -->
+    <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
     <ProjectReference Include="..\Dsh.TokenMeter\Dsh.TokenMeter.csproj" />
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
     <ProjectReference Include="..\Dsh.Tools\Dsh.Tools.csproj" />
