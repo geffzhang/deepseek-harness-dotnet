@@ -90,26 +90,6 @@
   <ItemGroup Label="压缩（JSONL 后端唯一获准的第三方依赖）">
     <PackageVersion Include="ZstdSharp.Port" Version="0.8.8" />
   </ItemGroup>
-
-  <!--
-    判别联合的 source generator（§568 引入，用户指定 0.7.0）。
-
-    **为什么它可以进**（与下面"显式不引入"那段的分界）：
-    它是**纯构建期**依赖——README 明写 "StructUnion is needed only at build time:
-    `[StructUnion]` and `[StructUnionOptions]` are left out of your compiled assembly,
-    and the generated code does not reference StructUnion.dll"。
-    所以它不携带运行时契约、不带第二套约定、不引入 AOT 障碍（生成的是普通 struct）。
-    这与 `ZeroAlloc.*` 那类"把一整套运行时生态搬进来"不同。
-
-    **必须配 `PrivateAssets="all"`**——它自己的文档要求的，否则会流到下游工程。
-
-    ⚠️ **不使用带 `ref struct` 字段的变体**：本仓"零 unsafe"是硬约束，
-    而 `Span<T>` 字段的联合要 `Unsafe` 支撑。使用时只用普通 value 变体。
-  -->
-  <ItemGroup Label="代码生成（纯构建期，不产生运行时依赖）">
-    <PackageVersion Include="StructUnion" Version="0.7.0" />
-  </ItemGroup>
-
   <!--
     显式不引入（各有理由，写入 05-roadmap.md 技术选型表）：
     FluentAssertions / AwesomeAssertions  → 断言风格分裂，只用 xunit 内置断言
@@ -117,6 +97,38 @@
     System.CommandLine                     → 自研最小解析器，避免第二套约定
     Sqlite                                 → 无 SQLite 需求
     ZeroAlloc.* / ArchUnitNET              → 参考 D 的依赖生态，一个都不引
+    StructUnion                            → §570 实测后否决，见下方长注
     （Microsoft.Agents.AI 已于 B3.5 引入，见上方「Agent 外壳」组；不在本「显式不引入」清单）
+
+    === StructUnion 为什么否决（§570，2026-11-22 实测）===
+
+    它确实能消除分配。同一组事例（`A(int)` / `B(string)`）各构造 10000 次，Release，
+    `GC.GetAllocatedBytesForCurrentThread`：
+
+        C# 15 原生 `union`（事例是 `sealed record`）   240000 B  = 24.00 B/次，sizeof=8
+        `StructUnion`（事例是 struct）                      0 B  =  0.00 B/次，sizeof=16
+
+    **但本仓不需要这份改进，三条理由按硬度排序：**
+
+    ① **它会让本仓"优于"上游，而优于上游不是需求。**
+       上游是 TypeScript：联合值就是普通 JS 对象，**每次构造都是一次堆分配**。
+       本仓原生 union 的 24 B/次与上游**持平**。`StructUnion` 的 0 B 是**比上游更快**——
+       对一个"行为只照上游"的移植，这不是收益，是**偏离**。
+       这与本仓反复拒绝"顺手优化"的口径一致（例如 §555 拒绝为性能改路由判定顺序）。
+    ② **本仓没有任何性能基线，也没有性能需求。** `porting/` 下无 perf/bench 记录，
+       `03-acceptance.md` 里没有分配预算。没有需求时做零分配优化是过早优化。
+    ③ **省的不是主项。** 唯一的每-token 热路径（`AssistantStreamAttempt.Push` →
+       `AssistantStreamFrame.Delta`）里，载荷 `StreamChunk` 本身就是引用类型、每 chunk 已分配一次；
+       那 24 B 只是既有分配之上的 +1 份。把 +1 降到 0 而主项不动，收益有限。
+
+    **另外它不带来非性能收益**：穷尽性检查原生 union 的 `switch` 已经有了（漏一支即 CS8509）；
+    `StructUnion` 的 `Match` 是同一件事的另一种写法。
+
+    **代价却是实的**：多一个第三方 source generator；事例从 `sealed record` 变成 struct，
+    失去 `with` 表达式、引用相等与"事例可为 null"；且禁用带 `ref struct` 字段的变体
+    （要 `Unsafe`，与零 unsafe 冲突）。
+
+    **重启评估的条件**：出现"高频 + 小载荷 + 不依赖 record 语义"的判别集，
+    且本仓**先有了性能基线**。届时判据是实测分配对基线，不是感觉。
   -->
 </Project>
