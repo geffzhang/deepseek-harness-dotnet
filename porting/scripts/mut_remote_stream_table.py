@@ -244,7 +244,10 @@ def main() -> int:
     baseline_ok = (
         restore_code == 0
         and all(code == 0 for code, _ in restore_outs)
-        and all("Total: 11" in text_out and "Failed: 0" in text_out for _, text_out in restore_outs)
+        # ⚠️ 这个脚本跑**整工程**（没有 -class），所以这个数会随着工程里任何新增判据而漂。
+        #    §590 核对时它是 11（当年工程就这么多），实测已是 34。这是脚本设计不良（不该跑整工程），
+        #    但改设计风险大于改数字——先如实修正。
+        and all("Total: 34" in text_out and "Failed: 0" in text_out for _, text_out in restore_outs)
     )
     print(f"RESTORE build={restore_code} baseline_ok={baseline_ok}")
 

@@ -4499,3 +4499,82 @@ Assert.True(total > 12_000, $"the fixture ({total} tokens) must dwarf the 8192 t
 `src/` 与 `test/` 零改动，**不重跑全仓**（不涉及代码）；
 `mut_support.py` 可正常导入、`mut_scenario.py --check` 通过；
 `git diff --numstat`：+80/−3、+24/−6。
+
+## §590 整体自检：修掉「数条数」的真缺陷（2026-11-22）
+
+零新增判据。**做的是上一轮提议的整体自检**，而它当场抓到一个 §579 引入的真缺陷。
+
+### 自检三项的结果
+
+| 项 | 结果 |
+|---|---|
+| ① 判据总数与账本一致？ | ✅ 实测 125，账本记 125 |
+| ② 方法论章节编号改动后的交叉引用？ | ✅ 六处全部正确 |
+| ③ 19 个未迁移脚本的数字是否过时？ | ❌ **抓到真问题** |
+
+### ⚠️ 第三项先跑出了「11 个不符」，但那是我的检查本身错了
+
+第一次核对报告 **11 个脚本的数字与实际不符**（偏差从 6 vs 15 到 24 vs 11 都有）。
+
+差一点就去改那 11 个数字。**但按 §585 的纪律先问了一句：我这个数法对不对？**
+
+查下去：`count_test_methods`（§579 引入）用的是
+
+```
+public (?:async )?(?:Task|void) ([A-Za-z0-9_]+)\
+```
+
+**它数的是"方法数"，而实跑 `Total` 是"用例数"。** xunit 里这两者不等：
+
+- `[Fact]` ⇒ 1 条；
+- `[Theory]` ⇒ **它下面每条 `[InlineData]` 各 1 条**。
+
+`TerminalAdmissionTests` = 7 个 `[Fact]` ＋ 4 个 `[Theory]` 带 17 条 `[InlineData]`
+⇒ 实跑 **24** 条，而只数方法得 **11**。
+
+**后果很严重**：`baseline_ok(outs, 11)` 对着实跑 24 条的输出会判
+`ran 24 tests but the test file has 11` ⇒ **基线恒假** ⇒ 每次变异都报"恢复失败"。
+
+本仓 `Dsh.Compaction.Tests`／`Dsh.TokenMeter.Tests` 恰好全用 `[Fact]`，所以前几片没暴露；
+但 `Dsh.Tools.Tests` 等老工程大量用 `[Theory]`。
+
+### 修法与验证
+
+`count_test_methods` 改成 `[Fact]` 数 ＋ `[InlineData]` 数。修完重新核对：
+
+**19 → 只剩 2 个真过时 + 1 个无法按单类核算。**
+
+- `mut_small_packages_a.py`：写 11，实际 9；
+- `mut_static_route.py`：写 21，实际 24（那个类后来加了判据）；
+- `mut_remote_stream_table.py`：**跑整个工程**（没有 `-class`），当年 11 条、现在 34 条。
+  这是脚本设计不良（不该跑整工程），但改设计风险大于改数字——先如实修正并加注释说明。
+
+三个都已修正。
+
+### 给审计脚本加了第三条检查
+
+`stale_baseline_counts()`：读出脚本里写的 `Total: N`，与用例文件实际会跑的条数比，不一致就报
+*"baseline says Total: X but Y actually runs Z (baseline_ok is silently false)"*。
+
+**注入 99 验证过它能抓**（`mut_wire_stream` 临时改成 `Total: 99` 立刻被点名）。
+
+这条检查补上了 §579 留下的缺口：那个函数让**新**脚本从事实来源取数，
+但**旧**脚本的手写数字没人核对过。
+
+### ⚠️ 本片最值得记的教训
+
+**一个用来发现错误的工具，它自己的正确性也要被怀疑。**
+
+第一次核对报告"11 个不符"时，正确的动作不是去改那 11 个数字——那会把 11 个**本来正确**的脚本改坏，
+并且掩盖真正的缺陷（数法漏了 Theory）。**先怀疑检查工具本身，再相信它的报告。**
+
+这与 §585 第五节的纪律是同一条，只不过这次"夹具"换成了"检查工具"：
+**当工具说"有 11 处错"时，先问这工具数的是什么。**
+
+### 验收读数
+
+本片只改 5 个 Python 脚本（`mut_support.py`、`audit_mutation_scripts.py` 与三个过时数字），
+`src/` 与 `test/` 零改动，**不重跑全仓**；
+四个近期脚本 `--check` 全通过；`mut_token_estimator.py` 实跑
+`baseline_ok=True expected=15`、`ALL DISCRIMINATING`（确认改动未破坏既有脚本）；
+`audit_mutation_scripts.py` 现在输出 19 条硬编码提醒（仍待迁移）＋ 0 条数字不符。

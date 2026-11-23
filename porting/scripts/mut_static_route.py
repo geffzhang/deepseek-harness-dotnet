@@ -196,7 +196,7 @@ def main() -> int:
     baseline_ok = (
         restore_code == 0
         and all(code == 0 for code, _ in restore_outs)
-        and all("Total: 21" in text_out and "Failed: 0" in text_out for _, text_out in restore_outs)
+        and all("Total: 24" in text_out and "Failed: 0" in text_out for _, text_out in restore_outs)
     )
     print(f"RESTORE build={restore_code} baseline_ok={baseline_ok}")
 

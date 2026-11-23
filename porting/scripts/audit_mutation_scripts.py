@@ -33,7 +33,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from mut_support import audit_hardcoded_baseline  # noqa: E402
+from mut_support import audit_hardcoded_baseline, count_test_methods  # noqa: E402
+
+import re  # noqa: E402
 
 SCRIPTS = Path(__file__).parent
 REPO = SCRIPTS.parent.parent
@@ -80,10 +82,62 @@ def stale_tag_tables() -> list[str]:
     return problems
 
 
+def stale_baseline_counts() -> list[str]:
+    """查出「脚本里写的条数」与「用例文件实际会跑多少条」不一致的脚本（§590）。
+
+    **⚠️ 为什么这条检查必须有。** §579 引入了 `count_test_methods` 让新脚本从事实来源取条数，
+    但**旧脚本里的手写数字没有人核对过**。§590 一查就发现两个：
+
+    - `mut_small_packages_a.py` 写 11，实际 9；
+    - `mut_static_route.py` 写 21，实际 24（那个类后来加了判据）。
+
+    两者的后果一样：`baseline_ok` **恒假** ⇒ 每次变异都报"恢复失败"，指向完全错误的地方。
+
+    **⚠️ 这条检查依赖 `count_test_methods` 正确。** §590 之前它只数方法、漏掉 `[Theory]`
+    的每一组数据，于是 `TerminalAdmissionTests`（7 个 Fact ＋ 17 个 InlineData = 24 条）
+    被数成 11 —— **检查本身会误报 11 个"过时"**。修好数法之后只剩 2 个真过时。
+
+    **教训：一个用来发现错误的工具，它自己的正确性也要被怀疑。** 第一次跑出
+    "11 个不符"时，正确答案不是去改那 11 个数字，而是先问"我这个数法对不对"。
+
+    :returns: 问题描述列表。
+    """
+    problems: list[str] = []
+    for script in sorted(SCRIPTS.glob("mut_*.py")):
+        if script.name == "mut_support.py":
+            continue
+        txt = script.read_text(encoding="utf-8")
+        declared_m = re.search(r'all\("Total: (\d+)" in text_out', txt)
+        if not declared_m:
+            continue
+        declared = int(declared_m.group(1))
+
+        proj_m = re.search(r'EXE = REPO / "test/([^/]+)/', txt)
+        cls_m = re.search(r'-class", "([A-Za-z.]+)"', txt)
+        if not proj_m or not cls_m:
+            # 跑整个工程的脚本无法按单类核算（见 mut_remote_stream_table.py 的注释）。
+            continue
+
+        proj = proj_m.group(1)
+        klass = cls_m.group(1).split(".")[-1]
+        candidate = REPO / "test" / proj / (klass + ".cs")
+        if not candidate.is_file():
+            problems.append(f"{script.name}: cannot locate {candidate.relative_to(REPO).as_posix()}")
+            continue
+
+        actual = count_test_methods(candidate)
+        if actual != declared:
+            problems.append(
+                f"{script.name}: baseline says Total: {declared} but {klass} actually runs {actual} "
+                f"(baseline_ok is silently false)")
+    return problems
+
+
 def main() -> int:
     hardcoded = audit_hardcoded_baseline(SCRIPTS)
     stale = stale_tag_tables()
-    problems = hardcoded + stale
+    counts = stale_baseline_counts()
+    problems = hardcoded + stale + counts
 
     if not problems:
         print("✅ 所有已登记脚本都从事实来源取条数与标签")

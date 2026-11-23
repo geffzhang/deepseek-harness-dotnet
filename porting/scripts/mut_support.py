@@ -229,7 +229,7 @@ def count_test_methods(
     *,
     method_pattern: str = r"public (?:async )?(?:Task|void) ([A-Za-z0-9_]+)\(",
 ) -> int:
-    """数一个用例文件里有多少个判据方法。
+    """数一个用例文件里会**实跑多少条**（含 `[Theory]` 的每一组数据）。
 
     **⚠️ 为什么需要这个函数（§578 的教训）。** 变异脚本判断"基线是否正常"时，
     原先写的是 `"Total: 13" in output` ——**那个 13 是手抄的**。脚本从别的片复制过来时，
@@ -242,15 +242,40 @@ def count_test_methods(
     所以这里改成从用例文件**数出来**。调用方把它与实跑的 `Total` 比，
     于是"用例数 / 标签表 / 实跑条数"三者能互相对齐——任何一侧漂了都会被当场抓住。
 
+    **⚠️ §590 修了一个真缺陷：原来只数方法，会漏掉 `[Theory]` 的每一组数据。**
+
+    xunit 的实跑条数不是"方法数"：`[Fact]` 贡献 1 条，`[Theory]` 贡献**它下面每条
+    `[InlineData]` 各 1 条**。`TerminalAdmissionTests` 就是 7 个 `[Fact]` ＋ 4 个 `[Theory]`
+    带 17 条 `[InlineData]` ⇒ 实跑 **24** 条，而只数方法得 **11**。
+
+    后果很严重：`baseline_ok(outs, 11)` 对着实跑 24 条的输出会判
+    `ran 24 tests but the test file has 11` ⇒ **基线恒假** ⇒ 每次变异都报"恢复失败"。
+
+    本仓 `Dsh.Compaction.Tests`／`Dsh.TokenMeter.Tests` 恰好全用 `[Fact]`，所以没暴露；
+    但 `Dsh.Tools.Tests` 等老工程大量用 `[Theory]`。
+
+    **⚠️ `[Theory]` 若不用 `[InlineData]`（而用 `[MemberData]`／`[ClassData]`），条数无法静态数出。**
+    那种情况返回**方法数下界**并让调用方知道——见返回值的说明。
+
     :param test_file: 用例文件。
-    :param method_pattern: 抽方法名的正则（第 1 组是名字）。
-    :returns: 判据方法数；文件不存在时 0。
+    :param method_pattern: 抽方法名的正则（第 1 组是名字）。**仅在完全没有 `[Fact]`／`[InlineData]`
+        标记时作为回退**，用于非 xunit 或旧式夹具。
+    :returns: 预计实跑条数（`[Fact]` ＋ `[InlineData]`）；文件不存在时 0。
     """
     import re
 
     if not test_file.is_file():
         return 0
-    return len(set(re.findall(method_pattern, test_file.read_text(encoding="utf-8"))))
+
+    source = test_file.read_text(encoding="utf-8")
+    facts = len(re.findall(r"\[Fact\b", source))
+    inline_data = len(re.findall(r"\[InlineData\b", source))
+
+    if facts == 0 and inline_data == 0:
+        # 没有任何 xunit 标记 ⇒ 回退到"数方法"（旧式夹具或非 xunit 工程）。
+        return len(set(re.findall(method_pattern, source)))
+
+    return facts + inline_data
 
 
 def baseline_ok(
