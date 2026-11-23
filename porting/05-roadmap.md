@@ -54962,3 +54962,23 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
   名字描述场景，不是被测对象。**
 - **骨架改进**：锚点从"恰好 1 处命中共替换第一处"改成"**至少 1 处、全部替换**"——
   M1 的锚点在两处出现且必须同时改。
+
+## §601 LSP 协议翻译（2026-11-22）
+
+判据 37（21 → 58）、变异 12 **全判别**（55 秒）。
+
+- **上游自己说清了性质**：*"No I/O or process state — every function here is a pure transform"*。
+  落 5 个导出：`requestMethod`／`supportsOperation`／`supportsTransientOpen`／
+  `negotiatePositionEncoding`／`normalizeLocations`／`normalizeHover`。
+- **三个易错语义点**：①**能力值是对象也算支持**（很多服务端写 `{workDoneProgress:true}` 而非裸 `true`；
+  判成不支持会让能力**静默关掉**）；②**`textDocumentSync` 两形态语义不同**——旧式枚举 1/2 蕴含支持，
+  选项式**必须显式 `openClose:true`**（规范明确缺省为 false，不能宽松）；③**空悬停返回 `null` 不是空串**
+  （空串会让 UI 显示**空气泡**）。
+- **⚠️ 一处真实跨语言差异（判据当场抓出）**：`7.0` 在 JS 里**就是整数**（`Number.isInteger(7.0)` 为 true），
+  而 .NET `JsonElement.TryGetInt32` 对 `7.0` 返回 **false**（要求文本形态也是整数）
+  ⇒ 同一合法响应两边行为不同。修法：先 `TryGetInt32`，失败再取 `double` 判 `== Math.Floor`。
+  **TS→C# 移植时"数值类型"这层不能想当然：JS 只有一个 number，C# 分 int/long/double。**
+- **⚠️ M10 首轮 BUILD-FAIL**：`if (false) return false;` 让后续代码**不可达**（CS0162）。
+  改 `if (exact < int.MinValue)`（恒假但编译器不认为不可达）。**变异写法本身要满足语言约束**，
+  否则测的不是判据、是编译器。
+- **`lsp-stdio` 收口**：`framing.ts`＋`translate.ts` = 337/1643 行，剩下 1306 行全是连接状态机与子进程管理。

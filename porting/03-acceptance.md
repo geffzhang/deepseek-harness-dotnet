@@ -5437,3 +5437,72 @@ Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 第 436 次整份 **58 工程 7922 通过 / 13 跳过 / 0 失败**（合计 7935），
 `changed count 4`（新增 `Dsh.Lsp.Stdio` 与 `.Tests`；`slnx` 115 → 117），
 零 unsafe；差异账 426 条不变。
+
+## §601 LSP 协议翻译（2026-11-22）
+
+判据 37 条（`Dsh.Lsp.Stdio.Tests` 21 → 58）、变异 12 条**全判别**（55 秒）。
+
+### 上游自己说清了这一层的性质
+
+`translate.ts` 的模块注释：*"Pure protocol translation … No I/O or process state — every function
+here is a pure transform, which the fake-stdio tests pin exactly."*
+
+**没有比这更明确的"可自立"信号了。** 落了 5 个导出：`requestMethod`／`supportsOperation`／
+`supportsTransientOpen`／`negotiatePositionEncoding`／`normalizeLocations`／`normalizeHover`。
+
+### 三个容易写错的语义点
+
+**① 能力值"是对象"也算支持。**
+
+上游：*"A provider capability is present when the server sent `true` or an options object
+(not `false`/absent)"*。很多服务端写 `{"workDoneProgress": true}` 而不是裸 `true`——
+**把它当成"不认识的值 ⇒ 不支持"会让规范允许的写法被判成不支持**，
+能力被静默关掉，用户只发现"跳转定义怎么不 work 了"。
+
+**② `textDocumentSync` 两种形态语义不同。**
+
+- **旧式枚举**（数字）：`Full`(1)／`Incremental`(2) **蕴含**支持开/关；`None`(0) 不支持；
+- **选项对象**：必须**显式**写 `openClose: true`。上游注释：*"because the protocol defaults an
+  omitted `openClose` to false"*。
+
+**规范明确说缺省是 false，那里不能"宽松一点当成支持"**——服务端可能真的不接受 `didOpen`。
+
+**③ 空悬停内容要返回 `null`，不是空串。**
+
+空串会被下游当成"有一块空白的悬停"，UI 会显示一个**空气泡**；`null` 才是"没有悬停"。
+
+### ⚠️ 一处真实的跨语言语义差异（判据当场抓出来）
+
+判据 `RejectsAFractionalCoordinate` 最初红了：`1.5` 正确被拒，但 **`7.0` 也被拒了**。
+
+查下去：上游判的是 JS 的 `Number.isInteger(value) && value >= 0`，而在 JS 里
+**`7.0` 就是整数**（JS 没有整数/浮点之分，`7.0 === 7`）。
+
+但 .NET 的 `JsonElement.TryGetInt32` 对 JSON 字面量 `7.0` 返回 **false**——
+它要求文本形态也是整数。
+
+**于是同一个合法响应在两边行为不同。** 修法是先试 `TryGetInt32`，失败再取 `double` 并判
+`numeric == Math.Floor(numeric)`，与 JS 语义对齐。
+
+**这条差异值得单独记：TS → C# 移植时，"数值类型"这一层不能想当然。**
+JS 只有一个 `number`，C# 分 `int`／`long`／`double`／`decimal`——**"整数判定"在两侧不是同一件事**。
+
+### 一处变异不可达的写法（M10 首轮 BUILD-FAIL）
+
+我最初把 M10（去掉负数坐标校验）写成 `if (false) return false;`——那让后续代码变成**不可达**，
+编译直接失败（CS0162）。
+
+改成 `if (exact < int.MinValue) return false;`（恒假但**编译器不认为不可达**）之后正常。
+
+**这类"变异自己编不过"在 §582 也踩过（`git checkout` 那次的 `Write` 也是）。**
+共同点：**变异的写法本身要满足语言的可达性/类型约束**，否则它测的不是判据，是编译器。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
+第 437 次整份 **58 工程 7959 通过 / 13 跳过 / 0 失败**（合计 7972），
+`changed count 2`（`Dsh.Lsp.Stdio` 增翻译层与类型；`.Tests` 21 → 58），
+零 unsafe；差异账 426 条不变。
+
+**`lsp-stdio` 到此收口**：`framing.ts`（§600）＋ `translate.ts`（§601）＝ 337 / 1643 行，
+剩下 1306 行全是连接状态机与子进程管理。
