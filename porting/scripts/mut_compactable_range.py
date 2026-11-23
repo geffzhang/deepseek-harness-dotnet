@@ -20,7 +20,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mut_support import (  # noqa: E402
     assert_tag_table_matches,
+    baseline_ok as check_baseline,
     build_source_only,
+    count_test_methods,
     install_output,
     locate_output,
 )
@@ -30,6 +32,10 @@ SOURCES = {"cr": REPO / "src/Dsh.Compaction/CompactableRangeSelector.cs"}
 SOURCE_PROJECT = REPO / "src/Dsh.Compaction/Dsh.Compaction.csproj"
 EXE = REPO / "test/Dsh.Compaction.Tests/bin/Debug/net11.0/Dsh.Compaction.Tests.exe"
 TEST_OUTPUT = REPO / "test/Dsh.Compaction.Tests/bin/Debug/net11.0"
+
+# ⚠️ 判据条数**从用例文件数出来**，不手抄（§578 的教训）。
+TEST_FILE = REPO / "test/Dsh.Compaction.Tests/CompactableRangeSelectorTests.cs"
+EXPECTED_TEST_COUNT = count_test_methods(TEST_FILE)
 RAWS = Path(os.environ.get("TEMP", r"C:/Users/geffz/AppData/Local/Temp"))
 
 FAIL_RE = re.compile(
@@ -237,12 +243,16 @@ def main() -> int:
 
     restore_code, _ = build()
     restore_outs = [run_all() for _ in range(1)] if restore_code == 0 else [(1, "")]
-    baseline_ok = (
-        restore_code == 0
-        and all(code == 0 for code, _ in restore_outs)
-        and all("Total: 11" in text_out and "Failed: 0" in text_out for _, text_out in restore_outs)
+    # ⚠️ 条数不对 / 有失败 / 有错误三件事分开报（§578 的教训）。
+    restore_ok, restore_problems = check_baseline(
+        [text_out for _, text_out in restore_outs],
+        EXPECTED_TEST_COUNT,
+        label="restore",
     )
-    print(f"RESTORE build={restore_code} baseline_ok={baseline_ok}")
+    for problem in restore_problems:
+        print(f"BASELINE {problem}")
+    baseline_ok = restore_code == 0 and all(code == 0 for code, _ in restore_outs) and restore_ok
+    print(f"RESTORE build={restore_code} baseline_ok={baseline_ok} expected={EXPECTED_TEST_COUNT}")
 
     print("\n=== VERDICT TABLE ===")
     all_discriminating = True

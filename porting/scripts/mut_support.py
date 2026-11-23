@@ -37,6 +37,32 @@
 - **绝不跳过构建**：只缩小构建范围，不跳过。
 - **构建必须成功才算数**：返回码非 0 或产物时间戳未更新 ⇒ `BUILD-FAIL`。
 - **产物必须真的换上了**：复制后核对字节长度与写入时间，不一致就报错。
+
+## ⚠️ 两条必做的核对（§575／§578 的教训）
+
+本模块提供两个函数，**新脚本必须用它们，不要再手写常量**：
+
+### `assert_tag_table_matches(tags, test_file)`
+
+变异脚本的骨架是从别的脚本抄的，而 `TAGS` 那张「方法名 → 编号」表**也是抄来的**。
+忘了替换时，链路会这样断：`FAIL_RE` 正确匹配到本片的 FAIL 行 → `TAGS[方法名]` 查不到 →
+那一项被 `if short in TAGS` 静默跳过 → `reds()` 返回空集合 ⇒ **判定 GREEN**。
+
+**这个假的绿和真的绿长得完全一样。** §575 为此白花了整整一轮。
+
+### `count_test_methods(test_file)` ＋ `baseline_ok(outputs, expected_count)`
+
+基线判定原先写的是 `"Total: 13" in output`，而**那个 13 是手抄的**。脚本从别的片复制时
+几乎总会忘改（§578 就是：明明 13 条，脚本里还写着 11）⇒ `baseline_ok` **恒假**，
+而报出来的现象是「恢复失败」，指向完全错误的地方。
+
+`baseline_ok` 把三件事分开报：**条数不对** / **有失败** / **有错误**。三者的排查方向完全不同。
+
+### 共同点
+
+**两次都是「一个手写常量与实际事实之间没有任何机制保证一致」。**
+所以这两条核对的正确用法不是「记得改」，而是**从事实来源读出来再比**。
+
 """
 
 from __future__ import annotations
@@ -158,4 +184,114 @@ def assert_tag_table_matches(
             + ", ".join(unknown))
     if not methods:
         problems.append(f"no test methods matched {method_pattern!r} in {test_file.name}")
+    return problems
+
+
+def count_test_methods(
+    test_file: Path,
+    *,
+    method_pattern: str = r"public (?:async )?(?:Task|void) ([A-Za-z0-9_]+)\(",
+) -> int:
+    """数一个用例文件里有多少个判据方法。
+
+    **⚠️ 为什么需要这个函数（§578 的教训）。** 变异脚本判断"基线是否正常"时，
+    原先写的是 `"Total: 13" in output` ——**那个 13 是手抄的**。脚本从别的片复制过来时，
+    这个数字几乎总会被忘掉（§578 就忘了：明明是 13 条，脚本里还写着 `Total: 11`）。
+    后果是 `baseline_ok` **恒假**，而它报出来的现象是"恢复失败"，指向完全错误的地方。
+
+    **这已经是第二次被"抄模板没换干净"咬到**（§575 是标签表、§578 是基线条数）。
+    两次的共同点是：**一个手写的常量与实际事实之间没有任何机制保证一致。**
+
+    所以这里改成从用例文件**数出来**。调用方把它与实跑的 `Total` 比，
+    于是"用例数 / 标签表 / 实跑条数"三者能互相对齐——任何一侧漂了都会被当场抓住。
+
+    :param test_file: 用例文件。
+    :param method_pattern: 抽方法名的正则（第 1 组是名字）。
+    :returns: 判据方法数；文件不存在时 0。
+    """
+    import re
+
+    if not test_file.is_file():
+        return 0
+    return len(set(re.findall(method_pattern, test_file.read_text(encoding="utf-8"))))
+
+
+def baseline_ok(
+    outputs: list[str],
+    expected_count: int,
+    *,
+    label: str = "",
+) -> tuple[bool, list[str]]:
+    """判定恢复后的基线是否正常，并说清**哪里不对**。
+
+    **⚠️ 为什么要有这个函数。** 原先每个脚本各写一遍：
+
+    ```
+    baseline_ok = (code == 0 and all("Total: 11" in t and "Failed: 0" in t for _, t in outs))
+    ```
+
+    这段有三个问题：
+
+    1. **`11` 是手抄的**（见 `count_test_methods` 的说明）；
+    2. **不区分"条数不对"与"有失败"** —— 两者都只让 `baseline_ok` 变 False，
+       而它们的排查方向完全不同（一个是脚本抄错，一个是代码真坏了）；
+    3. **`"Failed: 0" in t` 太松** —— `Failed: 0` 是 `Total: 10, Failed: 0` 的子串，
+       但 `Total: 100, Failed: 0` 也包含它；条数校验才是真正的门。
+
+    :param outputs: 每次跑测试的完整输出。
+    :param expected_count: 期望的判据条数（由 `count_test_methods` 数出）。
+    :param label: 出问题时的标签（哪个变异/哪一轮）。
+    :returns: `(是否正常, 问题列表)`。
+    """
+    import re
+
+    problems: list[str] = []
+    prefix = f"{label}: " if label else ""
+
+    if not outputs:
+        return False, [f"{prefix}no test output captured"]
+
+    for index, output in enumerate(outputs):
+        match = re.search(r"Total: (\d+), Errors: (\d+), Failed: (\d+)", output)
+        if match is None:
+            problems.append(f"{prefix}run {index}: no 'Total: N, Errors: N, Failed: N' summary line")
+            continue
+        total, errors, failed = (int(value) for value in match.groups())
+        if total != expected_count:
+            problems.append(
+                f"{prefix}run {index}: ran {total} tests but the test file has {expected_count} "
+                f"(stale baseline count? or the -class filter is wrong)")
+        if failed != 0:
+            problems.append(f"{prefix}run {index}: {failed} test(s) failed on the restored baseline")
+        if errors != 0:
+            problems.append(f"{prefix}run {index}: {errors} test(s) errored on the restored baseline")
+
+    return (not problems), problems
+
+
+def audit_hardcoded_baseline(scripts_dir: Path) -> list[str]:
+    """扫出仍在硬编码判据条数的变异脚本（§578 的教训）。
+
+    **⚠️ 为什么是「报告」而不是「自动修」。** 自动替换要猜每个脚本期望的条数，
+    而那个数字**恰恰是可能错的那个**——猜错了会把一个「基线恒假」的脚本改成一个
+    「基线恒真」的，那是更糟的结果（它会掩盖真实的失败）。
+
+    所以这里只回答："哪些脚本还在用 `"Total: N"` 这种写法？"，
+    让调用方（或下一次改那个脚本的人）按用例文件的实际条数去改。
+
+    :param scripts_dir: `porting/scripts` 目录。
+    :returns: 问题描述列表；空列表表示都改过了。
+    """
+    import re
+
+    problems: list[str] = []
+    pattern = re.compile(r'all\("Total: \d+" in text_out')
+    for script in sorted(scripts_dir.glob("mut_*.py")):
+        if script.name == "mut_support.py":
+            continue
+        text = script.read_text(encoding="utf-8")
+        if pattern.search(text):
+            problems.append(
+                f"{script.name}: still hardcodes the baseline test count "
+                f"(use count_test_methods + baseline_ok instead)")
     return problems
