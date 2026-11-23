@@ -33,6 +33,12 @@ public sealed class Peer : IAsyncDisposable
 {
     private readonly Fiber _fiber;
     private readonly CancellationTokenSource _signal;
+
+    // ⚠️ 缓存 token，不每次读 `_signal.Token`。
+    //    `CancellationTokenSource.Dispose()` 之后再读 `.Token` 会抛 ObjectDisposedException，
+    //    而**释放之后探"这个 Peer 还能用吗"恰恰是最需要读它的时刻**（`WireStream.AssertPeerLive`）。
+    //    CancellationToken 是 struct，复制一份无副作用。
+    private readonly CancellationToken _signalToken;
     private readonly TaskCompletionSource _quiesced =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _disposed;
@@ -51,6 +57,7 @@ public sealed class Peer : IAsyncDisposable
         Principal = principal;
         Interactions = interactions;
         _signal = signal;
+        _signalToken = signal.Token;
     }
 
     /// <summary>这个 Peer 的身份。</summary>
@@ -75,7 +82,7 @@ public sealed class Peer : IAsyncDisposable
     public PeerInteractions Interactions { get; }
 
     /// <summary>Peer 被释放时取消；为这个 Peer 说话的流随它一起结束。</summary>
-    public CancellationToken Signal => _signal.Token;
+    public CancellationToken Signal => _signalToken;
 
     /// <summary>是否已经释放。</summary>
     public bool IsDisposed => Volatile.Read(ref _disposed) != 0;

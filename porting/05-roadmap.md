@@ -54464,3 +54464,27 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
 ### 准入流水
 
 10 步里 9 步落地。**只剩传输适配器（`wireStream` 两方法）**——它要连接层的收发两端。
+
+## §576 流适配器入口 `wireStream`（2026-11-22）
+
+判据 10、变异 5 **全判别、无一条无法分辨**（106 秒）。
+
+- 上游 `wireStream` 两个成员（`open` / `failure`），注释：*"Carrier adapter shared by the WebSocket mux
+  and local Host transports."* —— **它是连接层的入口**。
+- **切法**：落**路由分派 + 三道入口守卫 + 失败折叠**；不落 `openRemoteEvents`（要事件订阅表与四种帧）
+  与 `openStream`（要完整准入编排 + 上行窗口 + 方法调用）。**"加载具层"与"流真的跑起来"是两件事。**
+- **守卫顺序是核心判据**：`assertPeerLive` 在 `requireInteractions` **之前**——
+  一个已释放且本不允许转发事件的 Peer，两条守卫都会失败，**但必须报"已释放"**，否则诊断误导。
+- **读信号不读标志位**：释放流程可能正在进行（标志已置位、注册未撤完），而信号取消不可逆。
+- **失败折叠两级**：已知错误透传码；其余折 `gateway/internal`。**刻意只透传 Message**
+  （类型名/栈/字段是本地诊断，跨线上等于泄漏）。与 `RemoteStreamWriter.DefaultFailure` 分工：
+  那个折流开始**之后**业务异常（→ `stream/failed` 帧），这个折**加载具层**异常（→ 错误应答）。
+- **⚠️ 判据抓到 §571 的真缺陷**：`Peer.Signal` 写的是 `_signal.Token`，而 `DisposeAsync` 会
+  `_signal.Dispose()` ⇒ **释放后读 `.Token` 抛 ObjectDisposedException**；而"释放后探还能不能用"
+  恰是最需要读它的时刻。修法：构造时缓存 token。**§571 的 13 条判据测的是"释放时取消"，
+  测不到"释放后还能不能读"——本片补上。**
+
+### 准入流水
+
+**9/10 步落地。** 第 10 步（实际调用接收方方法 + 上行窗口）与 `openStream`/`openRemoteEvents` 一起，
+都要一个真的连接在跑。

@@ -3548,3 +3548,78 @@ ANCHOR CHECK problems=2
 判据 **34/34**；变异 **4 条全判别 + 2 条如实记为无法分辨**；
 第 418 次整份 **54 工程 7684 通过 / 13 跳过 / 0 失败**（合计 7697），
 `changed count 0`（本片只改脚本与账本），护栏 34/0/0、差异账 426 条不变。
+
+## §576 流适配器入口 `wireStream`（2026-11-22）
+
+判据 10 条（`Dsh.Rpc.Host.Tests` 34 → 44）、变异 5 条**全判别、无一条无法分辨**（106 秒）。
+
+### 上游那个对象是什么
+
+`TypertGatewayService.wireStream` 只有两个成员，但它**是连接层的入口**：
+
+```
+open(endpoint, payload, uplink, peer, signal) → 下游帧
+failure(error) → 可上线的错误
+```
+
+上游注释：*"Carrier adapter shared by the WebSocket mux and local Host transports."*
+也就是说，一条流从"载具收到一次 open"到"网关开始处理"，只经过这一个对象。
+
+### 切法：落路由与守卫，不落两条路的实体
+
+| 落了 | 没落 | 为什么 |
+|---|---|---|
+| 端点路由分派 | `openRemoteEvents` | 要转发事件订阅表与四种事件帧 |
+| `assertPeerLive` | `openStream` | 要完整准入编排 + 上行窗口 + 接收方方法调用 |
+| `requireInteractions` | — | — |
+| `failure` 折叠 | — | — |
+
+**"加载具层"与"流真的跑起来"是两件事。** 前者只需要一个 `Peer`，后者需要一个真的连接在跑。
+这个切法与 §554／§572／§574 同一条判据：**同一个包里"判据自立"与"要真宿主"两半的比重决定切法。**
+
+### 守卫顺序是本片的核心判据
+
+上游把 `assertPeerLive` 写在 `requireInteractions` **之前**。这不是随手排的：
+
+**一个已释放、且本来也不允许转发事件的 Peer，两条守卫都会失败——但报出来的必须是"已释放"。**
+反过来的话，诊断会把"它已经走了"说成"它没权限"，那是误导。
+
+判据 `ReportsPeerDisposedBeforeInteractionsForbidden` 专门构造这个双失败局面。
+
+### `assertPeerLive` 读信号，不读标志位
+
+上游读 `peer.signal.aborted`，本仓读 `peer.Signal.IsCancellationRequested`，**都不读 `IsDisposed`**。
+理由：释放流程可能正在进行（标志已置位、注册还没撤完），而信号一旦取消就不可逆。
+**判"连接还能不能用"要问信号，不要问一个可能领先或落后于它的标志位。**
+
+### 失败折叠的两级分叉
+
+1. **已经是可上线的错误** ⇒ 原样透传它的码（这些码是协议的一部分，调用方按它分支）；
+2. **其余一切** ⇒ `gateway/internal` + 异常消息。
+
+**⚠️ 刻意只透传 `Message`。** 异常的类型名、栈、内部字段都是本地诊断信息，跨到线上等于泄漏实现细节。
+两条判据钉这一格（一条断言 `Message == "db down"`，一条断言消息里没有类型名）——第二条是防"顺手格式化"
+这个常见错误（`$"{e.GetType().Name}: {e.Message}"`）。
+
+**与 `RemoteStreamWriter.DefaultFailure` 的分工**：那个折的是**流开始之后**业务方法抛的异常
+（结局是 `stream/failed` 帧）；这个折的是**加载具层**的任何异常（结局是一条错误应答）。
+两者都在把异常变成协议值，但**层级不同**——流的失败是流的内容，载具的失败是这次请求的答复。
+
+### ⚠️ 判据抓到了 §571 的一个真缺陷
+
+`RejectsADisposedPeerOnEveryRoute` 首次跑出的是 `ObjectDisposedException` 而不是
+`WireStreamException`——因为 §571 的 `Peer.Signal` 写的是 `_signal.Token`，
+而 `DisposeAsync` 会 `_signal.Dispose()`，**释放之后读 `.Token` 就抛**。
+
+**"释放之后探这个 Peer 还能用吗"恰恰是最需要读它的时刻。** 修法：在构造时缓存
+`CancellationToken`（它是 struct，复制无副作用）。
+
+**这说明 §571 那 13 条判据没有覆盖到这一格**——它们测的是"释放时取消"（`IsCancellationRequested`），
+测不到"释放后还能不能读"。本片顺带补上了。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；
+第 419 次整份 **54 工程 7694 通过 / 13 跳过 / 0 失败**（合计 7707），
+`changed count 2`（`Dsh.Rpc.Host` 增 `WireStream`；`Dsh.Rpc.Host.Tests` 34 → 44），
+护栏 34/0/0、`slnx` 109、零 unsafe；差异账 426 条不变。
