@@ -4298,3 +4298,68 @@ Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 第 429 次整份 **55 工程 7801 通过 / 13 跳过 / 0 失败**（合计 7814），
 `changed count 2`（`Dsh.Compaction` 增计价器 + 一条工程引用；`Dsh.Compaction.Tests` 93 → 105），
 零 unsafe；差异账 426 条不变。
+
+## §587 该不该压缩的判定（2026-11-22）
+
+判据 11 条（`Dsh.Compaction.Tests` 105 → 116）、变异 5 条**全判别**（94 秒）。
+
+### 补上链条的最后一环
+
+§586 让"计价 → 选区"通了，但**没有一处把"实际用量"与"预算"比一下**来决定压不压。
+这正是上游 `compactIfNeeded` 开头的判定。落了 `CompactionGate.ShouldCompact`。
+
+### 两种触发器的语义完全不同（本片核心）
+
+| 触发器 | 语义 |
+|---|---|
+| `pressure` | **必须真的超过阈值**才压；未超过 ⇒ 什么都不做 |
+| `context-overflow` | **无条件要压**，不看阈值 |
+
+**⚠️ 把两者混成一个"是否超阈值"的判断，会让溢出恢复永远不触发。**
+因为溢出恰恰可能发生在阈值之下——provider 已经拒了这次请求，**那个阈值数就是错的**，
+拿它继续做判断等于用一个已知失效的尺子量东西。
+
+判据 `AlwaysCompactsOnContextOverflow` 用 `totalTokens = 0 / 1 / 999999` 三档断言都要压。
+
+### 压力路径要比较两次
+
+上游写的是：
+
+1. `if (measurement.totalTokens < spec.thresholdTokens) return null;` —— 第一次比较；
+2. 过阈值之后**先跑一次免模型的工具结果裁剪**，再测一次；
+3. `if (measurement.totalTokens < spec.thresholdTokens) return null;` —— 第二次比较。
+
+**⚠️ 第二次比较不是冗余：它省掉的是一次真实的模型调用。** 裁剪之后可能已经降到阈值以下
+（工具结果往往占大头），那就不必再花一次模型调用做摘要。
+
+本仓用 `remeasureAfterPrune` 钩子表达那第二个判断点——**本方法不执行裁剪**（那是装配层的事）。
+
+三条判据钉这个结构的三个面：
+
+- `SkipsWhenPruningAlreadyBroughtItUnderTheThreshold`：裁剪后降到阈值下 ⇒ 不压；
+- `DoesNotEvenAskAboutPruningWhenAlreadyBelowTheThreshold`：**第一次比较不过就返回，不许调用钩子**
+  （否则每次空闲步骤都会跑一遍无用的裁剪，而裁剪**会写会话**，那是持久的副作用）；
+- `DoesNotAskAboutPruningOnContextOverflow`：溢出无条件要压，没有"再看一眼"的必要。
+
+### ⚠️ 一处刻意的"不判"
+
+判据 `HonorsAThresholdThatIsSmallerThanTheRetention` 钉的是：**阈值比保留量还小这种坏配置，
+这一层不重复校验**。
+
+理由：配置校验是 §580 的职责（那里会抛 `CompactionConfigException`）。在这里再判一次会让
+**两处诊断打架**，而"哪一处该报错"必须只有一个答案。所以这里只按阈值算。
+
+### `totalTokens` 不是"表面 token 之和"
+
+上游定义：`totalTokens` 是*"Non-negative current request-and-response pressure"*，
+而 `surfaceTokens` 才是*"equals the sum of the node prices"*。**判定用的是前者。**
+
+**⚠️ 拿 §586 的 `PriceWithTotal` 直接当它用会漏掉基线**——那会让"实际已经超了"判成"还没超"。
+所以 `ShouldCompact` 的入参是"压力 token 数"，并在文档里写清了它与 surface 之和的区别。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
+第 430 次整份 **55 工程 7812 通过 / 13 跳过 / 0 失败**（合计 7825），
+`changed count 2`（`Dsh.Compaction` 增判定；`Dsh.Compaction.Tests` 105 → 116），
+零 unsafe；差异账 426 条不变。
