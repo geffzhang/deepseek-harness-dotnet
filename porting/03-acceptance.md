@@ -4030,3 +4030,75 @@ Release 冷构建 0 错误；Debug 构建 0 错误；
 第 425 次整份 **54 工程 7762 通过 / 13 跳过 / 0 失败**（合计 7775），
 `changed count 2`（`Dsh.Compaction` 增卸载选择；`Dsh.Compaction.Tests` 69 → 81），
 护栏 34/0/0、`slnx` 109、零 unsafe；差异账 426 条不变。
+
+## §583 `/compact` 命令判定与措辞（2026-11-22）
+
+判据 12 条（`Dsh.Compaction.Tests` 81 → 93）、变异 5 条**全判别**（225 秒）。
+
+### 先查证：108 行里绝大部分是装配
+
+`command-compact` 的四个函数里，两个是装配（`apply` 注册命令与生命周期排空、`executeCompact` 的
+try/catch 骨架），一个是兜底的 `assertNever`。**真正可判的只有两处**：
+
+1. **零参校验**（带参数就回用法提示）；
+2. **六种预期失败的措辞**。
+
+这不是"少做"，是**这个包本身就没那么多可判的东西**。按纪律如实说明，不硬凑。
+
+### 措辞是有内容的，不是样板
+
+六种失败对用户的要求完全不同：
+
+| 类 | 用户该做什么 |
+|---|---|
+| `busy` | 等一下（进程里有压缩，或 agent 不空闲） |
+| `cancelled` | 什么都不用做（他自己按的） |
+| `changed` | 重试（选中的历史变了，尝试已记日志） |
+| `summary` | 换模型或换内容（摘要没产出有用东西，已记日志） |
+| `commit` | **先检查会话状态再重试** |
+| `persistence` | 知道压缩**成功了**，只是没存下来 |
+
+**`commit` 那条最要紧。** 它意味着历史可能已被部分改写——若写成"重试即可"，
+用户会在一段半改的历史上重试。判据 `TellsTheUserToInspectStateAfterACommitFailure`
+直接断言措辞里含 `may have changed` / `Inspect` / `before retrying` 三处。
+
+**判据 `ExplainsEveryFailureKindDistinctly` 要求六条两两不同**——两种失败说同一句话，
+用户就分不出自己遇到的是哪种。
+
+### 取消优先于一切分类
+
+上游在 catch 里的第一句就是判 `signal.aborted`，**在判断异常类型之前**。
+
+理由具体：取消时底层可能抛任意异常（包括被包装过的 `ManualCompactionError`），
+而"用户按了取消"是唯一准确的解释。**若先按类型分类，一次取消会被报成"摘要不有用"
+或"提交没干净"——那会让用户以为出了故障。**
+
+判据 `LetsCancellationWinOverEveryFailureClass` 构造"既取消又带 commit 失败"的双重结局，
+断言报出来的是取消。
+
+### 未知结局必须抛，不能编
+
+上游最后一句是 `throw error`。本仓 `Classify` 对一个什么都不报的 `CompactOutcome` 抛
+`InvalidOperationException`。
+
+**给它编一个"压缩失败"的答复，会把真正的 bug 变成一句礼貌的提示。**
+
+### 一处比上游更简单的表达
+
+上游用 try/catch 的控制流表达三条出口（成功 / 无历史 / 例外）。本仓把控制流收成
+`CompactOutcome` 记录，`Classify` 只需判一次。
+
+**这不是把控制流藏起来**，而是让"一次尝试的结局"成为一个可构造、可断言的值——
+判据因此不必模拟异常来验措辞。
+
+### 零参校验用 `trim` 之后的长度
+
+`/compact   `（尾部空格）算不带参数：用户没打算传东西，只是多按了空格。
+按原始长度判会让一个多余空格就报用法错误，而用户会以为命令坏了。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；
+第 426 次整份 **54 工程 7774 通过 / 13 跳过 / 0 失败**（合计 7787），
+`changed count 2`（`Dsh.Compaction` 增命令判定；`Dsh.Compaction.Tests` 81 → 93），
+护栏 34/0/0、`slnx` 109、零 unsafe；差异账 426 条不变。
