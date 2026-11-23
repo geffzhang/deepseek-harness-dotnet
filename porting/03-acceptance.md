@@ -3323,3 +3323,55 @@ Release 冷构建 0 错误；Debug 构建 0 错误；
 第 416 次整份 **54 工程 7663 通过 / 13 跳过 / 0 失败**（合计 7676），
 `changed count 2`（新增 `Dsh.RemoteAccess` 与 `Dsh.RemoteAccess.Tests`，后者 18 条），
 护栏 34/0/0、`slnx` 109、零 unsafe；差异账 426 条不变。
+
+## §573 接收方解析与绑定校验：准入流水第 7–8 步（2026-11-22）
+
+判据 10 条（`Dsh.Rpc.Host.Tests` 13 → 23）、变异 5 真判别 + 2 条如实记为无法分辨。
+
+### 先查证，结果改变了做法
+
+按 §571 的教训（"缺 Context"那个误判绕了远路），这次先读上游 `resolveReceiverContext` 再动手。查证结论：
+
+上游的 `resolveReceiverContext` 分两种 `invocation.kind`：`direct`（用收到请求的上下文）与
+`context`（按身份去 `ctx.typert.contexts` 查 provider，再 `await provider.resolve(identity)`）。
+**生成器第 1220 行写死了 `let receiver = { kind: 'direct' }`**——只有显式声明才走 context 型。
+
+**本仓的 descriptor 没有 `invocation` 字段**，于是所有方法都等价于 `direct`：接收方就是调用方上下文解析出来的服务。
+所以第 7 步在本仓**退化成一个薄壳**，不需要 provider 注册表。
+
+**这不是"少做一步"，是"本仓没有那个入口"。** 现在造一个 provider 注册表会得到**没有任何注册者的空壳**。差异已登记：
+等到真有方法需要跨上下文取接收方（例如"按会话 id 找到那条会话自己的服务实例"），那一步才有内容。
+
+### 第 8 步不能省，而且它防的错没有别的症状
+
+上游 `validateBinding` 挡的是"服务挂错了位置"：descriptor 说自己是 `llm/discoverModels`，
+而拿到的服务对象声明自己是 `session/create`。**这种错配不会有任何别的症状**——调用照样成功、
+结果照样返回，只是调用了错的服务。所以它必须是准入的一步，不是可选诊断。
+
+三件事必须同时对上：`binding.service` 指向这个实例本身、`binding.serviceKey` 等于 descriptor 的 `Service`、
+`binding.namespace` 等于 descriptor 的 `Namespace`（省略时等于 `Service`）。
+
+### 一处比上游**更紧**的改动
+
+上游用 `Reflect.get(value, 'service') !== original` 比**引用相等**，而 C# 的 `record` 值相等会让
+"两个实例互相抄绑定"看起来合法。本仓用 `ReferenceEquals` 判——那才是"这个绑定属于这个实例"的意思。
+判据 `ThrowsWhenTheBindingPointsAtAnotherInstance` 专门钉这一格（构造一个把绑定换成指向别的实例的服务）。
+
+### 一处比上游**更早**的检查
+
+上游的绑定是运行期挂上去的（`Reflect.get(receiver, 'typertRemote')`），忘了挂就是运行期错误。
+本仓要求服务实现 `IRemoteBoundService`，于是**"忘了声明"变成编译期错误**。顺手收紧了，代价是实现类多一行。
+
+### ⚠️ 两条变异如实记为"本片无法分辨"
+
+- **M2**（不校验绑定是否存在）：T1317 那条判据测的正是"没绑定就抛"，而任何能编译的变异都要么保留那次抛、
+  要么触发 **CS0162（不可达代码，本仓警告即错误）**。改 `if` 条件会撞上后者。**不硬凑。**
+- **M7**（先校验绑定再查存在）：用 `!` 抑制可空性警告后，`Get` 返回 null 时 `!` 仍是 null，`is null` 照样成立——
+  **行为没变，是无效变异**。已从脚本移除。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；
+第 417 次整份 **54 工程 7673 通过 / 13 跳过 / 0 失败**（合计 7686），
+`changed count 1`（`Dsh.Rpc.Host.Tests` 13 → 23，增 10），
+护栏 34/0/0、`slnx` 109、零 unsafe；差异账 426 条不变。
