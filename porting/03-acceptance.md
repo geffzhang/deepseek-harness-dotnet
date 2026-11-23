@@ -4885,3 +4885,85 @@ mut_small_packages_a.py: AnonymousUserIdTests and LazyLoadTests both define
 本片只改 1 个 Python 脚本（`audit_mutation_scripts.py`），`src/` 与 `test/` **零改动**；
 三项新增检查（标签表 / 条数 / 撞车）全部干净；
 `FAIL_RE` 沿用原状——**实测无需修改，如实记录而不为"有产出"去动它**。
+
+## §594 复核：§590 把一个本来正确的数字改错了（2026-11-22）
+
+零新增判据。**做的是上一轮提议的复核**——而它当场抓出 §590 自己的错。
+
+### 复核方法：把那三个脚本跑一遍
+
+不看账本、不推理，直接实跑：
+
+| 脚本 | `baseline_ok` | 变异结论 |
+|---|---|---|
+| `mut_small_packages_a.py` | **False** ❌ | 7 条全判别（但基线判定失效） |
+| `mut_static_route.py` | True | 5 红 + 1 条 `extra` |
+| `mut_remote_stream_table.py` | True | 7 条全判别 |
+
+### 第一个脚本的 `baseline_ok=False`：我改错了
+
+§590 我把它的 `Total: 11` 改成了 `9`，理由是"实际 9 条"。**但那个 9 是单个类的条数。**
+
+这个脚本跑**两个类**：
+
+```
+AnonymousUserIdTests  9 条
+LazyLoadTests         2 条
+合计                 11 条  ← 原本写的就是对的
+```
+
+实跑确认：`-class A -class B` ⇒ `Total: 11`。
+
+**所以 §590 那次"抓到一个过时数字"其实是误报——而我把一个正确的数字改成了错的，
+让 `baseline_ok` 从"恒真"变成"恒假"。**
+
+### 根因：检查函数只算第一个 `-class`
+
+§590 我修的 `stale_baseline_counts()` 里写的是：
+
+```python
+cls_m = re.search(r'-class", "([A-Za-z.]+)"', txt)   # ← 只取第一个
+```
+
+**多类脚本的实跑条数是各类之和**，只算第一个必然误判。
+
+### ⚠️ 这是同一条纪律的第三次应验
+
+| 片 | 我怀疑了什么 | 我漏掉了什么 |
+|---|---|---|
+| §590 | `count_test_methods` 的"数方法 vs 数用例" | —— |
+| §590 | —— | **"单类 vs 多类"** |
+| §591 | 标签表只盖 8/24 个脚本 | 单类核对会误报多类脚本（当场发现） |
+
+**"检查工具自身的正确性也要被怀疑"这条，我在 §590 只走了一步就停了。**
+`count_test_methods` 数对了 Theory，我据此相信了它的输出——
+**却没问"它该被喂几个文件"。**
+
+### 修法
+
+1. `mut_small_packages_a.py` 的数字**还原为 11**；
+2. `stale_baseline_counts()` 改成**遍历所有 `-class`、条数相加**，报错信息里也列出参与相加的类名：
+
+```
+baseline says Total: 9 but AnonymousUserIdTests + LazyLoadTests actually run 11
+```
+
+### 一处连带：补标签让一条判据"复活"了
+
+`mut_static_route.py` 重跑时 M5 多出一个 `T1214`——
+
+**那正是 §591 补上的标签**（`MimeForHandlesPathsWithoutAnExtension`）。它的语义与"未知 MIME"相邻，
+所以同一个变异也会让它失败。
+
+**这说明 §591 的补标签不是形式主义：那条判据此前确实被静默丢弃了，
+补上之后立刻参与了判别。** 按实测把它补进 M5 的 `expected`，重跑后 6 条全判别。
+
+### 复核结论
+
+三个脚本全部 `baseline_ok=True`、`ALL DISCRIMINATING`、`restore_ok=True`。
+**它们的历史结论成立**——而这是实跑验证的，不是从账本抄的。
+
+### 验收读数
+
+本片只改 3 个 Python 脚本，`src/` 与 `test/` 零改动；
+三项新增检查（条数 / 标签 / 撞车）全部干净。

@@ -65,7 +65,7 @@ MUTATIONS = [
     ("M3", "sr", SEPARATOR, SEPARATOR_OFF,
      {"T1205", "T1208", "T1209", "T1210", "T1211"}),
     ("M4", "sr", INDEX_ROOT, INDEX_ROOT_OFF, {"T1208"}),
-    ("M5", "sr", UNKNOWN_MIME, UNKNOWN_MIME_OFF, {"T1211"}),
+    ("M5", "sr", UNKNOWN_MIME, UNKNOWN_MIME_OFF, {"T1211", "T1214"}),
     ("M6", "sr", MISS, MISS_OFF, {"T1212"}),
 ]
 

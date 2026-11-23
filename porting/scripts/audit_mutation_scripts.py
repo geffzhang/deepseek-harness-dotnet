@@ -153,22 +153,39 @@ def stale_baseline_counts() -> list[str]:
         declared = int(declared_m.group(1))
 
         proj_m = re.search(r'EXE = REPO / "test/([^/]+)/', txt)
-        cls_m = re.search(r'-class", "([A-Za-z.]+)"', txt)
-        if not proj_m or not cls_m:
+        classes = re.findall(r'-class", "([A-Za-z.]+)"', txt)
+        if not proj_m or not classes:
             # 跑整个工程的脚本无法按单类核算（见 mut_remote_stream_table.py 的注释）。
             continue
 
         proj = proj_m.group(1)
-        klass = cls_m.group(1).split(".")[-1]
-        candidate = REPO / "test" / proj / (klass + ".cs")
-        if not candidate.is_file():
-            problems.append(f"{script.name}: cannot locate {candidate.relative_to(REPO).as_posix()}")
+        # ⚠️ **一个脚本可以跑多个 `-class`，实跑条数是它们之和**（§594）。
+        #
+        # §590 这一版只取了**第一个** `-class`，于是把 `mut_small_packages_a.py`
+        # （`AnonymousUserIdTests` 9 条 ＋ `LazyLoadTests` 2 条 = **11**）误判成
+        # "写 11 实际 9"，然后我把一个**本来正确**的数字改成了 9 ⇒ `baseline_ok` 反而变成恒假。
+        #
+        # **这正是「检查工具本身要怀疑」那条纪律的又一次实例**：§590 我怀疑了
+        # `count_test_methods` 的"数方法 vs 数用例"，却没怀疑"单类 vs 多类"。
+        actual = 0
+        missing: list[str] = []
+        for full in classes:
+            klass = full.split(".")[-1]
+            candidate = REPO / "test" / proj / (klass + ".cs")
+            if not candidate.is_file():
+                missing.append(klass)
+                continue
+            actual += count_test_methods(candidate)
+
+        if missing:
+            problems.append(
+                f"{script.name}: cannot locate {', '.join(missing)} under test/{proj}")
             continue
 
-        actual = count_test_methods(candidate)
         if actual != declared:
             problems.append(
-                f"{script.name}: baseline says Total: {declared} but {klass} actually runs {actual} "
+                f"{script.name}: baseline says Total: {declared} but "
+                f"{' + '.join(c.split('.')[-1] for c in classes)} actually run {actual} "
                 f"(baseline_ok is silently false)")
     return problems
 
