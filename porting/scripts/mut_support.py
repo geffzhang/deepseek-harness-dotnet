@@ -56,7 +56,7 @@ def build_source_only(repo: Path, source_project: Path) -> tuple[bool, str]:
     """
     started = time.perf_counter()
     proc = subprocess.run(
-        ["dotnet", "build", str(source_project), "--no-restore", "-clp:ErrorsOnly"],
+        ["dotnet", "build", str(source_project), "--no-restore", "--no-incremental", "-clp:ErrorsOnly"],
         cwd=str(repo), capture_output=True, text=True,
         encoding="utf-8", errors="replace",
     )

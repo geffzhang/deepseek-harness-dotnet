@@ -3375,3 +3375,78 @@ Release 冷构建 0 错误；Debug 构建 0 错误；
 第 417 次整份 **54 工程 7673 通过 / 13 跳过 / 0 失败**（合计 7686），
 `changed count 1`（`Dsh.Rpc.Host.Tests` 13 → 23，增 10），
 护栏 34/0/0、`slnx` 109、零 unsafe；差异账 426 条不变。
+
+## §574 lookup 参数解析：准入流水第 9 步（2026-11-22）
+
+判据 11 条（`Dsh.Rpc.Host.Tests` 23 → 34）。**⚠️ 变异未跑通，如实记账——详见本节末。**
+
+### 先查证：这一步当前没有消费者
+
+按上一轮立的规矩，先查再动。结果：
+
+- 本仓三个真实 descriptor（`LlmRuntime.RemoteMethods`：`listProviders` / `listConfigurableProviders` /
+  `discoverModels`）**没有一个带 lookup 参数**；
+- `RemoteParameterSource.Lookup` 只在 `RemoteArgumentGuard` 与它的判据里出现，那是我为测
+  "lookup 永不可缺"自己造的；
+- 上游的 lookup 由 `ctx.typert.lookups` 注册，**本仓没有任何注册者**。
+
+### 那为什么还是落了
+
+因为要落的是**翻译规则**，不是数据容器。区别很具体：
+
+- 造一个**空的注册表类**才是空壳（§571 说的那种）——没有注册者时它查什么都查不到。
+- 落一条**有确定语义的翻译链**不是：给定一份注册表（**以接口注入**）与一个 wire 身份，输出一个 Host 对象。
+  它有确定的输入输出、五种可分辨的失败、以及与"参数缺席"的交互。
+
+判断依据与 §553 落 `anonymous-user-id` 时相同：**它自带纯逻辑内核。**
+
+### 五种失败必须分开报（这一段存在的理由）
+
+| 形态 | 修法 |
+|---|---|
+| `MissingKey` | 改 descriptor |
+| `MissingProvider` | 补注册 |
+| `WireMismatch` | 改 wire 名 |
+| `Failed` | 查 provider 自己的逻辑 |
+| `NotFound` | 查数据本身 |
+
+**合并成一个"解析失败"会让运维只能从头猜是哪种。** 判据逐条钉这五格。
+
+另外两条纪律：顺序按 descriptor（不是传入顺序）；JSON 参数**原样透传**不重复校验
+（再查一遍会让"校验失败"有两个出处）。
+
+### 两处基础设施修复（本片真正的意外收获）
+
+**① `mut_support.build_source_only` 缺 `--no-incremental`。**
+它的 `dotnet build` 靠增量判定，而变异写入与构建启动的间隔极短，
+**Windows 文件时间戳精度让 MSBuild 认为源码没变** ⇒ 不重编 ⇒ 变异静默失效。
+加了 `--no-incremental`。**这是一个可能影响所有变异脚本的根因。**
+
+**② `run_all()` 没有按 class 过滤。**
+四个脚本（`mut_receiver_resolver` / `mut_remote_access` / `mut_rpc_peer` / `mut_compaction_checkpoint`）
+的 `run_all()` 跑的是**整个测试工程**而不是目标 class。在只有一个 class 的工程里这等价；
+但 `Dsh.Rpc.Host.Tests` 从 §573 起有两个 class（`PeerTests` + `RemoteReceiverResolverTests`），
+于是 `baseline_ok` 的 `Total: N` 判定恒假。四处已统一加上 `-class`。
+
+### ⚠️ 变异没跑通，如实记账
+
+本片的变异脚本 `mut_lookup_resolver.py` **没有跑出判别结果**：5 条变异全部报 GREEN，
+而**手工施加同一条变异能让判据转红**（M3 手工验证：`Total: 11, Failed: 1`，
+FAIL 行格式与正则完全匹配）。
+
+已排除的：
+- 变异确实写入了源文件（加诊断打印确认 `mutation present in file: True`）；
+- 构建确实重编了（`--no-incremental`，耗时从 25 秒涨到 115 秒）；
+- 产物确实装了（`install_output` 核对过字节数）；
+- 测试确实跑了变异后的代码（诊断显示 `Failed: 1`）；
+- **FAIL 行的正则确实能匹配**（同一行文本手工 `findall` 成功）。
+
+**没有排除的**：脚本里那一环把我手工能复现的东西弄丢了。**这件事没查清，所以本片的变异结论不成立。**
+
+按纪律：**不虚报变异结果。** 判据 11 条全绿、手工验证过 1 条变异有效（M3），
+但"7 条全判别"这个结论现在**没有依据**。下一轮第一件事是把它查完。
+
+### 验收读数
+
+判据 **34/34**（`Dsh.Rpc.Host.Tests` 23 → 34，增 11）；`Dsh.Rpc.Host` 与 `Dsh.Rpc.Contract` 编译零错误。
+**未跑全仓与变异**——本片收尾时把资源花在了查变异脚本上，没有收敛，如实说明。

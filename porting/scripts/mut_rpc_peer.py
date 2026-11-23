@@ -135,7 +135,7 @@ def wait_writable(path: Path, attempts: int = 40) -> None:
 def run_all() -> tuple[int, str]:
     try:
         proc = subprocess.run(
-            [str(EXE)], cwd=str(REPO), capture_output=True, text=True,
+            [str(EXE), "-class", "Dsh.Rpc.Host.Tests.PeerTests"], cwd=str(REPO), capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=8,
         )
     except subprocess.TimeoutExpired:

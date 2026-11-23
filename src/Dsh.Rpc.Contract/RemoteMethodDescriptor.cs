@@ -136,6 +136,16 @@ public sealed record RemoteParameterDescriptor
     public RemoteParameterSource Source { get; init; } = RemoteParameterSource.Json;
 
     /// <summary>
+    /// lookup 参数对应的 provider 键（上游 <c>lookup</c>）；JSON 参数为 <see langword="null"/>。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ lookup 参数没有这个键就无法解析</b>——上游把它当作 <c>gateway/lookup-unavailable</c>
+    /// 的一种情形（`lookup parameter ... has no provider key`），而不是"回退成 JSON"。
+    /// 回退会让一个本该查库的参数被当成裸字符串传进方法，那种错在运行期看不出来。
+    /// </remarks>
+    public string? LookupKey { get; init; }
+
+    /// <summary>
     /// 这个 JSON 字段允许缺席（上游 <c>acceptsUndefined: true</c>）。
     /// </summary>
     /// <remarks>
