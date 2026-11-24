@@ -30,23 +30,6 @@ using Dsh.Session;
 /// </remarks>
 public static class ReplayScriptDerivation
 {
-    /// <summary>
-    /// 脚本里的一条（上游 <c>ReplayEntry</c>）。
-    /// </summary>
-    /// <param name="Kind">条目种类；当前只有 <c>chunks</c>。</param>
-    /// <param name="Chunks">这条调用的 chunk 序列。</param>
-    /// <remarks>
-    /// <b>⚠️ 它带 <see cref="Kind"/> 不是冗余。</b> 上游的条目形状是
-    /// <c>{ kind: 'chunks', chunks }</c>，<c>kind</c> 是**判别字段**——
-    /// 它留着以后加别的条目种类（比如"抛异常"、"挂住"）的位置。
-    /// 只返回裸 chunk 数组会让那个扩展点消失，也会让输出与上游对不上。
-    /// </remarks>
-    public readonly record struct ReplayEntry(string Kind, IReadOnlyList<TimedChunk> Chunks)
-    {
-        /// <summary>当前唯一的种类。</summary>
-        public const string ChunksKind = "chunks";
-    }
-
     /// <summary>从事件序列推出回放脚本。</summary>
     /// <param name="events">录下来的会话事件（按 seq 顺序）。</param>
     /// <returns>每条记录一次模型调用的 chunk 序列，按调用顺序。</returns>
@@ -76,7 +59,8 @@ public static class ReplayScriptDerivation
 
             var chunks = AssistantStreamExpansion.Expand(stream);
             RequireTerminator(chunks, @event);
-            script.Add(new ReplayEntry(ReplayEntry.ChunksKind, chunks));
+            // ⚠️ 只留 chunk，**丢掉时间戳**：脚本存内容，节奏由重放侧决定（见 ReplayEntry 注释）。
+            script.Add(new ReplayEntry.ChunksEntry([.. chunks.Select(timed => timed.Chunk)]));
         }
 
         return script;

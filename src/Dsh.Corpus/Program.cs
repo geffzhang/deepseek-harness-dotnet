@@ -56,6 +56,9 @@ public static class Program
     /// <summary>已知模式：解析脚本条目里的 <c>{{fromRequest:…}}</c> 占位符。</summary>
     public const string PlaceholderMode = "placeholder";
 
+    /// <summary>已知模式：解析回放脚本的 override sidecar。</summary>
+    public const string OverrideMode = "override";
+
     /// <summary>进程入口。</summary>
     /// <param name="args">第一个参数是模式名。</param>
     /// <returns>0 表示程序跑完了（判定看 stdout）；2 表示用法错。</returns>
@@ -64,13 +67,13 @@ public static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine(
-                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}, {DeriveMode}, {PlaceholderMode}");
+                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}, {DeriveMode}, {PlaceholderMode}, {OverrideMode}");
             return 2;
         }
 
         var mode = args[0];
         if (mode is not (SessionEventMode or BomMode or TailMode or RoundTripMode or ForkMode
-            or StreamExpandMode or DeriveMode or PlaceholderMode))
+            or StreamExpandMode or DeriveMode or PlaceholderMode or OverrideMode))
         {
             Console.Error.WriteLine($"unknown mode: {mode}");
             return 2;
@@ -90,6 +93,7 @@ public static class Program
             StreamExpandMode => ExpandStream(),
             DeriveMode => DeriveScript(),
             PlaceholderMode => ResolvePlaceholders(),
+            OverrideMode => ParseOverride(),
             _ => RunSessionEvents(),
         };
 
@@ -779,7 +783,7 @@ public static class Program
             }
         }
 
-        IReadOnlyList<ReplayScriptDerivation.ReplayEntry> script;
+        IReadOnlyList<ReplayEntry> script;
         try
         {
             script = ReplayScriptDerivation.Derive(events);
@@ -795,14 +799,22 @@ public static class Program
             // ⚠️ 上游 `ReplayEntry.chunks` 是**裸 chunk 数组**，不带 `time`。
             //    时间戳只在"重放时按节奏发"那一步用，而脚本本身存的是内容。
             //    `stream-expand` 那个模式才输出 `{time, chunk}`——两者用途不同，别混。
-            var items = new List<SessionJsonValue>(entry.Chunks.Count);
-            foreach (var timed in entry.Chunks)
+            //
+            //    ⚠️ `Derive` 只产出 `chunks` 条目（`throw`／`hang` 来自 override sidecar），
+            //    所以这里只解这一种。将来若 `Derive` 也会产出别的种类，这里要一起改。
+            if (entry is not ReplayEntry.ChunksEntry chunksEntry)
             {
-                items.Add(AssistantStreamBridge.EncodeChunk(timed.Chunk));
+                return "{\"error\":\"derived entry kind '" + entry.Kind + "' is not supported by this mode\"}";
+            }
+
+            var items = new List<SessionJsonValue>(chunksEntry.Chunks.Count);
+            foreach (var chunk in chunksEntry.Chunks)
+            {
+                items.Add(AssistantStreamBridge.EncodeChunk(chunk));
             }
 
             entries.Add(SessionJson.Object(
-                ("kind", new SessionJsonString(entry.Kind)),
+                ("kind", new SessionJsonString(chunksEntry.Kind)),
                 ("chunks", new SessionJsonArray(items))));
         }
 
@@ -943,6 +955,100 @@ public static class Program
                 break;
         }
     }
+
+    /// <summary>
+    /// 解析一份 override sidecar，输出**规范形**（整体替换或增补列表）。
+    /// </summary>
+    /// <returns>规范形 JSON；不合法时是一条 <c>error</c> 行。</returns>
+    /// <remarks>
+    /// <b>⚠️ 输出规范形而不是原文回显。</b> 回显只能证明"我读得进"，
+    /// 而规范形能证明"我理解成了什么"——两者的差别正是这个模式要暴露的。
+    /// </remarks>
+    private static string ParseOverride()
+    {
+        using var stdin = Console.OpenStandardInput();
+        using var raw = new MemoryStream();
+        stdin.CopyTo(raw);
+
+        SessionJsonValue parsed;
+        try
+        {
+            var text = Encoding.UTF8.GetString(raw.ToArray()).Trim();
+            if (text.Length == 0)
+            {
+                return "{\"error\":\"empty input\"}";
+            }
+
+            parsed = SessionJsonText.Parse(text);
+        }
+        catch (SessionFormatException error)
+        {
+            return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+        }
+
+        if (parsed is SessionJsonString literal)
+        {
+            try
+            {
+                parsed = SessionJsonText.Parse(literal.Value);
+            }
+            catch (SessionFormatException error)
+            {
+                return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+            }
+        }
+
+        ReplayOverrideDoc doc;
+        try
+        {
+            doc = ReplayOverride.Parse(parsed, "corpus");
+        }
+        catch (InvalidOperationException error)
+        {
+            return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+        }
+
+        return doc switch
+        {
+            ReplayOverrideDoc.WholeScript whole => SessionJsonText.Render(
+                new SessionJsonArray([.. whole.Entries.Select(DescribeEntry)])),
+            ReplayOverrideDoc.Patches patches => SessionJsonText.Render(SessionJson.Object(
+                ("patches", new SessionJsonArray(
+                    [.. patches.Items.Select(patch => SessionJson.Object(
+                        ("at", SessionJsonNumber.Of(patch.At)),
+                        ("entry", DescribeEntry(patch.Entry))))])))),
+            _ => "{\"error\":\"unknown override document kind\"}",
+        };
+    }
+
+    /// <summary>把一条脚本条目描述成**规范形** JSON。</summary>
+    /// <param name="entry">条目。</param>
+    /// <returns>规范形。</returns>
+    /// <remarks>
+    /// <b>⚠️ 只输出"这一条是什么"，不输出 chunk 细节。</b> 这个模式的目的是
+    /// 检验"条目被理解成了哪一类、带了哪些必填字段"，chunk 逐字段的保真度
+    /// 已由 `stream-expand` 与 `derive` 两个模式钉住。
+    /// </remarks>
+    private static SessionJsonValue DescribeEntry(ReplayEntry entry) => entry switch
+    {
+        ReplayEntry.ChunksEntry chunks => SessionJson.Object(
+            ("kind", new SessionJsonString("chunks")),
+            ("chunkCount", SessionJsonNumber.Of(chunks.Chunks.Count))),
+        ReplayEntry.ThrowEntry thrown => SessionJson.Object(
+            ("kind", new SessionJsonString("throw")),
+            ("chunkCount", SessionJsonNumber.Of(thrown.Chunks.Count)),
+            ("message", new SessionJsonString(thrown.Message)),
+            ("code", new SessionJsonString(thrown.Code)),
+            ("accepted", thrown.Accepted is null
+                ? SessionJsonNull.Instance
+                : SessionJsonBoolean.Of(thrown.Accepted.Value))),
+        ReplayEntry.HangEntry hang => SessionJson.Object(
+            ("kind", new SessionJsonString("hang")),
+            ("readyFile", hang.ReadyFile is null
+                ? SessionJsonNull.Instance
+                : new SessionJsonString(hang.ReadyFile))),
+        _ => SessionJson.Object(("kind", new SessionJsonString(entry.Kind))),
+    };
 
     /// <summary>读 stdin 并跑会话事件校验。</summary>
     /// <returns>结果报告。</returns>

@@ -7068,3 +7068,72 @@ override sidecar"：**必须有人手工补一份脚本，不能让推导悄悄�
 
 `Dsh.Session.Json.Tests` 208 → **223**（+15）；变异 3 条全判别（19.6s）且源码无残留；
 对拍 **7/7**（含 `brace-quantifier`、`last-match-wins`、`capture-group`）；护栏 34/0/0。
+
+## §623 override sidecar ＋ 修正 §621 的一处设计错误（2026-11-23）
+
+判据 17 条（`Dsh.Session.Json.Tests` 223 → **240**）、变异 3 条**全判别**（31 秒）、
+**对拍 6/6 一致**。
+
+### 先修了 §621 的一处错误：`ReplayEntry.chunks` 存的是**裸 chunk**
+
+§621 我把 `ReplayEntry.Chunks` 定成了 `IReadOnlyList<TimedChunk>`。
+写 override 解析时**编译当场失败**——override 侧读出来的 chunk 天然没有时间戳。
+
+回头核对上游：
+
+```ts
+export type ReplayEntry =
+  | { kind: 'chunks'; chunks: StreamChunk[] }   // ← 裸 chunk，没有 time
+  | { kind: 'throw'; chunks: StreamChunk[]; … }
+  | { kind: 'hang'; readyFile?: string }
+```
+
+**上游的 `ReplayEntry.chunks` 就是 `StreamChunk[]`。** 时间戳只在
+"重放时按原节奏发"那一步用（那才需要 `TimedChunk`），**脚本本身存的是内容**。
+
+修法：`ReplayEntry` 改成裸 `StreamChunk`，`Derive` 在最后丢掉时间戳。
+**这是 §621 的判据没抓住的**——它只断言了 chunk 的 `Text`，没断言"有没有时间"。
+
+### 顺带补齐 `ReplayEntry` 的三种 kind
+
+§621 只做了 `chunks`，注释里写"`kind` 留着以后加别的条目种类"。现在它们有具体形状了：
+
+| kind | 字段 |
+|---|---|
+| `chunks` | `chunks` |
+| `throw` | `chunks` / `message` / `code` / 可选 `accepted` |
+| `hang` | 可选 `readyFile` |
+
+**用抽象 record 联合而不是"一个类加可空字段"**：三种形态里同名字段含义不同，
+而"哪些字段该有值"本身就是判据要守的东西。
+
+### 三个"看起来可以宽松一点"的地方
+
+**① `at == 长度` 是追加，不是越界。** 判据是 `at > 长度`。
+它对应"录完之后又补的一条"——比如注入一次瞬时错误之后的那次重试。
+
+**② 同一个 `at` 出现两次必须拒绝。** 静默让后者赢会让"我想覆盖第 2 条"
+变成"我覆盖了两次，不知道为什么只生效一次"——**而两处写法看起来都对**。
+
+**③ 键集必须"恰好"相等，不是"至少包含"。** 上游用 `hasExactKeys`。
+宽松一点会让"拼错字段名"变成静默忽略：写 `messsage` 的人会看到
+"message must be a non-empty string"，而不是"你多了一个键"。
+
+### `accepted` 是三态，不是布尔
+
+上游写的是 `typeof accepted === 'boolean'` 才收，且键**缺席**是合法的。
+缺席与 `false` 的区别在"要不要把这条当成预期内的失败"——**用 `bool` 会压平两者**。
+
+### 对拍：绕过内部函数，走公开面
+
+`readOverrideDoc` / `readReplayEntry` **都不在导出清单里**（已核实）。
+于是对拍走 `loadReplayScript({file, overrideFile})`——当 `overrideFile` 是
+**整份 `ReplayEntry[]`** 时它直接返回那份脚本、不做推导，**正好只考验 override 的解析与校验**。
+
+本仓侧输出**规范形**（`kind` + `chunkCount`/`message`/`code`/`accepted`/`readyFile`），
+上游结果投影成同样形状再比。**6/6 一致**（含 `throw` 带/不带 `accepted`、`hang` 带/不带 `readyFile`）。
+
+### 验收读数
+
+`Dsh.Session.Json.Tests` 223 → **240**（+17）；变异 3 条全判别（31s）且源码无残留；
+对拍 **6/6**；护栏 34/0/0。

@@ -91,8 +91,8 @@ public sealed class ReplayScriptDerivationTests
 
         Assert.Equal(2, script.Count);
         // 第一条来自 Message（文本 "a"），第二条来自 Attempt（文本 "b"）。
-        Assert.Equal("a", Assert.IsType<TextDeltaChunk>(script[0].Chunks[0].Chunk).Text);
-        Assert.Equal("b", Assert.IsType<TextDeltaChunk>(script[1].Chunks[0].Chunk).Text);
+        Assert.Equal("a", Assert.IsType<TextDeltaChunk>(Assert.IsType<ReplayEntry.ChunksEntry>(script[0]).Chunks[0]).Text);
+        Assert.Equal("b", Assert.IsType<TextDeltaChunk>(Assert.IsType<ReplayEntry.ChunksEntry>(script[1]).Chunks[0]).Text);
     }
 
     [Fact]
