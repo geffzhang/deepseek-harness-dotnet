@@ -8,6 +8,7 @@ using Dsh.Session.Json;
 using Dsh.Ai;
 using Dsh.Cli;
 using Dsh.Infra;
+using Dsh.Llm.Replay;
 
 // ⚠️  与  各有一个 ，用途不同：
 //    这里要的是**会话存储**那一份（校验整份日志）。
@@ -59,6 +60,9 @@ public static class Program
     /// <summary>已知模式：解析回放脚本的 override sidecar。</summary>
     public const string OverrideMode = "override";
 
+    /// <summary>已知模式：替换 <c>{{session:N}}</c> 令牌。</summary>
+    public const string TokenMode = "token";
+
     /// <summary>进程入口。</summary>
     /// <param name="args">第一个参数是模式名。</param>
     /// <returns>0 表示程序跑完了（判定看 stdout）；2 表示用法错。</returns>
@@ -67,13 +71,13 @@ public static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine(
-                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}, {DeriveMode}, {PlaceholderMode}, {OverrideMode}");
+                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}, {DeriveMode}, {PlaceholderMode}, {OverrideMode}, {TokenMode}");
             return 2;
         }
 
         var mode = args[0];
         if (mode is not (SessionEventMode or BomMode or TailMode or RoundTripMode or ForkMode
-            or StreamExpandMode or DeriveMode or PlaceholderMode or OverrideMode))
+            or StreamExpandMode or DeriveMode or PlaceholderMode or OverrideMode or TokenMode))
         {
             Console.Error.WriteLine($"unknown mode: {mode}");
             return 2;
@@ -94,6 +98,7 @@ public static class Program
             DeriveMode => DeriveScript(),
             PlaceholderMode => ResolvePlaceholders(),
             OverrideMode => ParseOverride(),
+            TokenMode => ReplaceTokens(),
             _ => RunSessionEvents(),
         };
 
@@ -1049,6 +1054,75 @@ public static class Program
                 : new SessionJsonString(hang.ReadyFile))),
         _ => SessionJson.Object(("kind", new SessionJsonString(entry.Kind))),
     };
+
+    /// <summary>
+    /// 替换一段文本里的 <c>{{session:N}}</c> 令牌。
+    /// </summary>
+    /// <returns><c>{"ok": 结果}</c> 或 <c>{"error": 说明}</c>。</returns>
+    /// <remarks>
+    /// <b>输入形状：</b> <c>{"text": "…", "ids": ["a", "b"]}</c>——
+    /// 与上游 <c>materializeSessionTokens(entry, liveSessionIds)</c> 的两个参数对应。
+    /// </remarks>
+    private static string ReplaceTokens()
+    {
+        using var stdin = Console.OpenStandardInput();
+        using var raw = new MemoryStream();
+        stdin.CopyTo(raw);
+
+        SessionJsonValue parsed;
+        try
+        {
+            var input = Encoding.UTF8.GetString(raw.ToArray()).Trim();
+            if (input.Length == 0)
+            {
+                return "{\"error\":\"empty input\"}";
+            }
+
+            parsed = SessionJsonText.Parse(input);
+        }
+        catch (SessionFormatException error)
+        {
+            return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+        }
+
+        if (parsed is SessionJsonString literal)
+        {
+            try
+            {
+                parsed = SessionJsonText.Parse(literal.Value);
+            }
+            catch (SessionFormatException error)
+            {
+                return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+            }
+        }
+
+        if (parsed is not SessionJsonObject root
+            || root.Get("text") is not SessionJsonString textValue
+            || root.Get("ids") is not SessionJsonArray idsArray)
+        {
+            return "{\"error\":\"input needs text and ids\"}";
+        }
+
+        var ids = new List<string?>(idsArray.Items.Count);
+        foreach (var item in idsArray.Items)
+        {
+            ids.Add(item is SessionJsonString id ? id.Value : null);
+        }
+
+        try
+        {
+            var replaced = ReplaySessionTokens.Replace(textValue.Value, ids);
+            return SessionJsonText.Render(SessionJson.Object(
+                ("ok", new SessionJsonString(replaced))));
+        }
+        catch (InvalidOperationException)
+        {
+            // 上游同样是"未绑定就抛"——这里换成一个可读的错误标记，
+            // 让对拍能比"两边都失败了"这件事。
+            return "{\"error\":\"unbound\"}";
+        }
+    }
 
     /// <summary>读 stdin 并跑会话事件校验。</summary>
     /// <returns>结果报告。</returns>

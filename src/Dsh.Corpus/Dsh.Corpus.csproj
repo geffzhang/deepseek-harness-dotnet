@@ -38,6 +38,8 @@
     <!-- 控制台 UTF-8（无 BOM）：`stdio-bom-*` 两条语料守的就是这件事，
          必须用**产品同一套**实现，否则语料测的是一个"语料专用"的编码器。 -->
     <ProjectReference Include="..\Dsh.Cli\Dsh.Cli.csproj" />
+    <!-- §626：session 令牌替换（回放专用）在对拍与语料里都要能跑到。 -->
+    <ProjectReference Include="..\Dsh.Llm.Replay\Dsh.Llm.Replay.csproj" />
   </ItemGroup>
 
 </Project>

@@ -888,8 +888,20 @@ public sealed class ToolCallSchedulerTests
     /// <returns>它说的"要不要结束回合"。</returns>
     private static async Task<bool> Bounded(Task<bool> run)
     {
-        var winner = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(5)));
-        Assert.Same(run, winner);
+        // ⚠️ **`WhenAny` 在多个任务都已结束时返回哪个没有保证。**
+        //    原版直接 `WhenAny(run, Delay(5s))` 再断言 `Same(run, winner)`——
+        //    当 `run` **已经完成**时，`WhenAny` 可能返回那个已完成的 Delay ⇒ 断言红，
+        //    而 `run` 本身完全正常（§626 第 468 次整份里红过一次，
+        //    失败点在 `Assert.Same` 而不是任何 cap 断言——`cap=1` 的语义一直是对的）。
+        //
+        //    修法：**先看它是不是已经完成了**。这条短路不改变"有界"这个性质，
+        //    它只是把"已经完成"从竞态里拿出来。
+        if (!run.IsCompleted)
+        {
+            var winner = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(5)));
+            Assert.Same(run, winner);
+        }
+
         return await run;
     }
 
