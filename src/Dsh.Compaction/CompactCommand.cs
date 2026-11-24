@@ -1,6 +1,7 @@
 namespace Dsh.Compaction;
 
 using Dsh.Commands;
+using Dsh.Cordis;
 
 /// <summary>
 /// <c>/compact</c> 的完整处理器（上游 <c>command-compact</c> 的 <c>executeCompact</c>）。
@@ -108,6 +109,52 @@ public static class CompactCommand
         //
         //    **让意外异常原样冒出去**：宿主会把它当故障处理（日志、上报），
         //    而不是当成一条"压缩失败了"的用户消息。
+    }
+
+    /// <summary>
+    /// 把 <c>/compact</c> 注册进一个注册表。
+    /// </summary>
+    /// <param name="registry">命令注册表。</param>
+    /// <param name="context">注册上下文（决定作用域与清理归属）。</param>
+    /// <param name="host">宿主能力。</param>
+    /// <param name="maxTokens">摘要的 token 上限。</param>
+    /// <returns>撤销这次注册的句柄。</returns>
+    /// <exception cref="ArgumentNullException">参数为 <see langword="null"/>。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 这是压缩链最后一段线。</b> 本片之前 <see cref="ExecuteAsync"/> 写好了、有判据、能跑，
+    /// 但**没有任何地方调用它**——因为没有人负责"根据一行文本找到它"。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ <c>RecordInput: false</c> 是刻意的。</b> <c>/compact</c> 的参数只有"有没有"这一件事，
+    /// 而结论已经写进 <c>compaction/start</c> 流了。再在 <c>command/run</c> 里记一遍是重复的——
+    /// 上游注释：*"A command whose domain event owns the payload sets this false to avoid
+    /// duplicating that payload in the session log."*
+    /// </para>
+    /// </remarks>
+    public static IEffectHandle Register(
+        Dsh.Commands.CommandRegistry registry,
+        Dsh.Cordis.Context context,
+        CompactionHost host,
+        int maxTokens)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(host);
+
+        return registry.Register(context, new Dsh.Commands.CommandDefinition(
+            Name,
+            Description,
+            async invocation =>
+            {
+                // ⚠️ 两个结果类型形状相同但不通用（一个在命令域、一个在压缩域）。
+                //    这里显式映射而不是让它们互相引用——**压缩认识命令，命令不认识压缩**。
+                var outcome = await ExecuteAsync(
+                    invocation.RawInput, host, maxTokens, invocation.Cancellation)
+                    .ConfigureAwait(false);
+                return new Dsh.Commands.CommandResult(outcome.IsSuccess, outcome.Text);
+            },
+            RecordInput: false));
     }
 
     /// <summary>

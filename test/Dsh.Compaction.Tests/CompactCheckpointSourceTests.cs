@@ -1,5 +1,6 @@
 namespace Dsh.Compaction.Tests;
 
+using Dsh.Commands;
 using Dsh.Ai;
 
 /// <summary>

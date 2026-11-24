@@ -6017,3 +6017,84 @@ Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 `slnx` 119 → 121），零 unsafe；差异账 426 条不变。
 
 **压缩链的最后一段线接上了**：一行文本 → 解析 → 零参校验 → 人工压缩 → 措辞。
+
+## §608 命令注册与分发（2026-11-22）
+
+判据 21 条（`Dsh.Commands.Tests` 14 → 35）、变异 5 条**全判别**（32 秒）。
+**本片把 `/compact` 真正接上了宿主**——§607 之前它写好了、有判据、能跑，但没人调用它。
+
+### 先做了评估（上一轮），结论是"可以做，但要砍一块"
+
+`CommandRuntime` 共 183 有效行。拆下来：注册／列举／查找／执行／生命周期 约 100 行可落，
+**附件准入 82 行不落**（要内容寻址的 attachments 存储与文件回执解析器）。
+
+关键发现：**`Dsh.Scope` 里早就有 `ScopeLayers<V>` 与 `NamedEntries<V>`**——
+注册表最核心的"全局层 ＋ 作用域遮蔽"机制一直存在，只是没人用它。
+
+### 落了什么
+
+- `CommandRegistry`：注册／列举／查找／执行／生命周期；
+- `CommandId` **从压缩域搬过来**（§583 就预告了这次迁移）；
+- `command/run` / `command/done` 两个只进日志的事件（与 §606 同一条做法：
+  `UnknownSessionEvent` ＋ 强类型包装）；
+- `CompactCommand.Register(...)`：把 `/compact` 注册进注册表——**压缩链最后一段线**。
+
+### 四处与上游的差异，每处都是边界而不是取舍
+
+| 差异 | 理由 |
+|---|---|
+| 不是 `TypertRemoteService` | 本仓没有那基类 ⇒ 没有 RPC 投影，**本地调用不受影响** |
+| 无附件准入（82 行） | 需要不存在的那层存储 ⇒ **显式拒绝**而非静默忽略 |
+| 作用域键是 `object?` 不是 `Agent` | 本仓没有 agent 容器 ⇒ 让调用方传任意键 |
+| 无 `commands/change` 广播 | 没有事件订阅者 ⇒ 要刷新就自己调 `List()` |
+
+**"声明了 `AcceptsAttachments` 就在注册时直接拒绝"** 是刻意的：
+让一个命令挂上"我支持附件"的牌子、然后每次收到附件都失败，比注册时说清楚要糟得多。
+
+### ⚠️ 一条恒真断言（自己写的，当场抓到）
+
+`AScopedCommandShadowsTheGlobalOne` 第一版写成：
+
+```csharp
+Assert.Same(registry.Find(null, "demo")!.Handler.Method,
+            registry.Find(null, "demo")!.Handler.Method);
+```
+
+**同一个调用比它自己，永远相等**——正是 §577 的形态②（断言必然成立的性质）。
+改成给两条定义**不同的 Description**，看哪个作用域拿到哪一条。
+
+### ⚠️ M4 首轮 GREEN 暴露的判据缺口：只验了"同实例不撞号"
+
+`TwoExecutionsGetDistinctIds` 断言"两次执行的 id 不同"——**序号本身就保证了**，
+所以把实例令牌去掉它也照样绿。
+
+真正的风险在**跨实例**：日志是追加的、会话可恢复；两个注册表各自从 1 开始数，
+第一个 id 就撞上了。补了 `IdsFromTwoRegistryInstancesNeverCollide` 之后 M4 才红。
+
+**"两个原因给出同一个结果"是判据隔离性不足的典型形态**（§606 的 M2 是同一类）。
+
+### ⚠️ 一次**整仓层面**的假绿——脚本缺陷
+
+第 445 次：`Release=1` / `Debug=1`，**各 9 个编译错误**，而 `run_tests_exe_196.py`
+仍然报 **8080 通过 / 0 失败**——
+
+因为 `CommandId` 迁移后，`CompactCheckpointSourceTests.cs` 漏了一处 `using Dsh.Commands;`，
+而那个脚本**只跑已有的 exe，不知道源码能不能编译**。
+
+**同一件事在 §604 已经发生过一次**（那时是单个工程，这次的面积是整个仓库）。
+
+**修法不是"记得修 using"，而是让脚本不可能报出假绿**：`run_tests_exe_196.py`
+新增 `require_buildable()`——跑测试之前先 `dotnet build Dsh.slnx`，
+**构建不过就退出、不产出任何测试数字**。
+
+> 宁可没有报告，也不要一份让人以为"都好了"的报告。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
+第 447 次整份 **60 工程 8080 通过 / 13 跳过 / 0 失败**（合计 8093），
+`changed count 9`（`Dsh.Commands` 增四个文件 ＋ 迁移 `CommandId`；`.Tests` 14 → 35；
+`Dsh.Compaction` 增 `Register`；`run_tests_exe_196.py` 增构建守卫），
+零 unsafe；差异账 426 条不变。
+
+**`/compact` 现在真的能被调用了**：注册 → 解析 → 查找 → 写 run → 跑处理器 → 写 done。

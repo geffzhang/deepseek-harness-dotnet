@@ -25,6 +25,36 @@ CAP = int(sys.argv[2]) if len(sys.argv) > 2 else 120
 SUMMARY = re.compile(
     r"(已通过!\s*-\s*失败:|失败!\s*-\s*失败:|Total:\s*\d+,\s*Errors:)")
 
+
+def require_buildable() -> None:
+    """确认整棵树能编译；不能编译就退出，**不产出任何测试数字**。
+
+    ⚠️ **为什么这一步必须有**（§608 的教训）。本脚本只跑已有的 exe，
+    它**不知道**源码是否编译得通过。于是"源码有编译错误、但 exe 是上一次成功构建的"
+    会让它报出一份**全绿的报告**。
+
+    这不是假设：§608 因为 `CommandId` 迁移后漏了一处 `using`，整仓 9 个编译错误，
+    而本脚本仍然报 **8080 通过 / 0 失败**。同一件事在 §604 已经发生过一次
+    （那时是单个工程，这次的面积是整个仓库）。
+
+    **宁可没有报告，也不要一份让人以为"都好了"的报告。**
+    """
+    result = subprocess.run(
+        ["dotnet", "build", "Dsh.slnx", "-c", "Debug", "--nologo", "-v", "q"],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode == 0:
+        return
+
+    print("!! the tree does not build; refusing to report test numbers", file=sys.stderr)
+    # 只打错误行，避免把整份 MSBuild 日志倒出来。
+    for line in (result.stdout + result.stderr).splitlines():
+        if "error" in line:
+            print("   " + line.strip(), file=sys.stderr)
+    raise SystemExit(2)
+
 # **红格要留原始输出**（§228 的教训）：本脚本只把汇总行写进 TSV，于是 `Failed: 1` 那一格
 # 事后**再也查不到是哪条判据**——第 96 次整份的 `Dsh.Boot.AppBoot.Tests` 就这样丢的
 # （原始输出被下一个工程覆盖，只能看到 `Failed: 1`，连判据名都没有，A/B 无从做起）。
@@ -38,6 +68,9 @@ runners = sorted(
 print(f"{len(runners)} 个 exe，上限 {CAP} 秒/个，cwd={REPO}", flush=True)
 
 TMP = Path(os.environ.get("TEMP", r"C://Windows//Temp")) / "dsh-run70-raw.txt"
+
+# ⚠️ 先证明这棵树能编译，否则一枚旧二进制会让整份报告假绿（见函数文档）。
+require_buildable()
 
 with LOG.open("a", encoding="utf-8", newline="\n") as sink:
     for runner in runners:

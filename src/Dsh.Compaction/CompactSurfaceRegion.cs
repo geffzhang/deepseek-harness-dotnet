@@ -1,5 +1,6 @@
 namespace Dsh.Compaction;
 
+using Dsh.Commands;
 using Dsh.Ai;
 using Dsh.Session;
 using Dsh.TokenMeter;

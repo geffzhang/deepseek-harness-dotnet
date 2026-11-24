@@ -21,6 +21,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dsh.Commands\Dsh.Commands.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Scope\Dsh.Scope.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
   </ItemGroup>
 
 </Project>

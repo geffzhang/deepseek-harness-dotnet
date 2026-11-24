@@ -55123,3 +55123,27 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
 - **⚠️ 两处变异预期靠实测修正**：M1（去前瞻）我预期红「名字在第一个非名字字符处停」——**错的**
   （`compacted` 后是空格、正则自然停）；实际红 `RejectsADottedOrSlashedName`。
   M4 预期两条实际三条。**都按实测改，没有为了贴合预期去改判据。**
+
+## §608 命令注册与分发（2026-11-22）
+
+判据 21（`Dsh.Commands.Tests` 14 → 35）、变异 5 **全判别**（32 秒）。
+**把 `/compact` 真正接上宿主**——§607 之前它写好了、有判据、能跑，但没人调用它。
+
+- **评估结论**：`CommandRuntime` 183 有效行，约 100 行可落／**附件准入 82 行不落**
+  （要内容寻址存储与回执解析器）。**关键发现：`Dsh.Scope` 早就有 `ScopeLayers<V>` 与
+  `NamedEntries<V>`**——"全局层 ＋ 作用域遮蔽"一直存在，只是没人用。
+- **落了**：`CommandRegistry`（注册/列举/查找/执行/生命周期）／**`CommandId` 从压缩域搬过来**
+  （§583 就预告了这次迁移）／`command/run`＋`command/done`（同 §606 的 `UnknownSessionEvent` 做法）／
+  `CompactCommand.Register(...)`——**压缩链最后一段线**。
+- **四处与上游的差异都是边界**：非 `TypertRemoteService`（无 RPC 投影，本地不受影响）／
+  **无附件准入**（显式拒绝而非静默忽略）／作用域键 `object?` 非 `Agent`／无 `commands/change` 广播。
+- **⚠️ 一条恒真断言（自己写的，当场抓到）**：遮蔽判据第一版 `Assert.Same(Find(...), Find(...))`——
+  **同一调用比它自己**（§577 形态②）。改成给两条定义不同 Description，看哪个作用域拿哪条。
+- **⚠️ M4 首轮 GREEN 暴露判据缺口**：`TwoExecutionsGetDistinctIds` 只验"同实例不撞号"——
+  **序号本身保证了**。真正的风险在**跨实例**（两个注册表各自从 1 数 ⇒ 第一个 id 就撞）。
+  补 `IdsFromTwoRegistryInstancesNeverCollide` 后 M4 才红。**与 §606 的 M2 同一形态。**
+- **⚠️ 一次整仓层面的假绿——脚本缺陷**：第 445 次 `Release=1/Debug=1`（各 9 个编译错误，
+  `CommandId` 迁移漏 `using`），而 `run_tests_exe_196.py` 仍报 **8080 通过 / 0 失败**——
+  **它只跑 exe、不知道源码能否编译**。§604 已发生过一次（单工程），这次是整个仓库。
+  **修法不是"记得修 using"，而是让脚本不可能假绿**：新增 `require_buildable()`，
+  **构建不过就退出、不产出任何数字**。**宁可没有报告，也不要一份让人以为「都好了」的报告。**

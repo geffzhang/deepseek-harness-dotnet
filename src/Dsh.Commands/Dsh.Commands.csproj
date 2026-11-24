@@ -16,4 +16,15 @@
     <EnableAotAnalyzer>true</EnableAotAnalyzer>
   </PropertyGroup>
 
+  <!--
+    ⚠️ 只为 `CommandInvocation.Session` 与生命周期事件的写入。
+    依赖方向：Commands → Session；**不能反向引 Compaction**（Compaction 已经引了 Commands）。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <!-- 注册表的层与作用域遮蔽：`ScopeLayers` / `NamedEntries` 已在那里。 -->
+    <ProjectReference Include="..\Dsh.Scope\Dsh.Scope.csproj" />
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+  </ItemGroup>
+
 </Project>
