@@ -41,7 +41,8 @@ public sealed class SdkGetWorkingDirectoryTests
     private const string SetNotImplemented = "working-directory set handler is not implemented (N016)";
     private const string NotInitialized = "SDK server is not initialized";
     private const string ShuttingDown = "SDK server is shutting down";
-    private const string ShutdownNotImplemented = "shutdown handler is not implemented (N016)";
+    /// <summary>§613 起 `shutdown` 成功返回空对象。</summary>
+    private const string ShutdownEmptyResult = "{}";
     private const string ServerInfoJson =
         "{\"serverInfo\":{\"name\":\"deepseek-harness-sdk-runtime\",\"version\":\"0.0.1\"}}";
 
@@ -141,7 +142,7 @@ public sealed class SdkGetWorkingDirectoryTests
         var closingReader = new RecordingWorkingDirectoryReader("/origin/project");
         Wire(closing, new SdkInitializeHandler(new NoopRouteValidator(), closingSessions, closingReader));
         Assert.Equal(ServerInfoJson, await SuccessAsync(closing));
-        Assert.Equal(ShutdownNotImplemented, await FailureAsync(closing, "shutdown", new JsonObject()));
+        Assert.Equal(ShutdownEmptyResult, await SuccessAsync(closing, "shutdown", new JsonObject()));
         Assert.Equal(ShuttingDown, await FailureAsync(closing, "session/working-directory/get", Get()));
         Assert.Empty(closingSessions.Calls);
         Assert.Empty(closingReader.Calls);

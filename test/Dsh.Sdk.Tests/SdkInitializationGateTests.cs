@@ -22,7 +22,6 @@ public sealed class SdkInitializationGateTests
 {
     private const string NotInitialized = "SDK server is not initialized";
     private const string NotImplemented = "is not implemented (N016)";
-    private const string ShutdownNotImplemented = "shutdown handler is not implemented (N016)";
     private const string ServerInfoJson =
         "{\"serverInfo\":{\"name\":\"deepseek-harness-sdk-runtime\",\"version\":\"0.0.1\"}}";
 
@@ -68,6 +67,15 @@ public sealed class SdkInitializationGateTests
         return failure.Message;
     }
 
+    /// <summary>跑一个期望成功的请求。</summary>
+    /// <param name="pair">已握手的两端。</param>
+    /// <param name="method">方法名。</param>
+    /// <param name="parameters">参数。</param>
+    /// <returns>结果的 JSON 文本。</returns>
+    private static async Task<string> SuccessAsync(Pair pair, string method, JsonObject? parameters) =>
+        (await pair.B.RequestAsync(method, parameters))?.ToJsonString()
+        ?? throw new InvalidOperationException(method + " returned no result");
+
     [Fact]
     public async Task BeforeInitializationTheFiveGuardedMethodsAllFailWithTheUpstreamMessage()
     {
@@ -83,8 +91,8 @@ public sealed class SdkInitializationGateTests
         }
 
         // 同档正对照：分发链活着，而且 shutdown 是上游明确的例外（没有闸门）。
-        var shutdown = await FailureAsync(pair, "shutdown", new JsonObject());
-        Assert.Equal(ShutdownNotImplemented, shutdown);
+        var shutdown = await SuccessAsync(pair, "shutdown", new JsonObject());
+        Assert.Equal("{}", shutdown); // §613：shutdown 现在成功
         Assert.DoesNotContain(NotInitialized, shutdown);
 
         // 守卫不得写状态：五条被拒请求之后仍是一次都没完成过 handshake。
@@ -136,9 +144,8 @@ public sealed class SdkInitializationGateTests
         }))?.ToJsonString();
         Assert.Contains("messageId", delivered ?? "", StringComparison.Ordinal);
 
-        Assert.Equal(
-            ShutdownNotImplemented,
-            await FailureAsync(pair, "shutdown", new JsonObject()));
+        // ⚠️ 【§613】`shutdown` 现在**成功返回 `{}`**（幂等、退化实现）。
+        Assert.Equal("{}", await SuccessAsync(pair, "shutdown", new JsonObject()));
 
         pair.Close();
     }
@@ -157,7 +164,9 @@ public sealed class SdkInitializationGateTests
         {
             beforeMessages[method] = await FailureAsync(cold, method, parameters);
         }
-        beforeMessages["shutdown"] = await FailureAsync(cold, "shutdown", new JsonObject());
+        // ⚠️ 【§613】`shutdown` 没有闸门（上游 §393 例外）⇒ **未初始化档也成功**。
+        //    这正是它与另外几格方向不同的地方：它们被 not-initialized 挡下，而它不会。
+        beforeMessages["shutdown"] = await SuccessAsync(cold, "shutdown", new JsonObject());
         Assert.False(coldHandler.Initialized);
         cold.Close();
 
@@ -174,7 +183,8 @@ public sealed class SdkInitializationGateTests
             if (method == "session/prompt") continue;
             afterMessages[method] = await FailureAsync(warm, method, parameters);
         }
-        afterMessages["shutdown"] = await FailureAsync(warm, "shutdown", new JsonObject());
+        // ⚠️ 【§613】warm 档同样成功（幂等：同一个 handler 已经算过一次，返回同一结果）。
+        afterMessages["shutdown"] = await SuccessAsync(warm, "shutdown", new JsonObject());
         warm.Close();
 
         // 五格逐位：两档都是上游字面量，且方向必须相反。
@@ -192,9 +202,10 @@ public sealed class SdkInitializationGateTests
             Assert.NotEqual(beforeMessages[method], afterMessages[method]);
         }
 
-        // shutdown：两档逐位相等且都是同一条 fail-loud —— 上游没有给它闸门。
-        // 顺手给它补一道门就会让这里红（§198「只有这一遍才走的后果」）。
-        Assert.Equal(ShutdownNotImplemented, beforeMessages["shutdown"]);
+        // shutdown：两档逐位相等且**都成功**——上游没有给它闸门。
+        // 顺手给它补一道门就会让这里红（§198「只有这一遍才走的后果」）：
+        // 那时 cold 档会变成 `not initialized`，与 warm 档不再相等。
+        Assert.Equal("{}", beforeMessages["shutdown"]);
         Assert.Equal(beforeMessages["shutdown"], afterMessages["shutdown"]);
         Assert.DoesNotContain(NotInitialized, beforeMessages["shutdown"]);
         Assert.DoesNotContain(NotInitialized, afterMessages["shutdown"]);

@@ -49,7 +49,8 @@ public sealed class SdkPromptLiveAgentTests
         "session/prompt with inline images is not implemented: the image store returns no attachment reference (N016)";
     private const string NotInitialized = "SDK server is not initialized";
     private const string ShuttingDown = "SDK server is shutting down";
-    private const string ShutdownNotImplemented = "shutdown handler is not implemented (N016)";
+    /// <summary>§613 起 `shutdown` 成功返回空对象。</summary>
+    private const string ShutdownEmptyResult = "{}";
     private const string MissingSessionId = "session/prompt requires a string sessionId";
     private const string AlreadyOpen = "SDK session is already open or opening: s";
     private const string WaitNotImplemented = "session/wait handler is not implemented (N016)";
@@ -186,7 +187,7 @@ public sealed class SdkPromptLiveAgentTests
         var closingStore = new DetachingImageStore(closingSessions);
         Wire(closing, ColdHandler(closingSessions, closingStore));
         Assert.Equal(ServerInfoJson, await SuccessAsync(closing));
-        Assert.Equal(ShutdownNotImplemented, await FailureAsync(closing, "shutdown", new JsonObject()));
+        Assert.Equal(ShutdownEmptyResult, await SuccessAsync(closing, "shutdown", new JsonObject()));
         Assert.Equal(ShuttingDown, await FailureAsync(closing, "session/prompt", Prompt(InlineImage())));
         Assert.Empty(closingSessions.Calls);
         Assert.Empty(closingStore.Batches);

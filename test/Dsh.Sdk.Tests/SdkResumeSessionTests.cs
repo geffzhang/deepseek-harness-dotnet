@@ -43,7 +43,8 @@ public sealed class SdkResumeSessionTests
     private const string UnknownSession = "unknown SDK session: s";
     private const string NotInitialized = "SDK server is not initialized";
     private const string ShuttingDown = "SDK server is shutting down";
-    private const string ShutdownNotImplemented = "shutdown handler is not implemented (N016)";
+    /// <summary>§613 起 `shutdown` 成功返回空对象。</summary>
+    private const string ShutdownEmptyResult = "{}";
     private const string ServerInfoJson =
         "{\"serverInfo\":{\"name\":\"deepseek-harness-sdk-runtime\",\"version\":\"0.0.1\"}}";
 
@@ -174,9 +175,7 @@ public sealed class SdkResumeSessionTests
 
         // 「只有这一遍才走的后果」跨片保持：§398 的 shuttingDown 门仍在准入之前，
         // §400 的 wait 例外仍成立，且被门挡下的 resume 不会去查目录。
-        Assert.Equal(
-            ShutdownNotImplemented,
-            await FailureAsync(present, "shutdown", new JsonObject()));
+        Assert.Equal(ShutdownEmptyResult, await SuccessAsync(present, "shutdown", new JsonObject()));
         Assert.Equal(ShuttingDown, await FailureAsync(present, "session/resume", Resume()));
         // 累计 4：`present:resume` 1 次、`present:wait` 3 次（§612 成功档）。
         // 被门挡下的那次 `resume` **一次都没查目录**——这才是这条断言的用意。

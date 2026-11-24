@@ -55236,3 +55236,25 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
 - **⚠️ 夹具修正**：`Find` 在 §609 **不记** `Calls`（"`Has` 已记"），但那时没有调用方**直接**用它；
   `wait` 是第一个 ⇒ "查了一次"变成零次、判据全对不上。改为**两次都记**
   （`Calls` 观察的是"查了几次"，不是"用哪种方法查"）。
+
+## §613 `shutdown` 的退化实现（2026-11-23）
+
+判据 6（`SdkShutdownTests`；`Dsh.Sdk.Tests` 93 → 99）、变异 3（**2 判别 ＋ 1 记为空集**，3m19s）。
+
+- **先算了"这一层拥有什么"**：上游 `performShutdown` 六件事（等 pending creations／清 `sessions`／
+  排空 `disposers`／`drainDescendants`／逐个 `handle.dispose()`／释放 `llmFiber`），
+  **本仓 `SdkInitializeHandler` 一样都不拥有**——表在 `AgentRegistry`、无"正在创建"状态（§611）、
+  无 `disposers`、无子代理（§612／`N031`）、**句柄在注册方手里**。
+  唯一真实拥有的是"进入 shutting-down 状态"。
+- **落了**：进入状态 ＋ **幂等**（`_shutdownTask ??=`）＋ 返回 `{}`。
+- **两处边界**：①**代理没有被释放**——`AgentHandle` 的文档：*"句柄只交给创建它的那个消费者"*，
+  SDK 服务器不是创建者，所以"shutdown 之后代理仍活着"是**准确**的；
+  ②**失败聚合那一支不落**——本层没有可失败动作，注释写明将来要"逐项收集、按个数决定抛什么"，
+  **不是加一个 `try/catch` 了事**。
+- **⚠️ M1 记为空集：幂等在无副作用时不可判别**。`??=` 改 `=` 首轮 GREEN——
+  本仓 `PerformShutdown` **同步返回已完成任务、零副作用** ⇒ 没有第二次执行可区分。
+  **不是判据写得不好，是这个退化形态本身没有可观察差别**；将来有真拆卸动作才咬到。
+  **与 §605 M4 同类**（本片确实无法分辨），与 §582／§598 的"变异打歪"不同。
+- **⚠️ 两条判据改写过一次，为了不给 handler 开测试孔**：第一版想比 `handler.ShutdownTaskForTest`
+  （**为测试开孔**、把实现钉进判据）；改成 `ConcurrentShutdownsShareOneTransition`——
+  两个并发请求都拿 `{}`，**用外部可观察后果**（之后 `resume` 报 `shutting down`）证明状态置位。

@@ -32,7 +32,8 @@ public sealed class SdkShutdownGateTests
 {
     private const string ShuttingDown = "SDK server is shutting down";
     private const string NotInitialized = "SDK server is not initialized";
-    private const string ShutdownNotImplemented = "shutdown handler is not implemented (N016)";
+    /// <summary>§613 起 `shutdown` 成功返回空对象。</summary>
+    private const string ShutdownEmptyResult = "{}";
     private const string WaitNotImplemented = "session/wait handler is not implemented (N016)";
     private const string ResumeNotImplemented = "session/resume handler is not implemented (N016)";
     private const string ServerInfoJson =
@@ -121,9 +122,8 @@ public sealed class SdkShutdownGateTests
         }
 
         // shutdown 自己仍 fail-loud，不返回 `{}` 冒充完成（§393 的无闸门例外也在这一档）。
-        Assert.Equal(
-            ShutdownNotImplemented,
-            await FailureAsync(pair, "shutdown", new JsonObject()));
+        // ⚠️ 【§613】`shutdown` 现在**成功返回 `{}`**（幂等、退化实现）。
+        Assert.Equal("{}", await SuccessAsync(pair, "shutdown", new JsonObject()));
 
         var after = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (method, parameters, _) in Guarded())
@@ -154,9 +154,8 @@ public sealed class SdkShutdownGateTests
         Wire(pair, handler);
 
         // 未 initialize 也能调 shutdown（§393 例外），状态从此置位。
-        Assert.Equal(
-            ShutdownNotImplemented,
-            await FailureAsync(pair, "shutdown", new JsonObject()));
+        // ⚠️ 【§613】`shutdown` 现在**成功返回 `{}`**（幂等、退化实现）。
+        Assert.Equal("{}", await SuccessAsync(pair, "shutdown", new JsonObject()));
         Assert.False(handler.Initialized);
 
         // 两道门都在时，`!initialized` 必须**先**抛；把门收口进 RequireInitialized
@@ -176,9 +175,8 @@ public sealed class SdkShutdownGateTests
         var handler = new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader());
         Wire(pair, handler);
         Assert.Equal(ServerInfoJson, await SuccessAsync(pair));
-        Assert.Equal(
-            ShutdownNotImplemented,
-            await FailureAsync(pair, "shutdown", new JsonObject()));
+        // ⚠️ 【§613】`shutdown` 现在**成功返回 `{}`**（幂等、退化实现）。
+        Assert.Equal("{}", await SuccessAsync(pair, "shutdown", new JsonObject()));
 
         // 上游 `initialize` 没有 shuttingDown 门：再握手一次仍成功，
         // 而且**不能**把 _shuttingDown 顺手清掉。
@@ -205,9 +203,7 @@ public sealed class SdkShutdownGateTests
         var (first, _) = await ReadyAsync();
         var (second, _) = await ReadyAsync();
 
-        Assert.Equal(
-            ShutdownNotImplemented,
-            await FailureAsync(first, "shutdown", new JsonObject()));
+        Assert.Equal("{}", await SuccessAsync(first, "shutdown", new JsonObject()));
         Assert.Equal(ShuttingDown, await FailureAsync(first, "session/resume", Resume()));
 
         // 正对照：状态是 handler 自己的，不是进程级全局开关；

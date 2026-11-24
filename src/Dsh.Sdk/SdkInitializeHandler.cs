@@ -124,6 +124,16 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
 
     /// <summary>开会话的宿主接缝；<see langword="null"/> 表示这个部署没有接线。</summary>
     private readonly ISdkSessionOpener? _sessionOpener;
+
+    /// <summary>
+    /// 首次 <c>shutdown</c> 的结论；之后每次调用都返回同一个（上游 <c>shutdownTask ??=</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 缓存的是"任务"而不是"一个布尔"。</b> 上游 `shutdownTask ??= this.performShutdown()`
+    /// 让并发调用共享同一次拆卸；本仓这一层没有异步收尾，所以缓存的是一个已完成的任务——
+    /// **但它必须是同一个实例**：两次 shutdown 返回不同的结果对象，会让"幂等"变成"看起来幂等"。
+    /// </remarks>
+    private Task<JsonNode?>? _shutdownTask;
     private readonly ISdkRouteValidator _routeValidator;
     private readonly ISdkSessionDirectory _sessions;
     private readonly ISdkWorkingDirectoryReader _directories;
@@ -542,8 +552,44 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     /// </remarks>
     public Task<JsonNode?> ShutdownAsync()
     {
+        // ⚠️ **幂等：第一次算，之后返回同一个任务实例**（上游 `shutdownTask ??= performShutdown()`）。
+        //    重算会让"两次 shutdown"各自走一遍状态迁移——那在真做拆卸时会变成两次释放。
+        return _shutdownTask ??= PerformShutdown();
+    }
+
+    /// <summary>
+    /// 一次拆卸（上游 <c>performShutdown</c> 的**本仓可落半边**）。
+    /// </summary>
+    /// <returns>空对象（上游 `Record<string, never>`）。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 这是退化实现，不是"释放代理"已经实现。</b> 上游那一段做六件事：
+    /// 等 pending creations → 清 <c>sessions</c> 表 → 排空 <c>disposers</c> →
+    /// <c>drainDescendants</c> → 逐个 <c>handle.dispose()</c> → 释放 <c>llmFiber</c>。
+    /// </para>
+    /// <para>
+    /// <b>本仓这一层一样都不拥有</b>：会话表在 <see cref="Dsh.AgentLoop.AgentRegistry"/>（归它所有）；
+    /// 没有"正在创建"状态（§611）；没有 <c>disposers</c> 概念；没有子代理运行时（§612／`N031`）；
+    /// **代理句柄也不在这里**——<c>AgentHandle</c> 的文档写得很清楚：
+    /// *"句柄只交给创建它的那个消费者"*，而 SDK 服务器不是创建者。
+    /// </para>
+    /// <para>
+    /// <b>所以本仓能落的是上游语义里真正属于这一层的部分：进入 shutting-down 状态、
+    /// 幂等、返回空对象。</b> 客户端看到的行为是准确的——"这个服务器不再接受新工作了"；
+    /// **代理仍然活着**这一点也准确——本层从来没拥有过它们。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 失败聚合那一支不落。</b> 上游收集六处的失败，1 个抛它本身、多个抛 `AggregateError`。
+    /// 本仓这一层没有可失败的动作 ⇒ **没有失败要聚合**。将来接上真正的拆卸时，
+    /// 这里要变成"逐项收集、按个数决定抛什么"，而不是加一个 `try/catch` 了事。
+    /// </para>
+    /// </remarks>
+    private Task<JsonNode?> PerformShutdown()
+    {
+        // ⚠️ 先置位再返回：`resume`／`prompt`／working-directory 的门读的就是它。
         _shuttingDown = true;
-        throw new NotSupportedException("shutdown handler is not implemented (N016)");
+
+        return Task.FromResult<JsonNode?>(new JsonObject());
     }
 }
 

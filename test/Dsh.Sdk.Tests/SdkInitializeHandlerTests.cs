@@ -179,7 +179,7 @@ public sealed class SdkInitializeHandlerTests
             //    它在**未初始化**档仍被闸门挡住，那一档由 `SdkInitializationGateTests` 判。
             ("session/working-directory/get", new JsonObject { ["sessionId"] = "s" }),
             ("session/working-directory/set", new JsonObject { ["sessionId"] = "s", ["path"] = "/tmp" }),
-            ("shutdown", new JsonObject()),
+            // ⚠️ 【§613】`shutdown` 已从这张清单移出：它现在**成功返回 `{}`**（幂等、退化实现）。
         ];
 
         foreach (var (method, parameters) in pending)

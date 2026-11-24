@@ -160,9 +160,9 @@ public sealed class SdkResumeSessionWiringTests
             new NoopWorkingDirectoryReader(),
             sessionOpener: opener));
 
-        // `shutdown` 自己仍 fail-loud，但它已经置了 `_shuttingDown`。
-        await Assert.ThrowsAsync<JsonRpcResponseError>(
-            () => pair.B.RequestAsync("shutdown", new JsonObject()));
+        // ⚠️ 【§613】`shutdown` 现在成功返回 `{}`，但它已经置了 `_shuttingDown`——
+        //    下面那条 `resume` 被门挡下才是这条判据真正要的后果。
+        Assert.Equal("{}", (await pair.B.RequestAsync("shutdown", new JsonObject()))?.ToJsonString());
 
         await Assert.ThrowsAsync<JsonRpcResponseError>(
             () => pair.B.RequestAsync("session/resume", Resume("r")));

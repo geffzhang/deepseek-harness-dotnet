@@ -53,7 +53,8 @@ public sealed class SdkWaitSessionTests
     private const string WaitEmptyResult = "{}";
     private const string NotInitialized = "SDK server is not initialized";
     private const string ShuttingDown = "SDK server is shutting down";
-    private const string ShutdownNotImplemented = "shutdown handler is not implemented (N016)";
+    /// <summary>§613 起 `shutdown` 成功返回空对象。</summary>
+    private const string ShutdownEmptyResult = "{}";
     private const string ServerInfoJson =
         "{\"serverInfo\":{\"name\":\"deepseek-harness-sdk-runtime\",\"version\":\"0.0.1\"}}";
 
@@ -159,15 +160,11 @@ public sealed class SdkWaitSessionTests
     {
         // §398 的例外：wait 没有 shuttingDown 门；本片新增的准入也不能被它抢先。
         var (absent, _) = await ReadyAsync(present: false);
-        Assert.Equal(
-            ShutdownNotImplemented,
-            await FailureAsync(absent, "shutdown", new JsonObject()));
+        Assert.Equal(ShutdownEmptyResult, await SuccessAsync(absent, "shutdown", new JsonObject()));
         Assert.Equal(UnknownSession, await FailureAsync(absent, "session/wait", Wait()));
 
         var (present, _) = await ReadyAsync(present: true);
-        Assert.Equal(
-            ShutdownNotImplemented,
-            await FailureAsync(present, "shutdown", new JsonObject()));
+        Assert.Equal(ShutdownEmptyResult, await SuccessAsync(present, "shutdown", new JsonObject()));
         // ⚠️ 【§612】`wait` 仍然**没有** shuttingDown 门：shutdown 之后照旧能等到空结果。
         //    这正是 §398 那个例外的后果——给它补一道门会让这条红。
         Assert.Equal(WaitEmptyResult, await SuccessAsync(present, "session/wait", Wait()));
