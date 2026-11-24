@@ -55388,3 +55388,27 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
   这也是 `seed`/`inherited` 分两个数报的理由——只报一个，"补了几条"与"继承了几条"永远分不开。
 - **边界写进输入**：`--program` 带不了额外参数 ⇒ `fork` 先看 `--boundary`、再看输入里的
   `boundary` 字段（与 §616 块大小写进 payload 同手法）。**只认 JSON 对象形态，不猜。**
+
+## §620 `llm-replay` 的展开半步：首次与上游**对拍**（2026-11-23）
+
+判据 10（`Dsh.Ai.Tests` 242 → 252）、变异 3 **全判别**（35.9s）、**对拍 5/5 一致**。
+
+- **先缩范围：1209 行里本片只做「展开」**。逐块看下来，`installLlmReplay`（~100 行 cordis 插件装配）
+  **不该搬**——那是宿主接线，搬过来只会得到一个"没有宿主的插件"；
+  `parseSessionLog`／`resolveScriptedEntry`／`loadReplayScript` 本片没做。
+  **先做展开，因为它是其余全部的地基**——没有它，会话里存的流永远还原不成 chunk。
+- **实现 `Dsh.Ai/AssistantStreamExpansion.cs`**，四条规则：chunk 原样带 `time`／紧凑记录从 `time0`
+  **逐个累加 `dt`**／三种形状各自还原／`tool-call` 的 `name` **可选，不伪造空串**。
+- **⚠️ 两条最容易错、且错了不报错的地方**：①**时间戳必须累加**——漏掉不抛异常，
+  只让时间轴塌成一个点，"首字节延迟"类判据**静默失效**（判据钉 `100→110→130`）／
+  ②**时间是每条记录自己的**——做成跨记录累加会让第二段整体偏移（判据钉 `[100,110,500,510]`）。
+- **顺带发现两条内部访问挡住了语料**：`StreamReader.ReadRecords` 与 `StreamJson.EncodeChunk` 都是
+  `internal`。**没开 `InternalsVisibleTo`**（会把实现细节漏给验收工具），而是加公开的
+  `Dsh.Session.Json/AssistantStreamBridge.cs`（`Expand` ＋ `EncodeChunk`）——`Session.Json`
+  本来就是"事件 ↔ JSON"那座桥，回放要的恰好是跨两者的事；键集细节继续留内部。
+- **🎯 首次与上游对拍**：`crosscheck_stream_expansion.py` 让上游 `expandAssistantStream` 与本仓
+  `Dsh.Corpus stream-expand` 各跑一次逐字段比，**5/5 一致**。
+  **意义超出本片**：§618 之前上游跑不起来，移植只能"照注释抄+自写判据"；现在多了**对拍**这道关。
+  **⚠️ 坑**：上游包名 `@deepseek-ai/dsh-llm` 在根 `node_modules` 解析不到
+  （`ERR_MODULE_NOT_FOUND`），要直接 import 构建产物
+  `./packages/llm/llm/lib/types/assistant-stream.js`——**包名解析在 workspace 链接缺失时不可靠。**

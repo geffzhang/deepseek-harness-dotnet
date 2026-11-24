@@ -5,6 +5,7 @@ using System.Text;
 using Dsh.Session;
 using Dsh.Session.Format;
 using Dsh.Session.Json;
+using Dsh.Ai;
 using Dsh.Cli;
 using Dsh.Infra;
 
@@ -46,6 +47,9 @@ public static class Program
     /// <summary>已知模式：在给定边界上分叉，输出子会话种子。</summary>
     public const string ForkMode = "fork";
 
+    /// <summary>已知模式：把紧凑流记录展开成带时间戳的 chunk 序列（回放用）。</summary>
+    public const string StreamExpandMode = "stream-expand";
+
     /// <summary>进程入口。</summary>
     /// <param name="args">第一个参数是模式名。</param>
     /// <returns>0 表示程序跑完了（判定看 stdout）；2 表示用法错。</returns>
@@ -54,12 +58,13 @@ public static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine(
-                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}");
+                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}");
             return 2;
         }
 
         var mode = args[0];
-        if (mode is not (SessionEventMode or BomMode or TailMode or RoundTripMode or ForkMode))
+        if (mode is not (SessionEventMode or BomMode or TailMode or RoundTripMode or ForkMode
+            or StreamExpandMode))
         {
             Console.Error.WriteLine($"unknown mode: {mode}");
             return 2;
@@ -76,6 +81,7 @@ public static class Program
             TailMode => ScanTornTail(),
             RoundTripMode => RoundTripEvents(),
             ForkMode => ForkAtBoundary(args),
+            StreamExpandMode => ExpandStream(),
             _ => RunSessionEvents(),
         };
 
@@ -636,6 +642,88 @@ public static class Program
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// 把一份紧凑流记录（JSON）展开成带时间戳的 chunk 序列，输出 JSON 数组。
+    /// </summary>
+    /// <returns>展开结果；输入不合法时是一条 <c>error</c> 行。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>输出用 JSON 而不是逐行文本</b>，因为它的用途是**与上游对拍**：
+    /// 上游 `expandAssistantStream` 返回的就是对象数组，两边直接比结构，
+    /// 不必为"怎么把这个形状打印成行"再造一层约定。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 输入形态与其它模式一致</b>：裸 JSON 或 JSON 字符串（§615 的工具约定）都接受。
+    /// 但这里**不用** <see cref="UnwrapBytes"/>——它的 `{chunk,text}` 形态是给 BOM 语料的，
+    /// 流记录对象里也有 `chunk` 字段，套用会误判。所以单独判形态。
+    /// </para>
+    /// </remarks>
+    private static string ExpandStream()
+    {
+        using var stdin = Console.OpenStandardInput();
+        using var raw = new MemoryStream();
+        stdin.CopyTo(raw);
+        var bytes = raw.ToArray();
+
+        SessionJsonValue parsed;
+        try
+        {
+            var text = Encoding.UTF8.GetString(bytes).Trim();
+            if (text.Length == 0)
+            {
+                return "[]";
+            }
+
+            parsed = SessionJsonText.Parse(text);
+        }
+        catch (SessionFormatException error)
+        {
+            return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+        }
+
+        // 工具约定下 payload 会被包成 JSON 字符串，这里也一样要解包。
+        if (parsed is SessionJsonString literal)
+        {
+            try
+            {
+                parsed = SessionJsonText.Parse(literal.Value);
+            }
+            catch (SessionFormatException error)
+            {
+                return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+            }
+        }
+
+        if (parsed is not SessionJsonObject @object
+            || @object.Get("stream") is not SessionJsonValue streamValue
+            || streamValue is null)
+        {
+            return "{\"error\":\"input must be an object with a stream member\"}";
+        }
+
+        IReadOnlyList<Dsh.Ai.TimedChunk> expanded;
+        try
+        {
+            expanded = AssistantStreamBridge.Expand(streamValue, "stream");
+        }
+        catch (Exception error) when (error is SessionFormatException
+            or ArgumentException
+            or InvalidOperationException)
+        {
+            return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+        }
+
+        var items = new List<SessionJsonValue>(expanded.Count);
+        foreach (var timed in expanded)
+        {
+            items.Add(SessionJson.Object(
+                ("time", SessionJsonNumber.Of(timed.Time)),
+                ("chunk", AssistantStreamBridge.EncodeChunk(timed.Chunk))));
+        }
+
+        return SessionJsonText.Render(new SessionJsonArray(items));
     }
 
     /// <summary>读 stdin 并跑会话事件校验。</summary>

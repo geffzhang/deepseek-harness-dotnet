@@ -6883,3 +6883,76 @@ Debug 构建 0 错误；护栏 34/0/0；`Dsh.Acp.Tests` 72 → 82（+10）；零
 
 `corpus/` 8 → **10 条**，`verify` 对两条 fork 语料都 **OK**（123 vs 126 字节，内容确实不同）；
 护栏 34/0/0。
+
+## §620 `llm-replay` 的展开半步：首次与上游**对拍**（2026-11-23）
+
+判据 10 条（`Dsh.Ai.Tests` 242 → **252**）、变异 3 条**全判别**（35.9 秒）、
+**对拍 5/5 一致**。
+
+### 先缩了范围：1209 行里本片只做**展开**
+
+上游 `packages/test-support/llm-replay/src/index.ts` 1209 行，导出面很宽。逐块看下来：
+
+| 块 | 行数 | 本片 |
+|---|---|---|
+| `expandAssistantStream`（在 `dsh-llm` 里） | ~30 | ✅ **本片做了** |
+| `deriveReplayScript`（会话 → 调用脚本） | ~50 | ✅ 依赖上一项，可做 |
+| `parseSessionLog`／`simplifyHeader`／fixture 比较 | ~200 | 本片没做 |
+| `resolveScriptedEntry`（`{{fromRequest:}}` 模板） | ~150 | 本片没做 |
+| `loadReplayScript`／`loadSessionScripts` | ~250 | 本片没做 |
+| `installLlmReplay`（cordis 插件装配） | ~100 | **不该做**（那是宿主装配，不是数据变换） |
+
+**判断依据**：语料是「stdin 进、stdout 出」的纯数据变换。
+`installLlmReplay` 那一段是**插件系统接线**，把它搬过来只会得到一个"没有宿主的插件"。
+**先做展开，是因为它是其余全部的地基**——没有它，会话里存的流永远还原不成 chunk。
+
+### 实现：`Dsh.Ai/AssistantStreamExpansion.cs`
+
+上游那 30 行的规则逐条对应：
+
+1. `chunk` 记录原样带自己的 `time`；
+2. 紧凑记录从 `time0` 起，**逐个累加 `dt`**；
+3. 三种紧凑形状各自还原成 `text-delta` / `reasoning-delta` / `tool-call-delta`；
+4. `tool-call` 的 `name` 是**可选**，键缺席时不伪造空串。
+
+### ⚠️ 两条最容易错、且**错了不报错**的地方
+
+**① 时间戳必须累加。** 漏掉 `time += dt[i-1]` 不会抛任何异常，只会让整段时间轴塌成一个点。
+"首字节延迟"这类判据会**静默失效**。判据 `TextRunAccumulatesIntervals` 钉的正是
+`100 → 110 → 130`。
+
+**② 时间是每条记录自己的，不是跨记录累加。** 第二条记录的 `time0` 是绝对时刻。
+做成全局累加会让第二段流整体偏移——`EachRunRestartsItsOwnClock` 钉
+`[100, 110, 500, 510]`。
+
+### 顺带发现：两条内部访问挡住了语料
+
+`StreamReader.ReadRecords` 与 `StreamJson.EncodeChunk` 都是 `internal`，
+`Dsh.Corpus` 访问不到。
+
+**没有开 `InternalsVisibleTo`**（那会把实现细节漏给验收工具），而是加了一层公开的
+`Dsh.Session.Json/AssistantStreamBridge.cs`：`Expand(json, subject)` 与 `EncodeChunk(chunk)`。
+
+理由：`Session.Json` 本来就是"事件 ↔ JSON"那座桥。回放需要的恰好是一件**跨两者**的事
+（把存的流记录直接展开成 chunk），让它公开是这座桥该有的能力；而 `ReadRecords` 的
+键集细节继续留在内部。
+
+### 🎯 首次与上游**对拍**
+
+`porting/scripts/crosscheck_stream_expansion.py`：同一份输入，上游
+`expandAssistantStream` 与本仓 `Dsh.Corpus stream-expand` 各跑一次，**逐字段比**。
+
+**5/5 全部一致**（text-run／reasoning-run／tool-call 带名／不带名／mixed）。
+
+**这一步的意义超出本片**：§618 之前上游跑不起来，所有移植都只能"照注释抄 + 自己写判据"。
+现在有了**可执行的参照实现**，判据之外还多了一道**对拍**。这是第一次做到。
+
+**⚠️ 对拍脚本踩的坑**：上游 `@deepseek-ai/dsh-llm` 在根 `node_modules` 里解析不到
+（`ERR_MODULE_NOT_FOUND`），要直接 import 构建产物
+`./packages/llm/llm/lib/types/assistant-stream.js`。**包名解析在有 workspace 链接缺失时不可靠，
+相对路径才是对的。**
+
+### 验收读数
+
+`Dsh.Ai.Tests` 242 → **252**（+10）；变异 3 条全判别（35.9s）且源码无残留；
+对拍 **5/5**；护栏 34/0/0。
