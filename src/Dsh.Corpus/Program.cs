@@ -50,6 +50,9 @@ public static class Program
     /// <summary>已知模式：把紧凑流记录展开成带时间戳的 chunk 序列（回放用）。</summary>
     public const string StreamExpandMode = "stream-expand";
 
+    /// <summary>已知模式：从一份会话反推回放脚本（上游 <c>deriveReplayScript</c>）。</summary>
+    public const string DeriveMode = "derive";
+
     /// <summary>进程入口。</summary>
     /// <param name="args">第一个参数是模式名。</param>
     /// <returns>0 表示程序跑完了（判定看 stdout）；2 表示用法错。</returns>
@@ -58,13 +61,13 @@ public static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine(
-                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}");
+                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}, {DeriveMode}");
             return 2;
         }
 
         var mode = args[0];
         if (mode is not (SessionEventMode or BomMode or TailMode or RoundTripMode or ForkMode
-            or StreamExpandMode))
+            or StreamExpandMode or DeriveMode))
         {
             Console.Error.WriteLine($"unknown mode: {mode}");
             return 2;
@@ -82,6 +85,7 @@ public static class Program
             RoundTripMode => RoundTripEvents(),
             ForkMode => ForkAtBoundary(args),
             StreamExpandMode => ExpandStream(),
+            DeriveMode => DeriveScript(),
             _ => RunSessionEvents(),
         };
 
@@ -724,6 +728,81 @@ public static class Program
         }
 
         return SessionJsonText.Render(new SessionJsonArray(items));
+    }
+
+    /// <summary>
+    /// 从一份会话 JSONL 反推回放脚本，输出每条调用的 chunk 数组（JSON）。
+    /// </summary>
+    /// <returns>脚本；推导不出来时是一条 <c>error</c> 行。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>输出形状与上游 <c>deriveReplayScript</c> 一致</b>（数组的数组），
+    /// 因为它主要用途是**与上游对拍**——两边比结构比"打印成什么样"可靠。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 头行跳过</b>：它不是事件。事件按出现顺序解码，**不排序**——
+    /// 顺序本身就是数据（重试场景里同一 turn/step 会出现多次）。
+    /// </para>
+    /// </remarks>
+    private static string DeriveScript()
+    {
+        using var stdin = Console.OpenStandardInput();
+        using var raw = new MemoryStream();
+        stdin.CopyTo(raw);
+        var (bytes, _) = UnwrapBytes(raw.ToArray());
+
+        var events = new List<SessionEvent>();
+        var index = 0;
+        foreach (var line in Encoding.UTF8.GetString(bytes).Split('\n'))
+        {
+            index += 1;
+            var text = line.EndsWith('\r') ? line[..^1] : line;
+            if (text.Length == 0 || index == 1)
+            {
+                continue;
+            }
+
+            try
+            {
+                var row = SessionFormatEvent.Snapshot(SessionJsonText.Parse(text), $"line {index}");
+                events.Add(SessionEventReader.Decode(row, CorpusSession));
+            }
+            catch (Exception error) when (error is SessionFormatException
+                or ArgumentException
+                or InvalidOperationException)
+            {
+                return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+            }
+        }
+
+        IReadOnlyList<ReplayScriptDerivation.ReplayEntry> script;
+        try
+        {
+            script = ReplayScriptDerivation.Derive(events);
+        }
+        catch (InvalidOperationException error)
+        {
+            return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+        }
+
+        var entries = new List<SessionJsonValue>(script.Count);
+        foreach (var entry in script)
+        {
+            // ⚠️ 上游 `ReplayEntry.chunks` 是**裸 chunk 数组**，不带 `time`。
+            //    时间戳只在"重放时按节奏发"那一步用，而脚本本身存的是内容。
+            //    `stream-expand` 那个模式才输出 `{time, chunk}`——两者用途不同，别混。
+            var items = new List<SessionJsonValue>(entry.Chunks.Count);
+            foreach (var timed in entry.Chunks)
+            {
+                items.Add(AssistantStreamBridge.EncodeChunk(timed.Chunk));
+            }
+
+            entries.Add(SessionJson.Object(
+                ("kind", new SessionJsonString(entry.Kind)),
+                ("chunks", new SessionJsonArray(items))));
+        }
+
+        return SessionJsonText.Render(new SessionJsonArray(entries));
     }
 
     /// <summary>读 stdin 并跑会话事件校验。</summary>

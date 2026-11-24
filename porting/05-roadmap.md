@@ -55412,3 +55412,23 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
   **⚠️ 坑**：上游包名 `@deepseek-ai/dsh-llm` 在根 `node_modules` 解析不到
   （`ERR_MODULE_NOT_FOUND`），要直接 import 构建产物
   `./packages/llm/llm/lib/types/assistant-stream.js`——**包名解析在 workspace 链接缺失时不可靠。**
+
+## §621 `deriveReplayScript`：会话 → 回放脚本（2026-11-23）
+
+判据 9（`Dsh.Session.Json.Tests` 199 → 208）、变异 3 **全判别**（49s）、**对拍 4/4**。
+
+- **落点是查出来的**：第一版写进 `Dsh.Ai` **编译当场失败**——依赖方向是 `Session → Ai`，
+  而推导要读 `AssistantMessageEvent`／`AssistantAttemptEvent`。搬到 `Dsh.Session.Json`
+  （它引 `Session`、`Session` 又引 `Ai` ⇒ 看得到全部），且"从会话数据反推脚本"本就是这桥的职责。
+- **三条规则里两条容易被「优化」掉**：①**没有 `finish` 的流必须拒绝**（那表示当时流是抛出去的，
+  重放会得到永不结束的流；上游要求手工补 override sidecar，**不能让推导悄悄少一条**）／
+  ②**同一 turn/step 的多次尝试各占一条**（按 turn/step 去重会让**重试场景少一条**，
+  而那正是重试测试要的那一条）／③**空流不是「内容为空的调用」**（塞进去会让后续每条错位一格）。
+- **⚠️ `ReplayEntry.kind` 不是冗余**：第一版返回裸数组的数组，对拍时上游是
+  `[{kind:'chunks', chunks:[...]}]`——**内容全对、结构对不上**。`kind` 是**判别字段**，
+  留着以后加别的条目种类（抛异常／挂住）的位置；只返回裸数组会让那个扩展点消失。
+- **⚠️ 两个模式输出形状故意不同**：`stream-expand` 的 chunks 是 `{time, chunk}`；
+  **`derive` 的是裸 chunk**（上游如此：时间戳只在"按节奏发"那一步用，脚本存的是内容）。
+- **⚠️ 造可读输入的三条格式要求**（`assistant/message` 特有）：必须带 `surfaceOp`（表面事件缺标记被
+  `RequireSurface` 拒）／消息必须有 `role`／紧凑流的 `dt` 长度**恒为成员数减一**
+  （配错被 §620 形状校验当场拒——**它在判据夹具里又抓了我一次**）。

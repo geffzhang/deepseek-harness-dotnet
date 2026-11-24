@@ -6956,3 +6956,63 @@ Debug 构建 0 错误；护栏 34/0/0；`Dsh.Acp.Tests` 72 → 82（+10）；零
 
 `Dsh.Ai.Tests` 242 → **252**（+10）；变异 3 条全判别（35.9s）且源码无残留；
 对拍 **5/5**；护栏 34/0/0。
+
+## §621 `deriveReplayScript`：会话 → 回放脚本（2026-11-23）
+
+判据 9 条（`Dsh.Session.Json.Tests` 199 → **208**）、变异 3 条**全判别**（49 秒）、
+**对拍 4/4 一致**（含重试场景）。
+
+### 落点是查出来的，不是选的
+
+第一版把 `ReplayScriptDerivation` 写进了 `Dsh.Ai`——**编译当场失败**：
+依赖方向是 `Session → Ai`，而推导要读 `AssistantMessageEvent`／`AssistantAttemptEvent`。
+
+搬到 `Dsh.Session.Json`：它引用 `Session`，而 `Session` 又引用 `Ai` ⇒ **能看到全部**。
+而且"从会话数据反推脚本"本来就是这个桥该干的事。
+
+### 三条规则里两条容易被"优化"掉
+
+**① 没有 `finish` 的流必须拒绝。** 那意味着当时那条流**是抛出去的**——
+重放它会得到一条永不结束的流，调用方会挂在那里。上游的措辞是"需要显式的
+override sidecar"：**必须有人手工补一份脚本，不能让推导悄悄少一条。**
+
+**② 同一 turn/step 上的多次尝试必须各占一条。** 循环重试时同一位置会出现多次尝试。
+按 turn/step 去重会让"重试"这个场景**少一条**——而那正是重试测试要的那一条。
+
+**③ 空流不是"一次内容为空的调用"。** 把它塞进脚本会让后面每条都喂给错误的调用
+（整体错位一格）。
+
+### ⚠️ `ReplayEntry.kind` 不是冗余，是我漏掉后又补回来的
+
+第一版 `Derive` 返回 `IReadOnlyList<IReadOnlyList<TimedChunk>>`——**裸数组的数组**。
+对拍时上游返回的是 `[{ kind: 'chunks', chunks: [...] }]`，**内容全对、结构对不上**。
+
+`kind` 是**判别字段**：它留着以后加别的条目种类（"抛异常"、"挂住"）的位置。
+只返回裸 chunk 数组会让那个扩展点消失。
+
+补上 `ReplayEntry(Kind, Chunks)` 之后 **4/4 一致**。
+
+### ⚠️ 两个模式的输出形状**故意不同**
+
+| 模式 | `chunks` 里是什么 |
+|---|---|
+| `stream-expand` | `{time, chunk}` |
+| `derive` | **裸 chunk** |
+
+上游 `ReplayEntry.chunks` 是裸的：**时间戳只在"重放时按节奏发"那一步用，
+脚本本身存的是内容**。第一版给 `derive` 也套了 `{time, chunk}`，对拍立刻显示差异。
+
+### ⚠️ 造可读输入又踩了三条格式要求
+
+与 §617 同族，但这次是 `assistant/message` 特有的：
+
+1. **必须带 `surfaceOp`**（`assistant/message` 是表面事件，缺标记会被 `RequireSurface` 拒）；
+2. 消息**必须有 `role`**（格式层校验信封）；
+3. 紧凑流的 `dt` 长度**恒为成员数减一**（配错会被 §620 的形状校验当场拒——
+   这次它又抓了我一次，在**判据的夹具**里）。
+
+### 验收读数
+
+`Dsh.Session.Json.Tests` 199 → **208**（+9）；变异 3 条全判别（49s）且源码无残留；
+对拍 **4/4**（single-message／two-messages／**retry-same-turn-step**／no-stream-events）；
+护栏 34/0/0。
