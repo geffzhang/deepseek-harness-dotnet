@@ -55147,3 +55147,27 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
   **它只跑 exe、不知道源码能否编译**。§604 已发生过一次（单工程），这次是整个仓库。
   **修法不是"记得修 using"，而是让脚本不可能假绿**：新增 `require_buildable()`，
   **构建不过就退出、不产出任何数字**。**宁可没有报告，也不要一份让人以为「都好了」的报告。**
+
+## §609 `session/prompt` 的投递（2026-11-23）
+
+判据 8（新类 `SdkPromptDeliveryTests`；`Dsh.Sdk.Tests` 65 → 73）、变异 5（**4 判别 ＋ 1 记为空集**）。
+
+- **先纠正上一轮两处误判**：①**`session/working-directory/get` 早已完整**（wire 形状／
+  服务缺失 fail-loud／不缓存／形状差记 `N026`）——**我看 `throw NotSupportedException`
+  就判成缺口，没读清那个 throw 只在 `cwd is null` 分支**；②"六个"应为**五个**。
+  逐格核实：`initialize` ✅／`get` ✅／`prompt` **本片补齐**／`resume`（`ResumeAsync` 已有）／
+  `wait`（**子代理等待不存在**）／`set`（`WorkingDirectoryService` **没有 `Set`**）／
+  `shutdown`（依赖 wait 那半）。**与 §606「没查就说另一个量级」同一类错。**
+- **落了**：`contentBlocks` → `ContentBlock` → `UserMessage` → `agent.Followup` → `{messageId}`。
+  扩 `ISdkSessionDirectory.Find`（`Has` 只答"在不在"，投消息要"是哪一个"）。
+- **⚠️ 诚实边界**：**图片路径仍走不通**——`SaveImagesAsync` 只返回 `Task`、**拿不到引用**，
+  而上游要把引用写回内容块。所以带内联图片的 prompt 明确失败，不造"不含图片的消息"冒充成功。
+  `file` 块同理但**理由分开写**（"类型不支持"会让人以为换个类型就行）。
+- **⚠️ M3 记为空集**：想让"拿不到代理时静默跳过"变异咬到，但判据用的 id 是 `absentIds`，
+  **`Has` 先返回 false 就抛了**；本仓 `Has`/`Find` 同表，`Has` 真则 `Find` 几乎必然非空 ⇒
+  那条 `?? throw` 是防御性的、打不到。
+- **⚠️ 夹具语义调了三轮才对**：①`Has` 委托 `Find` ⇒ **没装代理的判据全崩（30 条）**；
+  ②`Find` 自动造代理 ⇒ **任何 id 都算在场，"未知会话被拒"全打穿（8 条）**；
+  ③最终 `Has` 只看 `Present`、`Find` 要 `Present` **且** 有代理。
+  **根因是把它们当成一件事**——上游是同一 `Map` 的两个方法，本替身拆开正是要表达
+  **"在场但代理已被摘掉"**这个真实形态（`SdkPromptLiveAgentTests` 的 detach 档靠它）。

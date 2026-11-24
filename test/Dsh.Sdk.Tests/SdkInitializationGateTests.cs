@@ -119,13 +119,27 @@ public sealed class SdkInitializationGateTests
         Assert.Null(handler.Route.ReasoningEffort);
         Assert.Null(handler.Route.MaxTokens);
 
-        // 闸门放行后照旧逐格 fail-loud，绝不静默成功（六格业务实现仍是 N016 的 gap）。
+        // 闸门放行后照旧逐格 fail-loud，绝不静默成功（剩下四格业务实现仍是 N016 的 gap）。
+        //
+        // ⚠️ 【§609】`session/prompt` 跳过这一档：它的纯文本路径在闸门放行后**会真的投递**
+        //    （不再是 fail-loud）。它在**未初始化**档仍被闸门挡住，那一档由上面的
+        //    `Guarded()` 循环照旧判定；它的投递行为由 `SdkPromptDeliveryTests` 判。
         foreach (var (method, parameters, expectedAfter) in Guarded())
         {
+            if (method == "session/prompt") continue;
+
             var message = await FailureAsync(pair, method, parameters);
             Assert.Equal(expectedAfter, message);
             Assert.DoesNotContain(NotInitialized, message);
         }
+
+        // 正对照：同一条 prompt 在闸门放行后确实拿到结果，而不是被上面那条 `continue` 掩盖。
+        var delivered = (await pair.B.RequestAsync("session/prompt", new JsonObject
+        {
+            ["sessionId"] = "s",
+            ["contentBlocks"] = new JsonArray(),
+        }))?.ToJsonString();
+        Assert.Contains("messageId", delivered ?? "", StringComparison.Ordinal);
 
         Assert.Equal(
             ShutdownNotImplemented,
@@ -162,6 +176,7 @@ public sealed class SdkInitializationGateTests
         Assert.True(warmHandler.Initialized);
         foreach (var (method, parameters, _) in Guarded())
         {
+            if (method == "session/prompt") continue;
             afterMessages[method] = await FailureAsync(warm, method, parameters);
         }
         afterMessages["shutdown"] = await FailureAsync(warm, "shutdown", new JsonObject());
@@ -169,12 +184,21 @@ public sealed class SdkInitializationGateTests
 
         // 五格逐位：两档都是上游字面量，且方向必须相反。
         // 「闸门恒放行」会让两档相等 ⇒ 这条 NotEqual 红，不是装饰。
+        //
+        // ⚠️ 【§609】`session/prompt` 跳过这张表：它在 warm 档**成功投递**，
+        //    两档方向仍然相反（cold 抛 `not initialized`、warm 返回 messageId），
+        //    但那一档不能用 `FailureAsync` 观察。这里显式记下它不在本判据的射程内。
         foreach (var (method, _, expectedAfter) in Guarded())
         {
+            if (method == "session/prompt") continue;
+
             Assert.Equal(NotInitialized, beforeMessages[method]);
             Assert.Equal(expectedAfter, afterMessages[method]);
             Assert.NotEqual(beforeMessages[method], afterMessages[method]);
         }
+
+        // 正对照：prompt 的两档方向也是相反的，只是 warm 档不是"错误文案"。
+        Assert.Equal(NotInitialized, beforeMessages["session/prompt"]);
 
         // shutdown：两档逐位相等且都是同一条 fail-loud —— 上游没有给它闸门。
         // 顺手给它补一道门就会让这里红（§198「只有这一遍才走的后果」）。

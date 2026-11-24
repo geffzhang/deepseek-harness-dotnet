@@ -1,5 +1,9 @@
 using System.Text;
+using Dsh.AgentLoop;
+using Dsh.Ai;
+using Dsh.Cordis;
 using Dsh.Sdk.Protocol;
+using Dsh.Session;
 
 namespace Dsh.Sdk.Tests;
 
@@ -95,11 +99,95 @@ internal sealed class SdkSessionDirectoryStub(params string[] absentIds) : ISdkS
     /// <summary>每次查过的 sessionId，按调用顺序。</summary>
     public List<string> Calls { get; } = [];
 
+    /// <remarks>
+    /// <b>⚠️ 它只看 `Present`，不调 <see cref="Find"/>。</b> 两者回答不同的问题：
+    /// <c>Has</c> 是"这条 id 归不归本服务"（在场判断），<c>Find</c> 是"它的代理在哪"。
+    /// 我一度让 `Has` 委托 `Find` 以"保证两条路一致"——后果是**没装代理的判据全线崩**
+    /// （30 条），因为它们的 `Present = true` 但从不装代理。
+    ///
+    /// 上游那两条是同一个 `Map` 的两个方法，所以"`has` 真则 `get` 非空"；
+    /// 本替身把它们拆开，正是因为要能表达"在场但代理已被摘掉"这个真实形态。
+    /// </remarks>
     public bool Has(string sessionId)
     {
         Calls.Add(sessionId);
         return !_absentIds.Contains(sessionId) && Present;
     }
+
+    /// <summary>
+    /// 在场档要返回的那个代理；<see langword="null"/> 表示"还没有人装过代理"。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 未装时给一个静默代理，而不是 null。</b> 上游 `sessions` 是一张
+    /// `Map<id, record>`：`has(id)` 为真时 `get(id)` **必然**非 null。若本替身在
+    /// `Present = true` 时返回 null，就把一个上游**不可能出现**的形态带进了判据——
+    /// 于是每个不关心代理的判据都得先装一个。装一个静默的是同一个 Map 语义。
+    /// </remarks>
+    public IAgent? Agent { get; set; }
+
+    /// <remarks>
+    /// <b>⚠️ 不自动造代理。</b> 我最初让它 `Agent ??= new SilentAgent(...)`，理由是
+    /// "`has` 为真则 `get` 必然非空"。但那让**任何 id 都变成在场**——`session/prompt`
+    /// 拿一个从没注册过的 id 也能投消息，而"未知会话被拒"的判据全被打穿（8 条）。
+    ///
+    /// 正确的关系是：`Present` 决定"这条 id 归不归本服务"，<see cref="Agent"/> 决定
+    /// "它背后有没有一个能收消息的代理"。**两者都要成立**才算可用；
+    /// 不装代理的判据只会用到 `Has`（在场判断），不会走到投递那一步。
+    /// </remarks>
+    public IAgent? Find(string sessionId)
+    {
+        if (_absentIds.Contains(sessionId) || !Present) return null;
+
+        // ⚠️ **在场就必须有代理——这是上游的那个 `Map` 语义。**
+        //    上游 `sessions` 是 `Map<id, record>`，record 里装着 handle；`has` 为真时
+        //    `get` 必然非空。所以"在场但没有代理"是**本替身才有的形态**，不是上游的。
+        //    显式装了就用那个（判据可以观察 `Followed`）；没装就造一个静默的。
+        return Agent ??= new SilentAgent(sessionId);
+    }
+}
+
+/// <summary>
+/// 只做记录的代理替身：`followup` 把消息收进 <see cref="Followed"/>，其余一律拒绝。
+/// </summary>
+/// <remarks>
+/// <b>⚠️ 它的价值是"能证明消息真的被投了"。</b> 所有别的成员都抛异常，于是
+/// "handler 顺手碰了不该碰的东西"会变成一次响亮的失败，而不是静默通过。
+/// </remarks>
+internal sealed class SilentAgent(string sessionId) : IAgent
+{
+    /// <summary>被 `followup` 投进来的消息，按调用顺序。</summary>
+    public List<UserMessage> Followed { get; } = [];
+
+    public SessionId Id { get; } = new(sessionId);
+
+    public AgentOptions Options => throw new NotSupportedException("prompt never reads options");
+
+    public Dsh.Session.Session Session { get; } = Dsh.Session.Session.Create(new SessionId(sessionId));
+
+    public IInbox Inbox => throw new NotSupportedException("prompt never reads the inbox");
+
+    public AgentStatus Status => AgentStatus.Idle;
+
+    public Context Ctx { get; } = new();
+
+    public void Cancel(AgentCancelCause cause, CancelOptions? options = null) =>
+        throw new NotSupportedException("prompt never cancels");
+
+    public Task WhenIdleAsync() => Task.CompletedTask;
+
+    public Task<T> RunMaintenanceAsync<T>(Func<CancellationToken, Task<T>> task) =>
+        throw new NotSupportedException("prompt never runs maintenance");
+
+    public void Send(UserMessage message, InboxTarget target, bool wakeup) =>
+        throw new NotSupportedException("prompt never sends to a queue boundary");
+
+    public void Followup(UserMessage message) => Followed.Add(message);
+
+    public void Steer(UserMessage message) =>
+        throw new NotSupportedException("prompt never steers");
+
+    public void Inject(UserMessage message) =>
+        throw new NotSupportedException("prompt never injects");
 }
 
 /// <summary>

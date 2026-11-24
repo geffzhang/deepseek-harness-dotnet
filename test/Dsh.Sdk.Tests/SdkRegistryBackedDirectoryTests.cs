@@ -62,7 +62,8 @@ public sealed class SdkRegistryBackedDirectoryTests
     private const string AlreadyOpen = "SDK session is already open or opening: s";
     private const string ResumeNotImplemented = "session/resume handler is not implemented (N016)";
     private const string Disposed = "session agent was disposed outside the server: s";
-    private const string NotImplementedPrompt = "session/prompt handler is not implemented (N016)";
+    private const string PromptRequiresAnAttachmentReference =
+        "session/prompt content block type \"file\" requires an attachment reference that this host's store cannot return";
     private const string GetNotImplemented = "working-directory get handler is not implemented (N016)";
     private const string ServerInfoJson =
         "{\"serverInfo\":{\"name\":\"deepseek-harness-sdk-runtime\",\"version\":\"0.0.1\"}}";
@@ -97,8 +98,10 @@ public sealed class SdkRegistryBackedDirectoryTests
         public void Send(UserMessage message, InboxTarget target, bool wakeup) =>
             throw new NotSupportedException("the session directory never sends input");
 
-        public void Followup(UserMessage message) =>
-            throw new NotSupportedException("the session directory never queues input");
+        /// <summary>被投进来的消息（§609 起 `session/prompt` 会真的调它）。</summary>
+        public List<UserMessage> Followed { get; } = [];
+
+        public void Followup(UserMessage message) => Followed.Add(message);
 
         public void Steer(UserMessage message) =>
             throw new NotSupportedException("the session directory never steers an agent");
@@ -257,9 +260,9 @@ public sealed class SdkRegistryBackedDirectoryTests
                 await FailureAsync(pair, "session/working-directory/get", Parameters("s")));
 
             var handle = registry!.Register(new RegistryAgent("s", ctx));
-            Assert.Equal(
-                NotImplementedPrompt,
-                await FailureAsync(pair, "session/prompt", Prompt("s")));
+            // 【§609】纯文本 prompt 现在会真的投递 ⇒ 这一步从 fail-loud 变成成功。
+            var delivered = (await pair.B.RequestAsync("session/prompt", Prompt("s")))?.ToJsonString();
+            Assert.Contains("messageId", delivered ?? "", StringComparison.Ordinal);
             Assert.Equal(
                 GetNotImplemented,
                 await FailureAsync(pair, "session/working-directory/get", Parameters("s")));

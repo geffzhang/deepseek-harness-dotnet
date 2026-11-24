@@ -24,7 +24,8 @@ public sealed class SdkInitializeRouteTests
     private const string ServerInfoJson =
         "{\"serverInfo\":{\"name\":\"deepseek-harness-sdk-runtime\",\"version\":\"0.0.1\"}}";
     private const string NotInitializedMessage = "SDK server is not initialized";
-    private const string NotImplementedPrompt = "session/prompt handler is not implemented (N016)";
+    private const string ImagePromptUnsupported =
+        "session/prompt with inline images is not implemented: the image store returns no attachment reference (N016)";
 
     /// <summary>记录每次校验的入参；可同步抛、可在一次 yield 后抛、也可用闸门挂住。</summary>
     private sealed class RecordingRouteValidator : ISdkRouteValidator
@@ -179,12 +180,15 @@ public sealed class SdkInitializeRouteTests
         // 上游 :1083 第二段：初始化失败后 prompt 仍被闸门挡住（sessions 为空的等价后果）。
         Assert.Equal(NotInitializedMessage, await FailureAsync(pair, "session/prompt", EmptyPrompt()));
 
-        // 正对照：随后成功 initialize，同一条 prompt 方向反转到 fail-loud。
+        // 正对照：随后成功 initialize，同一条 prompt 方向反转到**通过闸门并真的投递**。
+        // ⚠️ 【§609】纯文本 prompt 现在会成功——这条正对照钉的是"闸门放行了"，
+        // 所以断言从某条错误文案改成"拿到了 messageId"。
         validator.Failure = null;
         Assert.Equal(
             ServerInfoJson,
             (await pair.B.RequestAsync("initialize", InitializeParams()))?.ToJsonString());
-        Assert.Equal(NotImplementedPrompt, await FailureAsync(pair, "session/prompt", EmptyPrompt()));
+        var delivered = (await pair.B.RequestAsync("session/prompt", EmptyPrompt()))?.ToJsonString();
+        Assert.Contains("messageId", delivered ?? "", StringComparison.Ordinal);
         pair.Close();
     }
 

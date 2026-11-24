@@ -284,10 +284,39 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         var blocks = parameters["contentBlocks"] as JsonArray
             ?? throw new ArgumentException("session/prompt requires a contentBlocks array");
         await SdkPromptContent.AdmitAsync(blocks, _imageStore);
+
+        // ⚠️ 准入跨了一个异步边界（可能 await 慢存储），代理可能在这期间被 detach。
+        //    上游在 `durablePromptContent` 之后**再断言一次**，本仓照抄这个顺序。
+        //
+        // ⚠️ **这两次断言都用 `Has`（只判在场），不取代理。**
+        //    上游的 `assertLiveAgent` 判的是"记录里的 handle 还是不是注册表里那个"——
+        //    它**不取来用**。取代理是投递那一刻的事。
+        //    合成一步会让"准入失败"这类判据被迫先造一个代理，而它们根本用不到。
         RequireLiveAgent(sessionId);
-        // ⚠️ 准入已完成，但消息创建与 followup 仍是 N016 的 gap：
-        // 显式失败，绝不返回 messageId 冒充成功。
-        throw new NotSupportedException("session/prompt handler is not implemented (N016)");
+
+        // ⚠️ **图片路径仍然 fail-loud，这一条是本片的诚实边界。**
+        //    `ISdkImageStore.SaveImagesAsync` 只返回 `Task`，**拿不到图片引用**；
+        //    而上游 `durablePromptContent` 要把引用写回内容块（`refs[next++]`）。
+        //    没有引用就无法构造 `ImageBlock`——**所以带图片的 prompt 在这里停住**，
+        //    而不是造一个不含图片的消息冒充成功。
+        if (SdkPromptContent.ContainsInlineImage(blocks))
+        {
+            throw new NotSupportedException(
+                "session/prompt with inline images is not implemented: the image store returns no attachment reference (N016)");
+        }
+
+        var content = SdkPromptContent.TextBlocksOnly(blocks);
+        var message = new Dsh.Ai.UserMessage(
+            new Dsh.Ai.MessageId("sdk-" + Guid.NewGuid().ToString("N")),
+            content,
+            Dsh.Ai.UserMessageSource.Instance);
+
+        // ⚠️ 取代理**只在这一处**：`Has` 只能回答"在不在"，投消息需要那个代理本身。
+        var agent = _sessions.Find(sessionId)
+            ?? throw new InvalidOperationException("session agent was disposed outside the server: " + sessionId);
+        agent.Followup(message);
+
+        return new JsonObject { ["messageId"] = message.Id.Value };
     }
 
     /// <summary>
@@ -308,6 +337,8 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     /// </summary>
     private void RequireLiveAgent(string sessionId)
     {
+        // ⚠️ 用 `Has` 而不是 `Find`：这一步判的是"这条会话还归本服务"，
+        //    不是"它的代理能不能投消息"。后者是投递那一刻的事。
         if (!_sessions.Has(sessionId))
         {
             throw new InvalidOperationException(

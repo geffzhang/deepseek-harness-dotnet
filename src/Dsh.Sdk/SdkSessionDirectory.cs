@@ -40,6 +40,23 @@ public interface ISdkSessionDirectory
     /// <param name="sessionId">线上的 `sessionId` 字符串。</param>
     /// <returns>在场返回 <see langword="true"/>；缺席返回 <see langword="false"/>。</returns>
     bool Has(string sessionId);
+
+    /// <summary>取这条 SDK 会话 id 对应的活代理。</summary>
+    /// <param name="sessionId">线上的 `sessionId` 字符串。</param>
+    /// <returns>活代理；不在场时为 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 它与 <see cref="Has"/> 是同一张表的两面</b>：`Has` 回答"在不在"，
+    /// 这个方法回答"是哪一个"。`session/prompt` 要后者——**光知道在场不够**，
+    /// 还得拿到那个代理才能把消息投进去。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 上游用 `rec.handle.agent` 取代理，本仓用注册表的 `Get`。</b> 形状差已在
+    /// <c>N027</c> 记过（上游是**引用相等**校验，本仓只能"在表里"）；
+    /// 这里沿用同一条口径，不额外包装。
+    /// </para>
+    /// </remarks>
+    Dsh.AgentLoop.IAgent? Find(string sessionId);
 }
 
 /// <summary>
@@ -72,10 +89,17 @@ public sealed class AgentRegistrySessionDirectory : ISdkSessionDirectory
     }
 
     /// <inheritdoc />
-    public bool Has(string sessionId)
+    public bool Has(string sessionId) => Find(sessionId) is not null;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <b>⚠️ 只有这一处真的碰注册表。</b> `Has` 现在由它派生——两条路走同一个
+    /// <c>Get</c>，不会出现"`Has` 说在、`Find` 说不在"的分裂。
+    /// </remarks>
+    public Dsh.AgentLoop.IAgent? Find(string sessionId)
     {
         ArgumentNullException.ThrowIfNull(sessionId);
         return _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)
-            ?.Get(new SessionId(sessionId)) is not null;
+            ?.Get(new SessionId(sessionId));
     }
 }

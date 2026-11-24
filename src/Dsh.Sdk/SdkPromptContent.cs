@@ -66,6 +66,85 @@ public static class SdkPromptContent
     /// 线上的判别（`server.ts:44-46`）：只有**带 `data` 的** `image` 块才是待准入的内联图片；
     /// 已经是 `{ type:'image', attachment: ... }` 的 durable 块必须原样直通。
     /// </summary>
+    /// <summary>
+    /// 这批内容块里有没有内联图片。
+    /// </summary>
+    /// <param name="contentBlocks">线上的内容块数组。</param>
+    /// <returns>含至少一张内联图片时为 <see langword="true"/>。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="contentBlocks"/> 为 <see langword="null"/>。</exception>
+    /// <remarks>
+    /// <b>⚠️ 它是 <c>private</c> 那个判定的公开包装，不是第二份实现。</b>
+    /// 两处各写一遍会让"什么算内联图片"出现两个答案，而那种分裂只有在
+    /// 某一种形状被一边认、另一边不认时才暴露。
+    /// </remarks>
+    public static bool ContainsInlineImage(JsonArray contentBlocks)
+    {
+        ArgumentNullException.ThrowIfNull(contentBlocks);
+        return contentBlocks.Any(IsEncodedImage);
+    }
+
+    /// <summary>
+    /// 把一批**纯文本**内容块转成本仓的内容块。
+    /// </summary>
+    /// <param name="contentBlocks">线上的内容块数组（调用方已确认不含内联图片）。</param>
+    /// <returns>按入参顺序的内容块。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="contentBlocks"/> 为 <see langword="null"/>。</exception>
+    /// <exception cref="ArgumentException">含本仓不支持的内容块类型。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 只认 <c>text</c>，其余一律拒绝。</b> 上游 `blocks as ContentBlock[]` 是**透传**——
+    /// 它信任线上一侧已经给出合法块。本仓没有那个信任基础（内容块类型是本仓自己的闭集），
+    /// 所以**收不了的块要明说**，不能悄悄丢掉：丢一个 `reasoning` 块会让模型少一段上下文，
+    /// 而那看起来只是"模型变笨了"。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 空文本块也保留。</b> 它是"用户发了个空",不是"没有内容"——两者在
+    /// 历史里的含义不同（前者是一次真实的回合）。
+    /// </para>
+    /// </remarks>
+    public static IReadOnlyList<Dsh.Ai.ContentBlock> TextBlocksOnly(JsonArray contentBlocks)
+    {
+        ArgumentNullException.ThrowIfNull(contentBlocks);
+
+        var blocks = new List<Dsh.Ai.ContentBlock>(contentBlocks.Count);
+        foreach (var block in contentBlocks)
+        {
+            if (block is not JsonObject typed)
+            {
+                throw new ArgumentException("session/prompt content block must be an object");
+            }
+
+            var type = typed["type"] is JsonValue typeValue && typeValue.TryGetValue<string>(out var text)
+                ? text
+                : throw new ArgumentException("session/prompt content block requires a string type");
+
+            // ⚠️ **`file` 与 `image` 是同一类缺口，理由要说清。**
+            //    两者都需要一个"存储返回的附件引用"（`FileAttachmentRef` / `ImageAttachmentRef`），
+            //    而本仓的 `ISdkImageStore.SaveImagesAsync` 只返回 `Task`。
+            //    笼统地说"类型不支持"会让人以为**换个类型就能用**——实际是那一整条路没通。
+            if (type is "file" or "image")
+            {
+                throw new ArgumentException(
+                    $"session/prompt content block type \"{type}\" requires an attachment reference "
+                    + "that this host's store cannot return");
+            }
+
+            if (type != "text")
+            {
+                throw new ArgumentException(
+                    $"session/prompt content block type \"{type}\" is not supported by this host");
+            }
+
+            var body = typed["text"] is JsonValue bodyValue && bodyValue.TryGetValue<string>(out var value)
+                ? value
+                : throw new ArgumentException("session/prompt text block requires a string text");
+
+            blocks.Add(new Dsh.Ai.TextBlock(body));
+        }
+
+        return blocks;
+    }
+
     private static bool IsEncodedImage(JsonNode? block) =>
         block is JsonObject obj
         && obj["type"] is JsonValue type

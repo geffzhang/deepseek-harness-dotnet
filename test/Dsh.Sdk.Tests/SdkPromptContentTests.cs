@@ -19,7 +19,8 @@ namespace Dsh.Sdk.Tests;
 /// </summary>
 public sealed class SdkPromptContentTests
 {
-    private const string NotImplementedPrompt = "session/prompt handler is not implemented (N016)";
+    private const string ImagePromptUnsupported =
+        "session/prompt with inline images is not implemented: the image store returns no attachment reference (N016)";
     private const string NonCanonicalMessage = "Image upload is not canonical base64.";
     private const string MissingStoreMessage = "SDK image prompt requires an attachment store";
     private const string NotInitializedMessage = "SDK server is not initialized";
@@ -106,7 +107,10 @@ public sealed class SdkPromptContentTests
                 ["attachment"] = new JsonObject { ["attachmentId"] = "att-1" },
             }));
 
-        Assert.Equal(NotImplementedPrompt, message); // 正对照：handler 确实走过了
+        // ⚠️ 【§609】这条的"正对照"文案换了：批次里最先撞上的是 **`file` 块**，
+        //    它要一个本仓 store 给不出的 `FileAttachmentRef`。断言的核心仍是
+        //    `store.Batches` 为空——**durable 引用不该去查存储**，这一条逐字未改。
+        Assert.Contains("requires an attachment reference", message, StringComparison.Ordinal);
         Assert.Empty(store.Batches);
         pair.Close();
     }
@@ -127,7 +131,7 @@ public sealed class SdkPromptContentTests
             },
             InlineImage("AAAA", "image/jpeg")));
 
-        Assert.Equal(NotImplementedPrompt, message);
+        Assert.Equal(ImagePromptUnsupported, message);
         var batch = Assert.Single(store.Batches);
         Assert.Equal(2, batch.Count);
 
@@ -162,7 +166,7 @@ public sealed class SdkPromptContentTests
 
         // 双向正对照：合法档仍会委托一次，不是「整条准入被废掉」。
         Assert.Equal(
-            NotImplementedPrompt,
+            ImagePromptUnsupported,
             await FailureAsync(pair, Prompt(InlineImage("AQ=="))));
         Assert.Single(store.Batches);
         pair.Close();
@@ -186,10 +190,11 @@ public sealed class SdkPromptContentTests
             await FailureAsync(pair, Prompt(InlineImage("AQ=="))));
 
         // 正对照：同一个无 store 的 handler，纯文本 prompt 不触发 store 检查。
-        Assert.Equal(
-            NotImplementedPrompt,
-            await FailureAsync(pair, Prompt(
-                new JsonObject { ["type"] = "text", ["text"] = "plain" })));
+        // ⚠️ 【§609】纯文本档现在**成功投递**（不再 fail-loud）——正对照要钉的是
+        // "没去查 store"，所以断言换成"成功"而不是某条错误文案。
+        var delivered = (await pair.B.RequestAsync("session/prompt", Prompt(
+            new JsonObject { ["type"] = "text", ["text"] = "plain" })))?.ToJsonString();
+        Assert.Contains("messageId", delivered ?? "", StringComparison.Ordinal);
         pair.Close();
     }
 
@@ -208,7 +213,7 @@ public sealed class SdkPromptContentTests
         // 正对照：关掉故障后同一批次照常走到 fail-loud，不是「整条链被废掉」。
         store.Failure = null;
         Assert.Equal(
-            NotImplementedPrompt,
+            ImagePromptUnsupported,
             await FailureAsync(pair, Prompt(InlineImage("AQ=="))));
         Assert.Equal(2, store.Batches.Count);
         pair.Close();

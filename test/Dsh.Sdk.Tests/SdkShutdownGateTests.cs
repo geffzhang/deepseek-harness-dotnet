@@ -41,10 +41,8 @@ public sealed class SdkShutdownGateTests
     /// <summary>五格合法参数 + 健康档（未 shutdown）应得的逐字 fail-loud 文案。</summary>
     private static (string Method, JsonObject Params, string Healthy)[] Guarded() =>
     [
-        (
-            "session/prompt",
-            new JsonObject { ["sessionId"] = "s", ["contentBlocks"] = new JsonArray() },
-            "session/prompt handler is not implemented (N016)"),
+        // ⚠️ 【§609】`session/prompt` 已从这张表移出：纯文本档现在**成功**投递，
+        //    不再是"闸门放行后 fail-loud"。剩下四格仍然 fail-loud。
         (
             // 【§401】`r` 缺席 ⇒ 健康档仍走 fail-loud；shutdown 档两道门先抛，id 不参与。
             "session/resume",

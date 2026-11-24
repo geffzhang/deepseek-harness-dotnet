@@ -6098,3 +6098,75 @@ Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 零 unsafe；差异账 426 条不变。
 
 **`/compact` 现在真的能被调用了**：注册 → 解析 → 查找 → 写 run → 跑处理器 → 写 done。
+
+## §609 `session/prompt` 的投递（2026-11-23）
+
+判据 8 条（新类 `SdkPromptDeliveryTests`；`Dsh.Sdk.Tests` 65 → 73）、
+变异 5 条（**4 判别 ＋ 1 记为空集**）。
+
+### 先纠正上一轮的两处误判
+
+**① 我把 `session/working-directory/get` 列成"业务实现缺失"——那是错的。**
+它早已完整：正常路径返回上游逐字 wire 形状 `{"cwd":"..."}`、服务缺失时 fail-loud、
+每次调用重新读、上游形状差已记 `N026`。
+**我看 `throw NotSupportedException` 就判成缺口，没读清那个 throw 只在 `cwd is null` 分支。**
+
+**② "六个方法未齐备"应为五个。** 逐格核实（读完整函数体 ＋ 查能力是否存在）：
+
+| 方法 | 准入 | 业务实现 | 缺什么 |
+|---|---|---|---|
+| `initialize` | ✅ | ✅ | — |
+| `session/working-directory/get` | ✅ | ✅ | — |
+| `session/prompt` | ✅ | **本片补齐** | 原来是"消息创建 ＋ followup" |
+| `session/resume` | ✅ | ❌ | `openSession`（`AgentRegistry.ResumeAsync` **已有**） |
+| `session/wait` | ✅ | ❌ | **子代理等待能力**（`src` 里不存在） |
+| `session/working-directory/set` | ✅ | ❌ | `WorkingDirectoryService` **没有 `Set`** |
+| `shutdown` | — | ❌ | 会话清空 ＋ 子代理排空（依赖上面那半） |
+
+这与我 §606 那次"没查就说另一个量级"是同一类错。**该先读完再判断。**
+
+### 本片落了什么
+
+`session/prompt` 纯文本路径跑通：`contentBlocks` → `ContentBlock` → `UserMessage` → `agent.Followup` → 返回 `{messageId}`。
+
+为此扩了一处接口：`ISdkSessionDirectory.Find(sessionId)`（`Has` 只回答"在不在"，
+投消息需要"是哪一个"）。上游用 `rec.handle.agent`，本仓没有持有 handle 的地方。
+
+### ⚠️ 一处诚实的边界：图片路径仍然走不通
+
+`ISdkImageStore.SaveImagesAsync` 只返回 `Task`，**拿不到图片引用**；
+而上游 `durablePromptContent` 要把引用写回内容块（`refs[next++]`）。
+没有引用就构造不出 `ImageBlock`——**所以带内联图片的 prompt 明确失败**，
+而不是造一条不含图片的消息冒充成功。
+
+`file` 块同理，但**理由分开写**：笼统地说"类型不支持"会让人以为换个类型就能用，
+实际是那一整条路（附件引用）没通。
+
+### ⚠️ 一处判据靶子问题：M3 记为空集
+
+M3 想验"拿不到代理时静默跳过"。但 `AnUnknownSessionIsRejectedBeforeDelivery` 用
+`absentIds` 的 id，**`Has` 先返回 false 就抛了**——变异打不到 `Find` 那个 `?? throw`。
+
+本仓 `Has` 与 `Find` 查同一张表，`Has` 真则 `Find` 几乎必然非空，
+**那条 `?? throw` 是防御性的、打不到**。如实记为空集。
+
+### ⚠️ 夹具语义调了三轮才对
+
+`SdkSessionDirectoryStub` 的 `Has` 与 `Find` 关系我改了三次：
+
+1. `Has` 委托 `Find`（"保证两条路一致"）⇒ **没装代理的判据全线崩（30 条）**；
+2. `Find` 自动造代理（"Map 语义：`has` 真则 `get` 非空"）⇒ **任何 id 都变成在场，
+   "未知会话被拒"的判据全被打穿（8 条）**；
+3. 最终：`Has` 只看 `Present`（在场判断）、`Find` 要 `Present` **且** 有代理（可用）。
+
+**根因是我一开始把它们当成一件事。** 上游那两条是同一个 `Map` 的两个方法，
+所以"`has` 真则 `get` 非空"；本替身拆开它们，正是要能表达
+**"在场但代理已被摘掉"**这个真实形态（`SdkPromptLiveAgentTests` 的 detach 档就靠它）。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
+第 448 次整份 **60 工程 8088 通过 / 13 跳过 / 0 失败**（合计 8101），
+`Dsh.Sdk.Tests` 65 → 73（+8），零 unsafe；差异账 426 条不变。
+
+`/prompt` 的纯文本路径现在真的能投一条消息进代理并拿回 `messageId`。

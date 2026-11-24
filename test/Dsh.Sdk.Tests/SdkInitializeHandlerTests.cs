@@ -168,9 +168,11 @@ public sealed class SdkInitializeHandlerTests
         Assert.True(handler.Initialized);
 
         // 用合法参数穿过分发器的校验，才能证明是 handler 自己 fail-loud。
+        //
+        // ⚠️ **【§609】`session/prompt` 已从这张清单移出**：它现在会真的投一条消息
+        // （纯文本路径已实现）。它自己的处置由 `SdkPromptDeliveryTests` 判。
         (string Method, JsonObject Params)[] pending =
         [
-            ("session/prompt", new JsonObject { ["sessionId"] = "s", ["contentBlocks"] = new JsonArray() }),
             // 【§401】`r` 缺席 ⇒ 仍走 fail-loud，本条的 Assert.Contains 逐字未改。
             ("session/resume", new JsonObject { ["sessionId"] = "r" }),
             ("session/wait", new JsonObject { ["sessionId"] = "s" }),
