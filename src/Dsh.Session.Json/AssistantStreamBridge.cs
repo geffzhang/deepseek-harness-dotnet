@@ -36,6 +36,18 @@ public static class AssistantStreamBridge
         return AssistantStreamExpansion.Expand(StreamReader.ReadRecords(stream, subject));
     }
 
+    /// <summary>把一个落盘 JSON 读回 chunk。</summary>
+    /// <param name="value">JSON 值。</param>
+    /// <param name="subject">诊断主语。</param>
+    /// <returns>chunk。</returns>
+    /// <exception cref="SessionFormatException">认不出的形状。</exception>
+    public static StreamChunk ReadChunk(SessionJsonValue value, string subject)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(subject);
+        return StreamReader.ReadChunk(value, subject);
+    }
+
     /// <summary>把一个 chunk 编成落盘 JSON。</summary>
     /// <param name="chunk">chunk。</param>
     /// <returns>JSON 值。</returns>

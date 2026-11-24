@@ -53,6 +53,9 @@ public static class Program
     /// <summary>已知模式：从一份会话反推回放脚本（上游 <c>deriveReplayScript</c>）。</summary>
     public const string DeriveMode = "derive";
 
+    /// <summary>已知模式：解析脚本条目里的 <c>{{fromRequest:…}}</c> 占位符。</summary>
+    public const string PlaceholderMode = "placeholder";
+
     /// <summary>进程入口。</summary>
     /// <param name="args">第一个参数是模式名。</param>
     /// <returns>0 表示程序跑完了（判定看 stdout）；2 表示用法错。</returns>
@@ -61,13 +64,13 @@ public static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine(
-                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}, {DeriveMode}");
+                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}, {DeriveMode}, {PlaceholderMode}");
             return 2;
         }
 
         var mode = args[0];
         if (mode is not (SessionEventMode or BomMode or TailMode or RoundTripMode or ForkMode
-            or StreamExpandMode or DeriveMode))
+            or StreamExpandMode or DeriveMode or PlaceholderMode))
         {
             Console.Error.WriteLine($"unknown mode: {mode}");
             return 2;
@@ -86,6 +89,7 @@ public static class Program
             ForkMode => ForkAtBoundary(args),
             StreamExpandMode => ExpandStream(),
             DeriveMode => DeriveScript(),
+            PlaceholderMode => ResolvePlaceholders(),
             _ => RunSessionEvents(),
         };
 
@@ -803,6 +807,141 @@ public static class Program
         }
 
         return SessionJsonText.Render(new SessionJsonArray(entries));
+    }
+
+    /// <summary>
+    /// 把脚本条目里的 <c>{{fromRequest:…}}</c> 占位符按请求消息解析掉。
+    /// </summary>
+    /// <returns>解析后的条目（JSON）；失败时是一条 <c>error</c> 行。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>输入形状：</b> <c>{"entry": {"kind":"chunks","chunks":[…]}, "messages": […]}</c>。
+    /// 与上游 <c>resolveScriptedEntry(entry, messages)</c> 的两个参数一一对应。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 消息只需解出 <c>role</c> 与 <c>content[].text</c> 就够构造语料</b>——
+    /// 语料是"全部字符串叶子"，而这里的用途只有对拍与语料录制。
+    /// **不追求完整的消息解码**：那需要一整套反向桥，而它会把本模式变成
+    /// 另一个东西（消息编解码），与本片要钉的规则无关。
+    /// </para>
+    /// </remarks>
+    private static string ResolvePlaceholders()
+    {
+        using var stdin = Console.OpenStandardInput();
+        using var raw = new MemoryStream();
+        stdin.CopyTo(raw);
+
+        SessionJsonValue parsed;
+        try
+        {
+            var text = Encoding.UTF8.GetString(raw.ToArray()).Trim();
+            if (text.Length == 0)
+            {
+                return "{\"error\":\"empty input\"}";
+            }
+
+            parsed = SessionJsonText.Parse(text);
+        }
+        catch (SessionFormatException error)
+        {
+            return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+        }
+
+        if (parsed is SessionJsonString literal)
+        {
+            try
+            {
+                parsed = SessionJsonText.Parse(literal.Value);
+            }
+            catch (SessionFormatException error)
+            {
+                return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+            }
+        }
+
+        if (parsed is not SessionJsonObject root
+            || root.Get("entry") is not SessionJsonValue entryValue || entryValue is null
+            || root.Get("messages") is not SessionJsonArray messages)
+        {
+            return "{\"error\":\"input needs entry and messages\"}";
+        }
+
+        // 条目里的 chunks 是**裸 chunk**（见 §621），所以按 chunk 逐条读。
+        if (entryValue is not SessionJsonObject entryObject
+            || entryObject.Get("chunks") is not SessionJsonArray chunkArray)
+        {
+            return "{\"error\":\"entry needs a chunks array\"}";
+        }
+
+        var chunks = new List<StreamChunk>(chunkArray.Items.Count);
+        try
+        {
+            foreach (var item in chunkArray.Items)
+            {
+                chunks.Add(AssistantStreamBridge.ReadChunk(item, "entry"));
+            }
+        }
+        catch (Exception error) when (error is SessionFormatException
+            or ArgumentException
+            or InvalidOperationException)
+        {
+            return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+        }
+
+        var corpus = new List<string>();
+        foreach (var message in messages.Items)
+        {
+            CollectMessageLeaves(message, corpus);
+        }
+
+        IReadOnlyList<StreamChunk> resolved;
+        try
+        {
+            resolved = ReplayPlaceholders.Resolve(chunks, string.Join('\n', corpus));
+        }
+        catch (InvalidOperationException error)
+        {
+            return "{\"error\":\"" + OneLine(error.Message) + "\"}";
+        }
+
+        var items = new List<SessionJsonValue>(resolved.Count);
+        foreach (var chunk in resolved)
+        {
+            items.Add(AssistantStreamBridge.EncodeChunk(chunk));
+        }
+
+        return SessionJsonText.Render(SessionJson.Object(
+            ("kind", new SessionJsonString("chunks")),
+            ("chunks", new SessionJsonArray(items))));
+    }
+
+    /// <summary>收集一条消息 JSON 的全部字符串叶子。</summary>
+    /// <param name="value">消息 JSON。</param>
+    /// <param name="leaves">收集目标。</param>
+    private static void CollectMessageLeaves(SessionJsonValue value, List<string> leaves)
+    {
+        switch (value)
+        {
+            case SessionJsonString text:
+                leaves.Add(text.Value);
+                break;
+            case SessionJsonArray array:
+                foreach (var item in array.Items)
+                {
+                    CollectMessageLeaves(item, leaves);
+                }
+
+                break;
+            case SessionJsonObject @object:
+                foreach (var entry in @object.Entries)
+                {
+                    CollectMessageLeaves(entry.Value, leaves);
+                }
+
+                break;
+            default:
+                break;
+        }
     }
 
     /// <summary>读 stdin 并跑会话事件校验。</summary>
