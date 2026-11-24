@@ -6235,3 +6235,68 @@ Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 零 unsafe；差异账 426 条不变。
 
 `session/working-directory/set` 现在真的能改目录并回 `{"cwd":...}`。
+
+## §611 `session/resume` 的接线（2026-11-23）
+
+判据 10 条（`SdkResumeSessionWiringTests`；`Dsh.Sdk.Tests` 78 → 88）、
+变异 5 条**全判别**（3m48s）。
+
+### 为什么这一格是"接线"而不是"造能力"
+
+上一轮评估时记的是 `resume` 缺 `openSession`。核实下来：**`AgentRegistry.ResumeAsync`
+已经存在**（§395 那片落的），`AgentLoop : AgentFactory` 是真实现。
+缺的只是**从 SDK 协议层接过去**。
+
+### 落了什么
+
+`ISdkSessionOpener` 一条新接缝（`OpenAsync(sessionId, route)`），生产实现
+`AgentRegistrySessionOpener` 调 `agents.ResumeAsync`。
+
+**为什么不复用 `ISdkSessionDirectory`**：目录回答"这条 id 归不归本服务"（一个**查询**）；
+开一条会话是**动作**——它写日志、创建代理、会失败。把动作混进查询接口，
+会让每个只想判在场的装配点都被迫提供一个能造代理的东西。
+
+**路由是必填参数**：上游 `createSession` 从握手确定的路由里取 provider/model/
+reasoningEffort/maxTokens——恢复出来的代理必须用**与握手同一个模型**，
+否则一次 `resume` 会悄悄换掉模型。
+
+**返回空对象 `{}`**，不是 `{"cwd":...}`——恢复的产出是"代理就绪"，不是一份目录。
+多给一个键会让客户端以为那是一次目录查询的结果。
+
+### ⚠️ 两处"不改文案"的延续
+
+未接线分支的文案与 §401 那条**逐字相同**。第一版我沿用了 §610 的做法——
+`sessionOpener is null` 时抛原文案，**78 条既有判据一条没红**。
+
+§610 的教训（文案带部署细节会让 7 条判据当场红）在这一片直接避开了。
+
+### ⚠️ M2/M5 首轮 GREEN 暴露的判据缺口：打的是替身，不是生产代码
+
+M2（不传 reasoningEffort）与 M5（maxTokens 静默截断）首轮**都没咬到**。
+
+根因：判据用的是 `RecordingOpener` 替身，它记录"收到了什么 route"——
+**而类型转换发生在生产实现里，替身根本不经过它**。把 `maxTokens` 截断，
+替身照样收到原来的 `long?`。
+
+**这是"判据观察面选错了层"**：我验的是接口契约，而风险在实现里。
+
+修法：把转换**抽成公开静态方法** `AgentRegistrySessionOpener.ToAgentOptions(route)`，
+直接对它写四条判据（全字段保留／缺席保持 null／超范围拒／负值拒）。抽出来之后
+M2、M5 都红了。
+
+**这个修法不是为测试而重构**：那个转换本来就是一个纯函数，
+它嵌在 `OpenAsync` 里只是因为没被单独想过。
+
+### ⚠️ 一条被抽出来才写清的边界
+
+`reasoningEffort` 只做 brand、**不校验取值**。它是适配器解释的不透明字符串
+（上游注释：*Adapter-owned reasoning effort*）——在这一层校验等于把某个 provider
+的词表硬编码进协议层。
+
+而 `maxTokens` 是 `long? → int?`，**必须显式校验**：截断会让每次请求的 token 上限
+悄悄变成一个用户没要求的数，而那个数不报错，只会让长回答被莫名其妙地切短。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
+`Dsh.Sdk.Tests` 78 → 88（+10），零 unsafe；差异账 426 条不变。

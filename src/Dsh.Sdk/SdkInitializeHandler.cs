@@ -121,6 +121,9 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
 
     /// <summary>改目录的宿主接缝；<see langword="null"/> 表示这个部署没有接线。</summary>
     private readonly ISdkWorkingDirectoryWriter? _directoryWriter;
+
+    /// <summary>开会话的宿主接缝；<see langword="null"/> 表示这个部署没有接线。</summary>
+    private readonly ISdkSessionOpener? _sessionOpener;
     private readonly ISdkRouteValidator _routeValidator;
     private readonly ISdkSessionDirectory _sessions;
     private readonly ISdkWorkingDirectoryReader _directories;
@@ -140,7 +143,8 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         ISdkSessionDirectory sessions,
         ISdkWorkingDirectoryReader directories,
         ISdkImageStore? imageStore = null,
-        ISdkWorkingDirectoryWriter? directoryWriter = null)
+        ISdkWorkingDirectoryWriter? directoryWriter = null,
+        ISdkSessionOpener? sessionOpener = null)
     {
         ArgumentNullException.ThrowIfNull(routeValidator);
         ArgumentNullException.ThrowIfNull(sessions);
@@ -150,6 +154,7 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         _directories = directories;
         _imageStore = imageStore;
         _directoryWriter = directoryWriter;
+        _sessionOpener = sessionOpener;
     }
 
     private string _cwd = string.Empty;
@@ -378,7 +383,7 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     /// 用两档各自跑完的同一台 server 把这对相反后果钉住。
     /// </para>
     /// </remarks>
-    public Task<JsonNode?> SessionResumeAsync(string sessionId)
+    public async Task<JsonNode?> SessionResumeAsync(string sessionId)
     {
         RequireInitialized();
         RequireNotShuttingDown();
@@ -387,7 +392,19 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
             throw new InvalidOperationException(
                 "SDK session is already open or opening: " + sessionId);
         }
-        throw new NotSupportedException("session/resume handler is not implemented (N016)");
+
+        // ⚠️ 未接线 ⇒ 明确失败，不返回 `{}` 冒充"恢复好了"。
+        if (_sessionOpener is null)
+        {
+            // 文案与 §401 那条逐字相同（接线是部署的事，不是协议的事）。
+            throw new NotSupportedException("session/resume handler is not implemented (N016)");
+        }
+
+        await _sessionOpener.OpenAsync(sessionId, Route).ConfigureAwait(false);
+
+        // ⚠️ 上游 `resume` 返回**空对象**，不是 `{"cwd":...}`——恢复的产出是"代理就绪"，
+        //    不是一份目录。给它多一个键会让客户端以为那是一个目录查询的结果。
+        return new JsonObject();
     }
 
     /// <inheritdoc />

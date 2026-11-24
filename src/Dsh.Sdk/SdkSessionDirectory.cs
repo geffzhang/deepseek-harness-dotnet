@@ -60,6 +60,34 @@ public interface ISdkSessionDirectory
 }
 
 /// <summary>
+/// 打开一条 SDK 会话：把持久化的会话装载成活代理（上游 <c>openSession</c> 的 resume 一支）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>⚠️ 为什么是一条独立的接缝，而不是给 <see cref="ISdkSessionDirectory"/> 加方法。</b>
+/// 目录回答的是"这条 id 归不归本服务"（一个**查询**）；开一条会话是**动作**，
+/// 它会写日志、会创建代理、会失败。把动作混进查询接口，会让每个只想判在场的装配点
+/// 都被迫提供一个能造代理的东西。
+/// </para>
+/// <para>
+/// <b>⚠️ 路由参数是必填的。</b> 上游 <c>createSession</c> 把 <c>provider</c>／<c>model</c>／
+/// <c>reasoningEffort</c>／<c>maxTokens</c> 从**握手时确定的路由**里取——恢复出来的代理
+/// 必须用与握手同一个模型，否则一次 <c>resume</c> 会悄悄换掉模型。
+/// </para>
+/// </remarks>
+public interface ISdkSessionOpener
+{
+    /// <summary>
+    /// 恢复一条持久化会话，并把它登记成活代理。
+    /// </summary>
+    /// <param name="sessionId">线上的 `sessionId` 字符串（同时是持久化会话 id）。</param>
+    /// <param name="route">握手时确定的路由。</param>
+    /// <returns>一条已完成装载的异步任务。</returns>
+    /// <exception cref="InvalidOperationException">会话无法装载（不存在、不可读、已被占用）。</exception>
+    Task OpenAsync(string sessionId, SdkInitializeRoute route);
+}
+
+/// <summary>
 /// 生产实现：把「拥有会话」这件事交给本仓已有的 <see cref="AgentRegistry"/>，
 /// 而不是在 SDK 层再维护一张平行表（上游 `this.sessions` 里装的正是活着的
 /// `AgentHandle`，`assertLiveAgent` 也查 `ctx.agents.get(...)`）。
@@ -103,3 +131,98 @@ public sealed class AgentRegistrySessionDirectory : ISdkSessionDirectory
             ?.Get(new SessionId(sessionId));
     }
 }
+
+/// <summary>
+/// 生产实现：把「恢复会话」交给 <see cref="AgentRegistry.ResumeAsync"/>。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>⚠️ 恢复与创建共用注册表那条路，不另建。</b> 上游 <c>createSession</c> 里
+/// <c>resume ? ctx.agents.resume(...) : ctx.agents.create(...)</c>——两条支路都在
+/// 同一个注册表上。本仓照做，于是"恢复出来的代理"与"创建出来的代理"拥有**同一套**
+/// 登记、公告、销毁语义。
+/// </para>
+/// <para>
+/// <b>⚠️ 失败原样冒出去。</b> 上游不包装恢复失败——一个不存在的会话 id
+/// 会带着它自己的错误冒到 wire 上。折成一句"恢复失败"会让调用方分不清
+/// "没有这条会话"与"会话被别的进程占着"。
+/// </para>
+/// </remarks>
+public sealed class AgentRegistrySessionOpener : ISdkSessionOpener
+{
+    private readonly Context _ctx;
+
+    /// <summary>绑定宿主上下文。</summary>
+    /// <param name="ctx">能读到 `agents` 服务的上下文。</param>
+    public AgentRegistrySessionOpener(Context ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        _ctx = ctx;
+    }
+
+    /// <inheritdoc />
+    public async Task OpenAsync(string sessionId, SdkInitializeRoute route)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        ArgumentNullException.ThrowIfNull(route);
+
+        var agents = _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName, strict: false)
+            ?? throw new InvalidOperationException(
+                "session/resume requires an agent registry");
+
+        var handle = await agents.ResumeAsync(_ctx, new ResumeAgentOptions
+        {
+            ResumeSessionId = new SessionId(sessionId),
+            AgentOptions = ToAgentOptions(route),
+        }).ConfigureAwait(false);
+
+        // ⚠️ 句柄不留在这一层：`agents.get(id)` 才是本仓的"读代理"入口，
+        //    而持有句柄意味着持有销毁能力——SDK 服务器不该拥有"拆掉这个代理"的权力。
+        _ = handle;
+    }
+
+    /// <summary>
+    /// 把线上路由转成代理选项。
+    /// </summary>
+    /// <param name="route">握手时确定的路由。</param>
+    /// <returns>恢复该代理时要用的选项。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="route"/> 为 <see langword="null"/>。</exception>
+    /// <exception cref="InvalidOperationException"><c>maxTokens</c> 超出单次请求的范围。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 单拎成一个公开静态方法，是为了让它能被直接判。</b> 这个转换嵌在
+    /// <see cref="OpenAsync"/> 里时，判据只能观察"替身收到了什么路由"——
+    /// 而那**打不到转换本身**：把 <c>maxTokens</c> 静默截断，替身照样收到原值。
+    /// 抽出来之后，"截断"这个变异才会真的红。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ <c>long? → int?</c> 必须显式校验，不能静默截断。</b> 截断会让每次请求的
+    /// token 上限悄悄变成一个用户没要求的数——而那个数不会报错，只会让长回答被莫名其妙地切短。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ <c>reasoningEffort</c> 只是 brand，不校验取值。</b> 它是一个**适配器解释**的
+    /// 不透明字符串（上游注释：<c>Adapter-owned reasoning effort</c>）——在这一层校验
+    /// 等于把某个 provider 的词表硬编码进协议层。
+    /// </para>
+    /// </remarks>
+    public static AgentOptions ToAgentOptions(SdkInitializeRoute route)
+    {
+        ArgumentNullException.ThrowIfNull(route);
+
+        return new AgentOptions
+        {
+            Provider = route.Provider,
+            Model = route.Model,
+            ReasoningEffort = route.ReasoningEffort is { } effort
+                ? new Dsh.Ai.ReasoningEffortId(effort)
+                : null,
+            MaxTokens = route.MaxTokens is { } limit
+                ? limit is > int.MaxValue or < 0
+                    ? throw new InvalidOperationException(
+                        $"session/resume: maxTokens {limit} is out of range for one request")
+                    : (int)limit
+                : null,
+        };
+    }
+}
+
