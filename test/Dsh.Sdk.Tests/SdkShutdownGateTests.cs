@@ -48,10 +48,8 @@ public sealed class SdkShutdownGateTests
             "session/resume",
             new JsonObject { ["sessionId"] = "r" },
             ResumeNotImplemented),
-        (
-            "session/wait",
-            new JsonObject { ["sessionId"] = "s" },
-            WaitNotImplemented),
+        // ⚠️ 【§612】`session/wait` 已从这张表移出：它现在**成功返回 `{}`**。
+        //    但它仍然是"没有 shuttingDown 门"的那个例外，那一档单独判（见下面）。
         (
             "session/working-directory/get",
             new JsonObject { ["sessionId"] = "s" },
@@ -62,7 +60,7 @@ public sealed class SdkShutdownGateTests
             "working-directory set handler is not implemented (N016)"),
     ];
 
-    /// <summary>会被 shuttingDown 门拦下的四格（`wait` 不在内）。</summary>
+    /// <summary>会被 shuttingDown 门拦下的那些格（`wait` 从来不在内，§612 之后它连表都不在）。</summary>
     private static (string Method, JsonObject Params, string Healthy)[] GateBound() =>
         Guarded().Where(row => row.Method != "session/wait").ToArray();
 
@@ -89,6 +87,15 @@ public sealed class SdkShutdownGateTests
     private static async Task<string> SuccessAsync(Pair pair) =>
         (await pair.B.RequestAsync("initialize", Baseline()))?.ToJsonString()
         ?? throw new InvalidOperationException("initialize returned no result");
+
+    /// <summary>跑一个期望成功的请求。</summary>
+    /// <param name="pair">已握手的两端。</param>
+    /// <param name="method">方法名。</param>
+    /// <param name="parameters">参数。</param>
+    /// <returns>结果的 JSON 文本。</returns>
+    private static async Task<string> SuccessAsync(Pair pair, string method, JsonObject parameters) =>
+        (await pair.B.RequestAsync(method, parameters))?.ToJsonString()
+        ?? throw new InvalidOperationException(method + " returned no result");
 
     /// <summary>一条已接好线、且成功握手过的世界。</summary>
     private static async Task<(Pair Pair, SdkInitializeHandler Handler)> ReadyAsync()
@@ -132,9 +139,10 @@ public sealed class SdkShutdownGateTests
             Assert.NotEqual(before[method], after[method]);
         }
 
-        // `wait` 是唯一例外：上游 :241 没有 shuttingDown 门，两档必须逐位相等。
-        Assert.Equal(WaitNotImplemented, before["session/wait"]);
-        Assert.Equal(before["session/wait"], after["session/wait"]);
+        // `wait` 是唯一例外：上游 :241 没有 shuttingDown 门 ⇒ shutdown 之后**照旧成功**。
+        // ⚠️ 【§612】它现在返回空对象，所以这一档不能用 `FailureAsync` 观察；
+        //    "没有门"这件事由"shutdown 之后仍然成功"来钉住——给它补一道门会让这条红。
+        Assert.Equal("{}", await SuccessAsync(pair, "session/wait", new JsonObject { ["sessionId"] = "s" }));
         pair.Close();
     }
 
@@ -184,10 +192,10 @@ public sealed class SdkShutdownGateTests
                 await FailureAsync(pair, method, parameters));
         }
 
-        // `wait` 两档都不该被这道门碰。
+        // `wait` 两档都不该被这道门碰（§612：现在它成功返回空对象）。
         Assert.Equal(
-            WaitNotImplemented,
-            await FailureAsync(pair, "session/wait", new JsonObject { ["sessionId"] = "s" }));
+            "{}",
+            await SuccessAsync(pair, "session/wait", new JsonObject { ["sessionId"] = "s" }));
         pair.Close();
     }
 

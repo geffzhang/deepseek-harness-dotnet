@@ -40,7 +40,6 @@ public sealed class SdkResumeSessionTests
 {
     private const string AlreadyOpen = "SDK session is already open or opening: s";
     private const string ResumeNotImplemented = "session/resume handler is not implemented (N016)";
-    private const string WaitNotImplemented = "session/wait handler is not implemented (N016)";
     private const string UnknownSession = "unknown SDK session: s";
     private const string NotInitialized = "SDK server is not initialized";
     private const string ShuttingDown = "SDK server is shutting down";
@@ -73,6 +72,15 @@ public sealed class SdkResumeSessionTests
     private static async Task<string> SuccessAsync(Pair pair) =>
         (await pair.B.RequestAsync("initialize", Baseline()))?.ToJsonString()
         ?? throw new InvalidOperationException("initialize returned no result");
+
+    /// <summary>跑一个期望成功的请求。</summary>
+    /// <param name="pair">已握手的两端。</param>
+    /// <param name="method">方法名。</param>
+    /// <param name="parameters">参数。</param>
+    /// <returns>结果的 JSON 文本。</returns>
+    private static async Task<string> SuccessAsync(Pair pair, string method, JsonObject parameters) =>
+        (await pair.B.RequestAsync(method, parameters))?.ToJsonString()
+        ?? throw new InvalidOperationException(method + " returned no result");
 
     /// <summary>一条已接好线、成功握手过、目录按 <paramref name="present"/> 分档的世界。</summary>
     private static async Task<(Pair Pair, SdkSessionDirectoryStub Sessions)> ReadyAsync(bool present)
@@ -138,11 +146,12 @@ public sealed class SdkResumeSessionTests
     {
         var rows = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        // 在场档：同一台 server 上 resume 拒绝、wait 放行到 fail-loud。
+        // 在场档：同一台 server 上 resume 拒绝、wait **成功**（§612 退化实现返回空对象）。
         var (present, presentSessions) = await ReadyAsync(present: true);
         rows["present:resume"] = await FailureAsync(present, "session/resume", Resume());
-        rows["present:wait"] = await FailureAsync(present, "session/wait", Wait());
-        Assert.Equal(["s", "s"], presentSessions.Calls);
+        rows["present:wait"] = await SuccessAsync(present, "session/wait", Wait());
+        // ⚠️ 【§612】wait 成功记 3 次（入口 `Find` + 两次 `RequireLiveAgent`）。
+        Assert.Equal(["s", "s", "s", "s"], presentSessions.Calls);
 
         // 缺席档：方向同时反转 —— resume 放行到 fail-loud、wait 拒绝。
         var (absent, absentSessions) = await ReadyAsync(present: false);
@@ -153,7 +162,9 @@ public sealed class SdkResumeSessionTests
         // 逐位钉四个后果：两条方法各自跨档相反，同一档内两条方法也彼此不同。
         // 「把 wait 的准入方向搬给 resume」或「两个方法共用一个恒真分支」都会红。
         Assert.Equal(AlreadyOpen, rows["present:resume"]);
-        Assert.Equal(WaitNotImplemented, rows["present:wait"]);
+        // ⚠️ 【§612】`present:wait` 现在是**成功结果**（`{}`），不再是"未实现"。
+        //    它与 `absent:wait` 仍然彼此不同（后者是 `unknown SDK session`）。
+        Assert.Equal("{}", rows["present:wait"]);
         Assert.Equal(ResumeNotImplemented, rows["absent:resume"]);
         Assert.Equal(UnknownSession, rows["absent:wait"]);
         Assert.NotEqual(rows["present:resume"], rows["absent:resume"]);
@@ -167,9 +178,12 @@ public sealed class SdkResumeSessionTests
             ShutdownNotImplemented,
             await FailureAsync(present, "shutdown", new JsonObject()));
         Assert.Equal(ShuttingDown, await FailureAsync(present, "session/resume", Resume()));
-        Assert.Equal(["s", "s"], presentSessions.Calls); // 门先抛，没有第三次查询
-        Assert.Equal(WaitNotImplemented, await FailureAsync(present, "session/wait", Wait()));
-        Assert.Equal(["s", "s", "s"], presentSessions.Calls); // wait 仍不受门影响
+        // 累计 4：`present:resume` 1 次、`present:wait` 3 次（§612 成功档）。
+        // 被门挡下的那次 `resume` **一次都没查目录**——这才是这条断言的用意。
+        Assert.Equal(["s", "s", "s", "s"], presentSessions.Calls);
+        // ⚠️ 【§612】`wait` 仍不受 shuttingDown 门影响：shutdown 之后照旧成功（再记 3 次）。
+        Assert.Equal("{}", await SuccessAsync(present, "session/wait", Wait()));
+        Assert.Equal(["s", "s", "s", "s", "s", "s", "s"], presentSessions.Calls);
 
         present.Close();
         absent.Close();

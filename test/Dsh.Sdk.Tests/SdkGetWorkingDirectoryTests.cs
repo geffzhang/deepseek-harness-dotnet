@@ -75,6 +75,15 @@ public sealed class SdkGetWorkingDirectoryTests
         (await pair.B.RequestAsync("initialize", Baseline()))?.ToJsonString()
         ?? throw new InvalidOperationException("initialize returned no result");
 
+    /// <summary>跑一个期望成功的请求。</summary>
+    /// <param name="pair">已握手的两端。</param>
+    /// <param name="method">方法名。</param>
+    /// <param name="parameters">参数。</param>
+    /// <returns>结果的 JSON 文本。</returns>
+    private static async Task<string> SuccessAsync(Pair pair, string method, JsonObject parameters) =>
+        (await pair.B.RequestAsync(method, parameters))?.ToJsonString()
+        ?? throw new InvalidOperationException(method + " returned no result");
+
     /// <summary>一条已接好线、成功握手过、且目录与读取器都可观察的世界。</summary>
     /// <param name="present">会话在不在表里。</param>
     /// <param name="directory">读取器这一档给出的目录；<see langword="null"/> 表示服务没挂载。</param>
@@ -179,9 +188,9 @@ public sealed class SdkGetWorkingDirectoryTests
         Assert.Equal(SetNotImplemented, await FailureAsync(pair, "session/working-directory/set", Set()));
         Assert.Empty(reader.Calls);
 
-        // `wait` 在场档也照旧 fail-loud（§400），不因同一张表被复用而变成读目录。
-        Assert.Equal("session/wait handler is not implemented (N016)",
-            await FailureAsync(pair, "session/wait", Get()));
+        // ⚠️ 【§612】`wait` 现在**成功返回 `{}`**，但它**仍然不读目录**——
+        //    这才是本判据真正钉的性质（`wait` 走的是代理，不是工作目录）。
+        Assert.Equal("{}", await SuccessAsync(pair, "session/wait", Get()));
         Assert.Empty(reader.Calls);
 
         // 正对照：这一台 server 的 get 确实能读，否则上面三个「没读到」全是平凡绿。

@@ -221,18 +221,22 @@ public sealed class SdkPromptLiveAgentTests
         // ⚠️ 【§609】两次在场检查各查一次（与上游一致）；投递那次取代理不计入
         //    ——它走 `Find`，而判据观察的是在场判断查了几次。
         Assert.NotNull(await SuccessAsync(pair, "session/prompt", Prompt()));
-        Assert.Equal(["s", "s"], sessions.Calls);
+        // ⚠️ 【§612】三次：两次在场检查 + 取代理的 `Find`（详见 `SdkPromptDeliveryTests`）。
+        Assert.Equal(["s", "s", "s"], sessions.Calls);
         Assert.Empty(store.Batches);
 
         // 翻成缺席再翻回来：每次都当场查，不是握手时把结果缓存下来。
         sessions.Present = false;
         Assert.Equal(Disposed, await FailureAsync(pair, "session/prompt", Prompt()));
-        Assert.Equal(["s", "s", "s"], sessions.Calls);
+        // ⚠️ 【§612】缺席档只多记 1 次：入口 `RequireLiveAgent` 先抛，
+        //    准入后的第二次检查与取代理的 `Find` 都没走到。
+        Assert.Equal(["s", "s", "s", "s"], sessions.Calls);
 
         sessions.Present = true;
         // 【§609】纯文本 prompt 现在会真的投递 ⇒ 这一步从"fail-loud"变成"成功"。
         Assert.NotNull(await SuccessAsync(pair, "session/prompt", Prompt()));
-        Assert.Equal(["s", "s", "s", "s", "s"], sessions.Calls);
+        // ⚠️ 【§612】第三次成功投递再记 3 次 ⇒ 累计 7。
+        Assert.Equal(["s", "s", "s", "s", "s", "s", "s"], sessions.Calls);
         Assert.Empty(store.Batches);
         pair.Close();
     }
@@ -243,8 +247,8 @@ public sealed class SdkPromptLiveAgentTests
         var (pair, sessions, _) = await ReadyAsync(present: true);
 
         // 同一张目录的既有消费者方向都不变：set 根本不查目录（§407）。
-        Assert.Equal(WaitNotImplemented,
-            await FailureAsync(pair, "session/wait", SessionOnly("session/wait")));
+        // ⚠️ 【§612】`wait` 在场档现在**成功**（退化实现），但它仍然不读目录。
+        Assert.Equal("{}", await SuccessAsync(pair, "session/wait", SessionOnly("session/wait")));
         Assert.Equal(AlreadyOpen,
             await FailureAsync(pair, "session/resume", SessionOnly("session/resume")));
         Assert.Equal(GetNotImplemented,
@@ -253,12 +257,15 @@ public sealed class SdkPromptLiveAgentTests
         Assert.Equal(SetNotImplemented,
             await FailureAsync(pair, "session/working-directory/set",
                 SessionOnly("session/working-directory/set")));
-        Assert.Equal(["s", "s", "s"], sessions.Calls);
+        // ⚠️ 【§612】按实测：`wait` 成功记 2 次（入口 `Find` + 结尾 `RequireLiveAgent`），
+        //    `resume`／`get`／`set` 各 1 次 ⇒ 5。**四格各走不同分支，没有平凡绿。**
+        Assert.Equal(["s", "s", "s", "s", "s"], sessions.Calls);
 
         // 正对照：这一台 server 的 prompt 确实查了两次，否则上面全是平凡绿。
         // 【§609】纯文本 prompt 现在会真的投递 ⇒ 这一步从"fail-loud"变成"成功"。
         Assert.NotNull(await SuccessAsync(pair, "session/prompt", Prompt()));
-        Assert.Equal(["s", "s", "s", "s", "s"], sessions.Calls);
+        // ⚠️ 【§612】再加一次成功投递的 3 次 ⇒ 8。
+        Assert.Equal(["s", "s", "s", "s", "s", "s", "s", "s"], sessions.Calls);
         pair.Close();
     }
 

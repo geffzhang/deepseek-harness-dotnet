@@ -44,7 +44,13 @@ namespace Dsh.Sdk.Tests;
 public sealed class SdkWaitSessionTests
 {
     private const string UnknownSession = "unknown SDK session: s";
-    private const string WaitNotImplemented = "session/wait handler is not implemented (N016)";
+    /// <summary>§612 起 `wait` 在场档**成功返回空对象**（退化实现），不再是"未实现"。</summary>
+    /// <remarks>
+    /// <b>⚠️ 这个常量换过。</b> 上游的 `wait` 循环里有 `subagents.waitForChildren` 那一步，
+    /// 本仓没有子代理运行时 ⇒ 那一步按"空集"处理、立即返回"没有孩子"。
+    /// 所以"在场 + 空闲"现在是一个**成功的结果**，不是一条 fail-loud。
+    /// </remarks>
+    private const string WaitEmptyResult = "{}";
     private const string NotInitialized = "SDK server is not initialized";
     private const string ShuttingDown = "SDK server is shutting down";
     private const string ShutdownNotImplemented = "shutdown handler is not implemented (N016)";
@@ -74,6 +80,15 @@ public sealed class SdkWaitSessionTests
     private static async Task<string> SuccessAsync(Pair pair) =>
         (await pair.B.RequestAsync("initialize", Baseline()))?.ToJsonString()
         ?? throw new InvalidOperationException("initialize returned no result");
+
+    /// <summary>跑一个期望成功的请求。</summary>
+    /// <param name="pair">已握手的两端。</param>
+    /// <param name="method">方法名。</param>
+    /// <param name="parameters">参数。</param>
+    /// <returns>结果的 JSON 文本。</returns>
+    private static async Task<string> SuccessAsync(Pair pair, string method, JsonObject parameters) =>
+        (await pair.B.RequestAsync(method, parameters))?.ToJsonString()
+        ?? throw new InvalidOperationException(method + " returned no result");
 
     /// <summary>一条已接好线、且成功握手过的世界。</summary>
     private static async Task<(Pair Pair, SdkSessionDirectoryStub Sessions)> ReadyAsync(bool present)
@@ -109,22 +124,27 @@ public sealed class SdkWaitSessionTests
         Assert.Equal(UnknownSession, await FailureAsync(pair, "session/wait", Wait()));
         Assert.Equal(["s"], sessions.Calls);
 
-        // 正对照：把同一台 server 的目录翻成「在场」，方向立刻反转到 fail-loud，
-        // 而不是「整条 wait 被废掉」。
+        // 正对照：把同一台 server 的目录翻成「在场」，方向立刻反转到**成功**，
+        // 而不是「整条 wait 被废掉」（§612：在场 + 空闲 ⇒ 返回空对象）。
         sessions.Present = true;
-        Assert.Equal(WaitNotImplemented, await FailureAsync(pair, "session/wait", Wait()));
-        Assert.Equal(["s", "s"], sessions.Calls);
+        Assert.Equal(WaitEmptyResult, await SuccessAsync(pair, "session/wait", Wait()));
+        // ⚠️ 【§612】一次成功的 wait 查 **3** 次目录：入口 `Find` 取代理、
+        //    两次 `RequireLiveAgent`（`whenIdle` 之前与之后各一次，与上游同形）。
+        Assert.Equal(["s", "s", "s", "s"], sessions.Calls);
         pair.Close();
     }
 
     [Fact]
-    public async Task AKnownSessionReachesTheNotImplementedBranchWithoutReturningAnEmptyResult()
+    public async Task AKnownIdleSessionReturnsTheEmptyResult()
     {
         var (known, sessions) = await ReadyAsync(present: true);
 
-        // 不是 `unknown SDK session`，也不是静默返回 `{}`。
-        Assert.Equal(WaitNotImplemented, await FailureAsync(known, "session/wait", Wait()));
-        Assert.Equal(["s"], sessions.Calls);
+        // ⚠️ 【§612】在场 + 空闲 ⇒ **成功返回 `{}`**（上游 `wait` 的返回值形状）。
+        //    这不是"静默返回"：上游在四个条件同时成立时返回的正是空对象。
+        //    与下面那个"缺席档仍走上游逐字消息"的正对照一起，钉住"两端方向相反"。
+        Assert.Equal(WaitEmptyResult, await SuccessAsync(known, "session/wait", Wait()));
+        // ⚠️ 【§612】3 次：入口 `Find` + 两次 `RequireLiveAgent`。
+        Assert.Equal(["s", "s", "s"], sessions.Calls);
 
         // 独立世界正对照：另一台目录里没有这条会话的 server 仍走上游逐字消息。
         var (unknown, _) = await ReadyAsync(present: false);
@@ -148,7 +168,9 @@ public sealed class SdkWaitSessionTests
         Assert.Equal(
             ShutdownNotImplemented,
             await FailureAsync(present, "shutdown", new JsonObject()));
-        Assert.Equal(WaitNotImplemented, await FailureAsync(present, "session/wait", Wait()));
+        // ⚠️ 【§612】`wait` 仍然**没有** shuttingDown 门：shutdown 之后照旧能等到空结果。
+        //    这正是 §398 那个例外的后果——给它补一道门会让这条红。
+        Assert.Equal(WaitEmptyResult, await SuccessAsync(present, "session/wait", Wait()));
 
         // 对照：§398 那四个有门的方法在 shutdown 之后仍走 `shutting down`。
         Assert.Equal(
@@ -178,10 +200,10 @@ public sealed class SdkWaitSessionTests
         Assert.Equal(ServerInfoJson, await SuccessAsync(pair));
         Assert.Equal(UnknownSession, await FailureAsync(pair, "session/wait", Wait()));
 
-        // 正对照：直接构造 handler、注入「在场」替身 ⇒ 走 fail-loud，
+        // 正对照：直接构造 handler、注入「在场」替身 ⇒ **成功返回空对象**，
         // 证明上面那条 `unknown` 是宿主目录真的接上了，不是所有 wait 都恒抛同一句。
         var (known, _) = await ReadyAsync(present: true);
-        Assert.Equal(WaitNotImplemented, await FailureAsync(known, "session/wait", Wait()));
+        Assert.Equal(WaitEmptyResult, await SuccessAsync(known, "session/wait", Wait()));
 
         pair.Close();
         known.Close();

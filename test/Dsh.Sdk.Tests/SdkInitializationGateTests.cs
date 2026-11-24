@@ -30,19 +30,16 @@ public sealed class SdkInitializationGateTests
     private static (string Method, JsonObject Params, string AfterMessage)[] Guarded() =>
     [
         (
-            "session/prompt",
-            new JsonObject { ["sessionId"] = "s", ["contentBlocks"] = new JsonArray() },
-            "session/prompt handler is not implemented (N016)"),
-        (
             // 【§401】`r` 是这个世界里明确缺席的 id：resume 在场的会话会被
             // `already open or opening` 抢在断言之前；断言逐字未改。
+            //
+            // ⚠️ 【§609／§612】`session/prompt` 与 `session/wait` 已从这张表移出：
+            //    它们在**闸门放行后**会真的投递／真的等待（成功），不再是
+            //    "闸门放行后 fail-loud"。它们在**未初始化**档仍被闸门挡住，
+            //    那两档由本文件下面各自的断言单独判。
             "session/resume",
             new JsonObject { ["sessionId"] = "r" },
             "session/resume handler is not implemented (N016)"),
-        (
-            "session/wait",
-            new JsonObject { ["sessionId"] = "s" },
-            "session/wait handler is not implemented (N016)"),
         (
             "session/working-directory/get",
             new JsonObject { ["sessionId"] = "s" },
@@ -126,8 +123,6 @@ public sealed class SdkInitializationGateTests
         //    `Guarded()` 循环照旧判定；它的投递行为由 `SdkPromptDeliveryTests` 判。
         foreach (var (method, parameters, expectedAfter) in Guarded())
         {
-            if (method == "session/prompt") continue;
-
             var message = await FailureAsync(pair, method, parameters);
             Assert.Equal(expectedAfter, message);
             Assert.DoesNotContain(NotInitialized, message);
@@ -196,9 +191,6 @@ public sealed class SdkInitializationGateTests
             Assert.Equal(expectedAfter, afterMessages[method]);
             Assert.NotEqual(beforeMessages[method], afterMessages[method]);
         }
-
-        // 正对照：prompt 的两档方向也是相反的，只是 warm 档不是"错误文案"。
-        Assert.Equal(NotInitialized, beforeMessages["session/prompt"]);
 
         // shutdown：两档逐位相等且都是同一条 fail-loud —— 上游没有给它闸门。
         // 顺手给它补一道门就会让这里红（§198「只有这一遍才走的后果」）。

@@ -111,8 +111,11 @@ internal sealed class SdkSessionDirectoryStub(params string[] absentIds) : ISdkS
     public bool Has(string sessionId)
     {
         Calls.Add(sessionId);
-        return !_absentIds.Contains(sessionId) && Present;
+        return IsPresent(sessionId);
     }
+
+    private bool IsPresent(string sessionId) =>
+        !_absentIds.Contains(sessionId) && Present;
 
     /// <summary>
     /// 在场档要返回的那个代理；<see langword="null"/> 表示"还没有人装过代理"。
@@ -136,7 +139,14 @@ internal sealed class SdkSessionDirectoryStub(params string[] absentIds) : ISdkS
     /// </remarks>
     public IAgent? Find(string sessionId)
     {
-        if (_absentIds.Contains(sessionId) || !Present) return null;
+        // ⚠️ **`Find` 也记调用**（§612 修正）：它同样是一次"查目录"。
+        //    §609 里我让它不记，理由是"`Has` 已经记了"——但那时候没有任何调用方
+        //    **直接**用 `Find`。`session/wait` 是第一个（它要代理、不只是判在场），
+        //    于是"查了一次"在 `Calls` 里变成零次，判据全对不上。
+        //    **两次调用就记两次：`Calls` 观察的是"查了几次"，不是"用哪种方法查"**。
+        Calls.Add(sessionId);
+
+        if (!IsPresent(sessionId)) return null;
 
         // ⚠️ **在场就必须有代理——这是上游的那个 `Map` 语义。**
         //    上游 `sessions` 是 `Map<id, record>`，record 里装着 handle；`has` 为真时

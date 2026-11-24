@@ -58,7 +58,8 @@ namespace Dsh.Sdk.Tests;
 public sealed class SdkRegistryBackedDirectoryTests
 {
     private const string UnknownSession = "unknown SDK session: s";
-    private const string WaitNotImplemented = "session/wait handler is not implemented (N016)";
+    /// <summary>§612 起 `wait` 在场档返回空对象（退化实现）。</summary>
+    private const string WaitEmptyResult = "{}";
     private const string AlreadyOpen = "SDK session is already open or opening: s";
     private const string ResumeNotImplemented = "session/resume handler is not implemented (N016)";
     private const string Disposed = "session agent was disposed outside the server: s";
@@ -81,16 +82,16 @@ public sealed class SdkRegistryBackedDirectoryTests
         public IInbox Inbox =>
             throw new NotSupportedException("the session directory never reads the inbox");
 
-        public AgentStatus Status =>
-            throw new NotSupportedException("the session directory never reads agent status");
+        /// <summary>§612 起 `session/wait` 会读它判是否静止。</summary>
+        public AgentStatus Status => AgentStatus.Idle;
 
         public Context Ctx { get; } = ctx;
 
         public void Cancel(AgentCancelCause cause, CancelOptions? options = null) =>
             throw new NotSupportedException("the session directory never cancels an agent");
 
-        public Task WhenIdleAsync() =>
-            throw new NotSupportedException("the session directory never waits for idle");
+        /// <summary>§612 起 `session/wait` 会真的调它；这个替身一直"已空闲"。</summary>
+        public Task WhenIdleAsync() => Task.CompletedTask;
 
         public Task<T> RunMaintenanceAsync<T>(Func<CancellationToken, Task<T>> task) =>
             throw new NotSupportedException("the session directory never runs maintenance");
@@ -128,6 +129,15 @@ public sealed class SdkRegistryBackedDirectoryTests
 
     private static JsonObject Prompt(string id) =>
         new() { ["sessionId"] = id, ["contentBlocks"] = new JsonArray() };
+
+    /// <summary>跑一个期望成功的请求。</summary>
+    /// <param name="pair">已握手的两端。</param>
+    /// <param name="method">方法名。</param>
+    /// <param name="parameters">参数。</param>
+    /// <returns>结果的 JSON 文本。</returns>
+    private static async Task<string> SuccessAsync(Pair pair, string method, JsonObject parameters) =>
+        (await pair.B.RequestAsync(method, parameters))?.ToJsonString()
+        ?? throw new InvalidOperationException(method + " returned no result");
 
     private static async Task<string> FailureAsync(Pair pair, string method, JsonObject parameters)
     {
@@ -169,7 +179,7 @@ public sealed class SdkRegistryBackedDirectoryTests
 
             // 真注册表在场档：两个 handler 一起反转，逐字各钉自己的消息。
             var handle = registry!.Register(new RegistryAgent("s", ctx));
-            Assert.Equal(WaitNotImplemented, await FailureAsync(pair, "session/wait", Parameters("s")));
+            Assert.Equal(WaitEmptyResult, await SuccessAsync(pair, "session/wait", Parameters("s")));
             Assert.Equal(AlreadyOpen, await FailureAsync(pair, "session/resume", Parameters("s")));
 
             // 摘除后两条都回退；只有「目录真的读活表」才可能三档都成立。
@@ -191,7 +201,7 @@ public sealed class SdkRegistryBackedDirectoryTests
         try
         {
             var first = registry!.Register(new RegistryAgent("s", ctx));
-            Assert.Equal(WaitNotImplemented, await FailureAsync(pair, "session/wait", Parameters("s")));
+            Assert.Equal(WaitEmptyResult, await SuccessAsync(pair, "session/wait", Parameters("s")));
 
             first.Dispose();
             Assert.Equal(UnknownSession, await FailureAsync(pair, "session/wait", Parameters("s")));
@@ -199,7 +209,7 @@ public sealed class SdkRegistryBackedDirectoryTests
             // 换一个 id 重新注册：旧 id 必须留在缺席档，新 id 才在场。
             var second = registry.Register(new RegistryAgent("t", ctx));
             Assert.Equal(UnknownSession, await FailureAsync(pair, "session/wait", Parameters("s")));
-            Assert.Equal(WaitNotImplemented, await FailureAsync(pair, "session/wait", Parameters("t")));
+            Assert.Equal(WaitEmptyResult, await SuccessAsync(pair, "session/wait", Parameters("t")));
 
             second.Dispose();
             Assert.Equal(Unknown("t"), await FailureAsync(pair, "session/wait", Parameters("t")));
@@ -221,13 +231,24 @@ public sealed class SdkRegistryBackedDirectoryTests
             using var second = registry.Register(new RegistryAgent("t", ctx));
 
             // 逐位钉三个 id 的后果，避免「恒用第一个 id」或「表非空就恒 true」也全绿。
+            //
+            // ⚠️ 【§612】`wait` 在场档现在**成功**、缺席档仍拒 ⇒ 两档类型不同，
+            //    所以这一档记"成功/失败"的描述，而不是统一取消息。
             var waits = new List<string>();
             foreach (var id in new[] { "s", "t", "u" })
             {
-                waits.Add(await FailureAsync(pair, "session/wait", Parameters(id)));
+                try
+                {
+                    waits.Add("ok:" + ((await pair.B.RequestAsync("session/wait", Parameters(id)))
+                        ?.ToJsonString() ?? "<null>"));
+                }
+                catch (JsonRpcResponseError failure)
+                {
+                    waits.Add("err:" + failure.Message);
+                }
             }
             Assert.Equal(
-                [WaitNotImplemented, WaitNotImplemented, Unknown("u")],
+                ["ok:{}", "ok:{}", "err:" + Unknown("u")],
                 waits);
 
             // 换序再跑 resume：already open 消息里带的必须是各自的 id。
@@ -293,7 +314,7 @@ public sealed class SdkRegistryBackedDirectoryTests
             Assert.Equal(UnknownSession, await FailureAsync(pair, "session/wait", Parameters("s")));
 
             using var handle = registry.Register(new RegistryAgent("s", ctx));
-            Assert.Equal(WaitNotImplemented, await FailureAsync(pair, "session/wait", Parameters("s")));
+            Assert.Equal(WaitEmptyResult, await SuccessAsync(pair, "session/wait", Parameters("s")));
         }
         finally
         {

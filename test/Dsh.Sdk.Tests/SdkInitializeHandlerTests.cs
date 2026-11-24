@@ -175,7 +175,8 @@ public sealed class SdkInitializeHandlerTests
         [
             // 【§401】`r` 缺席 ⇒ 仍走 fail-loud，本条的 Assert.Contains 逐字未改。
             ("session/resume", new JsonObject { ["sessionId"] = "r" }),
-            ("session/wait", new JsonObject { ["sessionId"] = "s" }),
+            // ⚠️ 【§612】`session/wait` 已移出这张清单：它现在**成功返回 `{}`**（退化实现）。
+            //    它在**未初始化**档仍被闸门挡住，那一档由 `SdkInitializationGateTests` 判。
             ("session/working-directory/get", new JsonObject { ["sessionId"] = "s" }),
             ("session/working-directory/set", new JsonObject { ["sessionId"] = "s", ["path"] = "/tmp" }),
             ("shutdown", new JsonObject()),

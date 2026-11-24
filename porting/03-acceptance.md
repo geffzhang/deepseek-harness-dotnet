@@ -6300,3 +6300,92 @@ M2、M5 都红了。
 
 Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 `Dsh.Sdk.Tests` 78 → 88（+10），零 unsafe；差异账 426 条不变。
+
+## §612 `session/wait` 的退化实现（2026-11-23）
+
+判据 5 条（新类 `SdkWaitDegradedTests`；`Dsh.Sdk.Tests` 88 → 93）、
+变异 4 条**全判别**（3m55s）。
+
+### 先做了评估，结论是"完整实现做不了，退化实现可以做"
+
+**完整实现的量级**（实测数据）：
+
+| 项 | 数量 |
+|---|---|
+| 上游 `dsh-subagent` 本体 | **5143 行 / 22 个源文件** |
+| 判据 | **323 条 / 31 个测试文件** |
+| `manager.ts` 单文件 | **1493 行** |
+
+`waitForChildren` 只有 26 行，但它依赖 10 个概念，**本仓一个都没有**：
+`SubagentRuntime`／`resident`／`materializations`／`ownedChildren`／`ancestry`／`poke`／
+`drainDescendants`／`activation`／`SubagentRunId`／`lineage`。
+
+`resident` 的填充点在 `manager.ts:943`，那一段涉及所有权获取、三个 inbox 事件订阅、
+失败观测、父存活校验——**全是完整的生命周期管理**。
+
+**旁证：本仓之前已经判过两次这块**。`SubagentDepth` 与 `SubagentAssistantOutput` 的文档
+都写着"只落最底、最独立的一格，**服务本体不提供方法、不假装成功**"。
+
+### 退化实现为什么是准确的，不是凑数
+
+上游的循环有四步：`assertLiveAgent` → `whenIdle` → 记 `seq` →
+`subagents.waitForChildren` → 再 `assertLiveAgent`，四个条件同时成立才返回。
+
+本仓没有子代理运行时，所以第三步按**空集**处理：
+**一个没有子代理的宿主，"等所有子代理"就是对空集等待，立即返回"没有孩子"**。
+
+`waitForChildren` 的返回值是"**是否有工作需要 join**"。空集 ⇒ `false`。
+于是上游那个 `!children && ...` 条件在空集下就是 `true`——**语义上完全成立**。
+
+### ⚠️ 必须写清的边界：这是退化，不是"已经实现"
+
+每一处注释、账本、判据类文档都写了这两句：
+
+> **这是退化实现，不是"等子代理"已经实现。**
+> 将来真做子代理时，这个方法的循环体要补上那一步，**而且必须补：那时的 `false` 会是错的。**
+
+### 退化之后仍然保住的三件事（判据钉的就是它们）
+
+1. **`whenIdle` 真的被等** —— "没有子代理"不等于"不用等"。
+   判据用"释放信号之前不返回"来分辨（`WhenIdleIsActuallyAwaited`）；
+2. **`seq` 在 `whenIdle` 之后读** —— 先读会让"序号没变"退化成平凡真。
+   判据让 `whenIdle` 返回前追加一条事件：**正确实现转 1 轮，先读会转 2 轮**；
+3. **每轮都查在场** —— 代理在等待期间被摘掉要能抓住（`ALiveFailureDuringTheWaitIsNotSwallowed`）。
+
+### ⚠️ 一处诚实的缺口（记 `N031`）
+
+上游在返回前还有一句 `if (rec.failure !== undefined) throw rec.failure.error`——
+**本仓没有那张失败表**（`SessionRecord` 的 `failure` 字段是 SDK 服务器自己的记录，
+而本仓的会话记录由 `AgentRegistry` 持有、不带这个字段）。
+
+后果：**一次"代理失败且没有后续耐久终点"的 `wait` 会静默返回 `{}`**，
+而不是把那次失败抛给客户端。这是本片的真实缺口，已在代码注释里写明。
+
+### ⚠️ 夹具语义的一处修正
+
+`Find` 在 §609 时**不记** `Calls`（理由是"`Has` 已经记了"）。但那时没有任何调用方
+**直接**用 `Find`；`session/wait` 是第一个（它要代理、不只是判在场）。
+于是"查了一次"在 `Calls` 里变成零次，判据全对不上。
+
+改为：**两次调用都记**。`Calls` 观察的是"查了几次"，不是"用哪种方法查"。
+
+### 验收读数
+
+**⚠️ 一处已查清的异常**：第一次 `Release --no-incremental` 报 `exit=1` / `1 个错误`。
+查下来是**一个变异残留**：`src/Dsh.Sdk/SdkServer.cs:74` 的 `Mount(ctx, sink)` 被改成了
+`Mount(ctx, null!)`——那是 `mut_sdk_event_bridge.py` 的 M6 变异，
+**在一次被 SIGTERM 打断的脚本运行里没有还原**。
+
+**这不是「运气」**：我问 `mut_sdk_event_bridge.py --check` 时发现它的 M6 锚点 0 命中，
+顺着锚点找到了那行残留。`git checkout --` 还原之后，`git diff --stat src/` 只剩本片的 42 行。
+
+**教训**：**一次被中断的变异运行会在工作区留下改过的生产代码**，而它看起来就像「我自己的改动」。
+`git status` 里它会和真改动混在一起，**除非逐个 `git diff` 看内容**。
+以后跑变异被中断，第一件事是 `git status` + 逐文件 `git diff`，不是重跑。
+
+还原之后重跑整份（第 452 次）：**60 工程 8117 通过 / 13 跳过 / 0 失败**（合计 8130），
+与第 451 次一致 ⇒ **也证明那次残留没有影响读数**（事件桥判据当时全绿）。
+
+Release 冷构建 0 错误（复跑）；Debug 构建 0 错误；护栏 34/0/0；
+整份 **60 工程 8117 通过 / 13 跳过 / 0 失败**（合计 8130）；
+`Dsh.Sdk.Tests` 88 → 93（+5），零 unsafe；差异账 426 条不变。

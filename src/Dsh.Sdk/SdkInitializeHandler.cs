@@ -425,14 +425,48 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     /// `subagents.waitForChildren`，那些是 `N016` 的 `gap`，这里绝不返回 `{}` 冒充完成。
     /// </para>
     /// </remarks>
-    public Task<JsonNode?> SessionWaitAsync(string _)
+    public async Task<JsonNode?> SessionWaitAsync(string sessionId)
     {
         RequireInitialized();
-        if (!_sessions.Has(_))
+        if (_sessions.Find(sessionId) is not { } agent)
         {
-            throw new InvalidOperationException("unknown SDK session: " + _);
+            throw new InvalidOperationException("unknown SDK session: " + sessionId);
         }
-        throw new NotSupportedException("session/wait handler is not implemented (N016)");
+
+        // ⚠️ **这是退化实现，不是"等子代理"已经实现。**
+        //
+        // 上游的循环里有四步：`assertLiveAgent` → `whenIdle` → 记 `seq` →
+        // `subagents.waitForChildren(agent)` → 再 `assertLiveAgent`，四个条件同时成立才返回。
+        //
+        // 本仓**没有子代理运行时**（`SubagentRuntime` 整包 5143 行，10 个核心概念一个都没有，
+        // 见 §612 的评估）。所以 `waitForChildren` 那一半按"空集"处理：
+        // **一个没有子代理的宿主，"等所有子代理"就是对空集等待，立即返回"没有孩子"**。
+        //
+        // 这不是凑数——它是这个部署形态下的**准确答案**。将来真做子代理时，
+        // 这个方法的循环体要补上那一步，而且必须补：那时的 `false` 会是错的。
+        while (true)
+        {
+            RequireLiveAgent(sessionId);
+
+            await agent.WhenIdleAsync().ConfigureAwait(false);
+            var idleSeq = agent.Session.Seq;
+
+            // ⚠️ **退化点就在这里**：上游是 `await subagents?.waitForChildren(agent)`，
+            //    本仓没有那个服务 ⇒ 恒为 `false`（"没有孩子要等"）。
+
+            // ⚠️ 上游在这之后**再断言一次**：`whenIdle` 与取 seq 之间代理可能被摘掉。
+            RequireLiveAgent(sessionId);
+
+            if (agent.Status == Dsh.AgentLoop.AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))
+            {
+                // ⚠️ 上游在这里还有一句 `if (rec.failure !== undefined) throw rec.failure.error`——
+                //    **本仓没有那张失败表**（`SessionRecord` 那一层的 `failure` 字段是 SDK 服务器
+                //    自己的记录，而本仓的会话记录由 `AgentRegistry` 持有、不带这个字段）。
+                //    形状差记在 `N031`：**一次"代理失败且没有后续耐久终点"的 wait 会静默返回 `{}`**，
+                //    而不是把那次失败抛给客户端。这是本片的诚实缺口。
+                return new JsonObject();
+            }
+        }
     }
 
     /// <inheritdoc />

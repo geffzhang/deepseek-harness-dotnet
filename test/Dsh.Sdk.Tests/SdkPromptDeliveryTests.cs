@@ -178,14 +178,17 @@ public sealed class SdkPromptDeliveryTests
     [Fact]
     public async Task TheHandlerIsConsultedExactlyTwiceForADelivery()
     {
-        // ⚠️ 两次在场检查（入口 + 准入之后）各查一次；投递用的 `Find` 不计入
-        //    `Calls`——它观察的是"在场判断"，不是"取代理"。
+        // ⚠️ 【§612】**三次**：两次在场检查（入口 + 准入之后）各一次，
+        //    第三是投递时取代理的 `Find`。
+        //    §609 时 `Find` 不记 `Calls`（那时没有调用方直接用它）；
+        //    `session/wait` 出现之后统一成"查一次记一次"——判的是**查了几次**，
+        //    不是"用哪种方法查"。
         var (pair, sessions) = await ReadyAsync();
         sessions.Calls.Clear();
 
         await pair.B.RequestAsync("session/prompt", Prompt(TextBlock("x")));
 
-        Assert.Equal(["s", "s"], sessions.Calls);
+        Assert.Equal(["s", "s", "s"], sessions.Calls);
         pair.Close();
     }
 }
