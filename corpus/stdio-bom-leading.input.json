@@ -1,0 +1,6 @@
+{
+  "note": "流首 UTF-8 BOM 必须剥离（E001）。WHATWG TextDecoder 在流开始时自动剥 BOM，而 .NET Decoder 不剥 —— 不处理的话首个字段名会带一个不可见的 U+FEFF 前缀，外部表现是「工具偶尔抽风」。这条语料喂的是**整份一次读完**的形态，用来钉住「首个非空解码结果剥掉 BOM」这条基本行为；跨 chunk 的形态见下一条。payload 里那个 U+FEFF 是真实的三字节 BOM，不是占位符。",
+  "payload": {
+    "text": "﻿{\"a\":1}"
+  }
+}

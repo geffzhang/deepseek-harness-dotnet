@@ -1,0 +1,12 @@
+chunk 1 bytes 1 chars 0 firstBom no
+chunk 2 bytes 1 chars 0 firstBom no
+chunk 3 bytes 1 chars 0 firstBom no
+chunk 4 bytes 1 chars 1 firstBom no
+chunk 5 bytes 1 chars 1 firstBom no
+chunk 6 bytes 1 chars 1 firstBom no
+chunk 7 bytes 1 chars 1 firstBom no
+chunk 8 bytes 1 chars 1 firstBom no
+chunk 9 bytes 1 chars 1 firstBom no
+chunk 10 bytes 1 chars 1 firstBom no
+stripped yes
+text {"a":1}

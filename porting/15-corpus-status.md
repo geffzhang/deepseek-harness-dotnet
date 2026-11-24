@@ -1,8 +1,9 @@
 # corpus 语料落地现状与结论（P0 剩余项）
 
 > §541 起的工作记录。**§615 时效标注**：本文写于 §541，当时"13 条一条都没录成"。
-> 现在 **4 条已录**（`config-dump-insert-absolute`、`config-patch-precedence`、
-> `session-unknown-required-event`、`session-unknown-ignorable-event`），**9 条待补**。
+> 现在 **6 条已录**（`config-dump-insert-absolute`、`config-patch-precedence`、
+> `session-unknown-required-event`、`session-unknown-ignorable-event`、
+> `stdio-bom-leading`、`bom-split-across-chunks`），**7 条待补**。
 > 解锁的那一环是 **§615 新建的 `src/Dsh.Corpus` 可执行工程**——它补上了"被测方"这端，
 > 而 §541 时全仓 60 个工程**都是库、没有 `Program.cs`**。
 > 下面 §541 的取证过程**保留原文**，因为"为什么当时录不成"这件事仍然准确，
@@ -65,6 +66,10 @@
 **换句话说 `UnknownSessionEvent` 从日志读回来之后过不了 append 侧校验** —
 这条如果不修，那两条语料根本录不出来（是它们把这个缺陷暴露出来的）。
 
+**§616 又解锁两条**（`stdio-bom-leading`、`bom-split-across-chunks`），并发现 `E001`
+在本仓**此前完全没有实现**（账本登记为 accepted、代码里搜不到）——
+先实现 `Dsh.Infra/LeadingBomStripper.cs` 才录的语料。
+
 **仍然录不成**（如实记录）：
 
 | 语料 | 卡在哪 |
@@ -73,7 +78,7 @@
 | `llm-text-stream` 等 4 条 | 需真跑 LLM（模型适配器 + 真实调用） |
 | `session-roundtrip` / `session-fork-resume` | 同上，需完整会话生命周期 |
 | `config-dump-web` | 逻辑有（`ConfigDump`），缺"读 profile 目录 → 合成 → 打印"的装配 |
-| `stdio-bom-leading` / `bom-split-across-chunks` | **本片已备好入口**（`Dsh.Corpus` 复用 `ConsoleEncoding`），但还没造输入 |
+| ~~`stdio-bom-leading` / `bom-split-across-chunks`~~ | **§616 已录**（并顺带实现了原本完全空缺的 `E001`） |
 
 BOM 那两条最接近可做：入口在、`ConsoleEncoding` 已被 `Dsh.Corpus` 引用，
 只差把"带 BOM 的字节流"喂进去。

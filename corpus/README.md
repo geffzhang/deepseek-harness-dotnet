@@ -30,8 +30,8 @@
 | `config-dump-web` | `--dump-config` 完整插件树文本（行序、缩进、id 排序） | 上游实跑 `dsh --profile web --dump-config` | 待录（需 profile 装配层） |
 | `config-dump-insert-absolute` | insert 新增行，插件名用绝对 file URL；守「插入行来源是插入层」 | 参照实现 `renderConfigDump` | **已录**（§541，新增） |
 | `config-patch-precedence` | 四层 patch 覆盖优先级 | 上游 `app-boot` 测试 | **已录**（§541） |
-| `stdio-bom-leading` | 流首 UTF-8 BOM 剥离（`E001`） | 需上游构造 | 待录 |
-| `bom-split-across-chunks` | BOM 跨 chunk（首 chunk 仅 `0xEF`）（`E001`） | 需上游构造 | 待录 |
+| `stdio-bom-leading` | 流首 UTF-8 BOM 剥离（`E001`） | `Dsh.Corpus leading-bom` | **已录**（§616） |
+| `bom-split-across-chunks` | BOM 跨 chunk（首 chunk 仅 `0xEF`）（`E001`） | `Dsh.Corpus leading-bom` ＋ `chunk:1` | **已录**（§616） |
 
 > 前 9 条能从上游 golden 文件**免费获得**；后 4 条（截断、BOM×2、config-dump）需用参照实现现录。
 > BOM 两条是必录项：`difference-catalog` 里排名第 2 的高频事故，且 .NET `Decoder` 与 WHATWG `TextDecoder` 行为不同。
@@ -54,6 +54,18 @@ python porting/scripts/diff_corpus.py record --dir corpus \
 ⚠️ `config-dump-*` 两条**不是**它跑的（那是 `record_config_dump.py`）。
 `verify` 目前对整个目录用同一个 `--program`，所以按语料分派被测方这件事**还没做**——
 现在跑全目录 verify 时 `config-dump-*` 会红，那是**预期内的**，不是缺陷。
+
+### BOM 类的两条（§616）
+
+它们由同一个 `--program` 跑，但期望输出不同（一条跨块、一条不跨）。
+`--program` 是整目录共用的，所以**块大小写在 payload 里**：
+
+```json
+{ "payload": { "chunk": 1, "text": "\ufeff{...}" } }
+```
+
+`payload` 可以三种形态，程序都接受：裸字节流 / JSON 字符串 / JSON 对象（带 `chunk`）。
+**三种都要先解包再看 BOM** —— `json.dumps` 会给字符串加一对引号，那对引号把 BOM 隔到第二位。
 
 ## 为什么 B3.5（MAF 外壳）不新增语料
 

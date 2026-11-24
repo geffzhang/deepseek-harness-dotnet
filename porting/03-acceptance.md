@@ -6639,3 +6639,67 @@ Debug 构建 0 错误；护栏 34/0/0；`Dsh.Acp.Tests` 72 → 82（+10）；零
 `corpus/` 2 → 4 条，`verify` 对本片两条 **OK**；
 `Dsh.Corpus` 录出的字节可复现（两次 record 一致）；
 `src` 工程 57 → **58**，`slnx` 121 → **122**；`test` 工程仍是 64（其中 60 个有可执行产物，整份跑的就是那 60 个）。
+
+## §616 `E001` 流首 BOM 剥离 + 两条 BOM 语料（2026-11-23）
+
+语料 **4 → 6 条**（新增 `stdio-bom-leading`、`bom-split-across-chunks`）；
+`Dsh.Infra.Tests` 212 → **224**（+12）。
+
+### ⚠️ 先查清了一件事：`E001` 在本仓**完全没有实现**
+
+`porting/02-differences.md` 里 `E001` 登记为 `accepted`，措辞是
+"首个非空解码结果剥掉 BOM 字符，且从不 flush；禁止用 chunk 长度阈值之类的启发式判断"。
+
+**但代码里搜不到它**。`ConsoleEncoding.cs` 只有"输出用无 BOM 的 UTF-8"，
+`DeepSeekSse.cs` 的 BOM 剥离是**SSE 通道**的，`TerminalScreen.cs` 的 BOM 是**屏幕渲染**的
+（而且方向相反——屏幕剥离、output 帧保留）。
+
+**⇒ 两条 BOM 语料要测的行为本身不存在。** 如果直接录，录下来的是"当前不剥"的错行为，
+那不是语料，是把 bug 固化成期望值。**所以先实现、再录。**
+
+### 实现落在 `Dsh.Infra/LeadingBomStripper.cs`
+
+放 `Dsh.Infra` 的理由：它是**通用流处理**，不属于任何一个协议层
+（SDK 的 line transport 与未来的 stream-json 都要用）。
+
+三条实现决定，逐条对应 `E001` 的措辞：
+
+1. **判据是"首个非空解码结果"，不是"首个 chunk"** —— BOM 的 3 个字节可能只有第一个落在首块；
+2. **从不 flush** —— flush 会把不完整的多字节序列强行解成替换字符；
+3. **只剥一个字符，不是 `TrimStart`** —— 正文里的 `U+FEFF`（零宽不换行空格）是合法字符。
+
+### ⚠️ 实现首版就错了，判据当场抓住
+
+第一版用 `_decoder.GetCharCount(bytes, flush: false)` 判"有没有解出字符"。
+
+**`GetCharCount` 对不完整的多字节序列会*预留*一个替换字符的位置** ⇒ 一个孤立的 `0xEF`
+它返回 **1**，不是 0。于是"剥 BOM 的时机"被这个假的 1 白白消耗掉。
+
+`ABomSplitAcrossChunksIsStillStripped` 与 `ABomSplitOneByteAtATimeIsStillStripped`
+**当场红**（`Expected: "" / Actual: "��"`）。
+
+**修法**：改用 `Decoder.Convert` 的 **`bytesUsed`**——它说"这一段到底吃掉了多少字节"，
+零才意味着一个完整字符都没凑出来。缓冲区按 `bytes.Length` 分配
+（UTF-8 解出的字符数不超过字节数，1:1 是最坏的全 ASCII 情形）。
+
+**这条值得单独记**：`GetCharCount(..., flush: false)` 的返回值是**上界**而不是"实际会产出多少"。
+把它当"有没有产出"用，错得很自然。
+
+### 语料的形态：块大小写在输入里
+
+`diff_corpus.py` 的 `--program` 是**整个语料目录共用一个**，而"BOM 不跨块"与"BOM 跨块"
+是两条语料、两份不同的期望输出。
+
+**没有**去改工具（那是所有语料共享的），而是让**输入**携带块大小：
+`payload` 可以是 `{"chunk": N, "text": "…"}`。于是同一个 `--program` 能录出两种形态。
+
+程序接受三种输入形态：裸字节流 / JSON 字符串（§615 的工具约定）/ JSON 对象（本条新增）。
+
+**⚠️ 这三种都要先解包再看 BOM**：`json.dumps` 会给字符串加一对引号，那对引号把 BOM
+隔在第二位——不解包就测不到"流首"。
+
+### 验收读数
+
+`corpus/` 4 → **6 条**；`verify` 对本片两条 **OK**（`387 bytes` 跨块 vs `63 bytes` 不跨块，
+两者内容确实不同，不是同一份复制）；
+`Dsh.Infra.Tests` 212 → 224（+12），护栏 34/0/0。

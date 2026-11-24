@@ -6,6 +6,11 @@ using Dsh.Session;
 using Dsh.Session.Format;
 using Dsh.Session.Json;
 using Dsh.Cli;
+using Dsh.Infra;
+
+// ⚠️  与  各有一个 ，用途不同：
+//    这里要的是**会话存储**那一份（校验整份日志）。
+using SessionStorageContract = Dsh.Session.Persistence.StorageContract;
 using Dsh.Session.Persistence;
 
 /// <summary>
@@ -28,6 +33,9 @@ public static class Program
     /// <summary>已知模式：逐条校验会话事件。</summary>
     public const string SessionEventMode = "session-event";
 
+    /// <summary>已知模式：按字节流剥离流首 UTF-8 BOM（<c>E001</c>）。</summary>
+    public const string BomMode = "leading-bom";
+
     /// <summary>进程入口。</summary>
     /// <param name="args">第一个参数是模式名。</param>
     /// <returns>0 表示程序跑完了（判定看 stdout）；2 表示用法错。</returns>
@@ -36,12 +44,12 @@ public static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine(
-                $"usage: Dsh.Corpus <mode>\n  modes: {SessionEventMode}");
+                $"usage: Dsh.Corpus <mode>\n  modes: {SessionEventMode}, {BomMode}");
             return 2;
         }
 
         var mode = args[0];
-        if (mode != SessionEventMode)
+        if (mode is not (SessionEventMode or BomMode))
         {
             Console.Error.WriteLine($"unknown mode: {mode}");
             return 2;
@@ -51,9 +59,8 @@ public static class Program
         //    （`UTF8Encoding(encoderShouldEmitUTF8Identifier: false)`）。
         ConsoleEncoding.Apply();
 
-        var consoleIn = Console.In.ReadToEnd();
-        var input = Unwrap(consoleIn);
-        var output = ValidateSessionEvents(input);
+        ApplyChunkOption(args);
+        var output = mode == BomMode ? StripLeadingBomFromStdin() : RunSessionEvents();
 
         // ⚠️ **重定向时必须自己包一层 UTF-8。**
         //    `ConsoleEncoding.Apply()` 在 `IsOutputRedirected` 时**故意早退**——那对产品是对的
@@ -145,7 +152,7 @@ public static class Program
         // 第二段：整份判定。
         try
         {
-            StorageContract.ValidateStoredEvents(CorpusHeader, events);
+            SessionStorageContract.ValidateStoredEvents(CorpusHeader, events);
         }
         catch (Exception error) when (error is SessionFormatUnsupportedException
             or SessionFormatException
@@ -161,6 +168,152 @@ public static class Program
             .Append(" accepted ").Append(events.Count)
             .Append(" rejected 0\n");
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// 读 stdin 的**原始字节**，按 <c>E001</c> 剥离流首 BOM，报告结果。
+    /// </summary>
+    /// <returns>结果报告。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 必须读原始字节，不能走 <c>Console.In</c>。</b> <c>StreamReader</c> 默认会
+    /// **自己**检测并吞掉 BOM——那样测的就不是本仓的 <see cref="LeadingBomStripper"/>，
+    /// 而是 .NET 的 `StreamReader`。<c>E001</c> 要守的是"我们这一侧做了什么"，
+    /// 所以入口必须是 <c>OpenStandardInput()</c> 的字节流。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 分块喂、逐块报。</b> 语料要能看见"跨 chunk 的 BOM"这件事，
+    /// 所以报告里逐块列出"这一块解出了几个字符、首字符是不是 BOM"。
+    /// </para>
+    /// </remarks>
+    private static string StripLeadingBomFromStdin()
+    {
+        // ⚠️ **先整份读进来、解包、再按 ChunkSize 分块喂。**
+        //
+        //    两个理由：
+        //    ① `diff_corpus.py` 送来的 `payload` 是 `json.dumps` 的结果，字符串形态下
+        //       **一定会多一对引号**（`"<BOM>body"`）。那对引号把 BOM 隔在第二位，
+        //       测不到"流首 BOM"。所以要先解包——**这与 §615 定下的
+        //       "被测方接受工具送来的带引号形态"是同一条约定**，不是新特例。
+        //    ② 分块必须发生在解包**之后**：`--chunk` 要测的是
+        //       `LeadingBomStripper` 的分块行为，不是"JSON 解包的分块行为"。
+        using var stdin = Console.OpenStandardInput();
+        using var raw = new MemoryStream();
+        stdin.CopyTo(raw);
+        var (bytes, chunkFromInput) = UnwrapBytes(raw.ToArray());
+        var blockSize = chunkFromInput > 0 ? chunkFromInput : ChunkSize;
+
+        var stripper = new LeadingBomStripper();
+        var builder = new StringBuilder();
+
+        // ⚠️ BOM 可能跨块，所以不能只看首块——要累计**流首三字节**。
+        var head = new List<byte>(3);
+        var total = new StringBuilder();
+        var chunk = 0;
+
+        for (var offset = 0; offset < bytes.Length; offset += blockSize)
+        {
+            chunk += 1;
+            var size = Math.Min(blockSize, bytes.Length - offset);
+            for (var index = 0; index < size && head.Count < 3; index++)
+            {
+                head.Add(bytes[offset + index]);
+            }
+
+            var text = stripper.Decode(bytes.AsSpan(offset, size));
+            total.Append(text);
+            builder.Append("chunk ").Append(chunk)
+                .Append(" bytes ").Append(size)
+                .Append(" chars ").Append(text.Length)
+                .Append(" firstBom ").Append(text.Length > 0 && text[0] == LeadingBomStripper.Bom ? "yes" : "no")
+                .Append('\n');
+        }
+
+        if (bytes.Length == 0)
+        {
+            builder.Append("chunk 0 bytes 0 chars 0 firstBom no\n");
+        }
+
+        // ⚠️ `stripped` 必须由**原始字节**判，不能由"剥前/剥后是否相等"判——
+        //    已经剥过之后两次都是干净文本，那样判永远是 `no`（§616 首版就这么错的）。
+        var startsWithBom = head.Count == 3
+            && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF;
+        builder.Append("stripped ").Append(startsWithBom ? "yes" : "no").Append('\n');
+        builder.Append("text ").Append(total).Append('\n');
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// 把 stdin 的原始字节还原成"逻辑流 + 块大小"。
+    /// </summary>
+    /// <param name="bytes">读到的原始字节。</param>
+    /// <returns>逻辑流字节与分块大小（0 表示用命令行给的 <see cref="ChunkSize"/>）。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 为什么块大小可以写在输入里。</b> `diff_corpus.py` 的 `--program` 是
+    /// **整个语料目录共用一个**，而"BOM 不跨块"与"BOM 跨块"是两条语料、两份不同的期望输出。
+    /// 让块大小跟着**输入**走，就不必为语料分派不同程序——那是本片唯一没做的事。
+    /// </para>
+    /// <para>
+    /// <b>接受三种形态：</b>
+    /// </para>
+    /// <list type="number">
+    /// <item>裸字节流（首字节不是 <c>"</c>）：原样，块大小用命令行。</item>
+    /// <item>JSON 字符串（§615 的工具约定，`json.dumps(payload)` 的产物）：解包，块大小用命令行。</item>
+    /// <item>JSON 对象 <c>{"chunk": N, "text": "…"}</c>：解包并采用里面的块大小。</item>
+    /// </list>
+    /// <para>
+    /// <b>⚠️ 形态 2 与 3 都必须先解包再看 BOM。</b> `json.dumps` 会给字符串加一对引号，
+    /// 那对引号把 BOM 隔在第二位——不解包就测不到"流首"。
+    /// </para>
+    /// </remarks>
+    private static (byte[] Bytes, int Chunk) UnwrapBytes(byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+
+        if (bytes.Length == 0 || bytes[0] is not ((byte)'"') and not ((byte)'{'))
+        {
+            return (bytes, 0);
+        }
+
+        SessionJsonValue parsed;
+        try
+        {
+            parsed = SessionJsonText.Parse(Encoding.UTF8.GetString(bytes));
+        }
+        catch (SessionFormatException)
+        {
+            return (bytes, 0);
+        }
+
+        if (parsed is SessionJsonString literal)
+        {
+            return (Encoding.UTF8.GetBytes(literal.Value), 0);
+        }
+
+        if (parsed is not SessionJsonObject @object
+            || @object.Get("text") is not SessionJsonString textValue)
+        {
+            return (bytes, 0);
+        }
+
+        var chunk = @object.Get("chunk") is SessionJsonValue chunkValue
+            && chunkValue is not null
+            && int.TryParse(chunkValue.ToString(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var size)
+            && size > 0
+                ? size
+                : 0;
+
+        return (Encoding.UTF8.GetBytes(textValue.Value), chunk);
+    }
+
+    /// <summary>读 stdin 并跑会话事件校验。</summary>
+    /// <returns>结果报告。</returns>
+    private static string RunSessionEvents()
+    {
+        var consoleIn = Console.In.ReadToEnd();
+        return ValidateSessionEvents(Unwrap(consoleIn));
     }
 
     /// <summary>
@@ -214,6 +367,36 @@ public static class Program
     private static string OneLine(string text) =>
         text.Replace("\r", " ", StringComparison.Ordinal)
             .Replace("\n", " ", StringComparison.Ordinal);
+
+    /// <summary>读 stdin 时每次取多少字节。</summary>
+    /// <remarks>
+    /// <b>⚠️ 用命令行参数而不是环境变量。</b> `diff_corpus.py` 的 `--program` 会被
+    /// `str.split()` 切开后直接执行，**它不传 env**——环境变量只能靠继承，
+    /// 那会让"这条语料用多大的块"这件事躲在进程环境里，读语料的人看不见。
+    /// 参数是写在 `--program` 里的，一眼能看出来。
+    ///
+    /// <b>⚠️ 只认正整数。</b> 0 或负数会让 `Read` 空转（甚至死循环），
+    /// 所以判非法就退回默认值——不能因为一个参数把工具卡住。
+    /// </remarks>
+    private static int ChunkSize { get; set; } = 4100;
+
+    /// <summary>从命令行尾部取可选的块大小（`--chunk N`）。</summary>
+    /// <param name="args">整个参数表。</param>
+    /// <remarks>
+    /// <b>⚠️ 非法值不报错、退回默认。</b> 这条命令是语料录制脚本调起来的，
+    /// 让它为一个可选参数退出会把"语料录不成"和"参数写错了"混成同一件事。
+    /// </remarks>
+    private static void ApplyChunkOption(string[] args)
+    {
+        for (var index = 1; index < args.Length - 1; index++)
+        {
+            if (args[index] == "--chunk" && int.TryParse(args[index + 1], out var size) && size > 0)
+            {
+                ChunkSize = size;
+                return;
+            }
+        }
+    }
 
     /// <summary>语料用的固定会话 id（报告里不该出现随机值，否则语料不可复现）。</summary>
     private static readonly SessionId CorpusSession = new("corpus");
