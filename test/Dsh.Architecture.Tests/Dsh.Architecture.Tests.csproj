@@ -88,6 +88,8 @@
     <ProjectReference Include="..\..\src\Dsh.RemoteAccess\Dsh.RemoteAccess.csproj" />
     <!-- §615：语料可执行体也要被护栏看得见（新工程必须显式登记）。 -->
     <ProjectReference Include="..\..\src\Dsh.Corpus\Dsh.Corpus.csproj" />
+    <!-- §624：回放 provider 也要被护栏看得见（新工程必须显式登记）。 -->
+    <ProjectReference Include="..\..\src\Dsh.Llm.Replay\Dsh.Llm.Replay.csproj" />
   </ItemGroup>
 
 </Project>

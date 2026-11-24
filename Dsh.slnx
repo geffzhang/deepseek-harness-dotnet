@@ -37,6 +37,7 @@
     <Project Path="src/Dsh.Semver/Dsh.Semver.csproj" />
     <Project Path="src/Dsh.Cli/Dsh.Cli.csproj" />
     <Project Path="src/Dsh.Corpus/Dsh.Corpus.csproj" />
+    <Project Path="src/Dsh.Llm.Replay/Dsh.Llm.Replay.csproj" />
     <Project Path="src/Dsh.AtomicWrite/Dsh.AtomicWrite.csproj" />
     <Project Path="src/Dsh.Http.Proxy/Dsh.Http.Proxy.csproj" />
     <Project Path="src/Dsh.LaunchEnvironment/Dsh.LaunchEnvironment.csproj" />
@@ -89,6 +90,7 @@
     <Project Path="test/Dsh.Session.Format.Catalog.Tests/Dsh.Session.Format.Catalog.Tests.csproj" />
     <Project Path="test/Dsh.Session.Persistence.Tests/Dsh.Session.Persistence.Tests.csproj" />
     <Project Path="test/Dsh.Session.Json.Tests/Dsh.Session.Json.Tests.csproj" />
+    <Project Path="test/Dsh.Llm.Replay.Tests/Dsh.Llm.Replay.Tests.csproj" />
     <Project Path="test/Dsh.Session.Projection.Tests/Dsh.Session.Projection.Tests.csproj" />
     <Project Path="test/Dsh.Sandbox.Policy.Tests/Dsh.Sandbox.Policy.Tests.csproj" />
     <Project Path="test/Dsh.Sandbox.WindowsAcl.Tests/Dsh.Sandbox.WindowsAcl.Tests.csproj" />

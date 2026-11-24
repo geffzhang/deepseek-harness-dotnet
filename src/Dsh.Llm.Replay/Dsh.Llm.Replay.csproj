@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    回放 provider（上游 `@deepseek-ai/dsh-llm-replay` 的运行时半边）。
+
+    **为什么不塞进 `Dsh.Llm`。** `Dsh.Llm` 是**生产**的模型调用层：适配器注册、
+    重试、配额、连接管理。回放是**测试支撑**——它不连网、不重试、不配额，
+    只把一份录好的脚本按顺序播出来。把测试支撑塞进生产层会让产品二进制
+    多出一条"只要给个脚本就能假装模型在说话"的路径，那是 §198「不为测试改产品形状」的反面。
+
+    **为什么它需要同时引用 `Dsh.Llm` 与 `Dsh.Session.Json`。**
+    脚本的类型（`ReplayEntry`）与解析在 `Session.Json` 那边（因为脚本是从会话推导出来的），
+    而播出来的东西要能被 `ILlmCallSource` 消费（在 `Dsh.Llm`）。这一层正好站在两者之间。
+
+    **⚠️ 它不碰宿主装配。** 上游 `installLlmReplay` 里 `ctx.llm.registerAdapter(...)`
+    与 `ctx.get('deepseekLlmApiExtensions')` 是 cordis 插件系统的事——
+    那是 `Dsh.Cordis` 的领域，等真正的宿主接线时再那一侧做。
+    本工程只提供**能被接线的零件**：绑定状态机、条目播放、消费完整性校验。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Llm.Replay</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Llm\Dsh.Llm.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Json\Dsh.Session.Json.csproj" />
+  </ItemGroup>
+
+</Project>

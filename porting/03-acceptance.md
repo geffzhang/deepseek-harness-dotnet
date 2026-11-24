@@ -7137,3 +7137,67 @@ export type ReplayEntry =
 
 `Dsh.Session.Json.Tests` 223 → **240**（+17）；变异 3 条全判别（31s）且源码无残留；
 对拍 **6/6**；护栏 34/0/0。
+
+## §624 回放条目播放 ＋ 新工程 `Dsh.Llm.Replay`（2026-11-23）
+
+判据 10 条（新工程 `Dsh.Llm.Replay.Tests`）、变异 3 条**全判别**（29 秒）。
+
+### 先缩了范围：`installLlmReplay` 里只有一段能做
+
+上游 `installLlmReplay`（约 100 行）混了两层：
+
+| 部分 | 归属 | 本片 |
+|---|---|---|
+| `replayEntry`（条目 → chunk 流） | **纯逻辑** | ✅ **本片做了** |
+| 会话绑定 / 游标 / 脚本耗尽 / `assertConsumed` | 纯状态机 | 下一步 |
+| `ctx.llm.registerAdapter(...)` | cordis 插件系统 | 不做（`Dsh.Cordis` 领域） |
+| `ctx.get('deepseekLlmApiExtensions')` | 宿主服务发现 | 不做 |
+
+**把插件装配搬进来只会得到一个"没有宿主的插件"**——那是 §615 记过的同一个判断。
+
+### 新工程 `Dsh.Llm.Replay`
+
+**为什么不塞进 `Dsh.Llm`**：`Dsh.Llm` 是**生产**的调用层（适配器注册、重试、配额）。
+回放是**测试支撑**——不连网、不重试、不配额。混进去会让产品二进制多出一条
+"给个脚本就能假装模型在说话"的路径，那是 §198 的反面。
+
+**为什么需要同时引 `Dsh.Llm` 与 `Dsh.Session.Json`**：脚本类型与解析在后者（脚本从会话推导），
+播出来的东西要能被前者消费。这一层正好站在两者之间。
+
+### `throw` 分支的顺序是这一片最要紧的东西
+
+上游 `replayEntry` 三种语义：
+
+| kind | 语义 |
+|---|---|
+| `chunks` | 原样吐完 |
+| **`throw`** | **先把 `chunks` 全部吐完，再抛错** |
+| `hang` | 吐两个固定 chunk，然后**停在那里等取消** |
+
+**`throw` 不是"抛错"，是"重放抛错分支"。** 真实 provider 在流到一半挂掉时，
+调用方**已经看到了那些部分输出**。先抛错会让它看到一个空流 + 一个错误——
+**而它在真实场景里看到的不是那样。** 判据 `AThrowEntryYieldsItsChunksBeforeThrowing`
+同时断言"吐出来了"与"然后才抛"。
+
+### ⚠️ 取消检查的位置
+
+放在**每个 chunk 之前**（`GateAsync` 里先 `ThrowIfCancellationRequested` 再 `pace`）。
+两处细节：
+
+1. 放到 `yield` 之后会让**取消晚一个 chunk**；
+2. 放在 `pace` 之后会让一次已取消的调用**先把节奏等完**——在 `pace` 是真实间隔时白等一场。
+
+变异 M2 把第二道检查删掉，`ACancelledSignalStopsBeforeTheFirstChunk` 与
+`GCancellationBetweenChunksIsObserved` **双双变红**（实测连带，已记进变异表）。
+
+### ⚠️ 护栏又拦下 5 条，与 §615 同一根因
+
+新工程必须被**显式登记**——护栏从自己的输出目录找程序集。
+加 `Dsh.Architecture.Tests` 对该工程的引用后 **34/34 全绿**。
+
+**这是机制第二次兑现**：新工程不能因为"它只是测试支撑"就豁免检查。
+
+### 验收读数
+
+新工程 `Dsh.Llm.Replay`（`src` 58 → **59**）；`Dsh.Llm.Replay.Tests` 10 条；
+变异 3 条全判别（29s）且源码无残留；护栏 34/0/0；`slnx` 122 → **124**。
