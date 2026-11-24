@@ -5548,9 +5548,11 @@ Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 5. **用 `IndexOf('=')` 而不是 `Split('=')`**——后者会把 `Exec=foo --bar=baz` 截断成 `--bar`。
 
 另外两条容易漏的：**同时认 `
-` 与 `
+` 与 `
+
 `**（只用 `
-` 切会让值尾带 ``，
+` 切会让值尾带 `
+`，
 在路径拼接里变成文件名的一部分）；**重复键后者覆盖前者**（INI 惯例）。
 
 ### 五、数据目录：`filter(Boolean)` 不是防御性代码
@@ -6447,3 +6449,107 @@ M1 把 `_shutdownTask ??= PerformShutdown()` 改成 `= PerformShutdown()`。
 Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 整份 **60 工程 8123 通过 / 13 跳过 / 0 失败**（合计 8136）；
 `Dsh.Sdk.Tests` 93 → 99（+6）；零 unsafe；差异账 427 条不变。
+
+## §614 ACP 协议错误与失败分类（2026-11-23）
+
+判据 10 条（新类 `AcpProtocolErrorTests`；`Dsh.Acp.Tests` 72 → 82）、
+变异 3 条**全判别**（1m36s）。
+
+### 先做了评估：ACP 的缺口不是"方法没写"，是"没有那台状态机"
+
+**实测数据**：
+
+| 项 | 数值 |
+|---|---|
+| 上游 `InflightPrompt` 字段 | **14 个** |
+| 上游 `inflight` 引用 | **65 处** |
+| 上层 `AcpSession` 主体（`session.ts`） | 566 行 |
+| 本仓 `src/Dsh.Acp` | **2856 行 / 13 文件**（**已超上游 1869 行**） |
+| 本仓 `inflight` 命中 | **0** |
+
+本仓那 13 个文件全是**零件层**（codec／content／permission／mcp／model-control／
+session-list／updates／image-admission／ownership-gate）。
+
+**`cancel()` 与 `onAgentError()` 不是独立方法**——它们各自操作那 14 个字段里的若干个：
+
+```ts
+cancel() { this.cancelPrompt(...)      // 要 admissionController / cancellationDone
+           if (inflight === undefined) this.agent.cancel({ kind: 'user' }) }
+onAgentError(e) { if (!inflight.messageQueued) return   // 要 messageQueued
+                  inflight.agentError = ...             // 要 agentError
+                  this.settleAfterQuiescence(inflight) } // 要 settlementStarted
+```
+
+**没有状态机，它们没有可操作的对象。** 所以本片**不碰**状态机。
+
+### 本片落的：错误分类（「谁的错」这条分界线）
+
+那是**纯函数**——「什么失败算什么协议错误」不依赖状态机，而且**立刻有用**：
+`AcpCodec` 之前只有 `stopReason` 映射，**没有任何错误码面**。
+
+`AcpProtocolError` 三个成员：
+
+| 成员 | 产出 |
+|---|---|
+| `InvalidParams(detail)` | `-32602`，调用方给错了 |
+| `Internal(detail)` | `-32603`，宿主自己坏了 |
+| `FromFailure(error)` | 把内部失败收敛成上面两类之一 |
+
+### 分界线不是「严重程度」，是「谁的错」
+
+- **`invalidParams`**：未知会话 id、会话已激活、不可恢复、cwd 不匹配、cwd 不是绝对路径、
+  MCP 配置非法、模型配置非法——**都是"再调一次也一样"的输入问题**；
+- **`internalError`**：bridge 已销毁、连接在会话创建中途关闭、代理被外部摘掉、close 失败——
+  **都是"输入没错但这一侧坏了"**。
+
+**这条线有实际后果**：ACP 客户端通常对 `invalidParams` **不重试**（改输入才有意义），
+对 `internalError` 可能重试或提示用户。**把它们合成一类会让这两种处置都变错。**
+
+### 三条实现决定
+
+**① 错误类型在 `Dsh.Acp` 自己这一层，不复用 SDK 的 `JsonRpcResponseError`。**
+ACP 是另一个协议——错误码、detail 写法、分类规则都由 ACP 规范决定。
+复用会让两个协议的错误面强行合流，而它们的 `-32602` 语义并不相同。
+
+**② 未知异常一律算 `internalError`，不吞、不猜。** 把它算成 `invalidParams`
+会让客户端以为"改输入就能好"，而实际是宿主坏了——**那会把一个需要人修的问题
+变成一次无意义的重试**。
+
+**③ 已是协议错误的异常原样透传。** 再包一层会换掉码——一个 `invalidParams`
+经过两级 `catch` 会变成 `internalError`，那是"越靠近边界越不准"的典型后果。
+
+### ⚠️ M1 首轮暴露了判据的缺口：只验分类、没验码
+
+M1 把 `InvalidParamsCode` 改成 `-32603`（两个常量同值）。**首轮 `T144`/`T145` 没红。**
+
+根因：那两条判据只断言 `IsInvalidParams` —— 而两个常量同值时，
+`IsInvalidParams` 对**两类错误都返回 true**，判据失去分辨力。
+
+**修法**：给两条都补 `Assert.Equal(-32602, error.Code)`。
+**码与分类两者都要钉**——只钉一个，另一个写错时判据是绿的。
+
+这是"判据观察面不够窄"的另一种形态：不是观察错了对象，是**只观察了派生物**。
+
+### ⚠️ 整份跑出一条第 455 次的偶发红（不是本片的代码，是本片让它暴露的）
+
+第 455 次整份报 `failed=1`，落在 `Dsh.Tools.Tests`：
+`DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling`。**单独跑三遍全绿** ⇒ 偶发。
+
+**根因不在生产代码，在判据的同步点**：它用 `await Task.Delay(20)` 当同步点，断言
+"迟到的 `second` 还在飞"。而 `ContinueWith` 走 **ThreadPool**——全仓 60 个 exe 并发跑时
+20ms 可能不够，那时 `second` 还没 `Track`，`DrainAsync` 就**正常地**提前收敛了。
+
+**生产代码是对的**：`DetachedRuns.DrainAsync` 用「连续两次观测到空才退出」避免窗口误判，
+而且 `_draining` 集合会在 `await` 期间被 `Track` 追加（同一对象引用）——它处理了这个竞态。
+
+**修法：把时间假设换成可观察的同步点。** 用一个 `TaskCompletionSource` 记录
+「`Track(second)` 真的被调用过」，等它而不是等 20ms。
+
+**验证**：单跑 3 遍全绿；**8 个并发实例同跑，8×5 条全绿**（这才是"负载下稳定"的证据）。
+
+**这是一条独立的判据缺陷，与本片无关**，但值得记：**用 `Task.Delay` 当同步点的判据
+在单跑时永远是绿的，只有全仓并发才会暴露**。
+
+### 验收读数
+
+Debug 构建 0 错误；护栏 34/0/0；`Dsh.Acp.Tests` 72 → 82（+10）；零 unsafe。

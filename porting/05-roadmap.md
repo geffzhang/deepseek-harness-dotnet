@@ -55258,3 +55258,26 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
 - **⚠️ 两条判据改写过一次，为了不给 handler 开测试孔**：第一版想比 `handler.ShutdownTaskForTest`
   （**为测试开孔**、把实现钉进判据）；改成 `ConcurrentShutdownsShareOneTransition`——
   两个并发请求都拿 `{}`，**用外部可观察后果**（之后 `resume` 报 `shutting down`）证明状态置位。
+
+## §614 ACP 协议错误与失败分类（2026-11-23）
+
+判据 10（`AcpProtocolErrorTests`；`Dsh.Acp.Tests` 72 → 82）、变异 3 **全判别**（1m36s）。
+
+- **评估结论：ACP 的缺口不是「方法没写」，是「没有那台状态机」**。
+  上游 `InflightPrompt` **14 个字段**、`inflight` **65 处引用**、`AcpSession` 主体 566 行；
+  本仓 `src/Dsh.Acp` **2856 行 / 13 文件（已超上游 1869 行）但 `inflight` 零命中**——
+  全是**零件层**。`cancel()`／`onAgentError()` **不是独立方法**，各操作那 14 个字段里的若干个，
+  **没有状态机就没有可操作的对象** ⇒ **本片不碰状态机**。
+- **本片落的：错误分类（「谁的错」这条线）**——纯函数，不依赖状态机，且立刻有用
+  （`AcpCodec` 之前只有 `stopReason`，**没有任何错误码面**）。
+  `AcpProtocolError`：`InvalidParams`（`-32602`）／`Internal`（`-32603`）／`FromFailure`。
+- **分界线不是「严重程度」，是「谁的错」**：`invalidParams` = 再调一次也一样（未知会话／已激活／
+  cwd 不对／配置错）；`internalError` = 输入没错但这一侧坏了（bridge 已销毁／连接中断／代理被摘）。
+  **有实际后果**：客户端对前者**不重试**、对后者可能重试——**合成一类会让两种处置都变错**。
+- **三条实现决定**：①错误类型在 `Dsh.Acp` 自己这层，**不复用 SDK 的 `JsonRpcResponseError`**
+  （两个协议的 `-32602` 语义并不相同）／②**未知异常一律算 `internalError`，不吞不猜**
+  （算成 `invalidParams` 会把"需要人修"变成"无意义重试"）／③**已是协议错误的异常原样透传**
+  （再包一层会换掉码 ⇒「越靠近边界越不准」）。
+- **⚠️ M1 首轮暴露判据缺口：只验分类、没验码**。`T144`/`T145` 只断言 `IsInvalidParams`——
+  两常量同值时它对**两类都返回 true**，判据失去分辨力。**修法**：补 `Assert.Equal(-32602, code)`。
+  **码与分类两者都要钉**。这是「观察面不够窄」的另一种形态：**只观察了派生物**。

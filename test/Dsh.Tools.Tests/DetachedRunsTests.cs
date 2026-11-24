@@ -74,13 +74,29 @@ public sealed class DetachedRunsTests
         detached.Track(first.Promise);
 
         // 迟到的运行从第一条链自己的后续里进入注册表——在 drain 快照完第一波之后。
-        _ = first.Promise.ContinueWith(_ => detached.Track(second.Promise), TaskScheduler.Default);
+        //
+        // ⚠️ **不用 `Task.Delay` 当同步点。** 原版是 `await Task.Delay(20)` 再断言
+        //    "second 还在飞"，而 `ContinueWith` 走 ThreadPool —— 全仓 60 个 exe 并发跑时
+        //    20ms 可能不够，那时 `second` 还没 `Track`，`DrainAsync` 就提前收敛了
+        //    ⇒ 判据偶发红（第 455 次整份里红过一次，单独跑三遍全绿）。
+        //
+        //    改成**等一个可观察的同步点**：`Track(second)` 真的被调用过。
+        var tracked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = first.Promise.ContinueWith(
+            _ =>
+            {
+                detached.Track(second.Promise);
+                tracked.TrySetResult();
+            },
+            TaskScheduler.Default);
 
         var drained = false;
         var draining = detached.DrainAsync().ContinueWith(_ => drained = true, TaskScheduler.Default);
 
         first.Resolve();
-        await Task.Delay(20);
+
+        // 等到 second 确实进过注册表；这时 `drained` 一定还是 false（second 的 Promise 没解）。
+        await tracked.Task;
         Assert.False(drained); // second 还在飞
 
         second.Resolve();
