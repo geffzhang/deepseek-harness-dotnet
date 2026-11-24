@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    语料的可执行被测方（corpus 纪律第 1 条）。
+
+    **为什么本仓需要第一个 exe 工程。**
+    `corpus/README.md` 的语料是"stdin 进、stdout 出"的**程序比对**，它必须有一个
+    能被 `diff_corpus.py` 的 program 参数调起来的可执行体。在此之前全仓 60 个工程
+    都是库，没有 `Program.cs` ⇒ 语料一条都录不成（`porting/15-corpus-status.md` 记的正是这件事）。
+
+    **为什么它是独立工程而不是塞进 `Dsh.Cli`。**
+    `Dsh.Cli` 是**产品**的 CLI 装配（profile boot、launch environment、shutdown）；
+    这个工程是**验收工具**，只服务语料录制与回放。把验收工具塞进产品工程会让
+    "产品二进制"多出一批只在测试时用的开关——那是 §198「不为测试改产品形状」的反面。
+
+    **它凭什么这么小。**
+    逻辑全在既有库里：`SessionEventReader.Decode`（JSONL → 强类型事件）＋
+    `SessionEventValidation.ValidateEventData`（未知事件 / 载荷形状）。本工程**只做胶水**：
+    读 stdin、按行切、解码、校验、按约定输出。**任何一条业务规则都不该出现在这里**——
+    出现了就说明它在库里缺席，那要回库补。
+
+    AOT 三件套与库工程同规格：这个 exe 要能被 `dotnet publish` 成独立可执行体，
+    而语料录制要在**没有 SDK 的环境**里也能跑。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Corpus</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Json\Dsh.Session.Json.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
+    <!-- 控制台 UTF-8（无 BOM）：`stdio-bom-*` 两条语料守的就是这件事，
+         必须用**产品同一套**实现，否则语料测的是一个"语料专用"的编码器。 -->
+    <ProjectReference Include="..\Dsh.Cli\Dsh.Cli.csproj" />
+  </ItemGroup>
+
+</Project>

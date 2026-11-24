@@ -190,6 +190,33 @@ internal static class JsonSerializable
 
             pending.Push(new Step(current, null, null, -1, Leave: true));
 
+            // ⚠️ **只读字典必须先于 `IDictionary` 判**（§615 修）。
+            //    从 JSONL 读回来的对象是 `SessionJsonRead.JsonObjectMap`——它只实现
+            //    `IReadOnlyDictionary<string, object?>`，**不是** `IDictionary`。
+            //    漏了这一支的话它会掉进下面的 `IEnumerable` 分支，被当成**列表**处理，
+            //    元素是 `KeyValuePair`（值类型）⇒ 落到"值类型一律拒"那条
+            //    ⇒ 一份完全合法的 `unknown` 事件载荷被判成"不可序列化"。
+            //
+            //    `IReadOnlyDictionary` 与 `IDictionary` 的**键序语义在这里等价**：
+            //    两者都按枚举顺序给出条目，而语料比的是字节（键序是契约）。
+            if (current is IReadOnlyDictionary<string, object?> readOnly)
+            {
+                var entries = new List<(string Key, object? Value)>(readOnly.Count);
+                foreach (var entry in readOnly)
+                {
+                    entries.Add((entry.Key, entry.Value));
+                }
+
+                var copied = new Dictionary<string, object?>(entries.Count, StringComparer.Ordinal);
+                Assign(step, copied, ref result);
+                for (var index = entries.Count - 1; index >= 0; index--)
+                {
+                    pending.Push(new Step(entries[index].Value, copied, entries[index].Key, -1, Leave: false));
+                }
+
+                continue;
+            }
+
             if (current is System.Collections.IDictionary dictionary)
             {
                 var entries = new List<(string Key, object? Value)>(dictionary.Count);

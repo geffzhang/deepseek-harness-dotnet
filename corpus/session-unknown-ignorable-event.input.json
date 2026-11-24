@@ -1,0 +1,4 @@
+{
+  "note": "未知但标了 ignorable 的事件类型 → 跳过并保留载荷，不得拒绝整份日志。与上一条构成**成对判据**：同一份输入只差一个 ignorable 字段，结果必须从「整份拒绝」翻成「全部接受」。守的是 §403 那条分界线——只有写入方显式标了可忽略才允许跳过，那是「更新的 harness 写下的、本构建可以安全地不知道」。",
+  "payload": "{\"type\":\"turn/start\",\"seq\":1,\"time\":0,\"data\":{\"turn\":1}}\n{\"type\":\"nope/unknown\",\"seq\":2,\"time\":0,\"data\":{\"kept\":\"payload\"},\"ignorable\":true}\n"
+}

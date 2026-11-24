@@ -23,8 +23,8 @@
 | `llm-tool-call-stream` | 工具调用参数边生成边解析 | `goal-tools/stream-json.expected.jsonl` | 待录 |
 | `llm-truncated-tool-call` | 截断时半截 JSON **不得执行**，全部返回错误 | 需上游构造 | 待录 |
 | `session-roundtrip` | 事件写入→读出，字节与语义双向一致 | `session.expected.jsonl` | 待录 |
-| `session-unknown-required-event` | 未知必需事件 → 拒绝解释整份日志 | `current-event-admission.spec.ts` | 待录 |
-| `session-unknown-ignorable-event` | `ignorable` 事件 → 跳过但保留 | 同上 | 待录 |
+| `session-unknown-required-event` | 未知必需事件 → 拒绝解释整份日志 | `current-event-admission.spec.ts` | **已录**（§615） |
+| `session-unknown-ignorable-event` | `ignorable` 事件 → 跳过但保留 | 同上 | **已录**（§615） |
 | `session-tail-corruption` | 尾部半条记录 → 丢弃尾部并报告，不猜 | 上游 `repair` 相关测试 | 待录 |
 | `session-fork-resume` | 分叉点与恢复位置 | `fork.spec.ts`、`resume.spec.ts` | 待录 |
 | `config-dump-web` | `--dump-config` 完整插件树文本（行序、缩进、id 排序） | 上游实跑 `dsh --profile web --dump-config` | 待录（需 profile 装配层） |
@@ -35,6 +35,25 @@
 
 > 前 9 条能从上游 golden 文件**免费获得**；后 4 条（截断、BOM×2、config-dump）需用参照实现现录。
 > BOM 两条是必录项：`difference-catalog` 里排名第 2 的高频事故，且 .NET `Decoder` 与 WHATWG `TextDecoder` 行为不同。
+
+## 谁是被测方（§615）
+
+会话事件类的语料由 **`src/Dsh.Corpus`** 执行（本仓第一个可执行工程）：
+
+```bash
+python porting/scripts/diff_corpus.py record --dir corpus \
+  --program "./src/Dsh.Corpus/bin/Debug/net11.0/Dsh.Corpus.exe session-event"
+```
+
+它只做胶水：`SessionEventReader.Decode`（JSONL → 强类型事件）＋
+`StorageContract.ValidateStoredEvents`（整份日志判定）。**任何业务规则都不该出现在那里**。
+
+⚠️ 它的输出就是 `.expected.json` 的逐字节内容，所以**那份报告格式是契约**：
+改成会要重录全部会话事件语料。
+
+⚠️ `config-dump-*` 两条**不是**它跑的（那是 `record_config_dump.py`）。
+`verify` 目前对整个目录用同一个 `--program`，所以按语料分派被测方这件事**还没做**——
+现在跑全目录 verify 时 `config-dump-*` 会红，那是**预期内的**，不是缺陷。
 
 ## 为什么 B3.5（MAF 外壳）不新增语料
 

@@ -1,0 +1,4 @@
+ok 1 turn/start
+ok 2 nope/unknown
+reject session "corpus" contains event type "nope/unknown" (seq 2) unknown to this harness and not marked ignorable; refusing to interpret the log — it was likely written by a newer harness
+total 2 accepted 0 rejected 2

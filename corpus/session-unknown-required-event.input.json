@@ -1,0 +1,4 @@
+{
+  "note": "未知且未标 ignorable 的事件类型 → 拒绝解释整份日志。守 StorageContract.ValidateStoredEvents 的第一遍扫描：错误文案必须逐字（含 'refusing to interpret the log' 与 'likely written by a newer harness'），且判定粒度是**整份**而不是逐条——同一份日志里前面那条合法事件也要一起被拒（accepted 0）。这条是 difference-catalog 里的高频事故：把一个未来版本写下的事件当成本版本的正常事件读。",
+  "payload": "{\"type\":\"turn/start\",\"seq\":1,\"time\":0,\"data\":{\"turn\":1}}\n{\"type\":\"nope/unknown\",\"seq\":2,\"time\":0,\"data\":{}}\n"
+}

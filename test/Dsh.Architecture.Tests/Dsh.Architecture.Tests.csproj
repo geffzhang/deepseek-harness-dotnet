@@ -86,6 +86,8 @@
     <ProjectReference Include="..\..\src\Dsh.TokenMeter\Dsh.TokenMeter.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Rpc.Host\Dsh.Rpc.Host.csproj" />
     <ProjectReference Include="..\..\src\Dsh.RemoteAccess\Dsh.RemoteAccess.csproj" />
+    <!-- §615：语料可执行体也要被护栏看得见（新工程必须显式登记）。 -->
+    <ProjectReference Include="..\..\src\Dsh.Corpus\Dsh.Corpus.csproj" />
   </ItemGroup>
 
 </Project>

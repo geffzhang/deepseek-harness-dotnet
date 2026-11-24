@@ -6553,3 +6553,89 @@ M1 把 `InvalidParamsCode` 改成 `-32603`（两个常量同值）。**首轮 `T
 ### 验收读数
 
 Debug 构建 0 错误；护栏 34/0/0；`Dsh.Acp.Tests` 72 → 82（+10）；零 unsafe。
+
+## §615 语料落地：可执行被测方 + 首批会话事件语料（2026-11-23）
+
+语料从 **2 条** 变成 **4 条**（新增 `session-unknown-required-event`、
+`session-unknown-ignorable-event`），并新建本仓**第一个可执行工程**。
+
+### 为什么之前一条都录不成
+
+`corpus/README.md` 的语料是「stdin 进、stdout 出」的**程序比对**。全仓 60 个工程
+**都是库**，没有 `Program.cs` ⇒ 那 11 条待补里，凡是"被测方不存在"的都录不成。
+
+本片把这一环补上：新建 `src/Dsh.Corpus`（`OutputType=Exe`），只做胶水。
+
+### 选的是哪三条里的两条
+
+清单里 11 条待补分成三类：
+
+| 类别 | 语料 | 本片 |
+|---|---|---|
+| **纯数据变换** | `session-unknown-required-event`、`session-unknown-ignorable-event` | ✅ **本片录成** |
+| 纯数据变换 | `session-tail-corruption` | 需 `SessionRepair`，未做 |
+| 需真跑 LLM | `llm-*` 四条、`session-roundtrip`、`session-fork-resume` | 不能 |
+| 需 CLI 装配 | `config-dump-web`、BOM 两条 | 部分可复用本工程 |
+
+选前两条的理由：**被测逻辑已在场**（`StorageContract.ValidateStoredEvents` 428 行、
+`SessionEventValidation`），上游有直接判据，且这两条是**成对**的——
+同一份输入只差一个 `ignorable` 字段，结果必须从「整份拒绝」翻成「全部接受」。
+
+### ⚠️ 顺带查出并修掉一个库的真缺陷
+
+录 `session-unknown-ignorable-event` 时，程序报
+`data must be JSON-serializable (value of type SessionJsonRead+JsonObjectMap is not)`。
+
+**根因**：从 JSONL 读回来的对象是 `SessionJsonRead.JsonObjectMap`，它只实现
+`IReadOnlyDictionary<string, object?>`，**不是 `IDictionary`**。而
+`JsonSerializable.Copy` 只认 `IDictionary` ⇒ 它掉进下面的 `IEnumerable` 分支，
+被当成**列表**处理，元素是 `KeyValuePair`（值类型）⇒ 落到"值类型一律拒"。
+
+**后果**：一份完全合法的 `unknown` 事件载荷被判成"不可序列化"。
+换句话说 **`UnknownSessionEvent` 从 JSONL 读回来之后无法通过 append 侧校验**。
+
+**修法**：在 `JsonSerializable.Copy` 里加一支 `IReadOnlyDictionary`，位置**先于**
+`IDictionary`（否则纯 `IReadOnlyDictionary` 仍会漏）。两者的**键序语义在这里等价**
+——都按枚举顺序给出条目，而语料比的是字节。
+
+**验证**：`Dsh.Session.Tests` 357、`Dsh.Session.Json.Tests` 199、
+`Dsh.Session.Persistence.Tests` 24 全部零失败。
+
+### ⚠️ 三处"看起来是工具的问题、其实是约定不匹配"
+
+**① `payload` 是字符串时会被 `json.dumps` 加引号。**
+`diff_corpus.py` 用 `json.dumps(payload)`，字符串会被转义成一行。于是被测程序收到的
+不是两行 JSONL，而是**一行被引号包住的字符串**。
+
+**不改工具也不改 README**——那两处是所有语料共享的协议，为一条 JSONL 语料动它们
+会让另外十一条的既有语义跟着变。改成**被测方接受两种形态**：裸 JSONL（手工调试）
+与被引号包住的 JSONL（工具送来）。判据是"**整份**能被解析成一个 JSON 字符串"，
+不是"第一行"——单行输入也是完整 JSON 对象。
+
+**② 退出码不能非零。**
+`record` 在参照实现退出码非零时**直接判 FAIL 并拒绝录制**。而本片有一条语料的
+**正解就是"拒绝整份日志"**——那时返回非零，那条语料永远录不进来。
+于是判定全部进 stdout，退出码恒 0；它只用来报"用法错了"。
+
+**③ 重定向时 `ConsoleEncoding.Apply()` 会早退。**
+那对产品是对的（不该在管道场景改宿主全局状态），但语料**永远重定向**，
+于是 `Console.Out` 落到平台默认编码（Windows 上是 GBK 系），把 `—` 吐成别的字节
+⇒ 逐字节比对必失败。改成自己包一层无 BOM 的 `StreamWriter`。
+
+**这一条值得单独记**：`ConsoleEncoding.Apply()` 的早退是**正确的产品行为**，
+而语料场景恰好落在它的边界上。**同一个函数在两处边界上的正确行为不同，不能靠改它来统一。**
+
+### ⚠️ 护栏拦下了 5 条，全部是同一根因
+
+新工程要显式登记，否则护栏"看不见"它：`GuardInventoryTests` 报漏了 `Dsh.Corpus`，
+另外四条 `FileNotFoundException: Dsh.Corpus.dll`——它们是**从护栏工程自己的输出目录
+找程序集**的。
+
+加上 `Dsh.Architecture.Tests` 对该工程的引用后 **34/34 全绿**。
+**这是机制正确而不是碰巧**：新工程必须被纳入检查，不能因为"它只是验收工具"就豁免。
+
+### 验收读数
+
+`corpus/` 2 → 4 条，`verify` 对本片两条 **OK**；
+`Dsh.Corpus` 录出的字节可复现（两次 record 一致）；
+`src` 工程 57 → **58**，`slnx` 121 → **122**；`test` 工程仍是 64（其中 60 个有可执行产物，整份跑的就是那 60 个）。

@@ -36,6 +36,7 @@
     <Project Path="src/Dsh.Boot.Host/Dsh.Boot.Host.csproj" />
     <Project Path="src/Dsh.Semver/Dsh.Semver.csproj" />
     <Project Path="src/Dsh.Cli/Dsh.Cli.csproj" />
+    <Project Path="src/Dsh.Corpus/Dsh.Corpus.csproj" />
     <Project Path="src/Dsh.AtomicWrite/Dsh.AtomicWrite.csproj" />
     <Project Path="src/Dsh.Http.Proxy/Dsh.Http.Proxy.csproj" />
     <Project Path="src/Dsh.LaunchEnvironment/Dsh.LaunchEnvironment.csproj" />

@@ -1,6 +1,12 @@
 # corpus 语料落地现状与结论（P0 剩余项）
 
-> §541 起的工作记录。**结论先行：13 条语料目前一条都还没录成，原因不是懒，而是"被测方"与"参照实现"两端都缺。** 本文如实记录取证过程与后续解锁条件。
+> §541 起的工作记录。**§615 时效标注**：本文写于 §541，当时"13 条一条都没录成"。
+> 现在 **4 条已录**（`config-dump-insert-absolute`、`config-patch-precedence`、
+> `session-unknown-required-event`、`session-unknown-ignorable-event`），**9 条待补**。
+> 解锁的那一环是 **§615 新建的 `src/Dsh.Corpus` 可执行工程**——它补上了"被测方"这端，
+> 而 §541 时全仓 60 个工程**都是库、没有 `Program.cs`**。
+> 下面 §541 的取证过程**保留原文**，因为"为什么当时录不成"这件事仍然准确，
+> 只是"能不能录"的结论已经变了。
 
 ## 一、纪律回顾（不可绕过）
 
@@ -47,6 +53,31 @@
 
 ## 四、结论与建议
 
+## 五、§615 解锁了什么
+
+**已解锁**（被测方已在 `src/Dsh.Corpus`）：
+
+- `session-unknown-required-event` — 未知且未标 `ignorable` ⇒ 拒绝整份日志
+- `session-unknown-ignorable-event` — 未知但标了 `ignorable` ⇒ 全部接受（与上一条成对）
+
+**顺带修掉一个库缺陷**：`JsonSerializable.Copy` 只认 `IDictionary`，而 JSONL 读回的对象
+是 `IReadOnlyDictionary` ⇒ 一份合法的 `unknown` 载荷被判成"不可序列化"。
+**换句话说 `UnknownSessionEvent` 从日志读回来之后过不了 append 侧校验** —
+这条如果不修，那两条语料根本录不出来（是它们把这个缺陷暴露出来的）。
+
+**仍然录不成**（如实记录）：
+
+| 语料 | 卡在哪 |
+|---|---|
+| `session-tail-corruption` | 需 `SessionRepair` 的公开入口；本仓有实现但没接出来 |
+| `llm-text-stream` 等 4 条 | 需真跑 LLM（模型适配器 + 真实调用） |
+| `session-roundtrip` / `session-fork-resume` | 同上，需完整会话生命周期 |
+| `config-dump-web` | 逻辑有（`ConfigDump`），缺"读 profile 目录 → 合成 → 打印"的装配 |
+| `stdio-bom-leading` / `bom-split-across-chunks` | **本片已备好入口**（`Dsh.Corpus` 复用 `ConsoleEncoding`），但还没造输入 |
+
+BOM 那两条最接近可做：入口在、`ConsoleEncoding` 已被 `Dsh.Corpus` 引用，
+只差把"带 BOM 的字节流"喂进去。
+
 **P0 的"corpus 落地"这一项，在当前状态下无法完成，且不是靠努力能解决的**：
 
 - 参照实现端：依赖未装（正在装）+ 构建未做，能否跑通未验证。
@@ -61,4 +92,11 @@
 3. **届时一次性 record 前 9 条**（golden 文件已确认存在：`goal-tools/stream-json.expected.jsonl` 等 5 份、`session.expected.jsonl` 等 6 份），再用 `diff_corpus.py verify` 对 C# 侧跑。
 4. 后 4 条（截断、BOM×2、config-dump）需参照实现现录，依赖第 1 步的安装/构建完成。
 
-**在此之前，不要往 `corpus/` 里放任何 `.expected.json`**——没有被测方的期望值只是死数据，而且会违反"唯一来源是参照实现"的纪律（尽管来源合法，但没有校验对象，等于自欺）。
+**§615 时效标注（这段结论已被推翻，原文保留）**：
+
+当时说"不要往 `corpus/` 里放任何没有被测方的 `.expected.json`"——**那条纪律本身是对的**，
+但它的前提在 §615 变了：`src/Dsh.Corpus` 现在**就是**那两条语料被测方，
+所以放进去的 `.expected.json` **有校验对象**，不是死数据。
+
+于是本片的实际做法是：**先建被测方、再录语料**，顺序没有反。
+`verify` 对本片两条是 OK 的，这才是"有校验对象"的证据。
