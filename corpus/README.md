@@ -25,7 +25,7 @@
 | `session-roundtrip` | 事件写入→读出，字节与语义双向一致 | `session.expected.jsonl` | 待录 |
 | `session-unknown-required-event` | 未知必需事件 → 拒绝解释整份日志 | `current-event-admission.spec.ts` | **已录**（§615） |
 | `session-unknown-ignorable-event` | `ignorable` 事件 → 跳过但保留 | 同上 | **已录**（§615） |
-| `session-tail-corruption` | 尾部半条记录 → 丢弃尾部并报告，不猜 | 上游 `repair` 相关测试 | 待录 |
+| `session-tail-corruption` | 尾部半条记录 → 丢弃尾部并报告，不猜 | `Dsh.Corpus tail-corruption` | **已录**（§617） |
 | `session-fork-resume` | 分叉点与恢复位置 | `fork.spec.ts`、`resume.spec.ts` | 待录 |
 | `config-dump-web` | `--dump-config` 完整插件树文本（行序、缩进、id 排序） | 上游实跑 `dsh --profile web --dump-config` | 待录（需 profile 装配层） |
 | `config-dump-insert-absolute` | insert 新增行，插件名用绝对 file URL；守「插入行来源是插入层」 | 参照实现 `renderConfigDump` | **已录**（§541，新增） |

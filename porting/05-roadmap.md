@@ -55331,3 +55331,23 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
   **不改工具**（所有语料共享），让**输入**携带块大小：`payload = {"chunk": N, "text": "…"}`。
   程序接受三种形态（裸字节 / JSON 字符串 / JSON 对象），**三种都要先解包再看 BOM**
   （`json.dumps` 的引号会把 BOM 隔到第二位）。
+
+## §617 `session-tail-corruption` 语料（2026-11-23）
+
+语料 **6 → 7**。**本片没有改任何库**——`JsonlLogScanner` 早已实现（`JsonlLogScan`／
+`JsonlLogCheckpoint`／`Scan(buffer)`，连"两个游标不同步是刻意的"都写在文档里），
+只差接出来。于是只加了 `Dsh.Corpus tail-corruption` 一个模式。
+
+- **上游语义**：解析失败 → 记 issue、**不推进 `committedBytes`**、不抛；
+  `committedBytes` 只在"整行解码成功"之后前进。**⇒ 用 `inputBytes` 去截会把一条刚到一半的行
+  当成下一条的开头**，那条"新事件"会是半条 JSON 与下一条真事件拼起来的怪物。
+- **报告为什么分五个数**（`input/events/inherited/committed/torn/drop`）：
+  **「读了 2 条」与「整份都干净」必须能分辨**。实测完整档 `torn no drop 0`、
+  尾部半条档 `torn yes drop 17`，**而两档的 `events` 都是 2**。
+- **⚠️ 第三次踩同一个约定坑**：首次录出 `unreadable empty or header-less session log`——
+  `json.dumps(payload)` 会给字符串**加引号并把 `\n` 转义**，第一行永远不是会话头。
+  **结论：凡 `Dsh.Corpus` 的模式，读入后第一件事就是 `UnwrapBytes`**，
+  不要指望"这条语料是纯文本所以不用解包"。
+- **造输入的三条顺序要求**（都是既有实现的报错，不是猜的）：头必须六键
+  （`type/version/id/createdAt/isSeeded/delegationDepth`；白名单共十键，另四个可选）／
+  事件行必须有 `seq`／**`seq` 从 0 开始**。

@@ -12,6 +12,7 @@ using Dsh.Infra;
 //    这里要的是**会话存储**那一份（校验整份日志）。
 using SessionStorageContract = Dsh.Session.Persistence.StorageContract;
 using Dsh.Session.Persistence;
+using Dsh.Session.Persistence.Jsonl;
 
 /// <summary>
 /// 语料的被测方：读 stdin 的 JSONL，逐条解码并校验，按稳定格式写 stdout。
@@ -36,6 +37,9 @@ public static class Program
     /// <summary>已知模式：按字节流剥离流首 UTF-8 BOM（<c>E001</c>）。</summary>
     public const string BomMode = "leading-bom";
 
+    /// <summary>已知模式：尾部半条记录 → 丢弃尾部并报告安全截断偏移。</summary>
+    public const string TailMode = "tail-corruption";
+
     /// <summary>进程入口。</summary>
     /// <param name="args">第一个参数是模式名。</param>
     /// <returns>0 表示程序跑完了（判定看 stdout）；2 表示用法错。</returns>
@@ -44,12 +48,12 @@ public static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine(
-                $"usage: Dsh.Corpus <mode>\n  modes: {SessionEventMode}, {BomMode}");
+                $"usage: Dsh.Corpus <mode>\n  modes: {SessionEventMode}, {BomMode}, {TailMode}");
             return 2;
         }
 
         var mode = args[0];
-        if (mode is not (SessionEventMode or BomMode))
+        if (mode is not (SessionEventMode or BomMode or TailMode))
         {
             Console.Error.WriteLine($"unknown mode: {mode}");
             return 2;
@@ -60,7 +64,12 @@ public static class Program
         ConsoleEncoding.Apply();
 
         ApplyChunkOption(args);
-        var output = mode == BomMode ? StripLeadingBomFromStdin() : RunSessionEvents();
+        var output = mode switch
+        {
+            BomMode => StripLeadingBomFromStdin(),
+            TailMode => ScanTornTail(),
+            _ => RunSessionEvents(),
+        };
 
         // ⚠️ **重定向时必须自己包一层 UTF-8。**
         //    `ConsoleEncoding.Apply()` 在 `IsOutputRedirected` 时**故意早退**——那对产品是对的
@@ -306,6 +315,59 @@ public static class Program
                 : 0;
 
         return (Encoding.UTF8.GetBytes(textValue.Value), chunk);
+    }
+
+    /// <summary>
+    /// 扫一份可能是"尾部半条"的 JSONL 会话日志，报告保留的前缀与安全截断偏移。
+    /// </summary>
+    /// <returns>结果报告。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 它测的是"能不能安全截断"，不是"能不能读"。</b> 上游把两个游标分开：
+    /// <c>inputBytes</c> 每来一块就前进，<c>committedBytes</c> 只在**整行解码成功**之后前进。
+    /// 差出来的那段尾巴正是崩溃时会被截掉的部分——用 <c>inputBytes</c> 去截
+    /// 会把一条刚到一半的行当成下一条的开头。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 报告里的 <c>committed</c> 与 <c>input</c> 必须分别给出。</b> 只报一个
+    /// 数字的话，"尾部被丢掉了"与"整份都读进来了"看起来一模一样。
+    /// </para>
+    /// </remarks>
+    private static string ScanTornTail()
+    {
+        using var stdin = Console.OpenStandardInput();
+        using var raw = new MemoryStream();
+        stdin.CopyTo(raw);
+
+        // ⚠️ **必须解包。** `diff_corpus.py` 送的是 `json.dumps(payload)` 的产物，
+        //    字符串形态下会多一对引号、`\n` 会被转义成 `\\n`。
+        //    不解包的话第一行永远不是会话头（§616 的 `leading-bom` 踩过同一个坑）。
+        var (bytes, _) = UnwrapBytes(raw.ToArray());
+
+        var builder = new StringBuilder();
+        builder.Append("input ").Append(bytes.Length).Append('\n');
+
+        JsonlLogScan scan;
+        try
+        {
+            scan = JsonlLogScanner.Scan(bytes);
+        }
+        catch (Exception error) when (error is SessionFormatException
+            or ArgumentException
+            or InvalidOperationException)
+        {
+            // 连头都不完整：这不是"尾部损坏"，是"整份不可读"。两者必须分开报，
+            // 否则用户会以为"截掉尾巴就能用"。
+            builder.Append("unreadable ").Append(OneLine(error.Message)).Append('\n');
+            return builder.ToString();
+        }
+
+        builder.Append("events ").Append(scan.Events.Count).Append('\n');
+        builder.Append("inherited ").Append(scan.InheritedEventCount.Value).Append('\n');
+        builder.Append("committed ").Append(scan.CommittedBytes).Append('\n');
+        builder.Append("torn ").Append(scan.CommittedBytes < bytes.Length ? "yes" : "no").Append('\n');
+        builder.Append("drop ").Append(bytes.Length - scan.CommittedBytes).Append('\n');
+        return builder.ToString();
     }
 
     /// <summary>读 stdin 并跑会话事件校验。</summary>

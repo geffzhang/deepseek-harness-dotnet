@@ -6703,3 +6703,71 @@ Debug 构建 0 错误；护栏 34/0/0；`Dsh.Acp.Tests` 72 → 82（+10）；零
 `corpus/` 4 → **6 条**；`verify` 对本片两条 **OK**（`387 bytes` 跨块 vs `63 bytes` 不跨块，
 两者内容确实不同，不是同一份复制）；
 `Dsh.Infra.Tests` 212 → 224（+12），护栏 34/0/0。
+
+## §617 `session-tail-corruption` 语料（2026-11-23）
+
+语料 **6 → 7 条**。**本片没有改任何库**——`JsonlLogScanner` 早已实现，只差接出来。
+
+### 实现已在场，缺的只是一个可执行入口
+
+`src/Dsh.Session.Persistence.Jsonl/JsonlLogScanner.cs` 里已有完整的
+`JsonlLogScan`／`JsonlLogCheckpoint`／`JsonlLogScanner.Scan(buffer)`，
+连文档都写清了"两个游标不同步是刻意的"。
+
+于是本片只加了 `Dsh.Corpus tail-corruption` 一个模式：读 stdin、调 `Scan`、报四个数。
+
+### 上游语义（逐字对照后落下的）
+
+`session-persistence-jsonl/src/format.ts` 的 `consumeEventLine`：
+
+- 解析失败 → 记 issue、**不推进 `committedBytes`**、不抛（`recoverable` 模式）；
+- `committedBytes` 只在"整行解码成功"之后前进；
+- 差出来的那段尾巴就是崩溃时该截掉的部分。
+
+**⇒ 用 `inputBytes` 去截会把一条刚到一半的行当成下一条的开头**，那条"新事件"
+会是半条 JSON 与下一条真事件拼起来的怪物。
+
+### 报告为什么要分四个数
+
+`input / events / inherited / committed / torn / drop`——
+
+**「读了 2 条」与「整份都干净」必须能分辨。** 只报一个事件数的话，
+"尾部被丢掉了"与"全部读进来了"看起来完全一样。
+
+实测两种输入：
+
+| 输入 | events | committed | torn | drop |
+|---|---|---|---|---|
+| 完整（225 字节） | 2 | 225 | no | 0 |
+| 尾部半条（242 字节） | 2 | **225** | **yes** | **17** |
+
+**两个的 `events` 都是 2** —— 这正是"不能只看事件数"的证据。
+
+### ⚠️ 又踩了一次同一个约定坑
+
+首次录出来的 `expected` 是 `input 294 / unreadable empty or header-less session log`。
+
+根因与 §616 完全一样：`diff_corpus.py` 送的是 `json.dumps(payload)` 的产物，
+字符串形态下**多一对引号、`\n` 被转义成 `\\n`** —— 第一行永远不是会话头。
+
+**修法**：`tail-corruption` 模式也走 `UnwrapBytes`。
+
+**这是第三次遇到它**（§615 的 `session-event`、§616 的 `leading-bom`、本片）。
+结论：**凡是 `Dsh.Corpus` 的模式，读入后第一件事就是 `UnwrapBytes`**，
+不要指望"这条语料是纯文本所以不用解包"。
+
+### 三条造输入时踩到的顺序要求
+
+造一份可读的会话日志要满足三件事，缺一件就报"不可读"：
+
+1. 头**必须有六个键**：`type/version/id/createdAt/isSeeded/delegationDepth`
+   （白名单共十个，另四个 `cwd/parentSession/origin/agentPreset` 可选）；
+2. 事件行必须有 `seq`；
+3. **`seq` 从 0 开始**（`seq gap (expected 0, got 1)`）。
+
+这三条都是既有实现给出的报错，不是我猜的。
+
+### 验收读数
+
+`corpus/` 6 → **7 条**，`verify` 对本片 **OK**（62 bytes）；
+`Dsh.Session.Persistence.Jsonl.Tests` 378/0/0 不变；护栏 34/0/0。
