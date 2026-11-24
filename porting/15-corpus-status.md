@@ -3,7 +3,7 @@
 > §541 起的工作记录。**§615 时效标注**：本文写于 §541，当时"13 条一条都没录成"。
 > 现在 **6 条已录**（`config-dump-insert-absolute`、`config-patch-precedence`、
 > `session-unknown-required-event`、`session-unknown-ignorable-event`、
-> `stdio-bom-leading`、`bom-split-across-chunks`、`session-tail-corruption`），**6 条待补**。
+> `session-tail-corruption`、`session-roundtrip`），**5 条待补**。
 > 解锁的那一环是 **§615 新建的 `src/Dsh.Corpus` 可执行工程**——它补上了"被测方"这端，
 > 而 §541 时全仓 60 个工程**都是库、没有 `Program.cs`**。
 > 下面 §541 的取证过程**保留原文**，因为"为什么当时录不成"这件事仍然准确，
@@ -52,7 +52,20 @@
    - 自测：用 `cat` 当被测程序，`record` 得 `{"a": 1}`、`verify` OK、无 note 被 REFUSE、已录不覆盖。
 2. **本文档**——记录为什么现在录不成，以及解锁条件。
 
-## 四、结论与建议
+## 四（§618 补正）：参照实现**已经可以跑**
+
+§541 那条「上游装不上／没有构建产物 ⇒ 参照实现跑不起来」的记录，**在 §618 已被推翻**：
+
+1. `node_modules` **早就装好了**（只缺构建产物）；
+2. `npx tsx scripts/build.ts --scope artifacts` **成功**：`7 passed / 962.52s`，
+   产出 `apps/cli/lib/bin.js`；
+3. `node apps/cli/lib/bin.js --profile headless --dump-config` 跑出 **382 行**，
+   **两次独立运行逐字节一致**。
+
+**⇒ 此后「录不成语料」不再有「参照实现跑不起来」这个理由。**
+每条没录的都必须给出更具体的原因（缺装配层／缺 replay provider／上游无此 profile）。
+
+## 四、结论与建议（§541 原文，按 §337 保留）
 
 ## 五、§615 解锁了什么
 

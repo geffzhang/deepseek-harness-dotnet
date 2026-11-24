@@ -22,12 +22,12 @@
 | `llm-reasoning-stream` | reasoning 增量与 `reasoning_content` 提取位置 | `headless-profile/reasoning.stderr.expected.txt` | 待录 |
 | `llm-tool-call-stream` | 工具调用参数边生成边解析 | `goal-tools/stream-json.expected.jsonl` | 待录 |
 | `llm-truncated-tool-call` | 截断时半截 JSON **不得执行**，全部返回错误 | 需上游构造 | 待录 |
-| `session-roundtrip` | 事件写入→读出，字节与语义双向一致 | `session.expected.jsonl` | 待录 |
+| `session-roundtrip` | 事件写入→读出，字节与语义双向一致 | `Dsh.Corpus roundtrip` | **已录**（§618） |
 | `session-unknown-required-event` | 未知必需事件 → 拒绝解释整份日志 | `current-event-admission.spec.ts` | **已录**（§615） |
 | `session-unknown-ignorable-event` | `ignorable` 事件 → 跳过但保留 | 同上 | **已录**（§615） |
 | `session-tail-corruption` | 尾部半条记录 → 丢弃尾部并报告，不猜 | `Dsh.Corpus tail-corruption` | **已录**（§617） |
 | `session-fork-resume` | 分叉点与恢复位置 | `fork.spec.ts`、`resume.spec.ts` | 待录 |
-| `config-dump-web` | `--dump-config` 完整插件树文本（行序、缩进、id 排序） | 上游实跑 `dsh --profile web --dump-config` | 待录（需 profile 装配层） |
+| `config-dump-web` | `--dump-config` 完整插件树文本（行序、缩进、id 排序） | ⚠️ **上游无 `web` profile**（只有 `acp` 与 `headless`） | 待定（改名，或如实记为「上游无此 profile」） |
 | `config-dump-insert-absolute` | insert 新增行，插件名用绝对 file URL；守「插入行来源是插入层」 | 参照实现 `renderConfigDump` | **已录**（§541，新增） |
 | `config-patch-precedence` | 四层 patch 覆盖优先级 | 上游 `app-boot` 测试 | **已录**（§541） |
 | `stdio-bom-leading` | 流首 UTF-8 BOM 剥离（`E001`） | `Dsh.Corpus leading-bom` | **已录**（§616） |

@@ -6771,3 +6771,63 @@ Debug 构建 0 错误；护栏 34/0/0；`Dsh.Acp.Tests` 72 → 82（+10）；零
 
 `corpus/` 6 → **7 条**，`verify` 对本片 **OK**（62 bytes）；
 `Dsh.Session.Persistence.Jsonl.Tests` 378/0/0 不变；护栏 34/0/0。
+
+## §618 `session-roundtrip` 语料 ＋ 参照实现终于可跑了（2026-11-23）
+
+语料 **7 → 8 条**。本片有两个成果，**第二个比第一个重要**。
+
+### 成果一：`session-roundtrip` 录成
+
+新加 `Dsh.Corpus roundtrip` 模式：读 JSONL → 解码 → 重新编码 → 逐字节比对，
+报 `same / differ / unreadable`。实测两条事件 `same 2 differ 0`。
+
+**它测得出逐字节，靠的是一条本仓自己的决定**：上游只保证**键集**互操作
+（`SessionEventJson` 的文档写明键序是生产路径的副产品），而本仓**选了一套固定键序**——
+这个"更强的要求"才让往返比对有意义。
+
+### ⚠️ 首版判据当场显形：in 与 out 一模一样却报 differ
+
+第一版跑出来 `differ 1`，而打印的 `in` 与 `out` **肉眼完全一致**。
+`cat -A` 一看：`in` 末尾有 `^M`（CRLF），`out` 是纯 LF。
+
+**根因是我的 bug**：我只在切行时剥了 `\r`，但**比对用的是带 `\r` 的原串**。
+**行尾是平台差异，不是往返不一致。** 修法：比对前统一剥掉行尾 `\r`。
+
+这条值得记：**"两个字符串看起来一样但断言失败"时，第一个该查的字符是 `\r`。**
+
+### 成果二（更重要）：上游参照实现**终于真的能跑了**
+
+`porting/15-corpus-status.md` 从 §541 起一直记着"上游 `node_modules` 装不上／
+`apps/cli/dist` 没有构建产物 ⇒ 参照实现跑不起来"。
+
+**本片把这条路打通了**：
+
+1. `node_modules` 其实**早就装好了**（`@deepseek-ai` 在）——之前那条记录已过时；
+2. 缺的是构建产物。`npx tsx scripts/build.ts --scope artifacts` **成功**：
+   `7 passed, 0 failed, 0 skipped in 962.52s`，产出 `apps/cli/lib/bin.js`；
+3. **`node apps/cli/lib/bin.js --profile headless --dump-config` 真的跑出来了**，
+   382 行，**两次独立运行逐字节一致**（可复现性已验）。
+
+**⇒ 从这一片起，"录不成语料"不再有"参照实现跑不起来"这个理由。**
+剩下没录的每一条，都必须给出**更具体**的原因。
+
+### 但 `config-dump-headless` 本片**没有**录成，原因也具体
+
+我试过录它，写完 `input.json` 后又删掉了——因为**录不出来**，理由不是"上游跑不了"：
+
+- 上游 `--dump-config` 的层来自 `prepareProfile` 解析整个 profile 目录
+  （bundle 层 ＋ patchPath ＋ home patch ＋ CLI 追加 patch，见 `dump-config.ts:51` 的
+  `collectConfigDumpLayers`）；
+- 本仓 `ConfigDump.Render` **已经支持这些层**，但**没有"从 profile 目录解析出层"这一步**——
+  那是 `Dsh.Cli` 的 `ProfileBoot`／`ProfileComposition` 领域，且需要真实的插件包解析。
+
+**⇒ 它缺的是一个装配层，不是一条判据。** 硬录只会录出一份"我手工摆的层"，
+那已经不是 `--profile headless --dump-config` 的输出了。
+
+另外 `config-dump-web` 这条名字里的 `web` **在上游并不存在**
+（`apps/cli/tests/profiles` 下只有 `acp` 与 `headless`）——那一条要么改名、
+要么如实记为"上游无此 profile"，不能假装录了。
+
+### 验收读数
+
+`corpus/` 7 → **8 条**，`verify` 对本片 **OK**（39 bytes）；护栏 34/0/0。

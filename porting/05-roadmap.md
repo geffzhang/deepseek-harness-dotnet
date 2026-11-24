@@ -55351,3 +55351,23 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
 - **造输入的三条顺序要求**（都是既有实现的报错，不是猜的）：头必须六键
   （`type/version/id/createdAt/isSeeded/delegationDepth`；白名单共十键，另四个可选）／
   事件行必须有 `seq`／**`seq` 从 0 开始**。
+
+## §618 `session-roundtrip` 语料 ＋ 参照实现终于可跑了（2026-11-23）
+
+语料 **7 → 8**。两个成果，**第二个更重要**。
+
+- **`session-roundtrip` 录成**：新加 `Dsh.Corpus roundtrip`（读 → 解码 → 重编码 → 逐字节比对），
+  实测 `same 2 differ 0`。**它测得出逐字节，靠的是本仓自己的一条决定**：
+  上游只保证**键集**互操作（键序是生产路径副产品），而本仓**固定了一套键序**。
+- **⚠️ 首版判据当场显形**：`differ 1` 而打印的 `in`/`out` 肉眼一致——`cat -A` 看到 `in` 末尾有 `^M`。
+  **根因：只在切行时剥了 `\r`，比对却用带 `\r` 的原串。行尾是平台差异，不是往返不一致。**
+  **记：两个字符串看起来一样但断言失败时，第一个查 `\r`。**
+- **上游参照实现终于可跑**（推翻了 §541 起的记录）：①`node_modules` **早就装好**（旧记录过时）／
+  ②`npx tsx scripts/build.ts --scope artifacts` 成功（`7 passed / 962.52s`，产出 `apps/cli/lib/bin.js`）／
+  ③`node apps/cli/lib/bin.js --profile headless --dump-config` 跑出 382 行、**两次逐字节一致**。
+  **⇒ 从此"录不成语料"不再有"参照实现跑不起来"这个理由，每条都必须给更具体的原因。**
+- **但 `config-dump-headless` 本片没录成，原因具体**：上游的层来自 `prepareProfile` 解析整个 profile 目录
+  （`collectConfigDumpLayers`：bundle 层＋patchPath＋home patch＋CLI patch）；本仓 `ConfigDump.Render`
+  **已支持这些层**，但**没有"从 profile 目录解析出层"**——那是 `Dsh.Cli` 的 `ProfileBoot` 领域。
+  **缺的是装配层，不是判据**；硬录只会录出"我手工摆的层"，已不是那份输出。
+  另：`config-dump-web` 的 `web` **在上游不存在**（只有 `acp` 与 `headless`），要么改名、要么如实记录。

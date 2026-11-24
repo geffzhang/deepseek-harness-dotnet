@@ -40,6 +40,9 @@ public static class Program
     /// <summary>已知模式：尾部半条记录 → 丢弃尾部并报告安全截断偏移。</summary>
     public const string TailMode = "tail-corruption";
 
+    /// <summary>已知模式：事件写入→读出，报告往返是否逐字节一致。</summary>
+    public const string RoundTripMode = "roundtrip";
+
     /// <summary>进程入口。</summary>
     /// <param name="args">第一个参数是模式名。</param>
     /// <returns>0 表示程序跑完了（判定看 stdout）；2 表示用法错。</returns>
@@ -48,12 +51,12 @@ public static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine(
-                $"usage: Dsh.Corpus <mode>\n  modes: {SessionEventMode}, {BomMode}, {TailMode}");
+                $"usage: Dsh.Corpus <mode>\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}");
             return 2;
         }
 
         var mode = args[0];
-        if (mode is not (SessionEventMode or BomMode or TailMode))
+        if (mode is not (SessionEventMode or BomMode or TailMode or RoundTripMode))
         {
             Console.Error.WriteLine($"unknown mode: {mode}");
             return 2;
@@ -68,6 +71,7 @@ public static class Program
         {
             BomMode => StripLeadingBomFromStdin(),
             TailMode => ScanTornTail(),
+            RoundTripMode => RoundTripEvents(),
             _ => RunSessionEvents(),
         };
 
@@ -367,6 +371,91 @@ public static class Program
         builder.Append("committed ").Append(scan.CommittedBytes).Append('\n');
         builder.Append("torn ").Append(scan.CommittedBytes < bytes.Length ? "yes" : "no").Append('\n');
         builder.Append("drop ").Append(bytes.Length - scan.CommittedBytes).Append('\n');
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// 把一份 JSONL 会话**读进来再写回去**，逐条报告往返是否逐字节一致。
+    /// </summary>
+    /// <returns>结果报告。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 它测的是「写出来的字节与读进来的一样」，不是「语义等价」。</b> 上游对会话日志
+    /// 只保证**键集**互操作，逐字节一致是更强的要求——本仓选择了**一套固定的键序**
+    /// （见 `SessionEventJson`），所以这里能测逐字节。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 头那一行不参与往返</b>（它不是事件），但它的行数要算进报告，
+    /// 否则"读进来 3 行、写出去 2 行"这种账会看不懂。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 每差一条就报一条，不提前退出。</b> 提前退出会让"后面还有几处不一样"消失，
+    /// 而往返不一致往往成串出现（一个键序错了，同类事件全错）。
+    /// </para>
+    /// </remarks>
+    private static string RoundTripEvents()
+    {
+        using var stdin = Console.OpenStandardInput();
+        using var raw = new MemoryStream();
+        stdin.CopyTo(raw);
+        var (bytes, _) = UnwrapBytes(raw.ToArray());
+
+        var builder = new StringBuilder();
+        var lines = Encoding.UTF8.GetString(bytes).Split('\n');
+        var index = 0;
+        var same = 0;
+        var differ = 0;
+        var unreadable = 0;
+
+        foreach (var line in lines)
+        {
+            index += 1;
+            // ⚠️ **行尾 \r 不是内容。** 磁盘上的 JSONL 可能用 CRLF，
+            //    而本仓写出的一律是 \n——那是**平台行尾差异**，不是往返不一致。
+            //    不剥掉它，每一条在 Windows 上都会被判成 differ（§618 首版就是这么错的）。
+            var text = line.EndsWith('\r') ? line[..^1] : line;
+            if (text.Length == 0)
+            {
+                continue;
+            }
+
+            if (index == 1)
+            {
+                builder.Append("header ").Append(text.Length).Append('\n');
+                continue;
+            }
+
+            try
+            {
+                var row = SessionFormatEvent.Snapshot(SessionJsonText.Parse(text), $"line {index}");
+                var evt = SessionEventReader.Decode(row, CorpusSession);
+                var again = SessionJsonText.Render(SessionEventJson.Encode(evt));
+
+                if (string.Equals(again, text, StringComparison.Ordinal))
+                {
+                    same += 1;
+                }
+                else
+                {
+                    differ += 1;
+                    builder.Append("differ ").Append(index).Append('\n')
+                        .Append("  in  ").Append(text).Append('\n')
+                        .Append("  out ").Append(again).Append('\n');
+                }
+            }
+            catch (Exception error) when (error is SessionFormatException
+                or ArgumentException
+                or InvalidOperationException)
+            {
+                unreadable += 1;
+                builder.Append("unreadable ").Append(index).Append(' ')
+                    .Append(OneLine(error.Message)).Append('\n');
+            }
+        }
+
+        builder.Append("same ").Append(same)
+            .Append(" differ ").Append(differ)
+            .Append(" unreadable ").Append(unreadable).Append('\n');
         return builder.ToString();
     }
 
