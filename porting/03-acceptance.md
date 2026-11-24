@@ -6831,3 +6831,55 @@ Debug 构建 0 错误；护栏 34/0/0；`Dsh.Acp.Tests` 72 → 82（+10）；零
 ### 验收读数
 
 `corpus/` 7 → **8 条**，`verify` 对本片 **OK**（39 bytes）；护栏 34/0/0。
+
+## §619 `session-fork-resume` 两条成对语料（2026-11-23）
+
+语料 **8 → 10 条**（`session-fork-resume`、`session-fork-closed-boundary`）。
+**本片没有改任何库**——`SessionForkSeed.Build` 早已实现，只差接出来。
+
+### 又是一条「实现已在场」
+
+`SessionForkSeed.Build(events, boundary)` 做三件事，注释写得很清楚：
+
+1. 复制**含端点**的前缀；
+2. 标出继承切点（`session/end-seed { inherited: true }`）；
+3. 用 fork 原因关掉**未闭合**的尾部。
+
+于是只加 `Dsh.Corpus fork` 一个模式：读事件、调 `Build`、把种子逐条报出来。
+
+### 为什么录两条而不是一条
+
+两条**只差边界位置**，但期望必须**相反**：
+
+| 语料 | 边界 | `seed` | `inherited` | 合成 `turn/end` |
+|---|---|---|---|---|
+| `session-fork-resume` | 0（切在未闭合回合里） | 3 | 1 | **有**（`reason=forked`） |
+| `session-fork-closed-boundary` | 1（切在已闭合回合后） | 3 | 2 | **没有** |
+
+**第二条防的是「无条件补 `turn/end`」。** 如果实现在每个种子上都补一条，
+子会话会凭空多出一个不存在的回合结束——那是脏数据。**一条语料看不出这件事，成对才看得出。**
+
+### ⚠️ `inherited` 首版算错了
+
+第一版按「遇到 `turn/end` 就停」计真继承条数。已闭合档报 `inherited 1`，**实际是 2**。
+
+**根因**：源日志**自己就可能以 `turn/end` 结尾**——拿它当分界会把真继承的回合结束漏掉。
+
+**修法**：只按 `session/end-seed` 切。真继承 = `end-seed` 之前的全部（含端点）；
+合成关闭全在 `end-seed` **之后**。
+
+**这条与 `seed`/`inherited` 分两个数报是同一件事的两面**：只报一个数的话，
+"补了几条"与"继承了几条"永远分不开。
+
+### 边界也能写进输入（`--program` 的限制）
+
+`diff_corpus.py` 的 `--program` 是整目录共用一个，**带不了额外参数**，而两条语料的边界不同。
+于是 `fork` 模式先看命令行 `--boundary`，没有再看输入里的 `boundary` 字段
+（与 §616 把块大小写进 payload 同一手法）。
+
+**⚠️ 只认 JSON 对象形态**，裸 JSONL 与 JSON 字符串都不带字段 ⇒ 返回 0 退回命令行，**不猜**。
+
+### 验收读数
+
+`corpus/` 8 → **10 条**，`verify` 对两条 fork 语料都 **OK**（123 vs 126 字节，内容确实不同）；
+护栏 34/0/0。

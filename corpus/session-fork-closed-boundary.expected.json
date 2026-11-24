@@ -1,0 +1,7 @@
+source 2
+boundary 1
+seed 3
+inherited 2
+evt 0 turn/start
+evt 1 turn/end reason=completed
+evt 2 session/end-seed inherited=true

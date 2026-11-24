@@ -3,7 +3,8 @@
 > §541 起的工作记录。**§615 时效标注**：本文写于 §541，当时"13 条一条都没录成"。
 > 现在 **6 条已录**（`config-dump-insert-absolute`、`config-patch-precedence`、
 > `session-unknown-required-event`、`session-unknown-ignorable-event`、
-> `session-tail-corruption`、`session-roundtrip`），**5 条待补**。
+> `session-tail-corruption`、`session-roundtrip`、`session-fork-resume`、
+> `session-fork-closed-boundary`），**3 条待补**。
 > 解锁的那一环是 **§615 新建的 `src/Dsh.Corpus` 可执行工程**——它补上了"被测方"这端，
 > 而 §541 时全仓 60 个工程**都是库、没有 `Program.cs`**。
 > 下面 §541 的取证过程**保留原文**，因为"为什么当时录不成"这件事仍然准确，

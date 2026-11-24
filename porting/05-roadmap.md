@@ -55371,3 +55371,20 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
   **已支持这些层**，但**没有"从 profile 目录解析出层"**——那是 `Dsh.Cli` 的 `ProfileBoot` 领域。
   **缺的是装配层，不是判据**；硬录只会录出"我手工摆的层"，已不是那份输出。
   另：`config-dump-web` 的 `web` **在上游不存在**（只有 `acp` 与 `headless`），要么改名、要么如实记录。
+
+## §619 `session-fork-resume` 两条成对语料（2026-11-23）
+
+语料 **8 → 10**。**无库改动**——`SessionForkSeed.Build` 早已实现，只差接出来。
+
+- **`SessionForkSeed.Build` 三件事**（注释写明）：复制**含端点**的前缀／标出继承切点
+  （`session/end-seed { inherited: true }`）／用 fork 原因关掉**未闭合**尾部。
+- **为什么录两条**：两条**只差边界位置**，期望必须**相反**——
+  `session-fork-resume`（边界 0，切在未闭合回合里）→ `seed 3 / inherited 1` / **有**合成
+  `turn/end reason=forked`；`session-fork-closed-boundary`（边界 1，已闭合）→ `seed 3 / inherited 2` /
+  **没有**。**第二条防的是「无条件补 `turn/end`」**——一条语料看不出，**成对才看得出**。
+- **⚠️ `inherited` 首版算错**：按「遇 `turn/end` 就停」计，已闭合档报 1（实际 2）。
+  **根因：源日志自己就可能以 `turn/end` 结尾**，拿它当分界会漏掉真继承的回合结束。
+  **修法：只按 `session/end-seed` 切**（真继承 = `end-seed` 之前全部含端点，合成关闭全在其后）。
+  这也是 `seed`/`inherited` 分两个数报的理由——只报一个，"补了几条"与"继承了几条"永远分不开。
+- **边界写进输入**：`--program` 带不了额外参数 ⇒ `fork` 先看 `--boundary`、再看输入里的
+  `boundary` 字段（与 §616 块大小写进 payload 同手法）。**只认 JSON 对象形态，不猜。**

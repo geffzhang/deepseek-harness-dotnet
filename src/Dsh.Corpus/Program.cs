@@ -43,6 +43,9 @@ public static class Program
     /// <summary>已知模式：事件写入→读出，报告往返是否逐字节一致。</summary>
     public const string RoundTripMode = "roundtrip";
 
+    /// <summary>已知模式：在给定边界上分叉，输出子会话种子。</summary>
+    public const string ForkMode = "fork";
+
     /// <summary>进程入口。</summary>
     /// <param name="args">第一个参数是模式名。</param>
     /// <returns>0 表示程序跑完了（判定看 stdout）；2 表示用法错。</returns>
@@ -51,12 +54,12 @@ public static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine(
-                $"usage: Dsh.Corpus <mode>\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}");
+                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}");
             return 2;
         }
 
         var mode = args[0];
-        if (mode is not (SessionEventMode or BomMode or TailMode or RoundTripMode))
+        if (mode is not (SessionEventMode or BomMode or TailMode or RoundTripMode or ForkMode))
         {
             Console.Error.WriteLine($"unknown mode: {mode}");
             return 2;
@@ -72,6 +75,7 @@ public static class Program
             BomMode => StripLeadingBomFromStdin(),
             TailMode => ScanTornTail(),
             RoundTripMode => RoundTripEvents(),
+            ForkMode => ForkAtBoundary(args),
             _ => RunSessionEvents(),
         };
 
@@ -457,6 +461,181 @@ public static class Program
             .Append(" differ ").Append(differ)
             .Append(" unreadable ").Append(unreadable).Append('\n');
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// 在一份会话日志的给定边界上分叉，输出子会话的种子事件序列。
+    /// </summary>
+    /// <param name="args">命令行（用来取 <c>--boundary</c>）。</param>
+    /// <returns>分叉后的整份事件序列（逐行 JSON），或一条拒绝。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 它输出的是「种子」而不是「一个新会话」。</b> 上游 `SessionForkSeed` 只做三件事：
+    /// 复制含端点的前缀、标出继承切点（`session/end-seed { inherited: true }`）、
+    /// 用 fork 原因关掉未闭合的尾部。**合成的那几条不计入 <c>inheritedEventCount</c>** ——
+    /// 这个区分是判据要守的东西，所以报告里把两类行分开数。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 边界非法与"边界不存在"要看得出区别。</b> 上游把边界校验留给调用方
+    /// （`The caller validates that the boundary is an existing contiguous event seq`），
+    /// 这一层只用越界异常表达；报告里如实转述它的 message，不自己编文案。
+    /// </para>
+    /// </remarks>
+    private static string ForkAtBoundary(string[] args)
+    {
+        using var stdin = Console.OpenStandardInput();
+        using var raw = new MemoryStream();
+        stdin.CopyTo(raw);
+        var (bytes, _) = UnwrapBytes(raw.ToArray());
+
+        var builder = new StringBuilder();
+        var events = new List<SessionEvent>();
+        var index = 0;
+
+        foreach (var line in Encoding.UTF8.GetString(bytes).Split('\n'))
+        {
+            index += 1;
+            var text = line.EndsWith('\r') ? line[..^1] : line;
+            if (text.Length == 0 || index == 1)
+            {
+                // 头行不是事件。分叉作用在事件序列上，所以它不参与。
+                continue;
+            }
+
+            try
+            {
+                var row = SessionFormatEvent.Snapshot(SessionJsonText.Parse(text), $"line {index}");
+                events.Add(SessionEventReader.Decode(row, CorpusSession));
+            }
+            catch (Exception error) when (error is SessionFormatException
+                or ArgumentException
+                or InvalidOperationException)
+            {
+                builder.Append("unreadable ").Append(index).Append(' ')
+                    .Append(OneLine(error.Message)).Append('\n');
+                return builder.ToString();
+            }
+        }
+
+        // ⚠️ **边界先看命令行，再看输入本身。**
+        //    `diff_corpus.py` 的 `--program` 是整目录共用一个，**带不了额外参数**；
+        //    而"切在第 0 条"与"切在已闭合回合之后"是两条不同的语料。
+        //    所以让边界也能写在 `<mode>` 之后的那份输入里——与 §616 把块大小
+        //    写进 payload 是同一个理由。
+        var boundary = BoundaryOf(args);
+        if (boundary == 0)
+        {
+            boundary = PayloadBoundary(raw.ToArray());
+        }
+        builder.Append("source ").Append(events.Count).Append('\n');
+        builder.Append("boundary ").Append(boundary).Append('\n');
+
+        IReadOnlyList<SessionEvent> seed;
+        try
+        {
+            seed = SessionForkSeed.Build(events, new SessionSeq(boundary));
+        }
+        catch (ArgumentOutOfRangeException error)
+        {
+            // ⚠️ 不自己编文案：上游把边界校验的措辞留给 `SessionStore.fork`，
+            //    这一层只用越界异常表达。转述它，别改。
+            builder.Append("reject ").Append(OneLine(error.Message)).Append('\n');
+            return builder.ToString();
+        }
+
+        // ⚠️ **只按 `session/end-seed` 切，不能按 `turn/end` 切。**
+        //    源日志自己就可能以 `turn/end` 结尾——用它当分界会把真继承的回合结束
+        //    漏掉（§619 首版就是这么错的：已闭合档报 `inherited 1`，实际是 2）。
+        //    真继承 = `end-seed` 之前的全部（含端点）；合成关闭在 `end-seed` **之后**。
+        var inherited = 0;
+        foreach (var evt in seed)
+        {
+            if (evt is SessionEndSeedEvent)
+            {
+                break;
+            }
+
+            inherited += 1;
+        }
+
+        builder.Append("seed ").Append(seed.Count).Append('\n');
+        builder.Append("inherited ").Append(inherited).Append('\n');
+        foreach (var evt in seed)
+        {
+            builder.Append("evt ").Append(evt.Seq.Value).Append(' ').Append(evt.Type);
+            if (evt is SessionEndSeedEvent seedEvent)
+            {
+                builder.Append(" inherited=").Append(seedEvent.Inherited ? "true" : "false");
+            }
+
+            if (evt is TurnEndEvent end && end.Reason is TurnEndReason reason)
+            {
+                builder.Append(" reason=").Append(reason.Kind);
+            }
+
+            builder.Append('\n');
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>从输入（若它是 JSON 对象）里取 <c>boundary</c>。</summary>
+    /// <param name="bytes">stdin 的原始字节。</param>
+    /// <returns>边界序号；没有或非法时为 0。</returns>
+    /// <remarks>
+    /// <b>⚠️ 只认 JSON 对象形态。</b> 裸 JSONL 与 JSON 字符串都不带字段，
+    /// 返回 0 让调用方退回命令行——**不猜**。
+    /// </remarks>
+    private static int PayloadBoundary(byte[] bytes)
+    {
+        if (bytes.Length == 0 || bytes[0] != (byte)'{')
+        {
+            return 0;
+        }
+
+        try
+        {
+            if (SessionJsonText.Parse(Encoding.UTF8.GetString(bytes)) is not SessionJsonObject @object
+                || @object.Get("boundary") is not SessionJsonValue value
+                || value is null)
+            {
+                return 0;
+            }
+
+            return int.TryParse(
+                value.ToString(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var parsed) && parsed >= 0
+                ? parsed
+                : 0;
+        }
+        catch (SessionFormatException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>从命令行取 <c>--boundary N</c>。</summary>
+    /// <param name="args">整个参数表。</param>
+    /// <returns>边界序号；缺省或非法时为 0。</returns>
+    /// <remarks>
+    /// <b>⚠️ 缺省取 0 而不是报错。</b> 0 是合法的边界（第一条件），
+    /// 而"没有给"与"给了 0"在语义上都是"从开头切"——为此让命令退出，
+    /// 会把"语料录不成"和"参数没写"混成同一件事。
+    /// </remarks>
+    private static int BoundaryOf(string[] args)
+    {
+        for (var index = 1; index < args.Length - 1; index++)
+        {
+            if (args[index] == "--boundary"
+                && int.TryParse(args[index + 1], System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out var value)
+                && value >= 0)
+            {
+                return value;
+            }
+        }
+
+        return 0;
     }
 
     /// <summary>读 stdin 并跑会话事件校验。</summary>

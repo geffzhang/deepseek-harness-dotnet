@@ -1,0 +1,5 @@
+{
+  "note": "分叉点与恢复位置。守 SessionForkSeed.Build 的三件事：①复制**含端点**的前缀；②标出继承切点 session/end-seed { inherited: true }；③用 fork 原因关掉**未闭合**的尾部。⚠️ 本条刻意让边界切在一个**没闭合的回合**上（源日志只有 turn/start、没有 turn/end），所以期望里必须出现一条合成的 turn/end reason=forked；如果 fork 漏了这一步，子会话会带着一个永远不结束的回合。⚠️ inherited 与 seed 两个数必须分开报：合成的关闭事件**不计入** inheritedEventCount（上游原文），seed=3 而 inherited=1 正是这个区分的证据。边界由 --boundary 0 给出（payload 里的 boundary 字段仅供人读，程序取命令行）。",
+  "boundary": 0,
+  "payload": "{\"type\":\"session\",\"version\":4,\"id\":\"s1\",\"createdAt\":0,\"isSeeded\":false,\"delegationDepth\":0}\n{\"type\":\"turn/start\",\"seq\":0,\"time\":0,\"data\":{\"turn\":1}}\n"
+}

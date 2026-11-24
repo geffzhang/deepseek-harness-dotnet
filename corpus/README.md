@@ -26,7 +26,7 @@
 | `session-unknown-required-event` | 未知必需事件 → 拒绝解释整份日志 | `current-event-admission.spec.ts` | **已录**（§615） |
 | `session-unknown-ignorable-event` | `ignorable` 事件 → 跳过但保留 | 同上 | **已录**（§615） |
 | `session-tail-corruption` | 尾部半条记录 → 丢弃尾部并报告，不猜 | `Dsh.Corpus tail-corruption` | **已录**（§617） |
-| `session-fork-resume` | 分叉点与恢复位置 | `fork.spec.ts`、`resume.spec.ts` | 待录 |
+| `session-fork-resume` | 分叉点与恢复位置（边界切在**未闭合**回合里 ⇒ 必须补 `forked turn/end`） | `Dsh.Corpus fork` | **已录**（§619） |
 | `config-dump-web` | `--dump-config` 完整插件树文本（行序、缩进、id 排序） | ⚠️ **上游无 `web` profile**（只有 `acp` 与 `headless`） | 待定（改名，或如实记为「上游无此 profile」） |
 | `config-dump-insert-absolute` | insert 新增行，插件名用绝对 file URL；守「插入行来源是插入层」 | 参照实现 `renderConfigDump` | **已录**（§541，新增） |
 | `config-patch-precedence` | 四层 patch 覆盖优先级 | 上游 `app-boot` 测试 | **已录**（§541） |

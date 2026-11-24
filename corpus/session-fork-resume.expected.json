@@ -1,0 +1,7 @@
+source 1
+boundary 0
+seed 3
+inherited 1
+evt 0 turn/start
+evt 1 session/end-seed inherited=true
+evt 2 turn/end reason=forked
