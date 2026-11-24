@@ -1,5 +1,6 @@
 namespace Dsh.WorkingDirectory;
 
+using Dsh.Infra;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -178,7 +179,90 @@ public sealed class WorkingDirectoryService
         return state.GetValue<string>();
     }
 
-    /// <summary>把本域的运行时上下文贡献给 <c>systemPrompt</c>。</summary>
+    /// <summary>
+    /// 改这个会话的工作目录（上游 <c>set(agent, path)</c> 的路径与提交两半）。
+    /// </summary>
+    /// <param name="session">要改的会话。</param>
+    /// <param name="path">绝对路径，或相对于它当前目录的路径。</param>
+    /// <param name="fileSystem">用来判"这个路径是不是一个已存在的目录"。</param>
+    /// <param name="notify">目录真的变了时，把那条给用户看的通知投出去；<see langword="null"/> 表示不投。</param>
+    /// <returns>提交之后的绝对目录。</returns>
+    /// <exception cref="ArgumentNullException">参数为 <see langword="null"/>。</exception>
+    /// <exception cref="ArgumentException"><paramref name="path"/> 为空。</exception>
+    /// <exception cref="InvalidOperationException">目标不是一个已存在的目录。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 四道门，顺序照抄上游 <c>set</c>：</b>
+    /// </para>
+    /// <list type="number">
+    /// <item><b>空路径直接拒</b>（上游：<c>cd must not be empty</c>）。一个空串会解析成
+    /// 当前目录——于是"改到当前目录"看起来成功，而用户以为自己输了东西。</item>
+    /// <item><b>必须是一个已存在的目录</b>（上游 <c>directory does not exist</c>）。
+    /// 接受一个不存在的路径会让后续每一步都在一个不存在的地方工作。</item>
+    /// <item><b>与当前目录相同 ⇒ 什么都不做</b>（上游：<c>if (previous === directory) return</c>）。
+    /// **不写事件、不投通知**——一次"改到原地"不是一次变更，记下来只会让日志里多一条
+    /// 没有信息量的记录，并让模型以为环境变了。</item>
+    /// <item><b>先写事件、再投通知</b>。顺序不能反：通知说"目录变成了 X"，
+    /// 而如果事件没落盘，重启后的投影仍是旧值、通知却已经在历史里了。</item>
+    /// </list>
+    /// <para>
+    /// <b>⚠️ <paramref name="fileSystem"/> 是参数，不是从上下文取的。</b> 本服务现有的构造函数
+    /// 不依赖文件系统（<see cref="Get"/> 只读投影），把 <c>IFileSystem</c> 塞进构造函数会让
+    /// 每一个只用 <c>Get</c> 的装配点都被迫提供它。显式传参让"只有真的改目录的人才需要给文件系统"
+    /// 这件事写在签名上。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ <paramref name="notify"/> 是委托而不是 <c>IAgent</c>。</b> 上游的 <c>commit</c> 里
+    /// 用 <c>createUserMessage</c> + <c>agent.followup</c> 投一条消息；本仓会话与代理是分开的
+    /// （<see cref="Session"/> 在这里、代理在 <c>AgentRegistry</c>），而这一层不认识代理。
+    /// 于是把"怎么投"交给调用方——**本服务只负责"要不要投"和"投什么"**。
+    /// </para>
+    /// </remarks>
+    public string Set(
+        Session session,
+        string path,
+        IFileSystem fileSystem,
+        Action<string>? notify = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(fileSystem);
+
+        // ① 空路径。
+        if (path.Length == 0)
+        {
+            throw new ArgumentException("working-directory: cd must not be empty", nameof(path));
+        }
+
+        var previous = Get(session);
+
+        // ② 解析成绝对路径（相对路径按**当前**目录解析，不是按默认目录）。
+        var resolved = WorkspacePath.ResolveWorkspacePath(previous, path);
+
+        // ③ 必须是一个已存在的目录。
+        if (!fileSystem.DirectoryExists(resolved))
+        {
+            throw new InvalidOperationException(
+                "working-directory: directory does not exist: " + SessionJsonText.Render(new SessionJsonString(path)));
+        }
+
+        // ④ 改到原地 ⇒ 不是一次变更。
+        if (string.Equals(previous, resolved, StringComparison.Ordinal))
+        {
+            return previous;
+        }
+
+        // ⑤ 先落事件，再投通知。
+        session.Append(new WorkingDirectoryChangeEvent(resolved));
+
+        notify?.Invoke(
+            $"The working directory changed from {SessionJsonText.Render(new SessionJsonString(previous))} "
+            + $"to {SessionJsonText.Render(new SessionJsonString(resolved))}.");
+
+        return resolved;
+    }
+
+        /// <summary>把本域的运行时上下文贡献给 <c>systemPrompt</c>。</summary>
     /// <param name="ctx">装载本插件的上下文。</param>
     /// <remarks>
     /// <para>

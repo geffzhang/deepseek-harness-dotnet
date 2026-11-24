@@ -55171,3 +55171,23 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
   ③最终 `Has` 只看 `Present`、`Find` 要 `Present` **且** 有代理。
   **根因是把它们当成一件事**——上游是同一 `Map` 的两个方法，本替身拆开正是要表达
   **"在场但代理已被摘掉"**这个真实形态（`SdkPromptLiveAgentTests` 的 detach 档靠它）。
+
+## §610 `WorkingDirectoryService.Set`（2026-11-23）
+
+判据 14（`WorkingDirectory.Tests` 12 → 21 的 9 条 ＋ `SdkSetWorkingDirectoryTests` 5 条）、
+变异 5 **全判别**（2m44s）。
+
+- **为什么先补这一格**：`session/working-directory/set` 缺的是**服务层能力**——
+  `WorkingDirectoryService` 只有 `Get`。**上游有三个方法**（`get`／`ensure`／`set`），本仓只有一个。
+- **四道门照抄上游**：①空路径直接拒（空串会解析成当前目录 ⇒ "改到原地"看起来成功）／
+  ②必须是**已存在**的目录／③**与当前目录相同 ⇒ 什么都不做**（不写事件、不投通知——
+  "改到原地"不是变更）／④**先写事件、再投通知**（反了会让重启后投影是旧值而通知已进历史）。
+  第 4 条用能分辨的观察面钉住：投通知那一刻读 `Get(session)`。
+- **两处取舍**：①`IFileSystem` **作参数不作构造依赖**（否则每个只用 `Get` 的装配点都被迫提供它）；
+  ②`notify` **是委托不是 `IAgent`**（本层不认识代理，只负责"要不要投"和"投什么"）。
+- **接线**：`ISdkWorkingDirectoryWriter` **与读分开**（读不碰 fs，写要判目录存在）。
+  生产实现从 `AgentRegistry`／`workingDirectory`／`files` 三处取，通知走 `agent.Followup`
+  （形状差记 `N028`）。
+- **⚠️ 一处刻意的"不改文案"**：第一版把未接线分支文案加了后缀 ⇒ **7 条既有判据当场红**；
+  改回**逐字原文案**后全恢复。理由：**接不接线是部署的事，不是协议的事**——
+  没有文件系统的宿主不该因为本片落地而改变它对客户端的说法。

@@ -118,6 +118,9 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     private const long MaxSafeInteger = 9007199254740991L;
 
     private readonly ISdkImageStore? _imageStore;
+
+    /// <summary>改目录的宿主接缝；<see langword="null"/> 表示这个部署没有接线。</summary>
+    private readonly ISdkWorkingDirectoryWriter? _directoryWriter;
     private readonly ISdkRouteValidator _routeValidator;
     private readonly ISdkSessionDirectory _sessions;
     private readonly ISdkWorkingDirectoryReader _directories;
@@ -136,7 +139,8 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         ISdkRouteValidator routeValidator,
         ISdkSessionDirectory sessions,
         ISdkWorkingDirectoryReader directories,
-        ISdkImageStore? imageStore = null)
+        ISdkImageStore? imageStore = null,
+        ISdkWorkingDirectoryWriter? directoryWriter = null)
     {
         ArgumentNullException.ThrowIfNull(routeValidator);
         ArgumentNullException.ThrowIfNull(sessions);
@@ -145,6 +149,7 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         _sessions = sessions;
         _directories = directories;
         _imageStore = imageStore;
+        _directoryWriter = directoryWriter;
     }
 
     private string _cwd = string.Empty;
@@ -447,11 +452,21 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     }
 
     /// <inheritdoc />
-    public Task<JsonNode?> SetWorkingDirectoryAsync(string _, string __)
+    public Task<JsonNode?> SetWorkingDirectoryAsync(string sessionId, string path)
     {
         RequireInitialized();
         RequireNotShuttingDown();
-        throw new NotSupportedException("working-directory set handler is not implemented (N016)");
+
+        // ⚠️ 未接线 ⇒ 明确失败，不返回 `{}` 冒充"改好了"。
+        if (_directoryWriter is null)
+        {
+            // ⚠️ 文案与 §407 那条**逐字相同**：不接线的部署看到的还是同一句，
+            //    既有判据的断言不用改。**接不接线是部署的事，不是协议的事。**
+            throw new NotSupportedException("working-directory set handler is not implemented (N016)");
+        }
+
+        var cwd = _directoryWriter.Write(sessionId, path);
+        return Task.FromResult<JsonNode?>(new JsonObject { ["cwd"] = cwd });
     }
 
     /// <inheritdoc />

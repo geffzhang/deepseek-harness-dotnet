@@ -6170,3 +6170,68 @@ Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
 `Dsh.Sdk.Tests` 65 → 73（+8），零 unsafe；差异账 426 条不变。
 
 `/prompt` 的纯文本路径现在真的能投一条消息进代理并拿回 `messageId`。
+
+## §610 `WorkingDirectoryService.Set`（2026-11-23）
+
+判据 14 条（`WorkingDirectory.Tests` 12 → 21 的 9 条 ＋ `SdkSetWorkingDirectoryTests` 5 条）、
+变异 5 条**全判别**（2m44s）。
+
+### 为什么先补这一格
+
+上一轮逐格核实时，`session/working-directory/set` 缺的是**服务层的能力**：
+`WorkingDirectoryService` 只有 `Get`，没有 `Set`。**上游有三个方法**
+（`get`／`ensure`／`set`），本仓只有一个。
+
+补 `Set` 是这一格的前提——没有它，`set` 的接线无处可接。
+
+### 四道门，顺序照抄上游
+
+1. **空路径直接拒**（`cd must not be empty`）。一个空串会解析成当前目录 ⇒
+   "改到原地"看起来成功，而用户以为自己输了东西；
+2. **必须是一个已存在的目录**。接受一个不存在的路径会让后续每一步都在一个不存在的地方工作；
+3. **与当前目录相同 ⇒ 什么都不做**（`if (previous === directory) return`）。
+   **不写事件、不投通知**——"改到原地"不是一次变更，记下来只会让日志多一条没有信息量的记录，
+   并让模型以为环境变了；
+4. **先写事件、再投通知**。顺序不能反：通知说"目录变成了 X"，若事件没落盘，
+   重启后的投影仍是旧值、而通知已经在历史里了。
+
+第 4 条用一个**能分辨的观察面**钉住：`TheEventLandsBeforeTheNotice` 在投通知的那一刻
+去读 `Get(session)`——若通知先投，读到的仍是旧目录。
+
+### 两处设计取舍
+
+**① `IFileSystem` 是参数，不是构造函数依赖。** 本服务现有的构造函数不依赖文件系统
+（`Get` 只读投影）。塞进构造函数会让每个只用 `Get` 的装配点都被迫提供它。
+显式传参让"只有真的改目录的人才需要给文件系统"写在签名上。
+
+**② `notify` 是委托，不是 `IAgent`。** 上游 `commit` 用 `createUserMessage` + `agent.followup`
+投一条消息；本仓会话与代理是分开的（`Session` 在服务层、代理在 `AgentRegistry`），
+而这一层不认识代理。**本服务只负责"要不要投"和"投什么"**，怎么投交给调用方。
+
+### 接线：`ISdkWorkingDirectoryWriter` 与读分开
+
+给 `session/working-directory/set` 接线时**没有复用** `ISdkWorkingDirectoryReader`：
+读不碰文件系统，写要判"这个目录存不存在"。塞进一个接口会让每个只读的装配点
+都被迫提供文件系统。
+
+生产实现 `AgentRegistryWorkingDirectoryWriter` 从 `AgentRegistry` 取代理、
+从 `workingDirectory` 取服务、从 `files` 取文件系统，通知走 `agent.Followup`
+（与上游 `followup` 同一条路，形状差记 `N028`）。
+
+### ⚠️ 一处刻意的"不改文案"
+
+第一版接线时我把未接线分支的文案改成了
+`working-directory set handler is not implemented: this host composes no directory writer (N016)`——
+结果**7 条既有判据当场红**。
+
+改回**逐字原文案**之后全部恢复。理由是：**接不接线是部署的事，不是协议的事**。
+一个没有文件系统的宿主不该因为本片落地而改变它对客户端的说法。
+
+### 验收读数
+
+Release 冷构建 0 错误；Debug 构建 0 错误；护栏 34/0/0；
+整份 **60 工程 8102 通过 / 13 跳过 / 0 失败**（合计 8115），
+`Dsh.WorkingDirectory.Tests` 12 → 21（+9）、`Dsh.Sdk.Tests` 73 → 78（+5），
+零 unsafe；差异账 426 条不变。
+
+`session/working-directory/set` 现在真的能改目录并回 `{"cwd":...}`。

@@ -35,6 +35,8 @@
     <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
     <ProjectReference Include="..\Dsh.Session.Format\Dsh.Session.Format.csproj" />
+    <!-- §610：`Set` 要把相对路径解析成绝对（`WorkspacePath.ResolveWorkspacePath`）。 -->
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
     <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
     <ProjectReference Include="..\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
   </ItemGroup>

@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Infra\Dsh.Infra.csproj" />
   </ItemGroup>
 
 </Project>
