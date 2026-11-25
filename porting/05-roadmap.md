@@ -56308,3 +56308,15 @@ clear 重置）。**回合预算在 resume 校验**这条容易被漏，判据�
 变异脚本基线数要把同工程两个判据文件都列上（22 + 23 = 45），否则 "ran 45 but file has 23"。
 
 读数：22 → **45**；全仓 **8453 / 13 / 0（8466）**，净 +23；护栏 34/34。
+## §653 dsh-goal 第三片已落：会话事件侧折叠（2026-11-25）
+
+§652 的边界兑现：`GoalEvents.cs` + 13 判据 + 4 变异 ALL DISCRIMINATING。
+`goal/change` 解码后交状态机；`user/message` 只有 `kind='goal'` 来源推进回合，
+普通插话透明，坏来源 fail-loud。合法回合五项前置统一报
+`not the next admitted round`（不细分理由）。域工程加 Dsh.Session 引用（与上游 import type 同向）。
+
+判据坑：UserMessageEvent 有 required SurfaceOp；"预算越界"判据要先耗尽预算再发下一回合。
+变异坑：`if (false)` 不可达编译失败；kind 闸失效的真实影响面是 9 条。
+
+边界：GoalRoundSource 落盘仍需 §649 注册表（service 片）。
+读数：45 → **58**；全仓 **8466 / 13 / 0（8479）**，净 +13；护栏 34/34。

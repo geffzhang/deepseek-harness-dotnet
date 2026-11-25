@@ -8735,3 +8735,33 @@ M1 首轮多写 T2154（复用身份）——那条变异保留了 seenGoalIds �
 
 **读数**：`Dsh.Goal.Domain.Tests` 22 → **45**（+23）；全仓 **8453 通过 /
 13 跳过 / 0 失败（8466）**，净 +23；护栏 34/34。
+## §653 dsh-goal 第三片：会话事件侧折叠（`applyGoalEvent`）
+
+§652 记下的边界兑现：`GoalEvents.cs`（`GoalRoundSource`／`GoalChangeEvent`／
+`GoalEvents.Apply`／`Fold`），判据 **13 条**全绿，变异 4 条 ALL DISCRIMINATING。
+`Dsh.Goal.Domain` 引用 `Dsh.Session`（上游 `fold.ts` 同样 `import type SessionEvent`）。
+
+**判的是"哪些事件动状态"**：`goal/change` 解码后交给状态机（§651/§652）；
+`user/message` 里只有带 `kind='goal'` 来源的才推进回合，**普通用户插话是透明的**
+（与 §646 guard 的 untracked 同构）；带标签但字段不合法的来源是坏日志，fail-loud
+而不是当普通消息跳过。合法回合须五项同时成立：有当前目标、phase=active、
+goalId 相同、revision 相同、round 恰好 `roundsStarted+1` 且不超预算——
+任一项不符都是同一句 `not the next admitted round`（不细分理由，
+避免调用方按错误文案做流程判断）。
+
+**判据踩过两处**：① `UserMessageEvent` 有 `required SurfaceOp`，夹具要写
+`SurfaceOp.Append`（照 `Dsh.AgentLoop.Tests` 的写法）；② `RejectsARoundBeyondTheBudget`
+首轮写成 max=1 时发 round=1——那是**合法**的第一回合（预算未超），
+修成先 `RoundsStarted = 1` 再发 round=2（真越界）。都是判据错，不是实现错。
+
+**变异踩过两处**：M1 的 `if (false)` 让后续代码不可达（编译失败）⇒
+换成永不匹配的 kind 字符串；打掉 kind 闸后 9 条红是真实影响面（几乎每条
+消息都走 bad-source 分支）。M2 首轮多写 T2177（stale revision）——
+那条变异只动 round 连续性，revision 检查仍在 ⇒ 删该预期。
+
+**边界**：`GoalRoundSource` 要真正落盘仍需 §649 的 `MessageSourceCodecs`
+注册（service 片负责）；本片只判回放时怎么读。`goal/src/index.ts` 653 行
+service 是 goal 域最后一大块。
+
+**读数**：`Dsh.Goal.Domain.Tests` 45 → **58**（+13）；全仓 **8466 通过 /
+13 跳过 / 0 失败（8479）**，净 +13；护栏 34/34。

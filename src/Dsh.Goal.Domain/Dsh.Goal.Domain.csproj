@@ -5,4 +5,9 @@
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
     <EnableAotAnalyzer>true</EnableAotAnalyzer>
   </PropertyGroup>
+
+  <!-- fold.ts 的 applyGoalEvent 读 SessionEvent / MessageSource（与上游 import type 同向）。 -->
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+  </ItemGroup>
 </Project>
