@@ -31,9 +31,42 @@ namespace Dsh.Sdk;
 /// 本片是**纯迁移**：行为、类型名、七格 fail-loud 与四条判据的断言逐字未改。
 /// </para>
 /// <para>
-/// 七个 <see cref="ISdkRequestHandlers"/> 方法里只有 `InitializeAsync` 有真实实现；
-/// 其余六格显式抛 <see cref="NotSupportedException"/> 而不是静默返回成功，
-/// 由 `N016` 逐格记账。
+/// <b>七格的现状（截至 §637 —— 这是本节唯一该被信任的表述，下面历次"时效标注"是过程记录）。</b>
+/// 早期版本此处写"只有 <c>InitializeAsync</c> 有真实实现，其余六格抛
+/// <see cref="NotSupportedException"/>"，**那句话已过期**：后续各片逐格接上了业务侧。
+/// </para>
+/// <list type="table">
+/// <listheader><term>wire 方法</term><description>状态</description></listheader>
+/// <item><term><c>initialize</c></term>
+/// <description><b>已接线</b>：写路由快照 + 置 <c>Initialized</c>，之前先过可选的
+/// <see cref="ISdkRouteValidator"/>。</description></item>
+/// <item><term><c>session/prompt</c></term>
+/// <description><b>已接线</b>：初始化闸门 → 在场判定 → 内容准入
+/// （内联图片／canonical base64／<see cref="ISdkImageStore"/>）→ 投递给代理。</description></item>
+/// <item><term><c>session/resume</c></term>
+/// <description><b>已接线</b>：初始化闸门 → 非空 <c>sessionId</c> 校验 → 目录里取或建。</description></item>
+/// <item><term><c>session/working-directory/get</c></term>
+/// <description><b>已接线</b>：经 <c>IWorkingDirectorySeam</c> 取有效目录。</description></item>
+/// <item><term><c>session/working-directory/set</c></term>
+/// <description><b>已接线</b>：校验路径后设置，返回绝对目录。</description></item>
+/// <item><term><c>session/wait</c></term>
+/// <description><b>⚠️ 退化实现</b>：准入四步（闸门／目录／在场／<c>whenIdle</c>+<c>seq</c> 稳定）
+/// 都在，但**「等子代理」按空集处理**（本仓无子代理运行时），且**没有失败表**
+/// ⇒ 一次"代理失败且无后续耐久终点"的 wait 会返回 <c>{}</c> 而不是抛出那次失败。
+/// 见 <c>N021</c>／<c>N031</c>。<b>它不代表完整的子代理等待。</b></description></item>
+/// <item><term><c>shutdown</c></term>
+/// <description><b>⚠️ 退化实现</b>：只做"进入 shutting-down 状态 + 幂等 + 返回 <c>{}</c>"。
+/// 上游那六件事（等 pending creations／清会话表／排空 disposers／
+/// <c>drainDescendants</c>／逐个 <c>handle.dispose()</c>／释放 <c>llmFiber</c>）
+/// **一件都没做**——本层根本不拥有那些东西（会话表归 <c>AgentRegistry</c>，
+/// 代理句柄只交给创建它的消费者）。<b>它不代表完整的资源回收。</b>
+/// 见 <c>N020</c>。</description></item>
+/// </list>
+/// <para>
+/// ⚠️ <b>读这张表的方式</b>：前五行是"这条 wire 方法的语义本仓已经落到了它该在的层"；
+/// 后两行是"**退化**"——不是没做，是本层做不到，而退化后的行为在<em>当前部署形态下是准确的</em>
+/// （没有子代理就是没有孩子要等；不拥有句柄就没有资源可释放），
+/// **但不能被当成那两个能力已经存在**。
 /// </para>
 /// <para>
 /// ⚠️ **【§393 时效标注】六个未实现方法现在有了一道共同前置**：上游
