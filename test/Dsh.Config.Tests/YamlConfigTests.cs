@@ -374,4 +374,177 @@ public sealed class YamlConfigTests
         Assert.StartsWith("- id: a", dumped, StringComparison.Ordinal);
         Assert.DoesNotContain("  - id: a", dumped, StringComparison.Ordinal);
     }
+
+    // ── §632：折叠块的样式与断行（`C378` ③）───────────────────────────────
+
+    /// <summary>无换行但超宽的值折成 <c>&gt;-</c>，且断行位置照上游（80 列贪心）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>期望值是从上游 js-yaml 抄下来的，不是我自己算的。</b>
+    /// 这段文案取自真实配置（`dsh-plan-mode` 的 `section` 之外那几条 `!!js`），
+    /// 上游 `--dump-config` 输出里它就长这样。
+    /// </para>
+    /// <para>
+    /// <b>为什么必须钉断行位置而不是只钉"有 `&gt;-`"。</b>
+    /// YamlDotNet 的 <see cref="ScalarStyle.Folded"/> 也会加 <c>&gt;-</c>，
+    /// 但实测它断在 ~100 列、上游 ~78 列。只断言"有 `&gt;-`"的话，
+    /// 修前（本仓已有 Folded）与修后**都能过**——那条判据没有牙齿。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void Dump_WhenAnOverlongValueIsFolded_ShouldBreakLinesLikeUpstream()
+    {
+        var value = new List<object?>
+        {
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["id"] = "deepseek-account",
+                ["config"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["desktopPlatform"] = new JsExpression(
+                        "ctx.get('profileContext')?.name === 'desktop' && ['darwin', 'win32'].includes(process.platform) ? process.platform : null"),
+                },
+            },
+        };
+
+        var dumped = YamlConfig.Dump(value);
+
+        // 上游的原文（`--dump-config` 实测）。
+        Assert.Contains(
+            "    desktopPlatform: !!js >-\n"
+            + "      ctx.get('profileContext')?.name === 'desktop' && ['darwin',\n"
+            + "      'win32'].includes(process.platform) ? process.platform : null\n",
+            dumped,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>含换行且每行都不超宽 ⇒ 字面块 <c>|-</c>（不是折叠块）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这条守的是"别一律折"。</b> 折叠块会把段落内的换行折成空格；
+    /// 对一个"每行都是有意断行"的短多行文本，那会**改变语义**
+    /// （`a\nb` 变成 `a b`）。字面块才是原样保留。
+    /// </para>
+    /// <para>
+    /// 上游实测：<c>{s: "aa\nbb"}</c> ⇒ <c>s: |-\n  aa\n  bb</c>。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void Dump_WhenAMultilineValueFits_ShouldUseLiteralBlockNotFolded()
+    {
+        var value = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["s"] = "line one\nline two\nline three",
+        };
+
+        var dumped = YamlConfig.Dump(value);
+
+        Assert.Contains("s: |-\n  line one\n  line two\n  line three", dumped, StringComparison.Ordinal);
+        Assert.DoesNotContain("s: >", dumped, StringComparison.Ordinal);
+    }
+
+    /// <summary>含换行**且**某行超宽 ⇒ 折叠块（字面块折不了那些长行）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这条与上一条成对，是"含换行"分支里的两个出口。</b>
+    /// 缺了它，一个"含换行一律字面块"的实现会全绿——
+    /// 而那种实现遇到超宽段落会写出 200 字符的长行（上游是折开的）。
+    /// </para>
+    /// <para>
+    /// 上游实测：<c>{s: "a×90\n\nb×90"}</c> ⇒ <c>s: &gt;-</c>。
+    /// </para>
+    /// <para>
+    /// ⚠️ <b>断言里不能包含"每一行都不超 80"。</b> 这组夹具是**一个 90 字符的词**
+    /// （中间没有空格），上游也不折它——实测上游那一行是 92 字符
+    /// （缩进 2 + 90 个 a）。我第一版断言了全局不超 80，于是红在
+    /// "line too long (92)"，而**那是上游的行为、不是缺陷**。
+    /// 可断性的判据放在下一条（用真词）。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void Dump_WhenAMultilineValueHasAnOverlongLine_ShouldUseFoldedBlock()
+    {
+        var value = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["s"] = new string('a', 90) + "\n\n" + new string('b', 90),
+        };
+
+        var dumped = YamlConfig.Dump(value);
+
+        // 含换行 + 超宽 ⇒ 折叠块（不是字面块）。
+        Assert.Contains("s: >-", dumped, StringComparison.Ordinal);
+        // 两段都在（`>-` 用空行保留段落）。
+        Assert.Contains(new string('a', 90), dumped, StringComparison.Ordinal);
+        Assert.Contains(new string('b', 90), dumped, StringComparison.Ordinal);
+    }
+
+    /// <summary>折行上限是 **80**（含缩进），不是 78 —— 用能分辨两者的夹具钉住。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么需要专门一条。</b> 我最初用「24 个 word」和真实 `!!js` 文案做判据，
+    /// 但实测**那两个夹具在 78 与 80 下折出来的结果完全相同**（恰好都断在同一处）——
+    /// 于是把常量改成 78 的变异体全绿，那条判据对阈值没有牙齿。
+    /// </para>
+    /// <para>
+    /// <b>这个夹具是算出来的。</b> 扫 `a` 的长度得出 66 是第一个能分辨的：
+    /// 顶格缩进 2 时，`66 个 a` + 空格 + `10 个 b` = 78 字符 —— 阈值 78 断、
+    /// 阈值 80 容得下。期望值照上游 js-yaml 实测。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void Dump_FoldWidthIsEightyNotSeventyEight()
+    {
+        var text = new string('a', 66) + " " + new string('b', 10) + " " + new string('c', 10);
+        var value = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["s"] = text,
+        };
+
+        var dumped = YamlConfig.Dump(value);
+
+        // 上游（阈值 80）：`a×66 b×10` 那一行 = 2 + 77 = 79，容得下。
+        Assert.Contains(
+            "  " + new string('a', 66) + " " + new string('b', 10) + "\n",
+            dumped,
+            StringComparison.Ordinal);
+        // 阈值 78 的实现会在这里断成 `a×66` / `b×10 c×10`。
+        Assert.DoesNotContain(
+            "  " + new string('a', 66) + "\n",
+            dumped,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>多段落折叠块里，**每一段**都要被重折（不能只折第一段）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这是我在实现里踩过的一个坑。</b> 块收集循环原来只在「第一个空行」处
+    /// peek 下一行，而 YamlDotNet 对多段落折叠块会产出**两个**连续空行
+    /// （`>-` 的段落分隔）⇒ 第一个空行后是空行 ⇒ 误判成块尾 ⇒ 第二段往后都不重折。
+    /// 症状很隐蔽：第一段完美、后面几段行宽到 85。
+    /// </para>
+    /// <para>
+    /// 判据用三段、每段都超宽，断言**每一行**都不超 80——只断言第一段的话
+    /// 那个 bug 照样绿。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void Dump_RefoldsEveryParagraphOfAMultilineFoldedBlock()
+    {
+        var paragraph = string.Join(' ', Enumerable.Repeat("word", 24));
+        var value = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["s"] = paragraph + "\n\n" + paragraph + "\n\n" + paragraph,
+        };
+
+        var dumped = YamlConfig.Dump(value);
+        var lines = dumped.Split('\n');
+
+        Assert.Contains("s: >-", dumped, StringComparison.Ordinal);
+        // 三段都被折过 ⇒ 总行数远多于 3。
+        Assert.True(lines.Length > 10, $"应被折成多行，实际 {lines.Length} 行");
+        for (var index = 0; index < lines.Length; index++)
+        {
+            Assert.True(lines[index].Length <= 80, $"第 {index} 行超宽 ({lines[index].Length}): {lines[index]}");
+        }
+    }
 }
