@@ -1,0 +1,9 @@
+{
+  "note": "完整 --dump-config 链路（装载 profile → 收集带 label 的层 → 渲染），不是只走 renderConfigDump 纯函数。守 §629–§634 刚对齐的六件事：① inject 数组形态 ② !!js 表达式的引号选择 ③ 嵌套序列缩进 2 ④ 长表达式的折叠断行 ⑤ config 与 disabled 的键序 ⑥ 制表符两字符转义。⚠️ profile 的 bundles 是空数组 —— 语料不该依赖任何 node_modules。",
+  "payload": {
+    "profile": "probe",
+    "defaultOnly": false,
+    "patches": [],
+    "patch": "- insert:\n    - id: alpha\n      name: '@probe/alpha'\n      disabled: true\n    - id: beta\n      name: '@probe/beta'\n      config:\n        thresholds:\n          - 3\n          - 5\n        label: !!js ctx.get('profile')\n        computed: !!js process.env.DSH_PROBE_URL ?? 'https://example.test/v1/logs' ?? 'fallback'\n        tabbed: \"x\\ty\"\n- id: alpha\n  inject:\n    - beta\n"
+  }
+}

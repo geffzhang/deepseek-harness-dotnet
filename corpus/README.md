@@ -27,6 +27,7 @@
 | `session-unknown-ignorable-event` | `ignorable` 事件 → 跳过但保留 | 同上 | **已录**（§615） |
 | `session-tail-corruption` | 尾部半条记录 → 丢弃尾部并报告，不猜 | `Dsh.Corpus tail-corruption` | **已录**（§617） |
 | `session-fork-resume` | 分叉点与恢复位置（边界切在**未闭合**回合里 ⇒ 必须补 `forked turn/end`） | `Dsh.Corpus fork` | **已录**（§619） |
+| `config-dump-profile` | **完整 `--dump-config` 链路**（装载 → 收层 → 渲染）：`inject` 数组形态、`!!js` 引号、嵌套序列缩进、长值折行、`config`/`disabled` 键序、制表符转义 | 参照实现 `runDumpConfig`（空 bundles ＋ 用户层补丁，**不依赖 node_modules**） | **已录**（§635） |
 | `config-dump-web` | `--dump-config` 完整插件树文本（行序、缩进、id 排序） | ⚠️ **上游无 `web` profile**（只有 `acp` 与 `headless`） | 待定（改名，或如实记为「上游无此 profile」） |
 | `config-dump-insert-absolute` | insert 新增行，插件名用绝对 file URL；守「插入行来源是插入层」 | 参照实现 `renderConfigDump` | **已录**（§541，新增） |
 | `config-patch-precedence` | 四层 patch 覆盖优先级 | 上游 `app-boot` 测试 | **已录**（§541） |

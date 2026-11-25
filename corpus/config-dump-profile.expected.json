@@ -1,0 +1,15 @@
+# == {{home}}/profiles/probe/cordis.patch.yml
+- id: alpha
+  name: '@probe/alpha'
+  disabled: true
+  inject:
+    - beta
+- id: beta
+  name: '@probe/beta'
+  config:
+    thresholds:
+      - 3
+      - 5
+    label: !!js ctx.get('profile')
+    computed: !!js process.env.DSH_PROBE_URL ?? 'https://example.test/v1/logs' ?? 'fallback'
+    tabbed: "x\ty"

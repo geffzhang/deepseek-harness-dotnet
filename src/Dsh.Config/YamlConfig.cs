@@ -406,10 +406,16 @@ public static class YamlConfig
     /// 所以 `- id: llm` 那种行两边一模一样；只有**嵌套**的序列会变。
     /// </para>
     /// <para>
-    /// <b><c>bestWidth: 80</c> 与上游的折叠阈值还不是一回事，见 <c>C378</c> 的剩余部分。</b>
-    /// js-yaml 在 `lineWidth: 80` 之外还有一套"什么时候用 <c>&gt;</c> 折叠块"的规则，
-    /// 本仓目前一律写双引号单行。那一半**本片没动**——它属于同一个公共层，
-    /// 但需要先确认上游的完整阈值与折叠判定，见 `C378`。
+    /// <b><c>bestWidth</c> 设成一个很大的值，**故意让发射器永不自己折行**（§635）。</b>
+    /// 折行位置必须与上游 js-yaml 逐字节一致，而 YamlDotNet 的折行策略实测差约 20 列
+    /// （见 <see cref="RefoldFoldedBlocks"/>）。既然反正要事后重排，不如**从源头禁止它折**——
+    /// 否则会多出一类难查的情形：对**不该折**的值（正文 73 字符、缩进 4 ⇒ 整行 77 &lt; 80），
+    /// 发射器按自己的宽度折了，而 <see cref="RefoldFoldedBlocks"/> 只处理**已经是块样式**的行，
+    /// 根本不管这种 plain/引号折行 —— 结果是本仓折了、上游不折。
+    /// </para>
+    /// <para>
+    /// <b>折行与否由 <see cref="StringStyle"/>（选样式）+ <see cref="RefoldFoldedBlocks"/>（排断点）
+    /// 两处共同决定</b>，都与上游对齐；发射器只负责写出来。
     /// </para>
     /// <para>
     /// <b><c>maxSimpleKeyLength: 1024</c>（默认）保持不动。</b> 改变它会让长键从
@@ -418,7 +424,9 @@ public static class YamlConfig
     /// </remarks>
     private static readonly EmitterSettings DumpSettings = new(
         bestIndent: 2,
-        bestWidth: 80,
+        // ⚠️ **不是 80。** 见上面那段：折行完全由本仓自己算，发射器不许插手。
+        // 取一个远大于任何真实行长上限的值即可（配置行不会有几万字符）。
+        bestWidth: 1_000_000,
         isCanonical: false,
         maxSimpleKeyLength: 1024,
         indentSequences: true,

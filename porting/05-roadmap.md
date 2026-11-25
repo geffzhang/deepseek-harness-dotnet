@@ -55788,3 +55788,26 @@ dump 330 → **361 行**（上游 382），**前 12 行逐字节一致**，差�
 - **⚠️ 两条变异无效，如实移除**：M2 去掉「只处理双引号行」判断 ⇒ 全绿
   （含制表符的行**必然**有引号，去掉判断行为一字不变，是同一逻辑的冗余写法）；
   M3 额外转义 `\r` ⇒ 全绿（YamlDotNet 已转成两字符、行里没有真 `\r`）。
+
+## §635 录制 `config-dump-profile` 语料（完整 dump 链路）（2026-11-25）
+
+判据 1（`Dsh.Cli.Tests` 101 → **102**）。
+**对拍：小语料 361B/14L ＋ 两个真实 profile（12314B/382L、12126B/377L）全 `IDENTICAL=True`。**
+
+- **核心难点**：真实 `headless` profile 要解析 `dsh-base`（529 行）与 `dsh-headless`（43 行），
+  那些在上游 `node_modules` 里 ⇒ **语料带不动**。
+- **解法：空 bundles ＋ profile 用户层补丁**。`dsh.profile.bundles = []` ⇒ 装载不需要解析任何包，
+  要守的东西全写进 profile 自己的 `cordis.patch.yml` ⇒ **完全自包含**。
+  覆盖 §629–§634 的六件事（`inject` 数组／`!!js` 引号／嵌套序列缩进／长值折行／
+  `config`-`disabled` 键序／制表符转义）。
+- **它比 §541 那两条多覆盖一整层**：那两条只走 `ConfigDump.Render` 纯函数，
+  这条走**完整链路**（装载 → 收层 → 渲染）⇒ 守的是**接线**。
+- **⚠️ 挖出一个真问题：发射器自己折行**。`computed` 那行上游单行、本仓折两行。
+  根因不是 `NeedsFolding` 判错（正文 73 < 80 判"不折"，正确），
+  而是 **YamlDotNet emitter 按整行宽度自己折了**；而 `RefoldFoldedBlocks`
+  只处理**已是块样式**的行，不管 plain/引号折行。
+  **修法：`bestWidth` 设 1_000_000，故意让发射器永不自己折** ——
+  折行与否只由 `StringStyle` ＋ `RefoldFoldedBlocks` 两处决定（都与上游对齐）。
+- **⚠️ 跨平台稳定**：label 是绝对路径（Windows 反斜杠 / Linux 正斜杠）。
+  录制脚本把 home 两种形态换成 `{{home}}` 并把后续分隔符折成正斜杠；
+  判据反过来把**实际输出**归一化再比。第一版方向搞反了，红在 `pos 7`。
