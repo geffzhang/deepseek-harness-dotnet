@@ -8609,3 +8609,40 @@ M3（链永不推进）打红 8 条——「计数」这个共同前提被破坏
 
 **读数**：`Dsh.Guard.RepeatToolReminder.Tests` 新增 **17 条**全绿；全仓 **62 个测试工程**
 **8400 通过 / 13 跳过 / 0 失败（8413）**，较 §644 的 8383 **净 +17**；护栏 **34/34**。
+## §647 插件接线层集成判据：真 agent loop 才抓得住「落不了盘」（`N035`）
+
+**补 §646 记下的缩进缺口**：上片 17 条判据走事件层（手工驱动两条瀑布），
+明确记了「接线层（事件在真派发管线里的触发）留集成判据片」。本片补上——
+`RepeatToolReminderIntegrationTests` 两条，走**真 `ReactLoopAgent` + 真派发管线 +
+脚本化适配器**（夹具与 `Dsh.AgentLoop.Tests` 同形）。
+
+**⚠️ 两条判据抓出一个事件层永远抓不到的缺陷，记 `N035`。**
+第一条集成判据首跑：`requests=3`（预期 ≥4）、注入 0 条、回合以
+`ErrorTurnEnd { LlmFailure { Message = invalid persisted inbox splice at session seq 21 } }` 结束。
+根因：插件自建的 `sealed record RepeatToolReminderMessageSource : MessageSource`
+在**落盘编码**（`SessionMessageNode.Encode` 的来源 switch）处落不下来——
+本仓的来源是「类型即判别」的**封闭集合**，而事件层判据在内存里跑，永远不编码。
+**事件层全绿 + 集成判据一跑就红，正是两类判据的分工。**
+
+**修法（不是改测试，是改插件）**：来源改走 `OpaqueMessageSource(kind, rawJson) { Form }`
+——它就是为「未注册的 kind」存在的载体：kind 与 form 精确、其余字段原样写回、不重拼
+（`Dsh.Session.Json/MessageJson.cs`）。与上游 `declare module MessageSourceMap` 加新类型的
+**效果等价**（新 kind 的载荷原样往返），载体形状不同。这属 §645 的「用 .NET 的类型表达、
+不机械翻译 JS」——但表达方式由本仓的封闭集合决定。
+
+**接线层的正面证据**（判据①）：
+① 会话日志里两条注入（第 3、5 次），source 的 kind 是本插件的、form 是 notice；
+② **第 3 次调用发生在第 3 次请求，提醒必须出现在紧随其后的第 4 次请求里**——
+「写进日志」与「进下一次请求」是两件事，后者才是上游 `additionalContexts` 的语义；
+③ 第 3 次请求里**没有**提醒（正对照：不是提前到了）。
+
+**判据②**：来源带 kind 标签 ⇒ 不会被渲染成用户提问（上游原话 the label is load-bearing），
+并断言 form 的 summary 是 `probe × 3`。
+
+**变异**：`mut_repeat_tool_reminder.py` 扩到覆盖两条集成判据（TAGS 增 T2130/T2131），
+5 条仍 **ALL DISCRIMINATING**；M3（链永不推进）现在打红 **10 条**（含两条集成判据）——
+「计数」这个共同前提的真实影响面，照实写全。
+
+**读数**：`Dsh.Guard.RepeatToolReminder.Tests` 17 → **19**（+2 集成）；
+全仓 **8402 通过 / 13 跳过 / 0 失败（8415）**，净 +2；护栏 34/34；
+差异账 **435** 条（新增 `N035`），硬错误 0。

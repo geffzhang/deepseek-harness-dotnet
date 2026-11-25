@@ -40,12 +40,15 @@ SOURCE_PROJECT = REPO / "src/Dsh.Guard.RepeatToolReminder/Dsh.Guard.RepeatToolRe
 EXE = REPO / "test/Dsh.Guard.RepeatToolReminder.Tests/bin/Debug/net11.0/Dsh.Guard.RepeatToolReminder.Tests.exe"
 TEST_OUTPUT = REPO / "test/Dsh.Guard.RepeatToolReminder.Tests/bin/Debug/net11.0"
 
-TEST_FILES = [REPO / "test/Dsh.Guard.RepeatToolReminder.Tests/RepeatToolReminderTests.cs"]
+TEST_FILES = [
+    REPO / "test/Dsh.Guard.RepeatToolReminder.Tests/RepeatToolReminderTests.cs",
+    REPO / "test/Dsh.Guard.RepeatToolReminder.Tests/RepeatToolReminderIntegrationTests.cs",
+]
 EXPECTED_TEST_COUNT = sum(count_test_methods(f) for f in TEST_FILES)
 RAWS = Path(os.environ.get("TEMP", r"C:/Users/geffz/AppData/Local/Temp"))
 
 FAIL_RE = re.compile(
-    r"^\s+(Dsh\.Guard\.RepeatToolReminder\.Tests\.RepeatToolReminderTests\.[A-Za-z0-9_]+)(?:\(.*\))? \[FAIL\]",
+    r"^\s+(Dsh\.Guard\.RepeatToolReminder\.Tests\.RepeatToolReminder(?:Integration)?Tests\.[A-Za-z0-9_]+)(?:\(.*\))? \[FAIL\]",
     re.M,
 )
 
@@ -72,6 +75,8 @@ TAGS = {
     "DuplicateThresholdsFailLoudAtLoad": "T2127",
     "APreviewCapBelowOneFailsLoudAtLoad": "T2128",
     "ANonPluginConfigTypeFailsLoudAtLoad": "T2129",
+    "ARealAgentLoopInjectsTheReminderIntoTheNextRequest": "T2130",
+    "TheReminderCarriesItsOwnSourceSoItNeverLooksLikeAUserPrompt": "T2131",
 }
 
 # ── M1：空 thresholds 静默回退 ──────────────────────────────────────────────
@@ -125,7 +130,8 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
     # ⚠️ T2113（宿主注册）也断言第三次温和——它与分级判据共用「链推进」这个前提，
     #    打掉前提它必然红：真实影响面，照实写全。
     ("M3", "guard", ADVANCE, ADVANCE_OFF,
-     {"T2113", "T2114", "T2115", "T2117", "T2120", "T2121", "T2122", "T2124"}),
+     {"T2113", "T2114", "T2115", "T2117", "T2120", "T2121", "T2122", "T2124",
+      "T2130", "T2131"}),
     ("M4", "guard", FOLD_BLOCK, FOLD_BLOCK_OFF, {"T2122"}),
     ("M5", "guard", RESET, RESET_OFF, {"T2123"}),
 ]

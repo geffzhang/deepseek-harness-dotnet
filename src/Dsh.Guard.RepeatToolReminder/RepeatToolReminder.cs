@@ -26,27 +26,36 @@ public sealed record RepeatToolReminderConfig(
     IReadOnlyList<string>? Exclude = null,
     int? ArgumentsPreviewChars = null);
 
-/// <summary>本插件注入的每条提醒都带着这个来源（上游 <c>MessageSourceMap</c> 的 <c>kind</c>）。</summary>
+/// <summary>本插件注入的每条提醒都带着这个来源标签（上游 <c>MessageSourceMap</c> 的 <c>kind</c>）。</summary>
 /// <remarks>
 /// <para>
 /// <b>⚠️ 标签是承重的（上游原话 the label is load-bearing）。</b> 没有标签的上下文
 /// 会在派生历史里渲染成一条用户提问 —— 那会让"提醒"看起来像用户自己说的话。
 /// </para>
 /// <para>
-/// <b>⚠️ <c>form: notice</c> 挂在本子类声明的属性上</b>（<see cref="NoticeMessageSourceForm"/>）：
-/// 本仓的 form 与 kind 两条轴独立，form 只出现在声明了它的子类上（<c>Dsh.Ai/Messages.cs</c>）。
+/// <b>⚠️ 本仓的来源是封闭集合，插件来源走 <see cref="OpaqueMessageSource"/>（<c>N035</c>）。</b>
+/// 上游用 <c>declare module</c> 往 <c>MessageSourceMap</c> 里加一条新来源类型；
+/// 本仓的来源是"类型即判别"的封闭 switch（落盘编码与回放各有一张），
+/// 自定义 <see cref="MessageSource"/> 子类会在 <c>SessionMessageNode.Encode</c> 处落不下来
+/// （症状：<c>invalid persisted inbox splice</c>，本片集成判据抓出来的）。
+/// <see cref="OpaqueMessageSource"/> 正是为此存在：<c>kind</c> 与 <c>form</c> 精确、
+/// 其余字段原样写回、不重拼——与上游"新 kind 的载荷原样往返"等价。
 /// </para>
 /// </remarks>
-public sealed record RepeatToolReminderMessageSource(string Summary) : MessageSource
+public static class RepeatToolReminderSource
 {
     /// <summary>线上与持久记录里的判别标记（协议常量，改它等于改持久格式）。</summary>
     public const string MarkerKind = "repeat-tool-reminder";
 
-    /// <inheritdoc />
-    public override string Kind => MarkerKind;
-
-    /// <summary>这是给模型看的一条通知，摘要点名重复的那次调用。</summary>
-    public NoticeMessageSourceForm Form => new(Summary);
+    /// <summary>给模型看的一条通知，摘要点名重复的那次调用。</summary>
+    /// <param name="summary">摘要（上游 <c>${tool} × ${count}</c>）。</param>
+    /// <returns>带 kind 与 notice-form 的来源载体。</returns>
+    public static MessageSource Create(string summary) =>
+        new OpaqueMessageSource(MarkerKind, "{\"kind\":\"" + MarkerKind
+            + "\",\"form\":\"notice\",\"summary\":" + RepeatToolReminder.JsonQuote(summary) + "}")
+        {
+            Form = new NoticeMessageSourceForm(summary),
+        };
 }
 
 /// <summary>
@@ -287,7 +296,7 @@ public static class RepeatToolReminder
         var summary = $"{exec.Name} × {chain.Count}";
         return Messages.CreateUserMessage(
             [new TextBlock(text)],
-            new RepeatToolReminderMessageSource(summary));
+            RepeatToolReminderSource.Create(summary));
     }
 
     /// <summary>详细版提醒：点名工具、连击长度与规范参数。</summary>
@@ -373,7 +382,7 @@ public static class RepeatToolReminder
     }
 
     /// <summary>最小 JSON 字符串转义（链键是内部比较值，自洽即可）。</summary>
-    private static string JsonQuote(string text)
+    internal static string JsonQuote(string text)
     {
         var builder = new System.Text.StringBuilder(text.Length + 2);
         builder.Append('"');

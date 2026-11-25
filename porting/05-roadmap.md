@@ -56189,3 +56189,24 @@ M3（链永不推进）打红 8 条 = 「计数」前提的真实影响面；con
 **读数**：全仓 **62 个测试工程 8400 通过 / 13 跳过 / 0 失败（8413）**，净 +17；护栏 34/34。
 **插件批次后续**：`fs/fs-observation-policy`（159/23）、`goal/command-goal`（198/13）、
 `guard/timeout-policy`（先与 `Dsh.Guard.TimeoutPolicy` 判重）。
+## §647 插件接线层集成判据（2026-11-25）
+
+**补 §646 缩进缺口**：两条集成判据走真 `ReactLoopAgent` + 真派发管线 + 脚本化适配器
+（夹具与 `Dsh.AgentLoop.Tests` 同形）。**首跑就抓出事件层抓不到的缺陷**：
+插件自建的 `MessageSource` 子类在**落盘编码**处落不下来 ⇒
+`invalid persisted inbox splice` ⇒ 回合以 error 结束（requests=3 而非 ≥4）。
+根因：本仓来源是「类型即判别」的封闭集合（`SessionMessageNode.Encode` 与 `MessageReader`
+各一张 switch），插件不能新增来源类型。**事件层判据在内存里跑，永远不编码**——
+两类判据的分工由此显形。
+
+**修法（改插件不改测试）**：来源走 `OpaqueMessageSource(kind, rawJson) { Form }`
+（为未注册 kind 设计的载体：kind/form 精确、其余原样写回）。记 **`N035`**（accepted）：
+「插件引入新消息来源必须走 OpaqueMessageSource」；将来若要强类型来源，
+前置是给 Ai/Session.Json 加来源注册表（另一片）。
+
+**接线层正面证据**：注入两条（第 3/5 次）；**提醒出现在第 4 次请求里**（第 3 次没有，
+正对照）；来源带 kind ⇒ 不会渲染成用户提问；form.summary = `probe × 3`。
+
+**变异**：5 条仍 ALL DISCRIMINATING（TAGS +T2130/T2131）；M3 打红 10 条 = 计数前提的真实影响面。
+
+**读数**：17 → **19**；全仓 **8402 / 13 / 0（8415）**；差异账 **435** 条（+N035）。

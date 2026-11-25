@@ -17,5 +17,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dsh.Guard.RepeatToolReminder\Dsh.Guard.RepeatToolReminder.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Loader\Dsh.Loader.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Llm\Dsh.Llm.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
   </ItemGroup>
 </Project>

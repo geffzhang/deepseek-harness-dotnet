@@ -110,7 +110,7 @@ public sealed class RepeatToolReminderTests
 
         foreach (var message in additional)
         {
-            if (message.Source is RepeatToolReminderMessageSource
+            if (message.Source is OpaqueMessageSource { Kind: RepeatToolReminderSource.MarkerKind }
                 && message.Content.OfType<TextBlock>().FirstOrDefault() is { } block)
             {
                 return block.Text;
@@ -125,9 +125,11 @@ public sealed class RepeatToolReminderTests
         var additional = AdditionalOf(decision);
         foreach (var message in additional ?? [])
         {
-            if (message.Source is RepeatToolReminderMessageSource source)
+            if (message.Source is OpaqueMessageSource source
+                && source.Kind == RepeatToolReminderSource.MarkerKind
+                && source.Form is NoticeMessageSourceForm notice)
             {
-                return source.Form.Summary;
+                return notice.Summary;
             }
         }
 
@@ -385,7 +387,7 @@ public sealed class RepeatToolReminderTests
             agent,
             Messages.CreateUserMessage(
                 [new TextBlock("notice from elsewhere")],
-                new RepeatToolReminderMessageSource("elsewhere")));
+                RepeatToolReminderSource.Create("elsewhere")));
 
         var third = Send(ctx, agent, Probe, "{\"q\":\"same\"}");
         Assert.Equal(RepeatToolReminder.GentleReminder, ReminderText(third));
