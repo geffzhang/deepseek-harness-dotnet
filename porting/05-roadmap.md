@@ -56298,3 +56298,13 @@ message 非空白且已归一化；clear tombstone 须恰有 id/revision）；�
 `goal/src/index.ts` 653 行 service + `projection.spec.ts` 262 行判据。
 
 **读数**：63 工程 **8430 / 13 / 0（8443）**，净 +22；护栏 34/34。
+## §652 dsh-goal 第二片已落：状态转移折叠（2026-11-26）
+
+§651 之后落 `GoalFold.cs`（Apply/Fold/FoldedGoal）+ 23 条判据 + 5 条变异 ALL DISCRIMINATING。
+状态机的每条不变量都有独立变异对准（create 前置、精确一版、计数器保持、定义字段、
+clear 重置）。**回合预算在 resume 校验**这条容易被漏，判据单列。
+
+边界：user/message 推进回合那条支（applyGoalEvent）需要 SessionEvent 夹具，随 service 片补。
+变异脚本基线数要把同工程两个判据文件都列上（22 + 23 = 45），否则 "ran 45 but file has 23"。
+
+读数：22 → **45**；全仓 **8453 / 13 / 0（8466）**，净 +23；护栏 34/34。

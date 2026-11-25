@@ -8712,3 +8712,26 @@ C# 枚举名首字母大写 ⇒ `Enum.TryParse(ignoreCase: false)` 让所有 blo
 **读数**：`Dsh.Goal.Domain.Tests` 新增 22 条全绿；全仓 **63 个测试工程**
 **8430 通过 / 13 跳过 / 0 失败（8443）**，较 §649 净 +22；护栏 34/34。
 新工程已登记 slnx 与护栏引用清单。
+## §652 dsh-goal 第二片：状态转移折叠（`applyGoalChange`/`foldGoal`）
+
+§651 的严格解码器之后，落状态机本体：`GoalFold.cs`（`GoalFoldState`/`FoldedGoal`/
+`GoalFold.Apply`/`GoalFold.Fold`），判据 **23 条**全绿（上游 `goal.spec.ts:554`
+的 fold 用例逐条反推），变异 5 条 ALL DISCRIMINATING。
+
+**判的是状态机，不是"把变更抄进当前值"**：create 必须全新 active 一版零回合；
+非 create 必须精确前进一版；计数器/时间戳不得倒退；定义字段（objective/maxGoalRounds）
+只有 edit 能改；五种 phase 转移各有前置；**回合预算在 resume 里校验而不是 create**；
+clear 必须重置累加器但保留墓碑 ref，且时间戳不得早于当前更新。
+
+**边界（如实记）**：本片判的是**纯状态机**——上游 `applyGoalEvent` 里
+`user/message` 推进回合那条支需要 SessionEvent/MessageSource 夹具，随 service 那片补；
+`goal/change` 事件的解码已由 §651 的 22 条判据覆盖。
+
+**变异踩过一次计数坑**：脚本的 TEST_FILES 先只算了本片文件（23），
+但测试工程同时含解码器的 22 条 ⇒ 基线报 "ran 45 but file has 23"。
+修法：把两个判据文件都列进 TEST_FILES，与 TAGS 表一起对齐实跑数。
+M1 首轮多写 T2154（复用身份）——那条变异保留了 seenGoalIds 去重，
+复用仍被拒 ⇒ 不是影响面，删掉该预期。
+
+**读数**：`Dsh.Goal.Domain.Tests` 22 → **45**（+23）；全仓 **8453 通过 /
+13 跳过 / 0 失败（8466）**，净 +23；护栏 34/34。
