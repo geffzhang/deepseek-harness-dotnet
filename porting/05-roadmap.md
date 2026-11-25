@@ -56094,3 +56094,25 @@ profile 档真进程端到端待真实启动链打通后补。**旧 M4 变异（
 
 **读数**：`Dsh.Cli.Tests` 188 → **189**；变异 6/6 ALL DISCRIMINATING（基线 20/20 绿）；
 全仓 **8381 通过 / 13 跳过 / 0 失败（8394）**（净 +1）。差异账 434 条（`N033` → `resolved`）。
+## §643 启动失败诊断的 CLI 接线（2026-11-25）
+
+**§642 记的「StartupError 本仓还没有对应物」是错的**：`Dsh.Boot.AppBoot/StartupReporting.cs`
+（303 行）早已完整移植 `reportStartupFailure`，`C231` 已逐条记账。缺的只有 CLI 接线。
+
+**⚠️ 本片最重要的教训：动手前先查「轮子是否已造」。** 我先写了重复的
+`StartupDiagnostics.cs`，编译撞上同名 `StartupDiagnosticContext` 才发现。
+**更早的信号在眼前**：`JsInspect` 文档写着「上游 `startup-diagnostics.ts` 用的那一组选项」——
+渲染器在等消费者，文档里的"为谁预备"就是选片线索。
+**防它的检查只要一行**：动手前 `grep -rn "<核心类型名>" src/`。
+
+**落地**：`DshCli` profile 档 catch `StartupError` → `StartupReporting.ReportStartupFailureAsync`
+（home 现取、退出码 1 经 Main 交出）；**其它异常原样冒出**。判据两条只判**接线**
+（`StartupFailureWiringTests` T2111/T2112），排版不重复（C231 已判）。
+**判据踩过真前提错**：Boot 替身抛的异常到不了——`PrepareProfile` 在 Boot 之前跑，
+profile 目录不存在先抛 ⇒ 两条全红且原因不在接线（§627 同族），夹具先 `InitProfile` 修好。
+
+**变异**：`mut_dsh_cli.py` 四条 ALL DISCRIMINATING（基线 2/2 绿）；M5 首轮
+`catch { return 0; }` 令后续不可达（CS0162）⇒ 换认错异常类型（§629 同族）。
+
+**读数**：`Dsh.Cli.Tests` 189 → **191**；全仓 **8383 通过 / 13 跳过 / 0 失败（8396）**（净 +2）；
+差异账 434 条（`C231` 追加复核，不新增号）。

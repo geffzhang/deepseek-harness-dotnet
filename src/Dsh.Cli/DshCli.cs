@@ -3,6 +3,9 @@ namespace Dsh.Cli;
 using Dsh.Boot.Cmdline;
 using Dsh.LaunchEnvironment;
 using Dsh.Loader;
+using Dsh.Boot.AppBoot;
+using Dsh.HomePaths;
+using Dsh.AtomicWrite;
 
 /// <summary>进程入口解析出来、供 <see cref="DshCli.RunAsync"/> 用的那几样事实。</summary>
 /// <param name="Version">正在跑的 DSH 版本（上游 <c>getDshRuntimeVersion()</c>）。</param>
@@ -55,6 +58,12 @@ public sealed record DshCliSeams
     /// 返回值就是进程退出码：替身返回什么，<see cref="DshCli.RunAsync"/> 就交什么。
     /// </remarks>
     public Func<RunProfileOptions, RunProfileSeams, Task<int>>? Profile { get; init; }
+
+    /// <summary>
+    /// 启动失败诊断的终端去处；为空时接真 stderr
+    /// （上游 <c>reportStartupFailure</c> 的 <c>write</c> 参数，判据用它捕获而不碰真 stderr）。
+    /// </summary>
+    public Func<string, Task>? DiagnosticsWrite { get; init; }
 
     /// <summary>
     /// 覆盖 profile 档交给 <see cref="ProfileBoot.RunProfileAsync"/> 的那包接缝；
@@ -178,15 +187,35 @@ public static class DshCli
                 var profileOptions = BuildProfileOptions(profile, anchor, options);
                 var profileSeams = seams?.ProfileSeams;
 
-                if (seams?.Profile is { } handler)
+                try
                 {
-                    return await handler(profileOptions, profileSeams ?? ProductProfileSeams())
-                        .ConfigureAwait(false);
-                }
+                    if (seams?.Profile is { } handler)
+                    {
+                        return await handler(profileOptions, profileSeams ?? ProductProfileSeams())
+                            .ConfigureAwait(false);
+                    }
 
-                return await ExecuteProfileAsync(
-                    profileOptions,
-                    profileSeams ?? ProductProfileSeams()).ConfigureAwait(false);
+                    return await ExecuteProfileAsync(
+                        profileOptions,
+                        profileSeams ?? ProductProfileSeams()).ConfigureAwait(false);
+                }
+                catch (StartupError error)
+                {
+                    // ⚠️ 上游 `bin.ts` 的 catch 只认 StartupError：其它异常原样冒出去，
+                    //    让调用方看到的是"程序真的坏了"，而不是一份像用例错误的诊断。
+                    //    诊断本体在 <c>Dsh.Boot.AppBoot/StartupReporting.cs</c>（C231 已判过排版），
+                    //    这里只是接线：home 现取（上游 resolveDshHome()）、退出码 1 由 Main 交出
+                    //    （上游 process.exit(1)）。
+                    await StartupReporting.ReportStartupFailureAsync(
+                        error,
+                        new StartupDiagnosticContext(
+                            HomePath.ResolveDshHome(options.Home),
+                            options.Version,
+                            profile.Profile),
+                        new Dsh.AtomicWrite.PhysicalFileSystem(),
+                        seams?.DiagnosticsWrite).ConfigureAwait(false);
+                    return 1;
+                }
             }
 
             case DshInvocation.DumpConfigSchemaInvocation:

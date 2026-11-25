@@ -8516,3 +8516,38 @@ M1/M6 多红 T2110 是真实影响面——端到端判据观察的就是这份�
 
 **全仓**：**8381 通过 / 13 跳过 / 0 失败（8394）**，净 +1（删 1 加 2）。护栏 34/34。
 差异账 434 条、硬错误 0（`N033` → `resolved`；`N034`／`N032` 仍 gap）。
+## §643 启动失败诊断的 CLI 接线（`bin.ts` 的 catch）
+
+**起因**：§642 落 profile 档时记了一句「`StartupError` 本仓还没有对应物」——**那句话是错的**。
+`Dsh.Boot.AppBoot/StartupReporting.cs`（303 行）早已完整移植 `reportStartupFailure`
+（七键报告、`JsInspect` 排版、Unix 权限位、独占创建走 `IAtomicFileSystem.WriteNewAsync`、
+四步顺序契约、一次读钟两处用），`StartupReportingTests` 判据齐全（`C231` 已逐条记账）。
+真正缺的只有 **CLI 接线**——上游 `bin.ts` 的
+`catch (error) { if (!(error instanceof StartupError)) throw; await reportStartupFailure(...); process.exit(1) }`。
+
+**⚠️ 本片最重要的过程教训：动手前先查「这个轮子是不是已经造了」。**
+我先造了一个 `src/Dsh.Cli/StartupDiagnostics.cs`（重复轮子），编译时撞上同名
+`StartupDiagnosticContext` 才发现 AppBoot 已有。删掉重来的成本不大，但那半小时是纯浪费。
+**防它的检查只要一行**：动手前 `grep -rn "<核心类型名>" src/`。
+更早的信号其实已经在眼前——`JsInspect` 的文档写着「上游 `startup-diagnostics.ts` 用的那一组选项」：
+**渲染器在等消费者，而消费者就是本刀**。文档里的"为谁预备"就是选片线索。
+
+**落了什么**：`DshCli.RunAsync` 的 profile 档 catch `StartupError` →
+`StartupReporting.ReportStartupFailureAsync(error, new StartupDiagnosticContext(
+ResolveDshHome(options.Home), Version, profile), new PhysicalFileSystem(), seams?.DiagnosticsWrite)`
+→ 返回 1；**其它异常原样冒出去**（上游 `if (!(error instanceof StartupError)) throw error`）。
+`DshCliSeams.DiagnosticsWrite` 是诊断的终端去处（判据捕获面）。
+
+**判据**：`StartupFailureWiringTests` 两条（T2111/T2112），只判**接线**——
+① StartupError 进诊断（终端第一句是 message、`<home>/logs/startup-*.log` 真的落盘）且退出码 1；
+② 其它异常原样冒出、一个字不吞。排版判据不重复（AppBoot 已判）。
+**判据踩过一个真前提错**：Boot 替身抛的异常根本到不了——`PrepareProfile` 在 Boot 之前跑，
+profile 目录不存在先抛「does not exist」⇒ 两条全红且原因不在接线上（§627 同族：
+先确认那个事件在夹具上真的会到达）。修法是夹具先 `InitProfile`。
+
+**变异**：`mut_dsh_cli.py` 四条 **ALL DISCRIMINATING**（red=4 / green=0 / other=0，基线 2/2 绿）。
+M5 首轮写成 `catch { return 0; }` 令后续诊断调用不可达（CS0162，警告即错误）⇒
+换成认错异常类型（§629 同族第 N 次复现）。
+
+**读数**：`Dsh.Cli.Tests` 189 → **191**（+2）。全仓 **8383 通过 / 13 跳过 / 0 失败（8396）**，
+净 +2。差异账 434 条（`C231` 追加复核，不新增号）。
