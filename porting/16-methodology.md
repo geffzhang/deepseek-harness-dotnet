@@ -842,3 +842,20 @@ Reset 失效让注册表跨判据泄漏，后续注册撞名）。
 （`MessageSources.FormOf`）是**另一处**封闭 switch，在依赖方向的上游（`Dsh.Ai`
 不能引用注册表所在的 `Dsh.Session.Json`）——**判据够不到的接缝要如实删判据并记账**
 （N035 复核），不能为了凑绿造一条绕路断言。
+---
+
+## §651 追加：上游的字符串是协议，不是 C# 的类型名
+
+**问题形态**：上游 `phase` 取值是小写串 `'active'`/`'paused'`/`'blocked'`/`'complete'`；
+本仓照搬语义时定义了 `enum GoalPhase { Active, Paused, Blocked, Complete }`，
+解码用 `Enum.TryParse<GoalPhase>(text, ignoreCase: false)` ⇒ **7 条 blocked 用例全红**。
+
+**根因**：C# 枚举的拼写是**本仓的命名习惯**，不是线上字节协议。
+`ignoreCase: false` 时两者对不上；换成 `true` 也只是在赌"大小写差异不存在"，
+而协议还可能包含短横线、缩写等枚举名无法表达的形状。
+
+**修法**：显式 switch 映射（`'active' => GoalPhase.Active` 等四行）——
+AOT 安全，且把"线上值 ↔ 内部类型"的对应写在明面上，改协议时一眼能找到。
+
+**可复用判据**：凡从持久格式/网络读入**字符串判别值**，问一句
+"这个值在两种语言里逐字相同吗"。不同就显式映射，不要靠解析器的大小写规则。

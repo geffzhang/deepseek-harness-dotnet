@@ -8689,3 +8689,26 @@ M4（Reset 不清）多红三条是真实影响面——注册表在判据间泄
 净 +6；护栏 34/34；差异账 435 条（`N035` 追加复核）。
 ⚠️ 前两次跑批各 1 条不同工程的时序偶发（`Dsh.Tools.Tests`／`Dsh.Cli.Tests`），
 单跑均全绿（1316/7/0、191/0/0），第三次 0 失败。
+## §651 dsh-goal 第一片：严格解码器（§650 定位的纯逻辑切片）
+
+新工程 `src/Dsh.Goal.Domain`（types + `GoalChanges.Decode`），判据工程
+`test/Dsh.Goal.Domain.Tests` **22 条全绿**，变异 4 条 ALL DISCRIMINATING。
+判据按上游 `goal.spec.ts:554` 的 replay validation 段逐条反推（不是按本仓实现写）：
+无关数据 ⇒ null；版本不支持 ⇒ 抛；operation 无效 ⇒ 抛；多余字段 ⇒ 抛；
+时间顺序与整数边界；blockedReason 严格形状；clear tombstone 严格字段。
+
+**判据抓出一个真实现缺陷**：上游 `phase` 是**小写字符串**（`'active'`/`'blocked'`），
+C# 枚举名首字母大写 ⇒ `Enum.TryParse(ignoreCase: false)` 让所有 blocked 用例红（7 条）。
+**修法**：显式 switch 映射（AOT 安全）——线上协议的小写串是字节约定，
+不是 C# 类型名；用枚举解析等于把本仓命名习惯当协议。
+
+**形状差**：上游 `Branded<'GoalId'>`，本仓无 `Dsh.Brand` 工程 ⇒ C# 用
+`readonly record struct GoalId(string Value)`（SessionId/ToolCallId 同款），不引新基座。
+
+**判据边界（§650 已定位）**：本片只判**解码器**；`applyGoalChange`/`foldGoal`
+的状态转移判据（`oneChange`/`foldPair`）与 `projection.spec.ts` 的 8 条真 service
+判据留后续片。
+
+**读数**：`Dsh.Goal.Domain.Tests` 新增 22 条全绿；全仓 **63 个测试工程**
+**8430 通过 / 13 跳过 / 0 失败（8443）**，较 §649 净 +22；护栏 34/34。
+新工程已登记 slnx 与护栏引用清单。

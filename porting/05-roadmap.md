@@ -56283,3 +56283,18 @@ message 非空白且已归一化；clear tombstone 须恰有 id/revision）；�
 
 **判重**：本仓 `src/` 搜 `GoalPhase`/`GoalRef`/`decodeGoalChange` 零命中（§648 已记），新工程不与既有实现重叠。
 本轮无代码增量，读数与 §649 一致（8408/13/0，8421）。
+## §651 dsh-goal 第一片已落：严格解码器（2026-11-26）
+
+§650 定位的切片兑现：`src/Dsh.Goal.Domain`（GoalId/GoalSnapshot/GoalChange 类型 +
+`GoalChanges.Decode`），判据 22 条（上游 `goal.spec.ts:631-672` 逐条反推），
+变异 4 条 ALL DISCRIMINATING（版本/字段集合/短横线/非负整数各一条）。
+
+**判据抓出的实现缺陷**：上游 phase 是小写串，C# 枚举名大写 ⇒ 显式 switch 映射
+（`Enum.TryParse` 会把本仓类型名当线上协议）。AOT 安全。
+
+**形状差**：Branded → `readonly record struct GoalId`（无 Dsh.Brand 工程，不引新基座）。
+
+**剩余**：`applyGoalChange`/`foldGoal` 状态转移（判据 oneChange/foldPair）、
+`goal/src/index.ts` 653 行 service + `projection.spec.ts` 262 行判据。
+
+**读数**：63 工程 **8430 / 13 / 0（8443）**，净 +22；护栏 34/34。
