@@ -184,7 +184,7 @@ public static class EntryDocument
         }
 
         var (disabled, disabledExpression) = ParseDisabled(map);
-        var inject = OptionalMap(map, InjectKey);
+        var inject = ParseInject(map);
         var isolate = OptionalMap(map, IsolateKey);
         var intercept = OptionalMap(map, InterceptKey);
 
@@ -265,6 +265,66 @@ public static class EntryDocument
                 _ => throw new FormatException($"config entry key '{key}' must be a mapping"),
             }
             : null;
+
+    /// <summary>
+    /// 解析 <c>inject</c>，接受**数组或映射**两种形态（上游 <c>Inject</c> 联合类型）。
+    /// </summary>
+    /// <param name="map">配置行。</param>
+    /// <returns>声明；键不在或值为 <see langword="null"/> 时是 <see cref="InjectDecl.Absent"/>。</returns>
+    /// <exception cref="FormatException">值既不是数组也不是映射。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>这是本仓唯一一个接受两种形态的键</b>，依据是上游
+    /// <c>vendor/cordis/src/registry.ts:19</c> 的类型：
+    /// <c>export type Inject&lt;M = Dict&gt; = (keyof M)[] | { [K in keyof M]?: M[K] }</c>。
+    /// 同一处的 <c>intercept?: Dict | null</c> 与 <c>isolate?: Dict&lt;true | string&gt; | null</c>
+    /// **只认映射**，所以那两个仍走 <see cref="OptionalMap"/>。
+    /// </para>
+    /// <para>
+    /// <b>为什么错误消息要与旧的一致。</b> 第三节把值既不是数组也不是映射的情形报成
+    /// <c>config entry key 'inject' must be a mapping</c> 是**旧**口径，现在它已经不准确了。
+    /// 新口径写 <c>must be a mapping or an array of service names</c>——
+    /// 让人一眼看出数组也是合法的。**改文案就是改用户可见的输出**，所以判据里要钉住它。
+    /// </para>
+    /// <para>
+    /// <b>数组元素必须是字符串。</b> 上游是 <c>(keyof M)[]</c>，TS 层面就限定了字符串；
+    /// 本仓在运行时逐项验。不验的话，一个写错的 <c>inject: [1, 2]</c> 会在
+    /// <see cref="InjectDecl.Resolve"/> 里变成一个键为 <c>"1"</c> 的映射——
+    /// 那种错会推迟到"这个服务找不到"的时刻，而那时已经离配置文件很远了。
+    /// </para>
+    /// </remarks>
+    internal static InjectDecl ParseInject(IReadOnlyDictionary<string, object?> map)
+    {
+        if (!map.TryGetValue(InjectKey, out var value) || value is null)
+        {
+            return InjectDecl.Absent;
+        }
+
+        if (value is IReadOnlyDictionary<string, object?> nested)
+        {
+            return InjectDecl.OfMap(nested);
+        }
+
+        if (value is IReadOnlyList<object?> items)
+        {
+            var names = new List<string>(items.Count);
+            foreach (var item in items)
+            {
+                if (item is not string name)
+                {
+                    throw new FormatException(
+                        $"config entry key '{InjectKey}' must contain only service names");
+                }
+
+                names.Add(name);
+            }
+
+            return InjectDecl.OfNames(names);
+        }
+
+        throw new FormatException(
+            $"config entry key '{InjectKey}' must be a mapping or an array of service names");
+    }
 
     internal static (bool? Value, string? Expression) ParseDisabled(IReadOnlyDictionary<string, object?> map)
     {

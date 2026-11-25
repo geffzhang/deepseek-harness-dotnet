@@ -173,3 +173,25 @@ if (Array.isArray(inject)) { for (const name of inject) result[name] = null }
 而是 **`EntryOptions.Inject` 的双形态**（`C377` ①）。
 那块一动就是 `EntryDocument`／`PatchDocument`／`Loader.MergeInject` 三处，
 是另一个量级的片——但它也是 `config-dump-headless` 唯一的拦路石。
+
+## §629 之后：`config-dump-headless` 的拦路石没了，但**还差一层**
+
+`C377` ①（`inject` 数组形态）已收：本仓现在能装载上游 `dsh-headless` 的 bundle，
+`--dump-config` 从 309 行涨到 **329 行、98 对条目与上游全等**（§628 时少 74 行）。
+
+**但语料仍然录不了**，卡点变成了 `C378`：
+
+条目集合与每条的内容都对齐了，剩下的差异是 **YAML 排版**——
+同一份数据上游写成多行展开、本仓写得更紧凑（`config` 缩进块上游 120 行 / 本仓 77 行）。
+语料要的是**逐字节**的 `.expected.json`，而排版差意味着字节不同。
+
+⇒ **这不是"接线没做"，是"序列化风格不同"。** 录语料的前提是两边产出**同一份字节**，
+所以下一个拦路石是 **`YamlConfig.Dump` 的样式选择**（`C378`），
+而不是 `--dump-config` 这条链路本身——那条链路 §628 已验通（B 档两例逐字节一致）。
+
+**⚠️ 但这一条要谨慎**：`YamlConfig.Dump` 是**所有** YAML 输出的公共层
+（配置文件写回、语料、dump 三处共用），改错会让全部写回变样。
+动手前要先确认上游 js-yaml 的展开阈值规则，并准备好"改完之后全部既有写回判据仍绿"的验证。
+
+`config-dump-web` 仍「待定」（上游**没有** `web` profile）。
+`llm-*` 4 条仍卡在宿主接线。

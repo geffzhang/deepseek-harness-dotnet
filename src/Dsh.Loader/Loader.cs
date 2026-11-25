@@ -140,9 +140,13 @@ public class Loader : EntryTree
         // 直接带起来的"。沿父链找会把"插件的子插件"也算成那一行，于是把行的 inject 灌给它。
         var entry = EntryRegistry.Of(fiber.Parent);
 
-        if (entry?.Options.Inject is { } inject)
+        // ⚠️ **归一化发生在使用点，不在解析点**（照上游 `Inject.resolve` 的位置：
+        // `vendor/loader/src/index.ts:134` 的 `Inject.resolve(fiber.entry.options.inject, fiber.inject)`）。
+        // `entry.Options.Inject` 保留作者写的原形（数组或映射），到这里才转成映射灌给 fiber——
+        // 因为 `--dump-config` 要把原形写回，解析点就归一化会把数组形态永久丢掉。
+        if (entry is not null && entry.Options.Inject.Kind != InjectDecl.Form.Absent)
         {
-            fiber.MergeInject(inject);
+            fiber.MergeInject(entry.Options.Inject.Resolve());
         }
 
         // 还在创建中（uid 尚未清空）：前半段到此为止。

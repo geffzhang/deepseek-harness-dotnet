@@ -50,7 +50,7 @@ public sealed class EntryDocumentTests
         Assert.Equal("alpha", row.Name);
         Assert.Equal(false, row.Group);
         Assert.Equal(true, row.Disabled);
-        Assert.Equal("svc", Assert.Single(row.Inject!).Key);
+        Assert.Equal("svc", Assert.Single(row.Inject.Resolve()).Key);
         Assert.Equal(true, Assert.Single(row.Isolate!).Value);
         Assert.NotNull(row.Intercept);
     }
@@ -130,7 +130,7 @@ public sealed class EntryDocumentTests
                 Name = "alpha",
                 Config = Map(("k", "v")),
                 Disabled = true,
-                Inject = Map(("svc", null)),
+                Inject = InjectDecl.OfMap(Map(("svc", null))),
             },
             new()
             {
@@ -304,4 +304,118 @@ public sealed class EntryDocumentTests
     /// <summary>§365：从 YAML 文本一路走到 <see cref="EntryDocument.Parse"/> 的取行夹具。</summary>
     private static IReadOnlyList<EntryOptions> RowsFromYaml(string yaml) =>
         EntryDocument.Parse(YamlConfig.Load(yaml));
+
+    // ── §629：`inject` 的双形态（上游 `Inject = (keyof M)[] | { ... }`）─────────────
+
+    /// <summary><c>inject</c> 写成**数组**时能解析，且写回仍是数组。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这条是 `C377` ① 的收口判据。</b> 上游 `vendor/cordis/src/registry.ts:19`：
+    /// <c>export type Inject = (keyof M)[] | { [K in keyof M]?: M[K] }</c>。
+    /// 本仓原先只认映射 ⇒ 数组形态在**解析期**就抛
+    /// <c>config entry key 'inject' must be a mapping</c>，而那个异常在
+    /// <c>LoadProfileDirectory</c> 里被收进 <c>skippedBundles</c>
+    /// ⇒ **整个 bundle 静默缺席**。上游 `dsh-headless` 正是写的数组形态。
+    /// </para>
+    /// <para>
+    /// <b>写回那半必须一起钉。</b> 上游 `--dump-config` 对
+    /// <c>inject: [headlessStartup]</c> 写回的是同样形态的列表，
+    /// 而不是归一化后的 <c>headlessStartup: null</c>——
+    /// 只在解析点归一化的实现能过"能解析"那半，但 dump 输出会与上游字节不同。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void Parse_WhenInjectIsAnArray_ShouldAcceptItAndWriteItBackAsAnArray()
+    {
+        var rows = RowsFromYaml("""
+            - id: a
+              name: noop
+              inject:
+                - alpha
+                - beta
+            """);
+
+        var row = Assert.Single(rows);
+
+        // ① 能解析，且归一化后是两个"值都为 null"的键。
+        Assert.Equal(InjectDecl.Form.Names, row.Inject.Kind);
+        Assert.Equal(["alpha", "beta"], row.Inject.Resolve().Keys.ToArray());
+        Assert.All(row.Inject.Resolve().Values, value => Assert.Null(value));
+
+        // ② 写回是**列表**，不是映射。
+        var dumped = YamlConfig.Dump(EntryDocument.Format(rows));
+        Assert.Contains("- alpha", dumped, StringComparison.Ordinal);
+        Assert.DoesNotContain("alpha: null", dumped, StringComparison.Ordinal);
+
+        // ③ 往返一致：再读一遍还是数组形态。
+        Assert.Equal(InjectDecl.Form.Names, Assert.Single(RowsFromYaml(dumped)).Inject.Kind);
+    }
+
+    /// <summary><c>inject</c> 写成映射时行为不变（回归护栏）。</summary>
+    /// <remarks>
+    /// <b>双形态不能"改成只认数组"。</b> 既有配置几乎全用映射写法，
+    /// 而且映射形态能带拦截配置（数组形态只能要服务名）。
+    /// 这条与上一条成对：只测数组的话，一个"把映射也当数组处理"的实现会漏过去。
+    /// </remarks>
+    [Fact]
+    public void Parse_WhenInjectIsAMapping_ShouldStillAcceptIt()
+    {
+        var rows = RowsFromYaml("""
+            - id: a
+              name: noop
+              inject:
+                alpha: null
+                beta:
+                  k: 1
+            """);
+
+        var row = Assert.Single(rows);
+        var resolved = row.Inject.Resolve();
+
+        Assert.Equal(InjectDecl.Form.Map, row.Inject.Kind);
+        Assert.Equal(2, resolved.Count);
+        Assert.Null(resolved["alpha"]);
+        Assert.NotNull(resolved["beta"]);
+    }
+
+    /// <summary><c>inject</c> 既不是数组也不是映射时报错，且文案两种形态都说。</summary>
+    /// <remarks>
+    /// <b>改文案就是改用户可见的输出。</b> 旧文案是
+    /// <c>config entry key 'inject' must be a mapping</c>，在支持数组之后它已经不准确了
+    /// ——照着它改的人会把数组改成映射，而数组本来就是合法的。
+    /// 新文案必须同时说出两种形态。
+    /// </remarks>
+    [Fact]
+    public void Parse_WhenInjectIsNeitherAnArrayNorAMapping_ShouldNameBothAllowedShapes()
+    {
+        var error = Assert.Throws<FormatException>(() => RowsFromYaml("""
+            - id: a
+              name: noop
+              inject: 42
+            """));
+
+        Assert.Contains("'inject'", error.Message, StringComparison.Ordinal);
+        Assert.Contains("mapping", error.Message, StringComparison.Ordinal);
+        Assert.Contains("array", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>数组里的元素不是字符串时报错（上游类型是 <c>(keyof M)[]</c>）。</summary>
+    /// <remarks>
+    /// <b>不验的话错会推迟很久。</b> 一个写错的 <c>inject: [1, 2]</c> 会变成键为
+    /// <c>"1"</c> 的映射——那种错只在"这个服务找不到"时才显形，
+    /// 而那时已经离配置文件很远了。
+    /// </remarks>
+    [Fact]
+    public void Parse_WhenAnInjectArrayHoldsANonString_ShouldRefuseIt()
+    {
+        var error = Assert.Throws<FormatException>(() => RowsFromYaml("""
+            - id: a
+              name: noop
+              inject:
+                - 42
+            """));
+
+        Assert.Contains("'inject'", error.Message, StringComparison.Ordinal);
+        Assert.Contains("service names", error.Message, StringComparison.Ordinal);
+    }
 }

@@ -150,7 +150,7 @@ public sealed class LoaderTests
         {
             Id = "a",
             Name = "noop",
-            Inject = Dict(("svc", null)),
+            Inject = InjectDecl.OfMap(Dict(("svc", null))),
         });
         await tree.AwaitAsync();
 

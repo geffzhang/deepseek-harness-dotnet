@@ -37,7 +37,7 @@ public sealed class EntryOptionsTests
             Name = "alpha",
             Isolate = new Dictionary<string, object?>(StringComparer.Ordinal),
             Intercept = new Dictionary<string, object?>(StringComparer.Ordinal),
-            Inject = new Dictionary<string, object?>(StringComparer.Ordinal),
+            Inject = InjectDecl.OfMap(new Dictionary<string, object?>(StringComparer.Ordinal)),
             Group = true,
             Disabled = false,
         };

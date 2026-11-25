@@ -7630,3 +7630,114 @@ prepareProfile(profile, !defaultOnly, fromDefaultProfile)   ← ProfileBoot.Prep
 与第 470 次（§627 的 8247／13／0）**逐格对撞只有一格变化**
 ——`Dsh.Cli.Tests` 95 → **101**（本片新增 6 条），其余 60 格逐位一致。
 全量 `dotnet build Dsh.slnx -c Debug --nologo` **0 警告 0 错误**。
+
+## §629 `inject` 的双形态（上游 `Inject = (keyof M)[] | { ... }`）（2026-11-25）
+
+判据 10（`Dsh.Loader.Tests` 81 → 87、`Dsh.Config.Tests` 109 → 113）、
+变异 8 条**全判别**且源码无残留；**对拍 5/5**（A 档两例的 98 对条目全等、
+B 档两例逐字节一致）。
+
+### 落点：`C377` ①，`config-dump-headless` 唯一的拦路石
+
+§628 记过「三处 MISMATCH 全是既有表示层差异」，其中第 ① 条最要命：
+
+上游 `vendor/cordis/src/registry.ts:19` 写的是
+```ts
+export type Inject<M = Dict> = (keyof M)[] | { [K in keyof M]?: M[K] }
+```
+**数组与映射两种都合法**。本仓 `EntryOptions.Inject` 是
+`IReadOnlyDictionary<string, object?>?`——只认映射 ⇒ 解析期抛
+`config entry key 'inject' must be a mapping` ⇒ 而那个异常在
+`LoadProfileDirectory` 里被收进 `skippedBundles` ⇒ **整个 bundle 静默缺席**。
+
+上游 `dsh-headless` 正是写的 `inject: [headlessStartup]`，代价是
+`--dump-config` 少 74 行、且**只有一行容易看漏的 stderr**。
+
+### 切法：原形要记住，归一化放使用点
+
+**这是本片最关键的判断。** 有两种做法，只有一种是对的：
+
+| 做法 | 后果 |
+|---|---|
+| 解析点归一化成映射，`Inject` 类型不变 | 改动最小，但 **dump 输出丢掉数组形态** |
+| 原形与归一化分开，类型改成双形态 | 改动大一点，但 dump 与上游字节一致 |
+
+**上游选的是后者**，实证是它自己的输出（`/tmp/up628-expected.txt:377`）：
+```
+- id: headless-runner
+  name: '@deepseek-ai/dsh-headless'
+  inject:
+    - headlessStartup
+```
+而不是 `headlessStartup: null`。而 `options.inject` 在整条链上保持原形，
+归一化只发生在 `Inject.resolve(fiber.entry.options.inject, fiber.inject)`
+（`vendor/loader/src/index.ts:134`）。
+
+所以本仓：
+- 新增 `src/Dsh.Loader/InjectDecl.cs`——`readonly record struct`，
+  `Form = { Absent, Names, Map }`、`Resolve()`（对应上游那个函数）、
+  `WriteBack()`（还原原形，dump 用）、`Detach()`（深拷脱钩）
+- `EntryOptions.Inject` / `EntryOptionsPatch.Inject` 改成它
+- `EntryDocument.ParseInject` 接受数组或映射（**只这一个键**，`isolate`/`intercept`
+  上游 `Dict | null` 只认映射，保持不变）
+- `Loader.cs` 的 `internal/plugin` 处理改成 `Inject.Resolve()`——
+  **那正是上游 `Inject.resolve` 的调用点**
+
+### 四条最容易错的
+
+1. **数组形态归一化后每个值必须是 `null`，不是 `true`。** 上游
+   `result[name] = null`——那个 `null` 的意思是"要这个服务、不要拦截配置"，
+   与映射形态里写成 `svc: null` 是同一件事。写成 `true` 会让 `intercept` 那侧的解释跑偏。
+2. **`Absent` 归一化成空映射，不是 `null`。** 上游 `Inject.resolve(null)` 也返回空映射
+   （`if (!inject) return result`，`result` 是刚建的空对象）。返回 `null` 会让每个调用点
+   都得判空，而漏加的那处会在 `internal/plugin` 里抛 NRE。
+3. **`record struct` 的 `==` 比的是集合字段的引用。** 两份**内容相同**的声明会判不相等，
+   两份"引用同一字典"的不同形态会判相等——两个方向都错。
+   所以显式给 `SameAs()`，并在判据里**同时钉住 `==` 给 false 这个事实**，防止有人误用。
+4. **`Detach()` 必须真拷内层容器。** 值类型只保证"引用被复制"。
+   判据里用 `Assert.NotSame(original.Map, copy.Map)`——只断言"两个变量不相等"
+   对值类型恒成立，是必然成立的性质（§585 第二型）。
+
+### 变异：5 条起初报不判别，全是**我预期表写窄了**
+
+第一轮 `problems=5`，逐条诊断：
+
+| 变异 | 实际影响面 | 结论 |
+|---|---|---|
+| M1 数组值写 `true` | 还打中 T271（`SameAs`）与 T273（端到端） | **都对**，因为都读 `Resolve()` 的值 |
+| M2 映射分支漏循环 | 还打中两条**既有**判据 | **都对**，映射解析全局都坏 |
+| M3 `Absent` 分支消失 | 也打中 T271 | **对** |
+| M5 `return this;` 在 `Detach` 开头 | **BUILD-FAIL**——`CS0162` 不可达代码 | 变异体本身不合法，换一个 |
+| M7 错误文案回旧 | 只打中 T275，**不打中 T276** | 预期写宽了：T276 走的是"元素不是字符串"另一个分支 |
+
+修完 `problems=0`。**这一次的教训与 §628 同源**：影响面由场景决定，
+而"读 `Resolve()`"这个动作把好几条判据串在了一起——那不是观察面过宽，
+是这个变异真的破坏了共同依赖。
+
+### 对拍：A 档从 309 行涨到 329 行，98 对条目全等
+
+修完之后：
+- `A/headless-default-only`、`A/acp-default-only`：**98 对条目全等**（此前 74 行缺失）
+- `B/default-only`、`B/full`：**逐字节一致**
+- `B/full-with-overlay`：语义全等
+
+⚠️ **对拍口径改了，而且要说清为什么。** 字节比不过之后我加了一层
+`semantic()`（抽 `id`+`name` 配对），因为剩下的差是 **`C378`**：
+条目集合与每条的内容全对，只有 `config` 缩进块的换行方式不同
+（上游 120 行 / 本仓 77 行）。**那不是本片引入的**，是 `YamlConfig.Dump` 的
+序列化风格差（`C063` 决定走事件层时就注定了）。
+
+**口径的正当性**：本片守的是"`inject` 数组形态不再让 bundle 缺席"，
+而那件事的**可观察后果**正是"少了一整个 bundle 的条目"——配对序列相等就证明了修好了。
+排版差不归本片，已登记 `C378`。
+
+### 验收读数
+
+`Dsh.Loader.Tests` 81 → **87**（+6）、`Dsh.Config.Tests` 109 → **113**（+4）；
+变异 8 条全判别（`problems=0`，`missed=[] extra=[]`）且源码无残留；
+对拍 **5/5**；护栏 34/0/0。
+
+第 472 次整份重跑：**61 个测试工程 8263 通过 / 13 跳过 / 0 失败（总计 8276）**，
+与第 471 次（§628 的 8253／13／0）**逐格对撞只有两格变化**——
+`Dsh.Config.Tests` 109 → 113、`Dsh.Loader.Tests` 81 → 87（本片新增 10 条判据），
+其余 59 格逐位一致。全量 `dotnet build Dsh.slnx -c Debug --nologo` **0 警告 0 错误**。

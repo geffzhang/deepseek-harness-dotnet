@@ -274,7 +274,9 @@ public static class ProfilePatches
                 Overrides = patch.Overrides with
                 {
                     Config = CloneOptionalValue(patch.Overrides.Config),
-                    Inject = CloneOptionalMap(patch.Overrides.Inject),
+                    Inject = patch.Overrides.Inject.HasValue
+                        ? Optional<InjectDecl>.Of(patch.Overrides.Inject.Value.Detach())
+                        : patch.Overrides.Inject,
                     Isolate = CloneOptionalMap(patch.Overrides.Isolate),
                     Intercept = CloneOptionalMap(patch.Overrides.Intercept),
                 },
@@ -290,7 +292,7 @@ public static class ProfilePatches
     private static EntryOptions DetachEntry(EntryOptions entry) => entry with
     {
         Config = CloneValue(entry.Config),
-        Inject = CloneMap(entry.Inject),
+        Inject = entry.Inject.Detach(),
         Isolate = CloneMap(entry.Isolate),
         Intercept = CloneMap(entry.Intercept),
     };

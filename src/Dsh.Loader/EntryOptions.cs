@@ -40,8 +40,15 @@ public sealed record EntryOptions
     /// <summary>禁用判定的表达式源；非空时覆盖 <see cref="Disabled"/>。</summary>
     public string? DisabledExpression { get; init; }
 
-    /// <summary>本节点的依赖声明（服务名 → 拦截配置）。</summary>
-    public IReadOnlyDictionary<string, object?>? Inject { get; init; }
+    /// <summary>本节点的依赖声明（数组或映射两形态，见 <see cref="InjectDecl"/>）。</summary>
+    /// <remarks>
+    /// <b>只有这一个字段是双形态。</b> 上游 <c>EntryOptions</c> 里
+    /// <c>inject?: Inject | null</c>（`Inject = (keyof M)[] | { [K in keyof M]?: M[K] }`），
+    /// 而 <c>intercept?: Dict | null</c>／<c>isolate?: Dict&lt;true | string&gt; | null</c>
+    /// **只认映射**（`vendor/loader/lib/types/config/isolate.d.ts`）。
+    /// 所以下面两个字段保持原类型，只动这一个。
+    /// </remarks>
+    public InjectDecl Inject { get; init; }
 
     /// <summary>
     /// 服务隔离声明：服务名 → <see langword="true"/>（本节点独享）或字符串标签（同名共享）。
@@ -85,7 +92,14 @@ public sealed record EntryOptions
 
         AddIfPresent(rest, "disabled", disabled);
         AddIfPresent(rest, "group", Group);
-        AddIfPresent(rest, "inject", Inject);
+
+        // ⚠️ **`inject` 写回必须还原作者写的那个形态**（数组还是映射）。
+        // 只写归一化后的映射会让 `--dump-config` 的输出与上游字节不同——
+        // 上游对 `inject: [headlessStartup]` 写回的是
+        //     inject:
+        //       - headlessStartup
+        // 而不是 `headlessStartup: null`。见 `InjectDecl` 的类注释。
+        AddIfPresent(rest, "inject", Inject.Kind == InjectDecl.Form.Absent ? null : Inject.WriteBack());
         AddIfPresent(rest, "intercept", Intercept);
         AddIfPresent(rest, "isolate", Isolate);
 
@@ -144,8 +158,14 @@ public sealed record EntryOptionsPatch
     /// <summary>禁用表达式源。</summary>
     public Optional<string?> DisabledExpression { get; init; }
 
-    /// <summary>依赖声明。</summary>
-    public Optional<IReadOnlyDictionary<string, object?>?> Inject { get; init; }
+    /// <summary>依赖声明（数组或映射两形态，见 <see cref="InjectDecl"/>）。</summary>
+    /// <remarks>
+    /// <b>只有这一个字段是双形态。</b> 上游 <c>EntryOptions</c> 里
+    /// <c>inject?: Inject | null</c>（`Inject = (keyof M)[] | { [K in keyof M]?: M[K] }`），
+    /// 而 <c>intercept?: Dict | null</c>／<c>isolate?: Dict&lt;true | string&gt; | null</c>
+    /// **只认映射**。所以下面两个字段保持原类型，只动这一个。
+    /// </remarks>
+    public Optional<InjectDecl> Inject { get; init; }
 
     /// <summary>隔离声明。</summary>
     public Optional<IReadOnlyDictionary<string, object?>?> Isolate { get; init; }
@@ -172,7 +192,7 @@ public sealed record EntryOptionsPatch
             Group = Optional<bool?>.Of(options.Group),
             Disabled = Optional<bool?>.Of(options.Disabled),
             DisabledExpression = Optional<string?>.Of(options.DisabledExpression),
-            Inject = Optional<IReadOnlyDictionary<string, object?>?>.Of(options.Inject),
+            Inject = Optional<InjectDecl>.Of(options.Inject),
             Isolate = Optional<IReadOnlyDictionary<string, object?>?>.Of(options.Isolate),
             Intercept = Optional<IReadOnlyDictionary<string, object?>?>.Of(options.Intercept),
         };

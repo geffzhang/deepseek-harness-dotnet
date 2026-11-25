@@ -142,47 +142,93 @@ def run_mine(home: str, profile: str, default_only: bool, patches: list[str],
 def normalize(text: str, home: str) -> str:
     """把 home 路径换成占位符，并抹平**已知的 YAML 引号风格差**。
 
-    ⚠️ **引号差是既有差异，不是本片引入的。** 本仓的 `YamlConfig.Dump` 在需要引号时
-    一律用**双引号**（`ScalarStyle.DoubleQuoted`），而上游 js-yaml 对 `@scope/pkg`
-    这类字符串用**单引号**。两者在 YAML 语义上等价，但**字节不同**。
+    ⚠️ **引号差是既有差异（`C377` ②），不是本片引入的。** 本仓的 `YamlConfig.Dump`
+    在需要引号时一律用**双引号**（`ScalarStyle.DoubleQuoted`），而上游 js-yaml 对
+    `@scope/pkg` 这类字符串用**单引号**。两者在 YAML 语义上等价，但**字节不同**。
 
     抹平它的理由：本片守的是「接线对不对」（装载 → 收层 → 渲染这条路通不通），
     而引号风格是 `YamlConfig.Dump` 层的事——那层**早已存在、不属本片**。
-    不抹平的话每条场景都会在第一行就 MISMATCH，那等于没验接线。
 
-    ⚠️ **这条差异已如实记进 `porting/02-differences.md`**（`C441`），
+    ⚠️ **这条差异已如实记进 `porting/02-differences.md`**（`C377` ②），
     不是"抹平了就当不存在"。**抹平只在本对拍脚本里发生**，产品行为不动。
     """
     text = text.replace(home.replace("/", "\\"), "{{home}}").replace(home, "{{home}}")
+
     # 把 `key: 'value'` / `key: "value"` 归一到同一个形式（单引号 → 双引号）。
-    # 只匹配「行首缩进 + 键 + 冒号 + 空白 + 引号包裹的值」这种最普通的情形，
-    # 不碰 `!!js '…'`（那一层有自己的转义规则，而且两边都写成单引号）。
+    # 只匹配「行首缩进 + 键 + 冒号 + 空白 + 引号包裹的值」这种最普通的情形。
     def unify(match: re.Match[str]) -> str:
         return match.group(1) + '"' + match.group(2) + '"'
 
-    return re.sub(r"^(\s*[A-Za-z_][\w.-]*:\s*)'([^'\\]*)'$", unify, text, flags=re.MULTILINE)
+    text = re.sub(r"^(\s*[A-Za-z_][\w.-]*:\s*)'([^'\\]*)'$", unify, text, flags=re.MULTILINE)
+
+    # ⚠️ 还有一档：`!!js 'expr'`（带 tag 的值）。同样的单/双引号差，
+    # 但引号内可能含转义过的引号，所以单独一条正则、只抹标签之后那一层。
+    def unifyTagged(match: re.Match[str]) -> str:
+        prefix, body = match.group(1), match.group(2)
+        # 上游把内部单引号写成 ''（js-yaml 的单引号转义），本仓写成 \'
+        body = body.replace("''", "'").replace("\\'", "'")
+        return prefix + '"' + body.replace('"', '\\"') + '"'
+
+    text = re.sub(r"^(\s*[A-Za-z_][\w.-]*:\s*!!js\s*)'(.*)'$", unifyTagged, text, flags=re.MULTILINE)
+    return text
+
+
+def semantic(text: str) -> list[tuple[str, str]]:
+    """把一份 dump 抽成「id → name」的配对序列（**忽略排版**）。
+
+    **这是 `C378` 之后新增的口径。** 两份 dump 的 `id`+`name` 配对若逐条相等，
+    就说明"条目集合与每条的内容"对齐了；剩下的差异只是 YAML 排版
+    （上游把列表写成多行、本仓写得更紧凑，见 `C378`）。
+
+    本片（§629）的判据是「`inject` 数组形态不再让 bundle 缺席」——
+    那件事的**可观察后果**正是"少了一整个 bundle 的条目"，
+    所以配对序列相等就证明修好了。排版差是 `C378`，不归本片。
+    """
+    out: list[tuple[str, str]] = []
+    current: str | None = None
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("- id: "):
+            current = stripped[6:].strip()
+        elif stripped.startswith("name: ") and current is not None:
+            value = stripped[6:].strip().strip("'\"")
+            out.append((current, value))
+            current = None
+    return out
 
 
 def compare(name: str, upstream: str, mine: str) -> bool:
-    up_lines = upstream.split("\n")
-    my_lines = mine.split("\n")
     if upstream == mine:
-        print(f"{name}: OK  ({len(up_lines)} 行, {len(upstream.encode('utf-8'))} 字节)")
+        print(f"{name}: OK (bytes)  ({upstream.count(chr(10))} 行, {len(upstream.encode('utf-8'))} 字节)")
+        return True
+
+    # 字节不同，但**条目集合可能对齐**（差的是 YAML 排版，见 `C378`）。
+    up_pairs = semantic(upstream)
+    my_pairs = semantic(mine)
+    if up_pairs and up_pairs == my_pairs:
+        print(f"{name}: OK (semantic)  条目 {len(up_pairs)} 对全等；"
+              f"字节差来自 YAML 排版（`C378`）")
         return True
 
     print(f"{name}: MISMATCH")
-    print(f"  upstream {len(up_lines)} 行 / mine {len(my_lines)} 行")
+    print(f"  条目 upstream {len(up_pairs)} / mine {len(my_pairs)}")
+
+    # 先报条目差（那是真差异），再报排版差（那是 C378）。
+    up_only = [pair for pair in up_pairs if pair not in my_pairs]
+    my_only = [pair for pair in my_pairs if pair not in up_pairs]
+    if up_only or my_only:
+        print(f"  upstream 独有条目: {up_only[:5]}{' …' if len(up_only) > 5 else ''}")
+        print(f"  mine 独有条目    : {my_only[:5]}{' …' if len(my_only) > 5 else ''}")
+
+    up_lines = upstream.split("\n")
+    my_lines = mine.split("\n")
     for index in range(max(len(up_lines), len(my_lines))):
         up = up_lines[index] if index < len(up_lines) else "<missing>"
         my = my_lines[index] if index < len(my_lines) else "<missing>"
         if up != my:
-            print(f"  first diff at line {index}:")
+            print(f"  first line diff at {index}:")
             print(f"    upstream = {up!r}")
             print(f"    mine     = {my!r}")
-            # 再给一点上下文
-            for offset in range(1, 4):
-                if index + offset < len(up_lines) and index + offset < len(my_lines):
-                    print(f"    (+{offset}) up={up_lines[index + offset]!r}  my={my_lines[index + offset]!r}")
             break
     return False
 

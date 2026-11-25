@@ -55633,3 +55633,41 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
   ③ 要先判上游那是故意还是疏漏。
   ⚠️ 对拍脚本对 ② 抹平（注释写明"已记进差异账"），对 ① **不抹平**——
   它让整个 bundle 缺席，抹平等于假装装载成功了。
+
+## §629 `inject` 的双形态（上游 `Inject = (keyof M)[] | { ... }`）（2026-11-25）
+
+判据 10（`Dsh.Loader.Tests` 81 → 87、`Dsh.Config.Tests` 109 → 113）、
+变异 8 **全判别**、**对拍 5/5**。
+
+- **收掉 `C377` ①**，也是 `config-dump-headless` 唯一的拦路石。上游
+  `vendor/cordis/src/registry.ts:19`：`Inject<M> = (keyof M)[] | { [K in keyof M]?: M[K] }`
+  ——**数组与映射都合法**。本仓原先只认映射 ⇒ 解析期抛 ⇒ 在 `LoadProfileDirectory`
+  里被收进 `skippedBundles` ⇒ **整个 bundle 静默缺席**。上游 `dsh-headless` 正是
+  `inject: [headlessStartup]`，代价是 `--dump-config` 少 74 行、只有一行容易看漏的 stderr。
+- **切法是本片最关键的判断**：**原形要记住，归一化放使用点**。
+  另一种做法（解析点归一化成映射、类型不变）改动最小，但 **dump 输出丢掉数组形态**。
+  上游选后者，实证是它自己的输出 `inject://n  - headlessStartup`
+  而不是 `headlessStartup: null`；`options.inject` 全链保原形，
+  归一化只在 `Inject.resolve(fiber.entry.options.inject, fiber.inject)`
+  （`vendor/loader/src/index.ts:134`）。
+- **落地**：新增 `src/Dsh.Loader/InjectDecl.cs`（`Form={Absent,Names,Map}`、
+  `Resolve()`／`WriteBack()`／`Detach()`）；`EntryOptions.Inject` 与
+  `EntryOptionsPatch.Inject` 改用它；`EntryDocument.ParseInject` 接受数组或映射
+  （**只这一个键**：`isolate`/`intercept` 上游 `Dict | null` 只认映射，保持不变）；
+  `Loader.cs` 的 `internal/plugin` 改用 `Resolve()`——**那正是上游的调用点**。
+- **四条最容易错的**：① 数组形态归一化后值是 `null` 不是 `true`
+  （`null` = "要服务、不要拦截配置"）／② `Absent` 归一化成**空映射**不是 `null`
+  （否则每个调用点都得判空，漏的那处抛 NRE）／③ **`record struct` 的 `==` 比集合字段引用**
+  ——两份内容相同的声明判不等、两份引用同一字典的不同形态判相等，两个方向都错
+  ⇒ 显式给 `SameAs()` 并钉住 `==` 给 false／④ **`Detach()` 必须真拷内层容器**
+  （判据用 `Assert.NotSame`；只断言"变量不相等"对值类型恒成立，是 §585 第二型）。
+- **⚠️ 变异第一轮 5 条报不判别，全是预期表写窄**：M1 还打中 T271/T273（都读 `Resolve()`）、
+  M2 还打中两条**既有**判据、M3 也打中 T271——**这些都对**，因为变异破坏了共同依赖；
+  M5 `return this;` 触发 **CS0162 不可达代码**（变异体本身不合法，换一个）；
+  M7 旧文案只打中 T275 不打中 T276（后者走"元素不是字符串"另一分支）。
+  修完 `problems=0`。教训与 §628 同源：**影响面由场景决定**。
+- **对拍**：修完 A 档从 309 行涨到 **329 行、98 对条目全等**；
+  B 档两例**逐字节一致**。⚠️ **口径改了一层**：字节比不过后加 `semantic()`
+  （抽 `id`+`name` 配对），因为剩下的差是 **`C378`**——条目全对，
+  只有 `config` 缩进块换行方式不同（上游 120 行 / 本仓 77 行），那是
+  `YamlConfig.Dump` 的序列化风格差、`C063` 时已注定，**不归本片**。

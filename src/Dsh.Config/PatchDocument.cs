@@ -258,7 +258,10 @@ public static class PatchDocument
 
         if (map.ContainsKey(InjectKey))
         {
-            overrides = overrides with { Inject = Optional<IReadOnlyDictionary<string, object?>?>.Of(EntryDocument.OptionalMap(map, InjectKey)) };
+            // ⚠️ **`inject` 走双形态解析，不是 `OptionalMap`。** 上游 `PatchOptions.inject`
+            // 是 `any`（`vendor/include/src/index.ts:138`），而它能落到 `EntryOptions.inject`
+            // 上，后者是 `Inject = (keyof M)[] | {...}`——所以补丁里也允许数组。
+            overrides = overrides with { Inject = Optional<InjectDecl>.Of(EntryDocument.ParseInject(map)) };
         }
 
         if (map.ContainsKey(IsolateKey))
