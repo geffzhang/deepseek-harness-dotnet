@@ -14,7 +14,7 @@
 3. 语料只覆盖**可观察输出**：返回值、事件序列、错误文案、序列化字节。
 4. `.input.json` 里的 `note` 必须写清"这条语料在守什么"，否则半年后没人敢改。
 
-## 首批语料清单（13 条，尚未录制）
+## 语料清单（15 条：**11 条已录** / 4 条待录 / 1 条无法录制）
 
 | 语料 | 守护的行为 | 录制来源 | 状态 |
 |---|---|---|---|
@@ -28,14 +28,45 @@
 | `session-tail-corruption` | 尾部半条记录 → 丢弃尾部并报告，不猜 | `Dsh.Corpus tail-corruption` | **已录**（§617） |
 | `session-fork-resume` | 分叉点与恢复位置（边界切在**未闭合**回合里 ⇒ 必须补 `forked turn/end`） | `Dsh.Corpus fork` | **已录**（§619） |
 | `config-dump-profile` | **完整 `--dump-config` 链路**（装载 → 收层 → 渲染）：`inject` 数组形态、`!!js` 引号、嵌套序列缩进、长值折行、`config`/`disabled` 键序、制表符转义 | 参照实现 `runDumpConfig`（空 bundles ＋ 用户层补丁，**不依赖 node_modules**） | **已录**（§635） |
-| `config-dump-web` | `--dump-config` 完整插件树文本（行序、缩进、id 排序） | ⚠️ **上游无 `web` profile**（只有 `acp` 与 `headless`） | 待定（改名，或如实记为「上游无此 profile」） |
+| `config-dump-web` | `--dump-config` 完整插件树文本（行序、缩进、id 排序） | ⚠️ **上游无 `web` profile**（只有 `acp` 与 `headless`） | **无法录制**（不是待办：上游根本没有这个 profile） |
 | `config-dump-insert-absolute` | insert 新增行，插件名用绝对 file URL；守「插入行来源是插入层」 | 参照实现 `renderConfigDump` | **已录**（§541，新增） |
 | `config-patch-precedence` | 四层 patch 覆盖优先级 | 上游 `app-boot` 测试 | **已录**（§541） |
 | `stdio-bom-leading` | 流首 UTF-8 BOM 剥离（`E001`） | `Dsh.Corpus leading-bom` | **已录**（§616） |
 | `bom-split-across-chunks` | BOM 跨 chunk（首 chunk 仅 `0xEF`）（`E001`） | `Dsh.Corpus leading-bom` ＋ `chunk:1` | **已录**（§616） |
 
-> 前 9 条能从上游 golden 文件**免费获得**；后 4 条（截断、BOM×2、config-dump）需用参照实现现录。
+> **§635 现状**：11 条已录。剩下 4 条 `llm-*` 卡在**宿主接线**（缺 stream-json 外层信封 ＋ 需真实 LLM 调用），
+> `config-dump-web` **无法录制**（上游只有 `acp` 与 `headless`，没有 `web` profile）。
+> **`config-dump-headless` 已由 `config-dump-profile` 替代** —— 后者用空 bundles 让语料自包含，
+> 代价是不覆盖「bundle 包解析与 bundle 层 label（包名）」那一层；要录真 headless
+> 得先决定「语料怎么携带 bundle 包」。详见 `porting/15-corpus-status.md` 的 §632–§635 段。
+>
 > BOM 两条是必录项：`difference-catalog` 里排名第 2 的高频事故，且 .NET `Decoder` 与 WHATWG `TextDecoder` 行为不同。
+
+## 全量验收（§636：一次验完 11 条）
+
+本仓语料分四类，**每类要不同的被测程序** ⇒ 用可重复的 `--programs` 前缀分派
+（`diff_corpus.py` 的 `resolve_program`，最长前缀赢）：
+
+```bash
+EXE=./src/Dsh.Corpus/bin/Debug/net11.0/Dsh.Corpus.exe
+python porting/scripts/diff_corpus.py verify --dir corpus \
+  --programs "session-roundtrip=$EXE roundtrip" \
+  --programs "session-tail-corruption=$EXE tail-corruption" \
+  --programs "session-fork=$EXE fork" \
+  --programs "session-unknown=$EXE session-event" \
+  --programs "stdio-bom-leading=$EXE leading-bom" \
+  --programs "bom-split-across-chunks=$EXE leading-bom" \
+  --programs "config-dump-insert-absolute=python porting/scripts/record_config_dump.py" \
+  --programs "config-patch-precedence=python porting/scripts/record_config_dump.py" \
+  --programs "config-dump-profile=python porting/scripts/record_config_dump_profile.py"
+```
+
+**实测：通过 11 / 失败 0 / 缺期望 0。**
+
+⚠️ **在补 `--programs` 之前，这两条 config 语料从来没有通过过 `verify`**：
+`record_config_dump.py` 读的是 `sys.argv[1]` 而不是 stdin，一次 `verify` 里必然 `IndexError`。
+它们的正确性只被 `Dsh.Config.Tests/ConfigDumpCorpusTests.cs` 覆盖（那条路是测试自己重建输入，
+不经过 `diff_corpus.py`）——**两套校验各走各的**，所以这个缺陷一直没露出来。
 
 ## 谁是被测方（§615）
 

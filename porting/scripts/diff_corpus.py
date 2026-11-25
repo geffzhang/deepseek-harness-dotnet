@@ -68,6 +68,39 @@ def run(program: str, payload: bytes) -> tuple[int, bytes, bytes]:
     return proc.returncode, proc.stdout, proc.stderr
 
 
+def resolve_program(mappings: list[str] | None, fallback: str | None, name: str) -> str | None:
+    """挑这一条语料该用哪个被测程序（§636）。
+
+    **为什么需要它。** 本仓的语料分四类，各有各的被测方：
+      · `session-*`      → `Dsh.Corpus <mode>`（模式随语料不同）
+      · `config-dump-*`  → 参照实现的 `runDumpConfig` 驱动脚本
+      · `stdio-bom-*`    → `Dsh.Corpus leading-bom`
+      · `bom-split-*`    → 同上 + `chunk:1`
+    单个 `--program` 只能覆盖其中一类 ⇒ 一次 `verify` 只能过一部分
+    （账本里那句"`verify` 因整目录共用一个 `--program` 仍红"指的就是这个）。
+
+    **匹配规则：最长前缀赢。** `--programs "session-=X --programs config-=Y"` 时
+    `session-roundtrip` 走 `X`。没匹配到就用 `--program` 兜底；都没有则返回
+    `None`（调用方报 SKIP，不算失败——语料本身没问题，只是本轮没给它的程序）。
+
+    :param mappings: `前缀=program` 形态的列表（来自可重复的 `--programs`）。
+    :param fallback: `--program` 给的那个（可为 None）。
+    :param name: 语料名。
+    :returns: 该用的命令行，或 None。
+    """
+    if mappings:
+        best: tuple[int, str] | None = None
+        for mapping in mappings:
+            prefix, sep, program = mapping.partition("=")
+            if not sep or not prefix or not program:
+                raise SystemExit(f"--programs 要 `前缀=命令` 形态，收到 {mapping!r}")
+            if name.startswith(prefix) and (best is None or len(prefix) > best[0]):
+                best = (len(prefix), program)
+        if best is not None:
+            return best[1]
+    return fallback
+
+
 def note_of(input_path: Path) -> str:
     try:
         document = json.loads(input_path.read_text(encoding="utf-8"))
@@ -76,13 +109,14 @@ def note_of(input_path: Path) -> str:
     return (document.get("note") or "").strip() if isinstance(document, dict) else ""
 
 
-def record(directory: Path, program: str, force: bool) -> int:
+def record(directory: Path, program: str | None, force: bool, programs: list[str] | None = None) -> int:
     names = cases(directory)
     if not names:
         print(f"{directory} 下没有 *{INPUT}")
         return 1
 
     failures = 0
+    skipped = 0
     for name in names:
         input_path = directory / f"{name}{INPUT}"
         expected_path = directory / f"{name}{EXPECTED}"
@@ -97,7 +131,14 @@ def record(directory: Path, program: str, force: bool) -> int:
             print(f"SKIP   {name}: 已存在 {EXPECTED}（要重录加 --force）")
             continue
 
-        code, out, err = run(program, stdin_payload(input_path))
+        chosen = resolve_program(programs, program, name)
+        if chosen is None:
+            # 没有对应程序时**不算失败** —— 语料没问题，只是没给它配程序。
+            print(f"SKIP   {name}: 没有匹配的 --programs 前缀，也没有 --program 兜底")
+            skipped += 1
+            continue
+
+        code, out, err = run(chosen, stdin_payload(input_path))
         if code != 0:
             print(f"FAIL   {name}: 参照实现退出码 {code}\n{err.decode('utf-8', 'replace')[:400]}")
             failures += 1
@@ -105,16 +146,18 @@ def record(directory: Path, program: str, force: bool) -> int:
 
         expected_path.write_bytes(out)
         print(f"RECORD {name}: {len(out)} bytes")
+    if skipped:
+        print(f"（{skipped} 条因没配程序而跳过）")
     return 0 if failures == 0 else 1
 
 
-def verify(directory: Path, program: str) -> int:
+def verify(directory: Path, program: str | None, programs: list[str] | None = None) -> int:
     names = cases(directory)
     if not names:
         print(f"{directory} 下没有 *{INPUT}")
         return 1
 
-    passed = failed = missing = 0
+    passed = failed = missing = skipped = 0
     for name in names:
         input_path = directory / f"{name}{INPUT}"
         expected_path = directory / f"{name}{EXPECTED}"
@@ -123,8 +166,14 @@ def verify(directory: Path, program: str) -> int:
             missing += 1
             continue
 
+        chosen = resolve_program(programs, program, name)
+        if chosen is None:
+            print(f"SKIP   {name}: 没有匹配的 --programs 前缀，也没有 --program 兜底")
+            skipped += 1
+            continue
+
         expected = expected_path.read_bytes()
-        code, out, err = run(program, stdin_payload(input_path))
+        code, out, err = run(chosen, stdin_payload(input_path))
         if code != 0:
             print(f"FAIL   {name}: 被测程序退出码 {code}\n{err.decode('utf-8', 'replace')[:400]}")
             failed += 1
@@ -146,7 +195,10 @@ def verify(directory: Path, program: str) -> int:
         print(f"  实测: {out[max(0, offset - 40):offset + 60]!r}")
         failed += 1
 
-    print(f"\n汇总：通过 {passed} / 失败 {failed} / 缺期望 {missing}")
+    summary = f"\n汇总：通过 {passed} / 失败 {failed} / 缺期望 {missing}"
+    if skipped:
+        summary += f" / 跳过 {skipped}（没配程序）"
+    print(summary)
     return 0 if failed == 0 and missing == 0 else 1
 
 
@@ -167,7 +219,11 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="差分语料录制与校验")
     parser.add_argument("command", choices=["record", "verify", "list"])
     parser.add_argument("--dir", default="corpus", help="语料目录")
-    parser.add_argument("--program", default="", help="被测程序命令行（record 与 verify 必填）")
+    parser.add_argument("--program", default=None,
+                        help="被测程序命令行：所有语料的兜底")
+    parser.add_argument("--programs", action="append", default=None, metavar="前缀=命令",
+                        help="按语料名前缀分派被测程序（可重复；最长前缀赢）。"
+                             "本仓四类语料各要不同的程序，见 resolve_program 的说明")
     parser.add_argument("--force", action="store_true", help="record 时覆盖已有期望值")
     args = parser.parse_args(argv)
 
@@ -178,10 +234,12 @@ def main(argv: list[str]) -> int:
 
     if args.command == "list":
         return list_cases(directory)
-    if not args.program:
-        print(f"{args.command} 需要 --program")
+    if not args.program and not args.programs:
+        print(f"{args.command} 需要 --program 或 --programs")
         return 1
-    return record(directory, args.program, args.force) if args.command == "record" else verify(directory, args.program)
+    if args.command == "record":
+        return record(directory, args.program, args.force, args.programs)
+    return verify(directory, args.program, args.programs)
 
 
 if __name__ == "__main__":

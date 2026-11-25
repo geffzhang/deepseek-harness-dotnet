@@ -46,7 +46,11 @@ process.stdout.write(dump.split(portable).join('{{corpus-dir}}'))
 
 
 def main() -> int:
-    payload = json.loads(sys.argv[1])
+    # ⚠️ **从 stdin 读 payload，不从 argv**（§636）。`diff_corpus.py` 是把 `payload`
+    # 序列化后送进**被测程序的 stdin**（`corpus/README.md` 的输入约定），
+    # 驱动脚本因此也得吃 stdin —— 否则接不上 `verify`（旧版读 `sys.argv[1]`，
+    # 一次 `verify` 里它必然 `IndexError`，那两条 config 语料因此从来没过过 verify）。
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     RUNNER.write_text(RUNNER_SOURCE, encoding="utf-8")
     try:
         proc = subprocess.run(

@@ -195,3 +195,112 @@ if (Array.isArray(inject)) { for (const name of inject) result[name] = null }
 
 `config-dump-web` 仍「待定」（上游**没有** `web` profile）。
 `llm-*` 4 条仍卡在宿主接线。
+
+## §632–§635 之后：`config-dump` 这条线**已经通了**（2026-11-25）
+
+上面 §627／§628／§629 三段逐次记「语料仍录不了」，每次都把拦路石往后推一层：
+装配层 → 执行入口 → `inject` 数组 → YAML 排版。**四块现在全部收掉了。**
+
+| 差异账 | 内容 | 收口于 |
+|---|---|---|
+| `C377` ① | `inject` 数组形态（`EntryOptions.Inject` 双形态）| §629 |
+| `C377` ② | `!!js` 表达式的引号风格（默认单引号）| §631 |
+| `C377` ③ | 渲染不过 `sortKeys`（`config`/`disabled` 键序）| §633 |
+| `C378` ① | 嵌套序列缩进 2 | §631 |
+| `C378` ② | 必须加引号时的引号风格 | §631 |
+| `C378` ③ | 折叠块样式与断行位置（80 列）| §632 |
+| `C378` ④ | 双引号内制表符的两字符转义 | §634 |
+| `C379` | 补丁覆盖 `disabled` 时不清另一半载体（**真缺陷**）| §630 |
+| `C380` | `NeedsQuoting` 漏控制字符（**真缺陷**，裸写制表符）| §631 |
+
+**实测**：`--dump-config` 与上游**逐字节完全相同**
+（headless 12314B/382L、acp 12126B/377L，两例 `IDENTICAL=True`）。
+
+### 录了什么：`config-dump-profile`（§635）
+
+**新语料 `corpus/config-dump-profile`**（345 字节，连录两次一致）走**完整链路**：
+装载 profile → 收集带 label 的层 → 渲染。
+
+**关键设计：空 bundles ＋ profile 用户层补丁。**
+把 `package.json` 的 `dsh.profile.bundles` 设成 `[]` ⇒ 装载不需要解析任何包；
+要守的东西全写进 profile 自己的 `cordis.patch.yml` ⇒ **语料完全自包含**，
+不依赖任何 `node_modules`。而上面九条差异账守的东西全都还能覆盖到：
+
+| # | 覆盖点 |
+|---|---|
+| ① | `inject: [- beta]` 数组形态 |
+| ② | `!!js` 表达式的引号选择（裸写 / 单引号）|
+| ③ | 嵌套序列缩进 2 |
+| ④ | 长值的折行与否 |
+| ⑤ | `config` 与 `disabled` 的键序 |
+| ⑥ | 双引号里制表符的两字符转义 |
+
+**它比 §541 那两条多覆盖一整层**：那两条只走 `ConfigDump.Render`（纯函数，`base` + `layers`
+直接传）；这条三层都过一遍，所以守的是**接线**而不只是渲染。
+
+### ⚠️ `config-dump-headless` 仍然没录，但**理由变了**
+
+不再是「缺层／缺入口／装不下／排版不同」——那些全通了。现在的理由是**素材携带**：
+
+真实 `headless` profile 要解析 `@deepseek-ai/dsh-base`（529 行补丁）与
+`@deepseek-ai/dsh-headless`（43 行），**那两个包在上游 `apps/cli/node_modules` 里**，
+语料带不动。而 `config-dump-profile` 用空 bundles 绕开了这一点——
+**代价是它不覆盖「bundle 包的解析与 label 形状」那一层**（bundle 层的 label 是**包名**）。
+
+⇒ **要录真 headless，得先决定「语料怎么携带 bundle 包」**（比如把最小 fixture 包放进仓库）。
+那是设计决策，不是移植缺口。**在那之前不录**——语料纪律第 1 条禁止手写 `.expected.json`。
+
+### `config-dump-web`：如实记为「上游无此 profile」
+
+上游只有 `acp` 与 `headless` 两个内建 profile，**没有 `web`**。
+这条语料的名字来自早期规划（`config-dump.spec.ts` 那会儿），现在应记为
+**「上游无此 profile，无法录制」**——不是拖着的待办。
+
+### `llm-*` 4 条：卡点确认是**宿主接线**，不是语料层
+
+上游有现成的 golden（`apps/cli/tests/profiles/headless/tests/expected/*/stream-json.expected.jsonl`，
+32 行 NDJSON，含 `{{sessionId}}` 占位符），本仓也**有** `EncodeEvent`——
+缺的是两件：① 上游那层**外层信封**（`{"type":"session_event","sessionId":…,"event":{…}}`）；
+② 驱动会话跑到产出那些事件的**真实 LLM 调用**（§624 已明确「本仓不做 cordis 插件装配」）。
+
+⇒ 这两件都在宿主接线侧，**不在语料侧**。素材是免费的（上游 golden 可直接用），
+但被测方产不出来。**如实留着待办**。
+
+## §636 语料校验通路补齐：`verify` 首次 11/11 全过（2026-11-25）
+
+**这一片没录新语料，补的是「怎么验」这条通路。**
+
+`diff_corpus.py` 原来只有一个 `--program`，而本仓语料分四类、每类要不同的被测程序
+⇒ 一次 `verify` 必然有一部分跑错程序。账本里那句「`verify` 因整目录共用一个 `--program`
+仍红」指的就是它，**一直记着、一直没修**。
+
+### 修法
+
+可重复的 `--programs "前缀=命令"`，`resolve_program()` 按**最长前缀赢**匹配；
+没匹配到用 `--program` 兜底；都没有则该条 **SKIP 而非 FAIL**。
+
+⚠️ **SKIP 不记失败是刻意的**：否则"我只想验 session 那批"会被 config 那几条判成红，
+人就会开始忽略汇总行 —— 那是假绿的温床。
+
+### 修的时候撞出一个真缺陷
+
+补上 `--programs` 第一次跑，两条 §541 的 config 语料立刻 `FAIL`：
+`record_config_dump.py` 读的是 `sys.argv[1]` 而不是 stdin ⇒ 一次 `verify` 里必然 `IndexError`。
+
+**⇒ 那两条语料的 `verify` 从来没通过过。**
+
+**为什么一直没露出来**：它们的正确性只被
+`Dsh.Config.Tests/ConfigDumpCorpusTests.cs` 覆盖，而那条路是**测试自己重建输入**
+（不经 `diff_corpus.py`）。**两套校验各走各的，所以缺陷躺着。**
+
+这是「工具自身的自检失效」的又一例（§627 记过两例：账本追加脚本、变异锚点）：
+**一条校验通路长期没被走过，它坏了也不会有人知道。**
+
+### 现状
+
+| 项 | 读数 |
+|---|---|
+| `diff_corpus.py verify --dir corpus --programs …` | **通过 11 / 失败 0 / 缺期望 0** |
+| 录了但没验过的通路 | **无**（这是本片的核心收益） |
+
+可复现命令写进了 `corpus/README.md` 的「全量验收」一节。

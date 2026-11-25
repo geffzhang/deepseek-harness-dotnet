@@ -55811,3 +55811,23 @@ dump 330 → **361 行**（上游 382），**前 12 行逐字节一致**，差�
 - **⚠️ 跨平台稳定**：label 是绝对路径（Windows 反斜杠 / Linux 正斜杠）。
   录制脚本把 home 两种形态换成 `{{home}}` 并把后续分隔符折成正斜杠；
   判据反过来把**实际输出**归一化再比。第一版方向搞反了，红在 `pos 7`。
+
+## §636 语料按前缀分派被测程序（11/11 首次全过）（2026-11-25）
+
+判据数不变（只动工具与文档）；**`diff_corpus.py verify` 首次 11/11 全过**。
+
+- **起因**：账本里那句「`verify` 因整目录共用一个 `--program` 仍红」记了很久，本片说清并修掉。
+  本仓语料**分四类**（`session-roundtrip` / `tail-corruption` / `fork` / `session-event` /
+  `leading-bom` / `config-*`），各有各的被测方 ⇒ 单个 `--program` 只能覆盖一类。
+- **修法**：可重复的 `--programs "前缀=命令"`，`resolve_program()` **最长前缀赢**；
+  没匹配到用 `--program` 兜底；都没有则 **SKIP 而非 FAIL**。
+  ⚠️ SKIP 不记失败是刻意的——否则"我只想验 session 那批"会被 config 判成红，
+  人就会开始忽略汇总行，那是假绿的温床。
+- **⚠️ 挖出真缺陷**：两条 config 语料的 `verify` **从来没通过过** ——
+  `record_config_dump.py` 读 `sys.argv[1]` 而不是 stdin ⇒ 一次 `verify` 里必然 `IndexError`。
+  **为什么没露**：那两条的正确性只被 `ConfigDumpCorpusTests.cs` 覆盖，而那条路是
+  测试自己重建输入（不经 `diff_corpus.py`）⇒ **两套校验各走各的**。
+  两个驱动脚本现已统一从 stdin 读。
+- **顺带校正清单**：`corpus/README.md` 标题还写「13 条，尚未录制」，实际 **15 条 / 11 条已录**；
+  并把三条待办的理由写清（`config-dump-web` **无法录制**、`config-dump-headless` 已由
+  `config-dump-profile` 替代、`llm-*` 卡宿主接线）。

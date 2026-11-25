@@ -8157,3 +8157,62 @@ label 是 profile 补丁文件的**绝对路径**——Windows 反斜杠、Linux
 第 478 次整份重跑：**61 个测试工程 8279 通过 / 13 跳过 / 0 失败（总计 8292）**，
 与第 477 次（§634 的 8278／13／0）**逐格对撞只有一格变化**
 ——`Dsh.Cli.Tests` 101 → **102**，其余 60 格逐位一致。
+
+## §636 语料按前缀分派被测程序（11/11 首次全过）（2026-11-25）
+
+判据数不变（本片只动工具与文档）；**`diff_corpus.py verify` 首次一次验完 11 条：
+通过 11 / 失败 0 / 缺期望 0**。
+
+### 起因：`verify` 一直只能过一部分
+
+账本里那句「`verify` 因整目录共用一个 `--program` 仍红」记了很久。这一片把根因说清并修掉：
+
+本仓语料**分四类**，各有各的被测方：
+
+| 语料 | 被测方 |
+|---|---|
+| `session-roundtrip` | `Dsh.Corpus roundtrip` |
+| `session-tail-corruption` | `Dsh.Corpus tail-corruption` |
+| `session-fork-*` | `Dsh.Corpus fork` |
+| `session-unknown-*` | `Dsh.Corpus session-event` |
+| `stdio-bom-leading` / `bom-split-across-chunks` | `Dsh.Corpus leading-bom` |
+| `config-*` | 参照实现的驱动脚本 |
+
+单个 `--program` 只能覆盖其中一类 ⇒ 一次 `verify` 必然有一部分跑错程序。
+
+### 修法：可重复的 `--programs "前缀=命令"`
+
+`resolve_program()`：**最长前缀赢**。没匹配到就用 `--program` 兜底；
+两者都没有则该条 **SKIP 而非 FAIL**（语料本身没问题，只是本轮没给它配程序）。
+
+⚠️ **`SKIP` 不记失败**这一点是刻意的：否则"我只想验 session 那批"会被 config 那三条
+判成红，人就会开始忽略汇总行——那是假绿的温床。
+
+### ⚠️ 挖出一个真缺陷：两条 config 语料的 `verify` **从来没通过过**
+
+补上 `--programs` 第一次跑，`config-dump-insert-absolute` 与 `config-patch-precedence`
+立刻 `FAIL` —— `record_config_dump.py` 读的是 `sys.argv[1]` 而不是 stdin，
+一次 `verify` 里必然 `IndexError`。
+
+**为什么一直没露出来**：那两条的正确性只被
+`Dsh.Config.Tests/ConfigDumpCorpusTests.cs` 覆盖，而那条路是**测试自己重建输入**
+（不经 `diff_corpus.py`）。**两套校验各走各的**，所以这个缺陷躺着没被发现。
+
+⇒ 两条驱动脚本（`record_config_dump.py`、`record_config_dump_profile.py`）
+现在都从 stdin 读，与 `corpus/README.md` 的输入约定一致。
+
+### 顺带校正语料清单
+
+`corpus/README.md` 的标题还写着「13 条，尚未录制」，实际是 **15 条、11 条已录**。
+按现状改写，并把三条待办的理由写清：
+- `config-dump-web` → **无法录制**（上游只有 `acp` 与 `headless`，没有 `web` profile），不是待办
+- `config-dump-headless` → 已由 `config-dump-profile` 替代（代价：不覆盖 bundle 层 label）
+- `llm-*` 4 条 → 卡在宿主接线（缺 stream-json 外层信封 ＋ 需真实 LLM 调用）
+
+### 验收读数
+
+`diff_corpus.py verify`：**通过 11 / 失败 0 / 缺期望 0**（首次全过）。
+整份：**8279 通过 / 13 跳过 / 0 失败（8292）**，与第 478 次（§635）**逐格完全一致**。
+
+⚠️ 本片**没有新增判据**，所以整份读数不动是对的——但那 11 条语料的**校验通路**
+从未像现在这样完整过。
