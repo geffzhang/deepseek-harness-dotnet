@@ -8380,3 +8380,58 @@ working-directory get＋set 都接上了业务侧。后面虽有逐条「时效�
 
 ⚠️ **仍然不表示「代理与宿主资源已回收」**——代理归 `AgentRegistry`、`llm` 归宿主装配，
 本层从来没拥有它们。按 §337 保留这段作为对前一次表述的更正。
+## §640 `parseDshArgs`：本仓第一个 argv 解析器（`apps/cli/src/args.ts`）
+
+**为什么这一片值得单独做**：`Dsh.Cli` 的零件早就齐了
+（`ProfileBoot`／`RunProfile`／`RunDumpConfig`／`ConfigDumpLayers`／`InstallAnchorSource`／`ProcessShutdown`），
+**但没有一条路径把它们从命令行接进来**——`src` 全仓零 `Main`／`OutputType=Exe`。
+上游戏的入口是 `apps/cli/src/args.ts`（216 行）＋ `bin.ts`（78 行）里的分发。
+本片落的是前者的**全部**与后者的**三档**。
+
+**⚠️ 上游用 commander 配置出解析行为，本仓禁用 commander（`C172`），所以必须自己写。**
+`parseDshArgs` 不是"读 argv 的手写逻辑"，而是
+`new Command()` ＋ 八个开关（`exitOverride`／`helpOption(false)`／`helpCommand(false)`／
+`allowUnknownOption`／`passThroughOptions`／`enablePositionalOptions`／`option(...)`×6／`argument`）——
+真正的判定全在 commander 里。于是本片做的是把这**份语义写出来**：
+
+| 规则 | 例外 |
+|---|---|
+| launcher 旗标在前，遇到第一个不认识的 token 起全归应用 | ① 首个裸 token 是简写（只吃一个）② `--` 是显式边界且自己不进 args ③ `-h`/`--help` **不是** launcher 选项（有 profile 时归应用）④ `-V`/`--version` **是** launcher 选项（但只在 launcher 段内） |
+
+**四条例外的判据各自能单独红**（§198）：③ 那条挡的是
+「`dsh --profile web -h` 打成了 launcher 的帮助，而 web 应用自己的帮助永远出不来」；
+④ 挡的是「`dsh custom task -V` 把应用要的 `-V` 抢走」。
+
+**`DshInvocation` 用判别式联合而不是"一个带一堆可空字段的对象"**：四档字段集合不同
+（`dump-config` 有 `defaultOnly`、`plugin` 有 `args` 但没有 `patches`）。
+上游靠 `mode` 做判别式，本仓用抽象 record ＋ sealed 派生 ⇒ 「取这档没有的字段」是**编译期**不可能。
+
+**⚠️ 一条判据自己踩了自己文档里写的坑**：`ExpandsEveryProfileNameWithoutLookingItUp`
+一开始用 `Assert.Equal(explicitForm, shorthand)` 比两个 record —— 而 record 生成的相等对
+`IReadOnlyList<string>` 做**引用**比较 ⇒ 内容相同的两个列表判不等，9 个 `[Theory]` 全红。
+改成逐字段比较（`AssertSameInvocation`）。**这是 §638 那条「record 值相等会让『互相抄』看起来合法」
+的反面**：record 相等对集合字段**太严**，两种错都得防。
+
+**两个真实缺陷是判据抓出来的，不是我先想到的**：
+① 漏了上游 `resolveBoot` 的两条空值检查（`patches.includes('')` / `fromDefaultProfile === ''`）
+⇒ `--patch=` 一路进到 profile 装载；
+② 同一次运行里 16 条红，其中 9 条来自上面那个 record 比较。
+
+**如实缩减的一档：`dsh plugin`。** 上游在该档把剩余参数逐字转给 pnpm。
+本仓两条都缺：没有 pnpm 载体（进程表面还没起），且那一档的边界依赖
+commander `helpOption` 与 `passThroughOptions` 的精确交互
+（`--filter` 触发 passthrough **却仍然**打转发器帮助，而第二个 `--profile y` 又进了转发参数）——
+没实证之前照抄会得到「看起来实现了、边界全错」的解析器。
+⇒ **显式 fail-loud**，记 `N032`；上游 18 条用例里 4 条与 plugin 相关的**不移植**，
+改由 `ALeadingPluginTokenFailsLoud` 一条钉住「显式失败 ＋ 非首 token 不算」两件相反的事。
+
+**读数**：新判据 16 个方法、**67 条实跑**（7 `[Fact]` ＋ 60 `[InlineData]`），
+`porting/scripts/mut_dsh_args.py` 6 条变异 **ALL DISCRIMINATING**
+（red=6 / green=0 / other=0，还原后基线 67/67 绿）。
+`Dsh.Cli.Tests` 102 → **169**。
+
+**一条被刻意放弃的变异，理由写进脚本**：`--` 的终止语义。
+本仓与上游的判据对它都只做**对称比较**（两边的 `--` 处理必然一致），
+所以把它改成"当普通 token"或"包含自己"都不会让任何判据变红。
+那不是判据弱，是这一格在上游**同样没有被单侧钉住**——按 §356 不假装能变异它，
+也不为此新增一条「本仓自创、上游没有」的断言。

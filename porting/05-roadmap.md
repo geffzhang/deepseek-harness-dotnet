@@ -55974,3 +55974,60 @@ M3 只清列表不销毁／M4 不读失败／M5 单条也聚合／M6 桥不登�
 而本仓仍有五件差异、其中 ② 是刻意反向的。`accepted` 在本账的定义正是
 「形状差已定设计决策、测试落点真实存在」——§639 之后这个定义仍准确，
 只是「退化实现」这个描述过期了。差异账 431 条、硬错误 0。
+## §640 `parseDshArgs`：本仓第一个 argv 解析器（`apps/cli/src/args.ts`）（2026-11-25）
+
+**动机**：`Dsh.Cli` 的零件全在（`ProfileBoot`／`RunProfile`／`RunDumpConfig`／`ConfigDumpLayers`／
+`InstallAnchorSource`／`ProcessShutdown`／`AppReadyLatch`），**却没有任何一条路径从命令行把它们接进来**
+——`src` 全仓零 `Main`／`OutputType=Exe`。上游那是 `apps/cli/src/args.ts`（216 行）＋ `bin.ts`（78 行）。
+
+**选择从 `args.ts` 开始，而不是从 `Main` 开始**：`parseDshArgs` 是**纯函数**
+（argv → 判别式联合，无 I/O、无进程、无 profile），上游给了 **18 条判据**
+（`apps/cli/tests/args.spec.ts`，257 行、含大量 `it.each`，实际断言远超 18）。
+`Main` 要的是 `runProfile` 那条完整启动链（`profile-boot.ts` 353 行的另一半），
+先做它会把这一片变成"半个启动器 + 一个也许能跑也许不能跑的入口"。
+
+**⚠️ 上游是用 commander 配置出解析行为，本仓禁用 commander（`C172`），所以这一片是自己写解析器。**
+`parseDshArgs` 的实际内容是 `new Command()` ＋ 八个开关 ＋ 六个 `option(...)` ＋ 一个 `argument`，
+判定全在 commander 内部。于是本片的产出是**把那份语义写出来**，核心规则一条、
+例外四条（简写只吃第一个 token／`--` 是显式边界且不进 args／
+`-h` 不是 launcher 选项／`-V` 是但只管 launcher 段）。
+
+**为什么四条例外都要单独判**：它们各自挡一类**只在真实使用里才显形**的错。
+`-h` 那条挡「`dsh --profile web -h` 打成 launcher 帮助，web 应用自己的帮助永远出不来」；
+`-V` 那条挡「`dsh custom task -V` 把应用要的 `-V` 抢走」；
+简写那条挡「`dsh tui --resume abc` 里 `--resume abc` 被简写逻辑吞掉」。
+
+**`DshInvocation` 用判别式联合**：四档字段集合不同（`dump-config` 有 `defaultOnly`、
+`plugin` 有 `args` 但无 `patches`）。上游靠 `mode`，本仓用抽象 record ＋ sealed 派生 ⇒
+「取这档没有的字段」是编译期不可能，而不是运行时 `undefined`。
+
+**两个缺陷是判据抓出来的**：① 漏了 `resolveBoot` 的两条空值检查
+（`patches.includes('')`／`fromDefaultProfile === ''`）⇒ `--patch=` 一路进到 profile 装载；
+② 判据里用 `Assert.Equal` 比两个 record，而 record 相等对 `IReadOnlyList` 做**引用**比较
+⇒ 9 个 `[Theory]` 全红。**这与 §638 那条「record 值相等会让『互相抄』看起来合法」是同一枚硬币的反面**：
+record 相等对集合字段**太严**。两种错都得防，所以判据里一律逐字段比。
+
+**如实缩减：`dsh plugin` 那一档不落（`N032`）。** 两条理由：没有 pnpm 载体（进程表面还没起）；
+那一档的边界依赖 commander `helpOption` 与 `passThroughOptions` 的精确交互
+（`--filter` 触发 passthrough **却仍打印**转发器帮助，而第二个 `--profile y` 又进了转发参数）——
+没实证之前照抄会得到「看起来实现了、边界全错」的解析器。
+⇒ **显式 fail-loud**；上游 18 条里 4 条 plugin 相关的**不移植**，
+由 `ALeadingPluginTokenFailsLoud` 一条钉住「首 token 时显式失败」与「非首 token 只是位置参数」两件相反的事。
+⚠️ 连带后果如实记：`manageDesktopProfile` 参数在当前形状下**不影响任何路径**
+（它只放行 plugin 档的 Desktop profile），保留签名只为将来接上时不改调用点。
+
+**变异**：`porting/scripts/mut_dsh_args.py` 6 条 **ALL DISCRIMINATING**
+（red=6 / green=0 / other=0，还原后基线 67/67 绿）。
+⚠️ M1（边界少吞一个 token）与 M3（help 触发顺序反了）的影响面**很宽**（9 条 / 5 条红）——
+它们都是「args 里到底有什么」这一件事的**共同前提**，打掉它们，凡是断言 args 内容的判据都会翻。
+那不是观察面过宽，是一个被 10 条判据共享的前提被破坏后的真实后果（§628／§629 的判别法）。
+M2／M4／M5／M6 各只动一处独立判定，影响面就窄（1／3／3／3 条）。
+
+**一条被刻意放弃的变异**：`--` 的终止语义。本仓与上游的判据对它都只做**对称比较**
+（`parse([profile,'--',X])` == `parse(['--profile',profile,'--',X])`），
+所以把它改成"当普通 token"或"包含自己"都不会让任何判据变红。
+**那不是判据弱，是这一格在上游同样没有被单侧钉住**——按 §356 不假装能变异它，
+也不为此新增「本仓自创、上游没有」的断言。这条写进脚本注释，避免下一个人重复试。
+
+**读数**：`Dsh.Cli.Tests` 102 → **169**（+67：16 个方法 = 7 `[Fact]` ＋ 60 `[InlineData]`）。
+差异账 432 条（`N032` 新增）、硬错误 0。

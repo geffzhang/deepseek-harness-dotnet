@@ -571,3 +571,75 @@ assert merged[:len(raw)] == raw             # 自证：既有字节全部未动
 这次还有一个正面信号：用 stub 的三条（T2078–T2080，判失败分派）**没有红**。
 这说明观察面是分层的：排空机制坏了，失败分派那三条照常绿。
 **如果一个变异把所有判据都打红，才更该怀疑夹具耦合；只打红一层，通常是真影响面。**
+---
+
+## §640 追加：「配置出来的行为」在移植时要重写语义，不是搬代码
+
+**问题形态**：上游 `apps/cli/src/args.ts` 216 行，看起来是一个普通的 argv 解析函数。
+真读进去发现它**几乎是空的**——全文是：
+
+```ts
+const program = new Command()
+program
+  .name('dsh').version(...).usage(...).description(...)
+  .exitOverride().helpOption(false).helpCommand(false)
+  .allowUnknownOption().passThroughOptions().enablePositionalOptions()
+  .argument('[args...]', ...)
+  .option('--profile <name>', ..., selectProfile)
+  .option('--patch <path>', ..., collect)
+  ...
+  .action((args, options) => { resolved = resolveBoot(...) })
+program.parse(argv)
+```
+
+**真正的判定全在 commander 内部**：什么算"不认识的 token"、`passThroughOptions` 何时触发、
+`--` 怎么处理、`-h` 在子命里算什么。源码里一行逻辑都没有。
+
+⇒ **移植这类代码时，"逐行搬"是不可能的**：搬过来只有一堆配置调用，没有解析器。
+**必须先把那份语义读出来、写成规则表，再自己实现。** §640 的规则表只有一条 ＋ 四个例外，
+但每条例外都是从上游**判据**里反推出来的（源码里看不出来）。
+
+**可复用的判据**：一个上游函数如果主体是「配置 + 委托」，
+它的真实契约在**库的设计文档**与**调用方的判据**里，不在这个文件里。
+这个时候读 18 条 `it.each` 比读 216 行配置有效得多。
+
+### 二、record 相等对集合字段**太严**（§638 那条的反面）
+
+**问题形态**：判据里写 `Assert.Equal(expectedInvocation, actualInvocation)`，
+而 `ProfileInvocation` 的 `Patches`／`Args` 是 `IReadOnlyList<string>`。
+C# 的 record 生成相等用 `EqualityComparer<T>.Default` ⇒ **对 List 是引用比较** ⇒
+内容完全相同的两个列表判为不等。9 个 `[Theory]` 全红，而两个 record 的 `ToString()` 打印出来**一模一样**
+（都是 `Patches = System.Collections.Generic.List'1[System.String]`）。
+
+**这与 §638 记的是同一枚硬币的两面**：
+- §638：`record` 的**值相等**会让「两个互相抄的对象」看起来合法 ⇒ 要用 `ReferenceEquals` 去分辨。
+- §640：`record` 的**值相等**对集合字段又**太严** ⇒ 不能用它做"内容相同"的断言。
+
+**两种情况用同一句话概括**：**record 生成的 `Equals` 不是"语义相等"，它只保证"逐字段用字段类型自己的相等"。**
+所以：
+- 要判同一性 ⇒ 显式 `ReferenceEquals`
+- 要判内容 ⇒ 显式逐字段比（并让集合字段走序列比较）
+
+**判据形态**：凡是要断言"两个结构相等"的判据，先问**每个字段的相等是不是我以为的那个**。
+集合字段、`byte[]`、`Task`、委托，四种都不是。
+
+### 三、判据只做「对称比较」的那一格，无法变异 —— 这也要如实说
+
+**问题形态**：`--` 的终止语义。上游判据与 §640 移植的判据都是这个形状：
+
+```
+parse([profile, '--', X])  ==  parse(['--profile', profile, '--', X])
+```
+
+**两边走的是同一条代码路径**，所以把 `--` 改成"当普通 token"或"包含自己"，两边同时变 ⇒ **仍然相等**。
+
+**处置不是"补一条判据"，而是判明"这一格在上游有没有被单侧钉住"。** 这一格没有
+（上游也只做对称比较）。于是：
+- **不假装能变异它**（写了变异会 GREEN，看起来像判据不够，实际是这一格没有单侧断言）；
+- **也不自创一条上游没有的断言**（那会让"本仓与上游一致"变成"本仓多了一条上游不保证的行为"）。
+
+**把这条写进变异脚本的注释**，理由同上一条 §638 的教训：
+下一个人看到"变异全是 GREEN"会以为是判据问题，白花一轮。
+
+**可复用的判据**：写变异之前先问「这条断言有没有**单侧**观测点」。
+只有对称比较的地方，变异打不出来 —— 那是**观测面**的缺口，不是**判据强度**的缺口。
