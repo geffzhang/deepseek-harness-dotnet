@@ -7741,3 +7741,97 @@ export type Inject<M = Dict> = (keyof M)[] | { [K in keyof M]?: M[K] }
 与第 471 次（§628 的 8253／13／0）**逐格对撞只有两格变化**——
 `Dsh.Config.Tests` 109 → 113、`Dsh.Loader.Tests` 81 → 87（本片新增 10 条判据），
 其余 59 格逐位一致。全量 `dotnet build Dsh.slnx -c Debug --nologo` **0 警告 0 错误**。
+
+## §630 补丁覆盖 `disabled` 时要清另一半载体（`C379`）（2026-11-25）
+
+判据 3（`Dsh.Config.Tests` 113 → **116**）、变异 3 条**全判别**且源码无残留。
+
+### 起点：本来是去查 `C378`（YAML 排版），撞见了别的
+
+`C378` 记的是「`config` 缩进块换行方式不同」——我按纪律先去量清差异，
+把两边的 dump 逐行摊开对比，结果在**第 10 行**就看见不对：
+
+```
+upstream:  # == @deepseek-ai/dsh-base, patched by @deepseek-ai/dsh-headless
+           - id: hmr
+             name: '@deepseek-ai/dsh-hmr'
+             disabled: true          ← headless 打上去的
+mine:      （同一行还在 base 分组里）
+           - id: hmr
+             disabled: !!js "!ctx.get('profileContext')"   ← base 层的原值，没被覆盖
+```
+
+**那不是排版差，是补丁没生效。** 所以先把它查清楚，`C378` 往后放。
+
+### 根因：一个键两种载体，本仓拆成两个字段后逐字段独立合并
+
+上游 `disabled` 只有**一个**字段（`vendor/loader/src/config/entry.ts:19` 的
+`disabled?: boolean | null`，而 `!!js` tag 会把运行时值撑成表达式对象）。
+覆盖时上游只有一句 `target[key] = value` —— 写布尔就是**把原来那个表达式整个换掉**。
+
+本仓把 `disabled` 拆成 `Disabled` 与 `DisabledExpression` 两个字段
+（让"是表达式"在类型上可见，见 `EntryOptions` 的注释），于是 `ApplyOverride` 里
+**逐字段独立合并**：
+
+```csharp
+Disabled = overrides.Disabled.HasValue ? overrides.Disabled.Value : target.Disabled,
+DisabledExpression = overrides.DisabledExpression.HasValue
+    ? overrides.DisabledExpression.Value
+    : target.DisabledExpression,
+```
+
+写 `disabled: true` 只设了 `Disabled`，`DisabledExpression` **留着旧值**。
+而 `DisabledExpression` 非空时本意是它优先 ⇒ **打上去的 `true` 被静默压掉**，
+补丁看起来命中却毫无效果。
+
+实测（诊断脚本直接打两层补丁）：
+```
+修前：hmr disabled=True  expr=!ctx.get('profileContext')
+修后：hmr disabled=True  expr=<none>
+```
+
+### ⚠️ 既有 113 条判据一条都没抓到它
+
+这是本片最值得记的一点。既有判据里有好几条测 `disabled` 覆盖，但它们**只断言布尔**：
+
+```csharp
+Assert.True(row.Disabled);   // 修前也成立！
+```
+
+旧表达式**并不阻止布尔被写上** —— 两个字段同时为真时，只看布尔的断言照样绿。
+**判据必须同时断言两半**，否则这个 bug 可以无限期躲下去。
+
+### 修法：`ResolveDisabled` 三条规则
+
+| 补丁提到 | 结果 |
+|---|---|
+| `DisabledExpression`（`disabled: !!js …`）| 布尔清空、表达式取新值 |
+| `Disabled`（`disabled: true/false/null`）| 表达式清空、布尔取新值 |
+| 两半都没提到 | **原样保留**（与上游"没提到的键不动"一致） |
+
+第二条是**本仓特有的**：上游只有一个字段，写什么就是什么；本仓拆成两半后
+只写布尔就会把旧表达式留在原地。
+
+### 修完的效果（实测）
+
+- `# == …` 分组数：**6 → 8**，与上游 **8 = 8**
+- dump 前 16 行结构与上游**逐行对齐**（仅余 `C377` ② 的引号风格差）
+- 行数 330 / 382 —— 差的那 52 行是 `C378` 的排版差
+
+### 变异：M3 还打中一条既有判据，那是**对的**
+
+三条变异 M1（布尔覆盖不清表达式）、M2（表达式覆盖不清布尔）、M3（没提到也重置）
+起初 M3 报 `extra`，因为还打中了既有判据
+`Apply_WhenAnOverrideOmitsAField_ShouldLeaveItAlone`。
+
+**那条判据守的正是「没提到的字段不动」**，而 M3 破坏的就是这件事——**照实写全预期表**。
+（§628／§629 同源教训：影响面由场景决定。）
+
+### 验收读数
+
+`Dsh.Config.Tests` 113 → **116**（+3）；变异 3 条全判别（`problems=0`，
+`missed=[] extra=[]`）且源码无残留；对拍 5/5；护栏 34/0/0。
+
+第 473 次整份重跑：**61 个测试工程 8266 通过 / 13 跳过 / 0 失败（总计 8279）**，
+与第 472 次（§629 的 8263／13／0）**逐格对撞只有一格变化**
+——`Dsh.Config.Tests` 113 → **116**，其余 60 格逐位一致。

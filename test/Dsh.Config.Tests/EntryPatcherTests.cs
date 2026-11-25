@@ -559,4 +559,100 @@ public sealed class EntryPatcherTests
             "patch: entry \"a\\\"b\\\\c\\td\\u0001\\u001f\" not found",
             new PatchWarning(PatchWarningKind.OverrideTargetMissing, "a\"b\\c\td\u0001\u001f").ToString());
     }
+
+    // ── `disabled` 的两半互斥（§630，`C379`）─────────────────────────────────
+
+    /// <summary>用一个布尔覆盖掉原有的表达式时，表达式必须被清空。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这是上游 `dsh-headless` 打 `dsh-base` 的真实形状。</b> base 层把
+    /// <c>hmr</c> 的行写成 <c>disabled: !!js "!ctx.get('profileContext')"</c>，
+    /// headless 层用 <c>- id: hmr / disabled: true</c> 覆盖它。
+    /// </para>
+    /// <para>
+    /// <b>本仓把 `disabled` 拆成两个字段，覆盖时就必须同时处理两半。</b>
+    /// 只按字段逐个合并会留下「<c>Disabled = true</c> 而 <c>DisabledExpression</c> 还是旧表达式」
+    /// 这种两个字段同时为真的状态——而 <c>DisabledExpression</c> 非空表示它优先
+    /// ⇒ 打上去的 <c>true</c> 被静默压掉，补丁**看起来命中却毫无效果**。
+    /// 修前实测：`hmr disabled=True expr=!ctx.get('profileContext')`，dump 里那一行
+    /// 仍然是表达式，而上游显示的是 `disabled: true`。
+    /// </para>
+    /// <para>
+    /// <b>判据必须同时断言两半。</b> 只断言 <c>Disabled == true</c> 在修前也成立
+    /// （旧表达式不会阻止布尔被写上）——那正是这个 bug 能躲过既有 113 条判据的原因。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void Apply_WhenABooleanOverridesAnExpression_ShouldClearTheExpression()
+    {
+        var data = new List<EntryOptions>
+        {
+            Row("hmr") with { DisabledExpression = "!ctx.get('profileContext')" },
+        };
+
+        Collect(
+            data,
+            [new PatchOptions { Id = "hmr", Overrides = Overrides(disabled: Optional<bool?>.Of(true)) }],
+            out var result);
+
+        var row = Assert.Single(result);
+        Assert.True(row.Disabled);
+        Assert.Null(row.DisabledExpression);
+    }
+
+    /// <summary>用一个表达式覆盖掉原有的布尔时，布尔必须被清空。</summary>
+    /// <remarks>
+    /// <b>与上一条成对，缺了它上一条就没有分辨力。</b> 若实现只是"写谁就清另一半"的单向逻辑，
+    /// 反方向会留下两个字段同时为真（这次是布尔残留）。上游只有一个字段，
+    /// 写表达式就是把布尔整个换掉——两个方向都得清。
+    /// </remarks>
+    [Fact]
+    public void Apply_WhenAnExpressionOverridesABoolean_ShouldClearTheBoolean()
+    {
+        var data = new List<EntryOptions>
+        {
+            Row("a") with { Disabled = true },
+        };
+
+        Collect(
+            data,
+            [new PatchOptions
+            {
+                Id = "a",
+                Overrides = Overrides(disabled: default) with
+                {
+                    DisabledExpression = Optional<string?>.Of("!ctx.get('x')"),
+                },
+            }],
+            out var result);
+
+        var row = Assert.Single(result);
+        Assert.Null(row.Disabled);
+        Assert.Equal("!ctx.get('x')", row.DisabledExpression);
+    }
+
+    /// <summary>补丁没提到 <c>disabled</c> 时，两半都保持原样。</summary>
+    /// <remarks>
+    /// <b>这条守的是"别过度清理"。</b> 前两条会诱使实现写成"每次覆盖都把两半重置"，
+    /// 那样一个只改 <c>config</c> 的补丁会把 <c>disabled</c> 悄悄清掉——
+    /// 而上游的规则是"没提到的键不动"。
+    /// </remarks>
+    [Fact]
+    public void Apply_WhenThePatchDoesNotMentionDisabled_ShouldKeepBothHalves()
+    {
+        var data = new List<EntryOptions>
+        {
+            Row("a") with { DisabledExpression = "!ctx.get('y')" },
+        };
+
+        Collect(
+            data,
+            [new PatchOptions { Id = "a", Overrides = Overrides(config: Optional<object?>.Of("v")) }],
+            out var result);
+
+        var row = Assert.Single(result);
+        Assert.Null(row.Disabled);
+        Assert.Equal("!ctx.get('y')", row.DisabledExpression);
+        Assert.Equal("v", row.Config);
+    }
 }

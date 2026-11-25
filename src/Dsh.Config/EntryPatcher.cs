@@ -177,20 +177,71 @@ public static class EntryPatcher
             config = EntryDocument.TryRows(config) ?? config;
         }
 
-        // Id 与 Name 不在覆盖范围：id 决定"打在哪"、name 决定"打得准不准"，两者都已有归属。
-        // 见 PatchOptions 的注释。
+        // ⚠️ **`disabled` 是「一个键、两种载体」，覆盖时必须整体替换。**
+        // 上游只有一个字段：`target.disabled = patch.disabled`，而它的值可以是布尔、
+        // 也可以是表达式对象 `{__jsExpr}`（`vendor/loader/src/config/entry.ts:19` 的
+        // `disabled?: boolean | null`，运行时被 js tag 撑开）。写 `true` 就是把原来那个
+        // 表达式**整个换掉**。
+        //
+        // 本仓把它拆成 `Disabled` 与 `DisabledExpression` 两个字段（让"是表达式"在类型上
+        // 可见，见 `EntryOptions` 的注释），于是覆盖时要**同时处理两半**：
+        // 只按字段逐个合并会留下「`Disabled = true` 而 `DisabledExpression` 还是旧表达式」
+        // 这种**两个字段同时为真**的状态，而 `DisabledExpression` 非空时本意是它优先
+        // ⇒ 打上去的 `true` 被旧表达式压掉，补丁**看起来命中却毫无效果**。
+        //
+        // 上游的 `dsh-headless` 正是这种情形：base 层把 `hmr` 的 disabled 写成
+        // `!!js "!ctx.get('profileContext')"`，headless 层用 `disabled: true` 覆盖它。
+        var (disabled, disabledExpression) = ResolveDisabled(overrides, target);
         slot.Value = target with
         {
             Config = config,
             Group = group,
-            Disabled = overrides.Disabled.HasValue ? overrides.Disabled.Value : target.Disabled,
-            DisabledExpression = overrides.DisabledExpression.HasValue
-                ? overrides.DisabledExpression.Value
-                : target.DisabledExpression,
+            Disabled = disabled,
+            DisabledExpression = disabledExpression,
             Inject = overrides.Inject.HasValue ? overrides.Inject.Value : target.Inject,
             Isolate = overrides.Isolate.HasValue ? overrides.Isolate.Value : target.Isolate,
             Intercept = overrides.Intercept.HasValue ? overrides.Intercept.Value : target.Intercept,
         };
+    }
+
+    /// <summary>合并 <c>disabled</c> 的两半：哪一半被补丁提到了，就把另一半清掉。</summary>
+    /// <param name="overrides">补丁的覆盖部分。</param>
+    /// <param name="target">被覆盖的行。</param>
+    /// <returns>合并后的两半（互斥）。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>两条规则，缺一条都会留下"两个字段同时为真"。</b>
+    /// </para>
+    /// <para>
+    /// ① 补丁写了 <c>DisabledExpression</c>（`disabled: !!js …`）⇒ 布尔那半清空
+    /// （上游把整个 `disabled` 换成了表达式对象，布尔值不复存在）。
+    /// </para>
+    /// <para>
+    /// ② 补丁写了 <c>Disabled</c>（`disabled: true|false|null`）⇒ 表达式那半清空。
+    /// <b>这条是本仓特有的：</b> 上游只有"一个字段"，写什么就是什么；
+    /// 本仓拆成两半之后，只写布尔就会把旧表达式留在原地，而
+    /// `DisabledExpression` 非空表示"它优先"⇒ 新写的布尔被静默忽略。
+    /// </para>
+    /// <para>
+    /// <b>两半都没提到 ⇒ 原样保留</b>（补丁没碰这个键，与上游"没提到就不动"一致）。
+    /// </para>
+    /// </remarks>
+    private static (bool? Disabled, string? Expression) ResolveDisabled(
+        EntryOptionsPatch overrides,
+        EntryOptions target)
+    {
+        // 表达式优先判：`disabled: !!js …` 在解析期只设 DisabledExpression。
+        if (overrides.DisabledExpression.HasValue)
+        {
+            return (null, overrides.DisabledExpression.Value);
+        }
+
+        if (overrides.Disabled.HasValue)
+        {
+            return (overrides.Disabled.Value, null);
+        }
+
+        return (target.Disabled, target.DisabledExpression);
     }
 
     /// <summary>
