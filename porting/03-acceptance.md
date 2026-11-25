@@ -8551,3 +8551,29 @@ M5 首轮写成 `catch { return 0; }` 令后续诊断调用不可达（CS0162，
 
 **读数**：`Dsh.Cli.Tests` 189 → **191**（+2）。全仓 **8383 通过 / 13 跳过 / 0 失败（8396）**，
 净 +2。差异账 434 条（`C231` 追加复核，不新增号）。
+## §644 语料验收的空转修复：verify 第一次真的比对了本仓（2026-11-25）
+
+**发现**：README 验收命令里 config 系三条的 verify RHS 指到
+`record_config_dump*.py`——那些脚本驱动**上游**。verify 的被测程序与期望的生成方
+必须是两个实现，指回生成方就是「上游对上游」恒真 ⇒ 那三条的 OK 是空转。
+真正的跨实现比对一直在测试工程里（`RunDumpConfigCorpusTests` 每次跑批），
+**没有假绿漏进测试**，但验收命令宣称的覆盖面与实际不符。
+
+**修复**：新增 `porting/scripts/verify_config_dump_chain.py`（本仓侧被测程序：
+重建 §635 同形布局 → `Dsh.Corpus run-dump-config` 完整链路 → 归一化），
+`config-dump-profile` 的 RHS 换过去，**verify 里第一次发生本仓 vs 参照实现
+的逐字节比对且通过**。另两条纯函数语料的 RHS 仍空转，如实记（修法独立成片）。
+
+**`config-dump-headless` 改判「不可录（上游签名）」**：上游 `runDumpConfig`
+不收 installAnchor（模块常量）⇒ 自造 bundle 必须写进上游仓的 node_modules ⇒
+污染参照仓。§627 那句「剩下的只是 CLI 入口」在 §641/642 后已兑现（T2110
+用自造 bundle 布局跑通真 exe），**本仓侧能力齐了，缺的是参照实现那一侧**。
+
+**verify 的归一化有一处真错**：`{{home}}` 之后到行尾的分隔符没折成正斜杠
+（上游 runner 用正则处理整段，第一版只换了 `{{home}}\` 前缀）⇒ 首跑红在
+`profiles\\probe` —— 照 runner 的正则修掉。另有一处 `import re` 漏写，
+Python 直接 NameError —— verify 脚本也是代码，`--check` 式的空跑
+（喂一份 payload 看它不炸）该是它的最低验收。
+
+**读数**：verify **11 通过 / 0 失败**（其中 `config-dump-profile` 为真校验，
+其余 10 条语义不变）；测试工程无改动，跑批读数与第 484 次一致（8383/13/0）。

@@ -304,3 +304,29 @@ if (Array.isArray(inject)) { for (const name of inject) result[name] = null }
 | 录了但没验过的通路 | **无**（这是本片的核心收益） |
 
 可复现命令写进了 `corpus/README.md` 的「全量验收」一节。
+## §644 verify 空转修复 ＋ `config-dump-headless` 改判「不可录」（2026-11-25）
+
+**发现：config 系三条的 verify 是空转的。** README 验收命令里
+`config-dump-insert-absolute`／`config-patch-precedence`／`config-dump-profile` 的 RHS
+指到 `record_config_dump*.py`——那些脚本驱动的是**上游参照实现**。
+verify 的语义是「被测程序产出 vs 参照实现录出的期望」，**被测程序与期望的生成方
+必须是两个不同实现**；RHS 指回生成方就是「上游对上游」，恒真 ⇒ 那三条的 11/11 里
+有 3 个 OK 是空转。真正的跨实现比对一直在测试工程里
+（`RunDumpConfigCorpusTests` 每次跑批都跑）——所以**没有假绿漏进测试**，
+但验收命令宣称的覆盖面与实际不符。
+
+**修复**：新增 `porting/scripts/verify_config_dump_chain.py`（本仓侧被测程序：
+吃 payload → 按 §635 的同形布局重建 profile → 调 `Dsh.Corpus run-dump-config`
+完整链路 → 归一化 `{{home}}` 与分隔符 → stdout），`config-dump-profile` 的 RHS
+换过去。实测 **verify 里第一次发生本仓 vs 参照实现的逐字节比对且通过**。
+另外两条走 `renderConfigDump` 纯函数、本仓侧无对应入口（`Dsh.Corpus` 无渲染模式），
+RHS 仍指上游＝空转，如实记（修法：给 `Dsh.Corpus` 增渲染模式，独立一片）。
+
+**`config-dump-headless` 从「待录」改判「不可录（上游签名）」**：
+带 bundle 层的 dump 语料需要参照实现在**自造安装**下跑，但上游
+`runDumpConfig(profile, defaultOnly, patches, fromDefaultProfile)` **不收 installAnchor**
+（内部 `prepareProfile` 用模块级 `INSTALL_ANCHOR` 常量）⇒ 自造 bundle 必须写进
+上游仓的 `apps/cli/node_modules`——污染参照仓，语料纪律不允许。
+§627 那句「剩下的只是 CLI 入口」在 §641/642 之后已兑现（T2110 端到端判据
+用自造 bundle 布局跑通了真 exe），**本仓侧的能力齐了，缺的是参照实现那一侧**。
+按 §356/§627 先例（`config-dump-web`）如实改判，不硬造。

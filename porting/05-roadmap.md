@@ -56116,3 +56116,18 @@ profile 目录不存在先抛 ⇒ 两条全红且原因不在接线（§627 同�
 
 **读数**：`Dsh.Cli.Tests` 189 → **191**；全仓 **8383 通过 / 13 跳过 / 0 失败（8396）**（净 +2）；
 差异账 434 条（`C231` 追加复核，不新增号）。
+## §644 语料验收的空转修复（2026-11-25）
+
+**发现**：config 系三条语料的 verify RHS 指到上游脚本 ⇒ 「上游对上游」恒真、
+三条 OK 空转。真回归一直在测试工程里（`RunDumpConfigCorpusTests`），没有假绿漏进测试，
+但验收命令宣称的覆盖面不符。**修复**：新增 `verify_config_dump_chain.py`
+（本仓侧被测程序：重建布局 → `Dsh.Corpus run-dump-config` → 归一化），
+`config-dump-profile` 的 RHS 换过去 ⇒ **verify 里第一次发生本仓 vs 参照实现
+的逐字节比对且通过**。另两条纯函数语料仍空转，如实记（修法：Corpus 增渲染模式，独立一片）。
+
+**`config-dump-headless` 改判「不可录（上游签名）」**：上游 `runDumpConfig`
+不收 installAnchor（模块常量）⇒ 自造 bundle 必须写进上游仓 node_modules ⇒ 污染参照仓。
+本仓侧能力 §641/642 已齐（T2110 自造 bundle 布局跑通真 exe），缺的是参照实现那一侧。
+按 §627 先例如实改判。
+
+**读数**：verify 11/0/0（profile 条为真校验）；测试读数不变（8383/13/0）。

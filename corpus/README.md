@@ -56,10 +56,18 @@ python porting/scripts/diff_corpus.py verify --dir corpus \
   --programs "session-unknown=$EXE session-event" \
   --programs "stdio-bom-leading=$EXE leading-bom" \
   --programs "bom-split-across-chunks=$EXE leading-bom" \
-  --programs "config-dump-insert-absolute=python porting/scripts/record_config_dump.py" \
-  --programs "config-patch-precedence=python porting/scripts/record_config_dump.py" \
-  --programs "config-dump-profile=python porting/scripts/record_config_dump_profile.py"
+  --programs "config-dump-profile=python porting/scripts/verify_config_dump_chain.py"
 ```
+
+⚠️ **§644 修正：config 系三条的 verify 此前是空转的。**
+`record_config_dump*.py` 驱动的是**上游参照实现**——verify 的 RHS 指回期望的生成方
+就是「上游对上游」，恒真。真正的跨实现比对一直在测试工程里
+（`RunDumpConfigCorpusTests` 每次跑批）。现在 `config-dump-profile` 的 RHS 换成
+`verify_config_dump_chain.py`（造布局 → 调 `Dsh.Corpus run-dump-config` → 归一化），
+**verify 里第一次发生本仓 vs 参照实现的逐字节比对**。
+另外两条（`insert-absolute`／`patch-precedence`）走 `renderConfigDump` 纯函数，
+本仓侧尚无对应入口（`Dsh.Corpus` 没有 render 模式），它们的 RHS 仍指上游脚本＝空转，
+如实记进 `C231` 之外的新账（见 §644）；修法是给 `Dsh.Corpus` 增一个渲染模式。
 
 **实测：通过 11 / 失败 0 / 缺期望 0。**
 
