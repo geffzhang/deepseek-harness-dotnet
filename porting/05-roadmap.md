@@ -56259,3 +56259,27 @@ form 不被它认识——那处接缝因依赖方向（Ai 不能引 Session.Jso
 Reset 失效后的跨判据污染，真实影响面）。全仓 **8408 / 13 / 0（8421）**，净 +6；护栏 34/34。
 
 **插件批次剩余**：`dsh-goal` 服务（约 1.3k 行）→ `command-goal`；`fs` 服务最后。
+## §650 dsh-goal 的最小切片定位（2026-11-26）
+
+§648 排序第 ① 项是补 `dsh-goal` 服务（1310 行源/1102 行判据）。本轮定位出**可先落的纯逻辑切片**，避免一口气吞整包：
+
+| 上游文件 | 行数 | 性质 | 判据出处 |
+|---|---|---|---|
+| `goal/src/types.ts` | 152 | 纯类型（GoalRef/GoalPhase/GoalSnapshot/GoalProjectionState） | 随服务判据间接 |
+| `goal/src/runtime.ts` | 30 | `GOAL_CHANGE_VERSION = 1` + `GoalId(string)` brand + `GoalError` | 随服务判据间接 |
+| **`goal/src/fold.ts`（前半：`decodeGoalChange`/`decodeSnapshot`/`decodeRef`/`decodeBlockReason`）** | ~140 | **纯严格解码器**（无 I/O、无 service） | **`goal/tests/goal.spec.ts:554` `describe('goal replay validation')` 里的 `decodeGoalChange` 用例（631–672 行）** |
+| `fold.ts`（后半：`applyGoalChange`/`foldGoal` 状态转移） | ~200 | 纯 fold 但需 SessionEvent 夹具 | 同段的 `oneChange`/`foldPair` 用例（623–729 行） |
+| `goal/src/index.ts` | 653 | service / runtime / projection 接线 | `goal.spec.ts` 主体 + `projection.spec.ts` 262 行 |
+
+**下一刀的既定切片**：`Dsh.Goal.Domain` 工程落**严格解码器**（types + `GoalChanges.Decode(object?) → GoalChangeMeta?`），
+判据从 `goal.spec.ts:631–672` 逐条搬（非 goal/change ⇒ null；版本不支持 ⇒ 抛；operation 无效 ⇒ 抛；
+多余字段 ⇒ 抛；createdAt > updatedAt ⇒ 抛；blockedReason 须恰有 code/message 且 lower-kebab-case、
+message 非空白且已归一化；clear tombstone 须恰有 id/revision）；变异对准字段集合与整数边界。
+**不是按实现反写**——按上游判据反推（§640 的纪律）。
+
+**两个形状差先记**：
+① 上游 `Branded<'GoalId'>` 本仓无 `Dsh.Brand` 工程 ⇒ C# 用 `readonly record struct GoalId(string Value)`（本仓 `SessionId`/`ToolCallId` 同款），不引新基座。
+② `projection.spec.ts` 的 8 条 **不是纯 fold 单元判据**（`await ctx.plugin(...)` 走真 service + projection），留到 service 那一片；本片只判解码器。
+
+**判重**：本仓 `src/` 搜 `GoalPhase`/`GoalRef`/`decodeGoalChange` 零命中（§648 已记），新工程不与既有实现重叠。
+本轮无代码增量，读数与 §649 一致（8408/13/0，8421）。
