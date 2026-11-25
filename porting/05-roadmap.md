@@ -56131,3 +56131,36 @@ profile 目录不存在先抛 ⇒ 两条全红且原因不在接线（§627 同�
 按 §627 先例如实改判。
 
 **读数**：verify 11/0/0（profile 条为真校验）；测试读数不变（8383/13/0）。
+## §645 插件批次选片：`guard/repeat-tool-reminder`，基座承载性已证实（2026-11-25）
+
+**方向（用户指定）**：插件宿主与装配——用现有 `Dsh.Cordis`/`Dsh.Loader` 表达插件声明、
+DI、配置校验、配置树和生命周期；宿主显式注册进 `PluginTable`；逐个移植上游插件，
+保留可观察行为与依赖关系，用 .NET 类型表达、不机械翻译 JS。
+
+**选片第一步（§467 的「须先确认基座」）已完成**，结论：**能承载**，逐项证据：
+
+| 依赖 | 上游 | 本仓现状 |
+|---|---|---|
+| 插件声明 | `export function apply(ctx, config)` | `Plugin`（委托 `PluginCallback` ＋ name/inject/config，`C036` 三形态收敛） |
+| 拦截瀑布① | `ctx.on('tools/post-execute', (exec, _r, next))` | `ToolEvents.PostExecute`（`ToolEvents.cs`：五条瀑布一条通知，`next()` 语义已判） |
+| 拦截瀑布② | `ctx.on('agent/pre-step', ({agent, messages}, next))` | `AgentEventNames.PreStep`（`AgentEvents.PreStepAsync` 走 `Waterfall`）＋ `PreStepDecision`（Reject/Enter） |
+| 观察对象 | `ToolExecution`（agent/name/arguments） | `Dsh.Tools` 已移植 |
+| 结论类型 | `PostToolDecision`（block/…，`additionalContexts`） | `Dsh.Tools/ToolDecisions.cs` 已移植（含 `object?` 边界注记） |
+| 消息构造 | `createUserMessage`/`MessageSource{kind,form,summary}` | `Dsh.Ai` 已移植 |
+| 每 Agent 状态 | `WeakMap<Agent, Chain>` | .NET `ConditionalWeakTable` 等价 |
+| 集成判据夹具 | `mountAgentLoopTestDependencies` ＋ `MockAdapter` ＋ 真 agent loop | `Dsh.AgentLoop.Tests` 多个测试类已有 `MockAdapter` 脚本化等价物（逐字对齐上游） |
+
+**为什么选它**：guard 族最小（240 行／20 条判据）、依赖全在本仓已移植面内、
+判据全走真 agent loop（`Dsh.AgentLoop.Tests` 夹具可直接仿制）。
+其余候选：`fs/fs-observation-policy`（159/23）、`goal/command-goal`（198/13），
+以及 `guard/timeout-policy`（须先与本仓 `Dsh.Guard.TimeoutPolicy` 判重——名字撞了，选片时先跑判重扫描）。
+
+**实施计划（下一刀）**：① 新工程 `Dsh.Guard.RepeatToolReminder`（对应上游独立包，须显式登记进护栏清单）；
+② 插件本体 240 行等价物：`Config` 校验 fail-loud（空 thresholds／非整数／<2／重复 ⇒ 装载期抛，
+绝不静默回退）、`*` 通配符编译成锚定正则（其余元字符字面匹配）、深键排序 canonicalize
+（链键用**全量** canonical 串、提醒文本才截断）、`thresholds[0]` 温和文案 / 后续详细文案的分级、
+`observe` 计数在 post-execute（被拒调用也流经此瀑布——砸被拒调用正是要打破的循环）、
+fold-onto-downstream（block 与非 block 两支都带 `additionalContexts`）、
+`agent/pre-step` 纯重置（有 user 来源的消息 ⇒ 删链，永远放行）；
+③ 20 条判据按上游 spec 移植（全走真 agent loop，缩进策略：先核心组——分级触发／换参重置／
+untracked 透明／per-agent 隔离／fail-loud 校验，剩余补齐）；④ 变异对准 config 校验与链推进。
