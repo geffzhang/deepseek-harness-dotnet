@@ -276,9 +276,16 @@ internal static class MessageReader
             // 上游 MessageSourceMap 是**开放**接口，二十来个包各自声明私有 kind。本仓不逐个建模，
             // 但也不丢：整段对象原样留着（见 `OpaqueMessageSource`）。`kind` 与 `form` 仍然精确，
             // 所以消费方的 `source.Kind == "goal"` 这类判断照样成立。
-            _ => new OpaqueMessageSource(kind, SessionJsonText.Render(declared)) { Form = form },
+            _ => DecodeOrOpaque(kind, declared, form),
         };
     }
+
+    /// <summary>先问插件来源注册表；没注册才回落到保形的 <see cref="OpaqueMessageSource"/>。</summary>
+    private static MessageSource DecodeOrOpaque(
+        string kind, SessionJsonObject declared, MessageSourceForm? form) =>
+        MessageSourceCodecs.TryDecode(kind, declared, form, out var registered)
+            ? registered
+            : new OpaqueMessageSource(kind, SessionJsonText.Render(declared)) { Form = form };
 
     /// <summary>读生产者声明的 <c>form</c> 与它要求的字段。</summary>
     /// <param name="declared">来源对象。</param>

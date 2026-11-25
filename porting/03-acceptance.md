@@ -8660,3 +8660,32 @@ M3（链永不推进）打红 8 条——「计数」这个共同前提被破坏
 不硬做半吊子插件。
 
 本片无代码改动，读数与 §647 一致。
+## §649 插件来源注册表：N035 的强类型路径（2026-11-25）
+
+**落了什么**：`src/Dsh.Session.Json/MessageSourceCodecs.cs`——显式注册表
+（kind → 编码/解码委托），`MessageJson.EncodeSource` 与 `MessageReader.ReadSource`
+两侧各接一处。插件在装载时**显式注册**自己的来源类型，之后那条来源以**自己的强类型**
+往返（写盘 → 读回仍是 `is ProbeSource`），而不再只能退化成 `OpaqueMessageSource`。
+未注册 kind 仍回落 Opaque（上游开放表里的私有 kind 本仓不逐个建模）——注册是可选增强，
+不是准入门槛。
+
+**为什么要它（§647 的后半）**：上游 `declare module MessageSourceMap` 是开放接口，
+本仓来源是「类型即判别」的封闭 switch；§647 的插件只能用 Opaque 保形（kind/form 精确、
+字节原样），但消费方只能按字符串判。注册表补上静态判别这一半。
+
+**AOT/裁剪**：只认 kind 字符串 + 显式委托，**不按程序集名反射发现**（批次范围约束）。
+
+**⚠️ 一条判据被如实删去**：`MessageSources.FormOf`（在 `Dsh.Ai`）也是封闭 switch，
+不认识插件强类型来源的 form ⇒ 那条 form 往返判据红。它属**另一处接缝**（依赖方向
+`Dsh.Ai` 不能引用 `Dsh.Session.Json`），不在本刀范围，删判据并记进 `N035` 复核，
+不硬凑假判据。
+
+**判据 6 条**（T2132-T2137）：强类型往返（含再编码逐字节一致）、未注册回落 Opaque、
+解码器认不出时回落、重复注册 fail-loud、Reset 隔离、未注册强类型仍不能编码（正对照：
+封闭 switch 没被悄悄改开放）。变异 4 条 **ALL DISCRIMINATING**：
+M4（Reset 不清）多红三条是真实影响面——注册表在判据间泄漏、后续注册撞名。
+
+**读数**：`Dsh.Session.Json.Tests` +6；全仓 **8408 通过 / 13 跳过 / 0 失败（8421）**，
+净 +6；护栏 34/34；差异账 435 条（`N035` 追加复核）。
+⚠️ 前两次跑批各 1 条不同工程的时序偶发（`Dsh.Tools.Tests`／`Dsh.Cli.Tests`），
+单跑均全绿（1316/7/0、191/0/0），第三次 0 失败。

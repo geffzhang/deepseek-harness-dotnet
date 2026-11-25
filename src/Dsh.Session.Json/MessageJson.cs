@@ -155,8 +155,18 @@ internal static class MessageJson
     /// <see cref="object"/>，<see langword="null"/> 就当缺席——写一个 <c>"replayState": null</c>
     /// 会多出一个上游不会产生的键。
     /// </remarks>
-    internal static SessionJsonValue EncodeSource(MessageSource source) => source switch
+    internal static SessionJsonValue EncodeSource(MessageSource source)
     {
+        // ⚠️ 插件来源注册表优先于本文件的封闭 switch（N035）：插件自带的来源类型
+        //    在装载时显式注册编解码对，于是它可以作为自己的类型落盘，
+        //    而不必退化成 OpaqueMessageSource。未注册的 kind 仍走下面原有的分支。
+        if (MessageSourceCodecs.TryEncode(source, out var registered))
+        {
+            return registered;
+        }
+
+        return source switch
+        {
         UserMessageSource => SessionJson.Object(
             ("kind", new SessionJsonString(source.Kind))),
 
@@ -213,7 +223,8 @@ internal static class MessageJson
 
         _ => throw new NotSupportedException(
             $"message source kind \"{source.Kind}\" is not bridged (B3.1h1c/C153); refusing to write a half-encoded row"),
-    };
+        };
+    }
 
     /// <summary>把 <c>form</c> 与它要求的字段摊成"排在 <c>kind</c> 之后"的键值对。</summary>
     /// <param name="form">声明的 form；<see langword="null"/> 时返回空。</param>
