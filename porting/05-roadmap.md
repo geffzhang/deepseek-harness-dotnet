@@ -55855,3 +55855,68 @@ dump 330 → **361 行**（上游 382），**前 12 行逐字节一致**，差�
   **§612 起已改成返回 `{}`**；代码与判据一致，只有文字过期，已照实更正。
 - **`wait` 的 `{}` 有两层含义**（`N031` 补）：① 宿主静止了；② 本层**不知道**也没记过失败。
   **②不是「它没失败过」** —— `{}` 可能来自「一切正常」，也可能来自「失败过但没人记下来」。
+## §638 `session/wait` 的失败表（`N031` 结账）（2026-11-25）
+
+**起因**：`N031` 记的缺口——一次「代理失败且没有后续耐久终点」的 `wait` 会静默返回 `{}`，
+客户端**永远看不到那次失败**。§637 的现状表把它标成 `wait` 的第二个退化格。
+
+**上游三格**（`packages/sdk/server/src/server.ts`，已逐字核对）：
+
+| 格 | 上游 |
+|---|---|
+| 写入 | `ctx.on('agent/error', ({agent, error}) => { const record = this.sessions.get(agent.session.id); if (record?.handle.agent !== agent) return; record.failure = { error, atOffset: agent.session.seq } })`（`:113-116`） |
+| 清除 | `ctx.on('session/event', (session, event) => { ... if (event.type === 'turn/end' && record?.handle.agent.session === session && record.failure !== undefined && event.seq >= record.failure.atOffset) record.failure = undefined ... })`（`:102-108`） |
+| 读取 | `if (rec.failure !== undefined) throw rec.failure.error`（`:253`） |
+
+**落点选择（本片最关键的一个决定）**：失败表挂在 **`ISdkSessionDirectory`** 上，不是
+`AgentRegistry` 上。理由是上游 `SessionRecord` 本来就是 `{ handle, failure }` **一对**
+（`:37-41`），而 `ISdkSessionDirectory` 的文档原文就写着「上游
+`const rec = this.sessions.get(...)` 那张表」。把 `failure` 拆到第二个接缝上，
+会让「记录还在、失败丢了」成为一种**能编译**的状态——那正是本片之前的退化形态。
+
+⇒ 代价是接口从「纯查询」变成「查询 ＋ 一张活表」，但**换来了 51 个
+`SdkInitializeHandler` 构造点一个都不用改**（只要求两个实现各补一行：
+`AgentRegistrySessionDirectory` 与测试替身 `SdkSessionDirectoryStub`）。
+
+**`atOffset` 的取法是本片唯一容易写错的一格**：上游写 `atOffset: agent.session.seq`，
+而 `Session.seq` 的定义是 *"The next event's sequence number — always the log length"*
+（`packages/core/session/src/index.ts`）。于是 `event.seq >= atOffset` 恰好表达
+「这条终点**是这次失败之后**提交的」——包括「紧接着提交的那一条」（序号正好相等）。
+取错成「失败事件的序号」会让正常错误回合的 `turn/end` 被判成"不够新"，
+**每个普通错误回合都在 `wait` 上多抛一次**。变异 M2 专打这一处。
+
+**挂载点**：`AgentRegistrySessionDirectory` 的构造函数里
+`SdkWaitFailureTable.Attach(ctx)`（幂等，同一 ctx 只有一份表）。这是上游
+「服务器构造函数订阅 5 条事件」的等价物——表与订阅同生。做成独立 `Mount*` 入口
+会得到"一只手能挂、另一只手忘了挂"，而症状正是 `wait` 又静默吞失败。
+
+**判据**：`test/Dsh.Sdk.Tests/SdkWaitFailureTests.cs` 7 条（T2066–T2072），
+全部走**真事件源**（`AgentEvents.For(ctx, agent).EmitError(...)` ＋ `Session.Append`），
+且会话必须由 `SessionStore.Create` 造 —— `Session.Create` 没有发布接缝，
+`session/event` 根本不会发 ⇒ 清除格永远跑不到而判据**全绿**（§627 同族的陷阱）。
+
+**变异**：`porting/scripts/mut_sdk_wait_failure.py` 6 条 **ALL DISCRIMINATING**
+（red=6 / green=0 / other=0，还原后基线 7/7 绿）：
+M1 归属判定／M2 `atOffset` 取法／M3 永不清理／M4 不读表／M5 去掉「够新」判断／
+M6 挂载不幂等。⚠️ **M3 首轮 BUILD-FAIL**：写成 `if (true) { return; }` 会让后面的清除
+代码不可达，`TreatWarningsAsErrors` 把 CS0162 当错误 ⇒ 改成「认错事件类型」
+（`turn/end` → `turn/start`），代码可达且可编译。**这是 §629 那族「变异体本身
+可能不合法」的第三次复现**。
+
+**两处一比一不下来，如实记边界**：
+① 上游用 `vi.spyOn(parent.session, 'append')` 让 `turn/start`／`turn/end` 的**提交本身**
+抛错（`wait.spec.ts:134-180` 的 4 个 `it.each` 档）；本仓 `Session` 是 `sealed` 且
+`Append` 非虚，注入不进去 ⇒ 改用**同可观察后果**的构造（不提交终点／在终点发布期间发）。
+这不是把判据写弱：那 4 档的可观察后果就是「`agent/error` 发了、但没有够新的终点」。
+② 上游有一档 `failure === undefined`（`wait.spec.ts:196` 的 `it.each` 第二元）；
+本仓 `AgentErrorPayload.Error` 是 `required Exception` 且构造时判空，表达不出
+「记下了一条没有错误的失败」⇒ 该档**不可达**，不假造。
+
+**仍未补的一格**：`ReactLoopAgent.TurnAsync` 里 `Session.Append(new TurnStartEvent(turn))`
+在 `try` 之外、失败时**不发** `agent/error`（上游 `agent.ts:305-309` 会 `throwError`）。
+它属于「`agent/error` 的覆盖面」，不属于 `wait` 的失败表 ⇒ 本片不顺手改：
+在没有可注入 append 失败的判据之前改它**无法验证**，按 §356 不硬接，记为后续片。
+
+**账本**：`N031` 由 `accepted` → `resolved`（差异账 431 条，硬错误 0）。
+`wait` 的 `{}` 含义收窄为「① 宿主静止了；② 记着的失败表里没有这条会话的条目」，
+**第 ② 层不再是「不知道」**（按 §337 在验收账保留旧表述作历史）。

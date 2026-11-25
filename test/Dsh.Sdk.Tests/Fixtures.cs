@@ -154,6 +154,27 @@ internal sealed class SdkSessionDirectoryStub(params string[] absentIds) : ISdkS
         //    显式装了就用那个（判据可以观察 `Followed`）；没装就造一个静默的。
         return Agent ??= new SilentAgent(sessionId);
     }
+
+    /// <summary>
+    /// §638：上游 <c>SessionRecord.failure</c> 的替身格。缺省是"没有失败"，
+    /// 判据显式装一个来钉 <see cref="SdkInitializeHandler.SessionWaitAsync"/> 的读取。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 这里刻意不接 <see cref="SdkWaitFailureTable"/>。</b> 替身判的是
+    /// "handler 拿到一条失败会不会原样抛出"这件事本身；而失败表自己的写入／清除两格
+    /// 由 `SdkWaitFailureTests` 走真 <c>Context</c> ＋ 真事件源另判。
+    /// 把两者塞进一个替身会让"表没写进去"和"wait 没读"这两类错混成一条红。
+    /// </remarks>
+    public Exception? Failure { get; set; }
+
+    /// <inheritdoc />
+    public Exception? PendingFailure(string sessionId)
+    {
+        // ⚠️ 与 `Has`／`Find` 不同，这一格**不记 `Calls`**：那两条观察的是
+        //    "查了几次目录"，而失败读取是同一轮循环里"顺带问一句"的第二问，
+        //    记进来会把 §612 那几条逐位比对 `Calls` 的判据算成多查了一次。
+        return Failure;
+    }
 }
 
 /// <summary>

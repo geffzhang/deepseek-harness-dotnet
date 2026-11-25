@@ -8279,3 +8279,48 @@ working-directory get＋set 都接上了业务侧。后面虽有逐条「时效�
 ① 这个（无子代理的）宿主静止了；② 本层**不知道**也没有记过任何失败。
 **②不是「它没失败过」** —— `{}` 既可能来自「一切正常」，也可能来自
 「失败过但没人记下来」。这是读这个返回值时最容易误读的地方。
+> ⚠️ **【§638 时效标注】本段第 ② 层已作废。** 失败表落地之后，`{}` 的准确含义收窄成：
+> ① 这个（无子代理的）宿主静止了；② 本层**记着的**失败表里没有这条会话的条目。
+> 而 ② 现在是**可分辨的**：写入（`agent/error` ＋ 归属引用相等）、清除（`turn/end` 且
+> `event.seq >= atOffset`）、读取（`wait` 返回前原样抛出）三格都在，
+> 所以「失败过」与「没失败过」不再混在同一个 `{}` 里。按 §337 保留上文作历史。
+> 仍未消掉的那一层是**子代理**（`N021`）：没有子代理运行时 ⇒ 没有孩子要等，
+> 于是「静止」本身依旧是这个部署形态下的准确答案。
+
+## §638 `session/wait` 的失败表（`N031` 结账）
+
+**上游三格，逐格落地**（`server.ts:102-116` 的两条订阅 ＋ `:253` 的读取）：
+
+| 格 | 上游 | 本仓落点 |
+|---|---|---|
+| 写入 | `agent/error` → `record.failure = { error, atOffset: agent.session.seq }` | `SdkWaitFailureTable.Record`，归属判 `ReferenceEquals(OwnerOf(agent.Session.Id), agent)` |
+| 清除 | `session/event` 且 `turn/end` ＋ 同一 session ＋ `event.seq >= atOffset` | `SdkWaitFailureTable.Represented` |
+| 读取 | `if (rec.failure !== undefined) throw rec.failure.error` | `SessionWaitAsync` 的 `idle + seq 稳定` 支里 `throw failure;`（**抛完不清**） |
+
+**`atOffset` 取的是「日志长度」，不是「失败事件的序号」** —— 上游 `Session.seq` 的定义是
+*"The next event's sequence number — always the log length"*。这个区别是
+「终点能不能清除它」唯一的分辨点：正常错误回合里紧跟着提交的 `turn/end`，其序号
+**正好等于**失败时的日志长度（相等即够新 ⇒ 清除）；而在终点发布期间才浮现的失败，
+其 `atOffset` 已比那条终点的序号大 1（⇒ 保留）。取错成事件序号会让每一格都从
+「清除」变成「多抛一次」，变异 M2 专打这一处。
+
+**落点选在 `ISdkSessionDirectory` 上，不是 `AgentRegistry`**：上游 `SessionRecord`
+本来就是 `{ handle, failure }` 一对，而该接口的文档原文就是「上游
+`const rec = this.sessions.get(...)` 那张表」。于是 `AgentRegistrySessionDirectory`
+构造时 `SdkWaitFailureTable.Attach(ctx)` —— **51 个 handler 构造点一个都没改**；
+接口新增的 `PendingFailure` 只要求两个实现各补一行（生产目录 ＋ `SdkSessionDirectoryStub`）。
+
+**判据**：`test/Dsh.Sdk.Tests/SdkWaitFailureTests.cs` 7 条（T2066–T2072），
+`porting/scripts/mut_sdk_wait_failure.py` 6 条变异 **ALL DISCRIMINATING**
+（red=6 / green=0 / other=0，还原后基线 7/7 绿）。
+
+**两处一比一不下来，如实记边界**：① 上游用 `vi.spyOn(session,'append')` 注入
+`turn/start`／`turn/end` 的提交失败，本仓 `Session` 是 `sealed` 且 `Append` 非虚 ⇒
+改用同可观察后果的构造（不提交终点／在终点发布期间发），**不是把判据写弱**；
+② 上游的 `failure === undefined` 档在本仓不可达（`AgentErrorPayload.Error` 是
+`required Exception` 且构造判空）⇒ 不假造。
+
+**仍未补的一格（与 `N021` 同族）**：`ReactLoopAgent.TurnAsync` 里
+`Session.Append(new TurnStartEvent(turn))` 在 `try` 之外、失败时**不发** `agent/error`
+（上游 `agent.ts:305-309` 会 `throwError`）。它属于「`agent/error` 的覆盖面」，
+不属于 `wait` 的失败表；在没有可注入 append 失败的判据之前改它无法验证，按 §356 不硬接。

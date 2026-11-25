@@ -57,6 +57,29 @@ public interface ISdkSessionDirectory
     /// </para>
     /// </remarks>
     Dsh.AgentLoop.IAgent? Find(string sessionId);
+
+    /// <summary>
+    /// 这条会话当前挂着的那条**没有被后续耐久终点表示**的活失败；没有时 <see langword="null"/>。
+    /// </summary>
+    /// <param name="sessionId">线上的 `sessionId` 字符串。</param>
+    /// <returns>失败本身（原样那个异常），或 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 它是上游 <c>SessionRecord.failure</c> 的读取面，必须和 <see cref="Has"/>／
+    /// <see cref="Find"/> 放在同一个接缝上。</b> 上游那张表一条记录同时装着
+    /// <c>handle</c> 与 <c>failure</c>（<c>server.ts:37-41</c> 的 <c>SessionRecord</c>），
+    /// <c>wait</c> 拿到的 <c>rec</c> 一次就带出两者：
+    /// <c>const rec = this.sessions.get(id)</c> → <c>rec.handle.agent</c> ＋ <c>rec.failure</c>。
+    /// 把失败拆到第二个接缝上，会让"记录还在、失败丢了"成为一种**能编译**的状态——
+    /// 那正是本片之前的退化形态（见 <c>N031</c>）。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 代价是这条接口从"纯查询"变成"查询＋一张活表"。</b> 这是刻意的：上游那张
+    /// <c>sessions</c> 也是一张有状态的表，它同样被构造函数里的订阅写。本仓只是把
+    /// "写"留在 <see cref="SdkWaitFailureTable"/> 里，接口这面只出"读"。
+    /// </para>
+    /// </remarks>
+    Exception? PendingFailure(string sessionId);
 }
 
 /// <summary>
@@ -107,13 +130,32 @@ public interface ISdkSessionOpener
 public sealed class AgentRegistrySessionDirectory : ISdkSessionDirectory
 {
     private readonly Context _ctx;
+    private readonly SdkWaitFailureTable _failures;
 
-    /// <summary>绑定宿主上下文。</summary>
+    /// <summary>绑定宿主上下文，并把 <c>session/wait</c> 的失败表挂上。</summary>
     /// <param name="ctx">能读到 `agents` 服务的上下文。</param>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 构造即挂载（§638）。</b> 上游那张 <c>sessions</c> 表的 <c>failure</c> 字段由
+    /// <c>HarnessSdkJsonRpcServer</c> 的**构造函数**订阅 <c>agent/error</c> 与
+    /// <c>session/event</c> 来维持——表与订阅同生。本仓没有"服务器对象"，这张目录就是
+    /// 那张表，于是"造目录"就是"造表"，两个订阅跟着它一起挂到 <paramref name="ctx"/> 的 fiber 上。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 为什么不是又一个独立 <c>Mount*</c> 入口。</b> §411／§412／§415 那三条桥是独立入口，
+    /// 因为它们需要宿主显式决定"通知往哪写"（`sink` 必填）；这张表**没有出口参数**，
+    /// 它就是 <see cref="PendingFailure"/> 的数据源。做成独立入口只会得到一只手能挂、另一只手忘了挂，
+    /// 而症状是 <c>wait</c> 静默吞掉失败——本片要消灭的正是这个。
+    /// </para>
+    /// <para>
+    /// <see cref="SdkWaitFailureTable.Attach"/> 幂等：同一个上下文上造两个目录不会订阅两遍。
+    /// </para>
+    /// </remarks>
     public AgentRegistrySessionDirectory(Context ctx)
     {
         ArgumentNullException.ThrowIfNull(ctx);
         _ctx = ctx;
+        _failures = SdkWaitFailureTable.Attach(ctx);
     }
 
     /// <inheritdoc />
@@ -129,6 +171,18 @@ public sealed class AgentRegistrySessionDirectory : ISdkSessionDirectory
         ArgumentNullException.ThrowIfNull(sessionId);
         return _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)
             ?.Get(new SessionId(sessionId));
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <b>⚠️ 它读的是构造时挂上的那张表，不重新查服务。</b> 表在 <see cref="Attach"/> 里
+    /// 已经保证"只有一份"，这里再查一次服务只会得到同一个实例，却多了一条"服务被换掉
+    /// 就读到另一张表"的可能路径。
+    /// </remarks>
+    public Exception? PendingFailure(string sessionId)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        return _failures.Find(sessionId);
     }
 }
 

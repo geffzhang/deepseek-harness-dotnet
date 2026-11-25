@@ -502,11 +502,20 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
 
             if (agent.Status == Dsh.AgentLoop.AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))
             {
-                // ⚠️ 上游在这里还有一句 `if (rec.failure !== undefined) throw rec.failure.error`——
-                //    **本仓没有那张失败表**（`SessionRecord` 那一层的 `failure` 字段是 SDK 服务器
-                //    自己的记录，而本仓的会话记录由 `AgentRegistry` 持有、不带这个字段）。
-                //    形状差记在 `N031`：**一次"代理失败且没有后续耐久终点"的 wait 会静默返回 `{}`**，
-                //    而不是把那次失败抛给客户端。这是本片的诚实缺口。
+                // ⚠️ §638 起这一格接上了上游 `server.ts:253`：
+                //    `if (rec.failure !== undefined) throw rec.failure.error`。
+                //
+                //    **它是"读"，不是"清"**：抛完那条失败仍然留在表里，直到一条序号够大的
+                //    `turn/end` 把它取代（上游判据 `wait.spec.ts:209` 靠一次成功回合才让它消失）。
+                //    所以这里**不许**写成"取走即清"。
+                //
+                //    **抛的是原样那个异常对象**，不是包一层新异常：上游 `throw rec.failure.error`
+                //    抛的就是当初那个值，客户端/判据靠对象身份认它。
+                if (_sessions.PendingFailure(sessionId) is { } failure)
+                {
+                    throw failure;
+                }
+
                 return new JsonObject();
             }
         }
