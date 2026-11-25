@@ -8646,3 +8646,17 @@ M3（链永不推进）打红 8 条——「计数」这个共同前提被破坏
 **读数**：`Dsh.Guard.RepeatToolReminder.Tests` 17 → **19**（+2 集成）；
 全仓 **8402 通过 / 13 跳过 / 0 失败（8415）**，净 +2；护栏 34/34；
 差异账 **435** 条（新增 `N035`），硬错误 0。
+## §648 timeout-policy 判重结论：已等价，不移植（2026-11-26）
+
+用户点名的判重（`guard/timeout-policy` vs 本仓 `Dsh.Guard.TimeoutPolicy`）完成：
+两边在插件名、`TOOL_TIMEOUT` 码、`inject = ['tools']`、超时文案与错误类名、
+`tools/execute` 瀑布挂载、**先取结论再判死线**的顺序、fiber 卸载即摘监听器
+七处逐一对应 ⇒ **完整等价，不再移植**。这正是「动手前先查轮子是否已造」的收益：
+避免造重复轮子（§643 同族）。
+
+另两个候选 `fs-observation-policy`／`command-goal` 的依赖服务（`FsObservation`/
+`FsWriteIntent`/`GoalService`）在本仓 `src/` 仍零命中——§459 探针结论（服务未落、
+不是基座不够）本轮复核成立。插件批次下一步先补服务或落插件来源注册表（§647 `N035`），
+不硬做半吊子插件。
+
+本片无代码改动，读数与 §647 一致。

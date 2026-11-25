@@ -56210,3 +56210,37 @@ M3（链永不推进）打红 8 条 = 「计数」前提的真实影响面；con
 **变异**：5 条仍 ALL DISCRIMINATING（TAGS +T2130/T2131）；M3 打红 10 条 = 计数前提的真实影响面。
 
 **读数**：17 → **19**；全仓 **8402 / 13 / 0（8415）**；差异账 **435** 条（+N035）。
+## §648 插件批次判重与选片：timeout-policy 已等价，fs/goal 仍卡服务未落（2026-11-26）
+
+**用户明确点名的判重已完成**（§645 候选清单里的第 4 项）：
+上游 `packages/guard/timeout-policy`（81 行）vs 本仓 `src/Dsh.Guard.TimeoutPolicy/TimeoutPolicy.cs`
+（153 行含文档）——**完整等价，不再移植**：
+
+| 上游 | 本仓 | 证据 |
+|---|---|---|
+| `export const name = 'timeout-policy'` | `TimeoutPolicy.PluginName` | 同名 |
+| `export const TOOL_TIMEOUT = 'TOOL_TIMEOUT'` | `ToolTimeoutCode` | 同码（内部死线分类码 + 替换结论 `error.code` 同源） |
+| `inject = ['tools']` | `Plugin` 声明的 inject 表 `[ToolRuntime.ServiceName] = null` + 构造期严格取一次 | 同约束 |
+| `toolTimeoutResult(timeoutMs)` | `TimeoutPolicy.ToolTimeoutResult(int)` | 同文案 `tool call timed out after Nms`、同 `ToolTimeoutError` 名 |
+| `ctx.on('tools/execute', async (exec, next) => …)` | `ctx.On(ToolEvents.Execute, Listen)` → `WrapAsync` | 同瀑布 |
+| `timeoutOf(deadline.signal, TOOL_TIMEOUT)` **在 `await next()` 之后** | `Timeouts.TimeoutOf(...)` 在取结论之后 | 同顺序（先取结论再判死线） |
+| HMR disposal（fiber 释放后监听器摘掉） | `ctx.On` 挂在插件 ctx 的 fiber 上 | 同生命周期 |
+
+**另两个候选仍被 §459 的探针结论挡住**（本轮复核，不是重复评估）：
+- `goal/command-goal`（198 行/13 条）：依赖 `dsh-goal` 的 `GoalService`/`GoalPhase`/`GoalRef`/`GoalView`，
+  本仓 `src/` **零命中**（`packages/goal` 全包 2543 行源文件/3340 行判据，核心 goal 域约 1.3k 行）；
+  本仓只有 `Dsh.Commands`。
+- `fs/fs-observation-policy`（130 行/23 条）：依赖 `FsObservation`/`FsWriteIntent`/`FsVersion`
+  与三条 `fs/*` 决策瀑布，本仓 `src/` **零命中**（`packages/fs` 全包 5798/8509 行）。
+  §459 的原文结论仍然成立：**「是服务未落、不是基座不够」**。
+- `packages/client/**`、`packages/api/**` 等 UI/远端类由 §465 分类为本仓范围外（.NET 平台层）。
+
+**下一片排序（按依赖面与体量）**：① 若继续插件批次，先补 `dsh-goal` 服务的核心域
+（持久目标 + 生命周期，约 1.3k 行）再落 `command-goal`；② 或先落插件来源注册表
+（§647 `N035` 的强类型路径：给 `Dsh.Ai`/`Dsh.Session.Json` 加 kind → 编解码的接缝，
+让插件声明自己的来源类型，而不只用 `OpaqueMessageSource`）；③ `fs` 服务体量最大，最后。
+**不硬做**：在没有服务的情况下把插件写成半吊子（判据只能造假服务），
+那是 §356「输入缺口不硬接」要防的假绿。
+
+**读数**：本片无代码改动、无判据增量（判重与选片是纯查证），账本读数与 §647 一致
+（8402/13/0，8415，护栏 34/34，差异账 435 条）。
