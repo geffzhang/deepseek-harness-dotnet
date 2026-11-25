@@ -63,7 +63,7 @@ public static class SdkSessionStatusBridge
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(sink);
 
-        return ctx.On(AgentEventNames.Status, args =>
+        return SdkDisposers.Attach(ctx).Track(ctx.On(AgentEventNames.Status, args =>
         {
             // `AgentEvents.Emit` 只塞一个强类型载荷；认不出的形状按上游「没有意见」静默跳过。
             if (args.Length < 1 || args[0] is not AgentStatusPayload payload)
@@ -77,7 +77,7 @@ public static class SdkSessionStatusBridge
                 ["status"] = StatusText(payload.Status),
             });
             return null;
-        });
+        }));
     }
 
     private static string StatusText(AgentStatus status) => status switch

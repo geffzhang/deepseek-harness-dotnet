@@ -112,7 +112,13 @@ public sealed class SdkWaitFailureTable
         //    重入场景），服务晚一步登记会让那次回调拿到一张"还没挂上的表"。
         _ = ctx.Provide(ServiceName, table);
 
-        _ = ctx.On(AgentEventNames.Error, args =>
+        // ⚠️ 这两条订阅是**本层自己挂的**，所以要进待排空集合（上游把五条订阅
+        //    全塞进 `this.disposers`，shutdown 时统一 `pop` 掉）。不登记的话
+        //    `shutdown` 之后 `agent/error`／`session/event` 仍会写这张表——
+        //    表还在、只是没人读了，那是最难发现的一类泄漏。
+        var disposers = SdkDisposers.Attach(ctx);
+
+        disposers.Track(ctx.On(AgentEventNames.Error, args =>
         {
             // `AgentEvents.EmitError` 只塞一个强类型载荷；认不出的形状按上游「没有意见」跳过。
             if (args.Length < 1 || args[0] is not AgentErrorPayload payload)
@@ -122,9 +128,9 @@ public sealed class SdkWaitFailureTable
 
             table.Record(payload.Agent, payload.Error);
             return null;
-        });
+        }));
 
-        _ = ctx.On(SessionStore.EventEvent, args =>
+        disposers.Track(ctx.On(SessionStore.EventEvent, args =>
         {
             // `session/flush` / `session/disposed` 只带 {Session}；认不出的形状静默跳过。
             if (args.Length < 2
@@ -136,7 +142,7 @@ public sealed class SdkWaitFailureTable
 
             table.Represented(session, @event);
             return null;
-        });
+        }));
 
         return table;
     }

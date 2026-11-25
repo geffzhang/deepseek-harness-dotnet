@@ -50,16 +50,18 @@ namespace Dsh.Sdk;
 /// <item><term><c>session/working-directory/set</c></term>
 /// <description><b>已接线</b>：校验路径后设置，返回绝对目录。</description></item>
 /// <item><term><c>session/wait</c></term>
-/// <description><b>⚠️ 退化实现</b>：准入四步（闸门／目录／在场／<c>whenIdle</c>+<c>seq</c> 稳定）
-/// 都在，但**「等子代理」按空集处理**（本仓无子代理运行时），且**没有失败表**
-/// ⇒ 一次"代理失败且无后续耐久终点"的 wait 会返回 <c>{}</c> 而不是抛出那次失败。
-/// 见 <c>N021</c>／<c>N031</c>。<b>它不代表完整的子代理等待。</b></description></item>
+/// <description><b>⚠️ 大体已接线，仍缺「等子代理」</b>：准入四步（闸门／目录／在场／
+/// <c>whenIdle</c>+<c>seq</c> 稳定）都在，**失败表已于 §638 补齐**（写入／清除／读取三格；
+/// 一次"代理失败且无后续耐久终点"的 wait 现在会抛出那次失败，`N031` → `resolved`）。
+/// 仍按空集处理的是**「等子代理」**（本仓无子代理运行时，`N021`）。
+/// <b>它仍不代表完整的子代理等待。</b></description></item>
 /// <item><term><c>shutdown</c></term>
-/// <description><b>⚠️ 退化实现</b>：只做"进入 shutting-down 状态 + 幂等 + 返回 <c>{}</c>"。
-/// 上游那六件事（等 pending creations／清会话表／排空 disposers／
-/// <c>drainDescendants</c>／逐个 <c>handle.dispose()</c>／释放 <c>llmFiber</c>）
-/// **一件都没做**——本层根本不拥有那些东西（会话表归 <c>AgentRegistry</c>，
-/// 代理句柄只交给创建它的消费者）。<b>它不代表完整的资源回收。</b>
+/// <description><b>六件事里落了第 ③ 件</b>（§639）：进入 shutting-down 状态、once 合并、
+/// 返回 <c>{}</c>、**排空本层自己挂的 5 条订阅**（<see cref="SdkDisposers"/>）、
+/// 按上游规则分派排空失败（1 个抛它本身、多个抛 <c>AggregateException</c>）。
+/// 仍不做的是那五件**本层结构上不拥有**的：等 pending creations／清会话表／
+/// <c>drainDescendants</c>／逐个 <c>handle.dispose()</c>／释放 <c>llmFiber</c>。
+/// <b>`{}` 仍不代表完整的资源回收</b>（代理归 <c>AgentRegistry</c>、<c>llm</c> 归宿主）。
 /// 见 <c>N020</c>。</description></item>
 /// </list>
 /// <para>
@@ -591,6 +593,16 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     /// once 合并（`??=`）与真正的清理仍是 `N016` 的 `gap`；`Dsh.Cli/ProcessShutdown.cs`
     /// 已判过 once 合并那一族（§393 判重），不在这一格重复报数。
     /// </para>
+    /// <para>
+    /// ⚠️ **【§639 时效标注】下面两段已过期，按 §337 保留作历史。**
+    /// ① 「本仓这些清理项全是 `N016` 的 `gap`」不再准确：订阅那一项**是本层自己的**，
+    /// §639 已把它排空（见 <see cref="PerformShutdown"/>）。
+    /// ② 「绝不返回 `{}` 冒充 shutdown 完成」自 §612 起就不成立了：当前实现**返回 `{}`**，
+    /// 因为「本层拥有的东西都处理完了」在这个部署形态下是准确的答案（判据同步用
+    /// `ShutdownEmptyResult = "{}"`）。**但 `{}` 仍不表示「资源已回收」**——
+    /// 代理归 <see cref="Dsh.AgentLoop.AgentRegistry"/>、`llm` 归宿主，本层从来没拥有它们。
+    /// once 合并（`??=`）已落且是真合并：第二次不重跑排空、拿到同一个 faulted task。
+    /// </para>
     /// </remarks>
     public Task<JsonNode?> ShutdownAsync()
     {
@@ -605,33 +617,71 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     /// <returns>空对象（上游 `Record<string, never>`）。</returns>
     /// <remarks>
     /// <para>
-    /// <b>⚠️ 这是退化实现，不是"释放代理"已经实现。</b> 上游那一段做六件事：
-    /// 等 pending creations → 清 <c>sessions</c> 表 → 排空 <c>disposers</c> →
-    /// <c>drainDescendants</c> → 逐个 <c>handle.dispose()</c> → 释放 <c>llmFiber</c>。
+    /// <b>⚠️ 上游那一段做六件事</b>（<c>server.ts:310-335</c>）：
+    /// ① 等 pending creations → ② 清 <c>sessions</c> 表 → ③ 排空 <c>disposers</c> →
+    /// ④ <c>drainDescendants</c> → ⑤ 逐个 <c>handle.dispose()</c> → ⑥ 释放 <c>llmFiber</c>。
     /// </para>
     /// <para>
-    /// <b>本仓这一层一样都不拥有</b>：会话表在 <see cref="Dsh.AgentLoop.AgentRegistry"/>（归它所有）；
-    /// 没有"正在创建"状态（§611）；没有 <c>disposers</c> 概念；没有子代理运行时（§612／`N031`）；
-    /// **代理句柄也不在这里**——<c>AgentHandle</c> 的文档写得很清楚：
-    /// *"句柄只交给创建它的那个消费者"*，而 SDK 服务器不是创建者。
+    /// <b>⚠️【§639 时效标注】③ 已落地，其余五件仍不作为。</b> 按 §337 保留上一版文字作历史
+    /// （它当时写的"一样都不拥有"在第 ③ 件上已经不准确：本层**确实拥有**自己挂的订阅，
+    /// 三个通知桥 ＋ 失败表的两条，共五条 <c>ctx.On</c>）。逐件的现状：
+    /// </para>
+    /// <list type="number">
+    /// <item><description>
+    /// ① 本仓没有"正在创建"这个中间态（§611），**不落**。
+    /// </description></item>
+    /// <item><description>
+    /// ② 上游清的是**自己建的**表；本仓那张表是 <see cref="Dsh.AgentLoop.AgentRegistry"/> 的视图，
+    /// 清了等于替宿主做主（代理还在跑，目录却说不在了）⇒ **刻意不清**，
+    /// 这是正确的形状差而不是缺口。
+    /// </description></item>
+    /// <item><description>
+    /// <b>③ 已落</b>：<see cref="ISdkSessionDirectory.ReleaseAsync"/> → <see cref="SdkDisposers.DrainAsync"/>，
+    /// 倒序、逐条收集失败、一条失败不中断其余。
+    /// </description></item>
+    /// <item><description>
+    /// ④ 没有子代理运行时（`N021`），**不落**。
+    /// </description></item>
+    /// <item><description>
+    /// ⑤ 代理句柄不在本层（<c>AgentHandle</c> 的文档：*"句柄只交给创建它的那个消费者"*），
+    /// **不落**——替它拆会把宿主的代理一起拆掉。
+    /// </description></item>
+    /// <item><description>
+    /// ⑥ 本仓没有 <c>llmFiber</c> 这个按服务器实例创建的 fiber（`llm` 是宿主装配的，
+    /// 生命周期归宿主），**不落**。
+    /// </description></item>
+    /// </list>
+    /// <para>
+    /// <b>⚠️ 失败聚合这一支现在真落了</b>（上游 <c>:330-332</c>：1 个抛它本身、
+    /// 多个抛 <c>AggregateError</c>）。② 它之前是 gap，理由写的是"本层没有可失败的动作"——
+    /// ③ 落地之后这句话不再成立：一个订阅的清理动作可能抛。于是这里照上游按个数分派，
+    /// 而不是加一个 <c>try/catch</c> 了事。
     /// </para>
     /// <para>
-    /// <b>所以本仓能落的是上游语义里真正属于这一层的部分：进入 shutting-down 状态、
-    /// 幂等、返回空对象。</b> 客户端看到的行为是准确的——"这个服务器不再接受新工作了"；
-    /// **代理仍然活着**这一点也准确——本层从来没拥有过它们。
-    /// </para>
-    /// <para>
-    /// <b>⚠️ 失败聚合那一支不落。</b> 上游收集六处的失败，1 个抛它本身、多个抛 `AggregateError`。
-    /// 本仓这一层没有可失败的动作 ⇒ **没有失败要聚合**。将来接上真正的拆卸时，
-    /// 这里要变成"逐项收集、按个数决定抛什么"，而不是加一个 `try/catch` 了事。
+    /// <b>⚠️ 置位必须排在最前。</b> 上游 <c>performShutdown</c> 第一行就是
+    /// <c>this.shuttingDown = true</c>，**在**任何清理之前；清理失败不回滚状态。
+    /// 本仓照此顺序——否则一次失败的拆卸会让四格闸门重新放行。
     /// </para>
     /// </remarks>
-    private Task<JsonNode?> PerformShutdown()
+    private async Task<JsonNode?> PerformShutdown()
     {
-        // ⚠️ 先置位再返回：`resume`／`prompt`／working-directory 的门读的就是它。
+        // ⚠️ 先置位：`resume`／`prompt`／working-directory 的门读的就是它，且清理失败不回滚。
         _shuttingDown = true;
 
-        return Task.FromResult<JsonNode?>(new JsonObject());
+        var failures = await _sessions.ReleaseAsync().ConfigureAwait(false);
+
+        // 上游 `:330-332`：恰好一个就抛它本身（保留原始类型与栈），多个才聚合。
+        if (failures.Count == 1)
+        {
+            throw failures[0];
+        }
+
+        if (failures.Count > 1)
+        {
+            throw new AggregateException("SDK server teardown failed", failures);
+        }
+
+        return new JsonObject();
     }
 }
 

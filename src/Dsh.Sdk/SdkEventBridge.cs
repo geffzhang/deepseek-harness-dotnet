@@ -34,6 +34,15 @@ namespace Dsh.Sdk;
 /// 部分替身形状把它证伪 —— 见 <see cref="SdkSessionStatusBridge"/> 的备注。
 /// </para>
 /// <para>
+/// ⚠️ **【§639 时效标注】** 上两段的清单再变一格，并且本文件的行为有一处实质变化：
+/// ① <c>agent/error</c> 已由 §638 的 <see cref="SdkWaitFailureTable"/> 订阅（不是桥、不写通知，
+/// 但那条订阅确实在），于是「五条订阅」里只剩 <c>subagent/end</c> → <c>subagent.finished</c>
+/// 不在；② **本桥的句柄自 §639 起登记进 <see cref="SdkDisposers"/>**：
+/// <c>shutdown</c> 会把它倒序摘掉，而不再只等 fiber 卸载（上游把五条订阅塞进
+/// <c>this.disposers</c>、<c>performShutdown</c> 统一 <c>pop</c> 掉，正是这件事）。
+/// 返回值不变（仍是同一个 <see cref="IEffectHandle"/>），调用方仍可提前 <c>using</c> 卸载。
+/// </para>
+/// <para>
 /// <b>为什么这一条不需要 <c>IAgent</c> 替身（§400/§410 的判据）：</b>
 /// <c>session/event</c> 的实参是 <c>{ Session, SessionEvent }</c>
 /// （<c>SessionStore.ResolveEventCallbacks</c> 逐字），两个都能从公开真入口
@@ -85,7 +94,7 @@ public static class SdkEventBridge
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(sink);
 
-        return ctx.On(SessionStore.EventEvent, args =>
+        return SdkDisposers.Attach(ctx).Track(ctx.On(SessionStore.EventEvent, args =>
         {
             // `session/flush` / `session/disposed` 只带 {Session}，插件事件也可能
             // 用别的载体；认不出的形状按上游「没有意见」静默跳过，绝不误发一条通知。
@@ -105,6 +114,6 @@ public static class SdkEventBridge
                 ["event"] = envelope,
             });
             return null;
-        });
+        }));
     }
 }

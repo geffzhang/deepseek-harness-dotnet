@@ -80,6 +80,38 @@ public interface ISdkSessionDirectory
     /// </para>
     /// </remarks>
     Exception? PendingFailure(string sessionId);
+
+    /// <summary>
+    /// <c>shutdown</c> 时释放**本层自己挂上去的**东西（订阅），并交出收集到的失败。
+    /// </summary>
+    /// <returns>按发生顺序收集到的失败；没有失败时为空列表。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 它是上游 <c>this.disposers</c> 排空那一件事的落点（<c>performShutdown</c> 的第 3 件）。</b>
+    /// 上游的写法是
+    /// <c>while (this.disposers.length &gt; 0) { try { this.disposers.pop()?.() } catch (e) { failures.push(e) } }</c>；
+    /// 本仓的等价物是 <see cref="SdkDisposers.DrainAsync"/>。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 为什么放在这条接缝上，而不是给 <c>SdkInitializeHandler</c> 加一个 <c>Context</c> 参数。</b>
+    /// 上游那个数组是服务器对象的字段；本仓没有服务器对象，而 <c>shutdown</c> 是 handler 的方法，
+    /// 它唯一能碰到宿主上下文的路径就是自己已有的注入。这条目录是其中**唯一由宿主造、与上下文同生**
+    /// 的那一个（<see cref="AgentRegistrySessionDirectory"/> 的构造函数收的就是 <c>Context</c>）。
+    /// 给它加必填参数会牵动仓内 <b>51 个</b>构造点，加可选参数则会把"忘了接线"变成永久静默降级
+    /// —— 那正是 §396 明确否掉的那条路。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 这是形状差，不是一比一。</b> 上游的 <c>sessions</c>（一张会话表）与 <c>disposers</c>
+    /// （一个待排空数组）是**同一个对象的两个字段**，本仓把后者也压到了前者的替身上。
+    /// 记在 <c>N020</c>：接缝由一条变成"一条承载两件事"，代价是这条接口的语义从
+    /// "会话表的查询面"扩成"会话表 ＋ 本层生命周期"。换来的是**注入面一个没动**。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 它必须幂等（第二次调用返回空）。</b> <c>shutdown</c> 的 once 合并保证只跑一次，
+    /// 但 <c>ReleaseAsync</c> 自身不该依赖那件事——两次调用的可观察后果应是"只排空一次"。
+    /// </para>
+    /// </remarks>
+    Task<IReadOnlyList<Exception>> ReleaseAsync();
 }
 
 /// <summary>
@@ -131,6 +163,7 @@ public sealed class AgentRegistrySessionDirectory : ISdkSessionDirectory
 {
     private readonly Context _ctx;
     private readonly SdkWaitFailureTable _failures;
+    private readonly SdkDisposers _disposers;
 
     /// <summary>绑定宿主上下文，并把 <c>session/wait</c> 的失败表挂上。</summary>
     /// <param name="ctx">能读到 `agents` 服务的上下文。</param>
@@ -156,6 +189,10 @@ public sealed class AgentRegistrySessionDirectory : ISdkSessionDirectory
         ArgumentNullException.ThrowIfNull(ctx);
         _ctx = ctx;
         _failures = SdkWaitFailureTable.Attach(ctx);
+
+        // ⚠️ 排空集合与失败表同生（上游两者都是服务器构造函数的字段）。
+        //    `Attach` 幂等：三个通知桥也各自 Attach 一次，得到的是同一个集合。
+        _disposers = SdkDisposers.Attach(ctx);
     }
 
     /// <inheritdoc />
@@ -184,6 +221,15 @@ public sealed class AgentRegistrySessionDirectory : ISdkSessionDirectory
         ArgumentNullException.ThrowIfNull(sessionId);
         return _failures.Find(sessionId);
     }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <b>⚠️ 只排空本层挂的订阅，绝不碰代理。</b> 上游那一段里 `handle.dispose()` 拆的是
+    /// **服务器自己创建的**代理；本仓的代理归 <see cref="AgentRegistry"/>（创建者就交给它），
+    /// 替它做主会把整个宿主的代理拆掉。所以这里只 `DrainAsync` 待排空集合——
+    /// 那里面全是本层自己 <c>ctx.On(...)</c> 出来的句柄。
+    /// </remarks>
+    public Task<IReadOnlyList<Exception>> ReleaseAsync() => _disposers.DrainAsync();
 }
 
 /// <summary>

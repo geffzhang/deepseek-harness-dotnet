@@ -55920,3 +55920,57 @@ M6 挂载不幂等。⚠️ **M3 首轮 BUILD-FAIL**：写成 `if (true) { retur
 **账本**：`N031` 由 `accepted` → `resolved`（差异账 431 条，硬错误 0）。
 `wait` 的 `{}` 含义收窄为「① 宿主静止了；② 记着的失败表里没有这条会话的条目」，
 **第 ② 层不再是「不知道」**（按 §337 在验收账保留旧表述作历史）。
+## §639 `shutdown` 的真拆卸：排空本层自己挂的订阅（`N020` 推进）（2026-11-25）
+
+**起因**：`N020` 记的退化实现——`PerformShutdown` 只做「置 `_shuttingDown` + 返回 `{}`」。
+上游 `performShutdown`（`server.ts:310-335`）做六件事，本仓此前一样都不做。
+
+**关键事实：此前那句「本仓没有 disposers 概念」是错的。** 本层确实拥有自己挂的订阅——
+三个通知桥 ＋ 失败表的两条，共 **5 条** `ctx.On`。它们只是被 `_ = ctx.On(...)` 丢弃了句柄，
+于是只能等 fiber 卸载。而上游语义明确：*"Dispose server-owned … subscriptions to quiescence.
+**The surrounding context remains running.**"* ⇒ **不能拿 `ctx.Fiber.DisposeAsync()` 顶替**，
+那会把宿主一起拆了。
+
+**落点**：`src/Dsh.Sdk/SdkDisposers.cs`（上游 `this.disposers` 的等价物）。
+`Attach(ctx)` 幂等、`Track(handle)` 登记并返回原句柄、`DrainAsync()` **倒序**
+（上游 `pop()`）、逐条 `await DisposeAsync()` 并收集失败（上游 `while + try/catch`）。
+
+**三个 bridge 与失败表的订阅在挂载处 `Track`**；`PerformShutdown` 经
+`ISdkSessionDirectory.ReleaseAsync()` 取回失败列表，按上游 `:330-332` 分派：
+1 个抛它本身、多个抛 `AggregateException("SDK server teardown failed", …)`、0 个返回 `{}`。
+
+**⚠️ 一个必须说清的技术选择**：本仓的 `EffectHandle.Dispose()` 是「同步不阻塞、异步失败转日志」。
+用它实现「收集失败」，会让失败聚合那一支**永远不可达** ⇒ 判据无从验证，等于假造。
+上游 disposer 是同步函数、`try/catch` 抓得到；本仓句柄有异步半边，`await DisposeAsync()` 才是等价物。
+
+**⚠️ 一条新的形状差**：上游 `sessions`（表）与 `disposers`（数组）是同一对象的两个字段；
+本仓没有服务器对象，于是「排空」被压到 `ISdkSessionDirectory`（那张 `sessions` 表的替身）上。
+接口从「查询 ＋ 活表」扩成「查询 ＋ 活表 ＋ 本层生命周期」。
+**换来的是注入面一个没动**——给 handler 加必填 `Context` 要动 51 个构造点，
+加可选项则是永久静默降级（§396 否掉的那条路）。
+⚠️ 反例警戒：能压是因为上游那两件事**都作用在同一个 server 对象上**；不相干的两件事仍该开新接缝。
+
+**其余五件结构性不做，不是待办**：① 无「正在创建」态（§611）；② 会话表是 `AgentRegistry`
+的视图、**清了等于替宿主做主**（正确的形状差）；④ 无子代理运行时（`N021`）；
+⑤ 代理句柄不在本层（替它拆会把宿主的代理一起拆掉）；⑥ 无按实例创建的 `llmFiber`。
+
+**判据**：`test/Dsh.Sdk.Tests/SdkShutdownTeardownTests.cs` 8 条（T2073–T2080）。
+两条端到端（shutdown 之后通知不再发、失败不再进表）；一条钉「句柄真进了销毁态」
+（只清列表不销毁的实现会红）；一条钉倒序；一条钉「一条失败不中断其余」；三条钉失败分派。
+
+**变异**：`porting/scripts/mut_sdk_shutdown_teardown.py` 6 条 **ALL DISCRIMINATING**
+（red=6 / green=0 / other=0，还原后基线 8/8 绿）：M1 正序／M2 失败即 break／
+M3 只清列表不销毁／M4 不读失败／M5 单条也聚合／M6 桥不登记。
+⚠️ M3 的影响面确实宽（5 条红）——那是「整个排空不可用」的真实后果，不是观察面过宽
+（§628／§629 同族判断）。而用 stub 的三条（T2078–T2080）不受影响，因为它们判的是失败分派、
+与排空机制解耦。
+
+**「`shutdown` 返回 `{}`」的含义收窄**：从「不再接受新工作（但订阅仍挂）」变成
+「不再接受新工作，**且本层挂的订阅已全摘、没有失败要上报**」。
+⚠️ 仍不表示「代理与宿主资源已回收」——代理归 `AgentRegistry`、`llm` 归宿主，
+本层从来没拥有它们。
+
+**账本**：`N020` 保持 `accepted`（**不改 `resolved`**）：`resolved` 会被读成「与上游一致」，
+而本仓仍有五件差异、其中 ② 是刻意反向的。`accepted` 在本账的定义正是
+「形状差已定设计决策、测试落点真实存在」——§639 之后这个定义仍准确，
+只是「退化实现」这个描述过期了。差异账 431 条、硬错误 0。

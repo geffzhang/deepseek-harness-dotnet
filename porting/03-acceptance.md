@@ -8324,3 +8324,59 @@ working-directory get＋set 都接上了业务侧。后面虽有逐条「时效�
 `Session.Append(new TurnStartEvent(turn))` 在 `try` 之外、失败时**不发** `agent/error`
 （上游 `agent.ts:305-309` 会 `throwError`）。它属于「`agent/error` 的覆盖面」，
 不属于 `wait` 的失败表；在没有可注入 append 失败的判据之前改它无法验证，按 §356 不硬接。
+## §639 `shutdown` 的真拆卸：排空本层自己挂的订阅（`N020` 推进）
+
+**起因**：`N020` 记的退化实现——`PerformShutdown` 只做「置 `_shuttingDown` + 返回 `{}`」，
+订阅一条不摘。上游 `performShutdown`（`server.ts:310-335`）做六件事，本仓此前**一样都不做**。
+
+**六件事的现状，逐件**：
+
+| # | 上游 | 本仓 §639 |
+|---|---|---|
+| ① | 等 pending creations | 不做：本仓没有「正在创建」中间态（§611） |
+| ② | 清 `sessions` 表 | **刻意不清**：那是 `AgentRegistry` 的视图，清了等于替宿主做主 |
+| ③ | 排空 `disposers` | **已落**：`SdkDisposers.DrainAsync` 倒序、逐条收集失败 |
+| ④ | `drainDescendants` | 不做：没有子代理运行时（`N021`） |
+| ⑤ | 逐个 `handle.dispose()` | 不做：代理句柄不在本层（"句柄只交给创建它的那个消费者"） |
+| ⑥ | 释放 `llmFiber` | 不做：没有按服务器实例创建的 fiber（`llm` 归宿主装配） |
+
+**第 ③ 件此前被判"没有 disposers 概念"，那句话是错的**：本层确实拥有自己挂的订阅——
+三个通知桥 ＋ 失败表的两条，共 **5 条** `ctx.On`。它们只是被 `_ = ctx.On(...)` **丢弃了句柄**，
+于是只能等 fiber 卸载，不能被 `shutdown()` 单独摘掉。而上游的语义是明确的：
+*"Dispose server-owned agents, adapter, and subscriptions to quiescence.
+**The surrounding context remains running.**"* —— `shutdown` 拆的是服务器自己的，
+周围上下文照常活着。**所以不能拿 `ctx.Fiber.DisposeAsync()` 顶替。**
+
+**落点**（`src/Dsh.Sdk/SdkDisposers.cs`）：上游 `this.disposers` 那个数组的等价物。
+`Attach(ctx)` 幂等（同一个上下文只有一份，与 `SdkWaitFailureTable.Attach` 同形）；
+`Track(IEffectHandle)` 登记并返回原句柄；`DrainAsync()` **倒序**（上游 `pop()`）、
+逐条 `await DisposeAsync()` 并收集失败（上游 `while + try/catch`）。
+
+**⚠️ 用 `DisposeAsync` 而不是同步 `Dispose`**：本仓的 `EffectHandle.Dispose()` 是
+「同步不阻塞、异步失败转日志」（阻塞等异步清理在真并发下会死锁）。用它去实现「收集失败」，
+会让上游的失败聚合那一支**永远不可达** ⇒ 判据无从验证，等于假造。
+上游那边 disposer 本身是同步函数，它的 `try/catch` 抓得到；本仓句柄有异步半边，`await` 才是等价物。
+
+**失败聚合已落**（上游 `:330-332`）：恰好 1 个抛它本身（保留原始类型与栈）、
+多个抛 `AggregateException("SDK server teardown failed", …)`、0 个返回 `{}`。
+⚠️ 这条之前是 gap，理由写的是「本层没有可失败的动作」——第 ③ 件落地后那句话不再成立。
+
+**一处新的形状差，如实记**：上游 `sessions`（表）与 `disposers`（数组）是**同一个对象的两个字段**；
+本仓没有服务器对象，`shutdown` 是 handler 的方法，而 handler 唯一能碰上下文的路径是它已有的注入。
+于是「排空」被压到 `ISdkSessionDirectory`（那张 `sessions` 表的替身）上，
+接口从「查询 ＋ 一张活表」扩成「查询 ＋ 活表 ＋ 本层生命周期」。
+**换来的是注入面一个没动**——给 handler 加必填 `Context` 会牵动仓内 51 个构造点，
+加可选项则把「忘了接线」变成永久静默降级（§396 明确否掉的那条路）。
+
+**读数**：新判据 8 条（T2073–T2080），`porting/scripts/mut_sdk_shutdown_teardown.py`
+6 条变异 **ALL DISCRIMINATING**（red=6 / green=0 / other=0，还原后基线 8/8 绿）。
+`Dsh.Sdk.Tests` 106 → **114**。
+
+**「`shutdown` 返回 `{}`」的含义因此收窄**（这是读这个 API 时最容易误解的一处）：
+
+| 之前 | 现在 |
+|---|---|
+| 「这个服务器不再接受新工作」（代理仍活着，订阅也仍挂着） | 「这个服务器不再接受新工作，**且本层挂的订阅已全部摘掉、没有失败要上报**」 |
+
+⚠️ **仍然不表示「代理与宿主资源已回收」**——代理归 `AgentRegistry`、`llm` 归宿主装配，
+本层从来没拥有它们。按 §337 保留这段作为对前一次表述的更正。

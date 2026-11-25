@@ -51,7 +51,7 @@ public static class SdkSubagentStartedBridge
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(sink);
 
-        return ctx.On(SessionStore.CreatedEvent, args =>
+        return SdkDisposers.Attach(ctx).Track(ctx.On(SessionStore.CreatedEvent, args =>
         {
             // `session/created` 只带 { Session }；认不出的形状按上游「没有意见」静默跳过。
             if (args.Length < 1 || args[0] is not SessionEntity session)
@@ -71,6 +71,6 @@ public static class SdkSubagentStartedBridge
                 ["childSessionId"] = session.Id.ToString(),
             });
             return null;
-        });
+        }));
     }
 }

@@ -175,6 +175,36 @@ internal sealed class SdkSessionDirectoryStub(params string[] absentIds) : ISdkS
         //    记进来会把 §612 那几条逐位比对 `Calls` 的判据算成多查了一次。
         return Failure;
     }
+
+    /// <summary>
+    /// §639：上游 <c>this.disposers</c> 排空的替身格。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 缺省返回空列表，而不是"没实现"。</b> 绝大多数既有判据不关心拆卸，
+    /// 它们只需要 <c>shutdown</c> 照常返回 <c>{}</c>；给它们一个抛异常的缺省值
+    /// 会让 30 多条判据一起红，而那些红与本案无关。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 失败由判据显式装</b>（<see cref="ReleaseFailures"/>），因为要分辨
+    /// "一个失败原样抛"与"多个失败聚合"必须能控制条数。这里不自己造失败。
+    /// </para>
+    /// <para>
+    /// <b>⚠️ 它记 <see cref="ReleaseCalls"/></b>：`shutdown` 的 once 合并要求
+    /// "第二次不再排空"，而那件事只能靠调用次数观察。
+    /// </para>
+    /// </remarks>
+    public List<Exception> ReleaseFailures { get; } = [];
+
+    /// <summary>`ReleaseAsync` 被调用了几次（once 合并的观察面）。</summary>
+    public int ReleaseCalls { get; private set; }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<Exception>> ReleaseAsync()
+    {
+        ReleaseCalls++;
+        return Task.FromResult<IReadOnlyList<Exception>>([.. ReleaseFailures]);
+    }
 }
 
 /// <summary>
