@@ -55537,3 +55537,58 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
   从上游源码把正则与映射**抽出来重放**。**比「读一遍觉得一样」强**：把上游正则可执行化之后，
   连「0 与前导零不匹配」这种边界也是**跑出来的**。**如实记录：间接对拍，不是同一份可执行代码**
   （§625 那片连间接都做不到，只有文案级对照）。
+## §627 config dump 层收集（上游 `collectConfigDumpLayers` 的等价物）（2026-11-24）
+
+判据 9（`Dsh.Cli.Tests` 86 → 95）、变异 5 **全判别**、**对拍 8/8（直接）**。
+
+- **收掉 §618 记的那条缺口**：「`config-dump-*` 缺『profile 目录 → 层』的装配层」。
+  本片把 `ConfigDumpLayers.Collect` 落进 `Dsh.Cli`（`src/Dsh.Cli/ConfigDumpLayers.cs`）。
+- **零件全是现成的，缺的只是那 30 行**：`Profile.Layers`/`PatchPath`/`Patches`、
+  `PatchDocument.LoadOptional`/`LoadOverlay`、`ProfileBoot.HomePatchPath`、
+  `ConfigDump.Render`（后者**逐条对齐**上游 `renderConfigDump`，含快照拍平、
+  告警前缀、origin 位置式 diff、`# == 来源, patched by 层` 的分组渲染）**早已都在**。
+- **⚠️ 不能复用 `ComposeProfile`**：它把补丁**拍平**了（`ComposedProfile.Overlays`
+  是一列 `PatchOptions`，**不带 layer 结构、不带 label**），而 dump 要的恰恰是
+  「这一行来自哪一层」——**拍平会丢掉来源**。所以另起一个函数。
+- **三条最容易错的规则**：①**层的顺序是契约**（bundle → profile 用户层 → home 层 →
+  argv 覆盖层；渲染按「前 k 层拍平后一次应用」算快照，所以个数与顺序都改变来源注释）／
+  ②**home 层可选、argv 层必需**（两个不同的加载函数，差别只在「缺席算不算错」）／
+  ③**`defaultOnly` 的语义是「不读」不是「读了再丢」**（它是救坏掉的 `cordis.patch.yml`
+  的通道，读了就炸）。
+- **⚠️ 判据的观察面第一版太宽**：用「整份层列表相等」当断言 ⇒ M1 一次打中 5 条判据。
+  修法是**收窄观察面**（断言前两层／断言各自位置／路径精确匹配／去掉 `Assert.Single`／
+  取末尾两层的相对次序），**不是放宽预期表**。收窄后 extra 全清零。
+  **但 T259 的 `Assert.Single` 是它的语义本身**（「只有 bundle 层」），不是过宽——
+  **收窄要看它声称守的是什么**，不是一刀切拆断言。
+- **⚠️ M1 的预期表也写错过一次**：影响面由**场景**决定，而场景是判据的夹具。
+  T253 的场景里 home 那份文件**存在**，所以那个变异在它身上**不改变任何东西**——
+  本就不该红。**写预期表时要把场景想一遍**。
+- **对拍是直接的**（上游 `collectConfigDumpLayers` **是导出的**；§626 那片的
+  `materializeSessionTokens` 私有、只能间接对拍）。**两个坑**：
+  ①**不能 import `.ts` 源**——`node --experimental-strip-types` 不支持 TypeScript 的
+  参数属性，而上游 `packages/boot/app-boot/src/index.ts` 里就有 ⇒ 直接 SyntaxError；
+  **解法是 import 构建产物**（导出名被 minify 过，`collectConfigDumpLayers` 是 `t`）。
+  ②**runner 必须放在 `apps/cli/` 下**——产物的 import 走**包名**
+  （`@deepseek-ai/dsh-app-boot`），Node 靠「从文件所在目录往上找 node_modules」解析它，
+  而那个位置是指向 workspace 包的符号链接（§618 记过同一个坑）。
+- **⚠️ 中途被强杀一次，变异**残留在了生产文件里**：系统资源耗尽（`0xC0000142`）把脚本掐掉，
+  `finally` 没执行。**这类文件还没提交，`git diff` 看不出来**（`git status` 只显示 `??`），
+  所以靠「工作树干净」判断残留是**不够的**，必须**逐文件核对内容**。
+  另在脚本里加了**残留自检**：查**锚点还在不在**（正确代码命中 1 次，残留时变 0 次），
+  **不是**查 replacement 的子串（有的变异只是「删掉一层 `if` 包裹」，
+  它的正文本来就存在于正确代码里，查子串会永远误报）。
+
+- **⚠️ 收尾时发现账本被写坏了，本片补记两条纪律**（详见 `03-acceptance.md` §627）：
+  ①**本仓四个账本的 HEAD 行尾本来就不一致**（`03-acceptance` 是 CRLF，其余三个是 LF）⇒
+  临时追加脚本里那句「账本必须保持 CRLF」的注释**是错的**。
+  **修法是照 HEAD 的行尾来**（读 blob 看是什么就写回什么），
+  **不是给所有账本统一行尾**——那会让 diff 变成全文件重写。
+  同一个脚本还让 `11-test-baseline.md` 的内容**被复制了 4 遍**（1171 → 4690 行）⇒
+  **追加类脚本必须幂等**，或者像本仓其它脚本那样**只做字节替换**而不是整块追加。
+  ②**变异脚本的锚点行尾不匹配，让「5 条全判别」变成「一次都没跑」**：
+  锚点里写的是 `\n`，而工作树的 `.cs` 是 CRLF（`core.autocrlf=true`）⇒
+  锚点永远命中 0 次，`--check` 报的是 `RESIDUE`（我先读成「残留」，其实是**锚点写错**）。
+  **判据：锚点检查报「命中 0 次」时，先确认「正确代码里这个锚点本来该命中几次」**——
+  本该命中 1 次而得 0，是锚点写错（或残留），不是两者之一。
+  修法照本仓范式：**读时归一化成 `\n`、写回时按原始行尾还原**。
+  修好后重跑：5 条全判别、`problems=0`、`missed=[] extra=[]`。

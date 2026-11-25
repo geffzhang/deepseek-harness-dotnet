@@ -119,3 +119,32 @@ BOM 那两条最接近可做：入口在、`ConsoleEncoding` 已被 `Dsh.Corpus`
 
 于是本片的实际做法是：**先建被测方、再录语料**，顺序没有反。
 `verify` 对本片两条是 OK 的，这才是"有校验对象"的证据。
+## §627 解锁了什么（2026-11-24）
+
+**`config-dump-*` 的装配层缺口收掉了一半。**
+
+| 语料 | 状态 |
+|---|---|
+| `config-dump-insert-absolute` | 已录（§541） |
+| `config-patch-precedence` | 已录（§541） |
+| `config-dump-headless`（**新**） | **待录** —— §627 把「profile 目录 → 层」这层做掉了，剩下的只是「把层喂给 `ConfigDump.Render` 并打印」的 CLI 入口 |
+| `config-dump-web` | **待定** —— ⚠️ **上游没有 `web` profile**（只有 `acp` 与 `headless`），不是"本仓没做" |
+
+**§627 为什么不直接录 `config-dump-headless`**：上游参照实现**已经能跑**
+（`node apps/cli/lib/bin.js --profile headless --dump-config` 稳定 382 行），
+而层收集也已就位——但**上游那个 382 行是整个 profile 的真实产物**，
+它依赖上游 `prepareProfile` 造出的真实 profile 目录与真实 bundle 补丁文件。
+本仓的 `ProfileLoader` 要在**本仓**的目录布局下造出等价的一棵树（bundle 解析、
+包表、锚点），那属于 `Dsh.Cli` 的 `ProfileBoot` 领域，**不是本片的一层**。
+
+⇒ **如实记录**：§627 收掉的是「层收集」这个纯函数缺口，
+「CLI 入口 + 真实 profile 目录」那一层还没做，**语料因此仍未录**。
+**语料纪律第 1 条禁止手写 `.expected.json`**，所以宁可不录，也不造一条假的。
+
+**⚠️ §627 顺带加了一个 `Dsh.Corpus` 模式，但它不是语料**：
+`Dsh.Corpus config-dump-layers` 输出的是**结构化的层列表**（每层一个 `label` ＋ `ids`），
+用途是**对拍**（上游 `collectConfigDumpLayers` 是导出的 ⇒ 直接对拍，8/8）。
+它**不产出 `.expected.json`**、也不参与 `diff_corpus.py` 的语料流程——
+因为语料要的是"逐字节的输出"，而这里要守的是"层的顺序、label 的形状、
+『缺席』与『空』的区别"，这三样**结构化之后才看得见**。
+⇒ **输入的形状是脚本约定，不是语料约定**。

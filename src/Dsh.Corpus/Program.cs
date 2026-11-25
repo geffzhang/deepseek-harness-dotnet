@@ -1,7 +1,11 @@
 namespace Dsh.Corpus;
 
 using System.Text;
+using System.Text.Json;
 
+using Dsh.Boot.AppBoot;
+using Dsh.Config;
+using Dsh.Cosmokit;
 using Dsh.Session;
 using Dsh.Session.Format;
 using Dsh.Session.Json;
@@ -63,6 +67,9 @@ public static class Program
     /// <summary>已知模式：替换 <c>{{session:N}}</c> 令牌。</summary>
     public const string TokenMode = "token";
 
+    /// <summary>已知模式：收集 <c>--dump-config</c> 的补丁层。</summary>
+    public const string ConfigDumpLayersMode = "config-dump-layers";
+
     /// <summary>进程入口。</summary>
     /// <param name="args">第一个参数是模式名。</param>
     /// <returns>0 表示程序跑完了（判定看 stdout）；2 表示用法错。</returns>
@@ -71,13 +78,14 @@ public static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine(
-                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}, {DeriveMode}, {PlaceholderMode}, {OverrideMode}, {TokenMode}");
+                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}, {DeriveMode}, {PlaceholderMode}, {OverrideMode}, {TokenMode}, {ConfigDumpLayersMode}");
             return 2;
         }
 
         var mode = args[0];
         if (mode is not (SessionEventMode or BomMode or TailMode or RoundTripMode or ForkMode
-            or StreamExpandMode or DeriveMode or PlaceholderMode or OverrideMode or TokenMode))
+            or StreamExpandMode or DeriveMode or PlaceholderMode or OverrideMode or TokenMode
+            or ConfigDumpLayersMode))
         {
             Console.Error.WriteLine($"unknown mode: {mode}");
             return 2;
@@ -99,6 +107,7 @@ public static class Program
             PlaceholderMode => ResolvePlaceholders(),
             OverrideMode => ParseOverride(),
             TokenMode => ReplaceTokens(),
+            ConfigDumpLayersMode => CollectConfigDumpLayers(),
             _ => RunSessionEvents(),
         };
 
@@ -1122,6 +1131,185 @@ public static class Program
             // 让对拍能比"两边都失败了"这件事。
             return "{\"error\":\"unbound\"}";
         }
+    }
+
+    /// <summary>
+    /// 收集 <c>--dump-config</c> 的补丁层（上游 <c>collectConfigDumpLayers</c>），输出层列表。
+    /// </summary>
+    /// <returns>层列表的 JSON（每层一个 <c>label</c> ＋ <c>ids</c>）。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>这个模式只服务于对拍，不是语料被测方。</b>
+    /// 语料要的是"逐字节的输出"，而这里输出的是结构化的层列表——
+    /// 因为要守的是"层的顺序、label 的形状、缺席与空的区别"，这三样都**结构化之后才看得见**。
+    /// </para>
+    /// <para>
+    /// <b>输入的形状是脚本约定，不是语料约定。</b> 所以这里用
+    /// <see cref="System.Text.Json"/> 而不是会话那套 <c>SessionJsonText</c>——
+    /// 后者是给 JSONL 事件流准备的，那套的 <c>UnwrapBytes</c> 解包规则不适用在这里
+    /// （本模式的输入本来就是对象，不是被引号包住的字符串）。
+    /// </para>
+    /// </remarks>
+    private static string CollectConfigDumpLayers()
+    {
+        var input = Console.In.ReadToEnd();
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(input);
+        }
+        catch (JsonException error)
+        {
+            return "{\"error\":" + JsonText(OneLine(error.Message)) + "}";
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            var dir = Path.Combine(Path.GetTempPath(), "dsh-corpus-layers-" + Guid.NewGuid().ToString("n"));
+            var home = Path.Combine(dir, "home");
+            var profileDir = Path.Combine(dir, "profile");
+            Directory.CreateDirectory(home);
+            Directory.CreateDirectory(profileDir);
+            var patchPath = Path.Combine(profileDir, "cordis.patch.yml");
+
+            // profile 用户层：present ⇒ 写文件；absent ⇒ 不写。
+            var profilePatches = new List<PatchOptions>();
+            if (root.GetProperty("profilePatch").ValueKind != JsonValueKind.Null)
+            {
+                profilePatches = ReadPatches(root.GetProperty("profilePatch"));
+                File.WriteAllText(patchPath, PatchBody(profilePatches));
+            }
+
+            // home 用户层：present ⇒ 写文件；absent ⇒ 不写。
+            var homePatchFile = Path.Combine(home, "cordis.patch.yml");
+            if (root.GetProperty("homePatch").ValueKind != JsonValueKind.Null)
+            {
+                File.WriteAllText(homePatchFile, PatchBody(ReadPatches(root.GetProperty("homePatch"))));
+            }
+
+            // argv 覆盖层：按 argv 顺序写文件。
+            var argv = new List<string>();
+            foreach (var overlay in root.GetProperty("argv").EnumerateArray())
+            {
+                var file = Path.Combine(dir, overlay.GetProperty("file").GetString()!);
+                File.WriteAllText(file, PatchBody(ReadPatches(overlay.GetProperty("patches"))));
+                argv.Add(file);
+            }
+
+            var bundles = new List<ProfileLayer>();
+            foreach (var bundle in root.GetProperty("bundles").EnumerateArray())
+            {
+                bundles.Add(new ProfileLayer(
+                    bundle.GetProperty("packageName").GetString()!,
+                    Path.Combine(dir, "pkg"),
+                    [],
+                    ReadPatches(bundle.GetProperty("patches"))));
+            }
+
+            var loaded = new Profile("custom", profileDir, bundles, patchPath, profilePatches, []);
+            var layers = ConfigDumpLayers.Collect(
+                loaded, root.GetProperty("defaultOnly").GetBoolean(), argv, home: home);
+
+            var projected = layers.Select(layer => new
+            {
+                // ⚠️ **label 原样输出**，归一化在 Python 侧做。
+                //    两边的临时目录前缀不同（上游 `dsh-cc-`、本仓 `dsh-corpus-layers-`），
+                //    若在各自进程里替换成同一个占位符，两边的规则就得写成"认自己的前缀"
+                //    ——规则不同，归一化结果就可能不同形。
+                //    统一在 Python 侧按同一条正则剥前缀：输入同形 ⇒ 输出必然同形。
+                label = layer.Label,
+                ids = layer.Patches.Select(patch => patch.Id).ToArray(),
+            }).ToArray();
+
+            // ⚠️ **手写 JSON，不用 `JsonSerializer.Serialize<T>`。**
+            //    AOT 分析器会报 IL2026/IL3050（泛型序列化需要反射），
+            //    而本工程是 `IsAotCompatible` 的 exe——报错即失败。
+            //    这里的形状是固定的（label 字符串 + id 数组），手写反而更省。
+            var builder = new StringBuilder("[");
+            for (var index = 0; index < projected.Length; index++)
+            {
+                if (index > 0) builder.Append(',');
+                builder.Append("{\"label\":").Append(JsonText(projected[index].label)).Append(",\"ids\":[");
+                for (var idIndex = 0; idIndex < projected[index].ids.Length; idIndex++)
+                {
+                    if (idIndex > 0) builder.Append(',');
+                    var id = projected[index].ids[idIndex];
+                    builder.Append(id is null ? "null" : JsonText(id));
+                }
+
+                builder.Append("]}");
+            }
+
+            builder.Append(']');
+            return builder.ToString();
+        }
+    }
+
+    /// <summary>把一段文本转成 JSON 字符串字面量（含引号）。</summary>
+    /// <remarks>
+    /// AOT 下不能反射序列化，所以这里手写转义。控制字符用 <c>\uXXXX</c>，
+    /// 其余按 JSON 的短形式转义（与 <c>System.Text.Json</c> 的默认行为一致）。
+    /// </remarks>
+    private static string JsonText(string value)
+    {
+        var builder = new StringBuilder(value.Length + 2);
+        builder.Append('"');
+        foreach (var character in value)
+        {
+            switch (character)
+            {
+                case '"': builder.Append("\\\""); break;
+                case '\\': builder.Append("\\\\"); break;
+                case '\n': builder.Append("\\n"); break;
+                case '\r': builder.Append("\\r"); break;
+                case '\t': builder.Append("\\t"); break;
+                case '\b': builder.Append("\\b"); break;
+                case '\f': builder.Append("\\f"); break;
+                default:
+                    if (character < ' ')
+                    {
+                        builder.Append("\\u").Append(((int)character).ToString("x4", System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                    else
+                    {
+                        builder.Append(character);
+                    }
+
+                    break;
+            }
+        }
+
+        builder.Append('"');
+        return builder.ToString();
+    }
+
+    /// <summary>从输入的一段 JSON 数组读出补丁列表。</summary>
+    private static List<PatchOptions> ReadPatches(JsonElement array)
+    {
+        var patches = new List<PatchOptions>();
+        foreach (var patch in array.EnumerateArray())
+        {
+            patches.Add(new PatchOptions
+            {
+                Id = patch.GetProperty("id").GetString(),
+                Overrides = new Dsh.Loader.EntryOptionsPatch { Disabled = Optional<bool?>.Of(true) },
+            });
+        }
+
+        return patches;
+    }
+
+    /// <summary>把补丁列表写回"禁用某行"的 YAML 形态。</summary>
+    private static string PatchBody(List<PatchOptions> patches)
+    {
+        var builder = new StringBuilder();
+        foreach (var patch in patches)
+        {
+            builder.Append("- id: ").Append(patch.Id).Append("\n  disabled: true\n");
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>读 stdin 并跑会话事件校验。</summary>

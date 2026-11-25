@@ -7345,3 +7345,194 @@ Assert.Same(run, winner);
 
 `Dsh.Llm.Replay.Tests` 25 → **42**（+17）；变异 3 条全判别（79s）且源码无残留；
 对拍 **8/8**；护栏 34/0/0。
+
+## §627 config dump 层收集（上游 `collectConfigDumpLayers` 的等价物）（2026-11-24）
+
+判据 9（`Dsh.Cli.Tests` 86 → 95）、变异 5 条**全判别**（约 6 分钟）且源码无残留；
+**对拍 8/8**。
+
+### 落点：这是 §618 记的那个缺口的收口
+
+§618 记过一条缺口——「`config-dump-*` 缺『profile 目录 → 层』的装配层」。
+本片把它做掉了，而且**零件全是现成的**：
+
+| 上游 | 本仓 | 状态 |
+|---|---|---|
+| `collectConfigDumpLayers` | `ConfigDumpLayers.Collect` | **本片新增** |
+| `Profile.layers` / `patchPath` / `patches` | `Profile.Layers`/`PatchPath`/`Patches` | 早已有 |
+| `loadOptionalPatches` / `loadOverlayPatches` | `PatchDocument.LoadOptional`/`LoadOverlay` | 早已有 |
+| `homePatchPath` | `ProfileBoot.HomePatchPath` | 早已有 |
+| `renderConfigDump` | `ConfigDump.Render` | 早已有，且**逐条对齐** |
+
+`ConfigDump.Render` 的快照算法（**前 k 层拍平后一次应用**，不是逐层叠上去）
+早已照抄上游 `renderConfigDump`，包括告警前缀 `dsh: [label] …`、
+origin 的位置式 diff、以及 `# == 来源, patched by 层` 的分组渲染。
+**缺的只是"把层收集出来"那 30 行。**
+
+### ⚠️ 它与 `ComposeProfile` 不是同一件事，不能互相替代
+
+`ComposeProfile`（§148 那片）也走补丁层，但它把补丁**拍平**了——
+`ComposedProfile.Overlays` 是一列 `PatchOptions`，**不带 layer 结构、不带 label**。
+而 dump 要的恰恰是"这一行来自哪一层"（那是 `# == …` 注释的全部意义）。
+
+**拍平会丢掉来源。** 所以本片另起一个函数，不复用 `ComposeProfile` 的产物。
+
+### 三条最容易错的规则
+
+1. **层的顺序是契约**：bundle → profile 用户层 → home 层 → argv 覆盖层。
+   `ConfigDump.Render` 按"前 k 层拍平后一次应用"算快照，所以**层的个数与顺序都会改变
+   每一行的来源注释**——把 home 层挪到 argv 层之后，输出里 `patched by` 那几行就指向不同的层。
+2. **home 层是可选的，argv 层是必需的**：上游对这两者用两个不同的加载函数，
+   差别只在"缺席算不算错"。合成一个会丢掉这个区别——要么 argv 层缺席被静默跳过，
+   要么 home 层缺席变成报错。判据里这两条是**成对**的。
+3. **`defaultOnly` 的语义是"不读"，不是"读了再丢"**：上游用它救一个坏掉的
+   `cordis.patch.yml`——那份文件解析不了时，带用户层去 dump 会在**读它的时候就炸**。
+   所以这条通道必须能在**完全不碰那几个文件**的情况下把 bundle 层打出来。
+   **「不读」与「读了再丢弃」的区别只有一种判据能分辨**：拿一个**语法坏掉**的文件
+   （而不是不存在的文件）——读了会抛 `FormatException`，没读则安静返回。
+
+### ⚠️ 判据的观察面：第一次跑变异时暴露出来的
+
+第一版判据用「整份层列表相等」当断言。跑变异时 M1（home 层缺席时也加一层）
+打中了 **5 条**判据——但那 5 条各有各的语义，**extra 全是「整份列表」这个宽观察面造成的**。
+
+按 §585 的口径，这属于**判据的表达方式与它想防的错误之间隔了一层**：
+「这一条守的是 home 层在不在」却写成了「整份列表长这样」。
+
+修法是**收窄观察面**，不是放宽预期表：
+
+- T252 改成「断言前两层」；
+- T253 改成「断言三个层各自的**位置**」；
+- T254 的谓词从 `Contains("cordis.patch.yml")` 改成**路径精确匹配**
+  （那个谓词同时匹配 home 层——home 下那份也叫 `cordis.patch.yml`）；
+- T255 去掉 `Assert.Single`（那是"一共几层"，是别的判据的事）；
+- T256 改成「取末尾两层的相对次序」。
+
+收窄后 extra 全清零，**每条变异精确打中它该打的那一条**。
+
+⚠️ **T259（恢复通道）的 `Assert.Single` 是它的语义本身**——"只有 bundle 层"
+就是那条判据要守的东西，不是观察面过宽。**判据收窄要看它声称守的是什么**，
+不是一刀切地拆断言。
+
+### ⚠️ M1 的预期表也写错过一次
+
+第一版把 M1 的影响面写成 `{T253, T255}`，实际只打中 T255。
+**原因**：T253 的场景里 home 那份文件**是存在的**，所以"文件不在时也加层"
+这个变异在 T253 上**不改变任何东西**——它本就不该红。
+
+**这是预期表写宽了，不是判据的问题**：变异的影响面由**场景**决定，
+而场景是判据的夹具。**写预期表时要把场景想一遍**，不能凭"它大概会影响到哪里"。
+
+### 对拍：8/8，且是**直接**对拍（不是间接）
+
+上游的 `collectConfigDumpLayers` **是导出的**（§626 那片的 `materializeSessionTokens`
+是私有的、只能间接对拍），所以本片能**直接调它的导出**。
+
+**但踩了两个坑**：
+
+1. **不能 import `.ts` 源**：`node --experimental-strip-types` 不支持 TypeScript 的
+   参数属性（`constructor(message, readonly entries)`），而上游
+   `packages/boot/app-boot/src/index.ts` 里就有 ⇒ strip 模式直接 `SyntaxError`。
+   **解法：import 构建产物**（`apps/cli/lib/dump-config-*.js`），产物里导出名被 minify 过
+   （`collectConfigDumpLayers` 是 `t`）。
+2. **runner 必须放在 `apps/cli/` 下**：产物的 import 走的是**包名**
+   （`@deepseek-ai/dsh-app-boot`），Node 靠"从文件所在目录往上找 node_modules"解析它。
+   `apps/cli/node_modules/@deepseek-ai/dsh-app-boot` 是指向 workspace 包的符号链接，
+   所以只有从 `apps/cli/` 里 import 才解析得到（§618 记过同一个坑）。
+
+**归一化放在 Python 侧，不在各自进程里**：两边的临时目录**前缀不同**
+（上游 `dsh-cc-`、本仓 `dsh-corpus-layers-`）。若在各自进程里替换成同一个占位符，
+两边的规则就得写成"认自己的前缀"——规则不同，归一化结果可能不同形。
+统一在 Python 侧按**同一条正则**剥前缀：输入同形 ⇒ 输出必然同形。
+
+### ⚠️ 中途被强杀一次，变异**残留在了生产文件里**
+
+系统资源耗尽（`0xC0000142`）把 shell 与脚本一起掐掉，
+`finally` 没执行 ⇒ **M1 的变异文本留在了 `src/Dsh.Cli/ConfigDumpLayers.cs` 里**。
+
+**这类文件还没提交，`git diff` 看不出来**（`git status` 只显示 `??`）——
+所以靠"工作树干净"判断残留是**不够的**。必须**逐文件核对内容**。
+
+还原后**必须验能编译**（"空 diff"只证明与 git 一致，而这里没有 git 基线可比）。
+另在脚本里加了一道**残留自检**：查的是**锚点还在不在**（正确代码里命中 1 次，
+变异残留时变成 0 次），**不是**查 replacement 的子串——
+有的变异只是"删掉一层 `if` 包裹"，它的正文本来就存在于正确代码里，查子串会永远误报。
+
+
+### ⚠️ 收尾时踩的坑：临时追加脚本把账本**写坏了**
+
+本片用三个一次性 Python 脚本追加账本（`_append_627.py` 等），理由是账本行尾不能被
+`Edit` 工具重写。**结果它们把三个账本文件弄脏了**，而且是三种不同的脏法：
+
+| 文件 | HEAD 行尾 | 出了什么事 |
+|---|---|---|
+| `03-acceptance.md` | CRLF | 正常（追加也是 CRLF） |
+| `05-roadmap.md` | **LF** | 整份被改写成 CRLF（55539 行全变） |
+| `15-corpus-status.md` | **LF** | 同上 |
+| `11-test-baseline.md` | **LF** | 同上 ＋ **内容被复制了 4 遍**（1171 → 4690 行） |
+
+**三个教训**：
+
+1. **「账本必须 CRLF」这个前提只对一半账本成立。** 本仓四个账本的 HEAD 行尾
+   **本来就不一致**（`03-acceptance` 是 CRLF，其余三个是 LF）——
+   脚本里那句「必须保持 CRLF」的注释是**错的**。
+   **修法不是给所有账本统一行尾**（那会让 diff 变成全文件重写），
+   而是**照 HEAD 的行尾来**：读 blob 看它是什么，写回就用什么。
+2. **追加脚本被执行了不止一次。** `11-test-baseline.md` 里「表头 + 新行 + 全部数据行」
+   这一整块出现了 **4 次**（三段长度完全相等：1164884 字节）。
+   判据：**追加类脚本必须幂等**——要么先查「这段是不是已经在里面了」，
+   要么像本仓其它脚本那样**只做字节替换**（`replace(anchor, replacement, 1)`）而不是整块追加。
+3. **行尾不一致会让 diff 骗人。** `git diff --stat` 显示
+   `5859 +++++++----`（4689 增 / 1170 删）——**看起来像"我改了很多"**，
+   实际上其中 4689 行只是行尾变了。**判据：diff 里出现「删」的行数远多于你打算删的行数
+   ⇒ 先查行尾，别急着读内容。**
+
+**修法**（本片最终用的）：从 `git cat-file -p HEAD:<path>` 取回 blob，
+**按字节**在它上面做两处替换（插表行、追加记录），再整份写回。
+这样行尾天然与 HEAD 一致，且不可能出现重复块。
+
+### ⚠️ 变异脚本的锚点：行尾不匹配会让「全判别」变成**根本没跑**
+
+第一次收尾跑 `mut_config_dump_layers.py --check`，报的是
+`ANCHOR M1: expected 1 hit, got 0` ＋ 5 条 `RESIDUE`。
+
+**那不是残留**——是**行尾不匹配**：锚点字符串里写的是 `\n`，
+而工作树里的 `.cs` 是 **CRLF**（`core.autocrlf=true` 检出时转的）⇒ 锚点**永远命中 0 次**。
+也就是说**这个脚本一次变异都没跑过**，而账本上却记着「5 条全判别」。
+
+**这比"变异无效"更坏**：它让一个**从未执行**的检查看起来像通过了。
+判据本身没问题（`TAGS` 那一项是对的），是**脚本的前置检查自己坏了**，
+而前置检查坏掉时脚本**应当中止**——它确实中止了（`problems=10` ⇒ 退出），
+只是我当时读成了「残留」。
+
+**修法**照本仓其它变异脚本的范式（`mut_acp_codec.py` 等）：
+
+```python
+def read(path):                       # 读时归一化成 \n
+    with path.open("r", encoding="utf-8", newline="") as h:
+        return h.read().replace("\r\n", "\n")
+
+def write(path, text):               # 写回时按**原始行尾**还原
+    raw = text.replace("\n", "\r\n") if ORIGINAL_CRLF[path] else text
+    path.write_bytes(raw.encode("utf-8"))
+```
+
+**判据：锚点检查必须在跑变异之前跑，且它报"命中 0 次"时，
+先确认「正确代码里这个锚点本来该命中几次」——本该命中 1 次而得 0，
+是锚点写错（或残留），不是两者之一。**
+这次是锚点写错：**把「锚点缺失」直接读成「残留」，是一个不该跳过的推断。**
+
+修好后重跑：**5 条全判别，`problems=0`**，预期表与实际**精确吻合**
+（每条 `missed=[] extra=[]`），源码无残留，行尾仍为 CRLF。
+
+### ⚠️ 变异脚本的 TAGS 检查也漏过 `Dispose`
+
+`public void ([A-Za-z0-9_]+)\(\)` 会把夹具的 `Dispose()` 也算成判据 ⇒ 报
+`TAGS missing: Dispose`。修法：正则加**否定先行** `(?!\s*=>)` 排除表达式体，
+再显式 `declared -= {"Dispose"}`。
+
+### 验收读数
+
+`Dsh.Cli.Tests` 86 → **95**（+9）；变异 5 条全判别（**重跑后**，`problems=0`，`missed=[] extra=[]`）且源码无残留；对拍 **8/8**；护栏 34/0/0。
+
+第 470 次整份重跑：**61 个测试工程 8247 通过 / 13 跳过 / 0 失败（总计 8260）**，与第 469 次（§626 的 8238／13／0）**逐格对撞只有一格变化**——`Dsh.Cli.Tests` 86 → **95**（本片新增 9 条），其余 60 格逐位一致。全量 `dotnet build Dsh.slnx -c Debug --nologo` **0 警告 0 错误**。
