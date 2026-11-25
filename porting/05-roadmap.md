@@ -56031,3 +56031,47 @@ M2／M4／M5／M6 各只动一处独立判定，影响面就窄（1／3／3／3 
 
 **读数**：`Dsh.Cli.Tests` 102 → **169**（+67：16 个方法 = 7 `[Fact]` ＋ 60 `[InlineData]`）。
 差异账 432 条（`N032` 新增）、硬错误 0。
+## §641 宿主入口：本仓第一个可执行的 `dsh`（`apps/cli/src/bin.ts`）（2026-11-25）
+
+**上一片的自然衔接**：§640 有了 argv 解析器，零件（ProfileBoot／RunProfile／RunDumpConfig／
+InstallAnchorSource／ProcessShutdown）也早就在，但 `src` 全仓只有 `Dsh.Corpus` 一个 `Main`
+——那是语料工具，不是产品入口。这一片补上 `Program.Main` ＋ `DshCli.RunAsync` ＋ `OutputType=Exe`。
+
+**为什么可以先落**：三档下游里只有 `dump-config` 是无依赖的（`RunDumpConfig.Run` 收齐参数就能跑）；
+另两档都有各自的前置缺口，所以**只真接一档、另两档 fail-loud**，分档记账（`N033`／`N034`）。
+
+**⚠️ 本仓特有的那一刀：`--install-anchor` 必须在解析之前摘掉。**
+上游从模块级 `INSTALL_ANCHOR` 常量取，本仓按 `C193` 选②改成宿主传入 ⇒ 命令行多了一个
+`DshArgs` 不认识的旗标。留着它会成为「第一个不认识的 token」，把后面的所有 launcher
+旗标推给应用。摘掉之后还要保持其余 token 的原序——判据专门把「摘」和「解析」绑在一起验。
+`InstallAnchorSource.Resolve` 的优先级不变：旗标 > 进程环境 > fail-loud，**不推断目录**。
+
+**两档 fail-loud 的理由，不是"漏写一行"**：
+- `profile`（`N033`）：下游 `RunProfileAsync` 齐备且有判据，但要从 argv 组装
+  `RunProfileSeams` 那一整套进程面（信号／fail-loud／强退／boot／插件表 …）。
+  那是真启动那一片的边界，本刀不把两条链混在一起。
+- `dump-config-schema`（`N034`）：`OpenPlugins` 没有实现（`C229`）。按 §356 不造恒空源
+  ——schema 少掉所有插件声明却看起来完全合法，是最危险的假绿。
+
+**静默返回 0 比报错糟**：`dsh --profile web` 什么都没启动却报告成功、
+`dsh --dump-config-schema` 跑去启动 profile，都比 fail-loud 难查。判据正面钉住这一点。
+
+**两个真缺陷是判据抓出来的**：
+① `--install-anchor` 的缺值／重复在 `try` 外抛，没变成退出码（用户看到栈而不是提示）；
+② 一条判据只断言退出码，于是「重复锚点」与「缺 profile」都返回 1，变异 M2 全绿。
+加强成「stderr 含 `may be given only once`」后才分辨。
+**这属 §585 那族：判据的表达方式与它想防的错误之间隔了一层。**
+
+**一条操作性教训**：加强判据后变异仍显示未判别，是因为**改了测试文件却没重编测试工程**
+——变异脚本只编 `src`（§565 提速的前提是测试接口不变），而这里判据内容变了。
+重编测试工程后 6/6 全判别。以后"改了判据"与"改了接口"一样，都要显式重编测试工程。
+
+**实测**：`Dsh.Cli.exe --help` 退出码 0，本仓第一次有真正可跑的产品 `Main`。
+`Dsh.Cli.Tests` 169 → **188**（13 方法、19 条实跑）。
+变异 `mut_dsh_cli.py` 6 条 **ALL DISCRIMINATING**（red=6 / green=0 / other=0，还原后基线 19/19 绿）。
+
+**全仓**：**8380 通过 / 13 跳过 / 0 失败（8393）**，较 §640 的 8361 **恰好 +19**。
+第一次跑批 `Dsh.Tools.Tests` 有 1 条已知时序偶发（§614/§617），单跑 1316/7/0 全绿、
+重跑 0 失败；全量 build 曾偶发一次 `MSB4018 CreateAppHost`，两次重建均 0 警告 0 错误。
+
+**账本**：新增 `N033`／`N034`，`C193` 追加复核（argv 解析已落、形状差仍在）；差异账 434 条、硬错误 0。

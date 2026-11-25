@@ -40,6 +40,8 @@
   </ItemGroup>
   <PropertyGroup>
     <RootNamespace>Dsh.Cli</RootNamespace>
+    <!-- §641：本仓第一个产品级可执行入口。此前只有 Dsh.Corpus 一个 Exe（那是语料工具）。 -->
+    <OutputType>Exe</OutputType>
     <IsAotCompatible>true</IsAotCompatible>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
     <EnableAotAnalyzer>true</EnableAotAnalyzer>

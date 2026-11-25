@@ -8435,3 +8435,50 @@ commander `helpOption` 与 `passThroughOptions` 的精确交互
 所以把它改成"当普通 token"或"包含自己"都不会让任何判据变红。
 那不是判据弱，是这一格在上游**同样没有被单侧钉住**——按 §356 不假装能变异它，
 也不为此新增一条「本仓自创、上游没有」的断言。
+## §641 宿主入口：本仓第一个可执行的 `dsh`（`apps/cli/src/bin.ts`）
+
+**起因**：§640 落下 argv 解析器之后，零件与解析都齐了，但 `src` 全仓仍只有
+`Dsh.Corpus` 一个 `Main`——那是语料工具，不是产品入口。`Dsh.Cli` 的
+`ProfileBoot`／`RunProfile`／`RunDumpConfig`／`InstallAnchorSource`／`ProcessShutdown`
+从 §137 起就在长，却没有任何一条路径从命令行把它们接进来。
+
+**落了什么**：`src/Dsh.Cli/Program.cs`（`Main`）、`DshCli.RunAsync`（三档分发）、
+`Dsh.Cli.csproj` 加 `OutputType=Exe`。实测 `Dsh.Cli.exe --help` 退出码 0。
+
+**⚠️ `--install-anchor` 必须在 `DshArgs.Parse` 之前摘掉。** 上游没有这个旗标
+（从模块级 `INSTALL_ANCHOR` 常量取），本仓按 `C193` 选②把它变成宿主传入的配置，
+于是多了一个 `DshArgs` **不认识**的旗标。若把整条 argv 交给解析器，
+它会成为「第一个不认识的 token」⇒ 后面的 `--profile`／`--dump-config` 全被推给应用。
+摘掉之后还必须保持其余 token 的原序（判据 `ExtractsInstallAnchorWithEqualsAndKeepsTheRestInOrder` 专钉）。
+
+**三档分发的现状**：只有 `dump-config` 真接 `RunDumpConfig.Run`。
+- `profile` 显式 fail-loud（`N033`）：`RunProfileSeams` 要一整套进程面接缝
+  （信号源／fail-loud／强退／boot 委托／插件表 …），`Main` 目前只造进程层环境快照。
+  **从 argv 组装那一整套**属于真启动那一片，不把两条链混在本刀里。
+- `dump-config-schema` 显式 fail-loud（`N034`）：`OpenPlugins` 无默认实现（`C229`）。
+  按 §356 不造恒空插件源——那会让 schema 少掉所有插件声明而看起来完全合法。
+
+**两档都不是"漏写分发"，而是防止静默退化**：`dsh --profile web` 返回 0 却什么都没启动、
+`dsh --dump-config-schema` 跑去启动 profile，都比报错糟得多。
+
+**两个真缺陷是判据抓出来的**：
+① `--install-anchor` 的缺值／重复在 `try` 外抛，没变成退出码——用户会看到一段栈而不是一句提示；
+② 一条判据**只断言退出码**，于是「重复锚点」与「缺 profile」两条不同错误都返回 1，
+变异 M2 全绿。加强成「stderr 含 `may be given only once`」后才真正分辨。
+**这是 §585 那族判据失效的又一例：判据的表达方式（退出码）与它想防的错误（重复）之间隔了一层。**
+
+**一条操作教训**：加强判据后变异仍显示 M2 未判别，原因是**改了测试文件却没重编测试工程**
+——变异脚本只编 `src` 工程（§565 提速的前提是"测试接口没变"），而这里判据内容变了。
+重编测试工程后 6/6 全判别。
+
+**读数**：新判据 13 个方法、**19 条实跑**，`Dsh.Cli.Tests` 169 → **188**。
+`porting/scripts/mut_dsh_cli.py` 6 条变异 **ALL DISCRIMINATING**
+（red=6 / green=0 / other=0，还原后基线 19/19 绿）。
+
+**全仓读数**：**8380 通过 / 13 跳过 / 0 失败（8393）**，较 §640 的 8361 **恰好 +19**。
+第一次跑批 `Dsh.Tools.Tests` 出现 1 条时序偶发（已知族 §614/§617），单跑 1316/7/0 全绿、
+重跑全仓 0 失败。全量 build 时 `Dsh.SystemPrompt.Tests` 偶发一次 `MSB4018 CreateAppHost`，
+连续两次重建均 0 警告 0 错误。
+
+**账本**：新增 `N033`／`N034`（差异账 434 条、硬错误 0），
+`C193` 追加复核：「argv 解析不在宿主层」这句已过期，但形状差（常量 → 配置）仍在。

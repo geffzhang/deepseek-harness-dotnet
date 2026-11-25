@@ -1,0 +1,219 @@
+namespace Dsh.Cli;
+
+using Dsh.Boot.Cmdline;
+using Dsh.LaunchEnvironment;
+
+/// <summary>进程入口解析出来、供 <see cref="DshCli.RunAsync"/> 用的那几样事实。</summary>
+/// <param name="Version">正在跑的 DSH 版本（上游 <c>getDshRuntimeVersion()</c>）。</param>
+/// <param name="Environment">
+/// 这次启动冻结的环境快照；<see cref="InstallAnchorSource.Resolve"/> 只从它的 **Process** 层取值。
+/// </param>
+/// <param name="Home">harness home；为空时由下游现取。</param>
+/// <param name="BinName">诊断前缀；为空时由下游用 <see cref="RunDumpConfig.BinName"/>。</param>
+public sealed record DshCliOptions(
+    string Version,
+    LaunchEnvironmentSnapshot Environment,
+    string? Home = null,
+    string? BinName = null);
+
+/// <summary><c>dump-config</c> 一档转发出去的**全部**内容（判据逐字段钉）。</summary>
+/// <remarks>
+/// <b>⚠️ 它是"转发的请求"，不是"执行的结果"。</b> 让判据注射一个接收者、
+/// 逐字段检查这个对象，就能证明 argv 的每一段都到了该去的地方，
+/// 而不必真的把一棵 profile 树渲染出来（那是 <c>RunDumpConfigTests</c> 的事）。
+/// </remarks>
+public sealed record DumpConfigCall(
+    string Profile,
+    string? FromDefaultProfile,
+    bool DefaultOnly,
+    IReadOnlyList<string> Patches,
+    string InstallAnchor,
+    string RuntimeVersion,
+    string? Home,
+    string BinName);
+
+/// <summary>一次进程调用的可换接缝；省略时接真实现。</summary>
+/// <remarks>
+/// <b>⚠️ 默认值必须是产品路径。</b> <see cref="DumpConfig"/> 为 <see langword="null"/> 时
+/// 直接调 <see cref="RunDumpConfig.Run"/>。写成"默认什么都不做"会让产品在测试之外
+/// 静默空转——而那样判据还是绿的（正是 <c>RunProfileSeams</c> 的文档警告过的那一族）。
+/// </remarks>
+public sealed record DshCliSeams
+{
+    /// <summary>截获 <c>dump-config</c> 的转发内容；为空时接真 <see cref="RunDumpConfig.Run"/>。</summary>
+    public Action<DumpConfigCall>? DumpConfig { get; init; }
+}
+
+/// <summary>
+/// 上游 <c>apps/cli/src/bin.ts</c> 的 <c>runCli</c>：把一条命令行分派到四档之一。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>⚠️ 本仓只真接 <c>dump-config</c> 一档，另两档显式 fail-loud。</b>
+/// 这不是"漏了分发"——三档的判别式与路由全在 <see cref="DshArgs"/> 里，
+/// 这里缺的只是**下游能力**：
+/// </para>
+/// <list type="bullet">
+/// <item><description>
+/// <c>profile</c>（<c>N033</c>）：<see cref="ProfileBoot.RunProfileAsync"/> 要一整套进程面
+/// （信号源、fail-loud、强退、boot 委托、插件表）。那些接缝 themselves 已经写好并有判据，
+/// 但"把它们从 argv 组装出来"属于真启动那一片，本刀不把两条链混在一起。
+/// </description></item>
+/// <item><description>
+/// <c>dump-config-schema</c>（<c>N034</c>）：<see cref="ConfigSchemaGenerationSeams.OpenPlugins"/>
+/// 没有默认实现（<c>C229</c>：本仓没有"包表 → 插件源"的解析器），按 §356 输入缺口不硬接。
+/// </description></item>
+/// </list>
+/// <para>
+/// <b>⚠️ <c>--install-anchor</c> 必须在 <see cref="DshArgs.Parse"/> 之前提取。</b>
+/// 上游没有这个旗标——它从模块级 <c>INSTALL_ANCHOR</c> 常量取。本仓按 <c>C193</c> 选②
+/// 把它变成宿主传入的配置，于是命令行里多了一个 <see cref="DshArgs"/> **不认识**的旗标。
+/// 若直接把整条 argv 交给解析器，它会把 <c>--install-anchor</c> 当成"第一个不认识的 token"
+/// ⇒ 后面所有 launcher 旗标都归应用。所以这里先摘掉它，再把剩下的交给解析器。
+/// </para>
+/// <para>
+/// <b>⚠️ 帮助与用法错误的退出码在这一层兑现。</b> <see cref="DshArgs"/> 已经把文本写完并抛
+/// <see cref="AppExitRequestedException"/>；这里只负责把它翻成进程退出码，
+/// **不重新打印、也不包装**——那会让同一句错误出现两遍。
+/// </para>
+/// </remarks>
+public static class DshCli
+{
+    /// <summary>把一条命令行分派到一档。</summary>
+    /// <param name="argv">Node 二进制与脚本名之后的参数。</param>
+    /// <param name="options">版本、环境与可选 home。</param>
+    /// <param name="seams">可选接缝；省略时 <c>dump-config</c> 接真实现。</param>
+    /// <returns>进程退出码：0 表示跑完，1 表示用法错误。</returns>
+    public static async Task<int> RunAsync(
+        IReadOnlyList<string> argv,
+        DshCliOptions options,
+        DshCliSeams? seams = null)
+    {
+        ArgumentNullException.ThrowIfNull(argv);
+        ArgumentNullException.ThrowIfNull(options);
+
+        // ⚠️ 摘旗标与解析必须**在同一个 try 里**：`--install-anchor` 的缺值／重复
+        //    也是用法错误，走的是同一条退出码通道。把它放在 try 外会让
+        //    `dsh --install-anchor`（缺值）抛异常到进程顶，而不是返回 1 ——
+        //    症状是用户看到一段栈，而不是一句可执行的提示。
+        IReadOnlyList<string> remaining;
+        string? anchorValue;
+        DshInvocation invocation;
+        try
+        {
+            (anchorValue, remaining) = ExtractInstallAnchor(argv);
+            invocation = DshArgs.Parse(remaining, options.Version);
+        }
+        catch (AppExitRequestedException exit)
+        {
+            return exit.Code;
+        }
+
+        switch (invocation)
+        {
+            case DshInvocation.DumpConfigInvocation dump:
+            {
+                var anchor = InstallAnchorSource.Resolve(anchorValue, options.Environment);
+                var call = new DumpConfigCall(
+                    dump.Profile,
+                    dump.FromDefaultProfile,
+                    dump.DefaultOnly,
+                    dump.Patches,
+                    anchor,
+                    options.Version,
+                    options.Home,
+                    options.BinName ?? RunDumpConfig.BinName);
+
+                if (seams?.DumpConfig is { } handler)
+                {
+                    handler(call);
+                }
+                else
+                {
+                    RunDumpConfig.Run(
+                        call.Profile,
+                        call.DefaultOnly,
+                        call.Patches,
+                        call.FromDefaultProfile,
+                        call.InstallAnchor,
+                        call.RuntimeVersion,
+                        home: call.Home,
+                        binName: call.BinName);
+                }
+
+                return 0;
+            }
+
+            case DshInvocation.ProfileInvocation:
+                throw new NotSupportedException(
+                    "dsh profile boot is not wired to the command line yet; "
+                    + "it needs the full process seams (N033)");
+
+            case DshInvocation.DumpConfigSchemaInvocation:
+                throw new NotSupportedException(
+                    "dsh --dump-config-schema is not implemented: no package-table to plugin-source "
+                    + "resolver in this repository (C229, N034)");
+
+            default:
+                throw new InvalidOperationException(
+                    "unhandled invocation kind: " + invocation.GetType().Name);
+        }
+    }
+
+    /// <summary>从 argv 中摘出 <c>--install-anchor</c>，返回它和剩下的参数。</summary>
+    /// <remarks>
+    /// <b>⚠️ 重复是错误，不是"后者覆盖前者"。</b> 这个旗标决定 bundle 从哪份安装解析；
+    /// 静默取后者会让"我明明传了 A"变成"插件全从 B 来"，而界面上没有任何提示。
+    /// <b>⚠️ 摘掉之后必须保持其余 token 的原序</b> —— <c>DshArgs</c> 的边界规则依赖顺序。
+    /// </remarks>
+    private static (string? Value, IReadOnlyList<string> Remaining) ExtractInstallAnchor(
+        IReadOnlyList<string> argv)
+    {
+        string? value = null;
+        var remaining = new List<string>(argv.Count);
+
+        for (var index = 0; index < argv.Count; index++)
+        {
+            var token = argv[index];
+
+            if (token == InstallAnchorSource.FlagName)
+            {
+                if (value is not null)
+                {
+                    throw UsageError("error: --install-anchor may be given only once");
+                }
+
+                var next = index + 1;
+                if (next >= argv.Count)
+                {
+                    throw UsageError("error: --install-anchor needs a path");
+                }
+
+                value = argv[next];
+                index++;
+                continue;
+            }
+
+            if (token.StartsWith(InstallAnchorSource.FlagName + "=", StringComparison.Ordinal))
+            {
+                if (value is not null)
+                {
+                    throw UsageError("error: --install-anchor may be given only once");
+                }
+
+                value = token[(InstallAnchorSource.FlagName.Length + 1)..];
+                continue;
+            }
+
+            remaining.Add(token);
+        }
+
+        return (value, remaining);
+    }
+
+    private static AppExitRequestedException UsageError(string message)
+    {
+        CmdlineInternals.Error.WriteLine(message);
+        return new AppExitRequestedException(DshArgs.ExitUsage);
+    }
+}
