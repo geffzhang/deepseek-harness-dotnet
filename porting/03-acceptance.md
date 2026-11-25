@@ -8765,3 +8765,17 @@ service 是 goal 域最后一大块。
 
 **读数**：`Dsh.Goal.Domain.Tests` 45 → **58**（+13）；全仓 **8466 通过 /
 13 跳过 / 0 失败（8479）**，净 +13；护栏 34/34。
+## §654 dsh-goal 第四片：调用方输入校验（2026-11-25）
+- 新增 `src/Dsh.Goal.Domain/GoalErrors.cs`（`GoalError : Dsh.Ai.HarnessError` ＋ 九码
+  `GoalErrorCodes`）、`GoalValidation.cs`（`ResolveMaxGoalRounds(double)`、
+  `ResolveDefaultMaxGoalRounds`、`ResolveObjective`、`ResolveCreateGoal`、`ResolveBlockReason`、
+  `ResolvedCreateGoal`）；无新工程，`Dsh.Ai` 经既有 `Dsh.Session → Dsh.Ai` 引用可达。
+- 新增 `test/Dsh.Goal.Domain.Tests/GoalValidationTests.cs` 15 判据（T2184–T2198），
+  逐条照上游 `goal.spec.ts` 的配置默认 17/256、objective trim/空白、上限 0/-1/1.5/2^53、
+  配置 -1、四类畸形 blocker reason、错误 IS-A HarnessError＋码＋文案。
+- `porting/scripts/mut_goal_validation.py` 5 变异 ALL DISCRIMINATING（M1 三合一上限、
+  M2 整数性、M3 上限、M4 objective trim、M5 lower-kebab）；TEST_FILES 列同工程四个
+  判据文件（§652），基线 73。M1 用 `double.IsNaN` 而非 `if(false)` 避 CS0162（§653）。
+- 差异 `C381`：安全整数上界收成 `int.MaxValue`，只留一道上界避重叠保护（§582）。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 34/34；全仓 63 工程
+  **8481 / 13 / 0（8494）**（见 `11-test-baseline.md`）。

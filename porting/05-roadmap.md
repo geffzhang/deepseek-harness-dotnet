@@ -56320,3 +56320,25 @@ clear 重置）。**回合预算在 resume 校验**这条容易被漏，判据�
 
 边界：GoalRoundSource 落盘仍需 §649 注册表（service 片）。
 读数：45 → **58**；全仓 **8466 / 13 / 0（8479）**，净 +13；护栏 34/34。
+## §654 dsh-goal 第四片已落：service 的调用方输入校验边界（2026-11-25）
+
+service 653 行里可独立切出的纯逻辑层先落：`GoalError`（继承 `Dsh.Ai.HarnessError`，
+九个稳定码 `GoalErrorCodes`）＋ 四个 `resolve*`（maxGoalRounds / default / objective /
+createGoal / blockReason）。判据 15 条（上游 `goal.spec.ts` 的 create 配置默认、
+三种非法上限、objective trim、四类畸形 blocker reason），变异 5 条 ALL DISCRIMINATING。
+
+**两个关键判断**：① `resolveMaxGoalRounds` 签名必须是 `double` 不是 `int`——上游判据
+钉了 `1.5` 与 `2^53` 都要被拒，收窄成 `int` 连判据都写不出（C263 同族）；
+② `GoalError` 必须**继承** `HarnessError`，上游 `goal.spec.ts:161` 直接断言
+`toThrow(HarnessError)`，只带 Code 属性不算。
+
+**行为差 C381**：上游安全整数上界 `2^53-1` 收成 `int.MaxValue`（快照的回合数本来就是 int），
+且刻意只留一道上界——两道重叠保护会让 `2^53` 判据无法单独变异（§582）。
+
+**差值边界**：objective 与 blockReason.message 在**边界** trim（归一带进来的空白），
+而持久侧 `GoalChanges` 要求**已经** trim 过——两边合并会让正常调用被拒或坏值写进日志。
+
+剩余：GoalService 本体（create/edit/pause/resume/block/complete/clear、CAS、goal/changed
+事件、WeakMap 激活态）＋ `applyGoalProjection`／`goalProjectionDefinition`（依赖真
+sessionProjections harness，`projection.spec.ts` 262 行）。
+读数：58 → **73**；护栏 34/34。
