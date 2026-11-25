@@ -116,7 +116,7 @@ public static class ConfigDump
             previous = CanonicalRows(composed);
         }
 
-        return Group(composed, origins);
+        return Group(composed, origins, baseRows);
     }
 
     private static IReadOnlyList<PatchOptions> Flatten(IReadOnlyList<Layer> layers, int count)
@@ -152,7 +152,18 @@ public static class ConfigDump
         return result;
     }
 
-    private static string Group(IReadOnlyList<EntryOptions> composed, List<Origin> origins)
+    /// <summary>按连续同源段分组渲染。</summary>
+    /// <param name="composed">合成后的行。</param>
+    /// <param name="origins">每行的来源。</param>
+    /// <param name="baseRows">
+    /// 基础配置里的行，用来还原**补丁覆盖后的键序**（`C377` ③）。
+    /// 没有它们的话，补丁新加的键（比如 `disabled`）会被排到 `config` 之前，
+    /// 而上游是"已存在的键保持原位、新键追加到末尾"。
+    /// </param>
+    private static string Group(
+        IReadOnlyList<EntryOptions> composed,
+        List<Origin> origins,
+        IReadOnlyList<EntryOptions> baseRows)
     {
         var lines = new List<string>();
         string? currentLabel = null;
@@ -163,7 +174,7 @@ public static class ConfigDump
             if (currentLabel is null || group.Count == 0) return;
 
             lines.Add($"# == {currentLabel}");
-            lines.Add(YamlConfig.Dump(EntryDocument.Format(group)).TrimEnd());
+            lines.Add(YamlConfig.Dump(EntryDocument.FormatForDump(group, baseRows)).TrimEnd());
             group.Clear();
         }
 

@@ -156,8 +156,11 @@ public sealed class EntryDocumentTests
     {
         // 键序是配置文件可读性契约（C046）：id、name、其余字母序、config 最后。
         // 顺序随机重排会让版本控制里每次保存都是一整片改动。
-        var map = Assert.IsType<Dictionary<string, object?>>(Assert.Single(
-            Assert.IsType<List<object?>>(EntryDocument.Format(new List<EntryOptions>
+        //
+        // ⚠️ `OrderedDictionary`（§633）：旧实现返回普通 `Dictionary` 并依赖它的枚举顺序，
+        // 而 **.NET 不保证那个顺序**。现在用保序容器，键序是容器本身的属性。
+        var map = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(
+            Assert.Single(Assert.IsType<List<object?>>(EntryDocument.Format(new List<EntryOptions>
             {
                 new() { Id = "a", Name = "alpha", Group = false, Disabled = true, Config = "x" },
             }))));
@@ -170,8 +173,8 @@ public sealed class EntryDocumentTests
     {
         // 空 name 与"没有 name"在加载阶段是两种结果（前者是找不到的空插件名，
         // 后者会被当成"未命名"）。少写一个空串就不必让读的一侧去猜。
-        var map = Assert.IsType<Dictionary<string, object?>>(Assert.Single(
-            Assert.IsType<List<object?>>(EntryDocument.Format(new List<EntryOptions>
+        var map = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(
+            Assert.Single(Assert.IsType<List<object?>>(EntryDocument.Format(new List<EntryOptions>
             {
                 new() { Id = "a" },
             }))));

@@ -7976,3 +7976,66 @@ YamlDotNet 的 `ScalarStyle.Folded` 也加 `>-`，但**断行位置实测差约 
 第 475 次整份重跑：**61 个测试工程 8276 通过 / 13 跳过 / 0 失败（总计 8289）**，
 与第 474 次（§631 的 8271／13／0）**逐格对撞只有一格变化**
 ——`Dsh.Config.Tests` 121 → **126**，其余 60 格逐位一致。
+
+## §633 dump 键序照上游 `applyEntryPatches`（`C377` ③ 收口）（2026-11-25）
+
+判据 126 条全绿（改了 2 条既有判据的断言类型，未新增）；**对拍五档全部从
+`OK (semantic)` 升级为 `OK (bytes)`**；`--dump-config` 与上游**逐字节完全相同**
+（headless 12314 字节 / 382 行、acp 12126 字节 / 377 行，两例 `IDENTICAL=True`）。
+
+### 根因比原先记的深一层：两条路径的键序规则不同
+
+`C377` ③ 原先只记了"渲染不过 `sortKeys`"。动手前读上游源码才发现是**两套规则**：
+
+| 路径 | 上游 | 键序 |
+|---|---|---|
+| 运行时装载 | `Entry.update()` 里的 `sortKeys` | `id`/`name` 前置、rest 字母序、`config` **恒在末尾** |
+| `--dump-config` | `applyEntryPatches`（`vendor/include/src/index.ts:119`）| `target[key] = value` ⇒ **已存在的键保持原位、新键追加到末尾** |
+
+本仓 `EntryOptions.ToOrderedPairs` 对应的是**第一套**（那个是对的，配置写回要用它）。
+dump 用同一套 ⇒ `config` 被排到 `disabled` 之后，而上游 `config` 在前
+（`config` 来自 base 层、`disabled` 是 headless 后加的）。
+
+**两条路径规则不同是上游的既有行为**，所以正确做法是给 dump 独立一套，而不是改
+`ToOrderedPairs`（那会动全部配置写回）。
+
+### 修法
+
+1. `EntryOptions` 加 `SourceKeyOrder`——**纯附加信息**，解析时填（`ParseRow` 取 `map.Keys`，
+   而 `YamlConfig.Load` 产出的是 `Dictionary`、无删除时枚举顺序就是插入顺序）、
+   record 的 `with` 自动复制、**不参与任何语义判定**。默认空 ⇒ 所有既有构造点不用改。
+2. `EntryDocument.FormatForDump(rows, baseRows)` 按「源文件原序在前、补丁新加的键追加在后」排。
+3. `ConfigDump.Group` 改用 `FormatForDump`。
+
+### ⚠️ 实现里踩的两层坑
+
+**第一层**：一开始用 `baseRow.SourceKeyOrder` 取基准。但 `baseRows` 是
+**根配置**（`cordis.yml`，内容 `[]`）解析出来的——**是个空数组**！
+dump 的绝大多数行来自 **bundle 层的 `insert` 补丁**，`baseRows` 里根本没有它们。
+
+**第二层**：insert 出来的行**自己也带着 `SourceKeyOrder`**——`EntryPatcher` 覆盖时只改
+被点到的字段，没提到的字段被 record 的 `with` 原样复制。所以基准该从 `row` 自己取，
+`baseRow` 只是兜底。
+
+### 顺带修掉一个潜藏的脆弱点
+
+`EntryDocument.FormatRow` 原先返回 `Dictionary<string, object?>` 然后依赖它的**枚举顺序**。
+**.NET 不保证 `Dictionary` 的枚举顺序**（取决于哈希与内部槽位，删除后再插入还会复用空洞）——
+本仓所有写回都靠 `YamlConfig.Emit` 对 `IEnumerable<KeyValuePair>` 逐项发射，
+顺序必须由容器本身保。
+
+改成 `OrderedDictionary<string, object?>`（.NET 9+ 泛型版）：既是
+`IReadOnlyDictionary`（`Parse` 仍能读回，`Format_ThenParse_ShouldRoundTrip` 据此成立），
+又按插入顺序枚举。
+
+⚠️ 这改了两条既有判据的断言类型（`Assert.IsType<Dictionary<...>>` →
+`Assert.IsAssignableFrom<IReadOnlyDictionary<...>>`）。**判据的意图（验键序）一字未改**，
+改的只是"用什么类型装"。
+
+### 验收读数
+
+`Dsh.Config.Tests` **126 条全绿**；对拍 **5/5 `OK (bytes)`**（此前 A 档两例是 `OK (semantic)`）；
+护栏 34/0/0。
+
+第 476 次整份重跑：**61 个测试工程 8276 通过 / 13 跳过 / 0 失败（总计 8289）**，
+与第 475 次（§632 的 8276／13／0）**逐格完全一致**（本片只改既有判据的断言类型，未新增条数）。

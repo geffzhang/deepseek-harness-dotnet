@@ -55745,3 +55745,29 @@ dump 330 → **361 行**（上游 382），**前 12 行逐字节一致**，差�
 - **⚠️ 另一处判据写错**：「含换行+超宽 => 折叠块」第一版断言「每行不超 80」，
   红在 `too long (92)` —— 但**那是上游的行为**（90 个 `a` 是无断点的词，上游也不折）。
   改成分开两条：验「选了折叠块」／验「可断的行折到 80 内」。
+
+## §633 dump 键序照上游 `applyEntryPatches`（`C377` ③ 收口）（2026-11-25）
+
+判据 126 条全绿（改 2 条既有判据的断言类型，未新增）；
+**对拍五档全部从 `OK (semantic)` 升级为 `OK (bytes)`**；
+**`--dump-config` 与上游逐字节完全相同**（headless 12314B/382L、acp 12126B/377L）。
+
+- **根因比原先记的深一层：上游有**两套**键序规则**。
+  运行时装载走 `Entry.update()` 的 `sortKeys`（`id`/`name` 前置、rest 字母序、
+  `config` 恒末尾）；`--dump-config` 走 `applyEntryPatches`
+  （`target[key] = value` ⇒ **已存在的键保持原位、新键追加到末尾**）。
+  本仓 `ToOrderedPairs` 对应第一套（对的，配置写回要用），dump 用同一套就错了。
+  **两条规则不同是上游既有行为 ⇒ 给 dump 独立一套，不改 `ToOrderedPairs`。**
+- **修法**：`EntryOptions` 加 `SourceKeyOrder`（**纯附加信息**，解析时填、
+  `with` 自动复制、**不参与任何语义判定**、默认空 ⇒ 既有构造点不用改）；
+  `EntryDocument.FormatForDump` 按「源文原序在前、补丁新键追加在后」排；
+  `ConfigDump.Group` 改用它。
+- **⚠️ 踩的两层坑**：① 先用 `baseRow.SourceKeyOrder` 取基准，但 `baseRows` 是**根配置**
+  （`cordis.yml` = `[]`）解析出来的、是空数组——dump 绝大多数行来自 **bundle 层 insert 补丁**；
+  ② 而 insert 出来的行**自己也带着 `SourceKeyOrder`**（record 的 `with` 一路复制），
+  所以基准该从 `row` 自己取，`baseRow` 只兜底。
+- **顺带修掉一个潜藏脆弱点**：`FormatRow` 原先返回 `Dictionary` 并**依赖它的枚举顺序**
+  ——**.NET 不保证那个顺序**。改成 `OrderedDictionary`（.NET 9+ 泛型版）：
+  既是 `IReadOnlyDictionary`（`Parse` 仍能读回），又保插入序。
+  ⚠️ 这改了 2 条既有判据的断言类型（`IsType<Dictionary>` → `IsAssignableFrom<IReadOnlyDictionary>`），
+  **判据意图（验键序）一字未改**。

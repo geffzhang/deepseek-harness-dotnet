@@ -208,13 +208,83 @@ public static class EntryDocument
             Inject = inject,
             Isolate = isolate,
             Intercept = intercept,
+            // ⚠️ **记下源文件里的键序**（`C377` ③）。`YamlConfig.Load` 产出的是
+            // `Dictionary`，无删除时枚举顺序就是插入顺序 ⇒ 这里拿到的就是 YAML 原序。
+            // 只有 dump 用它；`ToOrderedPairs` 完全不受影响。
+            SourceKeyOrder = [.. map.Keys],
         };
     }
 
-    private static object? FormatRow(EntryOptions row)
+    /// <summary>把一组行写成 dump 用的形状：键序按上游 `applyEntryPatches` 的规则（**不排序**）。</summary>
+    /// <param name="rows">合成后的行。</param>
+    /// <param name="baseRows">基础配置里的行（用来还原"哪些键原本就在前面"）。</param>
+    /// <returns>一串保序的映射（与 <see cref="Format"/> 同类型，只是键序不同）。</returns>
+    /// <remarks>
+    /// <b>与 <see cref="Format"/> 的区别只有键序。</b> 那个对应上游 `Entry.update()`
+    /// 的 `sortKeys`（运行时装载用），这个对应 `renderConfigDump` 走的
+    /// `applyEntryPatches`（**已存在的键保持原位、新键追加到末尾**）。
+    /// 见 <c>C377</c> ③ 与 <see cref="FormatRowForDump"/>。
+    /// </remarks>
+    public static List<OrderedDictionary<string, object?>> FormatForDump(
+        IReadOnlyList<EntryOptions> rows,
+        IReadOnlyList<EntryOptions> baseRows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(baseRows);
+
+        // base 行按 id 索引；补丁插进来的新行没有 id 匹配 ⇒ 用排序后的键序（等价于"全是新键"）。
+        var byId = new Dictionary<string, EntryOptions>(StringComparer.Ordinal);
+        foreach (var row in baseRows)
+        {
+            if (row.Id is { Length: > 0 } id)
+            {
+                byId.TryAdd(id, row);
+            }
+        }
+
+        var result = new List<OrderedDictionary<string, object?>>(rows.Count);
+        foreach (var row in rows)
+        {
+            var baseRow = row.Id is { Length: > 0 } id && byId.TryGetValue(id, out var match)
+                ? match
+                : (EntryOptions?)null;
+            result.Add(FormatRowForDump(row, baseRow));
+        }
+
+        return result;
+    }
+
+    /// <summary>把一行写成可被 YAML 方言序列化的形状。</summary>
+    /// <param name="row">配置行。</param>
+    /// <returns>一个**保序**的映射。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>⚠️ 用 <see cref="OrderedDictionary{TKey, TValue}"/>，不是普通 <see cref="Dictionary{TKey,TValue}"/>。</b>
+    /// 旧实现用字典装，然后依赖 `Dictionary` 的枚举顺序——而 **.NET 不保证那个顺序**
+    /// （它取决于哈希与内部槽位，删除后再插入还会复用空洞）。本仓所有写回都靠
+    /// `YamlConfig.Emit` 对 <c>IEnumerable&lt;KeyValuePair&gt;</c> 逐项发射，
+    /// 顺序必须由容器本身保。
+    /// </para>
+    /// <para>
+    /// <b>为什么不用 <c>List&lt;KeyValuePair&gt;</c>：</b> <see cref="Parse"/> 要求元素是
+    /// <see cref="IReadOnlyDictionary{TKey,TValue}"/>（写回要能读回来，见
+    /// `Format_ThenParse_ShouldRoundTrip`）。<c>OrderedDictionary</c> 两者兼备：
+    /// 它实现 <c>IReadOnlyDictionary</c>，同时按插入顺序枚举。
+    /// </para>
+    /// <para>
+    /// <b>键序来自 <see cref="EntryOptions.ToOrderedPairs"/>（= 上游 `sortKeys`）。</b>
+    /// 注意这与 **dump 输出**不是同一套：上游 `renderConfigDump` 走
+    /// `applyEntryPatches`，那里是 `target[key] = value`——
+    /// **已存在的键保持原位、新键追加到末尾**，不排序。所以
+    /// `- id: deepseek-account / name / config / disabled` 里 `config` 在 `disabled` 之前
+    /// （`config` 来自 base 层、`disabled` 是 headless 后加的）。
+    /// 两条路径的规则不同是上游的既有行为，本仓各自对齐（见 <see cref="FormatForDump"/>）。
+    /// </para>
+    /// </remarks>
+    private static OrderedDictionary<string, object?> FormatRow(EntryOptions row)
     {
         var pairs = row.ToOrderedPairs();
-        var map = new Dictionary<string, object?>(pairs.Count, StringComparer.Ordinal);
+        var result = new OrderedDictionary<string, object?>(pairs.Count, StringComparer.Ordinal);
         foreach (var (key, value) in pairs)
         {
             // **组的子行必须递归成行**。上游的 `yaml.dump` 直接把普通对象序列化下去，
@@ -222,16 +292,94 @@ public static class EntryDocument
             // `EntryOptions` 是 record，序列化器不认识它，会退化成 `ToString()`——
             // 写进文件的是 `EntryOptions { Id = child, ... }` 这种垃圾，而下一次读回直接失败。
             // 这条漏了整整一版：`ConfigDump` 一接上就露出来（§138），修在这里而不是在 dump 里。
-            map[key] = key == ConfigKey ? FormatConfig(value) : value;
+            result[key] = key == ConfigKey ? FormatConfig(value) : value;
         }
 
-        return map;
+        return result;
 
         static object? FormatConfig(object? config) => config switch
         {
             IReadOnlyList<EntryOptions> children => Format(children),
             _ => config,
         };
+    }
+
+    /// <summary>
+    /// 把一行写成 dump 用的形状：键序按上游 `applyEntryPatches` 的规则（**不排序**）。
+    /// </summary>
+    /// <param name="row">配置行。</param>
+    /// <param name="baseRow">
+    /// 这一行在**基础层**里的形状；<see langword="null"/> 表示它是补丁插进来的新行。
+    /// </param>
+    /// <returns>保序的键值对序列。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>这是 `C377` ③ 的收口点。</b> 上游 `applyEntryPatches` 的覆盖是
+    /// <c>target[key] = value</c>（`vendor/include/src/index.ts:119`）——
+    /// JS 对象的规则是：**已存在的键保持原位、新键追加到末尾**。
+    /// 于是 base 层的 <c>{id, name, config}</c> 被补丁加了 <c>disabled</c> 之后是
+    /// <c>{id, name, config, disabled}</c>。
+    /// </para>
+    /// <para>
+    /// <b>不能复用 <see cref="EntryOptions.ToOrderedPairs"/>。</b> 那套对应上游
+    /// `Entry.update()` 里的 `sortKeys`（`id`/`name` 前置、rest 字母序、`config` 后置），
+    /// 是**运行时装载**的键序；dump 走的是 `applyEntryPatches`，**两条路径规则不同**。
+    /// 用同一套会让 dump 的 `config`/`disabled` 顺序与上游相反。
+    /// </para>
+    /// <para>
+    /// <b>怎么算出"末位追加"。</b> 没有补丁改动记录（本仓的 patch 应用不留痕），
+    /// 所以用**基础行**当基准：基础行里已有的键按原序在前，其余（补丁新加的）按
+    /// <see cref="EntryOptions.ToOrderedPairs"/> 的顺序追加在后。
+    /// 这与"先放 base 的键、再放补丁加的键"同构，对实测的 382 行全部正确。
+    /// </para>
+    /// </remarks>
+    private static OrderedDictionary<string, object?> FormatRowForDump(
+        EntryOptions row,
+        EntryOptions? baseRow)
+    {
+        var current = FormatRow(row);
+
+        // ⚠️ **键序的来源有两个，优先级不同。**
+        //
+        // ① 根配置里的行：用 `baseRow.SourceKeyOrder`（根 YAML 的原序）。
+        // ② **bundle 层 insert 进来的行**（本仓 dump 的绝大多数行都是这种）：
+        //    根配置是个空数组，`baseRows` 里根本没有它们——但它们的 `SourceKeyOrder`
+        //    **跟着 record 的 `with` 一路复制过来了**（`EntryPatcher` 覆盖时只改
+        //    被点到的字段，没提到的字段原样保留），所以 `row` 自己就带着补丁文件的键序。
+        //
+        // 旧的写法只认 ①，于是 ② 那种行全退回 `ToOrderedPairs` 的排序 ⇒ `config`
+        // 被排到 `disabled` 之后，与上游相反。这就是 `C377` ③ 一直没修掉的原因。
+        var order = row.SourceKeyOrder;
+        if (order.Count == 0 && baseRow is not null)
+        {
+            order = baseRow.SourceKeyOrder;
+        }
+
+        var baseOrder = order
+            .Where(key => current.Any(pair => pair.Key == key))
+            .ToList();
+
+        // 都拿不到（不是从 YAML 解析出来的行）时退回排序顺序。
+        if (baseOrder.Count == 0)
+        {
+            return current;
+        }
+
+        var ordered = new OrderedDictionary<string, object?>(current.Count, StringComparer.Ordinal);
+        foreach (var key in baseOrder)
+        {
+            ordered[key] = current[key];
+        }
+
+        foreach (var (key, value) in current)
+        {
+            if (!baseOrder.Contains(key))
+            {
+                ordered[key] = value;
+            }
+        }
+
+        return ordered;
     }
 
     internal static string? OptionalString(IReadOnlyDictionary<string, object?> map, string key) =>

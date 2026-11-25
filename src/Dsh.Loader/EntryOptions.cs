@@ -58,6 +58,31 @@ public sealed record EntryOptions
     /// <summary>服务拦截配置覆盖：服务名 → 配置。</summary>
     public IReadOnlyDictionary<string, object?>? Intercept { get; init; }
 
+    /// <summary>
+    /// 这一行**在源文件里**的键序（只用于 `--dump-config` 的输出，见 <c>C377</c> ③）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么需要它。</b> 上游 dump 走 `applyEntryPatches`，那里的覆盖是
+    /// <c>target[key] = value</c>（`vendor/include/src/index.ts:119`）——
+    /// JS 对象的规则是**已存在的键保持原位、新键追加到末尾**。
+    /// 于是 base 层的 <c>{id, name, config}</c> 被补丁加了 <c>disabled</c> 之后是
+    /// <c>{id, name, config, disabled}</c>——**`config` 在前**。
+    /// </para>
+    /// <para>
+    /// <b>而 <see cref="ToOrderedPairs"/> 会把它排成 <c>{id, name, disabled, config}</c></b>
+    /// （那对应上游 `Entry.update()` 的 `sortKeys`：`config` 恒在末尾）。
+    /// 两条路径规则不同，而 `EntryOptions` 是 record、**不保留源文件的键序**——
+    /// 所以要在这里把原序记下来。
+    /// </para>
+    /// <para>
+    /// <b>它是纯附加信息，不参与任何语义判定。</b> 不填（默认空）时
+    /// <see cref="ToOrderedPairs"/> 的行为与以前完全一致，所有既有构造点不用改。
+    /// 只有 <see cref="Dsh.Config.EntryDocument.ParseRow"/> 会填它。
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<string> SourceKeyOrder { get; init; } = [];
+
     /// <summary>不是组。</summary>
     public bool IsGroup => Group is true;
 
