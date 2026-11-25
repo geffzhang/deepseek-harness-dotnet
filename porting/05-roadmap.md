@@ -56164,3 +56164,28 @@ fold-onto-downstream（block 与非 block 两支都带 `additionalContexts`）�
 `agent/pre-step` 纯重置（有 user 来源的消息 ⇒ 删链，永远放行）；
 ③ 20 条判据按上游 spec 移植（全走真 agent loop，缩进策略：先核心组——分级触发／换参重置／
 untracked 透明／per-agent 隔离／fail-loud 校验，剩余补齐）；④ 变异对准 config 校验与链推进。
+## §646 插件批次第一片：repeat-tool-reminder 已落（2026-11-25）
+
+**§645 的实施计划兑现**：新工程 `src/Dsh.Guard.RepeatToolReminder`（显式登记进 slnx
+与护栏引用清单——`GuardInventoryTests` 要求护栏看得见全部 src 工程，护栏新工程不加引用
+就是 5 条红，登记机制在工作）。
+
+**判据缩进如实记**：上游 20 条全走真 agent loop；本片 17 条走事件层
+（手工驱动 `tools/post-execute` 与 `agent/pre-step` 两条瀑布），判链语义；
+接线层（真派发管线里的触发）留给真 agent-loop 集成判据那一片
+（`Dsh.AgentLoop.Tests` 夹具仿制）。20 条上游行为中已覆盖：分级（温和/详细、
+自定义首阈）、换参重置、untracked 透明、per-agent、无 agent 不参与、键序规范化、
+preview 截断（链键全量）、fold 两支（含 block）、用户插话重置与非插话保持、
+fail-loud 五档。
+
+**判据抓出的实现缺陷**：`JsonEncodedText.ToString()` **不带引号**——手写 JSON
+重建（canonicalize 的键序排序）里直接用它的输出 ⇒ 引号全丢。键与字符串值自己包。
+**AOT 细节**：参数 canonicalize 不做反射序列化（IL2026/IL3050），
+只认 `string`／`JsonElement`，其余 `ToString()` 回退（未声明的输入域，自洽即可）。
+
+**变异**：`mut_repeat_tool_reminder.py` 5 条 ALL DISCRIMINATING（基线 17/17 绿）。
+M3（链永不推进）打红 8 条 = 「计数」前提的真实影响面；config 校验三条不受影响。
+
+**读数**：全仓 **62 个测试工程 8400 通过 / 13 跳过 / 0 失败（8413）**，净 +17；护栏 34/34。
+**插件批次后续**：`fs/fs-observation-policy`（159/23）、`goal/command-goal`（198/13）、
+`guard/timeout-policy`（先与 `Dsh.Guard.TimeoutPolicy` 判重）。

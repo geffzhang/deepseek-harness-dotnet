@@ -8577,3 +8577,35 @@ Python 直接 NameError —— verify 脚本也是代码，`--check` 式的空�
 
 **读数**：verify **11 通过 / 0 失败**（其中 `config-dump-profile` 为真校验，
 其余 10 条语义不变）；测试工程无改动，跑批读数与第 484 次一致（8383/13/0）。
+## §646 插件批次第一片：`guard/repeat-tool-reminder`（插件宿主与装配）
+
+**用户指定的方向落地**：插件宿主与装配——用现有 `Dsh.Cordis`/`Dsh.Loader` 表达插件声明、
+DI、配置校验、配置树和生命周期；宿主显式把插件注册进 `PluginTable`；逐个移植上游插件。
+基座承载性已在 §645 查证（两瀑布事件、`ToolExecution`、`PostToolDecision`、
+`MockAdapter` 等价物全部已移植）。本片落第一个插件。
+
+**新工程** `src/Dsh.Guard.RepeatToolReminder`（上游独立 npm 包的对应物；依赖方向
+插件 → 基座，与上游 import 面一致），判据工程 `test/Dsh.Guard.RepeatToolReminder.Tests`。
+
+**判据缩进（如实记）**：上游 20 条判据全走真 agent loop（testkit + MockAdapter + 真 session）。
+本片判据走**事件层**（手工驱动两条瀑布），判「链语义」——计数/重置/透明/分桶/分级/fail-loud
+/fold/preview/键序，共 **17 条**；接线层（事件在派发管线里的真实触发）按 §645 缩进
+留给真 agent-loop 集成判据那一片（`Dsh.AgentLoop.Tests` 夹具仿制）。
+
+**判据抓出两个真缺陷（都修了）**：
+① **`JsonEncodedText.ToString()` 不带引号**——canonicalize 的手写 JSON 重建里，
+属性名与字符串值直接用它的输出 ⇒ `{"q":"same"}` 变成 `{q:same}`，引号全丢。
+修法：键与字符串值自己包引号。**这是本刀唯一的实现缺陷，判据抓的。**
+② 判据自身两处预期错（第 3 次默认阈值是**温和**文案不是详细；exclude probe 的透明性
+恰恰让 other 连续计数而**响**）——不是实现错。
+
+**判据踩过形状前提**：`OnPostExecute`/`OnPreStep` 对认不出的载荷按「没有意见」原样转发
+（EventBridge 先例）；瀑布缺 `next` 委托是协议错误，fail-loud。
+
+**变异**：`mut_repeat_tool_reminder.py` 5 条 **ALL DISCRIMINATING**（基线 17/17 绿）。
+M3（链永不推进）打红 8 条——「计数」这个共同前提被破坏后的真实影响面
+（含 T2113 宿主注册判据，它也断言第三次温和）；config 校验三条（T2125-T2129）
+不受影响 ⇒ 观察面分层正常。
+
+**读数**：`Dsh.Guard.RepeatToolReminder.Tests` 新增 **17 条**全绿；全仓 **62 个测试工程**
+**8400 通过 / 13 跳过 / 0 失败（8413）**，较 §644 的 8383 **净 +17**；护栏 **34/34**。

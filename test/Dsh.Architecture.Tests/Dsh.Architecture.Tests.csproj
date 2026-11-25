@@ -83,6 +83,7 @@
     <ProjectReference Include="..\..\src\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Acp\Dsh.Acp.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Compaction\Dsh.Compaction.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Guard.RepeatToolReminder\Dsh.Guard.RepeatToolReminder.csproj" />
     <ProjectReference Include="..\..\src\Dsh.TokenMeter\Dsh.TokenMeter.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Rpc.Host\Dsh.Rpc.Host.csproj" />
     <ProjectReference Include="..\..\src\Dsh.RemoteAccess\Dsh.RemoteAccess.csproj" />

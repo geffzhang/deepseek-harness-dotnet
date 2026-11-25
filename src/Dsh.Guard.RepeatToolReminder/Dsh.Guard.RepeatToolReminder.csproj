@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    插件批次第一片（roadmap §645）：上游 packages/guard/repeat-tool-reminder 的移植。
+
+    ⚠️ 这是插件批次里第一个**独立插件工程**：上游它是独立 npm 包
+    （`@deepseek-ai/dsh-repeat-tool-reminder`），本仓对应独立工程，
+    依赖方向 = 插件 → 基座（Cordis/Tools/AgentLoop），与上游包的 import 面一致。
+    宿主显式把它注册进 PluginTable（判据里钉）——不搞按程序集名的反射发现（AOT/裁剪安全）。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Tools\Dsh.Tools.csproj" />
+    <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
+  </ItemGroup>
+  <PropertyGroup>
+    <RootNamespace>Dsh.Guard.RepeatToolReminder</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+</Project>

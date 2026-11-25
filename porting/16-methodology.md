@@ -774,3 +774,23 @@ grep -rn "<核心类型名>" src/
 **顺带一条**：verify/wrapper 脚本也是代码——它的最低验收是**喂一份真实 payload
 空跑一次**（本片第一版漏 `import re`，Python 直接 NameError，而
 `diff_corpus` 只报「退出码 1」不报原因）。
+---
+
+## §646 追加：`JsonEncodedText.ToString()` 不带引号——"转义后的值"不是"合法的 JSON 片段"
+
+**问题形态**：手写重建一段 JSON（深度键排序的 canonicalize）时，属性名与字符串值用
+`JsonEncodedText.Encode(x).ToString()` 输出——直觉里它给的是"转义后的 JSON 文本"。
+**实际给的是转义后的裸值**：`Encode("same").ToString()` 是 `same`，不是 `"same"`。
+于是重建出的对象是 `{q:same}`——引号全丢，而**排序与结构都对**，肉眼看着"差不多"。
+
+**可复用的判据**：System.Text.Json 的"编码"API 回答的是**转义**，不是**序列化**。
+前者只处理非法字符，后者才产出带结构记号（引号、花括号）的字面量。
+手写 JSON 重建时，**引号是自己的责任**。
+
+**为什么这个缺陷藏得住**：排序正确 ⇒ 键序稳定 ⇒ 链键自洽 ⇒ 重复检测的**行为**全对
+——只有"把 canonical 串渲染给模型看"的那一行（详细提醒的 `- arguments:`）才会露馅。
+**判据要断言到"引用给模型看的文本"那一层**，结构自洽的内部值才逃不掉。
+
+**配合一条**：AOT 下手写 JSON 重建还要避开 `JsonSerializer.Serialize(object)`
+（IL2026/IL3050）。参数的输入域是**声明出来的**（JSON.parse 产物或原始串回退）——
+只认声明域内的形状，其余回退，反射序列化就不需要。
