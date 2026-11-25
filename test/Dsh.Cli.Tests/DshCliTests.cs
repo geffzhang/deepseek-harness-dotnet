@@ -1,7 +1,17 @@
 namespace Dsh.Cli.Tests;
 
+using System.Diagnostics;
+
 using Dsh.Boot.Cmdline;
 using Dsh.LaunchEnvironment;
+using Dsh.Boot.AppBoot;
+using Dsh.Loader;
+
+/// <summary>端到端夹具用的 bundle 包名（与 <c>RunDumpConfigTests</c> 同一形状）。</summary>
+internal static class DshCliFixture
+{
+    public const string BundleName = "dsh-cli-e2e-bundle";
+}
 
 /// <summary>
 /// <see cref="DshCli.RunAsync"/> 的行为测试（上游 <c>apps/cli/src/bin.ts</c> 的 <c>runCli</c>）。
@@ -28,6 +38,7 @@ public sealed class DshCliTests
 {
     private const string Version = "9.8.7";
     private const string Anchor = "C:/dsh/package.json";
+    private const string BundleName = DshCliFixture.BundleName;
 
     private static LaunchEnvironmentSnapshot Environment(params (string Name, string Value)[] values)
     {
@@ -268,15 +279,55 @@ public sealed class DshCliTests
 
     // ── ⑤ 两档未接：显式失败，不静默退化 ────────────────────────────────────
 
-    [Fact]
-    public async Task ProfileBootIsExplicitlyNotWiredToTheCommandLine()
-    {
-        var failure = await Assert.ThrowsAsync<NotSupportedException>(
-            () => DshCli.RunAsync(["--profile", "web"], Options(), new DshCliSeams()));
+    // ── ⑤ profile 档：转发逐字 ＋ 生产路径等应用自己的退出请求 ────────────────
 
-        Assert.Contains("N033", failure.Message, StringComparison.Ordinal);
+    [Fact]
+    public async Task ForwardsTheProfileInvocationVerbatim()
+    {
+        // ⚠️ 这是 profile 路由唯一可靠的观察面：`RunProfileSeams.Boot` 只看得到 boot 的参数，
+        //    看不到路由塞进去的 profile／patches／args —— 所以从 `Profile` 委托拿原始 options。
+        RunProfileOptions? observed = null;
+        var options = new DshCliOptions(
+            Version,
+            Environment((InstallAnchorSource.VariableName, "C:/env/package.json")),
+            Home: "/custom/home");
+
+        var code = await DshCli.RunAsync(
+            [
+                "--install-anchor", Anchor,
+                "rescue",
+                "--from-default-profile", "web",
+                "--patch", "a.yml",
+                "task", "words",
+            ],
+            options,
+            new DshCliSeams
+            {
+                Profile = (profileOptions, _) =>
+                {
+                    observed = profileOptions;
+                    return Task.FromResult(7);
+                },
+            });
+
+        // 替身返回什么，进程退出码就是什么 —— 路由不掺自己的意见。
+        Assert.Equal(7, code);
+        var call = Assert.IsType<RunProfileOptions>(observed);
+        Assert.Equal("rescue", call.Profile);
+        Assert.Equal(Anchor, call.InstallAnchor);
+        Assert.Equal(Version, call.RuntimeVersion);
+        Assert.Equal(["a.yml"], call.PatchFiles);
+        Assert.Equal(["task", "words"], call.Args);
+        Assert.Equal("web", call.FromDefaultProfile);
+        Assert.Equal("/custom/home", call.Home);
     }
 
+    // ── ⑥ dump-config 真进程端到端 ──────────────────────────────────────────
+
+    /// <summary>
+    /// schema 档仍是显式失败（<c>N034</c>）：那条边界的判据跟着行为走，
+    /// <c>profile</c> 档接上了它就退场，schema 档没接它就留下。
+    /// </summary>
     [Fact]
     public async Task SchemaDumpIsExplicitlyNotWiredToTheCommandLine()
     {
@@ -288,5 +339,104 @@ public sealed class DshCliTests
 
         Assert.Contains("N034", failure.Message, StringComparison.Ordinal);
         Assert.Contains("C229", failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 从判据进程启动**真的** <c>Dsh.Cli.exe</c>，走 <c>Main → DshCli → RunDumpConfig</c> 全链。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么需要这条（替身判据替代不了）。</b> <see cref="Program.Main"/> 里的三件事
+    /// （stdout 的 BOM、进程层环境快照、退出码交回进程）没有任何用例直接跑到 ——
+    /// 判据打的是分发，这一条打的是<b>产品确实能启动并产出正确字节</b>。
+    /// </para>
+    /// <para>
+    /// <b>期望不是手写的。</b> 先在判据进程里用同一份夹具调 <see cref="RunDumpConfig.Run"/>
+    /// 生成期望文本，再断言 exe 的 stdout 与它逐字节一致 ——
+    /// 两条路径共享下游但管道不同，比的是"管道不丢字节、不改编码"。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task RunsDumpConfigEndToEndThroughTheRealExecutable()
+    {
+        var home = NewHome();
+        NewProfile(home, "custom");
+        var anchor = NewInstallAnchor(home);
+
+        var expected = new StringWriter();
+        RunDumpConfig.Run(
+            "custom", defaultOnly: false, patches: [], fromDefaultProfile: null,
+            installAnchor: anchor, runtimeVersion: Version,
+            output: expected, home: home, binName: "dsh");
+
+        var start = new ProcessStartInfo(LocateCliExecutable())
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        start.ArgumentList.Add("--profile");
+        start.ArgumentList.Add("custom");
+        start.ArgumentList.Add("--dump-config");
+        start.ArgumentList.Add("--install-anchor");
+        start.ArgumentList.Add(anchor);
+        start.EnvironmentVariables["DSH_HOME"] = home;
+
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("the CLI executable did not start");
+        var stdout = await process.StandardOutput.ReadToEndAsync();
+        await process.WaitForExitAsync();
+
+        Assert.Equal(0, process.ExitCode);
+        Assert.Equal(expected.ToString(), stdout);
+    }
+
+    /// <summary>定位被测的 CLI 可执行文件（与测试输出同一棵构建树）。</summary>
+    private static string LocateCliExecutable()
+    {
+        // 测试输出在 test/Dsh.Cli.Tests/bin/Debug/net11.0/；exe 在 src/Dsh.Cli/bin/Debug/net11.0/。
+        var candidate = Path.GetFullPath(Path.Join(
+            AppContext.BaseDirectory,
+            "..", "..", "..", "..", "..",
+            "src", "Dsh.Cli", "bin", "Debug", "net11.0", "Dsh.Cli.exe"));
+        Assert.True(File.Exists(candidate), "CLI executable not built: " + candidate);
+        return candidate;
+    }
+
+    /// <summary>造一个临时 home（端到端夹具；用完即删）。</summary>
+    private static string NewHome()
+    {
+        var home = Path.GetFullPath(
+            Path.Join(Path.GetTempPath(), "dsh-cli-e2e-" + Guid.NewGuid().ToString("n")));
+        Directory.CreateDirectory(home);
+        return home;
+    }
+
+    /// <summary>在 home 里造一个具名 profile（清单 ＋ 一个 bundle）。</summary>
+    private static void NewProfile(string home, string name)
+    {
+        var dir = ProfileLayout.ResolveProfileDir(name, home);
+        ProfileLayout.InitProfile(dir, [BundleName]);
+    }
+
+    /// <summary>造一个安装锚点，并在它下面装一个带真实补丁的 bundle 包。</summary>
+    private static string NewInstallAnchor(string home)
+    {
+        var installDir = Path.Join(home, "install");
+        Directory.CreateDirectory(installDir);
+        var anchor = Path.Join(installDir, ProfileLayout.ManifestFileName);
+        File.WriteAllText(anchor, "{}\n");
+
+        var packageDir = Path.Join(installDir, "node_modules", BundleName);
+        Directory.CreateDirectory(packageDir);
+
+        File.WriteAllText(
+            Path.Join(packageDir, "bundle.patch.yml"),
+            $"- insert:\n    - id: {BundleName}-row\n      name: '@scope/{BundleName}'\n");
+        File.WriteAllText(
+            Path.Join(packageDir, ProfileLayout.ManifestFileName),
+            "{\"name\":\"" + BundleName + "\",\"version\":\"1.0.0\","
+            + "\"dsh\":{\"bundle\":{\"patch\":\"./bundle.patch.yml\"}}}");
+        return anchor;
     }
 }

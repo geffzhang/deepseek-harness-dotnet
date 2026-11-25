@@ -5,8 +5,11 @@ r"""§641 定向变异：证明 `DshCli.RunAsync`（上游 `bin.ts` 的 C# 等�
 M1 摘了 install-anchor 却把 token 留在 argv 里 ⇒ 解析器把旗标当边界，转发判据必须红。
 M2 不认 `--install-anchor=<path>` 形态 ⇒ 等号档的两条判据必须红。
 M3 用法错误的退出码不透传（一律返回 0）⇒ 缺值／重复／帮助三档必须红。
-M4 `profile` 档的 fail-loud 去掉（静默返回 0）⇒ 那条边界判据必须红。
+M4 profile 路由丢掉内层参数 ⇒ 转发逐字判据必须红（N033 落地后旧变异失效，换成这条）。
 M5 `dump-config-schema` 档的 fail-loud 去掉 ⇒ 那条边界判据必须红。
+T2110（真 exe 端到端）没有被任何变异覆盖：它判的是「管道不丢字节」，
+属于进程面（BOM／重定向／退出码），变异它的实现层在 Main 与 DshCli 之外 ——
+按 §640 的同一条纪律，不假装能变异它。
 M6 显式旗标不再覆盖环境变量 ⇒ 三条"显式优先"判据必须红。
 
 用法：python porting/scripts/mut_dsh_cli.py [--check|--only M1]
@@ -64,8 +67,9 @@ TAGS = {
     "EnvironmentSuppliesTheAnchorWhenTheFlagIsAbsent": "T2105",
     "FailsLoudWhenNeitherFlagNorEnvironmentGivesAnAnchor": "T2106",
     "PassesThroughTheExitCodeFromArgumentParsing": "T2107",
-    "ProfileBootIsExplicitlyNotWiredToTheCommandLine": "T2108",
+    "ForwardsTheProfileInvocationVerbatim": "T2108",
     "SchemaDumpIsExplicitlyNotWiredToTheCommandLine": "T2109",
+    "RunsDumpConfigEndToEndThroughTheRealExecutable": "T2110",
 }
 
 # ── M1：摘了却不从 argv 里删 ────────────────────────────────────────────────
@@ -101,13 +105,12 @@ EXIT_CODE_OFF = """        catch (AppExitRequestedException)
 # 这两条挡的是"静默退化"：`dsh --dump-config-schema` 若去启动 profile，
 # 用户会以为自己拿到了 schema；`dsh --profile web` 若返回 0，
 # CLI 就成了"什么都不做却报告成功"的产品。
-PROFILE_LOUD = """            case DshInvocation.ProfileInvocation:
-                throw new NotSupportedException(
-                    "dsh profile boot is not wired to the command line yet; "
-                    + "it needs the full process seams (N033)");"""
-PROFILE_LOUD_OFF = """            case DshInvocation.ProfileInvocation:
-                // 变异 M4：静默成功（不再 fail-loud）。
-                return 0;"""
+# ── M4：路由丢掉内层参数 ────────────────────────────────────────────────────
+# N033 落地后 profile 档真的接通了，原来的"静默成功"变异随之失效 ——
+# 换成"转发时丢掉应用参数"：`dsh rescue task words` 启动的应用收不到自己的参数。
+PROFILE_LOUD = """        Args = profile.Args,"""
+PROFILE_LOUD_OFF = """        // 变异 M4：路由丢掉内层参数。
+        Args = [],"""
 
 SCHEMA_LOUD = """            case DshInvocation.DumpConfigSchemaInvocation:
                 throw new NotSupportedException(
@@ -120,19 +123,26 @@ SCHEMA_LOUD_OFF = """            case DshInvocation.DumpConfigSchemaInvocation:
 # ── M6：显式旗标不再压过环境 ────────────────────────────────────────────────
 # C193 选②的契约就是"宿主显式传入优先"。改成恒读环境后，调用方传的旗标被丢，
 # 而界面上没有任何提示 —— 插件会从另一份安装解析。
-PRIORITY = """                var anchor = InstallAnchorSource.Resolve(anchorValue, options.Environment);"""
-PRIORITY_OFF = """                // 变异 M6：忽略显式旗标，只读环境。
+# ⚠️ 锚点必须限定在 dump 档：profile 档（N033 落地后）也有一行同形的 Resolve。
+PRIORITY = """            case DshInvocation.DumpConfigInvocation dump:
+            {
+                var anchor = InstallAnchorSource.Resolve(anchorValue, options.Environment);"""
+PRIORITY_OFF = """            case DshInvocation.DumpConfigInvocation dump:
+            {
+                // 变异 M6：忽略显式旗标，只读环境。
                 var anchor = InstallAnchorSource.Resolve(null, options.Environment);"""
 
 MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
-    ("M1", "cli", TAKE, TAKE_OFF, {"T2097", "T2101", "T2104"}),
+    # ⚠️ M1/M6 会多红 T2110（真 exe 端到端）：那条判据观察的就是这份实现，
+    # 变异让 dump 档翻面 ⇒ exe 的退出码/stdout 必然变 —— 真实影响面，照实写全。
+    ("M1", "cli", TAKE, TAKE_OFF, {"T2097", "T2101", "T2104", "T2108", "T2110"}),
     ("M2", "cli", EQUALS, EQUALS_OFF, {"T2100", "T2103"}),
     ("M3", "cli", EXIT_CODE, EXIT_CODE_OFF, {"T2102", "T2103", "T2107"}),
     ("M4", "cli", PROFILE_LOUD, PROFILE_LOUD_OFF, {"T2108"}),
     ("M5", "cli", SCHEMA_LOUD, SCHEMA_LOUD_OFF, {"T2109"}),
     # ⚠️ M6 会多红 T2100：那条判据也显式给了旗标，旗标被忽略后
     #    InstallAnchorSource 拿不到值 ⇒ 抛异常。那是真实影响面，照实写全。
-    ("M6", "cli", PRIORITY, PRIORITY_OFF, {"T2097", "T2100", "T2101", "T2104"}),
+    ("M6", "cli", PRIORITY, PRIORITY_OFF, {"T2097", "T2100", "T2101", "T2104", "T2110"}),
 ]
 
 

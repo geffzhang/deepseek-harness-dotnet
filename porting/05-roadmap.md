@@ -56075,3 +56075,22 @@ InstallAnchorSource／ProcessShutdown）也早就在，但 `src` 全仓只有 `D
 重跑 0 失败；全量 build 曾偶发一次 `MSB4018 CreateAppHost`，两次重建均 0 警告 0 错误。
 
 **账本**：新增 `N033`／`N034`，`C193` 追加复核（argv 解析已落、形状差仍在）；差异账 434 条、硬错误 0。
+## §642 profile 档接通：`dsh --profile <name>` 真的启动了（`N033` 结账）（2026-11-25）
+
+**上一片留的口子**：§641 三档里 `profile` fail-loud。这一片接上——
+组装只差 `Plugins = new PluginTable()` 一行（`RunProfileSeams` 默认值全是产品路径）。
+
+**真正的设计点是「CLI 等什么」**：上游 `runProfile` 返回 `{ctx, shutdown}` 后不等进程结束；
+C# `await Main` 返回即退出 ⇒ CLI 等 `RunProfileSeams.Complete`（`TaskCompletionSource` 挂上），
+**覆盖默认的 Complete**（默认写 `Environment.ExitCode`，两处都写会让哪次赢说不清）。
+
+**两条判据**：替身拿原始 options 逐字（`RunProfileSeams.Boot` 看不到路由塞的东西——
+那是唯一可靠观察面）；端到端真 exe（`Dsh.Cli.exe --dump-config` 的 stdout 与同夹具直调
+`RunDumpConfig.Run` 逐字节一致——期望不是手写的，两条路径共享下游但管道不同）。
+
+**诚实边界**：生产路径「等 Complete」无直接判据（替身模拟的就是它的后果）；
+profile 档真进程端到端待真实启动链打通后补。**旧 M4 变异（静默成功）随落地失效**，
+换成「路由丢掉内层参数」；M1/M6 多红 T2110 是真实影响面（端到端观察的就是这份实现）。
+
+**读数**：`Dsh.Cli.Tests` 188 → **189**；变异 6/6 ALL DISCRIMINATING（基线 20/20 绿）；
+全仓 **8381 通过 / 13 跳过 / 0 失败（8394）**（净 +1）。差异账 434 条（`N033` → `resolved`）。

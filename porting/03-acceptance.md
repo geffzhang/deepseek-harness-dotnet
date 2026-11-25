@@ -8482,3 +8482,37 @@ commander `helpOption` 与 `passThroughOptions` 的精确交互
 
 **账本**：新增 `N033`／`N034`（差异账 434 条、硬错误 0），
 `C193` 追加复核：「argv 解析不在宿主层」这句已过期，但形状差（常量 → 配置）仍在。
+## §642 profile 档接通：`dsh --profile <name>` 真的启动了（`N033` 结账）
+
+**起因**：§641 把 CLI 接进命令行时，`profile` 档还是 fail-loud。这一片把它接上——
+`DshCli.RunAsync` 的 profile 档现在**真的调** `ProfileBoot.RunProfileAsync`。
+
+**组装比预想轻得多**：`RunProfileSeams` 的默认值全是产品路径（真进程、真磁盘、真信号），
+CLI 只需要 `Plugins = new PluginTable()` 一行。评估时的担心（"要从 argv 组装一整套进程面"）
+被自己的接缝设计化解了——这正是 §411 起坚持"独立生命周期入口、默认值必须是产品路径"的回报。
+
+**真正要回答的是：启动成功之后 CLI 等什么。** 上游 `runProfile` 是「启动并返回 `{ctx, shutdown}`」、
+**不等进程结束**（Node 靠信号处理器与应用自己的退出请求维持进程）；而 C# 的 `await Main`
+返回即进程退出 ⇒ CLI 必须等 `RunProfileSeams.Complete` 回调（应用的退出请求或信号处理器触发）
+拿到退出码。实现上用 `TaskCompletionSource` 挂在覆盖后的 `Complete` 上——
+**覆盖默认的 Complete 是刻意的**：默认写 `Environment.ExitCode`，这里退出码要经 `Main` 返回，
+两处都写会让哪次赢说不清。
+
+**判据**：`ForwardsTheProfileInvocationVerbatim`（T2108）从 `DshCliSeams.Profile` 替身拿
+**原始 options** 逐字段断言——`RunProfileSeams.Boot` 只看得到 boot 参数，
+看不到路由塞进去的 profile／patches／args，那是这条路由唯一可靠的观察面。
+
+**顺带一条端到端**：`RunsDumpConfigEndToEndThroughTheRealExecutable`（T2110）从判据进程启动
+**真的** `Dsh.Cli.exe --dump-config`，断言 stdout 与同夹具直调 `RunDumpConfig.Run` 的输出逐字节一致。
+**这条替代不了、也替代不了它**：`Main` 里的三件事（stdout BOM、进程层环境快照、退出码交回进程）
+没有任何替身用例直接跑到。期望不是手写的——两条路径共享下游但管道不同，比的是"管道不丢字节、不改编码"。
+
+**诚实边界**：生产路径「等 Complete」这一格**没有直接判据**（替身模拟的就是它的后果）；
+profile 档的真进程端到端要等真实启动链（真 `boot`）打通后才能补。如实记，不假造。
+
+**读数**：`Dsh.Cli.Tests` 188 → **189**（删 1 条随 N033 失效的 fail-loud 判据、加 2 条）。
+变异 M4 由「静默成功」换成「路由丢掉内层参数」（旧的随落地失效），6 条 **ALL DISCRIMINATING**；
+M1/M6 多红 T2110 是真实影响面——端到端判据观察的就是这份实现。还原后基线 20/20 绿。
+
+**全仓**：**8381 通过 / 13 跳过 / 0 失败（8394）**，净 +1（删 1 加 2）。护栏 34/34。
+差异账 434 条、硬错误 0（`N033` → `resolved`；`N034`／`N032` 仍 gap）。

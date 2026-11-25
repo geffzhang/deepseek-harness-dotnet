@@ -2,6 +2,7 @@ namespace Dsh.Cli;
 
 using Dsh.Boot.Cmdline;
 using Dsh.LaunchEnvironment;
+using Dsh.Loader;
 
 /// <summary>进程入口解析出来、供 <see cref="DshCli.RunAsync"/> 用的那几样事实。</summary>
 /// <param name="Version">正在跑的 DSH 版本（上游 <c>getDshRuntimeVersion()</c>）。</param>
@@ -35,13 +36,36 @@ public sealed record DumpConfigCall(
 /// <summary>一次进程调用的可换接缝；省略时接真实现。</summary>
 /// <remarks>
 /// <b>⚠️ 默认值必须是产品路径。</b> <see cref="DumpConfig"/> 为 <see langword="null"/> 时
-/// 直接调 <see cref="RunDumpConfig.Run"/>。写成"默认什么都不做"会让产品在测试之外
+/// 直接调 <see cref="RunDumpConfig.Run"/>；<see cref="Profile"/> 为 <see langword="null"/> 时
+/// 直接调 <see cref="ProfileBoot.RunProfileAsync"/>。写成"默认什么都不做"会让产品在测试之外
 /// 静默空转——而那样判据还是绿的（正是 <c>RunProfileSeams</c> 的文档警告过的那一族）。
 /// </remarks>
 public sealed record DshCliSeams
 {
     /// <summary>截获 <c>dump-config</c> 的转发内容；为空时接真 <see cref="RunDumpConfig.Run"/>。</summary>
     public Action<DumpConfigCall>? DumpConfig { get; init; }
+
+    /// <summary>
+    /// 完全替换 <c>profile</c> 档的执行；为空时接真 <see cref="ExecuteProfileAsync"/>。
+    /// </summary>
+    /// <remarks>
+    /// 判据用它拿到**原始的** <see cref="RunProfileOptions"/> 逐字段断言 ——
+    /// 那是这条路由唯一可靠的观察面（<see cref="RunProfileSeams.Boot"/> 只看得到 boot 的参数，
+    /// 看不到路由塞进去的 profile／patches／args）。
+    /// 返回值就是进程退出码：替身返回什么，<see cref="DshCli.RunAsync"/> 就交什么。
+    /// </remarks>
+    public Func<RunProfileOptions, RunProfileSeams, Task<int>>? Profile { get; init; }
+
+    /// <summary>
+    /// 覆盖 profile 档交给 <see cref="ProfileBoot.RunProfileAsync"/> 的那包接缝；
+    /// 为空时用产品默认（真进程、真磁盘、真信号）。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 判据注入时**必须**给 <see cref="RunProfileSeams.Complete"/> 一个能被观察的出口</b>：
+    /// 生产路径等的就是它（见 <see cref="ExecuteProfileAsync"/>）——
+    /// 替身不触发它，判据会永远等下去。
+    /// </remarks>
+    public RunProfileSeams? ProfileSeams { get; init; }
 }
 
 /// <summary>
@@ -144,10 +168,26 @@ public static class DshCli
                 return 0;
             }
 
-            case DshInvocation.ProfileInvocation:
-                throw new NotSupportedException(
-                    "dsh profile boot is not wired to the command line yet; "
-                    + "it needs the full process seams (N033)");
+            case DshInvocation.ProfileInvocation profile:
+            {
+                // ⚠️ 上游 `runProfile` 是「启动并返回 {ctx, shutdown}」——**它不等进程结束**。
+                //    进程靠信号处理器与应用自己的退出请求维持；`bin.ts` 里 await 完成后
+                //    Node 进程仍在跑。C# 的 `await Main` 返回即进程退出，所以这里必须
+                //    **等 `Complete` 回调**（应用的退出请求或信号处理器触发）再交出退出码。
+                var anchor = InstallAnchorSource.Resolve(anchorValue, options.Environment);
+                var profileOptions = BuildProfileOptions(profile, anchor, options);
+                var profileSeams = seams?.ProfileSeams;
+
+                if (seams?.Profile is { } handler)
+                {
+                    return await handler(profileOptions, profileSeams ?? ProductProfileSeams())
+                        .ConfigureAwait(false);
+                }
+
+                return await ExecuteProfileAsync(
+                    profileOptions,
+                    profileSeams ?? ProductProfileSeams()).ConfigureAwait(false);
+            }
 
             case DshInvocation.DumpConfigSchemaInvocation:
                 throw new NotSupportedException(
@@ -158,6 +198,61 @@ public static class DshCli
                 throw new InvalidOperationException(
                     "unhandled invocation kind: " + invocation.GetType().Name);
         }
+    }
+
+    /// <summary>把 <c>profile</c> 档的结论拼成 <see cref="RunProfileOptions"/>。</summary>
+    private static RunProfileOptions BuildProfileOptions(
+        DshInvocation.ProfileInvocation profile,
+        string anchor,
+        DshCliOptions options) => new()
+    {
+        Environment = options.Environment,
+        Profile = profile.Profile,
+        InstallAnchor = anchor,
+        RuntimeVersion = options.Version,
+        PatchFiles = profile.Patches,
+        Args = profile.Args,
+        FromDefaultProfile = profile.FromDefaultProfile,
+        Home = options.Home,
+    };
+
+    /// <summary>生产路径的 profile 接缝：<see cref="RunProfileSeams.Complete"/> 的完成码就是退出码。</summary>
+    /// <remarks>
+    /// <b>⚠️ 覆盖默认的 <c>Complete</c> 是刻意的。</b> 默认值写
+    /// <see cref="Environment.ExitCode"/>，但这里退出码要经 <see cref="DshCli.RunAsync"/> 交给
+    /// <c>Main</c> 由它返回 —— 若两者都做，「完成码」会被进程退出码覆盖两次，哪次赢都说不清。
+    /// </remarks>
+    private static RunProfileSeams ProductProfileSeams()
+    {
+        var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        return new RunProfileSeams
+        {
+            Plugins = new PluginTable(),
+
+            // ⚠️ lambda 而不是方法组：TrySetResult 返回 bool，直接赋给 Action<int> 是 CS0407。
+            Complete = code => done.TrySetResult(code),
+        };
+    }
+
+    /// <summary>真启动一个 profile，并等应用自己的退出请求给出退出码。</summary>
+    /// <param name="options">路由拼好的启动参数。</param>
+    /// <param name="seams">调用方给的接缝（可含替身）。</param>
+    /// <returns>应用退出请求给出的码。</returns>
+    /// <remarks>
+    /// <b>⚠️ 启动失败在这里直接冒出去。</b> 上游 <c>bin.ts</c> 对 <see cref="StartupError"/>
+    /// 另走 <c>reportStartupFailure</c> —— 那个类型本仓还没有对应物（它是一族启动期诊断），
+    /// 不硬造：其它异常原样抛，让调用方决定怎么报。
+    /// </remarks>
+    private static async Task<int> ExecuteProfileAsync(
+        RunProfileOptions options,
+        RunProfileSeams seams)
+    {
+        var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        seams = seams with { Complete = code => done.TrySetResult(code) };
+
+        _ = await ProfileBoot.RunProfileAsync(options, seams).ConfigureAwait(false);
+
+        return await done.Task.ConfigureAwait(false);
     }
 
     /// <summary>从 argv 中摘出 <c>--install-anchor</c>，返回它和剩下的参数。</summary>
