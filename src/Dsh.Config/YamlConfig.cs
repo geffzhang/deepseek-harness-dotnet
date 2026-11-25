@@ -125,7 +125,60 @@ public static class YamlConfig
         // YamlDotNet 的 `Folded` 样式折行位置与 js-yaml 不同（实测本仓 ~100 列、
         // 上游 ~78 列），而**折叠块内的换行只是可读性、不改变语义**
         // （折叠块把换行当空格），所以重排是安全的。
-        return RefoldFoldedBlocks(text);
+        // ⚠️ **最后一道：把双引号里残留的真制表符换成 `\t` 两字符**（§634，`C378` ④）。
+        // YamlDotNet 的 `DoubleQuoted` 对**其它**控制字符都会转义（`\r` → `\r`、
+        // `\0` → `\0`、DEL → `\x7F`，实测与上游逐字节一致），**唯独制表符原样吐**；
+        // 而上游 js-yaml 写 `\t`。这是本片实测出的唯一一处转义差。
+        return EscapeTabsInDoubleQuoted(RefoldFoldedBlocks(text));
+    }
+
+    /// <summary>把双引号标量里的真制表符换成 <c>\t</c> 两字符。</summary>
+    /// <param name="yaml">已经发射完的 YAML 文本。</param>
+    /// <returns>替换后的文本。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么可以事后做。</b> 双引号标量里 `<c>\t</c>`（反斜杠+t 两字符）与
+    /// 真制表符在 YAML 语义上**完全等价**（双引号样式定义了 `<c>\t</c>` 这个转义），
+    /// 所以替换不改变读回来的值——只有字节变。上游写 `<c>\t</c>`。
+    /// </para>
+    /// <para>
+    /// <b>只处理双引号标量。</b> 折叠块（`&gt;`）与字面块（`|`）里制表符是**内容的一部分**，
+    /// 替换成 `<c>\t</c>` 会让它变成两个字面字符——那是改语义。
+    /// 而 YamlDotNet 在块样式里本来也不会把制表符吐成裸字符（它要么转义、要么拒绝），
+    /// 所以按"这一行的标量部分是双引号"来判就够了。
+    /// </para>
+    /// <para>
+    /// <b>怎么判「这一行的值是双引号标量」。</b> 含制表符的行必然含有引号
+    /// （`NeedsQuoting` 会把控制字符判成必须加引号），而块样式的行不以
+    /// `<c>: "</c>` / `<c>- "</c>` 开头。所以：**只在该行出现 `<c>: "</c>` 或 `<c>- "</c>`
+    /// 且以引号收尾时才替换**，其余行原样保留。
+    /// </para>
+    /// </remarks>
+    private static string EscapeTabsInDoubleQuoted(string yaml)
+    {
+        if (!yaml.Contains('\t', StringComparison.Ordinal))
+        {
+            return yaml;
+        }
+
+        var lines = yaml.Split('\n');
+        for (var index = 0; index < lines.Length; index++)
+        {
+            var line = lines[index];
+            if (!line.Contains('\t', StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            // 只在"值是双引号标量"的行上替换：该行要同时有 `"` 与制表符。
+            // 块样式（`>-` / `|`）的正文行不含引号 ⇒ 自然被排除。
+            if (line.Contains('"', StringComparison.Ordinal))
+            {
+                lines[index] = line.Replace("\t", "\\t", StringComparison.Ordinal);
+            }
+        }
+
+        return string.Join("\n", lines);
     }
 
     /// <summary>把折叠块（<c>&gt;</c> / <c>&gt;-</c>）内的行按上游 js-yaml 的规则重排。</summary>

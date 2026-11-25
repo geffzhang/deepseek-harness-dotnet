@@ -345,14 +345,86 @@ public sealed class YamlConfigTests
 
         var dumped = YamlConfig.Dump(value);
 
-        // 有双引号包着（不裸写）。
-        Assert.Contains("a: \"", dumped, StringComparison.Ordinal);
-        // 反向：**裸制表符紧跟在冒号后**的那种写法不该再出现。
-        Assert.DoesNotContain("a: x\ty", dumped, StringComparison.Ordinal);
+        // ⚠️ §634 起这条升级成**逐字节**：制表符要写成 `\t` 两字符（反斜杠 + t），
+        // 不是真制表符。上游 js-yaml 实测就是 `a: "x\ty"`。
+        // 先前只能断言"有引号、不裸写"——那是 §631 的水平（当时只做到不裸写，
+        // 真制表符仍然在引号里）。现在两字符形态也对上了。
+        Assert.Contains("a: \"x\\ty\"", dumped, StringComparison.Ordinal);
 
-        // 往返仍无损（值本身不能变）——那才是这条修复的实际收益。
+        // 反向：**裸制表符不该出现**（含"在引号里的真制表符"）。
+        Assert.DoesNotContain("\t", dumped, StringComparison.Ordinal);
+
+        // 往返仍无损（`\t` 与真制表符在 YAML 里等价）——那才是这么改的前提。
         var reloaded = Assert.IsType<Dictionary<string, object?>>(YamlConfig.Load(dumped));
         Assert.Equal("x\ty", reloaded["a"]);
+    }
+
+    /// <summary>其它控制字符的转义形态与上游一致（不只制表符）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>§634 实测：本仓除制表符外**本来就对**。</b> 逐个对撞上游 js-yaml：
+    /// <c>\r</c> → <c>"a\rb"</c>、<c>\0</c> → <c>"a\0b"</c>、DEL →
+    /// <c>"a\x7Fb"</c>——三个都与上游逐字节相同，只有 <c>\t</c> 本仓原先吐真制表符。
+    /// </para>
+    /// <para>
+    /// <b>这条是"别把修一处搞成改一片"的护栏。</b> 制表符的修法是在出口做字符替换；
+    /// 一个"顺手把所有控制字符都自己转义"的实现很容易把已经被 YamlDotNet 正确转义的
+    /// <c>\r</c> / <c>\0</c> / DEL 搞坏。三个值各自钉住在场，防止那种过度修复。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void Dump_WhenAValueHoldsOtherControlCharacters_ShouldEscapeThemLikeUpstream()
+    {
+        var value = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["cr"] = "a\rb",
+            ["nul"] = "a\0b",
+            ["del"] = "a\u007fb",
+        };
+
+        var dumped = YamlConfig.Dump(value);
+
+        Assert.Contains("cr: \"a\\rb\"", dumped, StringComparison.Ordinal);
+        Assert.Contains("nul: \"a\\0b\"", dumped, StringComparison.Ordinal);
+        Assert.Contains("del: \"a\\x7Fb\"", dumped, StringComparison.Ordinal);
+    }
+
+    /// <summary>含制表符的值**不走块样式**（块样式写不出 `\t` 转义）⇒ 双引号 + `\t`。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>这条钉的是 `NeedsFolding` 里的那个排除。</b> `<see cref="NeedsFolding"/>`
+    /// 对含控制字符的值返回 <see langword="false"/>，理由是**块样式写不出制表符转义**
+    /// ——块里的制表符是内容，只能原样吐；而双引号样式能写 `\t`。
+    /// </para>
+    /// <para>
+    /// ⚠️ <b>我第一版这条写错了。</b> 我以为"超长 ⇒ 折叠块"，于是夹具用了 20 个 word
+    /// 加一个制表符、断言它走块样式。实际输出是**双引号**（正是那个排除在起作用）——
+    /// **判据的前提错了，不是实现错了**。这已经是这一族里第三次（§628 空列表、
+    /// §632 不可断长词、本条），共同点是**我对上游/实现某条分支的预期没验证就写进断言**。
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void Dump_WhenAValueHoldsATab_ShouldUseDoubleQuotesNotABlockScalar()
+    {
+        var value = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["s"] = "x\ty " + string.Join(' ', Enumerable.Repeat("word", 20)),
+        };
+
+        var dumped = YamlConfig.Dump(value);
+
+        // 双引号样式（不是 `>` 也不是 `|`）—— 因为块样式写不出 `\t`。
+        Assert.Contains("s: \"", dumped, StringComparison.Ordinal);
+        Assert.DoesNotContain("s: >", dumped, StringComparison.Ordinal);
+        Assert.DoesNotContain("s: |", dumped, StringComparison.Ordinal);
+
+        // 制表符写成两字符，且全文没有真制表符。
+        Assert.Contains("\\t", dumped, StringComparison.Ordinal);
+        Assert.DoesNotContain("\t", dumped, StringComparison.Ordinal);
+
+        // 往返无损（`\t` 与真制表符等价，这是替换的前提）。
+        var reloaded = Assert.IsType<Dictionary<string, object?>>(YamlConfig.Load(dumped));
+        Assert.Equal(value["s"], reloaded["s"]);
     }
 
     /// <summary>顶层序列保持零缩进（`indentSequences` 不该动它）。</summary>
