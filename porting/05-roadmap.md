@@ -55592,3 +55592,44 @@ M7 第一版锚点取的是那句 `// 见 WriteAsync 的同处说明。`，替�
   本该命中 1 次而得 0，是锚点写错（或残留），不是两者之一。
   修法照本仓范式：**读时归一化成 `\n`、写回时按原始行尾还原**。
   修好后重跑：5 条全判别、`problems=0`、`missed=[] extra=[]`。
+
+## §628 `--dump-config` 的执行入口（上游 `runDumpConfig` 的等价物）（2026-11-25）
+
+判据 6（`Dsh.Cli.Tests` 95 → 101）、变异 5 **全判别**、**对拍 5 档（接线核心 2 档逐字节一致）**。
+
+- **接上 §627 留下的最后一层。** §627 做的是「层怎么收集」（纯函数），
+  本片是**执行入口**：`src/Dsh.Cli/RunDumpConfig.cs` 的 `RunDumpConfig.Run`
+  = `PrepareProfile` → `ConfigDumpLayers.Collect` → `ConfigDump.Render`。
+  **三步全有等价物，缺的只是接起来的这 10 行**；`DshInvocation.ConfigDump` 与
+  `DshArgs` 的 `--dump-config` 解析也早已完整 ⇒ 本片之前命令行能解析"要 dump"但**没人接**。
+- **三条最容易错的接线**：① `defaultOnly` 要**同时**喂装载（`userLayer: !defaultOnly`）
+  与层收集——只关一处会留下"层收集跳过了但装载仍去解析坏文件"的半吊子状态；
+  ② 渲染基址是 **profile 目录里的根配置文件**（上游注释：
+  `The dump anchors on the same empty root file the boot includes.`），
+  锚错了在"恰好 cwd 里也有一份"时看不出症状，换个目录就整份崩；
+  ③ 诊断前缀要一路传到 `PrepareProfile`／`Collect`／`Render` 三处。
+- **⚠️ 判据第一版全红，而我先怀疑错了对象。** 夹具用空 bundle 列表 ⇒ 根配置是 `[]`、
+  没有层能改它 ⇒ 渲染输出**只有一个换行**（`Group` 对空行集不产出任何行），
+  三条判据全红。**那不是实现错，是判据的前提错**——判别依据：上游也这么渲染。
+  修法是把夹具造得像上游真实形态（`<install>/node_modules/<pkg>/package.json`
+  带 `dsh.bundle.patch`），修完全绿。
+  **「判据的错」与「实现的错」症状一样，区别在于查上游**：前者上游说"本该如此"，
+  后者上游说"不这样"。**先查上游再改实现。**
+- **⚠️ 变异 M2/M4 打中 5 条，那是对的。** 我第一次把预期表写成只打中 1 条 ⇒ 报 `extra`。
+  但锚到 cwd ⇒ 文件不存在 ⇒ 渲染**直接抛**，每条用例都在调用处炸；
+  写死 `Console.Out` ⇒ 给的 writer 一个字都收不到，凡读输出的判据全红。
+  **这是"整个函数不可用"，不是"某条路径错了"** ⇒ 照实写全预期表。
+  **但 T266 不在其中**：它断言异常消息，而异常在**渲染之前**就抛了（`Collect` 抛）。
+- **对拍是"同一个 home"那种**（最强）：本仓 `installAnchor` 是参数（`C192`），
+  指向上游 `apps/cli/package.json` ⇒ bundle 解析到同一批真实包；
+  顺序是「先跑上游造树（它 init profile 目录）→ 再让本仓装载同一棵」。
+  `B/default-only` 与 `B/full` **逐字节一致（6 行 / 84 字节）** ← 本片的判据。
+- **⚠️ 三处 MISMATCH 全是既有表示层差异，已登记 `C377`**：① `inject` 数组形态
+  本仓不认 ⇒ 跳过整个 `dsh-headless` bundle（383 vs 309 行）；② `!!js` 引号风格；
+  ③ 渲染时不过 `sortKeys` ⇒ 覆盖层的 `config`／`disabled` 顺序相反。
+  **都不修，理由是归属不是难度**：① 要改 `EntryOptions.Inject` 的类型，
+  波及 `EntryDocument`／`PatchDocument`／`Loader.MergeInject`，是另一个量级；
+  ② 引号策略在 `YamlConfig.Dump`，那是**所有** YAML 输出的公共层；
+  ③ 要先判上游那是故意还是疏漏。
+  ⚠️ 对拍脚本对 ② 抹平（注释写明"已记进差异账"），对 ① **不抹平**——
+  它让整个 bundle 缺席，抹平等于假装装载成功了。

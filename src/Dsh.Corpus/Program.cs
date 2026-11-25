@@ -70,6 +70,9 @@ public static class Program
     /// <summary>已知模式：收集 <c>--dump-config</c> 的补丁层。</summary>
     public const string ConfigDumpLayersMode = "config-dump-layers";
 
+    /// <summary>已知模式：跑完整的 <c>--dump-config</c> 入口（装载 → 收层 → 渲染）。</summary>
+    public const string RunDumpConfigMode = "run-dump-config";
+
     /// <summary>进程入口。</summary>
     /// <param name="args">第一个参数是模式名。</param>
     /// <returns>0 表示程序跑完了（判定看 stdout）；2 表示用法错。</returns>
@@ -78,14 +81,14 @@ public static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine(
-                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}, {DeriveMode}, {PlaceholderMode}, {OverrideMode}, {TokenMode}, {ConfigDumpLayersMode}");
+                $"usage: Dsh.Corpus <mode> [--boundary N]\n  modes: {SessionEventMode}, {BomMode}, {TailMode}, {RoundTripMode}, {ForkMode}, {StreamExpandMode}, {DeriveMode}, {PlaceholderMode}, {OverrideMode}, {TokenMode}, {ConfigDumpLayersMode}, {RunDumpConfigMode}");
             return 2;
         }
 
         var mode = args[0];
         if (mode is not (SessionEventMode or BomMode or TailMode or RoundTripMode or ForkMode
             or StreamExpandMode or DeriveMode or PlaceholderMode or OverrideMode or TokenMode
-            or ConfigDumpLayersMode))
+            or ConfigDumpLayersMode or RunDumpConfigMode))
         {
             Console.Error.WriteLine($"unknown mode: {mode}");
             return 2;
@@ -108,6 +111,7 @@ public static class Program
             OverrideMode => ParseOverride(),
             TokenMode => ReplaceTokens(),
             ConfigDumpLayersMode => CollectConfigDumpLayers(),
+            RunDumpConfigMode => RunDumpConfigEntry(),
             _ => RunSessionEvents(),
         };
 
@@ -1243,6 +1247,73 @@ public static class Program
 
             builder.Append(']');
             return builder.ToString();
+        }
+    }
+
+    /// <summary>
+    /// 跑完整的 <c>--dump-config</c> 入口（装载 → 收层 → 渲染），把 YAML 写到 stdout。
+    /// </summary>
+    /// <returns><c>--dump-config</c> 打出来的 YAML 文本。</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>这个模式只服务于对拍，不是语料被测方。</b>
+    /// 它与上一片的 <see cref="ConfigDumpLayersMode"/> 分工不同：那个只交**层列表**
+    /// （守的是"层怎么收"），这个交**整份渲染产物**（守的是"接线对不对"）。
+    /// 后者才能证明「装载用同一个 profile 目录、渲染锚在同一个根文件上」这两件事。
+    /// </para>
+    /// <para>
+    /// <b>输入是 three 个字段：</b><c>profile</c>／<c>home</c>／<c>installAnchor</c>／
+    /// <c>runtimeVersion</c>／<c>defaultOnly</c>／<c>patches</c>。
+    /// <c>installAnchor</c> 必须由调用方给——上游它是模块级常量
+    /// （<c>INSTALL_ANCHOR = ../package.json</c>），本仓做成参数（<c>C192</c>），
+    /// 于是对拍可以让两边**指向同一个锚点**，bundle 解析到同一批真实包。
+    /// </para>
+    /// <para>
+    /// ⚠️ <b>home 也由调用方给</b>，且对拍时两边必须是**同一个** home：
+    /// 上游 <c>runDumpConfig</c> 会顺手把 profile 目录 init 出来（<c>prepareProfile</c> 里
+    /// 写根配置），所以先跑上游、再跑本仓，本仓就装载上游造好的那份目录——
+    /// 那才是"两条路锚在同一棵树上"的真验证。
+    /// </para>
+    /// </remarks>
+    private static string RunDumpConfigEntry()
+    {
+        var input = Console.In.ReadToEnd();
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(input);
+        }
+        catch (JsonException error)
+        {
+            return "{\"error\":" + JsonText(OneLine(error.Message)) + "}";
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            var patches = new List<string>();
+            foreach (var overlay in root.GetProperty("patches").EnumerateArray())
+            {
+                patches.Add(overlay.GetString()!);
+            }
+
+            var writer = new StringWriter();
+            RunDumpConfig.Run(
+                root.GetProperty("profile").GetString()!,
+                root.GetProperty("defaultOnly").GetBoolean(),
+                patches,
+                root.GetProperty("fromDefaultProfile").ValueKind == JsonValueKind.Null
+                    ? null
+                    : root.GetProperty("fromDefaultProfile").GetString(),
+                root.GetProperty("installAnchor").GetString()!,
+                root.GetProperty("runtimeVersion").GetString()!,
+                output: writer,
+                home: root.GetProperty("home").GetString(),
+                binName: root.GetProperty("binName").ValueKind == JsonValueKind.Null
+                    ? null
+                    : root.GetProperty("binName").GetString());
+
+            return writer.ToString();
         }
     }
 

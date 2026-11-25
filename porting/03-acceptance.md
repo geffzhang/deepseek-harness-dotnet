@@ -7536,3 +7536,97 @@ def write(path, text):               # 写回时按**原始行尾**还原
 `Dsh.Cli.Tests` 86 → **95**（+9）；变异 5 条全判别（**重跑后**，`problems=0`，`missed=[] extra=[]`）且源码无残留；对拍 **8/8**；护栏 34/0/0。
 
 第 470 次整份重跑：**61 个测试工程 8247 通过 / 13 跳过 / 0 失败（总计 8260）**，与第 469 次（§626 的 8238／13／0）**逐格对撞只有一格变化**——`Dsh.Cli.Tests` 86 → **95**（本片新增 9 条），其余 60 格逐位一致。全量 `dotnet build Dsh.slnx -c Debug --nologo` **0 警告 0 错误**。
+
+## §628 `--dump-config` 的执行入口（上游 `runDumpConfig` 的等价物）（2026-11-25）
+
+判据 6（`Dsh.Cli.Tests` 95 → 101）、变异 5 条**全判别**且源码无残留；
+**对拍 5 档，本片接线核心的两档逐字节一致（6 行 / 84 字节）**。
+
+### 落点：§618 那条缺口的最后一层
+
+§627 把「层怎么收集」（`ConfigDumpLayers.Collect`）做掉了，但那只是纯函数。
+本片接上**执行入口**——`src/Dsh.Cli/RunDumpConfig.cs` 的 `RunDumpConfig.Run`，
+上游 `apps/cli/src/dump-config.ts` 的 `runDumpConfig`：
+
+```
+prepareProfile(profile, !defaultOnly, fromDefaultProfile)   ← ProfileBoot.PrepareProfile
+  → collectConfigDumpLayers(loaded, defaultOnly, patches)   ← ConfigDumpLayers.Collect
+    → renderConfigDump(NAME, join(loaded.dir, ROOT), layers) ← ConfigDump.Render
+```
+
+**三步全都有等价物，缺的只是把它们接起来的这 10 行。**
+`DshInvocation.ConfigDump` 与 `DshArgs` 的 `--dump-config` 解析也早已完整——
+所以本片之前，命令行能解析出"要 dump"，但**没人接**。
+
+### 三条最容易错的接线
+
+1. **`defaultOnly` 要喂给两个地方**：装载的 `userLayer: !defaultOnly` 与层收集的
+   `defaultOnly`。两者是**同一个开关**，只关一处会留下半吊子状态——
+   关了层收集但没关装载，`PrepareProfile` 仍会去解析那份可能坏掉的
+   `cordis.patch.yml`，而恢复通道存在的全部理由就是那份文件坏了。
+2. **渲染的基址是 profile 目录里的根配置文件**，不是 cwd、也不是 bundle 文件。
+   上游注释：`// The dump anchors on the same empty root file the boot includes.`
+   锚错了在"恰好 cwd 里也有一份"时**看不出任何症状**，换个目录跑就整份 dump 崩掉。
+3. **诊断前缀一路传到底**（`prefix` 给 `PrepareProfile`、`Collect`、`Render` 三处）。
+   传丢了会在覆盖层读不出来时打 `dsh:` 而不是调用方给的前缀。
+
+### ⚠️ 判据第一版全红：我对「空列表渲染成什么」的假设是错的
+
+第一版夹具用**空 bundle 列表**的 profile，于是根配置是 `[]`、没有层能改动它
+⇒ `ConfigDump.Render` 输出**只有一个换行**（`Group` 对空行集不产出任何行），
+而三条判据都在断言"输出里有某个字符串" ⇒ 一起红。
+
+**这不是实现错了，是判据的前提错了**——判别依据是：上游也这么渲染。
+修法是**把夹具造得像上游真实形态**：`<install>/node_modules/<pkg>/package.json`
+带 `dsh.bundle.patch`，bundle 层于是有真实补丁（上游 `--dump-config` 的 382 行正是这个形状）。
+修完 6 条全绿。
+
+**「判据的错」与「实现的错」在症状上长得一样**，区别在于：前者你去查上游会发现
+"它本来就该是这样"，后者查上游会发现它不这样。**先查上游再改实现**，这条又一次救了我。
+
+### ⚠️ 变异 M2/M4 打中全部：那是对的，预期表得照实写
+
+两条变异（渲染锚到 cwd、输出写死 `Console.Out`）各打中 5 条判据。
+我第一次把预期表写成只打中 1 条，于是报 `extra`。
+**但「打中全部」是正确的影响面**：锚到 cwd ⇒ 那份文件不存在 ⇒ 渲染**直接抛**，
+每条用例都在调用处炸；写死 `Console.Out` ⇒ 给的 `StringWriter` 一个字都收不到，
+凡读输出的判据全红。**这是「整个函数不可用」，不是「某条路径错了」。**
+⇒ 照实写全预期表（§627 的教训：影响面由**场景**决定）。
+
+**但 T266 不在其中**：它断言的是**异常消息**，而异常在**渲染之前**就抛了
+（覆盖层读不出来 ⇒ `Collect` 抛），根本走不到渲染与输出那两步。
+
+### 对拍：同一个 home，先跑上游造树、再让本仓装载同一棵
+
+**这是最强的那种对拍。** 本仓 `RunDumpConfig.Run` 的 `installAnchor` 是参数（`C192`），
+可以指向上游 `apps/cli/package.json`，于是 bundle 解析到**同一批真实包**；
+上游那个是模块级常量，改不了 ⇒ 只能让本仓对齐上游。
+
+- `B/default-only` 与 `B/full`：**逐字节一致（6 行 / 84 字节）** ← **这就是本片的判据**
+- `A/headless-default-only`、`A/acp-default-only`、`B/full-with-overlay`：MISMATCH
+
+### ⚠️ 三处 MISMATCH 全是**既有表示层**的差异，已登记 `C377`
+
+| 差异 | 归属 | 症状 |
+|---|---|---|
+| `inject: [...]` 数组形态不被接受 | `EntryDocument`／`EntryOptions` | 本仓跳过整个 headless bundle（上游 383 行 vs 本仓 309 行） |
+| `!!js` 引号风格 | `YamlConfig.Dump` | 上游单引号、本仓双引号（语义等价） |
+| 渲染时不过 `sortKeys` | `ConfigDump.Render` | 覆盖层那几行 `config` 与 `disabled` 顺序相反 |
+
+**都不修，理由是归属而不是难度**：① 要改 `EntryOptions.Inject` 的类型（映射 → 双形态联合），
+波及 `EntryDocument`／`PatchDocument`／`Loader.MergeInject` 三处，是另一个量级的片；
+② 改引号策略要动 `YamlConfig.Dump` 的 `ScalarStyle` 选择，而那是**所有** YAML 输出的公共层；
+③ 要判断"渲染时该不该过 `sortKeys`"得先确认上游那是有意还是疏漏。
+
+⚠️ **本对拍脚本对三处的处理是显式的**：`normalize()` 抹平引号风格（注释写明"已记进差异账"），
+而 `inject` 数组那条**不抹平**——它让整个 bundle 缺席，抹平就等于假装装载成功了。
+
+### 验收读数
+
+`Dsh.Cli.Tests` 95 → **101**（+6）；变异 5 条全判别（`problems=0`，`missed=[] extra=[]`）
+且源码无残留；对拍 5 档、接线核心 2 档逐字节一致；护栏 34/0/0。
+
+第 471 次整份重跑：**61 个测试工程 8253 通过 / 13 跳过 / 0 失败（总计 8266）**，
+与第 470 次（§627 的 8247／13／0）**逐格对撞只有一格变化**
+——`Dsh.Cli.Tests` 95 → **101**（本片新增 6 条），其余 60 格逐位一致。
+全量 `dotnet build Dsh.slnx -c Debug --nologo` **0 警告 0 错误**。

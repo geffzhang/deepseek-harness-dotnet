@@ -148,3 +148,28 @@ BOM 那两条最接近可做：入口在、`ConsoleEncoding` 已被 `Dsh.Corpus`
 因为语料要的是"逐字节的输出"，而这里要守的是"层的顺序、label 的形状、
 『缺席』与『空』的区别"，这三样**结构化之后才看得见**。
 ⇒ **输入的形状是脚本约定，不是语料约定**。
+
+## §628 之后：`config-dump-headless` 为什么**仍然**不能录（2026-11-25）
+
+§627 记的是「层收集缺装配层」，§628 把**执行入口**也接上了。但语料**还是录不了**，
+而且现在能说清**卡在哪**了——`C377` 的第 ① 条：
+
+**上游 `dsh-headless` 的 bundle 补丁里有 `inject: [headlessStartup]`（数组）。**
+本仓 `EntryOptions.Inject` 是 `IReadOnlyDictionary<string, object?>`（**只认 mapping**）
+⇒ 报 `config entry key 'inject' must be a mapping` 并**跳过整个 bundle**。
+实测：上游 `--dump-config` 383 行 / 本仓 309 行，差的正是那 74 行。
+
+上游 `Inject.resolve`（`vendor/cordis/src/registry.ts:65`）明确两种都收：
+```ts
+if (Array.isArray(inject)) { for (const name of inject) result[name] = null }
+```
+
+⇒ **这不是"接线没做"，是"表示层装不下上游的合法写法"。**
+录语料的前提是两边能在**同一份输入**上产出**同一份输出**，而本仓现在连装载
+那个 bundle 都做不到。**语料纪律第 1 条禁止手写 `.expected.json`**，
+所以仍然宁可不录。
+
+**下一刀的落点因此变了**：不再是「CLI 入口」（§628 已做），
+而是 **`EntryOptions.Inject` 的双形态**（`C377` ①）。
+那块一动就是 `EntryDocument`／`PatchDocument`／`Loader.MergeInject` 三处，
+是另一个量级的片——但它也是 `config-dump-headless` 唯一的拦路石。
