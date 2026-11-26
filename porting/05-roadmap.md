@@ -56736,3 +56736,27 @@ Provide 的 fiber 上，`fiber.DisposeAsync()` 之后 `ctx.Get("fs")` 回到 nul
 ——`read-image` 350、`read-render` 244、`read` 210、`edit` 169、`write` 153、`sandbox` 131、
 `index` 98、`read-target` 34、`session-cwd` 25、`mutation-result` 21。它也是
 `fs/write-intent`／`fs/observed` 的发出方——§662 的观测策略只有到那一步才真的跑起来。
+## §668 tool-fs 第一片已落：写后观测（2026-11-26）
+
+`tool-fs` 最小的那块：`mutation-result.ts`（21 行）→ `Dsh.Tools/FsMutationResult.cs`。
+判据 3 条（T2321–T2323）。
+
+**它的意义不在代码量，在于它是工具层第一次真的发出 `fs/observed`。** §662 落观测策略时，
+24 条判据全是直接 `ctx.Emit`／`ctx.Waterfall`——也就是说"工具改完文件之后，策略真的知道吗"
+这个问题**一次都没被测过**。T2323 补的就是这条端到端：写一次 → 经工具层记账 →
+`fs/edit-intent` 返回那个版本。
+
+**两条如实记账**：`C392`（`Omit<T,'version'> & { path }` 在 C# 没有对应构造 ⇒ 接缝只给路径）；
+`C393`（**gap**）——上游靠结构化类型让 `exec` 直接当 actor，本仓 `ToolExecution` 没实现
+`IFsObservationActor`，直接传会被判"没有 owner"，观测记不进去、编辑永远要求先读。
+所以这里的 actor 要**显式给**，agent→session 的桥与 `C309` 是同一族缺口。
+
+**判据侧两次踩坑，都是夹具错**：① 记账与查询用了两个包装实例（同一个会话、两个 owner）⇒ 先报"没读过"；
+② 以为 display 路径与 process 路径会分叉——本地后端在绝对解析下它们同串，真分叉要别名/符号链接夹具。
+两处都删/改成真断言，不留下"看起来在测什么"的假判据。
+
+读数：`Dsh.Tools.Tests` 1233 → **1236**；全仓 **8590 / 13 / 0（8603）**；护栏 36/36；差异账 448。
+
+**下一片**：`session-cwd` 与 `read-target` 卡在同一座桥上（`workingDirectory` 只收 `Session`，
+工具层手里是 agent 键）。要么先补桥，要么先落不需要 cwd 的 `write`／`edit`／`sandbox`——
+后者更省事，但 `read`／`read-image` 两族会一直悬着。

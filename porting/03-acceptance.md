@@ -9088,3 +9088,26 @@ service 是 goal 域最后一大块。
 - **这是同一族的第三次**（§661 重复词表、§665 重复可写根，中间 §663 刚立了"grep 三轮"的规矩）。
   记进 `16-methodology.md` §667：规矩写在账本上不算数，**动手前那一次 grep 才算**；
   而且这次 `grep "SandboxRoots\|WritableRoots"` 就能命中——命中不了的是"按语义找"。
+## §668 tool-fs 第一片：写后观测（`mutation-result`）（2026-11-26）
+- 新增 `src/Dsh.Tools/FsMutationResult.cs`（上游 `tool-fs/src/mutation-result.ts`，21 行）：
+  写完之后**记一次"在场"观测**（带写后的版本），并返回 `ctx.fs.processPath(target)`。
+- **这是工具层第一次真的发出 `fs/observed`。** §662 的观测策略此前 24 条判据全是直接
+  `ctx.Emit`／`ctx.Waterfall`，**没有一条经过工具层**——"工具改完文件之后策略真的知道吗"
+  这个问题一直没人问过。本片新增的 T2323 就是端到端那一条：写一次 → 经工具层记账 →
+  `fs/edit-intent` 拿到那个版本。
+- 3 判据（T2321–T2323）：观测带**写后**版本且 actor 是这次执行、返回规范路径（绝对且等于
+  `processPath`）、以及上面那条端到端。新增对 `Dsh.Fs.Local`／`Dsh.Fs.ObservationPolicy` 的
+  测试引用。
+- **两条如实记账**：`C392`（上游 `Omit<T,'version'> & { path }` 在 C# 没有对应构造，接缝只给
+  路径，结果字段合并归调用方）；`C393`（`gap`，工具层发观测必须**显式给 actor**——上游靠结构化
+  类型让 `exec` 直接当 actor，本仓 `ToolExecution` 没实现 `IFsObservationActor`，
+  直接传会被判"没有 owner"，观测记不进去、编辑永远要求先读。agent→session 的桥属 `C309`
+  那一族，未接）。
+- **判据侧两处踩坑（都是夹具错，不是实现对）**：① 记账与查询用了**两个**包装实例即使装着同一个
+  会话也是两个 owner ⇒ 先报"没读过"；② 以为本地后端的 display 路径与 process 路径会分叉——
+  在绝对解析下它们同串，真正分叉是别名/符号链接，本片不造那个夹具，于是删掉那条假断言。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Tests` 1233 → **1236**；
+  全仓 **8590 通过 / 13 跳过 / 0 失败（8603）**（跑批一次同一条时序偶发，单跑全绿）。
+- `session-cwd`／`read-target` **本片没动**：它们要 `workingDirectory.ensure(agent, signal)`，
+  而本仓的服务只收 `Session`（`Get(Set)`），agent→session 的桥与 `C393` 是同一个缺口。
+  下一片要么先补这座桥，要么从不需要 cwd 的模块（`read-image` 之外的 `write`/`edit`/`sandbox`）开始。
