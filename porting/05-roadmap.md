@@ -56712,3 +56712,27 @@ Provide 的 fiber 上，`fiber.DisposeAsync()` 之后 `ctx.Get("fs")` 回到 nul
 
 **下一片**：`tool-fs`（1561 源／3245 判据）——这套基础设施真正的消费者，也是 `fs/write-intent`／
 `fs/observed` 的发出方；只有它落地，§662 的观测策略才会真的在链路上跑。
+## §667 合并重复的"可写根"规则（2026-11-26）
+
+**为 `tool-fs` 做盘点时发现的东西比 `tool-fs` 本身更要紧**：`Dsh.Tools/SandboxRoots.cs`
+从 §4xx 起就有 `WritableRoots(policy)`（上游 `sandbox/src/roots.ts`），而 §665 我在
+`Dsh.Fs.Sandbox` 里又写了一份语义相同的。根因是层次——文件栅栏在 `Dsh.Tools` 之下，引不到它。
+
+处置照 §664 的结论"一条规则只能有一个家"：实现搬到 **L4**（`SandboxWritableRoots`，与
+`SandboxExecutionPolicy` 同家），`Dsh.Tools.SandboxRoots` 退化成一个转发壳（公开面不变，
+`ToolRuntime` 与 5 条判据零改动），`Dsh.Fs.Sandbox` 删掉自己那份。
+
+**为什么规则该在 L4 而不是"把 Fs.Sandbox 提上去"**：提上去会让工具层引它时犯同层横向边；
+而"`workspace-write` ＝ 工作区根 ＋ 平台临时区"这句话属于沙箱**词表**，与策略记录同层才对。
+
+**这是同一族的第三次**：§661 重复了 fs 词表、§665 重复了可写根，中间 §663 刚立了
+"grep 三轮（上游类型名 / 上游模块路径 / 引用点计数）"的规矩。规矩写在账本上不算数，
+**动手前那一次 grep 才算**。这次只要 `grep -rn "SandboxRoots\|WritableRoots" src/` 就能命中。
+
+读数（纯合并，判据不变）：全仓 **8587 / 13 / 0（8600）**；护栏 36/36；build 0 警告 0 错误。
+
+**下一片仍然是 `tool-fs`**（1561 源／3245 判据）。盘点已做完，缺失面清楚：
+`error.ts`（`FsDiagnostics` 已有）、`diff.ts`（`FsResultDiff` 已有）之外的十个模块
+——`read-image` 350、`read-render` 244、`read` 210、`edit` 169、`write` 153、`sandbox` 131、
+`index` 98、`read-target` 34、`session-cwd` 25、`mutation-result` 21。它也是
+`fs/write-intent`／`fs/observed` 的发出方——§662 的观测策略只有到那一步才真的跑起来。

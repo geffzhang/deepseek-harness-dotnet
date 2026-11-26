@@ -9073,3 +9073,18 @@ service 是 goal 域最后一大块。
   不要重跑、也不要先怀疑判据。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**；`Dsh.Fs.Sandbox.Tests` 5 → **11**；
   全仓 **8587 通过 / 13 跳过 / 0 失败（8600）**（跑批一次 `Dsh.Tools.Tests` 偶发 1 条，单跑全绿，§130 家族）。
+## §667 合并重复的"可写根"规则：一条规则只能有一个家（2026-11-26）
+- **盘点 `tool-fs` 时发现的重复**：`Dsh.Tools/SandboxRoots.cs` 从 §4xx 起就有
+  `WritableRoots(policy)`（上游 `sandbox/src/roots.ts`，含 `CanonicalPath` 的链接解析），
+  有 5 条判据；§665 又在 `Dsh.Fs.Sandbox` 里写了一份语义相同的 `WritableRoots.Of`。
+  根因是**层次**：文件栅栏在 `Dsh.Tools` **之下**，引不到那个类，于是顺手抄了一份。
+- 处置：把实现搬到 **L4**（`Dsh.Sandbox.Escalation/SandboxWritableRoots.cs`，`CanonicalPath` ＋
+  `WritableRoots`），`Dsh.Tools.SandboxRoots` 变成**转发壳**（公开面不变 ⇒ `ToolRuntime` 与
+  5 条判据一行不改），`Dsh.Fs.Sandbox` 删掉自己那份、改指 L4。
+- **为什么不是"把 Fs.Sandbox 提到 L5"**：那会让工具层要引它时犯同层横向边（§195/§212）；
+  规则属于"沙箱词表"，落在 L4 与 `SandboxExecutionPolicy` 同一个家才对。
+- 判据读数不变（纯合并）：`Dsh.Fs.Sandbox.Tests` 11、`Dsh.Tools.Tests` 1233/1、
+  全仓 **8587 / 13 / 0（8600）**；`dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36。
+- **这是同一族的第三次**（§661 重复词表、§665 重复可写根，中间 §663 刚立了"grep 三轮"的规矩）。
+  记进 `16-methodology.md` §667：规矩写在账本上不算数，**动手前那一次 grep 才算**；
+  而且这次 `grep "SandboxRoots\|WritableRoots"` 就能命中——命中不了的是"按语义找"。

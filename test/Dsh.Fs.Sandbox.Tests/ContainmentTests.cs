@@ -71,15 +71,15 @@ public sealed class ContainmentTests
     public void T2313WritableRootsExistOnlyInWorkspaceWriteMode()
     {
         var workspace = Path.Combine(Path.GetTempPath(), "ws-" + Guid.NewGuid().ToString("N"));
-        var readOnly = WritableRoots.Of(new SandboxExecutionPolicy(SandboxMode.ReadOnly, workspace));
-        var fullAccess = WritableRoots.Of(new SandboxExecutionPolicy(SandboxMode.DangerFullAccess, workspace));
+        var readOnly = SandboxWritableRoots.WritableRoots(new SandboxExecutionPolicy(SandboxMode.ReadOnly, workspace));
+        var fullAccess = SandboxWritableRoots.WritableRoots(new SandboxExecutionPolicy(SandboxMode.DangerFullAccess, workspace));
 
         // ⚠️ 非 workspace-write 模式给**空集**而不是"什么都能写"：
         //    漏判的调用方会因此失败关闭，而不是全盘可写。
         Assert.Empty(readOnly);
         Assert.Empty(fullAccess);
 
-        var writable = WritableRoots.Of(new SandboxExecutionPolicy(SandboxMode.WorkspaceWrite, workspace));
+        var writable = SandboxWritableRoots.WritableRoots(new SandboxExecutionPolicy(SandboxMode.WorkspaceWrite, workspace));
 
         Assert.Contains(Path.GetFullPath(workspace), writable);
         Assert.Contains(Path.GetFullPath(Path.GetTempPath()), writable);
@@ -93,7 +93,7 @@ public sealed class ContainmentTests
     {
         // 工作区根恰好就是平台临时目录时，不该出现两份（归一后去重）。
         var temp = Path.GetTempPath();
-        var writable = WritableRoots.Of(
+        var writable = SandboxWritableRoots.WritableRoots(
             new SandboxExecutionPolicy(SandboxMode.WorkspaceWrite, temp + Sep + "." + Sep));
 
         Assert.Equal(1, writable.Count(root => string.Equals(root, Path.GetFullPath(temp), StringComparison.Ordinal)));

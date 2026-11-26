@@ -133,7 +133,7 @@ public sealed class SandboxedFileSystem : LocalFileSystem
 
             case Mode.WorkspaceWrite:
                 var fresh = await ResolveAsync(target.DisplayPath).ConfigureAwait(false);
-                foreach (var root in WritableRoots.Of(policy))
+                foreach (var root in SandboxWritableRoots.WritableRoots(policy))
                 {
                     if (PathContainment.IsPathUnder(fresh.TargetKey.Value, root))
                     {
