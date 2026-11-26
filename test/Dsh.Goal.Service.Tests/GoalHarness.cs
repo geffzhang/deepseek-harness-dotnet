@@ -3,6 +3,7 @@ namespace Dsh.Goal.Service.Tests;
 using Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Goal.Domain;
 using Dsh.Session;
 using Dsh.Session.Projection;
 
@@ -100,6 +101,42 @@ internal sealed class GoalHarness
         var harness = new GoalHarness(ctx, store, service, agents);
         var agent = await harness.AddAgentAsync("goal-test");
         return (harness, agent);
+    }
+
+    /// <summary>追加一条被接纳的 goal 回合（一个完整的 user-message 回合）。</summary>
+    /// <param name="agent">目标会话所属的代理。</param>
+    /// <param name="reference">当前目标 ref。</param>
+    /// <param name="round">回合号。</param>
+    /// <remarks>
+    /// <b>必须是一个平衡的回合</b>（turn/start → user/message → turn/end）：goal 折叠只认
+    /// 带 <c>goal</c> 来源的 <c>user/message</c>，而表面规则要求它处在一个已开的回合里。
+    /// </remarks>
+    public void AppendRound(GoalTestAgent agent, GoalRef reference, int round)
+    {
+        var session = agent.Session;
+        var turn = NextTurn(session);
+        session.Append(new TurnStartEvent(turn));
+        session.Append(new UserMessageEvent(Messages.CreateUserMessage(
+            [new TextBlock($"round {round}")],
+            new GoalRoundSource(reference.Id, reference.Revision, round)))
+        {
+            SurfaceOp = SurfaceOp.Append,
+        });
+        session.Append(new TurnEndEvent(turn, new CompletedTurnEnd()));
+    }
+
+    private static long NextTurn(Session session)
+    {
+        long max = 0;
+        foreach (var evt in session.SnapshotEvents())
+        {
+            if (evt is TurnStartEvent start && start.Turn > max)
+            {
+                max = start.Turn;
+            }
+        }
+
+        return max + 1;
     }
 
     /// <summary>在 store 创建的会话上挂一个活代理（有发布接缝）。</summary>

@@ -8812,3 +8812,17 @@ service 是 goal 域最后一大块。
 - `porting/scripts/mut_goal_service.py` 6 变异 ALL DISCRIMINATING（M2 默认值、M3 create 校验、
   M4 disarm 写修订、M5 session-start、M6 活身份、M7 边沿抑制）；T2216 如实记「无法单独分辨」。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 34/34；全仓 64 工程（新增一格）。
+## §657 dsh-goal 第七片：GoalService 变更（2026-11-26）
+- `GoalService.cs` 加 `Edit`/`Pause`/`Resume`/`Complete`/`Block`/`Clear` ＋ `ExpectCurrent`
+  （CAS：id 与 revision 同判）/`Transition`/`TransitionError`；`Commit` 的激活推进改成
+  不按变更种类分流（clear 也 disarm）。
+- 新增 `test/Dsh.Goal.Service.Tests/GoalServiceMutationTests.cs` 13 判据（T2225–T2237）：
+  remote 全链、CAS＋空编辑、pause/resume/block/complete、从每个停止态完成、替换与非法转移、
+  四类畸形 block reason＋回合预算、墓碑 clearance、墙钟倒退单调、通知失败隔离、
+  连续修订落盘、不委派给注入、外部变更观测、重入观察者一致发布。
+- `GoalHarness` 加 `AppendRound`（平衡回合 turn/start→user/message→turn/end）。
+- **真缺陷**：`WithPhase` 用 `with` 把 blockedReason 带出 blocked 阶段 ⇒ 下一条持久变更
+  字段多一个、回放判非法。改为新五字段字面量（离开 blocked 理由消失，Block 再加回）。
+- `porting/scripts/mut_goal_service.py` 扩到 14 变异（新增 M8–M14）ALL DISCRIMINATING；
+  TEST_FILES 列两个判据文件，基线 22。M14 如实含 T2225/T2232（墓碑修订被三处断言）。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 34/34。

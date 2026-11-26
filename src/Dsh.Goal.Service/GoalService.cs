@@ -180,6 +180,160 @@ public sealed class GoalService
         return new CreateGoalResult(new GoalRef(view.Id, view.Revision));
     }
 
+    // ── 阶段变更（上游 edit/pause/resume/complete/block/clear） ─────────────
+
+    /// <summary>改文案与/或回合预算，不动阶段；至少给一个字段。</summary>
+    /// <exception cref="GoalError">ref 过期、无可改字段、或输入不合法。</exception>
+    public GoalView Edit(IAgent agent, GoalRef reference, EditGoalRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var (state, runtime) = PrepareMutation(agent);
+        var currentState = ExpectCurrent(state, reference);
+        var current = currentState.Goal;
+        if (request.Objective is null && request.MaxGoalRounds is null)
+        {
+            throw new GoalError(
+                "goal edit requires objective and/or maxGoalRounds",
+                GoalErrorCodes.InvalidEdit);
+        }
+
+        var objective = request.Objective is null ? current.Objective : GoalValidation.ResolveObjective(request.Objective);
+        var max = request.MaxGoalRounds is { } cap
+            ? GoalValidation.ResolveMaxGoalRounds(cap)
+            : current.MaxGoalRounds;
+        var goal = current with { Revision = current.Revision + 1, Objective = objective, MaxGoalRounds = max };
+        return CommitCurrent(agent, currentState, runtime, "edit", goal, runtime.Activation);
+    }
+
+    /// <summary>暂停一个 active 目标并撤下自动续跑。</summary>
+    /// <exception cref="GoalError">ref 过期或阶段不是 active。</exception>
+    public GoalView Pause(IAgent agent, GoalRef reference) =>
+        Transition(agent, reference, "pause", [GoalPhase.Active], GoalPhase.Paused, GoalActivation.Disarmed);
+
+    /// <summary>恢复并武装一个已停止的目标；active 目标在会话启动边沿之后也可重新武装（预算有余量时）。</summary>
+    /// <exception cref="GoalError">ref 过期、阶段不可恢复、已武装、或回合预算耗尽。</exception>
+    public GoalView Resume(IAgent agent, GoalRef reference)
+    {
+        var (state, runtime) = PrepareMutation(agent);
+        var currentState = ExpectCurrent(state, reference);
+        var current = currentState.Goal;
+        GoalPhase[] resumable = [GoalPhase.Active, GoalPhase.Paused, GoalPhase.Blocked];
+        if (!resumable.Contains(current.Phase))
+        {
+            throw TransitionError(current, "resume", resumable);
+        }
+
+        if (current.Phase == GoalPhase.Active && runtime.Activation == GoalActivation.Armed)
+        {
+            throw new GoalError(
+                $"goal \"{current.Id}\" is already active and armed",
+                GoalErrorCodes.InvalidTransition);
+        }
+
+        if (currentState.RoundsStarted >= current.MaxGoalRounds)
+        {
+            throw new GoalError(
+                $"goal \"{current.Id}\" exhausted {current.MaxGoalRounds} goal rounds; "
+                + "increase maxGoalRounds before resuming",
+                GoalErrorCodes.InvalidTransition);
+        }
+
+        return CommitCurrent(agent, currentState, runtime, "resume", WithPhase(current, GoalPhase.Active), GoalActivation.Armed);
+    }
+
+    /// <summary>把一个未完成的目标标成完成并撤下续跑。</summary>
+    /// <exception cref="GoalError">ref 过期或阶段不可完成。</exception>
+    public GoalView Complete(IAgent agent, GoalRef reference) =>
+        Transition(
+            agent,
+            reference,
+            "complete",
+            [GoalPhase.Active, GoalPhase.Paused, GoalPhase.Blocked],
+            GoalPhase.Complete,
+            GoalActivation.Disarmed);
+
+    /// <summary>把一个 active 目标标成阻断并撤下续跑，记下策略自有的理由。</summary>
+    /// <exception cref="GoalError">ref 过期、阶段不是 active、或理由不合法。</exception>
+    public GoalView Block(IAgent agent, GoalRef reference, object? reason)
+    {
+        var (state, runtime) = PrepareMutation(agent);
+        var currentState = ExpectCurrent(state, reference);
+        var current = currentState.Goal;
+        if (current.Phase != GoalPhase.Active)
+        {
+            throw TransitionError(current, "block", [GoalPhase.Active]);
+        }
+
+        var blocked = WithPhase(current, GoalPhase.Blocked) with
+        {
+            BlockedReason = GoalValidation.ResolveBlockReason(reason),
+        };
+        return CommitCurrent(agent, currentState, runtime, "block", blocked, GoalActivation.Disarmed);
+    }
+
+    /// <summary>清除当前目标，保留墓碑与历史；返回修订前进一版的墓碑 ref。</summary>
+    /// <exception cref="GoalError">ref 过期或没有当前目标。</exception>
+    public GoalRef Clear(IAgent agent, GoalRef reference)
+    {
+        var (state, runtime) = PrepareMutation(agent);
+        var currentState = ExpectCurrent(state, reference);
+        var current = currentState.Goal;
+        var tombstone = new GoalRef(current.Id, current.Revision + 1);
+        var change = new GoalChange.Clear(new GoalClearChange(tombstone, NextMutationTime(currentState)));
+        Commit(agent, runtime, change, GoalActivation.Disarmed);
+        return tombstone;
+    }
+
+    /// <summary>一个可被拦截的阶段转移的共享实现。</summary>
+    private GoalView Transition(
+        IAgent agent,
+        GoalRef reference,
+        string operation,
+        GoalPhase[] allowed,
+        GoalPhase phase,
+        GoalActivation activation)
+    {
+        var (state, runtime) = PrepareMutation(agent);
+        var currentState = ExpectCurrent(state, reference);
+        var current = currentState.Goal;
+        if (!allowed.Contains(current.Phase))
+        {
+            throw TransitionError(current, operation, allowed);
+        }
+
+        return CommitCurrent(agent, currentState, runtime, operation, WithPhase(current, phase), activation);
+    }
+
+    /// <summary>造一句稳定的非法转移错误。</summary>
+    private static GoalError TransitionError(GoalSnapshot current, string operation, GoalPhase[] allowed) =>
+        new(
+            $"cannot {operation} goal \"{current.Id}\" from phase \"{PhaseText(current.Phase)}\"; "
+            + $"expected {string.Join(" or ", allowed.Select(PhaseText))}",
+            GoalErrorCodes.InvalidTransition);
+
+    /// <summary>拒绝过期或缺失的当前状态 ref。</summary>
+    private GoalProjection ExpectCurrent(GoalProjection? state, GoalRef reference)
+    {
+        ArgumentNullException.ThrowIfNull(reference);
+
+        if (state is null)
+        {
+            throw new GoalError("no current goal", GoalErrorCodes.NotFound);
+        }
+
+        var current = state.Goal;
+        if (reference.Id != current.Id || reference.Revision != current.Revision)
+        {
+            throw new GoalError(
+                $"stale goal ref \"{reference.Id.Value}\" revision {reference.Revision}; "
+                + $"current is \"{current.Id.Value}\" revision {current.Revision}",
+                GoalErrorCodes.StaleRevision);
+        }
+
+        return state;
+    }
+
     // ── 变更机制（子类片共用） ──────────────────────────────────────────────
 
     /// <summary>解析一次变更要用的持久状态与进程本地状态。</summary>
@@ -263,11 +417,17 @@ public sealed class GoalService
     }
 
     /// <summary>造一版新快照，只换阶段。</summary>
-    private static GoalSnapshot WithPhase(GoalSnapshot current, GoalPhase phase) => current with
-    {
-        Revision = current.Revision + 1,
-        Phase = phase,
-    };
+    /// <remarks>
+    /// <b>必须丢掉 <c>blockedReason</c>，不能 <c>with</c>。</b> 上游这里造的是一个只有五个字段的
+    /// 新字面量：从 blocked 走出去（resume/complete）时理由随之消失，而持久化解码器在非 blocked
+    /// 阶段要求字段集合**恰好**是那五个——留着它会让下一条变更在回放时被判"字段多了一个"。
+    /// </remarks>
+    private static GoalSnapshot WithPhase(GoalSnapshot current, GoalPhase phase) => new(
+        current.Id,
+        current.Revision + 1,
+        current.Objective,
+        phase,
+        current.MaxGoalRounds);
 
     /// <summary>提交一次保留当前计数/时间的完整快照变更。</summary>
     private GoalView CommitCurrent(
@@ -324,14 +484,12 @@ public sealed class GoalService
         runtime.PendingActivation = (expectedSeq, activation);
         try
         {
-            var snapshotChange = change switch
-            {
-                GoalChange.Snapshot snapshot => snapshot.Value,
-                GoalChange.Clear clear => null,
-                _ => null,
-            };
             var evt = agent.Session.Append(GoalChangeEvents.Create(GoalChangeData(change)));
-            if (snapshotChange is not null && evt.Seq == expectedSeq)
+
+            // 与上游一致：不按变更种类分流——clear 也要落定 disarmed。会话启动期那条
+            // session/event 监听会先按 pendingActivation 走一遍 SetActivation，这里再按
+            // 提交到的 seq 复核一次，两处结论必然一致（pendingActivation 在 finally 清掉）。
+            if (evt.Seq == expectedSeq)
             {
                 runtime.Activation = activation;
             }

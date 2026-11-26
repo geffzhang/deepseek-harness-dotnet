@@ -56399,3 +56399,23 @@ schema 仍要求检查点里非空。
 边界：`edit`/`pause`/`resume`/`complete`/`block`/`clear` 与 `GoalRoundSource` 编解码注册
 留下一片；fork/继承前缀、HMR 卸载那几条也随 mutations 片。
 读数：90 域 → 本片 +9（服务工程新格）；护栏 34/34。
+## §657 dsh-goal 第七片已落：GoalService 变更（2026-11-26）
+
+`GoalService` 的第二半落地：`edit`/`pause`/`resume`/`complete`/`block`/`clear` ＋
+`ExpectCurrent`（CAS）/`Transition`/`TransitionError` 三个机制。判据 13 条（T2225–T2237，
+上游 `goal.spec.ts:312-553` 的 mutations 组逐条反推），变异 7 条（M8–M14）ALL DISCRIMINATING。
+
+**一处被本片逼出来的真缺陷**：`WithPhase` 原先用 `current with { Revision, Phase }`，
+把 `blockedReason` 一起带了出去——从 blocked 走 resume/complete 时，下一条持久变更的
+`goal` 字段集合就多了一个 `blockedReason`，而解码器在非 blocked 阶段要求**恰好五个字段**，
+于是回放被判"字段多了一个"（服务自己读状态时当场炸）。修法照上游：造只有五个字段的新字面量，
+离开 blocked 时理由随之消失。`Block` 再用 `with { BlockedReason = ... }` 加回来。
+
+**关键判断**：`Commit` 的激活推进**不按变更种类分流**——clear 也要落定 disarmed（上游同一句）；
+CAS 必须同时比 id 与 revision（只比 id 会让"过期 ref"蒙混）；resume 有三道独立前置
+（阶段可恢复、未已武装、预算有余量），任缺一条判据都红（M10/M11 各打一道）。
+时间戳用 `NextMutationTime = max(墙钟, 当前 updatedAt)` 保证墙钟倒退时不倒流（M13）。
+
+边界：`GoalRoundSource` 的 JSONL 编解码注册仍缺（本片回合只在内存里追加，不落盘）；
+fork 继承前缀、HMR 卸载那几条也未落——它们要 `SessionStore.fork` 与 fiber 卸载夹具。
+读数：服务工程 9 → 22；护栏 34/34。

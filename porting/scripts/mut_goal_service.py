@@ -23,10 +23,13 @@ SOURCES = {"service": REPO / "src/Dsh.Goal.Service/GoalService.cs"}
 SOURCE_PROJECT = REPO / "src/Dsh.Goal.Service/Dsh.Goal.Service.csproj"
 EXE = REPO / "test/Dsh.Goal.Service.Tests/bin/Debug/net11.0/Dsh.Goal.Service.Tests.exe"
 TEST_OUTPUT = REPO / "test/Dsh.Goal.Service.Tests/bin/Debug/net11.0"
-TEST_FILES = [REPO / "test/Dsh.Goal.Service.Tests/GoalServiceCreationTests.cs"]
+TEST_FILES = [
+    REPO / "test/Dsh.Goal.Service.Tests/GoalServiceCreationTests.cs",
+    REPO / "test/Dsh.Goal.Service.Tests/GoalServiceMutationTests.cs",
+]
 EXPECTED_TEST_COUNT = sum(count_test_methods(f) for f in TEST_FILES)
 FAIL_RE = re.compile(
-    r"^\s+(Dsh\.Goal\.Service\.Tests\.GoalServiceCreationTests\.[A-Za-z0-9_]+)(?:\(.*\))? \[FAIL\]", re.M)
+    r"^\s+(Dsh\.Goal\.Service\.Tests\.GoalService(?:Creation|Mutation)Tests\.[A-Za-z0-9_]+)(?:\(.*\))? \[FAIL\]", re.M)
 METHOD_PATTERN = (
     r"\[(?:Fact|Theory)[^\]]*\]\s*\n(?:\s*\[[^\]]*\]\s*\n)*\s*"
     r"public (?:async )?(?:Task|void) ([A-Za-z0-9_]+)\("
@@ -41,6 +44,19 @@ TAGS = {
     "RequiresTheExactLiveRegistryInstance": "T2222",
     "EmitsOneActivationEdgeWhenTheGoalIsCreated": "T2223",
     "SuppressesAnActivationEdgeThatDoesNotChangeTheValue": "T2224",
+    "AdaptsRemoteCreationAndReusesBusinessMethods": "T2225",
+    "EditsWithCompareAndSetRevisionsAndRejectsEmptyEdits": "T2226",
+    "SupportsPauseResumeBlockAndCompletionTransitions": "T2227",
+    "AllowsCompletionFromEveryStoppedPhase": "T2228",
+    "RejectsReplacementAndInvalidTransitionsWhileResumable": "T2229",
+    "RecordsCanonicalBlockerReasonsAndEnforcesTheRoundCapOnResume": "T2230",
+    "ClearsThroughARevisionedTombstoneAndPermitsAFreshGoal": "T2231",
+    "KeepsPerGoalTimestampsMonotonicWhenTheWallClockMovesBackward": "T2232",
+    "ContainsGoalNotificationFailuresAndPreservesLaterListeners": "T2233",
+    "CommitsConsecutiveRevisionsThroughDurableGoalEvents": "T2234",
+    "DoesNotDelegateGoalPersistenceToAgentInjection": "T2235",
+    "ObservesAnExternalGoalChangeAndDisarmsLocalActivation": "T2236",
+    "PublishesAMutationConsistentlyToAReentrantSessionObserver": "T2237",
 }
 
 # M1：没装投影注册表时不报错（用 strict:false 拿 null 也继续）——T2216。
@@ -93,6 +109,44 @@ EDGE = """        if (runtime.Activation == activation)
 EDGE_OFF = """        // 变异 M7：不抑制重复边沿。
         runtime.Activation = activation;"""
 
+# M8：edit 的空请求检查失效（空编辑被接受）——T2226。
+EDIT_EMPTY = """        if (request.Objective is null && request.MaxGoalRounds is null)"""
+EDIT_EMPTY_OFF = """        // 变异 M8：空编辑不再被拒。
+        if (false && request.Objective is null && request.MaxGoalRounds is null)"""
+# M9：CAS 只比 id 不比 revision（过期 ref 被接受）——T2226。
+STALE = """        if (reference.Id != current.Id || reference.Revision != current.Revision)"""
+STALE_OFF = """        // 变异 M9：CAS 只比 id。
+        if (reference.Id != current.Id)"""
+# M10：resume 的"已武装"守卫失效——T2229。
+RESUME_ARMED = """        if (current.Phase == GoalPhase.Active && runtime.Activation == GoalActivation.Armed)"""
+RESUME_ARMED_OFF = """        // 变异 M10：已武装仍允许 resume。
+        if (false && current.Phase == GoalPhase.Active && runtime.Activation == GoalActivation.Armed)"""
+# M11：resume 的回合预算检查失效——T2230。
+RESUME_CAP = """        if (currentState.RoundsStarted >= current.MaxGoalRounds)"""
+RESUME_CAP_OFF = """        // 变异 M11：预算耗尽仍允许 resume。
+        if (false && currentState.RoundsStarted >= current.MaxGoalRounds)"""
+# M12：WithPhase 保留 blockedReason（用 with 而不是新字面量）——T2227/2228/2230。
+WITH_PHASE = """    private static GoalSnapshot WithPhase(GoalSnapshot current, GoalPhase phase) => new(
+        current.Id,
+        current.Revision + 1,
+        current.Objective,
+        phase,
+        current.MaxGoalRounds);"""
+WITH_PHASE_OFF = """    // 变异 M12：保留 blockedReason（离开 blocked 时字段多一个，回放被判非法）。
+    private static GoalSnapshot WithPhase(GoalSnapshot current, GoalPhase phase) => current with
+    {
+        Revision = current.Revision + 1,
+        Phase = phase,
+    };"""
+# M13：时间戳不夹墙钟（直接等于现在，墙钟倒退时不单调）——T2232。
+CLOCK = """    private long NextMutationTime(GoalProjection state) => Math.Max(_now(), state.UpdatedAt!.Value);"""
+CLOCK_OFF = """    // 变异 M13：不夹墙钟。
+    private long NextMutationTime(GoalProjection state) => _now();"""
+# M14：墓碑 revision 不前进一步（等于当前）——T2231。
+TOMBSTONE = """        var tombstone = new GoalRef(current.Id, current.Revision + 1);"""
+TOMBSTONE_OFF = """        // 变异 M14：墓碑不前进了。
+        var tombstone = new GoalRef(current.Id, current.Revision);"""
+
 MUTATIONS = [
     ("M2", "service", DEFAULT, DEFAULT_OFF, {"T2217", "T2219"}),
     ("M3", "service", VALIDATE, VALIDATE_OFF, {"T2217", "T2218"}),
@@ -100,6 +154,13 @@ MUTATIONS = [
     ("M5", "service", CREATED, CREATED_OFF, {"T2221"}),
     ("M6", "service", LIVE, LIVE_OFF, {"T2222"}),
     ("M7", "service", EDGE, EDGE_OFF, {"T2224"}),
+    ("M8", "service", EDIT_EMPTY, EDIT_EMPTY_OFF, {"T2226"}),
+    ("M9", "service", STALE, STALE_OFF, {"T2226"}),
+    ("M10", "service", RESUME_ARMED, RESUME_ARMED_OFF, {"T2229"}),
+    ("M11", "service", RESUME_CAP, RESUME_CAP_OFF, {"T2230"}),
+    ("M12", "service", WITH_PHASE, WITH_PHASE_OFF, {"T2227", "T2228", "T2230"}),
+    ("M13", "service", CLOCK, CLOCK_OFF, {"T2232"}),
+    ("M14", "service", TOMBSTONE, TOMBSTONE_OFF, {"T2225", "T2231", "T2232"}),
 ]
 
 
