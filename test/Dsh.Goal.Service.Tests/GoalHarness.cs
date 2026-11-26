@@ -74,6 +74,36 @@ internal sealed class GoalHarness
 
     public AgentRegistry Agents { get; }
 
+    /// <summary>装载全套但**保留 goal 的 fiber**（HMR 卸载判据要 <c>DisposeAsync</c> 它）。</summary>
+    /// <param name="config">可选的部署默认上限。</param>
+    public static async Task<(GoalHarness Harness, GoalTestAgent Agent, Fiber GoalFiber)> StartWithFiberAsync(
+        double? defaultMaxGoalRounds = null)
+    {
+        var ctx = new Context();
+        await ctx.Plugin(SessionStore.Plugin).AwaitAsync();
+        await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync();
+        await ctx.Plugin(AgentRegistry.Plugin).AwaitAsync();
+
+        var config = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (defaultMaxGoalRounds is { } cap)
+        {
+            config["defaultMaxGoalRounds"] = cap;
+        }
+
+        var fiber = await ctx.Plugin(GoalService.Plugin, config).AwaitAsync();
+
+        var service = ctx.Get<GoalService>(GoalService.ServiceName)
+            ?? throw new InvalidOperationException("goal service is not registered");
+        var store = ctx.Get<SessionStore>(SessionStore.ServiceName)
+            ?? throw new InvalidOperationException("session store is not registered");
+        var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)
+            ?? throw new InvalidOperationException("agent registry is not registered");
+
+        var harness = new GoalHarness(ctx, store, service, agents);
+        var agent = await harness.AddAgentAsync("goal-hmr");
+        return (harness, agent, fiber);
+    }
+
     /// <summary>装载 registry / 投影 / goal，再挂一个真会话上的活代理。</summary>
     /// <param name="defaultMaxGoalRounds">部署默认上限；<see langword="null"/> 表示不写这一项。</param>
     public static async Task<(GoalHarness Harness, GoalTestAgent Agent)> StartAsync(
@@ -101,6 +131,16 @@ internal sealed class GoalHarness
         var harness = new GoalHarness(ctx, store, service, agents);
         var agent = await harness.AddAgentAsync("goal-test");
         return (harness, agent);
+    }
+
+    /// <summary>在一个已存在的会话上挂一个活代理（用于 fork 出来的子会话）。</summary>
+    /// <remarks><b>代理 id 必须等于会话 id</b>（<see cref="AgentRegistry"/> 的登记判据）；fork 出来的子会话自带 id。</remarks>
+    public async Task<GoalTestAgent> AddAgentOnAsync(Session session)
+    {
+        var agent = new GoalTestAgent(session.Id, session, Ctx);
+        var registration = Agents.Register(agent);
+        await registration.Settled;
+        return agent;
     }
 
     /// <summary>追加一条被接纳的 goal 回合（一个完整的 user-message 回合）。</summary>

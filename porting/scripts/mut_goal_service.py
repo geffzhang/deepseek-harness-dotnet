@@ -26,10 +26,11 @@ TEST_OUTPUT = REPO / "test/Dsh.Goal.Service.Tests/bin/Debug/net11.0"
 TEST_FILES = [
     REPO / "test/Dsh.Goal.Service.Tests/GoalServiceCreationTests.cs",
     REPO / "test/Dsh.Goal.Service.Tests/GoalServiceMutationTests.cs",
+    REPO / "test/Dsh.Goal.Service.Tests/GoalLifecycleTests.cs",
 ]
 EXPECTED_TEST_COUNT = sum(count_test_methods(f) for f in TEST_FILES)
 FAIL_RE = re.compile(
-    r"^\s+(Dsh\.Goal\.Service\.Tests\.GoalService(?:Creation|Mutation)Tests\.[A-Za-z0-9_]+)(?:\(.*\))? \[FAIL\]", re.M)
+    r"^\s+(Dsh\.Goal\.Service\.Tests\.(?:GoalService(?:Creation|Mutation)Tests|GoalLifecycleTests)\.[A-Za-z0-9_]+)(?:\(.*\))? \[FAIL\]", re.M)
 METHOD_PATTERN = (
     r"\[(?:Fact|Theory)[^\]]*\]\s*\n(?:\s*\[[^\]]*\]\s*\n)*\s*"
     r"public (?:async )?(?:Task|void) ([A-Za-z0-9_]+)\("
@@ -57,6 +58,10 @@ TAGS = {
     "DoesNotDelegateGoalPersistenceToAgentInjection": "T2235",
     "ObservesAnExternalGoalChangeAndDisarmsLocalActivation": "T2236",
     "PublishesAMutationConsistentlyToAReentrantSessionObserver": "T2237",
+    "RegistersTheGoalRoundSourceCodecIdempotently": "T2238",
+    "TheGoalRoundSourceRoundTripsThroughItsRegisteredCodec": "T2239",
+    "InheritsTheGoalPrefixThroughForkWithChildActivationDisarmed": "T2240",
+    "RemovesTheServiceAndProjectionWithTheProvidingFiber": "T2241",
 }
 
 # M1：没装投影注册表时不报错（用 strict:false 拿 null 也继续）——T2216。
@@ -147,6 +152,19 @@ TOMBSTONE = """        var tombstone = new GoalRef(current.Id, current.Revision 
 TOMBSTONE_OFF = """        // 变异 M14：墓碑不前进了。
         var tombstone = new GoalRef(current.Id, current.Revision);"""
 
+# M15：注册到错的 kind 上（goal 来源永远读不回强类型）——T2238/2239。
+CODEC_REG = """        MessageSourceCodecs.EnsureRegistered(
+            GoalRoundSource.KindValue,"""
+CODEC_REG_OFF = """        // 变异 M15：注册到错的 kind 上（等于 goal 没注册）。
+        MessageSourceCodecs.EnsureRegistered(
+            GoalRoundSource.KindValue + "-disabled","""
+# M16：编码时把 revision 与 round 写反（往返出来的值不对）——T2239。
+CODEC_KIND = """                ("revision", SessionJsonNumber.Of(((GoalRoundSource)source).Revision)),
+                ("round", SessionJsonNumber.Of(((GoalRoundSource)source).Round))),"""
+CODEC_KIND_OFF = """                // 变异 M16：revision/round 写反。
+                ("revision", SessionJsonNumber.Of(((GoalRoundSource)source).Round)),
+                ("round", SessionJsonNumber.Of(((GoalRoundSource)source).Revision))),"""
+
 MUTATIONS = [
     ("M2", "service", DEFAULT, DEFAULT_OFF, {"T2217", "T2219"}),
     ("M3", "service", VALIDATE, VALIDATE_OFF, {"T2217", "T2218"}),
@@ -161,6 +179,8 @@ MUTATIONS = [
     ("M12", "service", WITH_PHASE, WITH_PHASE_OFF, {"T2227", "T2228", "T2230"}),
     ("M13", "service", CLOCK, CLOCK_OFF, {"T2232"}),
     ("M14", "service", TOMBSTONE, TOMBSTONE_OFF, {"T2225", "T2231", "T2232"}),
+    ("M15", "service", CODEC_REG, CODEC_REG_OFF, {"T2238", "T2239"}),
+    ("M16", "service", CODEC_KIND, CODEC_KIND_OFF, {"T2239"}),
 ]
 
 

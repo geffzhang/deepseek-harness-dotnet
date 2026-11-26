@@ -5,6 +5,8 @@ using Dsh.Cordis;
 using Dsh.Goal.Domain;
 using Dsh.Schema;
 using Dsh.Session;
+using Dsh.Session.Format;
+using Dsh.Session.Json;
 using Dsh.Session.Projection;
 
 /// <summary>
@@ -85,6 +87,9 @@ public sealed class GoalService
 
         ctx.Provide(ServiceName, this);
 
+        // goal 来源要能落盘：注册一次它的编解码（进程级字节格式表，HMR 重载时不重复注册）。
+        RegisterRoundSourceCodec();
+
         // caller: ctx —— 这次注册跟着本插件的 fiber 走，卸载时键一起消失。
         _ = _projections.Register(GoalProjectionUnit.Instance, ctx);
 
@@ -120,6 +125,47 @@ public sealed class GoalService
             SetActivation(session, activation);
             return null;
         });
+    }
+
+    /// <summary>注册 <see cref="GoalRoundSource"/> 的 JSONL 编解码（幂等）。</summary>
+    /// <remarks>
+    /// <b>不注册的后果是"回合落不了盘"而不是"落错了"。</b> 未注册的 kind 回落成
+    /// <see cref="OpaqueMessageSource"/>，而 <see cref="GoalEvents"/> 读回合时要求来源是强类型
+    /// 的 <see cref="GoalRoundSource"/>——回放一份从磁盘读回的日志时，那条回合会被判
+    /// "goal message source is invalid"，整段会话回放失败。内存里的判据永远看不到这一步
+    /// （不经过写盘读盘），所以这条注册必须由服务装载时做，且要有一条过真 JSONL 的判据（`N035` 同族）。
+    /// </remarks>
+    private static void RegisterRoundSourceCodec()
+    {
+        MessageSourceCodecs.EnsureRegistered(
+            GoalRoundSource.KindValue,
+            static source => SessionJson.Object(
+                ("kind", new SessionJsonString(GoalRoundSource.KindValue)),
+                ("goalId", new SessionJsonString(((GoalRoundSource)source).GoalId.Value)),
+                ("revision", SessionJsonNumber.Of(((GoalRoundSource)source).Revision)),
+                ("round", SessionJsonNumber.Of(((GoalRoundSource)source).Round))),
+            static (declared, _) =>
+            {
+                if (declared.Get("kind") is not SessionJsonString kind
+                    || !string.Equals(kind.Value, GoalRoundSource.KindValue, StringComparison.Ordinal))
+                {
+                    return null;
+                }
+
+                if (declared.Get("goalId") is not SessionJsonString goalId
+                    || goalId.Value.Length == 0
+                    || declared.Get("revision") is not SessionJsonNumber revision
+                    || revision.Value < 1
+                    || revision.Value > int.MaxValue
+                    || declared.Get("round") is not SessionJsonNumber round
+                    || round.Value < 1
+                    || round.Value > int.MaxValue)
+                {
+                    return null;
+                }
+
+                return new GoalRoundSource(new GoalId(goalId.Value), (int)revision.Value, (int)round.Value);
+            });
     }
 
     /// <summary>部署默认回合上限。</summary>

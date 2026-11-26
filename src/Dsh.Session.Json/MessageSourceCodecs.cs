@@ -44,6 +44,11 @@ public static class MessageSourceCodecs
     private static readonly Dictionary<string, (Encode Encode, Decode Decode)> Entries =
         new(StringComparer.Ordinal);
 
+    // 进程级表 + 插件可能在各自 fiber 上并发装载 ⇒ 所有访问都要串行。
+    // 竞态的现场是"两个插件同时注册不同 kind" ⇒ `Dictionary` 内部结构被撕裂，
+    // 抛的是一句与真正原因无关的 "Operations that change non-concurrent collections..."。
+    private static readonly Lock Gate = new();
+
     /// <summary>注册一个 kind 的编解码对；同名重复注册是错误（fail-loud）。</summary>
     /// <param name="kind">线上的判别标记（与来源的 <see cref="MessageSource.Kind"/> 一致）。</param>
     /// <param name="encode">写盘侧的编码委托。</param>
@@ -55,9 +60,53 @@ public static class MessageSourceCodecs
         ArgumentNullException.ThrowIfNull(encode);
         ArgumentNullException.ThrowIfNull(decode);
 
-        if (!Entries.TryAdd(kind, (encode, decode)))
+        lock (Gate)
         {
-            throw new ArgumentException($"message source kind \"{kind}\" is already registered");
+            if (!Entries.TryAdd(kind, (encode, decode)))
+            {
+                throw new ArgumentException($"message source kind \"{kind}\" is already registered");
+            }
+        }
+    }
+
+    /// <summary>确保某个 kind 已注册；已存在则不再重写。</summary>
+    /// <param name="kind">线上的判别标记。</param>
+    /// <param name="encode">写盘侧的编码委托。</param>
+    /// <param name="decode">读回侧的解码委托。</param>
+    /// <returns>本次是否真的写入了（已存在时为 <see langword="false"/>）。</returns>
+    /// <remarks>
+    /// <b>这是 <see cref="IsRegistered"/> ＋ <see cref="Register"/> 的原子版。</b>
+    /// 两步分开写时，"查"与"写"之间有一个窗口：两个插件同时构造、都查到"没有"、
+    /// 都去 <see cref="Register"/> ⇒ 后者按重名抛，整次装载失败。合在一次锁里，
+    /// 语义就是调用方想要的"这份字节格式在表里出现一次就够"。
+    /// </remarks>
+    public static bool EnsureRegistered(string kind, Encode encode, Decode decode)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(kind);
+        ArgumentNullException.ThrowIfNull(encode);
+        ArgumentNullException.ThrowIfNull(decode);
+
+        lock (Gate)
+        {
+            return Entries.TryAdd(kind, (encode, decode));
+        }
+    }
+
+    /// <summary>某个 kind 是否已注册。</summary>
+    /// <param name="kind">线上的判别标记。</param>
+    /// <returns>已注册为真。</returns>
+    /// <remarks>
+    /// <b>给"插件装载时注册一次"的调用方用的幂等闸。</b> 这张表是进程级、注册对重名 fail-loud；
+    /// 而插件在 HMR 重载时会再构造一遍服务——没有这条查询，第二次装载要么整插件起不来、
+    /// 要么得吞掉 <see cref="ArgumentException"/> 假装成功。两种都不对：前者让重载失败，
+    /// 后者掩盖真正的重名。先查再注册，语义是"这份字节格式只要在表里一次就够了"。
+    /// </remarks>
+    public static bool IsRegistered(string kind)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(kind);
+        lock (Gate)
+        {
+            return Entries.ContainsKey(kind);
         }
     }
 
@@ -66,14 +115,18 @@ public static class MessageSourceCodecs
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        if (Entries.TryGetValue(source.Kind, out var entry))
+        (Encode Encode, Decode Decode) entry;
+        lock (Gate)
         {
-            json = entry.Encode(source);
-            return json is not null;
+            if (!Entries.TryGetValue(source.Kind, out entry))
+            {
+                json = null!;
+                return false;
+            }
         }
 
-        json = null!;
-        return false;
+        json = entry.Encode(source);
+        return json is not null;
     }
 
     /// <summary>按 kind 查解码器；未注册或解码器认不出时返回 <see langword="false"/>。</summary>
@@ -83,7 +136,17 @@ public static class MessageSourceCodecs
         ArgumentException.ThrowIfNullOrEmpty(kind);
         ArgumentNullException.ThrowIfNull(declared);
 
-        if (Entries.TryGetValue(kind, out var entry) && entry.Decode(declared, form) is { } decoded)
+        (Encode Encode, Decode Decode) entry;
+        lock (Gate)
+        {
+            if (!Entries.TryGetValue(kind, out entry))
+            {
+                source = null!;
+                return false;
+            }
+        }
+
+        if (entry.Decode(declared, form) is { } decoded)
         {
             source = decoded;
             return true;
@@ -94,5 +157,11 @@ public static class MessageSourceCodecs
     }
 
     /// <summary>清空注册表（仅供判据隔离使用）。</summary>
-    public static void Reset() => Entries.Clear();
+    public static void Reset()
+    {
+        lock (Gate)
+        {
+            Entries.Clear();
+        }
+    }
 }

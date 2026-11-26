@@ -56419,3 +56419,25 @@ CAS 必须同时比 id 与 revision（只比 id 会让"过期 ref"蒙混）；re
 边界：`GoalRoundSource` 的 JSONL 编解码注册仍缺（本片回合只在内存里追加，不落盘）；
 fork 继承前缀、HMR 卸载那几条也未落——它们要 `SessionStore.fork` 与 fiber 卸载夹具。
 读数：服务工程 9 → 22；护栏 34/34。
+## §658 dsh-goal 第八片已落：可持久化与生命周期（2026-11-26）
+
+goal 域的最后一块：`GoalRoundSource` 的 JSONL 编解码注册 ＋ fork 继承 ＋ HMR 卸载。
+判据 4 条（T2238–T2241，上游 `goal.spec.ts` 的 fork／HMR 两条 ＋ 来源落盘这一格），
+变异 16 条（M1–M16）ALL DISCRIMINATING。
+
+**两处被本片逼出来的真缺陷**：
+① **`MessageSourceCodecs` 是进程级非并发表，但注册会被并发触发** —— 26 条判据同进程并行跑，
+   每个 `GoalService` 构造都去注册同一个 kind，`Dictionary.TryAdd` 在并发下撕内部结构，
+   抛的是一句与真正原因无关的 "Operations that change non-concurrent collections…"。
+   修法：加锁 ＋ 新增原子的 `EnsureRegistered`（`IsRegistered`+`Register` 两步之间有个窗口：
+   两个插件同时构造、都查到"没有"、都去 Register ⇒ 后者重名抛）。
+② **`GoalRoundSource` 之前根本没注册** —— 未注册的 kind 落盘成 `OpaqueMessageSource`，
+   而 `GoalEvents` 读回合时要求强类型，回放磁盘日志会判 "goal message source is invalid"、
+   整段会话回放失败。内存判据永远看不到（不写盘）。这是 `N035` 同族，本片补 `RegisterRoundSourceCodec`
+   并在构造函数里幂等注册。
+
+**关键判断**：fork 出来的子会话自动继承 goal 前缀、但 activation 必须是 disarmed（重建不自动续跑）；
+HMR 卸载后投影键随 fiber 消失，旧服务实例读状态报"未注册"而不是读到旧值，重载后新实例读到
+同一目标、disarmed。代理 id 必须等于会话 id（`AgentRegistry` 的登记判据），fork 出来的会话自带 id。
+
+读数：服务工程 22 → 26；护栏 34/34。

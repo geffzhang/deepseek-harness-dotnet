@@ -8826,3 +8826,19 @@ service 是 goal 域最后一大块。
 - `porting/scripts/mut_goal_service.py` 扩到 14 变异（新增 M8–M14）ALL DISCRIMINATING；
   TEST_FILES 列两个判据文件，基线 22。M14 如实含 T2225/T2232（墓碑修订被三处断言）。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 34/34。
+## §658 dsh-goal 第八片：可持久化与生命周期（2026-11-26）
+- `GoalService` 构造函数加 `RegisterRoundSourceCodec`（幂等）：把 `GoalRoundSource` 的
+  JSONL 编解码注册进 `MessageSourceCodecs`，让带 goal 来源的回合能真正落盘/读回强类型。
+  域工程链到 `Dsh.Session.Json`/`Dsh.Session.Format`。
+- `MessageSourceCodecs` 加锁 ＋ 新增 `EnsureRegistered`（原子"确保注册"）；原有
+  `Register`/`TryEncode`/`TryDecode`/`IsRegistered`/`Reset` 全部串行化——这张表是进程级、
+  会被并发的插件装载触发。
+- 新增 `test/Dsh.Goal.Service.Tests/GoalLifecycleTests.cs` 4 判据（T2238–T2241）：
+  编解码幂等注册、`GoalRoundSource` 强类型往返、fork 继承前缀（activation disarmed）、
+  HMR 卸载（服务与投影随 fiber 消失＋重载读到 disarmed）。
+- `GoalHarness` 加 `AddAgentOnAsync`（fork 会话上挂代理，id 与会话同源）与
+  `StartWithFiberAsync`（保留 goal fiber 供 HMR 卸载）。
+- `porting/scripts/mut_goal_service.py` 扩到 16 变异 ALL DISCRIMINATING；基线 26。
+  ⚠️ 修了脚本自身的 `FAIL_RE` 括号错误（加 `GoalLifecycleTests` 时把分组写歪，
+  该类的失败被静默丢弃 ⇒ 变异显示全绿——`§575` 那个坑的再现）。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 34/34。
