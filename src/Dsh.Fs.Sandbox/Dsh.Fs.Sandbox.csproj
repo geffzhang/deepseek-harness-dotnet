@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    文件系统沙箱后端的**包含判定**（上游 `packages/fs/fs-sandbox/src/containment.ts` 76 行 ＋
+    `src/index.ts` 147 行里被本片先落的那一半：`writableRoots` 与"目标在可写根之下吗"）。
+
+    **为什么先只落这两个。** 装饰器本体（`SandboxedFileSystem : LocalFileSystem`，两个变更方法的
+    逐次策略围栏）要一个 `ctx.sandboxPolicy`；而那个服务在 `Dsh.Sandbox.Policy`（**L5**），
+    本仓不许同层横向边（§195/§212）——`Dsh.Tools` 也是 L5，它以后要引这一格就只能落在下方。
+    上游用的正是 **按名字注入**（`static inject = ['sandboxPolicy']`）绕开这条依赖，
+    本仓要照做就得先在 L4 定义一个窄接口。那是一个独立的决定，留到装饰器那一片。
+    本片落的两个东西**不依赖策略服务**，是纯判定，可以独立验证。
+
+    **依赖面两条**：`Dsh.Sandbox.Escalation`（L4）给 `SandboxExecutionPolicy` 与 `SandboxMode`，
+    `Dsh.Ai` 给 `HarnessError`（判定失败要能挂到同一条错误链上）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Fs.Sandbox</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Sandbox.Escalation\Dsh.Sandbox.Escalation.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+  </ItemGroup>
+
+</Project>

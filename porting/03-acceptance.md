@@ -9028,3 +9028,25 @@ service 是 goal 域最后一大块。
   判据分不清是谁在守，而且措辞会各自漂移），判据保留整链观察并注明归属。这是 §585 第一型的现场。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**；`src` 66 / 测试 68 工程；
   `Dsh.Fs.Local.Tests` 71 → **91（85 通过 / 6 跳过）**；全仓 **8576 通过 / 13 跳过 / 0 失败（8589）**。
+## §665 fs-sandbox 的前一半：包含判定与可写根（2026-11-26）
+- 新增 `src/Dsh.Fs.Sandbox`（`Containment.cs`）：上游 `fs-sandbox/src/containment.ts`（76 行）的
+  `isPathUnder` ＋ `packages/sandbox/sandbox/src/roots.ts` 的 `writableRoots`。
+  `WritableRoots.Of` 只在 `workspace-write` 下给根（工作区根 ＋ `/tmp` ＋ `tmpdir()`，归一后去重），
+  另两个模式给**空集**——漏判的调用方因此失败关闭，而不是全盘可写。
+  `PathContainment.IsPathUnder` 是词法判定：相等算包含、前缀必须是**完整段**、大小写开关缺省按平台。
+- 新增 `test/Dsh.Fs.Sandbox.Tests` 5 判据（T2310–T2314）：相等/后代/文件系统根边界、
+  大小写开关两向、相邻目录不算子目录、可写根只在 workspace-write、可写根归一后去重。
+  判据里的路径字面量**统一走一个 `P()` 助手**把 POSIX 写法换成平台写法——第一版直接写 `/a/b`，
+  在 Windows 上两条判据当场红（分隔符是 `\`）。
+- **只落前一半，理由写在 csproj 里**：装饰器本体（`SandboxedFileSystem : LocalFileSystem`，
+  README 说的"卸载 `fs-local`、换成这个，工具层一行不动"）要一个 `ctx.sandboxPolicy`；
+  那个服务在 `Dsh.Sandbox.Policy`（**L5**），本仓不许同层横向边（§195/§212）——`Dsh.Tools` 也是 L5。
+  上游用**按名字注入**（`static inject = ['sandboxPolicy']`）绕开这条依赖，本仓照做要先在 L4
+  定义一个窄接口并把 `SandboxPolicyService` 接上去。那是一个独立的结构决定，留到装饰器那一片。
+- 差异 `C390`（如实缩减）：上游的身份回退（沿祖先逐级 `stat` 比 `(dev, ino)`，用来认 Windows 8.3
+  别名与"祖先是普通文件"）**未移植**——.NET 不暴露 dev/ino，要 P/Invoke 才拿得到，与 AOT＋零 unsafe
+  冲突。5 条上游判据里可移植 3 条，缺的 2 条写在测试文件开头，不写假的通过。
+- `porting/scripts/mut_fs_sandbox.py` 3 变异 ALL DISCRIMINATING（M1 前缀退化成裸 StartsWith、
+  M2 相等不算包含、M3 可写根不分模式）。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**；`src` 67 / 测试 69 工程；
+  全仓 **8581 通过 / 13 跳过 / 0 失败（8594）**。
