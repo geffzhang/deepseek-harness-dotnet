@@ -9243,3 +9243,16 @@ service 是 goal 域最后一大块。
   `readMetaFromMeta`），**尚未移植**——所以本片只落参数面，不假装执行路径已在。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Fs.Tests` 44 → **48**；
   全仓 **8619 通过 / 13 跳过 / 0 失败（8632）**。
+## §678 `read-render`：读窗口、信封与元数据窄化（2026-11-26）
+- 新增 `src/Dsh.Tools.Fs/FsReadRender.cs`（上游 `read-render.ts` 244 行）：`BuildWindowAsync`
+  （按块扫描切窗口）、`FormatReadOutput`（编号行 ＋ 三种页脚）、`ReadMetaFromMeta`（回放安全窄化）。
+- **三处要点**：① **当前行本身就设上限**（缓冲钉在 `maxLineLength + 1`）——上游原话
+  *"even one newline-free giant line cannot grow memory without bound"*；先把整行攒进缓冲再截断，
+  缓冲就已经是整份文件了。② **三个上限的优先级不能换**：行数 → 字节（撞上就停）→ 单行
+  （先截断再算字节）；换一次同样的输入就给出不同的 `truncatedByBytes` 与续读提示。
+  ③ **"offset 越界"只在没撞字节上限时判**——撞了说明是我们提前停的，不是文件到头了。
+- 6 判据（T2353–T2358）：1 基行号＋去 CR、单行截断带后缀、字节上限停扫并标记、offset 越界
+  `FS_NOT_FOUND`（空文件从 1 读合法）、三种页脚（**撞上限时不报总行数**）、元数据窄化的四种
+  语义拒绝（小于 offset／乱序／越总数／0）＋两种形状拒绝。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Fs.Tests` 48 → **54**；
+  全仓 **8625 通过 / 13 跳过 / 0 失败（8638）**（跑批一次 `Dsh.Cli.Tests` 同一条偶发，单跑 191 绿）。

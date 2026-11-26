@@ -56938,3 +56938,25 @@ absent 观测让后续写入拿到 `createIfAbsent`，而不是落进"从没见�
 
 **下一片**：`read-render.ts`——它是 `read` 的主体（行窗口 ＋ 信封 ＋ 语言推断），也是这一族里
 最后一块有实质算法的地方；之后 `read` 本体与 `index.ts` 的装配会很快。
+## §678 `read-render` 落地（2026-11-26）
+
+`FsReadRender`：`BuildWindowAsync` ＋ `FormatReadOutput` ＋ `ReadMetaFromMeta`。判据 6 条。
+
+**三处要点**：
+① **当前行本身就设上限**（缓冲钉在 `maxLineLength + 1`）——上游原话"even one newline-free giant
+line cannot grow memory without bound"。先把整行攒进缓冲再截断，缓冲就已经是整份文件了。
+② **三个上限的优先级不能换**：行数 → 字节（撞上就停）→ 单行（先截断再算字节）。换一次，
+同样的输入就给出不同的 `truncatedByBytes` 与不同的续读提示。
+③ **"offset 越界"只在没撞字节上限时判**：撞了说明是我们提前停的，不是文件到头了——
+把它报成 `FS_NOT_FOUND` 会让模型以为文件被删了。
+
+**页脚三分支**：到头／还有更多（给续读起点）／**撞字节上限**。最后一支刻意**不报总行数**——
+它可能还没扫完，报出来会让人以为那就是全部。
+
+**元数据窄化**的四种语义拒绝（行号小于 offset、乱序、越过总数、0）都退回通用卡片而不是抛：
+元数据来自会话日志，回放一段旧输出时抛出去等于一次重放就把 UI 打死。
+
+读数：`Dsh.Tools.Fs.Tests` 48 → **54**；全仓 **8625 / 13 / 0（8638）**；护栏 36/36。
+
+**下一片**：`read.ts` 本体（210）——把参数面、`read-target`、`read-render` 接起来，
+再按 `streamMinSize`／`size` 决定流式还是整份读；之后是 `index.ts`（98）把四个工具一起装上。
