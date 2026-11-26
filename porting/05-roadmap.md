@@ -56883,3 +56883,23 @@ absent 观测让后续写入拿到 `createIfAbsent`，而不是落进"从没见�
 
 **下一片**：回到 `tool-fs` 本体——`write`／`edit` 的定义装配（schema 树／`Output.Render`／
 `DiffCard`／prompt 段），然后是 `read`（210）与它的两个分支。
+## §675 `write` 定义装配完成（2026-11-26）
+
+`FsWriteToolDefinition` ＋ `FsToolSchemas`：参数作者面树、输出四格、`Output.Render`、
+两套 `DiffCard`、`Execute`。判据 3 条（T2343–T2345）。
+
+**它补的是"可执行的函数"到"模型能调用的工具"之间那一步。** 执行路径（§672）早已跑通整条链，
+但注册表要的是 `ToolDefinition`。**本片只造定义、不注册**：注册面在 `Dsh.Tools`，
+装配由更上层做——`Dsh.Tools` 不能反向引本工程，这正是 §674 那条向下边的另一面。
+
+**两处踩坑都是"按作者面猜编译面"**：作者面那棵逐属性的树**被包成 JSON Schema 的根**
+（属性在 `properties` 下、必填在根上的 `required` 数组里），而在属性节点上找 `required` 会
+`KeyNotFound`。判据改成读编译后的形状——**判据要断言它真正拿到的东西，不是它以为会拿到的东西**。
+
+**一处刻意**：`before` 为 null 时不算差异（`diffs: []`），而不是把整份新内容当成"全新增"——
+后者在 UI 上看着像"文件被重写了"。
+
+读数：`Dsh.Tools.Fs.Tests` 38 → **41**；全仓 **8612 / 13 / 0（8625）**；护栏 36/36。
+
+**下一片**：`edit` 的定义装配（与 `write` 同构，只差参数三格与单次/全部替换的回执），
+然后 `read`（210）与它的两个分支。

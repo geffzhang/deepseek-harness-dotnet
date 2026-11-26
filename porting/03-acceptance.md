@@ -9204,3 +9204,18 @@ service 是 goal 域最后一大块。
   `src` 68 / 测试 70 工程。
 - 一处小坑：搬过来的两个判据文件里 `using Dsh.Tools;` 出现了两次（原文件已有、搬迁脚本又加了一条）
   ⇒ `CS0105`（重复 using 是错误）。机械搬迁的通病，修法是去重而不是关警告。
+## §675 `write` 的定义装配：从"可执行的函数"到"模型能调用的工具"（2026-11-26）
+- 新增 `src/Dsh.Tools.Fs/FsWriteToolDefinition.cs` ＋ `FsToolSchemas.cs`（上游 `write.ts` 的
+  `defineTool({…})`）：参数作者面树、输出规范四格、`Output.Render`（指向 `FormatOutput`）、
+  `PresentCall`／`PresentResult`（两套 `DiffCard`）、`Execute`（转 `FsWriteTool.ExecuteAsync`）。
+  **只造定义、不注册**——注册面在 `Dsh.Tools`，装配由更上层做（`Dsh.Tools` 不能反向引本工程）。
+- 3 判据（T2343–T2345）：名字与两格必填参数、输出规范四格（`before` **required 且可为 null**）、
+  渲染出的是那段回执。
+- **两处"编译后形状"踩坑（都不是实现错，是我按作者面猜编译面）**：
+  ① 作者面那棵"逐属性"树**被包成 JSON Schema 的根**——属性在 `properties` 下、必填名字在根上的
+  `required` 数组里；第一版直接在根上找 `file_path`，红得很干脆（根只有 type／properties／required 三格）。
+  ② 同一个原因让"在属性节点上找 `required`"`KeyNotFound`。两处都改成读编译后的形状。
+- **一处刻意**：`before` 为 null 时**不算差异**（`diffs: []`），而不是把整份新内容当成"全新增"——
+  后者在 UI 上看着像"文件被重写了"。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Fs.Tests` 38 → **41**；
+  全仓 **8612 通过 / 13 跳过 / 0 失败（8625）**。
