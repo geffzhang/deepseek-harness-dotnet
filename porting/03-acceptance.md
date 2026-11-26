@@ -9288,3 +9288,18 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Fs.Tests` 58 → **61**；
   全仓 **8632 通过 / 13 跳过 / 0 失败（8645）**。
 - 剩：`index.ts`（98，装四个工具 ＋ 三段 prompt ＋ 按能力宣告升级字段）、`read-image`（350）一族。
+## §681 `tool-fs` 收口片：`FsTools` 装配（2026-11-26）
+- 新增 `src/Dsh.Tools.Fs/FsTools.cs`（上游 `tool-fs/src/index.ts` 98 行）：`Plugin` ＋ `Apply`
+  把 `read`／`write`／`edit` 三个定义注册进 `tools` 服务，并挂一个卸载时撤三个的 effect；
+  `CapsFrom` 归一读上限（只覆盖给的格、其余保持默认）。
+- **缺 `tools` 时响亮失败**：一个"装上了但一个工具都没注册"的组合看起来像部署成功——
+  模型只是永远看不到这些工具，而那正是最难查的一类故障。
+- 2 判据（T2366–T2367）：缺服务时抛（消息点名 `tools service`）、读上限的默认与单格覆盖
+  （不是"给了配置就整份替换"）。
+- **`C395`（`gap`）：三段 prompt 引导未搬。** 上游那三段是**条件文案**（工具没注册时给空串），
+  要 `ctx.systemPrompt.section` 的按作用域求值；本仓 `PromptSection` 支持按装配求值，
+  但接对还需再盘一次"工具是否已注册"的查询面。先把注册做对，prompt 独立一片。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Fs.Tests` 61 → **63**；
+  全仓 **8634 通过 / 13 跳过 / 0 失败（8647）**。
+  ⚠️ 跑批时 `Dsh.Tools.Tests` **TIMEOUT**（机器负载，33 分钟的一轮），单跑 1217/1 全绿——
+  这是脚本的每工程超时，不是失败；账本按单跑折算。
