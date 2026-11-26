@@ -16,8 +16,8 @@ using System.Text.Json.Nodes;
 public sealed record GoalProjection(
     GoalSnapshot Goal,
     int RoundsStarted,
-    int? CreatedAt,
-    int? UpdatedAt);
+    long? CreatedAt,
+    long? UpdatedAt);
 
 /// <summary>goal 投影的检查点安全状态（上游 <c>GoalProjectionState</c> 的 C# 等价物）。</summary>
 /// <param name="Current">当前投影；首次 create 之前与 clear 之后是 <see langword="null"/>。</param>

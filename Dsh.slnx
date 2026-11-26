@@ -29,6 +29,7 @@
     <Project Path="src/Dsh.Rpc.Contract/Dsh.Rpc.Contract.csproj" />
     <Project Path="src/Dsh.Compaction/Dsh.Compaction.csproj" />
     <Project Path="src/Dsh.Goal.Domain/Dsh.Goal.Domain.csproj" />
+    <Project Path="src/Dsh.Goal.Service/Dsh.Goal.Service.csproj" />
     <Project Path="src/Dsh.Guard.RepeatToolReminder/Dsh.Guard.RepeatToolReminder.csproj" />
     <Project Path="src/Dsh.TokenMeter/Dsh.TokenMeter.csproj" />
     <Project Path="src/Dsh.Rpc.Host/Dsh.Rpc.Host.csproj" />
@@ -107,6 +108,7 @@
     <Project Path="test/Dsh.Rpc.Tests/Dsh.Rpc.Tests.csproj" />
     <Project Path="test/Dsh.Compaction.Tests/Dsh.Compaction.Tests.csproj" />
     <Project Path="test/Dsh.Goal.Domain.Tests/Dsh.Goal.Domain.Tests.csproj" />
+    <Project Path="test/Dsh.Goal.Service.Tests/Dsh.Goal.Service.Tests.csproj" />
     <Project Path="test/Dsh.Guard.RepeatToolReminder.Tests/Dsh.Guard.RepeatToolReminder.Tests.csproj" />
     <Project Path="test/Dsh.TokenMeter.Tests/Dsh.TokenMeter.Tests.csproj" />
     <Project Path="test/Dsh.Rpc.Host.Tests/Dsh.Rpc.Host.Tests.csproj" />

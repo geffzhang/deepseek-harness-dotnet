@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    goal 服务本体（上游 `packages/goal/goal/src/index.ts` 653 行的 `GoalService` 一半）。
+
+    **为什么单独一个工程。** 域层 `Dsh.Goal.Domain` 是纯折叠与校验（不依赖 agent）；
+    服务层要 `IAgent`／`AgentRegistry`／`agentEvents` 才能读会话、判活身份、发 `goal/changed`。
+    把服务塞进域工程会让域层反过来依赖 `Dsh.AgentLoop`，而那条方向是错的（域不认识 agent）。
+
+    **依赖方向**：`Dsh.Goal.Service → Dsh.Goal.Domain`（折叠与校验）、`→ Dsh.AgentLoop`
+    （`IAgent`/`AgentRegistry`/`AgentEvents`）、`→ Dsh.Session.Projection`（注册投影单元）、
+    `→ Dsh.Cordis`（Context/Plugin）。`Dsh.AgentLoop` 不引用本工程，无环。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Goal.Service</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Goal.Domain\Dsh.Goal.Domain.csproj" />
+    <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Goal.Service.Tests" />
+  </ItemGroup>
+
+</Project>

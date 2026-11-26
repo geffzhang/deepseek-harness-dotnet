@@ -41,10 +41,8 @@ public sealed class GoalProjectionTests
         ["updatedAt"] = 1,
     };
 
-    private static GoalChangeEvent ChangeEvent(object? data, int seq = SeqOfChange) => new(data)
-    {
-        Seq = new SessionSeq(seq),
-    };
+    private static UnknownSessionEvent ChangeEvent(object? data, int seq = SeqOfChange) =>
+        new(GoalEvents.GoalChangeType, data) { Seq = new SessionSeq(seq) };
 
     private static GoalProjectionState State(GoalSnapshot? goal = null, int rounds = 0) => new(
         goal is null ? null : new GoalProjection(goal, rounds, 1, 1),

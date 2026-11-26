@@ -51,11 +51,11 @@ public sealed record GoalSnapshotChange(
     string Operation,
     GoalSnapshot Goal,
     int RoundsStarted,
-    int CreatedAt,
-    int UpdatedAt);
+    long CreatedAt,
+    long UpdatedAt);
 
 /// <summary>clear 时留下的墓碑。</summary>
-public sealed record GoalClearChange(GoalRef Cleared, int ClearedAt);
+public sealed record GoalClearChange(GoalRef Cleared, long ClearedAt);
 
 /// <summary>
 /// 持久变更的判别式：要么带完整快照，要么是 clear 墓碑（上游

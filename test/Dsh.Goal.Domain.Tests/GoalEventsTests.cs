@@ -24,7 +24,7 @@ public sealed class GoalEventsTests
         };
     }
 
-    private static GoalChangeEvent Change(object? data, int seq = 1) => new(data)
+    private static UnknownSessionEvent Change(object? data, int seq = 1) => new(GoalEvents.GoalChangeType, data)
     {
         Seq = new SessionSeq(seq),
     };

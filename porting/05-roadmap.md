@@ -56372,3 +56372,30 @@ schema 仍要求检查点里非空。
 边界：需要真 `sessionProjections` harness 的四条（tailValues / HMR 卸载）留 service 片；
 `wire.view = state.current` 本片已落，service 的 `get` 另造含 activation 的 `GoalView`。
 读数：73 → **90**；护栏 34/34。
+## §656 dsh-goal 第六片已落：GoalService 创建与回放（2026-11-26）
+
+`goal/src/index.ts` 653 行服务的第一半落地：新工程 `src/Dsh.Goal.Service`
+（`GoalService` Plugin ＋ 构造函数注册投影、挂 `agent/created` 与 `session/event` 两条监听、
+`get`/`disarm`/`create`、commit 机制与 `view`），判据 9 条（T2216–T2224，上游
+`goal.spec.ts:114-311` 的 creation and replay 组），变异 6 条 ALL DISCRIMINATING。
+
+**两处被本片逼出来的真缺陷**：
+① **goal 时间戳必须是 `long` 不是 `int`** —— 上游判据断言 `createdAt: 1_700_000_000_000`，
+   而 `int` 上限 2.1e9 装不下 epoch 毫秒；§651–655 用 `int` 只因夹具值都是 10/12 这种小数字，
+   真墙钟一进就溢出。全城改 `int`→`long`（类型、解码器加 `NonNegativeLong`、投影 codec 加
+   `ReadLong`、schema 用 `TryLong`），并保留 `int` 兼容（JSON 小数可能解成 int）。
+② **`GoalChangeEvent` 这个 `SessionEvent` 子类永远 append 不进真会话** —— 会话层的快照
+   规则是封闭表（`Dsh.Session` 内部类型集合），而 `Dsh.Session` 不能反向引用 `Dsh.Goal.Domain`；
+   §653 的判据全用分离会话 `Session.Create`（无发布接缝），所以一直没撞上（§647 再现）。
+   按 `C110`「认不出的类型走 `UnknownSessionEvent`，这是设计不是兜底」改成开放载体：
+   `GoalChangeEvents.Create(data)` 产 `UnknownSessionEvent("goal/change", data)`，
+   `GoalEvents.IsGoalChange` 按 type 判。**这是本片最重要的一条**：新建子类看起来更"类型安全"，
+   但它在真 append 路径上必炸，而内存判据看不见。
+
+**关键判断**：`inject` 声明会挡住激活（缺投影注册表时构造函数根本不跑，cordis 语义），
+所以 T2216 的唯一观察面是"服务不在场"、且 fiber 吞异常不写日志 ⇒ **如实记为无法单独分辨**（§642）。
+`Get`/`Create` 的活身份检查用 `ReferenceEquals`（只比 id 会让"同 id 不同实例"混过去）。
+
+边界：`edit`/`pause`/`resume`/`complete`/`block`/`clear` 与 `GoalRoundSource` 编解码注册
+留下一片；fork/继承前缀、HMR 卸载那几条也随 mutations 片。
+读数：90 域 → 本片 +9（服务工程新格）；护栏 34/34。

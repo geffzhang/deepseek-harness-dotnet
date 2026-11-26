@@ -8796,3 +8796,19 @@ service 是 goal 域最后一大块。
 - AOT：`JsonArray.Add<T>` 触发 IL2026/IL3050，改 `Add((JsonNode?)JsonValue.Create(…))`。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 34/34；全仓 63 工程
   **8498 / 13 / 0（8511）**（见 `11-test-baseline.md`）。
+## §656 dsh-goal 第六片：GoalService 创建与回放（2026-11-26）
+- 新增 `src/Dsh.Goal.Service`（`GoalService` Plugin＋构造函数＋get/disarm/create＋commit 机制）、
+  `GoalServiceTypes.cs`（`GoalActivation`/`GoalView`/`GoalChanged`/`CreateGoalRequest`/
+  `EditGoalRequest`/`CreateGoalResult`）、`GoalServiceConfig.cs`（配置记录＋schema）。
+  依赖 `Dsh.AgentLoop`/`Dsh.Goal.Domain`/`Dsh.Session.Projection`/`Dsh.Cordis`/`Dsh.Schema`。
+- `AgentEvents` 加 `EmitNamed(name, payload)`（域自己声明的 `goal/changed` 通知复用同一份
+  逐条隔离循环；私有的 `Emit` 收窄成 `EmitCore` 的薄壳）。
+- 新增 `test/Dsh.Goal.Service.Tests`（`GoalHarness` 真 AgentRegistry/投影/Store 夹具）
+  9 判据（T2216–T2224）：缺投影不激活、配置默认＋一条持久变更、256 默认＋create 内校验、
+  非法配置、读/撤资格不写修订、session-start 撤资格、活身份、创建一条激活边沿、重复边沿抑制。
+- **两处真缺陷**：goal 时间戳 `int`→`long`（epoch 毫秒装不下，§651–655 用小子器值掩盖）；
+  `GoalChangeEvent`→`UnknownSessionEvent` 开放载体（真会话 append 的快照规则是封闭表，
+  子类永远 append 不进；§653 分离会话夹具掩盖）。`GoalEvents`/`GoalProjectionUnit`/服务/测试同步。
+- `porting/scripts/mut_goal_service.py` 6 变异 ALL DISCRIMINATING（M2 默认值、M3 create 校验、
+  M4 disarm 写修订、M5 session-start、M6 活身份、M7 边沿抑制）；T2216 如实记「无法单独分辨」。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 34/34；全仓 64 工程（新增一格）。

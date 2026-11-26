@@ -71,8 +71,8 @@ public static class GoalProjectionStateCodec
             current = new GoalProjection(
                 GoalFromJson(goalNode),
                 ReadInt(currentNode, "roundsStarted") ?? throw new FormatException("goal projection roundsStarted is missing"),
-                ReadInt(currentNode, "createdAt"),
-                ReadInt(currentNode, "updatedAt"));
+                ReadLong(currentNode, "createdAt"),
+                ReadLong(currentNode, "updatedAt"));
         }
 
         var seen = new List<GoalId>();
@@ -174,6 +174,21 @@ public static class GoalProjectionStateCodec
 
     internal static int? ReadInt(JsonObject node, string key) =>
         node[key] is JsonValue value && value.TryGetValue<int>(out var number) ? number : null;
+
+    internal static long? ReadLong(JsonObject node, string key)
+    {
+        if (node[key] is not JsonValue value)
+        {
+            return null;
+        }
+
+        if (value.TryGetValue<long>(out var wide))
+        {
+            return wide;
+        }
+
+        return value.TryGetValue<int>(out var small) ? small : null;
+    }
 }
 
 /// <summary>
@@ -286,13 +301,13 @@ public sealed class GoalProjectionStateSchema : IConfigSchema
         }
 
         if (current["createdAt"] is not JsonValue createdValue
-            || !createdValue.TryGetValue<int>(out var createdAt))
+            || !TryLong(createdValue, out var createdAt))
         {
             return new ConfigIssue("goal projection createdAt must be an integer");
         }
 
         if (current["updatedAt"] is not JsonValue updatedValue
-            || !updatedValue.TryGetValue<int>(out var updatedAt))
+            || !TryLong(updatedValue, out var updatedAt))
         {
             return new ConfigIssue("goal projection updatedAt must be an integer");
         }
@@ -314,6 +329,23 @@ public sealed class GoalProjectionStateSchema : IConfigSchema
         }
 
         return null;
+    }
+
+    private static bool TryLong(JsonValue value, out long result)
+    {
+        if (value.TryGetValue<long>(out result))
+        {
+            return true;
+        }
+
+        if (value.TryGetValue<int>(out var small))
+        {
+            result = small;
+            return true;
+        }
+
+        result = 0;
+        return false;
     }
 
     private static bool HasExtraKeys(JsonObject node, params string[] expected) =>

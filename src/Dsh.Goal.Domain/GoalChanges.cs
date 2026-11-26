@@ -58,7 +58,7 @@ public static class GoalChanges
         {
             RequireKeys(record, "cleared", "clearedAt", "kind", "operation", "version");
             var cleared = DecodeRef(record["cleared"]);
-            var clearedAt = NonNegativeInteger(record["clearedAt"], "clearedAt");
+            var clearedAt = NonNegativeLong(record["clearedAt"], "clearedAt");
             return new GoalChange.Clear(new GoalClearChange(cleared, clearedAt));
         }
 
@@ -68,8 +68,8 @@ public static class GoalChanges
         }
 
         RequireKeys(record, "createdAt", "goal", "kind", "operation", "roundsStarted", "updatedAt", "version");
-        var createdAt = NonNegativeInteger(record["createdAt"], "createdAt");
-        var updatedAt = NonNegativeInteger(record["updatedAt"], "updatedAt");
+        var createdAt = NonNegativeLong(record["createdAt"], "createdAt");
+        var updatedAt = NonNegativeLong(record["updatedAt"], "updatedAt");
         if (updatedAt < createdAt)
         {
             throw new FormatException("goal change updatedAt cannot precede createdAt");
@@ -224,6 +224,20 @@ public static class GoalChanges
         }
 
         return number;
+    }
+
+    /// <summary>非负安全整数（时间戳用）：接受 <see cref="int"/> 与 <see cref="long"/>。</summary>
+    private static long NonNegativeLong(object? value, string field)
+    {
+        switch (value)
+        {
+            case int small when small >= 0:
+                return small;
+            case long wide when wide >= 0 && wide <= 9007199254740991L:
+                return wide;
+            default:
+                throw new FormatException($"goal change {field} must be a non-negative safe integer");
+        }
     }
 
     private static int NonNegativeInteger(object? value, string field)

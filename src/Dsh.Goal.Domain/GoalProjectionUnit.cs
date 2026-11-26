@@ -35,7 +35,7 @@ public static class GoalProjectionApply
             return state;
         }
 
-        if (@event is not GoalChangeEvent
+        if (!GoalEvents.IsGoalChange(@event)
             && !(@event is UserMessageEvent message
                 && string.Equals(message.Message.Source.Kind, GoalRoundSource.KindValue, StringComparison.Ordinal)))
         {

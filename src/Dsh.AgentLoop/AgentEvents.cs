@@ -500,6 +500,21 @@ public sealed class AgentEvents
         }
     }
 
+    /// <summary>发一条任意名称的代理级通知（上游 <c>agentEvents(ctx, agent).emit(name, payload)</c>）。</summary>
+    /// <param name="name">事件名（如 <c>goal/changed</c>）。</param>
+    /// <param name="payload">载荷。</param>
+    /// <remarks>
+    /// <b>给"域自己声明的事件名"留的出口。</b> 上游 <c>agentEvents(...).emit</c> 与类型化通知
+    /// 走同一条逐条隔离路径；本仓的 <see cref="Emit(string, AgentEventPayload)"/> 只收
+    /// <see cref="AgentEventPayload"/>，而 <c>goal/changed</c> 这种域自己的载荷不是那个基类。
+    /// 于是把隔离循环抽成这条，两条公开入口共用同一份（否则"失败隔离"会有第二份实现）。
+    /// </remarks>
+    public void EmitNamed(string name, object? payload)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        EmitCore(name, payload);
+    }
+
     /// <summary>把一份载荷发给所有放行的监听器，逐条隔离失败。</summary>
     /// <param name="name">事件名。</param>
     /// <param name="payload">载荷（主体已填好）。</param>
@@ -508,7 +523,9 @@ public sealed class AgentEvents
     /// <c>const callbacks = ctx.events.dispatch('emit', args)</c> 然后遍历；
     /// 一个在回调里新注册的监听器**不会**参与这次派发。
     /// </remarks>
-    private void Emit(string name, AgentEventPayload payload)
+    private void Emit(string name, AgentEventPayload payload) => EmitCore(name, payload);
+
+    private void EmitCore(string name, object? payload)
     {
         var args = new object?[] { payload };
         foreach (var callback in _filtered.ResolveListeners(name, args))

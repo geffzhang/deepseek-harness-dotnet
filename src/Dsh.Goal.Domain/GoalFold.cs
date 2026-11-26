@@ -12,10 +12,10 @@ public sealed class GoalFoldState
     public int RoundsStarted { get; set; }
 
     /// <summary>create 变更的时间戳。</summary>
-    public int? CreatedAt { get; set; }
+    public long? CreatedAt { get; set; }
 
     /// <summary>最近一次变更的时间戳。</summary>
-    public int? UpdatedAt { get; set; }
+    public long? UpdatedAt { get; set; }
 
     /// <summary>最近一次变更携带的 ref（含 clear 墓碑）。</summary>
     public GoalRef? LastRef { get; set; }
@@ -31,8 +31,8 @@ public sealed class GoalFoldState
 public sealed record FoldedGoal(
     GoalSnapshot? Goal,
     int RoundsStarted,
-    int? CreatedAt,
-    int? UpdatedAt,
+    long? CreatedAt,
+    long? UpdatedAt,
     GoalRef? LastRef);
 
 /// <summary>

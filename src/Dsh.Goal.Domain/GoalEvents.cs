@@ -52,7 +52,22 @@ public static class GoalEvents
     /// <param name="event">会话事件。</param>
     /// <returns>变更载荷；不是 goal/change 事件时为 <see langword="null"/>。</returns>
     public static object? ChangeDataOf(SessionEvent @event) =>
-        @event is GoalChangeEvent change ? change.Data : null;
+        IsGoalChange(@event) ? ((UnknownSessionEvent)@event).Data : null;
+
+    /// <summary>这条事件是不是一次 goal 变更（上游 <c>event.type === 'goal/change'</c>）。</summary>
+    /// <param name="event">会话事件。</param>
+    /// <returns>是则为真。</returns>
+    /// <remarks>
+    /// <b>用 <see cref="UnknownSessionEvent"/> 这个开放载体，而不是新建一个 <c>SessionEvent</c> 子类。</b>
+    /// 会话层的"快照规则"是一张封闭表（内部类型集合），而它属于 <c>Dsh.Session</c>——本工程引用
+    /// 不到，也不该反向依赖。上游这里用 <c>declare module</c> 往 <c>SessionEventMap</c> 里加一格，
+    /// 在 C# 就是"用一个认不出的 type 携带载荷"，正是 <see cref="UnknownSessionEvent"/> 的设计用途
+    /// （`C110`：认不出的类型走它，不是兜底而是设计）。新建子类的后果是 <c>Session.Append</c>
+    /// 在快照规则表上抛——而那条路径只有在真会话上才走得到，内存判据看不见（§647）。
+    /// </remarks>
+    public static bool IsGoalChange(SessionEvent @event) =>
+        @event is UnknownSessionEvent unknown
+        && string.Equals(unknown.Type, GoalChangeType, StringComparison.Ordinal);
 
     /// <summary>把一条会话事件汇入折叠状态。</summary>
     /// <param name="state">累加器。</param>
@@ -63,9 +78,9 @@ public static class GoalEvents
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(@event);
 
-        if (@event is GoalChangeEvent change)
+        if (IsGoalChange(@event))
         {
-            var decoded = GoalChanges.Decode(change.Data)
+            var decoded = GoalChanges.Decode(((UnknownSessionEvent)@event).Data)
                 ?? throw new InvalidOperationException(
                     $"goal change at session event {@event.Seq.Value} has an invalid kind");
             GoalFold.Apply(state, decoded);
@@ -142,11 +157,19 @@ public static class GoalEvents
 }
 
 /// <summary>
-/// 持久 goal 变更在会话日志里的事件载体（上游用 <c>declare module</c> 扩展的
-/// <c>SessionEvent&lt;'goal/change', GoalChangeMeta&gt;</c>）。
+/// goal 变更在会话日志里的事件载体工厂（上游用 <c>declare module</c> 扩展的
+/// <c>SessionEvent&lt;'goal/change', GoalChangeMeta&gt;</c> 的 C# 等价物）。
 /// </summary>
-public sealed record GoalChangeEvent(object? Data) : SessionEvent
+/// <remarks>
+/// <b>产出的是 <see cref="UnknownSessionEvent"/>，不是新的事件子类。</b> 理由见
+/// <see cref="GoalEvents.IsGoalChange"/>：会话层的快照规则是封闭表，新子类在真会话上 append 会抛。
+/// <see cref="UnknownSessionEvent.Ignorable"/> 保持 false —— 它是持久真相，读一方认不出时必须拒绝重建，
+/// 不能当可跳过的插件记录。
+/// </remarks>
+public static class GoalChangeEvents
 {
-    /// <inheritdoc />
-    public override string Type => GoalEvents.GoalChangeType;
+    /// <summary>造一条 <c>goal/change</c> 候选事件（<see cref="Session.Append{T}"/> 会覆写 seq/time）。</summary>
+    /// <param name="data">变更载荷。</param>
+    /// <returns>待追加的事件。</returns>
+    public static UnknownSessionEvent Create(object? data) => new(GoalEvents.GoalChangeType, data);
 }
