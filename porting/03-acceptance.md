@@ -9111,3 +9111,18 @@ service 是 goal 域最后一大块。
 - `session-cwd`／`read-target` **本片没动**：它们要 `workingDirectory.ensure(agent, signal)`，
   而本仓的服务只收 `Session`（`Get(Set)`），agent→session 的桥与 `C393` 是同一个缺口。
   下一片要么先补这座桥，要么从不需要 cwd 的模块（`read-image` 之外的 `write`/`edit`/`sandbox`）开始。
+## §669 tool-fs 第二片：会话 cwd 与读目标前置（`session-cwd` ＋ `read-target`）（2026-11-26）
+- 新增 `src/Dsh.Tools/FsSessionTarget.cs`（上游 `session-cwd.ts` 25 ＋ `read-target.ts` 34）：
+  `SessionResolveOptions`（有主体 ⇒ 用 `workingDirectory.Get(sessionOf(agent))`；无主体 ⇒ **不给 cwd**，
+  让后端用自己的配置默认值）与 `ResolveRegularReadTargetAsync`（resolve → stat → 缺席则
+  **先发 absent 观测再抛** `FS_NOT_FOUND`；非常规文件抛 `FS_NOT_REGULAR_FILE` 且**不发观测**）。
+- **agent→session 的桥不用新造**：`IAgentSessionSeam.SessionOf(agent)` 从 §… 就有了
+  （`Dsh.Boot.Host` 的 `AgentSessionService` 装它）。本片只是第一次把它用在文件工具上，
+  于是 `C393` 里"缺桥"的那一半在**这条链路上**通了：工具层能把 actor 换成一个带会话的观测主体。
+- 4 判据（T2324–T2327）：无主体时 cwd 走后端默认、缺席先记账再抛、非文件不记账、
+  有主体但服务没装时**响亮失败**。
+- **一处如实缩减**：agent 正向路（真读会话目录）没有判据——它要工作目录服务真正装配好
+  （投影注册表 ＋ 会话），那条链在 `Dsh.WorkingDirectory.Tests`（21）与 `Dsh.Boot.Host.Tests`
+  里各有判据。本片钉的是**本层自己的决定**，不重复测别人的装配。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Tests` 1236 → **1240**；
+  全仓 **8594 通过 / 13 跳过 / 0 失败（8607）**。

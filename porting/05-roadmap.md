@@ -56760,3 +56760,23 @@ Provide 的 fiber 上，`fiber.DisposeAsync()` 之后 `ctx.Get("fs")` 回到 nul
 **下一片**：`session-cwd` 与 `read-target` 卡在同一座桥上（`workingDirectory` 只收 `Session`，
 工具层手里是 agent 键）。要么先补桥，要么先落不需要 cwd 的 `write`／`edit`／`sandbox`——
 后者更省事，但 `read`／`read-image` 两族会一直悬着。
+## §669 tool-fs 第二片：会话 cwd 与读目标前置（2026-11-26）
+
+`session-cwd.ts`（25）＋ `read-target.ts`（34）→ `Dsh.Tools/FsSessionTarget.cs`。判据 4 条。
+
+**上一片说"卡在 agent→session 桥上"，其实桥早就有**：`IAgentSessionSeam.SessionOf(agent)`
+（`Dsh.Boot.Host` 的 `AgentSessionService` 装它，`C323` 落的那一片）。本片第一次把它用在文件工具上，
+于是 `C393` 缺的那一半**在这条链路上通了**——工具层能把 actor 换成带会话的观测主体。
+
+**三个决定**：① **无主体不给 cwd**（上游：非代理调用把目录默认交给 provider）——给一个进程当前目录
+会**覆盖**后端自己的配置默认值，而那正是无代理调用唯一的基准；② **缺席先记账再抛**：这条
+absent 观测让后续写入拿到 `createIfAbsent`，而不是落进"从没见过"那一支（写入会被策略拒）；
+③ **看见目录不记账**：目录在场不等于"这个路径上有个可写目标"。
+
+**如实缩减**：agent 正向路（真读会话目录）没有判据——它要工作目录服务完整装配（投影注册表＋会话），
+那条链在 `Dsh.WorkingDirectory.Tests` 与 `Dsh.Boot.Host.Tests` 里已有判据。本片只钉本层自己的决定。
+
+读数：`Dsh.Tools.Tests` 1236 → **1240**；全仓 **8594 / 13 / 0（8607）**；护栏 36/36。
+
+**下一片**：`read.ts`（210）与 `write.ts`（153）——两者都只要这两块底座，而且 `write` 一落地就能
+把"观测策略真的在链路上跑"从一条判据变成一条真实路径。
