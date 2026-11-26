@@ -8898,3 +8898,41 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **34 → 36**；测试工程 65 个
   **8535 通过 / 13 跳过 / 0 失败（8548）**（一次跑批里 `Dsh.Cli.Tests` 偶发 1 条，单跑 191/191 全绿，
   见 `11-test-baseline.md`）。
+## §661 fs/fs 落地：文件系统服务定义（2026-11-26）
+- 新增 `src/Dsh.Fs`（`FsTypes.cs` 348 行 ＋ `FileSystem.cs` 340 行）：上游 `packages/fs/fs`
+  的 `types.ts`（203）＋ `index.ts`（296）逐条移植。内容分三层：
+  ① **词表**：`FsTargetKey`／`FsVersion`（`readonly record struct`，`Of` **不做校验**，
+  照上游 *"no validation is performed"*）、`FsObservation`（present／absent 封闭两态）、
+  `FsTarget`、`FsInfo`／`FsPathInfo`（**两张**种类枚举：stat 报不出 symlink，lstat 能）、
+  `FsDirEntry`、`FsWriteIntent`（createIfAbsent／replaceIfVersion）、`FsWriteOutcome`、
+  `FsEditRequest`／`FsEditOutcome`／`FsVersionGuard`；
+  ② **错误**：`FsErrorCodes` 十三码 ＋ `FsError : HarnessError`；
+  ③ **抽象基类** `FileSystem`：构造函数 `ctx.Provide("fs", this)`，三个"默认即拒绝"的成员
+  （`WatchAsync` 抛 `FS_IO_ERROR`、`SandboxMode` 与 `ProcessPathFromHostPath` 为 null），
+  十一个抽象成员，外加 `FsEvents` 的三个事件名（**只声明，收发自 `tool-fs`／
+  `fs-observation-policy`**）。
+- 新增 `test/Dsh.Fs.Tests`（`FakeFileSystem` 照抄上游那个最小内存后端）13 判据
+  （T2251–T2263，上游 `service.spec.ts` 的 13 条 `it` 一一对应）。**强度分层写在判据文件开头**：
+  有牙的 8 条（服务注册／默认值／重复拒绝／随 fiber 撤下／watch 拒绝＋取消优先／品牌不校验／
+  错误身份／原因链），打假后端的 5 条如实标成"契约形状"（上游把它们放在这个 spec 里验的是
+  "接缝可被实现"，真语义在 `fs-local`）。
+- **判据写法两处刻意**：① 服务名写字面量 `"fs"`（上游是 `ctx.fs` 这个固定属性名）；用
+  `FileSystem.ServiceName` 会让"改错服务名"的变异跟着夹具一起改，判据永远绿。
+  ② 码值断言写字面量、不写 `FsErrorCodes.X`——后者与被测共用同一份常量，改常量时两边一起变。
+- **一处观察面替换**：上游第二条 `it` 是 `await expect(ctx.plugin(FakeFileSystem)).rejects.toThrow()`，
+  本仓 fiber 会把插件构造异常连同 `Provide` 一起回滚且不写日志（§642）⇒ 从装载侧只看得到
+  "什么都没变"，区分不了"被拒"与"没加载"。改成"**直接构造第二个后端必抛** ＋ 第一个仍在"，
+  钉的是同一件事（第二个进不来）。
+- `porting/scripts/mut_fs_seam.py` 13 变异 ALL DISCRIMINATING（M1 沙箱默认值、M2 宿主路径默认值、
+  M3 watch 默认拒绝、M4 取消顺序、M5 不注册服务、M6 目标键加校验、M7 版本归一化、
+  M8 码被忽略、M9 原因链不转发、M10 服务名、M11–M13 三个码值漂移）；基线 13。
+  M5／M10 打红 10 条（服务不在场是**共同依赖**，除三个纯类型判据外全红），照实写全（§628）。
+- **本片挖出的构建层教训**：`public const string` 会被内联进调用方程序集 ⇒ "改常量"这个变异
+  只换 DLL 跑，两边**都还用旧字面量**，第一轮 M11 显示 `red=[]`；而且它会污染后续基线
+  （恢复源文件、只换 DLL 修不回来）。修法：这三个变异与基线、收尾都重编测试工程。
+  记进 `16-methodology.md` §661。
+- 差异：`C386`（`FsError.Code` 是 string，不是收窄的联合）、`C387`（size／offset 用 long）。
+  两处都照既有先例：形式同 `C076`（品牌→名义类型）、宽度理由同 `C382`（int 2 GiB 溢出）。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**（§660 之后未变，`Dsh.Fs` 已进
+  它的扫描面）；`src` 64 / 测试 66 工程 **8548 通过 / 13 跳过 / 0 失败（8561）**
+  （见 `11-test-baseline.md`）。

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    文件系统服务定义（上游 `packages/fs/fs`，`src/types.ts` 203 行 ＋ `src/index.ts` 296 行）。
+
+    **这是一个"词表 ＋ 抽象基类"工程，不是实现。** 它只做三件事：① 定义后端与消费者共用的
+    不透明身份（`FsTargetKey`／`FsVersion`）、元数据、写入意图与结果、编辑请求与结果；
+    ② 定义 13 个稳定错误码与 `FsError`；③ 给出抽象基类 `FileSystem` 以及三个**默认即拒绝**
+    的成员（`WatchAsync` 抛 `FS_IO_ERROR`、`SandboxMode` 为 null、`ProcessPathFromHostPath` 为 null）。
+    真正的读写全在 `fs-local`（1271 行）与 `fs-sandbox`，策略在 `fs-observation-policy`。
+
+    **为什么单独一个工程。** 上游它是独立包，且是 `fs-local`／`fs-sandbox`／`tool-fs`／
+    `fs-observation-policy` 四者的共同下界——把词表塞进任何一个消费者都会让另外三个反向依赖它。
+
+    **依赖面四条，都是词表与基础设施**：`Dsh.Ai` 给 `HarnessError`（`FsError` 必须继承它，上游
+    `FsError extends HarnessError`）；`Dsh.Cordis` 给 `Context`（服务注册在构造函数里）；
+    `Dsh.Session` 给 `SandboxMode`（L4 词表，见 `src/Dsh.Session/SandboxMode.cs`）；
+    `Dsh.Infra` 给 `AbortSignal`（上游每个方法都带 `signal`）；
+    `Dsh.Sandbox.Escalation` 给 `SandboxExecutionPolicy`（`writeText`／`editText` 的逐次策略参数）。
+    **刻意不引 `Dsh.Sandbox.Policy`**：那是 L5 的策略服务，本工程在 L4，反向依赖会破层。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Fs</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+    <ProjectReference Include="..\Dsh.Sandbox.Escalation\Dsh.Sandbox.Escalation.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+  </ItemGroup>
+
+</Project>

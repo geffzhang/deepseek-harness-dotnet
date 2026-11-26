@@ -56506,3 +56506,47 @@ host-file-backed ⇒ 收益与契约正面冲突。** 顺带：上游对口的 `
 **下一片**仍是 `packages/fs/fs`（296+203 行源／207 行判据，抽象 `FileSystem` 服务 ＋ `watch` 默认拒绝 ＋
 `processPathFromHostPath` ＋ `FsTargetKey`/`FsVersion` ＋ `FsError` 13 码 ＋ provider 接缝），
 它是 `fs-observation-policy` 的唯一前置。
+## §661 fs/fs 已落：文件系统服务定义（2026-11-26）
+
+`fs` 家族的地基：`packages/fs/fs`（`types.ts` 203 ＋ `index.ts` 296）→ `src/Dsh.Fs`。
+判据 13 条（T2251–T2263，上游 `service.spec.ts` 的 13 条 `it` 一一对应），变异 13 条
+ALL DISCRIMINATING。
+
+**它是什么、不是什么。** 这是**词表 ＋ 抽象基类**，不是实现：身份（`FsTargetKey`／`FsVersion`
+两个不透明品牌）、元数据（`FsInfo`／`FsPathInfo`——**两张种类枚举**，让"stat 报不出 symlink、
+lstat 能"成为编译期事实）、写入意图与结果、编辑请求与结果、十三个错误码与 `FsError`，
+以及十一条抽象方法。真正的读写全在 `fs-local`（1271 行源／2125 行判据）与 `fs-sandbox`。
+
+**关键判断：三个"默认即拒绝"。** `WatchAsync` 抛 `FS_IO_ERROR`、`SandboxMode` 与
+`ProcessPathFromHostPath` 返回 `null`。三个默认值的共同点是**"我这个后端不做这件事"必须
+被消费者读出来**——把它们写成"尽力而为的空实现"（永不触发的 watcher、原样返回宿主路径），
+调用方会在错误假设上继续跑，而那种失败离现场很远。`WatchAsync` 里还有一处顺序：
+`signal.ThrowIfAborted()` 在拒绝**之前**（M4 单独打这一格）——取消晚了一步的调用不该被告知
+"换个后端就能观察"。
+
+**服务注册在构造函数里**（上游 `super(ctx,'fs')`）：第二个后端在它自己的构造期就抛
+`service "fs" has been registered at <fiber>`，而不是让后装载的静默覆盖前者；清理挂在
+Provide 的 fiber 上，`fiber.DisposeAsync()` 之后 `ctx.Get("fs")` 回到 null（M5／M10 各打一侧）。
+
+**判据写法两处刻意**：服务名用**字面量** `"fs"`（上游写的是 `ctx.fs` 这个固定属性名）——
+用 `ServiceName` 常量会让"改错名字"的变异跟着夹具一起改，判据永远绿；码值断言也写字面量，
+不用 `FsErrorCodes.X`（与被测共用常量 = 改常量时两边一起变，§585 第四型）。
+
+**一处观察面替换**：上游第二条 `it` 用 `rejects.toThrow()` 看"第二个后端装载失败"。
+本仓 fiber 吞掉插件构造异常且不写日志（§642），装载侧只看得到"什么都没变"，区分不了
+"被拒"与"没加载" ⇒ 改成"直接构造第二个必抛 ＋ 第一个仍在"。钉的是同一件事。
+
+**本片挖出的构建层教训（§661 附录）**：`public const string` 被内联进调用方程序集。
+变异脚本"只重编被测工程、换 DLL 进测试输出"的模式下，"改常量"这个变异两边都用旧字面量
+⇒ 第一轮 M11 显示 `red=[]`；更麻烦的是它会**污染后续基线**（恢复源文件、只换 DLL 修不回来）。
+修法：这类变异与基线、收尾都重编测试工程。全仓 `XxxErrorCodes` 都是 `const`，同一处理。
+
+差异：`C386`（`FsError.Code` 是 string，不是收窄的 13 元联合——C# 属性覆盖不协变）、
+`C387`（size／offset 用 `long`；2 GiB 上界的判据留待 `fs-local` 用真文件造）。
+
+读数：新工程 2（`Dsh.Fs` ＋ 其测试工程，13 条判据）；`src` 63 → 64、测试 65 → 66；
+**8548 / 13 / 0（8561）**；护栏 36/36。
+
+**下一片**：`packages/fs/fs-observation-policy`（159 行源／239 行判据）现在解锁了
+——它要的 `FsObservation`／`FsWriteIntent`／`FsVersion` 与三条 `fs/*` 决策瀑布全在。
+之后是 `fs-local`（1271 行源／2125 行判据，体量最大）。
