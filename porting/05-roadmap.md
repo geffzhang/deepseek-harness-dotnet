@@ -56845,3 +56845,22 @@ absent 观测让后续写入拿到 `createIfAbsent`，而不是落进"从没见�
 
 **下一片**：`write` 的定义装配（参数 schema 树 ＋ `Output.Render` ＋ diff 卡片 ＋ prompt 段），
 然后是 `edit.ts`（169）——它与 `write` 同构，只差字面量匹配与版本守卫那一段。
+## §673 tool-fs 第六片：`edit` 工具（2026-11-26）
+
+`edit.ts`（169）→ `Dsh.Tools/FsEditTool.cs`。判据 4 条（T2339–T2342）。
+
+**与 `write` 同构，只差三格**：参数多 `old_string`／`new_string`／`replace_all`，守卫用
+`fs/edit-intent`（版本而非写意图），结果是编辑结果。**两条路径现在都跑通了整条链**。
+
+**最要紧的一条约束**：`old_string == new_string` 必须拒——那是**必然的空操作**，放过去模型会
+以为改成功了，而文件一个字节都没动。另两条是路径全空白与 `old_string` 为空。
+
+**一处刻意的"不升级"**：歧义匹配保留自己的码（`FS_AMBIGUOUS_EDIT`），不被换成沙箱标记或
+"未读过"的诊断。因为它要模型做的是**把 `old_string` 写具体**（或 `replace_all`），
+而不是重读文件——诊断文案指错方向比没有文案更糟。
+
+读数：`Dsh.Tools.Tests` 1251 → **1255**；全仓 **8609 / 13 / 0（8622）**；护栏 36/36。
+
+**下一片**：`write`／`edit` 的**定义装配**——参数 schema 树、`Output.Render`、
+`Presentation.cs` 的两套 `DiffCard`、prompt 段。那一步之后它们才真正能被模型调用；
+也才能删掉 `FsSandboxController` 那句"升级分支未接线"之外的最后一块悬空（`applyWriteTool` 的注册）。

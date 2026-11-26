@@ -9174,3 +9174,18 @@ service 是 goal 域最后一大块。
   带得回旧文本）、沙箱拒绝到达时是共享标记且**码保留**。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Tests` 1248 → **1251**；
   全仓 **8605 通过 / 13 跳过 / 0 失败（8618）**。
+## §673 tool-fs 第六片：`edit` 工具（参数约束、回执、执行路径）（2026-11-26）
+- 新增 `src/Dsh.Tools/FsEditTool.cs`（上游 `edit.ts` 169 行）：`Parse`（三条 schema 表达不了的约束）、
+  `FormatOutput`（单次／全部替换两种措辞）、`ExecuteAsync`（与 `write` 同构：策略先解析 → resolve →
+  `fs/edit-intent` 单槽 → `editText` → 记观测 → 回执；失败先 `MapError` 再 `RemediateFsError`）。
+- **最要紧的一条约束：`old_string == new_string` 必须拒。** 那是**必然的空操作**——放过去模型会
+  以为改成功了，而文件一个字节都没动。另两条：路径全空白、`old_string` 为空。
+- 4 判据（T2339–T2342）：三条约束 ＋ `replaceAll` 缺省 false ＋ 路径不修剪、两种回执措辞、
+  **写完紧跟一次编辑由观测版本守卫**（不需要二次读）、**歧义匹配保留自己的码**
+  （`FS_AMBIGUOUS_EDIT` 不被升级成沙箱标记或"未读过"的诊断——它要模型改 `old_string`，不是重读）。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Tests` 1251 → **1255**；
+  全仓 **8609 通过 / 13 跳过 / 0 失败（8622）**。
+- 仍未落：`write`/`edit` 的**定义装配**（参数 schema 树、`Output.Render`、diff 卡片、prompt 段）
+  与 `read`/`read-image`/`read-render`/`index`。定义装配要 `DefineToolOptions` 的 schema 树形状
+  （`Dictionary<string, object?>` ＋ `Schema(...)` 助手）与两套呈现视图（`Presentation.cs` 的
+  `DiffCard` 各一），本片没动它——**宁可留着，也不半截拼一个注册不进注册表的定义**。
