@@ -9232,3 +9232,14 @@ service 是 goal 域最后一大块。
   所以 §675 没撞上——**这是"第二次用同一个工厂"才暴露的**。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Fs.Tests` 41 → **44**；
   全仓 **8615 通过 / 13 跳过 / 0 失败（8628）**。
+## §677 `read` 的参数校验与上限（2026-11-26）
+- 新增 `src/Dsh.Tools.Fs/FsReadToolArgs.cs`（上游 `read.ts` 的 `parseReadArgs` ＋ `ReadToolCaps`）：
+  两条默认值（`offset` 1 基、`limit` 取部署上限）＋ 三条 schema 表达不了的约束（路径非空白、
+  给出来时必须是正整数、**不得超过部署上限**）。`DefaultLimit` 2000、`DefaultStreamMinSize` 10 MiB。
+- 4 判据（T2349–T2352）：默认值、路径不修剪、非正整数被拒、**超上限是拒绝而不是夹**。
+- **"拒绝而不是夹"是本片最要紧的一格**：静默 clamp 会让模型以为它要的 100000 行都在，
+  而实际只给了 2000——它不会去续读，因为响应里没有任何迹象。这是唯一一档会"多读"的错。
+- `read` 的执行路径要 `read-render.ts`（244 行：`buildWindow`／`formatReadOutput`／`langFromPath`／
+  `readMetaFromMeta`），**尚未移植**——所以本片只落参数面，不假装执行路径已在。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Fs.Tests` 44 → **48**；
+  全仓 **8619 通过 / 13 跳过 / 0 失败（8632）**。
