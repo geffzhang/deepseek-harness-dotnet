@@ -9271,3 +9271,20 @@ service 是 goal 域最后一大块。
   全仓 **8629 通过 / 13 跳过 / 0 失败（8642）**。
 - 剩：`index.ts`（98，把四个工具一起装上＋prompt 段）、`read` 的定义装配、
   `read-image`（350）与它的分支。
+## §680 `read` 的定义装配：三个工具定义齐了（2026-11-26）
+- 新增 `src/Dsh.Tools.Fs/FsReadToolDefinition.cs` ＋ `FsToolSchemas.ReadOutputSchema/ReadReadArgs`：
+  三格参数（只有 `file_path` 必填）、输出四格（`path`／`offset`／`lines[number,text]`／`totalLines`）、
+  `Render`（推出 `truncatedByBytes` 再出信封）、`PresentationMeta`（**窗口必须进 meta**）、
+  `PresentResult`（从 meta 重建读卡片）、`IsConcurrencySafe = true`（读之间互不干扰）。
+- **`truncatedByBytes` 是推出来的**：`lines.Count < limit && endLine < totalLines`——窗口比要的少、
+  而文件还没到头，那就只可能是字节上限拦的。这条推理只有在 `Render` 里成立（那里同时拿得到 args 与 value）。
+- **窗口必须进 `meta`**：模型看到的只有文本信封，回放时从里面恢复不出行号；卡片只能从 meta 重建。
+- 3 判据（T2363–T2365）：三参数只有路径必填、`Render` 推出上限截断并出正确页脚、
+  `PresentationMeta` 往返（写进 meta → 窄化回来 → 重建卡片）。
+- **两处判据侧的踩坑**：① 传 `null` args 给 `PresentResult` 时它**恒返回 null**——三个"软回调"
+  在参数不合法时按契约退化成"没有呈现意图"（这正是 `DefineToolOptions` 注释里写的那条，
+  被自己的判据撞上了）；② `ToolResultView` 是 **union**，运行时类型是 union 本身，
+  `IsType<ReadCard>` 取不到，要**模式匹配**（`is not ToolResultView.ReadCard card`）。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Fs.Tests` 58 → **61**；
+  全仓 **8632 通过 / 13 跳过 / 0 失败（8645）**。
+- 剩：`index.ts`（98，装四个工具 ＋ 三段 prompt ＋ 按能力宣告升级字段）、`read-image`（350）一族。

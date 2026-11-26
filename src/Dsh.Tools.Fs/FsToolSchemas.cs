@@ -111,6 +111,89 @@ internal static class FsToolSchemas
         },
     };
 
+    /// <summary>`read` 的输出规范（路径 ＋ 1 基首行 ＋ 行数组 ＋ 总数）。</summary>
+    /// <returns>输出 schema 树。</returns>
+    public static Dictionary<string, object?> ReadOutputSchema() => new(StringComparer.Ordinal)
+    {
+        ["type"] = "object",
+        ["additionalProperties"] = false,
+        ["properties"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["path"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["type"] = "string",
+                ["required"] = true,
+                ["description"] = "Canonical absolute path in the filesystem execution world.",
+            },
+            ["offset"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["type"] = "integer",
+                ["required"] = true,
+            },
+            ["lines"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["type"] = "array",
+                ["required"] = true,
+                ["items"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["type"] = "object",
+                    ["additionalProperties"] = false,
+                    ["properties"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["number"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+                        {
+                            ["type"] = "integer",
+                            ["required"] = true,
+                        },
+                        ["text"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+                        {
+                            ["type"] = "string",
+                            ["required"] = true,
+                        },
+                    },
+                },
+            },
+            ["totalLines"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["type"] = "integer",
+                ["required"] = true,
+            },
+        },
+    };
+
+    /// <summary>从模型参数里读 `read` 的三格（<c>offset</c>／<c>limit</c> 可空）。</summary>
+    /// <param name="args">已校验的参数对象。</param>
+    /// <param name="maxLimit">部署的每调用行数上限。</param>
+    /// <returns>路径、1 基首行与行数（都已套过默认值）。</returns>
+    /// <exception cref="InvalidOperationException">形状不对或缺少路径。</exception>
+    /// <exception cref="ArgumentException">offset／limit 不是正整数，或 limit 超上限。</exception>
+    public static (string Path, int Offset, int Limit) ReadReadArgs(object? args, int maxLimit)
+    {
+        if (args is not IReadOnlyDictionary<string, object?> map
+            || (map.TryGetValue("file_path", out var rawPath) ? rawPath as string : null) is not { } path)
+        {
+            throw new InvalidOperationException("read requires file_path");
+        }
+
+        return FsReadToolArgs.Parse(path, OptionalInt(map, "offset"), OptionalInt(map, "limit"), maxLimit);
+    }
+
+    /// <summary>读一个可空整数参数。</summary>
+    /// <param name="map">参数对象。</param>
+    /// <param name="key">键。</param>
+    /// <returns>值；缺席或为 null 时是 <see langword="null"/>。</returns>
+    private static int? OptionalInt(IReadOnlyDictionary<string, object?> map, string key) =>
+        map.TryGetValue(key, out var raw)
+            ? raw switch
+            {
+                int i => i,
+                long l => (int)l,
+                double d when double.IsInteger(d) => (int)d,
+                null => null,
+                _ => null,
+            }
+            : null;
+
     /// <summary>从模型参数里读 `edit` 的四格（<c>replace_all</c> 缺省 false）。</summary>
     /// <param name="args">已校验的参数对象。</param>
     /// <returns>路径、两侧文本与是否全部替换。</returns>

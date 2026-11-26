@@ -56975,3 +56975,23 @@ line cannot grow memory without bound"。先把整行攒进缓冲再截断，缓
 
 **下一片**：`index.ts`（98）——把 `read`／`write`／`edit` 三个工具一起装上、加三段 prompt 引导、
 按后端能力决定是否宣告升级字段。那是 `tool-fs` 的收口片；之后只剩 `read-image`（350）一族。
+## §680 `read` 定义装配：三个工具齐了（2026-11-26）
+
+`FsReadToolDefinition` ＋ `FsToolSchemas` 的读三格。判据 3 条（T2363–T2365）。
+**`read`／`write`／`edit` 三个定义现在都造好了**，只差 `index.ts` 把它们装上。
+
+**两处设计**：① `truncatedByBytes` 在 `Render` 里**推出来**（`lines.Count < limit && endLine < totalLines`）
+——只有那里同时拿得到 args 与 value；② **窗口必须进 `meta`**：模型看到的只有文本信封，
+回放时从里面恢复不出行号，卡片只能从 meta 重建。
+
+**两处判据侧踩坑，都值得记**：
+① 给 `PresentResult` 传 `null` args 时它恒返回 null——三个"软回调"在参数不合法时按契约退化成
+"没有呈现意图"（`DefineToolOptions` 注释里写着，被自己的判据撞上了）。这条契约是对的
+（回放会拿到任意历史参数），但写判据的人容易忘。
+② `ToolResultView` 是 **union**：运行时类型是 union 本身，`IsType<ReadCard>` 取不到，
+必须用模式匹配。第一次写判据时红在类型上，而不是行为上。
+
+读数：`Dsh.Tools.Fs.Tests` 58 → **61**；全仓 **8632 / 13 / 0（8645）**；护栏 36/36。
+
+**下一片**：`index.ts`（98）收口——装三个工具（＋将来的 read-image）、三段 prompt 引导、
+按后端能力宣告升级字段。落完这一族就只剩 `read-image`（350）与它的分支。
