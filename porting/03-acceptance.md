@@ -1810,6 +1810,7 @@ subprocess-local 的闭合私有传输协议层（§483）：键集合恰好是�
 | **并发改造引入 flaky 测试** | CI 不稳定，掩盖真实缺陷 | 显式串行化；CI 连跑 20 次；禁止依赖时序的断言 |
 | **二进制附件通道无对等物**（`N029`）；descriptor 靠手写（`N030`） | RPC 表面落地后仍**传不了二进制**（`strict` codec 的 `encode/decode` 依赖 8529 行 TS 生成器，本仓不可移植）；参数声明与实现之间**没有天然同步机制**，「加了参数忘改 descriptor」是编译器抓不到的错 | `N029` 登记为 `gap`：三条候选路径（占位符+附件表 / base64 内联 / 复用已有对象存储通道）**不预设**，等 RPC 落地时按当时附件需求定。`N030` 用一条**反射判据**兜住个数与顺序一致（`MethodInfo.GetParameters()` vs `descriptor.parameters`），但**残余风险如实承认**：它保证不了「类型与 codec 匹配」，后者仍需人工核对。两条的评估依据见 `18-rpc-carrier-assessment.md`／`19-gateway-endpoint-tables.md`／`20-descriptor-provenance.md` |
 | **估算 144–198 人日为等效工作量，非承诺**；其中 +20–27 是落位自建的代价 | 排期压力下可能被要求"先出 demo"或"回头去嵌宿主省点事" | 若要 demo，明确降级为"非等价原型"并另记台账；若回退嵌宿主，须重跑本表全部条目并改 7 条差异的决策 |
+| **Cordis 的分发栈不是并发安全的**（`C388`） | 同一进程内两个会话并发 `ctx.Waterfall` 会抛 `ArgumentOutOfRangeException`（`EventService._dispatching` 是普通 `List`，进出时无锁 `Add`／`RemoveAt(Count-1)`）；症状指向集合实现，容易往错处查 | 已登记 `gap`。当前所有分发都是单线程路径（代理循环按会话串行），生产未触发。闭合方向：换成 per-flow 状态（`AsyncLocal` 栈）或加锁并复核栈语义；闭合前，新写的并发判据不要把 Cordis 分发混进"被测对象的锁对不对"里（§662 的做法） |
 
 ---
 
@@ -8936,3 +8937,35 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**（§660 之后未变，`Dsh.Fs` 已进
   它的扫描面）；`src` 64 / 测试 66 工程 **8548 通过 / 13 跳过 / 0 失败（8561）**
   （见 `11-test-baseline.md`）。
+## §662 fs-observation-policy 落地：观测策略插件（2026-11-26）
+- 新增 `src/Dsh.Fs.ObservationPolicy`（`ObservationPolicy.cs` 271 行）：上游 130 ＋ 29 行逐条移植。
+  三件东西：① `IFsObservationActor`（一格接口，替代上游两层结构化可选链 `actor?.agent?.session`，
+  记 `C389`）；② `ObservedStateGate`（owner→target→观测 的弱表 ＋ 三个决定：写意图／编辑守卫／
+  记录观测）；③ `FsObservationPolicy`（`PluginName`、`Plugin`、`Apply` 挂三条 `fs/*` 监听 ＋ 一次卸载清理）。
+  **不注册任何服务、没有 `inject`**——上游明写它只操作自己那张表。
+- 表用 `ConditionalWeakTable<object, Dictionary<string, FsObservation>>`（上游 `WeakMap` 的对等物：
+  会话被回收则它的状态一起走）；**内层字典加了锁**——上游是 JS 单线程，本仓监听器会被并发进入
+  （§658 同族）。
+- 新增 `test/Dsh.Fs.ObservationPolicy.Tests` 24 判据（T2264–T2287；上游 `policy.spec.ts` 23 条 `it`
+  一一对应，外加一条本仓特有的并发判据）。四组行为：写意图（在场⇒按观测版本替换／缺席或没见过⇒创建）、
+  编辑守卫（没见过⇒`FS_NOT_OBSERVED`／确认缺席⇒`FS_NOT_FOUND`／在场⇒给 CAS 基准）、
+  先验观测即授权（读授权原地写、写后刷新基准免二次读、无 owner 不记、在/缺/在三态）、
+  多 owner 隔离与单槽先到先赢。
+- **两处观察面下移，都写进判据文件开头**：① 上游的 `rejects` 在本仓是同步 `Throws`
+  （本仓 `Context.Waterfall` 是同步的，`Promise.resolve().then` 那句理由在这里没有对应物）；
+  ② 测试自带 `SettleWriteIntent`／`SettleEditIntent`（生产侧是 `AgentEvents.SettleAsync`，
+  拉进 `Dsh.AgentLoop` 只为两格不值得）。
+- **监听器同步返回决定、不合成 Task**：合成 Task 会让失败可被忽略（拿到不 await 就丢），
+  比"同步抛"糟；参数形状不对**直接抛**而不是返回 null——静默回落等于退回无条件写入。
+- `porting/scripts/mut_fs_observation_policy.py` 5 变异 ALL DISCRIMINATING（M1 在场退化成创建、
+  M2 拿掉"先观测"闸、M3 缺席不给拒、M4 忽略 actor 身份折叠成全局 owner、M5 让出单槽调 next()）；
+  基线 24。**没有第 6 个变异**：去掉那把锁在 8×400 并发下**没被撕开**（实测 `red=[]`），
+  并发判据 T2287 因此如实不算"有牙"，它是"粗粒度不崩"的冒烟判据。
+- **本片挖出的真缺陷（`C388`，`gap`）**：本仓 `EventService._dispatching` 是普通 `List`，
+  `Waterfall` 进出时无锁 `Add`／`RemoveAt(Count-1)` ⇒ 同一进程内两个会话并发分发会抛
+  `ArgumentOutOfRangeException`（8 线程并发那次一次性冒出 5 个，正是并发判据的第一版撞出来的）。
+  上游 JS 单线程无此问题，**这是本仓自己的缺陷**，不能"照上游接受"。已在
+  `03-acceptance.md` 的未闭合风险表加一行；闭合方向：`AsyncLocal` 的 per-flow 栈，或加锁并复核栈语义。
+- 差异：`C388`（并发分发）、`C389`（actor 窄化形状）。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**；`src` 65 / 测试 67 工程
+  **8572 通过 / 13 跳过 / 0 失败（8585）**（见 `11-test-baseline.md`）。

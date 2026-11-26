@@ -88,6 +88,7 @@
     <ProjectReference Include="..\..\src\Dsh.Goal.Service\Dsh.Goal.Service.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Goal.Command\Dsh.Goal.Command.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Fs\Dsh.Fs.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Fs.ObservationPolicy\Dsh.Fs.ObservationPolicy.csproj" />
     <ProjectReference Include="..\..\src\Dsh.TokenMeter\Dsh.TokenMeter.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Rpc.Host\Dsh.Rpc.Host.csproj" />
     <ProjectReference Include="..\..\src\Dsh.RemoteAccess\Dsh.RemoteAccess.csproj" />

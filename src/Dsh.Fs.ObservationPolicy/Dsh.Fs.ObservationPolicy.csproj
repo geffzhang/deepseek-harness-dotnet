@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    文件系统观测策略（上游 `packages/fs/fs-observation-policy`，`src/index.ts` 130 行 ＋
+    `src/types.ts` 29 行）。
+
+    **它是一个纯事件插件，不注册任何服务。** 它做四件事：把一个弱持有的
+    owner→target→观测 表记在内存里；用 `fs/write-intent` 决定"这次写是创建还是带版本替换"；
+    用 `fs/edit-intent` 决定"这次编辑的 CAS 基准是谁、还是干脆拒绝"；用 `fs/observed`
+    把宿主侧权威的在场/缺席观测记下来。真正的原子性检查仍然由后端做——
+    **没有这个插件，工具就是裸后端的无条件变更行为**（上游包注释原话）。
+
+    **依赖面两条**：`Dsh.Fs` 给 `FsTarget`／`FsObservation`／`FsWriteIntent`／`FsVersionGuard`／
+    `FsError`／`FsErrorCodes`／`FsEvents`（事件名），`Dsh.Cordis` 给 `Context`／`Effect`。
+    **刻意不引 `Dsh.Tools`／`Dsh.AgentLoop`／`Dsh.Session`**：上游这一包只用一条
+    **结构化**窄化拿到 owner（`actor.agent.session`），它不认识工具层；本仓用
+    `IFsObservationActor` 表达同一件事（见该接口的说明），生产者以后实现它即可。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Fs.ObservationPolicy</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 并发那条判据直接驱动 ObservedStateGate：Cordis 的分发栈本身不是并发安全的（C388），
+         把它混进"锁对不对"的判据里会把责任指错层。 -->
+    <InternalsVisibleTo Include="Dsh.Fs.ObservationPolicy.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Fs\Dsh.Fs.csproj" />
+  </ItemGroup>
+
+</Project>
