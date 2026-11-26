@@ -8999,3 +8999,32 @@ service 是 goal 域最后一大块。
   全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**；全仓 **8556 通过 / 13 跳过 / 0 失败（8569）**。
 - **净判据变化是 −16**（+2 迁移 −18 删除、71 条只是换工程）。这是本片唯一一处"判据总数下降"，
   原因写清楚：删掉的是**同一批行为的第二份判据**，不是覆盖范围缩小。
+## §664 fs-local 接线：`LocalFileSystem` 让休眠的 1665 行变成可用的 `ctx.fs`（2026-11-26）
+- 新增 `src/Dsh.Fs.Local/LocalFileSystem.cs`（上游 `fs-local/src/index.ts` 301 行）：
+  十三个方法接到 §470–§474 那批 helper 上，外加三件只有"服务这一层"才有的事——
+  **配置校验**（`diffBasisMaxBytes` 正整数且不超范围）、**逐目标 FIFO 锁**（把"读→比守卫→写"
+  串起来）、**写意图/版本守卫的前置判定**。`WatchAsync` 用 `FileSystemWatcher`：
+  目录目标观察直接子项，文件目标只在自己变化时回调。
+- 新增 `src/Dsh.Fs.Local/LocalFsReadBytes.cs`：补上 §470 漏掉的两个读函数
+  （`readWholeBytes` 的**闭区间**字节帽与 `readByteWindow` 的**窗口**界）。两者的界不同，
+  这是要点：前者超了就 `FS_TOO_LARGE`（绝不截断），后者文件再大也只传窗口那一截。
+- 新增 `test/Dsh.Fs.Local.Tests/LocalFileSystemTests.cs` 20 判据（T2290–T2309，对应上游
+  `filesystem.spec.ts` 里属于服务层的那些 `it`）：注册/配置三档、`processPathFromHostPath`
+  只映射绝对路径、resolve 的 `opts.cwd` 优先级与预取消、`processPath`/`fileUrl`/`contains`
+  投影、stat/lstat、readText/streamText/readBytes 帽/readByteRange 窗口、listDir 稳定序、
+  writeText 的 createIfAbsent 与 replaceIfVersion 三态（替换/过期/已删）、写目录被拒、
+  二进制先验的 `before:null`、edit 的过期先于字面量匹配、零/多/空匹配与 replaceAll、
+  并发守卫写恰好一个赢、写后版本刷新。
+- **三处如实缩减（平台/时序相关，不硬做）**：① 符号链接别名（805/817）——Windows 建链接要特权，
+  判据会变成"看运气"；② `mtime` 还原后版本仍变（150）——依赖时间戳粒度与创建时间语义；
+  ③ `watch` 一族——`FileSystemWatcher` 的事件投递是内核异步的，"等一次事件"只能写成 sleep
+  （§617 禁的那类时序假设）。三条记成待补项。
+- `porting/scripts/mut_fs_local.py` **8 变异 ALL DISCRIMINATING**（M1 contains 裸前缀、
+  M2 宿主路径无条件映射、M4 replaceIfVersion 不比版本、M5 编辑过期检查后置、
+  M6 锁只记账不排队、M7 lstat 不拒空路径、M8 fileUrl 不走 Uri、M9 写目录不前置拒绝）。
+- **一处代码被这句判别逼着删掉**：适配器里"createIfAbsent 且已存在 ⇒ 拒"那道判定
+  **与下层重复**（`LocalFsWrite` 的受保护创建同码同措辞）。原计划的 M3 变异**打不红** T2302
+  ——删掉适配器那段，下层自己就拒。结论：删掉重复的那份（上下两层写同一条规则时，
+  判据分不清是谁在守，而且措辞会各自漂移），判据保留整链观察并注明归属。这是 §585 第一型的现场。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**；`src` 66 / 测试 68 工程；
+  `Dsh.Fs.Local.Tests` 71 → **91（85 通过 / 6 跳过）**；全仓 **8576 通过 / 13 跳过 / 0 失败（8589）**。
