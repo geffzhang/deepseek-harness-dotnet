@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    文件系统**工具族**（上游 `packages/fs/tool-fs`）：`read`／`write`／`edit` 三个面向模型的工具，
+    以及它们共用的四块底座（错误诊断、结果差异、写后观测、会话 cwd／读目标）。
+
+    **为什么从 `Dsh.Tools` 搬出来。** 那个工程已经 128 个文件，是个"工具层 ＋ 一堆基础设施"的
+    大杂烩；这一族 8 个文件在里面既找不到邻居，也让"哪些是 fs 工具"要靠文件名前缀辨认。
+    §661/§665 两次教训都是"同一件事写在两处"，而这次的形态相反：**一件事散在一堆里**——
+    它的代价不是重复，是**没人能一眼看出这一族的边界**，于是下一次改动很容易漏掉其中一半。
+
+    **方向是向下的一条边**：本工程引 `Dsh.Tools`（`ToolExecution`／`ToolDefinition`／
+    `ISandboxPolicySeam`），反过来不引——注册面在 `Dsh.Tools`，工具实现在这里，
+    装配由更上层（宿主/插件装配）做。这与上游一致：`tool-fs` 是 `dsh-tools` 之上的一个包。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Tools.Fs</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Fs\Dsh.Fs.csproj" />
+    <ProjectReference Include="..\Dsh.Fs.ObservationPolicy\Dsh.Fs.ObservationPolicy.csproj" />
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+    <ProjectReference Include="..\Dsh.Sandbox.Escalation\Dsh.Sandbox.Escalation.csproj" />
+    <ProjectReference Include="..\Dsh.Tools\Dsh.Tools.csproj" />
+    <ProjectReference Include="..\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
+  </ItemGroup>
+
+</Project>

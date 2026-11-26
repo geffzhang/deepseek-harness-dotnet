@@ -1,8 +1,9 @@
-namespace Dsh.Tools.Tests;
+namespace Dsh.Tools.Fs.Tests;
+
+using Dsh.Tools;
 
 using Dsh.Fs;
 
-using Dsh.Tools;
 using Xunit;
 
 /// <summary>

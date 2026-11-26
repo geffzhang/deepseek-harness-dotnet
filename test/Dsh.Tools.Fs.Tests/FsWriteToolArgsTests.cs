@@ -1,4 +1,6 @@
-namespace Dsh.Tools.Tests;
+namespace Dsh.Tools.Fs.Tests;
+
+using Dsh.Tools;
 
 using Dsh.Fs;
 

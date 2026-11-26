@@ -9189,3 +9189,18 @@ service 是 goal 域最后一大块。
   与 `read`/`read-image`/`read-render`/`index`。定义装配要 `DefineToolOptions` 的 schema 树形状
   （`Dictionary<string, object?>` ＋ `Schema(...)` 助手）与两套呈现视图（`Presentation.cs` 的
   `DiffCard` 各一），本片没动它——**宁可留着，也不半截拼一个注册不进注册表的定义**。
+## §674 把 fs 工具族收进独立工程 `Dsh.Tools.Fs`（2026-11-26）
+- **盘点先行（§667 的规矩）**：8 个 fs 模块（`FsDiagnostics`／`FsResultDiff`／`FsMutationResult`／
+  `FsSessionTarget`／`FsSandboxController`／`FsWriteToolArgs`／`FsWriteTool`／`FsEditTool`）
+  **全仓零外部引用**——只有它们彼此引用。于是这是一次**零风险搬迁**，不是重构。
+- `git mv` 8 个源文件 ＋ 8 个判据文件；新增 `src/Dsh.Tools.Fs`（引 `Dsh.Tools` 向下一条边）
+  与 `test/Dsh.Tools.Fs.Tests`；`Dsh.Tools` 里**一个 `Fs*` 文件都不剩**（实测 `ls | grep ^Fs` 为空）。
+- **为什么现在搬而不是"等这一族落完"**：这一族还会长（`read`／`read-image`／`read-render`／`index`
+  四个模块要落），继续往 128 个文件的 `Dsh.Tools` 里塞，边界只会更模糊；而**现在搬的成本是零**
+  （没有消费者），等有了消费者再搬要动装配处。§661/§665 的教训是"一件事写在两处"，
+  这次形态相反——**一件事散在一堆里**，代价是没人一眼看得出边界，下次改动容易漏掉其中一半。
+- 判据数**不变**（纯搬迁）：`Dsh.Tools.Tests` 1256 → **1218**，新增 `Dsh.Tools.Fs.Tests` **38**；
+  全仓 **8609 / 13 / 0（8622）**；`dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**；
+  `src` 68 / 测试 70 工程。
+- 一处小坑：搬过来的两个判据文件里 `using Dsh.Tools;` 出现了两次（原文件已有、搬迁脚本又加了一条）
+  ⇒ `CS0105`（重复 using 是错误）。机械搬迁的通病，修法是去重而不是关警告。

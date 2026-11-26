@@ -1,4 +1,6 @@
-namespace Dsh.Tools;
+namespace Dsh.Tools.Fs;
+
+using Dsh.Tools;
 
 using Dsh.Cordis;
 using Dsh.Fs;

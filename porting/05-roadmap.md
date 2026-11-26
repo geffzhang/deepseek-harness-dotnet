@@ -56864,3 +56864,22 @@ absent 观测让后续写入拿到 `createIfAbsent`，而不是落进"从没见�
 **下一片**：`write`／`edit` 的**定义装配**——参数 schema 树、`Output.Render`、
 `Presentation.cs` 的两套 `DiffCard`、prompt 段。那一步之后它们才真正能被模型调用；
 也才能删掉 `FsSandboxController` 那句"升级分支未接线"之外的最后一块悬空（`applyWriteTool` 的注册）。
+## §674 fs 工具族搬进 `Dsh.Tools.Fs`（2026-11-26）
+
+8 个模块 → 独立工程。判据数不变（`Dsh.Tools.Tests` 1256 → 1218，新增 `Dsh.Tools.Fs.Tests` 38）。
+
+**先盘点再动手**：这 8 个文件全仓**零外部引用**，只彼此引用 ⇒ 零风险搬迁，不是重构。
+`Dsh.Tools` 里现在一个 `Fs*` 文件都不剩。
+
+**为什么是现在**：这一族还要长（`read`／`read-image`／`read-render`／`index`），继续塞进
+128 个文件的 `Dsh.Tools` 边界只会更模糊；而**现在搬成本为零**（没有消费者），等装配处接上
+再搬就要动消费者。§661/§665 的教训是"一件事写在两处"，这次形态相反——**一件事散在一堆里**：
+代价不是重复，是**没人一眼看得出边界**，下一次改动容易漏掉其中一半。
+
+**方向**：`Dsh.Tools.Fs` → `Dsh.Tools`（向下一条边）。注册面留在 `Dsh.Tools`，工具实现在这里，
+装配由更上层做——与上游一致（`tool-fs` 是 `dsh-tools` 之上的一个包）。
+
+读数：全仓 **8609 / 13 / 0（8622）**；护栏 36/36；`src` 68 / 测试 70 工程。
+
+**下一片**：回到 `tool-fs` 本体——`write`／`edit` 的定义装配（schema 树／`Output.Render`／
+`DiffCard`／prompt 段），然后是 `read`（210）与它的两个分支。

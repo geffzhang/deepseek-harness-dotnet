@@ -1,4 +1,6 @@
-namespace Dsh.Tools;
+namespace Dsh.Tools.Fs;
+
+using Dsh.Tools;
 
 /// <summary>
 /// 结果期的上下文 diff 计算（上游 <c>fs/tool-fs/src/diff.ts</c>）。
