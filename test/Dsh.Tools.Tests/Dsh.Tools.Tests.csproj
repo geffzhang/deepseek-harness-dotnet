@@ -38,6 +38,7 @@
     <ProjectReference Include="..\Dsh.TestSupport\Dsh.TestSupport.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Fs.Local\Dsh.Fs.Local.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Fs.ObservationPolicy\Dsh.Fs.ObservationPolicy.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Fs.Sandbox\Dsh.Fs.Sandbox.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Infra\Dsh.Infra.csproj" />

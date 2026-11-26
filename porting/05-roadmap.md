@@ -56825,3 +56825,23 @@ absent 观测让后续写入拿到 `createIfAbsent`，而不是落进"从没见�
 **下一片**：`write` 的定义装配（参数 schema 树 ＋ `Output.Render` 指向 `FormatOutput` ＋
 `PresentCall/PresentResult` 走 diff 卡片 ＋ `Execute` 走 resolve → `fs/write-intent` →
 `writeText` → `mutationResult`）。那一步之后，观测策略的闭环才第一次以**真实工具**的形式存在。
+## §672 tool-fs 第五片：`write` 执行路径（2026-11-26）
+
+`write.ts` 的 `execute` → `Dsh.Tools/FsWriteTool.cs`（＋ `FsWriteToolResult`）。判据 3 条。
+
+**这是整条链第一次以"工具调用"的形状跑通**：策略解析 → resolve → `fs/write-intent` 单槽决策 →
+原子写 → 记观测 → 回执。§662 的观测策略从此不再只是一堆手工派发事件的判据。
+
+**刻意没有 stat**：守卫来自策略层的先验观测；工具层再 stat 只会多一个竞态窗口，而那个结果
+没有任何人会再用它做判断（上游原话 *"calls writeText without a stat"*）。
+
+**`C393` 的 actor 半边闭合 —— 而且是被判据逼出来的**：T2337（第二次写应当 update 并带得回旧文本）
+第一次跑就红，报"cannot modify: file has not been read"。根因是 `exec` 当 actor 时策略拿不到会话。
+补法是 `ToolExecution` 实现 `IFsObservationActor`，新增 `agentSession` 构造参数由**装配处**填
+——工具层仍然不解释 `Agent`（`C309`），只是不再"没人能提供这个身份"。
+**观测策略在真实路径上第一次显形，就是这里。**
+
+读数：`Dsh.Tools.Tests` 1248 → **1251**；全仓 **8605 / 13 / 0（8618）**；护栏 36/36。
+
+**下一片**：`write` 的定义装配（参数 schema 树 ＋ `Output.Render` ＋ diff 卡片 ＋ prompt 段），
+然后是 `edit.ts`（169）——它与 `write` 同构，只差字面量匹配与版本守卫那一段。

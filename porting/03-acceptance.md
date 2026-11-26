@@ -9159,3 +9159,18 @@ service 是 goal 域最后一大块。
   `DefineToolTests` 的形状写。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Tests` 1245 → **1248**；
   全仓 **8602 通过 / 13 跳过 / 0 失败（8615）**（跑批一次 `Dsh.Cli.Tests` 偶发，单跑 191 全绿）。
+## §672 tool-fs 第五片：`write` 的执行路径（闭环第一次以工具形状跑通）（2026-11-26）
+- 新增 `src/Dsh.Tools/FsWriteTool.cs`：上游 `write.ts` 的 `execute` ＋ 输出记录
+  `FsWriteToolResult(Path, Operation, Before, After)`。顺序照上游：**策略先解析**（升级审批在
+  任何执行之前）→ resolve → `fs/write-intent` 单槽决策 → `writeText` → 记观测 → 出回执；
+  失败时先 `MapError`（换成与 bash 逐字相同的标记）再 `RemediateFsError`（稳定诊断）。
+- **这里刻意没有 stat**：守卫来自策略层的先验观测；工具层再 stat 一次只会多一个竞态窗口，
+  而它拿到的结果没有任何人会再用它做判断（上游注释：*"calls writeText without a stat"*）。
+- **`C393` 的 actor 半边闭合**：`ToolExecution` 现在实现 `IFsObservationActor`，会话键由
+  **装配处**通过新增的 `agentSession` 构造参数给进来——工具层仍然不解释 `Agent`（`C309`），
+  只是不再"没人能提供这个身份"。这一步是被 T2337 逼出来的：不补它，第二次写入会被判
+  "没读过"（`createIfAbsent` 撞已存在）——**观测策略在真实路径上第一次显形，就是在这里**。
+- 3 判据（T2336–T2338）：首次写创建且无 before、**第二次写的守卫来自上一次观测**（update ＋
+  带得回旧文本）、沙箱拒绝到达时是共享标记且**码保留**。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Tests` 1248 → **1251**；
+  全仓 **8605 通过 / 13 跳过 / 0 失败（8618）**。

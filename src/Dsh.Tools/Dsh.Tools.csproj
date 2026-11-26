@@ -37,6 +37,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
     <ProjectReference Include="..\Dsh.Fs\Dsh.Fs.csproj" />
+    <ProjectReference Include="..\Dsh.Fs.ObservationPolicy\Dsh.Fs.ObservationPolicy.csproj" />
     <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
     <!-- §669：文件工具要按会话当前目录解析路径（上游 tool-fs 的 session-cwd）。 -->
     <ProjectReference Include="..\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />

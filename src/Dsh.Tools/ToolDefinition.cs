@@ -74,7 +74,9 @@ public sealed class ToolExecution(
     AbortSignal signal,
     object? agent = null,
     object? parent = null,
-    ToolSchema? schema = null)
+    ToolSchema? schema = null,
+    object? agentSession = null)
+    : Dsh.Fs.ObservationPolicy.IFsObservationActor
 {
     /// <summary>模型请求的那次调用 id。</summary>
     public ToolCallId CallId { get; } = callId;
@@ -97,6 +99,17 @@ public sealed class ToolExecution(
 
     /// <summary>发起调用的代理（作用域键）；<see langword="null"/> 表示没有主体。</summary>
     public object? Agent { get; } = agent;
+
+    /// <summary>
+    /// 这个主体的会话键；<see langword="null"/> 表示没有（或调用方没给）。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么由调用方给，而不是工具层从 <see cref="Agent"/> 里拆。</b> 代理在这里是
+    /// **不可解释的作用域键**（`C309`）：工具层不认识代理类型，拆它就成了一条反向边。
+    /// 知道"这个代理属于哪个会话"的那一层（装配处）把它交进来，文件工具的观测才记得到
+    /// 正确的 owner 名下（`C393` 在这条路径上的闭合）。
+    /// </remarks>
+    public object? AgentSession { get; } = agentSession;
 
     /// <summary>PTC 子派发的外层令牌；<see langword="null"/> 表示这不是嵌套派发。</summary>
     public object? Parent { get; } = parent;
