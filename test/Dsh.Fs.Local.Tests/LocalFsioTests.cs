@@ -1,4 +1,6 @@
-namespace Dsh.Tools.Tests;
+namespace Dsh.Fs.Local.Tests;
+
+using Dsh.Fs;
 
 using Dsh.TestSupport.Fixtures;
 
@@ -280,10 +282,10 @@ public sealed class LocalFsioTests
         _ = fixture.WriteText("real.txt", "hi");
         _ = fixture.Symlink("link.txt", "real.txt");
 
-        Assert.Equal(FsPathType.File, LocalFsio.ProbeNoFollow(fixture.PathOf("real.txt"))?.Type);
+        Assert.Equal(FsPathEntryType.File, LocalFsio.ProbeNoFollow(fixture.PathOf("real.txt"))?.Type);
 
         var linkInfo = LocalFsio.ProbeNoFollow(fixture.PathOf("link.txt"));
-        Assert.Equal(FsPathType.Symlink, linkInfo?.Type);
+        Assert.Equal(FsPathEntryType.Symlink, linkInfo?.Type);
         Assert.False(string.IsNullOrEmpty(linkInfo?.Version.Value));
         Assert.True(linkInfo?.Size > 0);
     }

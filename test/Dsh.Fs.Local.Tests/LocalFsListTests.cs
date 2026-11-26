@@ -1,4 +1,6 @@
-namespace Dsh.Tools.Tests;
+namespace Dsh.Fs.Local.Tests;
+
+using Dsh.Fs;
 
 using Dsh.TestSupport.Fixtures;
 
@@ -29,7 +31,7 @@ using Dsh.TestSupport.Fixtures;
 public sealed class LocalFsListTests
 {
     private static LocalTarget TargetOf(FileSystemFixture fixture, string relative) =>
-        new(fixture.PathOf(relative), FsVocabulary.TargetKey(fixture.PathOf(relative)));
+        new(fixture.PathOf(relative), FsTargetKey.Of(fixture.PathOf(relative)));
 
     // ── listDirectory（可落 3 条）────────────────────────────────────────
 
@@ -229,7 +231,7 @@ public sealed class LocalFsListTests
         var file = fixture.WriteBytes("late-nul", bytes);
 
         using var cts = new CancellationTokenSource();
-        var target = new LocalTarget(file, FsVocabulary.TargetKey(file));
+        var target = new LocalTarget(file, FsTargetKey.Of(file));
 
         // 读正文：采样只看前 8192 字节 ⇒ 看不到那个 NUL，读成功。
         var text = await LocalFsRead.ReadWholeTextAsync(target, cts.Token);

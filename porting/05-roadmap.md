@@ -56592,3 +56592,37 @@ Provide 的 fiber 上，`fiber.DisposeAsync()` 之后 `ctx.Get("fs")` 回到 nul
 
 **下一片**：`fs-local`（1271 行源／2125 行判据）——`fs` 家族最后也是最大的一块；
 它要的 `FileSystem` 抽象、`FsError` 词表、观测策略全就位了。
+## §663 fs 家族盘点收口：删掉重复词表，后端搬进自己的工程（2026-11-26）
+
+**这一片没有新增能力，它清的是一个我自己造出来的重复。** 上一片（§661）落 `Dsh.Fs` 时，
+我没有先盘点 `Dsh.Tools` 里已有的东西——那里从 §466–§474 起就躺着一份完整的 `packages/fs/fs`
+移植（`FsVocabulary.cs` 168 行 ＋ `FileSystem.cs` 300 行 ＋ 18 条判据）和 1665 行 `fs-local` 的
+本地后端（`LocalFsio`/`LocalFsList`/`LocalFsRead`/`LiteralEdit`/`LocalFsWrite` ＋ 71 条判据），
+**全部零调用点**——写好了、有判据、没人调。于是仓里有两个 `FileSystem`、两个 `ServiceName = "fs"`，
+同一个上下文里只能活一个。
+
+**盘点是怎么做的**（这一步以后每次开新包都要做）：`grep -rln "fs-local\|fsio\.ts" src/ test/` 找
+"已经按上游路径落过的地方"，再对每个候选类型数引用点。结论立刻分清三类：
+① 已有且更完整（`FileSystem` 抽象、词表）② 已有但休眠（5 个 `LocalFs*`）③ 真正缺（`LocalFs*`
+的**接线**：没有 `FileSystem` 的具体实现）。上一片把 ① 重做了一遍，跳过了 ② 和 ③。
+
+**合并方向**：留 `Dsh.Fs`（层次更低、词表含写/编辑意图与错误码、`AbortSignal` 与"品牌不校验"
+更贴上游），删 `Dsh.Tools` 那一份。删之前逐条对照 18 条旧判据：16 条与 `Dsh.Fs.Tests` 重叠，
+2 条迁走（`Contains` 的**段**语义 —— 裸前缀会让 `skills` 包含 `skills-evil/a`；两个品牌是不同类型）。
+`Mount(ctx, fs)` 静态工厂随旧份消失：构造期 `Provide` 与上游 `super(ctx,'fs')` 同形，比它更贴。
+
+**搬迁**：5 个 `fs-local` 文件 → `src/Dsh.Fs.Local`，类型改指 `Dsh.Fs`；5 个测试文件 →
+`test/Dsh.Fs.Local.Tests`（`Dsh.TestSupport` 的 `FileSystemFixture` 借用即可）。
+`Dsh.Tools` 只留下消费方（`FsDiagnostics` 用 `FsError`），新增一条对 `Dsh.Fs` 的引用。
+
+**教训（记进 `16-methodology.md` §663）**：`§643` 的"动手前先 grep 核心类型名"不能只 grep
+形态特征（`: Service`、`class XxxError`），要 grep **上游那种类型本身的名字**——
+`FileSystem`／`FsTargetKey`／`FsError`。这一片的代价是一整片白做，收益是仓库少一份会互相
+打架的词表；下次同类错误只要一行 grep 就能避免。
+
+读数：`src` 65 → 66、测试 67 → 68；`Dsh.Fs.Tests` 13 → 15，新增 `Dsh.Fs.Local.Tests` 71
+（65/6），`Dsh.Tools.Tests` 1316 → 1233；全仓 **8556 / 13 / 0（8569）**；护栏 36/36。
+**净判据 −16**（删的是同一批行为的第二份判据，不是覆盖变小）。
+
+**下一片**：`LocalFileSystem : Dsh.Fs.FileSystem` —— `fs-local/index.ts` 的 301 行**接线**，
+把已经落好、正在休眠的 1665 行唤醒成 `ctx.fs` 的可用后端。这是 `fs` 家族真正的最后一块。

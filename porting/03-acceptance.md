@@ -8969,3 +8969,33 @@ service 是 goal 域最后一大块。
 - 差异：`C388`（并发分发）、`C389`（actor 窄化形状）。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**；`src` 65 / 测试 67 工程
   **8572 通过 / 13 跳过 / 0 失败（8585）**（见 `11-test-baseline.md`）。
+## §663 合并重复的 fs 词表：删掉 `Dsh.Tools` 那一份，后端搬到 `Dsh.Fs.Local`（2026-11-26）
+- **盘点结论（本片最重要的一件事）**：`packages/fs/fs`（服务定义）与 `fs-local`（本地后端）的
+  **大部分在 §466–§474 就已落进 `Dsh.Tools`**——`FsVocabulary.cs`（168 行）、`FileSystem.cs`（300 行）、
+  `LocalFsio/LocalFsList/LocalFsRead/LiteralEdit/LocalFsWrite`（1665 行）＋ 89 条判据。
+  其中那 1665 行**全仓零调用点**：写好了、有判据、没人调（与 §607 的 `/compact` 同一种休眠）。
+  **§661 落 `Dsh.Fs` 之前没做这一步盘点**，于是仓里出现了**两份 fs 词表**：两个类都叫 `FileSystem`、
+  都声明 `ServiceName = "fs"`，同一个上下文里只能活一个。这是 §643「动手前先 grep 核心类型名」
+  的一次真实违反——当时的 grep 只找了 `: Service` 与 `class HarnessError`，没找 `FileSystem`／`FsTargetKey`。
+- **合并方向：留 `Dsh.Fs`，删 `Dsh.Tools` 那份。** 三条理由：① 层次更低（L4，工具层在 L5 消费它）；
+  ② 词表完整——旧份**没有写意图／编辑请求／错误码常量／`fs/*` 事件名**，表达不了
+  `fs/write-intent` 的返回值，接不上 §662 的观测策略；③ 更贴上游——旧份的品牌**对 null 抛异常**、
+  用 `CancellationToken` 替 `AbortSignal`，而 `Dsh.Fs` 是"工厂不校验"＋`AbortSignal`（`C386`/`C389` 已记）。
+- **迁移了两条旧判据**（旧文件删除前）：`ContainsTreatsPathSegmentsNotRawPrefixes`（T2288，安全相关：
+  裸 `StartsWith` 会让 `skills` 包含 `skills-evil/a`）与 `TheTwoBrandsAreDistinctTypesThatStillCompareByValue`
+  （T2289，品牌是不同类型）。其余 16 条与 `Dsh.Fs.Tests` 的 13 条重叠，随旧文件删除，逐条对照过：
+  `RegistersAs…`/`RejectsASecond…`/`RemovesTheService…`/`StreamText…`/`ReadByteRange…`/`ReadBytes…`/
+  `RejectsWatching…`/`ListDir…`/`StatReturnsNull…`/`LStat…`/`TheBaseClassDefaultsAreHonestlyEmpty`
+  ↦ T2251–T2263；`BrandsAStringAtCompileTimeOnly`/`BrandsPerformNoValidation` ↦ T2261；
+  `CarriesAStableCode…`/`ChainsAnUnderlyingCause`/`TheErrorReportsItsOwnName…` ↦ T2262/T2263。
+  `Mount(ctx, fs)` 这个静态工厂随旧份消失——构造期 `Provide` 与上游 `super(ctx,'fs')` 同形，比它更贴。
+- **搬迁**：5 个 `LocalFs*`/`LiteralEdit` 文件 → `src/Dsh.Fs.Local`（命名空间改 `Dsh.Fs.Local`，
+  类型改指 `Dsh.Fs`：`FsVocabulary.TargetKey/Version` → `FsTargetKey.Of`/`FsVersion.Of`、
+  `FsPathType` → `FsPathEntryType`）；5 个测试文件 → `test/Dsh.Fs.Local.Tests`（引用 `Dsh.TestSupport`
+  取 `FileSystemFixture`）。`Dsh.Tools` 新增对 `Dsh.Fs` 的引用（`FsDiagnostics` 用 `FsError`），
+  **不再持有任何 fs 后端代码**。
+- 读数：`Dsh.Fs.Tests` 13 → **15**；新增 `Dsh.Fs.Local.Tests` **71（65 通过 / 6 跳过）**；
+  `Dsh.Tools.Tests` 1316 → **1233**（−18 删除、−65 迁出，跳过 7 → 1）；`src` 66 / 测试 68 工程。
+  全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**；全仓 **8556 通过 / 13 跳过 / 0 失败（8569）**。
+- **净判据变化是 −16**（+2 迁移 −18 删除、71 条只是换工程）。这是本片唯一一处"判据总数下降"，
+  原因写清楚：删掉的是**同一批行为的第二份判据**，不是覆盖范围缩小。

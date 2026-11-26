@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    本地文件系统后端（上游 `packages/fs/fs-local`：fsio.ts 836 ＋ index.ts 301 ＋ win32.ts 134）。
+
+    **§663 只搬迁、不新增行为。** 这五份文件原先落在 `Dsh.Tools`（§470–§474 逐片落的），
+    当时 `packages/fs/fs` 这层服务定义还没落，于是 fs 词汇与服务抽象一并塞进了工具层。
+    §661 落了 `Dsh.Fs` 之后，工具层那份成了**第二份 fs 词表**——两个类都叫 `FileSystem`、
+    都声明 `ServiceName = "fs"`，同一个上下文里只能活一个。§663 清掉重复：词表只剩 `Dsh.Fs`，
+    后端搬到这里。
+
+    **依赖面三条**：`Dsh.Fs` 给词表、`Dsh.Ai` 给 `HarnessError`（`FsIoException` 的基类）、
+    `Dsh.Infra` 给取消语义。**不引 `Dsh.Tools`**：工具层消费后端，反过来不行。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Fs.Local</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Fs\Dsh.Fs.csproj" />
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -264,4 +264,42 @@ public sealed class FileSystemSeamTests
         Assert.Equal("FS_ABORTED", error.Code);
         Assert.Equal("cannot read", error.Message);
     }
+
+    // ── §663 从已删除的旧词表判据里迁移过来的两条 ─────────────────────────────
+
+    [Fact]
+    public async Task T2288ContainsTreatsPathSegmentsNotRawPrefixes()
+    {
+        // ⚠️ 这条**不在上游 spec 里**，是 §466 那一版（`Dsh.Tools/FileSystemServiceTests.cs`）
+        //    自己加的；§663 删掉那份重复词表时把它迁过来。它钉的是一条安全相关的规则：
+        //    用裸 `StartsWith` 判包含，会让 `skills` 包含 `skills-evil/x` ——
+        //    把相邻目录误判成子目录，是一个典型的越界读入口。
+        var (_, fs) = await LoadAsync();
+        var parent = new FsTarget(FsTargetKey.Of("skills"), "skills");
+
+        Assert.True(fs.Contains(parent, parent));
+        Assert.True(fs.Contains(parent, new FsTarget(FsTargetKey.Of("skills/a"), "skills/a")));
+        Assert.False(fs.Contains(parent, new FsTarget(FsTargetKey.Of("skills-evil/a"), "skills-evil/a")));
+
+        // 正对照：上面那条"不含"是因为段不对，不是因为前缀整体不匹配。
+        Assert.False(fs.Contains(parent, new FsTarget(FsTargetKey.Of("other"), "other")));
+    }
+
+    [Fact]
+    public void T2289TheTwoBrandsAreDistinctTypesThatStillCompareByValue()
+    {
+        // 品牌的存在理由是"把版本当键传编译不过"（上游靠 TS 名义品牌，本仓靠两个
+        // readonly record struct）。运行期能观察到的部分是：同名不同型互不相等，
+        // 而各自与自己按值相等。
+        var key = FsTargetKey.Of("same");
+        var version = FsVersion.Of("same");
+
+        Assert.Equal(key, FsTargetKey.Of("same"));
+        Assert.Equal(version, FsVersion.Of("same"));
+        Assert.NotEqual<object>(key, version);
+
+        // 运行时身份就是把那个串原样带着走。
+        Assert.Equal("same", key.Value);
+        Assert.Equal("same", version.Value);
+    }
 }

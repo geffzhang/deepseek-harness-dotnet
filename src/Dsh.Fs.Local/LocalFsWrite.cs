@@ -3,7 +3,9 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using Dsh.Ai;
 
-namespace Dsh.Tools;
+namespace Dsh.Fs.Local;
+
+using Dsh.Fs;
 
 /// <summary>
 /// 原子写的可替换内部边界（上游 <c>FsIoInternals</c>）。

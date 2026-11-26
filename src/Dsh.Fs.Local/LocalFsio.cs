@@ -1,4 +1,6 @@
-namespace Dsh.Tools;
+namespace Dsh.Fs.Local;
+
+using Dsh.Fs;
 
 /// <summary>
 /// 一个已解析的本地路径：给调用方看的绝对路径，以及它的 realpath 身份
@@ -24,7 +26,7 @@ public sealed record PathInfo(FsVersion Version, int Mode, FsEntryType Type, lon
 /// <param name="Mode">权限位。</param>
 /// <param name="Type">普通文件、目录、符号链接或别的。</param>
 /// <param name="Size">字节数。</param>
-public sealed record PathLinkInfo(FsVersion Version, int Mode, FsPathType Type, long Size);
+public sealed record PathLinkInfo(FsVersion Version, int Mode, FsPathEntryType Type, long Size);
 
 /// <summary>
 /// 本地文件系统的原始 I/O（上游 <c>packages/fs/fs-local/src/fsio.ts</c> 的
@@ -137,7 +139,7 @@ public static class LocalFsio
         // ① 目标存在：优先用**文件自己的** realpath（把符号链接解析到目标）。
         if (TryRealPath(displayPath, out var real))
         {
-            return Task.FromResult(new LocalTarget(displayPath, FsVocabulary.TargetKey(real)));
+            return Task.FromResult(new LocalTarget(displayPath, FsTargetKey.Of(real)));
         }
 
         // ② 祖先段是文件（而非目录）：这条路径既不能存在也不能创建。
@@ -171,21 +173,21 @@ public static class LocalFsio
                 }
 
                 var joined = Path.Combine([realAncestor, .. missing]);
-                return Task.FromResult(new LocalTarget(displayPath, FsVocabulary.TargetKey(joined)));
+                return Task.FromResult(new LocalTarget(displayPath, FsTargetKey.Of(joined)));
             }
 
             var parent = Path.GetDirectoryName(ancestor);
             if (parent is null || string.Equals(parent, ancestor, StringComparison.Ordinal))
             {
                 // 走到根还没找到存在的祖先：退回显示路径本身。
-                return Task.FromResult(new LocalTarget(displayPath, FsVocabulary.TargetKey(displayPath)));
+                return Task.FromResult(new LocalTarget(displayPath, FsTargetKey.Of(displayPath)));
             }
 
             missing.Insert(0, Path.GetFileName(ancestor));
             ancestor = parent;
         }
 
-        return Task.FromResult(new LocalTarget(displayPath, FsVocabulary.TargetKey(displayPath)));
+        return Task.FromResult(new LocalTarget(displayPath, FsTargetKey.Of(displayPath)));
     }
 
     /// <summary>
@@ -231,7 +233,7 @@ public static class LocalFsio
             return new PathLinkInfo(
                 VersionOf(info, resolvedIsDir),
                 ModeOf(info, resolvedIsDir),
-                FsPathType.Symlink,
+                FsPathEntryType.Symlink,
                 info.Length);
         }
 
@@ -242,8 +244,8 @@ public static class LocalFsio
 
         var isDir = Directory.Exists(absolutePath);
         var type = isDir
-            ? FsPathType.Directory
-            : (ExistsAsFile(absolutePath) ? FsPathType.File : FsPathType.Other);
+            ? FsPathEntryType.Directory
+            : (ExistsAsFile(absolutePath) ? FsPathEntryType.File : FsPathEntryType.Other);
 
         return new PathLinkInfo(VersionOf(info, isDir), ModeOf(info, isDir), type, isDir ? 0 : info.Length);
     }
@@ -344,10 +346,10 @@ public static class LocalFsio
         if (isDirectory)
         {
             var dir = new DirectoryInfo(info.FullName);
-            return FsVocabulary.Version($"{dir.LastWriteTimeUtc.Ticks}:{dir.CreationTimeUtc.Ticks}");
+            return FsVersion.Of($"{dir.LastWriteTimeUtc.Ticks}:{dir.CreationTimeUtc.Ticks}");
         }
 
-        return FsVocabulary.Version($"{info.Length}:{info.LastWriteTimeUtc.Ticks}:{info.CreationTimeUtc.Ticks}");
+        return FsVersion.Of($"{info.Length}:{info.LastWriteTimeUtc.Ticks}:{info.CreationTimeUtc.Ticks}");
     }
 
     /// <summary>取权限位（低 9 位）；.NET 没有完整的 mode，退化成可写位。</summary>

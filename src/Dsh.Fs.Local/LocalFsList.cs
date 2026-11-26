@@ -1,4 +1,6 @@
-namespace Dsh.Tools;
+namespace Dsh.Fs.Local;
+
+using Dsh.Fs;
 
 /// <summary>
 /// 本地目录列举与编辑用读取（上游 <c>packages/fs/fs-local/src/fsio.ts</c> 的
@@ -105,7 +107,7 @@ public static class LocalFsList
                     $"cannot list \"{childDisplay}\": permission denied", "FS_PERMISSION_DENIED", error);
             }
 
-            var childTarget = new LocalTarget(childDisplay, FsVocabulary.TargetKey(childKey));
+            var childTarget = new LocalTarget(childDisplay, FsTargetKey.Of(childKey));
             var childInfo = LocalFsio.Probe(childKey);
 
             // ⚠️ 探不到的子项（比如悬空链接）按 `other` 收，且**不带 version**——
@@ -113,7 +115,7 @@ public static class LocalFsList
             result.Add(new FsDirEntry(
                 name,
                 childInfo?.Type ?? FsEntryType.Other,
-                new FsTarget(FsVocabulary.TargetKey(childKey), childDisplay),
+                new FsTarget(FsTargetKey.Of(childKey), childDisplay),
                 childInfo?.Version,
                 childInfo?.Size));
         }

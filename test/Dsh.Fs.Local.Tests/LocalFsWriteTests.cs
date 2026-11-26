@@ -4,7 +4,9 @@ using Dsh.Ai;
 using Dsh.TestSupport.Fixtures;
 using Xunit;
 
-namespace Dsh.Tools.Tests;
+namespace Dsh.Fs.Local.Tests;
+
+using Dsh.Fs;
 
 /// <summary>
 /// <c>fs/fs-local/tests/fsio.spec.ts</c> 的 <c>writeFileAtomic — temp-file safety</c> 一族（17 条）。

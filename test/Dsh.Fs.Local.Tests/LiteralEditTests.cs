@@ -1,4 +1,6 @@
-namespace Dsh.Tools.Tests;
+namespace Dsh.Fs.Local.Tests;
+
+using Dsh.Fs;
 
 /// <summary>
 /// 字面量编辑与行尾规范化（上游 <c>packages/fs/fs-local/src/fsio.ts</c>；

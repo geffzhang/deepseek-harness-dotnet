@@ -1,5 +1,7 @@
 namespace Dsh.Tools.Tests;
 
+using Dsh.Fs;
+
 using Dsh.Tools;
 using Xunit;
 

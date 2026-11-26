@@ -1,4 +1,6 @@
-namespace Dsh.Tools;
+namespace Dsh.Fs.Local;
+
+using Dsh.Fs;
 
 using System.Text;
 

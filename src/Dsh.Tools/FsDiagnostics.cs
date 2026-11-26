@@ -1,5 +1,7 @@
 namespace Dsh.Tools;
 
+using Dsh.Fs;
+
 /// <summary>
 /// 受保护改动的模型侧诊断（上游 <c>fs/tool-fs/src/error.ts</c>）。
 /// </summary>

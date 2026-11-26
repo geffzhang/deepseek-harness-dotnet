@@ -1,4 +1,6 @@
-namespace Dsh.Tools;
+namespace Dsh.Fs.Local;
+
+using Dsh.Fs;
 
 /// <summary>
 /// 一次字面量编辑的结果（上游 <c>applyLiteralEdit</c> 的返回）。

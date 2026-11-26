@@ -1,4 +1,6 @@
-namespace Dsh.Tools.Tests;
+namespace Dsh.Fs.Local.Tests;
+
+using Dsh.Fs;
 
 using System.Text;
 
@@ -17,7 +19,7 @@ using Dsh.TestSupport.Fixtures;
 public sealed class LocalFsReadTests
 {
     private static LocalTarget TargetOf(FileSystemFixture fixture, string relative) =>
-        new(fixture.PathOf(relative), FsVocabulary.TargetKey(fixture.PathOf(relative)));
+        new(fixture.PathOf(relative), FsTargetKey.Of(fixture.PathOf(relative)));
 
     // ── readWholeText（6 条）───────────────────────────────────────────────
 

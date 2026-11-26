@@ -59,6 +59,10 @@ TAGS = {
     "T2261BrandFactoriesAreIdentityAtRuntimeAndValidateNothing": "T2261",
     "T2262CarriesAStableCodeAndTheHarnessErrorIdentity": "T2262",
     "T2263ChainsAnUnderlyingCause": "T2263",
+    # §663 从旧词表判据迁来：这两条观察的是假后端与品牌类型，`src` 上没有可打的锚点
+    # （`Contains` 是抽象方法；品牌的值相等性是 record struct 给的），因此不进变异表。
+    "T2288ContainsTreatsPathSegmentsNotRawPrefixes": "T2288",
+    "T2289TheTwoBrandsAreDistinctTypesThatStillCompareByValue": "T2289",
 }
 
 # M1：沙箱模式默认值改成"有约束"——T2251。
