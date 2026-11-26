@@ -9126,3 +9126,21 @@ service 是 goal 域最后一大块。
   里各有判据。本片钉的是**本层自己的决定**，不重复测别人的装配。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Tests` 1236 → **1240**；
   全仓 **8594 通过 / 13 跳过 / 0 失败（8607）**。
+## §670 tool-fs 第三片：沙箱升级面（`sandbox.ts`）（2026-11-26）
+- 新增 `src/Dsh.Tools/FsSandboxController.cs`（上游 `tool-fs/src/sandbox.ts` 131 行）：
+  `write`／`edit` 共用的三件事——**宣告面**（后端报 <c>SandboxMode</c> 才宣告三个升级目标，
+  空集＝参数表里不出现那两个字段，校验器在 execute 之前就拒）、**策略解析**（按主体解析出这次
+  要盖的策略）、**拒绝标记映射**（`FS_SANDBOX_DENIED` 换成与 bash 逐字相同的标记 ＋ 升级提示，
+  **保留结构化码**、原错误挂 inner）。
+- 词表与审批编排都用 L4 的 `EscalationRules`（`Targets`／`ValidateArguments`／`DenialMarker`／
+  `HintMarker`／`ApproveAsync`），本类只做接线——两个变更工具共用一份，所以"bash 能升级、
+  文件工具不能"这种不对称不会在这里长出来。
+- 5 判据（T2328–T2332）：裸后端不宣告也不解析、围栏后端宣告三目标并盖标准策略、
+  **围栏但缺策略服务 ⇒ 响亮失败**、拒绝改写保留码且挂 inner、其它错误**原样同一个对象**。
+- **`C394`（`gap`）**：升级分支**未接线**——`EscalationRules.ApproveAsync` 编排已就位，
+  但它要 `IEscalationApprover` 实例，本仓还没有提供者。现在请求升级**响亮失败**而不是静默忽略：
+  一次"我要求放宽、系统当作没听见、照样按只读拒"的调用会让模型以为重试有用。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Tests` 1240 → **1245**；
+  全仓 **8599 通过 / 13 跳过 / 0 失败（8612）**。
+- **本片没有变异脚本**：五个判据里有三条（T2329／T2331／T2332）能被打红，另两条只钉
+  "抛不抛"；下一片把 `write` 的 execute 接上之后一起补——**不给一个只跑三条的变异表撑门面**。
