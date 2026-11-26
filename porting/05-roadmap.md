@@ -56472,3 +56472,37 @@ verification` 是一个目标而不是暂停；`edit` 必须跟一个空白才�
 
 读数：新工程 2（`Dsh.Goal.Command` ＋ 其测试工程，9 条判据）；`src` 63、测试 65、护栏 34/34。
 `dsh-goal` 域至此收口：域（§651–§655）＋ 服务（§656–§658）＋ 命令（§659），判据编号到 T2250。
+## §660 ManagedCode.Storage 评估：不采纳，把结论写成护栏（2026-11-26）
+
+用户给了一个链接（`storage.managed-code.com`，.NET 跨云 blob 抽象 `IStorage` ＋ 12 个 provider），
+问能不能当 `N029` 附件通道与 `attachment-local` 的底层后端。**答案是不行，而且理由是契约级的。**
+
+**判断依据（不是口味）**：上游 `attachment-local` 承重的是五件事——① `AttachmentId` 必须是
+`sha256:<64hex>` 且等于存储字节的摘要、`name` 必须等于 `fileLeafName(name)`（否则
+`INVALID_ATTACHMENT_REF`）；② 每次读回重算字节数与摘要（`ATTACHMENT_CORRUPT`）；
+③ `stage→fsync→link→EEXIST 去重校验→chmod 0400→逐级 fsync 目录` 的发布顺序（崩溃留下截断对象
+是**正确性**问题，不是性能）；④ 存储别名以真实文件名收尾（`files/<aa>/<sha>/<name>` 硬链接到
+`file-objects/<aa>/<sha>`），让模型和用户拿到有意义的路径；⑤ `imageHostPath`/`fileHostPath`
+返回**宿主绝对路径**供工具直接打开。`IStorage` 只有 container + blob + `Result<T>`：
+①②④⑤ 都要在它上面再写一层，③ 它根本不承诺。**唯一收益是跨云 provider，而 ⑤ 明确要求
+host-file-backed ⇒ 收益与契约正面冲突。** 顺带：上游对口的 `packages/attachment`（677 行）＋
+`attachment-local`（1552 行）本来就是我们该移植的东西，插一层第三方抽象等于在判据和被测物之间
+加一层自己的翻译。
+
+**结论写成看得见的规则**（`C385`）：`IndependenceScanner.BannedPrefixes` 加 `ManagedCode.`
+（第九条禁令，性质是策略禁令而非"参考项目不许变依赖"），并加两条合成输入判据——`ManagedCode.Storage.FileSystem`
+必须报红、`Contoso.ManagedCode.Tools` 必须不报（证明是前缀而非子串）。要引入就撤销那一格并改 `C385`，
+不能让它在某个 csproj 里悄悄长出来。
+
+**顺带修掉一条作废前提**：`N029` 候选 ③ 原写"本仓 `Dsh.Tools` 已有 S3/MinIO 与 presign 面"。
+复核：`grep -rli "minio|presign|awssdk" src/` 零命中、CPM 无相关包、无 attachment/storage/spill 工程
+——那条经验属 AgentTeams-csharp 仓。已划掉，`N029` 的实际候选回到 ①②④，缺口性质不变（仍是 `gap`）。
+
+读数：`src` 未动、`Directory.Packages.props` 未动（零依赖新增）；护栏 **34 → 36**；
+测试工程 65、**8535 / 13 / 0（8548）**。一次跑批里 `Dsh.Cli.Tests` 出现过 1 条偶发
+（`RejectsRepeatedInstallAnchor`：stderr 抓到空串），单跑 191/191 全绿，与 §130/§145/§196 那个
+"批量跑出怪数就单独重跑"的家族同形。
+
+**下一片**仍是 `packages/fs/fs`（296+203 行源／207 行判据，抽象 `FileSystem` 服务 ＋ `watch` 默认拒绝 ＋
+`processPathFromHostPath` ＋ `FsTargetKey`/`FsVersion` ＋ `FsError` 13 码 ＋ provider 接缝），
+它是 `fs-observation-policy` 的唯一前置。

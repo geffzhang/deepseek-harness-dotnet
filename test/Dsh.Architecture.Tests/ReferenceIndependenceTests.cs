@@ -59,11 +59,11 @@ public sealed class ReferenceIndependenceTests
 
         Assert.True(
             violations.Length == 0,
-            "七个参考项目不许变成依赖，但扫到了：" + Environment.NewLine +
+            "参考项目与 C385 的存储依赖禁令都不许变成依赖，但扫到了：" + Environment.NewLine +
             string.Join(Environment.NewLine, violations.Select(static violation => violation.ToString())));
     }
 
-    /// <summary>每条禁令各喂一份合成 csproj，八条都要真的报出来。</summary>
+    /// <summary>每条禁令各喂一份合成 csproj，九条都要真的报出来。</summary>
     /// <param name="package">包名。</param>
     /// <param name="expected">应当报出的那条禁令。</param>
     [Theory]
@@ -75,6 +75,7 @@ public sealed class ReferenceIndependenceTests
     [InlineData("Cordis.Core", "Cordis.")]
     [InlineData("Microsoft.JavaScript.NodeApi", "Microsoft.JavaScript.NodeApi")]
     [InlineData("NodeApi.DotNetHost", "NodeApi")]
+    [InlineData("ManagedCode.Storage.FileSystem", "ManagedCode.")]
     public void EveryBanHasATeethOnPackageReferences(string package, string expected)
     {
         var violations = IndependenceScanner.Scan("synthetic.csproj", Csproj("PackageReference", package));
@@ -92,6 +93,10 @@ public sealed class ReferenceIndependenceTests
     [InlineData("Microsoft.Agents.AI")]
     [InlineData("Microsoft.Extensions.AI.Abstractions")]
     [InlineData("xunit.v3.extensibility.core")]
+    // ⚠️ 含 "ManagedCode." 但**不是前缀**：这条证明 `C385` 的禁令是前缀匹配。
+    //    写成子串匹配的话，任何名字里恰好带这几个字的三方包都会被误判，
+    //    然后规则被人关掉——与本文件开头那两条"太松/太紧"是同一个病。
+    [InlineData("Contoso.ManagedCode.Tools")]
     public void LegalPackagesAreNotReported(string package)
     {
         Assert.Empty(IndependenceScanner.Scan("synthetic.csproj", Csproj("PackageReference", package)));

@@ -8872,3 +8872,29 @@ service 是 goal 域最后一大块。
   M12 提示两支互换、M13 永远渲染 armed、M14 不输出阻断理由、M15 提示丢动作名）；基线 9。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 34/34；`src` 63 / 测试 65 工程
   **8533 通过 / 13 跳过 / 0 失败（8546）**（见 `11-test-baseline.md`）。
+## §660 ManagedCode.Storage 评估：不采纳，结论写成护栏（2026-11-26）
+- 评估对象：`https://storage.managed-code.com/`（ManagedCode.Storage，MIT/`net10.0`，统一 `IStorage`
+  ＋ 12 个 provider：Azure Blob/Data Lake、S3、GCP、OneDrive、Google Drive、Dropbox、CloudKit、
+  SFTP、Browser(OPFS)、FileSystem、Cartograph；另有 Keyed DI、Orleans `IPersistentState`、
+  ASP.NET+SignalR 分块上传、`IVirtualFileSystem`）。设想用途：当 `N029`／`attachment-local` 的底层后端。
+- **结论：不采用**，六条不匹配全部出在上游承重处：① 引用校验（`sha256:<64hex>` 必须等于存储字节的摘要、
+  `name` 必须等于 `fileLeafName(name)`，否则 `INVALID_ATTACHMENT_REF`）在 `IStorage` 里没有位置；
+  ② 读回重算字节数与摘要（`ATTACHMENT_CORRUPT`）要自己加；③ `stage→fsync→link→EEXIST 去重校验→
+  chmod 0400→逐级 fsync 目录` 的发布顺序一个都不承诺（崩溃留截断对象是正确性问题）；④ "存储路径以真实
+  文件名收尾"的硬链接别名只能靠 `blobName` 拼，且没有硬链接 ⇒ 每个名字一份副本、跨名字不去重；
+  ⑤ `AttachmentError` 12 码 ／ `FsError` 13 码 与 `Result<T>` 之间要一层翻译表（§632 同族：判据要能到达
+  它声称守的量）；⑥ 唯一收益是跨云 provider，但上游契约显式要求 host-file-backed
+  （`imageHostPath`/`fileHostPath` 返回宿主绝对路径给工具与模型直接打开），云后端这类全返回
+  `undefined` ⇒ 收益与契约正面冲突。上游对口实现本身在仓外待移植：`packages/attachment` 677 行 ＋
+  `attachment-local` 1552 行（另有 `packages/storage` 家族 2394 行）。
+- **顺带修正一条作废前提**：`N029` 候选 ③ 原写"本仓 `Dsh.Tools` 已有 S3/MinIO 与 presign 面"——
+  复核后 `grep -rli "minio|presign|awssdk" src/` 零命中、CPM 无相关包、无 attachment/storage/spill 工程，
+  那条经验属 AgentTeams-csharp 仓。已在 `N029` 里划掉并注明，实际候选回到 ①②④。
+- **结论落成看得见的规则**：`IndependenceScanner.BannedPrefixes` 加 `ManagedCode.`（第九条，性质是
+  `C385` 的策略禁令，不是参考项目禁令）；`EveryBanHasATeethOnPackageReferences` 加
+  `ManagedCode.Storage.FileSystem` 合成输入证明它会红，`LegalPackagesAreNotReported` 加
+  `Contoso.ManagedCode.Tools` 证明是**前缀而非子串**匹配。`Directory.Packages.props` 与全仓 `src/`
+  **未改动**（本片零依赖新增）。记 `C385`。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **34 → 36**；测试工程 65 个
+  **8535 通过 / 13 跳过 / 0 失败（8548）**（一次跑批里 `Dsh.Cli.Tests` 偶发 1 条，单跑 191/191 全绿，
+  见 `11-test-baseline.md`）。
