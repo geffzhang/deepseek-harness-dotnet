@@ -9050,3 +9050,26 @@ service 是 goal 域最后一大块。
   M2 相等不算包含、M3 可写根不分模式）。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**；`src` 67 / 测试 69 工程；
   全仓 **8581 通过 / 13 跳过 / 0 失败（8594）**。
+## §666 fs-sandbox 的后一半：逐次策略围栏（`SandboxedFileSystem`）（2026-11-26）
+- **先补一条 L4 窄接口**（`C391`）：`Dsh.Sandbox.Escalation` 加 `ISandboxPolicyResolver`
+  （`DefaultMode` ＋ 无参 `Resolve()`），`SandboxPolicyService` 显式实现
+  （`Resolve() => Resolve(null)`）。理由：上游 `fs-sandbox` 用 `static inject = ['sandboxPolicy']`
+  按名字注入，而本仓的策略服务在 **L5**、消费方 `Dsh.Fs.Sandbox`/`Dsh.Tools` 也在 L5，
+  同层不许横向边（§195/§212）。**刻意不搬上游的 `resolve(options?)`**——那两格参数是 L5 自己的事。
+- 新增 `src/Dsh.Fs.Sandbox/SandboxedFileSystem.cs`（上游 `fs-sandbox/index.ts` 147 行）：
+  `extends LocalFileSystem`，只加两个变更方法的逐次围栏；**读一律放行**。
+  三条路：`danger-full-access` 直接放行、`read-only` 直接拒、`workspace-write` 重解析＋算包含后
+  **把新目标交出去**（检查过的身份就是被写的身份，不出现"在这里查、在那里写"）。
+  缺策略服务时 **fail-loud**——退化成不围栏的本地后端比没有沙箱更糟。
+- `LocalFileSystem` **去掉 `sealed`**：沙箱后端用继承"只加一层"，封起来会逼它复制那 300 行接线，
+  复制件一旦漂移，"带沙箱"与"不带"就不是同一个后端了。
+- 新增 6 判据（T2315–T2320）：报部署默认模式且读仍放行、read-only 拒两个变更且文件未动、
+  workspace-write 根内放行、根外拒绝（**"外面"挑在临时目录之外**——`writableRoots` 含 `tmpdir()`，
+  拿临时目录当外面会让否定判据永远绿）、full-access 直接放行、**逐次策略双向覆盖部署默认**。
+- `mut_fs_sandbox.py` 扩到 **7 变异 ALL DISCRIMINATING**（M4 read-only 不拒、M5 不判包含、
+  M6 full-access 也围栏、M7 报 null）。
+- **一处操作事故（§612 再现）**：上一轮脚本被 SIGTERM 强杀，`finally` 没跑，M6 的变异**留在了源码里**
+  ——下一轮"基线"于是红了两条、看起来像判据错。`grep "变异 M" src/` 一眼看见。教训：**强杀之后先查残留**，
+  不要重跑、也不要先怀疑判据。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **36/36**；`Dsh.Fs.Sandbox.Tests` 5 → **11**；
+  全仓 **8587 通过 / 13 跳过 / 0 失败（8600）**（跑批一次 `Dsh.Tools.Tests` 偶发 1 条，单跑全绿，§130 家族）。

@@ -19,16 +19,20 @@ from mut_support import (  # noqa: E402
 )
 
 REPO = Path(__file__).resolve().parents[2]
-SOURCES = {"containment": REPO / "src/Dsh.Fs.Sandbox/Containment.cs"}
+SOURCES = {
+    "containment": REPO / "src/Dsh.Fs.Sandbox/Containment.cs",
+    "decorator": REPO / "src/Dsh.Fs.Sandbox/SandboxedFileSystem.cs",
+}
 SOURCE_PROJECT = REPO / "src/Dsh.Fs.Sandbox/Dsh.Fs.Sandbox.csproj"
 TEST_PROJECT = REPO / "test/Dsh.Fs.Sandbox.Tests/Dsh.Fs.Sandbox.Tests.csproj"
 EXE = REPO / "test/Dsh.Fs.Sandbox.Tests/bin/Debug/net11.0/Dsh.Fs.Sandbox.Tests.exe"
 TEST_OUTPUT = REPO / "test/Dsh.Fs.Sandbox.Tests/bin/Debug/net11.0"
 TEST_FILES = [REPO / "test/Dsh.Fs.Sandbox.Tests/ContainmentTests.cs"]
-EXPECTED_TEST_COUNT = sum(count_test_methods(f) for f in TEST_FILES)
+ALL_TEST_FILES = [*REPO.glob("test/Dsh.Fs.Sandbox.Tests/*Tests.cs")]
+EXPECTED_TEST_COUNT = sum(count_test_methods(f) for f in ALL_TEST_FILES)
 FAIL_RE = re.compile(
-    r"^\s+Dsh\.Fs\.Sandbox\.Tests\.ContainmentTests\.[A-Za-z0-9_]+(?:\(.*\))? \[FAIL\]", re.M)
-FAILED_NAME = re.compile(r"Dsh\.Fs\.Sandbox\.Tests\.ContainmentTests\.([A-Za-z0-9_]+)")
+    r"^\s+Dsh\.Fs\.Sandbox\.Tests\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+(?:\(.*\))? \[FAIL\]", re.M)
+FAILED_NAME = re.compile(r"Dsh\.Fs\.Sandbox\.Tests\.[A-Za-z0-9_]+\.([A-Za-z0-9_]+)")
 METHOD_PATTERN = (
     r"\[(?:Fact|Theory)[^\]]*\]\s*\n(?:\s*\[[^\]]*\]\s*\n)*\s*"
     r"public (?:async )?(?:Task|void) ([A-Za-z0-9_]+)\("
@@ -39,6 +43,12 @@ TAGS = {
     "T2312DeniesUnrelatedAndSiblingPrefixPaths": "T2312",
     "T2313WritableRootsExistOnlyInWorkspaceWriteMode": "T2313",
     "T2314WritableRootsAreCanonicalizedAndDeduplicated": "T2314",
+    "T2315ReportsTheDeploymentDefaultModeAndStillReads": "T2315",
+    "T2316ReadOnlyDeniesBothMutationsAndLeavesTheFileUntouched": "T2316",
+    "T2317WorkspaceWriteAllowsAMutationUnderTheWorkspaceRoot": "T2317",
+    "T2318WorkspaceWriteDeniesAPathOutsideEveryWritableRoot": "T2318",
+    "T2319DangerFullAccessDelegatesUnfenced": "T2319",
+    "T2320APerCallPolicyOverridesTheDeploymentDefault": "T2320",
 }
 
 SEGMENT = """            : canonicalRoot + Path.DirectorySeparatorChar;"""
@@ -60,10 +70,44 @@ MODE_GATE = """        if (policy.Mode != SandboxMode.WorkspaceWrite)
 MODE_GATE_OFF = """        // 变异 M3：不分模式，任何模式都给可写面。
         _ = policy.Mode;"""
 
+# M4：read-only 不再拒（照写）。
+READ_ONLY = """            case Mode.ReadOnly:
+                throw Denied(target, policy.Mode);"""
+READ_ONLY_OFF = """            // 变异 M4：read-only 也放行。
+            case Mode.ReadOnly:
+                return target;"""
+# M5：workspace-write 不再判包含。
+CONTAIN = """                }
+
+                throw Denied(target, policy.Mode);
+
+            default:"""
+CONTAIN_OFF = """                }
+
+                // 变异 M5：不在任何可写根之下也放行。
+                return fresh;
+
+            default:"""
+# M6：danger-full-access 也被围栏。
+FULL_ACCESS = """            case Mode.DangerFullAccess:
+                return target;"""
+FULL_ACCESS_OFF = """            // 变异 M6：full-access 也当成 workspace-write 围起来。
+            case Mode.DangerFullAccess:
+                throw Denied(target, policy.Mode);"""
+# M7：沙箱后端报"我不设限"。
+REPORT_MODE = """    public override Mode? SandboxMode => _defaultMode;"""
+REPORT_MODE_OFF = """    // 变异 M7：报 null（等于说"我从不设限"）。
+    public override Mode? SandboxMode => null;"""
+
 MUTATIONS = [
     ("M1", "containment", SEGMENT, SEGMENT_OFF, {"T2312"}),
     ("M2", "containment", EQUAL, EQUAL_OFF, {"T2310", "T2311"}),
     ("M3", "containment", MODE_GATE, MODE_GATE_OFF, {"T2313"}),
+    ("M4", "decorator", READ_ONLY, READ_ONLY_OFF, {"T2316", "T2320"}),
+    ("M5", "decorator", CONTAIN, CONTAIN_OFF, {"T2318"}),
+    # M6 打红两条：T2319 是纯 full-access，T2320 第一半是"逐次 full-access 要放行"。
+    ("M6", "decorator", FULL_ACCESS, FULL_ACCESS_OFF, {"T2319", "T2320"}),
+    ("M7", "decorator", REPORT_MODE, REPORT_MODE_OFF, {"T2315"}),
 ]
 
 
@@ -137,7 +181,7 @@ def write(path, text):
 
 def main():
     originals = {key: read(path) for key, path in SOURCES.items()}
-    problems = assert_tag_table_matches(TAGS, TEST_FILES, method_pattern=METHOD_PATTERN)
+    problems = assert_tag_table_matches(TAGS, ALL_TEST_FILES, method_pattern=METHOD_PATTERN)
     if problems:
         for problem in problems:
             print("TAGS:", problem)

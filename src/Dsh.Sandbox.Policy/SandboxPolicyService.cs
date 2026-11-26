@@ -27,7 +27,7 @@ using PromptService = Dsh.SystemPrompt.SystemPrompt;
 /// 于是一个调用方把策略解析完再往下传，执行器不需要知道 <c>Session</c> 是什么。
 /// </para>
 /// </remarks>
-public sealed class SandboxPolicyService
+public sealed class SandboxPolicyService : ISandboxPolicyResolver
 {
     /// <summary>服务名（<c>ctx.get('sandboxPolicy')</c>）。</summary>
     public const string ServiceName = "sandboxPolicy";
@@ -155,6 +155,10 @@ public sealed class SandboxPolicyService
     /// <c>cwd</c>，哪怕配置里写着别的根——否则一个部署级的根会静默覆盖掉每个会话自己的边界。
     /// </para>
     /// </remarks>
+    /// <summary>L4 窄接口的实现：不带参数解析一次（上游 <c>sandboxPolicy.resolve()</c>）。</summary>
+    /// <returns>这次调用的模式与工作区根。</returns>
+    SandboxExecutionPolicy ISandboxPolicyResolver.Resolve() => Resolve(null);
+
     public SandboxExecutionPolicy Resolve(SandboxPolicyRequest? request = null)
     {
         request ??= new SandboxPolicyRequest();

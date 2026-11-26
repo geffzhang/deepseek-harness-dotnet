@@ -39,7 +39,7 @@ public sealed record LocalFileSystemConfig(string? Cwd = null, long? DiffBasisMa
 /// <c>writeText</c> 可能都通过守卫、都写成功，而"后写覆盖先写"这件事没有任何记录。
 /// </para>
 /// </remarks>
-public sealed class LocalFileSystem : FileSystem
+public class LocalFileSystem : FileSystem
 {
     /// <summary>覆盖差异基线的默认上限（上游 <c>DEFAULT_DIFF_BASIS_MAX_BYTES</c>，10 MiB）。</summary>
     public const long DefaultDiffBasisMaxBytes = 10 * 1024 * 1024;

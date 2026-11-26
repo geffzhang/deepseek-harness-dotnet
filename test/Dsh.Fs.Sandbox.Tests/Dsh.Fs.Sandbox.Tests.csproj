@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dsh.Fs.Sandbox\Dsh.Fs.Sandbox.csproj" />
+    <ProjectReference Include="..\Dsh.TestSupport\Dsh.TestSupport.csproj" />
   </ItemGroup>
 
 </Project>
