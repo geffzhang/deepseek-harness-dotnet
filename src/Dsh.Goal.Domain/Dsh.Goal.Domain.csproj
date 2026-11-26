@@ -7,7 +7,10 @@
   </PropertyGroup>
 
   <!-- fold.ts 的 applyGoalEvent 读 SessionEvent / MessageSource（与上游 import type 同向）。 -->
+  <!-- index.ts 的 goalProjectionDefinition 是 ProjectionUnit，stateSchema 走 IConfigSchema。 -->
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
+    <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
   </ItemGroup>
 </Project>

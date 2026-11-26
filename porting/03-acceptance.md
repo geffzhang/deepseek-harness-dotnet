@@ -8779,3 +8779,20 @@ service 是 goal 域最后一大块。
 - 差异 `C381`：安全整数上界收成 `int.MaxValue`，只留一道上界避重叠保护（§582）。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 34/34；全仓 63 工程
   **8481 / 13 / 0（8494）**（见 `11-test-baseline.md`）。
+## §655 dsh-goal 第五片：goal 投影单元（2026-11-26）
+- 新增 `src/Dsh.Goal.Domain/GoalProjectionState.cs`（`GoalProjection`／`GoalProjectionState`）、
+  `GoalProjectionStateSchema.cs`（`GoalProjectionStateCodec` 双向编解码 + 严格
+  `GoalProjectionStateSchema : IConfigSchema`：精确键集、seenGoalIds 唯一、三条 superRefine）、
+  `GoalProjectionUnit.cs`（`GoalProjectionApply.Apply` 折叠驱动 + `GoalProjectionUnit : ProjectionUnit`，
+  key=goal、stateVersion=6、Init/Apply）；域工程加 `Dsh.Session.Projection`／`Dsh.Schema` 引用。
+- 新增 `test/Dsh.Goal.Domain.Tests/GoalProjectionTests.cs` 17 判据（T2199–T2215）：
+  schema 接受规范状态/拒缺 seenGoalId/拒更新时间倒退/拒回合越预算/init 通过；
+  普通消息与无关事件同引用、已失败状态短路、合法回合推进、spliced 里的回合不算；
+  三类严格回放失败记进 failure（缺字段/外来 kind/缺时间戳）；unit 元数据 + wire 裁 current。
+- `porting/scripts/mut_goal_projection.py` 7 变异 ALL DISCRIMINATING（M1/M2 两条
+  superRefine、M3 失败短路、M4 缺时间戳、M5 同引用闸门、M6 wire 裁剪、M7 视图 schema）；TEST_FILES 列同工程五个
+  判据文件（§652），基线 90。中途强杀留过一次 M4 残留，`git status` + grep 变异标记发现后
+  手工还原（§612），重跑全绿。
+- AOT：`JsonArray.Add<T>` 触发 IL2026/IL3050，改 `Add((JsonNode?)JsonValue.Create(…))`。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 34/34；全仓 63 工程
+  **8498 / 13 / 0（8511）**（见 `11-test-baseline.md`）。

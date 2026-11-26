@@ -56342,3 +56342,33 @@ createGoal / blockReason）。判据 15 条（上游 `goal.spec.ts` 的 create �
 事件、WeakMap 激活态）＋ `applyGoalProjection`／`goalProjectionDefinition`（依赖真
 sessionProjections harness，`projection.spec.ts` 262 行）。
 读数：58 → **73**；护栏 34/34。
+## §655 dsh-goal 第五片已落：goal 投影单元（2026-11-26）
+
+§654 的 service 前置依赖先落：`goalProjectionDefinition` 的 C# 等价物
+（`GoalProjectionState` 类型 + `GoalProjectionStateCodec` + 严格 `GoalProjectionStateSchema`
++ `GoalProjectionApply.Apply` + `GoalProjectionUnit : ProjectionUnit`，`stateVersion: 6`）。
+判据 17 条（T2199–T2215，上游 `projection.spec.ts:151-233` 纯函数块逐条反推，
+外加 wire 裁到 current 两条），变异 7 条 ALL DISCRIMINATING。
+
+**为什么先落投影再落 service**：上游 `GoalService` 构造函数里
+`ctx.sessionProjections.register(goalProjectionDefinition)` —— service 依赖投影单元，
+倒过来会得到一个没有状态源的服务。本片全部判据走 JsonNode/SessionEvent，不需要
+真注册表 harness，正是可独立切出的那一刀。
+
+**两个关键判断**：① **失败是状态不是异常** —— 第一条坏的自有事件记进 `failure`
+（`goal replay failed at session event N: …`），宿主 goal 访问据此拒绝，客户端视图
+停在最后一个合法目标；抛给注册表会让整个会话变成"没有 goal"。② **无关事件返回
+同一引用** —— ProjectionUnit 的 `ProjectionIdentity.Same` 按引用判，内容相同的新对象
+会凭空多出通知；`GoalProjectionApply.Apply` 的三道闸门（已失败/非自有事件/无 goal 来源）
+都返回原对象。
+
+**时间错可空**：上游用 `as never` 造「有 goal 却没 createdAt/updatedAt」的状态钉
+`current goal fold lacks timestamps`，本仓把两个字段做成 `int?` 让那条判据可达，
+schema 仍要求检查点里非空。
+
+**AOT 坑**：`JsonArray.Add<T>(T)`（`T=string`/`JsonValue`）触发 IL2026/IL3050；
+必须显式 `Add((JsonNode?)JsonValue.Create(text))` 走非泛型重载。
+
+边界：需要真 `sessionProjections` harness 的四条（tailValues / HMR 卸载）留 service 片；
+`wire.view = state.current` 本片已落，service 的 `get` 另造含 activation 的 `GoalView`。
+读数：73 → **90**；护栏 34/34。
