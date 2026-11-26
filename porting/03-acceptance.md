@@ -9219,3 +9219,16 @@ service 是 goal 域最后一大块。
   后者在 UI 上看着像"文件被重写了"。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Fs.Tests` 38 → **41**；
   全仓 **8612 通过 / 13 跳过 / 0 失败（8625）**。
+## §676 `edit` 的定义装配（2026-11-26）
+- 新增 `src/Dsh.Tools.Fs/FsEditToolDefinition.cs` ＋ `FsToolSchemas.EditOutputSchema/ReadEditArgs`：
+  参数四格（`file_path`／`old_string`／`new_string` 必填，`replace_all` 可选）、
+  输出**三格且 `before` 不可空**（编辑没有"创建"那一支）、回执措辞读**参数**里的 `replace_all`。
+- 3 判据（T2346–T2348）：四参数三必填、输出三格且 `before` 不可空、**回执措辞由参数而非结果决定**
+  （同一个结果对象、换 args 就换措辞）。
+- **挖出作者面 schema 的一条硬规则**：可选参数必须**不写** `required`，**不能写 `required: false`**
+  ——编译器抛 `unsupported JSON schema: parameters.replace_all.required must be true when present`。
+  这与 JSON Schema 的习惯相反（上游 `required?: true` 是**存在性标记**）。已收在
+  `FsToolSchemas.Parameters` 一处，不让每个工具各记一遍；`write` 那两个参数恰好都必填，
+  所以 §675 没撞上——**这是"第二次用同一个工厂"才暴露的**。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Fs.Tests` 41 → **44**；
+  全仓 **8615 通过 / 13 跳过 / 0 失败（8628）**。
