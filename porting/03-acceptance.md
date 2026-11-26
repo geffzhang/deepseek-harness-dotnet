@@ -9256,3 +9256,18 @@ service 是 goal 域最后一大块。
   语义拒绝（小于 offset／乱序／越总数／0）＋两种形状拒绝。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Fs.Tests` 48 → **54**；
   全仓 **8625 通过 / 13 跳过 / 0 失败（8638）**（跑批一次 `Dsh.Cli.Tests` 同一条偶发，单跑 191 绿）。
+## §679 `read` 本体：把三块已有的接起来（2026-11-26）
+- 新增 `src/Dsh.Tools.Fs/FsReadTool.cs`（上游 `read.ts` 的 `execute`）：参数面（§677）→
+  `read-target`（§669，一次 stat 兼做缺席观测／类型检查／尺寸分流／版本）→ 按
+  `size`／`streamMinSize` 分流 → `read-render`（§678）→ 记 present 观测。
+- **两处判断**：① **尺寸未知按"大"处理**（上游：*"Stream when the file is large OR size is unknown,
+  so a size-less backend never buffers an arbitrarily large file"*）——反过来（未知按小）等于把
+  无界缓冲留给远端后端；② **只 stat 一次**，那次结果同时服务四件事，多 stat 一次只多一个竞态窗口。
+- 4 判据（T2359–T2362）：行号是**文件自己的**（offset 起不重数）＋精确总数、
+  **流式与整份读给出同一份窗口**（阈值压到 1 字节强制走流式）、
+  **读完真的记了观测**（端到端：之后 `fs/edit-intent` 给得出那个版本——"读了再改"这条最常规的路径
+  靠它才通）、offset 越界 `FS_NOT_FOUND`。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Fs.Tests` 54 → **58**；
+  全仓 **8629 通过 / 13 跳过 / 0 失败（8642）**。
+- 剩：`index.ts`（98，把四个工具一起装上＋prompt 段）、`read` 的定义装配、
+  `read-image`（350）与它的分支。
