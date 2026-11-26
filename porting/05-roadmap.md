@@ -56804,3 +56804,24 @@ absent 观测让后续写入拿到 `createIfAbsent`，而不是落进"从没见�
 **下一片**：`write.ts` 的 execute（`parseWriteArgs`／`formatWriteOutput`／注册＋`fs/write-intent`
 → 变更 → `mutationResult`）。到那一步，"观测策略真的在链路上跑"才从判据变成真实路径；
 `edit.ts` 与它同构，可以紧接着落。
+## §671 tool-fs 第四片：`write` 的两段纯函数（2026-11-26）
+
+`sandbox.ts` 落完之后，`write.ts` 只差"参数把戏 ＋ 回执 ＋ 定义拼装"。本片先落前两段
+（`Dsh.Tools/FsWriteToolArgs.cs`），判据 3 条（T2333–T2335）。
+
+**两条规则都是 schema 表达不了的**：参数 schema 能说"这是字符串"，说不了"不能全是空白"；
+回执格式完全没有 schema 可言，只能逐字比对。而 **空 `content` 必须合法**——它写的就是空文件，
+把它当"没给内容"拒掉，"清空一个文件"这件事就没有工具能做。
+
+**路径不修剪**：POSIX 上带前后空格的路径是另一个文件，替模型修剪等于替它改目标。
+
+**盘点结论（这次先查了）**：`Dsh.Tools` 里没有 `write`/`edit`/`read` 工具，这一族是真没落；
+而注册面已经齐了——`DefineTool.Create`（schema/render/两个 present）、`FsResultDiff`
+（`diff.ts` 早已落）。缺的只剩"把定义拼起来"：参数 schema 是 `object?` 字典树（`C276`），
+要照 `DefineToolTests` 的形状写。
+
+读数：`Dsh.Tools.Tests` 1245 → **1248**；全仓 **8602 / 13 / 0（8615）**；护栏 36/36。
+
+**下一片**：`write` 的定义装配（参数 schema 树 ＋ `Output.Render` 指向 `FormatOutput` ＋
+`PresentCall/PresentResult` 走 diff 卡片 ＋ `Execute` 走 resolve → `fs/write-intent` →
+`writeText` → `mutationResult`）。那一步之后，观测策略的闭环才第一次以**真实工具**的形式存在。

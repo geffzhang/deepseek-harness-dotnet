@@ -9144,3 +9144,18 @@ service 是 goal 域最后一大块。
   全仓 **8599 通过 / 13 跳过 / 0 失败（8612）**。
 - **本片没有变异脚本**：五个判据里有三条（T2329／T2331／T2332）能被打红，另两条只钉
   "抛不抛"；下一片把 `write` 的 execute 接上之后一起补——**不给一个只跑三条的变异表撑门面**。
+## §671 tool-fs 第四片：`write` 的参数把戏与回执（2026-11-26）
+- 新增 `src/Dsh.Tools/FsWriteToolArgs.cs`（上游 `tool-fs/src/write.ts` 里两段纯函数）：
+  `Parse`（**只有** `file_path` 全空白才拒；空 `content` 合法——它写的就是空文件）与
+  `FormatOutput`（`<path>／<type>／<content>` 三段回执，**不回显内容**）。
+- 两处刻意的细节：① **路径不修剪**——POSIX 上带前后空格的路径是**另一个文件**，替模型修剪等于
+  替它改目标；② **内容原样透传**（行尾归一发生在后端，不在这里）。
+- 3 判据（T2333–T2335）：空白路径被拒但空内容合法、路径不修剪且内容逐字透传、回执逐字（Created／Updated）。
+- **盘点结论（§667 的规矩，先 grep 再动手）**：`Dsh.Tools` 里**没有** `write`/`edit`/`read` 工具
+  （只有 `TerminalBashConfig`），所以这一族是真没落；而注册面已经齐了——
+  `DefineTool.Create(DefineToolOptions)`（参数/输出 schema、render、presentCall/presentResult 全在），
+  `FsResultDiff.ComputeHunkDiffs/DiffsFromMeta/PathFromMeta` 也在（`diff.ts` 早已落）。
+  缺的只是"把定义拼起来"那一步：参数 schema 是 `object?` 字典树（`C276`），要照
+  `DefineToolTests` 的形状写。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 36/36；`Dsh.Tools.Tests` 1245 → **1248**；
+  全仓 **8602 通过 / 13 跳过 / 0 失败（8615）**（跑批一次 `Dsh.Cli.Tests` 偶发，单跑 191 全绿）。
