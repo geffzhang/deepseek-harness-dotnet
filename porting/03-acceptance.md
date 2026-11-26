@@ -8842,3 +8842,33 @@ service 是 goal 域最后一大块。
   ⚠️ 修了脚本自身的 `FAIL_RE` 括号错误（加 `GoalLifecycleTests` 时把分组写歪，
   该类的失败被静默丢弃 ⇒ 变异显示全绿——`§575` 那个坑的再现）。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 34/34。
+## §659 command-goal 落地：`/goal` 人类命令（2026-11-26）
+- 新增 `src/Dsh.Goal.Command`（`GoalCommand.cs` 371 行）：`GoalVerb` 封闭记录联合（Show/Create/
+  Edit/InvalidEdit/Pause/Resume/Clear 七支）、`GoalCommandLine.Parse`（trim 后整词相等认三个控制字、
+  `edit` 整词 ⇒ 缺文案、`edit` ＋ 空白前缀 ⇒ 编辑、其余一律当目标）、`GoalCommandRender`
+  （PhaseLabel/CommandHint/RenderGoal，`Activation:` 只映 armed/disarmed、不暴露 revision）、
+  `GoalCommandExecutor.Execute`、`GoalCommandRegistration.Register`。
+- 新增 `test/Dsh.Goal.Command.Tests`（`GoalCommandHarness`：真命令注册表 ＋ 真 goal 服务 ＋
+  真 `SessionStore` 会话；命令走 `CommandRegistry.ExecuteAsync` 而不是直接调执行体）
+  9 判据（T2242–T2250，上游 `command-goal.spec.ts` 13 条 `it` 里可移植的 9 条）：
+  注册/元数据/撤销、空状态不动日志、trim＋拒替换、控制字整词、inline edit＋缺文案＋已完成重建、
+  三档缺状态直答、pause/resume/clear ＋ `GoalError` 翻译、五阶段渲染矩阵（disarmed active 提示 resume）、
+  非 `GoalError` 不翻成命令结果。
+- **执行体的 `try` 包住 `Get` 起的整段**（上游同一括号位置）：把读提到 `try` 外面会让 `GoalService.Get`
+  自己的 `GoalError`（代理不活、投影留住回放失败）冒到宿主，而不是一句"命令此刻不合法"。
+  上游 spec 没有任何一条覆盖这一点 ⇒ 判据够不到，只能逐行对齐。
+- **非 `GoalError` 那条判据改走真实读路径**：上游 `vi.spyOn(goals,'get')` 造非预期异常；本仓
+  `GoalService` 是封闭类、方法不可虚，于是往会话里追加一条**解不开**的 `goal/change`，让投影把
+  失败记进 `failure`（§655），`Get` 随即抛 `InvalidOperationException`。判据观察的东西相同，
+  M11 一放宽捕获面就红。
+- **上游 4 条附件判据不移植**：本仓 `CommandDefinition.AcceptsAttachments` 恒 false
+  （`CommandRegistry.Validate` 在注册期直接拒声明 true 的命令），没有附件存储与文件回执解析器；
+  `submitObjectiveAttachments` 不实现。同一片也不编 `name`/`inject`/`definitionId` 三个装载器事实的
+  空壳。会话→活代理的解析改由 `AgentRegistry.Get(invocation.Session.Id)` 承担（多一条 `agents` 依赖）。
+  记 `C384`。
+- `porting/scripts/mut_goal_command.py` 15 变异 ALL DISCRIMINATING（M1 控制字改前缀、M2 描述文案、
+  M3 `RecordInput`、M4 show 偷写目标、M5 替换闸门、M6 `Rounds` 两数写反、M7 已完成走 edit、
+  M8 缺文案的 edit 当新建、M9 空 clear 变失败、M10 领域拒绝不翻译、M11 捕获面扩到 `Exception`、
+  M12 提示两支互换、M13 永远渲染 armed、M14 不输出阻断理由、M15 提示丢动作名）；基线 9。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 34/34；`src` 63 / 测试 65 工程
+  **8533 通过 / 13 跳过 / 0 失败（8546）**（见 `11-test-baseline.md`）。

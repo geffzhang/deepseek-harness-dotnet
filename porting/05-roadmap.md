@@ -56441,3 +56441,34 @@ HMR 卸载后投影键随 fiber 消失，旧服务实例读状态报"未注册"�
 同一目标、disarmed。代理 id 必须等于会话 id（`AgentRegistry` 的登记判据），fork 出来的会话自带 id。
 
 读数：服务工程 22 → 26；护栏 34/34。
+## §659 command-goal 已落：`/goal` 人类命令（2026-11-26）
+
+`dsh-goal` 的最后一层：把持久目标域接到人手上。判据 9 条（T2242–T2250，上游
+`packages/goal/command-goal/tests/command-goal.spec.ts` 13 条 `it` 里可移植的 9 条），
+变异 15 条 ALL DISCRIMINATING。
+
+**关键判断**：① 控制字只认**整词相等**（忽略大小写）——`pause everything only after
+verification` 是一个目标而不是暂停；`edit` 必须跟一个空白才算编辑，否则用户写不了以这些词开头的
+目标（M1 把相等改成 `StartsWith` 就打红）。② **拒绝在前、领域调用在后**：活动目标要替换是一句
+带后续动作的指引，不是把 `goal "goal-…" already exists with phase "active"` 抛出来再翻（M5）。
+③ 只有 `GoalError` 被翻成"命令此刻不合法"，其它异常原样冒（M10 去掉翻译、M11 把捕获面放宽，
+各打一侧）。④ 已完成的目标 `edit` 会**新建**一个（M7）——它已经不能被改。
+⑤ `clear` 在无目标时是**成功**（"没有目标可清"是事实不是错误，M9），而 `pause`/`resume`/`edit`
+在无目标时是错误并**带上动作名**（M15）。⑥ `Activation:` 是"同一阶段两种资格"的唯一可见差别，
+提示随之在 resume/pause 之间换（M12/M13）。
+
+**两处移植坑**（都写进 `16-methodology.md` §659 追加）：
+① 上游 `try {` 包住 `const current = ctx.goals.get(...)` 起的**整段**。把读提前到 `try` 外面
+   （看起来更"整洁"）会让 `Get` 自己的 `GoalError` 冒到宿主——而**上游 spec 没有任何一条覆盖
+   "get 抛 GoalError"**，判据永远够不到，只能靠逐行对齐括号位置。
+② 上游用 `vi.spyOn(goals,'get').mockImplementationOnce(() => { throw new Error(…) })` 造
+   "非预期异常"；本仓 `GoalService` 是封闭类、方法不可虚，于是改从**真实读路径**造一次非
+   `GoalError` 失败（解不开的 `goal/change` ⇒ 投影记 failure ⇒ `Get` 抛
+   `InvalidOperationException`）。判据观察的东西相同，而且**不为了让代码可测去改生产形状**。
+
+边界（`C384`）：附件准入整条路（`attachments: true` ＋ 那 4 条 `it`）与模块身份
+（`name`/`inject`/`definitionId`）在本仓命令层没有对应物——`CommandRegistry` 不是 ctx 服务、
+命令层没有附件存储。会话→活代理的解析多出一条 `agents` 依赖，是这条差异的代价。
+
+读数：新工程 2（`Dsh.Goal.Command` ＋ 其测试工程，9 条判据）；`src` 63、测试 65、护栏 34/34。
+`dsh-goal` 域至此收口：域（§651–§655）＋ 服务（§656–§658）＋ 命令（§659），判据编号到 T2250。
