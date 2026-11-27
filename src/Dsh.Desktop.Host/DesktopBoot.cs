@@ -1,5 +1,10 @@
 namespace Dsh.Desktop.Host;
 
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Infra;
+using Dsh.Tools;
+
 /// <summary>
 /// 界面上看到的那一份状态（`C396` / P2.1）。
 /// </summary>
@@ -65,6 +70,9 @@ public static class DesktopBoot
     /// 有了这个开关，CI 能直接跑一次真装配并断言工具表——那是这条车道唯一能证明的事。
     /// </remarks>
     public const string BootCheckArgument = "--boot-check";
+
+    /// <summary>工具自检参数名：真跑 read/write/edit 并把结果写进文件。</summary>
+    public const string ToolCheckArgument = "--tool-check";
 
     /// <summary>默认配置相对路径（放在本机的应用数据目录下）。</summary>
     public const string DefaultConfigRelativePath = "dsh-desktop/config.json";
@@ -160,6 +168,15 @@ public static class DesktopBoot
         return ValueOf(args, BootCheckArgument);
     }
 
+    /// <summary>取工具自检的结果路径。</summary>
+    /// <param name="args">进程参数。</param>
+    /// <returns>路径；没给这个开关则为 <see langword="null"/>。</returns>
+    public static string? ToolCheckPath(IReadOnlyList<string> args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        return ValueOf(args, ToolCheckArgument);
+    }
+
     /// <summary>跑一次装配，把结果写进文件，不起界面。</summary>
     /// <param name="args">进程参数。</param>
     /// <param name="path">结果文件路径。</param>
@@ -179,6 +196,99 @@ public static class DesktopBoot
 
         File.WriteAllText(path, text);
         return status.HasError ? 1 : 0;
+    }
+
+    /// <summary>
+    /// 在 AOT 产物上真跑三个文件工具（`C404`）：`--boot-check` 只证明核心装得起来，
+    /// 而裁剪掉的成员可能只在**工具执行**时才炸。
+    /// </summary>
+    /// <param name="args">进程参数。</param>
+    /// <param name="path">结果文件路径。</param>
+    /// <returns>成功为 0，失败为 1。</returns>
+    /// <remarks>
+    /// <b>结果仍走文件不走标准输出。</b> 这个进程是 `WinExe`，双击时没有控制台。
+    /// ⚠️ **无代理调用**：`Agent = null` ⇒ 路径交给后端自己的默认值（工作区）；
+    /// 但 `AgentSession` 仍给一个稳定对象，否则"先读后写"的观测记不下来。
+    /// </remarks>
+    public static int ToolCheck(IReadOnlyList<string> args, string path)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        var lines = new List<string>();
+        try
+        {
+            var boot = DesktopHost.StartAsync(WorkspaceOf(args), ConfigOf(args)).GetAwaiter().GetResult();
+            var tools = boot.Context.Get<ToolRuntime>(ToolRuntime.ServiceName)
+                ?? throw new InvalidOperationException("tools service is missing");
+
+            var name = $".dsh-tool-check-{Guid.NewGuid():N}.txt";
+            var relative = name;
+            File.WriteAllText(Path.Combine(boot.Workspace, name), "hello\n");
+            object owner = new();
+            var signal = new AbortController().Signal;
+
+            try
+            {
+                RunTool(tools, "read", new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["file_path"] = relative,
+                }, owner, signal, lines);
+
+                RunTool(tools, "write", new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["file_path"] = relative,
+                    ["content"] = "hello there\n",
+                }, owner, signal, lines);
+
+                RunTool(tools, "edit", new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["file_path"] = relative,
+                    ["old_string"] = "there",
+                    ["new_string"] = "world",
+                }, owner, signal, lines);
+
+                var final = File.ReadAllText(Path.Combine(boot.Workspace, name));
+                if (!string.Equals(final, "hello world\n", StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException($"unexpected file content after edit: {final}");
+                }
+
+                lines.Insert(0, "ok");
+            }
+            finally
+            {
+                File.Delete(Path.Combine(boot.Workspace, name));
+            }
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            lines.Insert(0, $"error {error.GetType().Name}: {error.Message}");
+        }
+
+        File.WriteAllText(path, string.Join(Environment.NewLine, lines) + Environment.NewLine);
+        return lines[0] == "ok" ? 0 : 1;
+    }
+
+    private static void RunTool(
+        ToolRuntime tools,
+        string name,
+        Dictionary<string, object?> arguments,
+        object owner,
+        AbortSignal signal,
+        List<string> lines)
+    {
+        var result = tools.ExecuteAsync(new ToolExecutionInput(
+            new ToolCallId($"check-{name}"), name, arguments, signal,
+            AgentSession: owner)).GetAwaiter().GetResult();
+
+        if (result is not ToolExecutionResult.Success success || success.IsError)
+        {
+            throw new InvalidOperationException($"{name} failed: {result}");
+        }
+
+        var definition = tools.Get(name)
+            ?? throw new InvalidOperationException($"{name} definition is missing");
+        var card = definition.PresentResult?.Invoke(arguments, new ToolResult([], false, success.Meta));
+        lines.Add($"{name} {card?.GetType().Name ?? "no-card"}");
     }
 
     /// <summary>取 `--name value` 或 `--name=value` 的值。</summary>

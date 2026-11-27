@@ -62,3 +62,19 @@ jobs:
           cat boot.txt
           head -1 boot.txt | grep -qx ok || { echo "AOT 产物装不起核心"; exit 1; }
           grep -q '^tools edit read write$' boot.txt || { echo "工具表不对（不是 edit/read/write）"; exit 1; }
+      # ⚠️ **`--boot-check` 只证明装得起来，不证明工具真能跑。** 裁剪掉的成员可能到
+      #    `ToolRuntime.ExecuteAsync` 那条路上才炸——所以这里在 AOT 产物上真跑 read/write/edit，
+      #    并断言三个工具都产出了卡片、文件内容真的被改过（自检自己会删临时文件）。
+      - name: 产物必须真跑三个文件工具
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./artifacts/desktop/Dsh.Desktop.exe \
+            --tool-check tools.txt \
+            --workspace "$(cygpath -w "$PWD/workspace")" \
+            --config "$(cygpath -w "$PWD/workspace/config.json")"
+          cat tools.txt
+          head -1 tools.txt | grep -qx ok || { echo "AOT 产物跑不动文件工具"; exit 1; }
+          for tool in read write edit; do
+            grep -qx "$tool ToolResultView" tools.txt || { echo "$tool 没有产出卡片"; exit 1; }
+          done

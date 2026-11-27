@@ -30,6 +30,13 @@ internal static class Program
             return DesktopBoot.Check(args, probe);
         }
 
+        // 工具自检（`--tool-check <file>`）：在 AOT 产物上真跑 read/write/edit。
+        // `--boot-check` 只证明核心装得起来，裁剪掉的成员可能要到工具执行时才炸。
+        if (DesktopBoot.ToolCheckPath(args) is { } toolProbe)
+        {
+            return DesktopBoot.ToolCheck(args, toolProbe);
+        }
+
         var boot = DesktopBoot.RunSession(args);
         BuildAvaloniaApp(boot).StartWithClassicDesktopLifetime(args);
         return 0;

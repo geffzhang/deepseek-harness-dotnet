@@ -109,4 +109,27 @@ public sealed class DesktopBootTests
         var ok = new DesktopStatus("/tmp/ws", ["read"], Error: null);
         Assert.False(ok.HasError);
     }
+
+    [Fact]
+    public async Task T2392TheToolCheckReallyRunsReadWriteAndEdit()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-tool-check");
+        var output = fixture.PathOf("tool-check.txt");
+
+        var code = DesktopBoot.ToolCheck(
+            [DesktopBoot.WorkspaceArgument, fixture.Root,
+             DesktopBoot.ConfigArgument, fixture.PathOf("config.json")],
+            output);
+
+        Assert.Equal(0, code);
+        var text = await File.ReadAllTextAsync(output);
+        Assert.Contains("ok", text, StringComparison.Ordinal);
+        foreach (var tool in new[] { "read", "write", "edit" })
+        {
+            Assert.Contains($"{tool} ToolResultView", text, StringComparison.Ordinal);
+        }
+
+        // 自检不能在工作区里留垃圾：否则每跑一次 CI 都会攒出一堆点文件。
+        Assert.Empty(Directory.GetFiles(fixture.Root, ".dsh-tool-check-*"));
+    }
 }

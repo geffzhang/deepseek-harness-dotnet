@@ -9593,3 +9593,23 @@ service 是 goal 域最后一大块。
   全仓 **8658 通过 / 13 跳过 / 0 失败（8671）**（`Dsh.Desktop.Host.Tests` 14 → **16**）；
   桌面车道独立读数 `Dsh.Desktop.Tests` 4 → **5**。差异账 **457** 条（`C402` 已闭合）／硬错误 0。
   本片未重跑 AOT（纯托管事件与视图改动，§689 已验）。
+## §693 P2.5：AOT 产物真跑三个文件工具（`--tool-check`）（2026-11-27）
+- **新增 `--tool-check <file>`**：在**原生 exe 上**真跑 `read` → `write` → `edit` 三次
+  `ToolRuntime.ExecuteAsync`，断言三个工具都产出 `ToolResultView`，并回读文件内容确认
+  `hello\n` → `hello there\n` → `hello world\n`，最后删掉临时文件。
+  ⚠️ `--boot-check` 只证明"核心装得起来"，而裁剪掉的成员可能直到工具执行那条路才炸——
+  两种自检要分开，不能相互替代。
+- **无代理调用的两格身份**：`Agent = null` ⇒ 路径交给后端自己的默认值（工作区）；
+  但 `AgentSession` 仍给一个稳定对象，否则 `edit` 的"先读后写"观测记不下来。
+  这是 §690 那条观测链在自检路径上的第二个消费者。
+- 结果仍走**文件不走标准输出**（`WinExe` 双击时没有控制台），CI 的 `aot` 车道新增一步：
+  跑 `--tool-check`、逐行断言 `ok` 与 `read/write/edit ToolResultView`。
+- **判据** T2392：跑自检并断言退出码、四行结果、工作区里不留 `.dsh-tool-check-*`。
+  只盯退出码会放过"写错文件但报成功"，只盯卡片会放过"卡片画了但磁盘没变"。
+- **AOT 实测**：publish exit 0，exe 34.10 MB；在产物上 `--boot-check` 与 `--tool-check`
+  都是 exit 0，后者输出 `ok` ＋ `read/write/edit ToolResultView`。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
+  全仓 **8659 通过 / 13 跳过 / 0 失败（8672）**（`Dsh.Desktop.Host.Tests` 16 → **17**）；
+  差异账 **457** 条／硬错误 0。
+- 本片**未跑变异**：新增的是自检入口与 CI 步骤，`--tool-check` 自身在 AOT 产物上被真执行
+  且判据覆盖了退出码＋逐行结果，减少了一层可能被变异的房子。
