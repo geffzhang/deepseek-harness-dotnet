@@ -404,3 +404,9 @@ python <skill>/scripts/reference_lock.py check \
 > 第三条纪律：**MAF 的"最新"由 `Directory.Packages.props` 的那一行定义**（当前 1.28.0），不由仓库 main 定义。升级是一次显式决策，不是一个自动跟进。
 >
 > 第四条纪律：**参考项目永远不构成"必须跟进"的理由。** 它们漂移了，记一行观察即可。
+
+## 参考八：Octopus（桌面宿主，`22-octopus-reference.md`）
+
+`E://GitHub//Octopus`：.NET 10 ＋ Avalonia 12.2 ＋ TKCode.Arc 1.3.1 的智能体工作台，41 工程 / 12 测试工程。
+**读本，不是依赖**（与本节其余六份同一条纪律）。只借**信息架构／状态呈现／组件组合／测试策略**四件事的形状，
+不借 ACP 协议、不借 DTO、不共包不共工程。详见 `22-octopus-reference.md`。
