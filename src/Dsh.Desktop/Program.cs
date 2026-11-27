@@ -37,7 +37,7 @@ internal static class Program
             return DesktopBoot.ToolCheck(args, toolProbe);
         }
 
-        var boot = DesktopBoot.RunSession(args);
+        var boot = DesktopBoot.RunWorkspace(args);
         BuildAvaloniaApp(boot).StartWithClassicDesktopLifetime(args);
         return 0;
     }
@@ -48,6 +48,22 @@ internal static class Program
     public static AppBuilder BuildAvaloniaApp() =>
         BuildAvaloniaApp(new DesktopBootState(
             DesktopStatus.Failed("designer preview: the core is not booted"), Session: null));
+
+    /// <summary>把一份多会话工作区交给应用（P3a）。</summary>
+    /// <param name="boot">启动状态＋工作区。</param>
+    /// <returns>应用构建器。</returns>
+    public static AppBuilder BuildAvaloniaApp(DesktopWorkspaceState boot) =>
+        AppBuilder.Configure(() => new App
+        {
+            Status = boot.Status,
+            Workspace = boot.Workspace,
+        })
+        .UsePlatformDetect()
+        .UseArc(arc => arc
+            .UseArcControls()
+            .WithTheme(theme => theme
+                .Appearance(ArcAppearance.System)
+                .Accent(ArcAccentPreset.Neutral)));
 
     /// <summary>装配 Avalonia，并把这一份启动状态与会话交给应用。</summary>
     /// <param name="boot">启动状态＋会话。</param>

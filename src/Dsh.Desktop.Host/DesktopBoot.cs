@@ -48,6 +48,11 @@ public sealed record DesktopStatus(string Workspace, IReadOnlyList<string> Tools
 /// </remarks>
 public sealed record DesktopBootState(DesktopStatus Status, DesktopSession? Session);
 
+/// <summary>一次带多会话工作区的桌面启动（P3a）。</summary>
+/// <param name="Status">界面要显示的状态。</param>
+/// <param name="Workspace">工作区；失败启动为 <see langword="null"/>。</param>
+public sealed record DesktopWorkspaceState(DesktopStatus Status, DesktopWorkspace? Workspace);
+
 /// <summary>
 /// 进程启动时的核心装配（`C396` / P2.1）：把命令行与默认路径翻成一次 <see cref="DesktopHost"/> 启动。
 /// </summary>
@@ -128,6 +133,35 @@ public static class DesktopBoot
         {
             return new DesktopBootState(
                 DesktopStatus.Failed($"{error.GetType().Name}: {error.Message}"), Session: null);
+        }
+    }
+
+    /// <summary>按命令行装起核心，并交出一个可切换会话的工作区。</summary>
+    /// <param name="args">进程参数。</param>
+    /// <param name="options">装配的可注入部分。</param>
+    /// <param name="provider">模型提供方路由。</param>
+    /// <param name="model">模型名。</param>
+    /// <returns>状态＋工作区。</returns>
+    public static DesktopWorkspaceState RunWorkspace(
+        IReadOnlyList<string> args,
+        DesktopHostOptions? options = null,
+        string provider = "desktop",
+        string model = "desktop")
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        try
+        {
+            var result = DesktopHost.StartAsync(
+                WorkspaceOf(args), ConfigOf(args), options ?? new DesktopHostOptions())
+                .GetAwaiter().GetResult();
+            return new DesktopWorkspaceState(
+                new DesktopStatus(result.Workspace, result.Tools, Error: null),
+                new DesktopWorkspace(result, provider, model));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return new DesktopWorkspaceState(
+                DesktopStatus.Failed($"{error.GetType().Name}: {error.Message}"), Workspace: null);
         }
     }
 

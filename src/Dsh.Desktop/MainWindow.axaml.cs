@@ -20,6 +20,9 @@ using Dsh.Tools;
 public sealed partial class MainWindow : Window
 {
     private readonly DesktopSession? _session;
+    private readonly DesktopWorkspace? _workspace;
+    private DesktopSession? _current;
+    private bool _switching;
 
     /// <summary>建一个未启动状态的主窗口（XAML 预览器用）。</summary>
     public MainWindow()
@@ -38,14 +41,81 @@ public sealed partial class MainWindow : Window
     /// <param name="status">核心的启动状态。</param>
     /// <param name="session">能发消息的会话；失败启动时为 <see langword="null"/>。</param>
     public MainWindow(DesktopStatus status, DesktopSession? session)
+        : this(status, session, null)
+    {
+    }
+
+    /// <summary>按启动状态与多会话工作区建主窗口。</summary>
+    /// <param name="status">核心的启动状态。</param>
+    /// <param name="session">单会话（兼容旧入口）。</param>
+    /// <param name="workspace">多会话工作区；给了它就以它的当前会话为准。</param>
+    public MainWindow(DesktopStatus status, DesktopSession? session, DesktopWorkspace? workspace)
     {
         ArgumentNullException.ThrowIfNull(status);
         _session = session;
+        _workspace = workspace;
+        _current = workspace?.Current ?? session;
 
         InitializeComponent();
         Apply(status);
+        RefreshSessionPicker();
 
         SendButton.Click += OnSend;
+        NewSessionButton.Click += OnNewSession;
+        SessionPicker.SelectionChanged += OnSessionChanged;
+    }
+
+    private void RefreshSessionPicker()
+    {
+        if (_workspace is null)
+        {
+            SessionPicker.ItemsSource = null;
+            SessionPicker.IsVisible = false;
+            NewSessionButton.IsVisible = false;
+            return;
+        }
+
+        SessionPicker.IsVisible = true;
+        NewSessionButton.IsVisible = true;
+        SessionPicker.ItemsSource = _workspace.SessionIds();
+        SessionPicker.SelectedItem = _current?.Id;
+    }
+
+    private void OnNewSession(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
+    {
+        if (_workspace is null)
+        {
+            return;
+        }
+
+        SwitchTo(_workspace.Create());
+    }
+
+    private void OnSessionChanged(object? sender, SelectionChangedEventArgs args)
+    {
+        if (_workspace is null || _switching || SessionPicker.SelectedItem is not string id)
+        {
+            return;
+        }
+
+        SwitchTo(_workspace.Switch(id));
+    }
+
+    private void SwitchTo(DesktopSession session)
+    {
+        _current = session;
+        _switching = true;
+        try
+        {
+            RefreshSessionPicker();
+        }
+        finally
+        {
+            _switching = false;
+        }
+
+        RenderEvents(session.Events());
+        SendError.IsVisible = false;
     }
 
     /// <summary>把一份启动状态渲染到界面上。</summary>
@@ -72,7 +142,7 @@ public sealed partial class MainWindow : Window
 
         // 启动失败时连输入框一起藏：一个显示着错误却还能发消息的界面，
         // 只会让用户对着一个永远不会回应的按钮反复点。
-        var canSend = !status.HasError && _session is not null;
+        var canSend = !status.HasError && _current is not null;
         Input.IsVisible = canSend;
         SendButton.IsVisible = canSend;
         Timeline.IsVisible = !status.HasError;
@@ -169,7 +239,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnSend(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {
-        if (_session is null || string.IsNullOrWhiteSpace(Input.Text))
+        if (_current is null || string.IsNullOrWhiteSpace(Input.Text))
         {
             return;
         }
@@ -180,8 +250,8 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            await _session.SendAsync(text);
-            RenderEvents(_session.Events());
+            await _current.SendAsync(text);
+            RenderEvents(_current.Events());
         }
         catch (Exception error)
         {

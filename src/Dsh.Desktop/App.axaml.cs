@@ -19,6 +19,9 @@ public sealed partial class App : Application
     /// <summary>这一次启动的会话；失败启动时为 <see langword="null"/>。</summary>
     public DesktopSession? Session { get; init; }
 
+    /// <summary>这一次启动的多会话工作区；给了它窗口就显示会话切换。</summary>
+    public DesktopWorkspace? Workspace { get; init; }
+
     /// <inheritdoc />
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -27,7 +30,7 @@ public sealed partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow(Status, Session);
+            desktop.MainWindow = new MainWindow(Status, Session, Workspace);
         }
 
         base.OnFrameworkInitializationCompleted();

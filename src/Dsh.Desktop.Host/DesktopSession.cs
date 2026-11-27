@@ -25,6 +25,9 @@ public sealed class DesktopSession
     private readonly string _workspace;
     private readonly string _provider;
     private readonly string _model;
+
+    /// <summary>这个会话在桌面里的稳定身份。</summary>
+    public string Id { get; }
     private readonly object _gate = new();
     private readonly List<DesktopTurnEvent> _events = [];
     private AgentHandle? _handle;
@@ -34,13 +37,15 @@ public sealed class DesktopSession
     /// <param name="boot">启动结果。</param>
     /// <param name="provider">模型提供方路由（缺省是桌面部署那条）。</param>
     /// <param name="model">模型名。</param>
+    /// <param name="id">桌面侧的身份；缺省生成一个新的。</param>
     public DesktopSession(
-        DesktopBootResult boot, string provider = "desktop", string model = "desktop")
+        DesktopBootResult boot, string provider = "desktop", string model = "desktop", string? id = null)
     {
         ArgumentNullException.ThrowIfNull(boot);
         ArgumentException.ThrowIfNullOrEmpty(provider);
         ArgumentException.ThrowIfNullOrEmpty(model);
 
+        Id = string.IsNullOrEmpty(id) ? $"session-{Guid.NewGuid():N}" : id;
         _ctx = boot.Context;
         _workspace = boot.Workspace;
         _provider = provider;
@@ -71,7 +76,8 @@ public sealed class DesktopSession
 
             var handle = await agents.CreateAsync(_ctx, new CreateAgentOptions
             {
-                SessionId = new SessionId($"desk-{Guid.NewGuid():N}"),
+                // 核心会话身份与桌面身份分开：桌面 id 是给人看的标签，核心 id 是日志/投影的键。
+                SessionId = new SessionId($"desk-{Id}"),
                 AgentOptions = new AgentOptions { Provider = _provider, Model = _model },
                 Meta = new SessionCreationMeta { Cwd = _workspace },
             }).ConfigureAwait(false);
