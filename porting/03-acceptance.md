@@ -9431,3 +9431,29 @@ service 是 goal 域最后一大块。
   （**与 §685 逐位一致**——UI 侧不进这个口径）；
   桌面车道独立读数：`Dsh.Desktop.Host.Tests` **7**、`Dsh.Desktop.Tests` **2**；
   差异账 **453** 条（`C398` 已闭合）／硬错误 0。
+## §687 P2.2a：桌面宿主装上 agent-loop 六件套（2026-11-27）
+- **六件套落齐**：`systemPrompt` → `tools` → `fs-local` → `fs-observation-policy` → `tool-fs` →
+  `llm` → `sessions` → `sessionProjections` → `agents` → `agentLoop`。
+  `AgentLoop.Plugin` 的 inject 表正好六件（agents／sessions／llm／tools／systemPrompt／sessionProjections），
+  **缺一件就静默停在 PENDING**——`AwaitAsync()` 照常返回、`ctx.Get("agentLoop")` 读回 null。
+  于是装配末尾**显式读一次工厂**，把"打包时少装一件"从"用户发第一句话时才炸"提前到启动期。
+- **`DesktopHostOptions.LlmAdapters` 是唯一一格注入缝**：`DesktopLlmAdapter(provider, LlmAdapter)` 注册进
+  **`LlmRuntime`**（构造即 Provide，它没有 Plugin），不直接塞给代理——后者会绕过 `llm/stream` 瀑布。
+   filesystem/工具/会话一律不给替换点：桌面与 headless 跑的是同一条装配，差别只应该落在"模型从哪来"。
+  缺省空表时**桌面仍能启动**（没配 API key 不该让用户连窗口都看不到），只是发一句会失败。
+- **三条判据**（T2379–T2381）：逐件读回六个服务＋工厂（只读"启动没抛异常"等于什么都没判）；
+  没配模型时桌面仍起得来且 provider 表为空；注入的假适配器确实出现在**同一个** `LlmRuntime` 的 provider 表里。
+- **三条新变异**（M14–M16，共十六条）：M14 不装 sessions、M15 不装 agents ⇒ 工厂 PENDING ⇒ 三条全红；
+  M16 不注册适配器 ⇒ 只红 T2381。前两条的"三条全红"是共同依赖（三条判据都要 boot），照实写全（§628）。
+- **`C399`（gap）**：到这一片为止桌面**能装**一整轮所需的全部服务，但还没有
+  "发一句 → 流式回显 → 一次 `read` → 结果卡片"的那条运行链与事件流——
+  `ToolResultView.ReadCard` 目前只是工具 `PresentResult` 的返回值，没有任何投影单元会产它。
+  闭合需要：`DesktopTurnRunner`（创建代理、订阅 `AgentEventNames.AssistantStream` 与
+  `ToolCallEvent`/`ToolResultEvent`）、一支**封闭的** `DesktopTurnEvent` 并集、以及把
+  `ToolResultEvent.Meta` 收窄成 `ReadCard` 的桥；视图层再按支渲染。
+- **加完 agent-loop 后重验 AOT**：`dotnet publish -p:PublishAot=true` 仍 exit 0，
+  原生 exe 32.55 → **33.99 MB**；AOT 产物上再跑 `--boot-check` 仍得到
+  `ok` / `tools edit read write`——六件套没有把裁剪路线撑破。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
+  全仓 **8648 通过 / 13 跳过 / 0 失败（8661）**（`Dsh.Desktop.Host.Tests` 7 → **10**）；
+  差异账 **454** 条（新增 `C399`，`gap`）／硬错误 0。

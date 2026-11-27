@@ -57106,3 +57106,22 @@ Skia/HarfBuzz/GLES 三个原生库。这条路线最大的不确定性（Avaloni
 
 **下一片（P2.2）**：真竖切——LLM 提供方 ＋ 会话流 ＋ 工具卡片。届时窗口开始有"会变的状态"，
 才上视图模型与绑定；`C394`（审批的待决对象）与 `C395`（三段 prompt 引导）仍在账上。
+
+## §687 P2.2a 已落：桌面装上 agent-loop 六件套（2026-11-27）
+
+**一句话**：`DesktopHost` 在原有五步之后又装了 `llm` → `sessions` → `sessionProjections` → `agents` → `agentLoop`，
+装配末尾**显式读一次工厂**——因为 `AgentLoop.Plugin` 的 inject 闸门是静默的。
+
+**两处判断**：
+① **只给模型适配器开一格注入缝**（`DesktopHostOptions.LlmAdapters`），而且注册进 `LlmRuntime`
+   而不是直接塞给代理：后者会绕过 `llm/stream` 瀑布。缺省空表时桌面照样起得来——
+   没配 API key 不该让用户连窗口都看不到。
+② **六件逐件读回**（T2379）。只读"启动没抛异常"等于什么都没判：缺一件 ⇒ fiber 停在 PENDING ⇒
+   `AwaitAsync()` 照常返回 ⇒ 工位空着，症状要到用户发第一句话时才出现。
+
+加完 agent-loop 后 **AOT 重验通过**：33.99 MB 原生 exe，产物上跑 `--boot-check` 仍是
+`ok / tools edit read write`——六件套没把裁剪路线撑破。
+
+**下一片（P2.2b）关 `C399`**：`DesktopTurnRunner` ＋ 一支封闭的 `DesktopTurnEvent` 并集 ＋
+把 `ToolResultEvent.Meta` 收窄成 `ReadCard` 的桥，再跑一条
+"发一句 → 流式回显 → 一次 `read` → 结果卡片"。

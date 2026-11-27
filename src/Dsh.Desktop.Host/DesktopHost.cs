@@ -1,12 +1,17 @@
 namespace Dsh.Desktop.Host;
 
+using Dsh.AgentLoop;
+using Dsh.Ai;
 using Dsh.Boot.Host;
 using Dsh.Cordis;
 using Dsh.Fs;
 using Dsh.Fs.Local;
 using Dsh.Fs.ObservationPolicy;
 using Dsh.Infra.Host;
+using Dsh.Llm;
 using Dsh.Loader;
+using Dsh.Session;
+using Dsh.Session.Projection;
 using Dsh.Tools;
 using Dsh.Tools.Fs;
 
@@ -48,9 +53,20 @@ public static class DesktopHost
     /// <param name="configPath">配置文件的绝对路径（本片只要求它存在）。</param>
     /// <returns>启动结果。</returns>
     /// <exception cref="ArgumentException"><paramref name="workspace"/> 非绝对路径。</exception>
-    public static async Task<DesktopBootResult> StartAsync(string workspace, string configPath)
+    public static Task<DesktopBootResult> StartAsync(string workspace, string configPath) =>
+        StartAsync(workspace, configPath, new DesktopHostOptions());
+
+    /// <summary>在指定工作区上装起核心（带可注入的模型适配器）。</summary>
+    /// <param name="workspace">工作区根（必须是已存在的绝对路径）。</param>
+    /// <param name="configPath">配置文件的绝对路径（本片只要求它存在）。</param>
+    /// <param name="options">装配的可注入部分。</param>
+    /// <returns>启动结果。</returns>
+    /// <exception cref="ArgumentException"><paramref name="workspace"/> 非绝对路径。</exception>
+    public static async Task<DesktopBootResult> StartAsync(
+        string workspace, string configPath, DesktopHostOptions options)
     {
         ArgumentException.ThrowIfNullOrEmpty(workspace);
+        ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrEmpty(configPath);
 
         if (!Path.IsPathFullyQualified(workspace))
@@ -88,7 +104,11 @@ public static class DesktopHost
             .Register("tools", ToolRuntime.Plugin)
             .Register("fs-local", LocalFileSystem.Plugin)
             .Register("fs-observation-policy", FsObservationPolicy.Plugin)
-            .Register("tool-fs", FsTools.Plugin);
+            .Register("tool-fs", FsTools.Plugin)
+            .Register(SessionStore.ServiceName, SessionStore.Plugin)
+            .Register(SessionProjectionRegistry.ServiceName, SessionProjectionRegistry.Plugin)
+            .Register(AgentRegistry.ServiceName, AgentRegistry.Plugin)
+            .Register(AgentLoop.ServiceName, AgentLoop.Plugin);
 
 
         var ctx = await Boot.RunAsync(new BootOptions
@@ -114,6 +134,27 @@ public static class DesktopHost
         _ = await ctx.Plugin(FsObservationPolicy.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(FsTools.Plugin).AwaitAsync().ConfigureAwait(false);
 
+        // ⚠️ **`AgentLoop.Plugin` 声明了六个 inject 依赖**（agents／sessions／llm／tools／
+        //    systemPrompt／sessionProjections）。少装任意一个，它的 fiber 就**静默停在 PENDING**
+        //    ——`AwaitAsync()` 照常返回、`ctx.Get("agentLoop")` 读回 null。
+        //    所以下面六件必须在它之前全部 Provide；`tools` 与 `systemPrompt` 在上面已经装好。
+        //
+        //    `llm` 没有 Plugin：`new LlmRuntime(ctx)` 自己 Provide（构造即注册）。
+        //    适配器注册进 **`LlmRuntime` 而不是直接塞给代理**，否则会绕过 `llm/stream` 瀑布。
+        //    缺省空表 ⇒ 桌面在没有配提供方时也能起来（只是发一句会失败）——
+        //    把"没配模型"做成启动失败会让用户连窗口都看不到。
+        var llm = new LlmRuntime(ctx);
+        foreach (var registration in options.LlmAdapters)
+        {
+            _ = llm.RegisterAdapter([registration.Provider], registration.Adapter);
+        }
+
+        _ = await ctx.Plugin(SessionStore.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(AgentRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(AgentLoop.Plugin, new Dictionary<string, object?>(StringComparer.Ordinal))
+            .AwaitAsync().ConfigureAwait(false);
+
         // 验收点：宿主必须能读到**核心里的真实数据**，而不是"启动没抛异常"。
         // 一台"装上了但一个工具都看不见"的宿主看起来像启动成功——所以这里要把名字读出来。
         var tools = ctx.Get<ToolRuntime>(ToolRuntime.ServiceName)
@@ -124,6 +165,12 @@ public static class DesktopHost
             .Select(schema => schema.Name)
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
+        // 工厂必须在场。缺依赖时 `AwaitAsync()` 不会报错，所以这里**显式读一次**：
+        // 一个"装了但工厂不在"的桌面，发第一句话时才炸，而那时已经过了五道 UI。
+        _ = ctx.Get<AgentLoop>(AgentLoop.ServiceName)
+            ?? throw new InvalidOperationException(
+                "the desktop host booted without the agent-loop factory; check the six inject dependencies");
+
         return new DesktopBootResult(ctx, workspace, names);
     }
 }

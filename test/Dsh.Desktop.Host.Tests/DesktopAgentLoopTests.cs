@@ -1,0 +1,91 @@
+namespace Dsh.Desktop.Host.Tests;
+
+using Dsh.AgentLoop;
+using Dsh.Ai;
+using Dsh.Llm;
+using Dsh.Session;
+using Dsh.Session.Projection;
+using Dsh.TestSupport.Fixtures;
+using Dsh.Tools;
+
+using PromptService = Dsh.SystemPrompt.SystemPrompt;
+
+/// <summary>
+/// 桌面宿主装上"能跑一轮"的六件套（`C399` / P2.2）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>这一片只钉"装配齐了"，不钉"回合跑通了"。</b> 六件套的每一件都有独立判据，
+/// 而 `AgentLoop.Plugin` 的 inject 闸门是**静默**的（缺一件就停在 PENDING，`AwaitAsync()` 照常返回），
+/// 所以这里必须**逐件读回**——只读"启动没抛异常"等于什么都没判。
+/// </para>
+/// <para>
+/// <b>模型适配器是可注入的唯一一格</b>（`DesktopHostOptions`）。判据用假适配器：
+/// 真机要 API key 与网络，那两样都不该出现在装配判据里。
+/// </para>
+/// </remarks>
+public sealed class DesktopAgentLoopTests
+{
+    [Fact]
+    public async Task T2379AllSixInjectedServicesArePresentAfterBoot()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-loop");
+        var result = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+
+        var ctx = result.Context;
+        Assert.NotNull(ctx.Get<PromptService>(PromptService.ServiceName));
+        Assert.NotNull(ctx.Get<ToolRuntime>(ToolRuntime.ServiceName));
+        Assert.NotNull(ctx.Get<SessionStore>(SessionStore.ServiceName));
+        Assert.NotNull(ctx.Get<SessionProjectionRegistry>(SessionProjectionRegistry.ServiceName));
+        Assert.NotNull(ctx.Get<AgentRegistry>(AgentRegistry.ServiceName));
+        Assert.NotNull(ctx.Get<ILlmCallSource>(LlmRuntime.ServiceName));
+
+        // ⚠️ 工厂要**显式读回**：缺依赖时 fiber 停在 PENDING，启动一声不响地成功，
+        // 症状要到用户输入第一句话时才出现——那时已经过了五道 UI。
+        var loop = ctx.Get<AgentLoop>(AgentLoop.ServiceName);
+        Assert.NotNull(loop);
+    }
+
+    [Fact]
+    public async Task T2380TheHostBootsWithoutAModelButTheFactoryIsStillThere()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-loop");
+        var result = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+
+        // **没配模型不是启动失败**：桌面要先能起来、让用户看见工具与工作区，
+        // 否则第一次启动就卡在"请配置 API key"，连界面长什么样都看不到。
+        Assert.NotNull(result.Context.Get<AgentLoop>(AgentLoop.ServiceName));
+        Assert.Empty(result.Context.Get<LlmRuntime>(LlmRuntime.ServiceName)!.ListProviders());
+    }
+
+    [Fact]
+    public async Task T2381AnInjectedAdapterIsRegisteredOnTheRealLlmRuntime()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-loop");
+        var adapter = new TextAdapter();
+
+        var result = await DesktopHost.StartAsync(
+            fixture.Root,
+            fixture.PathOf("config.json"),
+            new DesktopHostOptions
+            {
+                LlmAdapters = [new DesktopLlmAdapter("mock", adapter)],
+            });
+
+        // 注册进 `LlmRuntime` 而不是塞给代理——后者会绕过 `llm/stream` 瀑布。
+        var llm = result.Context.Get<LlmRuntime>(LlmRuntime.ServiceName)!;
+        Assert.Contains(llm.ListProviders(), provider => provider.Id == "mock");
+    }
+
+    /// <summary>只吐一段文本就正常收尾的假模型。</summary>
+    private sealed class TextAdapter : LlmAdapter
+    {
+        /// <inheritdoc />
+        public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)
+        {
+            await Task.Yield();
+            yield return new TextDeltaChunk(0, "hi");
+            yield return new FinishChunk(StopFinish.Instance);
+        }
+    }
+}

@@ -18,6 +18,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
     <ProjectReference Include="..\Dsh.Boot.Host\Dsh.Boot.Host.csproj" />
     <ProjectReference Include="..\Dsh.Fs.Local\Dsh.Fs.Local.csproj" />
     <ProjectReference Include="..\Dsh.Fs.ObservationPolicy\Dsh.Fs.ObservationPolicy.csproj" />
