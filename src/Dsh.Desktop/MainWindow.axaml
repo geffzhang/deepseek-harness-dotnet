@@ -5,15 +5,27 @@
         Title="dsh desktop"
         Width="960" Height="640">
   <!--
-    文本直接按名字取（`x:Name` ＋ 代码里赋值），**不走绑定**：这一片没有视图模型，
-    为了两块文本引入 `x:DataType` ＋ 编译绑定的整套机器，只会让 AOT 的反射面变大而收益为零。
-    等 P2.2 有了会变的状态（会话流、工具卡片）再上视图模型——那时绑定才开始还债。
+    文本按时段一次性渲染（`x:Name` ＋ 代码里赋值），**不走绑定**：这一片没有视图模型，
+    为几块文本引入 `x:DataType` ＋ 编译绑定的整套机器，只会让 AOT 的反射面变大而收益为零。
+    时间线按事件**整体重建**：现在每次发送都从完整列表画一遍——列表短，且这样便于判据
+    逐行读回；等真有高频流式追加时再上视图模型，那时绑定才开始还债。
   -->
-  <StackPanel Margin="24" Spacing="12">
-    <TextBlock x:Name="Headline" FontSize="20" Text="dsh desktop" />
-    <TextBlock x:Name="WorkspaceText" Opacity="0.75" />
-    <TextBlock x:Name="ToolsText" Opacity="0.75" />
-    <TextBlock x:Name="ErrorText" IsVisible="False" TextWrapping="Wrap" />
-    <arc:Button x:Name="PlaceholderButton" Content="P2.1：核心已装进本进程" />
-  </StackPanel>
+  <DockPanel Margin="24">
+    <StackPanel DockPanel.Dock="Top" Spacing="12">
+      <TextBlock x:Name="Headline" FontSize="20" Text="dsh desktop" />
+      <TextBlock x:Name="WorkspaceText" Opacity="0.75" />
+      <TextBlock x:Name="ToolsText" Opacity="0.75" />
+      <TextBlock x:Name="ErrorText" IsVisible="False" TextWrapping="Wrap" />
+    </StackPanel>
+
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+      <TextBox x:Name="Input" MinWidth="600" PlaceholderText="说一句…" />
+      <arc:Button x:Name="SendButton" Content="发送" />
+      <TextBlock x:Name="SendError" IsVisible="False" Foreground="OrangeRed" />
+    </StackPanel>
+
+    <ScrollViewer Margin="0,16,0,0" VerticalScrollBarVisibility="Auto">
+      <StackPanel x:Name="Timeline" Spacing="8" />
+    </ScrollViewer>
+  </DockPanel>
 </Window>

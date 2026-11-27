@@ -11,6 +11,7 @@ r"""§684 定向变异：桌面宿主真的把核心装起来了。
 §686 加了第三组：**视图层的两支渲染**（`MainWindow.Apply`）——M10–M13。
 §687 加了第四组：**桌面装上 agent-loop 六件套**——M14–M16。
 §688 加了第五组：**真跑一轮并收窄出 ReadCard**——M17–M19。
+§689 加了第六、七组：**多轮时间线不重放**与**五支事件的视图渲染**——M20–M23。
 
 `test/Dsh.Architecture.Tests/UiIndependenceTests.cs` 那条护栏**不在变异表里**：它是判据本身，
 "打一条判据看它会不会红"不是变异测试。它自己带了两个方向的自检——④ 负对照
@@ -141,12 +142,41 @@ TURN = Suite(
     tags={"T2382OneTurnStreamsTextCallsReadAndNarrowsTheResultCard": "T2382"},
 )
 
-SUITES = {"prompt": PROMPT, "host": HOST, "boot": BOOT, "ui": UI, "loop": LOOP, "turn": TURN}
+SESSION_SUITE = Suite(
+    source_project=REPO / "src/Dsh.Desktop.Host/Dsh.Desktop.Host.csproj",
+    assembly="Dsh.Desktop.Host",
+    test_project=REPO / "test/Dsh.Desktop.Host.Tests/Dsh.Desktop.Host.Tests.csproj",
+    test_output=REPO / "test/Dsh.Desktop.Host.Tests/bin/Debug/net11.0",
+    exe=REPO / "test/Dsh.Desktop.Host.Tests/bin/Debug/net11.0/Dsh.Desktop.Host.Tests.exe",
+    test_file=REPO / "test/Dsh.Desktop.Host.Tests/DesktopSessionTests.cs",
+    test_class="DesktopSessionTests",
+    tags={"T2383TwoTurnsAccumulateWithoutReplayingTheFirstOne": "T2383"},
+)
+
+TIMELINE = Suite(
+    source_project=REPO / "src/Dsh.Desktop/Dsh.Desktop.csproj",
+    assembly="Dsh.Desktop",
+    test_project=REPO / "test/Dsh.Desktop.Tests/Dsh.Desktop.Tests.csproj",
+    test_output=REPO / "test/Dsh.Desktop.Tests/bin/Debug/net11.0",
+    exe=REPO / "test/Dsh.Desktop.Tests/bin/Debug/net11.0/Dsh.Desktop.Tests.exe",
+    test_file=REPO / "test/Dsh.Desktop.Tests/MainWindowTimelineTests.cs",
+    test_class="MainWindowTimelineTests",
+    tags={
+        "T2384TheFiveEventKindsRenderAsReadableRows": "T2384",
+        "T2385AFailedBootHidesTheTimelineAndTheSendControls": "T2385",
+    },
+)
+
+SUITES = {
+    "prompt": PROMPT, "host": HOST, "boot": BOOT, "ui": UI,
+    "loop": LOOP, "turn": TURN, "session": SESSION_SUITE, "timeline": TIMELINE,
+}
 
 PROMPT_SOURCE = REPO / "src/Dsh.SystemPrompt/SystemPrompt.cs"
 HOST_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopHost.cs"
 BOOT_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopBoot.cs"
 TURN_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopTurnRunner.cs"
+SESSION_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopSession.cs"
 UI_SOURCE = REPO / "src/Dsh.Desktop/MainWindow.axaml.cs"
 
 # M1：插件入口不造服务（等于"有 Plugin 但这个 Plugin 什么都不做"）——T2371/T2372。
@@ -246,6 +276,27 @@ ERROR_FLAG_OFF = """            // 变异 M18：一律标成失败。
 COMPLETED = """                    Append(new DesktopTurnEvent.Completed());"""
 COMPLETED_OFF = """                    // 变异 M19：不发完成事件。"""
 
+# M20：第二轮把整份事件并进时间线（Appending 旧事件） ⇒ T2383。
+FRESH_ONLY = """        var fresh = _runner.Events().Skip(before).ToArray();"""
+FRESH_ONLY_OFF = """        // 变异 M20：把整份事件再并一遍（第一轮会显示两次）。
+        var fresh = _runner.Events().ToArray();"""
+
+# M21：每段增量各占一行（模型换分块策略，界面文案就变了） ⇒ T2384。
+MERGE_DELTA = """                    pending.Append(delta.Text);"""
+MERGE_DELTA_OFF = """                    // 变异 M21：不合并增量。
+                    Flush();
+                    AddRow($"模型：{delta.Text}", "stream");"""
+
+# M22：成功态也藏起时间线 ⇒ T2385 的正对照红。
+SHOW_TIMELINE = """        Timeline.IsVisible = !status.HasError;"""
+SHOW_TIMELINE_OFF = """        // 变异 M22：时间线永远不显示。
+        Timeline.IsVisible = false;"""
+
+# M23：没有会话也给发送按钮 ⇒ T2385。
+SEND_GATE = """        var canSend = !status.HasError && _session is not null;"""
+SEND_GATE_OFF = """        // 变异 M23：不管有没有会话都给按钮。
+        var canSend = !status.HasError;"""
+
 MUTATIONS = [
     ("M1", "prompt", PROMPT_SOURCE, MOUNT_OFF, MOUNT_OFF_OFF, {"T2371", "T2372"}),
     ("M2", "prompt", PROMPT_SOURCE, IDENTITY_DEFAULT, IDENTITY_DEFAULT_OFF, {"T2372"}),
@@ -270,6 +321,10 @@ MUTATIONS = [
     ("M17", "turn", TURN_SOURCE, PARSED_ARGS, PARSED_ARGS_OFF, {"T2382"}),
     ("M18", "turn", TURN_SOURCE, ERROR_FLAG, ERROR_FLAG_OFF, {"T2382"}),
     ("M19", "turn", TURN_SOURCE, COMPLETED, COMPLETED_OFF, {"T2382"}),
+    ("M20", "session", SESSION_SOURCE, FRESH_ONLY, FRESH_ONLY_OFF, {"T2383"}),
+    ("M21", "timeline", UI_SOURCE, MERGE_DELTA, MERGE_DELTA_OFF, {"T2384"}),
+    ("M22", "timeline", UI_SOURCE, SHOW_TIMELINE, SHOW_TIMELINE_OFF, {"T2385"}),
+    ("M23", "timeline", UI_SOURCE, SEND_GATE, SEND_GATE_OFF, {"T2385"}),
 ]
 
 
@@ -345,7 +400,8 @@ def main() -> int:
     originals = {}
     for key, path in (("prompt", PROMPT_SOURCE), ("host", HOST_SOURCE),
                       ("boot", BOOT_SOURCE), ("ui", UI_SOURCE),
-                      ("loop", HOST_SOURCE), ("turn", TURN_SOURCE)):
+                      ("loop", HOST_SOURCE), ("turn", TURN_SOURCE),
+                      ("session", SESSION_SOURCE), ("timeline", UI_SOURCE)):
         originals[key] = path.read_text(encoding="utf-8")
 
     # 标签表与测试文件必须一一对应：抄来的 TAGS 会静默把 [FAIL] 丢掉（§575）。
@@ -434,7 +490,7 @@ def main() -> int:
 def path_of(key: str) -> Path:
     return {"prompt": PROMPT_SOURCE, "host": HOST_SOURCE,
             "boot": BOOT_SOURCE, "ui": UI_SOURCE, "loop": HOST_SOURCE,
-            "turn": TURN_SOURCE}[key]
+            "turn": TURN_SOURCE, "session": SESSION_SOURCE, "timeline": UI_SOURCE}[key]
 
 
 if __name__ == "__main__":

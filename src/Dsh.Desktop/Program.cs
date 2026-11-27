@@ -30,8 +30,8 @@ internal static class Program
             return DesktopBoot.Check(args, probe);
         }
 
-        var status = DesktopBoot.Run(args);
-        BuildAvaloniaApp(status).StartWithClassicDesktopLifetime(args);
+        var boot = DesktopBoot.RunSession(args);
+        BuildAvaloniaApp(boot).StartWithClassicDesktopLifetime(args);
         return 0;
     }
 
@@ -39,18 +39,19 @@ internal static class Program
     /// <returns>应用构建器。</returns>
     /// <remarks>设计器里没有核心状态可显示，给一支"未启动"的失败态——比伪造成功更不容易误导。</remarks>
     public static AppBuilder BuildAvaloniaApp() =>
-        BuildAvaloniaApp(DesktopStatus.Failed("designer preview: the core is not booted"));
+        BuildAvaloniaApp(new DesktopBootState(
+            DesktopStatus.Failed("designer preview: the core is not booted"), Session: null));
 
-    /// <summary>装配 Avalonia，并把这一份启动状态交给应用。</summary>
-    /// <param name="status">核心的启动状态。</param>
+    /// <summary>装配 Avalonia，并把这一份启动状态与会话交给应用。</summary>
+    /// <param name="boot">启动状态＋会话。</param>
     /// <returns>应用构建器。</returns>
     /// <remarks>
     /// <b>用工厂重载而不是 <c>Configure&lt;App&gt;()</c>：</b> 后者要求无参构造，而状态得从
     /// <see cref="Main"/> 传进来。走工厂等于把"这一次启动的状态"变成应用对象的构造输入，
     /// 而不是一个可写的静态字段——静态字段在 AOT 与多实例下都更难推理。
     /// </remarks>
-    public static AppBuilder BuildAvaloniaApp(DesktopStatus status) =>
-        AppBuilder.Configure(() => new App { Status = status })
+    public static AppBuilder BuildAvaloniaApp(DesktopBootState boot) =>
+        AppBuilder.Configure(() => new App { Status = boot.Status, Session = boot.Session })
             .UsePlatformDetect()
             .UseArc(arc => arc
                 .UseArcControls()

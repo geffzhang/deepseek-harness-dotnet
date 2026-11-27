@@ -16,6 +16,9 @@ public sealed partial class App : Application
     public DesktopStatus Status { get; init; } =
         DesktopStatus.Failed("the desktop app was started without a core boot");
 
+    /// <summary>这一次启动的会话；失败启动时为 <see langword="null"/>。</summary>
+    public DesktopSession? Session { get; init; }
+
     /// <inheritdoc />
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -24,7 +27,7 @@ public sealed partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow(Status);
+            desktop.MainWindow = new MainWindow(Status, Session);
         }
 
         base.OnFrameworkInitializationCompleted();

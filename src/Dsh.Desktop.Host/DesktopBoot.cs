@@ -33,6 +33,17 @@ public sealed record DesktopStatus(string Workspace, IReadOnlyList<string> Tools
 }
 
 /// <summary>
+/// 一次带会话的桌面启动（`C399` / P2.3）：状态给界面看，会话是**唯一**能发消息的对象。
+/// </summary>
+/// <param name="Status">界面要显示的状态。</param>
+/// <param name="Session">装成功时有会话；失败时为 <see langword="null"/>。</param>
+/// <remarks>
+/// <b>两支互斥。</b> `Status.HasError` 真时 `Session` 必须是 null，反之亦然；
+/// 两个都非空会让界面"显示着错误却还能发消息"，而那是最难解释的一种状态。
+/// </remarks>
+public sealed record DesktopBootState(DesktopStatus Status, DesktopSession? Session);
+
+/// <summary>
 /// 进程启动时的核心装配（`C396` / P2.1）：把命令行与默认路径翻成一次 <see cref="DesktopHost"/> 启动。
 /// </summary>
 /// <remarks>
@@ -75,6 +86,40 @@ public static class DesktopBoot
             // 这里捕的是"装配失败"这一整类：路径不对、配置写错、服务缺失。
             // 把类型名带上——`InvalidOperationException: …` 与 `IOException: …` 的排查方向完全不同。
             return DesktopStatus.Failed($"{error.GetType().Name}: {error.Message}");
+        }
+    }
+
+    /// <summary>按命令行装起核心，并交出一个可发消息的会话。</summary>
+    /// <param name="args">进程参数。</param>
+    /// <param name="options">装配的可注入部分（缺省用真实部署）。</param>
+    /// <param name="provider">模型提供方路由。</param>
+    /// <param name="model">模型名。</param>
+    /// <returns>状态＋会话。</returns>
+    /// <remarks>
+    /// <b>不动 `Run`：判据与自检走的那条路要保持原样。</b> 新开一条入口，
+    /// 让"能发消息"这条链只在真正需要它的路径上出现。
+    /// </remarks>
+    public static DesktopBootState RunSession(
+        IReadOnlyList<string> args,
+        DesktopHostOptions? options = null,
+        string provider = "desktop",
+        string model = "desktop")
+    {
+        ArgumentNullException.ThrowIfNull(args);
+
+        try
+        {
+            var result = DesktopHost.StartAsync(
+                WorkspaceOf(args), ConfigOf(args), options ?? new DesktopHostOptions())
+                .GetAwaiter().GetResult();
+            return new DesktopBootState(
+                new DesktopStatus(result.Workspace, result.Tools, Error: null),
+                new DesktopSession(result, provider, model));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return new DesktopBootState(
+                DesktopStatus.Failed($"{error.GetType().Name}: {error.Message}"), Session: null);
         }
     }
 

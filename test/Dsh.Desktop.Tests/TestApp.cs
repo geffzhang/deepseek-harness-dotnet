@@ -30,6 +30,7 @@ public static class TestApp
     /// <summary>构建 headless 应用（签名由 `AvaloniaTestApplication` 约定）。</summary>
     /// <returns>应用构建器。</returns>
     public static AppBuilder BuildAvaloniaApp() =>
-        Program.BuildAvaloniaApp(DesktopStatus.Failed("headless tests build their own status"))
+        Program.BuildAvaloniaApp(new DesktopBootState(
+            DesktopStatus.Failed("headless tests build their own status"), Session: null))
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = true });
 }
