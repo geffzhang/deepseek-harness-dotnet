@@ -4,7 +4,16 @@
         x:Class="Dsh.Desktop.MainWindow"
         Title="dsh desktop"
         Width="960" Height="640">
+  <!--
+    文本直接按名字取（`x:Name` ＋ 代码里赋值），**不走绑定**：这一片没有视图模型，
+    为了两块文本引入 `x:DataType` ＋ 编译绑定的整套机器，只会让 AOT 的反射面变大而收益为零。
+    等 P2.2 有了会变的状态（会话流、工具卡片）再上视图模型——那时绑定才开始还债。
+  -->
   <StackPanel Margin="24" Spacing="12">
-    <arc:Button Content="P1：依赖链与 AOT 已通" />
+    <TextBlock x:Name="Headline" FontSize="20" Text="dsh desktop" />
+    <TextBlock x:Name="WorkspaceText" Opacity="0.75" />
+    <TextBlock x:Name="ToolsText" Opacity="0.75" />
+    <TextBlock x:Name="ErrorText" IsVisible="False" TextWrapping="Wrap" />
+    <arc:Button x:Name="PlaceholderButton" Content="P2.1：核心已装进本进程" />
   </StackPanel>
 </Window>

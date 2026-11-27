@@ -44,3 +44,17 @@ jobs:
         run: |
           test -f artifacts/desktop/Dsh.Desktop.exe || { echo "AOT 发布没有产出 Dsh.Desktop.exe"; exit 1; }
           ls -lh artifacts/desktop
+      # ⚠️ **"编译得过"不等于"产物装得起来"。** 裁剪掉的成员只在运行时炸，而桌面的失败形态
+      #    恰恰是"双击没反应"——所以这里要真跑一次装配（`--boot-check` 不起界面，写结果后退出）。
+      - name: 产物必须装得起核心
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p workspace
+          ./artifacts/desktop/Dsh.Desktop.exe \
+            --boot-check boot.txt \
+            --workspace "$(cygpath -w "$PWD/workspace")" \
+            --config "$(cygpath -w "$PWD/workspace/config.json")"
+          cat boot.txt
+          head -1 boot.txt | grep -qx ok || { echo "AOT 产物装不起核心"; exit 1; }
+          grep -q '^tools edit read write$' boot.txt || { echo "工具表不对（不是 edit/read/write）"; exit 1; }

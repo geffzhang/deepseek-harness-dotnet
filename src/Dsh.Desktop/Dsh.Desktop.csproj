@@ -27,4 +27,13 @@
     <PackageReference Include="TKCode.Arc" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!--
+      **唯一一条向下的边**（`C396` 规则②：桌面是叶子，只有它引核心，没有核心引它）。
+      `Dsh.Desktop.Host` 是零 UI 依赖的装配层：它引 `Dsh.Boot.Host`／`Dsh.Tools.Fs`，不带 Avalonia，
+      所以这条边不会把 UI 栈带进核心——护栏扫的正是反方向。
+    -->
+    <ProjectReference Include="..\Dsh.Desktop.Host\Dsh.Desktop.Host.csproj" />
+  </ItemGroup>
+
 </Project>

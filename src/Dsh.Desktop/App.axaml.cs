@@ -3,10 +3,19 @@ namespace Dsh.Desktop;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Dsh.Desktop.Host;
 
-/// <summary>应用对象：P1 只负责把主窗口挂上。</summary>
+/// <summary>应用对象：把这一份启动状态挂到主窗口上。</summary>
 public sealed partial class App : Application
 {
+    /// <summary>这一次启动的状态（由 <see cref="Program.BuildAvaloniaApp(DesktopStatus)"/> 传入）。</summary>
+    /// <remarks>
+    /// <b>只有一支来源。</b> 写成"可空 + 窗口自己再判一次"会让"没设置"变成第三种状态，
+    /// 而那种状态没有任何判据会覆盖它——缺省值给成一支明确的失败态，界面至少说得出原因。
+    /// </remarks>
+    public DesktopStatus Status { get; init; } =
+        DesktopStatus.Failed("the desktop app was started without a core boot");
+
     /// <inheritdoc />
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -15,7 +24,7 @@ public sealed partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow();
+            desktop.MainWindow = new MainWindow(Status);
         }
 
         base.OnFrameworkInitializationCompleted();

@@ -57073,3 +57073,20 @@ Skia/HarfBuzz/GLES 三个原生库。这条路线最大的不确定性（Avaloni
 **下一片（P2.1）**：视图层接上装配层——`Dsh.Desktop` 引 `Dsh.Desktop.Host`，先跑 AOT 确认"真核心也发得出来"，
 再用 `[AvaloniaFact]` 钉一条竖切：发一句 → 流式回显 → 一次 `read` → 结果卡片。
 `C394`（审批的待决对象）与 `C395`（三段 prompt 引导）仍在账上。
+
+## §685 P2.1 已落：视图层接上装配层，**AOT 产物真能装起核心**（2026-11-27）
+
+**一句话**：`Dsh.Desktop` 引 `Dsh.Desktop.Host`（唯一一条向下的边），`Program.Main` 先装核心再起界面，
+窗口把工作区与三个工具名摊开；`Dsh.Desktop.exe --boot-check out.txt` 在 **AOT 二进制**上跑出
+`ok / workspace … / tools edit read write`。
+
+**两处值得记住的判断**：
+① **`DesktopBoot`／`DesktopStatus` 放进装配层，不放视图层。** 位置决定可判性——放装配层，
+   参数解析与失败映射能在不引 Avalonia 的判据里钉死（T2373–T2376）；放视图层，任何一条判据都得先拉起整套 UI。
+② **"AOT 编译得过" ≠ "AOT 产物装得起来"。** 裁剪掉的成员只在运行时炸，而桌面的失败形态是"双击没反应"。
+   于是加了 `--boot-check` 探针（写文件不走 stdout：`WinExe` 双击时没有控制台），CI 的 `aot` 车道
+   从"能发"升级成"发了能跑"。
+
+**下一片（P2.2）先补 `C398`**：`test/Dsh.Desktop.Tests` ＋ `Avalonia.Headless.XUnit` ＋ 护栏豁免表
+扩成"UI 侧工程"，两条正反判据钉住 `MainWindow.Apply` 的两支渲染。之后才是真竖切
+（LLM ＋ 会话流 ＋ 工具卡片）；`C394`（审批的待决对象）与 `C395`（三段 prompt 引导）仍在账上。

@@ -34,12 +34,14 @@ public sealed class DesktopHostTests
         //    数量对、名字也要对：三个别名或三条重复同样能让 `Count == 3` 成立，
         //    而模型拿到的会是一份用不了的工具表（§四自问"是相等还是正确"）。
         Assert.Equal(3, result.ToolCount);
+        Assert.Equal(["edit", "read", "write"], result.Tools.ToArray());
         Assert.Equal(fixture.Root, result.Workspace);
 
+        // 名字不是宿主自己编的：它必须与 `tools` 服务里那一份**逐位一致**。
         var tools = result.Context.Get<ToolRuntime>(ToolRuntime.ServiceName)
             ?? throw new InvalidOperationException("tools is not mounted");
-        var names = tools.Schemas().Select(schema => schema.Name).OrderBy(name => name, StringComparer.Ordinal);
-        Assert.Equal(["edit", "read", "write"], names.ToArray());
+        var live = tools.Schemas().Select(schema => schema.Name).OrderBy(name => name, StringComparer.Ordinal);
+        Assert.Equal(live.ToArray(), result.Tools.ToArray());
 
         // 后端也真的挂上了：`fs` 服务在场，且能把一个相对路径解析成绝对路径。
         var fs = result.Context.Get<FileSystem>(FileSystem.ServiceName)

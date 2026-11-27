@@ -7,6 +7,8 @@ r"""§684 定向变异：桌面宿主真的把核心装起来了。
 - **配置逐格读**：只给一格时其余格走上游默认值（不是"给了配置就用配置"）。
 - **宿主装配顺序**：`systemPrompt` → `tools` → `tool-fs`。
 
+§685 又加了第二组：**启动参数与状态**（`DesktopBoot` / `DesktopStatus`）——M6–M9。
+
 `test/Dsh.Architecture.Tests/UiIndependenceTests.cs` 那条护栏**不在变异表里**：它是判据本身，
 "打一条判据看它会不会红"不是变异测试。它自己带了两个方向的自检——④ 负对照
 （引 `Dsh.Desktop.Host` 必须**不算**违规，防规则被收窄成前缀匹配）、
@@ -80,10 +82,27 @@ HOST = Suite(
     },
 )
 
-SUITES = {"prompt": PROMPT, "host": HOST}
+BOOT = Suite(
+    source_project=REPO / "src/Dsh.Desktop.Host/Dsh.Desktop.Host.csproj",
+    assembly="Dsh.Desktop.Host",
+    test_project=REPO / "test/Dsh.Desktop.Host.Tests/Dsh.Desktop.Host.Tests.csproj",
+    test_output=REPO / "test/Dsh.Desktop.Host.Tests/bin/Debug/net11.0",
+    exe=REPO / "test/Dsh.Desktop.Host.Tests/bin/Debug/net11.0/Dsh.Desktop.Host.Tests.exe",
+    test_file=REPO / "test/Dsh.Desktop.Host.Tests/DesktopBootTests.cs",
+    test_class="DesktopBootTests",
+    tags={
+        "T2373BothArgumentFormsAreAcceptedAndOmittedOnesFallBack": "T2373",
+        "T2374AFailedBootBecomesAValueNotAnException": "T2374",
+        "T2375TheBootCheckWritesTheRealToolTableAndExitsNonZeroOnFailure": "T2375",
+        "T2376TheFailedBranchCarriesNoResidueOfTheSuccessfulOne": "T2376",
+    },
+)
+
+SUITES = {"prompt": PROMPT, "host": HOST, "boot": BOOT}
 
 PROMPT_SOURCE = REPO / "src/Dsh.SystemPrompt/SystemPrompt.cs"
 HOST_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopHost.cs"
+BOOT_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopBoot.cs"
 
 # M1：插件入口不造服务（等于"有 Plugin 但这个 Plugin 什么都不做"）——T2371/T2372。
 MOUNT_OFF = """            _ = new SystemPrompt(ctx, ConfigOf(config));
@@ -113,12 +132,43 @@ MOUNT_PROMPT_OFF = """        // 变异 M4：不挂 systemPrompt（`tools` 会�
 MOUNT_FS_TOOLS = """        _ = await ctx.Plugin(FsTools.Plugin).AwaitAsync().ConfigureAwait(false);"""
 MOUNT_FS_TOOLS_OFF = """        // 变异 M5：不挂 tool-fs。"""
 
+# M6：`--name=value` 那支不再认（只认空格分隔）——T2373。
+EQUALS_FORM = """            var prefix = name + "=";
+            if (arg.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return arg[prefix.Length..];
+            }"""
+EQUALS_FORM_OFF = """            // 变异 M6：不认 `--name=value`。"""
+
+# M7：失败不再变成值，直接抛给调用方——T2374。
+CATCH_TO_VALUE = """            return DesktopStatus.Failed($"{error.GetType().Name}: {error.Message}");"""
+CATCH_TO_VALUE_OFF = """            // 变异 M7：把失败抛给调用方（等于"双击没反应"）。
+            throw;"""
+
+# M8：自检永远报成功——T2375。
+CHECK_CODE = """        return status.HasError ? 1 : 0;"""
+CHECK_CODE_OFF = """        // 变异 M8：退出码永远是 0。
+        return 0;"""
+
+# M9：失败态还留着工作区——T2376。
+FAILED_FACTORY = """    public static DesktopStatus Failed(string error) => new(string.Empty, [], error);"""
+FAILED_FACTORY_OFF = """    // 变异 M9：失败态留一个占位工作区。
+    public static DesktopStatus Failed(string error) => new("unknown", [], error);"""
+
 MUTATIONS = [
     ("M1", "prompt", PROMPT_SOURCE, MOUNT_OFF, MOUNT_OFF_OFF, {"T2371", "T2372"}),
     ("M2", "prompt", PROMPT_SOURCE, IDENTITY_DEFAULT, IDENTITY_DEFAULT_OFF, {"T2372"}),
     ("M3", "prompt", PROMPT_SOURCE, TOOL_ORDER, TOOL_ORDER_OFF, {"T2372"}),
     ("M4", "host", HOST_SOURCE, MOUNT_PROMPT, MOUNT_PROMPT_OFF, {"T2368", "T2369"}),
     ("M5", "host", HOST_SOURCE, MOUNT_FS_TOOLS, MOUNT_FS_TOOLS_OFF, {"T2368"}),
+    ("M6", "boot", BOOT_SOURCE, EQUALS_FORM, EQUALS_FORM_OFF, {"T2373"}),
+    # M7 打红两条：`Check` 建在 `Run` 上——`Run` 一旦抛，自检的失败分支也跟着抛，
+    # 那一行断言（`Assert.Equal(1, failed)`）就永远走不到。共同依赖，照实写全（§628）。
+    ("M7", "boot", BOOT_SOURCE, CATCH_TO_VALUE, CATCH_TO_VALUE_OFF, {"T2374", "T2375"}),
+    ("M8", "boot", BOOT_SOURCE, CHECK_CODE, CHECK_CODE_OFF, {"T2375"}),
+    # M9 打红两条：T2376 直接判 `Failed` 的三个字段，T2374 判的是 `Run` 走失败分支后的形态
+    # ——两者**共用同一个工厂**。照实写全，不假装影响面只有一条（§628）。
+    ("M9", "boot", BOOT_SOURCE, FAILED_FACTORY, FAILED_FACTORY_OFF, {"T2374", "T2376"}),
 ]
 
 
@@ -192,7 +242,7 @@ def main() -> int:
         only = sys.argv[sys.argv.index("--only") + 1]
 
     originals = {}
-    for key, path in (("prompt", PROMPT_SOURCE), ("host", HOST_SOURCE)):
+    for key, path in (("prompt", PROMPT_SOURCE), ("host", HOST_SOURCE), ("boot", BOOT_SOURCE)):
         originals[key] = path.read_text(encoding="utf-8")
 
     # 标签表与测试文件必须一一对应：抄来的 TAGS 会静默把 [FAIL] 丢掉（§575）。
@@ -279,7 +329,7 @@ def main() -> int:
 
 
 def path_of(key: str) -> Path:
-    return PROMPT_SOURCE if key == "prompt" else HOST_SOURCE
+    return {"prompt": PROMPT_SOURCE, "host": HOST_SOURCE, "boot": BOOT_SOURCE}[key]
 
 
 if __name__ == "__main__":

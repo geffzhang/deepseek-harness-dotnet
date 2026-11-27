@@ -15,8 +15,16 @@ using PromptService = Dsh.SystemPrompt.SystemPrompt;
 /// <summary>一次桌面启动的结果。</summary>
 /// <param name="Context">装好的核心上下文（视图层只读地订阅它）。</param>
 /// <param name="Workspace">这次启动的工作区根（`fs-local` 的 cwd）。</param>
-/// <param name="ToolCount">注册进 `tools` 服务的工具数。</param>
-public sealed record DesktopBootResult(Context Context, string Workspace, int ToolCount);
+/// <param name="Tools">注册进 `tools` 服务的工具名（按字典序）。</param>
+/// <remarks>
+/// <b>交出去的是名字而不是数目。</b> 视图层要显示"有哪几个工具"，而数目对、名字错
+/// （三个别名或三条重复）同样能让 `Count == 3` 成立——那种表模型用不了。
+/// </remarks>
+public sealed record DesktopBootResult(Context Context, string Workspace, IReadOnlyList<string> Tools)
+{
+    /// <summary>工具数（上游没有这一格，为判据与显示方便而留）。</summary>
+    public int ToolCount => Tools.Count;
+}
 
 /// <summary>
 /// 桌面宿主的启动装配（`C396` / P2）：把核心装进**这个进程**，交给视图层一个 `Context`。
@@ -107,10 +115,15 @@ public static class DesktopHost
         _ = await ctx.Plugin(FsTools.Plugin).AwaitAsync().ConfigureAwait(false);
 
         // 验收点：宿主必须能读到**核心里的真实数据**，而不是"启动没抛异常"。
-        // 一台"装上了但一个工具都看不见"的宿主看起来像启动成功——所以这里要把数量读出来。
+        // 一台"装上了但一个工具都看不见"的宿主看起来像启动成功——所以这里要把名字读出来。
         var tools = ctx.Get<ToolRuntime>(ToolRuntime.ServiceName)
             ?? throw new InvalidOperationException(
                 "the desktop host booted without the tools service; check that systemPrompt is mounted first");
-        return new DesktopBootResult(ctx, workspace, tools.Schemas().Count);
+
+        var names = tools.Schemas()
+            .Select(schema => schema.Name)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+        return new DesktopBootResult(ctx, workspace, names);
     }
 }

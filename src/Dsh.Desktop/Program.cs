@@ -1,26 +1,56 @@
 namespace Dsh.Desktop;
 
 using Avalonia;
+using Dsh.Desktop.Host;
 using TKCode.Arc;
 
 /// <summary>
-/// 桌面宿主入口（`C396` / P1）。
+/// 桌面宿主入口（`C396` / P2.1）。
 /// </summary>
 /// <remarks>
-/// <b>P1 只验证一件事：这条路线的依赖链在 AOT 下发布得出去。</b> 界面刻意是空壳——
-/// 真正的竖切（挂核心、跑一条会话）在 P2，那时才知道"投影层"要多少工作量。
+/// <para>
+/// <b>核心在 Avalonia 起来之前装好。</b> 顺序不能反：boot 是同步阻塞的（`GetAwaiter().GetResult()`），
+/// 而它跑在 UI 线程的同步上下文建立**之前**，所以不会有死锁风险；反过来把 boot 塞进
+/// `OnFrameworkInitializationCompleted` 才是那个经典的死锁形状。
+/// </para>
+/// <para>
+/// <b>启动失败也要起界面。</b> "双击没反应"是最难查的形态——失败会被渲染成窗口里的一条原因。
+/// </para>
 /// </remarks>
 internal static class Program
 {
     // Avalonia 要求这个初始化方法保持这个名字与签名：XAML 设计器与 AOT 裁剪都靠它定位。
     [STAThread]
-    public static void Main(string[] args) =>
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    public static int Main(string[] args)
+    {
+        // 自检模式（`--boot-check <file>`）：装一次核心、写结果、退出，不起界面。
+        // 这是 AOT 车道唯一能证明的事——"编译得过"不等于"产物装得起来"。
+        if (DesktopBoot.BootCheckPath(args) is { } probe)
+        {
+            return DesktopBoot.Check(args, probe);
+        }
 
-    /// <summary>装配 Avalonia 与 Arc 控件/主题。</summary>
+        var status = DesktopBoot.Run(args);
+        BuildAvaloniaApp(status).StartWithClassicDesktopLifetime(args);
+        return 0;
+    }
+
+    /// <summary>装配 Avalonia 与 Arc 控件/主题（XAML 设计器与 AOT 都按这个名字找它）。</summary>
     /// <returns>应用构建器。</returns>
+    /// <remarks>设计器里没有核心状态可显示，给一支"未启动"的失败态——比伪造成功更不容易误导。</remarks>
     public static AppBuilder BuildAvaloniaApp() =>
-        AppBuilder.Configure<App>()
+        BuildAvaloniaApp(DesktopStatus.Failed("designer preview: the core is not booted"));
+
+    /// <summary>装配 Avalonia，并把这一份启动状态交给应用。</summary>
+    /// <param name="status">核心的启动状态。</param>
+    /// <returns>应用构建器。</returns>
+    /// <remarks>
+    /// <b>用工厂重载而不是 <c>Configure&lt;App&gt;()</c>：</b> 后者要求无参构造，而状态得从
+    /// <see cref="Main"/> 传进来。走工厂等于把"这一次启动的状态"变成应用对象的构造输入，
+    /// 而不是一个可写的静态字段——静态字段在 AOT 与多实例下都更难推理。
+    /// </remarks>
+    public static AppBuilder BuildAvaloniaApp(DesktopStatus status) =>
+        AppBuilder.Configure(() => new App { Status = status })
             .UsePlatformDetect()
             .UseArc(arc => arc
                 .UseArcControls()
