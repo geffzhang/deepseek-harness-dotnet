@@ -51,6 +51,9 @@ public sealed class FsSandboxController
     /// <summary>策略服务的名字（上游 <c>ctx.get('sandboxPolicy')</c>）。</summary>
     public const string SandboxPolicyServiceName = "sandboxPolicy";
 
+    /// <summary>审批通道的服务名（`C394`）；缺席时升级**失败关闭**，不会被静默忽略。</summary>
+    public const string ApproverServiceName = "escalationApprover";
+
     /// <summary>这次组合宣告的升级目标；不围栏时为空。</summary>
     /// <remarks><b>空集就是"不宣告"</b>：工具的参数表里因此不会出现那两个字段，校验器在
     /// <c>execute</c> 之前就会拒掉它们——这比"宣告了再在运行时拒绝"干净。</remarks>
@@ -70,7 +73,7 @@ public sealed class FsSandboxController
     /// 还没有提供者。**现在请求升级会响亮失败**，而不是被静默忽略——一次"我要求放宽、
     /// 系统当作没听见、照样按只读拒"的调用，模型会以为重试有用。
     /// </remarks>
-    public SandboxExecutionPolicy? ResolvePolicy(
+    public async Task<SandboxExecutionPolicy?> ResolvePolicyAsync(
         string toolName,
         string? sandboxPermissions,
         string? justification,
@@ -93,8 +96,30 @@ public sealed class FsSandboxController
                 "sandbox_permissions is not available in this composition (no sandboxing filesystem to escalate)");
         }
 
-        throw new InvalidOperationException(
-            "fs escalation is not wired in this build: IEscalationApprover has no provider yet (C394)");
+        // ⚠️ **审批必须在任何执行之前走完**（上游同序）。`EscalationRules.ApproveAsync`
+        //    自己负责：重复当前模式不问人、严格更宽检查、缺通道／缺代理失败关闭、
+        //    以及把四种结局逐个映射成不同的原因。这里只负责把本层的事实交给它。
+        var approver = _ctx.Get<IEscalationApprover>(ApproverServiceName, strict: false);
+        var request = new EscalationRequest
+        {
+            RequestedMode = sandboxPermissions,
+            Justification = justification,
+            EffectiveMode = standing!.Mode,
+            Subject = toolName,
+        };
+        var approval = new EscalationApproval
+        {
+            Approver = approver,
+            Agent = exec.Agent,
+            CallId = exec.CallId,
+            ToolName = toolName,
+            Signal = exec.Signal,
+        };
+        var approved = await EscalationRules.ApproveAsync(request, approval).ConfigureAwait(false);
+
+        // 批准只盖**模式**这一格；工作区边界与会话身份仍来自原本那一份常驻策略，
+        // 否则一次升级会顺手把调用限制到别的目录。
+        return new SandboxExecutionPolicy(approved, standing.WorkspaceRoot, standing.SessionId);
     }
 
     /// <summary>把 provider 抛出的错误翻成模型看得懂的拒绝标记（上游 <c>mapError</c>）。</summary>

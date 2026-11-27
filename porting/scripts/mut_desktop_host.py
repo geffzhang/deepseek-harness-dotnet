@@ -13,6 +13,7 @@ r"""§684 定向变异：桌面宿主真的把核心装起来了。
 §688 加了第五组：**真跑一轮并收窄出 ReadCard**——M17–M19。
 §689 加了第六、七组：**多轮时间线不重放**与**五支事件的视图渲染**——M20–M23。
 §690 加了第八组：**write/edit 的无损 JSON 边界与观测归属**——M24–M27。
+§691 加了第九组：**沙箱升级审批链**——M28–M29（本片只登记，未重跑完整矩阵）。
 
 `test/Dsh.Architecture.Tests/UiIndependenceTests.cs` 那条护栏**不在变异表里**：它是判据本身，
 "打一条判据看它会不会红"不是变异测试。它自己带了两个方向的自检——④ 负对照
@@ -27,7 +28,7 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -201,10 +202,31 @@ EDITDEF = desktop_tool_suite(REPO / "src/Dsh.Tools.Fs/Dsh.Tools.Fs.csproj", "Dsh
 SCHED = desktop_tool_suite(REPO / "src/Dsh.AgentLoop/Dsh.AgentLoop.csproj", "Dsh.AgentLoop")
 VALID = desktop_tool_suite(REPO / "src/Dsh.Tools/Dsh.Tools.csproj", "Dsh.Tools")
 
+APPROVAL = replace(
+    desktop_tool_suite(REPO / "src/Dsh.Tools.Fs/Dsh.Tools.Fs.csproj", "Dsh.Tools.Fs"),
+    test_file=REPO / "test/Dsh.Tools.Fs.Tests/FsSandboxControllerTests.cs",
+    test_project=REPO / "test/Dsh.Tools.Fs.Tests/Dsh.Tools.Fs.Tests.csproj",
+    test_output=REPO / "test/Dsh.Tools.Fs.Tests/bin/Debug/net11.0",
+    exe=REPO / "test/Dsh.Tools.Fs.Tests/bin/Debug/net11.0/Dsh.Tools.Fs.Tests.exe",
+    test_class="FsSandboxControllerTests",
+    tags={
+        # 同文件里的既有判据也必须在表里，否则 [FAIL] 会被静默丢弃。
+        "T2328ABareBackendAdvertisesNoEscalationAndResolvesNoPolicy": "T2328",
+        "T2329AConfiningBackendAdvertisesTheThreeTargetsAndStampsTheStandingPolicy": "T2329",
+        "T2330AConfiningBackendWithoutAPolicyServiceFailsLoudly": "T2330",
+        "T2331ADenialIsRewrittenToTheSharedMarkerKeepingItsCode": "T2331",
+        "T2332AnyOtherErrorPassesThroughAsTheSameObject": "T2332",
+        "T2335AnApprovedEscalationOnlyOverridesTheMode": "T2335",
+        "T2336ARejectedEscalationFailsBeforeAnyExecution": "T2332",
+        "T2337RepeatingTheCurrentModeDoesNotAskAnyone": "T2337",
+        "T2338TheApprovalBridgePassesEveryFieldThrough": "T2334",
+    })
+
 SUITES = {
     "prompt": PROMPT, "host": HOST, "boot": BOOT, "ui": UI,
     "loop": LOOP, "turn": TURN, "session": SESSION_SUITE, "timeline": TIMELINE,
     "wedit": WEDIT, "editdef": EDITDEF, "sched": SCHED, "valid": VALID,
+    "approval": APPROVAL,
 }
 
 PROMPT_SOURCE = REPO / "src/Dsh.SystemPrompt/SystemPrompt.cs"
@@ -214,6 +236,7 @@ TURN_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopTurnRunner.cs"
 SESSION_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopSession.cs"
 WSOURCE = REPO / "src/Dsh.Tools.Fs/FsWriteToolDefinition.cs"
 ESOURCE = REPO / "src/Dsh.Tools.Fs/FsEditToolDefinition.cs"
+SANDBOX_SOURCE = REPO / "src/Dsh.Tools.Fs/FsSandboxController.cs"
 SCHED_SOURCE = REPO / "src/Dsh.AgentLoop/ToolCallScheduler.cs"
 VALID_SOURCE = REPO / "src/Dsh.Tools/JsonSchemaValueValidation.cs"
 UI_SOURCE = REPO / "src/Dsh.Desktop/MainWindow.axaml.cs"
@@ -352,6 +375,16 @@ OBSERVATION_OWNER_OFF = """                    // 变异 M26：观测归属为�
 NULL_BRANCH = """                                        && NullBranchProbe.AdmitsNull(childSchema)));"""
 NULL_BRANCH_OFF = """                                        && false));"""
 
+# M28：升级分支不接审批（回到 C394 的旧失败）⇒ T2331。
+APPROVE_CALL = """        var approved = await EscalationRules.ApproveAsync(request, approval).ConfigureAwait(false);"""
+APPROVE_CALL_OFF = """        // 变异 M28：升级分支不接审批。
+        var approved = standing!.Mode;"""
+
+# M29：有效模式被写死 ⇒ 重复当前模式也要问人 ⇒ T2333。
+EFFECTIVE_MODE = """            EffectiveMode = standing!.Mode,"""
+EFFECTIVE_MODE_OFF = """            // 变异 M29：有效模式写死，重复检查失效。
+            EffectiveMode = SandboxMode.ReadOnly,"""
+
 MUTATIONS = [
     ("M1", "prompt", PROMPT_SOURCE, MOUNT_OFF, MOUNT_OFF_OFF, {"T2371", "T2372"}),
     ("M2", "prompt", PROMPT_SOURCE, IDENTITY_DEFAULT, IDENTITY_DEFAULT_OFF, {"T2372"}),
@@ -386,6 +419,8 @@ MUTATIONS = [
     ("M25", "editdef", ESOURCE, WRITE_JSON, EDIT_JSON_OFF, {"T2387"}),
     ("M26", "sched", SCHED_SOURCE, OBSERVATION_OWNER, OBSERVATION_OWNER_OFF, {"T2387"}),
     ("M27", "valid", VALID_SOURCE, NULL_BRANCH, NULL_BRANCH_OFF, {"T2386"}),
+    ("M28", "approval", SANDBOX_SOURCE, APPROVE_CALL, APPROVE_CALL_OFF, {"T2335"}),
+    ("M29", "approval", SANDBOX_SOURCE, EFFECTIVE_MODE, EFFECTIVE_MODE_OFF, {"T2337"}),
 ]
 
 
@@ -464,7 +499,8 @@ def main() -> int:
                       ("loop", HOST_SOURCE), ("turn", TURN_SOURCE),
                       ("session", SESSION_SOURCE), ("timeline", UI_SOURCE),
                       ("wedit", WSOURCE), ("editdef", ESOURCE),
-                      ("sched", SCHED_SOURCE), ("valid", VALID_SOURCE)):
+                      ("sched", SCHED_SOURCE), ("valid", VALID_SOURCE),
+                      ("approval", SANDBOX_SOURCE)):
         originals[key] = path.read_text(encoding="utf-8")
 
     # 标签表与测试文件必须一一对应：抄来的 TAGS 会静默把 [FAIL] 丢掉（§575）。
@@ -564,7 +600,7 @@ def path_of(key: str) -> Path:
             "boot": BOOT_SOURCE, "ui": UI_SOURCE, "loop": HOST_SOURCE,
             "turn": TURN_SOURCE, "session": SESSION_SOURCE, "timeline": UI_SOURCE,
             "wedit": WSOURCE, "editdef": ESOURCE,
-            "sched": SCHED_SOURCE, "valid": VALID_SOURCE}[key]
+            "sched": SCHED_SOURCE, "valid": VALID_SOURCE, "approval": SANDBOX_SOURCE}[key]
 
 
 if __name__ == "__main__":

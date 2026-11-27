@@ -136,6 +136,16 @@ public static class DesktopHost
         _ = await ctx.Plugin(FsObservationPolicy.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(FsTools.Plugin).AwaitAsync().ConfigureAwait(false);
 
+        // ⚠️ **审批缝 → 升级通道的桥（`C394`）**：只在组合真的装了 `approval` 时才装。
+        //    没有审批通道时不装替身，`EscalationRules.ApproveAsync` 会明确拒绝升级——
+        //    那比"没人问过就放行"安全得多。
+        if (ctx.Get<IToolApprovalSeam>(ToolRuntime.ApprovalServiceName, strict: false) is { } approval)
+        {
+            _ = ctx.Provide(
+                FsSandboxController.ApproverServiceName,
+                new ToolApprovalEscalationApprover(approval));
+        }
+
         // ⚠️ **`AgentLoop.Plugin` 声明了六个 inject 依赖**（agents／sessions／llm／tools／
         //    systemPrompt／sessionProjections）。少装任意一个，它的 fiber 就**静默停在 PENDING**
         //    ——`AwaitAsync()` 照常返回、`ctx.Get("agentLoop")` 读回 null。

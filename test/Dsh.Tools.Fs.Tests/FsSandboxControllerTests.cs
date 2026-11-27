@@ -50,11 +50,138 @@ public sealed class FsSandboxControllerTests
 
         // ⚠️ 空集就是"不宣告"：工具的参数表里不会出现那两个字段，校验器在 execute 之前就拒掉。
         Assert.Empty(controller.EscalationModes);
-        Assert.Null(controller.ResolvePolicy("write", sandboxPermissions: null, justification: null, Exec()));
+        Assert.Null(await controller.ResolvePolicyAsync("write", sandboxPermissions: null, justification: null, Exec()));
 
         // 请求了升级但这次组合里没有可升级的后端 ⇒ 响亮失败（不是静默忽略）。
-        _ = Assert.Throws<InvalidOperationException>(
-            () => controller.ResolvePolicy("write", "danger-full-access", "need it", Exec()));
+        _ = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => controller.ResolvePolicyAsync("write", "danger-full-access", "need it", Exec()));
+    }
+
+
+    private sealed class FakeApprover(ApprovalOutcome outcome) : IEscalationApprover
+    {
+        /// <summary>被问了几次（重复当前模式必须为 0）。</summary>
+        public int Calls { get; private set; }
+
+        /// <inheritdoc />
+        public Task<ApprovalOutcome> AskAsync(EscalationAsk ask)
+        {
+            Calls++;
+            return Task.FromResult(outcome);
+        }
+    }
+
+    private static async Task<(Context Ctx, SandboxExecutionPolicy Policy, FakeApprover Approver)>
+        MountEscalatableAsync(FileSystemFixture fixture, ApprovalOutcome outcome, SandboxMode mode)
+    {
+        var ctx = new Context();
+        var policy = new SandboxExecutionPolicy(mode, fixture.Root);
+        _ = new ConfiningBackend(ctx, fixture.Root);
+        _ = ctx.Provide(FsSandboxController.SandboxPolicyServiceName, new FakePolicySeam(policy));
+        var approver = new FakeApprover(outcome);
+        _ = ctx.Provide(FsSandboxController.ApproverServiceName, approver);
+        await Task.CompletedTask;
+        return (ctx, policy, approver);
+    }
+
+    private sealed class RecordingApproval(ApprovalOutcome outcome) : IToolApprovalSeam
+    {
+        /// <summary>最后一次提问的五格（逐格判透传）。</summary>
+        public object? Agent { get; private set; }
+        public string? ToolName { get; private set; }
+        public Dsh.Ai.ToolCallId? CallId { get; private set; }
+        public string? Reason { get; private set; }
+        public AbortSignal? Signal { get; private set; }
+
+        public Task<ApprovalOutcome> RequestToolApprovalAsync(
+            object agent,
+            string toolName,
+            Dsh.Ai.ToolCallId? callId,
+            string? reason,
+            AbortSignal? signal)
+        {
+            Agent = agent;
+            ToolName = toolName;
+            CallId = callId;
+            Reason = reason;
+            Signal = signal;
+            return Task.FromResult(outcome);
+        }
+    }
+
+    [Fact]
+    public async Task T2338TheApprovalBridgePassesEveryFieldThrough()
+    {
+        var seam = new RecordingApproval(ApprovalOutcome.AllowedOnce);
+        var bridge = new ToolApprovalEscalationApprover(seam);
+        var id = new Dsh.Ai.ToolCallId("call-7");
+        var signal = new AbortController().Signal;
+
+        var outcome = await bridge.AskAsync(new EscalationAsk
+        {
+            Agent = "agent",
+            ToolName = "write",
+            CallId = id,
+            Reason = "escalate sandbox to danger-full-access: need it",
+            DisplayReason = new EscalationDisplayReason { En = "en", Zh = "zh" },
+            Signal = signal,
+        });
+
+        Assert.Equal(ApprovalOutcome.AllowedOnce, outcome);
+        Assert.Equal("agent", seam.Agent);
+        Assert.Equal("write", seam.ToolName);
+        Assert.Equal(id, seam.CallId);
+        Assert.Equal("escalate sandbox to danger-full-access: need it", seam.Reason);
+        Assert.Same(signal, seam.Signal);
+    }
+
+    [Fact]
+    public async Task T2335AnApprovedEscalationOnlyOverridesTheMode()
+    {
+        using var fixture = FileSystemFixture.Create("tool-fs");
+        var (ctx, policy, approver) = await MountEscalatableAsync(
+            fixture, ApprovalOutcome.AllowedOnce, Mode.WorkspaceWrite);
+        var controller = new FsSandboxController(ctx);
+
+        var resolved = await controller.ResolvePolicyAsync(
+            "write", SandboxModes.ToWire(Mode.DangerFullAccess), "need it", Exec("agent"));
+
+        Assert.NotNull(resolved);
+        Assert.Equal(Mode.DangerFullAccess, resolved.Mode);
+        // 只盖模式：工作区边界与会话身份不能被一次升级顺手改掉。
+        Assert.Equal(policy.WorkspaceRoot, resolved.WorkspaceRoot);
+        Assert.Equal(policy.SessionId, resolved.SessionId);
+        Assert.Equal(1, approver.Calls);
+    }
+
+    [Fact]
+    public async Task T2336ARejectedEscalationFailsBeforeAnyExecution()
+    {
+        using var fixture = FileSystemFixture.Create("tool-fs");
+        var (ctx, _, _) = await MountEscalatableAsync(
+            fixture, ApprovalOutcome.Rejected, Mode.WorkspaceWrite);
+        var controller = new FsSandboxController(ctx);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => controller.ResolvePolicyAsync(
+            "write", SandboxModes.ToWire(Mode.DangerFullAccess), "need it", Exec("agent")));
+        Assert.Contains("rejected", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task T2337RepeatingTheCurrentModeDoesNotAskAnyone()
+    {
+        using var fixture = FileSystemFixture.Create("tool-fs");
+        var (ctx, _, approver) = await MountEscalatableAsync(
+            fixture, ApprovalOutcome.Rejected, Mode.WorkspaceWrite);
+        var controller = new FsSandboxController(ctx);
+
+        var resolved = await controller.ResolvePolicyAsync(
+            "write", SandboxModes.ToWire(Mode.WorkspaceWrite), "stay as is", Exec("agent"));
+
+        Assert.NotNull(resolved);
+        Assert.Equal(Mode.WorkspaceWrite, resolved.Mode);
+        // **不问人**：问一次"要不要保持现状"只会教模型乱试升级。
+        Assert.Equal(0, approver.Calls);
     }
 
     [Fact]
@@ -71,7 +198,7 @@ public sealed class FsSandboxControllerTests
         var controller = new FsSandboxController(ctx);
 
         Assert.Equal(EscalationRules.Targets, controller.EscalationModes);
-        Assert.Equal(policy, controller.ResolvePolicy("write", null, null, Exec()));
+        Assert.Equal(policy, await controller.ResolvePolicyAsync("write", null, null, Exec()));
     }
 
     [Fact]

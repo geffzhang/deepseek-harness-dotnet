@@ -102,7 +102,8 @@ public static class FsEditTool
         var fileSystem = ctx.Get<FileSystem>(FileSystem.ServiceName)
             ?? throw new InvalidOperationException("the fs service is not mounted");
 
-        var policy = sandbox.ResolvePolicy(Name, sandboxPermissions, justification, exec);
+        var policy = await sandbox.ResolvePolicyAsync(Name, sandboxPermissions, justification, exec)
+            .ConfigureAwait(false);
 
         var target = await fileSystem
             .ResolveAsync(path, FsSessionTarget.SessionResolveOptions(ctx, exec))

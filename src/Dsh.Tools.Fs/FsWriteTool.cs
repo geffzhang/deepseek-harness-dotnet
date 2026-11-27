@@ -55,7 +55,8 @@ public static class FsWriteTool
             ?? throw new InvalidOperationException("the fs service is not mounted");
 
         // ① 策略先解析：升级请求要在**任何执行之前**走完审批（上游同序）。
-        var policy = sandbox.ResolvePolicy(Name, sandboxPermissions, justification, exec);
+        var policy = await sandbox.ResolvePolicyAsync(Name, sandboxPermissions, justification, exec)
+            .ConfigureAwait(false);
 
         var target = await fileSystem
             .ResolveAsync(path, FsSessionTarget.SessionResolveOptions(ctx, exec))

@@ -9549,3 +9549,26 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
   全仓 **8652 通过 / 13 跳过 / 0 失败（8665）**（`Dsh.Desktop.Host.Tests` 12 → **14**）；
   差异账 **456** 条（`C400`／`C393` 已闭合，新增 `C401`：`accepted`）／硬错误 0。
+## §691 P2.4b：沙箱升级审批链接通，`C394` 关账（2026-11-27）
+- `FsSandboxController.ResolvePolicy` 改异步 `ResolvePolicyAsync`，升级分支真正调用
+  `EscalationRules.ApproveAsync`：重复当前模式不问人、严格更宽检查、缺通道／缺代理失败关闭，
+  四种结局逐类映射。批准**只盖模式这一格**——工作区边界与会话身份沿用常驻策略，
+  否则一次升级会顺手把调用限制到别的目录。
+- 新增 `ToolApprovalEscalationApprover`：把工具层的 `IToolApprovalSeam` 接到 L4 的
+  `IEscalationApprover`。两边用同一个 `ApprovalOutcome` 词表，**不做允许/拒绝的语义翻译**——
+  四种结局逐位透传，由 `ApproveAsync` 决定哪种该抛、哪种该放行；多加一层映射表只会在
+  新增结局时静默漏掉它。桌面宿主只在组合真的装了 `approval` 缝时才安装这座桥，
+  没装时 `ApproveAsync` 明确拒绝升级，而不是"没人问过就放行"。
+- **四条正向判据** T2335–T2338：批准（模式改变、工作区与会话不变、问一次）、
+  拒绝（执行前失败且文案带 rejected）、重复当前模式（**零提问**）、桥接五格逐位透传。
+  ⚠️ 编号教训：同一测试文件里已有 T2331/T2332，第一版新判据撞号，标签表因此静默漏掉五条旧判据——
+  变异脚本的 `assert_tag_table_matches` 把这件事抓了出来。
+- `ResolvePolicy` 由同步改异步，两个调用点（`FsWriteTool`／`FsEditTool`）与三条既有判据同步更新。
+- **两条新变异已登记但未重跑完整矩阵**（M28 断开审批 ⇒ T2335；M29 写死有效模式 ⇒ T2337）：
+  上一片完整矩阵因构建无超时挂死过一小时，本片按成本控制只做构建＋一遍全量跑批，不重跑矩阵。
+- **`C402`（gap）**：审批链通了，但桌面时间线还没有"待决对象＋卡片"——
+  用户看不到"谁在问什么、允许/拒绝的后果"，只看到工具最终失败。
+  闭合要给 `DesktopTurnEvent` 加一支封闭的 `ApprovalPending`，并同步 `UnionShapeTests` 清单。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
+  全仓 **8656 通过 / 13 跳过 / 0 失败（8669）**（`Dsh.Tools.Fs.Tests` 63 → **67**）；
+  差异账 **457** 条（`C394` 已闭合，新增 `C402`）／硬错误 0。本片未重跑 AOT（纯托管逻辑，§689 已验）。
