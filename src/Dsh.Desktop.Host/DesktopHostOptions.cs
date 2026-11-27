@@ -28,4 +28,12 @@ public sealed record DesktopHostOptions
 {
     /// <summary>模型适配器表。</summary>
     public IReadOnlyList<DesktopLlmAdapter> LlmAdapters { get; init; } = [];
+
+    /// <summary>
+    /// 会话日志的落盘根目录；<see langword="null"/> 表示这一版不落盘（内存会话）。
+    /// </summary>
+    /// <remarks>
+    /// 落盘根**不是工作区**：日志是应用的私有数据，不该混进用户的项目文件里。
+    /// </remarks>
+    public string? PersistenceRoot { get; init; }
 }

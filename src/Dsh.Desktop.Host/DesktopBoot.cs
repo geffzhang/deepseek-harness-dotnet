@@ -82,6 +82,15 @@ public static class DesktopBoot
     /// <summary>默认配置相对路径（放在本机的应用数据目录下）。</summary>
     public const string DefaultConfigRelativePath = "dsh-desktop/config.json";
 
+    /// <summary>会话日志的默认落盘根（应用私有目录，不在工作区里）。</summary>
+    public const string DefaultPersistenceRelativePath = "dsh-desktop/sessions";
+
+    /// <summary>本机的默认会话日志根目录。</summary>
+    /// <returns>绝对路径。</returns>
+    public static string DefaultPersistencePath() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        DefaultPersistenceRelativePath.Replace('/', Path.DirectorySeparatorChar));
+
     /// <summary>按命令行装起核心。</summary>
     /// <param name="args">进程参数。</param>
     /// <returns>界面要显示的状态。</returns>
@@ -151,8 +160,13 @@ public static class DesktopBoot
         ArgumentNullException.ThrowIfNull(args);
         try
         {
+            var effective = options ?? new DesktopHostOptions
+            {
+                // 真机缺省要落盘；判据都显式传 options，不会被写到用户目录里。
+                PersistenceRoot = DefaultPersistencePath(),
+            };
             var result = DesktopHost.StartAsync(
-                WorkspaceOf(args), ConfigOf(args), options ?? new DesktopHostOptions())
+                WorkspaceOf(args), ConfigOf(args), effective)
                 .GetAwaiter().GetResult();
             return new DesktopWorkspaceState(
                 new DesktopStatus(result.Workspace, result.Tools, Error: null),

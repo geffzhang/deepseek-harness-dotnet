@@ -81,4 +81,61 @@ public sealed class DesktopWorkspaceTests
             return "?";
         }
     }
+
+    [Fact]
+    public async Task T2396ASessionWithAPersistenceRootLandsItsLogOnDisk()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-persist");
+        // 持久化根**必须独立于工作区**：日志是应用私有数据，不该混进用户项目。
+        var root = Path.Combine(
+            Path.GetDirectoryName(fixture.Root)!, $"dsh-sessions-{Guid.NewGuid():N}");
+        var adapter = new TurnAdapter();
+
+        var state = DesktopBoot.RunWorkspace(
+            [DesktopBoot.WorkspaceArgument, fixture.Root,
+             DesktopBoot.ConfigArgument, fixture.PathOf("config.json")],
+            new DesktopHostOptions
+            {
+                LlmAdapters = [new DesktopLlmAdapter("mock", adapter)],
+                PersistenceRoot = root,
+            },
+            provider: "mock",
+            model: "mock");
+
+        Assert.False(state.Status.HasError);
+        await state.Workspace!.Current.SendAsync("one");
+
+        // 日志是**应用私有数据**，落在持久化根而不是工作区里。
+        // ⚠️ 后端写盘时会先落 `.tmp` 并独占打开；读它会在 Windows 上抛 IOException。
+        //    只认**定稿的** `.jsonl`，并对瞬时锁做有界重试。
+        static bool HasTurnStart(string file)
+        {
+            try
+            {
+                return File.ReadAllText(file).Contains("turn/start", StringComparison.Ordinal);
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }
+
+        string[] files = [];
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            files = Directory.Exists(root)
+                ? Directory.GetFiles(root, "*.jsonl", SearchOption.AllDirectories)
+                : [];
+            if (files.Length > 0 && files.Any(HasTurnStart))
+            {
+                break;
+            }
+
+            await Task.Delay(20);
+        }
+
+        Assert.NotEmpty(files);
+        Assert.Contains(files, HasTurnStart);
+        Assert.Empty(Directory.GetFiles(fixture.Root, "*.jsonl", SearchOption.AllDirectories));
+    }
 }

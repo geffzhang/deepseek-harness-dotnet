@@ -9634,3 +9634,23 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
   全仓 **8660 通过 / 13 跳过 / 0 失败（8673）**（`Dsh.Desktop.Host.Tests` 17 → **18**）；
   桌面车道独立读数 `Dsh.Desktop.Tests` 5 → **6**。差异账 **457** 条／硬错误 0。
+## §695 P3b：会话日志真落盘（`C403` 恢复待补）（2026-11-27）
+- **`DesktopHostOptions.PersistenceRoot`** 打开 `JsonlSessionPersistence`，适配器 `DesktopCatalogFormat`
+  读的是**真实格式目录**（`SessionFormatCatalogAssembly.Catalog`），不是测试替身——
+  格式版本、header 编码、事件编码必须与核心自己的写入方一致，
+  否则"日志写成功了、重开读不回来"会在几个月后才显形。
+- ⚠️ **持久化根不是工作区**：日志是应用私有数据，不该混进用户的项目文件。
+  真机缺省写到 `%APPDATA%/dsh-desktop/sessions`；判据都显式传 options，不会被写到用户目录。
+- **装在后端的时机**：在 `agent-loop` 之前（与 `ResumeRoundTripTests` 同序）——
+  拆 root 时先排干活代理，写句柄还开着；反过来会在卸载时留下未收干的写。
+- **判据** T2396：带持久化根跑一轮，断言定稿 `.jsonl` 里真有 `turn/start`，
+  且工作区里没有 `.jsonl`。
+  ⚠️ Windows 上后端写盘先落 `.tmp` 并独占打开，直接 `ReadAllText` 会抛 IOException——
+  只认**定稿的** `.jsonl`，并对瞬时锁做有界重试。
+- **定向变异 M34**（不挂持久化后端）⇒ T2396 红；没有跑完整 baseline 矩阵。
+- **`C403`（gap）**：落盘不等于恢复。重开进程后还没有"列出持久化会话 → 恢复代理 →
+  把历史事件投影回同一支封闭时间线"的链，也没有"跑一轮 → 关掉 → 重开 → 时间线逐格相等"
+  的判据（且必须钉住重开后**零新模型调用**，否则假绿）。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
+  全仓 **8661 通过 / 13 跳过 / 0 失败（8674）**（`Dsh.Desktop.Host.Tests` 18 → **19**）；
+  差异账 **458** 条（新增 `C403`，`gap`）／硬错误 0。本片未重跑 AOT（新增的是装配分支，§693 已验产物）。

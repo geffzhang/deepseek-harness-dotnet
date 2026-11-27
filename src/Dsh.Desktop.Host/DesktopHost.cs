@@ -13,6 +13,7 @@ using Dsh.Loader;
 using Dsh.Sandbox;
 using Dsh.Session;
 using Dsh.Session.Projection;
+using Dsh.Session.Persistence.Jsonl;
 using Dsh.Tools;
 using Dsh.Tools.Fs;
 using Dsh.WorkingDirectory;
@@ -171,6 +172,14 @@ public static class DesktopHost
 
         _ = await ctx.Plugin(SessionStore.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
+
+        // ⚠️ **持久化后端必须在 agent-loop 之前装**（与 `ResumeRoundTripTests` 同序）：
+        //    拆 root 时先排干活代理，写句柄还开着；反过来会在卸载时留下未收干的写。
+        //    落盘根由调用方给，**不是工作区**——日志是应用私有数据，不该混进用户项目。
+        if (options.PersistenceRoot is { } root)
+        {
+            _ = new JsonlSessionPersistence(ctx, new JsonlBackendConfig(root), new DesktopCatalogFormat());
+        }
 
         // ⚠️ `workingDirectory` 也要装：文件工具在"带代理作用域"的调用里要它解析会话目录。
         // 它 inject `sessionProjections`（构造时注册投影单元），所以必须在投影之后。
