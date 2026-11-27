@@ -51,6 +51,9 @@ public sealed class UnionShapeTests
         "Dsh.AgentLoop.AssistantStreamOutcome",
         "Dsh.Cmdline.DshInvocation",
         "Dsh.Cmdline.DshParseResult",
+        // §688/`C399`：桌面交给视图层的五支封闭事件。它**必须**是联合——
+        // 视图按支渲染，少处理一支就该在编译期显形，而不是在界面上少画一块。
+        "Dsh.Desktop.Host.DesktopTurnEvent",
         "Dsh.Session.SurfacePlan",
         "Dsh.Tools.AuthorSchema+CompileTask",
         "Dsh.Tools.AuthorSchema+NodeDestination",

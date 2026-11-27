@@ -9457,3 +9457,40 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
   全仓 **8648 通过 / 13 跳过 / 0 失败（8661）**（`Dsh.Desktop.Host.Tests` 7 → **10**）；
   差异账 **454** 条（新增 `C399`，`gap`）／硬错误 0。
+## §688 P2.2b：真竖切打通——发一句 → 流式 → `read` → 结果卡片，`C399` 关账（2026-11-27）
+- **一支封闭并集** `DesktopTurnEvent(StreamStarted／TextDelta／ToolCall／ToolResult／Completed)`：
+  视图层只认这五支，不再对着 `object` 写散点判断。实时订阅 `agent/assistant-stream` 与
+  `session/event`，回放时喂同一组事件即可——与 `22-octopus-reference.md` 的 `IsReplay` 同构。
+- **`DesktopTurnRunner`** 用真工厂创建的代理发一句并等它安顿下来；三处订阅都按**身份**过滤
+  （一个进程里可以同时有多个代理，漏过滤的表现是"这轮显示了另一轮的文本"）。
+- **卡片桥的两处硬规则**：① `ToolResultEvent` **不带工具名**，只有 `ToolCallId`——名字与原始参数
+  要从先前的 `ToolCallEvent` 借；② 卡片走 `ToolRuntime.Get(name, scope).PresentResult(...)`，
+  与执行共用**同一张可见表**，不自己按 `name == "read"` 造卡。
+- **判据 T2382** 用两趟脚本模型（第一趟 `ToolCallsFinish`、第二趟 `StopFinish`）跑**真回合**：
+  五支都在且调用在回执之前；卡片是真的 `ReadCard`（规范绝对路径、两行文本、总数 2）；
+  模型确实被调用两趟（证明循环执行了工具并回头）。⚠️ union 的运行时类型是外层，
+  `Assert.IsType<事例>` 必红——这里第三次踩同一个坑（§680／§686 之后），改用 `is` 模式。
+- **这条判据揪出三个真缺口**（每一个都让"卡片为空"，而症状完全一样）：
+  ① `agentSession` 服务在**生产路径零处安装**（此前只有测试夹具手工塞替身）——
+     没有它，带代理作用域的文件调用解析不出会话目录，工具**执行了但结算失败**；
+  ② `workingDirectory` 服务也没装；
+  ③ `read` 定义把 `FsReadToolResult`（一条 C# 记录）交给注册表，而 `ToolRuntime.CreateSuccessResult`
+     的 `JsonValues.TrySnapshot` 只认 JSON 纯值 ⇒ `INVALID_TOOL_OUTPUT: value is not lossless JSON`。
+     §679 的判据直接调 `FsReadTool.ExecuteAsync`，所以从没撞上这道门（§681 的账里就写过
+     "本片的正向装配没有判据"）。已把 `Execute` 改成输出 schema 的字典树，
+     `Render`／`PresentationMeta` 用 `AsView` 同时认记录与字典。
+- **`C400`（gap）**：`write` 与 `edit` 的定义仍是同一个形状——`Execute` 原样返回 C# 记录，
+  一旦被真注册表执行会得到同一条 `INVALID_TOOL_OUTPUT`。本片只修了 `read`，不假装三个都好了。
+- **`C393` 仍有进展但未关账**：桌面宿主这次**装上了** `agentSession` 提供者（映射由宿主给，
+  工具层不认识代理类型），但 actor 那条链的完整判据还没补，保持 `gap`。
+- **十九条变异全咬**（`mut_desktop_host.py` 增 M17–M19）：M17 不解析参数原文（`DefineTool` 的
+  `Validate(args)` 会**软退化成 null**，症状正是"卡片为空"）⇒ T2382；M18 回执一律标失败 ⇒ T2382；
+  M19 不发完成事件 ⇒ T2382。
+- **加完真回合后 AOT 复验**：publish exit 0，原生 exe 33.99 → **34.00 MB**，产物上 `--boot-check`
+  仍是 `ok` / `tools edit read write`。
+- **护栏自己抓到了新联合**：`UnionShapeTests` 的钉住清单不含 `Dsh.Desktop.Host.DesktopTurnEvent` ⇒
+  跑批红一条。加进清单后单跑 38/38 全绿——这正是"新建封闭集必须显式登记"那条规则的用途。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**（清单加一项，条数不变）；
+  跑批原样 `8648` / 13 / **1 失败**（上面那条钉住清单，随后修掉并单跑 38/38）⇒
+  折算 **8649 通过 / 13 跳过 / 0 失败（8662）**（`Dsh.Desktop.Host.Tests` 10 → **11**）；
+  差异账 **455** 条（`C399` 已闭合、新增 `C400`）／硬错误 0。

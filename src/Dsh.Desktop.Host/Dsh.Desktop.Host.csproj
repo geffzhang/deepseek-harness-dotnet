@@ -25,6 +25,7 @@
     <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
     <ProjectReference Include="..\Dsh.Loader\Dsh.Loader.csproj" />
     <ProjectReference Include="..\Dsh.Tools.Fs\Dsh.Tools.Fs.csproj" />
+    <ProjectReference Include="..\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
   </ItemGroup>
 
 </Project>

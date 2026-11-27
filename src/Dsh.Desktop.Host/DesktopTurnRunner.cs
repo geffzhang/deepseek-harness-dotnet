@@ -1,0 +1,159 @@
+namespace Dsh.Desktop.Host;
+
+using System.Text.Json.Nodes;
+using Dsh.AgentLoop;
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Session;
+using Dsh.Tools;
+
+/// <summary>
+/// 一轮对话的运行与投影（`C399` / P2.2b）：发一句，把核心的真实事件收成
+/// <see cref="DesktopTurnEvent"/> 那五支。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>它不另造一套事件源。</b> 文本增量来自 `agent/assistant-stream` 的实时帧，
+/// 工具调用／回执来自 `session/event` 的持久事件，回合结束来自 `TurnEndEvent`。
+/// 三者都是核心已经在发的东西——这里只做订阅与收窄，不在视图侧"猜"发生了什么。
+/// </para>
+/// <para>
+/// <b>卡片走的是执行时那一份定义。</b> `ToolRuntime.Get(name, scope)` 与派发共用同一张可见表，
+/// 再用它的 `PresentResult` 把 `ToolResultEvent.Meta` 收窄成卡片；
+/// 自己按 `name == "read"` 造一张 `ReadCard` 会在工具换了呈现方式时静默画错。
+/// </para>
+/// </remarks>
+public sealed class DesktopTurnRunner
+{
+    private readonly IAgent _agent;
+    private readonly ToolRuntime _tools;
+    private readonly object _gate = new();
+    private readonly List<DesktopTurnEvent> _events = [];
+    // ⚠️ `ToolResultEvent` 自己**不带工具名**——它只有 `ToolCallId`。名字与原始参数都要从
+    //    先前那条 `ToolCallEvent` 借；存两份而不是只存名字，是为了卡片与执行共用同一份参数文本。
+    private readonly Dictionary<string, (string Name, string Arguments)> _callsById = new(StringComparer.Ordinal);
+    private readonly List<IEffectHandle> _subscriptions = [];
+
+    /// <summary>挂到一个活代理上。</summary>
+    /// <param name="ctx">启动上下文（从这里读 `tools` 服务）。</param>
+    /// <param name="agent">已经发布的代理。</param>
+    public DesktopTurnRunner(Context ctx, IAgent agent)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        ArgumentNullException.ThrowIfNull(agent);
+
+        _agent = agent;
+        _tools = ctx.Get<ToolRuntime>(ToolRuntime.ServiceName)
+            ?? throw new InvalidOperationException("desktop turn runner requires the tools service");
+
+        // ⚠️ 三个订阅都按**身份**过滤：一个进程里可以同时有多个代理，而事件总线是共享的。
+        // 漏掉过滤的表现不是报错，而是"这一轮显示出了另一轮的文本"——那比空白更难查。
+        _subscriptions.Add(ctx.On(AgentEventNames.AssistantStream, args =>
+        {
+            if (args[0] is not AgentAssistantStreamPayload payload || !ReferenceEquals(payload.Agent, agent))
+            {
+                return null;
+            }
+
+            switch (payload.Frame)
+            {
+                case AssistantStreamFrame.Started started:
+                    Append(new DesktopTurnEvent.StreamStarted(started.Turn, started.Step));
+                    break;
+                case AssistantStreamFrame.Delta delta when delta.Chunk is TextDeltaChunk text:
+                    Append(new DesktopTurnEvent.TextDelta(text.Text));
+                    break;
+            }
+
+            return null;
+        }));
+
+        _subscriptions.Add(ctx.On(SessionStore.EventEvent, args =>
+        {
+            if (args.Length < 2 || !ReferenceEquals(args[0], agent.Session) || args[1] is not SessionEvent evt)
+            {
+                return null;
+            }
+
+            switch (evt)
+            {
+                case ToolCallEvent call:
+                    _callsById[call.CallId.Value] = (call.Name, call.Arguments);
+                    Append(new DesktopTurnEvent.ToolCall(call.Name, call.Arguments));
+                    break;
+                case ToolResultEvent result:
+                    var callRecord = CallOf(result);
+                    Append(new DesktopTurnEvent.ToolResult(
+                        callRecord.Name, CardOf(result, callRecord, agent)));
+                    break;
+                case TurnEndEvent:
+                    Append(new DesktopTurnEvent.Completed());
+                    break;
+            }
+
+            return null;
+        }));
+    }
+
+    /// <summary>发一句，并等到这一轮安顿下来。</summary>
+    /// <param name="text">用户正文。</param>
+    /// <returns>这一轮收敛。</returns>
+    public async Task SendAsync(string text)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(text);
+        _agent.Followup(Messages.CreateUserMessage([new TextBlock(text)]));
+        await _agent.WhenIdleAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>到目前为止收到的事件（按到达序）。</summary>
+    /// <returns>快照；调用方改动它不会影响这一轮。</returns>
+    public IReadOnlyList<DesktopTurnEvent> Events()
+    {
+        lock (_gate)
+        {
+            return _events.ToArray();
+        }
+    }
+
+    /// <summary>把一次回执的持久元数据收窄成卡片。</summary>
+    /// <param name="result">落盘的工具回执事件。</param>
+    /// <param name="call">它回答的那次调用（名字只在这里）。</param>
+    /// <param name="agent">观察作用域（与执行时同一张可见表）。</param>
+    /// <returns>卡片；没有呈现回调时为 <see langword="null"/>。</returns>
+    private ToolResultView? CardOf(
+        ToolResultEvent result, (string Name, string Arguments) call, IAgent agent)
+    {
+        var definition = _tools.Get(call.Name, agent);
+        if (definition?.PresentResult is null)
+        {
+            return null;
+        }
+
+        // ⚠️ **必须把落盘的原始 JSON 解析回参数对象。** `DefineTool` 给 `PresentResult` 套了一层
+        //    `Validate(args)`：参数不合法时它**软退化成 null**，而不是抛。于是"传了原始 JSON 字符串"
+        //    的表现恰好是"卡片为空"——一个和"meta 丢了"完全相同的症状。
+        //    `JsonNodes.From` 与执行路径用的是同一套 JSON→对象规则（整数读成 long）。
+        var args = string.IsNullOrEmpty(call.Arguments)
+            ? null
+            : JsonNodes.From(JsonNode.Parse(call.Arguments));
+        return definition.PresentResult(
+            args,
+            new ToolResult([], result.Error is not null, result.Meta));
+    }
+
+    /// <summary>按回执里的 call id 找回那次调用。</summary>
+    /// <param name="result">回执事件。</param>
+    /// <returns>调用名与原始参数；找不到时给一对空值（那意味着日志不完整）。</returns>
+    private (string Name, string Arguments) CallOf(ToolResultEvent result) =>
+        _callsById.TryGetValue(result.Message.ToolCallId.Value, out var call)
+            ? call
+            : (string.Empty, string.Empty);
+
+    private void Append(DesktopTurnEvent evt)
+    {
+        lock (_gate)
+        {
+            _events.Add(evt);
+        }
+    }
+}

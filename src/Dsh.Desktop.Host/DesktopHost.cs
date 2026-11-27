@@ -14,6 +14,7 @@ using Dsh.Session;
 using Dsh.Session.Projection;
 using Dsh.Tools;
 using Dsh.Tools.Fs;
+using Dsh.WorkingDirectory;
 
 using PromptService = Dsh.SystemPrompt.SystemPrompt;
 
@@ -107,6 +108,7 @@ public static class DesktopHost
             .Register("tool-fs", FsTools.Plugin)
             .Register(SessionStore.ServiceName, SessionStore.Plugin)
             .Register(SessionProjectionRegistry.ServiceName, SessionProjectionRegistry.Plugin)
+            .Register("working-directory", WorkingDirectoryService.Plugin)
             .Register(AgentRegistry.ServiceName, AgentRegistry.Plugin)
             .Register(AgentLoop.ServiceName, AgentLoop.Plugin);
 
@@ -151,7 +153,29 @@ public static class DesktopHost
 
         _ = await ctx.Plugin(SessionStore.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
+
+        // ⚠️ `workingDirectory` 也要装：文件工具在"带代理作用域"的调用里要它解析会话目录。
+        // 它 inject `sessionProjections`（构造时注册投影单元），所以必须在投影之后。
+        _ = await ctx.Plugin(
+            WorkingDirectoryService.Plugin,
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                [WorkingDirectoryService.DefaultDirectoryKey] = workspace,
+            }).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(AgentRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
+
+        // ⚠️ **`agentSession` 是这次竖切暴露出来的真缺口（`C393`）。** 工具层从作用域键
+        //    （`object`，刻意不依赖 `Dsh.AgentLoop`）取它的活会话；此前这个服务**只有测试夹具装过**，
+        //    生产路径零处 Provide。缺它时 `read` 会响亮失败：
+        //    "the agentSession service is not mounted; a filesystem call with an agent cannot resolve its session directory"
+        //    ——而且工具**确实执行了**，只是结算失败，所以 `meta` 为空、卡片收窄不出来。
+        //    映射由宿主提供：工具层不认识代理类型，宿主这层认识。
+        _ = AgentSessionService.Install(ctx, static scope =>
+            scope is IAgent agent
+                ? agent.Session
+                : throw new InvalidOperationException(
+                    "agentSession was resolved with a scope key that is not an agent"));
+
         _ = await ctx.Plugin(AgentLoop.Plugin, new Dictionary<string, object?>(StringComparer.Ordinal))
             .AwaitAsync().ConfigureAwait(false);
 

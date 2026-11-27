@@ -57125,3 +57125,21 @@ Skia/HarfBuzz/GLES 三个原生库。这条路线最大的不确定性（Avaloni
 **下一片（P2.2b）关 `C399`**：`DesktopTurnRunner` ＋ 一支封闭的 `DesktopTurnEvent` 并集 ＋
 把 `ToolResultEvent.Meta` 收窄成 `ReadCard` 的桥，再跑一条
 "发一句 → 流式回显 → 一次 `read` → 结果卡片"。
+
+## §688 P2.2b 已落：真竖切打通，C399 关账（2026-11-27）
+
+**一句话**：脚本模型先请求 `read`、真执行、真落盘，再把持久事件收成五支封闭的 `DesktopTurnEvent`
+（`StreamStarted`／`TextDelta`／`ToolCall`／`ToolResult`／`Completed`），卡片是真的 `ReadCard`。
+
+**这一片最值钱的不是那 200 行代码，是"卡片为空"背后藏着的三个真缺口**：
+① `agentSession` 服务在生产路径**零处安装**；② `workingDirectory` 也没装；
+③ `read` 定义把 C# 记录交给注册表，撞 `JsonValues.TrySnapshot` 的无损边界。
+三者的症状**完全一样**——工具执行了但结算失败，meta 为空，卡片收不出来。
+判据因此把"落盘的 meta 非空"也钉住：否则下一次只看到 `Card == null`，排查方向又会指错。
+
+**新联合被护栏抓到**：`UnionShapeTests` 的钉住清单不认识 `DesktopTurnEvent`，跑批红一条——
+这正是"新建封闭集必须显式登记"的用途，不是误报。
+
+**下一片（P2.3）**：把 `DesktopTurnEvent` 接到 Avalonia 时间线视图（`[AvaloniaFact]` 两支判据：
+流式文本追加、工具卡片只显示对应那一张）；再补 `C400`（write/edit 的无损 JSON 边界）与
+`C394`（审批的待决对象）。

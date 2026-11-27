@@ -10,6 +10,7 @@ r"""§684 定向变异：桌面宿主真的把核心装起来了。
 §685 又加了第二组：**启动参数与状态**（`DesktopBoot` / `DesktopStatus`）——M6–M9。
 §686 加了第三组：**视图层的两支渲染**（`MainWindow.Apply`）——M10–M13。
 §687 加了第四组：**桌面装上 agent-loop 六件套**——M14–M16。
+§688 加了第五组：**真跑一轮并收窄出 ReadCard**——M17–M19。
 
 `test/Dsh.Architecture.Tests/UiIndependenceTests.cs` 那条护栏**不在变异表里**：它是判据本身，
 "打一条判据看它会不会红"不是变异测试。它自己带了两个方向的自检——④ 负对照
@@ -129,11 +130,23 @@ LOOP = Suite(
     },
 )
 
-SUITES = {"prompt": PROMPT, "host": HOST, "boot": BOOT, "ui": UI, "loop": LOOP}
+TURN = Suite(
+    source_project=REPO / "src/Dsh.Desktop.Host/Dsh.Desktop.Host.csproj",
+    assembly="Dsh.Desktop.Host",
+    test_project=REPO / "test/Dsh.Desktop.Host.Tests/Dsh.Desktop.Host.Tests.csproj",
+    test_output=REPO / "test/Dsh.Desktop.Host.Tests/bin/Debug/net11.0",
+    exe=REPO / "test/Dsh.Desktop.Host.Tests/bin/Debug/net11.0/Dsh.Desktop.Host.Tests.exe",
+    test_file=REPO / "test/Dsh.Desktop.Host.Tests/DesktopTurnRunnerTests.cs",
+    test_class="DesktopTurnRunnerTests",
+    tags={"T2382OneTurnStreamsTextCallsReadAndNarrowsTheResultCard": "T2382"},
+)
+
+SUITES = {"prompt": PROMPT, "host": HOST, "boot": BOOT, "ui": UI, "loop": LOOP, "turn": TURN}
 
 PROMPT_SOURCE = REPO / "src/Dsh.SystemPrompt/SystemPrompt.cs"
 HOST_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopHost.cs"
 BOOT_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopBoot.cs"
+TURN_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopTurnRunner.cs"
 UI_SOURCE = REPO / "src/Dsh.Desktop/MainWindow.axaml.cs"
 
 # M1：插件入口不造服务（等于"有 Plugin 但这个 Plugin 什么都不做"）——T2371/T2372。
@@ -219,6 +232,20 @@ REGISTER_ADAPTER = """            _ = llm.RegisterAdapter([registration.Provider
 REGISTER_ADAPTER_OFF = """            // 变异 M16：不注册适配器（注入缝形同虚设）。
             _ = registration;"""
 
+# M17：把落盘参数原文直接交给 `PresentResult` —— `DefineTool` 的 `Validate(args)` 会软退化成 null。
+PARSED_ARGS = """            : JsonNodes.From(JsonNode.Parse(call.Arguments));"""
+PARSED_ARGS_OFF = """            // 变异 M17：不解析参数。
+            : call.Arguments;"""
+
+# M18：卡片一律当失败——`PresentResult` 第一格就把 null 返回。
+ERROR_FLAG = """            new ToolResult([], result.Error is not null, result.Meta));"""
+ERROR_FLAG_OFF = """            // 变异 M18：一律标成失败。
+            new ToolResult([], true, result.Meta));"""
+
+# M19：不发回合结束事件。
+COMPLETED = """                    Append(new DesktopTurnEvent.Completed());"""
+COMPLETED_OFF = """                    // 变异 M19：不发完成事件。"""
+
 MUTATIONS = [
     ("M1", "prompt", PROMPT_SOURCE, MOUNT_OFF, MOUNT_OFF_OFF, {"T2371", "T2372"}),
     ("M2", "prompt", PROMPT_SOURCE, IDENTITY_DEFAULT, IDENTITY_DEFAULT_OFF, {"T2372"}),
@@ -240,6 +267,9 @@ MUTATIONS = [
     ("M14", "loop", HOST_SOURCE, MOUNT_SESSIONS, MOUNT_SESSIONS_OFF, {"T2379", "T2380", "T2381"}),
     ("M15", "loop", HOST_SOURCE, MOUNT_AGENTS, MOUNT_AGENTS_OFF, {"T2379", "T2380", "T2381"}),
     ("M16", "loop", HOST_SOURCE, REGISTER_ADAPTER, REGISTER_ADAPTER_OFF, {"T2381"}),
+    ("M17", "turn", TURN_SOURCE, PARSED_ARGS, PARSED_ARGS_OFF, {"T2382"}),
+    ("M18", "turn", TURN_SOURCE, ERROR_FLAG, ERROR_FLAG_OFF, {"T2382"}),
+    ("M19", "turn", TURN_SOURCE, COMPLETED, COMPLETED_OFF, {"T2382"}),
 ]
 
 
@@ -315,7 +345,7 @@ def main() -> int:
     originals = {}
     for key, path in (("prompt", PROMPT_SOURCE), ("host", HOST_SOURCE),
                       ("boot", BOOT_SOURCE), ("ui", UI_SOURCE),
-                      ("loop", HOST_SOURCE)):
+                      ("loop", HOST_SOURCE), ("turn", TURN_SOURCE)):
         originals[key] = path.read_text(encoding="utf-8")
 
     # 标签表与测试文件必须一一对应：抄来的 TAGS 会静默把 [FAIL] 丢掉（§575）。
@@ -403,7 +433,8 @@ def main() -> int:
 
 def path_of(key: str) -> Path:
     return {"prompt": PROMPT_SOURCE, "host": HOST_SOURCE,
-            "boot": BOOT_SOURCE, "ui": UI_SOURCE, "loop": HOST_SOURCE}[key]
+            "boot": BOOT_SOURCE, "ui": UI_SOURCE, "loop": HOST_SOURCE,
+            "turn": TURN_SOURCE}[key]
 
 
 if __name__ == "__main__":
