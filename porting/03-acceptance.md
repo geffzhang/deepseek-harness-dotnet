@@ -9400,3 +9400,34 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
   全仓 **8645 通过 / 13 跳过 / 0 失败（8658）**（`Dsh.Desktop.Host.Tests` 3 → **7**，其余 70 格逐位一致）；
   差异账 **453** 条（新增 `C398`，`gap`）／硬错误 0。
+## §686 P2.1b：视图层的判据落地——headless `[AvaloniaFact]`，`C398` 关账（2026-11-27）
+- **新增 `test/Dsh.Desktop.Tests`**（`[AvaloniaFact]` ＋ `Avalonia.Headless.XUnit` 12.2.0，**不做截图比对**）：
+  两条判据钉 `MainWindow.Apply` 的两支渲染。
+  ⚠️ **它不进 `Dsh.slnx`**（核心构建零 UI 依赖），也不进核心跑批读数——跑在
+  `.github/workflows/desktop.yml` 的 `host` 车道上，账本按独立读数记（与 P1 的 AOT 验收同一种处理）。
+  `run-tests-serially.sh` 因此加了一条显式跳过表 `UI_SIDE_TESTS`：不跳的话 `--no-build` 必然
+  找不到二进制，读出来是一条**假的 NO-SUMMARY**。
+- **headless 宿主跑的是应用启动时那条构建器**（`Program.BuildAvaloniaApp`，`InternalsVisibleTo` 开的门）。
+  另搭一个构建器去测，测的就是"测试自己的那份配置"——少挂主题、少装控件库这类接线错误全能藏进去。
+- **两条判据**：T2377 成功支摊开工作区与三个工具名（带个数）；T2378 失败支**只**给原因，
+  且另外两行**既不显示、也不带残字**。后者是重点：只藏原因不藏另两行，会画出"启动成功但路径是空的"
+  那种残影——肉眼几乎看不出，两行 `IsVisible` ＋ 两行 `Text` 就钉住了。
+- **护栏的豁免从"路径"改成"显式表"**：`UiSideProjects = ["Dsh.Desktop", "Dsh.Desktop.Tests"]`，
+  判定看**文件所在目录名**（`src/X/…` 与 `test/X/…` 都算），不看路径前缀。
+  合成用例补 ⑥：`test/Dsh.Desktop.Tests` 既引 headless 包又引 `Dsh.Desktop`，必须判**合法**——
+  防的是"豁免写死成 `src/Dsh.Desktop` 开头"，那种写法会让这个工程一建就红，而红的原因与它做的事正好相反。
+- **四条新变异全咬**（`mut_desktop_host.py` 增 M10–M13，共**十三**条）：
+  M10 失败时不藏另两行 ⇒ T2378；M11 失败时文本不清空 ⇒ T2378；M12 标题永远像成功 ⇒ T2378；
+  M13 工具行丢掉个数 ⇒ T2377。
+  ⚠️ **又一次被强杀**（本轮 M13 期间 shell 收到 SIGTERM）：`finally` 没跑，源码里留下 `// 变异 M13`，
+  下一条命令的基线因此红了一条。**先 `grep -rn "变异 M" src/` 再继续**——这条纪律每次都得走一遍。
+- **`C398` 关账**（`gap` → 已闭合）：规则③承诺的 `[AvaloniaFact]` 现在真的在跑。
+- **一条新的偶发（待查）**：跑批时 `Dsh.Rpc.Host.Tests::PeerTests.DisposingOnePeerLeavesTheOtherIntact`
+  红了一次（`Assert.Null` 拿到 `Object { }`，第 186 行），**单跑连五次 44/44 全绿**。
+  这是**本片第一次见到**，不在已知偶发名单里（`RejectsRepeatedInstallAnchor` 那条是另一件事）。
+  形态像"释放后仍能取到对象"的时序问题——本片只把它记进账、并按下表折算读数，**不标成已解决**。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**（本片只改豁免口径与合成用例，不加条数）；
+  跑批原样 `8644` / 13 / **1 失败**（上面那条偶发）⇒ 折算 **8645 通过 / 13 跳过 / 0 失败（8658）**
+  （**与 §685 逐位一致**——UI 侧不进这个口径）；
+  桌面车道独立读数：`Dsh.Desktop.Host.Tests` **7**、`Dsh.Desktop.Tests` **2**；
+  差异账 **453** 条（`C398` 已闭合）／硬错误 0。

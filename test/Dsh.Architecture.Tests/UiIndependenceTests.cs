@@ -21,8 +21,21 @@ public sealed class UiIndependenceTests
     /// <summary>桌面宿主自己的工程目录（唯一允许引用 UI 栈的地方）。</summary>
     private const string DesktopProject = "Dsh.Desktop";
 
-    /// <summary>UI 栈的包 id 前缀（只有 `src/Dsh.Desktop` 可以引）。</summary>
+    /// <summary>UI 栈的包 id 前缀（只有 UI 侧工程可以引）。</summary>
     private static readonly string[] UiStackPrefixes = ["Avalonia", "TKCode.Arc"];
+
+    /// <summary>
+    /// 允许引 UI 栈的**工程目录名**（`C396` / `C398`）。
+    /// </summary>
+    /// <remarks>
+    /// <b>显式表，不按名字前缀认。</b> 原因是 §684 的实际教训：装配层 `Dsh.Desktop.Host` 与这条
+    /// 规则原本认的前缀 `Dsh.Desktop` 撞了，一个零 UI 依赖的工程一出生就被判成反向边。
+    /// 前缀表达的是"叫这个名字的不许引"，而规则想说的是"**只有 UI 侧**可以引"。
+    /// <para>
+    /// 判定看**文件所在目录名**，与路径形态无关：`src/X/…` 与 `test/X/…` 都算，`X` 在表里即可。
+    /// </para>
+    /// </remarks>
+    private static readonly string[] UiSideProjects = ["Dsh.Desktop", "Dsh.Desktop.Tests"];
 
     [Fact]
     public void TheCoreReferencesNoUiStackAndNoDesktopHost()
@@ -35,6 +48,10 @@ public sealed class UiIndependenceTests
         var desktop = Path.Combine(DshRepository.Root, "src", DesktopProject, DesktopProject + ".csproj");
         Assert.Contains(desktop, surface);
 
+        // UI 侧的判据工程同理：它引着 `Dsh.Desktop`（§686/`C398`），必须被判成"允许"。
+        var uiTests = Path.Combine(DshRepository.Root, "test", "Dsh.Desktop.Tests", "Dsh.Desktop.Tests.csproj");
+        Assert.Contains(uiTests, surface);
+
         // **两遍**：先算出"哪些工程自己带 UI"，再判"有没有人引它"。
         // 顺序不能反——第一遍要读的正是第二遍要判的那张表。
         var uiBearing = UiBearingProjects(surface);
@@ -43,7 +60,7 @@ public sealed class UiIndependenceTests
         Assert.Empty(Violations(desktop, File.ReadAllText(desktop), uiBearing));
 
         var violations = surface
-            .Where(path => !string.Equals(path, desktop, StringComparison.OrdinalIgnoreCase))
+            .Where(path => !IsUiSide(path))
             .SelectMany(path => Violations(path, File.ReadAllText(path), uiBearing))
             .ToArray();
 
@@ -103,6 +120,15 @@ public sealed class UiIndependenceTests
             Path.Combine(DshRepository.Root, "src", DesktopProject, DesktopProject + ".csproj"),
             """<Project><ItemGroup><PackageReference Include="Avalonia" /></ItemGroup></Project>""",
             uiBearing));
+
+        // ⑥ **UI 侧的判据工程也合法**（§686/`C398`）：`test/Dsh.Desktop.Tests` 既引 Avalonia 的
+        //    headless 包、又引 `Dsh.Desktop` 本身——它是"测界面"的地方，不是"核心引了界面"。
+        //    这条用例防的是把豁免写死成"路径以 src/Dsh.Desktop 开头"的那种写法：
+        //    那样这个工程一建就会被判红，而红的原因与它做的事正好相反。
+        Assert.Empty(Violations(
+            Path.Combine(DshRepository.Root, "test", "Dsh.Desktop.Tests", "Dsh.Desktop.Tests.csproj"),
+            """<Project><ItemGroup><PackageReference Include="Avalonia.Headless.XUnit" /><ProjectReference Include="..\..\src\Dsh.Desktop\Dsh.Desktop.csproj" /></ItemGroup></Project>""",
+            uiBearing));
     }
 
     /// <summary>扫一份工程/属性文件里对 UI 栈的引用。</summary>
@@ -117,8 +143,7 @@ public sealed class UiIndependenceTests
     /// </remarks>
     private static IReadOnlyList<string> Violations(string path, string text, IReadOnlySet<string> uiBearing)
     {
-        var normalized = path.Replace('\\', '/');
-        var inDesktop = normalized.Contains("/src/Dsh.Desktop/", StringComparison.OrdinalIgnoreCase);
+        var uiSide = IsUiSide(path);
         var isRootCpm = string.Equals(
             path,
             Path.Combine(DshRepository.Root, "Directory.Packages.props"),
@@ -140,8 +165,8 @@ public sealed class UiIndependenceTests
 
             // 两处合法位置，语义不同：
             //   · 根 CPM 是 `PackageVersion` 唯一该在的地方（版本单点）；别处出现即"绕过单点"。
-            //   · 桌面工程是引用它们的唯一该在的地方；别处出现即反向边。
-            var allowed = local == "PackageVersion" ? isRootCpm : inDesktop;
+            //   · **UI 侧工程**（显式表）是引用它们的唯一该在的地方；别处出现即反向边。
+            var allowed = local == "PackageVersion" ? isRootCpm : uiSide;
             if (allowed)
             {
                 continue;
@@ -160,6 +185,17 @@ public sealed class UiIndependenceTests
 
         return violations;
     }
+
+    /// <summary>这个文件所在工程是不是 UI 侧（见 <see cref="UiSideProjects"/>）。</summary>
+    /// <param name="path">工程或属性文件的路径。</param>
+    /// <returns>UI 侧为真。</returns>
+    /// <remarks>
+    /// <b>看目录名，不看路径前缀。</b> `src/Dsh.Desktop/…` 与 `test/Dsh.Desktop.Tests/…` 都算；
+    /// 根 `Directory.Packages.props` 的目录名是仓库名，天然不在表里。
+    /// </remarks>
+    private static bool IsUiSide(string path) =>
+        Path.GetFileName(Path.GetDirectoryName(path)) is { } directory
+        && UiSideProjects.Contains(directory, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>这个名字是不是 UI 栈（按包 id 前缀认：`Avalonia*`／`TKCode.Arc`）。</summary>
     private static bool ReferencesUiStack(string name) =>

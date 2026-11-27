@@ -36,4 +36,13 @@
     <ProjectReference Include="..\Dsh.Desktop.Host\Dsh.Desktop.Host.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!--
+      **`Program` 保持 internal，只对 UI 判据开放。** 判据要跑 `Program.BuildAvaloniaApp`——
+      那一条装配就是应用启动时用的那一条（另搭一个构建器去测，测的就是测试自己的配置）。
+      让它 public 会诱使别的东西也去调它；给一个具名测试程序集开一扇门，比把整扇墙拆掉好。
+    -->
+    <InternalsVisibleTo Include="Dsh.Desktop.Tests" />
+  </ItemGroup>
+
 </Project>

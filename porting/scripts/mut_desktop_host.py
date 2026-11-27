@@ -8,6 +8,7 @@ r"""§684 定向变异：桌面宿主真的把核心装起来了。
 - **宿主装配顺序**：`systemPrompt` → `tools` → `tool-fs`。
 
 §685 又加了第二组：**启动参数与状态**（`DesktopBoot` / `DesktopStatus`）——M6–M9。
+§686 加了第三组：**视图层的两支渲染**（`MainWindow.Apply`）——M10–M13。
 
 `test/Dsh.Architecture.Tests/UiIndependenceTests.cs` 那条护栏**不在变异表里**：它是判据本身，
 "打一条判据看它会不会红"不是变异测试。它自己带了两个方向的自检——④ 负对照
@@ -98,11 +99,26 @@ BOOT = Suite(
     },
 )
 
-SUITES = {"prompt": PROMPT, "host": HOST, "boot": BOOT}
+UI = Suite(
+    source_project=REPO / "src/Dsh.Desktop/Dsh.Desktop.csproj",
+    assembly="Dsh.Desktop",
+    test_project=REPO / "test/Dsh.Desktop.Tests/Dsh.Desktop.Tests.csproj",
+    test_output=REPO / "test/Dsh.Desktop.Tests/bin/Debug/net11.0",
+    exe=REPO / "test/Dsh.Desktop.Tests/bin/Debug/net11.0/Dsh.Desktop.Tests.exe",
+    test_file=REPO / "test/Dsh.Desktop.Tests/MainWindowTests.cs",
+    test_class="MainWindowTests",
+    tags={
+        "T2377TheSuccessfulBranchShowsTheWorkspaceAndEveryToolName": "T2377",
+        "T2378TheFailedBranchShowsOnlyTheReasonAndLeavesNoResidue": "T2378",
+    },
+)
+
+SUITES = {"prompt": PROMPT, "host": HOST, "boot": BOOT, "ui": UI}
 
 PROMPT_SOURCE = REPO / "src/Dsh.SystemPrompt/SystemPrompt.cs"
 HOST_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopHost.cs"
 BOOT_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopBoot.cs"
+UI_SOURCE = REPO / "src/Dsh.Desktop/MainWindow.axaml.cs"
 
 # M1：插件入口不造服务（等于"有 Plugin 但这个 Plugin 什么都不做"）——T2371/T2372。
 MOUNT_OFF = """            _ = new SystemPrompt(ctx, ConfigOf(config));
@@ -155,6 +171,28 @@ FAILED_FACTORY = """    public static DesktopStatus Failed(string error) => new(
 FAILED_FACTORY_OFF = """    // 变异 M9：失败态留一个占位工作区。
     public static DesktopStatus Failed(string error) => new("unknown", [], error);"""
 
+# M10：失败时不再藏工作区那一行（只藏原因 ＝ 残影）——T2378。
+HIDE_ROWS = """        WorkspaceText.IsVisible = !status.HasError;
+        ToolsText.IsVisible = !status.HasError;"""
+HIDE_ROWS_OFF = """        // 变异 M10：另外两行不藏。
+        WorkspaceText.IsVisible = true;
+        ToolsText.IsVisible = true;"""
+
+# M11：失败时文本不清空（藏着但带残字）——T2378。
+CLEAR_TEXT = """        WorkspaceText.Text = status.HasError ? string.Empty : $"工作区：{status.Workspace}";"""
+CLEAR_TEXT_OFF = """        // 变异 M11：失败时留着工作区那行文本。
+        WorkspaceText.Text = $"工作区：{status.Workspace}";"""
+
+# M12：标题永远像成功——T2378。
+HEADLINE = """        Headline.Text = status.HasError ? "dsh desktop — 核心没装起来" : "dsh desktop";"""
+HEADLINE_OFF = """        // 变异 M12：标题永远像成功。
+        Headline.Text = "dsh desktop";"""
+
+# M13：工具那一行丢掉个数——T2377。
+TOOL_COUNT = """            : $"工具（{status.Tools.Count}）：{string.Join(" · ", status.Tools)}";"""
+TOOL_COUNT_OFF = """            // 变异 M13：不显示个数。
+            : $"工具：{string.Join(" · ", status.Tools)}";"""
+
 MUTATIONS = [
     ("M1", "prompt", PROMPT_SOURCE, MOUNT_OFF, MOUNT_OFF_OFF, {"T2371", "T2372"}),
     ("M2", "prompt", PROMPT_SOURCE, IDENTITY_DEFAULT, IDENTITY_DEFAULT_OFF, {"T2372"}),
@@ -169,6 +207,10 @@ MUTATIONS = [
     # M9 打红两条：T2376 直接判 `Failed` 的三个字段，T2374 判的是 `Run` 走失败分支后的形态
     # ——两者**共用同一个工厂**。照实写全，不假装影响面只有一条（§628）。
     ("M9", "boot", BOOT_SOURCE, FAILED_FACTORY, FAILED_FACTORY_OFF, {"T2374", "T2376"}),
+    ("M10", "ui", UI_SOURCE, HIDE_ROWS, HIDE_ROWS_OFF, {"T2378"}),
+    ("M11", "ui", UI_SOURCE, CLEAR_TEXT, CLEAR_TEXT_OFF, {"T2378"}),
+    ("M12", "ui", UI_SOURCE, HEADLINE, HEADLINE_OFF, {"T2378"}),
+    ("M13", "ui", UI_SOURCE, TOOL_COUNT, TOOL_COUNT_OFF, {"T2377"}),
 ]
 
 
@@ -242,7 +284,8 @@ def main() -> int:
         only = sys.argv[sys.argv.index("--only") + 1]
 
     originals = {}
-    for key, path in (("prompt", PROMPT_SOURCE), ("host", HOST_SOURCE), ("boot", BOOT_SOURCE)):
+    for key, path in (("prompt", PROMPT_SOURCE), ("host", HOST_SOURCE),
+                      ("boot", BOOT_SOURCE), ("ui", UI_SOURCE)):
         originals[key] = path.read_text(encoding="utf-8")
 
     # 标签表与测试文件必须一一对应：抄来的 TAGS 会静默把 [FAIL] 丢掉（§575）。
@@ -329,7 +372,8 @@ def main() -> int:
 
 
 def path_of(key: str) -> Path:
-    return {"prompt": PROMPT_SOURCE, "host": HOST_SOURCE, "boot": BOOT_SOURCE}[key]
+    return {"prompt": PROMPT_SOURCE, "host": HOST_SOURCE,
+            "boot": BOOT_SOURCE, "ui": UI_SOURCE}[key]
 
 
 if __name__ == "__main__":

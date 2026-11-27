@@ -10,22 +10,26 @@ on:
       - 'src/Dsh.Desktop*/**'
       - 'src/Dsh.Tools.Fs/**'
       - 'src/Dsh.Fs*/**'
-      - 'test/Dsh.Desktop.Host.Tests/**'
+      - 'test/Dsh.Desktop*/**'
       - 'Directory.Packages.props'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
 
 jobs:
   host:
-    name: 装配层（无 UI 依赖，普通 xunit）
+    name: 装配层 ＋ UI 判据（普通 xunit ＋ headless）
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '11.0.x'
-      - name: 测装配层
+      - name: 测装配层（无 UI 依赖）
         run: dotnet test test/Dsh.Desktop.Host.Tests/Dsh.Desktop.Host.Tests.csproj -c Release
+      # UI 判据走 headless（`C396` 规则③）：不弹窗、**不做截图比对**（截图在字体/渲染差异下必然抖动）。
+      # 它引着 Avalonia，所以不在 `Dsh.slnx` 里——本车道是它唯一的验收通道。
+      - name: 测视图层（headless）
+        run: dotnet test test/Dsh.Desktop.Tests/Dsh.Desktop.Tests.csproj -c Release
 
   aot:
     name: 视图层（Avalonia ＋ AOT 发布）

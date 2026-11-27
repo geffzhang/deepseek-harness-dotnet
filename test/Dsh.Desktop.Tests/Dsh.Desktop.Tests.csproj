@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Dsh.Desktop.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <!--
+      **UI 侧工程**（`C398` / `C396` 规则③）：它引着 Avalonia 与桌面工程，所以在架构护栏里
+      必须被算作"UI 侧"而不是"核心引用了 UI"。这张名单是**显式**的（`UiIndependenceTests.UiSideProjects`），
+      不是按名字前缀猜——§684 刚被前缀坑过一次。
+
+      **它不进 `Dsh.slnx`**：核心构建必须保持零 UI 依赖。判据跑在 `.github/workflows/desktop.yml` 的
+      车道里，账本按独立读数记录（与 P1 的 AOT 验收同一种处理）。
+    -->
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <!-- 规则③：UI 验收走 headless，**不做截图比对**（截图在字体/渲染差异下必然抖动，那条线一抖就会被关掉）。 -->
+    <PackageReference Include="Avalonia.Headless.XUnit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Desktop\Dsh.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Desktop.Host\Dsh.Desktop.Host.csproj" />
+  </ItemGroup>
+
+</Project>

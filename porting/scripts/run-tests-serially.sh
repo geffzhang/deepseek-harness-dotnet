@@ -7,8 +7,17 @@ LOG="${1:-/tmp/dsh-tests.log}"
 
 dotnet build-server shutdown >/dev/null 2>&1
 
+# **UI 侧判据不进核心读数**（`C396` 规则② / `C398`）。
+# 这些工程引着 Avalonia，而 `Dsh.slnx` 里没有它们（核心构建必须零 UI 依赖）⇒
+# 本脚本的 `--no-build` 在这里必然找不到二进制，读出来会是一条假的 NO-SUMMARY。
+# 它们跑在 `.github/workflows/desktop.yml` 的车道里，账本按**独立读数**记（与 P1 的 AOT 验收同一种处理）。
+UI_SIDE_TESTS=" Dsh.Desktop.Tests "
+
 for project in test/*/*.csproj; do
   name=$(basename "$(dirname "$project")")
+  case "$UI_SIDE_TESTS" in
+    *" $name "*) continue ;;
+  esac
   start=$(date +%s)
   # ⚠️ 输出落到**文件**，不要用 `out=$(...)` 那种命令替换（那是管道）。
   # 实测（§170）：同一个测试二进制，stdout/stderr 接管道时 30 次里有 2 次整个进程不退出
