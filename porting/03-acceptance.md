@@ -9517,3 +9517,35 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
   全仓 **8650 通过 / 13 跳过 / 0 失败（8663）**（`Dsh.Desktop.Host.Tests` 11 → **12**）；
   桌面车道独立读数：`Dsh.Desktop.Tests` 2 → **4**。差异账 **455** 条（`C400`／`C394` 仍在账）／硬错误 0。
+## §690 P2.4a：write / edit 过无损 JSON 边界，`C400`／`C393` 关账（2026-11-27）
+- **`write`／`edit` 的 `Execute` 改成输出 schema 的字典树**（enum 落成 `"create"`／`"update"`），
+  `Render`／`PresentationMeta` 用 `AsView` 同时认"判据直接喂的记录"与"真注册表送来的快照字典"。
+  与 §688 给 `read` 做的同一套——三个工具终于都能被真注册表执行。
+- **三处连带的真缺口**（每一处单独都让回合失败，合在一起却只有一句 "卡片为空"）：
+  ① `write` 输出的 `before` 是 **required 且可为 null**，而 `C004` 把 null 与 undefined 并成一格 ⇒
+     校验器把 `before: null` 判成"缺失 required property"。修法是**窄**例外：只有该属性 schema
+     显式声明了 null 分支（`type: "null"` 或 `oneOf`／`anyOf` 含它）时，在场但为 null 才算有值
+     （`C401`，其余字段仍按 C004）。
+  ② `ToolExecutionInput` 没有 `AgentSession` 一格 ⇒ `ToolExecution.AgentSession` 恒 null ⇒
+     观测策略记不下"谁读过这个文件"，`edit` 即使刚读过也报 `FS_NOT_OBSERVED`。
+     调度器把手里的 `Session` 直接传下去，宿主则用 `AgentSessionService.Install` 提供
+     `agent → Session` 映射（`C393` 两半都补齐）。
+  ③ `PresentationMeta` 把 `FileDiff` 记录直接塞进 meta，过不了 `JsonValues.TrySnapshot` ⇒
+     `output.presentationMeta returned non-lossless JSON`。`FsResultDiff.DiffsFromMeta` 本来就按字典读，
+     所以把 diff 落成字典树不丢信息。
+- **两条端到端判据**：T2386 真注册表跑 `write`（创建文件，`before: null`），必须是 `DiffCard` 且
+  **文件真的写进去了**；T2387 真回合先 `read` 再 `edit`（观测策略要求先读），必须是 `DiffCard`
+  且文件真的被改。判据不只盯卡片——卡片会画而磁盘没变，是另一类假绿。
+- **四条新变异**（M24–M27，共二十七条）：M24/M25 把 write/edit 的执行结果退回 C# 记录 ⇒
+  各自红；M26 不把会话身份交给工具执行 ⇒ T2387 红；M27 去掉 null 分支例外 ⇒ T2386 红。
+- **变异脚本自己抓出的一处假红（值得记）**：`build()` 把变异后的 DLL 装进测试输出目录，
+  而 `finally` 只把**源码**写回去、没有重新构建安装。于是 M26 改了 `Dsh.AgentLoop` 之后，
+  M27 只改 `Dsh.Tools` 却仍链接着 M26 的产物，多红了一条 `FS_NOT_OBSERVED`。
+  单跑 `--only M27` 只有一条红 ⇒ 确认是脚本污染而非判据问题。
+  修法：每条变异的 `finally` 里源码恢复后**立刻 `build(suite)` 重装产物**。
+  这与"编译失败跑旧二进制"是同一族的假红，只是方向相反（装了上一条的二进制）。
+- **本片未重跑 AOT**：§689 已验 34.06 MB 产物可发布可 boot；本片改动都是纯托管逻辑
+  （字典化投影、校验例外、多传一个会话身份），没有新增反射面或原生依赖。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
+  全仓 **8652 通过 / 13 跳过 / 0 失败（8665）**（`Dsh.Desktop.Host.Tests` 12 → **14**）；
+  差异账 **456** 条（`C400`／`C393` 已闭合，新增 `C401`：`accepted`）／硬错误 0。

@@ -106,6 +106,121 @@ public sealed class DesktopTurnRunnerTests
         }
     }
 
+    [Fact]
+    public async Task T2386ARealWriteRoundTripsThroughTheLosslessJsonBoundary()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-write");
+        var arguments = JsonSerializer.Serialize(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["file_path"] = "new.txt",
+            ["content"] = "hello\n",
+        });
+
+        var (_, cards) = await RunOneToolTurnAsync(fixture, "write", arguments);
+        var card = AssertDiffCard(cards, "write");
+        Assert.Equal("Write new.txt", card.Title);
+
+        // 判据不能只看卡片：**文件真的写进去了**。
+        Assert.Equal("hello\n", await File.ReadAllTextAsync(Path.Combine(fixture.Root, "new.txt")));
+    }
+
+    [Fact]
+    public async Task T2387ARealEditRoundTripsThroughTheLosslessJsonBoundary()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-edit");
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, "a.txt"), "hello world\n");
+        var arguments = JsonSerializer.Serialize(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["file_path"] = "a.txt",
+            ["old_string"] = "world",
+            ["new_string"] = "there",
+        });
+
+        // `edit` 有"先读后写"的观测策略：没读过就不能改（FS_NOT_OBSERVED）。
+        var readArgs = JsonSerializer.Serialize(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["file_path"] = "a.txt",
+        });
+        var (_, cards) = await RunOneToolTurnAsync(
+            fixture, "edit", arguments, prelude: [("read", readArgs)]);
+        var card = AssertDiffCard(cards, "edit");
+        Assert.Equal("Edit a.txt", card.Title);
+        Assert.Equal("hello there\n", await File.ReadAllTextAsync(Path.Combine(fixture.Root, "a.txt")));
+    }
+
+    /// <summary>跑一趟"调工具再收尾"的真回合，回传事件里的卡片。</summary>
+    private static async Task<(IReadOnlyList<DesktopTurnEvent> Events, IReadOnlyList<ToolResultView> Cards)>
+        RunOneToolTurnAsync(
+            FileSystemFixture fixture,
+            string name,
+            string arguments,
+            IReadOnlyList<(string Name, string Arguments)>? prelude = null)
+    {
+        var script = new List<Func<GenerateOptions, IAsyncEnumerable<StreamChunk>>>();
+        var index = 0;
+        foreach (var (preName, preArgs) in prelude ?? [])
+        {
+            script.Add(ToolCallScript($"call-pre-{index++}", preName, preArgs));
+        }
+
+        script.Add(ToolCallScript($"call-{name}", name, arguments));
+        script.Add(_ => Yield(
+                new BlockStartChunk(0, "text"),
+                new TextDeltaChunk(0, "done"),
+                new BlockEndChunk(0, new TextBlock("done")),
+                new FinishChunk(StopFinish.Instance)));
+        var adapter = new TwoTurnAdapter(script);
+        var boot = await DesktopHost.StartAsync(
+            fixture.Root,
+            fixture.PathOf("config.json"),
+            new DesktopHostOptions { LlmAdapters = [new DesktopLlmAdapter("mock", adapter)] });
+        var agents = boot.Context.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+        var handle = await agents.CreateAsync(boot.Context, new CreateAgentOptions
+        {
+            SessionId = new SessionId($"desk-{name}"),
+            AgentOptions = new AgentOptions { Provider = "mock", Model = "mock" },
+            Meta = new SessionCreationMeta { Cwd = fixture.Root },
+        });
+        try
+        {
+            var runner = new DesktopTurnRunner(boot.Context, handle.Agent);
+            await runner.SendAsync($"调用 {name}");
+            var events = runner.Events();
+            var results = handle.Agent.Session.SnapshotEvents().OfType<ToolResultEvent>().ToArray();
+            Assert.NotEmpty(results);
+            foreach (var result in results)
+            {
+                Assert.True(result.Error is null,
+                    $"{name} 结算失败：{result.Error} / {string.Join("|", result.Message.Content.Select(c => c.ToString()))}");
+            }
+            var cards = events.OfType<DesktopTurnEvent>()
+                .Select(e => e is DesktopTurnEvent.ToolResult r ? r.Card : null)
+                .Where(card => card is not null)
+                .Select(card => (ToolResultView)card!)
+                .ToArray();
+            return (events, cards);
+        }
+        finally
+        {
+            await handle.Dispose();
+        }
+    }
+
+    private static ToolResultView.DiffCard AssertDiffCard(
+        IReadOnlyList<ToolResultView> cards, string name)
+    {
+        // union 的运行时类型是外层，只能按模式取事例。
+        var expectedTitle = name == "write" ? "Write new.txt" : "Edit a.txt";
+        if (cards.FirstOrDefault(card => card is ToolResultView.DiffCard) is not ToolResultView.DiffCard card)
+        {
+            throw new InvalidOperationException(
+                $"{name} 应当产出 DiffCard（{expectedTitle}），实际 {string.Join(" | ", cards.Select(c => c.ToString()))}");
+        }
+
+        Assert.Equal(expectedTitle, card.Title);
+        return card;
+    }
+
     private static int IndexOf(
         IReadOnlyList<DesktopTurnEvent> events, Func<DesktopTurnEvent, bool> predicate)
     {

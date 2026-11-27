@@ -822,7 +822,8 @@ public sealed class ToolRuntime
             input.Signal,
             input.Agent,
             input.Parent,
-            input.Schema);
+            input.Schema,
+            input.AgentSession);
 
         return new ToolRunContext(execution)
         {

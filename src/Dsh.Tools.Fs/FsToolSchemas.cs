@@ -243,6 +243,16 @@ internal static class FsToolSchemas
         {
             ["operation"] = operation == FsWriteOperation.Create ? "create" : "update",
             ["path"] = path,
-            ["diffs"] = diffs ?? [],
+            // ⚠️ **必须落成字典树（`C400`）。** `FileDiff` 是 C# 记录，过不了
+            //    `ToolRuntime` 对 `PresentationMeta` 的 `JsonValues.TrySnapshot`；
+            //    而 `FsResultDiff.DiffsFromMeta` 本来就按字典读，所以这里换形状不丢信息。
+            ["diffs"] = (diffs ?? [])
+                .Select(diff => (object?)new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["path"] = diff.Path,
+                    ["oldText"] = diff.OldText,
+                    ["newText"] = diff.NewText,
+                })
+                .ToList(),
         };
 }

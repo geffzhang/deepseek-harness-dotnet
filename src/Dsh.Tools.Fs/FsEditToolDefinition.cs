@@ -36,15 +36,16 @@ public static class FsEditToolDefinition
                 ("replace_all", "boolean", false, "Replace every occurrence instead of requiring exactly one.")),
             Output = new ToolOutputSpec(
                 FsToolSchemas.EditOutputSchema(),
+                // 执行路径送进来的是过无损 JSON 快照的字典；判据直接喂的仍是记录——两种都认。
                 static (args, value) =>
                 {
-                    var result = (FsEditToolResult)value!;
+                    var result = AsView(value);
                     var (_, _, _, replaceAll) = FsToolSchemas.ReadEditArgs(args);
                     return [new TextBlock(FsEditTool.FormatOutput(result.Path, replaceAll))];
                 },
                 static (_, value) =>
                 {
-                    var result = (FsEditToolResult)value!;
+                    var result = AsView(value);
                     return FsToolSchemas.PresentationMeta(
                         result.Path,
                         FsWriteOperation.Update,
@@ -53,7 +54,7 @@ public static class FsEditToolDefinition
             Execute = async (args, runCtx) =>
             {
                 var (path, oldString, newString, replaceAll) = FsToolSchemas.ReadEditArgs(args);
-                return await FsEditTool.ExecuteAsync(
+                var result = await FsEditTool.ExecuteAsync(
                     ctx,
                     sandbox,
                     runCtx.Execution,
@@ -61,6 +62,9 @@ public static class FsEditToolDefinition
                     oldString,
                     newString,
                     replaceAll).ConfigureAwait(false);
+
+                // ⚠️ 与 read/write 同一道门（`C400`）：C# 记录过不了 `JsonValues.TrySnapshot`。
+                return ToJson(result);
             },
             PresentCall = static args =>
             {
@@ -84,5 +88,33 @@ public static class FsEditToolDefinition
                 return new ToolResultView.DiffCard(diffs, $"Edit {path}");
             },
         });
+    }
+
+    /// <summary>把编辑结果收成输出 schema 那份纯 JSON 形状（三格、两侧都是 LF 文本）。</summary>
+    private static Dictionary<string, object?> ToJson(FsEditToolResult result) => new(StringComparer.Ordinal)
+    {
+        ["path"] = result.Path,
+        ["before"] = result.Before,
+        ["after"] = result.After,
+    };
+
+    /// <summary>读两种形状：判据直接喂的记录，与真注册表执行后送来的快照字典。</summary>
+    private static FsEditToolResult AsView(object? value)
+    {
+        if (value is FsEditToolResult typed)
+        {
+            return typed;
+        }
+
+        if (value is not IReadOnlyDictionary<string, object?> map)
+        {
+            throw new InvalidOperationException(
+                $"edit output must be a tool result or a JSON object, got {value?.GetType().Name ?? "null"}");
+        }
+
+        return new FsEditToolResult(
+            map["path"] as string ?? string.Empty,
+            map["before"] as string ?? string.Empty,
+            map["after"] as string ?? string.Empty);
     }
 }

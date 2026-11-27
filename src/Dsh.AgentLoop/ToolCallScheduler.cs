@@ -90,7 +90,10 @@ public sealed class ToolCallScheduler
                     block.Name,
                     ParseArguments(block.Arguments),
                     signal,
-                    Agent: _agent)))
+                    Agent: _agent,
+                    // 观测策略的 owner 要的是**会话**这个稳定身份，
+                    // 而调度器手里正好有它（不必绕 agentSession 接缝再取一遍）。
+                    AgentSession: _session)))
             .ToArray();
 
         var next = 0;

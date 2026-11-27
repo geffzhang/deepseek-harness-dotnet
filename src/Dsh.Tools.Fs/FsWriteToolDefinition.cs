@@ -42,14 +42,15 @@ public static class FsWriteToolDefinition
                 ("content", "string", true, "Full UTF-8 text content to write.")),
             Output = new ToolOutputSpec(
                 FsToolSchemas.OutputSchema(),
+                // 执行路径送进来的是过无损 JSON 快照的字典；判据直接喂的仍是记录——两种都认。
                 static (_, value) =>
                 {
-                    var result = (FsWriteToolResult)value!;
+                    var result = AsView(value);
                     return [new TextBlock(FsWriteToolArgs.FormatOutput(result.Path, result.Operation))];
                 },
                 static (_, value) =>
                 {
-                    var result = (FsWriteToolResult)value!;
+                    var result = AsView(value);
 
                     // ⚠️ 没有旧内容就**不算差异**（创建、或旧文件是二进制／超限）：给一张空表，
                     //    而不是把整份新内容当成"全新增"。后者在 UI 上看着像"文件被重写了"。
@@ -63,12 +64,16 @@ public static class FsWriteToolDefinition
             Execute = async (args, runCtx) =>
             {
                 var (path, content) = FsToolSchemas.ReadWriteArgs(args);
-                return await FsWriteTool.ExecuteAsync(
+                var result = await FsWriteTool.ExecuteAsync(
                     ctx,
                     sandbox,
                     runCtx.Execution,
                     path,
                     content).ConfigureAwait(false);
+
+                // ⚠️ `ToolRuntime.CreateSuccessResult` 只认 JSON 纯值：C# 记录与 enum 都过不了
+                //    `JsonValues.TrySnapshot`，会变成 `INVALID_TOOL_OUTPUT`（`C400`）。
+                return ToJson(result);
             },
             PresentCall = static args =>
             {
@@ -92,5 +97,35 @@ public static class FsWriteToolDefinition
                 return new ToolResultView.DiffCard(diffs, $"Write {path}");
             },
         });
+    }
+
+    /// <summary>把写入结果收成输出 schema 那份纯 JSON 形状（enum 要落成字符串）。</summary>
+    private static Dictionary<string, object?> ToJson(FsWriteToolResult result) => new(StringComparer.Ordinal)
+    {
+        ["path"] = result.Path,
+        ["operation"] = result.Operation == FsWriteOperation.Create ? "create" : "update",
+        ["before"] = result.Before,
+        ["after"] = result.After,
+    };
+
+    /// <summary>读两种形状：判据直接喂的记录，与真注册表执行后送来的快照字典。</summary>
+    private static FsWriteToolResult AsView(object? value)
+    {
+        if (value is FsWriteToolResult typed)
+        {
+            return typed;
+        }
+
+        if (value is not IReadOnlyDictionary<string, object?> map)
+        {
+            throw new InvalidOperationException(
+                $"write output must be a tool result or a JSON object, got {value?.GetType().Name ?? "null"}");
+        }
+
+        return new FsWriteToolResult(
+            map["path"] as string ?? string.Empty,
+            map["operation"] as string == "create" ? FsWriteOperation.Create : FsWriteOperation.Update,
+            map["before"] as string,
+            map["after"] as string ?? string.Empty);
     }
 }

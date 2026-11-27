@@ -286,9 +286,17 @@ public static class JsonSchemaValueValidation
                         foreach (var name in required)
                         {
                             var key = (string)name!;
-                            // 在场但值是 null 也算"缺"：上游判的是 `=== undefined`，本仓的
-                            // null 同时覆盖 undefined（`C004`），所以这一条在本仓更宽一格。
-                            if (!declared.ContainsKey(key) || declared[key] is null)
+                            // 在场但值是 null 通常也算"缺"：上游判的是 `=== undefined`，本仓的
+                            // null 同时覆盖 undefined（`C004`）。
+                            // ⚠️ **例外（§690）**：schema 自己声明了 null 分支（`type: "null"` 或
+                            //    `oneOf` 里有它）时，null 是**合法值**而不是"没给"——
+                            //    `write` 的输出 `before`（创建文件时没有旧内容）正是这一格。
+                            //    不认这个例外，输出规范里"required 且可为 null"就永远自相矛盾。
+                            var present = declared.TryGetValue(key, out var supplied)
+                                && (supplied is not null
+                                    || (properties.TryGetValue(key, out var childSchema)
+                                        && NullBranchProbe.AdmitsNull(childSchema)));
+                            if (!present)
                             {
                                 violations.Add($"missing required property \"{PropertyPath(frame.Path, key)}\"");
                             }
@@ -557,6 +565,49 @@ public static class JsonSchemaValueValidation
         }
 
         return builder.ToString();
+    }
+}
+
+/// <summary>一份 schema 是否显式接受 null（那它就是合法值，不是"没给"）。</summary>
+/// <remarks>
+/// 放在类外是因为它只认原始 schema 树，不参与帧的递归；判据通过 §690 的 write 端到端用例间接覆盖。
+/// </remarks>
+internal static class NullBranchProbe
+{
+    /// <param name="raw">属性的 schema 节点。</param>
+    /// <returns>接受 null 为真。</returns>
+    public static bool AdmitsNull(object? raw)
+    {
+        if (raw is not IReadOnlyDictionary<string, object?> map)
+        {
+            return false;
+        }
+
+        if (map.TryGetValue("type", out var typeName) && typeName is "null")
+        {
+            return true;
+        }
+
+        foreach (var key in new[] { "oneOf", "anyOf" })
+        {
+            if (!map.TryGetValue(key, out var alternatives)
+                || alternatives is not System.Collections.IEnumerable choices)
+            {
+                continue;
+            }
+
+            foreach (var choice in choices)
+            {
+                if (choice is IReadOnlyDictionary<string, object?> branch
+                    && branch.TryGetValue("type", out var branchType)
+                    && branchType is "null")
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }
 

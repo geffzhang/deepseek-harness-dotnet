@@ -12,6 +12,7 @@ r"""§684 定向变异：桌面宿主真的把核心装起来了。
 §687 加了第四组：**桌面装上 agent-loop 六件套**——M14–M16。
 §688 加了第五组：**真跑一轮并收窄出 ReadCard**——M17–M19。
 §689 加了第六、七组：**多轮时间线不重放**与**五支事件的视图渲染**——M20–M23。
+§690 加了第八组：**write/edit 的无损 JSON 边界与观测归属**——M24–M27。
 
 `test/Dsh.Architecture.Tests/UiIndependenceTests.cs` 那条护栏**不在变异表里**：它是判据本身，
 "打一条判据看它会不会红"不是变异测试。它自己带了两个方向的自检——④ 负对照
@@ -139,7 +140,13 @@ TURN = Suite(
     exe=REPO / "test/Dsh.Desktop.Host.Tests/bin/Debug/net11.0/Dsh.Desktop.Host.Tests.exe",
     test_file=REPO / "test/Dsh.Desktop.Host.Tests/DesktopTurnRunnerTests.cs",
     test_class="DesktopTurnRunnerTests",
-    tags={"T2382OneTurnStreamsTextCallsReadAndNarrowsTheResultCard": "T2382"},
+    tags={
+        "T2382OneTurnStreamsTextCallsReadAndNarrowsTheResultCard": "T2382",
+        # 同文件里的两条新判据：本 suite 的变异打不到它们，但标签表必须覆盖文件里所有方法
+        # （否则 `assert_tag_table_matches` 会指出"[FAIL] 会被静默丢掉"）。
+        "T2386ARealWriteRoundTripsThroughTheLosslessJsonBoundary": "T2386",
+        "T2387ARealEditRoundTripsThroughTheLosslessJsonBoundary": "T2387",
+    },
 )
 
 SESSION_SUITE = Suite(
@@ -167,9 +174,37 @@ TIMELINE = Suite(
     },
 )
 
+
+DESKTOP_TOOL_TAGS = {
+    "T2382OneTurnStreamsTextCallsReadAndNarrowsTheResultCard": "T2382",
+    "T2386ARealWriteRoundTripsThroughTheLosslessJsonBoundary": "T2386",
+    "T2387ARealEditRoundTripsThroughTheLosslessJsonBoundary": "T2387",
+}
+
+
+def desktop_tool_suite(source_project: Path, assembly: str) -> Suite:
+    """同一份桌面回合判据，换一个被变异的 src 工程。"""
+    return Suite(
+        source_project=source_project,
+        assembly=assembly,
+        test_project=REPO / "test/Dsh.Desktop.Host.Tests/Dsh.Desktop.Host.Tests.csproj",
+        test_output=REPO / "test/Dsh.Desktop.Host.Tests/bin/Debug/net11.0",
+        exe=REPO / "test/Dsh.Desktop.Host.Tests/bin/Debug/net11.0/Dsh.Desktop.Host.Tests.exe",
+        test_file=REPO / "test/Dsh.Desktop.Host.Tests/DesktopTurnRunnerTests.cs",
+        test_class="DesktopTurnRunnerTests",
+        tags=dict(DESKTOP_TOOL_TAGS),
+    )
+
+WEDIT = desktop_tool_suite(REPO / "src/Dsh.Tools.Fs/Dsh.Tools.Fs.csproj", "Dsh.Tools.Fs")
+# M24 与 M25 打的是两个不同源文件，必须有各自的 originals 缓存键。
+EDITDEF = desktop_tool_suite(REPO / "src/Dsh.Tools.Fs/Dsh.Tools.Fs.csproj", "Dsh.Tools.Fs")
+SCHED = desktop_tool_suite(REPO / "src/Dsh.AgentLoop/Dsh.AgentLoop.csproj", "Dsh.AgentLoop")
+VALID = desktop_tool_suite(REPO / "src/Dsh.Tools/Dsh.Tools.csproj", "Dsh.Tools")
+
 SUITES = {
     "prompt": PROMPT, "host": HOST, "boot": BOOT, "ui": UI,
     "loop": LOOP, "turn": TURN, "session": SESSION_SUITE, "timeline": TIMELINE,
+    "wedit": WEDIT, "editdef": EDITDEF, "sched": SCHED, "valid": VALID,
 }
 
 PROMPT_SOURCE = REPO / "src/Dsh.SystemPrompt/SystemPrompt.cs"
@@ -177,6 +212,10 @@ HOST_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopHost.cs"
 BOOT_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopBoot.cs"
 TURN_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopTurnRunner.cs"
 SESSION_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopSession.cs"
+WSOURCE = REPO / "src/Dsh.Tools.Fs/FsWriteToolDefinition.cs"
+ESOURCE = REPO / "src/Dsh.Tools.Fs/FsEditToolDefinition.cs"
+SCHED_SOURCE = REPO / "src/Dsh.AgentLoop/ToolCallScheduler.cs"
+VALID_SOURCE = REPO / "src/Dsh.Tools/JsonSchemaValueValidation.cs"
 UI_SOURCE = REPO / "src/Dsh.Desktop/MainWindow.axaml.cs"
 
 # M1：插件入口不造服务（等于"有 Plugin 但这个 Plugin 什么都不做"）——T2371/T2372。
@@ -297,6 +336,22 @@ SEND_GATE = """        var canSend = !status.HasError && _session is not null;""
 SEND_GATE_OFF = """        // 变异 M23：不管有没有会话都给按钮。
         var canSend = !status.HasError;"""
 
+# M24/M25：write/edit 的 Execute 把 C# 记录原样交回 ⇒ INVALID_TOOL_OUTPUT。
+WRITE_JSON = """                return ToJson(result);"""
+WRITE_JSON_OFF = """                // 变异 M24：回到 C# 记录（撞无损 JSON 边界）。
+                return result;"""
+EDIT_JSON_OFF = """                // 变异 M25：回到 C# 记录。
+                return result;"""
+
+# M26：调度器不把会话身份交给工具执行 ⇒ 先读后写那条观测链断掉。
+OBSERVATION_OWNER = """                    AgentSession: _session)))"""
+OBSERVATION_OWNER_OFF = """                    // 变异 M26：观测归属为空。
+                    AgentSession: null)))"""
+
+# M27：required 字段不认显式 null 分支 ⇒ write 创建时 before=null 被误判为"没给"。
+NULL_BRANCH = """                                        && NullBranchProbe.AdmitsNull(childSchema)));"""
+NULL_BRANCH_OFF = """                                        && false));"""
+
 MUTATIONS = [
     ("M1", "prompt", PROMPT_SOURCE, MOUNT_OFF, MOUNT_OFF_OFF, {"T2371", "T2372"}),
     ("M2", "prompt", PROMPT_SOURCE, IDENTITY_DEFAULT, IDENTITY_DEFAULT_OFF, {"T2372"}),
@@ -318,13 +373,19 @@ MUTATIONS = [
     ("M14", "loop", HOST_SOURCE, MOUNT_SESSIONS, MOUNT_SESSIONS_OFF, {"T2379", "T2380", "T2381"}),
     ("M15", "loop", HOST_SOURCE, MOUNT_AGENTS, MOUNT_AGENTS_OFF, {"T2379", "T2380", "T2381"}),
     ("M16", "loop", HOST_SOURCE, REGISTER_ADAPTER, REGISTER_ADAPTER_OFF, {"T2381"}),
-    ("M17", "turn", TURN_SOURCE, PARSED_ARGS, PARSED_ARGS_OFF, {"T2382"}),
-    ("M18", "turn", TURN_SOURCE, ERROR_FLAG, ERROR_FLAG_OFF, {"T2382"}),
+    # M17/M18 打的是**所有回合共用**的参数解析／错误标记：T2386/T2387 也走这条 runner，
+    # 所以三条一起红。照实写全（§628 共同依赖）。
+    ("M17", "turn", TURN_SOURCE, PARSED_ARGS, PARSED_ARGS_OFF, {"T2382", "T2386", "T2387"}),
+    ("M18", "turn", TURN_SOURCE, ERROR_FLAG, ERROR_FLAG_OFF, {"T2382", "T2386", "T2387"}),
     ("M19", "turn", TURN_SOURCE, COMPLETED, COMPLETED_OFF, {"T2382"}),
     ("M20", "session", SESSION_SOURCE, FRESH_ONLY, FRESH_ONLY_OFF, {"T2383"}),
     ("M21", "timeline", UI_SOURCE, MERGE_DELTA, MERGE_DELTA_OFF, {"T2384"}),
     ("M22", "timeline", UI_SOURCE, SHOW_TIMELINE, SHOW_TIMELINE_OFF, {"T2385"}),
     ("M23", "timeline", UI_SOURCE, SEND_GATE, SEND_GATE_OFF, {"T2385"}),
+    ("M24", "wedit", WSOURCE, WRITE_JSON, WRITE_JSON_OFF, {"T2386"}),
+    ("M25", "editdef", ESOURCE, WRITE_JSON, EDIT_JSON_OFF, {"T2387"}),
+    ("M26", "sched", SCHED_SOURCE, OBSERVATION_OWNER, OBSERVATION_OWNER_OFF, {"T2387"}),
+    ("M27", "valid", VALID_SOURCE, NULL_BRANCH, NULL_BRANCH_OFF, {"T2386"}),
 ]
 
 
@@ -401,7 +462,9 @@ def main() -> int:
     for key, path in (("prompt", PROMPT_SOURCE), ("host", HOST_SOURCE),
                       ("boot", BOOT_SOURCE), ("ui", UI_SOURCE),
                       ("loop", HOST_SOURCE), ("turn", TURN_SOURCE),
-                      ("session", SESSION_SOURCE), ("timeline", UI_SOURCE)):
+                      ("session", SESSION_SOURCE), ("timeline", UI_SOURCE),
+                      ("wedit", WSOURCE), ("editdef", ESOURCE),
+                      ("sched", SCHED_SOURCE), ("valid", VALID_SOURCE)):
         originals[key] = path.read_text(encoding="utf-8")
 
     # 标签表与测试文件必须一一对应：抄来的 TAGS 会静默把 [FAIL] 丢掉（§575）。
@@ -472,6 +535,15 @@ def main() -> int:
             finally:
                 wait_writable(path)
                 write(path, originals[key])
+                # ⚠️ **源码恢复不等于测试输出恢复。** `build()` 把变异后的 src 产物装进
+                #    测试输出目录；只把源码写回去，下一条变异（甚至不同的 src 工程）
+                #    仍会链接到上一条的 DLL。§690 实测：M26 改了 Dsh.AgentLoop 之后，
+                #    M27 只改 Dsh.Tools，却因为装着 M26 的 DLL 而多红一条——
+                #    那是**假红**，与"编译失败跑旧二进制"同一族。
+                rc, out = build(suite)
+                if rc != 0:
+                    print(f"{label}: RESTORE BUILD FAILED\n{out[-2000:]}")
+                    failures += 1
     finally:
         # 被强杀时 finally 也会跑（但 SIGKILL 不会）：跑前请先 `git status` 对一遍。
         for key in touched:
@@ -490,7 +562,9 @@ def main() -> int:
 def path_of(key: str) -> Path:
     return {"prompt": PROMPT_SOURCE, "host": HOST_SOURCE,
             "boot": BOOT_SOURCE, "ui": UI_SOURCE, "loop": HOST_SOURCE,
-            "turn": TURN_SOURCE, "session": SESSION_SOURCE, "timeline": UI_SOURCE}[key]
+            "turn": TURN_SOURCE, "session": SESSION_SOURCE, "timeline": UI_SOURCE,
+            "wedit": WSOURCE, "editdef": ESOURCE,
+            "sched": SCHED_SOURCE, "valid": VALID_SOURCE}[key]
 
 
 if __name__ == "__main__":

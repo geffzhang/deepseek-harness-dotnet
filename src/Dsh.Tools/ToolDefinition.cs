@@ -180,7 +180,11 @@ public sealed record ToolExecutionInput(
     ToolCallId? RootCallId = null,
     object? Agent = null,
     object? Parent = null,
-    ToolSchema? Schema = null);
+    ToolSchema? Schema = null,
+    // ⚠️ **观测归属（`C393`）**：文件系统策略按"谁看过这个文件"记账，
+    //    而调用主体是作用域键（`Agent`），不是会话。少了这一格，`ToolExecution.AgentSession`
+    //    永远是 null ⇒ 观测记不下来 ⇒ `edit` 报 `FS_NOT_OBSERVED`，即使刚刚读过一遍。
+    object? AgentSession = null);
 
 /// <summary>注册表接受一次执行之后交给工具实现的运行上下文（上游 <c>ToolRunContext</c>）。</summary>
 /// <param name="Execution">这次执行的只读身份。</param>
