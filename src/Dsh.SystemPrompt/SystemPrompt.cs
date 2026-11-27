@@ -42,6 +42,29 @@ public sealed class SystemPrompt
     /// <summary>内置身份分区的正文。</summary>
     public const string HarnessIdentityText = "You are an AI agent powered by DeepSeek Harness.";
 
+    /// <summary>作为 cordis 插件加载。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>上游的插件入口就是这个类本身</b>（<c>export default SystemPrompt</c>，cordis 允许把
+    /// <c>Service</c> 子类当插件装）。本仓的服务是普通类、没有那层"服务即插件"的重绑
+    /// （`C240` 同族），于是需要一条显式入口——否则这个服务**只能被测试直接 new 出来**，
+    /// 任何进程都装不上它。
+    /// </para>
+    /// <para>
+    /// ⚠️ <b>少了这一条的症状极隐蔽：</b>`tools` 插件声明依赖 <c>systemPrompt</c>，
+    /// 于是它的 fiber 永远停在 PENDING、`ctx.Get("tools")` 永远读不到、`tool-fs` 装不上，
+    /// 而 <c>ctx.Plugin(...).AwaitAsync()</c> **一声不响地返回**（依赖没齐不是错误，
+    /// 那个 fiber 只是在等）。P2.0 第一版就是"桌面起来了、一个工具都没有"（`C397`）。
+    /// </para>
+    /// </remarks>
+    public static readonly Plugin Plugin = new(
+        static (ctx, config) =>
+        {
+            _ = new SystemPrompt(ctx, ConfigOf(config));
+            return Effect.None.Instance;
+        },
+        ServiceName);
+
     private readonly Context _ctx;
     private readonly ScopeLayers<PromptLayer> _layers;
     private readonly IReadOnlyList<string>? _toolOrder;
@@ -97,6 +120,40 @@ public sealed class SystemPrompt
             SuppressRuntimeContext();
         }
     }
+
+    /// <summary>把插件配置表读成 <see cref="SystemPromptConfig"/>。</summary>
+    /// <param name="raw">插件配置（可以是字典或 <see langword="null"/>）。</param>
+    /// <returns>配置；缺项走上游声明的那组默认值。</returns>
+    /// <remarks>
+    /// <b>逐格读、不整份替换。</b> 上游是 <c>z.object({...}).default(...)</c>——只给了
+    /// <c>personaSuffix</c> 的部署仍然拿到 <c>includeHarnessIdentity: true</c>。写成"给配置就
+    /// 用配置"会让少写一格变成"关掉一格"，而那种默认值是看不见的。
+    /// </remarks>
+    private static SystemPromptConfig ConfigOf(object? raw)
+    {
+        if (raw is not IReadOnlyDictionary<string, object?> config)
+        {
+            return new SystemPromptConfig();
+        }
+
+        return new SystemPromptConfig
+        {
+            IncludeHarnessIdentity = Bool(config, "includeHarnessIdentity", fallback: true),
+            IncludeRuntimeContext = Bool(config, "includeRuntimeContext", fallback: true),
+            PersonaPrefix = Text(config, "personaPrefix"),
+            PersonaSuffix = Text(config, "personaSuffix"),
+            // `null` 与空表是两件事：省略 ⇒ 按字典序；给了 `[]` ⇒ 缺 rest 标记，装插件就失败。
+            ToolOrder = config.TryGetValue("toolOrder", out var order)
+                ? order as IReadOnlyList<string>
+                : null,
+        };
+    }
+
+    private static bool Bool(IReadOnlyDictionary<string, object?> config, string key, bool fallback) =>
+        config.TryGetValue(key, out var value) && value is bool flag ? flag : fallback;
+
+    private static string Text(IReadOnlyDictionary<string, object?> config, string key) =>
+        config.TryGetValue(key, out var value) && value is string text ? text : string.Empty;
 
     /// <summary>在调用方作用域里注册一条有序分区。</summary>
     /// <param name="section">要注册的分区。</param>

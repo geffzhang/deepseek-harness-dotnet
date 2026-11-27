@@ -15,8 +15,10 @@ using Dsh.Cordis;
 /// <b>三条上游写法在本仓必须换一种观察方式，语义不变：</b>
 /// </para>
 /// <list type="number">
-/// <item>上游 <c>await ctx.plugin(SystemPrompt, config)</c> 等于本仓
-/// <c>new SystemPrompt(ctx, config)</c>——本仓没有配置层，构造器就是装载点。</item>
+/// <item>上游 <c>await ctx.plugin(SystemPrompt, config)</c> 在这里写成
+/// <c>new SystemPrompt(ctx, config)</c>——本仓的服务是普通类，构造器就是装载点；
+/// <b>插件入口</b>（`SystemPrompt.Plugin`）另有一组判据（`PluginEntryTests`，`C397`），
+/// 这一组只判装配语义，不重复判"装得上"。</item>
 /// <item>上游监听器是 <c>async</c>，本仓的瀑布是同步的（`C246`）：<c>args[^1]</c> 是
 /// <c>Func&lt;object?&gt;</c>，返回它就等于上游的 <c>return next()</c>。</item>
 /// <item>上游断言 <c>assembly.variables</c> 是 <c>{ who: undefined }</c>；本仓是

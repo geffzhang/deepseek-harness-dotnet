@@ -53,6 +53,7 @@
     <Project Path="src/Dsh.SystemPrompt/Dsh.SystemPrompt.csproj" />
     <Project Path="src/Dsh.Tools/Dsh.Tools.csproj" />
     <Project Path="src/Dsh.Tools.Fs/Dsh.Tools.Fs.csproj" />
+    <Project Path="src/Dsh.Desktop.Host/Dsh.Desktop.Host.csproj" />
     <Project Path="src/Dsh.Sandbox.Policy/Dsh.Sandbox.Policy.csproj" />
     <Project Path="src/Dsh.Sandbox.WindowsAcl/Dsh.Sandbox.WindowsAcl.csproj" />
     <Project Path="src/Dsh.SessionQuery/Dsh.SessionQuery.csproj" />
@@ -136,6 +137,7 @@
     <Project Path="test/Dsh.SystemPrompt.Tests/Dsh.SystemPrompt.Tests.csproj" />
     <Project Path="test/Dsh.Tools.Tests/Dsh.Tools.Tests.csproj" />
     <Project Path="test/Dsh.Tools.Fs.Tests/Dsh.Tools.Fs.Tests.csproj" />
+    <Project Path="test/Dsh.Desktop.Host.Tests/Dsh.Desktop.Host.Tests.csproj" />
     <Project Path="test/Dsh.Guard.TimeoutPolicy.Tests/Dsh.Guard.TimeoutPolicy.Tests.csproj" />
     <Project Path="test/Dsh.Session.CheckpointPolicy.Tests/Dsh.Session.CheckpointPolicy.Tests.csproj" />
     <Project Path="test/Dsh.Ptc.Runtime.Tests/Dsh.Ptc.Runtime.Tests.csproj" />

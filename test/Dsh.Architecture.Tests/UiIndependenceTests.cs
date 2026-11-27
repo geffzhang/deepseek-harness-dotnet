@@ -21,7 +21,8 @@ public sealed class UiIndependenceTests
     /// <summary>桌面宿主自己的工程目录（唯一允许引用 UI 栈的地方）。</summary>
     private const string DesktopProject = "Dsh.Desktop";
 
-    private static readonly string[] ForbiddenPrefixes = ["Avalonia", "TKCode.Arc", "Dsh.Desktop"];
+    /// <summary>UI 栈的包 id 前缀（只有 `src/Dsh.Desktop` 可以引）。</summary>
+    private static readonly string[] UiStackPrefixes = ["Avalonia", "TKCode.Arc"];
 
     [Fact]
     public void TheCoreReferencesNoUiStackAndNoDesktopHost()
@@ -33,58 +34,88 @@ public sealed class UiIndependenceTests
         // 规则可能严到连它自己也红（那样规则一上线就会被关掉）。
         var desktop = Path.Combine(DshRepository.Root, "src", DesktopProject, DesktopProject + ".csproj");
         Assert.Contains(desktop, surface);
-        Assert.Empty(Violations(desktop, File.ReadAllText(desktop)));
+
+        // **两遍**：先算出"哪些工程自己带 UI"，再判"有没有人引它"。
+        // 顺序不能反——第一遍要读的正是第二遍要判的那张表。
+        var uiBearing = UiBearingProjects(surface);
+        Assert.Contains(DesktopProject, uiBearing);
+
+        Assert.Empty(Violations(desktop, File.ReadAllText(desktop), uiBearing));
 
         var violations = surface
             .Where(path => !string.Equals(path, desktop, StringComparison.OrdinalIgnoreCase))
-            .SelectMany(path => Violations(path, File.ReadAllText(path)))
+            .SelectMany(path => Violations(path, File.ReadAllText(path), uiBearing))
             .ToArray();
 
         Assert.True(
             violations.Length == 0,
-            "核心引用了 UI 栈或桌面宿主（`C396`：桌面是叶子，反向边即停工）：\n" + string.Join('\n', violations));
+            "核心引用了 UI 栈或带 UI 的工程（`C396`：桌面是叶子，反向边即停工）：\n" + string.Join('\n', violations));
     }
 
     [Fact]
     public void TheRuleDetectsBothReferenceKindsAndTheCentralPin()
     {
-        // ① ProjectReference 指向桌面工程。
+        var uiBearing = UiBearingProjects(DshRepository.ReferenceSurface());
+
+        // ① ProjectReference 指向桌面工程（它自己引 Avalonia ⇒ 带 UI）。
         Assert.NotEmpty(Violations(
             Path.Combine(DshRepository.Root, "src", "Dsh.Cli", "Dsh.Cli.csproj"),
-            """<Project><ItemGroup><ProjectReference Include="..\Dsh.Desktop\Dsh.Desktop.csproj" /></ItemGroup></Project>"""));
+            """<Project><ItemGroup><ProjectReference Include="..\Dsh.Desktop\Dsh.Desktop.csproj" /></ItemGroup></Project>""",
+            uiBearing));
 
         // ② PackageReference 直接引 Avalonia（绕过桌面工程）。
         Assert.NotEmpty(Violations(
             Path.Combine(DshRepository.Root, "src", "Dsh.Tools", "Dsh.Tools.csproj"),
-            """<Project><ItemGroup><PackageReference Include="Avalonia" /></ItemGroup></Project>"""));
+            """<Project><ItemGroup><PackageReference Include="Avalonia" /></ItemGroup></Project>""",
+            uiBearing));
 
         // ③ **别处的** `PackageVersion` 也算违规：集中管理的仓里，把 Avalonia 的版本写进某个工程的
         //    `Directory.Build.props`，等于绕过根 CPM 给它开了一个后门（版本单点被破坏）。
         Assert.NotEmpty(Violations(
             Path.Combine(DshRepository.Root, "src", "Dsh.Tools", "Directory.Build.props"),
-            """<Project><ItemGroup><PackageVersion Include="TKCode.Arc" Version="1.3.2" /></ItemGroup></Project>"""));
+            """<Project><ItemGroup><PackageVersion Include="TKCode.Arc" Version="1.3.2" /></ItemGroup></Project>""",
+            uiBearing));
+
+        // ④ **负对照（这一条是 §684 学到的）**：引 `Dsh.Desktop.Host` 不算违规。
+        //    它是**零 UI 依赖**的装配层，是桌面壳的下层；按名字前缀认会把它一起判红，
+        //    而它恰恰是"核心被正确引用"的一侧。没有这条，规则会被人为了消红而放宽到什么都不查。
+        Assert.Empty(Violations(
+            Path.Combine(DshRepository.Root, "src", "Dsh.Cli", "Dsh.Cli.csproj"),
+            """<Project><ItemGroup><ProjectReference Include="..\Dsh.Desktop.Host\Dsh.Desktop.Host.csproj" /></ItemGroup></Project>""",
+            uiBearing));
+
+        // ⑤ 带 UI 的判定是**算出来的**：给一个引着 Avalonia 的假工程，任何工程引它都算违规。
+        //    这条防的是"规则退化成只认 `Dsh.Desktop` 这一个名字"。
+        var synthetic = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Dsh.Desktop.Shell" };
+        Assert.NotEmpty(Violations(
+            Path.Combine(DshRepository.Root, "src", "Dsh.Cli", "Dsh.Cli.csproj"),
+            """<Project><ItemGroup><ProjectReference Include="..\Dsh.Desktop.Shell\Dsh.Desktop.Shell.csproj" /></ItemGroup></Project>""",
+            synthetic));
 
         // 正对照：**根 `Directory.Packages.props` 是这三个包唯一合法的地方**（规则①版本单点）。
         Assert.Empty(Violations(
             Path.Combine(DshRepository.Root, "Directory.Packages.props"),
-            """<Project><ItemGroup><PackageVersion Include="TKCode.Arc" Version="1.3.2" /></ItemGroup></Project>"""));
+            """<Project><ItemGroup><PackageVersion Include="TKCode.Arc" Version="1.3.2" /></ItemGroup></Project>""",
+            uiBearing));
 
         // 正对照：桌面工程里同样三行都不算违规（否则规则不可用）。
         Assert.Empty(Violations(
             Path.Combine(DshRepository.Root, "src", DesktopProject, DesktopProject + ".csproj"),
-            """<Project><ItemGroup><PackageReference Include="Avalonia" /></ItemGroup></Project>"""));
+            """<Project><ItemGroup><PackageReference Include="Avalonia" /></ItemGroup></Project>""",
+            uiBearing));
     }
 
     /// <summary>扫一份工程/属性文件里对 UI 栈的引用。</summary>
     /// <param name="path">文件路径（用于判定是否在桌面工程里）。</param>
     /// <param name="text">文件内容。</param>
+    /// <param name="uiBearing">"自己带 UI"的工程名集合（由 <see cref="UiBearingProjects"/> 算）。</param>
     /// <returns>违规描述；没有则为空。</returns>
     /// <remarks>
     /// <b>用 XML 解析而不是子串匹配。</b> 子串匹配会把注释里提到的 `Avalonia` 当引用
     /// （本仓的注释里到处是包名），规则一上线就全红，然后被人关掉——`ReferenceIndependenceTests`
     /// 开头那一段踩的就是这个坑。
     /// </remarks>
-    private static IReadOnlyList<string> Violations(string path, string text)
+    private static IReadOnlyList<string> Violations(string path, string text, IReadOnlySet<string> uiBearing)
     {
         var normalized = path.Replace('\\', '/');
         var inDesktop = normalized.Contains("/src/Dsh.Desktop/", StringComparison.OrdinalIgnoreCase);
@@ -121,14 +152,57 @@ public sealed class UiIndependenceTests
             var name = local == "ProjectReference"
                 ? Path.GetFileNameWithoutExtension(reference)
                 : reference;
-            if (ForbiddenPrefixes.Any(prefix =>
-                    name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                    || name.Equals(prefix, StringComparison.OrdinalIgnoreCase)))
+            if (ReferencesUiStack(name) || (local == "ProjectReference" && uiBearing.Contains(name)))
             {
                 violations.Add($"{path}: <{local} Include=\"{reference}\" />");
             }
         }
 
         return violations;
+    }
+
+    /// <summary>这个名字是不是 UI 栈（按包 id 前缀认：`Avalonia*`／`TKCode.Arc`）。</summary>
+    private static bool ReferencesUiStack(string name) =>
+        UiStackPrefixes.Any(prefix =>
+            name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            || name.Equals(prefix, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>算一遍"哪些工程自己带 UI"——**按它引了什么算，不按名字前缀猜**。</summary>
+    /// <param name="surface">仓库的引用面（工程与属性文件）。</param>
+    /// <returns>带 UI 的工程名集合（不含扩展名，忽略大小写）。</returns>
+    /// <remarks>
+    /// <b>为什么不按名字认。</b> 这条规则原先用前缀 `Dsh.Desktop` 匹配，于是 P2.0 的装配层
+    /// `Dsh.Desktop.Host`（**零 UI 依赖**，是桌面壳的下层）一出生就被判成反向边——
+    /// 而它正是核心被正确引用的一方。按名字认只能表达"叫这个名字的不许引"，
+    /// 表达不了"带 UI 的不许被引"，而后者才是 `C396` 要的那条。
+    /// <para>
+    /// 这样第二条规则也自维持：将来再出现一个带 UI 的工程，它**自动**变成不可被引用的，
+    /// 不需要有人记得回来改这张表。
+    /// </para>
+    /// </remarks>
+    private static HashSet<string> UiBearingProjects(IEnumerable<string> surface)
+    {
+        var bearing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in surface)
+        {
+            if (!path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var declared = XDocument.Parse(File.ReadAllText(path))
+                .Descendants()
+                .Where(element => element.Name.LocalName is "ProjectReference" or "PackageReference")
+                .Select(element => (string?)element.Attribute("Include"))
+                .Where(include => include is not null)
+                .Any(include => ReferencesUiStack(Path.GetFileNameWithoutExtension(include!)));
+
+            if (declared)
+            {
+                _ = bearing.Add(Path.GetFileNameWithoutExtension(path));
+            }
+        }
+
+        return bearing;
     }
 }

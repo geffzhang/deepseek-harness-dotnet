@@ -1,0 +1,116 @@
+namespace Dsh.Desktop.Host;
+
+using Dsh.Boot.Host;
+using Dsh.Cordis;
+using Dsh.Fs;
+using Dsh.Fs.Local;
+using Dsh.Fs.ObservationPolicy;
+using Dsh.Infra.Host;
+using Dsh.Loader;
+using Dsh.Tools;
+using Dsh.Tools.Fs;
+
+using PromptService = Dsh.SystemPrompt.SystemPrompt;
+
+/// <summary>一次桌面启动的结果。</summary>
+/// <param name="Context">装好的核心上下文（视图层只读地订阅它）。</param>
+/// <param name="Workspace">这次启动的工作区根（`fs-local` 的 cwd）。</param>
+/// <param name="ToolCount">注册进 `tools` 服务的工具数。</param>
+public sealed record DesktopBootResult(Context Context, string Workspace, int ToolCount);
+
+/// <summary>
+/// 桌面宿主的启动装配（`C396` / P2）：把核心装进**这个进程**，交给视图层一个 `Context`。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>它走的是与 CLI 同一条 `Boot.RunAsync`。</b> 桌面与 headless 共用一套装配，差别只在
+/// 谁订阅事件、谁画界面——这正是 `22-octopus-reference.md` 的第二条判断（双模式共用一个会话）
+/// 在本仓的落地方式：**不是两套启动，是一套启动两个前端**。
+/// </para>
+/// <para>
+/// <b>P2.0 只装到"能跑工具"为止</b>：本地后端 ＋ 观测策略 ＋ 三个文件工具。模型提供方
+/// （LLM）与审批链路在 P2.1／P2.2——先把"宿主能把核心装起来并读到真实数据"这条钉死，
+/// 再往上加会用到网络与投影的部件。
+/// </para>
+/// </remarks>
+public static class DesktopHost
+{
+    /// <summary>在指定工作区上装起核心。</summary>
+    /// <param name="workspace">工作区根（必须是已存在的绝对路径）。</param>
+    /// <param name="configPath">配置文件的绝对路径（本片只要求它存在）。</param>
+    /// <returns>启动结果。</returns>
+    /// <exception cref="ArgumentException"><paramref name="workspace"/> 非绝对路径。</exception>
+    public static async Task<DesktopBootResult> StartAsync(string workspace, string configPath)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(workspace);
+        ArgumentException.ThrowIfNullOrEmpty(configPath);
+
+        if (!Path.IsPathFullyQualified(workspace))
+        {
+            throw new ArgumentException("workspace must be an absolute path", nameof(workspace));
+        }
+
+        // 配置文件在这一片只是 Boot 的必填项；插件表是我们显式登记的三件——
+        // **不读用户配置**，这样"桌面装了什么"在代码里一眼可见（插件表即真相）。
+        //
+        // ⚠️ **空配置是一个数组 `[]`，不是对象 `{}`。** dsh 的入口文件是"条目数组"，
+        //    写成 `{}` 会被 `cordis:include` 拒（`config file must be a top-level array of entries`），
+        //    而那个失败发生在启动最早期——症状是"桌面起不来"，看不出跟配置形状有关。
+        if (!File.Exists(configPath))
+        {
+            // 父目录也要建：`WriteAllTextAsync` 不会替你建目录，
+            // 而"第一次启动"的配置路径常常落在一个还不存在的 `~/.dsh/` 下面。
+            var directory = Path.GetDirectoryName(configPath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                _ = Directory.CreateDirectory(directory);
+            }
+
+            await File.WriteAllTextAsync(configPath, "[]\n").ConfigureAwait(false);
+        }
+
+        // ⚠️ **`systemPrompt` 必须最先装（`C397`）。** `ToolRuntime` 声明依赖 `systemPrompt`，
+        //    而"依赖没齐"在 cordis 里**不是错误**：那个 fiber 停在 PENDING、`AwaitAsync()` 照常返回、
+        //    `ctx.Get("tools")` 读回 null。症状是"宿主起来了、一个工具都没有"，而代码看着完全正常。
+        //    这也是本仓 `Dsh.SystemPrompt` 补了 `Plugin` 入口的原因——没有它这个服务根本装不上。
+        //
+        // ⚠️ 随后 `tools` 必须先于 `tool-fs`：后者 `Apply` 时就要读 `tools` 服务并**响亮失败**。
+        var plugins = new PluginTable()
+            .Register(PromptService.ServiceName, PromptService.Plugin)
+            .Register("tools", ToolRuntime.Plugin)
+            .Register("fs-local", LocalFileSystem.Plugin)
+            .Register("fs-observation-policy", FsObservationPolicy.Plugin)
+            .Register("tool-fs", FsTools.Plugin);
+
+
+        var ctx = await Boot.RunAsync(new BootOptions
+        {
+            BinName = "dsh-desktop",
+            AbsoluteConfigPath = configPath,
+            Plugins = plugins,
+            Files = new PhysicalFileSystem(),
+            Clock = SystemClock.Instance,
+        }).ConfigureAwait(false);
+
+        // ⚠️ **`Plugins` 表只是"按名字可用的插件来源"，不装东西。** 装什么由**配置文件**的
+        //    条目决定（`cordis:include` 按名字取表里那一项）——空配置 `[]` 等于"一个都不装"。
+        //    P2.0 第一版就是踩在这里：`plugins` 登记了三件、配置是空的，于是 `fs` 与 `tools`
+        //    两个服务都不在场，而启动**一声不响地成功**。
+        //
+        //    这一片不写条目格式，改为**在代码里显式挂载**：装配顺序因此一眼可见，
+        //    也不需要先学会配置语法。等 P2.1 接了用户配置，再改成"配置驱动 + 这张表"。
+        _ = await ctx.Plugin(PromptService.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(ToolRuntime.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(LocalFileSystem.Plugin, new LocalFileSystemConfig(workspace))
+            .AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(FsObservationPolicy.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(FsTools.Plugin).AwaitAsync().ConfigureAwait(false);
+
+        // 验收点：宿主必须能读到**核心里的真实数据**，而不是"启动没抛异常"。
+        // 一台"装上了但一个工具都看不见"的宿主看起来像启动成功——所以这里要把数量读出来。
+        var tools = ctx.Get<ToolRuntime>(ToolRuntime.ServiceName)
+            ?? throw new InvalidOperationException(
+                "the desktop host booted without the tools service; check that systemPrompt is mounted first");
+        return new DesktopBootResult(ctx, workspace, tools.Schemas().Count);
+    }
+}

@@ -1,0 +1,286 @@
+r"""§684 定向变异：桌面宿主真的把核心装起来了。
+
+本片三条行为，各给至少一条能咬的变异：
+
+- **插件入口**（`C397`）：`SystemPrompt` 有 `Plugin` 才装得上；`tools` 依赖它，
+  于是它缺席的连锁反应是"工具全都装不上、启动一声不响地成功"。
+- **配置逐格读**：只给一格时其余格走上游默认值（不是"给了配置就用配置"）。
+- **宿主装配顺序**：`systemPrompt` → `tools` → `tool-fs`。
+
+`test/Dsh.Architecture.Tests/UiIndependenceTests.cs` 那条护栏**不在变异表里**：它是判据本身，
+"打一条判据看它会不会红"不是变异测试。它自己带了两个方向的自检——④ 负对照
+（引 `Dsh.Desktop.Host` 必须**不算**违规，防规则被收窄成前缀匹配）、
+⑤ 合成集合（`Dsh.Desktop.Shell` 这种陌生名字也必须被算出"带 UI"，防规则退化成只认一个名字）。
+两者互为对方的"变异"。
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mut_support import (  # noqa: E402
+    assert_tag_table_matches, baseline_ok as check_baseline, build_source_only,
+    count_test_methods, install_output, locate_output,
+)
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True)
+class Suite:
+    """一套「src 工程 → 测试工程」的配对。"""
+
+    source_project: Path
+    assembly: str
+    test_project: Path
+    test_output: Path
+    exe: Path
+    test_file: Path
+    test_class: str
+    tags: dict[str, str]
+
+    @property
+    def filter_class(self) -> str:
+        """`-class` 要的是**全限定名**（只给短名会静默发现 0 条）。"""
+        return f"{self.test_project.parent.name}.{self.test_class}"
+
+
+PROMPT = Suite(
+    source_project=REPO / "src/Dsh.SystemPrompt/Dsh.SystemPrompt.csproj",
+    assembly="Dsh.SystemPrompt",
+    test_project=REPO / "test/Dsh.SystemPrompt.Tests/Dsh.SystemPrompt.Tests.csproj",
+    test_output=REPO / "test/Dsh.SystemPrompt.Tests/bin/Debug/net11.0",
+    exe=REPO / "test/Dsh.SystemPrompt.Tests/bin/Debug/net11.0/Dsh.SystemPrompt.Tests.exe",
+    test_file=REPO / "test/Dsh.SystemPrompt.Tests/PluginEntryTests.cs",
+    test_class="PluginEntryTests",
+    tags={
+        "T2371TheServiceOnlyExistsAfterThePluginIsMounted": "T2371",
+        "T2372ThePluginReadsConfigCellByCellAndFailsOnABadToolOrder": "T2372",
+    },
+)
+
+HOST = Suite(
+    source_project=REPO / "src/Dsh.Desktop.Host/Dsh.Desktop.Host.csproj",
+    assembly="Dsh.Desktop.Host",
+    test_project=REPO / "test/Dsh.Desktop.Host.Tests/Dsh.Desktop.Host.Tests.csproj",
+    test_output=REPO / "test/Dsh.Desktop.Host.Tests/bin/Debug/net11.0",
+    exe=REPO / "test/Dsh.Desktop.Host.Tests/bin/Debug/net11.0/Dsh.Desktop.Host.Tests.exe",
+    test_file=REPO / "test/Dsh.Desktop.Host.Tests/DesktopHostTests.cs",
+    test_class="DesktopHostTests",
+    tags={
+        "T2368BootingRegistersTheFileToolsAndTheBackend": "T2368",
+        "T2369BootWritesTheConfigWhenItIsMissing": "T2369",
+        "T2370ARelativeWorkspaceIsRejected": "T2370",
+    },
+)
+
+SUITES = {"prompt": PROMPT, "host": HOST}
+
+PROMPT_SOURCE = REPO / "src/Dsh.SystemPrompt/SystemPrompt.cs"
+HOST_SOURCE = REPO / "src/Dsh.Desktop.Host/DesktopHost.cs"
+
+# M1：插件入口不造服务（等于"有 Plugin 但这个 Plugin 什么都不做"）——T2371/T2372。
+MOUNT_OFF = """            _ = new SystemPrompt(ctx, ConfigOf(config));
+            return Effect.None.Instance;"""
+MOUNT_OFF_OFF = """            // 变异 M1：装上了，但没提供服务。
+            _ = config;
+            return Effect.None.Instance;"""
+
+# M2：身份句那格的默认值翻成 false —— 这正是"给了配置就整份替换"的语义。
+#     只给 personaSuffix 的部署会**悄悄丢掉**身份句——T2372。
+IDENTITY_DEFAULT = """            IncludeHarnessIdentity = Bool(config, "includeHarnessIdentity", fallback: true),"""
+IDENTITY_DEFAULT_OFF = """            // 变异 M2：没写那一格就当它是关。
+            IncludeHarnessIdentity = Bool(config, "includeHarnessIdentity", fallback: false),"""
+
+# M3：toolOrder 一律当"没配"——配置校验形同不存在，`toolOrder: []` 不再在装载时失败——T2372。
+TOOL_ORDER = """            ToolOrder = config.TryGetValue("toolOrder", out var order)
+                ? order as IReadOnlyList<string>
+                : null,"""
+TOOL_ORDER_OFF = """            // 变异 M3：忽略 toolOrder。
+            ToolOrder = null,"""
+
+# M4：宿主不挂 systemPrompt —— `tools` 的 fiber 永远停在 PENDING。
+MOUNT_PROMPT = """        _ = await ctx.Plugin(PromptService.Plugin).AwaitAsync().ConfigureAwait(false);"""
+MOUNT_PROMPT_OFF = """        // 变异 M4：不挂 systemPrompt（`tools` 会因此永远等下去）。"""
+
+# M5：宿主不挂 tool-fs —— 宿主起得来、一个工具都没有。
+MOUNT_FS_TOOLS = """        _ = await ctx.Plugin(FsTools.Plugin).AwaitAsync().ConfigureAwait(false);"""
+MOUNT_FS_TOOLS_OFF = """        // 变异 M5：不挂 tool-fs。"""
+
+MUTATIONS = [
+    ("M1", "prompt", PROMPT_SOURCE, MOUNT_OFF, MOUNT_OFF_OFF, {"T2371", "T2372"}),
+    ("M2", "prompt", PROMPT_SOURCE, IDENTITY_DEFAULT, IDENTITY_DEFAULT_OFF, {"T2372"}),
+    ("M3", "prompt", PROMPT_SOURCE, TOOL_ORDER, TOOL_ORDER_OFF, {"T2372"}),
+    ("M4", "host", HOST_SOURCE, MOUNT_PROMPT, MOUNT_PROMPT_OFF, {"T2368", "T2369"}),
+    ("M5", "host", HOST_SOURCE, MOUNT_FS_TOOLS, MOUNT_FS_TOOLS_OFF, {"T2368"}),
+]
+
+
+def fail_re(suite: Suite) -> re.Pattern[str]:
+    return re.compile(
+        r"^\s+(Dsh\.[A-Za-z0-9_.]*\." + suite.test_class + r"\.[A-Za-z0-9_]+)(?:\(.*\))? \[FAIL\]",
+        re.M)
+
+
+def wait_writable(path: Path, attempts: int = 40) -> None:
+    for _ in range(attempts):
+        try:
+            with path.open("ab"):
+                pass
+            return
+        except PermissionError:
+            time.sleep(0.25)
+    raise TimeoutError(path)
+
+
+def write(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8", newline="")
+
+
+def build(suite: Suite) -> tuple[int, str]:
+    ok, output = build_source_only(REPO, suite.source_project)
+    if not ok:
+        return 1, output
+    try:
+        install_output(locate_output(REPO, suite.source_project, suite.assembly), suite.test_output)
+    except (FileNotFoundError, RuntimeError) as error:
+        return 1, f"{output}\nINSTALL FAILED: {error}"
+    return 0, output
+
+
+def rebuild_tests(suite: Suite) -> tuple[int, str]:
+    proc = subprocess.run(
+        ["dotnet", "build", str(suite.test_project), "-v", "q", "--nologo"],
+        cwd=str(REPO), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if proc.returncode != 0:
+        return 1, proc.stdout + proc.stderr
+    return 0, proc.stdout
+
+
+def run_all(suite: Suite) -> tuple[int, str]:
+    try:
+        # **按类过滤**：不滤的话 `PluginEntryTests` 那套会连整个工程 105 条一起跑，
+        # 而基线比的是"这个文件里有几条"——两者对不上时 `baseline_ok` 会报
+        # "ran 105 but the test file has 2"，那是口径不一致，不是失败。
+        proc = subprocess.run(
+            [str(suite.exe), "-class", suite.filter_class],
+            cwd=str(REPO), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=180)
+    except subprocess.TimeoutExpired:
+        return -1, "TIMEOUT"
+    merged = proc.stdout + proc.stderr
+    if proc.returncode != 0 and "Total:" not in merged and "总计" not in merged:
+        return -2, merged + f"\nCRASH rc={proc.returncode}\n"
+    return 0, merged
+
+
+def reds(suite: Suite, output: str) -> set[str]:
+    pattern = fail_re(suite)
+    return {suite.tags[m.rsplit(".", 1)[-1]] for m in pattern.findall(output)
+            if m.rsplit(".", 1)[-1] in suite.tags}
+
+
+def main() -> int:
+    only = None
+    if "--only" in sys.argv:
+        only = sys.argv[sys.argv.index("--only") + 1]
+
+    originals = {}
+    for key, path in (("prompt", PROMPT_SOURCE), ("host", HOST_SOURCE)):
+        originals[key] = path.read_text(encoding="utf-8")
+
+    # 标签表与测试文件必须一一对应：抄来的 TAGS 会静默把 [FAIL] 丢掉（§575）。
+    for suite in SUITES.values():
+        problems = assert_tag_table_matches(suite.tags, suite.test_file)
+        if problems:
+            print("TAG TABLE", suite.test_class, problems)
+            return 2
+
+    if "--check" in sys.argv:
+        bad = 0
+        for label, key, _path, anchor, _replacement, _expected in MUTATIONS:
+            if only and label != only:
+                continue
+            count = originals[key].count(anchor)
+            if count != 1:
+                print(f"ANCHOR {label}: got {count}")
+                bad += 1
+        print("ANCHOR CHECK ok" if not bad else f"problems={bad}")
+        return 0 if not bad else 2
+
+    # 基线：两个套件都得绿，且条数来自事实来源（测试文件），不是手抄的常量。
+    for name, suite in SUITES.items():
+        rc, out = rebuild_tests(suite)
+        if rc != 0:
+            print(f"BASELINE BUILD-FAIL {name}\n" + out[-2000:])
+            return 3
+        rc, out = run_all(suite)
+        ok, issues = check_baseline([out], count_test_methods(suite.test_file), label=f"baseline {name}")
+        for issue in issues:
+            print("BASELINE", issue)
+        if rc != 0 or not ok:
+            print(f"BASELINE FAILED {name} rc={rc}")
+            return 3
+        print(f"BASELINE ok {name}")
+
+    failures = 0
+    touched: set[str] = set()
+    try:
+        for label, key, path, anchor, replacement, expected in MUTATIONS:
+            if only and label != only:
+                continue
+            suite = SUITES[key]
+            mutated = originals[key].replace(anchor, replacement)
+            assert mutated != originals[key]
+            print(f"-- {label} --")
+            touched.add(key)
+            try:
+                wait_writable(path)
+                write(path, mutated)
+                rc, out = build(suite)
+                if rc != 0:
+                    print(f"{label}: BUILD FAILED\n{out[-3000:]}")
+                    failures += 1
+                    continue
+                rc, out = run_all(suite)
+                if rc != 0:
+                    print(f"{label}: RUN FAILED\n{out[-3000:]}")
+                    failures += 1
+                    continue
+                observed = reds(suite, out)
+                verdict = "ok" if observed == expected else "MISMATCH"
+                print(f"{label}: red={sorted(observed)} expected={sorted(expected)} {verdict}")
+                if observed != expected:
+                    print(f"  missing={sorted(expected - observed)} extra={sorted(observed - expected)}")
+                    print(out[-3000:])
+                    failures += 1
+            finally:
+                wait_writable(path)
+                write(path, originals[key])
+    finally:
+        # 被强杀时 finally 也会跑（但 SIGKILL 不会）：跑前请先 `git status` 对一遍。
+        for key in touched:
+            write(path_of(key), originals[key])
+
+    # 收尾重编：恢复后的二进制必须与源码一致，否则下一个人跑的是变异体。
+    for name, suite in SUITES.items():
+        rc, out = rebuild_tests(suite)
+        if rc != 0:
+            print(f"RESTORE BUILD FAILED {name}\n" + out[-2000:])
+            return 4
+    print(f"MUTATION DONE problems={failures}")
+    return 0 if failures == 0 else 1
+
+
+def path_of(key: str) -> Path:
+    return PROMPT_SOURCE if key == "prompt" else HOST_SOURCE
+
+
+if __name__ == "__main__":
+    sys.exit(main())

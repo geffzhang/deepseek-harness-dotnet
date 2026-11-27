@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    桌面宿主的**装配层**（`C396` / P2）：把核心装起来，不碰任何 UI 类型。
+
+    **为什么从 `Dsh.Desktop` 里分出来。** `Dsh.Desktop` 是 Avalonia 工程——它的测试必须走
+    `Avalonia.Headless`，而且引用它就把 UI 栈拖进测试。装配（配置 → 插件表 → `Boot.RunAsync`）
+    是纯核心侧的事，分成独立工程后**可以普通 xunit 测**，也让"宿主外壳"与"启动逻辑"各自可换。
+
+    依赖方向：`Dsh.Desktop`（视图）→ 本工程（装配）→ 核心。本工程**不引 Avalonia**，
+    架构护栏允许它出现在核心侧（它不含 UI 类型，只在 UI 宿主里被引用）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Desktop.Host</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Boot.Host\Dsh.Boot.Host.csproj" />
+    <ProjectReference Include="..\Dsh.Fs.Local\Dsh.Fs.Local.csproj" />
+    <ProjectReference Include="..\Dsh.Fs.ObservationPolicy\Dsh.Fs.ObservationPolicy.csproj" />
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+    <ProjectReference Include="..\Dsh.Loader\Dsh.Loader.csproj" />
+    <ProjectReference Include="..\Dsh.Tools.Fs\Dsh.Tools.Fs.csproj" />
+  </ItemGroup>
+
+</Project>

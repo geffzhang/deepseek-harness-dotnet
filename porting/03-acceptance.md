@@ -9330,3 +9330,40 @@ service 是 goal 域最后一大块。
   ＝ `"TKCode"`——**包 id 里的点不是扩展名**，规则一度对 Arc 永远不中（合成用例抓出来的）；
   ④ `IReadOnlyList.Count` 换成数组就成了 `.Length`（编译错），改 `.ToList()`。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；全仓 **8636 通过 / 13 跳过 / 0 失败（8649）**。
+## §684 P2.0：桌面装配层把核心装进进程，`tools` 真的看得见（2026-11-27）
+- **新增 `src/Dsh.Desktop.Host`（装配层，零 UI 依赖，进 `Dsh.slnx`）**：
+  `DesktopHost.StartAsync(workspace, configPath)` 走**与 CLI 同一条** `Boot.RunAsync`，返回
+  `DesktopBootResult(Context, Workspace, ToolCount)`。桌面与 headless **不是两套启动，是一套启动两个前端**
+  （`22-octopus-reference.md` 第二条判断）。它不引 Avalonia——视图层 `Dsh.Desktop` 以后引它，方向永远朝上。
+- **`C397` 的真因（初稿两猜全错）**：`ToolRuntime.Plugin` 的 inject 表声明依赖 `systemPrompt`，而
+  `Dsh.SystemPrompt` 到 §683 **只有构造器、没有插件入口**（全仓 `SystemPrompt` 一律 `new` 出来）。
+  cordis 的 `Fiber.Refresh()` 在 inject 里发现某个名字不在 store 就把 epoch 置成 inactive ⇒
+  那个 fiber **停在 PENDING、body 从不执行、服务从不 Provide**；而 `AwaitAsync()` 只在 `_error` 非空时抛——
+  **「依赖没齐」不是错误**。于是失败是静默的：`tools` 缺席 ⇒ `tool-fs` 一挂就在 `Apply` 里抛 ⇒
+  「桌面起来了、一个工具都没有」，现象与"工具还没实现"一模一样。
+  ⇒ 给 `SystemPrompt` 补 `Plugin` 入口（配置**逐格读**，缺项走上游声明的那组默认值），宿主按
+  `systemPrompt` → `tools` → `fs-local` → `fs-observation-policy` → `tool-fs` 显式挂载。
+- **护栏改名风波（本片唯一一次"红得值"）**：新工程叫 `Dsh.Desktop.Host`，与 §682 那条按**名字前缀**
+  `Dsh.Desktop` 匹配的规则撞了——它一出生就被判成"核心引用了桌面宿主"，而它恰恰是**零 UI 依赖的装配层**。
+  **改规则，不改名字**：规则②从"名字前缀"改成"**先算出哪些工程自己带 UI，带 UI 的不许被引**"。
+  这样它自维持——将来多一个带 UI 的工程，它**自动**变成不可被引用的，不需要有人记得回来改表。
+  合成用例补两条：④ 引 `Dsh.Desktop.Host` 必须**不**违规（防规则被收窄回前缀匹配）；
+  ⑤ 陌生名字 `Dsh.Desktop.Shell` 也必须被算成"带 UI"（防规则退化成只认一个名字）。两者互为对方的变异。
+- **五条判据**：`Dsh.Desktop.Host.Tests` 3 条（T2368 启动即注册三工具**且名字是 edit/read/write** 并能取回后端、
+  T2369 配置缺失时自己补齐含父目录、T2370 相对工作区被拒）；`Dsh.SystemPrompt.Tests` 2 条
+  （T2371 服务**只能在装插件之后**才存在，含负向对照；T2372 配置逐格读 ＋ `toolOrder: []` 在**装载**时失败）。
+  ⚠️ T2368 的验收不放"启动没抛异常"：数量对、名字也要对——三个别名或三条重复同样能让 `Count == 3` 成立，
+  而模型拿到的是一份用不了的工具表。
+- **五条变异全咬**（`porting/scripts/mut_desktop_host.py`，"ALL DISCRIMINATING"）：
+  M1 插件入口不造服务 ⇒ T2371/T2372；M2 身份句默认值翻成 false（＝"给了配置就整份替换"）⇒ T2372；
+  M3 `toolOrder` 一律当没配 ⇒ T2372；M4 宿主不挂 `systemPrompt` ⇒ T2368/T2369；M5 不挂 `tool-fs` ⇒ T2368。
+  脚本自身两处坑：`-class` 只认**全限定名**（给短名会静默发现 0 条 ⇒ 基线报"没有汇总行"）；
+  基线条数必须**按类过滤**后再比文件方法数（否则拿整个工程的 105 条去比 2 条）。
+- **CI 车道**：`.github/workflows/desktop.yml` 两个 job——`host`（装配层，普通 xunit）与
+  `aot`（`dotnet publish -p:PublishAot=true` 且断言 `Dsh.Desktop.exe` 存在）。
+  `Dsh.Desktop` 不在 `Dsh.slnx` 里，**这条车道是它唯一的验收通道**（§682 记下的代价，本片兑现）。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**（本片只改规则、不加条数）；
+  全仓 **8641 通过 / 13 跳过 / 0 失败（8654）**，测试工程 **70 → 71**；
+  差异账 **452** 条（`C397` 由 `gap` → **已闭合**）／硬错误 0。
+  ⚠️ 跑批原样 `8640` / 13 / **1 失败**：唯一失败是 `Dsh.Cli.Tests::DshCliTests.RejectsRepeatedInstallAnchor`
+  （§660／§671／§678 同一条偶发，stderr 抓到空串），**单跑该工程 191/191 全绿**，据此折算上表读数。

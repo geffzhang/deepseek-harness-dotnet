@@ -57054,3 +57054,22 @@ Skia/HarfBuzz/GLES 三个原生库。这条路线最大的不确定性（Avaloni
 
 **下一片（P2）**：把 `Dsh.Boot.Host` 挂进桌面宿主，跑**一条竖切**——发一句 → 流式回显 →
 一次 `read` 调用 → 结果卡片。同时给 `Dsh.Desktop` 开 CI 车道。
+
+## §684 P2.0 已落：装配层把核心装进桌面进程（2026-11-27）
+
+**一句话**：`Dsh.Desktop.Host.StartAsync(workspace, config)` 走与 CLI 同一条 `Boot.RunAsync`，
+装好 `systemPrompt`／`tools`／`fs-local`／观测策略／`tool-fs`，返回一个 `Context` 与**看得见的三个工具**。
+
+**本片真正的收获不是那两个文件，是 `C397` 的真因**：`ToolRuntime.Plugin` 声明依赖 `systemPrompt`，
+而 `Dsh.SystemPrompt` **根本没有插件入口**。cordis 里"依赖没齐"不是错误——fiber 停在 PENDING、
+`AwaitAsync()` 照常返回、`Get("tools")` 读回 null。于是整条链静默失效，"桌面起来了但一个工具都没有"
+与"工具还没实现"在现象上不可分辨。**推论（值得记住）**：本仓任何服务只要被别人 `inject` 依赖，
+就必须有插件入口，否则它的缺席不会以任何形式报出来。
+
+**护栏的一条修正**：§682 那条规则按**名字前缀** `Dsh.Desktop` 匹配，于是新工程 `Dsh.Desktop.Host`
+（零 UI 依赖的装配层）一出生就被判成反向边。改成"**算出哪些工程自己带 UI，带 UI 的不许被引**"——
+规则从此自维持，且合成用例补了两个方向的自检（④ 引装配层必须不违规；⑤ 陌生名字也必须被算成带 UI）。
+
+**下一片（P2.1）**：视图层接上装配层——`Dsh.Desktop` 引 `Dsh.Desktop.Host`，先跑 AOT 确认"真核心也发得出来"，
+再用 `[AvaloniaFact]` 钉一条竖切：发一句 → 流式回显 → 一次 `read` → 结果卡片。
+`C394`（审批的待决对象）与 `C395`（三段 prompt 引导）仍在账上。

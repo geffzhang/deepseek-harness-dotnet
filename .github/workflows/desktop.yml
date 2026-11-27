@@ -1,0 +1,46 @@
+name: desktop
+
+# 桌面宿主的独立车道（`C396` 规则②的代价项）。
+#
+# 它不在 `Dsh.slnx` 里——核心构建必须保持零 UI 依赖——所以**这条车道是它唯一的验收通道**。
+# 能发但没人验，等于没有。
+on:
+  push:
+    paths:
+      - 'src/Dsh.Desktop*/**'
+      - 'src/Dsh.Tools.Fs/**'
+      - 'src/Dsh.Fs*/**'
+      - 'test/Dsh.Desktop.Host.Tests/**'
+      - 'Directory.Packages.props'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+jobs:
+  host:
+    name: 装配层（无 UI 依赖，普通 xunit）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - name: 测装配层
+        run: dotnet test test/Dsh.Desktop.Host.Tests/Dsh.Desktop.Host.Tests.csproj -c Release
+
+  aot:
+    name: 视图层（Avalonia ＋ AOT 发布）
+    runs-on: windows-latest
+    # P1 的结论是"发布得过"；这条车道保证它**一直**发布得过。
+    # AOT 需要 MSVC 工具链，windows-latest 自带。
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - name: AOT 发布
+        run: dotnet publish src/Dsh.Desktop/Dsh.Desktop.csproj -c Release -r win-x64 -p:PublishAot=true -o artifacts/desktop
+      - name: 产物必须存在
+        shell: bash
+        run: |
+          test -f artifacts/desktop/Dsh.Desktop.exe || { echo "AOT 发布没有产出 Dsh.Desktop.exe"; exit 1; }
+          ls -lh artifacts/desktop

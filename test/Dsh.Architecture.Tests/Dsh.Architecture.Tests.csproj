@@ -69,6 +69,7 @@
     <ProjectReference Include="..\..\src\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Tools\Dsh.Tools.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Tools.Fs\Dsh.Tools.Fs.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Desktop.Host\Dsh.Desktop.Host.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Sandbox.Policy\Dsh.Sandbox.Policy.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Sandbox.WindowsAcl\Dsh.Sandbox.WindowsAcl.csproj" />
     <ProjectReference Include="..\..\src\Dsh.SessionQuery\Dsh.SessionQuery.csproj" />
