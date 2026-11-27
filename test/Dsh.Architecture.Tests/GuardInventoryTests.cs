@@ -22,7 +22,10 @@ public sealed class GuardInventoryTests
     [Fact]
     public void TheGuardSeesExactlyTheSourceProjects()
     {
-        var sources = DshRepository.SourceAssemblyNames();
+        // 桌面宿主不参与程序集级护栏（`C396`）——理由见 DshRepository.AssemblyGuardExemptProjects。
+        var sources = DshRepository.SourceAssemblyNames()
+            .Where(name => !DshRepository.AssemblyGuardExemptProjects.Contains(name, StringComparer.Ordinal))
+            .ToList();
         Assert.True(sources.Count >= 32, $"src 下只看到 {sources.Count} 个工程 —— 枚举方式坏了。");
 
         var loaded = Directory.GetFiles(AppContext.BaseDirectory, "Dsh.*.dll")

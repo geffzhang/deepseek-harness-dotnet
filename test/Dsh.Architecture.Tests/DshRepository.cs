@@ -48,6 +48,23 @@ internal static class DshRepository
     /// <c>src/</c> 下每个工程的程序集名。<b>工程名 = 目录名 = 程序集名</b>——全仓没有一处
     /// <c>AssemblyName</c> 覆盖，所以从 <c>.csproj</c> 文件名推程序集名是成立的（有覆盖时这条会红）。
     /// </summary>
+    /// <summary>
+    /// **不参与程序集级护栏**的 src 工程：桌面宿主（`C396`）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>为什么它必须被豁免，而不是"补一条 ProjectReference 就完了"。</b> 那三条程序集级护栏
+    /// （联合形状、反射围禁、护栏清单）都要**把 src 里的每个 DLL 读进内存**；而
+    /// <c>Dsh.Desktop</c> 引的是 Avalonia 与 TKCode.Arc——给测试工程补一条引用，等于把整套 UI 栈
+    /// 拖进核心侧的护栏工程，正好违反 `C396` 的第②条（核心零 UI 依赖）。
+    /// </para>
+    /// <para>
+    /// <b>豁免是显式的一张表，不是"扫到哪算哪"。</b> 靠名字前缀猜会漏，靠"引用面里没有就当没有"
+    /// 会让"忘了加引用"与"有意豁免"变成同一种绿灯——而后者正是 §611 那类假绿的入口。
+    /// </para>
+    /// </remarks>
+    internal static IReadOnlyList<string> AssemblyGuardExemptProjects { get; } = ["Dsh.Desktop"];
+
     internal static IReadOnlyList<string> SourceAssemblyNames() =>
         [.. Directory.GetFiles(Path.Combine(Root, "src"), "*.csproj", SearchOption.AllDirectories)
             .Select(static path => Path.GetFileNameWithoutExtension(path))

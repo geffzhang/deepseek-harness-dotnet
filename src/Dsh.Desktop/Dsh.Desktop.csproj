@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    桌面宿主（`C396`）：Avalonia 12 ＋ TKCode.Arc 的原生前端。
+
+    **它是叶子工程**：只引核心（本片先是空的，P2 才接 `Dsh.Boot.Host`），不被任何工程引用。
+    架构护栏 `UiIndependenceTests` 钉住了这条反向边——L1–L5 引用它或引用 Avalonia 即红。
+
+    **AOT 属性逐项目声明**（`Directory.Build.props` 里不设，见那里的注）：
+    应用本身开 `PublishAot` 是为了让 P1 的验收成立（"发布得过"是这条路线唯一的硬风险）；
+    但**不开 `IsAotCompatible`**——那是给库用的分析器，它会把 XAML 生成代码里的反射路径
+    全部报成 IL2026，而那些路径由 XAML 编译器自己保证（`AvaloniaUseCompiledBindingsByDefault`）。
+    库侧（`TKCode.Arc`）自己声明了 AOT/trim 兼容，这里不替它背书。
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Dsh.Desktop</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <PublishAot>true</PublishAot>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="TKCode.Arc" />
+  </ItemGroup>
+
+</Project>

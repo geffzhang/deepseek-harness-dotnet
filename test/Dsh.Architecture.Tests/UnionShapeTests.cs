@@ -183,7 +183,10 @@ public sealed class UnionShapeTests
     {
         var unions = new List<UnionScanner.UnionType>();
         var typeCount = 0;
-        var assemblies = DshRepository.SourceAssemblyNames();
+        // 桌面宿主不参与程序集级护栏（`C396`）：读它会连 Avalonia 一起拖进这个测试工程。
+        var assemblies = DshRepository.SourceAssemblyNames()
+            .Where(n => !DshRepository.AssemblyGuardExemptProjects.Contains(n, StringComparer.Ordinal))
+            .ToList();
         Assert.True(assemblies.Count >= 32, $"只看到 {assemblies.Count} 个 src 工程 —— 护栏看不见东西。");
 
         foreach (var assembly in assemblies)

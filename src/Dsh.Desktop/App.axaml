@@ -1,0 +1,11 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Dsh.Desktop.App"
+             RequestedThemeVariant="Default">
+  <!--
+    **不在这里挂 `FluentTheme`。** Arc 的 `UseArcControls()` 在 `BuildAvaloniaApp` 里把控件、
+    主题与设计令牌一起装进来（上游 README 的接入片段同样没有这一段）——这里再挂一份 Fluent
+    会与 Arc 的 token 系统打架，而且 `Avalonia.Themes.Fluent` 我们并没有引（只引了
+    `Avalonia` ＋ `Avalonia.Desktop` ＋ `TKCode.Arc`），类型解析不出来。
+  -->
+</Application>

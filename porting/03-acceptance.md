@@ -9304,3 +9304,29 @@ service 是 goal 域最后一大块。
   全仓 **8634 通过 / 13 跳过 / 0 失败（8647）**。
   ⚠️ 跑批时 `Dsh.Tools.Tests` **TIMEOUT**（机器负载，33 分钟的一轮），单跑 1217/1 全绿——
   这是脚本的每工程超时，不是失败；账本按单跑折算。
+## §682 P0+P1：桌面宿主的铁轨与空壳——**AOT 发布通过了**（2026-11-27）
+- **P0a 版本单点**：根 `Directory.Packages.props` 加三条 `PackageVersion`——`Avalonia` 12.2.0、
+  `Avalonia.Desktop` 12.2.0、`TKCode.Arc` 1.3.2-preview.6（**preview**，升级前先看它的 CHANGELOG，
+  IL2026 的修法都记在那里）。全仓只此一处。
+- **P0b 架构护栏**：新增 `UiIndependenceTests` 两条判据（36 → 38）：
+  ① 全仓扫描——除 `src/Dsh.Desktop` 外，任何工程不得有 `ProjectReference`／`PackageReference`
+  指向 `Avalonia*`／`TKCode.Arc`／`Dsh.Desktop`；`PackageVersion` 只允许出现在**根 CPM**（别处出现即"绕过单点"）；
+  ② 合成用例四种形状各喂一份（工程引用／包引用／别处 `PackageVersion`／桌面工程内的正对照），
+  因为"全仓今天干净"证不了规则会不会红。
+- **P0c 三条程序集级护栏加显式豁免表**：联合形状、反射围禁、护栏清单都要把 `src` 里每个 DLL 读进内存；
+  而 `Dsh.Desktop` 引着 Avalonia——给它补一条 `ProjectReference` 等于把整套 UI 栈拖进核心侧护栏，
+  正好违反第②条。于是 `DshRepository.AssemblyGuardExemptProjects = ["Dsh.Desktop"]`，
+  **显式一张表**，不是"扫到哪算哪"（后者会让"忘了加引用"与"有意豁免"变成同一种绿灯，§611 那类假绿）。
+- **P1 空壳**：`src/Dsh.Desktop`（Avalonia 12 ＋ `UseArcControls()` ＋ 一个 `arc:Button`）。
+  **关键验收：`dotnet publish -p:PublishAot=true` 通过** —— 30 MB 原生 exe ＋ `libSkiaSharp`／
+  `libHarfBuzzSharp`／`av_libglesv2` 三个原生库（AOT 下它们本来就以原生形态随行），
+  整目录 261 MB（含符号）。**这条路线唯一的硬风险到此排除。**
+- **决策：`Dsh.Desktop` 不进 `Dsh.slnx`。** 保持 `dotnet build Dsh.slnx` 零 UI 依赖、不拉 Avalonia；
+  它单独构建（`dotnet build src/Dsh.Desktop`）。代价写清楚：CI 现在**不覆盖**它，
+  P2 要为它单开一条车道——这条不能忘，否则"能发但没人验"。
+- **四处踩坑（都是机械层，但都值得记）**：① `PackageVersion` 必须写在 `<ItemGroup>` 里
+  （插到 `</Project>` 前 ⇒ `NU1010`）；② `FluentTheme` 解析不出来——Arc 自己在 `BuildAvaloniaApp`
+  里装主题，而我们没引 `Avalonia.Themes.Fluent`；③ `Path.GetFileNameWithoutExtension("TKCode.Arc")`
+  ＝ `"TKCode"`——**包 id 里的点不是扩展名**，规则一度对 Arc 永远不中（合成用例抓出来的）；
+  ④ `IReadOnlyList.Count` 换成数组就成了 `.Length`（编译错），改 `.ToList()`。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；全仓 **8636 通过 / 13 跳过 / 0 失败（8649）**。

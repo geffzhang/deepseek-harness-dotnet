@@ -57027,3 +57027,26 @@ line cannot grow memory without bound"。先把整行攒进缓冲再截断，缓
 
 **`fs` 家族到此完整**：词表 → 观测策略 → 本地后端 → 沙箱后端 → 三个工具（定义＋执行＋装配）。
 只剩 `read-image`(350) 一族与 §681 记下的 prompt 段。
+## §682 P0+P1 已落：铁轨与空壳，**AOT 发布通过**（2026-11-27）
+
+**P1 的唯一验收目标达成了**：`dotnet publish -p:PublishAot=true` 出得来——30 MB 原生 exe ＋
+Skia/HarfBuzz/GLES 三个原生库。这条路线最大的不确定性（Avalonia＋Skia 在 AOT 下能不能发）
+到此排除，后面每一步都只是工作量问题。
+
+**四处铁轨**：
+① 根 CPM 三条 `PackageVersion`（Avalonia 12.2.0／Avalonia.Desktop／TKCode.Arc 1.3.2-preview.6），全仓只此一处；
+② `UiIndependenceTests`（护栏 36 → 38）：核心不得引 UI 栈或桌面工程、`PackageVersion` 只许在根 CPM，
+   四种形状各喂一份合成用例（"全仓今天干净"证不了规则会不会红）；
+③ 三条程序集级护栏加**显式豁免表** `AssemblyGuardExemptProjects = ["Dsh.Desktop"]`——
+   给测试工程补引用会把 Avalonia 拖进核心侧护栏，正好违反第②条；
+④ `Dsh.Desktop` **不进 `Dsh.slnx`**：核心构建保持零 UI 依赖。代价是 CI 现在不覆盖它，
+   **P2 必须为它单开一条车道**（能发但没人验，等于没有）。
+
+**四处机械坑**：`PackageVersion` 必须在 `<ItemGroup>` 内（NU1010）；`FluentTheme` 不引包就解析不出来
+（Arc 自己装主题）；`Path.GetFileNameWithoutExtension("TKCode.Arc")` ＝ `"TKCode"`（包 id 的点不是扩展名，
+规则一度对 Arc 永远不中）；`IReadOnlyList.Count` 换数组就是 `.Length`。
+
+读数：护栏 36 → **38**；全仓 **8636 / 13 / 0（8649）**。
+
+**下一片（P2）**：把 `Dsh.Boot.Host` 挂进桌面宿主，跑**一条竖切**——发一句 → 流式回显 →
+一次 `read` 调用 → 结果卡片。同时给 `Dsh.Desktop` 开 CI 车道。
