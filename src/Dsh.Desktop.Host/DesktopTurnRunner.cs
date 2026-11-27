@@ -103,6 +103,48 @@ public sealed class DesktopTurnRunner
         }));
     }
 
+    /// <summary>
+    /// 把**已落盘的历史事件**投影成与实时完全相同的那几支（`C403`）。
+    /// </summary>
+    /// <param name="events">会话日志里的事件（按落盘序）。</param>
+    /// <remarks>
+    /// ⚠️ **回放与实时共用 `CardOf` 与同一支封闭并集**，不做第二套渲染：
+    /// 两套渲染迟早会在某一张卡片上分岔，而症状是"重开后这张卡长得不一样"。
+    /// 用户消息与状态事件不投影——时间线是给人看"做了什么"，不是日志转储。
+    /// </remarks>
+    public void Replay(IEnumerable<SessionEvent> events)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        foreach (var evt in events)
+        {
+            switch (evt)
+            {
+                case ToolCallEvent call:
+                    _callsById[call.CallId.Value] = (call.Name, call.Arguments);
+                    Append(new DesktopTurnEvent.ToolCall(call.Name, call.Arguments));
+                    break;
+                case ToolResultEvent result:
+                    var callRecord = CallOf(result);
+                    Append(new DesktopTurnEvent.ToolResult(
+                        callRecord.Name, CardOf(result, callRecord, _agent)));
+                    break;
+                case AssistantMessageEvent assistant:
+                    foreach (var block in assistant.Message.Content)
+                    {
+                        if (block is TextBlock text)
+                        {
+                            Append(new DesktopTurnEvent.TextDelta(text.Text));
+                        }
+                    }
+
+                    break;
+                case TurnEndEvent:
+                    Append(new DesktopTurnEvent.Completed());
+                    break;
+            }
+        }
+    }
+
     /// <summary>发一句，并等到这一轮安顿下来。</summary>
     /// <param name="text">用户正文。</param>
     /// <returns>这一轮收敛。</returns>

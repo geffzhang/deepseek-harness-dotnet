@@ -170,7 +170,8 @@ public static class DesktopBoot
                 .GetAwaiter().GetResult();
             return new DesktopWorkspaceState(
                 new DesktopStatus(result.Workspace, result.Tools, Error: null),
-                new DesktopWorkspace(result, provider, model));
+                DesktopWorkspace.CreateAsync(result, provider, model)
+                    .GetAwaiter().GetResult());
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

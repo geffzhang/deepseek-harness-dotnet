@@ -138,4 +138,85 @@ public sealed class DesktopWorkspaceTests
         Assert.Contains(files, HasTurnStart);
         Assert.Empty(Directory.GetFiles(fixture.Root, "*.jsonl", SearchOption.AllDirectories));
     }
+
+    [Fact]
+    public async Task T2397ReopeningRestoresTheTimelineWithoutCallingTheModelAgain()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-restore");
+        var workspaceRoot = Path.Combine(
+            Path.GetDirectoryName(fixture.Root)!, $"dsh-restore-{Guid.NewGuid():N}");
+        var firstAdapter = new TurnAdapter();
+
+        var first = DesktopBoot.RunWorkspace(
+            [DesktopBoot.WorkspaceArgument, fixture.Root,
+             DesktopBoot.ConfigArgument, fixture.PathOf("config.json")],
+            new DesktopHostOptions
+            {
+                LlmAdapters = [new DesktopLlmAdapter("mock", firstAdapter)],
+                PersistenceRoot = workspaceRoot,
+            },
+            provider: "mock",
+            model: "mock");
+        Assert.False(first.Status.HasError);
+        await first.Workspace!.Current.SendAsync("one");
+
+        // 落盘是有界的异步收尾：等到定稿日志真出现再"关掉进程"。
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var files = Directory.Exists(workspaceRoot)
+                ? Directory.GetFiles(workspaceRoot, "*.jsonl", SearchOption.AllDirectories)
+                : [];
+            if (files.Length > 0 && files.Any(file =>
+                    File.ReadAllText(file).Contains("turn/start", StringComparison.Ordinal)))
+            {
+                break;
+            }
+
+            await Task.Delay(20);
+        }
+
+        // "关掉进程"：先收掉前一个 fiber 的写句柄，否则恢复会被所有权闸门拒绝。
+        await first.Workspace!.DisposeAsync();
+
+        // 第二次启动：假模型会**记账**，重开时一次都不该被调用。
+        var secondAdapter = new GuardedAdapter();
+        var second = DesktopBoot.RunWorkspace(
+            [DesktopBoot.WorkspaceArgument, fixture.Root,
+             DesktopBoot.ConfigArgument, fixture.PathOf("config.json")],
+            new DesktopHostOptions
+            {
+                LlmAdapters = [new DesktopLlmAdapter("mock", secondAdapter)],
+                PersistenceRoot = workspaceRoot,
+            },
+            provider: "mock",
+            model: "mock");
+        Assert.False(second.Status.HasError, second.Status.Error);
+
+        var restored = second.Workspace!;
+        Assert.Equal(["session-1"], restored.SessionIds());
+        var timeline = restored.Current.Events();
+        Assert.Contains(timeline, e => e is DesktopTurnEvent.TextDelta { Text: "one" });
+        Assert.Contains(timeline, e => e is DesktopTurnEvent.Completed);
+        Assert.Empty(secondAdapter.Calls);
+
+        // 恢复出来的会话还能继续发消息（复用同一条核心会话）。
+        await restored.Current.SendAsync("two");
+        Assert.Single(secondAdapter.Calls);
+    }
+
+    /// <summary>记录每次调用的假模型；重开阶段必须零调用。</summary>
+    private sealed class GuardedAdapter : LlmAdapter
+    {
+        /// <summary>已经发生的调用。</summary>
+        public List<string> Calls { get; } = [];
+
+        /// <inheritdoc />
+        public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)
+        {
+            await Task.Yield();
+            Calls.Add("called");
+            yield return new TextDeltaChunk(0, "fresh");
+            yield return new FinishChunk(StopFinish.Instance);
+        }
+    }
 }

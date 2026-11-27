@@ -9654,3 +9654,23 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
   全仓 **8661 通过 / 13 跳过 / 0 失败（8674）**（`Dsh.Desktop.Host.Tests` 18 → **19**）；
   差异账 **458** 条（新增 `C403`，`gap`）／硬错误 0。本片未重跑 AOT（新增的是装配分支，§693 已验产物）。
+## §696 P3c：重开恢复时间线，`C403` 关账（2026-11-28）
+- **`DesktopWorkspace.CreateAsync`**：`sessionPersistence` 在册时列出所有已落盘会话并逐个恢复；
+  恢复出的会话**替换**初始空会话，不能与它并列（否则每重开一次就多一个 session-1）。
+  核心 id `desk-session-N` 映射回桌面 id `session-N`——前者是日志键，后者是界面标签。
+- **`DesktopSession.RestoreAsync`**：走 `AgentRegistry.ResumeAsync`，元数据来自盘上的头，
+  调用方给不了也不该给（`ResumeAgentOptions` 没有 `Meta` 那一格，与创建相反）。
+- **`DesktopTurnRunner.Replay`**：把历史事件投影成与实时**同一支封闭并集**
+  （文本／工具调用／工具结果／回合结束），卡片共用 `CardOf`。
+  不做第二套渲染——两套渲染迟早会在某张卡片上分岔，症状是"重开后这张卡长得不一样"。
+  用户消息与状态事件不投影：时间线是给人看"做了什么"，不是日志转储。
+- **`DesktopWorkspace.DisposeAsync`**：收掉 fiber 的写句柄，相当于"关掉进程"。
+  ⚠️ 不关会撞 `SessionAlreadyOwnedException`——那是**重开**与**再开一个**的区别；
+  恢复的所有权闸门本来就该拒绝后者。
+- **判据** T2397：两次启动跑同一落盘根——第一次发一句、等定稿 `.jsonl`、关掉 fiber；
+  第二次断言恢复出 `session-1`、时间线含 one 与 Completed、**零新模型调用**，
+  随后再发一句调用数为 1（证明恢复出来的是能用的活会话，不是只读快照）。
+- **定向变异 M35**（`Replay` 不放历史）⇒ T2397 红；未跑完整 baseline 矩阵。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
+  全仓 **8662 通过 / 13 跳过 / 0 失败（8675）**（`Dsh.Desktop.Host.Tests` 19 → **20**）；
+  差异账 **458** 条（`C403` 已闭合）／硬错误 0。本片未重跑 AOT（纯托管恢复链，§693 已验产物）。

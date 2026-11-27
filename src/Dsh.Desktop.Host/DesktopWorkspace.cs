@@ -1,5 +1,8 @@
 namespace Dsh.Desktop.Host;
 
+using Dsh.Session;
+using Dsh.Session.Persistence;
+
 /// <summary>
 /// 桌面上"项目 → 会话 → 时间线"的中间一层：持有多个会话，任一时刻只有一个当前会话（P3a）。
 /// </summary>
@@ -41,6 +44,71 @@ public sealed class DesktopWorkspace
         _order.Add(first.Id);
         _currentId = first.Id;
     }
+
+    /// <summary>
+    /// 装工作区：`sessionPersistence` 在册时把所有已落盘会话恢复出来（`C403`）。
+    /// </summary>
+    /// <param name="boot">装好的宿主。</param>
+    /// <param name="provider">模型提供方路由。</param>
+    /// <param name="model">模型名。</param>
+    /// <returns>工作区。</returns>
+    public static async Task<DesktopWorkspace> CreateAsync(
+        DesktopBootResult boot, string provider = "desktop", string model = "desktop")
+    {
+        ArgumentNullException.ThrowIfNull(boot);
+        var workspace = new DesktopWorkspace(boot, provider, model);
+        var persistence = boot.Context.Get<SessionPersistence>(SessionPersistence.ServiceName, strict: false);
+        if (persistence is null)
+        {
+            return workspace;
+        }
+
+        var snapshots = await persistence.ListAsync().ConfigureAwait(false);
+        if (snapshots.Count == 0)
+        {
+            return workspace;
+        }
+
+        // ⚠️ 恢复出来的会话**替换**初始那个空会话，不能与它并列：
+        //    否则重开一次就多一个"session-1"，用户看到的是两遍同一段历史。
+        lock (workspace._gate)
+        {
+            workspace._sessions.Clear();
+            workspace._order.Clear();
+        }
+
+        foreach (var snapshot in snapshots
+            .OrderBy(item => item.Header.Id.Value, StringComparer.Ordinal))
+        {
+            var coreId = snapshot.Header.Id;
+            var desktopId = coreId.Value.StartsWith("desk-", StringComparison.Ordinal)
+                ? coreId.Value["desk-".Length..]
+                : coreId.Value;
+            var restored = await DesktopSession.RestoreAsync(
+                boot, coreId, desktopId, provider, model).ConfigureAwait(false);
+            lock (workspace._gate)
+            {
+                workspace._sessions[desktopId] = restored;
+                workspace._order.Add(desktopId);
+            }
+        }
+
+        lock (workspace._gate)
+        {
+            workspace._currentId = workspace._order[0];
+        }
+
+        return workspace;
+    }
+
+    /// <summary>
+    /// 拆掉整个工作区（含写句柄），相当于"关掉进程"。
+    /// </summary>
+    /// <remarks>
+    /// 不拆就会撞 `SessionAlreadyOwnedException`：同一个会话仍被前一个 fiber 的写句柄占着，
+    /// 第二次装载会当成"有人在写"而拒绝恢复。这正是**重开**与"再开一个"的区别。
+    /// </remarks>
+    public async Task DisposeAsync() => await _boot.Context.Fiber.DisposeAsync().ConfigureAwait(false);
 
     /// <summary>当前会话的桌面身份。</summary>
     public string CurrentId

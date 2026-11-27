@@ -52,6 +52,39 @@ public sealed class DesktopSession
         _model = model;
     }
 
+    /// <summary>
+    /// 从持久化会话恢复出一个桌面会话（`C403`）：身份来自盘上的头，**不新建代理**。
+    /// </summary>
+    /// <param name="boot">装好的宿主。</param>
+    /// <param name="coreId">盘上的会话 id。</param>
+    /// <param name="desktopId">桌面侧的标签。</param>
+    /// <param name="provider">模型提供方路由。</param>
+    /// <param name="model">模型名。</param>
+    /// <returns>已经带着历史时间线的会话。</returns>
+    public static async Task<DesktopSession> RestoreAsync(
+        DesktopBootResult boot,
+        SessionId coreId,
+        string desktopId,
+        string provider,
+        string model)
+    {
+        ArgumentNullException.ThrowIfNull(boot);
+        var agents = boot.Context.Get<AgentRegistry>(AgentRegistry.ServiceName)
+            ?? throw new InvalidOperationException("agents is not mounted; desktop cannot resume a session");
+        var handle = await agents.ResumeAsync(boot.Context, new ResumeAgentOptions
+        {
+            ResumeSessionId = coreId,
+            AgentOptions = new AgentOptions { Provider = provider, Model = model },
+        }).ConfigureAwait(false);
+
+        var session = new DesktopSession(boot, provider, model, desktopId);
+        session._handle = handle;
+        session._runner = new DesktopTurnRunner(boot.Context, handle.Agent);
+        session._runner.Replay(handle.Agent.Session.SnapshotEvents());
+        session._events.AddRange(session._runner.Events());
+        return session;
+    }
+
     /// <summary>到目前为止的整条时间线（按到达序）。</summary>
     /// <returns>快照。</returns>
     public IReadOnlyList<DesktopTurnEvent> Events()
