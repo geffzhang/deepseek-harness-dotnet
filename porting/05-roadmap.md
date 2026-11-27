@@ -57180,3 +57180,14 @@ Skia/HarfBuzz/GLES 三个原生库。这条路线最大的不确定性（Avaloni
 
 **下一片**：`C402` 审批的"待决对象＋卡片"进桌面时间线（要给 `DesktopTurnEvent` 加一支封闭事例，
 并同步 `UnionShapeTests`），之后是 AOT 产物真跑 read/write/edit 的自检。
+
+## §692 P2.4c 已落：待决审批进时间线，C402 关账（2026-11-27）
+
+**一句话**：审批提问在工具执行之前变成一支 `ApprovalPending` 值（工具名＋理由），
+回答后跟一支 `ApprovalResolved`（结局）；桌面把它画成一张卡，而不是让人看工具最终失败猜原因。
+
+**取舍**：为控制成本，本片用独立的小脚本 `porting/scripts/mut_approval.py` 跑两条定向变异，
+没有重跑 10 套 baseline 的完整矩阵；这点在验收账里如实记。
+
+**下一片**：AOT 产物加一条真跑 read/write/edit 的自检（现在 `--boot-check` 只验装配）；
+之后是"项目 → 会话 → 时间线"的持久化与切换（借 `22-octopus-reference.md` 的信息架构）。

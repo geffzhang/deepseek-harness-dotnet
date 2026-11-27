@@ -1,5 +1,6 @@
 namespace Dsh.Desktop.Host;
 
+using Dsh.Session;
 using Dsh.Tools;
 
 /// <summary>
@@ -22,6 +23,8 @@ public union DesktopTurnEvent(
     DesktopTurnEvent.TextDelta,
     DesktopTurnEvent.ToolCall,
     DesktopTurnEvent.ToolResult,
+    DesktopTurnEvent.ApprovalPending,
+    DesktopTurnEvent.ApprovalResolved,
     DesktopTurnEvent.Completed)
 {
     /// <summary>模型开始一次尝试（第一个 chunk 之前）。</summary>
@@ -42,6 +45,19 @@ public union DesktopTurnEvent(
     /// <param name="Name">工具名。</param>
     /// <param name="Card">收窄后的卡片；工具没有呈现回调时为 <see langword="null"/>。</param>
     public sealed record ToolResult(string Name, ToolResultView? Card);
+
+    /// <summary>
+    /// 一次正在等人的审批（`C402`）。**待决对象是值，不是一个"稍后再说"的回调**——
+    /// 界面拿得到工具名与理由，才知道该把哪张卡片摆到人面前。
+    /// </summary>
+    /// <param name="ToolName">请求升级的工具。</param>
+    /// <param name="Reason">审计理由（含目标模式）。</param>
+    public sealed record ApprovalPending(string ToolName, string Reason);
+
+    /// <summary>同一次审批的收束；结局与待决对象一一对上。</summary>
+    /// <param name="ToolName">请求升级的工具。</param>
+    /// <param name="Outcome">人的决定。</param>
+    public sealed record ApprovalResolved(string ToolName, ApprovalOutcome Outcome);
 
     /// <summary>这一轮结束（回合的终态事件已经落盘）。</summary>
     public sealed record Completed();

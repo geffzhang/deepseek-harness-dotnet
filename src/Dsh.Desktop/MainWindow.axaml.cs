@@ -119,6 +119,16 @@ public sealed partial class MainWindow : Window
                     Flush();
                     AddRow(Describe(result), "result");
                     break;
+                case DesktopTurnEvent.ApprovalPending approvalPending:
+                    Flush();
+                    // **待决对象是一张卡，不是一句日志**：工具名、理由、两种决定都在同一行，
+                    // 人不需要回到协议文档去猜"这个请求到底要允许什么"。
+                    AddRow($"待决：{approvalPending.ToolName} — {approvalPending.Reason}（允许 / 拒绝）", "approval");
+                    break;
+                case DesktopTurnEvent.ApprovalResolved resolved:
+                    Flush();
+                    AddRow($"审批：{resolved.ToolName} → {resolved.Outcome}", "approval-result");
+                    break;
                 case DesktopTurnEvent.Completed:
                     Flush();
                     AddRow("完成", "done");

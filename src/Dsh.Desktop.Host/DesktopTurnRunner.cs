@@ -32,7 +32,8 @@ public sealed class DesktopTurnRunner
     // ⚠️ `ToolResultEvent` 自己**不带工具名**——它只有 `ToolCallId`。名字与原始参数都要从
     //    先前那条 `ToolCallEvent` 借；存两份而不是只存名字，是为了卡片与执行共用同一份参数文本。
     private readonly Dictionary<string, (string Name, string Arguments)> _callsById = new(StringComparer.Ordinal);
-    private readonly List<IEffectHandle> _subscriptions = [];
+    // 订阅本身是 IDisposable：cordis 的事件句柄和小扇出的退订句柄都要在这里收着。
+    private readonly List<IDisposable> _subscriptions = [];
 
     /// <summary>挂到一个活代理上。</summary>
     /// <param name="ctx">启动上下文（从这里读 `tools` 服务）。</param>
@@ -67,6 +68,13 @@ public sealed class DesktopTurnRunner
 
             return null;
         }));
+
+        // 审批桥在**工具执行之前**发待决对象；这一支不来自会话事件，得单独接。
+        if (ctx.Get<DesktopApprovalFeed>(DesktopApprovalFeed.ApprovalFeedServiceName, strict: false)
+            is { } approvalFeed)
+        {
+            _subscriptions.Add(approvalFeed.Subscribe(Append));
+        }
 
         _subscriptions.Add(ctx.On(SessionStore.EventEvent, args =>
         {

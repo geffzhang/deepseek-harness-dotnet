@@ -3,6 +3,7 @@ namespace Dsh.Desktop.Tests;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Dsh.Desktop.Host;
+using Dsh.Session;
 using Dsh.Tools;
 
 /// <summary>
@@ -47,6 +48,34 @@ public sealed class MainWindowTimelineTests
         // 每一行有稳定的名字：判据不必依赖"第几行"这种脆弱坐标。
         var timeline = window.FindControl<StackPanel>("Timeline")!;
         Assert.Equal("event-1-stream", ((TextBlock)timeline.Children[1]).Name);
+    }
+
+    [AvaloniaFact]
+    public void T2391ThePendingApprovalShowsItsObjectReasonAndOutcome()
+    {
+        var window = new MainWindow(new DesktopStatus("/tmp/ws", ["write"], Error: null));
+
+        window.RenderEvents([
+            new DesktopTurnEvent.ApprovalPending(
+                "write", "escalate sandbox to danger-full-access: need it"),
+            new DesktopTurnEvent.ApprovalResolved(
+                "write", ApprovalOutcome.AllowedOnce),
+        ]);
+
+        var rows = Text(window).ToArray();
+        Assert.Equal(2, rows.Length);
+
+        // **待决对象**要有工具名、理由与两种决定——人不能靠猜知道"问的是什么"。
+        Assert.Contains("待决：write", rows[0], StringComparison.Ordinal);
+        Assert.Contains("danger-full-access", rows[0], StringComparison.Ordinal);
+        Assert.Contains("允许 / 拒绝", rows[0], StringComparison.Ordinal);
+
+        // 结论与待决对象一一对应，且逐字带出结局（ AllowedOnce / Rejected 长得太像）。
+        Assert.Equal("审批：write → AllowedOnce", rows[1]);
+
+        var timeline = window.FindControl<StackPanel>("Timeline")!;
+        Assert.Equal("event-0-approval", ((TextBlock)timeline.Children[0]).Name);
+        Assert.Equal("event-1-approval-result", ((TextBlock)timeline.Children[1]).Name);
     }
 
     [AvaloniaFact]
