@@ -55,6 +55,11 @@ public sealed record DesktopBootState(DesktopStatus Status, DesktopSession? Sess
 /// <param name="Workspace">工作区；失败启动为 <see langword="null"/>。</param>
 public sealed record DesktopWorkspaceState(DesktopStatus Status, DesktopWorkspace? Workspace);
 
+/// <summary>一次带项目集合的桌面启动（P3f）。</summary>
+/// <param name="Status">界面要显示的状态。</param>
+/// <param name="Projects">项目集合；失败启动为 <see langword="null"/>。</param>
+public sealed record DesktopProjectsState(DesktopStatus Status, DesktopProjects? Projects);
+
 /// <summary>
 /// 进程启动时的核心装配（`C396` / P2.1）：把命令行与默认路径翻成一次 <see cref="DesktopHost"/> 启动。
 /// </summary>
@@ -191,6 +196,39 @@ public static class DesktopBoot
         {
             return new DesktopWorkspaceState(
                 DesktopStatus.Failed($"{error.GetType().Name}: {error.Message}"), Workspace: null);
+        }
+    }
+
+    /// <summary>按命令行装起核心，并交出带项目集合的桌面。</summary>
+    /// <param name="args">进程参数。</param>
+    /// <param name="options">装配的可注入部分。</param>
+    /// <param name="provider">模型提供方路由。</param>
+    /// <param name="model">模型名。</param>
+    /// <returns>状态＋项目集合。</returns>
+    public static DesktopProjectsState RunProjects(
+        IReadOnlyList<string> args,
+        DesktopHostOptions? options = null,
+        string provider = "desktop",
+        string model = "desktop")
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        try
+        {
+            var effective = options ?? new DesktopHostOptions
+            {
+                PersistenceRoot = DefaultPersistencePath(),
+            };
+            var result = DesktopHost.StartAsync(
+                WorkspaceOf(args), ConfigOf(args), effective)
+                .GetAwaiter().GetResult();
+            return new DesktopProjectsState(
+                new DesktopStatus(result.Workspace, result.Tools, Error: null),
+                DesktopProjects.CreateAsync(result, provider, model).GetAwaiter().GetResult());
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return new DesktopProjectsState(
+                DesktopStatus.Failed($"{error.GetType().Name}: {error.Message}"), Projects: null);
         }
     }
 

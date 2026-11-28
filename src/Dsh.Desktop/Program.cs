@@ -42,7 +42,7 @@ internal static class Program
             return DesktopBoot.LlmCheck(args, llmProbe);
         }
 
-        var boot = DesktopBoot.RunWorkspace(args);
+        var boot = DesktopBoot.RunProjects(args);
         BuildAvaloniaApp(boot).StartWithClassicDesktopLifetime(args);
         return 0;
     }
@@ -62,6 +62,22 @@ internal static class Program
         {
             Status = boot.Status,
             Workspace = boot.Workspace,
+        })
+        .UsePlatformDetect()
+        .UseArc(arc => arc
+            .UseArcControls()
+            .WithTheme(theme => theme
+                .Appearance(ArcAppearance.System)
+                .Accent(ArcAccentPreset.Neutral)));
+
+    /// <summary>把一份带项目集合的启动交给应用（P3f）。</summary>
+    /// <param name="boot">启动状态＋项目集合。</param>
+    /// <returns>应用构建器。</returns>
+    public static AppBuilder BuildAvaloniaApp(DesktopProjectsState boot) =>
+        AppBuilder.Configure(() => new App
+        {
+            Status = boot.Status,
+            Projects = boot.Projects,
         })
         .UsePlatformDetect()
         .UseArc(arc => arc

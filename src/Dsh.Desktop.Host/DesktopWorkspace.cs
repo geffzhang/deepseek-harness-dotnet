@@ -22,6 +22,7 @@ public sealed class DesktopWorkspace
     private readonly DesktopBootResult _boot;
     private readonly string _provider;
     private readonly string _model;
+    private readonly string _prefix;
     private readonly object _gate = new();
     private readonly Dictionary<string, DesktopSession> _sessions = new(StringComparer.Ordinal);
     private readonly List<string> _order = [];
@@ -31,15 +32,20 @@ public sealed class DesktopWorkspace
     /// <param name="boot">启动结果。</param>
     /// <param name="provider">模型提供方路由。</param>
     /// <param name="model">模型名。</param>
+    /// <param name="prefix">项目隔离用的桌面会话 id 前缀。</param>
     public DesktopWorkspace(
-        DesktopBootResult boot, string provider = "desktop", string model = "desktop")
+        DesktopBootResult boot,
+        string provider = "desktop",
+        string model = "desktop",
+        string prefix = "")
     {
         ArgumentNullException.ThrowIfNull(boot);
         _boot = boot;
         _provider = provider;
         _model = model;
+        _prefix = prefix;
 
-        var first = new DesktopSession(boot, provider, model, "session-1");
+        var first = new DesktopSession(boot, provider, model, prefix + "session-1");
         _sessions.Add(first.Id, first);
         _order.Add(first.Id);
         _currentId = first.Id;
@@ -51,12 +57,13 @@ public sealed class DesktopWorkspace
     /// <param name="boot">装好的宿主。</param>
     /// <param name="provider">模型提供方路由。</param>
     /// <param name="model">模型名。</param>
+    /// <param name="prefix">项目隔离用的桌面会话 id 前缀。</param>
     /// <returns>工作区。</returns>
     public static async Task<DesktopWorkspace> CreateAsync(
-        DesktopBootResult boot, string provider = "desktop", string model = "desktop")
+        DesktopBootResult boot, string provider = "desktop", string model = "desktop", string prefix = "")
     {
         ArgumentNullException.ThrowIfNull(boot);
-        var workspace = new DesktopWorkspace(boot, provider, model);
+        var workspace = new DesktopWorkspace(boot, provider, model, prefix);
         var persistence = boot.Context.Get<SessionPersistence>(SessionPersistence.ServiceName, strict: false);
         if (persistence is null)
         {
@@ -138,7 +145,7 @@ public sealed class DesktopWorkspace
     {
         lock (_gate)
         {
-            var id = $"session-{_order.Count + 1}";
+            var id = $"{_prefix}session-{_order.Count + 1}";
             var session = new DesktopSession(_boot, _provider, _model, id);
             _sessions.Add(id, session);
             _order.Add(id);

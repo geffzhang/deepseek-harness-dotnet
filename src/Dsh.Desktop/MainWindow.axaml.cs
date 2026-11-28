@@ -20,7 +20,8 @@ using Dsh.Tools;
 public sealed partial class MainWindow : Window
 {
     private readonly DesktopSession? _session;
-    private readonly DesktopWorkspace? _workspace;
+    private readonly DesktopProjects? _projects;
+    private DesktopWorkspace? _workspace;
     private DesktopSession? _current;
     private bool _switching;
 
@@ -50,19 +51,94 @@ public sealed partial class MainWindow : Window
     /// <param name="session">单会话（兼容旧入口）。</param>
     /// <param name="workspace">多会话工作区；给了它就以它的当前会话为准。</param>
     public MainWindow(DesktopStatus status, DesktopSession? session, DesktopWorkspace? workspace)
+        : this(status, session, workspace, null)
+    {
+    }
+
+    /// <summary>按启动状态与项目集合建主窗口（P3f）。</summary>
+    /// <param name="status">核心的启动状态。</param>
+    /// <param name="session">单会话（兼容旧入口）。</param>
+    /// <param name="workspace">多会话工作区（兼容旧入口）。</param>
+    /// <param name="projects">项目集合；给了它就以当前项目的工作区为准。</param>
+    public MainWindow(
+        DesktopStatus status,
+        DesktopSession? session,
+        DesktopWorkspace? workspace,
+        DesktopProjects? projects)
     {
         ArgumentNullException.ThrowIfNull(status);
         _session = session;
-        _workspace = workspace;
-        _current = workspace?.Current ?? session;
+        _projects = projects;
+        _workspace = projects?.Current.Workspace ?? workspace;
+        _current = _workspace?.Current ?? session;
 
         InitializeComponent();
         Apply(status);
+        RefreshProjectPicker();
         RefreshSessionPicker();
 
         SendButton.Click += OnSend;
         NewSessionButton.Click += OnNewSession;
         SessionPicker.SelectionChanged += OnSessionChanged;
+        NewProjectButton.Click += OnNewProject;
+        ProjectPicker.SelectionChanged += OnProjectChanged;
+    }
+
+    private void RefreshProjectPicker()
+    {
+        if (_projects is null)
+        {
+            ProjectPicker.ItemsSource = null;
+            ProjectPicker.IsVisible = false;
+            NewProjectButton.IsVisible = false;
+            return;
+        }
+
+        ProjectPicker.IsVisible = true;
+        NewProjectButton.IsVisible = true;
+        ProjectPicker.ItemsSource = _projects.ProjectIds();
+        ProjectPicker.SelectedItem = _projects.CurrentId;
+    }
+
+    private void OnNewProject(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
+    {
+        if (_projects is null)
+        {
+            return;
+        }
+
+        SwitchProject(_projects.Create());
+    }
+
+    private void OnProjectChanged(object? sender, SelectionChangedEventArgs args)
+    {
+        if (_projects is null || _switching || ProjectPicker.SelectedItem is not string id)
+        {
+            return;
+        }
+
+        SwitchProject(_projects.Switch(id));
+    }
+
+    private void SwitchProject(DesktopProject project)
+    {
+        // ⚠️ 切项目时**整条会话选择器都换掉**，而不是把新会话追加进旧列表：
+        //    那会让"项目 A 的 session-1"和"项目 B 的 session-1"两个同名身份同时出现在界面上。
+        _workspace = project.Workspace;
+        _current = _workspace.Current;
+        _switching = true;
+        try
+        {
+            RefreshProjectPicker();
+            RefreshSessionPicker();
+        }
+        finally
+        {
+            _switching = false;
+        }
+
+        RenderEvents(_current.Events());
+        SendError.IsVisible = false;
     }
 
     private void RefreshSessionPicker()

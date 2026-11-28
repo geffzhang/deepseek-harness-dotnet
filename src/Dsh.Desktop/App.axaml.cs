@@ -22,6 +22,9 @@ public sealed partial class App : Application
     /// <summary>这一次启动的多会话工作区；给了它窗口就显示会话切换。</summary>
     public DesktopWorkspace? Workspace { get; init; }
 
+    /// <summary>这一次启动的项目集合；给了它窗口就显示项目切换。</summary>
+    public DesktopProjects? Projects { get; init; }
+
     /// <inheritdoc />
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -30,7 +33,7 @@ public sealed partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow(Status, Session, Workspace);
+            desktop.MainWindow = new MainWindow(Status, Session, Workspace, Projects);
         }
 
         base.OnFrameworkInitializationCompleted();
