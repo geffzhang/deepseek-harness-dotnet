@@ -57234,3 +57234,14 @@ read/write/edit、回读文件确认内容、断言三个卡片，CI 的 aot 车
 **下一片**：接入 `E://GitHub//LlmTestServer//` 仿真模型服务，让桌面走**真 HTTP 请求**
 而不是内存假适配器——上游 SDK 不变，只换 base URL；
 判据要看仿真服务记下的实际请求（tool schema 与历史都真发过）。
+
+## §697 已落：接入 LlmTestServer 仿真模型服务（2026-11-28）
+
+**一句话**：桌面通过 `OpenAiCompatibleLlmAdapter` 打真 HTTP 到 `http://localhost:8080/openai/v1`，
+服务记下的请求里有系统提示词、工具声明与 `file_path`；普通车道与 AOT 产物都拿到逐字回显。
+
+**刻意不留的假象**：验收脚本核对的是**服务端证据**，不是应用自己说成功——
+只判 `--llm-check` 的 `ok` 会放过"根本没发请求"。
+
+**下一片（P3d）**关 `C404`：把 `stream:false` 改成真 SSE 增量解析，
+并钉住"分块边界变化时界面文案不变"（§689 的连续增量合并已经为此铺过路）。

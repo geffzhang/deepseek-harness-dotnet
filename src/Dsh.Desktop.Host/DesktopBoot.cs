@@ -1,8 +1,10 @@
 namespace Dsh.Desktop.Host;
 
+using Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Infra;
+using Dsh.Session;
 using Dsh.Tools;
 
 /// <summary>
@@ -78,6 +80,18 @@ public static class DesktopBoot
 
     /// <summary>工具自检参数名：真跑 read/write/edit 并把结果写进文件。</summary>
     public const string ToolCheckArgument = "--tool-check";
+
+    /// <summary>仿真模型自检参数名：用真 HTTP 请求发一句，把回显写进文件。</summary>
+    public const string LlmCheckArgument = "--llm-check";
+
+    /// <summary>仿真服务的 base URL（含 provider 命名空间）。</summary>
+    public const string LlmUrlArgument = "--llm-url";
+
+    /// <summary>仿真服务的 Bearer token。</summary>
+    public const string LlmKeyArgument = "--llm-key";
+
+    /// <summary>仿真服务的模型 id。</summary>
+    public const string LlmModelArgument = "--llm-model";
 
     /// <summary>默认配置相对路径（放在本机的应用数据目录下）。</summary>
     public const string DefaultConfigRelativePath = "dsh-desktop/config.json";
@@ -338,6 +352,90 @@ public static class DesktopBoot
             ?? throw new InvalidOperationException($"{name} definition is missing");
         var card = definition.PresentResult?.Invoke(arguments, new ToolResult([], false, success.Meta));
         lines.Add($"{name} {card?.GetType().Name ?? "no-card"}");
+    }
+
+    /// <summary>取仿真模型自检的结果路径。</summary>
+    /// <param name="args">进程参数。</param>
+    /// <returns>路径；没给这个开关则为 <see langword="null"/>。</returns>
+    public static string? LlmCheckPath(IReadOnlyList<string> args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        return ValueOf(args, LlmCheckArgument);
+    }
+
+    /// <summary>
+    /// 用**真 HTTP 请求**向仿真模型服务发一句，把回显写进文件（§697）。
+    /// </summary>
+    /// <param name="args">进程参数。</param>
+    /// <param name="path">结果文件路径。</param>
+    /// <returns>成功为 0，失败为 1。</returns>
+    public static int LlmCheck(IReadOnlyList<string> args, string path)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        var lines = new List<string>();
+        try
+        {
+            var url = ValueOf(args, LlmUrlArgument)
+                ?? throw new InvalidOperationException($"missing {LlmUrlArgument}");
+            var key = ValueOf(args, LlmKeyArgument)
+                ?? throw new InvalidOperationException($"missing {LlmKeyArgument}");
+            var model = ValueOf(args, LlmModelArgument)
+                ?? throw new InvalidOperationException($"missing {LlmModelArgument}");
+
+            const string provider = "sim";
+            var boot = DesktopHost.StartAsync(
+                WorkspaceOf(args),
+                ConfigOf(args),
+                new DesktopHostOptions
+                {
+                    LlmAdapters = [new DesktopLlmAdapter(
+                        provider, new OpenAiCompatibleLlmAdapter(url, model, key))],
+                }).GetAwaiter().GetResult();
+
+            var agents = boot.Context.Get<AgentRegistry>(AgentRegistry.ServiceName)
+                ?? throw new InvalidOperationException("agents is not mounted");
+            var handle = agents.CreateAsync(boot.Context, new CreateAgentOptions
+            {
+                SessionId = new SessionId("desk-llm-check"),
+                AgentOptions = new AgentOptions { Provider = provider, Model = model },
+            }).GetAwaiter().GetResult();
+
+            var events = new List<string>();
+            using var subscription = boot.Context.On(
+                AgentEventNames.AssistantStream,
+                wire =>
+                {
+                    if (wire[0] is AgentAssistantStreamPayload payload
+                        && payload.Frame is AssistantStreamFrame.Delta delta
+                        && delta.Chunk is TextDeltaChunk text)
+                    {
+                        events.Add(text.Text);
+                    }
+
+                    return null;
+                });
+
+            handle.Agent.Followup(Messages.CreateUserMessage([new TextBlock("say hello")]));
+            handle.Agent.WhenIdleAsync().GetAwaiter().GetResult();
+
+            var reply = string.Concat(events);
+            if (string.IsNullOrEmpty(reply))
+            {
+                throw new InvalidOperationException("the simulated model returned no text delta");
+            }
+
+            lines.Add("ok");
+            lines.Add($"model {model}");
+            lines.Add($"reply {reply}");
+            handle.Dispose().GetAwaiter().GetResult();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            lines.Add($"error {error.GetType().Name}: {error.Message}");
+        }
+
+        File.WriteAllText(path, string.Join(Environment.NewLine, lines) + Environment.NewLine);
+        return lines[0] == "ok" ? 0 : 1;
     }
 
     /// <summary>取 `--name value` 或 `--name=value` 的值。</summary>

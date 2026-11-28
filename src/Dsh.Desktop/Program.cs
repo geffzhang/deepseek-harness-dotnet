@@ -37,6 +37,11 @@ internal static class Program
             return DesktopBoot.ToolCheck(args, toolProbe);
         }
 
+        if (DesktopBoot.LlmCheckPath(args) is { } llmProbe)
+        {
+            return DesktopBoot.LlmCheck(args, llmProbe);
+        }
+
         var boot = DesktopBoot.RunWorkspace(args);
         BuildAvaloniaApp(boot).StartWithClassicDesktopLifetime(args);
         return 0;

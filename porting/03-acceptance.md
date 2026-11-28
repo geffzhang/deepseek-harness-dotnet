@@ -9674,3 +9674,24 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
   全仓 **8662 通过 / 13 跳过 / 0 失败（8675）**（`Dsh.Desktop.Host.Tests` 19 → **20**）；
   差异账 **458** 条（`C403` 已闭合）／硬错误 0。本片未重跑 AOT（纯托管恢复链，§693 已验产物）。
+## §697 接入 LlmTestServer 仿真模型服务：桌面走真 HTTP 请求（2026-11-28）
+- 新增 `OpenAiCompatibleLlmAdapter`：OpenAI-compatible wire（`chat/completions`），
+  base URL 指向 `http://localhost:8080/openai/v1`，Bearer key 与模型 id 从参数进。
+  请求体把本仓的 system／消息／历史／工具 schema 翻成 wire；响应翻成本仓 chunk 协议。
+- ⚠️ **AOT 坑**：`JsonArray.Add<T>` 与 `JsonSerializer.Serialize<T>` 带
+  `RequiresDynamicCode`／`RequiresUnreferencedCode`，警告即错误。
+  请求体改为**手写 JSON 字符串**＋ `JsonEncodedText.Encode` 转义，
+  工具参数表用仓内既有的 AOT 安全 `JsonNodes.To`。
+- **新增 `--llm-check <file>`**：装核心 → 注册真 HTTP 适配器 → 建代理 → 发一句 →
+  收流式文本 → 把 `ok/model/reply` 写文件（仍是 `WinExe`，结果走文件不走 stdout）。
+- **`porting/scripts/llm_sim_check.sh`**：自己启停本地仿真镜像、配置脚本化回复、
+  跑 `--llm-check`，并**核对仿真服务记下的证据**：`POST /openai/v1/chat/completions`
+  的状态码 200、请求里有系统提示词、`"tools"` 与 `file_path`。
+  只判"应用说自己成功"会放过"根本没发请求"。
+- **实测**：普通 dotnet 车道与 AOT 产物（34.10 MB）都跑通，回显逐字
+  `hello from the simulator`；仿真服务记下 2029B 的真实请求。
+  ⚠️ 普通回复与流式回复共用脚本队列，本适配器先把整条回复收下来再切帧——
+  "模型说了什么"与"UI 分几帧收到"暂时解耦（`C404`）。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
+  全仓 **8662 通过 / 13 跳过 / 0 失败（8675）**（本片无新增单测，验收走独立脚本）；
+  差异账 **459** 条（新增 `C404`：`gap`）／硬错误 0。
