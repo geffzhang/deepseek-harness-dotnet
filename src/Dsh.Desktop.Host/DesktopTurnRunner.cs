@@ -85,6 +85,10 @@ public sealed class DesktopTurnRunner
 
             switch (evt)
             {
+                case UserMessageEvent user:
+                    Append(new DesktopTurnEvent.UserText(string.Concat(
+                        user.Message.Content.OfType<TextBlock>().Select(block => block.Text))));
+                    break;
                 case ToolCallEvent call:
                     _callsById[call.CallId.Value] = (call.Name, call.Arguments);
                     Append(new DesktopTurnEvent.ToolCall(call.Name, call.Arguments));
@@ -110,7 +114,7 @@ public sealed class DesktopTurnRunner
     /// <remarks>
     /// ⚠️ **回放与实时共用 `CardOf` 与同一支封闭并集**，不做第二套渲染：
     /// 两套渲染迟早会在某一张卡片上分岔，而症状是"重开后这张卡长得不一样"。
-    /// 用户消息与状态事件不投影——时间线是给人看"做了什么"，不是日志转储。
+    /// 状态事件不投影——时间线是给人看"做了什么"，不是日志转储；用户消息要投影（§704）。
     /// </remarks>
     public void Replay(IEnumerable<SessionEvent> events)
     {
@@ -119,6 +123,10 @@ public sealed class DesktopTurnRunner
         {
             switch (evt)
             {
+                case UserMessageEvent user:
+                    Append(new DesktopTurnEvent.UserText(string.Concat(
+                        user.Message.Content.OfType<TextBlock>().Select(block => block.Text))));
+                    break;
                 case ToolCallEvent call:
                     _callsById[call.CallId.Value] = (call.Name, call.Arguments);
                     Append(new DesktopTurnEvent.ToolCall(call.Name, call.Arguments));

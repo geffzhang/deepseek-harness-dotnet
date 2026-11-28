@@ -294,6 +294,10 @@ public sealed partial class MainWindow : Window
         {
             switch (evt)
             {
+                case DesktopTurnEvent.UserText user:
+                    Flush();
+                    AddRow($"你：{user.Text}", "user");
+                    break;
                 case DesktopTurnEvent.StreamStarted started:
                     Flush();
                     AddRow($"开始（回合 {started.Turn}／步 {started.Step}）", "step");

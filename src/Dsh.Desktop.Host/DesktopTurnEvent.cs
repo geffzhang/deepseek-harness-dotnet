@@ -19,6 +19,7 @@ using Dsh.Tools;
 /// </para>
 /// </remarks>
 public union DesktopTurnEvent(
+    DesktopTurnEvent.UserText,
     DesktopTurnEvent.StreamStarted,
     DesktopTurnEvent.TextDelta,
     DesktopTurnEvent.ToolCall,
@@ -27,6 +28,10 @@ public union DesktopTurnEvent(
     DesktopTurnEvent.ApprovalResolved,
     DesktopTurnEvent.Completed)
 {
+    /// <summary>人刚发出的一句（§704 真机走查补回：此前桌面时间线只显示模型那一半）。</summary>
+    /// <param name="Text">用户正文。</param>
+    public sealed record UserText(string Text);
+
     /// <summary>模型开始一次尝试（第一个 chunk 之前）。</summary>
     /// <param name="Turn">回合号。</param>
     /// <param name="Step">步号。</param>
