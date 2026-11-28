@@ -1,11 +1,14 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Dsh.Desktop.App"
+             xmlns:fluent="using:Avalonia.Themes.Fluent"
              RequestedThemeVariant="Default">
   <!--
-    **不在这里挂 `FluentTheme`。** Arc 的 `UseArcControls()` 在 `BuildAvaloniaApp` 里把控件、
-    主题与设计令牌一起装进来（上游 README 的接入片段同样没有这一段）——这里再挂一份 Fluent
-    会与 Arc 的 token 系统打架，而且 `Avalonia.Themes.Fluent` 我们并没有引（只引了
-    `Avalonia` ＋ `Avalonia.Desktop` ＋ `TKCode.Arc`），类型解析不出来。
+    §703 真机 GUI 走查修正：Arc 的 `UseArcControls()` 只装 Arc 自己的控件与 token，
+    **标准 TextBox/ComboBox 没有模板**，实际上线时输入框和下拉框完全不可见（按钮正常）。
+    FluentTheme 只给这些标准控件兜底，Arc 控件仍由 Arc 的主题负责。
   -->
+  <Application.Styles>
+    <fluent:FluentTheme />
+  </Application.Styles>
 </Application>

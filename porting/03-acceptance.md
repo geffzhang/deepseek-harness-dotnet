@@ -9793,3 +9793,26 @@ service 是 goal 域最后一大块。
   全仓 **8666 通过 / 13 跳过 / 0 失败（8679）**
   （`Dsh.Desktop.Host.Tests` 22 → **23**；桌面车道 `Dsh.Desktop.Tests` 7 格不变）；
   差异账 **460** 条／硬错误 0。本片未重跑 AOT（纯托管装配与视图改动，§698 已验产物）。
+## §703 P3i：真机 GUI 走查＋按 Octopus 重排界面（2026-11-28）
+- **真机走查抓到两个真问题**（都是判据测不到、只有窗口能暴露的）：
+  ① **Arc 的 `UseArcControls()` 不给标准 `TextBox`/`ComboBox` 提供模板**——
+  按钮正常、输入框和下拉框**完全不可见**。补 `Avalonia.Themes.Fluent` 12.2.0
+  ＋ `App.axaml` 里 `<FluentTheme />` 兜底（Octopus 自己不挂 Fluent，但它有更完整的 Arc 资源装配；
+  我们这条轻量链路没有，所以必须补）。重开窗口截图确认四类控件都可见。
+  ② **`--llm-check` 能跑 ≠ GUI 能发消息**：正常启动路径没注册任何适配器，用户点发送必失败。
+  `DesktopBoot.RunProjects` 现在认 `--llm-url/--llm-key/--llm-model` 并装真 HTTP 适配器，
+  AppHost 传的那三格在 GUI 路径上终于生效。
+- **界面按 `E:\GitHub\Octopus` 的信息架构重排**：左侧项目/会话栏
+  （项目名、项目下拉框、改名/删除/新项目、会话下拉框、新会话）＋右侧主时间线＋底部输入框。
+  只搬结构不搬功能；`x:Name` 保持不变，headless 判据照旧。
+- **交互走查的边界**：鼠标点击被宿主窗口反复抢焦点，无法稳定输入中文；
+  真 HTTP + 真 SSE 的消息链改由 `porting/scripts/aspire_check.sh` 端到端验证
+  （`ok / model dsh-sim / reply hello from Aspire / frames 2`）。
+  一次 DNX 网络抖动导致自检失败，重试即过——不算判据问题。
+- **AOT 复验**：`dotnet publish -p:PublishAot=true` exit 0（新加 Fluent 包后必须重跑）。
+- 跑批里 `Dsh.AgentLoop.Tests.ReactLoopAgentTests.CancelWithoutKeepInboxClearsTheQueueAndDropsTheLatch`
+  偶发红一次（Expected "C" / Actual "B"，异步时序），单独重跑 573/0 全绿；
+  干净重跑整份才作为读数。不是本片引入的回归。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
+  全仓 **8666 通过 / 13 跳过 / 0 失败（8679）**（本片无新增单测，
+  桌面车道 `Dsh.Desktop.Tests` 7 格不变）；差异账 **460** 条／硬错误 0。

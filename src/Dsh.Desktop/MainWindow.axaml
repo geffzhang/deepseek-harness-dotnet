@@ -3,37 +3,64 @@
         xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
         x:Class="Dsh.Desktop.MainWindow"
         Title="dsh desktop"
-        Width="960" Height="640">
+        Width="1180" Height="720">
   <!--
-    文本按时段一次性渲染（`x:Name` ＋ 代码里赋值），**不走绑定**：这一片没有视图模型，
-    为几块文本引入 `x:DataType` ＋ 编译绑定的整套机器，只会让 AOT 的反射面变大而收益为零。
-    时间线按事件**整体重建**：现在每次发送都从完整列表画一遍——列表短，且这样便于判据
-    逐行读回；等真有高频流式追加时再上视图模型，那时绑定才开始还债。
+    §703 真机 GUI 走查后按 `E://GitHub//Octopus` 的信息架构重排：
+    **左侧项目/会话栏 + 右侧主时间线 + 底部输入框**。Octopus 的 ShellView 就是
+    「项目 rail/panel 在左、workspace 占中间」；这里不搬它的功能，只搬这个结构。
+    仍不用绑定：控件按 x:Name 直接赋值，时间线按事件整体重建（见 MainWindow.axaml.cs）。
   -->
-  <DockPanel Margin="24">
-    <StackPanel DockPanel.Dock="Top" Spacing="12">
-      <TextBlock x:Name="Headline" FontSize="20" Text="dsh desktop" />
-      <TextBlock x:Name="WorkspaceText" Opacity="0.75" />
-      <TextBlock x:Name="ToolsText" Opacity="0.75" />
-      <TextBlock x:Name="ErrorText" IsVisible="False" TextWrapping="Wrap" />
-    </StackPanel>
+  <Grid Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="280" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
 
-    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
-      <TextBlock x:Name="ProjectNameText" VerticalAlignment="Center" />
-      <ComboBox x:Name="ProjectPicker" Width="150" />
-      <arc:Button x:Name="NewProjectButton" Content="新项目" />
-      <TextBox x:Name="ProjectNameInput" Width="120" PlaceholderText="项目名" />
-      <arc:Button x:Name="RenameProjectButton" Content="改名" />
-      <arc:Button x:Name="DeleteProjectButton" Content="删项目" />
-      <ComboBox x:Name="SessionPicker" Width="180" />
-      <arc:Button x:Name="NewSessionButton" Content="新会话" />
-      <TextBox x:Name="Input" MinWidth="420" PlaceholderText="说一句…" />
-      <arc:Button x:Name="SendButton" Content="发送" />
-      <TextBlock x:Name="SendError" IsVisible="False" Foreground="OrangeRed" />
-    </StackPanel>
+    <!-- 左栏：项目 → 会话。与 Octopus 的 ProjectPanelView 同构。 -->
+    <Border Grid.Column="0"
+            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+            BorderThickness="0,0,1,0"
+            Padding="16,20,16,16">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Bottom" Spacing="6" Opacity="0.75">
+          <TextBlock x:Name="WorkspaceText" TextWrapping="Wrap" />
+          <TextBlock x:Name="ToolsText" TextWrapping="Wrap" />
+          <TextBlock x:Name="ErrorText" IsVisible="False" TextWrapping="Wrap" Foreground="OrangeRed" />
+        </StackPanel>
 
-    <ScrollViewer Margin="0,16,0,0" VerticalScrollBarVisibility="Auto">
-      <StackPanel x:Name="Timeline" Spacing="8" />
-    </ScrollViewer>
-  </DockPanel>
+        <StackPanel Spacing="12">
+          <TextBlock x:Name="Headline" FontSize="18" FontWeight="SemiBold" Text="dsh desktop" />
+          <TextBlock x:Name="ProjectNameText" FontWeight="SemiBold" />
+
+          <ComboBox x:Name="ProjectPicker" HorizontalAlignment="Stretch" />
+          <TextBox x:Name="ProjectNameInput" Watermark="项目名" HorizontalAlignment="Stretch" />
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <arc:Button x:Name="NewProjectButton" Content="新项目" />
+            <arc:Button x:Name="RenameProjectButton" Content="改名" />
+            <arc:Button x:Name="DeleteProjectButton" Content="删项目" />
+          </StackPanel>
+
+          <TextBlock Text="会话" Opacity="0.7" Margin="0,8,0,0" />
+          <ComboBox x:Name="SessionPicker" HorizontalAlignment="Stretch" />
+          <arc:Button x:Name="NewSessionButton" Content="新会话" HorizontalAlignment="Left" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- 右栏：状态 + 时间线 + 输入框（Octopus 的 workspace 区域）。 -->
+    <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto" Margin="20">
+      <TextBlock Grid.Row="0" Text="时间线" Opacity="0.7" Margin="0,0,0,10" />
+
+      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+        <StackPanel x:Name="Timeline" Spacing="8" />
+      </ScrollViewer>
+
+      <DockPanel Grid.Row="2" Margin="0,12,0,0" LastChildFill="True">
+        <arc:Button x:Name="SendButton" Content="发送" DockPanel.Dock="Right" Margin="8,0,0,0" />
+        <TextBox x:Name="Input" Watermark="说一句…" MinHeight="36" />
+      </DockPanel>
+      <TextBlock x:Name="SendError" Grid.Row="2" IsVisible="False" Foreground="OrangeRed"
+                 VerticalAlignment="Bottom" Margin="0,0,0,-14" />
+    </Grid>
+  </Grid>
 </Window>

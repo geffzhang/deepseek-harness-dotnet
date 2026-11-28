@@ -214,10 +214,26 @@ public static class DesktopBoot
         ArgumentNullException.ThrowIfNull(args);
         try
         {
-            var effective = options ?? new DesktopHostOptions
+            var baseOptions = options ?? new DesktopHostOptions
             {
                 PersistenceRoot = DefaultPersistencePath(),
             };
+
+            // ⚠️ **`--llm-check` 能跑不等于 GUI 能发消息**：正常启动路径此前没有任何适配器，
+            //    用户点"发送"只会失败。给了 --llm-url/--llm-key/--llm-model 就装真 HTTP 适配器，
+            //    AppHost 传的那三格由此在 GUI 路径上生效。
+            var adapters = baseOptions.LlmAdapters;
+            if (ValueOf(args, LlmUrlArgument) is { } url
+                && ValueOf(args, LlmKeyArgument) is { } key
+                && ValueOf(args, LlmModelArgument) is { } modelId)
+            {
+                adapters = [.. adapters, new DesktopLlmAdapter(
+                    "desktop-remote", new OpenAiCompatibleLlmAdapter(url, modelId, key))];
+                provider = "desktop-remote";
+                model = modelId;
+            }
+
+            var effective = baseOptions with { LlmAdapters = adapters };
             var result = DesktopHost.StartAsync(
                 WorkspaceOf(args), ConfigOf(args), effective)
                 .GetAwaiter().GetResult();

@@ -150,6 +150,9 @@
     <ItemGroup>
         <PackageVersion Include="Avalonia" Version="12.2.0" />
         <PackageVersion Include="Avalonia.Desktop" Version="12.2.0" />
+        <!-- 真机 GUI 走查发现：Arc 的 UseArcControls() 不给标准 TextBox/ComboBox 提供模板，
+             缺 FluentTheme 时它们在窗口里完全不可见（按钮却正常）。 -->
+        <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.2.0" />
         <PackageVersion Include="TKCode.Arc" Version="1.3.2-preview.6" />
         <!-- §686/C398：UI 判据走 headless（规则③，不做截图比对）。
              ⚠️ 它对着 `xunit.v3.extensibility.core` **3.2.2** 编译；xunit.v3 升到 4.x 会在运行时
