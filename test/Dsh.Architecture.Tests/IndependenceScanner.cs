@@ -101,12 +101,37 @@ internal static class IndependenceScanner
 
             if (Banned(reference) is { } banned)
             {
+                // ⚠️ C385 的 `ManagedCode.` 禁令针对**产品运行时的存储抽象**。
+                //    §699 的开发期 AppHost 在 manifest 之外，只用仿真服务的编排/控制客户端；
+                //    这两支包与存储无关，且不会进产品构建图。例外按「路径 + 精确包名」双锁定，
+                //    同一路径引 `ManagedCode.Storage` 仍红（判据见 ReferenceIndependenceTests）。
+                if (banned == "ManagedCode."
+                    && IsDevAppHost(path)
+                    && SimulationPackages.Contains(reference.Trim()))
+                {
+                    continue;
+                }
+
                 violations.Add(new ReferenceViolation(path, element.Name.LocalName, reference, banned));
             }
         }
 
         return violations;
     }
+
+    /// <summary>开发期编排工程（不进部署清单、不进产品构建图）。</summary>
+    private static bool IsDevAppHost(string path)
+    {
+        var normalized = path.Replace('\\', '/');
+        return normalized.EndsWith("/tools/Dsh.AppHost/Dsh.AppHost.csproj", StringComparison.Ordinal);
+    }
+
+    /// <summary>只放行仿真服务的编排与控客户端，`ManagedCode.Storage` 绝不在此列。</summary>
+    private static readonly HashSet<string> SimulationPackages = new(StringComparer.Ordinal)
+    {
+        "ManagedCode.LlmTestServer.Aspire",
+        "ManagedCode.LlmTestServer.Client",
+    };
 
     /// <summary>这句话撞了哪条禁令（没撞返回 <see langword="null"/>）。</summary>
     /// <param name="reference">引用原样。</param>

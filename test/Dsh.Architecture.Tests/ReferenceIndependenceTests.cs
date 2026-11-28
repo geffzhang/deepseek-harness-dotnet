@@ -63,6 +63,26 @@ public sealed class ReferenceIndependenceTests
             string.Join(Environment.NewLine, violations.Select(static violation => violation.ToString())));
     }
 
+    /// <summary>
+    /// C385 例外的边界（§699）：只有开发期 AppHost 引那两支仿真服务包才放行；
+    /// 同路径引存储包、或产品路径引同一支仿真包，都必须仍然红。
+    /// </summary>
+    [Fact]
+    public void TheSimulationPackagesAreAllowedOnlyInTheDevAppHost()
+    {
+        const string dev = "/repo/tools/Dsh.AppHost/Dsh.AppHost.csproj";
+        const string product = "/repo/src/Dsh.Something/Dsh.Something.csproj";
+
+        Assert.Empty(IndependenceScanner.Scan(dev, Csproj("PackageReference", "ManagedCode.LlmTestServer.Client")));
+        Assert.Empty(IndependenceScanner.Scan(dev, Csproj("PackageReference", "ManagedCode.LlmTestServer.Aspire")));
+
+        var storage = IndependenceScanner.Scan(dev, Csproj("PackageReference", "ManagedCode.Storage.FileSystem"));
+        Assert.Collection(storage, violation => Assert.Equal("ManagedCode.", violation.Banned));
+
+        var productSide = IndependenceScanner.Scan(product, Csproj("PackageReference", "ManagedCode.LlmTestServer.Client"));
+        Assert.Collection(productSide, violation => Assert.Equal("ManagedCode.", violation.Banned));
+    }
+
     /// <summary>每条禁令各喂一份合成 csproj，九条都要真的报出来。</summary>
     /// <param name="package">包名。</param>
     /// <param name="expected">应当报出的那条禁令。</param>

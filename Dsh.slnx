@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="tools/Dsh.AppHost/Dsh.AppHost.csproj" />
     <Project Path="src/Dsh.Infra/Dsh.Infra.csproj" />
     <Project Path="src/Dsh.Cosmokit/Dsh.Cosmokit.csproj" />
     <Project Path="src/Dsh.Schema/Dsh.Schema.csproj" />

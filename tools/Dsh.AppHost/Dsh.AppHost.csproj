@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    开发期编排（§699）：一条命令拉起仿真模型服务和桌面客户端。
+    ⚠️ 不用 `Aspire.AppHost.Sdk`（17 起过时、警告即错误）；
+    ⚠️ 不用 `AddProject<T>`（同样过时），用 `Aspire.Hosting.Dotnet` 的 `AddDotnetProject`。
+
+    **桌面仍不进 `Dsh.slnx` 的构建图**：这里用路径字符串引它，不用 ProjectReference；
+    AppHost 自身入 slnx 只是为了 `dotnet build Dsh.slnx` 能验它编译得过。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Dsh.AppHost</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
+    <PackageReference Include="ManagedCode.LlmTestServer.Aspire" />
+    <PackageReference Include="ManagedCode.LlmTestServer.Client" />
+  </ItemGroup>
+
+</Project>

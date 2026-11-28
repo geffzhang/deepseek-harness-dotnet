@@ -9710,3 +9710,28 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
   全仓 **8662 通过 / 13 跳过 / 0 失败（8675）**，与 §697 **逐格一致**（本片无新增单测）；
   差异账 **459** 条（`C404` 已闭合）／硬错误 0。
+## §699 P3e：Aspire 17 开发期编排落地（2026-11-28）
+- 新增 **`tools/Dsh.AppHost`**：一条命令拉起 `AddLlmTestServer()`（NuGet 包内服务，带 `/health`）
+  与 `Dsh.Desktop`。端点由 Aspire 注入（`llm.GetOpenAiEndpoint()` → `--llm-url`），
+  不写死 `localhost:8080`；桌面 `ExcludeFromManifest()`，与参考项目同构。
+- **没用参考项目的两个过时写法**：17 里 `Aspire.AppHost.Sdk` 与 `AddProject<T>` 都过时，
+  全仓警告即错误 ⇒ 普通 `Microsoft.NET.Sdk` + `Aspire.Hosting.Dotnet.AddDotnetProject`。
+  CPM 新增四个版本（Aspire.Hosting.AppHost/Dotnet 17.0.0、
+  ManagedCode.LlmTestServer.Aspire/Client 1.0.6）。
+- **时序**：`llm.OnResourceReady` 里用 typed client 配好脚本化回复（两段 streamChunks），
+  桌面 `.WaitFor(llm)`；探针与自检都证明配置先于桌面执行完成，不需要额外的配置工程。
+- ⚠️ **位置踩坑**：第一版放在 `src/Dsh.AppHost`，架构护栏把 `src/` 下每个工程都当产品程序集，
+  找不到 `Dsh.AppHost.dll`，6 条红。**开发期编排不属于产品源码**，挪到 `tools/` 后护栏自然全绿——
+  没有为了过护栏去改护栏。`Dsh.slnx` 只登记 AppHost，桌面仍用路径字符串引、不入构建图。
+- **护栏窄例外（M36）**：C385 的 `ManagedCode.` 前缀禁令针对**产品运行时的存储抽象**，
+  但两支仿真服务包同前缀，会让全仓扫描红。例外按「路径 + 精确包名」双锁定：
+  只有 `tools/Dsh.AppHost/Dsh.AppHost.csproj` 引 `ManagedCode.LlmTestServer.Aspire/Client` 放行；
+  同路径引 `ManagedCode.Storage`、或产品路径引同一支仿真包，仍然红。新判据钉这个边界。
+  ⚠️ 第一次全量跑批与 M36 变异**并发**，变异脚本重建护栏 DLL 干扰结果（2 红）；
+  变异收干后单独重跑才干净——变异与跑批永不并行。
+- **`porting/scripts/aspire_check.sh`**：`--self-check` 让 AppHost 给桌面传 `--llm-check`
+  而不是弹 GUI；有界超时（124 是预期），断言 `ok`／`model`／`reply`／`frames 2`。
+- **实测**：`dotnet build Dsh.slnx` 0 警告 0 错误；自检输出
+  `ok / model dsh-sim / reply hello from Aspire / frames 2`。
+- 全仓 **8663 通过 / 13 跳过 / 0 失败（8676）**（本片无新增单测，验收走独立脚本，
+  逐格与 §698 一致）；差异账 **459** 条／硬错误 0。本片未重跑 AOT（产品代码未改，§698 已验产物）。

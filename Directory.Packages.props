@@ -11,6 +11,19 @@
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
+  <!--
+    开发期编排（§699）：AppHost 是**独立工程**，不入 AOT 车道、也不把桌面带进 `Dsh.slnx`
+    （它用路径字符串引桌面，不用 ProjectReference）。
+    ⚠️ Aspire 17 的 `Aspire.AppHost.Sdk` 与 `AddProject<T>` 都已过时；全仓警告即错误，
+    所以用普通 Microsoft.NET.Sdk + `Aspire.Hosting.Dotnet.AddDotnetProject`。
+  -->
+  <ItemGroup Label="开发期编排（Aspire ＋ 仿真模型服务）">
+    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.0" />
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.0" />
+    <PackageVersion Include="ManagedCode.LlmTestServer.Aspire" Version="1.0.6" />
+    <PackageVersion Include="ManagedCode.LlmTestServer.Client" Version="1.0.6" />
+  </ItemGroup>
+
   <ItemGroup Label="测试栈（与参考 A 一致：xunit.v3 + NSubstitute）">
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
     <PackageVersion Include="xunit.v3" Version="3.2.2" />
