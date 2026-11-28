@@ -9755,3 +9755,23 @@ service 是 goal 域最后一大块。
   （主车道 `Dsh.Desktop.Host.Tests` 20 → **21**，其余 70 格逐位一致；
   桌面车道独立读数 `Dsh.Desktop.Tests` 6 → **7**，不在主跑批内）；
   差异账 **460** 条（新增 `C405`，`gap`）／硬错误 0。本片未重跑 AOT（纯托管视图改动，§698 已验产物）。
+## §701 P3g：项目清单落盘 + 每项目独立根，`C405` 关账（2026-11-28）
+- **`DesktopProjects` 重写**：每个项目自己 `DesktopHost.StartAsync`——独立 fs 根、
+  独立会话日志根（`projects/<id>/sessions`）、独立 fiber。切项目是换整个工作区，
+  不是换一组会话 id。
+- **物理隔离**：项目 A 的工具看不到项目 B 的文件，靠的是各自 `fs-local` 根，
+  不是路径字符串过滤。T2400 用两个项目的 `ToolRuntime` 读同一份 `secret.txt`：
+  A 成功、B 失败。
+- **catalog**：手写 JSON 落在持久化根 `projects.json`（含 id/name/root），
+  重开按清单逐项挂载并恢复各自会话；新项目根在应用私有目录
+  `projects/<id>/workspace`，不混进用户项目文件。默认项目复用第一次 boot，不重复起。
+- ⚠️ **UI 线程死锁**：`Create` 里的 boot 是同步阻塞的 `GetAwaiter().GetResult()`，
+  在 Avalonia UI 线程直接调会挂住 tester 收尾（表现是 xunit v3 TestPipelineException，
+  不是断言失败）。生产代码把 `CreateAsync` 挪到线程池，结果回来再更新视图。
+  ⚠️ 判据里不要为了掩饰而在 UI 线程上直接 `DisposeAsync`。
+- **判据**：T2400 两项目工具互相看不见对方文件＋关掉重开后 catalog 恢复两个根目录；
+  T2399 头部 UI 判切项目整组换会话列表。定向变异 M39（不写 catalog）⇒ T2400 红。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
+  全仓 **8665 通过 / 13 跳过 / 0 失败（8678）**
+  （`Dsh.Desktop.Host.Tests` 21 → **22**；桌面车道 `Dsh.Desktop.Tests` 7 格不变）；
+  差异账 **460** 条（`C405` 已闭合）／硬错误 0。本片未重跑 AOT（纯托管装配改动，§698 已验产物）。

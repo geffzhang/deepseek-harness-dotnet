@@ -107,7 +107,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        SwitchProject(_projects.Create());
+        // ⚠️ boot 是同步阻塞的 GetAwaiter().GetResult()；在 Avalonia 的 UI 线程上直接调
+        //    会撞同步上下文死锁。挪到线程池，等结果回来再更新视图。
+        var project = Task.Run(() => _projects.CreateAsync()).GetAwaiter().GetResult();
+        SwitchProject(project);
     }
 
     private void OnProjectChanged(object? sender, SelectionChangedEventArgs args)

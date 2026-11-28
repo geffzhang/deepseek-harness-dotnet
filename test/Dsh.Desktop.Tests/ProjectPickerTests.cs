@@ -14,10 +14,16 @@ public sealed class ProjectPickerTests
     public void T2399TheProjectPickerSwitchesTheWholeSessionList()
     {
         using var fixture = FileSystemFixture.Create("dsh-ui-projects");
+        var persistenceRoot = Path.Combine(
+            Path.GetDirectoryName(fixture.Root)!, $"dsh-catalog-{Guid.NewGuid():N}");
         var state = DesktopBoot.RunProjects(
             [DesktopBoot.WorkspaceArgument, fixture.Root,
              DesktopBoot.ConfigArgument, fixture.PathOf("config.json")],
-            new DesktopHostOptions { LlmAdapters = [new DesktopLlmAdapter("mock", new NoopAdapter())] },
+            new DesktopHostOptions
+            {
+                LlmAdapters = [new DesktopLlmAdapter("mock", new NoopAdapter())],
+                PersistenceRoot = persistenceRoot,
+            },
             provider: "mock",
             model: "mock");
         Assert.False(state.Status.HasError);
@@ -28,7 +34,7 @@ public sealed class ProjectPickerTests
         var sessionPicker = window.FindControl<ComboBox>("SessionPicker")!;
 
         Assert.Equal(["project-1"], projectPicker.ItemsSource!.Cast<string>().ToArray());
-        Assert.Equal(["session-1"], sessionPicker.ItemsSource!.Cast<string>().ToArray());
+        Assert.Equal(["project-1-session-1"], sessionPicker.ItemsSource!.Cast<string>().ToArray());
 
         window.FindControl<Button>("NewProjectButton")!
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -38,6 +44,9 @@ public sealed class ProjectPickerTests
         Assert.Equal("project-2", projects.CurrentId);
         // ⚠️ 整组换掉，而不是把两个项目里同名的 session-1 并排显示。
         Assert.Equal(["project-2-session-1"], sessionPicker.ItemsSource!.Cast<string>().ToArray());
+        // ⚠️ Avalonia 的 UI 线程上直接 DisposeAsync fiber 会挂住测试收尾，
+        //    挪到后台线程做；宿主侧 T2400 已单独验过拆卸与重开。
+        Task.Run(() => projects.DisposeAsync()).GetAwaiter().GetResult();
     }
 
     private sealed class NoopAdapter : LlmAdapter

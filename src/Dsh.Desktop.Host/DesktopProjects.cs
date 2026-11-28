@@ -1,27 +1,49 @@
 namespace Dsh.Desktop.Host;
 
+using System.Text;
+using System.Text.Json.Nodes;
+using Dsh.Session;
+
 /// <summary>
-/// 桌面上的"项目"层（P3f）：一个项目持有一份会话工作区；切换项目只是换当前工作区。
+/// 桌面上的"项目"（P3g）：每个项目有自己的工作区根、自己的会话日志与自己的核心上下文。
 /// </summary>
 /// <remarks>
-/// **这一片的项目是会话的分组，不是新的工作区根。** 所有项目共用同一个
-/// `DesktopBootResult`（同一进程、同一套服务、同一个文件系统挂载）；
-/// 每个项目靠会话 id 前缀隔离，因此 A 项目的会话不会被 B 项目恢复出来。
-/// 真正"一个项目一个根目录"需要重挂文件系统，登记为后续 gap。
+/// **切换项目不再只是换一组会话。**
+/// 两个项目各自 boot 一次，所以 A 项目的 `fs-local` 根与 B 项目不同——
+/// 这是"A 的工具看不到 B 的文件"的物理保证，不是靠路径前缀做字符串过滤。
+/// 项目清单落在同一份 catalog 里，重开进程后按清单重新挂载。
 /// </remarks>
-public sealed class DesktopProject(string id, DesktopWorkspace workspace)
+public sealed class DesktopProject(
+    string id,
+    string name,
+    string root,
+    DesktopBootResult boot,
+    DesktopWorkspace workspace)
 {
     /// <summary>项目身份。</summary>
     public string Id { get; } = id;
+
+    /// <summary>给人看的项目名。</summary>
+    public string Name { get; } = name;
+
+    /// <summary>这个项目的工作区根。</summary>
+    public string Root { get; } = root;
+
+    /// <summary>这个项目自己的核心上下文。</summary>
+    public DesktopBootResult Boot { get; } = boot;
 
     /// <summary>这个项目下的会话工作区。</summary>
     public DesktopWorkspace Workspace { get; } = workspace;
 }
 
-/// <summary>项目集合与当前项目。</summary>
+/// <summary>项目集合、当前项目与项目清单的持久化。</summary>
 public sealed class DesktopProjects
 {
-    private readonly DesktopBootResult _boot;
+    private readonly string _baseRoot;
+    private readonly string _configPath;
+    private readonly string _persistenceRoot;
+    private readonly string _catalogPath;
+    private readonly DesktopHostOptions _template;
     private readonly string _provider;
     private readonly string _model;
     private readonly object _gate = new();
@@ -29,28 +51,112 @@ public sealed class DesktopProjects
     private readonly List<string> _order = [];
     private string _currentId;
 
-    private DesktopProjects(DesktopBootResult boot, string provider, string model)
+    private DesktopProjects(
+        string baseRoot,
+        string configPath,
+        DesktopHostOptions template,
+        string provider,
+        string model)
     {
-        _boot = boot;
+        _baseRoot = baseRoot;
+        _configPath = configPath;
+        _template = template;
         _provider = provider;
         _model = model;
+        _persistenceRoot = template.PersistenceRoot
+            ?? throw new InvalidOperationException("project catalog needs a persistence root");
+        _catalogPath = Path.Combine(_persistenceRoot, "projects.json");
         _currentId = "project-1";
     }
 
-    /// <summary>装起默认项目（含从磁盘恢复的会话）。</summary>
-    /// <param name="boot">装好的宿主。</param>
+    /// <summary>按 catalog 挂载所有项目；没有 catalog 时建一个默认项目。</summary>
+    /// <param name="baseRoot">默认项目的工作区根。</param>
+    /// <param name="configPath">模型配置文件路径。</param>
+    /// <param name="template">装配选项（模型适配器；持久化根指向 catalog 所在目录）。</param>
     /// <param name="provider">模型提供方路由。</param>
     /// <param name="model">模型名。</param>
+    /// <param name="firstBoot">已经装好的默认项目宿主（避免重复 boot）；可为 <see langword="null"/>。</param>
     /// <returns>项目集合。</returns>
     public static async Task<DesktopProjects> CreateAsync(
-        DesktopBootResult boot, string provider = "desktop", string model = "desktop")
+        string baseRoot,
+        string configPath,
+        DesktopHostOptions template,
+        string provider = "desktop",
+        string model = "desktop",
+        DesktopBootResult? firstBoot = null)
     {
-        ArgumentNullException.ThrowIfNull(boot);
-        var projects = new DesktopProjects(boot, provider, model);
-        var workspace = await DesktopWorkspace.CreateAsync(boot, provider, model).ConfigureAwait(false);
-        projects._projects.Add(projects._currentId, new DesktopProject(projects._currentId, workspace));
-        projects._order.Add(projects._currentId);
+        ArgumentException.ThrowIfNullOrEmpty(baseRoot);
+        ArgumentNullException.ThrowIfNull(template);
+        if (string.IsNullOrEmpty(template.PersistenceRoot))
+        {
+            throw new InvalidOperationException("project catalog needs a persistence root");
+        }
+
+        Directory.CreateDirectory(template.PersistenceRoot);
+        var projects = new DesktopProjects(baseRoot, configPath, template, provider, model);
+
+        if (!File.Exists(projects._catalogPath))
+        {
+            var first = firstBoot is null
+                ? await projects.MountAsync("project-1", "默认项目", baseRoot).ConfigureAwait(false)
+                : await projects.AdoptAsync("project-1", "默认项目", baseRoot, firstBoot).ConfigureAwait(false);
+            projects.Add(first);
+            await projects.SaveAsync().ConfigureAwait(false);
+            return projects;
+        }
+
+        var catalog = JsonNode.Parse(await File.ReadAllTextAsync(projects._catalogPath).ConfigureAwait(false))
+            ?.AsArray()
+            ?? throw new InvalidOperationException("project catalog is not an array");
+        foreach (var node in catalog)
+        {
+            var item = node?.AsObject()
+                ?? throw new InvalidOperationException("project catalog contains a non-object");
+            var id = item["id"]?.GetValue<string>()
+                ?? throw new InvalidOperationException("project catalog entry has no id");
+            var name = item["name"]?.GetValue<string>() ?? id;
+            var root = item["root"]?.GetValue<string>()
+                ?? throw new InvalidOperationException($"project {id} has no workspace root");
+            var mounted = await projects.MountAsync(id, name, root).ConfigureAwait(false);
+            projects.Add(mounted);
+        }
+
+        if (projects._order.Count == 0)
+        {
+            throw new InvalidOperationException("project catalog has no projects");
+        }
+
+        projects._currentId = projects._order[0];
         return projects;
+    }
+
+    /// <summary>接纳一个已经装好的宿主作为默认项目，不再重复 boot。</summary>
+    private async Task<DesktopProject> AdoptAsync(
+        string id, string name, string root, DesktopBootResult boot)
+    {
+        var workspace = await DesktopWorkspace.CreateAsync(
+            boot, _provider, _model, id + "-").ConfigureAwait(false);
+        return new DesktopProject(id, name, root, boot, workspace);
+    }
+
+    private async Task<DesktopProject> MountAsync(string id, string name, string root)
+    {
+        Directory.CreateDirectory(root);
+        var scoped = new DesktopHostOptions
+        {
+            LlmAdapters = _template.LlmAdapters,
+            PersistenceRoot = Path.Combine(_persistenceRoot, "projects", id, "sessions"),
+        };
+        var boot = await DesktopHost.StartAsync(root, _configPath, scoped).ConfigureAwait(false);
+        var workspace = await DesktopWorkspace.CreateAsync(
+            boot, _provider, _model, id + "-").ConfigureAwait(false);
+        return new DesktopProject(id, name, root, boot, workspace);
+    }
+
+    private void Add(DesktopProject project)
+    {
+        _projects.Add(project.Id, project);
+        _order.Add(project.Id);
     }
 
     /// <summary>当前项目身份。</summary>
@@ -75,25 +181,34 @@ public sealed class DesktopProjects
         }
     }
 
-    /// <summary>新建项目并切过去。</summary>
-    /// <remarks>
-    /// 前缀 `project-N-` 进入会话身份与核心会话 id，所以两个项目的同名会话不会互相恢复。
-    /// </remarks>
+    /// <summary>新建项目（带自己的根目录）并切过去。</summary>
     /// <returns>新项目。</returns>
-    public DesktopProject Create()
+    public async Task<DesktopProject> CreateAsync()
     {
+        string id;
+        string root;
         lock (_gate)
         {
-            var id = $"project-{_order.Count + 1}";
-            // 新项目用**空工作区**，不恢复磁盘会话：那是另一个项目的历史。
-            var workspace = new DesktopWorkspace(_boot, _provider, _model, id + "-");
-            var project = new DesktopProject(id, workspace);
-            _projects.Add(id, project);
-            _order.Add(id);
-            _currentId = id;
-            return project;
+            id = $"project-{_order.Count + 1}";
+            root = Path.Combine(_persistenceRoot, "projects", id, "workspace");
         }
+
+        // boot 是同步阻塞的装配，不能卡着 _gate；挂好再一次性登记。
+        var mounted = await MountAsync(id, id, root).ConfigureAwait(false);
+        lock (_gate)
+        {
+            _projects.Add(mounted.Id, mounted);
+            _order.Add(mounted.Id);
+            _currentId = mounted.Id;
+        }
+
+        await SaveAsync().ConfigureAwait(false);
+        return mounted;
     }
+
+    /// <summary>同步包装（UI 的事件处理器是同步的）。</summary>
+    /// <returns>新项目。</returns>
+    public DesktopProject Create() => CreateAsync().GetAwaiter().GetResult();
 
     /// <summary>切到已有项目。</summary>
     /// <param name="id">项目身份。</param>
@@ -114,6 +229,44 @@ public sealed class DesktopProjects
         }
     }
 
-    /// <summary>收掉共用的 fiber 写句柄，相当于"关掉进程"。</summary>
-    public async Task DisposeAsync() => await _boot.Context.Fiber.DisposeAsync().ConfigureAwait(false);
+    /// <summary>把项目清单写回 catalog。</summary>
+    public async Task SaveAsync()
+    {
+        List<DesktopProject> snapshot;
+        lock (_gate)
+        {
+            snapshot = _order.Select(id => _projects[id]).ToList();
+        }
+
+        // ⚠️ 手写 JSON：JsonArray.Add<T> 在 AOT 下带 RequiresDynamicCode（警告即错误）。
+        var json = new StringBuilder("[");
+        for (var index = 0; index < snapshot.Count; index++)
+        {
+            if (index > 0)
+            {
+                json.Append(',');
+            }
+
+            var project = snapshot[index];
+            json.Append("{\"id\":").Append(Q(project.Id))
+                .Append(",\"name\":").Append(Q(project.Name))
+                .Append(",\"root\":").Append(Q(project.Root))
+                .Append('}');
+        }
+
+        json.Append(']');
+        await File.WriteAllTextAsync(_catalogPath, json.ToString()).ConfigureAwait(false);
+    }
+
+    /// <summary>收掉所有项目的写句柄，相当于"关掉进程"。</summary>
+    public async Task DisposeAsync()
+    {
+        foreach (var project in _projects.Values)
+        {
+            await project.Boot.Context.Fiber.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static string Q(string value) =>
+        "\"" + System.Text.Json.JsonEncodedText.Encode(value).ToString() + "\"";
 }

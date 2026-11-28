@@ -222,8 +222,10 @@ public static class DesktopBoot
                 WorkspaceOf(args), ConfigOf(args), effective)
                 .GetAwaiter().GetResult();
             return new DesktopProjectsState(
-                new DesktopStatus(result.Workspace, result.Tools, Error: null),
-                DesktopProjects.CreateAsync(result, provider, model).GetAwaiter().GetResult());
+                new DesktopStatus(WorkspaceOf(args), result.Tools, Error: null),
+                DesktopProjects.CreateAsync(
+                    WorkspaceOf(args), ConfigOf(args), effective, provider, model, result)
+                    .GetAwaiter().GetResult());
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
