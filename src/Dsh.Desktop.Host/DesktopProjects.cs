@@ -23,8 +23,11 @@ public sealed class DesktopProject(
     /// <summary>项目身份。</summary>
     public string Id { get; } = id;
 
-    /// <summary>给人看的项目名。</summary>
-    public string Name { get; } = name;
+    /// <summary>给人看的项目名（可改，改后写回 catalog）。</summary>
+    public string Name { get; internal set; } = name;
+
+    /// <summary>墓碑：删除只从清单移除，不碰磁盘上的用户文件。</summary>
+    public bool IsDeleted { get; internal set; }
 
     /// <summary>这个项目的工作区根。</summary>
     public string Root { get; } = root;
@@ -49,6 +52,8 @@ public sealed class DesktopProjects
     private readonly object _gate = new();
     private readonly Dictionary<string, DesktopProject> _projects = new(StringComparer.Ordinal);
     private readonly List<string> _order = [];
+    // 含墓碑：id 计数不能回收，否则删除 project-2 再新建会继承它的旧文件。
+    private readonly List<string> _all = [];
     private string _currentId;
 
     private DesktopProjects(
@@ -117,6 +122,13 @@ public sealed class DesktopProjects
             var name = item["name"]?.GetValue<string>() ?? id;
             var root = item["root"]?.GetValue<string>()
                 ?? throw new InvalidOperationException($"project {id} has no workspace root");
+            projects._all.Add(id);
+            if (item["deleted"]?.GetValue<bool>() is true)
+            {
+                // 墓碑项不挂载：文件还在，但不在界面上，也不会被恢复。
+                continue;
+            }
+
             var mounted = await projects.MountAsync(id, name, root).ConfigureAwait(false);
             projects.Add(mounted);
         }
@@ -157,6 +169,10 @@ public sealed class DesktopProjects
     {
         _projects.Add(project.Id, project);
         _order.Add(project.Id);
+        if (!_all.Contains(project.Id, StringComparer.Ordinal))
+        {
+            _all.Add(project.Id);
+        }
     }
 
     /// <summary>当前项目身份。</summary>
@@ -189,7 +205,7 @@ public sealed class DesktopProjects
         string root;
         lock (_gate)
         {
-            id = $"project-{_order.Count + 1}";
+            id = $"project-{_all.Count + 1}";
             root = Path.Combine(_persistenceRoot, "projects", id, "workspace");
         }
 
@@ -199,6 +215,7 @@ public sealed class DesktopProjects
         {
             _projects.Add(mounted.Id, mounted);
             _order.Add(mounted.Id);
+            _all.Add(mounted.Id);
             _currentId = mounted.Id;
         }
 
@@ -229,13 +246,73 @@ public sealed class DesktopProjects
         }
     }
 
+    /// <summary>改项目名并写回 catalog。</summary>
+    /// <param name="id">项目身份。</param>
+    /// <param name="name">新名字。</param>
+    /// <exception cref="KeyNotFoundException">没有这个项目。</exception>
+    public async Task RenameAsync(string id, string name)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(id);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        lock (_gate)
+        {
+            if (!_projects.TryGetValue(id, out var project))
+            {
+                throw new KeyNotFoundException($"unknown desktop project: {id}");
+            }
+
+            project.Name = name;
+        }
+
+        await SaveAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 删除项目：只立墓碑、不碰磁盘上的文件，也不能删掉最后一个项目。
+    /// </summary>
+    /// <param name="id">项目身份。</param>
+    /// <exception cref="InvalidOperationException">这是最后一个项目。</exception>
+    public async Task DeleteAsync(string id)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(id);
+        DesktopProject project;
+        lock (_gate)
+        {
+            if (_order.Count == 1)
+            {
+                throw new InvalidOperationException("the last desktop project cannot be deleted");
+            }
+
+            if (!_projects.TryGetValue(id, out project!))
+            {
+                throw new KeyNotFoundException($"unknown desktop project: {id}");
+            }
+
+            project.IsDeleted = true;
+            _projects.Remove(id);
+            _order.Remove(id);
+            if (_currentId == id)
+            {
+                _currentId = _order[0];
+            }
+        }
+
+        await project.Boot.Context.Fiber.DisposeAsync().ConfigureAwait(false);
+        await SaveAsync().ConfigureAwait(false);
+    }
+
     /// <summary>把项目清单写回 catalog。</summary>
     public async Task SaveAsync()
     {
         List<DesktopProject> snapshot;
         lock (_gate)
         {
-            snapshot = _order.Select(id => _projects[id]).ToList();
+            // 墓碑对象已从 _projects 摘掉，这里保存一份最小的壳给 catalog。
+            snapshot = _all.Select(id =>
+                _projects.TryGetValue(id, out var project)
+                    ? project
+                    : new DesktopProject(id, id, Path.Combine(_persistenceRoot, "projects", id, "workspace"),
+                        null!, null!) { IsDeleted = true }).ToList();
         }
 
         // ⚠️ 手写 JSON：JsonArray.Add<T> 在 AOT 下带 RequiresDynamicCode（警告即错误）。
@@ -250,8 +327,13 @@ public sealed class DesktopProjects
             var project = snapshot[index];
             json.Append("{\"id\":").Append(Q(project.Id))
                 .Append(",\"name\":").Append(Q(project.Name))
-                .Append(",\"root\":").Append(Q(project.Root))
-                .Append('}');
+                .Append(",\"root\":").Append(Q(project.Root));
+            if (project.IsDeleted)
+            {
+                json.Append(",\"deleted\":true");
+            }
+
+            json.Append('}');
         }
 
         json.Append(']');

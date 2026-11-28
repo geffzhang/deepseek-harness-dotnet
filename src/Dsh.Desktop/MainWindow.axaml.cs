@@ -81,6 +81,8 @@ public sealed partial class MainWindow : Window
         NewSessionButton.Click += OnNewSession;
         SessionPicker.SelectionChanged += OnSessionChanged;
         NewProjectButton.Click += OnNewProject;
+        RenameProjectButton.Click += OnRenameProject;
+        DeleteProjectButton.Click += OnDeleteProject;
         ProjectPicker.SelectionChanged += OnProjectChanged;
     }
 
@@ -91,11 +93,21 @@ public sealed partial class MainWindow : Window
             ProjectPicker.ItemsSource = null;
             ProjectPicker.IsVisible = false;
             NewProjectButton.IsVisible = false;
+            RenameProjectButton.IsVisible = false;
+            DeleteProjectButton.IsVisible = false;
+            ProjectNameInput.IsVisible = false;
+            ProjectNameText.IsVisible = false;
+            ProjectNameText.Text = string.Empty;
             return;
         }
 
         ProjectPicker.IsVisible = true;
         NewProjectButton.IsVisible = true;
+        RenameProjectButton.IsVisible = true;
+        DeleteProjectButton.IsVisible = true;
+        ProjectNameInput.IsVisible = true;
+        ProjectNameText.IsVisible = true;
+        ProjectNameText.Text = $"项目：{_projects.Current.Name}";
         ProjectPicker.ItemsSource = _projects.ProjectIds();
         ProjectPicker.SelectedItem = _projects.CurrentId;
     }
@@ -111,6 +123,35 @@ public sealed partial class MainWindow : Window
         //    会撞同步上下文死锁。挪到线程池，等结果回来再更新视图。
         var project = Task.Run(() => _projects.CreateAsync()).GetAwaiter().GetResult();
         SwitchProject(project);
+    }
+
+    private void OnRenameProject(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
+    {
+        if (_projects is null || string.IsNullOrWhiteSpace(ProjectNameInput.Text))
+        {
+            return;
+        }
+
+        // ⚠️ 先把 UI 属性读成局部变量：闭包里直接写 ProjectNameInput.Text 会在
+        //    线程池线程上读 Avalonia 对象，抛"另一个线程拥有该对象"。
+        var name = ProjectNameInput.Text!;
+        var id = _projects.CurrentId;
+        // 与新建同因：catalog 写盘是同步阻塞的，挪到线程池再回 UI。
+        Task.Run(() => _projects.RenameAsync(id, name)).GetAwaiter().GetResult();
+        RefreshProjectPicker();
+        ProjectNameInput.Text = string.Empty;
+    }
+
+    private void OnDeleteProject(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
+    {
+        if (_projects is null)
+        {
+            return;
+        }
+
+        var id = _projects.CurrentId;
+        Task.Run(() => _projects.DeleteAsync(id)).GetAwaiter().GetResult();
+        SwitchProject(_projects.Current);
     }
 
     private void OnProjectChanged(object? sender, SelectionChangedEventArgs args)

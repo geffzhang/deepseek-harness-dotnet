@@ -44,6 +44,18 @@ public sealed class ProjectPickerTests
         Assert.Equal("project-2", projects.CurrentId);
         // ⚠️ 整组换掉，而不是把两个项目里同名的 session-1 并排显示。
         Assert.Equal(["project-2-session-1"], sessionPicker.ItemsSource!.Cast<string>().ToArray());
+
+        // 改名与删除走同一条 catalog 写盘路径；界面必须把名字显示出来才算改过。
+        var nameText = window.FindControl<Avalonia.Controls.TextBlock>("ProjectNameText")!;
+        window.FindControl<TextBox>("ProjectNameInput")!.Text = "珠江项目";
+        window.FindControl<Button>("RenameProjectButton")!
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("项目：珠江项目", nameText.Text);
+
+        window.FindControl<Button>("DeleteProjectButton")!
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(["project-1"], projectPicker.ItemsSource!.Cast<string>().ToArray());
+        Assert.Equal("项目：默认项目", nameText.Text);
         // ⚠️ Avalonia 的 UI 线程上直接 DisposeAsync fiber 会挂住测试收尾，
         //    挪到后台线程做；宿主侧 T2400 已单独验过拆卸与重开。
         Task.Run(() => projects.DisposeAsync()).GetAwaiter().GetResult();

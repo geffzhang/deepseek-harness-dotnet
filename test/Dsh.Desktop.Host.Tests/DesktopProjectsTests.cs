@@ -129,4 +129,46 @@ public sealed class DesktopProjectsTests
             new AbortController().Signal));
         return result is ToolExecutionResult.Success;
     }
+
+    [Fact]
+    public async Task T2402RenameAndDeleteSurviveReopenAndIdsAreNotRecycled()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-project-edit");
+        var persistenceRoot = Path.Combine(
+            Path.GetDirectoryName(fixture.Root)!, $"dsh-catalog-{Guid.NewGuid():N}");
+        var adapter = new TurnAdapter();
+
+        DesktopProjectsState Boot() => DesktopBoot.RunProjects(
+            [DesktopBoot.WorkspaceArgument, fixture.Root,
+             DesktopBoot.ConfigArgument, fixture.PathOf("config.json")],
+            new DesktopHostOptions
+            {
+                LlmAdapters = [new DesktopLlmAdapter("mock", adapter)],
+                PersistenceRoot = persistenceRoot,
+            },
+            provider: "mock",
+            model: "mock");
+
+        var first = Boot();
+        Assert.False(first.Status.HasError, first.Status.Error);
+        var projects = first.Projects!;
+
+        await projects.RenameAsync("project-1", "颐康项目");
+        var doomed = await projects.CreateAsync();
+        await projects.DeleteAsync(doomed.Id);
+
+        Assert.Equal(["project-1"], projects.ProjectIds());
+        // ⚠️ 墓碑保留：删掉 project-2 后新建必须是 project-3，不能继承它的旧文件。
+        Assert.Throws<InvalidOperationException>(
+            () => projects.DeleteAsync("project-1").GetAwaiter().GetResult());
+        await projects.DisposeAsync();
+
+        var reopened = Boot();
+        Assert.False(reopened.Status.HasError, reopened.Status.Error);
+        Assert.Equal(["project-1"], reopened.Projects!.ProjectIds());
+        Assert.Equal("颐康项目", reopened.Projects.Current.Name);
+        var fresh = await reopened.Projects.CreateAsync();
+        Assert.Equal("project-3", fresh.Id);
+        await reopened.Projects.DisposeAsync();
+    }
 }
