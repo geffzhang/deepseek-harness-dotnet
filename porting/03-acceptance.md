@@ -9695,3 +9695,18 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
   全仓 **8662 通过 / 13 跳过 / 0 失败（8675）**（本片无新增单测，验收走独立脚本）；
   差异账 **459** 条（新增 `C404`：`gap`）／硬错误 0。
+## §698 P3d：仿真服务走真 SSE 增量，`C404` 关账（2026-11-28）
+- `OpenAiCompatibleLlmAdapter` 改 `stream:true` + `ResponseHeadersRead`，
+  逐行读 `data: {...}`：`delta.content` 直接发 `TextDeltaChunk`，
+  `delta.tool_calls` 发 `ToolCallDeltaChunk`，`finish_reason` 发 `FinishChunk`，`[DONE]` 收口。
+  **不攒整条回复**——那样"分几帧到"就被吞掉，界面那条「连续增量合并成一行」的判据
+  也就没有真实输入（分块边界变化时文案不变由 T2384 覆盖，不重复造判据）。
+- `--llm-check` 多输出一行 `frames N`：只回显拼好的文本，无法区分真流式与"攒整条再切一帧"。
+  `porting/scripts/llm_sim_check.sh` 配三段 `streamChunks` 并钉 `frames 3`。
+- **实测**：dotnet 车道与 AOT 产物（34.10 MB）都拿到 `reply hello from the simulator`
+  与 `frames 3`；仿真服务记下 2028B 的真实 POST，仍带 system／tools／file_path。
+  ⚠️ 中途假失败一次：改了源码但请求体里 `stream` 还是 `false`（替换没命中手写 JSON 那一处），
+  服务端证据直接把这件事暴露出来——**先怀疑产物/参数，不要先怀疑判据**。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；护栏 **38/38**；
+  全仓 **8662 通过 / 13 跳过 / 0 失败（8675）**，与 §697 **逐格一致**（本片无新增单测）；
+  差异账 **459** 条（`C404` 已闭合）／硬错误 0。

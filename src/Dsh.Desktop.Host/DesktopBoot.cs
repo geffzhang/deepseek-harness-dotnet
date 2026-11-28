@@ -427,6 +427,8 @@ public static class DesktopBoot
             lines.Add("ok");
             lines.Add($"model {model}");
             lines.Add($"reply {reply}");
+            // 帧数要看得见：只回显拼好的文本，无法区分"真流式"与"攒整条再切一帧"。
+            lines.Add($"frames {events.Count}");
             handle.Dispose().GetAwaiter().GetResult();
         }
         catch (Exception error) when (error is not OutOfMemoryException)

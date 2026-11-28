@@ -45,47 +45,79 @@ public sealed class OpenAiCompatibleLlmAdapter(string baseUrl, string model, str
                 Encoding.UTF8,
                 new MediaTypeHeaderValue("application/json")),
         };
-        using var response = await _http.SendAsync(request, options.Signal).ConfigureAwait(false);
-        var body = await response.Content.ReadAsStringAsync(options.Signal).ConfigureAwait(false);
+        using var response = await _http.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, options.Signal).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
+            var error = await response.Content.ReadAsStringAsync(options.Signal).ConfigureAwait(false);
             throw new InvalidOperationException(
-                $"LLM endpoint returned {(int)response.StatusCode}: {body}");
+                $"LLM endpoint returned {(int)response.StatusCode}: {error}");
         }
 
-        var root = JsonNode.Parse(body)?.AsObject()
-            ?? throw new InvalidOperationException("LLM endpoint returned a non-object response");
-        var message = root["choices"]?.AsArray().FirstOrDefault()?["message"]?.AsObject()
-            ?? throw new InvalidOperationException("LLM response has no choices[0].message");
-
-        var text = message["content"]?.GetValue<string>() ?? string.Empty;
+        // ⚠️ **真 SSE**：一行 `data: {...}` 就是一帧，末尾 `[DONE]` 收口。
+        //    不攒整条回复——那样"分几帧到"就被吞掉了，界面无法证明增量真的在路上。
+        await using var stream = await response.Content
+            .ReadAsStreamAsync(options.Signal).ConfigureAwait(false);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
         var index = 0;
-        if (text.Length > 0)
+        string? line;
+        while ((line = await reader.ReadLineAsync(options.Signal).ConfigureAwait(false)) is not null)
         {
-            yield return new BlockStartChunk(index, "text");
-            yield return new TextDeltaChunk(index, text);
-            yield return new BlockEndChunk(index, new TextBlock(text));
-            index++;
+            if (!line.StartsWith("data:", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var payload = line["data:".Length..].TrimStart();
+            if (payload == "[DONE]")
+            {
+                yield break;
+            }
+
+            var root = JsonNode.Parse(payload)?.AsObject()
+                ?? throw new InvalidOperationException("SSE data was not a JSON object");
+            var choice = root["choices"]?.AsArray().FirstOrDefault()?.AsObject();
+            if (choice is null)
+            {
+                continue;
+            }
+
+            var delta = choice["delta"]?.AsObject();
+            if (delta?["content"]?.GetValue<string>() is { Length: > 0 } text)
+            {
+                yield return new TextDeltaChunk(index++, text);
+            }
+
+            if (delta?["tool_calls"] is JsonArray calls)
+            {
+                foreach (var callNode in calls)
+                {
+                    if (callNode?.AsObject() is not { } call)
+                    {
+                        continue;
+                    }
+
+                    var callIndex = call["index"]?.GetValue<int>() ?? 0;
+                    var id = call["id"]?.GetValue<string>() ?? string.Empty;
+                    var function = call["function"]?.AsObject();
+                    var name = function?["name"]?.GetValue<string>() ?? string.Empty;
+                    var args = function?["arguments"]?.GetValue<string>() ?? string.Empty;
+                    if (id.Length > 0 || name.Length > 0 || args.Length > 0)
+                    {
+                        yield return new ToolCallDeltaChunk(
+                            callIndex, new ToolCallId(id), name, args);
+                    }
+                }
+            }
+
+            if (choice["finish_reason"]?.GetValue<string>() is { Length: > 0 } reason)
+            {
+                yield return new FinishChunk(
+                    string.Equals(reason, "tool_calls", StringComparison.Ordinal)
+                        ? ToolCallsFinish.Instance
+                        : StopFinish.Instance);
+            }
         }
-
-        var calls = message["tool_calls"]?.AsArray() ?? [];
-        foreach (var callNode in calls)
-        {
-            var call = callNode?.AsObject()
-                ?? throw new InvalidOperationException("tool_calls contains a non-object");
-            var id = new ToolCallId(call["id"]?.GetValue<string>() ?? string.Empty);
-            var function = call["function"]?.AsObject()
-                ?? throw new InvalidOperationException("tool call has no function");
-            var name = function["name"]?.GetValue<string>() ?? string.Empty;
-            var arguments = function["arguments"]?.GetValue<string>() ?? "{}";
-
-            yield return new BlockStartChunk(index, "tool-call");
-            yield return new ToolCallDeltaChunk(index, id, name, arguments);
-            yield return new BlockEndChunk(index, new ToolCallBlock(id, name, arguments));
-            index++;
-        }
-
-        yield return new FinishChunk(calls.Count > 0 ? ToolCallsFinish.Instance : StopFinish.Instance);
     }
 
     /// <summary>把本仓的请求词汇翻成 OpenAI Chat wire 格式。</summary>
@@ -100,7 +132,7 @@ public sealed class OpenAiCompatibleLlmAdapter(string baseUrl, string model, str
     {
         var json = new StringBuilder();
         json.Append("{\"model\":").Append(Q(model))
-            .Append(",\"stream\":false,\"messages\":[");
+            .Append(",\"stream\":true,\"messages\":[");
 
         var first = true;
         void AddMessage(string role, string content, string? toolCallId = null)

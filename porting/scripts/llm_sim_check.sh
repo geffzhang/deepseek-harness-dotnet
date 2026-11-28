@@ -46,7 +46,7 @@ curl -sf --fail-with-body "$URL/admin-api/configure" \
       \"modelId\": \"$MODEL\",
       \"responses\": [{
         \"content\": \"hello from the simulator\",
-        \"streamChunks\": [\"hello from the simulator\"]
+        \"streamChunks\": [\"hel\", \"lo from the \", \"simulator\"]
       }]
     }]
   }" >/dev/null
@@ -62,6 +62,8 @@ dotnet run --project "$ROOT/src/Dsh.Desktop" --no-build -- \
 
 head -1 "$OUT" | grep -qx ok || { echo "--llm-check 失败"; cat "$OUT"; exit 1; }
 grep -qx 'reply hello from the simulator' "$OUT" || { echo "回显不对"; cat "$OUT"; exit 1; }
+# ⚠️ 仿真服务按三段发；应用侧必须真的收到三帧（攒整条再切一帧会让这里是 1）。
+grep -qx 'frames 3' "$OUT" || { echo "没有收到三段流式帧"; cat "$OUT"; exit 1; }
 
 # ⚠️ 判据不只看"应用说自己成功了"：仿真服务必须真的收到带系统提示词与工具声明的请求。
 curl -sf "$URL/admin-api/requests?provider=openai&order=asc" \
