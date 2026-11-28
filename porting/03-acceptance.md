@@ -9848,3 +9848,16 @@ service 是 goal 域最后一大块。
   这正好证明"启动失败"也必须走真窗口看，单测里喂的是合法配置。
 - 本片无产品代码改动：构建/全量读数沿用 §704（8666 通过 / 13 跳过 / 0 失败 / 8679；
   护栏 38/38；差异账 460 条；桌面车道 8 格）。
+## §706 P3l：agent-desktop spike 通过，真机走查脚本换引擎（2026-11-28）
+- 评估 `E://GitHub//agent-desktop`：Windows 上同样走 UIA，但给每个控件发**属于本次 snapshot 的 ref**，
+  UI 一变就 `STALE_REF`；JSON envelope 带 `disposition.retry`，CLI/MCP/C FFI 齐全。
+- **spike 全通**：`snapshot --app Dsh.Desktop.exe` → `set-value Input <唯一标记>` → `click SendButton`
+  → 完整快照回读到 `你：<标记>` 与 `模型：spike reply`。因此按约定**替掉** pywinauto 版
+  `porting/scripts/gui_uia_walkthrough.py`，新脚本连跑两次全通（发送／新项目／改名／删除）。
+- ⚠️ 三处踩坑：① 快照**不能带 `-i`**，它只给交互元素，时间线的 Static 行会被过滤掉，
+  症状是"操作成功但看不到结果"；② 应用名必须是**进程名** `Dsh.Desktop.exe`，
+  窗口标题 `dsh desktop` 会 `APP_NOT_FOUND`；③ ref 属于快照，每个动作前重取；
+  `ACTION_FAILED` 且 `retry=safe` 要有限重试（新项目后控件有 offscreen 过渡帧）。
+- ⚠️ 删除项目后回到**活动清单的第一个项目**，不是新建前的那个——判据不能写"回到原项目"。
+- 本片无产品代码改动：读数沿用 §705（8666 通过 / 13 跳过 / 0 失败 / 8679；护栏 38/38；
+  桌面车道 8 格；差异账 460 条）。agent-desktop 只作可选走查工具，不进构建依赖。
