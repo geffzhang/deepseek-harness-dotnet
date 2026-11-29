@@ -1353,3 +1353,6 @@
 
 | 73 / 25 | 0 / 0 | `Dsh.Tools.Fs.Tests` 69 → 73（§726 T2435–T2438）；`Dsh.Desktop.Host.Tests` 24 → 25（T2439；T2368/T2375 期望同步改） |
 记录时间：2026-11-29（第 554 次刷新，§726）。**整份重跑**：**71** 个测试工程，逐工程 `dotnet test --no-build`、串行、7 分 59 秒，**8723** 通过 / 13 跳过 / 0 失败（总计 **8736**），逐行相加＝合计；**动两格**（见上），其余 69 格与第 553 次（§725 的 `8718`／13／0 / 8731）逐位一致。全量 `dotnet build Dsh.slnx` **0 警告 0 错误**；架构护栏 **39/39**。**AOT publish exit 0**。差异账 **462** 条／硬错误 0，状态分布不变（accepted 394 / gap 13 / resolved 55）。定向变异 `mut_working_directory_tool.py` 3/3、`mut_desktop_host.py` M56 全咬。真机 GUI 走查 `gui_check.sh` 全通。
+
+| 580 / 26 | 0 / 0 | `Dsh.AgentLoop.Tests` 575 → 580（§727 T2440–T2444）；`Dsh.Desktop.Host.Tests` 25 → 26（T2445） |
+记录时间：2026-11-29（第 555 次刷新，§727）。**整份重跑**：**71** 个测试工程，逐工程 `dotnet test --no-build`、串行、7 分 48 秒，**8729** 通过 / 13 跳过 / 0 失败（总计 **8742**），逐行相加＝合计；**动两格**（见上），其余 69 格与第 554 次（§726 的 `8723`／13／0 / 8736）逐位一致。全量 `dotnet build Dsh.slnx` **0 警告 0 错误**；架构护栏 **39/39**。**AOT publish exit 0**。差异账 **462** 条／硬错误 0：`gap` 13 → **12**、`accepted` 394 → **395**（C119 闭合为 accepted）。定向变异 `mut_session_lookup.py` 5/5、`mut_desktop_host.py` M60 全咬。

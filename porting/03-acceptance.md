@@ -10109,3 +10109,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `C315` 保持 **accepted**：这是最后一件用户可感知能力，不是形状差闭合；服务本体仍不实现 seam。
 - **真机 GUI 复验**：`gui_check.sh` 全通（发送 / 新项目 / 改名 / 删除），工具表扩到 4 个后界面无回归。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8723 通过 / 13 跳过 / 0 失败（8736）**（`Dsh.Tools.Fs.Tests` 69 → **73**、`Dsh.Desktop.Host.Tests` 24 → **25**，其余 69 格与 §725 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §727 C119 收口为 accepted（2026-11-29）
+- 按用户点名先做 C081 准入流水第 9 格：`RemoteLookupResolver.ResolveArgumentsAsync` 按 descriptor 顺序解析 lookup 参数，解析结果换到 Host 参数名；wire 名与 Host 名不同时摘掉旧键，JSON 参数原样保留。
+- 落生产 `LookupRegistry`（上游 `ctx.typert.lookups`）：按 key 取、重复注册 fail-loud、同生命周期 wire 漂移 fail-loud、configure 只换 resolve 且不可重复，随 fiber 撤销。`SessionLookupProvider` 把 `sessionId` 字符串铸成 `SessionId` 查 `SessionStore`，返回活会话或 null。
+- 注册点放在 `SessionLookupRegistration`（Cordis inject 语义，加载顺序无关）；桌面宿主显式安装注册表并挂插件。⚠️ "只装 provider 不装表"由 M60 钉住——那种部署下 provider 静默停在 PENDING，按名字读回为空。
+- **判据**：T2440–T2444（活会话／wire 形状／重复与漂移／configure／准入换字段）＋ T2445 桌面挂载；`mut_session_lookup.py` 5/5、`mut_desktop_host.py` M60 全咬。M61 的 wire 漂移连带 T2443，按共同依赖照实写全。
+- ⚠️ `C119` 由 `gap` 转 **accepted**，不是 resolved：注册点不在 `SessionStore` 构造函数、无 wireTypeSymbol/hostTypeSymbol 与 strict codec、无生产 descriptor 带 `LookupKey="session"`、网关访问控制与冷恢复 configure 消费者未落。`C081` 保持 accepted。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8729 通过 / 13 跳过 / 0 失败（8742）**（`Dsh.AgentLoop.Tests` 575 → **580**、`Dsh.Desktop.Host.Tests` 25 → **26**，其余 69 格与 §726 逐位一致）。差异账 **462** 条，`gap` 13 → **12**、`accepted` 394 → **395**。

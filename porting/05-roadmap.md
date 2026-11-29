@@ -57551,3 +57551,15 @@ N016 仍 gap：没有 subagent 运行时，真实 agent factory 与 subagents �
 C315 accepted 之后还剩一件用户可感知的东西没接：上游独立插件 `tool-working-directory`。现在桌面挂上了它，模型能读当前目录、也能用 `cd` 切目录；读走工具层 ensure 接缝，写走强类型服务，通知带正确来源。
 
 **下一刀**：B 类剩余三项仍是多片工程（C119 等 RPC 表面、C313 等 provider、N016 的 subagents 表本体），需要用户点名；否则 gap 驱动到此为止。
+
+## §727 已落：C119 session lookup（2026-11-29）
+
+先补准入流水第 9 格，再落生产 lookup 注册表与 session provider，最后接到桌面宿主。上游那条
+`ctx.typert.lookups.register('session', …)` 的可观察后果（按 key 取到 provider、wire 是
+`sessionId`、resolve 返回活会话、卸载即撤销）在本仓都能从真注册表读到。
+
+**状态**：C119 转 accepted。剩余形状差：注册点不在 SessionStore 构造函数、没有 wireTypeSymbol
+与 strict codec、没有生产 descriptor 使用这个 lookup、访问控制与冷恢复 configure 消费者未落。
+
+**下一刀**：C081 余下九步（定义解析、精确键集、访问控制先于 lookup、receiver context／binding、
+方法取用）仍是多片工程；或转 C313 / N016，均需用户点名。

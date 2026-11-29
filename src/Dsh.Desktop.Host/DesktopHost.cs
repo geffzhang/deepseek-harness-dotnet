@@ -11,6 +11,7 @@ using Dsh.Infra;
 using Dsh.Infra.Host;
 using Dsh.Llm;
 using Dsh.Loader;
+using Dsh.Rpc.Host;
 using Dsh.Sandbox;
 using Dsh.Session;
 using Dsh.Session.Projection;
@@ -130,6 +131,9 @@ public static class DesktopHost
         //    和装配期钩子按 `files` 这个服务名找它，必须显式 Provide（C315）。
         _ = ctx.Provide(WorkingDirectoryService.FileSystemServiceName, files);
 
+        // ⚠️ 生产 lookup 注册表要早于任何注册者（C081/C119）；只装 provider 不装表等于没装。
+        _ = LookupRegistry.Install(ctx);
+
         // ⚠️ **`Plugins` 表只是"按名字可用的插件来源"，不装东西。** 装什么由**配置文件**的
         //    条目决定（`cordis:include` 按名字取表里那一项）——空配置 `[]` 等于"一个都不装"。
         //    P2.0 第一版就是踩在这里：`plugins` 登记了三件、配置是空的，于是 `fs` 与 `tools`
@@ -180,6 +184,7 @@ public static class DesktopHost
         }
 
         _ = await ctx.Plugin(SessionStore.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(SessionLookupRegistration.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
 
         // ⚠️ **持久化后端必须在 agent-loop 之前装**（与 `ResumeRoundTripTests` 同序）：

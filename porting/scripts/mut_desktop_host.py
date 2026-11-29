@@ -136,6 +136,7 @@ LOOP = Suite(
         "T2381AnInjectedAdapterIsRegisteredOnTheRealLlmRuntime": "T2381",
         "T2427TheWorkingDirectorySeamIsMountedUnderItsOwnNameAfterBoot": "T2427",
         "T2439TheDesktopMountsTheWorkingDirectoryTool": "T2439",
+        "T2445TheDesktopMountsTheSessionLookupProvider": "T2445",
     },
 )
 
@@ -403,6 +404,10 @@ SEAM_PROVIDE_OFF = """        // 变异 M55：构造了但没 Provide（工具�
 MOUNT_WD_TOOL = """        _ = await ctx.Plugin(WorkingDirectoryTools.Plugin).AwaitAsync().ConfigureAwait(false);"""
 MOUNT_WD_TOOL_OFF = """        // 变异 M56：不挂 working_directory 工具。"""
 
+# M60：不装生产 lookup 注册表——provider 插件静默停在 PENDING，真宿主按名字读不到。
+INSTALL_LOOKUPS = """        _ = LookupRegistry.Install(ctx);"""
+INSTALL_LOOKUPS_OFF = """        // 变异 M60：不装生产 lookup 注册表。"""
+
 MUTATIONS = [
     ("M1", "prompt", PROMPT_SOURCE, MOUNT_OFF, MOUNT_OFF_OFF, {"T2371", "T2372"}),
     ("M2", "prompt", PROMPT_SOURCE, IDENTITY_DEFAULT, IDENTITY_DEFAULT_OFF, {"T2372"}),
@@ -441,6 +446,7 @@ MUTATIONS = [
     ("M29", "approval", SANDBOX_SOURCE, EFFECTIVE_MODE, EFFECTIVE_MODE_OFF, {"T2337"}),
     ("M55", "loop", HOST_SOURCE, SEAM_PROVIDE, SEAM_PROVIDE_OFF, {"T2427"}),
     ("M56", "loop", HOST_SOURCE, MOUNT_WD_TOOL, MOUNT_WD_TOOL_OFF, {"T2439"}),
+    ("M60", "loop", HOST_SOURCE, INSTALL_LOOKUPS, INSTALL_LOOKUPS_OFF, {"T2445"}),
 ]
 
 

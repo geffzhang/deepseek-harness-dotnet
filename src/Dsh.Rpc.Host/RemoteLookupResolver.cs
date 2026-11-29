@@ -163,6 +163,53 @@ public static class RemoteLookupResolver
 
         return resolved;
     }
+
+    /// <summary>
+    /// 准入流水里"参数逐个解析"那一格：按 descriptor 顺序把 lookup 参数换成 Host 对象。
+    /// </summary>
+    /// <param name="descriptor">这次调用的方法描述符。</param>
+    /// <param name="arguments">已经过键集与值校验的线上参数。</param>
+    /// <param name="lookups">生产 lookup 注册表。</param>
+    /// <param name="endpoint">端点名，用于分档诊断。</param>
+    /// <param name="signal">取消。</param>
+    /// <returns>同键序的参数视图；lookup 参数换到 <see cref="RemoteParameterDescriptor.Name"/> 下。</returns>
+    /// <remarks>
+    /// <b>只换 lookup 参数，不碰其余键。</b> JSON 参数已经过了 <c>RemoteArgumentGuard</c>
+    /// 的无损校验，这里再复制一遍会得出第二份真相；而 lookup 参数在校验时**故意跳过**，
+    /// 所以必须由这一格补上。wire 名与 Host 名不同时删掉旧键——调用方只应看到 Host 对象。
+    /// </remarks>
+    public static async Task<Dictionary<string, object?>> ResolveArgumentsAsync(
+        RemoteMethodDescriptor descriptor,
+        IReadOnlyDictionary<string, object?> arguments,
+        ILookupRegistry lookups,
+        string endpoint,
+        CancellationToken signal = default)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        ArgumentNullException.ThrowIfNull(arguments);
+        ArgumentNullException.ThrowIfNull(lookups);
+        ArgumentNullException.ThrowIfNull(endpoint);
+
+        var resolved = new Dictionary<string, object?>(arguments, StringComparer.Ordinal);
+        foreach (var parameter in descriptor.Parameters)
+        {
+            if (parameter.Source != RemoteParameterSource.Lookup)
+            {
+                continue;
+            }
+
+            arguments.TryGetValue(parameter.WireName, out var identity);
+            var host = await ResolveOneAsync(parameter, identity, lookups, endpoint, signal).ConfigureAwait(false);
+            if (!string.Equals(parameter.Name, parameter.WireName, StringComparison.Ordinal))
+            {
+                resolved.Remove(parameter.WireName);
+            }
+
+            resolved[parameter.Name] = host;
+        }
+
+        return resolved;
+    }
 }
 
 /// <summary>lookup provider 的注册表（上游 <c>ctx.typert.lookups</c>）。</summary>

@@ -1098,3 +1098,13 @@ Cordis 缺陷单独登记（`C388`，`gap`）并写进未闭合风险表。一�
 2. **`prepend: true` 的变异必须让另一个监听器先注册**。钩子本来就是第一个注册者，`prepend:false` 时它仍排第一——M5 首轮全绿不是判据宽，而是「没人比它更早」。补一个先于插件注册的旁观监听器，让它读 ensure 后的目录，`prepend` 这一格才真正有牙齿。
 
 **同族**：§724（`new` 不等于 `Provide`）、§661（按形态 grep）、§198（结构恒真 ≠ 没得判）。
+
+## §727 追加：生产注册表要连"没装"一起判
+
+只看 provider 自己能 resolve，证明不了真部署能用；C119 第一版若只在测试里装注册表，
+`SessionLookupRegistration` 的 inject 会静默停在 PENDING， Provider 永远没挂上。
+补两条判据才闭合：① 从真宿主 `ctx.Get<LookupRegistry>(ServiceName, strict: false)` 读回；
+② M60 去掉 `LookupRegistry.Install(ctx)` ⇒ T2445 红。
+
+**同族**：§724（`new` 不等于 `Provide`）、§725（prepend 要有先跑的旁观者）、
+§198（结构恒真 ≠ 没得判）。

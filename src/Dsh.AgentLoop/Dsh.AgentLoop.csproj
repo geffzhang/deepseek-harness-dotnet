@@ -57,6 +57,9 @@
          第一行就 `import ... from '@deepseek-ai/dsh-tools'`）。同层（L5）引用，方向与上游一致；
          跨程序集那一格由 `IToolSchedulerSeam` 补（`C340`），不是把 staged 类型公开。 -->
     <ProjectReference Include="..\Dsh.Tools\Dsh.Tools.csproj" />
+    <!-- C119：sessionId → Session 的 lookup provider 要实现 RPC 层的 ILookupProvider；
+         依赖方向是 L5 → RPC Host（它只依赖 Cordis 与零依赖契约层），不产生横向边。 -->
+    <ProjectReference Include="..\Dsh.Rpc.Host\Dsh.Rpc.Host.csproj" />
     <ProjectReference Include="..\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
   </ItemGroup>
 

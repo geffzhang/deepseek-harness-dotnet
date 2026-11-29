@@ -3,6 +3,7 @@ namespace Dsh.Desktop.Host.Tests;
 using Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Llm;
+using Dsh.Rpc.Host;
 using Dsh.Session;
 using Dsh.Session.Projection;
 using Dsh.TestSupport.Fixtures;
@@ -56,6 +57,19 @@ public sealed class DesktopAgentLoopTests
         // 否则第一次启动就卡在"请配置 API key"，连界面长什么样都看不到。
         Assert.NotNull(result.Context.Get<AgentLoop>(AgentLoop.ServiceName));
         Assert.Empty(result.Context.Get<LlmRuntime>(LlmRuntime.ServiceName)!.ListProviders());
+    }
+
+    [Fact]
+    public async Task T2445TheDesktopMountsTheSessionLookupProvider()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-session-lookup");
+        var result = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+
+        var registry = Assert.IsType<LookupRegistry>(
+            result.Context.Get<LookupRegistry>(LookupRegistry.ServiceName, strict: false));
+        var lookup = registry.Get(SessionLookupProvider.LookupKey);
+        Assert.NotNull(lookup);
+        Assert.Equal("sessionId", lookup.Wire);
     }
 
     [Fact]
