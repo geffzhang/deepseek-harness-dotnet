@@ -57434,3 +57434,28 @@ B 类 7 条**没有一条能一片闭合**。按 `decision` 的最后复核与�
 6. `C119` —— 最后，等 wire 类型系统有真实需求。
 
 **纪律**：B 类每一片只收一格，账本只写"这一格闭合"，不把"挂载成功"写成"服务已移植"。
+
+## §715 B 类"下一刀"实探：推荐表里的两格已经落地（2026-11-29）
+
+按 §714 推荐顺序准备动 `C220` 第一片时逐格实测，发现**推荐表本身过期**：
+
+- `C220` 的「挂载并可读」半边已在 **§370** 落地：`RunProfile.Prepare` 里已有
+  `_ = new PluginPackages(hostCtx, composed.Resolution)`，并有 `ctx.get('pluginPackages')`
+  拿到同一份 Resolution 的判据。剩下的是 `packageOf` / `replace` / `refresh` 与 worker resolution，
+  它们和 `C229` 同族，仍卡在插件加载器。
+- `N016` 的七个 handler 里，`initialize`、`prompt`、`resume` 的准入半边、`wait` 的空子代理档、
+  working-directory `get`、`shutdown` 的 once 与订阅排空都已落；5 条通知订阅里
+  `session.event` / `session.created` / `agent.status` 已桥，`agent/error` 已由
+  `SdkWaitFailureTable` 订阅。真正没落的是 `subagent/end → subagent.finished`、
+  `session/resume` 的开会话宿主、`working-directory set` 的宿主 writer，以及 subagents 表本体。
+
+⇒ **这两条不是"下一刀"，而是剩下的都依赖更大的载体**（插件加载器 / subagent 运行时 / workingDirectory 业务半边）。
+`C229` 若硬做 `OpenPlugins` 默认值，正是它自己登记的"满屏 unknownConfig 的绿色错"。
+
+**当前可选项（需用户点名）**：
+1. 立 `C229` 多片工程：先把"包表 → 插件源"的加载器语义定下来（跨 `Dsh.Loader` / `Dsh.Boot.AppBoot`）；
+2. 立 `C315` 多片工程：先补 `N024` 四项，再落 workingDirectory 业务半边；
+3. 立 subagent 运行时工程（目前 `src` 零实现，最大）；
+4. 停止 B 类，回到用户可感知能力的增量工作。
+
+本片无代码改动，测试读数沿用 §712；差异账 461 条不变。
