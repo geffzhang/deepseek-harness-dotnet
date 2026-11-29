@@ -30,6 +30,8 @@
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
     <ProjectReference Include="..\Dsh.Rpc.Contract\Dsh.Rpc.Contract.csproj" />
     <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <!-- C083：附件两步解析的第二步（hostPath → 执行世界路径）问 fs 服务。 -->
+    <ProjectReference Include="..\Dsh.Fs\Dsh.Fs.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -2,6 +2,7 @@ namespace Dsh.Llm;
 
 using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Fs;
 using Dsh.Rpc;
 
 /// <summary>一个 provider 端点探查入口：给定草稿端点与一次性凭据，返回它公布的模型。</summary>
@@ -90,6 +91,13 @@ public sealed class LlmRuntime : ILlmCallSource
         ArgumentNullException.ThrowIfNull(ctx);
         _ctx = ctx;
         ctx.Provide(ServiceName, this);
+
+        // 上游的 attachments 服务基类默认什么都不映射；本仓同形给一份空表，
+        // 让宿主/测试能在装配前 Register，而不是让每个调用点判空。
+        if (ctx.Get<AttachmentStore>(AttachmentStore.ServiceName, strict: false) is null)
+        {
+            ctx.Provide(AttachmentStore.ServiceName, new AttachmentStore());
+        }
     }
 
     // ── 适配器注册表 ────────────────────────────────────────────────────────
@@ -1126,7 +1134,21 @@ public sealed class LlmRuntime : ILlmCallSource
     /// 所以它不是"先写个假的糊过去"，而是**当前组装体的真实状态**。
     /// </para>
     /// </remarks>
-    private string? FileReadPath(FileAttachmentRef reference) => null;
+    /// <summary>两步解析一个附件在当前执行世界里可读的路径（`C083`）。</summary>
+    /// <remarks>
+    /// 先问 attachments 服务"字节在宿主哪里"，再问 fs 服务"宿主路径映射到执行世界哪条路径"。
+    /// 任一步没有答案就回 <see langword="null"/>——那与上游两个基类默认同时生效的部署形态一致，
+    /// 投影器会给出"当前环境无法访问"那一句，而不是悄悄暴露宿主绝对路径。
+    /// </remarks>
+    private string? FileReadPath(FileAttachmentRef reference)
+    {
+        var hostPath = _ctx.Get<AttachmentStore>(AttachmentStore.ServiceName, strict: false)
+            ?.FileHostPath(reference);
+        return hostPath is null
+            ? null
+            : _ctx.Get<FileSystem>(FileSystem.ServiceName, strict: false)
+                ?.ProcessPathFromHostPath(hostPath);
+    }
 
     /// <summary>通知拓扑观察者，但不让一个坏监听器否决这次提交。</summary>
     /// <remarks>

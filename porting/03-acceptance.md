@@ -9932,3 +9932,20 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
   全仓 **8694 通过 / 13 跳过 / 0 失败（8707）**
   （`Dsh.Cli.Tests` 211 → **215**，其余 70 格逐位一致）。
+## §711 P4e：关 `C083`——附件文件读路径两步解析（2026-11-29）
+- `Dsh.Ai` 新增 `AttachmentStore`（服务名 `attachments`）：`Register(ref, hostPath)` /
+  `FileHostPath(ref)`；没登记过回 `null`，等价于上游基类默认。
+- `LlmRuntime.FileReadPath` 从恒 `null` 改为两步：`attachments.FileHostPath` →
+  `fs.ProcessPathFromHostPath`；任一步无答案就回 `null`，投影器照旧给"当前环境无法访问"那一句
+  （绝不把宿主绝对路径直接暴露给模型）。
+- `Dsh.Llm` 新增对 `Dsh.Fs` 的依赖（Fs 不反向依赖 Llm，无环）；`LlmRuntime` 构造时挂一份空表，
+  宿主/测试可在装配前 Register。
+- **判据**：T2416 用真运行时公开入口 `FileRequestText` 判三态——没登记→无路径；
+  登记后经 `LocalFileSystem.ProcessPathFromHostPath` → "verbatim read-only copy" 文案，
+  且与 `ContentProjections.FileHandleText(ref, fullPath)` 独立 oracle 逐字对撞；
+  另一个没登记的引用仍是"无路径"。M46（从不问附件服务）⇒ T2416 红。
+- ⚠️ 本条闭合的是**路径解析**；附件字节的摄取与持久化不在其中（引用形状早已由 `C068` accepted 收口）。
+- `C083` **已闭合**：差异账 461 条，gap 21 → **20**，resolved 50 → **51**。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
+  全仓 **8695 通过 / 13 跳过 / 0 失败（8708）**
+  （`Dsh.Llm.Tests` 106 → **107**，其余 70 格逐位一致）。

@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dsh.Llm\Dsh.Llm.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Tools\Dsh.Tools.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Fs.Local\Dsh.Fs.Local.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Rpc.Contract\Dsh.Rpc.Contract.csproj" />
   </ItemGroup>
 
