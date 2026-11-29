@@ -36,6 +36,15 @@ public sealed record DumpConfigCall(
     string? Home,
     string BinName);
 
+/// <summary>一次 <c>--dump-config-schema</c> 转发出去的全部内容。</summary>
+public sealed record DumpConfigSchemaCall(
+    string Profile,
+    IReadOnlyList<string> Patches,
+    string InstallAnchor,
+    string RuntimeVersion,
+    string? Home,
+    string BinName);
+
 /// <summary>一次进程调用的可换接缝；省略时接真实现。</summary>
 /// <remarks>
 /// <b>⚠️ 默认值必须是产品路径。</b> <see cref="DumpConfig"/> 为 <see langword="null"/> 时
@@ -58,6 +67,9 @@ public sealed record DshCliSeams
     /// 返回值就是进程退出码：替身返回什么，<see cref="DshCli.RunAsync"/> 就交什么。
     /// </remarks>
     public Func<RunProfileOptions, RunProfileSeams, Task<int>>? Profile { get; init; }
+
+    /// <summary>截获 <c>--dump-config-schema</c> 的转发内容；为空时接真 schema 生成。</summary>
+    public Func<DumpConfigSchemaCall, Task<int>>? DumpConfigSchema { get; init; }
 
     /// <summary>
     /// 完全替换 <c>plugin</c> 档的执行；为空时接真 pnpm 转发。
@@ -253,10 +265,28 @@ public static class DshCli
                 }
             }
 
-            case DshInvocation.DumpConfigSchemaInvocation:
-                throw new NotSupportedException(
-                    "dsh --dump-config-schema is not implemented: no package-table to plugin-source "
-                    + "resolver in this repository (C229, N034)");
+            case DshInvocation.DumpConfigSchemaInvocation schema:
+            {
+                var anchor = InstallAnchorSource.Resolve(anchorValue, options.Environment);
+                var call = new DumpConfigSchemaCall(
+                    schema.Profile,
+                    schema.Patches,
+                    anchor,
+                    options.Version,
+                    options.Home,
+                    options.BinName ?? RunDumpConfig.BinName);
+
+                if (seams?.DumpConfigSchema is { } handler)
+                {
+                    return await handler(call).ConfigureAwait(false);
+                }
+
+                var text = await RunDumpConfigSchema.GenerateAsync(
+                    call.Profile, call.Patches, call.InstallAnchor, call.RuntimeVersion,
+                    call.Home, call.BinName, new PluginTable()).ConfigureAwait(false);
+                await Console.Out.WriteAsync(text).ConfigureAwait(false);
+                return 0;
+            }
 
             default:
                 throw new InvalidOperationException(

@@ -10028,3 +10028,19 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
   全仓 **8701 通过 / 13 跳过 / 0 失败（8714）**
   （`Dsh.Boot.AppBoot.Tests` 430 → **431**，其余 70 格逐位一致）。
   差异账 **462** 条：`C229` 仍 `gap`，只追加第三格进展。
+## §720 P4k：关 `N034`——`--dump-config-schema` 接到命令行（2026-11-29）
+- 新增 `RunDumpConfigSchema.GenerateAsync`：与 `dump-config` 共用 `ProfileBoot.PrepareProfile`
+  和 `ConfigDumpLayers.Collect`（同一个 profile、同一批层，只是末端产出 JSON Schema 而不是 YAML）；
+  生成器用 `ResolutionPluginSource.Open`——包表确认裸包名归属，宿主静态表提供 Plugin 声明，
+  `OpenPlugins` 仍是必填接缝、无默认值。
+- `DshCliSeams` 加 `DumpConfigSchema`；`RunAsync` 的 `DumpConfigSchemaInvocation` 不再 fail-loud，
+  装锚点后接真实现，stdout 写 JSON 文本。
+- **判据**：`DshCliTests.SchemaDumpIsWiredToTheCommandLine` 钉路由与装锚点透传；
+  T2422 用真 profile 产出含 `$schema` / `$defs` / `x-cordis` 的 JSON 文本；
+  M51（CLI 不接 schema）⇒ 路由判据红。
+- ⚠️ `C229` 仍 `gap`：包代码加载、Node 拦截层、worker resolution、moved directories 都没做；
+  `N034` 这条"CLI 未接线"已闭合。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
+  全仓 **8702 通过 / 13 跳过 / 0 失败（8715）**
+  （`Dsh.Cli.Tests` 215 → **216**，其余 70 格逐位一致）。差异账 **462** 条，
+  `gap` 17 → **16**、`resolved` 53 → **54**（`N034` 闭合）。

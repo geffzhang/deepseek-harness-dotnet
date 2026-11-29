@@ -330,16 +330,26 @@ public sealed class DshCliTests
     /// <c>profile</c> 档接上了它就退场，schema 档没接它就留下。
     /// </summary>
     [Fact]
-    public async Task SchemaDumpIsExplicitlyNotWiredToTheCommandLine()
+    public async Task SchemaDumpIsWiredToTheCommandLine()
     {
-        var failure = await Assert.ThrowsAsync<NotSupportedException>(
-            () => DshCli.RunAsync(
-                ["--profile", "web", "--dump-config-schema"],
-                Options(),
-                new DshCliSeams()));
+        DumpConfigSchemaCall? captured = null;
+        var code = await DshCli.RunAsync(
+            ["--profile", "web", "--dump-config-schema"],
+            Options((InstallAnchorSource.VariableName, Anchor)),
+            new DshCliSeams
+            {
+                DumpConfigSchema = call =>
+                {
+                    captured = call;
+                    return Task.FromResult(42);
+                },
+            });
 
-        Assert.Contains("N034", failure.Message, StringComparison.Ordinal);
-        Assert.Contains("C229", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(42, code);
+        Assert.NotNull(captured);
+        Assert.Equal("web", captured.Profile);
+        Assert.Empty(captured.Patches);
+        Assert.Equal(Anchor, captured.InstallAnchor);
     }
 
     /// <summary>
