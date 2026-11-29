@@ -24,6 +24,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <!-- C081 准入流水第 6 步：访问控制先于 lookup 解析；判定链只依赖契约层。 -->
+    <ProjectReference Include="..\Dsh.RemoteAccess\Dsh.RemoteAccess.csproj" />
     <ProjectReference Include="..\Dsh.Rpc.Contract\Dsh.Rpc.Contract.csproj" />
   </ItemGroup>
 

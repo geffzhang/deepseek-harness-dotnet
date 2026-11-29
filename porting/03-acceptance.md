@@ -10117,3 +10117,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2440–T2444（活会话／wire 形状／重复与漂移／configure／准入换字段）＋ T2445 桌面挂载；`mut_session_lookup.py` 5/5、`mut_desktop_host.py` M60 全咬。M61 的 wire 漂移连带 T2443，按共同依赖照实写全。
 - ⚠️ `C119` 由 `gap` 转 **accepted**，不是 resolved：注册点不在 `SessionStore` 构造函数、无 wireTypeSymbol/hostTypeSymbol 与 strict codec、无生产 descriptor 带 `LookupKey="session"`、网关访问控制与冷恢复 configure 消费者未落。`C081` 保持 accepted。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8729 通过 / 13 跳过 / 0 失败（8742）**（`Dsh.AgentLoop.Tests` 575 → **580**、`Dsh.Desktop.Host.Tests` 25 → **26**，其余 69 格与 §726 逐位一致）。差异账 **462** 条，`gap` 13 → **12**、`accepted` 394 → **395**。
+
+## §728 C081 准入流水前半段落码（2026-11-29）
+- 新增 `RemoteInvocationGate.PrepareAsync`，串起上游 `prepareInvocation` 第 1–9 步：Peer 活着 → 定义解析 → 精确键集 → 无损校验 → 访问控制 → lookup 解析。
+- ⚠️ 两件换序后各自单测仍绿的事在这里钉住：参数不过关时 `decide` 与 lookup 零调用（T2447）；访问被拒时 lookup 零调用（T2448）。访问控制读的是线上字符串身份，不是解析后的 Host 对象（T2450）。
+- ⚠️ 又抓到一个形状问题：lookup id 原先以 boxed `JsonElement` 交给 provider，真 `SessionLookupProvider` 会全部拒收；这一层按上游 strict codec 的位置把它解成字符串（M69 钉住）。JSON 参数仍原样保留，不复制第二份真相。
+- **判据**：T2446–T2450；`mut_remote_invocation_gate.py` 4/4 全咬。M66 连带 T2446（访问判定没跑，断言收不到 request），按共同依赖照实写全。
+- ⚠️ `C081` 保持 **accepted**：第 10 步取方法、完整 receiver context／binding、descriptor 生成器、严格 codec 与网关错误信封仍未落，不冒充 RPC 表面已移植。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8734 通过 / 13 跳过 / 0 失败（8747）**（`Dsh.Rpc.Host.Tests` 44 → **49**，其余 70 格与 §727 逐位一致）。差异账 **462** 条，状态分布不变。
