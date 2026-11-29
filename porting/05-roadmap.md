@@ -57629,3 +57629,11 @@ waterfall 两项因缺 Agent Context 身份没有硬桥，如实留缺口。
 **状态**：C081 保持 accepted。余下：descriptor 生成器、strict codec、waterfall 真源桥接。
 
 **下一刀**：C313 / N016 两条多片工程仍需用户点名；若继续 C081，先定 Agent Context 身份投影。
+
+## §738 已落：N029 strict codec 附件核心（2026-11-30）
+
+按上游实证落 null 占位 + path/bytes 附件表：`RemoteAttachmentCodec` 编解码核心与瞬态附件表齐备，
+判据覆盖根字节、嵌套字节、重复/缺失/占用 path 与一引用一取。
+
+**状态**：N029 保持 gap——未接 RPC 出口与 multipart 帧，真字节源未接。
+**下一刀**：把 codec 接进一元结果与流 serialize 出口，再做 path 元数据与帧化。

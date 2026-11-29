@@ -1377,3 +1377,6 @@
 
 | 77 / 28 | 0 / 0 | `Dsh.Rpc.Host.Tests` 74 → 77（§737 T2491–T2493）；`Dsh.Desktop.Host.Tests` 27 → 28（T2494） |
 记录时间：2026-11-29（第 562 次刷新，§737）。**整份重跑**：**71** 个测试工程，逐工程 `dotnet test --no-build`、串行、8 分 43 秒，**8775** 通过 / 13 跳过 / 0 失败（总计 **8788**），逐行相加＝合计；**动两格**（见上），其余 69 格与第 561 次（§736 的 `8771`／13／0 / 8784）逐位一致。全量 `dotnet build Dsh.slnx` **0 警告 0 错误**；架构护栏 **39/39**。**AOT publish exit 0**。差异账 **462** 条／硬错误 0，状态分布不变（accepted 395 / gap 12 / resolved 55）。定向变异 `mut_remote_event_bridge.py` 3/3、`mut_desktop_host.py` M93 全咬。
+
+| 84 | 0 | `Dsh.Rpc.Host.Tests` 77 → 84（§738 T2501–T2507） |
+记录时间：2026-11-30（第 563 次刷新，§738）。**整份重跑**：**71** 个测试工程，逐工程 `dotnet test --no-build`、串行、5 分 39 秒，**8782** 通过 / 13 跳过 / 0 失败（总计 **8795**），逐行相加＝合计；**只动一格** —— `Dsh.Rpc.Host.Tests` 77 → **84**，其余 70 格与第 562 次（§737 的 `8775`／13／0 / 8788）逐位一致。全量 `dotnet build Dsh.slnx` **0 警告 0 错误**；架构护栏 **39/39**。**AOT publish exit 0**。差异账 **462** 条／硬错误 0，状态分布不变（accepted 395 / gap 12 / resolved 55）。定向变异 `mut_remote_attachment_codec.py` 3/3 全咬。

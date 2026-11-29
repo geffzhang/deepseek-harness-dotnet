@@ -10170,3 +10170,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 仍有形状差：waterfall 两项（approval/request、user-questions/request）未桥——上游依赖 Agent Context 的 agentId 与 request 投影，裸 Cordis Waterfall 没有这两样；源是生命周期锚而非逐条 yield dispatch 的 async source。`C081` 保持 **accepted**。
 - **真机 GUI 复验**：第三次通过发送/新项目/改名/删除；前两次 UIA 快照里 `Input` 暂缺，属已知窗口可见时序偶发，桌面宿主单测 28/28 全绿，不记本片回归。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8775 通过 / 13 跳过 / 0 失败（8788）**（`Dsh.Rpc.Host.Tests` 74 → **77**、`Dsh.Desktop.Host.Tests` 27 → **28**，其余 69 格与 §736 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §738 N029 strict codec 附件核心（2026-11-30）
+- ⚠️ **实证纠正**：上游 strict encode 不是 `$attachment` 字符串，而是 JSON 里留 `null`、旁边一份 `{path, bytes}` 附件表；multipart part id 是 `bytes-N`，客户端按 path 确认占位符后一引用一取，无 TTL。
+- 契约层新增 `RemoteAttachmentPathStep` / `RemoteAttachmentRef` / `RemoteAttachment` / `IRemoteAttachmentStore` / `RemoteAttachmentTable`（零依赖、AOT）；Host 层新增 `RemoteAttachmentCodec.Encode/Decode`，白名单遍历 + 环检测，path 区分对象字段名与数组下标，byte[] 不退化成数字数组。
+- **判据**：T2501–T2507（嵌套与根字节往返、重复 path、缺失 path、占用占位符、一引用一取、JSON 里只有 null）；`mut_remote_attachment_codec.py` 3/3 全咬。
+- ⚠️ `N029` **保持 gap**：尚未接进一元/流 RPC 出口，也没有 multipart 帧化、path 元数据与真字节源（Fs/Acp）落地；C385 的第三方 blob 否决仍有效。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8782 通过 / 13 跳过 / 0 失败（8795）**（`Dsh.Rpc.Host.Tests` 77 → **84**，其余 70 格与 §737 逐位一致）。差异账 **462** 条，状态分布不变。
