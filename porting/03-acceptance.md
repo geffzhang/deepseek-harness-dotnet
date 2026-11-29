@@ -9959,3 +9959,12 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 `C193`／`C215` 的 `decision` 早已写"已接受"但 `status` 仍是 `gap`，本片校正为 `accepted`
 （形状差仍在，不标 `resolved`）。差异账读数更正为 **461** 条：`accepted` 392 / `resolved` 52 /
 `gap` **17**；此前把这两条计入 gap 的读数偏 2。本片无代码改动，测试读数沿用 §711。
+
+## §713 真机 GUI 走查纳入日常验收（2026-11-29）
+
+新增 `porting/scripts/gui_check.sh`：检查 agent-desktop 权限 → 起 AppHost →
+等桌面进程与 UIA 快照就绪 → 跑 `python porting/scripts/gui_uia_walkthrough.py Dsh.Desktop.exe`
+→ 断言「真机 agent-desktop 走查全通」→ trap 清理编排与桌面进程。
+每次用独立私有数据根；实测两轮全通且零进程残留（发送 / 新项目 / 改名 / 删除四步）。
+
+本片无产品代码改动，测试读数沿用 §712；差异账 461 条不变。
