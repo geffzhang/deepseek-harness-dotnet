@@ -10084,3 +10084,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
   全仓 **8705 通过 / 13 跳过 / 0 失败（8718）**
   （`Dsh.Sdk.Tests` 115 → **117**，其余 70 格逐位一致）。差异账 **462** 条，`N016` 仍 `gap`。
+
+## §724 P4n：C315 的 ensure 格真接到宿主（2026-11-29）
+- 新增 `AgentWorkingDirectorySeam` / `IWorkingDirectoryAgentSubject` / `WorkingDirectoryAgentSubject`：把 `IAgent.Session` → `WorkingDirectoryService.Get` → `Directory.CreateDirectory` 串起来，返回前目录已存在；不另造第二份目录状态。
+- 接缝用独立名字 `workingDirectory.seam`，与强类型目录服务 `workingDirectory` 分开；`ToolRuntime` 两处消费点先读新名、缺席退回旧名，旧部署形状不变。
+- ⚠️ 第一版只 `new` 了接缝、没有 `ctx.Provide`——T2426（接缝自身）全绿，但真宿主按工具层服务名仍取不到，工具层照旧 `requires workingDirectory`。补 `ctx.Provide` 与 T2427 后才闭合这一格。
+- **判据**：T2426 钉建目录与非代理拒绝（M54 不建目录红）；T2427 从真 `DesktopHost.StartAsync` 按 `ToolRuntime.WorkingDirectorySeamName` 读回（M55 构造但不挂载红）。顺手补齐 `mut_desktop_host.py` 两条漏登记的 TAG（T2392/T2391），否则它们的 `[FAIL]` 会被静默丢弃。
+- ⚠️ `C315` 仍 `gap`：只落 `ensure` 的建目录半边；`fs.resolve/stat/processPath` 校验与恢复、`set` 业务半边、`working-directory` 消息源、逐会话串行器、`system-prompt/assemble` 前置钩子都缺。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**（实测 `Dsh.Architecture.Tests` 39 格；早前几节沿用的「38/38」是 §699 前的旧格数）；全仓 **8707 通过 / 13 跳过 / 0 失败（8720）**（`Dsh.AgentLoop.Tests` 573 → **574**、`Dsh.Desktop.Host.Tests` 23 → **24**，其余 69 格与 §723 逐位一致）。差异账 **462** 条，`C315` 仍 `gap`。

@@ -58,6 +58,12 @@ public sealed class ToolRuntime
     /// <summary>工作目录服务的服务名（上游 <c>ctx.get('workingDirectory')</c> 那个名字）。</summary>
     public const string WorkingDirectoryServiceName = "workingDirectory";
 
+    /// <summary>
+    /// 接缝的独立名字（工具层不认识上层类型，故用字面量）。
+    /// 与 <see cref="WorkingDirectoryServiceName"/> 分开：后者是强类型目录服务的名字。
+    /// </summary>
+    public const string WorkingDirectorySeamName = "workingDirectory.seam";
+
     /// <summary>沙箱策略服务的服务名（上游 <c>ctx.get('sandboxPolicy')</c> 那个名字）。</summary>
     public const string SandboxPolicyServiceName = "sandboxPolicy";
 
@@ -710,7 +716,8 @@ public sealed class ToolRuntime
             return null;
         }
 
-        var directories = _ctx.Get<IWorkingDirectorySeam>(WorkingDirectoryServiceName)
+        var directories = _ctx.Get<IWorkingDirectorySeam>(WorkingDirectorySeamName, strict: false)
+            ?? _ctx.Get<IWorkingDirectorySeam>(WorkingDirectoryServiceName)
             ?? throw new InvalidOperationException(
                 "dsh-tools: run_code with an Agent requires workingDirectory");
 
@@ -1924,7 +1931,8 @@ public sealed class ToolRuntime
     /// <param name="signal">这次运行的信号（`calls.run` 之后是合成的那条）。</param>
     /// <returns>一个已存在的绝对目录。</returns>
     private async Task<string> ResolveWorkingDirectory(object agent, AbortSignal signal) =>
-        await (_ctx.Get<IWorkingDirectorySeam>(WorkingDirectoryServiceName, strict: false)
+        await (_ctx.Get<IWorkingDirectorySeam>(WorkingDirectorySeamName, strict: false)
+            ?? _ctx.Get<IWorkingDirectorySeam>(WorkingDirectoryServiceName, strict: false)
             ?? throw new InvalidOperationException("dsh-tools: run_code with an Agent requires workingDirectory"))
             .EnsureAsync(agent, signal).ConfigureAwait(false);
 

@@ -59,6 +59,19 @@ public sealed class DesktopAgentLoopTests
     }
 
     [Fact]
+    public async Task T2427TheWorkingDirectorySeamIsMountedUnderItsOwnNameAfterBoot()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-wd-seam-mount");
+        var result = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+
+        // ⚠️ 只 `new` 不 `Provide` 时，T2426 照样绿，真工具层却仍报
+        //    "run_code with an Agent requires workingDirectory"。按工具层用的名字读回才算数。
+        var seam = result.Context.Get<IWorkingDirectorySeam>(
+            ToolRuntime.WorkingDirectorySeamName, strict: false);
+        Assert.IsType<AgentWorkingDirectorySeam>(seam);
+    }
+
+    [Fact]
     public async Task T2381AnInjectedAdapterIsRegisteredOnTheRealLlmRuntime()
     {
         using var fixture = FileSystemFixture.Create("dsh-loop");

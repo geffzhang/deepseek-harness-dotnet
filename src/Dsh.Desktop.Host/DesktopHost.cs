@@ -191,6 +191,15 @@ public static class DesktopHost
             }).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(AgentRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
 
+        // ⚠️ 工具层的 `IWorkingDirectorySeam` 现在有真提供者（`C315` 的 ensure 一格）：
+        // 它只把代理映射到会话目录并建出目录，不另造第二份状态。
+        // ⚠️ 必须显式 Provide：`new` 出来的对象只有被挂进 Context，工具层按服务名才拿得到；
+        //    只构造不挂载会让 T2426 全绿而真机仍报 "requires workingDirectory"。
+        var workingDirectorySeam = new AgentWorkingDirectorySeam(new WorkingDirectoryAgentSubject(
+            ctx.Get<WorkingDirectoryService>(WorkingDirectoryService.ServiceName)
+            ?? throw new InvalidOperationException("workingDirectory service was not mounted")));
+        _ = ctx.Provide(AgentWorkingDirectorySeam.ServiceName, workingDirectorySeam);
+
         // ⚠️ **`agentSession` 是这次竖切暴露出来的真缺口（`C393`）。** 工具层从作用域键
         //    （`object`，刻意不依赖 `Dsh.AgentLoop`）取它的活会话；此前这个服务**只有测试夹具装过**，
         //    生产路径零处 Provide。缺它时 `read` 会响亮失败：

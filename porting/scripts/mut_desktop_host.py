@@ -14,6 +14,8 @@ r"""§684 定向变异：桌面宿主真的把核心装起来了。
 §689 加了第六、七组：**多轮时间线不重放**与**五支事件的视图渲染**——M20–M23。
 §690 加了第八组：**write/edit 的无损 JSON 边界与观测归属**——M24–M27。
 §691 加了第九组：**沙箱升级审批链**——M28–M29（本片只登记，未重跑完整矩阵）。
+§724 加了第十组：**C315 接缝真的挂进 Context**——M55：构造了但没 Provide，
+T2426（接缝自身）全绿而 T2427（按工具层名字读回）红。
 
 `test/Dsh.Architecture.Tests/UiIndependenceTests.cs` 那条护栏**不在变异表里**：它是判据本身，
 "打一条判据看它会不会红"不是变异测试。它自己带了两个方向的自检——④ 负对照
@@ -101,6 +103,8 @@ BOOT = Suite(
         "T2374AFailedBootBecomesAValueNotAnException": "T2374",
         "T2375TheBootCheckWritesTheRealToolTableAndExitsNonZeroOnFailure": "T2375",
         "T2376TheFailedBranchCarriesNoResidueOfTheSuccessfulOne": "T2376",
+        # §693 加的自检判据此前漏进标签表；漏着会让它的 [FAIL] 被静默丢弃（§575）。
+        "T2392TheToolCheckReallyRunsReadWriteAndEdit": "T2392",
     },
 )
 
@@ -130,6 +134,7 @@ LOOP = Suite(
         "T2379AllSixInjectedServicesArePresentAfterBoot": "T2379",
         "T2380TheHostBootsWithoutAModelButTheFactoryIsStillThere": "T2380",
         "T2381AnInjectedAdapterIsRegisteredOnTheRealLlmRuntime": "T2381",
+        "T2427TheWorkingDirectorySeamIsMountedUnderItsOwnNameAfterBoot": "T2427",
     },
 )
 
@@ -172,6 +177,8 @@ TIMELINE = Suite(
     tags={
         "T2384TheFiveEventKindsRenderAsReadableRows": "T2384",
         "T2385AFailedBootHidesTheTimelineAndTheSendControls": "T2385",
+        # §692 加的待决卡片判据同样漏在标签表外，补上才不会静默丢 [FAIL]。
+        "T2391ThePendingApprovalShowsItsObjectReasonAndOutcome": "T2391",
     },
 )
 
@@ -385,6 +392,12 @@ EFFECTIVE_MODE = """            EffectiveMode = standing!.Mode,"""
 EFFECTIVE_MODE_OFF = """            // 变异 M29：有效模式写死，重复检查失效。
             EffectiveMode = SandboxMode.ReadOnly,"""
 
+# M55：接缝构造了但不挂进 Context —— T2426 只测类本身照样绿，
+# 工具层按 `workingDirectory.seam` 取回时空手，T2427 红。
+SEAM_PROVIDE = """        _ = ctx.Provide(AgentWorkingDirectorySeam.ServiceName, workingDirectorySeam);"""
+SEAM_PROVIDE_OFF = """        // 变异 M55：构造了但没 Provide（工具层按名字取不到）。
+        _ = workingDirectorySeam;"""
+
 MUTATIONS = [
     ("M1", "prompt", PROMPT_SOURCE, MOUNT_OFF, MOUNT_OFF_OFF, {"T2371", "T2372"}),
     ("M2", "prompt", PROMPT_SOURCE, IDENTITY_DEFAULT, IDENTITY_DEFAULT_OFF, {"T2372"}),
@@ -421,6 +434,7 @@ MUTATIONS = [
     ("M27", "valid", VALID_SOURCE, NULL_BRANCH, NULL_BRANCH_OFF, {"T2386"}),
     ("M28", "approval", SANDBOX_SOURCE, APPROVE_CALL, APPROVE_CALL_OFF, {"T2335"}),
     ("M29", "approval", SANDBOX_SOURCE, EFFECTIVE_MODE, EFFECTIVE_MODE_OFF, {"T2337"}),
+    ("M55", "loop", HOST_SOURCE, SEAM_PROVIDE, SEAM_PROVIDE_OFF, {"T2427"}),
 ]
 
 

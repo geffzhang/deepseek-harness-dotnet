@@ -57,6 +57,7 @@
          第一行就 `import ... from '@deepseek-ai/dsh-tools'`）。同层（L5）引用，方向与上游一致；
          跨程序集那一格由 `IToolSchedulerSeam` 补（`C340`），不是把 staged 类型公开。 -->
     <ProjectReference Include="..\Dsh.Tools\Dsh.Tools.csproj" />
+    <ProjectReference Include="..\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
   </ItemGroup>
 
   <ItemGroup>

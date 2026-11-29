@@ -57531,3 +57531,9 @@ N016 仍 gap：没有 subagent 运行时，真实 agent factory 与 subagents �
 
 **下一刀**：N016 只剩"真实 agent factory + subagents 表本体"，是整包运行时工程，
 需用户明确立项；或转 C119 / C313 / C315 三条 B 类工程。
+
+## §724 P4n 已落：C315 ensure 格接进真宿主（2026-11-29）
+
+`AgentWorkingDirectorySeam` 把 `IAgent.Session → WorkingDirectoryService.Get → Directory.CreateDirectory` 串成上游 `ensure` 的最小可观察半边；宿主显式 `Provide`，工具层按新服务名读回、旧名兜底。第一版「只构造不挂载」被 T2427 咬住，M55 把这个假绿固定成可重复变异。
+
+**下一刀**：C315 剩 `fs.resolve/stat/processPath` 校验与恢复、`set` 业务半边、`working-directory` 消息源、逐会话串行器、`system-prompt/assemble` 前置钩子——都是多片工程，需用户点名；或转 C119 / C313 / N016（同样需点名）。
