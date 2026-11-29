@@ -10148,3 +10148,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2462–T2464；`mut_remote_error_envelope.py` 3/3 全咬。
 - ⚠️ `C081` 保持 **accepted**：错误信封不等于网关错误路径整体闭合，流与转发事件仍未落。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8748 通过 / 13 跳过 / 0 失败（8761）**（`Dsh.Rpc.Host.Tests` 55 → **58**，其余 70 格与 §730 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §732 C081 服务端流出口（2026-11-29）
+- 新增 `RemoteStreamInvocation.StreamAsync`：与一元调用共用准入门与执行器，先按 `IsStream` 拒掉非流端点，再取服务的 `IAsyncEnumerable<object?>` 写下行帧。
+- ⚠️ 写帧用 `WriteTerminatedAsync` 而不是 `WriteAsync`：上游把已经开始后的业务异常折成 error 帧；本仓错误码来自同一份 `RemoteErrorEnvelope`，不退回通用 `stream/failed`。
+- **判据**：T2465–T2467（items + 唯一 end、中途失败成 error 帧且码正确、非流端点零调用）；`mut_remote_stream_invocation.py` 3/3 全咬。变异脚本恢复基线时撞到一次已知偶发 `PeerTests`，随即连跑三次全绿，不记本片回归。
+- ⚠️ `C081` 保持 **accepted**：无载具的 Host 出口判据自立片，上行窗口、真连接上的流多路复用与转发事件仍未落。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8751 通过 / 13 跳过 / 0 失败（8764）**（`Dsh.Rpc.Host.Tests` 58 → **61**，其余 70 格与 §731 逐位一致）。差异账 **462** 条，状态分布不变。
