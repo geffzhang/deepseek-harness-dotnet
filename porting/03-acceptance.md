@@ -10067,3 +10067,20 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
   全仓 **8703 通过 / 13 跳过 / 0 失败（8716）**
   （`Dsh.Sdk.Tests` 114 → **115**，其余 70 格逐位一致）。差异账 **462** 条，`N016` 仍 `gap`。
+## §723 P4m：N016 最后一条通知桥 `subagent.finished`（2026-11-29）
+- 新增 `SubagentEndInfo`（上游 `SubagentRunEndInfo` 的通知相关几格）与
+  `SdkSubagentFinishedBridge` / `SdkServer.MountSubagentFinishedBridge`。
+- **只报进程内子代理**（`Local`），父代理从 C388 修好的 per-flow `Dispatching` 上下文
+  按 `IAgent.Ctx` 引用相等找回，找不到就静默跳过；并发子代理不会串父。
+  status 按 stopReason 与 `maxTokensAsSuccess` 映射；末尾正文只投影文本块，未知块如实省略。
+- ⚠️ `Dispatching` 只在 `Waterfall` 期间有值——判据必须用瀑布派发，用 `Emit` 会假红；
+  这是 C388 当时写进注释的行为，本片第一次判据就踩了。
+- ⚠️ `JsonArray.Add<T>` 直接吃 `JsonObject` 触发 IL2026/IL3050（警告即错误）；
+  显式转成 `JsonNode` 才过 AOT。
+- **判据**：T2424 钉 local / 父上下文 / 载荷与两条不发档（非 local、无分发上下文）；
+  T2425 钉 max-tokens 选项；M53（不筛 local）⇒ T2424 红。
+- ⚠️ `N016` 仍 `gap`：事件本体由本仓自定义，没有 subagent 运行时，真实 agent factory 与
+  subagents 表本体未落。本片只收"通知桥"这一格。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
+  全仓 **8705 通过 / 13 跳过 / 0 失败（8718）**
+  （`Dsh.Sdk.Tests` 115 → **117**，其余 70 格逐位一致）。差异账 **462** 条，`N016` 仍 `gap`。

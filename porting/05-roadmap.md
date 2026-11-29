@@ -57523,3 +57523,11 @@ B 类 7 条**没有一条能一片闭合**。按 `decision` 的最后复核与�
 
 **下一刀**：N016 剩 subagent.finished 桥、真实 resume 的 agent factory、subagents 表本体；
 仍是多片工程，需用户点名。
+
+## §723 P4m 已落：N016 最后一条通知桥 subagent.finished（2026-11-29）
+
+只报 local 子代理；父代理从 C388 的 per-flow Dispatching 按 IAgent.Ctx 引用相等找回。
+N016 仍 gap：没有 subagent 运行时，真实 agent factory 与 subagents 表本体未落。
+
+**下一刀**：N016 只剩"真实 agent factory + subagents 表本体"，是整包运行时工程，
+需用户明确立项；或转 C119 / C313 / C315 三条 B 类工程。

@@ -53,6 +53,15 @@ public static class SdkServer
             new AgentRegistryWorkingDirectoryWriter(ctx),
             new AgentRegistrySessionOpener(ctx));
 
+    /// <summary>把 <c>subagent/end</c> → <c>subagent.finished</c> 桥挂到宿主上下文。</summary>
+    /// <param name="ctx">能读到 `agents` 服务的上下文。</param>
+    /// <param name="sink">必填通知出口。</param>
+    /// <param name="maxTokensAsSuccess">max-tokens 是否算成功。</param>
+    /// <returns>可卸载的 effect 句柄。</returns>
+    public static IEffectHandle MountSubagentFinishedBridge(
+        Context ctx, ISdkNotificationSink sink, bool maxTokensAsSuccess = false) =>
+        SdkSubagentFinishedBridge.Mount(ctx, sink, maxTokensAsSuccess);
+
     /// <summary>
     /// 【§411】把 <c>session/event</c> 通知桥挂到宿主上下文，返回可卸载的句柄。
     /// </summary>
