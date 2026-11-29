@@ -40,6 +40,7 @@ public sealed class SdkResumeSessionTests
 {
     private const string AlreadyOpen = "SDK session is already open or opening: s";
     private const string ResumeNotImplemented = "session/resume handler is not implemented (N016)";
+    private const string ResumeNoFactory = "no agent factory registered (load an agent-loop plugin)";
     private const string UnknownSession = "unknown SDK session: s";
     private const string NotInitialized = "SDK server is not initialized";
     private const string ShuttingDown = "SDK server is shutting down";
@@ -203,7 +204,7 @@ public sealed class SdkResumeSessionTests
 
         // 空表档：resume 缺席 ⇒ fail-loud，不是 `already open`；
         // 同一台 server 的 wait 仍走 §400 的 unknown（方向相反，真入口不被顶掉）。
-        Assert.Equal(ResumeNotImplemented, await FailureAsync(pair, "session/resume", Resume()));
+        Assert.Equal(ResumeNoFactory, await FailureAsync(pair, "session/resume", Resume()));
         Assert.Equal(UnknownSession, await FailureAsync(pair, "session/wait", Wait()));
 
         // 正对照：直接构造 handler、注入「在场」替身 ⇒ resume 走 already open。

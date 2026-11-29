@@ -62,6 +62,8 @@ public sealed class SdkRegistryBackedDirectoryTests
     private const string WaitEmptyResult = "{}";
     private const string AlreadyOpen = "SDK session is already open or opening: s";
     private const string ResumeNotImplemented = "session/resume handler is not implemented (N016)";
+    // 生产工厂接了真 opener 后，空表档到达的是 AgentRegistry 的 fail-loud，而不是"未接线"那句。
+    private const string ResumeNoFactory = "no agent factory registered (load an agent-loop plugin)";
     private const string Disposed = "session agent was disposed outside the server: s";
     private const string PromptRequiresAnAttachmentReference =
         "session/prompt content block type \"file\" requires an attachment reference that this host's store cannot return";
@@ -175,7 +177,7 @@ public sealed class SdkRegistryBackedDirectoryTests
         {
             // 空表档：wait 拒、resume 放行到 fail-loud（同一台 server 上方向相反）。
             Assert.Equal(UnknownSession, await FailureAsync(pair, "session/wait", Parameters("s")));
-            Assert.Equal(ResumeNotImplemented, await FailureAsync(pair, "session/resume", Parameters("s")));
+            Assert.Equal(ResumeNoFactory, await FailureAsync(pair, "session/resume", Parameters("s")));
 
             // 真注册表在场档：两个 handler 一起反转，逐字各钉自己的消息。
             var handle = registry!.Register(new RegistryAgent("s", ctx));
@@ -185,7 +187,7 @@ public sealed class SdkRegistryBackedDirectoryTests
             // 摘除后两条都回退；只有「目录真的读活表」才可能三档都成立。
             handle.Dispose();
             Assert.Equal(UnknownSession, await FailureAsync(pair, "session/wait", Parameters("s")));
-            Assert.Equal(ResumeNotImplemented, await FailureAsync(pair, "session/resume", Parameters("s")));
+            Assert.Equal(ResumeNoFactory, await FailureAsync(pair, "session/resume", Parameters("s")));
         }
         finally
         {
@@ -258,7 +260,7 @@ public sealed class SdkRegistryBackedDirectoryTests
                 resumes.Add(await FailureAsync(pair, "session/resume", Parameters(id)));
             }
             Assert.Equal(
-                [Already("t"), Already("s"), ResumeNotImplemented],
+                [Already("t"), Already("s"), ResumeNoFactory],
                 resumes);
         }
         finally

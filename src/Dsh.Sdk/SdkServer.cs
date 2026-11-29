@@ -49,7 +49,9 @@ public static class SdkServer
             new SdkLlmRouteValidator(ctx),
             new AgentRegistrySessionDirectory(ctx),
             new AgentRegistryWorkingDirectoryReader(ctx),
-            imageStore);
+            imageStore,
+            new AgentRegistryWorkingDirectoryWriter(ctx),
+            new AgentRegistrySessionOpener(ctx));
 
     /// <summary>
     /// 【§411】把 <c>session/event</c> 通知桥挂到宿主上下文，返回可卸载的句柄。

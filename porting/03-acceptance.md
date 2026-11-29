@@ -10053,3 +10053,17 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 
 差异账 462 条：`accepted` 393 / `resolved` 55 / `gap` **14**。
 无代码改动，测试读数沿用 §720。
+## §722 P4l：N016 生产工厂接上 resume 与 working-directory set（2026-11-29）
+- `SdkServer.CreateHandlers` 过去只注入 route validator、session directory、working-directory reader 与
+  image store；`AgentRegistrySessionOpener` / `AgentRegistryWorkingDirectoryWriter` 两个生产实现
+  其实早就在仓内，只是没接线。现在一并注入。
+- 接线后的可观察差异：空表档 `session/resume` 不再说"未接线"，而是到达 AgentRegistry 的
+  `no agent factory registered (load an agent-loop plugin)`；`working-directory/set` 先撞
+  `unknown SDK session: s`。**直构 handler 的未接线判据逐字不变**——接线是部署的事，不是协议的事。
+- **判据**：T2423 用真 `SdkServer.CreateHandlers` 同时对这两条断言；M52（工厂不接两格）⇒ T2423 红。
+  三处既有判据的期望文案同步改为接线后的真实 fail-loud，不是放宽断言。
+- ⚠️ `N016` 仍 `gap`：`subagent/end → subagent.finished` 桥、真实 resume 的 agent factory、
+  subagents 表本体都未落。本片只收"生产工厂接线"这一格。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
+  全仓 **8703 通过 / 13 跳过 / 0 失败（8716）**
+  （`Dsh.Sdk.Tests` 114 → **115**，其余 70 格逐位一致）。差异账 **462** 条，`N016` 仍 `gap`。

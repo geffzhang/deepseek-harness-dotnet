@@ -57515,3 +57515,11 @@ B 类 7 条**没有一条能一片闭合**。按 `decision` 的最后复核与�
 **下一刀需要用户点名**：B 类还剩 `C119`（wire 类型）、`N016`（subagents）、
 `C313`（ptc provider）、`C315`（workingDirectory 业务半边）四个多片工程；
 或停止 gap 驱动，回到用户可感知能力。
+
+## §722 P4l 已落：N016 生产工厂接 resume 与 working-directory set（2026-11-29）
+
+两个生产实现一直在仓内，只差 `SdkServer.CreateHandlers` 注入；现在接上。
+空表档的真实 fail-loud 变了，直构 handler 的"未接线"判据不变。
+
+**下一刀**：N016 剩 subagent.finished 桥、真实 resume 的 agent factory、subagents 表本体；
+仍是多片工程，需用户点名。
