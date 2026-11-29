@@ -1,5 +1,7 @@
 namespace Dsh.Cordis;
 
+using System.Collections.Immutable;
+
 /// <summary>事件监听器。</summary>
 /// <param name="args">分发时传入的参数。</param>
 /// <returns>返回值；在 <see cref="DispatchMode.Serial"/> / <see cref="DispatchMode.Bail"/> 下参与短路判定。</returns>
@@ -93,7 +95,17 @@ public sealed class EventService
     /// </para>
     /// </remarks>
     private readonly Lock _hooksLock = new();
-    private readonly List<Context> _dispatching = [];
+
+    /// <summary>
+    /// 当前正在分发的上下文栈（per-flow，**不是**全应用共享）。
+    /// </summary>
+    /// <remarks>
+    /// `C388`：旧实现是实例字段 `List&lt;Context&gt;`，同一根 EventService 被多个会话共享，
+    /// 两支瀑布并发时都会往同一张表里压栈／`RemoveAt(Count-1)`，于是监听器读到的 `Dispatching`
+    /// 可能是别人的上下文，摘掉的也可能是别人的那一格。改成 `AsyncLocal`＋不可变栈后：
+    /// 每个执行流只看见自己的栈；监听器里再触发一次分发会压内层，返回后由 `finally` 恢复外层。
+    /// </remarks>
+    private static readonly AsyncLocal<ImmutableStack<Context>?> s_dispatching = new();
 
     /// <summary>当前正在分发的上下文（上游监听器里的 `this`）。</summary>
     /// <remarks>
@@ -101,7 +113,8 @@ public sealed class EventService
     /// 所以没有对应实现——不是漏了，是"没有判据的那半边不写"。
     /// 栈而不是单值：监听器里可以再触发一次分发，单值会被内层覆盖、外层回来后就是错的。
     /// </remarks>
-    internal Context? Dispatching => _dispatching.Count == 0 ? null : _dispatching[^1];
+    internal Context? Dispatching =>
+        s_dispatching.Value is { IsEmpty: false } stack ? stack.Peek() : null;
 
     internal EventService(Context root) => _root = root;
 
@@ -428,9 +441,11 @@ public sealed class EventService
         // 分发上下文压栈：上游把 `this` 绑成 fiber 交给监听器，本仓没有绑定这一层，
         // 于是把"现在是谁在分发"放成一份带栈的当前值（监听器里再触发一次分发也不会串）。
         // 需要它的监听器目前只有 Loader 的两条 internal/update 钩子——它们要问"是哪个 fiber 在更新"。
+        var previousDispatching = s_dispatching.Value;
         if (dispatchContext is not null)
         {
-            _dispatching.Add(dispatchContext);
+            s_dispatching.Value = (previousDispatching ?? ImmutableStack<Context>.Empty)
+                .Push(dispatchContext);
         }
 
         // **本 fiber 的私有钩子排在全局监听器之前。**
@@ -469,7 +484,9 @@ public sealed class EventService
         {
             if (dispatchContext is not null)
             {
-                _dispatching.RemoveAt(_dispatching.Count - 1);
+                // 恢复的不是"弹一格"，而是进入本次分发**之前**的那一整栈——
+                // 并发下没有别人能改到这一份 per-flow 值，嵌套下也能正确回到外层。
+                s_dispatching.Value = previousDispatching;
             }
         }
     }

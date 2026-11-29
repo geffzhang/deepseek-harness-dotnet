@@ -9861,3 +9861,21 @@ service 是 goal 域最后一大块。
 - ⚠️ 删除项目后回到**活动清单的第一个项目**，不是新建前的那个——判据不能写"回到原项目"。
 - 本片无产品代码改动：读数沿用 §705（8666 通过 / 13 跳过 / 0 失败 / 8679；护栏 38/38；
   桌面车道 8 格；差异账 460 条）。agent-desktop 只作可选走查工具，不进构建依赖。
+## §707 P4a：关 `C388`——Cordis 瀑布分发栈并发化（2026-11-29）
+- **选刀理由**：23 条 gap 里 `C020/C047/C059/C067` 等大多是"上游能力在 AOT/C# 下不可等价移植"的
+  架构取舍，复核过多次且明确不补；`C388` 是**我们自己实现里的并发缺陷**，上游没有对应问题，
+  是可以真闭合的一条。
+- **根因**：`EventService._dispatching` 是全应用共享的 `List<Context>`（子上下文共享根 EventService），
+  并发瀑布同时压栈／`RemoveAt(Count-1)`，监听器读到的可能是别人的 Context。
+- **修复**：换成 `static AsyncLocal<ImmutableStack<Context>>`。进入 `Waterfall` 时把本流栈 `Push`，
+  `finally` 恢复进入前的**整栈**（不是"弹一格"）；`Dispatching` 按当前执行流读栈顶。
+  嵌套分发仍正确：内层压栈、返回恢复外层。
+- **判据**：`DispatchingContextConcurrencyTests` 两条——
+  `ConcurrentWaterfallsKeepTheirOwnDispatchingContext` 用两枚 `ManualResetEventSlim`
+  保证两支瀑布**都已压栈后才读**（旧实现必有一支读错，判据先红后绿，不是靠多跑碰运气）；
+  `NestedWaterfallRestoresTheOuterContext` 钉嵌套后恢复外层。
+- `C388` **已闭合**：差异账 460 条，gap 23 → **22**，resolved 47 → **48**。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**（`Dsh.Cordis` 是 `IsAotCompatible`，
+  `AsyncLocal`＋不可变栈在裁剪下安全）；架构护栏 **38/38**；
+  全仓 **8668 通过 / 13 跳过 / 0 失败（8681）**
+  （`Dsh.Cordis.Tests` 61 → **63**，其余 70 格逐位一致）。
