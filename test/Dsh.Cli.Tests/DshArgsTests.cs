@@ -29,6 +29,7 @@ using Dsh.Boot.Cmdline;
 /// 两个内容相同的列表会被判为不等。所以这里逐字段断言（<see cref="AssertProfile"/> 之类）。
 /// </para>
 /// </remarks>
+[Collection("CliConsole")]
 public sealed class DshArgsTests
 {
     private const string Version = "1.2.3";
@@ -237,20 +238,19 @@ public sealed class DshArgsTests
         }
     }
 
-    // ── ④ plugin 首 token：本仓显式失败，不静默退化 ─────────────────────────
-    // 上游 `reserves leading plugin for management`；本仓 replace 那三条为下面这一条。
+    // ── ④ plugin 首 token：保留给转发器，绝不退化成 profile 启动 ───────────
+    // 上游 `reserves leading plugin for management`；N032 的 argv 档已落，
+    // 具体转发边界另见 PluginForwardingTests。
 
     [Fact]
-    public void ALeadingPluginTokenFailsLoud()
+    public void ALeadingPluginTokenIsReservedForForwarding()
     {
-        // ⚠️ 上游在这里进 pnpm 转发模式。本仓没有 pnpm 载体（N032），
-        //    所以**必须**抛而不是退化成"启动一个叫 plugin 的 profile"——
-        //    静默退化会让 `dsh plugin --profile tui add x` 变成一次莫名其妙的 profile 启动。
-        var failure = Assert.Throws<NotSupportedException>(
-            () => DshArgs.Parse(["plugin", "--profile", "tui", "add", "x"], Version));
-
-        Assert.Contains("plugin", failure.Message, StringComparison.Ordinal);
-        Assert.Contains("N032", failure.Message, StringComparison.Ordinal);
+        // ⚠️ 若把首 token `plugin` 当位置参数，会变成一次"启动叫 plugin 的 profile"
+        //    的莫名其妙启动——用户以为自己在装包。现在它必须进 PluginInvocation。
+        var plugin = Assert.IsType<DshInvocation.PluginInvocation>(
+            DshArgs.Parse(["plugin", "--profile", "tui", "add", "x"], Version));
+        Assert.Equal("tui", plugin.Profile);
+        Assert.Equal(new[] { "add", "x" }, plugin.Args);
 
         // 正对照：**不是**首 token 的 `plugin` 只是一个普通位置参数。
         AssertProfile(Parse("--profile", "plugin"), "plugin", [], []);

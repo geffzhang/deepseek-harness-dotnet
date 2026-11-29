@@ -60,6 +60,12 @@ public sealed record DshCliSeams
     public Func<RunProfileOptions, RunProfileSeams, Task<int>>? Profile { get; init; }
 
     /// <summary>
+    /// 完全替换 <c>plugin</c> 档的执行；为空时接真 pnpm 转发。
+    /// </summary>
+    /// <remarks>第二个参数是 profile 目录（调用方已按 <c>home</c> 解析好）。</remarks>
+    public Func<DshInvocation.PluginInvocation, string, Task<int>>? Plugin { get; init; }
+
+    /// <summary>
     /// 启动失败诊断的终端去处；为空时接真 stderr
     /// （上游 <c>reportStartupFailure</c> 的 <c>write</c> 参数，判据用它捕获而不碰真 stderr）。
     /// </summary>
@@ -144,6 +150,19 @@ public static class DshCli
 
         switch (invocation)
         {
+            case DshInvocation.PluginInvocation plugin:
+            {
+                // ⚠️ profile 目录按 home 解析一次，替身与产品路径拿到的是同一格。
+                var profileDir = ProfileLayout.ResolveProfileDir(plugin.Profile, options.Home);
+                if (seams?.Plugin is { } handler)
+                {
+                    return await handler(plugin, profileDir).ConfigureAwait(false);
+                }
+
+                return await ExecutePluginAsync(plugin, profileDir, seams?.DiagnosticsWrite)
+                    .ConfigureAwait(false);
+            }
+
             case DshInvocation.DumpConfigInvocation dump:
             {
                 var anchor = InstallAnchorSource.Resolve(anchorValue, options.Environment);
@@ -333,6 +352,57 @@ public static class DshCli
         }
 
         return (value, remaining);
+    }
+
+    /// <summary>在 profile 目录里把参数逐字转给 pnpm（上游 <c>runPlugin</c> 的载体）。</summary>
+    /// <remarks>
+    /// <b>只做转发，不解释 pnpm 的输出。</b> stdout/stderr 原样回写；退出码原样交出。
+    /// pnpm 不在 PATH 时 <see cref="Process.Start(System.Diagnostics.ProcessStartInfo)"/> 抛，
+    /// 这里翻成上游那句诊断与退出码 127，而不是让栈冒到进程顶。
+    /// </remarks>
+    private static async Task<int> ExecutePluginAsync(
+        DshInvocation.PluginInvocation plugin,
+        string profileDir,
+        Func<string, Task>? diagnosticsWrite)
+    {
+        Directory.CreateDirectory(profileDir);
+        var start = new System.Diagnostics.ProcessStartInfo("pnpm")
+        {
+            WorkingDirectory = profileDir,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var argument in plugin.Args)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(start)
+                ?? throw new InvalidOperationException("failed to start pnpm");
+            var standardOutput = process.StandardOutput.ReadToEndAsync();
+            var standardError = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync().ConfigureAwait(false);
+            await Console.Out.WriteAsync(await standardOutput.ConfigureAwait(false)).ConfigureAwait(false);
+            await Console.Error.WriteAsync(await standardError.ConfigureAwait(false)).ConfigureAwait(false);
+            return process.ExitCode;
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            var message = "dsh: pnpm was not found; install pnpm and make it available on PATH.\n";
+            if (diagnosticsWrite is not null)
+            {
+                await diagnosticsWrite(message).ConfigureAwait(false);
+            }
+            else
+            {
+                await Console.Error.WriteAsync(message).ConfigureAwait(false);
+            }
+
+            return 127;
+        }
     }
 
     private static AppExitRequestedException UsageError(string message)

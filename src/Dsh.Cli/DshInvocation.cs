@@ -37,6 +37,13 @@ public abstract record DshInvocation
         IReadOnlyList<string> Patches,
         IReadOnlyList<string> Args) : DshInvocation;
 
+    /// <summary>
+    /// 在 profile 目录里把剩余参数逐字转给 pnpm（`N032`）。
+    /// </summary>
+    /// <param name="Profile">要管理的 profile；<c>desktop</c> 是大小写折叠后的保留名。</param>
+    /// <param name="Args">转发给 pnpm 的参数，逐字保留（含 <c>--help</c>／<c>--profile</c> 这类同名旗标）。</param>
+    public sealed record PluginInvocation(string Profile, IReadOnlyList<string> Args) : DshInvocation;
+
     /// <summary>打印组合后的 profile 树并退出，不启动。</summary>
     /// <param name="Profile">要装载的 profile 名。</param>
     /// <param name="FromDefaultProfile">出厂模板替换；<see langword="null"/> 表示不动它。</param>

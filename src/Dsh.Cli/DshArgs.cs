@@ -95,9 +95,7 @@ public static class DshArgs
 
         if (first == PluginCommand)
         {
-            // ⚠️ 不静默退化成 profile 启动：`dsh plugin ...` 在上游是 pnpm 转发。
-            throw new NotSupportedException(
-                "dsh plugin forwarding is not implemented: it needs the pnpm carrier (N032)");
+            return ParsePlugin(argv, manageDesktopProfile);
         }
 
         // 简写展开 **在** 扫描之前做，且只吃第一个 token。
@@ -277,6 +275,72 @@ public static class DshArgs
         return true;
     }
 
+    /// <summary>解析 <c>plugin</c> 档（上游 commander 的 <c>passThroughOptions()</c>）。</summary>
+    /// <remarks>
+    /// <b>只有转发器自己的选项之前的部分由本仓读。</b>
+    /// 第一个未登记的旗标或第一个位置参数一出现，后面整段（包括 <c>--help</c> 与第二个
+    /// <c>--profile</c>）都逐字交给 pnpm——这是上游 <c>args.spec.ts</c> 逐条钉住的边界，
+    /// 用"看到 --profile 就算"会静默吃掉 pnpm 自己的参数。
+    /// </remarks>
+    private static DshInvocation ParsePlugin(IReadOnlyList<string> argv, bool manageDesktopProfile)
+    {
+        string? profile = null;
+        var forwarded = new List<string>();
+        // commander 的 passThroughOptions 有个反直觉边界：由**未登记选项**（如 --filter）
+        // 触发的 passthrough 之后，--help 仍会被转发器自己吃掉；由位置参数触发的
+        // passthrough 之后，--help 属于 pnpm。两条都在上游 args.spec.ts 里钉住。
+        var passthroughStartedByUnknownOption = false;
+
+        for (var index = 1; index < argv.Count; index++)
+        {
+            var token = argv[index];
+            if ((forwarded.Count == 0 || passthroughStartedByUnknownOption)
+                && (token is "-h" or "--help"))
+            {
+                WritePluginHelp();
+                throw new AppExitRequestedException(ExitSuccess);
+            }
+
+            if (forwarded.Count == 0 && token == ProfileFlag)
+            {
+                var value = RequireValue(argv, ref index, ProfileFlag);
+                if (value.Length == 0)
+                {
+                    throw UsageError("error: --profile needs a name");
+                }
+
+                profile = AssignProfile(profile, value);
+                continue;
+            }
+
+            if (forwarded.Count == 0 && token.StartsWith('-', StringComparison.Ordinal))
+            {
+                passthroughStartedByUnknownOption = true;
+            }
+
+            forwarded.Add(token);
+        }
+
+        if (profile is null)
+        {
+            throw UsageError("error: --profile needs a name");
+        }
+
+        if (!manageDesktopProfile)
+        {
+            RejectDesktopProfile(profile);
+        }
+
+        if (forwarded.Count == 0)
+        {
+            throw UsageError("error: plugin needs pnpm arguments to forward (e.g. add <package>)");
+        }
+
+        return new DshInvocation.PluginInvocation(
+            profile.Equals("desktop", StringComparison.OrdinalIgnoreCase) ? "desktop" : profile,
+            forwarded);
+    }
+
     /// <summary>取下一个 token 作为旗标值；缺值时是用法错误。</summary>
     private static string RequireValue(IReadOnlyList<string> expanded, ref int index, string flag)
     {
@@ -404,6 +468,18 @@ public static class DshArgs
     /// <b>只在"没有 profile 可以交给应用"时打印。</b> 每个被启动的应用会打自己的帮助，
     /// 所以 <c>dsh --profile web -h</c> 绝不该落到这里 —— 它走的是 <c>Args</c> 那条路。
     /// </remarks>
+    /// <summary>转发器自己的帮助（上游 <c>helpOption('-h, --help')</c>）。</summary>
+    private static void WritePluginHelp()
+    {
+        var output = CmdlineInternals.Out;
+        output.WriteLine("Usage: dsh plugin [options] [args...]");
+        output.WriteLine("       manage a profile's plugins by forwarding the remaining arguments to pnpm");
+        output.WriteLine();
+        output.WriteLine("Options:");
+        output.WriteLine("  --profile <name>  the profile whose plugins to manage");
+        output.WriteLine("  -h, --help        show this help");
+    }
+
     private static void WriteLauncherHelp()
     {
         var output = CmdlineInternals.Out;

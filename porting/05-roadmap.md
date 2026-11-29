@@ -57351,3 +57351,12 @@ A 项目的工具读不到 B 项目的文件（物理隔离，不是字符串过
 **下一刀**：剩 21 条 gap。可继续挑 `C224`（SchemaMeta 丢掉本地化 description / badges /
 显式 null default）这类"形状可补、不撞 AOT"的条目；已复核为架构取舍的
 `C020/C047/C059/C067` 保持 `gap` 不动。
+
+## §709 P4c 已落：关 `N032`，`dsh plugin` argv 边界与 pnpm 转发（2026-11-29）
+
+**一句话**：首 token `plugin` 进 PluginInvocation；commander 那两条反直觉的 passthrough/help
+边界逐条钉住；默认在 `$DSH_HOME/profiles/<name>` 起 pnpm，退出码原样交出。
+
+**下一刀**：新登记的 `C406` —— plugin 的 allow-version / revoke-version / version-exemptions
+三条 DSH 自有子命令与文件锁未移植，现在会被当 pnpm 参数转发。这条要接写入侧与锁，
+比 N032 的纯转发重，单独一片做。

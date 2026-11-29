@@ -9894,3 +9894,24 @@ service 是 goal 域最后一大块。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
   全仓 **8670 通过 / 13 跳过 / 0 失败（8683）**
   （`Dsh.Tools.Fs.Tests` 67 → **69**，其余 70 格逐位一致）。
+## §709 P4c：关 `N032`——`dsh plugin` argv 边界与 pnpm 转发（2026-11-29）
+- `DshArgs.Parse` 首 token `plugin` 不再 fail-loud，进 `PluginInvocation`：
+  `--profile` 必填、转发器自己的 `-h/--help`、未知选项/位置参数触发 passthrough 后逐字转发。
+- ⚠️ **commander 的反直觉边界**（上游 `args.spec.ts` 两条同时钉）：
+  `--filter` 这类未登记选项触发的 passthrough 之后，`--help` 仍打印转发器帮助；
+  位置参数（`add`）触发的 passthrough 之后，`--help` 属于 pnpm 参数。
+  用"看到 --profile 就算"会静默吃掉 pnpm 自己的参数。
+- `DshCli.RunAsync` 加 `Plugin` 接缝；默认在 `$DSH_HOME/profiles/<name>` 起 `pnpm`，
+  stdout/stderr 原样回写、退出码原样交出，pnpm 不在 PATH 回 127＋上游那句诊断。
+- ⚠️ 三个 CLI 测试类都临时改进程级 `CmdlineInternals.Out/Error`，xUnit 按类并行时会互相踩
+  （症状是断言看到空串）；已加 `CliConsole` collection 串行化。
+- **判据**：T2407 七组逐字边界；T2408 四组帮助；T2409 五组失败；T2410 Desktop 三档大小写；
+  T2411 路由接缝拿到的 profile 目录。旧判据 `ALeadingPluginTokenFailsLoud` 改为正对照
+  "首 token 保留给转发器，非首 token 只是普通位置参数"。
+- `N032` **闭合**（argv + pnpm 转发）；新登记 **`C406`（gap）**：上游 `plugin.ts` 的
+  `allow-version` / `revoke-version` / `version-exemptions` 三条 DSH 自有子命令与文件锁未移植，
+  当前会被逐字当作 pnpm 参数。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
+  全仓 **8690 通过 / 13 跳过 / 0 失败（8703）**
+  （`Dsh.Cli.Tests` 191 → **211**，其余 70 格逐位一致）。
+  差异账 **461** 条：`N032` resolved、`C406` gap；gap 21 → **22**。
