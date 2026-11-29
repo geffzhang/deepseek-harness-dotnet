@@ -137,34 +137,61 @@ public static class TerminalAdmission
 /// </remarks>
 public sealed class OwnedSessionLedger
 {
+    // ⚠️ 拆树是真并发：多个终端创建/关闭的续体可能同时落在这里。
+    // HashSet 的并发 Add/Remove 会直接破坏集合状态（实测抛 "Operations that change
+    // non-concurrent collections must have exclusive access"），而不是偶发算错一个数。
+    private readonly Lock _gate = new();
     private readonly HashSet<string> _committed = [];
     private readonly HashSet<string> _pending = [];
     private readonly HashSet<string> _allocations = [];
     private readonly HashSet<string> _closedIds = [];
 
     /// <summary>已提交的终端身份。</summary>
-    public IReadOnlyCollection<string> Committed => _committed;
+    public IReadOnlyCollection<string> Committed
+    {
+        get { lock (_gate) { return [.. _committed]; } }
+    }
 
     /// <summary>正在分配的身份。</summary>
-    public IReadOnlyCollection<string> Pending => _pending;
+    public IReadOnlyCollection<string> Pending
+    {
+        get { lock (_gate) { return [.. _pending]; } }
+    }
 
     /// <summary>分配失败、等待显式清理的身份。</summary>
-    public IReadOnlyCollection<string> Allocations => _allocations;
+    public IReadOnlyCollection<string> Allocations
+    {
+        get { lock (_gate) { return [.. _allocations]; } }
+    }
 
     /// <summary>已关闭的身份（单调，永不移除）。</summary>
-    public IReadOnlyCollection<string> ClosedIds => _closedIds;
+    public IReadOnlyCollection<string> ClosedIds
+    {
+        get { lock (_gate) { return [.. _closedIds]; } }
+    }
 
     /// <summary>当前占用的名额数：已提交 + 待分配 + 失败待清理。</summary>
-    public int Occupied => _committed.Count + _pending.Count + _allocations.Count;
+    public int Occupied
+    {
+        get { lock (_gate) { return _committed.Count + _pending.Count + _allocations.Count; } }
+    }
 
     /// <summary>这个身份是否已被关闭。</summary>
     /// <param name="id">身份。</param>
     /// <returns>已关闭为 <see langword="true"/>。</returns>
-    public bool IsClosed(string id) => _closedIds.Contains(id);
+    public bool IsClosed(string id)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        lock (_gate) { return _closedIds.Contains(id); }
+    }
 
     /// <summary>标记身份已关闭（单调）。</summary>
     /// <param name="id">身份。</param>
-    public void MarkClosed(string id) => _closedIds.Add(id);
+    public void MarkClosed(string id)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        lock (_gate) { _closedIds.Add(id); }
+    }
 
     /// <summary>身份已关闭时拒绝。</summary>
     /// <param name="id">身份。</param>
@@ -189,43 +216,64 @@ public sealed class OwnedSessionLedger
     /// </remarks>
     public void Reserve(string id, int limit)
     {
-        if (Occupied >= limit)
+        ArgumentNullException.ThrowIfNull(id);
+        // 判上限与占位必须在同一把锁里：两次并发 Reserve 各自看到 limit-1 就会一起挤进去。
+        lock (_gate)
         {
-            throw new TerminalAdmission.LimitReachedException(limit);
-        }
+            if (_committed.Count + _pending.Count + _allocations.Count >= limit)
+            {
+                throw new TerminalAdmission.LimitReachedException(limit);
+            }
 
-        _pending.Add(id);
+            _pending.Add(id);
+        }
     }
 
     /// <summary>把预留转成已提交。</summary>
     /// <param name="id">身份。</param>
     public void Commit(string id)
     {
-        _pending.Remove(id);
-        _allocations.Remove(id);
-        _committed.Add(id);
+        ArgumentNullException.ThrowIfNull(id);
+        lock (_gate)
+        {
+            _pending.Remove(id);
+            _allocations.Remove(id);
+            _committed.Add(id);
+        }
     }
 
     /// <summary>分配失败：保留占位等待显式清理。</summary>
     /// <param name="id">身份。</param>
     public void Fail(string id)
     {
-        _pending.Remove(id);
-        _allocations.Add(id);
+        ArgumentNullException.ThrowIfNull(id);
+        lock (_gate)
+        {
+            _pending.Remove(id);
+            _allocations.Add(id);
+        }
     }
 
     /// <summary>清理完成：交还名额。</summary>
     /// <param name="id">身份。</param>
     public void Release(string id)
     {
-        _pending.Remove(id);
-        _allocations.Remove(id);
-        _committed.Remove(id);
+        ArgumentNullException.ThrowIfNull(id);
+        lock (_gate)
+        {
+            _pending.Remove(id);
+            _allocations.Remove(id);
+            _committed.Remove(id);
+        }
     }
 
     /// <summary>放弃一次预留（不产生占位）。</summary>
     /// <param name="id">身份。</param>
-    public void Abandon(string id) => _pending.Remove(id);
+    public void Abandon(string id)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        lock (_gate) { _pending.Remove(id); }
+    }
 
     /// <summary>
     /// 这个身份现在能不能接受一次创建请求，以及该走哪条路。
@@ -234,9 +282,13 @@ public sealed class OwnedSessionLedger
     /// <returns>已提交 / 待分配 / 全新三种之一。</returns>
     public TerminalAdmissionRoute Route(string id)
     {
-        if (_committed.Contains(id)) return TerminalAdmissionRoute.AlreadyCommitted;
-        if (_pending.Contains(id)) return TerminalAdmissionRoute.AwaitPending;
-        return TerminalAdmissionRoute.Fresh;
+        ArgumentNullException.ThrowIfNull(id);
+        lock (_gate)
+        {
+            if (_committed.Contains(id)) return TerminalAdmissionRoute.AlreadyCommitted;
+            if (_pending.Contains(id)) return TerminalAdmissionRoute.AwaitPending;
+            return TerminalAdmissionRoute.Fresh;
+        }
     }
 }
 

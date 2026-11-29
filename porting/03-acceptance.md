@@ -9968,3 +9968,32 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 每次用独立私有数据根；实测两轮全通且零进程残留（发送 / 新项目 / 改名 / 删除四步）。
 
 本片无产品代码改动，测试读数沿用 §712；差异账 461 条不变。
+## §716 P4g：C229 多片工程第一格——`packageOf` 纯数据半边（2026-11-29）
+- 按用户点名进入 B 类 `C229` 多片工程。**第一片只做纯数据定位，不做加载**：
+  `PluginPackages.PackageOf(specifier, parentUrl)` 先用 `PackageNames.BarePackageName` 挡掉
+  相对路径 / `#` / 带协议说明符；裸包名先查 `RuntimeResolution.Entries`
+  （profile 范围覆盖安装范围），再沿父目录向上找 `node_modules/<name>`；
+  读到 manifest 后按 (dir,name) 缓存 `PluginPackage`。
+- ⚠️ **不装运行时拦截、不 registerWorkerResolution、不实现 `replace`/`refresh`、不加载包导出**；
+  `OpenPlugins` 仍是必填接缝，`C229` 保持 `gap`——本片只收一格，不以"挂载成功"冒充"服务已移植"。
+- **判据**：T2417 两档优先级（安装 1.0.0 / profile 2.0.0 → 取 profile）＋
+  `node:fs` / `#demo` / 缺席名三档；T2418 父目录 `node_modules` 兜底并读 manifest。
+  定向变异 M47（不查包表）⇒ T2417 红。
+- ⚠️ 路径分隔符踩坑：测试期望值不能用 `Path.Join(root, "profile/node_modules/native")`
+  这种混斜杠字面量，要用逐段 `Path.Join(root,"profile","node_modules","native")`。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
+  全仓 **8698 通过 / 13 跳过 / 0 失败（8711）**
+  （`Dsh.Boot.AppBoot.Tests` 426 → **428**；`Dsh.Tools.Tests` 1217 → 1218 见 §717；其余 69 格逐位一致）。
+  差异账 **461** 条／硬错误 0：`C229` 仍 `gap`，只追加第一格进展。
+## §717 P4h：全量跑批抓到并修掉 `C407`——终端会话账本并发无锁（2026-11-29）
+- §716 的整份重跑偶发红在 `TerminalControllerTests.CountsPendingReservationsTowardTheSessionLimit`：
+  `HashSet.Add` 在并发续体下抛 "Operations that change non-concurrent collections must have
+  exclusive access"。**不是判据问题，是真实实现缺陷**，与 `C388` 同族（我们自己的并发 bug，上游没有对应物）。
+- 修复：`OwnedSessionLedger` 四张集合的增删、`Occupied` 计数、四个公开集合的读取全部加同一把锁；
+  `Reserve` 的"判上限 + 占位"并成一个临界区（两次并发 Reserve 各看到 limit-1 会一起挤进去）；
+  公开集合返回**快照**而不是活视图。
+- 判据：16 worker × 100 轮 `Reserve/Route/Commit/Release` 交错，末态三集合空、`Occupied = 0`；
+  M48（只把 Commit 改成免锁）5 跑全红。新登记并闭合 `C407`。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；AOT publish exit 0（§716 已验底层改动）；护栏 38/38；
+  全仓 **8698 通过 / 13 跳过 / 0 失败（8711）**，`Dsh.Tools.Tests` 1217 → **1218**，
+  `Dsh.Boot.AppBoot.Tests` 426 → 428（§716），其余 69 格逐位一致。差异账 **462** 条（`C407` 新建并 resolved）。

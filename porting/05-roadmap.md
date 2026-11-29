@@ -57459,3 +57459,14 @@ B 类 7 条**没有一条能一片闭合**。按 `decision` 的最后复核与�
 4. 停止 B 类，回到用户可感知能力的增量工作。
 
 本片无代码改动，测试读数沿用 §712；差异账 461 条不变。
+
+## §716–§717 已落：C229 第一格 + 账本并发修复（2026-11-29）
+
+§716：`PluginPackages.PackageOf` 的纯数据半边（包表优先 + 父目录 node_modules 兜底 + 读 manifest 缓存）；
+`C229` 仍 `gap`，运行时拦截 / worker resolution / replace / refresh / 加载包导出都没做。
+
+§717：整份跑批抓到 `OwnedSessionLedger` 三张 HashSet 无锁是真缺陷（不是判据问题），
+加锁并把公开集合改成快照；新登记并闭合 `C407`。
+
+**下一刀**：C229 第二格需要先定"包表 → 插件源"的加载器语义（跨 Dsh.Loader / Dsh.Boot.AppBoot），
+不可给 `OpenPlugins` 默认值。
