@@ -9915,3 +9915,20 @@ service 是 goal 域最后一大块。
   全仓 **8690 通过 / 13 跳过 / 0 失败（8703）**
   （`Dsh.Cli.Tests` 191 → **211**，其余 70 格逐位一致）。
   差异账 **461** 条：`N032` resolved、`C406` gap；gap 21 → **22**。
+## §710 P4d：关 `C406`——plugin 版本豁免三条命令（2026-11-29）
+- 新增 `PluginVersionCommands`：`allow-version` / `revoke-version` / `version-exemptions`
+  在 pnpm 转发**之前**被认出来；此前它们会被逐字当 `pnpm allow-version`，用户以为授权成功而什么都没写。
+- 参数边界照抄上游 `plugin.ts`：`--dsh-version <v>` 与 `--dsh-version=<v>` 只认第一次；
+  `--accept-risk` 只有授权档认；第一个非旗标 token 是精确的 `包名@版本`；其余一律拒。
+- 写侧复用 `ProfileCompatibility.SetVersionExemptionAsync`（精确版本闸门、风险承认、运行时新鲜度），
+  `AtomicFile.WithFileLockAsync` 120 秒包住"读快照 → 合并 → 原子替换"；
+  Desktop profile 必须先由应用初始化，其它 profile 首次自动 `InitProfile`。
+  有序豁免表用手写 JSON（AOT 安全，不用泛型序列化）。
+- **判据**：T2412 空表 `{}`；T2413 无 `--accept-risk` 失败、带风险承认写入精确授权、
+  `version-exemptions` 列出、`revoke-version` 撤销；T2414 Desktop 未初始化失败；
+  T2415 注入 pnpm 接缝并让它抛，证明自有命令根本不进转发器。
+  定向变异 M45（不认自有命令）⇒ T2415 红。
+- `C406` **已闭合**：差异账 461 条，gap 22 → **21**，resolved 49 → **50**。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
+  全仓 **8694 通过 / 13 跳过 / 0 失败（8707）**
+  （`Dsh.Cli.Tests` 211 → **215**，其余 70 格逐位一致）。

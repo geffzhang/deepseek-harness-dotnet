@@ -57360,3 +57360,12 @@ A 项目的工具读不到 B 项目的文件（物理隔离，不是字符串过
 **下一刀**：新登记的 `C406` —— plugin 的 allow-version / revoke-version / version-exemptions
 三条 DSH 自有子命令与文件锁未移植，现在会被当 pnpm 参数转发。这条要接写入侧与锁，
 比 N032 的纯转发重，单独一片做。
+
+## §710 P4d 已落：关 `C406`，plugin 版本豁免三条命令（2026-11-29）
+
+**一句话**：allow-version / revoke-version / version-exemptions 在 pnpm 转发前被认出来；
+精确版本闸门、风险承认、文件锁都复用已有接缝，有序 JSON 手写避免 AOT 反射。
+
+**下一刀**：剩 21 条 gap，多数是上游不可等价移植的架构取舍（HMR / !!js / 模块配置），
+以及需要更大载体才能闭合的 RPC / provider 族。继续前先按 gap 决策重排优先级，
+不要为了凑数硬造"看起来实现"的东西。

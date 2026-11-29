@@ -152,6 +152,22 @@ public static class DshCli
         {
             case DshInvocation.PluginInvocation plugin:
             {
+                // ⚠️ 三条 dsh 自有命令先认，绝不逐字转给 pnpm——否则用户以为授权成功，
+                //    实际上只跑了一次毫无意义的 `pnpm allow-version`。
+                var handled = await PluginVersionCommands.TryRunAsync(
+                    plugin.Profile,
+                    plugin.Args,
+                    options.Version,
+                    options.Home,
+                    text => Console.Out.WriteAsync(text),
+                    text => seams?.DiagnosticsWrite is { } write
+                        ? write(text)
+                        : Console.Error.WriteAsync(text)).ConfigureAwait(false);
+                if (handled is int versionCode)
+                {
+                    return versionCode;
+                }
+
                 // ⚠️ profile 目录按 home 解析一次，替身与产品路径拿到的是同一格。
                 var profileDir = ProfileLayout.ResolveProfileDir(plugin.Profile, options.Home);
                 if (seams?.Plugin is { } handler)
