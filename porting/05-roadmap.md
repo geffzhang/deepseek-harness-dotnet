@@ -57407,3 +57407,30 @@ A 项目的工具读不到 B 项目的文件（物理隔离，不是字符串过
 
 **踩坑**：① 清理要同时收 `Dsh.Desktop.exe` 与 `DSH Desktop.exe`（带空格）两个进程名；
 ② 不要用 `rm -rf` 复用固定工作目录——每跑一目录、留日志，避开安全删除护栏。
+
+## §714 B 类 gap 梳理：依赖、第一片、风险（2026-11-29）
+
+B 类 7 条**没有一条能一片闭合**。按 `decision` 的最后复核与仓内实测拆成下表：
+
+| 条目 | 缺的真实能力 | 前置 / 依赖 | 第一片可落点 | 用户可感知价值 | 风险 |
+|---|---|---|---|---|---|
+| `C220` | `PluginPackages` 的 `packageOf` / `replace` / `refresh`、运行时拦截、worker resolution | 与 `C229` 同族（包加载器） | `RunProfile.Prepare` 里 `new PluginPackages(hostCtx, composed.Resolution)` ＋ "挂载后可读"判据（§370 已证接缝可用） | 低：只让已算出的 resolution 有消费者 | 低，但落完仍是半截服务 |
+| `C229` | `plugin.ts` 包加载器；"包表 → 插件源"解析器 `OpenPlugins` | 无上游前置；`N034` 等它 | 先把 `OpenPlugins` 做成必填接缝的真实现，从 resolution 造 `PackagePlugins`；**不给默认值**（满屏 `unknownConfig` 是绿色的错） | 中：`--dump-config-schema` 的地基 | 高：加载器语义与包表形状都要定 |
+| `N034` | `--dump-config-schema` 接到命令行 | **硬前置 `C229`** | `C229` 落地后，宿主层串 profile 准备 → 层收集 → 进程流 | 中：CLI 可直接导出 schema | 继承 `C229` |
+| `C119` | typert 服务查找器 + 整套 wire 类型（sessionId ↔ Session） | `C081` RPC 表面（`accepted`，未落） | 无：不是"少写一行注册"，缺整套 wire 类型系统 | 低：内部 RPC 类型 | 高：先定 wire 形状 |
+| `N016` | SDK 七个业务 handler 中余 6 格（`wait` / `shutdown` 尤甚） | `subagents` 服务、durable prompt、附件摄取 | 已有 `initialize` 与 `shuttingDown` 闸门四格；下一片挑一个不依赖 subagents 的 handler | **高**：SDK 面向外部调用方 | 高：handler 间共享闸门，改一处易串 |
+| `C313` | `ptc-runtime-node` / `ptc-runtime-python` 两个 provider（6,253 + 10,335 行） | 新模块 `Dsh.Ptc.Runtime`；决定 `SandboxExecutionPolicy` 下移 L4 还是投影最小契约 | 无：等第一个 provider 落地再收窄字段类型 | 高：run_code 真执行 | 最高：两个运行时 + 分层决策 |
+| `C315` | `workingDirectory` 业务半边：`ensure` / `set`、fs resolve/stat、消息源、逐会话串行器、system-prompt 前置钩子 | `N024` 四项 + fs 服务 + 会话 projection（事件臂与投影单元已落） | 已有投影单元与 `working-directory:current` 上下文；下一片等 `N024` 四项齐 | 中：代理 cwd 可切换 | 高：跨 5 层，缺一项就成类型面孤岛 |
+
+**依赖链**：`N034 → C229 ≈ C220`；`C119 → C081`；`N016 → subagents`；`C313 → ptc provider`；`C315 → N024`。
+链内顺序不可换；链间可并行但要各立多片工程。
+
+**若一定要碰 B 类，推荐顺序**（按"可验证增量 / 用户价值 / 风险"排序）：
+1. `C220` 第一片 —— 最小、能证明"resolution 有真实消费者"，但不许标整条闭合；
+2. `C229` → `N034` —— 同一个包加载器家族，闭合后 CLI schema 才有意义；
+3. `N016` —— 价值最高，但接受它是多片工程，先从零依赖 handler 起；
+4. `C315` —— 等 `N024` 四项齐再动；
+5. `C313` —— 等 provider 与分层决策；
+6. `C119` —— 最后，等 wire 类型系统有真实需求。
+
+**纪律**：B 类每一片只收一格，账本只写"这一格闭合"，不把"挂载成功"写成"服务已移植"。
