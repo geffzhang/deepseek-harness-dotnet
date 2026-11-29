@@ -728,7 +728,7 @@ public sealed class RunProfileTests : IDisposable
                 source == LaunchEnvironmentSource.Process ? null : "/work/.env")]);
 
     /// <summary>包表里的包名，按解析顺序（安装范围在前）。</summary>
-    private static string[] NamesOf(ProfileRuntimeResolution resolution) =>
+    private static string[] NamesOf(RuntimeResolution resolution) =>
         [.. resolution.Entries.Select(static entry => entry.Name)];
 
     /// <summary>启动时带着的 bundle 名按顺序进 profile 上下文（早于任何持久化修改）。</summary>

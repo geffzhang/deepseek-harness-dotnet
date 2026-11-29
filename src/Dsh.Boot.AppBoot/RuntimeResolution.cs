@@ -127,6 +127,15 @@ public sealed class ProfileRuntimeResolution : RuntimeResolution
         _home = home;
     }
 
+    /// <summary>算这一代时的安装锚点（只在进程内可见，不进序列化）。</summary>
+    internal string InstallAnchor => _installAnchor;
+
+    /// <summary>算这一代时的 DSH 版本（只在进程内可见，不进序列化）。</summary>
+    internal string RuntimeVersion => _runtimeVersion;
+
+    /// <summary>算这一代时的 harness home（只在进程内可见，不进序列化）。</summary>
+    internal string Home => _home;
+
     /// <summary>用同样的安装锚点、profile 目录与 home 再算一代（重新读盘）。</summary>
     /// <returns>新一代的包表；**这一份不变**。</returns>
     /// <remarks>

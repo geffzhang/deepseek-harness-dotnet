@@ -30,7 +30,7 @@ public sealed class PluginPackages
     public const string ServiceName = "pluginPackages";
 
     /// <summary>挂载进来的完整包表；<see langword="null"/> 表示没装运行时解析。</summary>
-    public ProfileRuntimeResolution? Resolution { get; }
+    public RuntimeResolution? Resolution { get; private set; }
 
     /// <summary>一条由包表定位到的包（上游 <c>PluginPackage</c>）。</summary>
     /// <param name="Name">清单里的包名；清单没写时回落到请求的裸包名。</param>
@@ -68,6 +68,101 @@ public sealed class PluginPackages
         var dir = FromResolution(name) ?? FromParent(name, parentUrl);
         return dir is null ? null : ReadPackage(dir, name);
     }
+
+    /// <summary>
+    /// 发布新一代包表（`C220` / `C229` 的纯数据半边）。
+    /// </summary>
+    /// <param name="successor">完整的新一代；不修改传入对象。</param>
+    /// <exception cref="InvalidOperationException">新代改变了进程范围、安装映射或本地遮蔽。</exception>
+    /// <remarks>
+    /// <b>只换纯数据，不换模块。</b> 上游 `replace` 还会替换 Node 拦截层、重挂 worker resolution、
+    /// 记录被移动目录的重定位；本片都不做。校验的是"这一代能不能在**同一进程**里安全发布"：
+    /// 安装映射逐字段不变，profile 映射的目录/范围不变（版本与声明者可换），
+    /// profile 映射可以被移除，新的本地遮蔽不允许。成功时清掉包清单缓存。
+    /// </remarks>
+    public void Replace(RuntimeResolution successor)
+    {
+        ArgumentNullException.ThrowIfNull(successor);
+        if (Resolution is null)
+        {
+            throw new InvalidOperationException("plugin-packages: runtime resolution is not installed");
+        }
+
+        const string restart = "profile resolution: replacing requires a process restart";
+        var current = Resolution;
+        if (!string.Equals(successor.ProfilesDir, current.ProfilesDir, StringComparison.Ordinal)
+            || !string.Equals(successor.ProfileDir, current.ProfileDir, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "profile resolution: a successor cannot change its profile scope");
+        }
+
+        var nextByName = successor.Entries.ToDictionary(entry => entry.Name, StringComparer.Ordinal);
+        foreach (var old in current.Entries)
+        {
+            if (!nextByName.TryGetValue(old.Name, out var next))
+            {
+                if (old.Scope == ResolutionScope.Profile)
+                {
+                    continue; // profile 映射可以随插件停止而移除
+                }
+
+                throw new InvalidOperationException($"{restart}: installation entry {old.Name} was removed");
+            }
+
+            var sameDirectory = string.Equals(
+                Canonical(old.PackageDir), Canonical(next.PackageDir), StringComparison.Ordinal);
+            var allowed = old.Scope == ResolutionScope.Profile && next.Scope == ResolutionScope.Profile
+                ? sameDirectory
+                : sameDirectory
+                  && old.Scope == next.Scope
+                  && string.Equals(old.Declarer, next.Declarer, StringComparison.Ordinal)
+                  && string.Equals(old.Version, next.Version, StringComparison.Ordinal);
+
+            if (!allowed)
+            {
+                throw new InvalidOperationException($"{restart}: {old.Name}");
+            }
+        }
+
+        var localNames = new HashSet<string>(successor.LocalPackageNames, StringComparer.Ordinal);
+        foreach (var name in localNames)
+        {
+            if (!current.LocalPackageNames.Contains(name, StringComparer.Ordinal)
+                && current.Entries.Any(entry => string.Equals(entry.Name, name, StringComparison.Ordinal)))
+            {
+                throw new InvalidOperationException(
+                    $"profile resolution: overriding {name} locally requires a process restart");
+            }
+        }
+
+        Resolution = current is not ProfileRuntimeResolution profile
+            ? successor
+            : successor is ProfileRuntimeResolution recomputable
+                ? recomputable
+                : new ProfileRuntimeResolution(profile.InstallAnchor, profile.RuntimeVersion, profile.Home, successor);
+        _packages.Clear();
+    }
+
+    /// <summary>按同样的输入重算一代并发布（上游 <c>refresh()</c> 的纯数据半边）。</summary>
+    /// <exception cref="InvalidOperationException">当前表不是可重算的 profile 表，或新代不满足 <see cref="Replace"/>。</exception>
+    public void Refresh()
+    {
+        if (Resolution is not { } current)
+        {
+            throw new InvalidOperationException("plugin-packages: runtime resolution is not installed");
+        }
+
+        if (current is not ProfileRuntimeResolution profile)
+        {
+            throw new InvalidOperationException(
+                "plugin-packages: the installed runtime resolution cannot be recomputed");
+        }
+
+        Replace(profile.ComputeLatestResolution());
+    }
+
+    private static string Canonical(string path) => Path.GetFullPath(path);
 
     private string? FromResolution(string name)
     {
@@ -159,7 +254,7 @@ public sealed class PluginPackages
     /// <param name="ctx">宿主上下文。</param>
     /// <param name="resolution">compose 阶段算好的包表；可为 <see langword="null"/>。</param>
     /// <exception cref="ArgumentNullException"><paramref name="ctx"/> 为 <see langword="null"/>。</exception>
-    public PluginPackages(Context ctx, ProfileRuntimeResolution? resolution)
+    public PluginPackages(Context ctx, RuntimeResolution? resolution)
     {
         ArgumentNullException.ThrowIfNull(ctx);
         Resolution = resolution;

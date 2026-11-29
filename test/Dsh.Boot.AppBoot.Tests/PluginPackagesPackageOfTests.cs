@@ -52,6 +52,54 @@ public sealed class PluginPackagesPackageOfTests
         Assert.Equal("3.1.4", found.Version);
     }
 
+    [Fact]
+    public void T2419ReplacePublishesANewGenerationAndInvalidatesTheManifestCache()
+    {
+        using var temp = new TestTree();
+        var scoped = temp.Make("profile/demo", "{\"name\":\"demo\",\"version\":\"2.0.0\"}");
+        var ctx = new Context();
+        var current = temp.Resolution(new RuntimeResolutionEntry(
+            "demo", scoped, "2.0.0", "old-manifest", ResolutionScope.Profile));
+        var packages = new PluginPackages(ctx, current);
+        var parent = new Uri(Path.Join(temp.Root, "profile", "entry.yml")).AbsoluteUri;
+        Assert.Equal("2.0.0", packages.PackageOf("demo", parent)!.Version);
+
+        File.WriteAllText(Path.Join(scoped, "package.json"), "{\"name\":\"demo\",\"version\":\"3.0.0\"}");
+        var successor = temp.Resolution(new RuntimeResolutionEntry(
+            "demo", scoped, "3.0.0", "new-manifest", ResolutionScope.Profile));
+        packages.Replace(successor);
+
+        Assert.Same(successor, packages.Resolution);
+        // 缓存清掉了：同一 (dir,name) 不能再拿旧清单回答。
+        Assert.Equal("3.0.0", packages.PackageOf("demo", parent)!.Version);
+    }
+
+    [Fact]
+    public void T2420ReplaceRejectsScopeAndInstallationChangesAndRefreshNeedsARecomputableTable()
+    {
+        using var temp = new TestTree();
+        var installed = temp.Make("install/base", "{\"name\":\"base\",\"version\":\"1.0.0\"}");
+        var baseEntry = new RuntimeResolutionEntry(
+            "base", installed, "1.0.0", "install-manifest", ResolutionScope.Installation);
+        var ctx = new Context();
+        var packages = new PluginPackages(ctx, temp.Resolution(baseEntry));
+
+        var movedScope = new ProfileRuntimeResolution(
+            Path.Join(temp.Root, "install", "package.json"), "9.9.9", temp.Root,
+            new RuntimeResolution(Path.Join(temp.Root, "other-profiles"), Path.Join(temp.Root, "profile"), [], [baseEntry], []));
+        Assert.Contains("cannot change its profile scope",
+            Assert.Throws<InvalidOperationException>(() => packages.Replace(movedScope)).Message);
+
+        Assert.Contains("installation entry",
+            Assert.Throws<InvalidOperationException>(() => packages.Replace(temp.Resolution())).Message);
+
+        var ctxPlain = new Context();
+        var plain = new PluginPackages(ctxPlain, new RuntimeResolution(
+            Path.Join(temp.Root, "profiles"), Path.Join(temp.Root, "profile"), [], [baseEntry], []));
+        Assert.Contains("cannot be recomputed",
+            Assert.Throws<InvalidOperationException>(() => plain.Refresh()).Message);
+    }
+
     private sealed class TestTree : IDisposable
     {
         public TestTree() => Root = Path.Combine(

@@ -57470,3 +57470,12 @@ B 类 7 条**没有一条能一片闭合**。按 `decision` 的最后复核与�
 
 **下一刀**：C229 第二格需要先定"包表 → 插件源"的加载器语义（跨 Dsh.Loader / Dsh.Boot.AppBoot），
 不可给 `OpenPlugins` 默认值。
+
+## §718 P4i 已落：C229 第二格，包表换代（2026-11-29）
+
+`PluginPackages.Replace` / `Refresh` 只做纯数据换代（范围/安装映射/profile 目录校验 + 清缓存），
+`Resolution` 放宽到 `RuntimeResolution?` 让"没有安装拦截层"的部署可表达。
+`C229` 仍 `gap`：Node 拦截层、worker resolution、moved directories、包导出加载都没做。
+
+**下一刀**：C229 第三格要定"包表 → 插件源"的加载器语义（`OpenPlugins`），
+仍不许给默认值；那需要跨 `Dsh.Loader` / `Dsh.Boot.AppBoot` 的形状决策。

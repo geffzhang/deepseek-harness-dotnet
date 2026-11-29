@@ -9997,3 +9997,21 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；AOT publish exit 0（§716 已验底层改动）；护栏 38/38；
   全仓 **8698 通过 / 13 跳过 / 0 失败（8711）**，`Dsh.Tools.Tests` 1217 → **1218**，
   `Dsh.Boot.AppBoot.Tests` 426 → 428（§716），其余 69 格逐位一致。差异账 **462** 条（`C407` 新建并 resolved）。
+## §718 P4i：C229 多片工程第二格——`replace` / `refresh` 纯数据换代（2026-11-29）
+- `PluginPackages` 的 `Resolution` 从 `ProfileRuntimeResolution?` 放宽为 `RuntimeResolution?`：
+  上游本来就允许"没有安装拦截层"的普通表；`Refresh` 的守卫因此可达，不再是恒真分支。
+- `Replace(successor)` 按上游 `ResolutionRouter.replace` 的**纯数据子集**校验：
+  profile 范围不变、安装映射逐字段不变（dir/declarer/version/scope）、profile 映射的目录与范围不变
+  （版本和声明者可换）、profile 映射可移除、新的本地遮蔽拒绝；成功后清掉 manifest 缓存。
+  `Refresh()` 只对可重算的 `ProfileRuntimeResolution` 有效，走 `ComputeLatestResolution()`。
+- ⚠️ **仍不装 Node 拦截层、不 registerWorkerResolution、不记录 moved directories、不加载包导出**；
+  `C229` 保持 `gap`，本片只收"包表换代"这一格。
+- **判据**：T2419 换代后 `Resolution` 是新实例且清单缓存失效（2.0.0 → 3.0.0）；
+  T2420 范围变更 / 安装映射移除被拒、普通表 `Refresh` 报不可重算。
+  定向变异 M49（换代不清缓存）⇒ T2419 红。
+- 编译踩坑：放宽 `Resolution` 类型后 `RunProfileTests.NamesOf` 的形参也要跟着放宽到 `RuntimeResolution`，
+  否则 5 处调用点编译失败。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
+  全仓 **8700 通过 / 13 跳过 / 0 失败（8713）**
+  （`Dsh.Boot.AppBoot.Tests` 428 → **430**，其余 70 格逐位一致）。
+  差异账 **462** 条：`C229` 仍 `gap`，只追加第二格进展。
