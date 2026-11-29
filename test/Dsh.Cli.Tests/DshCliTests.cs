@@ -34,6 +34,7 @@ internal static class DshCliFixture
 /// 用户会以为自己拿到了 schema。按 <c>N033</c>／<c>N034</c> 如实记账。
 /// </para>
 /// </remarks>
+[Collection("CliConsole")]
 public sealed class DshCliTests
 {
     private const string Version = "9.8.7";
