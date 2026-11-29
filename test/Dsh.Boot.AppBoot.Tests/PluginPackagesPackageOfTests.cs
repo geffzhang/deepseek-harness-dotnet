@@ -2,6 +2,7 @@ namespace Dsh.Boot.AppBoot.Tests;
 
 using Dsh.Boot.AppBoot;
 using Dsh.Cordis;
+using Dsh.Loader;
 
 /// <summary>
 /// `C229` 第一片：`PluginPackages.PackageOf` 的纯数据半边。
@@ -98,6 +99,33 @@ public sealed class PluginPackagesPackageOfTests
             Path.Join(temp.Root, "profiles"), Path.Join(temp.Root, "profile"), [], [baseEntry], []));
         Assert.Contains("cannot be recomputed",
             Assert.Throws<InvalidOperationException>(() => plain.Refresh()).Message);
+    }
+
+    [Fact]
+    public async Task T2421TheResolutionSourceChecksPackageOwnershipBeforeAskingTheHost()
+    {
+        using var temp = new TestTree();
+        var scoped = temp.Make("profile/demo", "{\"name\":\"demo\",\"version\":\"2.0.0\"}");
+        var ctx = new Context();
+        var packages = new PluginPackages(ctx, temp.Resolution(new RuntimeResolutionEntry(
+            "demo", scoped, "2.0.0", "profile-manifest", ResolutionScope.Profile)));
+
+        var declared = new Plugin(static (_, _) => Effect.None.Instance, name: "declared-demo");
+        var builtin = new Plugin(static (_, _) => Effect.None.Instance, name: "cordis-builtin");
+        var installedOnlyInHost = new Plugin(static (_, _) => Effect.None.Instance, name: "host-only");
+        var host = new PluginTable()
+            .Register("demo", declared)
+            .Register("absent", installedOnlyInHost)
+            .Register("cordis:builtin", builtin);
+        var source = ResolutionPluginSource.Open(packages, host);
+
+        Assert.Same(declared, await source.ResolveAsync("demo/sub/path"));
+        Assert.Same(builtin, await source.ResolveAsync("cordis:builtin"));
+
+        // ⚠️ 宿主表里**确实有** absent，但这次 profile 的包表里没有——
+        //    仍必须拒，否则"没装的包被全局表悄悄解析出来"这种串味测不到。
+        await Assert.ThrowsAsync<PluginNotFoundException>(
+            async () => await source.ResolveAsync("absent/sub"));
     }
 
     private sealed class TestTree : IDisposable
