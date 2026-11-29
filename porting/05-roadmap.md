@@ -57496,3 +57496,22 @@ B 类 7 条**没有一条能一片闭合**。按 `decision` 的最后复核与�
 
 **下一刀**：C229 只剩"包代码如何变成 Plugin 声明"这一格，需要用户点名宿主契约；
 其余 B 类仍按 §714 依赖链排期。
+
+## §721 B 类第一条依赖链收口：C220 resolved、N034 resolved、C229 accepted（2026-11-29）
+
+`N034 → C229 ≈ C220` 这条链走完：
+
+- **C220 闭合**：四格全落——§370 挂载并可读、§716 `PackageOf`、§718 `Replace`/`Refresh`、
+  §719 `ResolutionPluginSource`。worker resolution 与包代码加载不记在本条。
+- **N034 闭合**：§720 真 CLI 接上 `--dump-config-schema`，产出 JSON Schema。
+- **C229 转为 `accepted`**：最后一格"包代码如何变成 Plugin 声明"在 AOT/C# 下**不可等价移植**
+  （C022 不用反射，`Assembly.Load` 剪裁后返回 null，只会得到"开发版能跑、发布版全 Green 错"）。
+  宿主契约定为 **Plugin 声明由静态注册的 `IPluginSource` 提供，包表只确认归属**——
+  这是可移植且 AOT 安全的形状差，不再作为待办 gap。
+
+差异账 462 条：`accepted` 393 / `resolved` 55 / `gap` **14**。
+剩余 14 条按 §714 的 B/C 与 A 类清单执行；本片无代码改动，测试读数沿用 §720。
+
+**下一刀需要用户点名**：B 类还剩 `C119`（wire 类型）、`N016`（subagents）、
+`C313`（ptc provider）、`C315`（workingDirectory 业务半边）四个多片工程；
+或停止 gap 驱动，回到用户可感知能力。
