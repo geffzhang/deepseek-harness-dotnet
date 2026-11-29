@@ -7,6 +7,7 @@ using Dsh.Cordis;
 using Dsh.Fs;
 using Dsh.Fs.Local;
 using Dsh.Fs.ObservationPolicy;
+using Dsh.Infra;
 using Dsh.Infra.Host;
 using Dsh.Llm;
 using Dsh.Loader;
@@ -115,14 +116,19 @@ public static class DesktopHost
             .Register(AgentLoop.ServiceName, AgentLoop.Plugin);
 
 
+        var files = new PhysicalFileSystem();
         var ctx = await Boot.RunAsync(new BootOptions
         {
             BinName = "dsh-desktop",
             AbsoluteConfigPath = configPath,
             Plugins = plugins,
-            Files = new PhysicalFileSystem(),
+            Files = files,
             Clock = SystemClock.Instance,
         }).ConfigureAwait(false);
+
+        // ⚠️ `BootOptions.Files` 只给装载器读配置用，不挂到 ctx；工作目录的 ensure
+        //    和装配期钩子按 `files` 这个服务名找它，必须显式 Provide（C315）。
+        _ = ctx.Provide(WorkingDirectoryService.FileSystemServiceName, files);
 
         // ⚠️ **`Plugins` 表只是"按名字可用的插件来源"，不装东西。** 装什么由**配置文件**的
         //    条目决定（`cordis:include` 按名字取表里那一项）——空配置 `[]` 等于"一个都不装"。
@@ -195,9 +201,14 @@ public static class DesktopHost
         // 它只把代理映射到会话目录并建出目录，不另造第二份状态。
         // ⚠️ 必须显式 Provide：`new` 出来的对象只有被挂进 Context，工具层按服务名才拿得到；
         //    只构造不挂载会让 T2426 全绿而真机仍报 "requires workingDirectory"。
+        var directories = ctx.Get<WorkingDirectoryService>(WorkingDirectoryService.ServiceName)
+            ?? throw new InvalidOperationException("workingDirectory service was not mounted");
+        var ensureFiles = ctx.Get<IFileSystem>(WorkingDirectoryService.FileSystemServiceName, strict: false)
+            ?? throw new InvalidOperationException("working-directory ensure requires a file system");
         var workingDirectorySeam = new AgentWorkingDirectorySeam(new WorkingDirectoryAgentSubject(
-            ctx.Get<WorkingDirectoryService>(WorkingDirectoryService.ServiceName)
-            ?? throw new InvalidOperationException("workingDirectory service was not mounted")));
+            directories,
+            ensureFiles,
+            ctx.Get<IAgentSessionSeam>(ToolRuntime.AgentSessionServiceName, strict: false)));
         _ = ctx.Provide(AgentWorkingDirectorySeam.ServiceName, workingDirectorySeam);
 
         // ⚠️ **`agentSession` 是这次竖切暴露出来的真缺口（`C393`）。** 工具层从作用域键

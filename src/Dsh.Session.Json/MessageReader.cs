@@ -240,6 +240,13 @@ internal static class MessageReader
                 : throw new SessionFormatException(
                     $"{subject} system-prompt message source cannot carry a form"),
 
+            // 上游 working-directory 通知只有 kind（C315）。读侧必须认出它，
+            // 否则重放后 `is WorkingDirectoryMessageSource` 会静默变成假。
+            WorkingDirectoryMessageSource.KindValue => form is null
+                ? WorkingDirectoryMessageSource.Instance
+                : throw new SessionFormatException(
+                    $"{subject} working-directory message source cannot carry a form"),
+
             Kinds.Tool => new ToolMessageSource(new ToolCallId(
                 SessionJsonRead.Text(
                     SessionJsonRead.Required(declared, "callId", subject + " message source"),

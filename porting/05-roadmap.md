@@ -57537,3 +57537,11 @@ N016 仍 gap：没有 subagent 运行时，真实 agent factory 与 subagents �
 `AgentWorkingDirectorySeam` 把 `IAgent.Session → WorkingDirectoryService.Get → Directory.CreateDirectory` 串成上游 `ensure` 的最小可观察半边；宿主显式 `Provide`，工具层按新服务名读回、旧名兜底。第一版「只构造不挂载」被 T2427 咬住，M55 把这个假绿固定成可重复变异。
 
 **下一刀**：C315 剩 `fs.resolve/stat/processPath` 校验与恢复、`set` 业务半边、`working-directory` 消息源、逐会话串行器、`system-prompt/assemble` 前置钩子——都是多片工程，需用户点名；或转 C119 / C313 / N016（同样需点名）。
+
+## §725 C315 全量收口：业务半边落齐（2026-11-29）
+
+`ensure` 不再只是「建目录」：存在性校验、丢失后恢复到原始项目、先事件后通知、逐会话串行、装配期前置钩子都在服务本体里；工具层接缝只负责还原代理／会话并投通知。`working-directory` 消息源写读两端建模，两份变异脚本 9 条全咬。
+
+**状态**：`C315` 由 gap 转 accepted。剩下的是形状差：同步 `IFileSystem` 对异步 `FsTarget`、同步瀑布对异步 pre-hook、适配层对服务本体实现 seam、没有 agent fiber assertActive。逐条记在 `N024`／`N025`／`N026`，不再作为待办 gap。
+
+**下一刀**：C315 这条链走完。剩余 gap 里 `C119`（wire 类型）等 RPC 表面、`C313`（ptc provider）等运行时、`N016` 的 subagents 表本体都是多片工程；需要用户点名。

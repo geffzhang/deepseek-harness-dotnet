@@ -128,8 +128,8 @@ public sealed class AgentRegistryWorkingDirectoryReader : ISdkWorkingDirectoryRe
 /// <para>
 /// <b>⚠️ 通知走 <c>agent.Followup</c>，与上游 <c>createUserMessage</c> + <c>followup</c> 同一条路。</b>
 /// 上游在 <c>commit</c> 里造一条 <c>source: working-directory</c> 的用户消息投进代理；
-/// 本仓没有那个消息源常量，所以只投一条文本消息——**形状差记在 <c>N028</c>**，
-/// 但"目录变了要告诉模型"这件事保住了。
+/// 本仓 §725 补上那个来源常量后，通知的来源与落盘形状也对齐了（此前记在 <c>N028</c> 的
+/// "只投一条普通文本消息"那一格已闭合；<c>createUserMessage</c> 与 <c>inject</c> 的具体投法仍是形状差）。
 /// </para>
 /// <para>
 /// <b>⚠️ 文件系统缺席时明确拒绝。</b> 没有它就没法判"这个目录存不存在"，
@@ -170,10 +170,7 @@ public sealed class AgentRegistryWorkingDirectoryWriter : ISdkWorkingDirectoryWr
             agent.Session,
             path,
             files,
-            notice => agent.Followup(new Dsh.Ai.UserMessage(
-                new Dsh.Ai.MessageId("cwd-" + Guid.NewGuid().ToString("N")),
-                [new Dsh.Ai.TextBlock(notice)],
-                Dsh.Ai.UserMessageSource.Instance)));
+            notice => agent.Followup(Dsh.Ai.WorkingDirectoryMessageSource.Notice(notice)));
     }
 
     /// <summary>`files` 这个服务的注册名。</summary>

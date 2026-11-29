@@ -173,6 +173,12 @@ internal static class MessageJson
         SystemPromptMessageSource => SessionJson.Object(
             ("kind", new SessionJsonString(source.Kind))),
 
+        // 工作目录切换通知的来源：上游只写 kind，没有 form（C315）。
+        // 少了这一支，commit 之后那句通知在 Session.append 编码时就抛，
+        // 于是「目录改了但模型不知道」会被伪装成一次成功的 set。
+        WorkingDirectoryMessageSource => SessionJson.Object(
+            ("kind", new SessionJsonString(source.Kind))),
+
         // `plugin:<name>` 是本仓迁移产出的合法 v4 形状（`V3ToV4/Sources.cs`），必须能写回。
         PluginMessageSource plugin => SessionJson.Object(
             [("kind", new SessionJsonString(plugin.Kind)), .. FormEntries(plugin.Form)]),

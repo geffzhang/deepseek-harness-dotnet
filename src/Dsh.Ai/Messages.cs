@@ -135,6 +135,37 @@ public sealed record UserMessageSource : MessageSource
     public override string Kind => "user";
 }
 
+/// <summary>
+/// 工作目录变更通知的来源（上游 <c>source: { kind: 'working-directory' }</c>）。
+/// </summary>
+/// <remarks>
+/// <b>字段面只有 <c>kind</c>，没有 <c>form</c>。</b> 上游 <c>working-directory/src/index.ts:192-200</c>
+/// 造通知时只给 <c>source: { kind: 'working-directory' }</c>；持久化目录把它记为
+/// attribution-only addition，快照里的字节也确实只有这一个键。带 <c>form</c> 的日志是
+/// 别的来源，这一格不认。
+/// </remarks>
+public sealed record WorkingDirectoryMessageSource : MessageSource
+{
+    /// <summary>线上的 kind 字面量。</summary>
+    public const string KindValue = "working-directory";
+
+    /// <summary>唯一实例（无字段来源）。</summary>
+    public static readonly WorkingDirectoryMessageSource Instance = new();
+
+    /// <inheritdoc />
+    public override string Kind => KindValue;
+
+    /// <summary>造一条目录变更通知；id 每次新建，来源固定为working-directory。</summary>
+    public static UserMessage Notice(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return new UserMessage(
+            new MessageId("cwd-" + Guid.NewGuid().ToString("N")),
+            [new TextBlock(text)],
+            Instance);
+    }
+}
+
 /// <summary>某条路由的模型产出的助手消息来源。</summary>
 /// <param name="Provider">产出这条消息的 provider 路由。</param>
 /// <param name="Model">产出这条消息的 provider 模型 id。</param>

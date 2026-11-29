@@ -10092,3 +10092,12 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2426 钉建目录与非代理拒绝（M54 不建目录红）；T2427 从真 `DesktopHost.StartAsync` 按 `ToolRuntime.WorkingDirectorySeamName` 读回（M55 构造但不挂载红）。顺手补齐 `mut_desktop_host.py` 两条漏登记的 TAG（T2392/T2391），否则它们的 `[FAIL]` 会被静默丢弃。
 - ⚠️ `C315` 仍 `gap`：只落 `ensure` 的建目录半边；`fs.resolve/stat/processPath` 校验与恢复、`set` 业务半边、`working-directory` 消息源、逐会话串行器、`system-prompt/assemble` 前置钩子都缺。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**（实测 `Dsh.Architecture.Tests` 39 格；早前几节沿用的「38/38」是 §699 前的旧格数）；全仓 **8707 通过 / 13 跳过 / 0 失败（8720）**（`Dsh.AgentLoop.Tests` 573 → **574**、`Dsh.Desktop.Host.Tests` 23 → **24**，其余 69 格与 §723 逐位一致）。差异账 **462** 条，`C315` 仍 `gap`。
+
+## §725 C315 全量收口（2026-11-29）
+- `WorkingDirectoryService.Ensure` 落齐上游 `ensure` 的可观察后果：目录在场且未显式记录时补一条 change 事件（不投通知）；目录消失时恢复到会话头原始项目（无头用部署后备），以 recovered 文案投通知。`Set` 改为走同一条 `Serialize` + `Commit`：先事件后通知、同目录跳过、通知失败只记日志。
+- 逐会话串行是 `ConditionalWeakTable<Session, object>` 弱键门；插件卸载时 `AbortController` 置位，新的操作 fail-loud。
+- `working-directory` 消息源写/读两端建模；`WorkingDirectoryMessageSource.Notice` 统一造通知，桌面接缝与 SDK writer 都带 `source: {"kind":"working-directory"}`，不再退化成普通 user 消息。
+- `system-prompt/assemble` 前置钩子以同步瀑布 `prepend: true` 落：先 ensure，再 `next()`，最后按当前投影刷新或补回 required 上下文。⚠️ `prepend` 的判据必须有**先于插件注册**的旁观监听器，否则钩子天生排第一，`prepend:false` 也绿（M5 首轮就是假绿）。
+- **判据**：T2429–T2434 六条服务格 + 来源 4 条 + T2428 非代理拒绝；`mut_working_directory_ensure.py` 6/6、`mut_working_directory_source.py` 3/3 全判别。M2/M4 共同依赖 T2432/T2433，照实写全。
+- ⚠️ `C315` 由 `gap` 转 **accepted**，不是 `resolved`：上游异步 fs 不透明目标、异步 pre-hook、服务本体实现 seam 与 agent fiber assertActive 四格仍是形状差（`N024`／`N025`／`N026` 已逐条记）。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8718 通过 / 13 跳过 / 0 失败（8731）**（`Dsh.AgentLoop.Tests` 574 → **575**、`Dsh.Session.Json.Tests` 246 → **250**、`Dsh.WorkingDirectory.Tests` 21 → **27**，其余 68 格与 §724 逐位一致）。差异账 **462** 条，`gap` 14 → **13**、`accepted` 393 → **394**。

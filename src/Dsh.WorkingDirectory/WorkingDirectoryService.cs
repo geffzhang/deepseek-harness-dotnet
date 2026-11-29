@@ -1,6 +1,7 @@
 namespace Dsh.WorkingDirectory;
 
 using Dsh.Infra;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -18,25 +19,14 @@ using PromptService = Dsh.SystemPrompt.SystemPrompt;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>⚠️ 【§405】本类又接上第四格：构造期把 <c>working-directory:current</c> 贡献成一条
-/// <c>required</c>、<c>interpolate: false</c> 的运行时上下文。</b> 它是纯
-/// <see cref="Get"/> 的投影，不碰 <c>fs</c> 也不碰消息源，所以能独立于业务半边落地；
-/// 上游 <c>:97-110</c> 那条「装配期 <c>ensure</c> 后覆写正文」的前置钩子仍缺，见 <c>N025</c>。
+/// <b>⚠️ 【§725】业务半边已落齐：</b> <see cref="Ensure"/>／<see cref="Set"/>／构造期上下文贡献
+/// 与装配期前置钩子共用同一份投影状态；存在性校验用同步 <see cref="IFileSystem"/> 表达上游
+/// <c>fs.resolve/stat/processPath</c> 的可观察后果，逐会话串行用会话对象上的弱键门。
 /// </para>
 /// <para>
-/// <b>§404 只落服务骨架，不落业务操作。</b> 上游 <c>WorkingDirectoryService</c> 的
-/// <c>ensure</c>／<c>set</c>／<c>system-prompt/assemble</c>／切换通知都要
-/// <c>ctx.fs.resolve/stat/processPath</c>、<c>working-directory</c> 消息源与逐会话串行器
-/// （<c>index.ts:97-222</c>），本仓一个都没有（<c>N024</c>）。这里开口子的只有两格：
-/// <see cref="DefaultDirectory"/> 与 <see cref="Get"/>，加上构造期那次 <c>Register</c>。
-/// </para>
-/// <para>
-/// <b>⚠️ 刻意不实现 <c>IWorkingDirectorySeam</c>。</b> 那个接缝的签名是
-/// <c>EnsureAsync(object agent, AbortSignal signal)</c>，<c>agent</c> 在工具层只被当作
-/// <b>作用域键</b>，服务拿不到它对应的 <c>Session</c>；而 <c>ensure</c> 的全部内容就是
-/// "查目录存在、必要时恢复到原始项目并提交一条耐久变更"。现在硬接，只能返回一个
-/// 没被检查过的默认目录 —— 那会让 <c>run_code</c> 的响亮失败（§208 三分支）
-/// 静默变成一个看似正常的路径。迁移条件写在 <c>N024</c>。
+/// <b>⚠️ 接缝仍由适配层提供。</b> 工具层只交一个 <c>object</c> 作用域键，服务本体刻意不认识代理类型；
+/// <c>Dsh.AgentLoop</c> 的 <c>AgentWorkingDirectorySeam</c> 负责还原代理／会话后调用这里，
+/// 并把通知投进代理 inbox。依赖方向因此始终是「上层 → 本服务」，不产生反向边。
 /// </para>
 /// <para>
 /// <b>注册是一次 effect，而且 <c>caller</c> 必须是插件自己的上下文。</b> 漏掉 <c>ctx</c>
@@ -71,6 +61,22 @@ public sealed class WorkingDirectoryService
     /// <summary>运行时上下文的名字（上游 <c>name: 'working-directory:current'</c>）。</summary>
     public const string ContextName = "working-directory:current";
 
+    /// <summary>同步文件系统服务的注册名（上游 <c>ctx.fs</c> 的可观察半边）。</summary>
+    public const string FileSystemServiceName = "files";
+
+    /// <summary>插件卸载时中止在做的事，与上游 <c>working-directory service disposed</c> 逐字一致。</summary>
+    public const string DisposedReason = "working-directory service disposed";
+
+    /// <summary>普通变更通知的模板（上游 <c>index.ts:197-200</c>，路径走 JSON.stringify 形状）。</summary>
+    public static string ChangedNotice(string previous, string directory) =>
+        $"The working directory changed from {Quote(previous)} to {Quote(directory)}.";
+
+    /// <summary>目录消失后恢复的通知模板（上游 <c>index.ts:194-196</c>）。</summary>
+    public static string UnavailableNotice(string previous, string directory) =>
+        $"The working directory {Quote(previous)} is unavailable. The working directory is now {Quote(directory)}.";
+
+    private static string Quote(string value) => SessionJsonText.Render(new SessionJsonString(value));
+
     /// <summary>
     /// 作为 cordis 插件加载（上游 <c>static inject = ['fs', 'sessionProjections', 'systemPrompt']</c>
     /// 里本片只用到第二格）。
@@ -93,7 +99,17 @@ public sealed class WorkingDirectoryService
             [SessionProjectionRegistry.ServiceName] = null,
         });
 
+    private readonly Context _ctx;
     private readonly SessionProjectionRegistry _projections;
+    private readonly AbortController _lifecycle = new();
+
+    // `AbortSignal.Any` 需要一个永不中止的第二侧；这个控制器不挂在任何外部源上。
+    private readonly AbortController _never = new();
+
+    // 上游 `WeakMap<Session, Promise>`：按会话串行，**弱持有**，会话走了锁也跟着走。
+    // 本仓 ensure/set 是同步的，于是用同一把 per-session 门代替 Promise 队列——
+    // 并发进来的第二次调用会排在第一次之后，相对路径按第一次提交后的目录解析。
+    private readonly ConditionalWeakTable<Session, object> _gates = new();
 
     /// <summary>构造服务、提供成 <c>workingDirectory</c>，并注册本域的投影单元。</summary>
     /// <param name="ctx">挂载上下文；服务与这次注册的生命周期都跟着它的 fiber。</param>
@@ -108,6 +124,7 @@ public sealed class WorkingDirectoryService
     public WorkingDirectoryService(Context ctx, string? defaultDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(ctx);
+        _ctx = ctx;
 
         var directory = defaultDirectory ?? Environment.CurrentDirectory;
         if (!SessionFormatPaths.IsAbsolute(directory))
@@ -129,6 +146,24 @@ public sealed class WorkingDirectoryService
         // ⚠️ 只落这一格；`:97-110` 那条 `system-prompt/assemble` 前置钩子要在装配期 `ensure`
         // （`fs.resolve/stat`）并覆写正文，本仓那层服务还缺（见 `N024`／`N025`），不硬接。
         Contribute(ctx);
+
+        // 上游 `:111-114` 的销毁 effect：先中止生命周期信号。
+        // 本仓操作是同步的，没有 Promise 队列可 drain，中止之后新的调用一律 fail-loud。
+        _ = ctx.Effect(
+            () => new Effect.Disposer(() =>
+            {
+                _lifecycle.Abort(DisposedReason);
+                return default;
+            }),
+            "working-directory/lifecycle");
+
+        // 上游 `:97-110` 的 `system-prompt/assemble` 前置钩子（prepend: true）。
+        // ⚠️ 只有装了文件系统的部署才挂：上游 inject 里 fs 是必填，本仓为了不破坏
+        //    「只读投影」的装配形状，选择「有 fs 才挂真钩子」。缺 fs 时保持 §405 的贡献半边。
+        if (ctx.Get<IFileSystem>(FileSystemServiceName, strict: false) is { } fileSystem)
+        {
+            _ = ctx.On(PromptService.AssembleEvent, args => OnAssemble(args, fileSystem), prepend: true);
+        }
     }
 
     /// <summary>没有会话原始项目目录时用的绝对后备根（上游 <c>readonly defaultDirectory</c>）。</summary>
@@ -180,6 +215,50 @@ public sealed class WorkingDirectoryService
     }
 
     /// <summary>
+    /// 确认会话的当前目录真的存在；不存在时恢复到原始项目并提交一条耐久变更（上游 <c>ensure</c>）。
+    /// </summary>
+    /// <param name="session">要确认的会话。</param>
+    /// <param name="fileSystem">用来判目录是否存在的文件系统。</param>
+    /// <param name="signal">调用方的中止信号；<see langword="null"/> 表示只有生命周期信号。</param>
+    /// <param name="notify">真的发生恢复时投出去的通知；<see langword="null"/> 表示不投。</param>
+    /// <returns>确认过（或恢复后）的绝对目录。</returns>
+    /// <remarks>
+    /// <b>不另造目录状态。</b> 这里的每一步都读写 <see cref="Get"/> 那份投影；目录消失时
+    /// 恢复的目标是会话头里的原始项目（没有头则用部署后备），不是凭空造一个新目录。
+    /// 会话还没有显式记录且当前目录在场时，上游会补一条 change 事件把默认值落进日志；
+    /// 这一格也照做，于是「没有 header 的会话」在重放后拿到同一个目录。
+    /// </remarks>
+    public string Ensure(
+        Session session,
+        IFileSystem fileSystem,
+        AbortSignal? signal = null,
+        Action<string>? notify = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(fileSystem);
+
+        return Serialize(session, signal, control =>
+        {
+            var current = Get(session);
+            if (DirectoryExists(current, fileSystem, control))
+            {
+                if (IsUnrecorded(session))
+                {
+                    // 没有显式记录时把默认值落进日志；**不投通知**——这不是一次用户发起的切换。
+                    session.Append(new WorkingDirectoryChangeEvent(current));
+                }
+
+                return current;
+            }
+
+            var original = session.Header.Cwd ?? DefaultDirectory;
+            var restored = RequireDirectory(original, original, fileSystem, control);
+            Commit(session, restored, recovered: true, control, notify);
+            return restored;
+        });
+    }
+
+    /// <summary>
     /// 改这个会话的工作目录（上游 <c>set(agent, path)</c> 的路径与提交两半）。
     /// </summary>
     /// <param name="session">要改的会话。</param>
@@ -222,7 +301,8 @@ public sealed class WorkingDirectoryService
         Session session,
         string path,
         IFileSystem fileSystem,
-        Action<string>? notify = null)
+        Action<string>? notify = null,
+        AbortSignal? signal = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(path);
@@ -234,35 +314,139 @@ public sealed class WorkingDirectoryService
             throw new ArgumentException("working-directory: cd must not be empty", nameof(path));
         }
 
-        var previous = Get(session);
+        return Serialize(session, signal, control =>
+        {
+            var previous = Get(session);
 
-        // ② 解析成绝对路径（相对路径按**当前**目录解析，不是按默认目录）。
-        var resolved = WorkspacePath.ResolveWorkspacePath(previous, path);
+            // ②③ 相对路径按**当前**目录解析，而且必须是一个已存在的目录。
+            var resolved = RequireDirectory(path, previous, fileSystem, control);
 
-        // ③ 必须是一个已存在的目录。
+            // ④⑤ 改到原地什么也不写；真变更先落事件、再投通知。
+            Commit(session, resolved, recovered: false, control, notify);
+            return resolved;
+        });
+    }
+
+    /// <summary>按会话串行一次操作；两道中止检查分别在进门前与拿到门之后。</summary>
+    /// <remarks>
+    /// <b>上游的 <c>pending</c> 存的是吞掉 rejection 的 Promise</b>，于是前一次失败不会毒化队列；
+    /// 本仓锁的 <c>finally</c> 天然做到同一件事。用的是会话对象上的弱键，不延长会话生命。
+    /// </remarks>
+    private T Serialize<T>(Session session, AbortSignal? caller, Func<AbortSignal, T> action)
+    {
+        using var link = AbortSignal.Any(_lifecycle.Signal, caller ?? _never.Signal);
+        link.Signal.ThrowIfAborted();
+
+        var gate = _gates.GetValue(session, static _ => new object());
+        lock (gate)
+        {
+            // 排队期间也可能被中止：上游在 action 之前再查一次，这里照做。
+            link.Signal.ThrowIfAborted();
+            return action(link.Signal);
+        }
+    }
+
+    private static bool DirectoryExists(string path, IFileSystem fileSystem, AbortSignal signal)
+    {
+        signal.ThrowIfAborted();
+        return fileSystem.DirectoryExists(path);
+    }
+
+    /// <summary>解析一个请求路径并要求它已经是目录；错误消息用的是**原请求**字符串。</summary>
+    private static string RequireDirectory(
+        string request, string cwd, IFileSystem fileSystem, AbortSignal signal)
+    {
+        signal.ThrowIfAborted();
+        var resolved = WorkspacePath.ResolveWorkspacePath(cwd, request);
         if (!fileSystem.DirectoryExists(resolved))
         {
             throw new InvalidOperationException(
-                "working-directory: directory does not exist: " + SessionJsonText.Render(new SessionJsonString(path)));
+                "working-directory: directory does not exist: " + Quote(request));
         }
 
-        // ④ 改到原地 ⇒ 不是一次变更。
-        if (string.Equals(previous, resolved, StringComparison.Ordinal))
-        {
-            return previous;
-        }
-
-        // ⑤ 先落事件，再投通知。
-        session.Append(new WorkingDirectoryChangeEvent(resolved));
-
-        notify?.Invoke(
-            $"The working directory changed from {SessionJsonText.Render(new SessionJsonString(previous))} "
-            + $"to {SessionJsonText.Render(new SessionJsonString(resolved))}.");
-
+        signal.ThrowIfAborted();
         return resolved;
     }
 
-        /// <summary>把本域的运行时上下文贡献给 <c>systemPrompt</c>。</summary>
+    /// <summary>这个会话有没有显式提交过目录（<c>null</c> 态＝没有 header 也没有 change）。</summary>
+    private bool IsUnrecorded(Session session) =>
+        _projections.TryGetState(session, WorkingDirectoryProjectionUnit.ProjectionKey, out var state)
+        && state is null;
+
+    /// <summary>先写耐久事件，再投通知；同目录两者都跳过；通知失败只记日志、不回滚。</summary>
+    private void Commit(
+        Session session,
+        string directory,
+        bool recovered,
+        AbortSignal signal,
+        Action<string>? notify)
+    {
+        signal.ThrowIfAborted();
+        var previous = Get(session);
+        if (string.Equals(previous, directory, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        session.Append(new WorkingDirectoryChangeEvent(directory));
+
+        var text = recovered ? UnavailableNotice(previous, directory) : ChangedNotice(previous, directory);
+        try
+        {
+            notify?.Invoke(text);
+        }
+        catch (Exception error)
+        {
+            _ctx.Logger.Log(
+                LogLevel.Warning,
+                $"working-directory: committed {Quote(directory)}, but could not queue its notice: {error}");
+        }
+    }
+
+    /// <summary>
+    /// 同步版的 <c>system-prompt/assemble</c> 前置钩子：先 ensure，再让下游跑，
+    /// 最后按当前投影刷新（或补回）那条 required 上下文。
+    /// </summary>
+    private object? OnAssemble(object?[] args, IFileSystem fileSystem)
+    {
+        var next = args.Length > 0 ? args[^1] as Func<object?> : null;
+        var assembly = args.Length > 0 ? args[0] as PromptAssembly : null;
+        if (assembly is null
+            || args.Length < 2
+            || args[1] is not AssembleContext context
+            || context.Agent is not { } subject)
+        {
+            return next?.Invoke() ?? assembly;
+        }
+
+        var controller = new AbortController();
+        using var registration = context.Signal is { CanBeCanceled: true } token
+            ? token.Register(() => controller.Abort(new OperationCanceledException(token)))
+            : default;
+        Ensure(subject.Session, fileSystem, controller.Signal);
+
+        var transformed = next?.Invoke() is PromptAssembly result ? result : assembly;
+        var refreshed = new AssembledContext
+        {
+            Name = ContextName,
+            Text = ContextText(Get(subject.Session)),
+            Interpolate = false,
+        };
+        var index = transformed.Contexts.FindIndex(
+            entry => string.Equals(entry.Name, ContextName, StringComparison.Ordinal));
+        if (index < 0)
+        {
+            transformed.Contexts.Insert(0, refreshed);
+        }
+        else
+        {
+            transformed.Contexts[index] = refreshed;
+        }
+
+        return transformed;
+    }
+
+    /// <summary>把本域的运行时上下文贡献给 <c>systemPrompt</c>。</summary>
     /// <param name="ctx">装载本插件的上下文。</param>
     /// <remarks>
     /// <para>

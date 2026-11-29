@@ -1,6 +1,7 @@
 namespace Dsh.WorkingDirectory.Tests;
 
 using Dsh.Cordis;
+using Dsh.Infra;
 using Dsh.Session;
 using Dsh.Session.Projection;
 using Dsh.SystemPrompt;
@@ -85,9 +86,17 @@ internal static class PromptHarness
     /// <returns>装好的一套服务。</returns>
     public static async Task<Stack> MountAsync(
         string? defaultDirectory = Fallback,
-        bool includeRuntimeContext = true)
+        bool includeRuntimeContext = true,
+        IFileSystem? fileSystem = null,
+        Action<Context>? beforeWorkingDirectory = null)
     {
         var ctx = new Context();
+        // 有文件系统才挂装配期 ensure 钩子（C315）；不传时保持 §405 的只读贡献形状。
+        if (fileSystem is not null)
+        {
+            ctx.Provide(WorkingDirectoryService.FileSystemServiceName, fileSystem);
+        }
+
         var prompt = new PromptService(ctx, new SystemPromptConfig
         {
             IncludeRuntimeContext = includeRuntimeContext,
@@ -96,6 +105,9 @@ internal static class PromptHarness
 
         await ctx.Plugin(SessionStore.Plugin).AwaitAsync();
         await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync();
+
+        // 先挂一个旁观监听器，才能分辨 working-directory 钩子的 prepend 有没有生效。
+        beforeWorkingDirectory?.Invoke(ctx);
 
         var fiber = await ctx.Plugin(
             WorkingDirectoryService.Plugin,
