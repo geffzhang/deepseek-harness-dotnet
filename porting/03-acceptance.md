@@ -9879,3 +9879,18 @@ service 是 goal 域最后一大块。
   `AsyncLocal`＋不可变栈在裁剪下安全）；架构护栏 **38/38**；
   全仓 **8668 通过 / 13 跳过 / 0 失败（8681）**
   （`Dsh.Cordis.Tests` 61 → **63**，其余 70 格逐位一致）。
+## §708 P4b：关 `C395`——文件工具三段 prompt 引导（2026-11-29）
+- **上游原文逐字搬**：`tool:read` / `tool:write` / `tool:edit` 三条 `PromptSection`，
+  Order 分别取 `TOOL_READ/TOOL_WRITE/TOOL_EDIT`。
+- **按作用域求值**：正文在 `AssembleContext.Scope` 上调 `ToolRuntime.Get(name, scope)`，
+  工具在当前作用域不可见时返回空串（空分区渲染时丢掉）；write 段的
+  " and prefer edit for targeted changes" 半句单独跟着 edit 的可见性。
+  ⚠️ 查询必须与执行共用同一张可见表，否则"提示词说有、模型调不到"会在最坏时候显形。
+- ⚠️ **作用域形状**：`AssembleContext.Scope` 传 `Scope.Key`（作用域键），
+  不是 `runtime.At(ctx)` 那个登记替身——后者会让所有工具都"可见"，判据假绿。
+- **判据**：T2405 全局视图三段齐全；T2406 遮蔽 read/edit 后这两段消失、
+  write 保留但不再说 prefer edit，且全局反向对照仍在。M43（去掉条件）⇒ T2406 红。
+- `C395` **已闭合**：差异账 gap 22 → **21**，resolved 48 → **49**。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；护栏 **38/38**；
+  全仓 **8670 通过 / 13 跳过 / 0 失败（8683）**
+  （`Dsh.Tools.Fs.Tests` 67 → **69**，其余 70 格逐位一致）。

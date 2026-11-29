@@ -1,7 +1,10 @@
 namespace Dsh.Tools.Fs;
 
 using Dsh.Cordis;
+using Dsh.SystemPrompt;
 using Dsh.Tools;
+
+using PromptService = Dsh.SystemPrompt.SystemPrompt;
 
 /// <summary>
 /// 文件系统工具族的装配（上游 <c>tool-fs/src/index.ts</c>，98 行）。
@@ -48,6 +51,28 @@ public static class FsTools
         var runtime = ctx.Get<ToolRuntime>(ToolRuntime.ServiceName)
             ?? throw new InvalidOperationException(
                 "tool-fs requires the tools service; load ToolRuntime before this plugin");
+        var prompts = ctx.Get<PromptService>(PromptService.ServiceName)
+            ?? throw new InvalidOperationException(
+                "tool-fs requires the systemPrompt service; load PromptService before this plugin");
+
+        // 三段引导按**当前作用域**求值（`C395`）：工具在这个作用域被遮蔽时给空串，
+        // 空分区在渲染时被丢掉。查询必须走与执行同一张可见表（ToolRuntime.Get(name, scope)），
+        // 否则"提示词说有、模型调不到"会在最坏的时候显形。
+        _ = prompts.Section(Guidance(
+            "tool:read", "TOOL_READ", prompts, runtime,
+            "read", _ => ReadGuidance), ctx);
+        _ = prompts.Section(Guidance(
+            "tool:write", "TOOL_WRITE", prompts, runtime,
+            "write", context => runtime.Get("write", context.Scope) is null
+                ? string.Empty
+                : "Read an existing file before overwriting it with write (the default fs-observation-policy requires it)"
+                  + (runtime.Get("edit", context.Scope) is null
+                      ? string.Empty
+                      : " and prefer edit for targeted changes")
+                  + "."), ctx);
+        _ = prompts.Section(Guidance(
+            "tool:edit", "TOOL_EDIT", prompts, runtime,
+            "edit", _ => EditGuidance), ctx);
 
         var disposers = new List<Action>(3)
         {
@@ -70,6 +95,33 @@ public static class FsTools
             "tool-fs tool registrations");
 
         return Effect.None.Instance;
+    }
+
+    private const string ReadGuidance =
+        "Use the read tool — not shell commands like cat — to inspect text files. "
+        + "Use offset and limit to continue reading large files.";
+
+    private const string EditGuidance =
+        "Read a file before editing it (the default fs-observation-policy requires it), "
+        + "unless you just created or edited it in this session.";
+
+    /// <summary>造一条"本作用域注册了该工具才说话"的引导分区。</summary>
+    private static PromptSection Guidance(
+        string name,
+        string orderKey,
+        PromptService prompts,
+        ToolRuntime runtime,
+        string toolName,
+        Func<AssembleContext, string> text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return new PromptSection
+        {
+            Name = name,
+            Order = prompts.GetSectionOrder(orderKey),
+            Text = PromptText.Dynamic(context =>
+                runtime.Get(toolName, context.Scope) is null ? string.Empty : text(context)),
+        };
     }
 
     /// <summary>从插件配置读读上限；没给就用默认。</summary>
