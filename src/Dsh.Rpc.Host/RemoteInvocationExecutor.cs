@@ -1,0 +1,67 @@
+namespace Dsh.Rpc.Host;
+
+using Dsh.Cordis;
+using Dsh.Rpc;
+
+/// <summary>
+/// 一个服务显式暴露自己的远端调用入口（上游"从 receiver 上取方法"的 AOT 安全等价物）。
+/// </summary>
+/// <remarks>
+/// <b>不用反射。</b> 上游用生成器与 <c>Reflect.get</c> 按 descriptor 的方法名取函数；
+/// 本仓 C022 不走反射，MethodInfo 在 trim 后也不保证存在。于是服务自己实现这个接口，
+/// 按 descriptor 的 <see cref="RemoteMethodDescriptor.Method"/> 分派——漏一个方法就是编译期
+/// 看不出来的运行期错误，但至少不是"反射返回 null 后静默成功"。
+/// </remarks>
+public interface IRemoteMethodInvoker
+{
+    /// <summary>按已准入的参数调用一个远端方法。</summary>
+    Task<object?> InvokeAsync(
+        RemoteMethodDescriptor descriptor,
+        IReadOnlyDictionary<string, object?> arguments,
+        CancellationToken signal = default);
+}
+
+/// <summary>
+/// 准入流水第 7–10 步：解析 receiver、校验绑定、取方法、调用。
+/// </summary>
+/// <remarks>
+/// <b>先校验 receiver 与 binding，再调用。</b> 一个从别处抄来绑定的对象，
+/// 即使方法体里啥也不做，也不能被调用——远端调用的可信边界就在这三道门上。
+/// </remarks>
+public static class RemoteInvocationExecutor
+{
+    /// <summary>执行一次已经过 <see cref="RemoteInvocationGate"/> 的调用。</summary>
+    /// <param name="ctx">提供服务的上下文。</param>
+    /// <param name="prepared">已准入的调用视图。</param>
+    /// <param name="signal">取消。</param>
+    /// <returns>方法返回值。</returns>
+    public static async Task<object?> InvokeAsync(
+        Context ctx,
+        RemotePreparedInvocation prepared,
+        CancellationToken signal = default)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        ArgumentNullException.ThrowIfNull(prepared);
+
+        var descriptor = prepared.Descriptor;
+        var endpoint = RemoteMethodCatalog.EndpointOf(descriptor);
+
+        // ⑦ 解析 receiver：服务不在调用方上下文里就响亮失败，不拿另一个同名对象顶替。
+        var service = ctx.Get<object>(descriptor.Service)
+            ?? throw new RemoteServiceUnavailableException(endpoint, descriptor.Service);
+
+        // ⑧ 绑定校验：引用相等 + serviceKey + namespace。
+        RemoteReceiverResolver.AssertBinding(service, Bindings.Of(service), descriptor, endpoint);
+
+        // ⑩ 取方法：没有显式 invoker 时不能退回"按名字猜"。
+        if (service is not IRemoteMethodInvoker invoker)
+        {
+            throw new RemoteInvocationException(
+                endpoint,
+                "gateway/method-unavailable",
+                $"Service \"{descriptor.Service}\" does not expose a remote method invoker");
+        }
+
+        return await invoker.InvokeAsync(descriptor, prepared.Arguments, signal).ConfigureAwait(false);
+    }
+}

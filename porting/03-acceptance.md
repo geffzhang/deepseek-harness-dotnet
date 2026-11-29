@@ -10125,3 +10125,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2446–T2450；`mut_remote_invocation_gate.py` 4/4 全咬。M66 连带 T2446（访问判定没跑，断言收不到 request），按共同依赖照实写全。
 - ⚠️ `C081` 保持 **accepted**：第 10 步取方法、完整 receiver context／binding、descriptor 生成器、严格 codec 与网关错误信封仍未落，不冒充 RPC 表面已移植。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8734 通过 / 13 跳过 / 0 失败（8747）**（`Dsh.Rpc.Host.Tests` 44 → **49**，其余 70 格与 §727 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §729 C081 第 10 步判据自立片（2026-11-29）
+- 新增 `RemoteInvocationExecutor`：receiver 解析 → 绑定引用相等／serviceKey／namespace → 显式 `IRemoteMethodInvoker` → 调用；没有 invoker 时 fail-loud，不按方法名反射或猜测。
+- ⚠️ 这一片只落判据自立部分，**没有生产服务接线**：`LlmRuntime` 有三个手写 descriptor，但未实现绑定与 invoker，且 `Dsh.Llm` 刻意不引 RPC Host。
+- **判据**：T2451–T2455（真调用、抄来的绑定、服务缺席、namespace 不符、无 invoker）；`mut_remote_invocation_executor.py` 3/3 全咬。
+- ⚠️ `C081` 保持 **accepted**：descriptor 生成器、严格 codec、网关错误信封、receiver context 与生产绑定仍未落。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8739 通过 / 13 跳过 / 0 失败（8752）**（`Dsh.Rpc.Host.Tests` 49 → **54**，其余 70 格与 §728 逐位一致）。差异账 **462** 条，状态分布不变。
