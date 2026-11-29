@@ -33,8 +33,8 @@ public sealed class DesktopHostTests
         //
         //    数量对、名字也要对：三个别名或三条重复同样能让 `Count == 3` 成立，
         //    而模型拿到的会是一份用不了的工具表（§四自问"是相等还是正确"）。
-        Assert.Equal(3, result.ToolCount);
-        Assert.Equal(["edit", "read", "write"], result.Tools.ToArray());
+        Assert.Equal(4, result.ToolCount);
+        Assert.Equal(["edit", "read", "working_directory", "write"], result.Tools.ToArray());
         Assert.Equal(fixture.Root, result.Workspace);
 
         // 名字不是宿主自己编的：它必须与 `tools` 服务里那一份**逐位一致**。

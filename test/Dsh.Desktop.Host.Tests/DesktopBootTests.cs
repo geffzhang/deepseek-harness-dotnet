@@ -80,7 +80,7 @@ public sealed class DesktopBootTests
         // 三行：结论、工作区、工具表。**工具表是核心注册的那一份**，不是宿主自己编的。
         Assert.Equal("ok", lines[0]);
         Assert.Equal($"workspace {fixture.Root}", lines[1]);
-        Assert.Equal("tools edit read write", lines[2]);
+        Assert.Equal("tools edit read working_directory write", lines[2]);
         Assert.Equal(3, lines.Length);
 
         // 失败那一支：退出码非零 ＋ 文件里第一行是 `error`（CI 直接 grep 这一行）。

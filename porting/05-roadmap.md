@@ -57545,3 +57545,9 @@ N016 仍 gap：没有 subagent 运行时，真实 agent factory 与 subagents �
 **状态**：`C315` 由 gap 转 accepted。剩下的是形状差：同步 `IFileSystem` 对异步 `FsTarget`、同步瀑布对异步 pre-hook、适配层对服务本体实现 seam、没有 agent fiber assertActive。逐条记在 `N024`／`N025`／`N026`，不再作为待办 gap。
 
 **下一刀**：C315 这条链走完。剩余 gap 里 `C119`（wire 类型）等 RPC 表面、`C313`（ptc provider）等运行时、`N016` 的 subagents 表本体都是多片工程；需要用户点名。
+
+## §726 已落：working_directory 模型工具（2026-11-29）
+
+C315 accepted 之后还剩一件用户可感知的东西没接：上游独立插件 `tool-working-directory`。现在桌面挂上了它，模型能读当前目录、也能用 `cd` 切目录；读走工具层 ensure 接缝，写走强类型服务，通知带正确来源。
+
+**下一刀**：B 类剩余三项仍是多片工程（C119 等 RPC 表面、C313 等 provider、N016 的 subagents 表本体），需要用户点名；否则 gap 驱动到此为止。

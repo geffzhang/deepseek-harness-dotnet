@@ -135,6 +135,7 @@ LOOP = Suite(
         "T2380TheHostBootsWithoutAModelButTheFactoryIsStillThere": "T2380",
         "T2381AnInjectedAdapterIsRegisteredOnTheRealLlmRuntime": "T2381",
         "T2427TheWorkingDirectorySeamIsMountedUnderItsOwnNameAfterBoot": "T2427",
+        "T2439TheDesktopMountsTheWorkingDirectoryTool": "T2439",
     },
 )
 
@@ -398,6 +399,10 @@ SEAM_PROVIDE = """        _ = ctx.Provide(AgentWorkingDirectorySeam.ServiceName,
 SEAM_PROVIDE_OFF = """        // 变异 M55：构造了但没 Provide（工具层按名字取不到）。
         _ = workingDirectorySeam;"""
 
+# M56：桌面不挂 tool-working-directory —— 服务与接缝都在，但模型看不到这个工具。
+MOUNT_WD_TOOL = """        _ = await ctx.Plugin(WorkingDirectoryTools.Plugin).AwaitAsync().ConfigureAwait(false);"""
+MOUNT_WD_TOOL_OFF = """        // 变异 M56：不挂 working_directory 工具。"""
+
 MUTATIONS = [
     ("M1", "prompt", PROMPT_SOURCE, MOUNT_OFF, MOUNT_OFF_OFF, {"T2371", "T2372"}),
     ("M2", "prompt", PROMPT_SOURCE, IDENTITY_DEFAULT, IDENTITY_DEFAULT_OFF, {"T2372"}),
@@ -435,6 +440,7 @@ MUTATIONS = [
     ("M28", "approval", SANDBOX_SOURCE, APPROVE_CALL, APPROVE_CALL_OFF, {"T2335"}),
     ("M29", "approval", SANDBOX_SOURCE, EFFECTIVE_MODE, EFFECTIVE_MODE_OFF, {"T2337"}),
     ("M55", "loop", HOST_SOURCE, SEAM_PROVIDE, SEAM_PROVIDE_OFF, {"T2427"}),
+    ("M56", "loop", HOST_SOURCE, MOUNT_WD_TOOL, MOUNT_WD_TOOL_OFF, {"T2439"}),
 ]
 
 

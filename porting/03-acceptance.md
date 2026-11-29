@@ -10101,3 +10101,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2429–T2434 六条服务格 + 来源 4 条 + T2428 非代理拒绝；`mut_working_directory_ensure.py` 6/6、`mut_working_directory_source.py` 3/3 全判别。M2/M4 共同依赖 T2432/T2433，照实写全。
 - ⚠️ `C315` 由 `gap` 转 **accepted**，不是 `resolved`：上游异步 fs 不透明目标、异步 pre-hook、服务本体实现 seam 与 agent fiber assertActive 四格仍是形状差（`N024`／`N025`／`N026` 已逐条记）。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8718 通过 / 13 跳过 / 0 失败（8731）**（`Dsh.AgentLoop.Tests` 574 → **575**、`Dsh.Session.Json.Tests` 246 → **250**、`Dsh.WorkingDirectory.Tests` 21 → **27**，其余 68 格与 §724 逐位一致）。差异账 **462** 条，`gap` 14 → **13**、`accepted` 393 → **394**。
+
+## §726 补 working_directory 模型工具（2026-11-29）
+- 上游 `tool-working-directory` 是独立插件，本仓此前 `src` 零命中；新增 `WorkingDirectoryTools.Plugin` 并在桌面宿主显式挂载，模型可见工具表 3 → **4**（`T2368`／`T2375` 的期望逐位改，不是放宽）。
+- 工具保持上游两条分支：省略 `cd` 走工具层 `IWorkingDirectorySeam.EnsureAsync`（与 `run_code` 同 ensure、同取消）；给 `cd` 走强类型 `WorkingDirectoryService.Set`。新增可选 `IWorkingDirectoryNoticeSeam` 把通知投回代理，来源与 SDK writer 共用 `WorkingDirectoryMessageSource`。
+- **判据**：T2435 单可选参数、T2436 无主体失败、T2437 读走 seam 且 agent/signal 逐位、T2438 写落事件并投通知、T2439 桌面真挂工具。`mut_working_directory_tool.py` 3/3、`mut_desktop_host.py` M56 全咬。
+- ⚠️ `C315` 保持 **accepted**：这是最后一件用户可感知能力，不是形状差闭合；服务本体仍不实现 seam。
+- **真机 GUI 复验**：`gui_check.sh` 全通（发送 / 新项目 / 改名 / 删除），工具表扩到 4 个后界面无回归。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8723 通过 / 13 跳过 / 0 失败（8736）**（`Dsh.Tools.Fs.Tests` 69 → **73**、`Dsh.Desktop.Host.Tests` 24 → **25**，其余 69 格与 §725 逐位一致）。差异账 **462** 条，状态分布不变。

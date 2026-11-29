@@ -59,6 +59,17 @@ public sealed class DesktopAgentLoopTests
     }
 
     [Fact]
+    public async Task T2439TheDesktopMountsTheWorkingDirectoryTool()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-wd-tool");
+        var result = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+
+        // ⚠️ 服务与接缝在場不等于模型看得见工具；上游 tool-working-directory 是独立插件，
+        //    桌面少挂一次，用户与模型都看不到 working_directory。
+        Assert.Contains("working_directory", result.Tools);
+    }
+
+    [Fact]
     public async Task T2427TheWorkingDirectorySeamIsMountedUnderItsOwnNameAfterBoot()
     {
         using var fixture = FileSystemFixture.Create("dsh-wd-seam-mount");

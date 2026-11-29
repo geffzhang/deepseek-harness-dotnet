@@ -143,6 +143,9 @@ public static class DesktopHost
             .AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(FsObservationPolicy.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(FsTools.Plugin).AwaitAsync().ConfigureAwait(false);
+        // ⚠️ 上游 tool-working-directory 是独立插件；桌面要让用户/模型能看到并执行
+        //    working_directory，必须单独挂（C315 的最后一格）。
+        _ = await ctx.Plugin(WorkingDirectoryTools.Plugin).AwaitAsync().ConfigureAwait(false);
 
         // ⚠️ **审批缝 → 升级通道的桥（`C394`）**：只在组合真的装了 `approval` 时才装。
         //    没有审批通道时不装替身，`EscalationRules.ApproveAsync` 会明确拒绝升级——

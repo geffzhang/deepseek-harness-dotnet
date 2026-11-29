@@ -41,3 +41,17 @@ public interface IWorkingDirectorySeam
     /// </remarks>
     Task<string> EnsureAsync(object agent, AbortSignal signal);
 }
+
+/// <summary>
+/// 把工作目录变更通知投回代理的接缝（上游 <c>commit</c> 里的 <c>agent.inject</c>）。
+/// </summary>
+/// <remarks>
+/// <b>和 <see cref="IWorkingDirectorySeam"/> 同一个服务名、另一个窄接口。</b> 工具层只认识
+/// <c>object</c> 作用域键，不能引用代理类型；投法由宿主侧的适配层决定。缺席时不强求——
+/// 没有接缝的部署仍能读写目录，只是模型收不到那句通知。
+/// </remarks>
+public interface IWorkingDirectoryNoticeSeam
+{
+    /// <summary>把一句目录变更通知投给这个代理。</summary>
+    void Notify(object agent, string text);
+}

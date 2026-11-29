@@ -20,7 +20,8 @@ using Dsh.WorkingDirectory;
 /// 工具层两处消费点先读新名字，缺席退回旧名字——旧部署形状不变。
 /// </para>
 /// </remarks>
-public sealed class AgentWorkingDirectorySeam(IWorkingDirectoryAgentSubject subject) : IWorkingDirectorySeam
+public sealed class AgentWorkingDirectorySeam(IWorkingDirectoryAgentSubject subject)
+    : IWorkingDirectorySeam, IWorkingDirectoryNoticeSeam
 {
     /// <summary>接缝的服务名（与强类型服务分开）。</summary>
     public const string ServiceName = "workingDirectory.seam";
@@ -32,19 +33,22 @@ public sealed class AgentWorkingDirectorySeam(IWorkingDirectoryAgentSubject subj
         ArgumentNullException.ThrowIfNull(signal);
 
         signal.ThrowIfAborted();
-        var path = subject.Ensure(agent, signal, text =>
-        {
-            if (agent is not IAgent typed)
-            {
-                throw new InvalidOperationException("workingDirectory.ensure requires an agent");
-            }
-
-            // 上游 commit 用 createUserMessage + agent.inject；本仓的等价投法是 Followup。
-            // 来源必须是 working-directory，不能退化成普通 user 消息——否则重放后
-            // 「这是目录切换通知」这个判别就丢了。
-            typed.Followup(WorkingDirectoryMessageSource.Notice(text));
-        });
+        var path = subject.Ensure(agent, signal, text => Notify(agent, text));
         return Task.FromResult(path);
+    }
+
+    /// <inheritdoc />
+    public void Notify(object agent, string text)
+    {
+        if (agent is not IAgent typed)
+        {
+            throw new InvalidOperationException("workingDirectory.ensure requires an agent");
+        }
+
+        // 上游 commit 用 createUserMessage + agent.inject；本仓的等价投法是 Followup。
+        // 来源必须是 working-directory，不能退化成普通 user 消息——否则重放后
+        // 「这是目录切换通知」这个判别就丢了。
+        typed.Followup(WorkingDirectoryMessageSource.Notice(text));
     }
 }
 
