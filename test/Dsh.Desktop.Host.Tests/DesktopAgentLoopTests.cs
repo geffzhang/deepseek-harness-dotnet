@@ -60,6 +60,17 @@ public sealed class DesktopAgentLoopTests
     }
 
     [Fact]
+    public async Task T2494TheDesktopMountsTheForwardedEventBroker()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-remote-events");
+        var result = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+
+        var broker = result.Context.Get<RemoteEventBroker>(RemoteEventBridge.ServiceName, strict: false);
+        Assert.NotNull(broker);
+        Assert.NotNull(broker.Home);
+    }
+
+    [Fact]
     public async Task T2461TheDesktopMountsTheLlmRemoteAdapterUnderItsOwnName()
     {
         using var fixture = FileSystemFixture.Create("dsh-llm-remote");

@@ -57620,3 +57620,12 @@ namespace 不符、服务缺席、没有 invoker 四类都响亮失败。
 
 **状态**：C081 保持 accepted。按 §714 表，C119/C315/C081 这几条点名链已走完；
 剩余 C313 / N016 两条多片工程仍需用户点名。
+
+## §737 已落：C081 转发事件接真源（2026-11-29）
+
+真 Cordis 事件通过 allowlist 订阅变成转发 emit 帧；桌面宿主挂载代理并注册唯一事件源。
+waterfall 两项因缺 Agent Context 身份没有硬桥，如实留缺口。
+
+**状态**：C081 保持 accepted。余下：descriptor 生成器、strict codec、waterfall 真源桥接。
+
+**下一刀**：C313 / N016 两条多片工程仍需用户点名；若继续 C081，先定 Agent Context 身份投影。

@@ -134,6 +134,14 @@ public static class DesktopHost
         // ⚠️ 生产 lookup 注册表要早于任何注册者（C081/C119）；只装 provider 不装表等于没装。
         _ = LookupRegistry.Install(ctx);
 
+        // ⚠️ 转发事件：真源是 Cordis 事件系统，代理按上游 allowlist 订阅 emit 半边。
+        var remoteEvents = new RemoteEventBroker();
+        _ = ctx.Provide(RemoteEventBridge.ServiceName, remoteEvents);
+        _ = RemoteEventBridge.Install(
+            ctx,
+            remoteEvents,
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
         // ⚠️ **`Plugins` 表只是"按名字可用的插件来源"，不装东西。** 装什么由**配置文件**的
         //    条目决定（`cordis:include` 按名字取表里那一项）——空配置 `[]` 等于"一个都不装"。
         //    P2.0 第一版就是踩在这里：`plugins` 登记了三件、配置是空的，于是 `fs` 与 `tools`

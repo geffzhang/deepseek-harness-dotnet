@@ -138,6 +138,7 @@ LOOP = Suite(
         "T2439TheDesktopMountsTheWorkingDirectoryTool": "T2439",
         "T2445TheDesktopMountsTheSessionLookupProvider": "T2445",
         "T2461TheDesktopMountsTheLlmRemoteAdapterUnderItsOwnName": "T2461",
+        "T2494TheDesktopMountsTheForwardedEventBroker": "T2494",
     },
 )
 
@@ -413,6 +414,14 @@ INSTALL_LOOKUPS_OFF = """        // 变异 M60：不装生产 lookup 注册表�
 MOUNT_LLM_REMOTE = """        _ = ctx.Provide(LlmRemoteServiceAdapter.ServiceName, new LlmRemoteServiceAdapter(llm));"""
 MOUNT_LLM_REMOTE_OFF = """        // 变异 M77：不挂 llm 远端适配器。"""
 
+MOUNT_EVENTS = """        var remoteEvents = new RemoteEventBroker();
+        _ = ctx.Provide(RemoteEventBridge.ServiceName, remoteEvents);
+        _ = RemoteEventBridge.Install(
+            ctx,
+            remoteEvents,
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));"""
+MOUNT_EVENTS_OFF = """        // 变异 M93：不挂转发事件代理。"""
+
 MUTATIONS = [
     ("M1", "prompt", PROMPT_SOURCE, MOUNT_OFF, MOUNT_OFF_OFF, {"T2371", "T2372"}),
     ("M2", "prompt", PROMPT_SOURCE, IDENTITY_DEFAULT, IDENTITY_DEFAULT_OFF, {"T2372"}),
@@ -453,6 +462,7 @@ MUTATIONS = [
     ("M56", "loop", HOST_SOURCE, MOUNT_WD_TOOL, MOUNT_WD_TOOL_OFF, {"T2439"}),
     ("M60", "loop", HOST_SOURCE, INSTALL_LOOKUPS, INSTALL_LOOKUPS_OFF, {"T2445"}),
     ("M77", "loop", HOST_SOURCE, MOUNT_LLM_REMOTE, MOUNT_LLM_REMOTE_OFF, {"T2461"}),
+    ("M93", "loop", HOST_SOURCE, MOUNT_EVENTS, MOUNT_EVENTS_OFF, {"T2494"}),
 ]
 
 

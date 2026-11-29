@@ -10163,3 +10163,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **上行接进执行器**：新增 `IRemoteStreamMethodInvoker`，老 invoker 零改动；`RemoteInvocationExecutor` 按 IsStream + uplink 分流（T2487 / M89）。
 - ⚠️ `C081` 保持 **accepted**：descriptor 生成器与 strict codec 未落，转发事件尚未接真源（现在是源无关代理判据），不冒充一比一移植。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8771 通过 / 13 跳过 / 0 失败（8784）**（`Dsh.Rpc.Tests` 34 → **41**、`Dsh.Rpc.Host.Tests` 61 → **74**，其余 69 格与 §732 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §737 C081 转发事件接真源（2026-11-29）
+- `RemoteEventBridge` 按上游 allowlist 订阅 26 个 emit 事件，真 Cordis `ctx.Emit` 经无损 JSON 投影成为 emit 帧；桌面宿主安装代理并按 home 注册唯一源（T2494 / M93）。
+- **判据**：T2491–T2494（真事件转帧、allowlist 外不转发、撤销后不漏、桌面挂载）；`mut_remote_event_bridge.py` 3/3、`mut_desktop_host.py` M93 全咬。
+- ⚠️ 仍有形状差：waterfall 两项（approval/request、user-questions/request）未桥——上游依赖 Agent Context 的 agentId 与 request 投影，裸 Cordis Waterfall 没有这两样；源是生命周期锚而非逐条 yield dispatch 的 async source。`C081` 保持 **accepted**。
+- **真机 GUI 复验**：第三次通过发送/新项目/改名/删除；前两次 UIA 快照里 `Input` 暂缺，属已知窗口可见时序偶发，桌面宿主单测 28/28 全绿，不记本片回归。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8775 通过 / 13 跳过 / 0 失败（8788）**（`Dsh.Rpc.Host.Tests` 74 → **77**、`Dsh.Desktop.Host.Tests` 27 → **28**，其余 69 格与 §736 逐位一致）。差异账 **462** 条，状态分布不变。
