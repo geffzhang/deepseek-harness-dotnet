@@ -60,6 +60,18 @@ public sealed class DesktopAgentLoopTests
     }
 
     [Fact]
+    public async Task T2461TheDesktopMountsTheLlmRemoteAdapterUnderItsOwnName()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-llm-remote");
+        var result = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+
+        var adapter = Assert.IsType<LlmRemoteServiceAdapter>(
+            result.Context.Get<object>(LlmRemoteServiceAdapter.ServiceName, strict: false));
+        Assert.Equal("llm", adapter.RemoteBinding.ServiceKey);
+        Assert.NotNull(result.Context.Get<ILlmCallSource>(LlmRuntime.ServiceName));
+    }
+
+    [Fact]
     public async Task T2445TheDesktopMountsTheSessionLookupProvider()
     {
         using var fixture = FileSystemFixture.Create("dsh-session-lookup");

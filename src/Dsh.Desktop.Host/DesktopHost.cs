@@ -183,6 +183,9 @@ public static class DesktopHost
             _ = llm.RegisterAdapter([registration.Provider], registration.Adapter);
         }
 
+        // ⚠️ 远端服务用独立名字挂，进程内 `llm` 仍是真 LlmRuntime（C081/C082）。
+        _ = ctx.Provide(LlmRemoteServiceAdapter.ServiceName, new LlmRemoteServiceAdapter(llm));
+
         _ = await ctx.Plugin(SessionStore.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionLookupRegistration.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync().ConfigureAwait(false);

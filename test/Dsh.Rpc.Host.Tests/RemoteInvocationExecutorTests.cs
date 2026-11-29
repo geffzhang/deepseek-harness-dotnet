@@ -85,6 +85,30 @@ public sealed class RemoteInvocationExecutorTests
         Assert.Equal("gateway/method-unavailable", failure.Code);
     }
 
+    [Fact]
+    public async Task T2456TheExplicitRemoteServiceWinsOverThePlainOne()
+    {
+        var ctx = new Context();
+        var plain = new ProbeService("llm", "llm");
+        var remote = new ProbeService("llm", "llm");
+        ctx.Provide("llm", plain);
+        ctx.Provide("llm" + RemoteInvocationExecutor.RemoteServiceSuffix, remote);
+        var peer = Peer.Create(ctx, new PeerId("p"), PrincipalKind.Owner);
+        await using var peerGuard = peer;
+
+        var prepared = await RemoteInvocationGate.PrepareAsync(
+            new RemoteMethodCatalog([Descriptor("llm", "listProviders")]),
+            peer,
+            "llm/listProviders",
+            new Dictionary<string, JsonElement>(StringComparer.Ordinal),
+            new EmptyRegistry(),
+            _ => RemoteAccessDecision.Allow);
+        _ = await RemoteInvocationExecutor.InvokeAsync(ctx, prepared);
+
+        Assert.Empty(plain.SeenMethods);
+        Assert.Equal(["ListProviders"], remote.SeenMethods);
+    }
+
     private static RemoteMethodDescriptor Descriptor(string service, string method, string? ns = null) => new()
     {
         Service = service,

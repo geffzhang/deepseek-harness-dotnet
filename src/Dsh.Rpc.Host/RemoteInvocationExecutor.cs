@@ -30,6 +30,12 @@ public interface IRemoteMethodInvoker
 /// </remarks>
 public static class RemoteInvocationExecutor
 {
+    /// <summary>
+    /// 远端绑定的独立服务名后缀。显式适配的服务挂在 <c>&lt;service&gt;.remote</c> 下，
+    /// 让进程内的 <c>&lt;service&gt;</c> 继续指向原对象（上游是同一个对象，本仓必须分开）。
+    /// </summary>
+    public const string RemoteServiceSuffix = ".remote";
+
     /// <summary>执行一次已经过 <see cref="RemoteInvocationGate"/> 的调用。</summary>
     /// <param name="ctx">提供服务的上下文。</param>
     /// <param name="prepared">已准入的调用视图。</param>
@@ -46,8 +52,10 @@ public static class RemoteInvocationExecutor
         var descriptor = prepared.Descriptor;
         var endpoint = RemoteMethodCatalog.EndpointOf(descriptor);
 
-        // ⑦ 解析 receiver：服务不在调用方上下文里就响亮失败，不拿另一个同名对象顶替。
-        var service = ctx.Get<object>(descriptor.Service)
+        // ⑦ 解析 receiver：先找显式远端适配器，缺席再退回同名服务本身（自声明的服务）。
+        //    两者都没有才响亮失败，不拿另一个同名对象顶替。
+        var remoteName = descriptor.Service + RemoteServiceSuffix;
+        var service = ctx.Get<object>(remoteName, strict: false) ?? ctx.Get<object>(descriptor.Service)
             ?? throw new RemoteServiceUnavailableException(endpoint, descriptor.Service);
 
         // ⑧ 绑定校验：引用相等 + serviceKey + namespace。

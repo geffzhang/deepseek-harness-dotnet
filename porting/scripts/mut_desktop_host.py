@@ -137,6 +137,7 @@ LOOP = Suite(
         "T2427TheWorkingDirectorySeamIsMountedUnderItsOwnNameAfterBoot": "T2427",
         "T2439TheDesktopMountsTheWorkingDirectoryTool": "T2439",
         "T2445TheDesktopMountsTheSessionLookupProvider": "T2445",
+        "T2461TheDesktopMountsTheLlmRemoteAdapterUnderItsOwnName": "T2461",
     },
 )
 
@@ -408,6 +409,10 @@ MOUNT_WD_TOOL_OFF = """        // 变异 M56：不挂 working_directory 工具�
 INSTALL_LOOKUPS = """        _ = LookupRegistry.Install(ctx);"""
 INSTALL_LOOKUPS_OFF = """        // 变异 M60：不装生产 lookup 注册表。"""
 
+# M77：桌面不挂 llm.remote 适配器——真 LlmRuntime 还在，但远端按独立名字读不到。
+MOUNT_LLM_REMOTE = """        _ = ctx.Provide(LlmRemoteServiceAdapter.ServiceName, new LlmRemoteServiceAdapter(llm));"""
+MOUNT_LLM_REMOTE_OFF = """        // 变异 M77：不挂 llm 远端适配器。"""
+
 MUTATIONS = [
     ("M1", "prompt", PROMPT_SOURCE, MOUNT_OFF, MOUNT_OFF_OFF, {"T2371", "T2372"}),
     ("M2", "prompt", PROMPT_SOURCE, IDENTITY_DEFAULT, IDENTITY_DEFAULT_OFF, {"T2372"}),
@@ -447,6 +452,7 @@ MUTATIONS = [
     ("M55", "loop", HOST_SOURCE, SEAM_PROVIDE, SEAM_PROVIDE_OFF, {"T2427"}),
     ("M56", "loop", HOST_SOURCE, MOUNT_WD_TOOL, MOUNT_WD_TOOL_OFF, {"T2439"}),
     ("M60", "loop", HOST_SOURCE, INSTALL_LOOKUPS, INSTALL_LOOKUPS_OFF, {"T2445"}),
+    ("M77", "loop", HOST_SOURCE, MOUNT_LLM_REMOTE, MOUNT_LLM_REMOTE_OFF, {"T2461"}),
 ]
 
 

@@ -10132,3 +10132,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2451–T2455（真调用、抄来的绑定、服务缺席、namespace 不符、无 invoker）；`mut_remote_invocation_executor.py` 3/3 全咬。
 - ⚠️ `C081` 保持 **accepted**：descriptor 生成器、严格 codec、网关错误信封、receiver context 与生产绑定仍未落。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8739 通过 / 13 跳过 / 0 失败（8752）**（`Dsh.Rpc.Host.Tests` 49 → **54**，其余 70 格与 §728 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §730 C081 生产服务接线（2026-11-29）
+- 新增 `LlmRemoteServiceAdapter`，住在 `Dsh.AgentLoop`（已同时引用 Llm 与 Rpc.Host），实现 `IRemoteBoundService` 与 `IRemoteMethodInvoker`，按 descriptor 的 `ExportName` 显式分派三个方法，不反射；`Dsh.Llm` 的分层边界一字未改。
+- 适配器挂在独立的 `llm.remote` 服务名下，进程内 `llm` 仍是真 `LlmRuntime`；`RemoteInvocationExecutor` 先找 `<service>.remote`，缺席才退回同名服务（T2456）。桌面宿主显式挂适配器（T2461 / M77）。
+- **判据**：T2456–T2461（独立名优先、绑定的 serviceKey 指回 llm、真运行时被调用、请求形状 fail-loud、未知方法不猜、桌面挂载）；`mut_llm_remote_adapter.py` 3/3、`mut_desktop_host.py` M77 全咬。
+- ⚠️ `C081` 保持 **accepted**：descriptor 生成器、严格 codec、网关错误信封、流与转发事件仍未落，不冒充 RPC 表面已移植。
+- **真机 GUI 复验**：`gui_check.sh` 全通（发送 / 新项目 / 改名 / 删除），桌面宿主多挂一个远端适配器后界面无回归。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8745 通过 / 13 跳过 / 0 失败（8758）**（`Dsh.AgentLoop.Tests` 580 → **584**、`Dsh.Rpc.Host.Tests` 54 → **55**、`Dsh.Desktop.Host.Tests` 26 → **27**，其余 68 格与 §729 逐位一致）。差异账 **462** 条，状态分布不变。
