@@ -10155,3 +10155,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2465–T2467（items + 唯一 end、中途失败成 error 帧且码正确、非流端点零调用）；`mut_remote_stream_invocation.py` 3/3 全咬。变异脚本恢复基线时撞到一次已知偶发 `PeerTests`，随即连跑三次全绿，不记本片回归。
 - ⚠️ `C081` 保持 **accepted**：无载具的 Host 出口判据自立片，上行窗口、真连接上的流多路复用与转发事件仍未落。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8751 通过 / 13 跳过 / 0 失败（8764）**（`Dsh.Rpc.Host.Tests` 58 → **61**，其余 70 格与 §731 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §736 C081 三块齐落：上行窗口 / 流多路复用 / 转发事件（2026-11-29）
+- **上行窗口**：`RemoteUplinkWindow` 按整帧 UTF-8 计费，end 后 item 报 gateway/protocol、溢出报 gateway/uplink-overflow、close 丢未读、单消费者；取消唤醒挂起的读。判据 T2468–T2474，`mut_uplink_window.py` 4/4。
+- **流多路复用**：`RemoteStreamFrames` 只认 open/item/end/cancel 四种上行帧，值保持原样 JSON；`RemoteStreamMux` 重复 open 报协议错，迟到帧静默丢弃，cancel 静默无终帧，uplink 失败折 error 帧。判据 T2475–T2479，`mut_remote_stream_mux.py` 3/3。
+- **转发事件**：`RemoteEventBroker` 落 ready/emit/waterfall/cancel、单源注册、pending 代次重放、first-wins、全数 next 才回落、源撤销结算并推 cancel；`RemoteEventQueue` 取消后不再 yield 缓冲帧。判据 T2480–T2486，`mut_remote_event_broker.py` 4/4。
+- **上行接进执行器**：新增 `IRemoteStreamMethodInvoker`，老 invoker 零改动；`RemoteInvocationExecutor` 按 IsStream + uplink 分流（T2487 / M89）。
+- ⚠️ `C081` 保持 **accepted**：descriptor 生成器与 strict codec 未落，转发事件尚未接真源（现在是源无关代理判据），不冒充一比一移植。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8771 通过 / 13 跳过 / 0 失败（8784）**（`Dsh.Rpc.Tests` 34 → **41**、`Dsh.Rpc.Host.Tests` 61 → **74**，其余 69 格与 §732 逐位一致）。差异账 **462** 条，状态分布不变。

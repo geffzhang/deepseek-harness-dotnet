@@ -31,6 +31,8 @@ public static class RemoteStreamInvocation
     /// <param name="arguments">线上参数。</param>
     /// <param name="serialize">把一项写成 JSON 文本。</param>
     /// <param name="signal">取消。</param>
+    /// <param name="uplink">这条流的上行序列；省略表示没有上行。</param>
+    /// <param name="onUplinkClose">收尾时先关上行（上游 invocation.close 的那一步）。</param>
     /// <returns>下行帧序列。</returns>
     public static async IAsyncEnumerable<RemoteFrame> StreamAsync(
         Context ctx,
@@ -42,7 +44,9 @@ public static class RemoteStreamInvocation
         string endpoint,
         IReadOnlyDictionary<string, JsonElement> arguments,
         Func<object?, string> serialize,
-        [EnumeratorCancellation] CancellationToken signal = default)
+        [EnumeratorCancellation] CancellationToken signal = default,
+        IAsyncEnumerable<string>? uplink = null,
+        Func<CancellationToken, Task>? onUplinkClose = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
         ArgumentNullException.ThrowIfNull(serialize);
@@ -58,7 +62,9 @@ public static class RemoteStreamInvocation
                 $"endpoint \"{endpoint}\" is not declared as a stream");
         }
 
-        var result = await RemoteInvocationExecutor.InvokeAsync(ctx, prepared, signal).ConfigureAwait(false);
+        var result = await RemoteInvocationExecutor
+            .InvokeAsync(ctx, prepared, signal, uplink)
+            .ConfigureAwait(false);
         if (result is not IAsyncEnumerable<object?> source)
         {
             throw new RemoteInvocationException(
@@ -73,6 +79,7 @@ public static class RemoteStreamInvocation
             streamId,
             source,
             serialize,
+            onUplinkClose,
             onFailure: error =>
             {
                 var envelope = RemoteErrorEnvelope.Of(error);

@@ -26,6 +26,20 @@ TESTS = {
     "T2453": PREFIX + "T2453AMissingServiceFailsLoudly",
     "T2454": PREFIX + "T2454ANamespaceMismatchIsRejectedBeforeTheCall",
     "T2455": PREFIX + "T2455AServiceWithoutAnInvokerCannotBeCalledByName",
+    "T2487": PREFIX + "T2487AnUplinkAwareInvokerReceivesTheWindow",
+    "Dsh.Rpc.Host.Tests.RemoteInvocationExecutorTests.T2451": "T2451",
+    "Dsh.Rpc.Host.Tests.RemoteInvocationExecutorTests.T2452": "T2452",
+    "Dsh.Rpc.Host.Tests.RemoteInvocationExecutorTests.T2453": "T2453",
+    "Dsh.Rpc.Host.Tests.RemoteInvocationExecutorTests.T2454": "T2454",
+    "Dsh.Rpc.Host.Tests.RemoteInvocationExecutorTests.T2455": "T2455",
+    "Dsh.Rpc.Host.Tests.RemoteInvocationExecutorTests.T2456": "T2456",
+    "Dsh.Rpc.Host.Tests.RemoteInvocationExecutorTests.T2487": "T2487",
+    "Dsh.Rpc.Host.Tests.RemoteStreamInvocationTests.T2465": "T2465",
+    "Dsh.Rpc.Host.Tests.RemoteStreamInvocationTests.T2466": "T2466",
+    "Dsh.Rpc.Host.Tests.RemoteStreamInvocationTests.T2467": "T2467",
+    "Dsh.Rpc.Host.Tests.RemoteInvocationExecutorTests.T2456TheExplicitRemoteServiceWinsOverThePlainOne": "T2456",
+    "Dsh.Rpc.Host.Tests.RemoteStreamInvocationTests.T2465AStreamWritesItemsThenExactlyOneEndFrame": "T2465",
+    "Dsh.Rpc.Host.Tests.RemoteStreamInvocationTests.T2466AMidStreamFailureBecomesAnErrorFrameWithTheEnvelopeCode": "T2466",
 }
 BY_FULL = {name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Rpc\.Host\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
@@ -37,14 +51,28 @@ NO_INVOKER = """            throw new RemoteInvocationException(
                 "gateway/method-unavailable",
                 $"Service \\"{descriptor.Service}\\" does not expose a remote method invoker");"""
 NO_INVOKER_OFF = """            return null;  // 变异 M72"""
-SERVICE = """        var service = ctx.Get<object>(descriptor.Service)
+SERVICE = """        var service = ctx.Get<object>(remoteName, strict: false) ?? ctx.Get<object>(descriptor.Service)
             ?? throw new RemoteServiceUnavailableException(endpoint, descriptor.Service);"""
-SERVICE_OFF = """        var service = ctx.Get<object>(descriptor.Service) ?? new object();  // 变异 M73"""
+SERVICE_OFF = """        var service = new object();  // 变异 M73"""
+
+UPLINK_BRANCH = """        if (prepared.Descriptor.IsStream
+            && uplink is not null
+            && service is IRemoteStreamMethodInvoker streamInvoker)
+        {
+            return await streamInvoker
+                .InvokeStreamAsync(descriptor, prepared.Arguments, uplink, signal)
+                .ConfigureAwait(false);
+        }
+"""
+UPLINK_BRANCH_OFF = """        // 变异 M89：有上行也不走 stream invoker。
+"""
 
 MUTATIONS: list[tuple[str, str, str, set[str]]] = [
     ("M71", BINDING, BINDING_OFF, {"T2452", "T2454"}),
     ("M72", NO_INVOKER, NO_INVOKER_OFF, {"T2455"}),
-    ("M73", SERVICE, SERVICE_OFF, {"T2453"}),
+    # M73 把 receiver 换成替身，所有要走绑定与调用的路径都红；照实写全共同依赖。
+    ("M73", SERVICE, SERVICE_OFF, {"T2451", "T2453", "T2455", "T2456", "T2465", "T2466", "T2487"}),
+    ("M89", UPLINK_BRANCH, UPLINK_BRANCH_OFF, {"T2487"}),
 ]
 
 
@@ -69,7 +97,14 @@ def run_all() -> tuple[int, str]:
 
 
 def reds(output: str) -> set[str]:
-    return {BY_FULL.get(full, full) for full in FAIL_RE.findall(output)}
+    result = set()
+    for full in FAIL_RE.findall(output):
+        if full in BY_FULL:
+            result.add(BY_FULL[full])
+            continue
+        match = re.search(r"\.T(\d+)", full)
+        result.add("T" + match.group(1) if match else full)
+    return result
 
 
 def read(path: Path) -> tuple[str, str]:
@@ -129,7 +164,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"(?:Total:|总计:)\s*54\b", restore_output) is not None
+        and re.search(r"(?:Total:|总计:)\s*74\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

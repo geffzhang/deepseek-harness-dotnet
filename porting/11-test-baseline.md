@@ -1371,3 +1371,6 @@
 
 | 61 | 0 | `Dsh.Rpc.Host.Tests` 58 → 61（§732 T2465–T2467） |
 记录时间：2026-11-29（第 560 次刷新，§732）。**整份重跑**：**71** 个测试工程，逐工程 `dotnet test --no-build`、串行、8 分 19 秒，**8751** 通过 / 13 跳过 / 0 失败（总计 **8764**），逐行相加＝合计；**只动一格** —— `Dsh.Rpc.Host.Tests` 58 → **61**，其余 70 格与第 559 次（§731 的 `8748`／13／0 / 8761）逐位一致。全量 `dotnet build Dsh.slnx` **0 警告 0 错误**；架构护栏 **39/39**。**AOT publish exit 0**。差异账 **462** 条／硬错误 0，状态分布不变（accepted 395 / gap 12 / resolved 55）。定向变异 `mut_remote_stream_invocation.py` 3/3 全咬；恢复基线时一次已知偶发 PeerTests 失败，连跑三次全绿。
+
+| 41 / 74 | 0 / 0 | `Dsh.Rpc.Tests` 34 → 41（§736 T2468–T2474）；`Dsh.Rpc.Host.Tests` 61 → 74（T2475–T2487） |
+记录时间：2026-11-29（第 561 次刷新，§736）。**整份重跑**：**71** 个测试工程，逐工程 `dotnet test --no-build`、串行、8 分 57 秒，**8771** 通过 / 13 跳过 / 0 失败（总计 **8784**），逐行相加＝合计；**动两格**（见上），其余 69 格与第 560 次（§732 的 `8751`／13／0 / 8764）逐位一致。全量 `dotnet build Dsh.slnx` **0 警告 0 错误**；架构护栏 **39/39**。**AOT publish exit 0**。差异账 **462** 条／硬错误 0，状态分布不变（accepted 395 / gap 12 / resolved 55）。定向变异 `mut_uplink_window.py` 4/4、`mut_remote_stream_mux.py` 3/3、`mut_remote_event_broker.py` 4/4、执行器 M89 全咬。

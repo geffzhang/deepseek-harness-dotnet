@@ -22,6 +22,23 @@ public interface IRemoteMethodInvoker
 }
 
 /// <summary>
+/// 需要读上行的流方法（上游通过 <c>invocation.uplink()</c> 拿到）。
+/// </summary>
+/// <remarks>
+/// <b>单独开接口，不改已有 invoker 的签名。</b> 只有真正读上行的方法实现它；
+/// 一元与不读上行的流仍走 <see cref="IRemoteMethodInvoker"/>，老实现零改动。
+/// </remarks>
+public interface IRemoteStreamMethodInvoker : IRemoteMethodInvoker
+{
+    /// <summary>带上行序列调用一个流方法。</summary>
+    Task<object?> InvokeStreamAsync(
+        RemoteMethodDescriptor descriptor,
+        IReadOnlyDictionary<string, object?> arguments,
+        IAsyncEnumerable<string> uplink,
+        CancellationToken signal = default);
+}
+
+/// <summary>
 /// 准入流水第 7–10 步：解析 receiver、校验绑定、取方法、调用。
 /// </summary>
 /// <remarks>
@@ -40,11 +57,13 @@ public static class RemoteInvocationExecutor
     /// <param name="ctx">提供服务的上下文。</param>
     /// <param name="prepared">已准入的调用视图。</param>
     /// <param name="signal">取消。</param>
+    /// <param name="uplink">这条流的上行序列；不读上行的调用传 <see langword="null"/>。</param>
     /// <returns>方法返回值。</returns>
     public static async Task<object?> InvokeAsync(
         Context ctx,
         RemotePreparedInvocation prepared,
-        CancellationToken signal = default)
+        CancellationToken signal = default,
+        IAsyncEnumerable<string>? uplink = null)
     {
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(prepared);
@@ -68,6 +87,15 @@ public static class RemoteInvocationExecutor
                 endpoint,
                 "gateway/method-unavailable",
                 $"Service \"{descriptor.Service}\" does not expose a remote method invoker");
+        }
+
+        if (prepared.Descriptor.IsStream
+            && uplink is not null
+            && service is IRemoteStreamMethodInvoker streamInvoker)
+        {
+            return await streamInvoker
+                .InvokeStreamAsync(descriptor, prepared.Arguments, uplink, signal)
+                .ConfigureAwait(false);
         }
 
         return await invoker.InvokeAsync(descriptor, prepared.Arguments, signal).ConfigureAwait(false);

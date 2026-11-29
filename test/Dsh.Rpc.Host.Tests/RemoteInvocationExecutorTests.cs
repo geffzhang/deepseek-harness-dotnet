@@ -117,6 +117,39 @@ public sealed class RemoteInvocationExecutorTests
         ExportName = method,
     };
 
+    [Fact]
+    public async Task T2487AnUplinkAwareInvokerReceivesTheWindow()
+    {
+        var ctx = new Context();
+        var service = new UplinkService();
+        ctx.Provide("llm", service);
+        var peer = Peer.Create(ctx, new PeerId("p"), PrincipalKind.Owner);
+        await using var peerGuard = peer;
+        var descriptor = new RemoteMethodDescriptor
+        {
+            Service = "llm",
+            Method = "StreamAsync",
+            ExportName = "stream",
+            IsStream = true,
+        };
+        var prepared = await PrepareAsync(descriptor, new RemoteMethodCatalog([descriptor]));
+
+        var result = await RemoteInvocationExecutor.InvokeAsync(
+            ctx, prepared, default, Values("a", "b"));
+
+        Assert.Equal("ok", result);
+        Assert.Equal(["a", "b"], service.Seen);
+    }
+
+    private static async IAsyncEnumerable<string> Values(params string[] values)
+    {
+        foreach (var value in values)
+        {
+            await Task.Yield();
+            yield return value;
+        }
+    }
+
     private static async Task<RemotePreparedInvocation> PrepareAsync(
         string endpoint,
         RemoteMethodCatalog? catalog = null)
@@ -179,6 +212,43 @@ public sealed class RemoteInvocationExecutorTests
         {
             SeenMethods.Add(descriptor.Method);
             return Task.FromResult<object?>("providers");
+        }
+    }
+
+    private sealed class UplinkService : IRemoteBoundService, IRemoteStreamMethodInvoker
+    {
+        public UplinkService()
+        {
+            RemoteBinding = new RemoteServiceBinding
+            {
+                Service = this,
+                ServiceKey = "llm",
+                Namespace = "llm",
+            };
+        }
+
+        public RemoteServiceBinding RemoteBinding { get; }
+
+        public List<string> Seen { get; } = [];
+
+        public Task<object?> InvokeAsync(
+            RemoteMethodDescriptor descriptor,
+            IReadOnlyDictionary<string, object?> arguments,
+            CancellationToken signal = default) =>
+            throw new InvalidOperationException("stream method must use the uplink overload");
+
+        public async Task<object?> InvokeStreamAsync(
+            RemoteMethodDescriptor descriptor,
+            IReadOnlyDictionary<string, object?> arguments,
+            IAsyncEnumerable<string> uplink,
+            CancellationToken signal = default)
+        {
+            await foreach (var value in uplink)
+            {
+                Seen.Add(value);
+            }
+
+            return "ok";
         }
     }
 
