@@ -10140,3 +10140,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `C081` 保持 **accepted**：descriptor 生成器、严格 codec、网关错误信封、流与转发事件仍未落，不冒充 RPC 表面已移植。
 - **真机 GUI 复验**：`gui_check.sh` 全通（发送 / 新项目 / 改名 / 删除），桌面宿主多挂一个远端适配器后界面无回归。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8745 通过 / 13 跳过 / 0 失败（8758）**（`Dsh.AgentLoop.Tests` 580 → **584**、`Dsh.Rpc.Host.Tests` 54 → **55**、`Dsh.Desktop.Host.Tests` 26 → **27**，其余 68 格与 §729 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §731 C081 网关错误信封（2026-11-29）
+- 新增 `RemoteErrorEnvelope.Of`：把准入流水已分好的异常投影成稳定 wire 码（arguments-invalid、lookup-unavailable／provider-mismatch／lookup-failed／lookup-not-found、binding-invalid、peer-disposed、interactions-forbidden 等）。
+- `Render` 固定键序 `code → message`，用 `UnsafeRelaxedJsonEscaping` 对齐 `JSON.stringify` 的引号形状；不把 inner exception 泄进消息。
+- ⚠️ 两格本仓兜底如实记形状差：服务缺席映射 `gateway/context-not-found`，未识别异常落 `gateway/failed`。
+- **判据**：T2462–T2464；`mut_remote_error_envelope.py` 3/3 全咬。
+- ⚠️ `C081` 保持 **accepted**：错误信封不等于网关错误路径整体闭合，流与转发事件仍未落。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8748 通过 / 13 跳过 / 0 失败（8761）**（`Dsh.Rpc.Host.Tests` 55 → **58**，其余 70 格与 §730 逐位一致）。差异账 **462** 条，状态分布不变。

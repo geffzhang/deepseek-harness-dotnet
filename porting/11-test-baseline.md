@@ -1365,3 +1365,6 @@
 
 | 584 / 55 / 27 | 0 / 0 / 0 | `Dsh.AgentLoop.Tests` 580 → 584（§730 T2457–T2460）；`Dsh.Rpc.Host.Tests` 54 → 55（T2456）；`Dsh.Desktop.Host.Tests` 26 → 27（T2461） |
 记录时间：2026-11-29（第 558 次刷新，§730）。**整份重跑**：**71** 个测试工程，逐工程 `dotnet test --no-build`、串行、7 分 31 秒，**8745** 通过 / 13 跳过 / 0 失败（总计 **8758**），逐行相加＝合计；**动三格**（见上），其余 68 格与第 557 次（§729 的 `8739`／13／0 / 8752）逐位一致。全量 `dotnet build Dsh.slnx` **0 警告 0 错误**；架构护栏 **39/39**。**AOT publish exit 0**。差异账 **462** 条／硬错误 0，状态分布不变（accepted 395 / gap 12 / resolved 55）。定向变异 `mut_llm_remote_adapter.py` 3/3、`mut_desktop_host.py` M77 全咬。
+
+| 58 | 0 | `Dsh.Rpc.Host.Tests` 55 → 58（§731 T2462–T2464） |
+记录时间：2026-11-29（第 559 次刷新，§731）。**整份重跑**：**71** 个测试工程，逐工程 `dotnet test --no-build`、串行、9 分 11 秒，**8748** 通过 / 13 跳过 / 0 失败（总计 **8761**），逐行相加＝合计；**只动一格** —— `Dsh.Rpc.Host.Tests` 55 → **58**，其余 70 格与第 558 次（§730 的 `8745`／13／0 / 8758）逐位一致。全量 `dotnet build Dsh.slnx` **0 警告 0 错误**；架构护栏 **39/39**。**AOT publish exit 0**。差异账 **462** 条／硬错误 0，状态分布不变（accepted 395 / gap 12 / resolved 55）。定向变异 `mut_remote_error_envelope.py` 3/3 全咬。

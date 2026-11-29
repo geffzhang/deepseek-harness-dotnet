@@ -1139,3 +1139,10 @@ Cordis 缺陷单独登记（`C388`，`gap`）并写进未闭合风险表。一�
 判据要同时钉两件：独立名优先于同名服务（T2456）、真进程内服务仍在场（T2461 的后半句）。
 
 **同族**：§729（判据自立片要明说没接生产）、§724（new 不等于 Provide）。
+
+## §731 追加：JSON.stringify 的形状要显式钉转义器
+
+`JsonObject.ToJsonString()` 默认把引号写成 `\u0022`，而上游 `JSON.stringify` 写 `\"`。
+两边语义一样、字节不一样；对端若按字节对账或拼签名就会分叉。
+本片用 `JavaScriptEncoder.UnsafeRelaxedJsonEscaping` 并把整行写进判据。
+**同族**：§368（中文被转成 \uXXXX 而不是原样）、§295（手写 stringify 等价物）。
