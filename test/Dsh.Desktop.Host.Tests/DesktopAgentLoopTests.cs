@@ -4,6 +4,7 @@ using Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Llm;
 using Dsh.Rpc.Host;
+using Dsh.Sdk;
 using Dsh.Session;
 using Dsh.Session.Projection;
 using Dsh.TestSupport.Fixtures;
@@ -68,6 +69,17 @@ public sealed class DesktopAgentLoopTests
         var broker = result.Context.Get<RemoteEventBroker>(RemoteEventBridge.ServiceName, strict: false);
         Assert.NotNull(broker);
         Assert.NotNull(broker.Home);
+    }
+
+    [Fact]
+    public async Task T2545TheDesktopMountsTheSdkImageStore()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-sdk-image-store");
+        var result = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+
+        var store = result.Context.Get<ISdkImageStore>(SdkDirectoryImageStore.ServiceName, strict: false);
+        Assert.IsType<SdkDirectoryImageStore>(store);
+        Assert.True(Directory.Exists(Path.Combine(fixture.Root, ".sdk", "images")));
     }
 
     [Fact]

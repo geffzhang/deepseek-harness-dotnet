@@ -42,16 +42,25 @@ public static class SdkServer
 {
     /// <summary>把一个挂载上下文装配成一组可交给帧层分发器的 handler。</summary>
     /// <param name="ctx">能读到 `llm` 与 `agents` 服务的上下文。</param>
-    /// <param name="imageStore">可选的图片准入存储；不给时内联图片按上游 `:364` 显式拒绝。</param>
+    /// <param name="imageStore">显式图片准入存储；省略时读 Context 上的服务。</param>
     /// <returns>已接好真实路由校验器与真实会话目录的 handler。</returns>
     public static ISdkRequestHandlers CreateHandlers(Context ctx, ISdkImageStore? imageStore = null) =>
         new SdkInitializeHandler(
             new SdkLlmRouteValidator(ctx),
             new AgentRegistrySessionDirectory(ctx),
             new AgentRegistryWorkingDirectoryReader(ctx),
-            imageStore,
+            ResolveImageStore(ctx, imageStore),
             new AgentRegistryWorkingDirectoryWriter(ctx),
             new AgentRegistrySessionOpener(ctx));
+
+    /// <summary>显式 store 优先；没有则读 Context 服务，都没有才让内联图片按上游 `:364` 拒绝。</summary>
+    public static ISdkImageStore? ResolveImageStore(
+        Context ctx,
+        ISdkImageStore? explicitStore = null)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        return explicitStore ?? ctx.Get<ISdkImageStore>(SdkDirectoryImageStore.ServiceName, strict: false);
+    }
 
     /// <summary>把 <c>subagent/end</c> → <c>subagent.finished</c> 桥挂到宿主上下文。</summary>
     /// <param name="ctx">能读到 `agents` 服务的上下文。</param>

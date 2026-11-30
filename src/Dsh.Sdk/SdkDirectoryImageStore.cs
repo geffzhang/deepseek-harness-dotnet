@@ -16,10 +16,21 @@ using Dsh.Ai;
 /// 再 Move 到最终名；撞名时读回逐字节比较，同字节视为去重，不同字节 fail-loud。
 /// </para>
 /// </remarks>
-public sealed class SdkDirectoryImageStore(string root) : ISdkImageStore
+public sealed class SdkDirectoryImageStore : ISdkImageStore
 {
+    /// <summary>Context 服务名；`SdkServer.CreateHandlers` 没有显式 store 时读这一格。</summary>
+    public const string ServiceName = "sdk/imageStore";
+
     private static readonly byte[] PngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
-    private readonly string _root = Path.GetFullPath(root);
+    private readonly string _root;
+
+    /// <summary>绑定一个目录并立即建好它；生产服务不能在第一次图片到达时才建目录。</summary>
+    public SdkDirectoryImageStore(string root)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(root);
+        _root = Path.GetFullPath(root);
+        Directory.CreateDirectory(_root);
+    }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<ImageAttachmentRef>> SaveImagesAsync(

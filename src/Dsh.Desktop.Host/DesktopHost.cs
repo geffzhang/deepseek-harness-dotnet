@@ -13,6 +13,7 @@ using Dsh.Llm;
 using Dsh.Loader;
 using Dsh.Rpc.Host;
 using Dsh.Sandbox;
+using Dsh.Sdk;
 using Dsh.Session;
 using Dsh.Session.Projection;
 using Dsh.Session.Persistence.Jsonl;
@@ -141,6 +142,11 @@ public static class DesktopHost
             ctx,
             remoteEvents,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+        // ⚠️ SDK 图片存储是生产服务，不让 SdkServer 在运行时猜一个临时目录。
+        _ = ctx.Provide(
+            SdkDirectoryImageStore.ServiceName,
+            new SdkDirectoryImageStore(Path.Combine(workspace, ".sdk", "images")));
 
         // ⚠️ **`Plugins` 表只是"按名字可用的插件来源"，不装东西。** 装什么由**配置文件**的
         //    条目决定（`cordis:include` 按名字取表里那一项）——空配置 `[]` 等于"一个都不装"。

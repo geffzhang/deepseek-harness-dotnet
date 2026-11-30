@@ -10229,3 +10229,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2537–T2541（地址/尺寸/字节、去重、冲突、格式与坏形状）；`mut_sdk_directory_image_store.py` 4/4 全咬。
 - ⚠️ `N016` **保持 gap**：该存储尚未接进 `SdkServer.CreateHandlers` 生产默认装配，subagents 表与真实 resume agent factory 也未落。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8819 通过 / 13 跳过 / 0 失败（8832）**（直跑 exe 口径；`Dsh.Sdk.Tests` 121 → **126**，其余 70 格与 §745 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §747 N016 图片存储接进默认装配（2026-11-30）
+- `SdkServer.ResolveImageStore` 显式实参优先，其次读 Context 服务 `SdkDirectoryImageStore.ServiceName`（`sdk/imageStore`），都没有才让内联图片拒绝。
+- 桌面宿主显式新增 `Dsh.Sdk` 工程引用，在工作区 `.sdk/images` 挂真存储；存储构造时即建目录，不让 SdkServer 运行时猜临时目录。
+- **判据**：T2543–T2545；`mut_sdk_image_store_wiring.py` 2/2 全咬。真机 GUI 第二次通过四动作，首次 UIA 快照缺 Input 是已知时序偶发。
+- ⚠️ `N016` **保持 gap**：subagents 表与真实 resume agent factory 仍未落。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8822 通过 / 13 跳过 / 0 失败（8835）**（直跑 exe 口径；`Dsh.Sdk.Tests` 126 → **128**、`Dsh.Desktop.Host.Tests` 28 → **29**，其余 69 格与 §746 逐位一致）。差异账 **462** 条，状态分布不变。

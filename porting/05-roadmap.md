@@ -57686,3 +57686,8 @@ N016 仍 gap：subagents 表、resume agent factory 与服务端附件存储。
 SdkDirectoryImageStore 落真字节、sha256 寻址、尺寸读 IHDR、去重与冲突 fail-loud；
 只支持 PNG，其他格式不编造尺寸。尚未接进 SdkServer 默认装配。
 N016 仍 gap：subagents 表与真实 resume agent factory。
+
+## §747 已落：N016 图片存储默认装配（2026-11-30）
+
+SdkServer 读 Context 服务，桌面宿主在工作区 `.sdk/images` 挂真存储。
+N016 仍 gap：subagents 表与真实 resume agent factory。

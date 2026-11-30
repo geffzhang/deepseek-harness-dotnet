@@ -26,6 +26,7 @@
     <ProjectReference Include="..\Dsh.Loader\Dsh.Loader.csproj" />
     <ProjectReference Include="..\Dsh.Session.Format.Catalog\Dsh.Session.Format.Catalog.csproj" />
     <ProjectReference Include="..\Dsh.Session.Persistence.Jsonl\Dsh.Session.Persistence.Jsonl.csproj" />
+    <ProjectReference Include="..\Dsh.Sdk\Dsh.Sdk.csproj" />
     <ProjectReference Include="..\Dsh.Tools.Fs\Dsh.Tools.Fs.csproj" />
     <ProjectReference Include="..\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
   </ItemGroup>
