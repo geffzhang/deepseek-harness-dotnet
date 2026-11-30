@@ -1,6 +1,7 @@
 namespace Dsh.Ptc.Runtime;
 
 using Dsh.Cordis;
+using Dsh.Cosmokit;
 using Dsh.Sandbox;
 using Dsh.Session;
 
@@ -187,7 +188,7 @@ public abstract class PtcRuntime
                 throw new InvalidOperationException("cwd must be absolute");
             }
 
-            return new PtcRunSpec(request, confinedCwd, request.TimeoutMs.Or(null));
+            return new PtcRunSpec(request, confinedCwd, ResolveTimeout(request.TimeoutMs));
         }
 
         if (request.SandboxPolicy is not null)
@@ -201,7 +202,42 @@ public abstract class PtcRuntime
             throw new InvalidOperationException("cwd must be absolute");
         }
 
-        return new PtcRunSpec(request, request.Cwd, request.TimeoutMs.Or(null));
+        return new PtcRunSpec(request, request.Cwd, ResolveTimeout(request.TimeoutMs));
+    }
+
+    /// <summary>
+    /// 三态死线解析：未设置取 provider 默认并与上限取小；显式 null 是无死线；
+    /// 显式正数封顶；非正/非有限数拒绝。provider 没有 <see cref="Timeout"/> 时不支持逐次覆盖。
+    /// </summary>
+    private double? ResolveTimeout(Optional<double?> requested)
+    {
+        if (Timeout is null)
+        {
+            if (requested.HasValue)
+            {
+                throw new InvalidOperationException("per-call timeout is unsupported");
+            }
+
+            return null;
+        }
+
+        if (!requested.HasValue)
+        {
+            return Math.Min(Timeout.DefaultMs, Timeout.MaxMs);
+        }
+
+        var value = requested.Value;
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (!double.IsFinite(value!.Value) || value.Value <= 0)
+        {
+            throw new InvalidOperationException("timeoutMs must be a positive finite number");
+        }
+
+        return Math.Min(value.Value, Timeout.MaxMs);
     }
 
     /// <summary>

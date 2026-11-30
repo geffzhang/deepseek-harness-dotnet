@@ -10273,3 +10273,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2556–T2558；`mut_ptc_policy_gate.py` 3/3 全咬。
 - ⚠️ `C313` **保持 gap**：真实 node/python provider 与执行隔离仍未落。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8835 通过 / 13 跳过 / 0 失败（8848）**（直跑 exe 口径；`Dsh.Ptc.Runtime.Tests` 16 → **19**，其余 70 格与 §752 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §754 C313 死线三态（2026-11-30）
+- `ResolveWithPolicy` 同时解析 provider 预算：未设置取 default 并与 max 取小；显式 null 保留无死线；显式正数封顶；非正/非有限数拒绝；provider 没有 `Timeout` 时显式预算拒收。
+- **判据**：T2559–T2561；`mut_ptc_policy_gate.py` 5/5 全咬。
+- ⚠️ `C313` **保持 gap**：真实 node/python provider 与执行隔离仍未落。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8838 通过 / 13 跳过 / 0 失败（8851）**（直跑 exe 口径；`Dsh.Ptc.Runtime.Tests` 19 → **22**，其余 70 格与 §753 逐位一致）。差异账 **462** 条，状态分布不变。

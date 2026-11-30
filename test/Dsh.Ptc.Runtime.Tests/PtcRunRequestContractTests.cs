@@ -50,7 +50,8 @@ public sealed class PtcRunRequestContractTests
     [Fact]
     public void T2557AConfinedRuntimeUsesThePolicyWorkspaceAndKeepsTheBudget()
     {
-        var runtime = new ProbeRuntime(SandboxMode.WorkspaceWrite);
+        var runtime = new ProbeRuntime(
+            SandboxMode.WorkspaceWrite, new PtcRuntimeTimeout(1000, 500));
         var policy = new SandboxExecutionPolicy(
             SandboxMode.WorkspaceWrite, Path.GetFullPath("."), new SessionId("s"));
         var request = new PtcRunRequest(
@@ -79,13 +80,62 @@ public sealed class PtcRunRequestContractTests
         Assert.Equal(cwd, spec.Cwd);
     }
 
-    private sealed class ProbeRuntime(SandboxMode? mode) : PtcRuntime(new Context())
+    [Fact]
+    public void T2559ARuntimeWithoutPerCallTimeoutRejectsAnExplicitBudget()
+    {
+        var runtime = new ProbeRuntime(null);
+        var request = new PtcRunRequest(
+            "return 1;", [], Cwd: Path.GetFullPath("."), TimeoutMs: Optional<double?>.Of(10));
+
+        var failure = Assert.Throws<InvalidOperationException>(() => runtime.Resolve(request));
+
+        Assert.Equal("per-call timeout is unsupported", failure.Message);
+    }
+
+    [Fact]
+    public void T2560AnUnsetBudgetTakesTheDefaultCappedByTheMaximum()
+    {
+        var runtime = new ProbeRuntime(null, new PtcRuntimeTimeout(1000, 500));
+        var spec = runtime.Resolve(new PtcRunRequest(
+            "return 1;", [], Cwd: Path.GetFullPath(".")));
+
+        Assert.Equal(500, spec.TimeoutMs);
+    }
+
+    [Fact]
+    public void T2561AnExplicitBudgetIsCappedButNullAndBadValuesAreDistinguished()
+    {
+        var runtime = new ProbeRuntime(null, new PtcRuntimeTimeout(1000, 500));
+        var cwd = Path.GetFullPath(".");
+
+        var capped = runtime.Resolve(new PtcRunRequest(
+            "return 1;", [], Cwd: cwd, TimeoutMs: Optional<double?>.Of(900)));
+        Assert.Equal(500, capped.TimeoutMs);
+
+        var none = runtime.Resolve(new PtcRunRequest(
+            "return 1;", [], Cwd: cwd, TimeoutMs: Optional<double?>.Of(null)));
+        Assert.Null(none.TimeoutMs);
+
+        foreach (var bad in new[] { 0, -1, double.NaN, double.PositiveInfinity })
+        {
+            var rejection = Assert.Throws<InvalidOperationException>(() => runtime.Resolve(
+                new PtcRunRequest(
+                    "return 1;", [], Cwd: cwd, TimeoutMs: Optional<double?>.Of(bad))));
+            Assert.Equal("timeoutMs must be a positive finite number", rejection.Message);
+        }
+    }
+
+    private sealed class ProbeRuntime(
+        SandboxMode? mode,
+        PtcRuntimeTimeout? timeout = null) : PtcRuntime(new Context())
     {
         public override string Language => "typescript";
 
         public override string Isolation => "probe";
 
         public override SandboxMode? SandboxMode => mode;
+
+        public override PtcRuntimeTimeout? Timeout => timeout;
 
         public override PtcRunSpec Resolve(PtcRunRequest request) => ResolveWithPolicy(request);
 

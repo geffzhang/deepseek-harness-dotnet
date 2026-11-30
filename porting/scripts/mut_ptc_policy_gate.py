@@ -23,6 +23,9 @@ BY_FULL = {
     "Dsh.Ptc.Runtime.Tests.PtcRunRequestContractTests.T2556AConfinedRuntimeRejectsAMissingPolicy": "T2556",
     "Dsh.Ptc.Runtime.Tests.PtcRunRequestContractTests.T2557AConfinedRuntimeUsesThePolicyWorkspaceAndKeepsTheBudget": "T2557",
     "Dsh.Ptc.Runtime.Tests.PtcRunRequestContractTests.T2558AnUnconfinedRuntimeRejectsAPolicyButAcceptsAnExplicitCwd": "T2558",
+    "Dsh.Ptc.Runtime.Tests.PtcRunRequestContractTests.T2559ARuntimeWithoutPerCallTimeoutRejectsAnExplicitBudget": "T2559",
+    "Dsh.Ptc.Runtime.Tests.PtcRunRequestContractTests.T2560AnUnsetBudgetTakesTheDefaultCappedByTheMaximum": "T2560",
+    "Dsh.Ptc.Runtime.Tests.PtcRunRequestContractTests.T2561AnExplicitBudgetIsCappedButNullAndBadValuesAreDistinguished": "T2561",
 }
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
@@ -39,11 +42,17 @@ REJECT = """        if (request.SandboxPolicy is not null)
 """
 REJECT_OFF = """        // 变异 M130：无约束运行时放过策略
 """
+DEFAULT_CAP = "            return Math.Min(Timeout.DefaultMs, Timeout.MaxMs);"
+DEFAULT_CAP_OFF = "            return Timeout.DefaultMs;  // 变异 M132：默认不封顶"
+EXPLICIT_CAP = "        return Math.Min(value.Value, Timeout.MaxMs);"
+EXPLICIT_CAP_OFF = "        return value.Value;  // 变异 M131：显式预算不封顶"
 
 MUTATIONS = [
     ("M128", REQUIRED, REQUIRED_OFF, {"T2556"}),
     ("M129", FALLBACK, FALLBACK_OFF, {"T2557"}),
     ("M130", REJECT, REJECT_OFF, {"T2558"}),
+    ("M131", EXPLICIT_CAP, EXPLICIT_CAP_OFF, {"T2561"}),
+    ("M132", DEFAULT_CAP, DEFAULT_CAP_OFF, {"T2560"}),
 ]
 
 
@@ -119,7 +128,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*19\b", restore_output) is not None
+        and re.search(r"Total:\s*22\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

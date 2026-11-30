@@ -57721,3 +57721,8 @@ C115 由 gap 转 resolved。
 
 PtcRuntime 统一解析策略有无与 cwd 回退；不冒充真实隔离。
 C313 仍 gap：真实 node/python provider 未落。
+
+## §754 已落：C313 死线三态（2026-11-30）
+
+provider 共用闸门补齐 default/cap/null/非法值/不支持逐次覆盖五档。
+C313 仍 gap：真实 node/python provider 未落。
