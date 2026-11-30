@@ -57675,3 +57675,8 @@ N016 余 6 个 handler、subagents 表与真实 agent factory 仍是多片工程
 
 store 返回有序 durable 引用，ProjectBlocks 换成 ImageBlock；prompt 成功投递带 messageId。
 N016 仍 gap：file 块、durable image 块、subagents 表与真实 agent factory。
+
+## §745 已落：N016 durable image/file 块（2026-11-30）
+
+durable image/file 块投影为类型化 ImageBlock/FileBlock，不碰 image store，形状错误 fail-loud。
+N016 仍 gap：subagents 表、resume agent factory 与服务端附件存储。

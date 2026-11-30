@@ -84,6 +84,32 @@ public sealed class SdkPromptContentTests
         return new JsonObject { ["sessionId"] = "s", ["contentBlocks"] = array };
     }
 
+    private static JsonObject DurableFile(string id, string name, long bytes) =>
+        new()
+        {
+            ["type"] = "file",
+            ["attachment"] = new JsonObject
+            {
+                ["attachmentId"] = id,
+                ["name"] = name,
+                ["bytes"] = bytes,
+            },
+        };
+
+    private static JsonObject DurableImage(string id) =>
+        new()
+        {
+            ["type"] = "image",
+            ["attachment"] = new JsonObject
+            {
+                ["attachmentId"] = id,
+                ["mediaType"] = "image/png",
+                ["bytes"] = 3,
+                ["width"] = 1,
+                ["height"] = 1,
+            },
+        };
+
     private static JsonObject InlineImage(string data, string mediaType = "image/png", string? name = null)
     {
         var block = new JsonObject { ["type"] = "image", ["data"] = data, ["mimeType"] = mediaType };
@@ -105,27 +131,39 @@ public sealed class SdkPromptContentTests
         var store = new RecordingImageStore();
         var pair = await ReadyAsync(new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader(), store));
 
-        // ⚠️ 第三块是**已经是 durable 引用**的 image（带 attachment、不带 data）：
-        // 上游 `encodedImage` 判别只认带 data 的，把它误判成内联就会去查 store。
-        var message = await FailureAsync(pair, Prompt(
+        // ⚠️ 第二、三块都是**已经是 durable 引用**的附件（带 attachment、不带 data）：
+        // 上游 `encodedImage` 判别只认带 data 的，把它们误判成内联就会去查 store。
+        var delivered = (await pair.B.RequestAsync("session/prompt", Prompt(
             new JsonObject { ["type"] = "text", ["text"] = "hello" },
-            new JsonObject
-            {
-                ["type"] = "file",
-                ["attachment"] = new JsonObject { ["attachmentId"] = "file-1" },
-            },
-            new JsonObject
-            {
-                ["type"] = "image",
-                ["attachment"] = new JsonObject { ["attachmentId"] = "att-1" },
-            }));
+            DurableFile("file-1", "report.bin", 7),
+            DurableImage("att-1"))))?.ToJsonString();
 
-        // ⚠️ 【§609】这条的"正对照"文案换了：批次里最先撞上的是 **`file` 块**，
-        //    它要一个本仓 store 给不出的 `FileAttachmentRef`。断言的核心仍是
-        //    `store.Batches` 为空——**durable 引用不该去查存储**，这一条逐字未改。
-        Assert.Contains("requires an attachment reference", message, StringComparison.Ordinal);
+        Assert.Contains("messageId", delivered ?? "", StringComparison.Ordinal);
         Assert.Empty(store.Batches);
         pair.Close();
+    }
+
+    [Fact]
+    public void T2530DurableImageAndFileBlocksBecomeTypedBlocks()
+    {
+        var projected = SdkPromptContent.ProjectBlocks(
+            new JsonArray(DurableImage("att-1"), DurableFile("file-1", "report.bin", 7)), []);
+
+        var image = Assert.IsType<ImageBlock>(projected[0]);
+        Assert.Equal("att-1", image.Attachment.AttachmentId.Value);
+        Assert.Equal(ImageMediaType.Png, image.Attachment.MediaType);
+        var file = Assert.IsType<FileBlock>(projected[1]);
+        Assert.Equal("file-1", file.Attachment.AttachmentId.Value);
+        Assert.Equal("report.bin", file.Attachment.Name);
+    }
+
+    [Fact]
+    public void T2531AnUnknownDurableMediaTypeIsRejectedByName()
+    {
+        var block = DurableImage("att-1");
+        block["attachment"]!["mediaType"] = "image/tiff";
+
+        Assert.Throws<ArgumentException>(() => SdkPromptContent.ProjectBlocks(new JsonArray(block), []));
     }
 
     [Fact]

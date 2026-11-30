@@ -10217,3 +10217,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2528–T2529 加原有图片准入/活代理判据；`mut_sdk_image_attachments.py` 3/3 全咬。
 - ⚠️ `N016` **保持 gap**：file 块、durable image 块解析、真实 subagents 表与 resume agent factory 仍未落。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8812 通过 / 13 跳过 / 0 失败（8825）**（直跑 exe 口径；`Dsh.Sdk.Tests` 117 → **119**，其余 70 格与 §743 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §745 N016 durable image/file 块（2026-11-30）
+- `ProjectBlocks` 把线上 durable image 块投影成 `ImageBlock`、file 块投影成 `FileBlock`：严格校验 attachmentId、mediaType、bytes/width/height、可选 name 与 originalDimensions；未知 mediaType 与坏形状显式拒绝。durable 块不碰 image store。
+- **判据**：T2530–T2531 加 `ADurableFileBlockIsActuallyDelivered`；`mut_sdk_durable_blocks.py` 3/3 全咬。
+- ⚠️ `N016` **保持 gap**：真实 subagents 表、resume agent factory 与服务端附件存储实现仍未落。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8814 通过 / 13 跳过 / 0 失败（8827）**（直跑 exe 口径；`Dsh.Sdk.Tests` 119 → **121**，其余 70 格与 §744 逐位一致）。差异账 **462** 条，状态分布不变。

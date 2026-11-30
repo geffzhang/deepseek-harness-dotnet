@@ -263,11 +263,16 @@ public static class SdkPromptContent
                 continue;
             }
 
-            if (type is "file" or "image")
+            if (type == "image" && !IsEncodedImage(typed))
             {
-                throw new ArgumentException(
-                    $"session/prompt content block type \"{type}\" requires an attachment reference "
-                    + "that this host cannot decode from the wire");
+                blocks.Add(new ImageBlock(ParseImageReference(typed)));
+                continue;
+            }
+
+            if (type == "file")
+            {
+                blocks.Add(new FileBlock(ParseFileReference(typed)));
+                continue;
             }
 
             if (type != "text")
@@ -289,4 +294,64 @@ public static class SdkPromptContent
 
         return blocks;
     }
+
+    private static ImageAttachmentRef ParseImageReference(JsonObject block)
+    {
+        var attachment = block["attachment"] as JsonObject
+            ?? throw new ArgumentException("session/prompt image block requires an attachment object");
+        var mediaType = RequiredString(attachment, "mediaType") switch
+        {
+            "image/png" => ImageMediaType.Png,
+            "image/jpeg" => ImageMediaType.Jpeg,
+            "image/webp" => ImageMediaType.Webp,
+            "image/gif" => ImageMediaType.Gif,
+            var other => throw new ArgumentException(
+                $"session/prompt image attachment has unsupported mediaType \"{other}\""),
+        };
+
+        ImageDimensions? originalDimensions = null;
+        if (attachment["originalDimensions"] is JsonObject dimensions)
+        {
+            originalDimensions = new ImageDimensions(
+                RequiredInt(dimensions, "width"), RequiredInt(dimensions, "height"));
+        }
+
+        return new ImageAttachmentRef(
+            new AttachmentId(RequiredString(attachment, "attachmentId")),
+            mediaType,
+            RequiredLong(attachment, "bytes"),
+            RequiredInt(attachment, "width"),
+            RequiredInt(attachment, "height"),
+            OptionalString(attachment, "name"),
+            originalDimensions);
+    }
+
+    private static FileAttachmentRef ParseFileReference(JsonObject block)
+    {
+        var attachment = block["attachment"] as JsonObject
+            ?? throw new ArgumentException("session/prompt file block requires an attachment object");
+        return new FileAttachmentRef(
+            new AttachmentId(RequiredString(attachment, "attachmentId")),
+            RequiredString(attachment, "name"),
+            RequiredLong(attachment, "bytes"));
+    }
+
+    private static long RequiredLong(JsonObject obj, string key)
+    {
+        if (obj[key] is JsonValue value)
+        {
+            if (value.TryGetValue<long>(out var number)) return number;
+            if (value.TryGetValue<int>(out var smaller)) return smaller;
+        }
+
+        throw new ArgumentException($"session/prompt attachment requires a long {key}");
+    }
+
+    private static int RequiredInt(JsonObject obj, string key) =>
+        obj[key] is JsonValue value && value.TryGetValue<int>(out var number)
+            ? number
+            : throw new ArgumentException($"session/prompt attachment requires an int {key}");
+
+    private static string? OptionalString(JsonObject obj, string key) =>
+        obj[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 }

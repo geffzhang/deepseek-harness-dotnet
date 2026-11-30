@@ -142,21 +142,29 @@ public sealed class SdkPromptDeliveryTests
     }
 
     [Fact]
-    public async Task AFileBlockIsRejectedWithTheReferenceReason()
+    public async Task ADurableFileBlockIsActuallyDelivered()
     {
-        // ⚠️ 理由要说清是"拿不到附件引用"，不是"类型不支持"——
-        //    后者让人以为换个类型就能用，实际是那一整条路没通。
-        var (pair, _) = await ReadyAsync();
+        var (pair, sessions) = await ReadyAsync();
 
-        var failure = await Assert.ThrowsAsync<JsonRpcResponseError>(
-            () => pair.B.RequestAsync("session/prompt", Prompt(
-                new JsonObject
+        var result = (await pair.B.RequestAsync("session/prompt", Prompt(
+            new JsonObject
+            {
+                ["type"] = "file",
+                ["attachment"] = new JsonObject
                 {
-                    ["type"] = "file",
-                    ["attachment"] = new JsonObject { ["attachmentId"] = "f-1" },
-                })));
+                    ["attachmentId"] = "f-1",
+                    ["name"] = "report.bin",
+                    ["bytes"] = 7,
+                },
+            })))?.ToJsonString();
 
-        Assert.Contains("requires an attachment reference", failure.Message, StringComparison.Ordinal);
+        var agent = Assert.IsType<SilentAgent>(sessions.Agent);
+        var delivered = Assert.Single(agent.Followed);
+        var file = Assert.IsType<FileBlock>(Assert.Single(delivered.Content));
+        Assert.Equal("f-1", file.Attachment.AttachmentId.Value);
+        Assert.Equal("report.bin", file.Attachment.Name);
+        Assert.Equal(7, file.Attachment.Bytes);
+        Assert.Equal("{\"messageId\":\"" + delivered.Id.Value + "\"}", result);
         pair.Close();
     }
 
