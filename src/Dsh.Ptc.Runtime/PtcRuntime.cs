@@ -1,5 +1,8 @@
 namespace Dsh.Ptc.Runtime;
 
+using System.Text.Encodings.Web;
+using System.Text.RegularExpressions;
+
 using Dsh.Cordis;
 using Dsh.Cosmokit;
 using Dsh.Sandbox;
@@ -38,7 +41,7 @@ using Dsh.Session;
 /// 能按上游那样对着一个**类型**写，而不是对着一个还没定的形状猜。
 /// </para>
 /// </remarks>
-public abstract class PtcRuntime
+public abstract partial class PtcRuntime
 {
     /// <summary>服务名（<c>ctx.get('ptcRuntime')</c>，上游 <c>super(ctx, 'ptcRuntime')</c>）。</summary>
     public const string ServiceName = "ptcRuntime";
@@ -177,6 +180,7 @@ public abstract class PtcRuntime
     protected PtcRunSpec ResolveWithPolicy(PtcRunRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        _ = ValidateBindings(request);
 
         if (SandboxMode is not null)
         {
@@ -204,6 +208,72 @@ public abstract class PtcRuntime
 
         return new PtcRunSpec(request, request.Cwd, ResolveTimeout(request.TimeoutMs));
     }
+
+    /// <summary>
+    /// 校验宿主绑定表：全局名与错误类名必须是可移植标识符，后端自用槽与保留字不能占用，
+    /// 同一个全局不能被声明两次，错误对象的成员名也不能撞协议保留名或 dunder 形式。
+    /// </summary>
+    private IReadOnlyDictionary<string, PtcBindingNamespace> ValidateBindings(PtcRunRequest request)
+    {
+        var bindings = new Dictionary<string, PtcBindingNamespace>(StringComparer.Ordinal);
+        foreach (var ns in request.Bindings)
+        {
+            RequireUsableIdentifier(ns.Global, "binding global");
+            if (PortableIdentifiers.ReservedBindingGlobals.Contains(ns.Global))
+            {
+                throw new InvalidOperationException($"reserved binding global {Quote(ns.Global)}");
+            }
+
+            if (!bindings.TryAdd(ns.Global, ns))
+            {
+                throw new InvalidOperationException($"duplicate binding global {Quote(ns.Global)}");
+            }
+        }
+
+        var errorClassNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var ns in request.Bindings)
+        {
+            if (ns.ErrorClass is not { } descriptor)
+            {
+                continue;
+            }
+
+            RequireUsableIdentifier(descriptor.Name, "binding error class");
+            if (PortableIdentifiers.ReservedBindingGlobals.Contains(descriptor.Name))
+            {
+                throw new InvalidOperationException($"reserved binding global {Quote(descriptor.Name)}");
+            }
+
+            if (bindings.ContainsKey(descriptor.Name) || !errorClassNames.Add(descriptor.Name))
+            {
+                throw new InvalidOperationException($"duplicate injected global {Quote(descriptor.Name)}");
+            }
+
+            var member = descriptor.MemberNameProperty;
+            if (member.Length == 0
+                || PortableIdentifiers.ReservedErrorMembers.Contains(member)
+                || PortableIdentifiers.DunderMember.IsMatch(member))
+            {
+                throw new InvalidOperationException($"binding error member property {Quote(member)} is not usable");
+            }
+        }
+
+        return bindings;
+    }
+
+    private static void RequireUsableIdentifier(string name, string role)
+    {
+        if (!BindingIdentifier().IsMatch(name) || PortableIdentifiers.ReservedWords.Contains(name))
+        {
+            throw new InvalidOperationException($"{role} {Quote(name)} is not a usable identifier");
+        }
+    }
+
+    private static string Quote(string value) =>
+        "\"" + JavaScriptEncoder.Default.Encode(value) + "\"";
+
+    [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant)]
+    private static partial Regex BindingIdentifier();
 
     /// <summary>
     /// 三态死线解析：未设置取 provider 默认并与上限取小；显式 null 是无死线；

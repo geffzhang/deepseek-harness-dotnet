@@ -57726,3 +57726,8 @@ C313 仍 gap：真实 node/python provider 未落。
 
 provider 共用闸门补齐 default/cap/null/非法值/不支持逐次覆盖五档。
 C313 仍 gap：真实 node/python provider 未落。
+
+## §755 已落：C313 绑定校验进入 provider 闸门（2026-11-30）
+
+PortableIdentifiers 四表进入 ResolveWithPolicy；绑定全局、错误类、成员名统一前置校验。
+C313 仍 gap：真实 node/python provider 未落。

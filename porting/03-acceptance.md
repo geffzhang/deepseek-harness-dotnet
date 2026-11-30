@@ -10279,3 +10279,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2559–T2561；`mut_ptc_policy_gate.py` 5/5 全咬。
 - ⚠️ `C313` **保持 gap**：真实 node/python provider 与执行隔离仍未落。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8838 通过 / 13 跳过 / 0 失败（8851）**（直跑 exe 口径；`Dsh.Ptc.Runtime.Tests` 19 → **22**，其余 70 格与 §753 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §755 C313 绑定校验进入 provider 闸门（2026-11-30）
+- `ResolveWithPolicy` 先校验宿主绑定表：可移植标识符、后端自用槽、保留字、重复全局、错误类撞全局、空/协议保留/dunder 成员名均在 resolve 期拒收；`PortableIdentifiers` 四个集合从静态零件变成共用执行前置。
+- **判据**：T2562–T2566；`mut_ptc_bindings.py` 4/4 全咬。
+- ⚠️ `C313` **保持 gap**：真实 node/python provider 与执行隔离仍未落。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8845 通过 / 13 跳过 / 0 失败（8858）**（直跑 exe 口径；`Dsh.Ptc.Runtime.Tests` 22 → **29**，其余 70 格与 §754 逐位一致）。差异账 **462** 条，状态分布不变。
