@@ -10236,3 +10236,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2543–T2545；`mut_sdk_image_store_wiring.py` 2/2 全咬。真机 GUI 第二次通过四动作，首次 UIA 快照缺 Input 是已知时序偶发。
 - ⚠️ `N016` **保持 gap**：subagents 表与真实 resume agent factory 仍未落。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8822 通过 / 13 跳过 / 0 失败（8835）**（直跑 exe 口径；`Dsh.Sdk.Tests` 126 → **128**、`Dsh.Desktop.Host.Tests` 28 → **29**，其余 69 格与 §746 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §748 N016 真实 agent factory 判据（2026-11-30）
+- ⚠️ 旧账“真实 resume agent factory 未落”已过期：`AgentLoop` 插件在桌面宿主装配时经 `AgentRegistry.SetFactory(this)` 装上真工厂，`resume` 已走 `RequireFactory().ResumeAsync(...)`。
+- 新增 T2546 在生产桌面 Context 上调 `ResumeAsync`，判“错来自恢复路径而不是 NoFactoryMessage”；M121（不装 agent-loop）24 条共同依赖全红，逐条写实。本片 `src` 0 改动。
+- ⚠️ `N016` **保持 gap**：subagents 表本体、`whenIdle` 与 `subagents.waitForChildren` 仍未落。
+- 架构护栏 **39/39**；全仓 **8823 通过 / 13 跳过 / 0 失败（8836）**（直跑 exe 口径；`Dsh.Desktop.Host.Tests` 29 → **30**，其余 70 格与 §747 逐位一致）。差异账 **462** 条，状态分布不变。

@@ -139,6 +139,8 @@ LOOP = Suite(
         "T2445TheDesktopMountsTheSessionLookupProvider": "T2445",
         "T2461TheDesktopMountsTheLlmRemoteAdapterUnderItsOwnName": "T2461",
         "T2494TheDesktopMountsTheForwardedEventBroker": "T2494",
+        "T2545TheDesktopMountsTheSdkImageStore": "T2545",
+        "T2546TheDesktopRegistersTheRealAgentFactory": "T2546",
     },
 )
 

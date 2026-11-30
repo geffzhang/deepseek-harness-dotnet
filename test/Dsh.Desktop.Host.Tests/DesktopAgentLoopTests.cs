@@ -83,6 +83,28 @@ public sealed class DesktopAgentLoopTests
     }
 
     [Fact]
+    public async Task T2546TheDesktopRegistersTheRealAgentFactory()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-real-agent-factory");
+        var result = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+        var agents = result.Context.Get<AgentRegistry>(AgentRegistry.ServiceName, strict: true)
+            ?? throw new InvalidOperationException("the desktop booted without the agent registry");
+        var options = AgentRegistrySessionOpener.ToAgentOptions(
+            new SdkInitializeRoute(fixture.Root, "mock", "mock", null, null));
+
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => agents.ResumeAsync(
+            result.Context,
+            new ResumeAgentOptions
+            {
+                ResumeSessionId = new SessionId("missing-session"),
+                AgentOptions = options,
+            }));
+
+        // 真工厂在场时，缺会话的错来自恢复路径，而不是注册表"还没装 factory"。
+        Assert.DoesNotContain(AgentRegistry.NoFactoryMessage, failure?.ToString() ?? "", StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task T2461TheDesktopMountsTheLlmRemoteAdapterUnderItsOwnName()
     {
         using var fixture = FileSystemFixture.Create("dsh-llm-remote");

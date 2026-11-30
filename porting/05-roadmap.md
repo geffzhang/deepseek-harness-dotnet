@@ -57691,3 +57691,8 @@ N016 仍 gap：subagents 表与真实 resume agent factory。
 
 SdkServer 读 Context 服务，桌面宿主在工作区 `.sdk/images` 挂真存储。
 N016 仍 gap：subagents 表与真实 resume agent factory。
+
+## §748 已落：N016 真实 agent factory 判据（2026-11-30）
+
+真工厂早已在桌面宿主装配时由 AgentLoop 插件注册；本片只补生产 Context 判据并纠正过期账目。
+N016 仍 gap：subagents 表本体、whenIdle 与 waitForChildren。
