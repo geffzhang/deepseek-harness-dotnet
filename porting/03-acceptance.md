@@ -10223,3 +10223,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2530–T2531 加 `ADurableFileBlockIsActuallyDelivered`；`mut_sdk_durable_blocks.py` 3/3 全咬。
 - ⚠️ `N016` **保持 gap**：真实 subagents 表、resume agent factory 与服务端附件存储实现仍未落。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8814 通过 / 13 跳过 / 0 失败（8827）**（直跑 exe 口径；`Dsh.Sdk.Tests` 119 → **121**，其余 70 格与 §744 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §746 N016 服务端图片存储（2026-11-30）
+- 新增 `SdkDirectoryImageStore`：PNG 真字节落目录，sha256 内容寻址（`<hex>.png`），尺寸从 IHDR 读；临时写 + Flush(true) + Move 发布，撞名逐字节比对（同字节去重/异字节 fail-loud）；jpeg/webp/gif 因无解码器显式拒绝，不编造尺寸。
+- **判据**：T2537–T2541（地址/尺寸/字节、去重、冲突、格式与坏形状）；`mut_sdk_directory_image_store.py` 4/4 全咬。
+- ⚠️ `N016` **保持 gap**：该存储尚未接进 `SdkServer.CreateHandlers` 生产默认装配，subagents 表与真实 resume agent factory 也未落。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8819 通过 / 13 跳过 / 0 失败（8832）**（直跑 exe 口径；`Dsh.Sdk.Tests` 121 → **126**，其余 70 格与 §745 逐位一致）。差异账 **462** 条，状态分布不变。

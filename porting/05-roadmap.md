@@ -57680,3 +57680,9 @@ N016 仍 gap：file 块、durable image 块、subagents 表与真实 agent facto
 
 durable image/file 块投影为类型化 ImageBlock/FileBlock，不碰 image store，形状错误 fail-loud。
 N016 仍 gap：subagents 表、resume agent factory 与服务端附件存储。
+
+## §746 已落：N016 服务端图片存储（2026-11-30）
+
+SdkDirectoryImageStore 落真字节、sha256 寻址、尺寸读 IHDR、去重与冲突 fail-loud；
+只支持 PNG，其他格式不编造尺寸。尚未接进 SdkServer 默认装配。
+N016 仍 gap：subagents 表与真实 resume agent factory。
