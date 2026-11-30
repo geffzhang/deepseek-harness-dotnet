@@ -18,12 +18,10 @@
     `Dsh.Tools` 是 L5 ⇒ 这个包必须是 L4。它引的 `Dsh.Session`（`SandboxMode` /
     `SandboxEnforcement`）也在 L4，是兄弟包之间的正常引用（`Dsh.Session.Persistence` 同形）。
 
-    **一处刻意不落：`PtcRunRequest.SandboxPolicy` 是 `object?`。** 上游那一格是
-    `SandboxExecutionPolicy`（来自 `dsh-sandbox`，与 `SandboxMode` 同包）。本仓把执行策略
-    落在 L5 的 `Dsh.Sandbox.Policy`（`C293` 记了理由：放进沙箱执行包会反向依赖），L4 的服务
-    定义包引不到它。今天这一格**没有任何消费者**——上游那 9 条判据一条都不传 `sandboxPolicy`，
-    真正读它的是 `ptc-runtime-node`/`python` 这些还没移植的 provider ⇒ 收窄留给第一个 provider
-    落地的那一片（`C313` gap），现在收窄只能靠猜。
+    ⚠️ 【§751 时效标注】上一段已过期，按 §337 留作历史：`SandboxExecutionPolicy`
+    已随 `C321` 下移到 L4 的 `Dsh.Sandbox.Escalation`，`PtcRunRequest.SandboxPolicy`
+    已收窄为强类型并新增一条 L4 兄弟引用。真正没落的是**消费它的 provider**，
+    不是字段形状（`C313`）。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.Ptc.Runtime</RootNamespace>
@@ -35,6 +33,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
     <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+    <ProjectReference Include="..\Dsh.Sandbox.Escalation\Dsh.Sandbox.Escalation.csproj" />
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
   </ItemGroup>
 

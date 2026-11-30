@@ -57706,3 +57706,8 @@ N016 仍 gap：上游十件核心概念（resident/materializations/poke/drain �
 
 parked inbox 不阻塞后代收敛；未 idle 的后代仍挂住等待。src 0 改动。
 N016 仍 gap：materializations 屏障、ancestry 快照、poke/drain 编排。
+
+## §751 已落：C313 前置字段收窄（2026-11-30）
+
+PtcRunRequest.SandboxPolicy 收窄为 SandboxExecutionPolicy?，类型口袋消失。
+C313 仍 gap：provider 消费链未落。

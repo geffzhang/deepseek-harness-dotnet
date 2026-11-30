@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 
 using Dsh.Cosmokit;
 using Dsh.Infra;
+using Dsh.Sandbox;
 using Dsh.Session;
 
 /// <summary>
@@ -239,7 +240,7 @@ public sealed record PtcRunRequest(
     object? StateOwner = null,
     string? Cwd = null,
     Optional<double?> TimeoutMs = default,
-    object? SandboxPolicy = null,
+    SandboxExecutionPolicy? SandboxPolicy = null,
     AbortSignal? Signal = null);
 
 /// <summary>已解析的执行输入（上游 <c>PtcRunSpec</c>）。</summary>

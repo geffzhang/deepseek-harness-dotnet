@@ -10255,3 +10255,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `mut_subagent_runtime.py` M125（把 parked 子代理排除出 WhenIdle 集合）红；4/4 全咬。本片 `src` 0 改动。
 - ⚠️ `N016` **保持 gap**：materializations 屏障、ancestry 快照、poke/drain 编排仍未落。
 - 架构护栏 **39/39**；全仓 **8830 通过 / 13 跳过 / 0 失败（8843）**（直跑 exe 口径；`Dsh.AgentLoop.Tests` 585 → **587**，其余 70 格与 §749 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §751 C313 前置：PtcRunRequest 策略字段收窄（2026-11-30）
+- `SandboxExecutionPolicy` 已随 C321 在 L4；旧账“记录在 L5”过期。本片把 `PtcRunRequest.SandboxPolicy` 从 `object?` 收窄为 `SandboxExecutionPolicy?`，新增 L4 兄弟引用。
+- **判据**：T2554–T2555（字段类型、对象身份与三格保真）；`mut_ptc_policy_contract.py` M126（退回 object）红。
+- ⚠️ `C313` **保持 gap**：仍无 ptc provider 真正读这个字段，node/python runtime 消费链未移植。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8832 通过 / 13 跳过 / 0 失败（8845）**（直跑 exe 口径；`Dsh.Ptc.Runtime.Tests` 14 → **16**，其余 70 格与 §750 逐位一致）。差异账 **462** 条，状态分布不变。
