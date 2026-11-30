@@ -10210,3 +10210,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `test/Dsh.Tools.Tests/RemoteDescriptorGuardTests.cs` 13 条判据 + `LlmRemoteContractTests` 真实 LlmRuntime 全集校验；本轮直跑 Dsh.Tools.Tests **1219 通过 / 1 跳过 / 0 失败**。
 - `N030` 由 accepted 转 **resolved**。账里「尚未落地」是过期措辞，已纠正；codec 类型打不准仍是原方案明说的残余风险，由 `CannotDetectATypeCodecMismatch` 判据钉住，不阻塞结案。
 - 本片 `src`／`test` **0 改动**，测试基线不动；差异账 462 条，状态分布 **accepted 394 / gap 12 / resolved 56**。
+
+## §744 N016 收掉内联图片一格（2026-11-30）
+- `ISdkImageStore.SaveImagesAsync` 按入参顺序返回 `IReadOnlyList<ImageAttachmentRef>`；`SdkPromptContent.AdmitAsync` 返回同序引用，新增 `ProjectBlocks` 把内联图片换成 `ImageBlock`、文本块保留，引用数不匹配 fail-loud。
+- `SessionPromptAsync` 不再因内联图片抛 NotSupported，成功投递带 `messageId`；原有活代理双检查与 store 失败透传判据同步更新。
+- **判据**：T2528–T2529 加原有图片准入/活代理判据；`mut_sdk_image_attachments.py` 3/3 全咬。
+- ⚠️ `N016` **保持 gap**：file 块、durable image 块解析、真实 subagents 表与 resume agent factory 仍未落。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8812 通过 / 13 跳过 / 0 失败（8825）**（直跑 exe 口径；`Dsh.Sdk.Tests` 117 → **119**，其余 70 格与 §743 逐位一致）。差异账 **462** 条，状态分布不变。

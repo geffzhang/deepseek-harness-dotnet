@@ -39,14 +39,6 @@ using Dsh.Sdk.Protocol;
 public sealed class SdkPromptLiveAgentTests
 {
     private const string Disposed = "session agent was disposed outside the server: s";
-    /// <summary>带内联图片的 <c>session/prompt</c> 仍 fail-loud，但**文案换成了更准确的那一句**。</summary>
-    /// <remarks>
-    /// <b>⚠️ 【§609】这句话换过。</b> 实现纯文本投递之后，"图片路径走不通"有了一个
-    /// **具体理由**（存储只返回 <c>Task</c>、拿不到引用），不再笼统地说"handler 未实现"。
-    /// 判据逐字跟着换，断言仍然钉的是"明确失败、不冒充成功"。
-    /// </remarks>
-    private const string ImagePromptUnsupported =
-        "session/prompt with inline images is not implemented: the image store returns no attachment reference (N016)";
     private const string NotInitialized = "SDK server is not initialized";
     private const string ShuttingDown = "SDK server is shutting down";
     /// <summary>§613 起 `shutdown` 成功返回空对象。</summary>
@@ -70,11 +62,11 @@ public sealed class SdkPromptLiveAgentTests
 
         public bool Detach { get; set; }
 
-        public Task SaveImagesAsync(IReadOnlyList<SdkImageSaveInput> inputs)
+        public Task<IReadOnlyList<ImageAttachmentRef>> SaveImagesAsync(IReadOnlyList<SdkImageSaveInput> inputs)
         {
             Batches.Add(inputs);
             if (Detach) sessions.Present = false;
-            return Task.CompletedTask;
+            return Task.FromResult(SdkPromptContentTests.TestRefs(inputs));
         }
     }
 
@@ -175,8 +167,8 @@ public sealed class SdkPromptLiveAgentTests
         // 正对照：同一台 server 把目录翻成「在场」，方向立刻反转，
         // 两道检查都跑过、图片批次也真的提交了一次。
         sessions.Present = true;
-        Assert.Equal(ImagePromptUnsupported, await FailureAsync(cold, "session/prompt", Prompt(InlineImage())));
-        Assert.Equal(["s", "s", "s"], sessions.Calls);
+        Assert.Contains("messageId", await SuccessAsync(cold, "session/prompt", Prompt(InlineImage())), StringComparison.Ordinal);
+        Assert.Equal(["s", "s", "s", "s"], sessions.Calls);
         Assert.Single(store.Batches);
         cold.Close();
 
@@ -208,9 +200,9 @@ public sealed class SdkPromptLiveAgentTests
         // 正对照：关掉翻转，同一批次照常走到 fail-loud，不是「整条链被废掉」。
         store.Detach = false;
         sessions.Present = true;
-        Assert.Equal(ImagePromptUnsupported, await FailureAsync(pair, "session/prompt", Prompt(InlineImage())));
+        Assert.Contains("messageId", await SuccessAsync(pair, "session/prompt", Prompt(InlineImage())), StringComparison.Ordinal);
         Assert.Equal(2, store.Batches.Count);
-        Assert.Equal(["s", "s", "s", "s"], sessions.Calls);
+        Assert.Equal(["s", "s", "s", "s", "s"], sessions.Calls);
         pair.Close();
     }
 

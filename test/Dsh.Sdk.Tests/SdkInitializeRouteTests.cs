@@ -24,8 +24,6 @@ public sealed class SdkInitializeRouteTests
     private const string ServerInfoJson =
         "{\"serverInfo\":{\"name\":\"deepseek-harness-sdk-runtime\",\"version\":\"0.0.1\"}}";
     private const string NotInitializedMessage = "SDK server is not initialized";
-    private const string ImagePromptUnsupported =
-        "session/prompt with inline images is not implemented: the image store returns no attachment reference (N016)";
 
     /// <summary>记录每次校验的入参；可同步抛、可在一次 yield 后抛、也可用闸门挂住。</summary>
     private sealed class RecordingRouteValidator : ISdkRouteValidator

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Dsh.Ai;
 using Dsh.Sdk.Protocol;
 
 namespace Dsh.Sdk.Tests;
@@ -14,13 +15,11 @@ namespace Dsh.Sdk.Tests;
 /// 不是把一个纯函数搬到测试里自测（§198「单元判据 ≠ 入口判据」）。
 ///
 /// ⚠️ 每条判据都先成功 `initialize`（§393 的闸门）：成功路径正对照与档位前置同时成立。
-/// handler 在准入后**照旧 fail-loud**，`messageId` 没有投递 ⇒ wire 是显式 `-32603`，
-/// 不是「半截成功」。期望值只抄上游字面量整句，不引用生产常量。
+/// store 在准入后返回有序 durable 引用，handler 把内联图片换成 ImageBlock 再投递，
+/// 成功时 wire 带 `messageId`。错误期望只抄上游字面量整句，不引用生产常量。
 /// </summary>
 public sealed class SdkPromptContentTests
 {
-    private const string ImagePromptUnsupported =
-        "session/prompt with inline images is not implemented: the image store returns no attachment reference (N016)";
     private const string NonCanonicalMessage = "Image upload is not canonical base64.";
     private const string MissingStoreMessage = "SDK image prompt requires an attachment store";
     private const string NotInitializedMessage = "SDK server is not initialized";
@@ -35,13 +34,27 @@ public sealed class SdkPromptContentTests
 
         public Exception? Failure { get; set; }
 
-        public Task SaveImagesAsync(IReadOnlyList<SdkImageSaveInput> inputs)
+        public Task<IReadOnlyList<ImageAttachmentRef>> SaveImagesAsync(IReadOnlyList<SdkImageSaveInput> inputs)
         {
             Batches.Add(inputs);
             if (Failure is not null) throw Failure;
-            return Task.CompletedTask;
+            return Task.FromResult(TestRefs(inputs));
         }
     }
+
+    internal static IReadOnlyList<ImageAttachmentRef> TestRefs(IReadOnlyList<SdkImageSaveInput> inputs) =>
+        inputs.Select((input, index) => new ImageAttachmentRef(
+            new AttachmentId($"sha256:{index}"),
+            input.MediaType switch
+            {
+                "image/jpeg" => ImageMediaType.Jpeg,
+                "image/webp" => ImageMediaType.Webp,
+                _ => ImageMediaType.Png,
+            },
+            input.Data.LongLength,
+            Width: 0,
+            Height: 0,
+            Name: input.Name)).ToArray();
 
     private static JsonObject Baseline() =>
         new() { ["cwd"] = ".", ["provider"] = "mock", ["model"] = "mock" };
@@ -116,22 +129,49 @@ public sealed class SdkPromptContentTests
     }
 
     [Fact]
+    public async Task T2528InlineImagesBecomeOrderedImageBlocks()
+    {
+        var store = new RecordingImageStore();
+        var blocks = new JsonArray(
+            new JsonObject { ["type"] = "text", ["text"] = "before" },
+            InlineImage("AQ==", "image/png", "first.png"),
+            InlineImage("AAAA", "image/jpeg", "second.jpg"));
+
+        var references = await SdkPromptContent.AdmitAsync(blocks, store);
+        var projected = SdkPromptContent.ProjectBlocks(blocks, references);
+
+        Assert.Equal(3, projected.Count);
+        Assert.IsType<TextBlock>(projected[0]);
+        Assert.Equal(references[0], Assert.IsType<ImageBlock>(projected[1]).Attachment);
+        Assert.Equal(references[1], Assert.IsType<ImageBlock>(projected[2]).Attachment);
+        Assert.Equal("first.png", references[0].Name);
+        Assert.Equal("second.jpg", references[1].Name);
+    }
+
+    [Fact]
+    public void T2529AMismatchedReferenceCountFailsLoud()
+    {
+        var blocks = new JsonArray(InlineImage("AQ=="));
+        var references = new[] { new ImageAttachmentRef(new AttachmentId("sha256:0"), ImageMediaType.Png, 1, 0, 0) };
+
+        Assert.Throws<InvalidOperationException>(() =>
+            SdkPromptContent.ProjectBlocks(blocks, [.. references, .. references]));
+        Assert.Throws<InvalidOperationException>(() =>
+            SdkPromptContent.ProjectBlocks(blocks, []));
+    }
+
+    [Fact]
     public async Task InlineImagesAreDecodedIntoOneOrderedBatchWithCallerNames()
     {
         var store = new RecordingImageStore();
         var pair = await ReadyAsync(new SdkInitializeHandler(new NoopRouteValidator(), new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader(), store));
 
-        var message = await FailureAsync(pair, Prompt(
+        var delivered = (await pair.B.RequestAsync("session/prompt", Prompt(
             new JsonObject { ["type"] = "text", ["text"] = "inspect" },
             InlineImage("AQ==", "image/png", "first.png"),
-            new JsonObject
-            {
-                ["type"] = "file",
-                ["attachment"] = new JsonObject { ["attachmentId"] = "file-1" },
-            },
-            InlineImage("AAAA", "image/jpeg")));
+            InlineImage("AAAA", "image/jpeg"))))?.ToJsonString();
 
-        Assert.Equal(ImagePromptUnsupported, message);
+        Assert.Contains("messageId", delivered ?? "", StringComparison.Ordinal);
         var batch = Assert.Single(store.Batches);
         Assert.Equal(2, batch.Count);
 
@@ -165,9 +205,8 @@ public sealed class SdkPromptContentTests
         Assert.Empty(store.Batches);
 
         // 双向正对照：合法档仍会委托一次，不是「整条准入被废掉」。
-        Assert.Equal(
-            ImagePromptUnsupported,
-            await FailureAsync(pair, Prompt(InlineImage("AQ=="))));
+        var delivered = (await pair.B.RequestAsync("session/prompt", Prompt(InlineImage("AQ=="))))?.ToJsonString();
+        Assert.Contains("messageId", delivered ?? "", StringComparison.Ordinal);
         Assert.Single(store.Batches);
         pair.Close();
     }
@@ -212,9 +251,8 @@ public sealed class SdkPromptContentTests
 
         // 正对照：关掉故障后同一批次照常走到 fail-loud，不是「整条链被废掉」。
         store.Failure = null;
-        Assert.Equal(
-            ImagePromptUnsupported,
-            await FailureAsync(pair, Prompt(InlineImage("AQ=="))));
+        var delivered = (await pair.B.RequestAsync("session/prompt", Prompt(InlineImage("AQ=="))))?.ToJsonString();
+        Assert.Contains("messageId", delivered ?? "", StringComparison.Ordinal);
         Assert.Equal(2, store.Batches.Count);
         pair.Close();
     }

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Dsh.Ai;
 
 namespace Dsh.Sdk;
 
@@ -28,8 +29,10 @@ public sealed record SdkImageSaveInput(
 /// </remarks>
 public interface ISdkImageStore
 {
-    /// <summary>按入参顺序提交一批已解码的图片；异常原样透传，不包装。</summary>
-    Task SaveImagesAsync(IReadOnlyList<SdkImageSaveInput> inputs);
+    /// <summary>
+    /// 按入参顺序提交一批已解码的图片，返回同样有序的 durable 引用；异常原样透传，不包装。
+    /// </summary>
+    Task<IReadOnlyList<ImageAttachmentRef>> SaveImagesAsync(IReadOnlyList<SdkImageSaveInput> inputs);
 }
 
 /// <summary>上游 `AttachmentError` 的等价物（带稳定 code，便于将来的协议错误路由）。</summary>
@@ -186,12 +189,14 @@ public static class SdkPromptContent
     /// 判别 → 解码 → 一次有序批量委托。没有内联图片时**不碰 store**；
     /// 有内联图片但没有 store 时抛上游 `server.spec.ts:364` 的逐字消息。
     /// </summary>
-    public static async Task AdmitAsync(JsonArray contentBlocks, ISdkImageStore? store)
+    public static async Task<IReadOnlyList<ImageAttachmentRef>> AdmitAsync(
+        JsonArray contentBlocks,
+        ISdkImageStore? store)
     {
         ArgumentNullException.ThrowIfNull(contentBlocks);
 
         var images = contentBlocks.Where(IsEncodedImage).OfType<JsonObject>().ToArray();
-        if (images.Length == 0) return;
+        if (images.Length == 0) return [];
 
         if (store is null)
         {
@@ -220,6 +225,68 @@ public static class SdkPromptContent
 
         // 上游 `admitEncodedImages` 直接 `return attachments.saveImages(...)`：
         // store 的异常原样透传，不包装、不吞。
-        await store.SaveImagesAsync(batch);
+        return await store.SaveImagesAsync(batch).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 把线上内容块投影成本仓内容块：内联图片按 store 返回的**同序**引用换成
+    /// <see cref="ImageBlock"/>，文本块原样保留。
+    /// </summary>
+    public static IReadOnlyList<ContentBlock> ProjectBlocks(
+        JsonArray contentBlocks,
+        IReadOnlyList<ImageAttachmentRef> references)
+    {
+        ArgumentNullException.ThrowIfNull(contentBlocks);
+        ArgumentNullException.ThrowIfNull(references);
+
+        var blocks = new List<ContentBlock>(contentBlocks.Count);
+        var next = 0;
+        foreach (var node in contentBlocks)
+        {
+            if (node is not JsonObject typed)
+            {
+                throw new ArgumentException("session/prompt content block must be an object");
+            }
+
+            var type = typed["type"] is JsonValue typeValue && typeValue.TryGetValue<string>(out var kind)
+                ? kind
+                : throw new ArgumentException("session/prompt content block requires a string type");
+
+            if (IsEncodedImage(typed))
+            {
+                if (next >= references.Count)
+                {
+                    throw new InvalidOperationException("the attachment store returned fewer image references than inputs");
+                }
+
+                blocks.Add(new ImageBlock(references[next++]));
+                continue;
+            }
+
+            if (type is "file" or "image")
+            {
+                throw new ArgumentException(
+                    $"session/prompt content block type \"{type}\" requires an attachment reference "
+                    + "that this host cannot decode from the wire");
+            }
+
+            if (type != "text")
+            {
+                throw new ArgumentException(
+                    $"session/prompt content block type \"{type}\" is not supported by this host");
+            }
+
+            var text = typed["text"] is JsonValue bodyValue && bodyValue.TryGetValue<string>(out var value)
+                ? value
+                : throw new ArgumentException("session/prompt text block requires a string text");
+            blocks.Add(new TextBlock(text));
+        }
+
+        if (next != references.Count)
+        {
+            throw new InvalidOperationException("the attachment store returned more image references than inputs");
+        }
+
+        return blocks;
     }
 }

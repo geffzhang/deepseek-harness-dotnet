@@ -57670,3 +57670,8 @@ N029 保持 gap，真字节源无 RPC 面可挂。
 
 反射 descriptor 守卫早已实现并有判据；本片只做账本结案，不改代码。
 N016 余 6 个 handler、subagents 表与真实 agent factory 仍是多片工程；C313 等 ptc provider。
+
+## §744 已落：N016 内联图片一格（2026-11-30）
+
+store 返回有序 durable 引用，ProjectBlocks 换成 ImageBlock；prompt 成功投递带 messageId。
+N016 仍 gap：file 块、durable image 块、subagents 表与真实 agent factory。

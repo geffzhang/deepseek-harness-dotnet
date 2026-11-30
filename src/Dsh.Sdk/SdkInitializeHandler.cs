@@ -338,7 +338,7 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         RequireLiveAgent(sessionId);
         var blocks = parameters["contentBlocks"] as JsonArray
             ?? throw new ArgumentException("session/prompt requires a contentBlocks array");
-        await SdkPromptContent.AdmitAsync(blocks, _imageStore);
+        var references = await SdkPromptContent.AdmitAsync(blocks, _imageStore).ConfigureAwait(false);
 
         // ⚠️ 准入跨了一个异步边界（可能 await 慢存储），代理可能在这期间被 detach。
         //    上游在 `durablePromptContent` 之后**再断言一次**，本仓照抄这个顺序。
@@ -349,18 +349,7 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         //    合成一步会让"准入失败"这类判据被迫先造一个代理，而它们根本用不到。
         RequireLiveAgent(sessionId);
 
-        // ⚠️ **图片路径仍然 fail-loud，这一条是本片的诚实边界。**
-        //    `ISdkImageStore.SaveImagesAsync` 只返回 `Task`，**拿不到图片引用**；
-        //    而上游 `durablePromptContent` 要把引用写回内容块（`refs[next++]`）。
-        //    没有引用就无法构造 `ImageBlock`——**所以带图片的 prompt 在这里停住**，
-        //    而不是造一个不含图片的消息冒充成功。
-        if (SdkPromptContent.ContainsInlineImage(blocks))
-        {
-            throw new NotSupportedException(
-                "session/prompt with inline images is not implemented: the image store returns no attachment reference (N016)");
-        }
-
-        var content = SdkPromptContent.TextBlocksOnly(blocks);
+        var content = SdkPromptContent.ProjectBlocks(blocks, references);
         var message = new Dsh.Ai.UserMessage(
             new Dsh.Ai.MessageId("sdk-" + Guid.NewGuid().ToString("N")),
             content,
