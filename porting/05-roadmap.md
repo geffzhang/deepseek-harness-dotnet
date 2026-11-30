@@ -57637,3 +57637,11 @@ waterfall 两项因缺 Agent Context 身份没有硬桥，如实留缺口。
 
 **状态**：N029 保持 gap——未接 RPC 出口与 multipart 帧，真字节源未接。
 **下一刀**：把 codec 接进一元结果与流 serialize 出口，再做 path 元数据与帧化。
+
+## §739 已落：N029 附件 codec 接进 RPC 出口（2026-11-30）
+
+一元用 InvokeEncodedAsync 先调用后投影；流出口默认 codec + onAttachment 旁路。
+multipart 帧化、path 元数据与真字节源仍未落。
+
+**状态**：N029 保持 gap。
+**下一刀**：做 path 元数据与 multipart 帧化，再接 Fs/Acp 真字节源。

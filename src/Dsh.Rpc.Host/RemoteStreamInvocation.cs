@@ -29,10 +29,11 @@ public static class RemoteStreamInvocation
     /// <param name="streamId">这条流的连接内身份。</param>
     /// <param name="endpoint">端点名。</param>
     /// <param name="arguments">线上参数。</param>
-    /// <param name="serialize">把一项写成 JSON 文本。</param>
+    /// <param name="serialize">把一项写成 JSON 文本；省略时用附件 codec。</param>
     /// <param name="signal">取消。</param>
     /// <param name="uplink">这条流的上行序列；省略表示没有上行。</param>
     /// <param name="onUplinkClose">收尾时先关上行（上游 invocation.close 的那一步）。</param>
+    /// <param name="onAttachment">每项结果里的附件包交给载具旁路；省略时附件只写占位符。</param>
     /// <returns>下行帧序列。</returns>
     public static async IAsyncEnumerable<RemoteFrame> StreamAsync(
         Context ctx,
@@ -43,13 +44,14 @@ public static class RemoteStreamInvocation
         string streamId,
         string endpoint,
         IReadOnlyDictionary<string, JsonElement> arguments,
-        Func<object?, string> serialize,
+        Func<object?, string>? serialize = null,
         [EnumeratorCancellation] CancellationToken signal = default,
         IAsyncEnumerable<string>? uplink = null,
-        Func<CancellationToken, Task>? onUplinkClose = null)
+        Func<CancellationToken, Task>? onUplinkClose = null,
+        Action<RemoteAttachmentEnvelope>? onAttachment = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
-        ArgumentNullException.ThrowIfNull(serialize);
+        var itemSerializer = serialize ?? AttachmentSerializer(onAttachment);
 
         var prepared = await RemoteInvocationGate.PrepareAsync(
             catalog, peer, endpoint, arguments, lookups, decide, signal).ConfigureAwait(false);
@@ -78,7 +80,7 @@ public static class RemoteStreamInvocation
         await foreach (var frame in RemoteStreamWriter.WriteTerminatedAsync<object?>(
             streamId,
             source,
-            serialize,
+            itemSerializer,
             onUplinkClose,
             onFailure: error =>
             {
@@ -90,4 +92,19 @@ public static class RemoteStreamInvocation
             yield return frame;
         }
     }
+
+    private static Func<object?, string> AttachmentSerializer(
+        Action<RemoteAttachmentEnvelope>? onAttachment) => value =>
+    {
+        var encoded = RemoteAttachmentCodec.Encode(value);
+        if (onAttachment is not null)
+        {
+            foreach (var attachment in encoded.Attachments)
+            {
+                onAttachment(attachment);
+            }
+        }
+
+        return encoded.ValueJson;
+    };
 }

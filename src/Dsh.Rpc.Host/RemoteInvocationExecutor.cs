@@ -100,4 +100,21 @@ public static class RemoteInvocationExecutor
 
         return await invoker.InvokeAsync(descriptor, prepared.Arguments, signal).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// 调用一元方法并把返回值投影成 wire 结果（JSON + 平行附件表）。
+    /// </summary>
+    /// <remarks>
+    /// <b>返回 <see cref="RemoteEncodedResult"/> 而不是裸 object。</b> 二进制结果不能
+    /// 先被 JSON 序列化再想办法塞回来——那时 `byte[]` 已经变成数字数组了。
+    /// </remarks>
+    public static async Task<RemoteEncodedResult> InvokeEncodedAsync(
+        Context ctx,
+        RemotePreparedInvocation prepared,
+        CancellationToken signal = default,
+        IAsyncEnumerable<string>? uplink = null)
+    {
+        var value = await InvokeAsync(ctx, prepared, signal, uplink).ConfigureAwait(false);
+        return RemoteAttachmentCodec.Encode(value);
+    }
 }

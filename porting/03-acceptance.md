@@ -10177,3 +10177,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2501–T2507（嵌套与根字节往返、重复 path、缺失 path、占用占位符、一引用一取、JSON 里只有 null）；`mut_remote_attachment_codec.py` 3/3 全咬。
 - ⚠️ `N029` **保持 gap**：尚未接进一元/流 RPC 出口，也没有 multipart 帧化、path 元数据与真字节源（Fs/Acp）落地；C385 的第三方 blob 否决仍有效。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8782 通过 / 13 跳过 / 0 失败（8795）**（`Dsh.Rpc.Host.Tests` 77 → **84**，其余 70 格与 §737 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §739 N029 附件 codec 接进 RPC 出口（2026-11-30）
+- 一元出口新增 `RemoteInvocationExecutor.InvokeEncodedAsync`：先调用服务再投影，不返回已 JSON 化的裸 object；二进制结果不会先变成数字数组。
+- 流出口的 `serialize` 可省略，默认用附件 codec；每项结果的附件包通过 `onAttachment` 旁路交给载具，帧里只留 `null` 占位。
+- **判据**：T2508–T2509；`mut_remote_attachment_wiring.py` 2/2 全咬。
+- ⚠️ `N029` **保持 gap**：multipart 帧化、path 元数据、真实字节源（Fs/Acp）仍未落；本片只接本仓已有的一元/流出口接缝。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**（环境恢复后补验）；架构护栏 **39/39**；全仓 **8797 通过 / 13 跳过 / 0 失败（8810）**。本轮 MSBuild/vstest 链因 server 失联 + Git Bash fork 资源耗尽卡住，改用**直接执行测试程序**，发现口径与 §738 的 vstest 有 13 条差异：AtomicWrite +2、AppBoot +2、Fs.Local +6、HomePaths +1、TestSupport +1、Tools +1；`Dsh.Rpc.Host.Tests` 84 → **86** 是本片新增 2 条。差异账 **462** 条，状态分布不变。

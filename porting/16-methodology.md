@@ -1182,3 +1182,12 @@ JSON `null` + `{path, bytes}` 平行表、`bytes-N` part id、一引用一取。
 账本写实证纠正，不把旧描述悄悄改掉。
 
 **同族**：§731（JSON.stringify 的转义形状要逐字节判）、§736（async iterator 的锁边界）。
+
+## §739 追加：出口先投影，别把 byte[] 交给通用序列化器
+
+一元与流出口都是同一个坑的两张脸：一旦先 `JsonSerializer.Serialize`（或那套把 byte[]
+当 IEnumerable 的投影），字节就变成数字数组，附件通道再也捡不回来。
+判据必须同时钉 JSON 里只有 null 与旁路拿得到附件包；只判其中一项会让默认 serializer
+静默退化成数字数组而全绿。
+
+**同族**：§738（实证纠正附件形状）、§731（JSON.stringify 的转义形状）。
