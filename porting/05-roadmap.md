@@ -57653,3 +57653,10 @@ metadata + bytes-N part 表齐备，校验重复/未认领/缺失/重叠与路�
 
 **状态**：N029 保持 gap——真字节源与客户端 multipart 解析器、rpcId 信封未落。
 **下一刀**：接 Fs/Acp 真字节源，或做客户端 multipart 解析器与 rpcId 信封。
+
+## §741 已落：N029 客户端 multipart 解析（2026-11-30）
+
+rpcId 绑定、取消后迟到丢弃、metadata part 独占与 path 段严格校验齐备。
+Fs/Acp 真字节源没有 RPC 面，硬接会造走不到的分支；作为独立多片工程留待点名。
+
+**状态**：N029 保持 gap。

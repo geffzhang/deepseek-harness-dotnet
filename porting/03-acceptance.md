@@ -10190,3 +10190,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2515–T2522（嵌套往返、metadata 形状、重复 part、未认领 part、缺失 part、重叠 path、字符串 0 vs 数组 0、一取）；`mut_remote_multipart_codec.py` 5/5 全咬。
 - ⚠️ `N029` **保持 gap**：真字节源（Fs/Acp）与客户端 multipart 解析器、rpcId 信封仍未落。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**（Release 有一条既有 Avalonia Watermark 弃用警告）；架构护栏 **39/39**；全仓 **8805 通过 / 13 跳过 / 0 失败（8818）**（直跑 exe 口径；`Dsh.Rpc.Host.Tests` 86 → **94**，其余 70 格与 §739 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §741 N029 客户端 multipart 解析与 rpcId 信封（2026-11-30）
+- `RemoteMultipartMessage.RpcId` 把二进制响应绑回调用；`Parse` 拒发错请求的迟到结果；`TryParse` 对已取消/撤回的调用直接丢弃结果。
+- 附件不能占 `metadata` part；非法 path 段（数字串伪装下标、布尔、负下标）显式拒绝，一引用一取仍由 Frame 强制。
+- **判据**：T2523–T2526；`mut_remote_multipart_client.py` 4/4 全咬。
+- ⚠️ `N029` **保持 gap**：Fs/Acp 真字节源没有 RPC 面可挂，仍未接；本片只补客户端解析与 rpcId 信封。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8809 通过 / 13 跳过 / 0 失败（8822）**（直跑 exe 口径；`Dsh.Rpc.Host.Tests` 94 → **98**，其余 70 格与 §740 逐位一致）。差异账 **462** 条，状态分布不变。

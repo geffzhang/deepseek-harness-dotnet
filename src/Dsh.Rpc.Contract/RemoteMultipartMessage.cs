@@ -15,4 +15,5 @@ public sealed record RemoteAttachmentWireMetadata(
 /// </summary>
 public sealed record RemoteMultipartMessage(
     string MetadataJson,
-    IReadOnlyDictionary<string, byte[]> Parts);
+    IReadOnlyDictionary<string, byte[]> Parts,
+    string RpcId = "");

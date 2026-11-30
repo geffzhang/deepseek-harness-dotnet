@@ -143,12 +143,72 @@ public sealed class RemoteMultipartCodecTests
         Assert.Throws<RemoteAttachmentException>(() => RemoteMultipartCodec.Frame(encoded));
     }
 
+    [Fact]
+    public void T2523AnRpcIdBindsTheResponseToItsCall()
+    {
+        var encoded = RemoteAttachmentCodec.Encode(
+            new Dictionary<string, object?> { ["content"] = new byte[] { 1 } });
+        var message = RemoteMultipartCodec.Frame(encoded, "rpc-7");
+
+        var decoded = Assert.IsType<Dictionary<string, object?>>(
+            RemoteMultipartCodec.Parse(message, "rpc-7"));
+        Assert.Equal(new byte[] { 1 }, Assert.IsType<byte[]>(decoded["content"]));
+
+        var failure = Assert.Throws<RemoteAttachmentException>(
+            () => RemoteMultipartCodec.Parse(message, "rpc-9"));
+        Assert.Contains("another rpc id", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void T2524ACancelledCallDiscardsItsLateBinaryResponse()
+    {
+        var encoded = RemoteAttachmentCodec.Encode(
+            new Dictionary<string, object?> { ["content"] = new byte[] { 1 } });
+        var message = RemoteMultipartCodec.Frame(encoded, "rpc-7");
+
+        Assert.False(RemoteMultipartCodec.TryParse(message, "rpc-7", cancelled: true, out var result));
+        Assert.Null(result);
+        Assert.True(RemoteMultipartCodec.TryParse(message, "rpc-7", cancelled: false, out _));
+    }
+
+    [Fact]
+    public void T2525AnAttachmentCannotOccupyTheMetadataPart()
+    {
+        var framed = RemoteMultipartCodec.Frame(
+            RemoteAttachmentCodec.Encode(new Dictionary<string, object?> { ["content"] = new byte[] { 1 } }));
+        var message = WithMetadata(framed, metadata =>
+        {
+            metadata["attachments"]![0]!["part"] = "metadata";
+        });
+        var parts = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            ["metadata"] = [1],
+        };
+        message = message with { Parts = parts };
+
+        Assert.Throws<RemoteAttachmentException>(() => RemoteMultipartCodec.Parse(message));
+    }
+
+    [Fact]
+    public void T2526AnInvalidPathSegmentIsRejected()
+    {
+        var message = WithMetadata(RemoteMultipartCodec.Frame(
+            RemoteAttachmentCodec.Encode(new Dictionary<string, object?> { ["content"] = new byte[] { 1 } })),
+            metadata =>
+            {
+                metadata["attachments"]![0]!["path"] = new JsonArray("content", true);
+            });
+
+        var failure = Assert.Throws<RemoteAttachmentException>(() => RemoteMultipartCodec.Parse(message));
+        Assert.Contains("path segment", failure.Message, StringComparison.Ordinal);
+    }
+
     private static RemoteMultipartMessage WithMetadata(
         RemoteMultipartMessage message,
         Action<JsonObject> change)
     {
         var metadata = JsonNode.Parse(message.MetadataJson)!.AsObject();
         change(metadata);
-        return new RemoteMultipartMessage(metadata.ToJsonString(), message.Parts);
+        return new RemoteMultipartMessage(metadata.ToJsonString(), message.Parts, message.RpcId);
     }
 }
