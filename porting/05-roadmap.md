@@ -57701,3 +57701,8 @@ N016 仍 gap：subagents 表本体、whenIdle 与 waitForChildren。
 
 subagents 服务与 SDK wait 真接线；空集/重查/join 结果三态齐备。
 N016 仍 gap：上游十件核心概念（resident/materializations/poke/drain 等）未落。
+
+## §750 已落：N016 parked inbox 判据（2026-11-30）
+
+parked inbox 不阻塞后代收敛；未 idle 的后代仍挂住等待。src 0 改动。
+N016 仍 gap：materializations 屏障、ancestry 快照、poke/drain 编排。

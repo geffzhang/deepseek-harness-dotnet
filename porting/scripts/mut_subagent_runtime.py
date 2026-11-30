@@ -28,7 +28,7 @@ SUITES = {
     "agent": (
         REPO / "test/Dsh.AgentLoop.Tests/Dsh.AgentLoop.Tests.csproj",
         REPO / "test/Dsh.AgentLoop.Tests/bin/Debug/net11.0/Dsh.AgentLoop.Tests.exe",
-        585,
+        587,
     ),
     "host": (
         REPO / "test/Dsh.Desktop.Host.Tests/Dsh.Desktop.Host.Tests.csproj",
@@ -59,6 +59,9 @@ EMPTY = """        if (children.Count == 0)
 """
 EMPTY_OFF = """        // 变异 M123：空后代集不再返回 false
 """
+PARKED = """            await Task.WhenAll(children.Select(static child => child.WhenIdleAsync())).ConfigureAwait(false);"""
+PARKED_OFF = """            await Task.WhenAll(children.Where(static child => !child.Inbox.HasPending).Select(static child => child.WhenIdleAsync())).ConfigureAwait(false);  // 变异 M125：parked inbox 阻塞收敛"""
+
 MOUNT = """        _ = await ctx.Plugin(SubagentWaiter.Plugin).AwaitAsync().ConfigureAwait(false);"""
 MOUNT_OFF = """        // 变异 M124：桌面不挂 subagents 服务"""
 
@@ -66,6 +69,7 @@ MUTATIONS: list[tuple[str, Path, str, str, str, set[str]]] = [
     ("M122", SDK_SRC, "sdk", WAIT_CALL, WAIT_CALL_OFF, {"T2548"}),
     ("M123", AGENT_SRC, "agent", EMPTY, EMPTY_OFF, {"T2550"}),
     ("M124", HOST_SRC, "host", MOUNT, MOUNT_OFF, {"T2551"}),
+    ("M125", AGENT_SRC, "agent", PARKED, PARKED_OFF, {"T2552"}),
 ]
 
 

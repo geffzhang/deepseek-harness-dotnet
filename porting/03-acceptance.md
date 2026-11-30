@@ -10249,3 +10249,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2547–T2551；`mut_subagent_runtime.py` 3/3 全咬。
 - ⚠️ `N016` **保持 gap**：resident/materializations/ancestry/poke/drainDescendants、parked inbox 与容量编排仍未落。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；真机 GUI 四动作全通；全仓 **8828 通过 / 13 跳过 / 0 失败（8841）**（直跑 exe 口径；`Dsh.Sdk.Tests` 128→**131**、`Dsh.AgentLoop.Tests` 584→**585**、`Dsh.Desktop.Host.Tests` 30→**31**，其余 68 格与 §748 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §750 N016 parked inbox 判据（2026-11-30）
+- 新增 T2552–T2553：子代理以真 AgentRegistry 条目在场；parked inbox（HasPending=true）不阻塞收敛，未 idle 的子代理仍把等待挂住。
+- `mut_subagent_runtime.py` M125（把 parked 子代理排除出 WhenIdle 集合）红；4/4 全咬。本片 `src` 0 改动。
+- ⚠️ `N016` **保持 gap**：materializations 屏障、ancestry 快照、poke/drain 编排仍未落。
+- 架构护栏 **39/39**；全仓 **8830 通过 / 13 跳过 / 0 失败（8843）**（直跑 exe 口径；`Dsh.AgentLoop.Tests` 585 → **587**，其余 70 格与 §749 逐位一致）。差异账 **462** 条，状态分布不变。
