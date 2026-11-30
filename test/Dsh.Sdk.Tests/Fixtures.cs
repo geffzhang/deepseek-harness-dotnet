@@ -60,6 +60,21 @@ internal sealed class WireOutput(PassThroughInput peer) : IJsonRpcOutput
 /// ⚠️ 它**只**给这三类判据当占位；真实路由校验由 `SdkLlmRouteTests` 走
 /// `SdkServer.CreateHandlers(ctx)` → `SdkLlmRouteValidator` → `LlmRuntime` 的真入口钉住。
 /// </summary>
+/// <summary>记录 wait 是否真的询问了子代理运行时，以及拿到的父代理对象身份。</summary>
+internal sealed class RecordingSubagentWaiter : ISubagentWaiter
+{
+    public List<IAgent> Calls { get; } = [];
+
+    /// <summary>每次调用的返回值；可改成 gate 来观察 wait 是否还在转。</summary>
+    public Func<IAgent, Task<bool>> Handler { get; set; } = static _ => Task.FromResult(false);
+
+    public Task<bool> WaitForChildrenAsync(IAgent parent)
+    {
+        Calls.Add(parent);
+        return Handler(parent);
+    }
+}
+
 internal sealed class NoopRouteValidator : ISdkRouteValidator
 {
     public Task ValidateAsync(SdkInitializeRoute route) => Task.CompletedTask;

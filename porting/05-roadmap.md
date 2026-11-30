@@ -57696,3 +57696,8 @@ N016 仍 gap：subagents 表与真实 resume agent factory。
 
 真工厂早已在桌面宿主装配时由 AgentLoop 插件注册；本片只补生产 Context 判据并纠正过期账目。
 N016 仍 gap：subagents 表本体、whenIdle 与 waitForChildren。
+
+## §749 已落：N016 最小 subagents 运行时（2026-11-30）
+
+subagents 服务与 SDK wait 真接线；空集/重查/join 结果三态齐备。
+N016 仍 gap：上游十件核心概念（resident/materializations/poke/drain 等）未落。

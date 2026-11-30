@@ -1,3 +1,4 @@
+using Dsh.AgentLoop;
 using Dsh.Cordis;
 using Dsh.Sdk.Protocol;
 
@@ -51,7 +52,8 @@ public static class SdkServer
             new AgentRegistryWorkingDirectoryReader(ctx),
             ResolveImageStore(ctx, imageStore),
             new AgentRegistryWorkingDirectoryWriter(ctx),
-            new AgentRegistrySessionOpener(ctx));
+            new AgentRegistrySessionOpener(ctx),
+            ctx.Get<ISubagentWaiter>(SubagentWaiter.ServiceName, strict: false));
 
     /// <summary>显式 store 优先；没有则读 Context 服务，都没有才让内联图片按上游 `:364` 拒绝。</summary>
     public static ISdkImageStore? ResolveImageStore(

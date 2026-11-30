@@ -1267,3 +1267,11 @@ N016 账里长期写着“真实 resume agent factory 未落”，但 `AgentLoop
 NoFactoryMessage”的后果判据；不要因为账上写着 gap 就再装一遍工厂。
 
 **同族**：§743（accepted 条目的过期注记）、§747（默认装配要显式）。
+
+## §749 追加：接口语义先看返回值的用途，别看名字
+
+`waitForChildren` 叫“等孩子”，但返回的是“是否 join 过工作”，不是“还有没有孩子”。
+如果实现成 `HasChildren`，`wait` 会在 join 完成后拿着过期的 idle/seq 早退。
+判据必须钉三档：空集 false、第一圈 true 时等待不结束、第二圈 false 才返回。
+
+**同族**：§748（过期账目先去装配点核对）、§742（能力边界先查上游负面用例）。

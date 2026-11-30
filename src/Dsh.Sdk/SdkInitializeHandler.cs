@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Dsh.AgentLoop;
 using Dsh.Sdk.Protocol;
 
 namespace Dsh.Sdk;
@@ -160,6 +161,9 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     /// <summary>开会话的宿主接缝；<see langword="null"/> 表示这个部署没有接线。</summary>
     private readonly ISdkSessionOpener? _sessionOpener;
 
+    /// <summary>等后代收敛的宿主接缝；<see langword="null"/> 表示空集。</summary>
+    private readonly ISubagentWaiter? _subagentWaiter;
+
     /// <summary>
     /// 首次 <c>shutdown</c> 的结论；之后每次调用都返回同一个（上游 <c>shutdownTask ??=</c>）。
     /// </summary>
@@ -189,7 +193,8 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         ISdkWorkingDirectoryReader directories,
         ISdkImageStore? imageStore = null,
         ISdkWorkingDirectoryWriter? directoryWriter = null,
-        ISdkSessionOpener? sessionOpener = null)
+        ISdkSessionOpener? sessionOpener = null,
+        ISubagentWaiter? subagentWaiter = null)
     {
         ArgumentNullException.ThrowIfNull(routeValidator);
         ArgumentNullException.ThrowIfNull(sessions);
@@ -200,6 +205,7 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         _imageStore = imageStore;
         _directoryWriter = directoryWriter;
         _sessionOpener = sessionOpener;
+        _subagentWaiter = subagentWaiter;
     }
 
     private string _cwd = string.Empty;
@@ -485,13 +491,17 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
             await agent.WhenIdleAsync().ConfigureAwait(false);
             var idleSeq = agent.Session.Seq;
 
-            // ⚠️ **退化点就在这里**：上游是 `await subagents?.waitForChildren(agent)`，
-            //    本仓没有那个服务 ⇒ 恒为 `false`（"没有孩子要等"）。
+            // ⚠️ 上游 `await subagents?.waitForChildren(agent)` 返回的是"是否 join 过
+            //    后代工作"，不是"还有没有孩子"。宿主必须据此重查 idle/seq，否则会早退。
+            var hasChildren = _subagentWaiter is not null
+                && await _subagentWaiter.WaitForChildrenAsync(agent).ConfigureAwait(false);
 
             // ⚠️ 上游在这之后**再断言一次**：`whenIdle` 与取 seq 之间代理可能被摘掉。
             RequireLiveAgent(sessionId);
 
-            if (agent.Status == Dsh.AgentLoop.AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))
+            if (!hasChildren
+                && agent.Status == Dsh.AgentLoop.AgentStatus.Idle
+                && agent.Session.Seq.Equals(idleSeq))
             {
                 // ⚠️ §638 起这一格接上了上游 `server.ts:253`：
                 //    `if (rec.failure !== undefined) throw rec.failure.error`。

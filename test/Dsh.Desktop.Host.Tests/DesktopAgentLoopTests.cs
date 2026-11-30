@@ -105,6 +105,16 @@ public sealed class DesktopAgentLoopTests
     }
 
     [Fact]
+    public async Task T2551TheDesktopMountsTheSubagentWaiter()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-subagents");
+        var result = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+
+        var waiter = result.Context.Get<ISubagentWaiter>(SubagentWaiter.ServiceName, strict: false);
+        Assert.IsType<SubagentWaiter>(waiter);
+    }
+
+    [Fact]
     public async Task T2461TheDesktopMountsTheLlmRemoteAdapterUnderItsOwnName()
     {
         using var fixture = FileSystemFixture.Create("dsh-llm-remote");

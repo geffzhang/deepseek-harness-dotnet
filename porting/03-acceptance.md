@@ -10242,3 +10242,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 新增 T2546 在生产桌面 Context 上调 `ResumeAsync`，判“错来自恢复路径而不是 NoFactoryMessage”；M121（不装 agent-loop）24 条共同依赖全红，逐条写实。本片 `src` 0 改动。
 - ⚠️ `N016` **保持 gap**：subagents 表本体、`whenIdle` 与 `subagents.waitForChildren` 仍未落。
 - 架构护栏 **39/39**；全仓 **8823 通过 / 13 跳过 / 0 失败（8836）**（直跑 exe 口径；`Dsh.Desktop.Host.Tests` 29 → **30**，其余 70 格与 §747 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §749 N016 最小 subagents 运行时（2026-11-30）
+- 新增 `ISubagentWaiter` / `SubagentWaiter`（服务名 `subagents`）：按 AgentRegistry 运行时所有权找在世后代，逐后代 WhenIdleAsync 收敛；空集 false，等待期间新后代重查，true 表示 join 过工作、宿主必须重查 idle/seq。
+- 桌面宿主挂载该服务；`SdkServer.CreateHandlers` 与 `SessionWaitAsync` 真接线，退化点不再恒 false。
+- **判据**：T2547–T2551；`mut_subagent_runtime.py` 3/3 全咬。
+- ⚠️ `N016` **保持 gap**：resident/materializations/ancestry/poke/drainDescendants、parked inbox 与容量编排仍未落。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；真机 GUI 四动作全通；全仓 **8828 通过 / 13 跳过 / 0 失败（8841）**（直跑 exe 口径；`Dsh.Sdk.Tests` 128→**131**、`Dsh.AgentLoop.Tests` 584→**585**、`Dsh.Desktop.Host.Tests` 30→**31**，其余 68 格与 §748 逐位一致）。差异账 **462** 条，状态分布不变。

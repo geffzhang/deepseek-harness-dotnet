@@ -115,6 +115,7 @@ public static class DesktopHost
             .Register(SessionProjectionRegistry.ServiceName, SessionProjectionRegistry.Plugin)
             .Register("working-directory", WorkingDirectoryService.Plugin)
             .Register(AgentRegistry.ServiceName, AgentRegistry.Plugin)
+            .Register(SubagentWaiter.ServiceName, SubagentWaiter.Plugin)
             .Register(AgentLoop.ServiceName, AgentLoop.Plugin);
 
 
@@ -221,6 +222,7 @@ public static class DesktopHost
                 [WorkingDirectoryService.DefaultDirectoryKey] = workspace,
             }).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(AgentRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(SubagentWaiter.Plugin).AwaitAsync().ConfigureAwait(false);
 
         // ⚠️ 工具层的 `IWorkingDirectorySeam` 现在有真提供者（`C315` 的 ensure 一格）：
         // 它只把代理映射到会话目录并建出目录，不另造第二份状态。
