@@ -10204,3 +10204,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2509 改为拒绝二进制流项，T2527 钉纯 JSON 流项仍正常；`mut_remote_attachment_wiring.py` M98 改为去掉拒绝检查，2/2 全咬。
 - ⚠️ `N029` **保持 gap**：真字节源（Fs/Acp）仍无 RPC 面可挂。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8810 通过 / 13 跳过 / 0 失败（8823）**（直跑 exe 口径；`Dsh.Rpc.Host.Tests` 98 → **99**，其余 70 格与 §741 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §743 N030 结案（2026-11-30）
+- 核准 `src/Dsh.Tools/RemoteDescriptorGuard.cs` 已落地 N030 规划的全部反射判据：方法存在、参数个数（业务位 + 取消位）、源码名、wire 别名不干扰、Implementation 成员名、标记双向一致、末尾取消位命名。
+- `test/Dsh.Tools.Tests/RemoteDescriptorGuardTests.cs` 13 条判据 + `LlmRemoteContractTests` 真实 LlmRuntime 全集校验；本轮直跑 Dsh.Tools.Tests **1219 通过 / 1 跳过 / 0 失败**。
+- `N030` 由 accepted 转 **resolved**。账里「尚未落地」是过期措辞，已纠正；codec 类型打不准仍是原方案明说的残余风险，由 `CannotDetectATypeCodecMismatch` 判据钉住，不阻塞结案。
+- 本片 `src`／`test` **0 改动**，测试基线不动；差异账 462 条，状态分布 **accepted 394 / gap 12 / resolved 56**。

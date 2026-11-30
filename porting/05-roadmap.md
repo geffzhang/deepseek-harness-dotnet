@@ -57665,3 +57665,8 @@ Fs/Acp 真字节源没有 RPC 面，硬接会造走不到的分支；作为独�
 
 收回 §739 对流出口的过度放宽：binary 只支持 unary result；流项里的字节 fail-loud。
 N029 保持 gap，真字节源无 RPC 面可挂。
+
+## §743 已落：N030 结案（2026-11-30）
+
+反射 descriptor 守卫早已实现并有判据；本片只做账本结案，不改代码。
+N016 余 6 个 handler、subagents 表与真实 agent factory 仍是多片工程；C313 等 ptc provider。
