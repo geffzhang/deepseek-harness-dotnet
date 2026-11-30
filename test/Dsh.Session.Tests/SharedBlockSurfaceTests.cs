@@ -3,17 +3,13 @@ namespace Dsh.Session.Tests;
 using Dsh.Ai;
 
 /// <summary>
-/// `C115` 唯一保留的共享面：`BlockEndChunk.Block` 的开放 `ContentBlock`（§376）。
+/// `C115` 最后的共享面已在 §752 收口：`BlockEndChunk.Block` 只认七种已知块，插件块 fail-closed。
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>⚠️ 这组判据记录的是「缺陷」，不是契约。</b> 上游 `Session.append` 用
-/// `snapshotJsonValue` 做无损 JSON 往返，任何可序列化的内容块都与调用方脱钩；
-/// 本仓 `SessionEventSnapshot.DetachChunk` 对 `BlockEndChunk` 显式返回同一实例
-/// （七个已知子类的字段全是标量或标量记录 ⇒ 共享安全），但 `ContentBlock` 是**开放**
-/// 的，插件加一个带 `IReadOnlyList` 的子类，这条共享就变成漏洞。
-/// 这里把 `C115.decision` 里那句「潜在漏洞」钉成**可观察后果**，不是给它背书；
-/// 将来真修掉这一面时要逐条改判据，别把它们当护栏。
+/// <b>⚠️ 【§752 翻案】</b> 旧版这组判据记录的是「缺陷」，现在改为钉修复后的契约：
+/// `BlockEndChunk` 本身换新实例，已知块（字段全是标量或标量记录）可共享，
+/// 插件加的未知块在 append 期 fail-closed，不再让可变容器进日志后跟着调用方变。
 /// </para>
 /// <para>
 /// <b>⚠️ 与既有判据的判重（按观察点不按字段名）。</b>
@@ -62,26 +58,16 @@ public sealed class SharedBlockSurfaceTests
         return (evt, record, chunk);
     }
 
-    /// <summary>插件块带可变列表时，append 之后改调用方，日志跟着变（缺陷本身）。</summary>
-    /// <remarks>
-    /// 断言落在**日志**上而不是 `Append` 的返回值上：持久化写的是日志那一份。
-    /// `Assert.Same` 钉「同一实例」、`Items` 逐位钉「确实跟着变了」——
-    /// 只判后者时「恰好值相等」也可能绿。
-    /// </remarks>
+    /// <summary>插件块带可变列表时，append 直接拒收，不会把共享容器写进日志。</summary>
     [Fact]
-    public void ACustomContentBlockWithAMutableListStillSharesItWithTheLog()
+    public void ACustomContentBlockWithAMutableListIsRejectedAtAppend()
     {
-        var items = new List<object?> { "before" };
-        var block = new ProbeBlock(items);
-        var (session, _, _) = Stage(block);
+        var block = new ProbeBlock(new List<object?> { "before" });
 
-        items.Add("late");
+        var failure = Assert.Throws<InvalidOperationException>(() => Stage(block));
 
-        var (_, _, chunk) = Logged(session);
-        Assert.Same(block, chunk.Block);
-        Assert.Equal(
-            new object?[] { "before", "late" },
-            Assert.IsType<ProbeBlock>(chunk.Block).Items);
+        Assert.Contains("ProbeBlock", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("has no detach rule", failure.Message, StringComparison.Ordinal);
     }
 
     /// <summary>正对照：已知标量子类同样共享，但字段全是标量 ⇒ 改不动，日志不变。</summary>
@@ -97,44 +83,42 @@ public sealed class SharedBlockSurfaceTests
         Assert.Equal("a", Assert.IsType<TextBlock>(chunk.Block).Text);
     }
 
-    /// <summary>不对称的一格：未知 chunk 被 `DetachChunk` 默认分支拒收，未知块却放行。</summary>
-    /// <remarks>
-    /// 上游对两者都是「无损往返」；本仓 `StreamChunk` 有 fail-closed 门（默认分支抛），
-    /// `ContentBlock` 只有**构造后**的静态守清单，运行时不设防。
-    /// 否定断言（拒收）配成功路径正对照（放行）才不会把「整条 append 废掉」也判绿。
-    /// </remarks>
+    /// <summary>未知 chunk 与未知块都在 append 期 fail-closed；已知块仍正常放行。</summary>
+    /// <remarks>否定断言配成功路径正对照，避免「整条 append 废掉」也判绿。</remarks>
     [Fact]
-    public void AnUnknownChunkIsRejectedWhileAnUnknownBlockIsAccepted()
+    public void UnknownChunksAndUnknownBlocksAreBothRejected()
     {
-        var rejecting = NewSession("shared-block-reject");
+        var rejectingChunk = NewSession("shared-block-reject-chunk");
         Assert.Throws<InvalidOperationException>(() =>
-            rejecting.Append(new AssistantAttemptEvent(1, 1,
+            rejectingChunk.Append(new AssistantAttemptEvent(1, 1,
                 new List<AssistantStreamRecord> { new RawChunkRecord(0, new ProbeChunk()) })));
 
-        var accepting = NewSession("shared-block-accept");
-        accepting.Append(new AssistantAttemptEvent(1, 1,
-            new List<AssistantStreamRecord>
-            {
-                new RawChunkRecord(0, new BlockEndChunk(0, new ProbeBlock(new List<object?>()))),
-            }));
+        var rejectingBlock = NewSession("shared-block-reject-block");
+        Assert.Throws<InvalidOperationException>(() =>
+            rejectingBlock.Append(new AssistantAttemptEvent(1, 1,
+                new List<AssistantStreamRecord>
+                {
+                    new RawChunkRecord(0, new BlockEndChunk(0, new ProbeBlock(new List<object?>()))),
+                })));
 
-        Assert.IsType<ProbeBlock>(Logged(accepting).Chunk.Block);
+        var accepting = Stage(new TextBlock("ok"));
+        Assert.Equal("ok", Assert.IsType<TextBlock>(Logged(accepting.Session).Chunk.Block).Text);
     }
 
-    /// <summary>脱钩层确实跑过（记录换新），但只漏了 chunk 与里面的 Block 这一格。</summary>
+    /// <summary>记录与里面的 chunk 都换新；已知块因不可变可安全共享。</summary>
     /// <remarks>
-    /// `Assert.NotSame(record, loggedRecord)` 是这一条的正对照：
-    /// 它排除了「整条 `DetachStream` 被跳过」这种也能让前两条全绿的实现。
+    /// `Assert.NotSame(record, loggedRecord)` 排除「整条 `DetachStream` 被跳过」；
+    /// `Assert.NotSame(chunk, loggedChunk)` 钉住 §752 修复的那一格。
     /// </remarks>
     [Fact]
-    public void TheRecordIsDetachedButTheChunkInsideItIsNot()
+    public void TheRecordAndTheChunkInsideItAreBothDetached()
     {
         var block = new TextBlock("a");
         var (session, record, chunk) = Stage(block);
 
         var (_, loggedRecord, loggedChunk) = Logged(session);
         Assert.NotSame(record, loggedRecord);
-        Assert.Same(chunk, loggedChunk);
+        Assert.NotSame(chunk, loggedChunk);
         Assert.Same(block, loggedChunk.Block);
     }
 }

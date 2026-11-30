@@ -57711,3 +57711,8 @@ N016 仍 gap：materializations 屏障、ancestry 快照、poke/drain 编排。
 
 PtcRunRequest.SandboxPolicy 收窄为 SandboxExecutionPolicy?，类型口袋消失。
 C313 仍 gap：provider 消费链未落。
+
+## §752 已落：C115 共享面收口（2026-11-30）
+
+BlockEndChunk 换实例；七种已知块共享，插件扩展块 append 期 fail-closed。
+C115 由 gap 转 resolved。

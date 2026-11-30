@@ -10261,3 +10261,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2554–T2555（字段类型、对象身份与三格保真）；`mut_ptc_policy_contract.py` M126（退回 object）红。
 - ⚠️ `C313` **保持 gap**：仍无 ptc provider 真正读这个字段，node/python runtime 消费链未移植。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8832 通过 / 13 跳过 / 0 失败（8845）**（直跑 exe 口径；`Dsh.Ptc.Runtime.Tests` 14 → **16**，其余 70 格与 §750 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §752 C115 共享面收口（2026-11-30）
+- `SessionEventSnapshot.DetachChunk` 为 `BlockEndChunk` 换实例；`Block` 只认七种已知块（字段全是标量或标量记录），插件扩展块在 append 期 fail-loud，不再把可变容器写进日志后跟着调用方变。
+- 原四条“记录缺陷”判据翻案为契约判据；`mut_c115_shared_block.py` M127（未知块放行）红。
+- **C115 现为 resolved**：差异账状态分布 accepted 394 / gap 11 / resolved 57。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8832 通过 / 13 跳过 / 0 失败（8845）**（直跑 exe 口径；工程数与各格计数与 §751 逐位一致，四条判据改名不改数）。差异账 **462** 条。

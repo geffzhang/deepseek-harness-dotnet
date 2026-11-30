@@ -46,8 +46,9 @@ using Dsh.Ai;
 /// </para>
 /// <para>
 /// <b>仍然共享的一处（留在 <c>C115</c> 里）：</b>
-/// <see cref="BlockEndChunk.Block"/> 的 <see cref="ContentBlock"/>。
-/// 本层七个具体子类的字段全是标量或标量记录，但 <see cref="ContentBlock"/> 是**开放**的
+/// ⚠️ 【§752 时效标注】上一段已过期，按 §337 留作历史：`BlockEndChunk.Block` 现由
+/// `DetachBlock` 逐格判定，未知块 fail-closed；**下面这句“唯一保留的共享面”不再成立**。
+/// 本层七个具体子类的字段全是标量或标量记录，但 <see cref="ContentBlock"/> 仍是**开放**的
 /// （插件可以加一个带列表的子类），而"抄一遍七个类型名再 throw"会把插件块变成 append 失败。
 /// 判据落在 <c>Dsh.Session.Tests</c> 的 `EveryContentBlockSubtypeIsOneTheLogShares`：
 /// 子类型集合一变，那条用例就红并指向这里。
@@ -261,13 +262,32 @@ internal static class SessionEventSnapshot
             ReplayState = DetachEnvelope(envelope, subject, $"{field}.chunk.replayState"),
         },
 
-        // 其余六种的字段全是标量与标量记录（`BlockEndChunk.Block` 见类型注释里的那一处保留面），
-        // 所以"共享同一个实例"是判过的结论，不是省事。
+        // ⚠️ 【§752 收口】这一格不再是共享面：BlockEndChunk 必须换新实例，
+        // 而且里面的 ContentBlock 只能认生产闭合集合里的七种；插件块 fail-closed。
+        BlockEndChunk end => end with
+        {
+            Block = DetachBlock(end.Block, subject, $"{field}.chunk.block"),
+        },
+
+        // 其余五种的字段全是标量与标量记录，共享同一个实例是判过的结论，不是省事。
         BlockStartChunk or TextDeltaChunk or ReasoningDeltaChunk or ToolCallDeltaChunk
-            or BlockEndChunk or UsageChunk or FinishChunk => chunk,
+            or UsageChunk or FinishChunk => chunk,
 
         _ => throw new InvalidOperationException(
             $"{subject}: stream chunk type \"{chunk.GetType().Name}\" at {field} has no detach rule"),
+    };
+
+    /// <summary>
+    /// 内容块的脱钩规则：七种已知块的字段全是标量或标量记录，可原样共享；
+    /// 插件扩展块可能带可变容器，本层无法递归又不做反射，必须 fail-closed。
+    /// </summary>
+    private static ContentBlock DetachBlock(ContentBlock block, string subject, string field) => block switch
+    {
+        TextBlock or ReasoningBlock or ImageBlock or FileBlock
+            or ToolCallBlock or ToolAdditionBlock or ToolRemovalBlock => block,
+
+        _ => throw new InvalidOperationException(
+            $"{subject}: content block type \"{block.GetType().Name}\" at {field} has no detach rule"),
     };
 
     /// <summary>复制请求头的两个列表（工具 schema 与停止序列）。</summary>
