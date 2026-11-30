@@ -57716,3 +57716,8 @@ C313 仍 gap：provider 消费链未落。
 
 BlockEndChunk 换实例；七种已知块共享，插件扩展块 append 期 fail-closed。
 C115 由 gap 转 resolved。
+
+## §753 已落：C313 provider 策略前置闸门（2026-11-30）
+
+PtcRuntime 统一解析策略有无与 cwd 回退；不冒充真实隔离。
+C313 仍 gap：真实 node/python provider 未落。

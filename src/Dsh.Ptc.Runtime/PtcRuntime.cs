@@ -1,6 +1,7 @@
 namespace Dsh.Ptc.Runtime;
 
 using Dsh.Cordis;
+using Dsh.Sandbox;
 using Dsh.Session;
 
 /// <summary>
@@ -159,6 +160,49 @@ public abstract class PtcRuntime
     /// 症状是"这个程序有时候跑不完"——而调用方以为自己已经设了上限。
     /// </remarks>
     public abstract PtcRunSpec Resolve(PtcRunRequest request);
+
+    /// <summary>
+    /// provider 共用的策略前置闸门：按本 provider 声明的 <see cref="SandboxMode"/> 解释请求里的
+    /// <see cref="PtcRunRequest.SandboxPolicy"/>，并解析出绝对工作目录。
+    /// </summary>
+    /// <remarks>
+    /// <b>不支持约束的 provider 收到策略必须拒，声明了约束的 provider 缺策略也必须拒。</b>
+    /// 两种静默放行都会让 run_code 的审批结果失去意义：前者假装执行了受限程序，
+    /// 后者把一次待审批的运行当普通程序跑。
+    /// <para>
+    /// 这里只做“契约前置”，不做 confinement 本身；真正执行隔离仍是具体 provider 的事。
+    /// </para>
+    /// </remarks>
+    protected PtcRunSpec ResolveWithPolicy(PtcRunRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (SandboxMode is not null)
+        {
+            var policy = request.SandboxPolicy
+                ?? throw new InvalidOperationException("run requires a resolved sandbox policy");
+            var confinedCwd = request.Cwd ?? policy.WorkspaceRoot;
+            if (!Path.IsPathFullyQualified(confinedCwd))
+            {
+                throw new InvalidOperationException("cwd must be absolute");
+            }
+
+            return new PtcRunSpec(request, confinedCwd, request.TimeoutMs.Or(null));
+        }
+
+        if (request.SandboxPolicy is not null)
+        {
+            throw new InvalidOperationException(
+                "runtime does not support confinement but received a sandbox policy");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Cwd) || !Path.IsPathFullyQualified(request.Cwd))
+        {
+            throw new InvalidOperationException("cwd must be absolute");
+        }
+
+        return new PtcRunSpec(request, request.Cwd, request.TimeoutMs.Or(null));
+    }
 
     /// <summary>
     /// 执行已解析的输入；程序的结果作为结果对象的字段回来。

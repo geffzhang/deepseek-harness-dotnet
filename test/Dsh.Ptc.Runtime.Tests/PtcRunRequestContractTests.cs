@@ -1,5 +1,7 @@
 namespace Dsh.Ptc.Runtime.Tests;
 
+using Dsh.Cordis;
+using Dsh.Cosmokit;
 using Dsh.Sandbox;
 using Dsh.Session;
 
@@ -32,5 +34,62 @@ public sealed class PtcRunRequestContractTests
         Assert.Equal(SandboxMode.WorkspaceWrite, sent.Mode);
         Assert.Equal(policy.WorkspaceRoot, sent.WorkspaceRoot);
         Assert.Equal(policy.SessionId, sent.SessionId);
+    }
+
+    [Fact]
+    public void T2556AConfinedRuntimeRejectsAMissingPolicy()
+    {
+        var runtime = new ProbeRuntime(SandboxMode.ReadOnly);
+
+        var failure = Assert.Throws<InvalidOperationException>(() => runtime.Resolve(
+            new PtcRunRequest("return 1;", [], Cwd: Path.GetFullPath("."))));
+
+        Assert.Equal("run requires a resolved sandbox policy", failure.Message);
+    }
+
+    [Fact]
+    public void T2557AConfinedRuntimeUsesThePolicyWorkspaceAndKeepsTheBudget()
+    {
+        var runtime = new ProbeRuntime(SandboxMode.WorkspaceWrite);
+        var policy = new SandboxExecutionPolicy(
+            SandboxMode.WorkspaceWrite, Path.GetFullPath("."), new SessionId("s"));
+        var request = new PtcRunRequest(
+            "return 1;", [], SandboxPolicy: policy, TimeoutMs: Optional<double?>.Of(12.5));
+
+        var spec = runtime.Resolve(request);
+
+        Assert.Same(request, spec.Request);
+        Assert.Equal(policy.WorkspaceRoot, spec.Cwd);
+        Assert.Equal(12.5, spec.TimeoutMs);
+    }
+
+    [Fact]
+    public void T2558AnUnconfinedRuntimeRejectsAPolicyButAcceptsAnExplicitCwd()
+    {
+        var runtime = new ProbeRuntime(null);
+        var policy = new SandboxExecutionPolicy(
+            SandboxMode.ReadOnly, Path.GetFullPath("."), new SessionId("s"));
+
+        var failure = Assert.Throws<InvalidOperationException>(() => runtime.Resolve(
+            new PtcRunRequest("return 1;", [], SandboxPolicy: policy)));
+        Assert.Equal("runtime does not support confinement but received a sandbox policy", failure.Message);
+
+        var cwd = Path.GetFullPath(".");
+        var spec = runtime.Resolve(new PtcRunRequest("return 1;", [], Cwd: cwd));
+        Assert.Equal(cwd, spec.Cwd);
+    }
+
+    private sealed class ProbeRuntime(SandboxMode? mode) : PtcRuntime(new Context())
+    {
+        public override string Language => "typescript";
+
+        public override string Isolation => "probe";
+
+        public override SandboxMode? SandboxMode => mode;
+
+        public override PtcRunSpec Resolve(PtcRunRequest request) => ResolveWithPolicy(request);
+
+        public override Task<PtcRunResult> RunAsync(PtcRunSpec spec) =>
+            throw new NotSupportedException("this probe only resolves");
     }
 }

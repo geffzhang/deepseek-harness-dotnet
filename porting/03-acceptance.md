@@ -10267,3 +10267,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 原四条“记录缺陷”判据翻案为契约判据；`mut_c115_shared_block.py` M127（未知块放行）红。
 - **C115 现为 resolved**：差异账状态分布 accepted 394 / gap 11 / resolved 57。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8832 通过 / 13 跳过 / 0 失败（8845）**（直跑 exe 口径；工程数与各格计数与 §751 逐位一致，四条判据改名不改数）。差异账 **462** 条。
+
+## §753 C313 provider 策略前置闸门（2026-11-30）
+- `PtcRuntime.ResolveWithPolicy` 统一解释强类型策略：声明 SandboxMode 的运行时缺策略即拒；无约束运行时收到策略即拒；受限运行的 cwd 缺省取策略的 WorkspaceRoot；解析只做前置契约，不冒充 confinement。
+- **判据**：T2556–T2558；`mut_ptc_policy_gate.py` 3/3 全咬。
+- ⚠️ `C313` **保持 gap**：真实 node/python provider 与执行隔离仍未落。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8835 通过 / 13 跳过 / 0 失败（8848）**（直跑 exe 口径；`Dsh.Ptc.Runtime.Tests` 16 → **19**，其余 70 格与 §752 逐位一致）。差异账 **462** 条，状态分布不变。
