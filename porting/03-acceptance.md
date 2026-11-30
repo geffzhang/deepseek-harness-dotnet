@@ -10184,3 +10184,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2508–T2509；`mut_remote_attachment_wiring.py` 2/2 全咬。
 - ⚠️ `N029` **保持 gap**：multipart 帧化、path 元数据、真实字节源（Fs/Acp）仍未落；本片只接本仓已有的一元/流出口接缝。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**（环境恢复后补验）；架构护栏 **39/39**；全仓 **8797 通过 / 13 跳过 / 0 失败（8810）**。本轮 MSBuild/vstest 链因 server 失联 + Git Bash fork 资源耗尽卡住，改用**直接执行测试程序**，发现口径与 §738 的 vstest 有 13 条差异：AtomicWrite +2、AppBoot +2、Fs.Local +6、HomePaths +1、TestSupport +1、Tools +1；`Dsh.Rpc.Host.Tests` 84 → **86** 是本片新增 2 条。差异账 **462** 条，状态分布不变。
+
+## §740 N029 multipart 帧化与 path 元数据（2026-11-30）
+- `RemoteMultipartCodec.Frame` 一引用一取拿到 bytes，产 metadata `{value, attachments:[{path,codec,part}]}` + `bytes-N` parts 表；`Parse` 严格校验 part 去重、未认领/缺失 part、path 重叠、字符串键与数组下标区分，再交 `RemoteAttachmentCodec.Decode` 还原。
+- **判据**：T2515–T2522（嵌套往返、metadata 形状、重复 part、未认领 part、缺失 part、重叠 path、字符串 0 vs 数组 0、一取）；`mut_remote_multipart_codec.py` 5/5 全咬。
+- ⚠️ `N029` **保持 gap**：真字节源（Fs/Acp）与客户端 multipart 解析器、rpcId 信封仍未落。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**（Release 有一条既有 Avalonia Watermark 弃用警告）；架构护栏 **39/39**；全仓 **8805 通过 / 13 跳过 / 0 失败（8818）**（直跑 exe 口径；`Dsh.Rpc.Host.Tests` 86 → **94**，其余 70 格与 §739 逐位一致）。差异账 **462** 条，状态分布不变。

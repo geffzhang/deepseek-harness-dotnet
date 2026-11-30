@@ -1383,3 +1383,6 @@
 
 | 86 | 0 | `Dsh.Rpc.Host.Tests` 84 → 86（§739 T2508–T2509） |
 记录时间：2026-11-30（第 564 次刷新，§739）。**整份重跑**：**71** 个测试工程，MSBuild/vstest 链因 server 失联 + Git Bash fork 资源耗尽卡住后，改逐工程**直接执行测试程序**、串行、1 分 24 秒，**8797** 通过 / 13 跳过 / 0 失败（总计 **8810**），逐行相加＝合计。相对第 563 次（§738 的 `8782`／13／0 / 8795）：`Dsh.Rpc.Host.Tests` 84 → **86**（本片 T2508–T2509）；另有六格因 vstest→直跑发现口径差异 +13（AtomicWrite 32→34、AppBoot 429→431、Fs.Local 85→91、HomePaths 25→26、TestSupport 155→156、Tools 1218→1219），不记为本片新增判据。全量 `dotnet build Dsh.slnx` **0 警告 0 错误**；架构护栏 **39/39**。**AOT publish exit 0**（环境恢复后补验）。差异账 **462** 条／硬错误 0，状态分布不变（accepted 395 / gap 12 / resolved 55）。定向变异 `mut_remote_attachment_wiring.py` 2/2 全咬。
+
+| 94 | 0 | `Dsh.Rpc.Host.Tests` 86 → 94（§740 T2515–T2522） |
+记录时间：2026-11-30（第 565 次刷新，§740）。**整份重跑**：**71** 个测试工程，逐工程**直接执行测试程序**、串行、1 分 33 秒，**8805** 通过 / 13 跳过 / 0 失败（总计 **8818**），逐行相加＝合计；**只动一格** —— `Dsh.Rpc.Host.Tests` 86 → **94**，其余 70 格与第 564 次（§739 直跑口径的 `8797`／13／0 / 8810）逐位一致。全量 `dotnet build Dsh.slnx` **0 警告 0 错误**；架构护栏 **39/39**。**AOT publish exit 0**（既有 Avalonia 弃用警告一条）。差异账 **462** 条／硬错误 0，状态分布不变（accepted 395 / gap 12 / resolved 55）。定向变异 `mut_remote_multipart_codec.py` 5/5 全咬。

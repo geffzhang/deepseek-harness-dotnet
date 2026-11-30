@@ -57645,3 +57645,11 @@ multipart 帧化、path 元数据与真字节源仍未落。
 
 **状态**：N029 保持 gap。
 **下一刀**：做 path 元数据与 multipart 帧化，再接 Fs/Acp 真字节源。
+
+## §740 已落：N029 multipart 帧化（2026-11-30）
+
+metadata + bytes-N part 表齐备，校验重复/未认领/缺失/重叠与路径类型；
+一引用一取不变量由 Frame 强制执行。
+
+**状态**：N029 保持 gap——真字节源与客户端 multipart 解析器、rpcId 信封未落。
+**下一刀**：接 Fs/Acp 真字节源，或做客户端 multipart 解析器与 rpcId 信封。
