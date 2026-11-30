@@ -52,6 +52,67 @@ public static class RemoteAttachmentCodec
         return new RemoteEncodedResult(json, attachments, store);
     }
 
+    /// <summary>
+    /// 拒绝流项/参数里的二进制（上游生成器：binary 只支持 unary result）。
+    /// </summary>
+    /// <exception cref="RemoteAttachmentException">任意路径上出现二进制。</exception>
+    public static void EnsureNoBinary(object? value)
+    {
+        var path = new List<RemoteAttachmentPathStep>();
+        var ancestors = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        EnsureNoBinary(value, path, ancestors);
+    }
+
+    private static void EnsureNoBinary(
+        object? value,
+        List<RemoteAttachmentPathStep> path,
+        HashSet<object> ancestors)
+    {
+        switch (value)
+        {
+            case byte[] or ReadOnlyMemory<byte> or Stream:
+                throw new RemoteAttachmentException(
+                    "gateway/internal",
+                    $"binary is only supported in unary results (at {Describe(path)})");
+
+            case IReadOnlyDictionary<string, object?> dictionary:
+                Enter(dictionary, ancestors);
+                try
+                {
+                    foreach (var pair in dictionary)
+                    {
+                        path.Add(RemoteAttachmentPathStep.OfField(pair.Key));
+                        EnsureNoBinary(pair.Value, path, ancestors);
+                        path.RemoveAt(path.Count - 1);
+                    }
+                }
+                finally
+                {
+                    ancestors.Remove(dictionary);
+                }
+
+                break;
+
+            case IReadOnlyList<object?> list:
+                Enter(list, ancestors);
+                try
+                {
+                    for (var i = 0; i < list.Count; i++)
+                    {
+                        path.Add(RemoteAttachmentPathStep.OfIndex(i));
+                        EnsureNoBinary(list[i], path, ancestors);
+                        path.RemoveAt(path.Count - 1);
+                    }
+                }
+                finally
+                {
+                    ancestors.Remove(list);
+                }
+
+                break;
+        }
+    }
+
     /// <summary>把 JSON 值 + 附件表还原成业务可见的对象图。</summary>
     /// <exception cref="RemoteAttachmentException">path 不存在、占位符被占或附件重复。</exception>
     public static object? Decode(string valueJson, IReadOnlyList<RemoteAttachment> attachments)

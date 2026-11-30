@@ -10197,3 +10197,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2523–T2526；`mut_remote_multipart_client.py` 4/4 全咬。
 - ⚠️ `N029` **保持 gap**：Fs/Acp 真字节源没有 RPC 面可挂，仍未接；本片只补客户端解析与 rpcId 信封。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8809 通过 / 13 跳过 / 0 失败（8822）**（直跑 exe 口径；`Dsh.Rpc.Host.Tests` 94 → **98**，其余 70 格与 §740 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §742 N029 纠正：二进制只允许一元结果（2026-11-30）
+- ⚠️ **纠正 §739 的过度放宽**：上游生成器明确禁止 binary 出现在参数与 stream item，只允许 unary result。§739 给流出口加的 `onAttachment` 旁路是错的。
+- `RemoteStreamInvocation` 默认 serializer 先 `RemoteAttachmentCodec.EnsureNoBinary`，任意路径出现 byte[]/ReadOnlyMemory<byte>/Stream 都 fail-loud；`onAttachment` 只为源码兼容保留，永不调用。一元出口仍走 InvokeEncodedAsync。
+- **判据**：T2509 改为拒绝二进制流项，T2527 钉纯 JSON 流项仍正常；`mut_remote_attachment_wiring.py` M98 改为去掉拒绝检查，2/2 全咬。
+- ⚠️ `N029` **保持 gap**：真字节源（Fs/Acp）仍无 RPC 面可挂。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8810 通过 / 13 跳过 / 0 失败（8823）**（直跑 exe 口径；`Dsh.Rpc.Host.Tests` 98 → **99**，其余 70 格与 §741 逐位一致）。差异账 **462** 条，状态分布不变。

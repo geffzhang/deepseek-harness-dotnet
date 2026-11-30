@@ -33,7 +33,7 @@ public static class RemoteStreamInvocation
     /// <param name="signal">取消。</param>
     /// <param name="uplink">这条流的上行序列；省略表示没有上行。</param>
     /// <param name="onUplinkClose">收尾时先关上行（上游 invocation.close 的那一步）。</param>
-    /// <param name="onAttachment">每项结果里的附件包交给载具旁路；省略时附件只写占位符。</param>
+    /// <param name="onAttachment">源码兼容用，流出口永不投递（二进制只支持一元结果）。</param>
     /// <returns>下行帧序列。</returns>
     public static async IAsyncEnumerable<RemoteFrame> StreamAsync(
         Context ctx,
@@ -96,15 +96,10 @@ public static class RemoteStreamInvocation
     private static Func<object?, string> AttachmentSerializer(
         Action<RemoteAttachmentEnvelope>? onAttachment) => value =>
     {
-        var encoded = RemoteAttachmentCodec.Encode(value);
-        if (onAttachment is not null)
-        {
-            foreach (var attachment in encoded.Attachments)
-            {
-                onAttachment(attachment);
-            }
-        }
-
-        return encoded.ValueJson;
+        // ⚠️ 上游只允许 unary result 带二进制，流项里出现 byte[] 必须 fail-loud。
+        // onAttachment 只为源码兼容保留，流出口永不投递附件包。
+        _ = onAttachment;
+        RemoteAttachmentCodec.EnsureNoBinary(value);
+        return RemoteAttachmentCodec.Encode(value).ValueJson;
     };
 }

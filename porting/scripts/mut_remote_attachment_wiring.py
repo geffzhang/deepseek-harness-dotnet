@@ -1,6 +1,6 @@
-"""§739 定向变异：附件接进一元与流出口的两条旁路各有牙齿。
+"""§739/§742 定向变异：一元结果投影与流出口拒绝二进制各有牙齿。
 
-M97 一元结果不做 codec 投影 / M98 流出口不交附件包。
+M97 一元结果不做 codec 投影 / M98 流出口不拒绝二进制项。
 
 用法：python porting/scripts/mut_remote_attachment_wiring.py
 """
@@ -23,15 +23,15 @@ RAWS = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 PREFIX = "Dsh.Rpc.Host.Tests.RemoteAttachmentWiringTests."
 TESTS = {
     "T2508": PREFIX + "T2508UnaryExitProjectsBytesInsteadOfSerializingThem",
-    "T2509": PREFIX + "T2509StreamExitHandsAttachmentsToTheSideChannel",
+    "T2509": PREFIX + "T2509StreamExitRejectsBinaryItems",
 }
 BY_FULL = {name: tid for tid, name in TESTS.items()}
 FAIL_RE = re.compile(r"^\s+(Dsh\.Rpc\.Host\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
 
 UNARY = "        return RemoteAttachmentCodec.Encode(value);"
 UNARY_OFF = '        return new RemoteEncodedResult("{}", [], new RemoteAttachmentTable());  // 变异 M97'
-SIDE = "                onAttachment(attachment);"
-SIDE_OFF = "                _ = attachment;  // 变异 M98：不交附件包"
+SIDE = "        RemoteAttachmentCodec.EnsureNoBinary(value);"
+SIDE_OFF = "        _ = value;  // 变异 M98：流项里的二进制不再拒绝"
 
 MUTATIONS: list[tuple[str, Path, str, str, set[str]]] = [
     ("M97", EXECUTOR, UNARY, UNARY_OFF, {"T2508"}),
@@ -123,7 +123,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"(?:Total:|总计:)\s*86\b", restore_output) is not None
+        and re.search(r"(?:Total:|总计:)\s*99\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

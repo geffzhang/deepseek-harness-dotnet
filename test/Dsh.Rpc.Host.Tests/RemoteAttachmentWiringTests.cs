@@ -34,11 +34,44 @@ public sealed class RemoteAttachmentWiringTests
     }
 
     [Fact]
-    public async Task T2509StreamExitHandsAttachmentsToTheSideChannel()
+    public async Task T2509StreamExitRejectsBinaryItems()
     {
         var ctx = new Context();
-        var bytes = new byte[] { 1, 2, 3 };
-        ctx.Provide("bytes", new BytesService(bytes));
+        ctx.Provide("bytes", new BytesService(new byte[] { 1, 2, 3 }));
+        var peer = Peer.Create(ctx, new PeerId("p"), PrincipalKind.Owner);
+        await using var peerGuard = peer;
+        var descriptor = Descriptor(stream: true);
+        var attachments = new List<RemoteAttachmentEnvelope>();
+
+        var failure = await Assert.ThrowsAsync<RemoteAttachmentException>(async () =>
+        {
+            await foreach (var _ in RemoteStreamInvocation.StreamAsync(
+                ctx,
+                peer,
+                new RemoteMethodCatalog([descriptor]),
+                new EmptyRegistry(),
+                _ => RemoteAccessDecision.Allow,
+                "s-1",
+                "bytes/stream",
+                new Dictionary<string, JsonElement>(StringComparer.Ordinal),
+                serialize: null,
+                signal: default,
+                uplink: null,
+                onUplinkClose: null,
+                onAttachment: attachments.Add))
+            {
+            }
+        });
+
+        Assert.Contains("unary results", failure.Message, StringComparison.Ordinal);
+        Assert.Empty(attachments);
+    }
+
+    [Fact]
+    public async Task T2527AJsonStreamItemUsesTheDefaultSerializer()
+    {
+        var ctx = new Context();
+        ctx.Provide("bytes", new BytesService(new byte[] { 1, 2, 3 }, valueInsteadOfBytes: "plain"));
         var peer = Peer.Create(ctx, new PeerId("p"), PrincipalKind.Owner);
         await using var peerGuard = peer;
         var descriptor = Descriptor(stream: true);
@@ -51,7 +84,7 @@ public sealed class RemoteAttachmentWiringTests
             new RemoteMethodCatalog([descriptor]),
             new EmptyRegistry(),
             _ => RemoteAccessDecision.Allow,
-            "s-1",
+            "s-2",
             "bytes/stream",
             new Dictionary<string, JsonElement>(StringComparer.Ordinal),
             serialize: null,
@@ -63,10 +96,8 @@ public sealed class RemoteAttachmentWiringTests
             frames.Add(frame);
         }
 
-        var item = Assert.IsType<DownlinkItemFrame>(frames[0]);
-        Assert.IsType<DownlinkEndFrame>(frames[1]);
-        Assert.Equal("{\"content\":null}", item.ValueJson);
-        Assert.Equal("bytes-0", Assert.Single(attachments).Reference.Id);
+        Assert.Equal("{\"content\":\"plain\"}", Assert.IsType<DownlinkItemFrame>(frames[0]).ValueJson);
+        Assert.Empty(attachments);
     }
 
     private static RemoteMethodDescriptor Descriptor(bool stream) => new()
@@ -80,10 +111,12 @@ public sealed class RemoteAttachmentWiringTests
     private sealed class BytesService : IRemoteBoundService, IRemoteMethodInvoker
     {
         private readonly byte[] _bytes;
+        private readonly string? _valueInsteadOfBytes;
 
-        public BytesService(byte[] bytes)
+        public BytesService(byte[] bytes, string? valueInsteadOfBytes = null)
         {
             _bytes = bytes;
+            _valueInsteadOfBytes = valueInsteadOfBytes;
             RemoteBinding = new RemoteServiceBinding
             {
                 Service = this,
@@ -99,7 +132,10 @@ public sealed class RemoteAttachmentWiringTests
             IReadOnlyDictionary<string, object?> arguments,
             CancellationToken signal = default)
         {
-            object? value = new Dictionary<string, object?> { ["content"] = _bytes };
+            object? value = new Dictionary<string, object?>
+            {
+                ["content"] = _valueInsteadOfBytes is null ? _bytes : _valueInsteadOfBytes,
+            };
             if (descriptor.IsStream)
             {
                 value = Values(value);
