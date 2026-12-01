@@ -57831,3 +57831,8 @@ handler 表接到帧层写端：request 按 id 回帧，notification 不回，�
 
 未知会话/畸形 request -32602；已准入仍 fail loud；cancel 未知会话 no-op。
 不解析内容、不接 agent 与生命周期；B5 ACP 仍按 40–45% 口径。
+
+## §776 已落：ACP initialize 接线（2026-12-01）
+
+投影落成 wire：版本恒 1、身份固定、能力只由宿主决定、session 三格空对象。
+不校验 clientCapabilities、不碰连接；B5 ACP 仍按 40–45% 口径。

@@ -73,6 +73,71 @@ public sealed class AcpBridgeHandlersTests
         Assert.Empty(output.Frames);
     }
 
+    [Fact]
+    public async Task T229InitializeIgnoresTheRequestedVersion()
+    {
+        var (dispatcher, output, _) = Make();
+
+        var response = await SendAsync(dispatcher, output, "initialize",
+            new JsonObject
+            {
+                ["protocolVersion"] = 0,
+                ["clientCapabilities"] = new JsonObject { ["_meta"] = new JsonObject { ["terminal_output"] = true } },
+            });
+
+        var result = response["result"]!.AsObject();
+        Assert.Equal(1, result["protocolVersion"]!.GetValue<int>());
+        Assert.Equal("deepseek-harness-acp", result["agentInfo"]!["name"]!.GetValue<string>());
+        Assert.Equal("0.0.1", result["agentInfo"]!["version"]!.GetValue<string>());
+        Assert.True(result["agentCapabilities"]!["mcpCapabilities"]!["http"]!.GetValue<bool>());
+        Assert.False(result["agentCapabilities"]!["promptCapabilities"]!["image"]!.GetValue<bool>());
+        Assert.Empty(result["authMethods"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task T230ImageCapabilityComesFromTheHostNotTheClient()
+    {
+        var (dispatcher, output, _) = Make(imagePromptEnabled: true);
+
+        var response = await SendAsync(dispatcher, output, "initialize",
+            new JsonObject { ["protocolVersion"] = 1, ["clientCapabilities"] = new JsonObject() });
+
+        var prompt = response["result"]!["agentCapabilities"]!["promptCapabilities"]!;
+        Assert.True(prompt["image"]!.GetValue<bool>());
+        Assert.False(prompt["audio"]!.GetValue<bool>());
+        Assert.False(prompt["embeddedContext"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task T231ClientSuppliedAgentIdentityIsNotEchoed()
+    {
+        var (dispatcher, output, _) = Make();
+
+        var response = await SendAsync(dispatcher, output, "initialize", new JsonObject
+        {
+            ["protocolVersion"] = 999,
+            ["agentInfo"] = new JsonObject { ["name"] = "spoofed", ["version"] = "9.9.9" },
+            ["agentCapabilities"] = new JsonObject { ["promptCapabilities"] = new JsonObject { ["image"] = true } },
+        });
+
+        Assert.Equal(1, response["result"]!["protocolVersion"]!.GetValue<int>());
+        Assert.Equal("deepseek-harness-acp", response["result"]!["agentInfo"]!["name"]!.GetValue<string>());
+        Assert.False(response["result"]!["agentCapabilities"]!["promptCapabilities"]!["image"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task T232SessionCapabilityMarkersAreEmptyObjects()
+    {
+        var (dispatcher, output, _) = Make();
+
+        var response = await SendAsync(dispatcher, output, "initialize", new JsonObject());
+
+        var session = response["result"]!["agentCapabilities"]!["sessionCapabilities"]!;
+        Assert.Empty(session["close"]!.AsObject());
+        Assert.Empty(session["list"]!.AsObject());
+        Assert.Empty(session["resume"]!.AsObject());
+    }
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];
@@ -80,11 +145,12 @@ public sealed class AcpBridgeHandlersTests
         public void Write(string chunk, Action<Exception?>? callback = null) => Frames.Add(chunk);
     }
 
-    private static (AcpJsonRpcDispatcher Dispatcher, RecordingOutput Output, AcpSessionRegistry Registry) Make()
+    private static (AcpJsonRpcDispatcher Dispatcher, RecordingOutput Output, AcpSessionRegistry Registry) Make(
+        bool imagePromptEnabled = false)
     {
         var registry = new AcpSessionRegistry();
         var table = new AcpHandlerTable();
-        AcpBridgeHandlers.Register(table, registry);
+        AcpBridgeHandlers.Register(table, registry, imagePromptEnabled);
         var output = new RecordingOutput();
         return (new AcpJsonRpcDispatcher(table, output), output, registry);
     }

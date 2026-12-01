@@ -12,11 +12,23 @@ using System.Text.Json.Nodes;
 public static class AcpBridgeHandlers
 {
     /// <summary>注册四格 handler。</summary>
-    public static void Register(AcpHandlerTable table, AcpSessionRegistry registry)
+    public static void Register(
+        AcpHandlerTable table,
+        AcpSessionRegistry registry,
+        bool imagePromptEnabled = false)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
 
+        table.OnRequest("initialize", (parameters, _) =>
+        {
+            var requested = parameters["protocolVersion"] is JsonValue value
+                && value.TryGetValue<int>(out var version)
+                ? version
+                : 0;
+            return System.Threading.Tasks.Task.FromResult<JsonNode?>(
+                AcpInitializeWire.ToJsonObject(requested, imagePromptEnabled));
+        });
         table.OnRequest("authenticate", AcpSimpleHandlers.Authenticate);
         table.OnRequest("session/new", (parameters, _) =>
         {
