@@ -10351,3 +10351,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T188–T191；`mut_acp_teardown_failures.py` 4/4 全咬。
 - ⚠️ 只落失败合并，不执行 drain/flush/dispose；完整 teardown 与 bridge 仍未落。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8889 通过 / 13 跳过 / 0 失败（8902）**（直跑 exe 口径；`Dsh.Acp.Tests` 122 → **126**，其余 70 格与 §765 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §767 B5 ACP：状态机同步装配（2026-12-01）
+- `AcpPromptLifecycle` 把 slot / turn / 两类错误 / cancel / completion / settlement 按上游顺序接成同步骨架：取消压过所有迟到失败、迟到 end 不抢回合、结算只发生一次且只释放一次槽、idle 起点取消不必等第二次 idle。
+- **判据**：T192–T195；`mut_acp_lifecycle.py` 4/4 全咬。
+- ⚠️ 仍不含异步输出队列、通知、agent 与 bridge；不是完整 AcpSession。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8893 通过 / 13 跳过 / 0 失败（8906）**（直跑 exe 口径；`Dsh.Acp.Tests` 126 → **130**，其余 70 格与 §766 逐位一致）。差异账 **462** 条，状态分布不变。
