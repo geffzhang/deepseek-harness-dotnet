@@ -10315,3 +10315,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T164–T167；上游直接判据 `turns.spec.ts:386/525`；`mut_acp_cancel.py` 5/5 全咬。
 - ⚠️ 仍是策略层，不持状态、不发通知、不接 agent；完整 inflight 状态机仍缺。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8865 通过 / 13 跳过 / 0 失败（8878）**（直跑 exe 口径；`Dsh.Acp.Tests` 98 → **102**，其余 70 格与 §759 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §761 B5 ACP：回合归属门（2026-12-01）
+- `AcpTurnCorrelation` 落 `onInboxClaimed` / `onSessionEvent` 的 turn 关联：只有 turn 号相同的 end 才写终局；迟到的上一回合 end 不能结算下一条 prompt；retry 的 turn/start 换掉活跃回合并清旧终局；认领前的 start 不采纳。
+- **判据**：T168–T171（`turns.spec.ts:553/573`）；`mut_acp_turn_correlation.py` 4/4 全咬。
+- ⚠️ 只落回合归属，不是完整 inflight 状态机；通知、输出队列、错误归一与 teardown 仍缺。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8869 通过 / 13 跳过 / 0 失败（8882）**（直跑 exe 口径；`Dsh.Acp.Tests` 102 → **106**，其余 70 格与 §760 逐位一致）。差异账 **462** 条，状态分布不变。
