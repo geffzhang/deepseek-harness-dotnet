@@ -8,6 +8,71 @@ using Dsh.Sdk.Protocol;
 /// </summary>
 public sealed class AcpBridgeHandlersTests
 {
+    [Fact]
+    public async Task T225APromptForAClosedSessionIsRejected()
+    {
+        var (dispatcher, output, _) = Make();
+        var cwd = Path.GetTempPath();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = cwd, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "closed" }),
+        });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal($"unknown session: {sessionId}", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T226APromptWithoutABlockArrayIsRejected()
+    {
+        var (dispatcher, output, _) = Make();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/prompt",
+            new JsonObject { ["sessionId"] = sessionId, ["prompt"] = "hello" });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("session/prompt requires a prompt array", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T227AnAdmittedPromptFailsLoudInsteadOfFakingAStopReason()
+    {
+        var (dispatcher, output, _) = Make();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+        });
+
+        Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+        Assert.Null(response["result"]);
+    }
+
+    [Fact]
+    public async Task T228CancelForAnUnknownSessionIsANoOpNotification()
+    {
+        var (dispatcher, output, _) = Make();
+
+        await dispatcher.HandleLineAsync("""
+            {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"missing"}}
+            """);
+
+        Assert.Empty(output.Frames);
+    }
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];

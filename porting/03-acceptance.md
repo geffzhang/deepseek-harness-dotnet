@@ -10399,3 +10399,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T221–T224；`mut_acp_bridge_handlers.py` 4/4 全咬。
 - ⚠️ 不接 agent / prompt / 持久化头；完整桥与互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8922 通过 / 13 跳过 / 0 失败（8935）**（直跑 exe 口径；`Dsh.Acp.Tests` 155 → **159**，其余 70 格与 §773 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §775 B5 ACP：prompt 入口门（2026-12-01）
+- `AcpPromptRequestGate.Admit` 加 `session/prompt` / `session/cancel` 注册：未知会话与畸形 request 按 -32602 拒绝；已准入的 prompt 不伪造 stopReason，继续 -32603 fail loud；未知会话的 cancel 是 no-op notification。
+- **判据**：T225–T228；`mut_acp_prompt_gate.py` 4/4 全咬。
+- ⚠️ 不解析内容、不接 agent 与生命周期；完整桥与互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8926 通过 / 13 跳过 / 0 失败（8939）**（直跑 exe 口径；`Dsh.Acp.Tests` 159 → **163**，其余 70 格与 §774 逐位一致）。差异账 **462** 条，状态分布不变。

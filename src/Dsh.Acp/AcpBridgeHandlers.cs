@@ -61,6 +61,30 @@ public static class AcpBridgeHandlers
             registry.Close(sessionId);
             return System.Threading.Tasks.Task.FromResult<JsonNode?>(new JsonObject());
         });
+        table.OnRequest("session/prompt", (parameters, _) =>
+        {
+            try
+            {
+                AcpPromptRequestGate.Admit(registry, parameters);
+            }
+            catch (AcpRequestException error)
+            {
+                return System.Threading.Tasks.Task.FromException<JsonNode?>(error);
+            }
+
+            // 入口已过，但本片不拥有 agent：绝不返回伪造的 stopReason。
+            return System.Threading.Tasks.Task.FromException<JsonNode?>(
+                AcpProtocolError.Internal("session/prompt execution is not implemented"));
+        });
+        table.OnNotification("session/cancel", parameters =>
+        {
+            if (parameters["sessionId"] is JsonValue sessionNode
+                && sessionNode.GetValueKind() == System.Text.Json.JsonValueKind.String
+                && registry.Contains(sessionNode.GetValue<string>()))
+            {
+                // 上游对活跃记录调用 cancel()；本片还没有 agent 句柄，保持 no-op。
+            }
+        });
     }
 
     private static string RequireString(JsonObject parameters, string name) =>

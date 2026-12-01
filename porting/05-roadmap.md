@@ -57826,3 +57826,8 @@ handler 表接到帧层写端：request 按 id 回帧，notification 不回，�
 
 四格 handler 经 JSON-RPC：new/list/close/authenticate。
 不接 agent/prompt/持久化头；B5 ACP 仍按 40–45% 口径。
+
+## §775 已落：ACP prompt 入口门（2026-12-01）
+
+未知会话/畸形 request -32602；已准入仍 fail loud；cancel 未知会话 no-op。
+不解析内容、不接 agent 与生命周期；B5 ACP 仍按 40–45% 口径。

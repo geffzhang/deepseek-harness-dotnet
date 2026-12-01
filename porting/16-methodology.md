@@ -1481,3 +1481,11 @@ close 必须真调关闭，list 必须有 sessions 数组，参数错必须变�
 把 handler 接到 dispatcher 后判的是整条线，不是再判一遍注册表。
 
 **同族**：§773（注册表片要钉“关掉谁”和“剩下谁”）、§767（装配片要判组合）。
+
+## §775 追加：准入过了也不等于能力有了
+
+prompt 入口可以先钉会话在场与 request 形状，但内容解析、agent 执行、
+生命周期都是后面的片。准入后仍要 fail loud（-32603），不能返回假 stopReason
+把“没实现”伪装成“跑完了”。cancel 对未知会话是 no-op，不能误报 unknown session。
+
+**同族**：§774（handler 接线要经线验证）、§770（缺 handler fail loud）。
