@@ -10447,3 +10447,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T251–T254；`mut_acp_batch.py` 4/4 全咬。
 - ⚠️ 只做 wire 层 batch，不保证 handler 间并发语义；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8952 通过 / 13 跳过 / 0 失败（8965）**（直跑 exe 口径；`Dsh.Acp.Tests` 185 → **189**，其余 70 格与 §781 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §783 B5 ACP：stdio 流适配（2026-12-01）
+- `AcpStreamJsonRpcInput/Output` 与 `AcpStandardStreams` 接上真实流：输入按字节发布 Data/End/Error，输出按 UTF-8 原样写并回 callback；`AcpBridgeHost` 在 bridge 订阅完成后自动启动可启动输入，避免首帧丢失。
+- **判据**：T255–T258；`mut_acp_stream_jsonrpc.py` 4/4 全咬。
+- ⚠️ 只做流适配，不新增进程级 main；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8956 通过 / 13 跳过 / 0 失败（8969）**（直跑 exe 口径；`Dsh.Acp.Tests` 189 → **193**，其余 70 格与 §782 逐位一致）。差异账 **462** 条，状态分布不变。

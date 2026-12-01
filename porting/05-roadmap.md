@@ -57866,3 +57866,8 @@ B5 ACP 仍按 40–45% 口径。
 
 非空 batch 聚合响应帧；notification 不回帧；畸形/响应劫持成员 -32600 id=null。
 只做 wire 层；B5 ACP 仍按 40–45% 口径。
+
+## §783 已落：ACP stdio 流适配（2026-12-01）
+
+输入按字节发 Data/End/Error，输出 UTF-8 原样写；host 在订阅后自动启动输入。
+不新增进程级 main；B5 ACP 仍按 40–45% 口径。

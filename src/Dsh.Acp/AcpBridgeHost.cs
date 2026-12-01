@@ -37,6 +37,8 @@ public sealed class AcpBridgeHost : IDisposable
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output);
         InputBridge = new AcpStdioBridge(input, Dispatcher);
         InputBridge.Start();
+        // 订阅先于读取：否则流输入可能在 bridge 挂上 Data 之前就把首批字节读走。
+        if (input is IStartableJsonRpcInput startable) startable.Start();
     }
 
     /// <summary>等待已收下的输入行分派完成。</summary>
