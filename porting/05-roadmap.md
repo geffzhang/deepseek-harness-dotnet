@@ -57771,3 +57771,8 @@ SettlementPolicy 定六档优先：取消、输出失败、agent 错误、缺终
 
 错误只归已入队的 prompt；同回合 end 覆盖即时错误，迟到 end 不抹掉。
 只落归属，不是完整 inflight；B5 ACP 仍按 40–45% 口径。
+
+## §764 已落：ACP 输出失败归因（2026-12-01）
+
+输出失败只归同回合的 in-flight prompt；首次失败留下不被改写。
+只落归因，不是完整 inflight；B5 ACP 仍按 40–45% 口径。
