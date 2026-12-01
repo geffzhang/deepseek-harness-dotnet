@@ -10453,3 +10453,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T255–T258；`mut_acp_stream_jsonrpc.py` 4/4 全咬。
 - ⚠️ 只做流适配，不新增进程级 main；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8956 通过 / 13 跳过 / 0 失败（8969）**（直跑 exe 口径；`Dsh.Acp.Tests` 189 → **193**，其余 70 格与 §782 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §784 B5 ACP：configOptions 投影（2026-12-01）
+- `AcpConfigOptionWire` 把 model/reasoning 选项投成上游 wire：id/name/category/type/currentValue/options；model 用 provider 分组、reasoning 用平铺值，可选 description 才上线。
+- `session/new` 接可注入 configOptionsFactory，没目录时如实返回空数组，不冒充模型选项。判据 T259–T262，`mut_acp_config_options_wire.py` 4/4 全咬。
+- ⚠️ 工厂由宿主提供，本片不构造 LLM catalog；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8960 通过 / 13 跳过 / 0 失败（8973）**（直跑 exe 口径；`Dsh.Acp.Tests` 193 → **197**，其余 70 格与 §783 逐位一致）。差异账 **462** 条，状态分布不变。

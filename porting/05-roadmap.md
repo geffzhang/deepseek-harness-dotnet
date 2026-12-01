@@ -57871,3 +57871,8 @@ B5 ACP 仍按 40–45% 口径。
 
 输入按字节发 Data/End/Error，输出 UTF-8 原样写；host 在订阅后自动启动输入。
 不新增进程级 main；B5 ACP 仍按 40–45% 口径。
+
+## §784 已落：ACP configOptions 投影（2026-12-01）
+
+model/reasoning 选项投成 wire；session/new 接可注入工厂，无目录给空数组。
+不构造 LLM catalog；B5 ACP 仍按 40–45% 口径。

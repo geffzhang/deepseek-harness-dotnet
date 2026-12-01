@@ -15,7 +15,8 @@ public static class AcpBridgeHandlers
     public static void Register(
         AcpHandlerTable table,
         AcpSessionRegistry registry,
-        bool imagePromptEnabled = false)
+        bool imagePromptEnabled = false,
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -30,18 +31,27 @@ public static class AcpBridgeHandlers
                 AcpInitializeWire.ToJsonObject(requested, imagePromptEnabled));
         });
         table.OnRequest("authenticate", AcpSimpleHandlers.Authenticate);
-        table.OnRequest("session/new", (parameters, _) =>
+        table.OnRequest("session/new", async (parameters, _) =>
         {
             var cwd = RequireString(parameters, "cwd");
+            string sessionId;
             try
             {
-                var sessionId = registry.Create(cwd);
-                return System.Threading.Tasks.Task.FromResult<JsonNode?>(new JsonObject { ["sessionId"] = sessionId });
+                sessionId = registry.Create(cwd);
             }
             catch (ArgumentException error)
             {
-                return System.Threading.Tasks.Task.FromException<JsonNode?>(AcpProtocolError.InvalidParams(error.Message));
+                throw AcpProtocolError.InvalidParams(error.Message);
             }
+
+            var options = configOptionsFactory is null
+                ? []
+                : await configOptionsFactory(sessionId).ConfigureAwait(false);
+            return (JsonNode?)new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["configOptions"] = AcpConfigOptionWire.ToJsonArray(options),
+            };
         });
         table.OnRequest("session/list", (parameters, _) =>
         {

@@ -258,6 +258,82 @@ public sealed class AcpBridgeHandlersTests
         Assert.Null(response["result"]);
     }
 
+    [Fact]
+    public void T259ModelOptionProjectsGroupsAndValues()
+    {
+        var option = new AcpModelConfigOption(
+            """
+            ["mock","plain"]
+            """,
+            [
+                new AcpConfigOptionGroup("mock", "Mock", [
+                    new AcpConfigOptionValue("""
+                        ["mock","plain"]
+                        """, "Mock Plain"),
+                    new AcpConfigOptionValue("""
+                        ["mock","deep"]
+                        """, "Mock Deep", "larger"),
+                ]),
+            ]);
+
+        var wire = AcpConfigOptionWire.ToJsonArray([option]);
+        var item = Assert.Single(wire)!.AsObject();
+
+        Assert.Equal("model", item["id"]!.GetValue<string>());
+        Assert.Equal("select", item["type"]!.GetValue<string>());
+        Assert.Equal("""["mock","plain"]""", item["currentValue"]!.GetValue<string>());
+        var group = Assert.Single(item["options"]!.AsArray())!.AsObject();
+        Assert.Equal("mock", group["group"]!.GetValue<string>());
+        var values = group["options"]!.AsArray();
+        Assert.Equal(2, values.Count);
+        Assert.Null(values[0]!["description"]);
+        Assert.Equal("larger", values[1]!["description"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void T260ReasoningOptionProjectsFlatValues()
+    {
+        var option = new AcpReasoningConfigOption(
+            "",
+            [new AcpConfigOptionValue("low", "Low"), new AcpConfigOptionValue("high", "High")]);
+
+        var wire = AcpConfigOptionWire.ToJsonArray([option]);
+        var item = Assert.Single(wire)!.AsObject();
+
+        Assert.Equal("reasoning_effort", item["id"]!.GetValue<string>());
+        Assert.Equal("thought_level", item["category"]!.GetValue<string>());
+        Assert.Equal("", item["currentValue"]!.GetValue<string>());
+        var values = item["options"]!.AsArray();
+        Assert.Equal("low", values[0]!["value"]!.GetValue<string>());
+        Assert.Equal("High", values[1]!["name"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T261SessionNewCarriesFactoryConfigOptions()
+    {
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>(
+        [
+            new AcpReasoningConfigOption("", [new AcpConfigOptionValue("low", "Low")]),
+        ]));
+
+        var response = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var item = Assert.Single(response["result"]!["configOptions"]!.AsArray())!.AsObject();
+        Assert.Equal("reasoning_effort", item["id"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T262SessionNewWithoutACatalogHasNoAdvertisedOptions()
+    {
+        var (dispatcher, output, _) = Make();
+
+        var response = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        Assert.Empty(response["result"]!["configOptions"]!.AsArray());
+    }
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];
@@ -266,11 +342,12 @@ public sealed class AcpBridgeHandlersTests
     }
 
     private static (AcpJsonRpcDispatcher Dispatcher, RecordingOutput Output, AcpSessionRegistry Registry) Make(
-        bool imagePromptEnabled = false)
+        bool imagePromptEnabled = false,
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null)
     {
         var registry = new AcpSessionRegistry();
         var table = new AcpHandlerTable();
-        AcpBridgeHandlers.Register(table, registry, imagePromptEnabled);
+        AcpBridgeHandlers.Register(table, registry, imagePromptEnabled, configOptionsFactory);
         var output = new RecordingOutput();
         return (new AcpJsonRpcDispatcher(table, output), output, registry);
     }
