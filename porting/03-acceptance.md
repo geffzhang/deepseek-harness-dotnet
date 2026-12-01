@@ -10297,3 +10297,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T151–T155；`mut_acp_workspace.py` 4/4 全咬。
 - ⚠️ 仍是零件层，没有接入 `session/resume` handler；桥本体与 inflight 状态机仍缺。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8853 通过 / 13 跳过 / 0 失败（8866）**（直跑 exe 口径；`Dsh.Acp.Tests` 85 → **90**，其余 70 格与 §756 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §758 B5 ACP：部署配置投影（2026-12-01）
+- `AcpDeploymentRouting` 落 `agentOptions` / `initialSelection`：缺席的 provider/model 不写键（Optional 表达），两格都在才造初始路由，不编造 provider/model 或 reasoningEffort。无独立上游 it，按 index.ts:448-463 逐字判。
+- **判据**：T156–T159；`mut_acp_deployment.py` 4/4 全咬。
+- ⚠️ 仍是零件层，没有接 newSession handler；桥本体与 inflight 状态机仍缺。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8857 通过 / 13 跳过 / 0 失败（8870）**（直跑 exe 口径；`Dsh.Acp.Tests` 90 → **94**，其余 70 格与 §757 逐位一致）。差异账 **462** 条，状态分布不变。

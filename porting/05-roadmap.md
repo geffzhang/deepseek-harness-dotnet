@@ -57741,3 +57741,8 @@ N008 早已 accepted、状态不改；B5 ACP 仍按 40–45% 口径，未宣称�
 
 SameDirectory 按物理身份优先、词法回退；仍是零件层，未接 resume handler。
 N008 早已 accepted、状态不改；B5 ACP 仍按 40–45% 口径。
+
+## §758 已落：ACP 部署配置投影（2026-12-01）
+
+AgentOptions 用 Optional 表达缺席键；InitialSelection 只在 provider/model 都在时给路由。
+仍是零件层，未接 newSession handler；B5 ACP 仍按 40–45% 口径。
