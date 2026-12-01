@@ -57816,3 +57816,8 @@ handler 表接到帧层写端：request 按 id 回帧，notification 不回，�
 
 增量 UTF-8 + LF 切行 + CRLF 兼容 + End 吐尾行 + 坏行隔离。
 靠宿主注入真实输入输出，没有进程级 main；B5 ACP 仍按 40–45% 口径。
+
+## §773 已落：ACP 最小会话注册与 authenticate（2026-12-01）
+
+创建/关闭/列表 + no-op authenticate；排序、cwd、游标都按上游。
+不拥有 agent 生命周期与持久化头；B5 ACP 仍按 40–45% 口径。

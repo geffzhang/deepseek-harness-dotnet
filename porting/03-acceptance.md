@@ -10387,3 +10387,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T212–T215；`mut_acp_stdio_bridge.py` 4/4 全咬。
 - ⚠️ 仍靠宿主注入真实 IJsonRpcInput/IJsonRpcOutput，没有进程级 main；完整桥与互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8913 通过 / 13 跳过 / 0 失败（8926）**（直跑 exe 口径；`Dsh.Acp.Tests` 146 → **150**，其余 70 格与 §771 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §773 B5 ACP：最小会话注册与 authenticate（2026-12-01）
+- `AcpSessionRegistry` 落创建/关闭/列表：关闭一个会话不影响邻居，列表按创建时刻倒序再按 id，cwd 必须绝对且按 sameDirectory 过滤，坏游标拒绝；`AcpSimpleHandlers.Authenticate` 是上游要求的 no-op。
+- **判据**：T216–T220；`mut_acp_session_registry.py` 4/4 全咬。
+- ⚠️ 只管注册表与 no-op，不拥有 agent 生命周期/持久化头；完整桥与互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8918 通过 / 13 跳过 / 0 失败（8931）**（直跑 exe 口径；`Dsh.Acp.Tests` 150 → **155**，其余 70 格与 §772 逐位一致）。差异账 **462** 条，状态分布不变。
