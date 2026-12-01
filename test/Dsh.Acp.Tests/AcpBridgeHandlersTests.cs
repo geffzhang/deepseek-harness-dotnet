@@ -508,6 +508,86 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
     }
 
+    [Fact]
+    public async Task T275APromptExecutorSuppliesTheStopReason()
+    {
+        JsonArray? seen = null;
+        var (dispatcher, output, _) = Make(promptExecutor: (_, prompt, _) =>
+        {
+            seen = prompt;
+            return Task.FromResult(new JsonObject { ["stopReason"] = "end_turn" });
+        });
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+        });
+
+        Assert.Equal("end_turn", response["result"]!["stopReason"]!.GetValue<string>());
+        Assert.Equal("text", Assert.Single(seen!)!["type"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T276APromptWithoutAnExecutorStillFailsLoud()
+    {
+        var (dispatcher, output, _) = Make();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+        });
+
+        Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+        Assert.Null(response["result"]);
+    }
+
+    [Fact]
+    public async Task T277AnUnknownSessionDoesNotReachTheExecutor()
+    {
+        var called = false;
+        var (dispatcher, output, _) = Make(promptExecutor: (_, _, _) =>
+        {
+            called = true;
+            return Task.FromResult(new JsonObject { ["stopReason"] = "end_turn" });
+        });
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_missing",
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+        });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.False(called);
+    }
+
+    [Fact]
+    public async Task T278AnExecutorWithoutAStopReasonFailsLoud()
+    {
+        var (dispatcher, output, _) = Make(promptExecutor: (_, _, _) =>
+            Task.FromResult(new JsonObject { ["note"] = "no stop reason" }));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+        });
+
+        Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+        Assert.Null(response["result"]);
+    }
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];
@@ -518,11 +598,13 @@ public sealed class AcpBridgeHandlersTests
     private static (AcpJsonRpcDispatcher Dispatcher, RecordingOutput Output, AcpSessionRegistry Registry) Make(
         bool imagePromptEnabled = false,
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
-        Func<string, AcpModelControl>? modelControlFactory = null)
+        Func<string, AcpModelControl>? modelControlFactory = null,
+        AcpPromptExecutor? promptExecutor = null)
     {
         var registry = new AcpSessionRegistry();
         var table = new AcpHandlerTable();
-        AcpBridgeHandlers.Register(table, registry, imagePromptEnabled, configOptionsFactory, modelControlFactory);
+        AcpBridgeHandlers.Register(
+            table, registry, imagePromptEnabled, configOptionsFactory, modelControlFactory, promptExecutor);
         var output = new RecordingOutput();
         return (new AcpJsonRpcDispatcher(table, output), output, registry);
     }

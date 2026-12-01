@@ -10476,3 +10476,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `AcpHandlerTable` 增加 ContainsRequest/ContainsNotification；T271–T274 钉住 host 注册覆盖 AcpMethodSurface 全部 server requests/notifications，且私有方法与响应形态不进 handler 表。`mut_acp_registration.py` 4/4 全咬。
 - 局部验证：Dsh.Acp.Tests **209/209**；`dotnet build Dsh.slnx` 0 警告 0 错误；AOT publish exit 0；架构护栏 39/39。
 - ⚠️ 全量未认证：两次整份重跑分别遇到 Dsh.Desktop.Host.Tests 与 Dsh.Tools.Tests 偶发失败，两者单跑均绿；按用户要求停止重跑。不声称全仓合计。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
+
+## §788 B5 ACP：prompt 执行接线（2026-12-02）
+- `session/prompt` 接可注入 `AcpPromptExecutor`：执行器自己给 stopReason（含 wire 值校验），桥不造成功；准入先于执行，无执行器仍 -32603。
+- 判据 T275–T278；`mut_acp_prompt_execution.py` 4/4 全咬。
+- 清理 `src/`、`test/` 下全部 `obj/bin` 后，标准 restore/build 0 警告 0 错误，`Dsh.Acp.Tests` **213/213**。
+- ⚠️ 全量未认证（按用户要求不重跑）；本次 AOT 因本机 MSVC 环境缺 `advapi32.lib`（LNK1181）未验证。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。

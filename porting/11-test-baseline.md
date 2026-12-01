@@ -1526,3 +1526,6 @@
 
 | 209 | 0 | `Dsh.Acp.Tests` 205 → 209（§787 T271–T274）；全量未认证 |
 记录时间：2026-12-01（第 611 次刷新，§787）。只动一格：`Dsh.Acp.Tests` 205 → **209/209**；局部 `dotnet build Dsh.slnx` **0 警告 0 错误**、架构护栏 **39/39**、**AOT publish exit 0**、定向变异 `mut_acp_registration.py` 4/4 全咬。⚠️ **全量未认证**：两次整份重跑分别遇到 `Dsh.Desktop.Host.Tests` 与 `Dsh.Tools.Tests` 偶发失败，两者直接单跑均绿；按用户要求停止重跑，故不记全仓合计。差异账 **462** 条／硬错误 0，状态分布不变。
+
+| 213 | 0 | `Dsh.Acp.Tests` 209 → 213（§788 T275–T278）；全量未认证 |
+记录时间：2026-12-02（第 612 次刷新，§788）。清理全部 `obj/bin` 后标准 restore/build **0 警告 0 错误**；`Dsh.Acp.Tests` 209 → **213/213**；定向变异 `mut_acp_prompt_execution.py` 4/4 全咬。⚠️ 全量未认证（按用户要求不重跑）；本次 AOT 因本机 MSVC 环境缺 `advapi32.lib`（LNK1181）未验证。差异账 **462** 条／硬错误 0，状态分布不变。

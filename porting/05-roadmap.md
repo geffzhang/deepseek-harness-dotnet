@@ -57891,3 +57891,8 @@ resume 与 new 共用 configOptionsFactory；入口门照旧，无工厂 fail lo
 
 handler 表可自查；host 注册覆盖全部 server 方法，不收私有/响应形态。
 全量未认证（两次偶发失败单跑均绿，按要求停止重跑）；B5 ACP 仍按 40–45% 口径。
+
+## §788 已落：ACP prompt 执行接线（2026-12-02）
+
+prompt 接可注入执行器；桥不造 stopReason，准入先于执行。
+全量未认证；AOT 本次因 MSVC advapi32.lib 缺失未验证。B5 ACP 仍按 40–45% 口径。

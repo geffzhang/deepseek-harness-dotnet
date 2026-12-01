@@ -17,7 +17,8 @@ public static class AcpBridgeHandlers
         AcpSessionRegistry registry,
         bool imagePromptEnabled = false,
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
-        Func<string, AcpModelControl>? modelControlFactory = null)
+        Func<string, AcpModelControl>? modelControlFactory = null,
+        AcpPromptExecutor? promptExecutor = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -124,20 +125,24 @@ public static class AcpBridgeHandlers
             registry.Close(sessionId);
             return System.Threading.Tasks.Task.FromResult<JsonNode?>(new JsonObject());
         });
-        table.OnRequest("session/prompt", (parameters, _) =>
+        table.OnRequest("session/prompt", async (parameters, cancellationToken) =>
         {
-            try
+            AcpPromptRequestGate.Admit(registry, parameters);
+            if (promptExecutor is null)
             {
-                AcpPromptRequestGate.Admit(registry, parameters);
-            }
-            catch (AcpRequestException error)
-            {
-                return System.Threading.Tasks.Task.FromException<JsonNode?>(error);
+                throw AcpProtocolError.Internal("session/prompt execution is not implemented");
             }
 
-            // 入口已过，但本片不拥有 agent：绝不返回伪造的 stopReason。
-            return System.Threading.Tasks.Task.FromException<JsonNode?>(
-                AcpProtocolError.Internal("session/prompt execution is not implemented"));
+            var sessionId = RequireString(parameters, "sessionId");
+            var prompt = parameters["prompt"]!.AsArray();
+            var response = await promptExecutor(sessionId, prompt, cancellationToken).ConfigureAwait(false);
+            if (response["stopReason"] is not JsonValue stop
+                || stop.GetValueKind() == System.Text.Json.JsonValueKind.Null)
+            {
+                throw AcpProtocolError.Internal("prompt executor must return a stopReason");
+            }
+
+            return (JsonNode?)response.DeepClone();
         });
         table.OnNotification("session/cancel", parameters =>
         {
