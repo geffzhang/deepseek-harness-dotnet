@@ -57761,3 +57761,8 @@ CancelPolicy 分四路：自主工作、准入中、已入队首取、重复取�
 
 turn 号相同的 end 才结算；retry start 换回合并清旧终局；迟到 end 不串台。
 只落归属，不是完整 inflight；B5 ACP 仍按 40–45% 口径。
+
+## §762 已落：ACP 结算优先级（2026-12-01）
+
+SettlementPolicy 定六档优先：取消、输出失败、agent 错误、缺终局、错误终局、正常映射。
+只是纯策略，不是完整 inflight；B5 ACP 仍按 40–45% 口径。
