@@ -35,6 +35,9 @@ public static class AcpProtocolError
     /// <summary>JSON-RPC 的 <c>internal error</c> 码。</summary>
     public const int InternalErrorCode = -32603;
 
+    /// <summary>JSON-RPC 的 <c>method not found</c> 码。</summary>
+    public const int MethodNotFoundCode = -32601;
+
     /// <summary>
     /// 造一个"调用方给错了"的协议错误（上游 <c>invalidParams(detail)</c>）。
     /// </summary>
@@ -63,6 +66,18 @@ public static class AcpProtocolError
     {
         ArgumentNullException.ThrowIfNull(detail);
         return new AcpRequestException(InternalErrorCode, detail);
+    }
+
+    /// <summary>
+    /// 造一个“方法没注册”的协议错误（SDK 的 <c>RequestError.methodNotFound</c>）。
+    /// </summary>
+    /// <param name="detail">给调用方看的、协议安全的细节。</param>
+    /// <returns>一个 <see cref="AcpRequestException"/>，码为 <c>-32601</c>。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="detail"/> 为 <see langword="null"/>。</exception>
+    public static AcpRequestException MethodNotFound(string detail)
+    {
+        ArgumentNullException.ThrowIfNull(detail);
+        return new AcpRequestException(MethodNotFoundCode, detail);
     }
 
     /// <summary>

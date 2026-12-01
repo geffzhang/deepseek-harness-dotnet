@@ -57796,3 +57796,8 @@ SettlementPolicy 定六档优先：取消、输出失败、agent 错误、缺终
 
 方法名集合按桥实际注册：8 request、1 notification、2 client notification。
 只是名字集合，不是 handler 注册；B5 ACP 仍按 40–45% 口径。
+
+## §769 已落：ACP 方法路由（2026-12-01）
+
+按注册面分 request/notification；未注册与反向 client notification 一律 -32601。
+只是分类与错误，不接 handler/传输；B5 ACP 仍按 40–45% 口径。
