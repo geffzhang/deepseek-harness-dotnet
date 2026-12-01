@@ -10411,3 +10411,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T229–T232；`mut_acp_initialize_wire.py` 4/4 全咬。
 - ⚠️ 仍是纯应答接线，不校验 clientCapabilities、不碰连接；完整桥与互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8930 通过 / 13 跳过 / 0 失败（8943）**（直跑 exe 口径；`Dsh.Acp.Tests` 163 → **167**，其余 70 格与 §775 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §777 B5 ACP：整桥装配（2026-12-01）
+- `AcpBridgeHost` 把 IJsonRpcInput / IJsonRpcOutput / 注册表 / handler 表 / 分派 / NDJSON 输入桥按上游注册顺序接成一座桥：initialize、authenticate、new/list/close、prompt 拒绝、cancel no-op、未知方法 -32601 全部经字节流走通。
+- **判据**：T233–T236；`mut_acp_bridge_host.py` 4/4 全咬。
+- ⚠️ 不碰 Console，没有进程级 main；不接 agent / 内容解析 / 生命周期；完整互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8934 通过 / 13 跳过 / 0 失败（8947）**（直跑 exe 口径；`Dsh.Acp.Tests` 167 → **171**，其余 70 格与 §776 逐位一致）。差异账 **462** 条，状态分布不变。

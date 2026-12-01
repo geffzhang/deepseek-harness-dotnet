@@ -57836,3 +57836,8 @@ handler 表接到帧层写端：request 按 id 回帧，notification 不回，�
 
 投影落成 wire：版本恒 1、身份固定、能力只由宿主决定、session 三格空对象。
 不校验 clientCapabilities、不碰连接；B5 ACP 仍按 40–45% 口径。
+
+## §777 已落：ACP 整桥装配（2026-12-01）
+
+输入/输出/注册表/handler/分派按注册顺序接成一座桥；字节流走通 7 类消息。
+不碰 Console、没有 main；不接 agent/内容/生命周期；B5 ACP 仍按 40–45% 口径。

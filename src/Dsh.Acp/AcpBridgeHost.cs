@@ -1,0 +1,47 @@
+namespace Dsh.Acp;
+
+using Dsh.Sdk.Protocol;
+
+/// <summary>
+/// ACP 桥的同步装配入口：输入字节流 → 分派 → handler → 输出帧。
+/// </summary>
+/// <remarks>
+/// 这一步只把已落地的零件按上游注册顺序接起来，不新增业务能力：
+/// auth / initialize / new / list / close / prompt / cancel 仍是各自已标明的边界。
+/// 宿主若需要进程级 stdio，自己提供 <see cref="IJsonRpcInput"/> 与
+/// <see cref="IJsonRpcOutput"/> 的实现；本类不碰 Console。
+/// </remarks>
+public sealed class AcpBridgeHost : IDisposable
+{
+    /// <summary>会话注册表。</summary>
+    public AcpSessionRegistry Sessions { get; } = new();
+
+    /// <summary>handler 表。</summary>
+    public AcpHandlerTable Handlers { get; } = new();
+
+    /// <summary>JSON-RPC 分派端。</summary>
+    public AcpJsonRpcDispatcher Dispatcher { get; }
+
+    /// <summary>NDJSON 输入桥。</summary>
+    public AcpStdioBridge InputBridge { get; }
+
+    /// <summary>装配一座桥并开始收输入。</summary>
+    public AcpBridgeHost(
+        IJsonRpcInput input,
+        IJsonRpcOutput output,
+        bool imagePromptEnabled = false)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(output);
+        AcpBridgeHandlers.Register(Handlers, Sessions, imagePromptEnabled);
+        Dispatcher = new AcpJsonRpcDispatcher(Handlers, output);
+        InputBridge = new AcpStdioBridge(input, Dispatcher);
+        InputBridge.Start();
+    }
+
+    /// <summary>等待已收下的输入行分派完成。</summary>
+    public Task DrainAsync() => InputBridge.DrainAsync();
+
+    /// <inheritdoc />
+    public void Dispose() => InputBridge.Dispose();
+}
