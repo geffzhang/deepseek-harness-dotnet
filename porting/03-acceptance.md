@@ -10441,3 +10441,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T247–T250，T214 同步修正；`mut_acp_frame_guard.py` 4/4 全咬。
 - ⚠️ 只做单帧守卫，不接 batch；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8948 通过 / 13 跳过 / 0 失败（8961）**（直跑 exe 口径；`Dsh.Acp.Tests` 181 → **185**，其余 70 格与 §780 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §782 B5 ACP：batch 分派（2026-12-01）
+- `AcpJsonRpcDispatcher` 接受非空 JSON-RPC batch：request 的响应聚成一个 JSON 数组帧，notification 不回帧，畸形成员/响应劫持成员回 -32600 id=null，空批次按 invalid request。
+- **判据**：T251–T254；`mut_acp_batch.py` 4/4 全咬。
+- ⚠️ 只做 wire 层 batch，不保证 handler 间并发语义；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8952 通过 / 13 跳过 / 0 失败（8965）**（直跑 exe 口径；`Dsh.Acp.Tests` 185 → **189**，其余 70 格与 §781 逐位一致）。差异账 **462** 条，状态分布不变。

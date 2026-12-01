@@ -77,6 +77,72 @@ public sealed class AcpJsonRpcDispatcherTests
         Assert.Equal("after", response["id"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task T251ABatchOfRequestsReturnsOneArrayFrame()
+    {
+        var output = new RecordingOutput();
+        var table = new AcpHandlerTable();
+        table.OnRequest("initialize", (parameters, _) => Task.FromResult<JsonNode?>(
+            new JsonObject { ["n"] = parameters["n"]?.DeepClone() }));
+        var dispatcher = new AcpJsonRpcDispatcher(table, output);
+
+        await dispatcher.HandleLineAsync(
+            """[{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"n":"a"}},{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"n":"b"}}]""");
+
+        var replies = JsonNode.Parse(Assert.Single(output.Frames))!.AsArray();
+        Assert.Equal(2, replies.Count);
+        Assert.Equal(1, replies[0]!["id"]!.GetValue<int>());
+        Assert.Equal("a", replies[0]!["result"]!["n"]!.GetValue<string>());
+        Assert.Equal(2, replies[1]!["id"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T252AMalformedBatchMemberDoesNotDropTheValidReply()
+    {
+        var output = new RecordingOutput();
+        var table = new AcpHandlerTable();
+        table.OnRequest("initialize", (_, _) => Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true }));
+        var dispatcher = new AcpJsonRpcDispatcher(table, output);
+
+        await dispatcher.HandleLineAsync(
+            """[{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}},{"jsonrpc":"2.0","id":2}]""");
+
+        var replies = JsonNode.Parse(Assert.Single(output.Frames))!.AsArray();
+        Assert.Equal(2, replies.Count);
+        Assert.Equal(1, replies[0]!["id"]!.GetValue<int>());
+        Assert.Null(replies[1]!["id"]);
+        Assert.Equal(-32600, replies[1]!["error"]!["code"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T253ANotificationOnlyBatchSendsNoFrame()
+    {
+        var output = new RecordingOutput();
+        var table = new AcpHandlerTable();
+        table.OnNotification("session/cancel", _ => { });
+        var dispatcher = new AcpJsonRpcDispatcher(table, output);
+
+        await dispatcher.HandleLineAsync(
+            """[{"jsonrpc":"2.0","method":"session/cancel","params":{}}]""");
+
+        Assert.Empty(output.Frames);
+    }
+
+    [Fact]
+    public async Task T254AResponseMemberInsideABatchIsInvalidRequest()
+    {
+        var output = new RecordingOutput();
+        var dispatcher = new AcpJsonRpcDispatcher(new AcpHandlerTable(), output);
+
+        await dispatcher.HandleLineAsync(
+            """[{"jsonrpc":"2.0","id":"hijack","result":{}}]""");
+
+        var replies = JsonNode.Parse(Assert.Single(output.Frames))!.AsArray();
+        var reply = Assert.Single(replies)!.AsObject();
+        Assert.Null(reply["id"]);
+        Assert.Equal(-32600, reply["error"]!["code"]!.GetValue<int>());
+    }
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];

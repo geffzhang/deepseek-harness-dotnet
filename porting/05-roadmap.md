@@ -57861,3 +57861,8 @@ set_config_option 钉会话在场、configId/value 字符串、标准 id；执�
 
 坏帧回 -32600 id=null 且连接保持；响应帧不回帧。只做单帧，不接 batch。
 B5 ACP 仍按 40–45% 口径。
+
+## §782 已落：ACP batch 分派（2026-12-01）
+
+非空 batch 聚合响应帧；notification 不回帧；畸形/响应劫持成员 -32600 id=null。
+只做 wire 层；B5 ACP 仍按 40–45% 口径。

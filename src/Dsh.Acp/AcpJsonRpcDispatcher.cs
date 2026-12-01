@@ -9,9 +9,9 @@ using Dsh.Sdk.Protocol;
 /// ACP 入站 JSON-RPC 帧的分派端：把 <see cref="AcpHandlerTable"/> 接到 NDJSON 写端。
 /// </summary>
 /// <remarks>
-/// 复用 B5 已有的 <see cref="IJsonRpcOutput"/>，不另造输出接口。响应帧只在 request 上产生；
-/// notification 即便抛错也不回帧。上游的错误分界照旧：ACP 自己抛的
-/// <see cref="AcpRequestException"/> 带原码，别的异常收敛成 <c>-32603</c>。
+/// 复用 B5 已有的 <see cref="IJsonRpcOutput"/>，不另造输出接口。单帧与非空 batch 都按上游
+/// <c>jsonrpc.test.js</c> 的 wire 面处理：request 回帧、notification 不回帧、畸形成员回
+/// <c>-32600</c>（id=null），同一批的响应聚成一个 JSON 数组帧。
 /// </remarks>
 public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutput output)
 {
@@ -21,7 +21,7 @@ public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutpu
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    /// <summary>处理一行入站 JSON-RPC。</summary>
+    /// <summary>处理一行入站 JSON-RPC（单帧或 batch）。</summary>
     public async Task HandleLineAsync(string line, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(line);
@@ -32,15 +32,47 @@ public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutpu
         }
         catch (JsonException)
         {
-            WriteError(null, AcpProtocolError.InvalidRequestCode, "invalid request");
+            Write(InvalidRequest());
             return;
         }
 
-        if (parsed is not JsonObject frame)
+        if (parsed is JsonArray batch)
         {
-            WriteError(null, AcpProtocolError.InvalidRequestCode, "invalid request");
+            var replies = await DispatchBatchAsync(batch, cancellationToken).ConfigureAwait(false);
+            if (replies.Count > 0) Write(new JsonArray(replies.Cast<JsonNode?>().ToArray()));
             return;
         }
+
+        var single = await DispatchNodeAsync(parsed, allowResponseShaped: true, cancellationToken)
+            .ConfigureAwait(false);
+        if (single.Count > 0) Write(single[0]);
+    }
+
+    private async Task<List<JsonObject>> DispatchBatchAsync(
+        JsonArray batch,
+        CancellationToken cancellationToken)
+    {
+        var replies = new List<JsonObject>();
+        if (batch.Count == 0)
+        {
+            replies.Add(InvalidRequest());
+            return replies;
+        }
+
+        foreach (var member in batch)
+        {
+            replies.AddRange(await DispatchNodeAsync(member, false, cancellationToken).ConfigureAwait(false));
+        }
+
+        return replies;
+    }
+
+    private async Task<List<JsonObject>> DispatchNodeAsync(
+        JsonNode? node,
+        bool allowResponseShaped,
+        CancellationToken cancellationToken)
+    {
+        if (node is not JsonObject frame) return [InvalidRequest()];
 
         var methodNode = frame["method"];
         var id = frame["id"];
@@ -50,14 +82,16 @@ public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutpu
 
         if (methodNode is null)
         {
-            // 响应帧（id + result/error）不是入站调用，SDK 不会给它回帧。
-            if (versionOk && IsValidId(id) && (frame["result"] is not null || frame["error"] is not null))
+            // 单帧响应不是入站调用；batch 里的响应成员是劫持，必须拒绝。
+            if (allowResponseShaped
+                && versionOk
+                && IsValidId(id)
+                && (frame["result"] is not null || frame["error"] is not null))
             {
-                return;
+                return [];
             }
 
-            WriteError(null, AcpProtocolError.InvalidRequestCode, "invalid request");
-            return;
+            return [InvalidRequest()];
         }
 
         if (!versionOk
@@ -65,8 +99,7 @@ public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutpu
             || named.GetValueKind() != JsonValueKind.String
             || (id is not null && !IsValidId(id)))
         {
-            WriteError(null, AcpProtocolError.InvalidRequestCode, "invalid request");
-            return;
+            return [InvalidRequest()];
         }
 
         var method = named.GetValue<string>();
@@ -77,22 +110,19 @@ public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutpu
         }
         catch (AcpRequestException error)
         {
-            if (id is not null) WriteError(id, error.Code, error.Message);
-            return;
+            return id is null
+                ? [InvalidRequest()]
+                : [Error(id, error.Code, error.Message)];
         }
 
         var parameters = frame["params"] as JsonObject ?? new JsonObject();
-
         if (kind == AcpMessageKind.Notification)
         {
             await handlers.DispatchAsync(method, parameters, cancellationToken).ConfigureAwait(false);
-            return;
+            return [];
         }
 
-        if (id is null)
-        {
-            return;
-        }
+        if (id is null) return [InvalidRequest()];
 
         try
         {
@@ -102,20 +132,16 @@ public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutpu
                 ["jsonrpc"] = "2.0",
                 ["id"] = id.DeepClone(),
             };
-            if (result is not null)
-            {
-                response["result"] = result.DeepClone();
-            }
-
-            Write(response);
+            if (result is not null) response["result"] = result.DeepClone();
+            return [response];
         }
         catch (AcpRequestException error)
         {
-            WriteError(id, error.Code, error.Message);
+            return [Error(id, error.Code, error.Message)];
         }
         catch (Exception error)
         {
-            WriteError(id, AcpProtocolError.InternalErrorCode, error.Message);
+            return [Error(id, AcpProtocolError.InternalErrorCode, error.Message)];
         }
     }
 
@@ -123,9 +149,10 @@ public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutpu
         id is JsonValue value
         && value.GetValueKind() is JsonValueKind.String or JsonValueKind.Number;
 
-    private void Write(JsonObject frame) => output.Write(frame.ToJsonString(WireOptions) + "\n");
+    private static JsonObject InvalidRequest() =>
+        Error(null, AcpProtocolError.InvalidRequestCode, "invalid request");
 
-    private void WriteError(JsonNode? id, int code, string message) => Write(new JsonObject
+    private static JsonObject Error(JsonNode? id, int code, string message) => new()
     {
         ["jsonrpc"] = "2.0",
         ["id"] = id?.DeepClone() ?? JsonValue.Create((string?)null)!,
@@ -134,5 +161,7 @@ public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutpu
             ["code"] = code,
             ["message"] = message,
         },
-    });
+    };
+
+    private void Write(JsonNode frame) => output.Write(frame.ToJsonString(WireOptions) + "\n");
 }
