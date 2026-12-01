@@ -57736,3 +57736,8 @@ C313 仍 gap：真实 node/python provider 未落。
 
 initialize 应答的纯投影落地；不是 handler，桥本体与 inflight 状态机仍缺。
 N008 早已 accepted、状态不改；B5 ACP 仍按 40–45% 口径，未宣称方法面闭环。
+
+## §757 已落：ACP 工作目录身份比较（2026-12-01）
+
+SameDirectory 按物理身份优先、词法回退；仍是零件层，未接 resume handler。
+N008 早已 accepted、状态不改；B5 ACP 仍按 40–45% 口径。

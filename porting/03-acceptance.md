@@ -10291,3 +10291,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T148–T150；`mut_acp_initialize.py` 4/4 全咬。
 - ⚠️ 只落投影，不是 handler；桥本体与 inflight 状态机仍缺。`N008` 早已是 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8848 通过 / 13 跳过 / 0 失败（8861）**（直跑 exe 口径；`Dsh.Acp.Tests` 82 → **85**，其余 70 格与 §755 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §757 B5 ACP：工作目录身份比较（2026-12-01）
+- `AcpWorkspaceIdentity.SameDirectory` 落 upstream `sameDirectory`：缺 stored cwd 即不等；存在目录按注入的 realpath 物理身份比较；任一解析失败退回词法 resolve；物理不等不被相同拼写盖过。
+- **判据**：T151–T155；`mut_acp_workspace.py` 4/4 全咬。
+- ⚠️ 仍是零件层，没有接入 `session/resume` handler；桥本体与 inflight 状态机仍缺。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8853 通过 / 13 跳过 / 0 失败（8866）**（直跑 exe 口径；`Dsh.Acp.Tests` 85 → **90**，其余 70 格与 §756 逐位一致）。差异账 **462** 条，状态分布不变。
