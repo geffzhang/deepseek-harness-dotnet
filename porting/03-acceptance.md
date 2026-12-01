@@ -10393,3 +10393,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T216–T220；`mut_acp_session_registry.py` 4/4 全咬。
 - ⚠️ 只管注册表与 no-op，不拥有 agent 生命周期/持久化头；完整桥与互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8918 通过 / 13 跳过 / 0 失败（8931）**（直跑 exe 口径；`Dsh.Acp.Tests` 150 → **155**，其余 70 格与 §772 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §774 B5 ACP：最小 handler 接线（2026-12-01）
+- `AcpBridgeHandlers.Register` 把 authenticate / session/new / session/list / session/close 挂到 handler 表并走完整 JSON-RPC：new 真建会话、list 真出 sessions、close 真关且重复关仍成功、相对 cwd 按 -32602 返回。
+- **判据**：T221–T224；`mut_acp_bridge_handlers.py` 4/4 全咬。
+- ⚠️ 不接 agent / prompt / 持久化头；完整桥与互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8922 通过 / 13 跳过 / 0 失败（8935）**（直跑 exe 口径；`Dsh.Acp.Tests` 155 → **159**，其余 70 格与 §773 逐位一致）。差异账 **462** 条，状态分布不变。

@@ -57821,3 +57821,8 @@ handler 表接到帧层写端：request 按 id 回帧，notification 不回，�
 
 创建/关闭/列表 + no-op authenticate；排序、cwd、游标都按上游。
 不拥有 agent 生命周期与持久化头；B5 ACP 仍按 40–45% 口径。
+
+## §774 已落：ACP 最小 handler 接线（2026-12-01）
+
+四格 handler 经 JSON-RPC：new/list/close/authenticate。
+不接 agent/prompt/持久化头；B5 ACP 仍按 40–45% 口径。

@@ -1,0 +1,72 @@
+namespace Dsh.Acp;
+
+using System.Text.Json.Nodes;
+
+/// <summary>
+/// 把最小会话注册表挂到 ACP handler 表的四格（上游 <c>index.ts:384-391</c> 的子集）。
+/// </summary>
+/// <remarks>
+/// 只覆盖上游有直接判据的最简路径：no-op authenticate、创建会话、列出活跃会话、
+/// 关闭会话。这里不接 agent、持久化头、prompt 与 model 配置；多出来的能力不假装成功。
+/// </remarks>
+public static class AcpBridgeHandlers
+{
+    /// <summary>注册四格 handler。</summary>
+    public static void Register(AcpHandlerTable table, AcpSessionRegistry registry)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(registry);
+
+        table.OnRequest("authenticate", AcpSimpleHandlers.Authenticate);
+        table.OnRequest("session/new", (parameters, _) =>
+        {
+            var cwd = RequireString(parameters, "cwd");
+            try
+            {
+                var sessionId = registry.Create(cwd);
+                return System.Threading.Tasks.Task.FromResult<JsonNode?>(new JsonObject { ["sessionId"] = sessionId });
+            }
+            catch (ArgumentException error)
+            {
+                return System.Threading.Tasks.Task.FromException<JsonNode?>(AcpProtocolError.InvalidParams(error.Message));
+            }
+        });
+        table.OnRequest("session/list", (parameters, _) =>
+        {
+            var cwd = OptionalString(parameters, "cwd");
+            var cursor = OptionalString(parameters, "cursor");
+            try
+            {
+                var (page, nextCursor) = registry.List(cwd, cursor);
+                var result = new JsonObject
+                {
+                    ["sessions"] = new JsonArray(
+                        page.Select(entry => (JsonNode?)new JsonObject
+                        {
+                            ["sessionId"] = entry.SessionId,
+                            ["cwd"] = entry.Cwd,
+                        }).ToArray()),
+                };
+                if (nextCursor is not null) result["nextCursor"] = nextCursor;
+                return System.Threading.Tasks.Task.FromResult<JsonNode?>(result);
+            }
+            catch (Exception error) when (error is ArgumentException or FormatException)
+            {
+                return System.Threading.Tasks.Task.FromException<JsonNode?>(AcpProtocolError.InvalidParams(error.Message));
+            }
+        });
+        table.OnRequest("session/close", (parameters, _) =>
+        {
+            var sessionId = RequireString(parameters, "sessionId");
+            registry.Close(sessionId);
+            return System.Threading.Tasks.Task.FromResult<JsonNode?>(new JsonObject());
+        });
+    }
+
+    private static string RequireString(JsonObject parameters, string name) =>
+        OptionalString(parameters, name)
+        ?? throw AcpProtocolError.InvalidParams($"{name} requires a string");
+
+    private static string? OptionalString(JsonObject parameters, string name) =>
+        parameters[name] is JsonValue value ? value.GetValue<string>() : null;
+}
