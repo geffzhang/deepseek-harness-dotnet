@@ -10285,3 +10285,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T2562–T2566；`mut_ptc_bindings.py` 4/4 全咬。
 - ⚠️ `C313` **保持 gap**：真实 node/python provider 与执行隔离仍未落。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8845 通过 / 13 跳过 / 0 失败（8858）**（直跑 exe 口径；`Dsh.Ptc.Runtime.Tests` 22 → **29**，其余 70 格与 §754 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §756 B5 ACP：initialize 能力广告投影（2026-12-01）
+- `AcpInitialize.Project` 落 `initialize` 应答的纯投影：protocolVersion=1 不跟随请求、固定 agentInfo、mcp.http=true、prompt.image 由已落能力位决定、audio/embeddedContext=false、close/list/resume 为空对象、authMethods=[]、无 `_meta`。
+- **判据**：T148–T150；`mut_acp_initialize.py` 4/4 全咬。
+- ⚠️ 只落投影，不是 handler；桥本体与 inflight 状态机仍缺。`N008` 早已是 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8848 通过 / 13 跳过 / 0 失败（8861）**（直跑 exe 口径；`Dsh.Acp.Tests` 82 → **85**，其余 70 格与 §755 逐位一致）。差异账 **462** 条，状态分布不变。

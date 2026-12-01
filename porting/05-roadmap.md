@@ -57731,3 +57731,8 @@ C313 仍 gap：真实 node/python provider 未落。
 
 PortableIdentifiers 四表进入 ResolveWithPolicy；绑定全局、错误类、成员名统一前置校验。
 C313 仍 gap：真实 node/python provider 未落。
+
+## §756 已落：ACP initialize 能力广告投影（2026-12-01）
+
+initialize 应答的纯投影落地；不是 handler，桥本体与 inflight 状态机仍缺。
+N008 早已 accepted、状态不改；B5 ACP 仍按 40–45% 口径，未宣称方法面闭环。
