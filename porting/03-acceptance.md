@@ -10339,3 +10339,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T180–T183（`turns.spec.ts:174/883`）；`mut_acp_output_error.py` 4/4 全咬。
 - ⚠️ 只落归因，不是完整 inflight 状态机；输出队列、通知与 teardown 仍缺。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8881 通过 / 13 跳过 / 0 失败（8894）**（直跑 exe 口径；`Dsh.Acp.Tests` 114 → **118**，其余 70 格与 §763 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §765 B5 ACP：取消完成门（2026-12-01）
+- `AcpCancelCompletionGate.ShouldComplete` 落 `onAgentStatus`：只有已入队、准入已 abort、且代理回到 idle（或取消本就从 idle 开始）才结算 cancellationDone；维护任务后的 running 不被误读，idle 起点取消也不必等第二次 idle。
+- **判据**：T184–T187；`mut_acp_cancel_completion.py` 4/4 全咬。
+- ⚠️ 仍是纯门，不持状态、不接通知；完整 inflight 状态机仍缺。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8885 通过 / 13 跳过 / 0 失败（8898）**（直跑 exe 口径；`Dsh.Acp.Tests` 118 → **122**，其余 70 格与 §764 逐位一致）。差异账 **462** 条，状态分布不变。
