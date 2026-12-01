@@ -201,6 +201,63 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal("session is not resumable: missing", response["error"]!["message"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task T241AConfigChangeForAnUnknownSessionIsRejected()
+    {
+        var (dispatcher, output, _) = Make();
+
+        var response = await SendAsync(dispatcher, output, "session/set_config_option",
+            new JsonObject { ["sessionId"] = "missing", ["configId"] = "model", ["value"] = "x" });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("unknown session: missing", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T242ANonStringConfigValueIsRejected()
+    {
+        var (dispatcher, output, _) = Make();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/set_config_option",
+            new JsonObject { ["sessionId"] = sessionId, ["configId"] = "model", ["value"] = 7 });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("value requires a string", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T243AnUnknownConfigIdIsRejected()
+    {
+        var (dispatcher, output, _) = Make();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/set_config_option",
+            new JsonObject { ["sessionId"] = sessionId, ["configId"] = "private_option", ["value"] = "x" });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("unknown session config option: private_option", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T244AnAdmittedConfigChangeFailsLoud()
+    {
+        var (dispatcher, output, _) = Make();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/set_config_option",
+            new JsonObject { ["sessionId"] = sessionId, ["configId"] = "model", ["value"] = "advertised" });
+
+        Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+        Assert.Null(response["result"]);
+    }
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];

@@ -57846,3 +57846,8 @@ handler 表接到帧层写端：request 按 id 回帧，notification 不回，�
 
 session/list 改为列已关闭持久化头；resume 入口钉活跃拒绝/一次 stat/cwd 匹配，执行仍 fail loud。
 不恢复 agent；B5 ACP 仍按 40–45% 口径。
+
+## §779 已落：ACP 配置选项入口门（2026-12-01）
+
+set_config_option 钉会话在场、configId/value 字符串、标准 id；执行仍 fail loud。
+不接 catalog/agent/并发串行化；B5 ACP 仍按 40–45% 口径。

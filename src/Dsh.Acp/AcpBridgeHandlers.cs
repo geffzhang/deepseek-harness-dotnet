@@ -67,6 +67,21 @@ public static class AcpBridgeHandlers
                 return System.Threading.Tasks.Task.FromException<JsonNode?>(AcpProtocolError.InvalidParams(error.Message));
             }
         });
+        table.OnRequest("session/set_config_option", (parameters, _) =>
+        {
+            try
+            {
+                AcpConfigOptionRequestGate.Admit(registry, parameters);
+            }
+            catch (AcpRequestException error)
+            {
+                return System.Threading.Tasks.Task.FromException<JsonNode?>(error);
+            }
+
+            // 没有 catalog / agent 状态，不写选择、不伪造 configOptions。
+            return System.Threading.Tasks.Task.FromException<JsonNode?>(
+                AcpProtocolError.Internal("session/set_config_option execution is not implemented"));
+        });
         table.OnRequest("session/resume", (parameters, _) =>
         {
             try

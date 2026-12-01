@@ -10423,3 +10423,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `AcpResumeRequestGate` 钉活跃拒绝、一次 stat、cwd 匹配；已准入仍 -32603 fail loud，不伪造 configOptions。T237–T240，`mut_acp_session_resume.py` 4/4 全咬。
 - ⚠️ 不恢复 agent、不接持久化存储；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8938 通过 / 13 跳过 / 0 失败（8951）**（直跑 exe 口径；`Dsh.Acp.Tests` 171 → **175**，其余 70 格与 §777 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §779 B5 ACP：配置选项入口门（2026-12-01）
+- `AcpConfigOptionRequestGate.Admit` 挂到 session/set_config_option：会话必须在场；configId / value 必须是字符串；非标准 id 按 upstream 文案拒绝；已准入仍 -32603 fail loud，不写选择、不伪造 configOptions。
+- **判据**：T241–T244；`mut_acp_config_option_gate.py` 4/4 全咬。
+- ⚠️ 不接 catalog / agent / 并发串行化，不校验具体可选值；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8942 通过 / 13 跳过 / 0 失败（8955）**（直跑 exe 口径；`Dsh.Acp.Tests` 175 → **179**，其余 70 格与 §778 逐位一致）。差异账 **462** 条，状态分布不变。
