@@ -57806,3 +57806,8 @@ SettlementPolicy 定六档优先：取消、输出失败、agent 错误、缺终
 
 注册按分类校验；request 有响应、notification 无响应；缺 handler fail loud。
 不接传输与业务；B5 ACP 仍按 40–45% 口径。
+
+## §771 已落：ACP 入站帧分派（2026-12-01）
+
+handler 表接到帧层写端：request 按 id 回帧，notification 不回，未知方法 -32601。
+没有真正 stdio 装载，不是完整桥；B5 ACP 仍按 40–45% 口径。

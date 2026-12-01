@@ -10375,3 +10375,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T204–T207；`mut_acp_handler_table.py` 4/4 全咬。
 - ⚠️ 不接传输与业务 handler；桥本体与互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8905 通过 / 13 跳过 / 0 失败（8918）**（直跑 exe 口径；`Dsh.Acp.Tests` 138 → **142**，其余 70 格与 §769 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §771 B5 ACP：入站帧分派（2026-12-01）
+- `AcpJsonRpcDispatcher` 把 handler 表接到 `IJsonRpcOutput`：request 按 id 回一帧（ACP 原码、其它异常 -32603），notification 不回帧，未知方法带 id 回 -32601。
+- **判据**：T208–T211；`mut_acp_jsonrpc_dispatcher.py` 4/4 全咬。
+- ⚠️ 只接了帧层写端与分派，没有真正 stdio 输入/输出装载；完整桥与互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8909 通过 / 13 跳过 / 0 失败（8922）**（直跑 exe 口径；`Dsh.Acp.Tests` 142 → **146**，其余 70 格与 §770 逐位一致）。差异账 **462** 条，状态分布不变。

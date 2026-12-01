@@ -1449,3 +1449,11 @@ client notification 反向打进 server 也算未知方法，不能靠名字长�
 注册阶段也要卡住 request/notification 混用，避免以后有人把 cancel 注册成 request。
 
 **同族**：§769（未知方法要带名字回给调用方）、§768（方法面按桥注册算）。
+
+## §771 追加：分派层只管帧形，不管业务
+
+接帧层时的判据要落在帧形上：request 按 id 回一帧、notification 不回、
+ACP 错误码原样透传、未知方法带 id 回 -32601。业务 handler 的正确性不归这层，
+这层也不能替 handler 把失败吞成空结果。
+
+**同族**：§770（缺 handler fail loud）、§769（未知方法带名字回给调用方）。

@@ -43,6 +43,11 @@
       ⇒ 无循环；装载集合按 `src/*/*.csproj` 计数，加一条引用不改变 47/47。
     -->
     <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
+    <!--
+      §771：ACP 桥的入站分派要复用 B5 已经落地的 NDJSON 帧层写端（IJsonRpcOutput），
+      不在这里另造一个输出接口。Dsh.Sdk.Protocol 零 ProjectReference，方向单向。
+    -->
+    <ProjectReference Include="..\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
   </ItemGroup>
 
 </Project>
