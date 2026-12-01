@@ -57746,3 +57746,8 @@ N008 早已 accepted、状态不改；B5 ACP 仍按 40–45% 口径。
 
 AgentOptions 用 Optional 表达缺席键；InitialSelection 只在 provider/model 都在时给路由。
 仍是零件层，未接 newSession handler；B5 ACP 仍按 40–45% 口径。
+
+## §759 已落：ACP prompt 准入槽（2026-12-01）
+
+单会话只放一个 in-flight prompt；并发只一个赢家；租约幂等释放。
+只是状态机第一道门，不是完整 inflight；B5 ACP 仍按 40–45% 口径。

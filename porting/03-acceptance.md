@@ -10303,3 +10303,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T156–T159；`mut_acp_deployment.py` 4/4 全咬。
 - ⚠️ 仍是零件层，没有接 newSession handler；桥本体与 inflight 状态机仍缺。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8857 通过 / 13 跳过 / 0 失败（8870）**（直跑 exe 口径；`Dsh.Acp.Tests` 90 → **94**，其余 70 格与 §757 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §759 B5 ACP：prompt 准入槽（2026-12-01）
+- `AcpPromptSlot` 落状态机第一道门：同一会话只放一个 in-flight prompt；并发准入只有一个赢家；重复给 invalidParams(-32602) 与 `a prompt is already in flight for this session`；租约释放幂等且不误放后来者。
+- **判据**：T160–T163；上游直接判据 `turns.spec.ts:317/369`、`multi-session.spec.ts:65`；`mut_acp_prompt_slot.py` 5/5 全咬。
+- ⚠️ 只落单槽，不是完整 inflight 状态机；取消、错误归一、回合结算与 teardown 仍缺。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8861 通过 / 13 跳过 / 0 失败（8874）**（直跑 exe 口径；`Dsh.Acp.Tests` 94 → **98**，其余 70 格与 §758 逐位一致）。差异账 **462** 条，状态分布不变。
