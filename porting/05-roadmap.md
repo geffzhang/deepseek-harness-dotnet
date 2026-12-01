@@ -57751,3 +57751,8 @@ AgentOptions 用 Optional 表达缺席键；InitialSelection 只在 provider/mod
 
 单会话只放一个 in-flight prompt；并发只一个赢家；租约幂等释放。
 只是状态机第一道门，不是完整 inflight；B5 ACP 仍按 40–45% 口径。
+
+## §760 已落：ACP cancel 分派（2026-12-01）
+
+CancelPolicy 分四路：自主工作、准入中、已入队首取、重复取消。
+仍是策略层，不是完整 inflight；B5 ACP 仍按 40–45% 口径。
