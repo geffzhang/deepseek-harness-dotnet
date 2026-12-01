@@ -10417,3 +10417,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T233–T236；`mut_acp_bridge_host.py` 4/4 全咬。
 - ⚠️ 不碰 Console，没有进程级 main；不接 agent / 内容解析 / 生命周期；完整互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8934 通过 / 13 跳过 / 0 失败（8947）**（直跑 exe 口径；`Dsh.Acp.Tests` 167 → **171**，其余 70 格与 §776 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §778 B5 ACP：列表语义更正与 resume 入口门（2026-12-01）
+- ⚠️ **更正**：先前把 `session/list` 写成“列活跃会话”是读错判据；上游 `index.ts:308-325` 过滤 active/activating/ctx.sessions，列的是已关闭的持久化头。`AcpSessionRegistry` 改为 active/persisted 分表，`Close` 搬迁，`List` 只列 persisted。T216/T217/T222 已修正。
+- `AcpResumeRequestGate` 钉活跃拒绝、一次 stat、cwd 匹配；已准入仍 -32603 fail loud，不伪造 configOptions。T237–T240，`mut_acp_session_resume.py` 4/4 全咬。
+- ⚠️ 不恢复 agent、不接持久化存储；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8938 通过 / 13 跳过 / 0 失败（8951）**（直跑 exe 口径；`Dsh.Acp.Tests` 171 → **175**，其余 70 格与 §777 逐位一致）。差异账 **462** 条，状态分布不变。

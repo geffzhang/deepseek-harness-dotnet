@@ -57841,3 +57841,8 @@ handler 表接到帧层写端：request 按 id 回帧，notification 不回，�
 
 输入/输出/注册表/handler/分派按注册顺序接成一座桥；字节流走通 7 类消息。
 不碰 Console、没有 main；不接 agent/内容/生命周期；B5 ACP 仍按 40–45% 口径。
+
+## §778 已落：ACP 列表语义更正与 resume 入口门（2026-12-01）
+
+session/list 改为列已关闭持久化头；resume 入口钉活跃拒绝/一次 stat/cwd 匹配，执行仍 fail loud。
+不恢复 agent；B5 ACP 仍按 40–45% 口径。

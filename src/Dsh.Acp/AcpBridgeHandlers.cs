@@ -67,6 +67,21 @@ public static class AcpBridgeHandlers
                 return System.Threading.Tasks.Task.FromException<JsonNode?>(AcpProtocolError.InvalidParams(error.Message));
             }
         });
+        table.OnRequest("session/resume", (parameters, _) =>
+        {
+            try
+            {
+                AcpResumeRequestGate.Admit(registry, parameters);
+            }
+            catch (AcpRequestException error)
+            {
+                return System.Threading.Tasks.Task.FromException<JsonNode?>(error);
+            }
+
+            // 入口已过，但不恢复 agent，也不伪造 configOptions。
+            return System.Threading.Tasks.Task.FromException<JsonNode?>(
+                AcpProtocolError.Internal("session/resume execution is not implemented"));
+        });
         table.OnRequest("session/close", (parameters, _) =>
         {
             var sessionId = RequireString(parameters, "sessionId");

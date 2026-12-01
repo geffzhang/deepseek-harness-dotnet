@@ -18,10 +18,12 @@ public sealed class AcpSessionRegistryTests
         Assert.True(registry.Close(first));
         Assert.False(registry.Close(first));
         Assert.False(registry.Contains(first));
+        Assert.True(registry.IsPersisted(first));
         Assert.True(registry.Contains(second));
+        Assert.False(registry.IsPersisted(second));
 
         var listed = registry.List().Page;
-        Assert.Equal([second], listed.Select(entry => entry.SessionId));
+        Assert.Equal([first], listed.Select(entry => entry.SessionId));
     }
 
     [Fact]
@@ -30,6 +32,8 @@ public sealed class AcpSessionRegistryTests
         var registry = new AcpSessionRegistry();
         var first = registry.Create(Path.Combine(Path.GetTempPath(), "first"));
         var second = registry.Create(Path.Combine(Path.GetTempPath(), "second"));
+        registry.Close(first);
+        registry.Close(second);
 
         var listed = registry.List().Page;
 

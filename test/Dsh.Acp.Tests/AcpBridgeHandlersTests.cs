@@ -138,6 +138,69 @@ public sealed class AcpBridgeHandlersTests
         Assert.Empty(session["resume"]!.AsObject());
     }
 
+    [Fact]
+    public async Task T237ResumingAnActiveSessionIsRejected()
+    {
+        var (dispatcher, output, _) = Make();
+        var cwd = Path.GetTempPath();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = cwd, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/resume",
+            new JsonObject { ["sessionId"] = sessionId, ["cwd"] = cwd });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal($"session is already active: {sessionId}", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T238AResumableHeaderFailsLoudInsteadOfFakingConfigOptions()
+    {
+        var (dispatcher, output, _) = Make();
+        var cwd = Path.GetTempPath();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = cwd, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+
+        var response = await SendAsync(dispatcher, output, "session/resume",
+            new JsonObject { ["sessionId"] = sessionId, ["cwd"] = cwd });
+
+        Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+        Assert.Null(response["result"]);
+    }
+
+    [Fact]
+    public async Task T239AResumeWithAMismatchedCwdIsRejected()
+    {
+        var (dispatcher, output, _) = Make();
+        var cwd = Path.GetTempPath();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = cwd, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+        var other = Path.Combine(cwd, "other");
+
+        var response = await SendAsync(dispatcher, output, "session/resume",
+            new JsonObject { ["sessionId"] = sessionId, ["cwd"] = other });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal($"session cwd does not match: {other}", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T240AnUnknownResumeIdIsNotResumable()
+    {
+        var (dispatcher, output, _) = Make();
+
+        var response = await SendAsync(dispatcher, output, "session/resume",
+            new JsonObject { ["sessionId"] = "missing", ["cwd"] = Path.GetTempPath() });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("session is not resumable: missing", response["error"]!["message"]!.GetValue<string>());
+    }
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];
@@ -196,7 +259,9 @@ public sealed class AcpBridgeHandlersTests
         await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
 
         var listed = await SendAsync(dispatcher, output, "session/list", new JsonObject());
-        Assert.Empty(listed["result"]!["sessions"]!.AsArray());
+        var sessions = listed["result"]!["sessions"]!.AsArray();
+        var item = Assert.Single(sessions)!.AsObject();
+        Assert.Equal(sessionId, item["sessionId"]!.GetValue<string>());
         Assert.Null(listed["result"]!["nextCursor"]);
     }
 
