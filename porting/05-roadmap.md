@@ -57811,3 +57811,8 @@ SettlementPolicy 定六档优先：取消、输出失败、agent 错误、缺终
 
 handler 表接到帧层写端：request 按 id 回帧，notification 不回，未知方法 -32601。
 没有真正 stdio 装载，不是完整桥；B5 ACP 仍按 40–45% 口径。
+
+## §772 已落：ACP stdio 输入桥（2026-12-01）
+
+增量 UTF-8 + LF 切行 + CRLF 兼容 + End 吐尾行 + 坏行隔离。
+靠宿主注入真实输入输出，没有进程级 main；B5 ACP 仍按 40–45% 口径。

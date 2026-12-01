@@ -10381,3 +10381,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T208–T211；`mut_acp_jsonrpc_dispatcher.py` 4/4 全咬。
 - ⚠️ 只接了帧层写端与分派，没有真正 stdio 输入/输出装载；完整桥与互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8909 通过 / 13 跳过 / 0 失败（8922）**（直跑 exe 口径；`Dsh.Acp.Tests` 142 → **146**，其余 70 格与 §770 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §772 B5 ACP：stdio 输入桥（2026-12-01）
+- `AcpStdioBridge` 把 `IJsonRpcInput` 字节流按增量 UTF-8 解码、按 LF 切行喂给入站分派；CRLF 兼容、End 吐尾行、坏行不毒死后续行。
+- **判据**：T212–T215；`mut_acp_stdio_bridge.py` 4/4 全咬。
+- ⚠️ 仍靠宿主注入真实 IJsonRpcInput/IJsonRpcOutput，没有进程级 main；完整桥与互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8913 通过 / 13 跳过 / 0 失败（8926）**（直跑 exe 口径；`Dsh.Acp.Tests` 146 → **150**，其余 70 格与 §771 逐位一致）。差异账 **462** 条，状态分布不变。
