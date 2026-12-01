@@ -57801,3 +57801,8 @@ SettlementPolicy 定六档优先：取消、输出失败、agent 错误、缺终
 
 按注册面分 request/notification；未注册与反向 client notification 一律 -32601。
 只是分类与错误，不接 handler/传输；B5 ACP 仍按 40–45% 口径。
+
+## §770 已落：ACP 处理器注册表（2026-12-01）
+
+注册按分类校验；request 有响应、notification 无响应；缺 handler fail loud。
+不接传输与业务；B5 ACP 仍按 40–45% 口径。

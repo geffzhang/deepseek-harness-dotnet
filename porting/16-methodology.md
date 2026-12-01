@@ -1441,3 +1441,11 @@ SDK 暴露几十个 AGENT_METHODS，但桥只注册九格；多一列就是编�
 client notification 反向打进 server 也算未知方法，不能靠名字长得像就放行。
 
 **同族**：§768（方法面按桥注册算）、§614（错误码与分类两者都要钉）。
+
+## §770 追加：缺 handler 不是 unknown method，但同样 fail loud
+
+方法在注册面里、handler 没接上时，不能返回一个空对象假装成功（那会把
+“没实现”伪装成“能力正常”）。本仓按 -32601 fail loud，并把对应判据钉住；
+注册阶段也要卡住 request/notification 混用，避免以后有人把 cancel 注册成 request。
+
+**同族**：§769（未知方法要带名字回给调用方）、§768（方法面按桥注册算）。
