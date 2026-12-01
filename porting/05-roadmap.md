@@ -57781,3 +57781,8 @@ SettlementPolicy 定六档优先：取消、输出失败、agent 错误、缺终
 
 取消完成要同时钉：已入队、准入已 abort、idle 或 idle 起点。
 只是纯门，不是完整 inflight；B5 ACP 仍按 40–45% 口径。
+
+## §766 已落：ACP teardown 失败聚合（2026-12-01）
+
+零失败干净关；一条原样抛；多条按原顺序聚合并带前缀。
+只落合并，不执行 teardown；B5 ACP 仍按 40–45% 口径。
