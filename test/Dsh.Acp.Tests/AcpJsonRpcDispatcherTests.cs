@@ -73,6 +73,41 @@ public sealed class AcpJsonRpcDispatcherTests
     }
 
     [Fact]
+    public async Task T245AResponseFrameIsOneNewlineTerminatedLine()
+    {
+        var output = new RecordingOutput();
+        var table = new AcpHandlerTable();
+        table.OnRequest("initialize", (_, _) => Task.FromResult<JsonNode?>(new JsonObject()));
+        var dispatcher = new AcpJsonRpcDispatcher(table, output);
+
+        await dispatcher.HandleLineAsync("""
+            {"jsonrpc":"2.0","id":"line","method":"initialize","params":{}}
+            """);
+
+        var frame = Assert.Single(output.Frames);
+        Assert.EndsWith("\n", frame, StringComparison.Ordinal);
+        Assert.Equal(1, frame.Count(value => value == '\n'));
+    }
+
+    [Fact]
+    public async Task T246NonAsciiDetailIsNotEscapedOnTheWire()
+    {
+        var output = new RecordingOutput();
+        var table = new AcpHandlerTable();
+        table.OnRequest("initialize", (_, _) => Task.FromException<JsonNode?>(
+            AcpProtocolError.InvalidParams("cwd 必须是绝对路径")));
+        var dispatcher = new AcpJsonRpcDispatcher(table, output);
+
+        await dispatcher.HandleLineAsync("""
+            {"jsonrpc":"2.0","id":"utf8","method":"initialize","params":{}}
+            """);
+
+        var frame = Assert.Single(output.Frames);
+        Assert.Contains("cwd 必须是绝对路径", frame);
+        Assert.DoesNotContain("\\u", frame, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task T211AnUnknownRequestGetsMethodNotFoundWithItsId()
     {
         var output = new RecordingOutput();

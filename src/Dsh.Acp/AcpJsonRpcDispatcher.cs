@@ -1,5 +1,7 @@
 namespace Dsh.Acp;
 
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dsh.Sdk.Protocol;
 
@@ -13,6 +15,12 @@ using Dsh.Sdk.Protocol;
 /// </remarks>
 public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutput output)
 {
+    /// <summary>与 B5 帧层一致：不做 ASCII 转义，否则非 ASCII 文案与 JSON.stringify 不同。</summary>
+    private static readonly JsonSerializerOptions WireOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
     /// <summary>处理一行入站 JSON-RPC。</summary>
     public async Task HandleLineAsync(string line, CancellationToken cancellationToken = default)
     {
@@ -78,7 +86,7 @@ public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutpu
         }
     }
 
-    private void Write(JsonObject frame) => output.Write(frame.ToJsonString());
+    private void Write(JsonObject frame) => output.Write(frame.ToJsonString(WireOptions) + "\n");
 
     private void WriteError(JsonNode id, int code, string message) => Write(new JsonObject
     {

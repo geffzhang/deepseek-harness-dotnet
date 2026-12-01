@@ -10429,3 +10429,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T241–T244；`mut_acp_config_option_gate.py` 4/4 全咬。
 - ⚠️ 不接 catalog / agent / 并发串行化，不校验具体可选值；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8942 通过 / 13 跳过 / 0 失败（8955）**（直跑 exe 口径；`Dsh.Acp.Tests` 175 → **179**，其余 70 格与 §778 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §780 B5 ACP：NDJSON 写帧更正（2026-12-01）
+- ⚠️ 更正：先前 ACP 分派端写响应帧没带 `\n`，真实 stdio 会把两帧粘成一行；System.Text.Json 默认还把非 ASCII 转义，与上游 JSON.stringify 不同。
+- `AcpJsonRpcDispatcher.Write` 改为与 B5 帧层一致：`UnsafeRelaxedJsonEscaping` + 单行 `\n` 结尾。判据 T245–T246，`mut_acp_ndjson_write.py` 4/4 全咬。
+- ⚠️ 只修写帧，不碰输入解码；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8944 通过 / 13 跳过 / 0 失败（8957）**（直跑 exe 口径；`Dsh.Acp.Tests` 179 → **181**，其余 70 格与 §779 逐位一致）。差异账 **462** 条，状态分布不变。

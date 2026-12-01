@@ -57851,3 +57851,8 @@ session/list 改为列已关闭持久化头；resume 入口钉活跃拒绝/一�
 
 set_config_option 钉会话在场、configId/value 字符串、标准 id；执行仍 fail loud。
 不接 catalog/agent/并发串行化；B5 ACP 仍按 40–45% 口径。
+
+## §780 已落：ACP NDJSON 写帧更正（2026-12-01）
+
+响应帧单行 `\n` 结尾，非 ASCII 不转义，与 B5 帧层一致。
+只修写帧；B5 ACP 仍按 40–45% 口径。
