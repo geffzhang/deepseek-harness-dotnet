@@ -25,18 +25,51 @@ public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutpu
     public async Task HandleLineAsync(string line, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(line);
-        if (JsonNode.Parse(line) is not JsonObject frame)
+        JsonNode? parsed;
+        try
         {
+            parsed = JsonNode.Parse(line);
+        }
+        catch (JsonException)
+        {
+            WriteError(null, AcpProtocolError.InvalidRequestCode, "invalid request");
             return;
         }
 
-        if (frame["method"] is not JsonValue methodNode)
+        if (parsed is not JsonObject frame)
         {
+            WriteError(null, AcpProtocolError.InvalidRequestCode, "invalid request");
             return;
         }
 
-        var method = methodNode.GetValue<string>();
+        var methodNode = frame["method"];
         var id = frame["id"];
+        var versionOk = frame["jsonrpc"] is JsonValue version
+            && version.GetValueKind() == JsonValueKind.String
+            && string.Equals(version.GetValue<string>(), "2.0", StringComparison.Ordinal);
+
+        if (methodNode is null)
+        {
+            // 响应帧（id + result/error）不是入站调用，SDK 不会给它回帧。
+            if (versionOk && IsValidId(id) && (frame["result"] is not null || frame["error"] is not null))
+            {
+                return;
+            }
+
+            WriteError(null, AcpProtocolError.InvalidRequestCode, "invalid request");
+            return;
+        }
+
+        if (!versionOk
+            || methodNode is not JsonValue named
+            || named.GetValueKind() != JsonValueKind.String
+            || (id is not null && !IsValidId(id)))
+        {
+            WriteError(null, AcpProtocolError.InvalidRequestCode, "invalid request");
+            return;
+        }
+
+        var method = named.GetValue<string>();
         AcpMessageKind kind;
         try
         {
@@ -86,12 +119,16 @@ public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutpu
         }
     }
 
+    private static bool IsValidId(JsonNode? id) =>
+        id is JsonValue value
+        && value.GetValueKind() is JsonValueKind.String or JsonValueKind.Number;
+
     private void Write(JsonObject frame) => output.Write(frame.ToJsonString(WireOptions) + "\n");
 
-    private void WriteError(JsonNode id, int code, string message) => Write(new JsonObject
+    private void WriteError(JsonNode? id, int code, string message) => Write(new JsonObject
     {
         ["jsonrpc"] = "2.0",
-        ["id"] = id.DeepClone(),
+        ["id"] = id?.DeepClone() ?? JsonValue.Create((string?)null)!,
         ["error"] = new JsonObject
         {
             ["code"] = code,

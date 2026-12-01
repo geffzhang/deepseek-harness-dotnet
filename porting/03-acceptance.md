@@ -10435,3 +10435,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `AcpJsonRpcDispatcher.Write` 改为与 B5 帧层一致：`UnsafeRelaxedJsonEscaping` + 单行 `\n` 结尾。判据 T245–T246，`mut_acp_ndjson_write.py` 4/4 全咬。
 - ⚠️ 只修写帧，不碰输入解码；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8944 通过 / 13 跳过 / 0 失败（8957）**（直跑 exe 口径；`Dsh.Acp.Tests` 179 → **181**，其余 70 格与 §779 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §781 B5 ACP：畸形帧守卫（2026-12-01）
+- `AcpJsonRpcDispatcher` 补帧合法性：非对象/解析失败/版本不是 2.0/method 非字符串/id 是对象都回 -32600 且 id=null，连接保持可用；响应帧（id + result/error）不当成入站调用、不回帧。
+- **判据**：T247–T250，T214 同步修正；`mut_acp_frame_guard.py` 4/4 全咬。
+- ⚠️ 只做单帧守卫，不接 batch；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8948 通过 / 13 跳过 / 0 失败（8961）**（直跑 exe 口径；`Dsh.Acp.Tests` 181 → **185**，其余 70 格与 §780 逐位一致）。差异账 **462** 条，状态分布不变。

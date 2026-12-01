@@ -38,6 +38,9 @@ public static class AcpProtocolError
     /// <summary>JSON-RPC 的 <c>method not found</c> 码。</summary>
     public const int MethodNotFoundCode = -32601;
 
+    /// <summary>JSON-RPC 的 <c>invalid request</c> 码。</summary>
+    public const int InvalidRequestCode = -32600;
+
     /// <summary>
     /// 造一个"调用方给错了"的协议错误（上游 <c>invalidParams(detail)</c>）。
     /// </summary>

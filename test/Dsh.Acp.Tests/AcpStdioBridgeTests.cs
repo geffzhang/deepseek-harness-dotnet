@@ -85,7 +85,10 @@ public sealed class AcpStdioBridgeTests
             + "{\"jsonrpc\":\"2.0\",\"id\":\"ok\",\"method\":\"initialize\",\"params\":{\"text\":\"after\"}}\n"));
         await bridge.DrainAsync();
 
-        var response = JsonNode.Parse(Assert.Single(output.Frames))!.AsObject();
+        Assert.Equal(2, output.Frames.Count);
+        var rejection = JsonNode.Parse(output.Frames[0])!.AsObject();
+        Assert.Equal(-32600, rejection["error"]!["code"]!.GetValue<int>());
+        var response = JsonNode.Parse(output.Frames[1])!.AsObject();
         Assert.Equal("ok", response["id"]!.GetValue<string>());
     }
 

@@ -8,6 +8,75 @@ using Dsh.Sdk.Protocol;
 /// </summary>
 public sealed class AcpJsonRpcDispatcherTests
 {
+    [Fact]
+    public async Task T247ANonObjectLineIsInvalidRequest()
+    {
+        var output = new RecordingOutput();
+        var dispatcher = new AcpJsonRpcDispatcher(new AcpHandlerTable(), output);
+
+        await dispatcher.HandleLineAsync("42");
+
+        var response = JsonNode.Parse(Assert.Single(output.Frames))!.AsObject();
+        Assert.Equal(-32600, response["error"]!["code"]!.GetValue<int>());
+        Assert.Null(response["id"]);
+    }
+
+    [Fact]
+    public async Task T248MalformedCallShapedFramesAreInvalidRequest()
+    {
+        var output = new RecordingOutput();
+        var dispatcher = new AcpJsonRpcDispatcher(new AcpHandlerTable(), output);
+        string[] malformed =
+        [
+            "{}",
+            """{"jsonrpc":"1.0","id":1,"method":"initialize","params":{}}""",
+            """{"jsonrpc":"2.0","id":{},"method":"initialize","params":{}}""",
+            """{"jsonrpc":"2.0","id":1,"method":42,"params":{}}""",
+        ];
+
+        foreach (var line in malformed) await dispatcher.HandleLineAsync(line);
+
+        Assert.Equal(malformed.Length, output.Frames.Count);
+        foreach (var frame in output.Frames)
+        {
+            var response = JsonNode.Parse(frame)!.AsObject();
+            Assert.Equal(-32600, response["error"]!["code"]!.GetValue<int>());
+            Assert.Null(response["id"]);
+        }
+    }
+
+    [Fact]
+    public async Task T249AResponseShapedFrameIsNotTreatedAsACall()
+    {
+        var output = new RecordingOutput();
+        var dispatcher = new AcpJsonRpcDispatcher(new AcpHandlerTable(), output);
+
+        await dispatcher.HandleLineAsync("""
+            {"jsonrpc":"2.0","id":"resp","result":{}}
+            """);
+
+        Assert.Empty(output.Frames);
+    }
+
+    [Fact]
+    public async Task T250AConnectionStaysOpenAfterAnInvalidRequest()
+    {
+        var output = new RecordingOutput();
+        var table = new AcpHandlerTable();
+        table.OnRequest("initialize", (_, _) =>
+            Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true }));
+        var dispatcher = new AcpJsonRpcDispatcher(table, output);
+
+        await dispatcher.HandleLineAsync("{}");
+        await dispatcher.HandleLineAsync("""
+            {"jsonrpc":"2.0","id":"after","method":"initialize","params":{}}
+            """);
+
+        Assert.Equal(2, output.Frames.Count);
+        var response = JsonNode.Parse(output.Frames[1])!.AsObject();
+        Assert.Equal("after", response["id"]!.GetValue<string>());
+    }
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];
