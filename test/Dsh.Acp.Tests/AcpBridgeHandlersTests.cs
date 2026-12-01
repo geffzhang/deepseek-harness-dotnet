@@ -439,6 +439,75 @@ public sealed class AcpBridgeHandlersTests
         ReasoningEffort = effort is null ? null : new ReasoningEffortId(effort),
     };
 
+    [Fact]
+    public async Task T267ResumeCarriesFactoryConfigOptions()
+    {
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>(
+        [
+            new AcpReasoningConfigOption("", [new AcpConfigOptionValue("low", "Low")]),
+        ]));
+        var cwd = Path.GetTempPath();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = cwd, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+
+        var response = await SendAsync(dispatcher, output, "session/resume",
+            new JsonObject { ["sessionId"] = sessionId, ["cwd"] = cwd });
+
+        var item = Assert.Single(response["result"]!["configOptions"]!.AsArray())!.AsObject();
+        Assert.Equal("reasoning_effort", item["id"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T268ResumeWithoutAFactoryStillFailsLoud()
+    {
+        var (dispatcher, output, _) = Make();
+        var cwd = Path.GetTempPath();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = cwd, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+
+        var response = await SendAsync(dispatcher, output, "session/resume",
+            new JsonObject { ["sessionId"] = sessionId, ["cwd"] = cwd });
+
+        Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+        Assert.Null(response["result"]);
+    }
+
+    [Fact]
+    public async Task T269AnActiveSessionStillCannotResumeWhenAFactoryExists()
+    {
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        var cwd = Path.GetTempPath();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = cwd, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/resume",
+            new JsonObject { ["sessionId"] = sessionId, ["cwd"] = cwd });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal($"session is already active: {sessionId}", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T270AResumeCwdMismatchStillRejectsWithAFactory()
+    {
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        var cwd = Path.GetTempPath();
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = cwd, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+
+        var response = await SendAsync(dispatcher, output, "session/resume",
+            new JsonObject { ["sessionId"] = sessionId, ["cwd"] = Path.Combine(cwd, "other") });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+    }
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];

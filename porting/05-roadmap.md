@@ -57881,3 +57881,8 @@ model/reasoning 选项投成 wire；session/new 接可注入工厂，无目录�
 
 set_config_option 接 per-session AcpModelControl；合法变更回 configOptions，非法值 -32602，无 control -32603。
 不构造 agent/install；B5 ACP 仍按 40–45% 口径。
+
+## §786 已落：ACP resume 回显（2026-12-01）
+
+resume 与 new 共用 configOptionsFactory；入口门照旧，无工厂 fail loud。
+不恢复 agent；B5 ACP 仍按 40–45% 口径。

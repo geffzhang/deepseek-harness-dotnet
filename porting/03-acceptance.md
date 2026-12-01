@@ -10465,3 +10465,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T263–T266；`mut_acp_config_execution.py` 4/4 全咬。
 - ⚠️ control 由宿主提供，本片不构造 agent/install；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8964 通过 / 13 跳过 / 0 失败（8977）**（直跑 exe 口径；`Dsh.Acp.Tests` 197 → **201**，其余 70 格与 §784 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §786 B5 ACP：resume 回显（2026-12-01）
+- `session/resume` 与 `session/new` 共用可注入 configOptionsFactory：入口门先拒绝活跃/不可恢复/cwd 不匹配，过后回序列化 configOptions；无工厂仍 -32603 fail loud。
+- **判据**：T267–T270；`mut_acp_resume_options.py` 4/4 全咬。
+- ⚠️ 仍不恢复 agent；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8968 通过 / 13 跳过 / 0 失败（8981）**（直跑 exe 口径；`Dsh.Acp.Tests` 201 → **205**，其余 70 格与 §785 逐位一致）。差异账 **462** 条，状态分布不变。

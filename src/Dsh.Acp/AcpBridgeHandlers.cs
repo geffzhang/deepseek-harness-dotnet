@@ -103,20 +103,20 @@ public static class AcpBridgeHandlers
                 ["configOptions"] = AcpConfigOptionWire.ToJsonArray(options),
             };
         });
-        table.OnRequest("session/resume", (parameters, _) =>
+        table.OnRequest("session/resume", async (parameters, _) =>
         {
-            try
+            AcpResumeRequestGate.Admit(registry, parameters);
+            if (configOptionsFactory is null)
             {
-                AcpResumeRequestGate.Admit(registry, parameters);
-            }
-            catch (AcpRequestException error)
-            {
-                return System.Threading.Tasks.Task.FromException<JsonNode?>(error);
+                throw AcpProtocolError.Internal("session/resume execution is not implemented");
             }
 
-            // 入口已过，但不恢复 agent，也不伪造 configOptions。
-            return System.Threading.Tasks.Task.FromException<JsonNode?>(
-                AcpProtocolError.Internal("session/resume execution is not implemented"));
+            var sessionId = RequireString(parameters, "sessionId");
+            var options = await configOptionsFactory(sessionId).ConfigureAwait(false);
+            return (JsonNode?)new JsonObject
+            {
+                ["configOptions"] = AcpConfigOptionWire.ToJsonArray(options),
+            };
         });
         table.OnRequest("session/close", (parameters, _) =>
         {
