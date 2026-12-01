@@ -10327,3 +10327,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T172–T175（`turns.spec.ts:74/174/182/513`）；`mut_acp_settlement.py` 5/5 全咬。
 - ⚠️ 仍是纯策略：不持 slot、不排输出队列、不接通知；完整 inflight 状态机仍缺。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8873 通过 / 13 跳过 / 0 失败（8886）**（直跑 exe 口径；`Dsh.Acp.Tests` 106 → **110**，其余 70 格与 §761 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §763 B5 ACP：agent 错误归因（2026-12-01）
+- `AcpAgentErrorState` 落 `onAgentError` 归属门：只有已入队的 in-flight prompt 才认领 agent 错误；同一回合已提交 turn/end 覆盖即时错误；其它回合的迟到 end 不能抹掉它。
+- **判据**：T176–T179（`turns.spec.ts:182` 一带）；`mut_acp_agent_error.py` 4/4 全咬。
+- ⚠️ 只落错误归属，不是完整 inflight 状态机；输出队列、通知与 teardown 仍缺。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8877 通过 / 13 跳过 / 0 失败（8890）**（直跑 exe 口径；`Dsh.Acp.Tests` 110 → **114**，其余 70 格与 §762 逐位一致）。差异账 **462** 条，状态分布不变。

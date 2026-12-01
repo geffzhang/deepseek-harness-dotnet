@@ -57766,3 +57766,8 @@ turn 号相同的 end 才结算；retry start 换回合并清旧终局；迟到 
 
 SettlementPolicy 定六档优先：取消、输出失败、agent 错误、缺终局、错误终局、正常映射。
 只是纯策略，不是完整 inflight；B5 ACP 仍按 40–45% 口径。
+
+## §763 已落：ACP agent 错误归因（2026-12-01）
+
+错误只归已入队的 prompt；同回合 end 覆盖即时错误，迟到 end 不抹掉。
+只落归属，不是完整 inflight；B5 ACP 仍按 40–45% 口径。
