@@ -10488,3 +10488,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T279–T282；`mut_acp_session_update.py` 4/4 全咬；上一刀脚本已同步新 API 并复验 4/4。
 - 局部验证：Dsh.Acp.Tests **213 → 217/217**，构建 0 警告 0 错误。
 - ⚠️ 全量未认证；AOT 仍因本机 MSVC 环境缺 `advapi32.lib` 未验证。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
+
+## §790 B5 ACP：usage_update（2026-12-02）
+- `AcpPromptResult` 增 UsedTokens/ContextWindowSize；两项事实都给出才在 agent_message_chunk 之后发 `usage_update`（used/size），单边事实不发，响应不泄漏。
+- 判据 T283–T286；`mut_acp_usage_update.py` 4/4 全咬。Dsh.Acp.Tests **217 → 221/221**。
+- 补记：本机 MSVC `advapi32.lib` 已修复，§788/§789/§790 AOT publish 均补验 exit 0；§789 那次有 Avalonia AVLN5001 过时警告，§790 无警告。
+- ⚠️ 全量仍未认证（按用户要求不重跑）。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。

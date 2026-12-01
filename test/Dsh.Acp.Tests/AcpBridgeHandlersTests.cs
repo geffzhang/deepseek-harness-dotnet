@@ -672,6 +672,92 @@ public sealed class AcpBridgeHandlersTests
         Assert.Null(response["result"]!["messageId"]);
     }
 
+    [Fact]
+    public async Task T283UsageFactsEmitAUsageUpdateAfterTheMessage()
+    {
+        var updates = new List<JsonObject>();
+        var (dispatcher, output, _) = Make(
+            promptExecutor: (_, _, _) => Task.FromResult(
+                new AcpPromptResult("end_turn", "hello", 42, 8192)),
+            sessionUpdateSink: (_, update) => updates.Add(update));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+        });
+
+        Assert.Equal(2, updates.Count);
+        Assert.Equal("agent_message_chunk", updates[0]["sessionUpdate"]!.GetValue<string>());
+        var usage = updates[1];
+        Assert.Equal("usage_update", usage["sessionUpdate"]!.GetValue<string>());
+        Assert.Equal(42, usage["used"]!.GetValue<int>());
+        Assert.Equal(8192, usage["size"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T284NoUsageFactsEmitsNoUsageUpdate()
+    {
+        var updates = new List<JsonObject>();
+        var (dispatcher, output, _) = Make(
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn", "hello")),
+            sessionUpdateSink: (_, update) => updates.Add(update));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+        });
+
+        Assert.DoesNotContain(updates, update => update["sessionUpdate"]!.GetValue<string>() == "usage_update");
+    }
+
+    [Fact]
+    public async Task T285AOneSidedUsageFactDoesNotAdvertiseUsage()
+    {
+        var updates = new List<JsonObject>();
+        var (dispatcher, output, _) = Make(
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn", "hello", 42)),
+            sessionUpdateSink: (_, update) => updates.Add(update));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+        });
+
+        Assert.Single(updates);
+    }
+
+    [Fact]
+    public async Task T286UsageFactsDoNotLeakIntoThePromptResponse()
+    {
+        var (dispatcher, output, _) = Make(promptExecutor: (_, _, _) =>
+            Task.FromResult(new AcpPromptResult("end_turn", "hello", 42, 8192)));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+        });
+
+        Assert.Equal("end_turn", response["result"]!["stopReason"]!.GetValue<string>());
+        Assert.Null(response["result"]!["used"]);
+        Assert.Null(response["result"]!["size"]);
+    }
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];

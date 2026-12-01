@@ -156,6 +156,16 @@ public static class AcpBridgeHandlers
                 });
             }
 
+            if (result.UsedTokens is int used && result.ContextWindowSize is int size && sessionUpdateSink is not null)
+            {
+                sessionUpdateSink(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "usage_update",
+                    ["used"] = used,
+                    ["size"] = size,
+                });
+            }
+
             return (JsonNode?)new JsonObject { ["stopReason"] = result.StopReason };
         });
         table.OnNotification("session/cancel", parameters =>
