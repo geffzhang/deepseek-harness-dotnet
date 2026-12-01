@@ -515,7 +515,7 @@ public sealed class AcpBridgeHandlersTests
         var (dispatcher, output, _) = Make(promptExecutor: (_, prompt, _) =>
         {
             seen = prompt;
-            return Task.FromResult(new JsonObject { ["stopReason"] = "end_turn" });
+            return Task.FromResult(new AcpPromptResult("end_turn"));
         });
         var created = await SendAsync(dispatcher, output, "session/new",
             new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
@@ -556,7 +556,7 @@ public sealed class AcpBridgeHandlersTests
         var (dispatcher, output, _) = Make(promptExecutor: (_, _, _) =>
         {
             called = true;
-            return Task.FromResult(new JsonObject { ["stopReason"] = "end_turn" });
+            return Task.FromResult(new AcpPromptResult("end_turn"));
         });
 
         var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
@@ -573,7 +573,7 @@ public sealed class AcpBridgeHandlersTests
     public async Task T278AnExecutorWithoutAStopReasonFailsLoud()
     {
         var (dispatcher, output, _) = Make(promptExecutor: (_, _, _) =>
-            Task.FromResult(new JsonObject { ["note"] = "no stop reason" }));
+            Task.FromResult(new AcpPromptResult("")));
         var created = await SendAsync(dispatcher, output, "session/new",
             new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
         var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
@@ -588,6 +588,90 @@ public sealed class AcpBridgeHandlersTests
         Assert.Null(response["result"]);
     }
 
+    [Fact]
+    public async Task T279AssistantTextEmitsAnAgentMessageChunk()
+    {
+        (string SessionId, JsonObject Update)? seen = null;
+        var (dispatcher, output, _) = Make(
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn", "hello there")),
+            sessionUpdateSink: (sessionId, update) => seen = (sessionId, update));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "say hello" }),
+        });
+
+        Assert.NotNull(seen);
+        Assert.Equal(sessionId, seen!.Value.SessionId);
+        Assert.Equal("agent_message_chunk", seen.Value.Update["sessionUpdate"]!.GetValue<string>());
+        Assert.Equal("hello there", seen.Value.Update["content"]!["text"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T280AnExecutorWithoutTextEmitsNoSessionUpdate()
+    {
+        var count = 0;
+        var (dispatcher, output, _) = Make(
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")),
+            sessionUpdateSink: (_, _) => count++);
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+        });
+
+        Assert.Equal(0, count);
+    }
+
+    [Fact]
+    public async Task T281AnAgentMessageChunkCarriesAStringMessageId()
+    {
+        JsonObject? update = null;
+        var (dispatcher, output, _) = Make(
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn", "hello")),
+            sessionUpdateSink: (_, value) => update = value);
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+        });
+
+        Assert.False(string.IsNullOrEmpty(update!["messageId"]!.GetValue<string>()));
+        Assert.Equal("text", update["content"]!["type"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T282ThePromptResponseDoesNotLeakAssistantText()
+    {
+        var (dispatcher, output, _) = Make(promptExecutor: (_, _, _) =>
+            Task.FromResult(new AcpPromptResult("end_turn", "secret answer")));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+        });
+
+        Assert.Equal("end_turn", response["result"]!["stopReason"]!.GetValue<string>());
+        Assert.Null(response["result"]!["content"]);
+        Assert.Null(response["result"]!["messageId"]);
+    }
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];
@@ -599,12 +683,19 @@ public sealed class AcpBridgeHandlersTests
         bool imagePromptEnabled = false,
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
         Func<string, AcpModelControl>? modelControlFactory = null,
-        AcpPromptExecutor? promptExecutor = null)
+        AcpPromptExecutor? promptExecutor = null,
+        Action<string, JsonObject>? sessionUpdateSink = null)
     {
         var registry = new AcpSessionRegistry();
         var table = new AcpHandlerTable();
         AcpBridgeHandlers.Register(
-            table, registry, imagePromptEnabled, configOptionsFactory, modelControlFactory, promptExecutor);
+            table,
+            registry,
+            imagePromptEnabled,
+            configOptionsFactory,
+            modelControlFactory,
+            promptExecutor,
+            sessionUpdateSink);
         var output = new RecordingOutput();
         return (new AcpJsonRpcDispatcher(table, output), output, registry);
     }

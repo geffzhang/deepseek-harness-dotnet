@@ -18,7 +18,8 @@ public static class AcpBridgeHandlers
         bool imagePromptEnabled = false,
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
         Func<string, AcpModelControl>? modelControlFactory = null,
-        AcpPromptExecutor? promptExecutor = null)
+        AcpPromptExecutor? promptExecutor = null,
+        Action<string, JsonObject>? sessionUpdateSink = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -135,14 +136,27 @@ public static class AcpBridgeHandlers
 
             var sessionId = RequireString(parameters, "sessionId");
             var prompt = parameters["prompt"]!.AsArray();
-            var response = await promptExecutor(sessionId, prompt, cancellationToken).ConfigureAwait(false);
-            if (response["stopReason"] is not JsonValue stop
-                || stop.GetValueKind() == System.Text.Json.JsonValueKind.Null)
+            var result = await promptExecutor(sessionId, prompt, cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(result.StopReason))
             {
                 throw AcpProtocolError.Internal("prompt executor must return a stopReason");
             }
 
-            return (JsonNode?)response.DeepClone();
+            if (result.MessageText is not null && sessionUpdateSink is not null)
+            {
+                sessionUpdateSink(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "agent_message_chunk",
+                    ["content"] = new JsonObject
+                    {
+                        ["type"] = "text",
+                        ["text"] = result.MessageText,
+                    },
+                    ["messageId"] = Guid.NewGuid().ToString("N"),
+                });
+            }
+
+            return (JsonNode?)new JsonObject { ["stopReason"] = result.StopReason };
         });
         table.OnNotification("session/cancel", parameters =>
         {

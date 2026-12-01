@@ -1,5 +1,8 @@
 namespace Dsh.Acp;
 
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Dsh.Sdk.Protocol;
 
 /// <summary>
@@ -13,6 +16,12 @@ using Dsh.Sdk.Protocol;
 /// </remarks>
 public sealed class AcpBridgeHost : IDisposable
 {
+    /// <summary>与帧层一致：不做 ASCII 转义。</summary>
+    private static readonly JsonSerializerOptions WireOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
     /// <summary>会话注册表。</summary>
     public AcpSessionRegistry Sessions { get; } = new();
 
@@ -36,8 +45,28 @@ public sealed class AcpBridgeHost : IDisposable
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
+        Action<string, JsonObject> sessionUpdateSink = (sessionId, update) =>
+        {
+            var frame = new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "session/update",
+                ["params"] = new JsonObject
+                {
+                    ["sessionId"] = sessionId,
+                    ["update"] = update,
+                },
+            };
+            output.Write(frame.ToJsonString(WireOptions) + "\n");
+        };
         AcpBridgeHandlers.Register(
-            Handlers, Sessions, imagePromptEnabled, configOptionsFactory, modelControlFactory, promptExecutor);
+            Handlers,
+            Sessions,
+            imagePromptEnabled,
+            configOptionsFactory,
+            modelControlFactory,
+            promptExecutor,
+            sessionUpdateSink);
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output);
         InputBridge = new AcpStdioBridge(input, Dispatcher);
         InputBridge.Start();

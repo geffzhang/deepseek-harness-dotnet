@@ -10482,3 +10482,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T275–T278；`mut_acp_prompt_execution.py` 4/4 全咬。
 - 清理 `src/`、`test/` 下全部 `obj/bin` 后，标准 restore/build 0 警告 0 错误，`Dsh.Acp.Tests` **213/213**。
 - ⚠️ 全量未认证（按用户要求不重跑）；本次 AOT 因本机 MSVC 环境缺 `advapi32.lib`（LNK1181）未验证。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
+
+## §789 B5 ACP：会话通知（2026-12-02）
+- `AcpPromptResult` 把 stopReason 与可选助手文本分开；有文本时经 sessionUpdateSink 发 `session/update` 的 `agent_message_chunk`（type/content/messageId），PromptResponse 只回 stopReason，不泄漏文本。
+- 判据 T279–T282；`mut_acp_session_update.py` 4/4 全咬；上一刀脚本已同步新 API 并复验 4/4。
+- 局部验证：Dsh.Acp.Tests **213 → 217/217**，构建 0 警告 0 错误。
+- ⚠️ 全量未认证；AOT 仍因本机 MSVC 环境缺 `advapi32.lib` 未验证。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。

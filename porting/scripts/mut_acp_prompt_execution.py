@@ -21,12 +21,11 @@ LOGDIR = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 
 GUARD = "            if (promptExecutor is null)"
 GUARD_OFF = "            if (promptExecutor is null || DateTime.UtcNow.Ticks > 0)  // 变异 M265"
-CALL = "            var response = await promptExecutor(sessionId, prompt, cancellationToken).ConfigureAwait(false);"
-CALL_OFF = """            var response = new JsonObject { ["stopReason"] = "end_turn" };  // 变异 M266
+CALL = "            var result = await promptExecutor(sessionId, prompt, cancellationToken).ConfigureAwait(false);"
+CALL_OFF = """            var result = new AcpPromptResult("end_turn");  // 变异 M266
             _ = promptExecutor;
 """
-VALIDATE = """            if (response["stopReason"] is not JsonValue stop
-                || stop.GetValueKind() == System.Text.Json.JsonValueKind.Null)
+VALIDATE = """            if (string.IsNullOrEmpty(result.StopReason))
             {
                 throw AcpProtocolError.Internal("prompt executor must return a stopReason");
             }
@@ -37,8 +36,8 @@ GATE = "            AcpPromptRequestGate.Admit(registry, parameters);"
 GATE_OFF = "            // 变异 M268：不查 prompt 入口门"
 
 MUTATIONS = [
-    ("M265", SOURCE, GUARD, GUARD_OFF, {"T275"}),
-    ("M266", SOURCE, CALL, CALL_OFF, {"T275", "T278"}),
+    ("M265", SOURCE, GUARD, GUARD_OFF, {"T275", "T279", "T281", "T282"}),
+    ("M266", SOURCE, CALL, CALL_OFF, {"T275", "T278", "T279", "T281"}),
     ("M267", SOURCE, VALIDATE, VALIDATE_OFF, {"T278"}),
     ("M268", SOURCE, GATE, GATE_OFF, {"T225", "T226", "T235", "T277"}),
 ]
@@ -118,7 +117,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*213\b", restore_output) is not None
+        and re.search(r"Total:\s*217\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:
