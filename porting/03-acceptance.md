@@ -10357,3 +10357,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T192–T195；`mut_acp_lifecycle.py` 4/4 全咬。
 - ⚠️ 仍不含异步输出队列、通知、agent 与 bridge；不是完整 AcpSession。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8893 通过 / 13 跳过 / 0 失败（8906）**（直跑 exe 口径；`Dsh.Acp.Tests` 126 → **130**，其余 70 格与 §766 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §768 B5 ACP：方法面（2026-12-01）
+- `AcpMethodSurface` 钉住桥真正注册的 8 个 request 与 1 个 notification（session/cancel），以及两个 client notification；SDK 的其它 AGENT_METHODS 不 Advertise。
+- **判据**：T196–T199；`mut_acp_method_surface.py` 4/4 全咬。
+- ⚠️ 只是方法名集合，不是 handler 注册；完整方法面与互通验收仍未闭环。`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8897 通过 / 13 跳过 / 0 失败（8910）**（直跑 exe 口径；`Dsh.Acp.Tests` 130 → **134**，其余 70 格与 §767 逐位一致）。差异账 **462** 条，状态分布不变。

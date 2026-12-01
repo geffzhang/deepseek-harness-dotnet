@@ -57791,3 +57791,8 @@ SettlementPolicy 定六档优先：取消、输出失败、agent 错误、缺终
 
 零件按上游顺序接成同步骨架；组合语义判四格。
 不含异步队列/通知/agent/bridge，不是完整 AcpSession；B5 ACP 仍按 40–45% 口径。
+
+## §768 已落：ACP 方法面（2026-12-01）
+
+方法名集合按桥实际注册：8 request、1 notification、2 client notification。
+只是名字集合，不是 handler 注册；B5 ACP 仍按 40–45% 口径。
