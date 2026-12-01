@@ -44,6 +44,12 @@ public sealed class AcpHandlerTable
         _notifications[method] = handler;
     }
 
+    /// <summary>这个 request 是否已经有 handler。</summary>
+    public bool ContainsRequest(string method) => _requests.ContainsKey(method);
+
+    /// <summary>这个 notification 是否已经有 handler。</summary>
+    public bool ContainsNotification(string method) => _notifications.ContainsKey(method);
+
     /// <summary>
     /// 分派一条入站消息。
     /// </summary>

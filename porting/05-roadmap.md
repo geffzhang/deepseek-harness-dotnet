@@ -57886,3 +57886,8 @@ set_config_option 接 per-session AcpModelControl；合法变更回 configOption
 
 resume 与 new 共用 configOptionsFactory；入口门照旧，无工厂 fail loud。
 不恢复 agent；B5 ACP 仍按 40–45% 口径。
+
+## §787 已落：ACP 注册完整性（2026-12-01）
+
+handler 表可自查；host 注册覆盖全部 server 方法，不收私有/响应形态。
+全量未认证（两次偶发失败单跑均绿，按要求停止重跑）；B5 ACP 仍按 40–45% 口径。

@@ -10471,3 +10471,8 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **判据**：T267–T270；`mut_acp_resume_options.py` 4/4 全咬。
 - ⚠️ 仍不恢复 agent；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8968 通过 / 13 跳过 / 0 失败（8981）**（直跑 exe 口径；`Dsh.Acp.Tests` 201 → **205**，其余 70 格与 §785 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §787 B5 ACP：注册完整性（2026-12-01）
+- `AcpHandlerTable` 增加 ContainsRequest/ContainsNotification；T271–T274 钉住 host 注册覆盖 AcpMethodSurface 全部 server requests/notifications，且私有方法与响应形态不进 handler 表。`mut_acp_registration.py` 4/4 全咬。
+- 局部验证：Dsh.Acp.Tests **209/209**；`dotnet build Dsh.slnx` 0 警告 0 错误；AOT publish exit 0；架构护栏 39/39。
+- ⚠️ 全量未认证：两次整份重跑分别遇到 Dsh.Desktop.Host.Tests 与 Dsh.Tools.Tests 偶发失败，两者单跑均绿；按用户要求停止重跑。不声称全仓合计。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
