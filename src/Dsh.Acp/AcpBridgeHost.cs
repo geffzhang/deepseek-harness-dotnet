@@ -30,11 +30,12 @@ public sealed class AcpBridgeHost : IDisposable
         IJsonRpcInput input,
         IJsonRpcOutput output,
         bool imagePromptEnabled = false,
-        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null)
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
+        Func<string, AcpModelControl>? modelControlFactory = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
-        AcpBridgeHandlers.Register(Handlers, Sessions, imagePromptEnabled, configOptionsFactory);
+        AcpBridgeHandlers.Register(Handlers, Sessions, imagePromptEnabled, configOptionsFactory, modelControlFactory);
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output);
         InputBridge = new AcpStdioBridge(input, Dispatcher);
         InputBridge.Start();

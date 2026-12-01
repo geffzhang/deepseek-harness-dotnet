@@ -16,7 +16,8 @@ public static class AcpBridgeHandlers
         AcpHandlerTable table,
         AcpSessionRegistry registry,
         bool imagePromptEnabled = false,
-        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null)
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
+        Func<string, AcpModelControl>? modelControlFactory = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -77,20 +78,30 @@ public static class AcpBridgeHandlers
                 return System.Threading.Tasks.Task.FromException<JsonNode?>(AcpProtocolError.InvalidParams(error.Message));
             }
         });
-        table.OnRequest("session/set_config_option", (parameters, _) =>
+        table.OnRequest("session/set_config_option", async (parameters, _) =>
         {
-            try
+            var (configId, value) = AcpConfigOptionRequestGate.Admit(registry, parameters);
+            if (modelControlFactory is null)
             {
-                AcpConfigOptionRequestGate.Admit(registry, parameters);
-            }
-            catch (AcpRequestException error)
-            {
-                return System.Threading.Tasks.Task.FromException<JsonNode?>(error);
+                throw AcpProtocolError.Internal("session/set_config_option execution is not implemented");
             }
 
-            // 没有 catalog / agent 状态，不写选择、不伪造 configOptions。
-            return System.Threading.Tasks.Task.FromException<JsonNode?>(
-                AcpProtocolError.Internal("session/set_config_option execution is not implemented"));
+            var sessionId = RequireString(parameters, "sessionId");
+            var control = modelControlFactory(sessionId);
+            IReadOnlyList<AcpConfigOption> options;
+            try
+            {
+                options = await control.SetAsync(configId, value).ConfigureAwait(false);
+            }
+            catch (AcpModelConfigException error)
+            {
+                throw AcpProtocolError.InvalidParams(error.Message);
+            }
+
+            return (JsonNode?)new JsonObject
+            {
+                ["configOptions"] = AcpConfigOptionWire.ToJsonArray(options),
+            };
         });
         table.OnRequest("session/resume", (parameters, _) =>
         {

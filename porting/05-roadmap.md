@@ -57876,3 +57876,8 @@ B5 ACP 仍按 40–45% 口径。
 
 model/reasoning 选项投成 wire；session/new 接可注入工厂，无目录给空数组。
 不构造 LLM catalog；B5 ACP 仍按 40–45% 口径。
+
+## §785 已落：ACP 配置选项执行（2026-12-01）
+
+set_config_option 接 per-session AcpModelControl；合法变更回 configOptions，非法值 -32602，无 control -32603。
+不构造 agent/install；B5 ACP 仍按 40–45% 口径。

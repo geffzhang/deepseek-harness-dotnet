@@ -1,6 +1,8 @@
 namespace Dsh.Acp.Tests;
 
 using System.Text.Json.Nodes;
+using Dsh.AgentLoop;
+using Dsh.Ai;
 using Dsh.Sdk.Protocol;
 
 /// <summary>
@@ -334,6 +336,109 @@ public sealed class AcpBridgeHandlersTests
         Assert.Empty(response["result"]!["configOptions"]!.AsArray());
     }
 
+    private static AcpModelControl NewControl(ModelSelection? initial = null) => new(
+        new AcpModelCatalog(
+            () => [new LlmProviderInfo("mock", "Mock")],
+            _ => new ValueTask<IReadOnlyList<LlmModelInfo>>([
+                new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" },
+            ]),
+            selection => new ValueTask<LlmCallConfig>(new LlmCallConfig
+            {
+                Provider = selection.Provider,
+                Model = selection.Model,
+                ReasoningEffort = selection.ReasoningEffort,
+            }),
+            (provider, model) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
+            {
+                Provider = provider,
+                Id = model,
+                Name = model,
+                Reasoning = new LlmModelReasoningInfo(
+                [
+                    new LlmReasoningEffortInfo(new ReasoningEffortId("low"), "Low"),
+                    new LlmReasoningEffortInfo(new ReasoningEffortId("high"), "High"),
+                ], null),
+            })),
+        initial);
+
+    [Fact]
+    public async Task T263AValidSetReturnsSerializedConfigOptions()
+    {
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        var (dispatcher, output, _) = Make(modelControlFactory: id =>
+            controls.TryGetValue(id, out var control) ? control : controls[id] = NewControl(Route("high")));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/set_config_option",
+            new JsonObject { ["sessionId"] = sessionId, ["configId"] = "reasoning_effort", ["value"] = "low" });
+
+        var options = response["result"]!["configOptions"]!.AsArray();
+        var reasoning = options.Single(item => item!["id"]!.GetValue<string>() == "reasoning_effort")!.AsObject();
+        Assert.Equal("low", reasoning["currentValue"]!.GetValue<string>());
+        Assert.Equal("low", controls[sessionId].Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
+    [Fact]
+    public async Task T264AnUnadvertisedModelChoiceIsInvalidParams()
+    {
+        var (dispatcher, output, _) = Make(modelControlFactory: _ => NewControl(Route()));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/set_config_option",
+            new JsonObject { ["sessionId"] = sessionId, ["configId"] = "model", ["value"] = "not-advertised" });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("unknown model option: not-advertised", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T265AnUnknownEffortIsInvalidParams()
+    {
+        var (dispatcher, output, _) = Make(modelControlFactory: _ => NewControl(Route()));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var response = await SendAsync(dispatcher, output, "session/set_config_option",
+            new JsonObject { ["sessionId"] = sessionId, ["configId"] = "reasoning_effort", ["value"] = "nope" });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("unknown reasoning effort for mock/mock: nope", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T266ModelControlsArePerSession()
+    {
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        var (dispatcher, output, _) = Make(modelControlFactory: id =>
+            controls.TryGetValue(id, out var control) ? control : controls[id] = NewControl(Route("high")));
+        var first = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var second = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var firstId = first["result"]!["sessionId"]!.GetValue<string>();
+        var secondId = second["result"]!["sessionId"]!.GetValue<string>();
+        controls[firstId] = NewControl(Route("high"));
+        controls[secondId] = NewControl(Route("high"));
+
+        await SendAsync(dispatcher, output, "session/set_config_option",
+            new JsonObject { ["sessionId"] = firstId, ["configId"] = "reasoning_effort", ["value"] = "low" });
+
+        Assert.Equal("low", controls[firstId].Snapshot()!.ReasoningEffort!.Value.Value);
+        Assert.Equal("high", controls[secondId].Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
+    private static ModelSelection Route(string? effort = null) => new()
+    {
+        Provider = "mock",
+        Model = "mock",
+        ReasoningEffort = effort is null ? null : new ReasoningEffortId(effort),
+    };
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];
@@ -343,11 +448,12 @@ public sealed class AcpBridgeHandlersTests
 
     private static (AcpJsonRpcDispatcher Dispatcher, RecordingOutput Output, AcpSessionRegistry Registry) Make(
         bool imagePromptEnabled = false,
-        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null)
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
+        Func<string, AcpModelControl>? modelControlFactory = null)
     {
         var registry = new AcpSessionRegistry();
         var table = new AcpHandlerTable();
-        AcpBridgeHandlers.Register(table, registry, imagePromptEnabled, configOptionsFactory);
+        AcpBridgeHandlers.Register(table, registry, imagePromptEnabled, configOptionsFactory, modelControlFactory);
         var output = new RecordingOutput();
         return (new AcpJsonRpcDispatcher(table, output), output, registry);
     }

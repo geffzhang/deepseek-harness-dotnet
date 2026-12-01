@@ -10459,3 +10459,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `session/new` 接可注入 configOptionsFactory，没目录时如实返回空数组，不冒充模型选项。判据 T259–T262，`mut_acp_config_options_wire.py` 4/4 全咬。
 - ⚠️ 工厂由宿主提供，本片不构造 LLM catalog；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
 - 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8960 通过 / 13 跳过 / 0 失败（8973）**（直跑 exe 口径；`Dsh.Acp.Tests` 193 → **197**，其余 70 格与 §783 逐位一致）。差异账 **462** 条，状态分布不变。
+
+## §785 B5 ACP：配置选项执行（2026-12-01）
+- `session/set_config_option` 接可注入 per-session `AcpModelControl.SetAsync`：合法变更回序列化后的 configOptions；未知 model choice / effort 按上游文案回 -32602；没有 control 时继续 -32603 fail loud。
+- **判据**：T263–T266；`mut_acp_config_execution.py` 4/4 全咬。
+- ⚠️ control 由宿主提供，本片不构造 agent/install；`N008` 早已 accepted、状态不改，B5 ACP 整体验收仍按 40–45% 口径。
+- 全量 `dotnet build Dsh.slnx` 0 警告 0 错误；**AOT publish exit 0**；架构护栏 **39/39**；全仓 **8964 通过 / 13 跳过 / 0 失败（8977）**（直跑 exe 口径；`Dsh.Acp.Tests` 197 → **201**，其余 70 格与 §784 逐位一致）。差异账 **462** 条，状态分布不变。
