@@ -1695,6 +1695,135 @@ public sealed class AcpBridgeHandlersTests
         Assert.Empty(close["result"]!.AsObject());
     }
 
+    [Fact]
+    public async Task T331ConcurrentResumeReservesThePersistedId()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var armed = false;
+        var calls = 0;
+        var (dispatcher, output, registry) = Make(configOptionsFactory: async _ =>
+        {
+            if (armed && Interlocked.Increment(ref calls) == 1)
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+            return [];
+        });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+        armed = true;
+
+        var first = SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var second = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject());
+
+        Assert.Equal(-32602, second["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("session is already active: sess_000001", second["error"]!["message"]!.GetValue<string>());
+        Assert.Empty(list["result"]!["sessions"]!.AsArray());
+        release.TrySetResult();
+        var resumed = await first.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.NotNull(resumed["result"]);
+        Assert.True(registry.Contains("sess_000001"));
+    }
+
+    [Fact]
+    public async Task T332AFailedResumeRollsBackTheReservation()
+    {
+        var armed = false;
+        var calls = 0;
+        var (dispatcher, output, registry) = Make(configOptionsFactory: _ =>
+        {
+            if (armed && Interlocked.Increment(ref calls) == 1)
+            {
+                throw new IOException("catalog failed");
+            }
+            return Task.FromResult<IReadOnlyList<AcpConfigOption>>([]);
+        });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+        armed = true;
+
+        var failed = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+        var retry = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+
+        Assert.True(failed["error"] is not null, failed.ToJsonString());
+        Assert.Equal(-32603, failed["error"]!["code"]!.GetValue<int>());
+        Assert.True(retry["result"] is not null, retry.ToJsonString());
+        Assert.True(registry.Contains("sess_000001"));
+    }
+
+    [Fact]
+    public async Task T333AResumingSessionIsAbsentFromTheList()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var armed = false;
+        var (dispatcher, output, _) = Make(configOptionsFactory: async _ =>
+        {
+            if (armed)
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+            return [];
+        });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+        armed = true;
+        var resume = SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject());
+        Assert.Empty(list["result"]!["sessions"]!.AsArray());
+        release.TrySetResult();
+        await resume.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task T334AResumeReleasesThePersistedEntryOnSuccess()
+    {
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ =>
+            Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+
+        await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject());
+
+        Assert.Empty(list["result"]!["sessions"]!.AsArray());
+    }
+
     private static AcpAdmissionServices ImageServices(
         bool vision,
         List<string> resolved,

@@ -124,7 +124,23 @@ public static class AcpBridgeHandlers
             }
 
             var sessionId = RequireString(parameters, "sessionId");
-            var options = await configOptionsFactory(sessionId).ConfigureAwait(false);
+            if (!registry.TryBeginResume(sessionId))
+            {
+                throw AcpProtocolError.InvalidParams($"session is already active: {sessionId}");
+            }
+
+            IReadOnlyList<AcpConfigOption> options;
+            try
+            {
+                options = await configOptionsFactory(sessionId).ConfigureAwait(false);
+            }
+            catch
+            {
+                registry.EndResume(sessionId, activated: false);
+                throw;
+            }
+
+            registry.EndResume(sessionId, activated: true);
             return (JsonNode?)new JsonObject
             {
                 ["configOptions"] = AcpConfigOptionWire.ToJsonArray(options),

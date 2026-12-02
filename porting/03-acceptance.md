@@ -10564,3 +10564,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T327–T330；`Dsh.Acp.Tests` **261 → 265/265**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
 - 手工变异 4/4：M313→T321/T322/T324/T325/T327/T329、M314→T328、M315→T329、M316→T328。
 - 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §802 B5 ACP：resume 预约（2026-12-02）
+- resume 准入先在注册表占用 persisted id；并发第二次 resume 被拒 `session is already active`；list 隐藏正在恢复的会话；失败回滚占用，成功把 persisted 提升为 active。
+- 判据 T331–T334；`Dsh.Acp.Tests` **265 → 269/269**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
+- 手工变异 4/4：M317→T331/T333、M318→T332、M319→T331/T332/T334、M320→T331/T333。M317 首轮只咬到 T333，查明 T331/T333 的 factory 计数被 session/new 吃掉，已用 armed 修夹具后重咬。
+- 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。

@@ -15,6 +15,8 @@ public sealed class AcpSessionRegistry
 {
     private readonly Dictionary<string, AcpListedSession> _active = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AcpListedSession> _persisted = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _resuming = new(StringComparer.Ordinal);
+    private readonly object _gate = new();
     private long _clock;
 
     /// <summary>创建一个会话并返回它的 id。</summary>
@@ -27,8 +29,34 @@ public sealed class AcpSessionRegistry
         return id;
     }
 
-    /// <summary>这个 id 当前是否还是活跃会话。</summary>
-    public bool Contains(string sessionId) => _active.ContainsKey(sessionId);
+    /// <summary>这个 id 当前是否活跃或正在恢复。</summary>
+    public bool Contains(string sessionId)
+    {
+        lock (_gate) return _active.ContainsKey(sessionId) || _resuming.Contains(sessionId);
+    }
+
+    /// <summary>占用一个 persisted id 直到 resume 完成；重复占用返回 false。</summary>
+    public bool TryBeginResume(string sessionId)
+    {
+        lock (_gate)
+        {
+            if (_active.ContainsKey(sessionId) || !_persisted.ContainsKey(sessionId) || !_resuming.Add(sessionId))
+            {
+                return false;
+            }
+            return true;
+        }
+    }
+
+    /// <summary>结束 resume；成功时把 persisted 头提升为 active，失败时回滚占用。</summary>
+    public void EndResume(string sessionId, bool activated)
+    {
+        lock (_gate)
+        {
+            _resuming.Remove(sessionId);
+            if (activated && _persisted.Remove(sessionId, out var entry)) _active[sessionId] = entry;
+        }
+    }
 
     /// <summary>这个 id 是否已经有可恢复的持久化头。</summary>
     public bool IsPersisted(string sessionId) => _persisted.ContainsKey(sessionId);
@@ -60,8 +88,14 @@ public sealed class AcpSessionRegistry
         var decoded = AcpSessionList.DecodeCursor(cursor);
         realPath ??= Path.GetFullPath;
 
-        var entries = _persisted.Values.Where(entry =>
-            cwd is null || AcpWorkspaceIdentity.SameDirectory(entry.Cwd, cwd, realPath));
+        IEnumerable<AcpListedSession> entries;
+        lock (_gate)
+        {
+            entries = _persisted.Values
+                .Where(entry => !_resuming.Contains(entry.SessionId))
+                .Where(entry => cwd is null || AcpWorkspaceIdentity.SameDirectory(entry.Cwd, cwd, realPath))
+                .ToList();
+        }
         return AcpSessionList.Paginate(AcpSessionList.Sort(entries), decoded, pageSize);
     }
 }
