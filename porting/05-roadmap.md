@@ -57906,3 +57906,8 @@ prompt 接可注入执行器；桥不造 stopReason，准入先于执行。
 
 used/size 两项事实齐了才发 usage_update，且排在 agent_message_chunk 之后。
 §788–§790 AOT 补验 exit 0；全量未认证；B5 ACP 仍按 40–45% 口径。
+
+## §791 已落：ACP cancel 令牌接线（2026-12-02）
+
+session/cancel 只取消该会话活跃 prompt；未知会话 no-op，结束即清理。
+AOT exit 0；全量未认证；B5 ACP 仍按 40–45% 口径。

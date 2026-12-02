@@ -758,6 +758,120 @@ public sealed class AcpBridgeHandlersTests
         Assert.Null(response["result"]!["size"]);
     }
 
+    [Fact]
+    public async Task T287CancelStopsTheActivePrompt()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (dispatcher, output, _) = Make(promptExecutor: async (_, _, token) =>
+        {
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return new AcpPromptResult("cancelled");
+            }
+            return new AcpPromptResult("end_turn");
+        });
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        var promptTask = SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hang" }),
+        });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        await SendNotificationAsync(dispatcher, "session/cancel", new JsonObject { ["sessionId"] = sessionId });
+
+        var response = await promptTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("cancelled", response["result"]!["stopReason"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T288CancellingAnUnknownSessionIsANoOp()
+    {
+        var (dispatcher, output, _) = Make();
+
+        await SendNotificationAsync(dispatcher, "session/cancel", new JsonObject { ["sessionId"] = "sess_missing" });
+
+        Assert.Empty(output.Frames);
+    }
+
+    [Fact]
+    public async Task T289CancelOnlyTargetsTheNamedSession()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = new AcpPromptExecutor(async (sessionId, _, token) =>
+        {
+            if (sessionId.EndsWith("000001", StringComparison.Ordinal)) firstStarted.TrySetResult();
+            else secondStarted.TrySetResult();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return new AcpPromptResult("cancelled");
+            }
+            return new AcpPromptResult("end_turn");
+        });
+        var (dispatcher, output, _) = Make(promptExecutor: executor);
+        var created1 = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var created2 = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var firstId = created1["result"]!["sessionId"]!.GetValue<string>();
+        var secondId = created2["result"]!["sessionId"]!.GetValue<string>();
+        var parameters = new JsonObject { ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hang" }) };
+        var firstPrompt = SendAsync(dispatcher, output, "session/prompt",
+            new JsonObject { ["sessionId"] = firstId, ["prompt"] = parameters["prompt"]!.DeepClone() });
+        var secondPrompt = SendAsync(dispatcher, output, "session/prompt",
+            new JsonObject { ["sessionId"] = secondId, ["prompt"] = parameters["prompt"]!.DeepClone() });
+        await Task.WhenAll(firstStarted.Task, secondStarted.Task).WaitAsync(TimeSpan.FromSeconds(2));
+
+        await SendNotificationAsync(dispatcher, "session/cancel", new JsonObject { ["sessionId"] = firstId });
+        await Task.Delay(50);
+        Assert.False(secondPrompt.IsCompleted);
+        await SendNotificationAsync(dispatcher, "session/cancel", new JsonObject { ["sessionId"] = secondId });
+
+        var first = await firstPrompt.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = await secondPrompt.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("cancelled", first["result"]!["stopReason"]!.GetValue<string>());
+        Assert.Equal("cancelled", second["result"]!["stopReason"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T290CancellationLinksTheRequestTokenAndFinishesCleanly()
+    {
+        using var requestSource = new CancellationTokenSource();
+        var cancellations = new AcpPromptCancellation();
+        var token = cancellations.Start("sess_000001", requestSource.Token);
+
+        Assert.True(cancellations.IsActive("sess_000001"));
+        requestSource.Cancel();
+        Assert.True(token.IsCancellationRequested);
+
+        cancellations.Finish("sess_000001");
+        Assert.False(cancellations.IsActive("sess_000001"));
+        cancellations.Cancel("sess_000001");
+    }
+
+    private static Task SendNotificationAsync(
+        AcpJsonRpcDispatcher dispatcher,
+        string method,
+        JsonObject parameters) =>
+        dispatcher.HandleLineAsync(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["method"] = method,
+            ["params"] = parameters,
+        }.ToJsonString());
+
     private sealed class RecordingOutput : IJsonRpcOutput
     {
         public List<string> Frames { get; } = [];

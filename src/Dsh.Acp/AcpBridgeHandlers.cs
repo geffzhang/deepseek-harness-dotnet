@@ -23,6 +23,7 @@ public static class AcpBridgeHandlers
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
+        var cancellations = new AcpPromptCancellation();
 
         table.OnRequest("initialize", (parameters, _) =>
         {
@@ -136,7 +137,17 @@ public static class AcpBridgeHandlers
 
             var sessionId = RequireString(parameters, "sessionId");
             var prompt = parameters["prompt"]!.AsArray();
-            var result = await promptExecutor(sessionId, prompt, cancellationToken).ConfigureAwait(false);
+            var promptToken = cancellations.Start(sessionId, cancellationToken);
+            AcpPromptResult result;
+            try
+            {
+                result = await promptExecutor(sessionId, prompt, promptToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                cancellations.Finish(sessionId);
+            }
+
             if (string.IsNullOrEmpty(result.StopReason))
             {
                 throw AcpProtocolError.Internal("prompt executor must return a stopReason");
@@ -174,7 +185,7 @@ public static class AcpBridgeHandlers
                 && sessionNode.GetValueKind() == System.Text.Json.JsonValueKind.String
                 && registry.Contains(sessionNode.GetValue<string>()))
             {
-                // 上游对活跃记录调用 cancel()；本片还没有 agent 句柄，保持 no-op。
+                cancellations.Cancel(sessionNode.GetValue<string>());
             }
         });
     }

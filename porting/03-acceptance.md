@@ -10494,3 +10494,8 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T283–T286；`mut_acp_usage_update.py` 4/4 全咬。Dsh.Acp.Tests **217 → 221/221**。
 - 补记：本机 MSVC `advapi32.lib` 已修复，§788/§789/§790 AOT publish 均补验 exit 0；§789 那次有 Avalonia AVLN5001 过时警告，§790 无警告。
 - ⚠️ 全量仍未认证（按用户要求不重跑）。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
+
+## §791 B5 ACP：cancel 令牌接线（2026-12-02）
+- `AcpPromptCancellation` 给每个会话一个链接取消源；`session/cancel` 只取消该会话活跃 prompt，未知会话 no-op，prompt 结束清记录。
+- 判据 T287–T290；`mut_acp_cancel_token.py` 4/4 全咬。Dsh.Acp.Tests **221 → 225/225**，构建 0 警告 0 错误，AOT publish exit 0。
+- ⚠️ 全量仍未认证（按用户要求不重跑）。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
