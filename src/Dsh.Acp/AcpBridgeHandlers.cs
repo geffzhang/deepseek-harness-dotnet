@@ -31,6 +31,7 @@ public static class AcpBridgeHandlers
         var cancellations = new AcpPromptCancellation();
         var closings = new AcpCloseCoordinator(registry);
         var configSerializer = new AcpConfigSerializer();
+        var selections = new AcpSelectionStore();
         var turnCounters = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
 
         table.OnRequest("initialize", (parameters, _) =>
@@ -129,12 +130,15 @@ public static class AcpBridgeHandlers
         table.OnRequest("session/resume", async (parameters, _) =>
         {
             AcpResumeRequestGate.Admit(registry, parameters, realPath, isLiveElsewhere);
-            if (configOptionsFactory is null)
+            if (configOptionsFactory is null && modelControlFactory is null)
             {
                 throw AcpProtocolError.Internal("session/resume execution is not implemented");
             }
 
             var sessionId = RequireString(parameters, "sessionId");
+            var control = modelControlFactory?.Invoke(sessionId);
+            var savedSelection = selections.Get(sessionId);
+            if (control is not null && savedSelection is not null) control.Selection.Current = savedSelection;
             if (!registry.TryBeginResume(sessionId))
             {
                 throw AcpProtocolError.InvalidParams($"session is already active: {sessionId}");
@@ -143,7 +147,9 @@ public static class AcpBridgeHandlers
             IReadOnlyList<AcpConfigOption> options;
             try
             {
-                options = await configOptionsFactory(sessionId).ConfigureAwait(false);
+                options = control is not null
+                    ? await control.OptionsAsync().ConfigureAwait(false)
+                    : await configOptionsFactory!(sessionId).ConfigureAwait(false);
             }
             catch
             {
@@ -160,6 +166,8 @@ public static class AcpBridgeHandlers
         table.OnRequest("session/close", async (parameters, _) =>
         {
             var sessionId = RequireString(parameters, "sessionId");
+            var control = modelControlFactory?.Invoke(sessionId);
+            if (control is not null) selections.Save(sessionId, control.Snapshot());
             await cancellations.CancelAndWaitAsync(sessionId).ConfigureAwait(false);
             await closings.CloseAsync(sessionId, closeFlusher).ConfigureAwait(false);
             return (JsonNode?)new JsonObject();

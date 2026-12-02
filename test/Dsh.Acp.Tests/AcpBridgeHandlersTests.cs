@@ -2086,6 +2086,144 @@ public sealed class AcpBridgeHandlersTests
         Assert.Single(list["result"]!["sessions"]!.AsArray());
     }
 
+    [Fact]
+    public async Task T347ResumeRestoresAnExplicitReasoningEffort()
+    {
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: id => (controls.TryGetValue(id, out var known)
+                ? known
+                : controls[id] = NewControl(Route("high"))).OptionsAsync().AsTask(),
+            modelControlFactory: id => controls.TryGetValue(id, out var known)
+                ? known
+                : controls[id] = NewControl(Route("high")));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+        controls["sess_000001"] = NewControl(Route("high"));
+
+        var resumed = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+
+        var reason = resumed["result"]!["configOptions"]!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "reasoning_effort")!.AsObject();
+        Assert.Equal("low", reason["currentValue"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T348ResumeWithoutASavedSelectionKeepsTheDeploymentDefault()
+    {
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: id => (controls.TryGetValue(id, out var known)
+                ? known
+                : controls[id] = NewControl(Route("high"))).OptionsAsync().AsTask(),
+            modelControlFactory: id => controls.TryGetValue(id, out var known)
+                ? known
+                : controls[id] = NewControl(Route("high")));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+        controls["sess_000001"] = NewControl(Route("high"));
+
+        var resumed = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+
+        var reason = resumed["result"]!["configOptions"]!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "reasoning_effort")!.AsObject();
+        Assert.Equal("high", reason["currentValue"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T349ARestoredSelectionOverridesAFreshController()
+    {
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: id => (controls.TryGetValue(id, out var known)
+                ? known
+                : controls[id] = NewControl(Route("high"))).OptionsAsync().AsTask(),
+            modelControlFactory: id => controls.TryGetValue(id, out var known)
+                ? known
+                : controls[id] = NewControl(Route("high")));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+        var fresh = NewControl(Route("high"));
+        controls["sess_000001"] = fresh;
+
+        await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+
+        Assert.Equal("low", fresh.Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
+    [Fact]
+    public async Task T350SavedSelectionsArePerSession()
+    {
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: id => (controls.TryGetValue(id, out var known)
+                ? known
+                : controls[id] = NewControl(Route("high"))).OptionsAsync().AsTask(),
+            modelControlFactory: id => controls.TryGetValue(id, out var known)
+                ? known
+                : controls[id] = NewControl(Route("high")));
+        foreach (var _ in Enumerable.Range(0, 2))
+        {
+            await SendAsync(dispatcher, output, "session/new",
+                new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        }
+        await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000002" });
+        controls["sess_000001"] = NewControl(Route("high"));
+        controls["sess_000002"] = NewControl(Route("high"));
+
+        var first = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+        var second = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000002",
+            ["cwd"] = Path.GetTempPath(),
+        });
+
+        var firstReason = first["result"]!["configOptions"]!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "reasoning_effort")!.AsObject();
+        var secondReason = second["result"]!["configOptions"]!.AsArray()
+            .Single(item => item!["id"]!.GetValue<string>() == "reasoning_effort")!.AsObject();
+        Assert.Equal("low", firstReason["currentValue"]!.GetValue<string>());
+        Assert.Equal("high", secondReason["currentValue"]!.GetValue<string>());
+    }
+
     private static async Task ReadyPersistedSession(AcpJsonRpcDispatcher dispatcher, RecordingOutput output)
     {
         await SendAsync(dispatcher, output, "session/new",
