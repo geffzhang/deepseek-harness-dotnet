@@ -111,7 +111,7 @@ public static class AcpBridgeHandlers
         });
         table.OnRequest("session/resume", async (parameters, _) =>
         {
-            AcpResumeRequestGate.Admit(registry, parameters);
+            AcpResumeRequestGate.Admit(registry, parameters, realPath);
             if (configOptionsFactory is null)
             {
                 throw AcpProtocolError.Internal("session/resume execution is not implemented");

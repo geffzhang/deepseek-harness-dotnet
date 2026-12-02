@@ -1022,6 +1022,86 @@ public sealed class AcpBridgeHandlersTests
             item => item!["sessionId"]!.GetValue<string>() == sessionId);
     }
 
+    [Fact]
+    public async Task T299RealPathMakesAnAliasResumeAuthoritative()
+    {
+        var canonical = Path.GetTempPath();
+        var alias = Path.Combine(Path.GetPathRoot(canonical)!, "alias-resume");
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            realPath: path => string.Equals(path, alias, StringComparison.Ordinal) ? canonical : Path.GetFullPath(path));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = canonical, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+
+        var resumed = await SendAsync(dispatcher, output, "session/resume",
+            new JsonObject { ["sessionId"] = sessionId, ["cwd"] = alias });
+
+        Assert.Empty(resumed["error"]?.AsObject() ?? new JsonObject());
+        Assert.NotNull(resumed["result"]);
+    }
+
+    [Fact]
+    public async Task T300AWithoutInjectedRealPathTheAliasCannotResume()
+    {
+        var canonical = Path.GetTempPath();
+        var alias = Path.Combine(Path.GetPathRoot(canonical)!, "alias-resume-without");
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ =>
+            Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = canonical, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+
+        var resumed = await SendAsync(dispatcher, output, "session/resume",
+            new JsonObject { ["sessionId"] = sessionId, ["cwd"] = alias });
+
+        Assert.Equal(-32602, resumed["error"]!["code"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T301AnActiveSessionIsRejectedBeforeRealPath()
+    {
+        var called = 0;
+        var canonical = Path.GetTempPath();
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            realPath: path =>
+            {
+                called++;
+                return Path.GetFullPath(path);
+            });
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = canonical, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var resumed = await SendAsync(dispatcher, output, "session/resume",
+            new JsonObject { ["sessionId"] = sessionId, ["cwd"] = canonical });
+
+        Assert.Equal(-32602, resumed["error"]!["code"]!.GetValue<int>());
+        Assert.Equal($"session is already active: {sessionId}", resumed["error"]!["message"]!.GetValue<string>());
+        Assert.Equal(0, called);
+    }
+
+    [Fact]
+    public async Task T302ResumeRealPathFailureFallsBackToLexicalEquality()
+    {
+        var canonical = Path.GetTempPath();
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            realPath: _ => throw new IOException("no realpath"));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = canonical, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+
+        var resumed = await SendAsync(dispatcher, output, "session/resume",
+            new JsonObject { ["sessionId"] = sessionId, ["cwd"] = canonical });
+
+        Assert.NotNull(resumed["result"]);
+    }
+
     private static Task SendNotificationAsync(
         AcpJsonRpcDispatcher dispatcher,
         string method,
