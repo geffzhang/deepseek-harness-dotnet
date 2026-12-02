@@ -10582,3 +10582,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T339–T342；`Dsh.Acp.Tests` **273 → 277/277**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
 - 手工变异 4/4：M325→T339/T340/T342、M326→T339/T340、M327→T340、M328→T342。T340 首轮夹具用 A-B 未触发折叠，改 A/B 后对齐上游 `VALID_SERVER_NAME` 长度 32。
 - 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §805 B5 ACP：配置发现失败回滚（2026-12-02）
+- `session/new` 先建 active 再问配置工厂；工厂失败时回滚该会话记录，不影响已有 persisted；resume 工厂失败也回滚预约，会话仍可恢复。
+- 判据 T343–T346；`Dsh.Acp.Tests` **277 → 281/281**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
+- 手工变异 4/4：M329→T343、M330→T343、M331→T346、M332→T332/T344。T346 首轮夹具在准备 persisted 时 factory 已处于失败态，修开关后才咬住 M331。
+- 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。

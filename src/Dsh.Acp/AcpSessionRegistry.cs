@@ -65,6 +65,17 @@ public sealed class AcpSessionRegistry
     public AcpListedSession? Stat(string sessionId) =>
         _persisted.TryGetValue(sessionId, out var entry) ? entry with { } : null;
 
+    /// <summary>回滚一次尚未成功的 new：清掉 active 记录，不留下 persisted 头。</summary>
+    public void RollbackNew(string sessionId)
+    {
+        lock (_gate)
+        {
+            _active.Remove(sessionId);
+            _persisted.Remove(sessionId);
+            _resuming.Remove(sessionId);
+        }
+    }
+
     /// <summary>
     /// 关闭一个会话：从 active 移到 persisted；重复关闭是 no-op。
     /// </summary>

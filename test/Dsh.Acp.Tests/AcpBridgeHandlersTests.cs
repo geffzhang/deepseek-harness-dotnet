@@ -1995,6 +1995,97 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal(before, calls);
     }
 
+    [Fact]
+    public async Task T343FailedNewRollsBackTheBridgeRecord()
+    {
+        var fail = true;
+        var (dispatcher, output, registry) = Make(configOptionsFactory: _ =>
+            fail
+                ? throw new IOException("catalog failed")
+                : Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+
+        var failed = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject());
+
+        Assert.Equal(-32603, failed["error"]!["code"]!.GetValue<int>());
+        Assert.False(registry.Contains("sess_000001"));
+        Assert.Empty(list["result"]!["sessions"]!.AsArray());
+        fail = false;
+        var retry = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        Assert.NotNull(retry["result"]);
+    }
+
+    [Fact]
+    public async Task T344AFailedResumeKeepsTheSessionResumable()
+    {
+        var armed = false;
+        var calls = 0;
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ =>
+        {
+            if (armed && Interlocked.Increment(ref calls) == 1)
+            {
+                throw new IOException("catalog failed");
+            }
+            return Task.FromResult<IReadOnlyList<AcpConfigOption>>([]);
+        });
+        await ReadyPersistedSession(dispatcher, output);
+        armed = true;
+
+        var failed = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject());
+        var retry = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+
+        Assert.Equal(-32603, failed["error"]!["code"]!.GetValue<int>());
+        Assert.Single(list["result"]!["sessions"]!.AsArray());
+        Assert.NotNull(retry["result"]);
+    }
+
+    [Fact]
+    public async Task T345ASuccessfulResumeActivatesThePersistedSession()
+    {
+        var (dispatcher, output, registry) = Make(configOptionsFactory: _ =>
+            Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        await ReadyPersistedSession(dispatcher, output);
+
+        await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+        var prompt = await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+
+        Assert.True(registry.Contains("sess_000001"));
+        Assert.Equal(-32603, prompt["error"]!["code"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T346NewRollbackDoesNotTouchExistingPersistedSessions()
+    {
+        var fail = false;
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ =>
+            fail
+                ? throw new IOException("catalog failed")
+                : Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        await ReadyPersistedSession(dispatcher, output);
+        fail = true;
+
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject());
+
+        Assert.Single(list["result"]!["sessions"]!.AsArray());
+    }
+
     private static async Task ReadyPersistedSession(AcpJsonRpcDispatcher dispatcher, RecordingOutput output)
     {
         await SendAsync(dispatcher, output, "session/new",

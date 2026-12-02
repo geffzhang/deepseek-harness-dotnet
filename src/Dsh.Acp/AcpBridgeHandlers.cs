@@ -56,9 +56,18 @@ public static class AcpBridgeHandlers
                 throw AcpProtocolError.InvalidParams(error.Message);
             }
 
-            var options = configOptionsFactory is null
-                ? []
-                : await configOptionsFactory(sessionId).ConfigureAwait(false);
+            IEnumerable<AcpConfigOption> options;
+            try
+            {
+                options = configOptionsFactory is null
+                    ? []
+                    : await configOptionsFactory(sessionId).ConfigureAwait(false);
+            }
+            catch
+            {
+                registry.RollbackNew(sessionId);
+                throw;
+            }
             return (JsonNode?)new JsonObject
             {
                 ["sessionId"] = sessionId,
