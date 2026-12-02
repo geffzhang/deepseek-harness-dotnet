@@ -10558,3 +10558,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T323–T326；`Dsh.Acp.Tests` **257 → 261/261**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
 - 手工变异 4/4：M309→T323/T324、M310→T323、M311→T325、M312→T323。
 - 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §801 B5 ACP：图片失败分类（2026-12-02）
+- 桥层直接判据：坏批次在任何写之前被拒且不占槽；带稳定 code 的附件策略失败回 -32602 原文案；无 code 的耐久写失败回 -32603 `unable to persist the prompt image batch`；失败后 cancel/close 仍正常。
+- 判据 T327–T330；`Dsh.Acp.Tests` **261 → 265/265**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
+- 手工变异 4/4：M313→T321/T322/T324/T325/T327/T329、M314→T328、M315→T329、M316→T328。
+- 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。

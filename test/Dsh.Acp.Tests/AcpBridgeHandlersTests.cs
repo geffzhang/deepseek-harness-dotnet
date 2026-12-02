@@ -1576,9 +1576,131 @@ public sealed class AcpBridgeHandlersTests
         Assert.Contains("cannot persist images", response["error"]!["message"]!.GetValue<string>());
     }
 
-    private static AcpAdmissionServices ImageServices(bool vision, List<string> resolved) => new(
+    [Fact]
+    public async Task T327AMalformedImageBatchIsRejectedBeforeAnySaveAndFreesTheSlot()
+    {
+        var saves = 0;
+        var services = ImageServices(true, [], (_, _) =>
+        {
+            saves++;
+            return new ValueTask<IReadOnlyList<ImageAttachmentRef>>([]);
+        });
+        var (dispatcher, output, _) = Make(
+            imagePromptEnabled: true,
+            admissionServices: services,
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var bad = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["prompt"] = new JsonArray(
+                new JsonObject { ["type"] = "image", ["data"] = "AQ==", ["mimeType"] = "image/png" },
+                new JsonObject { ["type"] = "image", ["data"] = "not base64", ["mimeType"] = "image/png" }),
+        });
+        var retry = await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+
+        Assert.Equal(-32602, bad["error"]!["code"]!.GetValue<int>());
+        Assert.Contains("canonical base64", bad["error"]!["message"]!.GetValue<string>());
+        Assert.Equal(0, saves);
+        Assert.Equal("end_turn", retry["result"]!["stopReason"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T328ADurableImageWriteFailureIsAnInternalPromptFailure()
+    {
+        var services = ImageServices(true, [], (_, _) =>
+            ValueTask.FromException<IReadOnlyList<ImageAttachmentRef>>(new IOException("disk failed")));
+        var (dispatcher, output, _) = Make(
+            imagePromptEnabled: true,
+            modelControlFactory: _ => NewControl(Route()),
+            admissionServices: services,
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["prompt"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "image",
+                ["data"] = "AQ==",
+                ["mimeType"] = "image/png",
+            }),
+        });
+
+        Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("unable to persist the prompt image batch", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T329ACodedAttachmentPolicyFailureStaysInvalidParams()
+    {
+        var services = ImageServices(true, [], (_, _) =>
+            ValueTask.FromException<IReadOnlyList<ImageAttachmentRef>>(
+                new AcpAttachmentException("image too large", "IMAGE_TOO_LARGE")));
+        var (dispatcher, output, _) = Make(
+            imagePromptEnabled: true,
+            modelControlFactory: _ => NewControl(Route()),
+            admissionServices: services,
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["prompt"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "image",
+                ["data"] = "AQ==",
+                ["mimeType"] = "image/png",
+            }),
+        });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("image too large", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T330AFailedImagePromptLeavesNoActivePrompt()
+    {
+        var services = ImageServices(true, [], (_, _) =>
+            ValueTask.FromException<IReadOnlyList<ImageAttachmentRef>>(new IOException("disk failed")));
+        var (dispatcher, output, _) = Make(
+            imagePromptEnabled: true,
+            modelControlFactory: _ => NewControl(Route()),
+            admissionServices: services,
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["prompt"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "image",
+                ["data"] = "AQ==",
+                ["mimeType"] = "image/png",
+            }),
+        });
+
+        await SendNotificationAsync(dispatcher, "session/cancel",
+            new JsonObject { ["sessionId"] = "sess_000001" });
+        var close = await SendAsync(dispatcher, output, "session/close",
+            new JsonObject { ["sessionId"] = "sess_000001" }).WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Empty(close["result"]!.AsObject());
+    }
+
+    private static AcpAdmissionServices ImageServices(
+        bool vision,
+        List<string> resolved,
+        Func<IReadOnlyList<AcpSavedImage>, CancellationToken, ValueTask<IReadOnlyList<ImageAttachmentRef>>>? save = null) => new(
         true,
-        (images, _) =>
+        save ?? ((images, _) =>
         {
             var refs = new List<ImageAttachmentRef>(images.Count);
             for (var i = 0; i < images.Count; i++)
@@ -1591,7 +1713,7 @@ public sealed class AcpBridgeHandlersTests
                     1));
             }
             return new ValueTask<IReadOnlyList<ImageAttachmentRef>>(refs);
-        },
+        }),
         true,
         (provider, model, _) =>
         {
