@@ -10509,3 +10509,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `AcpCloseCoordinator` 合并同会话 close：一次 flush；drain 期间 prompt 回 -32602 `session is closing`；flush 失败也把会话移入 persisted 后回 -32603 `session close failed`；未知 close 不 flush。
 - 判据 T291–T294；`mut_acp_close_drain.py` 4/4 全咬。Dsh.Acp.Tests **225 → 229/229**，构建 0 警告 0 错误，AOT publish exit 0。
 - 全量口径沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
+
+## §793 B5 ACP：list realPath（2026-12-02）
+- 桥层把 realPath 注入 `registry.List`，仅用于目录身份比较，不改变返回的 cwd 字面量；realPath 失败按上游回退词法比较，相对 cwd 仍在注入前被拒。
+- 判据 T295–T298；`Dsh.Acp.Tests` **229 → 233/233**，构建 0 警告 0 错误。
+- ⚠️ 变异证据缺失：`mut_acp_list_realpath.py` 的预期已按首轮实测修正，但复跑时外部脚本写源码被运行时保护拒绝，未取得最终 4/4；源码已只读确认无变异残留。
+- ⚠️ 本刀 AOT 因 MSBuild 服务器超时未验证。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。

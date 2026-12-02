@@ -20,7 +20,8 @@ public static class AcpBridgeHandlers
         Func<string, AcpModelControl>? modelControlFactory = null,
         AcpPromptExecutor? promptExecutor = null,
         Action<string, JsonObject>? sessionUpdateSink = null,
-        Func<string, Task>? closeFlusher = null)
+        Func<string, Task>? closeFlusher = null,
+        Func<string, string>? realPath = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -65,7 +66,7 @@ public static class AcpBridgeHandlers
             var cursor = OptionalString(parameters, "cursor");
             try
             {
-                var (page, nextCursor) = registry.List(cwd, cursor);
+                var (page, nextCursor) = registry.List(cwd, cursor, realPath);
                 var result = new JsonObject
                 {
                     ["sessions"] = new JsonArray(

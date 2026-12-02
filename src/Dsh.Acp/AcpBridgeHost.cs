@@ -42,7 +42,8 @@ public sealed class AcpBridgeHost : IDisposable
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
         Func<string, AcpModelControl>? modelControlFactory = null,
         AcpPromptExecutor? promptExecutor = null,
-        Func<string, Task>? closeFlusher = null)
+        Func<string, Task>? closeFlusher = null,
+        Func<string, string>? realPath = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -68,7 +69,8 @@ public sealed class AcpBridgeHost : IDisposable
             modelControlFactory,
             promptExecutor,
             sessionUpdateSink,
-            closeFlusher);
+            closeFlusher,
+            realPath);
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output);
         InputBridge = new AcpStdioBridge(input, Dispatcher);
         InputBridge.Start();

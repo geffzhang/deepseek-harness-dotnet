@@ -57921,3 +57921,8 @@ helper 路径不再硬编码 net10.0，改从测试程序集目录取当前 TFM�
 
 同会话 close 合并 drain；drain 期间拒绝 prompt；失败也落 persisted。
 全量沿用 8988/13/0，AOT exit 0；B5 ACP 仍按 40–45% 口径。
+
+## §793 已落：ACP list realPath（2026-12-02）
+
+realPath 只用于目录身份比较，不改写返回 cwd；失败回退词法比较。
+变异证据因脚本写保护缺失，AOT 因 MSBuild 超时未验证；全量沿用 8988/13/0。

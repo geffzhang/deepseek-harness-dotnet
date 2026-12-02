@@ -953,6 +953,75 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal(0, flushes);
     }
 
+    [Fact]
+    public async Task T295RealPathMakesAnAliasFilterMatch()
+    {
+        var canonical = Path.GetTempPath();
+        var alias = Path.Combine(Path.GetPathRoot(canonical)!, "alias-work");
+        var (dispatcher, output, _) = Make(realPath: path =>
+            string.Equals(path, alias, StringComparison.Ordinal) ? canonical : Path.GetFullPath(path));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = canonical, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject { ["cwd"] = alias });
+
+        Assert.Contains(list["result"]!["sessions"]!.AsArray(),
+            item => item!["sessionId"]!.GetValue<string>() == sessionId);
+    }
+
+    [Fact]
+    public async Task T296RealPathDoesNotRewriteTheReturnedCwd()
+    {
+        var canonical = Path.GetTempPath();
+        var alias = Path.Combine(Path.GetPathRoot(canonical)!, "alias-work");
+        var (dispatcher, output, _) = Make(realPath: path =>
+            string.Equals(path, alias, StringComparison.Ordinal) ? canonical : Path.GetFullPath(path));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = canonical, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject { ["cwd"] = alias });
+        var item = Assert.Single(list["result"]!["sessions"]!.AsArray())!.AsObject();
+
+        Assert.Equal(canonical, item["cwd"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T297ARelativeCwdIsRejectedBeforeRealPath()
+    {
+        var called = 0;
+        var (dispatcher, output, _) = Make(realPath: path =>
+        {
+            called++;
+            return Path.GetFullPath(path);
+        });
+
+        var response = await SendAsync(dispatcher, output, "session/list", new JsonObject { ["cwd"] = "relative" });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal(0, called);
+    }
+
+    [Fact]
+    public async Task T298ARealPathFailureFallsBackToLexicalEquality()
+    {
+        var canonical = Path.GetTempPath();
+        var (dispatcher, output, _) = Make(realPath: _ => throw new IOException("no realpath"));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = canonical, ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+
+        var list = await SendAsync(dispatcher, output, "session/list",
+            new JsonObject { ["cwd"] = canonical });
+
+        Assert.Contains(list["result"]!["sessions"]!.AsArray(),
+            item => item!["sessionId"]!.GetValue<string>() == sessionId);
+    }
+
     private static Task SendNotificationAsync(
         AcpJsonRpcDispatcher dispatcher,
         string method,
@@ -977,7 +1046,8 @@ public sealed class AcpBridgeHandlersTests
         Func<string, AcpModelControl>? modelControlFactory = null,
         AcpPromptExecutor? promptExecutor = null,
         Action<string, JsonObject>? sessionUpdateSink = null,
-        Func<string, Task>? closeFlusher = null)
+        Func<string, Task>? closeFlusher = null,
+        Func<string, string>? realPath = null)
     {
         var registry = new AcpSessionRegistry();
         var table = new AcpHandlerTable();
@@ -989,7 +1059,8 @@ public sealed class AcpBridgeHandlersTests
             modelControlFactory,
             promptExecutor,
             sessionUpdateSink,
-            closeFlusher);
+            closeFlusher,
+            realPath);
         var output = new RecordingOutput();
         return (new AcpJsonRpcDispatcher(table, output), output, registry);
     }
