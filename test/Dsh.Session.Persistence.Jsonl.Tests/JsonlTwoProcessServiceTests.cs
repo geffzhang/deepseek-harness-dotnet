@@ -202,13 +202,15 @@ public sealed class JsonlTwoProcessServiceTests
                 ? "Release"
                 : "Debug";
 
+            var targetFramework = new DirectoryInfo(
+                AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar)).Name;
             var output = Path.Combine(
                 directory.FullName,
                 "test",
                 "Dsh.TestSupport.LeaseHolder",
                 "bin",
                 configuration,
-                "net10.0");
+                targetFramework);
 
             var executable = Path.Combine(output, "Dsh.TestSupport.LeaseHolder.exe");
             if (File.Exists(executable))

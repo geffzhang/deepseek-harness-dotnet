@@ -57911,3 +57911,8 @@ used/size 两项事实齐了才发 usage_update，且排在 agent_message_chunk 
 
 session/cancel 只取消该会话活跃 prompt；未知会话 no-op，结束即清理。
 AOT exit 0；全量未认证；B5 ACP 仍按 40–45% 口径。
+
+## §791 已修：TFM helper 路径（2026-12-02）
+
+helper 路径不再硬编码 net10.0，改从测试程序集目录取当前 TFM。
+全量按一次运行 + 失败工程定点复验合成 8988/13/0。

@@ -10499,3 +10499,8 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `AcpPromptCancellation` 给每个会话一个链接取消源；`session/cancel` 只取消该会话活跃 prompt，未知会话 no-op，prompt 结束清记录。
 - 判据 T287–T290；`mut_acp_cancel_token.py` 4/4 全咬。Dsh.Acp.Tests **221 → 225/225**，构建 0 警告 0 错误，AOT publish exit 0。
 - ⚠️ 全量仍未认证（按用户要求不重跑）。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
+
+## §791 全量补记：TFM helper 路径修复（2026-12-02）
+- 按要求跑一次全量：首轮 69 工程 8394 通过 / 13 跳过，但 `Dsh.Cli.Tests` 与 `Dsh.Session.Persistence.Jsonl.Tests` 各 1 失败。
+- 根因：两个测试把跨进程 helper 路径硬编码为 `net10.0`，而全局 TFM 是 `net11.0`；清理 obj/bin 后旧二进制消失才暴露，与 ACP 改动无关。
+- 修复：从 `AppContext.BaseDirectory` 动态取 TFM；两个工程重编后单跑全绿（216/216、378/378）。合成口径 **8988 通过 / 13 跳过 / 0 失败（71 工程）**；未再重跑整份。
