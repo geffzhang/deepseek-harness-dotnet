@@ -34,6 +34,9 @@ public sealed class AcpBridgeHost : IDisposable
     /// <summary>NDJSON 输入桥。</summary>
     public AcpStdioBridge InputBridge { get; }
 
+    /// <summary>拓扑变化时的配置选项发布器；没有配置工厂时为 null。</summary>
+    public AcpConfigCatalogPublisher? ConfigCatalog { get; }
+
     /// <summary>装配一座桥并开始收输入。</summary>
     public AcpBridgeHost(
         IJsonRpcInput input,
@@ -61,6 +64,11 @@ public sealed class AcpBridgeHost : IDisposable
             };
             output.Write(frame.ToJsonString(WireOptions) + "\n");
         };
+        if (configOptionsFactory is not null)
+        {
+            ConfigCatalog = new AcpConfigCatalogPublisher(configOptionsFactory, sessionUpdateSink);
+        }
+
         AcpBridgeHandlers.Register(
             Handlers,
             Sessions,
@@ -77,6 +85,9 @@ public sealed class AcpBridgeHost : IDisposable
         // 订阅先于读取：否则流输入可能在 bridge 挂上 Data 之前就把首批字节读走。
         if (input is IStartableJsonRpcInput startable) startable.Start();
     }
+
+    /// <summary>通知桥：某个会话的适配器拓扑变了；发布在后台进行。</summary>
+    public void NotifyTopologyChanged(string sessionId) => ConfigCatalog?.Notify(sessionId);
 
     /// <summary>等待已收下的输入行分派完成。</summary>
     public Task DrainAsync() => InputBridge.DrainAsync();

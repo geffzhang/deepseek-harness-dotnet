@@ -32,11 +32,25 @@ public sealed class AcpBridgeHostTests
     private static (AcpBridgeHost Host, RecordingOutput Output, FakeInput Input) Make() =>
         Make(imagePromptEnabled: false);
 
-    private static (AcpBridgeHost Host, RecordingOutput Output, FakeInput Input) Make(bool imagePromptEnabled)
+    private static (AcpBridgeHost Host, RecordingOutput Output, FakeInput Input) Make(bool imagePromptEnabled) =>
+        Make(imagePromptEnabled, null);
+
+    private static (AcpBridgeHost Host, RecordingOutput Output, FakeInput Input) Make(
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory)
     {
         var input = new FakeInput();
         var output = new RecordingOutput();
-        var host = new AcpBridgeHost(input, output, imagePromptEnabled);
+        var host = new AcpBridgeHost(input, output, configOptionsFactory: configOptionsFactory);
+        return (host, output, input);
+    }
+
+    private static (AcpBridgeHost Host, RecordingOutput Output, FakeInput Input) Make(
+        bool imagePromptEnabled,
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory)
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var host = new AcpBridgeHost(input, output, imagePromptEnabled, configOptionsFactory);
         return (host, output, input);
     }
 
@@ -95,6 +109,77 @@ public sealed class AcpBridgeHostTests
             """);
         await host.DrainAsync();
         Assert.Single(output.Frames);
+    }
+
+    [Fact]
+    public async Task T303TopologyChangePublishesCompleteConfigOptions()
+    {
+        var (host, output, _) = Make(_ => Task.FromResult<IReadOnlyList<AcpConfigOption>>(
+        [
+            new AcpReasoningConfigOption("low", [new AcpConfigOptionValue("low", "Low")]),
+        ]));
+
+        await host.ConfigCatalog!.PublishAsync("sess_000001");
+
+        var frame = JsonNode.Parse(Assert.Single(output.Frames))!;
+        Assert.Equal("session/update", frame["method"]!.GetValue<string>());
+        Assert.Equal("sess_000001", frame["params"]!["sessionId"]!.GetValue<string>());
+        var update = frame["params"]!["update"]!;
+        Assert.Equal("config_option_update", update["sessionUpdate"]!.GetValue<string>());
+        var option = Assert.Single(update["configOptions"]!.AsArray())!.AsObject();
+        Assert.Equal("reasoning_effort", option["id"]!.GetValue<string>());
+        Assert.Equal("low", option["currentValue"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T304TopologyDiscoveryDoesNotBlockTheCaller()
+    {
+        var discovery = new TaskCompletionSource<IReadOnlyList<AcpConfigOption>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var (host, output, _) = Make(_ => discovery.Task);
+        var started = DateTimeOffset.UtcNow;
+
+        host.NotifyTopologyChanged("sess_000001");
+
+        Assert.True(DateTimeOffset.UtcNow - started < TimeSpan.FromMilliseconds(100));
+        Assert.Empty(output.Frames);
+        discovery.TrySetResult([]);
+    }
+
+    [Fact]
+    public async Task T305ASecondTopologyChangePublishesTheNewCatalog()
+    {
+        var current = "low";
+        var (host, output, _) = Make(_ => Task.FromResult<IReadOnlyList<AcpConfigOption>>(
+        [
+            new AcpReasoningConfigOption(current, [new AcpConfigOptionValue(current, current)]),
+        ]));
+
+        await host.ConfigCatalog!.PublishAsync("sess_000001");
+        current = "high";
+        await host.ConfigCatalog!.PublishAsync("sess_000001");
+
+        Assert.Equal(2, output.Frames.Count);
+        var last = JsonNode.Parse(output.Frames[^1])!["params"]!["update"]!;
+        var option = Assert.Single(last["configOptions"]!.AsArray())!.AsObject();
+        Assert.Equal("high", option["currentValue"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T306AnAssembledBridgeTargetsTheChangedSession()
+    {
+        var (host, output, input) = Make(_ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        input.Feed("""
+            {"jsonrpc":"2.0","id":"n1","method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}
+            """);
+        await host.DrainAsync();
+        var sessionId = JsonNode.Parse(output.Frames[^1])!["result"]!["sessionId"]!.GetValue<string>();
+
+        await host.ConfigCatalog!.PublishAsync(sessionId);
+
+        var frame = JsonNode.Parse(output.Frames[^1])!;
+        Assert.Equal("session/update", frame["method"]!.GetValue<string>());
+        Assert.Equal(sessionId, frame["params"]!["sessionId"]!.GetValue<string>());
     }
 
     [Fact]

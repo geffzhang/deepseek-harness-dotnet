@@ -10521,3 +10521,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T299–T302；`Dsh.Acp.Tests` **233 → 237/237**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
 - 手工变异 4/4：M285→T299、M286→T299、M287→T237/T269/T301、M288→T153/T154/T298/T302。M287 首轮暴露 T301 只钉 -32602 的假绿，已补钉错误文案后重咬。
 - 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
+
+## §795 B5 ACP：config_option_update（2026-12-02）
+- `AcpConfigCatalogPublisher` 在拓扑变化后发布完整 `configOptions`；`Notify` 后台触发，单轮发现 2 秒超时且失败不外抛，不挡 prompt/close。
+- 判据 T303–T306；`Dsh.Acp.Tests` **237 → 241/241**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
+- 手工变异 4/4：M289→T303/T305、M290→T303、M291→T303、M292→T304。
+- 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
