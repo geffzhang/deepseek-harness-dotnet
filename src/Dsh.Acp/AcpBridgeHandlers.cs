@@ -23,7 +23,8 @@ public static class AcpBridgeHandlers
         Action<string, JsonObject>? sessionUpdateSink = null,
         Func<string, Task>? closeFlusher = null,
         Func<string, string>? realPath = null,
-        AcpAdmissionServices? admissionServices = null)
+        AcpAdmissionServices? admissionServices = null,
+        Func<string, bool>? isLiveElsewhere = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -70,7 +71,8 @@ public static class AcpBridgeHandlers
             var cursor = OptionalString(parameters, "cursor");
             try
             {
-                var (page, nextCursor) = registry.List(cwd, cursor, realPath);
+                var (page, nextCursor) = registry.List(
+                    cwd, cursor, realPath, isLiveElsewhere: isLiveElsewhere);
                 var result = new JsonObject
                 {
                     ["sessions"] = new JsonArray(
@@ -117,7 +119,7 @@ public static class AcpBridgeHandlers
         });
         table.OnRequest("session/resume", async (parameters, _) =>
         {
-            AcpResumeRequestGate.Admit(registry, parameters, realPath);
+            AcpResumeRequestGate.Admit(registry, parameters, realPath, isLiveElsewhere);
             if (configOptionsFactory is null)
             {
                 throw AcpProtocolError.Internal("session/resume execution is not implemented");

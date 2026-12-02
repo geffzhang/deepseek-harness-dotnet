@@ -10570,3 +10570,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T331–T334；`Dsh.Acp.Tests` **265 → 269/269**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
 - 手工变异 4/4：M317→T331/T333、M318→T332、M319→T331/T332/T334、M320→T331/T333。M317 首轮只咬到 T333，查明 T331/T333 的 factory 计数被 session/new 吃掉，已用 armed 修夹具后重咬。
 - 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §803 B5 ACP：外部活跃会话（2026-12-02）
+- 注入 `isLiveElsewhere` 探针：被桥外全局占用的 persisted id 从 list 隐藏；resume 在调用配置工厂前回 `session already active`；无关 id 不受影响，新建会话照常。
+- 判据 T335–T338；`Dsh.Acp.Tests` **269 → 273/273**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
+- 手工变异 4/4：M321→T335、M322→T336、M323→T335/T336、M324→T337。
+- 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。

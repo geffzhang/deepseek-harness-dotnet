@@ -82,7 +82,8 @@ public sealed class AcpSessionRegistry
         string? cwd = null,
         string? cursor = null,
         Func<string, string>? realPath = null,
-        int pageSize = AcpSessionList.DefaultPageSize)
+        int pageSize = AcpSessionList.DefaultPageSize,
+        Func<string, bool>? isLiveElsewhere = null)
     {
         if (cwd is not null) AcpSessionList.ValidateWorkspace(cwd, null);
         var decoded = AcpSessionList.DecodeCursor(cursor);
@@ -93,6 +94,7 @@ public sealed class AcpSessionRegistry
         {
             entries = _persisted.Values
                 .Where(entry => !_resuming.Contains(entry.SessionId))
+                .Where(entry => isLiveElsewhere?.Invoke(entry.SessionId) != true)
                 .Where(entry => cwd is null || AcpWorkspaceIdentity.SameDirectory(entry.Cwd, cwd, realPath))
                 .ToList();
         }

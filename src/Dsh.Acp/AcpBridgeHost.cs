@@ -47,7 +47,8 @@ public sealed class AcpBridgeHost : IDisposable
         AcpPromptExecutor? promptExecutor = null,
         Func<string, Task>? closeFlusher = null,
         Func<string, string>? realPath = null,
-        AcpAdmissionServices? admissionServices = null)
+        AcpAdmissionServices? admissionServices = null,
+        Func<string, bool>? isLiveElsewhere = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -80,7 +81,8 @@ public sealed class AcpBridgeHost : IDisposable
             sessionUpdateSink,
             closeFlusher,
             realPath,
-            admissionServices);
+            admissionServices,
+            isLiveElsewhere);
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output);
         InputBridge = new AcpStdioBridge(input, Dispatcher);
         InputBridge.Start();

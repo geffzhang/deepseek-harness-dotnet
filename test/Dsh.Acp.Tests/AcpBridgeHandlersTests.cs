@@ -1824,6 +1824,84 @@ public sealed class AcpBridgeHandlersTests
         Assert.Empty(list["result"]!["sessions"]!.AsArray());
     }
 
+    [Fact]
+    public async Task T335AGloballyLivePersistedSessionIsAbsentFromList()
+    {
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            isLiveElsewhere: id => id == "sess_000001");
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject());
+
+        Assert.Empty(list["result"]!["sessions"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task T336AGloballyLiveSessionCannotResumeThroughThisBridge()
+    {
+        var calls = 0;
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ =>
+            {
+                Interlocked.Increment(ref calls);
+                return Task.FromResult<IReadOnlyList<AcpConfigOption>>([]);
+            },
+            isLiveElsewhere: id => id == "sess_000001");
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+        var before = calls;
+
+        var resume = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+
+        Assert.Equal(-32602, resume["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("session is already active: sess_000001", resume["error"]!["message"]!.GetValue<string>());
+        Assert.Equal(before, calls);
+    }
+
+    [Fact]
+    public async Task T337AnUnrelatedLiveProbeDoesNotHideThisSession()
+    {
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            isLiveElsewhere: id => id == "sess_missing");
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject());
+        var resume = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+
+        Assert.Single(list["result"]!["sessions"]!.AsArray());
+        Assert.NotNull(resume["result"]);
+    }
+
+    [Fact]
+    public async Task T338ExternalLiveProbeDoesNotBlockNewSessions()
+    {
+        var (dispatcher, output, _) = Make(
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")),
+            isLiveElsewhere: _ => true);
+
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var prompt = await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+
+        Assert.NotNull(created["result"]);
+        Assert.Equal("end_turn", prompt["result"]!["stopReason"]!.GetValue<string>());
+    }
+
     private static AcpAdmissionServices ImageServices(
         bool vision,
         List<string> resolved,
@@ -1897,7 +1975,8 @@ public sealed class AcpBridgeHandlersTests
         Action<string, JsonObject>? sessionUpdateSink = null,
         Func<string, Task>? closeFlusher = null,
         Func<string, string>? realPath = null,
-        AcpAdmissionServices? admissionServices = null)
+        AcpAdmissionServices? admissionServices = null,
+        Func<string, bool>? isLiveElsewhere = null)
     {
         var registry = new AcpSessionRegistry();
         var table = new AcpHandlerTable();
@@ -1911,7 +1990,8 @@ public sealed class AcpBridgeHandlersTests
             sessionUpdateSink,
             closeFlusher,
             realPath,
-            admissionServices);
+            admissionServices,
+            isLiveElsewhere);
         var output = new RecordingOutput();
         return (new AcpJsonRpcDispatcher(table, output), output, registry);
     }

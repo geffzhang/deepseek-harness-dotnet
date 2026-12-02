@@ -17,7 +17,8 @@ public static class AcpResumeRequestGate
     public static AcpListedSession Admit(
         AcpSessionRegistry registry,
         JsonObject parameters,
-        Func<string, string>? realPath = null)
+        Func<string, string>? realPath = null,
+        Func<string, bool>? isLiveElsewhere = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(parameters);
@@ -29,6 +30,11 @@ public static class AcpResumeRequestGate
         }
 
         var sessionId = sessionNode.GetValue<string>();
+        if (isLiveElsewhere?.Invoke(sessionId) == true)
+        {
+            throw AcpProtocolError.InvalidParams($"session is already active: {sessionId}");
+        }
+
         if (parameters["cwd"] is not JsonValue cwdNode
             || cwdNode.GetValueKind() != JsonValueKind.String)
         {
