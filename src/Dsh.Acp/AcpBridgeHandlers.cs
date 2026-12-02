@@ -151,7 +151,26 @@ public static class AcpBridgeHandlers
             }
 
             var sessionId = RequireString(parameters, "sessionId");
-            var prompt = parameters["prompt"]!.AsArray();
+            JsonArray prompt;
+            try
+            {
+                var blocks = AcpPromptWireParser.Parse(parameters["prompt"]!.AsArray());
+                prompt = AcpPromptWireParser.ToJsonArray(
+                    AcpPromptAdmission.Admit(blocks, imagePromptEnabled));
+            }
+            catch (AcpContentException error) when (error.Kind == AcpContentFailureKind.Invalid)
+            {
+                throw AcpProtocolError.InvalidParams(error.Message);
+            }
+            catch (AcpContentException error)
+            {
+                throw AcpProtocolError.Internal(error.Message);
+            }
+            catch (NotSupportedException error)
+            {
+                throw AcpProtocolError.Internal(error.Message);
+            }
+
             var promptToken = cancellations.Start(sessionId, cancellationToken);
             var promptDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             cancellations.Track(sessionId, promptDone.Task);

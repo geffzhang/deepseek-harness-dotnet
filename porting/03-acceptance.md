@@ -10545,3 +10545,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T315–T318；`Dsh.Acp.Tests` **249 → 253/253**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
 - 手工变异 4/4：M301→T315/T316、M302→T315、M303→T315/T316、M304→T315。
 - 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §799 B5 ACP：prompt wire 准入（2026-12-02）
+- 桥层先把 wire 块解析成 `AcpPromptBlock` 联合并过零服务准入；相邻文本/resource_link 合并成单个 TextBlock；空 prompt、audio、未知块在执行器前被拒。
+- AOT 下 `JsonArray.Add<T>` 触发 IL2026/IL3050，改显式 `JsonNode` 重载。
+- 判据 T319–T322；`Dsh.Acp.Tests` **253 → 257/257**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
+- 手工变异 4/4：M305→T319/T320/T321/T322、M306→T321、M307→T320、M308→T322。
+- 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。

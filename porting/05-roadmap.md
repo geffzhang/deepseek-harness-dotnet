@@ -57951,3 +57951,8 @@ prompt 钉当前模型选择到本回合；会话级变更下一回合生效；�
 
 close 先取消该会话活跃 prompt，等它退场后才 flush/persist。
 手工变异 4/4，AOT exit 0；全量沿用 8988/13/0；B5 ACP 按 45–50% 口径。
+
+## §799 已落：ACP prompt wire 准入（2026-12-02）
+
+wire 块先过零服务准入：文本合并、resource_link 文本化、空/audio/未知块早拒。
+AOT 下显式 JsonNode 重载避 IL2026/IL3050。手工变异 4/4，AOT exit 0。

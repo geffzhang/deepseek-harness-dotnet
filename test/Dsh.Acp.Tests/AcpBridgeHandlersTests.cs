@@ -1350,6 +1350,109 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal("cancelled", prompt["result"]!["stopReason"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task T319AdjacentTextBlocksReachTheExecutorAsOneText()
+    {
+        JsonArray? seen = null;
+        var (dispatcher, output, _) = Make(promptExecutor: (_, prompt, _) =>
+        {
+            seen = prompt;
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["prompt"] = new JsonArray(
+                new JsonObject { ["type"] = "text", ["text"] = "first" },
+                new JsonObject { ["type"] = "text", ["text"] = " second" }),
+        });
+
+        var block = Assert.Single(seen!)!.AsObject();
+        Assert.Equal("text", block["type"]!.GetValue<string>());
+        Assert.Equal("first second", block["text"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T320AResourceLinkIsRenderedIntoTheTextBlock()
+    {
+        JsonArray? seen = null;
+        var (dispatcher, output, _) = Make(promptExecutor: (_, prompt, _) =>
+        {
+            seen = prompt;
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["prompt"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "resource_link",
+                ["name"] = "notes",
+                ["uri"] = "file:///notes.txt",
+            }),
+        });
+
+        var text = Assert.Single(seen!)!["text"]!.GetValue<string>();
+        Assert.Equal("\n[resource_link name=\"notes\" uri=\"file:///notes.txt\"]\n", text);
+    }
+
+    [Fact]
+    public async Task T321AWhitespaceOnlyPromptIsRejectedBeforeTheExecutor()
+    {
+        var called = false;
+        var (dispatcher, output, _) = Make(promptExecutor: (_, _, _) =>
+        {
+            called = true;
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "   " }),
+        });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("empty prompt", response["error"]!["message"]!.GetValue<string>());
+        Assert.False(called);
+    }
+
+    [Fact]
+    public async Task T322AnAudioBlockIsRejectedBeforeTheExecutor()
+    {
+        var called = false;
+        var (dispatcher, output, _) = Make(promptExecutor: (_, _, _) =>
+        {
+            called = true;
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["prompt"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "audio",
+                ["data"] = "AQ==",
+                ["mimeType"] = "audio/wav",
+            }),
+        });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("audio prompt content is not supported", response["error"]!["message"]!.GetValue<string>());
+        Assert.False(called);
+    }
+
     private static JsonObject PromptFor(string sessionId) => new()
     {
         ["sessionId"] = sessionId,
