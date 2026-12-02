@@ -861,6 +861,98 @@ public sealed class AcpBridgeHandlersTests
         cancellations.Cancel("sess_000001");
     }
 
+    [Fact]
+    public async Task T291ConcurrentClosesShareOneFlush()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var flushes = 0;
+        var (dispatcher, output, _) = Make(closeFlusher: async _ =>
+        {
+            Interlocked.Increment(ref flushes);
+            started.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        });
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var first = SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var second = SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+        await Task.Delay(50);
+        Assert.Equal(1, flushes);
+
+        release.TrySetResult();
+        var firstResponse = await first.WaitAsync(TimeSpan.FromSeconds(5));
+        var secondResponse = await second.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(firstResponse["result"]!.AsObject());
+        Assert.Empty(secondResponse["result"]!.AsObject());
+    }
+
+    [Fact]
+    public async Task T292PromptDuringCloseIsRejected()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (dispatcher, output, _) = Make(closeFlusher: async _ =>
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        });
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        var close = SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        var prompt = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "too late" }),
+        });
+
+        Assert.Equal(-32602, prompt["error"]!["code"]!.GetValue<int>());
+        Assert.Equal($"session is closing: {sessionId}", prompt["error"]!["message"]!.GetValue<string>());
+        release.TrySetResult();
+        await close.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task T293ACloseDrainFailureStillPersistsTheSession()
+    {
+        var (dispatcher, output, _) = Make(closeFlusher: _ =>
+            Task.FromException(new IOException("boom")));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        var close = await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = sessionId });
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject());
+
+        Assert.Equal(-32603, close["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("session close failed: boom", close["error"]!["message"]!.GetValue<string>());
+        Assert.Contains(list["result"]!["sessions"]!.AsArray(),
+            item => item!["sessionId"]!.GetValue<string>() == sessionId);
+    }
+
+    [Fact]
+    public async Task T294ClosingAnUnknownSessionDoesNotFlush()
+    {
+        var flushes = 0;
+        var (dispatcher, output, _) = Make(closeFlusher: _ =>
+        {
+            flushes++;
+            return Task.CompletedTask;
+        });
+
+        var response = await SendAsync(dispatcher, output, "session/close",
+            new JsonObject { ["sessionId"] = "sess_missing" });
+
+        Assert.Empty(response["result"]!.AsObject());
+        Assert.Equal(0, flushes);
+    }
+
     private static Task SendNotificationAsync(
         AcpJsonRpcDispatcher dispatcher,
         string method,
@@ -884,7 +976,8 @@ public sealed class AcpBridgeHandlersTests
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
         Func<string, AcpModelControl>? modelControlFactory = null,
         AcpPromptExecutor? promptExecutor = null,
-        Action<string, JsonObject>? sessionUpdateSink = null)
+        Action<string, JsonObject>? sessionUpdateSink = null,
+        Func<string, Task>? closeFlusher = null)
     {
         var registry = new AcpSessionRegistry();
         var table = new AcpHandlerTable();
@@ -895,7 +988,8 @@ public sealed class AcpBridgeHandlersTests
             configOptionsFactory,
             modelControlFactory,
             promptExecutor,
-            sessionUpdateSink);
+            sessionUpdateSink,
+            closeFlusher);
         var output = new RecordingOutput();
         return (new AcpJsonRpcDispatcher(table, output), output, registry);
     }

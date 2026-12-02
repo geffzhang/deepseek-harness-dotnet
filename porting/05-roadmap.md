@@ -57916,3 +57916,8 @@ AOT exit 0；全量未认证；B5 ACP 仍按 40–45% 口径。
 
 helper 路径不再硬编码 net10.0，改从测试程序集目录取当前 TFM。
 全量按一次运行 + 失败工程定点复验合成 8988/13/0。
+
+## §792 已落：ACP close drain（2026-12-02）
+
+同会话 close 合并 drain；drain 期间拒绝 prompt；失败也落 persisted。
+全量沿用 8988/13/0，AOT exit 0；B5 ACP 仍按 40–45% 口径。

@@ -41,7 +41,8 @@ public sealed class AcpBridgeHost : IDisposable
         bool imagePromptEnabled = false,
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
         Func<string, AcpModelControl>? modelControlFactory = null,
-        AcpPromptExecutor? promptExecutor = null)
+        AcpPromptExecutor? promptExecutor = null,
+        Func<string, Task>? closeFlusher = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -66,7 +67,8 @@ public sealed class AcpBridgeHost : IDisposable
             configOptionsFactory,
             modelControlFactory,
             promptExecutor,
-            sessionUpdateSink);
+            sessionUpdateSink,
+            closeFlusher);
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output);
         InputBridge = new AcpStdioBridge(input, Dispatcher);
         InputBridge.Start();

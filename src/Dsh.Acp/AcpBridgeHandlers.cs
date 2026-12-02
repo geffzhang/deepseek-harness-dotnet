@@ -19,11 +19,13 @@ public static class AcpBridgeHandlers
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
         Func<string, AcpModelControl>? modelControlFactory = null,
         AcpPromptExecutor? promptExecutor = null,
-        Action<string, JsonObject>? sessionUpdateSink = null)
+        Action<string, JsonObject>? sessionUpdateSink = null,
+        Func<string, Task>? closeFlusher = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
         var cancellations = new AcpPromptCancellation();
+        var closings = new AcpCloseCoordinator(registry);
 
         table.OnRequest("initialize", (parameters, _) =>
         {
@@ -121,14 +123,20 @@ public static class AcpBridgeHandlers
                 ["configOptions"] = AcpConfigOptionWire.ToJsonArray(options),
             };
         });
-        table.OnRequest("session/close", (parameters, _) =>
+        table.OnRequest("session/close", async (parameters, _) =>
         {
             var sessionId = RequireString(parameters, "sessionId");
-            registry.Close(sessionId);
-            return System.Threading.Tasks.Task.FromResult<JsonNode?>(new JsonObject());
+            await closings.CloseAsync(sessionId, closeFlusher).ConfigureAwait(false);
+            return (JsonNode?)new JsonObject();
         });
         table.OnRequest("session/prompt", async (parameters, cancellationToken) =>
         {
+            var promptSessionId = OptionalString(parameters, "sessionId");
+            if (promptSessionId is not null && closings.IsClosing(promptSessionId))
+            {
+                throw AcpProtocolError.InvalidParams($"session is closing: {promptSessionId}");
+            }
+
             AcpPromptRequestGate.Admit(registry, parameters);
             if (promptExecutor is null)
             {

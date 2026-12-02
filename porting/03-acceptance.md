@@ -10504,3 +10504,8 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 按要求跑一次全量：首轮 69 工程 8394 通过 / 13 跳过，但 `Dsh.Cli.Tests` 与 `Dsh.Session.Persistence.Jsonl.Tests` 各 1 失败。
 - 根因：两个测试把跨进程 helper 路径硬编码为 `net10.0`，而全局 TFM 是 `net11.0`；清理 obj/bin 后旧二进制消失才暴露，与 ACP 改动无关。
 - 修复：从 `AppContext.BaseDirectory` 动态取 TFM；两个工程重编后单跑全绿（216/216、378/378）。合成口径 **8988 通过 / 13 跳过 / 0 失败（71 工程）**；未再重跑整份。
+
+## §792 B5 ACP：close drain（2026-12-02）
+- `AcpCloseCoordinator` 合并同会话 close：一次 flush；drain 期间 prompt 回 -32602 `session is closing`；flush 失败也把会话移入 persisted 后回 -32603 `session close failed`；未知 close 不 flush。
+- 判据 T291–T294；`mut_acp_close_drain.py` 4/4 全咬。Dsh.Acp.Tests **225 → 229/229**，构建 0 警告 0 错误，AOT publish exit 0。
+- 全量口径沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
