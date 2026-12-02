@@ -10552,3 +10552,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T319–T322；`Dsh.Acp.Tests` **253 → 257/257**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
 - 手工变异 4/4：M305→T319/T320/T321/T322、M306→T321、M307→T320、M308→T322。
 - 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §800 B5 ACP：图片准入全链（2026-12-02）
+- 桥层注入 `AcpAdmissionServices`；图片 prompt 走 `AcpImageAdmission.AdmitAsync`，用钉住的回合路由解析图片能力；保存后的引用按 wire 顺序与文本交错交给执行器，不泄漏原始 base64。
+- 判据 T323–T326；`Dsh.Acp.Tests` **257 → 261/261**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
+- 手工变异 4/4：M309→T323/T324、M310→T323、M311→T325、M312→T323。
+- 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。

@@ -1453,6 +1453,167 @@ public sealed class AcpBridgeHandlersTests
         Assert.False(called);
     }
 
+    [Fact]
+    public async Task T323MixedImagePromptKeepsWireOrderAndHidesRawBytes()
+    {
+        JsonArray? seen = null;
+        var resolved = new List<string>();
+        var services = ImageServices(true, resolved);
+        var (dispatcher, output, _) = Make(
+            imagePromptEnabled: true,
+            modelControlFactory: _ => NewControl(Route()),
+            admissionServices: services,
+            promptExecutor: (_, prompt, _) =>
+            {
+                seen = prompt;
+                return Task.FromResult(new AcpPromptResult("end_turn"));
+            });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["prompt"] = new JsonArray(
+                new JsonObject { ["type"] = "text", ["text"] = "before" },
+                new JsonObject { ["type"] = "image", ["data"] = "AQ==", ["mimeType"] = "image/png" },
+                new JsonObject { ["type"] = "text", ["text"] = "between" },
+                new JsonObject { ["type"] = "image", ["data"] = "Ag==", ["mimeType"] = "image/jpeg" },
+                new JsonObject { ["type"] = "text", ["text"] = "after" }),
+        });
+
+        var observed = seen!;
+        Assert.Equal("end_turn", response["result"]!["stopReason"]!.GetValue<string>());
+        Assert.Equal(["text", "image", "text", "image", "text"],
+            observed.Select(node => node!["type"]!.GetValue<string>()));
+        Assert.Equal("before", observed[0]!["text"]!.GetValue<string>());
+        Assert.Equal("image/png", observed[1]!["mediaType"]!.GetValue<string>());
+        Assert.Equal("image/jpeg", observed[3]!["mediaType"]!.GetValue<string>());
+        Assert.DoesNotContain("AQ==", observed.ToJsonString());
+        Assert.Equal(["mock/mock"], resolved);
+    }
+
+    [Fact]
+    public async Task T324AnImagePromptRequiresADeclaredImageRoute()
+    {
+        var (dispatcher, output, _) = Make(
+            imagePromptEnabled: true,
+            modelControlFactory: _ => NewControl(Route()),
+            admissionServices: ImageServices(false, []),
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["prompt"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "image",
+                ["data"] = "AQ==",
+                ["mimeType"] = "image/png",
+            }),
+        });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Contains("does not declare image input", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T325AnUnadvertisedImageIsRejectedBeforePersistence()
+    {
+        var called = false;
+        var (dispatcher, output, _) = Make(
+            imagePromptEnabled: false,
+            admissionServices: ImageServices(true, []),
+            promptExecutor: (_, _, _) =>
+            {
+                called = true;
+                return Task.FromResult(new AcpPromptResult("end_turn"));
+            });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["prompt"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "image",
+                ["data"] = "AQ==",
+                ["mimeType"] = "image/png",
+            }),
+        });
+
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal(
+            "inline image prompts were not advertised by this connection",
+            response["error"]!["message"]!.GetValue<string>());
+        Assert.False(called);
+    }
+
+    [Fact]
+    public async Task T326AnImagePromptWithoutServicesFailsLoud()
+    {
+        var (dispatcher, output, _) = Make(
+            imagePromptEnabled: true,
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var response = await SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["prompt"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "image",
+                ["data"] = "AQ==",
+                ["mimeType"] = "image/png",
+            }),
+        });
+
+        Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+        Assert.Contains("cannot persist images", response["error"]!["message"]!.GetValue<string>());
+    }
+
+    private static AcpAdmissionServices ImageServices(bool vision, List<string> resolved) => new(
+        true,
+        (images, _) =>
+        {
+            var refs = new List<ImageAttachmentRef>(images.Count);
+            for (var i = 0; i < images.Count; i++)
+            {
+                refs.Add(new ImageAttachmentRef(
+                    new AttachmentId("sha256:" + i),
+                    ToMediaType(images[i].MediaType),
+                    images[i].Data.LongLength,
+                    1,
+                    1));
+            }
+            return new ValueTask<IReadOnlyList<ImageAttachmentRef>>(refs);
+        },
+        true,
+        (provider, model, _) =>
+        {
+            resolved.Add(provider + "/" + model);
+            return new ValueTask<LlmModelInfo?>(new LlmModelInfo
+            {
+                Provider = provider,
+                Id = model,
+                Name = model,
+                InputModalities = vision ? [ModelModality.Text, ModelModality.Image] : [ModelModality.Text],
+            });
+        });
+
+    private static ImageMediaType ToMediaType(string value) => value switch
+    {
+        "image/png" => ImageMediaType.Png,
+        "image/jpeg" => ImageMediaType.Jpeg,
+        "image/webp" => ImageMediaType.Webp,
+        "image/gif" => ImageMediaType.Gif,
+        _ => throw new ArgumentOutOfRangeException(nameof(value), value, "unsupported media type"),
+    };
+
     private static JsonObject PromptFor(string sessionId) => new()
     {
         ["sessionId"] = sessionId,
@@ -1484,7 +1645,8 @@ public sealed class AcpBridgeHandlersTests
         AcpPromptExecutor? promptExecutor = null,
         Action<string, JsonObject>? sessionUpdateSink = null,
         Func<string, Task>? closeFlusher = null,
-        Func<string, string>? realPath = null)
+        Func<string, string>? realPath = null,
+        AcpAdmissionServices? admissionServices = null)
     {
         var registry = new AcpSessionRegistry();
         var table = new AcpHandlerTable();
@@ -1497,7 +1659,8 @@ public sealed class AcpBridgeHandlersTests
             promptExecutor,
             sessionUpdateSink,
             closeFlusher,
-            realPath);
+            realPath,
+            admissionServices);
         var output = new RecordingOutput();
         return (new AcpJsonRpcDispatcher(table, output), output, registry);
     }

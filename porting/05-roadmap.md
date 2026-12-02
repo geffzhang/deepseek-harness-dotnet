@@ -57956,3 +57956,8 @@ close 先取消该会话活跃 prompt，等它退场后才 flush/persist。
 
 wire 块先过零服务准入：文本合并、resource_link 文本化、空/audio/未知块早拒。
 AOT 下显式 JsonNode 重载避 IL2026/IL3050。手工变异 4/4，AOT exit 0。
+
+## §800 已落：ACP 图片准入全链（2026-12-02）
+
+图片 prompt 走完整服务链；回合路由钉图片能力；持久引用按 wire 顺序回给执行器。
+手工变异 4/4，AOT exit 0；全量沿用 8988/13/0；B5 ACP 按 45–50% 口径。

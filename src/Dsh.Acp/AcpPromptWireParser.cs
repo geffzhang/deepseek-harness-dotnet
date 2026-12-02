@@ -40,13 +40,24 @@ public static class AcpPromptWireParser
         var blocks = new JsonArray();
         foreach (var block in content)
         {
-            if (block is not TextBlock text)
+            switch (block)
             {
-                throw new AcpContentException(
-                    "the zero-service prompt entry cannot carry image content",
-                    AcpContentFailureKind.Internal);
+                case TextBlock text:
+                    blocks.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = text.Text });
+                    break;
+                case ImageBlock image:
+                    blocks.Add((JsonNode)new JsonObject
+                    {
+                        ["type"] = "image",
+                        ["mediaType"] = image.Attachment.MediaType.ToWire(),
+                        ["bytes"] = image.Attachment.Bytes,
+                    });
+                    break;
+                default:
+                    throw new AcpContentException(
+                        "unsupported admitted prompt content",
+                        AcpContentFailureKind.Internal);
             }
-            blocks.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = text.Text });
         }
         return blocks;
     }

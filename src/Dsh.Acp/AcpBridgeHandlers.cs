@@ -22,7 +22,8 @@ public static class AcpBridgeHandlers
         AcpPromptExecutor? promptExecutor = null,
         Action<string, JsonObject>? sessionUpdateSink = null,
         Func<string, Task>? closeFlusher = null,
-        Func<string, string>? realPath = null)
+        Func<string, string>? realPath = null,
+        AcpAdmissionServices? admissionServices = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -151,12 +152,31 @@ public static class AcpBridgeHandlers
             }
 
             var sessionId = RequireString(parameters, "sessionId");
-            JsonArray prompt;
+            var control = modelControlFactory?.Invoke(sessionId);
+            var turnSelection = control?.Selection.Current;
+            int? pinnedTurn = null;
+            if (control is not null && turnSelection is not null)
+            {
+                pinnedTurn = turnCounters.AddOrUpdate(sessionId, 1, (_, previous) => previous + 1);
+                control.PinTurn(pinnedTurn.Value, turnSelection);
+            }
+
+            var promptToken = cancellations.Start(sessionId, cancellationToken);
+            var promptDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            cancellations.Track(sessionId, promptDone.Task);
+            AcpPromptResult result;
             try
             {
                 var blocks = AcpPromptWireParser.Parse(parameters["prompt"]!.AsArray());
-                prompt = AcpPromptWireParser.ToJsonArray(
-                    AcpPromptAdmission.Admit(blocks, imagePromptEnabled));
+                var route = turnSelection is null
+                    ? null
+                    : new AcpAdmissionRoute(turnSelection.Provider, turnSelection.Model);
+                var content = admissionServices is null
+                    ? AcpPromptAdmission.Admit(blocks, imagePromptEnabled)
+                    : await AcpImageAdmission.AdmitAsync(
+                        blocks, imagePromptEnabled, route, admissionServices, promptToken).ConfigureAwait(false);
+                var prompt = AcpPromptWireParser.ToJsonArray(content);
+                result = await promptExecutor(sessionId, prompt, promptToken).ConfigureAwait(false);
             }
             catch (AcpContentException error) when (error.Kind == AcpContentFailureKind.Invalid)
             {
@@ -169,24 +189,6 @@ public static class AcpBridgeHandlers
             catch (NotSupportedException error)
             {
                 throw AcpProtocolError.Internal(error.Message);
-            }
-
-            var promptToken = cancellations.Start(sessionId, cancellationToken);
-            var promptDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            cancellations.Track(sessionId, promptDone.Task);
-            var control = modelControlFactory?.Invoke(sessionId);
-            var turnSelection = control?.Selection.Current;
-            int? pinnedTurn = null;
-            if (control is not null && turnSelection is not null)
-            {
-                pinnedTurn = turnCounters.AddOrUpdate(sessionId, 1, (_, previous) => previous + 1);
-                control.PinTurn(pinnedTurn.Value, turnSelection);
-            }
-
-            AcpPromptResult result;
-            try
-            {
-                result = await promptExecutor(sessionId, prompt, promptToken).ConfigureAwait(false);
             }
             finally
             {
