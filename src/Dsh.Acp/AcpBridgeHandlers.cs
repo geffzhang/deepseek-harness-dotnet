@@ -27,6 +27,7 @@ public static class AcpBridgeHandlers
         ArgumentNullException.ThrowIfNull(registry);
         var cancellations = new AcpPromptCancellation();
         var closings = new AcpCloseCoordinator(registry);
+        var configSerializer = new AcpConfigSerializer();
 
         table.OnRequest("initialize", (parameters, _) =>
         {
@@ -93,16 +94,18 @@ public static class AcpBridgeHandlers
             }
 
             var sessionId = RequireString(parameters, "sessionId");
-            var control = modelControlFactory(sessionId);
-            IReadOnlyList<AcpConfigOption> options;
-            try
+            var options = await configSerializer.RunAsync(sessionId, async () =>
             {
-                options = await control.SetAsync(configId, value).ConfigureAwait(false);
-            }
-            catch (AcpModelConfigException error)
-            {
-                throw AcpProtocolError.InvalidParams(error.Message);
-            }
+                var control = modelControlFactory(sessionId);
+                try
+                {
+                    return await control.SetAsync(configId, value).ConfigureAwait(false);
+                }
+                catch (AcpModelConfigException error)
+                {
+                    throw AcpProtocolError.InvalidParams(error.Message);
+                }
+            }).ConfigureAwait(false);
 
             return (JsonNode?)new JsonObject
             {

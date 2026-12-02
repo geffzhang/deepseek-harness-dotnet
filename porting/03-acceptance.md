@@ -10527,3 +10527,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T303–T306；`Dsh.Acp.Tests` **237 → 241/241**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
 - 手工变异 4/4：M289→T303/T305、M290→T303、M291→T303、M292→T304。
 - 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
+
+## §796 B5 ACP：config 串行（2026-12-02）
+- `AcpConfigSerializer` 给每个会话一把锁；`session/set_config_option` 在桥层按接收顺序串行，失败也释放，会话之间并行。
+- 判据 T307–T310；`Dsh.Acp.Tests` **241 → 245/245**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
+- 手工变异 4/4：M293→T263/T264/T265/T307/T308/T309/T310、M294→T307/T309/T310、M295→T308、M296→T307。
+- 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 仍按 40–45% 口径。
