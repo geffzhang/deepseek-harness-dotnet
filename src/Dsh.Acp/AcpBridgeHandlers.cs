@@ -1,5 +1,6 @@
 namespace Dsh.Acp;
 
+using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 
 /// <summary>
@@ -28,6 +29,7 @@ public static class AcpBridgeHandlers
         var cancellations = new AcpPromptCancellation();
         var closings = new AcpCloseCoordinator(registry);
         var configSerializer = new AcpConfigSerializer();
+        var turnCounters = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
 
         table.OnRequest("initialize", (parameters, _) =>
         {
@@ -150,6 +152,15 @@ public static class AcpBridgeHandlers
             var sessionId = RequireString(parameters, "sessionId");
             var prompt = parameters["prompt"]!.AsArray();
             var promptToken = cancellations.Start(sessionId, cancellationToken);
+            var control = modelControlFactory?.Invoke(sessionId);
+            var turnSelection = control?.Selection.Current;
+            int? pinnedTurn = null;
+            if (control is not null && turnSelection is not null)
+            {
+                pinnedTurn = turnCounters.AddOrUpdate(sessionId, 1, (_, previous) => previous + 1);
+                control.PinTurn(pinnedTurn.Value, turnSelection);
+            }
+
             AcpPromptResult result;
             try
             {
@@ -157,6 +168,7 @@ public static class AcpBridgeHandlers
             }
             finally
             {
+                if (control is not null && pinnedTurn is int turn) control.ReleaseTurn(turn);
                 cancellations.Finish(sessionId);
             }
 

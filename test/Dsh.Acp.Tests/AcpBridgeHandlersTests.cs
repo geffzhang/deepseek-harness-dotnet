@@ -1102,6 +1102,141 @@ public sealed class AcpBridgeHandlersTests
         Assert.NotNull(resumed["result"]);
     }
 
+    [Fact]
+    public async Task T311AMidTurnConfigChangeOnlyAffectsTheFollowingTurn()
+    {
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        var seen = new List<string>();
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (dispatcher, output, _) = Make(
+            modelControlFactory: id => controls.TryGetValue(id, out var control)
+                ? control
+                : controls[id] = NewControl(Route("high")),
+            promptExecutor: async (sessionId, _, _) =>
+            {
+                var effort = controls[sessionId].Selection.Current!.ReasoningEffort!.Value.Value;
+                seen.Add(effort);
+                if (seen.Count == 1)
+                {
+                    firstEntered.TrySetResult();
+                    await releaseFirst.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                }
+                return new AcpPromptResult("end_turn");
+            });
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        var firstPrompt = SendAsync(dispatcher, output, "session/prompt", PromptFor(sessionId));
+        await firstEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+        Assert.Equal("high", controls[sessionId].Selection.Current!.ReasoningEffort!.Value.Value);
+        releaseFirst.TrySetResult();
+        await firstPrompt.WaitAsync(TimeSpan.FromSeconds(5));
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor(sessionId));
+
+        Assert.Equal(["high", "low"], seen);
+    }
+
+    [Fact]
+    public async Task T312APromptWithoutAModelControlNeedsNoTurnPin()
+    {
+        var seen = 0;
+        var (dispatcher, output, _) = Make(promptExecutor: (_, _, _) =>
+        {
+            seen++;
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        });
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor(sessionId));
+
+        Assert.Equal(1, seen);
+    }
+
+    [Fact]
+    public async Task T313AFailedPromptReleasesTheTurnPin()
+    {
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        var seen = new List<string>();
+        var failed = false;
+        var (dispatcher, output, _) = Make(
+            modelControlFactory: id => controls.TryGetValue(id, out var control)
+                ? control
+                : controls[id] = NewControl(Route("high")),
+            promptExecutor: (sessionId, _, _) =>
+            {
+                var effort = controls[sessionId].Selection.Current!.ReasoningEffort!.Value.Value;
+                seen.Add(effort);
+                if (!failed)
+                {
+                    failed = true;
+                    return Task.FromException<AcpPromptResult>(new IOException("boom"));
+                }
+                return Task.FromResult(new AcpPromptResult("end_turn"));
+            });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+        await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+
+        Assert.Equal(["high", "low"], seen);
+    }
+
+    [Fact]
+    public async Task T314TurnPinsArePerSession()
+    {
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+        var (dispatcher, output, _) = Make(
+            modelControlFactory: id => controls.TryGetValue(id, out var control)
+                ? control
+                : controls[id] = NewControl(Route("high")),
+            promptExecutor: (sessionId, _, _) =>
+            {
+                seen[sessionId] = controls[sessionId].Selection.Current!.ReasoningEffort!.Value.Value;
+                return Task.FromResult(new AcpPromptResult("end_turn"));
+            });
+        foreach (var _ in Enumerable.Range(0, 2))
+        {
+            await SendAsync(dispatcher, output, "session/new",
+                new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        }
+
+        await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000002",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000002"));
+
+        Assert.Equal("high", seen["sess_000001"]);
+        Assert.Equal("low", seen["sess_000002"]);
+    }
+
+    private static JsonObject PromptFor(string sessionId) => new()
+    {
+        ["sessionId"] = sessionId,
+        ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "go" }),
+    };
+
     private static Task SendNotificationAsync(
         AcpJsonRpcDispatcher dispatcher,
         string method,
