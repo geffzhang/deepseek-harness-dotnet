@@ -42,6 +42,7 @@ public static class AcpResumeRequestGate
         }
 
         var cwd = cwdNode.GetValue<string>();
+        ValidateMcpServers(parameters["mcpServers"] as JsonArray);
         var additional = parameters["additionalDirectories"] is JsonArray array
             ? array.Select(node => node?.GetValue<string>() ?? string.Empty).ToArray()
             : null;
@@ -72,5 +73,27 @@ public static class AcpResumeRequestGate
         }
 
         return header;
+    }
+
+    private static void ValidateMcpServers(JsonArray? servers)
+    {
+        if (servers is null) return;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var node in servers)
+        {
+            if (node is not JsonObject server
+                || server["name"] is not JsonValue nameNode
+                || nameNode.GetValueKind() != JsonValueKind.String)
+            {
+                throw AcpProtocolError.InvalidParams("mcpServers requires a string name");
+            }
+
+            var normalized = AcpMcpNameRules.Normalize(nameNode.GetValue<string>());
+            if (!names.Add(normalized))
+            {
+                throw AcpProtocolError.InvalidParams(
+                    $"mcpServers contains duplicate normalized name: {normalized}");
+            }
+        }
     }
 }

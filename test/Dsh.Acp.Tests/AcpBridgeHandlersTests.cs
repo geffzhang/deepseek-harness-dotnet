@@ -1902,6 +1902,106 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal("end_turn", prompt["result"]!["stopReason"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task T339DuplicateMcpNamesAreRejectedBeforeResumeFactory()
+    {
+        var calls = 0;
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ =>
+        {
+            calls++;
+            return Task.FromResult<IReadOnlyList<AcpConfigOption>>([]);
+        });
+        await ReadyPersistedSession(dispatcher, output);
+        var before = calls;
+
+        var resume = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(
+                new JsonObject { ["name"] = "same", ["command"] = "C:/tool.exe" },
+                new JsonObject { ["name"] = "same", ["command"] = "C:/tool.exe" }),
+        });
+
+        Assert.Equal(-32602, resume["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("mcpServers contains duplicate normalized name: same", resume["error"]!["message"]!.GetValue<string>());
+        Assert.Equal(before, calls);
+    }
+
+    [Fact]
+    public async Task T340McpNamesCollapseToTheSameSlugAreDuplicates()
+    {
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ =>
+            Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        await ReadyPersistedSession(dispatcher, output);
+
+        var resume = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(
+                new JsonObject { ["name"] = "A B", ["command"] = "C:/tool.exe" },
+                new JsonObject { ["name"] = "A/B", ["command"] = "C:/tool.exe" }),
+        });
+
+        Assert.Equal(-32602, resume["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("mcpServers contains duplicate normalized name: A_B", resume["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T341DistinctMcpNamesPassTheResumeGate()
+    {
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ =>
+            Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        await ReadyPersistedSession(dispatcher, output);
+
+        var resume = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(
+                new JsonObject { ["name"] = "alpha", ["command"] = "C:/tool.exe" },
+                new JsonObject { ["name"] = "beta", ["command"] = "C:/tool.exe" }),
+        });
+
+        Assert.NotNull(resume["result"]);
+    }
+
+    [Fact]
+    public async Task T342AnInvalidMcpNameIsRejectedBeforeResumeFactory()
+    {
+        var calls = 0;
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ =>
+        {
+            calls++;
+            return Task.FromResult<IReadOnlyList<AcpConfigOption>>([]);
+        });
+        await ReadyPersistedSession(dispatcher, output);
+        var before = calls;
+
+        var resume = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "   ",
+                ["command"] = "C:/tool.exe",
+            }),
+        });
+
+        Assert.Equal(-32602, resume["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("mcpServers contains an invalid server name", resume["error"]!["message"]!.GetValue<string>());
+        Assert.Equal(before, calls);
+    }
+
+    private static async Task ReadyPersistedSession(AcpJsonRpcDispatcher dispatcher, RecordingOutput output)
+    {
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+    }
+
     private static AcpAdmissionServices ImageServices(
         bool vision,
         List<string> resolved,
