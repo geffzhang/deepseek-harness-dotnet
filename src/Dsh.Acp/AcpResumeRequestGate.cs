@@ -60,19 +60,19 @@ public static class AcpResumeRequestGate
             throw AcpProtocolError.InvalidParams($"session is already active: {sessionId}");
         }
 
-        var header = registry.Stat(sessionId);
+        var header = registry.StatHeader(sessionId);
         if (header is null)
         {
             throw AcpProtocolError.InvalidParams($"session is not resumable: {sessionId}");
         }
 
         realPath ??= Path.GetFullPath;
-        if (!AcpWorkspaceIdentity.SameDirectory(header.Cwd, cwd, realPath))
+        if (header.Cwd is null || !AcpWorkspaceIdentity.SameDirectory(header.Cwd, cwd, realPath))
         {
             throw AcpProtocolError.InvalidParams($"session cwd does not match: {cwd}");
         }
 
-        return header;
+        return new AcpListedSession(header.SessionId, header.Cwd, header.CreatedAt);
     }
 
     private static void ValidateMcpServers(JsonArray? servers)

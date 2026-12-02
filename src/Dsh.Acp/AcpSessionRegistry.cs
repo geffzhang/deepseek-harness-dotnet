@@ -2,6 +2,19 @@ namespace Dsh.Acp;
 
 using System.Text.Json.Nodes;
 
+/// <summary>一条来自持久化层的会话头；<see cref="Cwd"/> 为空表示不可恢复。</summary>
+/// <param name="SessionId">会话 id。</param>
+/// <param name="Cwd">持久化时的工作目录；相对路径或缺席都不可恢复。</param>
+/// <param name="CreatedAt">排序用时间戳。</param>
+/// <param name="Origin">非 null 时是子代理会话。</param>
+/// <param name="ParentSession">非 null 时是 fork 会话。</param>
+public sealed record AcpPersistedHeader(
+    string SessionId,
+    string? Cwd,
+    long CreatedAt,
+    string? Origin = null,
+    string? ParentSession = null);
+
 /// <summary>
 /// 桥本体的最小会话注册表：活跃会话与已关闭的持久化会话分表。
 /// </summary>
@@ -15,6 +28,7 @@ public sealed class AcpSessionRegistry
 {
     private readonly Dictionary<string, AcpListedSession> _active = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AcpListedSession> _persisted = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AcpPersistedHeader> _headers = new(StringComparer.Ordinal);
     private readonly HashSet<string> _resuming = new(StringComparer.Ordinal);
     private readonly object _gate = new();
     private long _clock;
@@ -61,9 +75,32 @@ public sealed class AcpSessionRegistry
     /// <summary>这个 id 是否已经有可恢复的持久化头。</summary>
     public bool IsPersisted(string sessionId) => _persisted.ContainsKey(sessionId);
 
+    /// <summary>登记一条持久化层会话头；只有可恢复的头进入列表。</summary>
+    public void AddPersistedHeader(AcpPersistedHeader header)
+    {
+        ArgumentNullException.ThrowIfNull(header);
+        lock (_gate)
+        {
+            _headers[header.SessionId] = header;
+            if (IsListableHeader(header))
+            {
+                _persisted[header.SessionId] =
+                    new AcpListedSession(header.SessionId, header.Cwd!, header.CreatedAt);
+            }
+            else
+            {
+                _persisted.Remove(header.SessionId);
+            }
+        }
+    }
+
     /// <summary>取一条可恢复头的副本；不存在时为 <see langword="null"/>。</summary>
     public AcpListedSession? Stat(string sessionId) =>
         _persisted.TryGetValue(sessionId, out var entry) ? entry with { } : null;
+
+    /// <summary>取一条持久化层原始头；用于 resume 的点 stat，不经过 list 过滤。</summary>
+    public AcpPersistedHeader? StatHeader(string sessionId) =>
+        _headers.TryGetValue(sessionId, out var header) ? header with { } : null;
 
     /// <summary>回滚一次尚未成功的 new：清掉 active 记录，不留下 persisted 头。</summary>
     public void RollbackNew(string sessionId)
@@ -83,6 +120,7 @@ public sealed class AcpSessionRegistry
     {
         if (!_active.Remove(sessionId, out var entry)) return false;
         _persisted[sessionId] = entry;
+        _headers[sessionId] = new AcpPersistedHeader(sessionId, entry.Cwd, entry.CreatedAt);
         return true;
     }
 
@@ -103,14 +141,24 @@ public sealed class AcpSessionRegistry
         IEnumerable<AcpListedSession> entries;
         lock (_gate)
         {
-            entries = _persisted.Values
-                .Where(entry => !_resuming.Contains(entry.SessionId))
-                .Where(entry => isLiveElsewhere?.Invoke(entry.SessionId) != true)
-                .Where(entry => cwd is null || AcpWorkspaceIdentity.SameDirectory(entry.Cwd, cwd, realPath))
+            entries = _headers.Values
+                .Where(IsListableHeader)
+                .Where(header => !_active.ContainsKey(header.SessionId))
+                .Where(header => !_resuming.Contains(header.SessionId))
+                .Where(header => isLiveElsewhere?.Invoke(header.SessionId) != true)
+                .Where(header => cwd is null || AcpWorkspaceIdentity.SameDirectory(header.Cwd!, cwd, realPath))
+                .Select(header => new AcpListedSession(
+                    header.SessionId, header.Cwd!, header.CreatedAt))
                 .ToList();
         }
         return AcpSessionList.Paginate(AcpSessionList.Sort(entries), decoded, pageSize);
     }
+
+    private static bool IsListableHeader(AcpPersistedHeader header) =>
+        header.Origin is null
+        && header.ParentSession is null
+        && header.Cwd is not null
+        && Path.IsPathRooted(header.Cwd);
 }
 
 /// <summary>上游要求存在但语义恒为 no-op 的 <c>authenticate</c>。</summary>

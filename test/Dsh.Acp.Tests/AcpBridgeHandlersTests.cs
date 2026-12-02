@@ -2224,6 +2224,77 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal("high", secondReason["currentValue"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task T351ListFiltersNonResumableHeaders()
+    {
+        var cwd = Path.GetTempPath();
+        var (dispatcher, output, registry) = Make(configOptionsFactory: _ =>
+            Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = cwd, ["mcpServers"] = new JsonArray() });
+        registry.AddPersistedHeader(new AcpPersistedHeader("sess_000001", cwd, 9));
+        registry.AddPersistedHeader(new AcpPersistedHeader("subagent", cwd, 8, Origin: "subagent"));
+        registry.AddPersistedHeader(new AcpPersistedHeader("fork", cwd, 7, ParentSession: "parent"));
+        registry.AddPersistedHeader(new AcpPersistedHeader("no-cwd", null, 6));
+        registry.AddPersistedHeader(new AcpPersistedHeader("relative", "relative", 5));
+        registry.AddPersistedHeader(new AcpPersistedHeader("valid-b", cwd, 3));
+        registry.AddPersistedHeader(new AcpPersistedHeader("valid-a", cwd, 3));
+
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject { ["cwd"] = cwd });
+
+        var all = await SendAsync(dispatcher, output, "session/list", new JsonObject());
+
+        Assert.Equal(["valid-a", "valid-b"], list["result"]!["sessions"]!.AsArray()
+            .Select(item => item!["sessionId"]!.GetValue<string>()));
+        Assert.Equal(["valid-a", "valid-b"], all["result"]!["sessions"]!.AsArray()
+            .Select(item => item!["sessionId"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task T352AListRequestRequiresAnAbsoluteWorkspace()
+    {
+        var (dispatcher, output, _) = Make();
+
+        var list = await SendAsync(dispatcher, output, "session/list",
+            new JsonObject { ["cwd"] = "relative" });
+
+        Assert.Equal(-32602, list["error"]!["code"]!.GetValue<int>());
+        Assert.Contains("absolute path", list["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T353AResumeOfAHeaderWithoutCwdReportsCwdMismatch()
+    {
+        var cwd = Path.GetTempPath();
+        var (dispatcher, output, registry) = Make(configOptionsFactory: _ =>
+            Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        registry.AddPersistedHeader(new AcpPersistedHeader("no-cwd", null, 6));
+
+        var resume = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "no-cwd",
+            ["cwd"] = cwd,
+        });
+
+        Assert.Equal(-32602, resume["error"]!["code"]!.GetValue<int>());
+        Assert.Equal($"session cwd does not match: {cwd}", resume["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T354ListExcludesHeadersOutsideTheRequestedWorkspace()
+    {
+        var cwd = Path.GetTempPath();
+        var other = Path.Combine(cwd, "other");
+        var (dispatcher, output, registry) = Make();
+        registry.AddPersistedHeader(new AcpPersistedHeader("here", cwd, 4));
+        registry.AddPersistedHeader(new AcpPersistedHeader("there", other, 3));
+
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject { ["cwd"] = cwd });
+
+        Assert.Equal(["here"], list["result"]!["sessions"]!.AsArray()
+            .Select(item => item!["sessionId"]!.GetValue<string>()));
+    }
+
     private static async Task ReadyPersistedSession(AcpJsonRpcDispatcher dispatcher, RecordingOutput output)
     {
         await SendAsync(dispatcher, output, "session/new",

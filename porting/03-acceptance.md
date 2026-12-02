@@ -10595,3 +10595,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M333→T347/T349/T350、M334→T347/T349/T350、M335→T347/T349/T350、M336→T347/T349/T350。
 - 顺手修掉 resume 有控制器但无保存选择时可能解引用 null 配置工厂的边界。
 - 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §807 B5 ACP：持久化头过滤（2026-12-02）
+- list 从持久化层原始头过滤：排除 active、subagent、fork、缺 cwd、相对 cwd 与不在请求 workspace 的条目；resume 走原始头 stat，缺 cwd 报 cwd does not match。
+- 判据 T351–T354；`Dsh.Acp.Tests` **285 → 289/289**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 警告）。
+- 手工变异 4/4：M337→T351、M338→T351、M339→T351、M340→T351/T334。M339 首轮没咬住，因为带 cwd 的 list 二次过滤掩盖相对 cwd；补无 cwd 的 list 断言后重咬。
+- AOT 前置 restore 曾遇 NuGet 审计 SSL，publish 曾遇 advapi32.lib 缺失；补 MSVC `LIB`/`INCLUDE` 后 exit 0。
+- 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
