@@ -1231,6 +1231,125 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal("low", seen["sess_000002"]);
     }
 
+    [Fact]
+    public async Task T315CloseCancelsAnActivePromptBeforeReturning()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var promptSettled = false;
+        var (dispatcher, output, _) = Make(promptExecutor: async (_, _, token) =>
+        {
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return new AcpPromptResult("cancelled");
+            }
+            return new AcpPromptResult("end_turn");
+        });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var promptTask = SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        var closeTask = SendAsync(dispatcher, output, "session/close",
+            new JsonObject { ["sessionId"] = "sess_000001" });
+        Assert.False(closeTask.IsCompleted);
+
+        var prompt = await promptTask.WaitAsync(TimeSpan.FromSeconds(5));
+        promptSettled = true;
+        var close = await closeTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(promptSettled);
+        Assert.Equal("cancelled", prompt["result"]!["stopReason"]!.GetValue<string>());
+        Assert.Empty(close["result"]!.AsObject());
+    }
+
+    [Fact]
+    public async Task T316AClosedPromptSessionIsResumableWhenCloseReturns()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            promptExecutor: async (_, _, token) =>
+            {
+                started.TrySetResult();
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return new AcpPromptResult("cancelled");
+                }
+                return new AcpPromptResult("end_turn");
+            });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var promptTask = SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+        await promptTask.WaitAsync(TimeSpan.FromSeconds(5));
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject());
+        var resumed = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+        });
+
+        Assert.Contains(list["result"]!["sessions"]!.AsArray(),
+            item => item!["sessionId"]!.GetValue<string>() == "sess_000001");
+        Assert.NotNull(resumed["result"]);
+    }
+
+    [Fact]
+    public async Task T317ClosingAnIdleSessionDoesNotNeedAPromptDrain()
+    {
+        var (dispatcher, output, _) = Make();
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var close = await SendAsync(dispatcher, output, "session/close",
+            new JsonObject { ["sessionId"] = "sess_000001" }).WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Empty(close["result"]!.AsObject());
+    }
+
+    [Fact]
+    public async Task T318CloseOnlyCancelsTheNamedSessionsPrompt()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (dispatcher, output, _) = Make(promptExecutor: async (_, _, token) =>
+        {
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return new AcpPromptResult("cancelled");
+            }
+            return new AcpPromptResult("end_turn");
+        });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var promptTask = SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000002" });
+        await Task.Delay(50);
+        Assert.False(promptTask.IsCompleted);
+        await SendNotificationAsync(dispatcher, "session/cancel", new JsonObject { ["sessionId"] = "sess_000001" });
+
+        var prompt = await promptTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("cancelled", prompt["result"]!["stopReason"]!.GetValue<string>());
+    }
+
     private static JsonObject PromptFor(string sessionId) => new()
     {
         ["sessionId"] = sessionId,

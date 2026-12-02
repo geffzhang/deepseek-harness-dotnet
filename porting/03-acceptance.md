@@ -10539,3 +10539,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T311–T314；`Dsh.Acp.Tests` **245 → 249/249**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
 - 手工变异 4/4：M297→T311、M298→T311/T313、M299→T311/T313、M300→T311/T313/T314。
 - 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 **45–50%** 口径。
+
+## §798 B5 ACP：close 等 prompt 退场（2026-12-02）
+- prompt 完成时登记完成信号；`session/close` 先取消该会话活跃 prompt，再等它退场后才 flush/移入 persisted，确保 close 返回时会话已可 resume。
+- 判据 T315–T318；`Dsh.Acp.Tests` **249 → 253/253**，构建 0 警告 0 错误；AOT publish exit 0（Avalonia AVLN5001 过时警告）。
+- 手工变异 4/4：M301→T315/T316、M302→T315、M303→T315/T316、M304→T315。
+- 全量沿用 §791 合成结果 **8988/13/0**；本刀未重跑整份。`N008` accepted 不改，B5 ACP 按 45–50% 口径。

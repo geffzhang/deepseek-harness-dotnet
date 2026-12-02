@@ -132,6 +132,7 @@ public static class AcpBridgeHandlers
         table.OnRequest("session/close", async (parameters, _) =>
         {
             var sessionId = RequireString(parameters, "sessionId");
+            await cancellations.CancelAndWaitAsync(sessionId).ConfigureAwait(false);
             await closings.CloseAsync(sessionId, closeFlusher).ConfigureAwait(false);
             return (JsonNode?)new JsonObject();
         });
@@ -152,6 +153,8 @@ public static class AcpBridgeHandlers
             var sessionId = RequireString(parameters, "sessionId");
             var prompt = parameters["prompt"]!.AsArray();
             var promptToken = cancellations.Start(sessionId, cancellationToken);
+            var promptDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            cancellations.Track(sessionId, promptDone.Task);
             var control = modelControlFactory?.Invoke(sessionId);
             var turnSelection = control?.Selection.Current;
             int? pinnedTurn = null;
@@ -169,6 +172,7 @@ public static class AcpBridgeHandlers
             finally
             {
                 if (control is not null && pinnedTurn is int turn) control.ReleaseTurn(turn);
+                promptDone.TrySetResult();
                 cancellations.Finish(sessionId);
             }
 
