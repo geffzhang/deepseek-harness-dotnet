@@ -1886,3 +1886,11 @@ T406/T408 只查 `Contains("additionalDirectories")` 仍绿。
 两档必须成对，且都要钉 message 与 cause，不能只看 Code。
 
 **同族**：§822（先切纯规则，别整包硬上）、§821（字段名对，不等于文案对）。
+
+## §824 追加：UTF-8 预算要按码点，不按 char
+
+`input[..maxBytes]` 把 byte 预算当 char 下标，既会切在代理对中间，
+又会在 emoji 场景把 4 字节预算误算成 3 个字符。改成 `EnumerateRunes()`
+加 `Utf8SequenceLength` 才对。
+
+**同族**：§823（错误码白名单要正反两档都钉）、§822（先切纯规则，别整包硬上）。

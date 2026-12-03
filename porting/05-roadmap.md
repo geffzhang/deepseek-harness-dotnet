@@ -58076,3 +58076,8 @@ new 补 additionalDirectories 门；空列表放行、非空 -32602；resume 同
 
 新增 SshRemoteRules；三码保留、未知收敛、取消原因、wire target 校验。
 手工变异 4/4；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。
+
+## §824 已落：session-title 标题文本规则（2026-12-03）
+
+新增 SessionTitleText；控制符剥离、空白折叠、UTF-8 码点边界截断、双预算 fallback。
+手工变异 4/4（含 MSBuild 锁处理）；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。

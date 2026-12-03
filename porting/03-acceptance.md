@@ -10725,3 +10725,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M403→T413、M404→T414、M405→T415、M406→T416。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§823。
 - ⚠️ 本片新增 `Dsh.Fs` 源码（纯逻辑，无新依赖）；ACP 侧 AOT 沿用 §821 未验证。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §824 session/session-title：标题规范化与 UTF-8 截断（2026-12-03）
+- 新增 `Dsh.Session.SessionTitleText`：去 OSC/CSI/ESC/控制与方向控制、折叠空白；UTF-8 按码点边界截断；fallback 词数与字节双上限。
+- 判据 T417–T420；`Dsh.Session.Tests` **357 → 361/361**，构建 0 警告 0 错误。
+- 手工变异 4/4：M407→T417、M408→T417/T419、M409→T418、M410→T419。
+- ⚠️ 本机残留 MSBuild 节点反复锁住 `Dsh.Session/obj` 的 dll/cache；逐次删指定缓存 + `nodeReuse:false` 才恢复，未改架构。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§824。
+- ⚠️ 本片源码有改动（`Dsh.Session` 新增纯逻辑），AOT 自 §809 起未验证；不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
