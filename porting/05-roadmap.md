@@ -58071,3 +58071,8 @@ new 补 additionalDirectories 门；空列表放行、非空 -32602；resume 同
 
 新增 SshFsPathRules；URL 逐字节编码、根包含与兄弟前缀边界、相对键拒绝。
 手工变异 4/4；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。
+
+## §823 已落：fs-ssh 远端错误与 target 观察门（2026-12-03）
+
+新增 SshRemoteRules；三码保留、未知收敛、取消原因、wire target 校验。
+手工变异 4/4；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。

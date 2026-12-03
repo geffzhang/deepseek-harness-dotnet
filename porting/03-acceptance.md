@@ -10718,3 +10718,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M399→T409、M400→T410、M401→T411、M402→T412。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§822。
 - ⚠️ 本片新增 `Dsh.Fs` 源码（纯逻辑，无新依赖）；ACP 侧 AOT 沿用 §821 未验证。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §823 ssh/fs-ssh：远端错误与 target 观察门（2026-12-03）
+- 新增 `Dsh.Fs.SshRemoteRules`：保留三个显式远端码、未知码收敛成 IO 失败；primitive 取消原因原样落消息；wire target 观察必须给出绝对 targetKey 与字符串 displayPath。
+- 判据 T413–T416；`Dsh.Fs.Tests` **19 → 23/23**，构建 0 警告 0 错误。
+- 手工变异 4/4：M403→T413、M404→T414、M405→T415、M406→T416。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§823。
+- ⚠️ 本片新增 `Dsh.Fs` 源码（纯逻辑，无新依赖）；ACP 侧 AOT 沿用 §821 未验证。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
