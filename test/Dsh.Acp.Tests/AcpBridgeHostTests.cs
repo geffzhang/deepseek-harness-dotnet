@@ -54,6 +54,24 @@ public sealed class AcpBridgeHostTests
         return (host, output, input);
     }
 
+    private static (AcpBridgeHost Host, RecordingOutput Output, FakeInput Input) Make(
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory,
+        AcpPromptExecutor promptExecutor)
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var host = new AcpBridgeHost(
+            input, output, configOptionsFactory: configOptionsFactory, promptExecutor: promptExecutor);
+        return (host, output, input);
+    }
+
+    private static async Task AwaitWithin(Task task)
+    {
+        var completed = await Task.WhenAny(task, Task.Delay(500));
+        Assert.Same(task, completed);
+        await task;
+    }
+
     [Fact]
     public async Task T233AnAssembledBridgeHandlesInitializeAndAuthenticate()
     {
@@ -195,5 +213,92 @@ public sealed class AcpBridgeHostTests
         var response = JsonNode.Parse(Assert.Single(output.Frames))!.AsObject();
         Assert.Equal(-32601, response["error"]!["code"]!.GetValue<int>());
         Assert.Equal("u1", response["id"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T310HungDiscoveryTimesOutInsteadOfHangingThePublisher()
+    {
+        var hung = new TaskCompletionSource<IReadOnlyList<AcpConfigOption>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var publisher = new AcpConfigCatalogPublisher(
+            _ => hung.Task,
+            (_, _) => { },
+            TimeSpan.FromMilliseconds(20));
+
+        await AwaitWithin(publisher.PublishAsync("sess_000001"));
+    }
+
+    [Fact]
+    public async Task T311ATimedOutDiscoveryDoesNotPublishAFrame()
+    {
+        var hung = new TaskCompletionSource<IReadOnlyList<AcpConfigOption>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var updates = new List<JsonObject>();
+        var publisher = new AcpConfigCatalogPublisher(
+            _ => hung.Task,
+            (_, update) => updates.Add(update),
+            TimeSpan.FromMilliseconds(20));
+
+        await AwaitWithin(publisher.PublishAsync("sess_000001"));
+
+        Assert.Empty(updates);
+    }
+
+    [Fact]
+    public async Task T312HungTopologyDiscoveryDoesNotBlockPromptOrClose()
+    {
+        var calls = 0;
+        var hung = new TaskCompletionSource<IReadOnlyList<AcpConfigOption>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = new AcpPromptExecutor(
+            (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")));
+        var (host, output, input) = Make(
+            _ => ++calls == 1
+                ? Task.FromResult<IReadOnlyList<AcpConfigOption>>([])
+                : hung.Task,
+            executor);
+        input.Feed("""
+            {"jsonrpc":"2.0","id":"n1","method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}
+            """);
+        await host.DrainAsync();
+
+        await AwaitWithin(Task.Run(() => host.NotifyTopologyChanged("sess_000001")));
+        input.Feed("""
+            {"jsonrpc":"2.0","id":"p1","method":"session/prompt","params":{"sessionId":"sess_000001","prompt":[{"type":"text","text":"go"}]}}
+            """);
+        input.Feed("""
+            {"jsonrpc":"2.0","id":"c1","method":"session/close","params":{"sessionId":"sess_000001"}}
+            """);
+        var drain = host.DrainAsync();
+        var completed = await Task.WhenAny(drain, Task.Delay(500));
+
+        Assert.Same(drain, completed);
+        await drain;
+        Assert.Equal(3, output.Frames.Count);
+        Assert.Contains("end_turn", output.Frames[1]);
+        Assert.NotNull(JsonNode.Parse(output.Frames[2])!["result"]);
+    }
+
+    [Fact]
+    public async Task T313ThePublisherRecoversAfterATimedOutDiscovery()
+    {
+        var calls = 0;
+        var hung = new TaskCompletionSource<IReadOnlyList<AcpConfigOption>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var updates = new List<JsonObject>();
+        var publisher = new AcpConfigCatalogPublisher(
+            _ => ++calls == 1
+                ? hung.Task
+                : Task.FromResult<IReadOnlyList<AcpConfigOption>>([
+                    new AcpReasoningConfigOption("high", [new AcpConfigOptionValue("high", "High")]),
+                ]),
+            (_, update) => updates.Add(update),
+            TimeSpan.FromMilliseconds(20));
+
+        await AwaitWithin(publisher.PublishAsync("sess_000001"));
+        await AwaitWithin(publisher.PublishAsync("sess_000001"));
+
+        var update = Assert.Single(updates);
+        Assert.Equal("config_option_update", update["sessionUpdate"]!.GetValue<string>());
     }
 }
