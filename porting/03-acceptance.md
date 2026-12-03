@@ -10672,3 +10672,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 首轮 args 传 JsonArray 给 `AcpMcp`，被 `args must be an array of strings` 拒绝；补 `AcpMcpWire.Args` 后才绿。M377 首轮没咬住，因为 active 会话不进 list；补「失败 id 不能再 prompt」后重咬。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§816。
 - ⚠️ 本片源码有改动（新增 AcpMcpWire + handler/host 装配），AOT publish 自 §809 起未再验证；不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §817 B5 ACP：HTTP MCP 声明与请求头桥级落位（2026-12-03）
+- session/new 与 session/resume 都把 `type: http` 声明连同有序 headers 挂到 `AcpMcpHttpConfig`；unsupported transport 与畸形 header 按 -32602 拒绝且不挂载。
+- 判据 T389–T392；`Dsh.Acp.Tests` **324 → 328/328**，构建 0 警告 0 错误。
+- 手工变异 4/4：M378→T389/T390/T392、M379→T385/T389/T390/T392、M380→T385/T389/T390/T392、M381→T385/T389/T390。
+- ⚠️ T391 首轮期望文案写成 `transport is not supported`，真值是 `transport sse is not supported`；T377 在并发帧顺序上偶发抖动，改为按 id 找帧而不是按位置。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§817。
+- ⚠️ 本片源码零改动，AOT 沿用 §816 未验证。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。

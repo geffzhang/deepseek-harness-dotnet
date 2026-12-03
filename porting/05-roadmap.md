@@ -58041,3 +58041,8 @@ close 落盘 JSONL，新桥加载持久化头；list/resume/prompt 跨实例成�
 
 新增 AcpMcpWire；new/resume 都挂载声明；失败 -32602 且 new 回滚。
 手工变异 4/4（含两处修正）；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。
+
+## §817 已落：ACP HTTP MCP 请求头桥级判据（2026-12-03）
+
+new/resume 都挂 HTTP 声明与 headers；unsupported/畸形 header 拒绝。
+手工变异 4/4（含文案与并发帧顺序修正）；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。

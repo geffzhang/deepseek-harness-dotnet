@@ -664,8 +664,12 @@ public sealed class AcpBridgeHandlersTests
         gate.SetResult();
         await Task.WhenAll(first, second);
 
-        Assert.Equal("r2", JsonNode.Parse(output.Frames[1])!["id"]!.GetValue<string>());
-        Assert.Equal("r3", JsonNode.Parse(output.Frames[2])!["id"]!.GetValue<string>());
+        var firstResult = JsonNode.Parse(output.Frames.Single(
+            frame => JsonNode.Parse(frame)!["id"]!.GetValue<string>() == "r2"))!["result"]!;
+        var secondResult = JsonNode.Parse(output.Frames.Single(
+            frame => JsonNode.Parse(frame)!["id"]!.GetValue<string>() == "r3"))!["result"]!;
+        Assert.Equal("low", firstResult["configOptions"]![1]!["currentValue"]!.GetValue<string>());
+        Assert.Equal("high", secondResult["configOptions"]![1]!["currentValue"]!.GetValue<string>());
         Assert.Equal("high", control.Snapshot()!.ReasoningEffort!.Value.Value);
     }
 
@@ -961,6 +965,119 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal(-32602, created["error"]!["code"]!.GetValue<int>());
         Assert.Contains("duplicate normalized name", created["error"]!["message"]!.GetValue<string>());
         Assert.Equal(1, mounted);
+    }
+
+    [Fact]
+    public async Task T389SessionNewMountsHttpServerWithHeaders()
+    {
+        var configs = new List<AcpMcpClientConfig>();
+        var (dispatcher, output, _) = Make(mcpMounter: CaptureMounter(configs));
+
+        var created = await SendAsync(dispatcher, output, "session/new", new JsonObject
+        {
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "http",
+                ["name"] = "web",
+                ["url"] = "https://example.test/mcp",
+                ["headers"] = new JsonArray(
+                    new JsonObject { ["name"] = "Authorization", ["value"] = "Bearer token" },
+                    new JsonObject { ["name"] = "X-Token", ["value"] = "secret" }),
+            }),
+        });
+
+        Assert.NotNull(created["result"]);
+        var config = Assert.IsType<AcpMcpHttpConfig>(Assert.Single(configs));
+        Assert.Equal("web", config.ServerName);
+        Assert.Equal("https://example.test/mcp", config.Url);
+        Assert.Equal("Bearer token", config.Headers["Authorization"]);
+        Assert.Equal("secret", config.Headers["X-Token"]);
+        Assert.Equal(2, config.Headers.Count);
+    }
+
+    [Fact]
+    public async Task T390SessionResumeMountsHttpServerWithHeaders()
+    {
+        var configs = new List<AcpMcpClientConfig>();
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            mcpMounter: CaptureMounter(configs));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+
+        var resumed = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "http",
+                ["name"] = "web",
+                ["url"] = "https://example.test/mcp",
+                ["headers"] = new JsonArray(new JsonObject
+                {
+                    ["name"] = "Authorization",
+                    ["value"] = "Bearer token",
+                }),
+            }),
+        });
+
+        Assert.NotNull(resumed["result"]);
+        Assert.Equal("Bearer token", Assert.IsType<AcpMcpHttpConfig>(Assert.Single(configs)).Headers["Authorization"]);
+    }
+
+    [Fact]
+    public async Task T391AnUnsupportedTransportIsRejectedWithoutMounting()
+    {
+        var mounted = 0;
+        var (dispatcher, output, _) = Make(
+            mcpMounter: (_, servers, cwd) =>
+            {
+                mounted++;
+                return AcpMcp.MountAcpMcpServersAsync(_ => default, servers, cwd);
+            });
+
+        var created = await SendAsync(dispatcher, output, "session/new", new JsonObject
+        {
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "sse",
+                ["name"] = "legacy",
+                ["url"] = "https://example.test/sse",
+            }),
+        });
+
+        Assert.Equal(-32602, created["error"]!["code"]!.GetValue<int>());
+        Assert.Contains("transport sse is not supported", created["error"]!["message"]!.GetValue<string>());
+        Assert.Equal(1, mounted);
+    }
+
+    [Fact]
+    public async Task T392AnInvalidHeaderEntryIsRejected()
+    {
+        var (dispatcher, output, _) = Make(mcpMounter: CaptureMounter([]));
+
+        var created = await SendAsync(dispatcher, output, "session/new", new JsonObject
+        {
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "http",
+                ["name"] = "web",
+                ["url"] = "https://example.test/mcp",
+                ["headers"] = new JsonArray(new JsonObject
+                {
+                    ["name"] = "Authorization",
+                    ["value"] = 42,
+                }),
+            }),
+        });
+
+        Assert.Equal(-32602, created["error"]!["code"]!.GetValue<int>());
+        Assert.Contains("string name and value", created["error"]!["message"]!.GetValue<string>());
     }
 
     private static AcpModelControl NewControl(
@@ -3080,6 +3197,11 @@ public sealed class AcpBridgeHandlersTests
         }.ToJsonString());
         return JsonNode.Parse(output.Frames[^1])!.AsObject();
     }
+
+    private static Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask> CaptureMounter(
+        List<AcpMcpClientConfig> configs) => (_, servers, cwd) =>
+        AcpMcp.MountAcpMcpServersAsync(
+            config => { configs.Add(config); return default; }, servers, cwd);
 
     private static Task SendRawAsync(
         AcpJsonRpcDispatcher dispatcher,
