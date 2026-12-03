@@ -31,7 +31,16 @@ public sealed class AcpSessionRegistry
     private readonly Dictionary<string, AcpPersistedHeader> _headers = new(StringComparer.Ordinal);
     private readonly HashSet<string> _resuming = new(StringComparer.Ordinal);
     private readonly object _gate = new();
+    private readonly AcpFileSessionStore? _store;
     private long _clock;
+
+    /// <summary>创建注册表；给出文件存储时先加载其中已有的持久化头。</summary>
+    public AcpSessionRegistry(AcpFileSessionStore? store = null)
+    {
+        _store = store;
+        if (store is null) return;
+        foreach (var header in store.Load()) AddHeaderCore(header);
+    }
 
     /// <summary>创建一个会话并返回它的 id。</summary>
     /// <exception cref="ArgumentException">cwd 不是绝对路径。</exception>
@@ -79,18 +88,21 @@ public sealed class AcpSessionRegistry
     public void AddPersistedHeader(AcpPersistedHeader header)
     {
         ArgumentNullException.ThrowIfNull(header);
-        lock (_gate)
+        lock (_gate) AddHeaderCore(header);
+        _store?.Save(header);
+    }
+
+    private void AddHeaderCore(AcpPersistedHeader header)
+    {
+        _headers[header.SessionId] = header;
+        if (IsListableHeader(header))
         {
-            _headers[header.SessionId] = header;
-            if (IsListableHeader(header))
-            {
-                _persisted[header.SessionId] =
-                    new AcpListedSession(header.SessionId, header.Cwd!, header.CreatedAt);
-            }
-            else
-            {
-                _persisted.Remove(header.SessionId);
-            }
+            _persisted[header.SessionId] =
+                new AcpListedSession(header.SessionId, header.Cwd!, header.CreatedAt);
+        }
+        else
+        {
+            _persisted.Remove(header.SessionId);
         }
     }
 
@@ -118,9 +130,14 @@ public sealed class AcpSessionRegistry
     /// </summary>
     public bool Close(string sessionId)
     {
-        if (!_active.Remove(sessionId, out var entry)) return false;
-        _persisted[sessionId] = entry;
-        _headers[sessionId] = new AcpPersistedHeader(sessionId, entry.Cwd, entry.CreatedAt);
+        AcpPersistedHeader header;
+        lock (_gate)
+        {
+            if (!_active.Remove(sessionId, out var entry)) return false;
+            header = new AcpPersistedHeader(sessionId, entry.Cwd, entry.CreatedAt);
+            AddHeaderCore(header);
+        }
+        _store?.Save(header);
         return true;
     }
 

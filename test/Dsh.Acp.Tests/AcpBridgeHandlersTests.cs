@@ -416,6 +416,124 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal(-32603, resume["error"]!["code"]!.GetValue<int>());
     }
 
+    [Fact]
+    public async Task T361AnEquivalentRestartListsThePersistedSession()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "dsh-acp-restart-" + Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(root, "sessions.jsonl");
+        try
+        {
+            var first = Make(
+                configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+                store: new AcpFileSessionStore(file));
+            await SendAsync(first.Dispatcher, first.Output, "session/new",
+                new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+            await SendAsync(first.Dispatcher, first.Output, "session/close",
+                new JsonObject { ["sessionId"] = "sess_000001" });
+
+            var second = Make(store: new AcpFileSessionStore(file));
+            var list = await SendAsync(second.Dispatcher, second.Output, "session/list", new JsonObject());
+
+            Assert.Equal("sess_000001", list["result"]!["sessions"]![0]!["sessionId"]!.GetValue<string>());
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task T362AnEquivalentRestartCanResumeAndPrompt()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "dsh-acp-restart-" + Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(root, "sessions.jsonl");
+        try
+        {
+            var executor = new AcpPromptExecutor(
+                (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")));
+            var first = Make(
+                configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+                promptExecutor: executor,
+                store: new AcpFileSessionStore(file));
+            await SendAsync(first.Dispatcher, first.Output, "session/new",
+                new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+            await SendAsync(first.Dispatcher, first.Output, "session/prompt", PromptFor("sess_000001"));
+            await SendAsync(first.Dispatcher, first.Output, "session/close",
+                new JsonObject { ["sessionId"] = "sess_000001" });
+
+            var second = Make(
+                configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+                promptExecutor: executor,
+                store: new AcpFileSessionStore(file));
+            var resumed = await SendAsync(second.Dispatcher, second.Output, "session/resume", new JsonObject
+            {
+                ["sessionId"] = "sess_000001",
+                ["cwd"] = Path.GetTempPath(),
+            });
+            var prompt = await SendAsync(second.Dispatcher, second.Output, "session/prompt",
+                PromptFor("sess_000001"));
+
+            Assert.NotNull(resumed["result"]);
+            Assert.Equal("end_turn", prompt["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task T363CloseWritesAResumableHeaderToFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "dsh-acp-restart-" + Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(root, "sessions.jsonl");
+        try
+        {
+            var first = Make(
+                configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+                store: new AcpFileSessionStore(file));
+            await SendAsync(first.Dispatcher, first.Output, "session/new",
+                new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+            await SendAsync(first.Dispatcher, first.Output, "session/close",
+                new JsonObject { ["sessionId"] = "sess_000001" });
+
+            var text = await File.ReadAllTextAsync(file);
+
+            Assert.Contains("sess_000001", text);
+            Assert.Contains(Path.GetTempPath().Replace("\\", "\\\\"), text);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task T364ABridgeWithoutAStoreDoesNotSeeThePersistedSession()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "dsh-acp-restart-" + Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(root, "sessions.jsonl");
+        try
+        {
+            var first = Make(
+                configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+                store: new AcpFileSessionStore(file));
+            await SendAsync(first.Dispatcher, first.Output, "session/new",
+                new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+            await SendAsync(first.Dispatcher, first.Output, "session/close",
+                new JsonObject { ["sessionId"] = "sess_000001" });
+
+            var fresh = Make();
+            var list = await SendAsync(fresh.Dispatcher, fresh.Output, "session/list", new JsonObject());
+
+            Assert.Empty(list["result"]!["sessions"]!.AsArray());
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static AcpModelControl NewControl(
         ModelSelection? initial = null,
         bool failResolve = false,
@@ -2477,9 +2595,10 @@ public sealed class AcpBridgeHandlersTests
         Func<string, Task>? closeFlusher = null,
         Func<string, string>? realPath = null,
         AcpAdmissionServices? admissionServices = null,
-        Func<string, bool>? isLiveElsewhere = null)
+        Func<string, bool>? isLiveElsewhere = null,
+        AcpFileSessionStore? store = null)
     {
-        var registry = new AcpSessionRegistry();
+        var registry = new AcpSessionRegistry(store);
         var table = new AcpHandlerTable();
         AcpBridgeHandlers.Register(
             table,
