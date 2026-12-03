@@ -10711,3 +10711,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M398 首轮只被旧判据咬住：新判据仅查字段名，补完整文案 `additionalDirectories is not supported` 后才分得出。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§821。
 - ⚠️ 本片源码有改动（new handler 补工作区门），AOT publish 自 §809 起未再验证；不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §822 ssh/fs-ssh：远端 POSIX URL 与包含规则（2026-12-03）
+- 新增 `Dsh.Fs.SshFsPathRules`：UTF-8 逐字节百分号编码生成 file URL；`Contains` 按规范身份加 `/` 边界，兄弟前缀不算；相对目标键拒绝。
+- 判据 T409–T412；`Dsh.Fs.Tests` **15 → 19/19**，构建 0 警告 0 错误。
+- 手工变异 4/4：M399→T409、M400→T410、M401→T411、M402→T412。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§822。
+- ⚠️ 本片新增 `Dsh.Fs` 源码（纯逻辑，无新依赖）；ACP 侧 AOT 沿用 §821 未验证。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

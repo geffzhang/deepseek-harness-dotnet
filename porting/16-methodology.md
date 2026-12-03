@@ -1870,3 +1870,11 @@ T406/T408 只查 `Contains("additionalDirectories")` 仍绿。
 协议面的拒绝文案本身是契约，要钉完整字面量，不能只钉参数名。
 
 **同族**：§820（变异也会踩 AOT 分析器）、§819（"没有选择"是一种状态）。
+
+## §822 追加：先切纯规则，别整包硬上
+
+`ssh/fs-ssh` 的 provider.spec.ts 大半建在 cordis 插件与远端 dispatch 上；
+先切出 file URL 与 Contains 两条纯规则，不需要造连接就能落。
+路径身份的兄弟前缀边界必须用 `/` 收口，StartsWith(parent) 会误收 `work-other`。
+
+**同族**：§821（字段名对，不等于文案对）、§820（变异也会踩 AOT 分析器）。

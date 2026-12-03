@@ -58066,3 +58066,8 @@ new/resume 都挂 HTTP 声明与 headers；unsupported/畸形 header 拒绝。
 
 new 补 additionalDirectories 门；空列表放行、非空 -32602；resume 同门。
 手工变异 4/4（含文案判据修正）；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。
+
+## §822 已落：fs-ssh 远端路径规则（2026-12-03）
+
+新增 SshFsPathRules；URL 逐字节编码、根包含与兄弟前缀边界、相对键拒绝。
+手工变异 4/4；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。
