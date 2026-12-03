@@ -847,6 +847,122 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal(["mock/mock", "mock/plain"], resolved);
     }
 
+    [Fact]
+    public async Task T385SessionNewMountsTheDeclaredStdioServer()
+    {
+        var configs = new List<AcpMcpClientConfig>();
+        var (dispatcher, output, _) = Make(
+            mcpMounter: (_, servers, cwd) => AcpMcp.MountAcpMcpServersAsync(
+                config => { configs.Add(config); return default; }, servers, cwd));
+
+        var created = await SendAsync(dispatcher, output, "session/new", new JsonObject
+        {
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "Fancy server!",
+                ["command"] = Environment.ProcessPath,
+                ["args"] = new JsonArray(JsonValue.Create("server.js")),
+                ["env"] = new JsonArray(new JsonObject
+                {
+                    ["name"] = "TOKEN",
+                    ["value"] = "secret",
+                }),
+            }),
+        });
+
+        Assert.NotNull(created["result"]);
+        var config = Assert.IsType<AcpMcpStdioConfig>(Assert.Single(configs));
+        Assert.Equal("Fancy_server_fc5fd8aa", config.ServerName);
+        Assert.Equal(Environment.ProcessPath, config.Command);
+        Assert.Equal("server.js", Assert.Single(config.Args));
+        Assert.Equal("secret", config.Env["TOKEN"]);
+        Assert.Equal(Path.GetTempPath(), config.Cwd);
+    }
+
+    [Fact]
+    public async Task T386SessionResumeMountsTheDeclaredServer()
+    {
+        var configs = new List<AcpMcpClientConfig>();
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            mcpMounter: (_, servers, cwd) => AcpMcp.MountAcpMcpServersAsync(
+                config => { configs.Add(config); return default; }, servers, cwd));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+
+        var resumed = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "fixture",
+                ["command"] = Environment.ProcessPath,
+                ["args"] = new JsonArray(),
+            }),
+        });
+
+        Assert.NotNull(resumed["result"]);
+        Assert.Equal("fixture", Assert.Single(configs).ServerName);
+    }
+
+    [Fact]
+    public async Task T387AnInvalidMcpDeclarationRollsBackNew()
+    {
+        var mounted = 0;
+        var (dispatcher, output, _) = Make(
+            mcpMounter: (_, servers, cwd) =>
+            {
+                mounted++;
+                return AcpMcp.MountAcpMcpServersAsync(_ => default, servers, cwd);
+            });
+
+        var created = await SendAsync(dispatcher, output, "session/new", new JsonObject
+        {
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "fixture",
+                ["command"] = "server.js",
+                ["args"] = new JsonArray(),
+            }),
+        });
+        var list = await SendAsync(dispatcher, output, "session/list", new JsonObject());
+
+        Assert.Equal(-32602, created["error"]!["code"]!.GetValue<int>());
+        Assert.Contains("command must be an absolute path", created["error"]!["message"]!.GetValue<string>());
+        Assert.Empty(list["result"]!["sessions"]!.AsArray());
+        var prompt = await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+        Assert.Equal(-32602, prompt["error"]!["code"]!.GetValue<int>());
+        Assert.Equal(1, mounted);
+    }
+
+    [Fact]
+    public async Task T388DuplicateNormalizedNamesRejectBeforeAnyMount()
+    {
+        var mounted = 0;
+        var (dispatcher, output, _) = Make(
+            mcpMounter: (_, servers, cwd) =>
+            {
+                mounted++;
+                return AcpMcp.MountAcpMcpServersAsync(_ => default, servers, cwd);
+            });
+
+        var created = await SendAsync(dispatcher, output, "session/new", new JsonObject
+        {
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(
+                new JsonObject { ["name"] = "Fancy server!", ["command"] = Environment.ProcessPath, ["args"] = new JsonArray() },
+                new JsonObject { ["name"] = "Fancy server!", ["command"] = Environment.ProcessPath, ["args"] = new JsonArray() }),
+        });
+
+        Assert.Equal(-32602, created["error"]!["code"]!.GetValue<int>());
+        Assert.Contains("duplicate normalized name", created["error"]!["message"]!.GetValue<string>());
+        Assert.Equal(1, mounted);
+    }
+
     private static AcpModelControl NewControl(
         ModelSelection? initial = null,
         bool failResolve = false,
@@ -2926,7 +3042,8 @@ public sealed class AcpBridgeHandlersTests
         Func<string, string>? realPath = null,
         AcpAdmissionServices? admissionServices = null,
         Func<string, bool>? isLiveElsewhere = null,
-        AcpFileSessionStore? store = null)
+        AcpFileSessionStore? store = null,
+        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null)
     {
         var registry = new AcpSessionRegistry(store);
         var table = new AcpHandlerTable();
@@ -2941,7 +3058,8 @@ public sealed class AcpBridgeHandlersTests
             closeFlusher,
             realPath,
             admissionServices,
-            isLiveElsewhere);
+            isLiveElsewhere,
+            mcpMounter);
         var output = new RecordingOutput();
         return (new AcpJsonRpcDispatcher(table, output), output, registry);
     }

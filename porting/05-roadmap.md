@@ -58036,3 +58036,8 @@ close 落盘 JSONL，新桥加载持久化头；list/resume/prompt 跨实例成�
 
 新增 T381–T384；准入 route、回合释放、精确 release、model value 编码四态钉住。
 手工变异 4/4（含两处夹具/变异修正）；差异账仍受阻，AOT 仍未验证；全量沿用 8988/13/0。
+
+## §816 已落：ACP session/new/resume 挂载 mcpServers（2026-12-03）
+
+新增 AcpMcpWire；new/resume 都挂载声明；失败 -32602 且 new 回滚。
+手工变异 4/4（含两处修正）；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。

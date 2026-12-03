@@ -48,7 +48,8 @@ public sealed class AcpBridgeHost : IDisposable
         Func<string, Task>? closeFlusher = null,
         Func<string, string>? realPath = null,
         AcpAdmissionServices? admissionServices = null,
-        Func<string, bool>? isLiveElsewhere = null)
+        Func<string, bool>? isLiveElsewhere = null,
+        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -82,7 +83,8 @@ public sealed class AcpBridgeHost : IDisposable
             closeFlusher,
             realPath,
             admissionServices,
-            isLiveElsewhere);
+            isLiveElsewhere,
+            mcpMounter);
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output);
         InputBridge = new AcpStdioBridge(input, Dispatcher);
         InputBridge.Start();

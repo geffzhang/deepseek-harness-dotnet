@@ -10664,3 +10664,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ T381 迭代三轮：① model value 误写成 `mock/plain`（真值是 `["mock","plain"]`）⇒ set 被拒；② 断言放在第二次 prompt 后 ⇒ 读到两条 resolved；③ 断言移到第一次 prompt 后才稳定。M371「PinTurn 存活引用」在 record init-only 下构造不出来，作废改 M373。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§815。
 - ⚠️ AOT publish 自 §809 起未再验证；本片源码零改动。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §816 B5 ACP：session/new/resume 挂载 mcpServers（2026-12-03）
+- 新增 `AcpMcpWire`：把 wire 上的 `mcpServers` 分派成 stdio/http/unsupported 声明并把 args 转成字符串数组；session/new 与 session/resume 都经可注入 mounter 调用 `AcpMcp.MountAcpMcpServersAsync`，失败按 -32602 且 new 回滚。
+- 判据 T385–T388；`Dsh.Acp.Tests` **320 → 324/324**，构建 0 警告 0 错误。
+- 手工变异 4/4：M374→T385/T387/T388、M375→T386、M376→T385/T386/T388、M377→T387。
+- ⚠️ 首轮 args 传 JsonArray 给 `AcpMcp`，被 `args must be an array of strings` 拒绝；补 `AcpMcpWire.Args` 后才绿。M377 首轮没咬住，因为 active 会话不进 list；补「失败 id 不能再 prompt」后重咬。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§816。
+- ⚠️ 本片源码有改动（新增 AcpMcpWire + handler/host 装配），AOT publish 自 §809 起未再验证；不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。

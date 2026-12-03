@@ -24,7 +24,8 @@ public static class AcpBridgeHandlers
         Func<string, Task>? closeFlusher = null,
         Func<string, string>? realPath = null,
         AcpAdmissionServices? admissionServices = null,
-        Func<string, bool>? isLiveElsewhere = null)
+        Func<string, bool>? isLiveElsewhere = null,
+        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -68,6 +69,18 @@ public static class AcpBridgeHandlers
             {
                 registry.RollbackNew(sessionId);
                 throw;
+            }
+            if (mcpMounter is not null)
+            {
+                try
+                {
+                    await MountMcpAsync(mcpMounter, sessionId, parameters, cwd).ConfigureAwait(false);
+                }
+                catch
+                {
+                    registry.RollbackNew(sessionId);
+                    throw;
+                }
             }
             return (JsonNode?)new JsonObject
             {
@@ -147,6 +160,12 @@ public static class AcpBridgeHandlers
             IReadOnlyList<AcpConfigOption> options;
             try
             {
+                if (mcpMounter is not null)
+                {
+                    await MountMcpAsync(
+                        mcpMounter, sessionId, parameters, RequireString(parameters, "cwd"))
+                        .ConfigureAwait(false);
+                }
                 options = control is not null
                     ? await control.OptionsAsync().ConfigureAwait(false)
                     : await configOptionsFactory!(sessionId).ConfigureAwait(false);
@@ -272,6 +291,23 @@ public static class AcpBridgeHandlers
                 cancellations.Cancel(sessionNode.GetValue<string>());
             }
         });
+    }
+
+    private static async ValueTask MountMcpAsync(
+        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask> mounter,
+        string sessionId,
+        JsonObject parameters,
+        string cwd)
+    {
+        try
+        {
+            await mounter(sessionId, AcpMcpWire.Parse(parameters["mcpServers"] as JsonArray), cwd)
+                .ConfigureAwait(false);
+        }
+        catch (AcpMcpConfigException error)
+        {
+            throw AcpProtocolError.InvalidParams(error.Message);
+        }
     }
 
     private static string RequireString(JsonObject parameters, string name) =>
