@@ -10656,3 +10656,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ T377/T379 首版用 model+effort 并发，model set 在当前夹具下被 catalog 拒绝；改成两个 effort 变更，判的是同一把队列，不再把测试拖进 catalog 细节。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§814。
 - ⚠️ AOT publish 自 §809 起未再验证；本片源码零改动。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §815 B5 ACP：图片准入钉住同一 prompt 选择（2026-12-03）
+- prompt 开始时的 choice 快照同时给图片准入的 route 与后续请求路由；turn 结束释放钉住；model value 是 `["provider","model"]` 的 JSON 数组字面量。
+- 判据 T381–T384；`Dsh.Acp.Tests` **316 → 320/320**，构建 0 警告 0 错误。
+- 手工变异 4/4：M369→T315/T311、M370→T311/T313/T381、M372→T377/T383、M373→多档。
+- ⚠️ T381 迭代三轮：① model value 误写成 `mock/plain`（真值是 `["mock","plain"]`）⇒ set 被拒；② 断言放在第二次 prompt 后 ⇒ 读到两条 resolved；③ 断言移到第一次 prompt 后才稳定。M371「PinTurn 存活引用」在 record init-only 下构造不出来，作废改 M373。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§815。
+- ⚠️ AOT publish 自 §809 起未再验证；本片源码零改动。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。

@@ -478,4 +478,48 @@ public sealed class AcpModelControlTests
 
         Assert.Equal(before, control.Snapshot());
     }
+
+    [Fact]
+    public async Task T382APinnedTurnKeepsACopyOfTheSelection()
+    {
+        var control = new Rig().Control(Route(effort: "high"));
+        var pinned = Route(effort: "low");
+        control.PinTurn(1, pinned);
+
+        pinned = pinned with { ReasoningEffort = new ReasoningEffortId("high") };
+
+        Assert.Equal("low", control.Selection.Current!.ReasoningEffort!.Value.Value);
+        await control.OptionsAsync().AsTask();
+        Assert.Equal("low", control.Selection.Current!.ReasoningEffort!.Value.Value);
+    }
+
+    [Fact]
+    public void T383ReleaseTurnOnlyReleasesTheExactTurn()
+    {
+        var control = new Rig().Control(Route(effort: "high"));
+        control.PinTurn(7, Route(effort: "low"));
+
+        control.ReleaseTurn(8);
+        Assert.Equal("low", control.Selection.Current!.ReasoningEffort!.Value.Value);
+        control.ReleaseTurn(7);
+        Assert.Equal("high", control.Selection.Current!.ReasoningEffort!.Value.Value);
+    }
+
+    [Fact]
+    public async Task T384TheUnpinnedSelectionFollowsLaterChanges()
+    {
+        var control = new Rig
+        {
+            CallOverride = selection => new ValueTask<LlmCallConfig>(new LlmCallConfig
+            {
+                Provider = selection.Provider,
+                Model = selection.Model,
+                ReasoningEffort = selection.ReasoningEffort,
+            }),
+        }.Control(Route(effort: "high"));
+
+        await control.SetAsync("reasoning_effort", "low");
+
+        Assert.Equal("low", control.Selection.Current!.ReasoningEffort!.Value.Value);
+    }
 }

@@ -771,14 +771,91 @@ public sealed class AcpBridgeHandlersTests
         await blocked;
     }
 
+    [Fact]
+    public async Task T381ImageAdmissionAndRoutingShareOnePromptSelection()
+    {
+        var validationStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseValidation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resolved = new List<string>();
+        var control = NewControl(Route("high"), includePlainModel: true);
+        var executor = new AcpPromptExecutor(
+            (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")));
+        var services = new AcpAdmissionServices(
+            true,
+            (images, _) =>
+            {
+                var refs = new List<ImageAttachmentRef>(images.Count);
+                for (var i = 0; i < images.Count; i++)
+                {
+                    refs.Add(new ImageAttachmentRef(
+                        new AttachmentId("sha256:" + i),
+                        ToMediaType(images[i].MediaType),
+                        images[i].Data.LongLength,
+                        1,
+                        1));
+                }
+                return new ValueTask<IReadOnlyList<ImageAttachmentRef>>(refs);
+            },
+            true,
+            async (provider, model, _) =>
+            {
+                resolved.Add(provider + "/" + model);
+                if (model == "mock")
+                {
+                    validationStarted.TrySetResult();
+                    await releaseValidation.Task.ConfigureAwait(false);
+                }
+                return new LlmModelInfo
+                {
+                    Provider = provider,
+                    Id = model,
+                    Name = model,
+                    InputModalities = model == "mock"
+                        ? [ModelModality.Text, ModelModality.Image]
+                        : [ModelModality.Text],
+                };
+            });
+        var (dispatcher, output, _) = Make(
+            imagePromptEnabled: true,
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            modelControlFactory: _ => control,
+            promptExecutor: executor,
+            admissionServices: services);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var prompt = SendAsync(dispatcher, output, "session/prompt", ImagePromptFor("sess_000001", "AQ=="));
+        var started = await Task.WhenAny(validationStarted.Task, Task.Delay(500));
+        Assert.Same(validationStarted.Task, started);
+        var changed = await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "model",
+            ["value"] = "[\"mock\",\"plain\"]",
+        });
+        Assert.True(changed["result"] is not null, changed.ToJsonString());
+        releaseValidation.SetResult();
+        var first = await prompt;
+        Assert.Equal("end_turn", first["result"]!["stopReason"]!.GetValue<string>());
+        Assert.Equal(["mock/mock"], resolved);
+
+        var second = await SendAsync(dispatcher, output, "session/prompt",
+            ImagePromptFor("sess_000001", "Ag=="));
+        Assert.True(second["error"] is not null && second["error"]!["code"]!.GetValue<int>() == -32602,
+            second.ToJsonString() + " resolved=" + string.Join(",", resolved));
+        Assert.Contains("does not declare image input", second["error"]!["message"]!.GetValue<string>());
+        Assert.Equal(["mock/mock", "mock/plain"], resolved);
+    }
+
     private static AcpModelControl NewControl(
         ModelSelection? initial = null,
         bool failResolve = false,
         int failOnResolveCall = 0,
-        Task? blockFirstResolve = null)
+        Task? blockFirstResolve = null,
+        bool includePlainModel = false)
     {
         var calls = 0;
-        var extraModel = failResolve || failOnResolveCall > 0;
+        var extraModel = failResolve || failOnResolveCall > 0 || includePlainModel;
         return new AcpModelControl(
             new AcpModelCatalog(
                 () => [new LlmProviderInfo("mock", "Mock")],
@@ -2808,6 +2885,17 @@ public sealed class AcpBridgeHandlersTests
     {
         ["sessionId"] = sessionId,
         ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "go" }),
+    };
+
+    private static JsonObject ImagePromptFor(string sessionId, string data) => new()
+    {
+        ["sessionId"] = sessionId,
+        ["prompt"] = new JsonArray(new JsonObject
+        {
+            ["type"] = "image",
+            ["data"] = data,
+            ["mimeType"] = "image/png",
+        }),
     };
 
     private static Task SendNotificationAsync(
