@@ -638,10 +638,144 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal("high", control.Snapshot()!.ReasoningEffort!.Value.Value);
     }
 
+    [Fact]
+    public async Task T377ConcurrentConfigChangesLandInReceiveOrder()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var control = NewControl(Route("high"), blockFirstResolve: gate.Task);
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            modelControlFactory: _ => control);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var first = SendRawAsync(dispatcher, "r2", "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+        var second = SendRawAsync(dispatcher, "r3", "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "high",
+        });
+        gate.SetResult();
+        await Task.WhenAll(first, second);
+
+        Assert.Equal("r2", JsonNode.Parse(output.Frames[1])!["id"]!.GetValue<string>());
+        Assert.Equal("r3", JsonNode.Parse(output.Frames[2])!["id"]!.GetValue<string>());
+        Assert.Equal("high", control.Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
+    [Fact]
+    public async Task T378ARejectedChangeDoesNotWedgeTheBridgeQueue()
+    {
+        var control = NewControl(Route("high"));
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            modelControlFactory: _ => control);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var rejected = SendRawAsync(dispatcher, "r2", "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "nope",
+        });
+        var next = SendRawAsync(dispatcher, "r3", "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+        await Task.WhenAll(rejected, next);
+
+        Assert.Equal(-32602, JsonNode.Parse(output.Frames[1])!["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("low", control.Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
+    [Fact]
+    public async Task T379TheNextPromptSeesTheSerializedSelection()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var control = NewControl(Route("high"), blockFirstResolve: gate.Task);
+        var executor = new AcpPromptExecutor(
+            (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")));
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            modelControlFactory: _ => control,
+            promptExecutor: executor);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var first = SendRawAsync(dispatcher, "r2", "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+        var second = SendRawAsync(dispatcher, "r3", "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "high",
+        });
+        gate.SetResult();
+        await Task.WhenAll(first, second);
+        var prompt = await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+
+        Assert.Equal("end_turn", prompt["result"]!["stopReason"]!.GetValue<string>());
+        Assert.Equal("high", control.Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
+    [Fact]
+    public async Task T380DifferentSessionsDoNotShareTheConfigQueue()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            modelControlFactory: id =>
+            {
+                var control = NewControl(
+                    Route("high"),
+                    blockFirstResolve: id == "sess_000001" ? gate.Task : null);
+                controls[id] = control;
+                return control;
+            });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var blocked = SendRawAsync(dispatcher, "r3", "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+        var free = SendRawAsync(dispatcher, "r4", "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000002",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+        var completed = await Task.WhenAny(free, Task.Delay(500));
+
+        Assert.Same(free, completed);
+        Assert.Equal("low", controls["sess_000002"].Snapshot()!.ReasoningEffort!.Value.Value);
+        gate.SetResult();
+        await blocked;
+    }
+
     private static AcpModelControl NewControl(
         ModelSelection? initial = null,
         bool failResolve = false,
-        int failOnResolveCall = 0)
+        int failOnResolveCall = 0,
+        Task? blockFirstResolve = null)
     {
         var calls = 0;
         var extraModel = failResolve || failOnResolveCall > 0;
@@ -656,19 +790,23 @@ public sealed class AcpBridgeHandlersTests
                     : [
                         new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" },
                     ]),
-                selection =>
+                async selection =>
                 {
                     var call = ++calls;
                     if (failResolve || call == failOnResolveCall)
                     {
                         throw new IOException("catalog resolution failed");
                     }
-                    return new ValueTask<LlmCallConfig>(new LlmCallConfig
+                    if (call == 1 && blockFirstResolve is not null)
+                    {
+                        await blockFirstResolve.ConfigureAwait(false);
+                    }
+                    return new LlmCallConfig
                     {
                         Provider = selection.Provider,
                         Model = selection.Model,
                         ReasoningEffort = selection.ReasoningEffort,
-                    });
+                    };
                 },
                 (provider, model) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
                 {
@@ -2736,6 +2874,18 @@ public sealed class AcpBridgeHandlersTests
         }.ToJsonString());
         return JsonNode.Parse(output.Frames[^1])!.AsObject();
     }
+
+    private static Task SendRawAsync(
+        AcpJsonRpcDispatcher dispatcher,
+        string id,
+        string method,
+        JsonObject parameters) => dispatcher.HandleLineAsync(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = id,
+            ["method"] = method,
+            ["params"] = parameters,
+        }.ToJsonString());
 
     [Fact]
     public async Task T221SessionNewReturnsAnIdForAnAbsoluteWorkspace()
