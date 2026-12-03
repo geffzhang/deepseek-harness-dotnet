@@ -534,6 +534,110 @@ public sealed class AcpBridgeHandlersTests
         }
     }
 
+    [Fact]
+    public async Task T373APrivateConfigIdIsRejectedWithoutMovingTheRoute()
+    {
+        var control = NewControl(Route("high"));
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            modelControlFactory: _ => control);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var set = await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "private_option",
+            ["value"] = "anything",
+        });
+
+        Assert.Equal(-32602, set["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("unknown session config option: private_option",
+            set["error"]!["message"]!.GetValue<string>());
+        Assert.Equal("high", control.Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
+    [Fact]
+    public async Task T374AnUnadvertisedModelIsRejectedWithoutMovingTheRoute()
+    {
+        var control = NewControl(Route("high"));
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            modelControlFactory: _ => control);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var set = await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "model",
+            ["value"] = "not-advertised",
+        });
+
+        Assert.Equal(-32602, set["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("unknown model option: not-advertised",
+            set["error"]!["message"]!.GetValue<string>());
+        Assert.Equal("mock", control.Snapshot()!.Model);
+        Assert.Equal("high", control.Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
+    [Fact]
+    public async Task T375AnUnknownEffortIsRejectedWithoutMovingTheRoute()
+    {
+        var control = NewControl(Route("high"));
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            modelControlFactory: _ => control);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var set = await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "nope",
+        });
+
+        Assert.Equal(-32602, set["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("unknown reasoning effort for mock/mock: nope",
+            set["error"]!["message"]!.GetValue<string>());
+        Assert.Equal("high", control.Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
+    [Fact]
+    public async Task T376RejectedChoicesLeaveTheNextPromptUsable()
+    {
+        var control = NewControl(Route("high"));
+        var executor = new AcpPromptExecutor(
+            (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")));
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            modelControlFactory: _ => control,
+            promptExecutor: executor);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        foreach (var (configId, value) in new[]
+        {
+            ("reasoning_effort", "nope"),
+            ("model", "not-advertised"),
+            ("private_option", "anything"),
+        })
+        {
+            await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+            {
+                ["sessionId"] = "sess_000001",
+                ["configId"] = configId,
+                ["value"] = value,
+            });
+        }
+
+        var prompt = await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+
+        Assert.Equal("end_turn", prompt["result"]!["stopReason"]!.GetValue<string>());
+        Assert.Equal("mock", control.Snapshot()!.Model);
+        Assert.Equal("high", control.Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
     private static AcpModelControl NewControl(
         ModelSelection? initial = null,
         bool failResolve = false,

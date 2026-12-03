@@ -10640,3 +10640,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 首轮 T369 的 `Selection.Current` 少一个 null-forgiving，CS8602 编译红；补 `!` 后才是有效判据。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§812。
 - ⚠️ AOT publish 自 §809 起未再验证；本片源码零改动。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §813 B5 ACP：未知配置选择不移动路由（2026-12-03）
+- 私有 config id、未广告 model option、未广告 reasoning effort 都按 `invalidParams`(-32602) 拒绝；拒绝后已选 provider/model/effort 不动，下一次 prompt 仍可用。
+- 判据 T373–T376；`Dsh.Acp.Tests` **308 → 312/312**，构建 0 警告 0 错误。
+- 手工变异 4/4：M361→T243、M362→T264/T374/T376、M363→T265/T372/T375/T376、M364→T264/T374。
+- ⚠️ M361 只被已有 T243 咬住：新判据 T373 即使门放行，control 也会用同一文案拒绝，分不出差异；保留它由已有判据守。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§813。
+- ⚠️ AOT publish 自 §809 起未再验证；本片源码零改动。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
