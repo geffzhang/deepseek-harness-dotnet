@@ -1080,6 +1080,146 @@ public sealed class AcpBridgeHandlersTests
         Assert.Contains("string name and value", created["error"]!["message"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task T393AllInvalidMcpDeclarationsRejectAndRollBack()
+    {
+        var pluginCalls = 0;
+        var (dispatcher, output, _) = Make(
+            mcpMounter: (_, servers, cwd) => AcpMcp.MountAcpMcpServersAsync(
+                _ => { pluginCalls++; return default; }, servers, cwd));
+        var executable = Environment.ProcessPath!;
+        JsonObject Stdio(string name, string command, JsonArray? env = null) => new()
+        {
+            ["name"] = name,
+            ["command"] = command,
+            ["args"] = new JsonArray(),
+            ["env"] = env ?? new JsonArray(),
+        };
+        var invalidLists = new JsonArray[]
+        {
+            new(Stdio("fixture", executable), Stdio("fixture", executable)),
+            new(Stdio("   ", executable)),
+            new(Stdio("fixture", "node")),
+            new(Stdio("fixture", executable, new JsonArray(new JsonObject
+            {
+                ["name"] = "BAD=NAME", ["value"] = "x",
+            }))),
+            new(new JsonObject
+            {
+                ["type"] = "http", ["name"] = "web", ["url"] = "file:///tmp/mcp", ["headers"] = new JsonArray(),
+            }),
+            new(new JsonObject
+            {
+                ["type"] = "http", ["name"] = "web", ["url"] = "https://example.test/mcp",
+                ["headers"] = new JsonArray(new JsonObject { ["name"] = "bad header", ["value"] = "x" }),
+            }),
+            new(new JsonObject
+            {
+                ["type"] = "sse", ["name"] = "legacy", ["url"] = "https://example.test/sse", ["headers"] = new JsonArray(),
+            }),
+            new(new JsonObject
+            {
+                ["type"] = "acp", ["name"] = "nested", ["serverId"] = "server-1",
+            }),
+        };
+
+        for (var index = 0; index < invalidLists.Length; index++)
+        {
+            var created = await SendAsync(dispatcher, output, "session/new", new JsonObject
+            {
+                ["cwd"] = Path.GetTempPath(),
+                ["mcpServers"] = invalidLists[index],
+            });
+            Assert.Equal(-32602, created["error"]!["code"]!.GetValue<int>());
+            Assert.Contains("mcpServers", created["error"]!["message"]!.GetValue<string>());
+            var prompt = await SendAsync(dispatcher, output, "session/prompt",
+                PromptFor($"sess_{index + 1:D6}"));
+            Assert.Equal(-32602, prompt["error"]!["code"]!.GetValue<int>());
+        }
+
+        Assert.Equal(0, pluginCalls);
+    }
+
+    [Fact]
+    public async Task T394AValidDeclarationStillWorksAfterInvalidOnes()
+    {
+        var configs = new List<AcpMcpClientConfig>();
+        var (dispatcher, output, _) = Make(mcpMounter: CaptureMounter(configs));
+        await SendAsync(dispatcher, output, "session/new", new JsonObject
+        {
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "bad", ["command"] = "relative.js", ["args"] = new JsonArray(),
+            }),
+        });
+
+        var created = await SendAsync(dispatcher, output, "session/new", new JsonObject
+        {
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "fixture", ["command"] = Environment.ProcessPath!, ["args"] = new JsonArray(),
+            }),
+        });
+
+        Assert.NotNull(created["result"]);
+        Assert.Equal("fixture", Assert.Single(configs).ServerName);
+    }
+
+    [Fact]
+    public async Task T395AnInvalidResumeDeclarationLeavesTheSessionResumable()
+    {
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            mcpMounter: CaptureMounter([]));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+
+        var bad = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "bad", ["command"] = "relative.js", ["args"] = new JsonArray(),
+            }),
+        });
+        var good = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(),
+        });
+
+        Assert.Equal(-32602, bad["error"]!["code"]!.GetValue<int>());
+        Assert.NotNull(good["result"]);
+    }
+
+    [Fact]
+    public async Task T396InvalidDeclarationsDoNotPublishAnAgent()
+    {
+        var published = 0;
+        var (dispatcher, output, _) = Make(
+            mcpMounter: (_, servers, cwd) =>
+            {
+                published++;
+                return AcpMcp.MountAcpMcpServersAsync(_ => default, servers, cwd);
+            });
+
+        await SendAsync(dispatcher, output, "session/new", new JsonObject
+        {
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "fixture", ["command"] = "relative.js", ["args"] = new JsonArray(),
+            }),
+        });
+
+        Assert.Equal(1, published);
+    }
+
     private static AcpModelControl NewControl(
         ModelSelection? initial = null,
         bool failResolve = false,

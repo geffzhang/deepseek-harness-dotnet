@@ -58046,3 +58046,8 @@ close 落盘 JSONL，新桥加载持久化头；list/resume/prompt 跨实例成�
 
 new/resume 都挂 HTTP 声明与 headers；unsupported/畸形 header 拒绝。
 手工变异 4/4（含文案与并发帧顺序修正）；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。
+
+## §818 已落：ACP MCP 声明全量校验（2026-12-03）
+
+八类非法声明都在 new/resume 前拒绝；回滚与后续合法性一并钉住。
+手工变异 4/4；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。

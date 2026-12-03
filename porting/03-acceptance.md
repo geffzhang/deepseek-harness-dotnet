@@ -10680,3 +10680,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ T391 首轮期望文案写成 `transport is not supported`，真值是 `transport sse is not supported`；T377 在并发帧顺序上偶发抖动，改为按 id 找帧而不是按位置。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§817。
 - ⚠️ 本片源码零改动，AOT 沿用 §816 未验证。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §818 B5 ACP：MCP 声明全量校验在 new/resume 前（2026-12-03）
+- 八类非法声明（重复名、空白名、相对命令、非法 env 名、非法 URL、非法 header、sse、acp）都在 new 前按 -32602 拒绝并回滚；resume 的非法声明不占用会话；合法声明夹在非法之后仍可用。
+- 判据 T393–T396；`Dsh.Acp.Tests` **328 → 332/332**，构建 0 警告 0 错误。
+- 手工变异 4/4：M382→T388/T393、M383→T393、M384→T387/T393/T394/T395、M385→T393。
+- ⚠️ T396 只钉 mounter 被调用而 plugin 零调用；它不能单独证明"没有 Agent 被发布"，仅作旁证。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§818。
+- ⚠️ 本片源码零改动，AOT 沿用 §816 未验证。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
