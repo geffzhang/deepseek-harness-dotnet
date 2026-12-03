@@ -1894,3 +1894,11 @@ T406/T408 只查 `Contains("additionalDirectories")` 仍绿。
 加 `Utf8SequenceLength` 才对。
 
 **同族**：§823（错误码白名单要正反两档都钉）、§822（先切纯规则，别整包硬上）。
+
+## §825 追加：快照要连信封一起钉
+
+只钉 title 文本，会把"取第一条"和"updatedAt 用错字段"都放过去。
+快照的 durable 身份是 title + messageSeqs + source + eventSeq + time 五件事，
+少一件就不是日志折叠，只是读了个字符串。
+
+**同族**：§824（UTF-8 预算要按码点）、§823（错误码白名单要正反两档都钉）。

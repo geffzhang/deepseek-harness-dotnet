@@ -10733,3 +10733,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 本机残留 MSBuild 节点反复锁住 `Dsh.Session/obj` 的 dll/cache；逐次删指定缓存 + `nodeReuse:false` 才恢复，未改架构。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§824。
 - ⚠️ 本片源码有改动（`Dsh.Session` 新增纯逻辑），AOT 自 §809 起未验证；不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §825 session/session-title：日志折叠快照（2026-12-03）
+- 新增 `SessionTitleFold` 与 snapshot/source 类型：取最后一条 `session/title`，读日志信封 seq/time 与 source；messageSeqs 与 provider model 都从日志复制，不别名。
+- 判据 T421–T424；`Dsh.Session.Tests` **361 → 365/365**，构建 0 警告 0 错误。
+- 手工变异 4/4：M411→T422、M412→T422、M413→T423、M414→T424。
+- ⚠️ 嵌套 record 名不能与位置属性同名，provider 分支落 `SessionTitleSource.Registered`；source kind 仍是 wire 的 `"provider"`。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§825。
+- ⚠️ 本片源码有改动（`Dsh.Session` 新增纯逻辑），AOT 自 §809 起未验证；不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

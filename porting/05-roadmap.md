@@ -58081,3 +58081,8 @@ new 补 additionalDirectories 门；空列表放行、非空 -32602；resume 同
 
 新增 SessionTitleText；控制符剥离、空白折叠、UTF-8 码点边界截断、双预算 fallback。
 手工变异 4/4（含 MSBuild 锁处理）；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。
+
+## §825 已落：session-title 日志折叠（2026-12-03）
+
+新增 SessionTitleFold；最后一条标题、日志信封、来源与 model 路由全从日志复制。
+手工变异 4/4；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。
