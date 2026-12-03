@@ -327,4 +327,76 @@ public sealed class AcpModelControlTests
         Assert.Equal("[\"mock\",\"mock\"]", model.CurrentValue);
         Assert.Equal(infoQueriesBefore, rig.InfoQueries.Count);
     }
+
+    [Fact]
+    public async Task T365ARemovedPrimaryKeepsARecoverableModelGroup()
+    {
+        var rig = new Rig();
+        var control = rig.Control(Route());
+        await control.OptionsAsync().AsTask();
+
+        rig.Providers = [new LlmProviderInfo("other", "Other")];
+        rig.ModelsOverride = provider => new ValueTask<IReadOnlyList<LlmModelInfo>>([
+            new LlmModelInfo { Provider = provider, Id = "plain", Name = "Other Plain" },
+        ]);
+        rig.CallOverride = _ => throw new InvalidOperationException("primary adapter disappeared");
+        var options = await control.OptionsAsync().AsTask();
+
+        var model = Assert.Single(options.OfType<AcpModelConfigOption>());
+        Assert.Equal(["other", "mock"], model.Groups.Select(group => group.Group));
+        Assert.Equal("[\"mock\",\"mock\"]", model.CurrentValue);
+    }
+
+    [Fact]
+    public async Task T366ARemovedPrimaryKeepsTheSelectedValue()
+    {
+        var rig = new Rig();
+        var control = rig.Control(Route(model: "chosen"));
+        await control.OptionsAsync().AsTask();
+
+        rig.Providers = [];
+        rig.CallOverride = _ => throw new InvalidOperationException("primary adapter disappeared");
+        var options = await control.OptionsAsync().AsTask();
+
+        var model = Assert.Single(options.OfType<AcpModelConfigOption>());
+        Assert.Equal("[\"mock\",\"chosen\"]", model.CurrentValue);
+        Assert.Equal("chosen", Assert.Single(Assert.Single(model.Groups).Options).Name);
+    }
+
+    [Fact]
+    public async Task T367ARemovedPrimaryDropsTheReasoningOption()
+    {
+        var rig = new Rig();
+        var control = rig.Control(Route());
+        await control.OptionsAsync().AsTask();
+        var infoQueriesBefore = rig.InfoQueries.Count;
+
+        rig.Providers = [];
+        rig.CallOverride = _ => throw new InvalidOperationException("primary adapter disappeared");
+        var options = await control.OptionsAsync().AsTask();
+
+        Assert.DoesNotContain(options, option => option is AcpReasoningConfigOption);
+        Assert.Equal(infoQueriesBefore, rig.InfoQueries.Count);
+    }
+
+    [Fact]
+    public async Task T368OptionsRecoverAfterThePrimaryReturns()
+    {
+        var rig = new Rig();
+        var control = rig.Control(Route());
+        await control.OptionsAsync().AsTask();
+
+        rig.Providers = [];
+        rig.CallOverride = _ => throw new InvalidOperationException("primary adapter disappeared");
+        await control.OptionsAsync().AsTask();
+
+        rig.Providers = [new LlmProviderInfo("mock", "Mock")];
+        rig.CallOverride = null;
+        var options = await control.OptionsAsync().AsTask();
+
+        var model = Assert.Single(options.OfType<AcpModelConfigOption>());
+        Assert.Equal(["mock"], model.Groups.Select(group => group.Group));
+        Assert.IsType<AcpReasoningConfigOption>(Assert.Single(
+            options, option => option is not AcpModelConfigOption));
+    }
 }

@@ -10624,3 +10624,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M349 首轮把测试进程挂住，因为 T311/T313 直接 await 发布；补 `AwaitWithin` 超时助手后重咬。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§810。
 - ⚠️ AOT publish 自 §809 起因对象文件访问拒绝未再验证；本片不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §811 B5 ACP：主 provider 消失后的可恢复选项（2026-12-03）
+- 已选 provider 从目录消失后，model 选项仍保留当前路由的兜底组；currentValue 不漂到别的 provider；reasoning 选项在降级时缺席；provider 回来后完整恢复。
+- 判据 T365–T368；`Dsh.Acp.Tests` **300 → 304/304**，构建 0 警告 0 错误。
+- 手工变异 4/4：M353→T365/T366、M354→T367、M355→T365、M356→T365/T366。
+- ⚠️ M354 第一版把 `routeAvailable` 换成常量触发 CS0219 编译红，不算有效红；改成恒真表达式但仍消费变量后重咬。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§811。
+- ⚠️ AOT publish 自 §809 起未再验证；本片源码零改动。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
