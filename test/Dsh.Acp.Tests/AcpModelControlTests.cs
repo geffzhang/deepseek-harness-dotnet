@@ -399,4 +399,83 @@ public sealed class AcpModelControlTests
         Assert.IsType<AcpReasoningConfigOption>(Assert.Single(
             options, option => option is not AcpModelConfigOption));
     }
+
+    [Fact]
+    public async Task T369SelectingLowIsVisibleToTheNextTurn()
+    {
+        var rig = new Rig
+        {
+            CallOverride = selection => new ValueTask<LlmCallConfig>(new LlmCallConfig
+            {
+                Provider = selection.Provider,
+                Model = selection.Model,
+                ReasoningEffort = selection.ReasoningEffort,
+            }),
+        };
+        var control = rig.Control(Route(effort: "high"));
+
+        var options = await control.SetAsync("reasoning_effort", "low");
+
+        Assert.Equal("low", control.Snapshot()!.ReasoningEffort!.Value.Value);
+        Assert.Equal("low", control.Selection.Current!.ReasoningEffort!.Value.Value);
+        Assert.Equal("low", Assert.IsType<AcpReasoningConfigOption>(
+            Assert.Single(options, option => option is AcpReasoningConfigOption)).CurrentValue);
+    }
+
+    [Fact]
+    public async Task T370ProviderDefaultClearsTheSelectedEffort()
+    {
+        var rig = new Rig
+        {
+            InfoOverride = (provider, model) => new ValueTask<LlmResolvedModelInfo>(
+                Info(provider, model, null)),
+            CallOverride = selection => new ValueTask<LlmCallConfig>(new LlmCallConfig
+            {
+                Provider = selection.Provider,
+                Model = selection.Model,
+                ReasoningEffort = selection.ReasoningEffort,
+            }),
+        };
+        var control = rig.Control(Route(effort: "high"));
+
+        var options = await control.SetAsync("reasoning_effort", "");
+
+        Assert.Null(control.Snapshot()!.ReasoningEffort);
+        var reasoning = Assert.IsType<AcpReasoningConfigOption>(
+            Assert.Single(options, option => option is AcpReasoningConfigOption));
+        Assert.Equal("", reasoning.CurrentValue);
+        Assert.Contains(reasoning.Values, value => value.Value.Length == 0);
+    }
+
+    [Fact]
+    public async Task T371TheResolvedEffortWinsOverTheCatalogDefault()
+    {
+        var rig = new Rig
+        {
+            CallOverride = selection => new ValueTask<LlmCallConfig>(new LlmCallConfig
+            {
+                Provider = selection.Provider,
+                Model = selection.Model,
+                ReasoningEffort = new ReasoningEffortId("low"),
+            }),
+        };
+        var control = rig.Control(Route(effort: "high"));
+
+        await control.SetAsync("reasoning_effort", "high");
+
+        Assert.Equal("low", control.Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
+    [Fact]
+    public async Task T372AnUnknownEffortRejectsWithoutMovingTheNextTurn()
+    {
+        var rig = new Rig();
+        var control = rig.Control(Route(effort: "high"));
+        var before = control.Snapshot();
+
+        await Assert.ThrowsAsync<AcpModelConfigException>(
+            () => control.SetAsync("reasoning_effort", "nope").AsTask());
+
+        Assert.Equal(before, control.Snapshot());
+    }
 }

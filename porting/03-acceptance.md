@@ -10632,3 +10632,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M354 第一版把 `routeAvailable` 换成常量触发 CS0219 编译红，不算有效红；改成恒真表达式但仍消费变量后重咬。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§811。
 - ⚠️ AOT publish 自 §809 起未再验证；本片源码零改动。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §812 B5 ACP：reasoning effort 选择进入下一轮（2026-12-03）
+- set 选中的 effort 进入 selection 快照与下一回合消费视图；provider 默认档清空 effort；解析结果里的 effort 优先于目录默认；未广告 effort 被拒且不移动选择。
+- 判据 T369–T372；`Dsh.Acp.Tests` **304 → 308/308**，构建 0 警告 0 错误。
+- 手工变异 4/4：M357→T369/T370、M358→T370、M359→T371/T369、M360→T372。
+- ⚠️ 首轮 T369 的 `Selection.Current` 少一个 null-forgiving，CS8602 编译红；补 `!` 后才是有效判据。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§812。
+- ⚠️ AOT publish 自 §809 起未再验证；本片源码零改动。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
