@@ -3,6 +3,7 @@ namespace Dsh.Acp;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Dsh.AgentLoop;
 using Dsh.Sdk.Protocol;
 
 /// <summary>
@@ -49,7 +50,8 @@ public sealed class AcpBridgeHost : IDisposable
         Func<string, string>? realPath = null,
         AcpAdmissionServices? admissionServices = null,
         Func<string, bool>? isLiveElsewhere = null,
-        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null)
+        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
+        Func<ModelSelection, string?>? personaRenderer = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -84,7 +86,8 @@ public sealed class AcpBridgeHost : IDisposable
             realPath,
             admissionServices,
             isLiveElsewhere,
-            mcpMounter);
+            mcpMounter,
+            personaRenderer);
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output);
         InputBridge = new AcpStdioBridge(input, Dispatcher);
         InputBridge.Start();

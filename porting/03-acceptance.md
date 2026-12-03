@@ -10695,3 +10695,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M386→T262/T397、M387→多档 prompt、M388→T244/T399、M389→T262/T397。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§819。
 - ⚠️ 本片源码零改动，AOT 沿用 §816 未验证。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §820 B5 ACP：persona 模板头（2026-12-03）
+- handler/host 新增可注入 `personaRenderer`：用回合钉住的选择渲染文本，插到 prompt 首块；无选择或渲染为 null/空串时不插。
+- 判据 T401–T404；`Dsh.Acp.Tests` **336 → 340/340**，构建 0 警告 0 错误。
+- 手工变异 4/4：M390→T401/T403、M392→T403、M393→T401/T403、M394→T402。
+- ⚠️ M391「读当前选择」构造不出来：persona 在 executor 改选择前就算完了；改用 provider 冒充 model。M393 首版 `JsonArray.Add<T>` 触发 IL2026/IL3050，改成 `(JsonNode?)` 重载后才成有效红。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§820。
+- ⚠️ 本片源码有改动（handler/host personaRenderer），AOT publish 自 §809 起未再验证；不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。

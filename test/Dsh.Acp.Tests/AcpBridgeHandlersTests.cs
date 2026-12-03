@@ -1284,6 +1284,103 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal(2, seen);
     }
 
+    [Fact]
+    public async Task T401PersonaHeadsThePromptWithTheSelectedModel()
+    {
+        List<string>? blocks = null;
+        var executor = new AcpPromptExecutor((_, prompt, _) =>
+        {
+            blocks = prompt.Select(node => node!["text"]!.GetValue<string>()).ToList();
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        });
+        var control = NewControl(Route("high"));
+        var (dispatcher, output, _) = Make(
+            modelControlFactory: _ => control,
+            promptExecutor: executor,
+            personaRenderer: selection => $"Automation persona for {selection.Model}.");
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+
+        Assert.NotNull(blocks);
+        Assert.Equal("Automation persona for mock.", blocks[0]);
+        Assert.Equal("go", blocks[1]);
+    }
+
+    [Fact]
+    public async Task T402AnAbsentSelectionGetsNoPersonaBlock()
+    {
+        List<string>? blocks = null;
+        var executor = new AcpPromptExecutor((_, prompt, _) =>
+        {
+            blocks = prompt.Select(node => node!["text"]!.GetValue<string>()).ToList();
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        });
+        var (dispatcher, output, _) = Make(
+            promptExecutor: executor,
+            personaRenderer: _ => "should not appear");
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+
+        Assert.NotNull(blocks);
+        Assert.Equal(["go"], blocks);
+    }
+
+    [Fact]
+    public async Task T403PersonaUsesThePromptSelectionNotAMidTurnChange()
+    {
+        var seen = new List<string>();
+        var control = NewControl(Route("high"), includePlainModel: true);
+        var executor = new AcpPromptExecutor(async (_, prompt, _) =>
+        {
+            seen.Add(prompt[0]!["text"]!.GetValue<string>());
+            if (seen.Count == 1)
+            {
+                await control.SetAsync("model", "[\"mock\",\"plain\"]").ConfigureAwait(false);
+            }
+            return new AcpPromptResult("end_turn");
+        });
+        var (dispatcher, output, _) = Make(
+            modelControlFactory: _ => control,
+            promptExecutor: executor,
+            personaRenderer: selection => $"Automation persona for {selection.Model}.");
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+
+        Assert.Equal(
+            ["Automation persona for mock.", "Automation persona for plain."],
+            seen);
+    }
+
+    [Fact]
+    public async Task T404ANullPersonaDoesNotInjectAnEmptyBlock()
+    {
+        List<string>? blocks = null;
+        var executor = new AcpPromptExecutor((_, prompt, _) =>
+        {
+            blocks = prompt.Select(node => node!["text"]!.GetValue<string>()).ToList();
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        });
+        var control = NewControl(Route("high"));
+        var (dispatcher, output, _) = Make(
+            modelControlFactory: _ => control,
+            promptExecutor: executor,
+            personaRenderer: _ => null);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+
+        Assert.NotNull(blocks);
+        Assert.Equal(["go"], blocks);
+    }
+
     private static AcpModelControl NewControl(
         ModelSelection? initial = null,
         bool failResolve = false,
@@ -3364,7 +3461,8 @@ public sealed class AcpBridgeHandlersTests
         AcpAdmissionServices? admissionServices = null,
         Func<string, bool>? isLiveElsewhere = null,
         AcpFileSessionStore? store = null,
-        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null)
+        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
+        Func<ModelSelection, string?>? personaRenderer = null)
     {
         var registry = new AcpSessionRegistry(store);
         var table = new AcpHandlerTable();
@@ -3380,7 +3478,8 @@ public sealed class AcpBridgeHandlersTests
             realPath,
             admissionServices,
             isLiveElsewhere,
-            mcpMounter);
+            mcpMounter,
+            personaRenderer);
         var output = new RecordingOutput();
         return (new AcpJsonRpcDispatcher(table, output), output, registry);
     }

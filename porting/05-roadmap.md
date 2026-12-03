@@ -58056,3 +58056,8 @@ new/resume 都挂 HTTP 声明与 headers；unsupported/畸形 header 拒绝。
 
 没有初始选择就留空；prompt 可跑、set 仍 fail loud、wire 不造假选项。
 手工变异 4/4；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。
+
+## §820 已落：ACP persona 模板头（2026-12-03）
+
+新增可注入 personaRenderer；用回合钉住的选择渲染并插到首块。
+手工变异 4/4（含两处构造修正）；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。

@@ -2,6 +2,7 @@ namespace Dsh.Acp;
 
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
+using Dsh.AgentLoop;
 
 /// <summary>
 /// 把最小会话注册表挂到 ACP handler 表的四格（上游 <c>index.ts:384-391</c> 的子集）。
@@ -25,7 +26,8 @@ public static class AcpBridgeHandlers
         Func<string, string>? realPath = null,
         AcpAdmissionServices? admissionServices = null,
         Func<string, bool>? isLiveElsewhere = null,
-        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null)
+        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
+        Func<ModelSelection, string?>? personaRenderer = null)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -230,6 +232,14 @@ public static class AcpBridgeHandlers
                     : await AcpImageAdmission.AdmitAsync(
                         blocks, imagePromptEnabled, route, admissionServices, promptToken).ConfigureAwait(false);
                 var prompt = AcpPromptWireParser.ToJsonArray(content);
+                if (personaRenderer is not null && turnSelection is not null)
+                {
+                    var persona = personaRenderer(turnSelection);
+                    if (!string.IsNullOrEmpty(persona))
+                    {
+                        prompt.Insert(0, new JsonObject { ["type"] = "text", ["text"] = persona });
+                    }
+                }
                 result = await promptExecutor(sessionId, prompt, promptToken).ConfigureAwait(false);
             }
             catch (AcpContentException error) when (error.Kind == AcpContentFailureKind.Invalid)
