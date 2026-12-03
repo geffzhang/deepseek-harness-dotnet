@@ -336,30 +336,131 @@ public sealed class AcpBridgeHandlersTests
         Assert.Empty(response["result"]!["configOptions"]!.AsArray());
     }
 
-    private static AcpModelControl NewControl(ModelSelection? initial = null) => new(
-        new AcpModelCatalog(
-            () => [new LlmProviderInfo("mock", "Mock")],
-            _ => new ValueTask<IReadOnlyList<LlmModelInfo>>([
-                new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" },
-            ]),
-            selection => new ValueTask<LlmCallConfig>(new LlmCallConfig
-            {
-                Provider = selection.Provider,
-                Model = selection.Model,
-                ReasoningEffort = selection.ReasoningEffort,
-            }),
-            (provider, model) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
-            {
-                Provider = provider,
-                Id = model,
-                Name = model,
-                Reasoning = new LlmModelReasoningInfo(
-                [
-                    new LlmReasoningEffortInfo(new ReasoningEffortId("low"), "Low"),
-                    new LlmReasoningEffortInfo(new ReasoningEffortId("high"), "High"),
-                ], null),
-            })),
-        initial);
+    [Fact]
+    public async Task T355ANonConfigSelectionFailureIsInternalAndKeepsTheRoute()
+    {
+        var control = NewControl(Route("high"), failResolve: true);
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            modelControlFactory: _ => control);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var set = await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+
+        Assert.Equal(-32603, set["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("high", control.Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
+    [Fact]
+    public async Task T357AFailedSelectionLeavesTheSerializerUsable()
+    {
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        var fail = true;
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            modelControlFactory: id => controls.TryGetValue(id, out var known)
+                ? known
+                : controls[id] = NewControl(Route("high"), failResolve: fail));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+        fail = false;
+        controls["sess_000001"] = NewControl(Route("high"));
+
+        var retry = await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "reasoning_effort",
+            ["value"] = "low",
+        });
+
+        Assert.NotNull(retry["result"]);
+    }
+
+    [Fact]
+    public async Task T358NonConfigFactoryFailuresStayInternalErrors()
+    {
+        var fail = true;
+        var (dispatcher, output, _) = Make(configOptionsFactory: _ =>
+            fail
+                ? throw new IOException("catalog resolution failed")
+                : Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        Assert.Equal(-32603, created["error"]!["code"]!.GetValue<int>());
+
+        fail = false;
+        var persisted = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var persistedId = persisted["result"]!["sessionId"]!.GetValue<string>();
+        await SendAsync(dispatcher, output, "session/close",
+            new JsonObject { ["sessionId"] = persistedId });
+        fail = true;
+        var resume = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = persistedId,
+            ["cwd"] = Path.GetTempPath(),
+        });
+
+        Assert.Equal(-32603, resume["error"]!["code"]!.GetValue<int>());
+    }
+
+    private static AcpModelControl NewControl(
+        ModelSelection? initial = null,
+        bool failResolve = false,
+        int failOnResolveCall = 0)
+    {
+        var calls = 0;
+        var extraModel = failResolve || failOnResolveCall > 0;
+        return new AcpModelControl(
+            new AcpModelCatalog(
+                () => [new LlmProviderInfo("mock", "Mock")],
+                _ => new ValueTask<IReadOnlyList<LlmModelInfo>>(extraModel
+                    ? [
+                        new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" },
+                        new LlmModelInfo { Provider = "mock", Id = "plain", Name = "Mock Plain" },
+                    ]
+                    : [
+                        new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" },
+                    ]),
+                selection =>
+                {
+                    var call = ++calls;
+                    if (failResolve || call == failOnResolveCall)
+                    {
+                        throw new IOException("catalog resolution failed");
+                    }
+                    return new ValueTask<LlmCallConfig>(new LlmCallConfig
+                    {
+                        Provider = selection.Provider,
+                        Model = selection.Model,
+                        ReasoningEffort = selection.ReasoningEffort,
+                    });
+                },
+                (provider, model) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
+                {
+                    Provider = provider,
+                    Id = model,
+                    Name = model,
+                    Reasoning = new LlmModelReasoningInfo(
+                    [
+                        new LlmReasoningEffortInfo(new ReasoningEffortId("low"), "Low"),
+                        new LlmReasoningEffortInfo(new ReasoningEffortId("high"), "High"),
+                    ], null),
+                })),
+            initial);
+    }
 
     [Fact]
     public async Task T263AValidSetReturnsSerializedConfigOptions()
