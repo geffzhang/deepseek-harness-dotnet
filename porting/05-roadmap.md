@@ -58086,3 +58086,8 @@ new 补 additionalDirectories 门；空列表放行、非空 -32602；resume 同
 
 新增 SessionTitleFold；最后一条标题、日志信封、来源与 model 路由全从日志复制。
 手工变异 4/4；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。
+
+## §826 已落：session-title 的 titleInput 聚合（2026-12-04）
+
+新增 SessionTitleInput；只收非空人类文本，保留 first/count/lastSeq 并校验 checkpoint 形状。
+手工变异 4/4；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。

@@ -10741,3 +10741,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 嵌套 record 名不能与位置属性同名，provider 分支落 `SessionTitleSource.Registered`；source kind 仍是 wire 的 `"provider"`。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§825。
 - ⚠️ 本片源码有改动（`Dsh.Session` 新增纯逻辑），AOT 自 §809 起未验证；不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §826 session/session-title：titleInput 有界聚合（2026-12-04）
+- 新增 `SessionTitleInput`：只收 source.kind=user 且有非空文本块的人类消息；保留最早一条、总数、最新 seq；checkpoint 形状必须空态或 first/count/lastSeq 成对且 first ≤ last。
+- 判据 T425–T428；`Dsh.Session.Tests` **365 → 369/369**，构建 0 警告 0 错误。
+- 手工变异 4/4：M415→T426、M416→T426、M417→T427、M418→T427。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§826。
+- ⚠️ 本片源码有改动（`Dsh.Session` 新增纯逻辑），AOT 自 §809 起未验证；不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
