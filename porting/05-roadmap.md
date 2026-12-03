@@ -58061,3 +58061,8 @@ new/resume 都挂 HTTP 声明与 headers；unsupported/畸形 header 拒绝。
 
 新增可注入 personaRenderer；用回合钉住的选择渲染并插到首块。
 手工变异 4/4（含两处构造修正）；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。
+
+## §821 已落：ACP new/resume 单一绝对工作区（2026-12-03）
+
+new 补 additionalDirectories 门；空列表放行、非空 -32602；resume 同门。
+手工变异 4/4（含文案判据修正）；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。

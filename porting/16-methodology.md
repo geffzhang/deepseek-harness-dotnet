@@ -1862,3 +1862,11 @@ M393 的 `JsonArray.Add<T>(JsonObject)` 在 `IsAotCompatible` 工程里
 M391「读当前选择」则因 persona 在 executor 改选择前就算完，判据分不出。
 
 **同族**：§819（"没有选择"是一种状态）、§818（批量非法档要用不同 id 验证回滚）。
+
+## §821 追加：字段名对，不等于文案对
+
+M398 把 `additionalDirectories is not supported` 改成 `extra folders are not supported`，
+T406/T408 只查 `Contains("additionalDirectories")` 仍绿。
+协议面的拒绝文案本身是契约，要钉完整字面量，不能只钉参数名。
+
+**同族**：§820（变异也会踩 AOT 分析器）、§819（"没有选择"是一种状态）。

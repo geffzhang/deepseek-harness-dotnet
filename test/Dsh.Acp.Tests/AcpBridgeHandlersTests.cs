@@ -1381,6 +1381,72 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal(["go"], blocks);
     }
 
+    [Fact]
+    public async Task T405ANewSessionRequiresAnAbsolutePrimaryWorkspace()
+    {
+        var (dispatcher, output, _) = Make();
+
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = "relative", ["mcpServers"] = new JsonArray() });
+
+        Assert.Equal(-32602, created["error"]!["code"]!.GetValue<int>());
+        Assert.Contains("absolute path", created["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T406ANewSessionRejectsAdditionalDirectories()
+    {
+        var (dispatcher, output, _) = Make();
+
+        var created = await SendAsync(dispatcher, output, "session/new", new JsonObject
+        {
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(),
+            ["additionalDirectories"] = new JsonArray(JsonValue.Create(Path.GetTempPath())),
+        });
+
+        Assert.Equal(-32602, created["error"]!["code"]!.GetValue<int>());
+        Assert.Contains("additionalDirectories is not supported",
+            created["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T407AnEmptyAdditionalDirectoryListIsAccepted()
+    {
+        var (dispatcher, output, _) = Make();
+
+        var created = await SendAsync(dispatcher, output, "session/new", new JsonObject
+        {
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(),
+            ["additionalDirectories"] = new JsonArray(),
+        });
+
+        Assert.NotNull(created["result"]);
+    }
+
+    [Fact]
+    public async Task T408AResumeRejectsAdditionalDirectories()
+    {
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
+
+        var resumed = await SendAsync(dispatcher, output, "session/resume", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(),
+            ["additionalDirectories"] = new JsonArray(JsonValue.Create(Path.GetTempPath())),
+        });
+
+        Assert.Equal(-32602, resumed["error"]!["code"]!.GetValue<int>());
+        Assert.Contains("additionalDirectories is not supported",
+            resumed["error"]!["message"]!.GetValue<string>());
+    }
+
     private static AcpModelControl NewControl(
         ModelSelection? initial = null,
         bool failResolve = false,

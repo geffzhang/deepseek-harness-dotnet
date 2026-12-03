@@ -50,9 +50,13 @@ public static class AcpBridgeHandlers
         table.OnRequest("session/new", async (parameters, _) =>
         {
             var cwd = RequireString(parameters, "cwd");
+            var additionalDirectories = parameters["additionalDirectories"] is JsonArray array
+                ? array.Select(node => node?.GetValue<string>() ?? string.Empty).ToArray()
+                : null;
             string sessionId;
             try
             {
+                AcpSessionList.ValidateWorkspace(cwd, additionalDirectories);
                 sessionId = registry.Create(cwd);
             }
             catch (ArgumentException error)

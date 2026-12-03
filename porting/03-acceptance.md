@@ -10703,3 +10703,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M391「读当前选择」构造不出来：persona 在 executor 改选择前就算完了；改用 provider 冒充 model。M393 首版 `JsonArray.Add<T>` 触发 IL2026/IL3050，改成 `(JsonNode?)` 重载后才成有效红。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§820。
 - ⚠️ 本片源码有改动（handler/host personaRenderer），AOT publish 自 §809 起未再验证；不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §821 B5 ACP：new/resume 的单一绝对工作区（2026-12-03）
+- `session/new` 现在也校验 `additionalDirectories`：非空一律 -32602，空列表/缺席放行；resume 沿用同一门。
+- 判据 T405–T408；`Dsh.Acp.Tests` **340 → 344/344**，构建 0 警告 0 错误。
+- 手工变异 4/4：M395→T406、M396→T218/T352/T223/T405 等、M397→T408、M398→T406/T408。
+- ⚠️ M398 首轮只被旧判据咬住：新判据仅查字段名，补完整文案 `additionalDirectories is not supported` 后才分得出。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§821。
+- ⚠️ 本片源码有改动（new handler 补工作区门），AOT publish 自 §809 起未再验证；不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
