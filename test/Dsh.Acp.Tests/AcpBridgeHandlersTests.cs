@@ -1220,6 +1220,70 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal(1, published);
     }
 
+    [Fact]
+    public async Task T397AnAbsentTargetAdvertisesNoConfigOptions()
+    {
+        var (dispatcher, output, _) = Make();
+
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        Assert.NotNull(created["result"]);
+        Assert.Empty(created["result"]!["configOptions"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task T398AnAbsentTargetStillRunsAPrompt()
+    {
+        var executor = new AcpPromptExecutor(
+            (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")));
+        var (dispatcher, output, _) = Make(promptExecutor: executor);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var prompt = await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+
+        Assert.Equal("end_turn", prompt["result"]!["stopReason"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T399AnAbsentTargetCannotSetAConfigOption()
+    {
+        var (dispatcher, output, _) = Make();
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var set = await SendAsync(dispatcher, output, "session/set_config_option", new JsonObject
+        {
+            ["sessionId"] = "sess_000001",
+            ["configId"] = "model",
+            ["value"] = "anything",
+        });
+
+        Assert.Equal(-32603, set["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("session/set_config_option execution is not implemented",
+            set["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T400AnAbsentTargetDoesNotWedgeRepeatedPrompts()
+    {
+        var seen = 0;
+        var executor = new AcpPromptExecutor((_, _, _) =>
+        {
+            seen++;
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        });
+        var (dispatcher, output, _) = Make(promptExecutor: executor);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+        await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+
+        Assert.Equal(2, seen);
+    }
+
     private static AcpModelControl NewControl(
         ModelSelection? initial = null,
         bool failResolve = false,

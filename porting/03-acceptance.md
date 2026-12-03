@@ -10688,3 +10688,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ T396 只钉 mounter 被调用而 plugin 零调用；它不能单独证明"没有 Agent 被发布"，仅作旁证。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§818。
 - ⚠️ 本片源码零改动，AOT 沿用 §816 未验证。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
+
+## §819 B5 ACP：缺省目标不伪造路由（2026-12-03）
+- 没有 configOptionsFactory / modelControlFactory 时，session/new 的 configOptions 为空；prompt 仍可执行且不被楔住；set_config_option 仍 fail loud（-32603）；空选项数组不被序列化成假选项。
+- 判据 T397–T400；`Dsh.Acp.Tests` **332 → 336/336**，构建 0 警告 0 错误。
+- 手工变异 4/4：M386→T262/T397、M387→多档 prompt、M388→T244/T399、M389→T262/T397。
+- ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§819。
+- ⚠️ 本片源码零改动，AOT 沿用 §816 未验证。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改，B5 ACP 按 45–50% 口径。
