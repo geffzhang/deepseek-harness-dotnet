@@ -405,11 +405,12 @@ public sealed class DshCliTests
     /// <summary>定位被测的 CLI 可执行文件（与测试输出同一棵构建树）。</summary>
     private static string LocateCliExecutable()
     {
-        // 测试输出在 test/Dsh.Cli.Tests/bin/Debug/net11.0/；exe 在 src/Dsh.Cli/bin/Debug/net11.0/。
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name
+            ?? throw new InvalidOperationException("Could not infer the test build configuration");
         var candidate = Path.GetFullPath(Path.Join(
             AppContext.BaseDirectory,
             "..", "..", "..", "..", "..",
-            "src", "Dsh.Cli", "bin", "Debug", "net11.0", "Dsh.Cli.exe"));
+            "src", "Dsh.Cli", "bin", configuration, "net11.0", "Dsh.Cli.exe"));
         Assert.True(File.Exists(candidate), "CLI executable not built: " + candidate);
         return candidate;
     }

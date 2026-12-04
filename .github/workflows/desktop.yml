@@ -20,8 +20,8 @@ jobs:
     name: 装配层 ＋ UI 判据（普通 xunit ＋ headless）
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
       - name: 测装配层（无 UI 依赖）
@@ -37,8 +37,8 @@ jobs:
     # P1 的结论是"发布得过"；这条车道保证它**一直**发布得过。
     # AOT 需要 MSVC 工具链，windows-latest 自带。
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
       - name: AOT 发布
