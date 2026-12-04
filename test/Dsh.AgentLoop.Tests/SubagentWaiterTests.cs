@@ -3,6 +3,7 @@ namespace Dsh.AgentLoop.Tests;
 using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Session;
+using System.Collections.Concurrent;
 
 /// <summary>
 /// subagents 表的最小边界：空后代集、在世后代收敛，以及 parked inbox 不阻塞完成。
@@ -378,7 +379,42 @@ public sealed class SubagentWaiterTests
         Assert.True(teardownWaited);
     }
 
-    private static (Context Ctx, AgentRegistry Registry, FakeFactory Factory) CreateRegistry()
+    [Fact]
+    public async Task T2577WaitJoinsAnActivationThroughHandleCleanup()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        factory.SeedCreatedAgents = false;
+        factory.PauseDispose = true;
+        var parent = await registry.CreateAsync(ctx, NewOptions("parent"));
+        var runtime = new SubagentRuntime(ctx);
+        var activation = await runtime.StartLocalAsync(
+            ctx,
+            parent.Agent,
+            NewOptions("child"),
+            ParkedMessage("initial"));
+        var waiting = new SubagentWaiter(ctx).WaitForChildrenAsync(parent.Agent);
+
+        try
+        {
+            factory.BySession["child"].CompleteWork();
+            await factory.DisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Null(registry.Get(activation.ChildId));
+            Assert.False(waiting.IsCompleted);
+
+            factory.ReleaseDispose.TrySetResult();
+            Assert.True(await waiting.WaitAsync(TimeSpan.FromSeconds(2)));
+        }
+        finally
+        {
+            factory.ReleaseDispose.TrySetResult();
+            await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+            await parent.Dispose();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    internal static (Context Ctx, AgentRegistry Registry, FakeFactory Factory) CreateRegistry()
     {
         var ctx = new Context();
         var registry = new AgentRegistry(ctx);
@@ -387,15 +423,17 @@ public sealed class SubagentWaiterTests
         return (ctx, registry, factory);
     }
 
-    private static CreateAgentOptions NewOptions(string id, IAgent? parent = null) =>
+    internal static CreateAgentOptions NewOptions(string id, IAgent? parent = null) =>
         new() { SessionId = new SessionId(id), ParentAgent = parent, AgentOptions = new AgentOptions() };
 
-    private static UserMessage ParkedMessage(string id) =>
+    internal static UserMessage ParkedMessage(string id) =>
         new(new MessageId(id), [], UserMessageSource.Instance);
 
-    private sealed class FakeFactory(AgentRegistry registry) : AgentFactory
+    internal sealed class FakeFactory(AgentRegistry registry) : AgentFactory
     {
         public Dictionary<string, FakeAgent> BySession { get; } = new(StringComparer.Ordinal);
+
+        public CreateAgentOptions? LastCreateOptions { get; private set; }
 
         public TaskCompletionSource FactoryEntered { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -404,6 +442,8 @@ public sealed class SubagentWaiterTests
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Exception? CreateFailure { get; set; }
+
+        public Exception? FollowupFailure { get; set; }
 
         public bool PauseResumeBeforeEnter { get; set; }
 
@@ -417,8 +457,26 @@ public sealed class SubagentWaiterTests
 
         public bool SeedCreatedAgents { get; set; } = true;
 
+        private int _disposeCount;
+
+        public int DisposeCount => Volatile.Read(ref _disposeCount);
+
+        public ConcurrentQueue<string> DisposedIds { get; } = new();
+
+        public bool PauseDispose { get; set; }
+
+        public Exception? DisposeFailure { get; set; }
+
+        public TaskCompletionSource DisposeEntered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseDispose { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public async Task<AgentHandle> CreateAgentAsync(Context ownerCtx, CreateAgentOptions options)
         {
+            LastCreateOptions = options;
+
             if (PauseBeforeEnter)
             {
                 FactoryEntered.TrySetResult();
@@ -431,6 +489,7 @@ public sealed class SubagentWaiterTests
             }
 
             var agent = new FakeAgent(options.SessionId.Value, ownerCtx);
+            agent.FollowupFailure = FollowupFailure;
             if (SeedCreatedAgents)
             {
                 agent.Inbox.Append(InboxTarget.NextStep, ParkedMessage(options.SessionId.Value + "-queued"));
@@ -465,10 +524,21 @@ public sealed class SubagentWaiterTests
 
         private AgentHandle StoreHandle(string id, FakeAgent agent, Action detach)
         {
-            var handle = new AgentHandle(agent, () =>
+            var handle = new AgentHandle(agent, async () =>
             {
+                Interlocked.Increment(ref _disposeCount);
+                DisposedIds.Enqueue(id);
                 detach();
-                return Task.CompletedTask;
+                if (PauseDispose)
+                {
+                    DisposeEntered.TrySetResult();
+                    await ReleaseDispose.Task;
+                }
+
+                if (DisposeFailure is { } failure)
+                {
+                    throw failure;
+                }
             });
             Handles[id] = handle;
             return handle;
@@ -486,6 +556,21 @@ public sealed class SubagentWaiterTests
         public IReadOnlyList<UserMessage> NextStep => _nextStep.ToArray();
 
         public bool HasPending => _nextTurn.Count > 0 || _nextStep.Count > 0;
+
+        public void ClearPending()
+        {
+            _nextTurn.Clear();
+            _nextStep.Clear();
+        }
+
+        public void RemoveFirst(InboxTarget target)
+        {
+            var messages = target == InboxTarget.NextTurn ? _nextTurn : _nextStep;
+            if (messages.Count > 0)
+            {
+                messages.RemoveAt(0);
+            }
+        }
 
         public void Clear() => throw new NotSupportedException();
 
@@ -514,11 +599,12 @@ public sealed class SubagentWaiterTests
         public bool Remove(MessageId messageId) => throw new NotSupportedException("wait never removes");
     }
 
-    private sealed class FakeAgent : IAgent
+    internal sealed class FakeAgent : IAgent
     {
         private readonly AgentEvents _events;
         private readonly FakeInbox _inbox;
         private AgentStatus _status = AgentStatus.Idle;
+        private TaskCompletionSource _idleSignal = CompletedIdleSignal();
 
         public FakeAgent(string id, Context ctx)
         {
@@ -532,6 +618,8 @@ public sealed class SubagentWaiterTests
         public Task? IdleGate { get; set; }
 
         public Exception? IdleFailure { get; set; }
+
+        public Exception? FollowupFailure { get; set; }
 
         private int _idleFailurePending = 1;
 
@@ -551,7 +639,17 @@ public sealed class SubagentWaiterTests
             get => _status;
             set
             {
+                if (_status == AgentStatus.Idle && value != AgentStatus.Idle)
+                {
+                    _idleSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+
                 _status = value;
+                if (value == AgentStatus.Idle)
+                {
+                    _idleSignal.TrySetResult();
+                }
+
                 _events.EmitStatus(value);
             }
         }
@@ -569,6 +667,7 @@ public sealed class SubagentWaiterTests
                 throw failure;
             }
 
+            await _idleSignal.Task;
             if (IdleGate is not null) await IdleGate;
         }
 
@@ -584,10 +683,38 @@ public sealed class SubagentWaiterTests
             }
         }
 
-        public void Followup(UserMessage message) => Send(message, InboxTarget.NextTurn, true);
+        public void Followup(UserMessage message)
+        {
+            if (FollowupFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            Send(message, InboxTarget.NextTurn, true);
+        }
+
+        public void CompleteWork()
+        {
+            _inbox.ClearPending();
+            Status = AgentStatus.Idle;
+        }
+
+        public void FinishInitialWorkAndPark(UserMessage parked)
+        {
+            _inbox.Append(InboxTarget.NextTurn, parked);
+            _inbox.RemoveFirst(InboxTarget.NextTurn);
+            Status = AgentStatus.Idle;
+        }
 
         public void Steer(UserMessage message) => Send(message, InboxTarget.NextStep, true);
 
         public void Inject(UserMessage message) => Send(message, InboxTarget.NextStep, false);
+
+        private static TaskCompletionSource CompletedIdleSignal()
+        {
+            var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            signal.SetResult();
+            return signal;
+        }
     }
 }

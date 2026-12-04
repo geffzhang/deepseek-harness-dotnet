@@ -115,6 +115,16 @@ public sealed class DesktopAgentLoopTests
     }
 
     [Fact]
+    public async Task T2579TheDesktopMountsTheLocalSubagentRuntime()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-subagent-runtime");
+        var result = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+
+        var runtime = result.Context.Get<ISubagentRuntime>(SubagentRuntime.ServiceName, strict: false);
+        Assert.IsType<SubagentRuntime>(runtime);
+    }
+
+    [Fact]
     public async Task T2461TheDesktopMountsTheLlmRemoteAdapterUnderItsOwnName()
     {
         using var fixture = FileSystemFixture.Create("dsh-llm-remote");

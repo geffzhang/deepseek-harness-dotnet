@@ -58129,3 +58129,29 @@ T2566 `WhenIdleAsync` 异常原样传播；三条新用例均先红后绿）；�
 `git diff --check` 通过。
 本轮未跑全量 71 工程或 AOT。N016 仍为 `gap`：AgentLoop 当前没有上游 activation final-result 的对应概念；
 该契约尚未完整闭合。ACP 与 N008 状态未变。
+
+## §830 已落：N016 本地 activation result（2026-12-04）
+
+新增仅供本地使用的 activation runtime：启动时记录 session log offset，初始 Followup 失败时精确回滚新建
+handle；结果从 activation suffix 投影输出与终止原因，并在 exact handle 清理后完成。自然结算要求 child
+idle、无 pending inbox、无 descendants；settlement lease 让 `session/wait` 在 child detach 后仍等待清理完成。
+DesktopHost 挂载 runtime，SDK `session/wait` 保持成功响应 `{}`。不实现上游 `failureAt`，不改 ACP 或 N008；
+N016 仍为 `gap`，完整方法表、行为契约和上游全部子代理编排仍未闭合。
+
+判据 T2568–T2579 覆盖启动回滚、结果投影、驻留/后代门槛、并发与失败清理、wait lease、桌面挂载和 SDK
+集成。首次完整 Release suites 分别为 `Dsh.AgentLoop.Tests` **610/610**、`Dsh.Sdk.Tests` **133/133**、
+`Dsh.Desktop.Host.Tests` **32/32**、`Dsh.Architecture.Tests` **39/39**。评审修正及最新验证见 §831。
+本轮未跑全量 71 工程或 AOT。
+
+## §831 已落：N016 activation close race 与 ancestry 清理（2026-12-04）
+
+评审后补齐三个收尾不变量：自然结算观察失败时，Result 等到 exact handle 清理后才 fault；settlement lease
+建立后拒绝新的后代 materialization，期间若有新 inbox input 则清理后以显式错误结束，不返回成功形状；
+detached ancestry 仅在仍被 live descendant、materialization 或 settlement 引用时保留，最后一条引用解除后修剪，
+生命周期 shutdown 后清空。拒绝 materialization 不再提前重置 drain 信号，避免 shutdown 永久等待。
+
+新增 T2580–T2583 覆盖 cleanup 前不完成 Result、lease 后拒绝新后代、lease 后输入以错误结算、最后后代 detach
+后修剪 ancestry。四个完整 Release suites：`Dsh.AgentLoop.Tests` **614/614**、`Dsh.Sdk.Tests` **133/133**、
+`Dsh.Desktop.Host.Tests` **32/32**、`Dsh.Architecture.Tests` **39/39**，均 0 跳过、0 失败；差异账 check
+462 条、0 硬错误，`git diff --check` 通过。本轮未跑全量 71 工程或 AOT。N016 仍为 `gap`，`failureAt`
+未实现；ACP 与 N008 未变。

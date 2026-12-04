@@ -531,7 +531,7 @@ public sealed class AgentRegistry
                     _ => NotifyAgentChanged(agent)),
                 _ctx.Filtered(carrier.Admits).On(
                     AgentInboxEvents.Inserted,
-                    _ => NotifyAgentChanged(agent)),
+                    _ => NotifyAgentChanged(agent, inboxInserted: true)),
                 _ctx.Filtered(carrier.Admits).On(
                     AgentInboxEvents.Discarded,
                     _ => NotifyAgentChanged(agent)),
@@ -794,9 +794,9 @@ public sealed class AgentRegistry
         EmitDisposed(entry);
     }
 
-    private object? NotifyAgentChanged(IAgent agent)
+    private object? NotifyAgentChanged(IAgent agent, bool inboxInserted = false)
     {
-        _subagentLifecycle.AgentChanged(agent);
+        _subagentLifecycle.AgentChanged(agent, inboxInserted);
         return null;
     }
 

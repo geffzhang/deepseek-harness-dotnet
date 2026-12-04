@@ -66,6 +66,15 @@ public sealed class SubagentWaiter : ISubagentWaiter
                 continue;
             }
 
+            if (snapshot.Settlements.Count > 0)
+            {
+                joined = true;
+                await Task.WhenAll(snapshot.Settlements.Select(static item => item.Settled))
+                    .WaitAsync(lifecycle.ShutdownToken)
+                    .ConfigureAwait(false);
+                continue;
+            }
+
             var active = snapshot.Descendants
                 .Where(static child => child.Status != AgentStatus.Idle)
                 .ToArray();

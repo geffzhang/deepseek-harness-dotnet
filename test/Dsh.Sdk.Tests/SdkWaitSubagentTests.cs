@@ -125,6 +125,72 @@ public sealed class SdkWaitSubagentTests
         await ctx.Fiber.DisposeAsync();
     }
 
+    [Fact]
+    public async Task T2578SessionWaitWaitsForLocalActivationCleanup()
+    {
+        var ctx = new Context();
+        var llm = new LlmRuntime(ctx);
+        llm.RegisterAdapter(["mock"], new MinimalAdapter());
+        var registry = new AgentRegistry(ctx);
+        var factory = new GatedFactory(registry)
+        {
+            SeedParked = false,
+            PauseDispose = true,
+        };
+        registry.SetFactory(factory);
+        factory.ReleaseFactory.TrySetResult();
+        var parent = new ProductionAgent("s", seedParked: false);
+        var detachParent = registry.Enter(parent, owner: null);
+        _ = new SubagentRuntime(ctx);
+        _ = new SubagentWaiter(ctx);
+        var pair = Pair.Create();
+        var dispatcher = new SdkRequestDispatcher(SdkServer.CreateHandlers(ctx));
+        pair.A.OnRequest((method, parameters) => dispatcher.HandleAsync(method, parameters));
+        pair.Start();
+
+        try
+        {
+            Assert.Equal(
+                ServerInfoJson,
+                (await pair.B.RequestAsync("initialize", Baseline()))?.ToJsonString());
+
+            var runtime = ctx.Get<ISubagentRuntime>(SubagentRuntime.ServiceName)
+                ?? throw new InvalidOperationException("subagent runtime was not registered");
+            var activation = await runtime.StartLocalAsync(
+                    ctx,
+                    parent,
+                    new CreateAgentOptions
+                    {
+                        SessionId = new SessionId("child"),
+                        ParentAgent = parent,
+                        AgentOptions = new AgentOptions(),
+                    },
+                    Messages.CreateUserMessage(
+                        [new TextBlock("initial")],
+                        UserMessageSource.Instance));
+            var child = factory.LastAgent
+                ?? throw new InvalidOperationException("activation factory did not create an agent");
+            var waiting = pair.B.RequestAsync("session/wait", Wait());
+
+            child.CompleteWork();
+            await factory.DisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Null(registry.Get(activation.ChildId));
+            Assert.False(waiting.IsCompleted);
+
+            factory.ReleaseDispose.TrySetResult();
+            Assert.Equal("{}", (await waiting)?.ToJsonString());
+            await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        finally
+        {
+            factory.ReleaseDispose.TrySetResult();
+            detachParent();
+            pair.Close();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     private static async Task<Pair> ReadyAsync(IAgent agent, RecordingSubagentWaiter waiter)
     {
         var pair = Pair.Create();
@@ -181,24 +247,38 @@ public sealed class SdkWaitSubagentTests
             throw new NotSupportedException("unreachable");
     }
 
-    private sealed class ProductionAgent(string sessionId, AgentStatus status = AgentStatus.Idle) : IAgent
+    private sealed class ProductionAgent : IAgent
     {
-        public SessionId Id { get; } = new(sessionId);
+        private readonly MutableInbox _inbox;
+
+        public ProductionAgent(
+            string sessionId,
+            AgentStatus status = AgentStatus.Idle,
+            bool seedParked = true)
+        {
+            Id = new SessionId(sessionId);
+            Session = Session.Create(Id);
+            _inbox = new MutableInbox(seedParked);
+            Status = status;
+            IdleGate = CreateIdleGate(status);
+        }
+
+        public SessionId Id { get; }
 
         public AgentOptions Options => new();
 
-        public Session Session { get; } = Session.Create(new SessionId(sessionId));
+        public Session Session { get; }
 
-        public IInbox Inbox { get; } = new ParkedInbox();
+        public IInbox Inbox => _inbox;
 
-        public AgentStatus Status { get; set; } = status;
+        public AgentStatus Status { get; set; }
 
         public Context Ctx { get; } = new();
 
         public TaskCompletionSource WhenIdleStarted { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public TaskCompletionSource IdleGate { get; } = CreateIdleGate(status);
+        public TaskCompletionSource IdleGate { get; }
 
         public void Cancel(AgentCancelCause cause, CancelOptions? options = null) =>
             throw new NotSupportedException("session/wait does not cancel agents");
@@ -215,14 +295,24 @@ public sealed class SdkWaitSubagentTests
         public void Send(UserMessage message, InboxTarget target, bool wakeup) =>
             throw new NotSupportedException("session/wait does not send messages");
 
-        public void Followup(UserMessage message) =>
-            throw new NotSupportedException("session/wait does not queue followups");
+        public void Followup(UserMessage message)
+        {
+            _inbox.Append(InboxTarget.NextTurn, message);
+            Status = AgentStatus.Running;
+        }
 
         public void Steer(UserMessage message) =>
             throw new NotSupportedException("session/wait does not steer messages");
 
         public void Inject(UserMessage message) =>
             throw new NotSupportedException("session/wait does not inject messages");
+
+        public void CompleteWork()
+        {
+            _inbox.Clear();
+            Status = AgentStatus.Idle;
+            IdleGate.TrySetResult();
+        }
 
         private static TaskCompletionSource CreateIdleGate(AgentStatus status)
         {
@@ -238,6 +328,18 @@ public sealed class SdkWaitSubagentTests
 
     private sealed class GatedFactory(AgentRegistry registry) : AgentFactory
     {
+        public bool SeedParked { get; set; } = true;
+
+        public bool PauseDispose { get; set; }
+
+        public TaskCompletionSource DisposeEntered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseDispose { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ProductionAgent? LastAgent { get; private set; }
+
         public TaskCompletionSource FactoryEntered { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -249,12 +351,20 @@ public sealed class SdkWaitSubagentTests
             FactoryEntered.TrySetResult();
             await ReleaseFactory.Task;
 
-            var agent = new ProductionAgent(options.SessionId.Value, AgentStatus.Running);
+            var agent = new ProductionAgent(
+                options.SessionId.Value,
+                AgentStatus.Running,
+                SeedParked);
+            LastAgent = agent;
             var detach = registry.Enter(agent, options.ParentAgent);
-            return new AgentHandle(agent, () =>
+            return new AgentHandle(agent, async () =>
             {
                 detach();
-                return Task.CompletedTask;
+                if (PauseDispose)
+                {
+                    DisposeEntered.TrySetResult();
+                    await ReleaseDispose.Task;
+                }
             });
         }
 
@@ -262,18 +372,33 @@ public sealed class SdkWaitSubagentTests
             throw new NotSupportedException("the integration test creates a child");
     }
 
-    private sealed class ParkedInbox : IInbox
+    private sealed class MutableInbox : IInbox
     {
         private static readonly UserMessage Parked = new(
             new MessageId("parked"), [], UserMessageSource.Instance);
 
-        public IReadOnlyList<UserMessage> NextTurn => [];
+        private readonly List<UserMessage> _nextTurn = [];
+        private readonly List<UserMessage> _nextStep = [];
 
-        public IReadOnlyList<UserMessage> NextStep => [Parked];
+        public MutableInbox(bool seedParked)
+        {
+            if (seedParked)
+            {
+                _nextStep.Add(Parked);
+            }
+        }
 
-        public bool HasPending => true;
+        public IReadOnlyList<UserMessage> NextTurn => _nextTurn.ToArray();
 
-        public void Clear() => throw new NotSupportedException();
+        public IReadOnlyList<UserMessage> NextStep => _nextStep.ToArray();
+
+        public bool HasPending => _nextTurn.Count > 0 || _nextStep.Count > 0;
+
+        public void Clear()
+        {
+            _nextTurn.Clear();
+            _nextStep.Clear();
+        }
 
         public IReadOnlyList<UserMessage> Splice(
             InboxTarget target,
@@ -286,7 +411,7 @@ public sealed class SdkWaitSubagentTests
             throw new NotSupportedException();
 
         public void Append(InboxTarget target, UserMessage message) =>
-            throw new NotSupportedException();
+            (target == InboxTarget.NextTurn ? _nextTurn : _nextStep).Add(message);
 
         public void Prepend(InboxTarget target, UserMessage message) =>
             throw new NotSupportedException();

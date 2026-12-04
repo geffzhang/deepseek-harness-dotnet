@@ -1657,3 +1657,11 @@
 | 132 / 600 | 0 / 0 | `Dsh.Sdk.Tests` 132；`Dsh.AgentLoop.Tests` 599 → 600（§829 T2567） |
 记录时间：2026-12-04（第 654 次刷新，§829）。本轮 Release 实测 `Dsh.AgentLoop.Tests` **600/600**、
 `Dsh.Sdk.Tests` **132/132**、`Dsh.Architecture.Tests` **39/39**；未重跑 71 工程全量，不更新总计口径。
+
+| 610 / 133 / 32 / 39 | 0 / 0 / 0 / 0 | `Dsh.AgentLoop.Tests` 610；`Dsh.Sdk.Tests` 133；`Dsh.Desktop.Host.Tests` 32；`Dsh.Architecture.Tests` 39 |
+记录时间：2026-12-04（第 655 次刷新，§830）。四个完整 Release suites 实测分别 **610/610**、**133/133**、
+**32/32**、**39/39**，失败/跳过均为 0；本轮未跑全量 71 工程，不更新总计口径。
+
+| 614 / 133 / 32 / 39 | 0 / 0 / 0 / 0 | `Dsh.AgentLoop.Tests` 614；`Dsh.Sdk.Tests` 133；`Dsh.Desktop.Host.Tests` 32；`Dsh.Architecture.Tests` 39 |
+记录时间：2026-12-04（第 656 次刷新，§831）。评审修正后四个完整 Release suites 实测分别 **614/614**、
+**133/133**、**32/32**、**39/39**，失败/跳过均为 0；本轮未跑全量 71 工程，不更新总计口径。

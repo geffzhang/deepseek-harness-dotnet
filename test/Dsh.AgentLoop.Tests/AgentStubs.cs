@@ -105,12 +105,16 @@ internal sealed class WarningSink : ILogSink
     /// <summary>收到的警告文案，按到达顺序。</summary>
     public List<string> Messages { get; } = [];
 
+    public TaskCompletionSource WarningReceived { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     /// <inheritdoc />
     public void Write(LogEntry entry)
     {
         if (entry.Level == LogLevel.Warning)
         {
             Messages.Add(entry.Message);
+            WarningReceived.TrySetResult();
         }
     }
 }

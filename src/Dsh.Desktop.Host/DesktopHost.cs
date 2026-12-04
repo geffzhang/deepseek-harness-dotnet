@@ -115,6 +115,7 @@ public static class DesktopHost
             .Register(SessionProjectionRegistry.ServiceName, SessionProjectionRegistry.Plugin)
             .Register("working-directory", WorkingDirectoryService.Plugin)
             .Register(AgentRegistry.ServiceName, AgentRegistry.Plugin)
+            .Register(SubagentRuntime.ServiceName, SubagentRuntime.Plugin)
             .Register(SubagentWaiter.ServiceName, SubagentWaiter.Plugin)
             .Register(AgentLoop.ServiceName, AgentLoop.Plugin);
 
@@ -222,6 +223,7 @@ public static class DesktopHost
                 [WorkingDirectoryService.DefaultDirectoryKey] = workspace,
             }).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(AgentRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
+            _ = await ctx.Plugin(SubagentRuntime.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SubagentWaiter.Plugin).AwaitAsync().ConfigureAwait(false);
 
         // ⚠️ 工具层的 `IWorkingDirectorySeam` 现在有真提供者（`C315` 的 ensure 一格）：
