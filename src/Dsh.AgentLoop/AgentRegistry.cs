@@ -634,6 +634,88 @@ public sealed class AgentRegistry
         }
     }
 
+    internal SubagentLifecycle.ExternalResident PublishExternal(SessionId childId, IAgent parent)
+        => PublishExternal(childId, parent, cancel: null);
+
+    internal SubagentLifecycle.ExternalResident PublishExternal(
+        SessionId childId,
+        IAgent parent,
+        Action? cancel)
+    {
+        ArgumentNullException.ThrowIfNull(parent);
+
+        lock (_storeGate)
+        {
+            if (!_store.TryGetValue(parent.Id, out var parentEntry)
+                || !ReferenceEquals(parentEntry.Agent, parent))
+            {
+                throw new InvalidOperationException("external subagent parent is no longer live");
+            }
+
+            if (_store.ContainsKey(childId))
+            {
+                throw new InvalidOperationException($"external subagent id \"{childId}\" is already in use");
+            }
+
+            return _subagentLifecycle.PublishExternal(childId, parent, cancel);
+        }
+    }
+
+    /// <summary>
+    /// Closes admission beneath the exact live parents, cancels their descendants, and waits for cleanup.
+    /// The scope remains closed until each parent is detached from this registry.
+    /// </summary>
+    public Task DrainDescendantsAsync(IReadOnlyCollection<IAgent> parents)
+    {
+        ArgumentNullException.ThrowIfNull(parents);
+        var roots = parents
+            .Select(parent => parent ?? throw new ArgumentNullException(nameof(parents)))
+            .ToArray();
+        roots = new HashSet<IAgent>(roots, ReferenceEqualityComparer.Instance).ToArray();
+        if (roots.Length == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        Func<Task> startDrain;
+        lock (_storeGate)
+        {
+            foreach (var root in roots)
+            {
+                if (!_store.TryGetValue(root.Id, out var entry)
+                    || !ReferenceEquals(entry.Agent, root))
+                {
+                    throw new InvalidOperationException("subagent drain parent is no longer live");
+                }
+            }
+
+            var liveAgents = _store.Values.Select(static entry => entry.Agent).ToArray();
+            startDrain = _subagentLifecycle.BeginDrainDescendants(roots, liveAgents);
+        }
+
+        return startDrain();
+    }
+
+    internal void InterruptExternal(SessionId childId, SubagentInterruptAuthority authority)
+    {
+        ArgumentNullException.ThrowIfNull(authority);
+
+        Action? cancel;
+        lock (_storeGate)
+        {
+            if (authority is SubagentInterruptAuthority.Ancestor ancestor
+                && (!_store.TryGetValue(ancestor.Agent.Id, out var entry)
+                    || !ReferenceEquals(entry.Agent, ancestor.Agent)))
+            {
+                throw new UnauthorizedAccessException("interrupt ancestor is no longer live");
+            }
+
+            cancel = _subagentLifecycle.TakeExternalInterruptCancellation(childId, authority);
+        }
+
+        cancel?.Invoke();
+    }
+
     /// <summary>这个活代理是不是通过<b>那一个</b>父代理的作用域创建的。</summary>
     /// <param name="id">候选子代理的 id。</param>
     /// <param name="owner">期望的运行时创建者。</param>

@@ -1,5 +1,8 @@
 namespace Dsh.AgentLoop;
 
+using Dsh.Session;
+using System.Runtime.ExceptionServices;
+
 /// <summary>Tracks descendant materializations and lineage without owning live-agent entries.</summary>
 internal sealed class SubagentLifecycle(AgentRegistry registry)
 {
@@ -8,6 +11,15 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
         new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<Materialization> _materializations = [];
     private readonly HashSet<Settlement> _settlements = [];
+    private readonly Dictionary<SessionId, ExternalResident> _externalResidents = [];
+    private readonly Dictionary<IAgent, SubagentActivation> _localActivations =
+        new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<IAgent, HashSet<IAgent>> _closingScopes =
+        new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<IAgent> _drainingRoots =
+        new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<IAgent> _detachedDrainingRoots =
+        new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<IAgent, Settlement> _settlementsByChild =
         new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<IAgent> _settlingAgents =
@@ -15,6 +27,7 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
     private TaskCompletionSource _changed = NewSignal();
     private TaskCompletionSource _materializationsDrained = CompletedSignal();
     private TaskCompletionSource _settlementsDrained = CompletedSignal();
+    private TaskCompletionSource _externalResidentsDrained = CompletedSignal();
     private readonly CancellationTokenSource _shutdown = new();
     private long _version;
     private bool _closed;
@@ -38,6 +51,11 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
             var lineage = CaptureLineage(parent);
+            if (IsClosingScope(lineage))
+            {
+                throw new InvalidOperationException("cannot create a child while an ancestor is draining");
+            }
+
             if (lineage.Any(_settlingAgents.Contains))
             {
                 throw new InvalidOperationException("cannot create a child while an ancestor is settling");
@@ -64,7 +82,13 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                 return false;
             }
 
-            _ancestry[agent] = CaptureLineage(parent);
+            var lineage = CaptureLineage(parent);
+            if (IsClosingScope(lineage))
+            {
+                return false;
+            }
+
+            _ancestry[agent] = lineage;
             Signal();
             return true;
         }
@@ -74,6 +98,19 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
     {
         lock (_gate)
         {
+            if (_closingScopes.ContainsKey(agent))
+            {
+                if (_drainingRoots.Contains(agent))
+                {
+                    _detachedDrainingRoots.Add(agent);
+                }
+                else
+                {
+                    _closingScopes.Remove(agent);
+                    Signal();
+                }
+            }
+
             // Keep the captured lineage so live descendants remain discoverable after detachment.
             if (_ancestry.ContainsKey(agent))
             {
@@ -101,32 +138,205 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
     }
 
     internal Settlement? BeginSettlement(IAgent child, long expectedVersion)
+    {
+        lock (_gate)
         {
-            lock (_gate)
+            if (_settlementsByChild.TryGetValue(child, out var existing))
             {
-                if (_settlementsByChild.TryGetValue(child, out var existing))
-                {
-            return existing;
-                }
-
-                if (_closed || _version != expectedVersion || !_ancestry.TryGetValue(child, out var lineage))
-                {
-            return null;
-                }
-
-                if (_settlements.Count == 0)
-                {
-            _settlementsDrained = NewSignal();
+                return existing;
             }
 
-                var settlement = new Settlement(this, child, lineage);
-                _settlements.Add(settlement);
-                _settlementsByChild.Add(child, settlement);
-                _settlingAgents.Add(child);
+            if (_closed || _version != expectedVersion || !_ancestry.TryGetValue(child, out var lineage))
+            {
+                return null;
+            }
+
+            if (_settlements.Count == 0)
+            {
+                _settlementsDrained = NewSignal();
+            }
+
+            var settlement = new Settlement(this, child, lineage);
+            _settlements.Add(settlement);
+            _settlementsByChild.Add(child, settlement);
+            _settlingAgents.Add(child);
+            Signal();
+            return settlement;
+        }
+    }
+
+    internal ExternalResident PublishExternal(SessionId id, IAgent parent, Action? cancel = null)
+    {
+        if (string.IsNullOrWhiteSpace(id.Value))
+        {
+            throw new ArgumentException("external subagent id must not be empty", nameof(id));
+        }
+
+        ArgumentNullException.ThrowIfNull(parent);
+
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (_externalResidents.ContainsKey(id))
+            {
+                throw new InvalidOperationException($"external subagent id \"{id}\" is already in use");
+            }
+
+            var lineage = CaptureLineage(parent);
+            if (IsClosingScope(lineage))
+            {
+                throw new InvalidOperationException("cannot publish an external child while an ancestor is draining");
+            }
+
+            if (lineage.Any(_settlingAgents.Contains))
+            {
+                throw new InvalidOperationException("cannot publish an external child while an ancestor is settling");
+            }
+
+            if (_externalResidents.Count == 0)
+            {
+                _externalResidentsDrained = NewSignal();
+            }
+
+            var resident = new ExternalResident(this, id, parent, lineage, cancel);
+            _externalResidents.Add(id, resident);
+            Signal();
+            return resident;
+        }
+    }
+
+    internal void TrackLocalActivation(IAgent child, SubagentActivation activation)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (!_ancestry.TryGetValue(child, out var lineage))
+            {
+                throw new InvalidOperationException("local subagent is not registered");
+            }
+
+            if (IsClosingScope(lineage))
+            {
+                throw new InvalidOperationException("cannot publish a local child while an ancestor is draining");
+            }
+
+            if (!_localActivations.TryAdd(child, activation))
+            {
+                throw new InvalidOperationException("local subagent activation is already tracked");
+            }
+
+            Signal();
+        }
+    }
+
+    internal void ReleaseLocalActivation(IAgent child, SubagentActivation activation)
+    {
+        lock (_gate)
+        {
+            if (_localActivations.TryGetValue(child, out var current)
+                && ReferenceEquals(current, activation))
+            {
+                _localActivations.Remove(child);
                 Signal();
-                return settlement;
             }
         }
+    }
+
+    internal Action? TakeExternalInterruptCancellation(
+        SessionId childId,
+        SubagentInterruptAuthority authority)
+    {
+        ArgumentNullException.ThrowIfNull(authority);
+
+        lock (_gate)
+        {
+            if (!_externalResidents.TryGetValue(childId, out var resident))
+            {
+                return null;
+            }
+
+            switch (authority)
+            {
+                case SubagentInterruptAuthority.Parent parent
+                    when parent.ParentId == resident.Parent.Id:
+                    break;
+                case SubagentInterruptAuthority.Ancestor ancestor
+                    when resident.Lineage.Contains(ancestor.Agent):
+                    break;
+                default:
+                    throw new UnauthorizedAccessException(
+                        $"authority cannot interrupt external subagent \"{childId}\"");
+            }
+
+            return resident.TakeCancellation();
+        }
+    }
+
+    internal Func<Task> BeginDrainDescendants(
+        IReadOnlyList<IAgent> roots,
+        IReadOnlyList<IAgent> liveAgents)
+    {
+        Materialization[] pending;
+        LocalDrainTarget[] localTargets;
+        ExternalResident[] externalTargets;
+        Settlement[] settlements;
+
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            foreach (var root in roots)
+            {
+                if (!_closingScopes.ContainsKey(root))
+                {
+                    var members = new HashSet<IAgent>(ReferenceEqualityComparer.Instance) { root };
+                    foreach (var agent in _ancestry.Keys)
+                    {
+                        if (_ancestry.TryGetValue(agent, out var lineage) && lineage.Contains(root))
+                        {
+                            members.Add(agent);
+                            members.UnionWith(lineage);
+                        }
+                    }
+
+                    foreach (var materialization in _materializations.Where(item => item.Lineage.Contains(root)))
+                    {
+                        members.UnionWith(materialization.Lineage);
+                    }
+
+                    foreach (var resident in _externalResidents.Values.Where(item => item.Lineage.Contains(root)))
+                    {
+                        members.UnionWith(resident.Lineage);
+                    }
+
+                    _closingScopes.Add(root, members);
+                }
+
+                _drainingRoots.Add(root);
+            }
+
+            pending = _materializations
+                .Where(item => roots.Any(root => item.Lineage.Contains(root)))
+                .ToArray();
+            localTargets = liveAgents
+                .Where(agent => roots.Any(root =>
+                    _ancestry.TryGetValue(agent, out var lineage) && lineage.Contains(root)))
+                .Where(agent => _localActivations.ContainsKey(agent))
+                .Select(agent => new LocalDrainTarget(
+                    agent,
+                    _ancestry[agent].Count,
+                    _localActivations[agent]))
+                .ToArray();
+            externalTargets = _externalResidents.Values
+                .Where(item => roots.Any(root => item.Lineage.Contains(root)))
+                .ToArray();
+            settlements = _settlements
+                .Where(item => roots.Any(root => item.Lineage.Contains(root)))
+                .ToArray();
+            Signal();
+        }
+
+        return () => DrainCoreAsync(roots, pending, localTargets, externalTargets, settlements);
+    }
 
     internal Snapshot CaptureDescendants(IAgent parent)
     {
@@ -172,7 +382,27 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                 var settlements = _settlements
                     .Where(settlement => settlement.Lineage.Contains(parent))
                     .ToArray();
-                return new Snapshot(_version, descendants, pending, settlements, ancestorsWithDescendants);
+                var externalDescendants = _externalResidents.Values
+                    .Where(resident => resident.Lineage.Contains(parent))
+                    .ToArray();
+                foreach (var resident in externalDescendants)
+                {
+                    foreach (var ancestor in resident.Lineage)
+                    {
+                        if (descendantSet.Contains(ancestor))
+                        {
+                            ancestorsWithDescendants.Add(ancestor);
+                        }
+                    }
+                }
+
+                return new Snapshot(
+                    _version,
+                    descendants,
+                    externalDescendants,
+                    pending,
+                    settlements,
+                    ancestorsWithDescendants);
             }
         }
     }
@@ -213,7 +443,10 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                 Signal();
             }
 
-            drained = Task.WhenAll(_materializationsDrained.Task, _settlementsDrained.Task);
+            drained = Task.WhenAll(
+                _materializationsDrained.Task,
+                _settlementsDrained.Task,
+                _externalResidentsDrained.Task);
         }
 
         _shutdown.Cancel();
@@ -221,10 +454,136 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
         lock (_gate)
         {
             _ancestry.Clear();
+            _localActivations.Clear();
+            _closingScopes.Clear();
+            _drainingRoots.Clear();
+            _detachedDrainingRoots.Clear();
             _settlementsByChild.Clear();
             _settlingAgents.Clear();
         }
     }
+
+    private bool IsClosingScope(HashSet<IAgent> lineage) =>
+        _closingScopes.Values.Any(scope => lineage.Any(scope.Contains));
+
+    private async Task DrainCoreAsync(
+        IReadOnlyList<IAgent> roots,
+        IReadOnlyList<Materialization> pending,
+        IReadOnlyList<LocalDrainTarget> localTargets,
+        IReadOnlyList<ExternalResident> externalTargets,
+        IReadOnlyList<Settlement> settlements)
+    {
+        var failures = new List<Exception>();
+        try
+        {
+            foreach (var materialization in pending)
+            {
+                try
+                {
+                    materialization.Cancel();
+                }
+                catch (Exception failure)
+                {
+                    failures.Add(failure);
+                }
+            }
+
+            foreach (var resident in externalTargets)
+            {
+                try
+                {
+                    resident.RequestCancel();
+                }
+                catch (Exception failure)
+                {
+                    failures.Add(failure);
+                }
+            }
+
+            foreach (var target in localTargets)
+            {
+                try
+                {
+                    target.Agent.Cancel(new ParentAgentCancel());
+                }
+                catch (Exception failure)
+                {
+                    failures.Add(failure);
+                }
+            }
+
+            try
+            {
+                await Task.WhenAll(pending.Select(static item => item.Settled))
+                    .ConfigureAwait(false);
+            }
+            catch (Exception failure)
+            {
+                failures.Add(failure);
+            }
+
+            var targets = localTargets
+                .Select(target => new DrainTarget(target.Depth, target.Activation.DisposeAsync))
+                .Concat(externalTargets.Select(resident =>
+                    new DrainTarget(resident.Lineage.Count, () => resident.Settled)))
+                .OrderByDescending(static target => target.Depth)
+                .ToArray();
+            foreach (var target in targets)
+            {
+                try
+                {
+                    await target.Drain().ConfigureAwait(false);
+                }
+                catch (Exception failure)
+                {
+                    failures.Add(failure);
+                }
+            }
+
+            try
+            {
+                await Task.WhenAll(settlements.Select(static item => item.Settled))
+                    .ConfigureAwait(false);
+            }
+            catch (Exception failure)
+            {
+                failures.Add(failure);
+            }
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                foreach (var root in roots)
+                {
+                    _drainingRoots.Remove(root);
+                    if (_detachedDrainingRoots.Remove(root))
+                    {
+                        _closingScopes.Remove(root);
+                    }
+                }
+
+                Signal();
+            }
+        }
+
+        if (failures.Count == 1)
+        {
+            ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        }
+
+        if (failures.Count > 1)
+        {
+            throw new AggregateException(failures);
+        }
+    }
+
+    private sealed record LocalDrainTarget(
+        IAgent Agent,
+        int Depth,
+        SubagentActivation Activation);
+
+    private sealed record DrainTarget(int Depth, Func<Task> Drain);
 
     private HashSet<IAgent> CaptureLineage(IAgent? parent)
     {
@@ -298,6 +657,27 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
         PruneAncestry();
     }
 
+    private void Release(ExternalResident resident)
+    {
+        lock (_gate)
+        {
+            if (_externalResidents.TryGetValue(resident.Id, out var current)
+                && ReferenceEquals(current, resident)
+                && _externalResidents.Remove(resident.Id))
+            {
+                if (_externalResidents.Count == 0)
+                {
+                    _externalResidentsDrained.TrySetResult();
+                }
+
+                Signal();
+            }
+        }
+
+        resident.Settle();
+        PruneAncestry();
+    }
+
     private void PruneAncestry()
     {
         while (true)
@@ -344,6 +724,11 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                 {
                     needed.Add(settlement.Child);
                     needed.UnionWith(settlement.Lineage);
+                }
+
+                foreach (var resident in _externalResidents.Values)
+                {
+                    needed.UnionWith(resident.Lineage);
                 }
 
                 needed.UnionWith(_settlingAgents);
@@ -393,24 +778,52 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
     internal sealed record Snapshot(
         long Version,
         IReadOnlyList<IAgent> Descendants,
+        IReadOnlyList<ExternalResident> ExternalDescendants,
         IReadOnlyList<Materialization> Pending,
         IReadOnlyList<Settlement> Settlements,
         IReadOnlySet<IAgent> AncestorsWithDescendants);
 
-    internal sealed class Materialization(
+    internal sealed class ExternalResident(
         SubagentLifecycle owner,
-        IAgent? parent,
-        HashSet<IAgent> lineage) : IDisposable
+        SessionId id,
+        IAgent parent,
+        HashSet<IAgent> lineage,
+        Action? cancel) : IDisposable
     {
         private readonly TaskCompletionSource _settled =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _disposed;
+        private int _cancelRequested;
 
-        internal IAgent? Parent { get; } = parent;
+        internal SessionId Id { get; } = id;
 
-        internal HashSet<IAgent> Lineage { get; } = lineage;
+        internal IAgent Parent { get; } = parent;
+
+        internal HashSet<IAgent> Lineage { get; } =
+            new(lineage, ReferenceEqualityComparer.Instance);
 
         internal Task Settled => _settled.Task;
+
+        internal Action? TakeCancellation()
+        {
+            if (cancel is null || Interlocked.Exchange(ref _cancelRequested, 1) != 0)
+            {
+                return null;
+            }
+
+            return () =>
+            {
+                try
+                {
+                    cancel();
+                }
+                catch (ObjectDisposedException) when (_settled.Task.IsCompleted)
+                {
+                }
+            };
+        }
+
+        internal void RequestCancel() => TakeCancellation()?.Invoke();
 
         public void Dispose()
         {
@@ -421,6 +834,50 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
         }
 
         internal void Settle() => _settled.TrySetResult();
+    }
+
+    internal sealed class Materialization(
+        SubagentLifecycle owner,
+        IAgent? parent,
+        HashSet<IAgent> lineage) : IDisposable
+    {
+        private readonly CancellationTokenSource _cancellation = new();
+        private readonly TaskCompletionSource _settled =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _disposed;
+
+        internal IAgent? Parent { get; } = parent;
+
+        internal HashSet<IAgent> Lineage { get; } = lineage;
+
+        internal Task Settled => _settled.Task;
+
+        internal CancellationToken CancellationToken => _cancellation.Token;
+
+        internal void Cancel()
+        {
+            try
+            {
+                _cancellation.Cancel();
+            }
+            catch (ObjectDisposedException) when (_settled.Task.IsCompleted)
+            {
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                owner.Release(this);
+            }
+        }
+
+        internal void Settle()
+        {
+            _settled.TrySetResult();
+            _cancellation.Dispose();
+        }
     }
 
     internal sealed class Settlement(

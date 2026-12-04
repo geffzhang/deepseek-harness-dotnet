@@ -1,4 +1,4 @@
-# N016 Subagent External Provider 生命周期设计
+# Subagent External Provider 生命周期设计（N037）
 
 ## 状态
 
@@ -153,10 +153,10 @@ provider/activation 契约，由 `SubagentRuntime` 实现并在同一 Context se
 
 ## 差异账与交付
 
-- N016 维持 `gap`，不能因本切片而标记整体 resolved。
-- 更新 N016 的 title/what/decision，使其描述当前仍未闭合的 SDK/subagent service 契约，而
-  不再声称七个 handler 全部未实现；区分已落的 SDK handler、本地 activation/`failureAt`
-  （N036）和仍缺的 provider/external lifecycle，N016 保持 `gap`。
-- 保持 N036 独立，不把本地 `failureAt` 重复登记到 N016。
+- N016 继续记录 SDK handler 的剩余缺口；本设计不覆盖 SDK server-owned session、
+  `shutdown` 所有权或 ACP/N008。
+- N036 继续独立记录本地 activation 的 `failureAt`，状态保持 `resolved`。
+- External provider/lifecycle 使用独立差异号 N037，状态保持 `gap`，不得与 N016 的 SDK
+  handler gap 或 N036 的本地 failureAt 重复混写。
 - 用 `porting/scripts/diff_register.py` 更新机器账并 render `02-differences.md`，不手改生成表。
 - 实施计划与规格使用中文；实现完成后 roadmap 记录具体切片、测试数与残余 gap。

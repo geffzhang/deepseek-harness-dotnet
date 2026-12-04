@@ -3,7 +3,9 @@ namespace Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Session;
+using Dsh.WorkingDirectory;
 using System.Runtime.ExceptionServices;
+using System.Text;
 
 /// <summary>Starts and tracks local child activations.</summary>
 public interface ISubagentRuntime
@@ -20,8 +22,11 @@ public interface ISubagentRuntime
 public sealed class SubagentActivation
 {
     private readonly object _gate = new();
-    private readonly AgentHandle _handle;
-    private readonly Func<SubagentActivation, SubagentLifecycle.Settlement?, Task> _close;
+    private readonly AgentHandle? _handle;
+    private readonly SessionId _childId;
+    private readonly Func<SubagentActivation, SubagentLifecycle.Settlement?, Task>? _close;
+    private readonly Func<SubagentActivation, Task>? _closeExternal;
+    private readonly Action? _cancelExternal;
     private readonly CancellationTokenSource _closing = new();
     private readonly TaskCompletionSource<SubagentResult> _result =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -38,17 +43,29 @@ public sealed class SubagentActivation
         Func<SubagentActivation, SubagentLifecycle.Settlement?, Task> close)
     {
         _handle = handle;
+        _childId = handle.Agent.Id;
         OutputStart = outputStart;
         _close = close;
     }
 
+    internal SubagentActivation(
+        SessionId childId,
+        Func<SubagentActivation, Task> closeExternal,
+        Action cancelExternal)
+    {
+        _childId = childId;
+        _closeExternal = closeExternal;
+        _cancelExternal = cancelExternal;
+    }
+
     /// <summary>The durable child identity.</summary>
-    public SessionId ChildId => _handle.Agent.Id;
+    public SessionId ChildId => _childId;
 
     /// <summary>The terminal result for this activation.</summary>
     public Task<SubagentResult> Result => _result.Task;
 
-    internal AgentHandle Handle => _handle;
+    internal AgentHandle Handle =>
+        _handle ?? throw new InvalidOperationException("external subagent activations do not have an agent handle");
 
     internal SessionLogOffset OutputStart { get; }
 
@@ -57,7 +74,11 @@ public sealed class SubagentActivation
     internal CancellationToken ClosingToken => _closing.Token;
 
     /// <summary>Disposes the exact handle once; concurrent calls share its outcome.</summary>
-    public Task DisposeAsync() => BeginClose(settlement: null, settlementFailure: null);
+    public Task DisposeAsync() => _closeExternal is null
+        ? BeginClose(settlement: null, settlementFailure: null)
+        : BeginExternalClose(cancel: true);
+
+    internal Task CompleteExternalAsync() => BeginExternalClose(cancel: false);
 
     internal Task CloseNaturallyAsync(SubagentLifecycle.Settlement settlement) =>
         BeginClose(settlement, settlementFailure: null);
@@ -232,12 +253,72 @@ public sealed class SubagentActivation
     {
         try
         {
-            await _close(this, settlement).ConfigureAwait(false);
+            await _close!(this, settlement).ConfigureAwait(false);
             completion.TrySetResult();
         }
         catch (Exception failure)
         {
             completion.TrySetException(failure);
+        }
+    }
+
+    private Task BeginExternalClose(bool cancel)
+    {
+        TaskCompletionSource completion;
+        lock (_gate)
+        {
+            if (_closeTask is not null)
+            {
+                return _closeTask;
+            }
+
+            completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _closeTask = completion.Task;
+        }
+
+        Exception? cancellationFailure = null;
+        if (cancel)
+        {
+            try
+            {
+                _cancelExternal!();
+            }
+            catch (Exception failure)
+            {
+                cancellationFailure = failure;
+            }
+        }
+
+        _ = CompleteExternalCloseAsync(completion, cancellationFailure);
+        return completion.Task;
+    }
+
+    private async Task CompleteExternalCloseAsync(
+        TaskCompletionSource completion,
+        Exception? cancellationFailure)
+    {
+        Exception? closeFailure = null;
+        try
+        {
+            await _closeExternal!(this).ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            closeFailure = failure;
+        }
+
+        var failureToReport = cancellationFailure is null
+            ? closeFailure
+            : closeFailure is null
+                ? cancellationFailure
+                : new AggregateException(cancellationFailure, closeFailure);
+        if (failureToReport is null)
+        {
+            completion.TrySetResult();
+        }
+        else
+        {
+            completion.TrySetException(failureToReport);
         }
     }
 
@@ -281,18 +362,20 @@ public sealed class SubagentActivation
 }
 
 /// <summary>Production local-only implementation of <see cref="ISubagentRuntime"/>.</summary>
-public sealed class SubagentRuntime : ISubagentRuntime
+public sealed class SubagentRuntime : ISubagentRuntime, ISubagentProviderRuntime
 {
     /// <summary>Service name for local activation operations.</summary>
     public const string ServiceName = "subagents/runtime";
 
     private readonly Context _ctx;
+    private readonly SubagentProviderRegistry _providers;
 
     /// <summary>Registers this runtime in its bound context.</summary>
     public SubagentRuntime(Context ctx)
     {
         ArgumentNullException.ThrowIfNull(ctx);
         _ctx = ctx;
+        _providers = new SubagentProviderRegistry(ctx);
         _ = ctx.Provide(ServiceName, this);
     }
 
@@ -302,6 +385,327 @@ public sealed class SubagentRuntime : ISubagentRuntime
         _ = new SubagentRuntime(context);
         return Effect.None.Instance;
     }, ServiceName);
+
+    /// <inheritdoc />
+    public IEffectHandle RegisterProvider(ISubagentProvider provider) =>
+        _providers.RegisterProvider(provider);
+
+    internal ISubagentProvider? FindProvider(string name) =>
+        _providers.FindProvider(name);
+
+    /// <summary>Requests cancellation of one external run when the supplied authority matches it.</summary>
+    public void Interrupt(SessionId childId, SubagentInterruptAuthority authority)
+    {
+        ArgumentNullException.ThrowIfNull(authority);
+        var registry = _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName, strict: false)
+            ?? throw new InvalidOperationException("subagents.interrupt requires an agent registry");
+        registry.InterruptExternal(childId, authority);
+    }
+
+    /// <inheritdoc />
+    public async Task<SubagentActivation> StartExternalAsync(
+        Context ownerCtx,
+        string providerName,
+        SubagentStartRequest request,
+        SubagentDelivery delivery,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ownerCtx);
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerName);
+        ArgumentNullException.ThrowIfNull(request);
+        if (delivery is not SubagentDelivery.Parent and not SubagentDelivery.Caller)
+        {
+            throw new ArgumentOutOfRangeException(nameof(delivery));
+        }
+
+        var provider = _providers.FindProvider(providerName)
+            ?? throw new InvalidOperationException($"subagent provider \"{providerName}\" is not registered");
+        var registry = _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName, strict: false)
+            ?? throw new InvalidOperationException("subagents.startActivation requires an agent registry");
+        if (!ReferenceEquals(registry.Get(request.Parent.Id), request.Parent))
+        {
+            throw new InvalidOperationException("subagent parent is no longer live");
+        }
+
+        ValidateExternalRequest(provider, request);
+        var lifecycle = registry.SubagentLifecycle;
+        using var materialization = lifecycle.BeginMaterialization(request.Parent);
+        using var startCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            lifecycle.ShutdownToken,
+            materialization.CancellationToken);
+        var runCancellation = new CancellationTokenSource();
+        using var startRegistration = startCancellation.Token.Register(runCancellation.Cancel);
+        SubagentRun? run = null;
+        SubagentLifecycle.ExternalResident? resident = null;
+        try
+        {
+            var resolvedRequest = new ResolvedSubagentStartRequest
+            {
+                Parent = request.Parent,
+                Prompt = request.Prompt,
+                Cwd = ResolveExternalCwd(request.Parent, request.Cwd),
+                Label = request.Label,
+                AgentOptions = request.AgentOptions,
+                OutputSchema = request.OutputSchema,
+                MaxDepth = request.MaxDepth,
+                CancellationToken = runCancellation.Token,
+            };
+
+            startCancellation.Token.ThrowIfCancellationRequested();
+            run = await provider.StartAsync(resolvedRequest).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("subagent provider returned no run");
+            startCancellation.Token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(registry.Get(request.Parent.Id), request.Parent))
+            {
+                throw new InvalidOperationException("subagent parent is no longer live");
+            }
+
+            resident = registry.PublishExternal(run.Id, request.Parent, runCancellation.Cancel);
+            startCancellation.Token.ThrowIfCancellationRequested();
+            startRegistration.Dispose();
+            runCancellation.Token.ThrowIfCancellationRequested();
+
+            var ownedRun = run;
+            var ownedResident = resident;
+            var runId = Guid.NewGuid();
+            if (delivery == SubagentDelivery.Parent)
+            {
+                SubagentCatalog.EstablishExternal(
+                    request.Parent.Session,
+                    run.Id,
+                    request.Label,
+                    TimeProvider.System.GetUtcNow().ToUnixTimeMilliseconds());
+            }
+
+            EmitExternalLifecycleEvent(
+                request.Parent,
+                SubagentLifecycleEventNames.Start,
+                new SubagentRunInfo(runId, provider.Name, run.Id, Local: false));
+            var activation = new SubagentActivation(
+                run.Id,
+                receipt => CompleteExternalActivationAsync(
+                    receipt,
+                    ownedRun,
+                    ownedResident,
+                    runCancellation,
+                    request.Parent,
+                    delivery,
+                    runId,
+                    provider.Name),
+                runCancellation.Cancel);
+            _ = ObserveExternalResultAsync(activation, ownedRun);
+            return activation;
+        }
+        catch (Exception failure)
+        {
+            resident?.Dispose();
+            Exception? cleanupFailure = null;
+            if (run is not null)
+            {
+                ObserveResultFailure(run.Result);
+                try
+                {
+                    await run.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception error)
+                {
+                    cleanupFailure = error;
+                }
+            }
+
+            runCancellation.Dispose();
+            if (cleanupFailure is not null)
+            {
+                throw new AggregateException(failure, cleanupFailure);
+            }
+
+            ExceptionDispatchInfo.Capture(failure).Throw();
+            throw;
+        }
+    }
+
+    private static void ValidateExternalRequest(ISubagentProvider provider, SubagentStartRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request.Parent);
+        ArgumentNullException.ThrowIfNull(request.Prompt);
+        ArgumentNullException.ThrowIfNull(provider.Capabilities);
+
+        var capabilities = provider.Capabilities;
+        var required = request.RequiredCapabilities;
+        if ((request.AgentOptions is not null || required?.SupportsAgentOptions == true)
+            && !capabilities.SupportsAgentOptions)
+        {
+            throw new InvalidOperationException("subagent provider does not support agent options");
+        }
+
+        if ((request.OutputSchema is not null || required?.SupportsOutputSchema == true)
+            && !capabilities.SupportsOutputSchema)
+        {
+            throw new InvalidOperationException("subagent provider does not support output schemas");
+        }
+
+        if ((request.MaxDepth is not null || required?.SupportsDepthLimit == true)
+            && !capabilities.SupportsDepthLimit)
+        {
+            throw new InvalidOperationException("subagent provider does not support depth limits");
+        }
+
+        if (request.MaxDepth < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(request.MaxDepth));
+        }
+    }
+
+    private string ResolveExternalCwd(IAgent parent, string? requestedCwd)
+    {
+        var directories = _ctx.Get<WorkingDirectoryService>(
+            WorkingDirectoryService.ServiceName,
+            strict: false);
+        var parentCwd = directories?.Get(parent.Session) ?? Environment.CurrentDirectory;
+        if (string.IsNullOrWhiteSpace(requestedCwd))
+        {
+            return parentCwd;
+        }
+
+        return Path.IsPathFullyQualified(requestedCwd)
+            ? requestedCwd
+            : Path.GetFullPath(requestedCwd, parentCwd);
+    }
+
+    private async Task ObserveExternalResultAsync(SubagentActivation activation, SubagentRun run)
+    {
+        try
+        {
+            await run.Result.ConfigureAwait(false);
+        }
+        catch
+        {
+            // The activation result carries provider failures after cleanup.
+        }
+
+        try
+        {
+            await activation.CompleteExternalAsync().ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            _ctx.Logger.Log(
+                LogLevel.Warning,
+                $"external subagent \"{activation.ChildId}\" completion cleanup failed");
+            _ctx.Logger.Error(failure);
+        }
+    }
+
+    private static void ObserveResultFailure(Task<SubagentResult> result)
+    {
+        _ = result.ContinueWith(
+            static task => _ = task.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private void EmitExternalLifecycleEvent(IAgent parent, string eventName, object payload) =>
+        AgentEvents.For(_ctx, parent).EmitNamed(eventName, payload);
+
+    private async Task CompleteExternalActivationAsync(
+        SubagentActivation activation,
+        SubagentRun run,
+        SubagentLifecycle.ExternalResident resident,
+        CancellationTokenSource runCancellation,
+        IAgent parent,
+        SubagentDelivery delivery,
+        Guid runId,
+        string providerName)
+    {
+        SubagentResult? result = null;
+        Exception? resultFailure = null;
+        try
+        {
+            result = await run.Result.ConfigureAwait(false);
+            ValidateProviderResult(result);
+        }
+        catch (Exception error)
+        {
+            resultFailure = error;
+        }
+
+        Exception? cleanupFailure = null;
+        try
+        {
+            await run.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            cleanupFailure = error;
+        }
+        finally
+        {
+            resident.Dispose();
+            runCancellation.Dispose();
+        }
+
+        EmitExternalLifecycleEvent(
+            parent,
+            SubagentLifecycleEventNames.End,
+            new SubagentRunEndInfo(
+                runId,
+                providerName,
+                run.Id,
+                Local: false,
+                resultFailure is null && cleanupFailure is null
+                    ? result?.StopReason ?? SubagentStopReason.Error
+                    : SubagentStopReason.Error,
+                result?.Output));
+
+        if (delivery == SubagentDelivery.Parent && result is not null)
+        {
+            parent.Followup(SubagentSettlementMessage.CreateSettlementMessage(
+                run.Id.Value,
+                result,
+                continuable: false));
+        }
+
+        if (resultFailure is null)
+        {
+            activation.ResultSource.TrySetResult(result!);
+        }
+        else
+        {
+            activation.ResultSource.TrySetException(resultFailure);
+            ObserveResultFailure(activation.Result);
+        }
+
+        if (cleanupFailure is not null)
+        {
+            ExceptionDispatchInfo.Capture(cleanupFailure).Throw();
+        }
+    }
+
+    private static void ValidateProviderResult(SubagentResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (result.Diagnostic is null)
+        {
+            return;
+        }
+
+        int diagnosticLength;
+        try
+        {
+            diagnosticLength = new UTF8Encoding(false, true).GetByteCount(result.Diagnostic);
+        }
+        catch (EncoderFallbackException error)
+        {
+            throw new InvalidDataException("subagent diagnostic is not valid Unicode", error);
+        }
+
+        if (diagnosticLength > 4096)
+        {
+            throw new InvalidDataException("subagent diagnostic exceeds 4096 UTF-8 bytes");
+        }
+    }
 
     /// <inheritdoc />
     public async Task<SubagentActivation> StartLocalAsync(
@@ -322,14 +726,19 @@ public sealed class SubagentRuntime : ISubagentRuntime
             throw new InvalidOperationException("subagent parent is no longer live");
         }
 
+        var lifecycle = registry.SubagentLifecycle;
+        using var materialization = lifecycle.BeginMaterialization(parent);
         var handle = await registry.CreateAsync(
                 ownerCtx,
                 options with { ParentAgent = parent })
             .ConfigureAwait(false);
         var outputStart = handle.Agent.Session.Seq;
-        if (!ReferenceEquals(registry.Get(parent.Id), parent))
+        if (materialization.CancellationToken.IsCancellationRequested
+            || !ReferenceEquals(registry.Get(parent.Id), parent))
         {
-            var failure = new InvalidOperationException("subagent parent is no longer live");
+            Exception failure = materialization.CancellationToken.IsCancellationRequested
+                ? new OperationCanceledException(materialization.CancellationToken)
+                : new InvalidOperationException("subagent parent is no longer live");
             await RollbackFailedStartAsync(handle, failure).ConfigureAwait(false);
             throw failure;
         }
@@ -338,7 +747,9 @@ public sealed class SubagentRuntime : ISubagentRuntime
         try
         {
             activation.InstallFailureObservers(ownerCtx);
+            materialization.CancellationToken.ThrowIfCancellationRequested();
             handle.Agent.Followup(initialMessage);
+            lifecycle.TrackLocalActivation(handle.Agent, activation);
         }
         catch (Exception failure)
         {
@@ -358,7 +769,7 @@ public sealed class SubagentRuntime : ISubagentRuntime
             throw;
         }
 
-        _ = ObserveNaturalSettlementAsync(activation, registry.SubagentLifecycle);
+        _ = ObserveNaturalSettlementAsync(activation, lifecycle);
         return activation;
     }
 
@@ -533,6 +944,7 @@ public sealed class SubagentRuntime : ISubagentRuntime
         finally
         {
             settlement?.Dispose();
+            registry.SubagentLifecycle.ReleaseLocalActivation(handle.Agent, activation);
         }
 
         var lateInputFailure = settlement?.InputInsertedAfterBegin == true

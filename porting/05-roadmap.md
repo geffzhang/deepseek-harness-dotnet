@@ -58171,3 +58171,18 @@ T2584–T2589 覆盖 Followup 前订阅、Error 投影、parked inbox 豁免、�
 `Dsh.AgentLoop.Tests` Release **620/620**，0 跳过、0 失败。本轮未跑全量 71 工程或 AOT。此片只收口本地
 activation failureAt 行为，差异账单独记录为 N036；不代表完整上游 `subagents` 服务已完成。N016 整体仍为
 `gap`，ACP 与 N008 未变。
+
+## §833 已落：external provider lifecycle 与 parent-scoped drain（2026-12-04）
+
+新增 `SubagentProvider` 注册契约与 effect-scoped provider registry；外部 activation 以独立 run 持有
+启动、取消、结果和清理，不合成 `AgentHandle`。支持 parent/caller 两种交付，其中 parent delivery 发布
+catalog 与配对 lifecycle events；wait 会等到 external run 清理完成。Interrupt 仅接受 exact live parent
+或 ancestor authority，并保持幂等；显式 drain 对 exact parent 建立 admission cutoff，等待并发启动的
+发布/回滚与 descendants 清理完成，不触碰 sibling scope。Provider 结果与 cleanup failure 分开报告，
+避免 cleanup 异常覆盖已取得的有效结果。
+
+完整 Release suites：`Dsh.AgentLoop.Tests` **639/639**、`Dsh.Sdk.Tests` **133/133**，均 0 失败、0 跳过。
+差异账共 464 条，`diff_register.py check` 为 0 hard errors；`git diff --check` 在提交前另行验证。
+N037 单独记录 external provider/lifecycle 尚未覆盖的上游完整 `subagents` 契约（包括远端消息/prompt
+流程及其他未移植方法）；N016 仍仅表示 SDK handler 缺口，N036 仍表示已解决的本地 `failureAt`。
+本轮未运行全量 71 工程、ACP 或 AOT 验证。

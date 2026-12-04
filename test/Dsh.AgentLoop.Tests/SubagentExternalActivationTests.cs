@@ -1,0 +1,693 @@
+namespace Dsh.AgentLoop.Tests;
+
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Session;
+
+public sealed class SubagentExternalActivationTests
+{
+    [Fact]
+    public async Task StartRejectsMissingProviderBeforeCallingAnyProvider()
+    {
+        var (ctx, registry, _) = SubagentWaiterTests.CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
+        var runtime = new SubagentRuntime(ctx);
+        var request = new SubagentStartRequest
+        {
+            Parent = parent.Agent,
+            Prompt = [new TextBlock("work")],
+            Label = "external work",
+        };
+
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => runtime.StartExternalAsync(
+                    ctx,
+                    "missing",
+                    request,
+                    SubagentDelivery.Caller,
+                    default));
+        }
+        finally
+        {
+            await parent.Dispose();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task PublishedActivationKeepsProviderRunAfterCallerCancellation()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        using var callerCancellation = new CancellationTokenSource();
+
+        var activation = await fixture.StartAsync(cancellationToken: callerCancellation.Token);
+
+        Assert.Equal(new SessionId("remote-child"), activation.ChildId);
+        Assert.Same(fixture.Parent.Agent, fixture.Provider.Request!.Parent);
+        Assert.Equal(Environment.CurrentDirectory, fixture.Provider.Request.Cwd);
+        Assert.False(fixture.Provider.Request.CancellationToken.IsCancellationRequested);
+
+        callerCancellation.Cancel();
+        Assert.False(fixture.Provider.Request.CancellationToken.IsCancellationRequested);
+
+        var expected = new SubagentResult([new TextBlock("done")], SubagentStopReason.Completed);
+        fixture.Provider.BlockDispose();
+        fixture.Provider.Complete(expected);
+        await fixture.Provider.DisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(activation.Result.IsCompleted);
+        fixture.Provider.ReleaseDispose.TrySetResult();
+
+        Assert.Equal(expected, await activation.Result.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(1, fixture.Provider.DisposeCount);
+        var firstDispose = activation.DisposeAsync();
+        var secondDispose = activation.DisposeAsync();
+        Assert.Same(firstDispose, secondDispose);
+        await firstDispose;
+    }
+
+    [Fact]
+    public async Task StartCancellationWaitsForProviderRunCleanup()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        using var callerCancellation = new CancellationTokenSource();
+        fixture.Provider.BlockStart();
+        fixture.Provider.BlockDispose();
+
+        var starting = fixture.StartAsync(cancellationToken: callerCancellation.Token);
+        await fixture.Provider.StartEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        callerCancellation.Cancel();
+        Assert.True(fixture.Provider.Request!.CancellationToken.IsCancellationRequested);
+
+        fixture.Provider.ReleaseStart.TrySetResult();
+        await fixture.Provider.DisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(starting.IsCompleted);
+        fixture.Provider.ReleaseDispose.TrySetResult();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => starting);
+        Assert.Equal(1, fixture.Provider.DisposeCount);
+        Assert.Empty(fixture.Lifecycle.CaptureDescendants(fixture.Parent.Agent).ExternalDescendants);
+    }
+
+    [Fact]
+    public async Task UnsupportedRequestedCapabilityIsRejectedBeforeProviderStart()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+
+        var request = new SubagentStartRequest
+        {
+            Parent = fixture.Parent.Agent,
+            Prompt = [new TextBlock("work")],
+            AgentOptions = new AgentOptions(),
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => fixture.StartAsync(request));
+        Assert.Equal(0, fixture.Provider.StartCount);
+    }
+
+    [Fact]
+    public async Task OversizedDiagnosticFailsResultAfterProviderCleanup()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var activation = await fixture.StartAsync();
+        fixture.Provider.Complete(new SubagentResult(
+            [],
+            SubagentStopReason.Error,
+            Diagnostic: new string('x', 4097)));
+
+        await Assert.ThrowsAsync<InvalidDataException>(
+            () => activation.Result.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(1, fixture.Provider.DisposeCount);
+    }
+
+    [Fact]
+    public async Task LocalIdentityCollisionDisposesUnpublishedProviderRun()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var local = await fixture.Registry.CreateAsync(
+            fixture.Context,
+            SubagentWaiterTests.NewOptions("remote-child", fixture.Parent.Agent));
+
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.StartAsync());
+
+            Assert.Equal(1, fixture.Provider.DisposeCount);
+            Assert.Empty(fixture.Lifecycle.CaptureDescendants(fixture.Parent.Agent).ExternalDescendants);
+        }
+        finally
+        {
+            await local.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ParentDeliveryPublishesCatalogAndPairedLifecycleEvents()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var parentInboxCount = fixture.Parent.Agent.Inbox.NextStep.Count
+            + fixture.Parent.Agent.Inbox.NextTurn.Count;
+        var eventNames = new List<string>();
+        var eventPayloads = new List<object?>();
+        _ = fixture.Context.On(SubagentLifecycleEventNames.Start, args =>
+        {
+            eventNames.Add(SubagentLifecycleEventNames.Start);
+            eventPayloads.Add(args[0]);
+            return null;
+        });
+        _ = fixture.Context.On(SubagentLifecycleEventNames.End, args =>
+        {
+            eventNames.Add(SubagentLifecycleEventNames.End);
+            eventPayloads.Add(args[0]);
+            return null;
+        });
+
+        var activation = await fixture.StartAsync(
+            new SubagentStartRequest
+            {
+                Parent = fixture.Parent.Agent,
+                Prompt = [new TextBlock("work")],
+                Label = "child work",
+            },
+            SubagentDelivery.Parent);
+        var catalogEvents = fixture.Parent.Agent.Session.SnapshotEvents()
+            .OfType<UnknownSessionEvent>()
+            .Where(item => item.EventType == SubagentCatalog.EventType)
+            .ToArray();
+
+        Assert.Single(catalogEvents);
+        var catalogData = Assert.IsType<Dictionary<string, object?>>(catalogEvents[0].Data);
+        Assert.Equal(2, catalogData["version"]);
+        Assert.Equal("external", catalogData["mode"]);
+        Assert.Equal(activation.ChildId.Value, catalogData["childId"]);
+        Assert.Equal("child work", catalogData["label"]);
+        Assert.IsType<long>(catalogData["childCreatedAt"]);
+        Assert.Equal([SubagentLifecycleEventNames.Start], eventNames);
+        var startInfo = Assert.IsType<SubagentRunInfo>(eventPayloads[0]);
+        Assert.Equal(activation.ChildId, startInfo.ChildId);
+        Assert.Equal("external", startInfo.Provider);
+        Assert.False(startInfo.Local);
+
+        fixture.Provider.Complete(new SubagentResult(
+            [new TextBlock("closing")],
+            SubagentStopReason.Completed,
+            Structured: new Dictionary<string, object?> { ["answer"] = 42 },
+            Diagnostic: "diagnostic"));
+        await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(
+            [SubagentLifecycleEventNames.Start, SubagentLifecycleEventNames.End],
+            eventNames);
+        var endInfo = Assert.IsType<SubagentRunEndInfo>(eventPayloads[1]);
+        Assert.Equal(activation.ChildId, endInfo.ChildId);
+        Assert.Equal(SubagentStopReason.Completed, endInfo.StopReason);
+        Assert.Equal([new TextBlock("closing")], endInfo.Output);
+        var notices = fixture.Parent.Agent.Inbox.NextStep
+            .Concat(fixture.Parent.Agent.Inbox.NextTurn)
+            .Where(message => message.Source is SubagentSettledMessageSource)
+            .ToArray();
+        Assert.Single(notices);
+        Assert.Equal(parentInboxCount + 1,
+            fixture.Parent.Agent.Inbox.NextStep.Count + fixture.Parent.Agent.Inbox.NextTurn.Count);
+        var noticeText = string.Join(
+            "\n",
+            notices[0].Content.OfType<TextBlock>().Select(block => block.Text));
+        Assert.Contains("closing", noticeText);
+        Assert.Contains("Structured result:", noticeText);
+        Assert.Contains("diagnostic", noticeText);
+    }
+
+    [Fact]
+    public async Task CallerDeliveryDoesNotPersistCatalogOrNotifyParent()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var parentInboxCount = fixture.Parent.Agent.Inbox.NextStep.Count
+            + fixture.Parent.Agent.Inbox.NextTurn.Count;
+        var eventNames = new List<string>();
+        _ = fixture.Context.On(SubagentLifecycleEventNames.Start, _ =>
+        {
+            eventNames.Add(SubagentLifecycleEventNames.Start);
+            return null;
+        });
+        _ = fixture.Context.On(SubagentLifecycleEventNames.End, _ =>
+        {
+            eventNames.Add(SubagentLifecycleEventNames.End);
+            return null;
+        });
+
+        var activation = await fixture.StartAsync(SubagentDelivery.Caller);
+        fixture.Provider.Complete(new SubagentResult([], SubagentStopReason.Completed));
+        await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.DoesNotContain(
+            fixture.Parent.Agent.Session.SnapshotEvents().OfType<UnknownSessionEvent>(),
+            item => item.EventType == SubagentCatalog.EventType);
+        Assert.Equal(
+            parentInboxCount,
+            fixture.Parent.Agent.Inbox.NextStep.Count + fixture.Parent.Agent.Inbox.NextTurn.Count);
+        Assert.Equal(
+            [SubagentLifecycleEventNames.Start, SubagentLifecycleEventNames.End],
+            eventNames);
+    }
+
+    [Fact]
+    public async Task WaitForChildrenJoinsExternalResultAndCleanup()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var activation = await fixture.StartAsync();
+        var waiting = new SubagentWaiter(fixture.Context).WaitForChildrenAsync(fixture.Parent.Agent);
+
+        Assert.False(waiting.IsCompleted);
+        fixture.Provider.BlockDispose();
+        fixture.Provider.Complete(new SubagentResult([], SubagentStopReason.Completed));
+        await fixture.Provider.DisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(waiting.IsCompleted);
+
+        fixture.Provider.ReleaseDispose.TrySetResult();
+        Assert.True(await waiting.WaitAsync(TimeSpan.FromSeconds(2)));
+        await activation.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task CleanupFailurePreservesResultAndReportsErrorAtDispose()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var activation = await fixture.StartAsync(SubagentDelivery.Parent);
+        var expected = new SubagentResult([new TextBlock("done")], SubagentStopReason.Completed);
+        var cleanupFailure = new InvalidOperationException("provider cleanup failed");
+        SubagentRunEndInfo? endInfo = null;
+        _ = fixture.Context.On(SubagentLifecycleEventNames.End, args =>
+        {
+            endInfo = Assert.IsType<SubagentRunEndInfo>(args[0]);
+            return null;
+        });
+        fixture.Provider.DisposeFailure = cleanupFailure;
+
+        fixture.Provider.Complete(expected);
+
+        Assert.Equal(expected, await activation.Result.WaitAsync(TimeSpan.FromSeconds(2)));
+        var observedFailure = await Assert.ThrowsAsync<InvalidOperationException>(activation.DisposeAsync);
+        Assert.Same(cleanupFailure, observedFailure);
+        Assert.NotNull(endInfo);
+        Assert.Equal(SubagentStopReason.Error, endInfo.StopReason);
+    }
+
+    [Fact]
+    public async Task InterruptRequiresDirectParentAuthorityAndCancelsOnlyOnce()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var activation = await fixture.StartAsync();
+        var signal = fixture.Provider.Request!.CancellationToken;
+
+        Assert.Throws<UnauthorizedAccessException>(() => fixture.Runtime.Interrupt(
+            activation.ChildId,
+            new SubagentInterruptAuthority.Parent(new SessionId("other-parent"))));
+        Assert.False(signal.IsCancellationRequested);
+
+        fixture.Runtime.Interrupt(
+            activation.ChildId,
+            new SubagentInterruptAuthority.Parent(fixture.Parent.Agent.Id));
+        fixture.Runtime.Interrupt(
+            activation.ChildId,
+            new SubagentInterruptAuthority.Parent(fixture.Parent.Agent.Id));
+
+        Assert.True(signal.IsCancellationRequested);
+        Assert.Equal(1, fixture.Provider.CancellationCount);
+        Assert.Equal(0, fixture.Provider.DisposeCount);
+        Assert.Single(fixture.Lifecycle.CaptureDescendants(fixture.Parent.Agent).ExternalDescendants);
+
+        fixture.Provider.Complete(new SubagentResult([], SubagentStopReason.Completed));
+        await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task InterruptAcceptsOnlyAnExactLiveAncestor()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var nestedParent = await fixture.Registry.CreateAsync(
+            fixture.Context,
+            SubagentWaiterTests.NewOptions("nested-parent", fixture.Parent.Agent));
+        var unrelatedParent = await fixture.Registry.CreateAsync(
+            fixture.Context,
+            SubagentWaiterTests.NewOptions("unrelated-parent"));
+        var activation = await fixture.Runtime.StartExternalAsync(
+            fixture.Context,
+            fixture.Provider.Name,
+            new SubagentStartRequest
+            {
+                Parent = nestedParent.Agent,
+                Prompt = [new TextBlock("nested work")],
+            },
+            SubagentDelivery.Caller,
+            default);
+
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => fixture.Runtime.Interrupt(
+                activation.ChildId,
+                new SubagentInterruptAuthority.Ancestor(unrelatedParent.Agent)));
+            Assert.False(fixture.Provider.Request!.CancellationToken.IsCancellationRequested);
+
+            var staleAncestor = nestedParent.Agent;
+            await nestedParent.Dispose();
+            Assert.Throws<UnauthorizedAccessException>(() => fixture.Runtime.Interrupt(
+                activation.ChildId,
+                new SubagentInterruptAuthority.Ancestor(staleAncestor)));
+            Assert.False(fixture.Provider.Request.CancellationToken.IsCancellationRequested);
+
+            fixture.Runtime.Interrupt(
+                activation.ChildId,
+                new SubagentInterruptAuthority.Ancestor(fixture.Parent.Agent));
+            Assert.True(fixture.Provider.Request.CancellationToken.IsCancellationRequested);
+            fixture.Provider.Complete(new SubagentResult([], SubagentStopReason.Completed));
+            await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        finally
+        {
+            await nestedParent.Dispose();
+            await unrelatedParent.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task DrainWaitsForGatedStartRollbackBeforeReturning()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        fixture.Provider.BlockStart();
+        fixture.Provider.BlockDispose();
+        var eventNames = new List<string>();
+        _ = fixture.Context.On(SubagentLifecycleEventNames.Start, _ =>
+        {
+            eventNames.Add(SubagentLifecycleEventNames.Start);
+            return null;
+        });
+        _ = fixture.Context.On(SubagentLifecycleEventNames.End, _ =>
+        {
+            eventNames.Add(SubagentLifecycleEventNames.End);
+            return null;
+        });
+
+        var starting = fixture.StartAsync(SubagentDelivery.Parent);
+        await fixture.Provider.StartEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var draining = fixture.Registry.DrainDescendantsAsync([fixture.Parent.Agent]);
+        await fixture.Provider.CancellationRequested.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        fixture.Provider.ReleaseStart.TrySetResult();
+        await fixture.Provider.DisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(draining.IsCompleted);
+
+        fixture.Provider.ReleaseDispose.TrySetResult();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => starting.WaitAsync(TimeSpan.FromSeconds(2)));
+        await draining.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Empty(fixture.Lifecycle.CaptureDescendants(fixture.Parent.Agent).ExternalDescendants);
+        Assert.Empty(eventNames);
+        Assert.DoesNotContain(
+            fixture.Parent.Agent.Session.SnapshotEvents().OfType<UnknownSessionEvent>(),
+            item => item.EventType == SubagentCatalog.EventType);
+    }
+
+    [Fact]
+    public async Task DrainCancelsOnlyItsParentScopeAndIsIdempotent()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var siblingParent = await fixture.Registry.CreateAsync(
+            fixture.Context,
+            SubagentWaiterTests.NewOptions("sibling-parent"));
+        var siblingProvider = new FakeSubagentProvider("sibling-provider")
+        {
+            RunId = new SessionId("sibling-run"),
+        };
+        var siblingRegistration = fixture.Runtime.RegisterProvider(siblingProvider);
+        fixture.Provider.CompleteOnCancellation = true;
+
+        try
+        {
+            var drainingActivation = await fixture.StartAsync();
+            var siblingActivation = await fixture.Runtime.StartExternalAsync(
+                fixture.Context,
+                siblingProvider.Name,
+                new SubagentStartRequest
+                {
+                    Parent = siblingParent.Agent,
+                    Prompt = [new TextBlock("sibling")],
+                },
+                SubagentDelivery.Caller,
+                default);
+
+            await fixture.Registry.DrainDescendantsAsync([fixture.Parent.Agent])
+                .WaitAsync(TimeSpan.FromSeconds(2));
+            await drainingActivation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.True(fixture.Provider.Request!.CancellationToken.IsCancellationRequested);
+            Assert.Equal(1, fixture.Provider.DisposeCount);
+            Assert.False(siblingProvider.Request!.CancellationToken.IsCancellationRequested);
+            Assert.False(siblingActivation.Result.IsCompleted);
+            Assert.Single(fixture.Lifecycle.CaptureDescendants(siblingParent.Agent).ExternalDescendants);
+            await fixture.Registry.DrainDescendantsAsync([fixture.Parent.Agent])
+                .WaitAsync(TimeSpan.FromSeconds(2));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.StartAsync());
+
+            siblingProvider.Complete(new SubagentResult([], SubagentStopReason.Completed));
+            await siblingActivation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        finally
+        {
+            await siblingRegistration.DisposeAsync();
+            await siblingParent.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task WaitJoinsMixedLocalAndExternalDescendants()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var local = await fixture.Runtime.StartLocalAsync(
+            fixture.Context,
+            fixture.Parent.Agent,
+            SubagentWaiterTests.NewOptions("local-child"),
+            SubagentWaiterTests.ParkedMessage("local-initial"));
+        var external = await fixture.StartAsync();
+        var waiting = new SubagentWaiter(fixture.Context).WaitForChildrenAsync(fixture.Parent.Agent);
+        fixture.Provider.BlockDispose();
+        fixture.Provider.Complete(new SubagentResult([], SubagentStopReason.Completed));
+        await fixture.Provider.DisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        await local.DisposeAsync().WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(waiting.IsCompleted);
+
+        fixture.Provider.ReleaseDispose.TrySetResult();
+        Assert.True(await waiting.WaitAsync(TimeSpan.FromSeconds(2)));
+        await external.Result.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task DrainClosesMixedLocalAndExternalDescendants()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        fixture.Provider.CompleteOnCancellation = true;
+        var local = await fixture.Runtime.StartLocalAsync(
+            fixture.Context,
+            fixture.Parent.Agent,
+            SubagentWaiterTests.NewOptions("local-child"),
+            SubagentWaiterTests.ParkedMessage("local-initial"));
+        var localAgent = Assert.IsType<SubagentWaiterTests.FakeAgent>(
+            fixture.Registry.Get(local.ChildId));
+        var external = await fixture.StartAsync();
+
+        await fixture.Registry.DrainDescendantsAsync([fixture.Parent.Agent])
+            .WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Contains(localAgent.Cancels, item => item.Cause is ParentAgentCancel);
+        Assert.Null(fixture.Registry.Get(local.ChildId));
+        Assert.True(fixture.Provider.Request!.CancellationToken.IsCancellationRequested);
+        Assert.Equal(1, fixture.Provider.DisposeCount);
+        Assert.Empty(fixture.Lifecycle.CaptureDescendants(fixture.Parent.Agent).Descendants);
+        Assert.Empty(fixture.Lifecycle.CaptureDescendants(fixture.Parent.Agent).ExternalDescendants);
+        await Task.WhenAll(local.Result, external.Result).WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    private sealed class ExternalActivationFixture : IAsyncDisposable
+    {
+        private readonly IEffectHandle _registration;
+
+        private ExternalActivationFixture(
+            Context context,
+            AgentHandle parent,
+            SubagentRuntime runtime,
+            FakeSubagentProvider provider,
+            IEffectHandle registration)
+        {
+            Context = context;
+            Parent = parent;
+            Runtime = runtime;
+            Provider = provider;
+            _registration = registration;
+        }
+
+        internal Context Context { get; }
+
+        internal AgentHandle Parent { get; }
+
+        internal AgentRegistry Registry =>
+            Context.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+
+        internal SubagentRuntime Runtime { get; }
+
+        internal FakeSubagentProvider Provider { get; }
+
+        internal SubagentLifecycle Lifecycle =>
+            Registry.SubagentLifecycle;
+
+        internal static async Task<ExternalActivationFixture> CreateAsync()
+        {
+            var (ctx, registry, _) = SubagentWaiterTests.CreateRegistry();
+            var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
+            var runtime = new SubagentRuntime(ctx);
+            var provider = new FakeSubagentProvider();
+            var registration = runtime.RegisterProvider(provider);
+            return new ExternalActivationFixture(ctx, parent, runtime, provider, registration);
+        }
+
+        internal Task<SubagentActivation> StartAsync(
+            SubagentDelivery delivery = SubagentDelivery.Caller,
+            CancellationToken cancellationToken = default) =>
+            StartAsync(new SubagentStartRequest
+            {
+                Parent = Parent.Agent,
+                Prompt = [new TextBlock("work")],
+            }, delivery, cancellationToken);
+
+        internal Task<SubagentActivation> StartAsync(
+            SubagentStartRequest request,
+            SubagentDelivery delivery = SubagentDelivery.Caller,
+            CancellationToken cancellationToken = default) =>
+            Runtime.StartExternalAsync(
+                Context,
+                Provider.Name,
+                request,
+                delivery,
+                cancellationToken);
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Provider.Run is not null && Provider.Request is not null)
+            {
+                Provider.Complete(new SubagentResult([], SubagentStopReason.Aborted));
+            }
+
+            await _registration.DisposeAsync();
+            await Parent.Dispose();
+            await Context.Fiber.DisposeAsync();
+        }
+    }
+
+    private sealed class FakeSubagentProvider : ISubagentProvider
+    {
+        private readonly TaskCompletionSource<SubagentResult> _result =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _startGate =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _disposeGate =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _startEntered =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _disposeEntered =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _cancellationRequested =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _disposeCount;
+        private int _cancellationCount;
+        private int _blockStart;
+        private int _blockDispose;
+
+        internal FakeSubagentProvider(string name = "external")
+        {
+            Name = name;
+        }
+
+        internal string Name { get; }
+
+        internal SessionId RunId { get; set; } = new("remote-child");
+
+        string ISubagentProvider.Name => Name;
+
+        public SubagentCapabilities Capabilities { get; } = new();
+
+        public bool InheritsParentContext => false;
+
+        internal ResolvedSubagentStartRequest? Request { get; private set; }
+
+        internal SubagentRun? Run { get; private set; }
+
+        internal int StartCount { get; private set; }
+
+        internal int DisposeCount => Volatile.Read(ref _disposeCount);
+
+        internal int CancellationCount => Volatile.Read(ref _cancellationCount);
+
+        internal TaskCompletionSource StartEntered => _startEntered;
+
+        internal TaskCompletionSource DisposeEntered => _disposeEntered;
+
+        internal TaskCompletionSource CancellationRequested => _cancellationRequested;
+
+        internal TaskCompletionSource ReleaseStart => _startGate;
+
+        internal TaskCompletionSource ReleaseDispose => _disposeGate;
+
+        internal Exception? DisposeFailure { get; set; }
+
+        internal bool CompleteOnCancellation { get; set; }
+
+        internal void BlockStart() => Interlocked.Exchange(ref _blockStart, 1);
+
+        internal void BlockDispose() => Interlocked.Exchange(ref _blockDispose, 1);
+
+        internal void Complete(SubagentResult result) => _result.TrySetResult(result);
+
+        public async Task<SubagentRun> StartAsync(ResolvedSubagentStartRequest request)
+        {
+            StartCount++;
+            Request = request;
+            _ = request.CancellationToken.Register(
+                () =>
+                {
+                    Interlocked.Increment(ref _cancellationCount);
+                    _cancellationRequested.TrySetResult();
+                    if (CompleteOnCancellation)
+                    {
+                        _result.TrySetResult(new SubagentResult([], SubagentStopReason.Aborted));
+                    }
+                });
+            _startEntered.TrySetResult();
+            if (Volatile.Read(ref _blockStart) != 0)
+            {
+                await _startGate.Task;
+            }
+
+            Run = new SubagentRun(
+                RunId,
+                _result.Task,
+                async () =>
+                {
+                    _disposeEntered.TrySetResult();
+                    if (Volatile.Read(ref _blockDispose) != 0)
+                    {
+                        await _disposeGate.Task;
+                    }
+
+                    Interlocked.Increment(ref _disposeCount);
+                    if (DisposeFailure is not null)
+                    {
+                        throw DisposeFailure;
+                    }
+
+                    return;
+                });
+            return Run;
+        }
+    }
+}

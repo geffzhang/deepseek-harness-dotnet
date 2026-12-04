@@ -606,6 +606,7 @@ public sealed class SubagentWaiterTests
     {
         private readonly AgentEvents _events;
         private readonly FakeInbox _inbox;
+        private readonly List<(AgentCancelCause Cause, CancelOptions? Options)> _cancels = [];
         private AgentStatus _status = AgentStatus.Idle;
         private TaskCompletionSource _idleSignal = CompletedIdleSignal();
 
@@ -661,8 +662,10 @@ public sealed class SubagentWaiterTests
 
         public Context Ctx { get; }
 
+        public IReadOnlyList<(AgentCancelCause Cause, CancelOptions? Options)> Cancels => _cancels;
+
         public void Cancel(AgentCancelCause cause, CancelOptions? options = null) =>
-            throw new NotSupportedException();
+            _cancels.Add((cause, options));
 
         public async Task WhenIdleAsync()
         {
