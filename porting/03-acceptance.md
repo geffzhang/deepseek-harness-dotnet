@@ -10748,3 +10748,8 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M415→T426、M416→T426、M417→T427、M418→T427。
 - ⚠️ 本机安全策略仍拒绝写 `porting/differences.jsonl` / `02-differences.md`，差异账未登记 §808–§826。
 - ⚠️ 本片源码有改动（`Dsh.Session` 新增纯逻辑），AOT 自 §809 起未验证；不冒充绿。全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §827 桌面 Native AOT 复验与 ACP 差异账更新（2026-12-04）
+- 执行 `dotnet publish src\Dsh.Desktop -c Release -r win-x64 -p:PublishAot=true`；首次因 MSVC 环境未加载而报 `LNK1181 advapi32.lib`，加载 `vcvars64.bat` 后重跑 exit 0，生成 `Dsh.Desktop.exe`（41,781,760 bytes）。
+- 发布仍有 2 条 Avalonia `AVLN5001`：`MainWindow.axaml` 的 `TextBox.Watermark` 已过时；AOT 成功不代表零警告。
+- 当前 `Dsh.Acp.Tests` 重跑 **344/344**，0 失败、0 跳过。差异账 `N008` 通过维护脚本补录 §808–§821 的 ACP 进展与 T355–T408 测试引用；完整方法表/行为契约仍未证明闭合，因此状态仍为 `accepted`，B5 ACP 维持 45–50%。
