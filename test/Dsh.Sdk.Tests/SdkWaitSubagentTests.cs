@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Llm;
 using Dsh.Sdk.Protocol;
 using Dsh.Session;
 
@@ -80,6 +81,50 @@ public sealed class SdkWaitSubagentTests
         pair.Close();
     }
 
+    [Fact]
+    public async Task T2562SessionWaitJoinsProductionSubagentMaterialization()
+    {
+        var ctx = new Context();
+        var llm = new LlmRuntime(ctx);
+        llm.RegisterAdapter(["mock"], new MinimalAdapter());
+        var registry = new AgentRegistry(ctx);
+        var factory = new GatedFactory(registry);
+        registry.SetFactory(factory);
+        var parent = new ProductionAgent("s");
+        var detachParent = registry.Enter(parent, owner: null);
+        _ = new SubagentWaiter(ctx);
+
+        var pair = Pair.Create();
+        var dispatcher = new SdkRequestDispatcher(SdkServer.CreateHandlers(ctx));
+        pair.A.OnRequest((method, parameters) => dispatcher.HandleAsync(method, parameters));
+        pair.Start();
+        Assert.Equal(ServerInfoJson, (await pair.B.RequestAsync("initialize", Baseline()))?.ToJsonString());
+
+        var creating = registry.CreateAsync(ctx, new CreateAgentOptions
+        {
+            SessionId = new SessionId("c"),
+            ParentAgent = parent,
+            AgentOptions = new AgentOptions(),
+        });
+        await factory.FactoryEntered.Task;
+
+        var waiting = pair.B.RequestAsync("session/wait", Wait());
+        factory.ReleaseFactory.TrySetResult();
+        var child = await creating;
+        var childAgent = (ProductionAgent)child.Agent;
+        await childAgent.WhenIdleStarted.Task;
+        Assert.False(waiting.IsCompleted);
+
+        childAgent.Status = AgentStatus.Idle;
+        childAgent.IdleGate.TrySetResult();
+        Assert.Equal("{}", (await waiting)?.ToJsonString());
+
+        await child.Dispose();
+        detachParent();
+        pair.Close();
+        await ctx.Fiber.DisposeAsync();
+    }
+
     private static async Task<Pair> ReadyAsync(IAgent agent, RecordingSubagentWaiter waiter)
     {
         var pair = Pair.Create();
@@ -128,5 +173,127 @@ public sealed class SdkWaitSubagentTests
 
         public void Inject(UserMessage message) =>
             throw new NotSupportedException("wait never injects");
+    }
+
+    private sealed class MinimalAdapter : LlmAdapter
+    {
+        public override IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options) =>
+            throw new NotSupportedException("unreachable");
+    }
+
+    private sealed class ProductionAgent(string sessionId, AgentStatus status = AgentStatus.Idle) : IAgent
+    {
+        public SessionId Id { get; } = new(sessionId);
+
+        public AgentOptions Options => new();
+
+        public Session Session { get; } = Session.Create(new SessionId(sessionId));
+
+        public IInbox Inbox { get; } = new ParkedInbox();
+
+        public AgentStatus Status { get; set; } = status;
+
+        public Context Ctx { get; } = new();
+
+        public TaskCompletionSource WhenIdleStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource IdleGate { get; } = CreateIdleGate(status);
+
+        public void Cancel(AgentCancelCause cause, CancelOptions? options = null) =>
+            throw new NotSupportedException("session/wait does not cancel agents");
+
+        public Task WhenIdleAsync()
+        {
+            WhenIdleStarted.TrySetResult();
+            return IdleGate.Task;
+        }
+
+        public Task<T> RunMaintenanceAsync<T>(Func<CancellationToken, Task<T>> task) =>
+            throw new NotSupportedException("session/wait does not run maintenance");
+
+        public void Send(UserMessage message, InboxTarget target, bool wakeup) =>
+            throw new NotSupportedException("session/wait does not send messages");
+
+        public void Followup(UserMessage message) =>
+            throw new NotSupportedException("session/wait does not queue followups");
+
+        public void Steer(UserMessage message) =>
+            throw new NotSupportedException("session/wait does not steer messages");
+
+        public void Inject(UserMessage message) =>
+            throw new NotSupportedException("session/wait does not inject messages");
+
+        private static TaskCompletionSource CreateIdleGate(AgentStatus status)
+        {
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (status == AgentStatus.Idle)
+            {
+                gate.SetResult();
+            }
+
+            return gate;
+        }
+    }
+
+    private sealed class GatedFactory(AgentRegistry registry) : AgentFactory
+    {
+        public TaskCompletionSource FactoryEntered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseFactory { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<AgentHandle> CreateAgentAsync(Context ownerCtx, CreateAgentOptions options)
+        {
+            FactoryEntered.TrySetResult();
+            await ReleaseFactory.Task;
+
+            var agent = new ProductionAgent(options.SessionId.Value, AgentStatus.Running);
+            var detach = registry.Enter(agent, options.ParentAgent);
+            return new AgentHandle(agent, () =>
+            {
+                detach();
+                return Task.CompletedTask;
+            });
+        }
+
+        public Task<AgentHandle> ResumeAsync(Context ownerCtx, ResumeAgentOptions options) =>
+            throw new NotSupportedException("the integration test creates a child");
+    }
+
+    private sealed class ParkedInbox : IInbox
+    {
+        private static readonly UserMessage Parked = new(
+            new MessageId("parked"), [], UserMessageSource.Instance);
+
+        public IReadOnlyList<UserMessage> NextTurn => [];
+
+        public IReadOnlyList<UserMessage> NextStep => [Parked];
+
+        public bool HasPending => true;
+
+        public void Clear() => throw new NotSupportedException();
+
+        public IReadOnlyList<UserMessage> Splice(
+            InboxTarget target,
+            int start,
+            int deleteCount,
+            IReadOnlyList<UserMessage> inserted) =>
+            throw new NotSupportedException();
+
+        public IReadOnlyList<UserMessage> Claim(InboxTarget target, long turn) =>
+            throw new NotSupportedException();
+
+        public void Append(InboxTarget target, UserMessage message) =>
+            throw new NotSupportedException();
+
+        public void Prepend(InboxTarget target, UserMessage message) =>
+            throw new NotSupportedException();
+
+        public bool Replace(MessageId messageId, UserMessage newMessage) =>
+            throw new NotSupportedException();
+
+        public bool Remove(MessageId messageId) => throw new NotSupportedException();
     }
 }

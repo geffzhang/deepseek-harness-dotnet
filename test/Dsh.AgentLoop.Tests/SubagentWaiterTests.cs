@@ -16,23 +16,68 @@ public sealed class SubagentWaiterTests
         _ = new AgentRegistry(ctx);
         var waiter = new SubagentWaiter(ctx);
 
-        Assert.False(await waiter.WaitForChildrenAsync(new FakeAgent("p")));
+        Assert.False(await waiter.WaitForChildrenAsync(new FakeAgent("p", ctx)));
 
         await ctx.Fiber.DisposeAsync();
     }
 
     [Fact]
-    public async Task T2552ARegisteredChildIsJoinedEvenWithParkedInbox()
+    public async Task T2552AParkedOnlyChildDoesNotCountAsJoinedWork()
     {
         var (ctx, registry, factory) = CreateRegistry();
         var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        factory.SeedCreatedAgents = false;
         await registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
-        factory.BySession["c"].Inbox = new ParkedInbox();
+        var child = factory.BySession["c"];
+        child.Inbox.Append(InboxTarget.NextTurn, ParkedMessage("parked"));
         var waiter = new SubagentWaiter(ctx);
 
-        Assert.True(await waiter.WaitForChildrenAsync(parent.Agent));
-        Assert.True(factory.BySession["c"].WhenIdleCalls > 0);
+        Assert.False(await waiter.WaitForChildrenAsync(parent.Agent));
+        Assert.Same(child, registry.Get(new SessionId("c")));
+        Assert.Equal(AgentStatus.Idle, child.Status);
+        Assert.Single(child.Inbox.NextTurn);
 
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task T2564AnIdleChildWithNoInputKeepsTheWaitOpenUntilDetached()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        factory.SeedCreatedAgents = false;
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        var child = await registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
+        var waiter = new SubagentWaiter(ctx);
+
+        var waiting = waiter.WaitForChildrenAsync(parent.Agent);
+        var remainedPending = !waiting.IsCompleted;
+        await child.Dispose();
+        var joined = await waiting.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.True(remainedPending);
+        Assert.True(joined);
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task T2565DirectInjectionPokesAnIdleChildWait()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        factory.SeedCreatedAgents = false;
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        var child = await registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
+        var waiter = new SubagentWaiter(ctx);
+
+        var waiting = waiter.WaitForChildrenAsync(parent.Agent);
+        var remainedPending = !waiting.IsCompleted;
+        child.Agent.Inject(ParkedMessage("injected"));
+        var joined = await waiting.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.True(remainedPending);
+        Assert.True(joined);
+        Assert.Single(child.Agent.Inbox.NextStep);
+        Assert.Same(child.Agent, registry.Get(new SessionId("c")));
+        await child.Dispose();
         await ctx.Fiber.DisposeAsync();
     }
 
@@ -42,6 +87,7 @@ public sealed class SubagentWaiterTests
         var (ctx, registry, factory) = CreateRegistry();
         var parent = await registry.CreateAsync(ctx, NewOptions("p"));
         await registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
+        factory.BySession["c"].Status = AgentStatus.Running;
         factory.BySession["c"].IdleGate = new TaskCompletionSource().Task;
         var waiter = new SubagentWaiter(ctx);
 
@@ -49,6 +95,266 @@ public sealed class SubagentWaiterTests
         Assert.False(waiting.IsCompleted);
 
         await ctx.Fiber.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task T2566AnIdleFailureFromAnActiveChildPropagatesUnwrapped()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        await registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
+        var child = factory.BySession["c"];
+        var failure = new InvalidOperationException("idle wait failed");
+        child.Status = AgentStatus.Running;
+        child.IdleGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+        child.IdleFailure = failure;
+        var waiter = new SubagentWaiter(ctx);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => waiter.WaitForChildrenAsync(parent.Agent).WaitAsync(TimeSpan.FromSeconds(2)));
+
+        Assert.Same(failure, error);
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task T2554WaitJoinsAChildBeforeItIsPublished()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        factory.PauseBeforeEnter = true;
+        var creating = registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
+        await factory.FactoryEntered.Task;
+        var waiter = new SubagentWaiter(ctx);
+        var waiting = waiter.WaitForChildrenAsync(parent.Agent);
+        var remainedPending = !waiting.IsCompleted;
+
+        factory.ReleaseFactory.TrySetResult();
+        var child = await creating;
+        var joined = await waiting;
+        await child.Dispose();
+        await ctx.Fiber.DisposeAsync();
+
+        Assert.True(remainedPending);
+        Assert.True(joined);
+    }
+
+    [Fact]
+    public async Task T2555WaitFindsALiveGrandchildAfterItsParentDetaches()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        var child = await registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
+        var grandchild = await registry.CreateAsync(ctx, NewOptions("g", child.Agent));
+        await child.Dispose();
+        var liveGrandchild = factory.BySession["g"];
+        liveGrandchild.Status = AgentStatus.Running;
+        var idleGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        liveGrandchild.IdleGate = idleGate.Task;
+        var waiter = new SubagentWaiter(ctx);
+
+        var waiting = waiter.WaitForChildrenAsync(parent.Agent);
+        var observedGrandchild = await Task.WhenAny(waiting, liveGrandchild.WhenIdleStarted.Task)
+            == liveGrandchild.WhenIdleStarted.Task;
+        var remainedPending = !waiting.IsCompleted;
+        liveGrandchild.Status = AgentStatus.Idle;
+        idleGate.TrySetResult();
+        var joined = await waiting;
+
+        Assert.True(observedGrandchild);
+        Assert.True(remainedPending);
+        Assert.True(joined);
+        Assert.Same(grandchild.Agent, registry.Get(new SessionId("g")));
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task T2557WaitTracksAnUnpublishedGrandchildUntilPublishOrRollback()
+    {
+        await AssertGrandchildMaterializationSettlesAsync(failFactory: false);
+        await AssertGrandchildMaterializationSettlesAsync(failFactory: true);
+    }
+
+    private static async Task AssertGrandchildMaterializationSettlesAsync(bool failFactory)
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        var parkedChild = await registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
+        factory.PauseBeforeEnter = true;
+        var failure = failFactory ? new InvalidOperationException("grandchild creation failed") : null;
+        factory.CreateFailure = failure;
+        var creatingGrandchild = registry.CreateAsync(ctx, NewOptions("g", parkedChild.Agent));
+        await factory.FactoryEntered.Task;
+        var waiter = new SubagentWaiter(ctx);
+        var waiting = waiter.WaitForChildrenAsync(parent.Agent);
+        var remainedPending = !waiting.IsCompleted;
+
+        factory.ReleaseFactory.TrySetResult();
+        AgentHandle? grandchild = null;
+        if (failFactory)
+        {
+            Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => creatingGrandchild));
+        }
+        else
+        {
+            grandchild = await creatingGrandchild;
+        }
+
+        var joined = await waiting;
+
+        Assert.True(remainedPending);
+        Assert.True(joined);
+        Assert.False(await waiter.WaitForChildrenAsync(parent.Agent));
+        if (grandchild is not null)
+        {
+            await grandchild.Dispose();
+        }
+
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task T2558CreateFailureSettlesItsMaterialization()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        var failure = new InvalidOperationException("create failed");
+        factory.PauseBeforeEnter = true;
+        factory.CreateFailure = failure;
+        var creating = registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
+        await factory.FactoryEntered.Task;
+        var waiter = new SubagentWaiter(ctx);
+        var waiting = waiter.WaitForChildrenAsync(parent.Agent);
+
+        factory.ReleaseFactory.TrySetResult();
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => creating));
+        Assert.True(await waiting);
+        Assert.False(await waiter.WaitForChildrenAsync(parent.Agent));
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task T2559CancellationSettlesItsMaterialization()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        var cancellation = new OperationCanceledException("create cancelled");
+        factory.PauseBeforeEnter = true;
+        factory.CreateFailure = cancellation;
+        var creating = registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
+        await factory.FactoryEntered.Task;
+        var waiter = new SubagentWaiter(ctx);
+        var waiting = waiter.WaitForChildrenAsync(parent.Agent);
+
+        factory.ReleaseFactory.TrySetResult();
+        Assert.Same(cancellation, await Assert.ThrowsAsync<OperationCanceledException>(() => creating));
+        Assert.True(await waiting);
+        Assert.False(await waiter.WaitForChildrenAsync(parent.Agent));
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task T2560WaitJoinsAResumedChildBeforeItIsPublished()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        factory.PauseResumeBeforeEnter = true;
+        var resuming = registry.ResumeAsync(ctx, new ResumeAgentOptions
+        {
+            ResumeSessionId = new SessionId("r"),
+            ParentAgent = parent.Agent,
+        });
+        await factory.ResumeFactoryEntered.Task;
+        var waiter = new SubagentWaiter(ctx);
+        var waiting = waiter.WaitForChildrenAsync(parent.Agent);
+        var remainedPending = !waiting.IsCompleted;
+
+        factory.ReleaseResumeFactory.TrySetResult();
+        var resumed = await resuming;
+        var joined = await waiting;
+        await resumed.Dispose();
+        await ctx.Fiber.DisposeAsync();
+
+        Assert.True(remainedPending);
+        Assert.True(joined);
+    }
+
+    [Fact]
+    public async Task T2556WaitRechecksARevivedSiblingAfterAnotherChildBecomesIdle()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        await registry.CreateAsync(ctx, NewOptions("c1", parent.Agent));
+        await registry.CreateAsync(ctx, NewOptions("c2", parent.Agent));
+        var first = factory.BySession["c1"];
+        var second = factory.BySession["c2"];
+        var firstGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        first.Status = AgentStatus.Running;
+        first.IdleGate = firstGate.Task;
+        second.Inbox.Append(InboxTarget.NextTurn, ParkedMessage("second-parked"));
+        var waiter = new SubagentWaiter(ctx);
+
+        var waiting = waiter.WaitForChildrenAsync(parent.Agent);
+        await first.WhenIdleStarted.Task;
+        second.Status = AgentStatus.Running;
+        second.IdleGate = secondGate.Task;
+        first.Status = AgentStatus.Idle;
+        firstGate.TrySetResult();
+        var progress = await Task.WhenAny(waiting, second.WhenIdleStarted.Task);
+        var rechecked = progress == second.WhenIdleStarted.Task;
+        var remainedPending = !waiting.IsCompleted;
+
+        second.Status = AgentStatus.Idle;
+        secondGate.TrySetResult();
+        var joined = await waiting;
+        await ctx.Fiber.DisposeAsync();
+
+        Assert.True(rechecked);
+        Assert.True(remainedPending);
+        Assert.True(joined);
+    }
+
+    [Fact]
+    public async Task T2561FiberTeardownCancelsAnActiveWait()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        await registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
+        factory.BySession["c"].Status = AgentStatus.Running;
+        factory.BySession["c"].IdleGate = new TaskCompletionSource().Task;
+        var waiter = new SubagentWaiter(ctx);
+
+        var waiting = waiter.WaitForChildrenAsync(parent.Agent);
+        await factory.BySession["c"].WhenIdleStarted.Task;
+        await ctx.Fiber.DisposeAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => waiting.WaitAsync(TimeSpan.FromSeconds(2)));
+    }
+
+    [Fact]
+    public async Task T2563FiberTeardownWaitsForMaterializationRelease()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        factory.PauseBeforeEnter = true;
+        var creating = registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
+        await factory.FactoryEntered.Task;
+        var waiter = new SubagentWaiter(ctx);
+        var waiting = waiter.WaitForChildrenAsync(parent.Agent);
+        var teardown = ctx.Fiber.DisposeAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => waiting.WaitAsync(TimeSpan.FromSeconds(2)));
+        var teardownWaited = !teardown.IsCompleted;
+
+        factory.ReleaseFactory.TrySetResult();
+        var child = await creating;
+        await teardown;
+        await child.Dispose();
+
+        Assert.True(teardownWaited);
     }
 
     private static (Context Ctx, AgentRegistry Registry, FakeFactory Factory) CreateRegistry()
@@ -63,49 +369,121 @@ public sealed class SubagentWaiterTests
     private static CreateAgentOptions NewOptions(string id, IAgent? parent = null) =>
         new() { SessionId = new SessionId(id), ParentAgent = parent, AgentOptions = new AgentOptions() };
 
+    private static UserMessage ParkedMessage(string id) =>
+        new(new MessageId(id), [], UserMessageSource.Instance);
+
     private sealed class FakeFactory(AgentRegistry registry) : AgentFactory
     {
         public Dictionary<string, FakeAgent> BySession { get; } = new(StringComparer.Ordinal);
 
-        public Task<AgentHandle> CreateAgentAsync(Context ownerCtx, CreateAgentOptions options)
+        public TaskCompletionSource FactoryEntered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseFactory { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Exception? CreateFailure { get; set; }
+
+        public bool PauseResumeBeforeEnter { get; set; }
+
+        public TaskCompletionSource ResumeFactoryEntered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseResumeFactory { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool PauseBeforeEnter { get; set; }
+
+        public bool SeedCreatedAgents { get; set; } = true;
+
+        public async Task<AgentHandle> CreateAgentAsync(Context ownerCtx, CreateAgentOptions options)
         {
-            var agent = new FakeAgent(options.SessionId.Value);
+            if (PauseBeforeEnter)
+            {
+                FactoryEntered.TrySetResult();
+                await ReleaseFactory.Task;
+            }
+
+            if (CreateFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            var agent = new FakeAgent(options.SessionId.Value, ownerCtx);
+            if (SeedCreatedAgents)
+            {
+                agent.Inbox.Append(InboxTarget.NextStep, ParkedMessage(options.SessionId.Value + "-queued"));
+            }
+
             var detach = registry.Enter(agent, options.ParentAgent);
             BySession[options.SessionId.Value] = agent;
-            return Task.FromResult(new AgentHandle(agent, () =>
+            return StoreHandle(options.SessionId.Value, agent, detach);
+        }
+
+        public Dictionary<string, AgentHandle> Handles { get; } = new(StringComparer.Ordinal);
+
+        public async Task<AgentHandle> ResumeAsync(Context ownerCtx, ResumeAgentOptions options)
+        {
+            if (PauseResumeBeforeEnter)
+            {
+                ResumeFactoryEntered.TrySetResult();
+                await ReleaseResumeFactory.Task;
+            }
+
+            var id = options.ResumeSessionId.Value;
+            var agent = new FakeAgent(id, ownerCtx);
+            if (SeedCreatedAgents)
+            {
+                agent.Inbox.Append(InboxTarget.NextStep, ParkedMessage(id + "-queued"));
+            }
+
+            var detach = registry.Enter(agent, options.ParentAgent);
+            BySession[id] = agent;
+            return StoreHandle(id, agent, detach);
+        }
+
+        private AgentHandle StoreHandle(string id, FakeAgent agent, Action detach)
+        {
+            var handle = new AgentHandle(agent, () =>
             {
                 detach();
                 return Task.CompletedTask;
-            }));
+            });
+            Handles[id] = handle;
+            return handle;
+        }
+    }
+
+    private sealed class FakeInbox(IAgentEventDispatch dispatch) : IInbox
+    {
+        private readonly List<UserMessage> _nextTurn = [];
+
+        private readonly List<UserMessage> _nextStep = [];
+
+        public IReadOnlyList<UserMessage> NextTurn => _nextTurn.ToArray();
+
+        public IReadOnlyList<UserMessage> NextStep => _nextStep.ToArray();
+
+        public bool HasPending => _nextTurn.Count > 0 || _nextStep.Count > 0;
+
+        public void Clear() => throw new NotSupportedException();
+
+        public IReadOnlyList<UserMessage> Splice(
+            InboxTarget target,
+            int start,
+            int deleteCount,
+            IReadOnlyList<UserMessage> inserted) =>
+            throw new NotSupportedException("wait never splices");
+
+        public IReadOnlyList<UserMessage> Claim(InboxTarget target, long turn) =>
+            throw new NotSupportedException("wait never claims");
+
+        public void Append(InboxTarget target, UserMessage message)
+        {
+            (target == InboxTarget.NextTurn ? _nextTurn : _nextStep).Add(message);
+            dispatch.Emit(AgentInboxEvents.Inserted, message);
         }
 
-        public Task<AgentHandle> ResumeAsync(Context ownerCtx, ResumeAgentOptions options) =>
-            throw new NotSupportedException("this fixture only creates agents");
-    }
-
-    private sealed class FakeInbox : IInbox
-    {
-        public IReadOnlyList<UserMessage> NextTurn { get; } = [];
-
-        public IReadOnlyList<UserMessage> NextStep { get; } = [];
-
-        public bool HasPending => false;
-
-        public void Clear() => throw new NotSupportedException();
-
-        public IReadOnlyList<UserMessage> Splice(
-            InboxTarget target,
-            int start,
-            int deleteCount,
-            IReadOnlyList<UserMessage> inserted) =>
-            throw new NotSupportedException("wait never splices");
-
-        public IReadOnlyList<UserMessage> Claim(InboxTarget target, long turn) =>
-            throw new NotSupportedException("wait never claims");
-
-        public void Append(InboxTarget target, UserMessage message) =>
-            throw new NotSupportedException("wait never appends");
-
         public void Prepend(InboxTarget target, UserMessage message) =>
             throw new NotSupportedException("wait never prepends");
 
@@ -115,78 +493,80 @@ public sealed class SubagentWaiterTests
         public bool Remove(MessageId messageId) => throw new NotSupportedException("wait never removes");
     }
 
-    private sealed class ParkedInbox : IInbox
+    private sealed class FakeAgent : IAgent
     {
-        private static readonly UserMessage Parked = new(
-            new MessageId("parked"), [], UserMessageSource.Instance);
+        private readonly AgentEvents _events;
+        private readonly FakeInbox _inbox;
+        private AgentStatus _status = AgentStatus.Idle;
 
-        public IReadOnlyList<UserMessage> NextTurn => [Parked];
-
-        public IReadOnlyList<UserMessage> NextStep => [];
-
-        public bool HasPending => true;
-
-        public void Clear() => throw new NotSupportedException();
-
-        public IReadOnlyList<UserMessage> Splice(
-            InboxTarget target,
-            int start,
-            int deleteCount,
-            IReadOnlyList<UserMessage> inserted) =>
-            throw new NotSupportedException("wait never splices");
-
-        public IReadOnlyList<UserMessage> Claim(InboxTarget target, long turn) =>
-            throw new NotSupportedException("wait never claims");
-
-        public void Append(InboxTarget target, UserMessage message) =>
-            throw new NotSupportedException("wait never appends");
-
-        public void Prepend(InboxTarget target, UserMessage message) =>
-            throw new NotSupportedException("wait never prepends");
-
-        public bool Replace(MessageId messageId, UserMessage newMessage) =>
-            throw new NotSupportedException("wait never replaces");
-
-        public bool Remove(MessageId messageId) => throw new NotSupportedException("wait never removes");
-    }
-
-    private sealed class FakeAgent(string id) : IAgent
-    {
-        public int WhenIdleCalls { get; private set; }
+        public FakeAgent(string id, Context ctx)
+        {
+            Id = new SessionId(id);
+            Ctx = ctx;
+            Session = Session.Create(Id);
+            _events = AgentEvents.For(ctx, this);
+            _inbox = new FakeInbox(new AgentEventDispatch(ctx, this));
+        }
 
         public Task? IdleGate { get; set; }
 
-        public IInbox Inbox { get; set; } = new FakeInbox();
+        public Exception? IdleFailure { get; set; }
 
-        public SessionId Id { get; } = new(id);
+        private int _idleFailurePending = 1;
+
+        public TaskCompletionSource WhenIdleStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IInbox Inbox => _inbox;
+
+        public SessionId Id { get; }
 
         public AgentOptions Options => new();
 
-        public Session Session { get; } = Session.Create(new SessionId(id));
+        public Session Session { get; }
 
-        public AgentStatus Status => AgentStatus.Idle;
+        public AgentStatus Status
+        {
+            get => _status;
+            set
+            {
+                _status = value;
+                _events.EmitStatus(value);
+            }
+        }
 
-        public Context Ctx { get; } = new();
+        public Context Ctx { get; }
 
         public void Cancel(AgentCancelCause cause, CancelOptions? options = null) =>
             throw new NotSupportedException();
 
         public async Task WhenIdleAsync()
         {
-            WhenIdleCalls += 1;
+            WhenIdleStarted.TrySetResult();
+            if (IdleFailure is { } failure && Interlocked.Exchange(ref _idleFailurePending, 0) == 1)
+            {
+                throw failure;
+            }
+
             if (IdleGate is not null) await IdleGate;
         }
 
         public Task<T> RunMaintenanceAsync<T>(Func<CancellationToken, Task<T>> task) =>
             throw new NotSupportedException();
 
-        public void Send(UserMessage message, InboxTarget target, bool wakeup) =>
-            throw new NotSupportedException();
+        public void Send(UserMessage message, InboxTarget target, bool wakeup)
+        {
+            _inbox.Append(target, message);
+            if (wakeup)
+            {
+                Status = AgentStatus.Running;
+            }
+        }
 
-        public void Followup(UserMessage message) => throw new NotSupportedException();
+        public void Followup(UserMessage message) => Send(message, InboxTarget.NextTurn, true);
 
-        public void Steer(UserMessage message) => throw new NotSupportedException();
+        public void Steer(UserMessage message) => Send(message, InboxTarget.NextStep, true);
 
-        public void Inject(UserMessage message) => throw new NotSupportedException();
+        public void Inject(UserMessage message) => Send(message, InboxTarget.NextStep, false);
     }
 }

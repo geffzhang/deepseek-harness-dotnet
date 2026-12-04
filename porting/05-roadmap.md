@@ -58091,3 +58091,30 @@ new 补 additionalDirectories 门；空列表放行、非空 -32602；resume 同
 
 新增 SessionTitleInput；只收非空人类文本，保留 first/count/lastSeq 并校验 checkpoint 形状。
 手工变异 4/4；差异账仍受阻，AOT 未验证；全量沿用 8988/13/0。
+
+## §827 已落：N016 子代理等待的生命周期收敛（2026-12-04）
+
+`AgentRegistry` 在 create/resume 调用工厂前登记 materialization lease；注册完成、失败或取消都会结算。
+协调器保留对象身份的运行时 ancestry，等待通过版本化快照追踪仍在 registry 的后代；中间父代理摘除后，
+已发布孙代理仍可被祖先 wait 发现。wait 只 join active 后代和 pending materialization；仅有 idle/parked
+inbox 的代理不阻塞完成、不会被清空，且不算已 join 工作。Fiber teardown 会取消活动等待并排空未完成的 lease。
+
+Release 判据：`Dsh.AgentLoop.Tests` **596/596**、`Dsh.Sdk.Tests` **132/132**；新增 create/resume、
+发布/回滚、parked-only、sibling revival、teardown drain 与 JSON-RPC `session/wait` 生产接线覆盖。
+本轮只跑这两个完整测试工程，未重跑全量 71 工程、架构护栏、AOT 或差异账检查。
+这只是 wait 生命周期切片，不是完整子代理运行时；唤醒/排空等其余上游契约仍需逐项核对。
+N016 保持 `gap`；ACP 与 N008 状态未变。
+
+## §828 已落：N016 idle-empty-inbox 子代理 poke 收敛（2026-12-04）
+
+`AgentRegistry` 按 agent carrier 监听 live status 与 inbox inserted/discarded/claimed，代理撤下时释放监听。
+`session/wait` 对所有非 Idle 后代继续等待 idle；Idle 且有 pending inbox 的后代按 parked child 跳过，
+Idle 且 inbox 为空的后代则等待生命周期变化并重扫。直接 `Inject` 保留消息并通过 inserted 通知唤醒 wait；
+active 等待期间也会因生命周期变化重扫，以免错过 sibling revival 或 poke。
+
+Release 判据：`Dsh.AgentLoop.Tests` **599/599**、`Dsh.Sdk.Tests` **132/132**、
+`Dsh.Architecture.Tests` **39/39**（含 T2564 idle-empty-inbox 等待至 detach、T2565 直接 injection poke、
+T2566 `WhenIdleAsync` 异常原样传播；三条新用例均先红后绿）；差异账 462 条、0 硬错误，
+`git diff --check` 通过。
+本轮未跑全量 71 工程或 AOT。N016 仍为 `gap`：AgentLoop 当前没有上游 activation final-result 的对应概念；
+该契约尚未完整闭合。ACP 与 N008 状态未变。

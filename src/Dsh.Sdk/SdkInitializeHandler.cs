@@ -124,10 +124,9 @@ namespace Dsh.Sdk;
 /// 'unknown SDK session: ' + params.sessionId)` 由必填的
 /// <see cref="ISdkSessionDirectory"/> 承接，宿主装配根注入
 /// <see cref="AgentRegistrySessionDirectory"/>（读 `AgentRegistry`，不另造平行表）。
-/// `wait` 在 `RequireInitialized()` 之后查目录，缺席抛逐字消息、在场**照旧 fail-loud**
-/// （绝不返回 `{}` 冒充 `wait` 完成）；`wait` 仍不受 §398 的 `shuttingDown` 门影响。
-/// `whenIdle`／`subagents.waitForChildren` 与其余六个 handler 的业务实现仍是 `N016` 的 `gap`，
-/// 形状差见 `N021`。
+/// `wait` 在 `RequireInitialized()` 之后查目录，缺席抛逐字消息；在场时按既有顺序等待代理 idle、
+/// join 子代理工作并复检 seq/status/failure，成功返回 `{}`。`wait` 仍不受 §398 的
+/// `shuttingDown` 门影响。完整 SDK 方法表与全部子代理运行时行为仍留在 N016 的 `gap`。
 /// </para>
 /// <para>
 /// ⚠️ **【§408 时效标注】`session/prompt` 现在有了活代理复检半边**：上游
@@ -461,8 +460,7 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     /// throw new Error('unknown SDK session: ' + params.sessionId)`。
     /// 顺序是 **闸门 → 目录 → fail-loud**：未初始化时仍先抛 `not initialized`；
     /// shutdown 之后目录照查（不受 §398 门影响），缺席仍抛 `unknown SDK session`。
-    /// 在场**照旧** `NotSupportedException` fail-loud —— 上游随后还要 `whenIdle()` 与
-    /// `subagents.waitForChildren`，那些是 `N016` 的 `gap`，这里绝不返回 `{}` 冒充完成。
+    /// 在场时进入上游顺序的 idle / seq / descendant-join 循环；完整 N016 兼容面仍未闭合。
     /// </para>
     /// </remarks>
     public async Task<JsonNode?> SessionWaitAsync(string sessionId)
@@ -473,17 +471,8 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
             throw new InvalidOperationException("unknown SDK session: " + sessionId);
         }
 
-        // ⚠️ **这是退化实现，不是"等子代理"已经实现。**
-        //
-        // 上游的循环里有四步：`assertLiveAgent` → `whenIdle` → 记 `seq` →
-        // `subagents.waitForChildren(agent)` → 再 `assertLiveAgent`，四个条件同时成立才返回。
-        //
-        // 本仓**没有子代理运行时**（`SubagentRuntime` 整包 5143 行，10 个核心概念一个都没有，
-        // 见 §612 的评估）。所以 `waitForChildren` 那一半按"空集"处理：
-        // **一个没有子代理的宿主，"等所有子代理"就是对空集等待，立即返回"没有孩子"**。
-        //
-        // 这不是凑数——它是这个部署形态下的**准确答案**。将来真做子代理时，
-        // 这个方法的循环体要补上那一步，而且必须补：那时的 `false` 会是错的。
+        // 保持 SDK 外层顺序不变：先 idle、读取 seq、join 后代，再复检 live/status/seq 与失败。
+        // 生产 waiter 由 SdkServer 装配；完整 N016 子代理运行时仍未实现。
         while (true)
         {
             RequireLiveAgent(sessionId);

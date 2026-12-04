@@ -72,6 +72,8 @@ public sealed class AgentRegistry
 
     private readonly Context _ctx;
 
+    private readonly SubagentLifecycle _subagentLifecycle;
+
     /// <summary>活条目表，<b>键序就是登记顺序</b>（<see cref="List"/> 与 <see cref="Roots"/> 由此取序）。</summary>
     /// <remarks>
     /// <b>用有序字典不是为了好看。</b> 上游是 <c>Map</c>，而 <c>list()</c>／<c>roots()</c> 的返回顺序
@@ -147,6 +149,7 @@ public sealed class AgentRegistry
     {
         ArgumentNullException.ThrowIfNull(ctx);
         _ctx = ctx;
+        _subagentLifecycle = new SubagentLifecycle(this);
         ctx.Provide(ServiceName, this);
         ctx.Effect(
             () => new Effect.Disposers(
@@ -157,6 +160,7 @@ public sealed class AgentRegistry
                     CloseInitiators();
                     return ValueTask.CompletedTask;
                 },
+                () => new ValueTask(_subagentLifecycle.DisposeAsync()),
             ]),
             "agents.initiatorLifecycle()");
     }
@@ -504,6 +508,7 @@ public sealed class AgentRegistry
 
         var carrier = AgentEvents.Carrier(agent);
         var entry = new AgentEntry(id, agent, owner, carrier);
+        bool observeChanges;
 
         // 查表与写入必须在同一把锁里：两个线程同时走到这里时，中间那一格就是"同 id 两条生命周期"。
         lock (_storeGate)
@@ -514,6 +519,26 @@ public sealed class AgentRegistry
             }
 
             _store[id] = entry;
+            observeChanges = _subagentLifecycle.AgentEntered(agent, owner);
+        }
+
+        if (observeChanges)
+        {
+            entry.EventSubscriptions =
+            [
+                _ctx.Filtered(carrier.Admits).On(
+                    AgentEventNames.Status,
+                    _ => NotifyAgentChanged(agent)),
+                _ctx.Filtered(carrier.Admits).On(
+                    AgentInboxEvents.Inserted,
+                    _ => NotifyAgentChanged(agent)),
+                _ctx.Filtered(carrier.Admits).On(
+                    AgentInboxEvents.Discarded,
+                    _ => NotifyAgentChanged(agent)),
+                _ctx.Filtered(carrier.Admits).On(
+                    AgentInboxEvents.Claimed,
+                    _ => NotifyAgentChanged(agent)),
+            ];
         }
 
         var entered = true;
@@ -708,7 +733,9 @@ public sealed class AgentRegistry
         // **"没有工厂"走被拒的任务，不是同步抛。** 上游 `async create()` 的形状就是这个：
         // 调用方在 `try { await … }` 里两边写法都能接住，但"不 await 就调用"的差别是实打实的
         // ——同步抛会从调用点冒出来，而被拒的任务只有等它的人才看得见。
-        return await RequireFactory().CreateAgentAsync(ownerCtx, options).ConfigureAwait(false);
+        var factory = RequireFactory();
+        using var materialization = _subagentLifecycle.BeginMaterialization(options.ParentAgent);
+        return await factory.CreateAgentAsync(ownerCtx, options).ConfigureAwait(false);
     }
 
     /// <summary>通过登记的工厂在一个已持久化的会话上恢复代理。</summary>
@@ -721,8 +748,12 @@ public sealed class AgentRegistry
         ArgumentNullException.ThrowIfNull(ownerCtx);
         ArgumentNullException.ThrowIfNull(options);
 
-        return await RequireFactory().ResumeAsync(ownerCtx, options).ConfigureAwait(false);
+        var factory = RequireFactory();
+        using var materialization = _subagentLifecycle.BeginMaterialization(options.ParentAgent);
+        return await factory.ResumeAsync(ownerCtx, options).ConfigureAwait(false);
     }
+
+    internal SubagentLifecycle SubagentLifecycle => _subagentLifecycle;
 
     private AgentFactory RequireFactory() =>
         _factory ?? throw new InvalidOperationException(NoFactoryMessage);
@@ -745,6 +776,13 @@ public sealed class AgentRegistry
             _store.Remove(entry.Id);
         }
 
+        foreach (var subscription in entry.EventSubscriptions)
+        {
+            subscription.Dispose();
+        }
+
+        _subagentLifecycle.AgentDetached(entry.Agent);
+
         // 在公告之前就回滚掉的插入从来没有被外部创建过，发销毁会造出一条不可能的边。
         // 标记在创建分发之前就写好了：如果后面的某个创建监听器抛错，早先的监听器
         // 可能已经看见过它，那就必须再看见销毁。
@@ -754,6 +792,12 @@ public sealed class AgentRegistry
         }
 
         EmitDisposed(entry);
+    }
+
+    private object? NotifyAgentChanged(IAgent agent)
+    {
+        _subagentLifecycle.AgentChanged(agent);
+        return null;
     }
 
     /// <summary>通过条目那个稳定的载体发成对的销毁边。</summary>
@@ -817,6 +861,8 @@ public sealed class AgentRegistry
         public IAgent? Owner { get; } = owner;
 
         public ScopedCarrier Carrier { get; } = carrier;
+
+        public IEffectHandle[] EventSubscriptions { get; set; } = [];
 
         /// <summary>创建公告已经开始过（含"只交付了一半"）。</summary>
         public bool Announced { get; set; }
