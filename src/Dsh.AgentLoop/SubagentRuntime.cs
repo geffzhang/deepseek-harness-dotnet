@@ -25,6 +25,10 @@ public sealed class SubagentActivation
     private readonly CancellationTokenSource _closing = new();
     private readonly TaskCompletionSource<SubagentResult> _result =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource _failureChanged = NewSignal();
+    private SessionLogOffset? _failureAt;
+    private IEffectHandle? _agentErrorObserver;
+    private IEffectHandle? _sessionEventObserver;
     private Task? _closeTask;
     private Exception? _settlementFailure;
 
@@ -75,6 +79,17 @@ public sealed class SubagentActivation
         }
     }
 
+    internal bool HasUnrepresentedFailure
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _failureAt is not null;
+            }
+        }
+    }
+
     internal bool IsClosing
     {
         get
@@ -84,6 +99,108 @@ public sealed class SubagentActivation
                 return _closeTask is not null;
             }
         }
+    }
+
+    internal void InstallFailureObservers(Context ownerCtx)
+    {
+        var agentErrorObserver = ownerCtx.On(AgentEventNames.Error, args =>
+        {
+            if (args.Length > 0
+                && args[0] is AgentErrorPayload payload
+                && ReferenceEquals(payload.Agent, Handle.Agent))
+            {
+                SetFailureAt(Handle.Agent.Session.Seq);
+            }
+
+            return null;
+        });
+
+        try
+        {
+            var sessionEventObserver = ownerCtx.On(SessionStore.EventEvent, args =>
+            {
+                if (args.Length > 1
+                    && ReferenceEquals(args[0], Handle.Agent.Session)
+                    && args[1] is TurnEndEvent end)
+                {
+                    ClearFailureAt(end);
+                }
+
+                return null;
+            });
+
+            lock (_gate)
+            {
+                _agentErrorObserver = agentErrorObserver;
+                _sessionEventObserver = sessionEventObserver;
+            }
+        }
+        catch
+        {
+            agentErrorObserver.Dispose();
+            throw;
+        }
+    }
+
+    internal async Task DisposeFailureObserversAsync()
+    {
+        IEffectHandle? agentErrorObserver;
+        IEffectHandle? sessionEventObserver;
+        lock (_gate)
+        {
+            agentErrorObserver = _agentErrorObserver;
+            sessionEventObserver = _sessionEventObserver;
+            _agentErrorObserver = null;
+            _sessionEventObserver = null;
+        }
+
+        Exception? failure = null;
+        if (agentErrorObserver is not null)
+        {
+            try
+            {
+                await agentErrorObserver.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                failure = error;
+            }
+        }
+
+        if (sessionEventObserver is not null)
+        {
+            try
+            {
+                await sessionEventObserver.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                failure = failure is null ? error : new AggregateException(failure, error);
+            }
+        }
+
+        if (failure is not null)
+        {
+            ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+    }
+
+    internal Task WaitForFailureChangeAsync(
+        bool observedHasFailure,
+        CancellationToken cancellationToken)
+    {
+        Task changed;
+        lock (_gate)
+        {
+            if ((_failureAt is not null) != observedHasFailure)
+            {
+                return Task.CompletedTask;
+            }
+
+            changed = _failureChanged.Task;
+        }
+
+        return changed.WaitAsync(cancellationToken);
     }
 
     private Task BeginClose(
@@ -123,6 +240,44 @@ public sealed class SubagentActivation
             completion.TrySetException(failure);
         }
     }
+
+    private void SetFailureAt(SessionLogOffset failureAt)
+    {
+        lock (_gate)
+        {
+            if (_failureAt == failureAt)
+            {
+                return;
+            }
+
+            _failureAt = failureAt;
+            SignalFailureChange();
+        }
+    }
+
+    private void ClearFailureAt(TurnEndEvent end)
+    {
+        lock (_gate)
+        {
+            if (_failureAt is not { } failureAt || end.Seq.Value < failureAt.Value)
+            {
+                return;
+            }
+
+            _failureAt = null;
+            SignalFailureChange();
+        }
+    }
+
+    private void SignalFailureChange()
+    {
+        var previous = _failureChanged;
+        _failureChanged = NewSignal();
+        previous.TrySetResult();
+    }
+
+    private static TaskCompletionSource NewSignal() =>
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
 
 /// <summary>Production local-only implementation of <see cref="ISubagentRuntime"/>.</summary>
@@ -179,17 +334,30 @@ public sealed class SubagentRuntime : ISubagentRuntime
             throw failure;
         }
 
+        var activation = new SubagentActivation(handle, outputStart, CloseActivationAsync);
         try
         {
+            activation.InstallFailureObservers(ownerCtx);
             handle.Agent.Followup(initialMessage);
         }
         catch (Exception failure)
         {
+            try
+            {
+                await activation.DisposeFailureObserversAsync().ConfigureAwait(false);
+            }
+            catch (Exception cleanupFailure)
+            {
+                _ctx.Logger.Log(
+                    LogLevel.Warning,
+                    $"subagent \"{handle.Agent.Id}\" startup observer cleanup failed after {failure.GetType().Name}");
+                _ctx.Logger.Error(cleanupFailure);
+            }
+
             await RollbackFailedStartAsync(handle, failure).ConfigureAwait(false);
             throw;
         }
 
-        var activation = new SubagentActivation(handle, outputStart, CloseActivationAsync);
         _ = ObserveNaturalSettlementAsync(activation, registry.SubagentLifecycle);
         return activation;
     }
@@ -272,13 +440,28 @@ public sealed class SubagentRuntime : ISubagentRuntime
                 continue;
             }
 
-            if (child.Inbox.HasPending
+            var hasPendingInbox = child.Inbox.HasPending;
+            var hasUnrepresentedFailure = activation.HasUnrepresentedFailure;
+            if ((hasPendingInbox && !hasUnrepresentedFailure)
                 || snapshot.Pending.Count > 0
                 || snapshot.Descendants.Count > 0
                 || snapshot.Settlements.Count > 0)
             {
-                await lifecycle.WaitForChangeAsync(snapshot.Version, cancellationToken)
-                    .ConfigureAwait(false);
+                var lifecycleChange = lifecycle.WaitForChangeAsync(snapshot.Version, cancellationToken);
+                if (hasPendingInbox && !hasUnrepresentedFailure)
+                {
+                    var failureChange = activation.WaitForFailureChangeAsync(
+                        hasUnrepresentedFailure,
+                        cancellationToken);
+                    await Task.WhenAny(lifecycleChange, failureChange)
+                        .WaitAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    await lifecycleChange.ConfigureAwait(false);
+                }
+
                 continue;
             }
 
@@ -319,11 +502,23 @@ public sealed class SubagentRuntime : ISubagentRuntime
         Exception? captureFailure = null;
         try
         {
-            result = SubagentRunResult.Capture(handle.Agent.Session.SnapshotEvents(activation.OutputStart));
+            result = SubagentRunResult.Capture(
+                handle.Agent.Session.SnapshotEvents(activation.OutputStart),
+                activation.HasUnrepresentedFailure);
         }
         catch (Exception failure)
         {
             captureFailure = failure;
+        }
+
+        Exception? observerDisposalFailure = null;
+        try
+        {
+            await activation.DisposeFailureObserversAsync().ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            observerDisposalFailure = failure;
         }
 
         Exception? disposalFailure = null;
@@ -343,7 +538,10 @@ public sealed class SubagentRuntime : ISubagentRuntime
         var lateInputFailure = settlement?.InputInsertedAfterBegin == true
             ? new InvalidOperationException("subagent received new input while its activation was settling")
             : null;
-        var resultFailure = captureFailure ?? activation.SettlementFailure ?? lateInputFailure;
+        var resultFailure = captureFailure
+            ?? observerDisposalFailure
+            ?? activation.SettlementFailure
+            ?? lateInputFailure;
         if (resultFailure is not null)
         {
             activation.ResultSource.TrySetException(resultFailure);
@@ -361,6 +559,11 @@ public sealed class SubagentRuntime : ISubagentRuntime
         if (captureFailure is not null)
         {
             ExceptionDispatchInfo.Capture(captureFailure).Throw();
+        }
+
+        if (observerDisposalFailure is not null)
+        {
+            ExceptionDispatchInfo.Capture(observerDisposalFailure).Throw();
         }
     }
 

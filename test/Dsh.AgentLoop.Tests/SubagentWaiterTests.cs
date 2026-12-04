@@ -445,6 +445,8 @@ public sealed class SubagentWaiterTests
 
         public Exception? FollowupFailure { get; set; }
 
+        public Exception? ErrorOnFollowup { get; set; }
+
         public bool PauseResumeBeforeEnter { get; set; }
 
         public TaskCompletionSource ResumeFactoryEntered { get; } =
@@ -490,6 +492,7 @@ public sealed class SubagentWaiterTests
 
             var agent = new FakeAgent(options.SessionId.Value, ownerCtx);
             agent.FollowupFailure = FollowupFailure;
+            agent.ErrorOnFollowup = ErrorOnFollowup;
             if (SeedCreatedAgents)
             {
                 agent.Inbox.Append(InboxTarget.NextStep, ParkedMessage(options.SessionId.Value + "-queued"));
@@ -621,6 +624,8 @@ public sealed class SubagentWaiterTests
 
         public Exception? FollowupFailure { get; set; }
 
+        public Exception? ErrorOnFollowup { get; set; }
+
         private int _idleFailurePending = 1;
 
         public TaskCompletionSource WhenIdleStarted { get; } =
@@ -690,7 +695,22 @@ public sealed class SubagentWaiterTests
                 throw failure;
             }
 
+            if (ErrorOnFollowup is { } error)
+            {
+                _events.EmitError(1, 1, error);
+            }
+
             Send(message, InboxTarget.NextTurn, true);
+        }
+
+        public void EmitError(Exception failure) =>
+            _events.EmitError(1, 1, failure);
+
+        public SessionEvent AppendAndEmit(SessionEvent candidate)
+        {
+            var committed = Session.Append(candidate);
+            Ctx.Emit(SessionStore.EventEvent, Session, committed);
+            return committed;
         }
 
         public void CompleteWork()

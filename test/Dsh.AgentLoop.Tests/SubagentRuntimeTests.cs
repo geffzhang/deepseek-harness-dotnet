@@ -352,4 +352,269 @@ public sealed class SubagentRuntimeTests
             await ctx.Fiber.DisposeAsync();
         }
     }
+
+    [Fact]
+    public async Task T2584AgentErrorDuringInitialFollowupIsCaptured()
+    {
+        var (ctx, registry, factory) = SubagentWaiterTests.CreateRegistry();
+        factory.SeedCreatedAgents = false;
+        factory.ErrorOnFollowup = new InvalidOperationException("initial followup failed");
+        var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
+
+        try
+        {
+            var activation = await new SubagentRuntime(ctx).StartLocalAsync(
+                ctx,
+                parent.Agent,
+                SubagentWaiterTests.NewOptions("child"),
+                SubagentWaiterTests.ParkedMessage("initial"));
+            var child = factory.BySession["child"];
+            child.CompleteWork();
+
+            var result = await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Equal(SubagentStopReason.Error, result.StopReason);
+            Assert.Null(registry.Get(activation.ChildId));
+        }
+        finally
+        {
+            if (factory.Handles.TryGetValue("child", out var handle)) await handle.Dispose();
+            await parent.Dispose();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task T2585UnrepresentedFailureAllowsNaturalSettlementWithParkedInput()
+    {
+        var (ctx, registry, factory) = SubagentWaiterTests.CreateRegistry();
+        factory.SeedCreatedAgents = false;
+        factory.ErrorOnFollowup = new InvalidOperationException("initial followup failed");
+        var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
+
+        try
+        {
+            var activation = await new SubagentRuntime(ctx).StartLocalAsync(
+                ctx,
+                parent.Agent,
+                SubagentWaiterTests.NewOptions("child"),
+                SubagentWaiterTests.ParkedMessage("initial"));
+            var child = factory.BySession["child"];
+            var parked = SubagentWaiterTests.ParkedMessage("parked");
+            child.FinishInitialWorkAndPark(parked);
+
+            var result = await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Equal(SubagentStopReason.Error, result.StopReason);
+            Assert.Contains(parked, child.Inbox.NextTurn);
+            Assert.Null(registry.Get(activation.ChildId));
+        }
+        finally
+        {
+            if (factory.Handles.TryGetValue("child", out var handle)) await handle.Dispose();
+            await parent.Dispose();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task T2586CommittedTurnEndAtOrAfterFailureOffsetClearsFailure()
+    {
+        var (ctx, registry, factory) = SubagentWaiterTests.CreateRegistry();
+        factory.SeedCreatedAgents = false;
+        var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
+        var activation = await new SubagentRuntime(ctx).StartLocalAsync(
+            ctx,
+            parent.Agent,
+            SubagentWaiterTests.NewOptions("child"),
+            SubagentWaiterTests.ParkedMessage("initial"));
+        var child = factory.BySession["child"];
+
+        try
+        {
+            child.Session.Append(new TurnStartEvent(1));
+            child.EmitError(new InvalidOperationException("child failed"));
+            child.AppendAndEmit(new TurnEndEvent(1, new CompletedTurnEnd()));
+            child.FinishInitialWorkAndPark(SubagentWaiterTests.ParkedMessage("parked"));
+            Assert.False(activation.Result.IsCompleted);
+            child.CompleteWork();
+
+            var result = await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Equal(SubagentStopReason.Completed, result.StopReason);
+            Assert.Null(registry.Get(activation.ChildId));
+        }
+        finally
+        {
+            if (factory.Handles.TryGetValue("child", out var handle)) await handle.Dispose();
+            await parent.Dispose();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task T2587ForeignAgentErrorDoesNotSetActivationFailure()
+    {
+        var (ctx, registry, factory) = SubagentWaiterTests.CreateRegistry();
+        factory.SeedCreatedAgents = false;
+        var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
+        var activation = await new SubagentRuntime(ctx).StartLocalAsync(
+            ctx,
+            parent.Agent,
+            SubagentWaiterTests.NewOptions("child"),
+            SubagentWaiterTests.ParkedMessage("initial"));
+        var child = factory.BySession["child"];
+
+        try
+        {
+            child.FinishInitialWorkAndPark(SubagentWaiterTests.ParkedMessage("parked"));
+            AgentEvents.For(ctx, parent.Agent).EmitError(
+                1, 1, new InvalidOperationException("parent failed"));
+            Assert.False(activation.Result.IsCompleted);
+
+            child.EmitError(new InvalidOperationException("child failed"));
+            var result = await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Equal(SubagentStopReason.Error, result.StopReason);
+            Assert.Null(registry.Get(activation.ChildId));
+        }
+        finally
+        {
+            if (factory.Handles.TryGetValue("child", out var handle)) await handle.Dispose();
+            await parent.Dispose();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task T2588ForeignOrOlderSessionEventsDoNotClearFailure()
+    {
+        var (ctx, registry, factory) = SubagentWaiterTests.CreateRegistry();
+        factory.SeedCreatedAgents = false;
+        var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
+        var activation = await new SubagentRuntime(ctx).StartLocalAsync(
+            ctx,
+            parent.Agent,
+            SubagentWaiterTests.NewOptions("child"),
+            SubagentWaiterTests.ParkedMessage("initial"));
+        var child = factory.BySession["child"];
+
+        try
+        {
+            child.Session.Append(new TurnStartEvent(1));
+            child.EmitError(new InvalidOperationException("child failed"));
+            ctx.Emit(
+                SessionStore.EventEvent,
+                child.Session,
+                new TurnEndEvent(1, new CompletedTurnEnd()) { Seq = new SessionSeq(0) });
+            ctx.Emit(
+                SessionStore.EventEvent,
+                child.Session,
+                new TurnStartEvent(2) { Seq = new SessionSeq(1) });
+            ctx.Emit(
+                SessionStore.EventEvent,
+                parent.Agent.Session,
+                new TurnEndEvent(1, new CompletedTurnEnd()) { Seq = new SessionSeq(1) });
+            child.CompleteWork();
+
+            var result = await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Equal(SubagentStopReason.Error, result.StopReason);
+            Assert.Null(registry.Get(activation.ChildId));
+        }
+        finally
+        {
+            if (factory.Handles.TryGetValue("child", out var handle)) await handle.Dispose();
+            await parent.Dispose();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task T2589FailureObserversAreReleasedAfterCloseAndStartupRollback()
+    {
+        var (ctx, registry, factory) = SubagentWaiterTests.CreateRegistry();
+        factory.SeedCreatedAgents = false;
+        factory.ErrorOnFollowup = new InvalidOperationException("initial followup failed");
+        var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
+        var activation = await new SubagentRuntime(ctx).StartLocalAsync(
+            ctx,
+            parent.Agent,
+            SubagentWaiterTests.NewOptions("child"),
+            SubagentWaiterTests.ParkedMessage("initial"));
+        var child = factory.BySession["child"];
+        var errorPayload = new AgentErrorPayload
+        {
+            Agent = child,
+            Turn = 1,
+            Step = 1,
+            Error = new InvalidOperationException("probe"),
+        };
+        var turnEnd = new TurnEndEvent(1, new CompletedTurnEnd());
+
+        try
+        {
+            Assert.Single(child.Ctx.ResolveListeners(AgentEventNames.Error, errorPayload));
+            Assert.Single(child.Ctx.ResolveListeners(
+                SessionStore.EventEvent, child.Session, turnEnd));
+
+            child.CompleteWork();
+            await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Empty(child.Ctx.ResolveListeners(AgentEventNames.Error, errorPayload));
+            Assert.Empty(child.Ctx.ResolveListeners(
+                SessionStore.EventEvent, child.Session, turnEnd));
+        }
+        finally
+        {
+            if (factory.Handles.TryGetValue("child", out var handle)) await handle.Dispose();
+            await parent.Dispose();
+            await ctx.Fiber.DisposeAsync();
+        }
+
+        var (rollbackCtx, rollbackRegistry, rollbackFactory) =
+            SubagentWaiterTests.CreateRegistry();
+        rollbackFactory.SeedCreatedAgents = false;
+        var startFailure = new InvalidOperationException("initial followup failed");
+        rollbackFactory.FollowupFailure = startFailure;
+        var rollbackParent = await rollbackRegistry.CreateAsync(
+            rollbackCtx, SubagentWaiterTests.NewOptions("parent"));
+
+        try
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => new SubagentRuntime(rollbackCtx).StartLocalAsync(
+                    rollbackCtx,
+                    rollbackParent.Agent,
+                    SubagentWaiterTests.NewOptions("failed"),
+                    SubagentWaiterTests.ParkedMessage("initial")));
+            var failedChild = rollbackFactory.BySession["failed"];
+            var failedErrorPayload = new AgentErrorPayload
+            {
+                Agent = failedChild,
+                Turn = 1,
+                Step = 1,
+                Error = new InvalidOperationException("probe"),
+            };
+
+            Assert.Same(startFailure, error);
+            Assert.Empty(failedChild.Ctx.ResolveListeners(
+                AgentEventNames.Error, failedErrorPayload));
+            Assert.Empty(failedChild.Ctx.ResolveListeners(
+                SessionStore.EventEvent,
+                failedChild.Session,
+                new TurnEndEvent(1, new CompletedTurnEnd())));
+            Assert.Null(rollbackRegistry.Get(new SessionId("failed")));
+        }
+        finally
+        {
+            if (rollbackFactory.Handles.TryGetValue("failed", out var handle))
+            {
+                await handle.Dispose();
+            }
+
+            await rollbackParent.Dispose();
+            await rollbackCtx.Fiber.DisposeAsync();
+        }
+    }
 }

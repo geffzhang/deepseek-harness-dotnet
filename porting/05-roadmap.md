@@ -58155,3 +58155,19 @@ detached ancestry 仅在仍被 live descendant、materialization 或 settlement 
 `Dsh.Desktop.Host.Tests` **32/32**、`Dsh.Architecture.Tests` **39/39**，均 0 跳过、0 失败；差异账 check
 462 条、0 硬错误，`git diff --check` 通过。本轮未跑全量 71 工程或 AOT。N016 仍为 `gap`，`failureAt`
 未实现；ACP 与 N008 未变。
+
+## §832 已落：N016 本地 activation failureAt 归因（2026-12-04）
+
+`SubagentActivation` 现在在 initial Followup 前订阅精确 child 的 `agent/error` 与 Session 事件，按失败时的
+`Session.Seq` 保存 activation 私有 offset。只有同一 Session 的 durable `TurnEndEvent` 且 `Seq >= offset`
+才清除活失败；仍未被 durable 终点表示的失败将结果 stop reason 投影为 Error。启动 Followup 回滚时释放
+监听，正常关闭则在读取最终 session suffix 后释放。
+
+活失败允许 activation 在 parked inbox 仍有消息时自然结算，但不消费该消息；child 仍必须 Idle，且 live
+descendants 与 pending materialization/settlement 仍阻止结算。无活失败时保留 parked inbox 等待行为。
+T2584–T2589 覆盖 Followup 前订阅、Error 投影、parked inbox 豁免、精确 agent/Session 归属、offset 清除门槛
+以及成功关闭和启动回滚的监听清理。
+
+`Dsh.AgentLoop.Tests` Release **620/620**，0 跳过、0 失败。本轮未跑全量 71 工程或 AOT。此片只收口本地
+activation failureAt 行为，差异账单独记录为 N036；不代表完整上游 `subagents` 服务已完成。N016 整体仍为
+`gap`，ACP 与 N008 未变。
