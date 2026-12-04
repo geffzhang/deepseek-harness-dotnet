@@ -169,6 +169,27 @@ public sealed class SubagentWaiterTests
     }
 
     [Fact]
+    public async Task T2567AnIdleOwnerOfParkedDescendantsDoesNotBlockWait()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        factory.SeedCreatedAgents = false;
+        var parent = await registry.CreateAsync(ctx, NewOptions("p"));
+        var child = await registry.CreateAsync(ctx, NewOptions("c", parent.Agent));
+        var grandchild = await registry.CreateAsync(ctx, NewOptions("g", child.Agent));
+        factory.BySession["g"].Inbox.Append(InboxTarget.NextTurn, ParkedMessage("parked-grandchild"));
+        var waiter = new SubagentWaiter(ctx);
+
+        var joined = await waiter.WaitForChildrenAsync(parent.Agent).WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.False(joined);
+        Assert.Same(child.Agent, registry.Get(new SessionId("c")));
+        Assert.Same(grandchild.Agent, registry.Get(new SessionId("g")));
+        await grandchild.Dispose();
+        await child.Dispose();
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    [Fact]
     public async Task T2557WaitTracksAnUnpublishedGrandchildUntilPublishOrRollback()
     {
         await AssertGrandchildMaterializationSettlesAsync(failFactory: false);

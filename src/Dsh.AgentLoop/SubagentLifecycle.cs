@@ -96,10 +96,23 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                         && _ancestry.TryGetValue(agent, out var lineage)
                         && lineage.Contains(parent))
                     .ToArray();
+                var descendantSet = descendants.ToHashSet(ReferenceEqualityComparer.Instance);
+                var ancestorsWithDescendants = new HashSet<IAgent>(ReferenceEqualityComparer.Instance);
+                foreach (var descendant in descendants)
+                {
+                    foreach (var ancestor in _ancestry[descendant])
+                    {
+                        if (descendantSet.Contains(ancestor))
+                        {
+                            ancestorsWithDescendants.Add(ancestor);
+                        }
+                    }
+                }
+
                 var pending = _materializations
                     .Where(materialization => materialization.Lineage.Contains(parent))
                     .ToArray();
-                return new Snapshot(_version, descendants, pending);
+                return new Snapshot(_version, descendants, pending, ancestorsWithDescendants);
             }
         }
     }
@@ -221,7 +234,8 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
     internal sealed record Snapshot(
         long Version,
         IReadOnlyList<IAgent> Descendants,
-        IReadOnlyList<Materialization> Pending);
+        IReadOnlyList<Materialization> Pending,
+        IReadOnlySet<IAgent> AncestorsWithDescendants);
 
     internal sealed class Materialization(
         SubagentLifecycle owner,

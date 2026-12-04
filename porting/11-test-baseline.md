@@ -1653,3 +1653,7 @@
 | 132 / 599 | 0 / 0 | `Dsh.Sdk.Tests` 132；`Dsh.AgentLoop.Tests` 596 → 599（§828 T2564–T2566） |
 记录时间：2026-12-04（第 653 次刷新，§828）。本轮 Release 实测 `Dsh.AgentLoop.Tests` **599/599**、
 `Dsh.Sdk.Tests` **132/132**、`Dsh.Architecture.Tests` **39/39**；未重跑 71 工程全量，不更新总计口径。
+
+| 132 / 600 | 0 / 0 | `Dsh.Sdk.Tests` 132；`Dsh.AgentLoop.Tests` 599 → 600（§829 T2567） |
+记录时间：2026-12-04（第 654 次刷新，§829）。本轮 Release 实测 `Dsh.AgentLoop.Tests` **600/600**、
+`Dsh.Sdk.Tests` **132/132**、`Dsh.Architecture.Tests` **39/39**；未重跑 71 工程全量，不更新总计口径。

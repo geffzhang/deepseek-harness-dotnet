@@ -10,6 +10,8 @@ using Dsh.Cordis;
 /// 等到过后代时返回 true，让宿主重查 idle/seq，防止“刚等完就完成”的早退。
 /// Parked-only descendants are left resident without counting as joined work; pending
 /// materializations and active descendants are awaited and rechecked from a fresh snapshot.
+/// An idle descendant with resident descendants is not awaited separately because those
+/// descendants are already observed directly.
 /// </remarks>
 public interface ISubagentWaiter
 {
@@ -84,7 +86,8 @@ public sealed class SubagentWaiter : ISubagentWaiter
             }
 
             var waitingForActivation = snapshot.Descendants.Any(
-                static child => !child.Inbox.HasPending);
+                child => !child.Inbox.HasPending
+                    && !snapshot.AncestorsWithDescendants.Contains(child));
             if (waitingForActivation)
             {
                 joined = true;

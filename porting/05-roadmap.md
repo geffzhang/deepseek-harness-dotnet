@@ -58105,6 +58105,17 @@ Release 判据：`Dsh.AgentLoop.Tests` **596/596**、`Dsh.Sdk.Tests` **132/132**
 这只是 wait 生命周期切片，不是完整子代理运行时；唤醒/排空等其余上游契约仍需逐项核对。
 N016 保持 `gap`；ACP 与 N008 状态未变。
 
+## §829 已落：N016 idle owner 子代理收敛（2026-12-04）
+
+补齐上游 `waitForChildren` 对 `ownedChildren` 的分支：空 inbox 的 Idle 后代若已有驻留后代，
+不再单独等待它的 activation；同一快照中的每个驻留后代会自行参与 wait 判定，未发布的后代仍由
+materialization lease 等待。`SubagentLifecycle` 在稳定快照中记录仍有后代的代理，避免快照后查询
+祖先关系造成遗漏。
+
+Release 判据：`Dsh.AgentLoop.Tests` **600/600**（T2567：Idle 空 inbox owner + parked 孙代理应立即收敛，
+两代理均保留注册）；定向测试先红后绿。SDK **132/132**、架构测试 **39/39**，差异账 462 条、0 硬错误，
+`git diff --check` 通过。本片仍不代表 `SubagentRuntime` 全量完成，N016 保持 `gap`；ACP 与 N008 未变。
+
 ## §828 已落：N016 idle-empty-inbox 子代理 poke 收敛（2026-12-04）
 
 `AgentRegistry` 按 agent carrier 监听 live status 与 inbox inserted/discarded/claimed，代理撤下时释放监听。
