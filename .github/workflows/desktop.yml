@@ -61,7 +61,7 @@ jobs:
             --config "$(cygpath -w "$PWD/workspace/config.json")"
           cat boot.txt
           head -1 boot.txt | grep -qx ok || { echo "AOT 产物装不起核心"; exit 1; }
-          grep -q '^tools edit read write$' boot.txt || { echo "工具表不对（不是 edit/read/write）"; exit 1; }
+          grep -q '^tools edit read working_directory write$' boot.txt || { echo "工具表不对（不是 edit/read/working_directory/write）"; exit 1; }
       # ⚠️ **`--boot-check` 只证明装得起来，不证明工具真能跑。** 裁剪掉的成员可能到
       #    `ToolRuntime.ExecuteAsync` 那条路上才炸——所以这里在 AOT 产物上真跑 read/write/edit，
       #    并断言三个工具都产出了卡片、文件内容真的被改过（自检自己会删临时文件）。
