@@ -58279,3 +58279,9 @@ N037 仍为 `gap`：上游 provider 的启动契约声明 `capabilities.agentPre
 宿主可调用 `runtime.InstallDelegationTool(parent.Ctx, providerName)`；provider 必须已注册，工具不全局启用。调用返回卸载操作，释放安装作用域也会卸载。传 `allowedRoutes` 才开放显式模型选择，其内容在安装时复制；换掉同名 provider 后需重新安装。
 
 `subagent` 要求 `description`、`prompt`，可选 `cwd`。成功启动立即返回 `{kind:"activation", subagentId}`，完成通知由原有父代理投递路径处理。禁用选择、拒绝路由或参数无效均不启动。6 个新增用例经过真实工具注册与执行路径；AgentLoop Release **757/757**，0 失败、0 跳过。未接入默认会话装配、provider 热插拔、模型列表或策略持久化。
+
+### 841. N037：按会话授权发现子代理模型
+
+显式安装委派工具时，传入 `allowedRoutes` 会同时安装只读工具 `list_subagent_models`；不传则不安装，传空列表则无可见 provider。两个工具共用安装时的路由快照和卸载操作。
+
+不传参数列出已注册且获准的 provider；只传 `provider` 列出适配器公布且获准的模型；传 `provider` 和 `model` 则精确查询已授权模型的推理强度及默认值，即使它未列入目录。查询不发起生成、不启动子代理。13 个新增用例；AgentLoop Release **770/770**，0 失败、0 跳过。策略持久化与 provider 热插拔仍未移植。

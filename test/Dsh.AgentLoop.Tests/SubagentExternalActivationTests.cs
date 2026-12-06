@@ -9,6 +9,70 @@ using Dsh.Tools;
 
 public sealed class SubagentExternalActivationTests
 {
+    [Theory]
+    [InlineData(null, null, "p — p", false)]
+    [InlineData("p", null, "p/listed — Listed: public", false)]
+    [InlineData("p", "unlisted", "p/unlisted — unlisted\nReasoning efforts:\nhigh (default) — High", false)]
+    [InlineData("p", "hidden", "child LLM route \"p/hidden\" is not allowed for this Session", true)]
+    [InlineData("secret", null, "LLM provider \"secret\" is not allowed for this Session", true)]
+    [InlineData("offline", null, "LLM provider \"offline\" is not registered; available providers: p", true)]
+    [InlineData(null, "listed", "`model` requires `provider`", true)]
+    [InlineData("", null, "`provider` must be non-empty", true)]
+    [InlineData("p", "", "`model` must be non-empty", true)]
+    [InlineData(null, null, "(no LLM providers)", false, "empty-policy")]
+    [InlineData("p", null, "(no advertised models for p)", false, "unlisted-only")]
+    [InlineData("p", "simple", "p/simple — simple\nReasoning efforts:\n(no advertised reasoning efforts)", false, "simple")]
+    [InlineData(null, null, "cannot discover child LLM routes because the `llm` service is unavailable", true, "no-llm")]
+    public async Task DiscoveryReadsOnlyAllowedRoutes(string? provider, string? model, string expected, bool error,
+        string setup = "catalog")
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync(new()
+        { Capabilities = new(SupportsAgentOptions: true) });
+        _ = new SystemPrompt.SystemPrompt(fixture.Context, new());
+        var tools = new ToolRuntime(fixture.Context, new(Mode: ToolPresentationMode.Native));
+        var resolved = new List<(string, string)>();
+        if (setup != "no-llm")
+            new LlmRuntime(fixture.Context).RegisterAdapter(["secret", "p"], new ProbeRouteAdapter(resolved));
+        var agent = fixture.Parent.Agent;
+        var scope = Scope.Scope.Mint(fixture.Context, agent);
+        try
+        {
+            var uninstall = fixture.Runtime.InstallDelegationTool(scope.Ctx, fixture.Provider.Name,
+                allowedRoutes: setup switch
+                {
+                    "empty-policy" => [],
+                    "unlisted-only" => [new("p", "unlisted")],
+                    "simple" => [new("p", "simple")],
+                    _ => [new("offline", "m"), new("p", "listed"), new("p", "unlisted")],
+                });
+            var args = new Dictionary<string, object?>();
+            if (provider != null) args["provider"] = provider;
+            if (model != null) args["model"] = model;
+            var result = await tools.ExecuteAsync(new(new ToolCallId("catalog"), "list_subagent_models", args,
+                new AbortController().Signal, Agent: agent));
+            if (error)
+            {
+                var failure = Assert.IsType<ToolExecutionResult.Failure>(result.Value);
+                Assert.Contains(expected, Assert.IsType<TextBlock>(Assert.Single(failure.Content)).Text);
+            }
+            else
+            {
+                var success = Assert.IsType<ToolExecutionResult.Success>(result.Value);
+                Assert.Equal(expected, success.Value);
+                Assert.Equal(expected, Assert.IsType<TextBlock>(Assert.Single(success.Content)).Text);
+            }
+            if (model is "unlisted" or "simple") Assert.Equal(("p", model), Assert.Single(resolved));
+            else Assert.Empty(resolved);
+            Assert.Equal(0, fixture.Provider.StartCount);
+            uninstall();
+            Assert.DoesNotContain(tools.Schemas(agent), t => t.Name is "subagent" or "list_subagent_models");
+        }
+        finally
+        {
+            await scope.DisposeAsync();
+        }
+    }
+
     [Fact]
     public async Task DelegationToolRequiresItsInstalledProviderAndParentScope()
     {
@@ -66,6 +130,7 @@ public sealed class SubagentExternalActivationTests
             var schema = Assert.Single(tools.Schemas(agent), t => t.Name == "subagent");
             var properties = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(schema.Parameters["properties"]);
             Assert.Equal(scenario is not ("disabled" or "plain"), properties.ContainsKey("provider"));
+            Assert.Equal(properties.ContainsKey("provider"), tools.Schemas(agent).Any(t => t.Name == "list_subagent_models"));
             var args = new Dictionary<string, object?>
             { ["description"] = "inspect logs", ["provider"] = "p", ["model"] = scenario == "denied" ? "other" : "m" };
             if (scenario != "missing-prompt") args["prompt"] = "read logs";
@@ -875,12 +940,18 @@ public sealed class SubagentExternalActivationTests
 
     private sealed class ProbeRouteAdapter(List<(string, string)> resolved, Func<Task>? pause = null) : LlmAdapter
     {
+        public override Task<IReadOnlyList<LlmModelInfo>> ListModelsAsync(string provider) =>
+            Task.FromResult<IReadOnlyList<LlmModelInfo>>([
+                new() { Provider = provider, Id = "hidden", Name = "Hidden" },
+                new() { Provider = provider, Id = "listed", Name = "Listed", Description = "public" },
+            ]);
+
         public override async Task<LlmResolvedModelInfo> ResolveModelAsync(string provider, string model, CancellationToken signal = default)
         {
             resolved.Add((provider, model));
             if (pause != null) await pause();
             return new() { Provider = provider, Id = model, Name = model,
-                Reasoning = new([new(new("high"), "High")], new("high")) };
+                Reasoning = model == "simple" ? null : new([new(new("high"), "High")], new("high")) };
         }
 
         public override IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options) => throw new NotSupportedException();

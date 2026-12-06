@@ -49,10 +49,12 @@ public sealed partial class SubagentRuntime
             },
         };
         var tools = agentScope.Get<ToolRuntime>(ToolRuntime.ServiceName)!;
-        return tools.At(agentScope).Register(DefineTool.Create(new()
+        var scopedTools = tools.At(agentScope);
+        var removeDelegation = scopedTools.Register(DefineTool.Create(new()
         {
             Name = "subagent",
-            Description = "Delegate a task to a subagent. Returns its ID immediately; the parent is notified on completion.",
+            Description = "Delegate a task to a subagent. Returns its ID immediately; the parent is notified on completion."
+                + (routes == null ? "" : " Use list_subagent_models to inspect allowed routes and reasoning efforts."),
             Parameters = parameters,
             Output = new(output, (_, value) =>
                 [new TextBlock($"started subagent {((IReadOnlyDictionary<string, object?>)value!)["subagentId"]}")]),
@@ -76,6 +78,22 @@ public sealed partial class SubagentRuntime
                 return new Dictionary<string, object?> { ["kind"] = "activation", ["subagentId"] = activation.ChildId.Value };
             },
         }));
+        if (routes == null) return removeDelegation;
+        Action removeDiscovery;
+        try
+        {
+            removeDiscovery = scopedTools.Register(CreateModelDiscoveryTool(agentScope, parent, routes));
+        }
+        catch
+        {
+            removeDelegation();
+            throw;
+        }
+        return () =>
+        {
+            try { removeDiscovery(); }
+            finally { removeDelegation(); }
+        };
     }
 
     private static Dictionary<string, object?> StringField(string description, bool required = false)
