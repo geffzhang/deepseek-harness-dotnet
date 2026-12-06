@@ -18,6 +18,9 @@ using System.Text.Json.Nodes;
 /// </remarks>
 public sealed record RemoteErrorEnvelope(string Code, string Message)
 {
+    /// <summary>Optional error metadata intended for the remote caller.</summary>
+    public JsonObject? Details { get; init; }
+
     /// <summary>把一次失败投影成信封。</summary>
     public static RemoteErrorEnvelope Of(Exception error)
     {
@@ -39,19 +42,27 @@ public sealed record RemoteErrorEnvelope(string Code, string Message)
             _ => "gateway/failed",
         };
 
-        return new RemoteErrorEnvelope(code, error.Message);
+        return new RemoteErrorEnvelope(code, error.Message)
+        {
+            Details = (error as RemoteInvocationException)?.Details,
+        };
     }
 
     /// <summary>写成线上的 JSON 对象；键序固定为 <c>code</c> → <c>message</c>。</summary>
-    public string Render() => new JsonObject
+    public string Render()
     {
-        ["code"] = Code,
-        ["message"] = Message,
-    }.ToJsonString(new JsonSerializerOptions
-    {
-        // 上游是 JSON.stringify：引号写成 \" 而不是 \u0022，非 ASCII 也不能转成转义。
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-    });
+        var json = new JsonObject { ["code"] = Code, ["message"] = Message };
+        if (Details is not null)
+        {
+            json["details"] = Details.DeepClone();
+        }
+
+        return json.ToJsonString(new JsonSerializerOptions
+        {
+            // 上游是 JSON.stringify：引号写成 \" 而不是 \u0022，非 ASCII 也不能转成转义。
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        });
+    }
 
     private static string CodeOf(RemoteLookupFailure failure) => failure switch
     {

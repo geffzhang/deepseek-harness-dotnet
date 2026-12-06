@@ -1,6 +1,7 @@
 namespace Dsh.Rpc.Host;
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Dsh.RemoteAccess;
 using Dsh.Rpc;
 
@@ -131,4 +132,7 @@ public sealed class RemoteInvocationException(
 
     /// <summary>稳定的错误码。</summary>
     public string Code { get; } = code;
+
+    /// <summary>Explicitly public, wire-safe error metadata; never inferred from inner exceptions.</summary>
+    public JsonObject? Details { get; init; }
 }

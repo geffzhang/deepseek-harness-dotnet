@@ -1,5 +1,6 @@
 namespace Dsh.Rpc.Host.Tests;
 
+using System.Text.Json.Nodes;
 using Dsh.Rpc;
 using Dsh.Rpc.Host;
 
@@ -8,6 +9,19 @@ using Dsh.Rpc.Host;
 /// </summary>
 public sealed class RemoteErrorEnvelopeTests
 {
+    [Fact]
+    public void ExplicitErrorDetailsRenderAsAnObjectWithoutMutatingIt()
+    {
+        var details = new JsonObject { ["reason"] = "corrupt" };
+        var error = new RemoteInvocationException("images/add", "example", "invalid") { Details = details };
+
+        var envelope = RemoteErrorEnvelope.Of(error);
+        const string expected = """{"code":"example","message":"invalid","details":{"reason":"corrupt"}}""";
+        Assert.Equal(expected, envelope.Render());
+        Assert.Equal(expected, envelope.Render());
+        Assert.Null(details.Parent);
+    }
+
     [Fact]
     public void T2462EveryFailureKindGetsItsOwnWireCode()
     {
