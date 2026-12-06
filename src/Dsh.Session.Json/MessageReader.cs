@@ -231,7 +231,7 @@ internal static class MessageReader
         return kind switch
         {
             Kinds.User => form is null
-                ? UserMessageSource.Instance
+                ? ReadUserSource(declared)
                 : throw new SessionFormatException(
                     $"{subject} user message source cannot carry a form"),
 
@@ -290,6 +290,23 @@ internal static class MessageReader
             // 所以消费方的 `source.Kind == "goal"` 这类判断照样成立。
             _ => DecodeOrOpaque(kind, declared, form),
         };
+    }
+
+    private static MessageSource ReadUserSource(SessionJsonObject declared)
+    {
+        if (declared.Count == 1) return UserMessageSource.Instance;
+
+        var zone = declared.Get("clientTimeZone");
+        var principal = declared.Get("principal");
+        if (declared.Get("rpcId") is SessionJsonString rpcId
+            && zone is null or SessionJsonString && principal is null or SessionJsonObject
+            && declared.Count == 2 + (zone is null ? 0 : 1) + (principal is null ? 0 : 1))
+        {
+            return new BrowserPromptSource(rpcId.Value, (zone as SessionJsonString)?.Value,
+                principal is null ? null : System.Text.Json.JsonElement.Parse(SessionJsonText.Render(principal)));
+        }
+
+        return new OpaqueMessageSource(Kinds.User, SessionJsonText.Render(declared));
     }
 
     /// <summary>先问插件来源注册表；没注册才回落到保形的 <see cref="OpaqueMessageSource"/>。</summary>

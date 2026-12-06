@@ -170,6 +170,8 @@ internal static class MessageJson
         UserMessageSource => SessionJson.Object(
             ("kind", new SessionJsonString(source.Kind))),
 
+        BrowserPromptSource browser => EncodeBrowserPrompt(browser),
+
         SystemPromptMessageSource => SessionJson.Object(
             ("kind", new SessionJsonString(source.Kind))),
 
@@ -235,6 +237,20 @@ internal static class MessageJson
         _ => throw new NotSupportedException(
             $"message source kind \"{source.Kind}\" is not bridged (B3.1h1c/C153); refusing to write a half-encoded row"),
         };
+    }
+
+    private static SessionJsonObject EncodeBrowserPrompt(BrowserPromptSource browser)
+    {
+        var fields = new List<KeyValuePair<string, SessionJsonValue>>
+        {
+            new("kind", new SessionJsonString(browser.Kind)),
+            new("rpcId", new SessionJsonString(browser.RpcId)),
+        };
+        if (browser.ClientTimeZone is { } zone)
+            fields.Add(new("clientTimeZone", new SessionJsonString(zone)));
+        if (browser.Principal is { } principal)
+            fields.Add(new("principal", ClrJson.ToJson(principal)));
+        return new SessionJsonObject(fields);
     }
 
     /// <summary>把 <c>form</c> 与它要求的字段摊成"排在 <c>kind</c> 之后"的键值对。</summary>

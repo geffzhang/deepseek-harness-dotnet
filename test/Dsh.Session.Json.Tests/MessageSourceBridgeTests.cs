@@ -21,6 +21,48 @@ using Dsh.Session.Format;
 public sealed class MessageSourceBridgeTests
 {
     [Fact]
+    public void PlainUserMessageRetainsItsSingletonSource()
+    {
+        var row = Bridge.Text(Bridge.UserMessage());
+        var decoded = Assert.IsType<UserMessageEvent>(Rows.Decode(SessionFormatEvent.Snapshot(SessionJsonText.Parse(row))));
+        Assert.Same(UserMessageSource.Instance, decoded.Message.Source);
+        Assert.Equal(row, Bridge.Text(decoded));
+    }
+
+    [Theory]
+    [InlineData("""{"kind":"user","extra":1}""")]
+    [InlineData("""{"kind":"user","rpcId":"req-1","extra":{"future":true}}""")]
+    [InlineData("""{"kind":"user","rpcId":"req-1","clientTimeZone":null}""")]
+    public void UnmodelledUserSourceSurvivesUserMessageRoundTrip(string sourceJson)
+    {
+        var message = MessageReader.ReadUser(SessionJsonText.Parse(
+            $$"""{"content":[],"source":{{sourceJson}},"role":"user","id":"mid"}"""), "test");
+
+        var source = Assert.IsType<OpaqueMessageSource>(message.Source);
+        Assert.Equal(sourceJson, SessionJsonText.Render(MessageJson.EncodeSource(source)));
+    }
+
+    [Theory]
+    [InlineData(null, null, """{"kind":"user","rpcId":"req-1"}""")]
+    [InlineData("UTC", null, """{"kind":"user","rpcId":"req-1","clientTimeZone":"UTC"}""")]
+    [InlineData("Asia/Shanghai", """{"kind":"guest","guest":"g-1"}""",
+        """{"kind":"user","rpcId":"req-1","clientTimeZone":"Asia/Shanghai","principal":{"kind":"guest","guest":"g-1"}}""")]
+    public void BrowserPromptSurvivesUserMessageRoundTrip(string? zone, string? principal, string sourceJson)
+    {
+        var message = new UserMessage(new MessageId("mid"), [new TextBlock("continue")],
+            new BrowserPromptSource("req-1", zone, principal is null ? null : System.Text.Json.JsonElement.Parse(principal)));
+        var line = Bridge.Text(new UserMessageEvent(message) { Seq = Bridge.Seq, Time = 4, SurfaceOp = SurfaceOp.Append });
+        var row = SessionFormatEvent.Snapshot(SessionJsonText.Parse(line));
+        Assert.Equal(sourceJson, SessionJsonText.Render(Rows.DataMember(row, "source")));
+        var decoded = Assert.IsType<UserMessageEvent>(Rows.Decode(row));
+        var browser = Assert.IsType<BrowserPromptSource>(decoded.Message.Source);
+        Assert.Equal("req-1", browser.RpcId);
+        Assert.Equal(zone, browser.ClientTimeZone);
+        Assert.Equal(principal, browser.Principal?.GetRawText());
+        Assert.Equal(line, Bridge.Text(decoded));
+    }
+
+    [Fact]
     public void ReadsAPluginSourceByStrippingItsPrefix()
     {
         var source = MessageReader.ReadSource(

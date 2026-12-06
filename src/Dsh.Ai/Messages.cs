@@ -135,6 +135,17 @@ public sealed record UserMessageSource : MessageSource
     public override string Kind => "user";
 }
 
+/// <summary>浏览器投递的用户消息；身份来自宿主，不从客户端请求推断。</summary>
+/// <param name="RpcId">发起投递的请求 ID。</param>
+/// <param name="ClientTimeZone">宿主已规范化的客户端时区，未提供时为空。</param>
+/// <param name="Principal">宿主提供的无凭据身份快照；owner 不写。</param>
+public sealed record BrowserPromptSource(string RpcId, string? ClientTimeZone, System.Text.Json.JsonElement? Principal)
+    : MessageSource
+{
+    /// <inheritdoc />
+    public override string Kind => "user";
+}
+
 /// <summary>
 /// 工作目录变更通知的来源（上游 <c>source: { kind: 'working-directory' }</c>）。
 /// </summary>
