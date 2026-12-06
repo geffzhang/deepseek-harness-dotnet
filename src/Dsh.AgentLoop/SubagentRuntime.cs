@@ -550,12 +550,13 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
                     ownedRun,
                     ownedResident,
                     runCancellation,
+                    registry,
                     request.Parent,
                     delivery,
                     runId,
                     provider.Name),
                 runCancellation.Cancel);
-            _ = ObserveExternalResultAsync(activation, ownedRun);
+            _ = ObserveExternalResultAsync(activation, ownedRun, lifecycle.ShutdownToken);
             return activation;
         }
         catch (Exception failure)
@@ -640,11 +641,11 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
             : Path.GetFullPath(requestedCwd, parentCwd);
     }
 
-    private async Task ObserveExternalResultAsync(SubagentActivation activation, SubagentRun run)
+    private async Task ObserveExternalResultAsync(SubagentActivation activation, SubagentRun run, CancellationToken shutdown)
     {
         try
         {
-            await run.Result.ConfigureAwait(false);
+            await run.Result.WaitAsync(shutdown).ConfigureAwait(false);
         }
         catch
         {
@@ -653,7 +654,8 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
 
         try
         {
-            await activation.CompleteExternalAsync().ConfigureAwait(false);
+            await (shutdown.IsCancellationRequested ? activation.DisposeAsync() : activation.CompleteExternalAsync())
+                .ConfigureAwait(false);
         }
         catch (Exception failure)
         {
@@ -681,11 +683,23 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         SubagentRun run,
         SubagentLifecycle.ExternalResident resident,
         CancellationTokenSource runCancellation,
+        AgentRegistry registry,
         IAgent parent,
         SubagentDelivery delivery,
         Guid runId,
         string providerName)
     {
+        // A canceled provider may settle its result only once disposal starts.
+        Exception? cleanupFailure = null;
+        try
+        {
+            await run.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            cleanupFailure = error;
+        }
+
         SubagentResult? result = null;
         Exception? resultFailure = null;
         try
@@ -696,16 +710,6 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         catch (Exception error)
         {
             resultFailure = error;
-        }
-
-        Exception? cleanupFailure = null;
-        try
-        {
-            await run.DisposeAsync().ConfigureAwait(false);
-        }
-        catch (Exception error)
-        {
-            cleanupFailure = error;
         }
         finally
         {
@@ -726,7 +730,7 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
                     : SubagentStopReason.Error,
                 result?.Output));
 
-        if (delivery == SubagentDelivery.Parent && result is not null)
+        if (delivery == SubagentDelivery.Parent && result is not null && ReferenceEquals(registry.Get(parent.Id), parent))
         {
             parent.Followup(SubagentSettlementMessage.CreateSettlementMessage(
                 run.Id.Value,

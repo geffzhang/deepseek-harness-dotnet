@@ -9,6 +9,77 @@ using Dsh.Tools;
 
 public sealed class DesktopDelegationTests
 {
+    [Fact]
+    public async Task HostShutdownCancelsAndJoinsRunningDelegationWithoutReplayingIt()
+    {
+        using var files = FileSystemFixture.Create("desktop-delegation-shutdown");
+        var path = files.PathOf("config.json");
+        await File.WriteAllTextAsync(path, Config(false));
+        var timeout = TimeSpan.FromSeconds(10);
+        var parentId = new SessionId("shutdown-owner");
+        var adapter = new DesktopTurnRunnerTests.TwoTurnAdapter([
+            DesktopTurnRunnerTests.ToolCallScript("delegate", "subagent", """{"description":"inspect","prompt":"inspect logs"}"""),
+            _ => DesktopTurnRunnerTests.Yield(new TextDeltaChunk(0, "started"), new FinishChunk(StopFinish.Instance)),
+        ]);
+        var options = new DesktopHostOptions { PersistenceRoot = files.PathOf("sessions"), LlmAdapters = [new("p", adapter)] };
+        var ctx = (await DesktopHost.StartAsync(files.Root, path, options)).Context;
+        var result = new TaskCompletionSource<SubagentResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleaning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var starts = 0;
+        var cleanups = 0;
+        CancellationToken signal = default;
+        var backend = new Backend(request =>
+        {
+            Interlocked.Increment(ref starts);
+            signal = request.CancellationToken;
+            return Task.FromResult(new SubagentRun(new("running-child"), result.Task, async () =>
+            {
+                Interlocked.Increment(ref cleanups);
+                cleaning.TrySetResult();
+                result.TrySetResult(new([], SubagentStopReason.Aborted));
+                await release.Task;
+            }));
+        });
+        Task? closing = null;
+        try
+        {
+            ctx.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!.RegisterProvider(backend);
+            var parent = await ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.CreateAsync(ctx, new()
+            {
+                SessionId = parentId, AgentOptions = new() { Provider = "p", Model = "parent" },
+            });
+            await new DesktopTurnRunner(ctx, parent.Agent).SendAsync("delegate inspection").WaitAsync(timeout);
+            var receipt = Assert.Single(parent.Agent.Session.SnapshotEvents().OfType<ToolResultEvent>());
+            Assert.Equal("started subagent running-child", Assert.IsType<TextBlock>(Assert.Single(receipt.Message.Content)).Text);
+            Assert.False(result.Task.IsCompleted);
+            closing = ctx.Fiber.DisposeAsync();
+            await cleaning.Task.WaitAsync(timeout);
+            Assert.True(signal.IsCancellationRequested);
+            Assert.False(closing.IsCompleted);
+        }
+        finally
+        {
+            result.TrySetResult(new([], SubagentStopReason.Aborted));
+            release.TrySetResult();
+            await (closing ?? ctx.Fiber.DisposeAsync()).WaitAsync(timeout);
+        }
+        Assert.Equal(1, cleanups);
+        var next = (await DesktopHost.StartAsync(files.Root, path, options)).Context;
+        try
+        {
+            next.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!.RegisterProvider(backend);
+            var restored = await next.Get<AgentRegistry>(AgentRegistry.ServiceName)!.ResumeAsync(next, new() { ResumeSessionId = parentId });
+            await restored.Agent.WhenIdleAsync().WaitAsync(timeout);
+            var events = restored.Agent.Session.SnapshotEvents();
+            var receipt = Assert.Single(events.OfType<ToolResultEvent>());
+            Assert.Equal("started subagent running-child", Assert.IsType<TextBlock>(Assert.Single(receipt.Message.Content)).Text);
+            Assert.DoesNotContain(events.OfType<UserMessageEvent>(), e => e.Message.Source.Kind == "subagent-settled");
+            Assert.Equal(1, starts);
+        }
+        finally { await next.Fiber.DisposeAsync(); }
+    }
+
     [Theory]
     [InlineData("allowed", SubagentStopReason.Completed)]
     [InlineData("allowed", SubagentStopReason.Completed, true)]
