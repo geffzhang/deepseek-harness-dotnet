@@ -28,7 +28,9 @@ public sealed class StructuredSubagentOutputTests
             stack.Ctx, parent.Agent, options, Messages.CreateUserMessage([new TextBlock("answer")]));
         try
         {
-            await activation.Result.WaitAsync(TimeSpan.FromSeconds(6));
+            var result = await activation.Result.WaitAsync(TimeSpan.FromSeconds(6));
+            Assert.Equal(SubagentStopReason.Completed, result.StopReason);
+            Assert.Equal("hi", Assert.IsType<JsonObject>(result.Structured)["answer"]!.GetValue<string>());
             var attachment = StructuredSubagentOutput.For(activation.Handle.Agent)!;
             Assert.False(attachment.AcceptsInput);
             Assert.Equal("hi", attachment.Captured!["answer"]!.GetValue<string>());
@@ -39,6 +41,20 @@ public sealed class StructuredSubagentOutputTests
         {
             await activation.DisposeAsync();
         }
+    }
+
+    [Fact]
+    public async Task CompletedTextWithoutRequiredStructuredCaptureBecomesError()
+    {
+        await using var stack = await Stack.StartAsync(submit: false);
+        var parent = await stack.Create("parent");
+        await using var activation = await new SubagentRuntime(stack.Ctx).StartLocalAsync(
+            stack.Ctx, parent.Agent, Options("child").WithStructuredOutput(Schema),
+            Messages.CreateUserMessage([new TextBlock("answer")]));
+        var result = await activation.Result.WaitAsync(TimeSpan.FromSeconds(6));
+        Assert.Equal("plain answer", Assert.IsType<TextBlock>(Assert.Single(result.Output)).Text);
+        Assert.Null(result.Structured);
+        Assert.Equal(SubagentStopReason.Error, result.StopReason);
     }
 
     [Theory]
@@ -238,7 +254,7 @@ public sealed class StructuredSubagentOutputTests
 
     private sealed record Stack(Context Ctx, AgentRegistry Registry, AgentLoop Loop, ToolRuntime Tools) : IAsyncDisposable
     {
-        public static async Task<Stack> StartAsync()
+        public static async Task<Stack> StartAsync(bool submit = true)
         {
             var ctx = new Context();
             await ctx.Plugin(SessionStore.Plugin).AwaitAsync();
@@ -248,7 +264,7 @@ public sealed class StructuredSubagentOutputTests
             var prompt = new PromptService(ctx, new SystemPrompt.SystemPromptConfig());
             var tools = new ToolRuntime(ctx, new ToolRuntimeConfig(Mode: ToolPresentationMode.Native));
             var llm = new LlmRuntime(ctx);
-            _ = llm.RegisterAdapter(["mock"], new SubmissionAdapter());
+            _ = llm.RegisterAdapter(["mock"], new SubmissionAdapter(submit));
             var loop = new AgentLoop(ctx, new AgentLoopConfig(), ctx.Get<SessionStore>(SessionStore.ServiceName)!,
                 registry, ctx.Get<SessionProjectionRegistry>(SessionProjectionRegistry.ServiceName)!, llm, prompt);
             return new(ctx, registry, loop, tools);
@@ -264,10 +280,19 @@ public sealed class StructuredSubagentOutputTests
         }
     }
 
-    private sealed class SubmissionAdapter : LlmAdapter
+    private sealed class SubmissionAdapter(bool submit) : LlmAdapter
     {
         public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)
         {
+            if (!submit)
+            {
+                yield return new BlockStartChunk(0, "text");
+                yield return new TextDeltaChunk(0, "plain answer");
+                yield return new BlockEndChunk(0, new TextBlock("plain answer"));
+                yield return new FinishChunk(StopFinish.Instance);
+                yield break;
+            }
+
             const string json = """{"answer":"hi"}""";
             var id = new ToolCallId("model");
             yield return new BlockStartChunk(0, "tool-call");
