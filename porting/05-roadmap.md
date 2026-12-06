@@ -58241,9 +58241,19 @@ Desktop.Host **40/40**、Session.Projection **44/44**、Session.Json **251/251**
 
 Release：Rpc.Host 104、RemoteAccess 18、Session.Json 258、Sdk 137、AgentLoop 732、Desktop.Host 59、RepeatToolReminder 20，
 合计 **1328/1328**，0 失败、0 跳过。锁定上游 `687f282e`。本轮边界是已认证 peer 到 JSONL；
-未上线浏览器网络监听器或 UI，未测全解决方案、ACP、Native AOT。外部 provider 消息通道仍为 N037 缺口。
+未上线浏览器网络监听器或 UI，未测全解决方案、ACP、Native AOT。外部 provider 是否接受后续消息的结论见下方更正。
 
 错误映射补验：`AdmissionRefusalsHaveStableWireEnvelopes` 的 12 个用例在图片能力查询阶段注入指定失败，
 核对经真实 RPC 分派后渲染的完整错误信封，以及冷子会话 JSONL 无收件插入。覆盖调用中取消优先于恢复错误、
 运行时报告取消、五种暂不可用原因及内部诊断不外泄。另以真实附件和文本模型拒绝核对 `reason` 与文案。
 本次仅变更测试和记录，Desktop.Host Release **71/71**，0 失败、0 跳过。
+
+### N037 更正：外部运行拒收后续输入是上游契约
+
+锁定上游 `687f282e` 的 `subagent/src/activation.ts` 在 `requireLocalActivation` 中对外部运行抛出
+`NOT_CONTINUABLE`；`tests/external-lifecycle.spec.ts` 要求拒收不影响已有任务的结果。因此早先把没有外部
+消息通道列为移植缺口的判断不成立。`RefusingFollowUpLeavesExternalRunAndResultIntact` 通过 provider
+启动运行，验证拒收不取消或提前释放运行，原结果正常返回，最终只释放一次。相关 Release 测试 **19/19**。
+
+N037 仍为 `gap`：上游 provider 的启动契约声明 `capabilities.agentPreset` 和可选 `agentRouteDefaults`，
+本仓 provider 契约尚未暴露这两项。这与本地子代理从历史中恢复所选 preset 是不同的能力。

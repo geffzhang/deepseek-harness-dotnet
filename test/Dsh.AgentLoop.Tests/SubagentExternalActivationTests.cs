@@ -74,6 +74,25 @@ public sealed class SubagentExternalActivationTests
     }
 
     [Fact]
+    public async Task RefusingFollowUpLeavesExternalRunAndResultIntact()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var activation = await fixture.StartAsync();
+        var error = await Assert.ThrowsAsync<SubagentError>(() =>
+            fixture.Runtime.SendMessageAsync(fixture.Parent.Agent, activation.ChildId, [new TextBlock("follow up")]));
+        Assert.Equal("NOT_CONTINUABLE", error.Code);
+        Assert.False(activation.Result.IsCompleted);
+        Assert.False(fixture.Provider.Request!.CancellationToken.IsCancellationRequested);
+        Assert.Equal(0, fixture.Provider.DisposeCount);
+
+        var expected = new SubagentResult([new TextBlock("original result")], SubagentStopReason.Completed);
+        fixture.Provider.Complete(expected);
+        Assert.Equal(expected, await activation.Result.WaitAsync(TimeSpan.FromSeconds(2)));
+        await activation.DisposeAsync();
+        Assert.Equal(1, fixture.Provider.DisposeCount);
+    }
+
+    [Fact]
     public async Task PublishedActivationKeepsProviderRunAfterCallerCancellation()
     {
         await using var fixture = await ExternalActivationFixture.CreateAsync();
