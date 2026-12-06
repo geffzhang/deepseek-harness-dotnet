@@ -1,5 +1,8 @@
 namespace Dsh.AgentLoop.Tests;
 
+using System.Text.Json.Nodes;
+
+using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Session;
 
@@ -19,12 +22,74 @@ public sealed class SubagentRuntimeTests
         Assert.Equal(new SessionId("child"), activation.ChildId);
         Assert.Same(parent.Agent, factory.LastCreateOptions!.ParentAgent);
         Assert.Contains(message, factory.BySession["child"].Inbox.NextTurn);
+        Assert.DoesNotContain(factory.BySession["child"].Session.SnapshotEvents(),
+            e => e.Type == SubagentDescriptors.EventType);
         await activation.DisposeAsync();
         await ctx.Fiber.DisposeAsync();
     }
 
     [Fact]
-    public async Task T2569InitialFollowupFailureDisposesTheCreatedHandleAndPreservesTheFailure()
+    public async Task OptInDescriptorIsWrittenBeforeInitialUserMessage()
+    {
+        var (ctx, registry, factory) = SubagentWaiterTests.CreateRegistry();
+        factory.SeedCreatedAgents = false;
+        var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
+        var initial = SubagentWaiterTests.ParkedMessage("initial");
+        // The fake inbox signals delivery without logging it. Record the user event at delivery.
+        _ = ctx.On(AgentInboxEvents.Inserted, _ =>
+        {
+            factory.BySession["child"].Session.Append(new UserMessageEvent(initial) { SurfaceOp = SurfaceOp.Append });
+            return null;
+        });
+        try
+        {
+            await using var activation = await new SubagentRuntime(ctx).StartLocalAsync(
+                ctx, parent.Agent, SubagentWaiterTests.NewOptions("child") with
+                {
+                    ContinuationDescriptor = new(Provider: "spawn", Label: "child task"),
+                }, initial);
+            var events = factory.BySession["child"].Session.SnapshotEvents();
+            var descriptor = Assert.IsType<UnknownSessionEvent>(Assert.Single(events, e => e.Type == SubagentDescriptors.EventType));
+            var payload = JsonNodes.To(descriptor.Data)!.AsObject();
+            Assert.Equal("continuable", payload["mode"]!.GetValue<string>());
+            Assert.Equal("spawn", payload["provider"]!.GetValue<string>());
+            Assert.Equal("child task", SubagentDescriptors.Parse(payload)!.Label);
+            Assert.True(descriptor.Seq.Value < Assert.Single(events.OfType<UserMessageEvent>()).Seq.Value);
+        }
+        finally
+        {
+            await parent.Dispose();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"version":3,"mode":"one-shot","provider":"spawn"}""")]
+    [InlineData("""{"version":3,"mode":"continuable","provider":"spawn","label":"child","toolFilter":{"allow":[]}}""")]
+    [InlineData("""{"version":3,"mode":"continuable","provider":"spawn","label":"child","agentProvider":"local","agentModel":"chat","agentReasoningEffort":"high","persona":"reviewer","toolFilter":{"allow":["read"],"deny":["bash"]}}""")]
+    public void DescriptorPayloadRoundTripsWithoutInventingAbsentFields(string json)
+    {
+        var expected = JsonNode.Parse(json)!;
+        var payload = SubagentDescriptors.ToPayload(SubagentDescriptors.Parse(expected)!);
+        Assert.True(JsonNode.DeepEquals(expected, payload));
+        Assert.NotNull(SubagentDescriptors.Parse(payload));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CannotEncodeAnUnreadableContinuationDescriptor(bool emptyFilter)
+    {
+        var descriptor = SubagentDescriptors.Snapshot(new SubagentDescriptor(
+            Provider: "spawn", Label: emptyFilter ? "child" : null,
+            ToolFilter: emptyFilter ? new() : null));
+        Assert.Throws<SubagentDescriptorException>(() => SubagentDescriptors.ToPayload(descriptor));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task T2569InitialFollowupFailureDisposesTheCreatedHandleAndPreservesTheFailure(bool optIn)
     {
         var (ctx, registry, factory) = SubagentWaiterTests.CreateRegistry();
         var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
@@ -38,11 +103,15 @@ public sealed class SubagentRuntimeTests
                 () => runtime.StartLocalAsync(
                     ctx,
                     parent.Agent,
-                    SubagentWaiterTests.NewOptions("child"),
+                    SubagentWaiterTests.NewOptions("child") with
+                    {
+                        ContinuationDescriptor = optIn ? new(Provider: "spawn", Label: "child task") : null,
+                    },
                     SubagentWaiterTests.ParkedMessage("initial")));
 
             Assert.Same(failure, error);
             Assert.Null(registry.Get(new SessionId("child")));
+            Assert.Equal(optIn, SubagentDescriptors.Fold(factory.BySession["child"].Session.SnapshotEvents()) is not null);
         }
         finally
         {

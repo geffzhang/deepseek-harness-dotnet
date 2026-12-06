@@ -748,6 +748,11 @@ public sealed class SubagentRuntime : ISubagentRuntime, ISubagentProviderRuntime
         {
             activation.InstallFailureObservers(ownerCtx);
             materialization.CancellationToken.ThrowIfCancellationRequested();
+            if (options.ContinuationDescriptor is { } descriptor)
+            {
+                var payload = SubagentDescriptors.ToPayload(SubagentDescriptors.Snapshot(descriptor));
+                handle.Agent.Session.Append(new UnknownSessionEvent(SubagentDescriptors.EventType, JsonNodes.From(payload)));
+            }
             handle.Agent.Followup(initialMessage);
             lifecycle.TrackLocalActivation(handle.Agent, activation);
         }

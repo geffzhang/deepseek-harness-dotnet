@@ -77,6 +77,9 @@ public sealed record CreateAgentOptions
     /// <summary>这一条代理的循环选项（模型等）。</summary>
     public AgentOptions? AgentOptions { get; init; }
 
+    /// <summary>本地子代理的续跑描述符；缺省时不写入描述符事件。</summary>
+    public SubagentDescriptor? ContinuationDescriptor { get; init; }
+
     /// <summary>仅用于创建期的取消信号。</summary>
     public AbortSignal? Signal { get; init; }
 

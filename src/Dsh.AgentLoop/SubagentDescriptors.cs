@@ -1,5 +1,6 @@
 namespace Dsh.AgentLoop;
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Dsh.Ai;
@@ -73,6 +74,42 @@ public static class SubagentDescriptors
     /// <summary>落盘判别字段值（上游 <c>'subagent/descriptor'</c>）。</summary>
     public const string EventType = "subagent/descriptor";
 
+    /// <summary>将描述符转换为会话日志使用的 JSON 载荷。</summary>
+    public static JsonObject ToPayload(SubagentDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+
+        var payload = new JsonObject
+        {
+            ["version"] = descriptor.Version,
+            ["mode"] = descriptor.Mode switch
+            {
+                SubagentDescriptorMode.OneShot => "one-shot",
+                SubagentDescriptorMode.Continuable => "continuable",
+                _ => throw new ArgumentOutOfRangeException(nameof(descriptor)),
+            },
+            ["provider"] = descriptor.Provider,
+        };
+        if (descriptor.Label is { } label) payload["label"] = label;
+        if (descriptor.Mode == SubagentDescriptorMode.Continuable)
+        {
+            if (descriptor.AgentProvider is { } provider) payload["agentProvider"] = provider;
+            if (descriptor.AgentModel is { } model) payload["agentModel"] = model;
+            if (descriptor.AgentReasoningEffort is { } effort) payload["agentReasoningEffort"] = effort.Value;
+            if (descriptor.Persona is { } persona) payload["persona"] = persona;
+            if (descriptor.ToolFilter is { } filter)
+            {
+                var tools = new JsonObject();
+                if (filter.Allow is { } allow) tools["allow"] = JsonNodes.To(allow);
+                if (filter.Deny is { } deny) tools["deny"] = JsonNodes.To(deny);
+                payload["toolFilter"] = tools;
+            }
+        }
+
+        _ = Parse(payload) ?? throw new SubagentDescriptorException("unsupported subagent descriptor version");
+        return payload;
+    }
+
     /// <summary>
     /// 从一个子会话日志折出它受支持的描述符（上游 <c>foldSubagentDescriptor</c>）。
     /// </summary>
@@ -96,7 +133,12 @@ public static class SubagentDescriptors
             if (sessionEvent is UnknownSessionEvent { EventType: var type } unknown
                 && string.Equals(type, EventType, StringComparison.Ordinal))
             {
-                payload = unknown.Data as JsonNode;
+                payload = unknown.Data switch
+                {
+                    JsonNode node => node,
+                    IReadOnlyDictionary<string, object?> map => JsonNodes.To(map),
+                    _ => null,
+                };
                 break;
             }
         }
@@ -164,13 +206,13 @@ public static class SubagentDescriptors
         }
 
         var version = record["version"];
-        if (version is not JsonValue versionValue || !versionValue.TryGetValue<double>(out var versionNumber))
+        if (version?.GetValueKind() != JsonValueKind.Number)
         {
             throw new SubagentDescriptorException(
                 "persisted subagent descriptor version must be a number");
         }
 
-        if (versionNumber != Version)
+        if (!JsonNode.DeepEquals(version, JsonValue.Create(Version)))
         {
             return null;
         }
