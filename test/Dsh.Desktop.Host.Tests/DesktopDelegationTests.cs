@@ -11,9 +11,11 @@ public sealed class DesktopDelegationTests
 {
     [Theory]
     [InlineData("allowed", SubagentStopReason.Completed)]
+    [InlineData("allowed", SubagentStopReason.Completed, true)]
     [InlineData("allowed", SubagentStopReason.Error)]
     [InlineData("denied", null)]
-    public async Task DesktopTurnDelegatesOnlyAllowedRoutesAndPreservesSettlementOnRestart(string model, SubagentStopReason? outcome)
+    public async Task DesktopTurnDelegatesOnlyAllowedRoutesAndPreservesSettlementOnRestart(
+        string model, SubagentStopReason? outcome, bool cleanupFails = false)
     {
         using var files = FileSystemFixture.Create("desktop-delegation-turn");
         var path = files.PathOf("config.json");
@@ -39,10 +41,18 @@ public sealed class DesktopDelegationTests
         try
         {
             var starts = new List<ResolvedSubagentStartRequest>();
+            var ends = new List<SubagentRunEndInfo>();
+            ctx.On(SubagentLifecycleEventNames.End, args =>
+            {
+                if (args is [SubagentRunEndInfo end]) ends.Add(end);
+                return null;
+            });
             await using var registration = ctx.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!.RegisterProvider(new Backend(request =>
             {
                 starts.Add(request);
-                return Task.FromResult(new SubagentRun(new("child"), completion.Task, () => ValueTask.CompletedTask));
+                return Task.FromResult(new SubagentRun(new("child"), completion.Task, () => cleanupFails
+                    ? ValueTask.FromException(new IOException("cleanup failed", new IOException(@"X:\fixture-private\cleanup-marker")))
+                    : ValueTask.CompletedTask));
             }));
             var handle = await ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.CreateAsync(ctx, new()
             {
@@ -79,7 +89,9 @@ public sealed class DesktopDelegationTests
                 const string diagnostic = "Inspection transport disconnected.";
                 var failed = outcome == SubagentStopReason.Error;
                 var output = failed ? "inspected one file" : "inspection finished";
-                completion.SetResult(new([new TextBlock(output)], outcome!.Value, Diagnostic: failed ? diagnostic : null));
+                completion.SetResult(new([new TextBlock(output)], outcome!.Value,
+                    Structured: cleanupFails ? new Dictionary<string, object?> { ["files"] = 1 } : null,
+                    Diagnostic: failed ? diagnostic : null));
                 await turn.WaitAsync(timeout);
                 await delivered.Task.WaitAsync(timeout);
                 await handle.Agent.WhenIdleAsync().WaitAsync(timeout);
@@ -91,6 +103,16 @@ public sealed class DesktopDelegationTests
                     const string summary = "Background subagent child failed before it finished.";
                     Assert.Equal(summary, Assert.IsType<SubagentSettledMessageSource>(notice.Message.Source).Summary);
                     Assert.Equal([summary, "Its closing message:", output, diagnostic],
+                        notice.Message.Content.Select(block => Assert.IsType<TextBlock>(block).Text).ToArray());
+                }
+                if (cleanupFails)
+                {
+                    var end = Assert.Single(ends);
+                    Assert.Equal("child", end.ChildId.Value);
+                    Assert.Equal(SubagentStopReason.Error, end.StopReason);
+                    const string summary = "Background subagent child finished. It cannot receive follow-up messages.";
+                    Assert.Equal(summary, Assert.IsType<SubagentSettledMessageSource>(notice.Message.Source).Summary);
+                    Assert.Equal([summary, "Its closing message:", output, "Structured result: {\"files\":1}"],
                         notice.Message.Content.Select(block => Assert.IsType<TextBlock>(block).Text).ToArray());
                 }
                 Assert.True(receipt.Seq.Value < notice.Seq.Value);
