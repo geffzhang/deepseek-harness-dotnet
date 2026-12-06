@@ -235,7 +235,7 @@ public sealed class DesktopTurnRunnerTests
         return -1;
     }
 
-    private static Func<GenerateOptions, IAsyncEnumerable<StreamChunk>> ToolCallScript(
+    internal static Func<GenerateOptions, IAsyncEnumerable<StreamChunk>> ToolCallScript(
         string rawId, string name, string arguments) =>
         _ => Yield(
             new BlockStartChunk(0, "tool-call"),
@@ -244,7 +244,7 @@ public sealed class DesktopTurnRunnerTests
             new BlockEndChunk(0, new ToolCallBlock(new ToolCallId(rawId), name, arguments)),
             new FinishChunk(ToolCallsFinish.Instance));
 
-    private static async IAsyncEnumerable<StreamChunk> Yield(params StreamChunk[] chunks)
+    internal static async IAsyncEnumerable<StreamChunk> Yield(params StreamChunk[] chunks)
     {
         foreach (var chunk in chunks)
         {
@@ -254,7 +254,7 @@ public sealed class DesktopTurnRunnerTests
     }
 
     /// <summary>逐趟消费脚本的假模型。</summary>
-    private sealed class TwoTurnAdapter(
+    internal sealed class TwoTurnAdapter(
         IReadOnlyList<Func<GenerateOptions, IAsyncEnumerable<StreamChunk>>> script) : LlmAdapter
     {
         private int _calls;

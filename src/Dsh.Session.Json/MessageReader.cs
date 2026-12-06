@@ -268,6 +268,10 @@ internal static class MessageReader
                 && SessionJsonRead.Optional(declared, "senderSessionId") is SessionJsonString sender =>
                 new AgentMessageSource(sender.Value),
 
+            "subagent-settled" when form is NoticeMessageSourceForm notice && declared.Count == 4
+                && SessionJsonRead.Optional(declared, "senderSessionId") is SessionJsonString child =>
+                new SubagentSettledMessageSource(notice.Summary, child.Value),
+
             // 同上：核心自己产出的 kind，字段面就是 `form` + 该 form 要的字段。
             // 少了这一支它会被读成不透明来源——字节还在，但"这是一条切模型通知"就没了，
             // 而读侧的 `is ModelSelectionMessageSource` 会静默变成假。

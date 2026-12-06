@@ -58309,3 +58309,9 @@ Desktop 的 `--config` 接受插件条目数组。下面的配置让会话跟随
 不配置条目时不装工具。配置后，只有 provider 在线时会话才有 `subagent`，根作用域不变。显式模型选择默认关闭；要为新顶层会话开放它，在 `config` 中加入 `"modelSelection":{"enabled":true,"allowedModels":[{"provider":"deepseek","model":"deepseek-chat"}]}`。此处的 `provider` 是模型路由，不是子代理后端名。启用时至少需要一条不重复的精确路由；发现工具不依赖子代理后端在线。重开 JSONL 不会扩大已有授权，包括原先没有策略的会话。
 
 Desktop Host Release **77/77**（新增 6 例），0 失败、0 跳过。本节不包含默认执行后端或设置界面，N037 保持 `gap`。
+
+### 845. N037：验证桌面委派回合与父会话完成通知
+
+脚本模型通过真实桌面回合请求 `subagent`。获准路由启动一次测试后端；子任务尚未完成时父会话已收到带子会话 ID 的工具回执，完成后父会话再收到一条带相同 ID 和子任务输出的通知。未获准的路由返回拒绝原因，不启动后端。
+
+此次回合暴露了收件箱投影无法编码 `subagent-settled` 的问题。消息 JSON 读写现在识别上游的 `kind`、`form: notice`、`summary`、`senderSessionId`；只把完整形状读成强类型通知。不新增生产后端。Desktop Host Release **79/79**，Session.Json Release **258/258**，0 失败、0 跳过；N037 保持 `gap`。

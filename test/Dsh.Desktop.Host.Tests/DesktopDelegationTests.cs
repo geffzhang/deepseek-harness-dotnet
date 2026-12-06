@@ -1,6 +1,7 @@
 namespace Dsh.Desktop.Host.Tests;
 
 using Dsh.AgentLoop;
+using Dsh.Ai;
 using Dsh.Session;
 using Dsh.Session.Projection;
 using Dsh.TestSupport.Fixtures;
@@ -8,6 +9,86 @@ using Dsh.Tools;
 
 public sealed class DesktopDelegationTests
 {
+    [Theory]
+    [InlineData("allowed")]
+    [InlineData("denied")]
+    public async Task DesktopTurnDelegatesOnlyAllowedRoutesAndReceivesSettlement(string model)
+    {
+        using var files = FileSystemFixture.Create("desktop-delegation-turn");
+        var path = files.PathOf("config.json");
+        await File.WriteAllTextAsync(path, Config(true, "allowed"));
+        var receiptSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var arguments = System.Text.Json.JsonSerializer.Serialize(new { description = "inspect", prompt = "inspect logs", provider = "p", model });
+        var adapter = new DesktopTurnRunnerTests.TwoTurnAdapter([
+            DesktopTurnRunnerTests.ToolCallScript("delegate", "subagent", arguments),
+            _ =>
+            {
+                receiptSeen.TrySetResult();
+                return DesktopTurnRunnerTests.Yield(new TextDeltaChunk(0, "done"), new FinishChunk(StopFinish.Instance));
+            },
+        ]);
+        var boot = await DesktopHost.StartAsync(files.Root, path, new() { LlmAdapters = [new("p", adapter)] });
+        var ctx = boot.Context;
+        var completion = new TaskCompletionSource<SubagentResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeout = TimeSpan.FromSeconds(10);
+        try
+        {
+            var starts = new List<ResolvedSubagentStartRequest>();
+            await using var registration = ctx.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!.RegisterProvider(new Backend(request =>
+            {
+                starts.Add(request);
+                return Task.FromResult(new SubagentRun(new("child"), completion.Task, () => ValueTask.CompletedTask));
+            }));
+            var handle = await ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.CreateAsync(ctx, new()
+            {
+                SessionId = new("desktop-owner"), AgentOptions = new() { Provider = "p", Model = "parent" },
+                Meta = new() { Cwd = files.Root },
+            });
+            try
+            {
+                var turn = new DesktopTurnRunner(ctx, handle.Agent).SendAsync("delegate inspection");
+                await receiptSeen.Task.WaitAsync(timeout);
+                var receipt = Assert.Single(handle.Agent.Session.SnapshotEvents().OfType<ToolResultEvent>());
+                var text = Assert.IsType<TextBlock>(Assert.Single(receipt.Message.Content)).Text;
+                if (model == "denied")
+                {
+                    await turn.WaitAsync(timeout);
+                    Assert.Contains("child LLM route \"p/denied\" is not allowed", text, StringComparison.Ordinal);
+                    Assert.Empty(starts);
+                    return;
+                }
+
+                Assert.Equal("started subagent child", text);
+                var request = Assert.Single(starts);
+                Assert.Same(handle.Agent, request.Parent);
+                Assert.Equal(("p", "allowed"), (request.AgentOptions?.Provider, request.AgentOptions?.Model));
+                Assert.Equal("inspect logs", Assert.IsType<TextBlock>(Assert.Single(request.Prompt)).Text);
+                var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                ctx.On(SessionStore.EventEvent, args =>
+                {
+                    if (args is [var session, UserMessageEvent { Message.Source: SubagentSettledMessageSource }]
+                        && ReferenceEquals(session, handle.Agent.Session))
+                        delivered.TrySetResult();
+                    return null;
+                });
+                completion.SetResult(new([new TextBlock("inspection finished")], SubagentStopReason.Completed));
+                await turn.WaitAsync(timeout);
+                await delivered.Task.WaitAsync(timeout);
+                await handle.Agent.WhenIdleAsync().WaitAsync(timeout);
+                var notice = Assert.Single(handle.Agent.Session.SnapshotEvents().OfType<UserMessageEvent>(),
+                    e => e.Message.Source is SubagentSettledMessageSource { SenderSessionId: "child" });
+                Assert.Contains(notice.Message.Content, c => c is TextBlock t && t.Text.Contains("inspection finished", StringComparison.Ordinal));
+                Assert.True(receipt.Seq.Value < notice.Seq.Value);
+            }
+            finally
+            {
+                completion.TrySetResult(new([], SubagentStopReason.Aborted));
+                await handle.Dispose();
+            }
+        }
+        finally { await ctx.Fiber.DisposeAsync(); }
+    }
+
     [Theory]
     [InlineData(false, null)]
     [InlineData(true, null)]
@@ -89,11 +170,12 @@ public sealed class DesktopDelegationTests
         return System.Text.Json.JsonSerializer.Serialize(new[] { new { id = "delegation", name = "desktop-subagent", config } });
     }
 
-    private sealed class Backend : ISubagentProvider
+    private sealed class Backend(Func<ResolvedSubagentStartRequest, Task<SubagentRun>>? start = null) : ISubagentProvider
     {
         public string Name => "backend";
         public bool InheritsParentContext => false;
         public SubagentCapabilities Capabilities => new(SupportsAgentOptions: true);
-        public Task<SubagentRun> StartAsync(ResolvedSubagentStartRequest request) => throw new NotSupportedException();
+        public Task<SubagentRun> StartAsync(ResolvedSubagentStartRequest request) =>
+            start?.Invoke(request) ?? throw new NotSupportedException();
     }
 }
