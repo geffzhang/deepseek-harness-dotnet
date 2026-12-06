@@ -5,10 +5,140 @@ using Dsh.Cordis;
 using Dsh.Infra;
 using Dsh.Llm;
 using Dsh.Session;
+using Dsh.Session.Persistence;
+using Dsh.Session.Persistence.Jsonl;
+using Dsh.Session.Projection;
 using Dsh.Tools;
 
 public sealed class SubagentExternalActivationTests
 {
+    [Theory]
+    [InlineData("fresh", "host")]
+    [InlineData("resume", "original")]
+    [InlineData("empty-resume", null)]
+    [InlineData("unrecorded-resume", null)]
+    [InlineData("child", "original")]
+    [InlineData("missing-parent", null)]
+    [InlineData("disabled", null)]
+    public async Task DurableDelegationUsesRecordedAuthority(string scenario, string? expected)
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync(new()
+        { Capabilities = new(SupportsAgentOptions: true) });
+        var ctx = fixture.Context;
+        var sessions = new SessionStore(ctx);
+        var projections = new SessionProjectionRegistry(ctx);
+        _ = new SystemPrompt.SystemPrompt(ctx, new());
+        var tools = new ToolRuntime(ctx, new(Mode: ToolPresentationMode.Native));
+        new LlmRuntime(ctx).RegisterAdapter(["p"], new ProbeRouteAdapter([]));
+        var source = sessions.Create(id: new("policy-owner"));
+        const string policyEvent = "subagent/model-selection-policy";
+        Scope.Scope Mount(Session target, string? configured)
+        {
+            var owner = new SubagentWaiterTests.FakeAgent(target.Id.Value, ctx, target);
+            var scope = Scope.Scope.Mint(ctx, owner);
+            fixture.Runtime.InstallSessionDelegationTool(scope.Ctx, fixture.Provider.Name,
+                freshSessionRoutes: configured == null ? null : [new("p", configured)]);
+            return scope;
+        }
+        if (scenario is "resume" or "child")
+        {
+            var first = Mount(source, "original");
+            await first.DisposeAsync();
+            if (scenario == "resume")
+                source.Append(new UnknownSessionEvent(policyEvent, new Dictionary<string, object?> { ["allowedModels"] = null }));
+        }
+        if (scenario == "unrecorded-resume")
+            source.Append(new UnknownSessionEvent(AgentPresetProjectionUnit.EventType,
+                new Dictionary<string, object?> { ["agentPreset"] = "coding" }));
+        var session = scenario switch
+        {
+            "resume" or "unrecorded-resume" => await ReopenJsonlAsync(ctx, source),
+            "empty-resume" => Session.FromRestore(source.Id, [], source.Header, SessionLogOffset.Zero, SessionSeedEventState.Detached),
+            "child" or "missing-parent" => sessions.Create(id: new("policy-child"), options: new()
+            {
+                Meta = new() { IsSubagentOrigin = true, ParentSession = scenario == "child" ? source.Id : new("missing") },
+            }),
+            _ => source,
+        };
+        var scope = Mount(session, scenario == "disabled" ? null : "host");
+        try
+        {
+            var agent = Scope.ScopeGraph.Of(scope.Ctx);
+            Assert.Equal(expected != null, tools.Schemas(agent).Any(t => t.Name == "list_subagent_models"));
+            Assert.True(projections.TryGetState(session, "subagentModelSelectionPolicy", out var state));
+            Assert.Equal(expected, state?[0]?["model"]?.GetValue<string>());
+            if (expected != null)
+            {
+                var outcome = await tools.ExecuteAsync(new(new ToolCallId("inspect-policy"), "list_subagent_models",
+                    new Dictionary<string, object?> { ["provider"] = "p", ["model"] = expected }, new AbortController().Signal, Agent: agent));
+                Assert.IsType<ToolExecutionResult.Success>(outcome.Value);
+                if (expected == "original")
+                {
+                    var denied = await tools.ExecuteAsync(new(new ToolCallId("try-host"), "list_subagent_models",
+                        new Dictionary<string, object?> { ["provider"] = "p", ["model"] = "host" }, new AbortController().Signal, Agent: agent));
+                    Assert.IsType<ToolExecutionResult.Failure>(denied.Value);
+                }
+            }
+            Assert.DoesNotContain("subagentModelSelectionPolicy", projections.Snapshot(session).Values.Keys);
+            Assert.Equal(scenario == "resume" ? 2 : expected == null ? 0 : 1,
+                session.SnapshotEvents().Count(e => e.Type == policyEvent));
+        }
+        finally { await scope.DisposeAsync(); }
+    }
+
+    private static async Task<Session> ReopenJsonlAsync(Context ctx, Session session)
+    {
+        var directory = Directory.CreateTempSubdirectory("subagent-policy-");
+        try
+        {
+            var persistence = new JsonlSessionPersistence(ctx, new(directory.FullName), new AgentPresetProjectionTests.CatalogFormat());
+            var writer = await persistence.CreateAsync(session.Header);
+            try { await writer.AppendAsync(session.SnapshotEvents()); }
+            finally { await writer.CloseAsync(); }
+            var reader = await persistence.OpenAsync(session.Id, SessionAccess.Read);
+            try
+            {
+                var history = await reader.ReadAsync(0, null);
+                return Session.FromRestore(session.Id, history.Events, reader.Header, reader.InheritedEventCount, history.EventState);
+            }
+            finally { await reader.CloseAsync(); }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("duplicate")]
+    [InlineData("malformed-history")]
+    public async Task InvalidDurableDelegationPolicyDoesNotGrantTools(string scenario)
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync(new()
+        { Capabilities = new(SupportsAgentOptions: true) });
+        var ctx = fixture.Context;
+        _ = new SessionProjectionRegistry(ctx);
+        _ = new SystemPrompt.SystemPrompt(ctx, new());
+        var tools = new ToolRuntime(ctx, new(Mode: ToolPresentationMode.Native));
+        var parent = fixture.Parent.Agent;
+        if (scenario == "malformed-history")
+            parent.Session.Append(new UnknownSessionEvent("subagent/model-selection-policy", new Dictionary<string, object?>()));
+        var scope = Scope.Scope.Mint(ctx, parent);
+        try
+        {
+            var error = Assert.Throws<InvalidOperationException>(() => fixture.Runtime.InstallSessionDelegationTool(
+                scope.Ctx, fixture.Provider.Name, scenario switch
+                {
+                    "empty" => [],
+                    "duplicate" => [new("p", "m"), new("p", "m")],
+                    _ => [new("p", "host")],
+                }));
+            Assert.Contains(scenario == "duplicate" ? "repeats route" : "at least one", error.Message);
+            Assert.DoesNotContain(tools.Schemas(parent), t => t.Name is "subagent" or "list_subagent_models");
+            Assert.Equal(scenario == "malformed-history" ? 1 : 0,
+                parent.Session.SnapshotEvents().Count(e => e.Type == "subagent/model-selection-policy"));
+        }
+        finally { await scope.DisposeAsync(); }
+    }
+
     [Theory]
     [InlineData(null, null, "p — p", false)]
     [InlineData("p", null, "p/listed — Listed: public", false)]

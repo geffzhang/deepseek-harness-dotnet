@@ -116,7 +116,7 @@ public sealed class AgentPresetProjectionTests
             history.Header, history.InheritedEventCount);
     }
 
-    private sealed class CatalogFormat : IJsonlGenerationFormatAdapter
+    internal sealed class CatalogFormat : IJsonlGenerationFormatAdapter
     {
         public int CurrentVersion => (int)SessionFormatCatalogAssembly.Catalog.CurrentVersion;
         public ISessionFormatRestore CreateRestore(SessionJsonValue header) =>

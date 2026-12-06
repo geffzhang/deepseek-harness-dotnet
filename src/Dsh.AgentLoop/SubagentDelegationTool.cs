@@ -3,14 +3,48 @@ namespace Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Scope;
+using Dsh.Session.Projection;
 using Dsh.Tools;
 
 public sealed partial class SubagentRuntime
 {
+    /// <summary>Installs delegation using the session's durable route policy. Only a fresh top-level
+    /// session samples freshSessionRoutes; null disables selection and an enabled list must be nonempty.</summary>
+    public Action InstallSessionDelegationTool(Context agentScope, string providerName,
+        IReadOnlyList<SubagentRouteDefaults>? freshSessionRoutes = null, AgentOptions? agentOptions = null)
+    {
+        var (parent, provider) = DelegationOwner(agentScope, providerName, agentOptions, modelSelection: true);
+        var projections = agentScope.Get<SessionProjectionRegistry>(SessionProjectionRegistry.ServiceName)!;
+        var policy = SubagentModelSelectionPolicy.Instance;
+        var unregister = projections.Register(policy, agentScope);
+        try
+        {
+            var routes = policy.Select(agentScope, projections, parent.Session, freshSessionRoutes);
+            var uninstall = Install(agentScope, providerName, agentOptions, routes, parent, provider);
+            return () =>
+            {
+                try { uninstall(); }
+                finally { unregister(); }
+            };
+        }
+        catch
+        {
+            unregister();
+            throw;
+        }
+    }
+
     /// <summary>Registers the external delegation tool for one agent scope. Dispose the scope
     /// or call the returned action to remove it. No model selection is exposed without a route policy.</summary>
     public Action InstallDelegationTool(Context agentScope, string providerName, AgentOptions? agentOptions = null,
         IReadOnlyList<SubagentRouteDefaults>? allowedRoutes = null)
+    {
+        var (parent, provider) = DelegationOwner(agentScope, providerName, agentOptions, allowedRoutes != null);
+        return Install(agentScope, providerName, agentOptions, allowedRoutes?.ToArray(), parent, provider);
+    }
+
+    private (IAgent, ISubagentProvider) DelegationOwner(Context agentScope, string providerName,
+        AgentOptions? agentOptions, bool modelSelection)
     {
         ArgumentNullException.ThrowIfNull(agentScope);
         ArgumentException.ThrowIfNullOrWhiteSpace(providerName);
@@ -22,11 +56,16 @@ public sealed partial class SubagentRuntime
         {
             if (agentOptions != null)
                 throw new InvalidOperationException($"tool-subagent: provider \"{providerName}\" does not support child agentOptions");
-            if (allowedRoutes != null)
+            if (modelSelection)
                 throw new InvalidOperationException($"tool-subagent: provider \"{providerName}\" does not support child model selection");
         }
 
-        var routes = allowedRoutes?.ToArray();
+        return (parent, provider);
+    }
+
+    private Action Install(Context agentScope, string providerName, AgentOptions? agentOptions,
+        SubagentRouteDefaults[]? routes, IAgent parent, ISubagentProvider provider)
+    {
         var parameters = new Dictionary<string, object?>
         {
             ["description"] = StringField("A short description of the delegated task.", true),

@@ -58285,3 +58285,9 @@ N037 仍为 `gap`：上游 provider 的启动契约声明 `capabilities.agentPre
 显式安装委派工具时，传入 `allowedRoutes` 会同时安装只读工具 `list_subagent_models`；不传则不安装，传空列表则无可见 provider。两个工具共用安装时的路由快照和卸载操作。
 
 不传参数列出已注册且获准的 provider；只传 `provider` 列出适配器公布且获准的模型；传 `provider` 和 `model` 则精确查询已授权模型的推理强度及默认值，即使它未列入目录。查询不发起生成、不启动子代理。13 个新增用例；AgentLoop Release **770/770**，0 失败、0 跳过。策略持久化与 provider 热插拔仍未移植。
+
+### 842. N037：会话路由策略的持久化与恢复
+
+宿主在会话装配时显式调用 `InstallSessionDelegationTool`。新顶层会话仅在给出非空、无重复的精确路由时记录 `subagent/model-selection-policy`；`null` 表示不启用。投影 `subagentModelSelectionPolicy` 仅供宿主读取，首条策略生效。恢复不读取新授权：旧会话没有策略就保持固定路由；子会话优先使用自身记录，否则从活父会话已记录的策略继承。
+
+保留 `InstallDelegationTool` 临时安装行为（含空列表）。10 个新增用例覆盖关闭后重开 JSONL、无记录的旧历史、继承及无效输入；AgentLoop Release **780/780**，0 失败、0 跳过。不含 Host 设置界面、默认装配或 provider 热插拔。
