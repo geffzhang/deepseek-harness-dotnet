@@ -96,7 +96,7 @@ public static class StorageContract
         foreach (var @event in events)
         {
             ArgumentNullException.ThrowIfNull(@event);
-            if (@event is UnknownSessionEvent unknown && !@event.Ignorable)
+            if (@event is UnknownSessionEvent unknown && !@event.Ignorable && !KnownSessionEventTypes.All.Contains(unknown.Type))
             {
                 throw Unsupported(
                     $"session \"{meta.Id}\" contains event type \"{unknown.Type}\" (seq {@event.Seq}) unknown to this harness and not marked ignorable; refusing to interpret the log — it was likely written by a newer harness",
