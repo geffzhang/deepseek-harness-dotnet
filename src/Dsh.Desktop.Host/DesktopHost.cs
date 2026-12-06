@@ -209,6 +209,8 @@ public static class DesktopHost
         _ = await ctx.Plugin(SessionStore.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionLookupRegistration.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = new AgentPresetComposition(ctx);
+        ctx.Get<SessionProjectionRegistry>(SessionProjectionRegistry.ServiceName)!.Register(AgentPresetProjectionUnit.Instance, ctx);
         _ = await ctx.Plugin(SessionObservationReader.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionHistoryReader.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SubagentCatalogQuery.Plugin).AwaitAsync().ConfigureAwait(false);

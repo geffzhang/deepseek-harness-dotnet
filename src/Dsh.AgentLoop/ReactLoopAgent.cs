@@ -1049,7 +1049,7 @@ public sealed class ReactLoopAgent : IAgent
     private AssembleContext AssembleContextFor(CancellationToken signal) =>
         new()
         {
-            Scope = _scope,
+            Scope = _scope.Key,
             Signal = signal,
             Agent = this,
         };

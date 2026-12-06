@@ -64,7 +64,7 @@ public sealed class SubagentMessagingResumeTests
     public async Task OnlyPresetSelectionsBeforeOwnDescriptorRequireRestoration(bool beforeDescriptor)
     {
         var (ctx, registry, factory) = CreateRegistry();
-        var selected = new UnknownSessionEvent("agent-preset/selected", new Dictionary<string, object?> { ["name"] = "reviewer" });
+        var selected = new UnknownSessionEvent("agent-preset/selected", new Dictionary<string, object?> { ["agentPreset"] = "reviewer" });
         var child = History(ctx, beforeDescriptor ? selected : Descriptor());
         child.Append(beforeDescriptor ? Descriptor() : selected);
         var parent = await registry.CreateAsync(ctx, NewOptions("parent"));

@@ -4,6 +4,7 @@ using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Infra;
 using Dsh.Session;
+using Dsh.Session.Projection;
 using Dsh.SessionQuery;
 using Dsh.SystemPrompt;
 using Dsh.Tools;
@@ -87,8 +88,18 @@ public sealed partial class SubagentRuntime
             var descriptor = SubagentDescriptors.Fold(ownEvents);
             if (descriptor is not { Mode: SubagentDescriptorMode.Continuable })
                 throw new SubagentError($"subagent \"{childId}\" has no supported continuation state and cannot be resumed; choose a different target", "NOT_RESUMABLE");
-            if (ownEvents.TakeWhile(e => e.Type != SubagentDescriptors.EventType).Any(e => e.Type == "agent-preset/selected"))
-                throw new SubagentError($"subagent \"{childId}\" has no agent preset projection for restoration", "NOT_RESUMABLE");
+            var presets = _ctx.Get<AgentPresetComposition>(AgentPresetComposition.ServiceName, strict: false);
+            string? preset = null;
+            if (ownEvents.TakeWhile(e => e.Type != SubagentDescriptors.EventType).Any(e => e.Type == AgentPresetProjectionUnit.EventType))
+            {
+                var projections = _ctx.Get<SessionProjectionRegistry>(SessionProjectionRegistry.ServiceName, strict: false);
+                preset = projections?.Restore(ProjectionCheckpoint.Empty, history.Events, SessionLogOffset.Zero,
+                    history.Header, history.InheritedEventCount, [AgentPresetProjectionUnit.ProjectionKey])
+                    .Snapshot.Values.GetValueOrDefault(AgentPresetProjectionUnit.ProjectionKey)?.GetValue<string>();
+                if (preset is null)
+                    throw new SubagentError($"subagent \"{childId}\" has no agent preset projection for restoration", "NOT_RESUMABLE");
+                if (presets is null) throw new InvalidOperationException("cannot restore independent preset without agentPresets");
+            }
 
             var controller = new AbortController();
             using var registration = admission.Register(() =>
@@ -105,7 +116,7 @@ public sealed partial class SubagentRuntime
                     Model = descriptor.AgentModel,
                     ReasoningEffort = descriptor.AgentReasoningEffort,
                 },
-                Setup = RestoreMessageScope(descriptor),
+                Setup = RestoreMessageScope(descriptor, presets, preset, sender),
             }).ConfigureAwait(false);
         }
         catch (Exception error) when (error is not OperationCanceledException and not SubagentError)
@@ -150,11 +161,16 @@ public sealed partial class SubagentRuntime
         }
     }
 
-    private static AgentSetup? RestoreMessageScope(SubagentDescriptor descriptor)
+    private static AgentSetup? RestoreMessageScope(SubagentDescriptor descriptor, AgentPresetComposition? presets, string? preset, IAgent parent)
     {
-        if (descriptor.Persona is null && descriptor.ToolFilter is null) return null;
-        return (ctx, _) =>
+        if (presets is null && descriptor.Persona is null && descriptor.ToolFilter is null) return null;
+        return async (ctx, _) =>
         {
+            if (presets is not null)
+            {
+                if (preset is not null) await presets.ComposeAsync(ctx, preset).ConfigureAwait(false);
+                else presets.ComposeFrom(ctx, parent);
+            }
             if (descriptor.Persona is { } persona)
             {
                 var prompt = ctx.Get<SystemPrompt>(SystemPrompt.ServiceName)
@@ -172,7 +188,7 @@ public sealed partial class SubagentRuntime
                     ?? throw new InvalidOperationException("cannot restore subagent tool filter without tools");
                 tools.Restrict(restriction, ctx);
             }
-            return Task.FromResult<IAgentSetupCommit?>(null);
+            return null;
         };
     }
 }

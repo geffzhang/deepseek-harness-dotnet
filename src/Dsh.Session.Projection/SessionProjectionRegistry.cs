@@ -423,7 +423,16 @@ public sealed class SessionProjectionRegistry
         IReadOnlyList<SessionEvent> events,
         SessionLogOffset baseSeq,
         SessionHeader header,
-        SessionLogOffset inheritedEventCount)
+        SessionLogOffset inheritedEventCount) =>
+        Restore(checkpoint, events, baseSeq, header, inheritedEventCount, null);
+
+    public ProjectionRestoreResult Restore(
+        ProjectionCheckpoint checkpoint,
+        IReadOnlyList<SessionEvent> events,
+        SessionLogOffset baseSeq,
+        SessionHeader header,
+        SessionLogOffset inheritedEventCount,
+        IReadOnlyCollection<string>? keys)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
         ArgumentNullException.ThrowIfNull(events);
@@ -437,6 +446,7 @@ public sealed class SessionProjectionRegistry
         foreach (var registration in _registrations.Values)
         {
             var unit = registration.Unit;
+            if (keys is not null && !keys.Contains(unit.Key)) continue;
             var row = checkpoint.Row(unit.Key);
             var usable = row is not null
                 && row.Ver == unit.StateVersion
