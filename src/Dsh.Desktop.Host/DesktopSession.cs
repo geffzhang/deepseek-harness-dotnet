@@ -32,6 +32,8 @@ public sealed class DesktopSession
     private readonly List<DesktopTurnEvent> _events = [];
     private AgentHandle? _handle;
     private DesktopTurnRunner? _runner;
+    private readonly SemaphoreSlim _admission = new(1, 1);
+    private Task? _closing;
 
     /// <summary>从一个装好的宿主创建会话。</summary>
     /// <param name="boot">启动结果。</param>
@@ -102,32 +104,77 @@ public sealed class DesktopSession
     {
         ArgumentException.ThrowIfNullOrEmpty(text);
 
-        if (_runner is null)
+        DesktopTurnRunner runner;
+        int before;
+        Task turn;
+        await _admission.WaitAsync().ConfigureAwait(false);
+        try
         {
-            var agents = _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)
-                ?? throw new InvalidOperationException("agents is not mounted; desktop cannot start a session");
-
-            var handle = await agents.CreateAsync(_ctx, new CreateAgentOptions
+            ObjectDisposedException.ThrowIf(_closing is not null, this);
+            if (_runner is null)
             {
-                // 核心会话身份与桌面身份分开：桌面 id 是给人看的标签，核心 id 是日志/投影的键。
-                SessionId = new SessionId($"desk-{Id}"),
-                AgentOptions = new AgentOptions { Provider = _provider, Model = _model },
-                Meta = new SessionCreationMeta { Cwd = _workspace },
-            }).ConfigureAwait(false);
+                var agents = _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)
+                    ?? throw new InvalidOperationException("agents is not mounted; desktop cannot start a session");
+                _handle = await agents.CreateAsync(_ctx, new CreateAgentOptions
+                {
+                    SessionId = new SessionId($"desk-{Id}"),
+                    AgentOptions = new AgentOptions { Provider = _provider, Model = _model },
+                    Meta = new SessionCreationMeta { Cwd = _workspace },
+                }).ConfigureAwait(false);
+                _runner = new DesktopTurnRunner(_ctx, _handle.Agent);
+            }
 
-            _handle = handle;
-            _runner = new DesktopTurnRunner(_ctx, handle.Agent);
+            runner = _runner;
+            before = runner.Events().Count;
+            turn = runner.SendAsync(text);
         }
+        finally { _admission.Release(); }
 
-        var before = _runner.Events().Count;
-        await _runner.SendAsync(text).ConfigureAwait(false);
+        await turn.ConfigureAwait(false);
 
         // 只追加**这一轮**新增的：下一轮 `runner.Events()` 会带着上一轮的旧事件，
         // 全量并进去会让时间线出现两份第一轮（而用户看到的是"我问一句它答了两遍"）。
-        var fresh = _runner.Events().Skip(before).ToArray();
+        var fresh = runner.Events().Skip(before).ToArray();
         lock (_gate)
         {
             _events.AddRange(fresh);
         }
+    }
+
+    /// <summary>停止接收输入，等待本会话的后代清理完毕，再释放父代理；不关闭共享宿主。</summary>
+    public async Task CloseAsync()
+    {
+        Task closing;
+        await _admission.WaitAsync().ConfigureAwait(false);
+        try { closing = _closing ??= CloseCoreAsync(); }
+        finally { _admission.Release(); }
+        await closing.ConfigureAwait(false);
+    }
+
+    private async Task CloseCoreAsync()
+    {
+        if (_handle is not { } handle) return;
+        var failures = new List<Exception>();
+        async Task Attempt(Func<Task> stage)
+        {
+            try { await stage().ConfigureAwait(false); }
+            catch (Exception error) { failures.Add(error); }
+        }
+
+        await Attempt(() =>
+        {
+            handle.Agent.Cancel(new UserAgentCancel());
+            return handle.Agent.WhenIdleAsync();
+        }).ConfigureAwait(false);
+        await Attempt(() => _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!
+            .DrainDescendantsAsync([handle.Agent])).ConfigureAwait(false);
+        await Attempt(() => _ctx.Get<SessionStore>(SessionStore.ServiceName)!
+            .FlushAsync(handle.Agent.Session)).ConfigureAwait(false);
+        await Attempt(handle.Dispose).ConfigureAwait(false);
+        _runner?.Unsubscribe();
+        _runner = null;
+        _handle = null;
+        if (failures.Count == 1) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failures[0]);
+        if (failures.Count > 1) throw new AggregateException(failures);
     }
 }

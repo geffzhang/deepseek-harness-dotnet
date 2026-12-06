@@ -207,6 +207,12 @@ public sealed class DesktopTurnRunner
             ? call
             : (string.Empty, string.Empty);
 
+    internal void Unsubscribe()
+    {
+        foreach (var subscription in _subscriptions) subscription.Dispose();
+        _subscriptions.Clear();
+    }
+
     private void Append(DesktopTurnEvent evt)
     {
         lock (_gate)

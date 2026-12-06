@@ -10,6 +10,77 @@ using Dsh.Tools;
 public sealed class DesktopDelegationTests
 {
     [Fact]
+    public async Task ClosingOneDesktopSessionJoinsOnlyItsOwnDelegation()
+    {
+        using var files = FileSystemFixture.Create("desktop-session-close");
+        var path = files.PathOf("config.json");
+        await File.WriteAllTextAsync(path, Config(false));
+        var delegateCall = DesktopTurnRunnerTests.ToolCallScript("delegate", "subagent", """{"description":"inspect","prompt":"inspect logs"}""");
+        var adapter = new DesktopTurnRunnerTests.TwoTurnAdapter([
+            delegateCall, _ => DesktopTurnRunnerTests.Yield(new FinishChunk(StopFinish.Instance)),
+            delegateCall, _ => DesktopTurnRunnerTests.Yield(new FinishChunk(StopFinish.Instance)),
+        ]);
+        var boot = await DesktopHost.StartAsync(files.Root, path, new() { LlmAdapters = [new("p", adapter)] });
+        var a = new DesktopSession(boot, "p", "parent", "a");
+        var b = new DesktopSession(boot, "p", "parent", "b");
+        var cleaningA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resultB = new TaskCompletionSource<SubagentResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken signalB = default;
+        var timeout = TimeSpan.FromSeconds(10);
+        try
+        {
+            boot.Context.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!.RegisterProvider(new Backend(request =>
+            {
+                if (request.Parent.Id.Value == "desk-b")
+                {
+                    signalB = request.CancellationToken;
+                    return Task.FromResult(new SubagentRun(new("child-b"), resultB.Task, () => ValueTask.CompletedTask));
+                }
+                var result = new TaskCompletionSource<SubagentResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                return Task.FromResult(new SubagentRun(new("child-a"), result.Task, async () =>
+                {
+                    cleaningA.TrySetResult();
+                    await releaseA.Task;
+                    result.SetResult(new([], SubagentStopReason.Aborted));
+                }));
+            }));
+            await a.SendAsync("delegate A").WaitAsync(timeout);
+            await b.SendAsync("delegate B").WaitAsync(timeout);
+            var agents = boot.Context.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var closing = a.CloseAsync();
+            await cleaningA.Task.WaitAsync(timeout);
+            var duplicate = a.CloseAsync();
+            Assert.False(closing.IsCompleted);
+            Assert.False(duplicate.IsCompleted);
+            Assert.NotNull(agents.Get(new("desk-a")));
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => a.SendAsync("too late").WaitAsync(timeout));
+            releaseA.SetResult();
+            await Task.WhenAll(closing, duplicate).WaitAsync(timeout);
+            Assert.Null(agents.Get(new("desk-a")));
+            Assert.True(signalB.CanBeCanceled);
+            Assert.False(signalB.IsCancellationRequested);
+            var parentB = Assert.IsAssignableFrom<IAgent>(agents.Get(new("desk-b")));
+            var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            boot.Context.On(SessionStore.EventEvent, args =>
+            {
+                if (args is [var session, UserMessageEvent { Message.Source: SubagentSettledMessageSource { SenderSessionId: "child-b" } }]
+                    && ReferenceEquals(session, parentB.Session)) delivered.TrySetResult();
+                return null;
+            });
+            resultB.SetResult(new([new TextBlock("done")], SubagentStopReason.Completed));
+            await delivered.Task.WaitAsync(timeout);
+            await b.CloseAsync().WaitAsync(timeout);
+        }
+        finally
+        {
+            releaseA.TrySetResult();
+            resultB.TrySetResult(new([], SubagentStopReason.Aborted));
+            await boot.Context.Fiber.DisposeAsync().WaitAsync(timeout);
+        }
+    }
+
+    [Fact]
     public async Task HostShutdownCancelsAndJoinsRunningDelegationWithoutReplayingIt()
     {
         using var files = FileSystemFixture.Create("desktop-delegation-shutdown");
