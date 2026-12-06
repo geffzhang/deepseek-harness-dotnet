@@ -19,6 +19,31 @@ public sealed class RemoteInvocationGateTests
     private const string Endpoint = "session/getMessages";
 
     [Fact]
+    public async Task GuestMethodWithoutALookupStillRequiresAGlobalBinding()
+    {
+        await using var peer = Peer.CreateGuest(new Context(), new PeerId("p"), new GuestPrincipal("g"));
+        var descriptor = new RemoteMethodDescriptor { Service = "example", Method = "read" };
+        var policy = new RemoteAccessDecider();
+        policy.Register(new RemoteAccessPolicy { PrincipalKind = PrincipalKind.Guest, Bindings = () => [] });
+        var error = await Assert.ThrowsAsync<RemoteInvocationException>(() => RemoteInvocationGate.PrepareAsync(
+            new RemoteMethodCatalog([descriptor]), peer, "example/read", new Dictionary<string, JsonElement>(),
+            new ProbeRegistry(new ProbeProvider()), policy.Decide));
+        Assert.Equal("remote-access/denied", error.Code);
+    }
+
+    [Fact]
+    public async Task InvalidGuestLookupCannotBeAuthorizedAsAGlobalCall()
+    {
+        await using var peer = Peer.CreateGuest(new Context(), new PeerId("p"), new GuestPrincipal("g"));
+        var provider = new ProbeProvider();
+        var error = await Assert.ThrowsAsync<RemoteInvocationException>(() => RemoteInvocationGate.PrepareAsync(
+            Catalog(), peer, Endpoint, new Dictionary<string, JsonElement> { ["sessionId"] = JsonElement.Parse("[]") },
+            new ProbeRegistry(provider), _ => RemoteAccessDecision.Allow));
+        Assert.Equal("remote-access/denied", error.Code);
+        Assert.Equal(0, provider.Calls);
+    }
+
+    [Fact]
     public async Task T2446TheGateResolvesTheLookupAndDropsTheWireField()
     {
         var (peer, registry, provider) = await FixtureAsync();

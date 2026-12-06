@@ -63,21 +63,6 @@ public readonly struct PeerId : IEquatable<PeerId>
 /// <summary>
 /// 一个 Peer 的**调用方身份**（上游 <c>Principal</c>，来自 merge-extensible 的 <c>PrincipalMap</c>）。
 /// </summary>
-/// <remarks>
-/// <para>
-/// <b>⚠️ 它的唯一消费者是授权层。</b> 上游注释：*"One caller identity; the authorization layer
-/// reads only this."* 所以本类型刻意只保留"是哪种身份"这一件事，不携带任何凭据
-/// （上游：*"carries no credential, and is safe to persist in a Session log"*）。
-/// </para>
-/// <para>
-/// <b>⚠️ 为什么是封闭枚举而不是继承层次（与 <c>MessageSource</c> 相反）。</b>
-/// <c>MessageSource</c> 在 <c>MustNotBeUnions</c> 里，因为它是**插件扩展点**（上游
-/// <c>declare module</c> 混入私有 kind）。而 <c>PrincipalMap</c> 的注解说它同样是
-/// merge-extensible——但本仓**当前只有一个成员**（<c>owner</c>），且没有任何 driver 落地。
-/// 为一个不存在的扩展点先建继承层次，会造出"看起来能扩展、其实没人扩展"的空壳。
-/// <b>等真有第二个 driver 时再改，那时代价是一次显式的差异登记，不是今天凭空的抽象。</b>
-/// </para>
-/// </remarks>
 public enum PrincipalKind
 {
     /// <summary>拥有这个 Host 的本地用户（上游 <c>owner</c>）。</summary>
@@ -87,4 +72,21 @@ public enum PrincipalKind
     /// 本地用户的操作不该被自己的授权层挡住。
     /// </remarks>
     Owner,
+
+    /// <summary>由宿主标识、仍须经过业务访问控制的来宾。</summary>
+    Guest,
+}
+
+/// <summary>Credential-free guest attribution supplied by the host, never by RPC arguments.</summary>
+public sealed record GuestPrincipal
+{
+    /// <summary>Create a guest with a public identifier suitable for session logs.</summary>
+    public GuestPrincipal(string id)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        Id = id;
+    }
+
+    /// <summary>Public guest identifier, not a credential or access token.</summary>
+    public string Id { get; }
 }

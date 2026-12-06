@@ -16,6 +16,78 @@ using Dsh.Rpc.Host;
 public sealed class RemoteInvocationExecutorTests
 {
     [Fact]
+    public async Task ConcurrentUnaryCallsGetOnlyTheirAdmittedPeerIdentity()
+    {
+        var ctx = new Context();
+        var service = new IdentityService(expected: 3);
+        ctx.Provide("example.remote", service);
+        await using var a = Peer.CreateGuest(ctx, new PeerId("1"), new GuestPrincipal("a"));
+        await using var b = Peer.CreateGuest(ctx, new PeerId("2"), new GuestPrincipal("b"));
+        await using var owner = Peer.Create(ctx, new PeerId("3"), PrincipalKind.Owner);
+        var descriptor = Descriptor("example", "call") with
+        {
+            Parameters = [new() { Name = "request" }],
+        };
+        var catalog = new RemoteMethodCatalog([descriptor]);
+        var args = new Dictionary<string, JsonElement>
+        {
+            ["request"] = JsonElement.Parse("""{"principal":{"kind":"owner"}}"""),
+        };
+
+        async Task<object?> Invoke(Peer peer)
+        {
+            var prepared = await RemoteInvocationGate.PrepareAsync(catalog, peer, "example/call", args,
+                new EmptyRegistry(), request =>
+                {
+                    Assert.Equal(peer.Principal, request.Principal);
+                    Assert.Equal(peer.Guest, request.Guest);
+                    return RemoteAccessDecision.Allow;
+                });
+            return await RemoteInvocationExecutor.InvokeAsync(ctx, prepared);
+        }
+
+        var results = await Task.WhenAll(Invoke(a), Invoke(b), Invoke(owner)).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("""{"kind":"guest","guest":"a"}""", results[0]);
+        Assert.Equal("""{"kind":"guest","guest":"b"}""", results[1]);
+        Assert.Null(results[2]);
+
+        var denied = await Assert.ThrowsAsync<RemoteInvocationException>(() =>
+            RemoteInvocationGate.PrepareAsync(catalog, a, "example/call", args, new EmptyRegistry(),
+                new RemoteAccessDecider().Decide));
+        Assert.Equal("remote-access/denied", denied.Code);
+    }
+
+    [Fact]
+    public async Task ContextualInvokerRejectsHandMadeAndCopiedPreparedCalls()
+    {
+        var ctx = new Context();
+        ctx.Provide("example.remote", new IdentityService(expected: 1));
+        var descriptor = Descriptor("example", "call");
+        var admitted = await PrepareAsync(descriptor, new RemoteMethodCatalog([descriptor]));
+        foreach (var untrusted in new[] { new RemotePreparedInvocation(descriptor, admitted.Arguments), admitted with { } })
+        {
+            var failure = await Assert.ThrowsAsync<RemoteInvocationException>(
+                () => RemoteInvocationExecutor.InvokeAsync(ctx, untrusted));
+            Assert.Equal("remote-access/denied", failure.Code);
+        }
+    }
+
+    private sealed class IdentityService(int expected) : IRemoteBoundService, IRemoteContextualMethodInvoker
+    {
+        private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _remaining = expected;
+        public RemoteServiceBinding RemoteBinding => new() { Service = this, ServiceKey = "example", Namespace = "example" };
+
+        public async Task<object?> InvokeAsync(RemoteMethodDescriptor descriptor,
+            IReadOnlyDictionary<string, object?> arguments, RemoteInvocationContext context, CancellationToken signal = default)
+        {
+            if (Interlocked.Decrement(ref _remaining) == 0) _ready.SetResult();
+            await _ready.Task.WaitAsync(signal);
+            return context.Principal?.GetRawText();
+        }
+    }
+
+    [Fact]
     public async Task T2451AGatePreparedCallReachesTheDeclaredInvoker()
     {
         var (ctx, peer, service) = await FixtureAsync("llm", "llm");

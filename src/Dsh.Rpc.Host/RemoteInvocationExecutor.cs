@@ -80,6 +80,13 @@ public static class RemoteInvocationExecutor
         // ⑧ 绑定校验：引用相等 + serviceKey + namespace。
         RemoteReceiverResolver.AssertBinding(service, Bindings.Of(service), descriptor, endpoint);
 
+        if (!descriptor.IsStream && service is IRemoteContextualMethodInvoker contextual)
+        {
+            var caller = prepared.Caller ?? throw new RemoteInvocationException(
+                endpoint, "remote-access/denied", "remote invocation lacks an authenticated caller");
+            return await contextual.InvokeAsync(descriptor, prepared.Arguments, caller, signal).ConfigureAwait(false);
+        }
+
         // ⑩ 取方法：没有显式 invoker 时不能退回"按名字猜"。
         if (service is not IRemoteMethodInvoker invoker)
         {

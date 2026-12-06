@@ -183,6 +183,9 @@ public sealed record RemoteAccessRequest
     /// <summary>谁在问。</summary>
     public required PrincipalKind Principal { get; init; }
 
+    /// <summary>Host-authenticated public guest identifier, when present.</summary>
+    public GuestPrincipal? Guest { get; init; }
+
     /// <summary>问的是哪个动作：<c>&lt;namespace&gt;/&lt;method&gt;</c> 或 <c>event:&lt;name&gt;</c>。</summary>
     public required string Action { get; init; }
 

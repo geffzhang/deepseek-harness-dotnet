@@ -87,13 +87,28 @@ public static class RemoteInvocationGate
                 && identity.ValueKind == JsonValueKind.String
                 && identity.GetString() is { } id)
             {
+                if (peer.Principal == PrincipalKind.Guest && id.Length == 0)
+                {
+                    throw InvalidResource(endpoint);
+                }
+
                 resources.Add(RemoteAccessResource.Of(parameter.LookupKey ?? parameter.Name, id));
             }
+            else if (peer.Principal == PrincipalKind.Guest)
+            {
+                throw InvalidResource(endpoint);
+            }
+        }
+
+        if (peer.Principal == PrincipalKind.Guest && resources.Count == 0)
+        {
+            resources.Add(RemoteAccessResource.Global);
         }
 
         var decision = decide(new RemoteAccessRequest
         {
             Principal = peer.Principal,
+            Guest = peer.Guest,
             Action = endpoint,
             Resources = resources,
             Args = wireArgs,
@@ -111,14 +126,35 @@ public static class RemoteInvocationGate
             .ResolveArgumentsAsync(descriptor, wireArgs, lookups, endpoint, signal)
             .ConfigureAwait(false);
 
-        return new RemotePreparedInvocation(descriptor, prepared);
+        return new RemotePreparedInvocation(descriptor, prepared.AsReadOnly())
+        {
+            Caller = peer.Principal switch
+            {
+                PrincipalKind.Owner => new RemoteInvocationContext(null),
+                PrincipalKind.Guest when peer.Guest is { } guest => new RemoteInvocationContext(guest),
+                _ => null,
+            },
+        };
     }
+
+    private static RemoteInvocationException InvalidResource(string endpoint) =>
+        new(endpoint, "remote-access/denied", "remote access denied: resource-invalid");
 }
 
 /// <summary>已经过准入、可以按 Host 参数名调用的视图。</summary>
 public sealed record RemotePreparedInvocation(
     RemoteMethodDescriptor Descriptor,
-    IReadOnlyDictionary<string, object?> Arguments);
+    IReadOnlyDictionary<string, object?> Arguments)
+{
+    internal RemoteInvocationContext? Caller { get; init; }
+
+    // A `with` expression can replace the admitted descriptor or arguments; it cannot copy authority.
+    private RemotePreparedInvocation(RemotePreparedInvocation original)
+    {
+        Descriptor = original.Descriptor;
+        Arguments = original.Arguments;
+    }
+}
 
 /// <summary>准入流水失败（码与上游一致，便于对端分支处理）。</summary>
 public sealed class RemoteInvocationException(

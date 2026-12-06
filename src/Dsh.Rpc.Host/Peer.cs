@@ -48,6 +48,7 @@ public sealed class Peer : IAsyncDisposable
         Context context,
         Fiber fiber,
         PrincipalKind principal,
+        GuestPrincipal? guest,
         PeerInteractions interactions,
         CancellationTokenSource signal)
     {
@@ -55,6 +56,7 @@ public sealed class Peer : IAsyncDisposable
         Context = context;
         _fiber = fiber;
         Principal = principal;
+        Guest = guest;
         Interactions = interactions;
         _signal = signal;
         _signalToken = signal.Token;
@@ -72,6 +74,9 @@ public sealed class Peer : IAsyncDisposable
     /// set it."* 这条是安全性的根：如果身份能从线路上设置，对端就能自称 owner。
     /// </remarks>
     public PrincipalKind Principal { get; }
+
+    /// <summary>Authenticated guest attribution; absent on an owner peer.</summary>
+    public GuestPrincipal? Guest { get; }
 
     /// <summary>这个 Peer 是否可开一条转发事件流。</summary>
     /// <remarks>
@@ -114,6 +119,25 @@ public sealed class Peer : IAsyncDisposable
         PrincipalKind principal,
         PeerInteractions interactions = PeerInteractions.None)
     {
+        if (principal == PrincipalKind.Guest)
+        {
+            throw new ArgumentException("use CreateGuest to supply a guest identity", nameof(principal));
+        }
+
+        return CreateCore(host, id, principal, null, interactions);
+    }
+
+    /// <summary>Create a peer for a guest already authenticated by the host.</summary>
+    public static Peer CreateGuest(Context host, PeerId id, GuestPrincipal guest,
+        PeerInteractions interactions = PeerInteractions.None)
+    {
+        ArgumentNullException.ThrowIfNull(guest);
+        return CreateCore(host, id, PrincipalKind.Guest, guest, interactions);
+    }
+
+    private static Peer CreateCore(Context host, PeerId id, PrincipalKind principal,
+        GuestPrincipal? guest, PeerInteractions interactions)
+    {
         ArgumentNullException.ThrowIfNull(host);
         if (id.IsEmpty)
         {
@@ -130,7 +154,7 @@ public sealed class Peer : IAsyncDisposable
             callback: static (_, _) => Effect.None.Instance,
             name: $"peer:{id.Value}");
 
-        return new Peer(id, fiber.Ctx, fiber, principal, interactions, signal);
+        return new Peer(id, fiber.Ctx, fiber, principal, guest, interactions, signal);
     }
 
     /// <summary>
