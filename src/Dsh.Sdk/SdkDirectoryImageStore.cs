@@ -37,11 +37,18 @@ public sealed class SdkDirectoryImageStore : ISdkImageStore
         IReadOnlyList<SdkImageSaveInput> inputs)
     {
         ArgumentNullException.ThrowIfNull(inputs);
+        if (inputs.Count > 20)
+            throw new SdkAttachmentException("Image batch exceeds the configured image-count limit.", "TOO_MANY_IMAGES");
+        if (inputs.Sum(input => input.Data.LongLength) > 200L * 1024 * 1024)
+            throw new SdkAttachmentException("Image batch exceeds the configured aggregate image-byte limit.", "IMAGES_TOO_LARGE");
 
         Directory.CreateDirectory(_root);
-        var result = new List<ImageAttachmentRef>(inputs.Count);
-        foreach (var input in inputs)
+        var dimensions = new (int Width, int Height)[inputs.Count];
+        for (var i = 0; i < inputs.Count; i++)
         {
+            var input = inputs[i];
+            if (input.Data.Length > 20 * 1024 * 1024)
+                throw new SdkAttachmentException("Image exceeds the configured byte limit.", "IMAGE_TOO_LARGE");
             if (!string.Equals(input.MediaType, "image/png", StringComparison.Ordinal))
             {
                 throw new NotSupportedException(
@@ -49,6 +56,18 @@ public sealed class SdkDirectoryImageStore : ISdkImageStore
             }
 
             var (width, height) = ReadPngDimensions(input.Data);
+            if ((long)width * height > 64_000_000)
+                throw new SdkAttachmentException("Image exceeds the configured decoded-pixel limit.", "IMAGE_TOO_MANY_PIXELS");
+            if (Math.Max(width, height) > 8192)
+                throw new SdkAttachmentException("Image exceeds the configured per-side pixel limit.", "IMAGE_DIMENSION_TOO_LARGE");
+            dimensions[i] = (width, height);
+        }
+
+        var result = new List<ImageAttachmentRef>(inputs.Count);
+        for (var i = 0; i < inputs.Count; i++)
+        {
+            var input = inputs[i];
+            var (width, height) = dimensions[i];
             var digest = Convert.ToHexStringLower(SHA256.HashData(input.Data));
             var final = Path.Combine(_root, digest + ".png");
             await PublishAsync(final, input.Data).ConfigureAwait(false);

@@ -351,8 +351,10 @@ public sealed class RepeatToolReminderTests
 
     // ── ⑥ 用户插话重置 ──────────────────────────────────────────────────────
 
-    [Fact]
-    public void PreStepResetsTheChainOnAUserInterjection()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PreStepResetsTheChainOnAUserInterjection(bool browser)
     {
         var ctx = Mount();
         var agent = new ProbeAgent();
@@ -366,7 +368,7 @@ public sealed class RepeatToolReminderTests
             agent,
             Messages.CreateUserMessage(
                 [new TextBlock("stop that")],
-                UserMessageSource.Instance));
+                browser ? new BrowserPromptSource("req", null, null) : UserMessageSource.Instance));
 
         var third = Send(ctx, agent, Probe, "{\"q\":\"same\"}");
         Assert.Null(ReminderText(third));

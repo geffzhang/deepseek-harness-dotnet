@@ -18,6 +18,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="BrowserZones.txt" LogicalName="Dsh.Desktop.Host.BrowserZones" />
     <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
     <ProjectReference Include="..\Dsh.Boot.Host\Dsh.Boot.Host.csproj" />
     <ProjectReference Include="..\Dsh.Fs.Local\Dsh.Fs.Local.csproj" />

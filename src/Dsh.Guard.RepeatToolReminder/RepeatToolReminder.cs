@@ -371,7 +371,7 @@ public static class RepeatToolReminder
             return Forward(args);
         }
 
-        if (payload.Messages.Any(static message => message.Source is UserMessageSource))
+        if (payload.Messages.Any(static message => message.Source.Kind == "user"))
         {
             // ⚠️ 用户插话 ⇒ 删链（跨过它的重复不是循环）。键是这个代理本身。
             chains.Remove(payload.Agent);

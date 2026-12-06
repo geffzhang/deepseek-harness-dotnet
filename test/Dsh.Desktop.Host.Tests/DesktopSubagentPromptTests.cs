@@ -1,0 +1,195 @@
+namespace Dsh.Desktop.Host.Tests;
+
+using System.Text.Json;
+using Dsh.AgentLoop;
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.RemoteAccess;
+using Dsh.Rpc;
+using Dsh.Rpc.Host;
+using Dsh.Sdk;
+using Dsh.Session;
+using Dsh.Session.Persistence;
+using Dsh.TestSupport.Fixtures;
+
+public sealed class DesktopSubagentPromptTests
+{
+    [Theory]
+    [InlineData("", "UTC", "gateway/bad-request")]
+    [InlineData("parent", "Nowhere/Nowhere", "subagent/invalid-time-zone")]
+    [InlineData("offline", "Asia/Shanghai", "subagent/parent-unavailable")]
+    public async Task RealRpcRejectsBeforeDelivery(string parent, string zone, string expected)
+    {
+        using var fixture = FileSystemFixture.Create("desktop-prompt");
+        var boot = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+        try
+        {
+            await using var peer = Peer.Create(boot.Context, new PeerId("peer"), PrincipalKind.Owner);
+            var request = JsonSerializer.SerializeToElement(new
+            {
+                parentSessionId = parent, childSessionId = "child", mode = "continuable", delivery = "queue",
+                requestId = "req-1", clientTimeZone = zone, content = new[] { new { type = "text", text = "continue" } },
+            });
+            var error = await Assert.ThrowsAsync<RemoteInvocationException>(() => Invoke(peer, request));
+            Assert.Equal(expected, error.Code);
+            var details = JsonElement.Parse(RemoteErrorEnvelope.Of(error).Render()).GetProperty("details");
+            if (parent.Length == 0)
+            {
+                var issue = Assert.Single(details.GetProperty("issues").EnumerateArray());
+                Assert.Equal("too_small", issue.GetProperty("code").GetString());
+                Assert.Equal("parentSessionId", issue.GetProperty("path")[0].GetString());
+            }
+            else if (expected == "subagent/invalid-time-zone") Assert.Equal(zone, details.GetProperty("value").GetString());
+            else Assert.Equal(parent, details.GetProperty("parentSessionId").GetString());
+        }
+        finally { await boot.Context.Fiber.DisposeAsync(); }
+    }
+
+    private static Task<RemoteEncodedResult> Invoke(Peer peer, JsonElement request, CancellationToken token = default) =>
+        SubagentPromptRemote.DispatchAsync(peer, "subagents/prompt", new Dictionary<string, JsonElement> { ["request"] = request }, token);
+
+    [Theory]
+    [InlineData("owner", null)]
+    [InlineData("guest", null)]
+    [InlineData("invalid-base64", "subagent/attachment-invalid")]
+    [InlineData("text-model", "subagent/attachment-invalid")]
+    [InlineData("desktop-adapter", "subagent/attachment-invalid")]
+    [InlineData("ungranted", "remote-access/denied")]
+    [InlineData("reference", "gateway/bad-request")]
+    [InlineData("cancel", "gateway/cancelled")]
+    [InlineData("wrong-parent", "subagent/unauthorized")]
+    [InlineData("no-descriptor", "subagent/not-resumable")]
+    [InlineData("too-many", "subagent/attachment-invalid")]
+    [InlineData("missing-store", "gateway/internal")]
+    [InlineData("draining", "subagent/delivery-unavailable")]
+    [InlineData("bad-mode", "gateway/bad-request")]
+    [InlineData("bad-delivery", "gateway/bad-request")]
+    [InlineData("bad-id", "gateway/bad-request")]
+    public async Task ColdChildLogMatchesRpcOutcome(string scenario, string? failure)
+    {
+        const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+        using var fixture = FileSystemFixture.Create("prompt-log");
+        var access = new RemoteAccessDecider();
+        if (scenario == "guest")
+            access.Register(new() { PrincipalKind = PrincipalKind.Guest, Bindings = () => [new() {
+                Role = new() { Name = "prompt", ResourceKind = "global", Actions = ["subagents/prompt"] },
+                Resource = RemoteAccessResource.Global,
+            }] });
+        var boot = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"), new()
+        {
+            RemoteAccess = access,
+            PersistenceRoot = fixture.PathOf("sessions"), LlmAdapters = [new("mock", scenario == "desktop-adapter"
+                ? new OpenAiCompatibleLlmAdapter("http://127.0.0.1:1", "mock", "test") : new Adapter(scenario == "text-model"))],
+        });
+        var ctx = boot.Context;
+        try
+        {
+            await using var peer = scenario is "guest" or "ungranted" ? Peer.CreateGuest(ctx, new("peer"), new GuestPrincipal("trusted"))
+                : Peer.Create(ctx, new("peer"), PrincipalKind.Owner);
+            var parent = await ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.CreateAsync(ctx, new() { SessionId = new("parent") });
+            var store = ctx.Get<SessionPersistence>(SessionPersistence.ServiceName)!;
+            var child = new SessionId("child");
+            var seed = await store.CreateAsync(new SessionHeader
+            {
+                Id = child, ParentSession = scenario == "wrong-parent" ? new("other") : parent.Agent.Id,
+                CreatedAt = 1, IsSeeded = false, Cwd = fixture.Root,
+            }, new(0));
+            if (scenario != "no-descriptor")
+                await seed.AppendAsync([new UnknownSessionEvent(SubagentDescriptors.EventType, new Dictionary<string, object?>
+                {
+                    ["version"] = 3, ["mode"] = "continuable", ["label"] = "work", ["provider"] = "local",
+                    ["agentProvider"] = "mock", ["agentModel"] = "mock",
+                }) { Seq = new(0), Time = 1 }]);
+            else
+                await seed.AppendAsync([new SessionEndSeedEvent(Inherited: false) { Seq = new(0), Time = 1 }]);
+            await seed.CloseAsync();
+            var content = new List<object> { new { type = "text", text = "start" } };
+            if (scenario is "guest" or "invalid-base64" or "text-model" or "desktop-adapter" or "too-many" or "missing-store")
+                for (int i = 0; i < (scenario == "too-many" ? 21 : 2); i++)
+                    content.Add(new { type = "image", mediaType = "image/png", name = $"{i}.png",
+                        data = i == 1 && scenario == "invalid-base64" ? "bad!" : png });
+            if (scenario == "reference") content.Add(new { type = "image", attachment = new { attachmentId = "forged" } });
+            content.Add(new { type = "text", text = "end" });
+            if (scenario is "missing-store" or "owner") ctx.SetService(SdkDirectoryImageStore.ServiceName, null);
+            if (scenario == "draining")
+                await ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.DrainDescendantsAsync([parent.Agent]);
+            var request = JsonSerializer.SerializeToElement(new { requestId = "request-1", clientTimeZone = "Asia/Chongqing",
+                principal = new { kind = "guest", guest = "forged" }, parentSessionId = "parent",
+                childSessionId = scenario == "bad-id" ? (object)17 : "child",
+                mode = scenario == "bad-mode" ? "one-shot" : "continuable",
+                delivery = scenario switch { "guest" => "steer", "bad-delivery" => "auto", _ => "queue" }, content });
+            var sending = Invoke(peer, request, new CancellationToken(scenario == "cancel"));
+            string? receipt = null;
+            if (failure is null)
+            {
+                var result = JsonElement.Parse((await sending).ValueJson);
+                Assert.Equal("messageId", Assert.Single(result.EnumerateObject()).Name);
+                receipt = result.GetProperty("messageId").GetString();
+                Assert.NotEqual("request-1", receipt);
+            }
+            else
+            {
+                var error = await Assert.ThrowsAsync<RemoteInvocationException>(() => sending);
+                Assert.Equal(failure, error.Code);
+                if (scenario == "missing-store") Assert.Equal("subagent prompt failed", error.Message);
+                if (scenario == "bad-id") Assert.Equal("invalid_type", error.Details!["issues"]![0]!["code"]!.GetValue<string>());
+                if (scenario is "bad-mode" or "bad-delivery") Assert.Equal("invalid_value", error.Details!["issues"]![0]!["code"]!.GetValue<string>());
+                if (failure == "subagent/attachment-invalid")
+                    Assert.Equal(scenario switch { "text-model" or "desktop-adapter" => "MODEL_DOES_NOT_SUPPORT_IMAGES",
+                        "too-many" => "TOO_MANY_IMAGES", _ => "INVALID_IMAGE_BASE64" }, error.Details!["reason"]!.GetValue<string>());
+            }
+            await ctx.Get<ISubagentWaiter>(SubagentWaiter.ServiceName)!.WaitForChildrenAsync(parent.Agent).WaitAsync(TimeSpan.FromSeconds(10));
+            await parent.Dispose();
+            var log = await store.OpenAsync(child, SessionAccess.Read);
+            try
+            {
+                var insertions = (await log.ReadAsync()).Events.OfType<AgentInboxSplicedEvent>().Where(e => e.Inserted.Count > 0);
+                if (failure is not null)
+                {
+                    Assert.Empty(insertions);
+                    if (scenario is "too-many" or "invalid-base64")
+                        Assert.Empty(Directory.GetFiles(Path.Combine(fixture.Root, ".sdk", "images")));
+                    return;
+                }
+                var splice = Assert.Single(insertions);
+                Assert.Equal(scenario == "guest" ? InboxTarget.NextStep : InboxTarget.NextTurn, splice.Target);
+                var message = Assert.Single(splice.Inserted);
+                Assert.Equal(message.Id.Value, receipt);
+                var source = Assert.IsType<BrowserPromptSource>(message.Source);
+                Assert.Equal("request-1", source.RpcId);
+                Assert.Equal("Asia/Shanghai", source.ClientTimeZone);
+                Assert.Equal("start", Assert.IsType<TextBlock>(message.Content[0]).Text);
+                Assert.Equal("end", Assert.IsType<TextBlock>(message.Content[^1]).Text);
+                if (scenario == "guest")
+                {
+                    Assert.Equal("trusted", source.Principal!.Value.GetProperty("guest").GetString());
+                    Assert.Equal(4, message.Content.Count);
+                    for (int i = 0; i < 2; i++)
+                    {
+                        var image = Assert.IsType<ImageBlock>(message.Content[i + 1]).Attachment;
+                        Assert.Equal($"{i}.png", image.Name);
+                        Assert.StartsWith("sha256:", image.AttachmentId.Value);
+                        var path = Path.Combine(fixture.Root, ".sdk", "images", image.AttachmentId.Value[7..] + ".png");
+                        Assert.Equal(Convert.FromBase64String(png), await File.ReadAllBytesAsync(path));
+                    }
+                }
+                else { Assert.Null(source.Principal); Assert.Equal(2, message.Content.Count); }
+            }
+            finally { await log.CloseAsync(); }
+        }
+        finally { await ctx.Fiber.DisposeAsync(); }
+    }
+
+    private sealed class Adapter(bool textOnly) : LlmAdapter
+    {
+        public override Task<LlmResolvedModelInfo> ResolveModelAsync(string provider, string model,
+            CancellationToken signal = default) => Task.FromResult(new LlmResolvedModelInfo
+            { Provider = provider, Id = model, Name = model, InputModalities = textOnly ? [ModelModality.Text] : [ModelModality.Text, ModelModality.Image] });
+
+        public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)
+        {
+            await Task.Yield();
+            yield return new FinishChunk(StopFinish.Instance);
+        }
+    }
+}

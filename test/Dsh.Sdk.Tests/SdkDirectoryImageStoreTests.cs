@@ -81,6 +81,23 @@ public sealed class SdkDirectoryImageStoreTests
         Assert.Empty(Directory.EnumerateFiles(dir.Path));
     }
 
+    [Theory]
+    [InlineData(8193, 1, 0, 1, "IMAGE_DIMENSION_TOO_LARGE")]
+    [InlineData(8000, 8001, 0, 1, "IMAGE_TOO_MANY_PIXELS")]
+    [InlineData(1, 1, 20971521, 1, "IMAGE_TOO_LARGE")]
+    [InlineData(1, 1, 20971520, 11, "IMAGES_TOO_LARGE")]
+    public async Task RejectsOversizedInputBeforePublication(int width, int height, int bytes, int count, string reason)
+    {
+        using var dir = new TempDir();
+        var data = Png(width, height, 1);
+        if (bytes > 0) Array.Resize(ref data, bytes);
+        var batch = Enumerable.Repeat(new SdkImageSaveInput(data, "image/png", null, false), count)
+            .Prepend(new(Png(1, 1, 1), "image/png", null, false)).ToArray();
+        var error = await Assert.ThrowsAsync<SdkAttachmentException>(() => new SdkDirectoryImageStore(dir.Path).SaveImagesAsync(batch));
+        Assert.Equal(reason, error.Code);
+        Assert.Empty(Directory.EnumerateFiles(dir.Path));
+    }
+
     private static byte[] Png(int width, int height, byte payload)
     {
         var bytes = new byte[24 + 4];

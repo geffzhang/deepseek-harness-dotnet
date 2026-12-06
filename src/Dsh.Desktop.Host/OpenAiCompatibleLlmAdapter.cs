@@ -20,6 +20,10 @@ public sealed class OpenAiCompatibleLlmAdapter(string baseUrl, string model, str
 {
     private readonly HttpClient _http = CreateClient(baseUrl, apiKey);
 
+    /// <inheritdoc />
+    public override Task<LlmResolvedModelInfo> ResolveModelAsync(string provider, string model, CancellationToken signal = default) =>
+        Task.FromResult(new LlmResolvedModelInfo { Provider = provider, Id = model, Name = model, InputModalities = [ModelModality.Text] });
+
     private static HttpClient CreateClient(string url, string key)
     {
         ArgumentException.ThrowIfNullOrEmpty(url);

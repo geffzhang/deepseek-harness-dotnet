@@ -58228,3 +58228,17 @@ Release 串行验收：AgentLoop **719/719**、SessionQuery **72/72**、Session.
 Desktop.Host **40/40**、Session.Projection **44/44**、Session.Json **251/251**，合计 **1150/1150**，
 无失败或跳过。锁定上游 `687f282e`；N037 仍为 `gap`，剩余 host/browser `prompt` 和外部 provider 消息通道。
 本轮不含 preset 配置编辑或热切换，也未运行全解决方案、ACP 或 AOT。
+
+## §837 已落：Host 一元 `subagents/prompt`（2026-12-06）
+
+入口从已认证的 `Peer` 取得宿主，用启动时的访问策略准入；guest 缺省拒绝。准入后才向 live 父代理的直接子代理投递。
+真实 peer → Host 分派 → 冷子会话 JSONL 验证了 owner 无图片存储仍能 queue 文本，获准的 guest 可 steer 有序的文本/PNG，
+客户端伪造的 principal 无效。回执只含实际插入的 `messageId`，不是 `requestId` 或模型已回答的证明。
+
+默认存储在发布首张图片前预检整批数量、字节、PNG 头、像素数和边长。沿用 N016：不做完整像素解码、重编码或 JPEG/WebP/GIF 归一化。
+只会发送文本的 Desktop HTTP 适配器明确拒绝图片。时区数据由 `porting/scripts/generate_browser_zones.py` 从 IANA 名称和 Node Intl 生成，
+嵌入宿主，让 Windows invariant 模式也能把 `Asia/Chongqing` 写为 `Asia/Shanghai`；它是构建数据快照，不随运行机器更新。
+
+Release：Rpc.Host 104、RemoteAccess 18、Session.Json 258、Sdk 137、AgentLoop 732、Desktop.Host 59、RepeatToolReminder 20，
+合计 **1328/1328**，0 失败、0 跳过。锁定上游 `687f282e`。本轮边界是已认证 peer 到 JSONL；
+未上线浏览器网络监听器或 UI，未测全解决方案、ACP、Native AOT。外部 provider 消息通道仍为 N037 缺口。

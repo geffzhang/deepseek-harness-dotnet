@@ -1,6 +1,7 @@
 namespace Dsh.Desktop.Host;
 
 using Dsh.Ai;
+using Dsh.RemoteAccess;
 
 /// <summary>一个可注入的模型路由（`C399` / P2.2）。</summary>
 /// <param name="Provider">提供方名（与 <c>AgentOptions.Provider</c> 对得上才行）。</param>
@@ -26,6 +27,9 @@ public sealed record DesktopLlmAdapter(string Provider, LlmAdapter Adapter);
 /// </remarks>
 public sealed record DesktopHostOptions
 {
+    /// <summary>Host admission policy for remote peers. Guests are denied unless a policy grants the action.</summary>
+    public RemoteAccessDecider RemoteAccess { get; init; } = new();
+
     /// <summary>模型适配器表。</summary>
     public IReadOnlyList<DesktopLlmAdapter> LlmAdapters { get; init; } = [];
 

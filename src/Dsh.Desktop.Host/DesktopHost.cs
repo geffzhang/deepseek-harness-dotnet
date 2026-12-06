@@ -234,6 +234,7 @@ public static class DesktopHost
         _ = await ctx.Plugin(AgentRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
             _ = await ctx.Plugin(SubagentRuntime.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SubagentWaiter.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = ctx.Provide(SubagentPromptRemote.ServiceName, new SubagentPromptRemote(ctx, options.RemoteAccess));
 
         // ⚠️ 工具层的 `IWorkingDirectorySeam` 现在有真提供者（`C315` 的 ensure 一格）：
         // 它只把代理映射到会话目录并建出目录，不另造第二份状态。
