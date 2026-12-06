@@ -14,6 +14,8 @@ using Dsh.TestSupport.Fixtures;
 
 public sealed class DesktopSubagentPromptTests
 {
+    private const string Png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+
     [Theory]
     [InlineData("", "UTC", "gateway/bad-request")]
     [InlineData("parent", "Nowhere/Nowhere", "subagent/invalid-time-zone")]
@@ -67,7 +69,6 @@ public sealed class DesktopSubagentPromptTests
     [InlineData("bad-id", "gateway/bad-request")]
     public async Task ColdChildLogMatchesRpcOutcome(string scenario, string? failure)
     {
-        const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
         using var fixture = FileSystemFixture.Create("prompt-log");
         var access = new RemoteAccessDecider();
         if (scenario == "guest")
@@ -89,25 +90,13 @@ public sealed class DesktopSubagentPromptTests
             var parent = await ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.CreateAsync(ctx, new() { SessionId = new("parent") });
             var store = ctx.Get<SessionPersistence>(SessionPersistence.ServiceName)!;
             var child = new SessionId("child");
-            var seed = await store.CreateAsync(new SessionHeader
-            {
-                Id = child, ParentSession = scenario == "wrong-parent" ? new("other") : parent.Agent.Id,
-                CreatedAt = 1, IsSeeded = false, Cwd = fixture.Root,
-            }, new(0));
-            if (scenario != "no-descriptor")
-                await seed.AppendAsync([new UnknownSessionEvent(SubagentDescriptors.EventType, new Dictionary<string, object?>
-                {
-                    ["version"] = 3, ["mode"] = "continuable", ["label"] = "work", ["provider"] = "local",
-                    ["agentProvider"] = "mock", ["agentModel"] = "mock",
-                }) { Seq = new(0), Time = 1 }]);
-            else
-                await seed.AppendAsync([new SessionEndSeedEvent(Inherited: false) { Seq = new(0), Time = 1 }]);
-            await seed.CloseAsync();
+            await SeedChildAsync(store, child, scenario == "wrong-parent" ? new("other") : parent.Agent.Id,
+                fixture.Root, scenario != "no-descriptor");
             var content = new List<object> { new { type = "text", text = "start" } };
             if (scenario is "guest" or "invalid-base64" or "text-model" or "desktop-adapter" or "too-many" or "missing-store")
                 for (int i = 0; i < (scenario == "too-many" ? 21 : 2); i++)
                     content.Add(new { type = "image", mediaType = "image/png", name = $"{i}.png",
-                        data = i == 1 && scenario == "invalid-base64" ? "bad!" : png });
+                        data = i == 1 && scenario == "invalid-base64" ? "bad!" : Png });
             if (scenario == "reference") content.Add(new { type = "image", attachment = new { attachmentId = "forged" } });
             content.Add(new { type = "text", text = "end" });
             if (scenario is "missing-store" or "owner") ctx.SetService(SdkDirectoryImageStore.ServiceName, null);
@@ -135,8 +124,16 @@ public sealed class DesktopSubagentPromptTests
                 if (scenario == "bad-id") Assert.Equal("invalid_type", error.Details!["issues"]![0]!["code"]!.GetValue<string>());
                 if (scenario is "bad-mode" or "bad-delivery") Assert.Equal("invalid_value", error.Details!["issues"]![0]!["code"]!.GetValue<string>());
                 if (failure == "subagent/attachment-invalid")
-                    Assert.Equal(scenario switch { "text-model" or "desktop-adapter" => "MODEL_DOES_NOT_SUPPORT_IMAGES",
-                        "too-many" => "TOO_MANY_IMAGES", _ => "INVALID_IMAGE_BASE64" }, error.Details!["reason"]!.GetValue<string>());
+                {
+                    var (reason, message) = scenario switch
+                    {
+                        "text-model" or "desktop-adapter" => ("MODEL_DOES_NOT_SUPPORT_IMAGES", "Model \"mock\" does not support image input."),
+                        "too-many" => ("TOO_MANY_IMAGES", "Image batch exceeds the configured image-count limit."),
+                        _ => ("INVALID_IMAGE_BASE64", "Image upload is not canonical base64."),
+                    };
+                    Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(new { code = failure, message, details = new { reason } }),
+                        JsonElement.Parse(RemoteErrorEnvelope.Of(error).Render())));
+                }
             }
             await ctx.Get<ISubagentWaiter>(SubagentWaiter.ServiceName)!.WaitForChildrenAsync(parent.Agent).WaitAsync(TimeSpan.FromSeconds(10));
             await parent.Dispose();
@@ -170,7 +167,7 @@ public sealed class DesktopSubagentPromptTests
                         Assert.Equal($"{i}.png", image.Name);
                         Assert.StartsWith("sha256:", image.AttachmentId.Value);
                         var path = Path.Combine(fixture.Root, ".sdk", "images", image.AttachmentId.Value[7..] + ".png");
-                        Assert.Equal(Convert.FromBase64String(png), await File.ReadAllBytesAsync(path));
+                        Assert.Equal(Convert.FromBase64String(Png), await File.ReadAllBytesAsync(path));
                     }
                 }
                 else { Assert.Null(source.Principal); Assert.Equal(2, message.Content.Count); }
@@ -180,11 +177,86 @@ public sealed class DesktopSubagentPromptTests
         finally { await ctx.Fiber.DisposeAsync(); }
     }
 
-    private sealed class Adapter(bool textOnly) : LlmAdapter
+    private static async Task SeedChildAsync(SessionPersistence store, SessionId child, SessionId parent, string root, bool continuable)
+    {
+        var seed = await store.CreateAsync(new SessionHeader
+        {
+            Id = child, ParentSession = parent, CreatedAt = 1, IsSeeded = false, Cwd = root,
+        }, new(0));
+        try
+        {
+            if (continuable)
+                await seed.AppendAsync([new UnknownSessionEvent(SubagentDescriptors.EventType, new Dictionary<string, object?>
+                {
+                    ["version"] = 3, ["mode"] = "continuable", ["label"] = "work", ["provider"] = "local",
+                    ["agentProvider"] = "mock", ["agentModel"] = "mock",
+                }) { Seq = new(0), Time = 1 }]);
+            else await seed.AppendAsync([new SessionEndSeedEvent(Inherited: false) { Seq = new(0), Time = 1 }]);
+        }
+        finally { await seed.CloseAsync(); }
+    }
+
+    [Theory]
+    [InlineData("DRAINING", "subagent/delivery-unavailable", "subagent follow-up is temporarily unavailable")]
+    [InlineData("ACTIVATION_CLOSING", "subagent/delivery-unavailable", "subagent follow-up is temporarily unavailable")]
+    [InlineData("ACTIVATION_LIMIT_REACHED", "subagent/delivery-unavailable", "subagent follow-up is temporarily unavailable")]
+    [InlineData("CONTINUATION_UNAVAILABLE", "subagent/delivery-unavailable", "subagent follow-up is temporarily unavailable")]
+    [InlineData("PERSISTENCE_UNAVAILABLE", "subagent/delivery-unavailable", "subagent follow-up is temporarily unavailable")]
+    [InlineData("NOT_RESUMABLE", "subagent/not-resumable", "subagent cannot be resumed")]
+    [InlineData("UNAUTHORIZED", "subagent/unauthorized", "subagent does not belong to this parent")]
+    [InlineData("CANCELLED", "gateway/cancelled", "subagent prompt was cancelled")]
+    [InlineData("NOT_RESUMABLE", "gateway/cancelled", "subagent prompt was cancelled", true)]
+    [InlineData("NO_PROVIDER", "gateway/internal", "subagent prompt failed")]
+    [InlineData("INPUT_CLOSED", "gateway/internal", "subagent prompt failed")]
+    [InlineData("NOT_CONTINUABLE", "gateway/internal", "subagent prompt failed")]
+    public async Task AdmissionRefusalsHaveStableWireEnvelopes(string reason, string code, string message, bool cancel = false)
+    {
+        using var fixture = FileSystemFixture.Create("prompt-refusal");
+        using var cts = new CancellationTokenSource();
+        var cause = new SubagentError("private provider diagnostic", reason);
+        var boot = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"), new()
+        {
+            PersistenceRoot = fixture.PathOf("sessions"),
+            LlmAdapters = [new("mock", new Adapter(false, () =>
+            {
+                if (cancel) cts.Cancel();
+                throw cause;
+            }))],
+        });
+        var ctx = boot.Context;
+        try
+        {
+            await using var peer = Peer.Create(ctx, new("peer"), PrincipalKind.Owner);
+            var parent = await ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.CreateAsync(ctx, new() { SessionId = new("parent") });
+            var store = ctx.Get<SessionPersistence>(SessionPersistence.ServiceName)!;
+            var child = new SessionId("child");
+            await SeedChildAsync(store, child, parent.Agent.Id, fixture.Root, true);
+            var request = JsonSerializer.SerializeToElement(new { requestId = "req", parentSessionId = parent.Agent.Id.Value,
+                childSessionId = child.Value, mode = "continuable", delivery = "queue",
+                content = new[] { new { type = "image", data = Png, mediaType = "image/png" } } });
+            var error = await Assert.ThrowsAsync<RemoteInvocationException>(() => Invoke(peer, request, cts.Token));
+            Assert.Same(cause, error.InnerException);
+            var details = new Dictionary<string, string>();
+            if (code.StartsWith("subagent/", StringComparison.Ordinal)) details.Add("childSessionId", child.Value);
+            Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(new { code, message, details }),
+                JsonElement.Parse(RemoteErrorEnvelope.Of(error).Render())));
+            await parent.Dispose();
+            var log = await store.OpenAsync(child, SessionAccess.Read);
+            try { Assert.Empty((await log.ReadAsync()).Events.OfType<AgentInboxSplicedEvent>().SelectMany(e => e.Inserted)); }
+            finally { await log.CloseAsync(); }
+        }
+        finally { await ctx.Fiber.DisposeAsync(); }
+    }
+
+    private sealed class Adapter(bool textOnly, Action? onResolve = null) : LlmAdapter
     {
         public override Task<LlmResolvedModelInfo> ResolveModelAsync(string provider, string model,
-            CancellationToken signal = default) => Task.FromResult(new LlmResolvedModelInfo
+            CancellationToken signal = default)
+        {
+            onResolve?.Invoke();
+            return Task.FromResult(new LlmResolvedModelInfo
             { Provider = provider, Id = model, Name = model, InputModalities = textOnly ? [ModelModality.Text] : [ModelModality.Text, ModelModality.Image] });
+        }
 
         public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)
         {

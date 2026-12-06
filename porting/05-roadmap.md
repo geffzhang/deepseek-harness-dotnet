@@ -58242,3 +58242,8 @@ Desktop.Host **40/40**、Session.Projection **44/44**、Session.Json **251/251**
 Release：Rpc.Host 104、RemoteAccess 18、Session.Json 258、Sdk 137、AgentLoop 732、Desktop.Host 59、RepeatToolReminder 20，
 合计 **1328/1328**，0 失败、0 跳过。锁定上游 `687f282e`。本轮边界是已认证 peer 到 JSONL；
 未上线浏览器网络监听器或 UI，未测全解决方案、ACP、Native AOT。外部 provider 消息通道仍为 N037 缺口。
+
+错误映射补验：`AdmissionRefusalsHaveStableWireEnvelopes` 的 12 个用例在图片能力查询阶段注入指定失败，
+核对经真实 RPC 分派后渲染的完整错误信封，以及冷子会话 JSONL 无收件插入。覆盖调用中取消优先于恢复错误、
+运行时报告取消、五种暂不可用原因及内部诊断不外泄。另以真实附件和文本模型拒绝核对 `reason` 与文案。
+本次仅变更测试和记录，Desktop.Host Release **71/71**，0 失败、0 跳过。

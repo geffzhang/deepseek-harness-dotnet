@@ -1,6 +1,6 @@
 # N037：Host/browser `subagents/prompt` 实施计划
 
-> 验收范围：Host 内已认证 peer 到真实 JSONL；不含浏览器网络监听器。结果及限制见[路线图 §837](../../../porting/05-roadmap.md)。错误映射的所有运行时分支并未各自通过浏览器线路单测。
+> 验收范围：Host 内已认证 peer 到真实 JSONL；不含浏览器网络监听器。结果及限制见[路线图 §837](../../../porting/05-roadmap.md)。错误映射通过生产 RPC 分派验证；稀有的运行时拒绝由测试适配器在入队前注入，不等同于逐项制造真实的关闭或容量竞争。
 
 **目标：** 浏览器通过真实的一元 RPC 将用户输入投递给可继续的直接子代理；回执证明收件箱已接受消息，不代表模型已经回答。
 
@@ -32,7 +32,7 @@
 
 - [x] 以 `src/Dsh.Sdk/SdkPromptContent.cs`、`SdkDirectoryImageStore.cs` 为复用入口，核对浏览器图片字段和 SDK 字段后转换。文本请求不查图片存储；混合请求先校验全批，再按输入顺序保存图片、还原文本/图片次序。拒绝客户端自造的持久引用。不把 `Dsh.Ai/AttachmentStore.cs` 的路径登记误当作图片准入，不让 AgentLoop 反向依赖 SDK。
 - [x] 在 Desktop Host 装配适配器。使用文本、两张图片、文本的请求测试顺序及真实持久引用；非规范 base64 不调用存储，缺存储或批量失败均不投递；文本模型拒收图片。区分“未投递”和“已准入的附件被删除”，不承诺上游没有的附件回滚。
-- [ ] 按上游 `rejectPrompt` 的表逐项测试：取消 → `gateway/cancelled`；附件错误或模型不支持图片 → `subagent/attachment-invalid` 并带 reason；非直接子代理 → `subagent/unauthorized`；缺恢复状态 → `subagent/not-resumable`；drain、关闭、容量或暂不可用 → `subagent/delivery-unavailable`；其他失败 → `gateway/internal`，不外泄异常。无 live 父和非法时区在投递前分别返回 `subagent/parent-unavailable`、`subagent/invalid-time-zone`。
+- [x] 按上游 `rejectPrompt` 的表逐项测试：取消 → `gateway/cancelled`；附件错误或模型不支持图片 → `subagent/attachment-invalid` 并带 reason；非直接子代理 → `subagent/unauthorized`；缺恢复状态 → `subagent/not-resumable`；drain、关闭、容量或暂不可用 → `subagent/delivery-unavailable`；其他失败 → `gateway/internal`，不外泄异常。无 live 父和非法时区在投递前分别返回 `subagent/parent-unavailable`、`subagent/invalid-time-zone`。
 
 ## 5. 跨层验收
 
