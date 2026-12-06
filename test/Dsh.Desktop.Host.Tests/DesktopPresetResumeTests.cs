@@ -41,12 +41,15 @@ public sealed class DesktopPresetResumeTests
             foreach (var name in new[] { "coding", "reviewing", "throwing" })
                 presets.Register(name, scope => Configure(scope, name), ctx);
             var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var parentId = new SessionId("owner");
+            AgentSetup mountParent = async (scope, _) => { await presets.ComposeAsync(scope, "parent"); return null; };
             var parent = await agents.CreateAsync(ctx, new()
             {
-                SessionId = new("owner"),
-                Setup = async (scope, _) => { await presets.ComposeAsync(scope, "parent"); return null; },
+                SessionId = parentId,
+                Setup = history == "same"
+                    ? async (scope, _) => { await presets.ComposeAsync(scope, "coding"); return null; }
+                    : mountParent,
             });
-            retireParent();
             var child = new SessionId("child");
             var persistence = ctx.Get<SessionPersistence>(SessionPersistence.ServiceName)!;
             var inherited = history == "inherited";
@@ -71,6 +74,14 @@ public sealed class DesktopPresetResumeTests
             if (history is "unknown" or "throwing") Select(history);
             await handle.AppendAsync(events);
             await handle.CloseAsync();
+            if (history == "same")
+            {
+                parent.Agent.Session.Append(new UnknownSessionEvent(AgentPresetProjectionUnit.EventType,
+                    new Dictionary<string, object?> { ["agentPreset"] = "parent" }));
+                await parent.Dispose();
+                parent = await agents.ResumeAsync(ctx, new() { ResumeSessionId = parentId, Setup = mountParent });
+            }
+            retireParent();
 
             var runtime = ctx.Get<ISubagentMessagingRuntime>(SubagentRuntime.MessagingServiceName)!;
             ctx.On(AgentEventNames.Error, args =>
