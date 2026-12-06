@@ -96,6 +96,61 @@ public sealed class StructuredSubagentOutputTests
     }
 
     [Fact]
+    public async Task SendMessageRefusesStagedAndCapturedInputBeforeChildDisposal()
+    {
+        await using var stack = await Stack.StartAsync();
+        var parent = (await stack.Create("parent")).Agent;
+        var runtime = new SubagentRuntime(stack.Ctx);
+        var staged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var options = Options("child") with
+        {
+            ContinuationDescriptor = new(Provider: "spawn", Label: "structured child"),
+            Setup = AgentSetups.Sync((ctx, _) =>
+            {
+                ctx.On(ToolEvents.PostExecute, _ => HoldVerdictAsync());
+            }),
+        };
+        var activation = await runtime.StartLocalAsync(stack.Ctx, parent, options.WithStructuredOutput(Schema),
+            Messages.CreateUserMessage([new TextBlock("submit")]));
+        try
+        {
+            await staged.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var child = activation.Handle.Agent;
+            // Keep the activation live after tool completion without introducing any input.
+            using var hold = stack.Registry.SubagentLifecycle.BeginMaterialization(child);
+            var state = StructuredSubagentOutput.For(child)!;
+            Assert.Null(state.Captured);
+            await AssertRefused();
+            release.TrySetResult();
+            await child.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("hi", state.Captured!["answer"]!.GetValue<string>());
+            await AssertRefused();
+            Assert.False(child.Inbox.HasPending);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await activation.DisposeAsync();
+        }
+
+        async Task<object?> HoldVerdictAsync()
+        {
+            staged.TrySetResult();
+            await release.Task;
+            return PostToolDecisions.Accept();
+        }
+
+        async Task AssertRefused()
+        {
+            Assert.False(activation.IsClosing);
+            var error = await Assert.ThrowsAsync<SubagentError>(() =>
+                runtime.SendMessageAsync(parent, activation.ChildId, [new TextBlock("too late")]));
+            Assert.Equal("INPUT_CLOSED", error.Code);
+        }
+    }
+
+    [Fact]
     public async Task ValidationAndAuthoritativeFailurePermitRetryButSuccessDeniesLaterCalls()
     {
         await using var stack = await Stack.StartAsync();
