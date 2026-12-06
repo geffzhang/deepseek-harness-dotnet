@@ -58267,3 +58267,9 @@ N037 仍为 `gap`：上游 provider 的启动契约声明 `capabilities.agentPre
 `ISubagentProvider.AgentRouteDefaults` 是可选的静态 provider/model 对；现有实现不用改动，缺省为 `null`。
 它不是运行时回退值：请求指定了路由就保留该路由，未指定也不会凭此补写 `AgentOptions`。
 本轮不扩展工具层；配置、模型参数和 provider 默认路由的合并与预检尚未验收。AgentLoop Release **737/737**，0 失败、0 跳过。
+
+### 839. N037：外部委派启动前的路由合并与预检
+
+`StartExternalWithRouteAsync` 先合并 provider 默认路由、工具配置和显式参数，再按父会话当前请求头补足预检所需的值。仅显式选择受会话允许列表约束；只给 `MaxTokens` 或只有 provider 默认路由时不查询 LLM。预检使用适配器解析配置，不发送生成请求，也不把适配器默认值写入子请求。等待期间取消或替换 provider 不会启动子代理。
+
+底层 `StartExternalAsync` 仍直接透传请求。此次新增 14 个用例，AgentLoop Release **751/751**，0 失败、0 跳过。N037 保持 `gap`：未移植工具注册、模型列表和策略持久化。

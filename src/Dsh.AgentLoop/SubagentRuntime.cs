@@ -459,16 +459,26 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         SubagentDelivery delivery,
         CancellationToken cancellationToken)
     {
+        ValidateExternalArguments(ownerCtx, providerName, request, delivery);
+        var provider = _providers.FindProvider(providerName)
+            ?? throw new InvalidOperationException($"subagent provider \"{providerName}\" is not registered");
+        return await StartExternalCoreAsync(ownerCtx, provider, request, delivery, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static void ValidateExternalArguments(
+        Context ownerCtx, string providerName, SubagentStartRequest request, SubagentDelivery delivery)
+    {
         ArgumentNullException.ThrowIfNull(ownerCtx);
         ArgumentException.ThrowIfNullOrWhiteSpace(providerName);
         ArgumentNullException.ThrowIfNull(request);
         if (delivery is not SubagentDelivery.Parent and not SubagentDelivery.Caller)
-        {
             throw new ArgumentOutOfRangeException(nameof(delivery));
-        }
+    }
 
-        var provider = _providers.FindProvider(providerName)
-            ?? throw new InvalidOperationException($"subagent provider \"{providerName}\" is not registered");
+    private async Task<SubagentActivation> StartExternalCoreAsync(
+        Context ownerCtx, ISubagentProvider provider, SubagentStartRequest request, SubagentDelivery delivery,
+        CancellationToken cancellationToken)
+    {
         var registry = _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName, strict: false)
             ?? throw new InvalidOperationException("subagents.startActivation requires an agent registry");
         if (!ReferenceEquals(registry.Get(request.Parent.Id), request.Parent))

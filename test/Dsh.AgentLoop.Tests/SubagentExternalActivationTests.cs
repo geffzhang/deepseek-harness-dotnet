@@ -2,10 +2,169 @@ namespace Dsh.AgentLoop.Tests;
 
 using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Llm;
 using Dsh.Session;
 
 public sealed class SubagentExternalActivationTests
 {
+    [Theory]
+    [InlineData("change")]
+    [InlineData("parent")]
+    [InlineData("configured")]
+    [InlineData("no-preflight")]
+    [InlineData("max-only")]
+    [InlineData("same")]
+    public async Task RoutePreflightPreservesOmissionAndValidatesTheEffectiveRoute(string scenario)
+    {
+        var provider = new FakeSubagentProvider
+        {
+            Capabilities = new(SupportsAgentOptions: true),
+            AgentRouteDefaults = scenario == "parent" ? null : new("static", "baseline"),
+        };
+        await using var fixture = await ExternalActivationFixture.CreateAsync(provider);
+        fixture.Parent.Agent.Session.Append(new RequestHeaderEvent(new EpochHeader
+        { Config = new() { Provider = "parent-llm", Model = "current" } }, RequestHeaderReason.Initial));
+        var resolved = new List<(string, string)>();
+        if (scenario is not ("no-preflight" or "max-only"))
+            new LlmRuntime(fixture.Context).RegisterAdapter(["static", "parent-llm", "new"], new ProbeRouteAdapter(resolved));
+        var configured = scenario switch
+        {
+            "change" => new AgentOptions { Model = "configured", ReasoningEffort = new("old"), MaxTokens = 32 },
+            "configured" => new AgentOptions { Model = "configured" },
+            "same" => new AgentOptions { Model = "configured", ReasoningEffort = new("high") },
+            "max-only" => new AgentOptions { MaxTokens = 64 },
+            _ => null,
+        };
+        var selection = scenario switch
+        {
+            "change" => new SubagentRouteRequest("new", "chosen"),
+            "parent" => new SubagentRouteRequest(ReasoningEffort: "high"),
+            "same" => new SubagentRouteRequest("static", "configured"),
+            _ => new SubagentRouteRequest(),
+        };
+        await fixture.Runtime.StartExternalWithRouteAsync(fixture.Context, provider.Name, new()
+        { Parent = fixture.Parent.Agent, Prompt = [], AgentOptions = configured }, SubagentDelivery.Caller, selection,
+            [new("new", "chosen"), new("parent-llm", "current"), new("static", "configured")], default);
+        var actual = provider.Request!.AgentOptions;
+        switch (scenario)
+        {
+            case "same":
+                Assert.Equal(("static", "configured"), Assert.Single(resolved));
+                Assert.Equal(new ReasoningEffortId("high"), actual!.ReasoningEffort);
+                break;
+            case "max-only":
+                Assert.Equal(configured, actual);
+                Assert.Empty(resolved);
+                break;
+            case "no-preflight":
+                Assert.Null(actual);
+                Assert.Empty(resolved);
+                break;
+            case "parent":
+                Assert.Equal(("parent-llm", "current"), Assert.Single(resolved));
+                Assert.Null(actual!.Provider);
+                Assert.Null(actual.Model);
+                Assert.Equal(new ReasoningEffortId("high"), actual.ReasoningEffort);
+                break;
+            case "configured":
+                Assert.Equal(("static", "configured"), Assert.Single(resolved));
+                Assert.Equal(("static", "configured"), (actual!.Provider, actual.Model));
+                break;
+            default:
+                Assert.Equal(("new", "chosen"), Assert.Single(resolved));
+                Assert.Equal(("new", "chosen"), (actual!.Provider, actual.Model));
+                Assert.Null(actual.ReasoningEffort);
+                Assert.Equal(32, actual.MaxTokens);
+                break;
+        }
+    }
+
+    [Theory]
+    [InlineData("half", "child LLM `provider` and `model` must be supplied together")]
+    [InlineData("disabled", "child model selection is disabled for this tool instance")]
+    [InlineData("denied", "child LLM route \"p/m\" is not allowed for this Session")]
+    [InlineData("missing-llm", "cannot resolve the selected child LLM route because the `llm` service is unavailable")]
+    public async Task RouteRejectionPrecedesExternalStart(string scenario, string expected)
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Runtime.StartExternalWithRouteAsync(fixture.Context, fixture.Provider.Name, new()
+            { Parent = fixture.Parent.Agent, Prompt = [] }, SubagentDelivery.Caller,
+                new("p", scenario == "half" ? null : "m"), scenario switch
+                { "disabled" => null, "denied" => [], _ => [new("p", "m")] }, default));
+        Assert.Equal(expected, error.Message);
+        Assert.Equal(0, fixture.Provider.StartCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyMatchingInheritedRouteUsesTheParentsEffortForPreflight(bool hasStaticDefaults)
+    {
+        var provider = new FakeSubagentProvider
+        {
+            Capabilities = new(SupportsAgentOptions: true),
+            AgentRouteDefaults = hasStaticDefaults ? new("p", "m") : null,
+        };
+        await using var fixture = await ExternalActivationFixture.CreateAsync(provider);
+        fixture.Parent.Agent.Session.Append(new RequestHeaderEvent(new EpochHeader
+        { Config = new() { Provider = "p", Model = "m", ReasoningEffort = new("unsupported") } }, RequestHeaderReason.Initial));
+        new LlmRuntime(fixture.Context).RegisterAdapter(["p"], new ProbeRouteAdapter([]));
+        var start = fixture.Runtime.StartExternalWithRouteAsync(fixture.Context, provider.Name, new()
+        { Parent = fixture.Parent.Agent, Prompt = [], AgentOptions = new() { Model = "m" } },
+            SubagentDelivery.Caller, new(), null, default);
+        if (hasStaticDefaults)
+        {
+            await start;
+            Assert.Null(provider.Request!.AgentOptions!.ReasoningEffort);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<LlmError>(() => start);
+            Assert.Contains("does not support reasoning effort \"unsupported\"", error.Message);
+            Assert.Equal(0, provider.StartCount);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RoutePreflightCannotStartAReplacementOrCanceledRun(bool replace)
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var original = new FakeSubagentProvider("selected") { Capabilities = new(SupportsAgentOptions: true) };
+        var replacement = new FakeSubagentProvider("selected") { Capabilities = original.Capabilities };
+        await using var registration = fixture.Runtime.RegisterProvider(original);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        new LlmRuntime(fixture.Context).RegisterAdapter(["p"], new ProbeRouteAdapter([], () =>
+        {
+            entered.SetResult();
+            return resume.Task;
+        }));
+        var pending = fixture.Runtime.StartExternalWithRouteAsync(fixture.Context, original.Name,
+            new() { Parent = fixture.Parent.Agent, Prompt = [], AgentOptions = new() { Provider = "p", Model = "m" } },
+            SubagentDelivery.Caller, new(), null, cancellation.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (replace)
+        {
+            await registration.DisposeAsync();
+            await using var next = fixture.Runtime.RegisterProvider(replacement);
+            resume.SetResult();
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => pending);
+            Assert.Contains("changed while resolving the child LLM route", error.Message);
+        }
+        else
+        {
+            cancellation.Cancel();
+            resume.SetResult();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        }
+        Assert.Equal(0, original.StartCount);
+        Assert.Equal(0, replacement.StartCount);
+    }
+
     [Fact]
     public async Task ExternalSlotIsSharedWithLocalStartsUntilProviderCleanupFinishes()
     {
@@ -609,6 +768,19 @@ public sealed class SubagentExternalActivationTests
         Assert.Empty(fixture.Lifecycle.CaptureDescendants(fixture.Parent.Agent).Descendants);
         Assert.Empty(fixture.Lifecycle.CaptureDescendants(fixture.Parent.Agent).ExternalDescendants);
         await Task.WhenAll(local.Result, external.Result).WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    private sealed class ProbeRouteAdapter(List<(string, string)> resolved, Func<Task>? pause = null) : LlmAdapter
+    {
+        public override async Task<LlmResolvedModelInfo> ResolveModelAsync(string provider, string model, CancellationToken signal = default)
+        {
+            resolved.Add((provider, model));
+            if (pause != null) await pause();
+            return new() { Provider = provider, Id = model, Name = model,
+                Reasoning = new([new(new("high"), "High")], new("high")) };
+        }
+
+        public override IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options) => throw new NotSupportedException();
     }
 
     private sealed class ExternalActivationFixture : IAsyncDisposable
