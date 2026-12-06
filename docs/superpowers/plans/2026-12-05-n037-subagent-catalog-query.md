@@ -447,7 +447,7 @@ git diff --check
 Expected: 差异账 0 hard errors、whitespace 检查退出码 0；`N016` 与 `N036` 内容和状态不变，
 `N037` 继续为 `gap`。
 
-- [ ] **Step 5：按范围提交**
+- [x] **Step 5：按范围提交**
 
 只暂存本计划列出的 SessionQuery observation、catalog 查询/投影、对应测试、Host wiring、N037 ledger
 及 roadmap 文件；先运行 `git diff --cached --check`，再提交：
