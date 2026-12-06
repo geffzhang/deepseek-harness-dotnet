@@ -1,0 +1,225 @@
+namespace Dsh.AgentLoop.Tests;
+
+using System.Text.Json.Nodes;
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Infra;
+using Dsh.Llm;
+using Dsh.Session;
+using Dsh.Session.Projection;
+using Dsh.Tools;
+using PromptService = Dsh.SystemPrompt.SystemPrompt;
+
+public sealed class StructuredSubagentOutputTests
+{
+    private const string Name = "structured_output";
+    private static JsonObject Schema => JsonNode.Parse("""
+        {"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}
+        """)!.AsObject();
+    private static Dictionary<string, object?> Answer => new() { ["answer"] = "hi" };
+
+    [Fact]
+    public async Task ModelSubmissionClosesOnlyItsOwnActivation()
+    {
+        await using var stack = await Stack.StartAsync();
+        var parent = await stack.Create("parent");
+        var options = Options("child").WithStructuredOutput(Schema);
+        var activation = await new SubagentRuntime(stack.Ctx).StartLocalAsync(
+            stack.Ctx, parent.Agent, options, Messages.CreateUserMessage([new TextBlock("answer")]));
+        try
+        {
+            await activation.Result.WaitAsync(TimeSpan.FromSeconds(6));
+            var attachment = StructuredSubagentOutput.For(activation.Handle.Agent)!;
+            Assert.False(attachment.AcceptsInput);
+            Assert.Equal("hi", attachment.Captured!["answer"]!.GetValue<string>());
+            Assert.Null(StructuredSubagentOutput.For(parent.Agent));
+            Assert.Null(stack.Tools.Get(Name, parent.Agent));
+        }
+        finally
+        {
+            await activation.DisposeAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NestedSubmissionWaitsForExactTransportVerdict(bool veto)
+    {
+        await using var stack = await Stack.StartAsync();
+        var child = await stack.Create("child", structured: true);
+        var state = StructuredSubagentOutput.For(child.Agent)!;
+        bool? stagedAccepts = null;
+        bool? pendingAccepts = null;
+        JsonObject? prematureCapture = null;
+        var admissions = 0;
+        Assert.True(state.TryAcceptInput(() => admissions++));
+        _ = child.Agent.Ctx.On(ToolEvents.PostExecute, args =>
+        {
+            if (((ToolExecution)args[0]!).Name == Name)
+            {
+                stagedAccepts = state.AcceptsInput;
+                state.TryAcceptInput(() => admissions++);
+            }
+            return PostToolDecisions.Accept();
+        });
+        _ = stack.Tools.At(child.Agent.Ctx).Register(DefineTool.Create(new DefineToolOptions
+        {
+            Name = "transport",
+            Description = "Run a nested tool",
+            Parameters = new Dictionary<string, object?>(),
+            Output = new ToolOutputSpec(new Dictionary<string, object?> { ["type"] = "boolean" }, (_, _) => []),
+            Execute = async (_, run) =>
+            {
+                var inner = await stack.Tools.ExecuteAsync(Call(child.Agent, Name, Answer, run.Execution.Token));
+                if (inner is not ToolExecutionResult.Success)
+                {
+                    throw new InvalidOperationException("nested submission failed");
+                }
+                // An unrelated result with the same call ID cannot commit the pending value.
+                _ = await stack.Tools.ExecuteAsync(Call(child.Agent, "unrelated", Answer));
+                pendingAccepts = state.AcceptsInput;
+                state.TryAcceptInput(() => admissions++);
+                prematureCapture = state.Captured;
+                return veto ? throw new InvalidOperationException("transport failed") : true;
+            },
+        }));
+        var outer = await stack.Tools.ExecuteAsync(Call(child.Agent, "transport", new Dictionary<string, object?>()));
+        Assert.Equal(veto, outer is ToolExecutionResult.Failure);
+        Assert.False(stagedAccepts);
+        Assert.False(pendingAccepts);
+        Assert.Null(prematureCapture);
+        Assert.Equal(veto, state.AcceptsInput);
+        Assert.Equal(1, admissions);
+        Assert.Equal(veto, state.TryAcceptInput(() => admissions++));
+        Assert.Equal(veto ? null : "hi", state.Captured?["answer"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ValidationAndAuthoritativeFailurePermitRetryButSuccessDeniesLaterCalls()
+    {
+        await using var stack = await Stack.StartAsync();
+        var child = await stack.Create("child", structured: true);
+        var state = StructuredSubagentOutput.For(child.Agent)!;
+        var invalid = await stack.Tools.ExecuteAsync(Call(child.Agent, Name, new Dictionary<string, object?>()));
+        Assert.True(invalid is ToolExecutionResult.Failure { Error.Info.Code: "INVALID_ARGS" });
+        Assert.True(state.AcceptsInput);
+        var veto = child.Agent.Ctx.On(ToolEvents.PostExecute, _ => PostToolDecisions.Block([new TextBlock("veto")]));
+        var rejected = await stack.Tools.ExecuteAsync(Call(child.Agent, Name, Answer));
+        Assert.True(rejected is ToolExecutionResult.Failure);
+        Assert.True(state.AcceptsInput);
+        Assert.Null(state.Captured);
+        await veto.DisposeAsync();
+        var accepted = await stack.Tools.ExecuteAsync(Call(child.Agent, Name, Answer));
+        Assert.True(accepted is ToolExecutionResult.Success { ConcludesTurn: true });
+        Assert.False(state.AcceptsInput);
+        var repeated = await stack.Tools.ExecuteAsync(Call(child.Agent, Name, Answer));
+        Assert.True(repeated is ToolExecutionResult.Failure);
+    }
+
+    private static ToolExecutionInput Call(IAgent child, string name, object args, object? parent = null) =>
+        new(new ToolCallId("same"), name, args, new AbortController().Signal, Agent: child, Parent: parent);
+
+    [Fact]
+    public async Task AcceptedInboxInputAndStartingDelegatedWorkPreventCapture()
+    {
+        await using var stack = await Stack.StartAsync();
+        var child = (await stack.Create("child", structured: true)).Agent;
+        var state = StructuredSubagentOutput.For(child)!;
+        using (stack.Registry.SubagentLifecycle.BeginMaterialization(child))
+        {
+            var blocked = await stack.Tools.ExecuteAsync(Call(child, Name, Answer));
+            Assert.True(blocked is ToolExecutionResult.Failure);
+            Assert.True(state.AcceptsInput);
+        }
+        Assert.True(state.TryAcceptInput(() =>
+            child.Send(Messages.CreateUserMessage([new TextBlock("still queued")]), InboxTarget.NextTurn, wakeup: false)));
+        var refused = await stack.Tools.ExecuteAsync(Call(child, Name, Answer));
+        Assert.True(refused is ToolExecutionResult.Failure);
+        Assert.True(state.AcceptsInput);
+        Assert.Null(state.Captured);
+    }
+
+    [Fact]
+    public async Task RejectingOneOfTwoStagedExecutionsWithSameCallIdDoesNotReopenInput()
+    {
+        await using var stack = await Stack.StartAsync();
+        var child = (await stack.Create("child", structured: true)).Agent;
+        var state = StructuredSubagentOutput.For(child)!;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var count = 0;
+        _ = child.Ctx.On(ToolEvents.PostExecute, _ => VetoAsync());
+        var first = stack.Tools.ExecuteAsync(Call(child, Name, Answer));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.True(await stack.Tools.ExecuteAsync(Call(child, Name, Answer)) is ToolExecutionResult.Failure);
+            Assert.False(state.AcceptsInput);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        Assert.True(await first is ToolExecutionResult.Failure);
+        Assert.True(state.AcceptsInput);
+
+        async Task<object?> VetoAsync()
+        {
+            if (Interlocked.Increment(ref count) == 1)
+            {
+                entered.TrySetResult();
+                await release.Task;
+            }
+            return PostToolDecisions.Block([new TextBlock("veto")]);
+        }
+    }
+
+    private static CreateAgentOptions Options(string id) => new()
+    {
+        SessionId = new SessionId(id),
+        AgentOptions = new AgentOptions { Provider = "mock", Model = "mock" },
+    };
+
+    private sealed record Stack(Context Ctx, AgentRegistry Registry, AgentLoop Loop, ToolRuntime Tools) : IAsyncDisposable
+    {
+        public static async Task<Stack> StartAsync()
+        {
+            var ctx = new Context();
+            await ctx.Plugin(SessionStore.Plugin).AwaitAsync();
+            await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync();
+            await ctx.Plugin(AgentRegistry.Plugin).AwaitAsync();
+            var registry = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var prompt = new PromptService(ctx, new SystemPrompt.SystemPromptConfig());
+            var tools = new ToolRuntime(ctx, new ToolRuntimeConfig(Mode: ToolPresentationMode.Native));
+            var llm = new LlmRuntime(ctx);
+            _ = llm.RegisterAdapter(["mock"], new SubmissionAdapter());
+            var loop = new AgentLoop(ctx, new AgentLoopConfig(), ctx.Get<SessionStore>(SessionStore.ServiceName)!,
+                registry, ctx.Get<SessionProjectionRegistry>(SessionProjectionRegistry.ServiceName)!, llm, prompt);
+            return new(ctx, registry, loop, tools);
+        }
+
+        public Task<AgentHandle> Create(string id, bool structured = false) =>
+            Registry.CreateAsync(Ctx, structured ? Options(id).WithStructuredOutput(Schema) : Options(id));
+
+        public async ValueTask DisposeAsync()
+        {
+            await Loop.DisposeAsync();
+            await Ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    private sealed class SubmissionAdapter : LlmAdapter
+    {
+        public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)
+        {
+            const string json = """{"answer":"hi"}""";
+            var id = new ToolCallId("model");
+            yield return new BlockStartChunk(0, "tool-call");
+            yield return new ToolCallDeltaChunk(0, id, Name, json);
+            yield return new BlockEndChunk(0, new ToolCallBlock(id, Name, json));
+            yield return new FinishChunk(ToolCallsFinish.Instance);
+            await Task.CompletedTask;
+        }
+    }
+}
