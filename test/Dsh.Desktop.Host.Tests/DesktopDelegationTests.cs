@@ -10,9 +10,10 @@ using Dsh.Tools;
 public sealed class DesktopDelegationTests
 {
     [Theory]
-    [InlineData("allowed")]
-    [InlineData("denied")]
-    public async Task DesktopTurnDelegatesOnlyAllowedRoutesAndPreservesSettlementOnRestart(string model)
+    [InlineData("allowed", SubagentStopReason.Completed)]
+    [InlineData("allowed", SubagentStopReason.Error)]
+    [InlineData("denied", null)]
+    public async Task DesktopTurnDelegatesOnlyAllowedRoutesAndPreservesSettlementOnRestart(string model, SubagentStopReason? outcome)
     {
         using var files = FileSystemFixture.Create("desktop-delegation-turn");
         var path = files.PathOf("config.json");
@@ -75,13 +76,23 @@ public sealed class DesktopDelegationTests
                         delivered.TrySetResult();
                     return null;
                 });
-                completion.SetResult(new([new TextBlock("inspection finished")], SubagentStopReason.Completed));
+                const string diagnostic = "Inspection transport disconnected.";
+                var failed = outcome == SubagentStopReason.Error;
+                var output = failed ? "inspected one file" : "inspection finished";
+                completion.SetResult(new([new TextBlock(output)], outcome!.Value, Diagnostic: failed ? diagnostic : null));
                 await turn.WaitAsync(timeout);
                 await delivered.Task.WaitAsync(timeout);
                 await handle.Agent.WhenIdleAsync().WaitAsync(timeout);
                 var notice = Assert.Single(handle.Agent.Session.SnapshotEvents().OfType<UserMessageEvent>(),
                     e => e.Message.Source is SubagentSettledMessageSource { SenderSessionId: "child" });
-                Assert.Contains(notice.Message.Content, c => c is TextBlock t && t.Text.Contains("inspection finished", StringComparison.Ordinal));
+                Assert.Contains(new TextBlock(output), notice.Message.Content);
+                if (failed)
+                {
+                    const string summary = "Background subagent child failed before it finished.";
+                    Assert.Equal(summary, Assert.IsType<SubagentSettledMessageSource>(notice.Message.Source).Summary);
+                    Assert.Equal([summary, "Its closing message:", output, diagnostic],
+                        notice.Message.Content.Select(block => Assert.IsType<TextBlock>(block).Text).ToArray());
+                }
                 Assert.True(receipt.Seq.Value < notice.Seq.Value);
                 originalReceipt = receipt;
                 originalNotice = notice;
