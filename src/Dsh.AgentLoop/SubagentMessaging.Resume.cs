@@ -1,0 +1,178 @@
+namespace Dsh.AgentLoop;
+
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Infra;
+using Dsh.Session;
+using Dsh.SessionQuery;
+using Dsh.SystemPrompt;
+using Dsh.Tools;
+
+public sealed partial class SubagentRuntime
+{
+    private readonly Dictionary<SessionId, TaskCompletionSource> _messageResumes = [];
+
+    private async Task<MessageId> ResumeForMessageAsync(AgentRegistry registry, IAgent sender, SessionId childId,
+        IReadOnlyList<ContentBlock> content, CancellationToken token)
+    {
+        TaskCompletionSource? resume;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            CheckSender(registry, sender);
+            var live = registry.Get(childId);
+            lock (_messageResumes)
+            {
+                if (!_messageResumes.TryGetValue(childId, out resume) && live is null)
+                {
+                    _messageResumes.Add(childId, resume = new(TaskCreationOptions.RunContinuationsAsynchronously));
+                    break;
+                }
+            }
+            if (resume is not null)
+            {
+                await resume.Task.WaitAsync(token).ConfigureAwait(false);
+                continue;
+            }
+            return await AdmitLiveChildAsync(registry, sender, live!, content, token).ConfigureAwait(false);
+        }
+
+        try
+        {
+            // The earlier registry miss can be stale if another cold sender finished before we took the gate.
+            if (registry.Get(childId) is { } live)
+                return await AdmitLiveChildAsync(registry, sender, live, content, token).ConfigureAwait(false);
+            if (registry.SubagentLifecycle.HasExternalResident(childId)) throw NotContinuable(childId);
+            return await MaterializeForMessageAsync(registry, sender, childId, content, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_messageResumes) _messageResumes.Remove(childId);
+            resume.SetResult();
+        }
+    }
+
+    private async Task<MessageId> AdmitLiveChildAsync(AgentRegistry registry, IAgent sender, IAgent child,
+        IReadOnlyList<ContentBlock> content, CancellationToken token)
+    {
+        var lifecycle = registry.SubagentLifecycle;
+        if (lifecycle.HasExternalResident(child.Id)) throw NotContinuable(child.Id);
+        var active = lifecycle.GetLocalActivation(child);
+        if (active is null || !ReferenceEquals(active.Parent, sender)) throw Unauthorized(sender.Id, child.Id);
+        if (!active.Continuable) throw NotContinuable(child.Id);
+        await CheckImageCapabilityAsync(child, content, token).ConfigureAwait(false);
+        return AdmitChild(registry, sender, active, content, token);
+    }
+
+    private static SubagentError NotContinuable(SessionId childId) =>
+        new($"subagent \"{childId}\" does not accept follow-up input", "NOT_CONTINUABLE");
+
+    private async Task<MessageId> MaterializeForMessageAsync(AgentRegistry registry, IAgent sender, SessionId childId,
+        IReadOnlyList<ContentBlock> content, CancellationToken token)
+    {
+        var lifecycle = registry.SubagentLifecycle;
+        using var materialization = lifecycle.BeginMaterialization(sender);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, materialization.CancellationToken);
+        var admission = linked.Token;
+        AgentHandle handle;
+        try
+        {
+            var reader = _ctx.Get<SessionHistoryReader>(SessionHistoryReader.ServiceName, strict: false)
+                ?? throw new InvalidOperationException("subagent resume requires a session history reader");
+            var history = await reader.ReadAsync(childId, admission).ConfigureAwait(false);
+            CheckSender(registry, sender);
+            admission.ThrowIfCancellationRequested();
+            if (history.Header.ParentSession != sender.Id) throw Unauthorized(sender.Id, childId);
+            var ownEvents = history.Events.Where(e => e.Seq.Value >= history.InheritedEventCount.Value).ToArray();
+            var descriptor = SubagentDescriptors.Fold(ownEvents);
+            if (descriptor is not { Mode: SubagentDescriptorMode.Continuable })
+                throw new SubagentError($"subagent \"{childId}\" has no supported continuation state and cannot be resumed; choose a different target", "NOT_RESUMABLE");
+            if (ownEvents.TakeWhile(e => e.Type != SubagentDescriptors.EventType).Any(e => e.Type == "agent-preset/selected"))
+                throw new SubagentError($"subagent \"{childId}\" has no agent preset projection for restoration", "NOT_RESUMABLE");
+
+            var controller = new AbortController();
+            using var registration = admission.Register(() =>
+                controller.Abort(new OperationCanceledException(token.IsCancellationRequested ? token : admission)));
+            admission.ThrowIfCancellationRequested();
+            handle = await registry.ResumeAsync(_ctx, new ResumeAgentOptions
+            {
+                ParentAgent = sender,
+                ResumeSessionId = childId,
+                Signal = controller.Signal,
+                AgentOptions = new()
+                {
+                    Provider = descriptor.AgentProvider,
+                    Model = descriptor.AgentModel,
+                    ReasoningEffort = descriptor.AgentReasoningEffort,
+                },
+                Setup = RestoreMessageScope(descriptor),
+            }).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not OperationCanceledException and not SubagentError)
+        {
+            token.ThrowIfCancellationRequested();
+            admission.ThrowIfCancellationRequested();
+            throw new SubagentError($"subagent \"{childId}\" is unavailable", "NOT_RESUMABLE", error);
+        }
+
+        SubagentActivation? activation = null;
+        var tracked = false;
+        try
+        {
+            CheckSender(registry, sender);
+            token.ThrowIfCancellationRequested();
+            admission.ThrowIfCancellationRequested();
+            activation = new(handle, sender, true, handle.Agent.Session.Seq, CloseActivationAsync);
+            await CheckImageCapabilityAsync(handle.Agent, content, admission).ConfigureAwait(false);
+            activation.InstallFailureObservers(_ctx);
+            ObserveResultFailure(activation.Result);
+            lifecycle.TrackLocalActivation(handle.Agent, activation);
+            tracked = true;
+            var id = AdmitChild(registry, sender, activation, content, admission);
+            // An idle, newly resumed child must not settle before its first message is admitted.
+            _ = ObserveNaturalSettlementAsync(activation, lifecycle);
+            return id;
+        }
+        catch (Exception failure)
+        {
+            try
+            {
+                if (tracked) await activation!.DisposeAsync().ConfigureAwait(false);
+                else if (activation is not null) await activation.DisposeFailureObserversAsync().ConfigureAwait(false);
+            }
+            catch (Exception cleanup)
+            {
+                _ctx.Logger.Log(LogLevel.Warning, $"subagent \"{childId}\" cleanup after failed admission also failed");
+                _ctx.Logger.Error(cleanup);
+            }
+            if (!tracked) await RollbackFailedStartAsync(handle, failure).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private static AgentSetup? RestoreMessageScope(SubagentDescriptor descriptor)
+    {
+        if (descriptor.Persona is null && descriptor.ToolFilter is null) return null;
+        return (ctx, _) =>
+        {
+            if (descriptor.Persona is { } persona)
+            {
+                var prompt = ctx.Get<SystemPrompt>(SystemPrompt.ServiceName)
+                    ?? throw new InvalidOperationException("cannot restore subagent persona without systemPrompt");
+                prompt.Section(new PromptSection
+                {
+                    Name = PromptOrders.PersonaPrefixSection,
+                    Order = PromptOrders.SectionOrder("DEPLOYMENT_PERSONA_PREFIX"),
+                    Text = persona,
+                }, ctx);
+            }
+            if (descriptor.ToolFilter is { } restriction)
+            {
+                var tools = ctx.Get<ToolRuntime>(ToolRuntime.ServiceName)
+                    ?? throw new InvalidOperationException("cannot restore subagent tool filter without tools");
+                tools.Restrict(restriction, ctx);
+            }
+            return Task.FromResult<IAgentSetupCommit?>(null);
+        };
+    }
+}

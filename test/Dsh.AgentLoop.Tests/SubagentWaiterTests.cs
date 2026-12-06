@@ -449,6 +449,12 @@ public sealed class SubagentWaiterTests
 
         public bool PauseResumeBeforeEnter { get; set; }
 
+        public ConcurrentQueue<ResumeAgentOptions> ResumeCalls { get; } = new();
+
+        public Exception? ResumeFailure { get; set; }
+
+        public Func<FakeAgent, ResumeAgentOptions, Task>? BeforeResumeEnter { get; set; }
+
         public TaskCompletionSource ResumeFactoryEntered { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -490,7 +496,7 @@ public sealed class SubagentWaiterTests
                 throw failure;
             }
 
-            var agent = new FakeAgent(options.SessionId.Value, ownerCtx);
+            var agent = new FakeAgent(options.SessionId.Value, ownerCtx) { Options = options.AgentOptions ?? new() };
             agent.FollowupFailure = FollowupFailure;
             agent.ErrorOnFollowup = ErrorOnFollowup;
             if (SeedCreatedAgents)
@@ -507,14 +513,21 @@ public sealed class SubagentWaiterTests
 
         public async Task<AgentHandle> ResumeAsync(Context ownerCtx, ResumeAgentOptions options)
         {
+            ResumeCalls.Enqueue(options);
             if (PauseResumeBeforeEnter)
             {
                 ResumeFactoryEntered.TrySetResult();
                 await ReleaseResumeFactory.Task;
             }
 
+            if (ResumeFailure is { } failure) throw failure;
             var id = options.ResumeSessionId.Value;
-            var agent = new FakeAgent(id, ownerCtx);
+            var agent = new FakeAgent(id, ownerCtx)
+            {
+                Options = options.AgentOptions ?? new(),
+                FollowupFailure = FollowupFailure,
+            };
+            if (BeforeResumeEnter is not null) await BeforeResumeEnter(agent, options);
             if (SeedCreatedAgents)
             {
                 agent.Inbox.Append(InboxTarget.NextStep, ParkedMessage(id + "-queued"));
@@ -636,7 +649,7 @@ public sealed class SubagentWaiterTests
 
         public SessionId Id { get; }
 
-        public AgentOptions Options => new();
+        public AgentOptions Options { get; init; } = new();
 
         public Session Session { get; }
 
