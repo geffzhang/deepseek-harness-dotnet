@@ -11,22 +11,29 @@ public sealed partial class SubagentRuntime
 {
     /// <summary>Validates a delegation's effective route before starting the external provider.
     /// A null allowed-route list disables explicit selection; an empty list allows no explicit route.</summary>
-    public async Task<SubagentActivation> StartExternalWithRouteAsync(
+    public Task<SubagentActivation> StartExternalWithRouteAsync(
         Context ownerCtx, string providerName, SubagentStartRequest request, SubagentDelivery delivery,
         SubagentRouteRequest selection, IReadOnlyList<SubagentRouteDefaults>? allowedRoutes, CancellationToken cancellationToken)
+        => StartExternalWithProviderRouteAsync(ownerCtx, providerName, null, request, delivery,
+            selection, allowedRoutes, cancellationToken);
+
+    private async Task<SubagentActivation> StartExternalWithProviderRouteAsync(Context ownerCtx, string providerName,
+        ISubagentProvider? installedProvider, SubagentStartRequest request, SubagentDelivery delivery, SubagentRouteRequest selection,
+        IReadOnlyList<SubagentRouteDefaults>? allowedRoutes, CancellationToken cancellationToken)
     {
         ValidateExternalArguments(ownerCtx, providerName, request, delivery);
         ArgumentNullException.ThrowIfNull(selection);
         var options = request.AgentOptions;
         var explicitSelection = selection.Provider != null || selection.Model != null || selection.ReasoningEffort != null;
-        if (!explicitSelection && options?.Provider == null && options?.Model == null && options?.ReasoningEffort == null)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return await StartExternalAsync(ownerCtx, providerName, request, delivery, cancellationToken).ConfigureAwait(false);
-        }
-
+        var preflight = explicitSelection || options?.Provider != null || options?.Model != null || options?.ReasoningEffort != null;
+        if (!preflight) cancellationToken.ThrowIfCancellationRequested();
         var provider = FindProvider(providerName)
             ?? throw new InvalidOperationException($"subagent provider \"{providerName}\" is not registered");
+        if (installedProvider != null && !ReferenceEquals(provider, installedProvider))
+            throw new InvalidOperationException($"subagent provider \"{providerName}\" changed; reinstall the delegation tool");
+        if (!preflight)
+            return await StartExternalCoreAsync(ownerCtx, provider, request, delivery, cancellationToken).ConfigureAwait(false);
+
         var defaults = provider.AgentRouteDefaults;
         var parent = request.Parent.Options;
         if (request.Parent.Session.RequestHeader()?.Config is { } header)

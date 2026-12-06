@@ -58273,3 +58273,9 @@ N037 仍为 `gap`：上游 provider 的启动契约声明 `capabilities.agentPre
 `StartExternalWithRouteAsync` 先合并 provider 默认路由、工具配置和显式参数，再按父会话当前请求头补足预检所需的值。仅显式选择受会话允许列表约束；只给 `MaxTokens` 或只有 provider 默认路由时不查询 LLM。预检使用适配器解析配置，不发送生成请求，也不把适配器默认值写入子请求。等待期间取消或替换 provider 不会启动子代理。
 
 底层 `StartExternalAsync` 仍直接透传请求。此次新增 14 个用例，AgentLoop Release **751/751**，0 失败、0 跳过。N037 保持 `gap`：未移植工具注册、模型列表和策略持久化。
+
+### 840. N037：为单个父代理安装委派工具
+
+宿主可调用 `runtime.InstallDelegationTool(parent.Ctx, providerName)`；provider 必须已注册，工具不全局启用。调用返回卸载操作，释放安装作用域也会卸载。传 `allowedRoutes` 才开放显式模型选择，其内容在安装时复制；换掉同名 provider 后需重新安装。
+
+`subagent` 要求 `description`、`prompt`，可选 `cwd`。成功启动立即返回 `{kind:"activation", subagentId}`，完成通知由原有父代理投递路径处理。禁用选择、拒绝路由或参数无效均不启动。6 个新增用例经过真实工具注册与执行路径；AgentLoop Release **757/757**，0 失败、0 跳过。未接入默认会话装配、provider 热插拔、模型列表或策略持久化。

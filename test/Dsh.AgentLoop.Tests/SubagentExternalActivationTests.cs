@@ -2,11 +2,114 @@ namespace Dsh.AgentLoop.Tests;
 
 using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Infra;
 using Dsh.Llm;
 using Dsh.Session;
+using Dsh.Tools;
 
 public sealed class SubagentExternalActivationTests
 {
+    [Fact]
+    public async Task DelegationToolRequiresItsInstalledProviderAndParentScope()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        _ = new SystemPrompt.SystemPrompt(fixture.Context, new());
+        var tools = new ToolRuntime(fixture.Context, new(Mode: ToolPresentationMode.Native));
+        var parent = fixture.Parent.Agent;
+        var scope = Scope.Scope.Mint(fixture.Context, parent);
+        try
+        {
+            Assert.Throws<InvalidOperationException>(() => fixture.Runtime.InstallDelegationTool(fixture.Context, "bound"));
+            Assert.Throws<InvalidOperationException>(() => fixture.Runtime.InstallDelegationTool(scope.Ctx, "bound"));
+            var original = new FakeSubagentProvider("bound");
+            await using var registration = fixture.Runtime.RegisterProvider(original);
+            Assert.Throws<InvalidOperationException>(() => fixture.Runtime.InstallDelegationTool(scope.Ctx, "bound", allowedRoutes: []));
+            fixture.Runtime.InstallDelegationTool(scope.Ctx, "bound");
+            await registration.DisposeAsync();
+            var replacement = new FakeSubagentProvider("bound");
+            await using var next = fixture.Runtime.RegisterProvider(replacement);
+            var outcome = await tools.ExecuteAsync(new(new ToolCallId("delegate"), "subagent",
+                new Dictionary<string, object?> { ["prompt"] = "task", ["description"] = "bound provider" },
+                new AbortController().Signal, Agent: parent));
+            var failure = Assert.IsType<ToolExecutionResult.Failure>(outcome.Value);
+            Assert.Contains("reinstall", Assert.IsType<TextBlock>(Assert.Single(failure.Content)).Text);
+            Assert.Equal(0, original.StartCount);
+            Assert.Equal(0, replacement.StartCount);
+        }
+        finally
+        {
+            await scope.DisposeAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData("allowed")]
+    [InlineData("denied")]
+    [InlineData("disabled")]
+    [InlineData("missing-prompt")]
+    [InlineData("plain")]
+    public async Task ScopedDelegationToolRoutesOnlyAuthorizedCalls(string scenario)
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync(new()
+        { Capabilities = new(SupportsAgentOptions: true) });
+        _ = new SystemPrompt.SystemPrompt(fixture.Context, new());
+        var tools = new ToolRuntime(fixture.Context, new(Mode: ToolPresentationMode.Native));
+        var agent = fixture.Parent.Agent;
+        var scope = Scope.Scope.Mint(fixture.Context, agent);
+        var resolved = new List<(string, string)>();
+        new LlmRuntime(fixture.Context).RegisterAdapter(["p"], new ProbeRouteAdapter(resolved));
+        try
+        {
+            fixture.Runtime.InstallDelegationTool(scope.Ctx, fixture.Provider.Name,
+                allowedRoutes: scenario is "disabled" or "plain" ? null : [new("p", "m")]);
+            Assert.DoesNotContain(tools.Schemas(), t => t.Name == "subagent");
+            var schema = Assert.Single(tools.Schemas(agent), t => t.Name == "subagent");
+            var properties = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(schema.Parameters["properties"]);
+            Assert.Equal(scenario is not ("disabled" or "plain"), properties.ContainsKey("provider"));
+            var args = new Dictionary<string, object?>
+            { ["description"] = "inspect logs", ["provider"] = "p", ["model"] = scenario == "denied" ? "other" : "m" };
+            if (scenario != "missing-prompt") args["prompt"] = "read logs";
+            if (scenario == "plain")
+            {
+                args.Remove("provider");
+                args.Remove("model");
+            }
+            var outcome = await tools.ExecuteAsync(new(new ToolCallId("delegate"), "subagent", args,
+                new AbortController().Signal, Agent: agent)).WaitAsync(TimeSpan.FromSeconds(5));
+            if (scenario is not ("allowed" or "plain"))
+            {
+                var failure = Assert.IsType<ToolExecutionResult.Failure>(outcome.Value);
+                Assert.Contains(scenario switch
+                {
+                    "disabled" => "disabled",
+                    "denied" => "not allowed",
+                    _ => "prompt",
+                }, Assert.IsType<TextBlock>(Assert.Single(failure.Content)).Text);
+                Assert.Empty(resolved);
+                Assert.Equal(0, fixture.Provider.StartCount);
+                return;
+            }
+            var success = Assert.IsType<ToolExecutionResult.Success>(outcome.Value);
+            var receipt = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(success.Value);
+            Assert.Equal(2, receipt.Count);
+            Assert.Equal("activation", receipt["kind"]);
+            Assert.Equal(fixture.Provider.RunId.Value, receipt["subagentId"]);
+            Assert.Equal($"started subagent {fixture.Provider.RunId.Value}", Assert.IsType<TextBlock>(Assert.Single(success.Content)).Text);
+            if (scenario == "allowed") Assert.Equal(("p", "m"), Assert.Single(resolved));
+            else Assert.Empty(resolved);
+            var request = fixture.Provider.Request!;
+            Assert.Same(agent, request.Parent);
+            Assert.Equal("inspect logs", request.Label);
+            Assert.Equal("read logs", Assert.IsType<TextBlock>(Assert.Single(request.Prompt)).Text);
+            Assert.Contains(agent.Session.SnapshotEvents(), e => e is UnknownSessionEvent { EventType: SubagentCatalog.EventType });
+        }
+        finally
+        {
+            await scope.DisposeAsync();
+        }
+        Assert.DoesNotContain(tools.Schemas(agent), t => t.Name == "subagent");
+    }
+
     [Theory]
     [InlineData("change")]
     [InlineData("parent")]

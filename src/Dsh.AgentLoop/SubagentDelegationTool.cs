@@ -1,0 +1,87 @@
+namespace Dsh.AgentLoop;
+
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Scope;
+using Dsh.Tools;
+
+public sealed partial class SubagentRuntime
+{
+    /// <summary>Registers the external delegation tool for one agent scope. Dispose the scope
+    /// or call the returned action to remove it. No model selection is exposed without a route policy.</summary>
+    public Action InstallDelegationTool(Context agentScope, string providerName, AgentOptions? agentOptions = null,
+        IReadOnlyList<SubagentRouteDefaults>? allowedRoutes = null)
+    {
+        ArgumentNullException.ThrowIfNull(agentScope);
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerName);
+        var parent = ScopeGraph.Of(agentScope) as IAgent
+            ?? throw new InvalidOperationException("subagent tool requires an agent scope");
+        var provider = FindProvider(providerName)
+            ?? throw new InvalidOperationException($"subagent provider \"{providerName}\" is not registered");
+        if (!provider.Capabilities.SupportsAgentOptions)
+        {
+            if (agentOptions != null)
+                throw new InvalidOperationException($"tool-subagent: provider \"{providerName}\" does not support child agentOptions");
+            if (allowedRoutes != null)
+                throw new InvalidOperationException($"tool-subagent: provider \"{providerName}\" does not support child model selection");
+        }
+
+        var routes = allowedRoutes?.ToArray();
+        var parameters = new Dictionary<string, object?>
+        {
+            ["description"] = StringField("A short description of the delegated task.", true),
+            ["prompt"] = StringField("The task for the subagent.", true),
+            ["cwd"] = StringField("Initial child working directory; relative paths use the parent directory."),
+        };
+        if (routes != null)
+        {
+            parameters["provider"] = StringField("Child LLM provider. Supply together with model.");
+            parameters["model"] = StringField("Child model ID. Supply together with provider.");
+            parameters["reasoning_effort"] = StringField("Optional reasoning effort for the selected child model.");
+        }
+        var output = new Dictionary<string, object?>
+        {
+            ["type"] = "object", ["additionalProperties"] = false,
+            ["properties"] = new Dictionary<string, object?>
+            {
+                ["kind"] = new Dictionary<string, object?> { ["type"] = "string", ["const"] = "activation", ["required"] = true },
+                ["subagentId"] = StringField("Started subagent ID.", true),
+            },
+        };
+        var tools = agentScope.Get<ToolRuntime>(ToolRuntime.ServiceName)!;
+        return tools.At(agentScope).Register(DefineTool.Create(new()
+        {
+            Name = "subagent",
+            Description = "Delegate a task to a subagent. Returns its ID immediately; the parent is notified on completion.",
+            Parameters = parameters,
+            Output = new(output, (_, value) =>
+                [new TextBlock($"started subagent {((IReadOnlyDictionary<string, object?>)value!)["subagentId"]}")]),
+            IsConcurrencySafe = _ => true,
+            Execute = async (args, run) =>
+            {
+                if (!ReferenceEquals(run.Execution.Agent, parent))
+                    throw new InvalidOperationException("subagent tool requires its calling parent agent");
+                var fields = (IReadOnlyDictionary<string, object?>)args!;
+                string? Read(string name) => fields.TryGetValue(name, out var value)
+                    ? value as string ?? throw new InvalidOperationException($"subagent `{name}` must be a string")
+                    : null;
+                var request = new SubagentStartRequest
+                {
+                    Parent = parent, Label = Read("description"), Prompt = [new TextBlock(Read("prompt")!)],
+                    Cwd = Read("cwd"), AgentOptions = agentOptions,
+                };
+                var activation = await StartExternalWithProviderRouteAsync(agentScope, providerName, provider, request,
+                    SubagentDelivery.Parent, new(Read("provider"), Read("model"), Read("reasoning_effort")),
+                    routes, run.Signal.Token).ConfigureAwait(false);
+                return new Dictionary<string, object?> { ["kind"] = "activation", ["subagentId"] = activation.ChildId.Value };
+            },
+        }));
+    }
+
+    private static Dictionary<string, object?> StringField(string description, bool required = false)
+    {
+        var field = new Dictionary<string, object?> { ["type"] = "string", ["description"] = description };
+        if (required) field["required"] = true;
+        return field;
+    }
+}
