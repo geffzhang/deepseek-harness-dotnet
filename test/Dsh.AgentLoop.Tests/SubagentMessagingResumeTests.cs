@@ -245,12 +245,6 @@ public sealed class SubagentMessagingResumeTests
         await ctx.Fiber.DisposeAsync();
     }
 
-    private sealed class CaptureLog : ILogSink
-    {
-        public List<LogEntry> Entries { get; } = [];
-        public void Write(LogEntry entry) => Entries.Add(entry);
-    }
-
     [Fact]
     public async Task RestoresPersistedSettingsAndAppliesOverridesOnlyToTheChildScope()
     {
@@ -310,6 +304,12 @@ public sealed class SubagentMessagingResumeTests
             await ctx.Fiber.DisposeAsync();
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    private sealed class CaptureLog : ILogSink
+    {
+        public List<LogEntry> Entries { get; } = [];
+        public void Write(LogEntry entry) => Entries.Add(entry);
     }
 
     private sealed class CatalogFormat : IJsonlGenerationFormatAdapter

@@ -35,14 +35,20 @@ public sealed class SubagentActivation
     private IEffectHandle? _agentErrorObserver;
     private IEffectHandle? _sessionEventObserver;
     private Task? _closeTask;
+    private int _admissions;
+    private TaskCompletionSource? _admissionsDrained;
     private Exception? _settlementFailure;
 
     internal SubagentActivation(
         AgentHandle handle,
+        IAgent parent,
+        bool continuable,
         SessionLogOffset outputStart,
         Func<SubagentActivation, SubagentLifecycle.Settlement?, Task> close)
     {
         _handle = handle;
+        Parent = parent;
+        Continuable = continuable;
         _childId = handle.Agent.Id;
         OutputStart = outputStart;
         _close = close;
@@ -68,6 +74,36 @@ public sealed class SubagentActivation
         _handle ?? throw new InvalidOperationException("external subagent activations do not have an agent handle");
 
     internal SessionLogOffset OutputStart { get; }
+
+    internal IAgent? Parent { get; }
+    internal bool Continuable { get; }
+
+    internal bool HasPendingAdmissions
+    {
+        get { lock (_gate) return _admissions != 0; }
+    }
+
+    internal void ReserveAdmission()
+    {
+        lock (_gate)
+        {
+            if (_closeTask is not null)
+                throw new SubagentError("subagent activation is being disposed; the message was not accepted", "ACTIVATION_CLOSING");
+            if (_admissions++ == 0) _admissionsDrained = NewSignal();
+        }
+    }
+
+    internal void ReleaseAdmission()
+    {
+        lock (_gate)
+        {
+            if (--_admissions == 0)
+            {
+                _admissionsDrained!.SetResult();
+                _admissionsDrained = null;
+            }
+        }
+    }
 
     internal TaskCompletionSource<SubagentResult> ResultSource => _result;
 
@@ -228,31 +264,42 @@ public sealed class SubagentActivation
         SubagentLifecycle.Settlement? settlement,
         Exception? settlementFailure)
     {
-        TaskCompletionSource completion;
+        TaskCompletionSource? completion = null;
+        Task closing;
+        Task? admissions;
         lock (_gate)
         {
             _settlementFailure ??= settlementFailure;
-            if (_closeTask is not null)
+            if (_closeTask is null)
             {
-                settlement?.Dispose();
-                return _closeTask;
+                completion = NewSignal();
+                _closeTask = completion.Task;
             }
 
-            completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            _closeTask = completion.Task;
+            closing = _closeTask;
+            admissions = _admissionsDrained?.Task;
         }
 
-        _closing.Cancel();
-        _ = CompleteCloseAsync(completion, settlement);
-        return completion.Task;
+        if (completion is null)
+        {
+            settlement?.Dispose();
+        }
+        else
+        {
+            _closing.Cancel();
+            _ = CompleteCloseAsync(completion, settlement, admissions);
+        }
+        return closing;
     }
 
     private async Task CompleteCloseAsync(
         TaskCompletionSource completion,
-        SubagentLifecycle.Settlement? settlement)
+        SubagentLifecycle.Settlement? settlement,
+        Task? admissions)
     {
         try
         {
+            if (admissions is not null) await admissions.ConfigureAwait(false);
             await _close!(this, settlement).ConfigureAwait(false);
             completion.TrySetResult();
         }
@@ -362,7 +409,7 @@ public sealed class SubagentActivation
 }
 
 /// <summary>Production local-only implementation of <see cref="ISubagentRuntime"/>.</summary>
-public sealed class SubagentRuntime : ISubagentRuntime, ISubagentProviderRuntime
+public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProviderRuntime, ISubagentMessagingRuntime
 {
     /// <summary>Service name for local activation operations.</summary>
     public const string ServiceName = "subagents/runtime";
@@ -377,6 +424,7 @@ public sealed class SubagentRuntime : ISubagentRuntime, ISubagentProviderRuntime
         _ctx = ctx;
         _providers = new SubagentProviderRegistry(ctx);
         _ = ctx.Provide(ServiceName, this);
+        _ = ctx.Provide(MessagingServiceName, this);
     }
 
     /// <summary>Mounts the runtime as a context service.</summary>
@@ -728,6 +776,13 @@ public sealed class SubagentRuntime : ISubagentRuntime, ISubagentProviderRuntime
 
         var lifecycle = registry.SubagentLifecycle;
         using var materialization = lifecycle.BeginMaterialization(parent);
+        if (options.ContinuationDescriptor is not null)
+        {
+            var meta = options.Meta ?? new SessionCreationMeta();
+            if (meta.ParentSession is { } declared && declared != parent.Id)
+                throw new ArgumentException("continuation lineage must match the live direct parent", nameof(options));
+            options = options with { Meta = meta with { ParentSession = parent.Id, IsSubagentOrigin = true } };
+        }
         var handle = await registry.CreateAsync(
                 ownerCtx,
                 options with { ParentAgent = parent })
@@ -743,14 +798,18 @@ public sealed class SubagentRuntime : ISubagentRuntime, ISubagentProviderRuntime
             throw failure;
         }
 
-        var activation = new SubagentActivation(handle, outputStart, CloseActivationAsync);
+        var continuable = options.ContinuationDescriptor?.Mode == SubagentDescriptorMode.Continuable;
+        var activation = new SubagentActivation(handle, parent, continuable,
+            outputStart, CloseActivationAsync);
         try
         {
             activation.InstallFailureObservers(ownerCtx);
             materialization.CancellationToken.ThrowIfCancellationRequested();
             if (options.ContinuationDescriptor is { } descriptor)
             {
-                var payload = SubagentDescriptors.ToPayload(SubagentDescriptors.Snapshot(descriptor));
+                var snapshot = continuable ? SubagentDescriptors.Snapshot(descriptor)
+                    : descriptor with { Version = SubagentDescriptors.Version };
+                var payload = SubagentDescriptors.ToPayload(snapshot);
                 handle.Agent.Session.Append(new UnknownSessionEvent(SubagentDescriptors.EventType, JsonNodes.From(payload)));
             }
             handle.Agent.Followup(initialMessage);
@@ -891,6 +950,7 @@ public sealed class SubagentRuntime : ISubagentRuntime, ISubagentProviderRuntime
             {
                 return settlement;
             }
+            await lifecycle.WaitForChangeAsync(snapshot.Version, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -921,6 +981,12 @@ public sealed class SubagentRuntime : ISubagentRuntime, ISubagentProviderRuntime
             result = SubagentRunResult.Capture(
                 handle.Agent.Session.SnapshotEvents(activation.OutputStart),
                 activation.HasUnrepresentedFailure);
+            if (StructuredSubagentOutput.For(handle.Agent) is { } structured)
+            {
+                if (structured.Captured is { } value) result = result with { Structured = value };
+                else if (result.StopReason == SubagentStopReason.Completed)
+                    result = result with { StopReason = SubagentStopReason.Error };
+            }
         }
         catch (Exception failure)
         {

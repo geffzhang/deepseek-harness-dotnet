@@ -34,6 +34,75 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
 
     internal CancellationToken ShutdownToken => _shutdown.Token;
 
+    internal SubagentActivation? GetLocalActivation(IAgent agent)
+    {
+        lock (_gate) return _localActivations.GetValueOrDefault(agent);
+    }
+
+    internal bool HasExternalResident(SessionId id)
+    {
+        lock (_gate) return _externalResidents.ContainsKey(id);
+    }
+
+    internal void CheckMessagingAdmission(IAgent sender)
+    {
+        lock (_gate)
+        {
+            if (_closed || IsClosingScope(CaptureLineage(sender)))
+                throw new SubagentError("subagents are draining; the operation was not admitted", "DRAINING");
+            if (_settlingAgents.Contains(sender) || _localActivations.GetValueOrDefault(sender)?.IsClosing == true)
+                throw new SubagentError("subagent activation is being disposed; the message was not accepted", "ACTIVATION_CLOSING");
+        }
+    }
+
+    // Called with registry identity pinned. Neither settlement nor drain can pass
+    // this cutoff before both participants have been reserved.
+    internal InboxAdmission BeginInboxAdmission(IAgent sender, IAgent target, SubagentActivation child)
+    {
+        lock (_gate)
+        {
+            if (_closed || IsClosingScope(CaptureLineage(sender)) || IsClosingScope(CaptureLineage(target)))
+                throw new SubagentError("subagents are draining; the operation was not admitted", "DRAINING");
+            var origin = _localActivations.GetValueOrDefault(sender);
+            var destination = _localActivations.GetValueOrDefault(target);
+            if (_settlingAgents.Contains(sender) || _settlingAgents.Contains(target))
+                throw new SubagentError("subagent activation is being disposed; the message was not accepted", "ACTIVATION_CLOSING");
+            if (!ReferenceEquals(child, origin) && !ReferenceEquals(child, destination))
+                throw new SubagentError("subagent activation is no longer live", "ACTIVATION_CLOSING");
+            var reservation = new InboxAdmission(this, origin, destination);
+            origin?.ReserveAdmission();
+            try
+            {
+                destination?.ReserveAdmission();
+            }
+            catch
+            {
+                origin?.ReleaseAdmission();
+                throw;
+            }
+            Signal();
+            return reservation;
+        }
+    }
+
+    internal sealed class InboxAdmission(SubagentLifecycle owner, SubagentActivation? origin,
+        SubagentActivation? destination) : IDisposable
+    {
+        private bool _released;
+
+        public void Dispose()
+        {
+            lock (owner._gate)
+            {
+                if (_released) return;
+                _released = true;
+                origin?.ReleaseAdmission();
+                destination?.ReleaseAdmission();
+                owner.Signal();
+            }
+        }
+    }
+
     internal int TrackedLineageCount
     {
         get
@@ -151,7 +220,8 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                 return existing;
             }
 
-            if (_closed || _version != expectedVersion || !_ancestry.TryGetValue(child, out var lineage))
+            if (_closed || _version != expectedVersion || !_ancestry.TryGetValue(child, out var lineage)
+                || _localActivations.GetValueOrDefault(child)?.HasPendingAdmissions == true)
             {
                 return null;
             }

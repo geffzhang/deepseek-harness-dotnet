@@ -46,7 +46,7 @@ public sealed class SubagentRuntimeTests
             await using var activation = await new SubagentRuntime(ctx).StartLocalAsync(
                 ctx, parent.Agent, SubagentWaiterTests.NewOptions("child") with
                 {
-                    ContinuationDescriptor = new(Provider: "spawn", Label: "child task"),
+                    ContinuationDescriptor = new(Mode: SubagentDescriptorMode.Continuable, Provider: "spawn", Label: "child task"),
                 }, initial);
             var events = factory.BySession["child"].Session.SnapshotEvents();
             var descriptor = Assert.IsType<UnknownSessionEvent>(Assert.Single(events, e => e.Type == SubagentDescriptors.EventType));
@@ -105,7 +105,7 @@ public sealed class SubagentRuntimeTests
                     parent.Agent,
                     SubagentWaiterTests.NewOptions("child") with
                     {
-                        ContinuationDescriptor = optIn ? new(Provider: "spawn", Label: "child task") : null,
+                        ContinuationDescriptor = optIn ? new(Mode: SubagentDescriptorMode.Continuable, Provider: "spawn", Label: "child task") : null,
                     },
                     SubagentWaiterTests.ParkedMessage("initial")));
 

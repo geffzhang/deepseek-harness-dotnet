@@ -1,5 +1,6 @@
 namespace Dsh.AgentLoop;
 
+using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Scope;
 using Dsh.Session;
@@ -836,6 +837,27 @@ public sealed class AgentRegistry
     }
 
     internal SubagentLifecycle SubagentLifecycle => _subagentLifecycle;
+
+    // Identity replacement and BeginDrainDescendants both take _storeGate.
+    internal SubagentLifecycle.InboxAdmission ReserveMessage(
+        IAgent sender, IAgent target, SubagentActivation child, CancellationToken token)
+    {
+        var senderId = sender.Id;
+        var targetId = target.Id;
+        lock (_storeGate)
+        {
+            if (!ReferenceEquals(Get(senderId), sender))
+                throw new SubagentError("message delivery requires the exact live sender agent", "UNAUTHORIZED");
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(Get(targetId), target))
+            {
+                if (ReferenceEquals(child.Parent, target))
+                    throw new SubagentError("direct parent is not live; the message was not delivered", "PARENT_UNAVAILABLE");
+                throw new SubagentError($"subagent \"{targetId}\" is closing", "ACTIVATION_CLOSING");
+            }
+            return _subagentLifecycle.BeginInboxAdmission(sender, target, child);
+        }
+    }
 
     private AgentFactory RequireFactory() =>
         _factory ?? throw new InvalidOperationException(NoFactoryMessage);
