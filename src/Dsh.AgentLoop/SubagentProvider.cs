@@ -9,7 +9,14 @@ using Dsh.Session;
 public sealed record SubagentCapabilities(
     bool SupportsAgentOptions = false,
     bool SupportsOutputSchema = false,
-    bool SupportsDepthLimit = false);
+    bool SupportsDepthLimit = false)
+{
+    /// <summary>Whether a child can select a preset independently of the parent.</summary>
+    public bool SupportsAgentPreset { get; init; }
+}
+
+/// <summary>Provider-owned child model route, for consumers to merge before start.</summary>
+public sealed record SubagentRouteDefaults(string Provider, string Model);
 
 /// <summary>Input shared by all external subagent providers.</summary>
 public sealed record SubagentStartRequest
@@ -25,6 +32,9 @@ public sealed record SubagentStartRequest
 
     /// <summary>An optional human-readable activation label.</summary>
     public string? Label { get; init; }
+
+    /// <summary>Optional independent preset, only supported by non-inheriting providers.</summary>
+    public string? AgentPreset { get; init; }
 
     /// <summary>Optional local agent options passed through when supported.</summary>
     public AgentOptions? AgentOptions { get; init; }
@@ -53,6 +63,9 @@ public sealed record ResolvedSubagentStartRequest
 
     /// <inheritdoc cref="SubagentStartRequest.Label"/>
     public string? Label { get; init; }
+
+    /// <inheritdoc cref="SubagentStartRequest.AgentPreset"/>
+    public string? AgentPreset { get; init; }
 
     /// <inheritdoc cref="SubagentStartRequest.AgentOptions"/>
     public AgentOptions? AgentOptions { get; init; }
@@ -143,6 +156,9 @@ public interface ISubagentProvider
 
     /// <summary>Whether the provider inherits the parent execution context.</summary>
     bool InheritsParentContext { get; }
+
+    /// <summary>Static route metadata for providers supporting agent options; absence leaves selection to the consumer.</summary>
+    SubagentRouteDefaults? AgentRouteDefaults => null;
 
     /// <summary>Starts one external run and transfers ownership to the runtime on success.</summary>
     Task<SubagentRun> StartAsync(ResolvedSubagentStartRequest request);

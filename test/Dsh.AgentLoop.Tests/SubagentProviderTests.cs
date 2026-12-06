@@ -28,6 +28,7 @@ public sealed class SubagentProviderTests
         var registration = runtime.RegisterProvider(provider);
 
         Assert.Same(provider, runtime.FindProvider("remote"));
+        Assert.Null(runtime.FindProvider("remote")!.AgentRouteDefaults);
         await registration.DisposeAsync();
         Assert.Null(runtime.FindProvider("remote"));
         Assert.Equal(0, provider.StartCount);

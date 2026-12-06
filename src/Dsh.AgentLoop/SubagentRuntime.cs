@@ -496,6 +496,7 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
                 Prompt = request.Prompt,
                 Cwd = ResolveExternalCwd(request.Parent, request.Cwd),
                 Label = request.Label,
+                AgentPreset = request.AgentPreset,
                 AgentOptions = request.AgentOptions,
                 OutputSchema = request.OutputSchema,
                 MaxDepth = request.MaxDepth,
@@ -583,6 +584,12 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
 
         var capabilities = provider.Capabilities;
         var required = request.RequiredCapabilities;
+        if ((request.AgentPreset is not null || required?.SupportsAgentPreset == true)
+            && (!capabilities.SupportsAgentPreset || provider.InheritsParentContext))
+        {
+            throw new SubagentError($"subagent provider \"{provider.Name}\" does not support independent agent preset selection",
+                "UNSUPPORTED_CAPABILITY");
+        }
         if ((request.AgentOptions is not null || required?.SupportsAgentOptions == true)
             && !capabilities.SupportsAgentOptions)
         {

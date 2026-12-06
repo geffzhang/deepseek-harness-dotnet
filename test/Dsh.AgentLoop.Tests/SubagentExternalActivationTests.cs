@@ -43,6 +43,52 @@ public sealed class SubagentExternalActivationTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IndependentPresetReachesProviderWithoutApplyingItsDefaultRoute(bool explicitRoute)
+    {
+        var provider = new FakeSubagentProvider
+        {
+            Capabilities = new(SupportsAgentOptions: true) { SupportsAgentPreset = true },
+            AgentRouteDefaults = new("default-provider", "default-model"),
+        };
+        await using var fixture = await ExternalActivationFixture.CreateAsync(provider);
+        var registered = fixture.Runtime.FindProvider(provider.Name)!;
+        Assert.Equal(new SubagentRouteDefaults("default-provider", "default-model"), registered.AgentRouteDefaults);
+        await fixture.StartAsync(new SubagentStartRequest
+        {
+            Parent = fixture.Parent.Agent, Prompt = [new TextBlock("work")], AgentPreset = "review",
+            AgentOptions = explicitRoute ? new() { Provider = "chosen-provider", Model = "chosen-model" } : null,
+        });
+        Assert.Equal("review", provider.Request!.AgentPreset);
+        if (explicitRoute)
+        {
+            Assert.Equal("chosen-provider", provider.Request.AgentOptions!.Provider);
+            Assert.Equal("chosen-model", provider.Request.AgentOptions.Model);
+        }
+        else Assert.Null(provider.Request.AgentOptions);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task IneligibleIndependentPresetIsRefusedBeforeStart(bool supportsPreset, bool inherits)
+    {
+        var provider = new FakeSubagentProvider
+        {
+            Capabilities = new() { SupportsAgentPreset = supportsPreset }, InheritsParentContext = inherits,
+        };
+        await using var fixture = await ExternalActivationFixture.CreateAsync(provider);
+        var error = await Assert.ThrowsAsync<SubagentError>(() => fixture.StartAsync(new SubagentStartRequest
+        {
+            Parent = fixture.Parent.Agent, Prompt = [], AgentPreset = "review",
+        }));
+        Assert.Equal("UNSUPPORTED_CAPABILITY", error.Code);
+        Assert.Equal($"subagent provider \"{provider.Name}\" does not support independent agent preset selection", error.Message);
+        Assert.Equal(0, provider.StartCount);
+    }
+
     [Fact]
     public async Task StartRejectsMissingProviderBeforeCallingAnyProvider()
     {
@@ -597,12 +643,12 @@ public sealed class SubagentExternalActivationTests
         internal SubagentLifecycle Lifecycle =>
             Registry.SubagentLifecycle;
 
-        internal static async Task<ExternalActivationFixture> CreateAsync()
+        internal static async Task<ExternalActivationFixture> CreateAsync(FakeSubagentProvider? provider = null)
         {
             var (ctx, registry, _) = SubagentWaiterTests.CreateRegistry();
             var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
             var runtime = new SubagentRuntime(ctx);
-            var provider = new FakeSubagentProvider();
+            provider ??= new FakeSubagentProvider();
             var registration = runtime.RegisterProvider(provider);
             return new ExternalActivationFixture(ctx, parent, runtime, provider, registration);
         }
@@ -670,9 +716,10 @@ public sealed class SubagentExternalActivationTests
 
         string ISubagentProvider.Name => Name;
 
-        public SubagentCapabilities Capabilities { get; } = new();
+        public SubagentCapabilities Capabilities { get; init; } = new();
 
-        public bool InheritsParentContext => false;
+        public bool InheritsParentContext { get; init; }
+        public SubagentRouteDefaults? AgentRouteDefaults { get; init; }
 
         internal ResolvedSubagentStartRequest? Request { get; private set; }
 

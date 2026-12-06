@@ -58257,3 +58257,13 @@ Release：Rpc.Host 104、RemoteAccess 18、Session.Json 258、Sdk 137、AgentLoo
 
 N037 仍为 `gap`：上游 provider 的启动契约声明 `capabilities.agentPreset` 和可选 `agentRouteDefaults`，
 本仓 provider 契约尚未暴露这两项。这与本地子代理从历史中恢复所选 preset 是不同的能力。
+
+## §838 已落：外部 provider 的独立 preset 准入与默认路由元数据
+
+显式 `AgentPreset` 在调用 provider 之前校验：必须声明 `SupportsAgentPreset` 且不继承父上下文，否则返回
+`UNSUPPORTED_CAPABILITY`，不占用 activation 名额。允许时，外部 provider 收到调用方给的 preset ID；
+不指定时保持缺席。原三参数能力构造函数不变。
+
+`ISubagentProvider.AgentRouteDefaults` 是可选的静态 provider/model 对；现有实现不用改动，缺省为 `null`。
+它不是运行时回退值：请求指定了路由就保留该路由，未指定也不会凭此补写 `AgentOptions`。
+本轮不扩展工具层；配置、模型参数和 provider 默认路由的合并与预检尚未验收。AgentLoop Release **737/737**，0 失败、0 跳过。
