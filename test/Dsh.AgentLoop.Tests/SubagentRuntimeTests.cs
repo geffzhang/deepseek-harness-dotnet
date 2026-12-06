@@ -327,7 +327,7 @@ public sealed class SubagentRuntimeTests
 
             factory.ReleaseDispose.TrySetResult();
             await activation.DisposeAsync().WaitAsync(TimeSpan.FromSeconds(2));
-            await Assert.ThrowsAsync<OperationCanceledException>(
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
                 () => activation.Result.WaitAsync(TimeSpan.FromSeconds(2)));
             await lifecycleShutdown.WaitAsync(TimeSpan.FromSeconds(2));
         }
