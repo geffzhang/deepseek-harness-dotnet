@@ -12,7 +12,7 @@ public sealed class DesktopDelegationTests
     [Theory]
     [InlineData("allowed")]
     [InlineData("denied")]
-    public async Task DesktopTurnDelegatesOnlyAllowedRoutesAndReceivesSettlement(string model)
+    public async Task DesktopTurnDelegatesOnlyAllowedRoutesAndPreservesSettlementOnRestart(string model)
     {
         using var files = FileSystemFixture.Create("desktop-delegation-turn");
         var path = files.PathOf("config.json");
@@ -27,7 +27,11 @@ public sealed class DesktopDelegationTests
                 return DesktopTurnRunnerTests.Yield(new TextDeltaChunk(0, "done"), new FinishChunk(StopFinish.Instance));
             },
         ]);
-        var boot = await DesktopHost.StartAsync(files.Root, path, new() { LlmAdapters = [new("p", adapter)] });
+        var options = new DesktopHostOptions { LlmAdapters = [new("p", adapter)], PersistenceRoot = files.PathOf("sessions") };
+        var parentId = new SessionId("desktop-owner");
+        ToolResultEvent originalReceipt;
+        UserMessageEvent originalNotice;
+        var boot = await DesktopHost.StartAsync(files.Root, path, options);
         var ctx = boot.Context;
         var completion = new TaskCompletionSource<SubagentResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var timeout = TimeSpan.FromSeconds(10);
@@ -41,7 +45,7 @@ public sealed class DesktopDelegationTests
             }));
             var handle = await ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.CreateAsync(ctx, new()
             {
-                SessionId = new("desktop-owner"), AgentOptions = new() { Provider = "p", Model = "parent" },
+                SessionId = parentId, AgentOptions = new() { Provider = "p", Model = "parent" },
                 Meta = new() { Cwd = files.Root },
             });
             try
@@ -79,6 +83,8 @@ public sealed class DesktopDelegationTests
                     e => e.Message.Source is SubagentSettledMessageSource { SenderSessionId: "child" });
                 Assert.Contains(notice.Message.Content, c => c is TextBlock t && t.Text.Contains("inspection finished", StringComparison.Ordinal));
                 Assert.True(receipt.Seq.Value < notice.Seq.Value);
+                originalReceipt = receipt;
+                originalNotice = notice;
             }
             finally
             {
@@ -87,6 +93,35 @@ public sealed class DesktopDelegationTests
             }
         }
         finally { await ctx.Fiber.DisposeAsync(); }
+
+        var restarted = await DesktopHost.StartAsync(files.Root, path, options);
+        var next = restarted.Context;
+        try
+        {
+            var replayStarts = 0;
+            await using var registration = next.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!.RegisterProvider(new Backend(_ =>
+            {
+                Interlocked.Increment(ref replayStarts);
+                throw new InvalidOperationException("resume must not start a settled subagent");
+            }));
+            var restored = await next.Get<AgentRegistry>(AgentRegistry.ServiceName)!.ResumeAsync(next, new() { ResumeSessionId = parentId });
+            try
+            {
+                await restored.Agent.WhenIdleAsync().WaitAsync(timeout);
+                var events = restored.Agent.Session.SnapshotEvents();
+                var receipt = Assert.Single(events.OfType<ToolResultEvent>());
+                var notice = Assert.Single(events.OfType<UserMessageEvent>(), e => e.Message.Source.Kind == "subagent-settled");
+                Assert.Equal(originalReceipt.Seq, receipt.Seq);
+                Assert.Equal(originalReceipt.Message.Content.ToArray(), receipt.Message.Content.ToArray());
+                Assert.Equal(originalNotice.Seq, notice.Seq);
+                Assert.Equal(originalNotice.Message.Id, notice.Message.Id);
+                Assert.Equal(originalNotice.Message.Source, notice.Message.Source);
+                Assert.Equal(originalNotice.Message.Content.ToArray(), notice.Message.Content.ToArray());
+                Assert.Equal(0, Volatile.Read(ref replayStarts));
+            }
+            finally { await restored.Dispose(); }
+        }
+        finally { await next.Fiber.DisposeAsync(); }
     }
 
     [Theory]
