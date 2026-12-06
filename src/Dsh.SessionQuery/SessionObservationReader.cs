@@ -65,7 +65,7 @@ public sealed class SessionObservationReader
         var persistence = _context.Get<SessionPersistence>(SessionPersistence.ServiceName)
             ?? throw new InvalidOperationException(
                 $"session observation requires the {SessionPersistence.ServiceName} service for a cold session");
-        var history = await SessionHistoryReader.ReadPersistedAsync(persistence, sessionId, cancellationToken)
+        var history = await SessionHistoryReader.ReadPersistedAsync(persistence, sessionId, cancellationToken, "session observation")
             .ConfigureAwait(false);
 
         liveSession = sessions.Get(sessionId);

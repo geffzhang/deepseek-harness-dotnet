@@ -115,6 +115,7 @@ public static class DesktopHost
             .Register(SessionStore.ServiceName, SessionStore.Plugin)
             .Register(SessionProjectionRegistry.ServiceName, SessionProjectionRegistry.Plugin)
             .Register(SessionObservationReader.ServiceName, SessionObservationReader.Plugin)
+            .Register(SessionHistoryReader.ServiceName, SessionHistoryReader.Plugin)
             .Register(SubagentCatalogQuery.ServiceName, SubagentCatalogQuery.Plugin)
             .Register("working-directory", WorkingDirectoryService.Plugin)
             .Register(AgentRegistry.ServiceName, AgentRegistry.Plugin)
@@ -209,6 +210,7 @@ public static class DesktopHost
         _ = await ctx.Plugin(SessionLookupRegistration.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionObservationReader.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(SessionHistoryReader.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SubagentCatalogQuery.Plugin).AwaitAsync().ConfigureAwait(false);
 
         // ⚠️ **持久化后端必须在 agent-loop 之前装**（与 `ResumeRoundTripTests` 同序）：

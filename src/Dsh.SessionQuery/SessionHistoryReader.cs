@@ -24,7 +24,6 @@ public sealed class SessionHistoryReader
         new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             [SessionStore.ServiceName] = null,
-            [SessionPersistence.ServiceName] = null,
         });
 
     private readonly Context _context;
@@ -49,12 +48,12 @@ public sealed class SessionHistoryReader
 
         var persistence = _context.Get<SessionPersistence>(SessionPersistence.ServiceName)
             ?? throw new InvalidOperationException($"cold session history requires the {SessionPersistence.ServiceName} service");
-        var cold = await ReadPersistedAsync(persistence, sessionId, cancellationToken).ConfigureAwait(false);
+        var cold = await ReadPersistedAsync(persistence, sessionId, cancellationToken, "session history").ConfigureAwait(false);
         return store.Get(sessionId) is { } current ? Snapshot(current) : cold;
     }
 
     internal static async Task<SessionHistorySnapshot> ReadPersistedAsync(
-        SessionPersistence persistence, SessionId id, CancellationToken token)
+        SessionPersistence persistence, SessionId id, CancellationToken token, string operation)
     {
         var handle = await persistence.OpenAsync(id, SessionAccess.Read, token).ConfigureAwait(false);
         SessionHistorySnapshot snapshot;
@@ -71,7 +70,7 @@ public sealed class SessionHistoryReader
             }
             catch (Exception closeError)
             {
-                throw new AggregateException("session read and handle close both failed", readError, closeError);
+                throw new AggregateException($"{operation} read and handle close both failed", readError, closeError);
             }
 
             throw;

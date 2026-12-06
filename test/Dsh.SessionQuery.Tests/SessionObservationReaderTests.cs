@@ -238,6 +238,8 @@ public sealed class SessionObservationReaderTests
     {
         public CancellationToken OpenToken { get; private set; }
 
+        public Action? OnOpen { get; init; }
+
         public override Task<ISessionHandle> CreateAsync(
             SessionHeader header,
             SessionLogOffset? inheritedEventCount = null,
@@ -250,6 +252,8 @@ public sealed class SessionObservationReaderTests
             CancellationToken cancellationToken = default)
         {
             OpenToken = cancellationToken;
+            OnOpen?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
             handle.OpenAs(access);
             return Task.FromResult<ISessionHandle>(handle);
         }

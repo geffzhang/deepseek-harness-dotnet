@@ -146,6 +146,8 @@ public sealed class DesktopAgentLoopTests
 
         var runtime = result.Context.Get<ISubagentRuntime>(SubagentRuntime.ServiceName, strict: false);
         Assert.IsType<SubagentRuntime>(runtime);
+        Assert.Same(runtime, result.Context.Get<ISubagentMessagingRuntime>(SubagentRuntime.MessagingServiceName));
+        Assert.NotNull(result.Context.Get<SessionHistoryReader>(SessionHistoryReader.ServiceName, strict: false));
     }
 
     [Fact]

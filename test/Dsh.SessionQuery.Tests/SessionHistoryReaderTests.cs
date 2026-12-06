@@ -50,6 +50,20 @@ public sealed class SessionHistoryReaderTests
     }
 
     [Fact]
+    public async Task CancelledOpenDoesNotAcquireAHandle()
+    {
+        var (context, _) = await Setup();
+        using var cts = new CancellationTokenSource();
+        var handle = new ProbeSessionHandle(Header(), []);
+        var persistence = new ProbePersistence(context, handle) { OnOpen = cts.Cancel };
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new SessionHistoryReader(context).ReadAsync(handle.Id, cts.Token));
+        Assert.Equal(cts.Token, error.CancellationToken);
+        Assert.Equal(cts.Token, persistence.OpenToken);
+        Assert.Equal(0, handle.CloseCount);
+    }
+
+    [Fact]
     public async Task CancellationClosesReadHandle()
     {
         var (context, _) = await Setup();
