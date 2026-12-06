@@ -77,6 +77,7 @@ public sealed class SubagentActivation
 
     internal IAgent? Parent { get; }
     internal bool Continuable { get; }
+    internal SubagentLifecycle.ActivationPool? Pool { get; set; }
 
     internal bool HasPendingAdmissions
     {
@@ -478,6 +479,7 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         ValidateExternalRequest(provider, request);
         var lifecycle = registry.SubagentLifecycle;
         using var materialization = lifecycle.BeginMaterialization(request.Parent);
+        lifecycle.ReserveSlot(materialization);
         using var startCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             lifecycle.ShutdownToken,
@@ -509,7 +511,7 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
                 throw new InvalidOperationException("subagent parent is no longer live");
             }
 
-            resident = registry.PublishExternal(run.Id, request.Parent, runCancellation.Cancel);
+            resident = registry.PublishExternal(run.Id, request.Parent, runCancellation.Cancel, materialization);
             startCancellation.Token.ThrowIfCancellationRequested();
             startRegistration.Dispose();
             runCancellation.Token.ThrowIfCancellationRequested();
@@ -547,7 +549,6 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         }
         catch (Exception failure)
         {
-            resident?.Dispose();
             Exception? cleanupFailure = null;
             if (run is not null)
             {
@@ -562,6 +563,7 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
                 }
             }
 
+            resident?.Dispose();
             runCancellation.Dispose();
             if (cleanupFailure is not null)
             {
@@ -776,6 +778,7 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
 
         var lifecycle = registry.SubagentLifecycle;
         using var materialization = lifecycle.BeginMaterialization(parent);
+        lifecycle.ReserveSlot(materialization);
         if (options.ContinuationDescriptor is not null)
         {
             var meta = options.Meta ?? new SessionCreationMeta();
@@ -813,7 +816,7 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
                 handle.Agent.Session.Append(new UnknownSessionEvent(SubagentDescriptors.EventType, JsonNodes.From(payload)));
             }
             handle.Agent.Followup(initialMessage);
-            lifecycle.TrackLocalActivation(handle.Agent, activation);
+            lifecycle.TrackLocalActivation(handle.Agent, activation, materialization);
         }
         catch (Exception failure)
         {

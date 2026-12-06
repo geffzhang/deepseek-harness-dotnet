@@ -1,6 +1,7 @@
 namespace Dsh.AgentLoop;
 
 using Dsh.Session;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 
 /// <summary>Tracks descendant materializations and lineage without owning live-agent entries.</summary>
@@ -10,6 +11,7 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
     private readonly Dictionary<IAgent, HashSet<IAgent>> _ancestry =
         new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<Materialization> _materializations = [];
+    private readonly ConditionalWeakTable<IAgent, ActivationPool> _rootPools = new();
     private readonly HashSet<Settlement> _settlements = [];
     private readonly Dictionary<SessionId, ExternalResident> _externalResidents = [];
     private readonly Dictionary<IAgent, SubagentActivation> _localActivations =
@@ -33,6 +35,40 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
     private bool _closed;
 
     internal CancellationToken ShutdownToken => _shutdown.Token;
+
+    // Only managed starts reserve capacity (the nested AgentRegistry factory call also
+    // tracks materialization for drain, but is not a second activation).
+    internal void ReserveSlot(Materialization materialization)
+    {
+        lock (_gate)
+        {
+            materialization.Pool = ReserveSlot(materialization.Parent!);
+        }
+    }
+
+    private ActivationPool ReserveSlot(IAgent parent)
+    {
+        var pool = _localActivations.GetValueOrDefault(parent)?.Pool
+            ?? _rootPools.GetValue(parent, static _ => new());
+        pool.Reserve();
+        return pool;
+    }
+
+    internal sealed class ActivationPool
+    {
+        private const int Capacity = 8;
+        private int _occupied;
+
+        internal void Reserve()
+        {
+            if (_occupied >= Capacity)
+                throw new SubagentError($"subagent limit reached (active child limit: {Capacity}); wait for an existing child to finish or complete this work with the current agents",
+                    "ACTIVATION_LIMIT_REACHED");
+            _occupied++;
+        }
+
+        internal void Release() => _occupied--;
+    }
 
     internal SubagentActivation? GetLocalActivation(IAgent agent)
     {
@@ -240,7 +276,7 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
         }
     }
 
-    internal ExternalResident PublishExternal(SessionId id, IAgent parent, Action? cancel = null)
+    internal ExternalResident PublishExternal(SessionId id, IAgent parent, Action? cancel = null, Materialization? materialization = null)
     {
         if (string.IsNullOrWhiteSpace(id.Value))
         {
@@ -268,19 +304,20 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                 throw new InvalidOperationException("cannot publish an external child while an ancestor is settling");
             }
 
+            var pool = materialization?.TakePool() ?? ReserveSlot(parent);
             if (_externalResidents.Count == 0)
             {
                 _externalResidentsDrained = NewSignal();
             }
 
-            var resident = new ExternalResident(this, id, parent, lineage, cancel);
+            var resident = new ExternalResident(this, id, parent, lineage, cancel, pool);
             _externalResidents.Add(id, resident);
             Signal();
             return resident;
         }
     }
 
-    internal void TrackLocalActivation(IAgent child, SubagentActivation activation)
+    internal void TrackLocalActivation(IAgent child, SubagentActivation activation, Materialization materialization)
     {
         lock (_gate)
         {
@@ -300,6 +337,7 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                 throw new InvalidOperationException("local subagent activation is already tracked");
             }
 
+            activation.Pool = materialization.TakePool();
             Signal();
         }
     }
@@ -312,6 +350,7 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                 && ReferenceEquals(current, activation))
             {
                 _localActivations.Remove(child);
+                activation.Pool!.Release();
                 Signal();
             }
         }
@@ -705,6 +744,7 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
         {
             if (_materializations.Remove(materialization))
             {
+                materialization.TakePool()?.Release();
                 if (_materializations.Count == 0)
                 {
                     _materializationsDrained.TrySetResult();
@@ -752,6 +792,7 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                 && ReferenceEquals(current, resident)
                 && _externalResidents.Remove(resident.Id))
             {
+                resident.Pool.Release();
                 if (_externalResidents.Count == 0)
                 {
                     _externalResidentsDrained.TrySetResult();
@@ -875,7 +916,8 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
         SessionId id,
         IAgent parent,
         HashSet<IAgent> lineage,
-        Action? cancel) : IDisposable
+        Action? cancel,
+        ActivationPool pool) : IDisposable
     {
         private readonly TaskCompletionSource _settled =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -885,6 +927,8 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
         internal SessionId Id { get; } = id;
 
         internal IAgent Parent { get; } = parent;
+
+        internal ActivationPool Pool { get; } = pool;
 
         internal HashSet<IAgent> Lineage { get; } =
             new(lineage, ReferenceEqualityComparer.Instance);
@@ -934,6 +978,15 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
         private int _disposed;
 
         internal IAgent? Parent { get; } = parent;
+
+        internal ActivationPool? Pool { private get; set; }
+
+        internal ActivationPool? TakePool()
+        {
+            var pool = Pool;
+            Pool = null;
+            return pool;
+        }
 
         internal HashSet<IAgent> Lineage { get; } = lineage;
 

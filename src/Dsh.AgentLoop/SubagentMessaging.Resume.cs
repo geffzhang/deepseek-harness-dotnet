@@ -14,7 +14,7 @@ public sealed partial class SubagentRuntime
     private readonly Dictionary<SessionId, TaskCompletionSource> _messageResumes = [];
 
     private async Task<MessageId> ResumeForMessageAsync(AgentRegistry registry, IAgent sender, SessionId childId,
-        IReadOnlyList<ContentBlock> content, CancellationToken token)
+        ChildInput input, CancellationToken token)
     {
         TaskCompletionSource? resume;
         while (true)
@@ -35,16 +35,16 @@ public sealed partial class SubagentRuntime
                 await resume.Task.WaitAsync(token).ConfigureAwait(false);
                 continue;
             }
-            return await AdmitLiveChildAsync(registry, sender, live!, content, token).ConfigureAwait(false);
+            return await AdmitLiveChildAsync(registry, sender, live!, input, token).ConfigureAwait(false);
         }
 
         try
         {
             // The earlier registry miss can be stale if another cold sender finished before we took the gate.
             if (registry.Get(childId) is { } live)
-                return await AdmitLiveChildAsync(registry, sender, live, content, token).ConfigureAwait(false);
+                return await AdmitLiveChildAsync(registry, sender, live, input, token).ConfigureAwait(false);
             if (registry.SubagentLifecycle.HasExternalResident(childId)) throw NotContinuable(childId);
-            return await MaterializeForMessageAsync(registry, sender, childId, content, token).ConfigureAwait(false);
+            return await MaterializeForMessageAsync(registry, sender, childId, input, token).ConfigureAwait(false);
         }
         finally
         {
@@ -54,22 +54,22 @@ public sealed partial class SubagentRuntime
     }
 
     private async Task<MessageId> AdmitLiveChildAsync(AgentRegistry registry, IAgent sender, IAgent child,
-        IReadOnlyList<ContentBlock> content, CancellationToken token)
+        ChildInput input, CancellationToken token)
     {
         var lifecycle = registry.SubagentLifecycle;
         if (lifecycle.HasExternalResident(child.Id)) throw NotContinuable(child.Id);
         var active = lifecycle.GetLocalActivation(child);
         if (active is null || !ReferenceEquals(active.Parent, sender)) throw Unauthorized(sender.Id, child.Id);
         if (!active.Continuable) throw NotContinuable(child.Id);
-        await CheckImageCapabilityAsync(child, content, token).ConfigureAwait(false);
-        return AdmitChild(registry, sender, active, content, token);
+        await CheckImageCapabilityAsync(child, input.Content, token).ConfigureAwait(false);
+        return AdmitChild(registry, sender, active, input, token);
     }
 
     private static SubagentError NotContinuable(SessionId childId) =>
         new($"subagent \"{childId}\" does not accept follow-up input", "NOT_CONTINUABLE");
 
     private async Task<MessageId> MaterializeForMessageAsync(AgentRegistry registry, IAgent sender, SessionId childId,
-        IReadOnlyList<ContentBlock> content, CancellationToken token)
+        ChildInput input, CancellationToken token)
     {
         var lifecycle = registry.SubagentLifecycle;
         using var materialization = lifecycle.BeginMaterialization(sender);
@@ -78,8 +78,13 @@ public sealed partial class SubagentRuntime
         AgentHandle handle;
         try
         {
-            var reader = _ctx.Get<SessionHistoryReader>(SessionHistoryReader.ServiceName, strict: false)
-                ?? throw new InvalidOperationException("subagent resume requires a session history reader");
+            var reader = _ctx.Get<SessionHistoryReader>(SessionHistoryReader.ServiceName, strict: false);
+            if (reader is null)
+            {
+                const string missing = "subagent resume requires a session history reader";
+                if (input.Source is not null) throw new SubagentError(missing, "CONTINUATION_UNAVAILABLE");
+                throw new InvalidOperationException(missing);
+            }
             var history = await reader.ReadAsync(childId, admission).ConfigureAwait(false);
             CheckSender(registry, sender);
             admission.ThrowIfCancellationRequested();
@@ -105,6 +110,7 @@ public sealed partial class SubagentRuntime
             using var registration = admission.Register(() =>
                 controller.Abort(new OperationCanceledException(token.IsCancellationRequested ? token : admission)));
             admission.ThrowIfCancellationRequested();
+            lifecycle.ReserveSlot(materialization);
             handle = await registry.ResumeAsync(_ctx, new ResumeAgentOptions
             {
                 ParentAgent = sender,
@@ -134,12 +140,12 @@ public sealed partial class SubagentRuntime
             token.ThrowIfCancellationRequested();
             admission.ThrowIfCancellationRequested();
             activation = new(handle, sender, true, handle.Agent.Session.Seq, CloseActivationAsync);
-            await CheckImageCapabilityAsync(handle.Agent, content, admission).ConfigureAwait(false);
+            await CheckImageCapabilityAsync(handle.Agent, input.Content, admission).ConfigureAwait(false);
             activation.InstallFailureObservers(_ctx);
             ObserveResultFailure(activation.Result);
-            lifecycle.TrackLocalActivation(handle.Agent, activation);
+            lifecycle.TrackLocalActivation(handle.Agent, activation, materialization);
             tracked = true;
-            var id = AdmitChild(registry, sender, activation, content, admission);
+            var id = AdmitChild(registry, sender, activation, input, admission);
             // An idle, newly resumed child must not settle before its first message is admitted.
             _ = ObserveNaturalSettlementAsync(activation, lifecycle);
             return id;

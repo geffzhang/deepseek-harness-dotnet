@@ -20,6 +20,33 @@ public sealed partial class SubagentRuntime
 {
     public const string MessagingServiceName = "subagents.messagingRuntime";
 
+    private enum InboxDelivery { Automatic, Queue, Steer }
+    private sealed record ChildInput(IReadOnlyList<ContentBlock> Content, MessageSource? Source, InboxDelivery Delivery);
+
+    /// <summary>Accepts a host-authored prompt into a direct continuable child's inbox.</summary>
+    public async Task<MessageId> DeliverHostPromptAsync(IAgent parent, SessionId childId,
+        IReadOnlyList<ContentBlock> content, MessageSource source, bool steer, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(parent);
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(source);
+        var registry = _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName, strict: false)
+            ?? throw new SubagentError("subagent prompt delivery requires an agent registry", "CONTINUATION_UNAVAILABLE");
+        try
+        {
+            return await ResumeForMessageAsync(registry, parent, childId,
+                new([.. content], source, steer ? InboxDelivery.Steer : InboxDelivery.Queue), token)
+                .ConfigureAwait(false);
+        }
+        catch (Exception) when (!token.IsCancellationRequested)
+        {
+            // A draining factory may surface its private cancellation token or refuse
+            // publication. Neither is cancellation by the host caller.
+            registry.SubagentLifecycle.CheckMessagingAdmission(parent);
+            throw;
+        }
+    }
+
     public async Task<MessageId> SendMessageAsync(IAgent sender, SessionId targetSessionId,
         IReadOnlyList<ContentBlock> content, CancellationToken cancellationToken = default)
     {
@@ -49,28 +76,35 @@ public sealed partial class SubagentRuntime
 
         if (sender.Session.Header.ParentSession == targetSessionId)
             throw Unauthorized(sender.Id, targetSessionId);
-        return await ResumeForMessageAsync(registry, sender, targetSessionId, content, cancellationToken)
+        return await ResumeForMessageAsync(registry, sender, targetSessionId,
+            new(content, null, InboxDelivery.Automatic), cancellationToken)
             .ConfigureAwait(false);
     }
 
     private static MessageId AdmitChild(AgentRegistry registry, IAgent sender, SubagentActivation activation,
-        IReadOnlyList<ContentBlock> content, CancellationToken token)
+        ChildInput input, CancellationToken token)
     {
-        var message = Relay(sender, content);
         var child = activation.Handle.Agent;
+        var message = input.Source is null ? Relay(sender, input.Content) : Messages.CreateUserMessage(input.Content, input.Source);
         using var reservation = registry.ReserveMessage(sender, child, activation, token);
-        DeliverReserved(child, message);
+        DeliverReserved(child, message, input.Delivery);
         return message.Id;
     }
 
-    private static void DeliverReserved(IAgent target, UserMessage message)
+    private static void DeliverReserved(IAgent target, UserMessage message, InboxDelivery delivery = InboxDelivery.Automatic)
     {
+        void Submit()
+        {
+            if (delivery == InboxDelivery.Queue) target.Followup(message);
+            else if (delivery == InboxDelivery.Steer) target.Steer(message);
+            else Deliver(target, message);
+        }
         if (StructuredSubagentOutput.For(target) is { } structured)
         {
-            if (!structured.TryAcceptInput(() => Deliver(target, message)))
+            if (!structured.TryAcceptInput(Submit))
                 throw new SubagentError("subagent is submitting or has submitted its structured result; the message was not accepted", "INPUT_CLOSED");
         }
-        else Deliver(target, message);
+        else Submit();
     }
 
     private static void CheckSender(AgentRegistry registry, IAgent sender)

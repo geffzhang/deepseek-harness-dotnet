@@ -7,6 +7,43 @@ using Dsh.Session;
 public sealed class SubagentExternalActivationTests
 {
     [Fact]
+    public async Task ExternalSlotIsSharedWithLocalStartsUntilProviderCleanupFinishes()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        Task<SubagentActivation> Local(string id) => fixture.Runtime.StartLocalAsync(fixture.Context,
+            fixture.Parent.Agent, SubagentWaiterTests.NewOptions(id), SubagentWaiterTests.ParkedMessage(id));
+        var locals = new List<SubagentActivation>();
+        fixture.Provider.BlockStart();
+        fixture.Provider.BlockDispose();
+        var pending = fixture.StartAsync();
+        try
+        {
+            await fixture.Provider.StartEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            for (int i = 0; i < 7; i++) locals.Add(await Local($"local-{i}"));
+            async Task AtCapacity() =>
+                Assert.Equal("ACTIVATION_LIMIT_REACHED", (await Assert.ThrowsAsync<SubagentError>(() => Local("extra"))).Code);
+            await AtCapacity();
+            fixture.Provider.ReleaseStart.TrySetResult();
+            var external = await pending;
+            fixture.Provider.Complete(new SubagentResult([], SubagentStopReason.Completed));
+            await fixture.Provider.DisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await AtCapacity();
+            fixture.Provider.ReleaseDispose.TrySetResult();
+            await external.Result;
+            locals.Add(await Local("extra"));
+        }
+        finally
+        {
+            fixture.Provider.ReleaseStart.TrySetResult();
+            fixture.Provider.ReleaseDispose.TrySetResult();
+            var external = await pending;
+            fixture.Provider.Complete(new SubagentResult([], SubagentStopReason.Completed));
+            await external.Result;
+            foreach (var local in locals) await local.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task StartRejectsMissingProviderBeforeCallingAnyProvider()
     {
         var (ctx, registry, _) = SubagentWaiterTests.CreateRegistry();

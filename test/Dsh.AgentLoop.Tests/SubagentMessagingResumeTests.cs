@@ -8,6 +8,7 @@ using Dsh.Session.Format;
 using Dsh.Session.Format.Catalog;
 using Dsh.Session.Json;
 using Dsh.Session.Persistence.Jsonl;
+using Dsh.Session.Projection;
 using Dsh.SessionQuery;
 using Dsh.SystemPrompt;
 using Dsh.Tools;
@@ -17,6 +18,126 @@ public sealed class SubagentMessagingResumeTests
 {
     private static readonly SessionId Child = new("child");
     private static readonly SessionId Parent = new("parent");
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task HostPromptUsesExplicitInboxTargetAndReturnsLoggedMessageId(bool cold, bool steer)
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        var history = History(ctx, Descriptor());
+        var projections = new SessionProjectionRegistry(ctx);
+        _ = projections.Register(InboxProjectionUnit.Instance);
+        factory.SeedCreatedAgents = false;
+        factory.LoggedInboxSession = history;
+        var parent = await registry.CreateAsync(ctx, NewOptions("parent"));
+        var runtime = new SubagentRuntime(ctx);
+        if (!cold)
+        {
+            await runtime.StartLocalAsync(ctx, parent.Agent, NewOptions("child") with
+            {
+                ContinuationDescriptor = new(Mode: SubagentDescriptorMode.Continuable, Provider: "spawn", Label: "work"),
+            }, ParkedMessage("initial"));
+        }
+
+        var source = new BrowserPromptSource("request-1", null, null);
+        var inserted = new List<UserMessage>();
+        using var observer = ctx.On(AgentInboxEvents.Inserted, args =>
+        {
+            inserted.Add(((AgentInboxInsertedPayload)args[0]!).Message);
+            return null;
+        });
+        var content = new ContentBlock[] { new TextBlock("continue") };
+        for (int i = 0; i < 2; i++)
+        {
+            var receipt = await runtime.DeliverHostPromptAsync(parent.Agent, Child, content, source, steer, CancellationToken.None);
+            Assert.Equal(receipt, inserted[i].Id);
+            Assert.NotEqual("request-1", receipt.Value);
+            var splice = Assert.Single(history.SnapshotEvents().OfType<AgentInboxSplicedEvent>(),
+                e => e.Inserted.Any(m => m.Id == receipt));
+            Assert.Equal(steer ? InboxTarget.NextStep : InboxTarget.NextTurn, splice.Target);
+            var message = Assert.Single(splice.Inserted);
+            Assert.Equal(source, message.Source);
+            Assert.Equal(content, message.Content);
+            var inbox = factory.BySession["child"].Inbox;
+            Assert.Equal(receipt, (steer ? inbox.NextStep : inbox.NextTurn)[^1].Id);
+        }
+        Assert.NotEqual(inserted[0].Id, inserted[1].Id);
+        Assert.Equal(cold ? 1 : 0, factory.ResumeCalls.Count);
+        await registry.SubagentLifecycle.GetLocalActivation(factory.BySession["child"])!.DisposeAsync();
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ResidentAcceptsPromptAtCapacityWhileColdResumeRequiresAFreeSharedSlot()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        History(ctx, Descriptor());
+        var root = await registry.CreateAsync(ctx, NewOptions("parent"));
+        var other = await registry.CreateAsync(ctx, NewOptions("other"));
+        var runtime = new SubagentRuntime(ctx);
+        Task<SubagentActivation> Start(IAgent parent, string id) => runtime.StartLocalAsync(ctx, parent,
+            NewOptions(id) with { ContinuationDescriptor = new(Mode: SubagentDescriptorMode.Continuable, Provider: "spawn", Label: id) },
+            ParkedMessage("initial"));
+        var slots = new List<SubagentActivation>();
+        try
+        {
+            slots.Add(await Start(root.Agent, "resident"));
+            for (int i = 1; i < 8; i++) slots.Add(await Start(factory.BySession["resident"], $"grandchild-{i}"));
+            slots.Add(await Start(other.Agent, "independent"));
+            var source = UserMessageSource.Instance;
+            var resident = await runtime.DeliverHostPromptAsync(root.Agent, slots[0].ChildId, [], source, false, default);
+            Assert.Contains(factory.BySession["resident"].Inbox.NextTurn, m => m.Id == resident);
+            Task<MessageId> Resume() => runtime.DeliverHostPromptAsync(root.Agent, Child, [], source, true, default);
+            Assert.Equal("ACTIVATION_LIMIT_REACHED", (await Assert.ThrowsAsync<SubagentError>(Resume)).Code);
+            Assert.Empty(factory.ResumeCalls);
+            await slots[1].DisposeAsync();
+            var resumed = await Resume();
+            Assert.Equal(resumed, factory.BySession["child"].Inbox.NextStep[^1].Id);
+            slots.Add(registry.SubagentLifecycle.GetLocalActivation(factory.BySession["child"])!);
+            Assert.Equal("ACTIVATION_LIMIT_REACHED", (await Assert.ThrowsAsync<SubagentError>(() => Start(root.Agent, "excess"))).Code);
+        }
+        finally
+        {
+            foreach (var slot in slots.AsEnumerable().Reverse()) await slot.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task HostColdPromptDistinguishesAnUnconfiguredReaderFromMissingChildHistory()
+    {
+        var (ctx, registry, _) = CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, NewOptions("parent"));
+        var runtime = new SubagentRuntime(ctx);
+        Task<MessageId> Send() => runtime.DeliverHostPromptAsync(parent.Agent, Child, [], UserMessageSource.Instance, false, default);
+        Assert.Equal("CONTINUATION_UNAVAILABLE", (await Assert.ThrowsAsync<SubagentError>(Send)).Code);
+        _ = new SessionStore(ctx);
+        _ = new SessionHistoryReader(ctx);
+        Assert.Equal("NOT_RESUMABLE", (await Assert.ThrowsAsync<SubagentError>(Send)).Code);
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task HostPromptLosingDrainDuringColdResumeCannotInsertFirstMessage()
+    {
+        var (ctx, registry, factory) = CreateRegistry();
+        History(ctx, Descriptor());
+        var parent = await registry.CreateAsync(ctx, NewOptions("parent"));
+        factory.PauseResumeBeforeEnter = true;
+        var runtime = new SubagentRuntime(ctx);
+        var prompt = runtime.DeliverHostPromptAsync(parent.Agent, Child, [], UserMessageSource.Instance, false, default);
+        await factory.ResumeFactoryEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var draining = registry.DrainDescendantsAsync([parent.Agent]);
+        factory.ResumeFailure = new OperationCanceledException("factory observed drain");
+        factory.ReleaseResumeFactory.TrySetResult();
+        Assert.Equal("DRAINING", (await Assert.ThrowsAsync<SubagentError>(() => prompt)).Code);
+        await draining.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(registry.Get(Child));
+        await ctx.Fiber.DisposeAsync();
+    }
 
     private static UnknownSessionEvent Descriptor(string mode = "continuable", int version = 3) =>
         new(SubagentDescriptors.EventType, new Dictionary<string, object?>
@@ -110,8 +231,10 @@ public sealed class SubagentMessagingResumeTests
         await ctx.Fiber.DisposeAsync();
     }
 
-    [Fact]
-    public async Task ConcurrentSendsResumeOnceAndShareTheActivationUntilSettlement()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConcurrentSendsResumeOnceAndShareTheActivationUntilSettlement(bool host)
     {
         var (ctx, registry, factory) = CreateRegistry();
         History(ctx, Descriptor());
@@ -120,7 +243,8 @@ public sealed class SubagentMessagingResumeTests
         var runtime = new SubagentRuntime(ctx);
         var first = runtime.SendMessageAsync(parent.Agent, Child, [new TextBlock("first")]);
         await Task.WhenAny(first, factory.ResumeFactoryEntered.Task).WaitAsync(TimeSpan.FromSeconds(5));
-        var second = runtime.SendMessageAsync(parent.Agent, Child, [new TextBlock("second")]);
+        var second = host ? runtime.DeliverHostPromptAsync(parent.Agent, Child, [new TextBlock("second")], UserMessageSource.Instance, true, default)
+            : runtime.SendMessageAsync(parent.Agent, Child, [new TextBlock("second")]);
         factory.ReleaseResumeFactory.TrySetResult();
         var ids = await Task.WhenAll(first, second);
         Assert.Single(factory.ResumeCalls);
@@ -159,15 +283,19 @@ public sealed class SubagentMessagingResumeTests
         await ctx.Fiber.DisposeAsync();
     }
 
-    [Fact]
-    public async Task CancellationDuringResumeBlocksAdmissionAndRollsBack()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellationDuringResumeBlocksAdmissionAndRollsBack(bool host)
     {
         var (ctx, registry, factory) = CreateRegistry();
         History(ctx, Descriptor());
         var parent = await registry.CreateAsync(ctx, NewOptions("parent"));
         factory.PauseResumeBeforeEnter = true;
         using var cancel = new CancellationTokenSource();
-        var sending = new SubagentRuntime(ctx).SendMessageAsync(parent.Agent, Child, [], cancel.Token);
+        var runtime = new SubagentRuntime(ctx);
+        var sending = host ? runtime.DeliverHostPromptAsync(parent.Agent, Child, [], UserMessageSource.Instance, false, cancel.Token)
+            : runtime.SendMessageAsync(parent.Agent, Child, [], cancel.Token);
         await Task.WhenAny(sending, factory.ResumeFactoryEntered.Task).WaitAsync(TimeSpan.FromSeconds(5));
         cancel.Cancel();
         factory.ReleaseResumeFactory.TrySetResult();
@@ -210,14 +338,18 @@ public sealed class SubagentMessagingResumeTests
         await ctx.Fiber.DisposeAsync();
     }
 
-    [Fact]
-    public async Task ReplacedParentDuringResumeCannotAdmitTheFirstMessage()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReplacedParentDuringResumeCannotAdmitTheFirstMessage(bool host)
     {
         var (ctx, registry, factory) = CreateRegistry();
         History(ctx, Descriptor());
         var parent = await registry.CreateAsync(ctx, NewOptions("parent"));
         factory.PauseResumeBeforeEnter = true;
-        var sending = new SubagentRuntime(ctx).SendMessageAsync(parent.Agent, Child, []);
+        var runtime = new SubagentRuntime(ctx);
+        var sending = host ? runtime.DeliverHostPromptAsync(parent.Agent, Child, [], UserMessageSource.Instance, false, default)
+            : runtime.SendMessageAsync(parent.Agent, Child, []);
         await Task.WhenAny(sending, factory.ResumeFactoryEntered.Task).WaitAsync(TimeSpan.FromSeconds(5));
         await parent.Dispose();
         await registry.CreateAsync(ctx, NewOptions("parent"));
@@ -228,8 +360,10 @@ public sealed class SubagentMessagingResumeTests
         await ctx.Fiber.DisposeAsync();
     }
 
-    [Fact]
-    public async Task CancellationAtInboxInsertionDoesNotUndoTheAcceptedMessage()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellationAtInboxInsertionDoesNotUndoTheAcceptedMessage(bool host)
     {
         var (ctx, registry, factory) = CreateRegistry();
         History(ctx, Descriptor());
@@ -237,7 +371,9 @@ public sealed class SubagentMessagingResumeTests
         factory.SeedCreatedAgents = false;
         using var cancel = new CancellationTokenSource();
         _ = ctx.On(AgentInboxEvents.Inserted, _ => { cancel.Cancel(); return null; });
-        var id = await new SubagentRuntime(ctx).SendMessageAsync(parent.Agent, Child, [], cancel.Token);
+        var runtime = new SubagentRuntime(ctx);
+        var id = host ? await runtime.DeliverHostPromptAsync(parent.Agent, Child, [], UserMessageSource.Instance, false, cancel.Token)
+            : await runtime.SendMessageAsync(parent.Agent, Child, [], cancel.Token);
         Assert.True(cancel.IsCancellationRequested);
         var child = factory.BySession["child"];
         Assert.Equal(id, Assert.Single(child.Inbox.NextTurn).Id);

@@ -219,8 +219,10 @@ public sealed partial class SubagentMessagingTests
         }
     }
 
-    [Fact]
-    public async Task TextOnlyChildRejectsImagesWithoutQueuingThem()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TextOnlyChildRejectsImagesWithoutQueuingThem(bool host)
     {
         var (ctx, registry, factory) = CreateRegistry();
         var llm = new LlmRuntime(ctx);
@@ -236,8 +238,10 @@ public sealed partial class SubagentMessagingTests
         {
             var inbox = factory.BySession["child"].Inbox;
             var before = inbox.NextStep;
-            var error = await Assert.ThrowsAsync<SubagentError>(() => runtime.SendMessageAsync(parent.Agent,
-                child.ChildId, [new ImageBlock(new(new("img"), ImageMediaType.Png, 1, 1, 1))]));
+            ContentBlock[] images = [new ImageBlock(new(new("img"), ImageMediaType.Png, 1, 1, 1))];
+            var error = await Assert.ThrowsAsync<SubagentError>(() => host
+                ? runtime.DeliverHostPromptAsync(parent.Agent, child.ChildId, images, UserMessageSource.Instance, true, default)
+                : runtime.SendMessageAsync(parent.Agent, child.ChildId, images));
             Assert.Equal("MODEL_DOES_NOT_SUPPORT_IMAGES", error.Code);
             Assert.Equal(before, inbox.NextStep);
         }
@@ -339,6 +343,10 @@ public sealed partial class SubagentMessagingTests
         }, ParkedMessage("initial"));
         try
         {
+            var wrongDirection = await Assert.ThrowsAsync<SubagentError>(() => runtime.DeliverHostPromptAsync(
+                factory.BySession["child"], parent.Agent.Id, [], UserMessageSource.Instance, false, default));
+            Assert.Equal("UNAUTHORIZED", wrongDirection.Code);
+            Assert.Empty(parent.Agent.Inbox.NextTurn);
             var id = await runtime.SendMessageAsync(factory.BySession["child"], parent.Agent.Id, []);
             var delivered = Assert.Single(parent.Agent.Inbox.NextTurn, m => m.Id == id);
             Assert.Equal("child", Assert.IsType<AgentMessageSource>(delivered.Source).SenderSessionId);

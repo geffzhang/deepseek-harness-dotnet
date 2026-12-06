@@ -3,6 +3,7 @@ namespace Dsh.AgentLoop.Tests;
 using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Session;
+using Dsh.Session.Projection;
 using System.Collections.Concurrent;
 
 /// <summary>
@@ -465,6 +466,8 @@ public sealed class SubagentWaiterTests
 
         public bool SeedCreatedAgents { get; set; } = true;
 
+        public Session? LoggedInboxSession { get; set; }
+
         private int _disposeCount;
 
         public int DisposeCount => Volatile.Read(ref _disposeCount);
@@ -496,7 +499,7 @@ public sealed class SubagentWaiterTests
                 throw failure;
             }
 
-            var agent = new FakeAgent(options.SessionId.Value, ownerCtx) { Options = options.AgentOptions ?? new() };
+            var agent = new FakeAgent(options.SessionId.Value, ownerCtx, LoggedInboxSession) { Options = options.AgentOptions ?? new() };
             agent.FollowupFailure = FollowupFailure;
             agent.ErrorOnFollowup = ErrorOnFollowup;
             if (SeedCreatedAgents)
@@ -522,7 +525,7 @@ public sealed class SubagentWaiterTests
 
             if (ResumeFailure is { } failure) throw failure;
             var id = options.ResumeSessionId.Value;
-            var agent = new FakeAgent(id, ownerCtx)
+            var agent = new FakeAgent(id, ownerCtx, LoggedInboxSession)
             {
                 Options = options.AgentOptions ?? new(),
                 FollowupFailure = FollowupFailure,
@@ -623,13 +626,17 @@ public sealed class SubagentWaiterTests
         private AgentStatus _status = AgentStatus.Idle;
         private TaskCompletionSource _idleSignal = CompletedIdleSignal();
 
-        public FakeAgent(string id, Context ctx)
+        public FakeAgent(string id, Context ctx, Session? loggedInboxSession = null)
         {
             Id = new SessionId(id);
             Ctx = ctx;
-            Session = Session.Create(Id);
+            Session = loggedInboxSession?.Id == Id ? loggedInboxSession : Session.Create(Id);
             _events = AgentEvents.For(ctx, this);
-            _inbox = new FakeInbox(new AgentEventDispatch(ctx, this));
+            var dispatch = new AgentEventDispatch(ctx, this);
+            _inbox = new FakeInbox(dispatch);
+            Inbox = ReferenceEquals(Session, loggedInboxSession)
+                ? new ReactLoopInbox(ctx.Get<SessionProjectionRegistry>(SessionProjectionRegistry.ServiceName)!, Session, dispatch)
+                : _inbox;
         }
 
         public Task? IdleGate { get; set; }
@@ -645,7 +652,7 @@ public sealed class SubagentWaiterTests
         public TaskCompletionSource WhenIdleStarted { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public IInbox Inbox => _inbox;
+        public IInbox Inbox { get; }
 
         public SessionId Id { get; }
 
@@ -697,7 +704,7 @@ public sealed class SubagentWaiterTests
 
         public void Send(UserMessage message, InboxTarget target, bool wakeup)
         {
-            _inbox.Append(target, message);
+            Inbox.Append(target, message);
             if (wakeup)
             {
                 Status = AgentStatus.Running;

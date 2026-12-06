@@ -641,7 +641,8 @@ public sealed class AgentRegistry
     internal SubagentLifecycle.ExternalResident PublishExternal(
         SessionId childId,
         IAgent parent,
-        Action? cancel)
+        Action? cancel,
+        SubagentLifecycle.Materialization? materialization = null)
     {
         ArgumentNullException.ThrowIfNull(parent);
 
@@ -658,7 +659,7 @@ public sealed class AgentRegistry
                 throw new InvalidOperationException($"external subagent id \"{childId}\" is already in use");
             }
 
-            return _subagentLifecycle.PublishExternal(childId, parent, cancel);
+            return _subagentLifecycle.PublishExternal(childId, parent, cancel, materialization);
         }
     }
 
