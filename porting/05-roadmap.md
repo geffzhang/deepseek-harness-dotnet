@@ -58213,3 +58213,18 @@ Release 全套：`Dsh.AgentLoop.Tests` **712/712**、`Dsh.SessionQuery.Tests` **
 锁定上游 `687f282e` 未漂移；464 条差异账、0 hard errors。N037 保持 `gap`：独立选择的 preset
 缺少恢复投影时显式拒绝，未实现 host/browser `prompt` 或 external provider 消息通道。
 未运行全解决方案、ACP 或 AOT 验证。
+
+## §836 已落：独立 preset 的子代理冷恢复（2026-12-06）
+
+从同一份历史分别判断是否独立选择、当前选中了哪个 preset；只有直接父代理能唤醒 continuable 子代理。
+独立恢复装配宿主登记的最新选择，再应用 descriptor 的 persona 和工具限制。只有继承事件、创建头或
+descriptor 之后的首次选择时，子代理继续使用父代理持有的组合，即使其定义已注销。缺投影、定义未知或装配失败均不投递。
+
+Desktop Host 的七组真实 JSONL 用例检查恢复后的首个模型请求及持久化结果：没有重复选择或 descriptor，
+父代理的工具不变。集成测试同时发现并修复了两处旧缺陷：`agent-message` relay 来源的 JSON 桥接缺失，
+以及构造模型请求时用错作用域键，导致已装配的工具限制没有进入请求。
+
+Release 串行验收：AgentLoop **719/719**、SessionQuery **72/72**、Session.Persistence **24/24**、
+Desktop.Host **40/40**、Session.Projection **44/44**、Session.Json **251/251**，合计 **1150/1150**，
+无失败或跳过。锁定上游 `687f282e`；N037 仍为 `gap`，剩余 host/browser `prompt` 和外部 provider 消息通道。
+本轮不含 preset 配置编辑或热切换，也未运行全解决方案、ACP 或 AOT。
