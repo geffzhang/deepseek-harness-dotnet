@@ -58297,3 +58297,15 @@ N037 仍为 `gap`：上游 provider 的启动契约声明 `capabilities.agentPre
 宿主可对一个父代理显式调用 `FollowSessionDelegationProvider`，无需等待 provider 上线。`subagent` 只在匹配的实例注册期间可用；同名实例替换后，新委派使用新实例，已发布的运行仍独立收尾。授权只从本次会话策略取一次，`list_subagent_models` 由会话而非该 provider 持有。调用返回的卸载操作或释放安装作用域均停止跟随。
 
 不满足能力要求或同步注册监听器拒绝时撤回注册及已挂载的工具；注销监听器出错不会阻断其他监听器。4 个新增用例覆盖先安装/先注册、上线下线、替换、重入与回滚；AgentLoop Release **784/784**，0 失败、0 跳过。原两个显式安装入口不自动重绑。未改变 Host 设置或默认装配。
+
+### 844. N037：Desktop Host 通过部署配置装配会话委派工具
+
+Desktop 的 `--config` 接受插件条目数组。下面的配置让会话跟随名为 `spawn` 的子代理 provider；它不会安装或启动该后端：
+
+```json
+[{"id":"delegation","name":"desktop-subagent","config":{"provider":"spawn"}}]
+```
+
+不配置条目时不装工具。配置后，只有 provider 在线时会话才有 `subagent`，根作用域不变。显式模型选择默认关闭；要为新顶层会话开放它，在 `config` 中加入 `"modelSelection":{"enabled":true,"allowedModels":[{"provider":"deepseek","model":"deepseek-chat"}]}`。此处的 `provider` 是模型路由，不是子代理后端名。启用时至少需要一条不重复的精确路由；发现工具不依赖子代理后端在线。重开 JSONL 不会扩大已有授权，包括原先没有策略的会话。
+
+Desktop Host Release **77/77**（新增 6 例），0 失败、0 跳过。本节不包含默认执行后端或设置界面，N037 保持 `gap`。
