@@ -987,28 +987,36 @@ public sealed class SubagentExternalActivationTests
     public async Task InterruptRequiresDirectParentAuthorityAndCancelsOnlyOnce()
     {
         await using var fixture = await ExternalActivationFixture.CreateAsync();
-        var activation = await fixture.StartAsync();
+        var activation = await fixture.StartAsync(SubagentDelivery.Parent);
         var signal = fixture.Provider.Request!.CancellationToken;
 
+        fixture.Provider.BlockDispose();
+        fixture.Provider.CompleteOnDispose = true;
         Assert.Throws<UnauthorizedAccessException>(() => fixture.Runtime.Interrupt(
             activation.ChildId,
             new SubagentInterruptAuthority.Parent(new SessionId("other-parent"))));
         Assert.False(signal.IsCancellationRequested);
+        Assert.False(fixture.Provider.DisposeEntered.Task.IsCompleted);
 
-        fixture.Runtime.Interrupt(
-            activation.ChildId,
-            new SubagentInterruptAuthority.Parent(fixture.Parent.Agent.Id));
-        fixture.Runtime.Interrupt(
-            activation.ChildId,
-            new SubagentInterruptAuthority.Parent(fixture.Parent.Agent.Id));
-
-        Assert.True(signal.IsCancellationRequested);
-        Assert.Equal(1, fixture.Provider.CancellationCount);
-        Assert.Equal(0, fixture.Provider.DisposeCount);
-        Assert.Single(fixture.Lifecycle.CaptureDescendants(fixture.Parent.Agent).ExternalDescendants);
-
-        fixture.Provider.Complete(new SubagentResult([], SubagentStopReason.Completed));
-        await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+        try
+        {
+            var authority = new SubagentInterruptAuthority.Parent(fixture.Parent.Agent.Id);
+            fixture.Runtime.Interrupt(activation.ChildId, authority);
+            fixture.Runtime.Interrupt(activation.ChildId, authority);
+            await fixture.Provider.DisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.True(signal.IsCancellationRequested);
+            Assert.Equal(1, fixture.Provider.CancellationCount);
+            Assert.False(activation.Result.IsCompleted);
+            Assert.Single(fixture.Lifecycle.CaptureDescendants(fixture.Parent.Agent).ExternalDescendants);
+        }
+        finally { fixture.Provider.ReleaseDispose.TrySetResult(); }
+        var result = await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(SubagentStopReason.Aborted, result.StopReason);
+        Assert.Equal(1, fixture.Provider.DisposeCount);
+        var notice = Assert.Single(fixture.Parent.Agent.Inbox.NextTurn, message => message.Source is SubagentSettledMessageSource);
+        var source = Assert.IsType<SubagentSettledMessageSource>(notice.Source);
+        Assert.Equal(activation.ChildId.Value, source.SenderSessionId);
+        Assert.Contains("was stopped before it finished", source.Summary, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1046,15 +1054,26 @@ public sealed class SubagentExternalActivationTests
                 new SubagentInterruptAuthority.Ancestor(staleAncestor)));
             Assert.False(fixture.Provider.Request.CancellationToken.IsCancellationRequested);
 
+            fixture.Provider.CompleteOnDispose = true;
+            fixture.Provider.BlockDispose();
+            var cleanupFailure = new IOException("interrupt cleanup failed");
+            fixture.Provider.DisposeFailure = cleanupFailure;
             fixture.Runtime.Interrupt(
                 activation.ChildId,
                 new SubagentInterruptAuthority.Ancestor(fixture.Parent.Agent));
+            await fixture.Provider.DisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var disposal = activation.DisposeAsync();
             Assert.True(fixture.Provider.Request.CancellationToken.IsCancellationRequested);
-            fixture.Provider.Complete(new SubagentResult([], SubagentStopReason.Completed));
-            await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(activation.Result.IsCompleted);
+            fixture.Provider.ReleaseDispose.TrySetResult();
+            Assert.Same(cleanupFailure, await Assert.ThrowsAsync<IOException>(() => disposal.WaitAsync(TimeSpan.FromSeconds(2))));
+            var result = await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(SubagentStopReason.Aborted, result.StopReason);
+            Assert.Equal(1, fixture.Provider.DisposeCount);
         }
         finally
         {
+            fixture.Provider.ReleaseDispose.TrySetResult();
             await nestedParent.Dispose();
             await unrelatedParent.Dispose();
         }
@@ -1350,6 +1369,7 @@ public sealed class SubagentExternalActivationTests
         internal Exception? DisposeFailure { get; set; }
 
         internal bool CompleteOnCancellation { get; set; }
+        internal bool CompleteOnDispose { get; set; }
 
         internal void BlockStart() => Interlocked.Exchange(ref _blockStart, 1);
 
@@ -1382,6 +1402,7 @@ public sealed class SubagentExternalActivationTests
                 _result.Task,
                 async () =>
                 {
+                    if (CompleteOnDispose) Complete(new([], SubagentStopReason.Aborted));
                     _disposeEntered.TrySetResult();
                     if (Volatile.Read(ref _blockDispose) != 0)
                     {

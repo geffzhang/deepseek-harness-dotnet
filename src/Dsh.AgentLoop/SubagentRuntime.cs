@@ -556,7 +556,7 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
                     runId,
                     provider.Name),
                 runCancellation.Cancel);
-            _ = ObserveExternalResultAsync(activation, ownedRun, lifecycle.ShutdownToken);
+            _ = ObserveExternalResultAsync(activation, ownedRun, lifecycle.ShutdownToken, runCancellation.Token);
             return activation;
         }
         catch (Exception failure)
@@ -641,11 +641,13 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
             : Path.GetFullPath(requestedCwd, parentCwd);
     }
 
-    private async Task ObserveExternalResultAsync(SubagentActivation activation, SubagentRun run, CancellationToken shutdown)
+    private async Task ObserveExternalResultAsync(SubagentActivation activation, SubagentRun run,
+        CancellationToken shutdown, CancellationToken interrupt)
     {
+        using var stopWaiting = CancellationTokenSource.CreateLinkedTokenSource(shutdown, interrupt);
         try
         {
-            await run.Result.WaitAsync(shutdown).ConfigureAwait(false);
+            await run.Result.WaitAsync(stopWaiting.Token).ConfigureAwait(false);
         }
         catch
         {
