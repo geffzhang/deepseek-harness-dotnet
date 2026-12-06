@@ -92,6 +92,22 @@ public sealed class InboxSpliceJsonTests
         }
     }
 
+    [Fact]
+    public void RoundTrip_AgentMessagePreservesRelayAttribution()
+    {
+        var message = new UserMessage(new MessageId("mid"), [new TextBlock("reply")],
+            new AgentMessageSource("sender-42"));
+        var splice = Splice(InboxTarget.NextTurn, 0, [message]);
+
+        Assert.Contains(
+            "\"source\":{\"kind\":\"agent-message\",\"form\":\"relay\",\"senderSessionId\":\"sender-42\"}",
+            Bridge.Text(splice), StringComparison.Ordinal);
+        var decoded = Assert.IsType<AgentInboxSplicedEvent>(Rows.RoundTrip(splice));
+        var source = Assert.IsType<AgentMessageSource>(Assert.Single(decoded.Inserted).Source);
+        Assert.IsType<RelayMessageSourceForm>(source.Form);
+        Assert.Equal("sender-42", source.SenderSessionId);
+    }
+
     /// <summary>认不出的 <c>target</c> 直接拒。</summary>
     /// <remarks>
     /// <b>不降级成"某一条列表"。</b> 猜一个目标会让一条改 <c>next-step</c> 的日志

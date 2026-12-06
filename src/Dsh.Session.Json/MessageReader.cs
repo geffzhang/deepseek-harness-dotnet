@@ -263,6 +263,11 @@ internal static class MessageReader
             // 混进 MessageSourceMap）。它的字段面就是 `form` + 该 form 要的字段，没有别的。
             RuntimeContextMessageSource.KindValue => new RuntimeContextMessageSource { Form = form },
 
+            // 只把上游完整的 relay 形状提升为强类型；其他形状仍原样保留。
+            "agent-message" when form is RelayMessageSourceForm && declared.Count == 3
+                && SessionJsonRead.Optional(declared, "senderSessionId") is SessionJsonString sender =>
+                new AgentMessageSource(sender.Value),
+
             // 同上：核心自己产出的 kind，字段面就是 `form` + 该 form 要的字段。
             // 少了这一支它会被读成不透明来源——字节还在，但"这是一条切模型通知"就没了，
             // 而读侧的 `is ModelSelectionMessageSource` 会静默变成假。

@@ -186,6 +186,11 @@ internal static class MessageJson
         RuntimeContextMessageSource runtime => SessionJson.Object(
             [("kind", new SessionJsonString(runtime.Kind)), .. FormEntries(runtime.Form)]),
 
+        AgentMessageSource { Form: RelayMessageSourceForm } agent => SessionJson.Object(
+            ("kind", new SessionJsonString(agent.Kind)),
+            ("form", new SessionJsonString("relay")),
+            ("senderSessionId", new SessionJsonString(agent.SenderSessionId))),
+
         // 同 reason：另一个核心自己产出的 kind（`agent/model-selection.ts`）。它的字段面同样
         // 只有 `form` 与该 form 要的字段。**没有这一支，切模型那句通知根本写不进日志**
         // ——`Session.append` 会在编码时抛，而那条路径只在这句通知真的要落盘时才走到。
