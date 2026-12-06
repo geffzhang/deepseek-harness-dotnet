@@ -15,6 +15,10 @@ public sealed class StructuredSubagentOutput
     private static readonly ConditionalWeakTable<IAgent, StructuredSubagentOutput> Attachments = new();
     private readonly object _gate = new();
     private readonly Dictionary<ToolExecution, JsonObject> _staged = new(ReferenceEqualityComparer.Instance);
+    private int _admissions;
+    private long _inputVersion;
+    private const string WaitForWork =
+        "Wait for all delegated child tasks to finish and process pending messages before submitting structured output.";
     private (object Parent, JsonObject Value)? _pending;
     private JsonObject? _captured;
 
@@ -57,8 +61,23 @@ public sealed class StructuredSubagentOutput
                 return false;
             }
 
+            _admissions++;
+        }
+
+        try
+        {
             admit();
             return true;
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _admissions--;
+                // Even an admission already running when the inbox was read may
+                // have inserted input between that read and the attempt to stage.
+                _inputVersion++;
+            }
         }
     }
 
@@ -89,18 +108,27 @@ public sealed class StructuredSubagentOutput
                     throw new ToolArgsError(violations);
                 }
 
-                var owned = lifecycle.CaptureDescendants(child);
-                lock (state._gate)
+                var value = JsonNodes.To(args)!.AsObject();
+                while (true)
                 {
+                    long inputVersion;
+                    lock (state._gate)
+                    {
+                        inputVersion = state._inputVersion;
+                    }
+                    var owned = lifecycle.CaptureDescendants(child);
                     if (child.Inbox.HasPending || owned.Pending.Count != 0 || owned.Descendants.Count != 0
                         || owned.Settlements.Count != 0 || owned.ExternalDescendants.Count != 0)
                     {
-                        throw new InvalidOperationException("Wait for all delegated child tasks to finish and process pending messages before submitting structured output.");
+                        throw new InvalidOperationException(WaitForWork);
                     }
 
-                    state._staged.Add(run.Execution, JsonNodes.To(args)!.AsObject());
-                    run.ConcludeTurn();
+                    if (lifecycle.TryStageStructuredOutput(owned.Version, state, inputVersion, run.Execution, value))
+                    {
+                        break;
+                    }
                 }
+                run.ConcludeTurn();
                 return Task.FromResult<object?>(new Dictionary<string, object?> { ["recorded"] = true });
             }));
         prompt.Section(new PromptSection
@@ -125,6 +153,27 @@ public sealed class StructuredSubagentOutput
             return null;
         });
         Attachments.Add(child, state);
+    }
+
+    internal bool TryStage(long inputVersion, ToolExecution execution, JsonObject value)
+    {
+        lock (_gate)
+        {
+            if (_admissions != 0)
+            {
+                throw new InvalidOperationException(WaitForWork);
+            }
+            if (inputVersion != _inputVersion)
+            {
+                return false;
+            }
+            if (_pending is not null || _captured is not null)
+            {
+                throw new InvalidOperationException($"structured output already recorded: the run is complete, so `{ToolName}` is not executed");
+            }
+            _staged.Add(execution, value);
+            return true;
+        }
     }
 
     private void Observe(ToolExecution exec, ToolExecutionResult result)

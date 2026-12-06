@@ -119,12 +119,19 @@ public sealed class StructuredSubagentOutputTests
         var runtime = new SubagentRuntime(stack.Ctx);
         var staged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var options = Options("child") with
         {
-            ContinuationDescriptor = new(Provider: "spawn", Label: "structured child"),
+            ContinuationDescriptor = new(Mode: SubagentDescriptorMode.Continuable, Provider: "spawn", Label: "structured child"),
             Setup = AgentSetups.Sync((ctx, _) =>
             {
                 ctx.On(ToolEvents.PostExecute, _ => HoldVerdictAsync());
+                ctx.On(AgentEventNames.TurnStopping, _ =>
+                {
+                    stopping.TrySetResult();
+                    return finish.Task;
+                });
             }),
         };
         var activation = await runtime.StartLocalAsync(stack.Ctx, parent, options.WithStructuredOutput(Schema),
@@ -133,13 +140,11 @@ public sealed class StructuredSubagentOutputTests
         {
             await staged.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var child = activation.Handle.Agent;
-            // Keep the activation live after tool completion without introducing any input.
-            using var hold = stack.Registry.SubagentLifecycle.BeginMaterialization(child);
             var state = StructuredSubagentOutput.For(child)!;
             Assert.Null(state.Captured);
             await AssertRefused();
             release.TrySetResult();
-            await child.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await stopping.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal("hi", state.Captured!["answer"]!.GetValue<string>());
             await AssertRefused();
             Assert.False(child.Inbox.HasPending);
@@ -147,6 +152,7 @@ public sealed class StructuredSubagentOutputTests
         finally
         {
             release.TrySetResult();
+            finish.TrySetResult();
             await activation.DisposeAsync();
         }
 
@@ -163,7 +169,41 @@ public sealed class StructuredSubagentOutputTests
             var error = await Assert.ThrowsAsync<SubagentError>(() =>
                 runtime.SendMessageAsync(parent, activation.ChildId, [new TextBlock("too late")]));
             Assert.Equal("INPUT_CLOSED", error.Code);
+            var work = Assert.Throws<SubagentError>(() =>
+            {
+                using var unexpected = stack.Registry.SubagentLifecycle.BeginMaterialization(activation.Handle.Agent);
+            });
+            Assert.Equal("INPUT_CLOSED", work.Code);
         }
+    }
+
+    [Fact]
+    public async Task InFlightInputRefusesStagingWithoutLockingDeliveryAndThrowingCallbackReleasesReservation()
+    {
+        await using var stack = await Stack.StartAsync();
+        var child = (await stack.Create("child", structured: true)).Agent;
+        var state = StructuredSubagentOutput.For(child)!;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var delivery = Task.Run(() => state.TryAcceptInput(() =>
+        {
+            entered.TrySetResult();
+            if (!release.Wait(TimeSpan.FromSeconds(8))) throw new TimeoutException();
+            throw new InvalidOperationException("delivery failure");
+        }));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            var attempted = Task.Run(() => stack.Tools.ExecuteAsync(Call(child, Name, Answer)));
+            Assert.True(await attempted.WaitAsync(TimeSpan.FromSeconds(3)) is ToolExecutionResult.Failure);
+        }
+        finally
+        {
+            release.Set();
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => delivery);
+            Assert.Equal("delivery failure", failure.Message);
+        }
+        Assert.True(await stack.Tools.ExecuteAsync(Call(child, Name, Answer)) is ToolExecutionResult.Success);
     }
 
     [Fact]
@@ -209,6 +249,24 @@ public sealed class StructuredSubagentOutputTests
         Assert.True(refused is ToolExecutionResult.Failure);
         Assert.True(state.AcceptsInput);
         Assert.Null(state.Captured);
+    }
+
+    [Fact]
+    public async Task MaterializationAfterEmptySnapshotInvalidatesTheStageCommit()
+    {
+        await using var stack = await Stack.StartAsync();
+        var child = (await stack.Create("child", structured: true)).Agent;
+        var state = StructuredSubagentOutput.For(child)!;
+        var lifecycle = stack.Registry.SubagentLifecycle;
+        var empty = lifecycle.CaptureDescendants(child);
+        using (lifecycle.BeginMaterialization(child))
+        {
+            var call = Call(child, Name, Answer);
+            var exec = new ToolExecution(call.CallId, call.CallId, Name, call.Arguments, call.Signal, child);
+            Assert.False(lifecycle.TryStageStructuredOutput(empty.Version, state, 0, exec, new JsonObject()));
+            Assert.True(state.AcceptsInput);
+        }
+        Assert.True(await stack.Tools.ExecuteAsync(Call(child, Name, Answer)) is ToolExecutionResult.Success);
     }
 
     [Fact]

@@ -61,6 +61,11 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                 throw new InvalidOperationException("cannot create a child while an ancestor is settling");
             }
 
+            if (lineage.Any(agent => StructuredSubagentOutput.For(agent) is { AcceptsInput: false }))
+            {
+                throw new SubagentError("cannot create a child while an ancestor is submitting or has submitted its structured result", "INPUT_CLOSED");
+            }
+
             if (_materializations.Count == 0)
             {
                 _materializationsDrained = NewSignal();
@@ -404,6 +409,18 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                     settlements,
                     ancestorsWithDescendants);
             }
+        }
+    }
+
+    // The snapshot is read outside this lock. Revalidate it and stage before a new
+    // materialization can pass the structured admission check above.
+    internal bool TryStageStructuredOutput(
+        long version, StructuredSubagentOutput state, long inputVersion,
+        Dsh.Tools.ToolExecution execution, System.Text.Json.Nodes.JsonObject value)
+    {
+        lock (_gate)
+        {
+            return _version == version && state.TryStage(inputVersion, execution, value);
         }
     }
 
