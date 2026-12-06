@@ -234,7 +234,7 @@ public sealed class SessionObservationReaderTests
         public ConfigValidationResult Validate(object? value) => ConfigValidationResult.Ok(value);
     }
 
-    private sealed class ProbePersistence(Context context, ProbeSessionHandle handle) : SessionPersistence(context)
+    internal sealed class ProbePersistence(Context context, ProbeSessionHandle handle) : SessionPersistence(context)
     {
         public CancellationToken OpenToken { get; private set; }
 
@@ -266,7 +266,7 @@ public sealed class SessionObservationReaderTests
             Task.FromResult<IReadOnlyList<SessionPersistenceSnapshot>>([]);
     }
 
-    private sealed class ProbeSessionHandle(SessionHeader header, IReadOnlyList<SessionEvent> events) : ISessionHandle
+    internal sealed class ProbeSessionHandle(SessionHeader header, IReadOnlyList<SessionEvent> events) : ISessionHandle
     {
         public int CloseCount { get; private set; }
 
@@ -282,7 +282,7 @@ public sealed class SessionObservationReaderTests
 
         public SessionHeader Header => header;
 
-        public SessionLogOffset InheritedEventCount => SessionLogOffset.Zero;
+        public SessionLogOffset InheritedEventCount { get; init; } = SessionLogOffset.Zero;
 
         public SessionAccess Access { get; private set; }
 

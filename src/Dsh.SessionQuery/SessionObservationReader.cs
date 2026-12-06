@@ -1,7 +1,5 @@
 namespace Dsh.SessionQuery;
 
-using System.Runtime.ExceptionServices;
-
 using Dsh.Cordis;
 using Dsh.Session;
 using Dsh.Session.Persistence;
@@ -67,34 +65,8 @@ public sealed class SessionObservationReader
         var persistence = _context.Get<SessionPersistence>(SessionPersistence.ServiceName)
             ?? throw new InvalidOperationException(
                 $"session observation requires the {SessionPersistence.ServiceName} service for a cold session");
-        var handle = await persistence.OpenAsync(sessionId, SessionAccess.Read, cancellationToken)
+        var history = await SessionHistoryReader.ReadPersistedAsync(persistence, sessionId, cancellationToken)
             .ConfigureAwait(false);
-
-        SessionHandleReadResult readResult;
-        try
-        {
-            readResult = await handle.ReadAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception readError)
-        {
-            try
-            {
-                await handle.CloseAsync().ConfigureAwait(false);
-            }
-            catch (Exception closeError)
-            {
-                throw new AggregateException(
-                    "session observation read and handle close both failed",
-                    readError,
-                    closeError);
-            }
-
-            ExceptionDispatchInfo.Capture(readError).Throw();
-            throw;
-        }
-
-        await handle.CloseAsync().ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
 
         liveSession = sessions.Get(sessionId);
         if (liveSession is not null)
@@ -104,14 +76,14 @@ public sealed class SessionObservationReader
 
         var restored = projections.Restore(
             ProjectionCheckpoint.Empty,
-            readResult.Events,
+            history.Events,
             SessionLogOffset.Zero,
-            handle.Header,
-            handle.InheritedEventCount);
+            history.Header,
+            history.InheritedEventCount);
 
         return new SessionObservationSnapshot(
-            handle.Header,
-            handle.InheritedEventCount,
+            history.Header,
+            history.InheritedEventCount,
             SessionObservationSource.Persisted,
             restored.Snapshot);
     }
