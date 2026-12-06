@@ -194,31 +194,34 @@ internal sealed class SubagentProviderRegistry(Context ctx)
 
         ArgumentNullException.ThrowIfNull(provider.Capabilities);
 
-        return ctx.Effect(() =>
+        var name = provider.Name;
+        return ctx.Effect(() => new Effect.Disposers(Register()), "subagents.registerProvider()");
+
+        IEnumerable<DisposableFn> Register()
         {
             lock (_gate)
             {
-                if (!_providers.TryAdd(provider.Name, provider))
+                if (!_providers.TryAdd(name, provider))
                 {
                     throw new InvalidOperationException(
                         $"a subagent provider named \"{provider.Name}\" is already registered");
                 }
             }
 
-            return new Effect.Disposer(() =>
+            // Collect the rollback before a synchronous added-listener can reject registration.
+            yield return () =>
             {
                 lock (_gate)
                 {
-                    if (_providers.TryGetValue(provider.Name, out var current)
-                        && ReferenceEquals(current, provider))
-                    {
-                        _providers.Remove(provider.Name);
-                    }
+                    if (!_providers.TryGetValue(name, out var current) || !ReferenceEquals(current, provider))
+                        return ValueTask.CompletedTask;
+                    _providers.Remove(name);
                 }
-
+                ctx.Events.EmitContained(ctx, SubagentLifecycleEventNames.ProviderRemoved, e => ctx.Logger.Error(e), name);
                 return ValueTask.CompletedTask;
-            });
-        }, "subagents.registerProvider()");
+            };
+            ctx.Emit(SubagentLifecycleEventNames.ProviderAdded, provider);
+        }
     }
 
     internal ISubagentProvider? FindProvider(string name)

@@ -58291,3 +58291,9 @@ N037 仍为 `gap`：上游 provider 的启动契约声明 `capabilities.agentPre
 宿主在会话装配时显式调用 `InstallSessionDelegationTool`。新顶层会话仅在给出非空、无重复的精确路由时记录 `subagent/model-selection-policy`；`null` 表示不启用。投影 `subagentModelSelectionPolicy` 仅供宿主读取，首条策略生效。恢复不读取新授权：旧会话没有策略就保持固定路由；子会话优先使用自身记录，否则从活父会话已记录的策略继承。
 
 保留 `InstallDelegationTool` 临时安装行为（含空列表）。10 个新增用例覆盖关闭后重开 JSONL、无记录的旧历史、继承及无效输入；AgentLoop Release **780/780**，0 失败、0 跳过。不含 Host 设置界面、默认装配或 provider 热插拔。
+
+### 843. N037：委派工具跟随 provider 注册与注销
+
+宿主可对一个父代理显式调用 `FollowSessionDelegationProvider`，无需等待 provider 上线。`subagent` 只在匹配的实例注册期间可用；同名实例替换后，新委派使用新实例，已发布的运行仍独立收尾。授权只从本次会话策略取一次，`list_subagent_models` 由会话而非该 provider 持有。调用返回的卸载操作或释放安装作用域均停止跟随。
+
+不满足能力要求或同步注册监听器拒绝时撤回注册及已挂载的工具；注销监听器出错不会阻断其他监听器。4 个新增用例覆盖先安装/先注册、上线下线、替换、重入与回滚；AgentLoop Release **784/784**，0 失败、0 跳过。原两个显式安装入口不自动重绑。未改变 Host 设置或默认装配。

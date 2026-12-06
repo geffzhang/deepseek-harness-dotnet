@@ -12,6 +12,136 @@ using Dsh.Tools;
 
 public sealed class SubagentExternalActivationTests
 {
+    [Fact]
+    public async Task ReentrantRemovalDuringMountLeavesNoStaleDelegationTool()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var ctx = fixture.Context;
+        _ = new SessionProjectionRegistry(ctx);
+        _ = new SystemPrompt.SystemPrompt(ctx, new());
+        var tools = new ToolRuntime(ctx, new(Mode: ToolPresentationMode.Native));
+        var parent = fixture.Parent.Agent;
+        var scope = Scope.Scope.Mint(ctx, parent);
+        var provider = new FakeSubagentProvider("watched") { Capabilities = new(SupportsAgentOptions: true) };
+        await using var registration = fixture.Runtime.RegisterProvider(provider);
+        try
+        {
+            var removed = false;
+            using (ctx.On(ToolEvents.Change, _ =>
+            {
+                if (!removed && tools.Schemas(parent).Any(s => s.Name == "subagent"))
+                {
+                    removed = true;
+                    registration.Dispose();
+                }
+                return null;
+            }))
+            {
+                fixture.Runtime.FollowSessionDelegationProvider(scope.Ctx, "watched");
+            }
+            Assert.True(removed);
+            Assert.DoesNotContain(tools.Schemas(parent), s => s.Name == "subagent");
+            await using var retry = fixture.Runtime.RegisterProvider(provider);
+            Assert.Single(tools.Schemas(parent), s => s.Name == "subagent");
+        }
+        finally { await scope.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task FollowingToolUnwindsMountWhenAnotherAddedListenerRejectsProvider()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var ctx = fixture.Context;
+        _ = new SessionProjectionRegistry(ctx);
+        _ = new SystemPrompt.SystemPrompt(ctx, new());
+        var tools = new ToolRuntime(ctx, new(Mode: ToolPresentationMode.Native));
+        var parent = fixture.Parent.Agent;
+        var scope = Scope.Scope.Mint(ctx, parent);
+        try
+        {
+            using var badObserver = ctx.On(SubagentLifecycleEventNames.ProviderRemoved,
+                _ => throw new InvalidOperationException("observer failed"));
+            fixture.Runtime.FollowSessionDelegationProvider(scope.Ctx, "watched");
+            var provider = new FakeSubagentProvider("watched") { Capabilities = new(SupportsAgentOptions: true) };
+            var sawPublishedTool = false;
+            using (ctx.On(SubagentLifecycleEventNames.ProviderAdded, _ =>
+            {
+                sawPublishedTool = tools.Schemas(parent).Any(s => s.Name == "subagent");
+                throw new InvalidOperationException("rejected by another listener");
+            }))
+            {
+                var error = Assert.Throws<InvalidOperationException>(() => fixture.Runtime.RegisterProvider(provider));
+                Assert.Equal("rejected by another listener", error.Message);
+            }
+            Assert.True(sawPublishedTool);
+            Assert.Null(fixture.Runtime.FindProvider("watched"));
+            Assert.DoesNotContain(tools.Schemas(parent), s => s.Name == "subagent");
+            await using var retry = fixture.Runtime.RegisterProvider(provider);
+            Assert.Contains(tools.Schemas(parent), s => s.Name == "subagent");
+            Assert.DoesNotContain(tools.Schemas(parent), s => s.Name == "list_subagent_models");
+        }
+        finally { await scope.DisposeAsync(); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FollowingToolTracksProvidersWithoutChangingSessionAuthority(bool initiallyPresent)
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var ctx = fixture.Context;
+        _ = new SessionProjectionRegistry(ctx);
+        _ = new SystemPrompt.SystemPrompt(ctx, new());
+        var tools = new ToolRuntime(ctx, new(Mode: ToolPresentationMode.Native));
+        new LlmRuntime(ctx).RegisterAdapter(["p"], new ProbeRouteAdapter([]));
+        var parent = fixture.Parent.Agent;
+        var scope = Scope.Scope.Mint(ctx, parent);
+        var original = new FakeSubagentProvider("watched") { Capabilities = new(SupportsAgentOptions: true) };
+        var replacement = new FakeSubagentProvider("watched") { Capabilities = original.Capabilities };
+        var registration = initiallyPresent ? fixture.Runtime.RegisterProvider(original) : null;
+        bool Visible(string name) => tools.Schemas(parent).Any(s => s.Name == name);
+        try
+        {
+            var stop = fixture.Runtime.FollowSessionDelegationProvider(scope.Ctx, "watched", [new("p", "m")]);
+            Assert.Equal(initiallyPresent, Visible("subagent"));
+            Assert.True(Visible("list_subagent_models"));
+            registration ??= fixture.Runtime.RegisterProvider(original);
+            Assert.True(Visible("subagent"));
+            await registration.DisposeAsync();
+            Assert.False(Visible("subagent"));
+            var catalog = await tools.ExecuteAsync(new(new ToolCallId("inspect"), "list_subagent_models",
+                new Dictionary<string, object?>(), new AbortController().Signal, Agent: parent));
+            Assert.Equal("p — p", Assert.IsType<ToolExecutionResult.Success>(catalog.Value).Value);
+            Assert.Throws<InvalidOperationException>(() => fixture.Runtime.RegisterProvider(new FakeSubagentProvider("watched")));
+            Assert.Null(fixture.Runtime.FindProvider("watched"));
+            Assert.False(Visible("subagent"));
+            await using var next = fixture.Runtime.RegisterProvider(replacement);
+            var outcome = await tools.ExecuteAsync(new(new ToolCallId("delegate"), "subagent",
+                new Dictionary<string, object?> { ["description"] = "work", ["prompt"] = "inspect", ["provider"] = "p", ["model"] = "m" },
+                new AbortController().Signal, Agent: parent));
+            Assert.IsType<ToolExecutionResult.Success>(outcome.Value);
+            Assert.Equal(0, original.StartCount);
+            Assert.Equal(1, replacement.StartCount);
+            await next.DisposeAsync();
+            Assert.Equal(0, replacement.CancellationCount);
+            Assert.Equal(0, replacement.DisposeCount);
+            replacement.Complete(new SubagentResult([], SubagentStopReason.Completed));
+            await replacement.DisposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.Single(parent.Session.SnapshotEvents(), e => e.Type == "subagent/model-selection-policy");
+            if (initiallyPresent) await scope.DisposeAsync();
+            else stop();
+            await using var after = fixture.Runtime.RegisterProvider(original);
+            Assert.False(Visible("subagent"));
+            Assert.False(Visible("list_subagent_models"));
+        }
+        finally
+        {
+            replacement.Complete(new SubagentResult([], SubagentStopReason.Aborted));
+            if (registration != null) await registration.DisposeAsync();
+            await scope.DisposeAsync();
+        }
+    }
+
     [Theory]
     [InlineData("fresh", "host")]
     [InlineData("resume", "original")]

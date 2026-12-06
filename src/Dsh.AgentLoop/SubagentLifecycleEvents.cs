@@ -6,6 +6,12 @@ using Dsh.Session;
 /// <summary>Runtime events for the lifetime of a subagent run.</summary>
 public static class SubagentLifecycleEventNames
 {
+    /// <summary>A provider is resolvable; a synchronous listener may reject its registration.</summary>
+    public const string ProviderAdded = "subagent/provider-added";
+
+    /// <summary>A provider name was removed. Published runs remain independently owned.</summary>
+    public const string ProviderRemoved = "subagent/provider-removed";
+
     /// <summary>A run was published.</summary>
     public const string Start = "subagent/start";
 
