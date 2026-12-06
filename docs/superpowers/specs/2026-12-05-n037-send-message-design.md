@@ -57,6 +57,11 @@ N037 的 §834 已实现 direct/recursive subagent catalog 查询。当前 `Suba
 - 子代理创建入口接受可选 continuation descriptor。只有显式声明为 continuable 的本地 child
   才允许 cold resume；缺省/旧调用不因此获得恢复能力。external provider child 仍不可续跑。
 
+调用方通过 `SubagentRuntime.MessagingServiceName` 解析 `ISubagentMessagingRuntime`。需要续跑时，
+在 `CreateAgentOptions.ContinuationDescriptor` 上显式设置 `Mode: SubagentDescriptorMode.Continuable`，
+并提供 `Provider` 和 `Label`。`OneShot` 不会因为写入了描述符而获得续跑权限。结构化结果任务可用
+`WithStructuredOutput(schema)` 启用提交工具；调用方只在目标收件箱接受消息后才会拿到消息 ID。
+
 ### 只读 Session history
 
 - 增加单 Session、只读的完整有序事件历史接缝，供 messaging runtime 从 session 起点折叠
@@ -86,6 +91,8 @@ N037 的 §834 已实现 direct/recursive subagent catalog 查询。当前 `Suba
   形状。child 发给 parent 的 relay source 标识 child session，并带上游规定的文本前缀。
 - target 不在内存时，仅在其历史证明它属于该 direct parent 且显式标记为 continuable 时执行
   cold resume。恢复后仍通过同一 admission 路径投递；不创建 external provider activation。
+- 若子会话在自己的描述符之前独立选择了 agent preset，而当前运行时没有可恢复的 preset 投影，
+  返回 `NOT_RESUMABLE`，不使用默认组合替代。
 - 取消只在消息被目标 inbox 接受之前生效。接受后取消调用方等待不得撤回已接纳的消息。
 
 ### 失败与资源所有权
@@ -108,9 +115,12 @@ N037 的 §834 已实现 direct/recursive subagent catalog 查询。当前 `Suba
 | `DRAINING` | parent/相关子树正 drain，操作未被 admission |
 | `ACTIVATION_CLOSING` | 目标 activation 正在关闭，消息未被接受 |
 | `NOT_RESUMABLE` | 历史不可用、continuation descriptor 缺失/无效，或目标不满足冷恢复条件 |
+| `NOT_CONTINUABLE` | 已知的 external resident 不接受后续输入；本地 one-shot 不获得续跑权限 |
+| `INPUT_CLOSED` | 接收方已开始提交或已提交结构化结果，不再接受输入 |
+| `MODEL_DOES_NOT_SUPPORT_IMAGES` | 直接子代理的固定模型明确不支持图片输入 |
 
-锁定上游对非 resident / 不可续跑 child 的拒绝码是 `UNAUTHORIZED` 或 `NOT_RESUMABLE`，没有
-独立的 `NOT_CONTINUABLE` code；实现和测试必须保持这一映射。调用方取消保持可识别的
+锁定上游区分非 resident child 越权上行 (`UNAUTHORIZED`)、不可恢复的冷历史 (`NOT_RESUMABLE`) 与
+external resident 拒绝 follow-up (`activation.ts` 的 `requireLocalActivation` 返回 `NOT_CONTINUABLE`)。调用方取消保持可识别的
 cancellation 结果，不得映射为上述错误。错误 message 与 cause 在上游有稳定判据的路径上也应
 由测试锁定；其他底层 persistence 异常保留诊断链。
 

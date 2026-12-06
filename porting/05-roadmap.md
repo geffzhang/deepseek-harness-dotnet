@@ -58200,3 +58200,16 @@ Desktop Host 已注册 observation、projection 与 query service。
 `Dsh.SessionQuery.Tests` **64/64**，均 0 失败、0 跳过。差异账共 464 条，N037 仍为 `gap`；
 `sendMessage`/`prompt` 与 provider 外部消息通道仍未移植。N016 与 N036 状态不变。
 本轮未运行全量 71 工程、ACP 或 AOT 验证。
+
+## §835 已落：直接父子代理的 `sendMessage`（2026-12-06）
+
+父子代理必须通过准确的 live 实例授权；目标收件箱接受后返回带 relay 来源的消息 ID，调用方随后取消不会撤回消息。
+只有显式 continuable 的直接子代理可以从自己的 descriptor 冷恢复；继承前缀不参与判定。并发冷发只恢复一次；
+恢复失败、父代理被替换、接收失败或清理同时失败均有判据。Desktop Host 已装配只读 history reader。
+结构化结果正在提交或已提交时拒绝新输入；子模型明确不支持图片时拒绝图片，不插入收件箱。
+
+Release 全套：`Dsh.AgentLoop.Tests` **712/712**、`Dsh.SessionQuery.Tests` **72/72**、
+`Dsh.Session.Persistence.Tests` **24/24**、`Dsh.Desktop.Host.Tests` **33/33**，均 0 失败、0 跳过。
+锁定上游 `687f282e` 未漂移；464 条差异账、0 hard errors。N037 保持 `gap`：独立选择的 preset
+缺少恢复投影时显式拒绝，未实现 host/browser `prompt` 或 external provider 消息通道。
+未运行全解决方案、ACP 或 AOT 验证。
