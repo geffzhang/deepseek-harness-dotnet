@@ -1,17 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    会话查询的**纯判定**部分：逻辑会话与事件文档的过滤谓词 ＋ 字面文本的正则编译。
-    上游 `packages/session-query/session-query/src/{filters,config}.ts`（243 ＋ 57 行）。
+    会话查询的纯过滤判定与单 Session point observation。
+    Point observation 仅 live-first 读取一个 session：live 使用注册投影快照，cold 使用只读 persistence
+    handle 与注册 projection registry 恢复快照；不扩展为完整 SessionQuery、corpus、search、tracing
+    或 SQLite 查询。
 
-    只落 `filters.ts` 的三个判定入口与 `config.ts` 的错误分类。
-    不落 `index.ts`（408）／`observation.ts`（367）／`corpus.ts`（323）／`tracing.ts`（254）／
-    `cold-read.ts` 等——它们要读会话日志、要持缓存、要发追踪事件。
-
-    也不落 `session-query-sqlite`（1781 行）：那三个文件全部依赖 `node:sqlite` 的 `DatabaseSync`。
-
-    依赖方向：只引 `Dsh.Session`（`SessionHeader`）。**过滤是纯函数**——
-    给它一批记录与一组谓词，返回被接受的那些，不碰日志、不碰数据库。
+    过滤保持纯函数；observation 通过 Cordis 服务接缝访问 SessionStore、SessionPersistence 与
+    SessionProjectionRegistry，不创建/挂载 Session 或 Agent。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.SessionQuery</RootNamespace>
@@ -21,7 +17,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
   </ItemGroup>
 
 </Project>

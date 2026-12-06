@@ -75,6 +75,7 @@
     <ProjectReference Include="..\..\src\Dsh.Scope\Dsh.Scope.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Format\Dsh.Session.Format.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Json\Dsh.Session.Json.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.SessionQuery\Dsh.SessionQuery.csproj" />
     <!-- §244：`:543` 是**物理**日志判据，内存替身造不出"半个记录"。挂真后端才能判
          「恢复在写打开之后把撕裂尾巴截掉、紧接着追加收口」。transitive 带出
          Dsh.Session.Format.Catalog（格式目录）与 Dsh.Session.Persistence（服务抽象）。 -->

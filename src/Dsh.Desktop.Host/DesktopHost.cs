@@ -17,6 +17,7 @@ using Dsh.Sdk;
 using Dsh.Session;
 using Dsh.Session.Projection;
 using Dsh.Session.Persistence.Jsonl;
+using Dsh.SessionQuery;
 using Dsh.Tools;
 using Dsh.Tools.Fs;
 using Dsh.WorkingDirectory;
@@ -113,6 +114,8 @@ public static class DesktopHost
             .Register("tool-fs", FsTools.Plugin)
             .Register(SessionStore.ServiceName, SessionStore.Plugin)
             .Register(SessionProjectionRegistry.ServiceName, SessionProjectionRegistry.Plugin)
+            .Register(SessionObservationReader.ServiceName, SessionObservationReader.Plugin)
+            .Register(SubagentCatalogQuery.ServiceName, SubagentCatalogQuery.Plugin)
             .Register("working-directory", WorkingDirectoryService.Plugin)
             .Register(AgentRegistry.ServiceName, AgentRegistry.Plugin)
             .Register(SubagentRuntime.ServiceName, SubagentRuntime.Plugin)
@@ -205,6 +208,8 @@ public static class DesktopHost
         _ = await ctx.Plugin(SessionStore.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionLookupRegistration.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(SessionObservationReader.Plugin).AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(SubagentCatalogQuery.Plugin).AwaitAsync().ConfigureAwait(false);
 
         // ⚠️ **持久化后端必须在 agent-loop 之前装**（与 `ResumeRoundTripTests` 同序）：
         //    拆 root 时先排干活代理，写句柄还开着；反过来会在卸载时留下未收干的写。

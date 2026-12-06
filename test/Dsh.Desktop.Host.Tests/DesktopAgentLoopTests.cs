@@ -7,6 +7,7 @@ using Dsh.Rpc.Host;
 using Dsh.Sdk;
 using Dsh.Session;
 using Dsh.Session.Projection;
+using Dsh.SessionQuery;
 using Dsh.TestSupport.Fixtures;
 using Dsh.Tools;
 
@@ -112,6 +113,29 @@ public sealed class DesktopAgentLoopTests
 
         var waiter = result.Context.Get<ISubagentWaiter>(SubagentWaiter.ServiceName, strict: false);
         Assert.IsType<SubagentWaiter>(waiter);
+    }
+
+    [Fact]
+    public async Task CatalogQueryIsRegisteredAndListsParentCatalog()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-subagent-catalog");
+        var result = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
+        var store = result.Context.Get<SessionStore>(SessionStore.ServiceName)!;
+        var parent = store.Create(id: new SessionId("catalog-host-parent"));
+        SubagentCatalog.EstablishExternal(
+            parent,
+            new SessionId("external-child"),
+            "External child",
+            20);
+
+        var query = result.Context.Get<ISubagentCatalogQuery>(SubagentCatalogQuery.ServiceName);
+        Assert.NotNull(query);
+        var children = await query!.ListChildrenAsync(parent.Id);
+
+        var child = Assert.Single(children);
+        Assert.Equal(new SessionId("external-child"), child.Id);
+        Assert.Equal(SubagentCatalogMode.External, child.Mode);
+        Assert.Equal("External child", child.Label);
     }
 
     [Fact]

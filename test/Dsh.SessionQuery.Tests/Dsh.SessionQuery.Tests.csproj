@@ -1,12 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Dsh.SessionQuery 的纯判定测试（§598）：过滤谓词 ＋ 字面文本正则编译。
-
-    上游 `packages/session-query/session-query` 共 2201 行 12 个文件，本仓只判
-    `filters.ts`（243）的三个判定入口与 `config.ts`（57）的错误分类。
-    其余（`index`／`observation`／`corpus`／`tracing`／`cold-read`）要读会话日志、
-    要持缓存、要发追踪事件；`session-query-sqlite`（1781 行）整包依赖 `node:sqlite`。
+    Dsh.SessionQuery 的过滤判定与单 Session point observation 测试。
+    不覆盖完整 SessionQuery、corpus、search、tracing 或 SQLite 查询。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.SessionQuery.Tests</RootNamespace>
@@ -23,8 +19,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
     <ProjectReference Include="..\..\src\Dsh.SessionQuery\Dsh.SessionQuery.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
   </ItemGroup>
 
 </Project>

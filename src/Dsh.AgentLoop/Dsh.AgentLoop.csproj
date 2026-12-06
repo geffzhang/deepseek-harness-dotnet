@@ -51,6 +51,7 @@
     <ProjectReference Include="..\Dsh.Session.Json\Dsh.Session.Json.csproj" />
     <ProjectReference Include="..\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
     <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
+    <ProjectReference Include="..\Dsh.SessionQuery\Dsh.SessionQuery.csproj" />
     <ProjectReference Include="..\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
 
     <!-- §232：上游 `agent-loop` 的 peerDependencies 里本来就有 `dsh-tools`（`tool-calls.ts`

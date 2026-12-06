@@ -58186,3 +58186,17 @@ catalog 与配对 lifecycle events；wait 会等到 external run 清理完成。
 N037 单独记录 external provider/lifecycle 尚未覆盖的上游完整 `subagents` 契约（包括远端消息/prompt
 流程及其他未移植方法）；N016 仍仅表示 SDK handler 缺口，N036 仍表示已解决的本地 `failureAt`。
 本轮未运行全量 71 工程、ACP 或 AOT 验证。
+
+## §834 已落：live/cold subagent catalog 查询（2026-12-05）
+
+新增 live-first 单 Session observation；live miss 时通过只读 persistence handle 冷读并恢复已注册
+projection，不挂载 Agent 或枚举无关 Session。`subagentCatalog` projection 校验并折叠 v0/v1/v2
+事件，保留 parent 自有事件顺序、排除 fork inherited prefix，并拒绝超出安全整数范围的创建时间和
+重复 child ID。查询提供 direct listing 与稳定先序 descendant traversal；external child 为叶节点，
+unknown mode 产生 unsupported diagnostic，分支损坏/不可用形成局部诊断，root 错误和取消显式传播。
+Desktop Host 已注册 observation、projection 与 query service。
+
+完整 Release suites：`Dsh.AgentLoop.Tests` **659/659**、`Dsh.Desktop.Host.Tests` **33/33**、
+`Dsh.SessionQuery.Tests` **64/64**，均 0 失败、0 跳过。差异账共 464 条，N037 仍为 `gap`；
+`sendMessage`/`prompt` 与 provider 外部消息通道仍未移植。N016 与 N036 状态不变。
+本轮未运行全量 71 工程、ACP 或 AOT 验证。
