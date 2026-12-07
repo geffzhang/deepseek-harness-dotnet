@@ -58560,3 +58560,9 @@ IANA 验证用规范形状加已知 ID 集合，显式拒绝 Etc/UTC。
 `WorkflowErrorRules` 锁错误码闭合集、真实 WorkflowError 的 Fatal 判定与监听器错误渲染。
 判据 T561–T564，`Dsh.Tools.Tests` 1219 → **1223/1223**（1 skip），手工变异 4/4。
 鸭子类型的 Fatal 不算；渲染失败落固定标签。
+
+### 887. web/web-fetch-http：URL 与响应头纯策略
+
+`FetchPolicyRules` 锁 URL 长度/协议/凭据、同源判定、Content-Type 分类与 charset 提取。
+判据 T565–T568，`Dsh.Infra.Tests` 288 → **292/292**，手工变异 4/4。
+长度边界样本写字面量，不能引用被测常量。
