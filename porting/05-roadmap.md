@@ -58498,3 +58498,9 @@ AOT 禁反射，错误识别改 `ICommanderErrorLike` 接口形状。
 扩展 `SessionTelemetryRules`：DISABLED 不读 transport，上传 URL 必须 http(s)，
 批次下界 1，停机上限 2147483647，严重度 9/13/17。
 判据 T521–T524，`Dsh.Session.Tests` 401 → **405/405**，手工变异 4/4。
+
+### 877. todo/tool-todo：列表与投影纯规则
+
+`TodoToolRules` 锁描述拼接、trim/空/重复/并行门禁、整表 last-write-wins 投影与计数渲染。
+判据 T525–T528，`Dsh.Infra.Tests` 252 → **256/256**，手工变异 4/4。
+状态枚举仍由参数 schema 负责。
