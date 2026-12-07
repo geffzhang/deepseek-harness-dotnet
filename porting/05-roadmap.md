@@ -58449,3 +58449,9 @@ linux 还要 chooser 与非空显示变量。PATH 探测跳过空段且要求可
 `SpawnInProcessPolicy` 锁默认名、全能力、无父上下文、无 continuation 种子，
 并与 fork 后端互补。判据 T485–T488，定向 **4/4**，手工变异 4/4。
 618 → 622 只作推算，未整份重跑。
+
+### 869. host/product-telemetry-otel：配置校验
+
+`ProductTelemetrySettings` 补齐 collector/路由头/批次默认值，
+只接受 HTTP(S) URL，拒绝非法头值与 batch 超队列。
+判据 T489–T492，`Dsh.Infra.Tests` 232 → **236/236**，手工变异 4/4。
