@@ -1665,3 +1665,6 @@
 | 614 / 133 / 32 / 39 | 0 / 0 / 0 / 0 | `Dsh.AgentLoop.Tests` 614；`Dsh.Sdk.Tests` 133；`Dsh.Desktop.Host.Tests` 32；`Dsh.Architecture.Tests` 39 |
 记录时间：2026-12-04（第 656 次刷新，§831）。评审修正后四个完整 Release suites 实测分别 **614/614**、
 **133/133**、**32/32**、**39/39**，失败/跳过均为 0；本轮未跑全量 71 工程，不更新总计口径。
+
+| 定向 8 / 两类 100 | 0 / 0 | §853 结算投递：本地/外部 teardown 只注入、驻留父代理仍唤醒、空闲/运行档原规则 |
+记录时间：2026-12-07（第 657 次刷新，§853）。`Dsh.AgentLoop.Tests` Release 定向 **8/8**，`SubagentRuntimeTests` + `SubagentExternalActivationTests` 两类 **100/100**，构建 0 警告 0 错误；手工变异 4/4（M419/M420/M421/M422）。AgentLoop 整份测试两次挂死在 `Starting:`（>10 分钟），已终止遗留进程，**不更新整份总计口径**。

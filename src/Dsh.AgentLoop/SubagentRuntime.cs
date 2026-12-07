@@ -732,12 +732,9 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
                     : SubagentStopReason.Error,
                 result?.Output));
 
-        if (delivery == SubagentDelivery.Parent && result is not null && ReferenceEquals(registry.Get(parent.Id), parent))
+        if (delivery == SubagentDelivery.Parent && result is not null)
         {
-            parent.Followup(SubagentSettlementMessage.CreateSettlementMessage(
-                run.Id.Value,
-                result,
-                continuable: false));
+            NotifySettlement(parent, run.Id.Value, result);
         }
 
         if (resultFailure is null)
@@ -1044,6 +1041,12 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
             registry.SubagentLifecycle.ReleaseLocalActivation(handle.Agent, activation);
         }
 
+        if (activation.Parent is { } parent)
+        {
+            NotifySettlement(parent, handle.Agent.Id.Value,
+                result ?? new SubagentResult([], SubagentStopReason.Error));
+        }
+
         var lateInputFailure = settlement?.InputInsertedAfterBegin == true
             ? new InvalidOperationException("subagent received new input while its activation was settling")
             : null;
@@ -1073,6 +1076,34 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         if (observerDisposalFailure is not null)
         {
             ExceptionDispatchInfo.Capture(observerDisposalFailure).Throw();
+        }
+    }
+
+    private void NotifySettlement(IAgent parent, string childId, SubagentResult result)
+    {
+        var registry = _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName, strict: false);
+        if (registry is null || !ReferenceEquals(registry.Get(parent.Id), parent)) return;
+
+        try
+        {
+            var message = SubagentSettlementMessage.CreateSettlementMessage(childId, result, continuable: false);
+            if (registry.SubagentLifecycle.IsSettlementTeardown(parent))
+            {
+                parent.Inject(message);
+            }
+            else if (parent.Status == AgentStatus.Idle)
+            {
+                parent.Followup(message);
+            }
+            else
+            {
+                parent.Steer(message);
+            }
+        }
+        catch (Exception failure)
+        {
+            _ctx.Logger.Log(LogLevel.Warning, $"subagent \"{childId}\" settlement notice was not delivered to its parent");
+            _ctx.Logger.Error(failure);
         }
     }
 

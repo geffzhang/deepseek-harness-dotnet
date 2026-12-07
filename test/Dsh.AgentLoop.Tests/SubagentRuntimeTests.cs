@@ -8,6 +8,88 @@ using Dsh.Session;
 
 public sealed class SubagentRuntimeTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LocalSettlementUsesTheInboxForTheParentState(bool parentRunning)
+    {
+        var (ctx, registry, factory) = SubagentWaiterTests.CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
+        var parentAgent = Assert.IsType<SubagentWaiterTests.FakeAgent>(parent.Agent);
+        parentAgent.CompleteWork();
+        if (parentRunning)
+            parentAgent.Status = AgentStatus.Running;
+        var activation = await new SubagentRuntime(ctx).StartLocalAsync(
+            ctx, parent.Agent, SubagentWaiterTests.NewOptions("child"), SubagentWaiterTests.ParkedMessage("initial"));
+        try
+        {
+            factory.BySession["child"].CompleteWork();
+            await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Empty(parentRunning ? parent.Agent.Inbox.NextTurn : parent.Agent.Inbox.NextStep);
+            Assert.Contains(parentRunning ? parent.Agent.Inbox.NextStep : parent.Agent.Inbox.NextTurn,
+                message => message.Source is SubagentSettledMessageSource { SenderSessionId: "child" });
+        }
+        finally
+        {
+            await activation.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task LocalSettlementDuringTeardownInjectsWithoutWakingTheParent()
+    {
+        var (ctx, registry, factory) = SubagentWaiterTests.CreateRegistry();
+        var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent"));
+        var parentAgent = Assert.IsType<SubagentWaiterTests.FakeAgent>(parent.Agent);
+        parentAgent.CompleteWork();
+        var activation = await new SubagentRuntime(ctx).StartLocalAsync(
+            ctx, parent.Agent, SubagentWaiterTests.NewOptions("child"), SubagentWaiterTests.ParkedMessage("initial"));
+        try
+        {
+            registry.SubagentLifecycle.BeginDrainDescendants([parent.Agent], [parent.Agent]);
+            factory.BySession["child"].CompleteWork();
+            await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Contains(parent.Agent.Inbox.NextStep,
+                message => message.Source is SubagentSettledMessageSource { SenderSessionId: "child" });
+            Assert.Empty(parent.Agent.Inbox.NextTurn);
+            Assert.Equal(AgentStatus.Idle, parent.Agent.Status);
+        }
+        finally
+        {
+            await activation.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task LocalSettlementWakesAResidentParentActivation()
+    {
+        var (ctx, registry, factory) = SubagentWaiterTests.CreateRegistry();
+        var root = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("root"));
+        Assert.IsType<SubagentWaiterTests.FakeAgent>(root.Agent).CompleteWork();
+        var parent = await registry.CreateAsync(ctx, SubagentWaiterTests.NewOptions("parent", root.Agent));
+        var parentAgent = Assert.IsType<SubagentWaiterTests.FakeAgent>(parent.Agent);
+        parentAgent.CompleteWork();
+        var activation = await new SubagentRuntime(ctx).StartLocalAsync(
+            ctx, parent.Agent, SubagentWaiterTests.NewOptions("child"), SubagentWaiterTests.ParkedMessage("initial"));
+        try
+        {
+            factory.BySession["child"].CompleteWork();
+            await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Contains(parent.Agent.Inbox.NextTurn,
+                message => message.Source is SubagentSettledMessageSource { SenderSessionId: "child" });
+            Assert.Equal(AgentStatus.Running, parent.Agent.Status);
+        }
+        finally
+        {
+            await activation.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     [Fact]
     public async Task T2568StartLocalReturnsTheChildAfterInitialFollowup()
     {

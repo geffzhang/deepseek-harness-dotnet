@@ -12,6 +12,81 @@ using Dsh.Tools;
 
 public sealed class SubagentExternalActivationTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExternalSettlementUsesTheInboxForTheParentState(bool parentRunning)
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var parentAgent = Assert.IsType<SubagentWaiterTests.FakeAgent>(fixture.Parent.Agent);
+        parentAgent.CompleteWork();
+        if (parentRunning)
+            parentAgent.Status = AgentStatus.Running;
+        var activation = await fixture.StartAsync(SubagentDelivery.Parent);
+        try
+        {
+            fixture.Provider.Complete(new SubagentResult([new TextBlock("done")], SubagentStopReason.Completed));
+            await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Empty(parentRunning ? fixture.Parent.Agent.Inbox.NextTurn : fixture.Parent.Agent.Inbox.NextStep);
+            Assert.Contains(parentRunning ? fixture.Parent.Agent.Inbox.NextStep : fixture.Parent.Agent.Inbox.NextTurn,
+                message => message.Source is SubagentSettledMessageSource { SenderSessionId: "remote-child" });
+        }
+        finally { await activation.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task ExternalSettlementDuringTeardownInjectsWithoutWakingTheParent()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var parentAgent = Assert.IsType<SubagentWaiterTests.FakeAgent>(fixture.Parent.Agent);
+        parentAgent.CompleteWork();
+        var activation = await fixture.StartAsync(SubagentDelivery.Parent);
+        try
+        {
+            fixture.Lifecycle.BeginDrainDescendants([fixture.Parent.Agent], [fixture.Parent.Agent]);
+            fixture.Provider.Complete(new SubagentResult([new TextBlock("done")], SubagentStopReason.Completed));
+            await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Contains(fixture.Parent.Agent.Inbox.NextStep,
+                message => message.Source is SubagentSettledMessageSource { SenderSessionId: "remote-child" });
+            Assert.Empty(fixture.Parent.Agent.Inbox.NextTurn);
+            Assert.Equal(AgentStatus.Idle, fixture.Parent.Agent.Status);
+        }
+        finally { await activation.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task ExternalSettlementWakesAResidentParentActivation()
+    {
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var root = await fixture.Registry.CreateAsync(
+            fixture.Context, SubagentWaiterTests.NewOptions("root"));
+        Assert.IsType<SubagentWaiterTests.FakeAgent>(root.Agent).CompleteWork();
+        var parent = await fixture.Registry.CreateAsync(
+            fixture.Context, SubagentWaiterTests.NewOptions("resident-parent", root.Agent));
+        Assert.IsType<SubagentWaiterTests.FakeAgent>(parent.Agent).CompleteWork();
+        var activation = await fixture.StartAsync(new SubagentStartRequest
+        {
+            Parent = parent.Agent,
+            Prompt = [new TextBlock("work")],
+        }, SubagentDelivery.Parent);
+        try
+        {
+            fixture.Provider.Complete(new SubagentResult([new TextBlock("done")], SubagentStopReason.Completed));
+            await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Contains(parent.Agent.Inbox.NextTurn,
+                message => message.Source is SubagentSettledMessageSource { SenderSessionId: "remote-child" });
+            Assert.Equal(AgentStatus.Running, parent.Agent.Status);
+        }
+        finally
+        {
+            await activation.DisposeAsync();
+            await parent.Dispose();
+            await root.Dispose();
+        }
+    }
+
     [Fact]
     public async Task ReentrantRemovalDuringMountLeavesNoStaleDelegationTool()
     {

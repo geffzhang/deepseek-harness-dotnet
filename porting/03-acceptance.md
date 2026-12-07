@@ -10753,3 +10753,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 执行 `dotnet publish src\Dsh.Desktop -c Release -r win-x64 -p:PublishAot=true`；首次因 MSVC 环境未加载而报 `LNK1181 advapi32.lib`，加载 `vcvars64.bat` 后重跑 exit 0，生成 `Dsh.Desktop.exe`（41,781,760 bytes）。
 - 发布仍有 2 条 Avalonia `AVLN5001`：`MainWindow.axaml` 的 `TextBox.Watermark` 已过时；AOT 成功不代表零警告。
 - 当前 `Dsh.Acp.Tests` 重跑 **344/344**，0 失败、0 跳过。差异账 `N008` 通过维护脚本补录 §808–§821 的 ACP 进展与 T355–T408 测试引用；完整方法表/行为契约仍未证明闭合，因此状态仍为 `accepted`，B5 ACP 维持 45–50%。
+
+## §853 N037：结算在关闭作用域只注入、驻留父代理保持唤醒（2026-12-07）
+- `NotifySettlement` 现在按精确在世父代理检查后：关闭作用域（含 manager closed）用 `Inject`，空闲父代理 `Followup`，运行中父代理 `Steer`；本地与外部结算共用同一规则。
+- 新增两条本地、两条外部判据，补上 §852 记下的两个缺口：父代理 teardown 只注入不唤醒；驻留父子代理结算仍唤醒父代理。
+- 定向 8/8 通过；`SubagentRuntimeTests` + `SubagentExternalActivationTests` 两类 **100/100**，构建 0 警告 0 错误。
+- 手工变异 4/4：M419→两条 teardown、M420→两条 teardown、M421→空闲档与驻留档、M422→运行档。
+- ⚠️ AgentLoop 整份测试两次挂死（>10 分钟，仅到 `Starting:`），已终止遗留进程；本片不冒充整份绿，只报定向与两类实测。差异账与 AOT 状态沿用上片，未新登记。

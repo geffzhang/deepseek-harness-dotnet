@@ -592,6 +592,15 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
     private bool IsClosingScope(HashSet<IAgent> lineage) =>
         _closingScopes.Values.Any(scope => lineage.Any(scope.Contains));
 
+    /// <summary>结算是否落在一个已经关闭准入的祖先作用域里：此时只投递、不唤醒。</summary>
+    internal bool IsSettlementTeardown(IAgent agent)
+    {
+        lock (_gate)
+        {
+            return _closed || IsClosingScope(CaptureLineage(agent));
+        }
+    }
+
     private async Task DrainCoreAsync(
         IReadOnlyList<IAgent> roots,
         IReadOnlyList<Materialization> pending,
