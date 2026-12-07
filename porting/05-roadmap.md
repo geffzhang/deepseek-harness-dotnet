@@ -58407,3 +58407,8 @@ M441 首轮因只判「抛错」假绿，补原因判据后转红。
 缺省 feedback-only，未知模式拒绝，共享口径闭合。
 判据 T457–T460，`Dsh.Session.Tests` 397 → **401/401**，手工变异 4/4。
 继承边界是严格小于，等于边界的第一条算 own feedback。
+
+### 862. host/plugin-inventory：Fiber 状态投影
+
+`PluginFiberPhase.Map` 完整投影 Cordis FiberState 六态；disposed 没有 phase；
+未知状态拒绝。判据 T461–T464，`Dsh.Infra.Tests` 224 → **228/228**，手工变异 4/4。

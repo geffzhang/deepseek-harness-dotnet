@@ -10811,3 +10811,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M451→T457、M452→T458、M453→T459、M454→T460。
 - ⚠️ 继承边界是 `< inheritedEventCount`，等于边界的第一条本会话事件算 own feedback；本片首版判据误用等于边界，已按上游语义修正。
 - ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §862 host/plugin-inventory：Fiber 状态投影（2026-12-07）
+- 新增 `PluginFiberPhase.Map`：Cordis FiberState 六态完整投影；disposed 不带 phase；未知状态拒绝。
+- 判据 T461–T464；`Dsh.Infra.Tests` **224 → 228/228**，构建 0 警告 0 错误。
+- 手工变异 4/4：M455→T461、M456→T461、M457→T463、M458→T462。
+- ⚠️ 本片源码有改动（`Dsh.Infra` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
