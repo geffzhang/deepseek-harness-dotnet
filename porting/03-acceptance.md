@@ -10898,3 +10898,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T509–T512；`Dsh.Infra.Tests` **248 → 252/252**，构建 0 警告 0 错误。
 - 手工变异 4/4：M503→T509、M504→T509、M505→T510、M506→T511。
 - ⚠️ 只落纯协议；真实 rename/lock/fsync 行为不在本片，AOT 不因本片重验；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §875 boot/cmdline：应用命令行纯规则（2026-12-07）
+- 新增 `AppCmdlineRules`：参数快照复制、commander 错误形状、递归 action 检测、递归 exit/输出配置。
+- 判据 T513–T516；`Dsh.Cmdline.Tests` **444 → 448/448**，构建 0 警告 0 错误。
+- 手工变异 4/4：M507→T513、M508→T514、M509→T515、M510→T516。
+- ⚠️ 形状差：上游用运行时结构探测 commander 错误；AOT 工程禁止反射，本仓改 `ICommanderErrorLike` 接口形状，仍不依赖具体 commander 类身份。
+- ⚠️ 本片源码有改动（`Dsh.Cmdline` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

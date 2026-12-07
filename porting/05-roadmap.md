@@ -58486,3 +58486,9 @@ linux 还要 chooser 与非空显示变量。PATH 探测跳过空段且要求可
 `AtomicWriteRules` 锁 Windows 瞬时码、退避序列、temp 名、EPERM 争用确认与 PID 记录格式。
 判据 T509–T512，`Dsh.Infra.Tests` 248 → **252/252**，手工变异 4/4。
 只落纯协议，真实 rename/lock/fsync 不在本片。
+
+### 875. boot/cmdline：应用命令行纯规则
+
+`AppCmdlineRules` 锁参数快照、commander 错误形状、递归 action 与递归 exit/输出配置。
+判据 T513–T516，`Dsh.Cmdline.Tests` 444 → **448/448**，手工变异 4/4。
+AOT 禁反射，错误识别改 `ICommanderErrorLike` 接口形状。
