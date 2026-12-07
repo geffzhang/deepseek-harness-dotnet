@@ -58480,3 +58480,9 @@ linux 还要 chooser 与非空显示变量。PATH 探测跳过空段且要求可
 `ShellEnvRules` 锁变量名语法、保留键、唯一性、结算顺序与快照排序。
 判据 T505–T508，`Dsh.Infra.Tests` 244 → **248/248**，手工变异 4/4。
 `localeCompare` 用 Ordinal 接住，判据钉结果不钉 ICU 排序。
+
+### 874. util/atomic-write：替换与写锁纯协议
+
+`AtomicWriteRules` 锁 Windows 瞬时码、退避序列、temp 名、EPERM 争用确认与 PID 记录格式。
+判据 T509–T512，`Dsh.Infra.Tests` 248 → **252/252**，手工变异 4/4。
+只落纯协议，真实 rename/lock/fsync 不在本片。

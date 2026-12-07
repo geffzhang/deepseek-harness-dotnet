@@ -10892,3 +10892,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M499→T505、M500→T506、M501→T508、M502→T508。
 - ⚠️ 上游 `localeCompare` 在本仓用 `StringComparer.Ordinal`；判据钉排序结果，不钉 ICU 排序。
 - ⚠️ 本片源码有改动（`Dsh.Infra` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §874 util/atomic-write：替换与写锁纯协议（2026-12-07）
+- 新增 `AtomicWriteRules`：Windows 瞬时 rename 码、有界退避、同目录 temp 名、锁争用判定、退出持有者 PID 记录判定。
+- 判据 T509–T512；`Dsh.Infra.Tests` **248 → 252/252**，构建 0 警告 0 错误。
+- 手工变异 4/4：M503→T509、M504→T509、M505→T510、M506→T511。
+- ⚠️ 只落纯协议；真实 rename/lock/fsync 行为不在本片，AOT 不因本片重验；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
