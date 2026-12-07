@@ -58443,3 +58443,9 @@ linux 还要 chooser 与非空显示变量。PATH 探测跳过空段且要求可
 `ForkInProcessPolicy` 锁默认名、能力、继承上下文与「最后一条 turn/end」种子边界。
 判据 T481–T484，定向 **4/4**，手工变异 4/4。整份 AgentLoop 又挂住，
 614 → 618 只作推算，未整份重跑。
+
+### 868. subagent-spawn-in-process：后端纯规则
+
+`SpawnInProcessPolicy` 锁默认名、全能力、无父上下文、无 continuation 种子，
+并与 fork 后端互补。判据 T485–T488，定向 **4/4**，手工变异 4/4。
+618 → 622 只作推算，未整份重跑。

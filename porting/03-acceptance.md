@@ -10851,3 +10851,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M475→T481、M476→T482、M477→T482、M478→T483。
 - ⚠️ 整份 `Dsh.AgentLoop.Tests` 再次挂住，只有 discovering/starting 没有汇总；按类/定向实测为准。口径 614 → **618/0/0** 为推算，未整份重跑；全量沿用 §791 合成 **8988/13/0**。
 - ⚠️ 本片源码有改动（`Dsh.AgentLoop` 纯逻辑），AOT 不因本片重验；`N008` accepted 不改。
+
+## §868 subagent-spawn-in-process：后端纯规则（2026-12-07）
+- 新增 `SpawnInProcessPolicy`：默认注册名 spawn；支持全部启动期能力；不继承父上下文、continuation 无种子；与 fork 后端互补。
+- 判据 T485–T488；`dsh.AgentLoop.Tests` 定向 **4/4**，构建 0 警告 0 错误。
+- 手工变异 4/4：M479→T485/T488、M480→T486/T488、M481→T487/T488、M482→T487。
+- ⚠️ 整份 `Dsh.AgentLoop.Tests` 仍按挂住处理；口径 618 → **622/0/0** 为推算，未整份重跑；全量沿用 §791 合成 **8988/13/0**。
+- ⚠️ 本片源码有改动（`Dsh.AgentLoop` 纯逻辑），AOT 不因本片重验；`N008` accepted 不改。
