@@ -10772,3 +10772,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T433–T436；`Dsh.Session.Tests` **373 → 377/377**，构建 0 警告 0 错误。
 - 手工变异 4/4：M427→T433、M428→T434、M429→T435、M430→T436。
 - ⚠️ 上游 `number` 在本仓用 `double` 接住分数判据，校验通过后才收成 `int`；这是形状差，不是放宽。本片源码有改动，AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §856 session/session-title：用户改名事件（2026-12-07）
+- 新增 `SessionTitleRename.Create` 与 `SessionTitleEventData`：规范化输入、按 `maxTitleBytes` 截断；无可见字符拒绝；user-source、messageSeqs 为空；fold 能读回 user 来源。
+- 判据 T437–T440；`Dsh.Session.Tests` **377 → 381/381**，构建 0 警告 0 错误。
+- 手工变异 4/4：M431→T438、M432→T437、M433→T437、M434→T439。
+- ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

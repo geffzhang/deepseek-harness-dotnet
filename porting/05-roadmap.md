@@ -58367,3 +58367,9 @@ Host 保持在线时，直接父会话或获授权的活祖先中断子任务，
 `SessionTitleConfig.Validate` 拒绝空配置、非正/非整数上限和 `fallbackMaxBytes > maxTitleBytes`，
 校验后给出整数预算。判据 T433–T436，`Dsh.Session.Tests` 373 → **377/377**，手工变异 4/4。
 上游 `number` 用 `double` 接住分数判据，通过后才收成 `int`。
+
+### 856. session/session-title：用户改名事件
+
+`SessionTitleRename.Create` 规范化并截断改名，无可见字符则拒绝；
+产出 user-source、空 messageSeqs 的事件载荷，fold 能读回 user 来源。
+判据 T437–T440，`Dsh.Session.Tests` 377 → **381/381**，手工变异 4/4。
