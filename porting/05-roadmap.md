@@ -58431,3 +58431,9 @@ M441 首轮因只判「抛错」假绿，补原因判据后转红。
 远端信任、非回环绑定、SSH 都走 browse；darwin/win32 直接 native；
 linux 还要 chooser 与非空显示变量。PATH 探测跳过空段且要求可执行。
 判据 T473–T476，`Dsh.WorkingDirectory.Tests` 35 → **39/39**，手工变异 4/4。
+
+### 866. bundle/acp-app + bundle/sdk-app：启动命令与就绪服务
+
+`ProfileStartupPolicy` 收 ACP/SDK 的逐字命令帮助、SDK 默认 profile
+与两个稳定且不同的就绪服务名。判据 T477–T480，
+`Dsh.Infra.Tests` 228 → **232/232**，手工变异 4/4。

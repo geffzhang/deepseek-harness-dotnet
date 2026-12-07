@@ -10838,3 +10838,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T473–T476；`Dsh.WorkingDirectory.Tests` **35 → 39/39**，构建 0 警告 0 错误。
 - 手工变异 4/4：M467→T473、M468→T473、M469→T475、M470→T476。
 - ⚠️ 本片源码有改动（`Dsh.WorkingDirectory` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §866 bundle/acp-app + bundle/sdk-app：启动命令与就绪服务（2026-12-07）
+- 新增 `ProfileStartupPolicy`：ACP/SDK 的逐字命令帮助、SDK 默认 profile、两个稳定且不同的就绪服务名。
+- 判据 T477–T480；`Dsh.Infra.Tests` **228 → 232/232**，构建 0 警告 0 错误。
+- 手工变异 4/4：M471→T480、M472→T478、M473→T479、M474→T479。
+- ⚠️ 本片源码有改动（`Dsh.Infra` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
