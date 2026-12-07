@@ -58529,3 +58529,9 @@ AOT 禁反射序列化，窗口名引号手写 JSON 转义。
 `TimeContextRules` 锁时长格式、刷新门禁、消息/注入/回合投影与浏览器时区推导渲染。
 判据 T541–T544，`Dsh.Infra.Tests` 268 → **272/272**，手工变异 4/4。
 IANA 验证用规范形状加已知 ID 集合，显式拒绝 Etc/UTC。
+
+### 882. context/file-reference：词法与排序纯规则
+
+`FileReferenceRules` 锁 @token 边界、提及格式、搜索配置、隐藏路径与模糊排序。
+判据 T545–T548，`Dsh.Infra.Tests` 272 → **276/276**，手工变异 4/4。
+排序比较器必须逐层返回，不能按位或串接 CompareTo。
