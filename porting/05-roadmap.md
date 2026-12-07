@@ -58650,3 +58650,9 @@ record 里的列表成员是引用相等。
 `McpClientConfigRules` 锁 serverName 正则、transport 必填端点与 reconnect 默认值/范围。
 判据 T621–T624，`Dsh.Infra.Tests` 344 → **348/348**，手工变异 4/4。
 默认延迟和最大次数都要变异验证。
+
+### 902. storage/storage-json：整单元与逐记录格式
+
+`StorageJsonFormatRules` 锁整单元序列化/解析、错误码分类与逐记录版本准入。
+判据 T625–T628，`Dsh.Infra.Tests` 348 → **352/352**，手工变异 4/4。
+缩进换行必须显式钉成 LF。
