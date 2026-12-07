@@ -10798,3 +10798,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M443→T449、M444→T449/T450、M445→T451、M446→T452。
 - ⚠️ `JsonObject` 克隆要用 `JsonNode.Parse(ToJsonString())`，`new JsonObject(existing)` 会共享节点并抛「node already has a parent」；`JsonValue<int>` 的 `TryGetValue<double>` 不生效，数字读取要兼容 int/long/double。
 - ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §860 session-title-first-prompt-llm：提示词与选择策略（2026-12-07）
+- 新增 `SessionTitleFirstPromptPolicy`：逐字系统提示分别用 targetWords / targetCjkCharacters；推理强度选路由声明的第一项；空 provider 请求在框架之前拒绝；只用第一条已选中的人类消息。
+- 判据 T453–T456；`Dsh.Session.Tests` **393 → 397/397**，构建 0 警告 0 错误。
+- 手工变异 4/4：M447→T453、M448→T453、M449→T454、M450→T455。
+- ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

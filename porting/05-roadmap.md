@@ -58394,3 +58394,9 @@ M441 首轮因只判「抛错」假绿，补原因判据后转红。
 超时越界、provider/model 不成对或空串。判据 T449–T452，
 `Dsh.Session.Tests` 389 → **393/393**，手工变异 4/4。
 `JsonObject` 克隆必须深度克隆；`JsonValue<int>` 的数字读取要兼容 int/long/double。
+
+### 860. session-title-first-prompt-llm：提示词与选择策略
+
+`SessionTitleFirstPromptPolicy` 逐字生成系统提示，分别用 targetWords / targetCjkCharacters；
+推理强度选第一项；空请求在框架之前拒绝，且只用第一条已选中的人类消息。
+判据 T453–T456，`Dsh.Session.Tests` 393 → **397/397**，手工变异 4/4。
