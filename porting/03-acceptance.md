@@ -11048,3 +11048,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M591→T602、M592→T602、M593→T602/T603、M594→T601/T604。
 - ⚠️ 嵌套诊断前缀只有一层 `group `：上游是 `group row 2`，不是 `group group row 2`。
 - ⚠️ 本片只落声明态清单，不落 live mount 树与服务泄露诊断；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §897 settings/settings：表单投影与 volatile 路径（2026-12-07）
+- 新增 `SettingsFormRules`：volatile 路径判定、schema 声明字段投影、表达式整体保留与普通值提取。
+- 判据 T605–T608；`Dsh.Infra.Tests` **328 → 332/332**，构建 0 警告 0 错误。
+- 手工变异 4/4：M595→T605、M596→T606、M597→T607、M598→T608。
+- ⚠️ 首版夹具把 `VolatileConfig` 塞进 `JsonArray` 构造参数导致编译红，不是有效红；改成普通 `object?[]` 后才跑。
+- ⚠️ 本片只落投影/路径纯规则，不落 schemastery schema 解析与持久化；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

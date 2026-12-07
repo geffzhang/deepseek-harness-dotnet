@@ -58620,3 +58620,9 @@ base64 特殊字符与非规范 URI 都要有专门样本。
 `PresetCompositionRules` 锁 entry list 校验、group 扁平化与条件启用状态。
 判据 T601–T604，`Dsh.Infra.Tests` 324 → **328/328**，手工变异 4/4。
 嵌套诊断只有一层 group 前缀。
+
+### 897. settings/settings：表单投影与 volatile 路径
+
+`SettingsFormRules` 锁 volatile 路径、声明字段投影、表达式整体保留与普通值提取。
+判据 T605–T608，`Dsh.Infra.Tests` 328 → **332/332**，手工变异 4/4。
+编译红不算有效红。
