@@ -2094,6 +2094,16 @@ todo 投影只在 `turn/start` 清空，`turn/end` 必须保留整表。
 删掉 node 守卫仍然全绿。要让 pnpm 本身合法、只删除 node，
 变异才会咬住。复合断言的每个守卫都要单独留一个样本。
 
+## §879 追加：AOT 下引号也要手写
+
+`JSON.stringify` 在这个仓里有两个坑：
+`JsonSerializer.Serialize<string>` 触发 IL2026/IL3050 编译红；
+`JsonEncodedText.ToString()` 只给转义内容，不带引号。
+正确形状是 `"` + `JsonEncodedText.Encode(value, UnsafeRelaxedJsonEscaping).ToString()` + `"`，
+才能让简单窗口名与上游逐字一致，又不把 `<>&` 多转义。
+
+**同族**：§875（AOT 禁反射时改用接口形状）、§872（换栈AggregateException只钉前缀）。
+
 **同族**：§877（互补事件要成对钉）、§873（双重校验要打穿两层）。
 
 **同族**：§876（非法上界要用宽类型夹具）、§868（互补策略也要互相钉）。

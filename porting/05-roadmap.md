@@ -58510,3 +58510,9 @@ AOT 禁反射，错误识别改 `ICommanderErrorLike` 接口形状。
 `PrimaryRuntimeRules` 锁现代/legacy manifest 解析、版本/平台/架构/digest/发行版映射与入口路径。
 判据 T529–T532，`Dsh.Infra.Tests` 256 → **260/260**，手工变异 4/4。
 只落纯解析与路径，不落拷贝/符号链接/文件系统校验。
+
+### 879. context/tmux-context：读取与调度纯规则
+
+`TmuxContextRules` 锁八字段读取、状态/完整渲染、刷新间隔门禁与投影读取。
+判据 T533–T536，`Dsh.Infra.Tests` 260 → **264/264**，手工变异 4/4。
+AOT 禁反射序列化，窗口名引号手写 JSON 转义。

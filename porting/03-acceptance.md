@@ -10924,3 +10924,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M519→T531、M520→T531、M521→T531、M522→T532。
 - ⚠️ M520 首版样本把 `pnpm` 设为 null，节点守卫删掉后仍因空版本被拒；补「有 pnpm、删除 node」样本才是有效红。
 - ⚠️ 本片只落纯解析与路径，不落拷贝/符号链接/文件系统校验；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §879 context/tmux-context：读取与调度纯规则（2026-12-07）
+- 新增 `TmuxContextRules`：八字段读取解析、状态/完整读取渲染、刷新间隔校验与门禁、投影读取。
+- 判据 T533–T536；`Dsh.Infra.Tests` **260 → 264/264**，构建 0 警告 0 错误。
+- 手工变异 4/4：M523→T533、M524→T534、M525→T535、M526→T535。
+- ⚠️ AOT 工程禁止 `JsonSerializer.Serialize<T>`；窗口名引号改用 `JsonEncodedText.Encode` + `UnsafeRelaxedJsonEscaping` 手包，拼写对齐 `JSON.stringify`。
+- ⚠️ 本片只落纯规则，不落 shell 执行与 tty 对照；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
