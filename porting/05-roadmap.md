@@ -58462,3 +58462,9 @@ linux 还要 chooser 与非空显示变量。PATH 探测跳过空段且要求可
 空块/多块保留旧状态，跨行段落不认。判据 T493–T496，
 `Dsh.SystemPrompt.Tests` 105 → **109/109**，手工变异 4/4。
 空 TextBlock 要显式构造，空串 helper 产出的是空列表。
+
+### 871. llm/plugin-package-inventory-deepseek：清单纯规则
+
+`PluginPackageInventoryRules` 锁裸包名解析、清单身份、缺省贡献与名字→版本排序。
+判据 T497–T500，`Dsh.Infra.Tests` 236 → **240/240**，手工变异 4/4。
+`@scope` 无斜杠时按上游得到 `@scope/`，不复用用途不同的 `PackageNames`。

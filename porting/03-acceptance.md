@@ -10871,3 +10871,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M487→T493/T495、M488→T493、M489→T494/T496、M490→T494。
 - ⚠️ M489 首版用 `Messages.CreateSystemMessage("")` 造样本，上游空串产出空 content 列表而非空 TextBlock，变异没咬住；改用显式 `new TextBlock("")` 后才是有效红。
 - ⚠️ 本片源码有改动（`Dsh.SystemPrompt` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §871 llm/plugin-package-inventory-deepseek：清单纯规则（2026-12-07）
+- 新增 `PluginPackageInventoryRules`：裸包名解析、清单身份、缺省贡献、名字→版本确定性排序。
+- 判据 T497–T500；`Dsh.Infra.Tests` **236 → 240/240**，构建 0 警告 0 错误。
+- 手工变异 4/4：M491→T497、M492→T498、M493→T499、M494→T500。
+- ⚠️ 形状差：上游 `barePackageName('@scope')` 得到 `@scope/`；本片按上游字面量实现，不复用 `Dsh.Boot.AppBoot.PackageNames`（后者对无斜杠 scoped 名返回 null，用途不同）。
+- ⚠️ 本片源码有改动（`Dsh.Infra` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
