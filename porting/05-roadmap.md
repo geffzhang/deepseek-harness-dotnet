@@ -58668,3 +58668,9 @@ record 里的列表成员是引用相等。
 `ExaSearchMappingRules` 锁首条非空摘要、无摘要丢弃、空可选字段省略与配置门禁。
 判据 T633–T636，`Dsh.Infra.Tests` 356 → **360/360**，手工变异 4/4。
 省略字段看空串，摘要选取才 trim。
+
+### 905. web/web-search-deepseek：引用拼接与响应映射
+
+`DeepSeekSearchMappingRules` 锁引用 map、结果块拼接、URL 去重与空字段省略。
+判据 T637–T640，`Dsh.Infra.Tests` 360 → **364/364**，手工变异 4/4。
+共享来源的 snippet 字段改为可空。

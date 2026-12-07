@@ -11,7 +11,7 @@ public sealed record ExaResult(
 public sealed record WebSearchSource(
     string Url,
     string? Title,
-    string Snippet,
+    string? Snippet,
     string? PublishedAt);
 
 /// <summary>归一化后的搜索结果。</summary>

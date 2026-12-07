@@ -11107,3 +11107,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M623/M625 变异时 T502 又偶发红；恢复后基线 360/360，按偶发剔除。
 - ⚠️ 可选字段省略只看空串或 null，不 trim；摘要选取才 trim 判空。
 - ⚠️ 本片只落纯映射与门禁，不落 HTTP 请求与 provider 注册；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §905 web/web-search-deepseek：引用拼接与响应映射（2026-12-08）
+- 新增 `DeepSeekSearchMappingRules`：text 块引用 map、结果块拼接、按 URL 去重与空字段省略。
+- 判据 T637–T640；`Dsh.Infra.Tests` **360 → 364/364**，构建 0 警告 0 错误。
+- 手工变异 4/4：M627→T637、M628→T639、M629→T638、M630→T640。
+- ⚠️ `WebSearchSource.Snippet` 由 `string` 改成 `string?`，让 DeepSeek 无引用时能省略 snippet；Exa 的判据跟着复跑通过。
+- ⚠️ cited_text 的准入只看长度，不 trim；全空白引用也会进 map。
+- ⚠️ 本片只落纯映射，不落 HTTP、鉴权与错误分类；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
