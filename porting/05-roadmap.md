@@ -58596,3 +58596,9 @@ union 每一支都要走，缺席值按代码语义判。
 `PermissionPresetRules` 锁旋钮事件折叠与当前预设推导。
 判据 T585–T588，`Dsh.Infra.Tests` 308 → **312/312**，手工变异 4/4。
 无关事件同引用；custom 是派生状态。
+
+### 893. boot/app-boot：.env 引导变量门禁与分层
+
+`AppBootEnvRules` 锁 bootstrap 名称/前缀、home 代理豁免、拒绝诊断与层序。
+判据 T589–T592，`Dsh.Infra.Tests` 312 → **316/316**，手工变异 4/4。
+`DSH_*` 自身就是 bootstrap 前缀。

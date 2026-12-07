@@ -11020,3 +11020,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M575→T585/T586/T587、M576→T585、M577→T586、M578→T588。
 - ⚠️ 无关事件必须返回同一引用，这是投影注册表的变更门；`custom` 是派生状态，不是错误。
 - ⚠️ 本片只落纯规则，不落 shell/approval 服务写入与 live 集成；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §893 boot/app-boot：.env 引导变量门禁与分层（2026-12-07）
+- 新增 `AppBootEnvRules`：bootstrap 精确名/前缀、home 层代理豁免、拒绝诊断与 process/project/user 层序。
+- 判据 T589–T592；`Dsh.Infra.Tests` **312 → 316/316**，构建 0 警告 0 错误。
+- 手工变异 4/4：M579→T589、M580→T590、M581→T590/T591、M582→T592。
+- ⚠️ `DSH_*` 本身就是 bootstrap 前缀；「非 bootstrap」样本要用 `MY_DSH_*` 这类名字。
+- ⚠️ 本片只落门禁与层序，不落 `.env` 读取与 LaunchEnvironment 服务装配；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
