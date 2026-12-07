@@ -10864,3 +10864,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T489–T492；`Dsh.Infra.Tests` **232 → 236/236**，构建 0 警告 0 错误。
 - 手工变异 4/4：M483→T489、M484→T490、M485→T491、M486→T492。
 - ⚠️ 本片源码有改动（`Dsh.Infra` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §870 context/harness-dev-context：旧版提示词段落投影（2026-12-07）
+- 新增 `HarnessDevContextRules`：逐字锁两对旧段落边界；只接受单块非空文本作为新版本；空块/多块保留旧状态；跨行段落不认。
+- 判据 T493–T496；`Dsh.SystemPrompt.Tests` **105 → 109/109**，构建 0 警告 0 错误。
+- 手工变异 4/4：M487→T493/T495、M488→T493、M489→T494/T496、M490→T494。
+- ⚠️ M489 首版用 `Messages.CreateSystemMessage("")` 造样本，上游空串产出空 content 列表而非空 TextBlock，变异没咬住；改用显式 `new TextBlock("")` 后才是有效红。
+- ⚠️ 本片源码有改动（`Dsh.SystemPrompt` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

@@ -58455,3 +58455,10 @@ linux 还要 chooser 与非空显示变量。PATH 探测跳过空段且要求可
 `ProductTelemetrySettings` 补齐 collector/路由头/批次默认值，
 只接受 HTTP(S) URL，拒绝非法头值与 batch 超队列。
 判据 T489–T492，`Dsh.Infra.Tests` 232 → **236/236**，手工变异 4/4。
+
+### 870. context/harness-dev-context：旧版提示词段落投影
+
+`HarnessDevContextRules` 逐字锁两对旧段落边界，单块非空文本才算新版本，
+空块/多块保留旧状态，跨行段落不认。判据 T493–T496，
+`Dsh.SystemPrompt.Tests` 105 → **109/109**，手工变异 4/4。
+空 TextBlock 要显式构造，空串 helper 产出的是空列表。
