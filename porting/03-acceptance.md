@@ -10878,3 +10878,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M491→T497、M492→T498、M493→T499、M494→T500。
 - ⚠️ 形状差：上游 `barePackageName('@scope')` 得到 `@scope/`；本片按上游字面量实现，不复用 `Dsh.Boot.AppBoot.PackageNames`（后者对无斜杠 scoped 名返回 null，用途不同）。
 - ⚠️ 本片源码有改动（`Dsh.Infra` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §872 llm/deepseek-llm-api-extensions：扩展注册表纯规则（2026-12-07）
+- 新增 `DeepSeekLlmApiExtensionRules`：字段名校验、重复注册消息、失败告警去重、Accept 全量结算与单错原样/多错聚合。
+- 判据 T501–T504；`Dsh.Infra.Tests` **240 → 244/244**，构建 0 警告 0 错误。
+- 手工变异 4/4：M495→T501、M496→T502/T503、M497→T502、M498→T504。
+- ⚠️ C# 用 `AggregateException` 接上游 `AggregateError`；消息前缀逐字钉，不钉 .NET 追加的 inner 列表。
+- ⚠️ 本片源码有改动（`Dsh.Infra` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

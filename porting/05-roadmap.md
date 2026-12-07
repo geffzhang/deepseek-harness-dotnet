@@ -58468,3 +58468,9 @@ linux 还要 chooser 与非空显示变量。PATH 探测跳过空段且要求可
 `PluginPackageInventoryRules` 锁裸包名解析、清单身份、缺省贡献与名字→版本排序。
 判据 T497–T500，`Dsh.Infra.Tests` 236 → **240/240**，手工变异 4/4。
 `@scope` 无斜杠时按上游得到 `@scope/`，不复用用途不同的 `PackageNames`。
+
+### 872. llm/deepseek-llm-api-extensions：扩展注册表纯规则
+
+`DeepSeekLlmApiExtensionRules` 锁字段名、重复消息、告警去重与 Accept 全量结算。
+判据 T501–T504，`Dsh.Infra.Tests` 240 → **244/244**，手工变异 4/4。
+单错原样抛、多错聚合；只钉消息前缀，不钉 .NET inner 列表。
