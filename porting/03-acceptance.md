@@ -10844,3 +10844,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T477–T480；`Dsh.Infra.Tests` **228 → 232/232**，构建 0 警告 0 错误。
 - 手工变异 4/4：M471→T480、M472→T478、M473→T479、M474→T479。
 - ⚠️ 本片源码有改动（`Dsh.Infra` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §867 subagent-fork-in-process：后端纯规则（2026-12-07）
+- 新增 `ForkInProcessPolicy`：默认注册名 fork；能力为 agentOptions/outputSchema/depthLimit、无独立 preset；声明继承父上下文；种子截到最后一条 turn/end。
+- 判据 T481–T484；`dsh.AgentLoop.Tests` 定向 **4/4**，构建 0 警告 0 错误。
+- 手工变异 4/4：M475→T481、M476→T482、M477→T482、M478→T483。
+- ⚠️ 整份 `Dsh.AgentLoop.Tests` 再次挂住，只有 discovering/starting 没有汇总；按类/定向实测为准。口径 614 → **618/0/0** 为推算，未整份重跑；全量沿用 §791 合成 **8988/13/0**。
+- ⚠️ 本片源码有改动（`Dsh.AgentLoop` 纯逻辑），AOT 不因本片重验；`N008` accepted 不改。

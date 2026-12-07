@@ -58437,3 +58437,9 @@ linux 还要 chooser 与非空显示变量。PATH 探测跳过空段且要求可
 `ProfileStartupPolicy` 收 ACP/SDK 的逐字命令帮助、SDK 默认 profile
 与两个稳定且不同的就绪服务名。判据 T477–T480，
 `Dsh.Infra.Tests` 228 → **232/232**，手工变异 4/4。
+
+### 867. subagent-fork-in-process：后端纯规则
+
+`ForkInProcessPolicy` 锁默认名、能力、继承上下文与「最后一条 turn/end」种子边界。
+判据 T481–T484，定向 **4/4**，手工变异 4/4。整份 AgentLoop 又挂住，
+614 → 618 只作推算，未整份重跑。
