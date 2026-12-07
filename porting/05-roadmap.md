@@ -58656,3 +58656,9 @@ record 里的列表成员是引用相等。
 `StorageJsonFormatRules` 锁整单元序列化/解析、错误码分类与逐记录版本准入。
 判据 T625–T628，`Dsh.Infra.Tests` 348 → **352/352**，手工变异 4/4。
 缩进换行必须显式钉成 LF。
+
+### 903. ssh/ssh：握手身份与帧上限
+
+`SshHandshakeRules` 锁远端路径、摘要、bootstrap 成对、helper hello 与帧上限。
+判据 T629–T632，`Dsh.Infra.Tests` 352 → **356/356**，手工变异 4/4。
+先判天花板再乘，避免溢出。

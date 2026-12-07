@@ -11091,3 +11091,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M615→T626、M616→T626、M617/M618→T628。
 - ⚠️ `Utf8JsonWriter` 在 Windows 缩进默认输出 CRLF；上游 `JSON.stringify(..., null, 2)` 用 LF，必须显式设 `NewLine = "\n"`。
 - ⚠️ 本片只落格式纯规则，不落文件原子写与备份；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §903 ssh/ssh：握手身份与帧上限（2026-12-08）
+- 新增 `SshHandshakeRules`：远端 POSIX 路径、小写 sha256、启动 bootstrap 形态、helper hello 与快照帧上限。
+- 判据 T629–T632；`Dsh.Infra.Tests` **352 → 356/356**，构建 0 警告 0 错误。
+- 手工变异 4/4：M619→T629/T632、M620→T630、M621→T631、M622→T632。
+- ⚠️ bootstrapPath/bootstrapHash 要求「同时有或同时无」，不是「必须都有」。
+- ⚠️ 帧上限先判天花板再乘 2，`long.MaxValue` 直接乘会溢出成小数。
+- ⚠️ 本片只落协议纯规则，不落 helper 进程、socket 与租约；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
