@@ -58425,3 +58425,9 @@ M441 首轮因只判「抛错」假绿，补原因判据后转红。
 按名二分插入有界窗口并报告淘汰。判据 T469–T472，
 `Dsh.WorkingDirectory.Tests` 31 → **35/35**，手工变异 4/4。
 上游 localeCompare 用 Ordinal 接住；判据钉窗口头部与淘汰事实。
+
+### 865. host/directory-picker-auto：后端选择与 PATH 探测
+
+远端信任、非回环绑定、SSH 都走 browse；darwin/win32 直接 native；
+linux 还要 chooser 与非空显示变量。PATH 探测跳过空段且要求可执行。
+判据 T473–T476，`Dsh.WorkingDirectory.Tests` 35 → **39/39**，手工变异 4/4。
