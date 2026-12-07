@@ -11077,3 +11077,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M607→T617、M608→T618、M609→T619、M610→T620。
 - ⚠️ 字体目录按 `Path.IsPathFullyQualified` 判绝对；上游 `node:path.isAbsolute` 是宿主平台语义。
 - ⚠️ 本片只落构造前配置，不落 LibreOffice 转换、队列与输出门禁；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §901 mcp/mcp-client：serverName 与 reconnect 配置（2026-12-07）
+- 新增 `McpClientConfigRules`：serverName 正则、transport 必填端点、reconnect 默认值与范围。
+- 判据 T621–T624；`Dsh.Infra.Tests` **344 → 348/348**，构建 0 警告 0 错误。
+- 手工变异 4/4：M611→T621、M612→T622、M613→T623、M614→T624。
+- ⚠️ M612 变异时 T502 又偶发红一次；不算有效红，恢复后基线 348/348。
+- ⚠️ 本片只落配置纯规则，不落 transport 连接、工具同步与通知；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

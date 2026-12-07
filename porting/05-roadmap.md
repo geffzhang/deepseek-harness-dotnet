@@ -58644,3 +58644,9 @@ record 里的列表成员是引用相等。
 `OfficeToPdfConfigRules` 锁部署默认值、数值范围、字体目录与回退组、源容量门禁。
 判据 T617–T620，`Dsh.Infra.Tests` 340 → **344/344**，手工变异 4/4。
 绝对路径按宿主平台语义判定。
+
+### 901. mcp/mcp-client：serverName 与 reconnect 配置
+
+`McpClientConfigRules` 锁 serverName 正则、transport 必填端点与 reconnect 默认值/范围。
+判据 T621–T624，`Dsh.Infra.Tests` 344 → **348/348**，手工变异 4/4。
+默认延迟和最大次数都要变异验证。
