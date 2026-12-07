@@ -58614,3 +58614,9 @@ union 每一支都要走，缺席值按代码语义判。
 `SessionReferenceUriRules` 锁 base64url URI、Markdown 提及、标签转义与 tag-safe JSON。
 判据 T597–T600，`Dsh.Infra.Tests` 320 → **324/324**，手工变异 4/4。
 base64 特殊字符与非规范 URI 都要有专门样本。
+
+### 896. preset/agent-preset-registry：声明清单扁平化
+
+`PresetCompositionRules` 锁 entry list 校验、group 扁平化与条件启用状态。
+判据 T601–T604，`Dsh.Infra.Tests` 324 → **328/328**，手工变异 4/4。
+嵌套诊断只有一层 group 前缀。

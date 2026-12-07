@@ -11041,3 +11041,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M587→T597、M588→T598、M589→T599、M590→T600。
 - ⚠️ M587 首版样本没有 `+`/`/`，M588 首版只拆规范复核会被 .NET base64 解码器提前挡住；补 `¾` 与 `IsK+Ig` 样本后才咬住。
 - ⚠️ 本片只落纯规则，不落 spill 与 Session 投影服务；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §896 preset/agent-preset-registry：声明清单扁平化（2026-12-07）
+- 新增 `PresetCompositionRules`：entry list 校验、group 扁平化、表达式启用状态与诊断。
+- 判据 T601–T604；`Dsh.Infra.Tests` **324 → 328/328**，构建 0 警告 0 错误。
+- 手工变异 4/4：M591→T602、M592→T602、M593→T602/T603、M594→T601/T604。
+- ⚠️ 嵌套诊断前缀只有一层 `group `：上游是 `group row 2`，不是 `group group row 2`。
+- ⚠️ 本片只落声明态清单，不落 live mount 树与服务泄露诊断；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
