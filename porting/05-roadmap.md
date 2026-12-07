@@ -58572,3 +58572,9 @@ IANA 验证用规范形状加已知 ID 集合，显式拒绝 Etc/UTC。
 `SessionQueryRules` 锁绑定/谓词预算、FTS5 短语引用、保留标记清洗与 highlight() 摘要。
 判据 T569–T572，`Dsh.Infra.Tests` 292 → **296/296**，手工变异 4/4。
 标记紧邻文字不会插入空格。
+
+### 889. attachment/attachment-local：图片编码阶梯纯规则
+
+`ImageEncodingRules` 锁质量阶梯、WebP effort、惰性候选执行与耗尽结果识别。
+判据 T573–T576，`Dsh.Infra.Tests` 296 → **300/300**，手工变异 4/4。
+「恰好等于上限」必须有独立样本。
