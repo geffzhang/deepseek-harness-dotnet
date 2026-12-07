@@ -58698,3 +58698,9 @@ record 里的列表成员是引用相等。
 `DecoderForCharset` 锁默认 UTF-8、WHATWG 别名、UTF-16 端序与未知标签拒绝。
 判据 T653–T656，`Dsh.Infra.Tests` 376 → **380/380**，手工变异 4/4。
 iso-8859-1 走 windows-1252。
+
+### 910. web/tool-web：表格渲染与转换深度
+
+`WebFetchHtmlRules` 锁单元格转义、对齐分隔行、raw-text 边界与深度扫描。
+判据 T657–T660，`Dsh.Infra.Tests` 380 → **384/384**，手工变异 4/4。
+注释里的开标签仍算深度。
