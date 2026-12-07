@@ -10784,3 +10784,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T441–T444；`Dsh.Session.Tests` **381 → 385/385**，构建 0 警告 0 错误。
 - 手工变异 4/4：M435→T443、M436→T443、M437→T441/T443/T444、M438→T441。
 - ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §858 session-title-first-prompt-llm：输入框架与输出解析（2026-12-07）
+- 新增 `SessionTitleFirstPromptRules`：JSON 输入框架按上游 `JSON.stringify` 转义（含 U+2028/2029）；输出取首条非空行并剥整行星号强调；响应只接受 stop 且只含文本块，按文案区分 tool-calls、max-tokens、tool-call block 与空文本。
+- 判据 T445–T448；`Dsh.Session.Tests` **385 → 389/389**，构建 0 警告 0 错误。
+- 手工变异 4/4：M439→T445、M440→T446、M441→T447、M442→T447。
+- ⚠️ M441 首轮假绿：工具块单独存在时会因空文本抛错，判据只断言「抛错」分不出原因；补「有文本 + 工具块」和错误文案后转红。M442 同源：未知 finish 不能复用 max-tokens 文案。
+- ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

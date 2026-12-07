@@ -58379,3 +58379,11 @@ Host 保持在线时，直接父会话或获授权的活祖先中断子任务，
 `SessionTitleCheckpoint` 只认 version 1 的字符串 checkpoint；null 为无标题，
 空串/非字符串/缺 val/未来版本都跳过；客户端视图只给字符串或 null。
 判据 T441–T444，`Dsh.Session.Tests` 381 → **385/385**，手工变异 4/4。
+
+### 858. session-title-first-prompt-llm：输入框架与输出解析
+
+新增 SessionTitleFirstPromptRules：按上游 JSON.stringify 转义框架消息；
+首条非空行取标题并剥整行星号强调；响应只收 stop 且只含文本块，
+tool-calls / max-tokens / 工具块 / 空文本各有不同文案。
+判据 T445–T448，`Dsh.Session.Tests` 385 → **389/389**，手工变异 4/4。
+M441 首轮因只判「抛错」假绿，补原因判据后转红。
