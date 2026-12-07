@@ -58590,3 +58590,9 @@ union 每一支都要走，缺席值按代码语义判。
 `CryptoRules` 锁分块 base64、注入式随机源与 UUID v4 的位固定。
 判据 T581–T584，`Dsh.Infra.Tests` 304 → **308/308**，手工变异 4/4。
 版本位与 variant 位分别钉。
+
+### 892. interaction/permission-presets：权限旋钮折叠与推导
+
+`PermissionPresetRules` 锁旋钮事件折叠与当前预设推导。
+判据 T585–T588，`Dsh.Infra.Tests` 308 → **312/312**，手工变异 4/4。
+无关事件同引用；custom 是派生状态。
