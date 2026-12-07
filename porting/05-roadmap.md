@@ -58662,3 +58662,9 @@ record 里的列表成员是引用相等。
 `SshHandshakeRules` 锁远端路径、摘要、bootstrap 成对、helper hello 与帧上限。
 判据 T629–T632，`Dsh.Infra.Tests` 352 → **356/356**，手工变异 4/4。
 先判天花板再乘，避免溢出。
+
+### 904. web/web-search-exa：结果映射与可用性
+
+`ExaSearchMappingRules` 锁首条非空摘要、无摘要丢弃、空可选字段省略与配置门禁。
+判据 T633–T636，`Dsh.Infra.Tests` 356 → **360/360**，手工变异 4/4。
+省略字段看空串，摘要选取才 trim。
