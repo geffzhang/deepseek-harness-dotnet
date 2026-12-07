@@ -58535,3 +58535,9 @@ IANA 验证用规范形状加已知 ID 集合，显式拒绝 Etc/UTC。
 `FileReferenceRules` 锁 @token 边界、提及格式、搜索配置、隐藏路径与模糊排序。
 判据 T545–T548，`Dsh.Infra.Tests` 272 → **276/276**，手工变异 4/4。
 排序比较器必须逐层返回，不能按位或串接 CompareTo。
+
+### 883. plan/plan-mode：配置与投影纯规则
+
+`PlanModeRules` 锁指导文案校验、markdown 标题、审查前置条件与命令/模式/请求头投影。
+判据 T549–T552，`Dsh.Infra.Tests` 276 → **280/280**，手工变异 4/4。
+标题识别接受 1–6 级，审查入口只接受一级标题。
