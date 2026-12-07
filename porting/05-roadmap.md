@@ -58626,3 +58626,9 @@ base64 特殊字符与非规范 URI 都要有专门样本。
 `SettingsFormRules` 锁 volatile 路径、声明字段投影、表达式整体保留与普通值提取。
 判据 T605–T608，`Dsh.Infra.Tests` 328 → **332/332**，手工变异 4/4。
 编译红不算有效红。
+
+### 898. attachment/attachment-local：文件叶子名清洗
+
+`FileLeafNameRules` 锁双分隔符、控制字符、Windows 非法字符、UTF-8 上限与设备名。
+判据 T609–T612，`Dsh.Infra.Tests` 332 → **336/336**，手工变异 4/4。
+按码点截断，不能按 char 切。
