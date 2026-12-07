@@ -58361,3 +58361,9 @@ Host 保持在线时，直接父会话或获授权的活祖先中断子任务，
 `SessionTitleInput.Collect` 把文本块按原顺序以换行连接，`throughSeq` 取包含上界，
 只收 `source.kind=user` 且规范化后非空的消息；`Fold` 复用同一收集器。
 判据 T429–T432，`Dsh.Session.Tests` 369 → **373/373**，手工变异 4/4。
+
+### 855. session/session-title：配置门禁
+
+`SessionTitleConfig.Validate` 拒绝空配置、非正/非整数上限和 `fallbackMaxBytes > maxTitleBytes`，
+校验后给出整数预算。判据 T433–T436，`Dsh.Session.Tests` 373 → **377/377**，手工变异 4/4。
+上游 `number` 用 `double` 接住分数判据，通过后才收成 `int`。
