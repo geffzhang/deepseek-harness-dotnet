@@ -58412,3 +58412,9 @@ M441 首轮因只判「抛错」假绿，补原因判据后转红。
 
 `PluginFiberPhase.Map` 完整投影 Cordis FiberState 六态；disposed 没有 phase；
 未知状态拒绝。判据 T461–T464，`Dsh.Infra.Tests` 224 → **228/228**，手工变异 4/4。
+
+### 863. host/directory-picker：错误类型
+
+`DirectoryPickerError` 带封闭业务码三值、主体路径不可空、稳定错误名与逐字消息。
+判据 T465–T468，`Dsh.WorkingDirectory.Tests` 27 → **31/31**，手工变异 4/4。
+变异要让 primary constructor 参数仍被使用，否则编译红不算有效红。
