@@ -58686,3 +58686,9 @@ record 里的列表成员是引用相等。
 `PublicIpAddressRules` 锁 IPv4/IPv6 单播、保留段、映射地址与字面量识别。
 判据 T645–T648，`Dsh.Infra.Tests` 368 → **372/372**，手工变异 4/4。
 过渡前缀按不可达处理。
+
+### 908. web/tool-web：web_search 参数与展示格式
+
+`ToolWebSearchFormatRules` 锁查询上限/去重、来源标签、来源列表与截断提示。
+判据 T649–T652，`Dsh.Infra.Tests` 372 → **376/376**，手工变异 4/4。
+共享搜索结果新增可选 content。

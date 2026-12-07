@@ -17,7 +17,8 @@ public sealed record WebSearchSource(
 /// <summary>归一化后的搜索结果。</summary>
 public sealed record WebSearchResult(
     IReadOnlyList<WebSearchSource> Sources,
-    bool Truncated);
+    bool Truncated,
+    string? Content = null);
 
 /// <summary>Exa 搜索的映射可用性与纯映射。</summary>
 public static class ExaSearchMappingRules
