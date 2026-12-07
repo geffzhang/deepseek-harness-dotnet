@@ -10760,3 +10760,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 定向 8/8 通过；`SubagentRuntimeTests` + `SubagentExternalActivationTests` 两类 **100/100**，构建 0 警告 0 错误。
 - 手工变异 4/4：M419→两条 teardown、M420→两条 teardown、M421→空闲档与驻留档、M422→运行档。
 - ⚠️ AgentLoop 整份测试两次挂死（>10 分钟，仅到 `Starting:`），已终止遗留进程；本片不冒充整份绿，只报定向与两类实测。差异账与 AOT 状态沿用上片，未新登记。
+
+## §854 session/session-title：eligible 消息收集（2026-12-07）
+- `SessionTitleInput.Collect` 落上游 `collectSessionTitleMessages`：文本块按原顺序以换行连接；`throughSeq` 是包含上界；只收 `source.kind=user` 且规范化后非空的消息；`Fold` 复用同一收集器。
+- 判据 T429–T432；`Dsh.Session.Tests` **369 → 373/373**，构建 0 警告 0 错误。
+- 手工变异 4/4：M423→T429、M424→T430、M425→T425/T431、M426→T425/T431。
+- ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

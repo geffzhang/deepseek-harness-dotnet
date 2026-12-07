@@ -20,13 +20,28 @@ public static class SessionTitleInput
     /// <summary>只收 source.kind 为 user 且有非空文本块的人类消息。</summary>
     public static SessionTitleInputState Fold(IEnumerable<JsonObject> events)
     {
+        var messages = Collect(events);
+        return messages.Count == 0
+            ? Empty
+            : new SessionTitleInputState(messages[0], messages.Count, messages[^1].Seq);
+    }
+
+    /// <summary>
+    /// 取 eligible 人类文本消息，文本块按原顺序以换行连接；throughSeq 是包含上界。
+    /// </summary>
+    public static IReadOnlyList<SessionTitleUserMessage> Collect(
+        IEnumerable<JsonObject> events,
+        SessionSeq? throughSeq = null)
+    {
         ArgumentNullException.ThrowIfNull(events);
-        SessionTitleUserMessage? first = null;
-        var count = 0;
-        SessionSeq? last = null;
+        var messages = new List<SessionTitleUserMessage>();
 
         foreach (var entry in events)
         {
+            if (entry["seq"] is not JsonValue seqNode) continue;
+            var seq = SessionSeq.FromJsonNumber(seqNode.GetValue<double>());
+            if (throughSeq is not null && seq > throughSeq.Value) break;
+
             if (entry["type"] is not JsonValue type
                 || type.GetValueKind() != JsonValueKind.String
                 || type.GetValue<string>() != "user/message"
@@ -50,15 +65,10 @@ public static class SessionTitleInput
                 .Select(block => block["text"]!.GetValue<string>()));
             if (SessionTitleText.Normalize(text, int.MaxValue).Length == 0) continue;
 
-            if (entry["seq"] is not JsonValue seqNode) continue;
-            var message = new SessionTitleUserMessage(
-                SessionSeq.FromJsonNumber(seqNode.GetValue<double>()), text);
-            first ??= message;
-            count++;
-            last = message.Seq;
+            messages.Add(new SessionTitleUserMessage(seq, text));
         }
 
-        return new SessionTitleInputState(first, count, last);
+        return messages;
     }
 
     /// <summary>checkpoint 进来时的形状门：空态或 first/count/lastSeq 必须成对。</summary>

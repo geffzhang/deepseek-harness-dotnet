@@ -58355,3 +58355,9 @@ Host 保持在线时，直接父会话或获授权的活祖先中断子任务，
 ### 853. N037：关闭作用域只注入，驻留父代理保持唤醒
 
 补上 §852 余下的两个口：父代理进入关闭作用域时结算只 `Inject`，不把 teardown 中的父代理唤醒；驻留父子代理完成后父代理仍按空闲/运行分别 `Followup`/`Steer`。两条本地、两条外部判据，连同 §852 的 4 条定向共 **8/8**；两个 Subagent 测试类 **100/100**。手工变异 4/4。AgentLoop 整份测试两次挂死，已终止进程、未冒充整份绿。
+
+### 854. session/session-title：eligible 消息收集
+
+`SessionTitleInput.Collect` 把文本块按原顺序以换行连接，`throughSeq` 取包含上界，
+只收 `source.kind=user` 且规范化后非空的消息；`Fold` 复用同一收集器。
+判据 T429–T432，`Dsh.Session.Tests` 369 → **373/373**，手工变异 4/4。
