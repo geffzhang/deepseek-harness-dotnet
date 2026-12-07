@@ -58541,3 +58541,10 @@ IANA 验证用规范形状加已知 ID 集合，显式拒绝 Etc/UTC。
 `PlanModeRules` 锁指导文案校验、markdown 标题、审查前置条件与命令/模式/请求头投影。
 判据 T549–T552，`Dsh.Infra.Tests` 276 → **280/280**，手工变异 4/4。
 标题识别接受 1–6 级，审查入口只接受一级标题。
+
+### 884. feedback/message-feedback：笔记与日志折叠纯规则
+
+`MessageFeedbackRules` 锁 UTF-8 笔记上限、条目校验、按会话折叠、
+版本冲突、无变化判定与更新元数据。
+判据 T553–T556，`Dsh.Infra.Tests` 280 → **284/284**，手工变异 4/4。
+其他会话的 put/delete 都要单独留样本。
