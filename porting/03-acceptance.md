@@ -11062,3 +11062,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M599→T609、M600/M601→T610、M602→T611。
 - ⚠️ 字节上限按 Unicode scalar 整个码点截断，不按 `char` 切，避免把代理对切成半个。
 - ⚠️ 本片只落名称清洗，不落内容寻址存储与流式写盘；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §899 deliverables/workspace-changes：文本比较与粗化（2026-12-07）
+- 新增 `WorkspaceTextComparisonRules`：末尾换行归一、3 行上下文 unified hunk、hunk 合并与超时整文件替换。
+- 判据 T613–T616；`Dsh.Infra.Tests` **336 → 340/340**，构建 0 警告 0 错误。
+- 手工变异 4/4：M603→T613/T614/T616、M604→T616、M605→T613/T615、M606→T615。
+- ⚠️ record 的 `IReadOnlyList` 成员是引用相等；断言要逐字段比 `Lines`，不能整条 record 比。
+- ⚠️ 首版夹具的集合表达式缺目标类型、M606 用 `if (false)` 触发 CS0162，都是编译红，不算有效红。
+- ⚠️ 本片只落文本比较，不落 capture/git/recorder 装配；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

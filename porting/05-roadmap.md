@@ -58632,3 +58632,9 @@ base64 特殊字符与非规范 URI 都要有专门样本。
 `FileLeafNameRules` 锁双分隔符、控制字符、Windows 非法字符、UTF-8 上限与设备名。
 判据 T609–T612，`Dsh.Infra.Tests` 332 → **336/336**，手工变异 4/4。
 按码点截断，不能按 char 切。
+
+### 899. deliverables/workspace-changes：文本比较与粗化
+
+`WorkspaceTextComparisonRules` 锁末尾换行、3 行上下文 hunk、hunk 合并与超时粗化。
+判据 T613–T616，`Dsh.Infra.Tests` 336 → **340/340**，手工变异 4/4。
+record 里的列表成员是引用相等。
