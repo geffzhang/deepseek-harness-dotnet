@@ -58566,3 +58566,9 @@ IANA 验证用规范形状加已知 ID 集合，显式拒绝 Etc/UTC。
 `FetchPolicyRules` 锁 URL 长度/协议/凭据、同源判定、Content-Type 分类与 charset 提取。
 判据 T565–T568，`Dsh.Infra.Tests` 288 → **292/292**，手工变异 4/4。
 长度边界样本写字面量，不能引用被测常量。
+
+### 888. session-query/session-query-sqlite：FTS 与摘要纯规则
+
+`SessionQueryRules` 锁绑定/谓词预算、FTS5 短语引用、保留标记清洗与 highlight() 摘要。
+判据 T569–T572，`Dsh.Infra.Tests` 292 → **296/296**，手工变异 4/4。
+标记紧邻文字不会插入空格。
