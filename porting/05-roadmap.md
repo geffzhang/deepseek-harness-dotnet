@@ -58548,3 +58548,9 @@ IANA 验证用规范形状加已知 ID 集合，显式拒绝 Etc/UTC。
 版本冲突、无变化判定与更新元数据。
 判据 T553–T556，`Dsh.Infra.Tests` 280 → **284/284**，手工变异 4/4。
 其他会话的 put/delete 都要单独留样本。
+
+### 885. schedule/schedule：cron 解析与规范化纯规则
+
+`CronRules` 锁五字段解析、规范拼写幂等、star 标记、Sunday 折叠与非法字段拒绝。
+判据 T557–T560，`Dsh.Infra.Tests` 284 → **288/288**，手工变异 4/4。
+不落时区计算、下次触发与 DST。
