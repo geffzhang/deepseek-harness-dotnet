@@ -10931,3 +10931,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M523→T533、M524→T534、M525→T535、M526→T535。
 - ⚠️ AOT 工程禁止 `JsonSerializer.Serialize<T>`；窗口名引号改用 `JsonEncodedText.Encode` + `UnsafeRelaxedJsonEscaping` 手包，拼写对齐 `JSON.stringify`。
 - ⚠️ 本片只落纯规则，不落 shell 执行与 tty 对照；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §880 ssh/subprocess-ssh：环境与快照纯规则（2026-12-07）
+- 新增 `SshSubprocessRules`：undefined 环境变量编码为 null、远端 shell 严格形状、查询未命中码、收集输出快照坐标。
+- 判据 T537–T540；`Dsh.Infra.Tests` **264 → 268/268**，构建 0 警告 0 错误。
+- 手工变异 4/4：M527→T537、M528→T538、M529→T539、M530→T540。
+- ⚠️ 本片只落协议纯规则，不落 socket、PTY、终止竞态；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

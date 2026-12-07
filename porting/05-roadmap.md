@@ -58516,3 +58516,10 @@ AOT 禁反射，错误识别改 `ICommanderErrorLike` 接口形状。
 `TmuxContextRules` 锁八字段读取、状态/完整渲染、刷新间隔门禁与投影读取。
 判据 T533–T536，`Dsh.Infra.Tests` 260 → **264/264**，手工变异 4/4。
 AOT 禁反射序列化，窗口名引号手写 JSON 转义。
+
+### 880. ssh/subprocess-ssh：环境与快照纯规则
+
+`SshSubprocessRules` 锁 undefined 环境变量编码、远端 shell 严格形状、
+可执行文件未命中码与收集输出快照坐标。
+判据 T537–T540，`Dsh.Infra.Tests` 264 → **268/268**，手工变异 4/4。
+只落协议纯规则，不落 socket、PTY 与终止竞态。

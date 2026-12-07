@@ -2102,6 +2102,15 @@ todo 投影只在 `turn/start` 清空，`turn/end` 必须保留整表。
 正确形状是 `"` + `JsonEncodedText.Encode(value, UnsafeRelaxedJsonEscaping).ToString()` + `"`，
 才能让简单窗口名与上游逐字一致，又不把 `<>&` 多转义。
 
+## §880 追加：协议形状要钉「省略」和「显式空值」
+
+`environment` 的 undefined 在协议里是**保留键、值为 null**，
+不是删掉这个键。只测普通字符串值时，筛选掉 null 的变异照样全绿；
+要专门钉 null 键仍存在。远端 shell 的严格对象同理，
+额外字段样本要单独给，不能只靠 platform 枚举样本。
+
+**同族**：§879（AOT 下引号也要手写）、§878（守卫条件要构造「只剩这一条」的样本）。
+
 **同族**：§875（AOT 禁反射时改用接口形状）、§872（换栈AggregateException只钉前缀）。
 
 **同族**：§877（互补事件要成对钉）、§873（双重校验要打穿两层）。
