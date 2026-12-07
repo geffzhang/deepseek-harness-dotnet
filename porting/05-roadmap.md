@@ -58387,3 +58387,10 @@ Host 保持在线时，直接父会话或获授权的活祖先中断子任务，
 tool-calls / max-tokens / 工具块 / 空文本各有不同文案。
 判据 T445–T448，`Dsh.Session.Tests` 385 → **389/389**，手工变异 4/4。
 M441 首轮因只判「抛错」假绿，补原因判据后转红。
+
+### 859. session-title-first-prompt-llm：直接构造配置门禁
+
+`SessionTitleFirstPromptConfigRules.Validate` 拒未知键、非正/非整数目标与执行上限、
+超时越界、provider/model 不成对或空串。判据 T449–T452，
+`Dsh.Session.Tests` 389 → **393/393**，手工变异 4/4。
+`JsonObject` 克隆必须深度克隆；`JsonValue<int>` 的数字读取要兼容 int/long/double。

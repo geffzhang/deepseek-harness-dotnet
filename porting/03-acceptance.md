@@ -10791,3 +10791,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M439→T445、M440→T446、M441→T447、M442→T447。
 - ⚠️ M441 首轮假绿：工具块单独存在时会因空文本抛错，判据只断言「抛错」分不出原因；补「有文本 + 工具块」和错误文案后转红。M442 同源：未知 finish 不能复用 max-tokens 文案。
 - ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §859 session-title-first-prompt-llm：直接构造配置门禁（2026-12-07）
+- 新增 `SessionTitleFirstPromptConfigRules.Validate`：未知键、非正/非整数目标与执行上限、超时越界、provider/model 不成对或空串都拒绝；输出不可变配置。
+- 判据 T449–T452；`Dsh.Session.Tests` **389 → 393/393**，构建 0 警告 0 错误。
+- 手工变异 4/4：M443→T449、M444→T449/T450、M445→T451、M446→T452。
+- ⚠️ `JsonObject` 克隆要用 `JsonNode.Parse(ToJsonString())`，`new JsonObject(existing)` 会共享节点并抛「node already has a parent」；`JsonValue<int>` 的 `TryGetValue<double>` 不生效，数字读取要兼容 int/long/double。
+- ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
