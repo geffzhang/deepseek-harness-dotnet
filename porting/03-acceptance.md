@@ -11122,3 +11122,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M631/M632→T641、M633→T642、M634→T643。
 - ⚠️ M633 首轮假绿：超长串本身也不是 URL，仍报 `WEB_INVALID_URL`；判据补上「exceeds the maximum length」文案后才咬住。
 - ⚠️ 本片只落请求前纯策略，不落 DNS、重定向与解码器；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §907 web/web-fetch-http：公网地址判定（2026-12-08）
+- 新增 `PublicIpAddressRules`：IPv4/IPv6 单播、IPv4-mapped、保留段与字面量识别。
+- 判据 T645–T648；`Dsh.Infra.Tests` **368 → 372/372**，构建 0 警告 0 错误。
+- 手工变异 4/4：M635→T646、M636/M637→T647、M638→T648。
+- ⚠️ IPv4-mapped 必须按内嵌 IPv4 判；well-known NAT64 前缀与 6to4/Teredo 都按不可达处理。
+- ⚠️ 本片只落地址分类，不落 DNS64 发现与地址钉扎；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

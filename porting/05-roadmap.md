@@ -58680,3 +58680,9 @@ record 里的列表成员是引用相等。
 `WebFetchPolicyRules` 锁 http(s)、凭据、长度、同源、内容类型与 charset。
 判据 T641–T644，`Dsh.Infra.Tests` 364 → **368/368**，手工变异 4/4。
 同一错误码还要钉文案，不然长度门会假绿。
+
+### 907. web/web-fetch-http：公网地址判定
+
+`PublicIpAddressRules` 锁 IPv4/IPv6 单播、保留段、映射地址与字面量识别。
+判据 T645–T648，`Dsh.Infra.Tests` 368 → **372/372**，手工变异 4/4。
+过渡前缀按不可达处理。
