@@ -55,6 +55,21 @@ public sealed class MafTelemetryDecorator(AIAgent inner, IMafTelemetrySink sink)
     public AIAgent Wrapped => InnerAgent;
 
     /// <inheritdoc />
+    protected override async Task<AgentResponse> RunCoreAsync(
+        IEnumerable<ChatMessage> messages,
+        AgentSession? session = null,
+        AgentRunOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        sink.Record("run:start");
+        var response = await base
+            .RunCoreAsync(messages, session, options, cancellationToken)
+            .ConfigureAwait(false);
+        sink.Record("run:end");
+        return response;
+    }
+
+    /// <inheritdoc />
     protected override async IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(
         IEnumerable<ChatMessage> messages,
         AgentSession? session = null,

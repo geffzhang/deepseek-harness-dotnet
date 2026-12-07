@@ -11152,3 +11152,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M647–M650（M649 首版编译红，不计有效红，改写后重跑）。
 - ⚠️ 上游只忽略注释里的闭合标签；注释里的开标签仍保守计入深度。
 - ⚠️ 本片只落纯 HTML 规则，不落 turndown 实例与 DOM；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §911 B3.5 MAF：非流式遥测 run 边界（2026-12-08）
+- 核对历史余账：D4 `MafTelemetrySink`／`AIAgentBuilder`（§342）、`AIFunction`／`DshToolAdapter`（§341/§350/§343）已落并有判据；验收 307 的逐字节语义在会话侧由 §358 逐格收口，旧「仍未落地」措辞按时效标注保留。
+- 真缺口：`MafTelemetryDecorator` 只覆盖 `RunCoreStreamingAsync`，**非流式 `RunCoreAsync` 无 run 边界旁带事件**。
+- 落码：非流入口记 `run:start`／`run:end`，不改响应、不吞 inner 拒绝；异常时只留 `run:start`，与流式异常语义一致。
+- 判据 T661–T663；`Dsh.Agent.Maf.Tests` **57 → 60/60**；手工变异 3/3（M651 删 start、M652 删 end、M653 吞拒绝）。
+- ⚠️ 全解决方案冷构建 **0 警告 0 错误**；全量沿用 §791 合成 **8988/13/0**。
+- ⚠️ 仍余：`N006` 的 Native AOT 发布构建、跨边界降级记录，以及 `Boot.cs` 四个输入来源；本片不冒充收口。

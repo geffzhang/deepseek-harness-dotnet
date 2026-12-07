@@ -58704,3 +58704,9 @@ iso-8859-1 走 windows-1252。
 `WebFetchHtmlRules` 锁单元格转义、对齐分隔行、raw-text 边界与深度扫描。
 判据 T657–T660，`Dsh.Infra.Tests` 380 → **384/384**，手工变异 4/4。
 注释里的开标签仍算深度。
+
+### 911. B3.5 MAF：非流式遥测 run 边界
+
+`MafTelemetryDecorator.RunCoreAsync` 补 `run:start`／`run:end`。
+判据 T661–T663，`Dsh.Agent.Maf.Tests` 57 → **60/60**，手工变异 3/3。
+旧余账里的 D4 与 AIFunction 两族按 §342/§341 实测已落。
