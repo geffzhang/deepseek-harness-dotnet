@@ -11137,3 +11137,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `WebSearchResult` 加可选 `Content`；Exa/DeepSeek 判据随基线复跑通过。
 - ⚠️ 首轮与收口各遇一次 T502 偶发红，重跑均为 376/376，按偶发剔除。
 - ⚠️ 本片只落纯参数与展示，不落工具注册与 tcp 调用；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §909 web/web-fetch-http：charset 解码器门禁（2026-12-08）
+- `WebFetchPolicyRules.DecoderForCharset`：默认 UTF-8、WHATWG 别名、UTF-16 端序与未知标签拒绝。
+- 判据 T653–T656；`Dsh.Infra.Tests` **376 → 380/380**，构建 0 警告 0 错误。
+- 手工变异 4/4：M643–M646。
+- ⚠️ WHATWG 把 iso-8859-1 映成 windows-1252，字节 0x80 必须解成 €；严格 Latin-1 是错的。
+- ⚠️ 标签先 lowercase 再匹配，大写 ISO-8859-1 也要走同一条别名；M646 首轮靠这条才咬住。
+- ⚠️ 本片只落标签到编码器的映射，不落字节流上限与取消；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

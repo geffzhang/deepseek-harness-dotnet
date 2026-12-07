@@ -58692,3 +58692,9 @@ record 里的列表成员是引用相等。
 `ToolWebSearchFormatRules` 锁查询上限/去重、来源标签、来源列表与截断提示。
 判据 T649–T652，`Dsh.Infra.Tests` 372 → **376/376**，手工变异 4/4。
 共享搜索结果新增可选 content。
+
+### 909. web/web-fetch-http：charset 解码器门禁
+
+`DecoderForCharset` 锁默认 UTF-8、WHATWG 别名、UTF-16 端序与未知标签拒绝。
+判据 T653–T656，`Dsh.Infra.Tests` 376 → **380/380**，手工变异 4/4。
+iso-8859-1 走 windows-1252。

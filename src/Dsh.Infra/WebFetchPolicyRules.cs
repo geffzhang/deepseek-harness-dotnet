@@ -1,5 +1,6 @@
 namespace Dsh.Infra;
 
+using System.Text;
 using System.Text.RegularExpressions;
 
 /// <summary>fetch 策略拒绝。</summary>
@@ -18,6 +19,9 @@ public static class WebFetchPolicyRules
     private static readonly Regex CharsetParameter = new(
         ";(?:[^;]*;)*\\s*charset\\s*=\\s*\"?([^\";]+)\"?",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    static WebFetchPolicyRules() =>
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
     /// <summary>解析 URL；只允许 http/https，且不允许内嵌凭据。</summary>
     public static Uri ParseFetchUrl(string input)
@@ -63,5 +67,27 @@ public static class WebFetchPolicyRules
     {
         var match = CharsetParameter.Match(contentType ?? "");
         return match.Success ? match.Groups[1].Value.Trim().ToLowerInvariant() : null;
+    }
+
+    /// <summary>按声明的 charset 取解码器；未知标签必须报错，不静默降级。</summary>
+    public static Encoding DecoderForCharset(string? charset)
+    {
+        if (charset is null) return Encoding.UTF8;
+        try
+        {
+            return charset.ToLowerInvariant() switch
+            {
+                "utf-8" or "utf8" => Encoding.UTF8,
+                // WHATWG TextDecoder 把 iso-8859-1 映射到 windows-1252。
+                "iso-8859-1" or "latin1" or "windows-1252" or "us-ascii" => Encoding.GetEncoding(1252),
+                "utf-16le" => Encoding.Unicode,
+                "utf-16be" => Encoding.BigEndianUnicode,
+                _ => Encoding.GetEncoding(charset),
+            };
+        }
+        catch (ArgumentException)
+        {
+            throw new WebPolicyException("WEB_UNSUPPORTED_CONTENT_TYPE", $"unsupported charset \"{charset}\"");
+        }
     }
 }
