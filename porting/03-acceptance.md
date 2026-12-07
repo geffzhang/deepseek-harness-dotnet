@@ -10778,3 +10778,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T437–T440；`Dsh.Session.Tests` **377 → 381/381**，构建 0 警告 0 错误。
 - 手工变异 4/4：M431→T438、M432→T437、M433→T437、M434→T439。
 - ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §857 session/session-title：v1 checkpoint 读取与视图（2026-12-07）
+- 新增 `SessionTitleCheckpoint`：只认 version 1 的字符串 checkpoint，null 表示无标题；空串、非字符串、缺 `val` 与未来版本一律跳过；客户端视图只给字符串或 null，不带信封字段。
+- 判据 T441–T444；`Dsh.Session.Tests` **381 → 385/385**，构建 0 警告 0 错误。
+- 手工变异 4/4：M435→T443、M436→T443、M437→T441/T443/T444、M438→T441。
+- ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

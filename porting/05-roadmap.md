@@ -58373,3 +58373,9 @@ Host 保持在线时，直接父会话或获授权的活祖先中断子任务，
 `SessionTitleRename.Create` 规范化并截断改名，无可见字符则拒绝；
 产出 user-source、空 messageSeqs 的事件载荷，fold 能读回 user 来源。
 判据 T437–T440，`Dsh.Session.Tests` 377 → **381/381**，手工变异 4/4。
+
+### 857. session/session-title：v1 checkpoint 读取与视图
+
+`SessionTitleCheckpoint` 只认 version 1 的字符串 checkpoint；null 为无标题，
+空串/非字符串/缺 val/未来版本都跳过；客户端视图只给字符串或 null。
+判据 T441–T444，`Dsh.Session.Tests` 381 → **385/385**，手工变异 4/4。
