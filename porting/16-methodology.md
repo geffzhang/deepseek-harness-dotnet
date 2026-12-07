@@ -2109,6 +2109,16 @@ todo 投影只在 `turn/start` 清空，`turn/end` 必须保留整表。
 要专门钉 null 键仍存在。远端 shell 的严格对象同理，
 额外字段样本要单独给，不能只靠 platform 枚举样本。
 
+## §881 追加：平台时区库不可信时别把夹具押在它上面
+
+`TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai")` 在独立探针成功，
+在测试宿主却抛 `TimeZoneNotFoundException`。
+时区判据改用规范形状 + 已知 ID 集合，并把 `Etc/UTC` 这个
+Intl 会规范化而 .NET 不会的 ID 显式拒绝。
+换栈时不要默认「系统库行为一致」，先用测试宿主实测。
+
+**同族**：§880（协议形状要钉省略和显式空值）、§875（AOT 禁反射时改用接口形状）。
+
 **同族**：§879（AOT 下引号也要手写）、§878（守卫条件要构造「只剩这一条」的样本）。
 
 **同族**：§875（AOT 禁反射时改用接口形状）、§872（换栈AggregateException只钉前缀）。
