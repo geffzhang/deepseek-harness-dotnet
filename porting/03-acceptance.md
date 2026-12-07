@@ -10824,3 +10824,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M459→T465、M460→T465、M461→T466、M462→T465。
 - ⚠️ M459/M462 首轮变异编译红因 primary constructor 参数未使用；改成「仍使用参数但改写结果」后才是有效红。
 - ⚠️ 本片源码有改动（`Dsh.WorkingDirectory` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §864 host/directory-picker-browse：路径与窗口纯规则（2026-12-07）
+- 新增 `DirectoryPickerBrowseRules`：Windows 全限定路径、单段名字、按名排序的有界插入与淘汰。
+- 判据 T469–T472；`Dsh.WorkingDirectory.Tests` **31 → 35/35**，构建 0 警告 0 错误。
+- 手工变异 4/4：M463→T469、M464→T470、M465→T472、M466→T472。
+- ⚠️ 上游 `localeCompare` 在本仓用 `StringComparer.Ordinal`。C# 判据钉的是窗口头部与淘汰事实，不钉 locale 排序；这是形状差，不是放宽。
+- ⚠️ 本片源码有改动（`Dsh.WorkingDirectory` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

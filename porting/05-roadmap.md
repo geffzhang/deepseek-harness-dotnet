@@ -58418,3 +58418,10 @@ M441 首轮因只判「抛错」假绿，补原因判据后转红。
 `DirectoryPickerError` 带封闭业务码三值、主体路径不可空、稳定错误名与逐字消息。
 判据 T465–T468，`Dsh.WorkingDirectory.Tests` 27 → **31/31**，手工变异 4/4。
 变异要让 primary constructor 参数仍被使用，否则编译红不算有效红。
+
+### 864. host/directory-picker-browse：路径与窗口纯规则
+
+`DirectoryPickerBrowseRules` 认 Windows 全限定路径与单段名字，
+按名二分插入有界窗口并报告淘汰。判据 T469–T472，
+`Dsh.WorkingDirectory.Tests` 31 → **35/35**，手工变异 4/4。
+上游 localeCompare 用 Ordinal 接住；判据钉窗口头部与淘汰事实。
