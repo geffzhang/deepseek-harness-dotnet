@@ -10885,3 +10885,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异 4/4：M495→T501、M496→T502/T503、M497→T502、M498→T504。
 - ⚠️ C# 用 `AggregateException` 接上游 `AggregateError`；消息前缀逐字钉，不钉 .NET 追加的 inner 列表。
 - ⚠️ 本片源码有改动（`Dsh.Infra` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §873 shell/shell-env：贡献者与环境快照纯规则（2026-12-07）
+- 新增 `ShellEnvRules`：变量名语法、保留键、贡献者与键唯一性、错误文案、按贡献者名结算与按变量名排序快照。
+- 判据 T505–T508；`Dsh.Infra.Tests` **244 → 248/248**，构建 0 警告 0 错误。
+- 手工变异 4/4：M499→T505、M500→T506、M501→T508、M502→T508。
+- ⚠️ 上游 `localeCompare` 在本仓用 `StringComparer.Ordinal`；判据钉排序结果，不钉 ICU 排序。
+- ⚠️ 本片源码有改动（`Dsh.Infra` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

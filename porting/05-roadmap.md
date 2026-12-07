@@ -58474,3 +58474,9 @@ linux 还要 chooser 与非空显示变量。PATH 探测跳过空段且要求可
 `DeepSeekLlmApiExtensionRules` 锁字段名、重复消息、告警去重与 Accept 全量结算。
 判据 T501–T504，`Dsh.Infra.Tests` 240 → **244/244**，手工变异 4/4。
 单错原样抛、多错聚合；只钉消息前缀，不钉 .NET inner 列表。
+
+### 873. shell/shell-env：贡献者与环境快照纯规则
+
+`ShellEnvRules` 锁变量名语法、保留键、唯一性、结算顺序与快照排序。
+判据 T505–T508，`Dsh.Infra.Tests` 244 → **248/248**，手工变异 4/4。
+`localeCompare` 用 Ordinal 接住，判据钉结果不钉 ICU 排序。
