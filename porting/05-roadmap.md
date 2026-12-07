@@ -58504,3 +58504,9 @@ AOT 禁反射，错误识别改 `ICommanderErrorLike` 接口形状。
 `TodoToolRules` 锁描述拼接、trim/空/重复/并行门禁、整表 last-write-wins 投影与计数渲染。
 判据 T525–T528，`Dsh.Infra.Tests` 252 → **256/256**，手工变异 4/4。
 状态枚举仍由参数 schema 负责。
+
+### 878. skill/tool-workspace-dependencies：运行时元数据纯规则
+
+`PrimaryRuntimeRules` 锁现代/legacy manifest 解析、版本/平台/架构/digest/发行版映射与入口路径。
+判据 T529–T532，`Dsh.Infra.Tests` 256 → **260/260**，手工变异 4/4。
+只落纯解析与路径，不落拷贝/符号链接/文件系统校验。
