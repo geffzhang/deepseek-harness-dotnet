@@ -58608,3 +58608,9 @@ union 每一支都要走，缺席值按代码语义判。
 `BindAddressRules` 锁通配/回环分类、IPv4-mapped 折叠、规范化与 URL host。
 判据 T593–T596，`Dsh.Infra.Tests` 316 → **320/320**，手工变异 4/4。
 非回环 zone 无法表达为 URL。
+
+### 895. context/session-reference：URI 与提及纯规则
+
+`SessionReferenceUriRules` 锁 base64url URI、Markdown 提及、标签转义与 tag-safe JSON。
+判据 T597–T600，`Dsh.Infra.Tests` 320 → **324/324**，手工变异 4/4。
+base64 特殊字符与非规范 URI 都要有专门样本。
