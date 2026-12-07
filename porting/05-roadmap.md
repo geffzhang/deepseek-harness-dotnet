@@ -58602,3 +58602,9 @@ union 每一支都要走，缺席值按代码语义判。
 `AppBootEnvRules` 锁 bootstrap 名称/前缀、home 代理豁免、拒绝诊断与层序。
 判据 T589–T592，`Dsh.Infra.Tests` 312 → **316/316**，手工变异 4/4。
 `DSH_*` 自身就是 bootstrap 前缀。
+
+### 894. host/webserver：绑定地址纯规则
+
+`BindAddressRules` 锁通配/回环分类、IPv4-mapped 折叠、规范化与 URL host。
+判据 T593–T596，`Dsh.Infra.Tests` 316 → **320/320**，手工变异 4/4。
+非回环 zone 无法表达为 URL。
