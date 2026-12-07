@@ -58674,3 +58674,9 @@ record 里的列表成员是引用相等。
 `DeepSeekSearchMappingRules` 锁引用 map、结果块拼接、URL 去重与空字段省略。
 判据 T637–T640，`Dsh.Infra.Tests` 360 → **364/364**，手工变异 4/4。
 共享来源的 snippet 字段改为可空。
+
+### 906. web/web-fetch-http：请求 URL 与内容类型策略
+
+`WebFetchPolicyRules` 锁 http(s)、凭据、长度、同源、内容类型与 charset。
+判据 T641–T644，`Dsh.Infra.Tests` 364 → **368/368**，手工变异 4/4。
+同一错误码还要钉文案，不然长度门会假绿。

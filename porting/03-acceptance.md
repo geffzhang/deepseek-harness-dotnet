@@ -11115,3 +11115,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `WebSearchSource.Snippet` 由 `string` 改成 `string?`，让 DeepSeek 无引用时能省略 snippet；Exa 的判据跟着复跑通过。
 - ⚠️ cited_text 的准入只看长度，不 trim；全空白引用也会进 map。
 - ⚠️ 本片只落纯映射，不落 HTTP、鉴权与错误分类；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §906 web/web-fetch-http：请求 URL 与内容类型策略（2026-12-08）
+- 新增 `WebFetchPolicyRules`：http(s) 限制、凭据拒绝、长度上限、同源、内容类型与 charset 提取。
+- 判据 T641–T644；`Dsh.Infra.Tests` **364 → 368/368**，构建 0 警告 0 错误。
+- 手工变异 4/4：M631/M632→T641、M633→T642、M634→T643。
+- ⚠️ M633 首轮假绿：超长串本身也不是 URL，仍报 `WEB_INVALID_URL`；判据补上「exceeds the maximum length」文案后才咬住。
+- ⚠️ 本片只落请求前纯策略，不落 DNS、重定向与解码器；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
