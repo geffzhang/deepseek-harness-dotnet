@@ -58578,3 +58578,9 @@ IANA 验证用规范形状加已知 ID 集合，显式拒绝 Etc/UTC。
 `ImageEncodingRules` 锁质量阶梯、WebP effort、惰性候选执行与耗尽结果识别。
 判据 T573–T576，`Dsh.Infra.Tests` 296 → **300/300**，手工变异 4/4。
 「恰好等于上限」必须有独立样本。
+
+### 890. settings/settings：结构化密钥脱敏纯规则
+
+`SettingsRedactionRules` 锁 schema 引导的密钥删除、路径记录与插槽去重。
+判据 T577–T580，`Dsh.Infra.Tests` 300 → **304/304**，手工变异 4/4。
+union 每一支都要走，缺席值按代码语义判。
