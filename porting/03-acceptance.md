@@ -10804,3 +10804,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T453–T456；`Dsh.Session.Tests` **393 → 397/397**，构建 0 警告 0 错误。
 - 手工变异 4/4：M447→T453、M448→T453、M449→T454、M450→T455。
 - ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。
+
+## §861 session-telemetry-otel：反馈授权与模式映射（2026-12-07）
+- 新增 `SessionTelemetryRules`：`feedback/record` 必须落在继承点之后；`feedback/message-put/delete` 必须指向本会话；其他事件不算反馈；模式缺省 feedback-only，未知字面量拒绝，共享口径闭合。
+- 判据 T457–T460；`Dsh.Session.Tests` **397 → 401/401**，构建 0 警告 0 错误。
+- 手工变异 4/4：M451→T457、M452→T458、M453→T459、M454→T460。
+- ⚠️ 继承边界是 `< inheritedEventCount`，等于边界的第一条本会话事件算 own feedback；本片首版判据误用等于边界，已按上游语义修正。
+- ⚠️ 本片源码有改动（`Dsh.Session` 纯逻辑），AOT 不因本片重验；全量沿用 §791 合成结果 **8988/13/0**。`N008` accepted 不改。

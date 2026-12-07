@@ -58400,3 +58400,10 @@ M441 首轮因只判「抛错」假绿，补原因判据后转红。
 `SessionTitleFirstPromptPolicy` 逐字生成系统提示，分别用 targetWords / targetCjkCharacters；
 推理强度选第一项；空请求在框架之前拒绝，且只用第一条已选中的人类消息。
 判据 T453–T456，`Dsh.Session.Tests` 393 → **397/397**，手工变异 4/4。
+
+### 861. session-telemetry-otel：反馈授权与模式映射
+
+`SessionTelemetryRules` 只认继承点后的 feedback/record 和本会话的 message feedback；
+缺省 feedback-only，未知模式拒绝，共享口径闭合。
+判据 T457–T460，`Dsh.Session.Tests` 397 → **401/401**，手工变异 4/4。
+继承边界是严格小于，等于边界的第一条算 own feedback。
