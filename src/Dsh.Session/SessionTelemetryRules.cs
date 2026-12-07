@@ -19,6 +19,12 @@ public static class SessionTelemetryRules
     /// <summary>默认策略是 feedback-only。</summary>
     public const SessionTelemetryMode DefaultMode = SessionTelemetryMode.FeedbackOnly;
 
+    /// <summary>缺省的 SDK 完整停机等待上限。</summary>
+    public const int DefaultShutdownTimeoutMillis = 3000;
+
+    /// <summary>Node 定时器上限，也是本协议允许的最大停机等待。</summary>
+    public const int MaxTimerDelayMillis = 2_147_483_647;
+
     /// <summary>
     /// 只有本会话在继承点之后的显式反馈才授权重放；fork 继承的事件不算。
     /// </summary>
@@ -67,6 +73,59 @@ public static class SessionTelemetryRules
         SessionTelemetryMode.FeedbackOnly => "feedback-only",
         SessionTelemetryMode.Disabled => "disabled",
         _ => throw new ArgumentOutOfRangeException(nameof(mode), $"session-telemetry-otel: unsupported mode \"{mode}\""),
+    };
+
+    /// <summary>DISABLED 不读任何 transport 配置；上传模式缺省等待 3000ms。</summary>
+    public static int ShutdownTimeoutFor(SessionTelemetryMode mode, int? shutdownTimeoutMillis) =>
+        (int)ShutdownTimeoutMillisFor(mode, shutdownTimeoutMillis);
+
+    /// <summary>校验用的宽类型版本，能表达超过定时器上限的非法值。</summary>
+    public static long ShutdownTimeoutMillisFor(SessionTelemetryMode mode, long? shutdownTimeoutMillis) =>
+        mode == SessionTelemetryMode.Disabled || shutdownTimeoutMillis is null
+            ? DefaultShutdownTimeoutMillis
+            : shutdownTimeoutMillis.Value;
+
+    /// <summary>验证上传配置；DISABLED 直接返回，不读任何 transport 项。</summary>
+    public static void ValidateUploadConfig(
+        SessionTelemetryMode mode,
+        string? url,
+        int? maxExportBatchSize,
+        long? shutdownTimeoutMillis)
+    {
+        if (mode == SessionTelemetryMode.Disabled) return;
+        if (string.IsNullOrEmpty(url))
+        {
+            throw new ArgumentException(
+                "session-telemetry-otel: exporter.url is required (the full OTLP logs endpoint)");
+        }
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed))
+        {
+            throw new ArgumentException($"session-telemetry-otel: exporter.url is not a valid URL: \"{url}\"");
+        }
+        if (parsed.Scheme is not ("http" or "https"))
+        {
+            throw new ArgumentException($"session-telemetry-otel: exporter.url must be http(s), got {parsed.Scheme}");
+        }
+        if (maxExportBatchSize is < 1)
+        {
+            throw new ArgumentException(
+                $"session-telemetry-otel: processor.maxExportBatchSize must be a positive integer, got {maxExportBatchSize}");
+        }
+        var shutdown = ShutdownTimeoutMillisFor(mode, shutdownTimeoutMillis);
+        if (shutdown <= 0 || shutdown > MaxTimerDelayMillis)
+        {
+            throw new ArgumentException(
+                $"session-telemetry-otel: shutdownTimeoutMillis must be a positive finite number no greater than {MaxTimerDelayMillis}, got {shutdown}");
+        }
+    }
+
+    /// <summary>把 Service Definition 的三级词汇映射到 OTel SeverityNumber。</summary>
+    public static int SeverityNumber(string severity) => severity switch
+    {
+        "info" => 9,
+        "warn" => 13,
+        "error" => 17,
+        _ => throw new ArgumentOutOfRangeException(nameof(severity), $"session-telemetry-otel: unsupported severity \"{severity}\""),
     };
 
     private static bool TryNumber(JsonValue value, out double number)

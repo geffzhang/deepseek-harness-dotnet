@@ -58492,3 +58492,9 @@ linux 还要 chooser 与非空显示变量。PATH 探测跳过空段且要求可
 `AppCmdlineRules` 锁参数快照、commander 错误形状、递归 action 与递归 exit/输出配置。
 判据 T513–T516，`Dsh.Cmdline.Tests` 444 → **448/448**，手工变异 4/4。
 AOT 禁反射，错误识别改 `ICommanderErrorLike` 接口形状。
+
+### 876. session/session-telemetry-otel：上传配置与严重度
+
+扩展 `SessionTelemetryRules`：DISABLED 不读 transport，上传 URL 必须 http(s)，
+批次下界 1，停机上限 2147483647，严重度 9/13/17。
+判据 T521–T524，`Dsh.Session.Tests` 401 → **405/405**，手工变异 4/4。
