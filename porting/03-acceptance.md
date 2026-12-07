@@ -11070,3 +11070,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ record 的 `IReadOnlyList` 成员是引用相等；断言要逐字段比 `Lines`，不能整条 record 比。
 - ⚠️ 首版夹具的集合表达式缺目标类型、M606 用 `if (false)` 触发 CS0162，都是编译红，不算有效红。
 - ⚠️ 本片只落文本比较，不落 capture/git/recorder 装配；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §900 document/office-to-pdf：配置解析与门禁（2026-12-07）
+- 新增 `OfficeToPdfConfigRules`：部署默认值、正数字段范围、绝对字体目录、回退组与源容量门禁。
+- 判据 T617–T620；`Dsh.Infra.Tests` **340 → 344/344**，构建 0 警告 0 错误。
+- 手工变异 4/4：M607→T617、M608→T618、M609→T619、M610→T620。
+- ⚠️ 字体目录按 `Path.IsPathFullyQualified` 判绝对；上游 `node:path.isAbsolute` 是宿主平台语义。
+- ⚠️ 本片只落构造前配置，不落 LibreOffice 转换、队列与输出门禁；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

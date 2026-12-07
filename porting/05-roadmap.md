@@ -58638,3 +58638,9 @@ base64 特殊字符与非规范 URI 都要有专门样本。
 `WorkspaceTextComparisonRules` 锁末尾换行、3 行上下文 hunk、hunk 合并与超时粗化。
 判据 T613–T616，`Dsh.Infra.Tests` 336 → **340/340**，手工变异 4/4。
 record 里的列表成员是引用相等。
+
+### 900. document/office-to-pdf：配置解析与门禁
+
+`OfficeToPdfConfigRules` 锁部署默认值、数值范围、字体目录与回退组、源容量门禁。
+判据 T617–T620，`Dsh.Infra.Tests` 340 → **344/344**，手工变异 4/4。
+绝对路径按宿主平台语义判定。
