@@ -10971,3 +10971,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T557–T560；`Dsh.Infra.Tests` **284 → 288/288**，构建 0 警告 0 错误。
 - 手工变异 4/4：M547→T557/T558/T559、M548→T557/T558/T559、M549→T560、M550→T560。
 - ⚠️ 本片只落解析与规范化，不落时区计算、下次触发与 DST；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §886 workflow/workflow：致命错误分类与监听器渲染（2026-12-07）
+- 扩展 `WorkflowError` 的 `Fatal`/`Name`；新增 `WorkflowErrorRules` 的错误码闭合集、`IsFatal` 与 `RenderListenerError`。
+- 判据 T561–T564；`Dsh.Tools.Tests` **1219 → 1223/1223**（1 skip），构建 0 警告 0 错误。
+- 手工变异 4/4：M551→T561/T563、M552→T562、M553→T562、M554→T564。
+- ⚠️ 致命性必须是 `instanceof WorkflowError && Fatal`，不能用鸭子类型；伪造 Fatal 属性的对象必须被拒。
+- ⚠️ 本片只落错误与监听器 containment，不落引擎事件分发与 run 生命周期；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

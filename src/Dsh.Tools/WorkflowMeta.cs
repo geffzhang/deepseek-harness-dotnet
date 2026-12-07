@@ -5,10 +5,17 @@ namespace Dsh.Tools;
 /// <summary>workflow 领域的错误（上游 <c>@deepseek-ai/dsh-workflow</c> 的 <c>WorkflowError</c>）。</summary>
 /// <param name="Message">面向人的说明。</param>
 /// <param name="Code">稳定的错误码（如 <c>META_INVALID</c>）。</param>
-public sealed class WorkflowError(string message, string code) : Exception(message)
+/// <param name="Fatal">组合器是否必须重新抛出，而不是把条目映射为 null。</param>
+public sealed class WorkflowError(string message, string code, bool fatal = true) : Exception(message)
 {
     /// <summary>稳定的错误码。</summary>
     public string Code { get; } = code;
+
+    /// <summary>组合器是否必须重新抛出。</summary>
+    public bool Fatal { get; } = fatal;
+
+    /// <summary>错误类型在诊断里呈现的名字。</summary>
+    public string Name => "WorkflowError";
 }
 
 /// <summary>一条工作流阶段（上游 <c>WorkflowPhase</c>）。</summary>

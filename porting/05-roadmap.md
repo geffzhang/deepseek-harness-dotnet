@@ -58554,3 +58554,9 @@ IANA 验证用规范形状加已知 ID 集合，显式拒绝 Etc/UTC。
 `CronRules` 锁五字段解析、规范拼写幂等、star 标记、Sunday 折叠与非法字段拒绝。
 判据 T557–T560，`Dsh.Infra.Tests` 284 → **288/288**，手工变异 4/4。
 不落时区计算、下次触发与 DST。
+
+### 886. workflow/workflow：致命错误分类与监听器渲染
+
+`WorkflowErrorRules` 锁错误码闭合集、真实 WorkflowError 的 Fatal 判定与监听器错误渲染。
+判据 T561–T564，`Dsh.Tools.Tests` 1219 → **1223/1223**（1 skip），手工变异 4/4。
+鸭子类型的 Fatal 不算；渲染失败落固定标签。
