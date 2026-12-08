@@ -58787,3 +58787,9 @@ spawn 前读取不推进游标，runnerFailed 抑制 denial。
 `CredentialLocalSpecRules` 锁默认文档路径、显式 path 优先与 null-only 默认值。
 判据 T709–T712，`Dsh.Infra.Tests` 416 → **420/420**，手工变异 4/4。
 空 path 也是显式；debounce 的 0 与负数保留。
+
+### 925. settings：层级合并与路径编辑
+
+`SettingsEditRules` 锁 plain object 递归合并、路径 set/unset 与 schema default。
+判据 T713–T716，`Dsh.Infra.Tests` 420 → **424/424**，手工变异 4/4。
+JS 数组扩展与 Dictionary 缺键语义都要显式对齐。

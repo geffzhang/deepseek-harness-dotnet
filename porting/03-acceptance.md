@@ -11251,3 +11251,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `null` 才是缺席；空字符串 path 仍作为显式 path，且 home 解析器完全不被调用。
 - ⚠️ debounce 的 `0` 与负数都保留，不做正数钳制；路径分隔符随宿主，判据用 `Path.Combine` 期望值。
 - ⚠️ 首轮曾带出 T502 偶发红，修正探针后基线 420/420，不归因于本片。全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §925 settings：层级合并与路径编辑（2026-12-08）
+- 新增 `SettingsEditRules`：plain object 递归合并、路径 set/unset、schema default 补中间节点、异常值标签与成员读取。
+- 判据 T713–T716；`Dsh.Infra.Tests` **420 → 424/424**；手工变异 4/4（M702–M705）；全解决方案构建 0 警告 0 错误。
+- ⚠️ JS 数组末尾赋值会扩展，C# `ArrayList` 要显式 Add；Dictionary 缺键不抛，要 TryGetValue。
+- ⚠️ schema default 只在缺席中间节点生效；数组 `index == length` 仅 set 且无 rest 时合法。
+- ⚠️ M704 一轮带出 T502 偶发红，恢复后基线 424/424，不归因。全量沿用 **8988/13/0**。`N008` accepted 不改。
