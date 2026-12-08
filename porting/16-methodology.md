@@ -2402,6 +2402,17 @@ provider id 原样保留，不跟着小写。
 前者 `LSP_INVALID_PROVIDER`，后者 `LSP_CONFLICT`，
 只判「有没有这个键」会把两条吞成一条。
 
+## §919 追加：先 grep 同名类型，再写新类型
+
+写规则前 `GoalRoundSource` 已在 `Dsh.Goal.Domain` 落过；
+按上游字段名另造一个同名 record，编译直接撞名。
+另外 AOT 工程里 `JsonSerializer.Serialize<string>` 会报 IL2026/IL3050；
+逐字符写 JSON 字符串引用才是本仓可用的 `JSON.stringify` 等价物。
+提示文本里的 objective 必须当成**一个数据值**引用：
+多行与 `</goal_round>` 都不能提前闭合标签。
+
+**同族**：§914（转义器逐字钉）、§918（路由键与品牌 id 是两个收敛层）。
+
 **同族**：§917（同键不同语义）、§916（规范化与比较器要一起打）。
 
 **同族**：§913（照抄边界先问会不会死循环）、§916（变异打到规范化之前就没落差）。

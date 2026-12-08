@@ -11209,3 +11209,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 注册是 all-or-nothing：先规范化与重复/冲突检查，全部通过后才产出路由；dotfile 没有扩展名。
 - ⚠️ 与 §916 的 `renderUri` 不同，这里按**路由键**收敛扩展名，大小写只影响键，不影响原始 provider id。
 - ⚠️ 本片只落纯规则，不落 LSP service 生命周期与真 provider；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §919 goal/goal-round-driver：续跑提示与回合身份（2026-12-08）
+- 新增 `GoalRoundRules`：续跑提示、JSON 字面量引用、回合来源/身份、排队记录全等与日志值渲染。
+- 判据 T689–T692；`Dsh.Goal.Service.Tests` **26 → 30/30**；手工变异 4/4（M678–M681）；全解决方案构建 0 警告 0 错误。
+- ⚠️ 判重抓到 `GoalRoundSource` 已在 `Dsh.Goal.Domain` 落过；本片复用它，不另造同名来源。
+- ⚠️ `JsonSerializer.Serialize<string>` 在本仓 AOT 分析器下报 IL2026/IL3050，改用逐字符 JSON 字符串引用（等价 `JSON.stringify`）。
+- ⚠️ 本片只落纯规则，不落 driver 与 agent 生命周期；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

@@ -58751,3 +58751,9 @@ blob 长度按 UTF-16 码元，HTML 字符不转义。
 `LspExtensionRules` 锁扩展名规范化、all-or-nothing 校验与结构化错误码。
 判据 T685–T688，`Dsh.Infra.Tests` 404 → **408/408**，手工变异 4/4。
 dotfile 无扩展名；重复与跨 provider 冲突分别拦。
+
+### 919. goal/goal-round-driver：续跑提示与回合身份
+
+`GoalRoundRules` 锁提示文本、AOT 安全的 objective 引用与回合身份全等。
+判据 T689–T692，`Dsh.Goal.Service.Tests` 26 → **30/30**，手工变异 4/4。
+复用已落的 `GoalRoundSource`，不另造同名来源。
