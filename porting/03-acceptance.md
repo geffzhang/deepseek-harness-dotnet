@@ -11272,3 +11272,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 指令行与文档标记先拒；key 必须是可寻址引用名，value 必须是非空字符串标量。
 - ⚠️ 空行保持空行，尾换行形状逐字保留；YAML 指令引发的 `InvalidOperationException` 也按「不认识」处理。
 - ⚠️ 本片只落识别与文本重写，不落锁、原子替换与 provider 服务；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §928 credentials-local：文档解析（2026-12-08）
+- 新增 `CredentialsDocumentParser`：空文档、版本门禁、refs/records 双 key space 与 ignoredKeys。
+- 判据 T725–T728；`Dsh.Config.Tests` **132 → 136/136**；手工变异 4/4（M714–M717）；全解决方案构建 0 警告 0 错误。
+- ⚠️ YAML 整数标量在本仓表示模型里是 long，版本的 int/double/long 三种数字形态都要认。
+- ⚠️ refs 是可寻址引用名 + 非空字符串；records 用 `<lowercase-scope>/<lowercase-id>` 与 kind+白名单字段；未知顶层键只报告不拒绝。
+- ⚠️ 本片只落解析门禁，不落 YAML 语法错误逐字诊断、文件锁与 provider 服务；全量沿用 **8988/13/0**。`N008` accepted 不改。

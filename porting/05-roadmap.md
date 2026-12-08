@@ -58805,3 +58805,9 @@ JS 数组扩展与 Dictionary 缺键语义都要显式对齐。
 `CredentialMigrationRules` 锁 flat layout 的严格识别与逐字缩进。
 判据 T721–T724，`Dsh.Config.Tests` 128 → **132/132**，手工变异 4/4。
 空行与尾换行形状都算字节契约。
+
+### 928. credentials-local：文档解析
+
+`CredentialsDocumentParser` 锁版本门禁、refs/records 双 key space 与 ignoredKeys。
+判据 T725–T728，`Dsh.Config.Tests` 132 → **136/136**，手工变异 4/4。
+YAML 整数标量按 long 处理；顶层外来键只报告。
