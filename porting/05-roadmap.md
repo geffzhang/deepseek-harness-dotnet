@@ -58710,3 +58710,8 @@ iso-8859-1 走 windows-1252。
 `MafTelemetryDecorator.RunCoreAsync` 补 `run:start`／`run:end`。
 判据 T661–T663，`Dsh.Agent.Maf.Tests` 57 → **60/60**，手工变异 3/3。
 旧余账里的 D4 与 AIFunction 两族按 §342/§341 实测已落。
+
+### 912. N006 Native AOT 真发布探针（只读/阻塞）
+
+ILCompiler 11 已缓存、AOT 分析器过；链接缺 `advapi32.lib`。
+阻塞从「编译器版本」变为「Windows SDK 链接库」，零代码改动。

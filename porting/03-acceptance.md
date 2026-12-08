@@ -11160,3 +11160,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T661–T663；`Dsh.Agent.Maf.Tests` **57 → 60/60**；手工变异 3/3（M651 删 start、M652 删 end、M653 吞拒绝）。
 - ⚠️ 全解决方案冷构建 **0 警告 0 错误**；全量沿用 §791 合成 **8988/13/0**。
 - ⚠️ 仍余：`N006` 的 Native AOT 发布构建、跨边界降级记录，以及 `Boot.cs` 四个输入来源；本片不冒充收口。
+
+## §912 N006 Native AOT 真发布探针（2026-12-08，只读/阻塞）
+- 上一轮记录的「ILCompiler 11 缺失」已过期：本机 `~/.nuget/packages/microsoft.dotnet.ilcompiler` 现有 **11.0.0**，SDK 为 GA **11.0.100**。
+- 临时最小 exe 引用 `Dsh.Agent.Maf`，用 `JsonTypeInfo<List<AIContent>>` 显式重载避开 IL2026/IL3050；托管编译与 AOT 分析器均过。
+- 发布进入 `Generating native code` 后停在 `LINK : fatal error LNK1181: 无法打开输入文件“advapi32.lib”`；本机找不到 Windows SDK 的 `Lib` 目录，链接门仍不可解。
+- 本片 `src`／`test` 零改动、零新增判据、零变异；`N006` 保持 `accepted`，不因探针前进而标 `resolved`。
+- ⚠️ 不要再把「ILCompiler 11 缺失」当当前阻塞；当前阻塞是 **Windows SDK 链接库缺失**。
