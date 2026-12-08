@@ -11237,3 +11237,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 本仓 `CollectedOutput` 没有 spillPath，渲染入口用专属 `BashRenderResult`/`BashRenderOutput`，不改执行侧类型。
 - ⚠️ 退出状态必须最后；`stopped` 在 signal/exit 之前；升级提示只在组合公告 escalation 时出现。
 - ⚠️ 本片只落纯渲染，不落 shell/terminal 服务；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §923 shell/tool-bash：后台作业结算与输出源（2026-12-08）
+- 新增 `BashJobRules`：killed/completed 结算、沙箱终态注释、stdout-first 惰性输出源。
+- 判据 T705–T708；`Dsh.Tools.Tests` **1227 → 1231/1231**（1 skip）；手工变异 4/4（M694–M697）；全解决方案构建 0 警告 0 错误。
+- ⚠️ killed 保持 killed，不因无信号或零退出降级；非零退出仍是 completed + detail。
+- ⚠️ spawn 之前拉流返回空文本、原 offset、lossy=false，绝不推进模型游标；runnerFailed 抑制 denial 与 hint。
+- ⚠️ 本片只落纯规则，不落 jobs 注册与进程启动；全量沿用 **8988/13/0**。`N008` accepted 不改。
