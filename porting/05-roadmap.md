@@ -58745,3 +58745,9 @@ blob 长度按 UTF-16 码元，HTML 字符不转义。
 `BashLocalConfigRules` 锁四项环境覆盖、默认预算与正有限/grace 上界。
 判据 T681–T684，`Dsh.Infra.Tests` 400 → **404/404**，手工变异 4/4。
 只有 grace 受 setTimeout 上界约束。
+
+### 918. lsp/lsp：扩展名注册路由
+
+`LspExtensionRules` 锁扩展名规范化、all-or-nothing 校验与结构化错误码。
+判据 T685–T688，`Dsh.Infra.Tests` 404 → **408/408**，手工变异 4/4。
+dotfile 无扩展名；重复与跨 provider 冲突分别拦。

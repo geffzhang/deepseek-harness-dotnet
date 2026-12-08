@@ -11202,3 +11202,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `GIT_PAGER` 在 `AppBootEnvRules` 里是凭据清洗名单，这里是终端体验覆盖；两者语义不同，不是重复判据。
 - ⚠️ `maxTimeoutMs` 只有正有限约束，不受 `setTimeout` 上界约束；只有 `graceMs` 受 `Timeouts.MaxTimerDelayMs` 限制。
 - ⚠️ 本片只落配置门禁，不落 shell 执行与 subprocess；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §918 lsp/lsp：扩展名注册路由（2026-12-08）
+- 新增 `LspExtensionRules`：finalExtension、扩展名规范化、结构化错误码与注册全量校验。
+- 判据 T685–T688；`Dsh.Infra.Tests` **404 → 408/408**；手工变异 4/4（M674–M677）；全解决方案构建 0 警告 0 错误。
+- ⚠️ 注册是 all-or-nothing：先规范化与重复/冲突检查，全部通过后才产出路由；dotfile 没有扩展名。
+- ⚠️ 与 §916 的 `renderUri` 不同，这里按**路由键**收敛扩展名，大小写只影响键，不影响原始 provider id。
+- ⚠️ 本片只落纯规则，不落 LSP service 生命周期与真 provider；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
