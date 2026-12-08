@@ -11286,3 +11286,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M718 首轮假绿：空文档初值已带 version，必须同时拿掉初值和编辑重盖才咬住。
 - ⚠️ records 必须整条替换：浅合并会把旧 kind/字段残留到新记录里。
 - ⚠️ **已知缺口**：本仓走 YamlConfig 事件层，重写会丢注释与原有排版；上游的 comment-preserving mutable tree 未落。此片只锁章节写入、删除与版本戳。全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §930 credentials-local：api-key 落盘前校验（2026-12-08）
+- 新增 `CredentialRecordValidation`：空 key、env 名语法、非空 env 值与 env 缺席语义。
+- 判据 T733–T736；`Dsh.Config.Tests` **140 → 144/144**；手工变异 4/4（M722–M725）；全解决方案构建 0 警告 0 错误。
+- ⚠️ env 名直接复用 `CredentialGrammar.Ref`，不复制正则也不改写异常类型；env 缺席是合法形状，只有存在时逐项校验。
+- ⚠️ M722 用不可能的 pattern 会让编译红，不算有效红；改成恒假条件后才咬住。
+- ⚠️ 本片只落写前门禁，不落 provider 的 set/unset 服务；全量沿用 **8988/13/0**。`N008` accepted 不改。

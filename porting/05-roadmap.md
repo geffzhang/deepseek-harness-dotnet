@@ -58817,3 +58817,9 @@ YAML 整数标量按 long 处理；顶层外来键只报告。
 `CredentialsDocumentEditor` 锁 refs 写删、records 整条替换与版本戳。
 判据 T729–T732，`Dsh.Config.Tests` 136 → **140/140**，手工变异 4/4。
 已知缺口：事件层 Dump 不保留注释与排版，待 comment-preserving 树。
+
+### 930. credentials-local：api-key 落盘前校验
+
+`CredentialRecordValidation` 锁空 key、env 名语法、非空 env 值与 env 缺席语义。
+判据 T733–T736，`Dsh.Config.Tests` 140 → **144/144**，手工变异 4/4。
+env 名复用 CredentialGrammar.Ref；编译红不算有效红。
