@@ -11265,3 +11265,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 共享引用不是环：visiting 集合必须在退出时移除；不移除会把 DAG 误判成环。
 - ⚠️ 对象里的 undefined 是稀疏缺席，数组里的 undefined 是错误；路径文案逐字带 `.` 与 `[i]`。
 - ⚠️ 本片只落写入门禁，不落配置服务与持久化；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §927 credentials-local：flat 文档迁移识别（2026-12-08）
+- 新增 `CredentialMigrationRules`：严格识别 pre-release flat layout，逐字缩进成 version:1/refs。
+- 判据 T721–T724；`Dsh.Config.Tests` **128 → 132/132**；手工变异 4/4（M710–M713）；全解决方案构建 0 警告 0 错误。
+- ⚠️ 指令行与文档标记先拒；key 必须是可寻址引用名，value 必须是非空字符串标量。
+- ⚠️ 空行保持空行，尾换行形状逐字保留；YAML 指令引发的 `InvalidOperationException` 也按「不认识」处理。
+- ⚠️ 本片只落识别与文本重写，不落锁、原子替换与 provider 服务；全量沿用 **8988/13/0**。`N008` accepted 不改。

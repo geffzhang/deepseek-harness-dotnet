@@ -58799,3 +58799,9 @@ JS 数组扩展与 Dictionary 缺键语义都要显式对齐。
 `SettingsShapeRules` 锁 JSON 数据、有限数、循环引用与 undefined 的两种语义。
 判据 T717–T720，`Dsh.Infra.Tests` 424 → **428/428**，手工变异 4/4。
 共享引用不是环，退出 visiting 必须移除。
+
+### 927. credentials-local：flat 文档迁移识别
+
+`CredentialMigrationRules` 锁 flat layout 的严格识别与逐字缩进。
+判据 T721–T724，`Dsh.Config.Tests` 128 → **132/132**，手工变异 4/4。
+空行与尾换行形状都算字节契约。

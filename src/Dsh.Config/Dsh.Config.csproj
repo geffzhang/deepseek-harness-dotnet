@@ -26,6 +26,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Loader\Dsh.Loader.csproj" />
+    <!-- §926：flat credentials 迁移识别复用唯一的引用名语法，不另写一套正则。 -->
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
   </ItemGroup>
 
   <ItemGroup>
