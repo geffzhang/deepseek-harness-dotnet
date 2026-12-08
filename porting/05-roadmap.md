@@ -58823,3 +58823,9 @@ YAML 整数标量按 long 处理；顶层外来键只报告。
 `CredentialRecordValidation` 锁空 key、env 名语法、非空 env 值与 env 缺席语义。
 判据 T733–T736，`Dsh.Config.Tests` 140 → **144/144**，手工变异 4/4。
 env 名复用 CredentialGrammar.Ref；编译红不算有效红。
+
+### 931. client/ui-primitives：代码文件类型分类
+
+`CodeFileTypes` 锁代码类型集合、链接扩展名与文件分类优先级。
+判据 T737–T740，`Dsh.Infra.Tests` 428 → **432/432**，手工变异 4/4。
+Flutter 上下文需要 pubspec basename 与 `flutter:` 子串同时成立。
