@@ -19,15 +19,11 @@ public sealed class SdkProductionWiringTests
     [Fact]
     public async Task T2423TheProductionFactoryWiresTheResumeAndDirectorySetHandlers()
     {
-        var ctx = new Context();
-        var llm = new LlmRuntime(ctx);
-        llm.RegisterAdapter(["mock"], new MinimalAdapter());
-        _ = new AgentRegistry(ctx);
-
+        var ctx = CreateContext();
         var pair = Pair.Create();
-        var dispatcher = new SdkRequestDispatcher(SdkServer.CreateHandlers(ctx));
-        pair.A.OnRequest((method, parameters) => dispatcher.HandleAsync(method, parameters));
-        pair.Start();
+        var host = new SdkJsonRpcHost(ctx, pair.AInput, pair.AOutput);
+        host.Start();
+        pair.B.Start();
         try
         {
             Assert.Equal(
@@ -50,9 +46,92 @@ public sealed class SdkProductionWiringTests
         }
         finally
         {
+            host.Dispose();
             pair.Close();
             await ctx.Fiber.DisposeAsync();
         }
+    }
+
+    [Fact]
+    public async Task NotificationSinkWritesAOneWayFrameWithoutAnId()
+    {
+        var ctx = CreateContext();
+        var pair = Pair.Create();
+        var host = new SdkJsonRpcHost(ctx, pair.AInput, pair.AOutput);
+        var received = new List<(string Method, JsonObject Parameters)>();
+        pair.B.OnNotification((method, parameters) => received.Add((method, parameters)));
+        host.Start();
+        pair.B.Start();
+        try
+        {
+            host.NotificationSink.Notify(
+                "session.status",
+                new JsonObject { ["sessionId"] = "s" });
+
+            Assert.Single(received);
+            Assert.Equal("session.status", received[0].Method);
+            Assert.Equal("{\"sessionId\":\"s\"}", received[0].Parameters.ToJsonString());
+            Assert.Equal(
+                "{\"jsonrpc\":\"2.0\",\"method\":\"session.status\",\"params\":{\"sessionId\":\"s\"}}",
+                pair.AOutput.Chunks[0].TrimEnd('\n'));
+            Assert.DoesNotContain("\"id\"", pair.AOutput.Chunks[0]);
+        }
+        finally
+        {
+            host.Dispose();
+            pair.Close();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task StartIsIdempotentAndDisposeDetachesWithoutOwningTheContextOrStreams()
+    {
+        var ctx = CreateContext();
+        var pair = Pair.Create();
+        var host = new SdkJsonRpcHost(ctx, pair.AInput, pair.AOutput);
+        var notificationSink = host.NotificationSink;
+        try
+        {
+            host.Start();
+            host.Start();
+            Assert.Equal(1, pair.AInput.Subscriptions);
+
+            host.Dispose();
+            host.Dispose();
+            Assert.Equal(0, pair.AInput.Subscriptions);
+
+            var outputCount = pair.AOutput.Chunks.Count;
+            Assert.Throws<ObjectDisposedException>(
+                () => notificationSink.Notify("after.dispose", new JsonObject()));
+            Assert.Equal(outputCount, pair.AOutput.Chunks.Count);
+
+            pair.AInput.Feed("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"shutdown\"}\n");
+            Assert.Equal(outputCount, pair.AOutput.Chunks.Count);
+
+            pair.AOutput.Write("still-open");
+            Assert.Equal("still-open", pair.AOutput.Chunks[^1]);
+
+            var marker = new object();
+            _ = ctx.Provide("after-host", marker);
+            Assert.Same(marker, ctx.Get<object>("after-host"));
+            Assert.Throws<ObjectDisposedException>(host.Start);
+        }
+        finally
+        {
+            host.Dispose();
+            pair.Close();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    private static Context CreateContext()
+    {
+        var ctx = new Context();
+        var llm = new LlmRuntime(ctx);
+        llm.RegisterAdapter(["mock"], new MinimalAdapter());
+        _ = new AgentRegistry(ctx);
+        return ctx;
     }
 
     private sealed class MinimalAdapter : LlmAdapter

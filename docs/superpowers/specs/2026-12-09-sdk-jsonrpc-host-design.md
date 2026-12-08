@@ -27,7 +27,8 @@ one-shot: after disposal it cannot be restarted. `Dispose` closes the transport,
 detaches its input listeners, and rejects in-flight transport requests. It does
 not dispose the supplied streams or the `Context`; the caller owns both.
 `IJsonRpcInput` is push-based, so starting the underlying read loop remains the
-caller's responsibility.
+caller's responsibility. A previously obtained notification sink rejects writes
+after host disposal with `ObjectDisposedException`.
 
 Notification event bridges remain explicit. Callers mount the existing
 `SdkServer.Mount...Bridge` methods with the host's notification sink and retain
