@@ -11216,3 +11216,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 判重抓到 `GoalRoundSource` 已在 `Dsh.Goal.Domain` 落过；本片复用它，不另造同名来源。
 - ⚠️ `JsonSerializer.Serialize<string>` 在本仓 AOT 分析器下报 IL2026/IL3050，改用逐字符 JSON 字符串引用（等价 `JSON.stringify`）。
 - ⚠️ 本片只落纯规则，不落 driver 与 agent 生命周期；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §920 fs/fs-sandbox：路径包含判定（2026-12-08）
+- 新增 `FsContainmentRules`：分隔符边界词法快路径，stat 身份回退辨认别名等价根。
+- 判据 T693–T696；`Dsh.Infra.Tests` **408 → 412/412**；手工变异 4/4（M682–M685）；全解决方案构建 0 警告 0 错误。
+- ⚠️ 词法前缀必须带分隔符：`/worker` 不在 `/work` 下；大小写开关只影响 lexical，根别名仍走 dev/ino。
+- ⚠️ M684 首轮假绿：只有同 dev/ino 正例，补「不同 dev 同 ino」反例后才咬住。
+- ⚠️ stat 由探针注入：缺路径返回 null，非缺失错误原样抛出；本片不接真文件系统与 8.3 别名。全量沿用 **8988/13/0**。`N008` accepted 不改。

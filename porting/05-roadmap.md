@@ -58757,3 +58757,9 @@ dotfile 无扩展名；重复与跨 provider 冲突分别拦。
 `GoalRoundRules` 锁提示文本、AOT 安全的 objective 引用与回合身份全等。
 判据 T689–T692，`Dsh.Goal.Service.Tests` 26 → **30/30**，手工变异 4/4。
 复用已落的 `GoalRoundSource`，不另造同名来源。
+
+### 920. fs/fs-sandbox：路径包含判定
+
+`FsContainmentRules` 锁分隔符边界、大小写开关与 dev/ino 别名回退。
+判据 T693–T696，`Dsh.Infra.Tests` 408 → **412/412**，手工变异 4/4。
+stat 由探针注入；非缺失错误原样抛出。
