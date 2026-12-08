@@ -58793,3 +58793,9 @@ spawn 前读取不推进游标，runnerFailed 抑制 denial。
 `SettingsEditRules` 锁 plain object 递归合并、路径 set/unset 与 schema default。
 判据 T713–T716，`Dsh.Infra.Tests` 420 → **424/424**，手工变异 4/4。
 JS 数组扩展与 Dictionary 缺键语义都要显式对齐。
+
+### 926. settings：写入形状校验
+
+`SettingsShapeRules` 锁 JSON 数据、有限数、循环引用与 undefined 的两种语义。
+判据 T717–T720，`Dsh.Infra.Tests` 424 → **428/428**，手工变异 4/4。
+共享引用不是环，退出 visiting 必须移除。

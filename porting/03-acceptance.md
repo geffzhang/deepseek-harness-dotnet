@@ -11258,3 +11258,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ JS 数组末尾赋值会扩展，C# `ArrayList` 要显式 Add；Dictionary 缺键不抛，要 TryGetValue。
 - ⚠️ schema default 只在缺席中间节点生效；数组 `index == length` 仅 set 且无 rest 时合法。
 - ⚠️ M704 一轮带出 T502 偶发红，恢复后基线 424/424，不归因。全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §926 settings：写入形状校验（2026-12-08）
+- 新增 `SettingsShapeRules`：JSON 数据门禁、有限数、循环引用、稀疏对象与 undefined 数组项。
+- 判据 T717–T720；`Dsh.Infra.Tests` **424 → 428/428**；手工变异 4/4（M706–M709）；全解决方案构建 0 警告 0 错误。
+- ⚠️ 共享引用不是环：visiting 集合必须在退出时移除；不移除会把 DAG 误判成环。
+- ⚠️ 对象里的 undefined 是稀疏缺席，数组里的 undefined 是错误；路径文案逐字带 `.` 与 `[i]`。
+- ⚠️ 本片只落写入门禁，不落配置服务与持久化；全量沿用 **8988/13/0**。`N008` accepted 不改。
