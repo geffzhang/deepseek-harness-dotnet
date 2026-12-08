@@ -11279,3 +11279,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ YAML 整数标量在本仓表示模型里是 long，版本的 int/double/long 三种数字形态都要认。
 - ⚠️ refs 是可寻址引用名 + 非空字符串；records 用 `<lowercase-scope>/<lowercase-id>` 与 kind+白名单字段；未知顶层键只报告不拒绝。
 - ⚠️ 本片只落解析门禁，不落 YAML 语法错误逐字诊断、文件锁与 provider 服务；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §929 credentials-local：ref/record 编辑渲染（2026-12-08）
+- 新增 `CredentialsDocumentEditor`：refs 单键写删、records 整条替换、每次编辑都盖 version=1。
+- 判据 T729–T732；`Dsh.Config.Tests` **136 → 140/140**；手工变异 4/4（M718–M721）；全解决方案构建 0 警告 0 错误。
+- ⚠️ M718 首轮假绿：空文档初值已带 version，必须同时拿掉初值和编辑重盖才咬住。
+- ⚠️ records 必须整条替换：浅合并会把旧 kind/字段残留到新记录里。
+- ⚠️ **已知缺口**：本仓走 YamlConfig 事件层，重写会丢注释与原有排版；上游的 comment-preserving mutable tree 未落。此片只锁章节写入、删除与版本戳。全量沿用 **8988/13/0**。`N008` accepted 不改。

@@ -58811,3 +58811,9 @@ JS 数组扩展与 Dictionary 缺键语义都要显式对齐。
 `CredentialsDocumentParser` 锁版本门禁、refs/records 双 key space 与 ignoredKeys。
 判据 T725–T728，`Dsh.Config.Tests` 132 → **136/136**，手工变异 4/4。
 YAML 整数标量按 long 处理；顶层外来键只报告。
+
+### 929. credentials-local：ref/record 编辑渲染
+
+`CredentialsDocumentEditor` 锁 refs 写删、records 整条替换与版本戳。
+判据 T729–T732，`Dsh.Config.Tests` 136 → **140/140**，手工变异 4/4。
+已知缺口：事件层 Dump 不保留注释与排版，待 comment-preserving 树。
