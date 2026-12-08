@@ -58721,3 +58721,9 @@ ILCompiler 11 已缓存、AOT 分析器过；链接缺 `advapi32.lib`。
 `StrReplaceEditorRules` 锁非重叠偏移、LF 行号、ordinal 比较与参数错误。
 判据 T665–T668，`Dsh.Infra.Tests` 384 → **388/388**，手工变异 4/4。
 空 search 显式拒绝，不照搬上游死循环。
+
+### 914. mcp/mcp-resources：资源结果的模型侧投影
+
+`McpResourceRendering` 锁归属前缀、blob 描述替换与紧凑 JSON。
+判据 T669–T672，`Dsh.Infra.Tests` 388 → **392/392**，手工变异 4/4。
+blob 长度按 UTF-16 码元，HTML 字符不转义。

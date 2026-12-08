@@ -11174,3 +11174,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 上游 `matchOffsets` 传空 search 会死循环；本仓显式拒绝空 search（调用方的 `old_str` 本来就要求非空）。
 - ⚠️ `lineNumbersAt` 只数已经**跨过**的 LF；偏移恰好落在 `\n` 上时仍算前一行，CRLF 的 CR 不换行。
 - ⚠️ 本片只落纯规则，不落工具注册与 fs 服务；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §914 mcp/mcp-resources：资源结果的模型侧投影（2026-12-08）
+- 新增 `McpResourceRendering`：服务器归属前缀、精确 `blob` 键替换、紧凑 JSON 与不 HTML 转义。
+- 判据 T669–T672；`Dsh.Infra.Tests` **388 → 392/392**；手工变异 4/4（M658–M661）；全解决方案构建 0 警告 0 错误。
+- ⚠️ blob 描述里的长度是 JS 的 UTF-16 码元数，C# `string.Length` 正好同口径；非字符串 blob 与大小写近似键不动。
+- ⚠️ 必须 `UnsafeRelaxedJsonEscaping`，否则 `<`/`&` 会被 .NET 写成 `\u003C`／`\u0026`，与上游 JSON.stringify 不同。
+- ⚠️ 本片只落纯渲染，不落 provider 注册与工具执行；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
