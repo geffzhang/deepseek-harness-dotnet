@@ -156,7 +156,7 @@
 | U | 产品 UI（`packages/client` + `apps/web` + `apps/desktop`） | 168,434 | 1,248 | 701 |
 | — | 其余（`scripts/` 工具链 + 未纳入批次的产品能力：experimental / api / extensions / subagent / fs / shell / ssh / mcp / sandbox …） | 580,734 | — | — |
 
-**结论：脊柱 + 测试基建 = 65,606 行，占全仓 10.2%；UI 占 26.1%。首批范围只覆盖脊柱，UI 明确不做。**
+**结论（§935 起范围变更）：**首批脊柱 B0–B5 为 58,405 行；T 测试基建 7,201 行（支撑，不计产品面）；U 全量 UI 为 270,412 行（1,627 文件）；其余产品能力 265,831 行；`scripts/` 44,491 行非产品、不计入产品面。**新口径产品面分母 = 58,405 + 270,412 + 265,831 = 594,648 行，占全仓生产源码 92.0%。** UI 目标改为 **AvaloniaUI 等价移植**，原 React/Electron/Web 技术栈不再逐行复刻；`Dsh.Desktop` 现有壳未等同完成 U。
 
 > 数据可复算：以 `reference-lock.json` 锁定的 commit 为准，重跑 `porting/scripts/count-scale.py --repo <参照仓>`。
 

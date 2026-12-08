@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""复算 00-reference.md 里的规模指纹。
+"""复算 00-reference.md 的规模指纹与新口径产品面分母。
 
 用法：
     python porting/scripts/count-scale.py --repo "E:/GitHub/deepseek-harness"
@@ -8,19 +8,19 @@
   - 生产源码：.ts / .tsx，排除 *.test.ts / *.spec.ts / *.e2e.ts
   - 排除目录：node_modules、dist、build、target、.git、obj、bin、snapshots、website、.pnpm
   - 测试文件：*.spec.ts / *.test.ts / *.e2e.ts
-
-先跑 reference_lock.py check，确认被统计的 commit 就是锁定的那个。
+  - 新范围：B0–B5 + U 全量 UI + 其余产品能力；scripts/ 与 T 测试基建不计入产品面
 """
 import argparse
-import glob
 import os
+import re
+import subprocess
 import sys
 
 EXCLUDE_DIR_PARTS = {"node_modules", "dist", "build", "target", ".git", "obj", "bin",
                      "snapshots", "website", ".pnpm"}
 TEST_SUFFIXES = (".test.ts", ".spec.ts", ".e2e.ts")
+UI_PREFIXES = ("packages/client/", "apps/web/", "apps/desktop/")
 
-# 批次 -> (源码 glob, 用于统计测试文件的包根目录)
 BATCHES = {
     "B0 插件内核": (
         ["vendor/cordis/src/**/*.ts", "vendor/schemastery/src/**/*.ts",
@@ -95,36 +95,31 @@ def count_lines(path):
         return 0
 
 
-def collect_sources(repo, patterns):
-    seen = set()
-    for pat in patterns:
-        for p in glob.glob(os.path.join(repo, pat), recursive=True):
-            if excluded(p) or p in seen:
-                continue
-            if p.endswith(TEST_SUFFIXES):
-                continue
-            seen.add(p)
-    return seen
+def git_files(repo, kinds=("*.ts", "*.tsx")):
+    out = subprocess.check_output(
+        ["git", "-C", repo, "ls-files", "-z", *kinds], text=False)
+    return [p.replace("\\", "/") for p in out.decode("utf-8", "replace").split("\0") if p]
 
 
-def count_tests(repo, roots):
+def pattern_to_re(pattern):
+    text = re.escape(pattern).replace(r"\*\*/", r"(?:.*/)?").replace(r"\*", r"[^/]*")
+    return re.compile("^" + text + "$")
+
+
+def matches(path, patterns):
+    return any(pattern_to_re(pattern).match(path) for pattern in patterns)
+
+
+def count_sources(repo, patterns, all_sources):
+    files = [p for p in all_sources if matches(p, patterns)]
+    return sum(count_lines(os.path.join(repo, p)) for p in files), len(files)
+
+
+def count_tests(repo, roots, all_test_files):
     n = 0
     for root in roots:
-        for base in glob.glob(os.path.join(repo, root)):
-            for pat in ("**/*.spec.ts", "**/*.test.ts", "**/*.e2e.ts"):
-                for p in glob.glob(os.path.join(base, pat), recursive=True):
-                    if not excluded(p):
-                        n += 1
-    return n
-
-
-def count_tests_under(repo, prefixes):
-    n = 0
-    for prefix in prefixes:
-        for pat in ("**/*.spec.ts", "**/*.test.ts", "**/*.e2e.ts"):
-            for p in glob.glob(os.path.join(repo, prefix, pat), recursive=True):
-                if not excluded(p):
-                    n += 1
+        prefix_re = pattern_to_re(root.rstrip("/") + "/**/*")
+        n += sum(1 for p in all_test_files if prefix_re.match(p))
     return n
 
 
@@ -137,40 +132,42 @@ def main():
         print("仓库路径不存在：" + repo)
         return 1
 
+    all_files = [p for p in git_files(repo)
+                 if not excluded(p) and not p.endswith(TEST_SUFFIXES)
+                 and os.path.isfile(os.path.join(repo, p))]
+    all_tests = [p for p in git_files(repo, ("*.spec.ts", "*.test.ts", "*.e2e.ts"))
+                 if not excluded(p)]
+    total_loc = sum(count_lines(os.path.join(repo, p)) for p in all_files)
+
     print("| 批次 | 行数 | 文件 | 测试文件 |")
     print("|---|---|---|---|")
-    spine_loc = spine_files = spine_tests = 0
+    b_loc = t_loc = b_files = t_files = 0
     for name, (patterns, roots) in BATCHES.items():
-        files = collect_sources(repo, patterns)
-        loc = sum(count_lines(p) for p in files)
-        tests = count_tests(repo, roots)
-        print(f"| {name} | {loc:,} | {len(files)} | {tests} |")
-        if name.startswith(("B", "T")):
-            spine_loc += loc
-            spine_files += len(files)
-            spine_tests += tests
+        loc, files = count_sources(repo, patterns, all_files)
+        tests = count_tests(repo, roots, all_tests)
+        print(f"| {name} | {loc:,} | {files} | {tests} |")
+        if name.startswith("B"):
+            b_loc += loc
+            b_files += files
+        if name.startswith("T"):
+            t_loc += loc
+            t_files += files
 
-    total_loc = total_files = total_tests = 0
-    for root, dirs, files in os.walk(repo):
-        dirs[:] = [d for d in dirs if d not in EXCLUDE_DIR_PARTS]
-        for name in files:
-            if not (name.endswith(".ts") or name.endswith(".tsx")):
-                continue
-            if name.endswith(TEST_SUFFIXES):
-                total_tests += 1
-                continue
-            total_loc += count_lines(os.path.join(root, name))
-            total_files += 1
+    ui_all = [p for p in all_files if p.startswith(UI_PREFIXES)]
+    scripts = [p for p in all_files if p.startswith("scripts/")]
+    ui_all_loc = sum(count_lines(os.path.join(repo, p)) for p in ui_all)
+    scripts_loc = sum(count_lines(os.path.join(repo, p)) for p in scripts)
+    other_product_loc = total_loc - b_loc - t_loc - ui_all_loc - scripts_loc
+    product_scope = b_loc + ui_all_loc + other_product_loc
 
     print()
-    print(f"脊柱 B0–B5 + T：{spine_loc:,} 行 / {spine_files} 文件 / {spine_tests} 测试文件")
-    print(f"其余（含 scripts/ 工具链与未纳入批次的产品能力）："
-          f"{total_loc - spine_loc:,} 行")
-    print(f"全仓生产源码：{total_loc:,} 行 / {total_files} 文件")
-    print(f"全仓测试文件：{total_tests}；其中 packages/ 与 apps/ 内 "
-          f"{count_tests_under(repo, ['packages', 'apps'])}")
-    if total_loc:
-        print(f"脊柱占比：{spine_loc / total_loc * 100:.1f}%")
+    print(f"B0–B5：{b_loc:,} 行 / {b_files} 文件")
+    print(f"T 测试基建：{t_loc:,} 行 / {t_files} 文件")
+    print(f"U 全量 UI（packages/client + apps/web + apps/desktop）：{ui_all_loc:,} 行 / {len(ui_all)} 文件")
+    print(f"scripts/：{scripts_loc:,} 行 / {len(scripts)} 文件（不计入产品面）")
+    print(f"其余产品能力：{other_product_loc:,} 行")
+    print(f"新口径产品面分母：{product_scope:,} 行")
+    print(f"新口径产品面占比：{product_scope / total_loc * 100:.1f}%")
     return 0
 
 
