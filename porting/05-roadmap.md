@@ -58829,3 +58829,9 @@ env 名复用 CredentialGrammar.Ref；编译红不算有效红。
 `CodeFileTypes` 锁代码类型集合、链接扩展名与文件分类优先级。
 判据 T737–T740，`Dsh.Infra.Tests` 428 → **432/432**，手工变异 4/4。
 Flutter 上下文需要 pubspec basename 与 `flutter:` 子串同时成立。
+
+### 932. util/time：客户端时区规范化
+
+`TimeZoneRules` 锁 IANA 语法门禁、别名解析与规范名复核；
+宿主 Intl/系统时区库通过注入解析器隔离。
+判据 T741–T744，`Dsh.Infra.Tests` 432 → **436/436**，手工变异 4/4。
