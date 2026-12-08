@@ -58881,3 +58881,9 @@ B0–B5 / T / U 的历史行数逐位不变。
 固定占用与单 profile 编辑。
 判据 T757–T760，`Dsh.Infra.Tests` 448 → **452/452**，手工变异 4/4。
 `reset-all` 只清当前 profile，桌面 macOS/Windows 编辑升到 schemaVersion 2。
+
+### 938. client/shortcuts：偏好文档解析
+
+`ShortcutPreferenceParser` 锁缺失文档、绑定字段、schemaVersion、profile/id 与 v1 chord 门禁。
+判据 T761–T764，`Dsh.Infra.Tests` 452 → **456/456**，手工变异 4/4。
+future 与 invalid 分开；未知字段一律保留原文档。
