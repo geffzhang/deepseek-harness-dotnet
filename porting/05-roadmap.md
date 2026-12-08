@@ -58781,3 +58781,9 @@ stat 由探针注入；非缺失错误原样抛出。
 `BashJobRules` 锁 killed/completed 结算、沙箱终态注释与惰性输出源。
 判据 T705–T708，`Dsh.Tools.Tests` 1227 → **1231/1231**（1 skip），手工变异 4/4。
 spawn 前读取不推进游标，runnerFailed 抑制 denial。
+
+### 924. credentials-local：插件配置解析
+
+`CredentialLocalSpecRules` 锁默认文档路径、显式 path 优先与 null-only 默认值。
+判据 T709–T712，`Dsh.Infra.Tests` 416 → **420/420**，手工变异 4/4。
+空 path 也是显式；debounce 的 0 与负数保留。

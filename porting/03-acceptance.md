@@ -11244,3 +11244,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ killed 保持 killed，不因无信号或零退出降级；非零退出仍是 completed + detail。
 - ⚠️ spawn 之前拉流返回空文本、原 offset、lossy=false，绝不推进模型游标；runnerFailed 抑制 denial 与 hint。
 - ⚠️ 本片只落纯规则，不落 jobs 注册与进程启动；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §924 credentials-local：插件配置解析（2026-12-08）
+- 新增 `CredentialLocalSpecRules`：默认文档路径、显式 path 优先、watch/debounce 的 null-only 默认值。
+- 判据 T709–T712；`Dsh.Infra.Tests` **416 → 420/420**；手工变异 4/4（M698–M701）；全解决方案构建 0 警告 0 错误。
+- ⚠️ `null` 才是缺席；空字符串 path 仍作为显式 path，且 home 解析器完全不被调用。
+- ⚠️ debounce 的 `0` 与负数都保留，不做正数钳制；路径分隔符随宿主，判据用 `Path.Combine` 期望值。
+- ⚠️ 首轮曾带出 T502 偶发红，修正探针后基线 420/420，不归因于本片。全量沿用 **8988/13/0**。`N008` accepted 不改。

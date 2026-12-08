@@ -2445,6 +2445,18 @@ M696 把它改成 lossy=true，判据当场红。
 终态同理：killed 与 completed 是两个 status，
 detail 里有 signal 也不改变 status。
 
+## §924 追加：null 是缺席，空串不是
+
+`config.path ?? default` 的正确判据必须包含 `path: ""`：
+JS 的 `??` 只看 null/undefined，空串会赢。
+把它翻成 `string.IsNullOrEmpty` 就是把上游语义改成了 `||`。
+同理 `debounceMs: 0` 不是「没配」，
+用 `> 0 ? value : 100` 会把一个显式值吞掉。
+路径分隔符这类宿主差异要在期望值里用 `Path.Combine`，
+不要写死 `'/'` 然后误报移植 bug。
+
+**同族**：§921（转义形态逐字钉）、§923（空与丢数据不是一回事）。
+
 **同族**：§922（顺序是协议）、§920（复合恒等式要有负对照）。
 
 **同族**：§921（偶发邻座红不要算进变异战果）、§919（先 grep 同名类型）。
