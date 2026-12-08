@@ -58769,3 +58769,9 @@ stat 由探针注入；非缺失错误原样抛出。
 `PersistentBashTextRules` 锁 ANSI-C 引用、单行包装、标记提取与状态尾注。
 判据 T697–T700，`Dsh.Infra.Tests` 412 → **416/416**，手工变异 4/4。
 多个 start 取最后；空正文不留空行。
+
+### 922. shell/tool-bash：结果渲染与后台交接
+
+`ToolBashRenderRules` 锁 stderr 分节、状态标记顺序与 job 交接文本。
+判据 T701–T704，`Dsh.Tools.Tests` 1223 → **1227/1227**（1 skip），手工变异 4/4。
+渲染输入用专属记录，避免给执行侧 `CollectedOutput` 强加 spillPath。

@@ -11230,3 +11230,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 包装必须单物理行：真实换行会在执行前引出 PS2，污染模型输出；转义顺序是反斜杠→单引号→CR/LF。
 - ⚠️ 多个 start 标记取最后一个；空正文的状态尾注不留空行。M688 一轮曾带出 T502 偶发红，恢复后基线 416/416，不归因于该变异。
 - ⚠️ 本片只落文本纯规则，不落 PTY 与 shell 生命周期；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §922 shell/tool-bash：结果渲染与后台交接（2026-12-08）
+- 新增 `ToolBashRenderRules`：stdout/stderr 分节、截断溢出路径、沙箱拒绝/升级、状态标记顺序、job 晋升与 job_output 通知。
+- 判据 T701–T704；`Dsh.Tools.Tests` **1223 → 1227/1227**（1 skip）；手工变异 4/4（M690–M693）；全解决方案构建 0 警告 0 错误。
+- ⚠️ 本仓 `CollectedOutput` 没有 spillPath，渲染入口用专属 `BashRenderResult`/`BashRenderOutput`，不改执行侧类型。
+- ⚠️ 退出状态必须最后；`stopped` 在 signal/exit 之前；升级提示只在组合公告 escalation 时出现。
+- ⚠️ 本片只落纯渲染，不落 shell/terminal 服务；全量沿用 **8988/13/0**。`N008` accepted 不改。
