@@ -11181,3 +11181,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ blob 描述里的长度是 JS 的 UTF-16 码元数，C# `string.Length` 正好同口径；非字符串 blob 与大小写近似键不动。
 - ⚠️ 必须 `UnsafeRelaxedJsonEscaping`，否则 `<`/`&` 会被 .NET 写成 `\u003C`／`\u0026`，与上游 JSON.stringify 不同。
 - ⚠️ 本片只落纯渲染，不落 provider 注册与工具执行；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §915 lsp/tool-lsp：参数、结果封顶与卡片（2026-12-08）
+- 新增 `LspToolFormatting`：四操作校验、一based→零based、hover/locations 封顶与搜索卡。
+- 判据 T673–T676；`Dsh.Infra.Tests` **392 → 396/396**；手工变异 4/4（M662–M665）；全解决方案构建 0 警告 0 错误。
+- ⚠️ `formatLocations` 先按数量截断并报单/复数省略，再按**含提示在内**的总字符封顶；提示不能越界。
+- ⚠️ 只落 `renderUri` 之前的半边：路径显示为可选 renderer 接缝，默认保留原 URI；`file:` URI 的跨世界解析留后。
+- ⚠️ 本片只落纯规则，不落 LSP provider 与进程；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

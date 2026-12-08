@@ -58727,3 +58727,9 @@ ILCompiler 11 已缓存、AOT 分析器过；链接缺 `advapi32.lib`。
 `McpResourceRendering` 锁归属前缀、blob 描述替换与紧凑 JSON。
 判据 T669–T672，`Dsh.Infra.Tests` 388 → **392/392**，手工变异 4/4。
 blob 长度按 UTF-16 码元，HTML 字符不转义。
+
+### 915. lsp/tool-lsp：参数、结果封顶与卡片
+
+`LspToolFormatting` 锁坐标换算、数量/字符双封顶与搜索卡形状。
+判据 T673–T676，`Dsh.Infra.Tests` 392 → **396/396**，手工变异 4/4。
+`renderUri` 未落，路径显示暂为可选 renderer 接缝。
