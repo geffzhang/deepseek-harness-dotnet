@@ -11314,3 +11314,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `*/n` 保持领头 star；`1-31` 显式范围不保持 star，DOM/DOW 的 AND/OR 语义靠这个 flag。
 - ⚠️ M737 首轮假绿：缺 4/6 字段样本，补上字段数负对照才咬住。
 - ⚠️ 恢复基线时 T502 偶发红，重跑 440/440，不归因。全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §934 schedule：IANA 时区规范化（2026-12-08）
+- 新增 `ScheduleTimeZoneRules` 与带 code 的 `ScheduleInputException`：语法门禁、别名解析、规范名复核。
+- 判据 T749–T752；`Dsh.Infra.Tests` **440 → 444/444**；手工变异 4/4（M738–M741）；全解决方案构建 0 警告 0 错误。
+- ⚠️ 与 §932 的差异在这里：拒绝要带 `invalid_time_zone` code，宿主解析失败与坏规范名是两条不同文案。
+- ⚠️ 记录器异常用显式构造而不是 primary constructor，避免带 cause 的重载触发 CS8862。全量沿用 **8988/13/0**。`N008` accepted 不改。
