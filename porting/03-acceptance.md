@@ -11167,3 +11167,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 发布进入 `Generating native code` 后停在 `LINK : fatal error LNK1181: 无法打开输入文件“advapi32.lib”`；本机找不到 Windows SDK 的 `Lib` 目录，链接门仍不可解。
 - 本片 `src`／`test` 零改动、零新增判据、零变异；`N006` 保持 `accepted`，不因探针前进而标 `resolved`。
 - ⚠️ 不要再把「ILCompiler 11 缺失」当当前阻塞；当前阻塞是 **Windows SDK 链接库缺失**。
+
+## §913 fs/tool-str-replace-editor：匹配偏移与行号（2026-12-08）
+- 新增 `StrReplaceEditorRules`：非重叠匹配偏移、LF 行号、UTF-16 ordinal 比较与必填参数两条错误。
+- 判据 T665–T668；`Dsh.Infra.Tests` **384 → 388/388**；手工变异 4/4（M654–M657）；全解决方案构建 0 警告 0 错误。
+- ⚠️ 上游 `matchOffsets` 传空 search 会死循环；本仓显式拒绝空 search（调用方的 `old_str` 本来就要求非空）。
+- ⚠️ `lineNumbersAt` 只数已经**跨过**的 LF；偏移恰好落在 `\n` 上时仍算前一行，CRLF 的 CR 不换行。
+- ⚠️ 本片只落纯规则，不落工具注册与 fs 服务；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

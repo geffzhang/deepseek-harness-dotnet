@@ -58715,3 +58715,9 @@ iso-8859-1 走 windows-1252。
 
 ILCompiler 11 已缓存、AOT 分析器过；链接缺 `advapi32.lib`。
 阻塞从「编译器版本」变为「Windows SDK 链接库」，零代码改动。
+
+### 913. fs/tool-str-replace-editor：匹配偏移与行号
+
+`StrReplaceEditorRules` 锁非重叠偏移、LF 行号、ordinal 比较与参数错误。
+判据 T665–T668，`Dsh.Infra.Tests` 384 → **388/388**，手工变异 4/4。
+空 search 显式拒绝，不照搬上游死循环。
