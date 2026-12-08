@@ -58874,3 +58874,10 @@ B0–B5 / T / U 的历史行数逐位不变。
 平台键帽/ARIA 与 Web 组合准入。
 判据 T753–T756，`Dsh.Infra.Tests` 444 → **448/448**，手工变异 4/4。
 这是新范围「其余产品能力」的零件层，整模块完成率不因此上浮。
+
+### 937. client/shortcuts：快捷键配置与冲突
+
+`ShortcutConfigurationRules` 锁保留位分类、chord 重叠、覆盖/默认解析、
+固定占用与单 profile 编辑。
+判据 T757–T760，`Dsh.Infra.Tests` 448 → **452/452**，手工变异 4/4。
+`reset-all` 只清当前 profile，桌面 macOS/Windows 编辑升到 schemaVersion 2。
