@@ -58733,3 +58733,9 @@ blob 长度按 UTF-16 码元，HTML 字符不转义。
 `LspToolFormatting` 锁坐标换算、数量/字符双封顶与搜索卡形状。
 判据 T673–T676，`Dsh.Infra.Tests` 392 → **396/396**，手工变异 4/4。
 `renderUri` 未落，路径显示暂为可选 renderer 接缝。
+
+### 916. lsp/tool-lsp：file URI 显示解析
+
+`LspUriRendering` 补 POSIX/Windows/UNC 世界与异常 URI 原文保留。
+判据 T677–T680，`Dsh.Infra.Tests` 396 → **400/400**，手工变异 4/4。
+`FormatLocations` 接上可选 `workspaceUri`，§915 的接缝闭合。

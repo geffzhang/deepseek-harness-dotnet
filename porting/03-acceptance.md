@@ -11188,3 +11188,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `formatLocations` 先按数量截断并报单/复数省略，再按**含提示在内**的总字符封顶；提示不能越界。
 - ⚠️ 只落 `renderUri` 之前的半边：路径显示为可选 renderer 接缝，默认保留原 URI；`file:` URI 的跨世界解析留后。
 - ⚠️ 本片只落纯规则，不落 LSP provider 与进程；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §916 lsp/tool-lsp：file URI 显示解析（2026-12-08）
+- 新增 `LspUriRendering`，补上 §915 留的 renderer 接缝：`FormatLocations` 增加可选 `workspaceUri` 参数。
+- 判据 T677–T680；`Dsh.Infra.Tests` **396 → 400/400**；手工变异 4/4（M666–M669）；全解决方案构建 0 警告 0 错误。
+- 落 POSIX 相对、Windows 盘符与 UNC 世界、大小写折叠的根、根本身为 `.`、`..generated` 不作越界、编码分隔符/NUL 保持原文。
+- ⚠️ M668 首两轮假绿：只改比较器时根已预先小写，没有落差；改成「根不规范化 + 序数比较」才咬住。
+- ⚠️ 本片只落显示解析，不落 LSP provider 与真文件系统；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

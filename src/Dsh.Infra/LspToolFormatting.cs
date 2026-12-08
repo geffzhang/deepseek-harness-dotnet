@@ -31,6 +31,7 @@ public static class LspToolFormatting
         IReadOnlyList<LspLocationInput> locations,
         int maxLocations,
         int maxResultChars,
+        string workspaceUri = "",
         Func<string, string>? renderPath = null)
     {
         ArgumentNullException.ThrowIfNull(locations);
@@ -43,7 +44,7 @@ public static class LspToolFormatting
 
         foreach (var location in shown)
         {
-            var path = renderPath is null ? location.Uri : renderPath(location.Uri);
+            var path = renderPath is not null ? renderPath(location.Uri) : LspUriRendering.RenderUri(location.Uri, workspaceUri);
             if (!index.TryGetValue(path, out var slot))
             {
                 slot = groups.Count;
