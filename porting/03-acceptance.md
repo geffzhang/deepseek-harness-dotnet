@@ -11195,3 +11195,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 落 POSIX 相对、Windows 盘符与 UNC 世界、大小写折叠的根、根本身为 `.`、`..generated` 不作越界、编码分隔符/NUL 保持原文。
 - ⚠️ M668 首两轮假绿：只改比较器时根已预先小写，没有落差；改成「根不规范化 + 序数比较」才咬住。
 - ⚠️ 本片只落显示解析，不落 LSP provider 与真文件系统；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。
+
+## §917 shell/bash-local：环境与预算门禁（2026-12-08）
+- 新增 `BashLocalConfigRules`：四项环境覆盖、五档默认预算、正有限数与 grace 上界。
+- 判据 T681–T684；`Dsh.Infra.Tests` **400 → 404/404**；手工变异 4/4（M670–M673）；全解决方案构建 0 警告 0 错误。
+- ⚠️ `GIT_PAGER` 在 `AppBootEnvRules` 里是凭据清洗名单，这里是终端体验覆盖；两者语义不同，不是重复判据。
+- ⚠️ `maxTimeoutMs` 只有正有限约束，不受 `setTimeout` 上界约束；只有 `graceMs` 受 `Timeouts.MaxTimerDelayMs` 限制。
+- ⚠️ 本片只落配置门禁，不落 shell 执行与 subprocess；全量沿用 §791 合成 **8988/13/0**。`N008` accepted 不改。

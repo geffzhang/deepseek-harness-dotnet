@@ -58739,3 +58739,9 @@ blob 长度按 UTF-16 码元，HTML 字符不转义。
 `LspUriRendering` 补 POSIX/Windows/UNC 世界与异常 URI 原文保留。
 判据 T677–T680，`Dsh.Infra.Tests` 396 → **400/400**，手工变异 4/4。
 `FormatLocations` 接上可选 `workspaceUri`，§915 的接缝闭合。
+
+### 917. shell/bash-local：环境与预算门禁
+
+`BashLocalConfigRules` 锁四项环境覆盖、默认预算与正有限/grace 上界。
+判据 T681–T684，`Dsh.Infra.Tests` 400 → **404/404**，手工变异 4/4。
+只有 grace 受 setTimeout 上界约束。
