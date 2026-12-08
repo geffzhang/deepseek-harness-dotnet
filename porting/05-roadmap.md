@@ -58835,3 +58835,9 @@ Flutter 上下文需要 pubspec basename 与 `flutter:` 子串同时成立。
 `TimeZoneRules` 锁 IANA 语法门禁、别名解析与规范名复核；
 宿主 Intl/系统时区库通过注入解析器隔离。
 判据 T741–T744，`Dsh.Infra.Tests` 432 → **436/436**，手工变异 4/4。
+
+### 933. schedule：cron 五字段规范化
+
+`CronExpressionRules` 锁五字段解析、Sunday 折叠、star flag 保持与最短编码。
+判据 T745–T748，`Dsh.Infra.Tests` 436 → **440/440**，手工变异 4/4。
+领头 star 与显式全范围必须分开钉。
