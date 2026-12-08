@@ -58763,3 +58763,9 @@ dotfile 无扩展名；重复与跨 provider 冲突分别拦。
 `FsContainmentRules` 锁分隔符边界、大小写开关与 dev/ino 别名回退。
 判据 T693–T696，`Dsh.Infra.Tests` 408 → **412/412**，手工变异 4/4。
 stat 由探针注入；非缺失错误原样抛出。
+
+### 921. shell/tool-bash-persistent：命令包装与输出呈现
+
+`PersistentBashTextRules` 锁 ANSI-C 引用、单行包装、标记提取与状态尾注。
+判据 T697–T700，`Dsh.Infra.Tests` 412 → **416/416**，手工变异 4/4。
+多个 start 取最后；空正文不留空行。
