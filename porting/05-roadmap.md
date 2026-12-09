@@ -58906,3 +58906,9 @@ id 唯一、profile 合法、固定绑定非空且不带默认，
 `DiffTotals` 锁行终止规则、256 步有界 Myers diff 与超限整片替换回退。
 判据 T773–T776，`Dsh.Infra.Tests` 464 → **468/468**，手工变异 4/4。
 稀疏改动保持精确；128/129 替换两侧必须分别钉。
+
+### 942. client/locale：引导与语言选择
+
+`LocaleBootstrapRules` 锁 preload 校验、BCP 47 id、精确区域优先与主子标签回退。
+判据 T777–T780，`Dsh.Infra.Tests` 468 → **472/472**，手工变异 4/4。
+区域精确匹配必须先于语言宽匹配；无匹配落 `en`。
