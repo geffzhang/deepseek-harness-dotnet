@@ -58966,3 +58966,9 @@ keyup/blur 清位，229/isComposing 独立生效。
 `OutsidePointerRules` 把 root 与 portal 都算作浮层内部。
 判据 T813–T816，`Dsh.Infra.Tests` 504 → **508/508**，手工变异 4/4。
 关闭态不理会指针；非 Node 事件目标也不触发关闭。
+
+### 952. client/ui-primitives：指针关闭宽限
+
+`PointerGrace` 给指针跨过锚点与浮层间隙留 200ms。
+判据 T817–T821，`Dsh.Infra.Tests` 508 → **513/513**，手工变异 5/5。
+重新 arm 替换待触发关闭；触发时读当前回调，不是 arm 时的闭包。
