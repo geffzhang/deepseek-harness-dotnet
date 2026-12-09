@@ -58960,3 +58960,9 @@ keyup/blur 清位，229/isComposing 独立生效。
 `AnchoredMaxHeightRules` 把底边上方空间钳到设计上限内。
 判据 T809–T812，`Dsh.Infra.Tests` 500 → **504/504**，手工变异 4/4。
 默认 margin 12px；零下界与设计上限两侧都钉；全屏状态必须透传。
+
+### 951. client/ui-primitives：外部指针关闭
+
+`OutsidePointerRules` 把 root 与 portal 都算作浮层内部。
+判据 T813–T816，`Dsh.Infra.Tests` 504 → **508/508**，手工变异 4/4。
+关闭态不理会指针；非 Node 事件目标也不触发关闭。
