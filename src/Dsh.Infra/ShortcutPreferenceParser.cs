@@ -117,6 +117,96 @@ public static partial class ShortcutPreferenceParser
         return binding;
     }
 
+    /// <summary>校验 Desktop IPC 收到的一条偏好编辑。</summary>
+    public static ShortcutEdit ParseEdit(JsonNode? node)
+    {
+        if (node is not JsonObject value) throw new InvalidDataException("Invalid shortcut edit");
+        if (TryString(value["type"], out var type) && type == "reset-all" && value.Count == 1)
+            return new ResetAllShortcutEdit();
+        if (!TryString(value["id"], out var id) || !CommandPattern().IsMatch(id))
+            throw new InvalidDataException("Invalid shortcut command");
+        if (TryString(value["type"], out type) && type == "reset" && value.Count == 2)
+            return new ResetShortcutEdit(id);
+        if (TryString(value["type"], out type) && type == "set" && value.Count == 3)
+            return new SetShortcutEdit(id, ParseBinding(value["binding"]));
+        throw new InvalidDataException("Invalid shortcut edit");
+    }
+
+    /// <summary>校验产品命令目录：id 唯一、profile 合法、固定绑定与默认不冲突。</summary>
+    public static IReadOnlyList<ShortcutDefinition> ParseDefinitions(JsonNode? node)
+    {
+        if (node is not JsonArray array) throw new InvalidDataException("Invalid shortcut catalog");
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var definitions = new List<ShortcutDefinition>();
+        foreach (var entry in array)
+        {
+            if (entry is not JsonObject value
+                || value.Any(property => property.Key is not ("id" or "defaults" or "fixed"))
+                || !TryString(value["id"], out var id)
+                || !CommandPattern().IsMatch(id)
+                || !ids.Add(id)
+                || value["defaults"] is not JsonObject defaultsNode)
+                throw new InvalidDataException("Invalid shortcut definition");
+
+            var defaults = new Dictionary<string, ShortcutBinding>(StringComparer.Ordinal);
+            if (value.ContainsKey("fixed"))
+            {
+                if (value["fixed"] is not JsonArray fixedArray
+                    || fixedArray.Count == 0
+                    || defaultsNode.Count > 0) throw new InvalidDataException("Invalid fixed shortcut definition");
+                var fixedBindings = new List<ShortcutBinding>();
+                foreach (var item in fixedArray)
+                {
+                    var parsed = ParseBinding(item)
+                        ?? throw new InvalidDataException("Invalid fixed shortcut binding");
+                    fixedBindings.Add(parsed);
+                }
+                definitions.Add(new ShortcutDefinition(id, defaults, fixedBindings));
+                continue;
+            }
+
+            foreach (var (profile, candidate) in defaultsNode)
+            {
+                if (!ProfilePattern().IsMatch(profile))
+                    throw new InvalidDataException("Invalid shortcut profile");
+                var parsed = ParseBinding(candidate)
+                    ?? throw new InvalidDataException("Invalid shortcut default");
+                defaults[profile] = parsed;
+            }
+            definitions.Add(new ShortcutDefinition(id, defaults));
+        }
+
+        foreach (var runtime in new[] { ShortcutRuntime.Desktop, ShortcutRuntime.Web })
+        {
+            foreach (var platform in new[] { ShortcutPlatform.Macos, ShortcutPlatform.Windows, ShortcutPlatform.Linux })
+            {
+                var bindings = new List<NormalizedShortcutBinding>();
+                foreach (var definition in definitions)
+                {
+                    var declared = ShortcutConfigurationRules.ResolveDefault(definition, runtime, platform);
+                    if (declared is null) continue;
+                    var normalized = ShortcutBindingRules.Normalize(declared, platform);
+                    if (bindings.Any(other => ShortcutConfigurationRules.OverlappingBindings(other, normalized))
+                        || ShortcutConfigurationRules.BindingIssueFor(normalized, runtime, platform) is not null)
+                        throw new InvalidDataException("Conflicting or reserved shortcut default");
+                    bindings.Add(normalized);
+                }
+            }
+        }
+        return definitions;
+    }
+
+    private static bool TryString(JsonNode? node, out string value)
+    {
+        if (node is JsonValue text && text.TryGetValue<string>(out var raw))
+        {
+            value = raw;
+            return true;
+        }
+        value = string.Empty;
+        return false;
+    }
+
     private static ShortcutDocumentParseResult Accepted(ShortcutDocument document) =>
         new(ShortcutDocumentStatus.Accepted, document);
 

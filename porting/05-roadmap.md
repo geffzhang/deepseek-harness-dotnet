@@ -58887,3 +58887,10 @@ B0–B5 / T / U 的历史行数逐位不变。
 `ShortcutPreferenceParser` 锁缺失文档、绑定字段、schemaVersion、profile/id 与 v1 chord 门禁。
 判据 T761–T764，`Dsh.Infra.Tests` 452 → **456/456**，手工变异 4/4。
 future 与 invalid 分开；未知字段一律保留原文档。
+
+### 939. client/shortcuts：IPC 入站门禁
+
+`ShortcutPreferenceParser` 追加编辑闭合联合与 catalog 校验：
+id 唯一、profile 合法、固定绑定非空且不带默认，
+六个 profile 的默认逐格查重叠与保留位。
+判据 T765–T768，`Dsh.Infra.Tests` 456 → **460/460**，手工变异 4/4。
