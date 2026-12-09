@@ -58912,3 +58912,9 @@ id 唯一、profile 合法、固定绑定非空且不带默认，
 `LocaleBootstrapRules` 锁 preload 校验、BCP 47 id、精确区域优先与主子标签回退。
 判据 T777–T780，`Dsh.Infra.Tests` 468 → **472/472**，手工变异 4/4。
 区域精确匹配必须先于语言宽匹配；无匹配落 `en`。
+
+### 943. client/locale：回退链与偏好生效
+
+`LocaleFallbackRules` 锁回退链、文本强覆盖、语言包新增校验与显式偏好生效门。
+判据 T781–T784，`Dsh.Infra.Tests` 472 → **476/476**，手工变异 4/4。
+空字符串是有效翻译；未注册偏好不生效。
