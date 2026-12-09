@@ -29,6 +29,52 @@ public static class AcpBridgeHandlers
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
         Func<ModelSelection, string?>? personaRenderer = null)
     {
+        RegisterCore(
+            table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
+            promptExecutor, sessionUpdateSink, closeFlusher, realPath, admissionServices,
+            isLiveElsewhere, mcpMounter, personaRenderer);
+    }
+
+    /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
+    public static void Register(
+        AcpHandlerTable table,
+        AcpSessionRegistry registry,
+        Action<string> cancelAutonomousWork,
+        bool imagePromptEnabled = false,
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
+        Func<string, AcpModelControl>? modelControlFactory = null,
+        AcpPromptExecutor? promptExecutor = null,
+        Action<string, JsonObject>? sessionUpdateSink = null,
+        Func<string, Task>? closeFlusher = null,
+        Func<string, string>? realPath = null,
+        AcpAdmissionServices? admissionServices = null,
+        Func<string, bool>? isLiveElsewhere = null,
+        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
+        Func<ModelSelection, string?>? personaRenderer = null)
+    {
+        ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
+        RegisterCore(
+            table, registry, cancelAutonomousWork, imagePromptEnabled, configOptionsFactory,
+            modelControlFactory, promptExecutor, sessionUpdateSink, closeFlusher, realPath,
+            admissionServices, isLiveElsewhere, mcpMounter, personaRenderer);
+    }
+
+    private static void RegisterCore(
+        AcpHandlerTable table,
+        AcpSessionRegistry registry,
+        Action<string>? cancelAutonomousWork,
+        bool imagePromptEnabled,
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory,
+        Func<string, AcpModelControl>? modelControlFactory,
+        AcpPromptExecutor? promptExecutor,
+        Action<string, JsonObject>? sessionUpdateSink,
+        Func<string, Task>? closeFlusher,
+        Func<string, string>? realPath,
+        AcpAdmissionServices? admissionServices,
+        Func<string, bool>? isLiveElsewhere,
+        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter,
+        Func<ModelSelection, string?>? personaRenderer)
+    {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
         var cancellations = new AcpPromptCancellation();
@@ -299,10 +345,11 @@ public static class AcpBridgeHandlers
         table.OnNotification("session/cancel", parameters =>
         {
             if (parameters["sessionId"] is JsonValue sessionNode
-                && sessionNode.GetValueKind() == System.Text.Json.JsonValueKind.String
-                && registry.Contains(sessionNode.GetValue<string>()))
+                && sessionNode.GetValueKind() == System.Text.Json.JsonValueKind.String)
             {
-                cancellations.Cancel(sessionNode.GetValue<string>());
+                var sessionId = sessionNode.GetValue<string>();
+                if (!registry.Contains(sessionId)) return;
+                if (!cancellations.TryCancel(sessionId)) cancelAutonomousWork?.Invoke(sessionId);
             }
         });
     }

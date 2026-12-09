@@ -1930,13 +1930,71 @@ public sealed class AcpBridgeHandlersTests
     }
 
     [Fact]
+    public async Task T2592CancelOfActivePromptDoesNotDelegateAutonomousWork()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelledSessions = new List<string>();
+        var (dispatcher, output, _) = Make(
+            promptExecutor: async (_, _, token) =>
+            {
+                started.TrySetResult();
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(2), token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return new AcpPromptResult("cancelled");
+                }
+
+                return new AcpPromptResult("end_turn");
+            },
+            cancelAutonomousWork: cancelledSessions.Add);
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        var promptTask = SendAsync(dispatcher, output, "session/prompt", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hang" }),
+        });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        await SendNotificationAsync(
+            dispatcher, "session/cancel", new JsonObject { ["sessionId"] = sessionId });
+
+        var response = await promptTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("cancelled", response["result"]!["stopReason"]!.GetValue<string>());
+        Assert.Empty(cancelledSessions);
+    }
+
+    [Fact]
     public async Task T288CancellingAnUnknownSessionIsANoOp()
     {
-        var (dispatcher, output, _) = Make();
+        var cancelledSessions = new List<string>();
+        var (dispatcher, output, _) = Make(cancelAutonomousWork: cancelledSessions.Add);
 
         await SendNotificationAsync(dispatcher, "session/cancel", new JsonObject { ["sessionId"] = "sess_missing" });
 
+        Assert.Empty(cancelledSessions);
         Assert.Empty(output.Frames);
+    }
+
+    [Fact]
+    public async Task T2591CancelWithoutAnActivePromptDelegatesToAutonomousWork()
+    {
+        var cancelledSessions = new List<string>();
+        var (dispatcher, output, _) = Make(cancelAutonomousWork: cancelledSessions.Add);
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        var frameCount = output.Frames.Count;
+
+        await SendNotificationAsync(
+            dispatcher, "session/cancel", new JsonObject { ["sessionId"] = sessionId });
+
+        Assert.Equal(sessionId, Assert.Single(cancelledSessions));
+        Assert.Equal(frameCount, output.Frames.Count);
     }
 
     [Fact]
@@ -3541,24 +3599,46 @@ public sealed class AcpBridgeHandlersTests
         Func<string, bool>? isLiveElsewhere = null,
         AcpFileSessionStore? store = null,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
-        Func<ModelSelection, string?>? personaRenderer = null)
+        Func<ModelSelection, string?>? personaRenderer = null,
+        Action<string>? cancelAutonomousWork = null)
     {
         var registry = new AcpSessionRegistry(store);
         var table = new AcpHandlerTable();
-        AcpBridgeHandlers.Register(
-            table,
-            registry,
-            imagePromptEnabled,
-            configOptionsFactory,
-            modelControlFactory,
-            promptExecutor,
-            sessionUpdateSink,
-            closeFlusher,
-            realPath,
-            admissionServices,
-            isLiveElsewhere,
-            mcpMounter,
-            personaRenderer);
+        if (cancelAutonomousWork is null)
+        {
+            AcpBridgeHandlers.Register(
+                table,
+                registry,
+                imagePromptEnabled,
+                configOptionsFactory,
+                modelControlFactory,
+                promptExecutor,
+                sessionUpdateSink,
+                closeFlusher,
+                realPath,
+                admissionServices,
+                isLiveElsewhere,
+                mcpMounter,
+                personaRenderer);
+        }
+        else
+        {
+            AcpBridgeHandlers.Register(
+                table,
+                registry,
+                cancelAutonomousWork,
+                imagePromptEnabled,
+                configOptionsFactory,
+                modelControlFactory,
+                promptExecutor,
+                sessionUpdateSink,
+                closeFlusher,
+                realPath,
+                admissionServices,
+                isLiveElsewhere,
+                mcpMounter,
+                personaRenderer);
+        }
         var output = new RecordingOutput();
         return (new AcpJsonRpcDispatcher(table, output), output, registry);
     }
