@@ -58942,3 +58942,9 @@ keyup/blur 清位，229/isComposing 独立生效。
 `FileLinkRules` 先解码再判协议头，片段只认安全整数 `L` 区间。
 判据 T797–T800，`Dsh.Infra.Tests` 488 → **492/492**，手工变异 4/4。
 字面 `?` 拒绝而 `%3F` 保留；倒序行区间与坏 UTF-8 转义都作废。
+
+### 948. client/ui-primitives：头尾截断指标
+
+`HeadTailCapRules` 给搜索块与终端块同一套 head/tail 行数。
+判据 T801–T804，`Dsh.Infra.Tests` 492 → **496/496**，手工变异 4/4。
+奇数上限头多一行；展开时 capped 关掉但 hidden 与切片仍上报。
