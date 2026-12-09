@@ -120,6 +120,7 @@ public static class AcpBridgeHandlers
             catch
             {
                 registry.RollbackNew(sessionId);
+                cancellations.RetireSessionSlot(sessionId);
                 throw;
             }
             if (mcpMounter is not null)
@@ -131,6 +132,7 @@ public static class AcpBridgeHandlers
                 catch
                 {
                     registry.RollbackNew(sessionId);
+                    cancellations.RetireSessionSlot(sessionId);
                     throw;
                 }
             }
@@ -240,7 +242,14 @@ public static class AcpBridgeHandlers
             var control = modelControlFactory?.Invoke(sessionId);
             if (control is not null) selections.Save(sessionId, control.Snapshot());
             await cancellations.CancelAndWaitAsync(sessionId).ConfigureAwait(false);
-            await closings.CloseAsync(sessionId, closeFlusher).ConfigureAwait(false);
+            try
+            {
+                await closings.CloseAsync(sessionId, closeFlusher).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (!registry.Contains(sessionId)) cancellations.RetireSessionSlot(sessionId);
+            }
             return (JsonNode?)new JsonObject();
         });
         table.OnRequest("session/prompt", async (parameters, cancellationToken) =>
@@ -251,58 +260,96 @@ public static class AcpBridgeHandlers
                 throw AcpProtocolError.InvalidParams($"session is closing: {promptSessionId}");
             }
 
-            AcpPromptRequestGate.Admit(registry, parameters);
-            if (promptExecutor is null)
-            {
-                throw AcpProtocolError.Internal("session/prompt execution is not implemented");
-            }
-
-            var sessionId = RequireString(parameters, "sessionId");
-            var control = modelControlFactory?.Invoke(sessionId);
-            var turnSelection = control?.Selection.Current;
-            int? pinnedTurn = null;
-            if (control is not null && turnSelection is not null)
-            {
-                pinnedTurn = turnCounters.AddOrUpdate(sessionId, 1, (_, previous) => previous + 1);
-                control.PinTurn(pinnedTurn.Value, turnSelection);
-            }
-
-            var promptToken = cancellations.Start(sessionId, cancellationToken);
+            var sessionId = AcpPromptRequestGate.RequireSession(registry, parameters);
             var promptDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            cancellations.Track(sessionId, promptDone.Task);
-            AcpPromptResult result;
+            var promptToken = cancellations.StartSingleFlight(
+                sessionId, cancellationToken, promptDone.Task);
+            AcpModelControl? control = null;
+            int? pinnedTurn = null;
             try
             {
-                var blocks = AcpPromptWireParser.Parse(parameters["prompt"]!.AsArray());
-                var route = turnSelection is null
-                    ? null
-                    : new AcpAdmissionRoute(turnSelection.Provider, turnSelection.Model);
-                var content = admissionServices is null
-                    ? AcpPromptAdmission.Admit(blocks, imagePromptEnabled)
-                    : await AcpImageAdmission.AdmitAsync(
-                        blocks, imagePromptEnabled, route, admissionServices, promptToken).ConfigureAwait(false);
-                var prompt = AcpPromptWireParser.ToJsonArray(content);
-                if (personaRenderer is not null && turnSelection is not null)
+                AcpPromptRequestGate.AdmitPrompt(parameters);
+                var executor = promptExecutor;
+                if (executor is null)
                 {
-                    var persona = personaRenderer(turnSelection);
-                    if (!string.IsNullOrEmpty(persona))
-                    {
-                        prompt.Insert(0, new JsonObject { ["type"] = "text", ["text"] = persona });
-                    }
+                    throw AcpProtocolError.Internal("session/prompt execution is not implemented");
                 }
-                result = await promptExecutor(sessionId, prompt, promptToken).ConfigureAwait(false);
-            }
-            catch (AcpContentException error) when (error.Kind == AcpContentFailureKind.Invalid)
-            {
-                throw AcpProtocolError.InvalidParams(error.Message);
-            }
-            catch (AcpContentException error)
-            {
-                throw AcpProtocolError.Internal(error.Message);
-            }
-            catch (NotSupportedException error)
-            {
-                throw AcpProtocolError.Internal(error.Message);
+
+                control = modelControlFactory?.Invoke(sessionId);
+                var turnSelection = control?.Selection.Current;
+                if (control is not null && turnSelection is not null)
+                {
+                    var turn = turnCounters.AddOrUpdate(sessionId, 1, (_, previous) => previous + 1);
+                    control.PinTurn(turn, turnSelection);
+                    pinnedTurn = turn;
+                }
+
+                AcpPromptResult result;
+                try
+                {
+                    var blocks = AcpPromptWireParser.Parse(parameters["prompt"]!.AsArray());
+                    var route = turnSelection is null
+                        ? null
+                        : new AcpAdmissionRoute(turnSelection.Provider, turnSelection.Model);
+                    var content = admissionServices is null
+                        ? AcpPromptAdmission.Admit(blocks, imagePromptEnabled)
+                        : await AcpImageAdmission.AdmitAsync(
+                            blocks, imagePromptEnabled, route, admissionServices, promptToken).ConfigureAwait(false);
+                    var prompt = AcpPromptWireParser.ToJsonArray(content);
+                    if (personaRenderer is not null && turnSelection is not null)
+                    {
+                        var persona = personaRenderer(turnSelection);
+                        if (!string.IsNullOrEmpty(persona))
+                        {
+                            prompt.Insert(0, new JsonObject { ["type"] = "text", ["text"] = persona });
+                        }
+                    }
+                    result = await executor(sessionId, prompt, promptToken).ConfigureAwait(false);
+                }
+                catch (AcpContentException error) when (error.Kind == AcpContentFailureKind.Invalid)
+                {
+                    throw AcpProtocolError.InvalidParams(error.Message);
+                }
+                catch (AcpContentException error)
+                {
+                    throw AcpProtocolError.Internal(error.Message);
+                }
+                catch (NotSupportedException error)
+                {
+                    throw AcpProtocolError.Internal(error.Message);
+                }
+
+                if (string.IsNullOrEmpty(result.StopReason))
+                {
+                    throw AcpProtocolError.Internal("prompt executor must return a stopReason");
+                }
+
+                if (result.MessageText is not null && sessionUpdateSink is not null)
+                {
+                    sessionUpdateSink(sessionId, new JsonObject
+                    {
+                        ["sessionUpdate"] = "agent_message_chunk",
+                        ["content"] = new JsonObject
+                        {
+                            ["type"] = "text",
+                            ["text"] = result.MessageText,
+                        },
+                        ["messageId"] = Guid.NewGuid().ToString("N"),
+                    });
+                }
+
+                if (result.UsedTokens is int used && result.ContextWindowSize is int size
+                    && sessionUpdateSink is not null)
+                {
+                    sessionUpdateSink(sessionId, new JsonObject
+                    {
+                        ["sessionUpdate"] = "usage_update",
+                        ["used"] = used,
+                        ["size"] = size,
+                    });
+                }
+
+                return (JsonNode?)new JsonObject { ["stopReason"] = result.StopReason };
             }
             finally
             {
@@ -310,37 +357,6 @@ public static class AcpBridgeHandlers
                 promptDone.TrySetResult();
                 cancellations.Finish(sessionId);
             }
-
-            if (string.IsNullOrEmpty(result.StopReason))
-            {
-                throw AcpProtocolError.Internal("prompt executor must return a stopReason");
-            }
-
-            if (result.MessageText is not null && sessionUpdateSink is not null)
-            {
-                sessionUpdateSink(sessionId, new JsonObject
-                {
-                    ["sessionUpdate"] = "agent_message_chunk",
-                    ["content"] = new JsonObject
-                    {
-                        ["type"] = "text",
-                        ["text"] = result.MessageText,
-                    },
-                    ["messageId"] = Guid.NewGuid().ToString("N"),
-                });
-            }
-
-            if (result.UsedTokens is int used && result.ContextWindowSize is int size && sessionUpdateSink is not null)
-            {
-                sessionUpdateSink(sessionId, new JsonObject
-                {
-                    ["sessionUpdate"] = "usage_update",
-                    ["used"] = used,
-                    ["size"] = size,
-                });
-            }
-
-            return (JsonNode?)new JsonObject { ["stopReason"] = result.StopReason };
         });
         table.OnNotification("session/cancel", parameters =>
         {

@@ -16,6 +16,12 @@ public static class AcpPromptRequestGate
     /// <exception cref="AcpRequestException">未知会话或 request 形状不对：<c>-32602</c>。</exception>
     public static IReadOnlyList<string> Admit(AcpSessionRegistry registry, JsonObject parameters)
     {
+        _ = RequireSession(registry, parameters);
+        return AdmitPrompt(parameters);
+    }
+
+    internal static string RequireSession(AcpSessionRegistry registry, JsonObject parameters)
+    {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(parameters);
 
@@ -30,7 +36,12 @@ public static class AcpPromptRequestGate
         {
             throw AcpProtocolError.InvalidParams($"unknown session: {sessionId}");
         }
+        return sessionId;
+    }
 
+    internal static IReadOnlyList<string> AdmitPrompt(JsonObject parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
         if (parameters["prompt"] is not JsonArray prompt)
         {
             throw AcpProtocolError.InvalidParams("session/prompt requires a prompt array");

@@ -12,6 +12,9 @@ public sealed class AcpPromptCancellation
         new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Task> _running =
         new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AcpPromptSlot> _slots = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AcpPromptSlot.Lease> _slotLeases = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _retireAfterFinish = new(StringComparer.Ordinal);
 
     /// <summary>为一次 prompt 建立链接令牌；同会话的旧记录会被替换。</summary>
     public CancellationToken Start(string sessionId, CancellationToken requestToken)
@@ -22,6 +25,53 @@ public sealed class AcpPromptCancellation
         {
             _active[sessionId] = source;
             return source.Token;
+        }
+    }
+
+    internal CancellationToken StartSingleFlight(
+        string sessionId,
+        CancellationToken requestToken,
+        Task completion)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        ArgumentNullException.ThrowIfNull(completion);
+        lock (_activeGate)
+        {
+            if (_active.ContainsKey(sessionId))
+            {
+                throw AcpProtocolError.InvalidParams("a prompt is already in flight for this session");
+            }
+
+            if (!_slots.TryGetValue(sessionId, out var slot))
+            {
+                slot = new AcpPromptSlot();
+                _slots.Add(sessionId, slot);
+            }
+
+            var lease = slot.Enter();
+            CancellationTokenSource? source = null;
+            try
+            {
+                source = CancellationTokenSource.CreateLinkedTokenSource(requestToken);
+                _active[sessionId] = source;
+                _running[sessionId] = completion;
+                _slotLeases[sessionId] = lease;
+                _retireAfterFinish.Remove(sessionId);
+                return source.Token;
+            }
+            catch
+            {
+                if (source is not null)
+                {
+                    _active.TryRemove(sessionId, out _);
+                    _running.TryRemove(sessionId, out _);
+                    _slotLeases.Remove(sessionId);
+                    source.Dispose();
+                }
+                lease.Dispose();
+                if (_retireAfterFinish.Remove(sessionId)) _slots.Remove(sessionId);
+                throw;
+            }
         }
     }
 
@@ -75,6 +125,28 @@ public sealed class AcpPromptCancellation
         lock (_activeGate)
         {
             if (_active.TryRemove(sessionId, out var source)) source.Dispose();
+            if (_slotLeases.Remove(sessionId, out var lease))
+            {
+                lease.Dispose();
+                if (_retireAfterFinish.Remove(sessionId)) _slots.Remove(sessionId);
+            }
+        }
+    }
+
+    internal void RetireSessionSlot(string sessionId)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        lock (_activeGate)
+        {
+            if (!_slots.ContainsKey(sessionId)) return;
+            if (_slotLeases.ContainsKey(sessionId))
+            {
+                _retireAfterFinish.Add(sessionId);
+                return;
+            }
+
+            _retireAfterFinish.Remove(sessionId);
+            _slots.Remove(sessionId);
         }
     }
 
