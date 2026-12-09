@@ -58996,3 +58996,9 @@ JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
 `IncrementalBlockFreeze` 只落块级冻结，不含未闭合围栏前沿。
 判据 T835–T839，`Dsh.Infra.Tests` 526 → **531/531**，手工变异 5/5。
 尾部两块不冻结；切点取冻结块 end offset；非追加增代重置。
+
+### 957. client/ui-primitives：围栏前沿助手
+
+`FenceFrontierRules` 落闭合扫描、完成行前缀与拆写 CRLF 推进。
+判据 T840–T843，`Dsh.Infra.Tests` 531 → **535/535**，手工变异 4/4。
+只落助手，openFence 状态机未落，不称解析器等价。
