@@ -58900,3 +58900,9 @@ id 唯一、profile 合法、固定绑定非空且不带默认，
 `FileSizeText` 锁 B/KB/MB/GB 二进制分档、十以下一位小数与离零舍入。
 判据 T769–T772，`Dsh.Infra.Tests` 460 → **464/464**，手工变异 4/4。
 文案用 KB/MB/GB，不用 KiB/MiB/GiB。
+
+### 941. client/ui-primitives：diff 增删汇总
+
+`DiffTotals` 锁行终止规则、256 步有界 Myers diff 与超限整片替换回退。
+判据 T773–T776，`Dsh.Infra.Tests` 464 → **468/468**，手工变异 4/4。
+稀疏改动保持精确；128/129 替换两侧必须分别钉。
