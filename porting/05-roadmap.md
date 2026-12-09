@@ -58984,3 +58984,9 @@ JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
 `AutomaticFocusRules` 只在键盘导航或失焦时撤掉无轮廓标记。
 判据 T826–T829，`Dsh.Infra.Tests` 517 → **521/521**，手工变异 4/4。
 导航键集合逐字钉；重复聚焦先释放，聚焦失败立即回收。
+
+### 955. client/ui-primitives：卡片复制反馈
+
+`CardCopyFeedback` 把在途写入与关闭/卸载 epoch 分开钉。
+判据 T830–T834，`Dsh.Infra.Tests` 521 → **526/526**，手工变异 6/6。
+成功提示恰好一秒；拒绝静默；关闭和卸载都不让在途回填生效。
