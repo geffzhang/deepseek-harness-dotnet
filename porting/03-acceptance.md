@@ -90,6 +90,12 @@
 - ⚠️ hidden 是 `total - maxLines`，未超限是负数；capped 还要 `!expanded`，展开时仍报告 hidden 与切片数。
 - ⚠️ 奇数上限头多一行（`ceil(maxLines/2)`），尾取余数；上限 1 时 tailLines 是 0，只有头片。M790/M792 批次 T502 偶发红，不归因。新口径完成率仍 **9.4–9.5%**。`N008` accepted 不改。
 
+## §949 client/ui-primitives：overlay 顶边距（2026-12-09）
+- 新增 `OverlayTopMarginRules`：CSS 数值前缀解析、调用方 margin 下限、桌面窗框 clearance 与全屏态。
+- 判据 T805–T808；`Dsh.Infra.Tests` **496 → 500/500**；手工变异 4/4（M794–M797）；全解决方案构建 0 警告 0 错误。
+- ⚠️ clearance 不可解析时在 fullscreen 判断之前就返回调用方的 margin，不给默认 20px。
+- ⚠️ 非全屏取 `max(min, clearance + 20)`，全屏只留 20px；`parseFloat` 是前缀语义，`48 px` 与 `12px extra` 都能读出数值。新口径完成率仍 **9.4–9.5%**。`N008` accepted 不改。
+
 ### （历史，§510）全仓 spec 覆盖盘点：旧范围内 51.7% 的行已建覆盖
 > ⚠️ **§510 是只读片**：`src`／`test` 零改动、零新增判据 ⇒ 读数与 §509 **逐位相同**（50 工程 7122/13/0，合计 7135），故不重跑全仓。差异账 423 条不变。
 > **口径**：全部 spec **1505 文件 / 465,794 行**；剔除 `00-reference.md` §1 明确不做的 UI 与未纳入批次的实验/web 类目（598 文件 / 136,921 行）⇒ 范围内 **907 文件 / 328,873 行**。

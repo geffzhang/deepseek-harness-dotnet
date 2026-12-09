@@ -58948,3 +58948,9 @@ keyup/blur 清位，229/isComposing 独立生效。
 `HeadTailCapRules` 给搜索块与终端块同一套 head/tail 行数。
 判据 T801–T804，`Dsh.Infra.Tests` 492 → **496/496**，手工变异 4/4。
 奇数上限头多一行；展开时 capped 关掉但 hidden 与切片仍上报。
+
+### 949. client/ui-primitives：overlay 顶边距
+
+`OverlayTopMarginRules` 把窗框 clearance 折进浮层顶边距。
+判据 T805–T808，`Dsh.Infra.Tests` 496 → **500/500**，手工变异 4/4。
+无效 clearance 早退到调用方 margin；全屏只留 20px 间距。
