@@ -3521,6 +3521,185 @@ public sealed class AcpBridgeHandlersTests
         await SendAsync(dispatcher, output, "session/close", new JsonObject { ["sessionId"] = "sess_000001" });
     }
 
+    [Fact]
+    public async Task T400APromptRejectsSecondSameSessionBeforeAdmittingMalformedContent()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var (dispatcher, output, _) = Make(promptExecutor: async (_, _, token) =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                started.TrySetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(10), token).ConfigureAwait(false);
+            }
+            return new AcpPromptResult("end_turn");
+        });
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        var first = SendRawAsync(dispatcher, "single-flight-first", "session/prompt", PromptFor(sessionId));
+
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await SendRawAsync(dispatcher, "single-flight-second", "session/prompt", PromptFor(sessionId));
+            var second = JsonNode.Parse(output.Frames[^1])!.AsObject();
+            Assert.Equal(-32602, second["error"]?["code"]?.GetValue<int>());
+            Assert.Equal("a prompt is already in flight for this session",
+                second["error"]?["message"]?.GetValue<string>());
+
+            await SendRawAsync(dispatcher, "single-flight-malformed", "session/prompt",
+                new JsonObject { ["sessionId"] = sessionId, ["prompt"] = "not-an-array" });
+            var malformed = JsonNode.Parse(output.Frames[^1])!.AsObject();
+            Assert.Equal(-32602, malformed["error"]?["code"]?.GetValue<int>());
+            Assert.Equal("a prompt is already in flight for this session",
+                malformed["error"]?["message"]?.GetValue<string>());
+            Assert.False(first.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await first.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task T401PromptsInDifferentSessionsRunConcurrently()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstSessionId = string.Empty;
+        var secondSessionId = string.Empty;
+        var (dispatcher, output, _) = Make(promptExecutor: async (sessionId, _, _) =>
+        {
+            if (sessionId == firstSessionId) firstStarted.TrySetResult();
+            if (sessionId == secondSessionId) secondStarted.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            return new AcpPromptResult("end_turn");
+        });
+        var firstCreated = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var secondCreated = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        firstSessionId = firstCreated["result"]!["sessionId"]!.GetValue<string>();
+        secondSessionId = secondCreated["result"]!["sessionId"]!.GetValue<string>();
+        var first = SendRawAsync(dispatcher, "parallel-first", "session/prompt", PromptFor(firstSessionId));
+        var second = SendRawAsync(dispatcher, "parallel-second", "session/prompt", PromptFor(secondSessionId));
+
+        try
+        {
+            await Task.WhenAll(firstStarted.Task, secondStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(first.IsCompleted);
+            Assert.False(second.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task T402FailedPromptReleasesItsSingleFlightSlot()
+    {
+        var calls = 0;
+        var (dispatcher, output, _) = Make(promptExecutor: (_, _, _) =>
+            Interlocked.Increment(ref calls) == 1
+                ? Task.FromException<AcpPromptResult>(new IOException("boom"))
+                : Task.FromResult(new AcpPromptResult("end_turn")));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var failed = await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+        Assert.Equal(-32603, failed["error"]!["code"]!.GetValue<int>());
+
+        var retry = await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+        Assert.Equal("end_turn", retry["result"]!["stopReason"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T403CancelDuringImageAdmissionTargetsThePrompt()
+    {
+        var admissionStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var autonomousCalls = 0;
+        var services = ImageServices(true, [], async (_, token) =>
+        {
+            admissionStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token).ConfigureAwait(false);
+            return Array.Empty<ImageAttachmentRef>();
+        });
+        var control = NewControl(Route("high"), includePlainModel: true);
+        var (dispatcher, output, _) = Make(
+            imagePromptEnabled: true,
+            modelControlFactory: _ => control,
+            promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")),
+            admissionServices: services,
+            cancelAutonomousWork: _ => Interlocked.Increment(ref autonomousCalls));
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+
+        var prompt = SendRawAsync(dispatcher, "admission-prompt", "session/prompt",
+            ImagePromptFor("sess_000001", "AQ=="));
+        await admissionStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await SendNotificationAsync(dispatcher, "session/cancel",
+            new JsonObject { ["sessionId"] = "sess_000001" });
+        await prompt.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(0, autonomousCalls);
+        var retry = await SendAsync(dispatcher, output, "session/prompt", PromptFor("sess_000001"));
+        Assert.Equal("end_turn", retry["result"]!["stopReason"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T404ResumeRetainsAnOccupiedSlotAfterCloseDrainTimeout()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            promptExecutor: async (_, _, _) =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    started.TrySetResult();
+                    await release.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                }
+                return new AcpPromptResult("end_turn");
+            });
+        var created = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+        var first = SendRawAsync(dispatcher, "surviving-prompt", "session/prompt", PromptFor(sessionId));
+
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await SendRawAsync(dispatcher, "close-after-timeout", "session/close",
+                new JsonObject { ["sessionId"] = sessionId }).WaitAsync(TimeSpan.FromSeconds(8));
+            await SendRawAsync(dispatcher, "resume-after-timeout", "session/resume",
+                new JsonObject { ["sessionId"] = sessionId, ["cwd"] = Path.GetTempPath() });
+            await SendRawAsync(dispatcher, "overlapping-after-resume", "session/prompt", PromptFor(sessionId));
+            var rejected = JsonNode.Parse(output.Frames[^1])!.AsObject();
+            Assert.Equal(-32602, rejected["error"]?["code"]?.GetValue<int>());
+            Assert.Equal("a prompt is already in flight for this session",
+                rejected["error"]?["message"]?.GetValue<string>());
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await first.WaitAsync(TimeSpan.FromSeconds(5));
+        var retry = await SendAsync(dispatcher, output, "session/prompt", PromptFor(sessionId));
+        Assert.Equal("end_turn", retry["result"]!["stopReason"]!.GetValue<string>());
+    }
+
     private static AcpAdmissionServices ImageServices(
         bool vision,
         List<string> resolved,
