@@ -59002,3 +59002,9 @@ JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
 `FenceFrontierRules` 落闭合扫描、完成行前缀与拆写 CRLF 推进。
 判据 T840–T843，`Dsh.Infra.Tests` 531 → **535/535**，手工变异 4/4。
 只落助手，openFence 状态机未落，不称解析器等价。
+
+### 958. client/ui-primitives：ANSI SGR 状态与样式
+
+`AnsiSgrRules` 落 SGR 折叠、规范序列与 anser 色值映射。
+判据 T844–T847，`Dsh.Infra.Tests` 535 → **539/539**，手工变异 6/6。
+只落状态/样式；光标重放与宽字符未落，不称 ANSI 解析器等价。
