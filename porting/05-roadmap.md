@@ -58972,3 +58972,9 @@ keyup/blur 清位，229/isComposing 独立生效。
 `PointerGrace` 给指针跨过锚点与浮层间隙留 200ms。
 判据 T817–T821，`Dsh.Infra.Tests` 508 → **513/513**，手工变异 5/5。
 重新 arm 替换待触发关闭；触发时读当前回调，不是 arm 时的闭包。
+
+### 953. client/ui-primitives：高亮语法别名
+
+`GrammarHints` 把规范 id 与读卡短 id 收敛到同一语法。
+判据 T822–T825，`Dsh.Infra.Tests` 513 → **517/517**，手工变异 4/4。
+JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
