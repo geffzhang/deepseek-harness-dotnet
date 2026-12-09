@@ -58918,3 +58918,9 @@ id 唯一、profile 合法、固定绑定非空且不带默认，
 `LocaleFallbackRules` 锁回退链、文本强覆盖、语言包新增校验与显式偏好生效门。
 判据 T781–T784，`Dsh.Infra.Tests` 472 → **476/476**，手工变异 4/4。
 空字符串是有效翻译；未注册偏好不生效。
+
+### 944. client/ui-primitives：输入法合成守卫
+
+`CompositionGuard` 锁 composing/ended 状态机、一次性关闭键与引擎标志。
+判据 T785–T788，`Dsh.Infra.Tests` 476 → **480/480**，手工变异 4/4。
+keyup/blur 清位，229/isComposing 独立生效。
