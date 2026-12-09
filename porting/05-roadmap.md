@@ -58954,3 +58954,9 @@ keyup/blur 清位，229/isComposing 独立生效。
 `OverlayTopMarginRules` 把窗框 clearance 折进浮层顶边距。
 判据 T805–T808，`Dsh.Infra.Tests` 496 → **500/500**，手工变异 4/4。
 无效 clearance 早退到调用方 margin；全屏只留 20px 间距。
+
+### 950. client/ui-primitives：锚定浮层高度钳制
+
+`AnchoredMaxHeightRules` 把底边上方空间钳到设计上限内。
+判据 T809–T812，`Dsh.Infra.Tests` 500 → **504/504**，手工变异 4/4。
+默认 margin 12px；零下界与设计上限两侧都钉；全屏状态必须透传。
