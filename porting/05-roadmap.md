@@ -58930,3 +58930,9 @@ keyup/blur 清位，229/isComposing 独立生效。
 `SettingsFieldSpecs` 锁数字/文本草稿的格式化、空草稿清除与非法数字阻断。
 判据 T789–T792，`Dsh.Infra.Tests` 480 → **484/484**，手工变异 4/4。
 非数字存储值显示为空；非有限数必须阻断保存。
+
+### 946. client/ui-primitives：输入形态状态机
+
+`InputModalityTracker` 锁 tooltip/焦点环双通道、导航键与跨控件聚焦消费。
+判据 T793–T796，`Dsh.Infra.Tests` 484 → **488/488**，手工变异 4/4。
+合成键与窗口失焦清 pending key；同控件 refocus 不算导航。
