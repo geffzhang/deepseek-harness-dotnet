@@ -61,9 +61,12 @@ replace, or release the first prompt's state.
    remain a no-op and the notification produces no response frame.
 
 Per-session slot state is scoped to the bridge and follows session lifetime.
-It is reclaimed when a newly created session is rolled back or when a close
-has drained the prompt and moved the session out of the active set. Resume
-reuses the session ID with a fresh, unoccupied slot.
+It is reclaimed when a newly created session is rolled back or when a closed
+session has no prompt handler still running. The existing close drain is
+bounded; if it returns after timeout while the executor is still running, keep
+the occupied slot across resume. A prompt sent after that resume is rejected
+as already in flight until the old handler settles. The slot can then be
+reclaimed, and a later prompt can acquire a fresh slot.
 
 ### Compatibility and scope
 
@@ -88,6 +91,9 @@ Add focused handler/wire coverage that proves:
    first prompt is active.
 5. Cancellation during asynchronous admission targets the active prompt and
    does not invoke the autonomous-work callback.
+6. If close's bounded drain returns while a cancellation-ignoring prompt is
+   still running, resume cannot admit another prompt until the old handler
+   settles.
 
 Retain the existing pure `AcpPromptSlot` tests and cancellation regression
 tests. Run the focused ACP handler/host tests and the complete
