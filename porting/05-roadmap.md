@@ -58990,3 +58990,9 @@ JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
 `CardCopyFeedback` 把在途写入与关闭/卸载 epoch 分开钉。
 判据 T830–T834，`Dsh.Infra.Tests` 521 → **526/526**，手工变异 6/6。
 成功提示恰好一秒；拒绝静默；关闭和卸载都不让在途回填生效。
+
+### 956. client/ui-primitives：流式段落冻结
+
+`IncrementalBlockFreeze` 只落块级冻结，不含未闭合围栏前沿。
+判据 T835–T839，`Dsh.Infra.Tests` 526 → **531/531**，手工变异 5/5。
+尾部两块不冻结；切点取冻结块 end offset；非追加增代重置。
