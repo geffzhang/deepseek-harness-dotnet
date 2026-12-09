@@ -58978,3 +58978,9 @@ keyup/blur 清位，229/isComposing 独立生效。
 `GrammarHints` 把规范 id 与读卡短 id 收敛到同一语法。
 判据 T822–T825，`Dsh.Infra.Tests` 513 → **517/517**，手工变异 4/4。
 JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
+
+### 954. client/ui-primitives：自动聚焦无轮廓标记
+
+`AutomaticFocusRules` 只在键盘导航或失焦时撤掉无轮廓标记。
+判据 T826–T829，`Dsh.Infra.Tests` 517 → **521/521**，手工变异 4/4。
+导航键集合逐字钉；重复聚焦先释放，聚焦失败立即回收。
