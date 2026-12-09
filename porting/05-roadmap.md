@@ -58924,3 +58924,9 @@ id 唯一、profile 合法、固定绑定非空且不带默认，
 `CompositionGuard` 锁 composing/ended 状态机、一次性关闭键与引擎标志。
 判据 T785–T788，`Dsh.Infra.Tests` 476 → **480/480**，手工变异 4/4。
 keyup/blur 清位，229/isComposing 独立生效。
+
+### 945. client/ui-primitives：设置字段转换
+
+`SettingsFieldSpecs` 锁数字/文本草稿的格式化、空草稿清除与非法数字阻断。
+判据 T789–T792，`Dsh.Infra.Tests` 480 → **484/484**，手工变异 4/4。
+非数字存储值显示为空；非有限数必须阻断保存。
