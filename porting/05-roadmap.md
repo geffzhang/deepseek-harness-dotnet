@@ -58936,3 +58936,9 @@ keyup/blur 清位，229/isComposing 独立生效。
 `InputModalityTracker` 锁 tooltip/焦点环双通道、导航键与跨控件聚焦消费。
 判据 T793–T796，`Dsh.Infra.Tests` 484 → **488/488**，手工变异 4/4。
 合成键与窗口失焦清 pending key；同控件 refocus 不算导航。
+
+### 947. client/ui-primitives：Markdown 本地文件链接解析
+
+`FileLinkRules` 先解码再判协议头，片段只认安全整数 `L` 区间。
+判据 T797–T800，`Dsh.Infra.Tests` 488 → **492/492**，手工变异 4/4。
+字面 `?` 拒绝而 `%3F` 保留；倒序行区间与坏 UTF-8 转义都作废。
