@@ -58894,3 +58894,9 @@ future 与 invalid 分开；未知字段一律保留原文档。
 id 唯一、profile 合法、固定绑定非空且不带默认，
 六个 profile 的默认逐格查重叠与保留位。
 判据 T765–T768，`Dsh.Infra.Tests` 456 → **460/460**，手工变异 4/4。
+
+### 940. client/ui-primitives：文件体积文本
+
+`FileSizeText` 锁 B/KB/MB/GB 二进制分档、十以下一位小数与离零舍入。
+判据 T769–T772，`Dsh.Infra.Tests` 460 → **464/464**，手工变异 4/4。
+文案用 KB/MB/GB，不用 KiB/MiB/GiB。
