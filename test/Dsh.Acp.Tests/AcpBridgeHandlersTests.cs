@@ -1998,6 +1998,16 @@ public sealed class AcpBridgeHandlersTests
     }
 
     [Fact]
+    public void T2594RegisterRejectsANullAutonomousCancellationCallback()
+    {
+        var table = new AcpHandlerTable();
+        var registry = new AcpSessionRegistry();
+
+        Assert.Throws<ArgumentNullException>(() =>
+            AcpBridgeHandlers.Register(table, registry, (Action<string>)null!));
+    }
+
+    [Fact]
     public async Task T289CancelOnlyTargetsTheNamedSession()
     {
         var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
