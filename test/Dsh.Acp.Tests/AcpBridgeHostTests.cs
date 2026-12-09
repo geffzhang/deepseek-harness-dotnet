@@ -130,6 +130,51 @@ public sealed class AcpBridgeHostTests
     }
 
     [Fact]
+    public async Task T2593AnAssembledBridgeDelegatesIdleCancellation()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var cancelledSessions = new List<string>();
+        using var host = new AcpBridgeHost(input, output, cancelledSessions.Add);
+
+        input.Feed(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = "new",
+            ["method"] = "session/new",
+            ["params"] = new JsonObject
+            {
+                ["cwd"] = Path.GetTempPath(),
+                ["mcpServers"] = new JsonArray(),
+            },
+        }.ToJsonString());
+        await host.DrainAsync();
+        var sessionId = JsonNode.Parse(output.Frames[0])!["result"]!["sessionId"]!.GetValue<string>();
+        var frameCount = output.Frames.Count;
+
+        input.Feed(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["method"] = "session/cancel",
+            ["params"] = new JsonObject { ["sessionId"] = sessionId },
+        }.ToJsonString());
+        await host.DrainAsync();
+
+        Assert.Equal(sessionId, Assert.Single(cancelledSessions));
+        Assert.Equal(frameCount, output.Frames.Count);
+    }
+
+    [Fact]
+    public void T2595HostRejectsANullAutonomousCancellationCallback()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+
+        Assert.Throws<ArgumentNullException>(() =>
+            new AcpBridgeHost(input, output, (Action<string>)null!));
+    }
+
+    [Fact]
     public async Task T303TopologyChangePublishesCompleteConfigOptions()
     {
         var (host, output, _) = Make(_ => Task.FromResult<IReadOnlyList<AcpConfigOption>>(

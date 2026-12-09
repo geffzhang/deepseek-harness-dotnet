@@ -17,6 +17,8 @@ using Dsh.Sdk.Protocol;
 /// </remarks>
 public sealed class AcpBridgeHost : IDisposable
 {
+    private sealed record AutonomousCancellation(Action<string>? Callback);
+
     /// <summary>与帧层一致：不做 ASCII 转义。</summary>
     private static readonly JsonSerializerOptions WireOptions = new()
     {
@@ -52,9 +54,55 @@ public sealed class AcpBridgeHost : IDisposable
         Func<string, bool>? isLiveElsewhere = null,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
         Func<ModelSelection, string?>? personaRenderer = null)
+        : this(
+            input, output, new AutonomousCancellation(null), imagePromptEnabled, configOptionsFactory,
+            modelControlFactory, promptExecutor, closeFlusher, realPath, admissionServices,
+            isLiveElsewhere, mcpMounter, personaRenderer)
+    {
+    }
+
+    /// <summary>装配桥并接入会话级自主工作取消。</summary>
+    public AcpBridgeHost(
+        IJsonRpcInput input,
+        IJsonRpcOutput output,
+        Action<string> cancelAutonomousWork,
+        bool imagePromptEnabled = false,
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
+        Func<string, AcpModelControl>? modelControlFactory = null,
+        AcpPromptExecutor? promptExecutor = null,
+        Func<string, Task>? closeFlusher = null,
+        Func<string, string>? realPath = null,
+        AcpAdmissionServices? admissionServices = null,
+        Func<string, bool>? isLiveElsewhere = null,
+        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
+        Func<ModelSelection, string?>? personaRenderer = null)
+        : this(
+            input, output,
+            new AutonomousCancellation(cancelAutonomousWork
+                ?? throw new ArgumentNullException(nameof(cancelAutonomousWork))),
+            imagePromptEnabled, configOptionsFactory, modelControlFactory, promptExecutor,
+            closeFlusher, realPath, admissionServices, isLiveElsewhere, mcpMounter, personaRenderer)
+    {
+    }
+
+    private AcpBridgeHost(
+        IJsonRpcInput input,
+        IJsonRpcOutput output,
+        AutonomousCancellation cancellation,
+        bool imagePromptEnabled,
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory,
+        Func<string, AcpModelControl>? modelControlFactory,
+        AcpPromptExecutor? promptExecutor,
+        Func<string, Task>? closeFlusher,
+        Func<string, string>? realPath,
+        AcpAdmissionServices? admissionServices,
+        Func<string, bool>? isLiveElsewhere,
+        Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter,
+        Func<ModelSelection, string?>? personaRenderer)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(cancellation);
         Action<string, JsonObject> sessionUpdateSink = (sessionId, update) =>
         {
             var frame = new JsonObject
@@ -74,20 +122,42 @@ public sealed class AcpBridgeHost : IDisposable
             ConfigCatalog = new AcpConfigCatalogPublisher(configOptionsFactory, sessionUpdateSink);
         }
 
-        AcpBridgeHandlers.Register(
-            Handlers,
-            Sessions,
-            imagePromptEnabled,
-            configOptionsFactory,
-            modelControlFactory,
-            promptExecutor,
-            sessionUpdateSink,
-            closeFlusher,
-            realPath,
-            admissionServices,
-            isLiveElsewhere,
-            mcpMounter,
-            personaRenderer);
+        var cancelAutonomousWork = cancellation.Callback;
+        if (cancelAutonomousWork is null)
+        {
+            AcpBridgeHandlers.Register(
+                Handlers,
+                Sessions,
+                imagePromptEnabled,
+                configOptionsFactory,
+                modelControlFactory,
+                promptExecutor,
+                sessionUpdateSink,
+                closeFlusher,
+                realPath,
+                admissionServices,
+                isLiveElsewhere,
+                mcpMounter,
+                personaRenderer);
+        }
+        else
+        {
+            AcpBridgeHandlers.Register(
+                Handlers,
+                Sessions,
+                cancelAutonomousWork,
+                imagePromptEnabled,
+                configOptionsFactory,
+                modelControlFactory,
+                promptExecutor,
+                sessionUpdateSink,
+                closeFlusher,
+                realPath,
+                admissionServices,
+                isLiveElsewhere,
+                mcpMounter,
+                personaRenderer);
+        }
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output);
         InputBridge = new AcpStdioBridge(input, Dispatcher);
         InputBridge.Start();
