@@ -1984,6 +1984,19 @@ public sealed class AcpBridgeHandlersTests
     }
 
     [Fact]
+    public void T2590TryCancelReportsWhetherPromptWasActive()
+    {
+        var cancellations = new AcpPromptCancellation();
+        var token = cancellations.Start("sess_000001", CancellationToken.None);
+
+        Assert.True(cancellations.TryCancel("sess_000001"));
+        Assert.True(token.IsCancellationRequested);
+
+        cancellations.Finish("sess_000001");
+        Assert.False(cancellations.TryCancel("sess_000001"));
+    }
+
+    [Fact]
     public async Task T290CancellationLinksTheRequestTokenAndFinishesCleanly()
     {
         using var requestSource = new CancellationTokenSource();

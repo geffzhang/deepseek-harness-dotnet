@@ -7,6 +7,7 @@ using System.Collections.Concurrent;
 /// </summary>
 public sealed class AcpPromptCancellation
 {
+    private readonly object _activeGate = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _active =
         new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Task> _running =
@@ -17,8 +18,11 @@ public sealed class AcpPromptCancellation
     {
         ArgumentNullException.ThrowIfNull(sessionId);
         var source = CancellationTokenSource.CreateLinkedTokenSource(requestToken);
-        _active[sessionId] = source;
-        return source.Token;
+        lock (_activeGate)
+        {
+            _active[sessionId] = source;
+            return source.Token;
+        }
     }
 
     /// <summary>登记这次 prompt 的完成信号，供 close drain 等待。</summary>
@@ -49,16 +53,34 @@ public sealed class AcpPromptCancellation
     /// <summary>取消该会话的活跃 prompt；没有活跃记录时什么都不做。</summary>
     public void Cancel(string sessionId)
     {
-        if (_active.TryGetValue(sessionId, out var source)) source.Cancel();
+        TryCancel(sessionId);
+    }
+
+    /// <summary>取消该会话的活跃 prompt，并报告是否存在活跃记录。</summary>
+    public bool TryCancel(string sessionId)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        lock (_activeGate)
+        {
+            if (!_active.TryGetValue(sessionId, out var source)) return false;
+            source.Cancel();
+            return true;
+        }
     }
 
     /// <summary>prompt 结束时清掉记录并释放链接源。</summary>
     public void Finish(string sessionId)
     {
         _running.TryRemove(sessionId, out _);
-        if (_active.TryRemove(sessionId, out var source)) source.Dispose();
+        lock (_activeGate)
+        {
+            if (_active.TryRemove(sessionId, out var source)) source.Dispose();
+        }
     }
 
     /// <summary>这个会话当前是否有在跑的 prompt。</summary>
-    public bool IsActive(string sessionId) => _active.ContainsKey(sessionId);
+    public bool IsActive(string sessionId)
+    {
+        lock (_activeGate) return _active.ContainsKey(sessionId);
+    }
 }
