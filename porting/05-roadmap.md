@@ -59045,3 +59045,9 @@ JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
 判据 T871–T874，`Dsh.Infra.Tests` 569 → **573/573**，手工变异 5/5。
 三种边界模式；HTML 逐字、图片取 alt、代码保留源码；解析未落。
 
+### 965. client/ui-primitives：视口高亮激活状态机
+
+`HighlightViewport` 让代码块首次进入视口时一次性激活高亮。
+判据 T875–T879，`Dsh.Infra.Tests` 573 → **578/578**，手工变异 5/5。
+共享观察器、永久激活、空集释放、无 IO 立即激活；React hook 未落。
+
