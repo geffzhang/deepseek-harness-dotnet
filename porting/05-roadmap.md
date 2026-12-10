@@ -59057,3 +59057,9 @@ JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
 判据 T880–T884，`Dsh.Infra.Tests` 578 → **583/583**，手工变异 5/5。
 hold 同源驱动样式与定时器；重渲染不延长、换 hold 重排；卸载取消。
 
+### 967. client/ui-primitives：分段控件键盘导航
+
+`SegmentedNavigationRules` 按 WAI-ARIA tabs 计算键盘落点。
+判据 T885–T889，`Dsh.Infra.Tests` 583 → **588/588**，手工变异 5/5。
+方向键按原始下标环绕并跳禁用；Home/End 取首末可用；React 焦点未落。
+
