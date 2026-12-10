@@ -59087,3 +59087,9 @@ hold 同源驱动样式与定时器；重渲染不延长、换 hold 重排；卸
 `FileTypeRules` 把路径折成扩展名与展示类别。
 判据 T904–T909，`Dsh.Infra.Tests` 602 → **675/675**，手工变异 7/7。
 代码分类优先；精确名、扩展名表与 other 回退；React/SVG/CSS 未落。
+
+### 972. client/ui-primitives：粘性菜单头状态机
+
+`StickyMenuGroupState` 合并 start sentinel 与 section strip 两条观察流。
+判据 T910–T916，`Dsh.Infra.Tests` 675 → **686/686**，手工变异 7/7。
+严格顶部交叉、尾部清理、快速跳跃、样本时间裁决与 dispose；DOM 观察器/CSS 未落。

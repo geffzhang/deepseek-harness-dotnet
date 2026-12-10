@@ -3066,3 +3066,17 @@ JS URL 对 mailto: 的 hostname 是空串，.NET Uri 却给出 example.com。
 把两件事合并会同时丢掉 `REPORT.PDF → PDF` 与大写路径分类两条判据。
 
 **同族**：§968（同族不同语义要分开判据）、§967（夹具红了先问上游）。
+
+## §972 追加：边界夹具别把另一个合取项短路掉
+
+尾部清理要钉 `sectionBottom > top` 的严格边界，
+我却把样本里的 `isIntersecting` 写成 false。
+前半合取项已经否掉，后半从 `>` 改成 `>=` 当然全绿——
+假绿不在实现，而在夹具把唯一变量埋掉了。
+按上游 entry helper 还原 `isIntersecting: true`，
+让边界成为唯一差异后才真正咬住。
+
+双观察流状态机同理：`aboveTime` 与 `topTime` 必须分别记，
+用一个全局 lastTime 会把「新 strip、旧 start」的合法交错误丢。
+
+**同族**：§966（一个语义由两处守卫共担时要一起变异）、§965（变异红绿判定别靠数字解析）。

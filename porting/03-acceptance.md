@@ -11575,3 +11575,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `vue`/`svelte` 的期望按上游代码优先为 `vue`/`svelte`，不是传统表里的粗 `code`；首轮夹具写错，按上游改正断言，不改实现。
 - ⚠️ 扩展名提取保留原大小写，只有分类阶段 lowercase；Flutter 上下文继续交给 `CodeFileTypes.Classify` 转发。
 - ⚠️ 本片只落纯规则，不落 React `FileTypeIcon`、SVG 字形与 CSS 颜色；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §972 client/ui-primitives：粘性菜单头状态机（2026-12-10）
+- 新增 `StickyMenuGroup.cs`：`StickyMenuGroupRules.StripInset` 与 `StickyMenuGroupState`。start sentinel 只更新 `above`，strip 同时更新 `atTop`/`above`；两流各自按 entry.time 丢弃旧样本；rootBounds 缺席整条丢弃；dispose 清 stuck 且拒后续样本。
+- 判据 T910–T916；`Dsh.Infra.Tests` **675 → 686/686**（11 组用例：strip inset 5 + 状态机 6）；手工变异 7/7（M907–M913，M911 修订版）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ M911 首轮假绿：尾部夹具把 `isIntersecting` 写成 false，`&&` 前半已否，`sectionBottom > top` 改 `>=` 咬不住；按上游 `entry` helper 还原为 true 后才咬住。
+- ⚠️ 两流按各自的 `aboveTime`/`topTime` 裁决，不是全局一个时间戳；同刻样本允许覆盖，旧刻样本丢弃。
+- ⚠️ 本片只落纯状态机与几何，不含 React DOM、IntersectionObserver/ResizeObserver 装配与 CSS 写入；全量沿用 **8988/13/0**。`N008` accepted 不改。
