@@ -3190,3 +3190,11 @@ load 与 error 的守卫也不对称：失败态没有 img，不能再 load；re
 另一个假绿来自只判 helper：把 `Present` 里的 `UseCustomClass(className)` 改成常量 true 时，直接调用 `UseCustomClass(null)` 的判据仍然通过。判据必须落在最终投影 `Present(...).CustomClass` 上，而不能只停在内部函数。
 
 **同族**：§982（两个文案来源不能合并）、§983（错位窗口要双向锁）、§984（nullish 默认值要带 0 样本）。
+
+## §986 追加：门控结果要同时判「是否改变」与「改成什么」
+
+`RequestToggle` 返回 Changed 与 NextChecked 两个字段；只断言 NextChecked 会让「disabled 仍给出取反值但 Changed=false」的变异假绿，只断言 Changed 会让「enabled 但 NextChecked 不取反」的变异假绿。两个字段要分别用样本锁住。
+
+role/type 常量也是可观察行为：把 `role="switch"` 写成 checkbox 不会让逻辑判据失败，必须用常量判据；title/className 的 clsx 真值同样要带空格样本，才能和 `IsNullOrWhiteSpace` 变异区分。
+
+**同族**：§982（两个来源不能合并）、§985（投影字段要单独判）。

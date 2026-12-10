@@ -59171,3 +59171,9 @@ nullish 不钳 0、step/check 分门、ongoing 独占 spinner；React/SVG/CSS �
 `ShortcutKeysRules` 把 variant 默认、tooltip/joined 双门、分隔符分类与顺序投影剥成纯规则。
 判据 T988–T994，`Dsh.Infra.Tests` 757 → **764/764**，手工变异 14/14。
 非对称序列才咬得住顺序，投影字段也要判；React/clsx/CSS 未落。
+
+### 986. client/ui-primitives：Switch 纯规则
+
+`SwitchRules` 把受控取反、disabled 门、role/aria 与真值判定剥成纯规则。
+判据 T995–T1001，`Dsh.Infra.Tests` 764 → **771/771**，手工变异 14/14。
+disabled 不请求、enabled 取反、role=switch；React/DOM/CSS 未落。

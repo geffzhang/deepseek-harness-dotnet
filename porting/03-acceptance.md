@@ -11678,3 +11678,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 首轮 T988 用 `Ctrl + K`，kinds 序列反转后仍相同，M1063 假绿；换成四项非对称序列后转红。首轮 T992 只判 helper、未判 `Present(...).CustomClass`，M1067 假绿；补投影判据后转红。
 - ⚠️ joined 要求 tooltip 且有精确 `+`；plain + `+` 不分组合；className 只忽略 null/空串，空格是真值。
 - ⚠️ 本片只落纯规则，不含 React、clsx、CSS 模块与 keycap 渲染；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §986 client/ui-primitives：Switch 纯规则（2026-12-10）
+- 新增 `SwitchRules` 与 `SwitchToggleResult`：role/type 常量、aria-checked 串、受控取反、disabled 门、label/title/className 真值与 thumb 常量。
+- 判据 T995–T1001；`Dsh.Infra.Tests` **764 → 771/771**（7 个事实）；手工变异 14/14（M1068–M1081）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ disabled 时点击不产生新状态；enabled 时 onChange(!checked)。Changed 与 NextChecked 要分别判，不能只看其中一个。
+- ⚠️ aria-checked 是 DOM 布尔串；role=switch 不是 checkbox；title/className 只忽略 null/空串，空格串仍会被 clsx 写入。
+- ⚠️ 本片只落纯规则，不含 React、DOM click、CSS 模块与 thumb 渲染；全量沿用 **8988/13/0**。`N008` accepted 不改。
