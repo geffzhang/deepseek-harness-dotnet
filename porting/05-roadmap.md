@@ -59014,3 +59014,10 @@ JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
 `AnsiSanitizeRules` 落 OSC/非 CSI/惰性控制清洗与重放守卫。
 判据 T848–T851，`Dsh.Infra.Tests` 539 → **543/543**，手工变异 4/4。
 只落清洗与识别；真正的列重放未落，不称 ANSI 解析器等价。
+
+### 960. client/ui-primitives：模态层所有权
+
+`ModalLayerRules` 用文档前台与栈顶双门禁决定谁能关闭。
+判据 T852–T855，`Dsh.Infra.Tests` 543 → **547/547**，手工变异 4/4。
+空锚点不算 behind；拒绝关闭的层保留；Escape/Tab 与焦点生命周期未落。
+
