@@ -59201,3 +59201,9 @@ disabled 不请求、enabled 取反、role=switch；React/DOM/CSS 未落。
 `CheckboxRules` 把受控 checked/change、disabled 默认、title 非 null 与 clsx className 剥成纯规则。
 判据 T1023–T1029，`Dsh.Infra.Tests` 792 → **799/799**，手工变异 14/14。
 属性门与 clsx 门分家、checked/change 不取反；React/DOM/CSS 未落。
+
+### 991. client/ui-primitives：Pill 纯规则
+
+`PillRules` 把 onClick 分支、active/interactive class 与元素/type 剥成纯规则。
+判据 T1030–T1036，`Dsh.Infra.Tests` 799 → **806/806**，手工变异 14/14。
+span/button 分家、interactive 只属 button；React/native/CSS 未落。

@@ -3230,3 +3230,11 @@ T1019 首轮只断言 `UseCustomClass` 的 helper 结果与 `Project(className: 
 受控 checked 与 change 同样要双向判：一个管当前值，一个管请求值；任一取反都会让交互语义反掉。
 
 **同族**：§986（门控结果双字段）、§989（投影假样本）。
+
+## §991 追加：ANCHOR_MISS 不是变异结果
+
+变异脚本里把投影字段写成 `InteractiveClass(onClick)` 而源码用 `hasOnClick`，得到 `ANCHOR_MISS count=0`，那一条变异一次都没跑。必须按源码实参名修锚点，用 `--only` 确认能红，再全量重跑；不能把 miss 记成红，也不能当成判据有牙齿。
+
+语义上，Pill 的 active 与 interactive 是两条独立 class 门：前者两个分支都吃，后者只属于有 onClick 的 button。把两者合并会让静态 active pill 或交互非 active pill 的样本漏掉。
+
+**同族**：§985（投影字段要单独判）、§989（投影假样本）。

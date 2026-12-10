@@ -11713,3 +11713,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ title 走属性透传，空串也算有属性；className 走 clsx，空串被忽略。两种真值门不能共用。
 - ⚠️ checked 与 change 都原样透传、不取反；disabled 省略为 false。
 - ⚠️ 本片只落纯规则，不含 React、DOM change、CSS 模块与 label/input 渲染；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §991 client/ui-primitives：Pill 纯规则（2026-12-11）
+- 新增 `PillRules`、`PillView` 与 `PillKind`：onClick 有/无分支、active/interactive class、span/button 元素、type、className/children 真值与投影。
+- 判据 T1030–T1036；`Dsh.Infra.Tests` **799 → 806/806**（7 个事实）；手工变异 14/14（M1143–M1156）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 首轮 M1153/M1155/M1156 因脚本锚点写成 `onClick` 而源码投影用 `hasOnClick`，`ANCHOR_MISS` 未真正执行；改正锚点并 `--only` 确认能红后全量 14/14。锚点 miss 不算变异结果。
+- ⚠️ active class 两个分支都吃，interactive class 只属于 button 分支；静态 span 没有 type，button 固定 type="button"。
+- ⚠️ 本片只落纯规则，不含 React、native 属性透传与 CSS 模块；全量沿用 **8988/13/0**。`N008` accepted 不改。
