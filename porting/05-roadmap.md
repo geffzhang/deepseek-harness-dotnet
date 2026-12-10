@@ -59027,3 +59027,9 @@ JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
 判据 T856–T860，`Dsh.Infra.Tests` 547 → **552/552**，手工变异 5/5。
 零尺寸豁免钳制；上边距复用窗框 clearance；监听与重测时机未落。
 
+### 962. client/ui-primitives：本地图片裸空格识别
+
+`LocalImageSyntaxRules` 判定独立的本地图片段落是否提升为 image。
+判据 T861–T865，`Dsh.Infra.Tests` 552 → **557/557**，手工变异 5/5。
+源切片门禁挡转义；含空格与图片类别缺一不可；树遍历与渲染未落。
+
