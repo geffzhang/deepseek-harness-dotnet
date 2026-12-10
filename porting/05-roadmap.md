@@ -59063,3 +59063,9 @@ hold 同源驱动样式与定时器；重渲染不延长、换 hold 重排；卸
 判据 T885–T889，`Dsh.Infra.Tests` 583 → **588/588**，手工变异 5/5。
 方向键按原始下标环绕并跳禁用；Home/End 取首末可用；React 焦点未落。
 
+### 968. client/ui-primitives：标签页索引导航
+
+`TabStripNavigationRules` 给无禁用项的标签条算环绕落点。
+判据 T890–T893，`Dsh.Infra.Tests` 588 → **592/592**，手工变异 4/4。
+左右环绕、Home/End 定端、Tab 不消费；React 焦点与事件传播未落。
+
