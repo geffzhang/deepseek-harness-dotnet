@@ -3206,3 +3206,11 @@ role/type 常量也是可观察行为：把 `role="switch"` 写成 checkbox 不�
 投影字段也要判：button variant、autofocus 与 open/checked 若只判 helper 会被硬编码变异漏掉；确认门与 checkbox 门的交叉样本能咬住互换变异。
 
 **同族**：§985（投影字段要单独判）、§986（门控结果双字段）。
+
+## §988 追加：枚举到协议字符串要逐项锁
+
+`data-tone` 是 DOM 协议串，不是 C# 枚举名；把 8 个 tone 全列进判据，才能咬住单个字符串改名。只测默认值/一两个代表值会让其余映射变异假绿。
+
+`className` 不改变 tone；投影字段 ElementType/Interactive 也要判，不能只判常量。把 helper 与投影字段混淆会让硬编码变异漏掉（§985 同族）。
+
+**同族**：§985（投影字段要单独判）、§987（门控交叉样本）。

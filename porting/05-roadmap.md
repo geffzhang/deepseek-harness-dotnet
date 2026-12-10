@@ -59183,3 +59183,9 @@ disabled 不请求、enabled 取反、role=switch；React/DOM/CSS 未落。
 `RiskConfirmationRules` 把确认门、checkbox 门、受控 checked/change 与按钮变体剥成纯规则。
 判据 T1002–T1008，`Dsh.Infra.Tests` 771 → **778/778**，手工变异 15/15。
 确认需双条件、checkbox 不因未勾选而锁、variant/autofocus 固定；React/Modal/DOM/CSS 未落。
+
+### 988. client/ui-primitives：Tag 纯规则
+
+`TagRules` 把默认/显式 tone、八个 data-tone、span 只读与 className 真值剥成纯规则。
+判据 T1009–T1015，`Dsh.Infra.Tests` 778 → **785/785**，手工变异 17/17。
+八个 palette 名逐项锁、className 不改 tone；React/clsx/CSS 未落。

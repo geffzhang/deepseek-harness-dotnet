@@ -11692,3 +11692,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 确认按钮要求 enabled + acknowledged 双条件；checkbox 的 disabled 只看 caller，未勾选不锁 checkbox，两个门不能合并。
 - ⚠️ checked/change 都按上游原样透传、不取反；投影字段 Cancel=Outline、Confirm=Primary，autofocus 固定真。
 - ⚠️ 本片只落纯规则，不含 React、Modal、DOM change/click、图标与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §988 client/ui-primitives：Tag 纯规则（2026-12-10）
+- 新增 `TagRules`、`TagView` 与 `TagTone` 枚举：默认 outline、八个 data-tone、span 只读元素、className 真值与投影。
+- 判据 T1009–T1015；`Dsh.Infra.Tests` **778 → 785/785**（7 个事实）；手工变异 17/17（M1097–M1113）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ tone 省略与显式 Outline 等价；八个 palette 名逐字写入 data-tone，任一改名都要被咬住。
+- ⚠️ Tag 是 span 只读徽标，不是 button/Pill；className 只忽略 null/空串，空格串仍进入 clsx。
+- ⚠️ 本片只落纯规则，不含 React/clsx/CSS 模块与 children 渲染；全量沿用 **8988/13/0**。`N008` accepted 不改。
