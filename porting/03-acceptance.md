@@ -11627,3 +11627,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `keepContentWhenOpen` 只影响折叠内容在展开态是否保留，不会让展开内容在折叠态出现。
 - ⚠️ 行首按钮模式是 `expandable && !rowExpands`；整行展开时行首退为静态元素，点击不再单独 stopPropagation。
 - ⚠️ 本片只落纯规则，不含 React、TextShimmer、CSS 类与 DOM 事件绑定；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §979 client/ui-primitives：ConfigField 纯规则（2026-12-10）
+- 新增 `ConfigFieldRules` 与 `ConfigControlKind`／`ConfigFieldChange`：有限选项优先于 secret、secret 优先于 textarea；下拉空值走 reset；textarea 行数按 `\n` 分段并钳到 1–8；reset 按钮只跟随 overridden。
+- 判据 T950–T953；`Dsh.Infra.Tests` **719 → 723/723**（4 个事实）；手工变异 8/8（M975–M982）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ `choices.Count > 1` 变异证明单个选项也必须选下拉；`string.IsNullOrEmpty` 不能换成只判 null，否则继承空值会被当成具体值写回。
+- ⚠️ M979 首轮把行数下限 1 改成 0 是假绿：`Split('\n')` 至少返回一段，下限守卫在本入口不可达；换成上限 8→9 才咬住九行样本。
+- ⚠️ 本片只落纯规则，不含 React、useId、DOM 事件与 CSS 写入；全量沿用 **8988/13/0**。`N008` accepted 不改。
