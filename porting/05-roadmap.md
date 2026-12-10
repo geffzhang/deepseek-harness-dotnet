@@ -59147,3 +59147,9 @@ Escape 停传播关闭、Tab 留焦、遮罩/按钮关闭与元素焦点恢复�
 `TerminalBlockRules` 把 prompt 标签、状态分类、运行点、命令行切分与输出/复制门剥成纯规则。
 判据 T959–T965，`Dsh.Infra.Tests` 728 → **735/735**，手工变异 14/14。
 signal 优先、null exitCode 独立、尾换行终止符；ANSI/截断/复制反馈/渲染未落。
+
+### 982. client/ui-primitives：FoldToggle 纯规则
+
+`FoldToggleRules` 把按钮 type、aria-expanded 与两组文案分支剥成纯规则。
+判据 T966–T970，`Dsh.Infra.Tests` 735 → **740/740**，手工变异 10/10。
+文案由 caller 提供、hidden 原样透传；React/button 渲染/接线/CSS 未落。

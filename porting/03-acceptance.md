@@ -11649,3 +11649,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 命令行只吃掉一个尾部换行作为终止符；输出体与复制按钮按 background/running/empty 分别裁决，copyText 覆盖可让复制按钮在空输出或运行中仍出现。
 - ⚠️ M996 首轮回退分支返回可能为空的 segment，编译红不算有效红，改成返回空串后转红；全量复跑一次 T502 偶发红，单独重跑与再次全量均绿，未归因本片。
 - ⚠️ 本片只落纯规则，不含 ANSI 解析、head/tail 截断、复制反馈、React 渲染与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §982 client/ui-primitives：FoldToggle 纯规则（2026-12-10）
+- 新增 `FoldToggleRules`：固定按钮 type、`aria-expanded` DOM 布尔串、aria 文案与可见文案的展开/收起分支；hidden 原样交给 caller 的展开文案工厂。
+- 判据 T966–T970；`Dsh.Infra.Tests` **735 → 740/740**（5 个事实）；手工变异 10/10（M1007–M1016）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 文案由 caller 提供，不内置任何语言；aria 文案与可见文案取自两个独立集合，虽同分支选择但不能互相代替。
+- ⚠️ 展开态不能调用展开文案工厂；收起态必须把 hidden 原值传入工厂，不能钳成 0 或走旧值。
+- ⚠️ 本片只落纯规则，不含 React、button 渲染、onClick 接线、locale 文案与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
