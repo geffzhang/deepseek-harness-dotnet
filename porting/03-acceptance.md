@@ -232,6 +232,15 @@
 - ⚠️ 空标签列表任何键都无落点；单标签下 Home/End/左右都落唯一索引 0。
 - ⚠️ **片边界**：只落索引规则，不含 React 焦点移动、事件 preventDefault/stopPropagation 与 indicator 定位；新口径完成率仍 **9.4–9.5%**。`N008` accepted 不改。
 
+## §969 client/ui-primitives：Web 来源链接规则（2026-12-10）
+- 新增 `WebLinkRules`：从 `WebBlock` 剥出 safeHref 与 linkLabel 两个纯规则。
+- 判据 T894–T897；`Dsh.Infra.Tests` **592 → 596/596**；手工变异 4/4（M890/M891 修订版/M892 修订版/M893 修订版）；全解决方案构建 0 警告 0 错误。
+- ⚠️ href 只给 http(s)；解析失败、file/data/javascript/mailto 都返回 null，宿主渲染纯文本。
+- ⚠️ label 按 title（非空）→ hostname → 原 URL 回退；hostname 按 JS URL 语义取值。
+- ⚠️ .NET `Uri` 对 mailto: 会解析出 host，与 JS URL 的空 hostname 不同——先用双探针核对两种运行时，再在 C# 里限定只有 http(s) 才取 host，避免回填出 JS 不会显示的主机名。
+- ⚠️ M891 首版编译红（CS8603/CS0162）、M892 首版假绿、M893 首版编译红，改可编译行为变异后才各自咬住。
+- ⚠️ **片边界**：只落链接规则，不含 React、渲染与安全属性装配；新口径完成率仍 **9.4–9.5%**。`N008` accepted 不改。
+
 ### （历史，§510）全仓 spec 覆盖盘点：旧范围内 51.7% 的行已建覆盖
 > ⚠️ **§510 是只读片**：`src`／`test` 零改动、零新增判据 ⇒ 读数与 §509 **逐位相同**（50 工程 7122/13/0，合计 7135），故不重跑全仓。差异账 423 条不变。
 > **口径**：全部 spec **1505 文件 / 465,794 行**；剔除 `00-reference.md` §1 明确不做的 UI 与未纳入批次的实验/web 类目（598 文件 / 136,921 行）⇒ 范围内 **907 文件 / 328,873 行**。

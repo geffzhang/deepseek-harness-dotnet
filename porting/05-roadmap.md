@@ -59069,3 +59069,9 @@ hold 同源驱动样式与定时器；重渲染不延长、换 hold 重排；卸
 判据 T890–T893，`Dsh.Infra.Tests` 588 → **592/592**，手工变异 4/4。
 左右环绕、Home/End 定端、Tab 不消费；React 焦点与事件传播未落。
 
+### 969. client/ui-primitives：Web 来源链接规则
+
+`WebLinkRules` 决定来源链接的 href 与可见文案。
+判据 T894–T897，`Dsh.Infra.Tests` 592 → **596/596**，手工变异 4/4。
+只 http(s) 出链；label 按 title/hostname/原 URL 回退；JS 与 .NET URI 差异已钉。
+
