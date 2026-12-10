@@ -3166,3 +3166,11 @@ load 与 error 的守卫也不对称：失败态没有 img，不能再 load；re
 另一个易错点是 hidden 的透传：收起态文案由 `expandAria(hidden)` / `expand(hidden)` 现场生成；变异成常量 0 时，若判据只检查非空就会假绿。展开态还要钉住展开工厂完全不被调用。
 
 **同族**：§978（默认值也是规则）、§979（不可达的守卫不是判据）。
+
+## §983 追加：leaving 是 input 与 rendered 的错位窗口
+
+只有 `input === undefined && rendered !== undefined` 才是退出动画窗口；把 leaving 写成「没有输入」会把未挂载态也算进去，写成「rendered 存在」则永远无法退出。判据要同时咬住「新反馈取消 leaving」与「退出完成才卸载」。
+
+另一处易错是 aria 与可见文案不同源：按钮态 aria 取 reconnect/restart action label，可见文本取 disconnected/connecting label；合并成一个 label 参数会让两条分支同时通过但语义串线。
+
+**同族**：§966（Toast 生命周期状态机）、§980（框架重挂载语义显式化）、§982（两个文案来源不能合并）。

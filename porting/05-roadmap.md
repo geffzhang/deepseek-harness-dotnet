@@ -59153,3 +59153,9 @@ signal 优先、null exitCode 独立、尾换行终止符；ANSI/截断/复制�
 `FoldToggleRules` 把按钮 type、aria-expanded 与两组文案分支剥成纯规则。
 判据 T966–T970，`Dsh.Infra.Tests` 735 → **740/740**，手工变异 10/10。
 文案由 caller 提供、hidden 原样透传；React/button 渲染/接线/CSS 未落。
+
+### 983. client/ui-primitives：ConnectionIndicator 状态机
+
+`ConnectionIndicatorRules`/`ConnectionIndicatorState` 把 rendered/leaving、退出延迟与三态展示分支剥成纯状态机。
+判据 T971–T979，`Dsh.Infra.Tests` 740 → **749/749**，手工变异 19/19。
+status/button 分家、aria 用操作文案、visible 用状态文案；React/timer/CSS 未落。

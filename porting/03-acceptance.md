@@ -11656,3 +11656,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 文案由 caller 提供，不内置任何语言；aria 文案与可见文案取自两个独立集合，虽同分支选择但不能互相代替。
 - ⚠️ 展开态不能调用展开文案工厂；收起态必须把 hidden 原值传入工厂，不能钳成 0 或走旧值。
 - ⚠️ 本片只落纯规则，不含 React、button 渲染、onClick 接线、locale 文案与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §983 client/ui-primitives：ConnectionIndicator 状态机（2026-12-10）
+- 新增 `ConnectionIndicatorRules` 与 `ConnectionIndicatorState`：rendered/leaving 迁移、150ms 退出延迟、role/visual/icon/data-phase、aria 与可见文案分支。
+- 判据 T971–T979；`Dsh.Infra.Tests` **740 → 749/749**（9 个事实）；手工变异 19/19（M1017–M1035）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 上游 input 清空但 rendered 未卸载是 leaving 窗口；新反馈立即替换 rendered 并取消 leaving；FinishExit 只在 input 仍为空且 rendered 仍在时卸载。
+- ⚠️ recovered 是 status + success + check，无 data-phase；disconnected/connecting 是 button + warning，前者刷新图标/重连 aria，后者 ongoing 点/重试 aria 与动画点。
+- ⚠️ 本片只落纯状态机与规则，不含 React useState/effect、setTimeout 句柄、StateDot 渲染、图标实现与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
