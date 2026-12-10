@@ -11597,3 +11597,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `odd-key` 之类非标识符必须走 `["…"]`；空字段名在预览里写 `""`；函数名与 symbol 描述的空值回退按上游 `||` 语义（`IsNullOrEmpty` 而非 `??`）。
 - ⚠️ 预览上限对象 4、数组 5、深度 2；Date 在预览里为空，在 JSON 复制里是带引号 ISO 串。
 - ⚠️ 本片只落纯规则，不含 React 渲染、焦点导航与剪贴板；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §975 client/ui-primitives：InlineEditor 纯规则（2026-12-10）
+- 新增 `InlineEditorRules` 与 `InlineEditorAction`：Escape 先取消；普通 Enter 保存；Shift+Enter、`isComposing` 与 keyCode 229 不放行；高度按 `scrollHeight + offsetHeight - clientHeight` 回填并输出 px 文本。
+- 判据 T929–T933；`Dsh.Infra.Tests` **698 → 703/703**（5 个事实）；手工变异 8/8（M933–M940）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ `keyCode 229` 与 `isComposing` 是并列信号，任一命中都挡 Enter；`||` 改 `&&`、单独去掉任一信号都能被 T931 咬住。
+- ⚠️ 事件局部裁决不复用 `CompositionGuard` 的「合成刚结束」状态；上游 `InlineEditor` 没有那一位。
+- ⚠️ M940 首轮锚点漏掉右括号导致编译红，按「编译红不算有效红」修正后才转红。
+- ⚠️ 本片只落键位裁决与高度公式，不含 textarea/自动聚焦/换行保留、ResizeObserver 装配与 CSS 写入；全量沿用 **8988/13/0**。`N008` accepted 不改。

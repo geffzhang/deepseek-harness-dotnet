@@ -59105,3 +59105,9 @@ hold 同源驱动样式与定时器；重渲染不延长、换 hold 重排；卸
 `JsonTreeRules` 把属性路径、复制菜单和折叠预览剥成纯文本规则。
 判据 T924–T928，`Dsh.Infra.Tests` 693 → **698/698**，手工变异 9/9。
 AOT 安全手写 JSON；空字段、标识符点路径、四种复制模式与有界预览；React/剪贴板未落。
+
+### 975. client/ui-primitives：InlineEditor 纯规则
+
+`InlineEditorRules` 把键事件裁决与 textarea 高度回填剥成纯规则。
+判据 T929–T933，`Dsh.Infra.Tests` 698 → **703/703**，手工变异 8/8。
+Escape 优先、Enter 四路守卫、border-box 高度补差；焦点/ResizeObserver/CSS 未落。
