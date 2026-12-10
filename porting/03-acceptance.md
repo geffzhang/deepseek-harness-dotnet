@@ -11605,3 +11605,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 事件局部裁决不复用 `CompositionGuard` 的「合成刚结束」状态；上游 `InlineEditor` 没有那一位。
 - ⚠️ M940 首轮锚点漏掉右括号导致编译红，按「编译红不算有效红」修正后才转红。
 - ⚠️ 本片只落键位裁决与高度公式，不含 textarea/自动聚焦/换行保留、ResizeObserver 装配与 CSS 写入；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §976 client/ui-primitives：HoverCardGroup 协调状态机（2026-12-10）
+- 新增 `HoverCardGroupCoordinator` 与 `HoverCardPointerRegion`：指针区域 outside/list/card、共享 warmth、活动 owner 交接、containsCard 宿主回调门，以及 pointer over/out 布尔包络。
+- 判据 T934–T939；`Dsh.Infra.Tests` **703 → 709/709**（6 个事实）；手工变异 14/14（M941–M954）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ `Leave` 只有没有活动卡片时才冷却；活动卡片持有宽限时跨列表到卡片的间隙离开不冷却。
+- ⚠️ `Shown` 在 card 区域会清掉热度，在 list 区域才预热；不同 owner 交接时先换 `ActiveOwner`，旧 dismiss 回调看到的是新 owner。
+- ⚠️ 首轮 T936 夹具把交接时的关闭回调挂到新 owner 的第二次 Shown，按上游应挂旧 owner 的 dismiss，改夹具不改实现；M952 首轮留下可空实参编译红，换成空串回退的可编译变异后转红。
+- ⚠️ 本片只落纯协调状态机，不含 React context/portal、DOM 节点包含判定、定时器与 CSS 写入；全量沿用 **8988/13/0**。`N008` accepted 不改。

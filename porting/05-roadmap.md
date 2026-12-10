@@ -59111,3 +59111,9 @@ AOT 安全手写 JSON；空字段、标识符点路径、四种复制模式与�
 `InlineEditorRules` 把键事件裁决与 textarea 高度回填剥成纯规则。
 判据 T929–T933，`Dsh.Infra.Tests` 698 → **703/703**，手工变异 8/8。
 Escape 优先、Enter 四路守卫、border-box 高度补差；焦点/ResizeObserver/CSS 未落。
+
+### 976. client/ui-primitives：HoverCardGroup 协调状态机
+
+`HoverCardGroupCoordinator` 把列表/卡片指针区域、共享热度与活动卡片所有权剥成纯状态机。
+判据 T934–T939，`Dsh.Infra.Tests` 703 → **709/709**，手工变异 14/14。
+活动卡片跨间隙离开保留宽限、卡片显示预热/清暖、旧卡立即关闭与空目标短路；React context/portal/DOM/CSS 未落。
