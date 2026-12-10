@@ -11663,3 +11663,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 上游 input 清空但 rendered 未卸载是 leaving 窗口；新反馈立即替换 rendered 并取消 leaving；FinishExit 只在 input 仍为空且 rendered 仍在时卸载。
 - ⚠️ recovered 是 status + success + check，无 data-phase；disconnected/connecting 是 button + warning，前者刷新图标/重连 aria，后者 ongoing 点/重试 aria 与动画点。
 - ⚠️ 本片只落纯状态机与规则，不含 React useState/effect、setTimeout 句柄、StateDot 渲染、图标实现与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §984 client/ui-primitives：StateDot 纯规则（2026-12-10）
+- 新增 `StateDotRules` 与三个枚举：默认/显式直径、ongoing spinner/span 分支、data-state、step 外观、check 图标与尺寸、aria-hidden/viewBox 固定值。
+- 判据 T980–T987；`Dsh.Infra.Tests` **749 → 757/757**（8 个事实）；手工变异 18/18（M1036–M1053）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ `size` 用 nullish 合并：0 与负数是显式值，不能回退到默认；ongoing 默认 14，其余默认 10。
+- ⚠️ step class 与 check 图标不是同一个门：非 ongoing + step 决定 class，done + step 才画勾；勾尺寸 edge-2。
+- ⚠️ 本片只落纯规则，不含 React/SVG 渲染、CSS 类、clsx、Web Animations 同步与图标实现；全量沿用 **8988/13/0**。`N008` accepted 不改。

@@ -3174,3 +3174,11 @@ load 与 error 的守卫也不对称：失败态没有 img，不能再 load；re
 另一处易错是 aria 与可见文案不同源：按钮态 aria 取 reconnect/restart action label，可见文本取 disconnected/connecting label；合并成一个 label 参数会让两条分支同时通过但语义串线。
 
 **同族**：§966（Toast 生命周期状态机）、§980（框架重挂载语义显式化）、§982（两个文案来源不能合并）。
+
+## §984 追加：nullish 默认值与 truthy 默认值不是一回事
+
+上游 `size ?? default` 会把 0 和负数当显式尺寸；写成 `size > 0 ? size : default` 就会在 0 样本上假绿。判据必须带 0（必要时带负数）才能咬住 nullish 语义。
+
+`step` 外观与 `check` 图标也不是同一个门：前者只允许非 ongoing 的 span，后者只在 done + step 成立；合并成一个「step 样式」布尔会让 warning + step 的样本漏掉勾图标分支。
+
+**同族**：§978（默认值也是规则）、§982（两个文案来源不能合并）、§983（错位窗口要双向锁）。

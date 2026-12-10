@@ -59159,3 +59159,9 @@ signal 优先、null exitCode 独立、尾换行终止符；ANSI/截断/复制�
 `ConnectionIndicatorRules`/`ConnectionIndicatorState` 把 rendered/leaving、退出延迟与三态展示分支剥成纯状态机。
 判据 T971–T979，`Dsh.Infra.Tests` 740 → **749/749**，手工变异 19/19。
 status/button 分家、aria 用操作文案、visible 用状态文案；React/timer/CSS 未落。
+
+### 984. client/ui-primitives：StateDot 纯规则
+
+`StateDotRules` 把直径、元素分支、data-state、step/check 与固定属性剥成纯规则。
+判据 T980–T987，`Dsh.Infra.Tests` 749 → **757/757**，手工变异 18/18。
+nullish 不钳 0、step/check 分门、ongoing 独占 spinner；React/SVG/CSS 未落。
