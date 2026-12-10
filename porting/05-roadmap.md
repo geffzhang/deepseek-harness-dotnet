@@ -59099,3 +59099,9 @@ hold 同源驱动样式与定时器；重渲染不延长、换 hold 重排；卸
 `SearchBlockRules` 把 grep/glob 两种结果折成复制文本、摘要参数与渲染行。
 判据 T917–T923，`Dsh.Infra.Tests` 686 → **693/693**，手工变异 10/10。
 完整复制、折叠只留表头、头尾切片与尾部表头补偿；React/剪贴板未落。
+
+### 974. client/ui-primitives：JsonTree 纯规则
+
+`JsonTreeRules` 把属性路径、复制菜单和折叠预览剥成纯文本规则。
+判据 T924–T928，`Dsh.Infra.Tests` 693 → **698/698**，手工变异 9/9。
+AOT 安全手写 JSON；空字段、标识符点路径、四种复制模式与有界预览；React/剪贴板未落。

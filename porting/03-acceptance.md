@@ -11589,3 +11589,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ tail 从中途开始时补回所属文件表头；补回的表头**占一个 tail 槽**（丢掉 tail 首条匹配），可见行数仍等于 maxLines，`hidden` 仍是总行数 − maxLines。
 - ⚠️ 复制文本写的是完整结构化结果，不受折叠集合与高度上限影响；文件头不参与 shown 计数。
 - ⚠️ 本片只落纯规则，不含 React 渲染、剪贴板、本地化文案与折叠交互；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §974 client/ui-primitives：JsonTree 纯规则（2026-12-10）
+- 新增 `JsonTreeRules` 与 `JsonPathPart`／`JsonSpecialValue`／`JsonCopyMode`：字段空串、带类型前缀的 path id、ASCII 标识符点路径、四种复制模式与有界预览文本。
+- 首版用 `JsonSerializer.Serialize` 生成 JSON 文本触发 IL2026/IL3050（警告即错误）；改为手写 JSON 字符串转义与两空格缩进序列化，只认显式值类型，不反射。
+- 判据 T924–T928；`Dsh.Infra.Tests` **693 → 698/698**（5 个事实）；手工变异 9/9（M924–M932）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ `odd-key` 之类非标识符必须走 `["…"]`；空字段名在预览里写 `""`；函数名与 symbol 描述的空值回退按上游 `||` 语义（`IsNullOrEmpty` 而非 `??`）。
+- ⚠️ 预览上限对象 4、数组 5、深度 2；Date 在预览里为空，在 JSON 复制里是带引号 ISO 串。
+- ⚠️ 本片只落纯规则，不含 React 渲染、焦点导航与剪贴板；全量沿用 **8988/13/0**。`N008` accepted 不改。

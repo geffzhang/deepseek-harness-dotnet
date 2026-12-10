@@ -3090,3 +3090,15 @@ tail 从文件中途开始时，上游把所属文件表头补到 tail 前面。
 补偿型行一旦进入渲染序列，就要按普通行参与计数与占位。
 
 **同族**：§971（两层分类器叠加时，后表不等于后赢）、§972（边界夹具别把另一个合取项短路掉）。
+
+## §974 追加：AOT 下协议文本别交给反射序列化
+
+`JsonSerializer.Serialize<T>` 在本仓警告即错误的门禁里直接给 IL2026/IL3050，
+哪怕只想复刻 `JSON.stringify` 的两空格缩进也会编译失败。
+协议文本要自己写：字符串逐字符转义，数字走 InvariantCulture，
+容器按 IDictionary/IEnumerable 递归，并用显式特殊值表示 undefined/BigInt/Symbol/Function/Date。
+
+另一个小坑：上游 `value.name || 'Function'` 是空串也回退，
+C# 用 `??` 只会挡 null，必须换成 `IsNullOrEmpty`。
+
+**同族**：§969（URL 解析跨运行时要双探针）、§971（两层分类器叠加时，后表不等于后赢）。
