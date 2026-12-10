@@ -3182,3 +3182,11 @@ load 与 error 的守卫也不对称：失败态没有 img，不能再 load；re
 `step` 外观与 `check` 图标也不是同一个门：前者只允许非 ongoing 的 span，后者只在 done + step 成立；合并成一个「step 样式」布尔会让 warning + step 的样本漏掉勾图标分支。
 
 **同族**：§978（默认值也是规则）、§982（两个文案来源不能合并）、§983（错位窗口要双向锁）。
+
+## §985 追加：顺序判据要用非对称样本，投影字段要单独判
+
+`Ctrl + K` 的 keycap kind 序列是 Key/Separator/Key，反转后仍是同一序列；用它断言「顺序」会让反转变异假绿。必须用四项以上非对称序列，或断言具体索引。
+
+另一个假绿来自只判 helper：把 `Present` 里的 `UseCustomClass(className)` 改成常量 true 时，直接调用 `UseCustomClass(null)` 的判据仍然通过。判据必须落在最终投影 `Present(...).CustomClass` 上，而不能只停在内部函数。
+
+**同族**：§982（两个文案来源不能合并）、§983（错位窗口要双向锁）、§984（nullish 默认值要带 0 样本）。

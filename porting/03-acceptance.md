@@ -11670,3 +11670,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `size` 用 nullish 合并：0 与负数是显式值，不能回退到默认；ongoing 默认 14，其余默认 10。
 - ⚠️ step class 与 check 图标不是同一个门：非 ongoing + step 决定 class，done + step 才画勾；勾尺寸 edge-2。
 - ⚠️ 本片只落纯规则，不含 React/SVG 渲染、CSS 类、clsx、Web Animations 同步与图标实现；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §985 client/ui-primitives：ShortcutKeys 纯规则（2026-12-10）
+- 新增 `ShortcutKeysRules` 与两个枚举/`ShortcutKeysPresentation`：variant 默认 plain、tooltip/joined 双门、精确 `+` 分隔符、keycap 顺序/数量、caller className 真值判定。
+- 判据 T988–T994；`Dsh.Infra.Tests` **757 → 764/764**（7 个事实）；手工变异 14/14（M1054–M1067）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 首轮 T994 用 `Assert.Equal(1, collection.Count)` 触发 xUnit2013 编译红，改 `Assert.Single` 后转绿；编译红不算有效判据。
+- ⚠️ 首轮 T988 用 `Ctrl + K`，kinds 序列反转后仍相同，M1063 假绿；换成四项非对称序列后转红。首轮 T992 只判 helper、未判 `Present(...).CustomClass`，M1067 假绿；补投影判据后转红。
+- ⚠️ joined 要求 tooltip 且有精确 `+`；plain + `+` 不分组合；className 只忽略 null/空串，空格是真值。
+- ⚠️ 本片只落纯规则，不含 React、clsx、CSS 模块与 keycap 渲染；全量沿用 **8988/13/0**。`N008` accepted 不改。

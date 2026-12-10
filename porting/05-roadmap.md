@@ -59165,3 +59165,9 @@ status/button 分家、aria 用操作文案、visible 用状态文案；React/ti
 `StateDotRules` 把直径、元素分支、data-state、step/check 与固定属性剥成纯规则。
 判据 T980–T987，`Dsh.Infra.Tests` 749 → **757/757**，手工变异 18/18。
 nullish 不钳 0、step/check 分门、ongoing 独占 spinner；React/SVG/CSS 未落。
+
+### 985. client/ui-primitives：ShortcutKeys 纯规则
+
+`ShortcutKeysRules` 把 variant 默认、tooltip/joined 双门、分隔符分类与顺序投影剥成纯规则。
+判据 T988–T994，`Dsh.Infra.Tests` 757 → **764/764**，手工变异 14/14。
+非对称序列才咬得住顺序，投影字段也要判；React/clsx/CSS 未落。
