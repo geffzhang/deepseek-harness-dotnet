@@ -11582,3 +11582,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M911 首轮假绿：尾部夹具把 `isIntersecting` 写成 false，`&&` 前半已否，`sectionBottom > top` 改 `>=` 咬不住；按上游 `entry` helper 还原为 true 后才咬住。
 - ⚠️ 两流按各自的 `aboveTime`/`topTime` 裁决，不是全局一个时间戳；同刻样本允许覆盖，旧刻样本丢弃。
 - ⚠️ 本片只落纯状态机与几何，不含 React DOM、IntersectionObserver/ResizeObserver 装配与 CSS 写入；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §973 client/ui-primitives：搜索结果块纯规则（2026-12-10）
+- 新增 `SearchBlockRules`：两种卡片形状的复制文本、保留结果计数、注入式本地化摘要参数、行投影、类型前缀行键与 head/tail 上限切片；高度上限复用 `HeadTailCapRules.Of`。
+- 判据 T917–T923；`Dsh.Infra.Tests` **686 → 693/693**（7 个事实）；手工变异 10/10（M914–M923）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ tail 从中途开始时补回所属文件表头；补回的表头**占一个 tail 槽**（丢掉 tail 首条匹配），可见行数仍等于 maxLines，`hidden` 仍是总行数 − maxLines。
+- ⚠️ 复制文本写的是完整结构化结果，不受折叠集合与高度上限影响；文件头不参与 shown 计数。
+- ⚠️ 本片只落纯规则，不含 React 渲染、剪贴板、本地化文案与折叠交互；全量沿用 **8988/13/0**。`N008` accepted 不改。

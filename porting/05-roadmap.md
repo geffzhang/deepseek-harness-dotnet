@@ -59093,3 +59093,9 @@ hold 同源驱动样式与定时器；重渲染不延长、换 hold 重排；卸
 `StickyMenuGroupState` 合并 start sentinel 与 section strip 两条观察流。
 判据 T910–T916，`Dsh.Infra.Tests` 675 → **686/686**，手工变异 7/7。
 严格顶部交叉、尾部清理、快速跳跃、样本时间裁决与 dispose；DOM 观察器/CSS 未落。
+
+### 973. client/ui-primitives：搜索结果块纯规则
+
+`SearchBlockRules` 把 grep/glob 两种结果折成复制文本、摘要参数与渲染行。
+判据 T917–T923，`Dsh.Infra.Tests` 686 → **693/693**，手工变异 10/10。
+完整复制、折叠只留表头、头尾切片与尾部表头补偿；React/剪贴板未落。
