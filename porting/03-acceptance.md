@@ -168,6 +168,14 @@
 - ⚠️ M847 首版去 null 守卫触发 CS8604，编译红不算有效红，改成可编译的 null→empty 行为变异后才咬住 T855。M844 批次带出 T502 偶发红，重跑全绿不归因。
 - ⚠️ **片边界**：只落所有权规则，不含 Escape/Tab 键生命周期、焦点捕获/恢复、composition 与 local menu keydown；不称模态交互全等价。新口径完成率仍 **9.4–9.5%**。`N008` accepted 不改。
 
+## §961 client/ui-primitives：锚定浮层定位规则（2026-12-10）
+- 新增 `AnchoredPositionRules` / `AnchorRect` / `AnchorSide` / `AnchorAlign`：从 `useAnchoredPosition` 剥出纯几何，side/align 默认 bottom/start。
+- 判据 T856–T860；`Dsh.Infra.Tests` **547 → 552/552**；手工变异 5/5（M848–M852）；全解决方案构建 0 警告 0 错误。
+- ⚠️ end 对齐用 anchor.right - panelWidth；top 侧用 anchor.top - gap - height；两侧钳制都保留，只有尺寸大于 0 才钳。
+- ⚠️ 顶边距复用 `OverlayTopMarginRules.Resolve`：非全屏吃窗框 clearance + 20，全屏只留 20；下边与左右仍用调用方 margin。
+- ⚠️ 零宽/零高跳过对应钳制，保留原始 left/top——上游 jsdom 中 offsetWidth/offsetHeight 为 0 时就是这么读回的。
+- ⚠️ **片边界**：只落纯几何，不含 React hook 的 scroll/resize 监听、ResizeObserver、关闭清位与重测时机；新口径完成率仍 **9.4–9.5%**。`N008` accepted 不改。
+
 ### （历史，§510）全仓 spec 覆盖盘点：旧范围内 51.7% 的行已建覆盖
 > ⚠️ **§510 是只读片**：`src`／`test` 零改动、零新增判据 ⇒ 读数与 §509 **逐位相同**（50 工程 7122/13/0，合计 7135），故不重跑全仓。差异账 423 条不变。
 > **口径**：全部 spec **1505 文件 / 465,794 行**；剔除 `00-reference.md` §1 明确不做的 UI 与未纳入批次的实验/web 类目（598 文件 / 136,921 行）⇒ 范围内 **907 文件 / 328,873 行**。

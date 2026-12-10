@@ -59021,3 +59021,9 @@ JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
 判据 T852–T855，`Dsh.Infra.Tests` 543 → **547/547**，手工变异 4/4。
 空锚点不算 behind；拒绝关闭的层保留；Escape/Tab 与焦点生命周期未落。
 
+### 961. client/ui-primitives：锚定浮层定位
+
+`AnchoredPositionRules` 把锚点矩形与浮层尺寸折成固定坐标。
+判据 T856–T860，`Dsh.Infra.Tests` 547 → **552/552**，手工变异 5/5。
+零尺寸豁免钳制；上边距复用窗框 clearance；监听与重测时机未落。
+
