@@ -59177,3 +59177,9 @@ nullish 不钳 0、step/check 分门、ongoing 独占 spinner；React/SVG/CSS �
 `SwitchRules` 把受控取反、disabled 门、role/aria 与真值判定剥成纯规则。
 判据 T995–T1001，`Dsh.Infra.Tests` 764 → **771/771**，手工变异 14/14。
 disabled 不请求、enabled 取反、role=switch；React/DOM/CSS 未落。
+
+### 987. client/ui-primitives：RiskConfirmation 纯规则
+
+`RiskConfirmationRules` 把确认门、checkbox 门、受控 checked/change 与按钮变体剥成纯规则。
+判据 T1002–T1008，`Dsh.Infra.Tests` 771 → **778/778**，手工变异 15/15。
+确认需双条件、checkbox 不因未勾选而锁、variant/autofocus 固定；React/Modal/DOM/CSS 未落。

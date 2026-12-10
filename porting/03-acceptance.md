@@ -11685,3 +11685,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ disabled 时点击不产生新状态；enabled 时 onChange(!checked)。Changed 与 NextChecked 要分别判，不能只看其中一个。
 - ⚠️ aria-checked 是 DOM 布尔串；role=switch 不是 checkbox；title/className 只忽略 null/空串，空格串仍会被 clsx 写入。
 - ⚠️ 本片只落纯规则，不含 React、DOM click、CSS 模块与 thumb 渲染；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §987 client/ui-primitives：RiskConfirmation 纯规则（2026-12-10）
+- 新增 `RiskConfirmationRules`、`RiskConfirmationView` 与按钮 variant 枚举：确认门、checkbox 独立 disabled、受控 checked、change 透传、button variant、autofocus/图标尺寸与默认 disabled。
+- 判据 T1002–T1008；`Dsh.Infra.Tests` **771 → 778/778**（7 个事实）；手工变异 15/15（M1082–M1096）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 确认按钮要求 enabled + acknowledged 双条件；checkbox 的 disabled 只看 caller，未勾选不锁 checkbox，两个门不能合并。
+- ⚠️ checked/change 都按上游原样透传、不取反；投影字段 Cancel=Outline、Confirm=Primary，autofocus 固定真。
+- ⚠️ 本片只落纯规则，不含 React、Modal、DOM change/click、图标与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。

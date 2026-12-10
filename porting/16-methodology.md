@@ -3198,3 +3198,11 @@ load 与 error 的守卫也不对称：失败态没有 img，不能再 load；re
 role/type 常量也是可观察行为：把 `role="switch"` 写成 checkbox 不会让逻辑判据失败，必须用常量判据；title/className 的 clsx 真值同样要带空格样本，才能和 `IsNullOrWhiteSpace` 变异区分。
 
 **同族**：§982（两个来源不能合并）、§985（投影字段要单独判）。
+
+## §987 追加：两个门的 and/or 不能互换
+
+`disabled || !acknowledged` 是「确认按钮禁用」；`disabled` 单独是「checkbox 禁用」。把前者写成 `&&` 会让 enabled + 未勾选误放行，把后者改成 `!disabled` 会让默认态锁住 checkbox。判据必须把四个组合（尤其 enabled + 未勾选）都列出来。
+
+投影字段也要判：button variant、autofocus 与 open/checked 若只判 helper 会被硬编码变异漏掉；确认门与 checkbox 门的交叉样本能咬住互换变异。
+
+**同族**：§985（投影字段要单独判）、§986（门控结果双字段）。
