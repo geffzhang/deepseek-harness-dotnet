@@ -59081,3 +59081,9 @@ hold 同源驱动样式与定时器；重渲染不延长、换 hold 重排；卸
 判据 T898–T903，`Dsh.Infra.Tests` 596 → **602/602**，手工变异 6/6。
 499/500 边界、指针模态不排延迟、双触发独立、卸载全清；React/portal 未落。
 
+
+### 971. client/ui-primitives：文件扩展名与传统类型总分类
+
+`FileTypeRules` 把路径折成扩展名与展示类别。
+判据 T904–T909，`Dsh.Infra.Tests` 602 → **675/675**，手工变异 7/7。
+代码分类优先；精确名、扩展名表与 other 回退；React/SVG/CSS 未落。

@@ -11568,3 +11568,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T749–T752；`Dsh.Infra.Tests` **440 → 444/444**；手工变异 4/4（M738–M741）；全解决方案构建 0 警告 0 错误。
 - ⚠️ 与 §932 的差异在这里：拒绝要带 `invalid_time_zone` code，宿主解析失败与坏规范名是两条不同文案。
 - ⚠️ 记录器异常用显式构造而不是 primary constructor，避免带 cause 的重载触发 CS8862。全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §971 client/ui-primitives：文件扩展名与传统类型总分类（2026-12-10）
+- 新增 `FileTypeRules`：`fileExtension` 取 basename 最后一个点后的原文（`/` 与 `\` 都作分隔符、尾点为空），`classifyFileType` 先小写 basename/扩展名，再按 `CodeFileTypes.Classify → NAME_TYPES → EXTENSION_TYPES → other` 判定。
+- 判据 T904–T909；`Dsh.Infra.Tests` **602 → 675/675**（73 组用例：扩展名 7、代码优先 5、传统文档 18、图像视频与回退 6、余下扩展名表 36、上下文 1）；手工变异 7/7（M900–M906）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ `vue`/`svelte` 的期望按上游代码优先为 `vue`/`svelte`，不是传统表里的粗 `code`；首轮夹具写错，按上游改正断言，不改实现。
+- ⚠️ 扩展名提取保留原大小写，只有分类阶段 lowercase；Flutter 上下文继续交给 `CodeFileTypes.Classify` 转发。
+- ⚠️ 本片只落纯规则，不落 React `FileTypeIcon`、SVG 字形与 CSS 颜色；全量沿用 **8988/13/0**。`N008` accepted 不改。
