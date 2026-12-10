@@ -59135,3 +59135,9 @@ Escape 停传播关闭、Tab 留焦、遮罩/按钮关闭与元素焦点恢复�
 `ConfigFieldRules` 把控件优先级、继承选项、textarea 行数与 reset 可见性剥成纯规则。
 判据 T950–T953，`Dsh.Infra.Tests` 719 → **723/723**，手工变异 8/8。
 选项优先于 secret、空值即继承、行数钳到 1–8；React/useId/DOM/CSS 未落。
+
+### 980. client/ui-primitives：ImagePreview 状态机
+
+`ImagePreviewState` 把三态迁移、换源重置与 img/status 可见性剥成纯状态机。
+判据 T954–T958，`Dsh.Infra.Tests` 723 → **728/728**，手工变异 10/10。
+失败后不可 load、ready 后仍可 error、同源不重置；React/渲染/CSS 未落。

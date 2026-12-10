@@ -11634,3 +11634,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `choices.Count > 1` 变异证明单个选项也必须选下拉；`string.IsNullOrEmpty` 不能换成只判 null，否则继承空值会被当成具体值写回。
 - ⚠️ M979 首轮把行数下限 1 改成 0 是假绿：`Split('\n')` 至少返回一段，下限守卫在本入口不可达；换成上限 8→9 才咬住九行样本。
 - ⚠️ 本片只落纯规则，不含 React、useId、DOM 事件与 CSS 写入；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §980 client/ui-primitives：ImagePreview 状态机（2026-12-10）
+- 新增 `ImagePreviewState` 与 `ImagePreviewPhase`：loading/ready/failed 三态、按源重置、四个渲染可见性判据与状态行文案；上游 `key={src}` 重挂载在这里用显式源比较复刻。
+- 判据 T954–T958；`Dsh.Infra.Tests` **723 → 728/728**（5 个事实）；手工变异 10/10（M983–M992）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 失败后 img 已卸载，load 不能再把 failed 拉回 ready；ready 态 img 仍在，error 仍可进入 failed。两个方向的守卫不能合并成「非 loading 才动」。
+- ⚠️ 同源观察不重置终态；只有换源才回到 loading 并重新显示 spinner 与 loading 文案。
+- ⚠️ 本片只落纯状态机，不含 React、img/status 渲染、ResizeObserver 与 CSS 写入；全量沿用 **8988/13/0**。`N008` accepted 不改。
