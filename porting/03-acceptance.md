@@ -11699,3 +11699,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ tone 省略与显式 Outline 等价；八个 palette 名逐字写入 data-tone，任一改名都要被咬住。
 - ⚠️ Tag 是 span 只读徽标，不是 button/Pill；className 只忽略 null/空串，空格串仍进入 clsx。
 - ⚠️ 本片只落纯规则，不含 React/clsx/CSS 模块与 children 渲染；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §989 client/ui-primitives：Button 纯规则（2026-12-10）
+- 新增 `ButtonRules`、`ButtonView` 与 variant/size 枚举：默认 ghost/md、显式值、icon/children 非 null、className 真值、button 元素类型与投影。
+- 判据 T1016–T1022；`Dsh.Infra.Tests` **785 → 792/792**（7 个事实）；手工变异 15/15（M1114–M1128）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 首轮 M1127 因 T1019 只判 helper 与 className 为真样本、未判投影在 null/空串下为假，硬编码 true 假绿；补投影假样本后转红。
+- ⚠️ `icon != null` 与 `children != null` 是存在性门，空字符串 ReactNode 也算存在；variant/size 默认只在省略时生效。
+- ⚠️ 本片只落纯规则，不含 React forwardRef、native 属性透传、CSS 模块与渲染；全量沿用 **8988/13/0**。`N008` accepted 不改。

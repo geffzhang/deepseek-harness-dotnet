@@ -3214,3 +3214,11 @@ role/type 常量也是可观察行为：把 `role="switch"` 写成 checkbox 不�
 `className` 不改变 tone；投影字段 ElementType/Interactive 也要判，不能只判常量。把 helper 与投影字段混淆会让硬编码变异漏掉（§985 同族）。
 
 **同族**：§985（投影字段要单独判）、§987（门控交叉样本）。
+
+## §989 追加：投影的假样本和真样本一样重要
+
+T1019 首轮只断言 `UseCustomClass` 的 helper 结果与 `Project(className: " ")` 为真值；把 `Project` 里的 `UseCustomClass(className)` 改成常量 true 后判据全绿。要咬住这种变异，必须在**同一投影字段**上断言 null 与空串为假。
+
+这和 §985 的「投影字段要单独判」是同一族，但补充了一半：真样本只能证明字段能变真，假样本才能证明字段没有被硬编码为真。
+
+**同族**：§985（投影字段要单独判）、§988（枚举协议串逐项锁）。

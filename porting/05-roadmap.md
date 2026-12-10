@@ -59189,3 +59189,9 @@ disabled 不请求、enabled 取反、role=switch；React/DOM/CSS 未落。
 `TagRules` 把默认/显式 tone、八个 data-tone、span 只读与 className 真值剥成纯规则。
 判据 T1009–T1015，`Dsh.Infra.Tests` 778 → **785/785**，手工变异 17/17。
 八个 palette 名逐项锁、className 不改 tone；React/clsx/CSS 未落。
+
+### 989. client/ui-primitives：Button 纯规则
+
+`ButtonRules` 把 variant/size 默认、icon/children 非 null 门、className 真值与 button 类型剥成纯规则。
+判据 T1016–T1022，`Dsh.Infra.Tests` 785 → **792/792**，手工变异 15/15。
+空字符串节点也算存在，投影假样本要判；forwardRef/native/CSS 未落。
