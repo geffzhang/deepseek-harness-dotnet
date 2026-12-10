@@ -184,6 +184,14 @@
 - ⚠️ M857 首版 `if (false)` 触发 CS0162 编译红，不算有效红；改成「默认分类器缺席时放行」的可编译行为变异才咬住 T864。
 - ⚠️ **片边界**：只落识别规则，不含 mdast 树遍历、`parseGfm` 与渲染；新口径完成率仍 **9.4–9.5%**。`N008` accepted 不改。
 
+## §963 client/ui-primitives：CJK 强强调闭合（2026-12-10）
+- 新增 `CjkStrongCloseRules`：从 `cjkFriendlyStrong` 剥出纯判定，重号序列 >= 2 且前接 Unicode P/S 标点、后接 CJK 字符时允许强强调闭合。
+- 判据 T866–T870（T866 为 8 组 InlineData）；`Dsh.Infra.Tests` **557 → 569/569**；手工变异 5/5（M858–M862）；全解决方案构建 0 警告 0 错误。
+- ⚠️ CJK 按上游五个 Script_Extensions 判（Han/Hiragana/Katakana/Hangul/Bopomofo），用区间表而非 UnicodeCategory——汉字在 Unicode 类别里是 OtherLetter。
+- ⚠️ 前标点用 `\p{P}|\p{S}`：中英文 `：。！:.!` 与全半角括号都算，`+` 这类 S 符号也算；字母与空格不算。
+- ⚠️ 单星号永不走 CJK 捷径；CommonMark 自身判闭时不叠加本规则。M862 预期咬 T866，实际咬中 T870 的 `+`（S 类），为有效红。
+- ⚠️ **片边界**：只落纯判定，不含 micromark tokenizer、`attention.resolveAll` 与渲染；新口径完成率仍 **9.4–9.5%**。`N008` accepted 不改。
+
 ### （历史，§510）全仓 spec 覆盖盘点：旧范围内 51.7% 的行已建覆盖
 > ⚠️ **§510 是只读片**：`src`／`test` 零改动、零新增判据 ⇒ 读数与 §509 **逐位相同**（50 工程 7122/13/0，合计 7135），故不重跑全仓。差异账 423 条不变。
 > **口径**：全部 spec **1505 文件 / 465,794 行**；剔除 `00-reference.md` §1 明确不做的 UI 与未纳入批次的实验/web 类目（598 文件 / 136,921 行）⇒ 范围内 **907 文件 / 328,873 行**。

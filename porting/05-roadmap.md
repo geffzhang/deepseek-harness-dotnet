@@ -59033,3 +59033,9 @@ JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
 判据 T861–T865，`Dsh.Infra.Tests` 552 → **557/557**，手工变异 5/5。
 源切片门禁挡转义；含空格与图片类别缺一不可；树遍历与渲染未落。
 
+### 963. client/ui-primitives：CJK 强强调闭合
+
+`CjkStrongCloseRules` 让标点收尾的 `**…**` 在紧邻 CJK 正文时闭合。
+判据 T866–T870，`Dsh.Infra.Tests` 557 → **569/569**，手工变异 5/5。
+重号至少两个；前标点按 Unicode P/S、后字符按五个 CJK 脚本；tokenizer 未落。
+
