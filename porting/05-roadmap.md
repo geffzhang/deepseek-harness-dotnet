@@ -59075,3 +59075,9 @@ hold 同源驱动样式与定时器；重渲染不延长、换 hold 重排；卸
 判据 T894–T897，`Dsh.Infra.Tests` 592 → **596/596**，手工变异 4/4。
 只 http(s) 出链；label 按 title/hostname/原 URL 回退；JS 与 .NET URI 差异已钉。
 
+### 970. client/ui-primitives：Tooltip 触发延迟状态机
+
+`TooltipTriggerState` 管 hover/focus 双触发与显示延迟。
+判据 T898–T903，`Dsh.Infra.Tests` 596 → **602/602**，手工变异 6/6。
+499/500 边界、指针模态不排延迟、双触发独立、卸载全清；React/portal 未落。
+
