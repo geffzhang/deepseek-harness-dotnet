@@ -59039,3 +59039,9 @@ JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
 判据 T866–T870，`Dsh.Infra.Tests` 557 → **569/569**，手工变异 5/5。
 重号至少两个；前标点按 Unicode P/S、后字符按五个 CJK 脚本；tokenizer 未落。
 
+### 964. client/ui-primitives：Markdown 纯文本投影
+
+`MarkdownPlainTextProjection` 把 mdast 形状折成摘要用的纯文本。
+判据 T871–T874，`Dsh.Infra.Tests` 569 → **573/573**，手工变异 5/5。
+三种边界模式；HTML 逐字、图片取 alt、代码保留源码；解析未落。
+

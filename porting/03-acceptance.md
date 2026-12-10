@@ -192,6 +192,14 @@
 - ⚠️ 单星号永不走 CJK 捷径；CommonMark 自身判闭时不叠加本规则。M862 预期咬 T866，实际咬中 T870 的 `+`（S 类），为有效红。
 - ⚠️ **片边界**：只落纯判定，不含 micromark tokenizer、`attention.resolveAll` 与渲染；新口径完成率仍 **9.4–9.5%**。`N008` accepted 不改。
 
+## §964 client/ui-primitives：Markdown 纯文本投影（2026-12-10）
+- 新增 `MarkdownPlainTextProjection` / `MarkdownTextNode` / `MarkdownPlainTextMode`：从 plain-text.ts 剥出纯树投影。
+- 判据 T871–T874；`Dsh.Infra.Tests` **569 → 573/573**；手工变异 5/5（M863–M867，M866 修订判据后重跑）；全解决方案构建 0 警告 0 错误。
+- ⚠️ inline 层：text/inlineCode/code/html 取 value，image/imageReference 取 alt，break 换行；block 层：root/blockquote 空行、list 逐行、listItem 空格、tableRow 制表符。
+- ⚠️ 原始 HTML 逐字保留；thematicBreak/definition 投影为空；全文档逐行 trim 后折叠三段以上空行。
+- ⚠️ M866 首轮假绿：listItem 判据只有一个子节点，换分隔符看不出差别；补「多个块用空格拼接」样本后才咬住 T874。
+- ⚠️ **片边界**：只落投影，不含 `parseGfm` 与 Markdown 源码解析；新口径完成率仍 **9.4–9.5%**。`N008` accepted 不改。
+
 ### （历史，§510）全仓 spec 覆盖盘点：旧范围内 51.7% 的行已建覆盖
 > ⚠️ **§510 是只读片**：`src`／`test` 零改动、零新增判据 ⇒ 读数与 §509 **逐位相同**（50 工程 7122/13/0，合计 7135），故不重跑全仓。差异账 423 条不变。
 > **口径**：全部 spec **1505 文件 / 465,794 行**；剔除 `00-reference.md` §1 明确不做的 UI 与未纳入批次的实验/web 类目（598 文件 / 136,921 行）⇒ 范围内 **907 文件 / 328,873 行**。
