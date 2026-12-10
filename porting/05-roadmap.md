@@ -59195,3 +59195,9 @@ disabled 不请求、enabled 取反、role=switch；React/DOM/CSS 未落。
 `ButtonRules` 把 variant/size 默认、icon/children 非 null 门、className 真值与 button 类型剥成纯规则。
 判据 T1016–T1022，`Dsh.Infra.Tests` 785 → **792/792**，手工变异 15/15。
 空字符串节点也算存在，投影假样本要判；forwardRef/native/CSS 未落。
+
+### 990. client/ui-primitives：Checkbox 纯规则
+
+`CheckboxRules` 把受控 checked/change、disabled 默认、title 非 null 与 clsx className 剥成纯规则。
+判据 T1023–T1029，`Dsh.Infra.Tests` 792 → **799/799**，手工变异 14/14。
+属性门与 clsx 门分家、checked/change 不取反；React/DOM/CSS 未落。

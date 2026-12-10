@@ -3222,3 +3222,11 @@ T1019 首轮只断言 `UseCustomClass` 的 helper 结果与 `Project(className: 
 这和 §985 的「投影字段要单独判」是同一族，但补充了一半：真样本只能证明字段能变真，假样本才能证明字段没有被硬编码为真。
 
 **同族**：§985（投影字段要单独判）、§988（枚举协议串逐项锁）。
+
+## §990 追加：属性透传与 clsx 不是同一种真值
+
+`title={title}` 只有 undefined/null 不写属性，空串仍写出 `title=""`；判据用 `title is not null`。className 经 `clsx`，null/空串都被忽略，只有空格串保留。把两者写成同一个 `!string.IsNullOrEmpty` 会让空串 title 样本漏掉。
+
+受控 checked 与 change 同样要双向判：一个管当前值，一个管请求值；任一取反都会让交互语义反掉。
+
+**同族**：§986（门控结果双字段）、§989（投影假样本）。

@@ -11706,3 +11706,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 首轮 M1127 因 T1019 只判 helper 与 className 为真样本、未判投影在 null/空串下为假，硬编码 true 假绿；补投影假样本后转红。
 - ⚠️ `icon != null` 与 `children != null` 是存在性门，空字符串 ReactNode 也算存在；variant/size 默认只在省略时生效。
 - ⚠️ 本片只落纯规则，不含 React forwardRef、native 属性透传、CSS 模块与渲染；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §990 client/ui-primitives：Checkbox 纯规则（2026-12-10）
+- 新增 `CheckboxRules` 与 `CheckboxView`：label 包裹的 checkbox、受控 checked/change、disabled 默认、title 非 null、clsx className 与 label 透传。
+- 判据 T1023–T1029；`Dsh.Infra.Tests` **792 → 799/799**（7 个事实）；手工变异 14/14（M1129–M1142）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ title 走属性透传，空串也算有属性；className 走 clsx，空串被忽略。两种真值门不能共用。
+- ⚠️ checked 与 change 都原样透传、不取反；disabled 省略为 false。
+- ⚠️ 本片只落纯规则，不含 React、DOM change、CSS 模块与 label/input 渲染；全量沿用 **8988/13/0**。`N008` accepted 不改。
