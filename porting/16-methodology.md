@@ -3150,3 +3150,11 @@ C# 用 `??` 只会挡 null，必须换成 `IsNullOrEmpty`。
 load 与 error 的守卫也不对称：失败态没有 img，不能再 load；ready 态 img 仍在，error 仍可发生。合成一个「非 loading 才动」的守卫会把两个方向都弄错。
 
 **同族**：§966（Toast 生命周期状态机）、§979（不可达的守卫不是判据）。
+
+## §981 追加：回退分支的变异也要保持可编译
+
+把 `IsNullOrEmpty(segment) ? cwd : segment` 改成返回 `segment` 会触发 CS8603 编译红，不算判据咬住；改成返回 `string.Empty` 才是有效行为变异。变异前先想清楚目标分支的返回类型与可空性。
+
+路径归一化也要双方都测：`promptLabel` 会 TrimEnd cwd 与 home 两侧的 `/` 与 `\`，只给 home 不带尾分隔符的样本会让「home 未归一化」变异假绿。
+
+**同族**：§979（不可达的守卫不是判据）、§977（键事件不是一个 handled 布尔）。

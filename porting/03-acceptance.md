@@ -11641,3 +11641,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 失败后 img 已卸载，load 不能再把 failed 拉回 ready；ready 态 img 仍在，error 仍可进入 failed。两个方向的守卫不能合并成「非 loading 才动」。
 - ⚠️ 同源观察不重置终态；只有换源才回到 loading 并重新显示 spinner 与 loading 文案。
 - ⚠️ 本片只落纯状态机，不含 React、img/status 渲染、ResizeObserver 与 CSS 写入；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §981 client/ui-primitives：TerminalBlock 纯规则（2026-12-10）
+- 新增 `TerminalBlockRules` 与两个枚举：prompt 标签（home 折叠、尾分隔符、双分隔符叶子名）、settled 状态分类、runState、运行点可见性、命令行切分、输出体门与复制按钮门。
+- 判据 T959–T965；`Dsh.Infra.Tests` **728 → 735/735**（7 个事实）；手工变异 14/14（M993–M1006）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ signal 优先于 exitCode；null exitCode 是「settled 但没有退出码」，不能和 exit 0 合并；runState 中 running 优先于任何状态 pill。
+- ⚠️ 命令行只吃掉一个尾部换行作为终止符；输出体与复制按钮按 background/running/empty 分别裁决，copyText 覆盖可让复制按钮在空输出或运行中仍出现。
+- ⚠️ M996 首轮回退分支返回可能为空的 segment，编译红不算有效红，改成返回空串后转红；全量复跑一次 T502 偶发红，单独重跑与再次全量均绿，未归因本片。
+- ⚠️ 本片只落纯规则，不含 ANSI 解析、head/tail 截断、复制反馈、React 渲染与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。

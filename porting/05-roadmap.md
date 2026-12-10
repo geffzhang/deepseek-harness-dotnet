@@ -59141,3 +59141,9 @@ Escape 停传播关闭、Tab 留焦、遮罩/按钮关闭与元素焦点恢复�
 `ImagePreviewState` 把三态迁移、换源重置与 img/status 可见性剥成纯状态机。
 判据 T954–T958，`Dsh.Infra.Tests` 723 → **728/728**，手工变异 10/10。
 失败后不可 load、ready 后仍可 error、同源不重置；React/渲染/CSS 未落。
+
+### 981. client/ui-primitives：TerminalBlock 纯规则
+
+`TerminalBlockRules` 把 prompt 标签、状态分类、运行点、命令行切分与输出/复制门剥成纯规则。
+判据 T959–T965，`Dsh.Infra.Tests` 728 → **735/735**，手工变异 14/14。
+signal 优先、null exitCode 独立、尾换行终止符；ANSI/截断/复制反馈/渲染未落。
