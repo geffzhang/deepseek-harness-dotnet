@@ -11620,3 +11620,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 键效果不是一个布尔：Escape 的 `stopPropagation` 与 Tab 的 `preventDefault`/`FocusClose` 分属不同可观察行为，必须逐位锁定。
 - ⚠️ 关闭目标按上游分成遮罩、关闭按钮、图片与舞台；点到图片或舞台不关闭。焦点恢复只认挂载时的 HTMLElement，非元素候选返回 null。
 - ⚠️ 本片只落纯交互规则，不含 React portal、window/document 监听、img/button 渲染与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §978 client/ui-primitives：DisclosureRow 纯规则（2026-12-10）
+- 新增 `DisclosureRowRules` 与两个枚举：默认 previewChevron 跟随 expandable；整行按钮需 expandable 与 expandOnRowClick 同时成立；只有整行按钮态接 Enter/空格；行首按钮只在 button 模式出现并先吃掉点击；展开态上箭头优先，折叠态才选预览箭头或原图标。
+- 判据 T945–T949；`Dsh.Infra.Tests` **714 → 719/719**（5 个事实）；手工变异 10/10（M965–M974）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ `keepContentWhenOpen` 只影响折叠内容在展开态是否保留，不会让展开内容在折叠态出现。
+- ⚠️ 行首按钮模式是 `expandable && !rowExpands`；整行展开时行首退为静态元素，点击不再单独 stopPropagation。
+- ⚠️ 本片只落纯规则，不含 React、TextShimmer、CSS 类与 DOM 事件绑定；全量沿用 **8988/13/0**。`N008` accepted 不改。

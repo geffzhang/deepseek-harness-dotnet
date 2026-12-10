@@ -59123,3 +59123,9 @@ Escape 优先、Enter 四路守卫、border-box 高度补差；焦点/ResizeObse
 `ImageLightboxRules` 把文档级键效果、关闭目标与焦点恢复候选剥成纯规则。
 判据 T940–T944，`Dsh.Infra.Tests` 709 → **714/714**，手工变异 10/10。
 Escape 停传播关闭、Tab 留焦、遮罩/按钮关闭与元素焦点恢复；React portal/监听/CSS 未落。
+
+### 978. client/ui-primitives：DisclosureRow 纯规则
+
+`DisclosureRowRules` 把行展开门、键位、行首控件/字形与内容可见性剥成纯规则。
+判据 T945–T949，`Dsh.Infra.Tests` 714 → **719/719**，手工变异 10/10。
+默认值也是规则；整行按钮与独立行首按钮互斥；React/TextShimmer/CSS 未落。
