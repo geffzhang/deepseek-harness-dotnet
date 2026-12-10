@@ -3238,3 +3238,11 @@ T1019 首轮只断言 `UseCustomClass` 的 helper 结果与 `Project(className: 
 语义上，Pill 的 active 与 interactive 是两条独立 class 门：前者两个分支都吃，后者只属于有 onClick 的 button。把两者合并会让静态 active pill 或交互非 active pill 的样本漏掉。
 
 **同族**：§985（投影字段要单独判）、§989（投影假样本）。
+
+## §992 追加：同一组件的两个节点要各自锁透传目标
+
+Input 有外层 span 与内层 input 两个节点：className 只落 span，固定 class/ref/native 属性只落 input。只判「有 class」或「有 ref」会被串线变异假绿；投影里要同时锁 WrapperElement/InputElement/RefTarget/NativeAttributesOnInput。
+
+icon 与 className 的真值门也不同源：icon 是非 null，className 是 clsx 的非空串。
+
+**同族**：§990（属性透传与 clsx 不同真值）、§991（分支投影）。

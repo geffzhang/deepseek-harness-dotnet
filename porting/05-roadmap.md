@@ -59207,3 +59207,9 @@ disabled 不请求、enabled 取反、role=switch；React/DOM/CSS 未落。
 `PillRules` 把 onClick 分支、active/interactive class 与元素/type 剥成纯规则。
 判据 T1030–T1036，`Dsh.Infra.Tests` 799 → **806/806**，手工变异 14/14。
 span/button 分家、interactive 只属 button；React/native/CSS 未落。
+
+### 992. client/ui-primitives：Input 纯规则
+
+`InputRules` 把 span/input 双节点、icon 非 null、className 真值与 ref/属性透传剥成纯规则。
+判据 T1037–T1043，`Dsh.Infra.Tests` 806 → **813/813**，手工变异 13/13。
+className 只落外层、class/ref/native 只落 input；forwardRef/DOM/CSS 未落。

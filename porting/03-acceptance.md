@@ -11720,3 +11720,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 首轮 M1153/M1155/M1156 因脚本锚点写成 `onClick` 而源码投影用 `hasOnClick`，`ANCHOR_MISS` 未真正执行；改正锚点并 `--only` 确认能红后全量 14/14。锚点 miss 不算变异结果。
 - ⚠️ active class 两个分支都吃，interactive class 只属于 button 分支；静态 span 没有 type，button 固定 type="button"。
 - ⚠️ 本片只落纯规则，不含 React、native 属性透传与 CSS 模块；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §992 client/ui-primitives：Input 纯规则（2026-12-11）
+- 新增 `InputRules` 与 `InputView`：span 包裹原生 input、可选 icon != null、clsx className、input 固定 class、ref/属性透传目标。
+- 判据 T1037–T1043；`Dsh.Infra.Tests` **806 → 813/813**（7 个事实）；手工变异 13/13（M1157–M1169）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ caller className 只落外层 span；input 永远带自己的 class，native 属性与 ref 都只指向 input。
+- ⚠️ icon 用 `!= null`，空字符串 ReactNode 也算存在；className 走 clsx，空串被忽略。
+- ⚠️ 本片只落纯规则，不含 React forwardRef、DOM、CSS 模块与渲染；全量沿用 **8988/13/0**。`N008` accepted 不改。
