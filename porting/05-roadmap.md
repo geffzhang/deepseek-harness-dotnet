@@ -59051,3 +59051,9 @@ JS 族走 typescript、v 走 verilog；未知提示返回 null 不降级。
 判据 T875–T879，`Dsh.Infra.Tests` 573 → **578/578**，手工变异 5/5。
 共享观察器、永久激活、空集释放、无 IO 立即激活；React hook 未落。
 
+### 966. client/ui-primitives：Toast 生命周期状态机
+
+`ToastLifetime` 让横幅在 hold + fade 后报告一次完成。
+判据 T880–T884，`Dsh.Infra.Tests` 578 → **583/583**，手工变异 5/5。
+hold 同源驱动样式与定时器；重渲染不延长、换 hold 重排；卸载取消。
+
