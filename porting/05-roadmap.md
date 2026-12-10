@@ -59117,3 +59117,9 @@ Escape 优先、Enter 四路守卫、border-box 高度补差；焦点/ResizeObse
 `HoverCardGroupCoordinator` 把列表/卡片指针区域、共享热度与活动卡片所有权剥成纯状态机。
 判据 T934–T939，`Dsh.Infra.Tests` 703 → **709/709**，手工变异 14/14。
 活动卡片跨间隙离开保留宽限、卡片显示预热/清暖、旧卡立即关闭与空目标短路；React context/portal/DOM/CSS 未落。
+
+### 977. client/ui-primitives：ImageLightbox 交互规则
+
+`ImageLightboxRules` 把文档级键效果、关闭目标与焦点恢复候选剥成纯规则。
+判据 T940–T944，`Dsh.Infra.Tests` 709 → **714/714**，手工变异 10/10。
+Escape 停传播关闭、Tab 留焦、遮罩/按钮关闭与元素焦点恢复；React portal/监听/CSS 未落。

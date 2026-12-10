@@ -11613,3 +11613,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `Shown` 在 card 区域会清掉热度，在 list 区域才预热；不同 owner 交接时先换 `ActiveOwner`，旧 dismiss 回调看到的是新 owner。
 - ⚠️ 首轮 T936 夹具把交接时的关闭回调挂到新 owner 的第二次 Shown，按上游应挂旧 owner 的 dismiss，改夹具不改实现；M952 首轮留下可空实参编译红，换成空串回退的可编译变异后转红。
 - ⚠️ 本片只落纯协调状态机，不含 React context/portal、DOM 节点包含判定、定时器与 CSS 写入；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §977 client/ui-primitives：ImageLightbox 交互规则（2026-12-10）
+- 新增 `ImageLightboxRules` 与 `LightboxKeyEffect`／`LightboxPointerTarget`／`FocusCandidate`：Escape 关闭且停止捕获传播，Tab 阻止默认并回到关闭按钮，其他键无效果；只有遮罩与关闭按钮请求关闭；挂载时的 HTMLElement 才是焦点恢复候选。
+- 判据 T940–T944；`Dsh.Infra.Tests` **709 → 714/714**（5 个事实）；手工变异 10/10（M955–M964）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 键效果不是一个布尔：Escape 的 `stopPropagation` 与 Tab 的 `preventDefault`/`FocusClose` 分属不同可观察行为，必须逐位锁定。
+- ⚠️ 关闭目标按上游分成遮罩、关闭按钮、图片与舞台；点到图片或舞台不关闭。焦点恢复只认挂载时的 HTMLElement，非元素候选返回 null。
+- ⚠️ 本片只落纯交互规则，不含 React portal、window/document 监听、img/button 渲染与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
