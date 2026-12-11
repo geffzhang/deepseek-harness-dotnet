@@ -11867,3 +11867,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ code 分支只投影选择结构，不复制 SVG artwork/path 数据；传统字形只投影枚举、mark transform 与 fold 填充 token，不等于 SVG/Avalonia 视觉等价。
 - ⚠️ `clsx` 语义要钉住：空 `className` 不进入 tokens，code artwork 不带 `icon`/类型 class，传统字形保留二者再追加自定义 class。
 - ⚠️ 本片不含 React 渲染、SVG path、CSS 颜色规则与 `CodeFileIcon` 的 id token 替换；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1013 client/ui-primitives：CodeFileIcon token 投影纯规则（2026-12-11）
+- 新增 `CodeFileIconRules` 与 `CodeFileIconProjection`：useId 冒号剔除与实例前缀、artwork token 全局替换、未替换 token 判定、默认 20px、viewBox/aria-hidden/className 投影；复用 §1012 的 code artwork viewBox 常量。
+- 判据 T1241–T1250；`Dsh.Infra.Tests` **1010 → 1020/1020**（10 个事实）；手工变异 30/30（M1731–M1760）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 替换必须覆盖全部 token，且大小写敏感；只替换首个、空串替换或忽略大小写都要转红。viewBox 复用 §1012 常量，不另造第二个字面量来源。
+- ⚠️ 不复制 `CODE_FILE_ARTWORK` 的 48 段 SVG，也不实现 React useId/dangerouslySetInnerHTML/DOM；artwork 由调用方注入，只锁 token 与结构投影。
+- ⚠️ 本片不含 CSS 与 Avalonia 视觉等价；全量沿用 **8988/13/0**。`N008` accepted 不改。

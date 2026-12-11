@@ -59333,3 +59333,9 @@ helper 级判据不够，Plan 投影要带非对称组合；真实 DOM/反馈/�
 `FileTypeIconRules` 把 path/kind 二选一、code artwork 分支、传统字形选择、默认尺寸、class token、viewBox、mark transform 与 muted fold 剥成纯规则。
 判据 T1229–T1240，`Dsh.Infra.Tests` 998 → **1010/1010**，手工变异 49/49。
 只投影选择结构；SVG path/CSS/`CodeFileIcon` id token 未落。
+
+### 1013. client/ui-primitives：CodeFileIcon token 投影纯规则
+
+`CodeFileIconRules` 把 useId 冒号清洗、实例前缀、artwork token 全局替换与 size/viewBox/aria/class 投影剥成纯规则。
+判据 T1241–T1250，`Dsh.Infra.Tests` 1010 → **1020/1020**，手工变异 30/30。
+SVG 资源表与 React/DOM 未落；viewBox 复用 §1012 常量。
