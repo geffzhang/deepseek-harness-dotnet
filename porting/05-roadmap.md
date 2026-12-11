@@ -59327,3 +59327,9 @@ helper 级判据不够，Plan 投影要带非对称组合；真实 DOM/反馈/�
 `TooltipPositionRules` 把 right 10px、center/end 拾取、宽度偏移、12px 钳制与上下翻转剥成纯规则。
 判据 T1219–T1228，`Dsh.Infra.Tests` 988 → **998/998**，手工变异 32/32。
 `<=`/`>=` 平局要专门样本；ResizeObserver/DOM/CSS 未落。
+
+### 1012. client/ui-primitives：FileTypeIcon 选择投影纯规则
+
+`FileTypeIconRules` 把 path/kind 二选一、code artwork 分支、传统字形选择、默认尺寸、class token、viewBox、mark transform 与 muted fold 剥成纯规则。
+判据 T1229–T1240，`Dsh.Infra.Tests` 998 → **1010/1010**，手工变异 49/49。
+只投影选择结构；SVG path/CSS/`CodeFileIcon` id token 未落。

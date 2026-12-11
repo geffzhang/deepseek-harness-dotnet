@@ -11860,3 +11860,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 补显式 `gap=20` 样本，防止 `Place` 把默认 8px 写死仍绿；`FitsBelow`/`FitsAbove` 各钉平局与相邻值。M1667 首轮引用作用域外变量为 INVALID_BUILD，改成可编译的边界位移后转红。
 - ⚠️ 不复用 §961 `AnchoredPositionRules`：Tooltip 的 right 10px、气泡宽度偏移与翻转语义不同；复用 §1010 的 `TooltipSide`/`TooltipAlign`。
 - ⚠️ 本片不含 React portal、ResizeObserver、scroll/resize 监听与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1012 client/ui-primitives：FileTypeIcon 选择投影纯规则（2026-12-11）
+- 新增 `FileTypeIconRules` 与 `FileGlyphKind`/`FileTypeIconProjection`：path/kind 二选一、详细 code artwork 与传统字形分支、默认 28px、class token、viewBox、mark transform 与 muted fold；分类继续复用 `FileTypeRules`/`CodeFileTypes`。
+- 判据 T1229–T1240；`Dsh.Infra.Tests` **998 → 1010/1010**（12 个事实）；手工变异 49/49（M1681–M1730）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ code 分支只投影选择结构，不复制 SVG artwork/path 数据；传统字形只投影枚举、mark transform 与 fold 填充 token，不等于 SVG/Avalonia 视觉等价。
+- ⚠️ `clsx` 语义要钉住：空 `className` 不进入 tokens，code artwork 不带 `icon`/类型 class，传统字形保留二者再追加自定义 class。
+- ⚠️ 本片不含 React 渲染、SVG path、CSS 颜色规则与 `CodeFileIcon` 的 id token 替换；全量沿用 **8988/13/0**。`N008` accepted 不改。

@@ -3397,3 +3397,11 @@ Tooltip 气泡在 `shown == false` 时根本不渲染。若 Project 仍把基于
 同批 M1667 变异引用了函数作用域外的 `bottom`，编译即失败，属 INVALID_BUILD；改成 `top + 1d - gap - height >= EdgeMargin` 这类可编译的边界位移后才算有效红。`<=`/`>=` 的平局样本仍要在 FitsBelow/FitsAbove 各放一条。
 
 **同族**：§1007（平局样本）、§1009（可空解引用 INVALID_BUILD）、§1010（条件渲染属性）。
+
+## §1012 追加：投影 token 也要按分支分别钉住
+
+`FileTypeIcon` 的 code 分支与 traditional 分支不只字形不同，连 class token、viewBox、fold paint 与 mark transform 都不同；若只断言枚举，可能把一整组结构字段一起改错仍绿。判据要把 `ClassTokens`、`ViewBox`、`FoldFill` 与 `MarkTransform` 逐字段钉住，并覆盖空 `className`（`clsx` 丢弃空串）。
+
+默认参数与显式传值也要分别有样本：`ProjectPath`/`ProjectKind` 的默认 28 若不单独钉，改签名默认值仍可能只被别的测试间接覆盖；T1234 同时钉默认与显式 16/20，保证宽度/高度两轴都用传入值。
+
+**同族**：§1011（默认参数显式样本）、§1010（条件渲染属性）、§1006（投影字段单独判）。
