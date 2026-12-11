@@ -11839,3 +11839,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 两层生成门不同：根层装饰副本按 `active && childIsString` 生成 data 文本，嵌套 Decoration 按 `context == Decoration && childIsString` 生成；合并成同一表达式会丢掉「根 inactive 不生成」语义。
 - ⚠️ `contentClassName` 只属于根层 base/highlight 内容 span；嵌套实例只继承外层 `className`，`active` 与 `contentClassName` 都被忽略。
 - ⚠️ 本片不含 React context、DOM、inert 属性实现与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1009 client/ui-primitives：Toast 结构投影纯规则（2026-12-11）
+- 新增 `ToastViewRules` 与 `ToastGlyph`/动作记录：alert 角色、hold 变量文案、tone/icon 字形选择、动作前缀顺序、锚点水平中心与 surface 穿透；hold/fade 常量复用 `ToastLifetime`，不重实现生命周期。
+- 判据 T1196–T1206；`Dsh.Infra.Tests` **965 → 976/976**（11 个事实）；手工变异 31/31（M1578–M1608）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ tone 用上游严格相等，`"SUCCESS"` 不命中 success 字形；success 自带字形并忽略调用方 icon，非 success 才按 `icon !== undefined` 落自定义字形。
+- ⚠️ M1592/M1593 首轮因可空 `.Value` 触发警告即错误，属 INVALID_BUILD；改用空合并取值后转红。冷构建全量 T502 偶发红，单跑与全量重跑均绿。
+- ⚠️ 本片不含 React portal、DOM 监听、计时器与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。

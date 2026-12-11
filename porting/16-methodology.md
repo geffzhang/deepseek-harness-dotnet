@@ -3373,3 +3373,11 @@ TextShimmer 的根层装饰副本按 `active && childIsString` 把字符串搬�
 同理 `contentClassName` 只属于根层 base 与 highlight 的 content span，嵌套实例只拿外层 `className`。字段投影要单独断言「不存在的字段保持 null」，不能只测存在的一侧。
 
 **同族**：§1006（投影字段单独判）、§1007（平局与下界专门样本）、§1002（Plan 投影非对称组合）。
+
+## §1009 追加：可空解引用的变异会被警告即错误挡下
+
+把 `anchorLeft is not null && anchorWidth is not null ? anchorLeft.Value + anchorWidth.Value / 2d` 只改掉前半段守卫时，后半段仍解引用可能为 null 的可空值，编译以警告即错误失败。这类 `INVALID_BUILD` 不算有效红；要同步把取值改成 `anchorLeft.Value + (anchorWidth ?? 0d) / 2d` 之类可编译形态，才能让变异真正跑起来。
+
+另一条契约是「同一常量来自别处就复用」：hold/fade 已由 `ToastLifetime` 持有，结构投影只读它的常量，不复制字面量，避免两套默认值漂移。tone 比较保持上游严格相等，`SUCCESS` 不应命中 success 字形。
+
+**同族**：§1008（不同上下文门不可合并）、§1006（投影字段单独判）、§1002（计划投影非对称组合）。

@@ -59309,3 +59309,9 @@ helper 级判据不够，Plan 投影要带非对称组合；真实 DOM/反馈/�
 `TextShimmerRules` 把三层副本上下文、字符串生成门、装饰唯一性、活动标记与 class 归属剥成纯规则。
 判据 T1186–T1195，`Dsh.Infra.Tests` 955 → **965/965**，手工变异 35/35。
 根层与嵌套生成门不可合并；React context/DOM/CSS 未落。
+
+### 1009. client/ui-primitives：Toast 结构投影纯规则
+
+`ToastViewRules` 把 alert 角色、hold 文案、tone/icon 字形、动作前缀顺序、锚点居中与 surface 穿透剥成纯规则。
+判据 T1196–T1206，`Dsh.Infra.Tests` 965 → **976/976**，手工变异 31/31。
+生命周期沿用 ToastLifetime；React/portal/计时器/CSS 未落。
