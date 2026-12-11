@@ -3324,3 +3324,11 @@ ReadBlock 的 `hidden = lines.length - maxLines` 在短文件里会得到负数�
 组合规则的判据必须落到最终投影上，而且输入维度要能相互独立变化；只测被抽取的 helper 会让组装处串线假绿。
 
 **同族**：§985（投影字段要单独判）、§997（单形态分支样本假绿）、§1001（负值与门分开锁）。
+
+## §1003 追加：常量判据不能引用常量自身
+
+`SubmenuHasPopup` 被变异成 `"menuitem"` 时，判据 `Assert.Equal(MenuEntryRules.SubmenuHasPopup, AriaHasPopup(true))` 与投影断言同时跟着变，全部仍绿。这是「断言相等而变异让两者同错」的原型，不是有效判据。协议常量至少要有一处字面量期望，例如 `Assert.Equal("menu", ...)`。
+
+同批还有两处工具性错误：漏传 `Project` 的必填 `type` 是编译红，不计入变异；锚点少一个右括号是 `ANCHOR_MISS`，也不算结果。修好后都要 `--only` 复验。
+
+**同族**：§985（投影字段单独判）、§1002（helper 级判据不能替代投影判据）、§1000（双向混合样本）。

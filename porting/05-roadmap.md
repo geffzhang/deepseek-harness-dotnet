@@ -59273,3 +59273,9 @@ wrap 的 tooltip 与 aria 不同源；React/Tooltip/图标/CSS 未落。
 `ClipboardWriteRules` 把 async/legacy 路径选择、拒绝不回退与 textarea 副作用计划剥成纯规则。
 判据 T1114–T1124，`Dsh.Infra.Tests` 883 → **894/894**，手工变异 29/29。
 helper 级判据不够，Plan 投影要带非对称组合；真实 DOM/反馈/定时器未落。
+
+### 1003. client/ui-primitives：Menu 条目与选中投影纯规则
+
+`MenuEntryRules` 把条目分类、子菜单/选中门、check/fill、激活归属与 aria/滚动/footer 投影剥成纯规则。
+判据 T1125–T1135，`Dsh.Infra.Tests` 894 → **905/905**，手工变异 31/31。
+常量判据要用字面量；键盘走位与 portal 定位留后续，MenuGroup/MenuSurface/ShortcutKeys 未重实现。

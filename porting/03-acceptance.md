@@ -11797,3 +11797,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M1361 首轮假绿：`Plan` 把 `ChoosePath(asyncAvailable, …)` 换成 `ChoosePath(hasWriteText, …)`，只测 helper 的组合分不出来；补 `hasClipboardObject=false, hasWriteText=true` 的 Plan 样本后转红。
 - ⚠️ async 被拒不回退 execCommand；legacy 抛异常仍要移除 textarea 并吞掉错误，返回 false。
 - ⚠️ 只落宿主写入决策计划，不含真实 DOM/clipboard 调用、定时器与成功反馈（§955）；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1003 client/ui-primitives：Menu 条目与选中投影纯规则（2026-12-11）
+- 新增 `MenuEntryRules`、`MenuEntryView` 等：条目分类、空/非空子菜单门、展开 id 匹配、双来源选中、check/fill、激活归属、aria 缺席形态、可滚动与 footer 门。
+- 判据 T1125–T1135；`Dsh.Infra.Tests` **894 → 905/905**（11 个事实）；手工变异 31/31（M1364–M1394）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ M1380 首轮假绿：`aria-haspopup` 常量被改成 `"menuitem"`，但判据与投影都引用常量自身；补字面量 `"menu"` 后转红。
+- ⚠️ T1135 首轮两处 `Project` 漏传必填 type 造成编译红，补正后才计入；M1394 锚点少一个右括号为 ANCHOR_MISS，不算变异结果。
+- ⚠️ 本片不含 React/portal/键盘走位/CSS；MenuGroup、MenuSurface、ShortcutKeys 为独立切片；全量沿用 **8988/13/0**。`N008` accepted 不改。
