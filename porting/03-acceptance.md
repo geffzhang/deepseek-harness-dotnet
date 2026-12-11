@@ -11882,3 +11882,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T2495–T2500（宿主 6 个事实）＋ T2501（窗口 1 个事实）；`Dsh.Desktop.Host.Tests` **83 → 89/89**、`Dsh.Desktop.Tests` **8 → 9/9**；手工变异 12/12（M2501–M2512）；`Dsh.slnx` 冷构建 **0 警告 0 错误**，桌面工程显式重建仅 2 条已知 `AVLN5001`。
 - ⚠️ 变异批全跑到 M2511 时被 SIGTERM 打断，M2512 用 `--only` 单独复验转红；源码四文件 SHA256 全部回到基线。修复变异残留后必须显式重建 `Dsh.Desktop.Tests`，`--no-build` 会读到最后一条变异的 DLL 并把「整表重画」误判成实现缺陷。
 - ⚠️ 本片是会话/UI 层的事件流实现，不是 `client/ui-primitives` 纯规则切片；不代表 React→Avalonia 视觉等价或全量 UI 完成。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；`N008` accepted 不改。
+
+## §1015 client/ui-primitives：LinkIcon 分类、站点标记与投影纯规则（2026-12-12）
+- 新增 `LinkIconRules`/`LinkIconKind`/`SiteMark`/`LinkIconProjection`：`ClassifyPath` 复用 `FileTypeRules` 与 `CodeFileTypes.IsLinkCodeExtension`，把路径收成 url/folder 之外的六种链接字形分类；`SiteOf` 只认绝对 http(s) URL 的 host，大小写不敏感且最长后缀胜出，34 个站点标记只投影身份 token。
+- `ProjectRegular`/`ProjectMedium` 落默认 14px、regular 1/medium 1.3 描边、站点 `-2 -2 28 28` 与常规 `0 0 16 16` 两套 viewBox、currentColor/none 填充、aria-hidden 与 class 透传；非 url 分类忽略 href。
+- 判据 T1251–T1263；`Dsh.Infra.Tests` **1020 → 1060/1060**（40 个用例，28 条 InlineData ＋ 12 个事实）；手工变异 40/40（M1761–M1800）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
+- ⚠️ M1784/M1785 首轮假绿：判据引用了被测常量自身，常量与期望一起漂移；改成字面量后转红。M1799 首轮把 site 分支的 `kind` 改成 `Url`，而该分支本来只由 Url 进入，语义等价、无法转红；换成站点填充变异后有效。
+- ⚠️ 不复制 simple-icons 的 path 数据，也不落 React/SVG/DOM/CSS；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；`N008` accepted 不改。

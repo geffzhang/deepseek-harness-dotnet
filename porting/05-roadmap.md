@@ -59347,3 +59347,10 @@ SVG 资源表与 React/DOM 未落；viewBox 复用 §1012 常量。
 判据 T2495–T2501，桌面车道 `Dsh.Desktop.Host.Tests` 83 → **89/89**、`Dsh.Desktop.Tests` 8 → **9/9**，手工变异 12/12。
 `Dsh.Desktop` 不入 `Dsh.slnx`：源码恢复后必须显式重建桌面测试工程；SIGTERM 残留的变异 DLL 会伪装成实现缺陷。
 
+
+### 1015. client/ui-primitives：LinkIcon 分类、站点标记与投影纯规则
+
+`LinkIconRules` 把链接路径分类、外链 host 的站点标记与 regular/medium 字形选择剥成纯规则。
+路径分类复用 FileTypeRules/CodeFileTypes；34 个站点标记只投影 token，最长 host 后缀胜出，非 http(s) 不命中。
+判据 T1251–T1263，`Dsh.Infra.Tests` 1020 → **1060/1060**，手工变异 40/40。
+viewBox 初轮因判据引用常量本身假绿，改用字面量；语义等价变异不算有效红。simple-icons path 与 React/DOM/CSS 未落。
