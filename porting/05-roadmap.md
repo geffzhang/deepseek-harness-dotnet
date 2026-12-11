@@ -59321,3 +59321,9 @@ helper 级判据不够，Plan 投影要带非对称组合；真实 DOM/反馈/�
 `TooltipBubbleRules` 把显示门、lazy label、aria/描述合并、快捷键复用、data 属性与 maxWidth 剥成纯规则。
 判据 T1207–T1218，`Dsh.Infra.Tests` 976 → **988/988**，手工变异 40/40。
 定位/翻转与 portal/ResizeObserver 留后续；触发状态沿用 TooltipTriggerState。
+
+### 1011. client/ui-primitives：Tooltip 定位与翻转纯规则
+
+`TooltipPositionRules` 把 right 10px、center/end 拾取、宽度偏移、12px 钳制与上下翻转剥成纯规则。
+判据 T1219–T1228，`Dsh.Infra.Tests` 988 → **998/998**，手工变异 32/32。
+`<=`/`>=` 平局要专门样本；ResizeObserver/DOM/CSS 未落。

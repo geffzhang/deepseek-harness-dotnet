@@ -11853,3 +11853,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ T1211 首轮把空串前缀的期望写成 `"existing b1"`，实际应为 `"b1"`；T1216 首轮让隐藏气泡仍暴露 aria-label，按「没有气泡就没有气泡属性」修正实现。
 - ⚠️ 快捷键 keycap 分类直接复用 `ShortcutKeysRules.Present(..., Tooltip)`，不重实现 `+` 分隔符规则；触发状态仍归 `TooltipTriggerState`。
 - ⚠️ 本片不含定位/翻转、React portal、ResizeObserver、DOM 事件与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1011 client/ui-primitives：Tooltip 定位与翻转纯规则（2026-12-11）
+- 新增 `TooltipPositionRules` 与锚点/位置记录：right 侧固定 10px、bottom/top 的 center/end 拾取、气泡宽度偏移、12px 视口钳制、`<=`/`>=` 上下空间判断与只在单侧可行时翻转。
+- 判据 T1219–T1228；`Dsh.Infra.Tests` **988 → 998/998**（10 个事实）；手工变异 32/32（M1649–M1680）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 补显式 `gap=20` 样本，防止 `Place` 把默认 8px 写死仍绿；`FitsBelow`/`FitsAbove` 各钉平局与相邻值。M1667 首轮引用作用域外变量为 INVALID_BUILD，改成可编译的边界位移后转红。
+- ⚠️ 不复用 §961 `AnchoredPositionRules`：Tooltip 的 right 10px、气泡宽度偏移与翻转语义不同；复用 §1010 的 `TooltipSide`/`TooltipAlign`。
+- ⚠️ 本片不含 React portal、ResizeObserver、scroll/resize 监听与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。

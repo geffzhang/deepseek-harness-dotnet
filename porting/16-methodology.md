@@ -3389,3 +3389,11 @@ Tooltip 气泡在 `shown == false` 时根本不渲染。若 Project 仍把基于
 另一处是判据字面量：空串前缀参与描述合并时，filter(Boolean) 会丢掉空串，`ComposeDescribedBy("", "b1", true, true)` 期望是 `"b1"` 而不是 `"existing b1"`。照上游 filter 语义写期望，不要照变量名脑补。
 
 **同族**：§1009（复用别处常量）、§1008（字段投影单独判）、§1007（按上游公式写期望）。
+
+## §1011 追加：默认参数也要有显式样本
+
+`Place(..., gap = DefaultGap)` 若只测默认调用，把函数体内 `TopFor(placement, point, gap)` 改成 `DefaultGap` 仍全绿。补一条显式 `gap=20` 的样本，让「传入值必须用上」成为可观察契约。
+
+同批 M1667 变异引用了函数作用域外的 `bottom`，编译即失败，属 INVALID_BUILD；改成 `top + 1d - gap - height >= EdgeMargin` 这类可编译的边界位移后才算有效红。`<=`/`>=` 的平局样本仍要在 FitsBelow/FitsAbove 各放一条。
+
+**同族**：§1007（平局样本）、§1009（可空解引用 INVALID_BUILD）、§1010（条件渲染属性）。
