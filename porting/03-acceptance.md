@@ -11734,3 +11734,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ headless 保留 dialog/aria 与 mask，但去掉 header/close/description/body/footer；chrome 门统一走 open && !headless。
 - ⚠️ description 只在非 null/空串显示，空白串仍显示；children/footer 只看非 null；backdropBlur=false 才写 backdropFilter:none。
 - ⚠️ 本片只落组件结构纯规则，§960 模态层所有权与焦点/Escape/portal 仍独立；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §994 client/ui-primitives：MenuGroup 组件纯规则（2026-12-11）
+- 新增 `MenuGroupRules` 与 `MenuGroupView`：section role=group、三个 data 属性、aria-labelledby 指向实例自有 heading id、start 哨兵 aria-hidden、label/children 与投影。
+- 判据 T1052–T1058；`Dsh.Infra.Tests` **821 → 828/828**（7 个事实）；手工变异 13/13（M1190–M1202）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ §972 只落粘性标题的双观察流状态机，不是 MenuGroup 组件结构；本片不含 useId/DOM/IntersectionObserver/CSS。
+- ⚠️ aria-labelledby 必须指向同一 heading id，哨兵 aria-hidden=true；label 原样透传，children 非 null 才渲染。
+- ⚠️ 全量沿用 **8988/13/0**。`N008` accepted 不改。

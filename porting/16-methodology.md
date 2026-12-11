@@ -3254,3 +3254,11 @@ icon 与 className 的真值门也不同源：icon 是非 null，className 是 c
 `backdropBlur` 是反向门：默认 true 不写禁用样式，false 才写 none；只判「有遮罩」咬不住这个反向。
 
 **同族**：§960（模态层所有权）、§991（分支投影）。
+
+## §994 追加：可访问性联动要钉住「指向同一个 id」
+
+`aria-labelledby` 与 heading 的 `id` 都来自同一个 useId；只判「有字符串」会让常量 id 或错配 id 的变异假绿。判据要同时断言 AriaLabelledBy 等于投影里的 headingId，并用两个不同 id 证明没有合成/串线。
+
+start 哨兵是 aria-hidden 的几何标记，不是第二个 heading；role=group 的三个 data 属性也是协议串，要逐字锁。
+
+**同族**：§972（粘性观察状态机）、§988（协议串逐项锁）。

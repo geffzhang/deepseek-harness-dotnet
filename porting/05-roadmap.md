@@ -59219,3 +59219,9 @@ className 只落外层、class/ref/native 只落 input；forwardRef/DOM/CSS 未�
 `ModalRules` 把 open/headless 分支、chrome 可见性、aria 常量与 backdrop/shortcut 门剥成纯规则。
 判据 T1044–T1051，`Dsh.Infra.Tests` 813 → **821/821**，手工变异 20/20。
 headless 换整段 chrome、backdropBlur 是反向门；§960 层所有权与焦点/portal 未落。
+
+### 994. client/ui-primitives：MenuGroup 组件纯规则
+
+`MenuGroupRules` 把 section/role/data 属性、heading id 联动、哨兵 aria-hidden 与 label/children 剥成纯规则。
+判据 T1052–T1058，`Dsh.Infra.Tests` 821 → **828/828**，手工变异 13/13。
+aria-labelledby 指向同一 id；§972 观察状态机、useId/DOM/CSS 未落。
