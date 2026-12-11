@@ -11804,3 +11804,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M1380 首轮假绿：`aria-haspopup` 常量被改成 `"menuitem"`，但判据与投影都引用常量自身；补字面量 `"menu"` 后转红。
 - ⚠️ T1135 首轮两处 `Project` 漏传必填 type 造成编译红，补正后才计入；M1394 锚点少一个右括号为 ANCHOR_MISS，不算变异结果。
 - ⚠️ 本片不含 React/portal/键盘走位/CSS；MenuGroup、MenuSurface、ShortcutKeys 为独立切片；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1004 client/ui-primitives：Menu 键盘导航纯规则（2026-12-11）
+- 新增 `MenuKeyboardRules` 与 `MenuWalkKey`/决策记录：拦截门、锚点/列表归属、Escape/Tab 决策、四个行走键、autoFocus、iframe blur 与选择后回焦门。
+- 判据 T1136–T1147；`Dsh.Infra.Tests` **905 → 917/917**（12 个事实）；手工变异 31/31（M1395–M1425）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ T1145 首轮按直觉把陈旧下标 5、3 行的 ArrowUp 期望写成 2；上游 `(from + step + count) % count` 实际落 1，判据按上游修正。
+- ⚠️ Escape repeat 只吞默认不关闭，Shift+Tab 关闭且带焦点环；列表内 Tab 只吞真正 menuitem，左右方向键不走菜单列表。
+- ⚠️ 本片不含 React/DOM 焦点、事件监听、CompositionGuard/ModalLayer 实现与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。

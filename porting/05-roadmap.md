@@ -59279,3 +59279,9 @@ helper 级判据不够，Plan 投影要带非对称组合；真实 DOM/反馈/�
 `MenuEntryRules` 把条目分类、子菜单/选中门、check/fill、激活归属与 aria/滚动/footer 投影剥成纯规则。
 判据 T1125–T1135，`Dsh.Infra.Tests` 894 → **905/905**，手工变异 31/31。
 常量判据要用字面量；键盘走位与 portal 定位留后续，MenuGroup/MenuSurface/ShortcutKeys 未重实现。
+
+### 1004. client/ui-primitives：Menu 键盘导航纯规则
+
+`MenuKeyboardRules` 把拦截门、Escape/Tab 决策、箭头/Home/End 行走与回焦门剥成纯规则。
+判据 T1136–T1147，`Dsh.Infra.Tests` 905 → **917/917**，手工变异 31/31。
+陈旧下标按上游公式而非直觉；焦点/DOM 监听与 CSS 未落。
