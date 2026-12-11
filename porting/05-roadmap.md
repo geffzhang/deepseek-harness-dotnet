@@ -59213,3 +59213,9 @@ span/button 分家、interactive 只属 button；React/native/CSS 未落。
 `InputRules` 把 span/input 双节点、icon 非 null、className 真值与 ref/属性透传剥成纯规则。
 判据 T1037–T1043，`Dsh.Infra.Tests` 806 → **813/813**，手工变异 13/13。
 className 只落外层、class/ref/native 只落 input；forwardRef/DOM/CSS 未落。
+
+### 993. client/ui-primitives：Modal 纯规则
+
+`ModalRules` 把 open/headless 分支、chrome 可见性、aria 常量与 backdrop/shortcut 门剥成纯规则。
+判据 T1044–T1051，`Dsh.Infra.Tests` 813 → **821/821**，手工变异 20/20。
+headless 换整段 chrome、backdropBlur 是反向门；§960 层所有权与焦点/portal 未落。

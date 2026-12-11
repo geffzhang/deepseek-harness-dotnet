@@ -3246,3 +3246,11 @@ Input 有外层 span 与内层 input 两个节点：className 只落 span，固�
 icon 与 className 的真值门也不同源：icon 是非 null，className 是 clsx 的非空串。
 
 **同族**：§990（属性透传与 clsx 不同真值）、§991（分支投影）。
+
+## §993 追加：headless 不是「少一点」，是换一整套 chrome
+
+`headless=true` 仍渲染 mask/dialog/aria，只去掉默认 header/close/body/footer；把它写成「少一个关闭按钮」会让 description/children/footer 的变异漏掉。判据要把 open/headless 两维组合列全。
+
+`backdropBlur` 是反向门：默认 true 不写禁用样式，false 才写 none；只判「有遮罩」咬不住这个反向。
+
+**同族**：§960（模态层所有权）、§991（分支投影）。

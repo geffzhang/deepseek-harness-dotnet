@@ -11727,3 +11727,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ caller className 只落外层 span；input 永远带自己的 class，native 属性与 ref 都只指向 input。
 - ⚠️ icon 用 `!= null`，空字符串 ReactNode 也算存在；className 走 clsx，空串被忽略。
 - ⚠️ 本片只落纯规则，不含 React forwardRef、DOM、CSS 模块与渲染；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §993 client/ui-primitives：Modal 纯规则（2026-12-11）
+- 新增 `ModalRules` 与 `ModalView`：open/headless 分支、默认 chrome 门、aria 常量、backdropBlur 反向门与 shortcutModal 透传。
+- 判据 T1044–T1051；`Dsh.Infra.Tests` **813 → 821/821**（8 个事实）；手工变异 20/20（M1170–M1189）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ headless 保留 dialog/aria 与 mask，但去掉 header/close/description/body/footer；chrome 门统一走 open && !headless。
+- ⚠️ description 只在非 null/空串显示，空白串仍显示；children/footer 只看非 null；backdropBlur=false 才写 backdropFilter:none。
+- ⚠️ 本片只落组件结构纯规则，§960 模态层所有权与焦点/Escape/portal 仍独立；全量沿用 **8988/13/0**。`N008` accepted 不改。
