@@ -59285,3 +59285,9 @@ helper 级判据不够，Plan 投影要带非对称组合；真实 DOM/反馈/�
 `MenuKeyboardRules` 把拦截门、Escape/Tab 决策、箭头/Home/End 行走与回焦门剥成纯规则。
 判据 T1136–T1147，`Dsh.Infra.Tests` 905 → **917/917**，手工变异 31/31。
 陈旧下标按上游公式而非直觉；焦点/DOM 监听与 CSS 未落。
+
+### 1005. client/ui-primitives：Menu portal 定位决策纯规则
+
+`MenuPortalRules` 把锚点来源、right 侧落点、portal 可见性/测量样式、零尺寸豁免与位置相等判定剥成纯规则。
+判据 T1148–T1158，`Dsh.Infra.Tests` 917 → **928/928**，手工变异 27/27。
+钳制上下界都要样本；React portal/Avalonia 控件/CSS 未落，通用 bottom/top 复用 §961。

@@ -11811,3 +11811,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ T1145 首轮按直觉把陈旧下标 5、3 行的 ArrowUp 期望写成 2；上游 `(from + step + count) % count` 实际落 1，判据按上游修正。
 - ⚠️ Escape repeat 只吞默认不关闭，Shift+Tab 关闭且带焦点环；列表内 Tab 只吞真正 menuitem，左右方向键不走菜单列表。
 - ⚠️ 本片不含 React/DOM 焦点、事件监听、CompositionGuard/ModalLayer 实现与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1005 client/ui-primitives：Menu portal 定位决策纯规则（2026-12-11）
+- 新增 `MenuPortalRules` 与 `MenuPortalSide`/`MenuPortalAlign`/锚点/位置/投影记录：supplied 锚点优先、`right` 侧、portal 可见性与测量样式门、bottom/top 复用通用锚定、零尺寸豁免钳制、同坐标保留、Project 汇总投影。
+- 判据 T1148–T1158；`Dsh.Infra.Tests` **917 → 928/928**（11 个事实）；手工变异 27/27（M1426–M1452）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ M1438/M1440 首轮假绿：右向钳制只有上界样本，下界换成 `x`/`y` 仍绿；补锚点贴视口原点的 T1158，用字面量钉住 12px 下界后转红。
+- ⚠️ M1452 首轮 ANCHOR_MISS：脚本按三个 `MeasureOrigin` 写锚点，源码只有两个；修正锚点后转红。`T502` 冷构建全量偶发红，单跑与全量重跑均绿。
+- ⚠️ 本片不含 React portal、布局 effect、scroll/resize/rAF 监听、Avalonia 控件与 CSS；通用上下定位复用 §961，顶边距复用 §949；全量沿用 **8988/13/0**。`N008` accepted 不改。
