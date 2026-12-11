@@ -59231,3 +59231,9 @@ aria-labelledby 指向同一 id；§972 观察状态机、useId/DOM/CSS 未落�
 `MenuSurfaceRules` 把 compact 双端门、material/backing 属性、anchor 清洗与 visibility/ref 目标剥成纯规则。
 判据 T1059–T1065，`Dsh.Infra.Tests` 828 → **835/835**，手工变异 20/20。
 恒真占位断言已改为独立投影字段；portal/useId/CSS 未落。
+
+### 996. client/ui-primitives：PathLabel 组件纯规则
+
+`PathLabelRules` 复用 PathPartsOf，剥出 directory/name 分支、严格裁剪与 title/ref 投影。
+判据 T1066–T1072，`Dsh.Infra.Tests` 835 → **842/842**，手工变异 14/14。
+投影字段真假样本补齐；React ref/ResizeObserver/CSS 未落。

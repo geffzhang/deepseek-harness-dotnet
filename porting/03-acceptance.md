@@ -11748,3 +11748,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 首轮 T1060/T1062 曾写出恒真占位断言，已改为 surface/backing 两个独立投影字段和直接 anchor 断言；T1061 的 xUnit2000 常量顺序编译红也已修正。
 - ⚠️ compact 同时作用于 surface 与 backing；anchor 值去掉 useId 的冒号；visibility 只复制到 backing，ref 只指向 surface。
 - ⚠️ 本片不含 React portal/useId/useLayoutEffect/CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §996 client/ui-primitives：PathLabel 组件纯规则（2026-12-11）
+- 新增 `PathLabelRules` 与 `PathLabelView`：复用 PathPartsOf、directory 条件显示、name 恒显示、严格 > 裁剪、title/data/ref 与 className。
+- 判据 T1066–T1072；`Dsh.Infra.Tests` **835 → 842/842**（7 个事实）；手工变异 14/14（M1223–M1236）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 首轮 M1231/M1232 因 T1072 未判投影 CustomClass 且缺空格样本而假绿；补投影真假样本后转红。M1233/M1236 锚点大小写/尾括号不匹配，按源码修正后同样转红。
+- ⚠️ 裁剪是严格大于：相等不裁剪；directory 只有非空才渲染，name 恒渲染；title 写完整原路径。
+- ⚠️ 本片不含 React ref/ResizeObserver/toggleAttribute/CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。

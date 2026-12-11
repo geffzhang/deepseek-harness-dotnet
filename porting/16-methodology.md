@@ -3270,3 +3270,11 @@ start 哨兵是 aria-hidden 的几何标记，不是第二个 heading；role=gro
 `BackingValue` 是 const 空串时，xUnit2000 要求常量作为 expected；按分析器提示调整顺序即可，不能改成跳过判据。
 
 **同族**：§985（投影字段要单独判）、§989（投影假样本）。
+
+## §996 追加：投影字段漏判会被硬编码变异咬住
+
+T1072 传了 className:"toolbar" 却没断言 view.CustomClass，M1231/M1232 把投影字段写成常量仍全绿。传参不等于判据，必须在投影字段上同时给真假样本，尤其 clsx 的空格串要和 IsNullOrWhiteSpace 变异区分。
+
+M1233/M1236 又是锚点大小写/尾括号不匹配导致的 ANCHOR_MISS；按源码实参修正并确认红后才算数（§991 同族）。
+
+**同族**：§989（投影假样本）、§991（ANCHOR_MISS）。
