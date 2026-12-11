@@ -59255,3 +59255,9 @@ fetch 投影要带非 200 与截断样本；React/Markdown/SafeLink 未落。
 `CodeToolbarRules` 把语言回退、tooltip/aria 双线、按钮回调门与 banner 标记剥成纯规则。
 判据 T1088–T1095，`Dsh.Infra.Tests` 857 → **865/865**，手工变异 20/20。
 wrap 的 tooltip 与 aria 不同源；React/Tooltip/图标/CSS 未落。
+
+### 1000. client/ui-primitives：DiffBlock 行结构纯规则
+
+`DiffBlockRules` 把行角色、去标记、path/gap 头、复制文本、空卡片门与折叠头尾算术剥成纯规则。
+判据 T1096–T1103，`Dsh.Infra.Tests` 865 → **873/873**，手工变异 17/17。
+分类优先级要带双向混合样本；§941 diffTotals、React/FoldToggle/CSS 未重实现。

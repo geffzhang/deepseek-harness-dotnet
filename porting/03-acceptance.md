@@ -11776,3 +11776,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M1270 首版把可空 lang 放到返回分支造成 CS8603 编译红；改为常量回退分支后确认能红。编译红不算有效变异。
 - ⚠️ wrap tooltip 在 wrap/unwrap 间切换，但按钮 aria-label 始终是 wrapLabel；copy tooltip 与 aria-label 才同源，在 copy/copied 间切换。两条线不能合并。
 - ⚠️ 本片不含 React、Tooltip portal、图标与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1000 client/ui-primitives：DiffBlock 行结构纯规则（2026-12-11）
+- 新增 `DiffBlockRules`、`DiffRowKind` 与 `DiffBlockRow`：行角色分类、首标记裁剪、path/gap 头、复制文本、隐藏行计数与头尾切片。
+- 判据 T1096–T1103；`Dsh.Infra.Tests` **865 → 873/873**（8 个事实）；手工变异 17/17（M1289–M1305）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ M1289 首轮只交换 `-`/`+` 判断次序，对 `"-+mixed"` 不改变结果而假绿；补 `"+-mixed"` 期望 Add 后转红，才真正锁住分类顺序。
+- ⚠️ path/gap、复制前缀、隐藏行与 head/tail 分开锁；空卡片门与 §941 `DiffTotals` 不重复实现。
+- ⚠️ 本片不含 React、FoldToggle 交互、剪贴板 API 与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
