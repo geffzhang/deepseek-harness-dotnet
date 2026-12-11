@@ -59267,3 +59267,9 @@ wrap 的 tooltip 与 aria 不同源；React/Tooltip/图标/CSS 未落。
 `ReadBlockRules` 把默认上限、复制门、窗口状态、行号栏与标记投影剥成纯规则，头尾折叠复用 §948。
 判据 T1104–T1113，`Dsh.Infra.Tests` 873 → **883/883**，手工变异 29/29。
 负 hidden 不钳零、显式 0 不取默认；CodeToolbar/FoldToggle/高亮/clipboard/CSS 未重实现。
+
+### 1002. client/ui-primitives：宿主剪贴板写入规则
+
+`ClipboardWriteRules` 把 async/legacy 路径选择、拒绝不回退与 textarea 副作用计划剥成纯规则。
+判据 T1114–T1124，`Dsh.Infra.Tests` 883 → **894/894**，手工变异 29/29。
+helper 级判据不够，Plan 投影要带非对称组合；真实 DOM/反馈/定时器未落。

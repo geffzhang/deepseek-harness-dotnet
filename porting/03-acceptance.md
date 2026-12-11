@@ -11790,3 +11790,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ `hidden = lines - maxLines` 允许负值，折叠门只看 `hidden > 0`；判据不能把负 hidden 钳成 0。显式 maxLines=0 也不取默认 16。
 - ⚠️ status 走非 null 门（空串仍写出），`shown/total` 顺序要由非对称文案钉；`data-code-wrap=false` 写 "false" 而非缺席。
 - ⚠️ 头尾折叠复用 §948 HeadTailCapRules；CodeToolbar/FoldToggle 已有独立规则，本片不重实现；React/高亮/clipboard/CSS 未落；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1002 client/ui-primitives：宿主剪贴板写入规则（2026-12-11）
+- 新增 `ClipboardHostPath`、`ClipboardWritePlan` 与 `ClipboardWriteRules`：async API 可用性、路径优先级、async 拒绝不回退、legacy 命令/textarea 文本与移除门、错误吞掉标记。
+- 判据 T1114–T1124；`Dsh.Infra.Tests` **883 → 894/894**（11 个事实）；手工变异 29/29（M1335–M1363）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ M1361 首轮假绿：`Plan` 把 `ChoosePath(asyncAvailable, …)` 换成 `ChoosePath(hasWriteText, …)`，只测 helper 的组合分不出来；补 `hasClipboardObject=false, hasWriteText=true` 的 Plan 样本后转红。
+- ⚠️ async 被拒不回退 execCommand；legacy 抛异常仍要移除 textarea 并吞掉错误，返回 false。
+- ⚠️ 只落宿主写入决策计划，不含真实 DOM/clipboard 调用、定时器与成功反馈（§955）；全量沿用 **8988/13/0**。`N008` accepted 不改。

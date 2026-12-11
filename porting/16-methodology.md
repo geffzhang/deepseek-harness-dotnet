@@ -3316,3 +3316,11 @@ ReadBlock 的 `hidden = lines.length - maxLines` 在短文件里会得到负数�
 显式 `maxLines=0` 也不取默认 16：`maxLines ?? Default` 与 `GetValueOrDefault()` 不同。status 的 shown/total 顺序要用非对称文案锁，空串仍算写出。
 
 **同族**：§948（头尾指标）、§997（单形态分支样本假绿）、§1000（双向混合样本）。
+
+## §1002 追加：helper 级判据不能替代 Plan 投影判据
+
+`AsyncWriteAvailable(hasClipboardObject, hasWriteText)` 单独测了四种组合，但 `Plan` 里若把 `ChoosePath(asyncAvailable, …)` 误写成 `ChoosePath(hasWriteText, …)`，已有 Plan 样本仍然全绿：当时所有样本里 `hasClipboardObject` 与 `hasWriteText` 要么同真，要么同假。补一个 `false/true` 的非对称组合后，路径与 AsyncText 一起把变异咬住。
+
+组合规则的判据必须落到最终投影上，而且输入维度要能相互独立变化；只测被抽取的 helper 会让组装处串线假绿。
+
+**同族**：§985（投影字段要单独判）、§997（单形态分支样本假绿）、§1001（负值与门分开锁）。
