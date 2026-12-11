@@ -11755,3 +11755,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 首轮 M1231/M1232 因 T1072 未判投影 CustomClass 且缺空格样本而假绿；补投影真假样本后转红。M1233/M1236 锚点大小写/尾括号不匹配，按源码修正后同样转红。
 - ⚠️ 裁剪是严格大于：相等不裁剪；directory 只有非空才渲染，name 恒渲染；title 写完整原路径。
 - ⚠️ 本片不含 React ref/ResizeObserver/toggleAttribute/CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §997 client/ui-primitives：WebBlock 卡片结构纯规则（2026-12-11）
+- 新增 `WebBlockRules` 与 search/fetch 两个投影：kind→data-web 协议串、空卡片判定、answer/snippet/published 非空串显示、1-based ordinal、截断标记与 HTTP 状态文本。
+- 判据 T1073–T1080；`Dsh.Infra.Tests` **842 → 850/850**（8 个事实）；手工变异 16/16（M1237–M1252）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 首轮 M1250/M1252 因 fetch 投影只测 HTTP 200 + truncated=false，硬编码「HTTP 200」「false」假绿；补 404 与 truncated=true 样本后转红。
+- ⚠️ 空卡片要求「无 answer 且无 sources」；answer/snippet/published 走非 null/空串门，空白串仍显示；ordinal 是 1-based 列表位置。
+- ⚠️ §969 的 safeHref/linkLabel 不在本片；本片不含 React、Markdown 渲染、SafeLink 与 CSS。全量沿用 **8988/13/0**。`N008` accepted 不改。

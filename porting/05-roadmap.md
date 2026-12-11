@@ -59237,3 +59237,9 @@ aria-labelledby 指向同一 id；§972 观察状态机、useId/DOM/CSS 未落�
 `PathLabelRules` 复用 PathPartsOf，剥出 directory/name 分支、严格裁剪与 title/ref 投影。
 判据 T1066–T1072，`Dsh.Infra.Tests` 835 → **842/842**，手工变异 14/14。
 投影字段真假样本补齐；React ref/ResizeObserver/CSS 未落。
+
+### 997. client/ui-primitives：WebBlock 卡片结构纯规则
+
+`WebBlockRules` 把 search/fetch 分支、空卡片、ordinal、截断与 status 文本剥成纯规则。
+判据 T1073–T1080，`Dsh.Infra.Tests` 842 → **850/850**，手工变异 16/16。
+fetch 投影要带非 200 与截断样本；React/Markdown/SafeLink 未落。
