@@ -59303,3 +59303,9 @@ helper 级判据不够，Plan 投影要带非对称组合；真实 DOM/反馈/�
 `HoverCardPlacementRules` 把 compact 二段放置、preview 内缩/上限与 inline 双高度定位剥成纯规则。
 判据 T1173–T1185，`Dsh.Infra.Tests` 942 → **955/955**，手工变异 34/34。
 `>=` 平局与负 left 下界要专门造样本；React/portal/监听/CSS 未落。
+
+### 1008. client/ui-primitives：TextShimmer 投影纯规则
+
+`TextShimmerRules` 把三层副本上下文、字符串生成门、装饰唯一性、活动标记与 class 归属剥成纯规则。
+判据 T1186–T1195，`Dsh.Infra.Tests` 955 → **965/965**，手工变异 35/35。
+根层与嵌套生成门不可合并；React context/DOM/CSS 未落。

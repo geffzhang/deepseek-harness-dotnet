@@ -2126,3 +2126,6 @@
 
 | 955 | 0 | `Dsh.Infra.Tests` 942 → 955（§1007 T1173–T1185） |
 记录时间：2026-12-11（第 809 次刷新，§1007）。局部 `Dsh.Infra.Tests` 942 → **955/955**，全解决方案构建 **0 警告 0 错误**；手工变异 34/34（M1509–M1542）。preview `onTop` 用 `>=`，补 above==below 平局样本；补负 left 样本钉住 preview/inline 的 8px 下界钳制。变异脚本开场校验源码 SHA256，防止上刀 SIGTERM 残留污染 BASE，本刀无残红。compact 二段放置/校正、preview 内缩与上限、inline 双高度比较、layout 优先级分别锁；仅落公式，React/portal/ResizeObserver/scroll/resize/CSS 未落；新口径完成率仍 9.4–9.5%；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；本刀未重跑整份。差异账沿用 377 条，仍停在 §807。
+
+| 965 | 0 | `Dsh.Infra.Tests` 955 → 965（§1008 T1186–T1195） |
+记录时间：2026-12-11（第 810 次刷新，§1008）。局部 `Dsh.Infra.Tests` 955 → **965/965**，全解决方案构建 **0 警告 0 错误**；手工变异 35/35（M1543–M1577）。两层文本生成门分别锁：根层 `active && childIsString`、嵌套 `Decoration && childIsString`；`contentClassName` 只在根层生效，嵌套忽略 active/contentClass。常量、上下文门、装饰唯一性、活动标记与根/嵌套投影字段分别锁；仅落投影规则，React context/DOM/inert 实现/CSS 未落；新口径完成率仍 9.4–9.5%；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；本刀未重跑整份。差异账沿用 377 条，仍停在 §807。

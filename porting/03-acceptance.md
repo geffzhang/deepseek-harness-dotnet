@@ -11832,3 +11832,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ preview 的 `onTop` 用 `>=`：补 `above == min(420, below)` 平局样本，否则改成 `>` 仍绿；补负 left 样本才打掉 preview/inline 的 8px 下界钳制变异。
 - ⚠️ compact 初始放置与挂载后校正是两步：校正只改 top 并保留 left，不能合成一次计算。
 - ⚠️ 本片不含 React/portal、布局 effect、ResizeObserver、scroll/resize 监听与 CSS；§1006 阶段/复制规则与 §976 group 协调不重实现；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1008 client/ui-primitives：TextShimmer 投影纯规则（2026-12-11）
+- 新增 `TextShimmerRules` 与上下文/模式/投影记录：Root/Content/Decoration 三层门、嵌套只渲染文本 span、根层活动装饰唯一性、`data-shimmer-text` 生成、aria-hidden/inert 标记与 className/contentClassName 归属。
+- 判据 T1186–T1195；`Dsh.Infra.Tests` **955 → 965/965**（10 个事实）；手工变异 35/35（M1543–M1577）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 两层生成门不同：根层装饰副本按 `active && childIsString` 生成 data 文本，嵌套 Decoration 按 `context == Decoration && childIsString` 生成；合并成同一表达式会丢掉「根 inactive 不生成」语义。
+- ⚠️ `contentClassName` 只属于根层 base/highlight 内容 span；嵌套实例只继承外层 `className`，`active` 与 `contentClassName` 都被忽略。
+- ⚠️ 本片不含 React context、DOM、inert 属性实现与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。

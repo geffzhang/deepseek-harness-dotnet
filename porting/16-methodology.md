@@ -3365,3 +3365,11 @@ preview 的 `onTop = above >= min(420, below)` 被改成 `>` 时，常规「上�
 变异脚本开场校验源码 SHA256，源码被上次中断的变异污染时直接 `BASE_DIRTY` 退出，不把变异态读成 BASE。
 
 **同族**：§1006（投影字段门控）、§1005（钳制上下界）、§1000（双向混合样本）。
+
+## §1008 追加：同一名词的生成门在不同层不是同一个规则
+
+TextShimmer 的根层装饰副本按 `active && childIsString` 把字符串搬进 `data-shimmer-text`；嵌套 Decoration 副本按 `context == Decoration && childIsString` 做同样的事。两者名字都叫「生成装饰文本」，但根层的 `active` 是必要条件、嵌套层根本不看 active（继承外层）。若为了复用把两层合成一个 helper，根 inactive 字符串会误生成 data 文本， Nested Content 字符串也会被误生成。判据必须分别在 Root/Content/Decoration 三层各放字符串与非字符串样本。
+
+同理 `contentClassName` 只属于根层 base 与 highlight 的 content span，嵌套实例只拿外层 `className`。字段投影要单独断言「不存在的字段保持 null」，不能只测存在的一侧。
+
+**同族**：§1006（投影字段单独判）、§1007（平局与下界专门样本）、§1002（Plan 投影非对称组合）。
