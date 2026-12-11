@@ -59261,3 +59261,9 @@ wrap 的 tooltip 与 aria 不同源；React/Tooltip/图标/CSS 未落。
 `DiffBlockRules` 把行角色、去标记、path/gap 头、复制文本、空卡片门与折叠头尾算术剥成纯规则。
 判据 T1096–T1103，`Dsh.Infra.Tests` 865 → **873/873**，手工变异 17/17。
 分类优先级要带双向混合样本；§941 diffTotals、React/FoldToggle/CSS 未重实现。
+
+### 1001. client/ui-primitives：ReadBlock 纯规则
+
+`ReadBlockRules` 把默认上限、复制门、窗口状态、行号栏与标记投影剥成纯规则，头尾折叠复用 §948。
+判据 T1104–T1113，`Dsh.Infra.Tests` 873 → **883/883**，手工变异 29/29。
+负 hidden 不钳零、显式 0 不取默认；CodeToolbar/FoldToggle/高亮/clipboard/CSS 未重实现。

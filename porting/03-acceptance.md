@@ -11783,3 +11783,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M1289 首轮只交换 `-`/`+` 判断次序，对 `"-+mixed"` 不改变结果而假绿；补 `"+-mixed"` 期望 Add 后转红，才真正锁住分类顺序。
 - ⚠️ path/gap、复制前缀、隐藏行与 head/tail 分开锁；空卡片门与 §941 `DiffTotals` 不重复实现。
 - ⚠️ 本片不含 React、FoldToggle 交互、剪贴板 API 与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1001 client/ui-primitives：ReadBlock 纯规则（2026-12-11）
+- 新增 `ReadBlockLine`、`ReadBlockView` 与 `ReadBlockRules`：默认 maxLines、原始复制文本与空文件门、窗口状态文案、行号栏位数/CSS 变量名、data/className 投影与折叠指标复用。
+- 判据 T1104–T1113；`Dsh.Infra.Tests` **873 → 883/883**（10 个事实）；手工变异 29/29（M1306–M1334）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ `hidden = lines - maxLines` 允许负值，折叠门只看 `hidden > 0`；判据不能把负 hidden 钳成 0。显式 maxLines=0 也不取默认 16。
+- ⚠️ status 走非 null 门（空串仍写出），`shown/total` 顺序要由非对称文案钉；`data-code-wrap=false` 写 "false" 而非缺席。
+- ⚠️ 头尾折叠复用 §948 HeadTailCapRules；CodeToolbar/FoldToggle 已有独立规则，本片不重实现；React/高亮/clipboard/CSS 未落；全量沿用 **8988/13/0**。`N008` accepted 不改。
