@@ -3294,3 +3294,11 @@ CommandText 不溢出时 tabIndex/role/aria-label 都不写，判据必须断 `n
 测试调用 `Project` 时漏必填实参会先编译红；修好签名前得到的任何红都不是有效变异（沿用假绿三型的 `require_buildable`）。
 
 **同族**：§985（投影字段要单独判）、§989（投影假样本）。
+
+## §999 追加：tooltip 与 aria-label 不总是同源
+
+CodeToolbar 的 wrap 按钮 tooltip 随 wrapped 在 wrap/unwrap 间切换，但 aria-label 始终用 labels.wrapLabel；copy 按钮的 tooltip 与 aria-label 才都随 copied 切换。把两个按钮、两种属性合成一条「label」规则，会让 tooltip/aria 串线变异假绿。判据要分别锁四个字段。
+
+M1270 首版变异把可空 lang 放在三元返回分支，CS8603 编译红——不算有效红；改成可编译的常量回退分支并 `--only` 确认后才计入。
+
+**同族**：§985（投影字段要单独判）、§989（投影假样本）。

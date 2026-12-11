@@ -11769,3 +11769,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 首轮两处 `Project` 少传 label 造成编译红，补参后判据正常；编译红不计入变异结果。
 - ⚠️ 不溢出时 tabIndex/role/aria-label 是缺席（null）而不是 0/group/空串；溢出才写 tabIndex=0、role=group 与 caller label。
 - ⚠️ 本片不含 React ref/useState、ResizeObserver、字体加载监听与 CSS 模块；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §999 client/ui-primitives：CodeToolbar 纯规则（2026-12-11）
+- 新增 `CodeToolbarRules` 与 `CodeToolbarView`：复用 GrammarHints 的语言回退、wrap/copy tooltip 分支、wrap 固定 aria-label 与 copy 跟随式 aria-label、按钮回调门、aria-pressed 与 banner 标记。
+- 判据 T1088–T1095；`Dsh.Infra.Tests` **857 → 865/865**（8 个事实）；手工变异 20/20（M1269–M1288）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ M1270 首版把可空 lang 放到返回分支造成 CS8603 编译红；改为常量回退分支后确认能红。编译红不算有效变异。
+- ⚠️ wrap tooltip 在 wrap/unwrap 间切换，但按钮 aria-label 始终是 wrapLabel；copy tooltip 与 aria-label 才同源，在 copy/copied 间切换。两条线不能合并。
+- ⚠️ 本片不含 React、Tooltip portal、图标与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。

@@ -59249,3 +59249,9 @@ fetch 投影要带非 200 与截断样本；React/Markdown/SafeLink 未落。
 `CommandTextRules` 把溢出测量与 tabIndex/role/aria-label 的联动门剥成纯规则。
 判据 T1081–T1087，`Dsh.Infra.Tests` 850 → **857/857**，手工变异 16/16。
 缺席属性也是行为；ref/ResizeObserver/字体监听/CSS 未落。
+
+### 999. client/ui-primitives：CodeToolbar 纯规则
+
+`CodeToolbarRules` 把语言回退、tooltip/aria 双线、按钮回调门与 banner 标记剥成纯规则。
+判据 T1088–T1095，`Dsh.Infra.Tests` 857 → **865/865**，手工变异 20/20。
+wrap 的 tooltip 与 aria 不同源；React/Tooltip/图标/CSS 未落。
