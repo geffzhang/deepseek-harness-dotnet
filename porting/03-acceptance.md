@@ -11741,3 +11741,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ §972 只落粘性标题的双观察流状态机，不是 MenuGroup 组件结构；本片不含 useId/DOM/IntersectionObserver/CSS。
 - ⚠️ aria-labelledby 必须指向同一 heading id，哨兵 aria-hidden=true；label 原样透传，children 非 null 才渲染。
 - ⚠️ 全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §995 client/ui-primitives：MenuSurface 纯规则（2026-12-11）
+- 新增 `MenuSurfaceRules` 与 `MenuSurfaceView`：compact 双端门、material/backing data 属性、anchor 变量清洗、visibility 透传、ref/aria 目标与 className/children。
+- 判据 T1059–T1065；`Dsh.Infra.Tests` **828 → 835/835**（7 个事实）；手工变异 20/20（M1203–M1222）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 首轮 T1060/T1062 曾写出恒真占位断言，已改为 surface/backing 两个独立投影字段和直接 anchor 断言；T1061 的 xUnit2000 常量顺序编译红也已修正。
+- ⚠️ compact 同时作用于 surface 与 backing；anchor 值去掉 useId 的冒号；visibility 只复制到 backing，ref 只指向 surface。
+- ⚠️ 本片不含 React portal/useId/useLayoutEffect/CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。

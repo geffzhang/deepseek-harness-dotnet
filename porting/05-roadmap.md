@@ -59225,3 +59225,9 @@ headless 换整段 chrome、backdropBlur 是反向门；§960 层所有权与焦
 `MenuGroupRules` 把 section/role/data 属性、heading id 联动、哨兵 aria-hidden 与 label/children 剥成纯规则。
 判据 T1052–T1058，`Dsh.Infra.Tests` 821 → **828/828**，手工变异 13/13。
 aria-labelledby 指向同一 id；§972 观察状态机、useId/DOM/CSS 未落。
+
+### 995. client/ui-primitives：MenuSurface 纯规则
+
+`MenuSurfaceRules` 把 compact 双端门、material/backing 属性、anchor 清洗与 visibility/ref 目标剥成纯规则。
+判据 T1059–T1065，`Dsh.Infra.Tests` 828 → **835/835**，手工变异 20/20。
+恒真占位断言已改为独立投影字段；portal/useId/CSS 未落。
