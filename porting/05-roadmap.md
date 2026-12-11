@@ -59361,3 +59361,10 @@ viewBox 初轮因判据引用常量本身假绿，改用字面量；语义等价
 session/file/folder 带 16px 图标位，skill/command 走 slash 且无图标；有动作才是 button。
 判据 T1264–T1275，`Dsh.Infra.Tests` 1060 → **1075/1075**，手工变异 31/31。
 逐字样本要带首尾空白；React/DOM/CSS/SVG path 未落。
+
+### 1017. client/ui-primitives：PermissionIcon 投影纯规则
+
+`PermissionIconRules` 把四种权限字形的选择、regular/medium 描边与结构标记（逐路径 fill 条数、round join/cap）剥成纯规则。
+16 单位 viewBox、currentColor/no-fill 与 1/1.3 描边复用 §1015 的 LinkIconRules 常量。
+判据 T1276–T1287，`Dsh.Infra.Tests` 1075 → **1087/1087**，手工变异 30/30。
+SVG path 与 React/DOM/CSS 未落。

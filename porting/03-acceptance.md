@@ -11896,3 +11896,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T1264–T1275；`Dsh.Infra.Tests` **1060 → 1075/1075**（15 个用例，10 个事实 ＋ 5 条 InlineData）；手工变异 31/31（M1801–M1831）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
 - ⚠️ M1808 首轮假绿：逐字判据样本没有首尾空白，`text.Trim()` 变异仍全绿；补带首尾空白与换行的样本后转红。
 - ⚠️ 本片只落选择与结构投影，不实现 React 事件、DOM 选区读取、SVG path 或 CSS；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；`N008` accepted 不改。
+
+## §1017 client/ui-primitives：PermissionIcon 投影纯规则（2026-12-12）
+- 新增 `PermissionIconRules`/`PermissionIconKind`/`PermissionIconProjection`：read-only、workspace-write、full-access、auto-review 四支字形的 token、16px 画布、regular/medium 描边、class 与 aria-hidden 投影；共享 viewBox/fill/stroke/描边常量直接复用 §1015 的 `LinkIconRules`，不另造第二个字面量来源。
+- `workspace-write` 的三条逐路径 fill 与 `auto-review` 的 round cap、三支 glyph 的 round join 分别钉住；不复制任何 SVG path 数据。
+- 判据 T1276–T1287；`Dsh.Infra.Tests` **1075 → 1087/1087**（12 个事实）；手工变异 30/30（M1832–M1861）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
+- ⚠️ 本片只落结构与选择投影，不实现 React/DOM/CSS 与 SVG path；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；`N008` accepted 不改。
