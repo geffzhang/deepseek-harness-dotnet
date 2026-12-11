@@ -3286,3 +3286,11 @@ fetch 投影只测 `HTTP 200 + truncated=false`，把 `StatusText`/`TruncatedVis
 两个分支记录尾部同构（都叫 `TruncatedVisible(truncated));`）时，变异锚点要用分支上下文扩写，否则 `count=2` 不能定位（§991/§996 同族）。
 
 **同族**：§989（投影假样本）、§996（传参不等于判据）。
+
+## §998 追加：缺席的属性也是可观察行为
+
+CommandText 不溢出时 tabIndex/role/aria-label 都不写，判据必须断 `null`，不能只判 overflow 布尔或只判溢出分支。三个属性同源但每个都要在投影上单独断：把 `AriaLabel` 写成常量 null、把 TabIndex 反转，都要能被咬住。
+
+测试调用 `Project` 时漏必填实参会先编译红；修好签名前得到的任何红都不是有效变异（沿用假绿三型的 `require_buildable`）。
+
+**同族**：§985（投影字段要单独判）、§989（投影假样本）。

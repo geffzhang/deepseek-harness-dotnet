@@ -59243,3 +59243,9 @@ aria-labelledby 指向同一 id；§972 观察状态机、useId/DOM/CSS 未落�
 `WebBlockRules` 把 search/fetch 分支、空卡片、ordinal、截断与 status 文本剥成纯规则。
 判据 T1073–T1080，`Dsh.Infra.Tests` 842 → **850/850**，手工变异 16/16。
 fetch 投影要带非 200 与截断样本；React/Markdown/SafeLink 未落。
+
+### 998. client/ui-primitives：CommandText 纯规则
+
+`CommandTextRules` 把溢出测量与 tabIndex/role/aria-label 的联动门剥成纯规则。
+判据 T1081–T1087，`Dsh.Infra.Tests` 850 → **857/857**，手工变异 16/16。
+缺席属性也是行为；ref/ResizeObserver/字体监听/CSS 未落。

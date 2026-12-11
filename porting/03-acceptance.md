@@ -11762,3 +11762,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 首轮 M1250/M1252 因 fetch 投影只测 HTTP 200 + truncated=false，硬编码「HTTP 200」「false」假绿；补 404 与 truncated=true 样本后转红。
 - ⚠️ 空卡片要求「无 answer 且无 sources」；answer/snippet/published 走非 null/空串门，空白串仍显示；ordinal 是 1-based 列表位置。
 - ⚠️ §969 的 safeHref/linkLabel 不在本片；本片不含 React、Markdown 渲染、SafeLink 与 CSS。全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §998 client/ui-primitives：CommandText 纯规则（2026-12-11）
+- 新增 `CommandTextRules` 与 `CommandTextView`：scrollWidth > clientWidth 的严格溢出门、tabIndex/role/aria-label 三属性联动、data-command-text 标记、文本与 className 透传。
+- 判据 T1081–T1087；`Dsh.Infra.Tests` **850 → 857/857**（7 个事实）；手工变异 16/16（M1253–M1268）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ 首轮两处 `Project` 少传 label 造成编译红，补参后判据正常；编译红不计入变异结果。
+- ⚠️ 不溢出时 tabIndex/role/aria-label 是缺席（null）而不是 0/group/空串；溢出才写 tabIndex=0、role=group 与 caller label。
+- ⚠️ 本片不含 React ref/useState、ResizeObserver、字体加载监听与 CSS 模块；全量沿用 **8988/13/0**。`N008` accepted 不改。
