@@ -11825,3 +11825,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ T1171 补「卡片未放置但 copied 残留」样本，否则 `retains` 丢掉 cardVisible 门的变异假绿。
 - ⚠️ 两批变异被 SIGTERM 中断后残留 M1492/M1500 源码；新进程误把变异态当 BASE 而报 ANCHOR_MISS。手工恢复源码后 `--only` 复验转红，冷构建再跑全量。
 - ⚠️ 本片不含定位公式（preview/inline/compact）、§976 HoverCardGroup 协调、React/portal、真实计时器、clipboard API 与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1007 client/ui-primitives：HoverCard 定位公式纯规则（2026-12-11）
+- 新增 `HoverCardPlacementRules` 与锚点/位置/Layout 记录：compact 初始贴边与挂载后底边校正、preview 的 24px 内缩与 420px 上限、inline 的卡高/滚动高大者比较、preview > inline > compact 优先级。
+- 判据 T1173–T1185；`Dsh.Infra.Tests` **942 → 955/955**（13 个事实）；手工变异 34/34（M1509–M1542）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ preview 的 `onTop` 用 `>=`：补 `above == min(420, below)` 平局样本，否则改成 `>` 仍绿；补负 left 样本才打掉 preview/inline 的 8px 下界钳制变异。
+- ⚠️ compact 初始放置与挂载后校正是两步：校正只改 top 并保留 left，不能合成一次计算。
+- ⚠️ 本片不含 React/portal、布局 effect、ResizeObserver、scroll/resize 监听与 CSS；§1006 阶段/复制规则与 §976 group 协调不重实现；全量沿用 **8988/13/0**。`N008` accepted 不改。

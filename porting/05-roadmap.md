@@ -59297,3 +59297,9 @@ helper 级判据不够，Plan 投影要带非对称组合；真实 DOM/反馈/�
 `HoverCardRules` 把阶段淡出、指针进入热度门、离开宽限、Escape、复制时效与卡片投影剥成纯规则。
 判据 T1159–T1172，`Dsh.Infra.Tests` 928 → **942/942**，手工变异 56/56。
 定位公式与 group 协调器另片；React/portal/计时器/clipboard/CSS 未落。
+
+### 1007. client/ui-primitives：HoverCard 定位公式纯规则
+
+`HoverCardPlacementRules` 把 compact 二段放置、preview 内缩/上限与 inline 双高度定位剥成纯规则。
+判据 T1173–T1185，`Dsh.Infra.Tests` 942 → **955/955**，手工变异 34/34。
+`>=` 平局与负 left 下界要专门造样本；React/portal/监听/CSS 未落。
