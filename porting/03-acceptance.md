@@ -11874,3 +11874,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ 替换必须覆盖全部 token，且大小写敏感；只替换首个、空串替换或忽略大小写都要转红。viewBox 复用 §1012 常量，不另造第二个字面量来源。
 - ⚠️ 不复制 `CODE_FILE_ARTWORK` 的 48 段 SVG，也不实现 React useId/dangerouslySetInnerHTML/DOM；artwork 由调用方注入，只锁 token 与结构投影。
 - ⚠️ 本片不含 CSS 与 Avalonia 视觉等价；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1014 桌面会话：实时事件流与 Avalonia 增量时间线（2026-12-12）
+- 新增 `DesktopEventStream`/`DesktopStreamEvent`：每会话一个实例，`Subscribe`/`StreamAsync`/`Snapshot`/`Timeline` 齐备；历史快照沿同一订阅者队列先入队、再接实时扇出，序号从 1 连续递增，`Complete`/`Fault` 排空后各给一次收束回调。
+- `DesktopTurnRunner.Published` 在锁外按到达序发布；`DesktopSession` 恢复时先回放再挂发布口，取消/异常的回合补 `Canceled`/`Failed` 终态，`CloseAsync` 失败让流走 `Fault`。
+- `MainWindow.BindSession` 用 generation 挡住切会话后的迟到事件；`AppendEvent` 以 `_streamRow` 把连续 `TextDelta` 写回同一个 TextBlock，`OnSend` 不再整表重画；`Canceled`/`Failed` 各自落一行。
+- 判据 T2495–T2500（宿主 6 个事实）＋ T2501（窗口 1 个事实）；`Dsh.Desktop.Host.Tests` **83 → 89/89**、`Dsh.Desktop.Tests` **8 → 9/9**；手工变异 12/12（M2501–M2512）；`Dsh.slnx` 冷构建 **0 警告 0 错误**，桌面工程显式重建仅 2 条已知 `AVLN5001`。
+- ⚠️ 变异批全跑到 M2511 时被 SIGTERM 打断，M2512 用 `--only` 单独复验转红；源码四文件 SHA256 全部回到基线。修复变异残留后必须显式重建 `Dsh.Desktop.Tests`，`--no-build` 会读到最后一条变异的 DLL 并把「整表重画」误判成实现缺陷。
+- ⚠️ 本片是会话/UI 层的事件流实现，不是 `client/ui-primitives` 纯规则切片；不代表 React→Avalonia 视觉等价或全量 UI 完成。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；`N008` accepted 不改。

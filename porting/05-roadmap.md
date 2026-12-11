@@ -59339,3 +59339,11 @@ helper 级判据不够，Plan 投影要带非对称组合；真实 DOM/反馈/�
 `CodeFileIconRules` 把 useId 冒号清洗、实例前缀、artwork token 全局替换与 size/viewBox/aria/class 投影剥成纯规则。
 判据 T1241–T1250，`Dsh.Infra.Tests` 1010 → **1020/1020**，手工变异 30/30。
 SVG 资源表与 React/DOM 未落；viewBox 复用 §1012 常量。
+
+### 1014. 桌面会话：实时事件流与 Avalonia 增量时间线
+
+`DesktopEventStream` 给每会话一条带序号的流：历史快照先入订阅者队列，再按序扇出实时事件；取消与异常各自只结束自己的订阅。
+`DesktopTurnRunner.Published` 锁外发布，`DesktopSession` 统一编号并补 `Canceled`/`Failed` 终态，`MainWindow` 用 generation ＋ `_streamRow` 增量更新，不再回合结束整表重建。
+判据 T2495–T2501，桌面车道 `Dsh.Desktop.Host.Tests` 83 → **89/89**、`Dsh.Desktop.Tests` 8 → **9/9**，手工变异 12/12。
+`Dsh.Desktop` 不入 `Dsh.slnx`：源码恢复后必须显式重建桌面测试工程；SIGTERM 残留的变异 DLL 会伪装成实现缺陷。
+

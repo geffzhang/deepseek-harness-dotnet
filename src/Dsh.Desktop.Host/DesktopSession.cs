@@ -10,13 +10,18 @@ using Dsh.Session;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>视图只拿到这个对象，不拿到 <c>Context</c>。</b> 它把"建代理、发消息、收事件"三件事
-/// 封在一个具名对象里，窗口只需 `SendAsync(text)` 与 `Events()`——
-/// 这样"界面显示了什么"仍然能在不起核心的判据里钉住（`RenderEvents` 吃的是一支值列表）。
+/// <b>视图只拿到这个对象，不拿到 <c>Context</c>。</b> 它把"建代理、发消息、收事件"
+/// 封在一个具名对象里；窗口通过 <see cref="StreamAsync"/> 订阅实时流，
+/// 也能用 <see cref="Events"/>／<see cref="Timeline"/> 取历史快照。
 /// </para>
 /// <para>
 /// <b>懒建代理。</b> 启动时不建：真机没有配置模型时，用户仍该看见工作区与工具；
 /// 而且建代理会在会话日志里留下 `turn/start` 之前的那些事件，把它们算进第一句话的时间线会多出噪声。
+/// </para>
+/// <para>
+/// <b>实时流在回合进行中发事件。</b> 旧实现等 `SendAsync` 收敛后才从 runner 复制全量列表，
+/// 测试/界面因此只能看到"一轮结束后的结果"。现在 runner 每收到一支就发布一支，
+/// 会话统一编号、保留快照、再扇出给订阅者。
 /// </para>
 /// </remarks>
 public sealed class DesktopSession
@@ -25,15 +30,14 @@ public sealed class DesktopSession
     private readonly string _workspace;
     private readonly string _provider;
     private readonly string _model;
-
-    /// <summary>这个会话在桌面里的稳定身份。</summary>
-    public string Id { get; }
-    private readonly object _gate = new();
-    private readonly List<DesktopTurnEvent> _events = [];
+    private readonly DesktopEventStream _stream = new();
     private AgentHandle? _handle;
     private DesktopTurnRunner? _runner;
     private readonly SemaphoreSlim _admission = new(1, 1);
     private Task? _closing;
+
+    /// <summary>这个会话在桌面里的稳定身份。</summary>
+    public string Id { get; }
 
     /// <summary>从一个装好的宿主创建会话。</summary>
     /// <param name="boot">启动结果。</param>
@@ -82,62 +86,102 @@ public sealed class DesktopSession
         var session = new DesktopSession(boot, provider, model, desktopId);
         session._handle = handle;
         session._runner = new DesktopTurnRunner(boot.Context, handle.Agent);
+
+        // ⚠️ 先回放再挂实时发布口：回放不是"新的实时事件"，不能让后来的订阅者收到两遍。
         session._runner.Replay(handle.Agent.Session.SnapshotEvents());
-        session._events.AddRange(session._runner.Events());
+        foreach (var evt in session._runner.Events()) session._stream.Publish(evt);
+        session.Attach(session._runner);
         return session;
     }
 
     /// <summary>到目前为止的整条时间线（按到达序）。</summary>
-    /// <returns>快照。</returns>
+    /// <returns>快照；调用方改动它不会影响会话。</returns>
     public IReadOnlyList<DesktopTurnEvent> Events()
     {
-        lock (_gate)
-        {
-            return _events.ToArray();
-        }
+        return _stream.Snapshot().Select(envelope => envelope.Event).ToArray();
     }
 
-    /// <summary>发一句，并把这一轮新产生的事件追加到时间线。</summary>
+    /// <summary>带序号的历史快照；序号连续即表示没有丢事件或重事件。</summary>
+    public IReadOnlyList<DesktopStreamEvent> Timeline() => _stream.Snapshot();
+
+    /// <summary>订阅实时事件；默认先把历史快照按序投递给这个订阅者。</summary>
+    /// <param name="onNext">每条事件的回调。</param>
+    /// <param name="onError">异常结束回调。</param>
+    /// <param name="onCompleted">正常结束回调。</param>
+    /// <param name="replayHistory">是否先投递历史快照。</param>
+    /// <param name="cancellationToken">取消后结束订阅。</param>
+    /// <returns>退订句柄。</returns>
+    public IDisposable Subscribe(
+        Action<DesktopStreamEvent> onNext,
+        Action<Exception>? onError = null,
+        Action? onCompleted = null,
+        bool replayHistory = true,
+        CancellationToken cancellationToken = default) =>
+        _stream.Subscribe(onNext, onError, onCompleted, replayHistory, cancellationToken);
+
+    /// <summary>异步枚举事件流；提前退出枚举即退订。</summary>
+    /// <param name="replayHistory">是否先投递历史快照。</param>
+    /// <param name="cancellationToken">取消枚举。</param>
+    public IAsyncEnumerable<DesktopStreamEvent> StreamAsync(
+        bool replayHistory = true,
+        CancellationToken cancellationToken = default) =>
+        _stream.StreamAsync(replayHistory, cancellationToken);
+
+    /// <summary>
+    /// 发一句。事件在回合进行中就发布；返回的 Task 仍表示这一轮完整收敛。
+    /// </summary>
     /// <param name="text">用户正文。</param>
-    /// <returns>这一轮收敛。</returns>
-    public async Task SendAsync(string text)
+    /// <param name="cancellationToken">取消等待并给这一轮补一支 <see cref="DesktopTurnEvent.Canceled"/>。</param>
+    /// <exception cref="OperationCanceledException">等待被取消。</exception>
+    public async Task SendAsync(string text, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(text);
 
-        DesktopTurnRunner runner;
-        int before;
-        Task turn;
-        await _admission.WaitAsync().ConfigureAwait(false);
+        var before = -1;
+        Task? turn = null;
         try
         {
-            ObjectDisposedException.ThrowIf(_closing is not null, this);
-            if (_runner is null)
+            await _admission.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                var agents = _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)
-                    ?? throw new InvalidOperationException("agents is not mounted; desktop cannot start a session");
-                _handle = await agents.CreateAsync(_ctx, new CreateAgentOptions
+                ObjectDisposedException.ThrowIf(_closing is not null, this);
+                if (_runner is null)
                 {
-                    SessionId = new SessionId($"desk-{Id}"),
-                    AgentOptions = new AgentOptions { Provider = _provider, Model = _model },
-                    Meta = new SessionCreationMeta { Cwd = _workspace },
-                }).ConfigureAwait(false);
-                _runner = new DesktopTurnRunner(_ctx, _handle.Agent);
+                    var agents = _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)
+                        ?? throw new InvalidOperationException("agents is not mounted; desktop cannot start a session");
+                    _handle = await agents.CreateAsync(_ctx, new CreateAgentOptions
+                    {
+                        SessionId = new SessionId($"desk-{Id}"),
+                        AgentOptions = new AgentOptions { Provider = _provider, Model = _model },
+                        Meta = new SessionCreationMeta { Cwd = _workspace },
+                    }).ConfigureAwait(false);
+                    _runner = new DesktopTurnRunner(_ctx, _handle.Agent);
+                    Attach(_runner);
+                }
+
+                before = _stream.Snapshot().Count;
+                turn = _runner.SendAsync(text);
+            }
+            finally { _admission.Release(); }
+
+            await turn.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            try { _handle?.Agent.Cancel(new UserAgentCancel()); }
+            catch { /* 取消失败也要让订阅收口，不能把原取消异常换掉 */ }
+            if (before >= 0) PublishTerminalIfMissing(before, new DesktopTurnEvent.Canceled());
+            throw;
+        }
+        catch (Exception error)
+        {
+            if (before >= 0)
+            {
+                PublishTerminalIfMissing(
+                    before, new DesktopTurnEvent.Failed(error.GetType().Name, error.Message));
             }
 
-            runner = _runner;
-            before = runner.Events().Count;
-            turn = runner.SendAsync(text);
-        }
-        finally { _admission.Release(); }
-
-        await turn.ConfigureAwait(false);
-
-        // 只追加**这一轮**新增的：下一轮 `runner.Events()` 会带着上一轮的旧事件，
-        // 全量并进去会让时间线出现两份第一轮（而用户看到的是"我问一句它答了两遍"）。
-        var fresh = runner.Events().Skip(before).ToArray();
-        lock (_gate)
-        {
-            _events.AddRange(fresh);
+            throw;
         }
     }
 
@@ -151,9 +195,30 @@ public sealed class DesktopSession
         await closing.ConfigureAwait(false);
     }
 
+    private void Attach(DesktopTurnRunner runner) => runner.Published += OnRunnerEvent;
+
+    private void Detach(DesktopTurnRunner runner) => runner.Published -= OnRunnerEvent;
+
+    private void OnRunnerEvent(DesktopTurnEvent evt) => _stream.Publish(evt);
+
+    private void PublishTerminalIfMissing(int before, DesktopTurnEvent terminal)
+    {
+        var hasTerminal = _stream.Snapshot()
+            .Skip(before)
+            .Any(envelope => envelope.Event is DesktopTurnEvent.Completed
+                or DesktopTurnEvent.Canceled
+                or DesktopTurnEvent.Failed);
+        if (!hasTerminal) _stream.Publish(terminal);
+    }
+
     private async Task CloseCoreAsync()
     {
-        if (_handle is not { } handle) return;
+        if (_handle is not { } handle)
+        {
+            _stream.Complete();
+            return;
+        }
+
         var failures = new List<Exception>();
         async Task Attempt(Func<Task> stage)
         {
@@ -171,10 +236,25 @@ public sealed class DesktopSession
         await Attempt(() => _ctx.Get<SessionStore>(SessionStore.ServiceName)!
             .FlushAsync(handle.Agent.Session)).ConfigureAwait(false);
         await Attempt(handle.Dispose).ConfigureAwait(false);
-        _runner?.Unsubscribe();
-        _runner = null;
+        if (_runner is { } runner)
+        {
+            Detach(runner);
+            runner.Unsubscribe();
+            _runner = null;
+        }
+
         _handle = null;
-        if (failures.Count == 1) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failures[0]);
-        if (failures.Count > 1) throw new AggregateException(failures);
+        if (failures.Count == 0) _stream.Complete();
+        else if (failures.Count == 1)
+        {
+            _stream.Fault(failures[0]);
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failures[0]);
+        }
+        else
+        {
+            var aggregate = new AggregateException(failures);
+            _stream.Fault(aggregate);
+            throw aggregate;
+        }
     }
 }

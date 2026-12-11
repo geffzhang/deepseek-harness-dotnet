@@ -1,7 +1,7 @@
 namespace Dsh.Desktop;
 
-using System.Text;
 using Avalonia.Controls;
+using Avalonia.Threading;
 using Dsh.Desktop.Host;
 using Dsh.Tools;
 
@@ -24,6 +24,9 @@ public sealed partial class MainWindow : Window
     private DesktopWorkspace? _workspace;
     private DesktopSession? _current;
     private bool _switching;
+    private IDisposable? _sessionSubscription;
+    private int _bindingGeneration;
+    private TextBlock? _streamRow;
 
     /// <summary>建一个未启动状态的主窗口（XAML 预览器用）。</summary>
     public MainWindow()
@@ -84,6 +87,7 @@ public sealed partial class MainWindow : Window
         RenameProjectButton.Click += OnRenameProject;
         DeleteProjectButton.Click += OnDeleteProject;
         ProjectPicker.SelectionChanged += OnProjectChanged;
+        BindSession();
     }
 
     private void RefreshProjectPicker()
@@ -181,7 +185,7 @@ public sealed partial class MainWindow : Window
             _switching = false;
         }
 
-        RenderEvents(_current.Events());
+        BindSession();
         SendError.IsVisible = false;
     }
 
@@ -234,8 +238,55 @@ public sealed partial class MainWindow : Window
             _switching = false;
         }
 
-        RenderEvents(session.Events());
+        BindSession();
         SendError.IsVisible = false;
+    }
+
+    /// <summary>
+    /// 把窗口绑到当前会话的事件流：先清空旧时间线，再由订阅者按序重放历史并继续收实时事件。
+    /// </summary>
+    /// <remarks>
+    /// 切会话时旧订阅必须退掉；但已经投递到 UI 队列里的事件还会到达，
+    /// 所以用 generation 号把它们挡在本次绑定之外，避免 B 会话的事件落进 A 的时间线。
+    /// </remarks>
+    private void BindSession()
+    {
+        _sessionSubscription?.Dispose();
+        _sessionSubscription = null;
+        var generation = ++_bindingGeneration;
+        Timeline.Children.Clear();
+        _streamRow = null;
+
+        if (_current is null) return;
+        _sessionSubscription = _current.Subscribe(
+            evt => DispatchStreamEvent(generation, evt.Event),
+            onError: error => DispatchStreamError(
+                generation, $"事件流异常：{error.GetType().Name}: {error.Message}"),
+            replayHistory: true);
+    }
+
+    private void DispatchStreamEvent(int generation, DesktopTurnEvent evt)
+    {
+        void Apply()
+        {
+            if (generation == _bindingGeneration) AppendEvent(evt);
+        }
+
+        if (Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Post(Apply);
+    }
+
+    private void DispatchStreamError(int generation, string text)
+    {
+        void Apply()
+        {
+            if (generation != _bindingGeneration) return;
+            SendError.Text = text;
+            SendError.IsVisible = true;
+        }
+
+        if (Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Post(Apply);
     }
 
     /// <summary>把一份启动状态渲染到界面上。</summary>
@@ -269,69 +320,81 @@ public sealed partial class MainWindow : Window
         SendError.IsVisible = false;
     }
 
-    /// <summary>把一支事件列表画成时间线（整表重建）。</summary>
+    /// <summary>把一支事件列表画成时间线（整表重建，供无会话的视图判据使用）。</summary>
     /// <param name="events">按到达序的事件。</param>
     /// <remarks>
-    /// <b>连续的文本增量并成一行。</b> 一个字一行既没可读性，也会让"说了什么"这条判据
-    /// 变得依赖分块方式——模型换一个分块策略，界面文案就变了。
+    /// 正常运行时窗口不调这个方法：订阅者直接走 <see cref="AppendEvent"/> 增量更新。
+    /// 整表重建只留给"喂一支列表、读回几行"的判据，以及切会话时清空后的首次快照边界。
     /// </remarks>
     public void RenderEvents(IReadOnlyList<DesktopTurnEvent> events)
     {
         ArgumentNullException.ThrowIfNull(events);
         Timeline.Children.Clear();
+        _streamRow = null;
 
-        var pending = new StringBuilder();
-        void Flush()
-        {
-            if (pending.Length > 0)
-            {
-                AddRow($"模型：{pending}", "stream");
-                pending.Clear();
-            }
-        }
-
-        foreach (var evt in events)
-        {
-            switch (evt)
-            {
-                case DesktopTurnEvent.UserText user:
-                    Flush();
-                    AddRow($"你：{user.Text}", "user");
-                    break;
-                case DesktopTurnEvent.StreamStarted started:
-                    Flush();
-                    AddRow($"开始（回合 {started.Turn}／步 {started.Step}）", "step");
-                    break;
-                case DesktopTurnEvent.TextDelta delta:
-                    pending.Append(delta.Text);
-                    break;
-                case DesktopTurnEvent.ToolCall call:
-                    Flush();
-                    AddRow($"调用 {call.Name}", "call");
-                    break;
-                case DesktopTurnEvent.ToolResult result:
-                    Flush();
-                    AddRow(Describe(result), "result");
-                    break;
-                case DesktopTurnEvent.ApprovalPending approvalPending:
-                    Flush();
-                    // **待决对象是一张卡，不是一句日志**：工具名、理由、两种决定都在同一行，
-                    // 人不需要回到协议文档去猜"这个请求到底要允许什么"。
-                    AddRow($"待决：{approvalPending.ToolName} — {approvalPending.Reason}（允许 / 拒绝）", "approval");
-                    break;
-                case DesktopTurnEvent.ApprovalResolved resolved:
-                    Flush();
-                    AddRow($"审批：{resolved.ToolName} → {resolved.Outcome}", "approval-result");
-                    break;
-                case DesktopTurnEvent.Completed:
-                    Flush();
-                    AddRow("完成", "done");
-                    break;
-            }
-        }
-
-        Flush();
+        foreach (var evt in events) AppendEvent(evt);
+        CloseStreamRow();
     }
+
+    /// <summary>把一条新事件增量落到时间线；文本增量只改当前那一行的文本。</summary>
+    /// <param name="evt">新事件。</param>
+    private void AppendEvent(DesktopTurnEvent evt)
+    {
+        switch (evt)
+        {
+            case DesktopTurnEvent.UserText user:
+                CloseStreamRow();
+                AddRow($"你：{user.Text}", "user");
+                break;
+            case DesktopTurnEvent.StreamStarted started:
+                CloseStreamRow();
+                AddRow($"开始（回合 {started.Turn}／步 {started.Step}）", "step");
+                break;
+            case DesktopTurnEvent.TextDelta delta:
+                if (_streamRow is null)
+                {
+                    _streamRow = AddRow($"模型：{delta.Text}", "stream");
+                }
+                else
+                {
+                    _streamRow.Text = string.Concat(_streamRow.Text, delta.Text);
+                }
+
+                break;
+            case DesktopTurnEvent.ToolCall call:
+                CloseStreamRow();
+                AddRow($"调用 {call.Name}", "call");
+                break;
+            case DesktopTurnEvent.ToolResult result:
+                CloseStreamRow();
+                AddRow(Describe(result), "result");
+                break;
+            case DesktopTurnEvent.ApprovalPending approvalPending:
+                CloseStreamRow();
+                // **待决对象是一张卡，不是一句日志**：工具名、理由、两种决定都在同一行，
+                // 人不需要回到协议文档去猜"这个请求到底要允许什么"。
+                AddRow($"待决：{approvalPending.ToolName} — {approvalPending.Reason}（允许 / 拒绝）", "approval");
+                break;
+            case DesktopTurnEvent.ApprovalResolved resolved:
+                CloseStreamRow();
+                AddRow($"审批：{resolved.ToolName} → {resolved.Outcome}", "approval-result");
+                break;
+            case DesktopTurnEvent.Completed:
+                CloseStreamRow();
+                AddRow("完成", "done");
+                break;
+            case DesktopTurnEvent.Canceled:
+                CloseStreamRow();
+                AddRow("已取消", "canceled");
+                break;
+            case DesktopTurnEvent.Failed failed:
+                CloseStreamRow();
+                AddRow($"失败（{failed.Type}）：{failed.Message}", "failed");
+                break;
+        }
+    }
+
+    private void CloseStreamRow() => _streamRow = null;
 
     /// <summary>一条结果事件的文案。</summary>
     /// <param name="result">结果事件。</param>
@@ -350,7 +413,7 @@ public sealed partial class MainWindow : Window
         return $"{result.Name} 的结果";
     }
 
-    private void AddRow(string text, string kind)
+    private TextBlock AddRow(string text, string kind)
     {
         var row = new TextBlock
         {
@@ -359,6 +422,7 @@ public sealed partial class MainWindow : Window
             TextWrapping = Avalonia.Media.TextWrapping.Wrap,
         };
         Timeline.Children.Add(row);
+        return row;
     }
 
     private async void OnSend(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
@@ -374,8 +438,8 @@ public sealed partial class MainWindow : Window
 
         try
         {
+            // 时间线由事件流订阅增量更新；回合结束不再整表重画。
             await _current.SendAsync(text);
-            RenderEvents(_current.Events());
         }
         catch (Exception error)
         {
@@ -383,5 +447,13 @@ public sealed partial class MainWindow : Window
             SendError.Text = $"{error.GetType().Name}: {error.Message}";
             SendError.IsVisible = true;
         }
+    }
+
+    /// <inheritdoc />
+    protected override void OnClosed(EventArgs e)
+    {
+        _sessionSubscription?.Dispose();
+        _sessionSubscription = null;
+        base.OnClosed(e);
     }
 }

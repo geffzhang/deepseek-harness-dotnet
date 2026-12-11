@@ -26,7 +26,9 @@ public union DesktopTurnEvent(
     DesktopTurnEvent.ToolResult,
     DesktopTurnEvent.ApprovalPending,
     DesktopTurnEvent.ApprovalResolved,
-    DesktopTurnEvent.Completed)
+    DesktopTurnEvent.Completed,
+    DesktopTurnEvent.Canceled,
+    DesktopTurnEvent.Failed)
 {
     /// <summary>人刚发出的一句（§704 真机走查补回：此前桌面时间线只显示模型那一半）。</summary>
     /// <param name="Text">用户正文。</param>
@@ -66,4 +68,12 @@ public union DesktopTurnEvent(
 
     /// <summary>这一轮结束（回合的终态事件已经落盘）。</summary>
     public sealed record Completed();
+
+    /// <summary>这一轮被调用方取消；订阅到此为止。</summary>
+    public sealed record Canceled();
+
+    /// <summary>这一轮异常结束；订阅到此为止。</summary>
+    /// <param name="Type">异常类型名。</param>
+    /// <param name="Message">异常文案。</param>
+    public sealed record Failed(string Type, string Message);
 }

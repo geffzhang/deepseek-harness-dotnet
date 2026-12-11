@@ -61,6 +61,86 @@ public sealed class SendThroughMainWindowTests
         Task.Run(() => state.Projects!.DisposeAsync()).GetAwaiter().GetResult();
     }
 
+    [AvaloniaFact]
+    public async Task T2501TimelineAppendsStreamingDeltaBeforeTheTurnEnds()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-ui-streaming");
+        var persistenceRoot = Path.Combine(
+            Path.GetDirectoryName(fixture.Root)!, $"dsh-catalog-{Guid.NewGuid():N}");
+        var adapter = new GatedAdapter();
+        var state = DesktopBoot.RunProjects(
+            [DesktopBoot.WorkspaceArgument, fixture.Root,
+             DesktopBoot.ConfigArgument, fixture.PathOf("config.json")],
+            new DesktopHostOptions
+            {
+                LlmAdapters = [new DesktopLlmAdapter("mock", adapter)],
+                PersistenceRoot = persistenceRoot,
+            },
+            provider: "mock",
+            model: "mock");
+        Assert.False(state.Status.HasError, state.Status.Error);
+
+        var window = new MainWindow(state.Status, null, null, state.Projects);
+        var input = window.FindControl<TextBox>("Input")!;
+        var send = window.FindControl<Button>("SendButton")!;
+        var timeline = window.FindControl<StackPanel>("Timeline")!;
+
+        input.Text = "逐步显示";
+        send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        await WaitForTextAsync(timeline, "模型：early");
+        var streamRow = timeline.Children.OfType<Avalonia.Controls.TextBlock>()
+            .Single(block => block.Text?.Contains("early", StringComparison.Ordinal) == true);
+        Assert.Contains("stream", streamRow.Name, StringComparison.Ordinal);
+        Assert.DoesNotContain("完成", Rendered(timeline), StringComparison.Ordinal);
+
+        adapter.Release();
+        await WaitForTextAsync(timeline, "完成");
+
+        // 增量更新保留同一个 TextBlock，而不是回合结束后整表重建。
+        Assert.Same(
+            streamRow,
+            timeline.Children.OfType<Avalonia.Controls.TextBlock>()
+                .Single(block => block.Text?.Contains("early", StringComparison.Ordinal) == true));
+        Task.Run(() => state.Projects!.DisposeAsync()).GetAwaiter().GetResult();
+    }
+
+    private static string Rendered(StackPanel timeline) =>
+        string.Join("\n", timeline.Children.OfType<Avalonia.Controls.TextBlock>().Select(block => block.Text));
+
+    private static async Task WaitForTextAsync(StackPanel timeline, string expected)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        string rendered;
+        do
+        {
+            rendered = Rendered(timeline);
+            if (rendered.Contains(expected, StringComparison.Ordinal)) return;
+            await Task.Delay(50);
+        }
+        while (DateTime.UtcNow < deadline);
+
+        throw new TimeoutException($"timeline did not contain {expected}: {rendered}");
+    }
+
+    private sealed class GatedAdapter : LlmAdapter
+    {
+        private readonly TaskCompletionSource _release =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Release() => _release.TrySetResult();
+
+        public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)
+        {
+            await Task.Yield();
+            yield return new BlockStartChunk(0, "text");
+            yield return new TextDeltaChunk(0, "early");
+            await _release.Task;
+            yield return new BlockEndChunk(0, new Dsh.Ai.TextBlock("early"));
+            yield return new FinishChunk(StopFinish.Instance);
+        }
+    }
+
     private sealed class EchoAdapter : LlmAdapter
     {
         public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)

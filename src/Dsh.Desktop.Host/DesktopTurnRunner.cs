@@ -29,11 +29,22 @@ public sealed class DesktopTurnRunner
     private readonly ToolRuntime _tools;
     private readonly object _gate = new();
     private readonly List<DesktopTurnEvent> _events = [];
+    private readonly Queue<DesktopTurnEvent> _pending = [];
+    private bool _draining;
     // ⚠️ `ToolResultEvent` 自己**不带工具名**——它只有 `ToolCallId`。名字与原始参数都要从
     //    先前那条 `ToolCallEvent` 借；存两份而不是只存名字，是为了卡片与执行共用同一份参数文本。
     private readonly Dictionary<string, (string Name, string Arguments)> _callsById = new(StringComparer.Ordinal);
     // 订阅本身是 IDisposable：cordis 的事件句柄和小扇出的退订句柄都要在这里收着。
     private readonly List<IDisposable> _subscriptions = [];
+
+    /// <summary>
+    /// 每条新事件按到达序发布一次；会话层据此做实时扇出。
+    /// </summary>
+    /// <remarks>
+    /// 回调在专用排空循环里、锁外调用：既保证并发 Append 也按入队序发布，
+    /// 又不让 UI 回调在核心事件总线锁内重入。
+    /// </remarks>
+    public event Action<DesktopTurnEvent>? Published;
 
     /// <summary>挂到一个活代理上。</summary>
     /// <param name="ctx">启动上下文（从这里读 `tools` 服务）。</param>
@@ -218,6 +229,40 @@ public sealed class DesktopTurnRunner
         lock (_gate)
         {
             _events.Add(evt);
+            _pending.Enqueue(evt);
+            if (_draining) return;
+            _draining = true;
+        }
+
+        Drain();
+    }
+
+    private void Drain()
+    {
+        while (true)
+        {
+            DesktopTurnEvent evt;
+            lock (_gate)
+            {
+                if (_pending.Count == 0)
+                {
+                    _draining = false;
+                    return;
+                }
+
+                evt = _pending.Dequeue();
+            }
+
+            var handler = Published;
+            if (handler is null) continue;
+            try
+            {
+                handler(evt);
+            }
+            catch
+            {
+                // 单个视图订阅者不能把核心事件总线打断；会话流自己负责隔离订阅者异常。
+            }
         }
     }
 }
