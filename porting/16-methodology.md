@@ -3381,3 +3381,11 @@ TextShimmer 的根层装饰副本按 `active && childIsString` 把字符串搬�
 另一条契约是「同一常量来自别处就复用」：hold/fade 已由 `ToastLifetime` 持有，结构投影只读它的常量，不复制字面量，避免两套默认值漂移。tone 比较保持上游严格相等，`SUCCESS` 不应命中 success 字形。
 
 **同族**：§1008（不同上下文门不可合并）、§1006（投影字段单独判）、§1002（计划投影非对称组合）。
+
+## §1010 追加：条件渲染元素的属性不能跟着计算值漏出去
+
+Tooltip 气泡在 `shown == false` 时根本不渲染。若 Project 仍把基于 shortcutKeys 算出的 aria-label 写进投影，就会出现「没有元素但有元素属性」的假形态。判据要钉隐藏样本里的所有气泡属性为 null/false，而不是只钉 Shown。
+
+另一处是判据字面量：空串前缀参与描述合并时，filter(Boolean) 会丢掉空串，`ComposeDescribedBy("", "b1", true, true)` 期望是 `"b1"` 而不是 `"existing b1"`。照上游 filter 语义写期望，不要照变量名脑补。
+
+**同族**：§1009（复用别处常量）、§1008（字段投影单独判）、§1007（按上游公式写期望）。

@@ -11846,3 +11846,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ tone 用上游严格相等，`"SUCCESS"` 不命中 success 字形；success 自带字形并忽略调用方 icon，非 success 才按 `icon !== undefined` 落自定义字形。
 - ⚠️ M1592/M1593 首轮因可空 `.Value` 触发警告即错误，属 INVALID_BUILD；改用空合并取值后转红。冷构建全量 T502 偶发红，单跑与全量重跑均绿。
 - ⚠️ 本片不含 React portal、DOM 监听、计时器与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1010 client/ui-primitives：Tooltip 气泡结构投影纯规则（2026-12-11）
+- 新增 `TooltipBubbleRules` 与 side/align 枚举、气泡投影记录：显示门、lazy label、aria-label 组合、快捷键投影复用 §ShortcutKeys、锚点 aria-describedby 合并、data 属性、Escape/Tab 消费与 maxWidth。
+- 判据 T1207–T1218；`Dsh.Infra.Tests` **976 → 988/988**（12 个事实）；手工变异 40/40（M1609–M1648）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ T1211 首轮把空串前缀的期望写成 `"existing b1"`，实际应为 `"b1"`；T1216 首轮让隐藏气泡仍暴露 aria-label，按「没有气泡就没有气泡属性」修正实现。
+- ⚠️ 快捷键 keycap 分类直接复用 `ShortcutKeysRules.Present(..., Tooltip)`，不重实现 `+` 分隔符规则；触发状态仍归 `TooltipTriggerState`。
+- ⚠️ 本片不含定位/翻转、React portal、ResizeObserver、DOM 事件与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。

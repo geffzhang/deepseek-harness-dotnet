@@ -59315,3 +59315,9 @@ helper 级判据不够，Plan 投影要带非对称组合；真实 DOM/反馈/�
 `ToastViewRules` 把 alert 角色、hold 文案、tone/icon 字形、动作前缀顺序、锚点居中与 surface 穿透剥成纯规则。
 判据 T1196–T1206，`Dsh.Infra.Tests` 965 → **976/976**，手工变异 31/31。
 生命周期沿用 ToastLifetime；React/portal/计时器/CSS 未落。
+
+### 1010. client/ui-primitives：Tooltip 气泡结构投影纯规则
+
+`TooltipBubbleRules` 把显示门、lazy label、aria/描述合并、快捷键复用、data 属性与 maxWidth 剥成纯规则。
+判据 T1207–T1218，`Dsh.Infra.Tests` 976 → **988/988**，手工变异 40/40。
+定位/翻转与 portal/ResizeObserver 留后续；触发状态沿用 TooltipTriggerState。
