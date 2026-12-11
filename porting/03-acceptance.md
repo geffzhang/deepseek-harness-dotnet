@@ -11889,3 +11889,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T1251–T1263；`Dsh.Infra.Tests` **1020 → 1060/1060**（40 个用例，28 条 InlineData ＋ 12 个事实）；手工变异 40/40（M1761–M1800）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
 - ⚠️ M1784/M1785 首轮假绿：判据引用了被测常量自身，常量与期望一起漂移；改成字面量后转红。M1799 首轮把 site 分支的 `kind` 改成 `Url`，而该分支本来只由 Url 进入，语义等价、无法转红；换成站点填充变异后有效。
 - ⚠️ 不复制 simple-icons 的 path 数据，也不落 React/SVG/DOM/CSS；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；`N008` accepted 不改。
+
+## §1016 client/ui-primitives：ReferenceChip 投影与激活门纯规则（2026-12-12）
+- 新增 `ReferenceChipRules`/`ReferenceAppearance`/`ReferenceIconKind`/`PlainRunProjection`/`ReferenceChipProjection`：纯文本段逐字保留；session/file/folder 带 `refIcon` 的 16px 图标位，skill/command 走 slash 外观且无图标；class token、`data-ref-chip`、`title`、span/button 分支全部投影。
+- `CanActivate` 钉住上游点击门：`detail > 1` 的重复点击与 `detail ≠ 0` 且选区未收起的文本选择不激活；键盘 `detail = 0` 保留激活，无选区按收起处理。
+- 判据 T1264–T1275；`Dsh.Infra.Tests` **1060 → 1075/1075**（15 个用例，10 个事实 ＋ 5 条 InlineData）；手工变异 31/31（M1801–M1831）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
+- ⚠️ M1808 首轮假绿：逐字判据样本没有首尾空白，`text.Trim()` 变异仍全绿；补带首尾空白与换行的样本后转红。
+- ⚠️ 本片只落选择与结构投影，不实现 React 事件、DOM 选区读取、SVG path 或 CSS；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；`N008` accepted 不改。

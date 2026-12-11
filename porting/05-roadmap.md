@@ -59354,3 +59354,10 @@ SVG 资源表与 React/DOM 未落；viewBox 复用 §1012 常量。
 路径分类复用 FileTypeRules/CodeFileTypes；34 个站点标记只投影 token，最长 host 后缀胜出，非 http(s) 不命中。
 判据 T1251–T1263，`Dsh.Infra.Tests` 1020 → **1060/1060**，手工变异 40/40。
 viewBox 初轮因判据引用常量本身假绿，改用字面量；语义等价变异不算有效红。simple-icons path 与 React/DOM/CSS 未落。
+
+### 1016. client/ui-primitives：ReferenceChip 投影与激活门纯规则
+
+`ReferenceChipRules` 把纯文本段、引用 chip 的外观/图标/class/data 属性与「重复点击、文本选择不激活」的门剥成纯规则。
+session/file/folder 带 16px 图标位，skill/command 走 slash 且无图标；有动作才是 button。
+判据 T1264–T1275，`Dsh.Infra.Tests` 1060 → **1075/1075**，手工变异 31/31。
+逐字样本要带首尾空白；React/DOM/CSS/SVG path 未落。
