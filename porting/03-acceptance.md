@@ -11818,3 +11818,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M1438/M1440 首轮假绿：右向钳制只有上界样本，下界换成 `x`/`y` 仍绿；补锚点贴视口原点的 T1158，用字面量钉住 12px 下界后转红。
 - ⚠️ M1452 首轮 ANCHOR_MISS：脚本按三个 `MeasureOrigin` 写锚点，源码只有两个；修正锚点后转红。`T502` 冷构建全量偶发红，单跑与全量重跑均绿。
 - ⚠️ 本片不含 React portal、布局 effect、scroll/resize/rAF 监听、Avalonia 控件与 CSS；通用上下定位复用 §961，顶边距复用 §949；全量沿用 **8988/13/0**。`N008` accepted 不改。
+
+## §1006 client/ui-primitives：HoverCard 自身行为纯规则（2026-12-11）
+- 新增 `HoverCardRules` 与阶段/形态/指针/进入动作枚举、进入/复制计划与卡片投影记录：停留默认值、preview 淡出阶段、进入热度门、离开宽限、group 可见性门、Escape、复制时效与卡片投影。
+- 判据 T1159–T1172；`Dsh.Infra.Tests` **928 → 942/942**（14 个事实）；手工变异 56/56（M1453–M1508）；全解决方案构建 **0 警告 0 错误**。
+- ⚠️ T1171 补「卡片未放置但 copied 残留」样本，否则 `retains` 丢掉 cardVisible 门的变异假绿。
+- ⚠️ 两批变异被 SIGTERM 中断后残留 M1492/M1500 源码；新进程误把变异态当 BASE 而报 ANCHOR_MISS。手工恢复源码后 `--only` 复验转红，冷构建再跑全量。
+- ⚠️ 本片不含定位公式（preview/inline/compact）、§976 HoverCardGroup 协调、React/portal、真实计时器、clipboard API 与 CSS；全量沿用 **8988/13/0**。`N008` accepted 不改。
