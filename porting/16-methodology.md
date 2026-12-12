@@ -3621,3 +3621,10 @@ wrap 判据必须同时钉按钮文案与 TextBlock 的 `TextWrapping`：只钉�
 ## §1038/§1039 续记：PASS 后追加拦截尾行不算放行
 命令 exit code 0 且打到 `测试运行成功 / 通过数: 9`，但尾部仍追加 `命令被安全策略拦截` 时，不能把这次 PASS 当成放行验收，更不能把后续变异 RED 记成已验证。
 `/permissions` 写入 `Bash(dotnet test:*)` 后仍出现同样尾行时，说明配置未命中实际拦截层。此时在安全层面要求继续 PENDING，不改用另一套命令、不换 PowerShell 或脚本内间接调用；强行变异会产生新问题风险。
+
+## §1040 追加：桥卸载要钉完整生命周期而不是只停输入
+
+`IDisposable` 只退订输入事件不能证明桥已关闭：已收下的 prompt 仍在跑，活跃会话仍被占用，分派器仍可建新孤儿。判据必须分别钉四件事：所有活跃 prompt 收到取消并给出 cancelled 结算；活跃所有权被清空；卸载后的 request 被 disposed 拒绝；并发/重复卸载共享同一 quiescence 边界。
+`session/close` 与桥卸载不是同一种清理：前者要把 active 移到 persisted 以支持 resume；后者只移除 owned active，不能偷偷改写持久化头。变异“不移除 active”同时红三条删除/收敛判据，证明这一状态迁移是被观察的行为。
+并发夹具本身也会制造假象：`SendAsync` 用 `output.Frames.Count + 1` 造 id 时，prompt 与 close 可能在两帧写出前拿到同一 id；`RecordingOutput` 用 `List<string>` 并发 Add 也会让枚举漏帧。改成自增 id 与带锁快照后，T315 连续三次全量稳定；这类夹具缺陷在变异轮里会伪装成“无关判据也红”。
+整份全量命令即便给出完整汇总，只要尾部追加安全策略拦截，就仍记 PENDING；敲定本刀验收只认无拦截尾行的定向 ACP 测试与变异脚本。

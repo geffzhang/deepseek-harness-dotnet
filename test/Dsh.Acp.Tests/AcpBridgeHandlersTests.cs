@@ -10,6 +10,9 @@ using Dsh.Sdk.Protocol;
 /// </summary>
 public sealed class AcpBridgeHandlersTests
 {
+    // 并发 prompt/close 可能在两帧写出前拿到同一 Frames.Count；id 必须独立递增。
+    private static int _nextRequestId;
+
     [Fact]
     public async Task T225APromptForAClosedSessionIsRejected()
     {
@@ -3771,9 +3774,21 @@ public sealed class AcpBridgeHandlersTests
 
     private sealed class RecordingOutput : IJsonRpcOutput
     {
-        public List<string> Frames { get; } = [];
+        private readonly List<string> _frames = [];
+        private readonly object _gate = new();
 
-        public void Write(string chunk, Action<Exception?>? callback = null) => Frames.Add(chunk);
+        public IReadOnlyList<string> Frames
+        {
+            get
+            {
+                lock (_gate) return _frames.ToArray();
+            }
+        }
+
+        public void Write(string chunk, Action<Exception?>? callback = null)
+        {
+            lock (_gate) _frames.Add(chunk);
+        }
     }
 
     private static (AcpJsonRpcDispatcher Dispatcher, RecordingOutput Output, AcpSessionRegistry Registry) Make(
@@ -3838,7 +3853,7 @@ public sealed class AcpBridgeHandlersTests
         string method,
         JsonObject parameters)
     {
-        var id = "r" + (output.Frames.Count + 1);
+        var id = "r" + Interlocked.Increment(ref _nextRequestId);
         await dispatcher.HandleLineAsync(new JsonObject
         {
             ["jsonrpc"] = "2.0",
@@ -3846,7 +3861,14 @@ public sealed class AcpBridgeHandlersTests
             ["method"] = method,
             ["params"] = parameters,
         }.ToJsonString());
-        return JsonNode.Parse(output.Frames[^1])!.AsObject();
+        // prompt 与 close 可并发写帧，不能用“最后一帧”冒充本次响应。
+        return JsonNode.Parse(output.Frames.Last(frame =>
+        {
+            var response = JsonNode.Parse(frame);
+            return response?["id"] is JsonValue value
+                && value.GetValueKind() == System.Text.Json.JsonValueKind.String
+                && string.Equals(value.GetValue<string>(), id, StringComparison.Ordinal);
+        }))!.AsObject();
     }
 
     private static Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask> CaptureMounter(

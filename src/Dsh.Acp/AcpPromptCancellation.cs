@@ -83,6 +83,44 @@ public sealed class AcpPromptCancellation
         _running[sessionId] = completion;
     }
 
+    /// <summary>当前在跑的 prompt 所属会话，按 id 排序。</summary>
+    public IReadOnlyList<string> ActiveSessions
+    {
+        get
+        {
+            lock (_activeGate)
+            {
+                return _active.Keys.Order(StringComparer.Ordinal).ToArray();
+            }
+        }
+    }
+
+    /// <summary>桥卸载时取消所有会话的 prompt，并等它们退出。</summary>
+    public async Task CancelAllAndWaitAsync()
+    {
+        KeyValuePair<string, Task>[] running;
+        lock (_activeGate)
+        {
+            running = _running.ToArray();
+        }
+
+        foreach (var sessionId in ActiveSessions)
+        {
+            TryCancel(sessionId);
+        }
+
+        if (running.Length == 0) return;
+        try
+        {
+            await Task.WhenAll(running.Select(entry => entry.Value))
+                .WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // 与会话 close 一样：执行器不响应取消时不能把整座桥永久挂住。
+        }
+    }
+
     /// <summary>取消该会话的活跃 prompt，并等它退场后才让 close 继续。</summary>
     public async Task CancelAndWaitAsync(string sessionId)
     {

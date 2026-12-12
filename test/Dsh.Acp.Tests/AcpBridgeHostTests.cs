@@ -1,5 +1,6 @@
 namespace Dsh.Acp.Tests;
 
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json.Nodes;
 using Dsh.Sdk.Protocol;
@@ -24,9 +25,21 @@ public sealed class AcpBridgeHostTests
 
     private sealed class RecordingOutput : IJsonRpcOutput
     {
-        public List<string> Frames { get; } = [];
+        private readonly List<string> _frames = [];
+        private readonly object _gate = new();
 
-        public void Write(string chunk, Action<Exception?>? callback = null) => Frames.Add(chunk);
+        public IReadOnlyList<string> Frames
+        {
+            get
+            {
+                lock (_gate) return _frames.ToArray();
+            }
+        }
+
+        public void Write(string chunk, Action<Exception?>? callback = null)
+        {
+            lock (_gate) _frames.Add(chunk);
+        }
     }
 
     private static (AcpBridgeHost Host, RecordingOutput Output, FakeInput Input) Make() =>
@@ -345,5 +358,176 @@ public sealed class AcpBridgeHostTests
 
         var update = Assert.Single(updates);
         Assert.Equal("config_option_update", update["sessionUpdate"]!.GetValue<string>());
+    }
+
+    private static async Task<string> NewSessionAsync(
+        AcpBridgeHost host, RecordingOutput output, FakeInput input)
+    {
+        var index = output.Frames.Count;
+        input.Feed(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = $"new{index}",
+            ["method"] = "session/new",
+            ["params"] = new JsonObject
+            {
+                ["cwd"] = "/tmp",
+                ["mcpServers"] = new JsonArray(),
+            },
+        }.ToJsonString());
+        await host.DrainAsync();
+        return JsonNode.Parse(output.Frames[index])!["result"]!["sessionId"]!.GetValue<string>();
+    }
+
+    private static string PromptFrame(string sessionId, string text) => new JsonObject
+    {
+        ["jsonrpc"] = "2.0",
+        ["id"] = $"prompt-{text}",
+        ["method"] = "session/prompt",
+        ["params"] = new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["prompt"] = new JsonArray
+            {
+                new JsonObject { ["type"] = "text", ["text"] = text },
+            },
+        },
+    }.ToJsonString();
+
+    [Fact]
+    public async Task T409DisposalCancelsEveryLivePromptAndClearsActiveSessions()
+    {
+        var started = new ConcurrentDictionary<string, TaskCompletionSource>(StringComparer.Ordinal);
+        var executor = new AcpPromptExecutor(async (sessionId, prompt, token) =>
+        {
+            var signal = started.GetOrAdd(
+                sessionId,
+                _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            signal.TrySetResult();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
+                return new AcpPromptResult("end_turn");
+            }
+            catch (OperationCanceledException)
+            {
+                return new AcpPromptResult("cancelled");
+            }
+        });
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var host = new AcpBridgeHost(input, output, promptExecutor: executor);
+
+        var a = await NewSessionAsync(host, output, input);
+        var b = await NewSessionAsync(host, output, input);
+        input.Feed(PromptFrame(a, "A"));
+        input.Feed(PromptFrame(b, "B"));
+        await AwaitWithin(Task.WhenAll(started[a].Task, started[b].Task));
+        Assert.True(host.Sessions.Contains(a));
+        Assert.True(host.Sessions.Contains(b));
+
+        await AwaitWithin(host.DisposeAsync().AsTask());
+
+        var stops = output.Frames.Skip(2)
+            .Select(frame => JsonNode.Parse(frame)!["result"]!["stopReason"]!.GetValue<string>())
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(["cancelled", "cancelled"], stops);
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+        Assert.True(host.IsDisposed);
+    }
+
+    [Fact]
+    public async Task T410DisposalAwaitsSessionTeardownAndReportsNestedFailures()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var seen = new List<string>();
+        var firstSession = string.Empty;
+        var host = new AcpBridgeHost(input, output, sessionDisposer: async sessionId =>
+        {
+            seen.Add(sessionId);
+            if (seen.Count == 2) started.TrySetResult();
+            await released.Task.ConfigureAwait(false);
+            if (string.Equals(sessionId, firstSession, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "first session cleanup failed [scope cleanup failed: sqlite busy; hook cleanup failed]");
+            }
+        });
+
+        firstSession = await NewSessionAsync(host, output, input);
+        _ = await NewSessionAsync(host, output, input);
+        var disposal = host.DisposeAsync().AsTask();
+        await AwaitWithin(started.Task);
+        Assert.False(disposal.IsCompleted);
+
+        released.TrySetResult();
+        await AwaitWithin(disposal);
+
+        Assert.Equal(2, seen.Count);
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+        Assert.Equal(1, host.TeardownOutcome.Count);
+        Assert.Contains(
+            "first session cleanup failed [scope cleanup failed: sqlite busy; hook cleanup failed]",
+            host.TeardownOutcome.Message,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task T411ADisposedBridgeRejectsNewSessionsBeforeCreatingAnOrphan()
+    {
+        var (host, output, _) = Make();
+        await host.DisposeAsync();
+
+        await AwaitWithin(host.Dispatcher.HandleLineAsync(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = "after-dispose",
+            ["method"] = "session/new",
+            ["params"] = new JsonObject
+            {
+                ["cwd"] = "/tmp",
+                ["mcpServers"] = new JsonArray(),
+            },
+        }.ToJsonString()));
+
+        var response = JsonNode.Parse(Assert.Single(output.Frames))!;
+        Assert.Equal(
+            "ACP bridge is disposed",
+            response["error"]!["message"]!.GetValue<string>());
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+    }
+
+    [Fact]
+    public async Task T412DisposalIsIdempotentAndSharesOneQuiescenceBoundary()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var host = new AcpBridgeHost(input, output, sessionDisposer: async _ =>
+        {
+            Interlocked.Increment(ref calls);
+            started.TrySetResult();
+            await released.Task.ConfigureAwait(false);
+        });
+        _ = await NewSessionAsync(host, output, input);
+
+        var first = host.DisposeAsync().AsTask();
+        var second = host.DisposeAsync().AsTask();
+        await AwaitWithin(started.Task);
+        Assert.False(first.IsCompleted);
+        Assert.False(second.IsCompleted);
+
+        released.TrySetResult();
+        await AwaitWithin(Task.WhenAll(first, second));
+
+        Assert.Equal(1, Volatile.Read(ref calls));
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+        Assert.Same(first, second);
     }
 }

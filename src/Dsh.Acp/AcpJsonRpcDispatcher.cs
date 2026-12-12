@@ -13,7 +13,10 @@ using Dsh.Sdk.Protocol;
 /// <c>jsonrpc.test.js</c> 的 wire 面处理：request 回帧、notification 不回帧、畸形成员回
 /// <c>-32600</c>（id=null），同一批的响应聚成一个 JSON 数组帧。
 /// </remarks>
-public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutput output)
+public sealed class AcpJsonRpcDispatcher(
+    AcpHandlerTable handlers,
+    IJsonRpcOutput output,
+    AcpBridgeLifecycle? lifecycle = null)
 {
     /// <summary>与 B5 帧层一致：不做 ASCII 转义，否则非 ASCII 文案与 JSON.stringify 不同。</summary>
     private static readonly JsonSerializerOptions WireOptions = new()
@@ -103,6 +106,15 @@ public sealed class AcpJsonRpcDispatcher(AcpHandlerTable handlers, IJsonRpcOutpu
         }
 
         var method = named.GetValue<string>();
+        // 卸载中的桥不能再接新活；notification 没有 id，只能静默丢弃，
+        // request 则用统一消息回一个内部错误，避免先建会话再发现无人拥有。
+        if (lifecycle?.IsDisposed == true)
+        {
+            return id is null
+                ? []
+                : [Error(id, AcpProtocolError.InternalErrorCode, AcpBridgeLifecycle.DisposedMessage)];
+        }
+
         AcpMessageKind kind;
         try
         {

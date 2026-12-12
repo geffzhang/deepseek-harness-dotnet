@@ -13,8 +13,15 @@ using Dsh.AgentLoop;
 /// </remarks>
 public static class AcpBridgeHandlers
 {
+    /// <summary>handler 表装配后交还给宿主的生命周期句柄。</summary>
+    /// <param name="Cancellations">桥级 prompt 取消面，供整桥卸载排空。</param>
+    /// <param name="Closings">逐会话 close 协调面。</param>
+    public sealed record Registration(
+        AcpPromptCancellation Cancellations,
+        AcpCloseCoordinator Closings);
+
     /// <summary>注册四格 handler。</summary>
-    public static void Register(
+    public static Registration Register(
         AcpHandlerTable table,
         AcpSessionRegistry registry,
         bool imagePromptEnabled = false,
@@ -29,14 +36,14 @@ public static class AcpBridgeHandlers
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
         Func<ModelSelection, string?>? personaRenderer = null)
     {
-        RegisterCore(
+        return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
             promptExecutor, sessionUpdateSink, closeFlusher, realPath, admissionServices,
             isLiveElsewhere, mcpMounter, personaRenderer);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
-    public static void Register(
+    public static Registration Register(
         AcpHandlerTable table,
         AcpSessionRegistry registry,
         Action<string> cancelAutonomousWork,
@@ -53,13 +60,13 @@ public static class AcpBridgeHandlers
         Func<ModelSelection, string?>? personaRenderer = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
-        RegisterCore(
+        return RegisterCore(
             table, registry, cancelAutonomousWork, imagePromptEnabled, configOptionsFactory,
             modelControlFactory, promptExecutor, sessionUpdateSink, closeFlusher, realPath,
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer);
     }
 
-    private static void RegisterCore(
+    private static Registration RegisterCore(
         AcpHandlerTable table,
         AcpSessionRegistry registry,
         Action<string>? cancelAutonomousWork,
@@ -368,6 +375,7 @@ public static class AcpBridgeHandlers
                 if (!cancellations.TryCancel(sessionId)) cancelAutonomousWork?.Invoke(sessionId);
             }
         });
+        return new Registration(cancellations, closings);
     }
 
     private static async ValueTask MountMcpAsync(

@@ -15,9 +15,17 @@ using Dsh.Sdk.Protocol;
 /// 宿主若需要进程级 stdio，自己提供 <see cref="IJsonRpcInput"/> 与
 /// <see cref="IJsonRpcOutput"/> 的实现；本类不碰 Console。
 /// </remarks>
-public sealed class AcpBridgeHost : IDisposable
+public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
 {
     private sealed record AutonomousCancellation(Action<string>? Callback);
+
+    private static readonly TimeSpan DisposeDrainTimeout = TimeSpan.FromSeconds(5);
+
+    private readonly AcpBridgeLifecycle _lifecycle = new();
+    private readonly object _disposeGate = new();
+    private Task? _disposeTask;
+    private readonly Func<string, Task>? _sessionDisposer;
+    private readonly AcpBridgeHandlers.Registration _registration;
 
     /// <summary>与帧层一致：不做 ASCII 转义。</summary>
     private static readonly JsonSerializerOptions WireOptions = new()
@@ -40,6 +48,12 @@ public sealed class AcpBridgeHost : IDisposable
     /// <summary>拓扑变化时的配置选项发布器；没有配置工厂时为 null。</summary>
     public AcpConfigCatalogPublisher? ConfigCatalog { get; }
 
+    /// <summary>桥是否已经进入卸载；卸载中不再接受新请求。</summary>
+    public bool IsDisposed => _lifecycle.IsDisposed;
+
+    /// <summary>整桥卸载时收集的会话 teardown 失败；没有失败时为无消息。</summary>
+    public AcpTeardownFailureOutcome TeardownOutcome { get; private set; } = new(0, null);
+
     /// <summary>装配一座桥并开始收输入。</summary>
     public AcpBridgeHost(
         IJsonRpcInput input,
@@ -53,11 +67,12 @@ public sealed class AcpBridgeHost : IDisposable
         AcpAdmissionServices? admissionServices = null,
         Func<string, bool>? isLiveElsewhere = null,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
-        Func<ModelSelection, string?>? personaRenderer = null)
+        Func<ModelSelection, string?>? personaRenderer = null,
+        Func<string, Task>? sessionDisposer = null)
         : this(
             input, output, new AutonomousCancellation(null), imagePromptEnabled, configOptionsFactory,
             modelControlFactory, promptExecutor, closeFlusher, realPath, admissionServices,
-            isLiveElsewhere, mcpMounter, personaRenderer)
+            isLiveElsewhere, mcpMounter, personaRenderer, sessionDisposer)
     {
     }
 
@@ -75,13 +90,15 @@ public sealed class AcpBridgeHost : IDisposable
         AcpAdmissionServices? admissionServices = null,
         Func<string, bool>? isLiveElsewhere = null,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
-        Func<ModelSelection, string?>? personaRenderer = null)
+        Func<ModelSelection, string?>? personaRenderer = null,
+        Func<string, Task>? sessionDisposer = null)
         : this(
             input, output,
             new AutonomousCancellation(cancelAutonomousWork
                 ?? throw new ArgumentNullException(nameof(cancelAutonomousWork))),
             imagePromptEnabled, configOptionsFactory, modelControlFactory, promptExecutor,
-            closeFlusher, realPath, admissionServices, isLiveElsewhere, mcpMounter, personaRenderer)
+            closeFlusher, realPath, admissionServices, isLiveElsewhere, mcpMounter, personaRenderer,
+            sessionDisposer)
     {
     }
 
@@ -98,7 +115,8 @@ public sealed class AcpBridgeHost : IDisposable
         AcpAdmissionServices? admissionServices,
         Func<string, bool>? isLiveElsewhere,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter,
-        Func<ModelSelection, string?>? personaRenderer)
+        Func<ModelSelection, string?>? personaRenderer,
+        Func<string, Task>? sessionDisposer)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -122,10 +140,11 @@ public sealed class AcpBridgeHost : IDisposable
             ConfigCatalog = new AcpConfigCatalogPublisher(configOptionsFactory, sessionUpdateSink);
         }
 
+        _sessionDisposer = sessionDisposer;
         var cancelAutonomousWork = cancellation.Callback;
         if (cancelAutonomousWork is null)
         {
-            AcpBridgeHandlers.Register(
+            _registration = AcpBridgeHandlers.Register(
                 Handlers,
                 Sessions,
                 imagePromptEnabled,
@@ -142,7 +161,7 @@ public sealed class AcpBridgeHost : IDisposable
         }
         else
         {
-            AcpBridgeHandlers.Register(
+            _registration = AcpBridgeHandlers.Register(
                 Handlers,
                 Sessions,
                 cancelAutonomousWork,
@@ -158,7 +177,7 @@ public sealed class AcpBridgeHost : IDisposable
                 mcpMounter,
                 personaRenderer);
         }
-        Dispatcher = new AcpJsonRpcDispatcher(Handlers, output);
+        Dispatcher = new AcpJsonRpcDispatcher(Handlers, output, _lifecycle);
         InputBridge = new AcpStdioBridge(input, Dispatcher);
         InputBridge.Start();
         // 订阅先于读取：否则流输入可能在 bridge 挂上 Data 之前就把首批字节读走。
@@ -172,5 +191,65 @@ public sealed class AcpBridgeHost : IDisposable
     public Task DrainAsync() => InputBridge.DrainAsync();
 
     /// <inheritdoc />
-    public void Dispose() => InputBridge.Dispose();
+    public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+    /// <summary>
+    /// 卸载整桥：先关门与取消全部在跑 prompt，再等已收下的分派退场，
+    /// 最后逐会话 teardown 并移除活跃所有权；重复调用共享同一完成边界。
+    /// </summary>
+    public ValueTask DisposeAsync()
+    {
+        lock (_disposeGate)
+        {
+            _disposeTask ??= DisposeCoreAsync();
+            return new ValueTask(_disposeTask);
+        }
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        _lifecycle.MarkDisposed();
+        InputBridge.Dispose();
+
+        await _registration.Cancellations.CancelAllAndWaitAsync().ConfigureAwait(false);
+        try
+        {
+            await InputBridge.DrainAsync().WaitAsync(DisposeDrainTimeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // 执行器完全不理取消时，已收下的分派不能把整桥永久挂住。
+        }
+
+        // 上游把 owned sessions 的 dispose 放进同一个等待边界：先一起开始，
+        // 再一起等完；一条失败不能让其它会话的清理被跳过。
+        var disposals = Sessions.ActiveSessionIds().Select(DisposeSessionAsync).ToArray();
+        await Task.WhenAll(disposals).ConfigureAwait(false);
+        var failures = disposals
+            .Select(disposal => disposal.Result)
+            .Where(message => message is not null)
+            .Select(message => message!)
+            .ToArray();
+        TeardownOutcome = AcpTeardownFailures.Combine(failures);
+
+        async Task<string?> DisposeSessionAsync(string sessionId)
+        {
+            try
+            {
+                if (_sessionDisposer is not null)
+                {
+                    await _sessionDisposer(sessionId).ConfigureAwait(false);
+                }
+                return null;
+            }
+            catch (Exception error)
+            {
+                return error.Message;
+            }
+            finally
+            {
+                Sessions.RemoveActive(sessionId);
+            }
+        }
+    }
 }

@@ -12041,3 +12041,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 更正：§1038 规则层三条变异 M2170（prefix 不推进）/M2171（generation 不递增）/M2172（CRLF 不归一）已确认 RED：M2170 红 T1431/T1432，M2171 红 T1432，M2172 红 T1433。均按锚点恢复，重编后 `Dsh.Infra.Tests` **1239/1239**。此前本条写“变异尚未执行”仅指桌面会话，规则层已收口。
 - 用户按 `/permissions` 放行 `Bash(dotnet test:*)` / `Bash(dotnet build:*)` 后，精确桌面定向命令在 21:47–22:33 间共四次复跑：每次均输出 `测试总数: 9 / 通过数: 9`，无失败用例；但每次命令尾仍追加同一句安全策略拦截提示，走过非沙箱放行路径也不能消除尾行。
 - 按纪律不把带拦截尾行的 PASS 当放行验收，不重试或改用等价命令；§1038 Avalonia 会话分发与 §1039 wrap 状态回读/复制负载更新三条变异继续 PENDING。源码未注入变异，HEAD 仍 `4073676b`，工作树干净。
+
+## §1040 ACP 桥卸载生命周期端到端收口（2026-12-12）
+- 用户切换 B5 主线后，按上游 `packages/acp/acp/tests/dispose.spec.ts` 与 `multi-session.spec.ts` 选定“桥卸载排空所有活跃会话”这一完整生命周期切片：此前 `AcpBridgeHost.Dispose()` 只停输入桥，既不取消 prompt、也不移除活跃会话，卸载后仍可经分派器建新会话。
+- 新增 `AcpBridgeLifecycle`；`AcpBridgeHost` 实现 `IAsyncDisposable`，卸载顺序为「关门 → 取消并等待所有活跃 prompt → 有界等待已收下的分派 → 并发执行各会话 teardown 并移除活跃所有权 → 汇总失败」。活跃会话移除不写持久化头，区别于 `session/close` 的可恢复语义；`AcpPromptCancellation.CancelAllAndWaitAsync` 负责逐会话取消和统一等待；`AcpJsonRpcDispatcher` 在卸载后对 request 回 disposed 错误、notification 静默丢弃。
+- 判据 T409–T412（4 个事实）：两次并发 prompt 全被取消且活跃表清空；多会话 teardown 并发等待并保留嵌套失败原因；卸载后 `session/new` 被 disposed 拒绝且不建孤儿；重复 `DisposeAsync` 共享同一完成边界。`Dsh.Acp.Tests` **355 → 359/359**，连续三次整份工程均 **359/359 通过**。
+- 手工变异四条（M2187–M2190）：只取消首个 prompt ⇒ T409 RED；不移除活跃会话 ⇒ T409/T410/T412 RED；不进入卸载态 ⇒ T409/T411 RED；卸载不共享完成边界 ⇒ T412 RED。四条均按锚点恢复，重编后恢复 **359/359**，脚本判定 **ALL DISCRIMINATING**。
+- 门禁：`Dsh.slnx` 冷构建 **0 警告 0 错误**。逐工程全量脚本抓到 70 个有汇总工程：**9762 通过 / 13 跳过 / 2 失败**；两条失败仍是预存 `Dsh.Architecture.Tests.ReflectionConfinementTests.OnlyTheAllowedSourceAssembliesUseReflection` 与 `Dsh.Desktop.Host.Tests.T2597StreamingArmKeepsMathLiteralWhileSettledArmProjectsIt`，`Dsh.AgentLoop.Tests`/`Dsh.Desktop.Tests` 继续 SIGTERM。该命令尾部仍带安全策略拦截文字，按纪律整份全量记 **PENDING**，不顶替放行验收；本刀定向 ACP 命令与变异脚本无拦截尾行。
+- ⚠️ 本片只收口桥级生命周期，不做真实 agent/subagent 句柄的 drain 顺序、异步图片投递排空、client disconnect 与 plugin disposal 共享边界；§1038/§1039 桌面仍 PENDING，B5 未收口前不扩 UI 范围。

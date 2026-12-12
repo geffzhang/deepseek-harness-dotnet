@@ -47,9 +47,12 @@ public sealed class AcpSessionRegistry
     public string Create(string cwd)
     {
         AcpSessionList.ValidateWorkspace(cwd, null);
-        var id = $"sess_{++_clock:D6}";
-        _active[id] = new AcpListedSession(id, cwd, _clock);
-        return id;
+        lock (_gate)
+        {
+            var id = $"sess_{++_clock:D6}";
+            _active[id] = new AcpListedSession(id, cwd, _clock);
+            return id;
+        }
     }
 
     /// <summary>这个 id 当前是否活跃或正在恢复。</summary>
@@ -122,6 +125,27 @@ public sealed class AcpSessionRegistry
             _active.Remove(sessionId);
             _persisted.Remove(sessionId);
             _resuming.Remove(sessionId);
+        }
+    }
+
+    /// <summary>桥拥有的活跃会话 id，按创建顺序之外的稳定 id 排序。</summary>
+    public IReadOnlyList<string> ActiveSessionIds()
+    {
+        lock (_gate)
+        {
+            return _active.Keys.Order(StringComparer.Ordinal).ToArray();
+        }
+    }
+
+    /// <summary>
+    /// 桥卸载时移除活跃所有权，但不改写持久化头：卸载不是 <c>session/close</c>。
+    /// </summary>
+    public bool RemoveActive(string sessionId)
+    {
+        lock (_gate)
+        {
+            var removed = _active.Remove(sessionId);
+            return _resuming.Remove(sessionId) | removed;
         }
     }
 
