@@ -59455,3 +59455,8 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 判据 T2413–T2415，`MainWindowReadBlockTests` **3/3 通过**。手工变异两条：状态 Run 永假 ⇒ T2413 RED、对照绿；行号宽度改 1 位 ⇒ T2413/T2414 RED；恢复重编后桌面测试 **20/20**。
 全量复跑抓到旧 T2384 与新 ReadBlock 投影不兼容：`TextBlock.Text` 在 `Inlines` 模式下为空；文本读取改为优先拼 `Run`，期望改成两行带行号正文。桌面测试 **20/20 通过**。
 下一步继续 DiffBlock / SearchBlock 等控件视觉接入，不等 B5 全量完成。
+### 1032. SearchBlock 搜索结果视觉接入
+
+按具体控件继续落“规则—接线—Headless 判据”：`SearchBlockRules` 已有两形状、摘要、行展平和 16 行 head/tail 规则，本刀把 `SearchMatchesCard`/`SearchPathsCard` 接成带 `search` token 的桌面视觉行，走既有 TextBlock 与复制按钮。
+判据 T2416–T2418，**3/3 通过**；T2418 钉 17 路径 / 上限 16 的“隐藏 1 行”提示与完整复制负载。手工变异把复制负载改成 `"mutated"` ⇒ 三条全红；恢复重编后桌面测试 **23/23 通过**。不做折叠按钮、展开态、DOM/CSS 等价。
+下一步可继续 DiffBlock 视觉接入或回到代码高亮缺口，不等 B5 全量完成。

@@ -11992,3 +11992,8 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T2413–T2415（3 个事实）：`MainWindowReadBlockTests` **3/3 通过**。T2413 钉窗口状态 `显示 2 / 5 行`、3 位行号与原始复制负载；T2414 钉完整读取不写 status；T2415 钉空读取无复制按钮。桌面测试工程重建 0 警告 0 错误（显式构建仍有 2 条已知 `AVLN5001`）。手工变异两条：状态 Run 条件永假 ⇒ **T2413 RED/T2414–T2415 对照绿**；行号宽度改 1 位 ⇒ **T2413/T2414 RED**。恢复源码并重编后 `Dsh.Desktop.Tests` **20/20 通过**。
 - ⚠️ 本片只做读文件结果的最小视觉行，不做语法高亮、折叠按钮、CodeToolbar、wrap 切换或 DOM/CSS 等价。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
 - 修正旧判据兼容：§1025 留下的 T2384 仍按“读取 path（N 行）”摘要读 `TextBlock.Text`，而 ReadBlock 现在走 `Inlines`；文本读取改为有 Run 时拼 Run、否则读 Text，并把期望改成 `  1  hello\n  2  world`。`Dsh.Desktop.Tests` 全量 **20/20 通过**。
+## §1032 SearchBlock 搜索结果视觉接入（2026-12-12）
+- 侦察：上游 `SearchBlock.tsx` 有 matches/paths 两形状、摘要、文件头/匹配行、16 行 head/tail 上限与完整复制负载；本仓 `SearchBlockRules` 已有纯规则，但桌面时间线此前只显示“grep/glob 的结果”。
+- `DesktopVisualRowKind` 新增 `Search`，稳定 token `search`。`DesktopTimelineVisualProjection` 把 `SearchMatchesCard`/`SearchPathsCard` 映射成 `SearchBlockData`，用规则层投影摘要、展平行、head/tail 切片，并把完整结构文本放进 `CopyText`；`MainWindow` 复用既有 TextBlock 与复制按钮链，不新增折叠按钮或展开态控件。
+- 判据 T2416–T2418（3 个事实）：T2416 钉 matches 的摘要、文件头、匹配行与按文件分组复制负载；T2417 钉 paths 的扁平行与全路径复制；T2418 钉 17 路径 / 上限 16 时“隐藏 1 行”提示，而复制仍含被隐藏的 `p08`。定向 **3/3 通过**，恢复变异后 `Dsh.Desktop.Tests` 全量 **23/23 通过**。
+- 手工变异把 `CopyText` 改成 `"mutated"` ⇒ T2416–T2418 **3/3 RED**；恢复源码并重编后复绿。本片不做折叠按钮、展开态、CSS/DOM 等价或真实搜索服务；纯规则测试数不上浮为 UI 等价完成度。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。

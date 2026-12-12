@@ -18,6 +18,7 @@ public enum DesktopVisualRowKind
     Call,
     Result,
     Read,
+    Search,
     Approval,
     ApprovalResult,
     Done,
@@ -63,6 +64,7 @@ public sealed record DesktopVisualRow(
         DesktopVisualRowKind.Call => "call",
         DesktopVisualRowKind.Result => "result",
         DesktopVisualRowKind.Read => "read",
+        DesktopVisualRowKind.Search => "search",
         DesktopVisualRowKind.Approval => "approval",
         DesktopVisualRowKind.ApprovalResult => "approval-result",
         DesktopVisualRowKind.Done => "done",
@@ -121,6 +123,33 @@ public static class DesktopTimelineVisualProjection
                     CopyText: projection.CopyEnabled ? projection.CopyText : null,
                     ReadBlock: projection,
                     ReadLines: readLines)];
+            }
+            if (row.Kind == DesktopTimelineRowKind.Result
+                && row.Card is ToolResultView.SearchMatchesCard matches)
+            {
+                var files = matches.Files
+                    .Select(file => new Dsh.Infra.SearchFileGroup(
+                        file.Path,
+                        file.Matches
+                            .Select(match => new Dsh.Infra.SearchLineMatch(match.LineNumber, match.Line))
+                            .ToArray()))
+                    .ToArray();
+                return [SearchVisual(
+                    row,
+                    timelineIndex,
+                    SearchBlockData.ForMatches(files),
+                    matches.Total,
+                    matches.Truncated)];
+            }
+            if (row.Kind == DesktopTimelineRowKind.Result
+                && row.Card is ToolResultView.SearchPathsCard searchPaths)
+            {
+                return [SearchVisual(
+                    row,
+                    timelineIndex,
+                    SearchBlockData.ForPaths(searchPaths.Paths.ToArray()),
+                    searchPaths.Total,
+                    searchPaths.Truncated)];
             }
             if (row.Kind == DesktopTimelineRowKind.Result
                 && row.Card is ToolResultView.TerminalCard terminal
@@ -205,6 +234,53 @@ public static class DesktopTimelineVisualProjection
 
         return visuals;
     }
+
+    private const int SearchMaxLines = 16;
+
+    private static DesktopVisualRow SearchVisual(
+        DesktopTimelineRow row,
+        int timelineIndex,
+        SearchBlockData data,
+        int total,
+        bool truncated)
+    {
+        var allRows = SearchBlockRules.ToRows(data, new HashSet<int>());
+        var visible = SearchBlockRules.VisibleSlice(allRows, SearchMaxLines, expanded: false);
+        var summary = SearchBlockRules.FormatSummary(
+            data,
+            total,
+            truncated,
+            (shown, count, cut) => cut
+                ? $"显示 {shown} / 共 {count} 个路径"
+                : $"{shown} 个路径",
+            (shown, count, files, cut) => cut
+                ? $"显示 {shown} / 共 {count} 条匹配 · {files} 个文件"
+                : $"{shown} 条匹配 · {files} 个文件");
+
+        var lines = new List<string> { summary };
+        lines.AddRange(visible.Head.Select(SearchRowText));
+        if (visible.Capped) lines.Add($"… 隐藏 {visible.Hidden} 行");
+        if (visible.TailHeader is { } tailHeader) lines.Add(SearchRowText(tailHeader));
+        lines.AddRange(visible.Tail.Select(SearchRowText));
+
+        return new DesktopVisualRow(
+            timelineIndex,
+            row.Sequence,
+            row.Kind,
+            DesktopVisualRowKind.Search,
+            string.Join('\n', lines),
+            CopyText: SearchBlockRules.CopyText(data));
+    }
+
+    private static string SearchRowText(SearchRow row) => row switch
+    {
+        SearchPathRow path => path.Path,
+        SearchFileRow file => file.Collapsed
+            ? $"{file.Path}（{file.Count}，折叠）"
+            : $"{file.Path}（{file.Count}）",
+        SearchMatchRow match => $"{match.LineNumber}: {match.Line}",
+        _ => throw new ArgumentOutOfRangeException(nameof(row)),
+    };
 
     private static DesktopVisualRow FromTimeline(DesktopTimelineRow row, int timelineIndex) =>
         new(timelineIndex, row.Sequence, row.Kind, VisualKindOf(row.Kind), row.Text);
