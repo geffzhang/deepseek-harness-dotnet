@@ -59453,4 +59453,5 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 
 `ReadCard` 经 `ReadBlockRules.Project` 投成带 `read` token 的视觉行；`MainWindow` 渲染窗口状态、3 位行号栏与正文 Run，复制按钮写入不带行号的原始文本，空文件无按钮。
 判据 T2413–T2415，`MainWindowReadBlockTests` **3/3 通过**；手工变异未跑，记 PENDING。§1029/§1030/§1031 的变异仍 PENDING。
+全量复跑抓到旧 T2384 与新 ReadBlock 投影不兼容：`TextBlock.Text` 在 `Inlines` 模式下为空；文本读取改为优先拼 `Run`，期望改成两行带行号正文。桌面测试 **20/20 通过**。
 下一步补变异，再继续 DiffBlock / SearchBlock 等控件视觉接入，不等 B5 全量完成。

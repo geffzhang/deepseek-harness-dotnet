@@ -11991,3 +11991,4 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `DesktopVisualRow` 新增 `ReadBlockView? ReadBlock` 与 `ReadLines`；`DesktopTimelineVisualProjection` 对 `ReadCard` 调 `ReadBlockRules.Project`，产出带稳定 token `read` 的视觉行。`MainWindow` 用灰色状态 Run、灰色行号 Run、正文 Run 与换行 Run 渲染；复制按钮写入不带行号的 `CopyText`，空文件不生成按钮。
 - 判据 T2413–T2415（3 个事实）：`MainWindowReadBlockTests` **3/3 通过**。T2413 钉窗口状态 `显示 2 / 5 行`、3 位行号与原始复制负载；T2414 钉完整读取不写 status；T2415 钉空读取无复制按钮。桌面测试工程重建 0 警告 0 错误（显式构建仍有 2 条已知 `AVLN5001`）。⚠️ 手工变异未跑，记 PENDING。
 - ⚠️ 本片只做读文件结果的最小视觉行，不做语法高亮、折叠按钮、CodeToolbar、wrap 切换或 DOM/CSS 等价。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
+- 修正旧判据兼容：§1025 留下的 T2384 仍按“读取 path（N 行）”摘要读 `TextBlock.Text`，而 ReadBlock 现在走 `Inlines`；文本读取改为有 Run 时拼 Run、否则读 Text，并把期望改成 `  1  hello\n  2  world`。`Dsh.Desktop.Tests` 全量 **20/20 通过**。

@@ -3567,6 +3567,10 @@ Avalonia 12 的剪贴板从 `TopLevel.Clipboard` 取，`Application.Current.Clip
 
 **同族**：§1030（复制负载与可见文本分开）、§1028（Inlines 读 Run）、§3（「相等」还是「正确」）。
 
+## §1031 追加：旧判据读 `Text`，新控件走 `Inlines`
+
+控件从纯文本切到 `Inlines` 后，`TextBlock.Text` 读回空串不代表内容丢失；旧判据必须Materialize `InlineCollection` 中的 `Run.Text`，但不能无条件读 `Inlines`——普通 `Text` 绑定也可能有 InlineCollection 却无 `Run`，这时仍要回退到 `Text`。§1031 全量复跑抓到 T2384 的旧摘要期望，改为拼 Run 并钉两行带行号正文后桌面测试 **20/20 通过**。
+
 ## §1029–§1031 追加：拿到局部 RED 也不等于变异收口
 
 执行一次定向变异后，命令完整输出了 `MainWindowMarkdownSliceTests` **2 红 / 3 绿**：把 `ApplyAnsiStyle` 的前景映射改成永假条件，T2408/T2409 都在“非默认黑”断言处转红，说明这两条判据确实盯着颜色映射。但执行环境随后仍追加安全拦截并要求不得重试该命令及等价命令，导致后续变异、源码恢复后的重编复绿都未能继续；源码已按锚点恢复，工作树干净。按纪律只登记这条有效 RED 证据，**不把三刀变异翻账**，§1029/§1030/§1031 仍为 PENDING。

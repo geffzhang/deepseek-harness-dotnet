@@ -1,6 +1,7 @@
 namespace Dsh.Desktop.Tests;
 
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Headless.XUnit;
 using Dsh.Desktop.Host;
 using Dsh.Session;
@@ -42,7 +43,7 @@ public sealed class MainWindowTimelineTests
         Assert.Equal("开始（回合 1／步 1）", rows[0]);
         Assert.Equal("模型：hello", rows[1]);
         Assert.Equal("调用 read", rows[2]);
-        Assert.Equal("读取 /tmp/ws/a.txt（2 行）", rows[3]);
+        Assert.Equal("  1  hello\n  2  world", rows[3]);
         Assert.Equal("完成", rows[4]);
 
         // 每一行有稳定的名字：判据不必依赖"第几行"这种脆弱坐标。
@@ -99,5 +100,11 @@ public sealed class MainWindowTimelineTests
         window.FindControl<StackPanel>("Timeline")!
             .Children
             .OfType<TextBlock>()
-            .Select(block => block.Text ?? string.Empty);
+            .Select(block =>
+            {
+                var runs = block.Inlines?.OfType<Run>().ToArray();
+                return runs is { Length: > 0 }
+                    ? string.Concat(runs.Select(run => run.Text))
+                    : block.Text ?? string.Empty;
+            });
 }
