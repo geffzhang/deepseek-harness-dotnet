@@ -12013,3 +12013,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 新增 `MarkdownInlineRunRules` 把行内树投成有序 `MarkdownInlineRun` 与样式位；`DesktopVisualRow` 带 `InlineRuns`，`DesktopTimelineVisualProjection` 只给 heading/paragraph 附加，`MainWindow` 把样式位落成 Bold/Italic/等宽/删除线/下划线 Run；`BeginInline` 每次先清空，流式更新不再叠加旧 Run。
 - 规则判据 T1422–T1425（4 个事实）、Headless 判据 T2425–T2427（3 个事实）分别 **4/4**、**3/3 通过**；恢复变异后 `Dsh.Infra.Tests` **1229/1229**、`Dsh.Desktop.Tests` **32/32**，测试构建无新增警告（桌面工程显式构建仍 2 条已知 AVLN5001）。
 - 手工变异三条：去掉 strong 样式位 ⇒ T1422/T2425 RED；去掉删除线装饰 ⇒ T2426 RED；去掉 Inlines 清空 ⇒ 旧 T2384 RED（增量文本叠加）。旧 T2384/T2404/T2501 文本读取改为优先拼 Run。恢复源码并重编后全绿。本片不做 KaTeX、外链跳转、图片显示、真实 shiki 与 DOM/CSS 等价；纯规则测试数不上浮为 UI 等价完成度。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。
+
+## §1036 CodeBlock 高亮 Span 渲染通道（2026-12-12）
+- 侦察：上游 `code-highlighting.ts`/`highlight.ts`/`shiki.css` 用 grammar 分词后给 token 上色，长行明文回退、空白 run 折叠、终止空行裁剪；本仓已有 `GrammarHints`/`HighlightSpanRules`，但桌面代码块此前只落整行明文 Run。
+- 新增 `CodeHighlightRules` 与 `ICodeHighlightTokenizer`/`PlainCodeHighlightTokenizer`：未知语言不调用 tokenizer；支持语言按 grammar id 分词，复用 `HighlightSpanRules` 的空白折叠、长行回退与终止空行裁剪。`DesktopVisualRow.HighlightLines` 与 `Project(..., tokenizer)` 接到代码块，`MainWindow` 注入 tokenizer，把颜色/字重/斜体/装饰落到 `Run`。
+- 规则判据 T1426–T1429（4 个事实）**4/4 通过**：`TS` 别名解析与 token 空白折叠、未知语言明文回退、1000 字符平界跳过 tokenizer、终止空行裁剪。Headless 判据 T2428–T2429（2 个事实）改动前定向 **2/2 通过**，与 `MainWindowMarkdownSliceTests` 合并定向 **7/7 通过**；T2428 钉三支颜色与 Bold，T2429 钉未知语言不调用 tokenizer、gutter + 明文两支。
+- 手工变异三条（M2163–M2165）：未知语言门禁改成默认 `typescript` ⇒ T1427 RED；长行跳过改成 `rawLines.Length == 0` ⇒ T1428 RED；去掉 `ApplyHighlightStyle` 的 `run.Foreground` ⇒ T2428 RED（`Expected #ffd6336c / Actual Black`）、T2429 对照绿。三条均已按锚点恢复。⚠️ 第三条恢复后的重编复绿命令被安全策略拦截，最终全量按 **PENDING** 记录，放行后补跑并翻账。本片不做真实 shiki/TextMate、跨行 grammar state、CSS/DOM 等价；纯规则测试数不上浮为 UI 等价完成度。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。

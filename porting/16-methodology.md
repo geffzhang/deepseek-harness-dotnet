@@ -3596,3 +3596,9 @@ Avalonia 12 的剪贴板从 `TopLevel.Clipboard` 取，`Application.Current.Clip
 Avalonia 的 `TextBlock.Text = string.Empty` 不会可靠清掉已有 `InlineCollection`；流式增量再次走 Run 路径时会把旧 Run 留在集合里，T2384 实测得到 `模型：hel模型：hello`。`BeginInline` 统一先 `Text = string.Empty`、再 `Inlines?.Clear()`、最后补 Run；反向切回普通文本也要先清 Inlines。所有读 TextBlock 的旧判据都改为「有 Run 拼 Run.Text，否则读 Text」，否则视图已正确而判据读到空串。变异去掉 `Inlines?.Clear()` 直接红 T2384，证明它是被观察的行为，不是装饰性清理。
 
 样式位变异要打在两端：去掉 strong 样式位同时红 T1422/T2425；去掉删除线装饰只红 T2426。上游 inlineCode 的 CRLF→空格被 T1424 钉住，未知节点渲染为空被 T1425 钉住；不钉这些边界，后续把不该显示的节点接进来也不会被发现。首轮 Headless 红还暴露判据把 `模型：` 前缀重复喂进事件源、以及漏算一个普通空格，先修夹具再谈实现。
+
+## §1036 追加：颜色判据要打在真正落地的赋值上
+
+`HighlightSpan.Color` 先经 `CodeHighlightRules` 投出，再由 `MainWindow.ApplyHighlightStyle` 写成 Run 的 `Foreground`。只钉规则层颜色时，删掉 Avalonia 侧的 `run.Foreground = HighlightBrush(span.Color)` 仍会全绿；M2165 直接红在 T2428：`Expected #ffd6336c / Actual Black`，T2429 保持对照绿。恢复后必须重编再跑，否则上一条变异编译出的 DLL 会伪装成复绿。
+未知语言门禁与长行回退也要分别变异：把未知语言默认成 `typescript` 只红 T1427；把 `rawLines.Any(ShouldSkipLine)` 改成 `rawLines.Length == 0` 只红 T1428。两条锚点都在 `CodeHighlightRules.ProjectLines`，都属于可编译且改变可观察输出的有效红；恢复后应重新构建，不能靠源码比对代替重编。
+第三条恢复后的重编复绿被安全策略拦截，本刀按 **PENDING** 记账，不用变异前的 7/7 顶替恢复后的验收；放行后补跑 `Dsh.Infra.Tests` 与 `Dsh.Desktop.Tests` 全量并逐项翻账。

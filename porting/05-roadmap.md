@@ -59477,3 +59477,9 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 回到最高影响缺口：新增 `MarkdownInlineRunRules`，把 strong/emphasis/delete/inlineCode/link/image/break/inlineMath 投成有序 Run 与样式位；heading/paragraph 视觉行携带 `InlineRuns`，`MainWindow` 落成 Bold/Italic/等宽/删除线/下划线 Run。`BeginInline` 先清 `InlineCollection`，流式增量不再把旧 Run 留在新文本里。
 规则 T1422–T1425 **4/4**、Headless T2425–T2427 **3/3**。变异三条：去掉 strong 位 ⇒ T1422/T2425 RED；去掉删除线 ⇒ T2426 RED；去掉 Inlines 清空 ⇒ T2384 RED。恢复重编后 `Dsh.Infra.Tests` **1229/1229**、`Dsh.Desktop.Tests` **32/32**。不做 KaTeX、外链跳转、图片显示、真实 shiki、DOM/CSS 等价。
 下一步继续代码高亮 token 接线，或按影响排序回到时间线交互缺口，不等 B5 全量完成。
+
+### 1036. CodeBlock 高亮 Span 渲染通道
+
+回到最高影响缺口：新增 `CodeHighlightRules` 与注入式 tokenizer，把支持语言投成逐行 `HighlightSpan`；未知语言、长行、终止空行都走明文回退。`DesktopVisualRow.HighlightLines` 接到代码块，`MainWindow` 把颜色/粗体/斜体/装饰落成 Run。
+规则 T1426–T1429 **4/4**、Headless T2428–T2429 **2/2**（合并定向 7/7）。变异三条：未知语言改成默认 `typescript` ⇒ T1427 RED；长行跳过改成空列表判断 ⇒ T1428 RED；去掉 `run.Foreground` 赋值 ⇒ T2428 RED、T2429 对照绿。⚠️ 第三条恢复后重编复绿被安全策略拦截，按 **PENDING** 记录；放行后补跑 `Dsh.Infra.Tests` 1233/1233 与 `Dsh.Desktop.Tests` 34/34 才翻账。不做真实 shiki、TextMate、跨行 grammar state、CSS/DOM 等价。
+下一步可接 streaming token frame、跨行 grammar state 与主题变量覆盖，或按影响排序回到时间线交互与复制缺口，不等 B5 全量完成。

@@ -40,6 +40,7 @@ public enum DesktopVisualRowKind
 /// <param name="ReadBlock">读文件结果的投影；仅 read 行携带。</param>
 /// <param name="ReadLines">读文件结果的行号与正文；仅 read 行携带。</param>
 /// <param name="InlineRuns">Markdown 行内样式 run；仅模型 Markdown 块携带。</param>
+/// <param name="HighlightLines">逐行高亮 span；仅代码块携带，未解析到语法时是明文 span。</param>
 public sealed record DesktopVisualRow(
     int TimelineIndex,
     long Sequence,
@@ -51,7 +52,8 @@ public sealed record DesktopVisualRow(
     string? CopyText = null,
     ReadBlockView? ReadBlock = null,
     IReadOnlyList<ReadBlockLine>? ReadLines = null,
-    IReadOnlyList<MarkdownInlineRun>? InlineRuns = null)
+    IReadOnlyList<MarkdownInlineRun>? InlineRuns = null,
+    IReadOnlyList<IReadOnlyList<HighlightSpan>>? HighlightLines = null)
 {
     /// <summary>控件名字与样式都用的稳定 token。</summary>
     public string StyleToken => Kind switch
@@ -102,7 +104,8 @@ public static class DesktopTimelineVisualProjection
     public static IReadOnlyList<DesktopVisualRow> Project(
         DesktopTimelineRow row,
         int timelineIndex,
-        MarkdownParseArm arm = MarkdownParseArm.Settled)
+        MarkdownParseArm arm = MarkdownParseArm.Settled,
+        ICodeHighlightTokenizer? tokenizer = null)
     {
         ArgumentNullException.ThrowIfNull(row);
 
@@ -211,6 +214,7 @@ public static class DesktopTimelineVisualProjection
                 _ => MarkdownPlainTextProjection.BlockText(node),
             };
             CodeBlockProjection? codeBlock = null;
+            IReadOnlyList<IReadOnlyList<HighlightSpan>>? highlightLines = null;
             string? copyText = null;
             if (node.Type == "code")
             {
@@ -218,6 +222,10 @@ public static class DesktopTimelineVisualProjection
                 codeBlock = CodeBlockRules.Project(code, node.Alt, lineNumbers: true, showHeader: false);
                 text = codeBlock.TrimmedCode;
                 copyText = codeBlock.TrimmedCode;
+                highlightLines = CodeHighlightRules.ProjectLines(
+                    text,
+                    node.Alt,
+                    tokenizer ?? PlainCodeHighlightTokenizer.Instance);
             }
 
             IReadOnlyList<MarkdownInlineRun>? inlineRuns = null;
@@ -243,7 +251,8 @@ public static class DesktopTimelineVisualProjection
                 text,
                 CodeBlock: codeBlock,
                 CopyText: copyText,
-                InlineRuns: inlineRuns));
+                InlineRuns: inlineRuns,
+                HighlightLines: highlightLines));
         }
 
         if (visuals.Count == 0)
@@ -258,13 +267,14 @@ public static class DesktopTimelineVisualProjection
     /// <summary>投影整条时间线。</summary>
     public static IReadOnlyList<DesktopVisualRow> Project(
         IReadOnlyList<DesktopTimelineRow> rows,
-        MarkdownParseArm arm = MarkdownParseArm.Settled)
+        MarkdownParseArm arm = MarkdownParseArm.Settled,
+        ICodeHighlightTokenizer? tokenizer = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
         var visuals = new List<DesktopVisualRow>();
         for (var index = 0; index < rows.Count; index += 1)
         {
-            visuals.AddRange(Project(rows[index], index, arm));
+            visuals.AddRange(Project(rows[index], index, arm, tokenizer));
         }
 
         return visuals;

@@ -32,6 +32,7 @@ public sealed partial class MainWindow : Window
     private int _bindingGeneration;
     private readonly DesktopTimelineProjector _timeline = new();
     private readonly IDesktopClipboard _clipboard;
+    private readonly ICodeHighlightTokenizer _tokenizer;
     private readonly List<List<Control>> _visualRows = [];
 
     /// <summary>建一个未启动状态的主窗口（XAML 预览器用）。</summary>
@@ -74,7 +75,8 @@ public sealed partial class MainWindow : Window
         DesktopSession? session,
         DesktopWorkspace? workspace,
         DesktopProjects? projects,
-        IDesktopClipboard? clipboard = null)
+        IDesktopClipboard? clipboard = null,
+        ICodeHighlightTokenizer? tokenizer = null)
     {
         ArgumentNullException.ThrowIfNull(status);
         _session = session;
@@ -84,6 +86,7 @@ public sealed partial class MainWindow : Window
 
         InitializeComponent();
         _clipboard = clipboard ?? new AvaloniaDesktopClipboard(this);
+        _tokenizer = tokenizer ?? PlainCodeHighlightTokenizer.Instance;
         Apply(status);
         RefreshProjectPicker();
         RefreshSessionPicker();
@@ -355,7 +358,7 @@ public sealed partial class MainWindow : Window
     {
         foreach (var mutation in mutations)
         {
-            var visuals = DesktopTimelineVisualProjection.Project(mutation.Row, mutation.RowIndex);
+            var visuals = DesktopTimelineVisualProjection.Project(mutation.Row, mutation.RowIndex, tokenizer: _tokenizer);
             if (mutation.Kind == DesktopTimelineMutationKind.Append)
             {
                 AddVisualRows(visuals);
@@ -579,10 +582,46 @@ public sealed partial class MainWindow : Window
             var number = (index + 1).ToString(CultureInfo.InvariantCulture).PadLeft(width);
             var gutter = number + "  ";
             codeInlines.Add(new Run { Text = gutter, Foreground = Brushes.Gray });
-            codeInlines.Add(new Run { Text = lines[index] });
+            if (visual.HighlightLines is { Count: > 0 } highlights && index < highlights.Count)
+            {
+                foreach (var span in highlights[index])
+                {
+                    var run = new Run { Text = span.Text };
+                    ApplyHighlightStyle(run, span);
+                    codeInlines.Add(run);
+                }
+            }
+            else
+            {
+                codeInlines.Add(new Run { Text = lines[index] });
+            }
             if (index + 1 < lines.Count) codeInlines.Add(new Run { Text = "\n" });
         }
     }
+
+    /// <summary>把高亮 span 的主题变量与 fontStyle 落到 Run；不做 CSS/DOM 等价。</summary>
+    private static void ApplyHighlightStyle(Run run, HighlightSpan span)
+    {
+        if (span.Color.Length > 0) run.Foreground = HighlightBrush(span.Color);
+        if (span.FontStyle == "italic") run.FontStyle = FontStyle.Italic;
+        if (span.FontWeight == "bold") run.FontWeight = FontWeight.Bold;
+        if (span.TextDecoration == "underline") run.TextDecorations = TextDecorations.Underline;
+        else if (span.TextDecoration == "line-through") run.TextDecorations = TextDecorations.Strikethrough;
+    }
+
+    private static IBrush HighlightBrush(string value) => value switch
+    {
+        "var(--shiki-token-constant)" => new SolidColorBrush(Color.FromRgb(0x1c, 0x7e, 0xd6)),
+        "var(--shiki-token-string)" => new SolidColorBrush(Color.FromRgb(0x2f, 0x9e, 0x44)),
+        "var(--shiki-token-comment)" => new SolidColorBrush(Color.FromRgb(0x86, 0x8e, 0x96)),
+        "var(--shiki-token-keyword)" => new SolidColorBrush(Color.FromRgb(0xd6, 0x33, 0x6c)),
+        "var(--shiki-token-parameter)" => new SolidColorBrush(Color.FromRgb(0xe8, 0x59, 0x0c)),
+        "var(--shiki-token-function)" => new SolidColorBrush(Color.FromRgb(0x67, 0x41, 0xd9)),
+        "var(--shiki-token-string-expression)" => new SolidColorBrush(Color.FromRgb(0x2b, 0x8a, 0x3e)),
+        "var(--shiki-token-punctuation)" => new SolidColorBrush(Color.FromRgb(0x49, 0x50, 0x57)),
+        "var(--shiki-token-link)" => new SolidColorBrush(Color.FromRgb(0x19, 0x71, 0xc2)),
+        _ => Brushes.Black,
+    };
 
     /// <summary>把规则层解析出的颜色与字重落到 Run；不实现 CSS 装饰与闪烁。</summary>
     private static void ApplyAnsiStyle(Run run, AnsiStyle? style)
