@@ -59375,3 +59375,10 @@ SVG path 与 React/DOM/CSS 未落。
 FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位画布，共享 fill/currentColor 复用 §1015。
 判据 T1288–T1300，`Dsh.Infra.Tests` 1087 → **1100/1100**，手工变异 30/30。
 真除法与截断要分别钉；SVG path 与 React/DOM/CSS 未落。
+
+### 1019. client/ui-primitives：JsonBlock 展开、序列化与截断纯规则
+
+`JsonBlockRules` 把默认折叠/点击取反、pretty JSON、undefined/circular 的 String() 回退、20000 字符上限与 footer 完整长度剥成纯规则。
+序列化复用 §JsonTree；循环引用用显式 `JsonBlockStringFallback` 表示，不在 C# 遍历对象图。
+判据 T1301–T1316，`Dsh.Infra.Tests` 1100 → **1116/1116**，手工变异 40/40。
+开放/折叠两支的投影字段要分别钉；React state/DOM/CSS 与本地化文案未落。

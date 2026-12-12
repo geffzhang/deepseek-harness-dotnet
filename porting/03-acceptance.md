@@ -11909,3 +11909,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T1288–T1300；`Dsh.Infra.Tests` **1087 → 1100/1100**（13 个事实）；手工变异 30/30（M1862–M1891）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
 - ⚠️ 冷构建后全量首跑 T502 偶发红，单跑与全量重跑均绿，按已知偶发记账。宽度换算必须钉住真除法而非整数截断；includeMark 只改宽度/viewBox，高度、填充、aria 与 clip 结构不变。
 - ⚠️ 本片只落选择/尺寸/结构投影，不实现 React/DOM/CSS 与 SVG path；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；`N008` accepted 不改。
+
+## §1019 client/ui-primitives：JsonBlock 展开、序列化与截断纯规则（2026-12-12）
+- 新增 `JsonBlockRules`/`JsonBlockStringFallback`/`JsonBlockProjection`：默认折叠、点击取反、箭头与标签逐字投影、root/toggle/body 的 CSS module token 与 button type 投影；两空格 pretty JSON 复用 §JsonTree 的 `CopyText(..., PrettyJson)`，不另造第二套值序列化。
+- `Stringify` 钉住 `undefined`/symbol 的 `String()` 回退与循环引用等显式 `String(payload)` 回退；`Truncate` 钉住 `MAX_CHARS = 20_000`、严格超过才截断、前 20000 字符 + 一个换行 + footer，且 footer 收到未截断的完整长度。
+- 判据 T1301–T1316（16 个事实）；`Dsh.Infra.Tests` **1100 → 1116/1116**；手工变异 **40/40 RED**（M1892–M1931）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
+- ⚠️ M1927/M1928/M1929 首轮假绿：开放态投影只钉了 body/文案，root/tag/type 字段只在折叠态断言；补开放态字段后三条全红。M1892–M1931 全批用补强后的判据复跑一遍。
+- ⚠️ 变异脚本首轮用 Python 文本模式写回源码，把原本 LF 的 `JsonBlockRules.cs` 变成 CRLF，内容相同但哈希校验失败；源码恢复 LF、脚本改成 `newline=""` 原样读写后重跑第一批。
+- ⚠️ 本片只落纯规则，不实现 React state/DOM/CSS、本地化文案注入或真实对象图遍历；循环引用由调用方以 `JsonBlockStringFallback` 提供 `String(payload)`。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
