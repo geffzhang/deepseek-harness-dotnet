@@ -59389,3 +59389,10 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 三段链用 null 表示抛错、空串表示成功；错误 span 的 title 由调用方提供 String(error) 文本。
 判据 T1317–T1333，`Dsh.Infra.Tests` 1116 → **1133/1133**，手工变异 49/49。
 顶层 DisplayMode 与 Options.DisplayMode 要分别钉；DOMParser/KaTeX/React 树/CSS 未落。
+
+### 1021. client/ui-primitives：ReferenceIcon 字形投影纯规则
+
+`ReferenceIconRules` 把三种引用域到共享 artwork 的选择、16px 画布、regular/medium 描边、class/aria 与逐路径 fill/stroke 条数剥成纯规则。
+复用 §1016 的 `ReferenceIconKind` 与 §1015 的画布/颜色/描边常量，不另造第二套字面量。
+判据 T1334–T1347，`Dsh.Infra.Tests` 1133 → **1151/1151**，手工变异 31/31。
+语义等价变异不算有效红；SVG path 与 React/DOM/CSS 未落。

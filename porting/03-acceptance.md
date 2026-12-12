@@ -11924,3 +11924,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T1317–T1333（17 个事实）；`Dsh.Infra.Tests` **1116 → 1133/1133**；手工变异 **49/49 RED**（M1932–M1980）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
 - ⚠️ M1975–M1977 首轮假绿：`KatexRenderPlan.DisplayMode` 顶层字段被反转，但判据只钉了 `Options.DisplayMode`；补顶层字段后三条转红，49 条全批复跑。
 - ⚠️ 本片只落纯规则，不实现 DOMParser、KaTeX 实际渲染、React createElement、SVG/MathML 树或 CSS 视觉等价；title 的 `String(error)` 由调用方给出。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
+
+## §1021 client/ui-primitives：ReferenceIcon 字形投影纯规则（2026-12-12）
+- 新增 `ReferenceIconRules`/`ReferenceIconProjection`：复用 §1016 的 `ReferenceIconKind` 与 §1015 的 viewBox/currentColor/no-fill/1/1.3 描边常量，把 session/file/folder 映射到 `ChatLinesOutlineArtwork`/`BrowseOutlineArtwork`/`FolderCloseArtwork`，只投影选择、共享画布、尺寸、class、aria 与路径条数。
+- 逐路径结构钉住：session 为 3 条 stroke/0 条 fill，file 为 2 条 stroke/1 条 fill，folder 为 2 条 stroke/0 条 fill；regular/medium 只差 strokeWidth，未知 kind 在 artwork 选择与投影中都拒绝。
+- 判据 T1334–T1347（14 个事实，18 个用例）；`Dsh.Infra.Tests` **1133 → 1151/1151**；手工变异 **31/31 RED**（M1981–M2011）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
+- ⚠️ M1995 首轮是语义等价变异：路径计数的未知分支改成 `(0,0)`，但 `Artwork(kind)` 仍对未知 kind 抛错，可观察行为不变；换成「路径计数强制走 session」后转红。
+- ⚠️ 本片不复制 SVG path，也不实现 React/DOM/CSS；不把共享 artwork 的几何数据搬进 C#。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
