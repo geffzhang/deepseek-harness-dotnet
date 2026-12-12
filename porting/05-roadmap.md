@@ -59382,3 +59382,10 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 序列化复用 §JsonTree；循环引用用显式 `JsonBlockStringFallback` 表示，不在 C# 遍历对象图。
 判据 T1301–T1316，`Dsh.Infra.Tests` 1100 → **1116/1116**，手工变异 40/40。
 开放/折叠两支的投影字段要分别钉；React state/DOM/CSS 与本地化文案未落。
+
+### 1020. client/ui-primitives：KaTeX 样式/属性/渲染三段链纯规则
+
+`KatexRules` 把 styleObject 的分号/首个冒号/kebab→camel、class/style/普通属性映射、严格渲染→ignore 重试→手工错误 span 的决策剥成纯规则。
+三段链用 null 表示抛错、空串表示成功；错误 span 的 title 由调用方提供 String(error) 文本。
+判据 T1317–T1333，`Dsh.Infra.Tests` 1116 → **1133/1133**，手工变异 49/49。
+顶层 DisplayMode 与 Options.DisplayMode 要分别钉；DOMParser/KaTeX/React 树/CSS 未落。

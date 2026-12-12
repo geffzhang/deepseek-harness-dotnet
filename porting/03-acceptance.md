@@ -11917,3 +11917,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - ⚠️ M1927/M1928/M1929 首轮假绿：开放态投影只钉了 body/文案，root/tag/type 字段只在折叠态断言；补开放态字段后三条全红。M1892–M1931 全批用补强后的判据复跑一遍。
 - ⚠️ 变异脚本首轮用 Python 文本模式写回源码，把原本 LF 的 `JsonBlockRules.cs` 变成 CRLF，内容相同但哈希校验失败；源码恢复 LF、脚本改成 `newline=""` 原样读写后重跑第一批。
 - ⚠️ 本片只落纯规则，不实现 React state/DOM/CSS、本地化文案注入或真实对象图遍历；循环引用由调用方以 `JsonBlockStringFallback` 提供 `String(payload)`。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
+
+## §1020 client/ui-primitives：KaTeX 样式/属性/渲染三段链纯规则（2026-12-12）
+- 新增 `KatexRules`/`CssStyleProperty`/`KatexAttributeKind`/`KatexRenderKind`：style 属性按分号切分、首个冒号分界、两端 trim、kebab-case 只对小写字母升位；class→className、style→声明列表、其余属性原名原值。
+- 三段渲染链投影严格调用 `{ throwOnError: true }` → `{ strict: 'ignore', throwOnError: false }` → 手工错误 span；null 表示该支抛错、空字符串仍是成功结果；错误 span 钉住 `katex-error`、`#cc0000`、title 与 TeX 源码逐字保留。
+- 判据 T1317–T1333（17 个事实）；`Dsh.Infra.Tests` **1116 → 1133/1133**；手工变异 **49/49 RED**（M1932–M1980）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
+- ⚠️ M1975–M1977 首轮假绿：`KatexRenderPlan.DisplayMode` 顶层字段被反转，但判据只钉了 `Options.DisplayMode`；补顶层字段后三条转红，49 条全批复跑。
+- ⚠️ 本片只落纯规则，不实现 DOMParser、KaTeX 实际渲染、React createElement、SVG/MathML 树或 CSS 视觉等价；title 的 `String(error)` 由调用方给出。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
