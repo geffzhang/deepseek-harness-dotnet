@@ -1,0 +1,169 @@
+namespace Dsh.Desktop.Host;
+
+using Dsh.Infra;
+
+/// <summary>时间线在视图上真正画出来的行类别。</summary>
+public enum DesktopVisualRowKind
+{
+    User,
+    Step,
+    Stream,
+    Heading,
+    Code,
+    Quote,
+    List,
+    Rule,
+    Math,
+    Call,
+    Result,
+    Approval,
+    ApprovalResult,
+    Done,
+    Canceled,
+    Failed,
+}
+
+/// <summary>一条可直接交给 Avalonia 建控件的纯规则行。</summary>
+/// <param name="TimelineIndex">投影器里的行下标；增量更新仍按它定位。</param>
+/// <param name="Sequence">产生该行的事件序号。</param>
+/// <param name="TimelineKind">原时间线的语义类别。</param>
+/// <param name="Kind">视图行的类别。</param>
+/// <param name="Text">可直接显示的文本。</param>
+public sealed record DesktopVisualRow(
+    int TimelineIndex,
+    long Sequence,
+    DesktopTimelineRowKind TimelineKind,
+    DesktopVisualRowKind Kind,
+    string Text)
+{
+    /// <summary>控件名字与样式都用的稳定 token。</summary>
+    public string StyleToken => Kind switch
+    {
+        DesktopVisualRowKind.User => "user",
+        DesktopVisualRowKind.Step => "step",
+        DesktopVisualRowKind.Stream => "stream",
+        DesktopVisualRowKind.Heading => "heading",
+        DesktopVisualRowKind.Code => "code",
+        DesktopVisualRowKind.Quote => "quote",
+        DesktopVisualRowKind.List => "list",
+        DesktopVisualRowKind.Rule => "rule",
+        DesktopVisualRowKind.Math => "math",
+        DesktopVisualRowKind.Call => "call",
+        DesktopVisualRowKind.Result => "result",
+        DesktopVisualRowKind.Approval => "approval",
+        DesktopVisualRowKind.ApprovalResult => "approval-result",
+        DesktopVisualRowKind.Done => "done",
+        DesktopVisualRowKind.Canceled => "canceled",
+        DesktopVisualRowKind.Failed => "failed",
+        _ => throw new ArgumentOutOfRangeException(nameof(Kind)),
+    };
+}
+
+/// <summary>
+/// 把时间线行再投成最小视觉行：非流式行保持一行；模型行用确定性 Markdown 子集拆成
+/// 标题/代码/引用/列表等块，每行带稳定样式 token。不是 Markdown 组件等价。
+/// </summary>
+public static class DesktopTimelineVisualProjection
+{
+    /// <summary>模型行固定前缀；只有第一行带它。</summary>
+    public const string StreamPrefix = "模型：";
+
+    /// <summary>取模型行的 Markdown 源；不是模型行返回 null。</summary>
+    public static string? StreamSource(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return text.StartsWith(StreamPrefix, StringComparison.Ordinal)
+            ? text[StreamPrefix.Length..]
+            : null;
+    }
+
+    /// <summary>投影一条时间线行；流式行按给定 arm 解析。</summary>
+    public static IReadOnlyList<DesktopVisualRow> Project(
+        DesktopTimelineRow row,
+        int timelineIndex,
+        MarkdownParseArm arm = MarkdownParseArm.Settled)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+
+        if (row.Kind != DesktopTimelineRowKind.Stream) return [FromTimeline(row, timelineIndex)];
+
+        var source = StreamSource(row.Text);
+        if (source is null || source.Length == 0)
+        {
+            return [new DesktopVisualRow(timelineIndex, row.Sequence, row.Kind, DesktopVisualRowKind.Stream, StreamPrefix)];
+        }
+
+        var blocks = MarkdownSourceRules.ParseBlocks(source, arm);
+        var visuals = new List<DesktopVisualRow>();
+        foreach (var block in blocks)
+        {
+            var node = block.Node;
+            var text = node.Type switch
+            {
+                "thematicBreak" => "───",
+                "math" => node.Value ?? string.Empty,
+                _ => MarkdownPlainTextProjection.BlockText(node),
+            };
+            if (text.Length == 0) continue;
+
+            visuals.Add(new DesktopVisualRow(
+                timelineIndex,
+                row.Sequence,
+                row.Kind,
+                VisualKindOf(node.Type),
+                visuals.Count == 0 ? StreamPrefix + text : text));
+        }
+
+        if (visuals.Count == 0)
+        {
+            visuals.Add(new DesktopVisualRow(
+                timelineIndex, row.Sequence, row.Kind, DesktopVisualRowKind.Stream, StreamPrefix));
+        }
+
+        return visuals;
+    }
+
+    /// <summary>投影整条时间线。</summary>
+    public static IReadOnlyList<DesktopVisualRow> Project(
+        IReadOnlyList<DesktopTimelineRow> rows,
+        MarkdownParseArm arm = MarkdownParseArm.Settled)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var visuals = new List<DesktopVisualRow>();
+        for (var index = 0; index < rows.Count; index += 1)
+        {
+            visuals.AddRange(Project(rows[index], index, arm));
+        }
+
+        return visuals;
+    }
+
+    private static DesktopVisualRow FromTimeline(DesktopTimelineRow row, int timelineIndex) =>
+        new(timelineIndex, row.Sequence, row.Kind, VisualKindOf(row.Kind), row.Text);
+
+    private static DesktopVisualRowKind VisualKindOf(DesktopTimelineRowKind kind) => kind switch
+    {
+        DesktopTimelineRowKind.User => DesktopVisualRowKind.User,
+        DesktopTimelineRowKind.Step => DesktopVisualRowKind.Step,
+        DesktopTimelineRowKind.Stream => DesktopVisualRowKind.Stream,
+        DesktopTimelineRowKind.Call => DesktopVisualRowKind.Call,
+        DesktopTimelineRowKind.Result => DesktopVisualRowKind.Result,
+        DesktopTimelineRowKind.Approval => DesktopVisualRowKind.Approval,
+        DesktopTimelineRowKind.ApprovalResult => DesktopVisualRowKind.ApprovalResult,
+        DesktopTimelineRowKind.Done => DesktopVisualRowKind.Done,
+        DesktopTimelineRowKind.Canceled => DesktopVisualRowKind.Canceled,
+        DesktopTimelineRowKind.Failed => DesktopVisualRowKind.Failed,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+
+    private static DesktopVisualRowKind VisualKindOf(string nodeType) => nodeType switch
+    {
+        "heading" => DesktopVisualRowKind.Heading,
+        "code" => DesktopVisualRowKind.Code,
+        "blockquote" => DesktopVisualRowKind.Quote,
+        "list" => DesktopVisualRowKind.List,
+        "thematicBreak" => DesktopVisualRowKind.Rule,
+        "math" => DesktopVisualRowKind.Math,
+        _ => DesktopVisualRowKind.Stream,
+    };
+}

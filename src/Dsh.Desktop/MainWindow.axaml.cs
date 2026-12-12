@@ -1,9 +1,9 @@
 namespace Dsh.Desktop;
 
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Dsh.Desktop.Host;
-using Dsh.Tools;
 
 /// <summary>主窗口：启动状态 ＋ 一条可发送、可回放的时间线。</summary>
 /// <remarks>
@@ -26,7 +26,8 @@ public sealed partial class MainWindow : Window
     private bool _switching;
     private IDisposable? _sessionSubscription;
     private int _bindingGeneration;
-    private TextBlock? _streamRow;
+    private readonly DesktopTimelineProjector _timeline = new();
+    private readonly List<List<TextBlock>> _visualRows = [];
 
     /// <summary>建一个未启动状态的主窗口（XAML 预览器用）。</summary>
     public MainWindow()
@@ -254,22 +255,23 @@ public sealed partial class MainWindow : Window
         _sessionSubscription?.Dispose();
         _sessionSubscription = null;
         var generation = ++_bindingGeneration;
+        _timeline.Reset();
+        _visualRows.Clear();
         Timeline.Children.Clear();
-        _streamRow = null;
 
         if (_current is null) return;
         _sessionSubscription = _current.Subscribe(
-            evt => DispatchStreamEvent(generation, evt.Event),
+            envelope => DispatchStreamEvent(generation, envelope),
             onError: error => DispatchStreamError(
                 generation, $"事件流异常：{error.GetType().Name}: {error.Message}"),
             replayHistory: true);
     }
 
-    private void DispatchStreamEvent(int generation, DesktopTurnEvent evt)
+    private void DispatchStreamEvent(int generation, DesktopStreamEvent envelope)
     {
         void Apply()
         {
-            if (generation == _bindingGeneration) AppendEvent(evt);
+            if (generation == _bindingGeneration) ApplyMutations(_timeline.Apply(envelope));
         }
 
         if (Dispatcher.UIThread.CheckAccess()) Apply();
@@ -323,107 +325,115 @@ public sealed partial class MainWindow : Window
     /// <summary>把一支事件列表画成时间线（整表重建，供无会话的视图判据使用）。</summary>
     /// <param name="events">按到达序的事件。</param>
     /// <remarks>
-    /// 正常运行时窗口不调这个方法：订阅者直接走 <see cref="AppendEvent"/> 增量更新。
+    /// 正常运行时窗口不调这个方法：订阅者直接走 <see cref="ApplyMutations"/> 增量更新。
     /// 整表重建只留给"喂一支列表、读回几行"的判据，以及切会话时清空后的首次快照边界。
     /// </remarks>
     public void RenderEvents(IReadOnlyList<DesktopTurnEvent> events)
     {
         ArgumentNullException.ThrowIfNull(events);
+        _timeline.Reset();
+        _visualRows.Clear();
         Timeline.Children.Clear();
-        _streamRow = null;
 
-        foreach (var evt in events) AppendEvent(evt);
-        CloseStreamRow();
+        foreach (var evt in events) ApplyMutations(_timeline.Apply(evt));
     }
 
-    /// <summary>把一条新事件增量落到时间线；文本增量只改当前那一行的文本。</summary>
-    /// <param name="evt">新事件。</param>
-    private void AppendEvent(DesktopTurnEvent evt)
-    {
-        switch (evt)
-        {
-            case DesktopTurnEvent.UserText user:
-                CloseStreamRow();
-                AddRow($"你：{user.Text}", "user");
-                break;
-            case DesktopTurnEvent.StreamStarted started:
-                CloseStreamRow();
-                AddRow($"开始（回合 {started.Turn}／步 {started.Step}）", "step");
-                break;
-            case DesktopTurnEvent.TextDelta delta:
-                if (_streamRow is null)
-                {
-                    _streamRow = AddRow($"模型：{delta.Text}", "stream");
-                }
-                else
-                {
-                    _streamRow.Text = string.Concat(_streamRow.Text, delta.Text);
-                }
-
-                break;
-            case DesktopTurnEvent.ToolCall call:
-                CloseStreamRow();
-                AddRow($"调用 {call.Name}", "call");
-                break;
-            case DesktopTurnEvent.ToolResult result:
-                CloseStreamRow();
-                AddRow(Describe(result), "result");
-                break;
-            case DesktopTurnEvent.ApprovalPending approvalPending:
-                CloseStreamRow();
-                // **待决对象是一张卡，不是一句日志**：工具名、理由、两种决定都在同一行，
-                // 人不需要回到协议文档去猜"这个请求到底要允许什么"。
-                AddRow($"待决：{approvalPending.ToolName} — {approvalPending.Reason}（允许 / 拒绝）", "approval");
-                break;
-            case DesktopTurnEvent.ApprovalResolved resolved:
-                CloseStreamRow();
-                AddRow($"审批：{resolved.ToolName} → {resolved.Outcome}", "approval-result");
-                break;
-            case DesktopTurnEvent.Completed:
-                CloseStreamRow();
-                AddRow("完成", "done");
-                break;
-            case DesktopTurnEvent.Canceled:
-                CloseStreamRow();
-                AddRow("已取消", "canceled");
-                break;
-            case DesktopTurnEvent.Failed failed:
-                CloseStreamRow();
-                AddRow($"失败（{failed.Type}）：{failed.Message}", "failed");
-                break;
-        }
-    }
-
-    private void CloseStreamRow() => _streamRow = null;
-
-    /// <summary>一条结果事件的文案。</summary>
-    /// <param name="result">结果事件。</param>
-    /// <returns>界面文案。</returns>
+    /// <summary>把投影器给出的增量落到视图：Append 加行，UpdateText 只改同一时间线行。</summary>
+    /// <param name="mutations">按到达序的变更。</param>
     /// <remarks>
-    /// <b>卡片按支取名，不对着 union 猜字段。</b> 目前只有 `read` 有结构化卡片，
-    /// 别的工具退回一行名字——那好过显示"某工具有结果"这种谁都看不出所以然的文本。
+    /// 时间线行下标始终来自投影器；模型文本再拆成的多个视觉行只是这一行的子控件，
+    /// 更新时按原来的下标整组替换，不让一块 Markdown 把别的事件行挤走。
     /// </remarks>
-    private static string Describe(DesktopTurnEvent.ToolResult result)
+    private void ApplyMutations(IReadOnlyList<DesktopTimelineMutation> mutations)
     {
-        if (result.Card is ToolResultView.ReadCard read)
+        foreach (var mutation in mutations)
         {
-            return $"读取 {read.Path}（{read.TotalLines} 行）";
+            var visuals = DesktopTimelineVisualProjection.Project(mutation.Row, mutation.RowIndex);
+            if (mutation.Kind == DesktopTimelineMutationKind.Append)
+            {
+                AddVisualRows(visuals);
+            }
+            else
+            {
+                ReplaceVisualRows(mutation.RowIndex, visuals);
+            }
+        }
+    }
+
+    private void AddVisualRows(IReadOnlyList<DesktopVisualRow> visuals)
+    {
+        var blocks = new List<TextBlock>(visuals.Count);
+        foreach (var visual in visuals)
+        {
+            var block = CreateVisualBlock(visual, blocks.Count, visuals.Count);
+            Timeline.Children.Add(block);
+            blocks.Add(block);
         }
 
-        return $"{result.Name} 的结果";
+        _visualRows.Add(blocks);
     }
 
-    private TextBlock AddRow(string text, string kind)
+    private void ReplaceVisualRows(int timelineIndex, IReadOnlyList<DesktopVisualRow> visuals)
     {
-        var row = new TextBlock
+        var previous = _visualRows[timelineIndex];
+
+        // 单段纯文本仍走原地改 Text：流式增量必须保留同一个控件，不能每次换一块。
+        if (previous.Count == 1 && visuals.Count == 1
+            && previous[0].Name == VisualName(visuals[0], 0, 1))
         {
-            Name = $"event-{Timeline.Children.Count}-{kind}",
-            Text = text,
-            TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-        };
-        Timeline.Children.Add(row);
-        return row;
+            _ = visuals[0].Text;
+            return;
+        }
+
+        var insertAt = Timeline.Children.IndexOf(previous[0]);
+        if (insertAt < 0) insertAt = Timeline.Children.Count;
+        foreach (var block in previous) Timeline.Children.Remove(block);
+
+        var fresh = new List<TextBlock>(visuals.Count);
+        for (var index = 0; index < visuals.Count; index += 1)
+        {
+            var block = CreateVisualBlock(visuals[index], index, visuals.Count);
+            Timeline.Children.Insert(insertAt + index, block);
+            fresh.Add(block);
+        }
+
+        _visualRows[timelineIndex] = fresh;
     }
+
+    private static TextBlock CreateVisualBlock(DesktopVisualRow visual, int subIndex, int count)
+    {
+        var block = new TextBlock
+        {
+            Name = VisualName(visual, subIndex, count),
+            Text = visual.Text,
+            TextWrapping = TextWrapping.Wrap,
+        };
+
+        switch (visual.Kind)
+        {
+            case DesktopVisualRowKind.Heading:
+                block.FontWeight = FontWeight.Bold;
+                block.FontSize = 16;
+                break;
+            case DesktopVisualRowKind.Code:
+                block.FontFamily = new FontFamily("Consolas, Monaco, monospace");
+                break;
+            case DesktopVisualRowKind.Quote:
+                block.FontStyle = FontStyle.Italic;
+                break;
+            case DesktopVisualRowKind.Failed:
+            case DesktopVisualRowKind.Canceled:
+                block.Foreground = Brushes.OrangeRed;
+                break;
+        }
+
+        return block;
+    }
+
+    private static string VisualName(DesktopVisualRow visual, int subIndex, int count) =>
+        count == 1
+            ? $"event-{visual.TimelineIndex}-{visual.StyleToken}"
+            : $"event-{visual.TimelineIndex}-{visual.StyleToken}-{subIndex}";
 
     private async void OnSend(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {

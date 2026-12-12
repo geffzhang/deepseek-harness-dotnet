@@ -11951,3 +11951,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T2580–T2591（12 个事实）；`Dsh.Desktop.Host.Tests` **89 → 101/101**；手工变异 **24/24 RED**（M2080–M2103）；`Dsh.slnx` 构建 **0 警告 0 错误**。
 - ⚠️ 全量首跑 T2396 偶发红，单跑与全量重跑均绿，按已知偶发记账；本片只落可观察投影，不实现 Avalonia 行控件、Markdown 渲染或交互。
 - ⚠️ 全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
+
+## §1025 最小 Avalonia 视觉竖切：时间线增量 + Markdown 块行（2026-12-12）
+- 新增 `DesktopTimelineVisualProjection`/`DesktopVisualRow`/`DesktopVisualRowKind`：把时间线行投成可直接建控件的视觉行；模型文本复用 `MarkdownSourceRules` 拆成标题/代码/引用/列表/分隔线/math，只有第一块带 `模型：` 前缀，块各有稳定 style token。不是 GFM/mdast 视觉等价。
+- `MainWindow` 改为消费 `DesktopTimelineProjector` 的 `Append`/`UpdateText`：按时间线行下标追加或整组替换子控件；单段纯文本增量仍原地改同一个 `TextBlock`，不整表重画。宿主不放 Avalonia 依赖，视图不认识事件 union 的渲染细节。
+- 判据 T2592–T2597（6 个事实）与 T2405（1 个事实）；`Dsh.Desktop.Host.Tests` **101 → 107/107**，`Dsh.Desktop.Tests` **9 → 10**（竖切/时间线/发送三组定向 6/6）；`Dsh.slnx` 构建 **0 警告 0 错误**（桌面工程显式构建仍 2 条已知 `AVLN5001`）。
+- ⚠️ 手工变异脚本 M2104–M2122 已写好，但执行被环境安全策略拦截，**尚未取得有效红，按 PENDING 记账，不声称判据已变异证明**。执行环境放行后必须补跑并把结果翻成 RED 数。
+- ⚠️ `Dsh.Desktop.Tests` 全量运行被 SIGTERM 中断，按已知批量偶发记账；定向 6/6 全绿。没有截图比对；表格、脚注、HTML 块、嵌套列表、KaTeX 渲染、React/DOM/CSS 均未落。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。
