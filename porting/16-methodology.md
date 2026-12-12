@@ -3590,3 +3590,9 @@ Avalonia 12 的剪贴板从 `TopLevel.Clipboard` 取，`Application.Current.Clip
 `WebBlock` 的来源序号、链接标签和状态文本都是渲染时计算出来的字面量。T2422 钉 `1. Docs` 而不是只判断“有来源”；T2424 钉 `HTTP 200` 而不是只判断“有状态行”，否则把序号改成 0-based、把状态写死成 `HTTP 0` 时判据不会红。本刀两条变异分别打在 `SourceOrdinal(index)` 与状态字面量上，均产生局部 RED、其余对照绿；恢复重编后桌面测试 **29/29**。
 
 三条判据还同时钉 `Assert.Empty(Buttons(window))`，防止顺手把外链或复制按钮接进这条最小竖切；这属于控件边界，不代表 WebBlock 的完整交互已经等价。
+
+## §1035 追加：Inlines 原地更新必须先清空
+
+Avalonia 的 `TextBlock.Text = string.Empty` 不会可靠清掉已有 `InlineCollection`；流式增量再次走 Run 路径时会把旧 Run 留在集合里，T2384 实测得到 `模型：hel模型：hello`。`BeginInline` 统一先 `Text = string.Empty`、再 `Inlines?.Clear()`、最后补 Run；反向切回普通文本也要先清 Inlines。所有读 TextBlock 的旧判据都改为「有 Run 拼 Run.Text，否则读 Text」，否则视图已正确而判据读到空串。变异去掉 `Inlines?.Clear()` 直接红 T2384，证明它是被观察的行为，不是装饰性清理。
+
+样式位变异要打在两端：去掉 strong 样式位同时红 T1422/T2425；去掉删除线装饰只红 T2426。上游 inlineCode 的 CRLF→空格被 T1424 钉住，未知节点渲染为空被 T1425 钉住；不钉这些边界，后续把不该显示的节点接进来也不会被发现。首轮 Headless 红还暴露判据把 `模型：` 前缀重复喂进事件源、以及漏算一个普通空格，先修夹具再谈实现。

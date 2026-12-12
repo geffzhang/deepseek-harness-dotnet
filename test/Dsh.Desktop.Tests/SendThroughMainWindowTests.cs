@@ -1,6 +1,7 @@
 namespace Dsh.Desktop.Tests;
 
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
 using Dsh.Ai;
@@ -45,7 +46,7 @@ public sealed class SendThroughMainWindowTests
         string rendered;
         do
         {
-            rendered = string.Join("\n", timeline.Children.OfType<Avalonia.Controls.TextBlock>().Select(b => b.Text));
+            rendered = string.Join("\n", timeline.Children.OfType<Avalonia.Controls.TextBlock>().Select(TextOf));
             if (rendered.Contains("hello from mock", StringComparison.Ordinal))
             {
                 break;
@@ -90,7 +91,7 @@ public sealed class SendThroughMainWindowTests
 
         await WaitForTextAsync(timeline, "模型：early");
         var streamRow = timeline.Children.OfType<Avalonia.Controls.TextBlock>()
-            .Single(block => block.Text?.Contains("early", StringComparison.Ordinal) == true);
+            .Single(block => TextOf(block).Contains("early", StringComparison.Ordinal));
         Assert.Contains("stream", streamRow.Name, StringComparison.Ordinal);
         Assert.DoesNotContain("完成", Rendered(timeline), StringComparison.Ordinal);
 
@@ -101,12 +102,20 @@ public sealed class SendThroughMainWindowTests
         Assert.Same(
             streamRow,
             timeline.Children.OfType<Avalonia.Controls.TextBlock>()
-                .Single(block => block.Text?.Contains("early", StringComparison.Ordinal) == true));
+                .Single(block => TextOf(block).Contains("early", StringComparison.Ordinal)));
         Task.Run(() => state.Projects!.DisposeAsync()).GetAwaiter().GetResult();
     }
 
     private static string Rendered(StackPanel timeline) =>
-        string.Join("\n", timeline.Children.OfType<Avalonia.Controls.TextBlock>().Select(block => block.Text));
+        string.Join("\n", timeline.Children.OfType<Avalonia.Controls.TextBlock>().Select(TextOf));
+
+    private static string TextOf(Avalonia.Controls.TextBlock block)
+    {
+        var runs = block.Inlines?.OfType<Run>().ToArray();
+        return runs is { Length: > 0 }
+            ? string.Concat(runs.Select(run => run.Text))
+            : block.Text ?? string.Empty;
+    }
 
     private static async Task WaitForTextAsync(StackPanel timeline, string expected)
     {

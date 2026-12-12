@@ -12007,3 +12007,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `DesktopVisualRowKind` 新增 `Web`，稳定 token `web`。`DesktopTimelineVisualProjection` 调 `WebBlockRules.ProjectSearch/ProjectFetch` 决定 answer、来源列表、空态、截断与状态行；用 `WebLinkRules.LinkLabel` 把 title/hostname/原 URL 落到可见文本，不生成外链控件。
 - 判据 T2422–T2424（3 个事实）：T2422 钉 answer、1-based 来源序号、title/hostname 标签、snippet/date 与来源截断；T2423 钉空搜索；T2424 钉 fetch 的 hostname、`HTTP 200` 与内容截断。定向 **3/3 通过**，恢复变异后 `Dsh.Desktop.Tests` 全量 **29/29 通过**。
 - 手工变异两条：来源序号改成 0-based ⇒ T2422 RED、其余对照绿；fetch 状态改成 `HTTP 0` ⇒ T2424 RED、其余对照绿。恢复源码并重编后复绿。本片不做外链跳转、MarkdownText、图标与 DOM/CSS 等价；纯规则测试数不上浮为 UI 等价完成度。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。
+
+## §1035 Markdown 行内样式接入时间线（2026-12-12）
+- 侦察：上游 `render.tsx` 把 strong/emphasis/delete/inlineCode/link/image/break/inlineMath 投成语义元素，行内代码把 CRLF/CR/LF 归一为空格；本仓已有 `MarkdownSourceRules` 行内树，但桌面标题/段落仍落单个文本。
+- 新增 `MarkdownInlineRunRules` 把行内树投成有序 `MarkdownInlineRun` 与样式位；`DesktopVisualRow` 带 `InlineRuns`，`DesktopTimelineVisualProjection` 只给 heading/paragraph 附加，`MainWindow` 把样式位落成 Bold/Italic/等宽/删除线/下划线 Run；`BeginInline` 每次先清空，流式更新不再叠加旧 Run。
+- 规则判据 T1422–T1425（4 个事实）、Headless 判据 T2425–T2427（3 个事实）分别 **4/4**、**3/3 通过**；恢复变异后 `Dsh.Infra.Tests` **1229/1229**、`Dsh.Desktop.Tests` **32/32**，测试构建无新增警告（桌面工程显式构建仍 2 条已知 AVLN5001）。
+- 手工变异三条：去掉 strong 样式位 ⇒ T1422/T2425 RED；去掉删除线装饰 ⇒ T2426 RED；去掉 Inlines 清空 ⇒ 旧 T2384 RED（增量文本叠加）。旧 T2384/T2404/T2501 文本读取改为优先拼 Run。恢复源码并重编后全绿。本片不做 KaTeX、外链跳转、图片显示、真实 shiki 与 DOM/CSS 等价；纯规则测试数不上浮为 UI 等价完成度。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。

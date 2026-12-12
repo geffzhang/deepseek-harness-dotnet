@@ -39,6 +39,7 @@ public enum DesktopVisualRowKind
 /// <param name="CopyText">复制按钮写入的原始负载；与可见文本分开，保留 ANSI 与末尾换行。</param>
 /// <param name="ReadBlock">读文件结果的投影；仅 read 行携带。</param>
 /// <param name="ReadLines">读文件结果的行号与正文；仅 read 行携带。</param>
+/// <param name="InlineRuns">Markdown 行内样式 run；仅模型 Markdown 块携带。</param>
 public sealed record DesktopVisualRow(
     int TimelineIndex,
     long Sequence,
@@ -49,7 +50,8 @@ public sealed record DesktopVisualRow(
     IReadOnlyList<AnsiTextSpan>? AnsiSpans = null,
     string? CopyText = null,
     ReadBlockView? ReadBlock = null,
-    IReadOnlyList<ReadBlockLine>? ReadLines = null)
+    IReadOnlyList<ReadBlockLine>? ReadLines = null,
+    IReadOnlyList<MarkdownInlineRun>? InlineRuns = null)
 {
     /// <summary>控件名字与样式都用的稳定 token。</summary>
     public string StyleToken => Kind switch
@@ -218,6 +220,19 @@ public static class DesktopTimelineVisualProjection
                 copyText = codeBlock.TrimmedCode;
             }
 
+            IReadOnlyList<MarkdownInlineRun>? inlineRuns = null;
+            if (node.Type is "heading" or "paragraph")
+            {
+                var runs = MarkdownInlineRunRules.Project(node).ToArray();
+                if (runs.Length > 0)
+                {
+                    if (visuals.Count == 0)
+                        runs[0] = runs[0] with { Text = StreamPrefix + runs[0].Text };
+                    inlineRuns = runs;
+                    text = string.Concat(runs.Select(run => run.Text));
+                }
+            }
+
             if (text.Length == 0) continue;
 
             visuals.Add(new DesktopVisualRow(
@@ -225,9 +240,10 @@ public static class DesktopTimelineVisualProjection
                 row.Sequence,
                 row.Kind,
                 VisualKindOf(node.Type),
-                visuals.Count == 0 ? StreamPrefix + text : text,
+                text,
                 CodeBlock: codeBlock,
-                CopyText: copyText));
+                CopyText: copyText,
+                InlineRuns: inlineRuns));
         }
 
         if (visuals.Count == 0)

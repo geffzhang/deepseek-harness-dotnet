@@ -493,16 +493,52 @@ public sealed partial class MainWindow : Window
         return block;
     }
 
-    /// <summary>终端输出按样式 run 落盘，代码块按灰色行号 Run + 正文 Run 落盘，其它仍是单个文本。</summary>
+    private static void ApplyMarkdownInlineStyle(Run run, MarkdownInlineRunStyle style)
+    {
+        if ((style & MarkdownInlineRunStyle.Bold) != 0) run.FontWeight = FontWeight.Bold;
+        if ((style & MarkdownInlineRunStyle.Italic) != 0) run.FontStyle = FontStyle.Italic;
+        if ((style & MarkdownInlineRunStyle.Monospace) != 0)
+            run.FontFamily = new FontFamily("Consolas, Monaco, monospace");
+        if ((style & MarkdownInlineRunStyle.Strikethrough) != 0)
+            run.TextDecorations = TextDecorations.Strikethrough;
+        else if ((style & MarkdownInlineRunStyle.Link) != 0)
+            run.TextDecorations = TextDecorations.Underline;
+    }
+
+    private static InlineCollection BeginInline(TextBlock block)
+    {
+        block.Text = string.Empty;
+        block.Inlines?.Clear();
+        return block.Inlines ??= new InlineCollection();
+    }
+
+    private static void SetPlainText(TextBlock block, string text)
+    {
+        block.Inlines?.Clear();
+        block.Text = text;
+    }
+
+    /// <summary>Markdown 标题/段落按行内样式 run 落盘；终端按 SGR run，代码块按灰色行号 Run + 正文 Run；其它仍是单个文本。</summary>
     private static void ApplyVisualText(TextBlock block, DesktopVisualRow visual)
     {
+        if (visual.InlineRuns is { Count: > 0 } inlineRuns)
+        {
+            var inlines = BeginInline(block);
+            foreach (var inline in inlineRuns)
+            {
+                var run = new Run { Text = inline.Text };
+                ApplyMarkdownInlineStyle(run, inline.Style);
+                inlines.Add(run);
+            }
+            return;
+        }
+
         if (visual.ReadBlock is { } read && visual.ReadLines is { Count: > 0 } readLines)
         {
-            block.Text = string.Empty;
-            block.Inlines ??= new InlineCollection();
+            var inlines = BeginInline(block);
             if (read.StatusVisible && read.StatusText is { } status)
             {
-                block.Inlines.Add(new Run { Text = status + "\n", Foreground = Brushes.Gray });
+                inlines.Add(new Run { Text = status + "\n", Foreground = Brushes.Gray });
             }
             for (var index = 0; index < readLines.Count; index += 1)
             {
@@ -510,22 +546,21 @@ public sealed partial class MainWindow : Window
                 var gutter = line.Number
                     .ToString(CultureInfo.InvariantCulture)
                     .PadLeft(read.GutterDigits) + "  ";
-                block.Inlines.Add(new Run { Text = gutter, Foreground = Brushes.Gray });
-                block.Inlines.Add(new Run { Text = line.Text });
-                if (index + 1 < readLines.Count) block.Inlines.Add(new Run { Text = "\n" });
+                inlines.Add(new Run { Text = gutter, Foreground = Brushes.Gray });
+                inlines.Add(new Run { Text = line.Text });
+                if (index + 1 < readLines.Count) inlines.Add(new Run { Text = "\n" });
             }
             return;
         }
 
         if (visual.AnsiSpans is { } spans)
         {
-            block.Text = string.Empty;
-            block.Inlines ??= new InlineCollection();
+            var inlines = BeginInline(block);
             foreach (var span in spans)
             {
                 var run = new Run { Text = span.Text };
                 ApplyAnsiStyle(run, span.Style);
-                block.Inlines.Add(run);
+                inlines.Add(run);
             }
             return;
         }
@@ -533,20 +568,19 @@ public sealed partial class MainWindow : Window
         var projection = visual.CodeBlock;
         if (projection?.SourceLines is not { Count: > 0 } lines)
         {
-            block.Text = visual.Text;
+            SetPlainText(block, visual.Text);
             return;
         }
 
         var width = int.Parse(projection.GutterVarValue![..^2], CultureInfo.InvariantCulture);
-        block.Text = string.Empty;
-        block.Inlines ??= new InlineCollection();
+        var codeInlines = BeginInline(block);
         for (var index = 0; index < lines.Count; index += 1)
         {
             var number = (index + 1).ToString(CultureInfo.InvariantCulture).PadLeft(width);
             var gutter = number + "  ";
-            block.Inlines.Add(new Run { Text = gutter, Foreground = Brushes.Gray });
-            block.Inlines.Add(new Run { Text = lines[index] });
-            if (index + 1 < lines.Count) block.Inlines.Add(new Run { Text = "\n" });
+            codeInlines.Add(new Run { Text = gutter, Foreground = Brushes.Gray });
+            codeInlines.Add(new Run { Text = lines[index] });
+            if (index + 1 < lines.Count) codeInlines.Add(new Run { Text = "\n" });
         }
     }
 

@@ -30,10 +30,10 @@ public sealed class MainWindowMarkdownSliceTests
             .ToArray();
 
         Assert.Equal(5, rows.Length);
-        Assert.Equal("你：hi", rows[0].Text);
+        Assert.Equal("你：hi", TextOf(rows[0]));
         Assert.Equal("event-0-user", rows[0].Name);
 
-        Assert.Equal("模型：标题", rows[1].Text);
+        Assert.Equal("模型：标题", TextOf(rows[1]));
         Assert.Equal("event-1-heading-0", rows[1].Name);
         Assert.Equal(FontWeight.Bold, rows[1].FontWeight);
 
@@ -42,12 +42,20 @@ public sealed class MainWindowMarkdownSliceTests
         Assert.Equal("event-1-code-1", rows[2].Name);
         Assert.Contains("Consolas", rows[2].FontFamily.ToString(), StringComparison.Ordinal);
 
-        Assert.Equal("引", rows[3].Text);
+        Assert.Equal("引", TextOf(rows[3]));
         Assert.Equal("event-1-quote-2", rows[3].Name);
         Assert.Equal(FontStyle.Italic, rows[3].FontStyle);
 
-        Assert.Equal("一\n二", rows[4].Text);
+        Assert.Equal("一\n二", TextOf(rows[4]));
         Assert.Equal("event-1-list-3", rows[4].Name);
+    }
+
+    private static string TextOf(TextBlock block)
+    {
+        var runs = block.Inlines?.OfType<Run>().ToArray();
+        return runs is { Length: > 0 }
+            ? string.Concat(runs.Select(run => run.Text))
+            : block.Text ?? string.Empty;
     }
 
     [AvaloniaFact]
