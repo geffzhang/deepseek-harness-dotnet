@@ -11969,3 +11969,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T1401–T1413（13 个事实）；`Dsh.Infra.Tests` **1204 → 1217/1217**；手工变异 **23/23 RED**（M2140–M2162）；`Dsh.slnx` 构建 **0 警告 0 错误**。
 - ⚠️ 首轮变异脚本的失败 ID 正则写成 `T14\d{3}`，只拿到 RED verdict 没拿到判据 ID；修正为 `T14\d{2}` 并重跑 23/23 RED，恢复后重编并全量复绿。测试初版还撞 xUnit2031（Where 后再 Single），已改为 `Assert.Single(collection, predicate)`。
 - ⚠️ 本片只落可投影结构/配色/引用规则，不复制 SVG path 数据，不实现 React useId/DOM 插入、clipPath 几何、conic-gradient 绘制或 CSS；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
+## §1028 代码高亮行号栏 Avalonia 接线：Headless 复绿待补（2026-12-12）
+- 按用户新口径不再补纯规则片，沿具体控件走「规则—Avalonia 接线—Headless 行为测试」。`DesktopVisualRow` 携带 §1022 `CodeBlockProjection? CodeBlock`；`DesktopTimelineVisualProjection` 对 code 节点调用 `CodeBlockRules.Project(..., lineNumbers: true, showHeader: false)`，把裁剪源码、行号源与 gutter 宽度交给视图。
+- `MainWindow` 用 `TextBlock.Inlines` 渲染灰色空格补位行号 Run、正文 Run 与行间 `\n` Run；单段原地更新也走同一个 `ApplyVisualText`，避免流式增量把 gutter 冲掉。只接行号栏，不做 shiki/真实 tokenization/复制按钮/完整 CodeBlock 视觉。
+- 判据：T2405 改为从代码行 `Inlines` 读 Run 文本（不再读 `Text`），新增 T2406 钉两行 gutter 为 ` 1  `/` 2  `、正文与换行 Run；`Dsh.Desktop.Tests` 计划 10 → 11（新增 T2406）。
+- ⚠️ 最近一次可执行实测：T2405 通过；T2406 仅因断言 `SolidColorBrush` 具体类型失败（实际是 `ImmutableSolidColorBrush`）。已把颜色类型断言改为 `Foreground` 非空断言并重建：`Dsh.Desktop.Tests` 工程与 `Dsh.slnx` 均 **0 警告 0 错误**（桌面工程显式构建仍有 2 条已知 `AVLN5001`）。随后两次测试复跑被环境安全策略拦截，**最终 Headless 复绿记 PENDING**，不声称 T2406 已通过。
+- ⚠️ 本片是 Avalonia 接线，不是 Markdown/代码高亮视觉等价；纯规则判据数不上浮为 UI 等价完成度。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。

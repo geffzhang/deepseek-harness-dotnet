@@ -1,6 +1,7 @@
 namespace Dsh.Desktop.Tests;
 
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Dsh.Desktop.Host;
@@ -35,7 +36,8 @@ public sealed class MainWindowMarkdownSliceTests
         Assert.Equal("event-1-heading-0", rows[1].Name);
         Assert.Equal(FontWeight.Bold, rows[1].FontWeight);
 
-        Assert.Equal("var x=1;", rows[2].Text);
+        var codeRuns = rows[2].Inlines!.OfType<Run>().Select(run => run.Text).ToArray();
+        Assert.Contains("var x=1;", codeRuns, StringComparer.Ordinal);
         Assert.Equal("event-1-code-1", rows[2].Name);
         Assert.Contains("Consolas", rows[2].FontFamily.ToString(), StringComparison.Ordinal);
 
@@ -45,5 +47,34 @@ public sealed class MainWindowMarkdownSliceTests
 
         Assert.Equal("一\n二", rows[4].Text);
         Assert.Equal("event-1-list-3", rows[4].Name);
+    }
+
+    [AvaloniaFact]
+    public void T2406CodeBlockRendersGrayGutterRuns()
+    {
+        const string markdown = "```cs\nint a=1;\nint b=2;\n```";
+
+        var window = new MainWindow(new DesktopStatus("/tmp/ws", ["read"], Error: null));
+        window.RenderEvents([
+            new DesktopTurnEvent.TextDelta(markdown),
+        ]);
+
+        var rows = window.FindControl<StackPanel>("Timeline")!
+            .Children
+            .OfType<TextBlock>()
+            .ToArray();
+        var code = Assert.Single(rows);
+        Assert.Equal("event-0-code", code.Name);
+        Assert.Contains("Consolas", code.FontFamily.ToString(), StringComparison.Ordinal);
+
+        var runs = code.Inlines!.OfType<Run>().ToArray();
+        Assert.Equal(5, runs.Length);
+        Assert.Equal(" 1  ", runs[0].Text);
+        Assert.NotNull(runs[0].Foreground);
+        Assert.Equal("int a=1;", runs[1].Text);
+        Assert.Equal("\n", runs[2].Text);
+        Assert.Equal(" 2  ", runs[3].Text);
+        Assert.NotNull(runs[3].Foreground);
+        Assert.Equal("int b=2;", runs[4].Text);
     }
 }

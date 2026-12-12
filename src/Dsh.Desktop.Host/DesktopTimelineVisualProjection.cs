@@ -34,7 +34,8 @@ public sealed record DesktopVisualRow(
     long Sequence,
     DesktopTimelineRowKind TimelineKind,
     DesktopVisualRowKind Kind,
-    string Text)
+    string Text,
+    CodeBlockProjection? CodeBlock = null)
 {
     /// <summary>控件名字与样式都用的稳定 token。</summary>
     public string StyleToken => Kind switch
@@ -104,6 +105,14 @@ public static class DesktopTimelineVisualProjection
                 "math" => node.Value ?? string.Empty,
                 _ => MarkdownPlainTextProjection.BlockText(node),
             };
+            CodeBlockProjection? codeBlock = null;
+            if (node.Type == "code")
+            {
+                var code = node.Value ?? string.Empty;
+                codeBlock = CodeBlockRules.Project(code, node.Alt, lineNumbers: true, showHeader: false);
+                text = codeBlock.TrimmedCode;
+            }
+
             if (text.Length == 0) continue;
 
             visuals.Add(new DesktopVisualRow(
@@ -111,7 +120,8 @@ public static class DesktopTimelineVisualProjection
                 row.Sequence,
                 row.Kind,
                 VisualKindOf(node.Type),
-                visuals.Count == 0 ? StreamPrefix + text : text));
+                visuals.Count == 0 ? StreamPrefix + text : text,
+                codeBlock));
         }
 
         if (visuals.Count == 0)

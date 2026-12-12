@@ -59434,3 +59434,8 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 `FixedPaletteArtworkRules` 把 guide/plugin 七支 artwork 收成 36×36 画布、默认尺寸、className、aria-hidden、每实例 def id 与描边/填充/渐变/引用闭合的可判据投影；不复制 SVG path，不落 React/DOM/CSS 与绘制几何。
 判据 T1401–T1413，`Dsh.Infra.Tests` 1204 → **1217/1217**，手工变异 23/23。
 下一步可继续补剩余视觉/语义切片，仍不必等 B5 全量完成。
+### 1028. 代码高亮行号栏 Avalonia 接线（PENDING）
+
+按用户口径转向具体控件：`DesktopTimelineVisualProjection` 把 §1022 CodeBlock 行号投影挂到视觉代码行，`MainWindow` 用 Inlines 渲染灰色 gutter/正文/换行 Run，原地更新也重建 Inlines。T2405 改读 Run，T2406 钉两行 gutter。
+最后一次可执行实测 T2405 通过、T2406 只挂在 brush 具体类型断言；改非空断言并重建 0 警告后，测试复跑被安全策略拦截，Headless 最终复绿 PENDING。
+下一步先补跑 T2405/T2406；之后仍沿「规则—Avalonia 接线—Headless 行为测试」推进 ANSI 行重放与时间线交互/复制，不等 B5 全量完成。

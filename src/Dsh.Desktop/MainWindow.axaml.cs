@@ -1,6 +1,8 @@
 namespace Dsh.Desktop;
 
+using System.Globalization;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Dsh.Desktop.Host;
@@ -381,7 +383,7 @@ public sealed partial class MainWindow : Window
         if (previous.Count == 1 && visuals.Count == 1
             && previous[0].Name == VisualName(visuals[0], 0, 1))
         {
-            previous[0].Text = visuals[0].Text;
+            ApplyVisualText(previous[0], visuals[0]);
             return;
         }
 
@@ -405,7 +407,6 @@ public sealed partial class MainWindow : Window
         var block = new TextBlock
         {
             Name = VisualName(visual, subIndex, count),
-            Text = visual.Text,
             TextWrapping = TextWrapping.Wrap,
         };
 
@@ -427,7 +428,31 @@ public sealed partial class MainWindow : Window
                 break;
         }
 
+        ApplyVisualText(block, visual);
         return block;
+    }
+
+    /// <summary>代码块用灰色行号 Run + 正文 Run 落盘；其它视觉行仍是单个文本。</summary>
+    private static void ApplyVisualText(TextBlock block, DesktopVisualRow visual)
+    {
+        var projection = visual.CodeBlock;
+        if (projection?.SourceLines is not { Count: > 0 } lines)
+        {
+            block.Text = visual.Text;
+            return;
+        }
+
+        var width = int.Parse(projection.GutterVarValue![..^2], CultureInfo.InvariantCulture);
+        block.Text = string.Empty;
+        block.Inlines ??= new InlineCollection();
+        for (var index = 0; index < lines.Count; index += 1)
+        {
+            var number = (index + 1).ToString(CultureInfo.InvariantCulture).PadLeft(width);
+            var gutter = number + "  ";
+            block.Inlines.Add(new Run { Text = gutter, Foreground = Brushes.Gray });
+            block.Inlines.Add(new Run { Text = lines[index] });
+            if (index + 1 < lines.Count) block.Inlines.Add(new Run { Text = "\n" });
+        }
     }
 
     private static string VisualName(DesktopVisualRow visual, int subIndex, int count) =>
