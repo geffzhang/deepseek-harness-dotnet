@@ -11997,3 +11997,8 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `DesktopVisualRowKind` 新增 `Search`，稳定 token `search`。`DesktopTimelineVisualProjection` 把 `SearchMatchesCard`/`SearchPathsCard` 映射成 `SearchBlockData`，用规则层投影摘要、展平行、head/tail 切片，并把完整结构文本放进 `CopyText`；`MainWindow` 复用既有 TextBlock 与复制按钮链，不新增折叠按钮或展开态控件。
 - 判据 T2416–T2418（3 个事实）：T2416 钉 matches 的摘要、文件头、匹配行与按文件分组复制负载；T2417 钉 paths 的扁平行与全路径复制；T2418 钉 17 路径 / 上限 16 时“隐藏 1 行”提示，而复制仍含被隐藏的 `p08`。定向 **3/3 通过**，恢复变异后 `Dsh.Desktop.Tests` 全量 **23/23 通过**。
 - 手工变异把 `CopyText` 改成 `"mutated"` ⇒ T2416–T2418 **3/3 RED**；恢复源码并重编后复绿。本片不做折叠按钮、展开态、CSS/DOM 等价或真实搜索服务；纯规则测试数不上浮为 UI 等价完成度。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。
+## §1033 DiffBlock 文件改动视觉接入（2026-12-12）
+- 侦察：上游 `DiffBlock.tsx` 用有界 Myers 生成 hunk、按 path/gap 展平行、16 行 head/tail 折叠，并复制完整 diff；本仓 `DiffTotals` 与 `DiffBlockRules` 已有对应纯规则，但桌面时间线此前只显示“write 的结果”。
+- `DesktopVisualRowKind` 新增 `Diff`，稳定 token `diff`。`DesktopTimelineVisualProjection` 用 `WorkspaceTextComparisonRules` 生成 hunk、用 `DiffBlockRules` 分类/去标记/生成复制前缀，输出 `+added -removed` 摘要、可见行、隐藏计数与完整复制负载；MainWindow 复用既有 TextBlock 与复制按钮链。
+- 判据 T2419–T2421（3 个事实）：T2419 钉新建文件的总数、path 与 `+ ` 前缀复制；T2420 钉替换的上下文与 `+1 -1`；T2421 钉 21 行 / 上限 16 时隐藏 5 行，而复制仍含头部裁剪掉的全部新增行。定向 **3/3 通过**，恢复变异后 `Dsh.Desktop.Tests` 全量 **26/26 通过**。
+- 手工变异两条：`CopyText` 改成 `"mutated"` ⇒ T2419–T2421 **3/3 RED**；摘要交换增删计数 ⇒ T2419/T2421 RED、T2420 对照绿（1/1 平局不判别）。恢复源码并重编后复绿。本片不做 CodeToolbar、语法高亮、真实 shiki、wrap/折叠按钮与 DOM/CSS 等价；纯规则测试数不上浮为 UI 等价完成度。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。

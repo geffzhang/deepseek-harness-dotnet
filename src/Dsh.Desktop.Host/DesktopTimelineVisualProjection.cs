@@ -19,6 +19,7 @@ public enum DesktopVisualRowKind
     Result,
     Read,
     Search,
+    Diff,
     Approval,
     ApprovalResult,
     Done,
@@ -65,6 +66,7 @@ public sealed record DesktopVisualRow(
         DesktopVisualRowKind.Result => "result",
         DesktopVisualRowKind.Read => "read",
         DesktopVisualRowKind.Search => "search",
+        DesktopVisualRowKind.Diff => "diff",
         DesktopVisualRowKind.Approval => "approval",
         DesktopVisualRowKind.ApprovalResult => "approval-result",
         DesktopVisualRowKind.Done => "done",
@@ -123,6 +125,11 @@ public static class DesktopTimelineVisualProjection
                     CopyText: projection.CopyEnabled ? projection.CopyText : null,
                     ReadBlock: projection,
                     ReadLines: readLines)];
+            }
+            if (row.Kind == DesktopTimelineRowKind.Result
+                && row.Card is ToolResultView.DiffCard diff)
+            {
+                return [DiffVisual(row, timelineIndex, diff)];
             }
             if (row.Kind == DesktopTimelineRowKind.Result
                 && row.Card is ToolResultView.SearchMatchesCard matches)
@@ -234,6 +241,61 @@ public static class DesktopTimelineVisualProjection
 
         return visuals;
     }
+
+    private const int DiffMaxLines = 16;
+
+    private static DesktopVisualRow DiffVisual(
+        DesktopTimelineRow row,
+        int timelineIndex,
+        ToolResultView.DiffCard card)
+    {
+        var rows = new List<DiffBlockRow>();
+        var added = 0;
+        var removed = 0;
+        string? previousPath = null;
+        foreach (var file in card.Diffs)
+        {
+            rows.Add(new DiffBlockRow(DiffBlockRules.HeaderKind(file.Path, previousPath), file.Path));
+            previousPath = file.Path;
+            var comparison = WorkspaceTextComparisonRules.Compare(file.OldText, file.NewText, 500);
+            added += comparison.Added;
+            removed += comparison.Deleted;
+            for (var hunkIndex = 0; hunkIndex < comparison.Hunks.Count; hunkIndex += 1)
+            {
+                if (hunkIndex > 0) rows.Add(new DiffBlockRow(DiffRowKind.Gap, "⋯"));
+                foreach (var line in comparison.Hunks[hunkIndex].Lines)
+                {
+                    var kind = DiffBlockRules.ClassifyLine(line);
+                    rows.Add(new DiffBlockRow(kind, DiffBlockRules.RowText(line)));
+                }
+            }
+        }
+
+        var hidden = DiffBlockRules.Hidden(rows.Count, DiffMaxLines);
+        var capped = DiffBlockRules.Capped(hidden, expanded: false);
+        var visible = new List<string> { $"+{added} -{removed}" };
+        if (capped)
+        {
+            visible.AddRange(rows.Take(DiffBlockRules.HeadLines(DiffMaxLines)).Select(DiffRowText));
+            visible.Add($"… 隐藏 {hidden} 行");
+            visible.AddRange(rows.Skip(rows.Count - DiffBlockRules.TailLines(DiffMaxLines)).Select(DiffRowText));
+        }
+        else
+        {
+            visible.AddRange(rows.Select(DiffRowText));
+        }
+
+        return new DesktopVisualRow(
+            timelineIndex,
+            row.Sequence,
+            row.Kind,
+            DesktopVisualRowKind.Diff,
+            string.Join('\n', visible),
+            CopyText: DiffBlockRules.CopyText(rows));
+    }
+
+    private static string DiffRowText(DiffBlockRow row) =>
+        DiffBlockRules.CopyPrefix(row.Kind) + row.Text;
 
     private const int SearchMaxLines = 16;
 
