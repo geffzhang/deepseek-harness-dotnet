@@ -11902,3 +11902,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `workspace-write` 的三条逐路径 fill 与 `auto-review` 的 round cap、三支 glyph 的 round join 分别钉住；不复制任何 SVG path 数据。
 - 判据 T1276–T1287；`Dsh.Infra.Tests` **1075 → 1087/1087**（12 个事实）；手工变异 30/30（M1832–M1861）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
 - ⚠️ 本片只落结构与选择投影，不实现 React/DOM/CSS 与 SVG path；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；`N008` accepted 不改。
+
+## §1018 client/ui-primitives：FishLogo/BrandWordmark 品牌标识投影纯规则（2026-12-12）
+- 新增 `BrandMarkRules`/`FishLogoProjection`/`WordmarkProjection`：FishLogo 以 size 为宽度，按原生 23.16:17.04 比例换算高度；BrandWordmark 以 size 为高度，includeMark 决定 182/156 单位画布与 `0 0 182 24`/`26 0 156 24` 两套 viewBox。
+- 两者共享 no-fill/currentColor 字面量直接复用 §1015 的 `LinkIconRules`；字标的鲸鱼/徽标 clip 与反色 badge token 逐项钉住，不复制任何 SVG path 或 clip 几何。
+- 判据 T1288–T1300；`Dsh.Infra.Tests` **1087 → 1100/1100**（13 个事实）；手工变异 30/30（M1862–M1891）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
+- ⚠️ 冷构建后全量首跑 T502 偶发红，单跑与全量重跑均绿，按已知偶发记账。宽度换算必须钉住真除法而非整数截断；includeMark 只改宽度/viewBox，高度、填充、aria 与 clip 结构不变。
+- ⚠️ 本片只落选择/尺寸/结构投影，不实现 React/DOM/CSS 与 SVG path；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；`N008` accepted 不改。

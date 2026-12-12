@@ -59368,3 +59368,10 @@ session/file/folder 带 16px 图标位，skill/command 走 slash 且无图标；
 16 单位 viewBox、currentColor/no-fill 与 1/1.3 描边复用 §1015 的 LinkIconRules 常量。
 判据 T1276–T1287，`Dsh.Infra.Tests` 1075 → **1087/1087**，手工变异 30/30。
 SVG path 与 React/DOM/CSS 未落。
+
+### 1018. client/ui-primitives：FishLogo/BrandWordmark 品牌标识投影纯规则
+
+`BrandMarkRules` 把鱼形标识与官方字标的尺寸换算、viewBox 选择、clip/badge 结构剥成纯规则。
+FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位画布，共享 fill/currentColor 复用 §1015。
+判据 T1288–T1300，`Dsh.Infra.Tests` 1087 → **1100/1100**，手工变异 30/30。
+真除法与截断要分别钉；SVG path 与 React/DOM/CSS 未落。
