@@ -1,6 +1,7 @@
 namespace Dsh.Desktop.Host;
 
 using Dsh.Infra;
+using Dsh.Tools;
 
 /// <summary>时间线在视图上真正画出来的行类别。</summary>
 public enum DesktopVisualRowKind
@@ -29,13 +30,16 @@ public enum DesktopVisualRowKind
 /// <param name="TimelineKind">原时间线的语义类别。</param>
 /// <param name="Kind">视图行的类别。</param>
 /// <param name="Text">可直接显示的文本。</param>
+/// <param name="CodeBlock">代码块的显示裁剪与行号投影；仅代码行携带。</param>
+/// <param name="AnsiSpans">终端输出这一行的样式 run；仅终端结果行携带。</param>
 public sealed record DesktopVisualRow(
     int TimelineIndex,
     long Sequence,
     DesktopTimelineRowKind TimelineKind,
     DesktopVisualRowKind Kind,
     string Text,
-    CodeBlockProjection? CodeBlock = null)
+    CodeBlockProjection? CodeBlock = null,
+    IReadOnlyList<AnsiTextSpan>? AnsiSpans = null)
 {
     /// <summary>控件名字与样式都用的稳定 token。</summary>
     public string StyleToken => Kind switch
@@ -86,7 +90,27 @@ public static class DesktopTimelineVisualProjection
     {
         ArgumentNullException.ThrowIfNull(row);
 
-        if (row.Kind != DesktopTimelineRowKind.Stream) return [FromTimeline(row, timelineIndex)];
+        if (row.Kind != DesktopTimelineRowKind.Stream)
+        {
+            if (row.Kind == DesktopTimelineRowKind.Result
+                && row.Card is ToolResultView.TerminalCard terminal
+                && !string.IsNullOrEmpty(terminal.Output))
+            {
+                IReadOnlyList<IReadOnlyList<AnsiTextSpan>> lines =
+                    AnsiLineRules.ParseLines(terminal.Output!);
+                // 与 TerminalBlock 一样：末尾换行是终止符，不是额外一行空输出。
+                if (lines.Count > 1 && lines[^1].Count == 0) lines = lines.Take(lines.Count - 1).ToArray();
+                return lines.Select((spans, index) => new DesktopVisualRow(
+                    timelineIndex,
+                    row.Sequence,
+                    row.Kind,
+                    DesktopVisualRowKind.Result,
+                    string.Concat(spans.Select(span => span.Text)),
+                    CodeBlock: null,
+                    AnsiSpans: spans)).ToArray();
+            }
+            return [FromTimeline(row, timelineIndex)];
+        }
 
         var source = StreamSource(row.Text);
         if (source is null || source.Length == 0)

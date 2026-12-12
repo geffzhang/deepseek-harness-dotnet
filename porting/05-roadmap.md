@@ -59439,3 +59439,8 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 按用户口径转向具体控件：`DesktopTimelineVisualProjection` 把 §1022 CodeBlock 行号投影挂到视觉代码行，`MainWindow` 用 Inlines 渲染灰色 gutter/正文/换行 Run，原地更新也重建 Inlines。T2405 改读 Run，T2406 钉两行 gutter。
 首轮实测 T2406 只挂在 brush 具体类型断言；改非空断言后补跑 `MainWindowMarkdownSliceTests` **2/2 通过**，PENDING 已翻账；`Dsh.slnx` 构建 0 警告 0 错误。
 下一步仍沿「规则—Avalonia 接线—Headless 行为测试」推进 ANSI 行重放与时间线交互/复制，不等 B5 全量完成。
+### 1029. 终端输出 ANSI 行重放 Avalonia 接线（PENDING）
+
+`DesktopTimelineRow` 携带 `ToolResultView.TerminalCard`；`AnsiLineRules` 重放光标移动并切出带样式的 run，`MainWindow` 用 `Run` 把可见文本与前景/背景/字重接进时间线。T2407–T2409 钉回车重绘、退格覆盖与 SGR run。
+规则层 T1414–T1421，`Dsh.Infra.Tests` 1217 → **1225/1225**。Headless 首轮三条挂在 Avalonia 默认前景 `Black` 而非 `null`，改判据后复跑被安全策略拦截，记 PENDING；`Dsh.slnx` 与桌面工程重建 0 警告 0 错误。
+下一步先补跑 T2407–T2409 与手工变异，再继续时间线交互/复制，不等 B5 全量完成。

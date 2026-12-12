@@ -6,6 +6,7 @@ using Avalonia.Controls.Documents;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Dsh.Desktop.Host;
+using Dsh.Infra;
 
 /// <summary>主窗口：启动状态 ＋ 一条可发送、可回放的时间线。</summary>
 /// <remarks>
@@ -432,9 +433,22 @@ public sealed partial class MainWindow : Window
         return block;
     }
 
-    /// <summary>代码块用灰色行号 Run + 正文 Run 落盘；其它视觉行仍是单个文本。</summary>
+    /// <summary>终端输出按样式 run 落盘，代码块按灰色行号 Run + 正文 Run 落盘，其它仍是单个文本。</summary>
     private static void ApplyVisualText(TextBlock block, DesktopVisualRow visual)
     {
+        if (visual.AnsiSpans is { } spans)
+        {
+            block.Text = string.Empty;
+            block.Inlines ??= new InlineCollection();
+            foreach (var span in spans)
+            {
+                var run = new Run { Text = span.Text };
+                ApplyAnsiStyle(run, span.Style);
+                block.Inlines.Add(run);
+            }
+            return;
+        }
+
         var projection = visual.CodeBlock;
         if (projection?.SourceLines is not { Count: > 0 } lines)
         {
@@ -453,6 +467,48 @@ public sealed partial class MainWindow : Window
             block.Inlines.Add(new Run { Text = lines[index] });
             if (index + 1 < lines.Count) block.Inlines.Add(new Run { Text = "\n" });
         }
+    }
+
+    /// <summary>把规则层解析出的颜色与字重落到 Run；不实现 CSS 装饰与闪烁。</summary>
+    private static void ApplyAnsiStyle(Run run, AnsiStyle? style)
+    {
+        if (style is null) return;
+        if (style.Color is { Length: > 0 } color) run.Foreground = AnsiBrush(color);
+        if (style.BackgroundColor is { Length: > 0 } background) run.Background = AnsiBrush(background);
+        if (style.FontWeight == 700) run.FontWeight = FontWeight.Bold;
+        if (style.FontStyle == "italic") run.FontStyle = FontStyle.Italic;
+    }
+
+    private static IBrush AnsiBrush(string value)
+    {
+        if (value.StartsWith("rgb(", StringComparison.Ordinal) && value.EndsWith(')'))
+        {
+            var parts = value[4..^1].Split(',', StringSplitOptions.TrimEntries);
+            if (parts.Length == 3
+                && byte.TryParse(parts[0], out var red)
+                && byte.TryParse(parts[1], out var green)
+                && byte.TryParse(parts[2], out var blue))
+            {
+                return new SolidColorBrush(Color.FromRgb(red, green, blue));
+            }
+        }
+
+        return value switch
+        {
+            "var(--dsw-alias-label-primary)" => new SolidColorBrush(Color.FromRgb(26, 26, 26)),
+            "var(--dsw-alias-label-tertiary)" => new SolidColorBrush(Color.FromRgb(102, 102, 102)),
+            "var(--dsw-alias-state-error-primary)" => new SolidColorBrush(Color.FromRgb(232, 17, 35)),
+            "var(--dsw-alias-state-error-secondary)" => new SolidColorBrush(Color.FromRgb(255, 85, 85)),
+            "var(--dsw-alias-state-success-primary)" => new SolidColorBrush(Color.FromRgb(16, 137, 62)),
+            "var(--dsw-alias-state-success-secondary)" => new SolidColorBrush(Color.FromRgb(0, 255, 0)),
+            "var(--dsw-alias-state-warn-primary)" => new SolidColorBrush(Color.FromRgb(191, 136, 0)),
+            "var(--dsw-alias-state-warn-secondary)" => new SolidColorBrush(Color.FromRgb(255, 255, 85)),
+            "var(--dsw-alias-state-business-primary)" => new SolidColorBrush(Color.FromRgb(0, 120, 212)),
+            "var(--dsw-static-blue-400)" => new SolidColorBrush(Color.FromRgb(79, 142, 247)),
+            "var(--dsw-static-blue-500)" => new SolidColorBrush(Color.FromRgb(85, 255, 255)),
+            "var(--dsw-static-blue-600)" => new SolidColorBrush(Color.FromRgb(0, 187, 187)),
+            _ => Brushes.Black,
+        };
     }
 
     private static string VisualName(DesktopVisualRow visual, int subIndex, int count) =>

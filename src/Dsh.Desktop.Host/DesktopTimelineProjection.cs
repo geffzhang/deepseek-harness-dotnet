@@ -28,7 +28,12 @@ public enum DesktopTimelineMutationKind
 /// <param name="Sequence">产生该行的事件序号；流式行保留首条增量的序号。</param>
 /// <param name="Text">已经格式化好的界面文案。</param>
 /// <param name="Kind">行类别。</param>
-public sealed record DesktopTimelineRow(long Sequence, string Text, DesktopTimelineRowKind Kind);
+/// <param name="Card">工具结果卡片；只有结果行会带它，视图据此取终端输出。</param>
+public sealed record DesktopTimelineRow(
+    long Sequence,
+    string Text,
+    DesktopTimelineRowKind Kind,
+    ToolResultView? Card = null);
 
 /// <summary>增量变更；Append 时 RowIndex 是新行下标，UpdateText 时指向已有流式行。</summary>
 public sealed record DesktopTimelineMutation(
@@ -80,7 +85,8 @@ public sealed class DesktopTimelineProjector
         var appended = new DesktopTimelineRow(
             envelope.Sequence,
             Describe(envelope.Event),
-            KindOf(envelope.Event));
+            KindOf(envelope.Event),
+            CardOf(envelope.Event));
         _rows.Add(appended);
         return [new DesktopTimelineMutation(DesktopTimelineMutationKind.Append, _rows.Count - 1, appended)];
     }
@@ -96,7 +102,8 @@ public sealed class DesktopTimelineProjector
     public static DesktopTimelineRow RowFor(DesktopStreamEvent envelope)
     {
         ArgumentNullException.ThrowIfNull(envelope);
-        return new DesktopTimelineRow(envelope.Sequence, Describe(envelope.Event), KindOf(envelope.Event));
+        return new DesktopTimelineRow(
+            envelope.Sequence, Describe(envelope.Event), KindOf(envelope.Event), CardOf(envelope.Event));
     }
 
     /// <summary>一次投完整支序列，返回最终行快照。</summary>
@@ -142,6 +149,9 @@ public sealed class DesktopTimelineProjector
         DesktopTurnEvent.Failed => DesktopTimelineRowKind.Failed,
         _ => throw new ArgumentOutOfRangeException(nameof(evt)),
     };
+
+    private static ToolResultView? CardOf(DesktopTurnEvent evt) =>
+        evt is DesktopTurnEvent.ToolResult result ? result.Card : null;
 
     private static string Describe(DesktopTurnEvent.ToolResult result)
     {

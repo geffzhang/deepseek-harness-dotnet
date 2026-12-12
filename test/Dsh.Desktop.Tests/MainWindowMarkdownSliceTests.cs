@@ -5,6 +5,7 @@ using Avalonia.Controls.Documents;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Dsh.Desktop.Host;
+using Dsh.Tools;
 
 /// <summary>
 /// 最小 Avalonia 视觉竖切：模型文本不再只有一整块纯文本，标题/代码/引用/列表
@@ -76,5 +77,76 @@ public sealed class MainWindowMarkdownSliceTests
         Assert.Equal(" 2  ", runs[3].Text);
         Assert.NotNull(runs[3].Foreground);
         Assert.Equal("int b=2;", runs[4].Text);
+    }
+
+    [AvaloniaFact]
+    public void T2407TerminalResultReplaysCarriageReturnIntoOneStyledRow()
+    {
+        var window = new MainWindow(new DesktopStatus("/tmp/ws", ["read"], Error: null));
+        window.RenderEvents([
+            new DesktopTurnEvent.ToolResult(
+                "bash",
+                new ToolResultView.TerminalCard(Output: "100%\rOK")),
+        ]);
+
+        var rows = window.FindControl<StackPanel>("Timeline")!
+            .Children
+            .OfType<TextBlock>()
+            .ToArray();
+        var result = Assert.Single(rows);
+        Assert.Equal("event-0-result", result.Name);
+
+        var runs = result.Inlines!.OfType<Run>().ToArray();
+        var run = Assert.Single(runs);
+        Assert.Equal("OK0%", run.Text);
+        Assert.Equal("Black", run.Foreground!.ToString());
+    }
+
+    [AvaloniaFact]
+    public void T2408TerminalResultRenderSgrRunsWithForeground()
+    {
+        var window = new MainWindow(new DesktopStatus("/tmp/ws", ["read"], Error: null));
+        window.RenderEvents([
+            new DesktopTurnEvent.ToolResult(
+                "bash",
+                new ToolResultView.TerminalCard(Output: "\u001b[31mred\u001b[0m plain")),
+        ]);
+
+        var rows = window.FindControl<StackPanel>("Timeline")!
+            .Children
+            .OfType<TextBlock>()
+            .ToArray();
+        var result = Assert.Single(rows);
+        var runs = result.Inlines!.OfType<Run>().ToArray();
+
+        Assert.Equal(2, runs.Length);
+        Assert.Equal("red", runs[0].Text);
+        Assert.NotEqual("Black", runs[0].Foreground!.ToString());
+        Assert.Equal(" plain", runs[1].Text);
+        Assert.Equal("Black", runs[1].Foreground!.ToString());
+    }
+
+    [AvaloniaFact]
+    public void T2409BackspaceRedrawKeepsTheUncoveredColoredCell()
+    {
+        var window = new MainWindow(new DesktopStatus("/tmp/ws", ["read"], Error: null));
+        window.RenderEvents([
+            new DesktopTurnEvent.ToolResult(
+                "bash",
+                new ToolResultView.TerminalCard(Output: "\u001b[31mbad\u001b[0m\b\b\bok")),
+        ]);
+
+        var rows = window.FindControl<StackPanel>("Timeline")!
+            .Children
+            .OfType<TextBlock>()
+            .ToArray();
+        var result = Assert.Single(rows);
+        var runs = result.Inlines!.OfType<Run>().ToArray();
+
+        Assert.Equal(2, runs.Length);
+        Assert.Equal("ok", runs[0].Text);
+        Assert.Equal("Black", runs[0].Foreground!.ToString());
+        Assert.Equal("d", runs[1].Text);
+        Assert.NotEqual("Black", runs[1].Foreground!.ToString());
     }
 }

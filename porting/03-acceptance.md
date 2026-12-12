@@ -11975,3 +11975,8 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据：T2405 改为从代码行 `Inlines` 读 Run 文本（不再读 `Text`），新增 T2406 钉两行 gutter 为 ` 1  `/` 2  `、正文与换行 Run；`Dsh.Desktop.Tests` 定向 `MainWindowMarkdownSliceTests` **10 → 11/11（2/2 通过）**。
 - ⚠️ 首轮实测 T2406 仅因断言 `SolidColorBrush` 具体类型失败（实际是 `ImmutableSolidColorBrush`）；改为 `Foreground` 非空断言并重建后，补跑 **2/2 通过**，PENDING 已翻账。`Dsh.Desktop.Tests` 工程与 `Dsh.slnx` 均 **0 警告 0 错误**（桌面工程显式构建仍有 2 条已知 `AVLN5001`）。
 - ⚠️ 本片是 Avalonia 接线，不是 Markdown/代码高亮视觉等价；纯规则判据数不上浮为 UI 等价完成度。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。
+## §1029 终端输出 ANSI 行重放 Avalonia 接线：Headless 复测 PENDING（2026-12-12）
+- 侦察确认上游 `parseAnsiLines` 的消费点是 `TerminalBlock`；本仓 `ToolResultView.TerminalCard.Output` 已带原始 ANSI，但桌面时间线只显示“bash 的结果”。本刀把 `DesktopTimelineRow` 扩成携带卡片，视觉投影把 TerminalCard 输出按行重放成 `AnsiSpans`，`MainWindow` 用 `Run` 渲染文本/前景/背景/粗体/斜体。
+- 新增 `AnsiLineRules`：清洗 OSC/非 CSI/C0，按终端列模型重放 CR/BS/TAB/擦除，折叠跨行 SGR，切出带 `AnsiStyle` 的 run；基本色/256/真彩色与 reverse 有映射，不调用 anser、不产 DOM/CSS。
+- 判据：T1414–T1421（8 事实）在 `Dsh.Infra.Tests` **1217 → 1225/1225**；T2407–T2409 新增到 `MainWindowMarkdownSliceTests`。Headless 首轮 2/5，三条失败都是旧断言把无样式 Run 误当 `Foreground == null`（Avalonia 默认 `Black`），已改为“默认黑色 vs 非默认黑色”；修正后复跑命令被安全策略拦截，**Headless 复测与手工变异记 PENDING**。
+- `Dsh.slnx` 与桌面测试工程重建 **0 警告 0 错误**；本刀只接 TerminalCard 输出的 run 投影，不实现完整 TerminalBlock chrome/复制/折叠/head-tail、真实 anser 字面量或 CSS 装饰。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
