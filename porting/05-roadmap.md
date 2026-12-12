@@ -59424,3 +59424,8 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 单段纯文本增量仍原地改同一个 TextBlock；多块 Markdown 以行下标为单位整组替换，避免旁边的用户行或完成行被连带重画。
 判据 T2592–T2597 与 T2405，Host 101 → **107/107**、Desktop 9 → **10/10**（定向 6/6）；手工变异 **19/19 RED**（M2104–M2122），M2122 以 T2384 为有效判据。
 下一步可继续补视觉细节或回到剩余语义切片，都不必等 B5 全量完成。
+### 1026. 代码高亮 span 投影纯规则
+
+`HighlightSpanRules` 从 `markdown/highlight.ts` 抽出 fontStyle 位到 italic/bold/text-decoration 的映射、underline 在 line-through 之前、空白 run 折叠、至少 1000 的明文回退与只裁 shiki 末尾终止空行；颜色与样式分离，不引 shiki 或 DOM。
+判据 T1393–T1400，`Dsh.Infra.Tests` 1196 → **1204/1204**，手工变异 17/17。
+下一步可继续补视觉细节或回到剩余语义切片，仍不必等 B5 全量完成。
