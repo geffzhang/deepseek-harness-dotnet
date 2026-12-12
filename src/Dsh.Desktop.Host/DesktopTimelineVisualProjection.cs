@@ -17,6 +17,7 @@ public enum DesktopVisualRowKind
     Math,
     Call,
     Result,
+    Read,
     Approval,
     ApprovalResult,
     Done,
@@ -33,6 +34,8 @@ public enum DesktopVisualRowKind
 /// <param name="CodeBlock">代码块的显示裁剪与行号投影；仅代码行携带。</param>
 /// <param name="AnsiSpans">终端输出这一行的样式 run；仅终端结果行携带。</param>
 /// <param name="CopyText">复制按钮写入的原始负载；与可见文本分开，保留 ANSI 与末尾换行。</param>
+/// <param name="ReadBlock">读文件结果的投影；仅 read 行携带。</param>
+/// <param name="ReadLines">读文件结果的行号与正文；仅 read 行携带。</param>
 public sealed record DesktopVisualRow(
     int TimelineIndex,
     long Sequence,
@@ -41,7 +44,9 @@ public sealed record DesktopVisualRow(
     string Text,
     CodeBlockProjection? CodeBlock = null,
     IReadOnlyList<AnsiTextSpan>? AnsiSpans = null,
-    string? CopyText = null)
+    string? CopyText = null,
+    ReadBlockView? ReadBlock = null,
+    IReadOnlyList<ReadBlockLine>? ReadLines = null)
 {
     /// <summary>控件名字与样式都用的稳定 token。</summary>
     public string StyleToken => Kind switch
@@ -57,6 +62,7 @@ public sealed record DesktopVisualRow(
         DesktopVisualRowKind.Math => "math",
         DesktopVisualRowKind.Call => "call",
         DesktopVisualRowKind.Result => "result",
+        DesktopVisualRowKind.Read => "read",
         DesktopVisualRowKind.Approval => "approval",
         DesktopVisualRowKind.ApprovalResult => "approval-result",
         DesktopVisualRowKind.Done => "done",
@@ -94,6 +100,28 @@ public static class DesktopTimelineVisualProjection
 
         if (row.Kind != DesktopTimelineRowKind.Stream)
         {
+            if (row.Kind == DesktopTimelineRowKind.Result
+                && row.Card is ToolResultView.ReadCard read)
+            {
+                var readLines = read.Lines
+                    .Select(line => new ReadBlockLine(line.Number, line.Text))
+                    .ToArray();
+                var projection = ReadBlockRules.Project(
+                    readLines,
+                    read.TotalLines,
+                    (shown, total) => $"显示 {shown} / {total} 行");
+                var text = projection.StatusVisible ? projection.StatusText + "\n" : string.Empty;
+                text += string.Join("\n", readLines.Select(line => line.Text));
+                return [new DesktopVisualRow(
+                    timelineIndex,
+                    row.Sequence,
+                    row.Kind,
+                    DesktopVisualRowKind.Read,
+                    text,
+                    CopyText: projection.CopyEnabled ? projection.CopyText : null,
+                    ReadBlock: projection,
+                    ReadLines: readLines)];
+            }
             if (row.Kind == DesktopTimelineRowKind.Result
                 && row.Card is ToolResultView.TerminalCard terminal
                 && !string.IsNullOrEmpty(terminal.Output))

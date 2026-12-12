@@ -496,6 +496,27 @@ public sealed partial class MainWindow : Window
     /// <summary>终端输出按样式 run 落盘，代码块按灰色行号 Run + 正文 Run 落盘，其它仍是单个文本。</summary>
     private static void ApplyVisualText(TextBlock block, DesktopVisualRow visual)
     {
+        if (visual.ReadBlock is { } read && visual.ReadLines is { Count: > 0 } readLines)
+        {
+            block.Text = string.Empty;
+            block.Inlines ??= new InlineCollection();
+            if (read.StatusVisible && read.StatusText is { } status)
+            {
+                block.Inlines.Add(new Run { Text = status + "\n", Foreground = Brushes.Gray });
+            }
+            for (var index = 0; index < readLines.Count; index += 1)
+            {
+                var line = readLines[index];
+                var gutter = line.Number
+                    .ToString(CultureInfo.InvariantCulture)
+                    .PadLeft(read.GutterDigits) + "  ";
+                block.Inlines.Add(new Run { Text = gutter, Foreground = Brushes.Gray });
+                block.Inlines.Add(new Run { Text = line.Text });
+                if (index + 1 < readLines.Count) block.Inlines.Add(new Run { Text = "\n" });
+            }
+            return;
+        }
+
         if (visual.AnsiSpans is { } spans)
         {
             block.Text = string.Empty;

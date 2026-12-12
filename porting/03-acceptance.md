@@ -11986,3 +11986,8 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `AvaloniaDesktopClipboard` 在 Avalonia 12 下从 `TopLevel.Clipboard` 取宿主剪贴板；测试注入假实现，不碰真实系统剪贴板。
 - 判据 T2410–T2412（3 个事实）：`MainWindowCopyTests` **3/3 通过**。T2410 钉写入原始 ANSI 负载并切成“已复制”；T2411 钉拒绝写入保持“复制”；T2412 钉提示窗口内重复点击不再写。桌面测试工程重建 0 警告 0 错误（显式构建仍有 2 条已知 `AVLN5001`）。⚠️ 手工变异未跑，记 PENDING。
 - ⚠️ 本片只接终端/代码行的复制按钮与反馈，不做完整 TerminalBlock/CodeBlock chrome、复制文案国际化、head/tail 截断或 DOM/CSS 等价。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
+## §1031 ReadBlock 读文件结果视觉接入（2026-12-12）
+- 侦察：`ReadBlockRules` 已有窗口状态、行号位数、复制门与折叠指标，`ToolResultView.ReadCard` 也带 `Lines`/`TotalLines`，但桌面时间线此前只显示“读取 path（N 行）”。本刀把它接成具体控件行。
+- `DesktopVisualRow` 新增 `ReadBlockView? ReadBlock` 与 `ReadLines`；`DesktopTimelineVisualProjection` 对 `ReadCard` 调 `ReadBlockRules.Project`，产出带稳定 token `read` 的视觉行。`MainWindow` 用灰色状态 Run、灰色行号 Run、正文 Run 与换行 Run 渲染；复制按钮写入不带行号的 `CopyText`，空文件不生成按钮。
+- 判据 T2413–T2415（3 个事实）：`MainWindowReadBlockTests` **3/3 通过**。T2413 钉窗口状态 `显示 2 / 5 行`、3 位行号与原始复制负载；T2414 钉完整读取不写 status；T2415 钉空读取无复制按钮。桌面测试工程重建 0 警告 0 错误（显式构建仍有 2 条已知 `AVLN5001`）。⚠️ 手工变异未跑，记 PENDING。
+- ⚠️ 本片只做读文件结果的最小视觉行，不做语法高亮、折叠按钮、CodeToolbar、wrap 切换或 DOM/CSS 等价。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
