@@ -11963,3 +11963,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T1393–T1400（8 个事实）；`Dsh.Infra.Tests` **1196 → 1204/1204**；手工变异 **17/17 RED**（M2123–M2139）；`Dsh.slnx` 构建 **0 警告 0 错误**。
 - ⚠️ M2123 首轮假绿：判据引用了被测常量，改为同时钉字面量 1000 后转红；M2136 首轮锚点重复命中 2 处，改为唯一多行锚点后转红。冷构建后全量首跑 T502 偶发红，单跑与整份重跑 **1204/1204**。
 - ⚠️ 本片只落可复用 span 规则，不实现真实 tokenization、shiki 高亮、主题 CSS、React 渲染或 DOM/浏览器 API；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
+## §1027 client/ui-primitives 后续：固定色板装饰图案投影纯规则（2026-12-12）
+- 判重：先查 §522/§524，`rankByName` 与 `relativeTime` 已落；`plugin-artwork`/`guide-artwork` 尚无对应规则，选为下一片。
+- 新增 `FixedPaletteArtworkRules`/`FixedPaletteArtworkKind`/`ArtworkCanvasProjection`/`ArtworkPaintProjection`：七支 artwork 的 36×36 画布、默认尺寸、className、guide aria-hidden、useId 冒号清洗与 `dsh_plugin_art_` 前缀、描边/填充/渐变/rect opacity/clipPath 引用投影；`AllReferencesResolve` 证明 url(#…) 全落本实例 def id。
+- 判据 T1401–T1413（13 个事实）；`Dsh.Infra.Tests` **1204 → 1217/1217**；手工变异 **23/23 RED**（M2140–M2162）；`Dsh.slnx` 构建 **0 警告 0 错误**。
+- ⚠️ 首轮变异脚本的失败 ID 正则写成 `T14\d{3}`，只拿到 RED verdict 没拿到判据 ID；修正为 `T14\d{2}` 并重跑 23/23 RED，恢复后重编并全量复绿。测试初版还撞 xUnit2031（Where 后再 Single），已改为 `Assert.Single(collection, predicate)`。
+- ⚠️ 本片只落可投影结构/配色/引用规则，不复制 SVG path 数据，不实现 React useId/DOM 插入、clipPath 几何、conic-gradient 绘制或 CSS；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。

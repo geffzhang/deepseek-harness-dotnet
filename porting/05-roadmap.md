@@ -59429,3 +59429,8 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 `HighlightSpanRules` 从 `markdown/highlight.ts` 抽出 fontStyle 位到 italic/bold/text-decoration 的映射、underline 在 line-through 之前、空白 run 折叠、至少 1000 的明文回退与只裁 shiki 末尾终止空行；颜色与样式分离，不引 shiki 或 DOM。
 判据 T1393–T1400，`Dsh.Infra.Tests` 1196 → **1204/1204**，手工变异 17/17。
 下一步可继续补视觉细节或回到剩余语义切片，仍不必等 B5 全量完成。
+### 1027. 固定色板装饰图案投影纯规则
+
+`FixedPaletteArtworkRules` 把 guide/plugin 七支 artwork 收成 36×36 画布、默认尺寸、className、aria-hidden、每实例 def id 与描边/填充/渐变/引用闭合的可判据投影；不复制 SVG path，不落 React/DOM/CSS 与绘制几何。
+判据 T1401–T1413，`Dsh.Infra.Tests` 1204 → **1217/1217**，手工变异 23/23。
+下一步可继续补剩余视觉/语义切片，仍不必等 B5 全量完成。
