@@ -20,6 +20,7 @@ public enum DesktopVisualRowKind
     Read,
     Search,
     Diff,
+    Web,
     Approval,
     ApprovalResult,
     Done,
@@ -67,6 +68,7 @@ public sealed record DesktopVisualRow(
         DesktopVisualRowKind.Read => "read",
         DesktopVisualRowKind.Search => "search",
         DesktopVisualRowKind.Diff => "diff",
+        DesktopVisualRowKind.Web => "web",
         DesktopVisualRowKind.Approval => "approval",
         DesktopVisualRowKind.ApprovalResult => "approval-result",
         DesktopVisualRowKind.Done => "done",
@@ -125,6 +127,16 @@ public static class DesktopTimelineVisualProjection
                     CopyText: projection.CopyEnabled ? projection.CopyText : null,
                     ReadBlock: projection,
                     ReadLines: readLines)];
+            }
+            if (row.Kind == DesktopTimelineRowKind.Result
+                && row.Card is ToolResultView.WebSearchCard webSearch)
+            {
+                return [WebSearchVisual(row, timelineIndex, webSearch)];
+            }
+            if (row.Kind == DesktopTimelineRowKind.Result
+                && row.Card is ToolResultView.WebFetchCard webFetch)
+            {
+                return [WebFetchVisual(row, timelineIndex, webFetch)];
             }
             if (row.Kind == DesktopTimelineRowKind.Result
                 && row.Card is ToolResultView.DiffCard diff)
@@ -240,6 +252,50 @@ public static class DesktopTimelineVisualProjection
         }
 
         return visuals;
+    }
+
+    private static DesktopVisualRow WebSearchVisual(
+        DesktopTimelineRow row,
+        int timelineIndex,
+        ToolResultView.WebSearchCard card)
+    {
+        var view = WebBlockRules.ProjectSearch(card.Answer, card.Sources.Count, card.Truncated);
+        var lines = new List<string>();
+        if (view.AnswerVisible) lines.Add(card.Answer!);
+        if (view.Empty) lines.Add("未找到结果");
+        if (view.SourcesVisible)
+        {
+            for (var index = 0; index < card.Sources.Count; index += 1)
+            {
+                var source = card.Sources[index];
+                lines.Add($"{WebBlockRules.SourceOrdinal(index)}. {WebLinkRules.LinkLabel(source.Url, source.Title)}");
+                if (WebBlockRules.SnippetVisible(source.Snippet)) lines.Add(source.Snippet!);
+                if (WebBlockRules.PublishedVisible(source.PublishedAt)) lines.Add(source.PublishedAt!);
+            }
+        }
+        if (view.TruncatedVisible) lines.Add("来源已截断");
+        return new DesktopVisualRow(
+            timelineIndex,
+            row.Sequence,
+            row.Kind,
+            DesktopVisualRowKind.Web,
+            string.Join('\n', lines));
+    }
+
+    private static DesktopVisualRow WebFetchVisual(
+        DesktopTimelineRow row,
+        int timelineIndex,
+        ToolResultView.WebFetchCard card)
+    {
+        var view = WebBlockRules.ProjectFetch("HTTP", card.StatusCode, card.Truncated);
+        var lines = new List<string> { WebLinkRules.LinkLabel(card.Url, null), view.StatusText };
+        if (view.TruncatedVisible) lines.Add("内容已截断");
+        return new DesktopVisualRow(
+            timelineIndex,
+            row.Sequence,
+            row.Kind,
+            DesktopVisualRowKind.Web,
+            string.Join('\n', lines));
     }
 
     private const int DiffMaxLines = 16;

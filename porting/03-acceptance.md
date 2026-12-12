@@ -12002,3 +12002,8 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `DesktopVisualRowKind` 新增 `Diff`，稳定 token `diff`。`DesktopTimelineVisualProjection` 用 `WorkspaceTextComparisonRules` 生成 hunk、用 `DiffBlockRules` 分类/去标记/生成复制前缀，输出 `+added -removed` 摘要、可见行、隐藏计数与完整复制负载；MainWindow 复用既有 TextBlock 与复制按钮链。
 - 判据 T2419–T2421（3 个事实）：T2419 钉新建文件的总数、path 与 `+ ` 前缀复制；T2420 钉替换的上下文与 `+1 -1`；T2421 钉 21 行 / 上限 16 时隐藏 5 行，而复制仍含头部裁剪掉的全部新增行。定向 **3/3 通过**，恢复变异后 `Dsh.Desktop.Tests` 全量 **26/26 通过**。
 - 手工变异两条：`CopyText` 改成 `"mutated"` ⇒ T2419–T2421 **3/3 RED**；摘要交换增删计数 ⇒ T2419/T2421 RED、T2420 对照绿（1/1 平局不判别）。恢复源码并重编后复绿。本片不做 CodeToolbar、语法高亮、真实 shiki、wrap/折叠按钮与 DOM/CSS 等价；纯规则测试数不上浮为 UI 等价完成度。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。
+## §1034 WebBlock 搜索与抓取结果视觉接入（2026-12-12）
+- 侦察：上游 `WebBlock.tsx` 有 search/fetch 两形状、answer/sources、1-based 引用序号、安全外链标签、空结果、截断标记与 HTTP 状态；本仓 `WebBlockRules`/`WebLinkRules` 已有纯规则，但桌面时间线此前只显示“web_search/web_fetch 的结果”。
+- `DesktopVisualRowKind` 新增 `Web`，稳定 token `web`。`DesktopTimelineVisualProjection` 调 `WebBlockRules.ProjectSearch/ProjectFetch` 决定 answer、来源列表、空态、截断与状态行；用 `WebLinkRules.LinkLabel` 把 title/hostname/原 URL 落到可见文本，不生成外链控件。
+- 判据 T2422–T2424（3 个事实）：T2422 钉 answer、1-based 来源序号、title/hostname 标签、snippet/date 与来源截断；T2423 钉空搜索；T2424 钉 fetch 的 hostname、`HTTP 200` 与内容截断。定向 **3/3 通过**，恢复变异后 `Dsh.Desktop.Tests` 全量 **29/29 通过**。
+- 手工变异两条：来源序号改成 0-based ⇒ T2422 RED、其余对照绿；fetch 状态改成 `HTTP 0` ⇒ T2424 RED、其余对照绿。恢复源码并重编后复绿。本片不做外链跳转、MarkdownText、图标与 DOM/CSS 等价；纯规则测试数不上浮为 UI 等价完成度。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。

@@ -59465,3 +59465,9 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 按具体控件继续落“规则—接线—Headless 判据”：用 `WorkspaceTextComparisonRules` 生成有界 hunk，`DiffBlockRules` 负责行分类、前缀与折叠算术，`DiffCard` 接成带 `diff` token 的桌面视觉行。
 判据 T2419–T2421，**3/3 通过**：新建文件、替换上下文、21 行裁剪但复制完整。变异两条：复制负载换 `"mutated"` ⇒ 3/3 RED；增删摘要交换 ⇒ 不平局的两条 RED。恢复重编后桌面测试 **26/26 通过**。不做 CodeToolbar、语法高亮、wrap/折叠按钮、DOM/CSS 等价。
 下一步可回到代码高亮/ANSI 等更高影响缺口，或继续 WebBlock，仍不等 B5 全量完成。
+
+### 1034. WebBlock 搜索与抓取结果视觉接入
+
+按具体控件继续落“规则—接线—Headless 判据”：`WebBlockRules.ProjectSearch/ProjectFetch` 决定 answer、来源序号、空态、截断与 HTTP 状态，`WebLinkRules.LinkLabel` 产出 title/hostname/原 URL 可见标签；`WebSearchCard`/`WebFetchCard` 接成带 `web` token 的桌面视觉行，不生成外链控件。
+判据 T2422–T2424，**3/3 通过**：1-based 来源序号与标签、空搜索、fetch 状态与截断。手工变异两条：序号改 0-based ⇒ T2422 RED、对照绿；状态写死 `HTTP 0` ⇒ T2424 RED、对照绿。恢复重编后桌面测试 **29/29 通过**。不做外链跳转、MarkdownText、图标、DOM/CSS 等价。
+下一步可回到 Markdown/代码高亮等更高影响缺口，或继续其他控件视觉接入，不等 B5 全量完成。
