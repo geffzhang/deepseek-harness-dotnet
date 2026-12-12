@@ -11975,20 +11975,20 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据：T2405 改为从代码行 `Inlines` 读 Run 文本（不再读 `Text`），新增 T2406 钉两行 gutter 为 ` 1  `/` 2  `、正文与换行 Run；`Dsh.Desktop.Tests` 定向 `MainWindowMarkdownSliceTests` **10 → 11/11（2/2 通过）**。
 - ⚠️ 首轮实测 T2406 仅因断言 `SolidColorBrush` 具体类型失败（实际是 `ImmutableSolidColorBrush`）；改为 `Foreground` 非空断言并重建后，补跑 **2/2 通过**，PENDING 已翻账。`Dsh.Desktop.Tests` 工程与 `Dsh.slnx` 均 **0 警告 0 错误**（桌面工程显式构建仍有 2 条已知 `AVLN5001`）。
 - ⚠️ 本片是 Avalonia 接线，不是 Markdown/代码高亮视觉等价；纯规则判据数不上浮为 UI 等价完成度。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；差异账沿用 377 条，仍停在 §807。
-## §1029 终端输出 ANSI 行重放 Avalonia 接线：Headless 复测 5/5 通过，变异 PENDING（2026-12-12）
+## §1029 终端输出 ANSI 行重放 Avalonia 接线：Headless 与变异完成（2026-12-12）
 - 侦察确认上游 `parseAnsiLines` 的消费点是 `TerminalBlock`；本仓 `ToolResultView.TerminalCard.Output` 已带原始 ANSI，但桌面时间线只显示“bash 的结果”。本刀把 `DesktopTimelineRow` 扩成携带卡片，视觉投影把 TerminalCard 输出按行重放成 `AnsiSpans`，`MainWindow` 用 `Run` 渲染文本/前景/背景/粗体/斜体。
 - 新增 `AnsiLineRules`：清洗 OSC/非 CSI/C0，按终端列模型重放 CR/BS/TAB/擦除，折叠跨行 SGR，切出带 `AnsiStyle` 的 run；基本色/256/真彩色与 reverse 有映射，不调用 anser、不产 DOM/CSS。
-- 判据：T1414–T1421（8 事实）在 `Dsh.Infra.Tests` **1217 → 1225/1225**；T2407–T2409 新增到 `MainWindowMarkdownSliceTests`。Headless 首轮 2/5，三条失败都是旧断言把无样式 Run 误当 `Foreground == null`（Avalonia 默认 `Black`），已改为“默认黑色 vs 非默认黑色”；修正后定向补跑 `MainWindowMarkdownSliceTests` **5/5 通过**（其中 T2407–T2409 3/3），Headless 复测已翻账；手工变异仍记 PENDING。
+- 判据：T1414–T1421（8 事实）在 `Dsh.Infra.Tests` **1217 → 1225/1225**；T2407–T2409 新增到 `MainWindowMarkdownSliceTests`。Headless 首轮 2/5，三条失败都是旧断言把无样式 Run 误当 `Foreground == null`（Avalonia 默认 `Black`），已改为“默认黑色 vs 非默认黑色”；修正后定向补跑 `MainWindowMarkdownSliceTests` **5/5 通过**（其中 T2407–T2409 3/3）。手工变异把前景映射改成永假条件后 **T2408/T2409 RED、T2405–T2407 对照绿**；恢复源码并重编后 `Dsh.Desktop.Tests` **20/20 通过**。
 - `Dsh.slnx` 与桌面测试工程重建 **0 警告 0 错误**；本刀只接 TerminalCard 输出的 run 投影，不实现完整 TerminalBlock chrome/复制/折叠/head-tail、真实 anser 字面量或 CSS 装饰。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
 ## §1030 时间线复制按钮与剪贴板接缝（2026-12-12）
 - 侦察确认上游复制反馈是 `useCopyFeedback`：1 秒成功提示、写入在途合并、拒绝静默；本仓已有 `CardCopyFeedback`/`ClipboardWriteRules`，但桌面没有复制按钮，也没有可注入的剪贴板接缝。
 - `DesktopVisualRow` 新增 `CopyText`：终端结果行带原始 `TerminalCard.Output`（保留 ANSI 与末尾换行），代码块行带 `TrimmedCode`。`MainWindow` 为有负载的视觉行加 `Button`，通过 `IDesktopClipboard` 写入，复用 `CardCopyFeedback` 的在途合并与 1 秒提示。
 - `AvaloniaDesktopClipboard` 在 Avalonia 12 下从 `TopLevel.Clipboard` 取宿主剪贴板；测试注入假实现，不碰真实系统剪贴板。
-- 判据 T2410–T2412（3 个事实）：`MainWindowCopyTests` **3/3 通过**。T2410 钉写入原始 ANSI 负载并切成“已复制”；T2411 钉拒绝写入保持“复制”；T2412 钉提示窗口内重复点击不再写。桌面测试工程重建 0 警告 0 错误（显式构建仍有 2 条已知 `AVLN5001`）。⚠️ 手工变异未跑，记 PENDING。
+- 判据 T2410–T2412（3 个事实）：`MainWindowCopyTests` **3/3 通过**。T2410 钉写入原始 ANSI 负载并切成“已复制”；T2411 钉拒绝写入保持“复制”；T2412 钉提示窗口内重复点击不再写。桌面测试工程重建 0 警告 0 错误（显式构建仍有 2 条已知 `AVLN5001`）。手工变异把剪贴板写入负载换成 `"mutated"` 后 **T2410–T2412 3/3 RED**；恢复源码并重编后 `Dsh.Desktop.Tests` **20/20 通过**。⚠️ 首轮只改 `CardCopyFeedback.Copy` 的负载是假绿：真正写剪贴板的是另一行，必须改 `WriteTextAsync` 实参。
 - ⚠️ 本片只接终端/代码行的复制按钮与反馈，不做完整 TerminalBlock/CodeBlock chrome、复制文案国际化、head/tail 截断或 DOM/CSS 等价。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
 ## §1031 ReadBlock 读文件结果视觉接入（2026-12-12）
 - 侦察：`ReadBlockRules` 已有窗口状态、行号位数、复制门与折叠指标，`ToolResultView.ReadCard` 也带 `Lines`/`TotalLines`，但桌面时间线此前只显示“读取 path（N 行）”。本刀把它接成具体控件行。
 - `DesktopVisualRow` 新增 `ReadBlockView? ReadBlock` 与 `ReadLines`；`DesktopTimelineVisualProjection` 对 `ReadCard` 调 `ReadBlockRules.Project`，产出带稳定 token `read` 的视觉行。`MainWindow` 用灰色状态 Run、灰色行号 Run、正文 Run 与换行 Run 渲染；复制按钮写入不带行号的 `CopyText`，空文件不生成按钮。
-- 判据 T2413–T2415（3 个事实）：`MainWindowReadBlockTests` **3/3 通过**。T2413 钉窗口状态 `显示 2 / 5 行`、3 位行号与原始复制负载；T2414 钉完整读取不写 status；T2415 钉空读取无复制按钮。桌面测试工程重建 0 警告 0 错误（显式构建仍有 2 条已知 `AVLN5001`）。⚠️ 手工变异未跑，记 PENDING。
+- 判据 T2413–T2415（3 个事实）：`MainWindowReadBlockTests` **3/3 通过**。T2413 钉窗口状态 `显示 2 / 5 行`、3 位行号与原始复制负载；T2414 钉完整读取不写 status；T2415 钉空读取无复制按钮。桌面测试工程重建 0 警告 0 错误（显式构建仍有 2 条已知 `AVLN5001`）。手工变异两条：状态 Run 条件永假 ⇒ **T2413 RED/T2414–T2415 对照绿**；行号宽度改 1 位 ⇒ **T2413/T2414 RED**。恢复源码并重编后 `Dsh.Desktop.Tests` **20/20 通过**。
 - ⚠️ 本片只做读文件结果的最小视觉行，不做语法高亮、折叠按钮、CodeToolbar、wrap 切换或 DOM/CSS 等价。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
 - 修正旧判据兼容：§1025 留下的 T2384 仍按“读取 path（N 行）”摘要读 `TextBlock.Text`，而 ReadBlock 现在走 `Inlines`；文本读取改为有 Run 时拼 Run、否则读 Text，并把期望改成 `  1  hello\n  2  world`。`Dsh.Desktop.Tests` 全量 **20/20 通过**。

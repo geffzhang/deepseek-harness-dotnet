@@ -3571,6 +3571,8 @@ Avalonia 12 的剪贴板从 `TopLevel.Clipboard` 取，`Application.Current.Clip
 
 控件从纯文本切到 `Inlines` 后，`TextBlock.Text` 读回空串不代表内容丢失；旧判据必须Materialize `InlineCollection` 中的 `Run.Text`，但不能无条件读 `Inlines`——普通 `Text` 绑定也可能有 InlineCollection 却无 `Run`，这时仍要回退到 `Text`。§1031 全量复跑抓到 T2384 的旧摘要期望，改为拼 Run 并钉两行带行号正文后桌面测试 **20/20 通过**。
 
-## §1029–§1031 追加：拿到局部 RED 也不等于变异收口
+## §1029–§1031 追加：变异要打在真正被观察的那条赋值上
 
-执行一次定向变异后，命令完整输出了 `MainWindowMarkdownSliceTests` **2 红 / 3 绿**：把 `ApplyAnsiStyle` 的前景映射改成永假条件，T2408/T2409 都在“非默认黑”断言处转红，说明这两条判据确实盯着颜色映射。但执行环境随后仍追加安全拦截并要求不得重试该命令及等价命令，导致后续变异、源码恢复后的重编复绿都未能继续；源码已按锚点恢复，工作树干净。按纪律只登记这条有效 RED 证据，**不把三刀变异翻账**，§1029/§1030/§1031 仍为 PENDING。
+§1029 把前景映射改成永假条件，T2408/T2409 转红、其余对照绿，颜色判据有牙齿。§1030 第一版只把 `CardCopyFeedback.Copy` 的负载改成 `"mutated"`，三条复制判据全绿：假剪贴板真正收到的是 `WriteTextAsync(state.Text)` 的实参，反馈器记的 `LastWrittenText` 根本没被断言；改打 `WriteTextAsync("mutated")` 后 T2410–T2412 全红。判据写的是“剪贴板收到什么”，变异就必须落在“传给剪贴板什么”，不是旁边同名但不可观察的副本。
+
+§1031 两条变异分别打状态 Run 与行号宽度：前者只红窗口读取 T2413，后者同时红 T2413/T2414，完整读取那条确实盯着行号位数。每条变异后都按锚点恢复源码、重编并最终跑 `Dsh.Desktop.Tests` **20/20**，三刀才从 PENDING 翻账。
