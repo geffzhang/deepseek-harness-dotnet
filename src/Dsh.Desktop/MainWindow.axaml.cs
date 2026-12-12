@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
     private readonly DesktopTimelineProjector _timeline = new();
     private readonly IDesktopClipboard _clipboard;
     private readonly ICodeHighlightTokenizer _tokenizer;
+    private readonly Dictionary<int, StreamingHighlightSession> _streamSessions = [];
     private readonly List<List<Control>> _visualRows = [];
 
     /// <summary>建一个未启动状态的主窗口（XAML 预览器用）。</summary>
@@ -266,6 +267,7 @@ public sealed partial class MainWindow : Window
         _sessionSubscription = null;
         var generation = ++_bindingGeneration;
         _timeline.Reset();
+        _streamSessions.Clear();
         _visualRows.Clear();
         Timeline.Children.Clear();
 
@@ -342,6 +344,7 @@ public sealed partial class MainWindow : Window
     {
         ArgumentNullException.ThrowIfNull(events);
         _timeline.Reset();
+        _streamSessions.Clear();
         _visualRows.Clear();
         Timeline.Children.Clear();
 
@@ -358,7 +361,14 @@ public sealed partial class MainWindow : Window
     {
         foreach (var mutation in mutations)
         {
-            var visuals = DesktopTimelineVisualProjection.Project(mutation.Row, mutation.RowIndex, tokenizer: _tokenizer);
+            var session = mutation.Row.Kind == DesktopTimelineRowKind.Stream
+                ? GetStreamSession(mutation.RowIndex)
+                : null;
+            var visuals = DesktopTimelineVisualProjection.Project(
+                mutation.Row,
+                mutation.RowIndex,
+                tokenizer: _tokenizer,
+                streamingSession: session);
             if (mutation.Kind == DesktopTimelineMutationKind.Append)
             {
                 AddVisualRows(visuals);
@@ -368,6 +378,15 @@ public sealed partial class MainWindow : Window
                 ReplaceVisualRows(mutation.RowIndex, visuals);
             }
         }
+    }
+
+    /// <summary>同一模型行的代码块共用一份流式会话，增量只 tokenize 新段。</summary>
+    private StreamingHighlightSession GetStreamSession(int rowIndex)
+    {
+        if (_streamSessions.TryGetValue(rowIndex, out var session)) return session;
+        session = new StreamingHighlightSession(new CodeHighlightTokenizerAdapter(_tokenizer));
+        _streamSessions[rowIndex] = session;
+        return session;
     }
 
     private void AddVisualRows(IReadOnlyList<DesktopVisualRow> visuals)

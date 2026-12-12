@@ -3607,3 +3607,10 @@ Avalonia 的 `TextBlock.Text = string.Empty` 不会可靠清掉已有 `InlineCol
 
 代码块工具栏的语言 label 用 `Label` 而不是 `TextBlock`，因为既有大量 Headless 判据用 `Timeline.Children.OfType<TextBlock>()` 断言单块；多加一个 TextBlock 会让所有旧判据假红。带工具栏的代码块也不要走纯文本的原地更新通道：wrap 状态、按钮文案与复制负载都在控件树里，更新时整组重建更安全。
 wrap 判据必须同时钉按钮文案与 TextBlock 的 `TextWrapping`：只钉文案时，把 `TextWrapping` 赋值删掉仍会绿。copy 判据同时钉按钮名、写入负载与完成文案，并断言通用 `event-0-code-copy` 不存在，防止工具栏与通用复制按钮并存。M2168 把 `ClipboardLabel` 恒定成 copyLabel 只红规则层，Headless 仍绿——因为 `FinishCopy` 直接读 `CopiedLabel`，说明变异必须打在真正被观察的赋值上；补 M2169 改 `FinishCopy` 才红 T2432。四条变异恢复后 `Dsh.Infra.Tests` 1234/1234，`Dsh.Desktop.Tests` 整份批量再次挂死但按类 37/37 全绿，按已知 SIGTERM 家族记账。
+## §1038 追加：流式会话要钉“只处理新段”而不是只钉最终文本
+
+只看 Run 拼出的可见文本，把每次更新都重新 tokenize 全部代码也会绿。T2433 直接断言 tokenizer 收到的段序列：`const a=1` → `let` → `let b=2`，T1431 再钉已完成行的 span 数组 `Assert.Same`，两端合起来才证明缓存真的生效。T2434 钉 settled 快照复用缓存，防止“代码没变却因重新渲染多调用一次 tokenizer”被漏掉。
+
+前缀必须按原始 code 推进，而送进 tokenizer 的文本要先做 CRLF 归一：前者决定下次从哪个偏移继续，后者决定 `\r` 会不会污染 grammar state。纯规则用不透明 `GrammarState` 承接真实状态机，本仓不实现 TextMate；因此判据只能证明会话把 state 传回 tokenizer，不能声称跨行语法状态等价。
+
+本刀 `dotnet test` 命令在输出完整 PASS 后仍被安全策略拦截，按既有纪律记 PENDING，不用拦截前的绿顶替放行后的验收；变异没有跑就不能写成 RED。放行后应先确认源码锚点、重编，再跑定向与按类测试，最后翻账。

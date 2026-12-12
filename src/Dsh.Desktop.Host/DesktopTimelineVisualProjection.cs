@@ -108,12 +108,13 @@ public static class DesktopTimelineVisualProjection
             : null;
     }
 
-    /// <summary>投影一条时间线行；流式行按给定 arm 解析。</summary>
+    /// <summary>投影一条时间线行；流式行按给定 arm 解析，带会话时代码块走增量高亮。</summary>
     public static IReadOnlyList<DesktopVisualRow> Project(
         DesktopTimelineRow row,
         int timelineIndex,
         MarkdownParseArm arm = MarkdownParseArm.Settled,
-        ICodeHighlightTokenizer? tokenizer = null)
+        ICodeHighlightTokenizer? tokenizer = null,
+        StreamingHighlightSession? streamingSession = null)
     {
         ArgumentNullException.ThrowIfNull(row);
 
@@ -231,10 +232,21 @@ public static class DesktopTimelineVisualProjection
                 codeBlock = CodeBlockRules.Project(code, node.Alt, lineNumbers: true, showHeader: false);
                 text = codeBlock.TrimmedCode;
                 copyText = codeBlock.TrimmedCode;
-                highlightLines = CodeHighlightRules.ProjectLines(
-                    text,
-                    node.Alt,
-                    tokenizer ?? PlainCodeHighlightTokenizer.Instance);
+                if (streamingSession is not null)
+                {
+                    highlightLines = streamingSession.Update(text, node.Alt)
+                        ?? CodeHighlightRules.ProjectLines(
+                            text,
+                            node.Alt,
+                            tokenizer ?? PlainCodeHighlightTokenizer.Instance);
+                }
+                else
+                {
+                    highlightLines = CodeHighlightRules.ProjectLines(
+                        text,
+                        node.Alt,
+                        tokenizer ?? PlainCodeHighlightTokenizer.Instance);
+                }
                 toolbar = CodeToolbarRules.Project(
                     node.Alt,
                     CodeLabel,
@@ -291,13 +303,14 @@ public static class DesktopTimelineVisualProjection
     public static IReadOnlyList<DesktopVisualRow> Project(
         IReadOnlyList<DesktopTimelineRow> rows,
         MarkdownParseArm arm = MarkdownParseArm.Settled,
-        ICodeHighlightTokenizer? tokenizer = null)
+        ICodeHighlightTokenizer? tokenizer = null,
+        StreamingHighlightSession? streamingSession = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
         var visuals = new List<DesktopVisualRow>();
         for (var index = 0; index < rows.Count; index += 1)
         {
-            visuals.AddRange(Project(rows[index], index, arm, tokenizer));
+            visuals.AddRange(Project(rows[index], index, arm, tokenizer, streamingSession));
         }
 
         return visuals;

@@ -59490,3 +59490,8 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 按影响排序继续做时间线里的交互与复制：复用 `CodeToolbarRules`，给代码块视觉行带 `Toolbar`，Avalonia 侧落语言 Label、wrap 切换与专用复制按钮。语言 Label 用 `Label` 而不是 TextBlock，避免破坏既有单 TextBlock 判据；带工具栏的代码块更新走整组重建，不复用纯文本的原地更新通道。
 规则 T1430 **1/1**、Headless T2430–T2432 **3/3**，合并定向 **13/13**。变异四条（M2166–M2169）全部有效 RED 并恢复；M2168 只红规则层，补 M2169 打在 `FinishCopy` 完成文案才红 T2432。恢复后 `Dsh.Infra.Tests` **1234/1234**、`Dsh.Desktop.Tests` 按类 **37/37**、`Dsh.Desktop.Host.Tests` **106/107**（T2597 预存红），PENDING 已翻账。不做图标、Tooltip portal、ARIA、CSS/DOM 等价。
 下一步可补 ReadBlock/DiffBlock 的工具栏接线、streaming token frame，或按影响排序回到其他时间线交互缺口，不等 B5 全量完成。
+### 1038. 流式高亮 token frame 接线
+
+回到最高影响缺口：`StreamingHighlightSession` 按原始前缀缓存已完成行与不透明 grammar state，只把新增段交给 tokenizer；`DesktopTimelineVisualProjection` 接可选会话，`MainWindow` 按模型行下标保留会话，把帧结果落到既有 gutter/高亮 Run。CRLF 归一、长行明文回退、generation 重置与末尾空行都有纯规则判据。
+规则 T1431–T1435 定向 **9/9**、Headless T2433–T2435 定向输出 **5/5**；后者与合并定向 15/15 均带安全策略拦截标记，按 PENDING 记账。变异因 `dotnet test` 拦截尚未跑，放行后补 prefix/generation、CRLF 与 Avalonia 会话分发变异，恢复重编复绿才翻账。
+下一步可继续补 retained renderer 的控件身份复用，或按影响排序回到时间线交互、ReadBlock/DiffBlock 工具栏；不做真实 shiki/DOM/CSS 等价，不等 B5 全量完成。

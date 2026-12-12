@@ -72,11 +72,82 @@ public sealed class MainWindowCodeHighlightTests
         Assert.Equal(Colors.Black, Solid(runs[1]).Color);
     }
 
+    [AvaloniaFact]
+    public void T2433StreamingGrowthTokenizesOnlyTheNewlyCompletedSegment()
+    {
+        var tokenizer = new SegmentTokenizer();
+        var window = WindowWithTokenizer(tokenizer);
+        window.RenderEvents([
+            new DesktopTurnEvent.TextDelta("```ts\nconst a=1\nlet"),
+            new DesktopTurnEvent.TextDelta(" b=2"),
+        ]);
+
+        var code = Assert.Single(Rows(window));
+        var text = string.Concat(code.Inlines!.OfType<Run>().Select(run => run.Text));
+
+        Assert.Equal(["const a=1", "let", "let b=2"], tokenizer.Codes);
+        Assert.Contains("const a=1", text, StringComparison.Ordinal);
+        Assert.Contains("let b=2", text, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact]
+    public void T2434UnchangedSettledSnapshotReusesTheStreamingResult()
+    {
+        var tokenizer = new SegmentTokenizer();
+        var window = WindowWithTokenizer(tokenizer);
+        window.RenderEvents([
+            new DesktopTurnEvent.TextDelta("```ts\nconst a=1\nlet"),
+            new DesktopTurnEvent.TextDelta(" b=2"),
+            new DesktopTurnEvent.TextDelta("\n```"),
+        ]);
+
+        Assert.Equal(["const a=1", "let", "let b=2"], tokenizer.Codes);
+        Assert.Single(Rows(window));
+    }
+
+    [AvaloniaFact]
+    public void T2435UnknownFenceWithSessionStillSkipsTokenizer()
+    {
+        var tokenizer = new SegmentTokenizer();
+        var window = WindowWithTokenizer(tokenizer);
+        window.RenderEvents([new DesktopTurnEvent.TextDelta("```constructor\nx\n```")]);
+
+        Assert.Empty(tokenizer.Codes);
+        Assert.Single(Rows(window));
+    }
+
+    private static MainWindow WindowWithTokenizer(ICodeHighlightTokenizer tokenizer) =>
+        new(
+            new DesktopStatus("/tmp/ws", ["read"], Error: null),
+            null,
+            null,
+            null,
+            null,
+            tokenizer);
+
     private static IEnumerable<TextBlock> Rows(MainWindow window) =>
         window.FindControl<StackPanel>("Timeline")!.Children.OfType<TextBlock>();
 
     private static ISolidColorBrush Solid(Run run) =>
         Assert.IsAssignableFrom<ISolidColorBrush>(run.Foreground!);
+
+    private sealed class SegmentTokenizer : ICodeHighlightTokenizer
+    {
+        public List<string> Codes { get; } = [];
+
+        public IReadOnlyList<IReadOnlyList<HighlightToken>> Tokenize(string code, string grammar)
+        {
+            _ = grammar;
+            Codes.Add(code);
+            var lines = new List<IReadOnlyList<HighlightToken>>();
+            foreach (var line in code.Split('\n'))
+            {
+                lines.Add([new HighlightToken(line, "var(--shiki-token-keyword)")]);
+            }
+
+            return lines;
+        }
+    }
 
     private sealed class FakeTokenizer(IReadOnlyList<IReadOnlyList<HighlightToken>> lines)
         : ICodeHighlightTokenizer

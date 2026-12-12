@@ -2219,3 +2219,8 @@
 记录时间：2026-12-12（第 845 次刷新，§1037）。T1430 钉 `CodeToolbarRules.Project` 把 wrap/unwrap/copy/copied 原始文案与按钮可见性一起带进 `CodeToolbarView`。定向 **1/1 通过**，恢复变异后全量 **1234/1234**。M2166 语言门禁 ⇒ T1088/T1094/T1430 RED；M2167 wrap tooltip ⇒ T1089/T1095/T1430 RED；M2168 `ClipboardLabel` ⇒ T1090/T1095 RED，已按锚点恢复并重编复绿。
 | 37 | 0 | `Dsh.Desktop.Tests` 34 → 37（§1037 T2430–T2432；补跑复绿） |
 记录时间：2026-12-12（第 846 次刷新，§1037）。新增 `MainWindowCodeToolbarTests`：T2430 钉 `ts` 显示 `ts`、未知语言回退 `代码块` 与 banner 标记；T2431 钉 wrap 按钮 `取消自动换行/自动换行` 与 TextBlock `Wrap/NoWrap` 双态；T2432 钉代码块专用复制按钮写裁剪代码、显示 `复制成功`，且不再生成通用复制按钮。合并既有高亮/切片/复制判据定向 **13/13 通过**，桌面工程显式构建仍 2 条已知 AVLN5001。M2166 红 T2430，M2167 红 T2431；M2168 因 `FinishCopy` 直读 `CopiedLabel` 对 Headless 全绿，补 M2169 把完成文案写回 `CopyLabel` ⇒ T2432 RED。恢复后整份批量再次挂死，按类跑 14 个类 **37/37** 全绿；`Dsh.Desktop.Host.Tests` 仍 **106/107**（T2597 预存红）。PENDING 已翻账。
+| 1239 | 0 | `Dsh.Infra.Tests` 1234 → 1239（§1038 T1431–T1435；整份复跑 PENDING） |
+记录时间：2026-12-12（第 847 次刷新，§1038）。新增 `CodeHighlightRulesTests` 五个事实：T1431 钉已完成行 span 数组身份与 tokenizer 只收新段；T1432 钉 frame 的 appended/tail、同 generation 与替换后 +1；T1433 钉 CRLF 不进 tokenizer 与 span；T1434 钉末尾换行保留空行；T1435 钉 1000 字符长行明文且不推进 grammar state。定向 **9/9 通过**（含旧 T1426–T1429）。整份 `Dsh.Infra.Tests` 复跑因 `dotnet test` 被安全策略拦截，按 **PENDING**；变异未执行，不放行前不翻账。
+
+| 40 | 0 | `Dsh.Desktop.Tests` 37 → 40（§1038 T2433–T2435；PENDING） |
+记录时间：2026-12-12（第 848 次刷新，§1038）。`MainWindowCodeHighlightTests` 新增三个事实：T2433 钉流式两次 TextDelta 只把 `const a=1`、`let`、`let b=2` 三段交给 tokenizer，并把两行渲染到 Run；T2434 钉 settled 快照代码不变时复用会话结果、不新增 tokenizer 调用；T2435 钉未知语言带会话仍跳过 tokenizer。定向输出 **5/5 通过**，合并既有高亮/工具栏/切片/复制类输出 **15/15 通过**，但两条命令结尾都追加安全策略拦截，按 **PENDING** 记账。变异与放行后的复跑待补，桌面工程显式构建仍 2 条已知 AVLN5001。
