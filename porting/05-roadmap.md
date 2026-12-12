@@ -59403,3 +59403,10 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 `data-code-wrap` 只在有 toolbarLabels 时出现，不同于 §1001 `ReadBlockRules` 的总写字符串；toolbar 内部仍归 §999 `CodeToolbarRules`。
 判据 T1348–T1368，`Dsh.Infra.Tests` 1151 → **1172/1172**，手工变异 35/35。
 只落规则；shiki/流式高亮、DOM、clipboard、React portal 与 CSS 未落，不声称组件视觉等价。
+
+### 1023. client/ui-primitives：Markdown 子集解析纯规则
+
+`MarkdownSourceRules` 把最小 Avalonia 竖切需要的 Markdown 源码解析剥成纯规则：两条 arm、块级切分与绝对偏移、标题/段落/围栏/引用/列表/分割线，以及常见行内标记与 CJK-friendly strong。
+输出复用 `MarkdownTextNode`，可直接喂 `MarkdownPlainTextProjection`；不等于完整 GFM/mdast，脚注/表格/引用定义/HTML 块/嵌套列表未落。
+判据 T1369–T1392，`Dsh.Infra.Tests` 1172 → **1196/1196**，手工变异 31/31。
+下一步在确定性子树与时间线行投影之上接最小视觉竖切，不等 B5 全量语义完成。

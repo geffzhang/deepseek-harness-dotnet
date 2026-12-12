@@ -11937,3 +11937,10 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `data-code-wrap` 仅在传入 toolbarLabels 时出现并在无显式 wrap 时默认 true；本地 wrap 切换回调还要求 showHeader 且 wrap 未受控。这与 §1001 `ReadBlockRules` 总是写 `true`/`false` 字符串的语义不同，不复用其投影。流式分组钉死 32 行封口、跨帧 pending、generation 变化重置与 tail 起点。
 - 判据 T1348–T1368（21 个事实）；`Dsh.Infra.Tests` **1151 → 1172/1172**；手工变异 **35/35 RED**（M2010–M2044）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
 - ⚠️ 本片只落纯规则，不实现 React、shiki/流式为高亮、DOM、clipboard API 或 CSS 视觉等价；toolbar 内部仍归 §999 `CodeToolbarRules`，高亮语法与设视口归既有切片。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
+
+## §1023 client/ui-primitives：Markdown 子集解析纯规则（2026-12-12）
+- 新增 `MarkdownSourceRules`/`MarkdownParseArm`/`MarkdownParsedBlock`：把上游 parseGfm/parseGfmWithMath 的 arm 差异、标题/段落/围栏代码/引用/列表/分割线与常见行内标记剥成确定性子集解析，输出与 `MarkdownPlainTextProjection` 兼容的节点树和全文绝对偏移。
+- 行内覆盖反斜杠转义、反引号代码、链接/图片、strong/emphasis/delete、硬换行；CJK-friendly `*` strong 按「前置标点 + 后置中日韩字符」额外允许闭合。流式 arm 不收 TeX，定稿 arm 收 inline/block math；不是完整 GFM/mdast，脚注、表格、引用定义、HTML 块与嵌套列表不在本片。
+- 判据 T1369–T1392（24 个事实）；`Dsh.Infra.Tests` **1172 → 1196/1196**；手工变异 **31/31 RED**（M2045–M2075）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
+- ⚠️ M2054/M2057 首版变异造成零进展循环，已被安全变异替换；M2058 首轮假绿暴露实现里标题不能无空行打断段落，补实现与判据后转红；M2074 首轮把 CRLF 拆成两行只是语义等价，换成「单独 CR 不分行」并补判据后转红。变异环境中断后按锚点确认源码残留并恢复，再分批复验全红。
+- ⚠️ 本片只落可复用解析内核，不实现 React/DOM/CSS、shiki/KaTeX、真实 mdast 树或完整 CommonMark/GFM；全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
