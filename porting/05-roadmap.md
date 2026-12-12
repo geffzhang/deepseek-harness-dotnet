@@ -59396,3 +59396,10 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 复用 §1016 的 `ReferenceIconKind` 与 §1015 的画布/颜色/描边常量，不另造第二套字面量。
 判据 T1334–T1347，`Dsh.Infra.Tests` 1133 → **1151/1151**，手工变异 31/31。
 语义等价变异不算有效红；SVG path 与 React/DOM/CSS 未落。
+
+### 1022. client/ui-primitives：CodeBlock 结构标记、行号与流式分组纯规则
+
+`CodeBlockRules` 把 `CodeBlock.tsx` 自身的显示裁剪、行号源行、最小 2ch 的行号栏、根 class 顺序、两个 data 属性、头部三分支、正文三臂与 32 行流式分组状态剥成纯规则。
+`data-code-wrap` 只在有 toolbarLabels 时出现，不同于 §1001 `ReadBlockRules` 的总写字符串；toolbar 内部仍归 §999 `CodeToolbarRules`。
+判据 T1348–T1368，`Dsh.Infra.Tests` 1151 → **1172/1172**，手工变异 35/35。
+只落规则；shiki/流式高亮、DOM、clipboard、React portal 与 CSS 未落，不声称组件视觉等价。

@@ -11931,3 +11931,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 判据 T1334–T1347（14 个事实，18 个用例）；`Dsh.Infra.Tests` **1133 → 1151/1151**；手工变异 **31/31 RED**（M1981–M2011）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
 - ⚠️ M1995 首轮是语义等价变异：路径计数的未知分支改成 `(0,0)`，但 `Artwork(kind)` 仍对未知 kind 抛错，可观察行为不变；换成「路径计数强制走 session」后转红。
 - ⚠️ 本片不复制 SVG path，也不实现 React/DOM/CSS；不把共享 artwork 的几何数据搬进 C#。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
+
+## §1022 client/ui-primitives：CodeBlock 结构标记、行号与流式分组纯规则（2026-12-12）
+- 新增 `CodeBlockRules`/`CodeBlockProjection`/`CodeBlockBannerProjection`/`CodeLineGroupState`/`CodeShikiPreProjection`：只裁掉一个末尾 LF，按行号开关切行，行号栏取行数位数且最小 2ch，投影根 class token、`data-line-numbers`、`data-code-wrap`、头部三分支与正文三臂。
+- `data-code-wrap` 仅在传入 toolbarLabels 时出现并在无显式 wrap 时默认 true；本地 wrap 切换回调还要求 showHeader 且 wrap 未受控。这与 §1001 `ReadBlockRules` 总是写 `true`/`false` 字符串的语义不同，不复用其投影。流式分组钉死 32 行封口、跨帧 pending、generation 变化重置与 tail 起点。
+- 判据 T1348–T1368（21 个事实）；`Dsh.Infra.Tests` **1151 → 1172/1172**；手工变异 **35/35 RED**（M2010–M2044）；`Dsh.slnx` 冷构建 **0 警告 0 错误**。
+- ⚠️ 本片只落纯规则，不实现 React、shiki/流式为高亮、DOM、clipboard API 或 CSS 视觉等价；toolbar 内部仍归 §999 `CodeToolbarRules`，高亮语法与设视口归既有切片。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。

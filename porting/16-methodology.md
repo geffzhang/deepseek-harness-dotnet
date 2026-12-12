@@ -3483,3 +3483,13 @@ SIGTERM 打断批量变异时，最后一条变异可能留在工作树里。先
 新规则复用 §1015 的 viewBox/currentColor/no-fill/1/1.3 与 §1016 的 `ReferenceIconKind` 时，源码不另造第二套同义字面量；判据仍用字面量钉住常量值本身与投影字段，防止两个来源一起漂移。
 
 **同族**：§1015（语义等价变异不算有效红）、§1017（同一 IconProps 语义只留一个来源）、§1012（投影 token 分字段）、§1020（嵌套与顶层字段分别钉）。
+
+## §1022 追加：同名 data 属性跨组件语义不同；流式分组要把 generation、pending 与 tail 分开钉
+
+`CodeBlock` 的 `data-code-wrap` 只在 `toolbarLabels !== undefined` 时写出，缺省 wrap 为 true；`ReadBlock` 的总写 `true`/`false` 字符串。名字相同不等于语义相同，跨组件复用前要先问「这个属性在哪个组件里由什么门控制」，否则会把一项可观察差异抹掉。
+
+`CodeBlock` 的显示裁剪只吃一个末尾 LF：`"a\n\n"` 显示成 `"a\n"` 而不是 `"a"`。`Project` 里若先 `TrimForDisplay` 又把结果喂给 `SourceLines`（内部再裁一次），就会吃掉真实的尾空行；判据要有双尾换行样本，不能只测单个换行。
+
+流式分组的观察面不止「够 32 行就封口」：跨帧 pending 决定下一组起点，generation 变化必须丢弃旧组，tail 起点是 `NextLine - PendingLines`。这四项要分别钉，缺一项就可能让 DOM 冻结语义悄悄变化。
+
+**同族**：§1019（同一组件不同分支投影分别钉）、§1020（顶层与嵌套字段分别钉）、§1015（常量判据写字面量）、§1014（恢复后必须重编再跑）。
