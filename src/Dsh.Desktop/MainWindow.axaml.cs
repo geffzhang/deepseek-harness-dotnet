@@ -381,7 +381,7 @@ public sealed partial class MainWindow : Window
         if (previous.Count == 1 && visuals.Count == 1
             && previous[0].Name == VisualName(visuals[0], 0, 1))
         {
-            _ = visuals[0].Text;
+            previous[0].Text = visuals[0].Text;
             return;
         }
 
