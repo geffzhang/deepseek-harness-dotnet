@@ -3,6 +3,7 @@ namespace Dsh.Desktop;
 using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Dsh.Desktop.Host;
@@ -30,7 +31,8 @@ public sealed partial class MainWindow : Window
     private IDisposable? _sessionSubscription;
     private int _bindingGeneration;
     private readonly DesktopTimelineProjector _timeline = new();
-    private readonly List<List<TextBlock>> _visualRows = [];
+    private readonly IDesktopClipboard _clipboard;
+    private readonly List<List<Control>> _visualRows = [];
 
     /// <summary>建一个未启动状态的主窗口（XAML 预览器用）。</summary>
     public MainWindow()
@@ -71,7 +73,8 @@ public sealed partial class MainWindow : Window
         DesktopStatus status,
         DesktopSession? session,
         DesktopWorkspace? workspace,
-        DesktopProjects? projects)
+        DesktopProjects? projects,
+        IDesktopClipboard? clipboard = null)
     {
         ArgumentNullException.ThrowIfNull(status);
         _session = session;
@@ -80,6 +83,7 @@ public sealed partial class MainWindow : Window
         _current = _workspace?.Current ?? session;
 
         InitializeComponent();
+        _clipboard = clipboard ?? new AvaloniaDesktopClipboard(this);
         Apply(status);
         RefreshProjectPicker();
         RefreshSessionPicker();
@@ -365,42 +369,98 @@ public sealed partial class MainWindow : Window
 
     private void AddVisualRows(IReadOnlyList<DesktopVisualRow> visuals)
     {
-        var blocks = new List<TextBlock>(visuals.Count);
-        foreach (var visual in visuals)
+        var controls = new List<Control>();
+        for (var index = 0; index < visuals.Count; index += 1)
         {
-            var block = CreateVisualBlock(visual, blocks.Count, visuals.Count);
-            Timeline.Children.Add(block);
-            blocks.Add(block);
+            foreach (var control in CreateVisualControls(visuals[index], index, visuals.Count))
+            {
+                Timeline.Children.Add(control);
+                controls.Add(control);
+            }
         }
 
-        _visualRows.Add(blocks);
+        _visualRows.Add(controls);
     }
 
     private void ReplaceVisualRows(int timelineIndex, IReadOnlyList<DesktopVisualRow> visuals)
     {
         var previous = _visualRows[timelineIndex];
+        var previousText = previous.OfType<TextBlock>().FirstOrDefault();
+        var expectedControls = visuals.Count == 1 && visuals[0].CopyText is not null ? 2 : 1;
 
         // 单段纯文本仍走原地改 Text：流式增量必须保留同一个控件，不能每次换一块。
-        if (previous.Count == 1 && visuals.Count == 1
-            && previous[0].Name == VisualName(visuals[0], 0, 1))
+        if (previousText is not null && visuals.Count == 1 && previous.Count == expectedControls
+            && previousText.Name == VisualName(visuals[0], 0, 1))
         {
-            ApplyVisualText(previous[0], visuals[0]);
+            ApplyVisualText(previousText, visuals[0]);
+            if (visuals[0].CopyText is { } payload
+                && previous.OfType<Button>().FirstOrDefault()?.Tag is CopyButtonState state)
+            {
+                state.Text = payload;
+            }
             return;
         }
 
         var insertAt = Timeline.Children.IndexOf(previous[0]);
         if (insertAt < 0) insertAt = Timeline.Children.Count;
-        foreach (var block in previous) Timeline.Children.Remove(block);
+        foreach (var control in previous) Timeline.Children.Remove(control);
 
-        var fresh = new List<TextBlock>(visuals.Count);
+        var fresh = new List<Control>();
         for (var index = 0; index < visuals.Count; index += 1)
         {
-            var block = CreateVisualBlock(visuals[index], index, visuals.Count);
-            Timeline.Children.Insert(insertAt + index, block);
-            fresh.Add(block);
+            foreach (var control in CreateVisualControls(visuals[index], index, visuals.Count))
+            {
+                Timeline.Children.Insert(insertAt + fresh.Count, control);
+                fresh.Add(control);
+            }
         }
 
         _visualRows[timelineIndex] = fresh;
+    }
+
+    private IReadOnlyList<Control> CreateVisualControls(
+        DesktopVisualRow visual,
+        int subIndex,
+        int count)
+    {
+        var block = CreateVisualBlock(visual, subIndex, count);
+        var controls = new List<Control> { block };
+        if (visual.CopyText is { Length: > 0 } text)
+        {
+            var button = new Button
+            {
+                Name = CopyName(visual, subIndex, count),
+                Content = "复制",
+                Tag = new CopyButtonState(text, new CardCopyFeedback()),
+            };
+            button.Click += OnCopyClick;
+            controls.Add(button);
+        }
+        return controls;
+    }
+
+    private async void OnCopyClick(object? sender, RoutedEventArgs args)
+    {
+        if (sender is not Button button || button.Tag is not CopyButtonState state) return;
+        if (state.Feedback.Copied || state.Feedback.InFlight) return;
+        state.Feedback.Copy(state.Text);
+
+        var accepted = await _clipboard.WriteTextAsync(state.Text);
+        if (Dispatcher.UIThread.CheckAccess()) FinishCopy(button, state, accepted);
+        else Dispatcher.UIThread.Post(() => FinishCopy(button, state, accepted));
+    }
+
+    private static void FinishCopy(Button button, CopyButtonState state, bool accepted)
+    {
+        state.Feedback.Resolve(accepted);
+        if (!state.Feedback.Copied) return;
+        button.Content = "已复制";
+        _ = Task.Delay(CardCopyFeedback.FeedbackMs).ContinueWith(
+            task => Dispatcher.UIThread.Post(() =>
+            {
+                state.Feedback.Advance(CardCopyFeedback.FeedbackMs);
+                if (!state.Feedback.Copied) button.Content = "复制";
+            }));
     }
 
     private static TextBlock CreateVisualBlock(DesktopVisualRow visual, int subIndex, int count)
@@ -515,6 +575,17 @@ public sealed partial class MainWindow : Window
         count == 1
             ? $"event-{visual.TimelineIndex}-{visual.StyleToken}"
             : $"event-{visual.TimelineIndex}-{visual.StyleToken}-{subIndex}";
+
+    private static string CopyName(DesktopVisualRow visual, int subIndex, int count) =>
+        count == 1
+            ? $"event-{visual.TimelineIndex}-{visual.StyleToken}-copy"
+            : $"event-{visual.TimelineIndex}-{visual.StyleToken}-{subIndex}-copy";
+
+    private sealed class CopyButtonState(string text, CardCopyFeedback feedback)
+    {
+        public string Text { get; set; } = text;
+        public CardCopyFeedback Feedback { get; } = feedback;
+    }
 
     private async void OnSend(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {

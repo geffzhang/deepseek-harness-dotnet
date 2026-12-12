@@ -11980,3 +11980,9 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 新增 `AnsiLineRules`：清洗 OSC/非 CSI/C0，按终端列模型重放 CR/BS/TAB/擦除，折叠跨行 SGR，切出带 `AnsiStyle` 的 run；基本色/256/真彩色与 reverse 有映射，不调用 anser、不产 DOM/CSS。
 - 判据：T1414–T1421（8 事实）在 `Dsh.Infra.Tests` **1217 → 1225/1225**；T2407–T2409 新增到 `MainWindowMarkdownSliceTests`。Headless 首轮 2/5，三条失败都是旧断言把无样式 Run 误当 `Foreground == null`（Avalonia 默认 `Black`），已改为“默认黑色 vs 非默认黑色”；修正后复跑命令被安全策略拦截，**Headless 复测与手工变异记 PENDING**。
 - `Dsh.slnx` 与桌面测试工程重建 **0 警告 0 错误**；本刀只接 TerminalCard 输出的 run 投影，不实现完整 TerminalBlock chrome/复制/折叠/head-tail、真实 anser 字面量或 CSS 装饰。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。
+## §1030 时间线复制按钮与剪贴板接缝（2026-12-12）
+- 侦察确认上游复制反馈是 `useCopyFeedback`：1 秒成功提示、写入在途合并、拒绝静默；本仓已有 `CardCopyFeedback`/`ClipboardWriteRules`，但桌面没有复制按钮，也没有可注入的剪贴板接缝。
+- `DesktopVisualRow` 新增 `CopyText`：终端结果行带原始 `TerminalCard.Output`（保留 ANSI 与末尾换行），代码块行带 `TrimmedCode`。`MainWindow` 为有负载的视觉行加 `Button`，通过 `IDesktopClipboard` 写入，复用 `CardCopyFeedback` 的在途合并与 1 秒提示。
+- `AvaloniaDesktopClipboard` 在 Avalonia 12 下从 `TopLevel.Clipboard` 取宿主剪贴板；测试注入假实现，不碰真实系统剪贴板。
+- 判据 T2410–T2412（3 个事实）：`MainWindowCopyTests` **3/3 通过**。T2410 钉写入原始 ANSI 负载并切成“已复制”；T2411 钉拒绝写入保持“复制”；T2412 钉提示窗口内重复点击不再写。桌面测试工程重建 0 警告 0 错误（显式构建仍有 2 条已知 `AVLN5001`）。⚠️ 手工变异未跑，记 PENDING。
+- ⚠️ 本片只接终端/代码行的复制按钮与反馈，不做完整 TerminalBlock/CodeBlock chrome、复制文案国际化、head/tail 截断或 DOM/CSS 等价。全量沿用 §791 合成 **71 工程 / 8988 通过 / 13 跳过 / 0 失败（9001）**；新口径完成率仍 9.4–9.5%；差异账沿用 377 条，仍停在 §807。

@@ -59444,3 +59444,8 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 `DesktopTimelineRow` 携带 `ToolResultView.TerminalCard`；`AnsiLineRules` 重放光标移动并切出带样式的 run，`MainWindow` 用 `Run` 把可见文本与前景/背景/字重接进时间线。T2407–T2409 钉回车重绘、退格覆盖与 SGR run。
 规则层 T1414–T1421，`Dsh.Infra.Tests` 1217 → **1225/1225**。Headless 首轮三条挂在 Avalonia 默认前景 `Black` 而非 `null`，改判据后复跑被安全策略拦截，记 PENDING；`Dsh.slnx` 与桌面工程重建 0 警告 0 错误。
 下一步先补跑 T2407–T2409 与手工变异，再继续时间线交互/复制，不等 B5 全量完成。
+### 1030. 时间线复制按钮与剪贴板接缝
+
+`DesktopVisualRow` 带原始复制负载；`MainWindow` 为终端/代码行加复制按钮，经 `IDesktopClipboard` 写入并复用 `CardCopyFeedback` 的在途合并与 1 秒提示。Avalonia 12 默认实现从 `TopLevel.Clipboard` 取宿主剪贴板。
+判据 T2410–T2412，`MainWindowCopyTests` **3/3 通过**（原始 ANSI 负载、拒绝写入、提示期不重复写）。手工变异未跑，记 PENDING；§1029 的 Headless 复测/变异也仍 PENDING。
+下一步补两刀的变异，再按优先级推进其他控件视觉接入，不等 B5 全量完成。

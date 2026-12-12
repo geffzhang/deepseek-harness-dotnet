@@ -32,6 +32,7 @@ public enum DesktopVisualRowKind
 /// <param name="Text">可直接显示的文本。</param>
 /// <param name="CodeBlock">代码块的显示裁剪与行号投影；仅代码行携带。</param>
 /// <param name="AnsiSpans">终端输出这一行的样式 run；仅终端结果行携带。</param>
+/// <param name="CopyText">复制按钮写入的原始负载；与可见文本分开，保留 ANSI 与末尾换行。</param>
 public sealed record DesktopVisualRow(
     int TimelineIndex,
     long Sequence,
@@ -39,7 +40,8 @@ public sealed record DesktopVisualRow(
     DesktopVisualRowKind Kind,
     string Text,
     CodeBlockProjection? CodeBlock = null,
-    IReadOnlyList<AnsiTextSpan>? AnsiSpans = null)
+    IReadOnlyList<AnsiTextSpan>? AnsiSpans = null,
+    string? CopyText = null)
 {
     /// <summary>控件名字与样式都用的稳定 token。</summary>
     public string StyleToken => Kind switch
@@ -107,7 +109,8 @@ public static class DesktopTimelineVisualProjection
                     DesktopVisualRowKind.Result,
                     string.Concat(spans.Select(span => span.Text)),
                     CodeBlock: null,
-                    AnsiSpans: spans)).ToArray();
+                    AnsiSpans: spans,
+                    CopyText: terminal.Output)).ToArray();
             }
             return [FromTimeline(row, timelineIndex)];
         }
@@ -130,11 +133,13 @@ public static class DesktopTimelineVisualProjection
                 _ => MarkdownPlainTextProjection.BlockText(node),
             };
             CodeBlockProjection? codeBlock = null;
+            string? copyText = null;
             if (node.Type == "code")
             {
                 var code = node.Value ?? string.Empty;
                 codeBlock = CodeBlockRules.Project(code, node.Alt, lineNumbers: true, showHeader: false);
                 text = codeBlock.TrimmedCode;
+                copyText = codeBlock.TrimmedCode;
             }
 
             if (text.Length == 0) continue;
@@ -145,7 +150,8 @@ public static class DesktopTimelineVisualProjection
                 row.Kind,
                 VisualKindOf(node.Type),
                 visuals.Count == 0 ? StreamPrefix + text : text,
-                codeBlock));
+                CodeBlock: codeBlock,
+                CopyText: copyText));
         }
 
         if (visuals.Count == 0)
