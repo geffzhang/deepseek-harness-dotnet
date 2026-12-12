@@ -12032,3 +12032,8 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - `DesktopTimelineVisualProjection.Project` 新增可选 `streamingSession`：`MainWindow` 按模型行下标保留会话，流式 TextDelta 增长时只把新增段交给 tokenizer，结果仍走既有 gutter/高亮 Run 渲染；未知语言回退明文且跳过 tokenizer，相同 settled 快照复用缓存结果。
 - 规则判据 T1431–T1435（5 个事实）定向 **9/9 通过**（含旧 T1426–T1429）：span 数组身份、帧 appended/tail 与 generation、CRLF 不进 tokenizer、末尾换行空行、长行不推进 grammar state。Headless 判据 T2433–T2435（3 个事实）定向输出 **5/5 通过**（含旧 T2428–T2429），但命令结尾追加安全策略拦截，按 **PENDING** 记账；与既有高亮/工具栏/切片/复制类合并定向的 15/15 同样带拦截标记，不顶替放行后的验收。
 - ⚠️ 变异尚未执行：`dotnet test` 被安全策略拦截，不能把未跑的 RED 记成已验证；放行后需按 prefix/generation、CRLF 归一与 Avalonia 会话分发各补一条有效变异，恢复重编并复绿才能翻账。全量沿用 §1036 基线 **10584 通过 / 13 跳过 / 2 失败（10599）**，本片未重跑整份；差异账沿用 377 条，仍停在 §807。纯规则测试数不上浮为 UI 等价完成度。
+## §1039 流式代码块工具栏控件身份保持（2026-12-12）
+- §1038 让同一模型行的代码块只 tokenize 新段，但 `MainWindow.ReplaceVisualRows` 仍因 `Toolbar != null` 整组重建：wrap 状态、按钮实例与复制反馈都会被后续 TextDelta 冲掉。本刀改为单个带工具栏代码块走 `TryUpdateToolbarRow` 原地更新。
+- 同一行的语言 `Label`、正文 `TextBlock`、wrap 按钮与复制按钮保持实例不变；语言标签、banner 标记、可见 Run 与复制负载随新投影更新；wrap 状态从原按钮的 `CodeWrapButtonState` 读回，复制反馈留在原 `CopyButtonState`。形态变化（多块、非工具栏、控件数不符）仍走整组替换。
+- Headless T2436：两次 TextDelta 增长前后四个控件全部 `Assert.Same`，先翻到 `NoWrap` 后增长仍保持，两行 Run 文本完整，点原复制按钮写入更新后的 `const a=1\nlet b=2`。测试与桌面工程编译通过（显式构建仍 2 条已知 AVLN5001），但 `dotnet test` 仍被安全策略拦截，按 **PENDING** 记账。
+- ⚠️ 变异未执行：需打在复用分支的 wrap 状态回读与复制负载更新两处，确认 T2436 RED 后按锚点恢复、重编复绿才能翻账。没有截图比对，不实现逐行 Run/DOM 节点身份复用、复制提示倒计时迁移或 CSS 等价；纯规则测试数不上浮为 UI 等价完成度。全量沿用 §1036 基线 **10584 通过 / 13 跳过 / 2 失败（10599）**，本片未重跑整份；差异账沿用 377 条，仍停在 §807。

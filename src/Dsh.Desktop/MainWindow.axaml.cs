@@ -410,7 +410,10 @@ public sealed partial class MainWindow : Window
         var previousText = previous.OfType<TextBlock>().FirstOrDefault();
         var expectedControls = visuals.Count == 1 ? ControlCount(visuals[0]) : 1;
 
-        // 单段纯文本仍走原地改 Text：带工具栏的代码块有独立状态，更新时整组重建。
+        // 带工具栏的代码块走原地更新，保住 wrap 与复制反馈的控件身份。
+        if (TryUpdateToolbarRow(previous, visuals)) return;
+
+        // 单段纯文本仍走原地改 Text：其它形态按原来的下标整组替换。
         if (visuals.Count == 1 && visuals[0].Toolbar is null
             && previousText is not null && previous.Count == expectedControls
             && previousText.Name == VisualName(visuals[0], 0, 1))
@@ -439,6 +442,45 @@ public sealed partial class MainWindow : Window
         }
 
         _visualRows[timelineIndex] = fresh;
+    }
+
+    /// <summary>
+    /// 单个带工具栏的代码块增长时只改内容：语言标签、复制负载随投影更新，
+    /// wrap 状态与按钮上的复制反馈留在原控件里，不让流式增量把交互状态冲掉。
+    /// </summary>
+    private static bool TryUpdateToolbarRow(
+        IReadOnlyList<Control> previous,
+        IReadOnlyList<DesktopVisualRow> visuals)
+    {
+        if (visuals.Count != 1 || visuals[0].Toolbar is not { } toolbar) return false;
+        if (previous.Count != ControlCount(visuals[0])) return false;
+
+        var block = previous.OfType<TextBlock>().FirstOrDefault();
+        var label = previous.OfType<Label>().FirstOrDefault();
+        if (block is null || label is null) return false;
+
+        label.Content = toolbar.Language;
+        label.Tag = toolbar.DataBanner;
+
+        var wrapState = previous.OfType<Button>()
+            .Select(button => button.Tag)
+            .OfType<CodeWrapButtonState>()
+            .FirstOrDefault();
+        block.TextWrapping = wrapState is { } state
+            ? state.Wrapped ? TextWrapping.Wrap : TextWrapping.NoWrap
+            : toolbar.WrapPressed ? TextWrapping.Wrap : TextWrapping.NoWrap;
+
+        if (previous.OfType<Button>()
+            .Select(button => button.Tag)
+            .OfType<CopyButtonState>()
+            .FirstOrDefault() is { } copyState
+            && visuals[0].CopyText is { } payload)
+        {
+            copyState.Text = payload;
+        }
+
+        ApplyVisualText(block, visuals[0]);
+        return true;
     }
 
     private IReadOnlyList<Control> CreateVisualControls(

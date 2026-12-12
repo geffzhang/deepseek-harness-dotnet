@@ -2224,3 +2224,5 @@
 
 | 40 | 0 | `Dsh.Desktop.Tests` 37 → 40（§1038 T2433–T2435；PENDING） |
 记录时间：2026-12-12（第 848 次刷新，§1038）。`MainWindowCodeHighlightTests` 新增三个事实：T2433 钉流式两次 TextDelta 只把 `const a=1`、`let`、`let b=2` 三段交给 tokenizer，并把两行渲染到 Run；T2434 钉 settled 快照代码不变时复用会话结果、不新增 tokenizer 调用；T2435 钉未知语言带会话仍跳过 tokenizer。定向输出 **5/5 通过**，合并既有高亮/工具栏/切片/复制类输出 **15/15 通过**，但两条命令结尾都追加安全策略拦截，按 **PENDING** 记账。变异与放行后的复跑待补，桌面工程显式构建仍 2 条已知 AVLN5001。
+| 41 | 0 | `Dsh.Desktop.Tests` 40 → 41（§1039 T2436；PENDING） |
+记录时间：2026-12-12（第 849 次刷新，§1039）。新增 `MainWindowCodeToolbarTests.T2436`：通过 projector + 反射调用增量入口，第一次 TextDelta 建代码块工具栏，翻 wrap 到 `NoWrap`，第二次 TextDelta 增长后断言同一 Label/TextBlock/wrap/copy 四个控件、wrap 仍 `NoWrap`、两行 Run 文本完整，点原复制按钮写入更新后的完整代码 `const a=1\nlet b=2`。桌面测试工程与解决方案相关工程编译通过（显式构建仍 2 条已知 AVLN5001）；`dotnet test` 命令仍被安全策略拦截，不能把编译通过记为测试通过。变异未跑，PENDING。全量沿用 §1036 基线 **10584 通过 / 13 跳过 / 2 失败（10599）**；差异账沿用 377 条，仍停在 §807。

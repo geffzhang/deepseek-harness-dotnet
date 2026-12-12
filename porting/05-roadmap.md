@@ -59495,3 +59495,8 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 回到最高影响缺口：`StreamingHighlightSession` 按原始前缀缓存已完成行与不透明 grammar state，只把新增段交给 tokenizer；`DesktopTimelineVisualProjection` 接可选会话，`MainWindow` 按模型行下标保留会话，把帧结果落到既有 gutter/高亮 Run。CRLF 归一、长行明文回退、generation 重置与末尾空行都有纯规则判据。
 规则 T1431–T1435 定向 **9/9**、Headless T2433–T2435 定向输出 **5/5**；后者与合并定向 15/15 均带安全策略拦截标记，按 PENDING 记账。变异因 `dotnet test` 拦截尚未跑，放行后补 prefix/generation、CRLF 与 Avalonia 会话分发变异，恢复重编复绿才翻账。
 下一步可继续补 retained renderer 的控件身份复用，或按影响排序回到时间线交互、ReadBlock/DiffBlock 工具栏；不做真实 shiki/DOM/CSS 等价，不等 B5 全量完成。
+### 1039. 流式代码块工具栏控件身份保持
+
+§1038 只保证 tokenize 增量，没有保住控件：`MainWindow` 的新分支在单个带工具栏代码块更新时复用 Label、TextBlock、wrap 与复制按钮，只改语言标签、Run、复制负载；wrap 状态从原按钮读回，反馈留在原按钮。多块或非工具栏形态仍整组替换。
+T2436 钉控件 Same、wrap 状态保留与复制负载更新；编译通过，但 `dotnet test` 仍被安全策略拦截，PENDING。放行后补 wrap 状态回读与复制负载更新两条变异，恢复重编复绿才翻账。
+下一步可做真正的逐行 Run 身份复用，或按影响排序回到时间线交互、ReadBlock/DiffBlock 工具栏；不做截图、DOM/CSS 等价，不等 B5 全量完成。
