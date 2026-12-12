@@ -59410,3 +59410,10 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 输出复用 `MarkdownTextNode`，可直接喂 `MarkdownPlainTextProjection`；不等于完整 GFM/mdast，脚注/表格/引用定义/HTML 块/嵌套列表未落。
 判据 T1369–T1392，`Dsh.Infra.Tests` 1172 → **1196/1196**，手工变异 31/31。
 下一步在确定性子树与时间线行投影之上接最小视觉竖切，不等 B5 全量语义完成。
+
+### 1024. 桌面时间线行与增量变更投影纯规则
+
+`DesktopTimelineProjector` 把桌面的十支事件投成带序号、文案与行类别的行，并给出 Append/UpdateText 两类增量变更；连续 TextDelta 只改当前行，其它事件收束流式行。
+这是 §1014 实时事件流之后的可消费层：流负责不丢不重，投影负责界面只需按下标更新。
+判据 T2580–T2591，`Dsh.Desktop.Host.Tests` 89 → **101/101**，手工变异 24/24。
+下一步只接最小 Avalonia 视觉竖切，不实现完整 Markdown 视觉等价，也不等 B5 全量完成。
