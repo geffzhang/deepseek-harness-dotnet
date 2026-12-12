@@ -2233,3 +2233,7 @@
 
 记录时间：2026-12-12（第 851 次刷新，§1040）。局部 `Dsh.Acp.Tests` 355 → **359/359**（T409–T412），连续三次整份工程均 359/359。四条变异 M2187–M2190 均 RED 并按锚点恢复、重编复绿：`ALL DISCRIMINATING`。另修正并发夹具：`SendAsync` 改用自增 id，`RecordingOutput.Frames` 改为带锁快照，避免 T315 在 prompt/close 并发时拿到同 id 或漏帧。
 `Dsh.slnx` 冷构建 **0 警告 0 错误**。逐工程全量脚本抓到 70 个有汇总工程：**9762 通过 / 13 跳过 / 2 失败**；两条失败仍是 `Dsh.Architecture.Tests.ReflectionConfinementTests.OnlyTheAllowedSourceAssembliesUseReflection` 与 `Dsh.Desktop.Host.Tests.T2597StreamingArmKeepsMathLiteralWhileSettledArmProjectsIt`，均非本刀引入。`Dsh.AgentLoop.Tests` 与 `Dsh.Desktop.Tests` 继续 TIMEOUT；命令尾带安全策略拦截，整份记 **PENDING**，不用带尾行汇总翻账。§1038/§1039 桌面仍 PENDING。
+
+| 3 | 0 | `Dsh.Acp.Tests` 359 → 362（§1041 T413–T415） |
+记录时间：2026-12-13（第 852 次刷新，§1041）。`AcpBridgeHostTests` 新增三个事实：T413 钉 drain 先于 owned 会话 teardown 且收到全部 owned id；T414 钉取消 own prompt 先于等待 drain；T415 钉 drain 失败记 `SubagentDrainWarning` 但 owned 会话仍全 dispose、`TeardownOutcome` 无失败。局部 `Dsh.Acp.Tests` **362/362**，连续两次整份工程通过。三条变异 M2191–M2193 均 RED 并按锚点恢复、重编复绿，`ALL DISCRIMINATING`；§1040 脚本 M2188 补 collateral 后两条脚本对齐。
+`Dsh.slnx` 冷构建 **0 警告 0 错误**。逐工程全量脚本抓到 70 个有汇总工程：**9764 通过 / 13 跳过 / 3 失败（总计 9780）**；预存红 Architecture 反射护栏与 `Dsh.Desktop.Host.Tests.T2597`（单独复跑 106/107 为 1 条），第 3 条为全量并发偶发（单独复跑消失）。`Dsh.AgentLoop.Tests`/`Dsh.Desktop.Tests` 继续 TIMEOUT。命令尾为 `Sandbox Intercept Info (non-blocking)` 网络探针提示，非放行拦截。§1038/§1039 桌面仍 PENDING。

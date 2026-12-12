@@ -3628,3 +3628,10 @@ wrap 判据必须同时钉按钮文案与 TextBlock 的 `TextWrapping`：只钉�
 `session/close` 与桥卸载不是同一种清理：前者要把 active 移到 persisted 以支持 resume；后者只移除 owned active，不能偷偷改写持久化头。变异“不移除 active”同时红三条删除/收敛判据，证明这一状态迁移是被观察的行为。
 并发夹具本身也会制造假象：`SendAsync` 用 `output.Frames.Count + 1` 造 id 时，prompt 与 close 可能在两帧写出前拿到同一 id；`RecordingOutput` 用 `List<string>` 并发 Add 也会让枚举漏帧。改成自增 id 与带锁快照后，T315 连续三次全量稳定；这类夹具缺陷在变异轮里会伪装成“无关判据也红”。
 整份全量命令即便给出完整汇总，只要尾部追加安全策略拦截，就仍记 PENDING；敲定本刀验收只认无拦截尾行的定向 ACP 测试与变异脚本。
+
+## §1041 追加：descendant 排空要与 owned 收口分开记账
+
+一个生命周期里存在两类拥有关系：owned 会话，以及这些会话派生的 continuable subagent 森林。后者比前者长寿，所以判据必须分别钉「drain 先于 teardown」与「drain 失败仍继续 teardown」两件事；只钉最终都清空会漏掉顺序错和失败吞掉两种假绿。
+descendant 失败与 owned 会话 teardown 失败要放两条独立观察面：把两者并进同一 `TeardownOutcome` 会让「drain 失败被算成会话失败」这个假绿混过去。本刀用独立 `SubagentDrainWarning` 并在判据里断言 `TeardownOutcome.HasFailure == false` 锁住分离。
+公共落点的 collateral 要明说不要藏：新增判据也断言活跃表清空后，`RemoveActive` 变异会多红三条；把这些补进 expected 并注明是同一因的 collateral，判别性仍由原判据证明，不删变异、不改宽判据凑数。
+编译红（CS0168/CA2200）不算有效变异：把失败分支改成 `throw;` 或 `throw error;` 都触发编译门禁，必须换成能编译且改变可观察后果的形状（记录告警后抛新异常）才算 RED。

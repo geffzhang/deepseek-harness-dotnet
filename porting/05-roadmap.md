@@ -59509,3 +59509,9 @@ T2436 钉控件 Same、wrap 状态保留与复制负载更新；编译通过，�
 B5 回到主线后不再只叠协议规则：按上游 `dispose.spec.ts` 的“桥卸载排空所有活跃会话”落一座真桥的关闭链。桥卸载现在会关门、取消并等待全部 prompt、排空已收下的分派、并发 teardown 所有活跃会话并移除所有权，且卸载后请求以 disposed 失败；重复卸载共享同一完成边界。
 判据 T409–T412 **4/4**，`Dsh.Acp.Tests` **359/359**；变异 M2187–M2190 全判别并恢复。全量命令带安全策略拦截尾行，按 PENDING 记账；冷构建 0 警告 0 错误。
 下一步继续 B5：补 `dispose.spec.ts` 余格（异步图片投递排空、continuable subagent drain 顺序、client disconnect 与 plugin disposal 共享边界、teardown 失败报告格式），再判断 N016/N037 是否能形成下一个完整端到端切片。UI §1038/§1039 保持 PENDING，不并行扩范围。
+
+### 1041. continuable subagent drain 端到端收口
+
+B5 继续沿 `dispose.spec.ts` 收桥卸载的第二族：owned 会话的 continuable subagent 森林要先于会话 teardown 排空。`AcpBridgeHost` 加 `descendantDrainer` 接缝，卸载顺序固定为取消 prompt → 排空分派 → drain descendants → teardown 会话；descendant 失败记独立告警、不吞会话收口。
+判据 T413–T415 **3/3**，`Dsh.Acp.Tests` **362/362**；变异 M2191–M2193 全判别并恢复，§1040 脚本 collateral 对齐后两条脚本均 ALL DISCRIMINATING。冷构建 0/0；全量带 non-blocking 网络探针提示，按实测记账。
+下一步继续 B5：`dispose.spec.ts` 余格（异步图片投递排空、client disconnect 与 plugin disposal 共享边界、teardown 失败日志格式），再判断 N016/N037 能否形成下一个完整端到端切片。UI §1038/§1039 保持 PENDING。

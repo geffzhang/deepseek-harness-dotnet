@@ -530,4 +530,116 @@ public sealed class AcpBridgeHostTests
         Assert.Empty(host.Sessions.ActiveSessionIds());
         Assert.Same(first, second);
     }
+
+    [Fact]
+    public async Task T413DisposalDrainsDescendantsBeforeOwnSessionTeardown()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var order = new List<string>();
+        IReadOnlyList<string> drainedParents = [];
+        var session = string.Empty;
+        var host = new AcpBridgeHost(
+            input,
+            output,
+            descendantDrainer: parents =>
+            {
+                drainedParents = parents;
+                order.Add("drained");
+                return Task.CompletedTask;
+            },
+            sessionDisposer: _ =>
+            {
+                order.Add("agent disposed");
+                return Task.CompletedTask;
+            });
+        session = await NewSessionAsync(host, output, input);
+
+        await AwaitWithin(host.DisposeAsync().AsTask());
+
+        Assert.Equal(["drained", "agent disposed"], order);
+        Assert.Equal([session], drainedParents);
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+    }
+
+    [Fact]
+    public async Task T414DisposalCancelsOwnPromptBeforeAwaitingDescendantDrain()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var order = new List<string>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var drainStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = new AcpPromptExecutor(async (_, _, token) =>
+        {
+            using var registration = token.Register(() => order.Add("parent cancelled"));
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+                return new AcpPromptResult("end_turn");
+            }
+            catch (OperationCanceledException)
+            {
+                return new AcpPromptResult("cancelled");
+            }
+        });
+        var host = new AcpBridgeHost(
+            input,
+            output,
+            promptExecutor: executor,
+            descendantDrainer: async _ =>
+            {
+                order.Add("drain started");
+                drainStarted.TrySetResult();
+                await released.Task.ConfigureAwait(false);
+            });
+        var session = await NewSessionAsync(host, output, input);
+        input.Feed(PromptFrame(session, "go"));
+        await AwaitWithin(started.Task);
+
+        var disposal = host.DisposeAsync().AsTask();
+        await AwaitWithin(drainStarted.Task);
+        Assert.Equal(["parent cancelled", "drain started"], order);
+        Assert.False(disposal.IsCompleted);
+
+        released.TrySetResult();
+        await AwaitWithin(disposal);
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+    }
+
+    [Fact]
+    public async Task T415FailedDescendantDrainIsReportedAndOwnSessionsStillDispose()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var seen = new List<string>();
+        var host = new AcpBridgeHost(
+            input,
+            output,
+            descendantDrainer: _ => Task.FromException(
+                new InvalidOperationException("activation teardown failed")),
+            sessionDisposer: session =>
+            {
+                seen.Add(session);
+                return Task.CompletedTask;
+            });
+        var session = await NewSessionAsync(host, output, input);
+
+        await AwaitWithin(host.DisposeAsync().AsTask());
+
+        Assert.NotNull(host.SubagentDrainWarning);
+        Assert.Contains(
+            "subagent teardown failed",
+            host.SubagentDrainWarning,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "activation teardown failed",
+            host.SubagentDrainWarning,
+            StringComparison.Ordinal);
+        Assert.Equal([session], seen);
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+        Assert.False(host.TeardownOutcome.HasFailure);
+    }
 }

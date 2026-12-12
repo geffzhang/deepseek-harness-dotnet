@@ -29,9 +29,12 @@ MARK_OFF = "        _ = _lifecycle;  // 变异 M2189"
 SHARE = "            _disposeTask ??= DisposeCoreAsync();"
 SHARE_OFF = "            _disposeTask = DisposeCoreAsync();  // 变异 M2190"
 
+# §1041 起 T413/T414/T415 也断言活跃表清空，RemoveActive 是公共落点：
+# M2188 的 T413/T414/T415 是 collateral（与 T409/T410/T412 同一因），
+# 判别性仍由 T409/T410/T412 证明，不把 collateral 冒充为独立判别。
 MUTATIONS = [
     ("M2187", CANCEL, CANCEL_ALL, CANCEL_ALL_OFF, {"T409"}),
-    ("M2188", HOST, REMOVE, REMOVE_OFF, {"T409", "T410", "T412"}),
+    ("M2188", HOST, REMOVE, REMOVE_OFF, {"T409", "T410", "T412", "T413", "T414", "T415"}),
     ("M2189", HOST, MARK, MARK_OFF, {"T409", "T411"}),
     ("M2190", HOST, SHARE, SHARE_OFF, {"T412"}),
 ]
@@ -114,7 +117,7 @@ def main() -> int:
     baseline_ok = (
         code == 0
         and run_code == 0
-        and "Total: 359, Errors: 0, Failed: 0" in output
+        and "Total: 362, Errors: 0, Failed: 0" in output
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

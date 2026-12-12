@@ -12049,3 +12049,11 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异四条（M2187–M2190）：只取消首个 prompt ⇒ T409 RED；不移除活跃会话 ⇒ T409/T410/T412 RED；不进入卸载态 ⇒ T409/T411 RED；卸载不共享完成边界 ⇒ T412 RED。四条均按锚点恢复，重编后恢复 **359/359**，脚本判定 **ALL DISCRIMINATING**。
 - 门禁：`Dsh.slnx` 冷构建 **0 警告 0 错误**。逐工程全量脚本抓到 70 个有汇总工程：**9762 通过 / 13 跳过 / 2 失败**；两条失败仍是预存 `Dsh.Architecture.Tests.ReflectionConfinementTests.OnlyTheAllowedSourceAssembliesUseReflection` 与 `Dsh.Desktop.Host.Tests.T2597StreamingArmKeepsMathLiteralWhileSettledArmProjectsIt`，`Dsh.AgentLoop.Tests`/`Dsh.Desktop.Tests` 继续 SIGTERM。该命令尾部仍带安全策略拦截文字，按纪律整份全量记 **PENDING**，不顶替放行验收；本刀定向 ACP 命令与变异脚本无拦截尾行。
 - ⚠️ 本片只收口桥级生命周期，不做真实 agent/subagent 句柄的 drain 顺序、异步图片投递排空、client disconnect 与 plugin disposal 共享边界；§1038/§1039 桌面仍 PENDING，B5 未收口前不扩 UI 范围。
+
+## §1041 continuable subagent drain 端到端收口（2026-12-13）
+- 承接 §1040，继续按上游 `dispose.spec.ts` 补桥卸载的 descendant 排空：owned 会话的 continuable subagent 森林比拥有它的会话更长寿，必须先排空再 teardown 那些会话。
+- `AcpBridgeHost` 新增 `descendantDrainer` 注入接缝（`Func<IReadOnlyList<string>, Task>`），卸载顺序为「关门 → 取消等待全部 prompt → 排空已收分派 → drain descendants → 并发 teardown 各活跃会话并移除所有权 → 汇总失败」。descendant 排空失败写入独立 `SubagentDrainWarning`（前缀 `subagent teardown failed`），不并入 `TeardownOutcome`，也不阻断 owned 会话收口。
+- 判据 T413–T415（3 个事实）：drain 先于 owned 会话 teardown 且收到全部 owned id；取消 own prompt 先于等待 drain；drain 失败记告警但 owned 会话仍全部 dispose 且 `TeardownOutcome` 无失败。`Dsh.Acp.Tests` **359 → 362/362**，连续两次整份工程均 362/362。
+- 手工变异三条（M2191–M2193）：drain 移到 teardown 之后 ⇒ T413 RED；drain 移到取消 prompt 之前 ⇒ T414 RED；drain 失败改重抛 ⇒ T415 RED。三条均按锚点恢复、重编复绿，脚本判定 **ALL DISCRIMINATING**。同时把 §1040 的 M2188 expected 补进 T413/T414/T415（`RemoveActive` 是公共落点，属同一因的 collateral，判别性仍由 T409/T410/T412 证明），两条 ACP 变异脚本对齐后均 **ALL DISCRIMINATING**。
+- 门禁：`Dsh.slnx` 冷构建 **0 警告 0 错误**。逐工程全量脚本抓到 70 个有汇总工程：**9764 通过 / 13 跳过 / 3 失败（总计 9780）**；两条预存红 `Dsh.Architecture.Tests.ReflectionConfinementTests...` 与 `Dsh.Desktop.Host.Tests.T2597StreamingArmKeepsMathLiteralWhileSettledArmProjectsIt`（单独复跑 106/107 确认为 1 条），第 3 条是全量并发时 `Dsh.Desktop.Host.Tests` 的偶发红（单独复跑消失），均非本刀引入。`Dsh.AgentLoop.Tests`/`Dsh.Desktop.Tests` 继续 TIMEOUT。命令尾为 `Sandbox Intercept Info (non-blocking)` 网络探针提示，非放行拦截尾行。
+- ⚠️ 本片仍不做异步图片投递排空、client disconnect 与 plugin disposal 共享边界、teardown 失败告警的具体日志格式；`index.ts`/`session.ts` 其余方法行为不因此变成全量等价，N008 保持 accepted。§1038/§1039 桌面仍 PENDING，B5 未收口前不扩 UI 范围。

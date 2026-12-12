@@ -25,6 +25,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
     private readonly object _disposeGate = new();
     private Task? _disposeTask;
     private readonly Func<string, Task>? _sessionDisposer;
+    private readonly Func<IReadOnlyList<string>, Task>? _descendantDrainer;
     private readonly AcpBridgeHandlers.Registration _registration;
 
     /// <summary>与帧层一致：不做 ASCII 转义。</summary>
@@ -54,6 +55,12 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
     /// <summary>整桥卸载时收集的会话 teardown 失败；没有失败时为无消息。</summary>
     public AcpTeardownFailureOutcome TeardownOutcome { get; private set; } = new(0, null);
 
+    /// <summary>
+    /// 整桥卸载时 continuable subagent 排空失败的告警文案；没有失败时为 null。
+    /// 与 <see cref="TeardownOutcome"/> 分开，避免把 descendant 失败算作 owned 会话失败。
+    /// </summary>
+    public string? SubagentDrainWarning { get; private set; }
+
     /// <summary>装配一座桥并开始收输入。</summary>
     public AcpBridgeHost(
         IJsonRpcInput input,
@@ -68,11 +75,12 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<string, bool>? isLiveElsewhere = null,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
         Func<ModelSelection, string?>? personaRenderer = null,
-        Func<string, Task>? sessionDisposer = null)
+        Func<string, Task>? sessionDisposer = null,
+        Func<IReadOnlyList<string>, Task>? descendantDrainer = null)
         : this(
             input, output, new AutonomousCancellation(null), imagePromptEnabled, configOptionsFactory,
             modelControlFactory, promptExecutor, closeFlusher, realPath, admissionServices,
-            isLiveElsewhere, mcpMounter, personaRenderer, sessionDisposer)
+            isLiveElsewhere, mcpMounter, personaRenderer, sessionDisposer, descendantDrainer)
     {
     }
 
@@ -91,14 +99,15 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<string, bool>? isLiveElsewhere = null,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
         Func<ModelSelection, string?>? personaRenderer = null,
-        Func<string, Task>? sessionDisposer = null)
+        Func<string, Task>? sessionDisposer = null,
+        Func<IReadOnlyList<string>, Task>? descendantDrainer = null)
         : this(
             input, output,
             new AutonomousCancellation(cancelAutonomousWork
                 ?? throw new ArgumentNullException(nameof(cancelAutonomousWork))),
             imagePromptEnabled, configOptionsFactory, modelControlFactory, promptExecutor,
             closeFlusher, realPath, admissionServices, isLiveElsewhere, mcpMounter, personaRenderer,
-            sessionDisposer)
+            sessionDisposer, descendantDrainer)
     {
     }
 
@@ -116,7 +125,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<string, bool>? isLiveElsewhere,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter,
         Func<ModelSelection, string?>? personaRenderer,
-        Func<string, Task>? sessionDisposer)
+        Func<string, Task>? sessionDisposer,
+        Func<IReadOnlyList<string>, Task>? descendantDrainer)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -141,6 +151,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         }
 
         _sessionDisposer = sessionDisposer;
+        _descendantDrainer = descendantDrainer;
         var cancelAutonomousWork = cancellation.Callback;
         if (cancelAutonomousWork is null)
         {
@@ -219,6 +230,22 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         catch (TimeoutException)
         {
             // 执行器完全不理取消时，已收下的分派不能把整桥永久挂住。
+        }
+
+        // continuable subagent 森林比拥有它的 session 更长寿：先排空 descendant，
+        // 再 dispose 那些 session。排空失败只记告警，不能卡住 owned 会话收口。
+        if (_descendantDrainer is not null)
+        {
+            var owned = Sessions.ActiveSessionIds();
+            try
+            {
+                await _descendantDrainer(owned).ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                SubagentDrainWarning =
+                    $"{AcpTeardownFailures.SubagentDrainFailurePrefix}: {error.Message}";
+            }
         }
 
         // 上游把 owned sessions 的 dispose 放进同一个等待边界：先一起开始，
