@@ -3606,4 +3606,4 @@ Avalonia 的 `TextBlock.Text = string.Empty` 不会可靠清掉已有 `InlineCol
 ## §1037 追加：工具栏接线要避让既有控件计数
 
 代码块工具栏的语言 label 用 `Label` 而不是 `TextBlock`，因为既有大量 Headless 判据用 `Timeline.Children.OfType<TextBlock>()` 断言单块；多加一个 TextBlock 会让所有旧判据假红。带工具栏的代码块也不要走纯文本的原地更新通道：wrap 状态、按钮文案与复制负载都在控件树里，更新时整组重建更安全。
-wrap 判据必须同时钉按钮文案与 TextBlock 的 `TextWrapping`：只钉文案时，把 `TextWrapping` 赋值删掉仍会绿。copy 判据同时钉按钮名、写入负载与完成文案，并断言通用 `event-0-code-copy` 不存在，防止工具栏与通用复制按钮并存。安全策略拦截时即使输出已给出 13/13 绿，也只能按 PENDING 记录，不把计划变异写成已跑。
+wrap 判据必须同时钉按钮文案与 TextBlock 的 `TextWrapping`：只钉文案时，把 `TextWrapping` 赋值删掉仍会绿。copy 判据同时钉按钮名、写入负载与完成文案，并断言通用 `event-0-code-copy` 不存在，防止工具栏与通用复制按钮并存。M2168 把 `ClipboardLabel` 恒定成 copyLabel 只红规则层，Headless 仍绿——因为 `FinishCopy` 直接读 `CopiedLabel`，说明变异必须打在真正被观察的赋值上；补 M2169 改 `FinishCopy` 才红 T2432。四条变异恢复后 `Dsh.Infra.Tests` 1234/1234，`Dsh.Desktop.Tests` 整份批量再次挂死但按类 37/37 全绿，按已知 SIGTERM 家族记账。

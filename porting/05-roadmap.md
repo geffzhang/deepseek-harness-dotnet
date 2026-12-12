@@ -59488,5 +59488,5 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 ### 1037. CodeBlock 共享工具栏接线
 
 按影响排序继续做时间线里的交互与复制：复用 `CodeToolbarRules`，给代码块视觉行带 `Toolbar`，Avalonia 侧落语言 Label、wrap 切换与专用复制按钮。语言 Label 用 `Label` 而不是 TextBlock，避免破坏既有单 TextBlock 判据；带工具栏的代码块更新走整组重建，不复用纯文本的原地更新通道。
-规则 T1430 **1/1**、Headless T2430–T2432 **3/3**，合并定向 **13/13**。⚠️ M2166–M2168 变异因安全策略拦截按 **PENDING** 记录；放行后补跑语言回退、wrap tooltip、copy 文案三条 RED 并恢复重编复绿。不做图标、Tooltip portal、ARIA、CSS/DOM 等价。
+规则 T1430 **1/1**、Headless T2430–T2432 **3/3**，合并定向 **13/13**。变异四条（M2166–M2169）全部有效 RED 并恢复；M2168 只红规则层，补 M2169 打在 `FinishCopy` 完成文案才红 T2432。恢复后 `Dsh.Infra.Tests` **1234/1234**、`Dsh.Desktop.Tests` 按类 **37/37**、`Dsh.Desktop.Host.Tests` **106/107**（T2597 预存红），PENDING 已翻账。不做图标、Tooltip portal、ARIA、CSS/DOM 等价。
 下一步可补 ReadBlock/DiffBlock 的工具栏接线、streaming token frame，或按影响排序回到其他时间线交互缺口，不等 B5 全量完成。
