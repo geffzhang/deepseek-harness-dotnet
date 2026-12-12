@@ -3601,4 +3601,4 @@ Avalonia 的 `TextBlock.Text = string.Empty` 不会可靠清掉已有 `InlineCol
 
 `HighlightSpan.Color` 先经 `CodeHighlightRules` 投出，再由 `MainWindow.ApplyHighlightStyle` 写成 Run 的 `Foreground`。只钉规则层颜色时，删掉 Avalonia 侧的 `run.Foreground = HighlightBrush(span.Color)` 仍会全绿；M2165 直接红在 T2428：`Expected #ffd6336c / Actual Black`，T2429 保持对照绿。恢复后必须重编再跑，否则上一条变异编译出的 DLL 会伪装成复绿。
 未知语言门禁与长行回退也要分别变异：把未知语言默认成 `typescript` 只红 T1427；把 `rawLines.Any(ShouldSkipLine)` 改成 `rawLines.Length == 0` 只红 T1428。两条锚点都在 `CodeHighlightRules.ProjectLines`，都属于可编译且改变可观察输出的有效红；恢复后应重新构建，不能靠源码比对代替重编。
-第三条恢复后的重编复绿被安全策略拦截，本刀按 **PENDING** 记账，不用变异前的 7/7 顶替恢复后的验收；放行后补跑 `Dsh.Infra.Tests` 与 `Dsh.Desktop.Tests` 全量并逐项翻账。
+第三条恢复后的重编复绿一度被安全策略拦截，按 **PENDING** 提交，不用变异前的 7/7 顶替恢复后的验收；放行后补跑 `Dsh.Infra.Tests` **1233/1233** 与 `Dsh.Desktop.Tests` **34/34**，才翻账。整份全量又暴露两个执行层坑：① `subprocess.run(timeout=...)` 只杀 `dotnet` 父进程，testhost 子进程继承管道不放，必须 `taskkill /PID ... /T /F` 杀进程树；② 中文失败汇总行是 `失败!`，解析器若只认 `已通过!/通过!` 会把真红误记成 NO_SUMMARY。AgentLoop 整份挂死时按类分片可把 800 例中的 798 例跑完并精确钉住 2 例挂死，比把整个工程记 TIMEOUT 更有信息量。两条全量红（架构反射、T2597 前缀）要追到引入提交 `3101dc5a`/`9a7dfde4`，不能因为当前切片刚补跑就误归因给 §1036。

@@ -59481,5 +59481,6 @@ FishLogo 高度按 23.16:17.04 换算；字标 includeMark 决定 182/156 单位
 ### 1036. CodeBlock 高亮 Span 渲染通道
 
 回到最高影响缺口：新增 `CodeHighlightRules` 与注入式 tokenizer，把支持语言投成逐行 `HighlightSpan`；未知语言、长行、终止空行都走明文回退。`DesktopVisualRow.HighlightLines` 接到代码块，`MainWindow` 把颜色/粗体/斜体/装饰落成 Run。
-规则 T1426–T1429 **4/4**、Headless T2428–T2429 **2/2**（合并定向 7/7）。变异三条：未知语言改成默认 `typescript` ⇒ T1427 RED；长行跳过改成空列表判断 ⇒ T1428 RED；去掉 `run.Foreground` 赋值 ⇒ T2428 RED、T2429 对照绿。⚠️ 第三条恢复后重编复绿被安全策略拦截，按 **PENDING** 记录；放行后补跑 `Dsh.Infra.Tests` 1233/1233 与 `Dsh.Desktop.Tests` 34/34 才翻账。不做真实 shiki、TextMate、跨行 grammar state、CSS/DOM 等价。
+规则 T1426–T1429 **4/4**、Headless T2428–T2429 **2/2**（合并定向 7/7）。变异三条：未知语言改成默认 `typescript` ⇒ T1427 RED；长行跳过改成空列表判断 ⇒ T1428 RED；去掉 `run.Foreground` 赋值 ⇒ T2428 RED、T2429 对照绿。第三条恢复后曾被安全策略拦截并按 **PENDING** 提交；放行后补跑 `Dsh.Infra.Tests` **1233/1233**、`Dsh.Desktop.Tests` **34/34**，PENDING 已翻账。不做真实 shiki、TextMate、跨行 grammar state、CSS/DOM 等价。
+同轮整份逐工程实测：`Dsh.AgentLoop.Tests` 整份挂死，按类补跑 798/800、2 例挂死；其余 75 工程合计 10584 通过 / 13 跳过 / 2 失败。两条失败分别是架构反射护栏扫到 `Dsh.Desktop.Host`（源自 `3101dc5a`）与桌面宿主 T2597 前缀期望不符（源自 `9a7dfde4`），都不由 §1036 引入；修复时应另起切片，不混进高亮账。
 下一步可接 streaming token frame、跨行 grammar state 与主题变量覆盖，或按影响排序回到时间线交互与复制缺口，不等 B5 全量完成。
