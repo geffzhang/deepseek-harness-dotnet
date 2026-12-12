@@ -112,4 +112,32 @@ public class CodeToolbarRulesTests
         Assert.Equal("copied", view.ClipboardTooltip);
         Assert.Equal("copied", view.CopyAriaLabel);
     }
+
+    [Fact]
+    public void T1430ProjectionCarriesRawLabelsForStateFlips()
+    {
+        var view = CodeToolbarRules.Project(
+            lang: "ts",
+            codeLabel: "代码块",
+            title: null,
+            status: null,
+            wrapLabel: "自动换行",
+            unwrapLabel: "取消自动换行",
+            copyLabel: "复制",
+            copiedLabel: "复制成功",
+            wrapped: true,
+            copied: false,
+            onWrap: () => { },
+            onCopy: () => { });
+
+        Assert.Equal("ts", view.Language);
+        Assert.Equal("自动换行", view.WrapLabel);
+        Assert.Equal("取消自动换行", view.UnwrapLabel);
+        Assert.Equal("复制", view.CopyLabel);
+        Assert.Equal("复制成功", view.CopiedLabel);
+        Assert.Equal("取消自动换行", view.WrapTooltip);
+        Assert.Equal("复制", view.ClipboardTooltip);
+        Assert.True(view.WrapButtonVisible);
+        Assert.True(view.CopyButtonVisible);
+    }
 }

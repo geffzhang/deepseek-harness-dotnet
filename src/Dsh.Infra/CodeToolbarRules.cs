@@ -3,6 +3,10 @@ namespace Dsh.Infra;
 /// <summary>CodeToolbar 在给定 props 下的结构投影。</summary>
 public sealed record CodeToolbarView(
     string Language,
+    string WrapLabel,
+    string UnwrapLabel,
+    string CopyLabel,
+    string CopiedLabel,
     bool TitleVisible,
     bool StatusVisible,
     bool WrapButtonVisible,
@@ -74,6 +78,10 @@ public static class CodeToolbarRules
         Action? onCopy = null) =>
         new CodeToolbarView(
             Language(lang, codeLabel),
+            wrapLabel,
+            unwrapLabel,
+            copyLabel,
+            copiedLabel,
             TitleVisible(title),
             StatusVisible(status),
             WrapButtonVisible(onWrap is not null),

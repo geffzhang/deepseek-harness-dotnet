@@ -389,15 +389,16 @@ public sealed partial class MainWindow : Window
     {
         var previous = _visualRows[timelineIndex];
         var previousText = previous.OfType<TextBlock>().FirstOrDefault();
-        var expectedControls = visuals.Count == 1 && visuals[0].CopyText is not null ? 2 : 1;
+        var expectedControls = visuals.Count == 1 ? ControlCount(visuals[0]) : 1;
 
-        // 单段纯文本仍走原地改 Text：流式增量必须保留同一个控件，不能每次换一块。
-        if (previousText is not null && visuals.Count == 1 && previous.Count == expectedControls
+        // 单段纯文本仍走原地改 Text：带工具栏的代码块有独立状态，更新时整组重建。
+        if (visuals.Count == 1 && visuals[0].Toolbar is null
+            && previousText is not null && previous.Count == expectedControls
             && previousText.Name == VisualName(visuals[0], 0, 1))
         {
             ApplyVisualText(previousText, visuals[0]);
             if (visuals[0].CopyText is { } payload
-                && previous.OfType<Button>().FirstOrDefault()?.Tag is CopyButtonState state)
+                && previous.OfType<Button>().FirstOrDefault(button => button.Tag is CopyButtonState)?.Tag is CopyButtonState state)
             {
                 state.Text = payload;
             }
@@ -428,6 +429,39 @@ public sealed partial class MainWindow : Window
     {
         var block = CreateVisualBlock(visual, subIndex, count);
         var controls = new List<Control> { block };
+        if (visual.Toolbar is { } toolbar)
+        {
+            block.TextWrapping = toolbar.WrapPressed ? TextWrapping.Wrap : TextWrapping.NoWrap;
+            controls.Insert(0, new Label
+            {
+                Name = ToolbarName(visual, subIndex, count, "toolbar-language"),
+                Content = toolbar.Language,
+                Tag = toolbar.DataBanner,
+            });
+            if (toolbar.WrapButtonVisible)
+            {
+                var wrap = new Button
+                {
+                    Name = ToolbarName(visual, subIndex, count, "toolbar-wrap"),
+                    Content = toolbar.WrapTooltip,
+                    Tag = new CodeWrapButtonState(toolbar, block),
+                };
+                wrap.Click += OnWrapClick;
+                controls.Add(wrap);
+            }
+            if (toolbar.CopyButtonVisible && visual.CopyText is { } toolbarPayload)
+            {
+                var copy = new Button
+                {
+                    Name = ToolbarName(visual, subIndex, count, "toolbar-copy"),
+                    Content = toolbar.ClipboardTooltip,
+                    Tag = new CopyButtonState(toolbarPayload, new CardCopyFeedback(), toolbar.CopyLabel, toolbar.CopiedLabel),
+                };
+                copy.Click += OnCopyClick;
+                controls.Add(copy);
+            }
+            return controls;
+        }
         if (visual.CopyText is { Length: > 0 } text)
         {
             var button = new Button
@@ -440,6 +474,14 @@ public sealed partial class MainWindow : Window
             controls.Add(button);
         }
         return controls;
+    }
+
+    private static void OnWrapClick(object? sender, RoutedEventArgs args)
+    {
+        if (sender is not Button button || button.Tag is not CodeWrapButtonState state) return;
+        state.Wrapped = !state.Wrapped;
+        state.Code.TextWrapping = state.Wrapped ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        button.Content = CodeToolbarRules.WrapTooltip(state.Wrapped, state.View.WrapLabel, state.View.UnwrapLabel);
     }
 
     private async void OnCopyClick(object? sender, RoutedEventArgs args)
@@ -457,12 +499,12 @@ public sealed partial class MainWindow : Window
     {
         state.Feedback.Resolve(accepted);
         if (!state.Feedback.Copied) return;
-        button.Content = "已复制";
+        button.Content = state.CopiedLabel;
         _ = Task.Delay(CardCopyFeedback.FeedbackMs).ContinueWith(
             task => Dispatcher.UIThread.Post(() =>
             {
                 state.Feedback.Advance(CardCopyFeedback.FeedbackMs);
-                if (!state.Feedback.Copied) button.Content = "复制";
+                if (!state.Feedback.Copied) button.Content = state.CopyLabel;
             }));
     }
 
@@ -675,10 +717,38 @@ public sealed partial class MainWindow : Window
             ? $"event-{visual.TimelineIndex}-{visual.StyleToken}-copy"
             : $"event-{visual.TimelineIndex}-{visual.StyleToken}-{subIndex}-copy";
 
-    private sealed class CopyButtonState(string text, CardCopyFeedback feedback)
+    private static string ToolbarName(DesktopVisualRow visual, int subIndex, int count, string part) =>
+        count == 1
+            ? $"event-{visual.TimelineIndex}-{visual.StyleToken}-{part}"
+            : $"event-{visual.TimelineIndex}-{visual.StyleToken}-{subIndex}-{part}";
+
+    private static int ControlCount(DesktopVisualRow visual)
+    {
+        if (visual.Toolbar is { } toolbar)
+        {
+            return 2 + (toolbar.WrapButtonVisible ? 1 : 0) + (toolbar.CopyButtonVisible ? 1 : 0);
+        }
+
+        return visual.CopyText is { Length: > 0 } ? 2 : 1;
+    }
+
+    private sealed class CopyButtonState(
+        string text,
+        CardCopyFeedback feedback,
+        string copyLabel = "复制",
+        string copiedLabel = "已复制")
     {
         public string Text { get; set; } = text;
         public CardCopyFeedback Feedback { get; } = feedback;
+        public string CopyLabel { get; } = copyLabel;
+        public string CopiedLabel { get; } = copiedLabel;
+    }
+
+    private sealed class CodeWrapButtonState(CodeToolbarView view, TextBlock code)
+    {
+        public CodeToolbarView View { get; } = view;
+        public TextBlock Code { get; } = code;
+        public bool Wrapped { get; set; } = view.WrapPressed;
     }
 
     private async void OnSend(object? sender, Avalonia.Interactivity.RoutedEventArgs args)

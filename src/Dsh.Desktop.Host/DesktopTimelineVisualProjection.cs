@@ -41,6 +41,7 @@ public enum DesktopVisualRowKind
 /// <param name="ReadLines">读文件结果的行号与正文；仅 read 行携带。</param>
 /// <param name="InlineRuns">Markdown 行内样式 run；仅模型 Markdown 块携带。</param>
 /// <param name="HighlightLines">逐行高亮 span；仅代码块携带，未解析到语法时是明文 span。</param>
+/// <param name="Toolbar">代码块共享工具栏的语言标签与按钮投影；仅代码块携带。</param>
 public sealed record DesktopVisualRow(
     int TimelineIndex,
     long Sequence,
@@ -53,7 +54,8 @@ public sealed record DesktopVisualRow(
     ReadBlockView? ReadBlock = null,
     IReadOnlyList<ReadBlockLine>? ReadLines = null,
     IReadOnlyList<MarkdownInlineRun>? InlineRuns = null,
-    IReadOnlyList<IReadOnlyList<HighlightSpan>>? HighlightLines = null)
+    IReadOnlyList<IReadOnlyList<HighlightSpan>>? HighlightLines = null,
+    CodeToolbarView? Toolbar = null)
 {
     /// <summary>控件名字与样式都用的稳定 token。</summary>
     public string StyleToken => Kind switch
@@ -90,6 +92,12 @@ public static class DesktopTimelineVisualProjection
 {
     /// <summary>模型行固定前缀；只有第一行带它。</summary>
     public const string StreamPrefix = "模型：";
+
+    private const string CodeLabel = "代码块";
+    private const string WrapLabel = "自动换行";
+    private const string UnwrapLabel = "取消自动换行";
+    private const string CopyLabel = "复制";
+    private const string CopiedLabel = "复制成功";
 
     /// <summary>取模型行的 Markdown 源；不是模型行返回 null。</summary>
     public static string? StreamSource(string text)
@@ -215,6 +223,7 @@ public static class DesktopTimelineVisualProjection
             };
             CodeBlockProjection? codeBlock = null;
             IReadOnlyList<IReadOnlyList<HighlightSpan>>? highlightLines = null;
+            CodeToolbarView? toolbar = null;
             string? copyText = null;
             if (node.Type == "code")
             {
@@ -226,6 +235,19 @@ public static class DesktopTimelineVisualProjection
                     text,
                     node.Alt,
                     tokenizer ?? PlainCodeHighlightTokenizer.Instance);
+                toolbar = CodeToolbarRules.Project(
+                    node.Alt,
+                    CodeLabel,
+                    title: null,
+                    status: null,
+                    WrapLabel,
+                    UnwrapLabel,
+                    CopyLabel,
+                    CopiedLabel,
+                    wrapped: true,
+                    copied: false,
+                    onWrap: static () => { },
+                    onCopy: static () => { });
             }
 
             IReadOnlyList<MarkdownInlineRun>? inlineRuns = null;
@@ -252,7 +274,8 @@ public static class DesktopTimelineVisualProjection
                 CodeBlock: codeBlock,
                 CopyText: copyText,
                 InlineRuns: inlineRuns,
-                HighlightLines: highlightLines));
+                HighlightLines: highlightLines,
+                Toolbar: toolbar));
         }
 
         if (visuals.Count == 0)
