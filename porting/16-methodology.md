@@ -3675,3 +3675,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 异步排空判据别用同步阻塞模拟在途：测试里让 notify 委托 `GetAwaiter().GetResult()` 阻塞，会让 testhost 进程崩溃（不是普通红，是整个运行中止）。改用真实异步边界（readImage 委托 `await` 一个 gate）模拟在途投递，既测到 DrainAsync 真的等待，又不占线程。
 
 变异生产接线时 collateral 要认：把"投影跳过 image"变异后，不只 image 投影判据红，drain 等待判据也红（它同样走 image→readImage 路径）。这是同一因的多红，补进 expected 并注明，不删变异、不放宽判据。
+
+
+## §1047 追加：进程级装配的判据必须钉在「新增的那根线」上
+
+变异 M1047-B 首轮假绿：把宿主 `sessionUpdateSink` 的写出删掉后，prompt 判据仍绿——因为 prompt 执行器的 `MessageText` 走的是 `AcpBridgeHost` 内部 sink，另有一条线。教训是先确认判据消费的是哪一根线，再拿它做变异；补一条真 `session/event → 宿主 sink → stdout` 判据后 B 才有效，不能删原判据或把期望改成"随便有一条即可"。
+
+输入流的 EOF/error 监听要在启动读循环之前挂：`AcpBridgeHost` 构造里就会调用 `IStartableJsonRpcInput.Start()`，晚挂监听会丢掉「客户端写完即关」这种短输入的结束信号。判据里用可 Feed/Finish 的通道流而不是静态 `MemoryStream`，才能让在途 prompt 不被提前 EOF 取消。
+
+全量口径要随本轮实际工程形态记账：本轮 77 个 `test/*/*.csproj` 里 4 个 TestSupport helper 无汇总、`Dsh.AgentLoop.Tests` 汇总后仍 `EXIT=124`，因此只报 73 个有汇总工程的数，不硬凑成上一刀的 76 工程口径；预存红与挂死家族分开说，不混入本刀结论。

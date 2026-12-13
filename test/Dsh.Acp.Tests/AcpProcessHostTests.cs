@@ -1,0 +1,218 @@
+namespace Dsh.Acp.Tests;
+
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using Dsh.AgentLoop;
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Session;
+
+/// <summary>
+/// 进程级装配判据：真 stdio 字节流 + 真 Context 服务 + 宿主 prompt 执行器，
+/// 不再拿一组手工委托假装"生产路径已经接上"。
+/// </summary>
+public sealed class AcpProcessHostTests
+{
+    /// <summary>可读可写的输入流：Feed 不会立刻 EOF，让在途 prompt 不被断连取消。</summary>
+    private sealed class ChunkedInputStream : Stream
+    {
+        private readonly Channel<byte[]> _chunks = Channel.CreateUnbounded<byte[]>();
+        private byte[]? _current;
+        private int _offset;
+
+        public void Feed(string text) => _chunks.Writer.TryWrite(Encoding.UTF8.GetBytes(text));
+
+        public void Finish() => _chunks.Writer.TryComplete();
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            while (true)
+            {
+                if (_current is { } current && _offset < current.Length)
+                {
+                    var count = Math.Min(buffer.Length, current.Length - _offset);
+                    current.AsMemory(_offset, count).CopyTo(buffer);
+                    _offset += count;
+                    return count;
+                }
+
+                if (!await _chunks.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    return 0;
+                }
+
+                _current = await _chunks.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+                _offset = 0;
+            }
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private static Context MakeContext()
+    {
+        var ctx = new Context();
+        _ = new SessionStore(ctx);
+        _ = new AgentRegistry(ctx);
+        return ctx;
+    }
+
+    private static List<JsonObject> Frames(byte[] bytes) =>
+        Encoding.UTF8.GetString(bytes)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(chunk => JsonNode.Parse(chunk)!.AsObject())
+            .ToList();
+
+    private static JsonObject? ById(IEnumerable<JsonObject> frames, string id) =>
+        frames.FirstOrDefault(frame => frame["id"]?.GetValue<string>() == id);
+
+    private static AssistantMessageEvent AssistantEvent(string text) =>
+        new(
+            1, 1,
+            new AssistantMessage(
+                new MessageId("m-process"), [new TextBlock(text)], new ModelMessageSource("mock", "mock")),
+            [], null)
+        {
+            SurfaceOp = SurfaceOp.Append,
+        };
+
+    [Fact]
+    public async Task StdioProcessHostAnswersInitializeAndCompletesOnEof()
+    {
+        var ctx = MakeContext();
+        var inputBytes = Encoding.UTF8.GetBytes(
+            "{\"jsonrpc\":\"2.0\",\"id\":\"init-1\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":0}}\n");
+        using var input = new MemoryStream(inputBytes);
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output);
+        try
+        {
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var response = ById(Frames(output.ToArray()), "init-1");
+            Assert.NotNull(response);
+            Assert.Equal(1, response!["result"]!["protocolVersion"]!.GetValue<int>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task PromptExecutorReceivesRealStdioPromptAndMessageGoesToStdout()
+    {
+        var ctx = MakeContext();
+        var seen = new TaskCompletionSource<(string SessionId, string Text)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        AcpPromptExecutor executor = (sessionId, prompt, _) =>
+        {
+            var text = prompt.OfType<JsonObject>()
+                .Select(block => block["text"]?.GetValue<string>())
+                .FirstOrDefault(value => value is not null);
+            seen.TrySetResult((sessionId, text ?? string.Empty));
+            return Task.FromResult(new AcpPromptResult("end_turn", "pong"));
+        };
+
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(
+            ctx, input, output, new AcpProcessHostOptions(PromptExecutor: executor));
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            input.Feed(
+                "{\"jsonrpc\":\"2.0\",\"id\":\"init-2\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":0}}\n");
+            input.Feed(
+                "{\"jsonrpc\":\"2.0\",\"id\":\"p-2\",\"method\":\"session/prompt\",\"params\":"
+                + "{\"sessionId\":\"" + sessionId + "\",\"prompt\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n");
+
+            var observed = await seen.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+            Assert.Equal(sessionId, observed.SessionId);
+            Assert.Equal("hello", observed.Text);
+
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            var frames = Frames(output.ToArray());
+            var response = ById(frames, "p-2");
+            Assert.NotNull(response);
+            Assert.Equal("end_turn", response!["result"]!["stopReason"]!.GetValue<string>());
+            var update = frames.First(frame =>
+                frame["method"]?.GetValue<string>() == "session/update"
+                && frame["params"]!["update"]!["sessionUpdate"]?.GetValue<string>() == "agent_message_chunk");
+            Assert.Equal(sessionId, update["params"]!["sessionId"]!.GetValue<string>());
+            Assert.Equal("pong", update["params"]!["update"]!["content"]!["text"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task SessionEventProjectsToStdoutThroughTheProcessHostSink()
+    {
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output);
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var session = ctx.Get<SessionStore>(SessionStore.ServiceName)!
+                .Create(id: new SessionId(sessionId));
+
+            ctx.Emit(SessionStore.EventEvent, session, AssistantEvent("from-event"));
+            await host.Runtime.OutputTail.DrainAsync();
+
+            var update = Frames(output.ToArray()).First(frame =>
+                frame["method"]?.GetValue<string>() == "session/update"
+                && frame["params"]!["update"]!["sessionUpdate"]?.GetValue<string>() == "agent_message_chunk");
+            Assert.Equal(sessionId, update["params"]!["sessionId"]!.GetValue<string>());
+            Assert.Equal("from-event", update["params"]!["update"]!["content"]!["text"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public void ProcessHostFailsLoudWhenRequiredHostServicesAreMissing()
+    {
+        var ctx = new Context();
+        using var input = new MemoryStream();
+        using var output = new MemoryStream();
+
+        var missingSessions = Assert.Throws<InvalidOperationException>(
+            () => new AcpProcessHost(ctx, input, output));
+        Assert.Contains("sessions service", missingSessions.Message);
+
+        _ = new SessionStore(ctx);
+        var missingAgents = Assert.Throws<InvalidOperationException>(
+            () => new AcpProcessHost(ctx, input, output));
+        Assert.Contains("agents service", missingAgents.Message);
+    }
+}

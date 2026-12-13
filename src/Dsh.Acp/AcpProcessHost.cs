@@ -1,0 +1,129 @@
+namespace Dsh.Acp;
+
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Dsh.AgentLoop;
+using Dsh.Cordis;
+using Dsh.Session;
+
+/// <summary>
+/// ACP 的进程级装配根：把真实 stdio、宿主上下文里的 <c>sessions</c>/<c>agents</c>
+/// 服务和宿主给的 prompt 执行器接到 <see cref="AcpBridgeRuntime"/>。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 上游 <c>packages/bundle/acp-app/src/index.ts</c> 只做两件事：接受这次进程调用并绑定 stdin EOF；
+/// <c>packages/acp/acp/src/index.ts::apply</c> 才用 <c>process.stdin/stdout</c> 建连接。
+/// 本类对应第二件的宿主装配位：两端由调用方给 <see cref="Stream"/>（生产走
+/// <see cref="AcpStandardStreams.Create"/>，判据走内存流），服务从 <see cref="Context"/> 实取。
+/// </para>
+/// <para>
+/// <b>⚠️ 这里不替宿主造业务能力。</b> prompt 执行器、图片目录与用量事实都显式注入；
+/// 缺执行器时桥自身的 <c>session/prompt</c> 仍 fail loud。两个必需服务缺席时本类直接失败，
+/// 因为上游 <c>inject = ['agents', ..., 'sessions']</c> 的语义不是"没有就空转"。
+/// </para>
+/// <para>
+/// <b>⚠️ EOF 监听必须先于输入启动。</b> <see cref="AcpBridgeHost"/> 在构造里就会调用
+/// <see cref="IStartableJsonRpcInput.Start"/>；因此本类在构造 runtime 之前挂 EOF/error 监听，
+/// 让"客户端写完即关"这种短输入也能被 <see cref="WaitForExitAsync"/> 观察到。
+/// </para>
+/// </remarks>
+public sealed class AcpProcessHost : IAsyncDisposable
+{
+    // 与帧层一致：JSON.stringify 不转义非 ASCII，STJ 默认会转成 \uXXXX。
+    private static readonly JsonSerializerOptions WireOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    private readonly IStartableJsonRpcInput _input;
+    private readonly TaskCompletionSource<Exception?> _exit =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly AcpBridgeRuntime _runtime;
+    private bool _disposed;
+
+    /// <summary>创建一座进程级 ACP 桥；构造完成时输入读循环已经启动。</summary>
+    /// <param name="context">挂着真实 <c>sessions</c> 与 <c>agents</c> 服务的宿主上下文。</param>
+    /// <param name="input">进程输入字节流；由调用方拥有。</param>
+    /// <param name="output">进程输出字节流；由调用方拥有。</param>
+    /// <param name="options">宿主业务接缝；省略时不装 prompt 执行器与图片读回。</param>
+    public AcpProcessHost(
+        Context context,
+        Stream input,
+        Stream output,
+        AcpProcessHostOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(output);
+
+        var sessions = context.Get<SessionStore>(SessionStore.ServiceName, strict: false)
+            ?? throw new InvalidOperationException(
+                "acp process host requires the sessions service; upstream inject declares it");
+        var agents = context.Get<AgentRegistry>(AgentRegistry.ServiceName, strict: false)
+            ?? throw new InvalidOperationException(
+                "acp process host requires the agents service; upstream inject declares it");
+
+        options ??= new AcpProcessHostOptions();
+        _input = new AcpStreamJsonRpcInput(input);
+        var rpcOutput = new AcpStreamJsonRpcOutput(output);
+        _input.End += OnInputEnd;
+        _input.Error += OnInputError;
+
+        Action<string, JsonObject> sessionUpdateSink = (sessionId, update) =>
+        {
+            var frame = new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "session/update",
+                ["params"] = new JsonObject
+                {
+                    ["sessionId"] = sessionId,
+                    ["update"] = update,
+                },
+            };
+            rpcOutput.Write(frame.ToJsonString(WireOptions) + "\n");
+        };
+
+        _runtime = new AcpBridgeRuntime(
+            context,
+            _input,
+            rpcOutput,
+            sessionUpdateSink,
+            id => sessions.Get(id),
+            id => agents.Get(id),
+            agents.DrainDescendantsAsync,
+            options.ImageStore,
+            options.UsageFacts,
+            options.PromptExecutor);
+    }
+
+    /// <summary>这座进程桥的装配结果；宿主用它驱动 handler、观察输出尾与卸载。</summary>
+    public AcpBridgeRuntime Runtime => _runtime;
+
+    /// <summary>等输入 EOF；读失败时把原异常交给等待方。</summary>
+    public Task WaitForExitAsync() => _exit.Task;
+
+    /// <inheritdoc />
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        await _runtime.DisposeAsync().ConfigureAwait(false);
+        _exit.TrySetResult(null);
+    }
+
+    private void OnInputEnd() => _exit.TrySetResult(null);
+
+    private void OnInputError(Exception error) => _exit.TrySetException(error);
+}
+
+/// <summary>进程级装配所需的宿主业务接缝。</summary>
+/// <param name="PromptExecutor">宿主提供的 prompt 执行器；缺席时 keep fail-loud。</param>
+/// <param name="ImageStore">真实图片读回目录；缺席时 image 投递报 internal。</param>
+/// <param name="UsageFacts">用量事实工厂；缺席时不报 usage_update。</param>
+public sealed record AcpProcessHostOptions(
+    AcpPromptExecutor? PromptExecutor = null,
+    AcpDirectoryImageStore? ImageStore = null,
+    Func<AcpUsageFacts?>? UsageFacts = null);

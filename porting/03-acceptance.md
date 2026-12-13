@@ -12123,3 +12123,16 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **边界**：`AcpBridgeRuntime` 是装配层不是进程入口——真 stdio 字节流仍由宿主 `IJsonRpcInput/Output` 提供，真 prompt 执行器由宿主注入（`promptExecutor` 本刀仍 null，fail-loud 语义未变）；本刀证明的是「三孤岛有真实消费者且判据能抓到接线被拆」，不是 `index.ts`/`session.ts` 全量等价。N008/C068 保持 accepted（补复核段，不翻 resolved）。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
 
 全量基线补记 §1046：本刀改了生产装配（`AcpDirectoryImageStore` / `AcpOutputTail` / `AcpBridgeRuntime` 三个新文件 + 7 条端到端判据），按纪律补跑逐工程全量门禁确认无连锁红。`Dsh.slnx` 冷构建 **0 警告 0 错误**；`TEST_TIMEOUT=120` 逐工程全量 **76 工程 10605 通过 / 13 跳过 / 2 失败**。两条失败均为预存红：`Dsh.Architecture.Tests.ReflectionConfinementTests.OnlyTheAllowedSourceAssembliesUseReflection`（源自 3101dc5a）与 `Dsh.Desktop.Host.Tests.T2597StreamingArmKeepsMathLiteralWhileSettledArmProjectsIt`（源自 9a7dfde4），非本刀引入。`Dsh.Acp.Tests` 本轮 **375/375**。对比 §1045 基线（76 工程 10598/13/2）：通过 +7 正是 §1046 新增的 7 条生产装配端到端判据，失败持平、跳过持平，**无 §1046 连锁红**。
+
+
+## §1047 进程级装配：AcpProcessHost 接真 stdio 与宿主服务（2026-12-13）
+
+用户口径「进程级全装配」继续往前一格：§1046 的 `AcpBridgeRuntime` 仍等宿主给输入/输出端，本刀新增 `src/Dsh.Acp/AcpProcessHost.cs`，把真实 `Stream` 两端、Context 上真 `sessions`/`agents` 服务、宿主 prompt 执行器与 `AcpBridgeRuntime` 装成一座可等待 EOF 的进程级桥。`AcpBridgeRuntime` 同时补 `promptExecutor` 可选参数并转发给桥，`session/prompt` 不再在生产装配层恒定 fail-loud（宿主不给时仍 fail-loud）。
+
+- **真 stdio**：用已有 `AcpStreamJsonRpcInput`/`AcpStreamJsonRpcOutput`（生产可走 `AcpStandardStreams.Create()`）；EOF/error 在 `AcpBridgeHost` 自动启动读循环之前订阅，`WaitForExitAsync` 覆盖「客户端写完即关」这种短输入。
+- **真服务**：`context.Get<SessionStore>("sessions")` 与 `context.Get<AgentRegistry>("agents")` 缺一即 fail-loud，对齐上游 `inject = ['agents', …, 'sessions']`；`resolveOwner`/`agentOf`/`descendantDrainer` 不再由测试委托临时拼。
+- **真出口**：宿主 `sessionUpdateSink` 把 `session/event` 投影写成 stdout 的 `session/update` 帧；prompt 执行器结果与图片目录/用量事实由 `AcpProcessHostOptions` 注入，未注入时保持原有 fail-loud 语义。
+- **判据** `test/Dsh.Acp.Tests/AcpProcessHostTests.cs` 4 条：真流 initialize + EOF 完成、真流 prompt 到达宿主执行器且 message chunk 上 stdout、真 `session/event` 经宿主 sink 上 stdout、缺必需服务 fail-loud。`Dsh.Acp.Tests` **375 → 379/379**。
+- **变异** `mut_acp_process_host.py` M1047-A…D 全部精准 RED、按锚点恢复、重编复绿、ALL DISCRIMINATING。首轮 B 假绿：prompt 的 message chunk 实际走 `AcpBridgeHost` 内部 sink，不是本刀新增的宿主 sink；补一条真 `session/event` 判据后 B 才有效，原判据保留不放宽。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；本轮逐工程全量 73 个有汇总工程 **10650 通过 / 13 跳过 / 2 失败（总计 10665）**（71 个已通过工程 10506 通过、2 个失败工程内仍有 144 通过；`Dsh.AgentLoop.Tests` 汇总 798 后 `EXIT=124`，4 个 TestSupport helper 无测试汇总，与本账既有 76 工程口径不同），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1047 连锁红。
+- **边界**：这是可装配的进程级 host，不是 `dsh --profile acp` 的真实进程入口；参数分派/acp-app 启动插件未接，promptExecutor 仍由宿主注入而非真 AgentLoop turn，`index.ts`/`session.ts` 全量方法不等价。`N008` 追加 §1047 复核段，保持 `accepted`。

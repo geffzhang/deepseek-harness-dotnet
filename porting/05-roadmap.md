@@ -59548,3 +59548,10 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 落地三件：① `AcpDirectoryImageStore` 真实目录读回（sha256 + PNG IHDR 校验），让 readImage 投影有真实字节源、C068 第二消费者判据满足；② `AcpOutputTail` 逐块投影真 AssistantMessageEvent（image 走真实 readImage），`DrainAsync` 作 deliveryDrainer 的真实来源；③ `AcpBridgeRuntime` 装配层订阅 session/event → 所有权门 → outputTail，descendantDrainer 按 owned session 取真 IAgent 排空。
 - 局部 375/375（368 + 7 端到端判据）；4 条变异 ALL DISCRIMINATING；冷构建 0/0；差异账 C068/N008 补复核段（保持 accepted）。
 - 边界：装配层非进程入口，宿主提供 stdio 输入/输出与 prompt 执行器；未做 index.ts/session.ts 全量方法等价。下一步可继续沿真实路径补 promptExecutor 装配（让真 agent 产出 durable event）或回 UI。
+
+
+## §1047 进程级装配：AcpProcessHost（2026-12-13）
+- 用户继续要求「进程级全装配」；§1046 只到 `AcpBridgeRuntime` 装配层，本刀新增 `AcpProcessHost` 把真 stdio 字节流、Context 真 sessions/agents 服务与宿主 prompt 执行器接成一座可等待 EOF 的进程级桥。
+- `AcpBridgeRuntime` 补 `promptExecutor` 可选参数并转发；EOF/error 先订阅再启动读循环；`session/event` 投影经宿主 sink 写 stdout；缺 sessions/agents 服务直接 fail-loud。
+- 局部 `Dsh.Acp.Tests` 375 → 379/379；4 条变异 M1047-A…D 全判别；冷构建 0/0；N008 补 §1047 复核段保持 accepted。
+- 边界与下一步：仍未接 `dsh --profile acp` 启动插件/参数分派，promptExecutor 仍是宿主注入而非真 AgentLoop turn；下一步可接真 app 启动格，或按用户口径回 UI 做整块体验。

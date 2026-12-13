@@ -2267,3 +2267,11 @@
 记录时间：2026-12-13（第 857 次刷新，§1046 变异与门禁）。`mut_acp_production_bridge.py` 4 条 M1046-A…D 全部精准 RED、按锚点恢复、重编复绿、ALL DISCRIMINATING（三个源文件 SHA256 恢复前后一致）；B 同因 collateral 多红 drain 判据。
 
 `Dsh.slnx` 冷构建 **0 警告 0 错误**。`TEST_TIMEOUT=120` 逐工程全量 **76 工程 10605 通过 / 13 跳过 / 2 失败**，两条失败均为预存红（Architecture 反射护栏、Desktop.Host T2597），非本刀引入；无新增 TIMEOUT/NO-SUMMARY 判据工程。对比 §1045（76 工程 10598/13/2）：通过 +7（本刀 7 条端到端判据），失败/跳过持平，**无 §1046 连锁红**。差异账 C068/N008 补复核段（readImage 生产消费者已补、三孤岛接真实路径），保持 accepted、机检 0 硬错误。§1038/§1039 桌面仍 PENDING。
+
+
+| 4 | 0 | `Dsh.Acp.Tests` 375 → 379（§1047 进程级装配判据） |
+记录时间：2026-12-13（第 858 次刷新，§1047）。新建 `AcpProcessHostTests` 4 条：真流 initialize + EOF 完成、真流 prompt 到宿主执行器且 message chunk 上 stdout、真 `session/event` 经宿主 sink 上 stdout、缺 sessions/agents 服务 fail-loud。`Dsh.Acp.Tests` **375 → 379/379**。
+
+记录时间：2026-12-13（第 858 次刷新，§1047 变异与门禁）。`mut_acp_process_host.py` 4 条 M1047-A…D 全部精准 RED、按锚点恢复、重编复绿、ALL DISCRIMINATING；首轮 B 假绿因打中桥内部 sink，补一条真 session/event 判据后转红，原判据保留。
+
+`Dsh.slnx` 冷构建 **0 警告 0 错误**。本轮逐工程全量 73 个有汇总工程 **10650 通过 / 13 跳过 / 2 失败（总计 10665）**（71 个已通过工程 10506 通过、2 个失败工程内仍有 144 通过）；`Dsh.AgentLoop.Tests` 汇总 798 后 `EXIT=124`（已知挂死家族），4 个 TestSupport helper 无测试汇总，故与 §1046 的 76 工程 10605/13/2 口径不同。两条失败均为预存红（Architecture 反射护栏、Desktop.Host T2597），无 §1047 连锁红；命令尾为 `Sandbox Intercept Info (non-blocking)` 网络探针提示，不是截断墙。

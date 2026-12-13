@@ -52,6 +52,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="drainDescendants">排空给定父代理的子代理森林；无此服务时可传 null。</param>
     /// <param name="imageStore">真实图片读回目录；缺席时 image 投递报 internal。</param>
     /// <param name="usageFacts">用量事实工厂；缺席时不报 usage_update。</param>
+    /// <param name="promptExecutor">宿主提供的 prompt 执行器；缺席时 <c>session/prompt</c> fail loud。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -61,7 +62,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         Func<SessionId, IAgent?> agentOf,
         Func<IReadOnlyList<IAgent>, Task>? drainDescendants = null,
         AcpDirectoryImageStore? imageStore = null,
-        Func<AcpUsageFacts?>? usageFacts = null)
+        Func<AcpUsageFacts?>? usageFacts = null,
+        AcpPromptExecutor? promptExecutor = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(sessionUpdateSink);
@@ -78,6 +80,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         //    outputTail 的出口是宿主给的 session/event 投影帧——两条不同来源，不传参给桥。
         _host = new AcpBridgeHost(
             input, output,
+            promptExecutor: promptExecutor,
             deliveryDrainer: _outputTail.DrainAsync,
             descendantDrainer: drainDescendants is null
                 ? null
