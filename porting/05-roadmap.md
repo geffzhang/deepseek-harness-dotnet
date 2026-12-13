@@ -59536,3 +59536,9 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 判据三态 Theory 3/3，`SubagentExternalActivationTests` 76/76、三组 95/95；变异 M2200/M2201/M2202 精准 RED并复绿，脚本 ALL DISCRIMINATING；冷构建 0/0。N037 仍 gap（只补一格）。下一步：N037 余格仍是形状差（外部执行后端/设置 UI/Host 设置装配），UI §1038/§1039 保持 PENDING，待 B5 整体收口再集中回 UI。
 
 全量基线补记 §1044：§1044 改了生产时序（`SubagentRuntime` emit 后两道重检 + catalog 移位），按纪律补跑逐工程全量门禁确认无连锁红。`Dsh.slnx` 冷构建 **0 警告 0 错误**；`TEST_TIMEOUT=120` 逐工程全量 **75 工程 10568 通过 / 13 跳过 / 3 失败（总计 10584）**。三条失败：① `Dsh.Architecture.Tests` 反射护栏（预存红）；② `Dsh.Desktop.Host.Tests` T2597（预存红）；③ `Dsh.Tools.Tests.DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling`——单条重跑 **1/1 通过**，属 `DetachedRunsTests` 已知偶发家族，与 §1044 无关。`AgentLoop.Tests` 整份按已知挂死家族 TIMEOUT，外部激活/生命周期/等待三组已定向 **95/95**。对比 §1036 基线（10584/13/2）：通过 +3 正是 §1044 新增的三态判据，失败 +1 为上述偶发，**无 §1044 连锁红**。
+
+## §1045 新建 Dsh.Sdk.Client 工程：launch/dispose 生命周期规则内核（2026-12-13）
+- B5 主线继续：用户拍板「新建 Dsh.Sdk.Client 工程，落 SDK client 的 launch/dispose 生命周期（大动作，进程管理）」。此前 SDK client 整包在本仓空白（差异账无条目），本刀新建 src/Dsh.Sdk.Client + test/Dsh.Sdk.Client.Tests 两个工程并显式登记进 Dsh.slnx 与 Architecture 护栏。
+- 落点只取纯规则内核与可注入接缝：SdkLaunchRules（bin 两形/版本校验/built-source 双分支/source 三件套 fail-loud/patch 顺序/caller 相对绝对化/惰性环境），SdkDisposeLadder（EOF→SIGTERM→SIGKILL 三级、OS 标记到场才返回、末级有界且清监听）。真进程管理用 IRuntimeChild / ISdkManifestReader 接缝隔离，判据不碰真文件系统与真进程。
+- 局部 29/29；9 条定向变异 ALL DISCRIMINATING；冷构建 0/0。差异账新增 N040（gap：真 Process 实现与 SDK 握手/超时接线未落），重渲染 467 条、机检 0 硬错误。
+- 下一步（未承诺串行门禁）：client 握手/initialize 超时与 request/shutdown 超时接线、真 Process 实现接缝；§1038/§1039 桌面变异仍 PENDING，待 B5 完整端到端切片收口后集中回 UI。

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    SDK client 的 launch/dispose 生命周期规则内核（05-roadmap.md §1045 的 B5 切片）。
+    上游 `packages/sdk/client/src/launch.ts` + `dispose.ts`。
+
+    launch：把一次 SDK 启动解析成一条确定的子进程 argv —
+      manifest 版本校验、built/source 双入口、源码入口的 tsx loader 与 patch、
+      caller 相对路径绝对化、惰性 environment、各 timeout 默认值。
+    dispose：运行时子进程的三级拆卸阶梯 —
+      stdin EOF（合作静默）→ SIGTERM（POSIX 可捕获）→ SIGKILL（强制），
+      每一步都只在进程"确实退出"后才返回，末级有界且清理全部监听。
+
+    **为什么是独立工程而不是并进 `Dsh.Sdk`**。上游 client 运行在 harness context 之外
+    （`dispose.ts` 头注：不能 ride `dsh-subprocess` 服务），它是消费侧；`Dsh.Sdk` 是服务侧
+    handler。两者方向与依赖都不同，上游也分成两个包。
+
+    **本片只移植纯规则 + 可注入的阶梯编排**：`IRuntimeChild` 是上游 `ChildProcess`
+    读/写面的最小接缝，生产真进程实现保持 gap（记在差异账），判据用可脚本化替身，
+    不碰真进程、不发真信号。这与上游 `dispose.spec.ts` 的 FakeChild 同形。
+
+    依赖方向：只引 `Dsh.Infra`（复用 `ImageMediaTypes` 等无需；当前零引用亦可），
+    不反向依赖 `Dsh.Sdk` / `Dsh.AgentLoop`。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Sdk.Client</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+</Project>

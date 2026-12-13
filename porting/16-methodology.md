@@ -3654,3 +3654,14 @@ transport 断连（end/abort）与显式 plugin disposal 是两条不同的触�
 跨工程一致性：`SubagentCatalog.EstablishExternal` 这类**发布副作用**必须排在最后一道准入重检之后。写在重检之前时，被拒的发布会在会话里留下孤立记录；用「catalog 无痕」这类断言能把顺序钉住，比只数事件名更有牙齿。
 
 xUnit v3 自托管 runner（`Dsh.AgentLoop.Tests.exe`）不认 `--filter`（那是 vstest 参数），要用 `-method <fully.qualified.MethodName>`；整份跑会撞已知挂死家族，变异脚本一律 `-method` 定向跑。SIGTERM 打断变异后先查源码锚点计数：count=0 可能是「恢复成功」也可能是「变异残留恰好删掉那行」，必须比对字节数与相邻行再决定是否重编，不能想当然。
+
+## §1045 追加：进程管理切片的规则/接缝分离与期望集合的 collateral
+SDK client 这类"进程管理"切片不能把真进程拖进规则内核：上游 client 跑在 harness context 之外，无法复用 dsh-subprocess 服务；用可注入的 manifest reader 与 child 进程面（IRuntimeChild）把 filesystem/进程/信号隔离在接缝外，判据用内存替身与脚本化 child（与上游 spec 同形）逐支钉规则。真进程实现留 gap，不要在规则层冒充等价。
+
+拆卸阶梯的异步收口要一个 TCS 收全部出口：exit/error/计时到期/kill 同步抛/kill 后复检五条路径若各自 settle，会出现超时分支不 settle 导致永久挂起，或 cleanup 做两次。上游 `settle(complete)` 也是单收口形状——cleanup 在 settle 里只做一次；本仓用单一 `TaskCompletionSource<Exception?>` + `TrySetResult` 保证幂等。
+
+变异的 expected 集合要靠判据实际走的路径来定，不能凭直觉：G（不拆 exit 监听）看着该红"同步退出不留监听"，但同步退出走 `HasExited` 早退、根本没订阅过，所以那条判据天然不敏感。正确处理是两件事——把实际红的（走异步等待且断言 observer 清零的判据）作为同一因 collateral 补进 expected，另加一条 I（去掉早退又不拆监听）单独让那条判据变红。既不删变异、也不放宽判据凑绿。
+
+AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T>`（IL2026 风险）；profile 是调用方输入，手写 JSON 转义（引号/反斜杠/换行/回车/tab）既保逐字正确又不触发动态代码警告。
+
+测试数据构造要看清上游 `it.each` 的元素类型：`[null, {}, '']` 里 `{}` 是对象，若在本仓把它当字符串拼进 JSON（`bin:"{}"`），非空字符串不会触发 fail-loud，判据会假绿。三态要分别传 `null` / `{}` / `""` 三个 JSON 片段，且先核对上游用例再写 InlineData。

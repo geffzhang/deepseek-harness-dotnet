@@ -2253,3 +2253,10 @@
 | 3 | 0 | §1044 发布鉴权三态（drain/parent-detach/parent-replace），三组 95/95 全绿 |
 
 全量基线补记 §1044：§1044 改了生产时序（`SubagentRuntime` emit 后两道重检 + catalog 移位），按纪律补跑逐工程全量门禁确认无连锁红。`Dsh.slnx` 冷构建 **0 警告 0 错误**；`TEST_TIMEOUT=120` 逐工程全量 **75 工程 10568 通过 / 13 跳过 / 3 失败（总计 10584）**。三条失败：① `Dsh.Architecture.Tests` 反射护栏（预存红）；② `Dsh.Desktop.Host.Tests` T2597（预存红）；③ `Dsh.Tools.Tests.DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling`——单条重跑 **1/1 通过**，属 `DetachedRunsTests` 已知偶发家族，与 §1044 无关。`AgentLoop.Tests` 整份按已知挂死家族 TIMEOUT，外部激活/生命周期/等待三组已定向 **95/95**。对比 §1036 基线（10584/13/2）：通过 +3 正是 §1044 新增的三态判据，失败 +1 为上述偶发，**无 §1044 连锁红**。
+
+记录时间：2026-12-13（第 856 次刷新，§1045）。新建 `Dsh.Sdk.Client` 工程（src + test 两个 csproj，登记进 Dsh.slnx 与 Architecture 护栏）。`SdkLaunchRulesTests` 13 条（built/source 双分支、source 三态缺失、版本两值、bin 三态、caller 相对与 patch 顺序、惰性环境、默认握手超时/描述）+ `SdkDisposeLadderTests` 16 条（已退出两形、EOF 合作/同步、SIGTERM 二级/同步、SIGKILL 三级/同步、late marker 两态、无 stdin、Windows 跳过 SIGTERM、强制错误传播/包装/有界两态），新测试工程局部 **29/29**。
+
+| 29 | 0 | 新建 `Dsh.Sdk.Client.Tests` 29 条（§1045 launch 13 + dispose 16） |
+记录时间：2026-12-13（第 856 次刷新，§1045 变异与门禁）。`mut_sdk_client_lifecycle.py` 9 条 M1045-A…I 全部精准 RED、按锚点恢复、重编复绿、ALL DISCRIMINATING；G 的 expected 按同一因 collateral 补进所有走异步等待且断言 observer 清零的判据，另加 I 让同步退出判据变红。
+
+`Dsh.slnx` 冷构建 **0 警告 0 错误**。`TEST_TIMEOUT=120` 逐工程全量 **76 工程 10598 通过 / 13 跳过 / 2 失败（总计 10613）**，输出干净无拦截尾行。两条失败均为预存红（`Dsh.Architecture.Tests` 反射护栏、`Dsh.Desktop.Host.Tests` T2597），非本刀引入。`Dsh.AgentLoop.Tests` 整份 120s 超时未出汇总（已知挂死家族），4 个 TestSupport 支持工程 NO-SUMMARY(exit=0)。对比 §1044（75 工程 10568/13/3）：工程 +1、通过 +30（client 29 + DetachedRuns 偶发本轮未红）、失败 -1（同一偶发消失），**无 §1045 连锁红**。差异账新增 N040（gap）重渲染 467 条、机检 0 硬错误。§1038/§1039 桌面仍 PENDING，本刀不扩 UI 范围。

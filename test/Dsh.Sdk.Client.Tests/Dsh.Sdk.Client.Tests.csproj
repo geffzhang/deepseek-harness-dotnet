@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dsh.Sdk.Client 的行为测试。上游：
+      packages/sdk/client/tests/launch.spec.ts（8 组 14 次执行）
+      packages/sdk/client/tests/dispose.spec.ts（13 条，可脚本化 FakeChild）
+    本仓对上全部判据，用可注入接缝替代真进程/真文件系统。
+
+    ⚠️ launch 的 environment() 判据读进程环境，整类放进 DisableParallelization 集合，
+    避免同程序集里别的类改环境变量造成串扰。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Sdk.Client.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Sdk.Client\Dsh.Sdk.Client.csproj" />
+  </ItemGroup>
+
+</Project>
