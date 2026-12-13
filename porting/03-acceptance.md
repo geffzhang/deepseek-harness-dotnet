@@ -12193,3 +12193,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：`mut_sdk_client_signals.py` M1052-A…G ALL DISCRIMINATING；C 平台分支翻转的同因红按实测收敛为 5 条 collateral，其余按锚点恢复、重编复绿。
 - **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10668 通过 / 14 跳过 / 2 失败（总计 10684）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1052 连锁红；`Dsh.Sdk.Client.Tests` 77 通过 / 1 跳过（POSIX 真子进程信号判据在 Windows 上按纪律留痕跳过，不算通过）；日志无拦截尾行、无 TIMEOUT。
 - **边界**：真 `kill(2)` 只发 PID，不整树（上游 `child.kill` 同形）；POSIX 真子进程投递在本机 Windows 上跳过且留痕，不在本仓把 Skip 算成 PASS。W/T 等 UI、§1038/§1039 桌面变异仍 PENDING，未扩范围。差异账新增 **C412 accepted**，N040 四段缺口全部闭合、状态改 **resolved**。
+
+## §1053 ACP profile 配置层：两行 acp-app 补丁接进进程入口（2026-12-13）
+
+用户「继续」。侦察 base bundle 的 500 余行插件表后，按「不硬接整棵 profile 树」纪律先收 acp-app 补丁里**已经有真消费者**的两行配置，不把无人读的配置当成果。
+
+- **生产落点**：新增 `src/Dsh.Acp/AcpProfileConfig.cs`——`UpstreamAcpApp` 逐字带上游 `sessionListPageSize=100` 与 `personaPrefix="You are a coding agent powered by the {{model}} model."`，`Create` 复用 `AcpSessionList.ResolvePageSize`，`RenderPersona` 只在路由在场时替换 `{{model}}`。`AcpBridgeHandlers` 的 `session/list` 用传入的 `sessionListPageSize`；persona 经 `AcpBridgeRuntime` → `AcpBridgeHost` → `AcpBridgeHandlers` 与 `AcpProcessHostOptions.ModelControlFactory` 接缝接到 wire。配置缺省时进程入口仍取上游 acp-app 默认值。
+- **判据**：`AcpProfileConfigTests` 4 条（默认值逐字、显式分页与非法值、persona 替换、空模板不发块）+ `AcpProcessHostTests` 2 条真 wire（3 个已关闭会话在 pageSize=1 下只回一页并带 nextCursor；persona 作为第一个 text 块到达 prompt executor）。`Dsh.Acp.Tests` **381 → 387/387**。
+- **变异**：`mut_acp_profile_config.py` M1053-A…G ALL DISCRIMINATING；C/D 的同因红按实测记 expected，全部按锚点恢复、重编复绿。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量重跑 **72 个有汇总工程 10674 通过 / 14 跳过 / 2 失败（总计 10690）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1053 连锁红；`Dsh.Acp.Tests` 387/387，日志无拦截尾行、无 TIMEOUT。首轮全量曾多出 T2396 一条偶发红（10673/14/3），单跑三次与整工程复跑均绿，全量重跑恢复为两条预存红，故不计本刀红。
+- **边界**：这不是 base bundle 插件表落地——provider/model、session-title-llm disabled、hmr disabled 仍按 C409 薄入口边界；进程入口默认没有 ModelControlFactory，所以没有路由时不插入 persona 块，绝不造假路由。差异账新增 **C413 accepted**，C409 的薄入口边界复核后不变。

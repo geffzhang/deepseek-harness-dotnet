@@ -3720,3 +3720,14 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - 上游 `child.kill(sig)` 发给 PID、不是进程组；POSIX 分支不要顺手保留 `Kill(entireProcessTree: true)` 兜底，否则 refused 会伪装成 accepted，阶梯的 "accepted/refused" 报界就失效。
 - 平台分支翻转会让五条判据同因红（POSIX/Windows 两边同时错位）；collateral 按实测红集写 expected，不要凭直觉只留一条。
 - 变异脚本两条锚点共用同一行源码（`_sender.Send(_pid, signal)`）时要分别计数为 1，恢复必须按原始行尾写回，避免把 CRLF 变 LF 造成全文件 diff。
+
+### §1053 ACP profile 配置两格（2026-12-13）
+
+- 上游 persona 模板里的 `{{model}}` 是逐字字面量；一个花括号的变异只有「默认值逐字」判据能咬住，所以默认值必须单独钉，不能只在渲染结果里看。
+- 配置值必须有真 wire 判据：page size 要让注册表的已关闭会话真的分成多页（3 个会话 + pageSize=1 → 1 条 + nextCursor），persona 要真到达 prompt executor 的首块。只测解析函数会放过 handler/ProcessHost 的漏接线变异。
+- 进程入口默认不能造路由：`ModelControlFactory` 缺席时 persona renderer 不该插入任何块；上游只在 turnSelection 在场时加 persona。造一个假 route 让判据变绿就是假实现。
+- 变异脚本的锚点若要跨行，Python 必须用普通字符串写 `
+`；写成 raw string 时 `
+` 是反斜杠加 n，锚点计数 0 会被误当成「脚本跑不起来」。
+- 差异账 `update --decision` 是整字段替换，不是追加；复核旧条目时必须把原 decision 原文重新写回，再接复核句，否则历史边界会被静默抹掉。
+- §1053 全量首轮冒出 Desktop.Host T2396 一条偶发红（`Assert.Contains(files, HasTurnStart)` 的 100×20ms 轮询没等到日志落盘）；单独连跑三次、整工程复跑与全量重跑都绿。遇到这种第三条红不要立刻归咎本刀，也不要直接翻账成 PASS：先按测试名单跑/整工程复跑/全量重跑三级定位，确认恢复两条预存红后才把它记作环境偶发。

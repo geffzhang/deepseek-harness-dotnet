@@ -59583,3 +59583,9 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 用户继续。按 §1051 第一候选收 N040 最后一格：把 `Kill` 从无差别强杀改成上游的两个具体 OS 信号。
 - 落点：`SdkProcessSignals.cs`（信号号/真 sender/平台决策）+ `SdkHarnessClient` 工厂与进程接缝；判据 `SdkProcessSignalsTests` 7 条（Windows 真信号 1 条 Skip）；变异 M1052-A…G ALL DISCRIMINATING。
 - 下一步候选：回 base bundle 插件表把 acp 薄入口升级成 profile 全量等价；或转其他 B5 端到端缺口。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1053 ACP profile 配置层两格（2026-12-13）
+
+- 用户继续。侦察上游 base bundle 500+ 行插件表后，不硬接整棵树；先收 acp-app 补丁中已有真消费者的两行配置。
+- 落点：`AcpProfileConfig.cs` + session/list 分页接线 + persona 经 ProcessHost/Bridge 到 prompt 块；判据 6 条（`Dsh.Acp.Tests` 381 → 387），变异 M1053-A…G ALL DISCRIMINATING。
+- 下一步候选：base bundle 插件表与服务装配仍是 profile 全量等价的阻塞面；或转其他 B5 端到端缺口。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

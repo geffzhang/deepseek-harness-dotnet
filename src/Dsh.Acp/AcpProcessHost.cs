@@ -66,6 +66,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
                 "acp process host requires the agents service; upstream inject declares it");
 
         options ??= new AcpProcessHostOptions();
+        var profile = options.ProfileConfig ?? AcpProfileConfig.UpstreamAcpApp;
         _input = new AcpStreamJsonRpcInput(input);
         var rpcOutput = new AcpStreamJsonRpcOutput(output);
         _input.End += OnInputEnd;
@@ -96,7 +97,10 @@ public sealed class AcpProcessHost : IAsyncDisposable
             agents.DrainDescendantsAsync,
             options.ImageStore,
             options.UsageFacts,
-            options.PromptExecutor);
+            options.PromptExecutor,
+            profile.SessionListPageSize,
+            profile.RenderPersona,
+            options.ModelControlFactory);
     }
 
     /// <summary>这座进程桥的装配结果；宿主用它驱动 handler、观察输出尾与卸载。</summary>
@@ -123,7 +127,11 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="PromptExecutor">宿主提供的 prompt 执行器；缺席时 keep fail-loud。</param>
 /// <param name="ImageStore">真实图片读回目录；缺席时 image 投递报 internal。</param>
 /// <param name="UsageFacts">用量事实工厂；缺席时不报 usage_update。</param>
+/// <param name="ProfileConfig">acp-app 补丁层的已落地配置；省略时用上游默认值。</param>
+/// <param name="ModelControlFactory">按会话取路由控制器的宿主接缝；缺席时没有 persona 前置块。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
-    Func<AcpUsageFacts?>? UsageFacts = null);
+    Func<AcpUsageFacts?>? UsageFacts = null,
+    AcpProfileConfig? ProfileConfig = null,
+    Func<string, AcpModelControl>? ModelControlFactory = null);

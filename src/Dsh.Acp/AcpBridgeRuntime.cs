@@ -53,6 +53,9 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="imageStore">真实图片读回目录；缺席时 image 投递报 internal。</param>
     /// <param name="usageFacts">用量事实工厂；缺席时不报 usage_update。</param>
     /// <param name="promptExecutor">宿主提供的 prompt 执行器；缺席时 <c>session/prompt</c> fail loud。</param>
+    /// <param name="sessionListPageSize">acp-app 配置的 session/list 每页条数。</param>
+    /// <param name="personaRenderer">acp-app 的 persona 模板渲染器；没有路由时不产出块。</param>
+    /// <param name="modelControlFactory">按会话取路由控制器的宿主接缝；缺席时无人渲染 persona。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -63,7 +66,10 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         Func<IReadOnlyList<IAgent>, Task>? drainDescendants = null,
         AcpDirectoryImageStore? imageStore = null,
         Func<AcpUsageFacts?>? usageFacts = null,
-        AcpPromptExecutor? promptExecutor = null)
+        AcpPromptExecutor? promptExecutor = null,
+        int sessionListPageSize = AcpSessionList.DefaultPageSize,
+        Func<ModelSelection, string?>? personaRenderer = null,
+        Func<string, AcpModelControl>? modelControlFactory = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(sessionUpdateSink);
@@ -84,7 +90,10 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             deliveryDrainer: _outputTail.DrainAsync,
             descendantDrainer: drainDescendants is null
                 ? null
-                : owned => DrainOwnedAgents(owned, agentOf, drainDescendants));
+                : owned => DrainOwnedAgents(owned, agentOf, drainDescendants),
+            sessionListPageSize: sessionListPageSize,
+            personaRenderer: personaRenderer,
+            modelControlFactory: modelControlFactory);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(

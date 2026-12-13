@@ -34,12 +34,13 @@ public static class AcpBridgeHandlers
         AcpAdmissionServices? admissionServices = null,
         Func<string, bool>? isLiveElsewhere = null,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
-        Func<ModelSelection, string?>? personaRenderer = null)
+        Func<ModelSelection, string?>? personaRenderer = null,
+        int sessionListPageSize = AcpSessionList.DefaultPageSize)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
             promptExecutor, sessionUpdateSink, closeFlusher, realPath, admissionServices,
-            isLiveElsewhere, mcpMounter, personaRenderer);
+            isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -57,13 +58,14 @@ public static class AcpBridgeHandlers
         AcpAdmissionServices? admissionServices = null,
         Func<string, bool>? isLiveElsewhere = null,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
-        Func<ModelSelection, string?>? personaRenderer = null)
+        Func<ModelSelection, string?>? personaRenderer = null,
+        int sessionListPageSize = AcpSessionList.DefaultPageSize)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
             table, registry, cancelAutonomousWork, imagePromptEnabled, configOptionsFactory,
             modelControlFactory, promptExecutor, sessionUpdateSink, closeFlusher, realPath,
-            admissionServices, isLiveElsewhere, mcpMounter, personaRenderer);
+            admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize);
     }
 
     private static Registration RegisterCore(
@@ -80,7 +82,8 @@ public static class AcpBridgeHandlers
         AcpAdmissionServices? admissionServices,
         Func<string, bool>? isLiveElsewhere,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter,
-        Func<ModelSelection, string?>? personaRenderer)
+        Func<ModelSelection, string?>? personaRenderer,
+        int sessionListPageSize)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -156,7 +159,8 @@ public static class AcpBridgeHandlers
             try
             {
                 var (page, nextCursor) = registry.List(
-                    cwd, cursor, realPath, isLiveElsewhere: isLiveElsewhere);
+                    cwd, cursor, realPath, pageSize: sessionListPageSize,
+                    isLiveElsewhere: isLiveElsewhere);
                 var result = new JsonObject
                 {
                     ["sessions"] = new JsonArray(
