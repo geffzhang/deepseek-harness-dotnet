@@ -3646,3 +3646,11 @@ transport 断连（end/abort）与显式 plugin disposal 是两条不同的触�
 变异脚本常用 `write_bytes(原文)` 在 finally 恢复源码，前提是写失败不改变文件——**错**：`Path.write_bytes` 先 truncate 再写，磁盘满时抛 OSError 但文件已是 0 字节。异常后 grep 锚点全 0 有两种可能（成功恢复 / 文件空了），必须再看文件字节数才能区分。
 源码改动尚未提交时不能 `git checkout --`（丢本刀改动）。正确恢复：`git show HEAD:<path> > C:/temp/x` 读 blob（读不耗目标盘空间）→ 在 C 盘按改动记录重建完整文件 → 验证锚点与字节数 → `cp` 回目标盘 → 重建测试工程复绿。
 构建报 MSB3491 /「磁盘空间不足」时不是变异 INVALID_BUILD，是环境问题；先腾空间再判变异。`INVALID_BUILD` 的结论必须建立在构建确实执行、错误来自源码变更的前提上。
+
+## §1044 追加：emit 与重检的时序决定「监听器内变更」能不能被看见
+
+同一条 start 事件，发在 publish 之前还是之后，决定监听器回调里的 drain/detach/replace 能否被发布鉴权捕获。上游把 emit 放在 materialize 内、重检放在其后；若照搬到 emit-after-publish 的实现且不补重检，监听器变更会被已完成的发布吞掉——判据会假绿（发布成功、看起来没事），这正是最危险的形状。补判据前先核对 emit 与所有重检/catalog 写入的相对顺序，顺序不对时「只补判据」会失败，必须连同生产时序一起改。
+
+跨工程一致性：`SubagentCatalog.EstablishExternal` 这类**发布副作用**必须排在最后一道准入重检之后。写在重检之前时，被拒的发布会在会话里留下孤立记录；用「catalog 无痕」这类断言能把顺序钉住，比只数事件名更有牙齿。
+
+xUnit v3 自托管 runner（`Dsh.AgentLoop.Tests.exe`）不认 `--filter`（那是 vstest 参数），要用 `-method <fully.qualified.MethodName>`；整份跑会撞已知挂死家族，变异脚本一律 `-method` 定向跑。SIGTERM 打断变异后先查源码锚点计数：count=0 可能是「恢复成功」也可能是「变异残留恰好删掉那行」，必须比对字节数与相邻行再决定是否重编，不能想当然。

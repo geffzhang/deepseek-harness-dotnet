@@ -59526,3 +59526,11 @@ B5 继续沿 `dispose.spec.ts` 收第三族：client transport 断连（end/abor
 B5 收 `dispose.spec.ts` 最后一格：assistant image delivery 的 `attachments.read` 不受 prompt cancel 影响，桥 dispose 必须等它排空才释放 session。`AcpBridgeHost` 加 `deliveryDrainer` 接缝与独立 `DeliveryDrainWarning`，排空顺序固定在 cancel prompt 之后、teardown 之前。
 判据 T419–T421 **3/3**，`Dsh.Acp.Tests` **368/368**；变异 M2197–M2199 全判别，四个 ACP 脚本 collateral 对齐后均 ALL DISCRIMINATING。冷构建 0/0。
 至此 `dispose.spec.ts` 11 条可落格全部收口（§1040 桥卸载、§1041 subagent drain、§1042 transport disconnect、§1043 异步投递排空）。下一步判断 N016/N037 能否形成下一个完整端到端切片；UI §1038/§1039 保持 PENDING。
+
+### 1044. 外部子代理发布鉴权三态（N037 补格）
+
+B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本仓 94 条判据，定位一格真缺口：`external-activation.spec.ts` 的 `rechecks publication authority after a start listener triggers drain/parent-detach/parent-replace`。判重确认 `DrainWaitsForGatedStartRollback` / `RoutePreflightCannotStartAReplacement` 都不覆盖它，差异账未声明不落。
+
+真实时序缺口：上游 emit `subagent/start` 在 materialize 内、重检在其后；本仓 emit 在 publish 之后、无 publish 后重检且 catalog 写得更早——监听器内变更会被吞。落码在 emit 后补 drain（`CheckPublicationAdmission`→DRAINING）与 parent 身份（`ReferenceEquals(registry.Get(...))`→UNAUTHORIZED）两道重检，catalog 移到重检之后，失败走既有 catch 回滚。
+
+判据三态 Theory 3/3，`SubagentExternalActivationTests` 76/76、三组 95/95；变异 M2200/M2201/M2202 精准 RED并复绿，脚本 ALL DISCRIMINATING；冷构建 0/0。N037 仍 gap（只补一格）。下一步：N037 余格仍是形状差（外部执行后端/设置 UI/Host 设置装配），UI §1038/§1039 保持 PENDING，待 B5 整体收口再集中回 UI。

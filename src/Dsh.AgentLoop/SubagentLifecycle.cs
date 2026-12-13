@@ -592,6 +592,28 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
     private bool IsClosingScope(HashSet<IAgent> lineage) =>
         _closingScopes.Values.Any(scope => lineage.Any(scope.Contains));
 
+    /// <summary>
+    /// 外部子代理在 provider 返回之后、真正发布之前的最后一次准入复核。
+    /// </summary>
+    /// <remarks>
+    /// <b>⚠️ 对应上游 <c>manager.startExternal</c> 在 <c>materialize</c>（其中已 emit
+    /// <c>subagent/start</c>，监听器可在此期间 drain／detach／replace 父代理）之后的
+    /// <c>assertAdmitting(parent)</c>。</b> 上游把 start 事件发在重检之前，让监听器里
+    /// 的状态变更能被这道重检看到；本仓的 emit 在 publish 之后构造，于是这道重检补在
+    /// emit 之后、返回 activation 之前，保证 start 监听器触发的 drain 能被拒绝，
+    /// 走 runtime 的回滚路径（后端只清一次、catalog 不留痕）。
+    /// </remarks>
+    internal void CheckPublicationAdmission(IAgent parent)
+    {
+        lock (_gate)
+        {
+            if (_closed || IsClosingScope(CaptureLineage(parent)))
+            {
+                throw new SubagentError("subagents are draining; the operation was not admitted", "DRAINING");
+            }
+        }
+    }
+
     /// <summary>结算是否落在一个已经关闭准入的祖先作用域里：此时只投递、不唤醒。</summary>
     internal bool IsSettlementTeardown(IAgent agent)
     {

@@ -2243,3 +2243,11 @@
 | 3 | 0 | `Dsh.Acp.Tests` 365 → 368（§1043 T419–T421） |
 记录时间：2026-12-13（第 854 次刷新，§1043）。`AcpBridgeHostTests` 新增三个事实：T419 钉投递受 gate 阻塞时 dispose 不完成、session 未释放，release 后 prompt cancelled 且 session 移除；T420 钉投递排空先于 teardown 且失败记独立 `DeliveryDrainWarning`、`TeardownOutcome` 无失败；T421 钉 transport 断连也排空投递且不 mark disposed。局部 `Dsh.Acp.Tests` **368/368**，连续两次整份工程通过。三条变异 M2197–M2199 均 RED 并按锚点恢复、重编复绿，`ALL DISCRIMINATING`；四个 ACP 脚本 collateral 对齐后全判别。
 ⚠️ 变异中途 E 盘 100% 满，`AcpBridgeHost.cs` 被 `write_bytes` 清空成 0 字节；从 git HEAD blob + 本刀改动在 C 盘重建写回，复验 368/368；删 `Dsh.Desktop.Tests/bin`（1.2G 构建产物）腾 14G；`Dsh.Desktop` 不入 slnx，冷构建不会重建它，须单独 `dotnet build test/Dsh.Desktop.Tests` 才补回（2 条已知 AVLN5001、0 错误）。本轮全量 70 工程 **9771/13/2**（两条预存红），AgentLoop TIMEOUT；桌面补跑 41/41 但带拦截尾行按 PENDING。命令尾为 `Sandbox Intercept Info (non-blocking)` 网络探针提示，非放行拦截墙。
+
+记录时间：2026-12-13（第 855 次刷新，§1044）。`SubagentExternalActivationTests.StartRechecksPublicationAuthorityAfterStartListenerChange` 新增三态判据（Theory：drain / parent-detach / parent-replace）：断言 start 监听器内变更后发布被拒的错误码（DRAINING / UNAUTHORIZED）、后端 `DisposeCount == 1`、父会话无 `subagent/catalog` 事件、父代理 inbox 无新增。
+
+`SubagentExternalActivationTests` **76/76**（原 73 + 3）；外部激活/生命周期/等待三组 **95/95**。`Dsh.slnx` 冷构建 **0 警告 0 错误**。变异 M2200（删 drain 重检）→ drain 态红、M2201（删 parent 身份重检）→ detach/replace 两态红、M2202（catalog 写回重检前）→ 三态全红，三条精准 RED 并按锚点恢复、重编、复绿，`mut_publication_authority.py` ALL DISCRIMINATING。定向跑用 `Dsh.AgentLoop.Tests.exe -method <fully.qualified>` 避开整份挂死家族。
+
+| 判据 | 失败 | 说明 |
+| --- | --- | --- |
+| 3 | 0 | §1044 发布鉴权三态（drain/parent-detach/parent-replace），三组 95/95 全绿 |

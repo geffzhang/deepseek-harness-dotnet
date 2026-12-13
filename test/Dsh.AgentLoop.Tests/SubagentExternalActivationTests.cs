@@ -1154,6 +1154,76 @@ public sealed class SubagentExternalActivationTests
         }
     }
 
+    [Theory]
+    [InlineData("drain")]
+    [InlineData("parent-detach")]
+    [InlineData("parent-replace")]
+    public async Task StartRechecksPublicationAuthorityAfterStartListenerChange(string change)
+    {
+        // ⚠️ 对应上游 external-activation.spec.ts 的
+        //    `rechecks publication authority after a start listener triggers drain/parent-detach/parent-replace`。
+        //    subagent/start 事件发出时监听器若换了父代理的准入身份，provider 后端已经返回，
+        //    publish 必须重新鉴权并拒绝，让 runtime 走回滚：后端只清一次、catalog 不留痕、
+        //    不往父代理 inbox 注入结算。三态各错各的：drain → DRAINING，detach/replace → UNAUTHORIZED。
+        await using var fixture = await ExternalActivationFixture.CreateAsync();
+        var registry = fixture.Registry;
+        var ctx = fixture.Context;
+
+        // 自建 parent 并用 Enter 拿到确切的摘除句柄——detach/replace 必须作用在"那一条"登记上。
+        var parent = new SubagentWaiterTests.FakeAgent("pub-parent", ctx);
+        var detachParent = registry.Enter(parent, null);
+        Action? detachReplacement = null;
+        var inboxBefore = parent.Inbox.NextStep.Count + parent.Inbox.NextTurn.Count;
+        var parentSession = parent.Session;
+
+        _ = ctx.On(SubagentLifecycleEventNames.Start, _ =>
+        {
+            switch (change)
+            {
+                case "drain":
+                    // 只关闭准入作用域，与上游 manager.drain() 在该监听器里的作用一致。
+                    fixture.Lifecycle.BeginDrainDescendants([parent], [parent]);
+                    break;
+                case "parent-detach":
+                    detachParent();
+                    break;
+                case "parent-replace":
+                    detachParent();
+                    var replacement = new SubagentWaiterTests.FakeAgent("pub-parent", ctx);
+                    detachReplacement = registry.Enter(replacement, null);
+                    break;
+            }
+
+            return null;
+        });
+
+        fixture.Provider.BlockStart();
+        var starting = fixture.StartAsync(new SubagentStartRequest
+        {
+            Parent = parent,
+            Prompt = [new TextBlock("work")],
+        }, SubagentDelivery.Parent);
+        await fixture.Provider.StartEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        fixture.Provider.ReleaseStart.TrySetResult();
+
+        var error = await Assert.ThrowsAsync<SubagentError>(() => starting.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(change == "drain" ? "DRAINING" : "UNAUTHORIZED", error.Code);
+
+        // 后端只清一次：回滚路径 dispose 恰好一次，不是"发布成功后又补一次"。
+        Assert.Equal(1, fixture.Provider.DisposeCount);
+
+        // catalog 不留痕：被拒的发布不该在父会话里留下外部子代理记录。
+        Assert.DoesNotContain(
+            parentSession.SnapshotEvents().OfType<UnknownSessionEvent>(),
+            item => item.EventType == SubagentCatalog.EventType);
+
+        // 父代理 inbox 不被注入结算消息。
+        Assert.Equal(inboxBefore, parent.Inbox.NextStep.Count + parent.Inbox.NextTurn.Count);
+
+        detachReplacement?.Invoke();
+        detachParent();
+    }
+
     [Fact]
     public async Task DrainWaitsForGatedStartRollbackBeforeReturning()
     {

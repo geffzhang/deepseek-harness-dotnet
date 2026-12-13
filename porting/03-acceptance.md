@@ -12078,3 +12078,17 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 变异脚本的原子恢复假设「写失败则文件不变」是错的：`Path.write_bytes` 先 truncate 再写，磁盘满时写入抛错但文件已变 0 字节。本次 `AcpBridgeHost.cs` 就是这样被清空的（M2199 INVALID_BUILD 后的 finally 恢复也因磁盘满失败）。**SIGTERM/异常后只 grep 锚点不够，还要查文件字节数**——锚点全 0 不一定是「恢复了」，也可能是文件空了。
 恢复路径：源码改动未提交时不能 `git checkout`（会丢本刀改动）；用 `git show HEAD:<path> > C:/temp/...` 读 blob（读不耗空间），在 C 盘按记录重新应用本刀改动，验证锚点后 `cp` 回 E 盘。
 `INVALID_BUILD` 要先看构建错误：若报「磁盘空间不足」/MSB3491，这不是变异无效，是环境问题，不能记 INVALID_BUILD 了事。
+
+## §1044 外部子代理发布鉴权三态（N037 补格）
+
+上游 `packages/subagent/subagent/tests/external-activation.spec.ts` 的
+`rechecks publication authority after a start listener triggers drain/parent-detach/parent-replace`：
+`subagent/start` 监听器回调内若 drain、detach 或替换父代理，provider 后端返回后必须重新鉴权并拒绝发布。
+
+- 判重：本仓 94 条 N037 判据里 `DrainWaitsForGatedStartRollbackBeforeReturning` 走「外部先 drain」、`RoutePreflightCannotStartAReplacementOrCanceledRun` 走路由预检，都不覆盖「start 监听器内变更 → publish 前重检」这一格；差异账 decision 未声明不落。
+- 关键发现（真实时序缺口，非仅判据）：上游 `startExternal` 在 `materialize`（内含 emit `subagent/start`）之后才走 `assertAdmitting(parent)`（DRAINING）与 `assertLiveParent`（UNAUTHORIZED），监听器变更能被重检捕获；本仓 `StartExternalCoreAsync` 的 emit 在 `PublishExternal` 之后、且 publish 后无任何 drain/parent 重检，catalog 还写在更前面——监听器内变更会被已完成的 publish 吞掉。
+- 生产（`SubagentRuntime.cs` / `SubagentLifecycle.cs`）：emit 后、构造 activation 前补两道重检——`lifecycle.CheckPublicationAdmission(parent)`（复用 `IsClosingScope(CaptureLineage)`，drain → DRAINING）与 `ReferenceEquals(registry.Get(parent.Id), parent)`（detach/replace → UNAUTHORIZED）；catalog 写入一并移到重检之后，与上游 `establishExternalCatalogChild` 顺序一致。失败走既有 catch 回滚（后端 dispose 一次、`resident.Dispose()`、失败聚合）。
+- 判据：`SubagentExternalActivationTests.StartRechecksPublicationAuthorityAfterStartListenerChange` 三态 Theory（drain / parent-detach / parent-replace）：断言错误码（DRAINING / UNAUTHORIZED）、`DisposeCount == 1`、父会话无 `subagent/catalog` 事件、父代理 inbox 无新增。`SubagentExternalActivationTests` **76/76**、外部激活/生命周期/等待三组 **95/95**。
+- 变异：M2200 删 drain 重检 → 只 drain 态红；M2201 删 parent 身份重检 → detach/replace 两态红；M2202 catalog 写回重检前 → 三态全红。三条精准 RED、按锚点恢复重编复绿，`mut_publication_authority.py` ALL DISCRIMINATING。
+- 门禁：`Dsh.slnx` 冷构建 **0 警告 0 错误**。N037 仍 `gap`：本片只闭合发布鉴权三态一格，不代表 provider lifecycle 整片等价；`diff_register.py` 追加 N037 复核段。
+- 边界：只闭合「外部子代理发布瞬间的准入重检时序」，不等于 `subagent/start` 全量事件语义或上游 manager 全部生命周期路径；本仓 emit 仍在 publish 之后（上游在 materialize 内），本片用 publish 后重检取得相同可观察后果，属形状差而非一比一。

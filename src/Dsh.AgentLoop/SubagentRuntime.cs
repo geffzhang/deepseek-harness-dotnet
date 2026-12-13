@@ -530,6 +530,27 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
             var ownedRun = run;
             var ownedResident = resident;
             var runId = Guid.NewGuid();
+
+            EmitExternalLifecycleEvent(
+                request.Parent,
+                SubagentLifecycleEventNames.Start,
+                new SubagentRunInfo(runId, provider.Name, run.Id, Local: false));
+
+            // ⚠️ 上游 `startExternal` 在 `materialize`（其中 emit `subagent/start`）之后、发布 catalog
+            //    之前再走 `assertAdmitting(parent)` 与 `assertLiveParent(parent)`：start 监听器回调里
+            //    若触发 drain／detach／replace 父代理，这里必须重新鉴权并拒绝，让 catch 回滚后端
+            //    （只清一次、不留 catalog、不往 parent inbox 注入）。本仓 emit 在 publish 之后，
+            //    这两道重检补在 emit 之后、构造 activation 之前，才有同样的观察后果。
+            //    缺了它们，监听器内的变更会被已完成的 publish 吞掉，静默发布出一个不该存在的子代理。
+            lifecycle.CheckPublicationAdmission(request.Parent);
+            if (!ReferenceEquals(registry.Get(request.Parent.Id), request.Parent))
+            {
+                throw new SubagentError("subagent parent is no longer live", "UNAUTHORIZED");
+            }
+
+            // ⚠️ catalog 也写在重检之后（上游 `establishExternalCatalogChild` 在 assertAdmitting／
+            //    assertLiveParent 之后、announce 之前）。写在重检之前会让一次被拒的发布在父会话里
+            //    留下孤立记录——判据用"catalog 无痕"钉住这个顺序。
             if (delivery == SubagentDelivery.Parent)
             {
                 SubagentCatalog.EstablishExternal(
@@ -539,10 +560,6 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
                     TimeProvider.System.GetUtcNow().ToUnixTimeMilliseconds());
             }
 
-            EmitExternalLifecycleEvent(
-                request.Parent,
-                SubagentLifecycleEventNames.Start,
-                new SubagentRunInfo(runId, provider.Name, run.Id, Local: false));
             var activation = new SubagentActivation(
                 run.Id,
                 receipt => CompleteExternalActivationAsync(
