@@ -71,6 +71,25 @@ public sealed class AcpProcessHost : IAsyncDisposable
         // 本仓把两个服务的事实收成一份显式夹具，缺夹具时一律不广告（不靠配置造假）。
         var imagePromptEnabled = AcpContent.SupportsAcpImagePrompts(
             options.ImagePromptFacts, profile.Provider, profile.Model);
+
+        // 上游 AcpSession.create 把 config.provider/model 当 fallbackSelection 交给 AcpModelControl；
+        // 本仓宿主给了目录却没给控制器时，用 profile 的初始路由造一份默认控制器，
+        // 让 session/new 的 configOptions 与 prompt 的路由都真读到它。宿主工厂永远优先。
+        var modelControlFactory = options.ModelControlFactory;
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null;
+        if (modelControlFactory is null && options.ModelCatalog is not null)
+        {
+            var catalog = options.ModelCatalog;
+            var initial = profile.InitialSelection;
+            modelControlFactory = _ => new AcpModelControl(catalog, initial);
+        }
+
+        if (configOptionsFactory is null && modelControlFactory is not null)
+        {
+            configOptionsFactory = sessionId =>
+                modelControlFactory(sessionId).OptionsAsync().AsTask();
+        }
+
         _input = new AcpStreamJsonRpcInput(input);
         var rpcOutput = new AcpStreamJsonRpcOutput(output);
         _input.End += OnInputEnd;
@@ -105,7 +124,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
             imagePromptEnabled,
             profile.SessionListPageSize,
             profile.RenderPersona,
-            options.ModelControlFactory);
+            modelControlFactory,
+            configOptionsFactory);
     }
 
     /// <summary>这座进程桥的装配结果；宿主用它驱动 handler、观察输出尾与卸载。</summary>
@@ -133,12 +153,14 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="ImageStore">真实图片读回目录；缺席时 image 投递报 internal。</param>
 /// <param name="UsageFacts">用量事实工厂；缺席时不报 usage_update。</param>
 /// <param name="ProfileConfig">acp-app 补丁层的已落地配置；省略时用上游默认值。</param>
-/// <param name="ModelControlFactory">按会话取路由控制器的宿主接缝；缺席时没有 persona 前置块。</param>
+/// <param name="ModelControlFactory">按会话取路由控制器的宿主接缝；永远优先于 profile 默认路由。</param>
 /// <param name="ImagePromptFacts">initialize 图片能力门的部署事实；缺席时不广告图片输入。</param>
+/// <param name="ModelCatalog">宿主 LLM 目录；与 ModelControlFactory 同缺席时用 profile 初始路由造默认控制器。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
     Func<AcpUsageFacts?>? UsageFacts = null,
     AcpProfileConfig? ProfileConfig = null,
     Func<string, AcpModelControl>? ModelControlFactory = null,
-    AcpImagePromptFacts? ImagePromptFacts = null);
+    AcpImagePromptFacts? ImagePromptFacts = null,
+    AcpModelCatalog? ModelCatalog = null);

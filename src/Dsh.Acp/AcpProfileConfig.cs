@@ -49,6 +49,15 @@ public sealed record AcpProfileConfig(
             model ?? UpstreamModel);
 
     /// <summary>
+    /// 上游 <c>initialSelection(config)</c>：只有 provider/model 两格都在时才有初始路由。
+    /// 空串是合法选择值（Schema.string 只排除 <see langword="undefined"/>），这里只在 null 时缺席。
+    /// </summary>
+    public ModelSelection? InitialSelection =>
+        Provider is null || Model is null
+            ? null
+            : new ModelSelection { Provider = Provider, Model = Model };
+
+    /// <summary>
     /// 把 persona 模板渲染成本轮 prompt 的前置文本；没有路由时返回 <see langword="null"/>
     /// （上游同样只在 turnSelection 在场时插入 persona 块）。
     /// </summary>

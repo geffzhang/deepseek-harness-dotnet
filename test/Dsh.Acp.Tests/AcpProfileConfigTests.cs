@@ -69,6 +69,29 @@ public sealed class AcpProfileConfigTests
     }
 
     [Fact]
+    public void InitialSelectionMirrorsTheUpstreamFallbackRule()
+    {
+        var configured = AcpProfileConfig.Create();
+
+        Assert.Equal("deepseek-official", configured.InitialSelection!.Provider);
+        Assert.Equal("deepseek-v4-flash", configured.InitialSelection.Model);
+        Assert.Null(configured.InitialSelection.ReasoningEffort);
+
+        var overridden = AcpProfileConfig.Create(provider: "custom", model: "custom-model");
+        Assert.Equal("custom", overridden.InitialSelection!.Provider);
+        Assert.Equal("custom-model", overridden.InitialSelection.Model);
+
+        var noRoute = new AcpProfileConfig(100, AcpProfileConfig.UpstreamPersonaPrefix, null, null);
+        Assert.Null(noRoute.InitialSelection);
+        Assert.Null(new AcpProfileConfig(100, AcpProfileConfig.UpstreamPersonaPrefix, "p", null).InitialSelection);
+        Assert.Null(new AcpProfileConfig(100, AcpProfileConfig.UpstreamPersonaPrefix, null, "m").InitialSelection);
+
+        // 上游 Schema.string 接受空串；initialSelection 只判 undefined，不判空。
+        var emptyRoute = new AcpProfileConfig(100, AcpProfileConfig.UpstreamPersonaPrefix, "", "");
+        Assert.NotNull(emptyRoute.InitialSelection);
+    }
+
+    [Fact]
     public void AnEmptyPersonaTemplateEmitsNoBlock()
     {
         var configured = AcpProfileConfig.Create(personaPrefix: string.Empty);

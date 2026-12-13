@@ -12213,3 +12213,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：`mut_acp_provider_model_capability.py` M1054-A…H ALL DISCRIMINATING，按锚点恢复、重编复绿；A/B 的同因 collateral（显式路由测试也断言 `Create()` 默认值）按实测记入 expected。F 首轮多出的 T315 偶发红单跑同变异消失，不并入 expected、不归因本刀。
 - **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10672 通过 / 14 跳过 / 2 失败（总计 10688）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 790、无 `EXIT=124`，上轮 798 属已知挂死家族波动），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1054 连锁红；`Dsh.Acp.Tests` 393/393，日志无拦截尾行、无 TIMEOUT。较 §1053（10674 通过 / 14 跳过）通过 -2，正好是本刀新增 6 条判据被 AgentLoop 波动 -8 抵消，不是本刀连锁红。
 - **边界**：`AcpImagePromptFacts` 仍由宿主显式注入（对应上游 `ctx.get('attachments')`/`ctx.get('llm')`），缺席一律不广告；provider/model 尚未进 `agentOptions`/`initialSelection`（会话级路由仍由 `ModelControlFactory` 注入），`session-title-llm disabled`、`hmr disabled` 仍按 C409 边界。差异账新增 **C414 accepted**，C413 原边界保留并追加 §1054 复核句，C409 不变。
+
+## §1055 ACP profile provider/model 进会话初始路由（2026-12-13）
+
+用户「继续」。§1054 把 provider/model 只接到 initialize 图片能力门；本刀按上游 `AcpSession.create` 的 `fallbackSelection` 收下一格：让配置里的 provider/model 真成为会话初始选择，驱动 `session/new` 的 configOptions 与 prompt persona，而不是继续全靠宿主注入工厂。
+
+- **生产落点**：`AcpProfileConfig.InitialSelection` 对齐上游 `initialSelection(config)`——provider/model 两格都在才产出 `ModelSelection`，只判 `null`，空串按上游 `Schema.string` 视为合法选择值。`AcpProcessHost` 在宿主给了 `ModelCatalog` 却没给 `ModelControlFactory` 时，用 profile 初始路由造默认控制器；宿主工厂永远优先。新增 `configOptionsFactory` 经 `AcpBridgeRuntime` → `AcpBridgeHost` → handler 接到 `session/new` wire，同一个默认控制器也接 prompt 的 persona 前置块。
+- **判据**：`AcpProfileConfigTests` +1（默认/显式/三种缺格/空串合法），`AcpProcessHostTests` +4 真 wire（默认路由 seed session/new 的 model currentValue、无宿主工厂时 persona 首块真到 executor、无路由时空 configOptions 且无 persona、宿主工厂仍胜出）。`Dsh.Acp.Tests` **393 → 398/398**。
+- **变异**：`mut_acp_initial_selection.py` M1055-A…I ALL DISCRIMINATING，按锚点恢复、重编复绿。A/B 首轮直接删可空守卫会触发 CS8601（INVALID_BUILD，不算红），改成 `?? string.Empty` 保持合法构建后转红；G 按实测收敛到只咬 prompt persona 一条（configOptions 闭包仍抓着本地默认工厂）。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10685 通过 / 14 跳过 / 2 失败（总计 10701）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1055 连锁红；`Dsh.Acp.Tests` 398/398、`Dsh.Sdk.Client.Tests` 77 通过 / 1 跳过；日志无 TIMEOUT，stderr 仅有一条非阻断的 `Sandbox Intercept Info`（probe.invalid:80），不是验收拦截尾行。较 §1054（10672 通过 / 14 跳过）净增 13，是本刀 +5 判据与 AgentLoop 波动 +8 相抵后的实测值。
+- **边界**：默认控制器只在宿主给 `AcpModelCatalog` 且未给 `ModelControlFactory` 时才造；两者都缺席时不造路由、不插 persona，绝不伪造会话。`agentOptions` 完整字段、`session-title-llm disabled`、`hmr disabled` 与整张 base bundle 插件表仍按 C409 薄入口边界。差异账新增 **C415 accepted**，C413/C414 原 decision 逐字保留后各追加一条 §1055 复核句，C409 不变。

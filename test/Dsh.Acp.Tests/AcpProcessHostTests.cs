@@ -272,6 +272,27 @@ public sealed class AcpProcessHostTests
         }
     }
 
+    private static AcpModelCatalog Catalog(string provider, string model) =>
+        new(
+            () => [new LlmProviderInfo(provider, provider)],
+            id => new ValueTask<IReadOnlyList<LlmModelInfo>>(
+                id == provider
+                    ? [new LlmModelInfo { Provider = provider, Id = model, Name = model }]
+                    : []),
+            requested => new ValueTask<LlmCallConfig>(new LlmCallConfig
+            {
+                Provider = requested.Provider,
+                Model = requested.Model,
+                ReasoningEffort = requested.ReasoningEffort,
+            }),
+            (listedProvider, listedModel) => new ValueTask<LlmResolvedModelInfo>(
+                new LlmResolvedModelInfo
+                {
+                    Provider = listedProvider,
+                    Id = listedModel,
+                    Name = listedModel,
+                }));
+
     private static AcpModelControl NewControl(ModelSelection selection) =>
         new(
             new AcpModelCatalog(
@@ -428,5 +449,161 @@ public sealed class AcpProcessHostTests
 
         Assert.False(image);
         Assert.Empty(calls);
+    }
+
+    [Fact]
+    public async Task ProfileRouteSeedsSessionNewConfigOptions()
+    {
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ModelCatalog: Catalog(AcpProfileConfig.UpstreamProvider, AcpProfileConfig.UpstreamModel)));
+        try
+        {
+            input.Feed(Request("new-route", "session/new", new JsonObject { ["cwd"] = Path.GetTempPath() }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var response = ById(Frames(output.ToArray()), "new-route");
+            Assert.NotNull(response);
+            var model = Assert.Single(response!["result"]!["configOptions"]!.AsArray())!.AsObject();
+            Assert.Equal("model", model["id"]!.GetValue<string>());
+            Assert.Equal(
+                "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+                model["currentValue"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ProfileRouteSeedsPromptPersonaWithoutHostFactory()
+    {
+        var ctx = MakeContext();
+        var seen = new TaskCompletionSource<IReadOnlyList<JsonObject>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        AcpPromptExecutor executor = (_, prompt, _) =>
+        {
+            seen.TrySetResult(prompt.OfType<JsonObject>().ToArray());
+            return Task.FromResult(new AcpPromptResult("end_turn", "pong"));
+        };
+
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            PromptExecutor: executor,
+            ModelCatalog: Catalog(AcpProfileConfig.UpstreamProvider, AcpProfileConfig.UpstreamModel)));
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            input.Feed(Request("p-route", "session/prompt", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+            }));
+
+            var prompt = await seen.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(2, prompt.Count);
+            Assert.Equal(
+                "You are a coding agent powered by the deepseek-v4-flash model.",
+                prompt[0]["text"]!.GetValue<string>());
+            Assert.Equal("hello", prompt[1]["text"]!.GetValue<string>());
+
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task MissingRouteNeverSeedsConfigOptionsOrPersona()
+    {
+        var noRoute = new AcpProfileConfig(100, AcpProfileConfig.UpstreamPersonaPrefix, null, null);
+        var ctx = MakeContext();
+        var seen = new TaskCompletionSource<IReadOnlyList<JsonObject>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        AcpPromptExecutor executor = (_, prompt, _) =>
+        {
+            seen.TrySetResult(prompt.OfType<JsonObject>().ToArray());
+            return Task.FromResult(new AcpPromptResult("end_turn", "pong"));
+        };
+
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            PromptExecutor: executor,
+            ProfileConfig: noRoute,
+            ModelCatalog: Catalog("deepseek-official", "deepseek-v4-flash")));
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            input.Feed(Request("new-empty", "session/new", new JsonObject { ["cwd"] = Path.GetTempPath() }));
+            input.Feed(Request("p-empty", "session/prompt", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+            }));
+
+            var prompt = await seen.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+            var frames = Frames(output.ToArray());
+            var created = ById(frames, "new-empty");
+            Assert.NotNull(created);
+            Assert.Empty(created!["result"]!["configOptions"]!.AsArray());
+            Assert.Single(prompt);
+            Assert.Equal("hello", prompt[0]["text"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task HostFactoryStillWinsOverProfileFallback()
+    {
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ModelCatalog: Catalog("deepseek-official", "deepseek-v4-flash"),
+            ModelControlFactory: _ => NewControl(new ModelSelection
+            {
+                Provider = "custom",
+                Model = "custom-model",
+            })));
+        try
+        {
+            input.Feed(Request("new-host", "session/new", new JsonObject { ["cwd"] = Path.GetTempPath() }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var response = ById(Frames(output.ToArray()), "new-host");
+            Assert.NotNull(response);
+            var options = response!["result"]!["configOptions"]!.AsArray();
+            var model = Assert.Single(
+                options,
+                option => option?["id"]?.GetValue<string>() == "model")!.AsObject();
+            Assert.Equal("[\"custom\",\"custom-model\"]", model["currentValue"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
     }
 }

@@ -57,6 +57,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="sessionListPageSize">acp-app 配置的 session/list 每页条数。</param>
     /// <param name="personaRenderer">acp-app 的 persona 模板渲染器；没有路由时不产出块。</param>
     /// <param name="modelControlFactory">按会话取路由控制器的宿主接缝；缺席时无人渲染 persona。</param>
+    /// <param name="configOptionsFactory">session/new 的标准配置选项来源；缺席时回空数组。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -71,7 +72,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         bool imagePromptEnabled = false,
         int sessionListPageSize = AcpSessionList.DefaultPageSize,
         Func<ModelSelection, string?>? personaRenderer = null,
-        Func<string, AcpModelControl>? modelControlFactory = null)
+        Func<string, AcpModelControl>? modelControlFactory = null,
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(sessionUpdateSink);
@@ -89,6 +91,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         _host = new AcpBridgeHost(
             input, output,
             imagePromptEnabled: imagePromptEnabled,
+            configOptionsFactory: configOptionsFactory,
             promptExecutor: promptExecutor,
             deliveryDrainer: _outputTail.DrainAsync,
             descendantDrainer: drainDescendants is null

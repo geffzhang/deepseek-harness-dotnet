@@ -3739,3 +3739,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - 上游 `provider`/`model` 是可选字段；本仓 `Create` 用 patch 默认补齐，但直接构造允许两格都 null。两种形态都要判：有配置无 facts 不广告、无路由有 facts 也不调用 resolver，避免"配置一在就假装有图片能力"。
 - 改上游字面量的变异会让「显式路由」测试也红，因为那条测试同时断言 `Create()` 的默认值；这是同一因 collateral，按实测补 expected，不要删判据。
 - M1054-F 首轮多出一条 `T315CloseCancelsAnActivePromptBeforeReturning`，单跑同变异消失，是计时偶发；不进 expected、不归因本刀。判据集只看稳定红集。
+
+### §1055 provider/model 进会话初始路由（2026-12-13）
+
+- 上游 `initialSelection(config)` 只判 `undefined`，空串是合法选择值；本仓不能顺手改成 `IsNullOrEmpty`，否则配置判据会把合法空路由错杀。直接构造要允许 provider/model 缺格，才表达得了“没有路由”的真实形态。
+- required `string` 配可空配置格时，变异若只删 null 守卫会触发 CS8601（INVALID_BUILD，不算有效红）。变异脚本必须补成 `?? string.Empty` 保持合法构建，才能证明判据有牙齿。
+- 宿主工厂优先级要单独钉死：默认控制器是「宿主给了目录但没给工厂」时的兜底，不能覆盖宿主工厂。`session/new` 的 configOptionsFactory 闭包可能仍抓着本地默认工厂，所以“把 runtime 参数改回宿主原值”的变异只咬 prompt persona 一条；expected 按实测收敛，别凭直觉补两条。
+- configOptionsFactory 是独立接缝：即便 modelControlFactory 已能渲染 persona，漏接 runtime/bridge/handler 的 configOptionsFactory 仍会让 `session/new` 回空数组。判据必须打在 wire 的 `configOptions.currentValue`，不能只测配置对象。
+- 无路由负例要真无路由：既不给 `ModelControlFactory` 也不给 `ModelCatalog` 时，session/new 应回空、prompt 不插 persona；造一个假 route 让判据变绿就是假实现。
+- 全量净增要拆开看：§1054 是 10672 通过，§1055 是 10685，差 13 = 本刀 +5 条 ACP 判据 + AgentLoop 从 790 回到 798 的 +8 波动，别把 AgentLoop 恢复当本刀成果，也别把波动当本刀红。

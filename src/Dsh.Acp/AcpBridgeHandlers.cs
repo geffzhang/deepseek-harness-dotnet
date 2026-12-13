@@ -8,8 +8,8 @@ using Dsh.AgentLoop;
 /// 把最小会话注册表挂到 ACP handler 表的四格（上游 <c>index.ts:384-391</c> 的子集）。
 /// </summary>
 /// <remarks>
-/// 只覆盖上游有直接判据的最简路径：no-op authenticate、创建会话、列出活跃会话、
-/// 关闭会话。这里不接 agent、持久化头、prompt 与 model 配置；多出来的能力不假装成功。
+/// 以最小会话注册表为核心；prompt 执行、model 配置与图片准入由宿主接缝注入，
+/// agent 与持久化头不在此层伪造，缺席的能力按 fail-loud 报出而不是假装成功。
 /// </remarks>
 public static class AcpBridgeHandlers
 {

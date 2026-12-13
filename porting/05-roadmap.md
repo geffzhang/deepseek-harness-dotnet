@@ -59596,3 +59596,10 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 落点：`AcpProfileConfig` 增上游 provider/model 逐字默认；`AcpProcessHost` 把配置与宿主 `AcpImagePromptFacts` 过能力门，结果贯通 runtime/bridge/handler 到 wire 与 prompt 图片准入；判据 6 条（`Dsh.Acp.Tests` 381→387→393），变异 M1054-A…H ALL DISCRIMINATING。
 - 门禁：冷构建 0/0；全量 72 个有汇总工程 10672/14/2（总 10688，4 helper 无汇总，AgentLoop 790 波动，两条预存红未变，无 TIMEOUT/拦截尾行），§1054 无连锁红。
 - 下一步候选：provider/model 进 `agentOptions`/`initialSelection`（会话初始路由）；或回 base bundle 插件表升级 profile 全量等价。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1055 provider/model 进会话初始路由（2026-12-13）
+
+- 用户继续。按上游 `AcpSession.create` 的 `fallbackSelection` 收 provider/model 的第二个消费者：会话初始选择。
+- 落点：`AcpProfileConfig.InitialSelection`（两格都在才有路由、空串合法）；`AcpProcessHost` 在宿主给目录未给工厂时用 profile 初始路由造默认控制器，宿主工厂优先；`configOptionsFactory` 贯通 runtime/bridge/handler 到 `session/new`，同一控制器接 prompt persona。判据 5 条（`Dsh.Acp.Tests` 393 → 398），变异 M1055-A…I ALL DISCRIMINATING。
+- 门禁：冷构建 0/0；全量 72 个有汇总工程 10685/14/2（总 10701，4 helper 无汇总，AgentLoop 798，两条预存红未变，无 TIMEOUT/阻断拦截尾行），§1055 无连锁红。差异账新增 C415（accepted），C413/C414 原 decision 保留后追加复核句。
+- 下一步候选：provider/model 进 `agentOptions`；或回 base bundle 插件表升级 profile 全量等价；或转其他 B5 端到端缺口。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
