@@ -42,8 +42,8 @@ SHARE_OFF = """            _disposeTask = DisposeCoreAsync();  // 变异 M2190
 MUTATIONS = [
     ("M2187", CANCEL, CANCEL_ALL, CANCEL_ALL_OFF, {"T409"}),
     ("M2188", HOST, REMOVE, REMOVE_OFF,
-     {"T409", "T410", "T412", "T413", "T414", "T415", "T416", "T417", "T418"}),
-    ("M2189", HOST, MARK, MARK_OFF, {"T409", "T411", "T418"}),
+     {"T409", "T410", "T412", "T413", "T414", "T415", "T416", "T417", "T418", "T419", "T420", "T421"}),
+    ("M2189", HOST, MARK, MARK_OFF, {"T409", "T411", "T418", "T419"}),
     ("M2190", HOST, SHARE, SHARE_OFF, {"T412", "T418"}),
 ]
 
@@ -125,7 +125,7 @@ def main() -> int:
     baseline_ok = (
         code == 0
         and run_code == 0
-        and "Total: 365, Errors: 0, Failed: 0" in output
+        and "Total: 368, Errors: 0, Failed: 0" in output
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

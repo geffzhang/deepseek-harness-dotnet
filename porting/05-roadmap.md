@@ -59521,3 +59521,8 @@ B5 继续沿 `dispose.spec.ts` 收桥卸载的第二族：owned 会话的 contin
 B5 继续沿 `dispose.spec.ts` 收第三族：client transport 断连（end/abort）排空 owned sessions，但不卸载 plugin，且与 plugin disposal 共享 quiescence boundary。`AcpStdioBridge` 加断连接缝（end/error 都通知、end 先 flush 尾字节），`AcpBridgeHost` 把 disposed/stop-input 上移到 `DisposeAsync`，断连只复用共享 `DisposeCoreAsync` task。
 判据 T416–T418 **3/3**，`Dsh.Acp.Tests` **365/365**；变异 M2194–M2196 全判别并恢复，三个 ACP 脚本 collateral 对齐后均 ALL DISCRIMINATING。冷构建 0/0；全量 71 工程 9809/13/2（两条预存红），non-blocking 探针提示按实测记账。
 下一步继续 B5：`dispose.spec.ts` 余格（异步图片投递排空、teardown 失败告警日志格式），再判断 N016/N037 能否形成下一个完整端到端切片。UI §1038/§1039 保持 PENDING。
+### 1043. 异步助手投递排空端到端收口
+
+B5 收 `dispose.spec.ts` 最后一格：assistant image delivery 的 `attachments.read` 不受 prompt cancel 影响，桥 dispose 必须等它排空才释放 session。`AcpBridgeHost` 加 `deliveryDrainer` 接缝与独立 `DeliveryDrainWarning`，排空顺序固定在 cancel prompt 之后、teardown 之前。
+判据 T419–T421 **3/3**，`Dsh.Acp.Tests` **368/368**；变异 M2197–M2199 全判别，四个 ACP 脚本 collateral 对齐后均 ALL DISCRIMINATING。冷构建 0/0。
+至此 `dispose.spec.ts` 11 条可落格全部收口（§1040 桥卸载、§1041 subagent drain、§1042 transport disconnect、§1043 异步投递排空）。下一步判断 N016/N037 能否形成下一个完整端到端切片；UI §1038/§1039 保持 PENDING。

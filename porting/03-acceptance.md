@@ -12064,3 +12064,17 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 手工变异三条（M2194–M2196）：OnEnd 不通知断连 ⇒ T416 RED（T418 同因 collateral）；OnError 不通知断连 ⇒ T417 RED；断连不复用共享 task ⇒ T418 RED。三条均按锚点恢复、重编复绿，脚本判定 **ALL DISCRIMINATING**。对齐既有脚本：§1040 的 M2188/M2189/M2190 命中公共落点（活跃表清空/disposed/共享边界），新增 T416–T418 随之 collateral 一起红，补进 expected 并注明同一因；§1040 的 M2190 单行锚点因断连回调复用 `_disposeTask` 变成两处命中，带上下一行 `return` 使锚点唯一。三个 ACP 变异脚本复跑均 **ALL DISCRIMINATING**。
 - 门禁：`Dsh.slnx` 冷构建 **0 警告 0 错误**。逐工程全量脚本抓到 71 个有汇总工程：**9809 通过 / 13 跳过 / 2 失败（总计 9824）**；两条失败仍是预存 `Dsh.Architecture.Tests.ReflectionConfinementTests.OnlyTheAllowedSourceAssembliesUseReflection` 与 `Dsh.Desktop.Host.Tests.T2597StreamingArmKeepsMathLiteralWhileSettledArmProjectsIt`，均非本刀引入。`Dsh.AgentLoop.Tests` 继续 TIMEOUT；`Dsh.Desktop.Tests` 本轮 41/41 正常通过。命令尾为 `Sandbox Intercept Info (non-blocking)` 网络探针提示，非放行拦截墙。
 - ⚠️ 本片仍不做异步图片投递排空、teardown 失败告警的具体日志格式；`index.ts`/`session.ts` 其余方法行为不因此变成全量等价，N008 保持 accepted。§1038/§1039 桌面仍 PENDING，B5 未收口前不扩 UI 范围。
+## §1043 异步助手投递排空端到端收口（2026-12-13）
+- 继续按上游 `dispose.spec.ts` 收 B5 最后一格：assistant image delivery（`attachments.read`）是独立于 prompt 取消的在途异步工作——prompt 已 resolve `cancelled` 后读字节仍可能没完成，桥 dispose 必须先等它排空再释放 owned session。本仓 `AcpAssistantContent.AssistantBlockToAcpAsync` 已建模这条 readImage 但无生产消费者（C068 仍 gap），桥层 `CancelAllAndWaitAsync` 只等 `promptDone`，缺在途投递排空路径。
+- `AcpBridgeHost` 新增 `deliveryDrainer` 注入接缝（`Func<Task>`，宿主把在途投递集合接进来）与独立 `DeliveryDrainWarning`（前缀 `assistant delivery drain failed`）。`DisposeCoreAsync` 顺序固化为「取消 prompt → 排空分派 → 排空异步投递 → drain descendants → teardown 各会话并移除所有权 → 汇总失败」；投递排空失败只记告警，不并入 `TeardownOutcome`、不阻断会话收口。
+- 判据 T419–T421（3 个事实）：投递受 gate 阻塞时 dispose task 未完成、session 未释放，release 后 dispose 完成、prompt resolve cancelled、session 移除；投递排空先于 session teardown 且失败记独立告警、`TeardownOutcome` 无失败；transport 断连也走同一排空路径且断连不因此 mark disposed。`Dsh.Acp.Tests` **365 → 368/368**，连续两次整份工程均 368/368。
+- 手工变异三条（M2197–M2199）：删掉投递排空块 ⇒ T419/T420/T421 RED；排空移到 teardown 之后 ⇒ T419/T420/T421 RED（同因 collateral，判别性由 T420 顺序单独证明）；排空失败改重抛 ⇒ T420 RED。三条均按锚点恢复、重编复绿，脚本判定 **ALL DISCRIMINATING**。对齐既有脚本：§1040 的 M2188/M2189、§1042 的 M2194 因公共落点（活跃表清空/disposed/end 断连）新增 T419–T421 collateral，补进 expected 并注明同一因；四个 ACP 变异脚本复跑均 **ALL DISCRIMINATING**。
+- ⚠️ **环境事故与恢复**：变异脚本运行中途 E 盘 100% 满（932G 全满），`write_bytes` 先 truncate 后写入失败，把 `AcpBridgeHost.cs` 清成 0 字节、M2199 构建 INVALID_BUILD。按纪律从 `git show HEAD:...` 读回 HEAD blob + 本刀改动在 C 盘重建完整文件再写回，重建后 368/368 复绿、四个脚本复跑全判别；删除 `Dsh.Desktop.Tests/bin`（1.2G 构建产物）腾出 14G，冷构建已重建该工程。教训见方法论账。
+- 门禁：`Dsh.slnx` 冷构建 **0 警告 0 错误**。逐工程全量脚本抓到 70 个有汇总工程：**9771 通过 / 13 跳过 / 2 失败（总计 9786）**；两条失败仍是预存 `Dsh.Architecture.Tests.ReflectionConfinementTests.OnlyTheAllowedSourceAssembliesUseReflection` 与 `Dsh.Desktop.Host.Tests.T2597StreamingArmKeepsMathLiteralWhileSettledArmProjectsIt`，非本刀引入。`Dsh.AgentLoop.Tests` 继续 TIMEOUT。桌面测试工程因前面清理 bin 缺席本轮全量，单独重建后补跑输出 41/41 但带安全策略拦截尾行，按 PENDING 不翻账；本刀只改 Dsh.Acp，与桌面无关。
+- ⚠️ 本片收口 `dispose.spec.ts` 全部 11 条可落格；`index.ts`/`session.ts` 其余方法行为不因此变成全量等价，N008 保持 accepted。§1038/§1039 桌面仍 PENDING，B5 未整体收口前不扩 UI 范围。
+
+## §1043 追加：磁盘满时 write_bytes 会先清空文件再失败
+
+变异脚本的原子恢复假设「写失败则文件不变」是错的：`Path.write_bytes` 先 truncate 再写，磁盘满时写入抛错但文件已变 0 字节。本次 `AcpBridgeHost.cs` 就是这样被清空的（M2199 INVALID_BUILD 后的 finally 恢复也因磁盘满失败）。**SIGTERM/异常后只 grep 锚点不够，还要查文件字节数**——锚点全 0 不一定是「恢复了」，也可能是文件空了。
+恢复路径：源码改动未提交时不能 `git checkout`（会丢本刀改动）；用 `git show HEAD:<path> > C:/temp/...` 读 blob（读不耗空间），在 C 盘按记录重新应用本刀改动，验证锚点后 `cp` 回 E 盘。
+`INVALID_BUILD` 要先看构建错误：若报「磁盘空间不足」/MSB3491，这不是变异无效，是环境问题，不能记 INVALID_BUILD 了事。

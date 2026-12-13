@@ -97,10 +97,10 @@ def write(path: Path, text: str, newline: str) -> None:
     path.write_bytes(text.replace("\r\n", "\n").replace("\n", newline).encode("utf-8"))
 
 
-# M2194 打在 end 通知公共落点：T418 也用 input.Finish() 触发断连，随之一起红属同一因
+# M2194 打在 end 通知公共落点：T418/T421 也用 input.Finish() 触发断连，随之一起红属同一因
 # collateral，判别性仍由 T416（end 断连 teardown）单独证明。
 MUTATIONS = [
-    ("M2194", BRIDGE, END_NOTIFY, END_MUT, {"T416", "T418"}),
+    ("M2194", BRIDGE, END_NOTIFY, END_MUT, {"T416", "T418", "T421"}),
     ("M2195", BRIDGE, ERROR_NOTIFY, ERROR_MUT, {"T417"}),
     ("M2196", HOST, CALLBACK, CALLBACK_MUT, {"T418"}),
 ]
@@ -138,7 +138,7 @@ def main() -> int:
     baseline_ok = (
         code == 0
         and run_code == 0
-        and "Total: 365, Errors: 0, Failed: 0" in output
+        and "Total: 368, Errors: 0, Failed: 0" in output
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

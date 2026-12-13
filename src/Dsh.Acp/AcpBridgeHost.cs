@@ -26,6 +26,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
     private Task? _disposeTask;
     private readonly Func<string, Task>? _sessionDisposer;
     private readonly Func<IReadOnlyList<string>, Task>? _descendantDrainer;
+    private readonly Func<Task>? _deliveryDrainer;
     private readonly AcpBridgeHandlers.Registration _registration;
 
     /// <summary>与帧层一致：不做 ASCII 转义。</summary>
@@ -61,6 +62,12 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
     /// </summary>
     public string? SubagentDrainWarning { get; private set; }
 
+    /// <summary>
+    /// 整桥卸载时异步助手投递排空失败的告警文案；没有失败时为 null。
+    /// 与 <see cref="SubagentDrainWarning"/> 分离：投递失败不并入会话 teardown 失败。
+    /// </summary>
+    public string? DeliveryDrainWarning { get; private set; }
+
     /// <summary>装配一座桥并开始收输入。</summary>
     public AcpBridgeHost(
         IJsonRpcInput input,
@@ -76,11 +83,13 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
         Func<ModelSelection, string?>? personaRenderer = null,
         Func<string, Task>? sessionDisposer = null,
-        Func<IReadOnlyList<string>, Task>? descendantDrainer = null)
+        Func<IReadOnlyList<string>, Task>? descendantDrainer = null,
+        Func<Task>? deliveryDrainer = null)
         : this(
             input, output, new AutonomousCancellation(null), imagePromptEnabled, configOptionsFactory,
             modelControlFactory, promptExecutor, closeFlusher, realPath, admissionServices,
-            isLiveElsewhere, mcpMounter, personaRenderer, sessionDisposer, descendantDrainer)
+            isLiveElsewhere, mcpMounter, personaRenderer, sessionDisposer, descendantDrainer,
+            deliveryDrainer)
     {
     }
 
@@ -100,14 +109,15 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
         Func<ModelSelection, string?>? personaRenderer = null,
         Func<string, Task>? sessionDisposer = null,
-        Func<IReadOnlyList<string>, Task>? descendantDrainer = null)
+        Func<IReadOnlyList<string>, Task>? descendantDrainer = null,
+        Func<Task>? deliveryDrainer = null)
         : this(
             input, output,
             new AutonomousCancellation(cancelAutonomousWork
                 ?? throw new ArgumentNullException(nameof(cancelAutonomousWork))),
             imagePromptEnabled, configOptionsFactory, modelControlFactory, promptExecutor,
             closeFlusher, realPath, admissionServices, isLiveElsewhere, mcpMounter, personaRenderer,
-            sessionDisposer, descendantDrainer)
+            sessionDisposer, descendantDrainer, deliveryDrainer)
     {
     }
 
@@ -126,7 +136,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter,
         Func<ModelSelection, string?>? personaRenderer,
         Func<string, Task>? sessionDisposer,
-        Func<IReadOnlyList<string>, Task>? descendantDrainer)
+        Func<IReadOnlyList<string>, Task>? descendantDrainer,
+        Func<Task>? deliveryDrainer)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -152,6 +163,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
 
         _sessionDisposer = sessionDisposer;
         _descendantDrainer = descendantDrainer;
+        _deliveryDrainer = deliveryDrainer;
         var cancelAutonomousWork = cancellation.Callback;
         if (cancelAutonomousWork is null)
         {
@@ -241,6 +253,22 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         catch (TimeoutException)
         {
             // 执行器完全不理取消时，已收下的分派不能把整桥永久挂住。
+        }
+
+        // 异步助手投递（如 image 的 attachments.read）不随 prompt 取消而中断：
+        // 它可能在 prompt 已 resolve cancelled 后仍在途，必须先排空再释放 session。
+        // 排空失败只记告警，不能卡住 owned 会话收口。
+        if (_deliveryDrainer is not null)
+        {
+            try
+            {
+                await _deliveryDrainer().ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                DeliveryDrainWarning =
+                    $"{AcpTeardownFailures.DeliveryDrainFailurePrefix}: {error.Message}";
+            }
         }
 
         // continuable subagent 森林比拥有它的 session 更长寿：先排空 descendant，

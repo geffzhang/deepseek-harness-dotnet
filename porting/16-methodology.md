@@ -3641,3 +3641,8 @@ transport 断连（end/abort）与显式 plugin disposal 是两条不同的触�
 两条链要共享同一个 quiescence task，否则并发断连 + disposal 会把 sessionDisposer 跑两次。共享边界的可观察判据不是「两个 task 引用相同」这种内部细节，而是并发触发下 sessionDisposer 只跑一次、最终状态收敛。
 公共落点的 collateral 继续明说不要藏：新增判据也断言活跃表清空/disposed/共享边界后，§1040 的 M2188/M2189/M2190 会多红几条；把它们补进 expected 并注明同一因，判别性仍由各自原判据证明。
 给变异加锚点前先看它是否还唯一：断连回调复用 `_disposeTask` 后，M2190 的单行 `_disposeTask ??= DisposeCoreAsync();` 变成两处命中（多重命中不算有效变异），带上下一行只在 `DisposeAsync` 出现的 `return` 让锚点重新唯一。
+## §1043 追加：磁盘满会让「恢复」把源码清空
+
+变异脚本常用 `write_bytes(原文)` 在 finally 恢复源码，前提是写失败不改变文件——**错**：`Path.write_bytes` 先 truncate 再写，磁盘满时抛 OSError 但文件已是 0 字节。异常后 grep 锚点全 0 有两种可能（成功恢复 / 文件空了），必须再看文件字节数才能区分。
+源码改动尚未提交时不能 `git checkout --`（丢本刀改动）。正确恢复：`git show HEAD:<path> > C:/temp/x` 读 blob（读不耗目标盘空间）→ 在 C 盘按改动记录重建完整文件 → 验证锚点与字节数 → `cp` 回目标盘 → 重建测试工程复绿。
+构建报 MSB3491 /「磁盘空间不足」时不是变异 INVALID_BUILD，是环境问题；先腾空间再判变异。`INVALID_BUILD` 的结论必须建立在构建确实执行、错误来自源码变更的前提上。

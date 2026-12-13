@@ -772,4 +772,119 @@ public sealed class AcpBridgeHostTests
         Assert.Empty(host.Sessions.ActiveSessionIds());
         Assert.True(host.IsDisposed);
     }
+
+    [Fact]
+    public async Task T419DisposalDrainsInFlightDeliveryBeforeReleasingSessions()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var deliveryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDelivery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executorStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // 投递独立于 prompt 取消：executor 收到 cancel 立即返回 cancelled，
+        // 但 delivery 受自己的 gate 阻塞，dispose 必须等它。
+        var executor = new AcpPromptExecutor(async (_, _, token) =>
+        {
+            executorStarted.TrySetResult();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+                return new AcpPromptResult("end_turn");
+            }
+            catch (OperationCanceledException)
+            {
+                return new AcpPromptResult("cancelled");
+            }
+        });
+        var host = new AcpBridgeHost(
+            input, output,
+            promptExecutor: executor,
+            deliveryDrainer: async () =>
+            {
+                deliveryStarted.TrySetResult();
+                await releaseDelivery.Task.ConfigureAwait(false);
+            },
+            sessionDisposer: _ => Task.CompletedTask);
+
+        var session = await NewSessionAsync(host, output, input);
+        input.Feed(PromptFrame(session, "A"));
+        await AwaitWithin(executorStarted.Task);
+
+        var disposal = host.DisposeAsync().AsTask();
+        await AwaitWithin(deliveryStarted.Task);
+        Assert.False(disposal.IsCompleted);
+        Assert.True(host.Sessions.Contains(session));
+
+        releaseDelivery.TrySetResult();
+        await AwaitWithin(disposal);
+
+        var stop = output.Frames.Skip(1)
+            .Select(frame => JsonNode.Parse(frame)!["result"]!["stopReason"]!.GetValue<string>())
+            .Single();
+        Assert.Equal("cancelled", stop);
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+        Assert.True(host.IsDisposed);
+    }
+
+    [Fact]
+    public async Task T420DeliveryDrainPrecedesTeardownAndFailureStaysSeparate()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var order = new List<string>();
+        var host = new AcpBridgeHost(
+            input, output,
+            deliveryDrainer: () =>
+            {
+                order.Add("delivery drained");
+                return Task.FromException(new InvalidOperationException("attachment unavailable"));
+            },
+            sessionDisposer: _ =>
+            {
+                order.Add("session disposed");
+                return Task.CompletedTask;
+            });
+        var session = await NewSessionAsync(host, output, input);
+
+        await AwaitWithin(host.DisposeAsync().AsTask());
+
+        Assert.Equal(["delivery drained", "session disposed"], order);
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+        Assert.NotNull(host.DeliveryDrainWarning);
+        Assert.Contains("assistant delivery drain failed", host.DeliveryDrainWarning, StringComparison.Ordinal);
+        Assert.Contains("attachment unavailable", host.DeliveryDrainWarning, StringComparison.Ordinal);
+        Assert.False(host.TeardownOutcome.HasFailure);
+    }
+
+    [Fact]
+    public async Task T421TransportDisconnectAlsoDrainsInFlightDelivery()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var deliveryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDelivery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var host = new AcpBridgeHost(
+            input, output,
+            deliveryDrainer: async () =>
+            {
+                deliveryStarted.TrySetResult();
+                await releaseDelivery.Task.ConfigureAwait(false);
+            },
+            sessionDisposer: _ => Task.CompletedTask);
+        var session = await NewSessionAsync(host, output, input);
+
+        input.Finish();
+        await AwaitWithin(deliveryStarted.Task);
+        Assert.True(host.Sessions.Contains(session));
+        Assert.False(host.IsDisposed);
+
+        releaseDelivery.TrySetResult();
+        // 断连触发的 quiescence 是 fire-and-forget，等会话被移除即视为收口完成。
+        await AwaitWithin(Task.Run(async () =>
+        {
+            while (host.Sessions.Contains(session)) await Task.Delay(10).ConfigureAwait(false);
+        }));
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+        Assert.False(host.IsDisposed);
+    }
 }

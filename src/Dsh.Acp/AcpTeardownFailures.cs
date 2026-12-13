@@ -22,6 +22,9 @@ public static class AcpTeardownFailures
     /// <summary>owned 会话的 continuable subagent 森林排空失败时的告警前缀。</summary>
     public const string SubagentDrainFailurePrefix = "subagent teardown failed";
 
+    /// <summary>异步助手投递排空失败时的告警前缀。</summary>
+    public const string DeliveryDrainFailurePrefix = "assistant delivery drain failed";
+
     /// <summary>合并一次 close 收集到的失败。</summary>
     public static AcpTeardownFailureOutcome Combine(IReadOnlyList<string> failures)
     {
