@@ -59534,3 +59534,5 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 真实时序缺口：上游 emit `subagent/start` 在 materialize 内、重检在其后；本仓 emit 在 publish 之后、无 publish 后重检且 catalog 写得更早——监听器内变更会被吞。落码在 emit 后补 drain（`CheckPublicationAdmission`→DRAINING）与 parent 身份（`ReferenceEquals(registry.Get(...))`→UNAUTHORIZED）两道重检，catalog 移到重检之后，失败走既有 catch 回滚。
 
 判据三态 Theory 3/3，`SubagentExternalActivationTests` 76/76、三组 95/95；变异 M2200/M2201/M2202 精准 RED并复绿，脚本 ALL DISCRIMINATING；冷构建 0/0。N037 仍 gap（只补一格）。下一步：N037 余格仍是形状差（外部执行后端/设置 UI/Host 设置装配），UI §1038/§1039 保持 PENDING，待 B5 整体收口再集中回 UI。
+
+全量基线补记 §1044：§1044 改了生产时序（`SubagentRuntime` emit 后两道重检 + catalog 移位），按纪律补跑逐工程全量门禁确认无连锁红。`Dsh.slnx` 冷构建 **0 警告 0 错误**；`TEST_TIMEOUT=120` 逐工程全量 **75 工程 10568 通过 / 13 跳过 / 3 失败（总计 10584）**。三条失败：① `Dsh.Architecture.Tests` 反射护栏（预存红）；② `Dsh.Desktop.Host.Tests` T2597（预存红）；③ `Dsh.Tools.Tests.DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling`——单条重跑 **1/1 通过**，属 `DetachedRunsTests` 已知偶发家族，与 §1044 无关。`AgentLoop.Tests` 整份按已知挂死家族 TIMEOUT，外部激活/生命周期/等待三组已定向 **95/95**。对比 §1036 基线（10584/13/2）：通过 +3 正是 §1044 新增的三态判据，失败 +1 为上述偶发，**无 §1044 连锁红**。

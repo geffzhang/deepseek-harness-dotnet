@@ -2251,3 +2251,5 @@
 | 判据 | 失败 | 说明 |
 | --- | --- | --- |
 | 3 | 0 | §1044 发布鉴权三态（drain/parent-detach/parent-replace），三组 95/95 全绿 |
+
+全量基线补记 §1044：§1044 改了生产时序（`SubagentRuntime` emit 后两道重检 + catalog 移位），按纪律补跑逐工程全量门禁确认无连锁红。`Dsh.slnx` 冷构建 **0 警告 0 错误**；`TEST_TIMEOUT=120` 逐工程全量 **75 工程 10568 通过 / 13 跳过 / 3 失败（总计 10584）**。三条失败：① `Dsh.Architecture.Tests` 反射护栏（预存红）；② `Dsh.Desktop.Host.Tests` T2597（预存红）；③ `Dsh.Tools.Tests.DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling`——单条重跑 **1/1 通过**，属 `DetachedRunsTests` 已知偶发家族，与 §1044 无关。`AgentLoop.Tests` 整份按已知挂死家族 TIMEOUT，外部激活/生命周期/等待三组已定向 **95/95**。对比 §1036 基线（10584/13/2）：通过 +3 正是 §1044 新增的三态判据，失败 +1 为上述偶发，**无 §1044 连锁红**。

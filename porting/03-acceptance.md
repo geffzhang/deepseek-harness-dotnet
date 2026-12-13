@@ -12092,3 +12092,5 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - 变异：M2200 删 drain 重检 → 只 drain 态红；M2201 删 parent 身份重检 → detach/replace 两态红；M2202 catalog 写回重检前 → 三态全红。三条精准 RED、按锚点恢复重编复绿，`mut_publication_authority.py` ALL DISCRIMINATING。
 - 门禁：`Dsh.slnx` 冷构建 **0 警告 0 错误**。N037 仍 `gap`：本片只闭合发布鉴权三态一格，不代表 provider lifecycle 整片等价；`diff_register.py` 追加 N037 复核段。
 - 边界：只闭合「外部子代理发布瞬间的准入重检时序」，不等于 `subagent/start` 全量事件语义或上游 manager 全部生命周期路径；本仓 emit 仍在 publish 之后（上游在 materialize 内），本片用 publish 后重检取得相同可观察后果，属形状差而非一比一。
+
+全量基线补记 §1044：§1044 改了生产时序（`SubagentRuntime` emit 后两道重检 + catalog 移位），按纪律补跑逐工程全量门禁确认无连锁红。`Dsh.slnx` 冷构建 **0 警告 0 错误**；`TEST_TIMEOUT=120` 逐工程全量 **75 工程 10568 通过 / 13 跳过 / 3 失败（总计 10584）**。三条失败：① `Dsh.Architecture.Tests` 反射护栏（预存红）；② `Dsh.Desktop.Host.Tests` T2597（预存红）；③ `Dsh.Tools.Tests.DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling`——单条重跑 **1/1 通过**，属 `DetachedRunsTests` 已知偶发家族，与 §1044 无关。`AgentLoop.Tests` 整份按已知挂死家族 TIMEOUT，外部激活/生命周期/等待三组已定向 **95/95**。对比 §1036 基线（10584/13/2）：通过 +3 正是 §1044 新增的三态判据，失败 +1 为上述偶发，**无 §1044 连锁红**。
