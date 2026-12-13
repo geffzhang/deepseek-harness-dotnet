@@ -3635,3 +3635,9 @@ wrap 判据必须同时钉按钮文案与 TextBlock 的 `TextWrapping`：只钉�
 descendant 失败与 owned 会话 teardown 失败要放两条独立观察面：把两者并进同一 `TeardownOutcome` 会让「drain 失败被算成会话失败」这个假绿混过去。本刀用独立 `SubagentDrainWarning` 并在判据里断言 `TeardownOutcome.HasFailure == false` 锁住分离。
 公共落点的 collateral 要明说不要藏：新增判据也断言活跃表清空后，`RemoveActive` 变异会多红三条；把这些补进 expected 并注明是同一因的 collateral，判别性仍由原判据证明，不删变异、不改宽判据凑数。
 编译红（CS0168/CA2200）不算有效变异：把失败分支改成 `throw;` 或 `throw error;` 都触发编译门禁，必须换成能编译且改变可观察后果的形状（记录告警后抛新异常）才算 RED。
+## §1042 追加：断连与 plugin disposal 是两条触发链，共享一个收口边界
+
+transport 断连（end/abort）与显式 plugin disposal 是两条不同的触发链：前者只 dispose owned sessions（plugin/fiber 仍活、可继续建会话），后者还要关门并标记 disposed。把它们写成同一个入口会让「断连后 plugin 仍可用」这个事实丢掉，判据必须分别钉 `IsDisposed` 与活跃表。
+两条链要共享同一个 quiescence task，否则并发断连 + disposal 会把 sessionDisposer 跑两次。共享边界的可观察判据不是「两个 task 引用相同」这种内部细节，而是并发触发下 sessionDisposer 只跑一次、最终状态收敛。
+公共落点的 collateral 继续明说不要藏：新增判据也断言活跃表清空/disposed/共享边界后，§1040 的 M2188/M2189/M2190 会多红几条；把它们补进 expected 并注明同一因，判别性仍由各自原判据证明。
+给变异加锚点前先看它是否还唯一：断连回调复用 `_disposeTask` 后，M2190 的单行 `_disposeTask ??= DisposeCoreAsync();` 变成两处命中（多重命中不算有效变异），带上下一行只在 `DisposeAsync` 出现的 `return` 让锚点重新唯一。

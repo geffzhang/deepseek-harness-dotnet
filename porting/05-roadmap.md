@@ -59515,3 +59515,9 @@ B5 回到主线后不再只叠协议规则：按上游 `dispose.spec.ts` 的“�
 B5 继续沿 `dispose.spec.ts` 收桥卸载的第二族：owned 会话的 continuable subagent 森林要先于会话 teardown 排空。`AcpBridgeHost` 加 `descendantDrainer` 接缝，卸载顺序固定为取消 prompt → 排空分派 → drain descendants → teardown 会话；descendant 失败记独立告警、不吞会话收口。
 判据 T413–T415 **3/3**，`Dsh.Acp.Tests` **362/362**；变异 M2191–M2193 全判别并恢复，§1040 脚本 collateral 对齐后两条脚本均 ALL DISCRIMINATING。冷构建 0/0；全量带 non-blocking 网络探针提示，按实测记账。
 下一步继续 B5：`dispose.spec.ts` 余格（异步图片投递排空、client disconnect 与 plugin disposal 共享边界、teardown 失败日志格式），再判断 N016/N037 能否形成下一个完整端到端切片。UI §1038/§1039 保持 PENDING。
+
+### 1042. transport disconnect 生命周期端到端收口
+
+B5 继续沿 `dispose.spec.ts` 收第三族：client transport 断连（end/abort）排空 owned sessions，但不卸载 plugin，且与 plugin disposal 共享 quiescence boundary。`AcpStdioBridge` 加断连接缝（end/error 都通知、end 先 flush 尾字节），`AcpBridgeHost` 把 disposed/stop-input 上移到 `DisposeAsync`，断连只复用共享 `DisposeCoreAsync` task。
+判据 T416–T418 **3/3**，`Dsh.Acp.Tests` **365/365**；变异 M2194–M2196 全判别并恢复，三个 ACP 脚本 collateral 对齐后均 ALL DISCRIMINATING。冷构建 0/0；全量 71 工程 9809/13/2（两条预存红），non-blocking 探针提示按实测记账。
+下一步继续 B5：`dispose.spec.ts` 余格（异步图片投递排空、teardown 失败告警日志格式），再判断 N016/N037 能否形成下一个完整端到端切片。UI §1038/§1039 保持 PENDING。

@@ -642,4 +642,134 @@ public sealed class AcpBridgeHostTests
         Assert.Empty(host.Sessions.ActiveSessionIds());
         Assert.False(host.TeardownOutcome.HasFailure);
     }
+
+    [Fact]
+    public async Task T416TransportEndDisposesOwnedSessionsWithoutPluginDisposal()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var seen = new List<string>();
+        var executor = new AcpPromptExecutor(async (_, _, token) =>
+        {
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+                return new AcpPromptResult("end_turn");
+            }
+            catch (OperationCanceledException)
+            {
+                return new AcpPromptResult("cancelled");
+            }
+        });
+        var host = new AcpBridgeHost(
+            input, output,
+            promptExecutor: executor,
+            sessionDisposer: sessionId =>
+            {
+                seen.Add(sessionId);
+                disposed.TrySetResult();
+                return Task.CompletedTask;
+            });
+
+        var session = await NewSessionAsync(host, output, input);
+        input.Feed(PromptFrame(session, "A"));
+        await AwaitWithin(started.Task);
+
+        input.Finish();
+        await AwaitWithin(disposed.Task);
+
+        var stop = output.Frames.Skip(1)
+            .Select(frame => JsonNode.Parse(frame)!["result"]!["stopReason"]!.GetValue<string>())
+            .Single();
+        Assert.Equal("cancelled", stop);
+        Assert.Equal([session], seen);
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+        // plugin/fiber 没有被卸载，仍可继续接待新会话。
+        Assert.False(host.IsDisposed);
+        var again = await NewSessionAsync(host, output, input);
+        Assert.True(host.Sessions.Contains(again));
+    }
+
+    [Fact]
+    public async Task T417TransportErrorDisposesSessionsAndCancelsPrompt()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var seen = new List<string>();
+        var executor = new AcpPromptExecutor(async (_, _, token) =>
+        {
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+                return new AcpPromptResult("end_turn");
+            }
+            catch (OperationCanceledException)
+            {
+                return new AcpPromptResult("cancelled");
+            }
+        });
+        var host = new AcpBridgeHost(
+            input, output,
+            promptExecutor: executor,
+            sessionDisposer: sessionId =>
+            {
+                seen.Add(sessionId);
+                disposed.TrySetResult();
+                return Task.CompletedTask;
+            });
+
+        var session = await NewSessionAsync(host, output, input);
+        input.Feed(PromptFrame(session, "B"));
+        await AwaitWithin(started.Task);
+
+        input.Fail(new InvalidOperationException("client transport failed"));
+        await AwaitWithin(disposed.Task);
+
+        var stop = output.Frames.Skip(1)
+            .Select(frame => JsonNode.Parse(frame)!["result"]!["stopReason"]!.GetValue<string>())
+            .Single();
+        Assert.Equal("cancelled", stop);
+        Assert.Equal([session], seen);
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+        Assert.False(host.IsDisposed);
+    }
+
+    [Fact]
+    public async Task T418TransportDisconnectAndPluginDisposalShareOneQuiescenceBoundary()
+    {
+        var input = new FakeInput();
+        var output = new RecordingOutput();
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var host = new AcpBridgeHost(
+            input, output,
+            sessionDisposer: async _ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    firstEntered.TrySetResult();
+                    await released.Task.ConfigureAwait(false);
+                }
+            });
+        var session = await NewSessionAsync(host, output, input);
+
+        input.Finish();
+        await AwaitWithin(firstEntered.Task);
+        var disposal = host.DisposeAsync().AsTask();
+        Assert.False(disposal.IsCompleted);
+
+        released.TrySetResult();
+        await AwaitWithin(disposal);
+
+        Assert.Equal(1, Volatile.Read(ref calls));
+        Assert.Empty(host.Sessions.ActiveSessionIds());
+        Assert.True(host.IsDisposed);
+    }
 }

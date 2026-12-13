@@ -189,7 +189,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
                 personaRenderer);
         }
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output, _lifecycle);
-        InputBridge = new AcpStdioBridge(input, Dispatcher);
+        InputBridge = new AcpStdioBridge(input, Dispatcher, OnTransportDisconnected);
         InputBridge.Start();
         // 订阅先于读取：否则流输入可能在 bridge 挂上 Data 之前就把首批字节读走。
         if (input is IStartableJsonRpcInput startable) startable.Start();
@@ -205,23 +205,34 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
     public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
 
     /// <summary>
-    /// 卸载整桥：先关门与取消全部在跑 prompt，再等已收下的分派退场，
-    /// 最后逐会话 teardown 并移除活跃所有权；重复调用共享同一完成边界。
+    /// 卸载整桥：先关门（标记 disposed、停输入）再走共享会话排空边界；
+    /// 重复调用与 transport 断连共用同一个 quiescence task。
     /// </summary>
     public ValueTask DisposeAsync()
     {
         lock (_disposeGate)
         {
+            _lifecycle.MarkDisposed();
+            InputBridge.Dispose();
             _disposeTask ??= DisposeCoreAsync();
             return new ValueTask(_disposeTask);
         }
     }
 
+    /// <summary>
+    /// transport 断连（end/error）时只排空 owned sessions，不标记桥 disposed、不停输入桥：
+    /// 上游语义是「dispose its session without plugin disposal」，plugin/fiber 仍可被复用。
+    /// </summary>
+    private void OnTransportDisconnected()
+    {
+        lock (_disposeGate)
+        {
+            _disposeTask ??= DisposeCoreAsync();
+        }
+    }
+
     private async Task DisposeCoreAsync()
     {
-        _lifecycle.MarkDisposed();
-        InputBridge.Dispose();
-
         await _registration.Cancellations.CancelAllAndWaitAsync().ConfigureAwait(false);
         try
         {

@@ -15,6 +15,7 @@ public sealed class AcpStdioBridge : IDisposable
 {
     private readonly IJsonRpcInput _input;
     private readonly AcpJsonRpcDispatcher _dispatcher;
+    private readonly Action? _onTransportEnded;
     private readonly Decoder _decoder = Encoding.UTF8.GetDecoder();
     private readonly StringBuilder _buffer = new();
     private readonly object _gate = new();
@@ -23,12 +24,16 @@ public sealed class AcpStdioBridge : IDisposable
     private bool _disposed;
 
     /// <summary>创建一座桥。</summary>
-    public AcpStdioBridge(IJsonRpcInput input, AcpJsonRpcDispatcher dispatcher)
+    public AcpStdioBridge(
+        IJsonRpcInput input,
+        AcpJsonRpcDispatcher dispatcher,
+        Action? onTransportEnded = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(dispatcher);
         _input = input;
         _dispatcher = dispatcher;
+        _onTransportEnded = onTransportEnded;
     }
 
     /// <summary>订阅输入事件；重复调用是 no-op。</summary>
@@ -74,7 +79,12 @@ public sealed class AcpStdioBridge : IDisposable
         DrainLines();
     }
 
-    private void OnError(Exception error) => _ = error;
+    private void OnError(Exception error)
+    {
+        _ = error;
+        // 上游 writer.abort() 走 error 事件：输入侧已死，但仍要把 owned sessions 收掉。
+        _onTransportEnded?.Invoke();
+    }
 
     private void OnEnd()
     {
@@ -86,6 +96,9 @@ public sealed class AcpStdioBridge : IDisposable
             DispatchLine(_buffer.ToString());
             _buffer.Clear();
         }
+
+        // 尾字节先 dispatch，再通知断连：否则最后一行 response 会被 teardown 吞掉。
+        _onTransportEnded?.Invoke();
     }
 
     private void DrainLines()
