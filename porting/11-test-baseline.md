@@ -2282,3 +2282,8 @@
 记录时间：2026-12-13（第 859 次刷新，§1048 变异与门禁）。`mut_acp_app_startup.py` 4 条 M1048-A…D 全部精准 RED、按锚点恢复、重编复绿、ALL DISCRIMINATING；A 单红帮助优先、B 双红未知选项两判据、C 单红 stdin 绑定、D 双红 CLI 早分派。
 
 `Dsh.slnx` 冷构建 **0 警告 0 错误**。逐工程全量 **76 工程 10590 通过 / 13 跳过 / 2 失败（总计 10605）**；`Dsh.AgentLoop.Tests` 本轮 770（上轮 798，已知挂死家族波动），`Dsh.Desktop.Tests` 未被本轮全量脚本枚举，定向 41/41 但尾部带安全策略拦截，仍 PENDING 不入账。两条失败均为预存红（Architecture 反射护栏、Desktop.Host T2597），无 §1048 连锁红。差异账新增 C408（accepted），重渲染 468 条、机检 0 硬错误。§1038/§1039 桌面仍 PENDING。
+
+| 9 | 0 | `Dsh.Acp.Tests` 379 → 381（§1049 acp 薄入口判据） |
+记录时间：2026-12-13（第 860 次刷新，§1049）。新增 `AcpCliHostTests` 2 条：装 sessions/agents 后经真流答 initialize、EOF 后返回 0 且调用方 Fiber 仍 Active；输入读失败原样上抛。`AcpAppStartupTests` 接受档判据改名钉 `DshCliSeams.Acp`。`Dsh.Acp.Tests` **379 → 381/381**，`Dsh.Cli.Tests` **225/225**。
+
+记录时间：2026-12-13（第 860 次刷新，§1049 变异与门禁）。`mut_acp_cli_host.py` M1049-A…E ALL DISCRIMINATING，按锚点恢复、重编复绿；B/C 同因 collateral 补进 expected，漏 drain 首轮 FAKE_GREEN 后换钉等 EOF。`Dsh.slnx` 冷构建 **0 警告 0 错误**。逐工程全量 **76 工程 10620 通过 / 13 跳过 / 2 失败（总计 10635）**；72 个有汇总工程、4 个 TestSupport helper 无汇总，`Dsh.AgentLoop.Tests` 本轮 798（上轮 770，已知挂死家族波动但未超时），两条失败均为预存红（Architecture 反射护栏、Desktop.Host T2597），无 §1049 连锁红，日志无安全策略拦截尾行。差异账新增 C409（accepted），C408 测试路径随判据改名修正，重渲染 469 条、机检 0 硬错误。§1038/§1039 桌面仍 PENDING。

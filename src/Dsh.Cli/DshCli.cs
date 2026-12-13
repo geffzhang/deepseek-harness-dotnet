@@ -1,5 +1,6 @@
 namespace Dsh.Cli;
 
+using Dsh.Acp;
 using Dsh.Boot.Cmdline;
 using Dsh.LaunchEnvironment;
 using Dsh.Loader;
@@ -45,6 +46,11 @@ public sealed record DumpConfigSchemaCall(
     string? Home,
     string BinName);
 
+/// <summary>一次被 <c>acp-app</c> 接受的调用交给 ACP 宿主的事实。</summary>
+/// <param name="Profile">profile 名；当前恒为 <c>acp</c>，判据用它钉路由没串到别的档。</param>
+/// <param name="Args">内层参数；零选项接受档当前为空。</param>
+public sealed record AcpCliInvocation(string Profile, IReadOnlyList<string> Args);
+
 /// <summary>一次进程调用的可换接缝；省略时接真实现。</summary>
 /// <remarks>
 /// <b>⚠️ 默认值必须是产品路径。</b> <see cref="DumpConfig"/> 为 <see langword="null"/> 时
@@ -67,6 +73,14 @@ public sealed record DshCliSeams
     /// 返回值就是进程退出码：替身返回什么，<see cref="DshCli.RunAsync"/> 就交什么。
     /// </remarks>
     public Func<RunProfileOptions, RunProfileSeams, Task<int>>? Profile { get; init; }
+
+    /// <summary>
+    /// 完全替换 <c>acp</c> 接受档的 ACP 宿主执行；为空时接真 <see cref="AcpCliHost.RunAsync"/>。
+    /// </summary>
+    /// <remarks>
+    /// 帮助与用法错误不会走到这里：它们在早分派里就返回了，不占 stdio。
+    /// </remarks>
+    public Func<AcpCliInvocation, Task<int>>? Acp { get; init; }
 
     /// <summary>截获 <c>--dump-config-schema</c> 的转发内容；为空时接真 schema 生成。</summary>
     public Func<DumpConfigSchemaCall, Task<int>>? DumpConfigSchema { get; init; }
@@ -115,6 +129,11 @@ public sealed record DshCliSeams
 /// 没有默认实现（<c>C229</c>：本仓没有"包表 → 插件源"的解析器），按 §356 输入缺口不硬接。
 /// </description></item>
 /// </list>
+/// <para>
+/// <b>⚠️ §1049 时效标注：</b> <c>acp</c> 的接受档现在有自己的薄入口
+/// <see cref="AcpCliHost.RunAsync"/>：装两个必需服务后走真 stdio。帮助/用法错误仍早分派退出，
+/// 其它 profile 仍走原 <see cref="ProfileBoot.RunProfileAsync"/>。这不是 base bundle 全量启动。
+/// </para>
 /// <para>
 /// <b>⚠️ <c>--install-anchor</c> 必须在 <see cref="DshArgs.Parse"/> 之前提取。</b>
 /// 上游没有这个旗标——它从模块级 <c>INSTALL_ANCHOR</c> 常量取。本仓按 <c>C193</c> 选②
@@ -229,7 +248,7 @@ public static class DshCli
                 // ⚠️ acp-app 的零选项命令先在这里分派：帮助与用法错误根本不该进入
                 //    profile 树，更不该由它们占用 stdin/stdout（上游 `parseCmdline`
                 //    的 action 不跑，AC bridge 那一行就还在等 acpAppStartup）。
-                //    只有「这次调用被接受」才继续走原来的 profile 启动链。
+                //    接受档接到专用 ACP 薄入口，不再假装整棵 base profile 树可用。
                 if (string.Equals(profile.Profile, "acp", StringComparison.Ordinal))
                 {
                     var decision = AcpAppStartup.Decide(profile.Args);
@@ -239,6 +258,14 @@ public static class DshCli
                             .WriteAsync(decision.Text).ConfigureAwait(false);
                         return decision.ExitCode;
                     }
+
+                    var call = new AcpCliInvocation(profile.Profile, profile.Args);
+                    if (seams?.Acp is { } acpHandler)
+                    {
+                        return await acpHandler(call).ConfigureAwait(false);
+                    }
+
+                    return await AcpCliHost.RunAsync().ConfigureAwait(false);
                 }
 
                 // ⚠️ 上游 `runProfile` 是「启动并返回 {ctx, shutdown}」——**它不等进程结束**。

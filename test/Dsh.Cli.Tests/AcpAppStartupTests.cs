@@ -110,6 +110,7 @@ public sealed class AcpAppStartupTests : IDisposable
     public async Task CliDispatchesHelpBeforeProfileBootAndWithoutClaimingStdin()
     {
         var enteredProfileBoot = false;
+        var enteredAcpHost = false;
 
         var code = await DshCli.RunAsync(
             ["--profile", "acp", "--help"],
@@ -121,10 +122,16 @@ public sealed class AcpAppStartupTests : IDisposable
                     enteredProfileBoot = true;
                     return Task.FromResult(42);
                 },
+                Acp = _ =>
+                {
+                    enteredAcpHost = true;
+                    return Task.FromResult(42);
+                },
             });
 
         Assert.Equal(0, code);
         Assert.False(enteredProfileBoot);
+        Assert.False(enteredAcpHost);
         Assert.Equal(0, _stdin.Listeners);
         Assert.Contains(AcpAppStartup.CommandName, _out.ToString(), StringComparison.Ordinal);
     }
@@ -133,6 +140,7 @@ public sealed class AcpAppStartupTests : IDisposable
     public async Task CliDispatchesUnknownOptionToStderrBeforeProfileBoot()
     {
         var enteredProfileBoot = false;
+        var enteredAcpHost = false;
 
         var code = await DshCli.RunAsync(
             ["--profile", "acp", "--bogus"],
@@ -144,31 +152,48 @@ public sealed class AcpAppStartupTests : IDisposable
                     enteredProfileBoot = true;
                     return Task.FromResult(42);
                 },
+                Acp = _ =>
+                {
+                    enteredAcpHost = true;
+                    return Task.FromResult(42);
+                },
             });
 
         Assert.Equal(1, code);
         Assert.False(enteredProfileBoot);
+        Assert.False(enteredAcpHost);
         Assert.Equal(0, _stdin.Listeners);
         Assert.Equal("error: unknown option '--bogus'\n", _error.ToString());
     }
 
     [Fact]
-    public async Task CliPassesAcceptedAcpInvocationToTheProfileRoute()
+    public async Task CliPassesAcceptedAcpInvocationToTheAcpHost()
     {
+        var enteredProfileBoot = false;
+        AcpCliInvocation? observed = null;
+
         var code = await DshCli.RunAsync(
             ["--profile", "acp"],
             Options(),
             new DshCliSeams
             {
-                Profile = (options, _) =>
+                Profile = (_, _) =>
                 {
-                    // 这里只观察路由：accepted 的桥接仍由后续切片负责，本刀不假装接通。
-                    Assert.Equal("acp", options.Profile);
+                    enteredProfileBoot = true;
+                    return Task.FromResult(42);
+                },
+                Acp = invocation =>
+                {
+                    observed = invocation;
                     return Task.FromResult(7);
                 },
             });
 
         Assert.Equal(7, code);
+        Assert.False(enteredProfileBoot);
+        Assert.NotNull(observed);
+        Assert.Equal("acp", observed!.Profile);
+        Assert.Empty(observed.Args);
         Assert.Equal(0, _stdin.Listeners);
     }
 

@@ -59561,3 +59561,10 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 落点：新增 `src/Dsh.Cli/AcpAppStartup.cs`（`Decide` 纯判定 + `Apply` 插件副作用），`DshCli.RunAsync` 的 acp profile 先分派帮助/错误；接受档继续原 `ProfileBoot` 链。
 - 判据：新增 `AcpAppStartupTests` 9 条，`Dsh.Cli.Tests` 216 → 225；变异 M1048-A…D ALL DISCRIMINATING，冷构建 0/0。
 - 下一步候选：在 profile 启动链接入 `AcpProcessHost`（先解决 base bundle 插件表与服务装配缺口），或转 SDK client 握手/超时/真 Process 接缝。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1049 acp 接受档接薄入口（2026-12-13）
+- 用户继续要求「继续下一刀」。侦察 base bundle 约百行插件表后选最小诚实格：不硬接整棵 profile 树，改把接受档接到专用 ACP 薄入口。
+- 落点：新增 `src/Dsh.Acp/AcpCliHost.cs`（装 sessions/agents，真 stdio，EOF 后排空，错误上抛）；`DshCli.RunAsync` 接受档改派并在 `DshCliSeams` 加 `Acp` 截获点；`Dsh.Cli.csproj` 新增 `Dsh.Acp` 单向引用。
+- 判据：`AcpCliHostTests` 2 条、`AcpAppStartupTests` 路由判据改名；Dsh.Cli 225/225、Dsh.Acp 381/381。变异 M1049-A…E ALL DISCRIMINATING，冷构建 0/0。
+- 差异：新增 C409（accepted，薄入口形状差）；C408 测试路径随判据改名修正，accepted 边界不变。
+- 下一步候选：base bundle 插件表与服务装配仍是 profile 全量等价的阻塞面；或转 SDK client 握手/超时/真 Process 接缝。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

@@ -12148,3 +12148,14 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异** `mut_acp_app_startup.py` M1048-A…D 全部精准 RED、按锚点恢复、重编复绿、ALL DISCRIMINATING；A 钉帮助优先、B 钉未知选项、C 钉 stdin 绑定、D 钉 CLI 早分派。
 - **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **76 工程 10590 通过 / 13 跳过 / 2 失败（总计 10605）**（`Dsh.AgentLoop.Tests` 本轮 770 而非上轮 798，已知挂死家族波动；`Dsh.Desktop.Tests` 定向 41/41 但尾部带安全策略拦截，继续 PENDING 不计入门禁），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1048 连锁红。
 - **边界**：本片没有构造 `AcpProcessHost`、没有接真 stdio；接受档仍走原 profile 启动链，base bundle 插件表未登记，`dsh --profile acp` 传输仍未成为真入口。差异账 `C408` accepted 只收启动准入这一格。
+
+## §1049 acp 接受档接薄入口：真 stdio 但非 base bundle 全量启动（2026-12-13）
+
+用户「继续」。侦察确认 base bundle 约百行插件表无法在本刀诚实全接，因此选「不假装整棵 profile 树可用」的最小进程入口切片。
+
+- **CLI 分派**：`DshCli.RunAsync` 的 acp 档仍先跑早分派，help/用法错误直接返回、不占 stdio；接受档改派 `AcpCliHost`，`DshCliSeams.Acp` 可截获，返回码原样交出，其它 profile 行为不变。
+- **薄入口**：新增 `src/Dsh.Acp/AcpCliHost.cs`：装 `sessions` / `agents` 两个 ACP 声明必需服务，把调用方给的（或默认标准）两端流交给 `AcpProcessHost`；EOF 后先排空在途响应再返回 0，输入失败原样上抛；调用方拥有的 Context/Fiber 不被顺手拆掉。
+- **判据**：`AcpAppStartupTests.CliPassesAcceptedAcpInvocationToTheAcpHost` 改钉新路由（原 ProfileRoute 名不再存在，C408 测试路径同步修正）；新增 `AcpCliHostTests` 2 条（装服务+initialize+EOF+Fiber 仍 Active、输入失败上抛）。`Dsh.Cli.Tests` **225/225**，`Dsh.Acp.Tests` **379 → 381/381**。
+- **变异**：`mut_acp_cli_host.py` M1049-A…E ALL DISCRIMINATING，按锚点恢复、重编复绿。M1049-B/C 的 collateral（两个失败判据同因红）补进 expected；首版 M1049-D 打「漏排空」是 FAKE_GREEN，换钉「不等 EOF → 输入失败不上抛」才有效。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **76 工程 10620 通过 / 13 跳过 / 2 失败（总计 10635）**（72 个有汇总工程、4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1049 连锁红；日志无安全策略拦截尾行。
+- **边界**：这是真 `dsh --profile acp` stdio 入口，但只装桥必需的两个服务，未走 base bundle profile 树；promptExecutor/图片目录/用量事实仍由宿主注入，不等于上游 profile 组合全量等价。差异账 `C409` accepted 记的是薄入口形状差。
