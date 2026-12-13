@@ -59589,3 +59589,10 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 用户继续。侦察上游 base bundle 500+ 行插件表后，不硬接整棵树；先收 acp-app 补丁中已有真消费者的两行配置。
 - 落点：`AcpProfileConfig.cs` + session/list 分页接线 + persona 经 ProcessHost/Bridge 到 prompt 块；判据 6 条（`Dsh.Acp.Tests` 381 → 387），变异 M1053-A…G ALL DISCRIMINATING。
 - 下一步候选：base bundle 插件表与服务装配仍是 profile 全量等价的阻塞面；或转其他 B5 端到端缺口。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1054 provider/model 驱动 initialize 图片能力位（2026-12-13）
+
+- 用户继续。按上游 `index.ts::initialize` 收 acp 行的 provider/model 消费者：本仓 `AcpContent.SupportsAcpImagePrompts` 原本只有测试调用，进程入口恒传 false，配置值零生产消费。
+- 落点：`AcpProfileConfig` 增上游 provider/model 逐字默认；`AcpProcessHost` 把配置与宿主 `AcpImagePromptFacts` 过能力门，结果贯通 runtime/bridge/handler 到 wire 与 prompt 图片准入；判据 6 条（`Dsh.Acp.Tests` 381→387→393），变异 M1054-A…H ALL DISCRIMINATING。
+- 门禁：冷构建 0/0；全量 72 个有汇总工程 10672/14/2（总 10688，4 helper 无汇总，AgentLoop 790 波动，两条预存红未变，无 TIMEOUT/拦截尾行），§1054 无连锁红。
+- 下一步候选：provider/model 进 `agentOptions`/`initialSelection`（会话初始路由）；或回 base bundle 插件表升级 profile 全量等价。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

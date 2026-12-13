@@ -4,7 +4,7 @@ using Dsh.AgentLoop;
 using Dsh.Ai;
 
 /// <summary>
-/// §1053：acp-app 补丁层两个已落地配置值的解析与渲染。
+/// §1053/§1054：acp-app 补丁层已落地配置值的解析、渲染与路由携带。
 /// </summary>
 public sealed class AcpProfileConfigTests
 {
@@ -21,6 +21,8 @@ public sealed class AcpProfileConfigTests
         Assert.Equal(
             "You are a coding agent powered by the {{model}} model.",
             AcpProfileConfig.UpstreamAcpApp.PersonaPrefix);
+        Assert.Equal("deepseek-official", AcpProfileConfig.UpstreamAcpApp.Provider);
+        Assert.Equal("deepseek-v4-flash", AcpProfileConfig.UpstreamAcpApp.Model);
 
         var configured = AcpProfileConfig.Create();
         Assert.Equal(AcpProfileConfig.UpstreamAcpApp, configured);
@@ -43,6 +45,27 @@ public sealed class AcpProfileConfigTests
 
         Assert.Equal("use deepseek-v4-flash now", configured.RenderPersona(Route()));
         Assert.Null(configured.RenderPersona(null));
+    }
+
+    [Fact]
+    public void CreateKeepsTheExplicitProviderAndModelRoute()
+    {
+        var configured = AcpProfileConfig.Create(provider: "custom-provider", model: "custom-model");
+
+        Assert.Equal("custom-provider", configured.Provider);
+        Assert.Equal("custom-model", configured.Model);
+        Assert.Equal("deepseek-official", AcpProfileConfig.Create().Provider);
+        Assert.Equal("deepseek-v4-flash", AcpProfileConfig.Create().Model);
+    }
+
+    [Fact]
+    public void AMissingRouteIsRepresentableForTheCapabilityGate()
+    {
+        var configured = new AcpProfileConfig(100, "use {{model}} now", null, null);
+
+        Assert.Null(configured.Provider);
+        Assert.Null(configured.Model);
+        Assert.Equal("use deepseek-v4-flash now", configured.RenderPersona(Route()));
     }
 
     [Fact]

@@ -12203,3 +12203,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：`mut_acp_profile_config.py` M1053-A…G ALL DISCRIMINATING；C/D 的同因红按实测记 expected，全部按锚点恢复、重编复绿。
 - **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量重跑 **72 个有汇总工程 10674 通过 / 14 跳过 / 2 失败（总计 10690）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1053 连锁红；`Dsh.Acp.Tests` 387/387，日志无拦截尾行、无 TIMEOUT。首轮全量曾多出 T2396 一条偶发红（10673/14/3），单跑三次与整工程复跑均绿，全量重跑恢复为两条预存红，故不计本刀红。
 - **边界**：这不是 base bundle 插件表落地——provider/model、session-title-llm disabled、hmr disabled 仍按 C409 薄入口边界；进程入口默认没有 ModelControlFactory，所以没有路由时不插入 persona 块，绝不造假路由。差异账新增 **C413 accepted**，C409 的薄入口边界复核后不变。
+
+## §1054 ACP provider/model 配置驱动 initialize 图片能力位（2026-12-13）
+
+用户「继续」。§1053 把 provider/model 留在薄入口边界；本刀按上游 `index.ts::initialize` 的消费方式收下一格：配置里的 provider/model 与宿主部署事实共同决定 `promptCapabilities.image`，不再是无人读的配置。
+
+- **生产落点**：`AcpProfileConfig` 带上游 acp 行的 `provider=deepseek-official` / `model=deepseek-v4-flash`（逐字常量，`Create` 以 patch 默认补齐，直接构造可表达"无路由"）。`AcpProcessHost` 用宿主给的 `AcpImagePromptFacts` 与这两格调用 `AcpContent.SupportsAcpImagePrompts`，把结果经 `AcpBridgeRuntime` → `AcpBridgeHost` → handler 接到 `initialize` wire，并复用同一个 `imagePromptEnabled` 给 prompt 图片准入。
+- **判据**：`AcpProfileConfigTests` +2（默认 provider/model 逐字、显式覆盖与无路由可表达），`AcpProcessHostTests` +4 真 wire（默认路由+齐备 facts 广告 image=true 且 resolver 收到逐字上游路由、只有配置没有 facts 不广告、显式 provider/model 进能力门、无路由不调用 resolver）。`Dsh.Acp.Tests` **387 → 393/393**。
+- **变异**：`mut_acp_provider_model_capability.py` M1054-A…H ALL DISCRIMINATING，按锚点恢复、重编复绿；A/B 的同因 collateral（显式路由测试也断言 `Create()` 默认值）按实测记入 expected。F 首轮多出的 T315 偶发红单跑同变异消失，不并入 expected、不归因本刀。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10672 通过 / 14 跳过 / 2 失败（总计 10688）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 790、无 `EXIT=124`，上轮 798 属已知挂死家族波动），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1054 连锁红；`Dsh.Acp.Tests` 393/393，日志无拦截尾行、无 TIMEOUT。较 §1053（10674 通过 / 14 跳过）通过 -2，正好是本刀新增 6 条判据被 AgentLoop 波动 -8 抵消，不是本刀连锁红。
+- **边界**：`AcpImagePromptFacts` 仍由宿主显式注入（对应上游 `ctx.get('attachments')`/`ctx.get('llm')`），缺席一律不广告；provider/model 尚未进 `agentOptions`/`initialSelection`（会话级路由仍由 `ModelControlFactory` 注入），`session-title-llm disabled`、`hmr disabled` 仍按 C409 边界。差异账新增 **C414 accepted**，C413 原边界保留并追加 §1054 复核句，C409 不变。

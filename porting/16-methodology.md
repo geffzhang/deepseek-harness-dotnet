@@ -3731,3 +3731,11 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 ` 是反斜杠加 n，锚点计数 0 会被误当成「脚本跑不起来」。
 - 差异账 `update --decision` 是整字段替换，不是追加；复核旧条目时必须把原 decision 原文重新写回，再接复核句，否则历史边界会被静默抹掉。
 - §1053 全量首轮冒出 Desktop.Host T2396 一条偶发红（`Assert.Contains(files, HasTurnStart)` 的 100×20ms 轮询没等到日志落盘）；单独连跑三次、整工程复跑与全量重跑都绿。遇到这种第三条红不要立刻归咎本刀，也不要直接翻账成 PASS：先按测试名单跑/整工程复跑/全量重跑三级定位，确认恢复两条预存红后才把它记作环境偶发。
+
+### §1054 配置 provider/model 要接真能力门（2026-12-13）
+
+- 纯规则有测试不等于有消费者：`AcpContent.SupportsAcpImagePrompts` 原本只在 `AcpContentTests` 里被调用，进程入口恒传 `false`。接线的判据必须打在真 wire 上（`initialize` 的 `promptCapabilities.image`），否则只测配置解析会放过 ProcessHost/runtime/bridge/handler 任一层漏接。
+- 能力位只有一个布尔：同一 `imagePromptEnabled` 既决定 initialize 广告也决定 prompt 图片准入。wire 判据钉广告 + resolver 收到的逐字 provider/model，handler 层 9 档门已有 §432 判据，不要重复堆同类测试。
+- 上游 `provider`/`model` 是可选字段；本仓 `Create` 用 patch 默认补齐，但直接构造允许两格都 null。两种形态都要判：有配置无 facts 不广告、无路由有 facts 也不调用 resolver，避免"配置一在就假装有图片能力"。
+- 改上游字面量的变异会让「显式路由」测试也红，因为那条测试同时断言 `Create()` 的默认值；这是同一因 collateral，按实测补 expected，不要删判据。
+- M1054-F 首轮多出一条 `T315CloseCancelsAnActivePromptBeforeReturning`，单跑同变异消失，是计时偶发；不进 expected、不归因本刀。判据集只看稳定红集。

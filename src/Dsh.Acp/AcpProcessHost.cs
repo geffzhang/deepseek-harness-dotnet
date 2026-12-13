@@ -67,6 +67,10 @@ public sealed class AcpProcessHost : IAsyncDisposable
 
         options ??= new AcpProcessHostOptions();
         var profile = options.ProfileConfig ?? AcpProfileConfig.UpstreamAcpApp;
+        // 上游 initialize 用 config.provider/model + 两个注入服务算图片能力位；
+        // 本仓把两个服务的事实收成一份显式夹具，缺夹具时一律不广告（不靠配置造假）。
+        var imagePromptEnabled = AcpContent.SupportsAcpImagePrompts(
+            options.ImagePromptFacts, profile.Provider, profile.Model);
         _input = new AcpStreamJsonRpcInput(input);
         var rpcOutput = new AcpStreamJsonRpcOutput(output);
         _input.End += OnInputEnd;
@@ -98,6 +102,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
             options.ImageStore,
             options.UsageFacts,
             options.PromptExecutor,
+            imagePromptEnabled,
             profile.SessionListPageSize,
             profile.RenderPersona,
             options.ModelControlFactory);
@@ -129,9 +134,11 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="UsageFacts">用量事实工厂；缺席时不报 usage_update。</param>
 /// <param name="ProfileConfig">acp-app 补丁层的已落地配置；省略时用上游默认值。</param>
 /// <param name="ModelControlFactory">按会话取路由控制器的宿主接缝；缺席时没有 persona 前置块。</param>
+/// <param name="ImagePromptFacts">initialize 图片能力门的部署事实；缺席时不广告图片输入。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
     Func<AcpUsageFacts?>? UsageFacts = null,
     AcpProfileConfig? ProfileConfig = null,
-    Func<string, AcpModelControl>? ModelControlFactory = null);
+    Func<string, AcpModelControl>? ModelControlFactory = null,
+    AcpImagePromptFacts? ImagePromptFacts = null);

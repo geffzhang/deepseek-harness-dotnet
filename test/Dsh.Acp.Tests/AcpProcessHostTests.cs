@@ -216,6 +216,62 @@ public sealed class AcpProcessHostTests
         Assert.Contains("agents service", missingAgents.Message);
     }
 
+    private static LlmModelInfo ImageModel(params ModelModality[] modalities) =>
+        new()
+        {
+            Provider = "mock",
+            Id = "vision",
+            Name = "vision",
+            InputModalities = modalities.Length == 0
+                ? [ModelModality.Text, ModelModality.Image]
+                : modalities,
+        };
+
+    private static AcpImagePromptFacts ImageFacts(
+        Func<string?, string?, LlmModelInfo?>? resolve = null) =>
+        new(true, ["image/png"], true, resolve ?? ((_, _) => ImageModel()));
+
+    private static async Task<(bool Image, List<(string? Provider, string? Model)> Calls)>
+        ReadInitializeImageAsync(
+            AcpProfileConfig? profile = null,
+            Func<string?, string?, LlmModelInfo?>? resolve = null,
+            bool includeFacts = true)
+    {
+        var calls = new List<(string? Provider, string? Model)>();
+        AcpImagePromptFacts? facts = null;
+        if (includeFacts)
+        {
+            facts = ImageFacts((provider, model) =>
+            {
+                calls.Add((provider, model));
+                return resolve?.Invoke(provider, model) ?? ImageModel();
+            });
+        }
+
+        var ctx = MakeContext();
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(
+            Request("init-image", "initialize", new JsonObject { ["protocolVersion"] = 0 })));
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(
+            ctx, input, output,
+            new AcpProcessHostOptions(ProfileConfig: profile, ImagePromptFacts: facts));
+        try
+        {
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var response = ById(Frames(output.ToArray()), "init-image");
+            Assert.NotNull(response);
+            var flag = response!["result"]!["agentCapabilities"]!["promptCapabilities"]!["image"];
+            return (flag?.GetValue<bool>() ?? false, calls);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     private static AcpModelControl NewControl(ModelSelection selection) =>
         new(
             new AcpModelCatalog(
@@ -326,5 +382,51 @@ public sealed class AcpProcessHostTests
             await host.DisposeAsync();
             await ctx.Fiber.DisposeAsync();
         }
+    }
+
+    [Fact]
+    public async Task ConfiguredRouteAndFactsAdvertiseImageInputOnInitialize()
+    {
+        var (image, calls) = await ReadInitializeImageAsync();
+
+        Assert.True(image);
+        var call = Assert.Single(calls);
+        Assert.Equal(AcpProfileConfig.UpstreamProvider, call.Provider);
+        Assert.Equal(AcpProfileConfig.UpstreamModel, call.Model);
+    }
+
+    [Fact]
+    public async Task ConfiguredRouteAloneDoesNotAdvertiseImageInput()
+    {
+        var (image, calls) = await ReadInitializeImageAsync(includeFacts: false);
+
+        Assert.False(image);
+        Assert.Empty(calls);
+    }
+
+    [Fact]
+    public async Task ExplicitProviderAndModelAreUsedByTheCapabilityGate()
+    {
+        var profile = AcpProfileConfig.Create(provider: "custom-provider", model: "custom-model");
+        var (image, calls) = await ReadInitializeImageAsync(
+            profile,
+            (provider, model) => provider == "custom-provider" && model == "custom-model"
+                ? ImageModel()
+                : ImageModel(ModelModality.Text));
+
+        Assert.True(image);
+        var call = Assert.Single(calls);
+        Assert.Equal("custom-provider", call.Provider);
+        Assert.Equal("custom-model", call.Model);
+    }
+
+    [Fact]
+    public async Task MissingRouteNeverConsultsTheCapabilityResolver()
+    {
+        var noRoute = new AcpProfileConfig(100, AcpProfileConfig.UpstreamPersonaPrefix, null, null);
+        var (image, calls) = await ReadInitializeImageAsync(noRoute);
+
+        Assert.False(image);
+        Assert.Empty(calls);
     }
 }

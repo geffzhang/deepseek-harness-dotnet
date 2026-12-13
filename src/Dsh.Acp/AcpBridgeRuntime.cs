@@ -53,6 +53,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="imageStore">真实图片读回目录；缺席时 image 投递报 internal。</param>
     /// <param name="usageFacts">用量事实工厂；缺席时不报 usage_update。</param>
     /// <param name="promptExecutor">宿主提供的 prompt 执行器；缺席时 <c>session/prompt</c> fail loud。</param>
+    /// <param name="imagePromptEnabled">acp-app 的 provider/model 配置经部署事实算出的图片输入能力位。</param>
     /// <param name="sessionListPageSize">acp-app 配置的 session/list 每页条数。</param>
     /// <param name="personaRenderer">acp-app 的 persona 模板渲染器；没有路由时不产出块。</param>
     /// <param name="modelControlFactory">按会话取路由控制器的宿主接缝；缺席时无人渲染 persona。</param>
@@ -67,6 +68,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         AcpDirectoryImageStore? imageStore = null,
         Func<AcpUsageFacts?>? usageFacts = null,
         AcpPromptExecutor? promptExecutor = null,
+        bool imagePromptEnabled = false,
         int sessionListPageSize = AcpSessionList.DefaultPageSize,
         Func<ModelSelection, string?>? personaRenderer = null,
         Func<string, AcpModelControl>? modelControlFactory = null)
@@ -86,6 +88,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         //    outputTail 的出口是宿主给的 session/event 投影帧——两条不同来源，不传参给桥。
         _host = new AcpBridgeHost(
             input, output,
+            imagePromptEnabled: imagePromptEnabled,
             promptExecutor: promptExecutor,
             deliveryDrainer: _outputTail.DrainAsync,
             descendantDrainer: drainDescendants is null
