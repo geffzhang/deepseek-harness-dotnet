@@ -59577,3 +59577,9 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 用户继续。按 §1050 留下的第一候选收 subscribe/subscribeSessionTree/DeepSeekHarness 高层 run API，把 C410 的低层 client 接到真正一次 prompt 区间。
 - 落点：`src/Dsh.Sdk.Client/SdkNotifications.cs`、`SdkApi.cs` 两个新文件 + `SdkHarnessClient` 订阅扇出与血缘；判据 `SdkApiTests` 25 条，变异 M1051-A…G ALL DISCRIMINATING，局部 71/71。
 - 下一步候选：N040 最后一格（POSIX 具体 SIGTERM/SIGKILL 真进程发送）；或回 base bundle 插件表把 acp 薄入口升级成 profile 全量等价。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1052 POSIX 具体信号真发送（2026-12-13）
+
+- 用户继续。按 §1051 第一候选收 N040 最后一格：把 `Kill` 从无差别强杀改成上游的两个具体 OS 信号。
+- 落点：`SdkProcessSignals.cs`（信号号/真 sender/平台决策）+ `SdkHarnessClient` 工厂与进程接缝；判据 `SdkProcessSignalsTests` 7 条（Windows 真信号 1 条 Skip）；变异 M1052-A…G ALL DISCRIMINATING。
+- 下一步候选：回 base bundle 插件表把 acp 薄入口升级成 profile 全量等价；或转其他 B5 端到端缺口。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

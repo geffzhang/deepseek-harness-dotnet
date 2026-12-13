@@ -3712,3 +3712,11 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - 收据门控的 collateral 按实测收敛：去掉门控只让「收据前通知不进区间」一条红，树范围那条因 events/notifications 计数恰好未变而不红；expected 写实测红集，不凭直觉补。
 - 握手失败重试要同时钉三件事：`_initialized` 重置、清理成功后换新 client、终态 close 后不换。少钉任何一件都可能把「永久缓存失败」或「close 后偷偷起新进程」漏过去。
 - xUnit VSTest 工程的 stdout 接管道会挂住不退出：测试输出一律重定向到文件，长跑用 `timeout` 包；`Assert.Single(collection.Where(...))` 被 analyzer 判错，直接用 `Assert.Single(collection, predicate)`。
+
+### §1052 POSIX 具体信号真发送（2026-12-13）
+
+- Windows 上无法发 POSIX 信号：真子进程投递判据必须 `Assert.SkipWhen(OperatingSystem.IsWindows(), "原因")`，不能 `return` 假装通过；账本里 Skip 单列，不并入通过数。
+- 真 sender 对未知信号名要在 P/Invoke 之前拒绝，否则测试里一个 `SIGHUP` 就会打到当前进程；`TryResolveNumber` 同时是变异锚点。
+- 上游 `child.kill(sig)` 发给 PID、不是进程组；POSIX 分支不要顺手保留 `Kill(entireProcessTree: true)` 兜底，否则 refused 会伪装成 accepted，阶梯的 "accepted/refused" 报界就失效。
+- 平台分支翻转会让五条判据同因红（POSIX/Windows 两边同时错位）；collateral 按实测红集写 expected，不要凭直觉只留一条。
+- 变异脚本两条锚点共用同一行源码（`_sender.Send(_pid, signal)`）时要分别计数为 1，恢复必须按原始行尾写回，避免把 CRLF 变 LF 造成全文件 diff。

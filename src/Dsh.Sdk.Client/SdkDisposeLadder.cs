@@ -20,7 +20,8 @@ public sealed record SdkDisposeGraces(int DisposeEofGraceMs, int DisposeGraceMs)
 /// <remarks>
 /// <b>⚠️ 它是一依赖倒置接缝，不是真 <see cref="System.Diagnostics.Process"/> 的替身。</b>
 /// 上游 client 跑在 harness context 之外，无法复用 dsh-subprocess 服务；本仓同样不把真进程
-/// 塞进规则内核。生产真进程实现保持 gap，判据用可脚本化 FakeChild（与上游 dispose.spec.ts 同形）。
+/// 塞进规则内核。生产真进程由 §1050 的 SystemSdkRuntimeProcessFactory 接上，POSIX 具体信号
+/// 由 §1052 的 SdkProcessSignals 真发；本类判据仍用可脚本化 FakeChild（同上游 dispose.spec.ts）。
 /// </remarks>
 public interface IRuntimeChild
 {

@@ -473,14 +473,19 @@ public sealed class SdkHarnessClient : IAsyncDisposable
 
 /// <summary>把启动规格接成真 <see cref="Process"/> 的默认工厂。</summary>
 /// <remarks>
-/// <b>⚠️ 形状差</b>：上游 `child.kill('SIGTERM'|'SIGKILL')` 发具体 OS 信号；.NET 的
-/// <see cref="Process.Kill(bool)"/> 不区分两者（Windows 两者都映射 TerminateProcess）。
-/// 本仓 <see cref="SdkDisposePlatform.Windows"/> 直接跳过 SIGTERM 一级，POSIX 上也用
-/// Kill 收口，不 P/Invoke 具体信号——阶梯编排与"只在 OS 退出标记到场后返回"逐格对齐，
-/// 具体信号的 OS 语义留作形状差登记。
+/// POSIX 上 <see cref="SdkProcessKiller"/> 经 libc <c>kill(2)</c> 发上游的具体信号；
+/// Windows 两个信号名都映射到 <see cref="Process.Kill(bool)"/>
+/// （与 Node 的 <c>TerminateProcess</c> 语义一致），且拆卸阶梯本来就跳过 SIGTERM。
 /// </remarks>
 public sealed class SystemSdkRuntimeProcessFactory : ISdkRuntimeProcessFactory
 {
+    private readonly ISdkPosixSignalSender _signalSender;
+
+    public SystemSdkRuntimeProcessFactory(ISdkPosixSignalSender? signalSender = null)
+    {
+        _signalSender = signalSender ?? new LibcSdkPosixSignalSender();
+    }
+
     public ISdkRuntimeProcess Spawn(SdkRuntimeLaunch launch)
     {
         ArgumentNullException.ThrowIfNull(launch);
@@ -512,7 +517,7 @@ public sealed class SystemSdkRuntimeProcessFactory : ISdkRuntimeProcessFactory
             return new FailedSdkRuntimeProcess(error);
         }
 
-        return new SystemSdkRuntimeProcess(process);
+        return new SystemSdkRuntimeProcess(process, _signalSender);
     }
 
     private sealed class FailedSdkRuntimeProcess(Exception error) : ISdkRuntimeProcess
@@ -544,10 +549,15 @@ public sealed class SystemSdkRuntimeProcessFactory : ISdkRuntimeProcessFactory
         private bool _stderrDone;
         private bool _exited;
         private int? _exitCode;
+        private readonly SdkProcessKiller _killer;
 
-        public SystemSdkRuntimeProcess(Process process)
+        public SystemSdkRuntimeProcess(Process process, ISdkPosixSignalSender signalSender)
         {
             _process = process;
+            _killer = new SdkProcessKiller(
+                process.Id,
+                signalSender,
+                () => process.Kill(entireProcessTree: true));
             _output = new StreamJsonRpcInput(process.StandardOutput.BaseStream);
             Output = _output;
             Input = new StreamJsonRpcOutput(process.StandardInput.BaseStream);
@@ -619,18 +629,7 @@ public sealed class SystemSdkRuntimeProcessFactory : ISdkRuntimeProcessFactory
             catch (Exception) { /* EOF 竞态：写入端已随进程死亡 */ }
         }
 
-        public bool Kill(string signal)
-        {
-            try
-            {
-                _process.Kill(entireProcessTree: true);
-                return true;
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
+        public bool Kill(string signal) => _killer.Kill(signal);
 
         public IDisposable ObserveExit(Action onExit)
         {

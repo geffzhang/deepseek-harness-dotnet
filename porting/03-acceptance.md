@@ -12183,3 +12183,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：`mut_sdk_client_api.py` M1051-A…G ALL DISCRIMINATING，按锚点恢复、重编复绿。首轮 C 用「先发通知再订阅」的判据是假绿，改为挂真等待者后留一条队列项才打中；A 的同因 collateral 按实测收敛到一条；D 首轮删 `error` 使用导致 INVALID_BUILD，改为把异常值显式置闲。
 - **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10662 通过 / 13 跳过 / 2 失败（总计 10677）**（4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1051 连锁红；日志无拦截尾行、无 TIMEOUT。
 - **边界**：launch 解析仍是调用方先算 `SdkRuntimeLaunch` 的接缝，不等于上游整棵 options 树；订阅是 `TaskCompletionSource` 等待而非 `AsyncIterable`，wire 事件是 `JsonNode` 读侧投影而非强类型 `SessionEvent`。`Kill` 不 P/Invoke 具体信号（Windows 两者都映射 TerminateProcess，POSIX 也用 Kill 收口）仍是 N040 最后一格。差异账 `C411` accepted、`N040` 复核后保持 gap。
+
+## §1052 POSIX 具体信号真发送：N040 最后一格闭合（2026-12-13）
+
+用户「继续」。按 §1051 路线图第一候选收 N040 仅剩的形状差：真进程 `Kill` 不 P/Invoke 具体 SIGTERM/SIGKILL。
+
+- **生产落点**：新增 `src/Dsh.Sdk.Client/SdkProcessSignals.cs`——`SdkSignals` 把上游两个信号名逐字解析为 15/9；`ISdkPosixSignalSender` 是可记录接缝，`LibcSdkPosixSignalSender` 在 POSIX 真调 libc `kill(2)`，Windows 与未知名字在 P/Invoke 之前拒绝；`SdkProcessKiller` 收口平台决策（POSIX 用具体信号；Windows 两个名字都走 `TerminateProcess`，与 Node 同语义）。`SystemSdkRuntimeProcessFactory` 可注入 sender，`SystemSdkRuntimeProcess.Kill` 不再无脑 `Kill(entireProcessTree: true)`：POSIX 只发 PID（对齐上游 `child.kill`），Windows 才强杀进程树。
+- **判据**：新增 `SdkProcessSignalsTests` 7 个方法（信号号、pid/名字转发、refused 不兜底、Windows 双名同杀、强杀失败、未知名字、POSIX 真子进程投递）。本机 Windows 下真信号判据用 `Assert.SkipWhen` 显式留痕跳过，不算通过；其余 6 条在本地可判。`Dsh.Sdk.Client.Tests` **71 → 78（77 通过 / 1 跳过 / 0 失败）**。
+- **变异**：`mut_sdk_client_signals.py` M1052-A…G ALL DISCRIMINATING；C 平台分支翻转的同因红按实测收敛为 5 条 collateral，其余按锚点恢复、重编复绿。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10668 通过 / 14 跳过 / 2 失败（总计 10684）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1052 连锁红；`Dsh.Sdk.Client.Tests` 77 通过 / 1 跳过（POSIX 真子进程信号判据在 Windows 上按纪律留痕跳过，不算通过）；日志无拦截尾行、无 TIMEOUT。
+- **边界**：真 `kill(2)` 只发 PID，不整树（上游 `child.kill` 同形）；POSIX 真子进程投递在本机 Windows 上跳过且留痕，不在本仓把 Skip 算成 PASS。W/T 等 UI、§1038/§1039 桌面变异仍 PENDING，未扩范围。差异账新增 **C412 accepted**，N040 四段缺口全部闭合、状态改 **resolved**。

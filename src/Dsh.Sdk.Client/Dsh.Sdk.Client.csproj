@@ -15,9 +15,10 @@
     （`dispose.ts` 头注：不能 ride `dsh-subprocess` 服务），它是消费侧；`Dsh.Sdk` 是服务侧
     handler。两者方向与依赖都不同，上游也分成两个包。
 
-    **本片只移植纯规则 + 可注入的阶梯编排**：`IRuntimeChild` 是上游 `ChildProcess`
-    读/写面的最小接缝，生产真进程实现保持 gap（记在差异账），判据用可脚本化替身，
-    不碰真进程、不发真信号。这与上游 `dispose.spec.ts` 的 FakeChild 同形。
+    规则内核的 `IRuntimeChild` 是上游 `ChildProcess` 读/写面的最小接缝，判据用可脚本化替身
+    （与上游 `dispose.spec.ts` 的 FakeChild 同形）。§1050 起 `SystemSdkRuntimeProcessFactory`
+    把它接到真 `Process`；§1052 起 POSIX 经 libc `kill(2)` 发具体 SIGTERM/SIGKILL，
+    Windows 两个信号名都映射 TerminateProcess（Node 的语义）。
 
     依赖方向：只引 `Dsh.Infra`（复用 `ImageMediaTypes` 等无需；当前零引用亦可），
     不反向依赖 `Dsh.Sdk` / `Dsh.AgentLoop`。
