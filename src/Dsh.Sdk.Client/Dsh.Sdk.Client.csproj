@@ -29,4 +29,12 @@
     <EnableAotAnalyzer>true</EnableAotAnalyzer>
   </PropertyGroup>
 
+  <!--
+    §1050：client 的 SdkHarnessClient 复用协议层的 JsonRpcLineTransport / JsonRpcAbortSignal
+    帧层与放弃信号，不重写第二套。Dsh.Sdk.Protocol 零依赖，方向单向，不成环。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
+  </ItemGroup>
+
 </Project>

@@ -2287,3 +2287,8 @@
 记录时间：2026-12-13（第 860 次刷新，§1049）。新增 `AcpCliHostTests` 2 条：装 sessions/agents 后经真流答 initialize、EOF 后返回 0 且调用方 Fiber 仍 Active；输入读失败原样上抛。`AcpAppStartupTests` 接受档判据改名钉 `DshCliSeams.Acp`。`Dsh.Acp.Tests` **379 → 381/381**，`Dsh.Cli.Tests` **225/225**。
 
 记录时间：2026-12-13（第 860 次刷新，§1049 变异与门禁）。`mut_acp_cli_host.py` M1049-A…E ALL DISCRIMINATING，按锚点恢复、重编复绿；B/C 同因 collateral 补进 expected，漏 drain 首轮 FAKE_GREEN 后换钉等 EOF。`Dsh.slnx` 冷构建 **0 警告 0 错误**。逐工程全量 **76 工程 10620 通过 / 13 跳过 / 2 失败（总计 10635）**；72 个有汇总工程、4 个 TestSupport helper 无汇总，`Dsh.AgentLoop.Tests` 本轮 798（上轮 770，已知挂死家族波动但未超时），两条失败均为预存红（Architecture 反射护栏、Desktop.Host T2597），无 §1049 连锁红，日志无安全策略拦截尾行。差异账新增 C409（accepted），C408 测试路径随判据改名修正，重渲染 469 条、机检 0 硬错误。§1038/§1039 桌面仍 PENDING。
+
+| 14 | 0 | `Dsh.Sdk.Client.Tests` 29 → 46（§1050 SDK client 运行时编排判据） |
+记录时间：2026-12-13（第 861 次刷新，§1050）。新增 `SdkHarnessClientTests` 17 条：惰性 start/幂等、握手读回与可选字段、三类畸形 serverInfo 拒绝、initialize 与单次 request 超时 abandon（钉 `PendingRequestCount==0`）、响应错误帧透传、exit 后进程上下文、spawn 失败、prompt/working-directory 字段校验、通知 sink 接线、close shutdown+dispose 阶梯、close 幂等终态。`Dsh.Sdk.Client.Tests` **29 → 46/46**。
+
+记录时间：2026-12-13（第 861 次刷新，§1050 变异与门禁）。`mut_sdk_client_runtime.py` M1050-A…E ALL DISCRIMINATING，按锚点恢复、重编复绿；A/C 同因 collateral 记入 expected。`Dsh.slnx` 冷构建 **0 警告 0 错误**。逐工程全量 **72 个有汇总工程 10637 通过 / 13 跳过 / 2 失败（总计 10652）**；4 个 helper 无汇总，`Dsh.AgentLoop.Tests` 本轮 798（无超时），两条失败均为预存红（Architecture 反射护栏、Desktop.Host T2597），无 §1050 连锁红，日志无拦截尾行。较 §1049（10620）净增 17，正是本刀新增的 17 条运行时判据。差异账新增 C410（accepted）、N040 复核后保持 gap，重渲染 470 条、机检 0 硬错误。§1038/§1039 桌面仍 PENDING。

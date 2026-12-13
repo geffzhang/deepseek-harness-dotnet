@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dsh.Sdk.Client\Dsh.Sdk.Client.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
   </ItemGroup>
 
 </Project>

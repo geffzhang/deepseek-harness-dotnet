@@ -3697,3 +3697,10 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - 薄入口拥有流但不拥有调用方 Context/Fiber：判据要断言调用方 Fiber 仍 Active，否则宿主一返回就把上下文拆掉，嵌入方拿不到刚装好的服务。
 - 变异打「漏排空」是 FAKE_GREEN：响应在判据夹具里同步落盘，删掉 `DrainAsync` 仍绿。换成打「不等 EOF」后，输入失败不上抛这条判据才红——变异要找真正承重的 await，不是看起来重要的 await。
 - 两个必需服务各自被摘掉时，初始化判据与输入失败判据同因红；按公共落点纪律把 collateral 补进 expected，注明同一因，不删变异也不放宽判据。
+
+### §1050 SDK client 运行时编排（2026-12-13）
+- 纯规则内核（launch 解析、dispose 阶梯）要在生产里被真实消费者调用才算闭合；运行时编排类（client.ts 的 HarnessClient）就是把两个规则孤岛接成真实路径的消费者。判据要钉编排行为（惰性 start、握手校验、三档超时、错误三态、close 阶梯、通知派发），不是再测一遍帧层。
+- 进程管理用可注入工厂接缝：生产真 Process、判据脚本化替身，对齐上游 `createProcessHarnessClient`。真流的 stdout 必须先挂 transport 监听再开读循环，否则短命进程首帧在订阅前丢失。
+- 超时 abandon 要钉真实帧层的 `PendingRequestCount`：替身自己维护的挂起计数不算判据，删实现后它不会变。给 client 暴露只读诊断属性钉帧层状态，而不是断言替身内部。
+- 变异设计要避两类假动作：把超时设成无限会让判据永久挂起触发 SIGTERM（变异脚本被杀、源码若不在 finally 恢复就残留）；删 `throw;` 会让方法不返回编译失败（INVALID_BUILD 不算红）。改「把异常包成另一种」既编译通过又能在 60ms 内红。
+- 同因 collateral 按实际红集补进 expected：A 打超时原样抛会让两条超时判据同因红，C 打 dispose 阶梯会让两条 close 判据同因红，不删变异不放宽判据。

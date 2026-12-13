@@ -12159,3 +12159,15 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：`mut_acp_cli_host.py` M1049-A…E ALL DISCRIMINATING，按锚点恢复、重编复绿。M1049-B/C 的 collateral（两个失败判据同因红）补进 expected；首版 M1049-D 打「漏排空」是 FAKE_GREEN，换钉「不等 EOF → 输入失败不上抛」才有效。
 - **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **76 工程 10620 通过 / 13 跳过 / 2 失败（总计 10635）**（72 个有汇总工程、4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1049 连锁红；日志无安全策略拦截尾行。
 - **边界**：这是真 `dsh --profile acp` stdio 入口，但只装桥必需的两个服务，未走 base bundle profile 树；promptExecutor/图片目录/用量事实仍由宿主注入，不等于上游 profile 组合全量等价。差异账 `C409` accepted 记的是薄入口形状差。
+
+## §1050 SDK client 运行时编排：把 launch/dispose 接成真实消费者（2026-12-13）
+
+用户「继续」；B5 主线继续收 SDK client 未闭合生命周期。§1045 的 launch 规则与 dispose 阶梯是两个纯规则孤岛，本刀落上游 `client.ts` 的运行时编排把它们接成真实消费者路径。
+
+- **接缝**：新增 `ISdkRuntimeProcess`（JSON-RPC 两端 + stderr 尾 + StreamsSettled + BeginOutput + IRuntimeChild 面）与 `ISdkRuntimeProcessFactory`；生产 `SystemSdkRuntimeProcessFactory` 用真 `Process`（先挂 transport 监听再开 stdout 读，避免短命进程首帧丢失），判据用脚本化替身（对齐上游 `createProcessHarnessClient`）。
+- **编排**：`SdkHarnessClient` 惰性 start（幂等、close 后拒绝复用）、initialize 逐字校验 serverInfo.name/version、prompt/working-directory 逐字校验返回字段、request/initialize/shutdown 三档超时（复用 `JsonRpcAbortSignal` 的 abandon 语义，超时后 `PendingRequestCount==0`）、错误三态分类（响应错误/超时原样抛，transport 失败补进程上下文）、close 先 best-effort shutdown 再走 `SdkDisposeLadder` 到静默、通知派发到宿主 sink。
+- **复用**：`Dsh.Sdk.Client` 新增对 `Dsh.Sdk.Protocol` 的单向 ProjectReference，帧层用现成 `JsonRpcLineTransport` + `JsonRpcAbortSignal`，不重写第二套。
+- **判据**：`SdkHarnessClientTests` 17 条（lazy start/幂等、握手读回与可选字段、三类畸形拒绝、握手与单次超时 abandon、错误帧透传、exit 后 context、spawn 失败、messageId/cwd 校验、通知 sink、close shutdown+阶梯、幂等终态）。`Dsh.Sdk.Client.Tests` **29 → 46/46**。
+- **变异**：`mut_sdk_client_runtime.py` M1050-A…E ALL DISCRIMINATING，按锚点恢复、重编复绿。首轮 A 设超时为 null 会让判据永久挂起触发 SIGTERM，改为「超时包成 closedError」；删 throw 的变异 INVALID_BUILD，改为替换成另一合法异常。A/C 的同因 collateral 已按实际红集记入 expected。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10637 通过 / 13 跳过 / 2 失败（总计 10652）**（4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1050 连锁红；日志无安全策略拦截尾行。
+- **边界**：真正落的是运行时编排；`subscribe`/`subscribeSessionTree`/`DeepSeekHarness` 高层 run API 未落。`Kill` 不 P/Invoke 具体 SIGTERM/SIGKILL（Windows 两者都是 TerminateProcess；POSIX 也用 Kill 收口），OS 信号语义登记为形状差。差异账 `C410` accepted、`N040` 复核后仍 gap。

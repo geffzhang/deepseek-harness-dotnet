@@ -59568,3 +59568,8 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据：`AcpCliHostTests` 2 条、`AcpAppStartupTests` 路由判据改名；Dsh.Cli 225/225、Dsh.Acp 381/381。变异 M1049-A…E ALL DISCRIMINATING，冷构建 0/0。
 - 差异：新增 C409（accepted，薄入口形状差）；C408 测试路径随判据改名修正，accepted 边界不变。
 - 下一步候选：base bundle 插件表与服务装配仍是 profile 全量等价的阻塞面；或转 SDK client 握手/超时/真 Process 接缝。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1050 SDK client 运行时编排（2026-12-13）
+- 用户继续。把 §1045 的 launch/dispose 两个规则孤岛接成上游 `client.ts` 的运行时编排消费者，补 N040 的握手/超时接线 gap。
+- 落点：`src/Dsh.Sdk.Client/SdkHarnessClient.cs`（进程接缝 + 工厂 + SdkHarnessClient），`Dsh.Sdk.Client.csproj` 新增对 `Dsh.Sdk.Protocol` 单向引用；判据 `SdkHarnessClientTests` 17 条，变异 M1050-A…E ALL DISCRIMINATING。
+- 下一步候选：subscribe/subscribeSessionTree/DeepSeekHarness 高层 run API；或 POSIX 具体信号的真 Process 发送；或回 base bundle 插件表。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
