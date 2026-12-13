@@ -59573,3 +59573,7 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 用户继续。把 §1045 的 launch/dispose 两个规则孤岛接成上游 `client.ts` 的运行时编排消费者，补 N040 的握手/超时接线 gap。
 - 落点：`src/Dsh.Sdk.Client/SdkHarnessClient.cs`（进程接缝 + 工厂 + SdkHarnessClient），`Dsh.Sdk.Client.csproj` 新增对 `Dsh.Sdk.Protocol` 单向引用；判据 `SdkHarnessClientTests` 17 条，变异 M1050-A…E ALL DISCRIMINATING。
 - 下一步候选：subscribe/subscribeSessionTree/DeepSeekHarness 高层 run API；或 POSIX 具体信号的真 Process 发送；或回 base bundle 插件表。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+## §1051 SDK client 高层 run API（2026-12-13）
+- 用户继续。按 §1050 留下的第一候选收 subscribe/subscribeSessionTree/DeepSeekHarness 高层 run API，把 C410 的低层 client 接到真正一次 prompt 区间。
+- 落点：`src/Dsh.Sdk.Client/SdkNotifications.cs`、`SdkApi.cs` 两个新文件 + `SdkHarnessClient` 订阅扇出与血缘；判据 `SdkApiTests` 25 条，变异 M1051-A…G ALL DISCRIMINATING，局部 71/71。
+- 下一步候选：N040 最后一格（POSIX 具体 SIGTERM/SIGKILL 真进程发送）；或回 base bundle 插件表把 acp 薄入口升级成 profile 全量等价。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

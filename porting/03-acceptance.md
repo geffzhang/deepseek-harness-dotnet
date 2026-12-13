@@ -12171,3 +12171,15 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：`mut_sdk_client_runtime.py` M1050-A…E ALL DISCRIMINATING，按锚点恢复、重编复绿。首轮 A 设超时为 null 会让判据永久挂起触发 SIGTERM，改为「超时包成 closedError」；删 throw 的变异 INVALID_BUILD，改为替换成另一合法异常。A/C 的同因 collateral 已按实际红集记入 expected。
 - **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10637 通过 / 13 跳过 / 2 失败（总计 10652）**（4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1050 连锁红；日志无安全策略拦截尾行。
 - **边界**：真正落的是运行时编排；`subscribe`/`subscribeSessionTree`/`DeepSeekHarness` 高层 run API 未落。`Kill` 不 P/Invoke 具体 SIGTERM/SIGKILL（Windows 两者都是 TerminateProcess；POSIX 也用 Kill 收口），OS 信号语义登记为形状差。差异账 `C410` accepted、`N040` 复核后仍 gap。
+
+## §1051 SDK client 高层 run API：通知订阅与 session-tree 收口一次 prompt（2026-12-13）
+
+用户「继续下一刀」；B5 主线接着收 N040 余下的高层 API。C410 只有低层 client 编排，上游客端一次 run 从入队收据走到 idle 的区间语义仍未落。
+
+- **通知订阅**：新增 `src/Dsh.Sdk.Client/SdkNotifications.cs`：`SdkHarnessNotification` / `SdkNotificationFilter` / `SdkNotificationSubscription`。`NextAsync` 先取队列再挂 waiter；runtime death 只失败等待者、已送达队列仍可排空，显式 `Close` 退订并丢队列；过滤器抛错只 detach 自己，绝不扰兄弟订阅与读循环。
+- **session-tree**：`SdkHarnessClient` 把通知统一过 `DispatchNotification`（宿主 sink + 订阅扇出），从 `subagent.started` 记 `child → parent` 血缘，`SubscribeSessionTree` 沿多跳祖先链裁剪，外来会话不进订阅；close/exit/spawn 失败后创建的订阅直接是终态。
+- **高层 run API**：新增 `src/Dsh.Sdk.Client/SdkApi.cs`：`SdkDeepSeekHarness` 惰性握手（失败先 SDK 自清理、成功换新 client 再允许重试；清理也失败则 `AggregateException` 保留两条有序原因且不另起进程；terminal close 后不再换实例）、`Session`/`ResumeSession`/`Run`/`Close`；`SdkHarnessSession.RunAsync` 先订阅树再 prompt，只认本会话的 `agent/inbox/spliced` durable 收据，之后收事件直到 root `session.status=idle`，`finally` 退订；`SdkRunProjection` 逐字校验 `session.event` 的 assistant content 与 turn/end reason（含 hook 完整 cause），`finalResponse` 取最后一条 assistant 的 text blocks。
+- **判据**：`SdkApiTests` 20 个方法 / 25 条执行（6 条订阅语义、3 条 run 区间与树范围、3 条畸形事件、握手幂等/重试/双因/终态、resume/workdir/纯投影）。`Dsh.Sdk.Client.Tests` **46 → 71/71**。
+- **变异**：`mut_sdk_client_api.py` M1051-A…G ALL DISCRIMINATING，按锚点恢复、重编复绿。首轮 C 用「先发通知再订阅」的判据是假绿，改为挂真等待者后留一条队列项才打中；A 的同因 collateral 按实测收敛到一条；D 首轮删 `error` 使用导致 INVALID_BUILD，改为把异常值显式置闲。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10662 通过 / 13 跳过 / 2 失败（总计 10677）**（4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1051 连锁红；日志无拦截尾行、无 TIMEOUT。
+- **边界**：launch 解析仍是调用方先算 `SdkRuntimeLaunch` 的接缝，不等于上游整棵 options 树；订阅是 `TaskCompletionSource` 等待而非 `AsyncIterable`，wire 事件是 `JsonNode` 读侧投影而非强类型 `SessionEvent`。`Kill` 不 P/Invoke 具体信号（Windows 两者都映射 TerminateProcess，POSIX 也用 Kill 收口）仍是 N040 最后一格。差异账 `C411` accepted、`N040` 复核后保持 gap。

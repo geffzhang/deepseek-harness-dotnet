@@ -86,6 +86,11 @@ public sealed class SdkHarnessClient : IAsyncDisposable
     private readonly SdkDisposePlatform _platform;
     private readonly Action<string, JsonObject>? _notificationSink;
     private readonly List<string> _stderrTail = [];
+    private readonly object _subscriptionsGate = new();
+    private readonly Dictionary<int, SdkNotificationSubscription> _subscriptions = [];
+    private readonly object _parentsGate = new();
+    private readonly Dictionary<string, string> _sessionParents = new(StringComparer.Ordinal);
+    private int _subscriptionSerial;
 
     private ISdkRuntimeProcess? _process;
     private JsonRpcLineTransport? _transport;
@@ -119,6 +124,12 @@ public sealed class SdkHarnessClient : IAsyncDisposable
     /// </summary>
     public int PendingRequestCount => _transport?.PendingRequestCount ?? 0;
 
+    /// <summary>当前活着（未退订）的通知订阅数；诊断用，判据钉 run 收口不泄漏订阅。</summary>
+    public int ActiveSubscriptionCount
+    {
+        get { lock (_subscriptionsGate) return _subscriptions.Count; }
+    }
+
     /// <summary>
     /// spawn 子进程并开始读帧。幂等；close 之后拒绝复用。
     /// </summary>
@@ -129,21 +140,75 @@ public sealed class SdkHarnessClient : IAsyncDisposable
 
         var process = _factory.Spawn(_runtime);
         _process = process;
-        _exitSubscription = process.ObserveExit(() => { });
+        _exitSubscription = process.ObserveExit(() =>
+            FailSubscriptions(ClosedError("DeepSeek Harness runtime exited")));
         process.StderrLine += OnStderrLine;
 
         if (process.SpawnError is null)
         {
             var transport = new JsonRpcLineTransport(process.Output, process.Input);
-            if (_notificationSink is not null)
-            {
-                transport.OnNotification((method, parameters) => _notificationSink(method, parameters));
-            }
+            transport.OnNotification(DispatchNotification);
             transport.Start();
             _transport = transport;
             // 先挂监听再开读：短命进程的首帧不能丢。
             process.BeginOutput();
         }
+        else
+        {
+            // spawn 失败不会有 exit/input end：此刻就让订阅进入终态，不留永久等待者。
+            FailSubscriptions(ClosedError("DeepSeek Harness runtime failed to start"));
+        }
+    }
+
+    /// <summary>
+    /// 订阅服务端通知。close 或运行时死亡后创建的订阅直接是终态（不挂等待）。
+    /// </summary>
+    public SdkNotificationSubscription Subscribe(SdkNotificationFilter? filter = null)
+    {
+        var id = -1;
+        var subscription = new SdkNotificationSubscription(filter, () =>
+        {
+            lock (_subscriptionsGate) _subscriptions.Remove(id);
+        });
+        lock (_subscriptionsGate)
+        {
+            id = _subscriptionSerial++;
+            if (_closeTask is not null || _process?.SpawnError is not null || _process?.ExitCode is not null)
+            {
+                subscription.Fail(ClosedError("DeepSeek Harness runtime closed"));
+                return subscription;
+            }
+            _subscriptions.Add(id, subscription);
+        }
+        return subscription;
+    }
+
+    /// <summary>
+    /// 只收 root 会话及其通过 <c>subagent.started</c> 血缘发现的 descendants 的通知。
+    /// 运行时会向上下文里的所有会话发通知，范围由客户端这一侧裁。
+    /// </summary>
+    public SdkNotificationSubscription SubscribeSessionTree(string sessionId)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        return Subscribe(notification =>
+        {
+            var parameters = notification.Parameters;
+            if (notification.Method is "subagent.started" or "subagent.finished")
+            {
+                if (parameters["parentSessionId"] is JsonValue parent
+                    && parent.TryGetValue<string>(out var parentId)
+                    && IsDescendantOf(parentId, sessionId))
+                {
+                    return true;
+                }
+                return parameters["childSessionId"] is JsonValue child
+                    && child.TryGetValue<string>(out var childId)
+                    && childId == sessionId;
+            }
+            return parameters["sessionId"] is JsonValue value
+                && value.TryGetValue<string>(out var relatedId)
+                && IsDescendantOf(relatedId, sessionId);
+        });
     }
 
     /// <summary>进程级握手；逐字校验 serverInfo.name/version，畸形抛 <see cref="SdkProtocolException"/>。</summary>
@@ -291,6 +356,60 @@ public sealed class SdkHarnessClient : IAsyncDisposable
 
         _exitSubscription?.Dispose();
         _transport?.Close();
+        FailSubscriptions(ClosedError("DeepSeek Harness runtime closed"));
+    }
+
+    private void DispatchNotification(string method, JsonObject parameters)
+    {
+        RecordSessionRelationship(method, parameters);
+        _notificationSink?.Invoke(method, parameters);
+
+        SdkHarnessNotification? notification = null;
+        SdkNotificationSubscription[] listeners;
+        lock (_subscriptionsGate) listeners = [.. _subscriptions.Values];
+        foreach (var listener in listeners)
+        {
+            notification ??= new SdkHarnessNotification(method, parameters);
+            listener.Push(notification);
+        }
+    }
+
+    private void RecordSessionRelationship(string method, JsonObject parameters)
+    {
+        if (method != "subagent.started") return;
+        if (parameters["parentSessionId"] is not JsonValue parent
+            || !parent.TryGetValue<string>(out var parentId)
+            || parentId.Length == 0
+            || parameters["childSessionId"] is not JsonValue child
+            || !child.TryGetValue<string>(out var childId)
+            || childId.Length == 0
+            || parentId == childId)
+        {
+            return;
+        }
+        lock (_parentsGate) _sessionParents[childId] = parentId;
+    }
+
+    private bool IsDescendantOf(string sessionId, string rootSessionId)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var current = sessionId;
+        while (visited.Add(current))
+        {
+            if (current == rootSessionId) return true;
+            string? parent;
+            lock (_parentsGate) _sessionParents.TryGetValue(current, out parent);
+            if (parent is null) return false;
+            current = parent;
+        }
+        return false;
+    }
+
+    private void FailSubscriptions(Exception error)
+    {
+        SdkNotificationSubscription[] listeners;
+        lock (_subscriptionsGate) listeners = [.. _subscriptions.Values];
+        foreach (var listener in listeners) listener.Fail(error);
     }
 
     private static string RequireCwd(string method, JsonNode? result)

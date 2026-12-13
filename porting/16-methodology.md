@@ -3500,7 +3500,8 @@ SIGTERM 打断批量变异时，最后一条变异可能留在工作树里。先
 
 M2058 把「识别标题」换成「识别叹号开头」却全绿，原因是判据只在有空行分隔的文档上跑。新分界必须由专门样本钉住：标题要能在无空行时打断段落；否则解析器里少掉这条规则也不会被发现。
 
-把 CRLF 改成一个 `` 一个 `
+把 CRLF 改成一个 `
+` 一个 `
 ` 两行，最终块偏移可能完全不变（M2074），属于语义等价变异。换成单独 CR 不再分行，并用 `a\r\rb` 这种会改变块数的样本，才是有效红。
 
 **同族**：§1021（语义等价变异不算有效红）、§1019（判据要覆盖不同分支）、§1014（中断后先查源码残留再继续）、§1016（逐字样本要带真实边界字符）。
@@ -3704,3 +3705,10 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - 超时 abandon 要钉真实帧层的 `PendingRequestCount`：替身自己维护的挂起计数不算判据，删实现后它不会变。给 client 暴露只读诊断属性钉帧层状态，而不是断言替身内部。
 - 变异设计要避两类假动作：把超时设成无限会让判据永久挂起触发 SIGTERM（变异脚本被杀、源码若不在 finally 恢复就残留）；删 `throw;` 会让方法不返回编译失败（INVALID_BUILD 不算红）。改「把异常包成另一种」既编译通过又能在 60ms 内红。
 - 同因 collateral 按实际红集补进 expected：A 打超时原样抛会让两条超时判据同因红，C 打 dispose 阶梯会让两条 close 判据同因红，不删变异不放宽判据。
+
+### §1051 SDK client 高层 run API（2026-12-13）
+- 脚本化运行时的通知必须用请求里的 `sessionId` 回放，不能写死 `"root"`：高层 run 会为每个未指定 id 的调用自己 mint id，硬编码会让 tree 过滤把它们全裁掉，判据永久挂在等下一条通知上。整类跑出 `TestPipelineException` / 主机崩溃时先逐条 `--filter` 单跑定位，不要先怀疑生产实现。
+- 判「close 丢队列」必须在 close 时队列里真有未消费项：先挂一个真 waiter，再发两条通知让 waiter 取走第一条、第二条留队列。若先发通知再订阅，或 `NextAsync` 同步取走唯一一条，删掉 `_queue.Clear()` 也照样绿——首轮 C 就是这么假绿的。
+- 收据门控的 collateral 按实测收敛：去掉门控只让「收据前通知不进区间」一条红，树范围那条因 events/notifications 计数恰好未变而不红；expected 写实测红集，不凭直觉补。
+- 握手失败重试要同时钉三件事：`_initialized` 重置、清理成功后换新 client、终态 close 后不换。少钉任何一件都可能把「永久缓存失败」或「close 后偷偷起新进程」漏过去。
+- xUnit VSTest 工程的 stdout 接管道会挂住不退出：测试输出一律重定向到文件，长跑用 `timeout` 包；`Assert.Single(collection.Where(...))` 被 analyzer 判错，直接用 `Assert.Single(collection, predicate)`。
