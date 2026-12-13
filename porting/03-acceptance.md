@@ -12136,3 +12136,15 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异** `mut_acp_process_host.py` M1047-A…D 全部精准 RED、按锚点恢复、重编复绿、ALL DISCRIMINATING。首轮 B 假绿：prompt 的 message chunk 实际走 `AcpBridgeHost` 内部 sink，不是本刀新增的宿主 sink；补一条真 `session/event` 判据后 B 才有效，原判据保留不放宽。
 - **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；本轮逐工程全量 73 个有汇总工程 **10650 通过 / 13 跳过 / 2 失败（总计 10665）**（71 个已通过工程 10506 通过、2 个失败工程内仍有 144 通过；`Dsh.AgentLoop.Tests` 汇总 798 后 `EXIT=124`，4 个 TestSupport helper 无测试汇总，与本账既有 76 工程口径不同），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1047 连锁红。
 - **边界**：这是可装配的进程级 host，不是 `dsh --profile acp` 的真实进程入口；参数分派/acp-app 启动插件未接，promptExecutor 仍由宿主注入而非真 AgentLoop turn，`index.ts`/`session.ts` 全量方法不等价。`N008` 追加 §1047 复核段，保持 `accepted`。
+
+## §1048 acp-app 启动准入：帮助不占 stdio，接受才发布就绪（2026-12-13）
+
+用户口径「继续下一刀」；侦察确认 `dsh --profile acp` 真入口还差 base bundle 的大批插件表，本刀先收上游 `packages/bundle/acp-app/src/index.ts` 的启动准入，不假装已接 ACP 进程。
+
+- **纯判定**：`AcpAppStartup.Decide` 把 `-h/--help` 放在未知选项之前，空参数接受，其余走 stderr + 退出码 1；CLI 早分派与插件共用同一判定，所以帮助文案与错误去向不会分叉。
+- **插件副作用**：`AcpAppStartup.Apply` 走 `Cmdline.Parse(ctx, AcpAppProgram)`；接受档先 `ExitOnStdinEnd(ctx, "acp-app.stdin")` 再 `ctx.Provide("acpAppStartup", { Accepted = true })`，帮助/错误两档两样都不做。
+- **CLI 分派**：`DshCli.RunAsync` 的 profile 档遇到 `profile == "acp"` 先跑早分派；终端路径直接返回，接受档才继续原 `ProfileBoot` 链。
+- **判据** `test/Dsh.Cli.Tests/AcpAppStartupTests.cs` 9 条（help Theory 两例）：纯判定三档、接受档发布就绪并绑 EOF、帮助不发布不绑 stdin、CLI 帮助/错误不进 profile 启动链、接受档原样进入 profile 路由。`Dsh.Cli.Tests` **216 → 225/225**。
+- **变异** `mut_acp_app_startup.py` M1048-A…D 全部精准 RED、按锚点恢复、重编复绿、ALL DISCRIMINATING；A 钉帮助优先、B 钉未知选项、C 钉 stdin 绑定、D 钉 CLI 早分派。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **76 工程 10590 通过 / 13 跳过 / 2 失败（总计 10605）**（`Dsh.AgentLoop.Tests` 本轮 770 而非上轮 798，已知挂死家族波动；`Dsh.Desktop.Tests` 定向 41/41 但尾部带安全策略拦截，继续 PENDING 不计入门禁），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1048 连锁红。
+- **边界**：本片没有构造 `AcpProcessHost`、没有接真 stdio；接受档仍走原 profile 启动链，base bundle 插件表未登记，`dsh --profile acp` 传输仍未成为真入口。差异账 `C408` accepted 只收启动准入这一格。

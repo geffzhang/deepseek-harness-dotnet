@@ -2275,3 +2275,10 @@
 记录时间：2026-12-13（第 858 次刷新，§1047 变异与门禁）。`mut_acp_process_host.py` 4 条 M1047-A…D 全部精准 RED、按锚点恢复、重编复绿、ALL DISCRIMINATING；首轮 B 假绿因打中桥内部 sink，补一条真 session/event 判据后转红，原判据保留。
 
 `Dsh.slnx` 冷构建 **0 警告 0 错误**。本轮逐工程全量 73 个有汇总工程 **10650 通过 / 13 跳过 / 2 失败（总计 10665）**（71 个已通过工程 10506 通过、2 个失败工程内仍有 144 通过）；`Dsh.AgentLoop.Tests` 汇总 798 后 `EXIT=124`（已知挂死家族），4 个 TestSupport helper 无测试汇总，故与 §1046 的 76 工程 10605/13/2 口径不同。两条失败均为预存红（Architecture 反射护栏、Desktop.Host T2597），无 §1047 连锁红；命令尾为 `Sandbox Intercept Info (non-blocking)` 网络探针提示，不是截断墙。
+
+| 9 | 0 | `Dsh.Cli.Tests` 216 → 225（§1048 acp-app 启动准入判据） |
+记录时间：2026-12-13（第 859 次刷新，§1048）。新建 `AcpAppStartupTests` 9 条：纯判定三档（空参数接受、help 优先于后续未知 token、未知选项 stderr+1）、接受档发布 `acpAppStartup` 且绑 stdin EOF、帮助档不发布不绑 stdin、CLI 帮助/错误不进 profile 启动链、接受档原样进入 profile 路由。`Dsh.Cli.Tests` **216 → 225/225**。
+
+记录时间：2026-12-13（第 859 次刷新，§1048 变异与门禁）。`mut_acp_app_startup.py` 4 条 M1048-A…D 全部精准 RED、按锚点恢复、重编复绿、ALL DISCRIMINATING；A 单红帮助优先、B 双红未知选项两判据、C 单红 stdin 绑定、D 双红 CLI 早分派。
+
+`Dsh.slnx` 冷构建 **0 警告 0 错误**。逐工程全量 **76 工程 10590 通过 / 13 跳过 / 2 失败（总计 10605）**；`Dsh.AgentLoop.Tests` 本轮 770（上轮 798，已知挂死家族波动），`Dsh.Desktop.Tests` 未被本轮全量脚本枚举，定向 41/41 但尾部带安全策略拦截，仍 PENDING 不入账。两条失败均为预存红（Architecture 反射护栏、Desktop.Host T2597），无 §1048 连锁红。差异账新增 C408（accepted），重渲染 468 条、机检 0 硬错误。§1038/§1039 桌面仍 PENDING。

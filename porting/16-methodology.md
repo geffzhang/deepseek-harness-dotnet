@@ -3684,3 +3684,9 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 输入流的 EOF/error 监听要在启动读循环之前挂：`AcpBridgeHost` 构造里就会调用 `IStartableJsonRpcInput.Start()`，晚挂监听会丢掉「客户端写完即关」这种短输入的结束信号。判据里用可 Feed/Finish 的通道流而不是静态 `MemoryStream`，才能让在途 prompt 不被提前 EOF 取消。
 
 全量口径要随本轮实际工程形态记账：本轮 77 个 `test/*/*.csproj` 里 4 个 TestSupport helper 无汇总、`Dsh.AgentLoop.Tests` 汇总后仍 `EXIT=124`，因此只报 73 个有汇总工程的数，不硬凑成上一刀的 76 工程口径；预存红与挂死家族分开说，不混入本刀结论。
+
+### §1048 acp-app 启动准入（2026-12-13）
+- 应用启动准入要拆成「纯判定 + 插件副作用」两半：CLI 早分派只用纯判定挡终端路径，profile 树里的插件才发布服务与绑 stdin。两半共用同一份文案/退出码，避免帮助从两条路径写出不同结果。
+- 早分派必须用 seam 断言「没进下游启动链」；只看退出码会把「帮助也走一遍 ProfileBoot」误判为通过。
+- stdin 寿命不能用退出码判据替代：接受档要同时断言就绪服务、监听数量与 EOF 后的退出请求；帮助档要断言三者全无。
+- 变异要分别打判定与分派：帮助优先、未知档接受、stdin 未绑、CLI 无早分派各一条，才能看出退化发生在哪一层。

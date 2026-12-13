@@ -226,6 +226,21 @@ public static class DshCli
 
             case DshInvocation.ProfileInvocation profile:
             {
+                // ⚠️ acp-app 的零选项命令先在这里分派：帮助与用法错误根本不该进入
+                //    profile 树，更不该由它们占用 stdin/stdout（上游 `parseCmdline`
+                //    的 action 不跑，AC bridge 那一行就还在等 acpAppStartup）。
+                //    只有「这次调用被接受」才继续走原来的 profile 启动链。
+                if (string.Equals(profile.Profile, "acp", StringComparison.Ordinal))
+                {
+                    var decision = AcpAppStartup.Decide(profile.Args);
+                    if (!decision.Accepted)
+                    {
+                        await AcpAppStartup.WriterOf(decision)
+                            .WriteAsync(decision.Text).ConfigureAwait(false);
+                        return decision.ExitCode;
+                    }
+                }
+
                 // ⚠️ 上游 `runProfile` 是「启动并返回 {ctx, shutdown}」——**它不等进程结束**。
                 //    进程靠信号处理器与应用自己的退出请求维持；`bin.ts` 里 await 完成后
                 //    Node 进程仍在跑。C# 的 `await Main` 返回即进程退出，所以这里必须

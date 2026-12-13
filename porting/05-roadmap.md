@@ -59555,3 +59555,9 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - `AcpBridgeRuntime` 补 `promptExecutor` 可选参数并转发；EOF/error 先订阅再启动读循环；`session/event` 投影经宿主 sink 写 stdout；缺 sessions/agents 服务直接 fail-loud。
 - 局部 `Dsh.Acp.Tests` 375 → 379/379；4 条变异 M1047-A…D 全判别；冷构建 0/0；N008 补 §1047 复核段保持 accepted。
 - 边界与下一步：仍未接 `dsh --profile acp` 启动插件/参数分派，promptExecutor 仍是宿主注入而非真 AgentLoop turn；下一步可接真 app 启动格，或按用户口径回 UI 做整块体验。
+
+## §1048 acp-app 启动准入（2026-12-13）
+- 用户继续要求「继续下一刀」。侦察后选最小干净格：上游 `acp-app` 的零选项命令/帮助/stdin EOF 绑定；整条 `dsh --profile acp` 真入口仍被 base bundle 的大批插件表挡住，不在本刀硬接。
+- 落点：新增 `src/Dsh.Cli/AcpAppStartup.cs`（`Decide` 纯判定 + `Apply` 插件副作用），`DshCli.RunAsync` 的 acp profile 先分派帮助/错误；接受档继续原 `ProfileBoot` 链。
+- 判据：新增 `AcpAppStartupTests` 9 条，`Dsh.Cli.Tests` 216 → 225；变异 M1048-A…D ALL DISCRIMINATING，冷构建 0/0。
+- 下一步候选：在 profile 启动链接入 `AcpProcessHost`（先解决 base bundle 插件表与服务装配缺口），或转 SDK client 握手/超时/真 Process 接缝。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
