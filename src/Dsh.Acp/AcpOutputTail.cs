@@ -1,0 +1,222 @@
+namespace Dsh.Acp;
+
+using System.Text.Json.Nodes;
+using Dsh.Ai;
+using Dsh.Session;
+
+/// <summary>
+/// 桥内串行输出尾（上游 <c>AcpSession.outputTail</c>）：把已提交的 durable 事件按序投影成
+/// <c>session/update</c> 通知，并在投影失败时保留首个错误供 in-flight prompt 归因。
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>这是孤岛的真实消费者。</b> 每条 <see cref="AssistantMessageEvent"/> 走逐块投影：
+/// reasoning → thought；text/image 走 <see cref="AcpAssistantContent.AssistantBlockToAcpAsync"/>
+/// （image 真实 <c>readImage</c>，text 复用同一入口）；usage 由
+/// <see cref="AcpUpdates.AssistantUpdates"/> 的事实门决定。这正是上游
+/// <c>assistantUpdates → assistantBlockToAcp</c> 的那条生产链。
+/// </para>
+/// <para>
+/// 串行边界用一条尾任务串起来：新投递排在前一条之后，前一条失败不阻断后一条
+/// （与上游 <c>previous.then(...).catch(...)</c> 同形）；<see cref="DrainAsync"/> 等尾任务完成，
+/// 供 <c>deliveryDrainer</c> 在整桥卸载时排空在途投递。
+/// </para>
+/// <para>
+/// <b>⚠️ 形状差：</b> 上游 <c>notify</c> 是异步 SDK 调用，本仓 <see cref="Notify"/> 是同步委托
+/// （写一行 NDJSON/记录一帧），真实宿主用它发 wire；判据用记录出口逐帧断言，不造假通知成功。
+/// </para>
+/// </remarks>
+public sealed class AcpOutputTail
+{
+    private readonly Action<string, JsonObject> _notify;
+    private readonly AcpDeliveryServices? _delivery;
+    private readonly Func<AcpUsageFacts?>? _usageFacts;
+    private readonly object _tailGate = new();
+    private Task _tail = Task.CompletedTask;
+    private string? _firstError;
+
+    /// <summary>构造一条输出尾。</summary>
+    /// <param name="notify">真正的 wire 出口；<c>(sessionId, updateJsonObject)</c>。</param>
+    /// <param name="delivery">图片投递的附件读取服务；缺席时 image 块投影为 internal 失败。</param>
+    /// <param name="usageFacts">用量事实工厂；缺席时不报 <c>usage_update</c>。</param>
+    public AcpOutputTail(
+        Action<string, JsonObject> notify,
+        AcpDeliveryServices? delivery = null,
+        Func<AcpUsageFacts?>? usageFacts = null)
+    {
+        ArgumentNullException.ThrowIfNull(notify);
+        _notify = notify;
+        _delivery = delivery;
+        _usageFacts = usageFacts;
+    }
+
+    /// <summary>首个在途投递失败的因果链；没有失败时为 null。</summary>
+    public string? FirstError => Volatile.Read(ref _firstError);
+
+    /// <summary>排一条助手消息事件到输出尾；返回这条投递的任务（不含后续排入者）。</summary>
+    public Task DeliverAsync(string sessionId, AssistantMessageEvent @event)
+    {
+        ArgumentNullException.ThrowIfNull(@event);
+        lock (_tailGate)
+        {
+            var previous = _tail;
+            var delivery = previous.ContinueWith(
+                _ => ProjectAssistantAsync(sessionId, @event),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default).Unwrap();
+            _tail = delivery;
+            return delivery;
+        }
+    }
+
+    /// <summary>排一条工具结果事件到输出尾。</summary>
+    public Task DeliverToolResultAsync(string sessionId, ToolResultEvent @event)
+    {
+        ArgumentNullException.ThrowIfNull(@event);
+        lock (_tailGate)
+        {
+            var previous = _tail;
+            var delivery = previous.ContinueWith(
+                _ => ProjectToolResult(sessionId, @event),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            _tail = delivery;
+            return delivery;
+        }
+    }
+
+    /// <summary>等在途投递排空；这是 <c>deliveryDrainer</c> 的真实来源。</summary>
+    public Task DrainAsync()
+    {
+        lock (_tailGate)
+        {
+            return _tail;
+        }
+    }
+
+    private async Task ProjectAssistantAsync(string sessionId, AssistantMessageEvent @event)
+    {
+        try
+        {
+            // 逐块投影，顺序与上游 assistantUpdates 一致：reasoning → thought，其余块 → wire content。
+            foreach (var block in @event.Message.Content)
+            {
+                if (block is ReasoningBlock reasoning)
+                {
+                    if (reasoning.Text.Length > 0)
+                    {
+                        _notify(sessionId, ThoughtWire(@event.Message.Id, reasoning.Text));
+                    }
+
+                    continue;
+                }
+
+                var content = await AcpAssistantContent
+                    .AssistantBlockToAcpAsync(block, _delivery).ConfigureAwait(false);
+                if (content is AcpTextPromptBlock text && text.Text.Length > 0)
+                {
+                    _notify(sessionId, MessageWire(@event.Message.Id, text.Text));
+                }
+                else if (content is AcpImagePromptBlock picture)
+                {
+                    _notify(sessionId, ImageWire(@event.Message.Id, picture));
+                }
+            }
+
+            // usage 只算一次，门与 §432 的 AssistantUpdates 一致（usage + 窗口 + meter 齐备才报）。
+            var usageFacts = _usageFacts?.Invoke();
+            if (usageFacts is not null)
+            {
+                var all = AcpUpdates.AssistantUpdates(@event, usageFacts);
+                foreach (var usage in all.OfType<AcpUsageUpdate>())
+                {
+                    _notify(sessionId, new JsonObject
+                    {
+                        ["sessionUpdate"] = "usage_update",
+                        ["used"] = usage.Used,
+                        ["size"] = usage.Size,
+                    });
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            RecordFailure(error);
+        }
+    }
+
+    private void ProjectToolResult(string sessionId, ToolResultEvent @event)
+    {
+        try
+        {
+            var update = (AcpToolCallUpdate)AcpUpdates.ToolResultUpdate(@event);
+            var content = new JsonArray();
+            foreach (var item in update.Content)
+            {
+                // 显式 (JsonNode?) 走安全重载：Add<T>(T) 对 JsonObject 触发 IL2026/IL3050。
+                content.Add((JsonNode?)new JsonObject
+                {
+                    ["type"] = "content",
+                    ["content"] = new JsonObject { ["type"] = "text", ["text"] = item.Content.Text },
+                });
+            }
+
+            _notify(sessionId, new JsonObject
+            {
+                ["sessionUpdate"] = "tool_call_update",
+                ["toolCallId"] = update.ToolCallId.ToString(),
+                ["status"] = update.Status,
+                ["content"] = content,
+            });
+        }
+        catch (Exception error)
+        {
+            RecordFailure(error);
+        }
+    }
+
+    private void RecordFailure(Exception error)
+    {
+        var chain = Describe(error);
+        Interlocked.CompareExchange(ref _firstError, chain, null);
+    }
+
+    private static JsonObject ThoughtWire(MessageId id, string text) => new()
+    {
+        ["sessionUpdate"] = "agent_thought_chunk",
+        ["messageId"] = id.ToString(),
+        ["content"] = new JsonObject { ["type"] = "text", ["text"] = text },
+    };
+
+    private static JsonObject MessageWire(MessageId id, string text) => new()
+    {
+        ["sessionUpdate"] = "agent_message_chunk",
+        ["messageId"] = id.ToString(),
+        ["content"] = new JsonObject { ["type"] = "text", ["text"] = text },
+    };
+
+    private static JsonObject ImageWire(MessageId id, AcpImagePromptBlock picture) => new()
+    {
+        ["sessionUpdate"] = "agent_message_chunk",
+        ["messageId"] = id.ToString(),
+        ["content"] = new JsonObject
+        {
+            ["type"] = "image",
+            ["data"] = picture.Data,
+            ["mimeType"] = picture.MimeType,
+        },
+    };
+
+    private static string Describe(Exception error)
+    {
+        var parts = new List<string>();
+        for (var current = error; current is not null; current = current.InnerException)
+        {
+            parts.Add(current.Message);
+        }
+
+        return string.Join(": ", parts);
+    }
+}

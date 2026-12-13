@@ -1,0 +1,290 @@
+namespace Dsh.Acp.Tests;
+
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Dsh.AgentLoop;
+using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Sdk.Protocol;
+using Dsh.Session;
+
+// 命名空间与类名冲突消歧。
+using SessionEntity = Dsh.Session.Session;
+
+/// <summary>
+/// 生产装配端到端判据：把此前零生产消费者的三个孤岛接到真实路径后，
+/// 判据终于能跑到"真的读回字节 / 真的串行投影 / 真的排空 drainer"上。
+/// </summary>
+/// <remarks>
+/// <para>
+/// C068：真实目录图片读回（<see cref="AcpDirectoryImageStore"/>）按 durable 引用读回字节、
+/// 验 sha256、复算 PNG header 逐字段比对；<see cref="AcpAssistantContent.AssistantBlockToAcpAsync"/>
+/// 走它产出 image wire —— <see cref="ImageAttachmentRef"/> 由此有了第二个真实消费者。
+/// </para>
+/// <para>
+/// 装配：<see cref="AcpOutputTail"/> 逐块投影真 <see cref="AssistantMessageEvent"/>，
+/// image 块真实读回；串行尾在卸载前排空；<c>descendantDrainer</c> 按 owned session 取回真
+/// <see cref="IAgent"/> 再排空。
+/// </para>
+/// </remarks>
+public sealed class AcpProductionBridgeTests
+{
+    // ---- 真 PNG 夹具：合法 1x1 PNG，IHDR 宽高与摘要都由字节算出 ----
+    private static byte[] MakePng(int width, int height)
+    {
+        var bytes = new byte[24 + 12];
+        byte[] signature = [137, 80, 78, 71, 13, 10, 26, 10];
+        signature.CopyTo(bytes, 0);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(8, 4), 13);
+        Encoding.ASCII.GetBytes("IHDR").CopyTo(bytes, 12);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(16, 4), (uint)width);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(20, 4), (uint)height);
+        // CRC 对 readImage 不走校验（只核 IHDR 宽高 + 摘要），留零不影响被判字段。
+        return bytes;
+    }
+
+    private static (string Root, ImageAttachmentRef Ref) WriteImage(byte[] png, int width, int height)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "acp-img-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var digest = Convert.ToHexStringLower(SHA256.HashData(png));
+        File.WriteAllBytes(Path.Combine(root, digest + ".png"), png);
+        var reference = new ImageAttachmentRef(
+            new AttachmentId("sha256:" + digest), ImageMediaType.Png, png.LongLength, width, height);
+        return (root, reference);
+    }
+
+    private static AssistantMessageEvent AssistantEvent(params ContentBlock[] content) =>
+        new(
+            1, 1,
+            new AssistantMessage(new MessageId("m-1"), content, new ModelMessageSource("mock", "mock")),
+            [], null)
+        {
+            SurfaceOp = SurfaceOp.Append,
+        };
+
+    // ---- C068 真实读回 ----
+
+    [Fact]
+    public async Task RealImageStoreReadsBackVerifiedBytesAndProjectsToImageWire()
+    {
+        var png = MakePng(1, 1);
+        var (root, reference) = WriteImage(png, 1, 1);
+        try
+        {
+            var store = new AcpDirectoryImageStore(root);
+            var services = new AcpDeliveryServices(true, store.ReadImage);
+            var block = new ImageBlock(reference);
+
+            var projected = await AcpAssistantContent.AssistantBlockToAcpAsync(block, services);
+
+            var image = Assert.IsType<AcpImagePromptBlock>(projected);
+            Assert.Equal(Convert.ToBase64String(png), image.Data);
+            Assert.Equal("image/png", image.MimeType);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(AcpAttachmentReadFailureKind.NotFound)]
+    [InlineData(AcpAttachmentReadFailureKind.Corrupt)]
+    [InlineData(AcpAttachmentReadFailureKind.InvalidReference)]
+    public async Task RealImageStoreRejectsMissingCorruptAndMalformedRef(AcpAttachmentReadFailureKind kind)
+    {
+        var png = MakePng(1, 1);
+        var (root, reference) = WriteImage(png, 1, 1);
+        try
+        {
+            ImageAttachmentRef target = kind switch
+            {
+                AcpAttachmentReadFailureKind.NotFound =>
+                    reference with { AttachmentId = new AttachmentId("sha256:" + new string('0', 64)) },
+                AcpAttachmentReadFailureKind.InvalidReference =>
+                    reference with { AttachmentId = new AttachmentId("not-a-digest") },
+                _ => reference with { Width = 2 }, // 摘要对但 metadata 不符 → Corrupt
+            };
+            var store = new AcpDirectoryImageStore(root);
+
+            // 真实读回失败被投影层包成 internal 内容错误，因果链保留在 InnerException。
+            var error = await Assert.ThrowsAsync<AcpContentException>(
+                () => AcpAssistantContent.AssistantBlockToAcpAsync(
+                    new ImageBlock(target), new AcpDeliveryServices(true, store.ReadImage)).AsTask());
+
+            Assert.Equal(AcpContentFailureKind.Internal, error.Kind);
+            var readError = Assert.IsType<AcpAttachmentReadException>(error.InnerException);
+            Assert.Equal(kind, readError.Kind);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // ---- 装配：输出尾逐块投影，image 真实读回 ----
+
+    [Fact]
+    public async Task OutputTailProjectsTextAndRealImageInBlockOrder()
+    {
+        var png = MakePng(1, 1);
+        var (root, reference) = WriteImage(png, 1, 1);
+        try
+        {
+            var store = new AcpDirectoryImageStore(root);
+            var frames = new List<JsonObject>();
+            var tail = new AcpOutputTail(
+                (_, update) => frames.Add(update),
+                new AcpDeliveryServices(true, store.ReadImage));
+
+            await tail.DeliverAsync("s-1", AssistantEvent(
+                new TextBlock("hello"),
+                new ImageBlock(reference),
+                new TextBlock("world")));
+
+            Assert.Equal(3, frames.Count);
+            Assert.Equal("agent_message_chunk", frames[0]["sessionUpdate"]!.GetValue<string>());
+            Assert.Equal("hello", frames[0]["content"]!["text"]!.GetValue<string>());
+            Assert.Equal("image", frames[1]["content"]!["type"]!.GetValue<string>());
+            Assert.Equal(Convert.ToBase64String(png), frames[1]["content"]!["data"]!.GetValue<string>());
+            Assert.Equal("world", frames[2]["content"]!["text"]!.GetValue<string>());
+            Assert.Null(tail.FirstError);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task OutputTailDrainWaitsForQueuedDelivery()
+    {
+        // 用真实异步边界（readImage 委托）模拟在途投递：不阻塞任何线程。
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivery = new AcpDeliveryServices(true, async _ =>
+        {
+            started.TrySetResult();
+            await release.Task.ConfigureAwait(false);
+            return new AcpStoredImage(
+                new ImageAttachmentRef(
+                    new AttachmentId("sha256:" + new string('0', 64)), ImageMediaType.Png, 0, 0, 0),
+                []);
+        });
+        var tail = new AcpOutputTail((_, _) => { }, delivery);
+        var pngRef = new ImageAttachmentRef(
+            new AttachmentId("sha256:" + new string('0', 64)), ImageMediaType.Png, 0, 0, 0);
+
+        _ = tail.DeliverAsync("s-1", AssistantEvent(new ImageBlock(pngRef)));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var drain = tail.DrainAsync();
+        Assert.False(drain.IsCompleted);
+
+        release.TrySetResult();
+        await drain.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    // ---- 装配：所有权门挡同 id 不同引用；drain 排空真实 agent ----
+
+    [Fact]
+    public async Task RuntimeRejectsForeignSessionAndWiresDrainToRegistry()
+    {
+        var input = new FakeRpcInput();
+        var output = new FakeRpcOutput();
+        var ctx = new Context();
+        var updates = new List<JsonObject>();
+        var drained = new List<string>();
+
+        // 闭包变量：先建 runtime，再从它的桥注册表建真会话拿 id；
+        // resolveOwner/agentOf 延迟执行，到 emit/dispose 时这些变量已被赋值。
+        SessionId ownedId = default;
+        SessionEntity? ownedSession = null;
+        IAgent? ownedAgent = null;
+
+        using var runtime = new AcpBridgeRuntime(
+            ctx, input, output,
+            (_, update) => updates.Add(update),
+            id => ownedSession is not null && id == ownedId ? ownedSession : null,
+            id => ownedAgent is not null && id == ownedId ? ownedAgent : null,
+            drainDescendants: parents =>
+            {
+                drained.AddRange(parents.Select(parent => parent.Id.ToString()));
+                return Task.CompletedTask;
+            });
+
+        // 真会话：卸载时它是 descendantDrainer 的 owned 输入。
+        var rawId = runtime.Host.Sessions.Create(Path.GetTempPath());
+        ownedId = new SessionId(rawId);
+        ownedSession = SessionEntity.Create(ownedId);
+        ownedAgent = new FakeAgent(ownedId);
+        var sessionId = ownedId;
+        var owned = ownedSession;
+
+        // 同 id 不同引用：所有权门挡掉，零投影。
+        var foreign = SessionEntity.Create(sessionId);
+        ctx.Emit(SessionStore.EventEvent, foreign, AssistantEvent(new TextBlock("nope")));
+        await Task.Delay(50);
+        Assert.Empty(updates);
+
+        // 真引用：投影到 wire。
+        ctx.Emit(SessionStore.EventEvent, owned, AssistantEvent(new TextBlock("yes")));
+        await runtime.OutputTail.DrainAsync();
+        Assert.Single(updates);
+        Assert.Equal("yes", updates[0]["content"]!["text"]!.GetValue<string>());
+
+        // 卸载时 deliveryDrainer 与 descendantDrainer 都接真服务。
+        await runtime.DisposeAsync();
+        Assert.Contains(rawId, drained);
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    // ---- 夹具 ----
+
+    private sealed class FakeRpcInput : IJsonRpcInput
+    {
+        // 事件声明由桥订阅；本判据只经 Context 投递 session/event，不写 stdio 字节。
+#pragma warning disable CS0067 // 事件从不在本类内触发（契约要求声明，桥接管订阅）
+        public event Action<ReadOnlyMemory<byte>>? Data;
+        public event Action<Exception>? Error;
+        public event Action? End;
+#pragma warning restore CS0067
+    }
+
+    private sealed class FakeRpcOutput : IJsonRpcOutput
+    {
+        public void Write(string chunk, Action<Exception?>? callback = null) { }
+    }
+
+    private sealed class FakeAgent : IAgent
+    {
+        public FakeAgent(SessionId id)
+        {
+            Id = id;
+            Session = SessionEntity.Create(id);
+            Ctx = new Context();
+        }
+
+        public SessionId Id { get; }
+        public AgentOptions Options { get; } = new();
+        public SessionEntity Session { get; }
+        public IInbox Inbox => throw new NotSupportedException("agent double holds no pending input");
+        public AgentStatus Status => AgentStatus.Idle;
+        public Context Ctx { get; }
+        public void Cancel(AgentCancelCause cause, CancelOptions? options = null) =>
+            throw new NotSupportedException("agent double never cancels");
+        public Task WhenIdleAsync() => Task.CompletedTask;
+        public Task<T> RunMaintenanceAsync<T>(Func<CancellationToken, Task<T>> task) =>
+            throw new NotSupportedException("agent double runs no maintenance");
+        public void Send(UserMessage message, InboxTarget target, bool wakeup) =>
+            throw new NotSupportedException("agent double sends no message");
+        public void Followup(UserMessage message) =>
+            throw new NotSupportedException("agent double schedules no followup");
+        public void Steer(UserMessage message) =>
+            throw new NotSupportedException("agent double steers no turn");
+        public void Inject(UserMessage message) =>
+            throw new NotSupportedException("agent double injects no context");
+    }
+}

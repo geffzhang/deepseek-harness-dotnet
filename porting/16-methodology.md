@@ -3665,3 +3665,13 @@ SDK client 这类"进程管理"切片不能把真进程拖进规则内核：上�
 AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T>`（IL2026 风险）；profile 是调用方输入，手写 JSON 转义（引号/反斜杠/换行/回车/tab）既保逐字正确又不触发动态代码警告。
 
 测试数据构造要看清上游 `it.each` 的元素类型：`[null, {}, '']` 里 `{}` 是对象，若在本仓把它当字符串拼进 JSON（`bin:"{}"`），非空字符串不会触发 fail-loud，判据会假绿。三态要分别传 `null` / `{}` / `""` 三个 JSON 片段，且先核对上游用例再写 InlineData。
+
+## §1046 追加：把"有判据的孤岛"接到真实路径，判据才第一次有意义
+
+一个规则内核有 100% 判据覆盖、却被生产路径完全不调用时，那些判据只是在测测试自己喂的假数据。本刀之前 `AssistantUpdates`／`AssistantBlockToAcpAsync`／两个 drainer 正是这种状态：`src/` 里只有定义和注释互引，桥的 prompt handler 直接发裸 MessageText 绕过整条投影链。`AcpBridgeHost` 在 `src/` 零真实构造点就是最硬的证据。补生产消费者的第一步不是再加判据，而是先找出"谁应该调用它"——上游的答案是 `index.ts::apply` 的装配位与 `session.ts::onSessionEvent` 的 outputTail。
+
+装配层用什么形状取决于依赖方向：`Dsh.Acp` 不能引 `Dsh.Sdk`（后者引用链更深），所以真实图片读回在 ACP 侧落一个内容寻址 reader，写侧仍留在 SDK——读写分居两侧是形状差，但要在账上明说，不能假装成一个统一的 AttachmentStore。宿主才知道的会话/代理注册表用显式委托接缝暴露，判据用可记录替身钉"装配是否真接上"，不靠空引用崩溃。
+
+异步排空判据别用同步阻塞模拟在途：测试里让 notify 委托 `GetAwaiter().GetResult()` 阻塞，会让 testhost 进程崩溃（不是普通红，是整个运行中止）。改用真实异步边界（readImage 委托 `await` 一个 gate）模拟在途投递，既测到 DrainAsync 真的等待，又不占线程。
+
+变异生产接线时 collateral 要认：把"投影跳过 image"变异后，不只 image 投影判据红，drain 等待判据也红（它同样走 image→readImage 路径）。这是同一因的多红，补进 expected 并注明，不删变异、不放宽判据。

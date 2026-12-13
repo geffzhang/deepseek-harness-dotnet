@@ -59542,3 +59542,9 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 落点只取纯规则内核与可注入接缝：SdkLaunchRules（bin 两形/版本校验/built-source 双分支/source 三件套 fail-loud/patch 顺序/caller 相对绝对化/惰性环境），SdkDisposeLadder（EOF→SIGTERM→SIGKILL 三级、OS 标记到场才返回、末级有界且清监听）。真进程管理用 IRuntimeChild / ISdkManifestReader 接缝隔离，判据不碰真文件系统与真进程。
 - 局部 29/29；9 条定向变异 ALL DISCRIMINATING；冷构建 0/0。差异账新增 N040（gap：真 Process 实现与 SDK 握手/超时接线未落），重渲染 467 条、机检 0 硬错误。
 - 下一步（未承诺串行门禁）：client 握手/initialize 超时与 request/shutdown 超时接线、真 Process 实现接缝；§1038/§1039 桌面变异仍 PENDING，待 B5 完整端到端切片收口后集中回 UI。
+
+## §1046 补生产消费者：ACP 桥三孤岛接真实路径（2026-12-13）
+- 用户指定方向「先补生产消费者（C068 图片投递 / ACP prompt 等后代接线），把孤岛变成真实路径，之后判据才有意义」，范围选「进程级全装配」；这是对「只铺纯规则内核」的纠偏。
+- 落地三件：① `AcpDirectoryImageStore` 真实目录读回（sha256 + PNG IHDR 校验），让 readImage 投影有真实字节源、C068 第二消费者判据满足；② `AcpOutputTail` 逐块投影真 AssistantMessageEvent（image 走真实 readImage），`DrainAsync` 作 deliveryDrainer 的真实来源；③ `AcpBridgeRuntime` 装配层订阅 session/event → 所有权门 → outputTail，descendantDrainer 按 owned session 取真 IAgent 排空。
+- 局部 375/375（368 + 7 端到端判据）；4 条变异 ALL DISCRIMINATING；冷构建 0/0；差异账 C068/N008 补复核段（保持 accepted）。
+- 边界：装配层非进程入口，宿主提供 stdio 输入/输出与 prompt 执行器；未做 index.ts/session.ts 全量方法等价。下一步可继续沿真实路径补 promptExecutor 装配（让真 agent 产出 durable event）或回 UI。

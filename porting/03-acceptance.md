@@ -12108,3 +12108,18 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **边界**：N040 保持 `gap`——本片只落 launch/dispose 的纯规则内核与可注入阶梯，真 `Process` 实现、SDK 握手/initialize 超时、request/shutdown 超时接线均未落，client 运行时不等价。上游按 file URL 读 manifest，本仓按目录（形状差）；上游宽限计时 `unref`，本仓用 `Task.Delay` + `Task.WhenAny` 语义等价。§1038/§1039 桌面仍 PENDING，本刀不扩 UI 范围。
 
 全量基线补记 §1045：§1045 新增两个工程（src/Dsh.Sdk.Client + test/Dsh.Sdk.Client.Tests）并登记 Dsh.slnx/Architecture 护栏，按纪律补跑逐工程全量门禁确认无连锁红。`Dsh.slnx` 冷构建 **0 警告 0 错误**；`TEST_TIMEOUT=120` 逐工程全量 **76 工程 10598 通过 / 13 跳过 / 2 失败（总计 10613）**，命令输出干净、无安全策略拦截尾行。两条失败均为预存红：① `Dsh.Architecture.Tests.ReflectionConfinementTests.OnlyTheAllowedSourceAssembliesUseReflection`（源自 3101dc5a）；② `Dsh.Desktop.Host.Tests.T2597StreamingArmKeepsMathLiteralWhileSettledArmProjectsIt`（源自 9a7dfde4），均非本刀引入。`Dsh.AgentLoop.Tests` 整份按已知挂死家族未出汇总（120s 超时），4 个 TestSupport 支持工程 `NO-SUMMARY(exit=0)`（无测试）。对比 §1044 基线（75 工程 10568/13/3）：工程数 +1（新 client 工程），通过 +30（client 新 29 条 + `Dsh.Tools.Tests.DetachedRunsTests` 本轮未复现偶发红而记通过），失败 -1（同一偶发红本轮消失，剩 2 条预存红），**无 §1045 连锁红**。
+
+## §1046 ACP 生产装配：把三个孤岛接到真实路径（C068 图片投递 / drainer 接线）
+
+用户指定「先补生产消费者（C068 图片投递 / ACP prompt 等后代接线），把孤岛变成真实路径，之后判据才有意义」，并在范围选择中明确「进程级全装配」。本刀把此前零生产消费者的三处接成真实链。
+
+- **现状侦察**：`AssistantUpdates`（§432）与 `AssistantBlockToAcpAsync`（§436，readImage 投影）在 `src/` 只有定义/注释互引、`deliveryDrainer`/`descendantDrainer` 只有测试塞的假委托；`AcpBridgeHost` 在 `src/` 零真实构造点，prompt handler 直接发裸 `MessageText`，绕过整条投影链。
+- **C068 真实字节源** `AcpDirectoryImageStore.cs`：按 `AttachmentId` 的 `sha256:` 摘要从内容寻址目录读回字节，验 sha256 → 复算 PNG IHDR 的 mediaType/bytes/width/height 逐字段比对；与上游 `attachment-local/src/store.ts::readImageFile` 同形。`AcpAssistantContent.AssistantBlockToAcpAsync` 的 readImage 委托由此有真实生产者，`ImageAttachmentRef` 满足第二个消费者判据。
+- **输出尾** `AcpOutputTail.cs`：逐块投影真 `AssistantMessageEvent`——reasoning→thought、text/image 走 `AssistantBlockToAcpAsync`（image 真实 readImage）、usage 由 `AcpUpdates` 事实门决定；串行尾 task 串起投递，`DrainAsync` 等在途排空。工具结果同样经 `AcpUpdates.ToolResultUpdate`。
+- **生产装配层** `AcpBridgeRuntime.cs`（上游 `index.ts::apply` 的装配位）：订阅 Context 的 `session/event` → `AcpSessionOwnership.Dispatch` 所有权门（同 id 不同引用挡掉）→ outputTail；`deliveryDrainer = outputTail.DrainAsync`；`descendantDrainer` 按 owned session id 取真 `IAgent` 再排空（`DrainOwnedAgents`）。依赖用四个显式委托接缝（resolveOwner / agentOf / drainDescendants / imageStore），宿主提供真实现；`Dsh.Acp` 不引 `Dsh.Sdk`（依赖方向），读写分居 `Dsh.Sdk` 写侧与 `Dsh.Acp` 读侧属形状差。
+- **判据** `AcpProductionBridgeTests.cs` 7 条：真实读回成功 + NotFound/Corrupt/InvalidRef 三档、投影层包装因果链、逐块顺序（text→image→text）、drain 等异步投递、所有权门挡同 id 冒名 + drainer 接真 agent。`Dsh.Acp.Tests` **368 → 375/375**。
+- **变异** `mut_acp_production_bridge.py` 4 条 M1046-A…D 全部精准 RED、按锚点恢复、复绿、ALL DISCRIMINATING；A 去掉 metadata 比对、B 投影跳过 image、C 绕过所有权门、D 后代排空传空 parents。B 同因 collateral 多红 drain 判据。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量见本条下补记。
+- **边界**：`AcpBridgeRuntime` 是装配层不是进程入口——真 stdio 字节流仍由宿主 `IJsonRpcInput/Output` 提供，真 prompt 执行器由宿主注入（`promptExecutor` 本刀仍 null，fail-loud 语义未变）；本刀证明的是「三孤岛有真实消费者且判据能抓到接线被拆」，不是 `index.ts`/`session.ts` 全量等价。N008/C068 保持 accepted（补复核段，不翻 resolved）。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+全量基线补记 §1046：本刀改了生产装配（`AcpDirectoryImageStore` / `AcpOutputTail` / `AcpBridgeRuntime` 三个新文件 + 7 条端到端判据），按纪律补跑逐工程全量门禁确认无连锁红。`Dsh.slnx` 冷构建 **0 警告 0 错误**；`TEST_TIMEOUT=120` 逐工程全量 **76 工程 10605 通过 / 13 跳过 / 2 失败**。两条失败均为预存红：`Dsh.Architecture.Tests.ReflectionConfinementTests.OnlyTheAllowedSourceAssembliesUseReflection`（源自 3101dc5a）与 `Dsh.Desktop.Host.Tests.T2597StreamingArmKeepsMathLiteralWhileSettledArmProjectsIt`（源自 9a7dfde4），非本刀引入。`Dsh.Acp.Tests` 本轮 **375/375**。对比 §1045 基线（76 工程 10598/13/2）：通过 +7 正是 §1046 新增的 7 条生产装配端到端判据，失败持平、跳过持平，**无 §1046 连锁红**。

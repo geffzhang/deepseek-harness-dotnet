@@ -2260,3 +2260,10 @@
 记录时间：2026-12-13（第 856 次刷新，§1045 变异与门禁）。`mut_sdk_client_lifecycle.py` 9 条 M1045-A…I 全部精准 RED、按锚点恢复、重编复绿、ALL DISCRIMINATING；G 的 expected 按同一因 collateral 补进所有走异步等待且断言 observer 清零的判据，另加 I 让同步退出判据变红。
 
 `Dsh.slnx` 冷构建 **0 警告 0 错误**。`TEST_TIMEOUT=120` 逐工程全量 **76 工程 10598 通过 / 13 跳过 / 2 失败（总计 10613）**，输出干净无拦截尾行。两条失败均为预存红（`Dsh.Architecture.Tests` 反射护栏、`Dsh.Desktop.Host.Tests` T2597），非本刀引入。`Dsh.AgentLoop.Tests` 整份 120s 超时未出汇总（已知挂死家族），4 个 TestSupport 支持工程 NO-SUMMARY(exit=0)。对比 §1044（75 工程 10568/13/3）：工程 +1、通过 +30（client 29 + DetachedRuns 偶发本轮未红）、失败 -1（同一偶发消失），**无 §1045 连锁红**。差异账新增 N040（gap）重渲染 467 条、机检 0 硬错误。§1038/§1039 桌面仍 PENDING，本刀不扩 UI 范围。
+
+记录时间：2026-12-13（第 857 次刷新，§1046）。新建 `AcpProductionBridgeTests` 7 条生产装配端到端判据：真实目录图片读回成功 + NotFound/Corrupt/InvalidRef 三档 + 投影层因果链（4）、逐块投影 text→image→text 与异步投递排空（2）、所有权门挡同 id 冒名 + drainer 接真 agent（1）。`Dsh.Acp.Tests` **368 → 375/375**。
+
+| 7 | 0 | `Dsh.Acp.Tests` 368 → 375（§1046 生产装配判据） |
+记录时间：2026-12-13（第 857 次刷新，§1046 变异与门禁）。`mut_acp_production_bridge.py` 4 条 M1046-A…D 全部精准 RED、按锚点恢复、重编复绿、ALL DISCRIMINATING（三个源文件 SHA256 恢复前后一致）；B 同因 collateral 多红 drain 判据。
+
+`Dsh.slnx` 冷构建 **0 警告 0 错误**。`TEST_TIMEOUT=120` 逐工程全量 **76 工程 10605 通过 / 13 跳过 / 2 失败**，两条失败均为预存红（Architecture 反射护栏、Desktop.Host T2597），非本刀引入；无新增 TIMEOUT/NO-SUMMARY 判据工程。对比 §1045（76 工程 10598/13/2）：通过 +7（本刀 7 条端到端判据），失败/跳过持平，**无 §1046 连锁红**。差异账 C068/N008 补复核段（readImage 生产消费者已补、三孤岛接真实路径），保持 accepted、机检 0 硬错误。§1038/§1039 桌面仍 PENDING。
