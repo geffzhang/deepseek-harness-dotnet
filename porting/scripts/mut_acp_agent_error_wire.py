@@ -57,13 +57,20 @@ SUB_OFF = (
 )
 
 # M2：去掉所有权门，impostor 的错误串进同 id 的在途 prompt → T3 从 end_turn 变 reject。
+# §1062：OnAgentStatus 里新增了同形的门，锚点要带上后续调用才能只打 error 这一处。
 OWN = (
     "        if (!AcpOwnershipGate.Owns(agentOf(payload.Agent.Id), payload.Agent))\n"
     "        {\n"
     "            return null;\n"
     "        }\n"
+    "\n"
+    "        _promptErrors.Observe(\n"
 )
-OWN_OFF = "        // ownership gate removed by mutation\n"
+OWN_OFF = (
+    "        // ownership gate removed by mutation\n"
+    "\n"
+    "        _promptErrors.Observe(\n"
+)
 
 # M3：结算时忽略 Take 的错误 → T1/T4 拿到正常 stopReason 而非 turn failed。
 SETTLE = (

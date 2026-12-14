@@ -132,7 +132,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
             configOptionsFactory,
             loggedRequestHeader: id => sessions.Get(new SessionId(id))?.RequestHeader(),
             cancelAutonomousWork: id =>
-                agents.Get(new SessionId(id))?.Cancel(new UserAgentCancel()));
+                agents.Get(new SessionId(id))?.Cancel(new UserAgentCancel()),
+            agentIdle: id => agents.Get(new SessionId(id))?.Status == AgentStatus.Idle);
     }
 
     /// <summary>这座进程桥的装配结果；宿主用它驱动 handler、观察输出尾与卸载。</summary>

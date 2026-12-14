@@ -741,6 +741,257 @@ public sealed class AcpProcessHostTests
         await ctx.Fiber.DisposeAsync();
     }
 
+    /// <summary>§1062：状态可控的真代理，才造得出"运行中取消"与"真回 idle"两个不同观察点。</summary>
+    private sealed class StatusControlledAgent(
+        SessionId id,
+        Context context,
+        AgentStatus initialStatus,
+        TaskCompletionSource<AgentCancelCause> cancelled) : IAgent
+    {
+        private AgentStatus _status = initialStatus;
+
+        public SessionId Id { get; } = id;
+        public AgentOptions Options { get; } = new();
+        public Session Session { get; } = Session.Create(id);
+        public IInbox Inbox => throw new NotSupportedException("status double holds no inbox");
+        public AgentStatus Status => _status;
+        public Context Ctx { get; } = context;
+
+        public void Transition(AgentStatus status) => _status = status;
+
+        public void Cancel(AgentCancelCause cause, CancelOptions? options = null) =>
+            cancelled.TrySetResult(cause);
+
+        public Task WhenIdleAsync() => Task.CompletedTask;
+
+        public Task<T> RunMaintenanceAsync<T>(Func<CancellationToken, Task<T>> task) =>
+            throw new NotSupportedException("status double runs no maintenance");
+
+        public void Send(UserMessage message, InboxTarget target, bool wakeup) =>
+            throw new NotSupportedException("status double sends no message");
+
+        public void Followup(UserMessage message) =>
+            throw new NotSupportedException("status double schedules no followup");
+
+        public void Steer(UserMessage message) =>
+            throw new NotSupportedException("status double steers no turn");
+
+        public void Inject(UserMessage message) =>
+            throw new NotSupportedException("status double injects no context");
+    }
+
+    /// <summary>执行器只在取消令牌落下后才收口，给完成门留出可观察的等待窗口。</summary>
+    private static AcpPromptExecutor CancelDrivenExecutor(TaskCompletionSource started) =>
+        async (_, _, token) =>
+        {
+            started.TrySetResult();
+            var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = token.Register(() => released.TrySetResult());
+            await released.Task;
+            return new AcpPromptResult("cancelled");
+        };
+
+    [Fact]
+    public async Task RunningCancelWaitsForTheRealIdleEventBeforeResponding()
+    {
+        var ctx = MakeContext();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource<AgentCancelCause>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            PromptExecutor: CancelDrivenExecutor(started)));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var agent = new StatusControlledAgent(id, ctx, AgentStatus.Running, cancelled);
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+
+            input.Feed(Request("cancel-idle-wait", "session/prompt", PromptParams(sessionId)));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            input.Feed(Notification("session/cancel", new JsonObject { ["sessionId"] = sessionId }));
+
+            var response = WaitForResponseAsync(output, "cancel-idle-wait");
+            var early = await Task.WhenAny(response, Task.Delay(400));
+            Assert.NotSame(response, early);
+
+            // 真代理回 idle 才是结算点；不能挂着等 5 秒兜底超时。
+            agent.Transition(AgentStatus.Idle);
+            AgentEvents.For(ctx, agent).EmitStatus(AgentStatus.Idle);
+            var settled = await Task.WhenAny(response, Task.Delay(1500));
+            Assert.Same(response, settled);
+
+            var wire = await response.WaitAsync(TimeSpan.FromSeconds(1));
+            Assert.Equal("cancelled", wire["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AnIdleStartedCancelNeedsNoStatusEventToSettle()
+    {
+        var ctx = MakeContext();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource<AgentCancelCause>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            PromptExecutor: CancelDrivenExecutor(started)));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var agent = new StatusControlledAgent(id, ctx, AgentStatus.Idle, cancelled);
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+
+            input.Feed(Request("cancel-from-idle", "session/prompt", PromptParams(sessionId)));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            input.Feed(Notification("session/cancel", new JsonObject { ["sessionId"] = sessionId }));
+
+            // 从 idle 发起的取消当场结算，不发任何 agent/status 事件。
+            var response = await WaitForResponseAsync(output, "cancel-from-idle")
+                .WaitAsync(TimeSpan.FromMilliseconds(800));
+            Assert.Equal("cancelled", response["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ARunningStatusDoesNotSettleTheCancelledPrompt()
+    {
+        var ctx = MakeContext();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource<AgentCancelCause>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            PromptExecutor: CancelDrivenExecutor(started)));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var agent = new StatusControlledAgent(id, ctx, AgentStatus.Running, cancelled);
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+
+            input.Feed(Request("cancel-running-status", "session/prompt", PromptParams(sessionId)));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            input.Feed(Notification("session/cancel", new JsonObject { ["sessionId"] = sessionId }));
+
+            // 取消后仍在 running（维护任务）不能提前结算。
+            AgentEvents.For(ctx, agent).EmitStatus(AgentStatus.Running);
+            var response = WaitForResponseAsync(output, "cancel-running-status");
+            var early = await Task.WhenAny(response, Task.Delay(1000));
+            Assert.NotSame(response, early);
+
+            agent.Transition(AgentStatus.Idle);
+            AgentEvents.For(ctx, agent).EmitStatus(AgentStatus.Idle);
+            var settled = await Task.WhenAny(response, Task.Delay(1500));
+            Assert.Same(response, settled);
+            Assert.Equal("cancelled", (await response)["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AnUnownedIdleStatusDoesNotSettleTheCancelledPrompt()
+    {
+        var ctx = MakeContext();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource<AgentCancelCause>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            PromptExecutor: CancelDrivenExecutor(started)));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var agent = new StatusControlledAgent(id, ctx, AgentStatus.Running, cancelled);
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            // 同 id、不同引用：去掉 ownership gate 时这条冒充者的 idle 会串到在途取消。
+            var impostor = new StatusControlledAgent(
+                id, ctx, AgentStatus.Running,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            Assert.NotSame(agent, impostor);
+
+            input.Feed(Request("cancel-impostor", "session/prompt", PromptParams(sessionId)));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            input.Feed(Notification("session/cancel", new JsonObject { ["sessionId"] = sessionId }));
+
+            AgentEvents.For(ctx, impostor).EmitStatus(AgentStatus.Idle);
+            var response = WaitForResponseAsync(output, "cancel-impostor");
+            var early = await Task.WhenAny(response, Task.Delay(400));
+            Assert.NotSame(response, early);
+
+            agent.Transition(AgentStatus.Idle);
+            AgentEvents.For(ctx, agent).EmitStatus(AgentStatus.Idle);
+            var settled = await Task.WhenAny(response, Task.Delay(1500));
+            Assert.Same(response, settled);
+            Assert.Equal("cancelled", (await response)["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AStatusAfterBridgeDisposeIsIgnored()
+    {
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output);
+        await host.DisposeAsync();
+
+        var id = new SessionId("disposed-status");
+        var agent = new StatusControlledAgent(
+            id, ctx, AgentStatus.Running,
+            new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+        try
+        {
+            host.Runtime.CancelCompletions.Begin(id.ToString());
+            host.Runtime.CancelCompletions.MarkQueued(id.ToString());
+            host.Runtime.CancelCompletions.Cancel(id.ToString(), agentWasIdle: false);
+            AgentEvents.For(ctx, agent).EmitStatus(AgentStatus.Idle);
+
+            Assert.False(host.Runtime.CancelCompletions.IsCompleted(id.ToString()));
+        }
+        finally
+        {
+            host.Runtime.CancelCompletions.End(id.ToString());
+            detach();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     private static LlmModelInfo ImageModel(params ModelModality[] modalities) =>
         new()
         {

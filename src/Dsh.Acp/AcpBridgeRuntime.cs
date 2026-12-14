@@ -18,7 +18,7 @@ using SessionEntity = Dsh.Session.Session;
 /// </summary>
 /// <remarks>
 /// <para>
-/// 六件真实接线：
+/// 七件真实接线：
 /// ① <c>session/event</c> → <see cref="AcpSessionOwnership.Dispatch"/> 所有权门 →
 ///    <see cref="AcpOutputTail"/>（内部真实调用 <see cref="AcpUpdates"/> 与
 ///    <see cref="AcpAssistantContent.AssistantBlockToAcpAsync"/>，image 走真实 readImage）；
@@ -32,7 +32,9 @@ using SessionEntity = Dsh.Session.Session;
 ///    <see cref="AcpBridgeHost.NotifyTopologyChanged"/>（上游 <c>record.topologyChanged()</c>），
 ///    重新发现完整 config options 后发一条 ordered <c>session/update</c>；
 /// ⑥ §1061：本代理的 <c>agent/error</c> → 在途 prompt 的错误认领 → 结算时压过执行器 stopReason
-///    （上游 <c>onAgentError</c> / <c>settleAfterQuiescence</c>）。
+///    （上游 <c>onAgentError</c> / <c>settleAfterQuiescence</c>）；
+/// ⑦ §1062：本代理的 <c>agent/status</c> → 取消完成门 → 取消的 prompt 等到代理真 idle 才结算
+///    <c>stopReason: cancelled</c>（上游 <c>onAgentStatus</c> / <c>cancellationDone</c>）。
 /// </para>
 /// <para>
 /// <b>⚠️ 依赖倒置而非硬造：</b> 上游桥注释在 cordis 注入作用域内直接 <c>ctx.get</c>；本仓
@@ -52,7 +54,9 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     private readonly IEffectHandle _approvalSubscription;
     private readonly IEffectHandle _topologySubscription;
     private readonly IEffectHandle _errorSubscription;
+    private readonly IEffectHandle _statusSubscription;
     private readonly AcpPromptErrorRegistry _promptErrors;
+    private readonly AcpCancelCompletionRegistry _cancelCompletions;
     private readonly AcpClientRequestChannel _clientRequests;
     private readonly AcpOutputTail _outputTail;
     private readonly AcpBridgeHost _host;
@@ -76,6 +80,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="configOptionsFactory">session/new 的标准配置选项来源；缺席时回空数组。</param>
     /// <param name="loggedRequestHeader">session/resume 读已落盘请求头的宿主接缝；缺席时沿用旧的内存快照。</param>
     /// <param name="cancelAutonomousWork">无活跃 prompt 时取消会话自主工作的宿主接缝；缺席时无人取消。</param>
+    /// <param name="agentIdle">取消瞬间代理是否已 idle（上游 cancelStartedIdle）；缺席时按 idle 立即完成。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -93,7 +98,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         Func<string, AcpModelControl>? modelControlFactory = null,
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
         Func<string, EpochHeader?>? loggedRequestHeader = null,
-        Action<string>? cancelAutonomousWork = null)
+        Action<string>? cancelAutonomousWork = null,
+        Func<string, bool>? agentIdle = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(input);
@@ -106,6 +112,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         // 两种帧的区别只在 method 与有没有 id，不另开 writer。
         _clientRequests = new AcpClientRequestChannel(output);
         _promptErrors = new AcpPromptErrorRegistry();
+        _cancelCompletions = new AcpCancelCompletionRegistry();
         _outputTail = new AcpOutputTail(
             sessionUpdateSink,
             imageStore is null ? null : new AcpDeliveryServices(true, imageStore.ReadImage),
@@ -129,7 +136,9 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             loggedRequestHeader: loggedRequestHeader,
             idleCancellation: cancelAutonomousWork,
             clientRequests: _clientRequests,
-            promptErrors: _promptErrors);
+            promptErrors: _promptErrors,
+            cancelCompletions: _cancelCompletions,
+            agentIdle: agentIdle);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(
@@ -154,6 +163,11 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         _errorSubscription = context.On(
             AgentEventNames.Error,
             args => OnAgentError(args, agentOf));
+
+        // ⑦ agent/status → 只认领桥拥有的代理，推进取消完成门（上游 index.ts:148-150）。
+        _statusSubscription = context.On(
+            AgentEventNames.Status,
+            args => OnAgentStatus(args, agentOf));
     }
 
     /// <summary>这座 runtime 装配的桥（宿主用它驱动 handler 与卸载）。</summary>
@@ -166,6 +180,11 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// 在途 prompt 错误表（宿主与判据可观察认领结果；卸载后应不再被事件写入）。
     /// </summary>
     public AcpPromptErrorRegistry PromptErrors => _promptErrors;
+
+    /// <summary>
+    /// 取消完成归属表（宿主与判据可观察取消是否被代理回 idle 结算）。
+    /// </summary>
+    public AcpCancelCompletionRegistry CancelCompletions => _cancelCompletions;
 
     private object? OnSessionEvent(
         object?[] args,
@@ -270,6 +289,35 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         return null;
     }
 
+    /// <summary>
+    /// 把本代理的状态迁移认领到那条在途取消（上游 <c>onAgentStatus</c> → <c>cancellationDone</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>所有权门在前：</b> 只有桥登记的那一个代理回 idle 才能推进完成；同 id 冒充者的
+    /// 状态迁移不认领。<see cref="AcpCancelCompletionRegistry.ObserveAgentStatus"/> 内部再用
+    /// <see cref="AcpCancelCompletionGate.ShouldComplete"/>（已入队 + 已 abort + idle 或 idle-start）
+    /// 钉住"这次状态真的该结算取消"。
+    /// </remarks>
+    private object? OnAgentStatus(object?[] args, Func<SessionId, IAgent?> agentOf)
+    {
+        if (_disposed
+            || args.Length < 1
+            || args[0] is not AgentStatusPayload payload)
+        {
+            return null;
+        }
+
+        if (!AcpOwnershipGate.Owns(agentOf(payload.Agent.Id), payload.Agent))
+        {
+            return null;
+        }
+
+        _cancelCompletions.ObserveAgentStatus(
+            payload.Agent.Id.ToString(),
+            payload.Status == AgentStatus.Idle);
+        return null;
+    }
+
     private async Task<ApprovalOutcome> AskPermissionAsync(ApprovalRequest request)
     {
         return await AcpPermissionPolicy.RequestAsync(
@@ -311,6 +359,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        _statusSubscription.Dispose();
         _errorSubscription.Dispose();
         _topologySubscription.Dispose();
         _approvalSubscription.Dispose();
@@ -324,6 +373,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
+        _statusSubscription.Dispose();
         _errorSubscription.Dispose();
         _topologySubscription.Dispose();
         _approvalSubscription.Dispose();

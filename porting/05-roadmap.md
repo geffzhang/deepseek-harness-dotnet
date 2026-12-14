@@ -59649,3 +59649,11 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 门禁：冷构建 0/0；全量 73 工程 10765/14/1（总 10780，4 helper 无汇总；Acp 431、AgentLoop 803、Desktop.Host 107、Desktop 单独复跑 41、Sdk.Client 77/1 Skip），唯一失败仍是预存 Architecture 反射护栏；Desktop 残缺 31 按纪律单独复跑到 41 才回填。stderr 一条非阻断 Sandbox Intercept Info。
 - 变异：新脚本 `mut_acp_agent_error_wire.py` M1–M7 全判别；五份旧脚本基线 421 → 431 后复跑全判别，ownership M1 补进同因 collateral（impostor 判据）后干净。差异账更新既有 N008（accepted）的 decision/test，不新增同题条目。
 - 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配且补直接判据）；或回 base bundle 插件表升级 profile 全量等价；或转其他 B5 端到端缺口；或给 `agent/status`/`agent/inbox/claimed` 找尚无消费者的直接判据格。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1062 ACP agent/status 接取消完成门（2026-12-14）
+
+- 用户「继续下一刀」。上游 `index.ts:148-150` 的 `agent/status → ownedRecord(agent)?.onAgentStatus(status)` 配 `session.ts` 的 `cancelPrompt` / `settleAfterQuiescence` 构成 `cancellationDone`：只对入队后的在途 prompt 认领，代理真回 idle（或 idle-start 取消）才结算 `stopReason: cancelled`，不能跟着维护任务之后的 running 提前收口。本仓 `AcpCancelCompletionGate` 此前是纯规则孤岛，桥层没有 `agent/status` 订阅。
+- 落点：新增 `AcpCancelCompletionRegistry`（`Begin`→`MarkQueued`→`Cancel`→`ObserveAgentStatus`→`WaitAsync`→`End`）；`AcpBridgeRuntime` 订阅本仓 `AgentEventNames.Status`，经 `AcpOwnershipGate.Owns` 引用相等挡同 id 冒充者，`AcpCancelCompletionGate.ShouldComplete` 作真门；取消登记挂 `promptToken.Register`，统一 `session/cancel`、`session/close` 与整桥卸载三条入口；结算前等待只在宿主提供 `agentIdle` 观察能力时启用，不复用已取消令牌，5 秒超时兜底。判据 12 条（5 真 wire + 7 registry，`Dsh.Acp.Tests` 431 → 443）。
+- 门禁：`Dsh.slnx` 冷构建 0/0；逐工程全量 **73 个有汇总工程 10777 通过 / 14 跳过 / 1 失败（总 10792，4 helper 无汇总；Acp 443、AgentLoop 803、Desktop.Host 107、Desktop 单独 41、Sdk.Client 77/1 Skip）**，唯一失败仍是预存 Architecture 反射护栏；Desktop.Host 首轮 T2396 偶发红经三轮单独复跑 107/107 排除。较 §1061 净增 12 = 本刀十二条判据。
+- 变异：`mut_acp_cancel_completion_wire.py` M1–M8 全判别（错事件名、去所有权门、去等待、忽略 statusIdle、忽略 idle-start、卸载不摘订阅、End 不摘表、取消令牌不登记）；M4 按"直接改变什么"收窄到 registry 判据，M5/M8 同因 collateral 按实测入账。六份既有 ACP 脚本恢复基线 431 → 443 后复跑全判别：ownership M1 补进本刀同 id 冒充判据，agent_error_wire M2 锚点因新增同形门而收窄到 error 专属调用。
+- 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配且补直接判据）；或回 base bundle 插件表升级 profile 全量等价；或转 `agent/inbox/claimed → turn pin` 那条边。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

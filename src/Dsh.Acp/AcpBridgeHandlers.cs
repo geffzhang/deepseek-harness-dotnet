@@ -38,13 +38,15 @@ public static class AcpBridgeHandlers
         Func<ModelSelection, string?>? personaRenderer = null,
         int sessionListPageSize = AcpSessionList.DefaultPageSize,
         Func<string, EpochHeader?>? loggedRequestHeader = null,
-        AcpPromptErrorRegistry? promptErrors = null)
+        AcpPromptErrorRegistry? promptErrors = null,
+        AcpCancelCompletionRegistry? cancelCompletions = null,
+        Func<string, bool>? agentIdle = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
             promptExecutor, sessionUpdateSink, closeFlusher, realPath, admissionServices,
             isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
-            loggedRequestHeader, promptErrors);
+            loggedRequestHeader, promptErrors, cancelCompletions, agentIdle);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -65,14 +67,16 @@ public static class AcpBridgeHandlers
         Func<ModelSelection, string?>? personaRenderer = null,
         int sessionListPageSize = AcpSessionList.DefaultPageSize,
         Func<string, EpochHeader?>? loggedRequestHeader = null,
-        AcpPromptErrorRegistry? promptErrors = null)
+        AcpPromptErrorRegistry? promptErrors = null,
+        AcpCancelCompletionRegistry? cancelCompletions = null,
+        Func<string, bool>? agentIdle = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
             table, registry, cancelAutonomousWork, imagePromptEnabled, configOptionsFactory,
             modelControlFactory, promptExecutor, sessionUpdateSink, closeFlusher, realPath,
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
-            loggedRequestHeader, promptErrors);
+            loggedRequestHeader, promptErrors, cancelCompletions, agentIdle);
     }
 
     private static Registration RegisterCore(
@@ -92,11 +96,14 @@ public static class AcpBridgeHandlers
         Func<ModelSelection, string?>? personaRenderer,
         int sessionListPageSize,
         Func<string, EpochHeader?>? loggedRequestHeader,
-        AcpPromptErrorRegistry? promptErrors)
+        AcpPromptErrorRegistry? promptErrors,
+        AcpCancelCompletionRegistry? cancelCompletions,
+        Func<string, bool>? agentIdle)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
         var promptErrorRegistry = promptErrors ?? new AcpPromptErrorRegistry();
+        var cancelCompletionRegistry = cancelCompletions ?? new AcpCancelCompletionRegistry();
         var cancellations = new AcpPromptCancellation();
         var closings = new AcpCloseCoordinator(registry);
         var configSerializer = new AcpConfigSerializer();
@@ -292,9 +299,15 @@ public static class AcpBridgeHandlers
             var sessionId = AcpPromptRequestGate.RequireSession(registry, parameters);
             // §1061：在途 prompt 从这一刻起认领同会话的 agent/error；准入失败的路径没有认领者。
             promptErrorRegistry.Begin(sessionId);
+            // §1062：同一刻开始跟踪这条 prompt 的取消完成；取消要等代理真 idle 才结算。
+            cancelCompletionRegistry.Begin(sessionId);
             var promptDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var promptToken = cancellations.StartSingleFlight(
                 sessionId, cancellationToken, promptDone.Task);
+            // §1062：取消登记挂在令牌本身上——session/cancel、session/close 与整桥卸载
+            // 三条入口都靠这个令牌收口，不会有一条绕过完成门；agentIdle 取取消瞬间快照。
+            using var cancelRegistration = promptToken.Register(() =>
+                cancelCompletionRegistry.Cancel(sessionId, agentIdle?.Invoke(sessionId) ?? true));
             AcpModelControl? control = null;
             int? pinnedTurn = null;
             try
@@ -337,6 +350,7 @@ public static class AcpBridgeHandlers
                     }
                     // 走到这里消息已过准入并排进执行器，errorChain 才允许算到这条 prompt 上。
                     promptErrorRegistry.MarkQueued(sessionId);
+                    cancelCompletionRegistry.MarkQueued(sessionId);
                     result = await executor(sessionId, prompt, promptToken).ConfigureAwait(false);
                 }
                 catch (AcpContentException error) when (error.Kind == AcpContentFailureKind.Invalid)
@@ -370,6 +384,15 @@ public static class AcpBridgeHandlers
                     }
                 }
 
+                // 上游 settleAfterQuiescence：取消一旦发生，要等 cancellationDone（代理真回 idle
+                // 或从 idle 发起取消）才 resolve cancelled，不能跟着维护任务之后的 running 提前收口。
+                // 完成门是"代理真回 idle"的门：只有宿主给了代理观察能力才可能结算，
+                // 没有代理可观察的 handler 层装配不能拿它把取消挂住。
+                if (promptToken.IsCancellationRequested && agentIdle is not null)
+                {
+                    await cancelCompletionRegistry.WaitAsync(sessionId).ConfigureAwait(false);
+                }
+
                 if (result.MessageText is not null && sessionUpdateSink is not null)
                 {
                     sessionUpdateSink(sessionId, new JsonObject
@@ -400,6 +423,7 @@ public static class AcpBridgeHandlers
             finally
             {
                 promptErrorRegistry.End(sessionId);
+                cancelCompletionRegistry.End(sessionId);
                 if (control is not null && pinnedTurn is int turn) control.ReleaseTurn(turn);
                 promptDone.TrySetResult();
                 cancellations.Finish(sessionId);
@@ -412,7 +436,11 @@ public static class AcpBridgeHandlers
             {
                 var sessionId = sessionNode.GetValue<string>();
                 if (!registry.Contains(sessionId)) return;
-                if (!cancellations.TryCancel(sessionId)) cancelAutonomousWork?.Invoke(sessionId);
+                // §1062：完成门由 promptToken 上的注册统一推进，三条取消入口共用。
+                if (!cancellations.TryCancel(sessionId))
+                {
+                    cancelAutonomousWork?.Invoke(sessionId);
+                }
             }
         });
         return new Registration(cancellations, closings);

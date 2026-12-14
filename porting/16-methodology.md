@@ -3809,3 +3809,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - 门控的边界状态（未 MarkQueued、未知会话、Take 幂等、End 后迟到）用 registry 单元判据钉，比在进程路径里卡时序窗口稳。把这类判据也纳入整工程恢复基线，并同步抬高所有按整工程复绿的旧变异脚本的基线数。
 - 旧脚本的 collateral 按实测补、不按直觉判：`Owns` 本体被变异成"比 id"时，本刀的同 id 冒充判据与既有冒充判据同一因红；事件名被改错时，迟到错误判据的首条也依赖同一次认领而红。把它们写进 expected，注明同一因，不要误判成新缺口。
 - Desktop 全量撞 90 秒上限的残缺汇总不是真值；单独跑 exe 也可能偶发挂住，换 `dotnet test` 复跑到干净 41/41 才回填。残缺值与挂住都不归因本刀。
+
+### §1062 取消完成门要挂在令牌上，别挂在单条通知入口（2026-12-14）
+
+- 上游 `cancelPrompt` / `onAgentStatus` 的 `cancellationDone` 是独立门：显式取消只是触发条件，真正的结算点是代理回 idle。只把 `session/cancel` notification 接上门，会让 `session/close` 与整桥卸载两条取消入口绕过门、撞满兜底超时——把登记挂到 `promptToken.Register` 才是统一入口。
+- 等待绝不能复用触发取消的那个令牌：`Task.WaitAsync(timeout, alreadyCancelledToken)` 当场抛 `OperationCanceledException`，判据看着像"等了"其实整段被跳过，真 running 场景从不生效。等待只用超时兜底；判据要同时看"真 idle 事件前无响应"和"事件后快速响应"两侧窗口，缺一侧就咬不住删订阅或删等待。
+- 夹具的代理 `Status` 若硬编码 Idle，所有取消判据都只走 idle-start 立即完成分支，"运行中取消等 idle"这条从没被执行过。要造状态可控的代理 double，并先断言"未 idle 时无响应"，否则整条真接线是假绿。
+- 完成门是"代理真回 idle"的门：宿主没给代理观察能力时不能拿它把取消挂住，否则 handler 层那些 executor-driven 取消判据全被 5 秒超时拖死。等待条件要按能力门收窄，不能只按令牌状态判断。
+- 门控边界（未入队、idle-start、running status、无取消的 idle、End 后迟到、未知会话）用 registry 单元判据钉，比在进程路径里卡时序窗口稳；但 registry 判据本身必须能咬住 `TryRemove`→`TryGetValue` 这类摘表变异——若后面紧跟一次 `Begin` 覆盖旧 entry，"迟到不串台"就是假绿。
+- 变异 expected 按"直接改变什么"收窄：只改 registry 内部 `statusIdle` 参数时，wire 层 running 判据受事件分发时序影响未必红，不要把时序不稳的判据塞进 expected；wire 层观察点由订阅、等待、登记三条变异分别覆盖。同因 collateral（idle-start 分支被删时既有 Idle 代理判据也红）按实测补，并注明同一因。
