@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Dsh.AgentLoop;
 using Dsh.Approval;
 using Dsh.Cordis;
+using Dsh.Llm;
 using Dsh.Sdk.Protocol;
 using Dsh.Session;
 
@@ -16,7 +17,7 @@ using SessionEntity = Dsh.Session.Session;
 /// </summary>
 /// <remarks>
 /// <para>
-/// 四件真实接线：
+/// 五件真实接线：
 /// ① <c>session/event</c> → <see cref="AcpSessionOwnership.Dispatch"/> 所有权门 →
 ///    <see cref="AcpOutputTail"/>（内部真实调用 <see cref="AcpUpdates"/> 与
 ///    <see cref="AcpAssistantContent.AssistantBlockToAcpAsync"/>，image 走真实 readImage）；
@@ -25,7 +26,10 @@ using SessionEntity = Dsh.Session.Session;
 ///    session 取回真实 <see cref="IAgent"/> 再排空子代理森林）；
 /// ④ §1059：<c>approval/request</c> → 代理所有权门 → 先排空在途投递，再经
 ///    <see cref="AcpClientRequestChannel"/> 真发 <c>session/request_permission</c>，
-///    客户端应答映射回 <see cref="ApprovalOutcome"/>。
+///    客户端应答映射回 <see cref="ApprovalOutcome"/>；
+/// ⑤ §1060：<c>llm/adapters-updated</c> → 当前活跃会话逐个
+///    <see cref="AcpBridgeHost.NotifyTopologyChanged"/>（上游 <c>record.topologyChanged()</c>），
+///    重新发现完整 config options 后发一条 ordered <c>session/update</c>。
 /// </para>
 /// <para>
 /// <b>⚠️ 依赖倒置而非硬造：</b> 上游桥注释在 cordis 注入作用域内直接 <c>ctx.get</c>；本仓
@@ -43,6 +47,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
 {
     private readonly IEffectHandle _eventSubscription;
     private readonly IEffectHandle _approvalSubscription;
+    private readonly IEffectHandle _topologySubscription;
     private readonly AcpClientRequestChannel _clientRequests;
     private readonly AcpOutputTail _outputTail;
     private readonly AcpBridgeHost _host;
@@ -130,6 +135,13 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         _approvalSubscription = context.On(
             ApprovalService.RequestEvent,
             args => OnApprovalRequest(args, agentOf));
+
+        // ⑤ llm/adapters-updated → 当前活跃会话逐个 topologyChanged（上游 index.ts:152-154）。
+        // ⚠️ 这里只 fan-out 到 sessions 表里的活跃记录：已 close 的会话虽留在持久化表，
+        //    但上游的 sessions Map 已经删掉它，不能再发 config_option_update。
+        _topologySubscription = context.On(
+            LlmRuntime.AdaptersUpdatedEvent,
+            _ => OnAdaptersUpdated());
     }
 
     /// <summary>这座 runtime 装配的桥（宿主用它驱动 handler 与卸载）。</summary>
@@ -198,6 +210,20 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         return AskPermissionAsync(request);
     }
 
+    private object? OnAdaptersUpdated()
+    {
+        if (_disposed) return null;
+
+        foreach (var sessionId in _host.Sessions.ActiveSessionIds())
+        {
+            // 上游 record.topologyChanged() 是 fire-and-forget：发现过程带超时、失败自吞，
+            // 不能让 provider 目录的毛病拖住 emit 方（LlmRuntime 的 EmitContained）。
+            _host.NotifyTopologyChanged(sessionId);
+        }
+
+        return null;
+    }
+
     private async Task<ApprovalOutcome> AskPermissionAsync(ApprovalRequest request)
     {
         return await AcpPermissionPolicy.RequestAsync(
@@ -239,6 +265,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        _topologySubscription.Dispose();
         _approvalSubscription.Dispose();
         _eventSubscription.Dispose();
         _clientRequests.CancelAll();
@@ -250,6 +277,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
+        _topologySubscription.Dispose();
         _approvalSubscription.Dispose();
         _eventSubscription.Dispose();
         _clientRequests.CancelAll();

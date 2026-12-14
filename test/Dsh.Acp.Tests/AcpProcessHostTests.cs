@@ -6,6 +6,7 @@ using System.Threading.Channels;
 using Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Llm;
 using Dsh.Session;
 
 /// <summary>
@@ -82,6 +83,22 @@ public sealed class AcpProcessHostTests
 
     private static JsonObject? ById(IEnumerable<JsonObject> frames, string id) =>
         frames.FirstOrDefault(frame => frame["id"]?.GetValue<string>() == id);
+
+    private static async Task<JsonObject> WaitForFrameAsync(
+        MemoryStream output,
+        Func<JsonObject, bool> predicate,
+        TimeSpan? timeout = null)
+    {
+        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(5));
+        while (DateTime.UtcNow < deadline)
+        {
+            var found = Frames(output.ToArray()).FirstOrDefault(predicate);
+            if (found is not null) return found;
+            await Task.Delay(5);
+        }
+
+        throw new TimeoutException("no matching wire frame was published");
+    }
 
     private static async Task<JsonObject> WaitForResponseAsync(MemoryStream output, string id)
     {
@@ -340,6 +357,195 @@ public sealed class AcpProcessHostTests
         }
     }
 
+    [Fact]
+    public async Task AdapterTopologyChangePublishesCompleteConfigOptionsToTheActiveSession()
+    {
+        var ctx = MakeContext();
+        var llm = new LlmRuntime(ctx);
+        _ = llm.RegisterAdapter(["mock"], new CatalogAdapter("mock"));
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(
+            ctx, input, output,
+            new AcpProcessHostOptions(
+                ModelCatalog: RuntimeCatalog(llm),
+                ProfileConfig: AcpProfileConfig.Create(provider: "mock", model: "mock")));
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+
+            // 真 LlmRuntime.RegisterAdapter 会 emit llm/adapters-updated；桥应重新发现
+            // 完整目录并把新 provider 组发给已活跃会话（bridge.spec.ts:533）。
+            _ = llm.RegisterAdapter(["other"], new CatalogAdapter("other-model"));
+
+            var frame = await WaitForFrameAsync(output, candidate =>
+                candidate["method"]?.GetValue<string>() == "session/update"
+                && candidate["params"]!["sessionId"]?.GetValue<string>() == sessionId
+                && candidate["params"]!["update"]!["sessionUpdate"]?.GetValue<string>() == "config_option_update"
+                && candidate["params"]!["update"]!["configOptions"]!
+                    .AsArray().Any(option =>
+                        option?["id"]?.GetValue<string>() == "model"
+                        && option!["options"]!.AsArray().Any(group =>
+                            group?["group"]?.GetValue<string>() == "other")));
+
+            Assert.Equal(sessionId, frame["params"]!["sessionId"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AdapterTopologyChangePublishesToEveryActiveSession()
+    {
+        var ctx = MakeContext();
+        var llm = new LlmRuntime(ctx);
+        _ = llm.RegisterAdapter(["mock"], new CatalogAdapter("mock"));
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(
+            ctx, input, output,
+            new AcpProcessHostOptions(
+                ModelCatalog: RuntimeCatalog(llm),
+                ProfileConfig: AcpProfileConfig.Create(provider: "mock", model: "mock")));
+        try
+        {
+            var ids = new[]
+            {
+                host.Runtime.Host.Sessions.Create(Path.GetTempPath()),
+                host.Runtime.Host.Sessions.Create(Path.GetTempPath()),
+            };
+
+            _ = llm.RegisterAdapter(["other"], new CatalogAdapter("other-model"));
+
+            await WaitForFrameAsync(output, _ => output.ToArray().Length >= 2 && Frames(output.ToArray())
+                .Count(frame =>
+                    frame["params"]!["update"]!["sessionUpdate"]?.GetValue<string>() == "config_option_update"
+                    && ids.Contains(frame["params"]!["sessionId"]?.GetValue<string>())) >= 2);
+
+            var targeted = Frames(output.ToArray())
+                .Where(frame =>
+                    frame["params"]!["update"]!["sessionUpdate"]?.GetValue<string>() == "config_option_update")
+                .Select(frame => frame["params"]!["sessionId"]!.GetValue<string>())
+                .ToHashSet(StringComparer.Ordinal);
+            Assert.Equal(ids.ToHashSet(StringComparer.Ordinal), targeted);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AdapterTopologyChangeNeverRepublishesAClosedSession()
+    {
+        var ctx = MakeContext();
+        var llm = new LlmRuntime(ctx);
+        _ = llm.RegisterAdapter(["mock"], new CatalogAdapter("mock"));
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(
+            ctx, input, output,
+            new AcpProcessHostOptions(
+                ModelCatalog: RuntimeCatalog(llm),
+                ProfileConfig: AcpProfileConfig.Create(provider: "mock", model: "mock")));
+        try
+        {
+            var closed = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var active = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            Assert.True(host.Runtime.Host.Sessions.Close(closed));
+
+            _ = llm.RegisterAdapter(["other"], new CatalogAdapter("other-model"));
+            await WaitForFrameAsync(output, candidate =>
+                candidate["params"]!["sessionId"]?.GetValue<string>() == active
+                && candidate["params"]!["update"]!["sessionUpdate"]?.GetValue<string>() == "config_option_update");
+            await Task.Delay(100);
+
+            Assert.DoesNotContain(Frames(output.ToArray()), frame =>
+                frame["params"]!["sessionId"]?.GetValue<string>() == closed
+                && frame["params"]!["update"]!["sessionUpdate"]?.GetValue<string>() == "config_option_update");
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task HungTopologyDiscoveryDoesNotBlockPromptOrClose()
+    {
+        var ctx = MakeContext();
+        var llm = new LlmRuntime(ctx);
+        _ = llm.RegisterAdapter(["mock"], new CatalogAdapter("mock"));
+        var hung = new HungCatalogAdapter();
+        AcpPromptExecutor executor = (_, _, _) =>
+            Task.FromResult(new AcpPromptResult("end_turn"));
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(
+            ctx, input, output,
+            new AcpProcessHostOptions(
+                PromptExecutor: executor,
+                ModelCatalog: RuntimeCatalog(llm),
+                ProfileConfig: AcpProfileConfig.Create(provider: "mock", model: "mock")));
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var started = DateTimeOffset.UtcNow;
+            _ = llm.RegisterAdapter(["hung"], hung);
+            await hung.Started.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(DateTimeOffset.UtcNow - started < TimeSpan.FromSeconds(2));
+
+            input.Feed(Request("hung-prompt", "session/prompt", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "go" }),
+            }));
+            input.Feed(Request("hung-close", "session/close", new JsonObject { ["sessionId"] = sessionId }));
+
+            var prompt = await WaitForResponseAsync(output, "hung-prompt");
+            var close = await WaitForResponseAsync(output, "hung-close");
+            Assert.Equal("end_turn", prompt["result"]!["stopReason"]!.GetValue<string>());
+            Assert.NotNull(close["result"]);
+        }
+        finally
+        {
+            hung.Release();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task DisposedBridgeStopsListeningToAdapterTopologyChanges()
+    {
+        var ctx = MakeContext();
+        var llm = new LlmRuntime(ctx);
+        _ = llm.RegisterAdapter(["mock"], new CatalogAdapter("mock"));
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(
+            ctx, input, output,
+            new AcpProcessHostOptions(
+                ModelCatalog: RuntimeCatalog(llm),
+                ProfileConfig: AcpProfileConfig.Create(provider: "mock", model: "mock")));
+        await host.DisposeAsync();
+
+        // 卸载后桥的会话表已清空；再造一条活跃记录，只有"订阅还没摘"才会误发。
+        var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+        _ = llm.RegisterAdapter(["other"], new CatalogAdapter("other-model"));
+        await Task.Delay(100);
+
+        Assert.DoesNotContain(Frames(output.ToArray()), frame =>
+            frame["params"]!["sessionId"]?.GetValue<string>() == sessionId
+            && frame["params"]!["update"]!["sessionUpdate"]?.GetValue<string>() == "config_option_update");
+        await ctx.Fiber.DisposeAsync();
+    }
+
     private static LlmModelInfo ImageModel(params ModelModality[] modalities) =>
         new()
         {
@@ -396,13 +602,28 @@ public sealed class AcpProcessHostTests
         }
     }
 
-    private static AcpModelCatalog Catalog(string provider, string model) =>
+    private static AcpModelCatalog RuntimeCatalog(LlmRuntime llm) =>
         new(
-            () => [new LlmProviderInfo(provider, provider)],
-            id => new ValueTask<IReadOnlyList<LlmModelInfo>>(
-                id == provider
-                    ? [new LlmModelInfo { Provider = provider, Id = model, Name = model }]
-                    : []),
+            () => llm.ListProviders(),
+            id => new ValueTask<IReadOnlyList<LlmModelInfo>>(llm.ListModelsAsync(id)),
+            requested => new ValueTask<LlmCallConfig>(llm.ResolveCallConfigAsync(new LlmCallConfig
+            {
+                Provider = requested.Provider,
+                Model = requested.Model,
+                ReasoningEffort = requested.ReasoningEffort,
+            })),
+            (provider, model) => new ValueTask<LlmResolvedModelInfo>(
+                llm.ResolveModelInfoAsync(provider, model)));
+
+    private static AcpModelCatalog Catalog(string provider, string model) =>
+        Catalog([provider], _ => [new LlmModelInfo { Provider = provider, Id = model, Name = model }]);
+
+    private static AcpModelCatalog Catalog(
+        IReadOnlyList<string> providers,
+        Func<string, IReadOnlyList<LlmModelInfo>> models) =>
+        new(
+            () => providers.Select(provider => new LlmProviderInfo(provider, provider)).ToArray(),
+            id => new ValueTask<IReadOnlyList<LlmModelInfo>>(models(id)),
             requested => new ValueTask<LlmCallConfig>(new LlmCallConfig
             {
                 Provider = requested.Provider,
@@ -1000,6 +1221,38 @@ public sealed class AcpProcessHostTests
             await host.DisposeAsync();
             await ctx.Fiber.DisposeAsync();
         }
+    }
+
+    private sealed class CatalogAdapter(params string[] models) : LlmAdapter
+    {
+        public override Task<IReadOnlyList<LlmModelInfo>> ListModelsAsync(string provider) =>
+            Task.FromResult<IReadOnlyList<LlmModelInfo>>(models
+                .Select(model => new LlmModelInfo { Provider = provider, Id = model, Name = model })
+                .ToArray());
+
+        public override IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options) =>
+            throw new NotSupportedException("catalog-only adapter");
+    }
+
+    private sealed class HungCatalogAdapter : LlmAdapter
+    {
+        private readonly TaskCompletionSource _started =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<IReadOnlyList<LlmModelInfo>> _models =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Started => _started.Task;
+
+        public override Task<IReadOnlyList<LlmModelInfo>> ListModelsAsync(string provider)
+        {
+            _started.TrySetResult();
+            return _models.Task;
+        }
+
+        public void Release() => _models.TrySetResult([]);
+
+        public override IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options) =>
+            throw new NotSupportedException("catalog-only adapter");
     }
 
     private sealed class CancelRecordingAgent(

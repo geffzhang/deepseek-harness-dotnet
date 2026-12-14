@@ -59633,3 +59633,11 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 门禁：冷构建 0/0；全量 72 个有汇总工程 10709/14/1（总 10724，4 helper 无汇总；AgentLoop 803、ACP 416、Desktop.Host 107、Sdk.Client 77/1 Skip），唯一失败仍是预存 Architecture 反射护栏；日志无 TIMEOUT，stderr 一条非阻断 `Sandbox Intercept Info`。较 §1058 净增 7 = 本刀七条判据。
 - 变异：`mut_acp_permission_wire.py` M1–M6、`mut_acp_batch.py` M237–M240、`mut_acp_permission.py` M1–M7、`mut_acp_ownership.py` M1–M4 全判别；旧脚本补 xUnit v3 theory 行形并按同因补 collateral expected。差异账更新既有 N008（accepted）的 decision/test，不新增同题条目。
 - 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配）；或回 base bundle 插件表升级 profile 全量等价；或转其他 B5 端到端缺口。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1060 ACP 适配器拓扑变化接进真生产路径（2026-12-14）
+
+- 用户继续下一刀。`agentOptions` 工厂仍被装配缺口挡住且 bridge spec 零直接判据；改选 `llm/adapters-updated → record.topologyChanged()`：上游 bridge.spec.ts:533/551/575 三条直接判据，本仓已有 `AcpConfigCatalogPublisher.Notify` 与 `AcpBridgeHost.NotifyTopologyChanged` 现成落点。
+- 落点：`AcpBridgeRuntime` 订阅 `LlmRuntime.AdaptersUpdatedEvent`，只 fan-out 活跃会话，逐个走现成发布器；发布仍 fire-and-forget，超时/失败自吞，卸载释放订阅并挡晚到事件。`Dsh.Acp` 与测试工程各新增 `Dsh.Llm` 单向引用。判据 5 条（`Dsh.Acp.Tests` 416 → 421）。
+- 门禁：冷构建 0/0；全量 72 个有汇总工程 10714/14/1（总 10729，4 helper 无汇总；AgentLoop 803、ACP 421、Desktop.Host 107、Sdk.Client 77/1 Skip），唯一失败仍是预存 Architecture 反射护栏；日志无 TIMEOUT。AgentLoop 首轮撞 90 秒上限的 775 是残缺汇总，单独复跑到干净 803 后才回填。较 §1059 净增 5 = 本刀五条判据。
+- 变异：`mut_acp_topology_wire.py` M1–M5 全判别；首轮按实测收窄 M1 expected（错事件名不咬卸载判据）并把 M4 的 BUILD-FAIL 改成可编译的真阻塞变异。四份旧整工程脚本恢复基线 416 → 421 后复跑也全判别、无新增 collateral。差异账更新既有 N008（accepted）的 decision/test，不新增同题条目。
+- 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配且补直接判据）；或回 base bundle 插件表升级 profile 全量等价；或转其他 B5 端到端缺口。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

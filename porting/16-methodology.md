@@ -3789,3 +3789,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - C# 里上游的 `return next()` 是"把 `args` 最后一个 `Func<object?>` 调起来"。所有权门或 callId 门没过时若不调 `next`、而是自己返回 `Unavailable`，就会吞掉链上其它应答者；判据要能区分"桥没问"与"桥问了被拒"。
 - 失败方向不能合流：客户端回 `cancelled` 归 `Cancelled`，回没广告过的 optionId 归 `Rejected`，客户端报错/响应形状不认识才归 `Unavailable`。把未知 id 并入 `Unavailable` 会让"客户端明确选了别的"被误报成"没人应答"。
 - 变异期望集按实测修：`M3` 改的是**广告**里的 option id，并不改应答映射，所以只咬断言选项形状的判据；不能凭直觉把它写成也咬映射判据。公共落点 `mut_acp_batch.py` M240 关掉响应形状分支时，新判据同因红，按实测补 expected 并注明同一因。
+
+### §1060 拓扑变化要有真生产者，别停在“发布器已写好”（2026-12-14）
+
+- 选片先数上游直接判据：`index.ts:152-154` 的 `llm/adapters-updated → record.topologyChanged()` 在 bridge.spec.ts:533/551/575 有 complete options、hung discovery 不阻塞、adapter 消失三条直接判据；`agentOptions` 工厂虽在路线图上，却零直接判据且被装配缺口挡住。有现成发布器不等于有真消费者，反过来也一样。
+- 事件名要复用本仓唯一权威 `LlmRuntime.AdaptersUpdatedEvent`，不要再抄一份字面量；`Dsh.Acp → Dsh.Llm` 新增引用前先核方向，确认 `Dsh.Llm` 零引用 `Dsh.Acp`，否则会造循环。
+- `IEffectHandle` 必须在 `Dispose`/`DisposeAsync` 两条路径都释放，并在回调里留 `_disposed` 门。桥卸载会清空会话表，若先造会话再 Dispose，测试分不出“订阅还在但没会话”和“订阅已摘”；卸载判据要先 Dispose 再往表里塞活跃记录。
+- fire-and-forget 的牙齿在 emit 方不被拖住。同步阻塞变异要写成可调的真调用（`PublishAsync(...).GetAwaiter().GetResult()`），不要写 `_ = <void>`——BUILD-FAIL 不算红。挂住的 provider 夹具还要能被释放，否则 finally 只释放测试进程侧资源，后台任务会漏。
+- 变异 expected 按“这条改动直接改变什么”收窄：错事件名让所有“应发布”判据红，但不会让“卸载后零发布”的红；把这种只是否定式观察的判据也塞进 expected，会得到一条永远无法 ALL DISCRIMINATING 的脚本。
+- 逐工程全量的单工程 90 秒上限会留下**残缺汇总**：AgentLoop 跑 91 秒记 775，不是真值。撞上限要单独复跑；复跑仍可能遇 xUnit v3 管道抖动（`FATAL ERROR` + 通过数少一），再跑一轮拿干净 803 才翻账。不要把夹具抖动算到本刀头上，也不要拿残缺汇总报数。
+- 往共用测试工程加判据会抬高整工程恢复基线；所有按整工程复绿的旧变异脚本都要同步基线并复跑，不能只跑新脚本。同步后若没有新 collateral，就在账本里明说“无新增 collateral”，别把旧脚本的判别力默认继承。

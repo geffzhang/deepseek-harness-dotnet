@@ -55,6 +55,12 @@
       Dsh.Approval.csproj 零引用 Dsh.Acp.csproj ⇒ 无循环。
     -->
     <ProjectReference Include="..\Dsh.Approval\Dsh.Approval.csproj" />
+    <!--
+      §1060：上游 acp 的 inject 明确声明 llm 服务，并订阅它的 adapters-updated
+      拓扑通知；本仓用 Dsh.Llm 的事件名常量而不是再抄一份字面量。核过方向：
+      Dsh.Llm.csproj 零引用 Dsh.Acp.csproj ⇒ 无循环。
+    -->
+    <ProjectReference Include="..\Dsh.Llm\Dsh.Llm.csproj" />
   </ItemGroup>
 
 </Project>
