@@ -69,7 +69,21 @@ TESTS = {
     "T193": "AcpPermissionPolicyTests.SendsTheSessionAndTheToolCallIdentityWithTheAdvertisedOptions",
 }
 BY_FULL = {"Dsh.Acp.Tests." + name: tid for tid, name in TESTS.items()}
-FAIL_RE = re.compile(r"^\s+(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+) \[FAIL\]", re.M)
+# §1059 collar：xUnit v3 的 theory 失败行带参数且 [FAIL] 在 [xUnit.net …] 前缀之后，
+# 旧正则只认行首方法名 + 紧跟 [FAIL]，会把 theory 的一格失败整条漏掉。
+WIRE_TESTS = (
+    "AcpPermissionWireTests.AnAllowedOnceClientAnswerWritesTheRealRequestAndMapsBackToAllowedOnce",
+    "AcpPermissionWireTests.ClientSelectionsAndCancellationMapToTheUpstreamClosedVocabulary",
+    "AcpPermissionWireTests.AClientErrorResponseFailsTheQuestionClosed",
+    "AcpPermissionWireTests.UnownedAgentsAndCallLessRequestsNeverReachTheWire",
+)
+for _wire in WIRE_TESTS:
+    BY_FULL["Dsh.Acp.Tests." + _wire] = _wire
+FAIL_RE = re.compile(
+    r"(?:\[xUnit\.net[^\]]*\]\s+|^\s+)(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+)"
+    r"(?:\([^\n]*\))?\s+\[FAIL\]",
+    re.M,
+)
 
 UNSTABLE: set[str] = set()
 
@@ -164,14 +178,22 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
     # 「只有 allow-once 能放行」这一门。
     # ⚠️ 首轮期望集写了 {T189, T190}，按实测 T189 不打它：那条判据断言的是
     # **广告的选项**与两个映射，而 M1 只改映射那一支 ⇒ 期望集收成 {T190}。
-    ("M1", "permission", ALLOW_GATE, ALLOW_GATE_OFF, {'T190'}),
+    # §1059：未知选项 id 的 wire 判据与 T190 同一因，按实测进 expected。
+    ("M1", "permission", ALLOW_GATE, ALLOW_GATE_OFF, {
+        'T190',
+        'AcpPermissionWireTests.ClientSelectionsAndCancellationMapToTheUpstreamClosedVocabulary',
+    }),
     # 广告过的拒绝 id 不得被当成放行。
     # ⚠️ 首轮期望集写了 {T189, T190}，按实测是 {T189, T193}：
     # 改掉 RejectOnceOptionId 会连带 T193（那条也断言了两个选项 id），
     # 而 T190 那条用的是 'reject-once' 之外的 id，不受这次改动影响。
     ("M2", "permission", REJECT_ID, REJECT_ID_OFF, {'T189', 'T193'}),
     # 「取消 ⇒ 取消」这一门。
-    ("M3", "permission", CANCEL_GATE, CANCEL_GATE_OFF, {'T190'}),
+    # §1059：取消被压成拒绝时，wire 判据里的 cancelled 一格同因红。
+    ("M3", "permission", CANCEL_GATE, CANCEL_GATE_OFF, {
+        'T190',
+        'AcpPermissionWireTests.ClientSelectionsAndCancellationMapToTheUpstreamClosedVocabulary',
+    }),
     # 「没有协议工具调用身份 ⇒ 不提问」这一门。
     # ⚠️ 首轮落点用的是「把 if 换成 if (false)」，按实测 **BUILD-FAIL**：
     # 本工程把警告当错误，空 if 体让下面的 `callId.Value` 变成不可达代码
@@ -179,11 +201,19 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
     # 「没有身份也照样问、但不放行」——那正是这条门要防的渗入。
     ("M4", "permission", CALLID_GATE, CALLID_GATE_OFF, {'T192'}),
     # 「客户端报错 ⇒ 失败关闭」这一门。
-    ("M5", "permission", FAILCLOSED, FAILCLOSED_OFF, {'T191'}),
+    # §1059：客户端报错放行时，真 wire 的 fail-closed 判据同因红。
+    ("M5", "permission", FAILCLOSED, FAILCLOSED_OFF, {
+        'T191',
+        'AcpPermissionWireTests.AClientErrorResponseFailsTheQuestionClosed',
+    }),
     # 广告的选项类别。
     ("M6", "permission", REJECT_KIND, REJECT_KIND_OFF, {'T189'}),
     # 提问请求带着工具调用身份。
-    ("M7", "permission", REQUEST_CALLID, REQUEST_CALLID_OFF, {'T193'}),
+    # §1059：提问请求丢工具调用身份时，wire 帧里的 toolCallId 判据同因红。
+    ("M7", "permission", REQUEST_CALLID, REQUEST_CALLID_OFF, {
+        'T193',
+        'AcpPermissionWireTests.AnAllowedOnceClientAnswerWritesTheRealRequestAndMapsBackToAllowedOnce',
+    }),
 ]
 
 
@@ -292,7 +322,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and "Total: 72" in restore_output
+        and re.search(r"(?:Total:\s*416\b|通过:\s*416\b)", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

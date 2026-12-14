@@ -3781,3 +3781,11 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - JSON-RPC 通知没有响应帧，而 `AcpStdioBridge.DrainAsync()` 只快照调用当时已挂上的 pending task。要证明通知已处理，必须在同一输入流里后随一个有响应的请求（如 `initialize`），等它的响应帧出现后再断言；否则变异会在通知尚未分派时提前断言通过。
 - 活跃 prompt 分支的变异会让 T2592/T403 与新增 wire 判据同因红；会话登记门的变异会让 T288 与新增 wire 判据同因红。collateral 按实测红集写进 expected，不能因为“老判据也红了”就误判为新缺口。
 - 差异账更新既有条目（N038）而不是新增同题条目；原 decision 的“real Agent composition remains out of scope”边界被本片收口时，要保留历史描述并在其后追加收口说明，不能整字段覆盖成一句新结论。
+
+### §1059 ACP 权限提问要有真的双向 RPC，别停在纯函数映射（2026-12-14）
+
+- 上游 `ctx.on('approval/request', (request, next) => …)` 有三格：ownedRecord + callId 短路、`record.drainUpdates()` 后再问、`conn.request(session/request_permission, params)` 的应答映射。只落 `AcpPermissionPolicy.Map` 那一格，判据再全也只是纯函数；生产接线必须让 `ApprovalService.RequestAsync` 的瀑布真的写出带 id 的 request、并等到同 id 的 response。
+- 本仓的 `AcpJsonRpcDispatcher` 原来把响应形状单帧静默忽略。加客户端 request 关联时不要另开一条输入解码/订阅（会和 `AcpStdioBridge` 抢字节、跨 chunk 解码也会错）；把 `TryHandleResponse` 挂进现有分派器的响应分支，按 id 结算等待者，无关响应仍静默忽略。
+- C# 里上游的 `return next()` 是"把 `args` 最后一个 `Func<object?>` 调起来"。所有权门或 callId 门没过时若不调 `next`、而是自己返回 `Unavailable`，就会吞掉链上其它应答者；判据要能区分"桥没问"与"桥问了被拒"。
+- 失败方向不能合流：客户端回 `cancelled` 归 `Cancelled`，回没广告过的 optionId 归 `Rejected`，客户端报错/响应形状不认识才归 `Unavailable`。把未知 id 并入 `Unavailable` 会让"客户端明确选了别的"被误报成"没人应答"。
+- 变异期望集按实测修：`M3` 改的是**广告**里的 option id，并不改应答映射，所以只咬断言选项形状的判据；不能凭直觉把它写成也咬映射判据。公共落点 `mut_acp_batch.py` M240 关掉响应形状分支时，新判据同因红，按实测补 expected 并注明同一因。

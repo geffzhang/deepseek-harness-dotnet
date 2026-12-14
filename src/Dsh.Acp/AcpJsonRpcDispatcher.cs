@@ -16,7 +16,8 @@ using Dsh.Sdk.Protocol;
 public sealed class AcpJsonRpcDispatcher(
     AcpHandlerTable handlers,
     IJsonRpcOutput output,
-    AcpBridgeLifecycle? lifecycle = null)
+    AcpBridgeLifecycle? lifecycle = null,
+    AcpClientRequestChannel? clientRequests = null)
 {
     /// <summary>与 B5 帧层一致：不做 ASCII 转义，否则非 ASCII 文案与 JSON.stringify 不同。</summary>
     private static readonly JsonSerializerOptions WireOptions = new()
@@ -91,6 +92,9 @@ public sealed class AcpJsonRpcDispatcher(
                 && IsValidId(id)
                 && (frame["result"] is not null || frame["error"] is not null))
             {
+                // §1059：这是桥向客户端发 request 后收回的那条 response。交给关联通道按 id
+                // 结算；无关响应仍按上游 SDK 的客户端侧行为静默忽略，不回帧、不报错。
+                _ = clientRequests?.TryHandleResponse(frame);
                 return [];
             }
 

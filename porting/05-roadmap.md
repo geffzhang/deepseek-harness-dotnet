@@ -59625,3 +59625,11 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 门禁：冷构建 0/0；全量 72 个有汇总工程 10702/14/1（总 10717，4 helper 无汇总；AgentLoop 803、ACP 409、Desktop.Host 107、Sdk.Client 77/1 Skip），唯一失败仍是预存 Architecture 反射护栏；日志无 TIMEOUT，stderr 一条非阻断 `Sandbox Intercept Info`。较 §1057 净增 3 = 本刀新增三条判据。
 - 差异账更新既有 N038（resolved）的 decision/test，不新增重复条目；C409/N008 边界不变。
 - 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配）；或继续 N016 余下的真实会话表、handler 业务与 subagents 完整契约；或回 base bundle 插件表升级 profile 全量等价。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1059 ACP approval 接 request_permission 真 wire（2026-12-14）
+
+- 用户继续下一刀。侦察排除 working-directory/set 与 agent/error 失败表后，确认 `session/request_permission` 是纯规则孤岛：有方法名、有选项映射，但没有出站 request、id 关联与生产应答者。
+- 落点：`AcpBridgeRuntime` 订阅 `ApprovalService.RequestEvent`，按 `AcpOwnershipGate` 引用相等与 `callId` 双门短路、先排空投递，再经新 `AcpClientRequestChannel` 写 `session/request_permission`；`AcpJsonRpcDispatcher` 把响应帧按 id 结算，`AcpPermissionWire` 解析 selected/cancelled，未知 id 仍归 rejected、客户端 error 归 unavailable。`Dsh.Acp` 对 `Dsh.Approval` 单向引用以共用请求 DTO 与结局词表。判据 7 条真 wire（`Dsh.Acp.Tests` 409 → 416）。
+- 门禁：冷构建 0/0；全量 72 个有汇总工程 10709/14/1（总 10724，4 helper 无汇总；AgentLoop 803、ACP 416、Desktop.Host 107、Sdk.Client 77/1 Skip），唯一失败仍是预存 Architecture 反射护栏；日志无 TIMEOUT，stderr 一条非阻断 `Sandbox Intercept Info`。较 §1058 净增 7 = 本刀七条判据。
+- 变异：`mut_acp_permission_wire.py` M1–M6、`mut_acp_batch.py` M237–M240、`mut_acp_permission.py` M1–M7、`mut_acp_ownership.py` M1–M4 全判别；旧脚本补 xUnit v3 theory 行形并按同因补 collateral expected。差异账更新既有 N008（accepted）的 decision/test，不新增同题条目。
+- 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配）；或回 base bundle 插件表升级 profile 全量等价；或转其他 B5 端到端缺口。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

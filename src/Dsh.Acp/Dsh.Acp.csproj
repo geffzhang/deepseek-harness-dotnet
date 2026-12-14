@@ -48,6 +48,13 @@
       不在这里另造一个输出接口。Dsh.Sdk.Protocol 零 ProjectReference，方向单向。
     -->
     <ProjectReference Include="..\Dsh.Sdk.Protocol\Dsh.Sdk.Protocol.csproj" />
+    <!--
+      §1059：ACP 桥上游就是 approval 服务的应答者（ctx.on('approval/request')）。
+      事件派发本可用字符串常量，但请求体与结局词表必须和 Dsh.Approval 同源，
+      否则"桥问了哪一次工具调用"会被两份 DTO 各抄一遍。核过方向：
+      Dsh.Approval.csproj 零引用 Dsh.Acp.csproj ⇒ 无循环。
+    -->
+    <ProjectReference Include="..\Dsh.Approval\Dsh.Approval.csproj" />
   </ItemGroup>
 
 </Project>

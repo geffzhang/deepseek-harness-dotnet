@@ -53,8 +53,21 @@ ALLOW_OFF = """            if (false && allowResponseShaped
 MUTATIONS = [
     ("M237", WRITE, WRITE_OFF, {"T251", "T252", "T254"}),
     ("M238", NODE, NODE_OFF, {"T248", "T250", "T252", "T254"}),
-    ("M239", NOTIFY, NOTIFY_OFF, {"T209", "T228", "T235", "T253"}),
-    ("M240", ALLOW, ALLOW_OFF, {"T249"}),
+    # §1058 collateral：通知多回一帧会改变空闲取消/取消通知的时序锚点，
+    # 这四条与 T253 同一因；此前未对齐，本轮按实测补上。
+    ("M239", NOTIFY, NOTIFY_OFF, {
+        "T209", "T228", "T235", "T253",
+        "Dsh.Acp.Tests.AcpProcessHostTests.IdleCancelReachesTheRegisteredAgentThroughTheProcessHost",
+        "T2591", "T2593", "T288",
+    }),
+    # §1059 collateral：M240 关掉"响应形状单帧"，新接的 approval wire 也拿不到客户端应答，
+    # 三条判据与 T249 同一因，一起进期望集（不是新红）。
+    ("M240", ALLOW, ALLOW_OFF, {
+        "T249",
+        "Dsh.Acp.Tests.AcpPermissionWireTests.AClientErrorResponseFailsTheQuestionClosed",
+        "Dsh.Acp.Tests.AcpPermissionWireTests.AnAllowedOnceClientAnswerWritesTheRealRequestAndMapsBackToAllowedOnce",
+        "Dsh.Acp.Tests.AcpPermissionWireTests.ClientSelectionsAndCancellationMapToTheUpstreamClosedVocabulary",
+    }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -132,7 +145,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*189\b", restore_output) is not None
+        and re.search(r"(?:Total:\s*416\b|通过:\s*416\b)", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

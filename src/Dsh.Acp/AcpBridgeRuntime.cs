@@ -2,6 +2,7 @@ namespace Dsh.Acp;
 
 using System.Text.Json.Nodes;
 using Dsh.AgentLoop;
+using Dsh.Approval;
 using Dsh.Cordis;
 using Dsh.Sdk.Protocol;
 using Dsh.Session;
@@ -15,13 +16,16 @@ using SessionEntity = Dsh.Session.Session;
 /// </summary>
 /// <remarks>
 /// <para>
-/// 三件真实接线：
+/// 四件真实接线：
 /// ① <c>session/event</c> → <see cref="AcpSessionOwnership.Dispatch"/> 所有权门 →
 ///    <see cref="AcpOutputTail"/>（内部真实调用 <see cref="AcpUpdates"/> 与
 ///    <see cref="AcpAssistantContent.AssistantBlockToAcpAsync"/>，image 走真实 readImage）；
 /// ② <c>deliveryDrainer</c> = <see cref="AcpOutputTail.DrainAsync"/>（等在途投递真实排空）；
 /// ③ <c>descendantDrainer</c> = <see cref="AgentRegistry.DrainDescendantsAsync"/>（按 owned
-///    session 取回真实 <see cref="IAgent"/> 再排空子代理森林）。
+///    session 取回真实 <see cref="IAgent"/> 再排空子代理森林）；
+/// ④ §1059：<c>approval/request</c> → 代理所有权门 → 先排空在途投递，再经
+///    <see cref="AcpClientRequestChannel"/> 真发 <c>session/request_permission</c>，
+///    客户端应答映射回 <see cref="ApprovalOutcome"/>。
 /// </para>
 /// <para>
 /// <b>⚠️ 依赖倒置而非硬造：</b> 上游桥注释在 cordis 注入作用域内直接 <c>ctx.get</c>；本仓
@@ -38,6 +42,8 @@ using SessionEntity = Dsh.Session.Session;
 public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
 {
     private readonly IEffectHandle _eventSubscription;
+    private readonly IEffectHandle _approvalSubscription;
+    private readonly AcpClientRequestChannel _clientRequests;
     private readonly AcpOutputTail _outputTail;
     private readonly AcpBridgeHost _host;
     private bool _disposed;
@@ -80,10 +86,15 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         Action<string>? cancelAutonomousWork = null)
     {
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(sessionUpdateSink);
         ArgumentNullException.ThrowIfNull(resolveOwner);
         ArgumentNullException.ThrowIfNull(agentOf);
 
+        // §1059：桥向客户端发 request 的关联通道与 session/update 共用同一个输出字节流；
+        // 两种帧的区别只在 method 与有没有 id，不另开 writer。
+        _clientRequests = new AcpClientRequestChannel(output);
         _outputTail = new AcpOutputTail(
             sessionUpdateSink,
             imageStore is null ? null : new AcpDeliveryServices(true, imageStore.ReadImage),
@@ -105,12 +116,20 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             personaRenderer: personaRenderer,
             modelControlFactory: modelControlFactory,
             loggedRequestHeader: loggedRequestHeader,
-            idleCancellation: cancelAutonomousWork);
+            idleCancellation: cancelAutonomousWork,
+            clientRequests: _clientRequests);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(
             SessionStore.EventEvent,
             args => OnSessionEvent(args, resolveOwner));
+
+        // ④ approval/request → ownedRecord + callId 门 → 真 wire（上游 index.ts:159-177）。
+        // 全局监听：ApprovalService 用 ScopedCarrier 只把"这个代理的提问"送给有权应答者；
+        // 本桥仍要自己按 agentOf 做引用相等，挡掉同 id 冒充者。
+        _approvalSubscription = context.On(
+            ApprovalService.RequestEvent,
+            args => OnApprovalRequest(args, agentOf));
     }
 
     /// <summary>这座 runtime 装配的桥（宿主用它驱动 handler 与卸载）。</summary>
@@ -156,6 +175,45 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 审批瀑布上的 ACP 应答者：只有桥拥有的这个代理、且带工具调用身份时才提问；
+    /// 其余情况交回 <c>next</c>（上游的 <c>return next()</c>）。
+    /// </summary>
+    private object? OnApprovalRequest(object?[] args, Func<SessionId, IAgent?> agentOf)
+    {
+        if (args.Length < 2
+            || args[0] is not ApprovalRequest request
+            || args[^1] is not Func<object?> next)
+        {
+            return null;
+        }
+
+        // 上游 ownedRecord(agent) 与 callId 门短路在 ask 之前：不提问、也不放行。
+        if (request.CallId is null
+            || !AcpOwnershipGate.Owns(agentOf(request.Agent.Id), request.Agent))
+        {
+            return next();
+        }
+
+        return AskPermissionAsync(request);
+    }
+
+    private async Task<ApprovalOutcome> AskPermissionAsync(ApprovalRequest request)
+    {
+        return await AcpPermissionPolicy.RequestAsync(
+            request.Agent.Id,
+            request.CallId,
+            async wireRequest =>
+            {
+                // 上游先 record.drainUpdates() 再发请求：工具调用与更新帧不能顺序倒置。
+                await _outputTail.DrainAsync().ConfigureAwait(false);
+                var answer = await _clientRequests.RequestAsync(
+                    AcpPermissionWire.RequestMethod,
+                    AcpPermissionWire.ToRequestParameters(wireRequest)).ConfigureAwait(false);
+                return AcpPermissionWire.ParseAnswer(answer);
+            }).ConfigureAwait(false);
+    }
+
     private static async Task DrainOwnedAgents(
         IReadOnlyList<string> owned,
         Func<SessionId, IAgent?> agentOf,
@@ -181,7 +239,9 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        _approvalSubscription.Dispose();
         _eventSubscription.Dispose();
+        _clientRequests.CancelAll();
         _host.Dispose();
         _disposed = true;
     }
@@ -190,7 +250,9 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
+        _approvalSubscription.Dispose();
         _eventSubscription.Dispose();
+        _clientRequests.CancelAll();
         await _host.DisposeAsync().ConfigureAwait(false);
         _disposed = true;
     }
