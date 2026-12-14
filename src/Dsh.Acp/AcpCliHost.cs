@@ -17,7 +17,8 @@ using Dsh.Session;
 /// <para>
 /// <b>这是真 stdio 入口，不是全量 profile 启动。</b> 生产路径默认接标准输入/输出；
 /// headless 判据注入内存流。§1053 起 acp-app 补丁层的 sessionListPageSize/personaPrefix，
-/// 以及 §1054 起的 provider/model（经部署事实决定 initialize 图片能力位），都由
+/// §1054 起的 provider/model（经部署事实决定 initialize 图片能力位）、§1055 起的会话初始路由，
+/// 以及 §1056 起同一配置投影成的 agentOptions，都由
 /// <see cref="AcpProfileConfig.UpstreamAcpApp"/> 经 <see cref="AcpProcessHost"/> 真接到桥；
 /// prompt 执行器、图片目录、用量事实与模型目录仍按宿主接缝注入，这里不替宿主造业务能力。
 /// </para>

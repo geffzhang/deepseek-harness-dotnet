@@ -12223,3 +12223,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：`mut_acp_initial_selection.py` M1055-A…I ALL DISCRIMINATING，按锚点恢复、重编复绿。A/B 首轮直接删可空守卫会触发 CS8601（INVALID_BUILD，不算红），改成 `?? string.Empty` 保持合法构建后转红；G 按实测收敛到只咬 prompt persona 一条（configOptions 闭包仍抓着本地默认工厂）。
 - **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10685 通过 / 14 跳过 / 2 失败（总计 10701）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1055 连锁红；`Dsh.Acp.Tests` 398/398、`Dsh.Sdk.Client.Tests` 77 通过 / 1 跳过；日志无 TIMEOUT，stderr 仅有一条非阻断的 `Sandbox Intercept Info`（probe.invalid:80），不是验收拦截尾行。较 §1054（10672 通过 / 14 跳过）净增 13，是本刀 +5 判据与 AgentLoop 波动 +8 相抵后的实测值。
 - **边界**：默认控制器只在宿主给 `AcpModelCatalog` 且未给 `ModelControlFactory` 时才造；两者都缺席时不造路由、不插 persona，绝不伪造会话。`agentOptions` 完整字段、`session-title-llm disabled`、`hmr disabled` 与整张 base bundle 插件表仍按 C409 薄入口边界。差异账新增 **C415 accepted**，C413/C414 原 decision 逐字保留后各追加一条 §1055 复核句，C409 不变。
+
+## §1056 ACP agentOptions 投影进默认路由生产路径（2026-12-13）
+
+用户「继续下一刀」。侦察发现 `AcpDeploymentRouting.AgentOptions`（上游 `agentOptions(config)` 的 `Optional` 投影）仍只有测试调用，而 `AcpProfileConfig`/`AcpProcessHost` 又写了第二套 null 守卫；本刀把这份投影变成生产路径的同源输入，不硬接尚未存在的 agent 工厂。
+
+- **生产落点**：`AcpDeploymentRouting.ToAgentOptions()` 把 `Optional<string>` 落成 `AgentOptions`——缺席为 `null`，显式空串仍是空串；`AcpProfileConfig.AgentOptions` 复用该投影，`InitialSelection` 也改为调用同一个 `AcpDeploymentRouting.InitialSelection`，删掉第二套守卫。`AcpProcessHost` 构造缺省控制器时先读 `profile.AgentOptions`，再用同一对值取初始路由；宿主 `ModelControlFactory` 仍优先。
+- **判据**：`AcpDeploymentRoutingTests` +3（缺键不造值、空串仍在场、与 initialSelection 同源），`AcpProfileConfigTests` +1（默认/显式/缺格/空串），`AcpProcessHostTests` +1 真 wire（provider=model=空串时 `session/new` 的 `configOptions.currentValue` 仍是 `["",""]`）。`Dsh.Acp.Tests` **398 → 403/403**。
+- **变异**：`mut_acp_agent_options_projection.py` M1056-A…G ALL DISCRIMINATING，按锚点恢复、重编复绿。首轮 E 的 expected 多列了一条不受 `InitialSelection` 变异影响的 `AgentOptions` 判据，按实测收敛；解析正则首轮把测试名截成 `Dsh.Acp.Tests..Class` 造成假 missed，修正后重跑全绿。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10690 通过 / 14 跳过 / 2 失败（总计 10706）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1056 连锁红；`Dsh.Acp.Tests` 403/403、`Dsh.Sdk.Client.Tests` 77 通过 / 1 跳过；日志无 TIMEOUT，stderr 仅有一条非阻断 `Sandbox Intercept Info`（probe.invalid:80），不是验收拦截尾行。较 §1055（10685 通过 / 14 跳过）净增 5，正是本刀新增的 5 条判据。
+- **边界**：`agentOptions` 只作为 Profile→默认控制器路由的同源输入，尚未交给 `agents.create`/`agents.resume` 工厂；会话仍由 ACP 注册表与宿主 `promptExecutor` 驱动。`agentOptions` 其余字段、`session-title-llm disabled`、`hmr disabled` 与整张 base bundle 插件表仍按 C409 薄入口边界。差异账新增 **C416 accepted**，C415 原 decision 逐字保留后追加 §1056 复核句，C409 不变。

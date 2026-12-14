@@ -72,15 +72,17 @@ public sealed class AcpProcessHost : IAsyncDisposable
         var imagePromptEnabled = AcpContent.SupportsAcpImagePrompts(
             options.ImagePromptFacts, profile.Provider, profile.Model);
 
-        // 上游 AcpSession.create 把 config.provider/model 当 fallbackSelection 交给 AcpModelControl；
-        // 本仓宿主给了目录却没给控制器时，用 profile 的初始路由造一份默认控制器，
-        // 让 session/new 的 configOptions 与 prompt 的路由都真读到它。宿主工厂永远优先。
+        // 上游 AcpSession.create 同时把 config.provider/model 投影成 agentOptions 与
+        // fallbackSelection；本仓宿主给了目录却没给控制器时，先走 agentOptions 这份
+        // “给了才写键”的投影，再用同一对值取默认路由造控制器。宿主工厂永远优先。
         var modelControlFactory = options.ModelControlFactory;
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null;
         if (modelControlFactory is null && options.ModelCatalog is not null)
         {
             var catalog = options.ModelCatalog;
-            var initial = profile.InitialSelection;
+            var agentOptions = profile.AgentOptions;
+            var initial = AcpDeploymentRouting.InitialSelection(
+                agentOptions.Provider, agentOptions.Model);
             modelControlFactory = _ => new AcpModelControl(catalog, initial);
         }
 

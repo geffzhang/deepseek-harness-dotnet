@@ -34,6 +34,21 @@ public static class AcpDeploymentRouting
             ? null
             : new ModelSelection { Provider = provider, Model = model };
 
+    /// <summary>
+    /// 把“给了才写键”的部署投影换成 agent-loop 的选项对象：<see cref="Optional{T}.Unset"/>
+    /// 落成 <see langword="null"/>，显式空串仍是空串（上游 <c>Schema.string</c> 收下它）。
+    /// </summary>
+    public static AgentOptions ToAgentOptions(this AcpAgentOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        return new AgentOptions
+        {
+            Provider = options.Provider.HasValue ? options.Provider.Value : null,
+            Model = options.Model.HasValue ? options.Model.Value : null,
+        };
+    }
+
     private static Optional<string> Present(string? value) =>
         value is null ? Optional<string>.Unset : Optional<string>.Of(value);
 }

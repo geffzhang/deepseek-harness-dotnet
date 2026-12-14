@@ -482,6 +482,36 @@ public sealed class AcpProcessHostTests
     }
 
     [Fact]
+    public async Task ExplicitEmptyRouteStillSeedsSessionNewFromAgentOptions()
+    {
+        var profile = new AcpProfileConfig(
+            100, AcpProfileConfig.UpstreamPersonaPrefix, string.Empty, string.Empty);
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ProfileConfig: profile,
+            ModelCatalog: Catalog(string.Empty, string.Empty)));
+        try
+        {
+            input.Feed(Request("new-empty-route", "session/new", new JsonObject { ["cwd"] = Path.GetTempPath() }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var response = ById(Frames(output.ToArray()), "new-empty-route");
+            Assert.NotNull(response);
+            var model = Assert.Single(response!["result"]!["configOptions"]!.AsArray())!.AsObject();
+            Assert.Equal("[\"\",\"\"]", model["currentValue"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task ProfileRouteSeedsPromptPersonaWithoutHostFactory()
     {
         var ctx = MakeContext();

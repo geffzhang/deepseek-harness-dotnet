@@ -59603,3 +59603,10 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 落点：`AcpProfileConfig.InitialSelection`（两格都在才有路由、空串合法）；`AcpProcessHost` 在宿主给目录未给工厂时用 profile 初始路由造默认控制器，宿主工厂优先；`configOptionsFactory` 贯通 runtime/bridge/handler 到 `session/new`，同一控制器接 prompt persona。判据 5 条（`Dsh.Acp.Tests` 393 → 398），变异 M1055-A…I ALL DISCRIMINATING。
 - 门禁：冷构建 0/0；全量 72 个有汇总工程 10685/14/2（总 10701，4 helper 无汇总，AgentLoop 798，两条预存红未变，无 TIMEOUT/阻断拦截尾行），§1055 无连锁红。差异账新增 C415（accepted），C413/C414 原 decision 保留后追加复核句。
 - 下一步候选：provider/model 进 `agentOptions`；或回 base bundle 插件表升级 profile 全量等价；或转其他 B5 端到端缺口。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1056 agentOptions 投影进默认路由生产路径（2026-12-13）
+
+- 用户继续。`AcpDeploymentRouting.AgentOptions` 此前只有测试调用，Profile 与 ProcessHost 另写了一套 null 守卫；本刀把它接成缺省控制器路由的同源输入，不伪造 agent 工厂。
+- 落点：`ToAgentOptions()`（缺席为 null、空串保留）、`AcpProfileConfig.AgentOptions`、`InitialSelection` 复用纯规则、`AcpProcessHost` 先读 agentOptions 再取初始路由。判据 5 条（`Dsh.Acp.Tests` 398 → 403），变异 M1056-A…G ALL DISCRIMINATING。
+- 门禁：冷构建 0/0；全量 72 个有汇总工程 10690/14/2（总 10706，4 helper 无汇总，AgentLoop 798，两条预存红未变，无 TIMEOUT/阻断拦截尾行），§1056 无连锁红。差异账新增 C416（accepted），C415 原 decision 保留后追加复核句。
+- 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配）；或回 base bundle 插件表升级 profile 全量等价；或转其他 B5 端到端缺口。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

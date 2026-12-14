@@ -53,4 +53,40 @@ public sealed class AcpDeploymentRoutingTests
         Assert.Equal(Optional<string>.Unset, options.Model);
         Assert.Null(AcpDeploymentRouting.InitialSelection(null, null));
     }
+
+    [Fact]
+    public void ToAgentOptionsKeepsOnlyTheKeysThatWereActuallyGiven()
+    {
+        var providerOnly = AcpDeploymentRouting.AgentOptions("p", null).ToAgentOptions();
+
+        Assert.Equal("p", providerOnly.Provider);
+        Assert.Null(providerOnly.Model);
+        Assert.Null(providerOnly.ReasoningEffort);
+        Assert.Null(providerOnly.MaxTokens);
+
+        var modelOnly = AcpDeploymentRouting.AgentOptions(null, "m").ToAgentOptions();
+        Assert.Null(modelOnly.Provider);
+        Assert.Equal("m", modelOnly.Model);
+    }
+
+    [Fact]
+    public void ToAgentOptionsTreatsAnExplicitEmptyStringAsAPresentKey()
+    {
+        var options = AcpDeploymentRouting.AgentOptions(string.Empty, string.Empty).ToAgentOptions();
+
+        Assert.Equal(string.Empty, options.Provider);
+        Assert.Equal(string.Empty, options.Model);
+    }
+
+    [Fact]
+    public void ToAgentOptionsAndInitialSelectionShareTheSameNullRule()
+    {
+        var both = AcpDeploymentRouting.AgentOptions("p", "m");
+        var options = both.ToAgentOptions();
+        var selection = AcpDeploymentRouting.InitialSelection(options.Provider, options.Model);
+
+        Assert.NotNull(selection);
+        Assert.Equal("p", selection.Provider);
+        Assert.Equal("m", selection.Model);
+    }
 }

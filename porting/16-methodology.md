@@ -3748,3 +3748,11 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - configOptionsFactory 是独立接缝：即便 modelControlFactory 已能渲染 persona，漏接 runtime/bridge/handler 的 configOptionsFactory 仍会让 `session/new` 回空数组。判据必须打在 wire 的 `configOptions.currentValue`，不能只测配置对象。
 - 无路由负例要真无路由：既不给 `ModelControlFactory` 也不给 `ModelCatalog` 时，session/new 应回空、prompt 不插 persona；造一个假 route 让判据变绿就是假实现。
 - 全量净增要拆开看：§1054 是 10672 通过，§1055 是 10685，差 13 = 本刀 +5 条 ACP 判据 + AgentLoop 从 790 回到 798 的 +8 波动，别把 AgentLoop 恢复当本刀成果，也别把波动当本刀红。
+
+### §1056 agentOptions 投影接生产路径（2026-12-13）
+
+- `Optional<string>` → nullable `string` 的转换要逐格判 `HasValue`：缺席落 `null`，显式空串仍是空串。写 `HasValue ? Value : null` 之外的任何“真值判断”都会把上游合法空路由错杀。
+- 同一配置不要留两套规则：`AcpProfileConfig.InitialSelection` 改为调用 `AcpDeploymentRouting.InitialSelection`，ProcessHost 也先读 `AgentOptions` 再取路由；否则一个变异只咬其中一套，另一套继续假绿。
+- 纯规则测试不足以证明生产接线：必须加真 wire 判据（空串 provider/model 仍产出 `["",""]`），才能咬住 ProcessHost 用 `new AgentOptions()` 或丢掉 provider 的变异。
+- 变异脚本的 expected 集合要按实测红集收敛：M1056-E 只改 `InitialSelection`，`AgentOptions` 属性并不依赖它，首轮多列一条 collateral 是脚本预期错，不是实现漏判。
+- 变异日志的失败行解析要先对齐完整测试名：首轮正则把 `Dsh.Acp.Tests.Class.Method` 截成 `Dsh.Acp.Tests..Class`，所有变异都显示假 missed；判据本身没问题，先修解析再判 ALL DISCRIMINATING。

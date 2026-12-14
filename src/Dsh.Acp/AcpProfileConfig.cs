@@ -49,13 +49,18 @@ public sealed record AcpProfileConfig(
             model ?? UpstreamModel);
 
     /// <summary>
+    /// 上游 <c>agentOptions(config)</c>：缺席的键不造值，显式空串仍是合法值。
+    /// 这是进程入口构造默认路由时读的那份投影，不另写第二套“给了才写键”的规则。
+    /// </summary>
+    public Dsh.AgentLoop.AgentOptions AgentOptions =>
+        AcpDeploymentRouting.AgentOptions(Provider, Model).ToAgentOptions();
+
+    /// <summary>
     /// 上游 <c>initialSelection(config)</c>：只有 provider/model 两格都在时才有初始路由。
-    /// 空串是合法选择值（Schema.string 只排除 <see langword="undefined"/>），这里只在 null 时缺席。
+    /// 与 <see cref="AgentOptions"/> 共用同一份“null 才缺席”的部署规则；空串是合法选择值。
     /// </summary>
     public ModelSelection? InitialSelection =>
-        Provider is null || Model is null
-            ? null
-            : new ModelSelection { Provider = Provider, Model = Model };
+        AcpDeploymentRouting.InitialSelection(Provider, Model);
 
     /// <summary>
     /// 把 persona 模板渲染成本轮 prompt 的前置文本；没有路由时返回 <see langword="null"/>

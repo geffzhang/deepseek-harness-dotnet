@@ -92,6 +92,27 @@ public sealed class AcpProfileConfigTests
     }
 
     [Fact]
+    public void AgentOptionsKeepsOnlyTheConfiguredKeysAndFeedsTheInitialRoute()
+    {
+        var configured = AcpProfileConfig.Create();
+
+        Assert.Equal(AcpProfileConfig.UpstreamProvider, configured.AgentOptions.Provider);
+        Assert.Equal(AcpProfileConfig.UpstreamModel, configured.AgentOptions.Model);
+        Assert.Equal(configured.InitialSelection!.Provider, configured.AgentOptions.Provider);
+        Assert.Equal(configured.InitialSelection.Model, configured.AgentOptions.Model);
+
+        var providerOnly = new AcpProfileConfig(100, AcpProfileConfig.UpstreamPersonaPrefix, "p", null);
+        Assert.Equal("p", providerOnly.AgentOptions.Provider);
+        Assert.Null(providerOnly.AgentOptions.Model);
+        Assert.Null(providerOnly.InitialSelection);
+
+        var emptyRoute = new AcpProfileConfig(100, AcpProfileConfig.UpstreamPersonaPrefix, "", "");
+        Assert.Equal(string.Empty, emptyRoute.AgentOptions.Provider);
+        Assert.Equal(string.Empty, emptyRoute.AgentOptions.Model);
+        Assert.NotNull(emptyRoute.InitialSelection);
+    }
+
+    [Fact]
     public void AnEmptyPersonaTemplateEmitsNoBlock()
     {
         var configured = AcpProfileConfig.Create(personaPrefix: string.Empty);
