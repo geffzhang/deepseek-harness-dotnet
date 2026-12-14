@@ -276,6 +276,8 @@ public static class DesktopTimelineVisualProjection
             }
 
             if (text.Length == 0) continue;
+            if (node.Type == "math" && visuals.Count == 0)
+                text = StreamPrefix + text;
 
             visuals.Add(new DesktopVisualRow(
                 timelineIndex,
