@@ -3818,3 +3818,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - 完成门是"代理真回 idle"的门：宿主没给代理观察能力时不能拿它把取消挂住，否则 handler 层那些 executor-driven 取消判据全被 5 秒超时拖死。等待条件要按能力门收窄，不能只按令牌状态判断。
 - 门控边界（未入队、idle-start、running status、无取消的 idle、End 后迟到、未知会话）用 registry 单元判据钉，比在进程路径里卡时序窗口稳；但 registry 判据本身必须能咬住 `TryRemove`→`TryGetValue` 这类摘表变异——若后面紧跟一次 `Begin` 覆盖旧 entry，"迟到不串台"就是假绿。
 - 变异 expected 按"直接改变什么"收窄：只改 registry 内部 `statusIdle` 参数时，wire 层 running 判据受事件分发时序影响未必红，不要把时序不稳的判据塞进 expected；wire 层观察点由订阅、等待、登记三条变异分别覆盖。同因 collateral（idle-start 分支被删时既有 Idle 代理判据也红）按实测补，并注明同一因。
+
+
+### §1063 claim→turn 归属要用"同回合"门，别让迟到 end 串下一条（2026-12-14）
+
+- 上游 `onInboxClaimed` 把 claim 的 `turn` 挂到在途 `inflight.turn`，随后 `session/event` 的 `turn/end` 只有回合号相等才归这条 prompt。桥层要复刻的不是"收到 end 就结算"，而是"收到**这条** claimed 回合的 end 才结算"——回合号门（`entry.Turn != turn`）与换回合清旧终局（`Claim` 时 `EndReason = null`）两道缺一不可。
+- 归属表用 `Take`/`End` 摘表是防串台的关键：`Take` 只 `peek` 会让下一条 prompt 继承旧终局；`End` 只 `peek` 会让结算后迟到的 end 写回旧 entry。但 registry 判据要真咬住 `TryRemove`→`TryGetValue` 变异——若观察迟到 end 前紧跟一次 `Begin` 覆盖旧 entry，"迟到不串台"就是假绿；必须先断言迟到 end 不写旧 entry 再 `Begin`。
+- 本仓每会话 single-flight，故以 sessionId 归属等价上游 `message.id` 匹配。这是依赖前提的等价，不是逐字翻译：`pendingSelections` 的 `pinTurn` 选择副作用仍由宿主注入，判据只钉 wire stopReason 与归属门，别把未接的选择表写进结论。
+- 变异 expected 的同因 collateral 按"判据实际依赖哪道门"补，不按直觉：M4 只改回合号门，但"换回合清旧终局"判据里也断言了旧回合迟到 end 必被挡，所以它同一因红——补进 expected 并注明，不要误判成新缺口。旧脚本锚点被本刀插入的代码挤掉时（agent_error_wire M3 结算段多了 `turnEnd`/`stopReason`），把锚点收窄到仍然唯一且语义不变的那一行，而不是删变异。
+- 共用测试工程的脚本改一条真 wire 就会改变所有整工程脚本的恢复基线；新判据 +12 后必须把七份旧脚本 443 → 455 全部串行复跑一遍，不能只跑新脚本就收工。

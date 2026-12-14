@@ -73,14 +73,9 @@ OWN_OFF = (
 )
 
 # M3：结算时忽略 Take 的错误 → T1/T4 拿到正常 stopReason 而非 turn failed。
-SETTLE = (
-    "                var agentError = promptErrorRegistry.Take(sessionId);\n"
-    "                if (agentError is not null)\n"
-)
-SETTLE_OFF = (
-    "                var agentError = (string?)null;\n"
-    "                if (agentError is not null)\n"
-)
+# §1063：结算段插入了 turnEnd/stopReason 两行，锚点只钉 Take 这一行，不再连着 if。
+SETTLE = "                var agentError = promptErrorRegistry.Take(sessionId);\n"
+SETTLE_OFF = "                var agentError = (string?)null;\n"
 
 # M4：Observe 忽略 messageQueued 门 → 未入队错误被认领。
 QUEUED = "            return entry.Errors.ObserveAgentError(true, entry.MessageQueued, errorChain);\n"

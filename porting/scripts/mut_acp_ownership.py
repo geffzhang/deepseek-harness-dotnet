@@ -79,6 +79,10 @@ AGENT_ERROR_IMPOSTOR = (
 UNOWNED_IDLE_STATUS = (
     "Dsh.Acp.Tests.AcpProcessHostTests.AnUnownedIdleStatusDoesNotSettleTheCancelledPrompt"
 )
+# §1063：agent/inbox/claimed 的同 id 冒充者判据同样咬 Owns 这道引用相等门（同一因 collateral）。
+UNOWNED_CLAIM_IMPOSTOR = (
+    "Dsh.Acp.Tests.AcpProcessHostTests.AClaimFromAnUnownedImpostorNeverBindsThePromptTurn"
+)
 BY_FULL["Dsh.Acp.Tests." + WIRED] = WIRED
 FAIL_RE = re.compile(
     r"(?:\[xUnit\.net[^\]]*\]\s+|^\s+)(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+)"
@@ -142,7 +146,7 @@ MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
     # §1059：把 Owns 降成比 id 时，wire 判据里的同 id 冒充档与 T194/T195 同一因红。
     (
         "M1", "ownership", OWNS_BODY, OWNS_BODY_OFF,
-        {'T194', 'T195', WIRED, AGENT_ERROR_IMPOSTOR, UNOWNED_IDLE_STATUS},
+        {'T194', 'T195', WIRED, AGENT_ERROR_IMPOSTOR, UNOWNED_IDLE_STATUS, UNOWNED_CLAIM_IMPOSTOR},
     ),
     # Owns 把未登记（null）当成拥有：T194 的 null 档、T196 都该红；
     # T195 的 registered 非 null，仍被拒。
@@ -262,7 +266,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and re.search(r"(?:Total:\s*443\b|通过:\s*443\b)", restore_output) is not None
+        and re.search(r"(?:Total:\s*455\b|通过:\s*455\b)", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

@@ -34,7 +34,9 @@ using SessionEntity = Dsh.Session.Session;
 /// ⑥ §1061：本代理的 <c>agent/error</c> → 在途 prompt 的错误认领 → 结算时压过执行器 stopReason
 ///    （上游 <c>onAgentError</c> / <c>settleAfterQuiescence</c>）；
 /// ⑦ §1062：本代理的 <c>agent/status</c> → 取消完成门 → 取消的 prompt 等到代理真 idle 才结算
-///    <c>stopReason: cancelled</c>（上游 <c>onAgentStatus</c> / <c>cancellationDone</c>）。
+///    <c>stopReason: cancelled</c>（上游 <c>onAgentStatus</c> / <c>cancellationDone</c>）；
+/// ⑧ §1063：本代理的 <c>agent/inbox/claimed</c> → 回合归属 → 同回合的 <c>turn/end</c>
+///    才结算这条 prompt（上游 <c>onInboxClaimed</c> / <c>inflight.turn</c>）。
 /// </para>
 /// <para>
 /// <b>⚠️ 依赖倒置而非硬造：</b> 上游桥注释在 cordis 注入作用域内直接 <c>ctx.get</c>；本仓
@@ -55,8 +57,10 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     private readonly IEffectHandle _topologySubscription;
     private readonly IEffectHandle _errorSubscription;
     private readonly IEffectHandle _statusSubscription;
+    private readonly IEffectHandle _claimSubscription;
     private readonly AcpPromptErrorRegistry _promptErrors;
     private readonly AcpCancelCompletionRegistry _cancelCompletions;
+    private readonly AcpClaimedTurnRegistry _claimedTurns;
     private readonly AcpClientRequestChannel _clientRequests;
     private readonly AcpOutputTail _outputTail;
     private readonly AcpBridgeHost _host;
@@ -113,6 +117,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         _clientRequests = new AcpClientRequestChannel(output);
         _promptErrors = new AcpPromptErrorRegistry();
         _cancelCompletions = new AcpCancelCompletionRegistry();
+        _claimedTurns = new AcpClaimedTurnRegistry();
         _outputTail = new AcpOutputTail(
             sessionUpdateSink,
             imageStore is null ? null : new AcpDeliveryServices(true, imageStore.ReadImage),
@@ -138,7 +143,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             clientRequests: _clientRequests,
             promptErrors: _promptErrors,
             cancelCompletions: _cancelCompletions,
-            agentIdle: agentIdle);
+            agentIdle: agentIdle,
+            claimedTurns: _claimedTurns);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(
@@ -168,6 +174,11 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         _statusSubscription = context.On(
             AgentEventNames.Status,
             args => OnAgentStatus(args, agentOf));
+
+        // ⑧ agent/inbox/claimed → 桥拥有的代理 → 在途 prompt 的回合归属（上游 index.ts:140-142）。
+        _claimSubscription = context.On(
+            AgentInboxEvents.Claimed,
+            args => OnInboxClaimed(args, agentOf));
     }
 
     /// <summary>这座 runtime 装配的桥（宿主用它驱动 handler 与卸载）。</summary>
@@ -185,6 +196,11 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// 取消完成归属表（宿主与判据可观察取消是否被代理回 idle 结算）。
     /// </summary>
     public AcpCancelCompletionRegistry CancelCompletions => _cancelCompletions;
+
+    /// <summary>
+    /// 回合归属表（宿主与判据可观察 claim 是否落到在途 prompt、以及同回合的终局）。
+    /// </summary>
+    public AcpClaimedTurnRegistry ClaimedTurns => _claimedTurns;
 
     private object? OnSessionEvent(
         object?[] args,
@@ -216,6 +232,10 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
                 break;
             case ToolResultEvent toolResult:
                 _ = _outputTail.DeliverToolResultAsync(sessionId, toolResult);
+                break;
+            case TurnEndEvent turnEnd:
+                // 上游 onSessionEvent 的 inflight.turn 门：同回合的 end 才归这条 prompt。
+                _claimedTurns.ObserveTurnEnd(sessionId, turnEnd.Turn, turnEnd.Reason);
                 break;
             default:
                 // tool/call 等其余事件本仓无对应 wire 投影，保持静默（与 §432 边界一致）。
@@ -318,6 +338,28 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         return null;
     }
 
+    /// <summary>
+    /// 把本代理的 inbox claim 绑到在途 prompt（上游 <c>onInboxClaimed</c> 的 turn 关联）。
+    /// </summary>
+    /// <remarks>所有权门在前：只有桥登记的那一个代理的 claim 才能改这条 prompt 的回合。</remarks>
+    private object? OnInboxClaimed(object?[] args, Func<SessionId, IAgent?> agentOf)
+    {
+        if (_disposed
+            || args.Length < 1
+            || args[0] is not AgentInboxClaimedPayload payload)
+        {
+            return null;
+        }
+
+        if (!AcpOwnershipGate.Owns(agentOf(payload.Agent.Id), payload.Agent))
+        {
+            return null;
+        }
+
+        _claimedTurns.Claim(payload.Agent.Id.ToString(), payload.Turn);
+        return null;
+    }
+
     private async Task<ApprovalOutcome> AskPermissionAsync(ApprovalRequest request)
     {
         return await AcpPermissionPolicy.RequestAsync(
@@ -359,6 +401,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        _claimSubscription.Dispose();
         _statusSubscription.Dispose();
         _errorSubscription.Dispose();
         _topologySubscription.Dispose();
@@ -373,6 +416,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
+        _claimSubscription.Dispose();
         _statusSubscription.Dispose();
         _errorSubscription.Dispose();
         _topologySubscription.Dispose();

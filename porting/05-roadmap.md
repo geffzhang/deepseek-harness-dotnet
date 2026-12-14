@@ -59657,3 +59657,12 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 门禁：`Dsh.slnx` 冷构建 0/0；逐工程全量 **73 个有汇总工程 10777 通过 / 14 跳过 / 1 失败（总 10792，4 helper 无汇总；Acp 443、AgentLoop 803、Desktop.Host 107、Desktop 单独 41、Sdk.Client 77/1 Skip）**，唯一失败仍是预存 Architecture 反射护栏；Desktop.Host 首轮 T2396 偶发红经三轮单独复跑 107/107 排除。较 §1061 净增 12 = 本刀十二条判据。
 - 变异：`mut_acp_cancel_completion_wire.py` M1–M8 全判别（错事件名、去所有权门、去等待、忽略 statusIdle、忽略 idle-start、卸载不摘订阅、End 不摘表、取消令牌不登记）；M4 按"直接改变什么"收窄到 registry 判据，M5/M8 同因 collateral 按实测入账。六份既有 ACP 脚本恢复基线 431 → 443 后复跑全判别：ownership M1 补进本刀同 id 冒充判据，agent_error_wire M2 锚点因新增同形门而收窄到 error 专属调用。
 - 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配且补直接判据）；或回 base bundle 插件表升级 profile 全量等价；或转 `agent/inbox/claimed → turn pin` 那条边。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+
+## §1063 ACP agent/inbox/claimed 接回合归属（2026-12-14）
+
+- 用户继续下一刀。六条 `ctx.on(...)` 装配边最后一条 `agent/inbox/claimed`（`index.ts:140-142`）此前无真 wire 消费者；上游 `onInboxClaimed` 把 claim 的 turn 挂到在途 `inflight.turn`，同回合 `turn/end` 才结算。本仓 turn 关联是纯规则孤岛。
+- 落点：新增 `AcpClaimedTurnRegistry`（`Begin`→`Claim`→`ObserveTurnEnd`→`Take`→`End`），runtime 订阅 `AgentInboxEvents.Claimed` 经 `AcpOwnershipGate.Owns` 引用相等挡冒充者，`session/event` 的 `TurnEndEvent` 喂归属表，handler 结算把同回合 `turnEnd` 传给 `AcpSettlementPolicy.Decide` 映射 wire stopReason；single-flight 下用 sessionId 归属等价上游 `message.id`。判据 12 条（5 真 wire + 7 registry，`Dsh.Acp.Tests` 443 → 455）。
+- 门禁：冷构建 0/0；UI 侧 0 错误（2 预存弃用警告）；逐工程全量 **72 个有汇总工程 10748 通过 / 14 跳过 / 1 失败（总 10763，4 helper 无汇总；Acp 455、AgentLoop 803、Desktop.Host 107、Desktop 单独三轮第三轮 41、Sdk.Client 77/1 Skip）**，唯一失败仍是预存 Architecture 反射护栏。Desktop.Tests 首两轮 xUnit 管道抖动不进账。较同口径 §1062 净增 13（本刀 +12，Desktop.Host 首轮 106→本轮稳定 107 +1）。
+- 变异：`mut_acp_claimed_turn_wire.py` M1–M9 全判别（错事件名、去所有权门、去 turn/end 观察、去回合号门、去换回合清终局、Take 不摘表、卸载不摘订阅+去 `_disposed`、结算丢 turnEnd、End 不摘表）；M4 的 R4 同因 collateral 按实测入账。七份既有脚本基线 443 → 455 后复跑全判别：ownership M1 补进本刀冒充判据，agent_error_wire M3 锚点因结算段插入而收窄到单行 `Take`。差异账更新 N008（accepted）decision，不新增同题条目。
+- 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配且补直接判据）；或回 base bundle 插件表升级 profile 全量等价；或转 `AcpSession` 类本体 / `install()` 全量等价；或转其他 B5 端到端缺口。六条 `ctx.on(...)` 桥边至此全部有真 wire 消费者。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

@@ -992,6 +992,198 @@ public sealed class AcpProcessHostTests
         }
     }
 
+    /// <summary>§1063：真 claim 载荷；runtime 只按会话与 turn 归属，消息内容不参与归属。</summary>
+    private static UserMessage ClaimMessage() =>
+        new(new MessageId("m-claim"), [new TextBlock("go")], UserMessageSource.Instance);
+
+    private static void EmitClaim(Context ctx, IAgent agent, long turn) =>
+        AgentEvents.For(ctx, agent).EmitNamed(
+            AgentInboxEvents.Claimed,
+            new AgentInboxClaimedPayload { Agent = agent, Message = ClaimMessage(), Turn = turn });
+
+    private static void EmitTurnEnd(Context ctx, object? session, long turn, TurnEndReason reason) =>
+        ctx.Emit(SessionStore.EventEvent, session!, new TurnEndEvent(turn, reason));
+
+    [Fact]
+    public async Task AClaimedTurnEndSetsTheWireStopReasonThroughRealEvents()
+    {
+        var ctx = MakeContext();
+        IAgent? agent = null;
+        object? session = null;
+        AcpPromptExecutor executor = (_, _, _) =>
+        {
+            EmitClaim(ctx, agent!, 42);
+            EmitTurnEnd(ctx, session, 42, new MaxTokensTurnEnd());
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(PromptExecutor: executor));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            agent = new CancelRecordingAgent(id, ctx,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("claim-end", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "claim-end");
+            Assert.Equal("max_tokens", response["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AnEndFromAnotherTurnNeverSettlesThePrompt()
+    {
+        var ctx = MakeContext();
+        IAgent? agent = null;
+        object? session = null;
+        AcpPromptExecutor executor = (_, _, _) =>
+        {
+            EmitClaim(ctx, agent!, 42);
+            EmitTurnEnd(ctx, session, 43, new MaxTokensTurnEnd());
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(PromptExecutor: executor));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            agent = new CancelRecordingAgent(id, ctx,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("claim-other-turn", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "claim-other-turn");
+            Assert.Equal("end_turn", response["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AClaimFromAnUnownedImpostorNeverBindsThePromptTurn()
+    {
+        var ctx = MakeContext();
+        IAgent? impostor = null;
+        object? session = null;
+        AcpPromptExecutor executor = (_, _, _) =>
+        {
+            EmitClaim(ctx, impostor!, 42);
+            EmitTurnEnd(ctx, session, 42, new MaxTokensTurnEnd());
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(PromptExecutor: executor));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var owned = new CancelRecordingAgent(id, ctx,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(owned, owner: null);
+            impostor = new CancelRecordingAgent(id, ctx,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            Assert.NotSame(owned, impostor);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("claim-impostor", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "claim-impostor");
+            Assert.Equal("end_turn", response["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ALateClaimAndEndAfterSettlementNeverStrikeTheNextPrompt()
+    {
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            PromptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn"))));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var agent = new CancelRecordingAgent(id, ctx,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            var session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("claim-first", "session/prompt", PromptParams(sessionId)));
+            var first = await WaitForResponseAsync(output, "claim-first");
+            Assert.Equal("end_turn", first["result"]!["stopReason"]!.GetValue<string>());
+
+            // 上一条已结算；迟到的 claim/end 没有在途 prompt 可认领。
+            EmitClaim(ctx, agent, 42);
+            EmitTurnEnd(ctx, session, 42, new MaxTokensTurnEnd());
+
+            input.Feed(Request("claim-second", "session/prompt", PromptParams(sessionId)));
+            var second = await WaitForResponseAsync(output, "claim-second");
+            Assert.Equal("end_turn", second["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AClaimAfterBridgeDisposeIsIgnored()
+    {
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output);
+        await host.DisposeAsync();
+
+        var id = new SessionId("disposed-claim");
+        var agent = new CancelRecordingAgent(id, ctx,
+            new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+        try
+        {
+            host.Runtime.ClaimedTurns.Begin(id.ToString());
+            EmitClaim(ctx, agent, 42);
+
+            Assert.False(host.Runtime.ClaimedTurns.IsClaimed(id.ToString()));
+        }
+        finally
+        {
+            host.Runtime.ClaimedTurns.End(id.ToString());
+            detach();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     private static LlmModelInfo ImageModel(params ModelModality[] modalities) =>
         new()
         {
