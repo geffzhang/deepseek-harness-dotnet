@@ -3772,3 +3772,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - “开始”可见性必须与“可放行”同一时刻建立。假接缝若在工具建立闸门之前就把 id 放进 `Starts()`，调用方按 `Starts()` 立刻 `Release(id)` 会漏放，工具永久等待，最后只表现为 `Bounded` 超时。修法是让工具在锁内注册闸门后再回调接缝记 `Starts()`，不要靠测试多睡几毫秒。
 - 固定 LLM 回放流要按会话身份分叉：子代理提交后 `NotifySettlement` 会 `Followup` 唤醒父代理，若父代理也回放“调用 structured_output 工具”这一条流，而该工具只注册在子代理作用域，驱动器会在一回合内反复重试同一个不存在的工具（实测 step 到 16537）。夹具里父代理应给终止文本；这是夹具现实性问题，不是产品调度器缺陷。
 - `--blame-hang` 报的“发生崩溃时运行的测试”只是活动快照，不等于根因。要看 dump 里的托管栈**参数**：`step=0x4099` 这样的异常大值直接指向单回合内的重试循环；只读测试名会把排障方向带偏。
+
+### §1058 空闲取消要有真消费者与顺序锚点（2026-12-14）
+
+- handler 已有“无活跃 prompt 就委托自主取消”的规则，不等于生产路径接了真代理。带回调的 `Register`/`Host` 重载此前只有测试调用，进程装配仍走无回调构造；判据必须钉在 `AcpProcessHost → AcpBridgeRuntime → AcpBridgeHost → handler` 的完整链路上，每一层漏传都要有一条变异能咬住。
+- 上游 `AcpSession.cancel()` 在无 in-flight prompt 时调 `agent.cancel({ kind: 'user' })`。判据不能只断言“Cancel 被调用过”，还要断言具体到 `UserAgentCancel`；否则把 cause 换成 hook/parent 也会假绿。
+- 未知会话的 no-op 要造“AgentRegistry 里有这个 id、AcpSessionRegistry 里没有”的形态。若只在注册表里放另一个已知代理，删掉 `registry.Contains` 门时真代理根本不会被找到，判据会假绿。
+- JSON-RPC 通知没有响应帧，而 `AcpStdioBridge.DrainAsync()` 只快照调用当时已挂上的 pending task。要证明通知已处理，必须在同一输入流里后随一个有响应的请求（如 `initialize`），等它的响应帧出现后再断言；否则变异会在通知尚未分派时提前断言通过。
+- 活跃 prompt 分支的变异会让 T2592/T403 与新增 wire 判据同因红；会话登记门的变异会让 T288 与新增 wire 判据同因红。collateral 按实测红集写进 expected，不能因为“老判据也红了”就误判为新缺口。
+- 差异账更新既有条目（N038）而不是新增同题条目；原 decision 的“real Agent composition remains out of scope”边界被本片收口时，要保留历史描述并在其后追加收口说明，不能整字段覆盖成一句新结论。

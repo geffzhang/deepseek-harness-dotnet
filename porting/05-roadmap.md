@@ -59617,3 +59617,11 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 落点：`AcpProcessHost` 传真 `Session.RequestHeader()`；runtime/bridge/handler 接 `loggedRequestHeader`；resume 用 `Restore(logged, control.Snapshot())` 写回控制器。判据 3 条真 wire（`Dsh.Acp.Tests` 403 → 406），变异 M1057-A…E ALL DISCRIMINATING。
 - 门禁：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10699 通过 / 14 跳过 / 1 失败（总计 10714）**（76 工程中 4 个 helper 无汇总；`Dsh.AgentLoop.Tests` 803，三次复跑稳定且正常退出），唯一失败仍是预存红 Architecture 反射护栏；Desktop.Host T2597 本轮未复现。`Dsh.Acp.Tests` 406/406、`Dsh.Sdk.Client.Tests` 77 通过 / 1 跳过；无 TIMEOUT、无拦截尾行。较 §1056 净增 9 通过、少 1 失败 = 本刀 +3 + AgentLoop 夹具修复 +5 + Desktop.Host 恢复 +1/-1。
 - 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（仍先闭合 agent-loop 装配）；或继续 N016 余下的真实会话表、handler 业务与 subagents 完整契约；或回 base bundle 插件表升级 profile 全量等价。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1058 ACP 空闲取消接真 AgentRegistry（2026-12-14）
+
+- 用户继续下一刀。按上游 `AcpSession.cancel()` 核对：有活跃 prompt 只取消 prompt，无 prompt 才 `agent.cancel({ kind: 'user' })`；本仓 handler 规则已在，但进程装配仍走无回调构造，是生产孤岛。
+- 落点：`AcpProcessHost` 传真 `AgentRegistry.Get(id)?.Cancel(new UserAgentCancel())`；`AcpBridgeRuntime` 增 `cancelAutonomousWork`，`AcpBridgeHost` 无回调构造增 `idleCancellation`（带必填回调重载与 null 守卫不变）。判据 3 条真 wire（`Dsh.Acp.Tests` 406 → 409），变异 M1058-A…F ALL DISCRIMINATING。
+- 门禁：冷构建 0/0；全量 72 个有汇总工程 10702/14/1（总 10717，4 helper 无汇总；AgentLoop 803、ACP 409、Desktop.Host 107、Sdk.Client 77/1 Skip），唯一失败仍是预存 Architecture 反射护栏；日志无 TIMEOUT，stderr 一条非阻断 `Sandbox Intercept Info`。较 §1057 净增 3 = 本刀新增三条判据。
+- 差异账更新既有 N038（resolved）的 decision/test，不新增重复条目；C409/N008 边界不变。
+- 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配）；或继续 N016 余下的真实会话表、handler 业务与 subagents 完整契约；或回 base bundle 插件表升级 profile 全量等价。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

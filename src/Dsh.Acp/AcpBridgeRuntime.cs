@@ -59,6 +59,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="modelControlFactory">按会话取路由控制器的宿主接缝；缺席时无人渲染 persona。</param>
     /// <param name="configOptionsFactory">session/new 的标准配置选项来源；缺席时回空数组。</param>
     /// <param name="loggedRequestHeader">session/resume 读已落盘请求头的宿主接缝；缺席时沿用旧的内存快照。</param>
+    /// <param name="cancelAutonomousWork">无活跃 prompt 时取消会话自主工作的宿主接缝；缺席时无人取消。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -75,7 +76,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         Func<ModelSelection, string?>? personaRenderer = null,
         Func<string, AcpModelControl>? modelControlFactory = null,
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
-        Func<string, EpochHeader?>? loggedRequestHeader = null)
+        Func<string, EpochHeader?>? loggedRequestHeader = null,
+        Action<string>? cancelAutonomousWork = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(sessionUpdateSink);
@@ -102,7 +104,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             sessionListPageSize: sessionListPageSize,
             personaRenderer: personaRenderer,
             modelControlFactory: modelControlFactory,
-            loggedRequestHeader: loggedRequestHeader);
+            loggedRequestHeader: loggedRequestHeader,
+            idleCancellation: cancelAutonomousWork);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(

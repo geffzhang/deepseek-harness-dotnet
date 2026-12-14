@@ -87,12 +87,13 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<IReadOnlyList<string>, Task>? descendantDrainer = null,
         Func<Task>? deliveryDrainer = null,
         int sessionListPageSize = AcpSessionList.DefaultPageSize,
-        Func<string, EpochHeader?>? loggedRequestHeader = null)
+        Func<string, EpochHeader?>? loggedRequestHeader = null,
+        Action<string>? idleCancellation = null)
         : this(
-            input, output, new AutonomousCancellation(null), imagePromptEnabled, configOptionsFactory,
-            modelControlFactory, promptExecutor, closeFlusher, realPath, admissionServices,
-            isLiveElsewhere, mcpMounter, personaRenderer, sessionDisposer, descendantDrainer,
-            deliveryDrainer, sessionListPageSize, loggedRequestHeader)
+            input, output, new AutonomousCancellation(idleCancellation), imagePromptEnabled,
+            configOptionsFactory, modelControlFactory, promptExecutor, closeFlusher, realPath,
+            admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionDisposer,
+            descendantDrainer, deliveryDrainer, sessionListPageSize, loggedRequestHeader)
     {
     }
 

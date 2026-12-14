@@ -229,6 +229,117 @@ public sealed class AcpProcessHostTests
         Assert.Contains("agents service", missingAgents.Message);
     }
 
+    [Fact]
+    public async Task IdleCancelReachesTheRegisteredAgentThroughTheProcessHost()
+    {
+        var ctx = MakeContext();
+        var cancelled = new TaskCompletionSource<AgentCancelCause>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output);
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var agent = new CancelRecordingAgent(new SessionId(sessionId), ctx, cancelled);
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+
+            input.Feed(Notification("session/cancel", new JsonObject { ["sessionId"] = sessionId }));
+
+            var cause = await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsType<UserAgentCancel>(cause);
+            Assert.Empty(Frames(output.ToArray()));
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task UnknownSessionCancelNeverReachesAnyRegisteredAgent()
+    {
+        var ctx = MakeContext();
+        var cancelled = new TaskCompletionSource<AgentCancelCause>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output);
+        Action? detach = null;
+        try
+        {
+            // 代理注册表里有这个 id，但 ACP 会话注册表没有；桥的 Contains 门必须先挡掉。
+            var agent = new CancelRecordingAgent(new SessionId("gone"), ctx, cancelled);
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+
+            input.Feed(Notification("session/cancel", new JsonObject { ["sessionId"] = "gone" }));
+            // 通知没有响应帧；后随请求是顺序锚点，保证取消已经分派完。
+            input.Feed(Request("probe-unknown", "initialize", new JsonObject { ["protocolVersion"] = 0 }));
+            var probe = await WaitForResponseAsync(output, "probe-unknown");
+
+            Assert.Equal(1, probe["result"]!["protocolVersion"]!.GetValue<int>());
+            Assert.False(cancelled.Task.IsCompleted);
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ActivePromptCancelDoesNotAlsoCancelTheRegisteredAgent()
+    {
+        var ctx = MakeContext();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource<AgentCancelCause>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        AcpPromptExecutor executor = async (_, _, token) =>
+        {
+            started.TrySetResult();
+            var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = token.Register(() => released.TrySetResult());
+            await released.Task;
+            return new AcpPromptResult("cancelled");
+        };
+
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(PromptExecutor: executor));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var agent = new CancelRecordingAgent(new SessionId(sessionId), ctx, cancelled);
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+
+            input.Feed(Request("p-active", "session/prompt", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["prompt"] = new JsonArray(
+                    new JsonObject { ["type"] = "text", ["text"] = "hello" }),
+            }));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            input.Feed(Notification("session/cancel", new JsonObject { ["sessionId"] = sessionId }));
+            var response = await WaitForResponseAsync(output, "p-active");
+            await host.Runtime.Host.DrainAsync();
+
+            Assert.Equal("cancelled", response["result"]!["stopReason"]!.GetValue<string>());
+            Assert.False(cancelled.Task.IsCompleted);
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     private static LlmModelInfo ImageModel(params ModelModality[] modalities) =>
         new()
         {
@@ -333,6 +444,14 @@ public sealed class AcpProcessHostTests
         {
             ["jsonrpc"] = "2.0",
             ["id"] = id,
+            ["method"] = method,
+            ["params"] = parameters,
+        }.ToJsonString() + "\n";
+
+    private static string Notification(string method, JsonObject parameters) =>
+        new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
             ["method"] = method,
             ["params"] = parameters,
         }.ToJsonString() + "\n";
@@ -881,5 +1000,38 @@ public sealed class AcpProcessHostTests
             await host.DisposeAsync();
             await ctx.Fiber.DisposeAsync();
         }
+    }
+
+    private sealed class CancelRecordingAgent(
+        SessionId id,
+        Context context,
+        TaskCompletionSource<AgentCancelCause> cancelled) : IAgent
+    {
+        public SessionId Id { get; } = id;
+        public AgentOptions Options { get; } = new();
+        public Session Session { get; } = Session.Create(id);
+        public IInbox Inbox => throw new NotSupportedException("cancel double holds no inbox");
+        public AgentStatus Status => AgentStatus.Idle;
+        public Context Ctx { get; } = context;
+
+        public void Cancel(AgentCancelCause cause, CancelOptions? options = null) =>
+            cancelled.TrySetResult(cause);
+
+        public Task WhenIdleAsync() => Task.CompletedTask;
+
+        public Task<T> RunMaintenanceAsync<T>(Func<CancellationToken, Task<T>> task) =>
+            throw new NotSupportedException("cancel double runs no maintenance");
+
+        public void Send(UserMessage message, InboxTarget target, bool wakeup) =>
+            throw new NotSupportedException("cancel double sends no message");
+
+        public void Followup(UserMessage message) =>
+            throw new NotSupportedException("cancel double schedules no followup");
+
+        public void Steer(UserMessage message) =>
+            throw new NotSupportedException("cancel double steers no turn");
+
+        public void Inject(UserMessage message) =>
+            throw new NotSupportedException("cancel double injects no context");
     }
 }

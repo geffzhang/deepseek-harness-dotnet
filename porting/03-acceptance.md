@@ -12243,3 +12243,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：`mut_acp_resume_logged_header.py` M1057-A…E ALL DISCRIMINATING，按锚点恢复、重编复绿。E 首轮 `_ = selection` 撞上 lambda 的 `_` 取消令牌参数成 INVALID_BUILD，改 `GC.KeepAlive(selection)` 后转红；E 的 T347/T349/T350 是“不写回控制器”的同一因 collateral，已补进 expected。
 - **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10699 通过 / 14 跳过 / 1 失败（总计 10714）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 803，修复夹具后连跑三次 803/803 且汇总后正常退出，无 `EXIT=124`），唯一失败仍是预存红 Architecture 反射护栏；Desktop.Host T2597 本轮未复现（107/107），不归因本刀。`Dsh.Acp.Tests` 406/406、`Dsh.Sdk.Client.Tests` 77 通过 / 1 跳过；日志无 TIMEOUT、无拦截尾行。较 §1056（10690 通过 / 14 跳过 / 2 失败）净增 9 通过、少 1 失败：本刀 +3 ACP 判据，AgentLoop 夹具竞态修复后从 798 回到 803（+5），Desktop.Host 预存红本轮恢复（+1/-1）。
 - **边界**：本片只闭合 resume 的**控制器选择**一格，不等于 `agents.create`/`agents.resume` 工厂、`session.ts` 的 AcpSession 类本体、`install()` 或 prompt 执行已落地。`AcpSelectionStore` 仍服务未接宿主委托的直接桥重载；差异账新增 **C417 accepted**，N008 原 decision 逐字保留后追加 §1057 复核句，C409 薄入口边界不变。
+
+## §1058 ACP 空闲取消接真 AgentRegistry（2026-12-14）
+
+用户「继续下一刀」。上游 `packages/acp/acp/src/session.ts::cancel` 在有 in-flight prompt 时只取消 prompt，没 prompt 才 `agent.cancel({ kind: 'user' })`。本仓 handler 早有这条分支，但 `AcpBridgeHost` 的带回调重载没有生产消费者：进程路径走无回调构造，空闲 `session/cancel` 只能 no-op。
+
+- **生产落点**：`AcpProcessHost` 把 `id => agents.Get(new SessionId(id))?.Cancel(new UserAgentCancel())` 经 `AcpBridgeRuntime`（新增 `cancelAutonomousWork`）与 `AcpBridgeHost`（无回调构造新增 `idleCancellation`，带必填回调重载与 null 守卫保持不变）接到 `AcpBridgeHandlers.session/cancel`。未知 ACP 会话仍被 `registry.Contains` 前置挡掉，活跃 prompt 仍只走 `AcpPromptCancellation.TryCancel`。
+- **判据**：`AcpProcessHostTests` +3 真 wire（空闲会话取消把 `UserAgentCancel` 送到真登记的 `IAgent`；AgentRegistry 有代理但 ACP 会话表没有时不触达；活跃 prompt 取消返回 `cancelled` 且不误触代理）。`Dsh.Acp.Tests` **406 → 409/409**。
+- **变异**：`mut_acp_cancel_autonomous.py` M1058-A…F ALL DISCRIMINATING：A/B/C 分别咬 ProcessHost 不传、runtime 不传、bridge 构造吞掉回调；D 咬 cancel cause 用错；E/F 咬“活跃 prompt 也自主取消”与“去掉会话登记门”。E 的同因 collateral 含 T2592 与 T403，F 含 T288，按实测写进 expected；全部按锚点恢复、重编复绿。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10702 通过 / 14 跳过 / 1 失败（总计 10717）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 803/803、`Dsh.Acp.Tests` 409/409、`Dsh.Desktop.Host.Tests` 107/107、`Dsh.Sdk.Client.Tests` 77 通过 / 1 跳过），唯一失败仍是预存红 `ReflectionConfinementTests.OnlyTheAllowedSourceAssembliesUseReflection`；日志无 TIMEOUT，stderr 一条非阻断 `Sandbox Intercept Info`（probe.invalid:80），不是验收拦截尾行。较 §1057（10699/14/1）净增 3 通过，正是本刀新增的三条判据。
+- **边界**：本片只接空闲取消一条路径，不等于 `agentOptions` 交给 `agents.create`/`resume` 工厂，也不等于 agent factory/session.ts 类本体/install() 全量等价。差异账更新既有 **N038 resolved**（原边界“real Agent composition remains out of scope”已被本片收口），不新增重复条目；N008/C409 边界不变，§1038/§1039 桌面仍 PENDING。
