@@ -3,6 +3,7 @@ namespace Dsh.Acp;
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Dsh.AgentLoop;
+using Dsh.Session;
 
 /// <summary>
 /// 把最小会话注册表挂到 ACP handler 表的四格（上游 <c>index.ts:384-391</c> 的子集）。
@@ -35,12 +36,14 @@ public static class AcpBridgeHandlers
         Func<string, bool>? isLiveElsewhere = null,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
         Func<ModelSelection, string?>? personaRenderer = null,
-        int sessionListPageSize = AcpSessionList.DefaultPageSize)
+        int sessionListPageSize = AcpSessionList.DefaultPageSize,
+        Func<string, EpochHeader?>? loggedRequestHeader = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
             promptExecutor, sessionUpdateSink, closeFlusher, realPath, admissionServices,
-            isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize);
+            isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
+            loggedRequestHeader);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -59,13 +62,15 @@ public static class AcpBridgeHandlers
         Func<string, bool>? isLiveElsewhere = null,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
         Func<ModelSelection, string?>? personaRenderer = null,
-        int sessionListPageSize = AcpSessionList.DefaultPageSize)
+        int sessionListPageSize = AcpSessionList.DefaultPageSize,
+        Func<string, EpochHeader?>? loggedRequestHeader = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
             table, registry, cancelAutonomousWork, imagePromptEnabled, configOptionsFactory,
             modelControlFactory, promptExecutor, sessionUpdateSink, closeFlusher, realPath,
-            admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize);
+            admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
+            loggedRequestHeader);
     }
 
     private static Registration RegisterCore(
@@ -83,7 +88,8 @@ public static class AcpBridgeHandlers
         Func<string, bool>? isLiveElsewhere,
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter,
         Func<ModelSelection, string?>? personaRenderer,
-        int sessionListPageSize)
+        int sessionListPageSize,
+        Func<string, EpochHeader?>? loggedRequestHeader)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -216,7 +222,15 @@ public static class AcpBridgeHandlers
             var sessionId = RequireString(parameters, "sessionId");
             var control = modelControlFactory?.Invoke(sessionId);
             var savedSelection = selections.Get(sessionId);
-            if (control is not null && savedSelection is not null) control.Selection.Current = savedSelection;
+            if (control is not null)
+            {
+                // 上游 AcpSession.create 的 setup 用 selectionFor(agent.session.requestHeader(),
+                // fallbackSelection) 重建控制器；没有已落盘请求头时才退回部署配置。
+                var selection = loggedRequestHeader is null
+                    ? savedSelection
+                    : AcpSessionSelection.Restore(loggedRequestHeader(sessionId), control.Snapshot());
+                if (selection is not null) control.Selection.Current = selection;
+            }
             if (!registry.TryBeginResume(sessionId))
             {
                 throw AcpProtocolError.InvalidParams($"session is already active: {sessionId}");

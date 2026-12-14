@@ -59610,3 +59610,10 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 落点：`ToAgentOptions()`（缺席为 null、空串保留）、`AcpProfileConfig.AgentOptions`、`InitialSelection` 复用纯规则、`AcpProcessHost` 先读 agentOptions 再取初始路由。判据 5 条（`Dsh.Acp.Tests` 398 → 403），变异 M1056-A…G ALL DISCRIMINATING。
 - 门禁：冷构建 0/0；全量 72 个有汇总工程 10690/14/2（总 10706，4 helper 无汇总，AgentLoop 798，两条预存红未变，无 TIMEOUT/阻断拦截尾行），§1056 无连锁红。差异账新增 C416（accepted），C415 原 decision 保留后追加复核句。
 - 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配）；或回 base bundle 插件表升级 profile 全量等价；或转其他 B5 端到端缺口。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1057 ACP resume 从已落盘请求头恢复路由（2026-12-14）
+
+- 用户继续下一刀。先做 §198 判重与 §356 输入面检查：`AcpSessionSelection.Restore` 是纯规则孤岛，T347–T350 是内存快照，二者都不是上游 `bridge.spec.ts:302/317` 的“读已落盘头”观察点；`SessionStore` 已是进程宿主强依赖，不是新造服务。
+- 落点：`AcpProcessHost` 传真 `Session.RequestHeader()`；runtime/bridge/handler 接 `loggedRequestHeader`；resume 用 `Restore(logged, control.Snapshot())` 写回控制器。判据 3 条真 wire（`Dsh.Acp.Tests` 403 → 406），变异 M1057-A…E ALL DISCRIMINATING。
+- 门禁：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10699 通过 / 14 跳过 / 1 失败（总计 10714）**（76 工程中 4 个 helper 无汇总；`Dsh.AgentLoop.Tests` 803，三次复跑稳定且正常退出），唯一失败仍是预存红 Architecture 反射护栏；Desktop.Host T2597 本轮未复现。`Dsh.Acp.Tests` 406/406、`Dsh.Sdk.Client.Tests` 77 通过 / 1 跳过；无 TIMEOUT、无拦截尾行。较 §1056 净增 9 通过、少 1 失败 = 本刀 +3 + AgentLoop 夹具修复 +5 + Desktop.Host 恢复 +1/-1。
+- 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（仍先闭合 agent-loop 装配）；或继续 N016 余下的真实会话表、handler 业务与 subagents 完整契约；或回 base bundle 插件表升级 profile 全量等价。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

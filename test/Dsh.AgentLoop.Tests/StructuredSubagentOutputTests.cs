@@ -342,6 +342,19 @@ public sealed class StructuredSubagentOutputTests
     {
         public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)
         {
+            // 子代理结算会 Followup 唤醒父代理（SubagentRuntime.NotifySettlement）。
+            // 父代理没有 structured_output 工具，若也回放"提交工具调用"这条固定流，
+            // 驱动器会在同一回合里不断重试同一个不存在的工具（实测 step 到 16537）。
+            // 本夹具只关心子代理的提交，所以父代理给一条终止文本，让结算真的收口。
+            if (string.Equals(options.SessionId, "parent", StringComparison.Ordinal))
+            {
+                yield return new BlockStartChunk(0, "text");
+                yield return new TextDeltaChunk(0, "parent settled");
+                yield return new BlockEndChunk(0, new TextBlock("parent settled"));
+                yield return new FinishChunk(StopFinish.Instance);
+                yield break;
+            }
+
             if (!submit)
             {
                 yield return new BlockStartChunk(0, "text");

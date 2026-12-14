@@ -58,6 +58,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="personaRenderer">acp-app 的 persona 模板渲染器；没有路由时不产出块。</param>
     /// <param name="modelControlFactory">按会话取路由控制器的宿主接缝；缺席时无人渲染 persona。</param>
     /// <param name="configOptionsFactory">session/new 的标准配置选项来源；缺席时回空数组。</param>
+    /// <param name="loggedRequestHeader">session/resume 读已落盘请求头的宿主接缝；缺席时沿用旧的内存快照。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -73,7 +74,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         int sessionListPageSize = AcpSessionList.DefaultPageSize,
         Func<ModelSelection, string?>? personaRenderer = null,
         Func<string, AcpModelControl>? modelControlFactory = null,
-        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null)
+        Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
+        Func<string, EpochHeader?>? loggedRequestHeader = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(sessionUpdateSink);
@@ -99,7 +101,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
                 : owned => DrainOwnedAgents(owned, agentOf, drainDescendants),
             sessionListPageSize: sessionListPageSize,
             personaRenderer: personaRenderer,
-            modelControlFactory: modelControlFactory);
+            modelControlFactory: modelControlFactory,
+            loggedRequestHeader: loggedRequestHeader);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(

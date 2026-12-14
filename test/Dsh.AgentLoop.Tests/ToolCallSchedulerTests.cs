@@ -695,8 +695,8 @@ public sealed class ToolCallSchedulerTests
             Assert.Equal(expectedStarts, starts.Length);
 
             // 正对照：放行之后整组跑完，三条结果按模型序落盘。
-            // ⚠️ FakeTool.Release 对还没建立闸门的 id 什么也不做，所以必须
-            // 按「真的开始了」逐条放行，不能一次把三条全放掉（第三条会被漏掉 ⇒ TIMEOUT）。
+            // ⚠️ Starts() 现在由 FakeTool 在闸门建好后回调，按它逐条放行不会丢；
+            // 仍然逐条等「真的开始了」，让正对照和 cap=2/1/2 的起飞条数钉在同一观察点上。
             for (var index = 1; index <= 3; index++)
             {
                 var id = $"{prefix}{index}";
@@ -889,17 +889,22 @@ public sealed class ToolCallSchedulerTests
     private static async Task<bool> Bounded(Task<bool> run)
     {
         // ⚠️ **`WhenAny` 在多个任务都已结束时返回哪个没有保证。**
-        //    原版直接 `WhenAny(run, Delay(5s))` 再断言 `Same(run, winner)`——
-        //    当 `run` **已经完成**时，`WhenAny` 可能返回那个已完成的 Delay ⇒ 断言红，
-        //    而 `run` 本身完全正常（§626 第 468 次整份里红过一次，
-        //    失败点在 `Assert.Same` 而不是任何 cap 断言——`cap=1` 的语义一直是对的）。
+        //    原版直接 `WhenAny(run, Delay(5s))` 再断言 `Same(run, winner)`：
+        //    `run` 可能在 `IsCompleted` 检查之后、注册 WhenAny 之前完成，
+        //    此时 Delay 也可能先被选中 ⇒ 断言红，而 `run` 本身完全正常。
+        //    §1057 第 1057b 次整份里那条 5 秒红就出在这里。
         //
-        //    修法：**先看它是不是已经完成了**。这条短路不改变"有界"这个性质，
-        //    它只是把"已经完成"从竞态里拿出来。
-        if (!run.IsCompleted)
+        //    修法：**Delay 赢了也不能立刻判红**，要再看一次 `run` 是否已经完成；
+        //    只有它真的还没完成才算超时。这样既保留"有界"性质，又不制造假红。
+        if (run.IsCompleted)
         {
-            var winner = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(5)));
-            Assert.Same(run, winner);
+            return await run;
+        }
+
+        var winner = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(5)));
+        if (!ReferenceEquals(winner, run) && !run.IsCompleted)
+        {
+            Assert.Fail("Bounded: 调度任务 5 秒内没有完成");
         }
 
         return await run;
@@ -971,7 +976,8 @@ public sealed class ToolCallSchedulerTests
         /// <param name="name">工具名。</param>
         /// <param name="parallel">是否并行安全。</param>
         /// <returns>那个工具。</returns>
-        public FakeTool Gated(string name, bool parallel) => new(name, parallel, gated: true, execute: null);
+        public FakeTool Gated(string name, bool parallel) =>
+            new(name, parallel, gated: true, execute: null, onStarted: id => Seam.MarkStarted(id));
 
         /// <summary>造一个"立刻完成"的工具。</summary>
         /// <param name="name">工具名。</param>
@@ -979,7 +985,7 @@ public sealed class ToolCallSchedulerTests
         /// <param name="execute">跑一次（参数里的 <c>id</c> 进去，文本出来）。</param>
         /// <returns>那个工具。</returns>
         public FakeTool Immediate(string name, bool parallel, Func<string, string> execute) =>
-            new(name, parallel, gated: false, execute: execute);
+            new(name, parallel, gated: false, execute: execute, onStarted: id => Seam.MarkStarted(id));
 
         /// <summary>调度一批调用（在测试线程上跑，判据从外面放行闸门）。</summary>
         /// <param name="calls">调用，按模型顺序。</param>
@@ -1037,11 +1043,17 @@ public sealed class ToolCallSchedulerTests
     /// <param name="parallel">是否并行安全。</param>
     /// <param name="gated">是否要等放行。</param>
     /// <param name="execute">立刻完成的工具怎么跑。</param>
-    private sealed class FakeTool(string name, bool parallel, bool gated, Func<string, string>? execute)
+    private sealed class FakeTool(
+        string name,
+        bool parallel,
+        bool gated,
+        Func<string, string>? execute,
+        Action<string>? onStarted = null)
     {
         private readonly Lock _gate = new();
         private readonly Dictionary<string, TaskCompletionSource> _gates = new(StringComparer.Ordinal);
         private readonly List<string> _started = [];
+        private readonly Action<string>? _onStarted = onStarted;
 
         /// <summary>工具名。</summary>
         public string Name { get; } = name;
@@ -1087,6 +1099,9 @@ public sealed class ToolCallSchedulerTests
                     _started.Add(id);
                 }
 
+                // 把"可放行"这件事同步告诉接缝：调用方看到 Starts() 之后，
+                // Release(id) 必须已经找得到闸门（§1057 后的竞态修补）。
+                _onStarted?.Invoke(id);
                 return execute!(id);
             }
 
@@ -1096,6 +1111,10 @@ public sealed class ToolCallSchedulerTests
                 _gates[id] = gate;
                 _started.Add(id);
             }
+
+            // 先注册闸门，再让接缝记下"开始了"。否则测试按 Starts() 立刻
+            // Release(id) 时，_gates[id] 可能还没建好，放行就丢了，工具永远等下去。
+            _onStarted?.Invoke(id);
 
             await gate.Task;
             return $"done-{id}";
@@ -1159,6 +1178,20 @@ public sealed class ToolCallSchedulerTests
             lock (_gate)
             {
                 _ = _tools.RemoveAll(existing => existing.Name == name);
+            }
+        }
+
+        /// <summary>工具已经把闸门建好、可以放行了；由 <see cref="FakeTool"/> 回调。</summary>
+        /// <param name="id">参数里的 id。</param>
+        /// <remarks>
+        /// ⚠️ 不能在 <see cref="DispatchAsync"/> 里提前记：那时工具还没建立闸门，
+        /// 调用方按 <see cref="Starts"/> 立刻 <c>Release(id)</c> 会漏放，整条调度永久挂住。
+        /// </remarks>
+        public void MarkStarted(string id)
+        {
+            lock (_gate)
+            {
+                _started.Add(id);
             }
         }
 
@@ -1238,11 +1271,8 @@ public sealed class ToolCallSchedulerTests
 
             var tool = Find(run.Execution.Name);
             var id = IdOf(run.Execution.Arguments);
-            lock (_gate)
-            {
-                _started.Add(id);
-            }
-
+            // 这里只负责把调用交给工具；"开始了"由 FakeTool 在闸门建好后回调 MarkStarted，
+            // 避免调用方按 Starts() 立刻 Release 时闸门还没注册。
             var text = await tool.RunAsync(id).ConfigureAwait(false);
             return new ToolSchedulerStep.PostResult(
                 run,

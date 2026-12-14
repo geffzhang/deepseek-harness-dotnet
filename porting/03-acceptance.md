@@ -12233,3 +12233,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：`mut_acp_agent_options_projection.py` M1056-A…G ALL DISCRIMINATING，按锚点恢复、重编复绿。首轮 E 的 expected 多列了一条不受 `InitialSelection` 变异影响的 `AgentOptions` 判据，按实测收敛；解析正则首轮把测试名截成 `Dsh.Acp.Tests..Class` 造成假 missed，修正后重跑全绿。
 - **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10690 通过 / 14 跳过 / 2 失败（总计 10706）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 798、无 `EXIT=124`），两条失败仍是预存红 Architecture 反射护栏与 Desktop.Host T2597，无 §1056 连锁红；`Dsh.Acp.Tests` 403/403、`Dsh.Sdk.Client.Tests` 77 通过 / 1 跳过；日志无 TIMEOUT，stderr 仅有一条非阻断 `Sandbox Intercept Info`（probe.invalid:80），不是验收拦截尾行。较 §1055（10685 通过 / 14 跳过）净增 5，正是本刀新增的 5 条判据。
 - **边界**：`agentOptions` 只作为 Profile→默认控制器路由的同源输入，尚未交给 `agents.create`/`agents.resume` 工厂；会话仍由 ACP 注册表与宿主 `promptExecutor` 驱动。`agentOptions` 其余字段、`session-title-llm disabled`、`hmr disabled` 与整张 base bundle 插件表仍按 C409 薄入口边界。差异账新增 **C416 accepted**，C415 原 decision 逐字保留后追加 §1056 复核句，C409 不变。
+
+## §1057 ACP session/resume 从已落盘请求头恢复路由（2026-12-14）
+
+用户「下一刀继续」。§198 判重确认：现有 `AcpSessionSelectionTests` 只钉纯函数，T347–T350 只钉桥内存 `AcpSelectionStore`；上游 `bridge.spec.ts:302/317` 的观察点是 resume 时读 `agent.session.requestHeader()`。输入面也已到位：`AcpProcessHost` 已强制依赖 `SessionStore`。本刀把纯规则孤岛接成真生产消费者。
+
+- **生产落点**：`AcpProcessHost` 把 `sessions.Get(new SessionId(id))?.RequestHeader()` 经 `AcpBridgeRuntime`/`AcpBridgeHost` 接到 handler；`session/resume` 先读新控制器的部署兜底快照，再调用 `AcpSessionSelection.Restore(logged, fallback)` 写回 `control.Selection.Current`。有头时恢复 provider/model 与显式推理强度；无头时退回部署默认；适配器物化标记那档不恢复。未提供委托的直接桥重载仍沿用内存快照，不冒充 agent factory 全量装配。
+- **判据**：`AcpProcessHostTests` +3 真 wire（有头恢复 `["logged","logged-model"]` + `low`、无头忽略内存快照回部署 `high`、适配器物化档恢复成 provider 默认空串）。`Dsh.Acp.Tests` **403 → 406/406**。
+- **变异**：`mut_acp_resume_logged_header.py` M1057-A…E ALL DISCRIMINATING，按锚点恢复、重编复绿。E 首轮 `_ = selection` 撞上 lambda 的 `_` 取消令牌参数成 INVALID_BUILD，改 `GC.KeepAlive(selection)` 后转红；E 的 T347/T349/T350 是“不写回控制器”的同一因 collateral，已补进 expected。
+- **门禁**：`Dsh.slnx` 冷构建 **0 警告 0 错误**；逐工程全量 **72 个有汇总工程 10699 通过 / 14 跳过 / 1 失败（总计 10714）**（76 工程中 4 个 TestSupport helper 无汇总；`Dsh.AgentLoop.Tests` 本轮 803，修复夹具后连跑三次 803/803 且汇总后正常退出，无 `EXIT=124`），唯一失败仍是预存红 Architecture 反射护栏；Desktop.Host T2597 本轮未复现（107/107），不归因本刀。`Dsh.Acp.Tests` 406/406、`Dsh.Sdk.Client.Tests` 77 通过 / 1 跳过；日志无 TIMEOUT、无拦截尾行。较 §1056（10690 通过 / 14 跳过 / 2 失败）净增 9 通过、少 1 失败：本刀 +3 ACP 判据，AgentLoop 夹具竞态修复后从 798 回到 803（+5），Desktop.Host 预存红本轮恢复（+1/-1）。
+- **边界**：本片只闭合 resume 的**控制器选择**一格，不等于 `agents.create`/`agents.resume` 工厂、`session.ts` 的 AcpSession 类本体、`install()` 或 prompt 执行已落地。`AcpSelectionStore` 仍服务未接宿主委托的直接桥重载；差异账新增 **C417 accepted**，N008 原 decision 逐字保留后追加 §1057 复核句，C409 薄入口边界不变。

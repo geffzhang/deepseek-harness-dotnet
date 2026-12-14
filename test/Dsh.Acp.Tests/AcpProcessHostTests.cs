@@ -83,6 +83,19 @@ public sealed class AcpProcessHostTests
     private static JsonObject? ById(IEnumerable<JsonObject> frames, string id) =>
         frames.FirstOrDefault(frame => frame["id"]?.GetValue<string>() == id);
 
+    private static async Task<JsonObject> WaitForResponseAsync(MemoryStream output, string id)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            var frame = ById(Frames(output.ToArray()), id);
+            if (frame is not null) return frame;
+            await Task.Delay(5);
+        }
+
+        throw new TimeoutException($"no response frame for {id}");
+    }
+
     private static AssistantMessageEvent AssistantEvent(string text) =>
         new(
             1, 1,
@@ -323,6 +336,80 @@ public sealed class AcpProcessHostTests
             ["method"] = method,
             ["params"] = parameters,
         }.ToJsonString() + "\n";
+
+    private static AcpModelControl NewRoutedControl(
+        ModelSelection selection,
+        params (string Provider, string Model)[] routes)
+    {
+        var available = routes.Length == 0
+            ? new[] { (Provider: "mock", Model: "mock") }
+            : routes;
+        return new AcpModelControl(
+            new AcpModelCatalog(
+                () => available.Select(route => new LlmProviderInfo(route.Provider, route.Provider)).ToArray(),
+                id => new ValueTask<IReadOnlyList<LlmModelInfo>>(
+                    available
+                        .Where(route => route.Provider == id)
+                        .Select(route => new LlmModelInfo
+                        {
+                            Provider = route.Provider,
+                            Id = route.Model,
+                            Name = route.Model,
+                        })
+                        .ToArray()),
+                requested => new ValueTask<LlmCallConfig>(new LlmCallConfig
+                {
+                    Provider = requested.Provider,
+                    Model = requested.Model,
+                    ReasoningEffort = requested.ReasoningEffort,
+                }),
+                (provider, model) => new ValueTask<LlmResolvedModelInfo>(
+                    new LlmResolvedModelInfo
+                    {
+                        Provider = provider,
+                        Id = model,
+                        Name = model,
+                        Reasoning = new LlmModelReasoningInfo(
+                            [new LlmReasoningEffortInfo(new ReasoningEffortId("low"), "Low")], null),
+                    })),
+            selection);
+    }
+
+    private static Session StoreSession(
+        Context ctx,
+        string sessionId,
+        string cwd,
+        EpochHeader? header = null)
+    {
+        var options = new CreateSessionOptions { Meta = new SessionCreationMeta { Cwd = cwd } };
+        if (header is not null)
+        {
+            options = options with
+            {
+                Seed = [new RequestHeaderEvent(header, RequestHeaderReason.Initial)],
+            };
+        }
+
+        return ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(
+            id: new SessionId(sessionId), options: options);
+    }
+
+    private static EpochHeader LoggedHeader(
+        string provider,
+        string model,
+        string? effort = null,
+        bool materialized = false) => new()
+    {
+        Config = new LlmCallConfig
+        {
+            Provider = provider,
+            Model = model,
+            ReasoningEffort = effort is null ? null : new ReasoningEffortId(effort),
+        },
+        AdapterDefaults = materialized
+            ? new LlmCallConfigAdapterDefaults { ReasoningEffort = true }
+            : null,
+    };
 
     [Fact]
     public async Task ProfileConfiguredPageSizeIsUsedBySessionListOnTheWire()
@@ -629,6 +716,165 @@ public sealed class AcpProcessHostTests
                 options,
                 option => option?["id"]?.GetValue<string>() == "model")!.AsObject();
             Assert.Equal("[\"custom\",\"custom-model\"]", model["currentValue"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ResumeRestoresTheRouteFromThePersistedRequestHeader()
+    {
+        var ctx = MakeContext();
+        var cwd = Path.GetTempPath();
+        var deployed = new ModelSelection
+        {
+            Provider = "deployment",
+            Model = "default-model",
+            ReasoningEffort = new ReasoningEffortId("high"),
+        };
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ModelControlFactory: id => controls.TryGetValue(id, out var known)
+                ? known
+                : controls[id] = NewRoutedControl(
+                    deployed, ("deployment", "default-model"), ("logged", "logged-model"))));
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(cwd);
+            _ = StoreSession(
+                ctx, sessionId, cwd,
+                LoggedHeader("logged", "logged-model", "low"));
+
+            input.Feed(Request("logged-close", "session/close", new JsonObject { ["sessionId"] = sessionId }));
+            input.Feed(Request("logged-resume", "session/resume", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["cwd"] = cwd,
+            }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var resumed = ById(Frames(output.ToArray()), "logged-resume");
+            Assert.NotNull(resumed);
+            var options = resumed!["result"]!["configOptions"]!.AsArray();
+            var model = Assert.Single(options, item => item?["id"]?.GetValue<string>() == "model")!.AsObject();
+            var reason = Assert.Single(
+                options, item => item?["id"]?.GetValue<string>() == "reasoning_effort")!.AsObject();
+            Assert.Equal("[\"logged\",\"logged-model\"]", model["currentValue"]!.GetValue<string>());
+            Assert.Equal("low", reason["currentValue"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot()
+    {
+        var ctx = MakeContext();
+        var cwd = Path.GetTempPath();
+        var deployed = new ModelSelection
+        {
+            Provider = "deployment",
+            Model = "default-model",
+            ReasoningEffort = new ReasoningEffortId("high"),
+        };
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ModelControlFactory: id => controls.TryGetValue(id, out var known)
+                ? known
+                : controls[id] = NewRoutedControl(deployed, ("deployment", "default-model"))));
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(cwd);
+            _ = StoreSession(ctx, sessionId, cwd);
+            input.Feed(Request("no-header-set", "session/set_config_option", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["configId"] = "reasoning_effort",
+                ["value"] = "low",
+            }));
+            _ = await WaitForResponseAsync(output, "no-header-set");
+            input.Feed(Request("no-header-close", "session/close", new JsonObject { ["sessionId"] = sessionId }));
+            _ = await WaitForResponseAsync(output, "no-header-close");
+            controls[sessionId] = NewRoutedControl(deployed, ("deployment", "default-model"));
+            input.Feed(Request("no-header-resume", "session/resume", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["cwd"] = cwd,
+            }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var resumed = ById(Frames(output.ToArray()), "no-header-resume");
+            Assert.NotNull(resumed);
+            var options = resumed!["result"]!["configOptions"]!.AsArray();
+            var reason = Assert.Single(
+                options, item => item?["id"]?.GetValue<string>() == "reasoning_effort")!.AsObject();
+            Assert.Equal("high", reason["currentValue"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader()
+    {
+        var ctx = MakeContext();
+        var cwd = Path.GetTempPath();
+        var deployed = new ModelSelection
+        {
+            Provider = "deployment",
+            Model = "default-model",
+            ReasoningEffort = new ReasoningEffortId("high"),
+        };
+        var controls = new Dictionary<string, AcpModelControl>(StringComparer.Ordinal);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ModelControlFactory: id => controls.TryGetValue(id, out var known)
+                ? known
+                : controls[id] = NewRoutedControl(
+                    deployed, ("deployment", "default-model"), ("logged", "logged-model"))));
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(cwd);
+            _ = StoreSession(
+                ctx, sessionId, cwd,
+                LoggedHeader("logged", "logged-model", "low", materialized: true));
+
+            input.Feed(Request("materialized-close", "session/close", new JsonObject { ["sessionId"] = sessionId }));
+            input.Feed(Request("materialized-resume", "session/resume", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["cwd"] = cwd,
+            }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var resumed = ById(Frames(output.ToArray()), "materialized-resume");
+            Assert.NotNull(resumed);
+            var options = resumed!["result"]!["configOptions"]!.AsArray();
+            var model = Assert.Single(options, item => item?["id"]?.GetValue<string>() == "model")!.AsObject();
+            var reason = Assert.Single(
+                options, item => item?["id"]?.GetValue<string>() == "reasoning_effort")!.AsObject();
+            Assert.Equal("[\"logged\",\"logged-model\"]", model["currentValue"]!.GetValue<string>());
+            Assert.Equal(string.Empty, reason["currentValue"]!.GetValue<string>());
         }
         finally
         {

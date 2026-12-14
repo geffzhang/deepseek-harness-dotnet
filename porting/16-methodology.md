@@ -3756,3 +3756,19 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - 纯规则测试不足以证明生产接线：必须加真 wire 判据（空串 provider/model 仍产出 `["",""]`），才能咬住 ProcessHost 用 `new AgentOptions()` 或丢掉 provider 的变异。
 - 变异脚本的 expected 集合要按实测红集收敛：M1056-E 只改 `InitialSelection`，`AgentOptions` 属性并不依赖它，首轮多列一条 collateral 是脚本预期错，不是实现漏判。
 - 变异日志的失败行解析要先对齐完整测试名：首轮正则把 `Dsh.Acp.Tests.Class.Method` 截成 `Dsh.Acp.Tests..Class`，所有变异都显示假 missed；判据本身没问题，先修解析再判 ALL DISCRIMINATING。
+
+### §1057 恢复路由要读已落盘头（2026-12-14）
+
+- 纯规则有 7 条判据仍不等于有消费者：`AcpSessionSelection.Restore` 此前只在测试里被调用。接线的牙齿必须打在 `session/resume` 的真 wire，并用真 `SessionStore` + `RequestHeaderEvent` 造已落盘头，而不是给 handler 塞手搓 `EpochHeader` 委托。
+- 判重要区分“同一方法的内外”：T347–T350 判的是桥内存 `AcpSelectionStore` 快照；上游 `bridge.spec.ts:302/317` 判的是 `agent.session.requestHeader()`。两者都可能让 `reasoning_effort.currentValue` 变 low，但生产来源完全不同，不是同一观察点。
+- 委托缺席与委托在场是两条行为：无委托时保留旧桥重载的内存快照语义；有委托但无已落盘头时退回新控制器的部署兜底，不能偷吃 `savedSelection`。否则“无头”判据会被内存快照假绿。
+- 分块输入 + `DrainAsync()` 不保证“尚未被输入循环读走的 chunk 已处理完”：测试中要替换替身状态前，必须等目标请求的响应帧真出现（本刀无头判据首轮因此把旧控制器的 low 带进 resume，先查时序再改断言）。
+- 适配器物化档要同时留纯规则与 wire 判据：纯函数判据会咬 `materialized` 规则变异，wire 判据会咬“ProcessHost 不传头 / handler 不写回控制器”的漏接线变异；只有后者会放过纯规则退化，只有前者会放过生产孤岛。
+- 变异中禁用 `control.Selection.Current = selection` 会让 T347/T349/T350 同因红；公共落点的 collateral 要按实测补进 expected 并注明同一因，不要把它们当新缺口。
+
+### §1057 全量排障补记：测试夹具的两类竞态（2026-12-14）
+
+- `Assert.Same(run, await Task.WhenAny(run, Delay))` 不是安全的超时判据：`run` 可能在 `IsCompleted` 检查之后、注册 `WhenAny` 之前完成，此时已完成的 Delay 也可能被选中。Delay 赢了以后必须再看一次 `run.IsCompleted`，只有仍未完成才判红；否则是夹具假红，不是被测调度器的行为。
+- “开始”可见性必须与“可放行”同一时刻建立。假接缝若在工具建立闸门之前就把 id 放进 `Starts()`，调用方按 `Starts()` 立刻 `Release(id)` 会漏放，工具永久等待，最后只表现为 `Bounded` 超时。修法是让工具在锁内注册闸门后再回调接缝记 `Starts()`，不要靠测试多睡几毫秒。
+- 固定 LLM 回放流要按会话身份分叉：子代理提交后 `NotifySettlement` 会 `Followup` 唤醒父代理，若父代理也回放“调用 structured_output 工具”这一条流，而该工具只注册在子代理作用域，驱动器会在一回合内反复重试同一个不存在的工具（实测 step 到 16537）。夹具里父代理应给终止文本；这是夹具现实性问题，不是产品调度器缺陷。
+- `--blame-hang` 报的“发生崩溃时运行的测试”只是活动快照，不等于根因。要看 dump 里的托管栈**参数**：`step=0x4099` 这样的异常大值直接指向单回合内的重试循环；只读测试名会把排障方向带偏。

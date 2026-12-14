@@ -67,6 +67,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
 
         options ??= new AcpProcessHostOptions();
         var profile = options.ProfileConfig ?? AcpProfileConfig.UpstreamAcpApp;
+        // 上游 AcpSession.create 的 setup 从 agent.session.requestHeader() 恢复已选路由；
+        // 这份头只能由 sessions 服务给出真会话，进程宿主直接把它接到 resume 的控制器选择。
         // 上游 initialize 用 config.provider/model + 两个注入服务算图片能力位；
         // 本仓把两个服务的事实收成一份显式夹具，缺夹具时一律不广告（不靠配置造假）。
         var imagePromptEnabled = AcpContent.SupportsAcpImagePrompts(
@@ -127,7 +129,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
             profile.SessionListPageSize,
             profile.RenderPersona,
             modelControlFactory,
-            configOptionsFactory);
+            configOptionsFactory,
+            id => sessions.Get(new SessionId(id))?.RequestHeader());
     }
 
     /// <summary>这座进程桥的装配结果；宿主用它驱动 handler、观察输出尾与卸载。</summary>
