@@ -37,13 +37,14 @@ public static class AcpBridgeHandlers
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
         Func<ModelSelection, string?>? personaRenderer = null,
         int sessionListPageSize = AcpSessionList.DefaultPageSize,
-        Func<string, EpochHeader?>? loggedRequestHeader = null)
+        Func<string, EpochHeader?>? loggedRequestHeader = null,
+        AcpPromptErrorRegistry? promptErrors = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
             promptExecutor, sessionUpdateSink, closeFlusher, realPath, admissionServices,
             isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
-            loggedRequestHeader);
+            loggedRequestHeader, promptErrors);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -63,14 +64,15 @@ public static class AcpBridgeHandlers
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter = null,
         Func<ModelSelection, string?>? personaRenderer = null,
         int sessionListPageSize = AcpSessionList.DefaultPageSize,
-        Func<string, EpochHeader?>? loggedRequestHeader = null)
+        Func<string, EpochHeader?>? loggedRequestHeader = null,
+        AcpPromptErrorRegistry? promptErrors = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
             table, registry, cancelAutonomousWork, imagePromptEnabled, configOptionsFactory,
             modelControlFactory, promptExecutor, sessionUpdateSink, closeFlusher, realPath,
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
-            loggedRequestHeader);
+            loggedRequestHeader, promptErrors);
     }
 
     private static Registration RegisterCore(
@@ -89,10 +91,12 @@ public static class AcpBridgeHandlers
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask>? mcpMounter,
         Func<ModelSelection, string?>? personaRenderer,
         int sessionListPageSize,
-        Func<string, EpochHeader?>? loggedRequestHeader)
+        Func<string, EpochHeader?>? loggedRequestHeader,
+        AcpPromptErrorRegistry? promptErrors)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
+        var promptErrorRegistry = promptErrors ?? new AcpPromptErrorRegistry();
         var cancellations = new AcpPromptCancellation();
         var closings = new AcpCloseCoordinator(registry);
         var configSerializer = new AcpConfigSerializer();
@@ -286,6 +290,8 @@ public static class AcpBridgeHandlers
             }
 
             var sessionId = AcpPromptRequestGate.RequireSession(registry, parameters);
+            // §1061：在途 prompt 从这一刻起认领同会话的 agent/error；准入失败的路径没有认领者。
+            promptErrorRegistry.Begin(sessionId);
             var promptDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var promptToken = cancellations.StartSingleFlight(
                 sessionId, cancellationToken, promptDone.Task);
@@ -329,6 +335,8 @@ public static class AcpBridgeHandlers
                             prompt.Insert(0, new JsonObject { ["type"] = "text", ["text"] = persona });
                         }
                     }
+                    // 走到这里消息已过准入并排进执行器，errorChain 才允许算到这条 prompt 上。
+                    promptErrorRegistry.MarkQueued(sessionId);
                     result = await executor(sessionId, prompt, promptToken).ConfigureAwait(false);
                 }
                 catch (AcpContentException error) when (error.Kind == AcpContentFailureKind.Invalid)
@@ -347,6 +355,19 @@ public static class AcpBridgeHandlers
                 if (string.IsNullOrEmpty(result.StopReason))
                 {
                     throw AcpProtocolError.Internal("prompt executor must return a stopReason");
+                }
+
+                // 上游 settleAfterQuiescence：入队后才认领的 agent 错误压过执行器的正常 stopReason；
+                // 但显式取消优先于错误（Decide 的第一优先级），取消时不让错误改写 cancelled。
+                var agentError = promptErrorRegistry.Take(sessionId);
+                if (agentError is not null)
+                {
+                    var outcome = AcpSettlementPolicy.Decide(
+                        promptToken.IsCancellationRequested, null, agentError, null);
+                    if (outcome.IsRejected)
+                    {
+                        throw AcpProtocolError.Internal(outcome.RejectionMessage!);
+                    }
                 }
 
                 if (result.MessageText is not null && sessionUpdateSink is not null)
@@ -378,6 +399,7 @@ public static class AcpBridgeHandlers
             }
             finally
             {
+                promptErrorRegistry.End(sessionId);
                 if (control is not null && pinnedTurn is int turn) control.ReleaseTurn(turn);
                 promptDone.TrySetResult();
                 cancellations.Finish(sessionId);

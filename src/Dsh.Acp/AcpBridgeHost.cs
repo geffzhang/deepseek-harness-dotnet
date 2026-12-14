@@ -89,13 +89,14 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         int sessionListPageSize = AcpSessionList.DefaultPageSize,
         Func<string, EpochHeader?>? loggedRequestHeader = null,
         Action<string>? idleCancellation = null,
-        AcpClientRequestChannel? clientRequests = null)
+        AcpClientRequestChannel? clientRequests = null,
+        AcpPromptErrorRegistry? promptErrors = null)
         : this(
             input, output, new AutonomousCancellation(idleCancellation), imagePromptEnabled,
             configOptionsFactory, modelControlFactory, promptExecutor, closeFlusher, realPath,
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionDisposer,
             descendantDrainer, deliveryDrainer, sessionListPageSize, loggedRequestHeader,
-            clientRequests)
+            clientRequests, promptErrors)
     {
     }
 
@@ -119,7 +120,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<Task>? deliveryDrainer = null,
         int sessionListPageSize = AcpSessionList.DefaultPageSize,
         Func<string, EpochHeader?>? loggedRequestHeader = null,
-        AcpClientRequestChannel? clientRequests = null)
+        AcpClientRequestChannel? clientRequests = null,
+        AcpPromptErrorRegistry? promptErrors = null)
         : this(
             input, output,
             new AutonomousCancellation(cancelAutonomousWork
@@ -127,7 +129,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
             imagePromptEnabled, configOptionsFactory, modelControlFactory, promptExecutor,
             closeFlusher, realPath, admissionServices, isLiveElsewhere, mcpMounter, personaRenderer,
             sessionDisposer, descendantDrainer, deliveryDrainer, sessionListPageSize, loggedRequestHeader,
-            clientRequests)
+            clientRequests, promptErrors)
     {
     }
 
@@ -150,7 +152,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<Task>? deliveryDrainer,
         int sessionListPageSize,
         Func<string, EpochHeader?>? loggedRequestHeader,
-        AcpClientRequestChannel? clientRequests)
+        AcpClientRequestChannel? clientRequests,
+        AcpPromptErrorRegistry? promptErrors)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -193,7 +196,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
                 admissionServices,
                 isLiveElsewhere,
                 mcpMounter,
-                personaRenderer, sessionListPageSize, loggedRequestHeader);
+                personaRenderer, sessionListPageSize, loggedRequestHeader, promptErrors);
         }
         else
         {
@@ -211,7 +214,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
                 admissionServices,
                 isLiveElsewhere,
                 mcpMounter,
-                personaRenderer, sessionListPageSize, loggedRequestHeader);
+                personaRenderer, sessionListPageSize, loggedRequestHeader, promptErrors);
         }
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output, _lifecycle, clientRequests);
         InputBridge = new AcpStdioBridge(input, Dispatcher, OnTransportDisconnected);

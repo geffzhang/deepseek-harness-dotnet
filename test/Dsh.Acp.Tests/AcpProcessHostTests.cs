@@ -546,6 +546,201 @@ public sealed class AcpProcessHostTests
         await ctx.Fiber.DisposeAsync();
     }
 
+    /// <summary>§1061：注册一个与 ACP 会话同 id 的真代理，让桥的 agentOf 能认出它。</summary>
+    private static Action RegisterErrorAgent(Context ctx, SessionId id)
+    {
+        var agent = new CancelRecordingAgent(
+            id, ctx,
+            new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+        return ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+    }
+
+    private static AgentEvents ErrorEvents(Context ctx, SessionId id) =>
+        AgentEvents.For(ctx, ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Get(id)!);
+
+    private static JsonObject PromptParams(string sessionId) => new()
+    {
+        ["sessionId"] = sessionId,
+        ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "go" }),
+    };
+
+    [Fact]
+    public async Task QueuedAgentErrorRejectsTheTurnThroughTheRealEvent()
+    {
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        AcpPromptExecutor executor = (sid, _, _) =>
+        {
+            // 真事件源：消息已入队后才发本代理的失败（上游 turns.spec.ts:190）。
+            ErrorEvents(ctx, new SessionId(sid)).EmitError(
+                1, 1, new InvalidOperationException("plugin pre-step failed"));
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(PromptExecutor: executor));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            detach = RegisterErrorAgent(ctx, new SessionId(sessionId));
+
+            input.Feed(Request("err-queued", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "err-queued");
+
+            Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+            Assert.Equal("turn failed: plugin pre-step failed", response["error"]!["message"]!.GetValue<string>());
+            Assert.Null(response["result"]);
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AgentErrorBeforeTheMessageIsQueuedNeverStrikesTheTurn()
+    {
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            PromptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn"))));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            detach = RegisterErrorAgent(ctx, new SessionId(sessionId));
+
+            // 准入期（还没有在途 prompt）的失败不应被随后开始的 prompt 认领。
+            ErrorEvents(ctx, new SessionId(sessionId)).EmitError(
+                1, 1, new InvalidOperationException("boot failed"));
+
+            input.Feed(Request("err-early", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "err-early");
+            Assert.Equal("end_turn", response["result"]!["stopReason"]!.GetValue<string>());
+            Assert.Null(response["error"]);
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AgentErrorFromAnUnownedImpostorNeverStrikesTheTurn()
+    {
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        // impostor 与真代理共用 prompt 的 sessionId（同 id、不同引用），只有这样
+        // 去掉 ownership gate 才会把错误串到这条在途 prompt 上——判据才有牙齿。
+        SessionId? impostorId = null;
+        IAgent? impostor = null;
+        AcpPromptExecutor executor = (_, _, _) =>
+        {
+            AgentEvents.For(ctx, impostor!).EmitError(1, 1, new InvalidOperationException("impostor failed"));
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(PromptExecutor: executor));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            impostorId = id;
+            impostor = new CancelRecordingAgent(
+                id, ctx,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            detach = RegisterErrorAgent(ctx, id);
+            var owned = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Get(id);
+            Assert.NotNull(owned);
+            Assert.NotSame(owned, impostor);
+
+            input.Feed(Request("err-impostor", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "err-impostor");
+            Assert.Equal("end_turn", response["result"]!["stopReason"]!.GetValue<string>());
+            Assert.Null(response["error"]);
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task LateAgentErrorAfterSettlementNeverStrikesTheNextPrompt()
+    {
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var emissions = 0;
+        AcpPromptExecutor executor = (sid, _, _) =>
+        {
+            if (Interlocked.Increment(ref emissions) == 1)
+            {
+                ErrorEvents(ctx, new SessionId(sid)).EmitError(
+                    1, 1, new InvalidOperationException("turn one failed"));
+            }
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(PromptExecutor: executor));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            detach = RegisterErrorAgent(ctx, new SessionId(sessionId));
+
+            input.Feed(Request("err-first", "session/prompt", PromptParams(sessionId)));
+            var first = await WaitForResponseAsync(output, "err-first");
+            Assert.Equal("turn failed: turn one failed", first["error"]!["message"]!.GetValue<string>());
+
+            // 上一条已结算；迟到的错误没有在途 prompt 可认领，下一条必须干净。
+            ErrorEvents(ctx, new SessionId(sessionId)).EmitError(
+                2, 2, new InvalidOperationException("late failure"));
+            input.Feed(Request("err-second", "session/prompt", PromptParams(sessionId)));
+            var second = await WaitForResponseAsync(output, "err-second");
+            Assert.Equal("end_turn", second["result"]!["stopReason"]!.GetValue<string>());
+            Assert.Null(second["error"]);
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AgentErrorAfterBridgeDisposeIsIgnored()
+    {
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            PromptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn"))));
+        await host.DisposeAsync();
+
+        // 卸载后手工放一条"在途"记录并报本代理失败；订阅正确摘掉时 Observe 永远不会被调用。
+        var id = new SessionId("disposed-session");
+        var detach = RegisterErrorAgent(ctx, id);
+        host.Runtime.PromptErrors.Begin(id.ToString());
+        host.Runtime.PromptErrors.MarkQueued(id.ToString());
+        ErrorEvents(ctx, id).EmitError(1, 1, new InvalidOperationException("after dispose"));
+
+        Assert.Null(host.Runtime.PromptErrors.Take(id.ToString()));
+        Assert.DoesNotContain(Frames(output.ToArray()), frame =>
+            frame["method"]?.GetValue<string>() == "session/update");
+        host.Runtime.PromptErrors.End(id.ToString());
+        detach();
+        await ctx.Fiber.DisposeAsync();
+    }
+
     private static LlmModelInfo ImageModel(params ModelModality[] modalities) =>
         new()
         {

@@ -3799,3 +3799,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - 变异 expected 按“这条改动直接改变什么”收窄：错事件名让所有“应发布”判据红，但不会让“卸载后零发布”的红；把这种只是否定式观察的判据也塞进 expected，会得到一条永远无法 ALL DISCRIMINATING 的脚本。
 - 逐工程全量的单工程 90 秒上限会留下**残缺汇总**：AgentLoop 跑 91 秒记 775，不是真值。撞上限要单独复跑；复跑仍可能遇 xUnit v3 管道抖动（`FATAL ERROR` + 通过数少一），再跑一轮拿干净 803 才翻账。不要把夹具抖动算到本刀头上，也不要拿残缺汇总报数。
 - 往共用测试工程加判据会抬高整工程恢复基线；所有按整工程复绿的旧变异脚本都要同步基线并复跑，不能只跑新脚本。同步后若没有新 collateral，就在账本里明说“无新增 collateral”，别把旧脚本的判别力默认继承。
+
+### §1061 错误认领要接到真事件源与真结算点，别停在规则孤岛（2026-12-14）
+
+- 选片前先在源文件里数直接判据：`turns.spec.ts:190` 的 `turn failed: plugin pre-step failed` 是本刀最硬的观察点；`agentOptions` 工厂虽在路线图上，却没有一条上游断言直接钉它，先按 §198 压住。
+- 上游即时错误与耐久 `turn/end` 是两格、优先级不同：`onAgentError` 只对 `messageQueued` 的在途 prompt 认领，`settleAfterQuiescence` 里取消 > 输出失败 > 代理错误 > 终局。C# 侧接结算时不能写死 `Decide(false, …)`——那样取消会被错误改写，要用真 `promptToken.IsCancellationRequested` 接第一优先级。
+- 在途归属表必须每会话同锁、Take 即摘表。`TryRemove` 与 `TryGetValue` 的差别就是"下一条 prompt 会不会继承上一条的错误"；Begin/End 换新鲜状态才能让迟到错误无处落。把表暴露给判据（`PromptErrors`）不是测试后门，而是让卸载后的"订阅已摘"变成可观察后果——否则 dispose 判据只能看没有 session/update，咬不到订阅泄漏。
+- 进程级判据要用真事件源（`AgentEvents.For(ctx, agent).EmitError`）与真所有权对象（`AgentRegistry.Enter`），不能手工 `ctx.Emit` 假载荷。同 id 冒充判据里，冒充者必须拿着与 prompt 相同的 sessionId——否则去掉所有权门也串不到那条在途记录，判据就没有牙齿。
+- 门控的边界状态（未 MarkQueued、未知会话、Take 幂等、End 后迟到）用 registry 单元判据钉，比在进程路径里卡时序窗口稳。把这类判据也纳入整工程恢复基线，并同步抬高所有按整工程复绿的旧变异脚本的基线数。
+- 旧脚本的 collateral 按实测补、不按直觉判：`Owns` 本体被变异成"比 id"时，本刀的同 id 冒充判据与既有冒充判据同一因红；事件名被改错时，迟到错误判据的首条也依赖同一次认领而红。把它们写进 expected，注明同一因，不要误判成新缺口。
+- Desktop 全量撞 90 秒上限的残缺汇总不是真值；单独跑 exe 也可能偶发挂住，换 `dotnet test` 复跑到干净 41/41 才回填。残缺值与挂住都不归因本刀。

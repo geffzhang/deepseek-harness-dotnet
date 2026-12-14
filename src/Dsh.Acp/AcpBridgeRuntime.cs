@@ -1,5 +1,6 @@
 namespace Dsh.Acp;
 
+using System.Linq;
 using System.Text.Json.Nodes;
 using Dsh.AgentLoop;
 using Dsh.Approval;
@@ -17,7 +18,7 @@ using SessionEntity = Dsh.Session.Session;
 /// </summary>
 /// <remarks>
 /// <para>
-/// 五件真实接线：
+/// 六件真实接线：
 /// ① <c>session/event</c> → <see cref="AcpSessionOwnership.Dispatch"/> 所有权门 →
 ///    <see cref="AcpOutputTail"/>（内部真实调用 <see cref="AcpUpdates"/> 与
 ///    <see cref="AcpAssistantContent.AssistantBlockToAcpAsync"/>，image 走真实 readImage）；
@@ -29,7 +30,9 @@ using SessionEntity = Dsh.Session.Session;
 ///    客户端应答映射回 <see cref="ApprovalOutcome"/>；
 /// ⑤ §1060：<c>llm/adapters-updated</c> → 当前活跃会话逐个
 ///    <see cref="AcpBridgeHost.NotifyTopologyChanged"/>（上游 <c>record.topologyChanged()</c>），
-///    重新发现完整 config options 后发一条 ordered <c>session/update</c>。
+///    重新发现完整 config options 后发一条 ordered <c>session/update</c>；
+/// ⑥ §1061：本代理的 <c>agent/error</c> → 在途 prompt 的错误认领 → 结算时压过执行器 stopReason
+///    （上游 <c>onAgentError</c> / <c>settleAfterQuiescence</c>）。
 /// </para>
 /// <para>
 /// <b>⚠️ 依赖倒置而非硬造：</b> 上游桥注释在 cordis 注入作用域内直接 <c>ctx.get</c>；本仓
@@ -48,6 +51,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     private readonly IEffectHandle _eventSubscription;
     private readonly IEffectHandle _approvalSubscription;
     private readonly IEffectHandle _topologySubscription;
+    private readonly IEffectHandle _errorSubscription;
+    private readonly AcpPromptErrorRegistry _promptErrors;
     private readonly AcpClientRequestChannel _clientRequests;
     private readonly AcpOutputTail _outputTail;
     private readonly AcpBridgeHost _host;
@@ -100,6 +105,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         // §1059：桥向客户端发 request 的关联通道与 session/update 共用同一个输出字节流；
         // 两种帧的区别只在 method 与有没有 id，不另开 writer。
         _clientRequests = new AcpClientRequestChannel(output);
+        _promptErrors = new AcpPromptErrorRegistry();
         _outputTail = new AcpOutputTail(
             sessionUpdateSink,
             imageStore is null ? null : new AcpDeliveryServices(true, imageStore.ReadImage),
@@ -122,7 +128,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             modelControlFactory: modelControlFactory,
             loggedRequestHeader: loggedRequestHeader,
             idleCancellation: cancelAutonomousWork,
-            clientRequests: _clientRequests);
+            clientRequests: _clientRequests,
+            promptErrors: _promptErrors);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(
@@ -142,6 +149,11 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         _topologySubscription = context.On(
             LlmRuntime.AdaptersUpdatedEvent,
             _ => OnAdaptersUpdated());
+
+        // ⑥ agent/error → 只认领桥拥有的代理、且消息已经入队的在途 prompt（上游 index.ts:144-146）。
+        _errorSubscription = context.On(
+            AgentEventNames.Error,
+            args => OnAgentError(args, agentOf));
     }
 
     /// <summary>这座 runtime 装配的桥（宿主用它驱动 handler 与卸载）。</summary>
@@ -149,6 +161,11 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
 
     /// <summary>输出尾（判据可直接观察排在途投递、验证串行与失败归因）。</summary>
     public AcpOutputTail OutputTail => _outputTail;
+
+    /// <summary>
+    /// 在途 prompt 错误表（宿主与判据可观察认领结果；卸载后应不再被事件写入）。
+    /// </summary>
+    public AcpPromptErrorRegistry PromptErrors => _promptErrors;
 
     private object? OnSessionEvent(
         object?[] args,
@@ -224,6 +241,35 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         return null;
     }
 
+    /// <summary>
+    /// 把本代理的失败认领到那条已入队的在途 prompt（上游 <c>onAgentError</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>两道门短路在认领之前：</b> 先看代理是不是桥登记的那一个（同 id 冒充者挡掉），
+    /// 再看错误链文本。入队门由 <see cref="AcpPromptErrorRegistry.Observe"/> 内部的
+    /// <c>messageQueued</c> 把守——准入期或别的会话的错误不会串到当前 prompt 上。
+    /// </remarks>
+    private object? OnAgentError(object?[] args, Func<SessionId, IAgent?> agentOf)
+    {
+        if (_disposed
+            || args.Length < 1
+            || args[0] is not AgentErrorPayload payload)
+        {
+            return null;
+        }
+
+        // 上游 ownedRecord(agent)?.onAgentError(error)：不是桥拥有的代理不认领。
+        if (!AcpOwnershipGate.Owns(agentOf(payload.Agent.Id), payload.Agent))
+        {
+            return null;
+        }
+
+        _promptErrors.Observe(
+            payload.Agent.Id.ToString(),
+            AcpPromptErrorRegistry.Describe(payload.Error));
+        return null;
+    }
+
     private async Task<ApprovalOutcome> AskPermissionAsync(ApprovalRequest request)
     {
         return await AcpPermissionPolicy.RequestAsync(
@@ -265,6 +311,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        _errorSubscription.Dispose();
         _topologySubscription.Dispose();
         _approvalSubscription.Dispose();
         _eventSubscription.Dispose();
@@ -277,6 +324,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
+        _errorSubscription.Dispose();
         _topologySubscription.Dispose();
         _approvalSubscription.Dispose();
         _eventSubscription.Dispose();

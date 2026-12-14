@@ -71,6 +71,10 @@ TESTS = {
 BY_FULL = {"Dsh.Acp.Tests." + name: tid for tid, name in TESTS.items()}
 # §1059 collar：theory 的 [FAIL] 行带参数，旧正则会漏掉，补成两种行形都认。
 WIRED = "AcpPermissionWireTests.UnownedAgentsAndCallLessRequestsNeverReachTheWire"
+# §1061：agent/error 的同 id 冒充者判据也咬 Owns 这道引用相等门（同一因 collateral）。
+AGENT_ERROR_IMPOSTOR = (
+    "Dsh.Acp.Tests.AcpProcessHostTests.AgentErrorFromAnUnownedImpostorNeverStrikesTheTurn"
+)
 BY_FULL["Dsh.Acp.Tests." + WIRED] = WIRED
 FAIL_RE = re.compile(
     r"(?:\[xUnit\.net[^\]]*\]\s+|^\s+)(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+)"
@@ -132,7 +136,7 @@ SHORT_CIRCUIT_OFF = (
 MUTATIONS: list[tuple[str, str, str, str, set[str]]] = [
     # Owns 改成比 id：T194 的 impostor 档、T195 的同 id 冒充档都该红。
     # §1059：把 Owns 降成比 id 时，wire 判据里的同 id 冒充档与 T194/T195 同一因红。
-    ("M1", "ownership", OWNS_BODY, OWNS_BODY_OFF, {'T194', 'T195', WIRED}),
+    ("M1", "ownership", OWNS_BODY, OWNS_BODY_OFF, {'T194', 'T195', WIRED, AGENT_ERROR_IMPOSTOR}),
     # Owns 把未登记（null）当成拥有：T194 的 null 档、T196 都该红；
     # T195 的 registered 非 null，仍被拒。
     ("M2", "ownership", OWNS_NULL, OWNS_NULL_OFF, {'T194', 'T196'}),
@@ -251,7 +255,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and re.search(r"(?:Total:\s*421\b|通过:\s*421\b)", restore_output) is not None
+        and re.search(r"(?:Total:\s*431\b|通过:\s*431\b)", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 

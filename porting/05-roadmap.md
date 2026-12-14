@@ -59641,3 +59641,11 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 门禁：冷构建 0/0；全量 72 个有汇总工程 10714/14/1（总 10729，4 helper 无汇总；AgentLoop 803、ACP 421、Desktop.Host 107、Sdk.Client 77/1 Skip），唯一失败仍是预存 Architecture 反射护栏；日志无 TIMEOUT。AgentLoop 首轮撞 90 秒上限的 775 是残缺汇总，单独复跑到干净 803 后才回填。较 §1059 净增 5 = 本刀五条判据。
 - 变异：`mut_acp_topology_wire.py` M1–M5 全判别；首轮按实测收窄 M1 expected（错事件名不咬卸载判据）并把 M4 的 BUILD-FAIL 改成可编译的真阻塞变异。四份旧整工程脚本恢复基线 416 → 421 后复跑也全判别、无新增 collateral。差异账更新既有 N008（accepted）的 decision/test，不新增同题条目。
 - 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配且补直接判据）；或回 base bundle 插件表升级 profile 全量等价；或转其他 B5 端到端缺口。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+## §1061 ACP agent/error 错误认领与拒绝结算（2026-12-14）
+
+- 用户继续下一刀。`agentOptions` 工厂仍被装配缺口挡住且零直接判据；改选 `index.ts:144-146` 的 `agent/error → ownedRecord(agent)?.onAgentError`：上游 turns.spec.ts:190 有 `turn failed: plugin pre-step failed` 直接判据，本仓 `AcpAgentErrorState`/`AcpSettlementPolicy` 缺生产消费者。
+- 落点：新增 `AcpPromptErrorRegistry` 在途错误表，runtime 订阅 `AgentEventNames.Error` 经 `AcpOwnershipGate.Owns` 门认领，handler 在 `session/prompt` 的 Begin/MarkQueued/Take/End 四时点接入，`AcpSettlementPolicy.Decide(取消优先, …)` 结算。判据 10 条（5 真 wire + 5 registry，`Dsh.Acp.Tests` 421 → 431）。
+- 门禁：冷构建 0/0；全量 73 工程 10765/14/1（总 10780，4 helper 无汇总；Acp 431、AgentLoop 803、Desktop.Host 107、Desktop 单独复跑 41、Sdk.Client 77/1 Skip），唯一失败仍是预存 Architecture 反射护栏；Desktop 残缺 31 按纪律单独复跑到 41 才回填。stderr 一条非阻断 Sandbox Intercept Info。
+- 变异：新脚本 `mut_acp_agent_error_wire.py` M1–M7 全判别；五份旧脚本基线 421 → 431 后复跑全判别，ownership M1 补进同因 collateral（impostor 判据）后干净。差异账更新既有 N008（accepted）的 decision/test，不新增同题条目。
+- 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配且补直接判据）；或回 base bundle 插件表升级 profile 全量等价；或转其他 B5 端到端缺口；或给 `agent/status`/`agent/inbox/claimed` 找尚无消费者的直接判据格。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
