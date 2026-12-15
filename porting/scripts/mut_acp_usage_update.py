@@ -19,41 +19,46 @@ PROJECT = REPO / "test/Dsh.Acp.Tests/Dsh.Acp.Tests.csproj"
 EXE = REPO / "test/Dsh.Acp.Tests/bin/Debug/net11.0/Dsh.Acp.Tests.exe"
 LOGDIR = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 
-COND = "            if (result.UsedTokens is int used && result.ContextWindowSize is int size && sessionUpdateSink is not null)"
-COND_OFF = "            if (result.UsedTokens is int used && result.UsedTokens is int size && sessionUpdateSink is not null)  // 变异 M273"
-EMIT = "            if (result.UsedTokens is int used && result.ContextWindowSize is int size && sessionUpdateSink is not null)"
-EMIT_OFF = "            if (false && result.UsedTokens is int used && result.ContextWindowSize is int size && sessionUpdateSink is not null)  // 变异 M274"
-FIELDS = """                    ["used"] = used,
-                    ["size"] = size,
+COND = """                if (result.UsedTokens is int used && result.ContextWindowSize is int size
+                    && sessionUpdateSink is not null)"""
+COND_OFF = """                if (result.UsedTokens is int used && result.UsedTokens is int size
+                    && sessionUpdateSink is not null)  // 变异 M273"""
+EMIT = """                if (result.UsedTokens is int used && result.ContextWindowSize is int size
+                    && sessionUpdateSink is not null)"""
+EMIT_OFF = """                if (false && result.UsedTokens is int used && result.ContextWindowSize is int size
+                    && sessionUpdateSink is not null)  // 变异 M274"""
+FIELDS = """                        ["used"] = used,
+                        ["size"] = size,
 """
-FIELDS_OFF = """                    ["used"] = size,
-                    ["size"] = used,  // 变异 M275
+FIELDS_OFF = """                        ["used"] = size,
+                        ["size"] = used,  // 变异 M275
 """
 
-MESSAGE = """            if (result.MessageText is not null && sessionUpdateSink is not null)
-            {
-                sessionUpdateSink(sessionId, new JsonObject
+MESSAGE = """                if (result.MessageText is not null && sessionUpdateSink is not null)
                 {
-                    ["sessionUpdate"] = "agent_message_chunk",
-                    ["content"] = new JsonObject
+                    sessionUpdateSink(sessionId, new JsonObject
                     {
-                        ["type"] = "text",
-                        ["text"] = result.MessageText,
-                    },
-                    ["messageId"] = Guid.NewGuid().ToString("N"),
-                });
-            }
+                        ["sessionUpdate"] = "agent_message_chunk",
+                        ["content"] = new JsonObject
+                        {
+                            ["type"] = "text",
+                            ["text"] = result.MessageText,
+                        },
+                        ["messageId"] = Guid.NewGuid().ToString("N"),
+                    });
+                }
 
 """
-USAGE = """            if (result.UsedTokens is int used && result.ContextWindowSize is int size && sessionUpdateSink is not null)
-            {
-                sessionUpdateSink(sessionId, new JsonObject
+USAGE = """                if (result.UsedTokens is int used && result.ContextWindowSize is int size
+                    && sessionUpdateSink is not null)
                 {
-                    ["sessionUpdate"] = "usage_update",
-                    ["used"] = used,
-                    ["size"] = size,
-                });
-            }
+                    sessionUpdateSink(sessionId, new JsonObject
+                    {
+                        ["sessionUpdate"] = "usage_update",
+                        ["used"] = used,
+                        ["size"] = size,
+                    });
+                }
 
 """
 SWAPPED = USAGE + MESSAGE
@@ -140,7 +145,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*221\b", restore_output) is not None
+        and re.search(r"Total:\s*469\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

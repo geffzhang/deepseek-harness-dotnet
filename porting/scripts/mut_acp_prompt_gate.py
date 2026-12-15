@@ -29,19 +29,24 @@ PROMPT = """        if (parameters["prompt"] is not JsonArray prompt)
 """
 PROMPT_OFF = """        var prompt = parameters["prompt"] as JsonArray ?? new JsonArray();  // 变异 M210
 """
-FAKE = """            return System.Threading.Tasks.Task.FromException<JsonNode?>(
-                AcpProtocolError.Internal("session/prompt execution is not implemented"));
+FAKE = """                if (executor is null)
+                {
+                    throw AcpProtocolError.Internal("session/prompt execution is not implemented");
+                }
 """
-FAKE_OFF = """            return System.Threading.Tasks.Task.FromResult<JsonNode?>(new JsonObject { ["stopReason"] = "end_turn" });  // 变异 M211
+FAKE_OFF = """                if (executor is null)
+                {
+                    return (JsonNode?)new JsonObject { ["stopReason"] = "end_turn" };  // 变异 M211
+                }
 """
-REGISTER = '        table.OnRequest("session/prompt", (parameters, _) =>'
-REGISTER_OFF = '        table.OnRequest("session/resume", (parameters, _) =>  // 变异 M212'
+REGISTER = '        table.OnRequest("session/prompt", async (parameters, cancellationToken) =>'
+REGISTER_OFF = '        table.OnRequest("session/resume", async (parameters, cancellationToken) =>  // 变异 M212'
 
 MUTATIONS = [
-    ("M209", GATE, SESSION, SESSION_OFF, {"T225"}),
-    ("M210", GATE, PROMPT, PROMPT_OFF, {"T226"}),
-    ("M211", BRIDGE, FAKE, FAKE_OFF, {"T227"}),
-    ("M212", BRIDGE, REGISTER, REGISTER_OFF, {"T225", "T226", "T227"}),
+    ("M209", GATE, SESSION, SESSION_OFF, { "T225", "T235", "T277", "T387", "T393" }),
+    ("M210", GATE, PROMPT, PROMPT_OFF, { "T226" }),
+    ("M211", BRIDGE, FAKE, FAKE_OFF, { "T227", "T276", "T345" }),
+    ("M212", BRIDGE, REGISTER, REGISTER_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.AClaimFromAnUnownedImpostorNeverBindsThePromptTurn", "Dsh.Acp.Tests.AcpProcessHostTests.AClaimedTurnEndSetsTheWireStopReasonThroughRealEvents", "Dsh.Acp.Tests.AcpProcessHostTests.AFailedAssistantFromAnotherTurnNeverRejectsThePrompt", "Dsh.Acp.Tests.AcpProcessHostTests.AFailedAssistantProjectionRejectsTheClaimedTurn", "Dsh.Acp.Tests.AcpProcessHostTests.AFailedAssistantWithoutAClaimNeverRejectsThePrompt", "Dsh.Acp.Tests.AcpProcessHostTests.AFailureArrivingOnlyAtSettleDrainRejectsThePrompt", "Dsh.Acp.Tests.AcpProcessHostTests.ALateClaimAndEndAfterSettlementNeverStrikeTheNextPrompt", "Dsh.Acp.Tests.AcpProcessHostTests.ALateFailureAfterSettlementNeverStrikesTheNextPrompt", "Dsh.Acp.Tests.AcpProcessHostTests.ARunningStatusDoesNotSettleTheCancelledPrompt", "Dsh.Acp.Tests.AcpProcessHostTests.ActivePromptCancelDoesNotAlsoCancelTheRegisteredAgent", "Dsh.Acp.Tests.AcpProcessHostTests.AgentErrorBeforeTheMessageIsQueuedNeverStrikesTheTurn", "Dsh.Acp.Tests.AcpProcessHostTests.AgentErrorFromAnUnownedImpostorNeverStrikesTheTurn", "Dsh.Acp.Tests.AcpProcessHostTests.AnEndFromAnotherTurnNeverSettlesThePrompt", "Dsh.Acp.Tests.AcpProcessHostTests.AnIdleStartedCancelNeedsNoStatusEventToSettle", "Dsh.Acp.Tests.AcpProcessHostTests.AnInFlightProjectionFailureIsCaughtBySettleDrain", "Dsh.Acp.Tests.AcpProcessHostTests.AnUnownedIdleStatusDoesNotSettleTheCancelledPrompt", "Dsh.Acp.Tests.AcpProcessHostTests.HungTopologyDiscoveryDoesNotBlockPromptOrClose", "Dsh.Acp.Tests.AcpProcessHostTests.LateAgentErrorAfterSettlementNeverStrikesTheNextPrompt", "Dsh.Acp.Tests.AcpProcessHostTests.MissingRouteNeverSeedsConfigOptionsOrPersona", "Dsh.Acp.Tests.AcpProcessHostTests.ProfilePersonaTemplateIsRenderedBeforeThePromptHitsTheExecutor", "Dsh.Acp.Tests.AcpProcessHostTests.ProfileRouteSeedsPromptPersonaWithoutHostFactory", "Dsh.Acp.Tests.AcpProcessHostTests.PromptExecutorReceivesRealStdioPromptAndMessageGoesToStdout", "Dsh.Acp.Tests.AcpProcessHostTests.QueuedAgentErrorRejectsTheTurnThroughTheRealEvent", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "Dsh.Acp.Tests.AcpProcessHostTests.RunningCancelWaitsForTheRealIdleEventBeforeResponding", "T225", "T226", "T227", "T235", "T237", "T238", "T239", "T240", "T2592", "T267", "T268", "T269", "T271", "T275", "T276", "T277", "T278", "T279", "T281", "T282", "T283", "T285", "T286", "T287", "T289", "T292", "T299", "T301", "T302", "T311", "T312", "T313", "T314", "T315", "T316", "T318", "T319", "T320", "T321", "T322", "T323", "T324", "T325", "T326", "T327", "T328", "T329", "T331", "T332", "T333", "T334", "T336", "T337", "T338", "T339", "T340", "T341", "T342", "T344", "T345", "T347", "T348", "T349", "T350", "T353", "T358", "T362", "T376", "T379", "T381", "T386", "T387", "T390", "T393", "T395", "T398", "T400", "T401", "T402", "T403", "T404", "T408", "T409", "T414", "T416", "T417", "T419" }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -121,7 +126,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*163\b", restore_output) is not None
+        and re.search(r"Total:\s*469\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

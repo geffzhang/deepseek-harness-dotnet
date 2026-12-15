@@ -59700,3 +59700,11 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 不新增产品判据、不改门禁数字，修复一批历史遗留失效 ACP 变异脚本。已修复并逐一验证 ALL DISCRIMINATING 共 12 个：A 类 5 个（`mut_acp_cancel_autonomous` / `mut_acp_initial_selection` / `mut_acp_profile_config` / `mut_acp_provider_model_capability` / `mut_acp_resume_logged_header`；第 6 个 `mut_acp_agent_options_projection` 已随 §1066 提交）+ B 类组 1 的 7 个（`mut_acp_bridge_disposal` / `mut_acp_close_drain` / `mut_acp_delivery_drain` / `mut_acp_initialize_wire` / `mut_acp_registration` / `mut_acp_subagent_drain` / `mut_acp_transport_disconnect`）。修复形态：旧总数断言改 469、公共落点 collateral 按实测补 expected（同因，非退化判据）。
 
 **下一刀候选（遗留脚本第二批）**：13 个需重设计变异落点的脚本——`mut_acp_stream_jsonrpc` M241/M243/M244 的 TIMEOUT（变异让等待输入/错误的测试挂死，run() 120 秒超时拿不到 FAIL 行，需把"完全不吐/不启动"改成让测试快速失败的形态）；B 类组 2 的 12 个（变异对象多为已被真实现取代的 fail-loud 桩：`FromException`→`throw Internal`、`promptExecutor is null`→局部 `executor`、`Admit(registry,parameters)`→`AdmitPrompt(parameters)`、`control.SetAsync`、`registry.List` 签名变化等），锚点已迁到当前真实现并静态校验唯一命中，但需补 collateral expected 后逐条实测。产品主线下一刀候选仍为：quiescence 余格逐格做进 handler、agentOptions 交 agent-loop 工厂、base bundle profile 全量等价、AcpSession 类本体/install()。§1038/§1039 桌面仍 PENDING。
+
+## §1066b 历史遗留失效 ACP 变异脚本修复·第二批（2026-12-15）
+
+承接 §1066a，把留下刀的 13 个脚本全部修好并验证 ALL DISCRIMINATING：stream_jsonrpc + B 类组 2 的 12 个（bridge_handlers/bridge_host/config_execution/config_option_gate/config_options_wire/list_realpath/prompt_execution/prompt_gate/resume_options/session_resume/session_update/usage_update）。不新增产品判据、不改门禁、不改产品面。
+
+修复形态：旧总数改 469；公共落点 collateral 按实测补 expected（15 条，同因非退化判据）；expected 过时按实测收窄（M268/M260/M221）；7 条变异落点重设计——stream M241 吞数据改重复吐、M243 保留 error 引用、M244 构造期条件抛；bridge_host M217 改打无取消回调分支、M220 改条件 throw（避免注释 Start 的 TIMEOUT 与直接 throw 的 CS0162）；resume_options M257 null 不可达桩改恒真抛；session_resume M223 类型错改拒绝消息（`if(false && ...)` 会触发 CS8602）。13 脚本语法/52 锚点全过，最终串行复跑全绿。
+
+产品主线下一刀候选仍为：quiescence 余格（idle+seq 快照、等子代理、cancellationDone 循环）逐格做进 handler、agentOptions 交 agent-loop 工厂、base bundle profile 全量等价、AcpSession 类本体/install()。§1038/§1039 桌面仍 PENDING。

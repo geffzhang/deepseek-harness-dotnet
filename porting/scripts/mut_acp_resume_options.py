@@ -19,48 +19,38 @@ PROJECT = REPO / "test/Dsh.Acp.Tests/Dsh.Acp.Tests.csproj"
 EXE = REPO / "test/Dsh.Acp.Tests/bin/Debug/net11.0/Dsh.Acp.Tests.exe"
 LOGDIR = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 
-GUARD = """            if (configOptionsFactory is null)
+GUARD = """            if (configOptionsFactory is null && modelControlFactory is null)
             {
                 throw AcpProtocolError.Internal("session/resume execution is not implemented");
 """
-GUARD_OFF = """            if (configOptionsFactory is null || DateTime.UtcNow.Ticks > 0)  // 变异 M257
+GUARD_OFF = """            if (configOptionsFactory is null && modelControlFactory is null || DateTime.UtcNow.Ticks > 0)  // 变异 M257：永远不执行
             {
                 throw AcpProtocolError.Internal("session/resume execution is not implemented");
 """
-CALL = """            var options = await configOptionsFactory(sessionId).ConfigureAwait(false);
-            return (JsonNode?)new JsonObject
-            {
-                ["configOptions"] = AcpConfigOptionWire.ToJsonArray(options),
-            };
-        });
-        table.OnRequest("session/close", (parameters, _) =>
+CALL = """                options = control is not null
+                    ? await control.OptionsAsync().ConfigureAwait(false)
+                    : await configOptionsFactory!(sessionId).ConfigureAwait(false);
 """
-CALL_OFF = """            var options = Array.Empty<AcpConfigOption>();  // 变异 M258
-            return (JsonNode?)new JsonObject
-            {
-                ["configOptions"] = AcpConfigOptionWire.ToJsonArray(options),
-            };
-        });
-        table.OnRequest("session/close", (parameters, _) =>
+CALL_OFF = """                options = Array.Empty<AcpConfigOption>();  // 变异 M258
 """
-RESULT = """            var options = await configOptionsFactory(sessionId).ConfigureAwait(false);
+RESULT = """            registry.EndResume(sessionId, activated: true);
             return (JsonNode?)new JsonObject
             {
                 ["configOptions"] = AcpConfigOptionWire.ToJsonArray(options),
 """
-RESULT_OFF = """            var options = await configOptionsFactory(sessionId).ConfigureAwait(false);
+RESULT_OFF = """            registry.EndResume(sessionId, activated: true);
             return (JsonNode?)new JsonObject
             {
                 ["configOptions"] = new JsonArray(),  // 变异 M259
 """
-GATE = "            AcpResumeRequestGate.Admit(registry, parameters);"
+GATE = "            AcpResumeRequestGate.Admit(registry, parameters, realPath, isLiveElsewhere);"
 GATE_OFF = "            // 变异 M260：不查 resume 入口门"
 
 MUTATIONS = [
-    ("M257", GUARD, GUARD_OFF, {"T267"}),
-    ("M258", CALL, CALL_OFF, {"T267"}),
-    ("M259", RESULT, RESULT_OFF, {"T267"}),
-    ("M260", GATE, GATE_OFF, {"T237", "T239", "T240", "T269", "T270"}),
+    ("M257", GUARD, GUARD_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T267", "T299", "T302", "T316", "T331", "T332", "T333", "T334", "T337", "T341", "T344", "T345", "T347", "T348", "T349", "T350", "T362", "T386", "T390", "T395", "T404" }),
+    ("M258", CALL, CALL_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T267", "T331", "T332", "T333", "T344", "T347", "T348", "T350", "T358" }),
+    ("M259", RESULT, RESULT_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T267", "T347", "T348", "T350" }),
+    ("M260", GATE, GATE_OFF, { "T237", "T239", "T240", "T270", "T300", "T336", "T339", "T340", "T342", "T353", "T408" }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -138,7 +128,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*205\b", restore_output) is not None
+        and re.search(r"Total:\s*469\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

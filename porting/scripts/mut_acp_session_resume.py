@@ -21,8 +21,8 @@ PROJECT = REPO / "test/Dsh.Acp.Tests/Dsh.Acp.Tests.csproj"
 EXE = REPO / "test/Dsh.Acp.Tests/bin/Debug/net11.0/Dsh.Acp.Tests.exe"
 LOGDIR = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 
-LIST = "        var entries = _persisted.Values.Where(entry =>"
-LIST_OFF = "        var entries = _active.Values.Where(entry =>  // 变异 M221"
+LIST = "                .Where(header => !_active.ContainsKey(header.SessionId))"
+LIST_OFF = "                .Where(header => true)  // 变异 M221：列回活跃会话"
 ACTIVE = "        if (registry.Contains(sessionId))"
 ACTIVE_OFF = "        if (false && registry.Contains(sessionId))  // 变异 M222"
 HEADER = """        if (header is null)
@@ -30,22 +30,27 @@ HEADER = """        if (header is null)
             throw AcpProtocolError.InvalidParams($"session is not resumable: {sessionId}");
         }
 """
-HEADER_OFF = """        if (header is null)
+HEADER_OFF = """        if (header is null)  // 变异 M223：拒绝消息改错，T240 断言的消息不符即红
         {
-            header = new AcpListedSession(sessionId, cwd, 0);  // 变异 M223
+            throw AcpProtocolError.InvalidParams($"session cwd does not match: {sessionId}");
         }
 """
-FAKE = """            return System.Threading.Tasks.Task.FromException<JsonNode?>(
-                AcpProtocolError.Internal("session/resume execution is not implemented"));
+FAKE = """            if (configOptionsFactory is null && modelControlFactory is null)
+            {
+                throw AcpProtocolError.Internal("session/resume execution is not implemented");
+            }
 """
-FAKE_OFF = """            return System.Threading.Tasks.Task.FromResult<JsonNode?>(new JsonObject { ["configOptions"] = new JsonArray() });  // 变异 M224
+FAKE_OFF = """            if (configOptionsFactory is null && modelControlFactory is null)
+            {
+                return (JsonNode?)new JsonObject { ["configOptions"] = new JsonArray() };  // 变异 M224
+            }
 """
 
 MUTATIONS = [
-    ("M221", REGISTRY, LIST, LIST_OFF, {"T216", "T217", "T222"}),
-    ("M222", GATE, ACTIVE, ACTIVE_OFF, {"T237"}),
+    ("M221", REGISTRY, LIST, LIST_OFF, { "T334", "T351" }),
+    ("M222", GATE, ACTIVE, ACTIVE_OFF, { "T237", "T269", "T301" }),
     ("M223", GATE, HEADER, HEADER_OFF, {"T240"}),
-    ("M224", BRIDGE, FAKE, FAKE_OFF, {"T238"}),
+    ("M224", BRIDGE, FAKE, FAKE_OFF, { "T238", "T268" }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -125,7 +130,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*175\b", restore_output) is not None
+        and re.search(r"Total:\s*469\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

@@ -27,19 +27,19 @@ TYPE = '                    ["sessionUpdate"] = "agent_message_chunk",'
 TYPE_OFF = '                    ["sessionUpdate"] = "private_message",  // 变异 M270'
 TEXT = '                        ["text"] = result.MessageText,'
 TEXT_OFF = '                        ["text"] = "",  // 变异 M271'
-RESPONSE = '            return (JsonNode?)new JsonObject { ["stopReason"] = result.StopReason };'
-RESPONSE_OFF = """            return (JsonNode?)new JsonObject
-            {
-                ["stopReason"] = result.StopReason,
-                ["content"] = result.MessageText,  // 变异 M272
-            };
+RESPONSE = '                return (JsonNode?)new JsonObject { ["stopReason"] = stopReason };'
+RESPONSE_OFF = """                return (JsonNode?)new JsonObject
+                {
+                    ["stopReason"] = stopReason,
+                    ["content"] = result.MessageText,  // 变异 M272
+                };
 """
 
 MUTATIONS = [
-    ("M269", SINK, SINK_OFF, {"T279", "T281"}),
-    ("M270", TYPE, TYPE_OFF, {"T279"}),
-    ("M271", TEXT, TEXT_OFF, {"T279"}),
-    ("M272", RESPONSE, RESPONSE_OFF, {"T282"}),
+    ("M269", SINK, SINK_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.PromptExecutorReceivesRealStdioPromptAndMessageGoesToStdout", "T279", "T281", "T283", "T285" }),
+    ("M270", TYPE, TYPE_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.PromptExecutorReceivesRealStdioPromptAndMessageGoesToStdout", "T279", "T283" }),
+    ("M271", TEXT, TEXT_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.PromptExecutorReceivesRealStdioPromptAndMessageGoesToStdout", "T279" }),
+    ("M272", RESPONSE, RESPONSE_OFF, { "T282" }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -117,7 +117,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*217\b", restore_output) is not None
+        and re.search(r"Total:\s*469\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

@@ -26,17 +26,22 @@ VALUE = '        var value = RequireString(parameters, "value");'
 VALUE_OFF = '        var value = parameters["value"]?.ToString() ?? "";  // 变异 M226'
 CONFIG_ID = "        if (!Array.Exists(StandardConfigIds, id => string.Equals(id, configId, StringComparison.Ordinal)))"
 CONFIG_ID_OFF = "        if (false && Array.Exists(StandardConfigIds, id => string.Equals(id, configId, StringComparison.Ordinal)))  // 变异 M227"
-FAKE = """            return System.Threading.Tasks.Task.FromException<JsonNode?>(
-                AcpProtocolError.Internal("session/set_config_option execution is not implemented"));
+FAKE = """            if (modelControlFactory is null)
+            {
+                throw AcpProtocolError.Internal("session/set_config_option execution is not implemented");
+            }
 """
-FAKE_OFF = """            return System.Threading.Tasks.Task.FromResult<JsonNode?>(new JsonObject());  // 变异 M228
+FAKE_OFF = """            if (modelControlFactory is null)
+            {
+                return (JsonNode?)new JsonObject();  // 变异 M228 假成功
+            }
 """
 
 MUTATIONS = [
-    ("M225", GATE, SESSION, SESSION_OFF, {"T241"}),
-    ("M226", GATE, VALUE, VALUE_OFF, {"T242"}),
-    ("M227", GATE, CONFIG_ID, CONFIG_ID_OFF, {"T243"}),
-    ("M228", BRIDGE, FAKE, FAKE_OFF, {"T244"}),
+    ("M225", GATE, SESSION, SESSION_OFF, { "T241" }),
+    ("M226", GATE, VALUE, VALUE_OFF, { "T242" }),
+    ("M227", GATE, CONFIG_ID, CONFIG_ID_OFF, { "T243" }),
+    ("M228", BRIDGE, FAKE, FAKE_OFF, { "T244", "T399" }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -116,7 +121,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*179\b", restore_output) is not None
+        and re.search(r"Total:\s*469\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

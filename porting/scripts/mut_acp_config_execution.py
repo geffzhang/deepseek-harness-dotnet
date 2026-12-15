@@ -21,30 +21,34 @@ LOGDIR = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 
 GUARD = "            if (modelControlFactory is null)"
 GUARD_OFF = "            if (modelControlFactory is null || DateTime.UtcNow.Ticks > 0)  // 变异 M249：永远不执行"
-CALL = "                options = await control.SetAsync(configId, value).ConfigureAwait(false);"
-CALL_OFF = "                options = await control.SetAsync(\"model\", value).ConfigureAwait(false);  // 变异 M250"
-CATCH = """            catch (AcpModelConfigException error)
-            {
-                throw AcpProtocolError.InvalidParams(error.Message);
+CALL = "                    return await control.SetAsync(configId, value).ConfigureAwait(false);"
+CALL_OFF = "                    return await control.SetAsync(\"model\", value).ConfigureAwait(false);  // 变异 M250"
+CATCH = """                catch (AcpModelConfigException error)
+                {
+                    throw AcpProtocolError.InvalidParams(error.Message);
 """
-CATCH_OFF = """            catch (AcpModelConfigException error)
-            {
-                throw AcpProtocolError.Internal(error.Message);  // 变异 M251
+CATCH_OFF = """                catch (AcpModelConfigException error)
+                {
+                    throw AcpProtocolError.Internal(error.Message);  // 变异 M251
 """
-RESULT = """            return (JsonNode?)new JsonObject
+RESULT = """            }).ConfigureAwait(false);
+
+            return (JsonNode?)new JsonObject
             {
                 ["configOptions"] = AcpConfigOptionWire.ToJsonArray(options),
 """
-RESULT_OFF = """            return (JsonNode?)new JsonObject
+RESULT_OFF = """            }).ConfigureAwait(false);
+
+            return (JsonNode?)new JsonObject
             {
                 ["configOptions"] = new JsonArray(),  // 变异 M252
 """
 
 MUTATIONS = [
-    ("M249", GUARD, GUARD_OFF, {"T263", "T264", "T265", "T266"}),
-    ("M250", CALL, CALL_OFF, {"T263", "T265", "T266"}),
-    ("M251", CATCH, CATCH_OFF, {"T264", "T265"}),
-    ("M252", RESULT, RESULT_OFF, {"T263"}),
+    ("M249", GUARD, GUARD_OFF, { "T263", "T264", "T265", "T266", "T311", "T313", "T314", "T347", "T349", "T350", "T357", "T374", "T375", "T377", "T378", "T380", "T381" }),
+    ("M250", CALL, CALL_OFF, { "T263", "T265", "T266", "T311", "T313", "T314", "T347", "T349", "T350", "T357", "T375", "T377", "T378", "T380" }),
+    ("M251", CATCH, CATCH_OFF, { "T264", "T265", "T374", "T375", "T378" }),
+    ("M252", RESULT, RESULT_OFF, { "T263", "T377" }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -122,7 +126,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*201\b", restore_output) is not None
+        and re.search(r"Total:\s*469\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

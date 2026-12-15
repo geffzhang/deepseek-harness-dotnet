@@ -26,18 +26,18 @@ CURRENT = '            ["currentValue"] = option.CurrentValue,'
 CURRENT_OFF = '            ["currentValue"] = "",  // 变异 M246'
 GROUPS = '                    ["group"] = group.Group,'
 GROUPS_OFF = '                    ["group"] = "private",  // 变异 M247'
-FACTORY = """            var options = configOptionsFactory is null
-                ? []
-                : await configOptionsFactory(sessionId).ConfigureAwait(false);
+FACTORY = """                options = configOptionsFactory is null
+                    ? []
+                    : await configOptionsFactory(sessionId).ConfigureAwait(false);
 """
-FACTORY_OFF = """            var options = Array.Empty<AcpConfigOption>();  // 变异 M248
+FACTORY_OFF = """                options = Array.Empty<AcpConfigOption>();  // 变异 M248
 """
 
 MUTATIONS = [
-    ("M245", WIRE, ID, ID_OFF, {"T259", "T260", "T261"}),
-    ("M246", WIRE, CURRENT, CURRENT_OFF, {"T259"}),
-    ("M247", WIRE, GROUPS, GROUPS_OFF, {"T259"}),
-    ("M248", BRIDGE, FACTORY, FACTORY_OFF, {"T261"}),
+    ("M245", WIRE, ID, ID_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.AdapterTopologyChangePublishesCompleteConfigOptionsToTheActiveSession", "Dsh.Acp.Tests.AcpProcessHostTests.HostFactoryStillWinsOverProfileFallback", "Dsh.Acp.Tests.AcpProcessHostTests.ProfileRouteSeedsSessionNewConfigOptions", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T259", "T260", "T261", "T263", "T267", "T303", "T347", "T348", "T350" }),
+    ("M246", WIRE, CURRENT, CURRENT_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ExplicitEmptyRouteStillSeedsSessionNewFromAgentOptions", "Dsh.Acp.Tests.AcpProcessHostTests.HostFactoryStillWinsOverProfileFallback", "Dsh.Acp.Tests.AcpProcessHostTests.ProfileRouteSeedsSessionNewConfigOptions", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T259", "T263", "T303", "T305", "T347", "T348", "T350", "T377" }),
+    ("M247", WIRE, GROUPS, GROUPS_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.AdapterTopologyChangePublishesCompleteConfigOptionsToTheActiveSession", "T259" }),
+    ("M248", BRIDGE, FACTORY, FACTORY_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ExplicitEmptyRouteStillSeedsSessionNewFromAgentOptions", "Dsh.Acp.Tests.AcpProcessHostTests.HostFactoryStillWinsOverProfileFallback", "Dsh.Acp.Tests.AcpProcessHostTests.ProfileRouteSeedsSessionNewConfigOptions", "T261", "T312", "T343", "T358" }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -117,7 +117,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*197\b", restore_output) is not None
+        and re.search(r"Total:\s*469\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

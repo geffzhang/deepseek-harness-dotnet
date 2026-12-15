@@ -3862,3 +3862,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 1. **"变异让测试挂死"是 TIMEOUT 不是 RED**。EXE 自托管直跑的脚本 `run()` 带 120 秒超时，超时返回 -1 且当场拿不到 FAIL 行，`reds()` 提取为空 → 判据失效。`mut_acp_stream_jsonrpc` 的 M241（吞 Data）/M243（吞 Error）/M244（不启动输入）就撞这个形态：测试内部虽有 `WaitAsync(5s)`，但变异让 fire-and-forget 的读循环留下未完成任务，整个 runner 卡到 120 秒。修法不是放宽超时或把 TIMEOUT 记进账，而是把变异语义从"完全不吐/不启动"（让测试永久等）改成"吐错的内容/早退出"（让测试快速 FAIL）。TIMEOUT 本身不进账。
 2. **老脚本的公共落点 collateral 按实测补 expected，仍要注明同一因**。`close_drain` M283 打持久化关闭、`initialize_wire` M213/M214/M216 打 initialize 装配、`registration` M261/M264 打注册与方法面——这些本来就是"影响一大片"的判据（原 expected 就含几十条），新增测试走同一路径导致 extra 膨胀。按实测补进 expected 是延续原判据设计，不是把判据退化成全量快照；判据仍然有牙齿（变异确实删了实现、RED 非空、missed 为空）。与之区分：如果变异打中的是**与判据无关的全局依赖**（如改掉所有测试的公共夹具），那叫"打中共同依赖不算"，不能靠补 expected 蒙混。
 3. **kill 老脚本后先 `git diff -- src/` 再重编**。老脚本的 finally 在进程被 kill 时不执行，源码留在变异态；残留可能是把正常代码换成 `false && ...` / `null` / `fake` 这种形态。本轮 kill 组 2 复跑后 `AcpConfigOptionRequestGate.cs` 留了 M225 的 `false &&` 残留，逐行核对后从 HEAD 恢复才继续。
+
+### §1066b 变异落点重设计：TIMEOUT / BUILD-FAIL / 假绿的处置（2026-12-15）
+
+1. **条件 throw 避免 CS0162**：把构造函数中间的语句替换成裸 `throw new IOException(...)`，若后面还有语句会触发 CS0162 不可达代码→BUILD-FAIL 不算有效红。改成 `if (DateTime.UtcNow.Ticks > 0) throw new IOException(...)`，编译器认为条件可能为假、后续可达，运行时恒真抛，既快速失败又编译通过。stream M244（在构造末尾）无后续语句可直接裸抛，bridge_host M220（中间）必须条件抛。
+2. **吞 Data 会挂死、重复吐才快速失败**：变异把 `Data?.Invoke` 吞掉，dispatcher 收不到 initialize 帧，进程级测试无超时等待→runner 120 秒 TIMEOUT 拿不到 FAIL 行。改成"重复吐同一帧"（内容错但帧仍在）让判据红而进程级测试照常投递。与"吞 End 但 Data 正常"一样，区分点在于是否破坏帧投递。
+3. **两条分支的锚点要看清测试走哪条**：`AcpBridgeHost` 构造有"带取消回调/无取消回调"两条 Register 分支，锚点打错分支会导致目标判据 missed。`Make()` 传 configOptionsFactory 但取消回调为 null→走无回调分支；进程级测试传取消回调→走带回调分支。变异前先确认判据 fixture 走哪条路径。
+4. **不可达 fail-loud 桩的变异必假绿**：若判据 fixture 都提供了 factory，打 `if (factory is null) throw` 的桩永远不可达，摘掉它 GREEN。要咬住"永远不执行"语义须改条件恒真（`|| DateTime.UtcNow.Ticks > 0`）强制走桩。
+5. **入口门被第二道校验兜底时不算红**：session/resume 的 active 检查在 gate 和 handler 的 `TryBeginResume` 各有一道；摘 gate 后 active 判据被第二道兜住→missed。这种 expected 要按实测去掉被兜住的判据，避免把变异判据退化。判断方法：看 missed 判据的断言是否对应另一处同名检查。
+
+与 §1066a 一致：TIMEOUT/BUILD-FAIL/GREEN 不进账，必须先改到 RED 且 missed=[] 才补 collateral expected；公共落点 collateral 按同因补，打中无关全局依赖不算。
