@@ -99,8 +99,7 @@ internal sealed record SubagentPromptRequest(SessionId Parent, SessionId Child, 
         private SystemZone()
         {
             // Invariant globalization cannot resolve IANA aliases on Windows.
-            using var reader = new StreamReader(typeof(SystemZone).Assembly.GetManifestResourceStream("Dsh.Desktop.Host.BrowserZones")
-                ?? throw new InvalidOperationException("Missing browser time-zone data"));
+            using var reader = new StringReader(BrowserZones.Data);
             while (reader.ReadLine() is { } line)
             {
                 var separator = line.IndexOf('=');

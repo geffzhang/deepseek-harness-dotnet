@@ -59675,3 +59675,12 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 门禁：冷构建 0/0；UI 侧 0 错误（2 预存弃用警告）；逐工程全量 **72 个有汇总工程 10760 通过 / 14 跳过 / 1 失败（总 10775，4 helper 无汇总；Acp 467、AgentLoop 803、Desktop.Host 107、Desktop 第三轮 41、Sdk.Client 77/1 Skip）**，唯一失败仍是预存 Architecture 反射护栏；Desktop.Tests 前两轮 xUnit 管道抖动不进账。较 §1063 净增 12 = 本刀十二条判据。逐工程串行全量约 11 分钟。
 - 变异：`mut_acp_output_failure_wire.py` M1–M9 全判别；八份既有 ACP 脚本基线 455 → 467 后串行复跑全判别（§1063 脚本 M1 补本刀两条同因 wire 判据、M8 锚点收窄）。差异账更新 N008（accepted）decision，不新增同题条目。
 - 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配且补直接判据）；base bundle profile 全量等价；`AcpSession` 类本体 / `install()` 全量等价；或逐 prompt 把 quiescence（等 idle + 排空 outputTail）做进 handler 结算。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+
+## §1065 消除 Dsh.Desktop.Host 反射，收掉全量唯一预存红（2026-12-15）
+
+- 用户指出全量唯一失败是预存 Architecture 反射护栏并要求修复。根因：`Dsh.Desktop.Host/SubagentPromptRequest.cs` 的 `SystemZone` 用 `typeof(...).Assembly.GetManifestResourceStream(...)` 读嵌入 IANA 别名表，产生 `System.Reflection.Assembly` TypeRef，自 `3101dc5a` 起全量恒红一格。
+- 修法：消除而非加白名单。554 行别名表是一字不改内联为 `BrowserZones.cs` 的 `const string`，`SystemZone` 改 `StringReader` 解析、删 EmbeddedResource 与原 txt；事实名单回到 `["Dsh.Ai", "Dsh.Tools"]`，允许列表不变。与 §562 `Dsh.Tools` 的「加允许列表 + 钉事实」区别：那次反射不可替代，这次可以。
+- 判据：`DesktopSubagentPromptTests.InlinedZoneAliasesResolveThroughRealRpc` 5 条真 RPC 判据（`Dsh.Desktop.Host.Tests` 107 → 112），反射护栏三层判据转绿 39/39。
+- 变异：`mut_zone_alias_inline.py` M1–M3 全判别（改回反射→护栏红、改错一行/删到一行→别名判据红）；M3 从清空改为留一行避开 CS9002 编译失败。门禁：冷构建 0/0，UI 侧 41/41，逐工程全量 **72 工程 10766/14/0（总 10780）**，全量首次零失败，较 §1064 净增 6 通过/-1 失败。差异账更新 T008（accepted）test 复核，不新增条目。
+- 下一步候选：回到 ACP 主线（agentOptions 交给 agent-loop 工厂、base bundle profile 全量等价、`AcpSession` 类本体/`install()` 全量等价、逐 prompt quiescence 做进 handler）；或继续 AOT 车道真发布验证（Native AOT 链接仍缺 `advapi32.lib`）。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

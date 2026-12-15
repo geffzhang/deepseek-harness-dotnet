@@ -177,6 +177,57 @@ public sealed class DesktopSubagentPromptTests
         finally { await ctx.Fiber.DisposeAsync(); }
     }
 
+    /// <summary>
+    /// 内联的 <c>BrowserZones</c> 别名表经真 RPC 解析成规范名（<c>§1065</c>：嵌入资源改编译期常量的行为等价判据）。
+    /// </summary>
+    /// <remarks>
+    /// 这几组别名故意跨表头、表中、表尾取样：<c>Europe/Kyiv→Europe/Kiev</c> 是改名（本仓钉旧名），
+    /// <c>America/Argentina/ComodRivadavia→America/Catamarca</c> 验证多段 alias 落到短规范名，
+    /// <c>Etc/GMT+1</c> 验证带符号的名字仍是合法身份。任一行丢失或写错都会在这里红，
+    /// 而不再依赖"某个随机测试恰好用了那个时区"。
+    /// </remarks>
+    [Theory]
+    [InlineData("Europe/Kyiv", "Europe/Kiev")]
+    [InlineData("America/Argentina/ComodRivadavia", "America/Catamarca")]
+    [InlineData("Africa/Timbuktu", "Africa/Bamako")]
+    [InlineData("Etc/GMT+1", "Etc/GMT+1")]
+    [InlineData("UTC", "UTC")]
+    public async Task InlinedZoneAliasesResolveThroughRealRpc(string alias, string canonical)
+    {
+        using var fixture = FileSystemFixture.Create("zone-alias");
+        var boot = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"), new()
+        {
+            PersistenceRoot = fixture.PathOf("sessions"),
+            LlmAdapters = [new("mock", new Adapter(false))],
+        });
+        var ctx = boot.Context;
+        try
+        {
+            await using var peer = Peer.Create(ctx, new PeerId("peer"), PrincipalKind.Owner);
+            var parent = await ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.CreateAsync(ctx, new() { SessionId = new("parent") });
+            var store = ctx.Get<SessionPersistence>(SessionPersistence.ServiceName)!;
+            var child = new SessionId("child");
+            await SeedChildAsync(store, child, parent.Agent.Id, fixture.Root, true);
+            var request = JsonSerializer.SerializeToElement(new
+            {
+                requestId = "zone-req", clientTimeZone = alias, parentSessionId = "parent", childSessionId = "child",
+                mode = "continuable", delivery = "queue", content = new[] { new { type = "text", text = "continue" } },
+            });
+            var result = JsonElement.Parse((await Invoke(peer, request)).ValueJson);
+            Assert.Equal("messageId", Assert.Single(result.EnumerateObject()).Name);
+            await ctx.Get<ISubagentWaiter>(SubagentWaiter.ServiceName)!.WaitForChildrenAsync(parent.Agent).WaitAsync(TimeSpan.FromSeconds(10));
+            await parent.Dispose();
+            var log = await store.OpenAsync(child, SessionAccess.Read);
+            try
+            {
+                var splice = Assert.Single((await log.ReadAsync()).Events.OfType<AgentInboxSplicedEvent>(), e => e.Inserted.Count > 0);
+                Assert.Equal(canonical, Assert.IsType<BrowserPromptSource>(Assert.Single(splice.Inserted).Source).ClientTimeZone);
+            }
+            finally { await log.CloseAsync(); }
+        }
+        finally { await ctx.Fiber.DisposeAsync(); }
+    }
+
     private static async Task SeedChildAsync(SessionPersistence store, SessionId child, SessionId parent, string root, bool continuable)
     {
         var seed = await store.CreateAsync(new SessionHeader
