@@ -1226,7 +1226,7 @@ public sealed class AcpProcessHostTests
             EmitClaim(ctx, agent!, 42);
             return Task.FromResult(new AcpPromptResult("end_turn"));
         };
-        Func<Task> settleDrainer = () =>
+        Func<string, Task> settleDrainer = _ =>
         {
             Interlocked.Increment(ref drainCalled);
             ctx.Emit(SessionStore.EventEvent, session!, AssistantImageEvent(42));
@@ -1307,6 +1307,62 @@ public sealed class AcpProcessHostTests
         finally
         {
             readGate.TrySetResult(new IOException("release"));
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// 结算前 join 子代理（上游 settleAfterQuiescence 的 waitForChildren）：executor 正常返回后，
+    /// 子代理在 join 期间才产出一条图片投递失败事件；默认排空先 join 再 drain，失败归到本轮 →
+    /// reject。若默认 drainer 去掉 join，子代理失败永不产出，Take 误报 end_turn。
+    /// </summary>
+    [Fact]
+    public async Task ASubagentFailureJoinedBeforeSettleRejectsThePrompt()
+    {
+        var ctx = MakeContext();
+        IAgent? agent = null;
+        object? session = null;
+        var joined = 0;
+        AcpPromptExecutor executor = (_, _, _) =>
+        {
+            EmitClaim(ctx, agent!, 42);
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        // 注入 join：子代理森林在 join 期间才把失败事件 emit 到输出尾。
+        Func<IReadOnlyList<IAgent>, Task> drainDescendants = parents =>
+        {
+            Interlocked.Increment(ref joined);
+            Assert.NotEmpty(parents);
+            ctx.Emit(SessionStore.EventEvent, session!, AssistantImageEvent(42));
+            return Task.CompletedTask;
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        // 不注入 SettleDrainer：走 runtime 默认（先 join 子代理再排空输出尾）。
+        var host = new AcpProcessHost(ctx, input, output,
+            new AcpProcessHostOptions(PromptExecutor: executor, DrainDescendants: drainDescendants));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            agent = new CancelRecordingAgent(id, ctx,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("join-settle", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "join-settle");
+            Assert.True(Volatile.Read(ref joined) >= 1, "结算前必须 join 子代理森林");
+            Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+            Assert.Equal(
+                "assistant output delivery failed: cannot deliver assistant image: no attachment store is mounted",
+                response["error"]!["message"]!.GetValue<string>());
+        }
+        finally
+        {
             detach?.Invoke();
             await host.DisposeAsync();
             await ctx.Fiber.DisposeAsync();

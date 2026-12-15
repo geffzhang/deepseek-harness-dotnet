@@ -43,7 +43,7 @@ public static class AcpBridgeHandlers
         Func<string, bool>? agentIdle = null,
         AcpClaimedTurnRegistry? claimedTurns = null,
         AcpOutputFailureRegistry? outputFailures = null,
-        Func<Task>? settleDrainer = null)
+        Func<string, Task>? settleDrainer = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
@@ -76,7 +76,7 @@ public static class AcpBridgeHandlers
         Func<string, bool>? agentIdle = null,
         AcpClaimedTurnRegistry? claimedTurns = null,
         AcpOutputFailureRegistry? outputFailures = null,
-        Func<Task>? settleDrainer = null)
+        Func<string, Task>? settleDrainer = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
@@ -109,7 +109,7 @@ public static class AcpBridgeHandlers
         Func<string, bool>? agentIdle,
         AcpClaimedTurnRegistry? claimedTurns,
         AcpOutputFailureRegistry? outputFailures,
-        Func<Task>? settleDrainer)
+        Func<string, Task>? settleDrainer)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -394,7 +394,7 @@ public static class AcpBridgeHandlers
                 // 排空再 Take，让在途失败归到这条 prompt。dispose 时整桥排空用的是同一条尾。
                 if (settleDrainer is not null)
                 {
-                    await settleDrainer().ConfigureAwait(false);
+                    await settleDrainer(sessionId).ConfigureAwait(false);
                 }
 
                 // 上游 settleAfterQuiescence：入队后才认领的 agent 错误压过执行器的正常 stopReason；

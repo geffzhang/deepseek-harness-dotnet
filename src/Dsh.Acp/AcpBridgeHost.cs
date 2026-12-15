@@ -95,7 +95,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<string, bool>? agentIdle = null,
         AcpClaimedTurnRegistry? claimedTurns = null,
         AcpOutputFailureRegistry? outputFailures = null,
-        Func<Task>? settleDrainer = null)
+        Func<string, Task>? settleDrainer = null)
         : this(
             input, output, new AutonomousCancellation(idleCancellation), imagePromptEnabled,
             configOptionsFactory, modelControlFactory, promptExecutor, closeFlusher, realPath,
@@ -132,7 +132,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<string, bool>? agentIdle = null,
         AcpClaimedTurnRegistry? claimedTurns = null,
         AcpOutputFailureRegistry? outputFailures = null,
-        Func<Task>? settleDrainer = null)
+        Func<string, Task>? settleDrainer = null)
         : this(
             input, output,
             new AutonomousCancellation(cancelAutonomousWork
@@ -170,7 +170,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<string, bool>? agentIdle,
         AcpClaimedTurnRegistry? claimedTurns,
         AcpOutputFailureRegistry? outputFailures,
-        Func<Task>? settleDrainer)
+        Func<string, Task>? settleDrainer)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);

@@ -121,7 +121,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
             sessionUpdateSink,
             id => sessions.Get(id),
             id => agents.Get(id),
-            agents.DrainDescendantsAsync,
+            options.DrainDescendants ?? agents.DrainDescendantsAsync,
             options.ImageStore,
             options.UsageFacts,
             options.PromptExecutor,
@@ -167,7 +167,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="ImagePromptFacts">initialize 图片能力门的部署事实；缺席时不广告图片输入。</param>
 /// <param name="ModelCatalog">宿主 LLM 目录；与 ModelControlFactory 同缺席时用 profile 初始路由造默认控制器。</param>
 /// <param name="DeliveryServices">投影助手图片的附件服务；优先于 ImageStore，缺席时从 ImageStore 造。</param>
-/// <param name="SettleDrainer">结算前排空在途输出的接缝；缺席时用输出尾的 DrainAsync。</param>
+/// <param name="SettleDrainer">结算前按 sessionId join 子代理并排空在途输出的接缝；缺席时用运行时的默认排空。</param>
+/// <param name="DrainDescendants">结算前 join 当前代理子代理森林的接缝；缺席时用 AgentRegistry 的真实现。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
@@ -177,4 +178,5 @@ public sealed record AcpProcessHostOptions(
     AcpImagePromptFacts? ImagePromptFacts = null,
     AcpModelCatalog? ModelCatalog = null,
     AcpDeliveryServices? DeliveryServices = null,
-    Func<Task>? SettleDrainer = null);
+    Func<string, Task>? SettleDrainer = null,
+    Func<IReadOnlyList<IAgent>, Task>? DrainDescendants = null);

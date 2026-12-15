@@ -3872,3 +3872,10 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **入口门被第二道校验兜底时不算红**：session/resume 的 active 检查在 gate 和 handler 的 `TryBeginResume` 各有一道；摘 gate 后 active 判据被第二道兜住→missed。这种 expected 要按实测去掉被兜住的判据，避免把变异判据退化。判断方法：看 missed 判据的断言是否对应另一处同名检查。
 
 与 §1066a 一致：TIMEOUT/BUILD-FAIL/GREEN 不进账，必须先改到 RED 且 missed=[] 才补 collateral expected；公共落点 collateral 按同因补，打中无关全局依赖不算。
+
+### §1067 同步投递模型下的「顺序倒置」与签名改造变异（2026-12-15）
+
+1. **语义等价的顺序倒置不算有效红**：把 `join` 从 `await outputTail.DrainAsync()` 之前挪到之后，在本仓同步投递模型下判据仍绿——`AcpOutputTail.DeliverAsync` 用 `ContinueWith(..., ExecuteSynchronously)`，前序已完成时 emit 会同步跑完投影，失败在 drainer 返回前就 Observe 了。变异形态必须改变可观察行为；语义等价就删掉该变异并写明原因，不要硬造时序判据（Task.Delay + gate 会引入脆弱性）。
+2. **委托签名变参后，默认实现的变异要包一层 lambda**：`Func<Task>?` 改 `Func<string, Task>?` 后，把默认 drainer 换回 `_outputTail.DrainAsync` 方法组会 CS0019；换成 `sid => _outputTail.DrainAsync()` 才编译通过。另外注意原行尾的 `)` 是闭合外层 `RegisterCore(...)`，替换时别吞掉——漏一个括号是 CS1026（BUILD-FAIL 不算红）。
+3. **传错 sessionId 是独立可判变异**：新签名让 `settleDrainer(sessionId)` 成为一个可打点；把实参改成固定错值后 `_agentOf` 查不到代理，join 不执行 → 判据红。这条咬住的是「join 的是当前会话代理」而非「join 发生过」，与「删 join 块」不是同一形态。
+4. **共用测试工程加判据后，先批量改基线再做变异**：本次先把 31 个 `mut_acp_*.py` 的 `469` 全部改 `470`（一行里出现两次的 batch/ownership/permission 要 `replace_all`），再重写定向脚本；`porting/scripts` 下再无残留 469 是机检口径。数字型基线改错会让脚本 `baseline_ok=false`，掩盖真正的判据结果。

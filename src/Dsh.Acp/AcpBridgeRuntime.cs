@@ -67,6 +67,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     private readonly AcpOutputFailureRegistry _outputFailures;
     private readonly AcpClientRequestChannel _clientRequests;
     private readonly AcpOutputTail _outputTail;
+    private readonly Func<SessionId, IAgent?> _agentOf;
+    private readonly Func<IReadOnlyList<IAgent>, Task>? _drainDescendants;
     private readonly AcpBridgeHost _host;
     private bool _disposed;
 
@@ -90,7 +92,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="cancelAutonomousWork">无活跃 prompt 时取消会话自主工作的宿主接缝；缺席时无人取消。</param>
     /// <param name="agentIdle">取消瞬间代理是否已 idle（上游 cancelStartedIdle）；缺席时按 idle 立即完成。</param>
     /// <param name="deliveryServices">投影助手图片用的附件服务；缺席时从 <paramref name="imageStore"/> 造（不挂载则报 internal）。判据可注入门控读回以制造在途失败。</param>
-    /// <param name="settleDrainer">结算前排空在途输出尾的接缝；缺席时默认接 <see cref="AcpOutputTail.DrainAsync"/>。判据可注入以观察调用时机。</param>
+    /// <param name="settleDrainer">结算前按 sessionId join 当前代理的子代理森林再排空在途输出尾的接缝；缺席时默认走 <see cref="SettleDrainAsync"/>。判据可注入以观察调用时机。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -111,7 +113,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         Action<string>? cancelAutonomousWork = null,
         Func<string, bool>? agentIdle = null,
         AcpDeliveryServices? deliveryServices = null,
-        Func<Task>? settleDrainer = null)
+        Func<string, Task>? settleDrainer = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(input);
@@ -122,6 +124,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
 
         // §1059：桥向客户端发 request 的关联通道与 session/update 共用同一个输出字节流；
         // 两种帧的区别只在 method 与有没有 id，不另开 writer。
+        _agentOf = agentOf;
+        _drainDescendants = drainDescendants;
         _clientRequests = new AcpClientRequestChannel(output);
         _promptErrors = new AcpPromptErrorRegistry();
         _cancelCompletions = new AcpCancelCompletionRegistry();
@@ -159,9 +163,11 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             agentIdle: agentIdle,
             claimedTurns: _claimedTurns,
             outputFailures: _outputFailures,
-            // 生产路径用同一条输出尾：结算前排空在途投影，与整桥卸载的 deliveryDrainer 同源。
-            // 判据可注入自定义 drainer 观察调用时机。
-            settleDrainer: settleDrainer ?? _outputTail.DrainAsync);
+            // 生产路径结算前先 join 当前 session 的子代理森林，再排空输出尾（上游
+            // settleAfterQuiescence 的 waitForChildren → outputTail 顺序）；子代理在途产生的
+            // assistant 事件因此能在本轮 Take 之前被 Observe 并归到本 prompt。与整桥卸载的
+            // deliveryDrainer 共用同一条输出尾。判据可注入自定义 drainer 观察调用时机。
+            settleDrainer: settleDrainer ?? SettleDrainAsync);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(
@@ -396,6 +402,20 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
                     AcpPermissionWire.ToRequestParameters(wireRequest)).ConfigureAwait(false);
                 return AcpPermissionWire.ParseAnswer(answer);
             }).ConfigureAwait(false);
+    }
+
+    /// <summary>结算前按上游 settleAfterQuiescence 顺序排空：先 join 当前 session 的子代理森林，
+    /// 再等输出尾。子代理在 join 期间产生的 assistant 事件会排进同一条尾，因而能在本轮 Take
+    /// 之前被 Observe；没有代理可 join（无 agentOf / 无 drainDescendants）时只排空输出尾。</summary>
+    private async Task SettleDrainAsync(string sessionId)
+    {
+        var agent = _agentOf(new SessionId(sessionId));
+        if (agent is not null && _drainDescendants is not null)
+        {
+            await _drainDescendants([agent]).ConfigureAwait(false);
+        }
+
+        await _outputTail.DrainAsync().ConfigureAwait(false);
     }
 
     private static async Task DrainOwnedAgents(

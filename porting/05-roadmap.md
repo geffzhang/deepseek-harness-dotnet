@@ -59708,3 +59708,11 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 修复形态：旧总数改 469；公共落点 collateral 按实测补 expected（15 条，同因非退化判据）；expected 过时按实测收窄（M268/M260/M221）；7 条变异落点重设计——stream M241 吞数据改重复吐、M243 保留 error 引用、M244 构造期条件抛；bridge_host M217 改打无取消回调分支、M220 改条件 throw（避免注释 Start 的 TIMEOUT 与直接 throw 的 CS0162）；resume_options M257 null 不可达桩改恒真抛；session_resume M223 类型错改拒绝消息（`if(false && ...)` 会触发 CS8602）。13 脚本语法/52 锚点全过，最终串行复跑全绿。
 
 产品主线下一刀候选仍为：quiescence 余格（idle+seq 快照、等子代理、cancellationDone 循环）逐格做进 handler、agentOptions 交 agent-loop 工厂、base bundle profile 全量等价、AcpSession 类本体/install()。§1038/§1039 桌面仍 PENDING。
+
+## §1067 结算前 join 子代理（2026-12-15）
+
+- 承接 §1066 的输出尾排空，接上游 quiescence 的下一格：`waitForChildren` → `outputTail` 顺序。
+- 落点：handler 的 `settleDrainer` 改带 sessionId；host 两构造透传；runtime 加 `_agentOf`/`_drainDescendants` 注入并默认走 `SettleDrainAsync`（先 join 子代理森林再排空输出尾）；`AcpProcessHostOptions` 加 `DrainDescendants`，生产接 `AgentRegistry.DrainDescendantsAsync`。
+- 判据：`ASubagentFailureJoinedBeforeSettleRejectsThePrompt`——executor 正常返回后注入的 join 才产出图片投递失败，默认 drainer 先 join 再 drain → 归到本轮 reject；去 join 则 Take 误报 end_turn。`Dsh.Acp.Tests` 469 → 470。
+- 变异：`mut_settle_drain.py` M1/M2/M3/M4/M6/M7 六条 ALL DISCRIMINATING（M1 删结算 drain、M2 移到 Take 之后、M3 runtime 默认不接 drainer、M4 删 join 块、M6 默认退回只排空、M7 handler 传错 sessionId）；M5「join 挪到 drain 之后」在本仓同步投递模型下语义等价，不是有效变异，已移除。31 个 ACP 脚本总数基线 469→470。门禁：冷构建 0/0、UI 0 错误 2 预存警告、Desktop.Tests 41/41、逐工程全量 72 工程 10769/14/0（总 10783），较 §1066 净增 1；§1066 原始 TSV 的 Desktop.Host.Tests 偶发红本轮转绿，符合 §1066 账本已排除口径。
+- 产品主线下一刀候选：quiescence 余格（idle+seq 快照、cancellationDone 循环）逐格做进 handler、agentOptions 交 agent-loop 工厂、base bundle profile 全量等价、`AcpSession` 类本体/install()。§1038/§1039 桌面仍 PENDING。
