@@ -25,6 +25,9 @@ from pathlib import Path
 
 REPO = Path("E:/GitHub/deepseek-harness-dotnet")
 CONFIG = REPO / "src/Dsh.Acp/AcpProfileConfig.cs"
+# §1056 把 initialSelection 的 null 守卫从 AcpProfileConfig 上移到 AcpDeploymentRouting，
+# A/B/C 三条守卫变异的落点跟着迁过去（参数名 Provider/Model → provider/model）。
+ROUTING = REPO / "src/Dsh.Acp/AcpDeploymentRouting.cs"
 HOST = REPO / "src/Dsh.Acp/AcpProcessHost.cs"
 RUNTIME = REPO / "src/Dsh.Acp/AcpBridgeRuntime.cs"
 PROJECT = REPO / "test/Dsh.Acp.Tests/Dsh.Acp.Tests.csproj"
@@ -36,31 +39,35 @@ WIRE_PERSONA = "AcpProcessHostTests.ProfileRouteSeedsPromptPersonaWithoutHostFac
 WIRE_HOST = "AcpProcessHostTests.HostFactoryStillWinsOverProfileFallback"
 
 GUARD_AND_SELECTION = (
-    "        Provider is null || Model is null"
+    "        provider is null || model is null"
     "\n            ? null"
-    "\n            : new ModelSelection { Provider = Provider, Model = Model };"
+    "\n            : new ModelSelection { Provider = provider, Model = model };"
 )
 # 只改守卫会让可空值赋给 required string 触发 CS8601（INVALID_BUILD 不算红），
 # 所以同时用 ?? string.Empty 把少判的那一格补成合法值。
 GUARD_A_OFF = (
-    "        Provider is null"
+    "        provider is null"
     "\n            ? null"
-    '\n            : new ModelSelection { Provider = Provider, Model = Model ?? string.Empty };'
+    '\n            : new ModelSelection { Provider = provider, Model = model ?? string.Empty };'
 )
 GUARD_B_OFF = (
-    "        Model is null"
+    "        model is null"
     "\n            ? null"
-    '\n            : new ModelSelection { Provider = Provider ?? string.Empty, Model = Model };'
+    '\n            : new ModelSelection { Provider = provider ?? string.Empty, Model = model };'
 )
 
-SELECTION = "            : new ModelSelection { Provider = Provider, Model = Model };"
-SELECTION_OFF = '            : new ModelSelection { Provider = Provider, Model = "wrong-model" };'
+SELECTION = "            : new ModelSelection { Provider = provider, Model = model };"
+SELECTION_OFF = '            : new ModelSelection { Provider = provider, Model = "wrong-model" };'
 
 DEFAULT_GUARD = "        if (modelControlFactory is null && options.ModelCatalog is not null)"
 DEFAULT_GUARD_OFF = "        if (options.ModelCatalog is null && options.ModelCatalog is not null)"
 PRIORITY_GUARD_OFF = "        if (options.ModelCatalog is not null)"
 
-INITIAL = "            var initial = profile.InitialSelection;"
+# §1056 profile.InitialSelection 收拢为 AcpDeploymentRouting.InitialSelection(Provider, Model)，且调用折成两行。
+INITIAL = (
+    "            var initial = AcpDeploymentRouting.InitialSelection(\n"
+    "                agentOptions.Provider, agentOptions.Model);"
+)
 INITIAL_OFF = "            ModelSelection? initial = null;"
 
 OPTIONS_FACTORY = (
@@ -72,15 +79,16 @@ OPTIONS_FACTORY_OFF = (
     "\n                Task.FromResult<IReadOnlyList<AcpConfigOption>>([]);"
 )
 
+# §1056/§1066 在该调用尾部续了 deliveryServices/settleDrainer 等参数，结尾 ); 变 ,。
 HOST_FACTORY_PASS = (
     "            profile.RenderPersona,"
     "\n            modelControlFactory,"
-    "\n            configOptionsFactory);"
+    "\n            configOptionsFactory,"
 )
 HOST_FACTORY_PASS_OFF = (
     "            profile.RenderPersona,"
     "\n            options.ModelControlFactory,"
-    "\n            configOptionsFactory);"
+    "\n            configOptionsFactory,"
 )
 
 RUNTIME_OPTIONS_PASS = "            configOptionsFactory: configOptionsFactory,"
@@ -94,9 +102,9 @@ def replace_once(text: str, old: str, new: str) -> str:
 
 
 MUTATIONS = [
-    ("M1055-A", CONFIG, GUARD_AND_SELECTION, GUARD_A_OFF, {CONFIG_TEST}),
-    ("M1055-B", CONFIG, GUARD_AND_SELECTION, GUARD_B_OFF, {CONFIG_TEST}),
-    ("M1055-C", CONFIG, SELECTION, SELECTION_OFF,
+    ("M1055-A", ROUTING, GUARD_AND_SELECTION, GUARD_A_OFF, {CONFIG_TEST}),
+    ("M1055-B", ROUTING, GUARD_AND_SELECTION, GUARD_B_OFF, {CONFIG_TEST}),
+    ("M1055-C", ROUTING, SELECTION, SELECTION_OFF,
      {CONFIG_TEST, WIRE_NEW, WIRE_PERSONA}),
     ("M1055-D", HOST, DEFAULT_GUARD, DEFAULT_GUARD_OFF, {WIRE_NEW, WIRE_PERSONA}),
     ("M1055-E", HOST, INITIAL, INITIAL_OFF, {WIRE_NEW, WIRE_PERSONA}),

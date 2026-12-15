@@ -3853,3 +3853,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - 变异脚本里「移一段代码到别处」要**先删原块再插新位置**，不能只在目标位置追加：否则原文块还在，得到两个副本、前一份仍在正确位置，变异假绿（本刀 M2 首轮就是这个坑）。改完看 VERDICT，GREEN 先怀疑变异没生效而不是判据没牙齿。
 - 共用测试工程加判据后，所有按整工程基线复绿的脚本要同步上调数字；硬编码总数的脚本（batch/ownership/permission/permission_wire/topology_wire）逐处改，通配 `\d+` 的不改但要串行复跑；带 `--check` 的先做锚点筛查再决定是否完整跑。
 - **别对不支持 `--check` 的老脚本传 `--check`**：这批 §7xx/§10xx 老脚本不解析 argv，`--check` 被忽略、照跑完整变异流程；中途 kill 会在 finally 之外把源码留在变异态。本刀就因此把 `AcpProcessHost.cs` 的 `agentOptions.Provider` 残留成 `null`（5 条 profile/config 判据无故红），靠 git diff 逐行比对才发现。判据：kill 变异脚本后必须 `git diff -- src/` 逐行核对是否只剩预期改动、`grep` 变异 replacement 特征；发现残留立即从 HEAD 原文恢复并重编复绿，不能只信 grep 变异注释（残留可能是把正常代码换成 null/fake 这种无注释形态）。跑 `--check` 前先 grep 脚本里有没有 `"--check"` 分支。
+
+
+### §1066a 老变异脚本 TIMEOUT 不等于判据红，公共落点 collateral 仍按同因补（2026-12-15）
+
+修复历史遗留失效脚本时遇到两形态，补记处置口径：
+
+1. **"变异让测试挂死"是 TIMEOUT 不是 RED**。EXE 自托管直跑的脚本 `run()` 带 120 秒超时，超时返回 -1 且当场拿不到 FAIL 行，`reds()` 提取为空 → 判据失效。`mut_acp_stream_jsonrpc` 的 M241（吞 Data）/M243（吞 Error）/M244（不启动输入）就撞这个形态：测试内部虽有 `WaitAsync(5s)`，但变异让 fire-and-forget 的读循环留下未完成任务，整个 runner 卡到 120 秒。修法不是放宽超时或把 TIMEOUT 记进账，而是把变异语义从"完全不吐/不启动"（让测试永久等）改成"吐错的内容/早退出"（让测试快速 FAIL）。TIMEOUT 本身不进账。
+2. **老脚本的公共落点 collateral 按实测补 expected，仍要注明同一因**。`close_drain` M283 打持久化关闭、`initialize_wire` M213/M214/M216 打 initialize 装配、`registration` M261/M264 打注册与方法面——这些本来就是"影响一大片"的判据（原 expected 就含几十条），新增测试走同一路径导致 extra 膨胀。按实测补进 expected 是延续原判据设计，不是把判据退化成全量快照；判据仍然有牙齿（变异确实删了实现、RED 非空、missed 为空）。与之区分：如果变异打中的是**与判据无关的全局依赖**（如改掉所有测试的公共夹具），那叫"打中共同依赖不算"，不能靠补 expected 蒙混。
+3. **kill 老脚本后先 `git diff -- src/` 再重编**。老脚本的 finally 在进程被 kill 时不执行，源码留在变异态；残留可能是把正常代码换成 `false && ...` / `null` / `fake` 这种形态。本轮 kill 组 2 复跑后 `AcpConfigOptionRequestGate.cs` 留了 M225 的 `false &&` 残留，逐行核对后从 HEAD 恢复才继续。

@@ -35,13 +35,15 @@ LEGACY_SAVED_347 = "AcpBridgeHandlersTests.T347ResumeRestoresAnExplicitReasoning
 LEGACY_SAVED_349 = "AcpBridgeHandlersTests.T349ARestoredSelectionOverridesAFreshController"
 LEGACY_SAVED_350 = "AcpBridgeHandlersTests.T350SavedSelectionsArePerSession"
 
+# §1056 给 RequestHeader 回调加了 loggedRequestHeader: 命名参数、结尾由 ) 变 ,（后面还有 agentIdle 等）。
+# 锚点收窄到当前两行，变异语义不变（桥拿不到已落盘请求头）。
 HOST_HEADER = (
     "            configOptionsFactory,\n"
-    "            id => sessions.Get(new SessionId(id))?.RequestHeader());"
+    "            loggedRequestHeader: id => sessions.Get(new SessionId(id))?.RequestHeader(),"
 )
 HOST_HEADER_OFF = (
     "            configOptionsFactory,\n"
-    "            _ => (EpochHeader?)null);"
+    "            loggedRequestHeader: _ => (EpochHeader?)null,"
 )
 
 RESUME_RULE = (

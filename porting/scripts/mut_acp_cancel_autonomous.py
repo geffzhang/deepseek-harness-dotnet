@@ -35,31 +35,40 @@ LEGACY_ACTIVE = "AcpBridgeHandlersTests.T2592CancelOfActivePromptDoesNotDelegate
 LEGACY_ACTIVE_IMAGE = "AcpBridgeHandlersTests.T403CancelDuringImageAdmissionTargetsThePrompt"
 LEGACY_UNKNOWN = "AcpBridgeHandlersTests.T288CancellingAnUnknownSessionIsANoOp"
 
+# §1062 在 cancelAutonomousWork 之后插了 agentIdle 行，块结尾 ) 变 ,；锚点收窄到当前三行，
+# 变异语义不变（不给 runtime 自主取消回调 / 用错 cancel cause）。
 HOST_CALLBACK = (
     "            loggedRequestHeader: id => sessions.Get(new SessionId(id))?.RequestHeader(),\n"
     "            cancelAutonomousWork: id =>\n"
-    "                agents.Get(new SessionId(id))?.Cancel(new UserAgentCancel()));"
+    "                agents.Get(new SessionId(id))?.Cancel(new UserAgentCancel()),"
 )
-HOST_NO_CALLBACK = "            loggedRequestHeader: id => sessions.Get(new SessionId(id))?.RequestHeader());"
+HOST_NO_CALLBACK = "            loggedRequestHeader: id => sessions.Get(new SessionId(id))?.RequestHeader(),"
 HOST_WRONG_CAUSE = (
     "            loggedRequestHeader: id => sessions.Get(new SessionId(id))?.RequestHeader(),\n"
     "            cancelAutonomousWork: id =>\n"
-    "                agents.Get(new SessionId(id))?.Cancel(new HookAgentCancel(\"mutation\")));"
+    "                agents.Get(new SessionId(id))?.Cancel(new HookAgentCancel(\"mutation\")),"
 )
 
+# §1056 在 idleCancellation 之后插了 agentIdle/deliveryServices/settleDrainer 行，结尾 ) 变 ,。
 RUNTIME_PASS = (
     "            loggedRequestHeader: loggedRequestHeader,\n"
-    "            idleCancellation: cancelAutonomousWork);"
+    "            idleCancellation: cancelAutonomousWork,"
 )
 RUNTIME_DROP = (
     "            loggedRequestHeader: loggedRequestHeader,\n"
-    "            idleCancellation: null);"
+    "            idleCancellation: null,"
 )
 
 BRIDGE_PASS = "            input, output, new AutonomousCancellation(idleCancellation), imagePromptEnabled,"
 BRIDGE_DROP = "            input, output, new AutonomousCancellation(null), imagePromptEnabled,"
 
-HANDLER_FALLBACK = "                if (!cancellations.TryCancel(sessionId)) cancelAutonomousWork?.Invoke(sessionId);"
+# §1062 给 fallback 加了大括号块；锚点收窄到当前四行，变异语义不变（无条件也调自主取消）。
+HANDLER_FALLBACK = (
+    "                if (!cancellations.TryCancel(sessionId))\n"
+    "                {\n"
+    "                    cancelAutonomousWork?.Invoke(sessionId);\n"
+    "                }"
+)
 HANDLER_ALWAYS = (
     "                if (!cancellations.TryCancel(sessionId)) { /* no autonomous fallback */ }\n"
     "                cancelAutonomousWork?.Invoke(sessionId);"

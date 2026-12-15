@@ -59693,3 +59693,10 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据：`AcpProcessHostTests` +2（失败只在排空时到达→咬住顺序；门控 readImage 造在途失败→走默认 drain），`Dsh.Acp.Tests` 467 → 469。
 - 变异：`mut_settle_drain.py` M1–M3 全判别；38 个相关/整工程 ACP 脚本基线 467 → 469 串行复跑，8 个直接全判别、2 个 collateral 补 expected 后全判别、其余历史遗留失效（锚点 hits=0 / expected 缺 §1053–56 判据）非本刀。门禁：冷构建 0/0、UI 41/41、逐工程全量 72 工程 10768/14/0（总 10782），较 §1065 净增 2。差异账更新 N008（accepted）test 复核。
 - 下一步候选：quiescence 余格（idle+seq 快照、等子代理、cancellationDone 循环）逐格做进 handler；agentOptions 交 agent-loop 工厂；base bundle profile 全量等价；`AcpSession` 类本体/install()。§1038/§1039 桌面仍 PENDING。
+
+
+## §1066a 历史遗留失效 ACP 变异脚本修复·第一批（2026-12-15）
+
+不新增产品判据、不改门禁数字，修复一批历史遗留失效 ACP 变异脚本。已修复并逐一验证 ALL DISCRIMINATING 共 12 个：A 类 5 个（`mut_acp_cancel_autonomous` / `mut_acp_initial_selection` / `mut_acp_profile_config` / `mut_acp_provider_model_capability` / `mut_acp_resume_logged_header`；第 6 个 `mut_acp_agent_options_projection` 已随 §1066 提交）+ B 类组 1 的 7 个（`mut_acp_bridge_disposal` / `mut_acp_close_drain` / `mut_acp_delivery_drain` / `mut_acp_initialize_wire` / `mut_acp_registration` / `mut_acp_subagent_drain` / `mut_acp_transport_disconnect`）。修复形态：旧总数断言改 469、公共落点 collateral 按实测补 expected（同因，非退化判据）。
+
+**下一刀候选（遗留脚本第二批）**：13 个需重设计变异落点的脚本——`mut_acp_stream_jsonrpc` M241/M243/M244 的 TIMEOUT（变异让等待输入/错误的测试挂死，run() 120 秒超时拿不到 FAIL 行，需把"完全不吐/不启动"改成让测试快速失败的形态）；B 类组 2 的 12 个（变异对象多为已被真实现取代的 fail-loud 桩：`FromException`→`throw Internal`、`promptExecutor is null`→局部 `executor`、`Admit(registry,parameters)`→`AdmitPrompt(parameters)`、`control.SetAsync`、`registry.List` 签名变化等），锚点已迁到当前真实现并静态校验唯一命中，但需补 collateral expected 后逐条实测。产品主线下一刀候选仍为：quiescence 余格逐格做进 handler、agentOptions 交 agent-loop 工厂、base bundle profile 全量等价、AcpSession 类本体/install()。§1038/§1039 桌面仍 PENDING。

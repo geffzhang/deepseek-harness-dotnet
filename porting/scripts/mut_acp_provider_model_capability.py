@@ -64,28 +64,35 @@ HOST_PASS_OFF = (
     "\n            profile.SessionListPageSize,"
 )
 
+# §1056 在 imagePromptEnabled 与 promptExecutor 之间插了 configOptionsFactory；
+# §1066 又在尾部加了 deliveryDrainer/descendantDrainer；锚点收窄到含新参数的连续块，
+# 变异语义不变（能力位写死 false）。
 RUNTIME_PASS = (
     "        _host = new AcpBridgeHost("
     "\n            input, output,"
     "\n            imagePromptEnabled: imagePromptEnabled,"
+    "\n            configOptionsFactory: configOptionsFactory,"
     "\n            promptExecutor: promptExecutor,"
 )
 RUNTIME_PASS_OFF = (
     "        _host = new AcpBridgeHost("
     "\n            input, output,"
     "\n            imagePromptEnabled: false,"
+    "\n            configOptionsFactory: configOptionsFactory,"
     "\n            promptExecutor: promptExecutor,"
 )
 
+# §1058 给 production Register 路径插了 cancelAutonomousWork 参数；能力门 wire 判据走这条
+# （legacy 那条只有 4 参数、不被判据覆盖），锚点改打 production 块，否则改 legacy 的 imagePromptEnabled 假绿。
 BRIDGE_PASS = (
-    "                Handlers,"
-    "\n                Sessions,"
+    "                Sessions,"
+    "\n                cancelAutonomousWork,"
     "\n                imagePromptEnabled,"
     "\n                configOptionsFactory,"
 )
 BRIDGE_PASS_OFF = (
-    "                Handlers,"
-    "\n                Sessions,"
+    "                Sessions,"
+    "\n                cancelAutonomousWork,"
     "\n                false,"
     "\n                configOptionsFactory,"
 )

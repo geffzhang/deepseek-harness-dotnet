@@ -37,8 +37,10 @@ PERSONA_LITERAL_OFF = (
     '\n        "You are a coding agent powered by the {model} model.";'
 )
 
-DEFAULT_ROW = r"        new(AcpSessionList.DefaultPageSize, UpstreamPersonaPrefix);"
-DEFAULT_ROW_OFF = r"        new(1, UpstreamPersonaPrefix);"
+# §1056 给 UpstreamAcpApp 默认值多传了 UpstreamProvider/UpstreamModel 两格；
+# 锚点跟着收窄到当前唯一行，变异语义不变（每页条数从上游 100 改成 1）。
+DEFAULT_ROW = r"        new(AcpSessionList.DefaultPageSize, UpstreamPersonaPrefix, UpstreamProvider, UpstreamModel);"
+DEFAULT_ROW_OFF = r"        new(1, UpstreamPersonaPrefix, UpstreamProvider, UpstreamModel);"
 
 RESOLVE_PAGE = r"            AcpSessionList.ResolvePageSize(sessionListPageSize),"
 RESOLVE_PAGE_OFF = r"            100,"

@@ -30,10 +30,10 @@ REGISTER = '        table.OnRequest("initialize", (parameters, _) =>'
 REGISTER_OFF = '        table.OnRequest("session/resume", (parameters, _) =>  // 变异 M216'
 
 MUTATIONS = [
-    ("M213", WIRE, VERSION, VERSION_OFF, {"T229", "T231"}),
-    ("M214", WIRE, IMAGE, IMAGE_OFF, {"T229", "T231"}),
+    ("M213", WIRE, VERSION, VERSION_OFF, { "Dsh.Acp.Tests.AcpCliHostTests.CliHostInstallsRequiredServicesAndAnswersInitializeOnEof", "Dsh.Acp.Tests.AcpProcessHostTests.StdioProcessHostAnswersInitializeAndCompletesOnEof", "Dsh.Acp.Tests.AcpProcessHostTests.UnknownSessionCancelNeverReachesAnyRegisteredAgent", "T229", "T231", "T233", "T258" }),
+    ("M214", WIRE, IMAGE, IMAGE_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ConfiguredRouteAloneDoesNotAdvertiseImageInput", "Dsh.Acp.Tests.AcpProcessHostTests.MissingRouteNeverConsultsTheCapabilityResolver", "T229", "T231" }),
     ("M215", WIRE, AUTH, AUTH_OFF, {"T229"}),
-    ("M216", BRIDGE, REGISTER, REGISTER_OFF, {"T229", "T230", "T231", "T232"}),
+    ("M216", BRIDGE, REGISTER, REGISTER_OFF, { "Dsh.Acp.Tests.AcpCliHostTests.CliHostInstallsRequiredServicesAndAnswersInitializeOnEof", "Dsh.Acp.Tests.AcpProcessHostTests.ConfiguredRouteAloneDoesNotAdvertiseImageInput", "Dsh.Acp.Tests.AcpProcessHostTests.ConfiguredRouteAndFactsAdvertiseImageInputOnInitialize", "Dsh.Acp.Tests.AcpProcessHostTests.ExplicitProviderAndModelAreUsedByTheCapabilityGate", "Dsh.Acp.Tests.AcpProcessHostTests.MissingRouteNeverConsultsTheCapabilityResolver", "Dsh.Acp.Tests.AcpProcessHostTests.StdioProcessHostAnswersInitializeAndCompletesOnEof", "Dsh.Acp.Tests.AcpProcessHostTests.UnknownSessionCancelNeverReachesAnyRegisteredAgent", "T229", "T230", "T231", "T232", "T233", "T258", "T271" }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -113,7 +113,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*167\b", restore_output) is not None
+        and re.search(r"Total:\s*469\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:
