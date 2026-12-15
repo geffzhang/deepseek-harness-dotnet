@@ -35,6 +35,9 @@ T5 = "AcpProcessHostTests.AClaimAfterBridgeDisposeIsIgnored"
 # §1064：输出失败归属依赖 claim 写入的回合号，claim 订阅被变异时同因红。
 CLAIMED_OUTPUT_FAIL = "AcpProcessHostTests.AFailedAssistantProjectionRejectsTheClaimedTurn"
 CLAIMED_OUTPUT_LATE = "AcpProcessHostTests.ALateFailureAfterSettlementNeverStrikesTheNextPrompt"
+# §1066：结算前 await outputTail 的两条判据也依赖 claim 写入的回合号，订阅被打掉时同因红。
+SETTLE_DRAIN_1 = "AcpProcessHostTests.AFailureArrivingOnlyAtSettleDrainRejectsThePrompt"
+SETTLE_DRAIN_2 = "AcpProcessHostTests.AnInFlightProjectionFailureIsCaughtBySettleDrain"
 R1 = "AcpClaimedTurnRegistryTests.AnEndBeforeAnyClaimIsNeverRecorded"
 R2 = "AcpClaimedTurnRegistryTests.TheMatchingTurnEndIsRecorded"
 R3 = "AcpClaimedTurnRegistryTests.AnEndFromAnotherTurnIsNeverRecorded"
@@ -43,7 +46,8 @@ R5 = "AcpClaimedTurnRegistryTests.UnknownSessionsAreNeverClaimedOrSettled"
 R6 = "AcpClaimedTurnRegistryTests.TakeRemovesTheEntrySoALateEndCannotStrikeTheNextPrompt"
 R7 = "AcpClaimedTurnRegistryTests.EndDropsTheEntrySoALateEndCannotBeRecorded"
 BY_FULL = {"Dsh.Acp.Tests." + name: name for name in (
-    T1, T2, T3, T4, T5, R1, R2, R3, R4, R5, R6, R7, CLAIMED_OUTPUT_FAIL, CLAIMED_OUTPUT_LATE)}
+    T1, T2, T3, T4, T5, R1, R2, R3, R4, R5, R6, R7,
+    CLAIMED_OUTPUT_FAIL, CLAIMED_OUTPUT_LATE, SETTLE_DRAIN_1, SETTLE_DRAIN_2)}
 FAIL_RE = re.compile(
     r"\[xUnit\.net[^\]]*\]\s+"
     r"(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+)"
@@ -145,7 +149,8 @@ END = "        _entries.TryRemove(sessionId, out _);\n"
 END_OFF = "        _entries.TryGetValue(sessionId, out _);\n"
 
 MUTATIONS: list[tuple[str, list[tuple[str, str, str]], set[str]]] = [
-    ("M1", [("runtime", SUB, SUB_OFF)], {T1, CLAIMED_OUTPUT_FAIL, CLAIMED_OUTPUT_LATE}),
+    # M1 打掉订阅：T1 + §1064 两条输出失败 + §1066 两条排空判据都拿不到 claim 回合，同因红。
+    ("M1", [("runtime", SUB, SUB_OFF)], {T1, CLAIMED_OUTPUT_FAIL, CLAIMED_OUTPUT_LATE, SETTLE_DRAIN_1, SETTLE_DRAIN_2}),
     ("M2", [("runtime", OWN, OWN_OFF)], {T3}),
     ("M3", [("runtime", TURN_END, TURN_END_OFF)], {T1}),
     # R4 第 54 行断言换新回合后旧回合 (turn 7) 的迟到 end 必须被回合号门挡掉，同因 collateral。

@@ -1206,6 +1206,119 @@ public sealed class AcpProcessHostTests
         }
     }
 
+    // ---- §1065：结算前排空在途输出尾（上游 settleAfterQuiescence 的 await this.outputTail）----
+
+    /// <summary>
+    /// 结算前 drainer 被调用时才发失败，逼出"先排空再 Take"的顺序。
+    /// 若 handler 不调 drainer 或在 Take 之后才调，失败永远到不了归属表，返回正常 end_turn。
+    /// </summary>
+    [Fact]
+    public async Task AFailureArrivingOnlyAtSettleDrainRejectsThePrompt()
+    {
+        var ctx = MakeContext();
+        IAgent? agent = null;
+        object? session = null;
+        AcpProcessHost? host = null;
+        var drainCalled = 0;
+        // executor 只发 claim、不 drain；失败在 settleDrainer 被调用时才到达输出尾。
+        AcpPromptExecutor executor = (_, _, _) =>
+        {
+            EmitClaim(ctx, agent!, 42);
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        Func<Task> settleDrainer = () =>
+        {
+            Interlocked.Increment(ref drainCalled);
+            ctx.Emit(SessionStore.EventEvent, session!, AssistantImageEvent(42));
+            return host!.Runtime.OutputTail.DrainAsync();
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        host = new AcpProcessHost(ctx, input, output,
+            new AcpProcessHostOptions(PromptExecutor: executor, SettleDrainer: settleDrainer));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            agent = new CancelRecordingAgent(id, ctx,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("settle-drain", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "settle-drain");
+            Assert.True(Volatile.Read(ref drainCalled) >= 1, "结算前必须调用排空接缝");
+            Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+            Assert.Equal(
+                "assistant output delivery failed: cannot deliver assistant image: no attachment store is mounted",
+                response["error"]!["message"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// 真在途失败：executor 返回时图片投影还卡在读回里，默认结算排空等它完成，
+    /// 失败归到这条 prompt；不排空则 Take 拿到 null 误报 end_turn。
+    /// </summary>
+    [Fact]
+    public async Task AnInFlightProjectionFailureIsCaughtBySettleDrain()
+    {
+        var ctx = MakeContext();
+        IAgent? agent = null;
+        object? session = null;
+        var readGate = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivery = new AcpDeliveryServices(true, _ => new ValueTask<AcpStoredImage>(
+            ThrowAfterGate(readGate.Task)));
+        AcpPromptExecutor executor = (_, _, _) =>
+        {
+            EmitClaim(ctx, agent!, 42);
+            // 不 await：投影卡在 readGate，executor 先返回。
+            ctx.Emit(SessionStore.EventEvent, session!, AssistantImageEvent(42));
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output,
+            new AcpProcessHostOptions(PromptExecutor: executor, DeliveryServices: delivery));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            agent = new CancelRecordingAgent(id, ctx,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("inflight-drain", "session/prompt", PromptParams(sessionId)));
+            // 给投影一点时间排进尾并卡在 readGate，再放行让它失败。
+            await Task.Delay(30);
+            readGate.TrySetResult(new IOException("attachment read failed in flight"));
+            var response = await WaitForResponseAsync(output, "inflight-drain");
+            Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+            Assert.Contains("attachment read failed in flight", response["error"]!["message"]!.GetValue<string>());
+        }
+        finally
+        {
+            readGate.TrySetResult(new IOException("release"));
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    private static async Task<AcpStoredImage> ThrowAfterGate(Task<Exception> gate)
+    {
+        var failure = await gate.ConfigureAwait(false);
+        throw failure;
+    }
+
     // ---- §1064：assistant 输出投递失败 → 同回合 prompt 的 reject 真 wire ----
 
     [Fact]

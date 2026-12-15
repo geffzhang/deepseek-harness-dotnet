@@ -133,7 +133,9 @@ public sealed class AcpProcessHost : IAsyncDisposable
             loggedRequestHeader: id => sessions.Get(new SessionId(id))?.RequestHeader(),
             cancelAutonomousWork: id =>
                 agents.Get(new SessionId(id))?.Cancel(new UserAgentCancel()),
-            agentIdle: id => agents.Get(new SessionId(id))?.Status == AgentStatus.Idle);
+            agentIdle: id => agents.Get(new SessionId(id))?.Status == AgentStatus.Idle,
+            deliveryServices: options.DeliveryServices,
+            settleDrainer: options.SettleDrainer);
     }
 
     /// <summary>这座进程桥的装配结果；宿主用它驱动 handler、观察输出尾与卸载。</summary>
@@ -164,6 +166,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="ModelControlFactory">按会话取路由控制器的宿主接缝；永远优先于 profile 默认路由。</param>
 /// <param name="ImagePromptFacts">initialize 图片能力门的部署事实；缺席时不广告图片输入。</param>
 /// <param name="ModelCatalog">宿主 LLM 目录；与 ModelControlFactory 同缺席时用 profile 初始路由造默认控制器。</param>
+/// <param name="DeliveryServices">投影助手图片的附件服务；优先于 ImageStore，缺席时从 ImageStore 造。</param>
+/// <param name="SettleDrainer">结算前排空在途输出的接缝；缺席时用输出尾的 DrainAsync。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
@@ -171,4 +175,6 @@ public sealed record AcpProcessHostOptions(
     AcpProfileConfig? ProfileConfig = null,
     Func<string, AcpModelControl>? ModelControlFactory = null,
     AcpImagePromptFacts? ImagePromptFacts = null,
-    AcpModelCatalog? ModelCatalog = null);
+    AcpModelCatalog? ModelCatalog = null,
+    AcpDeliveryServices? DeliveryServices = null,
+    Func<Task>? SettleDrainer = null);

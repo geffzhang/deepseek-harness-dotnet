@@ -59684,3 +59684,12 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据：`DesktopSubagentPromptTests.InlinedZoneAliasesResolveThroughRealRpc` 5 条真 RPC 判据（`Dsh.Desktop.Host.Tests` 107 → 112），反射护栏三层判据转绿 39/39。
 - 变异：`mut_zone_alias_inline.py` M1–M3 全判别（改回反射→护栏红、改错一行/删到一行→别名判据红）；M3 从清空改为留一行避开 CS9002 编译失败。门禁：冷构建 0/0，UI 侧 41/41，逐工程全量 **72 工程 10766/14/0（总 10780）**，全量首次零失败，较 §1064 净增 6 通过/-1 失败。差异账更新 T008（accepted）test 复核，不新增条目。
 - 下一步候选：回到 ACP 主线（agentOptions 交给 agent-loop 工厂、base bundle profile 全量等价、`AcpSession` 类本体/`install()` 全量等价、逐 prompt quiescence 做进 handler）；或继续 AOT 车道真发布验证（Native AOT 链接仍缺 `advapi32.lib`）。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+
+## §1066 session/prompt 结算前接输出尾排空（2026-12-15）
+
+- 侦察 §1064 形状差：上游 `settleAfterQuiescence` 结算前 `await this.outputTail`，本仓 executor 返回即 Take，在途投影失败会漏判。
+- 落点：handler 注册加 `settleDrainer` 接缝、Take 前 await；host 透传；runtime 默认接 `_outputTail.DrainAsync` 并加 `deliveryServices`/`settleDrainer` 注入；host options 暴露两者。只接 `await outputTail` 一格，quiescence 的 idle/子代理/cancellationDone 循环未逐格搬。
+- 判据：`AcpProcessHostTests` +2（失败只在排空时到达→咬住顺序；门控 readImage 造在途失败→走默认 drain），`Dsh.Acp.Tests` 467 → 469。
+- 变异：`mut_settle_drain.py` M1–M3 全判别；38 个相关/整工程 ACP 脚本基线 467 → 469 串行复跑，8 个直接全判别、2 个 collateral 补 expected 后全判别、其余历史遗留失效（锚点 hits=0 / expected 缺 §1053–56 判据）非本刀。门禁：冷构建 0/0、UI 41/41、逐工程全量 72 工程 10768/14/0（总 10782），较 §1065 净增 2。差异账更新 N008（accepted）test 复核。
+- 下一步候选：quiescence 余格（idle+seq 快照、等子代理、cancellationDone 循环）逐格做进 handler；agentOptions 交 agent-loop 工厂；base bundle profile 全量等价；`AcpSession` 类本体/install()。§1038/§1039 桌面仍 PENDING。

@@ -89,6 +89,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="loggedRequestHeader">session/resume 读已落盘请求头的宿主接缝；缺席时沿用旧的内存快照。</param>
     /// <param name="cancelAutonomousWork">无活跃 prompt 时取消会话自主工作的宿主接缝；缺席时无人取消。</param>
     /// <param name="agentIdle">取消瞬间代理是否已 idle（上游 cancelStartedIdle）；缺席时按 idle 立即完成。</param>
+    /// <param name="deliveryServices">投影助手图片用的附件服务；缺席时从 <paramref name="imageStore"/> 造（不挂载则报 internal）。判据可注入门控读回以制造在途失败。</param>
+    /// <param name="settleDrainer">结算前排空在途输出尾的接缝；缺席时默认接 <see cref="AcpOutputTail.DrainAsync"/>。判据可注入以观察调用时机。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -107,7 +109,9 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null,
         Func<string, EpochHeader?>? loggedRequestHeader = null,
         Action<string>? cancelAutonomousWork = null,
-        Func<string, bool>? agentIdle = null)
+        Func<string, bool>? agentIdle = null,
+        AcpDeliveryServices? deliveryServices = null,
+        Func<Task>? settleDrainer = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(input);
@@ -127,7 +131,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         // claimed turn 由 ⑧ 那条订阅写入，失败回调在这里取当前值做回合号门。
         _outputTail = new AcpOutputTail(
             sessionUpdateSink,
-            imageStore is null ? null : new AcpDeliveryServices(true, imageStore.ReadImage),
+            deliveryServices ?? (imageStore is null ? null : new AcpDeliveryServices(true, imageStore.ReadImage)),
             usageFacts,
             (sessionId, eventTurn, failure) =>
                 _outputFailures.Observe(sessionId, eventTurn, _claimedTurns.Turn(sessionId), failure));
@@ -154,7 +158,10 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             cancelCompletions: _cancelCompletions,
             agentIdle: agentIdle,
             claimedTurns: _claimedTurns,
-            outputFailures: _outputFailures);
+            outputFailures: _outputFailures,
+            // 生产路径用同一条输出尾：结算前排空在途投影，与整桥卸载的 deliveryDrainer 同源。
+            // 判据可注入自定义 drainer 观察调用时机。
+            settleDrainer: settleDrainer ?? _outputTail.DrainAsync);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(

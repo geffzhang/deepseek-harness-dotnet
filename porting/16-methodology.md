@@ -3844,3 +3844,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - 内联静态表时判据不能只验「编译过/某条恰好对」。新增判据要跨表头/表中/表尾取样、覆盖改名与自映射多种形态，才能咬住「某行丢失或写错」；变异 M2 只改一行、M3 删到只剩一行，都必须红，证明表被真正消费而不是被某条硬编码别名蒙过去。
 - raw string 字面量至少要有一行内容：变异 M3 最初把表清空触发 CS9002 编译失败，而编译失败不算有效红（BUILD-FAIL 不计判别）。改成留一行合法数据 `UTC=UTC`，才是「编译通过但行为错」的有效变异。这条与「删实现要红、但删到编译不过不算红」是同一条纪律。
 - 一条修复跨两个测试工程时（反射护栏在 `Dsh.Architecture.Tests`、行为判据在 `Dsh.Desktop.Host.Tests`），变异脚本要按变异对象分别 build/test，不能只跑一个工程；每次变异改的是生产源码，恢复后两个工程都要重新构建再跑全量，否则变异残留的 dll 会污染读数。
+
+
+### §1066 quiescence 形状差只接能接的一格，别把整段循环照搬（2026-12-15）
+
+- 上游 `settleAfterQuiescence` 是一个循环（await admissionDone → idle+seq 快照 → 等子代理 → `await outputTail` → 再判 idle），本仓逐个接缝是异步搭起来的，不能一次全搬。选最有牙齿、能独立构造判据的一格：`await outputTail` 决定「executor 返回后在途投影失败会不会漏判」，直接改变 wire 结局（误报 end_turn vs 正确 reject），就先接这一格；其余格如实记为形状差，不假装已等价。
+- 判据要卡住**顺序**而不只是「有 drain」：只断言「调用了 drainer」会让「Take 之后才 drain」的变异假绿。让失败只在 drainer 被调用时才到达，并重编构造 executor 返回时投影仍卡住，才能分别咬住「先排空再 Take」和「真默认 drain 归到本 prompt」。变异 M2（drain 移到 Take 后）必须红，否则判据没钉住顺序。
+- 变异脚本里「移一段代码到别处」要**先删原块再插新位置**，不能只在目标位置追加：否则原文块还在，得到两个副本、前一份仍在正确位置，变异假绿（本刀 M2 首轮就是这个坑）。改完看 VERDICT，GREEN 先怀疑变异没生效而不是判据没牙齿。
+- 共用测试工程加判据后，所有按整工程基线复绿的脚本要同步上调数字；硬编码总数的脚本（batch/ownership/permission/permission_wire/topology_wire）逐处改，通配 `\d+` 的不改但要串行复跑；带 `--check` 的先做锚点筛查再决定是否完整跑。
+- **别对不支持 `--check` 的老脚本传 `--check`**：这批 §7xx/§10xx 老脚本不解析 argv，`--check` 被忽略、照跑完整变异流程；中途 kill 会在 finally 之外把源码留在变异态。本刀就因此把 `AcpProcessHost.cs` 的 `agentOptions.Provider` 残留成 `null`（5 条 profile/config 判据无故红），靠 git diff 逐行比对才发现。判据：kill 变异脚本后必须 `git diff -- src/` 逐行核对是否只剩预期改动、`grep` 变异 replacement 特征；发现残留立即从 HEAD 原文恢复并重编复绿，不能只信 grep 变异注释（残留可能是把正常代码换成 null/fake 这种无注释形态）。跑 `--check` 前先 grep 脚本里有没有 `"--check"` 分支。

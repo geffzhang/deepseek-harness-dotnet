@@ -42,13 +42,15 @@ public static class AcpBridgeHandlers
         AcpCancelCompletionRegistry? cancelCompletions = null,
         Func<string, bool>? agentIdle = null,
         AcpClaimedTurnRegistry? claimedTurns = null,
-        AcpOutputFailureRegistry? outputFailures = null)
+        AcpOutputFailureRegistry? outputFailures = null,
+        Func<Task>? settleDrainer = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
             promptExecutor, sessionUpdateSink, closeFlusher, realPath, admissionServices,
             isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
-            loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns, outputFailures);
+            loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
+            outputFailures, settleDrainer);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -73,14 +75,16 @@ public static class AcpBridgeHandlers
         AcpCancelCompletionRegistry? cancelCompletions = null,
         Func<string, bool>? agentIdle = null,
         AcpClaimedTurnRegistry? claimedTurns = null,
-        AcpOutputFailureRegistry? outputFailures = null)
+        AcpOutputFailureRegistry? outputFailures = null,
+        Func<Task>? settleDrainer = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
             table, registry, cancelAutonomousWork, imagePromptEnabled, configOptionsFactory,
             modelControlFactory, promptExecutor, sessionUpdateSink, closeFlusher, realPath,
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
-            loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns, outputFailures);
+            loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
+            outputFailures, settleDrainer);
     }
 
     private static Registration RegisterCore(
@@ -104,7 +108,8 @@ public static class AcpBridgeHandlers
         AcpCancelCompletionRegistry? cancelCompletions,
         Func<string, bool>? agentIdle,
         AcpClaimedTurnRegistry? claimedTurns,
-        AcpOutputFailureRegistry? outputFailures)
+        AcpOutputFailureRegistry? outputFailures,
+        Func<Task>? settleDrainer)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -381,6 +386,15 @@ public static class AcpBridgeHandlers
                 if (string.IsNullOrEmpty(result.StopReason))
                 {
                     throw AcpProtocolError.Internal("prompt executor must return a stopReason");
+                }
+
+                // 上游 settleAfterQuiescence 在揭开最终结局前先 `await this.outputTail`：
+                // executor 返回时 assistant 投影可能仍在途，此时 outputFailureRegistry 还没 Observe，
+                // 直接 Take 会漏掉失败、误报正常 stopReason。§1065 接真排空接缝，先等在途投递
+                // 排空再 Take，让在途失败归到这条 prompt。dispose 时整桥排空用的是同一条尾。
+                if (settleDrainer is not null)
+                {
+                    await settleDrainer().ConfigureAwait(false);
                 }
 
                 // 上游 settleAfterQuiescence：入队后才认领的 agent 错误压过执行器的正常 stopReason；

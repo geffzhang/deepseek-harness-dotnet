@@ -41,7 +41,11 @@ R4 = "AcpOutputFailureRegistryTests.TheFirstFailureWinsAndLaterOnesDoNotOverwrit
 R5 = "AcpOutputFailureRegistryTests.UnknownSessionsAreNeverClaimedOrSettled"
 R6 = "AcpOutputFailureRegistryTests.TakeRemovesTheEntrySoALateFailureCannotStrikeTheNextPrompt"
 R7 = "AcpOutputFailureRegistryTests.EndDropsTheEntrySoALateFailureCannotBeRecorded"
-BY_FULL = {"Dsh.Acp.Tests." + name: name for name in (T1, T2, T3, T4, T5, R1, R2, R3, R4, R5, R6, R7)}
+# §1066：结算前 await outputTail 的两条判据也依赖输出失败登记，打掉回调/接线时同因红。
+SETTLE_DRAIN_1 = "AcpProcessHostTests.AFailureArrivingOnlyAtSettleDrainRejectsThePrompt"
+SETTLE_DRAIN_2 = "AcpProcessHostTests.AnInFlightProjectionFailureIsCaughtBySettleDrain"
+BY_FULL = {"Dsh.Acp.Tests." + name: name for name in (
+    T1, T2, T3, T4, T5, R1, R2, R3, R4, R5, R6, R7, SETTLE_DRAIN_1, SETTLE_DRAIN_2)}
 FAIL_RE = re.compile(
     r"\[xUnit\.net[^\]]*\]\s+"
     r"(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+)"
@@ -119,23 +123,23 @@ WRONG_SESSION_OFF = (
 )
 
 MUTATIONS: list[tuple[str, list[tuple[str, str, str]], set[str]]] = [
-    # M1 不接回调：T4 第一条也靠失败登记才 reject，同因红。
-    ("M1", [("runtime", TAIL_CB, TAIL_CB_OFF)], {T1, T4}),
+    # M1 不接回调：T4 第一条 + §1066 两条排空判据都靠失败登记才 reject，同因红。
+    ("M1", [("runtime", TAIL_CB, TAIL_CB_OFF)], {T1, T4, SETTLE_DRAIN_1, SETTLE_DRAIN_2}),
     # M2 去回合号门：无在途回合的失败也被认领，R1/T3/T5 同因红。
     ("M2", [("registry", TURN_GATE, TURN_GATE_OFF)], {T2, R3, R1, T3, T5}),
     # M3 首错覆盖：R4 断言第二次 Observe 后仍是 "first"，同因红。
     ("M3", [("registry", FIRST_WINS, FIRST_WINS_OFF)], {R4}),
     # M4 Take 不摘表：T4 第二条没有 emit 失败，摘不摘表不影响它，按实测去掉。
     ("M4", [("registry", TAKE, TAKE_OFF)], {R6}),
-    # M5 结算丢 outputError：T4 第一条的 reject 也依赖它，同因红。
-    ("M5", [("handlers", PASS_OUTPUT, PASS_OUTPUT_OFF)], {T1, T4}),
+    # M5 结算丢 outputError：T4 第一条 + §1066 两条排空判据的 reject 都依赖它，同因红。
+    ("M5", [("handlers", PASS_OUTPUT, PASS_OUTPUT_OFF)], {T1, T4, SETTLE_DRAIN_1, SETTLE_DRAIN_2}),
     ("M6", [("registry", END, END_OFF)], {R7}),
     # M7 Observe 返回值改 false：Error 仍写入，wire 不受影响；只认领返回值判据红。
     ("M7", [("registry", OBSERVE_TRUE, OBSERVE_TRUE_OFF)], {R2, R4, R6}),
-    # M8 claimed turn 来源永 null：T4 第一条 reject 也依赖它，同因红。
-    ("M8", [("runtime", CLAIMED_TURN, CLAIMED_TURN_OFF)], {T1, T4}),
-    # M9 归错会话：T4 第一条同样拿不到失败，同因红。
-    ("M9", [("runtime", WRONG_SESSION, WRONG_SESSION_OFF)], {T1, T4}),
+    # M8 claimed turn 来源永 null：T4 第一条 + §1066 两条排空判据的 reject 也依赖它，同因红。
+    ("M8", [("runtime", CLAIMED_TURN, CLAIMED_TURN_OFF)], {T1, T4, SETTLE_DRAIN_1, SETTLE_DRAIN_2}),
+    # M9 归错会话：T4 第一条 + §1066 两条排空判据同样拿不到失败，同因红。
+    ("M9", [("runtime", WRONG_SESSION, WRONG_SESSION_OFF)], {T1, T4, SETTLE_DRAIN_1, SETTLE_DRAIN_2}),
 ]
 
 
