@@ -59666,3 +59666,12 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 门禁：冷构建 0/0；UI 侧 0 错误（2 预存弃用警告）；逐工程全量 **72 个有汇总工程 10748 通过 / 14 跳过 / 1 失败（总 10763，4 helper 无汇总；Acp 455、AgentLoop 803、Desktop.Host 107、Desktop 单独三轮第三轮 41、Sdk.Client 77/1 Skip）**，唯一失败仍是预存 Architecture 反射护栏。Desktop.Tests 首两轮 xUnit 管道抖动不进账。较同口径 §1062 净增 13（本刀 +12，Desktop.Host 首轮 106→本轮稳定 107 +1）。
 - 变异：`mut_acp_claimed_turn_wire.py` M1–M9 全判别（错事件名、去所有权门、去 turn/end 观察、去回合号门、去换回合清终局、Take 不摘表、卸载不摘订阅+去 `_disposed`、结算丢 turnEnd、End 不摘表）；M4 的 R4 同因 collateral 按实测入账。七份既有脚本基线 443 → 455 后复跑全判别：ownership M1 补进本刀冒充判据，agent_error_wire M3 锚点因结算段插入而收窄到单行 `Take`。差异账更新 N008（accepted）decision，不新增同题条目。
 - 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配且补直接判据）；或回 base bundle 插件表升级 profile 全量等价；或转 `AcpSession` 类本体 / `install()` 全量等价；或转其他 B5 端到端缺口。六条 `ctx.on(...)` 桥边至此全部有真 wire 消费者。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。
+
+
+## §1064 ACP assistant 输出失败接同回合 prompt 拒绝（2026-12-15）
+
+- 用户继续下一刀并问全量耗时（约 11 分钟）。干净缺口：本仓 `AcpOutputTail.FirstError` 无会话/回合归属、handler 结算 `Decide` 的 outputError 硬编码 null，两处孤岛；上游 `session.ts:360-366/541` + `edges.spec.ts:119` 有直接判据。
+- 落点：新增 `AcpOutputFailureRegistry`（回合号门用失败到达时 claimed turn、首错 ??=、Take/End 摘表）；outputTail 的 assistant 失败回调带 (sessionId, turn, failure)，runtime 接归属表，结算把首错传给 `Decide` 的 outputError（cancel > outputError > agentError > turnEnd）。判据 12 条（5 真 wire + 7 registry，`Dsh.Acp.Tests` 455 → 467）。
+- 门禁：冷构建 0/0；UI 侧 0 错误（2 预存弃用警告）；逐工程全量 **72 个有汇总工程 10760 通过 / 14 跳过 / 1 失败（总 10775，4 helper 无汇总；Acp 467、AgentLoop 803、Desktop.Host 107、Desktop 第三轮 41、Sdk.Client 77/1 Skip）**，唯一失败仍是预存 Architecture 反射护栏；Desktop.Tests 前两轮 xUnit 管道抖动不进账。较 §1063 净增 12 = 本刀十二条判据。逐工程串行全量约 11 分钟。
+- 变异：`mut_acp_output_failure_wire.py` M1–M9 全判别；八份既有 ACP 脚本基线 455 → 467 后串行复跑全判别（§1063 脚本 M1 补本刀两条同因 wire 判据、M8 锚点收窄）。差异账更新 N008（accepted）decision，不新增同题条目。
+- 下一步候选：把 agentOptions 交给 `agents.create`/`resume` 工厂（需先闭合 agent-loop 装配且补直接判据）；base bundle profile 全量等价；`AcpSession` 类本体 / `install()` 全量等价；或逐 prompt 把 quiescence（等 idle + 排空 outputTail）做进 handler 结算。§1038/§1039 桌面仍 PENDING，不扩 UI 范围。

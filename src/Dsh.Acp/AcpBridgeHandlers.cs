@@ -41,13 +41,14 @@ public static class AcpBridgeHandlers
         AcpPromptErrorRegistry? promptErrors = null,
         AcpCancelCompletionRegistry? cancelCompletions = null,
         Func<string, bool>? agentIdle = null,
-        AcpClaimedTurnRegistry? claimedTurns = null)
+        AcpClaimedTurnRegistry? claimedTurns = null,
+        AcpOutputFailureRegistry? outputFailures = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
             promptExecutor, sessionUpdateSink, closeFlusher, realPath, admissionServices,
             isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
-            loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns);
+            loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns, outputFailures);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -71,14 +72,15 @@ public static class AcpBridgeHandlers
         AcpPromptErrorRegistry? promptErrors = null,
         AcpCancelCompletionRegistry? cancelCompletions = null,
         Func<string, bool>? agentIdle = null,
-        AcpClaimedTurnRegistry? claimedTurns = null)
+        AcpClaimedTurnRegistry? claimedTurns = null,
+        AcpOutputFailureRegistry? outputFailures = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
             table, registry, cancelAutonomousWork, imagePromptEnabled, configOptionsFactory,
             modelControlFactory, promptExecutor, sessionUpdateSink, closeFlusher, realPath,
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
-            loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns);
+            loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns, outputFailures);
     }
 
     private static Registration RegisterCore(
@@ -101,13 +103,15 @@ public static class AcpBridgeHandlers
         AcpPromptErrorRegistry? promptErrors,
         AcpCancelCompletionRegistry? cancelCompletions,
         Func<string, bool>? agentIdle,
-        AcpClaimedTurnRegistry? claimedTurns)
+        AcpClaimedTurnRegistry? claimedTurns,
+        AcpOutputFailureRegistry? outputFailures)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
         var promptErrorRegistry = promptErrors ?? new AcpPromptErrorRegistry();
         var cancelCompletionRegistry = cancelCompletions ?? new AcpCancelCompletionRegistry();
         var claimedTurnRegistry = claimedTurns ?? new AcpClaimedTurnRegistry();
+        var outputFailureRegistry = outputFailures ?? new AcpOutputFailureRegistry();
         var cancellations = new AcpPromptCancellation();
         var closings = new AcpCloseCoordinator(registry);
         var configSerializer = new AcpConfigSerializer();
@@ -307,6 +311,8 @@ public static class AcpBridgeHandlers
             cancelCompletionRegistry.Begin(sessionId);
             // §1063：同一刻开始跟踪这条 prompt 的 claim→turn 归属。
             claimedTurnRegistry.Begin(sessionId);
+            // §1064：同一刻开始跟踪这条 prompt 的 assistant 输出投递失败（首错 ??=）。
+            outputFailureRegistry.Begin(sessionId);
             var promptDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var promptToken = cancellations.StartSingleFlight(
                 sessionId, cancellationToken, promptDone.Task);
@@ -379,13 +385,16 @@ public static class AcpBridgeHandlers
 
                 // 上游 settleAfterQuiescence：入队后才认领的 agent 错误压过执行器的正常 stopReason；
                 // §1063：只有与 claim 同回合的 turn/end 才给出终局；取消仍优先于两者。
+                // §1064：同回合 assistant 投影失败（outputError）优先于 agent 错误与终局，
+                // 只在 cancel 之后；Decide 内部顺序是 cancel > outputError > agentError > turnEnd。
                 var agentError = promptErrorRegistry.Take(sessionId);
                 var turnEnd = claimedTurnRegistry.Take(sessionId);
+                var outputError = outputFailureRegistry.Take(sessionId);
                 var stopReason = result.StopReason;
-                if (agentError is not null || turnEnd is not null)
+                if (outputError is not null || agentError is not null || turnEnd is not null)
                 {
                     var outcome = AcpSettlementPolicy.Decide(
-                        promptToken.IsCancellationRequested, null, agentError, turnEnd);
+                        promptToken.IsCancellationRequested, outputError, agentError, turnEnd);
                     if (outcome.IsRejected)
                     {
                         throw AcpProtocolError.Internal(outcome.RejectionMessage!);
@@ -437,6 +446,7 @@ public static class AcpBridgeHandlers
                 promptErrorRegistry.End(sessionId);
                 cancelCompletionRegistry.End(sessionId);
                 claimedTurnRegistry.End(sessionId);
+                outputFailureRegistry.End(sessionId);
                 if (control is not null && pinnedTurn is int turn) control.ReleaseTurn(turn);
                 promptDone.TrySetResult();
                 cancellations.Finish(sessionId);

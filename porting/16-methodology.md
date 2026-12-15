@@ -3827,3 +3827,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 - 本仓每会话 single-flight，故以 sessionId 归属等价上游 `message.id` 匹配。这是依赖前提的等价，不是逐字翻译：`pendingSelections` 的 `pinTurn` 选择副作用仍由宿主注入，判据只钉 wire stopReason 与归属门，别把未接的选择表写进结论。
 - 变异 expected 的同因 collateral 按"判据实际依赖哪道门"补，不按直觉：M4 只改回合号门，但"换回合清旧终局"判据里也断言了旧回合迟到 end 必被挡，所以它同一因红——补进 expected 并注明，不要误判成新缺口。旧脚本锚点被本刀插入的代码挤掉时（agent_error_wire M3 结算段多了 `turnEnd`/`stopReason`），把锚点收窄到仍然唯一且语义不变的那一行，而不是删变异。
 - 共用测试工程的脚本改一条真 wire 就会改变所有整工程脚本的恢复基线；新判据 +12 后必须把七份旧脚本 443 → 455 全部串行复跑一遍，不能只跑新脚本就收工。
+
+
+### §1064 输出失败归属要用"失败到达时的回合号"，别用结算时的状态（2026-12-15）
+
+- 上游把 assistant 投影失败归给 inflight 时，用的是**事件到达那一刻**的 `inflight?.turn === event.data.turn`，并把首错 `??=` 锁在 inflight 上；结算只是读这份已经归好的状态。本仓把 registry 拆成独立表后，回合号门必须在 `Observe` 侧用失败回调到达时的 claimed turn（`AcpClaimedTurnRegistry.Turn`），不能在 `Take` 侧用结算时的状态——那时 claim 表可能已被别的路径摘掉，门就失真了。
+- `AcpOutputTail` 原本只有一个全局 `_firstError`（"prompt 外只记日志"的半边）。接真归属时不要动它：在 catch 里加一条带 (sessionId, eventTurn, failure) 的回调即可，保留既有 `FirstError` 语义和判据；把 image/tool 两类失败分开——只有 assistant 的失败归 prompt，tool result 的失败仍只记日志（对齐上游 `edges.spec.ts`）。
+- 判据要卡住首错 `??=`：只断言"有错"会让"后错覆盖首错"的变异假绿；必须断言第二次失败后 `Error` 仍是第一条。Take/End 的"迟到不串台"判据同样要在下一条 `Begin` 之前先断言迟到失败不写旧 entry，否则新 entry 会把它接住造成假绿（§1062 M7 同形）。
+- 本仓 handler 结算不逐 prompt `await outputTail`，与上游 `settleAfterQuiescence` 的 quiescence 循环是形状差。真 wire 判据要按"emit 失败 → await runtime.OutputTail.DrainAsync() → 再结算"的真实时序构造，才能在 Take 时看到失败；不要把这条形状差说成已等价，留作下一刀候选。
+- 共用测试工程每加一批判据，所有整工程变异脚本的恢复基线都要同步上调并串行复跑；一条旧脚本的某个变异因新判据多红时，先判断是不是同一因（claim 订阅坏掉 → 依赖它的输出归属判据也红），是就补 expected 并注明，不要删变异。

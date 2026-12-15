@@ -36,7 +36,10 @@ using SessionEntity = Dsh.Session.Session;
 /// ⑦ §1062：本代理的 <c>agent/status</c> → 取消完成门 → 取消的 prompt 等到代理真 idle 才结算
 ///    <c>stopReason: cancelled</c>（上游 <c>onAgentStatus</c> / <c>cancellationDone</c>）；
 /// ⑧ §1063：本代理的 <c>agent/inbox/claimed</c> → 回合归属 → 同回合的 <c>turn/end</c>
-///    才结算这条 prompt（上游 <c>onInboxClaimed</c> / <c>inflight.turn</c>）。
+///    才结算这条 prompt（上游 <c>onInboxClaimed</c> / <c>inflight.turn</c>）；
+/// ⑨ §1064：<c>session/event</c> 的 assistant 输出投影失败 → 当时 claimed turn 的回合号门 →
+///    在途 prompt 的首个输出失败 → 结算时 <c>assistant output delivery failed:</c> 拒绝
+///    （上游 <c>onSessionEvent</c> 的 <c>outputError ??=</c> / <c>edges.spec.ts:119</c>）。
 /// </para>
 /// <para>
 /// <b>⚠️ 依赖倒置而非硬造：</b> 上游桥注释在 cordis 注入作用域内直接 <c>ctx.get</c>；本仓
@@ -61,6 +64,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     private readonly AcpPromptErrorRegistry _promptErrors;
     private readonly AcpCancelCompletionRegistry _cancelCompletions;
     private readonly AcpClaimedTurnRegistry _claimedTurns;
+    private readonly AcpOutputFailureRegistry _outputFailures;
     private readonly AcpClientRequestChannel _clientRequests;
     private readonly AcpOutputTail _outputTail;
     private readonly AcpBridgeHost _host;
@@ -118,10 +122,15 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         _promptErrors = new AcpPromptErrorRegistry();
         _cancelCompletions = new AcpCancelCompletionRegistry();
         _claimedTurns = new AcpClaimedTurnRegistry();
+        _outputFailures = new AcpOutputFailureRegistry();
+        // 上游 onSessionEvent 的 assistant 输出失败按"当时 inflight.turn"归当前 prompt；
+        // claimed turn 由 ⑧ 那条订阅写入，失败回调在这里取当前值做回合号门。
         _outputTail = new AcpOutputTail(
             sessionUpdateSink,
             imageStore is null ? null : new AcpDeliveryServices(true, imageStore.ReadImage),
-            usageFacts);
+            usageFacts,
+            (sessionId, eventTurn, failure) =>
+                _outputFailures.Observe(sessionId, eventTurn, _claimedTurns.Turn(sessionId), failure));
 
         // ② 在途投递排空接 outputTail；③ 后代排空接真实 AgentRegistry 适配器。
         // ⚠️ 桥自己的 sessionUpdateSink 是内部建的（写 output 的 prompt 响应帧）；
@@ -144,7 +153,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             promptErrors: _promptErrors,
             cancelCompletions: _cancelCompletions,
             agentIdle: agentIdle,
-            claimedTurns: _claimedTurns);
+            claimedTurns: _claimedTurns,
+            outputFailures: _outputFailures);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(
@@ -201,6 +211,11 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// 回合归属表（宿主与判据可观察 claim 是否落到在途 prompt、以及同回合的终局）。
     /// </summary>
     public AcpClaimedTurnRegistry ClaimedTurns => _claimedTurns;
+
+    /// <summary>
+    /// 输出失败归属表（宿主与判据可观察 assistant 投影失败是否归到同回合的在途 prompt）。
+    /// </summary>
+    public AcpOutputFailureRegistry OutputFailures => _outputFailures;
 
     private object? OnSessionEvent(
         object?[] args,

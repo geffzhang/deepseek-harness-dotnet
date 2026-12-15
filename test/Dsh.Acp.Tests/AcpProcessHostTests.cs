@@ -1004,6 +1004,28 @@ public sealed class AcpProcessHostTests
     private static void EmitTurnEnd(Context ctx, object? session, long turn, TurnEndReason reason) =>
         ctx.Emit(SessionStore.EventEvent, session!, new TurnEndEvent(turn, reason));
 
+    /// <summary>§1064：一条带 image 块的 assistant 事件；无 imageStore 时投影报 internal 失败。</summary>
+    private static AssistantMessageEvent AssistantImageEvent(long turn) =>
+        new(
+            turn, 1,
+            new AssistantMessage(
+                new MessageId("m-fail"),
+                [new ImageBlock(new ImageAttachmentRef(
+                    new AttachmentId("sha256:" + new string('a', 64)), ImageMediaType.Png, 1, 1, 1))],
+                new ModelMessageSource("mock", "mock")),
+            [], null)
+        {
+            SurfaceOp = SurfaceOp.Append,
+        };
+
+    /// <summary>§1064：真 session/event 发一条会投影失败的 assistant 事件，随后排空输出尾。</summary>
+    private static async Task EmitFailedAssistantAsync(
+        AcpProcessHost host, Context ctx, object? session, long turn)
+    {
+        ctx.Emit(SessionStore.EventEvent, session!, AssistantImageEvent(turn));
+        await host.Runtime.OutputTail.DrainAsync();
+    }
+
     [Fact]
     public async Task AClaimedTurnEndSetsTheWireStopReasonThroughRealEvents()
     {
@@ -1182,6 +1204,189 @@ public sealed class AcpProcessHostTests
             detach();
             await ctx.Fiber.DisposeAsync();
         }
+    }
+
+    // ---- §1064：assistant 输出投递失败 → 同回合 prompt 的 reject 真 wire ----
+
+    [Fact]
+    public async Task AFailedAssistantProjectionRejectsTheClaimedTurn()
+    {
+        var ctx = MakeContext();
+        IAgent? agent = null;
+        object? session = null;
+        AcpProcessHost? host = null;
+        AcpPromptExecutor executor = async (_, _, _) =>
+        {
+            EmitClaim(ctx, agent!, 42);
+            await EmitFailedAssistantAsync(host!, ctx, session, 42);
+            return new AcpPromptResult("end_turn");
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(PromptExecutor: executor));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            agent = new CancelRecordingAgent(id, ctx,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("out-fail", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "out-fail");
+            Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+            Assert.Equal(
+                "assistant output delivery failed: cannot deliver assistant image: no attachment store is mounted",
+                response["error"]!["message"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AFailedAssistantFromAnotherTurnNeverRejectsThePrompt()
+    {
+        var ctx = MakeContext();
+        IAgent? agent = null;
+        object? session = null;
+        AcpProcessHost? host = null;
+        AcpPromptExecutor executor = async (_, _, _) =>
+        {
+            EmitClaim(ctx, agent!, 42);
+            await EmitFailedAssistantAsync(host!, ctx, session, 43);
+            return new AcpPromptResult("end_turn");
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(PromptExecutor: executor));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            agent = new CancelRecordingAgent(id, ctx,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("out-other-turn", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "out-other-turn");
+            Assert.Null(response["error"]);
+            Assert.Equal("end_turn", response["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AFailedAssistantWithoutAClaimNeverRejectsThePrompt()
+    {
+        var ctx = MakeContext();
+        object? session = null;
+        AcpProcessHost? host = null;
+        AcpPromptExecutor executor = async (_, _, _) =>
+        {
+            // 没有 claim，所以失败事件到达时没有在途回合可认领（上游 inflight 为 undefined）。
+            await EmitFailedAssistantAsync(host!, ctx, session, 42);
+            return new AcpPromptResult("end_turn");
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(PromptExecutor: executor));
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: new SessionId(sessionId));
+
+            input.Feed(Request("no-claim", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "no-claim");
+            Assert.Null(response["error"]);
+            Assert.Equal("end_turn", response["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ALateFailureAfterSettlementNeverStrikesTheNextPrompt()
+    {
+        var ctx = MakeContext();
+        IAgent? agent = null;
+        object? session = null;
+        AcpProcessHost? host = null;
+        var call = 0;
+        AcpPromptExecutor executor = async (_, _, _) =>
+        {
+            call++;
+            EmitClaim(ctx, agent!, 42);
+            if (call == 1)
+            {
+                await EmitFailedAssistantAsync(host!, ctx, session, 42);
+            }
+            return new AcpPromptResult("end_turn");
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(PromptExecutor: executor));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            agent = new CancelRecordingAgent(id, ctx,
+                new TaskCompletionSource<AgentCancelCause>(TaskCreationOptions.RunContinuationsAsynchronously));
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("out-first", "session/prompt", PromptParams(sessionId)));
+            var first = await WaitForResponseAsync(output, "out-first");
+            Assert.Equal("assistant output delivery failed: cannot deliver assistant image: no attachment store is mounted",
+                first["error"]!["message"]!.GetValue<string>());
+
+            // 上一条已结算并摘表；迟到的失败没有在途 claim 认领，落不到下一条。
+            await EmitFailedAssistantAsync(host, ctx, session, 42);
+
+            input.Feed(Request("out-second", "session/prompt", PromptParams(sessionId)));
+            var second = await WaitForResponseAsync(output, "out-second");
+            Assert.Equal("end_turn", second["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AnOutputFailureAfterBridgeDisposeIsIgnored()
+    {
+        var ctx = MakeContext();
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output);
+        await host.DisposeAsync();
+
+        var id = new SessionId("disposed-output");
+        host.Runtime.OutputFailures.Begin(id.ToString());
+        // 卸载后 runtime 的输出尾已不再投影；直接 Observe 用 null active turn 模拟"没有在途 claim"。
+        Assert.False(host.Runtime.OutputFailures.Observe(id.ToString(), 42, null, "late"));
+        Assert.Null(host.Runtime.OutputFailures.Error(id.ToString()));
+        host.Runtime.OutputFailures.End(id.ToString());
+        await ctx.Fiber.DisposeAsync();
     }
 
     private static LlmModelInfo ImageModel(params ModelModality[] modalities) =>

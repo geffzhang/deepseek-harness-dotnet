@@ -31,6 +31,7 @@ public sealed class AcpOutputTail
     private readonly Action<string, JsonObject> _notify;
     private readonly AcpDeliveryServices? _delivery;
     private readonly Func<AcpUsageFacts?>? _usageFacts;
+    private readonly Action<string, long, string>? _onFailure;
     private readonly object _tailGate = new();
     private Task _tail = Task.CompletedTask;
     private string? _firstError;
@@ -39,15 +40,19 @@ public sealed class AcpOutputTail
     /// <param name="notify">真正的 wire 出口；<c>(sessionId, updateJsonObject)</c>。</param>
     /// <param name="delivery">图片投递的附件读取服务；缺席时 image 块投影为 internal 失败。</param>
     /// <param name="usageFacts">用量事实工厂；缺席时不报 <c>usage_update</c>。</param>
+    /// <param name="onFailure">assistant 投影失败的归属回调 <c>(sessionId, eventTurn, failure)</c>；
+    /// 缺席时失败只留在本尾的 <see cref="FirstError"/>（上游"prompt 外只记日志"的半边）。</param>
     public AcpOutputTail(
         Action<string, JsonObject> notify,
         AcpDeliveryServices? delivery = null,
-        Func<AcpUsageFacts?>? usageFacts = null)
+        Func<AcpUsageFacts?>? usageFacts = null,
+        Action<string, long, string>? onFailure = null)
     {
         ArgumentNullException.ThrowIfNull(notify);
         _notify = notify;
         _delivery = delivery;
         _usageFacts = usageFacts;
+        _onFailure = onFailure;
     }
 
     /// <summary>首个在途投递失败的因果链；没有失败时为 null。</summary>
@@ -144,6 +149,9 @@ public sealed class AcpOutputTail
         catch (Exception error)
         {
             RecordFailure(error);
+            // 上游 onSessionEvent 只把 assistant/message 的投影失败归给同回合 inflight；
+            // tool result 的失败只记日志。回调带事件回合号，归属门在 runtime 侧用当时 claimed turn 做。
+            _onFailure?.Invoke(sessionId, @event.Turn, Describe(error));
         }
     }
 

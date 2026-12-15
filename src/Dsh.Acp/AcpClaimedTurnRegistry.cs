@@ -115,4 +115,15 @@ public sealed class AcpClaimedTurnRegistry
         if (!_entries.TryGetValue(sessionId, out var entry)) return false;
         lock (entry.Gate) return entry.Claimed;
     }
+
+    /// <summary>
+    /// 这条 prompt 当前认领的回合号；未认领或已结算返回 <see langword="null"/>。
+    /// 供输出失败归属在事件到达时做"当时 inflight.turn"的回合号门。
+    /// </summary>
+    public long? Turn(string sessionId)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        if (!_entries.TryGetValue(sessionId, out var entry)) return null;
+        lock (entry.Gate) return entry.Claimed ? entry.Turn : null;
+    }
 }

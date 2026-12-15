@@ -32,6 +32,9 @@ T2 = "AcpProcessHostTests.AnEndFromAnotherTurnNeverSettlesThePrompt"
 T3 = "AcpProcessHostTests.AClaimFromAnUnownedImpostorNeverBindsThePromptTurn"
 T4 = "AcpProcessHostTests.ALateClaimAndEndAfterSettlementNeverStrikeTheNextPrompt"
 T5 = "AcpProcessHostTests.AClaimAfterBridgeDisposeIsIgnored"
+# §1064：输出失败归属依赖 claim 写入的回合号，claim 订阅被变异时同因红。
+CLAIMED_OUTPUT_FAIL = "AcpProcessHostTests.AFailedAssistantProjectionRejectsTheClaimedTurn"
+CLAIMED_OUTPUT_LATE = "AcpProcessHostTests.ALateFailureAfterSettlementNeverStrikesTheNextPrompt"
 R1 = "AcpClaimedTurnRegistryTests.AnEndBeforeAnyClaimIsNeverRecorded"
 R2 = "AcpClaimedTurnRegistryTests.TheMatchingTurnEndIsRecorded"
 R3 = "AcpClaimedTurnRegistryTests.AnEndFromAnotherTurnIsNeverRecorded"
@@ -39,7 +42,8 @@ R4 = "AcpClaimedTurnRegistryTests.ANewClaimDropsThePreviousTurnsEndReason"
 R5 = "AcpClaimedTurnRegistryTests.UnknownSessionsAreNeverClaimedOrSettled"
 R6 = "AcpClaimedTurnRegistryTests.TakeRemovesTheEntrySoALateEndCannotStrikeTheNextPrompt"
 R7 = "AcpClaimedTurnRegistryTests.EndDropsTheEntrySoALateEndCannotBeRecorded"
-BY_FULL = {"Dsh.Acp.Tests." + name: name for name in (T1, T2, T3, T4, T5, R1, R2, R3, R4, R5, R6, R7)}
+BY_FULL = {"Dsh.Acp.Tests." + name: name for name in (
+    T1, T2, T3, T4, T5, R1, R2, R3, R4, R5, R6, R7, CLAIMED_OUTPUT_FAIL, CLAIMED_OUTPUT_LATE)}
 FAIL_RE = re.compile(
     r"\[xUnit\.net[^\]]*\]\s+"
     r"(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+)"
@@ -127,12 +131,13 @@ DISPOSE = (
 )
 DISPOSE_OFF = "        _statusSubscription.Dispose();\n"
 
-# M8：结算时把 turnEnd 丢掉，回到"handler 一直传 null"的旧行为。
+# M8：结算时把 turnEnd 丢掉，回到"handler 不传终局"的旧行为。
+# §1064：Decide 第 2 参数从 null 变成 outputError，锚点保留它、只打第 4 参数 turnEnd。
 PASS_END = (
-    "                        promptToken.IsCancellationRequested, null, agentError, turnEnd);\n"
+    "                        promptToken.IsCancellationRequested, outputError, agentError, turnEnd);\n"
 )
 PASS_END_OFF = (
-    "                        promptToken.IsCancellationRequested, null, agentError, null);\n"
+    "                        promptToken.IsCancellationRequested, outputError, agentError, null);\n"
 )
 
 # M9：End 只 peek 不摘表 → 迟到的 end 写进旧 entry。
@@ -140,7 +145,7 @@ END = "        _entries.TryRemove(sessionId, out _);\n"
 END_OFF = "        _entries.TryGetValue(sessionId, out _);\n"
 
 MUTATIONS: list[tuple[str, list[tuple[str, str, str]], set[str]]] = [
-    ("M1", [("runtime", SUB, SUB_OFF)], {T1}),
+    ("M1", [("runtime", SUB, SUB_OFF)], {T1, CLAIMED_OUTPUT_FAIL, CLAIMED_OUTPUT_LATE}),
     ("M2", [("runtime", OWN, OWN_OFF)], {T3}),
     ("M3", [("runtime", TURN_END, TURN_END_OFF)], {T1}),
     # R4 第 54 行断言换新回合后旧回合 (turn 7) 的迟到 end 必须被回合号门挡掉，同因 collateral。
