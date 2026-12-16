@@ -12385,3 +12385,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：`mut_settle_drain.py` 扩为 11 条全判别——原 8 条 + M10（保留 waiter 调用却丢掉返回值）、M11（直接不调 waiter）、M12（默认不从 context 取 subagents）。M9 的 expected 按实测补 T6/T7（打掉的是整道循环，children 分支同因 collateral）；M12 首轮 `a ?? static _ =>` 缺括号触发 CS1002，改成 `?? (static _ => ...)` 才编译通过。31 个 ACP 脚本总数基线 472 → 474。
 - **门禁**：`Dsh.slnx` clean + 构建 0 警告 0 错误；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Tests` 单独 41/41。逐工程全量可比口径 **72 个有汇总工程 10773 通过 / 14 跳过 / 0 失败（总 10787）**，较 §1068（10771/14/0，总 10785）净增 2 = 本刀两条判据；本刀脚本额外把 `Dsh.Desktop.Tests` 41/41 纳入逐工程，原始 TSV 为 73 工程 10814/14/0（总 10828），§1068 那条 Desktop.Host T2397 偶发红本轮 112/112 转绿。
 - **边界**：`cancellationDone`/`isCancelled` 竞速仍未逐格搬；agentOptions 未交工厂，非 `AcpSession` / `install()` 全量等价。差异账更新既有 **N008 accepted** 的复核说明，不新增差异号。§1038/§1039 桌面仍 PENDING。
+
+## §1070 结算前 cancellationDone 竞速（2026-12-16）
+
+承接 §1069，把上游 `session.ts::settleAfterQuiescence` 的最后一格 `cancellationDone`/`isCancelled` 竞速接进 runtime 默认 drainer。quiescence 全量形状至此搬齐。
+
+- **生产落点**：`AcpCancelCompletionRegistry` 加 `IsAborted`（对应 `isCancelled()`）与 `CancellationTask`（对应 `cancellationDone.promise`，无 entry 永久挂起而非立即完成）；`AcpBridgeRuntime` 加 `isCancelled`/`cancellationDone` 注入接缝（默认读同一张完成门，与 handler §1062 尾部等待同源），`SettleDrainAsync` 把 whenIdle/descendants/children 三处等待全改成 `Task.WhenAny(wait, cancelled)`，每处后 `if (isCancelled()) break`，drain 后复检并入 `isCancelled() || idleAt`，尾部 `if (isCancelled()) await cancelled`。`AcpProcessHostOptions` 暴露两个接缝。
+- **判据**：`AcpProcessHostTests` +2 真 wire——`ASettlementDrainBreaksWhenCancellationFiresBeforeIdle`（Running + WhenIdle 永不放行，取消发出后靠竞速 break 及时结算，旧实现卡死）、`ASettlementDrainWaitsForCancellationDoneBeforeResponding`（isCancelled 已 true 但 cancellationDone 未完成，响应必须扣住直到完成）。`Dsh.Acp.Tests` **474 → 476/476**。
+- **变异**：`mut_settle_drain.py` 扩为 15 条全判别——原 12 条 + M13（race① 退回裸 WhenIdleAsync）、M14（删三处 isCancelled break）、M15（删尾部 await cancelled）。M2 实测 missed T8/T9，按 §1068 去 T4 同类收窄（drain 移位仍在 Take 前，竞速判据不受影响）。31 个 ACP 脚本总数基线 474 → 476。
+- **门禁**：`Dsh.slnx` clean + 构建 0 警告 0 错误；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Tests` 单独 41/41。逐工程全量可比口径 **72 个有汇总工程 10775 通过 / 14 跳过 / 0 失败（总 10789）**，较 §1069（10773/14/0，总 10787）净增 2 = 本刀两条判据；本刀脚本额外把 `Dsh.Desktop.Tests` 41/41 纳入逐工程，原始 TSV 为 73 工程 10816/14/0（总 10830）。
+- **边界**：quiescence 全量形状已搬齐；仍非 agent factory / `AcpSession` 类本体 / `install()` 全量等价，agentOptions 未交工厂。差异账更新既有 **N008 accepted** 的复核说明，不新增差异号。§1038/§1039 桌面仍 PENDING。

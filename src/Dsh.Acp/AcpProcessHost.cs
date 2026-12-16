@@ -136,7 +136,9 @@ public sealed class AcpProcessHost : IAsyncDisposable
             agentIdle: id => agents.Get(new SessionId(id))?.Status == AgentStatus.Idle,
             deliveryServices: options.DeliveryServices,
             settleDrainer: options.SettleDrainer,
-            waitForChildren: options.WaitForChildren);
+            waitForChildren: options.WaitForChildren,
+            isCancelled: options.IsCancelled,
+            cancellationDone: options.CancellationDone);
     }
 
     /// <summary>这座进程桥的装配结果；宿主用它驱动 handler、观察输出尾与卸载。</summary>
@@ -171,6 +173,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="SettleDrainer">结算前按 sessionId join 子代理并排空在途输出的接缝；缺席时用运行时的默认排空。</param>
 /// <param name="DrainDescendants">结算前 join 当前代理子代理森林的接缝；缺席时用 AgentRegistry 的真实现。</param>
 /// <param name="WaitForChildren">结算前 waitForChildren 的 children 布尔接缝；缺席时从上下文取 subagents 服务，仍缺席则返回 false。</param>
+/// <param name="IsCancelled">上游 isCancelled()：取消是否已发出；缺席时读取消完成门的 AdmissionAborted。</param>
+/// <param name="CancellationDone">上游 cancellationDone.promise：取消完成信号；缺席时读取消完成门的 Done。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
@@ -182,4 +186,6 @@ public sealed record AcpProcessHostOptions(
     AcpDeliveryServices? DeliveryServices = null,
     Func<string, Task>? SettleDrainer = null,
     Func<IReadOnlyList<IAgent>, Task>? DrainDescendants = null,
-    Func<IAgent, Task<bool>>? WaitForChildren = null);
+    Func<IAgent, Task<bool>>? WaitForChildren = null,
+    Func<string, bool>? IsCancelled = null,
+    Func<string, Task>? CancellationDone = null);

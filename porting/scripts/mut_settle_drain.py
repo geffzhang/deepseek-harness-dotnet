@@ -1,14 +1,13 @@
-"""§1069 定向变异：session/prompt 结算前的 idle+seq 快照循环、join 子代理森林、
-waitForChildren 的 children 布尔，以及排空在途输出尾（上游 settleAfterQuiescence）。
+"""§1070 定向变异：session/prompt 结算前的 idle+seq + children 布尔 + cancellationDone 竞速
+（上游 settleAfterQuiescence 全量形状）。
 
 只改 Dsh.Acp 的 handlers / runtime 与 Dsh.Acp.Tests 的判据，只跑 Dsh.Acp.Tests。
-M1 删结算前 drain、M2 drain 移到 Take 之后（顺序错）、M3 runtime 默认不接真 drain、
+M1 删结算前 drain、M2 drain 移到 Take 之后、M3 runtime 默认不接真 drain、
 M4 删默认 drainer 的 join 块、M6 runtime 默认 drainer 退回只排空不 join、
-M7 handler 传错 sessionId 导致 join 找不到代理、M8 删 idle 等待、M9 两道 status/seq 复检都改成恒真
-（只改一道会被另一道救回）、M10 保留 waiter 调用却忽略 children 布尔、M11 直接不调 waiter、
-M12 runtime 默认不从 context 取 subagents 服务（只影响默认装配判据 T7）。
-注：把 join 挪到 outputTail.DrainAsync 之后在本仓同步投递模型下语义等价（emit 完成时投递也完成），
-不是有效变异，已移除。
+M7 handler 传错 sessionId、M8 删 idle 等待、M9 两道 status/seq 复检都改成恒真、
+M10 保留 waiter 调用却忽略 children 布尔、M11 直接不调 waiter、M12 默认不从 context 取 subagents、
+M13 race① 退回裸 WhenIdleAsync（取消竞速消失）、M14 删三处 isCancelled break、M15 删尾部 await cancelled。
+注：把 join 挪到 outputTail.DrainAsync 之后在本仓同步投递模型下语义等价，不是有效变异，已移除。
 
 ⚠️ 与所有 Dsh.Acp 变异脚本共用工程，必须串行运行。
 用法：python porting/scripts/mut_settle_drain.py [--check|--only M1]
@@ -37,14 +36,16 @@ T4 = "AcpProcessHostTests.ASettleWaitsForIdleBeforeJoiningChildren"
 T5 = "AcpProcessHostTests.ASettleRejoinsWhenAgentLeavesIdleDuringJoin"
 T6 = "AcpProcessHostTests.ASettleRejoinsWhenChildrenWereJoined"
 T7 = "AcpProcessHostTests.ASettleUsesContextSubagentWaiterByDefault"
-BY_FULL = {"Dsh.Acp.Tests." + name: name for name in (T1, T2, T3, T4, T5, T6, T7)}
+T8 = "AcpProcessHostTests.ASettlementDrainBreaksWhenCancellationFiresBeforeIdle"
+T9 = "AcpProcessHostTests.ASettlementDrainWaitsForCancellationDoneBeforeResponding"
+BY_FULL = {"Dsh.Acp.Tests." + name: name for name in (T1, T2, T3, T4, T5, T6, T7, T8, T9)}
 FAIL_RE = re.compile(
     r"\[xUnit\.net[^\]]*\]\s+"
     r"(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+)"
     r"(?:\([^\n]*\))?\s+\[FAIL\]"
 )
 
-# M1：删掉结算前 drain 块 → 失败在 Take 时还没到达归属表 → 两条判据都误报 end_turn。
+# M1：删掉结算前 drain 块 → 失败在 Take 时还没到达归属表。
 DRAIN_BLOCK = (
     "                if (settleDrainer is not null)\n"
     "                {\n"
@@ -57,41 +58,53 @@ DRAIN_BLOCK_OFF = ""
 DRAIN_CALL = "                    await settleDrainer(sessionId).ConfigureAwait(false);\n"
 DRAIN_CALL_WRONG = "                    await settleDrainer(\"__wrong__\").ConfigureAwait(false);\n"
 
-# M2：把 drain 块移到三个 Take 之后（`stopReason` 行之后），顺序倒置 → Take 时失败未到。
+# M2：把 drain 块移到三个 Take 之后（`stopReason` 行之后）。
 STOP_REASON = "                var stopReason = result.StopReason;\n"
 STOP_REASON_MOVED = STOP_REASON + DRAIN_BLOCK
 
-# M3：runtime 默认不接真 drain（保留判据注入的 drainer）→ 走默认的真在途判据 T2 与 join 判据 T3 都红。
+# M3：runtime 默认不接真 drain（保留判据注入的 drainer）。
 DEFAULT_DRAIN = "            settleDrainer: settleDrainer ?? SettleDrainAsync);\n"
 DEFAULT_DRAIN_OFF = "            settleDrainer: settleDrainer);\n"
 
-# §1069 循环版默认 drainer：M4 删 join、M8 删 idle 等待、M9 两道 status/seq 复检都改恒真。
+# §1070 循环版默认 drainer（与 runtime.cs 逐字一致）。
 SETTLE_METHOD = (
     "    private async Task SettleDrainAsync(string sessionId)\n"
     "    {\n"
     "        var agent = _agentOf(new SessionId(sessionId));\n"
+    "        var cancelled = _cancellationDone(sessionId);\n"
     "        if (agent is null || _drainDescendants is null)\n"
     "        {\n"
-    "            await _outputTail.DrainAsync().ConfigureAwait(false);\n"
+    "            await Task.WhenAny(_outputTail.DrainAsync(), cancelled).ConfigureAwait(false);\n"
     "            return;\n"
     "        }\n"
     "\n"
     "        while (true)\n"
     "        {\n"
-    "            await agent.WhenIdleAsync().ConfigureAwait(false);\n"
+    "            // 上游 race ①：whenIdle vs cancelled；取消一发出立刻跳出，不等代理 idle。\n"
+    "            await Task.WhenAny(agent.WhenIdleAsync(), cancelled).ConfigureAwait(false);\n"
+    "            if (_isCancelled(sessionId)) break;\n"
     "            var idleSeq = agent.Session.Seq;\n"
     "\n"
-    "            await _drainDescendants([agent]).ConfigureAwait(false);\n"
+    "            // 上游 race ②：waitForChildren vs cancelled。本仓把 join 拆成 descendants + children\n"
+    "            // 两格；两格各与 cancelled 竞速，任一格上取消发出都立刻 break。\n"
+    "            await Task.WhenAny(_drainDescendants([agent]), cancelled).ConfigureAwait(false);\n"
+    "            if (_isCancelled(sessionId)) break;\n"
     "\n"
-    "            // §1069：上游 `children || !idleAt(idleSeq)` 的 children 格。waiter 返回 true 表示\n"
-    "            // 这一轮真的 join 过后代工作，此时 status/seq 即便看着稳定也不能收口——重查一轮，\n"
-    "            // 否则后代在 join 末尾产生的 assistant 事件会落在 drain 之后被漏掉。\n"
-    "            var joined = await _waitForChildren(agent).ConfigureAwait(false);\n"
+    "            var joined = false;\n"
+    "            var childrenTask = _waitForChildren(agent);\n"
+    "            await Task.WhenAny(childrenTask, cancelled).ConfigureAwait(false);\n"
+    "            if (!_isCancelled(sessionId))\n"
+    "            {\n"
+    "                joined = await childrenTask.ConfigureAwait(false);\n"
+    "            }\n"
+    "            if (_isCancelled(sessionId)) break;\n"
     "\n"
     "            if (!joined && agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))\n"
     "            {\n"
     "                await _outputTail.DrainAsync().ConfigureAwait(false);\n"
-    "                if (agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))\n"
+    "                // 上游第三处：drain 后 `isCancelled() || idleAt(idleSeq)` 才 break。\n"
+    "                if (_isCancelled(sessionId)\n"
+    "                    || (agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq)))\n"
     "                {\n"
     "                    break;\n"
     "                }\n"
@@ -99,40 +112,49 @@ SETTLE_METHOD = (
     "\n"
     "            await Task.Yield();\n"
     "        }\n"
+    "\n"
+    "        // 上游尾部：取消结算前必须等 cancellationDone 真完成（代理回 idle 或 idle-start），\n"
+    "        // 不能因为竞速赢在 isCancelled 就提前 Take。\n"
+    "        if (_isCancelled(sessionId)) await cancelled.ConfigureAwait(false);\n"
     "    }\n"
 )
-JOIN_LINE = "            await _drainDescendants([agent]).ConfigureAwait(false);\n"
-IDLE_LINE = "            await agent.WhenIdleAsync().ConfigureAwait(false);\n"
-# 两道复检都要改恒真：只改第一道会被 drain 后的第二道复检救回（循环重来），语义等价假绿。
-STABLE_GATE = (
-    "            if (!joined && agent.Status == AgentStatus.Idle "
-    "&& agent.Session.Seq.Equals(idleSeq))\n"
-)
-RECHECK_GATE = (
-    "                if (agent.Status == AgentStatus.Idle "
-    "&& agent.Session.Seq.Equals(idleSeq))\n"
-)
-# 用运行时恒真但编译器认为可为假的表达式，避免 if 恒真让末尾 Task.Yield 触发 CS0162。
-ALWAYS_TRUE = "if (DateTime.UtcNow.Ticks > 0)\n"
-SETTLE_METHOD_NO_JOIN = SETTLE_METHOD.replace(JOIN_LINE, "")
-SETTLE_METHOD_NO_IDLE = SETTLE_METHOD.replace(IDLE_LINE, "")
+
+IDLE_RACE = "            await Task.WhenAny(agent.WhenIdleAsync(), cancelled).ConfigureAwait(false);\n"
+JOIN_RACE = "            await Task.WhenAny(_drainDescendants([agent]), cancelled).ConfigureAwait(false);\n"
+CHILDREN_RACE = "            await Task.WhenAny(childrenTask, cancelled).ConfigureAwait(false);\n"
+BREAK_LINE = "            if (_isCancelled(sessionId)) break;\n"
+RECHECK_FIRST = "            if (!joined && agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))\n"
+RECHECK_SECOND = "                    || (agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq)))\n"
+TAIL_AWAIT = "        if (_isCancelled(sessionId)) await cancelled.ConfigureAwait(false);\n"
+
+# 用运行时恒真但编译器认为可为假的表达式，避免恒真让后续 Task.Yield 触发 CS0162。
+ALWAYS = "DateTime.UtcNow.Ticks > 0"
+
+SETTLE_METHOD_NO_JOIN = SETTLE_METHOD.replace(JOIN_RACE, "")
+SETTLE_METHOD_NO_IDLE = SETTLE_METHOD.replace(IDLE_RACE, "")
 SETTLE_METHOD_NO_RECHECK = (
     SETTLE_METHOD
-    .replace(STABLE_GATE, "            " + ALWAYS_TRUE)
-    .replace(RECHECK_GATE, "                " + ALWAYS_TRUE)
+    .replace(RECHECK_FIRST, "            if (" + ALWAYS + ")\n")
+    .replace(RECHECK_SECOND, "                    || (" + ALWAYS + "))\n")
 )
+SETTLE_METHOD_NO_BREAKS = SETTLE_METHOD.replace(BREAK_LINE, "")
+SETTLE_METHOD_NO_TAIL = SETTLE_METHOD.replace(TAIL_AWAIT, "")
+# M13：race① 退回裸 await WhenIdleAsync —— 旧式无竞速；T8 夹具 idle 永不放行 → 有界等待快速 FAIL。
+SETTLE_METHOD_NO_RACE = SETTLE_METHOD.replace(
+    IDLE_RACE, "            await agent.WhenIdleAsync().ConfigureAwait(false);\n")
 assert SETTLE_METHOD_NO_JOIN != SETTLE_METHOD
 assert SETTLE_METHOD_NO_IDLE != SETTLE_METHOD
-assert SETTLE_METHOD_NO_RECHECK.count("if (DateTime.UtcNow.Ticks > 0)") == 2
+assert SETTLE_METHOD_NO_RECHECK.count(ALWAYS) == 2
+assert SETTLE_METHOD.count(BREAK_LINE) == 3
+assert SETTLE_METHOD_NO_BREAKS.count("if (_isCancelled(sessionId)) break;") == 0
+assert SETTLE_METHOD_NO_TAIL != SETTLE_METHOD
+assert SETTLE_METHOD_NO_RACE != SETTLE_METHOD
 
-# M10/M11：children 布尔的两条独立打点。M10 保留 waiter 调用却把返回值丢掉（忽略布尔），
-# M11 直接不调 waiter（把 joined 写死 false）。两者都应让 T6/T7 的"重来一轮"消失。
-JOINED_LINE = "            var joined = await _waitForChildren(agent).ConfigureAwait(false);\n"
-JOINED_IGNORED = (
-    "            _ = await _waitForChildren(agent).ConfigureAwait(false);\n"
-    "            var joined = false;\n"
-)
-JOINED_FALSE = "            var joined = false;\n"
+# M10/M11：children 布尔的两条独立打点。
+CHILDREN_CALL_LINE = "                joined = await childrenTask.ConfigureAwait(false);\n"
+JOINED_ALWAYS_FALSE = "                joined = false;\n"
+CHILDREN_TASK_LINE = "            var childrenTask = _waitForChildren(agent);\n"
+CHILDREN_TASK_FALSE = "            var childrenTask = Task.FromResult(false);\n"
 
 # M12：runtime 默认装配不从 context 取 subagents 服务（只保留显式注入）。
 CONTEXT_WAITER = (
@@ -143,25 +165,29 @@ CONTEXT_WAITER = (
 # 括号不能省：`a ?? static _ => ...` 会被解析成 `(a ?? static _) => ...` → CS1002。
 CONTEXT_WAITER_OFF = "        _waitForChildren = waitForChildren ?? (static _ => Task.FromResult(false));\n"
 
-# M6：runtime 默认 drainer 退回只排空不 join（保留真 drain 以便 T2 仍绿）。
-# 用带 sessionId 的 lambda 包一层，避免 Func<string, Task> 与 Func<Task> 方法组类型不符。
+# M6：runtime 默认 drainer 退回只排空不 join。
 DEFAULT_DRAIN_NO_JOIN = (
     "            settleDrainer: settleDrainer ?? (sid => _outputTail.DrainAsync()));\n"
 )
 
 MUTATIONS: list[tuple[str, list[tuple[str, str, str]], set[str]]] = [
-    ("M1", [("handlers", DRAIN_BLOCK, DRAIN_BLOCK_OFF)], {T1, T2, T3, T4, T5, T6, T7}),
+    ("M1", [("handlers", DRAIN_BLOCK, DRAIN_BLOCK_OFF)], {T1, T2, T3, T4, T5, T6, T7, T8, T9}),
+    # M2 的 drain 移到 stopReason 后仍在 Take 之前：T8/T9 只看 drain 是否在 Take 前到位，不受影响（同 §1068 去 T4）。
     ("M2", [("handlers", DRAIN_BLOCK, ""), ("handlers", STOP_REASON, STOP_REASON_MOVED)], {T1, T2, T3, T5, T6, T7}),
-    ("M3", [("runtime", DEFAULT_DRAIN, DEFAULT_DRAIN_OFF)], {T2, T3, T4, T5, T6, T7}),
+    ("M3", [("runtime", DEFAULT_DRAIN, DEFAULT_DRAIN_OFF)], {T2, T3, T4, T5, T6, T7, T8, T9}),
     ("M4", [("runtime", SETTLE_METHOD, SETTLE_METHOD_NO_JOIN)], {T3, T4, T5}),
-    ("M6", [("runtime", DEFAULT_DRAIN, DEFAULT_DRAIN_NO_JOIN)], {T3, T4, T5, T6, T7}),
-    ("M7", [("handlers", DRAIN_CALL, DRAIN_CALL_WRONG)], {T3, T4, T5, T6, T7}),
+    ("M6", [("runtime", DEFAULT_DRAIN, DEFAULT_DRAIN_NO_JOIN)], {T3, T4, T5, T6, T7, T8, T9}),
+    ("M7", [("handlers", DRAIN_CALL, DRAIN_CALL_WRONG)], {T3, T4, T5, T6, T7, T8, T9}),
     ("M8", [("runtime", SETTLE_METHOD, SETTLE_METHOD_NO_IDLE)], {T4}),
-    # M9 打掉的是整道 idle/seq 复检循环，T6/T7 的 children 分支要靠这道循环重来才成立——同因 collateral。
+    # M9 打掉整道 idle/seq 复检循环，T6/T7 的 children 分支要靠它重来——同因 collateral。
     ("M9", [("runtime", SETTLE_METHOD, SETTLE_METHOD_NO_RECHECK)], {T5, T6, T7}),
-    ("M10", [("runtime", JOINED_LINE, JOINED_IGNORED)], {T6, T7}),
-    ("M11", [("runtime", JOINED_LINE, JOINED_FALSE)], {T6, T7}),
+    ("M10", [("runtime", CHILDREN_CALL_LINE, JOINED_ALWAYS_FALSE)], {T6, T7}),
+    ("M11", [("runtime", CHILDREN_TASK_LINE, CHILDREN_TASK_FALSE)], {T6, T7}),
     ("M12", [("runtime", CONTEXT_WAITER, CONTEXT_WAITER_OFF)], {T7}),
+    # §1070：cancellationDone 竞速三形态，各咬一条独立判据。
+    ("M13", [("runtime", SETTLE_METHOD, SETTLE_METHOD_NO_RACE)], {T8}),
+    ("M14", [("runtime", SETTLE_METHOD, SETTLE_METHOD_NO_BREAKS)], {T8}),
+    ("M15", [("runtime", SETTLE_METHOD, SETTLE_METHOD_NO_TAIL)], {T9}),
 ]
 
 

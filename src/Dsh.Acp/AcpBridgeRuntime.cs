@@ -72,6 +72,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     private readonly Func<SessionId, IAgent?> _agentOf;
     private readonly Func<IReadOnlyList<IAgent>, Task>? _drainDescendants;
     private readonly Func<IAgent, Task<bool>> _waitForChildren;
+    private readonly Func<string, bool> _isCancelled;
+    private readonly Func<string, Task> _cancellationDone;
     private readonly AcpBridgeHost _host;
     private bool _disposed;
 
@@ -97,6 +99,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="deliveryServices">投影助手图片用的附件服务；缺席时从 <paramref name="imageStore"/> 造（不挂载则报 internal）。判据可注入门控读回以制造在途失败。</param>
     /// <param name="settleDrainer">结算前按 sessionId join 当前代理的子代理森林再排空在途输出尾的接缝；缺席时默认走 <see cref="SettleDrainAsync"/>。判据可注入以观察调用时机。</param>
     /// <param name="waitForChildren">结算前 waitForChildren 的 children 布尔接缝；返回 true 表示 join 过后代工作、必须重查 idle/seq。缺席时从 <paramref name="context"/> 以 strict:false 取 <see cref="ISubagentWaiter"/>，仍缺席则返回 false（对齐上游 <c>subagents?.waitForChildren</c>）。</param>
+    /// <param name="isCancelled">上游 <c>isCancelled()</c>：取消是否已发出；默认读 <see cref="AcpCancelCompletionRegistry.IsAborted"/>。</param>
+    /// <param name="cancellationDone">上游 <c>cancellationDone.promise</c>：取消完成信号，供等待竞速；默认读 <see cref="AcpCancelCompletionRegistry.CancellationTask"/>。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -118,7 +122,9 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         Func<string, bool>? agentIdle = null,
         AcpDeliveryServices? deliveryServices = null,
         Func<string, Task>? settleDrainer = null,
-        Func<IAgent, Task<bool>>? waitForChildren = null)
+        Func<IAgent, Task<bool>>? waitForChildren = null,
+        Func<string, bool>? isCancelled = null,
+        Func<string, Task>? cancellationDone = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(input);
@@ -140,6 +146,10 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         _clientRequests = new AcpClientRequestChannel(output);
         _promptErrors = new AcpPromptErrorRegistry();
         _cancelCompletions = new AcpCancelCompletionRegistry();
+        // §1070：上游 quiescence 的 cancellationDone 竞速直接读同一张完成门——它和 handler 的
+        // §1062 尾部等待共享 Begin/Cancel/ObserveAgentStatus 的真相，判据可注入替身造竞速时序。
+        _isCancelled = isCancelled ?? _cancelCompletions.IsAborted;
+        _cancellationDone = cancellationDone ?? _cancelCompletions.CancellationTask;
         _claimedTurns = new AcpClaimedTurnRegistry();
         _outputFailures = new AcpOutputFailureRegistry();
         // 上游 onSessionEvent 的 assistant 输出失败按"当时 inflight.turn"归当前 prompt；
@@ -415,39 +425,51 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             }).ConfigureAwait(false);
     }
 
-    /// <summary>结算前按上游 settleAfterQuiescence 的 idle+seq 形状排空：等代理进 idle、取 seq 快照、
-    /// join 子代理森林并读 children 布尔、复检 status/seq；只有"没 join 过孩子且状态稳定"才排
-    /// 输出尾，再复检一次。子代理在 join 期间产生的 assistant 事件因此能在本轮 Take 之前被
-    /// Observe；没有代理可 join（无 agentOf / 无 drainDescendants）时只排空输出尾。</summary>
-    /// <remarks>上游 <c>waitForChildren</c> 的 children 布尔已接进循环：<c>joined</c> 为真时等价于
-    /// 上游的 <c>continue</c>，哪怕此刻 status/seq 看着稳定也必须重来一轮，防止"刚等完就完成"
-    /// 的早退。<c>cancellationDone</c> 竞速仍无对应接缝，记为形状差。真代理在 WhenIdleAsync
-    /// 里等；双测夹具的 WhenIdleAsync 直接完成，循环末尾让出一次避免饿死测试线程。</remarks>
+    /// <summary>结算前按上游 settleAfterQuiescence 的 idle+seq + cancellationDone 形状排空：每一处
+    /// 等待都与 <c>cancellationDone</c> 竞速，取消一发出就跳出循环、末尾再等取消真正完成；没取消
+    /// 时等代理进 idle、取 seq 快照、join 子代理森林并读 children 布尔、复检 status/seq；只有
+    /// "没 join 过孩子且状态稳定"才排输出尾，再复检一次。子代理在 join 期间产生的 assistant
+    /// 事件因此能在本轮 Take 之前被 Observe；没有代理可 join 时只排空输出尾。</summary>
+    /// <remarks>上游的三个 <c>Promise.race([..., cancelled])</c> 与三个
+    /// <c>if (isCancelled()) break</c> 已逐格接进循环；<c>joined</c> 为真等价于 <c>continue</c>。
+    /// 真代理在 WhenIdleAsync 里等；双测夹具直接完成时循环末尾让出一次避免饿死测试线程。</remarks>
     private async Task SettleDrainAsync(string sessionId)
     {
         var agent = _agentOf(new SessionId(sessionId));
+        var cancelled = _cancellationDone(sessionId);
         if (agent is null || _drainDescendants is null)
         {
-            await _outputTail.DrainAsync().ConfigureAwait(false);
+            await Task.WhenAny(_outputTail.DrainAsync(), cancelled).ConfigureAwait(false);
             return;
         }
 
         while (true)
         {
-            await agent.WhenIdleAsync().ConfigureAwait(false);
+            // 上游 race ①：whenIdle vs cancelled；取消一发出立刻跳出，不等代理 idle。
+            await Task.WhenAny(agent.WhenIdleAsync(), cancelled).ConfigureAwait(false);
+            if (_isCancelled(sessionId)) break;
             var idleSeq = agent.Session.Seq;
 
-            await _drainDescendants([agent]).ConfigureAwait(false);
+            // 上游 race ②：waitForChildren vs cancelled。本仓把 join 拆成 descendants + children
+            // 两格；两格各与 cancelled 竞速，任一格上取消发出都立刻 break。
+            await Task.WhenAny(_drainDescendants([agent]), cancelled).ConfigureAwait(false);
+            if (_isCancelled(sessionId)) break;
 
-            // §1069：上游 `children || !idleAt(idleSeq)` 的 children 格。waiter 返回 true 表示
-            // 这一轮真的 join 过后代工作，此时 status/seq 即便看着稳定也不能收口——重查一轮，
-            // 否则后代在 join 末尾产生的 assistant 事件会落在 drain 之后被漏掉。
-            var joined = await _waitForChildren(agent).ConfigureAwait(false);
+            var joined = false;
+            var childrenTask = _waitForChildren(agent);
+            await Task.WhenAny(childrenTask, cancelled).ConfigureAwait(false);
+            if (!_isCancelled(sessionId))
+            {
+                joined = await childrenTask.ConfigureAwait(false);
+            }
+            if (_isCancelled(sessionId)) break;
 
             if (!joined && agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))
             {
                 await _outputTail.DrainAsync().ConfigureAwait(false);
-                if (agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))
+                // 上游第三处：drain 后 `isCancelled() || idleAt(idleSeq)` 才 break。
+                if (_isCancelled(sessionId)
+                    || (agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq)))
                 {
                     break;
                 }
@@ -455,6 +477,10 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
 
             await Task.Yield();
         }
+
+        // 上游尾部：取消结算前必须等 cancellationDone 真完成（代理回 idle 或 idle-start），
+        // 不能因为竞速赢在 isCancelled 就提前 Take。
+        if (_isCancelled(sessionId)) await cancelled.ConfigureAwait(false);
     }
 
     private static async Task DrainOwnedAgents(

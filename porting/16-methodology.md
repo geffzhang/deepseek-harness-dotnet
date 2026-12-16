@@ -3894,3 +3894,10 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 2. **可选服务默认取要区分「没挂」和「挂了但返回 false」**：CLI ACP 栈只装 sessions/agents，没有 `subagents`；默认用 `context.Get<ISubagentWaiter>(..., strict:false)`，缺席退化 `Task.FromResult(false)`，对齐上游 `subagents?.waitForChildren` 的 undefined 语义。判据要分别钉注入式布尔与默认装配式，否则「真 wire」没有覆盖。
 3. **`??` 右操作数写 lambda 必须加括号**：`a ?? static _ => Task.FromResult(false)` 会被解析成 `(a ?? static _) => ...` → CS1002/CS0106 BUILD-FAIL；写成 `a ?? (static _ => ...)` 才合法。BUILD-FAIL 不算有效红。
 4. **打掉整道循环会连带 children 判据**：M9 把两道复检改恒真后 T6/T7 也红——不是打中无关依赖，children 重来就建立在这道循环上，按同因补 expected。判断标准：看判据的断言是否依赖被变异的结构本身。
+
+### §1070 cancellationDone 竞速与封口语义（2026-12-16）
+
+1. **可选 promise 没 entry 时不能返回 CompletedTask**：上游 `cancellationDone.promise` 在没有取消时永久挂起。`CancellationTask(sessionId)` 对无 entry 会话必须返回永不完成的 task；返回 `Task.CompletedTask` 会让 quiescence 里的 WhenAny 当场赢、把循环提前拆掉。带超时的等待另走 `WaitAsync`，两者分工。
+2. **isCancelled 与 cancellationDone 完成是两件事**：`IsAborted`（准入 abort）在取消发出时立即为真，`CancellationTask`（代理回 idle 或 idle-start）完成晚一步。上游 quiescence 靠三处 `race + isCancelled break` 早退、尾部 `await cancelled` 兜底；只接其一都会错——早退不等 completion 会提前 Take，只等 completion 不早退会卡在 idle 门。
+3. **竞速判据要用有界等待不能靠 runner 超时**：造「WhenIdleAsync 永不完成 + 取消发出」时，若变异把 race 退回裸 await，测试会挂。判据用 `Task.WhenAny(response, Task.Delay(400/1500))` 的有界窗口断言，让变异记为普通 FAIL 而不是 runner 120 秒 TIMEOUT（TIMEOUT 不进账）。
+4. **drain 位置改动的 collateral 要按语义收窄，不照抄上一刀**：M2 把 drain 移到 `stopReason` 后仍在 Take 之前，竞速判据（T8/T9）只看 drain 是否在 Take 前到位，不受影响——实测 missed 后按 §1068 去 T4 同类从 expected 去掉，别因"本刀新增判据"就无脑全加。

@@ -59733,3 +59733,11 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据 +2：`ASettleRejoinsWhenChildrenWereJoined`（注入式布尔）、`ASettleUsesContextSubagentWaiterByDefault`（默认装配真取上下文服务）；`Dsh.Acp.Tests` 472 → 474。
 - 变异：11 条全判别（原 8 条 + M10 忽略布尔 + M11 不调 waiter + M12 默认不取 context waiter）；M9 补 T6/T7 同因 collateral；M12 的 `??` 右操作数为 lambda 必须加括号。31 个 ACP 脚本基线 472→474。门禁：冷构建 0/0、UI 0 错误 2 预存警告、Desktop.Tests 41/41、全量可比口径 10773/14/0（总 10787），较 §1068 净增 2。
 - 下一刀候选：cancellationDone/isCancelled 竞速、agentOptions 交 agent-loop 工厂、base bundle profile 全量等价、`AcpSession` 类本体/install()。§1038/§1039 桌面仍 PENDING。
+
+## §1070 结算前 cancellationDone 竞速（2026-12-16）
+
+- 承接 §1069 的 children 布尔，接上游 quiescence 最后一格：`cancellationDone`/`isCancelled` 竞速。quiescence 全量形状至此搬齐。
+- 落点：registry 加 `IsAborted`/`CancellationTask`（无 entry 永久挂起）；runtime 加 `isCancelled`/`cancellationDone` 接缝（默认读完成门），`SettleDrainAsync` 三处 WhenAny + 三处 break + 尾部 await；`AcpProcessHostOptions` 暴露两接缝。
+- 判据 +2：`ASettlementDrainBreaksWhenCancellationFiresBeforeIdle`（idle 门永不放行时靠竞速脱离）、`ASettlementDrainWaitsForCancellationDoneBeforeResponding`（break 后仍等 completion）；`Dsh.Acp.Tests` 474 → 476。
+- 变异：15 条全判别（原 12 条 + M13 竞速退化 + M14 删 break + M15 删尾部 await）；M2 实测去 T8/T9（drain 移位仍在 Take 前）。31 个 ACP 脚本基线 474→476。 门禁：冷构建 0/0、UI 0 错误 2 预存警告、Desktop.Tests 41/41、全量可比口径 10775/14/0（总 10789），较 §1069 净增 2。
+- 下一刀候选：agentOptions 交 agent-loop 工厂、base bundle profile 全量等价、`AcpSession` 类本体/install()。§1038/§1039 桌面仍 PENDING。

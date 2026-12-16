@@ -2507,6 +2507,112 @@ public sealed class AcpProcessHostTests
             throw new NotSupportedException("catalog-only adapter");
     }
 
+    /// <summary>
+    /// 上游 quiescence 的 cancellationDone 竞速①：取消在代理回 idle 之前发出时，drainer 不能
+    /// 裸等 WhenIdleAsync——要靠 cancelled 竞速醒来、break 出循环，让结算及时发生。
+    /// 旧实现无竞速时会永久卡在 idle 门，响应永远不到。
+    /// </summary>
+    [Fact]
+    public async Task ASettlementDrainBreaksWhenCancellationFiresBeforeIdle()
+    {
+        var ctx = MakeContext();
+        IdleLoopAgent? agent = null;
+        var aborted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        AcpPromptExecutor executor = (_, _, _) =>
+            Task.FromResult(new AcpPromptResult("end_turn"));
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output,
+            new AcpProcessHostOptions(
+                PromptExecutor: executor,
+                DrainDescendants: _ => Task.CompletedTask,
+                IsCancelled: _ => aborted.Task.IsCompleted,
+                CancellationDone: _ => cancelDone.Task));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var cancelled = new TaskCompletionSource<AgentCancelCause>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            // Running + 永不 ReleaseIdle：WhenIdleAsync 永久 pending，只有取消竞速能放行。
+            agent = new IdleLoopAgent(id, ctx, cancelled, AgentStatus.Running);
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            _ = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("cancel-race", "session/prompt", PromptParams(sessionId)));
+            var response = WaitForResponseAsync(output, "cancel-race");
+            var stuck = await Task.WhenAny(response, Task.Delay(400));
+            Assert.NotSame(response, stuck);
+
+            aborted.TrySetResult();
+            cancelDone.TrySetResult();
+            var settled = await Task.WhenAny(response, Task.Delay(1500));
+            Assert.Same(response, settled);
+            Assert.Equal("end_turn", (await response)["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// 上游 quiescence 尾部 `if (isCancelled()) await cancelled`：竞速赢在 isCancelled 之后，
+    /// 结算必须再等 cancellationDone 真完成——不能因为 break 就提前 Take。
+    /// </summary>
+    [Fact]
+    public async Task ASettlementDrainWaitsForCancellationDoneBeforeResponding()
+    {
+        var ctx = MakeContext();
+        var aborted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        AcpPromptExecutor executor = (_, _, _) =>
+            Task.FromResult(new AcpPromptResult("end_turn"));
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output,
+            new AcpProcessHostOptions(
+                PromptExecutor: executor,
+                DrainDescendants: _ => Task.CompletedTask,
+                IsCancelled: _ => aborted.Task.IsCompleted,
+                CancellationDone: _ => cancelDone.Task));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var cancelled = new TaskCompletionSource<AgentCancelCause>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var agent = new IdleLoopAgent(id, ctx, cancelled, AgentStatus.Idle);
+            agent.ReleaseIdle();
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            _ = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+            aborted.TrySetResult();
+
+            input.Feed(Request("cancel-done-wait", "session/prompt", PromptParams(sessionId)));
+            var response = WaitForResponseAsync(output, "cancel-done-wait");
+
+            // isCancelled 已 true、循环已 break，但 cancellationDone 还没完成：响应必须扣住。
+            var early = await Task.WhenAny(response, Task.Delay(400));
+            Assert.NotSame(response, early);
+
+            cancelDone.TrySetResult();
+            var settled = await Task.WhenAny(response, Task.Delay(1500));
+            Assert.Same(response, settled);
+            Assert.Equal("end_turn", (await response)["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     /// <summary>默认装配判据用：把上下文里的 subagents 服务替成可控 lambda。</summary>
     private sealed class LambdaSubagentWaiter(Func<IAgent, Task<bool>> onWait) : ISubagentWaiter
     {

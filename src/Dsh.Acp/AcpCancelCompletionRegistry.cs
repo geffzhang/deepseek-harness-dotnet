@@ -24,6 +24,11 @@ public sealed class AcpCancelCompletionRegistry
     /// <summary>兜底超时：代理不回 idle 时不能把取消的 prompt 永久挂住。</summary>
     public static readonly TimeSpan CompletionTimeout = TimeSpan.FromSeconds(5);
 
+    // 上游 cancellationDone.promise 在没有取消时永久挂起；没 entry 的会话必须保持这个形状，
+    // 不能返回 Task.CompletedTask（会让 WhenAny 当场赢、把 quiescence 循环提前拆掉）。
+    private static readonly Task NeverCompletes =
+        new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+
     private sealed class Entry
     {
         public readonly object Gate = new();
@@ -147,6 +152,27 @@ public sealed class AcpCancelCompletionRegistry
         {
             // 代理没有回 idle：不能让取消的 prompt 永久挂住。
         }
+    }
+
+    /// <summary>
+    /// 上游 <c>isCancelled()</c>：准入令牌是否已经 abort（取消已发出，但代理未必已回 idle）。
+    /// 与 <see cref="IsCompleted"/> 分开——取消发出不等于 cancellationDone 完成。
+    /// </summary>
+    public bool IsAborted(string sessionId)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        if (!_entries.TryGetValue(sessionId, out var entry)) return false;
+        lock (entry.Gate) return entry.AdmissionAborted;
+    }
+
+    /// <summary>
+    /// 上游 <c>cancellationDone.promise</c>：完成信号本身，供 quiescence 循环 WhenAny 竞速。
+    /// 没有在途取消时永久挂起，与上游 promise 的形状一致；带超时的等待用 <see cref="WaitAsync"/>。
+    /// </summary>
+    public Task CancellationTask(string sessionId)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        return _entries.TryGetValue(sessionId, out var entry) ? entry.Done.Task : NeverCompletes;
     }
 
     /// <summary>无条件结束跟踪（结算/失败路径都走这里）。</summary>
