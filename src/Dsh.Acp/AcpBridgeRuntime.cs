@@ -40,6 +40,8 @@ using SessionEntity = Dsh.Session.Session;
 /// ⑨ §1064：<c>session/event</c> 的 assistant 输出投影失败 → 当时 claimed turn 的回合号门 →
 ///    在途 prompt 的首个输出失败 → 结算时 <c>assistant output delivery failed:</c> 拒绝
 ///    （上游 <c>onSessionEvent</c> 的 <c>outputError ??=</c> / <c>edges.spec.ts:119</c>）。
+/// ⑩ §1069：结算前 <c>subagents.waitForChildren</c> 的 children 布尔 → join 过后代就必须
+///    重查 idle/seq，防止"刚等完就完成"的早退（上游 <c>children || !idleAt(idleSeq)</c>）。
 /// </para>
 /// <para>
 /// <b>⚠️ 依赖倒置而非硬造：</b> 上游桥注释在 cordis 注入作用域内直接 <c>ctx.get</c>；本仓
@@ -69,6 +71,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     private readonly AcpOutputTail _outputTail;
     private readonly Func<SessionId, IAgent?> _agentOf;
     private readonly Func<IReadOnlyList<IAgent>, Task>? _drainDescendants;
+    private readonly Func<IAgent, Task<bool>> _waitForChildren;
     private readonly AcpBridgeHost _host;
     private bool _disposed;
 
@@ -93,6 +96,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="agentIdle">取消瞬间代理是否已 idle（上游 cancelStartedIdle）；缺席时按 idle 立即完成。</param>
     /// <param name="deliveryServices">投影助手图片用的附件服务；缺席时从 <paramref name="imageStore"/> 造（不挂载则报 internal）。判据可注入门控读回以制造在途失败。</param>
     /// <param name="settleDrainer">结算前按 sessionId join 当前代理的子代理森林再排空在途输出尾的接缝；缺席时默认走 <see cref="SettleDrainAsync"/>。判据可注入以观察调用时机。</param>
+    /// <param name="waitForChildren">结算前 waitForChildren 的 children 布尔接缝；返回 true 表示 join 过后代工作、必须重查 idle/seq。缺席时从 <paramref name="context"/> 以 strict:false 取 <see cref="ISubagentWaiter"/>，仍缺席则返回 false（对齐上游 <c>subagents?.waitForChildren</c>）。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -113,7 +117,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         Action<string>? cancelAutonomousWork = null,
         Func<string, bool>? agentIdle = null,
         AcpDeliveryServices? deliveryServices = null,
-        Func<string, Task>? settleDrainer = null)
+        Func<string, Task>? settleDrainer = null,
+        Func<IAgent, Task<bool>>? waitForChildren = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(input);
@@ -126,6 +131,12 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         // 两种帧的区别只在 method 与有没有 id，不另开 writer。
         _agentOf = agentOf;
         _drainDescendants = drainDescendants;
+        // §1069：上游 subagents?.waitForChildren 是可选服务——CLI ACP 栈只装 sessions/agents，
+        // 没挂 subagents，缺席时退化成"没有 join 过孩子"，与 ?. 的 undefined 语义一致。
+        // 桌面栈注册了 SubagentWaiter.Plugin，这里拿到真实现；判据也可从 options 覆盖。
+        var subagents = context.Get<ISubagentWaiter>(SubagentWaiter.ServiceName, strict: false);
+        _waitForChildren = waitForChildren
+            ?? (subagents is not null ? subagents.WaitForChildrenAsync : static _ => Task.FromResult(false));
         _clientRequests = new AcpClientRequestChannel(output);
         _promptErrors = new AcpPromptErrorRegistry();
         _cancelCompletions = new AcpCancelCompletionRegistry();
@@ -405,12 +416,13 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     }
 
     /// <summary>结算前按上游 settleAfterQuiescence 的 idle+seq 形状排空：等代理进 idle、取 seq 快照、
-    /// join 子代理森林、复检 status/seq；稳定了才排输出尾，再复检一次。子代理在 join 期间产生的
-    /// assistant 事件因此能在本轮 Take 之前被 Observe；没有代理可 join（无 agentOf / 无
-    /// drainDescendants）时只排空输出尾。</summary>
-    /// <remarks>上游 <c>waitForChildren</c> 的 children 布尔与 cancellationDone 竞速本仓尚无对应接缝，
-    /// 这里先以 status/seq 复检驱动重来，其余记为形状差。真代理在 WhenIdleAsync 里等；双测夹具的
-    /// WhenIdleAsync 直接完成，循环末尾让出一次避免饿死测试线程。</remarks>
+    /// join 子代理森林并读 children 布尔、复检 status/seq；只有"没 join 过孩子且状态稳定"才排
+    /// 输出尾，再复检一次。子代理在 join 期间产生的 assistant 事件因此能在本轮 Take 之前被
+    /// Observe；没有代理可 join（无 agentOf / 无 drainDescendants）时只排空输出尾。</summary>
+    /// <remarks>上游 <c>waitForChildren</c> 的 children 布尔已接进循环：<c>joined</c> 为真时等价于
+    /// 上游的 <c>continue</c>，哪怕此刻 status/seq 看着稳定也必须重来一轮，防止"刚等完就完成"
+    /// 的早退。<c>cancellationDone</c> 竞速仍无对应接缝，记为形状差。真代理在 WhenIdleAsync
+    /// 里等；双测夹具的 WhenIdleAsync 直接完成，循环末尾让出一次避免饿死测试线程。</remarks>
     private async Task SettleDrainAsync(string sessionId)
     {
         var agent = _agentOf(new SessionId(sessionId));
@@ -427,7 +439,12 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
 
             await _drainDescendants([agent]).ConfigureAwait(false);
 
-            if (agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))
+            // §1069：上游 `children || !idleAt(idleSeq)` 的 children 格。waiter 返回 true 表示
+            // 这一轮真的 join 过后代工作，此时 status/seq 即便看着稳定也不能收口——重查一轮，
+            // 否则后代在 join 末尾产生的 assistant 事件会落在 drain 之后被漏掉。
+            var joined = await _waitForChildren(agent).ConfigureAwait(false);
+
+            if (!joined && agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))
             {
                 await _outputTail.DrainAsync().ConfigureAwait(false);
                 if (agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))

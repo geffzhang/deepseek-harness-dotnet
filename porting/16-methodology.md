@@ -3887,3 +3887,10 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 2. **「移到 Take 之前任一位置」不等于「移到 Take 之后」**：M2 把 drain 块从 handler 开头移到 `var stopReason = ...` 之后，仍在三表 Take 之前，所以咬 idle 门的判据 T4 不受影响（实测 missed），咬失败归因的 T1/T2/T3/T5 才红。expected 按实测收窄，别凭「顺序倒置」的标签硬加判据。
 3. **双测夹具的 WhenIdleAsync 直接完成会让循环饿死线程**：真代理在 WhenIdleAsync 里等到 idle；测试替身返回 `Task.CompletedTask`，若代理 Status 仍非 Idle，循环会同步空转。循环末尾加 `await Task.Yield()` 让出，测试线程才能跑完那个把 Status 转成 Idle 的 continuation。这是测试夹具与生产语义的差别，不是判据退化。
 4. **children 布尔未接就不要假装接了**：上游 `waitForChildren` 的返回值决定 `children || !idleAt(idleSeq)` 的 continue 分支；本仓 `_drainDescendants` 返回 `Task` 无布尔，现阶段只用 status/seq 复检驱动重来。判据只钉这两道门，children 分支如实记形状差。
+
+### §1069 children 布尔与可选服务接缝（2026-12-16）
+
+1. **children 布尔不能靠改 `_drainDescendants` 签名硬塞**：`AgentRegistry.DrainDescendantsAsync` 与 `DesktopSession` 都依赖 `Func<IReadOnlyList<IAgent>, Task>`；`ISubagentWaiter.WaitForChildrenAsync(IAgent)` 本来就返回 `Task<bool>`，正确做法是新增独立接缝，避免波及调用方。
+2. **可选服务默认取要区分「没挂」和「挂了但返回 false」**：CLI ACP 栈只装 sessions/agents，没有 `subagents`；默认用 `context.Get<ISubagentWaiter>(..., strict:false)`，缺席退化 `Task.FromResult(false)`，对齐上游 `subagents?.waitForChildren` 的 undefined 语义。判据要分别钉注入式布尔与默认装配式，否则「真 wire」没有覆盖。
+3. **`??` 右操作数写 lambda 必须加括号**：`a ?? static _ => Task.FromResult(false)` 会被解析成 `(a ?? static _) => ...` → CS1002/CS0106 BUILD-FAIL；写成 `a ?? (static _ => ...)` 才合法。BUILD-FAIL 不算有效红。
+4. **打掉整道循环会连带 children 判据**：M9 把两道复检改恒真后 T6/T7 也红——不是打中无关依赖，children 重来就建立在这道循环上，按同因补 expected。判断标准：看判据的断言是否依赖被变异的结构本身。

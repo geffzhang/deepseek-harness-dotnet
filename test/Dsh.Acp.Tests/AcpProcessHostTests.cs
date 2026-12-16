@@ -1489,6 +1489,126 @@ public sealed class AcpProcessHostTests
         }
     }
 
+    /// <summary>
+    /// 上游 settleAfterQuiescence 的 children 布尔格：waitForChildren 报告 join 过孩子时，
+    /// 即使此刻 status/seq 都稳定也不能收口，必须重来一轮；第二轮没有孩子才排输出尾收口。
+    /// 不读布尔的实现会在第一轮就把第二轮才到达的 assistant 失败漏掉，误报 end_turn。
+    /// </summary>
+    [Fact]
+    public async Task ASettleRejoinsWhenChildrenWereJoined()
+    {
+        var ctx = MakeContext();
+        IdleLoopAgent? agent = null;
+        object? session = null;
+        var waitCalls = 0;
+        AcpPromptExecutor executor = (_, _, _) =>
+        {
+            EmitClaim(ctx, agent!, 42);
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        Func<IAgent, Task<bool>> waitForChildren = _ =>
+        {
+            var n = Interlocked.Increment(ref waitCalls);
+            if (n == 2)
+            {
+                ctx.Emit(SessionStore.EventEvent, session!, AssistantImageEvent(42));
+            }
+            return Task.FromResult(n == 1);
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output,
+            new AcpProcessHostOptions(
+                PromptExecutor: executor,
+                DrainDescendants: _ => Task.CompletedTask,
+                WaitForChildren: waitForChildren));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var cancelled = new TaskCompletionSource<AgentCancelCause>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            agent = new IdleLoopAgent(id, ctx, cancelled, AgentStatus.Idle);
+            agent.ReleaseIdle();
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("children-rejoin", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "children-rejoin").WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(2, Volatile.Read(ref waitCalls));
+            Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+            Assert.Equal(
+                "assistant output delivery failed: cannot deliver assistant image: no attachment store is mounted",
+                response["error"]!["message"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1069 默认装配真 wire：宿主未注入 WaitForChildren 时，runtime 必须从上下文取
+    /// subagents 服务（strict:false）并消费它的 children 布尔；没挂该服务的栈退化成 false，
+    /// 对齐上游 subagents?.waitForChildren 的可选语义。
+    /// </summary>
+    [Fact]
+    public async Task ASettleUsesContextSubagentWaiterByDefault()
+    {
+        var ctx = MakeContext();
+        IdleLoopAgent? agent = null;
+        object? session = null;
+        var waitCalls = 0;
+        AcpPromptExecutor executor = (_, _, _) =>
+        {
+            EmitClaim(ctx, agent!, 42);
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        ISubagentWaiter waiter = new LambdaSubagentWaiter(_ =>
+        {
+            var n = Interlocked.Increment(ref waitCalls);
+            if (n == 2)
+            {
+                ctx.Emit(SessionStore.EventEvent, session!, AssistantImageEvent(42));
+            }
+            return Task.FromResult(n == 1);
+        });
+        _ = ctx.Provide(SubagentWaiter.ServiceName, waiter);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output,
+            new AcpProcessHostOptions(PromptExecutor: executor, DrainDescendants: _ => Task.CompletedTask));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var cancelled = new TaskCompletionSource<AgentCancelCause>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            agent = new IdleLoopAgent(id, ctx, cancelled, AgentStatus.Idle);
+            agent.ReleaseIdle();
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("context-waiter", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "context-waiter").WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(2, Volatile.Read(ref waitCalls));
+            Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+            Assert.Equal(
+                "assistant output delivery failed: cannot deliver assistant image: no attachment store is mounted",
+                response["error"]!["message"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     private static async Task<AcpStoredImage> ThrowAfterGate(Task<Exception> gate)
     {
         var failure = await gate.ConfigureAwait(false);
@@ -2385,6 +2505,12 @@ public sealed class AcpProcessHostTests
 
         public override IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options) =>
             throw new NotSupportedException("catalog-only adapter");
+    }
+
+    /// <summary>默认装配判据用：把上下文里的 subagents 服务替成可控 lambda。</summary>
+    private sealed class LambdaSubagentWaiter(Func<IAgent, Task<bool>> onWait) : ISubagentWaiter
+    {
+        public Task<bool> WaitForChildrenAsync(IAgent parent) => onWait(parent);
     }
 
     /// <summary>idle+seq 循环判据用：WhenIdleAsync 与 Status 都可受控，Session 用真日志（Seq 为日志长度）。</summary>

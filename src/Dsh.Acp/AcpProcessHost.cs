@@ -135,7 +135,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
                 agents.Get(new SessionId(id))?.Cancel(new UserAgentCancel()),
             agentIdle: id => agents.Get(new SessionId(id))?.Status == AgentStatus.Idle,
             deliveryServices: options.DeliveryServices,
-            settleDrainer: options.SettleDrainer);
+            settleDrainer: options.SettleDrainer,
+            waitForChildren: options.WaitForChildren);
     }
 
     /// <summary>这座进程桥的装配结果；宿主用它驱动 handler、观察输出尾与卸载。</summary>
@@ -169,6 +170,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="DeliveryServices">投影助手图片的附件服务；优先于 ImageStore，缺席时从 ImageStore 造。</param>
 /// <param name="SettleDrainer">结算前按 sessionId join 子代理并排空在途输出的接缝；缺席时用运行时的默认排空。</param>
 /// <param name="DrainDescendants">结算前 join 当前代理子代理森林的接缝；缺席时用 AgentRegistry 的真实现。</param>
+/// <param name="WaitForChildren">结算前 waitForChildren 的 children 布尔接缝；缺席时从上下文取 subagents 服务，仍缺席则返回 false。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
@@ -179,4 +181,5 @@ public sealed record AcpProcessHostOptions(
     AcpModelCatalog? ModelCatalog = null,
     AcpDeliveryServices? DeliveryServices = null,
     Func<string, Task>? SettleDrainer = null,
-    Func<IReadOnlyList<IAgent>, Task>? DrainDescendants = null);
+    Func<IReadOnlyList<IAgent>, Task>? DrainDescendants = null,
+    Func<IAgent, Task<bool>>? WaitForChildren = null);

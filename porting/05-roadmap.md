@@ -59725,3 +59725,11 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据 +2：`ASettleWaitsForIdleBeforeJoiningChildren`（idle 门未放行不得 join）、`ASettleRejoinsWhenAgentLeavesIdleDuringJoin`（join 期间离开 idle 必须重来，第二轮才产出失败并 reject）；`Dsh.Acp.Tests` 470 → 472。新夹具 `IdleLoopAgent` 可控 idle 门与 Status。
 - 变异：`mut_settle_drain.py` 8 条全判别（原 6 条 + M8 删 idle 等待 + M9 两道复检改恒真）；M2 实测去 T4、M9 只改一道复检 GREEN（被第二道救回）改两道才红。31 个 ACP 脚本总数基线 470→472。门禁：冷构建 0/0、UI 0 错误 2 预存警告、Desktop.Tests 41/41、逐工程全量 72 工程 10771/14/0（总 10785），较 §1067 净增 2；全量撞 Desktop.Host T2397 并发时序偶发红，单独三轮 112/112 排除不进账。
 - 下一刀候选：children 布尔（改 `_drainDescendants` 返回 bool）/ cancellationDone 竞速、agentOptions 交 agent-loop 工厂、base bundle profile 全量等价、`AcpSession` 类本体/install()。§1038/§1039 桌面仍 PENDING。
+
+## §1069 结算前 children 布尔（2026-12-16）
+
+- 承接 §1068 的 idle+seq 循环，接上游 `children || !idleAt(idleSeq)` 的 children 格：waitForChildren 的布尔返回值驱动重来。
+- 落点：runtime 新增 `_waitForChildren` 接缝（不改 `_drainDescendants` 签名，避免波及 AgentRegistry/DesktopSession）；默认从 context strict:false 取 ISubagentWaiter，缺席退化 false；`AcpProcessHostOptions.WaitForChildren` 可覆盖。join 后 joined=true → 跳过排空、让出重来。
+- 判据 +2：`ASettleRejoinsWhenChildrenWereJoined`（注入式布尔）、`ASettleUsesContextSubagentWaiterByDefault`（默认装配真取上下文服务）；`Dsh.Acp.Tests` 472 → 474。
+- 变异：11 条全判别（原 8 条 + M10 忽略布尔 + M11 不调 waiter + M12 默认不取 context waiter）；M9 补 T6/T7 同因 collateral；M12 的 `??` 右操作数为 lambda 必须加括号。31 个 ACP 脚本基线 472→474。门禁：冷构建 0/0、UI 0 错误 2 预存警告、Desktop.Tests 41/41、全量可比口径 10773/14/0（总 10787），较 §1068 净增 2。
+- 下一刀候选：cancellationDone/isCancelled 竞速、agentOptions 交 agent-loop 工厂、base bundle profile 全量等价、`AcpSession` 类本体/install()。§1038/§1039 桌面仍 PENDING。
