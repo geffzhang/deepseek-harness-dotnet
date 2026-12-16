@@ -72,10 +72,10 @@ PROFILE_INITIAL_OFF = (
     '\n            : new ModelSelection { Provider = Provider ?? string.Empty, Model = Model };'
 )
 
-HOST_AGENT = "            var agentOptions = profile.AgentOptions;"
-HOST_AGENT_OFF = "            var agentOptions = new Dsh.AgentLoop.AgentOptions();"
-HOST_INITIAL = "                agentOptions.Provider, agentOptions.Model);"
-HOST_INITIAL_OFF = "                null, agentOptions.Model);"
+HOST_AGENT = "        var profileAgentOptions = profile.AgentOptions;"
+HOST_AGENT_OFF = "        var profileAgentOptions = new Dsh.AgentLoop.AgentOptions();"
+HOST_INITIAL = "                profileAgentOptions.Provider, profileAgentOptions.Model);"
+HOST_INITIAL_OFF = "                null, profileAgentOptions.Model);"
 
 MUTATIONS = [
     ("M1056-A", ROUTING, OPTIONAL_BOTH, OPTIONAL_PROVIDER_OFF,
@@ -197,7 +197,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*476", output) is not None
+        and re.search(r"总计:\s*480", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

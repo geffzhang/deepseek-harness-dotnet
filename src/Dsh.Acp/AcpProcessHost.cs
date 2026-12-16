@@ -73,6 +73,9 @@ public sealed class AcpProcessHost : IAsyncDisposable
         // 本仓把两个服务的事实收成一份显式夹具，缺夹具时一律不广告（不靠配置造假）。
         var imagePromptEnabled = AcpContent.SupportsAcpImagePrompts(
             options.ImagePromptFacts, profile.Provider, profile.Model);
+        // §1071：上游 agentOptions(config) 的同一份投影，既喂 modelControl 初始路由，
+        // 也在 session/new·resume 交给宿主 agent 工厂调用点。
+        var profileAgentOptions = profile.AgentOptions;
 
         // 上游 AcpSession.create 同时把 config.provider/model 投影成 agentOptions 与
         // fallbackSelection；本仓宿主给了目录却没给控制器时，先走 agentOptions 这份
@@ -82,9 +85,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
         if (modelControlFactory is null && options.ModelCatalog is not null)
         {
             var catalog = options.ModelCatalog;
-            var agentOptions = profile.AgentOptions;
             var initial = AcpDeploymentRouting.InitialSelection(
-                agentOptions.Provider, agentOptions.Model);
+                profileAgentOptions.Provider, profileAgentOptions.Model);
             modelControlFactory = _ => new AcpModelControl(catalog, initial);
         }
 
@@ -138,7 +140,10 @@ public sealed class AcpProcessHost : IAsyncDisposable
             settleDrainer: options.SettleDrainer,
             waitForChildren: options.WaitForChildren,
             isCancelled: options.IsCancelled,
-            cancellationDone: options.CancellationDone);
+            cancellationDone: options.CancellationDone,
+            agentCreator: options.AgentCreator,
+            agentResumer: options.AgentResumer,
+            agentOptions: profileAgentOptions);
     }
 
     /// <summary>这座进程桥的装配结果；宿主用它驱动 handler、观察输出尾与卸载。</summary>
@@ -175,6 +180,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="WaitForChildren">结算前 waitForChildren 的 children 布尔接缝；缺席时从上下文取 subagents 服务，仍缺席则返回 false。</param>
 /// <param name="IsCancelled">上游 isCancelled()：取消是否已发出；缺席时读取消完成门的 AdmissionAborted。</param>
 /// <param name="CancellationDone">上游 cancellationDone.promise：取消完成信号；缺席时读取消完成门的 Done。</param>
+/// <param name="AgentCreator">§1071 新建会话时接收 profile agentOptions 的宿主工厂接缝；缺席时跳过。</param>
+/// <param name="AgentResumer">§1071 恢复会话时接收同一份 agentOptions 的宿主工厂接缝；缺席时跳过。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
@@ -188,4 +195,6 @@ public sealed record AcpProcessHostOptions(
     Func<IReadOnlyList<IAgent>, Task>? DrainDescendants = null,
     Func<IAgent, Task<bool>>? WaitForChildren = null,
     Func<string, bool>? IsCancelled = null,
-    Func<string, Task>? CancellationDone = null);
+    Func<string, Task>? CancellationDone = null,
+    AcpAgentCreator? AgentCreator = null,
+    AcpAgentResumer? AgentResumer = null);

@@ -43,14 +43,17 @@ public static class AcpBridgeHandlers
         Func<string, bool>? agentIdle = null,
         AcpClaimedTurnRegistry? claimedTurns = null,
         AcpOutputFailureRegistry? outputFailures = null,
-        Func<string, Task>? settleDrainer = null)
+        Func<string, Task>? settleDrainer = null,
+        AcpAgentCreator? agentCreator = null,
+        AcpAgentResumer? agentResumer = null,
+        Dsh.AgentLoop.AgentOptions? agentOptions = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
             promptExecutor, sessionUpdateSink, closeFlusher, realPath, admissionServices,
             isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
-            outputFailures, settleDrainer);
+            outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -76,7 +79,10 @@ public static class AcpBridgeHandlers
         Func<string, bool>? agentIdle = null,
         AcpClaimedTurnRegistry? claimedTurns = null,
         AcpOutputFailureRegistry? outputFailures = null,
-        Func<string, Task>? settleDrainer = null)
+        Func<string, Task>? settleDrainer = null,
+        AcpAgentCreator? agentCreator = null,
+        AcpAgentResumer? agentResumer = null,
+        Dsh.AgentLoop.AgentOptions? agentOptions = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
@@ -84,7 +90,7 @@ public static class AcpBridgeHandlers
             modelControlFactory, promptExecutor, sessionUpdateSink, closeFlusher, realPath,
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
-            outputFailures, settleDrainer);
+            outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions);
     }
 
     private static Registration RegisterCore(
@@ -109,7 +115,10 @@ public static class AcpBridgeHandlers
         Func<string, bool>? agentIdle,
         AcpClaimedTurnRegistry? claimedTurns,
         AcpOutputFailureRegistry? outputFailures,
-        Func<string, Task>? settleDrainer)
+        Func<string, Task>? settleDrainer,
+        AcpAgentCreator? agentCreator,
+        AcpAgentResumer? agentResumer,
+        Dsh.AgentLoop.AgentOptions? agentOptions)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -148,6 +157,24 @@ public static class AcpBridgeHandlers
             catch (ArgumentException error)
             {
                 throw AcpProtocolError.InvalidParams(error.Message);
+            }
+
+            // §1071：上游 AcpSession.create 把 agentOptions(config) 交给 ctx.agents.create。
+            // 本仓会话身份由 registry.Create 建表，agent 工厂由宿主另一条线拥有；这里把同一份
+            // 投影交给可注入的工厂调用点，缺席时（生产 acp profile 未注册工厂）跳过。
+            // 工厂失败按与 configOptionsFactory 相同的规则回滚新建，不留半建会话。
+            if (agentCreator is not null)
+            {
+                try
+                {
+                    await agentCreator(sessionId, cwd, agentOptions).ConfigureAwait(false);
+                }
+                catch
+                {
+                    registry.RollbackNew(sessionId);
+                    cancellations.RetireSessionSlot(sessionId);
+                    throw;
+                }
             }
 
             IEnumerable<AcpConfigOption> options;
@@ -263,6 +290,13 @@ public static class AcpBridgeHandlers
             IReadOnlyList<AcpConfigOption> options;
             try
             {
+                // §1071：上游 AcpSession.resume 把同一份 agentOptions(config) 交给
+                // ctx.agents.resume；与 create 共用投影，缺席工厂时跳过。
+                if (agentResumer is not null)
+                {
+                    await agentResumer(sessionId, RequireString(parameters, "cwd"), agentOptions)
+                        .ConfigureAwait(false);
+                }
                 if (mcpMounter is not null)
                 {
                     await MountMcpAsync(

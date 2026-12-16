@@ -59741,3 +59741,10 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据 +2：`ASettlementDrainBreaksWhenCancellationFiresBeforeIdle`（idle 门永不放行时靠竞速脱离）、`ASettlementDrainWaitsForCancellationDoneBeforeResponding`（break 后仍等 completion）；`Dsh.Acp.Tests` 474 → 476。
 - 变异：15 条全判别（原 12 条 + M13 竞速退化 + M14 删 break + M15 删尾部 await）；M2 实测去 T8/T9（drain 移位仍在 Take 前）。31 个 ACP 脚本基线 474→476。 门禁：冷构建 0/0、UI 0 错误 2 预存警告、Desktop.Tests 41/41、全量可比口径 10775/14/0（总 10789），较 §1069 净增 2。
 - 下一刀候选：agentOptions 交 agent-loop 工厂、base bundle profile 全量等价、`AcpSession` 类本体/install()。§1038/§1039 桌面仍 PENDING。
+## §1071 agentOptions 交工厂调用点（2026-12-16）
+
+- 承接 §1070 quiescence 全量搬齐，补上游 `AcpSession.create/resume` 的 `agentOptions(config)` → `ctx.agents.create/resume({ agentOptions })` 一格。
+- 落点：`AcpAgentCreator`/`AcpAgentResumer` 两可注入委托全链透传；`profile.AgentOptions` 作唯一投影源（`profileAgentOptions`），new/resume 两 handler 各调一次，失败走 rollback/EndResume(false)。生产 acp profile 无 `SetFactory`，默认缺席跳过，真接工厂留待 profile 全量等价。
+- 判据 +4：`SessionNewHandsProfileAgentOptionsToCreator`、`SessionResumeHandsProfileAgentOptionsToResumer`、`MissingRouteHandsNullAgentOptionsToCreator`、`ExplicitEmptyRouteHandsEmptyAgentOptionsToCreator`；`Dsh.Acp.Tests` 476 → 480。
+- 变异：新建 `mut_acp_agent_options_factory.py` 6 条 ALL DISCRIMINATING（不调 create/resume、空 options、错 cwd、ProcessHost 传空 options）；M1071-A 的 null/empty collateral 按同因补 expected。修 `mut_acp_agent_options_projection.py` 被 `profileAgentOptions` 改名打断的 HOST_AGENT/HOST_INITIAL 锚点，7 条复跑全绿。30 个既有 ACP 脚本基线 476→480，脚本总数 31→32。门禁：冷构建 clean + build **0 警告 0 错误**（00:03:56）、UI 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 单独 41/41、逐工程全量可比口径 72 个有汇总工程 10779 通过 / 14 跳过 / 0 失败（总 10793），较 §1070 净增 4；原始 73 工程 10820/14/0（总 10834）。
+- 下一刀候选：base bundle profile 全量等价（注册 AgentLoop 工厂真接 create/resume）、`AcpSession` 类本体/install()、Native AOT 真发布。§1038/§1039 桌面仍 PENDING。

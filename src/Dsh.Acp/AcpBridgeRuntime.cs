@@ -101,6 +101,9 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="waitForChildren">结算前 waitForChildren 的 children 布尔接缝；返回 true 表示 join 过后代工作、必须重查 idle/seq。缺席时从 <paramref name="context"/> 以 strict:false 取 <see cref="ISubagentWaiter"/>，仍缺席则返回 false（对齐上游 <c>subagents?.waitForChildren</c>）。</param>
     /// <param name="isCancelled">上游 <c>isCancelled()</c>：取消是否已发出；默认读 <see cref="AcpCancelCompletionRegistry.IsAborted"/>。</param>
     /// <param name="cancellationDone">上游 <c>cancellationDone.promise</c>：取消完成信号，供等待竞速；默认读 <see cref="AcpCancelCompletionRegistry.CancellationTask"/>。</param>
+    /// <param name="agentCreator">§1071 新建会话时把 <paramref name="agentOptions"/> 交给宿主 agent 工厂的接缝；缺席时跳过。</param>
+    /// <param name="agentResumer">§1071 恢复会话时把 <paramref name="agentOptions"/> 交给宿主 agent 工厂的接缝；缺席时跳过。</param>
+    /// <param name="agentOptions">profile 配置投影出的 provider/model；同时交给 create 与 resume 工厂。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -124,7 +127,10 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         Func<string, Task>? settleDrainer = null,
         Func<IAgent, Task<bool>>? waitForChildren = null,
         Func<string, bool>? isCancelled = null,
-        Func<string, Task>? cancellationDone = null)
+        Func<string, Task>? cancellationDone = null,
+        AcpAgentCreator? agentCreator = null,
+        AcpAgentResumer? agentResumer = null,
+        Dsh.AgentLoop.AgentOptions? agentOptions = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(input);
@@ -188,7 +194,10 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             // settleAfterQuiescence 的 waitForChildren → outputTail 顺序）；子代理在途产生的
             // assistant 事件因此能在本轮 Take 之前被 Observe 并归到本 prompt。与整桥卸载的
             // deliveryDrainer 共用同一条输出尾。判据可注入自定义 drainer 观察调用时机。
-            settleDrainer: settleDrainer ?? SettleDrainAsync);
+            settleDrainer: settleDrainer ?? SettleDrainAsync,
+            agentCreator: agentCreator,
+            agentResumer: agentResumer,
+            agentOptions: agentOptions);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(

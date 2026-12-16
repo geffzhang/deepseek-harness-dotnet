@@ -95,14 +95,17 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<string, bool>? agentIdle = null,
         AcpClaimedTurnRegistry? claimedTurns = null,
         AcpOutputFailureRegistry? outputFailures = null,
-        Func<string, Task>? settleDrainer = null)
+        Func<string, Task>? settleDrainer = null,
+        AcpAgentCreator? agentCreator = null,
+        AcpAgentResumer? agentResumer = null,
+        Dsh.AgentLoop.AgentOptions? agentOptions = null)
         : this(
             input, output, new AutonomousCancellation(idleCancellation), imagePromptEnabled,
             configOptionsFactory, modelControlFactory, promptExecutor, closeFlusher, realPath,
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionDisposer,
             descendantDrainer, deliveryDrainer, sessionListPageSize, loggedRequestHeader,
             clientRequests, promptErrors, cancelCompletions, agentIdle, claimedTurns,
-            outputFailures, settleDrainer)
+            outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions)
     {
     }
 
@@ -132,7 +135,10 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<string, bool>? agentIdle = null,
         AcpClaimedTurnRegistry? claimedTurns = null,
         AcpOutputFailureRegistry? outputFailures = null,
-        Func<string, Task>? settleDrainer = null)
+        Func<string, Task>? settleDrainer = null,
+        AcpAgentCreator? agentCreator = null,
+        AcpAgentResumer? agentResumer = null,
+        Dsh.AgentLoop.AgentOptions? agentOptions = null)
         : this(
             input, output,
             new AutonomousCancellation(cancelAutonomousWork
@@ -141,7 +147,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
             closeFlusher, realPath, admissionServices, isLiveElsewhere, mcpMounter, personaRenderer,
             sessionDisposer, descendantDrainer, deliveryDrainer, sessionListPageSize, loggedRequestHeader,
             clientRequests, promptErrors, cancelCompletions, agentIdle, claimedTurns,
-            outputFailures, settleDrainer)
+            outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions)
     {
     }
 
@@ -170,7 +176,10 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<string, bool>? agentIdle,
         AcpClaimedTurnRegistry? claimedTurns,
         AcpOutputFailureRegistry? outputFailures,
-        Func<string, Task>? settleDrainer)
+        Func<string, Task>? settleDrainer,
+        AcpAgentCreator? agentCreator,
+        AcpAgentResumer? agentResumer,
+        Dsh.AgentLoop.AgentOptions? agentOptions)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -214,7 +223,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
                 isLiveElsewhere,
                 mcpMounter,
                 personaRenderer, sessionListPageSize, loggedRequestHeader, promptErrors,
-                cancelCompletions, agentIdle, claimedTurns, outputFailures, settleDrainer);
+                cancelCompletions, agentIdle, claimedTurns, outputFailures, settleDrainer,
+                agentCreator, agentResumer, agentOptions);
         }
         else
         {
@@ -233,7 +243,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
                 isLiveElsewhere,
                 mcpMounter,
                 personaRenderer, sessionListPageSize, loggedRequestHeader, promptErrors,
-                cancelCompletions, agentIdle, claimedTurns, outputFailures, settleDrainer);
+                cancelCompletions, agentIdle, claimedTurns, outputFailures, settleDrainer,
+                agentCreator, agentResumer, agentOptions);
         }
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output, _lifecycle, clientRequests);
         InputBridge = new AcpStdioBridge(input, Dispatcher, OnTransportDisconnected);

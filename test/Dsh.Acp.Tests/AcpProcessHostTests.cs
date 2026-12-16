@@ -2613,6 +2613,180 @@ public sealed class AcpProcessHostTests
         }
     }
 
+    /// <summary>
+    /// §1071：session/new 把 profile 投影出的 provider/model 真交给宿主 create 工厂调用点，
+    /// 连同新建的 sessionId 与 cwd；旧实现根本没有工厂接缝，替身一次都不会被调用。
+    /// </summary>
+    [Fact]
+    public async Task SessionNewHandsProfileAgentOptionsToCreator()
+    {
+        var ctx = MakeContext();
+        var cwd = Path.GetTempPath();
+        var profile = AcpProfileConfig.Create(provider: "handoff-provider", model: "handoff-model");
+        (string SessionId, string Cwd, Dsh.AgentLoop.AgentOptions? Options)? seen = null;
+        AcpAgentCreator creator = (sid, realCwd, options) =>
+        {
+            seen = (sid, realCwd, options);
+            return Task.CompletedTask;
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ProfileConfig: profile, AgentCreator: creator));
+        try
+        {
+            input.Feed(Request("handoff-new", "session/new", new JsonObject { ["cwd"] = cwd }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var response = ById(Frames(output.ToArray()), "handoff-new");
+            Assert.NotNull(response);
+            var sessionId = response!["result"]!["sessionId"]!.GetValue<string>();
+            Assert.NotNull(seen);
+            Assert.Equal(sessionId, seen!.Value.SessionId);
+            Assert.Equal(cwd, seen.Value.Cwd);
+            Assert.NotNull(seen.Value.Options);
+            Assert.Equal("handoff-provider", seen.Value.Options!.Provider);
+            Assert.Equal("handoff-model", seen.Value.Options.Model);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1071：session/resume 把同一份 profile agentOptions 交给宿主 resume 工厂调用点。
+    /// 工厂收到的是 profile 投影值，不是持久化头里的路由（那条走 modelControl）。
+    /// </summary>
+    [Fact]
+    public async Task SessionResumeHandsProfileAgentOptionsToResumer()
+    {
+        var ctx = MakeContext();
+        var cwd = Path.GetTempPath();
+        var profile = AcpProfileConfig.Create(provider: "resume-provider", model: "resume-model");
+        (string SessionId, string Cwd, Dsh.AgentLoop.AgentOptions? Options)? seen = null;
+        AcpAgentResumer resumer = (sid, realCwd, options) =>
+        {
+            seen = (sid, realCwd, options);
+            return Task.CompletedTask;
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ProfileConfig: profile,
+            ModelCatalog: Catalog("resume-provider", "resume-model"),
+            AgentResumer: resumer));
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(cwd);
+            _ = StoreSession(ctx, sessionId, cwd, LoggedHeader("logged", "logged-model"));
+
+            input.Feed(Request("handoff-close", "session/close", new JsonObject { ["sessionId"] = sessionId }));
+            input.Feed(Request("handoff-resume", "session/resume", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["cwd"] = cwd,
+            }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var response = ById(Frames(output.ToArray()), "handoff-resume");
+            Assert.NotNull(response);
+            Assert.NotNull(seen);
+            Assert.Equal(sessionId, seen!.Value.SessionId);
+            Assert.Equal(cwd, seen.Value.Cwd);
+            Assert.NotNull(seen.Value.Options);
+            Assert.Equal("resume-provider", seen.Value.Options!.Provider);
+            Assert.Equal("resume-model", seen.Value.Options.Model);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1071：上游 agentOptions(config) 缺席键不造值——profile 显式 null 时交给工厂的
+    /// AgentOptions 两格都是 null（不是空串、不是默认路由），对齐“null 才缺席”的部署规则。
+    /// </summary>
+    [Fact]
+    public async Task MissingRouteHandsNullAgentOptionsToCreator()
+    {
+        var ctx = MakeContext();
+        var noRoute = new AcpProfileConfig(100, AcpProfileConfig.UpstreamPersonaPrefix, null, null);
+        Dsh.AgentLoop.AgentOptions? seen = null;
+        AcpAgentCreator creator = (_, _, options) =>
+        {
+            seen = options;
+            return Task.CompletedTask;
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ProfileConfig: noRoute, AgentCreator: creator));
+        try
+        {
+            input.Feed(Request("null-route-new", "session/new", new JsonObject { ["cwd"] = Path.GetTempPath() }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            Assert.NotNull(ById(Frames(output.ToArray()), "null-route-new"));
+            Assert.NotNull(seen);
+            Assert.Null(seen!.Provider);
+            Assert.Null(seen.Model);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1071：显式空串是合法选择值——交给工厂的 agentOptions 必须逐字保留空串，
+    /// 不能被“缺席键不造值”的规则抹成 null（两类值在同一条投影里分叉）。
+    /// </summary>
+    [Fact]
+    public async Task ExplicitEmptyRouteHandsEmptyAgentOptionsToCreator()
+    {
+        var ctx = MakeContext();
+        var emptyRoute = new AcpProfileConfig(
+            100, AcpProfileConfig.UpstreamPersonaPrefix, string.Empty, string.Empty);
+        Dsh.AgentLoop.AgentOptions? seen = null;
+        AcpAgentCreator creator = (_, _, options) =>
+        {
+            seen = options;
+            return Task.CompletedTask;
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ProfileConfig: emptyRoute, AgentCreator: creator));
+        try
+        {
+            input.Feed(Request("empty-route-new", "session/new", new JsonObject { ["cwd"] = Path.GetTempPath() }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            Assert.NotNull(ById(Frames(output.ToArray()), "empty-route-new"));
+            Assert.NotNull(seen);
+            Assert.Equal(string.Empty, seen!.Provider);
+            Assert.Equal(string.Empty, seen.Model);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     /// <summary>默认装配判据用：把上下文里的 subagents 服务替成可控 lambda。</summary>
     private sealed class LambdaSubagentWaiter(Func<IAgent, Task<bool>> onWait) : ISubagentWaiter
     {

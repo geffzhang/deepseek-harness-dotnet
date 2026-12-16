@@ -3901,3 +3901,9 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 2. **isCancelled 与 cancellationDone 完成是两件事**：`IsAborted`（准入 abort）在取消发出时立即为真，`CancellationTask`（代理回 idle 或 idle-start）完成晚一步。上游 quiescence 靠三处 `race + isCancelled break` 早退、尾部 `await cancelled` 兜底；只接其一都会错——早退不等 completion 会提前 Take，只等 completion 不早退会卡在 idle 门。
 3. **竞速判据要用有界等待不能靠 runner 超时**：造「WhenIdleAsync 永不完成 + 取消发出」时，若变异把 race 退回裸 await，测试会挂。判据用 `Task.WhenAny(response, Task.Delay(400/1500))` 的有界窗口断言，让变异记为普通 FAIL 而不是 runner 120 秒 TIMEOUT（TIMEOUT 不进账）。
 4. **drain 位置改动的 collateral 要按语义收窄，不照抄上一刀**：M2 把 drain 移到 `stopReason` 后仍在 Take 之前，竞速判据（T8/T9）只看 drain 是否在 Take 前到位，不受影响——实测 missed 后按 §1068 去 T4 同类从 expected 去掉，别因"本刀新增判据"就无脑全加。
+### §1071 agentOptions 交工厂调用点与缺席降级（2026-12-16）
+
+1. **上游工厂调用点可以先于工厂本体落地**：`ctx.agents.create({ agentOptions })` 的参数投影与"真的创建 agent"是两件事。生产 acp profile 没注册 `AgentRegistry.SetFactory`，若在这刀硬调 `CreateAsync` 会 `RequireFactory()` 抛错、炸掉全部既有会话判据。先把 provider/model 通过可注入委托交到调用点、判据用记录替身证明参数到位，工厂本体/句柄持有/生命周期留待 profile 全量等价那一刀——这是"可观察行为等价"的渐进切片，不是偷懒的空桩。
+2. **缺席工厂跳过 ≠ fail-loud**：这里"没有工厂"是生产配置的事实（只装 sessions/agents），委托为 null 时跳过与上游"factory 总存在"有形状差，但比抛错诚实。区分哪种缺席该 fail-loud（如 promptExecutor 缺席时 session/prompt 报 internal）、哪种该降级（可选服务/未注册工厂），按"上游是否真的恒有这个能力"判。
+3. **改名会打断既有变异脚本的字面锚点**：把局部变量 `agentOptions` 提为 `profileAgentOptions` 后，`mut_acp_agent_options_projection.py` 的 HOST_AGENT/HOST_INITIAL 锚点 0 命中——变异脚本静默失效。任何跨脚本共享的源码字面量改名，必须全仓 grep 锚点并同步更新、复跑该脚本确认 ALL DISCRIMINATING。
+4. **判据总数基线散落在每个脚本的 restore 断言里**：新增判据（476→480）要同步所有 ACP 变异脚本的 `总计:/Total:/通过:` 基线；这些断言有的是真实空格、有的是正则源码文本 `\s*`，纯正则替换会漏，按"行内含基线关键词+旧数字"逐行替换更稳。31→32 个脚本、30 个基线逐一复跑确认无残留。
