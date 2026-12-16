@@ -3,8 +3,10 @@ namespace Dsh.Acp.Tests;
 using System.Text;
 using System.Text.Json.Nodes;
 using Dsh.AgentLoop;
+using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Session;
+using Dsh.SystemPrompt;
 
 /// <summary>
 /// ACP 薄入口判据：<c>dsh --profile acp</c> 接受档装好必需服务后走真流，
@@ -189,4 +191,78 @@ public sealed class AcpCliHostTests
             await ctx.Fiber.DisposeAsync();
         }
     }
+
+    /// <summary>
+    /// §1073：真工厂 create 时，工厂 setup 把 profile 投影出的选择装进 agent 作用域——
+    /// 在 agent.Ctx 上跑 agent/request 瀑布，配置被整份改写成所选 provider/model。
+    /// 这是上游 <c>AcpSession.create</c> 的 <c>modelControl.install(agentCtx)</c> 第一后果。
+    /// </summary>
+    [Fact]
+    public async Task FactorySetupInstallsProfileSelectionIntoAgentScope()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var wired = AcpCliHost.WireFactory(
+                new AcpProcessHostOptions(), ctx, agents);
+            await wired.AgentCreator!("setup-scope", Path.GetTempPath(),
+                new Dsh.AgentLoop.AgentOptions { Provider = "chosen-provider", Model = "chosen-model" });
+
+            var agent = agents.Get(new SessionId("setup-scope"));
+            Assert.NotNull(agent);
+            var routed = await RoutedRequestAsync(agent!, new LlmCallConfig { Provider = "seed", Model = "seed" });
+            Assert.Equal("chosen-provider", routed.Provider);
+            Assert.Equal("chosen-model", routed.Model);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1073 负对照：profile 没有 provider/model 时 setup 不装监听器，agent 作用域的请求配置原样交回。
+    /// 没有这条，"装了选择"与"没装"会同样通过。
+    /// </summary>
+    [Fact]
+    public async Task FactorySetupLeavesRequestUntouchedWithoutARoute()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var wired = AcpCliHost.WireFactory(
+                new AcpProcessHostOptions(), ctx, agents);
+            await wired.AgentCreator!("no-route", Path.GetTempPath(),
+                new Dsh.AgentLoop.AgentOptions());
+
+            var agent = agents.Get(new SessionId("no-route"));
+            Assert.NotNull(agent);
+            var seed = new LlmCallConfig { Provider = "seed", Model = "seed" };
+            var routed = await RoutedRequestAsync(agent!, seed);
+            Assert.Equal(seed, routed);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// 先在 agent 作用域跑一次装配件让选择被拍下（install 的快照半边），
+    /// 再走一次 agent/request 瀑布取回整份改写后的调用配置（install 的路由半边）。
+    /// 两半都只有 setup 真装进 agentCtx 时才成立。
+    /// </summary>
+    private static async Task<LlmCallConfig> RoutedRequestAsync(IAgent agent, LlmCallConfig seed)
+    {
+        var prompt = agent.Ctx.Get<SystemPrompt>(SystemPrompt.ServiceName)
+            ?? throw new InvalidOperationException("test ctx lost systemPrompt service");
+        _ = prompt.Assemble(new AssembleContext { Scope = agent, Agent = agent });
+        return await AgentEvents.For(agent.Ctx, agent).RequestAsync(
+            1, 0, CancellationToken.None, () => Task.FromResult(seed));
+    }
+
 }

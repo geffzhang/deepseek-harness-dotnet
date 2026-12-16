@@ -3918,3 +3918,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **被打断的变异脚本必须先查残留和行尾**：SIGTERM 后 `AcpBridgeHandlers.cs` 留下 M216 变异，须从 HEAD 恢复；`git restore` 带回来的 CRLF 又让老脚本 `\n` 字面锚点 0 命中（`mut_acp_bridge_handlers` M207），恢复源码后要按原行尾写回并复跑锚点。
 6. **新增判据会在多个无关脚本上造 collateral**：只要变异打中进程入口/桥注册/流帧，新判据就跟着红。先判"同一因"（都走同一条注册/投递路径）再补 expected；不能把打中无关全局依赖的红补成 expected。
 7. **补 expected 的集合字面量要注意逗号**：在 `"T421" })` 前插名字会变成相邻的 C# 字符串字面量（Python 拼接成一个 `T421Dsh...`），必须插成 `"T421", "Dsh..."`，并用 `py_compile` 与复跑双重确认。
+
+
+### §1073 组合期 setup 装配与"必然成立"假判据（2026-12-17）
+
+1. **先问这条后果是不是 baseline 就有**：`system-prompt/assemble` 的 provider/model 变量本就由 `AgentLoop` 的全局 `Variable("provider", ctx.Agent.Options.Provider)` 贡献——拿"变量里有 provider"判 setup 装了选择，是必然成立的假判据，删掉 Setup 照样全绿（三变异全 FAKE_GREEN 才发现）。真正的差异点在 `ModelSelectionInstaller.Install` 的 request 半边：它用装配时拍下的快照**整份改写** `LlmCallConfig`，而 baseline 只写变量不改请求配置。判据必须落在"先 assemble 拍快照、再 request 看改写"这条只有 install 才成立的链上。
+2. **两半要按顺序触发**：install 的 request 监听器读 `ModelSelectionRef.Assembled`，而 Assembled 只在 assemble 监听器（`Snapshot`）里写。只跑 request 不先 assemble，快照为 null，配置不会被改写——看似"判据失效"，实为没走完语义链。判据里先 `Assemble(new AssembleContext { Scope = agent, Agent = agent })` 再 `RequestAsync`。
+3. **装配变量要用对 scope key**：`AgentLoop` 用 `Scope.Mint(loopCtx, this)` 造 agent 作用域，scope key 是 agent 对象本身。触发 assemble 要传 `Scope = agent`，否则 `ScopedCarrier.Target` 过滤掉装在 agentCtx 上的监听器，变量为空。
+4. **不改签名即最小落点**：create/resume 委托签名已由 §1071 钉死并散落多个脚本锚点；把 Setup 构造塞进 `WireFactory` 的委托体里（从 agentOptions 投影），既接到真工厂又不碰委托契约与 collateral。会话级可变联动（set_config → ref.Current）是另一格，别在这一刀硬塞。
+5. **install 句柄随作用域拆**：install 返回的是监听器句柄集合，agentCtx 拆除时 fiber 会拆，但显式挂一个 effect disposer 与监听器同寿命、幂等释放，忠实上游 AcpSession 持有到 close 的形状，不重复释放。

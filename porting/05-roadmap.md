@@ -59757,3 +59757,12 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据 +3：`CliHostSessionNewCreatesAgentThroughTheRealFactory`、`CliHostWithoutFactoryLeavesSessionWithoutAnAgent`、`WireFactoryResumerReachesTheRealAgentLoop`；`Dsh.Acp.Tests` 480 → 483。
 - 变异：新建 `mut_acp_agent_factory_bootstrap.py` 5 条 ALL DISCRIMINATING（F/G 语义等价移除）；32 个既有 ACP 脚本基线 480→483，总数 32→33；9 个旧脚本因新判据补同因 collateral / 修锚点，最终 33 个脚本全绿。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:02:31）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 单独 41/41。逐工程全量可比口径 **72 个有汇总工程 10782 通过 / 14 跳过 / 0 失败（总 10796）**，较 §1071（10779/14/0，总 10793）净增 3 = 本刀三条判据；原始 77 工程（73 个有汇总）10823/14/0（总 10837）。
 - 下一刀候选：`AcpSession` 类本体/install()、base bundle 90+ 插件表全量、Native AOT 真发布。§1038/§1039 桌面仍 PENDING。
+
+
+## §1073 组合期 setup 装配（2026-12-17）
+
+- 承接 §1072，按用户选择「组合期 setup 装配」搬上游 `AcpSession.create/resume` 的工厂 setup 回调里 `modelControl.install(agentCtx)` 一格；不是类本体/install() 全量。
+- 落点：`AcpCliHost.WireFactory` 给 create/resume 传 `Setup = SelectionSetup(agentOptions)`，在 agent id 发布前把 profile 投影的初始选择经 `ModelSelectionInstaller.Install(agentCtx, ref)` 装进 agent 作用域，句柄挂 agentCtx effect。不改委托签名。
+- 判据 +2：`FactorySetupInstallsProfileSelectionIntoAgentScope`、`FactorySetupLeavesRequestUntouchedWithoutARoute`；`Dsh.Acp.Tests` 483 → 485。
+- 变异：新建 `mut_acp_agent_factory_setup.py` 3 条 ALL DISCRIMINATING；33 个既有脚本基线 483→485，总数 33→34。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:02:04）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 单独 41/41。逐工程全量可比口径 **72 个有汇总工程 10784 通过 / 14 跳过 / 0 失败（总 10798）**，较 §1072（10782/14/0，总 10796）净增 2 = 本刀两条判据；原始 77 工程（73 个有汇总）10825/14/0（总 10839）。
+- 下一刀候选：会话级可变选择合一（set_config 改选后下一次请求换路由，把 `AcpModelControl.Selection` 与装进 agentCtx 的 `ModelSelectionRef` 接成同一个）、MCP mount 进 setup、`AcpSession` 类本体/install() 全量、Native AOT 真发布。§1038/§1039 桌面仍 PENDING。

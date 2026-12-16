@@ -1,6 +1,6 @@
 r"""§1071 定向变异：agentOptions 交给 create/resume 工厂调用点。
 
-判据：Dsh.Acp.Tests 483 条中的 4 条 §1071 真 wire 判据。
+判据：Dsh.Acp.Tests 485 条中的 4 条 §1071 真 wire 判据。
 
   M1071-A session/new 不调 create 工厂 → New/Hands 判据红。
   M1071-B session/resume 不调 resume 工厂 → Resume/Hands 判据红。
@@ -155,7 +155,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*483", output) is not None
+        and re.search(r"总计:\s*485", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:
