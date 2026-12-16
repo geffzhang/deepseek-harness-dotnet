@@ -32,17 +32,33 @@ public static class AcpCliHost
     /// <param name="input">进程输入；为空时接标准输入。</param>
     /// <param name="output">进程输出；为空时接标准输出。</param>
     /// <param name="options">宿主业务接缝，原样转给桥。</param>
+    /// <param name="installAgentFactory">
+    /// §1072：是否在本入口装上游 base bundle 的 <c>agent-loop</c> 一行（真工厂），并把 §1071 的
+    /// create/resume 工厂调用点接到 <see cref="AgentRegistry.CreateAsync"/> /
+    /// <see cref="AgentRegistry.ResumeAsync"/>。缺省 false 保持薄入口只装两个必需服务；
+    /// 判据与生产 profile 各自显式打开。
+    /// </param>
     public static async Task<int> RunAsync(
         Context? context = null,
         Stream? input = null,
         Stream? output = null,
-        AcpProcessHostOptions? options = null)
+        AcpProcessHostOptions? options = null,
+        bool installAgentFactory = false)
     {
         var ownsContext = context is null;
         var ctx = context ?? new Context();
+        Fiber? factoryFiber = null;
         try
         {
             await InstallRequiredServicesAsync(ctx).ConfigureAwait(false);
+
+            if (installAgentFactory)
+            {
+                factoryFiber = await AgentFactoryBootstrap.InstallAsync(ctx).ConfigureAwait(false);
+                var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)
+                    ?? throw new InvalidOperationException("agent factory bootstrap did not register the agents service");
+                options = WireFactory(options, ctx, agents);
+            }
 
             await using var host = new AcpProcessHost(
                 ctx,
@@ -55,11 +71,53 @@ public static class AcpCliHost
         }
         finally
         {
+            // 工厂 fiber 的寿命跟着宿主上下文：本入口自建 ctx 时一起拆；
+            // 调用方拥有 ctx 时由它决定何时撤工厂（判据据此在返回后观察真造出的活代理）。
             if (ownsContext)
             {
+                if (factoryFiber is not null)
+                {
+                    await factoryFiber.DisposeAsync().ConfigureAwait(false);
+                }
                 await ctx.Fiber.DisposeAsync().ConfigureAwait(false);
             }
         }
+    }
+
+    /// <summary>
+    /// 把 §1071 的两个工厂调用点默认接到真工厂；调用方已显式给的委托优先，不被覆盖。
+    /// </summary>
+    /// <remarks>公开给判据直接观察接线后果（resume 端到端受 close 不撤活代理的 gate 阻挡）。</remarks>
+    public static AcpProcessHostOptions WireFactory(
+        AcpProcessHostOptions? options,
+        Context ctx,
+        AgentRegistry agents)
+    {
+        options ??= new AcpProcessHostOptions();
+        return options with
+        {
+            AgentCreator = options.AgentCreator ?? (async (sessionId, cwd, agentOptions) =>
+            {
+                _ = await agents.CreateAsync(
+                    ctx,
+                    new CreateAgentOptions
+                    {
+                        SessionId = new SessionId(sessionId),
+                        Meta = new SessionCreationMeta { Cwd = cwd },
+                        AgentOptions = agentOptions,
+                    }).ConfigureAwait(false);
+            }),
+            AgentResumer = options.AgentResumer ?? (async (sessionId, cwd, agentOptions) =>
+            {
+                _ = await agents.ResumeAsync(
+                    ctx,
+                    new ResumeAgentOptions
+                    {
+                        ResumeSessionId = new SessionId(sessionId),
+                        AgentOptions = agentOptions,
+                    }).ConfigureAwait(false);
+            }),
+        };
     }
 
     /// <summary>装 ACP 插件声明必需的两个核心服务；顺序固定，缺一个就 fail loud。</summary>

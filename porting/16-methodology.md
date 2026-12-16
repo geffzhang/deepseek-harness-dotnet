@@ -3907,3 +3907,14 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 2. **缺席工厂跳过 ≠ fail-loud**：这里"没有工厂"是生产配置的事实（只装 sessions/agents），委托为 null 时跳过与上游"factory 总存在"有形状差，但比抛错诚实。区分哪种缺席该 fail-loud（如 promptExecutor 缺席时 session/prompt 报 internal）、哪种该降级（可选服务/未注册工厂），按"上游是否真的恒有这个能力"判。
 3. **改名会打断既有变异脚本的字面锚点**：把局部变量 `agentOptions` 提为 `profileAgentOptions` 后，`mut_acp_agent_options_projection.py` 的 HOST_AGENT/HOST_INITIAL 锚点 0 命中——变异脚本静默失效。任何跨脚本共享的源码字面量改名，必须全仓 grep 锚点并同步更新、复跑该脚本确认 ALL DISCRIMINATING。
 4. **判据总数基线散落在每个脚本的 restore 断言里**：新增判据（476→480）要同步所有 ACP 变异脚本的 `总计:/Total:/通过:` 基线；这些断言有的是真实空格、有的是正则源码文本 `\s*`，纯正则替换会漏，按"行内含基线关键词+旧数字"逐行替换更稳。31→32 个脚本、30 个基线逐一复跑确认无残留。
+
+
+### §1072 base bundle 最小真接与跨脚本 collateral（2026-12-16）
+
+1. **上游 profile 的一行依赖可以先于整张插件表落地**：`agent-loop` 的 inject 是六服务，但 cordis 里依赖没齐不是错误而是 fiber 静默 PENDING；`SystemPrompt` 必须先于 `ToolRuntime`，`AgentLoop` 最后。helper 放依赖最全的 `Dsh.AgentLoop`（`Dsh.Acp` 不引用 SystemPrompt/Tools/Session.Projection），由入口按需调用。
+2. **工厂 fiber 的寿命是生产语义的一部分**：它挂着工厂槽、投影与活代理；入口自建 Context 时在 finally 先拆 fiber 再拆 Context，判据自持 Context 则要在返回后还能观察代理。过早 Dispose 会让"真接"变成假绿。
+3. **create 与 resume 的能力不对称要如实写**：无持久化后端时 `CreateAgentAsync` 仍成功、`ResumeAsync` fail-loud。端到端 resume 判据受 `close` 不撤活代理的 gate 阻挡，改为公开 `WireFactory` 直接证明委托打到真 `AgentRegistry.ResumeAsync`，并断言错误来源是持久化缺失而非 `not implemented`。
+4. **no-op 变异用运行时恒真早退，不用 `if (true)`**：在 async lambda 里插 `if (DateTime.UtcNow.Ticks > 0) return;` 既编译过又真早退；裸 `if (true)` 触发 CS0162 不算有效红。
+5. **被打断的变异脚本必须先查残留和行尾**：SIGTERM 后 `AcpBridgeHandlers.cs` 留下 M216 变异，须从 HEAD 恢复；`git restore` 带回来的 CRLF 又让老脚本 `\n` 字面锚点 0 命中（`mut_acp_bridge_handlers` M207），恢复源码后要按原行尾写回并复跑锚点。
+6. **新增判据会在多个无关脚本上造 collateral**：只要变异打中进程入口/桥注册/流帧，新判据就跟着红。先判"同一因"（都走同一条注册/投递路径）再补 expected；不能把打中无关全局依赖的红补成 expected。
+7. **补 expected 的集合字面量要注意逗号**：在 `"T421" })` 前插名字会变成相邻的 C# 字符串字面量（Python 拼接成一个 `T421Dsh...`），必须插成 `"T421", "Dsh..."`，并用 `py_compile` 与复跑双重确认。

@@ -59748,3 +59748,12 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据 +4：`SessionNewHandsProfileAgentOptionsToCreator`、`SessionResumeHandsProfileAgentOptionsToResumer`、`MissingRouteHandsNullAgentOptionsToCreator`、`ExplicitEmptyRouteHandsEmptyAgentOptionsToCreator`；`Dsh.Acp.Tests` 476 → 480。
 - 变异：新建 `mut_acp_agent_options_factory.py` 6 条 ALL DISCRIMINATING（不调 create/resume、空 options、错 cwd、ProcessHost 传空 options）；M1071-A 的 null/empty collateral 按同因补 expected。修 `mut_acp_agent_options_projection.py` 被 `profileAgentOptions` 改名打断的 HOST_AGENT/HOST_INITIAL 锚点，7 条复跑全绿。30 个既有 ACP 脚本基线 476→480，脚本总数 31→32。门禁：冷构建 clean + build **0 警告 0 错误**（00:03:56）、UI 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 单独 41/41、逐工程全量可比口径 72 个有汇总工程 10779 通过 / 14 跳过 / 0 失败（总 10793），较 §1070 净增 4；原始 73 工程 10820/14/0（总 10834）。
 - 下一刀候选：base bundle profile 全量等价（注册 AgentLoop 工厂真接 create/resume）、`AcpSession` 类本体/install()、Native AOT 真发布。§1038/§1039 桌面仍 PENDING。
+
+
+## §1072 base bundle profile 最小真接（2026-12-16）
+
+- 承接 §1071，按用户选择「进程入口最小真接」搬上游 base bundle 的 `agent-loop` 一行；不是整棵 90+ 插件表。
+- 落点：`AgentFactoryBootstrap.InstallAsync` 按六依赖顺序装最小链并激活唯一 `AgentLoop.Plugin`，返回 fiber 由宿主持有；`AcpCliHost.RunAsync(installAgentFactory)` + 公开 `WireFactory` 把 §1071 两委托真接 `AgentRegistry.CreateAsync/ResumeAsync`；`Dsh.Cli` acp 分支打开开关。
+- 判据 +3：`CliHostSessionNewCreatesAgentThroughTheRealFactory`、`CliHostWithoutFactoryLeavesSessionWithoutAnAgent`、`WireFactoryResumerReachesTheRealAgentLoop`；`Dsh.Acp.Tests` 480 → 483。
+- 变异：新建 `mut_acp_agent_factory_bootstrap.py` 5 条 ALL DISCRIMINATING（F/G 语义等价移除）；32 个既有 ACP 脚本基线 480→483，总数 32→33；9 个旧脚本因新判据补同因 collateral / 修锚点，最终 33 个脚本全绿。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:02:31）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 单独 41/41。逐工程全量可比口径 **72 个有汇总工程 10782 通过 / 14 跳过 / 0 失败（总 10796）**，较 §1071（10779/14/0，总 10793）净增 3 = 本刀三条判据；原始 77 工程（73 个有汇总）10823/14/0（总 10837）。
+- 下一刀候选：`AcpSession` 类本体/install()、base bundle 90+ 插件表全量、Native AOT 真发布。§1038/§1039 桌面仍 PENDING。

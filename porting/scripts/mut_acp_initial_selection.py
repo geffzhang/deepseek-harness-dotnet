@@ -66,7 +66,7 @@ PRIORITY_GUARD_OFF = "        if (options.ModelCatalog is not null)"
 # §1056 profile.InitialSelection 收拢为 AcpDeploymentRouting.InitialSelection(Provider, Model)，且调用折成两行。
 INITIAL = (
     "            var initial = AcpDeploymentRouting.InitialSelection(\n"
-    "                agentOptions.Provider, agentOptions.Model);"
+    "                profileAgentOptions.Provider, profileAgentOptions.Model);"
 )
 INITIAL_OFF = "            ModelSelection? initial = null;"
 
@@ -199,7 +199,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*480", output) is not None
+        and re.search(r"总计:\s*483", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

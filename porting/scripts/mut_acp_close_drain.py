@@ -33,7 +33,7 @@ GUARD_OFF = "            if (false && promptSessionId is not null && closings.Is
 MUTATIONS = [
     ("M281", COORDINATOR, SHARE, SHARE_OFF, {"T291"}),
     ("M282", COORDINATOR, FLAG, FLAG_OFF, {"T292"}),
-    ("M283", COORDINATOR, PERSIST, PERSIST_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ProfileConfiguredPageSizeIsUsedBySessionListOnTheWire", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T222", "T225", "T234", "T238", "T239", "T267", "T268", "T293", "T295", "T296", "T298", "T299", "T302", "T316", "T331", "T332", "T333", "T337", "T341", "T344", "T346", "T347", "T348", "T349", "T350", "T358", "T361", "T362", "T363", "T386", "T390", "T395" }),
+    ("M283", COORDINATOR, PERSIST, PERSIST_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ProfileConfiguredPageSizeIsUsedBySessionListOnTheWire", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T222", "T225", "T234", "T238", "T239", "T267", "T268", "T293", "T295", "T296", "T298", "T299", "T302", "T316", "T331", "T332", "T333", "T337", "T341", "T344", "T346", "T347", "T348", "T349", "T350", "T358", "T361", "T362", "T363", "T386", "T390", "T395", "Dsh.Acp.Tests.AcpProcessHostTests.SessionResumeHandsProfileAgentOptionsToResumer", }),
     ("M284", HANDLERS, GUARD, GUARD_OFF, {"T292"}),
 ]
 
@@ -114,7 +114,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*480\b", restore_output) is not None
+        and re.search(r"Total:\s*483\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:
