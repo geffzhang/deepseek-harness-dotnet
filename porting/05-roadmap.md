@@ -59716,3 +59716,12 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据：`ASubagentFailureJoinedBeforeSettleRejectsThePrompt`——executor 正常返回后注入的 join 才产出图片投递失败，默认 drainer 先 join 再 drain → 归到本轮 reject；去 join 则 Take 误报 end_turn。`Dsh.Acp.Tests` 469 → 470。
 - 变异：`mut_settle_drain.py` M1/M2/M3/M4/M6/M7 六条 ALL DISCRIMINATING（M1 删结算 drain、M2 移到 Take 之后、M3 runtime 默认不接 drainer、M4 删 join 块、M6 默认退回只排空、M7 handler 传错 sessionId）；M5「join 挪到 drain 之后」在本仓同步投递模型下语义等价，不是有效变异，已移除。31 个 ACP 脚本总数基线 469→470。门禁：冷构建 0/0、UI 0 错误 2 预存警告、Desktop.Tests 41/41、逐工程全量 72 工程 10769/14/0（总 10783），较 §1066 净增 1；§1066 原始 TSV 的 Desktop.Host.Tests 偶发红本轮转绿，符合 §1066 账本已排除口径。
 - 产品主线下一刀候选：quiescence 余格（idle+seq 快照、cancellationDone 循环）逐格做进 handler、agentOptions 交 agent-loop 工厂、base bundle profile 全量等价、`AcpSession` 类本体/install()。§1038/§1039 桌面仍 PENDING。
+
+
+## §1068 结算前 idle+seq 快照循环（2026-12-15）
+
+- 承接 §1067 的 join 一格，接上游 quiescence 的 idle+seq 循环：等 idle → 记 seq → join → 复检 status/seq → 排输出尾 → 二次复检，不稳则重来。
+- 落点：runtime 默认 drainer 内成环；真代理 WhenIdleAsync 真等，双测夹具 CompletedTask 时 `Task.Yield()` 让出避免饿死测试线程。不改 `_drainDescendants` 签名；children 布尔与 cancellationDone 竞速留作形状差。
+- 判据 +2：`ASettleWaitsForIdleBeforeJoiningChildren`（idle 门未放行不得 join）、`ASettleRejoinsWhenAgentLeavesIdleDuringJoin`（join 期间离开 idle 必须重来，第二轮才产出失败并 reject）；`Dsh.Acp.Tests` 470 → 472。新夹具 `IdleLoopAgent` 可控 idle 门与 Status。
+- 变异：`mut_settle_drain.py` 8 条全判别（原 6 条 + M8 删 idle 等待 + M9 两道复检改恒真）；M2 实测去 T4、M9 只改一道复检 GREEN（被第二道救回）改两道才红。31 个 ACP 脚本总数基线 470→472。门禁：冷构建 0/0、UI 0 错误 2 预存警告、Desktop.Tests 41/41、逐工程全量 72 工程 10771/14/0（总 10785），较 §1067 净增 2；全量撞 Desktop.Host T2397 并发时序偶发红，单独三轮 112/112 排除不进账。
+- 下一刀候选：children 布尔（改 `_drainDescendants` 返回 bool）/ cancellationDone 竞速、agentOptions 交 agent-loop 工厂、base bundle profile 全量等价、`AcpSession` 类本体/install()。§1038/§1039 桌面仍 PENDING。

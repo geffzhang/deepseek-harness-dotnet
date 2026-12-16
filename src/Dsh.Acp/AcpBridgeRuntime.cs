@@ -404,18 +404,40 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             }).ConfigureAwait(false);
     }
 
-    /// <summary>结算前按上游 settleAfterQuiescence 顺序排空：先 join 当前 session 的子代理森林，
-    /// 再等输出尾。子代理在 join 期间产生的 assistant 事件会排进同一条尾，因而能在本轮 Take
-    /// 之前被 Observe；没有代理可 join（无 agentOf / 无 drainDescendants）时只排空输出尾。</summary>
+    /// <summary>结算前按上游 settleAfterQuiescence 的 idle+seq 形状排空：等代理进 idle、取 seq 快照、
+    /// join 子代理森林、复检 status/seq；稳定了才排输出尾，再复检一次。子代理在 join 期间产生的
+    /// assistant 事件因此能在本轮 Take 之前被 Observe；没有代理可 join（无 agentOf / 无
+    /// drainDescendants）时只排空输出尾。</summary>
+    /// <remarks>上游 <c>waitForChildren</c> 的 children 布尔与 cancellationDone 竞速本仓尚无对应接缝，
+    /// 这里先以 status/seq 复检驱动重来，其余记为形状差。真代理在 WhenIdleAsync 里等；双测夹具的
+    /// WhenIdleAsync 直接完成，循环末尾让出一次避免饿死测试线程。</remarks>
     private async Task SettleDrainAsync(string sessionId)
     {
         var agent = _agentOf(new SessionId(sessionId));
-        if (agent is not null && _drainDescendants is not null)
+        if (agent is null || _drainDescendants is null)
         {
-            await _drainDescendants([agent]).ConfigureAwait(false);
+            await _outputTail.DrainAsync().ConfigureAwait(false);
+            return;
         }
 
-        await _outputTail.DrainAsync().ConfigureAwait(false);
+        while (true)
+        {
+            await agent.WhenIdleAsync().ConfigureAwait(false);
+            var idleSeq = agent.Session.Seq;
+
+            await _drainDescendants([agent]).ConfigureAwait(false);
+
+            if (agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))
+            {
+                await _outputTail.DrainAsync().ConfigureAwait(false);
+                if (agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))
+                {
+                    break;
+                }
+            }
+
+            await Task.Yield();
+        }
     }
 
     private static async Task DrainOwnedAgents(

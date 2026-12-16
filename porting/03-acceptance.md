@@ -12364,3 +12364,14 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：`mut_settle_drain.py` 重写为 6 条全判别——M1 删结算前 drain、M2 drain 移到 Take 之后、M3 runtime 默认不接 drain（T2+T3 同因红）、M4 删默认 drainer 内 join 块、M6 默认 drainer 退回只排空不 join、M7 handler 传错 sessionId 致 join 找不到代理。M5「把 join 挪到 drain 之后」在本仓同步投递模型下 emit 与投递同步完成，语义等价不算有效红（GREEN），已移除并记入方法论。31 个 ACP 变异脚本的整工程总数基线 469 → 470 同步。
 - **门禁**：`Dsh.slnx` 冷构建 0 警告 0 错误；UI 侧构建 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Tests` 单独 41/41。逐工程全量 **72 个有汇总工程 10769 通过 / 14 跳过 / 0 失败（总 10783）**，较 §1066 账本口径净增 1 = 本刀一条判据。逐工程对撞：相对 §1066 干净口径只有 `Dsh.Acp.Tests` 469→470 一处变动；原始 TSV 里 §1066 那条 `Dsh.Desktop.Host.Tests` 并发时序偶发红本轮 112/112 转绿，与 §1066 账本已排除该偶发红的口径一致。本轮末的 `Sandbox Intercept Info` 非阻断。
 - **边界**：只接 waitForChildren 一格；quiescence 的 idle+seq 快照、`cancellationDone` 多轮循环仍未逐格搬。仍非 agent factory / `AcpSession` 类本体 / `install()` 全量等价，agentOptions 未交工厂。差异账不新增差异号（N008 accepted 沿用，无新产品差异）。§1038/§1039 桌面仍 PENDING。
+
+
+## §1068 结算前 idle+seq 快照循环（2026-12-15）
+
+承接 §1067，把上游 `session.ts::settleAfterQuiescence` 的 `whenIdle → idleSeq 快照 → waitForChildren → children/idleAt 复检 → outputTail → 二次复检` 循环接进 runtime 默认 drainer；子代理或主代理在 join 期间又产出新工作时不再提前 Take。
+
+- **生产落点**：`AcpBridgeRuntime.SettleDrainAsync` 由「join + drain 一次」改为循环——先 `await agent.WhenIdleAsync()`、取 `agent.Session.Seq` 快照、join 子代理森林，复检 `Status == Idle && Seq == idleSeq` 才排输出尾，再复检一次才 break；不稳则 `await Task.Yield()` 重来。真代理在 WhenIdleAsync 里等，双测夹具直接完成时让出一次避免饿死测试线程。`_drainDescendants` 仍是 `Func<IReadOnlyList<IAgent>, Task>`，children 布尔与 cancellationDone 竞速未接，记形状差。
+- **判据**：`AcpProcessHostTests` +2 真 wire——`ASettleWaitsForIdleBeforeJoiningChildren`（idle 门未放行、Status=Running 时 join 不得发生；放行且转 Idle 后才 join 并收口）、`ASettleRejoinsWhenAgentLeavesIdleDuringJoin`（第一次 join 期间代理转 Running，这轮不能收口；重来一轮时 join 才产出 assistant 图片失败，归到本轮 → reject）。新夹具 `IdleLoopAgent` 让 idle 门与 Status 都可受控。`Dsh.Acp.Tests` **470 → 472/472**。
+- **变异**：`mut_settle_drain.py` 扩为 8 条全判别——M1 删结算前 drain、M2 drain 移到 stopReason 后、M3 runtime 默认不接 drainer、M4 删 join 块、M6 默认退回只排空、M7 handler 传错 sessionId、M8 删 idle 等待（咬 T4）、M9 两道复检都改恒真（咬 T5）。M2 的 expected 实测去掉 T4（drain 移到 stopReason 后仍在 Take 之前，T4 的 idle 门语义不受影响）；M9 首轮只改第一道复检 GREEN——drain 后第二道仍会把不稳定循环拉回来，语义等价，改成两道都改才 RED；两道都写 `if (true)` 又让末尾 `Task.Yield()` 触发 CS0162，改运行时恒真表达式 `DateTime.UtcNow.Ticks > 0` 才算有效红。31 个 ACP 变异脚本总数基线 470 → 472（batch/ownership/permission 一行两处）。
+- **门禁**：`Dsh.slnx` 冷构建 0 警告 0 错误；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Tests` 单独 41/41。逐工程全量 **72 个有汇总工程 10771 通过 / 14 跳过 / 0 失败（总 10785）** 本轮全量撞 `Dsh.Desktop.Host.Tests.DesktopWorkspaceTests.T2397ReopeningRestoresTheTimelineWithoutCallingTheModelAgain`（`ReflectService.Notify`/`Fiber.SetState` 并发时序 NRE）一条偶发红，单独三轮 112/112 排除、不进账；干净口径 10771/14/0（总 10785），较 §1067 净增 2 = 本刀两条判据。
+- **边界**：children 布尔（`waitForChildren` 的返回值）与 `cancellationDone`/`isCancelled` 竞速仍未逐格搬；agentOptions 未交工厂，非 `AcpSession` / `install()` 全量等价。差异账更新既有 **N008 accepted** 的复核说明，不新增差异号。§1038/§1039 桌面仍 PENDING。

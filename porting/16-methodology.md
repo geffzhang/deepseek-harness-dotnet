@@ -3879,3 +3879,11 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 2. **委托签名变参后，默认实现的变异要包一层 lambda**：`Func<Task>?` 改 `Func<string, Task>?` 后，把默认 drainer 换回 `_outputTail.DrainAsync` 方法组会 CS0019；换成 `sid => _outputTail.DrainAsync()` 才编译通过。另外注意原行尾的 `)` 是闭合外层 `RegisterCore(...)`，替换时别吞掉——漏一个括号是 CS1026（BUILD-FAIL 不算红）。
 3. **传错 sessionId 是独立可判变异**：新签名让 `settleDrainer(sessionId)` 成为一个可打点；把实参改成固定错值后 `_agentOf` 查不到代理，join 不执行 → 判据红。这条咬住的是「join 的是当前会话代理」而非「join 发生过」，与「删 join 块」不是同一形态。
 4. **共用测试工程加判据后，先批量改基线再做变异**：本次先把 31 个 `mut_acp_*.py` 的 `469` 全部改 `470`（一行里出现两次的 batch/ownership/permission 要 `replace_all`），再重写定向脚本；`porting/scripts` 下再无残留 469 是机检口径。数字型基线改错会让脚本 `baseline_ok=false`，掩盖真正的判据结果。
+
+
+### §1068 循环判据的两个语义等价陷阱（2026-12-16）
+
+1. **双重复检只打一道会被另一道救回，两道都打还要避 CS0162**：`settleAfterQuiescence` 的 join 后复检与 drain 后二次复检是两道独立门。把第一道改成恒真后，drain 后第二道仍会发现 status/seq 不稳并把循环拉回来 → 判据 GREEN。变异要证明「复检循环整体消失」必须两道都改，否则是语义等价。但两道都写 `if (true)` 时编译器判定循环末尾的 `await Task.Yield()` 不可达 → CS0162 BUILD-FAIL；改用 `if (DateTime.UtcNow.Ticks > 0)` 这类运行时恒真、编译器认为可为假的表达式，既保后续可达又必然 break。
+2. **「移到 Take 之前任一位置」不等于「移到 Take 之后」**：M2 把 drain 块从 handler 开头移到 `var stopReason = ...` 之后，仍在三表 Take 之前，所以咬 idle 门的判据 T4 不受影响（实测 missed），咬失败归因的 T1/T2/T3/T5 才红。expected 按实测收窄，别凭「顺序倒置」的标签硬加判据。
+3. **双测夹具的 WhenIdleAsync 直接完成会让循环饿死线程**：真代理在 WhenIdleAsync 里等到 idle；测试替身返回 `Task.CompletedTask`，若代理 Status 仍非 Idle，循环会同步空转。循环末尾加 `await Task.Yield()` 让出，测试线程才能跑完那个把 Status 转成 Idle 的 continuation。这是测试夹具与生产语义的差别，不是判据退化。
+4. **children 布尔未接就不要假装接了**：上游 `waitForChildren` 的返回值决定 `children || !idleAt(idleSeq)` 的 continue 分支；本仓 `_drainDescendants` 返回 `Task` 无布尔，现阶段只用 status/seq 复检驱动重来。判据只钉这两道门，children 分支如实记形状差。

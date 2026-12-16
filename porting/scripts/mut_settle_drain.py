@@ -1,9 +1,9 @@
-"""§1067 定向变异：session/prompt 结算前先 join 子代理森林再排空在途输出尾（上游 settleAfterQuiescence）。
+"""§1068 定向变异：session/prompt 结算前的 idle+seq 快照循环与 join 子代理森林再排空在途输出尾（上游 settleAfterQuiescence）。
 
 只改 Dsh.Acp 的 handlers / runtime 与 Dsh.Acp.Tests 的判据，只跑 Dsh.Acp.Tests。
 M1 删结算前 drain、M2 drain 移到 Take 之后（顺序错）、M3 runtime 默认不接真 drain、
 M4 删默认 drainer 的 join 块、M6 runtime 默认 drainer 退回只排空不 join、
-M7 handler 传错 sessionId 导致 join 找不到代理。
+M7 handler 传错 sessionId 导致 join 找不到代理、M8 删 idle 等待、M9 两道 status/seq 复检都改成恒真（只改一道会被另一道救回）。
 注：把 join 挪到 outputTail.DrainAsync 之后在本仓同步投递模型下语义等价（emit 完成时投递也完成），
 不是有效变异，已移除。
 
@@ -30,7 +30,9 @@ RAWS = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 T1 = "AcpProcessHostTests.AFailureArrivingOnlyAtSettleDrainRejectsThePrompt"
 T2 = "AcpProcessHostTests.AnInFlightProjectionFailureIsCaughtBySettleDrain"
 T3 = "AcpProcessHostTests.ASubagentFailureJoinedBeforeSettleRejectsThePrompt"
-BY_FULL = {"Dsh.Acp.Tests." + name: name for name in (T1, T2, T3)}
+T4 = "AcpProcessHostTests.ASettleWaitsForIdleBeforeJoiningChildren"
+T5 = "AcpProcessHostTests.ASettleRejoinsWhenAgentLeavesIdleDuringJoin"
+BY_FULL = {"Dsh.Acp.Tests." + name: name for name in (T1, T2, T3, T4, T5)}
 FAIL_RE = re.compile(
     r"\[xUnit\.net[^\]]*\]\s+"
     r"(Dsh\.Acp\.Tests\.[A-Za-z0-9_.]+)"
@@ -58,25 +60,49 @@ STOP_REASON_MOVED = STOP_REASON + DRAIN_BLOCK
 DEFAULT_DRAIN = "            settleDrainer: settleDrainer ?? SettleDrainAsync);\n"
 DEFAULT_DRAIN_OFF = "            settleDrainer: settleDrainer);\n"
 
-# M4：默认 drainer 内 join 块删掉。
+# §1068 循环版默认 drainer：M4 删 join、M8 删 idle 等待、M9 join 后 status/seq 复检改恒真。
 SETTLE_METHOD = (
     "    private async Task SettleDrainAsync(string sessionId)\n"
     "    {\n"
     "        var agent = _agentOf(new SessionId(sessionId));\n"
-    "        if (agent is not null && _drainDescendants is not null)\n"
+    "        if (agent is null || _drainDescendants is null)\n"
     "        {\n"
-    "            await _drainDescendants([agent]).ConfigureAwait(false);\n"
+    "            await _outputTail.DrainAsync().ConfigureAwait(false);\n"
+    "            return;\n"
     "        }\n"
     "\n"
-    "        await _outputTail.DrainAsync().ConfigureAwait(false);\n"
+    "        while (true)\n"
+    "        {\n"
+    "            await agent.WhenIdleAsync().ConfigureAwait(false);\n"
+    "            var idleSeq = agent.Session.Seq;\n"
+    "\n"
+    "            await _drainDescendants([agent]).ConfigureAwait(false);\n"
+    "\n"
+    "            if (agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))\n"
+    "            {\n"
+    "                await _outputTail.DrainAsync().ConfigureAwait(false);\n"
+    "                if (agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))\n"
+    "                {\n"
+    "                    break;\n"
+    "                }\n"
+    "            }\n"
+    "\n"
+    "            await Task.Yield();\n"
+    "        }\n"
     "    }\n"
 )
-SETTLE_METHOD_NO_JOIN = (
-    "    private async Task SettleDrainAsync(string sessionId)\n"
-    "    {\n"
-    "        await _outputTail.DrainAsync().ConfigureAwait(false);\n"
-    "    }\n"
-)
+JOIN_LINE = "            await _drainDescendants([agent]).ConfigureAwait(false);\n"
+IDLE_LINE = "            await agent.WhenIdleAsync().ConfigureAwait(false);\n"
+# 两道复检都要改恒真：只改第一道会被 drain 后的第二道复检救回（循环重来），语义等价假绿。
+RECHECK_ALL = "            if (agent.Status == AgentStatus.Idle && agent.Session.Seq.Equals(idleSeq))\n"
+# 用运行时恒真但编译器认为可为假的表达式，避免第二个 if 恒真让末尾 Task.Yield 触发 CS0162。
+RECHECK_ALL_ALWAYS = "            if (DateTime.UtcNow.Ticks > 0)\n"
+SETTLE_METHOD_NO_JOIN = SETTLE_METHOD.replace(JOIN_LINE, "")
+SETTLE_METHOD_NO_IDLE = SETTLE_METHOD.replace(IDLE_LINE, "")
+SETTLE_METHOD_NO_RECHECK = SETTLE_METHOD.replace(RECHECK_ALL, RECHECK_ALL_ALWAYS)
+assert SETTLE_METHOD_NO_JOIN != SETTLE_METHOD
+assert SETTLE_METHOD_NO_IDLE != SETTLE_METHOD
+assert SETTLE_METHOD_NO_RECHECK.count("if (DateTime.UtcNow.Ticks > 0)") == 2
 
 # M6：runtime 默认 drainer 退回只排空不 join（保留真 drain 以便 T2 仍绿）。
 # 用带 sessionId 的 lambda 包一层，避免 Func<string, Task> 与 Func<Task> 方法组类型不符。
@@ -85,12 +111,14 @@ DEFAULT_DRAIN_NO_JOIN = (
 )
 
 MUTATIONS: list[tuple[str, list[tuple[str, str, str]], set[str]]] = [
-    ("M1", [("handlers", DRAIN_BLOCK, DRAIN_BLOCK_OFF)], {T1, T2, T3}),
-    ("M2", [("handlers", DRAIN_BLOCK, ""), ("handlers", STOP_REASON, STOP_REASON_MOVED)], {T1, T2, T3}),
-    ("M3", [("runtime", DEFAULT_DRAIN, DEFAULT_DRAIN_OFF)], {T2, T3}),
-    ("M4", [("runtime", SETTLE_METHOD, SETTLE_METHOD_NO_JOIN)], {T3}),
-    ("M6", [("runtime", DEFAULT_DRAIN, DEFAULT_DRAIN_NO_JOIN)], {T3}),
-    ("M7", [("handlers", DRAIN_CALL, DRAIN_CALL_WRONG)], {T3}),
+    ("M1", [("handlers", DRAIN_BLOCK, DRAIN_BLOCK_OFF)], {T1, T2, T3, T4, T5}),
+    ("M2", [("handlers", DRAIN_BLOCK, ""), ("handlers", STOP_REASON, STOP_REASON_MOVED)], {T1, T2, T3, T5}),
+    ("M3", [("runtime", DEFAULT_DRAIN, DEFAULT_DRAIN_OFF)], {T2, T3, T4, T5}),
+    ("M4", [("runtime", SETTLE_METHOD, SETTLE_METHOD_NO_JOIN)], {T3, T4, T5}),
+    ("M6", [("runtime", DEFAULT_DRAIN, DEFAULT_DRAIN_NO_JOIN)], {T3, T4, T5}),
+    ("M7", [("handlers", DRAIN_CALL, DRAIN_CALL_WRONG)], {T3, T4, T5}),
+    ("M8", [("runtime", SETTLE_METHOD, SETTLE_METHOD_NO_IDLE)], {T4}),
+    ("M9", [("runtime", SETTLE_METHOD, SETTLE_METHOD_NO_RECHECK)], {T5}),
 ]
 
 

@@ -1369,6 +1369,126 @@ public sealed class AcpProcessHostTests
         }
     }
 
+    /// <summary>
+    /// 上游 settleAfterQuiescence 的 idle 格：代理还在 Running、idle 门未放行时不能 join/结算；
+    /// 放行且转 Idle 后才 join 并收口。旧实现不等待直接 join，会在门放行前就把 joined 置 1。
+    /// </summary>
+    [Fact]
+    public async Task ASettleWaitsForIdleBeforeJoiningChildren()
+    {
+        var ctx = MakeContext();
+        IdleLoopAgent? agent = null;
+        object? session = null;
+        var joined = 0;
+        AcpPromptExecutor executor = (_, _, _) =>
+        {
+            EmitClaim(ctx, agent!, 42);
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        Func<IReadOnlyList<IAgent>, Task> drainDescendants = _ =>
+        {
+            Interlocked.Increment(ref joined);
+            return Task.CompletedTask;
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output,
+            new AcpProcessHostOptions(PromptExecutor: executor, DrainDescendants: drainDescendants));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var cancelled = new TaskCompletionSource<AgentCancelCause>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            agent = new IdleLoopAgent(id, ctx, cancelled, AgentStatus.Running);
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("idle-loop", "session/prompt", PromptParams(sessionId)));
+            var response = WaitForResponseAsync(output, "idle-loop");
+            var early = await Task.WhenAny(response, Task.Delay(400));
+            Assert.NotSame(response, early);
+            Assert.Equal(0, Volatile.Read(ref joined));
+
+            agent.Transition(AgentStatus.Idle);
+            agent.ReleaseIdle();
+            var settled = await Task.WhenAny(response, Task.Delay(1500));
+            Assert.Same(response, settled);
+            Assert.True(Volatile.Read(ref joined) >= 1, "idle 放行后必须 join 子代理森林");
+            var wire = await response.WaitAsync(TimeSpan.FromSeconds(1));
+            Assert.Equal("end_turn", wire["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// 上游 idleSeq 快照复检：join 期间代理离开 idle，这轮不能收口；重来一轮时 join 才产出
+    /// assistant 失败，归到本 prompt → reject。旧实现 join 一次就直接 Take，误报 end_turn。
+    /// </summary>
+    [Fact]
+    public async Task ASettleRejoinsWhenAgentLeavesIdleDuringJoin()
+    {
+        var ctx = MakeContext();
+        IdleLoopAgent? agent = null;
+        object? session = null;
+        var joined = 0;
+        AcpPromptExecutor executor = (_, _, _) =>
+        {
+            EmitClaim(ctx, agent!, 42);
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        Func<IReadOnlyList<IAgent>, Task> drainDescendants = _ =>
+        {
+            var n = Interlocked.Increment(ref joined);
+            if (n == 1)
+            {
+                agent!.Transition(AgentStatus.Running);
+            }
+            else
+            {
+                ctx.Emit(SessionStore.EventEvent, session!, AssistantImageEvent(42));
+                agent!.Transition(AgentStatus.Idle);
+            }
+            return Task.CompletedTask;
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output,
+            new AcpProcessHostOptions(PromptExecutor: executor, DrainDescendants: drainDescendants));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var cancelled = new TaskCompletionSource<AgentCancelCause>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            agent = new IdleLoopAgent(id, ctx, cancelled, AgentStatus.Idle);
+            agent.ReleaseIdle();
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("join-reloop", "session/prompt", PromptParams(sessionId)));
+            var response = await WaitForResponseAsync(output, "join-reloop").WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(Volatile.Read(ref joined) >= 2, "join 期间离开 idle 必须重来一轮");
+            Assert.Equal(-32603, response["error"]!["code"]!.GetValue<int>());
+            Assert.Equal(
+                "assistant output delivery failed: cannot deliver assistant image: no attachment store is mounted",
+                response["error"]!["message"]!.GetValue<string>());
+        }
+        finally
+        {
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     private static async Task<AcpStoredImage> ThrowAfterGate(Task<Exception> gate)
     {
         var failure = await gate.ConfigureAwait(false);
@@ -2265,6 +2385,47 @@ public sealed class AcpProcessHostTests
 
         public override IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options) =>
             throw new NotSupportedException("catalog-only adapter");
+    }
+
+    /// <summary>idle+seq 循环判据用：WhenIdleAsync 与 Status 都可受控，Session 用真日志（Seq 为日志长度）。</summary>
+    private sealed class IdleLoopAgent(
+        SessionId id,
+        Context context,
+        TaskCompletionSource<AgentCancelCause> cancelled,
+        AgentStatus initialStatus = AgentStatus.Idle) : IAgent
+    {
+        private readonly TaskCompletionSource _idle = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private AgentStatus _status = initialStatus;
+
+        public SessionId Id { get; } = id;
+        public AgentOptions Options { get; } = new();
+        public Session Session { get; } = Session.Create(id);
+        public IInbox Inbox => throw new NotSupportedException("idle-loop double holds no inbox");
+        public AgentStatus Status => _status;
+        public Context Ctx { get; } = context;
+
+        public void Transition(AgentStatus status) => _status = status;
+        public void ReleaseIdle() => _idle.TrySetResult();
+
+        public void Cancel(AgentCancelCause cause, CancelOptions? options = null) =>
+            cancelled.TrySetResult(cause);
+
+        public Task WhenIdleAsync() => _idle.Task;
+
+        public Task<T> RunMaintenanceAsync<T>(Func<CancellationToken, Task<T>> task) =>
+            throw new NotSupportedException("idle-loop double runs no maintenance");
+
+        public void Send(UserMessage message, InboxTarget target, bool wakeup) =>
+            throw new NotSupportedException("idle-loop double sends no message");
+
+        public void Followup(UserMessage message) =>
+            throw new NotSupportedException("idle-loop double schedules no followup");
+
+        public void Steer(UserMessage message) =>
+            throw new NotSupportedException("idle-loop double steers no turn");
+
+        public void Inject(UserMessage message) =>
+            throw new NotSupportedException("idle-loop double injects no context");
     }
 
     private sealed class CancelRecordingAgent(
