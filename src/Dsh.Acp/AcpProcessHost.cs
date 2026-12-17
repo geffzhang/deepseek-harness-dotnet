@@ -1,5 +1,6 @@
 namespace Dsh.Acp;
 
+using System.Collections.Concurrent;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -87,7 +88,12 @@ public sealed class AcpProcessHost : IAsyncDisposable
             var catalog = options.ModelCatalog;
             var initial = AcpDeploymentRouting.InitialSelection(
                 profileAgentOptions.Provider, profileAgentOptions.Model);
-            modelControlFactory = _ => new AcpModelControl(catalog, initial);
+            // §1075：上游每个 AcpSession 持有自己的 modelControl；本仓默认工厂按 sessionId
+            // 缓存同一实例，使 set_config_option 写入的选择、resume 恢复的选择与下一回合
+            // prompt 装配/请求改写读到的是同一份控制器（不再每次调用都 new 一个）。
+            var controls = new ConcurrentDictionary<string, AcpModelControl>(StringComparer.Ordinal);
+            modelControlFactory = sessionId =>
+                controls.GetOrAdd(sessionId, _ => new AcpModelControl(catalog, initial));
         }
 
         if (configOptionsFactory is null && modelControlFactory is not null)
@@ -173,7 +179,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="ProfileConfig">acp-app 补丁层的已落地配置；省略时用上游默认值。</param>
 /// <param name="ModelControlFactory">按会话取路由控制器的宿主接缝；永远优先于 profile 默认路由。</param>
 /// <param name="ImagePromptFacts">initialize 图片能力门的部署事实；缺席时不广告图片输入。</param>
-/// <param name="ModelCatalog">宿主 LLM 目录；与 ModelControlFactory 同缺席时用 profile 初始路由造默认控制器。</param>
+/// <param name="ModelCatalog">宿主 LLM 目录；与 ModelControlFactory 同缺席时按 sessionId 缓存默认控制器（§1075）。</param>
 /// <param name="DeliveryServices">投影助手图片的附件服务；优先于 ImageStore，缺席时从 ImageStore 造。</param>
 /// <param name="SettleDrainer">结算前按 sessionId join 子代理并排空在途输出的接缝；缺席时用运行时的默认排空。</param>
 /// <param name="DrainDescendants">结算前 join 当前代理子代理森林的接缝；缺席时用 AgentRegistry 的真实现。</param>

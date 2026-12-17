@@ -184,9 +184,13 @@ public static class AcpBridgeHandlers
             AcpSession? owned = null;
             if (agentCreator is not null)
             {
+                // §1075：把该会话控制器的可变选择 ref 交给工厂 setup 装进 agent 作用域。
+                var control = modelControlFactory?.Invoke(sessionId);
                 try
                 {
-                    owned = await agentCreator(sessionId, cwd, agentOptions, mcpServers).ConfigureAwait(false);
+                    owned = await agentCreator(
+                        sessionId, cwd, agentOptions, mcpServers, control?.SelectionRef)
+                        .ConfigureAwait(false);
                 }
                 catch (AcpMcpConfigException error)
                 {
@@ -339,7 +343,8 @@ public static class AcpBridgeHandlers
                 {
                     try
                     {
-                        ownedResume = await agentResumer(sessionId, resumeCwd, agentOptions, mcpServers)
+                        ownedResume = await agentResumer(
+                            sessionId, resumeCwd, agentOptions, mcpServers, control?.SelectionRef)
                             .ConfigureAwait(false);
                     }
                     catch (AcpMcpConfigException error)

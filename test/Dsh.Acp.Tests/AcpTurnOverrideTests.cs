@@ -190,4 +190,27 @@ public sealed class AcpTurnOverrideTests
         control.ReleaseTurn(1);
         Assert.Equal(Route("other", "alt"), control.Selection.Current);
     }
+
+    /// <summary>
+    /// §1075：装进 agent 作用域的 <see cref="AcpModelControl.SelectionRef"/> 与
+    /// <c>Selection</c> 是同一份生效值——pin 覆盖、覆盖期间写 selected、精确释放后
+    /// 回到刚写的 selected，逐点都同步到 ref 的 <c>Current</c>。
+    /// </summary>
+    [Fact]
+    public void InstalledSelectionRefTracksPinReleaseAndSelectedWrites()
+    {
+        var control = new Rig().Control(Route("private", "unlisted"));
+        Assert.Equal(Route("private", "unlisted"), control.SelectionRef.Current);
+
+        control.PinTurn(3, Route("turn", "pinned"));
+        Assert.Equal(Route("turn", "pinned"), control.SelectionRef.Current);
+
+        // 覆盖期间写 current 只改 selected：ref 仍读钉住的那条，释放后才回到新 selected。
+        control.Selection.Current = Route("other", "alt");
+        Assert.Equal(Route("turn", "pinned"), control.SelectionRef.Current);
+
+        control.ReleaseTurn(3);
+        Assert.Equal(Route("other", "alt"), control.SelectionRef.Current);
+        Assert.Equal(Route("other", "alt"), control.Selection.Current);
+    }
 }

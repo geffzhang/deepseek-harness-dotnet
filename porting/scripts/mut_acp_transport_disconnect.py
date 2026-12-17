@@ -138,7 +138,7 @@ def main() -> int:
     baseline_ok = (
         code == 0
         and run_code == 0
-        and "Total: 493, Errors: 0, Failed: 0" in output
+        and "Total: 500, Errors: 0, Failed: 0" in output
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

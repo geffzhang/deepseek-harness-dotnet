@@ -98,13 +98,13 @@ public static class AcpCliHost
         var mcpPlugin = options.McpPlugin;
         return options with
         {
-            AgentCreator = options.AgentCreator ?? (async (sessionId, cwd, agentOptions, mcpServers) =>
+            AgentCreator = options.AgentCreator ?? (async (sessionId, cwd, agentOptions, mcpServers, selection) =>
                 await AcpSession.CreateAsync(
-                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin)
+                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin, selection)
                     .ConfigureAwait(false)),
-            AgentResumer = options.AgentResumer ?? (async (sessionId, cwd, agentOptions, mcpServers) =>
+            AgentResumer = options.AgentResumer ?? (async (sessionId, cwd, agentOptions, mcpServers, selection) =>
                 await AcpSession.ResumeAsync(
-                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin)
+                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin, selection)
                     .ConfigureAwait(false)),
         };
     }

@@ -1,6 +1,6 @@
 r"""§1071 定向变异：agentOptions 交给 create/resume 工厂调用点。
 
-判据：Dsh.Acp.Tests 493 条中的 4 条 §1071 真 wire 判据。
+判据：Dsh.Acp.Tests 500 条中的 4 条 §1071 真 wire 判据。
 
   M1071-A session/new 不调 create 工厂 → New/Hands 判据红。
   M1071-B session/resume 不调 resume 工厂 → Resume/Hands 判据红。
@@ -35,29 +35,36 @@ T_CLI_BAD = "AcpCliHostTests.CliHostSessionNewRejectsInvalidMcpDeclarationWithou
 T_HANDOFF_MCP = "AcpProcessHostTests.SessionNewHandsParsedMcpServersToCreator"
 
 NEW_CALL = (
-    "                    owned = await agentCreator(sessionId, cwd, agentOptions, mcpServers).ConfigureAwait(false);"
+    "                    owned = await agentCreator(\n"
+    "                        sessionId, cwd, agentOptions, mcpServers, control?.SelectionRef)"
+"\n"
+    "                        .ConfigureAwait(false);"
 )
 NEW_CALL_OFF = (
     "                    await Task.CompletedTask.ConfigureAwait(false);"
 )
 NEW_CALL_EMPTY = (
-    "                    owned = await agentCreator(sessionId, cwd,"
-    " new Dsh.AgentLoop.AgentOptions(), mcpServers).ConfigureAwait(false);"
+    "                    owned = await agentCreator(\n"
+    "                        sessionId, cwd, new Dsh.AgentLoop.AgentOptions(), mcpServers, control?.SelectionRef)"
+    "\n                        .ConfigureAwait(false);"
 )
 NEW_CALL_CWD = (
-    "                    owned = await agentCreator(sessionId, cwd + \"mut\", agentOptions, mcpServers)"
-    ".ConfigureAwait(false);"
+    "                    owned = await agentCreator(\n"
+    "                        sessionId, cwd + \"mut\", agentOptions, mcpServers, control?.SelectionRef)"
+    "\n                        .ConfigureAwait(false);"
 )
 RESUME_CALL = (
-    "                        ownedResume = await agentResumer(sessionId, resumeCwd, agentOptions, mcpServers)"
+    "                        ownedResume = await agentResumer(\n"
+    "                            sessionId, resumeCwd, agentOptions, mcpServers, control?.SelectionRef)"
     "\n                            .ConfigureAwait(false);"
 )
 RESUME_CALL_OFF = (
     "                        await Task.CompletedTask.ConfigureAwait(false);"
 )
 RESUME_CALL_CWD = (
-    "                        ownedResume = await agentResumer(sessionId, resumeCwd + \"mut\", agentOptions,"
-    " mcpServers)\n                            .ConfigureAwait(false);"
+    "                        ownedResume = await agentResumer(\n"
+    "                            sessionId, resumeCwd + \"mut\", agentOptions, mcpServers, control?.SelectionRef)"
+    "\n                            .ConfigureAwait(false);"
 )
 HOST_OPTIONS = "            agentOptions: profileAgentOptions);"
 HOST_OPTIONS_EMPTY = "            agentOptions: new Dsh.AgentLoop.AgentOptions());"
@@ -160,7 +167,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*493", output) is not None
+        and re.search(r"总计:\s*500", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

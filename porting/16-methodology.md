@@ -3937,3 +3937,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 4. **collateral 按同因补**：新 8 条判据落在 create/close 路径上，M1072-A/B/C↔新 CLI/Session 判据、M1073-A/B↔ComposeSetup/新 CLI 判据、M1071-A/C/D/E↔新 CLI 判据、M205/M206↔`CliHostSessionCloseDisposesTheOwnedAgent` 均为同因连带；`AcpBridgeHostTests.T414...` 曾在 M1072-A 首轮偶发红、复跑即无，属跨类并发时序抖动不列入 expected。
 5. **新判据必须能区分失败模式**：`AcpSessionTests` 四条分别钉发布前（setup 期间 `agents.Get(id) is null`）／畸形不发布（`ThrowsAsync<AcpMcpConfigException>` + 注册表空）／缺席规则四形态／`Owns` 与释放的实例级边界（两会话只释放其一）；变异 F 红在 `DisposeReleases...`＋`CliHostSessionClose...`，G 只红在 `DisposeReleases...`（`Owns` 断言挂在同一判据里），而两者都不红 create 判据，说明各条判据贴着各自后果。
 6. **全量串行里的 UI 测试工程会被残留锁卡住**：前一轮强杀 UI 测试进程后，`Dsh.Desktop.Tests` 在循环里 180 s 只跑完 3 条（超时截断），而单独复跑 41/41（2 s）。这不是功能失败，计账按单跑口径并在账内注明；别把循环里截断的汇总直接当好数。
+
+
+### §1075 会话级可变选择合一与默认工厂缓存坑（2026-12-17）
+
+1. **合一的是同一份 ref，不是等值拷贝**：`AcpSelectionView` 的 getter 改读 `_selection.Current`、`SelectionRef` 暴露同一实例；只把 `set_config_option` 的 `_selected` 同步进 ref 而保留旧闭包 getter，回合覆盖与 selected 的关系仍会分叉——C/D 变异抓的就是这两处。
+2. **优先级语义决定 `SetSelected` 的门**：`SetSelected` 只在 `_turnSelection is null` 时写 ref；否则一次 mid-turn `set_config_option` 会把正在钉住的回合路由覆写掉，破坏「回合覆盖优先于 selected」（`T311` 那条判据守的正是它）。
+3. **默认工厂要按 sessionId 缓存**：上游每个 AcpSession 持自己的 modelControl；本仓 `AcpProcessHost` 默认工厂原为 `_ => new AcpModelControl(catalog, initial)`，每次调用产出新实例 ⇒ handler 交给工厂的 ref 与后续 `set_config_option` 改的是两份。改 `ConcurrentDictionary<string, AcpModelControl>` 的 `GetOrAdd`；变异 H（每次 new）与 I（全局单例）分别被同会话换路由判据与跨会话隔离判据抓到，两条判据都要在。
+4. **委托签名第 5 参必然迁锚点**：`AcpAgentCreator`/`AcpAgentResumer` 加 `ModelSelectionRef? selection = null` 后，`bootstrap`/`setup`/`options_factory`/`mcp_setup` 四个活跃脚本锚点失效——`SelectionSetup` 的 GUARD/INSTALL 行迁到新签名 `SelectionSetup(agentOptions, selection)` 形态；另外 9 个公共落点脚本因新 7 条判据落在 new/resume/set_config 路径产生同因 collateral，按实测补 expected 后单独复跑，别把 rc=0 但未打印 `ALL DISCRIMINATING` 的日志当绿（两套打印格式：`RED=.. ALL DISCRIMINATING problems=0` 需 grep 非行首）。
+5. **静态筛查跳过要单列**：36 个脚本里 6 个（provider_model_capability/session_update/subagent_drain/topology_wire/transport_disconnect/usage_update）静态确认无锚点涉及、按用户指示跳过（日志 `can't open file` rc=2 属预期），账本里单列「跳过 6」与「30 个全绿」两笔，不混写为 36 全绿。

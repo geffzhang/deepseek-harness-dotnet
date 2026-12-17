@@ -1798,6 +1798,96 @@ public sealed class AcpProcessHostTests
         await ctx.Fiber.DisposeAsync();
     }
 
+    /// <summary>
+    /// §1075：session/new 把该会话控制器的 <see cref="AcpModelControl.SelectionRef"/> 交给
+    /// 工厂调用点——工厂拿到的就是控制器同一份 ref，当前值即初始路由（setup 据此装进
+    /// agent 作用域）。
+    /// </summary>
+    [Fact]
+    public async Task SessionNewHandsTheControllerSelectionRefToCreator()
+    {
+        var ctx = MakeContext();
+        var cwd = Path.GetTempPath();
+        var control = NewControl(new ModelSelection { Provider = "mock", Model = "mock" });
+        ModelSelectionRef? seen = null;
+        AcpAgentCreator creator = (_, _, _, _, selection) =>
+        {
+            seen = selection;
+            return Task.FromResult<AcpSession?>(null);
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ModelControlFactory: _ => control,
+            ProfileConfig: AcpProfileConfig.Create(provider: "profile-p", model: "profile-m"),
+            AgentCreator: creator));
+        try
+        {
+            input.Feed(Request("new-ref", "session/new", new JsonObject { ["cwd"] = cwd }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            Assert.NotNull(ById(Frames(output.ToArray()), "new-ref"));
+            Assert.Same(control.SelectionRef, seen);
+            Assert.Equal(new ModelSelection { Provider = "mock", Model = "mock" }, seen!.Current);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1075：session/resume 先把已落盘请求头恢复的选择写进控制器（同一个 ref），再把
+    /// 这份 ref 交给恢复工厂——工厂拿到的不是新建副本，且已带恢复后的路由。
+    /// </summary>
+    [Fact]
+    public async Task SessionResumeHandsTheRestoredSelectionRefToResumer()
+    {
+        var ctx = MakeContext();
+        var cwd = Path.GetTempPath();
+        var control = NewControl(new ModelSelection { Provider = "mock", Model = "mock" });
+        ModelSelectionRef? seen = null;
+        AcpAgentResumer resumer = (_, _, _, _, selection) =>
+        {
+            seen = selection;
+            return Task.FromResult<AcpSession?>(null);
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ModelControlFactory: _ => control,
+            ProfileConfig: AcpProfileConfig.Create(provider: "profile-p", model: "profile-m"),
+            AgentResumer: resumer));
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(cwd);
+            _ = StoreSession(ctx, sessionId, cwd, LoggedHeader("logged", "logged-model"));
+
+            input.Feed(Request("resume-ref-close", "session/close", new JsonObject { ["sessionId"] = sessionId }));
+            input.Feed(Request("resume-ref", "session/resume", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["cwd"] = cwd,
+            }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            Assert.NotNull(ById(Frames(output.ToArray()), "resume-ref"));
+            Assert.Same(control.SelectionRef, seen);
+            Assert.Equal("logged", seen!.Current!.Provider);
+            Assert.Equal("logged-model", seen.Current.Model);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     private static LlmModelInfo ImageModel(params ModelModality[] modalities) =>
         new()
         {
@@ -2624,7 +2714,7 @@ public sealed class AcpProcessHostTests
         var cwd = Path.GetTempPath();
         var profile = AcpProfileConfig.Create(provider: "handoff-provider", model: "handoff-model");
         (string SessionId, string Cwd, Dsh.AgentLoop.AgentOptions? Options)? seen = null;
-        AcpAgentCreator creator = (sid, realCwd, options, _) =>
+        AcpAgentCreator creator = (sid, realCwd, options, _, _) =>
         {
             seen = (sid, realCwd, options);
             return Task.FromResult<AcpSession?>(null);
@@ -2668,7 +2758,7 @@ public sealed class AcpProcessHostTests
         var ctx = MakeContext();
         var cwd = Path.GetTempPath();
         IReadOnlyList<AcpMcpServer>? seen = null;
-        AcpAgentCreator creator = (_, _, _, mcpServers) =>
+        AcpAgentCreator creator = (_, _, _, mcpServers, _) =>
         {
             seen = mcpServers;
             return Task.FromResult<AcpSession?>(null);
@@ -2718,7 +2808,7 @@ public sealed class AcpProcessHostTests
         var cwd = Path.GetTempPath();
         var profile = AcpProfileConfig.Create(provider: "resume-provider", model: "resume-model");
         (string SessionId, string Cwd, Dsh.AgentLoop.AgentOptions? Options)? seen = null;
-        AcpAgentResumer resumer = (sid, realCwd, options, _) =>
+        AcpAgentResumer resumer = (sid, realCwd, options, _, _) =>
         {
             seen = (sid, realCwd, options);
             return Task.FromResult<AcpSession?>(null);
@@ -2770,7 +2860,7 @@ public sealed class AcpProcessHostTests
         var ctx = MakeContext();
         var noRoute = new AcpProfileConfig(100, AcpProfileConfig.UpstreamPersonaPrefix, null, null);
         Dsh.AgentLoop.AgentOptions? seen = null;
-        AcpAgentCreator creator = (_, _, options, _) =>
+        AcpAgentCreator creator = (_, _, options, _, _) =>
         {
             seen = options;
             return Task.FromResult<AcpSession?>(null);
@@ -2809,7 +2899,7 @@ public sealed class AcpProcessHostTests
         var emptyRoute = new AcpProfileConfig(
             100, AcpProfileConfig.UpstreamPersonaPrefix, string.Empty, string.Empty);
         Dsh.AgentLoop.AgentOptions? seen = null;
-        AcpAgentCreator creator = (_, _, options, _) =>
+        AcpAgentCreator creator = (_, _, options, _, _) =>
         {
             seen = options;
             return Task.FromResult<AcpSession?>(null);

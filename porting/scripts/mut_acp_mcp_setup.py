@@ -1,6 +1,6 @@
 r"""§1074 定向变异：AcpSession 会话模块本体（组合期 setup 装模型选择＋MCP 挂载、句柄所有权）。
 
-判据：Dsh.Acp.Tests 493 条中的 8 条 §1074 判据。
+判据：Dsh.Acp.Tests 500 条中的 8 条 §1074 判据。
 
   T_CREATE_MCP  AcpSessionTests.CreateMountsDeclaredMcpServerIntoAgentScopeBeforePublish
   T_CREATE_BAD  AcpSessionTests.CreateRejectsInvalidMcpDeclarationWithoutPublishingAnAgent
@@ -50,7 +50,7 @@ CREATE_SETUP = (
     "                SessionId = new SessionId(sessionId),\n"
     "                Meta = new SessionCreationMeta { Cwd = cwd },\n"
     "                AgentOptions = agentOptions,\n"
-    "                Setup = ComposeSetup(agentOptions, mcpServers, cwd, mcpPlugin),"
+    "                Setup = ComposeSetup(agentOptions, mcpServers, cwd, mcpPlugin, selection),"
 )
 CREATE_SETUP_OFF = (
     "                SessionId = new SessionId(sessionId),\n"
@@ -77,8 +77,16 @@ DISPOSE_OFF = "    public Task DisposeAsync() => DateTime.UtcNow.Ticks > 0 ? Tas
 CLOSE_DISPOSE = "                        await DisposeOwnedAsync(ownedSessions, id).ConfigureAwait(false);"
 CLOSE_DISPOSE_OFF = "                        GC.KeepAlive(ownedSessions);"
 
-CREATOR_SERVERS = "                    owned = await agentCreator(sessionId, cwd, agentOptions, mcpServers).ConfigureAwait(false);"
-CREATOR_SERVERS_OFF = "                    owned = await agentCreator(sessionId, cwd, agentOptions, []).ConfigureAwait(false);"
+CREATOR_SERVERS = (
+    "                    owned = await agentCreator(\n"
+    "                        sessionId, cwd, agentOptions, mcpServers, control?.SelectionRef)"
+    "\n                        .ConfigureAwait(false);"
+)
+CREATOR_SERVERS_OFF = (
+    "                    owned = await agentCreator(\n"
+    "                        sessionId, cwd, agentOptions, [], control?.SelectionRef)"
+    "\n                        .ConfigureAwait(false);"
+)
 
 MUTATIONS = [
     ("M1074-A", SESSION, CREATE_SETUP, CREATE_SETUP_OFF, {T_CREATE_MCP, T_CREATE_BAD, T_CLI_MOUNT, T_CLI_BAD, T_SCOPE}),
@@ -178,7 +186,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*493", output) is not None
+        and re.search(r"总计:\s*500", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

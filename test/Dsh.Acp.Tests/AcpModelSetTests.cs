@@ -284,4 +284,31 @@ public sealed class AcpModelSetTests
         Assert.Equal("high", ReasoningOf(options).CurrentValue);
         Assert.Equal(Route("other", "alt", "high"), control.Selection.Current);
     }
+
+    /// <summary>
+    /// §1075：<c>set</c> 提交的新选择同步进装进 agent 作用域的
+    /// <see cref="AcpModelControl.SelectionRef"/>；回合覆盖期间提交只改 selected，
+    /// 释放精确回合后 ref 才切到新 selected（上游 getter 的覆盖优先语义）。
+    /// </summary>
+    [Fact]
+    public async Task ASelectedChangeReachesTheInstalledSelectionRef()
+    {
+        var control = new Rig().Control(Route());
+        Assert.Equal(Route(), control.SelectionRef.Current);
+
+        _ = await control.SetAsync("reasoning_effort", "low").AsTask();
+        Assert.Equal(Route("mock", "mock", "low"), control.SelectionRef.Current);
+
+        _ = await control.SetAsync("model", OtherValue).AsTask();
+        Assert.Equal(Route("other", "alt"), control.SelectionRef.Current);
+
+        // 钉住回合后提交 model 变更：ref 仍读钉住路由，释放后才换成新 selected。
+        control.PinTurn(9, Route("turn", "pinned"));
+        Assert.Equal(Route("turn", "pinned"), control.SelectionRef.Current);
+        _ = await control.SetAsync("model", MockValue).AsTask();
+        Assert.Equal(Route("turn", "pinned"), control.SelectionRef.Current);
+
+        control.ReleaseTurn(9);
+        Assert.Equal(Route(), control.SelectionRef.Current);
+    }
 }

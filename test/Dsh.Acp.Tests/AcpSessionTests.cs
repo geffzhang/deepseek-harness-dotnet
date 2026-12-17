@@ -1,8 +1,10 @@
 namespace Dsh.Acp.Tests;
 
 using Dsh.AgentLoop;
+using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Session;
+using Dsh.SystemPrompt;
 
 /// <summary>
 /// §1074 判据：<see cref="AcpSession"/> 会话模块本体——组合期 setup 把模型的初始选择与
@@ -121,6 +123,62 @@ public sealed class AcpSessionTests
             new Dsh.AgentLoop.AgentOptions(), [server], cwd));
         Assert.NotNull(AcpSession.ComposeSetup(
             new Dsh.AgentLoop.AgentOptions { Provider = "p", Model = "m" }, [], cwd));
+        Assert.NotNull(AcpSession.ComposeSetup(
+            null, [], cwd, null, new ModelSelectionRef()));
+    }
+
+    /// <summary>
+    /// §1075：桥把会话控制器的 <see cref="ModelSelectionRef"/> 交给工厂时，setup install 的
+    /// 就是这一份 ref（不是按 agentOptions 另造的副本）：初始装配用 ref 当前值（压过
+    /// agentOptions），改 ref.Current 后同一 agent 下一次装配/请求立即跟着换。
+    /// </summary>
+    [Fact]
+    public async Task SharedSelectionRefIsInstalledAndDrivesTheNextRequest()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var shared = new ModelSelectionRef
+            {
+                Current = new ModelSelection { Provider = "shared-provider", Model = "shared-model" },
+            };
+            var session = await AcpSession.CreateAsync(
+                ctx,
+                agents,
+                "session-shared",
+                cwd,
+                new AgentOptions { Provider = "options-provider", Model = "options-model" },
+                [],
+                null,
+                shared);
+
+            var seed = new LlmCallConfig { Provider = "seed", Model = "seed" };
+            var first = await RoutedRequestAsync(session.Agent, seed);
+            Assert.Equal("shared-provider", first.Provider);
+            Assert.Equal("shared-model", first.Model);
+
+            shared.Current = new ModelSelection { Provider = "next-provider", Model = "next-model" };
+            var second = await RoutedRequestAsync(session.Agent, seed);
+            Assert.Equal("next-provider", second.Provider);
+            Assert.Equal("next-model", second.Model);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>跑一次装配再走请求瀑布，取回 agent 作用域实际使用的调用配置。</summary>
+    private static async Task<LlmCallConfig> RoutedRequestAsync(IAgent agent, LlmCallConfig seed)
+    {
+        var prompt = agent.Ctx.Get<SystemPrompt>(SystemPrompt.ServiceName)
+            ?? throw new InvalidOperationException("test ctx lost systemPrompt service");
+        _ = prompt.Assemble(new AssembleContext { Scope = agent, Agent = agent });
+        return await AgentEvents.For(agent.Ctx, agent).RequestAsync(
+            1, 0, CancellationToken.None, () => Task.FromResult(seed));
     }
 
     /// <summary>

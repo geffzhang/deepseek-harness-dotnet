@@ -1,6 +1,6 @@
 r"""§1073 定向变异：acp 工厂 create/resume 的组合期 setup 把选择装进 agent 作用域。
 
-判据：Dsh.Acp.Tests 493 条中的 2 条 §1073 判据。
+判据：Dsh.Acp.Tests 500 条中的 2 条 §1073 判据。
 
   T_SCOPE  AcpCliHostTests.FactorySetupInstallsProfileSelectionIntoAgentScope
   T_NONE   AcpCliHostTests.FactorySetupLeavesRequestUntouchedWithoutARoute
@@ -32,23 +32,23 @@ T_NONE = "AcpCliHostTests.FactorySetupLeavesRequestUntouchedWithoutARoute"
 CREATE_SETUP = (
     "                Meta = new SessionCreationMeta { Cwd = cwd },\n"
     "                AgentOptions = agentOptions,\n"
-    "                Setup = ComposeSetup(agentOptions, mcpServers, cwd, mcpPlugin),"
+    "                Setup = ComposeSetup(agentOptions, mcpServers, cwd, mcpPlugin, selection),"
 )
 CREATE_SETUP_OFF = (
     "                Meta = new SessionCreationMeta { Cwd = cwd },\n"
     "                AgentOptions = agentOptions,"
 )
 
-GUARD = "        if (agentOptions is null\n            || agentOptions.Provider is null\n            || agentOptions.Model is null)"
+GUARD = "            if (agentOptions is null\n                || agentOptions.Provider is null\n                || agentOptions.Model is null)"
 GUARD_OFF = (
-    "        if (agentOptions is null\n"
-    "            || agentOptions.Provider is null\n"
-    "            || agentOptions.Model is null\n"
-    "            || DateTime.UtcNow.Ticks > 0)"
+    "            if (agentOptions is null\n"
+    "                || agentOptions.Provider is null\n"
+    "                || agentOptions.Model is null\n"
+    "                || DateTime.UtcNow.Ticks > 0)"
 )
 
-INSTALL = "            var installed = ModelSelectionInstaller.Install(agentCtx, selection);"
-INSTALL_OFF = "            var installed = ModelSelectionInstaller.Install(new Context(), selection);"
+INSTALL = "            var handle = ModelSelectionInstaller.Install(agentCtx, installed);"
+INSTALL_OFF = "            var handle = ModelSelectionInstaller.Install(new Context(), installed);"
 
 MUTATIONS = [
     ("M1073-A", SESSION, CREATE_SETUP, CREATE_SETUP_OFF, {
@@ -153,7 +153,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*493", output) is not None
+        and re.search(r"总计:\s*500", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

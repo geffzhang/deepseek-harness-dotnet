@@ -156,9 +156,16 @@ public sealed record AcpPinnedTurn(int Turn, ModelSelection Selection);
 /// <b>⚠️ 形状差按 §198 改钉等价后果、不新增号：</b> 本仓
 /// <c>Dsh.AgentLoop.ModelSelectionRef.Current</c> 是自动属性、无法注入 getter
 /// 逻辑；上游把「回合覆盖优先于 selected」写进 <c>selection.current</c> 的
-/// getter ⇒ 本仓收成两个委托（<c>Func&lt;ModelSelection?&gt;</c>／
-/// <c>Action&lt;ModelSelection?&gt;</c>），由控制器闭包提供语义。
-/// 将来落 <c>install()</c> 时再在视图与 <c>ModelSelectionRef</c> 之间做适配。
+/// getter ⇒ 控制器内部持有一份 <see cref="ModelSelectionRef"/>，每次
+/// selected／回合覆盖变化都把生效值同步进它的 <see cref="ModelSelectionRef.Current"/>，
+/// 本视图的 getter 读的就是那份 ref；<see cref="AcpModelControl.SelectionRef"/>
+/// 暴露同一个对象给 <c>install(agentCtx)</c>。
+/// </para>
+/// <para>
+/// <b>⚠️【§1075 时效标注】</b> 上面「将来落 <c>install()</c> 时再在视图与
+/// <c>ModelSelectionRef</c> 之间做适配」已兑现：视图与 ref 现在是同一份选择的两张面孔，
+/// 装进 agent 作用域的就是 <see cref="AcpModelControl.SelectionRef"/>——<c>set_config_option</c>
+/// 之后同会话下一次装配/请求读到的就是新路由。
 /// </para>
 /// </remarks>
 public sealed class AcpSelectionView(
@@ -176,6 +183,7 @@ public sealed class AcpSelectionView(
 public sealed class AcpModelControl
 {
     private readonly AcpModelCatalog _catalog;
+    private readonly ModelSelectionRef _selection;
     private bool _hasResolvedState;
     private Task _tail = Task.CompletedTask;
     private ModelSelection? _selected;
@@ -189,13 +197,21 @@ public sealed class AcpModelControl
         ArgumentNullException.ThrowIfNull(catalog);
         _catalog = catalog;
         _selected = initial;
+        _selection = new ModelSelectionRef { Current = initial };
         Selection = new AcpSelectionView(
-            () => _turnSelection?.Selection ?? _selected,
-            value => _selected = value);
+            () => _selection.Current,
+            SetSelected);
     }
 
     /// <summary>供 Agent 请求装配消费的可变选择视图（上游 <c>selection</c>）。</summary>
     public AcpSelectionView Selection { get; }
+
+    /// <summary>
+    /// 装进 agent 作用域的那一份可变选择（上游 <c>install(agentCtx)</c> 装的就是
+    /// <c>selection</c> 本体）：其 <see cref="ModelSelectionRef.Current"/> 始终是
+    /// 「回合覆盖优先，其次 selected」的生效路由。
+    /// </summary>
+    public ModelSelectionRef SelectionRef => _selection;
 
     /// <summary>
     /// 把一条回合路由钉在当前覆盖上，直到精确完成回合被释放
@@ -207,6 +223,7 @@ public sealed class AcpModelControl
     {
         ArgumentNullException.ThrowIfNull(selection);
         _turnSelection = new AcpPinnedTurn(turn, selection with { });
+        _selection.Current = _turnSelection.Selection;
     }
 
     /// <summary>只释放精确完成回合的路由覆盖（上游 <c>releaseTurn(turn)</c>）。</summary>
@@ -216,6 +233,17 @@ public sealed class AcpModelControl
         if (_turnSelection?.Turn == turn)
         {
             _turnSelection = null;
+            _selection.Current = _selected;
+        }
+    }
+
+    /// <summary>写 selected；没有回合覆盖时同步进装进 agent 作用域的 ref。</summary>
+    private void SetSelected(ModelSelection? value)
+    {
+        _selected = value;
+        if (_turnSelection is null)
+        {
+            _selection.Current = value;
         }
     }
 
@@ -263,7 +291,7 @@ public sealed class AcpModelControl
             }
 
             await ResolveSelectionAsync(selected);
-            _selected = selected;
+            SetSelected(selected);
         }
         else if (configId == ReasoningConfigId)
         {
@@ -278,12 +306,12 @@ public sealed class AcpModelControl
                     $"unknown reasoning effort for {current.Provider}/{current.Model}: {text}");
             }
 
-            _selected = await ResolveSelectionAsync(new ModelSelection
+            SetSelected(await ResolveSelectionAsync(new ModelSelection
             {
                 Provider = current.Provider,
                 Model = current.Model,
                 ReasoningEffort = providerDefault ? null : new ReasoningEffortId(text),
-            });
+            }));
         }
         else
         {

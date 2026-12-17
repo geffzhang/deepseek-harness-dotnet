@@ -72,6 +72,7 @@ public sealed class AcpSession
     /// <param name="agentOptions">profile 投影出的循环选项。</param>
     /// <param name="mcpServers">本次 <c>session/new</c> 声明的 MCP 服务。</param>
     /// <param name="mcpPlugin">宿主 MCP 客户端挂载端点；缺席时只校验声明。</param>
+    /// <param name="selection">§1075 会话级可变选择；提供时 install 的就是这一份 ref。</param>
     /// <returns>持有句柄的会话模块。</returns>
     public static async Task<AcpSession> CreateAsync(
         Context ownerCtx,
@@ -80,7 +81,8 @@ public sealed class AcpSession
         string cwd,
         AgentOptions? agentOptions,
         IReadOnlyList<AcpMcpServer> mcpServers,
-        AcpMcpPlugin? mcpPlugin = null)
+        AcpMcpPlugin? mcpPlugin = null,
+        ModelSelectionRef? selection = null)
     {
         ArgumentNullException.ThrowIfNull(ownerCtx);
         ArgumentNullException.ThrowIfNull(agents);
@@ -95,7 +97,7 @@ public sealed class AcpSession
                 SessionId = new SessionId(sessionId),
                 Meta = new SessionCreationMeta { Cwd = cwd },
                 AgentOptions = agentOptions,
-                Setup = ComposeSetup(agentOptions, mcpServers, cwd, mcpPlugin),
+                Setup = ComposeSetup(agentOptions, mcpServers, cwd, mcpPlugin, selection),
             }).ConfigureAwait(false);
         return new AcpSession(sessionId, handle);
     }
@@ -110,6 +112,7 @@ public sealed class AcpSession
     /// <param name="agentOptions">profile 投影出的循环选项。</param>
     /// <param name="mcpServers">本次 <c>session/resume</c> 声明的 MCP 服务。</param>
     /// <param name="mcpPlugin">宿主 MCP 客户端挂载端点；缺席时只校验声明。</param>
+    /// <param name="selection">§1075 会话级可变选择；提供时 install 的就是这一份 ref。</param>
     /// <returns>持有句柄的会话模块。</returns>
     public static async Task<AcpSession> ResumeAsync(
         Context ownerCtx,
@@ -118,7 +121,8 @@ public sealed class AcpSession
         string cwd,
         AgentOptions? agentOptions,
         IReadOnlyList<AcpMcpServer> mcpServers,
-        AcpMcpPlugin? mcpPlugin = null)
+        AcpMcpPlugin? mcpPlugin = null,
+        ModelSelectionRef? selection = null)
     {
         ArgumentNullException.ThrowIfNull(ownerCtx);
         ArgumentNullException.ThrowIfNull(agents);
@@ -132,7 +136,7 @@ public sealed class AcpSession
             {
                 ResumeSessionId = new SessionId(sessionId),
                 AgentOptions = agentOptions,
-                Setup = ComposeSetup(agentOptions, mcpServers, cwd, mcpPlugin),
+                Setup = ComposeSetup(agentOptions, mcpServers, cwd, mcpPlugin, selection),
             }).ConfigureAwait(false);
         return new AcpSession(sessionId, handle);
     }
@@ -146,27 +150,29 @@ public sealed class AcpSession
     /// <param name="mcpServers">本次会话声明的 MCP 服务。</param>
     /// <param name="cwd">stdio MCP 的主工作区。</param>
     /// <param name="mcpPlugin">宿主 MCP 客户端挂载端点；缺席时只做声明校验。</param>
+    /// <param name="selection">§1075 会话级可变选择；提供时安装这一份 ref 而非按 agentOptions 另造。</param>
     /// <returns>两格都缺席时为 null；否则是组合期装配回调。</returns>
     public static AgentSetup? ComposeSetup(
         AgentOptions? agentOptions,
         IReadOnlyList<AcpMcpServer> mcpServers,
         string cwd,
-        AcpMcpPlugin? mcpPlugin = null)
+        AcpMcpPlugin? mcpPlugin = null,
+        ModelSelectionRef? selection = null)
     {
         ArgumentNullException.ThrowIfNull(mcpServers);
         ArgumentNullException.ThrowIfNull(cwd);
 
-        var selection = SelectionSetup(agentOptions);
-        if (selection is null && mcpServers.Count == 0)
+        var selectionSetup = SelectionSetup(agentOptions, selection);
+        if (selectionSetup is null && mcpServers.Count == 0)
         {
             return null;
         }
 
         return async (agentCtx, agent) =>
         {
-            if (selection is not null)
+            if (selectionSetup is not null)
             {
-                await selection(agentCtx, agent).ConfigureAwait(false);
+                await selectionSetup(agentCtx, agent).ConfigureAwait(false);
             }
 
             if (mcpServers.Count > 0)
@@ -189,41 +195,49 @@ public sealed class AcpSession
     /// </summary>
     /// <remarks>
     /// <para>
-    /// 上游装的是会话级可变选择（<c>set_config</c> 之后下一次请求跟着换路由）。本仓按最小真接
-    /// 只装 profile 投影出的初始选择：它由 agentOptions 构造，装配那一刻快照进
-    /// <see cref="ModelSelectionRef.Assembled"/>，于是"初始路由进 agent 作用域"这条可观察后果成立。
-    /// 会话级的后续可变联动仍由宿主 <c>AcpModelControl</c> 那条线负责，不在本格。
+    /// 上游装的是会话级可变选择（<c>set_config</c> 之后下一次请求跟着换路由）。§1075 起
+    /// 桥把 <c>AcpModelControl.SelectionRef</c> 作为 <paramref name="selection"/> 传进来，
+    /// 这里 install 的就是控制器自己持有的那一份 ref——<c>set_config_option</c> 写进同一对象，
+    /// 下一回合的装配变量与请求改写读到新路由。调用方不提供时仍按 profile 的 agentOptions
+    /// 另造一份最小 ref（直连工厂的判据/旧调用点路径）。
     /// </para>
     /// <para>
     /// install 句柄挂到 agentCtx 的 effect 上，随 agent 拆除幂等释放；与 <c>ModelSelectionInstaller</c>
     /// 内部三个监听器同寿命，不重复释放。
     /// </para>
     /// </remarks>
-    private static AgentSetup? SelectionSetup(AgentOptions? agentOptions)
+    private static AgentSetup? SelectionSetup(
+        AgentOptions? agentOptions,
+        ModelSelectionRef? selection)
     {
-        if (agentOptions is null
-            || agentOptions.Provider is null
-            || agentOptions.Model is null)
+        var installed = selection;
+        if (installed is null)
         {
-            return null;
+            if (agentOptions is null
+                || agentOptions.Provider is null
+                || agentOptions.Model is null)
+            {
+                return null;
+            }
+
+            installed = new ModelSelectionRef
+            {
+                Current = new ModelSelection
+                {
+                    Provider = agentOptions.Provider,
+                    Model = agentOptions.Model,
+                    ReasoningEffort = agentOptions.ReasoningEffort,
+                },
+            };
         }
 
-        var selection = new ModelSelectionRef
-        {
-            Current = new ModelSelection
-            {
-                Provider = agentOptions.Provider,
-                Model = agentOptions.Model,
-                ReasoningEffort = agentOptions.ReasoningEffort,
-            },
-        };
         return (agentCtx, _agent) =>
         {
-            var installed = ModelSelectionInstaller.Install(agentCtx, selection);
+            var handle = ModelSelectionInstaller.Install(agentCtx, installed);
             _ = agentCtx.Effect(
                 () => new Effect.Disposer(() =>
                 {
-                    installed.Dispose();
+                    handle.Dispose();
                     return ValueTask.CompletedTask;
                 }),
                 "acp.selection.setup");

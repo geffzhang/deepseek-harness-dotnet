@@ -1,6 +1,6 @@
 r"""§1072 定向变异：生产 acp 入口装真 agent-loop 工厂并接 create/resume。
 
-判据：Dsh.Acp.Tests 493 条中的 3 条 §1072 判据。
+判据：Dsh.Acp.Tests 500 条中的 3 条 §1072 判据。
 
   T_CREATE  CliHostSessionNewCreatesAgentThroughTheRealFactory
   T_WIRE    WireFactoryResumerReachesTheRealAgentLoop
@@ -42,23 +42,23 @@ BOOT_TOOLS_OFF = "            _ = 0; // mutated: skip tools readiness gate"
 
 # C/D：§1074 起委托经 AcpSession 组合；变异成不组合的 null 会话（不放行创建，避免 CS0162）。
 CREATE_CALL = (
-    "            AgentCreator = options.AgentCreator ?? (async (sessionId, cwd, agentOptions, mcpServers) =>\n"
+    "            AgentCreator = options.AgentCreator ?? (async (sessionId, cwd, agentOptions, mcpServers, selection) =>\n"
     "                await AcpSession.CreateAsync(\n"
-    "                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin)\n"
+    "                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin, selection)\n"
     "                    .ConfigureAwait(false)),"
 )
 CREATE_CALL_OFF = (
-    "            AgentCreator = options.AgentCreator ?? (static (_, _, _, _) =>\n"
+    "            AgentCreator = options.AgentCreator ?? (static (_, _, _, _, _) =>\n"
     "                Task.FromResult<AcpSession?>(null)),"
 )
 RESUME_CALL = (
-    "            AgentResumer = options.AgentResumer ?? (async (sessionId, cwd, agentOptions, mcpServers) =>\n"
+    "            AgentResumer = options.AgentResumer ?? (async (sessionId, cwd, agentOptions, mcpServers, selection) =>\n"
     "                await AcpSession.ResumeAsync(\n"
-    "                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin)\n"
+    "                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin, selection)\n"
     "                    .ConfigureAwait(false)),"
 )
 RESUME_CALL_OFF = (
-    "            AgentResumer = options.AgentResumer ?? (static (_, _, _, _) =>\n"
+    "            AgentResumer = options.AgentResumer ?? (static (_, _, _, _, _) =>\n"
     "                Task.FromResult<AcpSession?>(null)),"
 )
 
@@ -183,7 +183,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*493", output) is not None
+        and re.search(r"总计:\s*500", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

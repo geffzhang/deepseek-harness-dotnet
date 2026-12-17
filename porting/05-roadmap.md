@@ -59775,3 +59775,12 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据 +8（`Dsh.Acp.Tests` 485 → 493）：`AcpSessionTests` 4、`AcpCliHostTests` 3、`AcpProcessHostTests` 1。
 - 变异：新建 `mut_acp_mcp_setup.py` 7 条 ALL DISCRIMINATING；34 个既有脚本基线 485→493，总数 34→35；4 个迁移锚点脚本按实测补 collateral。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:02:36）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 单独 41/41。逐工程全量可比口径 **72 个有汇总工程 10792 通过 / 14 跳过 / 0 失败（总 10806）**，较 §1073（10784/14/0，总 10798）净增 8 = 本刀八条判据；原始 77 工程（73 个有汇总）10833/14/0（总 10847）。
 - 下一刀候选：`dsh-mcp-client` 真实客户端挂载（stdio/HTTP 传输本体，补真实 MCP 客户端消费 `AcpMcpPlugin` 接缝）、会话级可变选择合一（`AcpModelControl.Selection` 与装进 agentCtx 的 `ModelSelectionRef` 接成同一个）、`AcpSession` 其余方法面（`configOptions`/`setConfig`/`close` 编排/事件回调）全量、base bundle 90+ 插件整表、Native AOT 真发布（缺 `advapi32.lib`）。§1038/§1039 桌面仍 PENDING。
+
+
+## §1075 会话级可变选择合一（2026-12-17）
+
+- 承接 §1073/§1074，把 `AcpModelControl.Selection` 与装进 agent 作用域的 `ModelSelectionRef` 接成同一对象：`set_config_option` 之后同会话下一次装配/请求换路由，钉住期间保持回合覆盖优先。
+- 落点：`AcpModelControl` 内部持 `_selection`（`SelectionRef`），`PinTurn`/`ReleaseTurn`/`SetSelected` 三处同步，`SetCoreAsync` 走 `SetSelected`；`AcpSession.CreateAsync`/`ResumeAsync`/`ComposeSetup` 可选 `selection`，`SelectionSetup` 优先 install 传入的 ref；`AcpAgentCreator`/`AcpAgentResumer` 加第 5 参，`AcpCliHost.WireFactory` 透传；`AcpBridgeHandlers` new/resume 把 `control?.SelectionRef` 交工厂；`AcpProcessHost` 默认工厂用 `ConcurrentDictionary` 按 sessionId 缓存控制器。
+- 判据 +7（`Dsh.Acp.Tests` 493 → 500）：`AcpLiveSelectionTests` 2、`AcpTurnOverrideTests` 1、`AcpModelSetTests` 1、`AcpSessionTests` 1、`AcpProcessHostTests` 2。
+- 变异：新建 `mut_acp_live_selection.py` 10 条 ALL DISCRIMINATING；35 个既有脚本基线 493→500，总数 35→36；4 个迁移锚点脚本 + 9 个补同因 collateral 脚本（单独复跑）全绿，6 个静态判无关脚本按用户指示跳过。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:02:20）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 41/41。逐工程全量可比口径 **72 个有汇总工程 10799 通过 / 14 跳过 / 0 失败（总 10813）**（不含 Desktop.Tests），较 §1074（10792/14/0，总 10806）净增 7 = 本刀七条判据；原始 77 工程（73 个有汇总）10840/14/0（总 10854），其中 `Dsh.Desktop.Tests` 本轮直接跑满 41/41（上轮截断缺口 38 条一并补齐，45 = 7 + 38）。
+- 下一刀候选：`AcpSession` 其余方法面（`configOptions`/`setConfig`/`close` 编排/事件回调）全量、`dsh-mcp-client` 真实客户端挂载、base bundle 90+ 插件整表、Native AOT 真发布（缺 `advapi32.lib`）。§1038/§1039 桌面仍 PENDING。

@@ -45,7 +45,7 @@ RESULT_OFF = """            }).ConfigureAwait(false);
 """
 
 MUTATIONS = [
-    ("M249", GUARD, GUARD_OFF, { "T263", "T264", "T265", "T266", "T311", "T313", "T314", "T347", "T349", "T350", "T357", "T374", "T375", "T377", "T378", "T380", "T381" }),
+    ("M249", GUARD, GUARD_OFF, { "T263", "T264", "T265", "T266", "T311", "T313", "T314", "T347", "T349", "T350", "T357", "T374", "T375", "T377", "T378", "T380", "T381" , "Dsh.Acp.Tests.AcpLiveSelectionTests.SetConfigOptionChangesTheNextPromptRouteOfTheSameSession", "Dsh.Acp.Tests.AcpLiveSelectionTests.SwitchingOneSessionDoesNotMoveAnotherSessionsRoute"}),
     ("M250", CALL, CALL_OFF, { "T263", "T265", "T266", "T311", "T313", "T314", "T347", "T349", "T350", "T357", "T375", "T377", "T378", "T380" }),
     ("M251", CATCH, CATCH_OFF, { "T264", "T265", "T374", "T375", "T378" }),
     ("M252", RESULT, RESULT_OFF, { "T263", "T377" }),
@@ -126,7 +126,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*493\b", restore_output) is not None
+        and re.search(r"Total:\s*500\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:
