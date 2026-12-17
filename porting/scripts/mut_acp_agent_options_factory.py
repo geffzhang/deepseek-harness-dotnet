@@ -1,6 +1,6 @@
 r"""§1071 定向变异：agentOptions 交给 create/resume 工厂调用点。
 
-判据：Dsh.Acp.Tests 485 条中的 4 条 §1071 真 wire 判据。
+判据：Dsh.Acp.Tests 493 条中的 4 条 §1071 真 wire 判据。
 
   M1071-A session/new 不调 create 工厂 → New/Hands 判据红。
   M1071-B session/resume 不调 resume 工厂 → Resume/Hands 判据红。
@@ -29,41 +29,46 @@ T_NEW = "AcpProcessHostTests.SessionNewHandsProfileAgentOptionsToCreator"
 T_RESUME = "AcpProcessHostTests.SessionResumeHandsProfileAgentOptionsToResumer"
 T_NULL = "AcpProcessHostTests.MissingRouteHandsNullAgentOptionsToCreator"
 T_EMPTY = "AcpProcessHostTests.ExplicitEmptyRouteHandsEmptyAgentOptionsToCreator"
+T_CLI_CREATE = "AcpCliHostTests.CliHostSessionNewCreatesAgentThroughTheRealFactory"
+T_CLI_MOUNT = "AcpCliHostTests.CliHostSessionNewMountsDeclaredMcpServerInsideAgentSetup"
+T_CLI_BAD = "AcpCliHostTests.CliHostSessionNewRejectsInvalidMcpDeclarationWithoutPublishingAnAgent"
+T_HANDOFF_MCP = "AcpProcessHostTests.SessionNewHandsParsedMcpServersToCreator"
 
 NEW_CALL = (
-    "                    await agentCreator(sessionId, cwd, agentOptions).ConfigureAwait(false);"
+    "                    owned = await agentCreator(sessionId, cwd, agentOptions, mcpServers).ConfigureAwait(false);"
 )
 NEW_CALL_OFF = (
     "                    await Task.CompletedTask.ConfigureAwait(false);"
 )
 NEW_CALL_EMPTY = (
-    "                    await agentCreator(sessionId, cwd,"
-    " new Dsh.AgentLoop.AgentOptions()).ConfigureAwait(false);"
+    "                    owned = await agentCreator(sessionId, cwd,"
+    " new Dsh.AgentLoop.AgentOptions(), mcpServers).ConfigureAwait(false);"
 )
 NEW_CALL_CWD = (
-    "                    await agentCreator(sessionId, cwd + \"mut\", agentOptions)"
+    "                    owned = await agentCreator(sessionId, cwd + \"mut\", agentOptions, mcpServers)"
     ".ConfigureAwait(false);"
 )
 RESUME_CALL = (
-    "                    await agentResumer(sessionId, RequireString(parameters, \"cwd\"), agentOptions)"
-    "\n                        .ConfigureAwait(false);"
+    "                        ownedResume = await agentResumer(sessionId, resumeCwd, agentOptions, mcpServers)"
+    "\n                            .ConfigureAwait(false);"
 )
 RESUME_CALL_OFF = (
-    "                    await Task.CompletedTask.ConfigureAwait(false);"
+    "                        await Task.CompletedTask.ConfigureAwait(false);"
 )
 RESUME_CALL_CWD = (
-    "                    await agentResumer(sessionId, RequireString(parameters, \"cwd\") + \"mut\","
-    " agentOptions)\n                        .ConfigureAwait(false);"
+    "                        ownedResume = await agentResumer(sessionId, resumeCwd + \"mut\", agentOptions,"
+    " mcpServers)\n                            .ConfigureAwait(false);"
 )
 HOST_OPTIONS = "            agentOptions: profileAgentOptions);"
 HOST_OPTIONS_EMPTY = "            agentOptions: new Dsh.AgentLoop.AgentOptions());"
 
 MUTATIONS = [
-    ("M1071-A", HANDLERS, NEW_CALL, NEW_CALL_OFF, {T_NEW, T_NULL, T_EMPTY}),
+    ("M1071-A", HANDLERS, NEW_CALL, NEW_CALL_OFF,
+     {T_NEW, T_NULL, T_EMPTY, T_CLI_CREATE, T_CLI_MOUNT, T_CLI_BAD, T_HANDOFF_MCP}),
     ("M1071-B", HANDLERS, RESUME_CALL, RESUME_CALL_OFF, {T_RESUME}),
-    ("M1071-C", HANDLERS, NEW_CALL, NEW_CALL_EMPTY, {T_NEW, T_EMPTY}),
-    ("M1071-D", HANDLERS, NEW_CALL, NEW_CALL_CWD, {T_NEW}),
-    ("M1071-E", HOST, HOST_OPTIONS, HOST_OPTIONS_EMPTY, {T_NEW, T_RESUME, T_EMPTY}),
+    ("M1071-C", HANDLERS, NEW_CALL, NEW_CALL_EMPTY, {T_NEW, T_EMPTY, T_CLI_CREATE}),
+    ("M1071-D", HANDLERS, NEW_CALL, NEW_CALL_CWD, {T_NEW, T_CLI_MOUNT}),
+    ("M1071-E", HOST, HOST_OPTIONS, HOST_OPTIONS_EMPTY, {T_NEW, T_RESUME, T_EMPTY, T_CLI_CREATE}),
     ("M1071-F", HANDLERS, RESUME_CALL, RESUME_CALL_CWD, {T_RESUME}),
 ]
 
@@ -155,7 +160,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*485", output) is not None
+        and re.search(r"总计:\s*493", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

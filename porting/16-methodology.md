@@ -3927,3 +3927,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 3. **装配变量要用对 scope key**：`AgentLoop` 用 `Scope.Mint(loopCtx, this)` 造 agent 作用域，scope key 是 agent 对象本身。触发 assemble 要传 `Scope = agent`，否则 `ScopedCarrier.Target` 过滤掉装在 agentCtx 上的监听器，变量为空。
 4. **不改签名即最小落点**：create/resume 委托签名已由 §1071 钉死并散落多个脚本锚点；把 Setup 构造塞进 `WireFactory` 的委托体里（从 agentOptions 投影），既接到真工厂又不碰委托契约与 collateral。会话级可变联动（set_config → ref.Current）是另一格，别在这一刀硬塞。
 5. **install 句柄随作用域拆**：install 返回的是监听器句柄集合，agentCtx 拆除时 fiber 会拆，但显式挂一个 effect disposer 与监听器同寿命、幂等释放，忠实上游 AcpSession 持有到 close 的形状，不重复释放。
+
+
+### §1074 MCP mount＋AcpSession 本体与锚点/形参坑（2026-12-17）
+
+1. **组合期两格合一与缺席规则**：`ComposeSetup` 只在「选择缺席且 `mcpServers` 为空」时返回 null；`if (selection is null && mcpServers.Count == 0) return null;` 的四形态都要钉（`ComposeSetupIsAbsentOnlyWhenBothRouteAndServersAreAbsent`）。`AcpMcp.MountAcpMcpServersAsync` 内部先 resolve 全部声明再逐个挂，所以任一声明畸形⇒一个都不挂——`AcpSession.RejectsInvalid...` 与桥侧 -32602 两条判据分别钉在工厂层与 wire 层，别只测一层。
+2. **委托签名扩展必然打断旧锚点**：`AcpAgentCreator`/`AcpAgentResumer` 加 `IReadOnlyList<AcpMcpServer>` 并改返回 `Task<AcpSession?>`，导致 4 个活跃变异脚本（bootstrap/setup/options_factory/bridge_handlers）锚点 0 命中，其余 6 个是历史遗留脚本（不含基线数、早已停在旧重构签名）别混算；同步要把 bootstrap 的 E 锚点从 `AcpCliHost` 迁到 `AcpSession.cs`（Meta 行只在 create 出现，用来消歧）。
+3. **单下划线 `_` 是形参不是丢弃**：`session/close` handler lambda `async (parameters, _) =>` 的第二个 `_` 是真的 `CancellationToken` 参数（单个 `_` 是标识符）；变异写 `_ = ownedSessions;` 触发 CS0029（ConcurrentDictionary → CancellationToken），改 `GC.KeepAlive(ownedSessions)`。多参数 lambda 的 `(_, _, _, _)` 才是丢弃参数（C# 9+）。
+4. **collateral 按同因补**：新 8 条判据落在 create/close 路径上，M1072-A/B/C↔新 CLI/Session 判据、M1073-A/B↔ComposeSetup/新 CLI 判据、M1071-A/C/D/E↔新 CLI 判据、M205/M206↔`CliHostSessionCloseDisposesTheOwnedAgent` 均为同因连带；`AcpBridgeHostTests.T414...` 曾在 M1072-A 首轮偶发红、复跑即无，属跨类并发时序抖动不列入 expected。
+5. **新判据必须能区分失败模式**：`AcpSessionTests` 四条分别钉发布前（setup 期间 `agents.Get(id) is null`）／畸形不发布（`ThrowsAsync<AcpMcpConfigException>` + 注册表空）／缺席规则四形态／`Owns` 与释放的实例级边界（两会话只释放其一）；变异 F 红在 `DisposeReleases...`＋`CliHostSessionClose...`，G 只红在 `DisposeReleases...`（`Owns` 断言挂在同一判据里），而两者都不红 create 判据，说明各条判据贴着各自后果。
+6. **全量串行里的 UI 测试工程会被残留锁卡住**：前一轮强杀 UI 测试进程后，`Dsh.Desktop.Tests` 在循环里 180 s 只跑完 3 条（超时截断），而单独复跑 41/41（2 s）。这不是功能失败，计账按单跑口径并在账内注明；别把循环里截断的汇总直接当好数。

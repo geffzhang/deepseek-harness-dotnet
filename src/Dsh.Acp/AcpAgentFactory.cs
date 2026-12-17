@@ -2,24 +2,31 @@ namespace Dsh.Acp;
 
 /// <summary>
 /// 上游 <c>AcpSession.create</c> 里 <c>ctx.agents.create({ sessionId, meta: { cwd }, agentOptions })</c>
-/// 的桥层接缝：新建会话时把配置投影出的 agentOptions 交给宿主提供的 agent 工厂调用点。
+/// 的桥层接缝：新建会话时把配置投影出的 agentOptions 与本次声明的 MCP 服务交给宿主工厂调用点。
 /// </summary>
 /// <remarks>
-/// <b>它是通知，不是生命周期拥有。</b> 上游工厂返回 <c>AgentHandle</c> 由 <c>AcpSession</c> 持有；
-/// 本仓 agent 的创建、<see cref="Dsh.AgentLoop.AgentRegistry.Enter"/> 与销毁都由宿主另一条线负责
-/// （判据里用替身钉收到的身份与选项；生产 acp profile 只装 sessions/agents，没有注册 agent factory）。
-/// 因此这里只交参数、不接句柄，避免把尚未全量等价的 profile 工厂硬塞进桥而炸掉现有会话语义。
+/// <para>
+/// <b>§1074 起返回会话模块，<c>AcpSession</c> 接管句柄。</b> 上游工厂返回 <c>AgentHandle</c>
+/// 由 <c>AcpSession</c> 持有到 <c>close()</c>；本仓真工厂（<c>AcpSession.CreateAsync</c>）把
+/// 句柄封进会话模块交给桥持有，桥在 <c>session/close</c> 释放它。
+/// </para>
+/// <para>
+/// <b>替身可以什么都不交。</b> 判据注入的替身只需记录收到的身份／选项／声明，返回 <c>null</c>
+/// 表示「没有可持有的句柄」；生产 acp profile 缺席工厂时不接这条线，薄入口只装 sessions/agents。
+/// </para>
 /// </remarks>
-public delegate Task AcpAgentCreator(
+public delegate Task<AcpSession?> AcpAgentCreator(
     string sessionId,
     string cwd,
-    Dsh.AgentLoop.AgentOptions? agentOptions);
+    Dsh.AgentLoop.AgentOptions? agentOptions,
+    IReadOnlyList<AcpMcpServer> mcpServers);
 
 /// <summary>
 /// 上游 <c>AcpSession.resume</c> 里 <c>ctx.agents.resume({ resumeSessionId, agentOptions })</c>
-/// 的桥层接缝：恢复会话时把同一份 agentOptions 交给宿主工厂调用点。
+/// 的桥层接缝：恢复会话时把同一份 agentOptions 与本次声明的 MCP 服务交给宿主工厂调用点。
 /// </summary>
-public delegate Task AcpAgentResumer(
+public delegate Task<AcpSession?> AcpAgentResumer(
     string sessionId,
     string cwd,
-    Dsh.AgentLoop.AgentOptions? agentOptions);
+    Dsh.AgentLoop.AgentOptions? agentOptions,
+    IReadOnlyList<AcpMcpServer> mcpServers);

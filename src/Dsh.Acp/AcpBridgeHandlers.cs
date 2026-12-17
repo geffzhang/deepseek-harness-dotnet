@@ -131,6 +131,9 @@ public static class AcpBridgeHandlers
         var configSerializer = new AcpConfigSerializer();
         var selections = new AcpSelectionStore();
         var turnCounters = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        // §1074：上游 sessions 表里的 AcpSession 记录——本仓只留「持有句柄的会话模块」这一格，
+        // session/new·resume 成功后存入，session/close 或激活失败时释放其代理句柄。
+        var ownedSessions = new ConcurrentDictionary<string, AcpSession>(StringComparer.Ordinal);
 
         table.OnRequest("initialize", (parameters, _) =>
         {
@@ -159,15 +162,51 @@ public static class AcpBridgeHandlers
                 throw AcpProtocolError.InvalidParams(error.Message);
             }
 
-            // §1071：上游 AcpSession.create 把 agentOptions(config) 交给 ctx.agents.create。
-            // 本仓会话身份由 registry.Create 建表，agent 工厂由宿主另一条线拥有；这里把同一份
-            // 投影交给可注入的工厂调用点，缺席时（生产 acp profile 未注册工厂）跳过。
-            // 工厂失败按与 configOptionsFactory 相同的规则回滚新建，不留半建会话。
+            // §1071/§1074：上游 AcpSession.create 把 agentOptions(config) 与 mcpServers 一并交给
+            // ctx.agents.create，MCP 挂载在工厂 setup 里、代理发布前对 agentCtx 完成。
+            // 本仓会话身份由 registry.Create 建表，工厂调用点可注入；缺席时（薄入口 / handler 单测）
+            // 由直接的 mcpMounter 接缝按旧路挂载，两者都在时以工厂 setup 为准，不重复挂载。
+            IReadOnlyList<AcpMcpServer> mcpServers = [];
+            if (agentCreator is not null || mcpMounter is not null)
+            {
+                try
+                {
+                    mcpServers = AcpMcpWire.Parse(parameters["mcpServers"] as JsonArray);
+                }
+                catch (AcpMcpConfigException error)
+                {
+                    registry.RollbackNew(sessionId);
+                    cancellations.RetireSessionSlot(sessionId);
+                    throw AcpProtocolError.InvalidParams(error.Message);
+                }
+            }
+
+            AcpSession? owned = null;
             if (agentCreator is not null)
             {
                 try
                 {
-                    await agentCreator(sessionId, cwd, agentOptions).ConfigureAwait(false);
+                    owned = await agentCreator(sessionId, cwd, agentOptions, mcpServers).ConfigureAwait(false);
+                }
+                catch (AcpMcpConfigException error)
+                {
+                    registry.RollbackNew(sessionId);
+                    cancellations.RetireSessionSlot(sessionId);
+                    throw AcpProtocolError.InvalidParams(error.Message);
+                }
+                catch
+                {
+                    registry.RollbackNew(sessionId);
+                    cancellations.RetireSessionSlot(sessionId);
+                    throw;
+                }
+                if (owned is not null) ownedSessions[sessionId] = owned;
+            }
+            else if (mcpMounter is not null)
+            {
+                try
+                {
+                    await MountMcpAsync(mcpMounter, sessionId, mcpServers, cwd).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -188,20 +227,8 @@ public static class AcpBridgeHandlers
             {
                 registry.RollbackNew(sessionId);
                 cancellations.RetireSessionSlot(sessionId);
+                await DisposeOwnedAsync(ownedSessions, sessionId).ConfigureAwait(false);
                 throw;
-            }
-            if (mcpMounter is not null)
-            {
-                try
-                {
-                    await MountMcpAsync(mcpMounter, sessionId, parameters, cwd).ConfigureAwait(false);
-                }
-                catch
-                {
-                    registry.RollbackNew(sessionId);
-                    cancellations.RetireSessionSlot(sessionId);
-                    throw;
-                }
             }
             return (JsonNode?)new JsonObject
             {
@@ -287,22 +314,46 @@ public static class AcpBridgeHandlers
                 throw AcpProtocolError.InvalidParams($"session is already active: {sessionId}");
             }
 
+            var resumeCwd = RequireString(parameters, "cwd");
+            AcpSession? ownedResume = null;
             IReadOnlyList<AcpConfigOption> options;
             try
             {
-                // §1071：上游 AcpSession.resume 把同一份 agentOptions(config) 交给
-                // ctx.agents.resume；与 create 共用投影，缺席工厂时跳过。
+                // §1071/§1074：上游 AcpSession.resume 把同一份 agentOptions(config) 与 mcpServers
+                // 一并交给 ctx.agents.resume；MCP 挂载在工厂 setup 里、代理发布前完成。
+                // 缺席工厂时退回直接的 mcpMounter 旧路；两者都在时以工厂 setup 为准。
+                IReadOnlyList<AcpMcpServer> mcpServers = [];
+                if (agentResumer is not null || mcpMounter is not null)
+                {
+                    try
+                    {
+                        mcpServers = AcpMcpWire.Parse(parameters["mcpServers"] as JsonArray);
+                    }
+                    catch (AcpMcpConfigException error)
+                    {
+                        throw AcpProtocolError.InvalidParams(error.Message);
+                    }
+                }
+
                 if (agentResumer is not null)
                 {
-                    await agentResumer(sessionId, RequireString(parameters, "cwd"), agentOptions)
-                        .ConfigureAwait(false);
+                    try
+                    {
+                        ownedResume = await agentResumer(sessionId, resumeCwd, agentOptions, mcpServers)
+                            .ConfigureAwait(false);
+                    }
+                    catch (AcpMcpConfigException error)
+                    {
+                        throw AcpProtocolError.InvalidParams(error.Message);
+                    }
+                    if (ownedResume is not null) ownedSessions[sessionId] = ownedResume;
                 }
-                if (mcpMounter is not null)
+                else if (mcpMounter is not null)
                 {
-                    await MountMcpAsync(
-                        mcpMounter, sessionId, parameters, RequireString(parameters, "cwd"))
+                    await MountMcpAsync(mcpMounter, sessionId, mcpServers, resumeCwd)
                         .ConfigureAwait(false);
                 }
+
                 options = control is not null
                     ? await control.OptionsAsync().ConfigureAwait(false)
                     : await configOptionsFactory!(sessionId).ConfigureAwait(false);
@@ -310,6 +361,7 @@ public static class AcpBridgeHandlers
             catch
             {
                 registry.EndResume(sessionId, activated: false);
+                await DisposeOwnedAsync(ownedSessions, sessionId).ConfigureAwait(false);
                 throw;
             }
 
@@ -327,7 +379,19 @@ public static class AcpBridgeHandlers
             await cancellations.CancelAndWaitAsync(sessionId).ConfigureAwait(false);
             try
             {
-                await closings.CloseAsync(sessionId, closeFlusher).ConfigureAwait(false);
+                // §1074：上游 AcpSession.close 在 flush 之后 disposeAgent()；本仓把会话模块的
+                // 代理句柄释放挂在同一段 close 编排里（flush 失败也照样释放，与上游同因）。
+                await closings.CloseAsync(sessionId, async id =>
+                {
+                    try
+                    {
+                        if (closeFlusher is not null) await closeFlusher(id).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        await DisposeOwnedAsync(ownedSessions, id).ConfigureAwait(false);
+                    }
+                }).ConfigureAwait(false);
             }
             finally
             {
@@ -520,17 +584,27 @@ public static class AcpBridgeHandlers
     private static async ValueTask MountMcpAsync(
         Func<string, IReadOnlyList<AcpMcpServer>, string, ValueTask> mounter,
         string sessionId,
-        JsonObject parameters,
+        IReadOnlyList<AcpMcpServer> servers,
         string cwd)
     {
         try
         {
-            await mounter(sessionId, AcpMcpWire.Parse(parameters["mcpServers"] as JsonArray), cwd)
-                .ConfigureAwait(false);
+            await mounter(sessionId, servers, cwd).ConfigureAwait(false);
         }
         catch (AcpMcpConfigException error)
         {
             throw AcpProtocolError.InvalidParams(error.Message);
+        }
+    }
+
+    /// <summary>§1074：释放并移出会话模块持有的代理句柄；没有记录时是空操作。</summary>
+    private static async Task DisposeOwnedAsync(
+        ConcurrentDictionary<string, AcpSession> ownedSessions,
+        string sessionId)
+    {
+        if (ownedSessions.TryRemove(sessionId, out var owned))
+        {
+            await owned.DisposeAsync().ConfigureAwait(false);
         }
     }
 

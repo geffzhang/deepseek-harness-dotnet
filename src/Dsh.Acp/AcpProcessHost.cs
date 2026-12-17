@@ -182,6 +182,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="CancellationDone">上游 cancellationDone.promise：取消完成信号；缺席时读取消完成门的 Done。</param>
 /// <param name="AgentCreator">§1071 新建会话时接收 profile agentOptions 的宿主工厂接缝；缺席时跳过。</param>
 /// <param name="AgentResumer">§1071 恢复会话时接收同一份 agentOptions 的宿主工厂接缝；缺席时跳过。</param>
+/// <param name="McpPlugin">§1074 组合期把声明的 MCP 服务挂到 agent 作用域的宿主端点；缺席时只做声明校验。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
@@ -197,4 +198,5 @@ public sealed record AcpProcessHostOptions(
     Func<string, bool>? IsCancelled = null,
     Func<string, Task>? CancellationDone = null,
     AcpAgentCreator? AgentCreator = null,
-    AcpAgentResumer? AgentResumer = null);
+    AcpAgentResumer? AgentResumer = null,
+    AcpMcpPlugin? McpPlugin = null);

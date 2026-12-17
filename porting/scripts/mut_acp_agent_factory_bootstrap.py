@@ -1,6 +1,6 @@
 r"""§1072 定向变异：生产 acp 入口装真 agent-loop 工厂并接 create/resume。
 
-判据：Dsh.Acp.Tests 485 条中的 3 条 §1072 判据。
+判据：Dsh.Acp.Tests 493 条中的 3 条 §1072 判据。
 
   T_CREATE  CliHostSessionNewCreatesAgentThroughTheRealFactory
   T_WIRE    WireFactoryResumerReachesTheRealAgentLoop
@@ -28,6 +28,7 @@ from pathlib import Path
 REPO = Path("E:/GitHub/deepseek-harness-dotnet")
 BOOTSTRAP = REPO / "src/Dsh.AgentLoop/AgentFactoryBootstrap.cs"
 CLIHOST = REPO / "src/Dsh.Acp/AcpCliHost.cs"
+SESSION = REPO / "src/Dsh.Acp/AcpSession.cs"
 PROJECT = REPO / "test/Dsh.Acp.Tests/Dsh.Acp.Tests.csproj"
 
 T_CREATE = "AcpCliHostTests.CliHostSessionNewCreatesAgentThroughTheRealFactory"
@@ -39,27 +40,59 @@ BOOT_AGENTLOOP_OFF = "        return null; // mutated: no agent-loop factory"
 BOOT_TOOLS = "            await ctx.Plugin(ToolRuntime.Plugin).AwaitAsync().ConfigureAwait(false);"
 BOOT_TOOLS_OFF = "            _ = 0; // mutated: skip tools readiness gate"
 
-# C/D：让真工厂调用点变成 no-op（运行时恒真早退，避免 CS0162）。
-CREATE_CALL = "                _ = await agents.CreateAsync(\n                    ctx,"
-CREATE_CALL_OFF = "                if (DateTime.UtcNow.Ticks > 0) return; // mutated: create is a no-op\n                _ = await agents.CreateAsync(\n                    ctx,"
-RESUME_CALL = "                _ = await agents.ResumeAsync(\n                    ctx,"
-RESUME_CALL_OFF = "                if (DateTime.UtcNow.Ticks > 0) return; // mutated: resume is a no-op\n                _ = await agents.ResumeAsync(\n                    ctx,"
+# C/D：§1074 起委托经 AcpSession 组合；变异成不组合的 null 会话（不放行创建，避免 CS0162）。
+CREATE_CALL = (
+    "            AgentCreator = options.AgentCreator ?? (async (sessionId, cwd, agentOptions, mcpServers) =>\n"
+    "                await AcpSession.CreateAsync(\n"
+    "                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin)\n"
+    "                    .ConfigureAwait(false)),"
+)
+CREATE_CALL_OFF = (
+    "            AgentCreator = options.AgentCreator ?? (static (_, _, _, _) =>\n"
+    "                Task.FromResult<AcpSession?>(null)),"
+)
+RESUME_CALL = (
+    "            AgentResumer = options.AgentResumer ?? (async (sessionId, cwd, agentOptions, mcpServers) =>\n"
+    "                await AcpSession.ResumeAsync(\n"
+    "                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin)\n"
+    "                    .ConfigureAwait(false)),"
+)
+RESUME_CALL_OFF = (
+    "            AgentResumer = options.AgentResumer ?? (static (_, _, _, _) =>\n"
+    "                Task.FromResult<AcpSession?>(null)),"
+)
 
 CREATE_OPTIONS = (
-    "                        Meta = new SessionCreationMeta { Cwd = cwd },\n"
-    "                        AgentOptions = agentOptions,"
+    "                Meta = new SessionCreationMeta { Cwd = cwd },\n"
+    "                AgentOptions = agentOptions,"
 )
 CREATE_OPTIONS_EMPTY = (
-    "                        Meta = new SessionCreationMeta { Cwd = cwd },\n"
-    "                        AgentOptions = new Dsh.AgentLoop.AgentOptions(),"
+    "                Meta = new SessionCreationMeta { Cwd = cwd },\n"
+    "                AgentOptions = new Dsh.AgentLoop.AgentOptions(),"
 )
 
+EXTRA_NEW = {
+    "AcpCliHostTests.CliHostSessionNewMountsDeclaredMcpServerInsideAgentSetup",
+    "AcpCliHostTests.CliHostSessionNewRejectsInvalidMcpDeclarationWithoutPublishingAnAgent",
+    "AcpCliHostTests.FactorySetupInstallsProfileSelectionIntoAgentScope",
+    "AcpCliHostTests.FactorySetupLeavesRequestUntouchedWithoutARoute",
+}
+EXTRA_SESSION = {
+    "AcpSessionTests.CreateMountsDeclaredMcpServerIntoAgentScopeBeforePublish",
+    "AcpSessionTests.CreateRejectsInvalidMcpDeclarationWithoutPublishingAnAgent",
+    "AcpSessionTests.DisposeReleasesTheOwnedAgentAndOwnsOnlyThatInstance",
+}
+
 MUTATIONS = [
-    ("M1072-A", BOOTSTRAP, BOOT_AGENTLOOP, BOOT_AGENTLOOP_OFF, {T_CREATE, T_WIRE}),
-    ("M1072-B", BOOTSTRAP, BOOT_TOOLS, BOOT_TOOLS_OFF, {T_CREATE, T_WIRE}),
-    ("M1072-C", CLIHOST, CREATE_CALL, CREATE_CALL_OFF, {T_CREATE}),
+    ("M1072-A", BOOTSTRAP, BOOT_AGENTLOOP, BOOT_AGENTLOOP_OFF, {T_CREATE, T_WIRE} | EXTRA_NEW | EXTRA_SESSION | {
+        "AcpCliHostTests.CliHostSessionCloseDisposesTheOwnedAgent",
+    }),
+    ("M1072-B", BOOTSTRAP, BOOT_TOOLS, BOOT_TOOLS_OFF, {T_CREATE, T_WIRE} | EXTRA_NEW | EXTRA_SESSION | {
+        "AcpCliHostTests.CliHostSessionCloseDisposesTheOwnedAgent",
+    }),
+    ("M1072-C", CLIHOST, CREATE_CALL, CREATE_CALL_OFF, {T_CREATE} | EXTRA_NEW),
     ("M1072-D", CLIHOST, RESUME_CALL, RESUME_CALL_OFF, {T_WIRE}),
-    ("M1072-E", CLIHOST, CREATE_OPTIONS, CREATE_OPTIONS_EMPTY, {T_CREATE}),
+    ("M1072-E", SESSION, CREATE_OPTIONS, CREATE_OPTIONS_EMPTY, {T_CREATE}),
 ]
 
 FAIL_RE = re.compile(r"失败\s+Dsh\.Acp\.Tests\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)")
@@ -150,7 +183,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*485", output) is not None
+        and re.search(r"总计:\s*493", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

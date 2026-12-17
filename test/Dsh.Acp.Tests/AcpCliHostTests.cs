@@ -162,7 +162,7 @@ public sealed class AcpCliHostTests
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => wired.AgentResumer!("resume-real", Path.GetTempPath(),
-                new Dsh.AgentLoop.AgentOptions()));
+                new Dsh.AgentLoop.AgentOptions(), []));
         Assert.Contains("session persistence is not configured", error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("not implemented", error.Message, StringComparison.Ordinal);
         await ctx.Fiber.DisposeAsync();
@@ -208,7 +208,7 @@ public sealed class AcpCliHostTests
             var wired = AcpCliHost.WireFactory(
                 new AcpProcessHostOptions(), ctx, agents);
             await wired.AgentCreator!("setup-scope", Path.GetTempPath(),
-                new Dsh.AgentLoop.AgentOptions { Provider = "chosen-provider", Model = "chosen-model" });
+                new Dsh.AgentLoop.AgentOptions { Provider = "chosen-provider", Model = "chosen-model" }, []);
 
             var agent = agents.Get(new SessionId("setup-scope"));
             Assert.NotNull(agent);
@@ -237,7 +237,7 @@ public sealed class AcpCliHostTests
             var wired = AcpCliHost.WireFactory(
                 new AcpProcessHostOptions(), ctx, agents);
             await wired.AgentCreator!("no-route", Path.GetTempPath(),
-                new Dsh.AgentLoop.AgentOptions());
+                new Dsh.AgentLoop.AgentOptions(), []);
 
             var agent = agents.Get(new SessionId("no-route"));
             Assert.NotNull(agent);
@@ -265,4 +265,148 @@ public sealed class AcpCliHostTests
             1, 0, CancellationToken.None, () => Task.FromResult(seed));
     }
 
+    /// <summary>
+    /// §1074：生产开关打开时，session/new 声明的 MCP 服务在工厂 setup 里挂到 agent 作用域——
+    /// 宿主端点拿到的 ctx 就是该会话代理的 Ctx，配置是已校验的 stdio 客户端配置。
+    /// </summary>
+    [Fact]
+    public async Task CliHostSessionNewMountsDeclaredMcpServerInsideAgentSetup()
+    {
+        var ctx = new Context();
+        var cwd = Path.GetTempPath();
+        Context? mountedCtx = null;
+        AcpMcpClientConfig? mountedConfig = null;
+        var profile = AcpProfileConfig.Create(provider: "mcp-provider", model: "mcp-model");
+        var request = "{\"jsonrpc\":\"2.0\",\"id\":\"new-mcp\",\"method\":\"session/new\","
+            + "\"params\":{\"cwd\":" + System.Text.Json.JsonSerializer.Serialize(cwd)
+            + ",\"mcpServers\":[{\"name\":\"fixture\",\"command\":"
+            + System.Text.Json.JsonSerializer.Serialize(Environment.ProcessPath!)
+            + ",\"args\":[\"server.js\"]}]}}\n";
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(request));
+        using var output = new MemoryStream();
+        try
+        {
+            var code = await AcpCliHost.RunAsync(
+                ctx,
+                input,
+                output,
+                new AcpProcessHostOptions(
+                    ProfileConfig: profile,
+                    McpPlugin: (agentCtx, config) =>
+                    {
+                        mountedCtx = agentCtx;
+                        mountedConfig = config;
+                        return default;
+                    }),
+                installAgentFactory: true).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(0, code);
+
+            var response = Frames(output.ToArray()).FirstOrDefault(frame =>
+                frame["id"]?.GetValue<string>() == "new-mcp");
+            Assert.NotNull(response);
+            var sessionId = response!["result"]!["sessionId"]!.GetValue<string>();
+
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var agent = agents.Get(new SessionId(sessionId));
+            Assert.NotNull(agent);
+            Assert.Same(agent!.Ctx, mountedCtx);
+            var stdio = Assert.IsType<AcpMcpStdioConfig>(mountedConfig);
+            Assert.Equal("fixture", stdio.ServerName);
+            Assert.Equal(Environment.ProcessPath, stdio.Command);
+            Assert.Equal("server.js", Assert.Single(stdio.Args));
+            Assert.Equal(cwd, stdio.Cwd);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1074：不合法的 MCP 声明在组合期 setup 里被拒，session/new 报协议 invalid params，
+    /// 并且一个代理都不发布（装配失败先回滚，不留半建代理）。
+    /// </summary>
+    [Fact]
+    public async Task CliHostSessionNewRejectsInvalidMcpDeclarationWithoutPublishingAnAgent()
+    {
+        var ctx = new Context();
+        var cwd = Path.GetTempPath();
+        var profile = AcpProfileConfig.Create(provider: "mcp-provider", model: "mcp-model");
+        var request = "{\"jsonrpc\":\"2.0\",\"id\":\"new-bad-mcp\",\"method\":\"session/new\","
+            + "\"params\":{\"cwd\":" + System.Text.Json.JsonSerializer.Serialize(cwd)
+            + ",\"mcpServers\":[{\"name\":\"fixture\",\"command\":\"relative.js\",\"args\":[]}]}}\n";
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(request));
+        using var output = new MemoryStream();
+        try
+        {
+            var code = await AcpCliHost.RunAsync(
+                ctx,
+                input,
+                output,
+                new AcpProcessHostOptions(ProfileConfig: profile),
+                installAgentFactory: true).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(0, code);
+
+            var response = Frames(output.ToArray()).FirstOrDefault(frame =>
+                frame["id"]?.GetValue<string>() == "new-bad-mcp");
+            Assert.NotNull(response);
+            Assert.Equal(-32602, response!["error"]!["code"]!.GetValue<int>());
+            Assert.Contains(
+                "command must be an absolute path",
+                response["error"]!["message"]!.GetValue<string>(),
+                StringComparison.Ordinal);
+
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            Assert.Empty(agents.List());
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1074：session/close 释放会话模块持有的代理句柄——关闭后注册表里不再有这个代理
+    /// （同一条 session/new 不 close 时活代理仍在，见 §1072 判据）。
+    /// 这是上游 <c>AcpSession.close</c> 里 <c>disposeAgent()</c> 那一格。
+    /// </summary>
+    [Fact]
+    public async Task CliHostSessionCloseDisposesTheOwnedAgent()
+    {
+        var ctx = new Context();
+        var cwd = Path.GetTempPath();
+        var profile = AcpProfileConfig.Create(provider: "close-provider", model: "close-model");
+        var request = "{\"jsonrpc\":\"2.0\",\"id\":\"new-close\",\"method\":\"session/new\","
+            + "\"params\":{\"cwd\":" + System.Text.Json.JsonSerializer.Serialize(cwd) + "}}\n"
+            + "{\"jsonrpc\":\"2.0\",\"id\":\"close-it\",\"method\":\"session/close\","
+            + "\"params\":{\"sessionId\":\"sess_000001\"}}\n";
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(request));
+        using var output = new MemoryStream();
+        try
+        {
+            var code = await AcpCliHost.RunAsync(
+                ctx,
+                input,
+                output,
+                new AcpProcessHostOptions(ProfileConfig: profile),
+                installAgentFactory: true).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(0, code);
+
+            var frames = Frames(output.ToArray());
+            var created = frames.FirstOrDefault(frame => frame["id"]?.GetValue<string>() == "new-close");
+            Assert.NotNull(created);
+            Assert.Equal("sess_000001", created!["result"]!["sessionId"]!.GetValue<string>());
+            var closed = frames.FirstOrDefault(frame => frame["id"]?.GetValue<string>() == "close-it");
+            Assert.NotNull(closed);
+            Assert.NotNull(closed!["result"]);
+
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            Assert.Null(agents.Get(new SessionId("sess_000001")));
+            Assert.Empty(agents.List());
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
 }

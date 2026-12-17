@@ -85,89 +85,27 @@ public static class AcpCliHost
     }
 
     /// <summary>
-    /// 把 §1071 的两个工厂调用点默认接到真工厂；调用方已显式给的委托优先，不被覆盖。
+    /// 把 §1071 的两个工厂调用点默认接到真工厂（§1074 起经 <see cref="AcpSession"/> 组合并接管句柄）；
+    /// 调用方已显式给的委托优先，不被覆盖。
     /// </summary>
-    /// <remarks>公开给判据直接观察接线后果（resume 端到端受 close 不撤活代理的 gate 阻挡）。</remarks>
+    /// <remarks>公开给判据直接观察接线后果。</remarks>
     public static AcpProcessHostOptions WireFactory(
         AcpProcessHostOptions? options,
         Context ctx,
         AgentRegistry agents)
     {
         options ??= new AcpProcessHostOptions();
+        var mcpPlugin = options.McpPlugin;
         return options with
         {
-            AgentCreator = options.AgentCreator ?? (async (sessionId, cwd, agentOptions) =>
-            {
-                _ = await agents.CreateAsync(
-                    ctx,
-                    new CreateAgentOptions
-                    {
-                        SessionId = new SessionId(sessionId),
-                        Meta = new SessionCreationMeta { Cwd = cwd },
-                        AgentOptions = agentOptions,
-                        Setup = SelectionSetup(agentOptions),
-                    }).ConfigureAwait(false);
-            }),
-            AgentResumer = options.AgentResumer ?? (async (sessionId, cwd, agentOptions) =>
-            {
-                _ = await agents.ResumeAsync(
-                    ctx,
-                    new ResumeAgentOptions
-                    {
-                        ResumeSessionId = new SessionId(sessionId),
-                        AgentOptions = agentOptions,
-                        Setup = SelectionSetup(agentOptions),
-                    }).ConfigureAwait(false);
-            }),
-        };
-    }
-
-    /// <summary>
-    /// §1073：上游 <c>AcpSession.create/resume</c> 的工厂 <c>setup</c> 回调里
-    /// <c>modelControl.install(agentCtx)</c> 一格——在 agent 的两个 id 发布<b>之前</b>把选择装进
-    /// agent 作用域，使该会话的提示词装配写 provider/model 变量、请求改写走所选路由。
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// 上游装的是会话级可变选择（<c>set_config</c> 之后下一次请求跟着换路由）。本仓按最小真接
-    /// 一刀只装 profile 投影出的初始选择：它由 agentOptions 构造，装配那一刻快照进
-    /// <see cref="ModelSelectionRef.Assembled"/>，于是"初始路由进 agent 作用域"这条可观察后果成立。
-    /// 会话级的后续可变联动仍由宿主 <c>AcpModelControl</c> 那条线负责，不在本格。
-    /// </para>
-    /// <para>
-    /// install 句柄挂到 agentCtx 的 effect 上，随 agent 拆除幂等释放；与 <c>ModelSelectionInstaller</c>
-    /// 内部三个监听器同寿命，不重复释放。
-    /// </para>
-    /// </remarks>
-    private static AgentSetup? SelectionSetup(AgentOptions? agentOptions)
-    {
-        if (agentOptions is null
-            || agentOptions.Provider is null
-            || agentOptions.Model is null)
-        {
-            return null;
-        }
-
-        var selection = new ModelSelectionRef
-        {
-            Current = new ModelSelection
-            {
-                Provider = agentOptions.Provider,
-                Model = agentOptions.Model,
-                ReasoningEffort = agentOptions.ReasoningEffort,
-            },
-        };
-        return (agentCtx, _agent) =>
-        {
-            var installed = ModelSelectionInstaller.Install(agentCtx, selection);
-            _ = agentCtx.Effect(
-                () => new Effect.Disposer(() =>
-                {
-                    installed.Dispose();
-                    return ValueTask.CompletedTask;
-                }),
-                "acp.selection.setup");
-            return Task.FromResult<IAgentSetupCommit?>(null);
+            AgentCreator = options.AgentCreator ?? (async (sessionId, cwd, agentOptions, mcpServers) =>
+                await AcpSession.CreateAsync(
+                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin)
+                    .ConfigureAwait(false)),
+            AgentResumer = options.AgentResumer ?? (async (sessionId, cwd, agentOptions, mcpServers) =>
+                await AcpSession.ResumeAsync(
+                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin)
+                    .ConfigureAwait(false)),
         };
     }
 

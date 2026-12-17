@@ -59766,3 +59766,12 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据 +2：`FactorySetupInstallsProfileSelectionIntoAgentScope`、`FactorySetupLeavesRequestUntouchedWithoutARoute`；`Dsh.Acp.Tests` 483 → 485。
 - 变异：新建 `mut_acp_agent_factory_setup.py` 3 条 ALL DISCRIMINATING；33 个既有脚本基线 483→485，总数 33→34。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:02:04）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 单独 41/41。逐工程全量可比口径 **72 个有汇总工程 10784 通过 / 14 跳过 / 0 失败（总 10798）**，较 §1072（10782/14/0，总 10796）净增 2 = 本刀两条判据；原始 77 工程（73 个有汇总）10825/14/0（总 10839）。
 - 下一刀候选：会话级可变选择合一（set_config 改选后下一次请求换路由，把 `AcpModelControl.Selection` 与装进 agentCtx 的 `ModelSelectionRef` 接成同一个）、MCP mount 进 setup、`AcpSession` 类本体/install() 全量、Native AOT 真发布。§1038/§1039 桌面仍 PENDING。
+
+
+## §1074 MCP mount 进组合期 setup ＋ AcpSession 类本体（2026-12-17）
+
+- 承接 §1073，按用户要求把上游 `AcpSession.create/resume` setup 回调第二格 `await mountAcpMcpServers(agentCtx, mcpServers, cwd)` 接入，并落地会话模块 `AcpSession` 类最小本体（持有 `AgentHandle`，`owns(agent)`/`disposeAgent()`，`session/close` 释放）。
+- 落点：新建 `src/Dsh.Acp/AcpSession.cs`（`AcpMcpPlugin` 宿主端点委托、`ComposeSetup` 两格合一、`CreateAsync`/`ResumeAsync`、`Owns`/`DisposeAsync`）；`AcpAgentCreator`/`AcpAgentResumer` 签名加 `mcpServers` 并返回 `Task<AcpSession?>`；`AcpCliHost.WireFactory` 改接 `AcpSession`；`AcpProcessHostOptions` 加 `McpPlugin`；`AcpBridgeHandlers` 用 `ownedSessions` 登记并在 close/回滚释放，new/resume 解析并转交 `mcpServers`。
+- 判据 +8（`Dsh.Acp.Tests` 485 → 493）：`AcpSessionTests` 4、`AcpCliHostTests` 3、`AcpProcessHostTests` 1。
+- 变异：新建 `mut_acp_mcp_setup.py` 7 条 ALL DISCRIMINATING；34 个既有脚本基线 485→493，总数 34→35；4 个迁移锚点脚本按实测补 collateral。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:02:36）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 单独 41/41。逐工程全量可比口径 **72 个有汇总工程 10792 通过 / 14 跳过 / 0 失败（总 10806）**，较 §1073（10784/14/0，总 10798）净增 8 = 本刀八条判据；原始 77 工程（73 个有汇总）10833/14/0（总 10847）。
+- 下一刀候选：`dsh-mcp-client` 真实客户端挂载（stdio/HTTP 传输本体，补真实 MCP 客户端消费 `AcpMcpPlugin` 接缝）、会话级可变选择合一（`AcpModelControl.Selection` 与装进 agentCtx 的 `ModelSelectionRef` 接成同一个）、`AcpSession` 其余方法面（`configOptions`/`setConfig`/`close` 编排/事件回调）全量、base bundle 90+ 插件整表、Native AOT 真发布（缺 `advapi32.lib`）。§1038/§1039 桌面仍 PENDING。

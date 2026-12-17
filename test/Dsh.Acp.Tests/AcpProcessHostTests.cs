@@ -2624,10 +2624,10 @@ public sealed class AcpProcessHostTests
         var cwd = Path.GetTempPath();
         var profile = AcpProfileConfig.Create(provider: "handoff-provider", model: "handoff-model");
         (string SessionId, string Cwd, Dsh.AgentLoop.AgentOptions? Options)? seen = null;
-        AcpAgentCreator creator = (sid, realCwd, options) =>
+        AcpAgentCreator creator = (sid, realCwd, options, _) =>
         {
             seen = (sid, realCwd, options);
-            return Task.CompletedTask;
+            return Task.FromResult<AcpSession?>(null);
         };
         using var input = new ChunkedInputStream();
         using var output = new MemoryStream();
@@ -2658,6 +2658,56 @@ public sealed class AcpProcessHostTests
     }
 
     /// <summary>
+    /// §1074：session/new 把 wire 上解析出的 mcpServers 一并交给工厂调用点
+    /// （上游 AcpSession.create 的 options.mcpServers）；工厂在时声明只走工厂 setup，
+    /// 不再另走 handler 侧的直接挂载接缝。
+    /// </summary>
+    [Fact]
+    public async Task SessionNewHandsParsedMcpServersToCreator()
+    {
+        var ctx = MakeContext();
+        var cwd = Path.GetTempPath();
+        IReadOnlyList<AcpMcpServer>? seen = null;
+        AcpAgentCreator creator = (_, _, _, mcpServers) =>
+        {
+            seen = mcpServers;
+            return Task.FromResult<AcpSession?>(null);
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ProfileConfig: AcpProfileConfig.Create(provider: "mcp-provider", model: "mcp-model"),
+            AgentCreator: creator));
+        try
+        {
+            input.Feed(Request("mcp-handoff", "session/new", new JsonObject
+            {
+                ["cwd"] = cwd,
+                ["mcpServers"] = new JsonArray(new JsonObject
+                {
+                    ["name"] = "fixture",
+                    ["command"] = Environment.ProcessPath,
+                    ["args"] = new JsonArray(JsonValue.Create("server.js")),
+                }),
+            }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var response = ById(Frames(output.ToArray()), "mcp-handoff");
+            Assert.NotNull(response);
+            var server = Assert.IsType<AcpMcpStdioServer>(Assert.Single(seen!));
+            Assert.Equal("fixture", server.Name);
+            Assert.Equal(Environment.ProcessPath, server.Command);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
     /// §1071：session/resume 把同一份 profile agentOptions 交给宿主 resume 工厂调用点。
     /// 工厂收到的是 profile 投影值，不是持久化头里的路由（那条走 modelControl）。
     /// </summary>
@@ -2668,10 +2718,10 @@ public sealed class AcpProcessHostTests
         var cwd = Path.GetTempPath();
         var profile = AcpProfileConfig.Create(provider: "resume-provider", model: "resume-model");
         (string SessionId, string Cwd, Dsh.AgentLoop.AgentOptions? Options)? seen = null;
-        AcpAgentResumer resumer = (sid, realCwd, options) =>
+        AcpAgentResumer resumer = (sid, realCwd, options, _) =>
         {
             seen = (sid, realCwd, options);
-            return Task.CompletedTask;
+            return Task.FromResult<AcpSession?>(null);
         };
         using var input = new ChunkedInputStream();
         using var output = new MemoryStream();
@@ -2720,10 +2770,10 @@ public sealed class AcpProcessHostTests
         var ctx = MakeContext();
         var noRoute = new AcpProfileConfig(100, AcpProfileConfig.UpstreamPersonaPrefix, null, null);
         Dsh.AgentLoop.AgentOptions? seen = null;
-        AcpAgentCreator creator = (_, _, options) =>
+        AcpAgentCreator creator = (_, _, options, _) =>
         {
             seen = options;
-            return Task.CompletedTask;
+            return Task.FromResult<AcpSession?>(null);
         };
         using var input = new ChunkedInputStream();
         using var output = new MemoryStream();
@@ -2759,10 +2809,10 @@ public sealed class AcpProcessHostTests
         var emptyRoute = new AcpProfileConfig(
             100, AcpProfileConfig.UpstreamPersonaPrefix, string.Empty, string.Empty);
         Dsh.AgentLoop.AgentOptions? seen = null;
-        AcpAgentCreator creator = (_, _, options) =>
+        AcpAgentCreator creator = (_, _, options, _) =>
         {
             seen = options;
-            return Task.CompletedTask;
+            return Task.FromResult<AcpSession?>(null);
         };
         using var input = new ChunkedInputStream();
         using var output = new MemoryStream();

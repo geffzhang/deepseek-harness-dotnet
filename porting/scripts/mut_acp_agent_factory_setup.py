@@ -1,6 +1,6 @@
 r"""§1073 定向变异：acp 工厂 create/resume 的组合期 setup 把选择装进 agent 作用域。
 
-判据：Dsh.Acp.Tests 485 条中的 2 条 §1073 判据。
+判据：Dsh.Acp.Tests 493 条中的 2 条 §1073 判据。
 
   T_SCOPE  AcpCliHostTests.FactorySetupInstallsProfileSelectionIntoAgentScope
   T_NONE   AcpCliHostTests.FactorySetupLeavesRequestUntouchedWithoutARoute
@@ -23,20 +23,20 @@ import sys
 from pathlib import Path
 
 REPO = Path("E:/GitHub/deepseek-harness-dotnet")
-CLIHOST = REPO / "src/Dsh.Acp/AcpCliHost.cs"
+SESSION = REPO / "src/Dsh.Acp/AcpSession.cs"
 PROJECT = REPO / "test/Dsh.Acp.Tests/Dsh.Acp.Tests.csproj"
 
 T_SCOPE = "AcpCliHostTests.FactorySetupInstallsProfileSelectionIntoAgentScope"
 T_NONE = "AcpCliHostTests.FactorySetupLeavesRequestUntouchedWithoutARoute"
 
 CREATE_SETUP = (
-    "                        Meta = new SessionCreationMeta { Cwd = cwd },\n"
-    "                        AgentOptions = agentOptions,\n"
-    "                        Setup = SelectionSetup(agentOptions),"
+    "                Meta = new SessionCreationMeta { Cwd = cwd },\n"
+    "                AgentOptions = agentOptions,\n"
+    "                Setup = ComposeSetup(agentOptions, mcpServers, cwd, mcpPlugin),"
 )
 CREATE_SETUP_OFF = (
-    "                        Meta = new SessionCreationMeta { Cwd = cwd },\n"
-    "                        AgentOptions = agentOptions,"
+    "                Meta = new SessionCreationMeta { Cwd = cwd },\n"
+    "                AgentOptions = agentOptions,"
 )
 
 GUARD = "        if (agentOptions is null\n            || agentOptions.Provider is null\n            || agentOptions.Model is null)"
@@ -51,9 +51,18 @@ INSTALL = "            var installed = ModelSelectionInstaller.Install(agentCtx,
 INSTALL_OFF = "            var installed = ModelSelectionInstaller.Install(new Context(), selection);"
 
 MUTATIONS = [
-    ("M1073-A", CLIHOST, CREATE_SETUP, CREATE_SETUP_OFF, {T_SCOPE}),
-    ("M1073-B", CLIHOST, GUARD, GUARD_OFF, {T_SCOPE}),
-    ("M1073-C", CLIHOST, INSTALL, INSTALL_OFF, {T_SCOPE}),
+    ("M1073-A", SESSION, CREATE_SETUP, CREATE_SETUP_OFF, {
+        T_SCOPE,
+        "AcpCliHostTests.CliHostSessionNewMountsDeclaredMcpServerInsideAgentSetup",
+        "AcpCliHostTests.CliHostSessionNewRejectsInvalidMcpDeclarationWithoutPublishingAnAgent",
+        "AcpSessionTests.CreateMountsDeclaredMcpServerIntoAgentScopeBeforePublish",
+        "AcpSessionTests.CreateRejectsInvalidMcpDeclarationWithoutPublishingAnAgent",
+    }),
+    ("M1073-B", SESSION, GUARD, GUARD_OFF, {
+        T_SCOPE,
+        "AcpSessionTests.ComposeSetupIsAbsentOnlyWhenBothRouteAndServersAreAbsent",
+    }),
+    ("M1073-C", SESSION, INSTALL, INSTALL_OFF, {T_SCOPE}),
 ]
 
 FAIL_RE = re.compile(r"失败\s+Dsh\.Acp\.Tests\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)")
@@ -144,7 +153,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*485", output) is not None
+        and re.search(r"总计:\s*493", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:
