@@ -206,6 +206,14 @@ public sealed class AcpModelControl
     /// <summary>供 Agent 请求装配消费的可变选择视图（上游 <c>selection</c>）。</summary>
     public AcpSelectionView Selection { get; }
 
+    /// <summary>不含回合覆盖的当前选择；未钉住时以装进作用域的 ref 为唯一真源。</summary>
+    /// <remarks>
+    /// §1076：恢复组合期会把日志里恢复出的路由写进共享的 <see cref="SelectionRef"/>；
+    /// 若这里仍只读私有 <c>_selected</c>，配置投影与下一次 <c>set</c> 会继续看见旧路由。
+    /// 未钉住时读 ref 把两处并成一份；钉住期间仍读钉住之前的 selected，释放时写回 ref。
+    /// </remarks>
+    private ModelSelection? Selected => _turnSelection is null ? _selection.Current : _selected;
+
     /// <summary>
     /// 装进 agent 作用域的那一份可变选择（上游 <c>install(agentCtx)</c> 装的就是
     /// <c>selection</c> 本体）：其 <see cref="ModelSelectionRef.Current"/> 始终是
@@ -222,6 +230,11 @@ public sealed class AcpModelControl
     public void PinTurn(int turn, ModelSelection selection)
     {
         ArgumentNullException.ThrowIfNull(selection);
+        if (_turnSelection is null)
+        {
+            _selected = _selection.Current;
+        }
+
         _turnSelection = new AcpPinnedTurn(turn, selection with { });
         _selection.Current = _turnSelection.Selection;
     }
@@ -249,7 +262,7 @@ public sealed class AcpModelControl
 
     /// <summary>取一份与内部状态脱钩的选择副本；无路由时返回 <see langword="null"/>。</summary>
     /// <returns>独立的 <see cref="ModelSelection"/> 副本。</returns>
-    public ModelSelection? Snapshot() => _selected is null ? null : _selected with { };
+    public ModelSelection? Snapshot() => Selected is { } selected ? selected with { } : null;
 
     /// <summary>投影当前全部标准配置选项。</summary>
     /// <returns>model 选项，以及精确路由声明了推理强度时的 reasoning 选项。</returns>
@@ -276,7 +289,7 @@ public sealed class AcpModelControl
             throw new AcpModelConfigException($"{configId} requires a select value");
         }
 
-        var current = _selected;
+        var current = Selected;
         if (current is null)
         {
             throw new AcpModelConfigException("this session has no model selection");
@@ -339,7 +352,7 @@ public sealed class AcpModelControl
 
     private async Task<AcpConfigState> StateAsync()
     {
-        var selected = _selected;
+        var selected = Selected;
         if (selected is null)
         {
             return new AcpConfigState([], []);

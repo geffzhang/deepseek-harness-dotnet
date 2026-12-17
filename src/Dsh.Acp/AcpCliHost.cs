@@ -38,12 +38,18 @@ public static class AcpCliHost
     /// <see cref="AgentRegistry.ResumeAsync"/>。缺省 false 保持薄入口只装两个必需服务；
     /// 判据与生产 profile 各自显式打开。
     /// </param>
+    /// <param name="sessionsRoot">
+    /// §1076：会话持久化根目录（上游 base bundle 的 <c>session-persistence-jsonl</c> 一行，
+    /// <c>root: dshHomePath('sessions')</c>）；随 <paramref name="installAgentFactory"/> 一起
+    /// 装进最小链。省略时不装持久化后端（resume 仍明确报未配置）。
+    /// </param>
     public static async Task<int> RunAsync(
         Context? context = null,
         Stream? input = null,
         Stream? output = null,
         AcpProcessHostOptions? options = null,
-        bool installAgentFactory = false)
+        bool installAgentFactory = false,
+        string? sessionsRoot = null)
     {
         var ownsContext = context is null;
         var ctx = context ?? new Context();
@@ -54,7 +60,7 @@ public static class AcpCliHost
 
             if (installAgentFactory)
             {
-                factoryFiber = await AgentFactoryBootstrap.InstallAsync(ctx).ConfigureAwait(false);
+                factoryFiber = await AgentFactoryBootstrap.InstallAsync(ctx, sessionsRoot).ConfigureAwait(false);
                 var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)
                     ?? throw new InvalidOperationException("agent factory bootstrap did not register the agents service");
                 options = WireFactory(options, ctx, agents);

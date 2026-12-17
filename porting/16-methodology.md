@@ -3946,3 +3946,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 3. **默认工厂要按 sessionId 缓存**：上游每个 AcpSession 持自己的 modelControl；本仓 `AcpProcessHost` 默认工厂原为 `_ => new AcpModelControl(catalog, initial)`，每次调用产出新实例 ⇒ handler 交给工厂的 ref 与后续 `set_config_option` 改的是两份。改 `ConcurrentDictionary<string, AcpModelControl>` 的 `GetOrAdd`；变异 H（每次 new）与 I（全局单例）分别被同会话换路由判据与跨会话隔离判据抓到，两条判据都要在。
 4. **委托签名第 5 参必然迁锚点**：`AcpAgentCreator`/`AcpAgentResumer` 加 `ModelSelectionRef? selection = null` 后，`bootstrap`/`setup`/`options_factory`/`mcp_setup` 四个活跃脚本锚点失效——`SelectionSetup` 的 GUARD/INSTALL 行迁到新签名 `SelectionSetup(agentOptions, selection)` 形态；另外 9 个公共落点脚本因新 7 条判据落在 new/resume/set_config 路径产生同因 collateral，按实测补 expected 后单独复跑，别把 rc=0 但未打印 `ALL DISCRIMINATING` 的日志当绿（两套打印格式：`RED=.. ALL DISCRIMINATING problems=0` 需 grep 非行首）。
 5. **静态筛查跳过要单列**：36 个脚本里 6 个（provider_model_capability/session_update/subagent_drain/topology_wire/transport_disconnect/usage_update）静态确认无锚点涉及、按用户指示跳过（日志 `can't open file` rc=2 属预期），账本里单列「跳过 6」与「30 个全绿」两笔，不混写为 36 全绿。
+
+
+### §1076 resume 端到端打通与判据收尾坑（2026-12-17）
+
+1. **resume 组合期要在 Setup 里读取日志头**：只把后端装进最小链不够——`AcpSession.ResumeAsync` 若不带 `Setup` 或不在 setup 回调里 `AcpSessionSelection.Restore(agent.Session.RequestHeader(), installed.Current)` 写回共享 ref，恢复出来的只是持久化层对象，agent 作用域与控制器拿到的还是兜底/旧路由；A–G 变异订的正是这条链的每一格。
+2. **`Selected` 是「未钉住时的当前选择」唯一真源**：`Snapshot`/`SetCoreAsync`/`StateAsync` 三处都改读 `_turnSelection is null ? _selection.Current : _selected`；`PinTurn` 只在 `_turnSelection is null` 时先快照 `_selection.Current`，否则重复钉住会把 `_selected` 覆成上一个钉住值、释放后回不到恢复路由（`AcpTurnOverrideTests.RepeatedPinsReplaceTheEarlierTurnOverride` 先红后定）。
+3. **测试 finally 的等待要有上限**：`CliHostCloseThenResumeRestoresFromTheRealBackend` 的 finally 原先直接 `await ctx.Fiber.DisposeAsync()`，在 `stream_jsonrpc` M242（不吐 End）下宿主收不了尾，整轮测试卡死成 TIMEOUT（属无效红）。改成 `WaitAsync(TimeSpan.FromSeconds(10))` 并吞 `TimeoutException` 后，该变异转有效红（判据自己断言失败）。
+4. **编译失败要先修再跑**：`ctx.Fiber.DisposeAsync()` 在该上下文解析到 `Task`（不是 `ValueTask`），`.AsTask()` 不存在（CS1061）——一次编辑把后续 3 个脚本变成整批 BUILD-FAIL/restore_ok=False，白跑 5 分钟；`Fiber.cs` 里有两个 `DisposeAsync`（`ValueTask` 与 `Task`）重载，看类型再写。
+5. **按需重跑要留「跳过」账**：36 个既有脚本基线同步 500→502 后，按用户要求只跑必要子集；判定必要性的依据是「新判据走的路径」（冷恢复组合期 + 真 wire new/close/resume）+ 静态锚点唯一性检查（旧式严格相等脚本 + 新式 missed 子集脚本两套判定都要覆盖），跳过 13 个并在账本里与 23 个全绿分两笔记，不写成 36 全绿。
+6. **静态锚点检查脚本要兼容两套写法**：新式 5 元组 `(label, Path, old, new, expected)` 与旧式 4 元组 `(label, anchor, repl, expected)` 共用 `SOURCE`；函数式变异（delivery_drain/subagent_drain/topology_wire）无法静态判，需目视/实跑兜底。

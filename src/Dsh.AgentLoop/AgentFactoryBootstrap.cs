@@ -3,6 +3,8 @@ namespace Dsh.AgentLoop;
 using Dsh.Cordis;
 using Dsh.Llm;
 using Dsh.Session;
+using Dsh.Session.Persistence;
+using Dsh.Session.Persistence.Jsonl;
 using Dsh.Session.Projection;
 using Dsh.SystemPrompt;
 using Dsh.Tools;
@@ -42,8 +44,14 @@ public static class AgentFactoryBootstrap
 
     /// <summary>装最小链并激活 agent-loop 工厂；返回其生命周期 fiber。</summary>
     /// <param name="ctx">宿主上下文；<sessions>/<agents> 若已由调用方装好则复用。</param>
+    /// <param name="sessionsRoot">
+    /// §1076：会话持久化根目录（上游 base bundle 里 <c>session-persistence-jsonl</c> 那一行，
+    /// <c>root: dshHomePath('sessions')</c>）。给出且上下文里还没有 <c>sessionPersistence</c>
+    /// 时按真 JSONL 后端装一份，让 <see cref="AgentRegistry.ResumeAsync"/> 不再停在
+    /// "session persistence is not configured"；省略时保持原最小链（不装后端，resume 仍明确拒绝）。
+    /// </param>
     /// <returns>工厂 fiber；宿主卸载时 Dispose 它即可撤工厂、拆活代理。已装过则为 <see langword="null"/>。</returns>
-    public static async Task<Fiber?> InstallAsync(Context ctx)
+    public static async Task<Fiber?> InstallAsync(Context ctx, string? sessionsRoot = null)
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
@@ -79,6 +87,15 @@ public static class AgentFactoryBootstrap
         if (ctx.Get<ToolRuntime>(ToolRuntime.ServiceName, strict: false) is null)
         {
             await ctx.Plugin(ToolRuntime.Plugin).AwaitAsync().ConfigureAwait(false);
+        }
+
+        // §1076：上游 base bundle 的 session-persistence-jsonl 一行（root = 会话根）。
+        // 顺序在 agent-loop 之前：后端构造即挂上 session/event 的活写路由与拆除扫描，
+        // 晚于工厂会让先开的写句柄丢事件。上下文里已有后端（宿主自己装的）时不覆盖。
+        if (sessionsRoot is not null
+            && ctx.Get<SessionPersistence>(SessionPersistence.ServiceName, strict: false) is null)
+        {
+            _ = new JsonlSessionPersistence(ctx, new JsonlBackendConfig(sessionsRoot), new CatalogGenerationFormat());
         }
 
         return await ctx.Plugin(AgentLoop.Plugin, EmptyConfig).AwaitAsync().ConfigureAwait(false);

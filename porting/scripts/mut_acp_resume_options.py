@@ -47,7 +47,7 @@ GATE = "            AcpResumeRequestGate.Admit(registry, parameters, realPath, i
 GATE_OFF = "            // 变异 M260：不查 resume 入口门"
 
 MUTATIONS = [
-    ("M257", GUARD, GUARD_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T267", "T299", "T302", "T316", "T331", "T332", "T333", "T334", "T337", "T341", "T344", "T345", "T347", "T348", "T349", "T350", "T362", "T386", "T390", "T395", "T404" , "Dsh.Acp.Tests.AcpProcessHostTests.SessionResumeHandsProfileAgentOptionsToResumer", "Dsh.Acp.Tests.AcpProcessHostTests.SessionResumeHandsTheRestoredSelectionRefToResumer"}),
+    ("M257", GUARD, GUARD_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T267", "T299", "T302", "T316", "T331", "T332", "T333", "T334", "T337", "T341", "T344", "T345", "T347", "T348", "T349", "T350", "T362", "T386", "T390", "T395", "T404" , "Dsh.Acp.Tests.AcpProcessHostTests.SessionResumeHandsProfileAgentOptionsToResumer", "Dsh.Acp.Tests.AcpProcessHostTests.SessionResumeHandsTheRestoredSelectionRefToResumer", "Dsh.Acp.Tests.AcpResumeEndToEndTests.CliHostCloseThenResumeRestoresFromTheRealBackend" }),
     ("M258", CALL, CALL_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T267", "T331", "T332", "T333", "T344", "T347", "T348", "T350", "T358" }),
     ("M259", RESULT, RESULT_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T267", "T347", "T348", "T350" }),
     ("M260", GATE, GATE_OFF, { "T237", "T239", "T240", "T270", "T300", "T336", "T339", "T340", "T342", "T353", "T408" }),
@@ -128,7 +128,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*500\b", restore_output) is not None
+        and re.search(r"Total:\s*502\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

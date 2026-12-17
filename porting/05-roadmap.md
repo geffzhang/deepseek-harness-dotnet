@@ -59784,3 +59784,12 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据 +7（`Dsh.Acp.Tests` 493 → 500）：`AcpLiveSelectionTests` 2、`AcpTurnOverrideTests` 1、`AcpModelSetTests` 1、`AcpSessionTests` 1、`AcpProcessHostTests` 2。
 - 变异：新建 `mut_acp_live_selection.py` 10 条 ALL DISCRIMINATING；35 个既有脚本基线 493→500，总数 35→36；4 个迁移锚点脚本 + 9 个补同因 collateral 脚本（单独复跑）全绿，6 个静态判无关脚本按用户指示跳过。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:02:20）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 41/41。逐工程全量可比口径 **72 个有汇总工程 10799 通过 / 14 跳过 / 0 失败（总 10813）**（不含 Desktop.Tests），较 §1074（10792/14/0，总 10806）净增 7 = 本刀七条判据；原始 77 工程（73 个有汇总）10840/14/0（总 10854），其中 `Dsh.Desktop.Tests` 本轮直接跑满 41/41（上轮截断缺口 38 条一并补齐，45 = 7 + 38）。
 - 下一刀候选：`AcpSession` 其余方法面（`configOptions`/`setConfig`/`close` 编排/事件回调）全量、`dsh-mcp-client` 真实客户端挂载、base bundle 90+ 插件整表、Native AOT 真发布（缺 `advapi32.lib`）。§1038/§1039 桌面仍 PENDING。
+
+
+## §1076 resume 端到端打通（2026-12-17）
+
+- 把 `Dsh.Session.Persistence.Jsonl` 接进 `AgentFactoryBootstrap.InstallAsync(ctx, sessionsRoot)` 最小链（`ToolRuntime` 后 `AgentLoop.Plugin` 前），新增共享 `CatalogGenerationFormat`（`DesktopCatalogFormat` 改转发），`AcpCliHost.RunAsync`/`DshCli` 透传 `sessionsRoot = dshHome('sessions')`。
+- `AcpSession.ResumeAsync` 的组合期改为 `ComposeSetup(..., restoreSelectionFromSession: true)`：setup 里从 `agent.Session.RequestHeader()` 恢复选择写回共享 ref 再 `ModelSelectionInstaller.Install`；`AcpModelControl.Selected` 让未钉住时读 ref；`AcpBridgeRuntime`/`AcpProcessHost` 增 `closeFlusher` 在 close 时 `sessions.FlushAsync`。
+- 判据 +2（`Dsh.Acp.Tests` 500 → 502）：`AcpResumeEndToEndTests` 冷恢复 + 真 wire `new→close→resume`。
+- 变异：新建 `mut_acp_resume_end_to_end.py` 9 条 ALL DISCRIMINATING（J 移出不列）；36 个既有脚本基线 500→502；实际重跑 23 个（19 直接绿 + 4 补同因 collateral 复跑绿），跳过 13 个静态无关脚本。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:02:09）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 单跑 41/41（全量串行里的 Desktop.Tests 迭代在 testhost 卡住 3505s，终止后只回 28/28，按 §1075 口径不计入可比数）；逐工程全量 73 个有汇总工程 10829 通过 / 14 跳过 / 0 失败（总 10843），不含 Desktop.Tests 的可比口径 72 个工程 **10801/14/0（总 10815）**，较 §1075 可比口径（10799/14/0，总 10813）净增 2 = 本刀两条判据。
+- 下一刀候选：跨进程 resume（`AcpResumeRequestGate` 接 `SessionPersistence.StatAsync`）、`AcpSession` 其余方法面全量、base bundle 90+ 插件整表、`dsh-mcp-client` 真实客户端、Native AOT 真发布（缺 `advapi32.lib`）。§1038/§1039 桌面仍 PENDING。

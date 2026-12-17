@@ -267,7 +267,12 @@ public static class DshCli
 
                     // §1072：生产 acp profile 打开 agent-loop 工厂（base bundle 的 agent-loop 一行），
                     // 让 session/new·resume 的 §1071 调用点真接到 agents.CreateAsync/ResumeAsync。
-                    return await AcpCliHost.RunAsync(installAgentFactory: true).ConfigureAwait(false);
+                    // §1076：同时装 base bundle 的 session-persistence-jsonl 一行
+                    // （root = dshHomePath('sessions')），resume 才有已落盘会话可恢复。
+                    return await AcpCliHost.RunAsync(
+                        installAgentFactory: true,
+                        sessionsRoot: Path.Join(HomePath.ResolveDshHome(options.Home), "sessions"))
+                        .ConfigureAwait(false);
                 }
 
                 // ⚠️ 上游 `runProfile` 是「启动并返回 {ctx, shutdown}」——**它不等进程结束**。

@@ -50,6 +50,12 @@
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
     <ProjectReference Include="..\Dsh.Session.Json\Dsh.Session.Json.csproj" />
     <ProjectReference Include="..\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
+    <!--
+      §1076：`AgentFactoryBootstrap.InstallAsync` 里的 base bundle 最小链要装上游
+      `session-persistence-jsonl` 那一行（真后端），resume 才有东西可恢复。
+      层级方向：Jsonl 零引用 Dsh.AgentLoop ⇒ 无循环。
+    -->
+    <ProjectReference Include="..\Dsh.Session.Persistence.Jsonl\Dsh.Session.Persistence.Jsonl.csproj" />
     <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
     <ProjectReference Include="..\Dsh.SessionQuery\Dsh.SessionQuery.csproj" />
     <ProjectReference Include="..\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />

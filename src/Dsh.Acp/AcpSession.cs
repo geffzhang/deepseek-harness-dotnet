@@ -114,6 +114,12 @@ public sealed class AcpSession
     /// <param name="mcpPlugin">宿主 MCP 客户端挂载端点；缺席时只校验声明。</param>
     /// <param name="selection">§1075 会话级可变选择；提供时 install 的就是这一份 ref。</param>
     /// <returns>持有句柄的会话模块。</returns>
+    /// <remarks>
+    /// §1076：上游 <c>AcpSession.resume</c> 在组合期用 <c>agent.session.requestHeader()</c>
+    /// 重建所选路由，再装进 agent 作用域。这里经
+    /// <see cref="ComposeSetup"/> 的 <c>restoreSelectionFromSession</c> 打开同一格：
+    /// 恢复出的日志头优先，共享 ref 当前值（部署兜底）只作 fallback。
+    /// </remarks>
     public static async Task<AcpSession> ResumeAsync(
         Context ownerCtx,
         AgentRegistry agents,
@@ -136,7 +142,8 @@ public sealed class AcpSession
             {
                 ResumeSessionId = new SessionId(sessionId),
                 AgentOptions = agentOptions,
-                Setup = ComposeSetup(agentOptions, mcpServers, cwd, mcpPlugin, selection),
+                Setup = ComposeSetup(
+                    agentOptions, mcpServers, cwd, mcpPlugin, selection, restoreSelectionFromSession: true),
             }).ConfigureAwait(false);
         return new AcpSession(sessionId, handle);
     }
@@ -151,18 +158,23 @@ public sealed class AcpSession
     /// <param name="cwd">stdio MCP 的主工作区。</param>
     /// <param name="mcpPlugin">宿主 MCP 客户端挂载端点；缺席时只做声明校验。</param>
     /// <param name="selection">§1075 会话级可变选择；提供时安装这一份 ref 而非按 agentOptions 另造。</param>
+    /// <param name="restoreSelectionFromSession">
+    /// §1076：是否在组合期从恢复出的会话日志头重建所选路由（上游 <c>AcpSession.resume</c>）；
+    /// 新建会话（创建）不读日志头，只看 ref 当前值／agentOptions 投影。
+    /// </param>
     /// <returns>两格都缺席时为 null；否则是组合期装配回调。</returns>
     public static AgentSetup? ComposeSetup(
         AgentOptions? agentOptions,
         IReadOnlyList<AcpMcpServer> mcpServers,
         string cwd,
         AcpMcpPlugin? mcpPlugin = null,
-        ModelSelectionRef? selection = null)
+        ModelSelectionRef? selection = null,
+        bool restoreSelectionFromSession = false)
     {
         ArgumentNullException.ThrowIfNull(mcpServers);
         ArgumentNullException.ThrowIfNull(cwd);
 
-        var selectionSetup = SelectionSetup(agentOptions, selection);
+        var selectionSetup = SelectionSetup(agentOptions, selection, restoreSelectionFromSession);
         if (selectionSetup is null && mcpServers.Count == 0)
         {
             return null;
@@ -208,7 +220,8 @@ public sealed class AcpSession
     /// </remarks>
     private static AgentSetup? SelectionSetup(
         AgentOptions? agentOptions,
-        ModelSelectionRef? selection)
+        ModelSelectionRef? selection,
+        bool restoreSelectionFromSession)
     {
         var installed = selection;
         if (installed is null)
@@ -217,22 +230,40 @@ public sealed class AcpSession
                 || agentOptions.Provider is null
                 || agentOptions.Model is null)
             {
-                return null;
-            }
-
-            installed = new ModelSelectionRef
-            {
-                Current = new ModelSelection
+                if (!restoreSelectionFromSession)
                 {
-                    Provider = agentOptions.Provider,
-                    Model = agentOptions.Model,
-                    ReasoningEffort = agentOptions.ReasoningEffort,
-                },
-            };
+                    return null;
+                }
+
+                // 恢复期即便没有部署兜底路由也要装：日志里可能还存着上一次的选择。
+                installed = new ModelSelectionRef();
+            }
+            else
+            {
+                installed = new ModelSelectionRef
+                {
+                    Current = new ModelSelection
+                    {
+                        Provider = agentOptions.Provider,
+                        Model = agentOptions.Model,
+                        ReasoningEffort = agentOptions.ReasoningEffort,
+                    },
+                };
+            }
         }
 
-        return (agentCtx, _agent) =>
+        return (agentCtx, agent) =>
         {
+            if (restoreSelectionFromSession)
+            {
+                // 上游 resume 的 setup：selectionFor(agent.session.requestHeader(), fallback)。
+                var restored = AcpSessionSelection.Restore(agent.Session.RequestHeader(), installed.Current);
+                if (restored is not null)
+                {
+                    installed.Current = restored;
+                }
+            }
+
             var handle = ModelSelectionInstaller.Install(agentCtx, installed);
             _ = agentCtx.Effect(
                 () => new Effect.Disposer(() =>

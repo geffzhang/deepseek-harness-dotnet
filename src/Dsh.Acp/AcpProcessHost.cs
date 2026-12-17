@@ -102,6 +102,16 @@ public sealed class AcpProcessHost : IAsyncDisposable
                 modelControlFactory(sessionId).OptionsAsync().AsTask();
         }
 
+        // §1076：上游 AcpSession.close 先 ctx.sessions.flush(session) 再 disposeAgent；
+        // 这里把 session/close 的耐久屏障接到 SessionStore.FlushAsync（再写向 JSONL 后端）。
+        async Task FlushSessionAsync(string id)
+        {
+            if (sessions.Get(new SessionId(id)) is { } live)
+            {
+                await sessions.FlushAsync(live).ConfigureAwait(false);
+            }
+        }
+
         _input = new AcpStreamJsonRpcInput(input);
         var rpcOutput = new AcpStreamJsonRpcOutput(output);
         _input.End += OnInputEnd;
@@ -149,7 +159,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
             cancellationDone: options.CancellationDone,
             agentCreator: options.AgentCreator,
             agentResumer: options.AgentResumer,
-            agentOptions: profileAgentOptions);
+            agentOptions: profileAgentOptions,
+            closeFlusher: FlushSessionAsync);
     }
 
     /// <summary>这座进程桥的装配结果；宿主用它驱动 handler、观察输出尾与卸载。</summary>
