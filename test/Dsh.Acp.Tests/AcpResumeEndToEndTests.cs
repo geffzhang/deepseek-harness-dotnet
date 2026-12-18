@@ -8,6 +8,7 @@ using Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Session;
+using Dsh.Session.Persistence;
 using Dsh.SystemPrompt;
 
 /// <summary>
@@ -423,5 +424,226 @@ public sealed class AcpResumeEndToEndTests
 
             TryDelete(root);
         }
+    }
+
+    /// <summary>
+    /// §1077 判据：跨进程（全新 Context / 空注册表）的 <c>session/resume</c> 能通过入口门。
+    /// 生命期 1 经真 RPC 链 <c>session/new → session/close</c> 把会话落到真 JSONL 后端；
+    /// 生命期 2 用全新 Context 重挂同一会话根：桥内注册表为空、内存没有这条头，门必须经
+    /// <see cref="SessionPersistence.StatAsync"/> 从盘上取回头（并把头补登记进注册表，
+    /// 后续占用才成立），resume 成功且代理从盘上重新发布。
+    /// </summary>
+    [Fact]
+    public async Task ColdContextResumeReadsTheHeaderFromTheRealPersistenceBackend()
+    {
+        var root = CreateTempDirectory();
+        var cwd = Path.GetTempPath();
+        var profile = AcpProfileConfig.Create(provider: "profile-provider", model: "profile-model");
+        try
+        {
+            // 生命期 1：真 RPC 链建会话并 close（flush 后落盘）。
+            var ctx1 = new Context();
+            var input1 = new StagedInputStream();
+            var output1 = new MemoryStream();
+            var run1 = AcpCliHost.RunAsync(
+                ctx1,
+                input1,
+                output1,
+                new AcpProcessHostOptions(
+                    ProfileConfig: profile,
+                    ModelCatalog: SingleRouteCatalog("profile-provider", "profile-model")),
+                installAgentFactory: true,
+                sessionsRoot: root);
+            try
+            {
+                var created = await SendAsync(
+                    input1, output1, "new", "session/new", new JsonObject { ["cwd"] = cwd });
+                Assert.True(created["error"] is null, created["error"]?.ToJsonString());
+                Assert.Equal("sess_000001", created["result"]!["sessionId"]!.GetValue<string>());
+
+                var closed = await SendAsync(
+                    input1, output1, "close", "session/close",
+                    new JsonObject { ["sessionId"] = "sess_000001" });
+                Assert.True(closed["error"] is null, closed["error"]?.ToJsonString());
+
+                input1.Finish();
+                Assert.Equal(0, await run1.WaitAsync(TimeSpan.FromSeconds(20)));
+            }
+            finally
+            {
+                input1.Finish();
+                try
+                {
+                    await ctx1.Fiber.DisposeAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                }
+                catch (TimeoutException)
+                {
+                }
+            }
+
+            Assert.NotEmpty(Directory.GetFiles(root, "*.jsonl", SearchOption.AllDirectories));
+
+            // 生命期 2：全新 Context（等价重启后的进程），新桥注册表为空。
+            var ctx2 = new Context();
+            var input2 = new StagedInputStream();
+            var output2 = new MemoryStream();
+            var run2 = AcpCliHost.RunAsync(
+                ctx2,
+                input2,
+                output2,
+                new AcpProcessHostOptions(
+                    ProfileConfig: profile,
+                    ModelCatalog: SingleRouteCatalog("profile-provider", "profile-model")),
+                installAgentFactory: true,
+                sessionsRoot: root);
+            try
+            {
+                var resumed = await SendAsync(
+                    input2, output2, "resume", "session/resume",
+                    new JsonObject { ["sessionId"] = "sess_000001", ["cwd"] = cwd });
+                Assert.True(resumed["error"] is null, resumed["error"]?.ToJsonString());
+                Assert.NotEmpty(resumed["result"]!["configOptions"]!.AsArray());
+
+                input2.Finish();
+                Assert.Equal(0, await run2.WaitAsync(TimeSpan.FromSeconds(20)));
+
+                var agents2 = ctx2.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+                Assert.NotNull(agents2.Get(new SessionId("sess_000001")));
+            }
+            finally
+            {
+                input2.Finish();
+                try
+                {
+                    await ctx2.Fiber.DisposeAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                }
+                catch (TimeoutException)
+                {
+                }
+            }
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    /// <summary>
+    /// §1077 判据：冷进程的门对盘上头沿用上游 <c>index.ts:245-256</c> 的三条拒绝：
+    /// 不存在、子代理（<c>origin === 'subagent'</c>）、fork 血缘（<c>parentSession</c> 非空）
+    /// 都报 <c>session is not resumable</c>；cwd 不匹配报 <c>session cwd does not match</c>。
+    /// </summary>
+    [Fact]
+    public async Task ColdContextResumeGateRejectsNonResumablePersistedHeaders()
+    {
+        var root = CreateTempDirectory();
+        var cwd = Path.GetTempPath();
+        var other = Path.Combine(cwd, "cold-resume-other");
+        try
+        {
+            var ctx1 = new Context();
+            try
+            {
+                _ = await AgentFactoryBootstrap.InstallAsync(ctx1, root);
+                var persistence = ctx1.Get<SessionPersistence>(SessionPersistence.ServiceName)!;
+                await WritePersistedHeaderAsync(persistence, new SessionHeader
+                {
+                    Id = new SessionId("cold-subagent"),
+                    CreatedAt = 10,
+                    Cwd = cwd,
+                    IsSeeded = false,
+                    IsSubagentOrigin = true,
+                });
+                await WritePersistedHeaderAsync(
+                    persistence,
+                    new SessionHeader
+                    {
+                        Id = new SessionId("cold-fork"),
+                        CreatedAt = 11,
+                        Cwd = cwd,
+                        IsSeeded = true,
+                        ParentSession = new SessionId("cold-top"),
+                    },
+                    new SessionLogOffset(0));
+                await WritePersistedHeaderAsync(persistence, new SessionHeader
+                {
+                    Id = new SessionId("cold-other"),
+                    CreatedAt = 12,
+                    Cwd = cwd,
+                    IsSeeded = false,
+                });
+            }
+            finally
+            {
+                await ctx1.Fiber.DisposeAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            }
+
+            var ctx2 = new Context();
+            var input2 = new StagedInputStream();
+            var output2 = new MemoryStream();
+            var run2 = AcpCliHost.RunAsync(
+                ctx2,
+                input2,
+                output2,
+                options: null,
+                installAgentFactory: true,
+                sessionsRoot: root);
+            try
+            {
+                var missing = await SendAsync(
+                    input2, output2, "r1", "session/resume",
+                    new JsonObject { ["sessionId"] = "missing", ["cwd"] = cwd });
+                AssertInvalidParams(missing, "session is not resumable: missing");
+
+                var subagent = await SendAsync(
+                    input2, output2, "r2", "session/resume",
+                    new JsonObject { ["sessionId"] = "cold-subagent", ["cwd"] = cwd });
+                AssertInvalidParams(subagent, "session is not resumable: cold-subagent");
+
+                var fork = await SendAsync(
+                    input2, output2, "r3", "session/resume",
+                    new JsonObject { ["sessionId"] = "cold-fork", ["cwd"] = cwd });
+                AssertInvalidParams(fork, "session is not resumable: cold-fork");
+
+                var mismatch = await SendAsync(
+                    input2, output2, "r4", "session/resume",
+                    new JsonObject { ["sessionId"] = "cold-other", ["cwd"] = other });
+                AssertInvalidParams(mismatch, $"session cwd does not match: {other}");
+
+                input2.Finish();
+                Assert.Equal(0, await run2.WaitAsync(TimeSpan.FromSeconds(20)));
+            }
+            finally
+            {
+                input2.Finish();
+                try
+                {
+                    await ctx2.Fiber.DisposeAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                }
+                catch (TimeoutException)
+                {
+                }
+            }
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    private static async Task WritePersistedHeaderAsync(
+        SessionPersistence persistence,
+        SessionHeader header,
+        SessionLogOffset? inheritedEventCount = null)
+    {
+        var handle = await persistence.CreateAsync(header, inheritedEventCount);
+        await handle.FlushAsync();
+        await handle.CloseAsync();
+    }
+
+    private static void AssertInvalidParams(JsonObject response, string message)
+    {
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal(message, response["error"]!["message"]!.GetValue<string>());
     }
 }

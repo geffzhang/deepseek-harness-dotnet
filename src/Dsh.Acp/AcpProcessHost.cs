@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Dsh.AgentLoop;
 using Dsh.Cordis;
 using Dsh.Session;
+using Dsh.Session.Persistence;
 
 /// <summary>
 /// ACP 的进程级装配根：把真实 stdio、宿主上下文里的 <c>sessions</c>/<c>agents</c>
@@ -112,6 +113,18 @@ public sealed class AcpProcessHost : IAsyncDisposable
             }
         }
 
+        // §1077：上游 session/resume 入口门先 persistence.stat 取盘上头；本仓在装过 JSONL
+        // 后端（installAgentFactory 路径）时把同一个点 stat 接到桥的 persistedHeaderStat，
+        // 冷进程（新 Context、空注册表）里盘上的可恢复头因此能过门。
+        var persistence = context.Get<SessionPersistence>(
+            SessionPersistence.ServiceName, strict: false);
+        var persistedHeaderStat = options.PersistedHeaderStat;
+        if (persistedHeaderStat is null && persistence is not null)
+        {
+            persistedHeaderStat = (id, cancellationToken) =>
+                StatPersistedHeaderAsync(persistence, id, cancellationToken);
+        }
+
         _input = new AcpStreamJsonRpcInput(input);
         var rpcOutput = new AcpStreamJsonRpcOutput(output);
         _input.End += OnInputEnd;
@@ -160,7 +173,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
             agentCreator: options.AgentCreator,
             agentResumer: options.AgentResumer,
             agentOptions: profileAgentOptions,
-            closeFlusher: FlushSessionAsync);
+            closeFlusher: FlushSessionAsync,
+            persistedHeaderStat: persistedHeaderStat);
     }
 
     /// <summary>这座进程桥的装配结果；宿主用它驱动 handler、观察输出尾与卸载。</summary>
@@ -168,6 +182,32 @@ public sealed class AcpProcessHost : IAsyncDisposable
 
     /// <summary>等输入 EOF；读失败时把原异常交给等待方。</summary>
     public Task WaitForExitAsync() => _exit.Task;
+
+    /// <summary>§1077：把持久化后端的点 stat 映射成桥认识的 <see cref="AcpPersistedHeader"/>。</summary>
+    /// <param name="persistence">进程上下文里的持久化服务。</param>
+    /// <param name="sessionId">要观察的会话 id。</param>
+    /// <param name="cancellationToken">取消（透传给 <c>stat</c>）。</param>
+    /// <returns>盘上会话头；不存在时为 <see langword="null"/>。</returns>
+    private static async Task<AcpPersistedHeader?> StatPersistedHeaderAsync(
+        SessionPersistence persistence,
+        string sessionId,
+        CancellationToken cancellationToken)
+    {
+        var snapshot = await persistence
+            .StatAsync(new SessionId(sessionId), cancellationToken).ConfigureAwait(false);
+        if (snapshot is null)
+        {
+            return null;
+        }
+
+        var header = snapshot.Header;
+        return new AcpPersistedHeader(
+            header.Id.ToString(),
+            header.Cwd,
+            header.CreatedAt,
+            header.IsSubagentOrigin ? "subagent" : null,
+            header.ParentSession is { } parent ? parent.ToString() : null);
+    }
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
@@ -200,6 +240,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="AgentCreator">§1071 新建会话时接收 profile agentOptions 的宿主工厂接缝；缺席时跳过。</param>
 /// <param name="AgentResumer">§1071 恢复会话时接收同一份 agentOptions 的宿主工厂接缝；缺席时跳过。</param>
 /// <param name="McpPlugin">§1074 组合期把声明的 MCP 服务挂到 agent 作用域的宿主端点；缺席时只做声明校验。</param>
+/// <param name="PersistedHeaderStat">§1077 resume 入口门的持久化点 stat 接缝；缺席时从上下文取 <c>sessionPersistence</c>，仍缺席则只查内存注册表。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
@@ -216,4 +257,5 @@ public sealed record AcpProcessHostOptions(
     Func<string, Task>? CancellationDone = null,
     AcpAgentCreator? AgentCreator = null,
     AcpAgentResumer? AgentResumer = null,
-    AcpMcpPlugin? McpPlugin = null);
+    AcpMcpPlugin? McpPlugin = null,
+    Func<string, CancellationToken, Task<AcpPersistedHeader?>>? PersistedHeaderStat = null);

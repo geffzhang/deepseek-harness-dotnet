@@ -46,14 +46,16 @@ public static class AcpBridgeHandlers
         Func<string, Task>? settleDrainer = null,
         AcpAgentCreator? agentCreator = null,
         AcpAgentResumer? agentResumer = null,
-        Dsh.AgentLoop.AgentOptions? agentOptions = null)
+        Dsh.AgentLoop.AgentOptions? agentOptions = null,
+        Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
             promptExecutor, sessionUpdateSink, closeFlusher, realPath, admissionServices,
             isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
-            outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions);
+            outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
+            persistedHeaderStat);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -82,7 +84,8 @@ public static class AcpBridgeHandlers
         Func<string, Task>? settleDrainer = null,
         AcpAgentCreator? agentCreator = null,
         AcpAgentResumer? agentResumer = null,
-        Dsh.AgentLoop.AgentOptions? agentOptions = null)
+        Dsh.AgentLoop.AgentOptions? agentOptions = null,
+        Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
@@ -90,7 +93,8 @@ public static class AcpBridgeHandlers
             modelControlFactory, promptExecutor, sessionUpdateSink, closeFlusher, realPath,
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
-            outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions);
+            outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
+            persistedHeaderStat);
     }
 
     private static Registration RegisterCore(
@@ -118,7 +122,8 @@ public static class AcpBridgeHandlers
         Func<string, Task>? settleDrainer,
         AcpAgentCreator? agentCreator,
         AcpAgentResumer? agentResumer,
-        Dsh.AgentLoop.AgentOptions? agentOptions)
+        Dsh.AgentLoop.AgentOptions? agentOptions,
+        Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -293,9 +298,11 @@ public static class AcpBridgeHandlers
                 ["configOptions"] = AcpConfigOptionWire.ToJsonArray(options),
             };
         });
-        table.OnRequest("session/resume", async (parameters, _) =>
+        table.OnRequest("session/resume", async (parameters, cancellationToken) =>
         {
-            AcpResumeRequestGate.Admit(registry, parameters, realPath, isLiveElsewhere);
+            await AcpResumeRequestGate.AdmitAsync(
+                registry, parameters, realPath, isLiveElsewhere, persistedHeaderStat, cancellationToken)
+                .ConfigureAwait(false);
             if (configOptionsFactory is null && modelControlFactory is null)
             {
                 throw AcpProtocolError.Internal("session/resume execution is not implemented");

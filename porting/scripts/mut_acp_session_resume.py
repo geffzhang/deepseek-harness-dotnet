@@ -49,7 +49,7 @@ FAKE_OFF = """            if (configOptionsFactory is null && modelControlFactor
 MUTATIONS = [
     ("M221", REGISTRY, LIST, LIST_OFF, { "T334", "T351" }),
     ("M222", GATE, ACTIVE, ACTIVE_OFF, { "T237", "T269", "T301" }),
-    ("M223", GATE, HEADER, HEADER_OFF, {"T240"}),
+    ("M223", GATE, HEADER, HEADER_OFF, {"T240", "Dsh.Acp.Tests.AcpResumeEndToEndTests.ColdContextResumeGateRejectsNonResumablePersistedHeaders"}),
     ("M224", BRIDGE, FAKE, FAKE_OFF, { "T238", "T268" }),
 ]
 
@@ -130,7 +130,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*502\b", restore_output) is not None
+        and re.search(r"Total:\s*504\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

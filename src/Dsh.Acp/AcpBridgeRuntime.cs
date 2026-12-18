@@ -105,6 +105,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="agentResumer">§1071 恢复会话时把 <paramref name="agentOptions"/> 交给宿主 agent 工厂的接缝；缺席时跳过。</param>
     /// <param name="agentOptions">profile 配置投影出的 provider/model；同时交给 create 与 resume 工厂。</param>
     /// <param name="closeFlusher">§1076：session/close 在释放代理句柄前对活会话的耐久屏障（上游 <c>ctx.sessions.flush(agent.session)</c>）；缺席时跳过。</param>
+    /// <param name="persistedHeaderStat">§1077：内存注册表缺席时向持久化后端点 stat 会话头的接缝（上游 <c>persistence.stat</c>）；缺席时只查内存注册表。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -132,7 +133,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         AcpAgentCreator? agentCreator = null,
         AcpAgentResumer? agentResumer = null,
         Dsh.AgentLoop.AgentOptions? agentOptions = null,
-        Func<string, Task>? closeFlusher = null)
+        Func<string, Task>? closeFlusher = null,
+        Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(input);
@@ -200,7 +202,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             agentCreator: agentCreator,
             agentResumer: agentResumer,
             agentOptions: agentOptions,
-            closeFlusher: closeFlusher);
+            closeFlusher: closeFlusher,
+            persistedHeaderStat: persistedHeaderStat);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(

@@ -61,6 +61,14 @@
       Dsh.Llm.csproj 零引用 Dsh.Acp.csproj ⇒ 无循环。
     -->
     <ProjectReference Include="..\Dsh.Llm\Dsh.Llm.csproj" />
+    <!--
+      §1077：上游 session/resume 的入口门要做一次 persistence.stat（ctx.sessionPersistence）
+      取盘上的会话头；本仓门把这次点 stat 作为宿主委托透传，宿主装配位
+      （AcpProcessHost）需要直接消费 SessionPersistence 抽象与其返回的 SessionHeader。
+      核过方向：Dsh.Session.Persistence 只引 Session/Session.Format/Cordis/Cosmokit，
+      零引用 Dsh.Acp ⇒ 无循环；不带 MAF、不引参考项目，护栏不受影响。
+    -->
+    <ProjectReference Include="..\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
   </ItemGroup>
 
 </Project>

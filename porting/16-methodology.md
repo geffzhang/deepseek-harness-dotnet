@@ -3956,3 +3956,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 4. **编译失败要先修再跑**：`ctx.Fiber.DisposeAsync()` 在该上下文解析到 `Task`（不是 `ValueTask`），`.AsTask()` 不存在（CS1061）——一次编辑把后续 3 个脚本变成整批 BUILD-FAIL/restore_ok=False，白跑 5 分钟；`Fiber.cs` 里有两个 `DisposeAsync`（`ValueTask` 与 `Task`）重载，看类型再写。
 5. **按需重跑要留「跳过」账**：36 个既有脚本基线同步 500→502 后，按用户要求只跑必要子集；判定必要性的依据是「新判据走的路径」（冷恢复组合期 + 真 wire new/close/resume）+ 静态锚点唯一性检查（旧式严格相等脚本 + 新式 missed 子集脚本两套判定都要覆盖），跳过 13 个并在账本里与 23 个全绿分两笔记，不写成 36 全绿。
 6. **静态锚点检查脚本要兼容两套写法**：新式 5 元组 `(label, Path, old, new, expected)` 与旧式 4 元组 `(label, anchor, repl, expected)` 共用 `SOURCE`；函数式变异（delivery_drain/subagent_drain/topology_wire）无法静态判，需目视/实跑兜底。
+
+
+### §1077 跨进程 resume 门与异步门（2026-12-17）
+
+1. **门从同步改异步时旧锚点要换形**：`AcpResumeRequestGate.Admit`（同步一行调用）改 `AdmitAsync` 后，`mut_acp_resume_options.py` 的 `GATE` 锚点必须改成与源码逐字一致的多行 await 块；`GATE_OFF` 仍可是一条注释行（handler 不再接返回值，门内完成补登记），否则保留变量会编译失败。
+2. **「可恢复」不等于「可列」**：`AcpSessionRegistry.IsListableHeader` 过滤 `Cwd is null/非绝对`，但上游 resume 门只看 `origin === 'subagent' || parentSession !== undefined`；无 cwd 头仍要报 `session cwd does not match`（既有 `T353AResumeOfAHeaderWithoutCwdReportsCwdMismatch` 钉住）。所以血缘拒绝只查 `Origin`/`ParentSession`，不动 cwd 判定。
+3. **过门后要补登记**：上游 `activating` 是独立集合；本仓 `TryBeginResume` 要求 `_persisted` 已有该 id，冷进程注册表为空时门通过后不 `AddPersistedHeader` 会落到 `session is already active`。变异 F（不补登记）正是钉这条。
+4. **旧式严格脚本的 collateral 按实测补**：`bridge_handlers` M205/M206、`bridge_host` M218/M219/M220、`registration` M264、`stream_jsonrpc` M241/M242/M244 在新测试加入后都 extra 红两条新判据（严格相等），按实测把 T1/T2 名补进 expected 后复跑全判别；新式子集脚本（missed 判定）多红不失败。
+5. **测试造拒绝对照头要满足持久化头规则**：`SessionHeaderRules` 只校验 cwd 绝对/时刻安全整数；fork 头写 `IsSeeded = true` + `ParentSession` 时 `CreateAsync` 需传 `inheritedEventCount: new SessionLogOffset(0)`（`JsonlHeaderLine` 要求 seeded 必须有切点，0 合法），不能省略。
+6. **信号传进持久化 stat**：handler 第二参数是 `CancellationToken`（`OnRequest` 委托 `(parameters, cancellationToken)`），`AdmitAsync` 的 `cancellationToken` 透传给 `StatAsync`（对应上游 `persistence.stat(id, { signal })`）。
