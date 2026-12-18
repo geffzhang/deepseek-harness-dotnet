@@ -27,9 +27,11 @@ GUARD_OFF = """            if (configOptionsFactory is null && modelControlFacto
             {
                 throw AcpProtocolError.Internal("session/resume execution is not implemented");
 """
-CALL = """                options = control is not null
-                    ? await control.OptionsAsync().ConfigureAwait(false)
-                    : await configOptionsFactory!(sessionId).ConfigureAwait(false);
+CALL = """                options = ownedResume is not null && ownedResume.ModelControl is not null
+                    ? await ownedResume.ConfigOptionsAsync().ConfigureAwait(false)
+                    : control is not null
+                        ? await control.OptionsAsync().ConfigureAwait(false)
+                        : await configOptionsFactory!(sessionId).ConfigureAwait(false);
 """
 CALL_OFF = """                options = Array.Empty<AcpConfigOption>();  // 变异 M258
 """
@@ -52,10 +54,10 @@ T_COLD_OK = "Dsh.Acp.Tests.AcpResumeEndToEndTests.ColdContextResumeReadsTheHeade
 T_COLD_REJECT = "Dsh.Acp.Tests.AcpResumeEndToEndTests.ColdContextResumeGateRejectsNonResumablePersistedHeaders"
 
 MUTATIONS = [
-    ("M257", GUARD, GUARD_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T267", "T299", "T302", "T316", "T331", "T332", "T333", "T334", "T337", "T341", "T344", "T345", "T347", "T348", "T349", "T350", "T362", "T386", "T390", "T395", "T404" , "Dsh.Acp.Tests.AcpProcessHostTests.SessionResumeHandsProfileAgentOptionsToResumer", "Dsh.Acp.Tests.AcpProcessHostTests.SessionResumeHandsTheRestoredSelectionRefToResumer", "Dsh.Acp.Tests.AcpResumeEndToEndTests.CliHostCloseThenResumeRestoresFromTheRealBackend", T_COLD_OK }),
+    ("M257", GUARD, GUARD_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T267", "T299", "T302", "T316", "T331", "T332", "T333", "T334", "T337", "T341", "T344", "T345", "T347", "T348", "T349", "T350", "T362", "T386", "T390", "T395", "T404" , "Dsh.Acp.Tests.AcpProcessHostTests.SessionResumeHandsProfileAgentOptionsToResumer", "Dsh.Acp.Tests.AcpProcessHostTests.SessionResumeHandsTheRestoredSelectionRefToResumer", "Dsh.Acp.Tests.AcpResumeEndToEndTests.CliHostCloseThenResumeRestoresFromTheRealBackend", T_COLD_OK, "Dsh.Acp.Tests.AcpSessionListPersistenceTests.ColdContextListsPersistedSessionsFromTheRealBackend" }),
     ("M258", CALL, CALL_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T267", "T331", "T332", "T333", "T344", "T347", "T348", "T350", "T358", T_COLD_OK }),
     ("M259", RESULT, RESULT_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.ResumeDropsAnAdapterMaterializedReasoningEffortFromThePersistedHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeRestoresTheRouteFromThePersistedRequestHeader", "Dsh.Acp.Tests.AcpProcessHostTests.ResumeWithoutAPersistedHeaderIgnoresTheInMemorySelectionSnapshot", "T267", "T347", "T348", "T350", T_COLD_OK }),
-    ("M260", GATE, GATE_OFF, { "T237", "T239", "T240", "T270", "T300", "T336", "T339", "T340", "T342", "T353", "T408", T_COLD_OK, T_COLD_REJECT }),
+    ("M260", GATE, GATE_OFF, { "T237", "T239", "T240", "T270", "T300", "T336", "T339", "T340", "T342", "T353", "T408", T_COLD_OK, T_COLD_REJECT, "Dsh.Acp.Tests.AcpProcessHostTests.LiveSessionOutsideTheBridgeIsExcludedFromListAndResume", "Dsh.Acp.Tests.AcpSessionListPersistenceTests.ColdContextListsPersistedSessionsFromTheRealBackend" }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -133,7 +135,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*508\b", restore_output) is not None
+        and re.search(r"Total:\s*512\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

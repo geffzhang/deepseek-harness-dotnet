@@ -1,5 +1,6 @@
 namespace Dsh.Acp.Tests;
 
+using System.Text.Json.Nodes;
 using Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Cordis;
@@ -204,6 +205,225 @@ public sealed class AcpSessionTests
 
             Assert.Null(agents.Get(new SessionId("session-a")));
             Assert.NotNull(agents.Get(new SessionId("session-b")));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    private static AcpModelCatalog SingleRouteCatalog() => new(
+        () => [new LlmProviderInfo("mock", "Mock")],
+        _ => new ValueTask<IReadOnlyList<LlmModelInfo>>(
+            [new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" }]),
+        selection => new ValueTask<LlmCallConfig>(new LlmCallConfig
+        {
+            Provider = selection.Provider,
+            Model = selection.Model,
+            ReasoningEffort = selection.ReasoningEffort,
+        }),
+        (provider, model) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
+        {
+            Provider = provider,
+            Id = model,
+            Name = model,
+            Reasoning = new LlmModelReasoningInfo(
+                [new LlmReasoningEffortInfo(new ReasoningEffortId("low"), "Low")], null),
+        }));
+
+    /// <summary>目录查询挂起直到 <paramref name="release"/> 的控制器目录（用来把拓扑发现卡在半途）。</summary>
+    private static AcpModelCatalog HangingRouteCatalog(
+        TaskCompletionSource discovered, TaskCompletionSource release)
+    {
+        async Task<IReadOnlyList<LlmModelInfo>> HangingModelsAsync()
+        {
+            discovered.TrySetResult();
+            await release.Task.ConfigureAwait(false);
+            return [new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" }];
+        }
+
+        return new AcpModelCatalog(
+            () => [new LlmProviderInfo("mock", "Mock")],
+            _ => new ValueTask<IReadOnlyList<LlmModelInfo>>(HangingModelsAsync()),
+            selection => new ValueTask<LlmCallConfig>(new LlmCallConfig
+            {
+                Provider = selection.Provider,
+                Model = selection.Model,
+                ReasoningEffort = selection.ReasoningEffort,
+            }),
+            (provider, model) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
+            {
+                Provider = provider,
+                Id = model,
+                Name = model,
+                Reasoning = new LlmModelReasoningInfo(
+                    [new LlmReasoningEffortInfo(new ReasoningEffortId("low"), "Low")], null),
+            }));
+    }
+
+    /// <summary>
+    /// §1080：会话模块承载上游 <c>configOptions</c>／<c>setConfig</c>／<c>ownsSession</c>——
+    /// 未绑定控制器时配置面 fail-loud（不是假成功）；绑定后选项投影与变更读写的都是同一份
+    /// 绑定控制器；<c>ownsSession</c> 只认本会话代理的会话引用；<c>MarkClosing</c> 后配置读写
+    /// 按 <c>session is closing</c> 拒绝且变更不落到控制器、拓扑通知不再发布。
+    /// </summary>
+    [Fact]
+    public async Task ConfigSurfaceServesBoundControlAndRejectsWhileClosing()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var control = new AcpModelControl(
+                SingleRouteCatalog(),
+                new ModelSelection { Provider = "mock", Model = "mock" });
+            var session = await AcpSession.CreateAsync(
+                ctx, agents, "session-config", cwd,
+                new AgentOptions { Provider = "mock", Model = "mock" }, []);
+            var other = await AcpSession.CreateAsync(
+                ctx, agents, "session-other-config", cwd, null, []);
+
+            // 未绑定控制器：配置面必须 fail-loud，而不是空数组/假成功。
+            var unbound = await Assert.ThrowsAsync<AcpRequestException>(
+                () => session.ConfigOptionsAsync().AsTask());
+            Assert.Equal(AcpProtocolError.InternalErrorCode, unbound.Code);
+            Assert.Equal("session model control is not bound", unbound.Message);
+
+            Assert.True(session.OwnsSession(session.Agent.Session));
+            Assert.False(session.OwnsSession(other.Agent.Session));
+            Assert.Throws<ArgumentNullException>(() => session.OwnsSession(null!));
+
+            var updates = new List<(string SessionId, JsonObject Update)>();
+            var tail = new AcpOutputTail((id, update) => updates.Add((id, update)));
+            Assert.Null(session.ModelControl);
+            session.BindModelControl(control, tail);
+            Assert.Same(control, session.ModelControl);
+            Assert.Throws<InvalidOperationException>(() => session.BindModelControl(control));
+            Assert.Equal(TaskStatus.RanToCompletion, session.DrainUpdatesAsync().Status);
+
+            var listed = await session.ConfigOptionsAsync();
+            var modelOption = Assert.IsType<AcpModelConfigOption>(
+                Assert.Single(listed, option => option.Id == "model"));
+            Assert.Equal("[\"mock\",\"mock\"]", modelOption.CurrentValue);
+
+            var changed = await session.SetConfigAsync("reasoning_effort", "low");
+            var reasoning = Assert.Single(changed.OfType<AcpReasoningConfigOption>());
+            Assert.Equal("low", reasoning.CurrentValue);
+            Assert.Equal("low", control.Snapshot()!.ReasoningEffort!.Value.Value);
+
+            session.MarkClosing();
+            var configRejected = await Assert.ThrowsAsync<AcpRequestException>(
+                () => session.ConfigOptionsAsync().AsTask());
+            Assert.True(configRejected.IsInvalidParams);
+            Assert.Equal("session is closing: session-config", configRejected.Message);
+
+            var setRejected = await Assert.ThrowsAsync<AcpRequestException>(
+                () => session.SetConfigAsync("reasoning_effort", "high").AsTask());
+            Assert.True(setRejected.IsInvalidParams);
+            Assert.Equal("session is closing: session-config", setRejected.Message);
+            Assert.Equal("low", control.Snapshot()!.ReasoningEffort!.Value.Value);
+
+            session.TopologyChanged();
+            await session.DrainUpdatesAsync();
+            Assert.Empty(updates);
+
+            // 拓扑发现在途时进入 closing：发现完成后的复检必须丢弃这次发布（不是只在入口挡）。
+            var discovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseDiscovery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var lateControl = new AcpModelControl(
+                HangingRouteCatalog(discovered, releaseDiscovery),
+                new ModelSelection { Provider = "mock", Model = "mock" });
+            var lateFrames = new List<(string SessionId, JsonObject Update)>();
+            var lateTail = new AcpOutputTail((id, update) => lateFrames.Add((id, update)));
+            var late = await AcpSession.CreateAsync(
+                ctx, agents, "session-config-late-close", cwd,
+                new AgentOptions { Provider = "mock", Model = "mock" }, []);
+            late.BindModelControl(lateControl, lateTail);
+            late.TopologyChanged();
+            await discovered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            late.MarkClosing();
+            releaseDiscovery.TrySetResult();
+            await Task.Delay(50);
+            Assert.Empty(lateFrames);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1080：<c>topologyChanged</c> 重新发现完整配置选项后，把 <c>config_option_update</c>
+    /// 排到输出尾上（排在此前在途的助手投递之后，不阻塞调用方；后续 drain 等它完成）。
+    /// 断言"在途投递释放前不出现帧、释放后它才是尾帧"，绕过输出尾直接发通知会提前出现。
+    /// </summary>
+    [Fact]
+    public async Task TopologyChangedQueuesConfigUpdateBehindPendingOutput()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var control = new AcpModelControl(
+                SingleRouteCatalog(),
+                new ModelSelection { Provider = "mock", Model = "mock" });
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivery = new AcpDeliveryServices(true, async _ =>
+            {
+                started.TrySetResult();
+                await release.Task.ConfigureAwait(false);
+                return new AcpStoredImage(
+                    new ImageAttachmentRef(
+                        new AttachmentId("sha256:" + new string('0', 64)),
+                        ImageMediaType.Png, 0, 0, 0),
+                    []);
+            });
+            var frames = new List<(string SessionId, JsonObject Update)>();
+            var tail = new AcpOutputTail((id, update) => frames.Add((id, update)), delivery);
+            var session = await AcpSession.CreateAsync(
+                ctx, agents, "session-topology", cwd,
+                new AgentOptions { Provider = "mock", Model = "mock" }, []);
+            session.BindModelControl(control, tail);
+
+            var imageRef = new ImageAttachmentRef(
+                new AttachmentId("sha256:" + new string('0', 64)),
+                ImageMediaType.Png, 0, 0, 0);
+            var pending = tail.DeliverAsync(
+                session.SessionId,
+                new AssistantMessageEvent(
+                    1, 1,
+                    new AssistantMessage(
+                        new MessageId("m-topology"),
+                        [new ImageBlock(imageRef)],
+                        new ModelMessageSource("mock", "mock")),
+                    [], null)
+                {
+                    SurfaceOp = SurfaceOp.Append,
+                });
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+            session.TopologyChanged();
+            await Task.Delay(50);
+            Assert.DoesNotContain(frames, frame =>
+                frame.Update["sessionUpdate"]?.GetValue<string>() == "config_option_update");
+            var drain = session.DrainUpdatesAsync();
+            Assert.False(drain.IsCompleted);
+
+            release.TrySetResult();
+            await drain.WaitAsync(TimeSpan.FromSeconds(2));
+            await pending.WaitAsync(TimeSpan.FromSeconds(2));
+
+            var last = frames[^1];
+            Assert.Equal(session.SessionId, last.SessionId);
+            Assert.Equal("config_option_update", last.Update["sessionUpdate"]!.GetValue<string>());
+            var option = last.Update["configOptions"]!.AsArray()
+                .Single(candidate => candidate!["id"]!.GetValue<string>() == "model")!;
+            Assert.Equal("[\"mock\",\"mock\"]", option["currentValue"]!.GetValue<string>());
         }
         finally
         {

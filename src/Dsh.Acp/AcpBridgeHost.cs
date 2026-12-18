@@ -100,7 +100,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         AcpAgentResumer? agentResumer = null,
         Dsh.AgentLoop.AgentOptions? agentOptions = null,
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null,
-        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null)
+        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null,
+        AcpOutputTail? outputTail = null)
         : this(
             input, output, new AutonomousCancellation(idleCancellation), imagePromptEnabled,
             configOptionsFactory, modelControlFactory, promptExecutor, closeFlusher, realPath,
@@ -108,7 +109,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
             descendantDrainer, deliveryDrainer, sessionListPageSize, loggedRequestHeader,
             clientRequests, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
-            persistedHeaderStat, persistedHeaderList)
+            persistedHeaderStat, persistedHeaderList, outputTail)
     {
     }
 
@@ -143,7 +144,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         AcpAgentResumer? agentResumer = null,
         Dsh.AgentLoop.AgentOptions? agentOptions = null,
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null,
-        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null)
+        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null,
+        AcpOutputTail? outputTail = null)
         : this(
             input, output,
             new AutonomousCancellation(cancelAutonomousWork
@@ -153,7 +155,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
             sessionDisposer, descendantDrainer, deliveryDrainer, sessionListPageSize, loggedRequestHeader,
             clientRequests, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
-            persistedHeaderStat, persistedHeaderList)
+            persistedHeaderStat, persistedHeaderList, outputTail)
     {
     }
 
@@ -187,7 +189,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         AcpAgentResumer? agentResumer,
         Dsh.AgentLoop.AgentOptions? agentOptions,
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat,
-        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList)
+        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList,
+        AcpOutputTail? outputTail)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -232,7 +235,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
                 mcpMounter,
                 personaRenderer, sessionListPageSize, loggedRequestHeader, promptErrors,
                 cancelCompletions, agentIdle, claimedTurns, outputFailures, settleDrainer,
-                agentCreator, agentResumer, agentOptions, persistedHeaderStat, persistedHeaderList);
+                agentCreator, agentResumer, agentOptions, persistedHeaderStat, persistedHeaderList,
+                outputTail);
         }
         else
         {
@@ -252,7 +256,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
                 mcpMounter,
                 personaRenderer, sessionListPageSize, loggedRequestHeader, promptErrors,
                 cancelCompletions, agentIdle, claimedTurns, outputFailures, settleDrainer,
-                agentCreator, agentResumer, agentOptions, persistedHeaderStat, persistedHeaderList);
+                agentCreator, agentResumer, agentOptions, persistedHeaderStat, persistedHeaderList,
+                outputTail);
         }
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output, _lifecycle, clientRequests);
         InputBridge = new AcpStdioBridge(input, Dispatcher, OnTransportDisconnected);
@@ -262,7 +267,25 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
     }
 
     /// <summary>通知桥：某个会话的适配器拓扑变了；发布在后台进行。</summary>
-    public void NotifyTopologyChanged(string sessionId) => ConfigCatalog?.Notify(sessionId);
+    /// <remarks>
+    /// §1080：已登记会话模块的会话走 <see cref="AcpSession.TopologyChanged"/>——用会话自己的
+    /// 控制器发现选项，并把 <c>config_option_update</c> 排在桥输出尾之后、不阻塞调用方；
+    /// 薄入口（未登记会话模块）仍走配置目录发布器的旧接缝。
+    /// </remarks>
+    public void NotifyTopologyChanged(string sessionId)
+    {
+        if (OwnedSession(sessionId) is { } owned)
+        {
+            owned.TopologyChanged();
+            return;
+        }
+
+        ConfigCatalog?.Notify(sessionId);
+    }
+
+    /// <summary>§1080：按会话 id 取回已登记的会话模块；未登记时为 <see langword="null"/>。</summary>
+    internal AcpSession? OwnedSession(string sessionId) =>
+        _registration.OwnedSession?.Invoke(sessionId);
 
     /// <summary>等待已收下的输入行分派完成。</summary>
     public Task DrainAsync() => InputBridge.DrainAsync();

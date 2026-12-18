@@ -17,9 +17,11 @@ public static class AcpBridgeHandlers
     /// <summary>handler 表装配后交还给宿主的生命周期句柄。</summary>
     /// <param name="Cancellations">桥级 prompt 取消面，供整桥卸载排空。</param>
     /// <param name="Closings">逐会话 close 协调面。</param>
+    /// <param name="OwnedSession">§1080：按会话 id 取回已登记的会话模块；未登记或薄入口时为 <see langword="null"/>。</param>
     public sealed record Registration(
         AcpPromptCancellation Cancellations,
-        AcpCloseCoordinator Closings);
+        AcpCloseCoordinator Closings,
+        Func<string, AcpSession?>? OwnedSession = null);
 
     /// <summary>注册四格 handler。</summary>
     public static Registration Register(
@@ -48,7 +50,8 @@ public static class AcpBridgeHandlers
         AcpAgentResumer? agentResumer = null,
         Dsh.AgentLoop.AgentOptions? agentOptions = null,
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null,
-        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null)
+        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null,
+        AcpOutputTail? outputTail = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
@@ -56,7 +59,7 @@ public static class AcpBridgeHandlers
             isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
-            persistedHeaderStat, persistedHeaderList);
+            persistedHeaderStat, persistedHeaderList, outputTail);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -87,7 +90,8 @@ public static class AcpBridgeHandlers
         AcpAgentResumer? agentResumer = null,
         Dsh.AgentLoop.AgentOptions? agentOptions = null,
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null,
-        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null)
+        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null,
+        AcpOutputTail? outputTail = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
@@ -96,7 +100,7 @@ public static class AcpBridgeHandlers
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
-            persistedHeaderStat, persistedHeaderList);
+            persistedHeaderStat, persistedHeaderList, outputTail);
     }
 
     private static Registration RegisterCore(
@@ -126,7 +130,8 @@ public static class AcpBridgeHandlers
         AcpAgentResumer? agentResumer,
         Dsh.AgentLoop.AgentOptions? agentOptions,
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat,
-        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList)
+        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList,
+        AcpOutputTail? outputTail)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -212,7 +217,12 @@ public static class AcpBridgeHandlers
                     cancellations.RetireSessionSlot(sessionId);
                     throw;
                 }
-                if (owned is not null) ownedSessions[sessionId] = owned;
+                if (owned is not null)
+                {
+                    // §1080：把桥建好的控制器与输出尾归到会话模块，后续配置/拓扑面走会话方法。
+                    if (control is not null) owned.BindModelControl(control, outputTail);
+                    ownedSessions[sessionId] = owned;
+                }
             }
             else if (mcpMounter is not null)
             {
@@ -231,9 +241,11 @@ public static class AcpBridgeHandlers
             IEnumerable<AcpConfigOption> options;
             try
             {
-                options = configOptionsFactory is null
-                    ? []
-                    : await configOptionsFactory(sessionId).ConfigureAwait(false);
+                options = owned is not null && owned.ModelControl is not null
+                    ? await owned.ConfigOptionsAsync().ConfigureAwait(false)
+                    : configOptionsFactory is null
+                        ? []
+                        : await configOptionsFactory(sessionId).ConfigureAwait(false);
             }
             catch
             {
@@ -290,11 +302,19 @@ public static class AcpBridgeHandlers
             }
 
             var sessionId = RequireString(parameters, "sessionId");
+            var owned = ownedSessions.TryGetValue(sessionId, out var registered) ? registered : null;
             var options = await configSerializer.RunAsync(sessionId, async () =>
             {
-                var control = modelControlFactory(sessionId);
                 try
                 {
+                    // §1080：登记过的会话模块优先走 setConfig（closing 门 + 同一控制器）；
+                    // 薄入口未登记时退回工厂控制器（与旧路一致）。
+                    if (owned is not null && owned.ModelControl is not null)
+                    {
+                        return await owned.SetConfigAsync(configId, value).ConfigureAwait(false);
+                    }
+
+                    var control = modelControlFactory(sessionId);
                     return await control.SetAsync(configId, value).ConfigureAwait(false);
                 }
                 catch (AcpModelConfigException error)
@@ -368,7 +388,12 @@ public static class AcpBridgeHandlers
                     {
                         throw AcpProtocolError.InvalidParams(error.Message);
                     }
-                    if (ownedResume is not null) ownedSessions[sessionId] = ownedResume;
+                    if (ownedResume is not null)
+                    {
+                        // §1080：恢复出的控制器与控制器的选择 ref 归到会话模块同一格。
+                        if (control is not null) ownedResume.BindModelControl(control, outputTail);
+                        ownedSessions[sessionId] = ownedResume;
+                    }
                 }
                 else if (mcpMounter is not null)
                 {
@@ -376,9 +401,11 @@ public static class AcpBridgeHandlers
                         .ConfigureAwait(false);
                 }
 
-                options = control is not null
-                    ? await control.OptionsAsync().ConfigureAwait(false)
-                    : await configOptionsFactory!(sessionId).ConfigureAwait(false);
+                options = ownedResume is not null && ownedResume.ModelControl is not null
+                    ? await ownedResume.ConfigOptionsAsync().ConfigureAwait(false)
+                    : control is not null
+                        ? await control.OptionsAsync().ConfigureAwait(false)
+                        : await configOptionsFactory!(sessionId).ConfigureAwait(false);
             }
             catch
             {
@@ -396,6 +423,12 @@ public static class AcpBridgeHandlers
         table.OnRequest("session/close", async (parameters, _) =>
         {
             var sessionId = RequireString(parameters, "sessionId");
+            // §1080：上游 close() 一进入就同步置 closing；本仓 close 编排仍在桥里，
+            // 起点先让会话模块的 assertActive 生效（配置读写据此按 session is closing 拒绝）。
+            if (ownedSessions.TryGetValue(sessionId, out var closingOwned))
+            {
+                closingOwned.MarkClosing();
+            }
             var control = modelControlFactory?.Invoke(sessionId);
             if (control is not null) selections.Save(sessionId, control.Snapshot());
             await cancellations.CancelAndWaitAsync(sessionId).ConfigureAwait(false);
@@ -600,7 +633,10 @@ public static class AcpBridgeHandlers
                 }
             }
         });
-        return new Registration(cancellations, closings);
+        return new Registration(
+            cancellations,
+            closings,
+            id => ownedSessions.TryGetValue(id, out var session) ? session : null);
     }
 
     private static async ValueTask MountMcpAsync(

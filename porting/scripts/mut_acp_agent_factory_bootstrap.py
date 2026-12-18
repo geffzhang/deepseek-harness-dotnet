@@ -1,6 +1,6 @@
 r"""§1072 定向变异：生产 acp 入口装真 agent-loop 工厂并接 create/resume。
 
-判据：Dsh.Acp.Tests 508 条中的 3 条 §1072 判据。
+判据：Dsh.Acp.Tests 512 条中的 3 条 §1072 判据。
 
   T_CREATE  CliHostSessionNewCreatesAgentThroughTheRealFactory
   T_WIRE    WireFactoryResumerReachesTheRealAgentLoop
@@ -183,7 +183,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*508", output) is not None
+        and re.search(r"总计:\s*512", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

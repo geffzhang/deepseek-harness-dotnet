@@ -2626,6 +2626,132 @@ public sealed class AcpProcessHostTests
         }
     }
 
+    /// <summary>
+    /// §1080：真工厂路径的会话登记后把控制器归到会话模块——<c>session/new</c> 的选项发现、
+    /// <c>session/set_config_option</c> 的变更走会话模块（同一控制器的选项与快照）；
+    /// <c>session/close</c> 起点置 closing 后，会话模块按 <c>session is closing</c> 拒绝
+    /// 配置变更且不改控制器（旧的工厂直写路径此时仍会成功）。
+    /// </summary>
+    [Fact]
+    public async Task OwnedSessionConfigSurfaceRejectsSetConfigWhileClosing()
+    {
+        var ctx = new Context();
+        _ = await AgentFactoryBootstrap.InstallAsync(ctx);
+        var cwd = Path.GetTempPath();
+        var control = NewControl(new ModelSelection { Provider = "mock", Model = "mock" });
+        var flushStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFlush = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = ctx.On(SessionStore.FlushEvent, _ =>
+        {
+            flushStarted.TrySetResult();
+            return releaseFlush.Task;
+        });
+        var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+        var options = AcpCliHost.WireFactory(
+            new AcpProcessHostOptions(
+                ModelControlFactory: _ => control,
+                ProfileConfig: AcpProfileConfig.Create(provider: "mock", model: "mock")),
+            ctx, agents);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, options);
+        try
+        {
+            input.Feed(Request("cfg-new", "session/new", new JsonObject
+            {
+                ["cwd"] = cwd,
+                ["mcpServers"] = new JsonArray(),
+            }));
+            var created = await WaitForResponseAsync(output, "cfg-new");
+            var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+            var modelOption = created["result"]!["configOptions"]!.AsArray()
+                .Single(option => option!["id"]!.GetValue<string>() == "model")!;
+            Assert.Equal("[\"mock\",\"mock\"]", modelOption["currentValue"]!.GetValue<string>());
+
+            input.Feed(Request("cfg-set", "session/set_config_option", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["configId"] = "reasoning_effort",
+                ["value"] = "low",
+            }));
+            var set = await WaitForResponseAsync(output, "cfg-set");
+            Assert.Null(set["error"]);
+            Assert.Equal("low", control.Snapshot()!.ReasoningEffort!.Value.Value);
+
+            input.Feed(Request("cfg-close", "session/close", new JsonObject { ["sessionId"] = sessionId }));
+            await flushStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            input.Feed(Request("cfg-during-close", "session/set_config_option", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["configId"] = "reasoning_effort",
+                ["value"] = "high",
+            }));
+            var during = await WaitForResponseAsync(output, "cfg-during-close");
+            Assert.Equal(-32602, during["error"]!["code"]!.GetValue<int>());
+            Assert.Equal($"session is closing: {sessionId}", during["error"]!["message"]!.GetValue<string>());
+            Assert.Equal("low", control.Snapshot()!.ReasoningEffort!.Value.Value);
+
+            releaseFlush.TrySetResult();
+            var closed = await WaitForResponseAsync(output, "cfg-close");
+            Assert.Null(closed["error"]);
+        }
+        finally
+        {
+            releaseFlush.TrySetResult();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1080：适配器拓扑变化后，已登记会话模块经自己的控制器重新发现选项，并把
+    /// <c>config_option_update</c> 发到该会话的 wire 输出（不是绕过会话模块的旧发布器）。
+    /// </summary>
+    [Fact]
+    public async Task OwnedSessionPublishesTopologyChange()
+    {
+        var ctx = new Context();
+        _ = await AgentFactoryBootstrap.InstallAsync(ctx);
+        var cwd = Path.GetTempPath();
+        var control = NewControl(new ModelSelection { Provider = "mock", Model = "mock" });
+        var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+        var llm = ctx.Get<LlmRuntime>(LlmRuntime.ServiceName)!;
+        var options = AcpCliHost.WireFactory(
+            new AcpProcessHostOptions(
+                ModelControlFactory: _ => control,
+                ProfileConfig: AcpProfileConfig.Create(provider: "mock", model: "mock")),
+            ctx, agents);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, options);
+        try
+        {
+            input.Feed(Request("topo-new", "session/new", new JsonObject
+            {
+                ["cwd"] = cwd,
+                ["mcpServers"] = new JsonArray(),
+            }));
+            var created = await WaitForResponseAsync(output, "topo-new");
+            var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+
+            _ = llm.RegisterAdapter(["topo"], new CatalogAdapter("topo-model"));
+
+            var frame = await WaitForFrameAsync(output, candidate =>
+                candidate["method"]?.GetValue<string>() == "session/update"
+                && candidate["params"]!["sessionId"]?.GetValue<string>() == sessionId
+                && candidate["params"]!["update"]!["sessionUpdate"]?.GetValue<string>() == "config_option_update");
+            var modelOption = frame["params"]!["update"]!["configOptions"]!.AsArray()
+                .Single(option => option!["id"]!.GetValue<string>() == "model")!;
+            Assert.Equal("[\"mock\",\"mock\"]", modelOption["currentValue"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     private sealed class CatalogAdapter(params string[] models) : LlmAdapter
     {
         public override Task<IReadOnlyList<LlmModelInfo>> ListModelsAsync(string provider) =>

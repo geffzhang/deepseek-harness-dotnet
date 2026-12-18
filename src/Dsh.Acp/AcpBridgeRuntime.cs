@@ -209,7 +209,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             closeFlusher: closeFlusher,
             isLiveElsewhere: isLiveElsewhere,
             persistedHeaderStat: persistedHeaderStat,
-            persistedHeaderList: persistedHeaderList);
+            persistedHeaderList: persistedHeaderList,
+            outputTail: _outputTail);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(
@@ -284,6 +285,14 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         }
 
         // 上游 gate：sessions.get(id)?.ownsSession(session) === true 才投影；同 id 不同引用挡掉。
+        // §1080：已登记会话模块时按 record.ownsSession(session) 判；薄入口未登记时退回旧参考门。
+        if (_host.OwnedSession(session.Id.ToString()) is { } owned)
+        {
+            if (!owned.OwnsSession(session)) return null;
+            DispatchProjected(session, @event);
+            return null;
+        }
+
         if (!AcpSessionOwnership.Dispatch(session, resolveOwner, _ => DispatchProjected(session, @event)))
         {
             return null;
@@ -438,7 +447,16 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             async wireRequest =>
             {
                 // 上游先 record.drainUpdates() 再发请求：工具调用与更新帧不能顺序倒置。
-                await _outputTail.DrainAsync().ConfigureAwait(false);
+                // §1080：已登记会话模块时取它的 drainUpdates；薄入口退回桥输出尾（同一对象）。
+                var owned = _host.OwnedSession(request.Agent.Id.ToString());
+                if (owned is not null)
+                {
+                    await owned.DrainUpdatesAsync().ConfigureAwait(false);
+                }
+                else
+                {
+                    await _outputTail.DrainAsync().ConfigureAwait(false);
+                }
                 var answer = await _clientRequests.RequestAsync(
                     AcpPermissionWire.RequestMethod,
                     AcpPermissionWire.ToRequestParameters(wireRequest)).ConfigureAwait(false);

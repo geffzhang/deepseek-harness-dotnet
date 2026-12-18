@@ -92,6 +92,40 @@ public sealed class AcpOutputTail
         }
     }
 
+    /// <summary>
+    /// 排一条已构造好的标准更新到输出尾（上游 <c>outputTail.then(() =&gt; notify(...))</c>，
+    /// 用于工具调用、<c>config_option_update</c> 这类不经自建投影的事件）。
+    /// </summary>
+    /// <param name="sessionId">通知归属的会话。</param>
+    /// <param name="update">完整的 <c>session/update</c> 更新体。</param>
+    /// <returns>这条更新投递的任务。</returns>
+    public Task DeliverUpdateAsync(string sessionId, JsonObject update)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        ArgumentNullException.ThrowIfNull(update);
+        lock (_tailGate)
+        {
+            var previous = _tail;
+            var delivery = previous.ContinueWith(
+                _ =>
+                {
+                    try
+                    {
+                        _notify(sessionId, update);
+                    }
+                    catch (Exception)
+                    {
+                        // 通知投递失败按上游 .catch(warn) 自吞：不影响之后的更新与 drain。
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            _tail = delivery;
+            return delivery;
+        }
+    }
+
     /// <summary>等在途投递排空；这是 <c>deliveryDrainer</c> 的真实来源。</summary>
     public Task DrainAsync()
     {
