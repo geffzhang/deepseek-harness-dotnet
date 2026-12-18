@@ -45,7 +45,19 @@ public sealed record AcpMcpTool(
     string PublicName,
     string Description,
     JsonElement InputSchema,
-    JsonElement? OutputSchema);
+    JsonElement? OutputSchema)
+{
+    /// <summary>
+    /// 上游工具是否要求任务式执行（<c>execution.taskSupport === "required"</c>）。
+    /// </summary>
+    /// <remarks>
+    /// 官方 C# SDK 2.5.0 的 <c>Tool</c> 不暴露 <c>execution</c>（反序列化时丢弃），
+    /// 因此 <see cref="AcpMcpConnection.ListToolsAsync"/> 填出的这一格恒为
+    /// <see langword="false"/>；保留它是为了让工具桥的 <c>taskRequired</c> 拒绝路径
+    /// 在 SDK 补齐该字段后能直接接上。
+    /// </remarks>
+    public bool TaskRequired { get; init; }
+}
 
 /// <summary>
 /// 真 MCP 客户端：用官方 C# SDK（<c>ModelContextProtocol</c>）的 stdio／Streamable HTTP
