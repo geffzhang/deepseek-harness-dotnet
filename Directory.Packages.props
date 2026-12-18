@@ -40,11 +40,16 @@
       所以这一个包必须引；它是 Microsoft.Extensions.AI.Abstractions，**不是** Microsoft.Agents.AI，
       因此 T006 的 "MAF 只被 Dsh.Agent.Maf 引用" 仍然成立。
 
-      版本 10.11.0 与 Microsoft.Agents.AI 1.28.0 的 nuspec 声明一致，也与 openclaw.net 的 CPM（Microsoft.Extensions.AI.Abstractions 10.11.0）一致。
+      （§721 基线）版本 10.11.0 与 Microsoft.Agents.AI 1.28.0 的 nuspec 声明一致，也与 openclaw.net 的 CPM（Microsoft.Extensions.AI.Abstractions 10.11.0）一致。
       回放适配器与未来 B3.5 的外壳共享同一份抽象，两边版本必须一致，
       否则 AIContent / ChatResponseUpdate 会形成两套身份，症状是"类型看起来一样但转换失败"。
+
+      §1082 从 10.11.0 升到 11.1.0：ModelContextProtocol 2.5.0 → ModelContextProtocol.Core 2.5.0
+      的 nuspec 要求 Microsoft.Extensions.AI.Abstractions >= 11.1.0，而本仓 CPM 的传递钉住会把
+      10.11.0 强加给它（NU1109 降级）。11.1.0 满足 MAF 1.28.0 的 >= 10.11.0 下限，
+      与 openclaw.net 的 10.11.0 不再一致——这是为引入官方 MCP SDK 付的版本代价，已实跑 MAF 判据复核。
     -->
-    <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.0" />
+    <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="11.1.0" />
   </ItemGroup>
 
   <!--
@@ -102,6 +107,15 @@
   -->
   <ItemGroup Label="压缩（JSONL 后端唯一获准的第三方依赖）">
     <PackageVersion Include="ZstdSharp.Port" Version="0.8.8" />
+  </ItemGroup>
+
+  <!--
+    §1082：MCP 官方 C# SDK（协议传输层）。单点版本只在本文件出现一次；
+    仅 `Dsh.Acp` 引用（真 MCP 客户端 stdio/Streamable HTTP 传输消费 `AcpMcpPlugin` 接缝）。
+    主包带 hosting/DI 扩展，最小客户端 API 在传递依赖 `ModelContextProtocol.Core` 里。
+  -->
+  <ItemGroup Label="MCP（官方 C# SDK，传输层）">
+    <PackageVersion Include="ModelContextProtocol" Version="2.5.0" />
   </ItemGroup>
   <!--
     显式不引入（各有理由，写入 05-roadmap.md 技术选型表）：

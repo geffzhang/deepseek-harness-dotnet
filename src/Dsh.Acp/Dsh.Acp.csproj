@@ -71,4 +71,14 @@
     <ProjectReference Include="..\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
   </ItemGroup>
 
+  <!--
+    §1082：MCP 官方 C# SDK（`ModelContextProtocol` 2.5.0，协议传输层）。
+    它是 `@deepseek-ai/dsh-mcp-client` 里 `@modelcontextprotocol/client` 的 C# 对应物，
+    不是上游 cordis 插件的等价物——真客户端（工具命名空间/重连/服务注册）仍由本仓自建，
+    这里只引传输层；版本单点在 `Directory.Packages.props`。
+  -->
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" />
+  </ItemGroup>
+
 </Project>
