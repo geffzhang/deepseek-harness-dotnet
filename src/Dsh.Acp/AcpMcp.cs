@@ -55,6 +55,15 @@ public sealed record AcpMcpUnsupportedServer(string Name, string Type) : AcpMcpS
 /// <param name="FailOnStartupError">首次连接／工具同步失败时是否让插件激活失败。</param>
 public abstract record AcpMcpClientConfig(string ServerName, bool FailOnStartupError)
 {
+    /// <summary>单次工具调用／资源请求超时（毫秒；上游 <c>toolCallTimeoutMs</c> 默认 60_000）。</summary>
+    public int ToolCallTimeoutMs { get; init; } = 60_000;
+
+    /// <summary>归属服务端指令的 UTF-8 字节上限（上游 <c>maxInstructionBytes</c> 默认 32_768）。</summary>
+    public int MaxInstructionBytes { get; init; } = 32_768;
+
+    /// <summary>断线重连策略（上游 <c>reconnect</c>；缺席按默认策略解析）。</summary>
+    public AcpMcpReconnectConfig? Reconnect { get; init; }
+
     /// <summary>上游 wire 里的 <c>transport</c> 字面量。</summary>
     public abstract string Transport { get; }
 }

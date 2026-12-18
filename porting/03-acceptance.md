@@ -12513,3 +12513,14 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新建 `mut_acp_session_lifecycle_surface.py` **22 条 ALL DISCRIMINATING**（M1081-A…V）；42 个既有活跃 ACP 脚本基线迁移（41 个 512→518，`production_bridge` 保持 7 条过滤器基线；脚本总数 43 = 42 既有 + 本刀新建）。迁移 6 个断锚脚本：`prompt_execution`（M265–M268 锚迁 `AcpSession.cs` 的 `RunPromptAsync`）、`prompt_gate`（M211 锚迁并改为返回 `"end_turn"`）、`session_update`（M269–M272，M272 改为 `return result.MessageText ?? stopReason` 响应泄漏）、`usage_update`（M273–M276）、`session_config_surface`（M1080-I/J 迁到新 new/close 块，J 改为始终落薄入口且不置 closing）、`production_bridge`（M1046-C 事件 GATE 块加入 §1081 委托分支）；4 个旧式严格脚本按实测补新判据 collateral。实跑 7 个脚本（新建 + 6 迁移）全部 ALL DISCRIMINATING restore_ok=True；其余 36 个既有脚本按用户「只跑必要」未跑（未计入全绿）。
 - **门禁**：`Dsh.slnx` clean + build **0 警告 0 错误**（00:02:07）；UI 侧 0 错误（2 条预存弃用警告，00:00:12）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 41/41；逐工程全量 77 工程中 73 个有汇总工程 10858 通过 / 14 跳过 / 0 失败（总 10872，4 个 TestSupport helper 无汇总），可比口径 72 工程 **10817/14/0（总 10831）**，较 §1080（10811/14/0，总 10825）净增 6 = 本刀六条判据；门禁总耗时 27m04s。
 - **边界**：`AcpSession` 生命周期方法面已落进会话模块；仍**非 `install()` 全量等价**——`settleAfterQuiescence` 竞速循环仍经运行时 `SettleDrainer` 接缝（会话仅在取消响应前等完成门）、选配辅助面留桥内；base bundle 90+ 插件整表、`dsh-mcp-client` 真实客户端挂载、Native AOT 真发布（缺 `advapi32.lib`）仍缺。差异账更新既有 **N008 accepted** 复核说明，不新增差异号。§1038/§1039 桌面仍 PENDING。
+
+
+## §1082 dsh-mcp-client 第一格：真 MCP 客户端传输、连接与工具发现（2026-12-19）
+
+承接 §1081，按用户指令把官方 C# SDK `ModelContextProtocol` 2.5.0 引入 `Dsh.Acp` 并落 `dsh-mcp-client` 第一格：stdio/Streamable HTTP 传输构造、真实 SDK 连接、归属指令与工具发现。
+
+- **生产落点**：新建 `AcpMcpClient`/`AcpMcpConnection`（重连配置默认值与逐项边界校验、`publicToolName` 干净名保留＋非法字符规范化＋`serverName+\0+rawName` SHA-256 前 12 位身份摘要、父环境脱敏后叠显式 env、stdio 选项不继承进程环境且空 cwd→null、HTTP 选项钉 `StreamableHttp` 与原样请求头、`McpClient.CreateAsync` 真连接、指令 `### MCP server: <name>` 与 UTF-8 字节上限并在失败时释放客户端、无 tools 能力短路不发 `tools/list`、工具映射与幂等释放）；`AcpMcpClientConfig` 增 `ToolCallTimeoutMs`/`MaxInstructionBytes`/`Reconnect`；`Dsh.Acp.csproj` 引 `Dsh.Tools`。
+- **判据**：+8（`Dsh.Acp.Tests` **518 → 526/526**）——`AcpMcpClientTests` 8 条（公开名/oracle、重连策略、环境叠放、stdio 选项、HTTP 选项、真 SDK 握手+工具发现+调用、无能力短路的传输层计数与正对照、超限指令与错配重连的前置拒绝）。
+- **变异**：新建 `mut_acp_mcp_client.py` **30 条 ALL DISCRIMINATING**（A–AD）；42 个既有 ACP 脚本基线迁移 518→526（`production_bridge` 保持 7 条过滤器基线），活跃脚本总数 44；实跑 1 个新脚本，其余 43 个按用户「只跑必要」未跑单列。
+- **门禁**：`Dsh.slnx` clean + build **0 警告 0 错误**（00:02:04）；UI 侧首建 MSB3277 经 `dotnet restore src/Dsh.Desktop/Dsh.Desktop.csproj` 后复跑 0 错误 2 条预存警告；`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 单跑 41/41（串行迭代被 300s timeout 截断 13/13，按 §1076 口径不计可比数）；逐工程全量 77/77（73 有汇总），可比口径 72 工程 **10825/14/0（总 10839）**，较 §1081（10817/14/0，总 10831）净增 8 = 本刀八条判据；补 Desktop 直跑后原始 10866/14/0（总 10880）。
+- **边界**：工具注册进 `ToolRuntime` 两阶段 swap、`AcpMcpPlugin` 真挂载、重连监督循环与 `listChanged` 刷新、`resources.request`、`mcpResources`/`systemPrompt` 服务上下文、`tools/call` 结果投影（含图像）仍留后续刀；差异账更新既有 **N008 accepted** 复核说明（477 条 0 硬错误），不新增差异号。§1038/§1039 桌面仍 PENDING。

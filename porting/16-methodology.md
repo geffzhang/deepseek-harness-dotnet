@@ -4004,3 +4004,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **严格相等旧脚本的 collateral 与偶发红**：新判据上线让 4 个严格相等脚本 expected 缺新红，用 `auto_fix_expected.py` 按首轮实测自动补 expected（要求 missed=[]）；复跑时撞到 T414（AcpBridgeHostTests）与 T315（AcpBridgeHandlersTests）偶发红，先在 M210/M269 变异下连跑 3 次确认稳定集不含它们（M210 3 次全量只红 T226+新判据；T414 基线 5 连跑全绿）→ 判定偶发而非同因，**不写进 expected**，重跑通过。
 6. **大改 handler 形状后静态断锚扫描**：静态扫描仅能覆盖常规 `(label, Path, old, new, expected)` 结构，旧式 4 元组/函数式脚本靠目视兜底；本轮 6 个断锚脚本均为真失配（prompt 编排迁出 AcpBridgeHandlers 后 M265–M268、M211、M269–M272、M273–M276 需整体迁到 `AcpSession.RunPromptAsync`；`session_config_surface` 的 NEW_BIND/CLOSE_MARK 需按新 new/close 块重写；`production_bridge` M1046-C 的 GATE 块补 §1081 委托分支）。迁移时同时改语义等价面：M272 从 handler 返回体改为 `return result.MessageText ?? stopReason;`，M211 从构造 JsonObject 改为 `return "end_turn";`，保证类型编译通过且语义仍咬住原判据。
 7. **每一刀把 §1079/§1080 的活脚本基线全量迁移**：41 个 512→518 用字符串替换后，逐一确认只改基线/文案（不误伤数字常量），并在迁移完成后跑新脚本 + 6 个迁移脚本，其余 36 个按「只跑必要」单列不写全绿。
+
+
+### §1082 dsh-mcp-client 第一格：真 MCP 客户端传输、连接与工具发现（2026-12-19）
+
+1. **SDK 服务端挂 handler 就自动宣告能力，处理器计数会变成空判据**：`McpServerOptions.Capabilities.Tools = null` 但 `McpServerHandlers.ListToolsHandler` 非空时，`McpClient.ServerCapabilities.Tools` 仍非空（探针实测）；原先「无能力服务端」夹具把 handler 与 `onListTools` 只在有能力时才挂，计数器恒 0 —— 删客户端短路突变也是 GREEN。修法：无能力服务端连 handler 也不挂，同时在 `MemoryTransport.SendMessageAsync` 统计 `JsonRpcRequest.Method == "tools/list"`，并在首条正对照判据里断言计数为 1，再在无能力判据里断言为 0。
+2. **环境变量叠放顺序必须用同名冲突钉住**：只放父 `DEEPSEEK_API_KEY` + 显式 `TOKEN` 时，「先合入再脱敏」与「先脱敏再合入」结果一样会被判过；在父环境加 `TOKEN=leak` 后，先合再脱会让显式 TOKEN 被一起抹掉，`merged["TOKEN"]` 才真红（M1082-J 同时红到 stdio 选项判据）。
+3. **默认值断言放进已有选项判据**：`AcpMcpClientConfig` 的 `ToolCallTimeoutMs=60_000`/`MaxInstructionBytes=32_768`/`Reconnect=null` 在 `CreateStdioOptions…` 里顺带断言；变异 A A/AB 分别改成 60_001/32_769 即红，无需另立形状重复的判据。
+4. **CPM 引包流程与旧 `dotnet add` 冲突**：`dotnet add package` 会重写 `Directory.Packages.props`（打乱格式/空行/行尾，版本塞错组），已由单独提交 `59fe5f67` 手工落好（版本单点 + 工程无版本引用）；huaweicloud 源只有到 MCP SDK 2.4.1，2.5.0 须临时 `--source https://api.nuget.org/v3/index.json`；`ModelContextProtocol.Core 2.5.0` 的 `Microsoft.Extensions.AI.Abstractions >= 11.1.0` 与 CPM 传递钉住 10.11.0 冲突（NU1109）→ 集中版本升 11.1.0 并回归 MAF/ChatClient/Ai。
+5. **集中升版后只构 slnx 会漏 UI 工程旧 assets**：`Dsh.slnx` 构建 0 警告，但 `Dsh.Desktop` 未重新 restore，`--no-restore` UI 构建报 MSB3277（10.11.0 与 11.1.0 并存）；`dotnet restore src/Dsh.Desktop/Dsh.Desktop.csproj` 后复跑恢复 0 错误 2 条预存 `AVLN5001` 警告。每轮升集中包版本后 UI 侧必须先 restore 再判定警告数。
+6. **长门禁会被会话切换/超时截断，续跑按剩余工程补表**：首轮门禁在 40/77 工程处被中断（tsv 40 行），比对工程清单得到剩余 37 个工程后用同格式脚本续跑追加，最终 77 行齐全；`Dsh.Desktop.Tests` 在串行循环里再次被 300s `timeout` 截断（仅回 13/13），以单独直跑日志 41/41 为准、不纳入可比口径 72 工程（同 §1076 口径）。判据总数修正：本刀实为 8 条（§1081 518 → 526），脚本/账本/差异复核初稿误写 6 条已同步改正。

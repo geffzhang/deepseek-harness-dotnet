@@ -81,4 +81,13 @@
     <PackageReference Include="ModelContextProtocol" />
   </ItemGroup>
 
+  <!--
+    §1082：真 MCP 客户端把发现的工具按 `mcp__<serverName>__<rawName>` 注册进
+    agent 作用域的 `ToolRuntime`，并复用 `ScrubbedEnvironment` 的凭据形状脱敏
+    （上游 `dsh-mcp-client` 依赖 `dsh-tools`）。核过方向：`Dsh.Tools` 零引用 `Dsh.Acp` ⇒ 无循环。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Tools\Dsh.Tools.csproj" />
+  </ItemGroup>
+
 </Project>

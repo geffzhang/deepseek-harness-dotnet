@@ -266,7 +266,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not restore_reds
-        and re.search(r"(?:Total:\s*518\b|通过:\s*518\b)", restore_output) is not None
+        and re.search(r"(?:Total:\s*526\b|通过:\s*526\b)", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
 
