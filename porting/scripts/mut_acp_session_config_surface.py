@@ -1,6 +1,6 @@
 r"""§1080 定向变异：AcpSession 配置与拓扑方法面（控制器归属 + configOptions/setConfig/topologyChanged/ownsSession/drainUpdates）。
 
-判据：Dsh.Acp.Tests 512 条中的 4 条 §1080 判据：
+判据：Dsh.Acp.Tests 518 条中的 4 条 §1080 判据：
 
   T_CFG   AcpSessionTests.ConfigSurfaceServesBoundControlAndRejectsWhileClosing
   T_ORD   AcpSessionTests.TopologyChangedQueuesConfigUpdateBehindPendingOutput
@@ -120,19 +120,26 @@ BIND_GUARD_OFF = """        if (Interlocked.CompareExchange(ref _modelControl, c
         }"""
 
 NEW_BIND = """                    // §1080：把桥建好的控制器与输出尾归到会话模块，后续配置/拓扑面走会话方法。
+                    // §1081：生命周期接缝同刻绑进会话模块，prompt/cancel/close/事件回调走会话方法。
+                    owned.BindLifecycle(lifecycle);
                     if (control is not null) owned.BindModelControl(control, outputTail);
                     ownedSessions[sessionId] = owned;"""
 NEW_BIND_OFF = """                    // 变异 M1080-I
                     ownedSessions[sessionId] = owned;"""
 
-CLOSE_MARK = """            if (ownedSessions.TryGetValue(sessionId, out var closingOwned))
+CLOSE_MARK = """            // §1081：已绑接缝的会话模块走上游 close 编排（closing 置位、保存选择、取消并等退场、
+            // 协调器 flush 后释放句柄与桥表记录）；薄入口仍走桥的旧编排。
+            if (closingOwned is not null && closingOwned.IsLifecycleBound)
             {
-                closingOwned.MarkClosing();
-            }"""
-CLOSE_MARK_OFF = """            if (ownedSessions.TryGetValue(sessionId, out var closingOwned))
-            {
-                GC.KeepAlive(closingOwned);  // 变异 M1080-J
-            }"""
+                await closingOwned.CloseAsync("session close").ConfigureAwait(false);
+                return (JsonNode?)new JsonObject();
+            }
+
+            // §1080：上游 close() 一进入就同步置 closing；本仓 close 编排仍在桥里，
+            // 起点先让会话模块的 assertActive 生效（配置读写据此按 session is closing 拒绝）。
+            closingOwned?.MarkClosing();"""
+CLOSE_MARK_OFF = """            // 变异 M1080-J：session/close 不置 closing（绑接缝会话也落薄入口旧编排）
+            GC.KeepAlive(closingOwned);"""
 
 SET_OWNED = """                    if (owned is not null && owned.ModelControl is not null)
                     {
@@ -259,7 +266,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*512", output) is not None
+        and re.search(r"总计:\s*518", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

@@ -2752,6 +2752,58 @@ public sealed class AcpProcessHostTests
         }
     }
 
+    /// <summary>
+    /// §1081：已在桥登记的会话模块自己承载 <c>prompt</c> 编排——prompt 用会话绑定的那份
+    /// 控制器（上游 <c>this.modelControl.snapshot()</c>），不再在建会话之后重新向宿主的
+    /// 控制器工厂要一份新控制器。
+    /// </summary>
+    [Fact]
+    public async Task OwnedSessionPromptUsesTheBoundSessionControl()
+    {
+        var ctx = new Context();
+        _ = await AgentFactoryBootstrap.InstallAsync(ctx);
+        var cwd = Path.GetTempPath();
+        var factoryCalls = 0;
+        AcpPromptExecutor executor = (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn"));
+        var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+        var options = AcpCliHost.WireFactory(
+            new AcpProcessHostOptions(
+                PromptExecutor: executor,
+                ModelControlFactory: _ =>
+                {
+                    Interlocked.Increment(ref factoryCalls);
+                    return NewControl(new ModelSelection { Provider = "mock", Model = "mock" });
+                },
+                ProfileConfig: AcpProfileConfig.Create(provider: "mock", model: "mock")),
+            ctx, agents);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, options);
+        try
+        {
+            input.Feed(Request("owned-prompt-new", "session/new", new JsonObject
+            {
+                ["cwd"] = cwd,
+                ["mcpServers"] = new JsonArray(),
+            }));
+            var created = await WaitForResponseAsync(output, "owned-prompt-new");
+            Assert.Null(created["error"]);
+            var sessionId = created["result"]!["sessionId"]!.GetValue<string>();
+            Assert.Equal(1, factoryCalls);
+
+            input.Feed(Request("owned-prompt-go", "session/prompt", PromptParams(sessionId)));
+            var prompted = await WaitForResponseAsync(output, "owned-prompt-go");
+            Assert.Null(prompted["error"]);
+            Assert.Equal("end_turn", prompted["result"]!["stopReason"]!.GetValue<string>());
+            Assert.Equal(1, factoryCalls);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     private sealed class CatalogAdapter(params string[] models) : LlmAdapter
     {
         public override Task<IReadOnlyList<LlmModelInfo>> ListModelsAsync(string provider) =>

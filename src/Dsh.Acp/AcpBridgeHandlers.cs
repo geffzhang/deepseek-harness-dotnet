@@ -143,10 +143,38 @@ public static class AcpBridgeHandlers
         var closings = new AcpCloseCoordinator(registry);
         var configSerializer = new AcpConfigSerializer();
         var selections = new AcpSelectionStore();
-        var turnCounters = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
         // §1074：上游 sessions 表里的 AcpSession 记录——本仓只留「持有句柄的会话模块」这一格，
         // session/new·resume 成功后存入，session/close 或激活失败时释放其代理句柄。
         var ownedSessions = new ConcurrentDictionary<string, AcpSession>(StringComparer.Ordinal);
+        // §1081：会话模块的生命周期接缝（prompt/cancel/close/事件回调的宿主接缝）。
+        // 已登记会话在 new/resume 时绑走这一份，薄入口与它共用同一份 prompt 编排。
+        var lifecycle = new AcpSessionLifecycle
+        {
+            Cancellations = cancellations,
+            PromptErrors = promptErrorRegistry,
+            CancelCompletions = cancelCompletionRegistry,
+            ClaimedTurns = claimedTurnRegistry,
+            OutputFailures = outputFailureRegistry,
+            PromptExecutor = promptExecutor,
+            AdmissionServices = admissionServices,
+            ImagePromptEnabled = imagePromptEnabled,
+            PersonaRenderer = personaRenderer,
+            SessionUpdateSink = sessionUpdateSink,
+            AgentIdle = agentIdle,
+            SettleDrainer = settleDrainer,
+            ModelControlFactory = modelControlFactory,
+            CancelAutonomousWork = cancelAutonomousWork,
+            CloseFlusher = closeFlusher,
+            Closings = closings,
+            IsRegistered = registry.Contains,
+            SaveSelection = id =>
+            {
+                var snapshotControl = modelControlFactory?.Invoke(id);
+                if (snapshotControl is not null) selections.Save(id, snapshotControl.Snapshot());
+            },
+            ReleaseOwned = id => ownedSessions.TryRemove(id, out _),
+            OutputTail = outputTail,
+        };
 
         table.OnRequest("initialize", (parameters, _) =>
         {
@@ -220,6 +248,8 @@ public static class AcpBridgeHandlers
                 if (owned is not null)
                 {
                     // §1080：把桥建好的控制器与输出尾归到会话模块，后续配置/拓扑面走会话方法。
+                    // §1081：生命周期接缝同刻绑进会话模块，prompt/cancel/close/事件回调走会话方法。
+                    owned.BindLifecycle(lifecycle);
                     if (control is not null) owned.BindModelControl(control, outputTail);
                     ownedSessions[sessionId] = owned;
                 }
@@ -391,6 +421,8 @@ public static class AcpBridgeHandlers
                     if (ownedResume is not null)
                     {
                         // §1080：恢复出的控制器与控制器的选择 ref 归到会话模块同一格。
+                        // §1081：生命周期接缝同刻绑进会话模块。
+                        ownedResume.BindLifecycle(lifecycle);
                         if (control is not null) ownedResume.BindModelControl(control, outputTail);
                         ownedSessions[sessionId] = ownedResume;
                     }
@@ -423,12 +455,20 @@ public static class AcpBridgeHandlers
         table.OnRequest("session/close", async (parameters, _) =>
         {
             var sessionId = RequireString(parameters, "sessionId");
+            var closingOwned = ownedSessions.TryGetValue(sessionId, out var registered)
+                ? registered
+                : null;
+            // §1081：已绑接缝的会话模块走上游 close 编排（closing 置位、保存选择、取消并等退场、
+            // 协调器 flush 后释放句柄与桥表记录）；薄入口仍走桥的旧编排。
+            if (closingOwned is not null && closingOwned.IsLifecycleBound)
+            {
+                await closingOwned.CloseAsync("session close").ConfigureAwait(false);
+                return (JsonNode?)new JsonObject();
+            }
+
             // §1080：上游 close() 一进入就同步置 closing；本仓 close 编排仍在桥里，
             // 起点先让会话模块的 assertActive 生效（配置读写据此按 session is closing 拒绝）。
-            if (ownedSessions.TryGetValue(sessionId, out var closingOwned))
-            {
-                closingOwned.MarkClosing();
-            }
+            closingOwned?.MarkClosing();
             var control = modelControlFactory?.Invoke(sessionId);
             if (control is not null) selections.Save(sessionId, control.Snapshot());
             await cancellations.CancelAndWaitAsync(sessionId).ConfigureAwait(false);
@@ -463,161 +503,14 @@ public static class AcpBridgeHandlers
             }
 
             var sessionId = AcpPromptRequestGate.RequireSession(registry, parameters);
-            // §1061：在途 prompt 从这一刻起认领同会话的 agent/error；准入失败的路径没有认领者。
-            promptErrorRegistry.Begin(sessionId);
-            // §1062：同一刻开始跟踪这条 prompt 的取消完成；取消要等代理真 idle 才结算。
-            cancelCompletionRegistry.Begin(sessionId);
-            // §1063：同一刻开始跟踪这条 prompt 的 claim→turn 归属。
-            claimedTurnRegistry.Begin(sessionId);
-            // §1064：同一刻开始跟踪这条 prompt 的 assistant 输出投递失败（首错 ??=）。
-            outputFailureRegistry.Begin(sessionId);
-            var promptDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var promptToken = cancellations.StartSingleFlight(
-                sessionId, cancellationToken, promptDone.Task);
-            // §1062：取消登记挂在令牌本身上——session/cancel、session/close 与整桥卸载
-            // 三条入口都靠这个令牌收口，不会有一条绕过完成门；agentIdle 取取消瞬间快照。
-            using var cancelRegistration = promptToken.Register(() =>
-                cancelCompletionRegistry.Cancel(sessionId, agentIdle?.Invoke(sessionId) ?? true));
-            AcpModelControl? control = null;
-            int? pinnedTurn = null;
-            try
-            {
-                AcpPromptRequestGate.AdmitPrompt(parameters);
-                var executor = promptExecutor;
-                if (executor is null)
-                {
-                    throw AcpProtocolError.Internal("session/prompt execution is not implemented");
-                }
-
-                control = modelControlFactory?.Invoke(sessionId);
-                var turnSelection = control?.Selection.Current;
-                if (control is not null && turnSelection is not null)
-                {
-                    var turn = turnCounters.AddOrUpdate(sessionId, 1, (_, previous) => previous + 1);
-                    control.PinTurn(turn, turnSelection);
-                    pinnedTurn = turn;
-                }
-
-                AcpPromptResult result;
-                try
-                {
-                    var blocks = AcpPromptWireParser.Parse(parameters["prompt"]!.AsArray());
-                    var route = turnSelection is null
-                        ? null
-                        : new AcpAdmissionRoute(turnSelection.Provider, turnSelection.Model);
-                    var content = admissionServices is null
-                        ? AcpPromptAdmission.Admit(blocks, imagePromptEnabled)
-                        : await AcpImageAdmission.AdmitAsync(
-                            blocks, imagePromptEnabled, route, admissionServices, promptToken).ConfigureAwait(false);
-                    var prompt = AcpPromptWireParser.ToJsonArray(content);
-                    if (personaRenderer is not null && turnSelection is not null)
-                    {
-                        var persona = personaRenderer(turnSelection);
-                        if (!string.IsNullOrEmpty(persona))
-                        {
-                            prompt.Insert(0, new JsonObject { ["type"] = "text", ["text"] = persona });
-                        }
-                    }
-                    // 走到这里消息已过准入并排进执行器，errorChain 才允许算到这条 prompt 上。
-                    promptErrorRegistry.MarkQueued(sessionId);
-                    cancelCompletionRegistry.MarkQueued(sessionId);
-                    result = await executor(sessionId, prompt, promptToken).ConfigureAwait(false);
-                }
-                catch (AcpContentException error) when (error.Kind == AcpContentFailureKind.Invalid)
-                {
-                    throw AcpProtocolError.InvalidParams(error.Message);
-                }
-                catch (AcpContentException error)
-                {
-                    throw AcpProtocolError.Internal(error.Message);
-                }
-                catch (NotSupportedException error)
-                {
-                    throw AcpProtocolError.Internal(error.Message);
-                }
-
-                if (string.IsNullOrEmpty(result.StopReason))
-                {
-                    throw AcpProtocolError.Internal("prompt executor must return a stopReason");
-                }
-
-                // 上游 settleAfterQuiescence 在揭开最终结局前先 `await this.outputTail`：
-                // executor 返回时 assistant 投影可能仍在途，此时 outputFailureRegistry 还没 Observe，
-                // 直接 Take 会漏掉失败、误报正常 stopReason。§1065 接真排空接缝，先等在途投递
-                // 排空再 Take，让在途失败归到这条 prompt。dispose 时整桥排空用的是同一条尾。
-                if (settleDrainer is not null)
-                {
-                    await settleDrainer(sessionId).ConfigureAwait(false);
-                }
-
-                // 上游 settleAfterQuiescence：入队后才认领的 agent 错误压过执行器的正常 stopReason；
-                // §1063：只有与 claim 同回合的 turn/end 才给出终局；取消仍优先于两者。
-                // §1064：同回合 assistant 投影失败（outputError）优先于 agent 错误与终局，
-                // 只在 cancel 之后；Decide 内部顺序是 cancel > outputError > agentError > turnEnd。
-                var agentError = promptErrorRegistry.Take(sessionId);
-                var turnEnd = claimedTurnRegistry.Take(sessionId);
-                var outputError = outputFailureRegistry.Take(sessionId);
-                var stopReason = result.StopReason;
-                if (outputError is not null || agentError is not null || turnEnd is not null)
-                {
-                    var outcome = AcpSettlementPolicy.Decide(
-                        promptToken.IsCancellationRequested, outputError, agentError, turnEnd);
-                    if (outcome.IsRejected)
-                    {
-                        throw AcpProtocolError.Internal(outcome.RejectionMessage!);
-                    }
-                    if (turnEnd is not null && outcome.StopReason is AcpStopReason mapped)
-                    {
-                        stopReason = AcpCodec.Wire(mapped);
-                    }
-                }
-
-                // 上游 settleAfterQuiescence：取消一旦发生，要等 cancellationDone（代理真回 idle
-                // 或从 idle 发起取消）才 resolve cancelled，不能跟着维护任务之后的 running 提前收口。
-                // 完成门是"代理真回 idle"的门：只有宿主给了代理观察能力才可能结算，
-                // 没有代理可观察的 handler 层装配不能拿它把取消挂住。
-                if (promptToken.IsCancellationRequested && agentIdle is not null)
-                {
-                    await cancelCompletionRegistry.WaitAsync(sessionId).ConfigureAwait(false);
-                }
-
-                if (result.MessageText is not null && sessionUpdateSink is not null)
-                {
-                    sessionUpdateSink(sessionId, new JsonObject
-                    {
-                        ["sessionUpdate"] = "agent_message_chunk",
-                        ["content"] = new JsonObject
-                        {
-                            ["type"] = "text",
-                            ["text"] = result.MessageText,
-                        },
-                        ["messageId"] = Guid.NewGuid().ToString("N"),
-                    });
-                }
-
-                if (result.UsedTokens is int used && result.ContextWindowSize is int size
-                    && sessionUpdateSink is not null)
-                {
-                    sessionUpdateSink(sessionId, new JsonObject
-                    {
-                        ["sessionUpdate"] = "usage_update",
-                        ["used"] = used,
-                        ["size"] = size,
-                    });
-                }
-
-                return (JsonNode?)new JsonObject { ["stopReason"] = stopReason };
-            }
-            finally
-            {
-                promptErrorRegistry.End(sessionId);
-                cancelCompletionRegistry.End(sessionId);
-                claimedTurnRegistry.End(sessionId);
-                outputFailureRegistry.End(sessionId);
-                if (control is not null && pinnedTurn is int turn) control.ReleaseTurn(turn);
-                promptDone.TrySetResult();
-                cancellations.Finish(sessionId);
-            }
+            // §1081：已登记并绑接缝的会话模块走上游 prompt 方法面；薄入口共用同一份编排
+            // （§1061–§1064 的认领表、单飞槽、准入、回合钉住与结算都在 RunPromptAsync）。
+            var stopReason = ownedSessions.TryGetValue(sessionId, out var promptOwned)
+                && promptOwned.IsLifecycleBound
+                ? await promptOwned.PromptAsync(parameters, cancellationToken).ConfigureAwait(false)
+                : await AcpSession.RunPromptAsync(
+                    null, lifecycle, sessionId, parameters, cancellationToken).ConfigureAwait(false);
+            return (JsonNode?)new JsonObject { ["stopReason"] = stopReason };
         });
         table.OnNotification("session/cancel", parameters =>
         {
@@ -626,6 +519,14 @@ public static class AcpBridgeHandlers
             {
                 var sessionId = sessionNode.GetValue<string>();
                 if (!registry.Contains(sessionId)) return;
+                // §1081：已登记并绑接缝的会话模块走上游 cancel 方法面；其余仍走桥的取消口。
+                if (ownedSessions.TryGetValue(sessionId, out var cancellingOwned)
+                    && cancellingOwned.IsLifecycleBound)
+                {
+                    cancellingOwned.Cancel();
+                    return;
+                }
+
                 // §1062：完成门由 promptToken 上的注册统一推进，三条取消入口共用。
                 if (!cancellations.TryCancel(sessionId))
                 {

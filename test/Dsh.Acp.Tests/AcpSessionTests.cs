@@ -430,4 +430,461 @@ public sealed class AcpSessionTests
             await ctx.Fiber.DisposeAsync();
         }
     }
+
+    private static JsonObject PromptParams(string sessionId, string text) => new()
+    {
+        ["sessionId"] = sessionId,
+        ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }),
+    };
+
+    private static AcpSessionLifecycle NewLifecycle(
+        AcpPromptExecutor? promptExecutor = null,
+        Action<string, JsonObject>? sink = null,
+        Action<string>? cancelAutonomous = null,
+        Func<string, Task>? closeFlusher = null,
+        Func<string, bool>? agentIdle = null,
+        AcpCloseCoordinator? closings = null,
+        Func<string, bool>? isRegistered = null,
+        Action<string>? saveSelection = null,
+        Action<string>? releaseOwned = null) => new()
+    {
+        Cancellations = new AcpPromptCancellation(),
+        PromptErrors = new AcpPromptErrorRegistry(),
+        CancelCompletions = new AcpCancelCompletionRegistry(),
+        ClaimedTurns = new AcpClaimedTurnRegistry(),
+        OutputFailures = new AcpOutputFailureRegistry(),
+        PromptExecutor = promptExecutor,
+        SessionUpdateSink = sink,
+        CancelAutonomousWork = cancelAutonomous,
+        CloseFlusher = closeFlusher,
+        AgentIdle = agentIdle,
+        Closings = closings,
+        IsRegistered = isRegistered,
+        SaveSelection = saveSelection,
+        ReleaseOwned = releaseOwned,
+    };
+
+    /// <summary>
+    /// §1081：会话模块承载上游 <c>prompt</c> 方法面——生命周期接缝未绑定时 fail loud；
+    /// 绑定后一次 prompt 走完整编排（准入解析、执行器、消息/用量帧、回合钉住 finally 释放），
+    /// 同会话第二条在途 prompt 按 <c>already in flight</c> 拒绝、取消后结算为 <c>cancelled</c>，
+    /// closing 置位后按 <c>session is closing</c> 拒绝且不触达执行器。
+    /// </summary>
+    [Fact]
+    public async Task PromptLifecycleSurfaceRunsAdmissionRejectsInFlightAndClosing()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var control = new AcpModelControl(
+                SingleRouteCatalog(), new ModelSelection { Provider = "mock", Model = "mock" });
+            var frames = new List<(string SessionId, JsonObject Update)>();
+            var tail = new AcpOutputTail((id, update) => frames.Add((id, update)));
+            var calls = 0;
+            JsonArray? seenPrompt = null;
+            var session = await AcpSession.CreateAsync(
+                ctx, agents, "session-lifecycle", cwd,
+                new AgentOptions { Provider = "mock", Model = "mock" }, []);
+
+            // 未绑生命周期接缝：prompt 面 fail loud（不是假装成功）。
+            Assert.False(session.IsLifecycleBound);
+            var unbound = await Assert.ThrowsAsync<AcpRequestException>(
+                () => session.PromptAsync(PromptParams("session-lifecycle", "hi"), CancellationToken.None));
+            Assert.Equal(AcpProtocolError.InternalErrorCode, unbound.Code);
+            Assert.Equal("session lifecycle is not bound", unbound.Message);
+
+            session.BindLifecycle(NewLifecycle(
+                promptExecutor: (_, prompt, _) =>
+                {
+                    Interlocked.Increment(ref calls);
+                    seenPrompt = prompt;
+                    return Task.FromResult(new AcpPromptResult("end_turn", "hello", 3, 100));
+                },
+                sink: (id, update) => frames.Add((id, update))));
+            session.BindModelControl(control, tail);
+            Assert.True(session.IsLifecycleBound);
+            Assert.Throws<InvalidOperationException>(() => session.BindLifecycle(NewLifecycle()));
+
+            var stopReason = await session.PromptAsync(
+                PromptParams("session-lifecycle", "hi"), CancellationToken.None);
+            Assert.Equal("end_turn", stopReason);
+            Assert.Equal(1, calls);
+            var block = Assert.Single(seenPrompt!, candidate =>
+                candidate!["type"]!.GetValue<string>() == "text")!;
+            Assert.Equal("hi", block["text"]!.GetValue<string>());
+            Assert.Contains(frames, frame =>
+                frame.Update["sessionUpdate"]?.GetValue<string>() == "agent_message_chunk");
+            Assert.Contains(frames, frame =>
+                frame.Update["sessionUpdate"]?.GetValue<string>() == "usage_update");
+            Assert.Equal("mock", control.Selection.Current?.Provider);
+
+            // 结构不合法的 prompt 在准入门被拒，单飞槽释放后仍可再跑。
+            var malformed = await Assert.ThrowsAsync<AcpRequestException>(
+                () => session.PromptAsync(
+                    new JsonObject { ["sessionId"] = "session-lifecycle" }, CancellationToken.None));
+            Assert.True(malformed.IsInvalidParams);
+            Assert.Equal("session/prompt requires a prompt array", malformed.Message);
+
+            // 同会话第二条在途 prompt：single-flight 拒绝。
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var busy = await AcpSession.CreateAsync(
+                ctx, agents, "session-lifecycle-busy", cwd, null, []);
+            busy.BindLifecycle(NewLifecycle(promptExecutor: async (_, _, token) =>
+            {
+                started.TrySetResult();
+                try
+                {
+                    await release.Task.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return new AcpPromptResult("cancelled");
+                }
+                return new AcpPromptResult("end_turn");
+            }));
+            var first = busy.PromptAsync(
+                PromptParams("session-lifecycle-busy", "one"), CancellationToken.None);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var inFlight = await Assert.ThrowsAsync<AcpRequestException>(
+                () => busy.PromptAsync(
+                    PromptParams("session-lifecycle-busy", "two"), CancellationToken.None)
+                    .WaitAsync(TimeSpan.FromSeconds(2)));
+            Assert.True(inFlight.IsInvalidParams);
+            Assert.Equal("a prompt is already in flight for this session", inFlight.Message);
+
+            busy.Cancel();
+            Assert.Equal("cancelled", await first.WaitAsync(TimeSpan.FromSeconds(5)));
+            release.TrySetResult();
+
+            // closing 置位后 prompt 被拒且不触达执行器。
+            busy.MarkClosing();
+            var closing = await Assert.ThrowsAsync<AcpRequestException>(
+                () => busy.PromptAsync(
+                    PromptParams("session-lifecycle-busy", "late"), CancellationToken.None));
+            Assert.True(closing.IsInvalidParams);
+            Assert.Equal("session is closing: session-lifecycle-busy", closing.Message);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1081：会话模块承载上游 <c>cancel</c> 方法面——在途 prompt 时取消令牌并与执行器
+    /// 结算 cancelled，且不委派自主工作取消；无在途 prompt 时把取消交回宿主的自主工作口。
+    /// </summary>
+    [Fact]
+    public async Task CancelSurfaceStopsActivePromptAndDelegatesAutonomousWhenIdle()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var cancelled = new List<string>();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var session = await AcpSession.CreateAsync(
+                ctx, agents, "session-cancel-surface", cwd, null, []);
+            session.BindLifecycle(NewLifecycle(
+                promptExecutor: async (_, _, token) =>
+                {
+                    started.TrySetResult();
+                    try
+                    {
+                        await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return new AcpPromptResult("cancelled");
+                    }
+                    return new AcpPromptResult("end_turn");
+                },
+                cancelAutonomous: cancelled.Add));
+
+            var prompt = session.PromptAsync(
+                PromptParams("session-cancel-surface", "hang"), CancellationToken.None);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            session.Cancel();
+            Assert.Equal("cancelled", await prompt.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Empty(cancelled);
+
+            // 无在途 prompt：取消交回宿主自主工作取消（上游 agent.cancel）。
+            session.Cancel();
+            Assert.Equal(new[] { "session-cancel-surface" }, cancelled);
+
+            // 有代理观察能力但无 settle 排空接缝时，取消仍要等代理真回 idle 才结算。
+            var gatedStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var gated = await AcpSession.CreateAsync(
+                ctx, agents, "session-cancel-gated", cwd, null, []);
+            gated.BindLifecycle(NewLifecycle(
+                promptExecutor: async (_, _, token) =>
+                {
+                    gatedStarted.TrySetResult();
+                    try
+                    {
+                        await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return new AcpPromptResult("cancelled");
+                    }
+                    return new AcpPromptResult("end_turn");
+                },
+                agentIdle: _ => false));
+            var gatedPrompt = gated.PromptAsync(
+                PromptParams("session-cancel-gated", "hang"), CancellationToken.None);
+            await gatedStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            gated.Cancel();
+            await Task.Delay(100);
+            Assert.False(gatedPrompt.IsCompleted);
+            gated.OnAgentStatus(AgentStatus.Running);
+            await Task.Delay(100);
+            Assert.False(gatedPrompt.IsCompleted);
+            gated.OnAgentStatus(AgentStatus.Idle);
+            Assert.Equal("cancelled", await gatedPrompt.WaitAsync(TimeSpan.FromSeconds(2)));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1081：会话模块承载上游 <c>close</c> 编排——一进入就同步置 closing（prompt 被拒）、
+    /// 取消在途 prompt 并等其结算 cancelled、保存选择快照、经协调器 flush 一次后释放代理句柄
+    /// 并把会话模块移出桥表；并发/重复 close 复用同一次 teardown，注册表同步收口并释放取消槽。
+    /// </summary>
+    [Fact]
+    public async Task CloseSurfaceCancelsPromptFlushesDisposesAndSharesOneTeardown()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var registry = new AcpSessionRegistry();
+            var sessionId = registry.Create(cwd);
+            var closings = new AcpCloseCoordinator(registry);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var flushStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseFlush = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var flushes = 0;
+            var saved = new List<string>();
+            var released = new List<string>();
+            var session = await AcpSession.CreateAsync(
+                ctx, agents, sessionId, cwd,
+                new AgentOptions { Provider = "mock", Model = "mock" }, []);
+            session.BindLifecycle(NewLifecycle(
+                promptExecutor: async (_, _, token) =>
+                {
+                    started.TrySetResult();
+                    try
+                    {
+                        await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return new AcpPromptResult("cancelled");
+                    }
+                    return new AcpPromptResult("end_turn");
+                },
+                closeFlusher: async _ =>
+                {
+                    Interlocked.Increment(ref flushes);
+                    flushStarted.TrySetResult();
+                    await releaseFlush.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                },
+                closings: closings,
+                isRegistered: registry.Contains,
+                saveSelection: saved.Add,
+                releaseOwned: released.Add));
+
+            var prompt = session.PromptAsync(PromptParams(sessionId, "hang"), CancellationToken.None);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var closeTask = session.CloseAsync("session close");
+            var rejected = await Assert.ThrowsAsync<AcpRequestException>(
+                () => session.PromptAsync(PromptParams(sessionId, "late"), CancellationToken.None)
+                    .WaitAsync(TimeSpan.FromSeconds(2)));
+            Assert.True(rejected.IsInvalidParams);
+            Assert.Equal($"session is closing: {sessionId}", rejected.Message);
+            Assert.Equal("cancelled", await prompt.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(new[] { sessionId }, saved);
+            await flushStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+            var second = session.CloseAsync("session close");
+            Assert.Same(closeTask, second);
+            await Task.Delay(50);
+            Assert.Equal(1, flushes);
+            Assert.False(closeTask.IsCompleted);
+
+            releaseFlush.TrySetResult();
+            await closeTask.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, flushes);
+            Assert.Equal(new[] { sessionId }, released);
+            Assert.Null(agents.Get(new SessionId(sessionId)));
+            Assert.False(registry.Contains(sessionId));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1081：close 的 flush 失败不能吞掉——协调器按 <c>session close failed: …</c> 报告，
+    /// 代理句柄仍被释放且桥表记录已移出（与上游"flush 失败也照样 disposeAgent"同因）。
+    /// </summary>
+    [Fact]
+    public async Task CloseSurfaceReportsFlushFailureButStillDisposesAgent()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var registry = new AcpSessionRegistry();
+            var sessionId = registry.Create(cwd);
+            var released = new List<string>();
+            var session = await AcpSession.CreateAsync(
+                ctx, agents, sessionId, cwd, null, []);
+            session.BindLifecycle(NewLifecycle(
+                closeFlusher: _ => Task.FromException(new IOException("boom")),
+                closings: new AcpCloseCoordinator(registry),
+                isRegistered: registry.Contains,
+                releaseOwned: released.Add));
+
+            var error = await Assert.ThrowsAsync<AcpRequestException>(
+                () => session.CloseAsync("session close"));
+            Assert.Equal(AcpProtocolError.InternalErrorCode, error.Code);
+            Assert.Equal("session close failed: boom", error.Message);
+            Assert.Equal(new[] { sessionId }, released);
+            Assert.Null(agents.Get(new SessionId(sessionId)));
+            Assert.False(registry.Contains(sessionId));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1081：会话模块承载上游四个事件回调——<c>onSessionEvent</c> 只认本会话会话引用，
+    /// 把助手消息排到输出尾并按 <c>turn/end</c> 记终局与释放回合钉住；<c>onInboxClaimed</c>
+    /// 绑回合；<c>onAgentError</c> 只认已入队的在途 prompt；<c>onAgentStatus</c> 只在已发出
+    /// 取消且已入队时推进取消完成门；未绑接缝的会话调用这些回调 fail loud。
+    /// </summary>
+    [Fact]
+    public async Task EventCallbacksRouteProjectionClaimsErrorsAndStatusThroughBoundLifecycle()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var control = new AcpModelControl(
+                SingleRouteCatalog(), new ModelSelection { Provider = "mock", Model = "mock" });
+            var promptErrors = new AcpPromptErrorRegistry();
+            var cancelCompletions = new AcpCancelCompletionRegistry();
+            var claimedTurns = new AcpClaimedTurnRegistry();
+            var outputFailures = new AcpOutputFailureRegistry();
+            var frames = new List<(string SessionId, JsonObject Update)>();
+            var tail = new AcpOutputTail((id, update) => frames.Add((id, update)));
+            var session = await AcpSession.CreateAsync(
+                ctx, agents, "session-events", cwd,
+                new AgentOptions { Provider = "mock", Model = "mock" }, []);
+            var other = await AcpSession.CreateAsync(
+                ctx, agents, "session-events-other", cwd, null, []);
+            session.BindModelControl(control, tail);
+            session.BindLifecycle(new AcpSessionLifecycle
+            {
+                Cancellations = new AcpPromptCancellation(),
+                PromptErrors = promptErrors,
+                CancelCompletions = cancelCompletions,
+                ClaimedTurns = claimedTurns,
+                OutputFailures = outputFailures,
+            });
+
+            var unbound = Assert.Throws<AcpRequestException>(() => other.OnAgentError(new Exception("x")));
+            Assert.Equal(AcpProtocolError.InternalErrorCode, unbound.Code);
+            Assert.Equal("session lifecycle is not bound", unbound.Message);
+            Assert.Throws<AcpRequestException>(() => other.OnInboxClaimed(1));
+            Assert.Throws<AcpRequestException>(() => other.OnAgentStatus(AgentStatus.Idle));
+            Assert.Throws<AcpRequestException>(() =>
+                other.OnSessionEvent(other.Agent.Session, new TurnEndEvent(1, new CompletedTurnEnd())));
+
+            // claim→turn 归属。
+            claimedTurns.Begin("session-events");
+            session.OnInboxClaimed(7);
+            Assert.True(claimedTurns.IsClaimed("session-events"));
+            Assert.Equal(7, claimedTurns.Turn("session-events"));
+
+            // 别会话的会话引用被挡：既不投影、也不记终局。
+            session.OnSessionEvent(other.Agent.Session, new AssistantMessageEvent(
+                1, 7,
+                new AssistantMessage(
+                    new MessageId("m-foreign"), [new TextBlock("foreign")], new ModelMessageSource("mock", "mock")),
+                [], null)
+            {
+                SurfaceOp = SurfaceOp.Append,
+            });
+            session.OnSessionEvent(other.Agent.Session, new TurnEndEvent(7, new CompletedTurnEnd()));
+            await session.DrainUpdatesAsync();
+            Assert.Empty(frames);
+            Assert.Null(claimedTurns.EndReason("session-events"));
+
+            // 本会话助手消息排到输出尾（按序投影成 agent_message_chunk）。
+            session.OnSessionEvent(session.Agent.Session, new AssistantMessageEvent(
+                1, 7,
+                new AssistantMessage(
+                    new MessageId("m-events"), [new TextBlock("hello")], new ModelMessageSource("mock", "mock")),
+                [], null)
+            {
+                SurfaceOp = SurfaceOp.Append,
+            });
+            await session.DrainUpdatesAsync();
+            var chunk = Assert.Single(frames);
+            Assert.Equal("session-events", chunk.SessionId);
+            Assert.Equal("agent_message_chunk", chunk.Update["sessionUpdate"]!.GetValue<string>());
+            Assert.Equal("hello", chunk.Update["content"]!["text"]!.GetValue<string>());
+
+            // turn/end：同回合终局归属 + 释放该回合的模型选择钉住。
+            control.PinTurn(7, new ModelSelection { Provider = "pinned", Model = "pinned" });
+            Assert.Equal("pinned", control.Selection.Current?.Provider);
+            session.OnSessionEvent(session.Agent.Session, new TurnEndEvent(7, new CompletedTurnEnd()));
+            Assert.IsType<CompletedTurnEnd>(claimedTurns.EndReason("session-events"));
+            Assert.Equal("mock", control.Selection.Current?.Provider);
+
+            // agent 错误：未入队不认领，已入队才认领。
+            promptErrors.Begin("session-events");
+            session.OnAgentError(new InvalidOperationException("early"));
+            Assert.Null(promptErrors.Take("session-events"));
+            promptErrors.Begin("session-events");
+            promptErrors.MarkQueued("session-events");
+            session.OnAgentError(new InvalidOperationException("queued boom"));
+            Assert.Equal("queued boom", promptErrors.Take("session-events"));
+
+            // 代理状态：已入队且已发出取消后，idle 才推进取消完成门。
+            cancelCompletions.Begin("session-events");
+            cancelCompletions.MarkQueued("session-events");
+            cancelCompletions.Cancel("session-events", agentWasIdle: false);
+            Assert.False(cancelCompletions.IsCompleted("session-events"));
+            session.OnAgentStatus(AgentStatus.Running);
+            Assert.False(cancelCompletions.IsCompleted("session-events"));
+            session.OnAgentStatus(AgentStatus.Idle);
+            Assert.True(cancelCompletions.IsCompleted("session-events"));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
 }

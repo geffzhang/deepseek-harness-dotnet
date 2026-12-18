@@ -14,60 +14,60 @@ import sys
 from pathlib import Path
 
 REPO = Path("E:/GitHub/deepseek-harness-dotnet")
-SOURCE = REPO / "src/Dsh.Acp/AcpBridgeHandlers.cs"
+SOURCE = REPO / "src/Dsh.Acp/AcpSession.cs"  # §1081：usage/message 发射迁入 RunPromptAsync
 PROJECT = REPO / "test/Dsh.Acp.Tests/Dsh.Acp.Tests.csproj"
 EXE = REPO / "test/Dsh.Acp.Tests/bin/Debug/net11.0/Dsh.Acp.Tests.exe"
 LOGDIR = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 
-COND = """                if (result.UsedTokens is int used && result.ContextWindowSize is int size
-                    && sessionUpdateSink is not null)"""
-COND_OFF = """                if (result.UsedTokens is int used && result.UsedTokens is int size
-                    && sessionUpdateSink is not null)  // 变异 M273"""
-EMIT = """                if (result.UsedTokens is int used && result.ContextWindowSize is int size
-                    && sessionUpdateSink is not null)"""
-EMIT_OFF = """                if (false && result.UsedTokens is int used && result.ContextWindowSize is int size
-                    && sessionUpdateSink is not null)  // 变异 M274"""
-FIELDS = """                        ["used"] = used,
-                        ["size"] = size,
+COND = """            if (result.UsedTokens is int used && result.ContextWindowSize is int size
+                && lifecycle.SessionUpdateSink is not null)"""
+COND_OFF = """            if (result.UsedTokens is int used && result.UsedTokens is int size
+                && lifecycle.SessionUpdateSink is not null)  // 变异 M273"""
+EMIT = """            if (result.UsedTokens is int used && result.ContextWindowSize is int size
+                && lifecycle.SessionUpdateSink is not null)"""
+EMIT_OFF = """            if (false && result.UsedTokens is int used && result.ContextWindowSize is int size
+                && lifecycle.SessionUpdateSink is not null)  // 变异 M274"""
+FIELDS = """                    ["used"] = used,
+                    ["size"] = size,
 """
-FIELDS_OFF = """                        ["used"] = size,
-                        ["size"] = used,  // 变异 M275
+FIELDS_OFF = """                    ["used"] = size,
+                    ["size"] = used,  // 变异 M275
 """
 
-MESSAGE = """                if (result.MessageText is not null && sessionUpdateSink is not null)
+MESSAGE = """            if (result.MessageText is not null && lifecycle.SessionUpdateSink is not null)
+            {
+                lifecycle.SessionUpdateSink(sessionId, new JsonObject
                 {
-                    sessionUpdateSink(sessionId, new JsonObject
+                    ["sessionUpdate"] = "agent_message_chunk",
+                    ["content"] = new JsonObject
                     {
-                        ["sessionUpdate"] = "agent_message_chunk",
-                        ["content"] = new JsonObject
-                        {
-                            ["type"] = "text",
-                            ["text"] = result.MessageText,
-                        },
-                        ["messageId"] = Guid.NewGuid().ToString("N"),
-                    });
-                }
+                        ["type"] = "text",
+                        ["text"] = result.MessageText,
+                    },
+                    ["messageId"] = Guid.NewGuid().ToString("N"),
+                });
+            }
 
 """
-USAGE = """                if (result.UsedTokens is int used && result.ContextWindowSize is int size
-                    && sessionUpdateSink is not null)
+USAGE = """            if (result.UsedTokens is int used && result.ContextWindowSize is int size
+                && lifecycle.SessionUpdateSink is not null)
+            {
+                lifecycle.SessionUpdateSink(sessionId, new JsonObject
                 {
-                    sessionUpdateSink(sessionId, new JsonObject
-                    {
-                        ["sessionUpdate"] = "usage_update",
-                        ["used"] = used,
-                        ["size"] = size,
-                    });
-                }
+                    ["sessionUpdate"] = "usage_update",
+                    ["used"] = used,
+                    ["size"] = size,
+                });
+            }
 
 """
 SWAPPED = USAGE + MESSAGE
 
 MUTATIONS = [
-    ("M273", SOURCE, COND, COND_OFF, {"T283", "T285"}),
-    ("M274", SOURCE, EMIT, EMIT_OFF, {"T283"}),
-    ("M275", SOURCE, FIELDS, FIELDS_OFF, {"T283"}),
-    ("M276", SOURCE, MESSAGE + USAGE, SWAPPED, {"T283"}),
+    ("M273", SOURCE, COND, COND_OFF, { "T283", "T285" }),
+    ("M274", SOURCE, EMIT, EMIT_OFF, { "Dsh.Acp.Tests.AcpSessionTests.PromptLifecycleSurfaceRunsAdmissionRejectsInFlightAndClosing", "T283" }),
+    ("M275", SOURCE, FIELDS, FIELDS_OFF, { "T283" }),
+    ("M276", SOURCE, MESSAGE + USAGE, SWAPPED, { "T283" }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -145,7 +145,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*512\b", restore_output) is not None
+        and re.search(r"Total:\s*518\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

@@ -68,10 +68,18 @@ IMAGE_BRANCH_SKIP = r'''                if (block is ReasoningBlock reasoning ||
 # ---- C: 绕过所有权门 ----
 GATE = r'''        // 上游 gate：sessions.get(id)?.ownsSession(session) === true 才投影；同 id 不同引用挡掉。
         // §1080：已登记会话模块时按 record.ownsSession(session) 判；薄入口未登记时退回旧参考门。
+        // §1081：绑过生命周期接缝的会话模块直接走 onSessionEvent；薄入口仍走旧投影分派。
         if (_host.OwnedSession(session.Id.ToString()) is { } owned)
         {
             if (!owned.OwnsSession(session)) return null;
-            DispatchProjected(session, @event);
+            if (owned.IsLifecycleBound)
+            {
+                owned.OnSessionEvent(session, @event);
+            }
+            else
+            {
+                DispatchProjected(session, @event);
+            }
             return null;
         }
 

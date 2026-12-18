@@ -43,18 +43,27 @@ public delegate ValueTask AcpMcpPlugin(Context agentCtx, AcpMcpClientConfig conf
 /// <c>ownsSession(session)</c> 的引用相等门，供 <c>session/event</c> 门优先按会话模块判定。
 /// </para>
 /// <para>
-/// <b>⚠️ 仍不是类本体全量等价。</b> 上游 <c>AcpSession</c> 还聚合 inflight＋outputTail、
-/// pendingSelections、close 编排与事件回调（<c>onSessionEvent</c>／<c>onInboxClaimed</c>／
-/// <c>onAgentError</c>／<c>onAgentStatus</c>／<c>prompt</c>／<c>cancel</c>／<c>close</c> 等）；
-/// 那些在桥里仍由 <c>AcpBridgeHandlers</c>／<c>AcpBridgeRuntime</c> 与各收口注册表分担。
-/// 未绑定控制器／输出尾的薄入口（无 agent 工厂）继续走各旧接缝。
+/// <b>⚠️ §1081 边界（时效标注）：</b> 上面「仍不是类本体全量等价」里点名的
+/// <c>prompt</c>／<c>cancel</c>／<c>close</c> 编排与 <c>onSessionEvent</c>／<c>onInboxClaimed</c>／
+/// <c>onAgentError</c>／<c>onAgentStatus</c> 已由 <see cref="PromptAsync"/>／<see cref="Cancel"/>／
+/// <see cref="CloseAsync"/>／四个 <c>On*</c> 方法接走（都经 <see cref="BindLifecycle"/> 绑定的
+/// 宿主接缝，见 <see cref="AcpSessionLifecycle"/>）。仍留在桥侧的分担是：
+/// <c>settleAfterQuiescence</c> 的 idle/seq＋<c>cancellationDone</c> 竞速循环（运行时
+/// <c>SettleDrainAsync</c> 经接缝 <see cref="AcpSessionLifecycle.SettleDrainer"/> 供两条路共用）、
+/// assistant 投影失败归属的回合号门（输出尾回调＋<c>AcpOutputFailureRegistry</c>）、
+/// 以及桥级的单飞/关闭协调表。未绑定生命周期接缝的会话（直连工厂判据）调用这些方法按
+/// <c>session lifecycle is not bound</c> fail loud；薄入口（无 agent 工厂）仍由桥走同一份
+/// <see cref="RunPromptAsync"/> 与旧接缝。
 /// </para>
 /// </remarks>
 public sealed class AcpSession
 {
     private readonly Func<Task> _disposeAgent;
+    private readonly object _closeGate = new();
     private AcpModelControl? _modelControl;
     private AcpOutputTail? _outputTail;
+    private AcpSessionLifecycle? _lifecycle;
+    private Lazy<Task>? _closingTask;
     private volatile bool _closing;
 
     private AcpSession(string sessionId, AgentHandle handle)
@@ -113,6 +122,366 @@ public sealed class AcpSession
 
         _outputTail = outputTail;
     }
+
+    /// <summary>
+    /// §1081：桥登记本会话时把宿主生命周期接缝交进会话模块（上游构造期的 <c>ctx</c>／
+    /// <c>notify</c> 与自持输出尾的等价物）；只能绑定一次。
+    /// </summary>
+    /// <param name="lifecycle">桥装配的生命周期接缝。</param>
+    public void BindLifecycle(AcpSessionLifecycle lifecycle)
+    {
+        ArgumentNullException.ThrowIfNull(lifecycle);
+        if (Interlocked.CompareExchange(ref _lifecycle, lifecycle, null) is not null)
+        {
+            throw new InvalidOperationException("session lifecycle is already bound");
+        }
+    }
+
+    /// <summary>§1081：宿主生命周期接缝是否已经绑定（桥据此把该会话的路由切到会话方法）。</summary>
+    public bool IsLifecycleBound => _lifecycle is not null;
+
+    /// <summary>
+    /// 上游 <c>prompt(params, imageEnabled, requestSignal)</c>：先过 closing 与同会话在途门，
+    /// 再走准入、回合钉住、执行、quiescence 排空与结算；返回结算出的标准 <c>stopReason</c>。
+    /// </summary>
+    /// <param name="parameters"><c>session/prompt</c> 请求参数（含 <c>prompt</c> 内容块数组）。</param>
+    /// <param name="cancellationToken">JSON-RPC 请求取消令牌。</param>
+    /// <returns>标准 <c>stopReason</c> 字面量。</returns>
+    /// <exception cref="AcpRequestException">
+    /// 会话已进入关闭、已有在途 prompt、准入失败或结算被拒绝。
+    /// </exception>
+    public async Task<string> PromptAsync(JsonObject parameters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        AssertActive();
+        var lifecycle = RequireLifecycle();
+        return await RunPromptAsync(this, lifecycle, SessionId, parameters, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// §1081：一条 prompt 的完整桥编排（上游 <c>AcpSession.prompt</c>）——同会话单飞槽、
+    /// 准入错误映射、回合选择钉住、准入后置位、未结算前先排空、结算优先级、取消完成门与
+    /// 消息/用量帧输出。已登记会话经 <see cref="PromptAsync"/> 进入（<paramref name="session"/>
+    /// 为会话模块本体、用其绑定的控制器）；薄入口（无会话模块）传 <see langword="null"/>，
+    /// 控制器走接缝工厂，两条路共用同一份编排。
+    /// </summary>
+    internal static async Task<string> RunPromptAsync(
+        AcpSession? session,
+        AcpSessionLifecycle lifecycle,
+        string sessionId,
+        JsonObject parameters,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(lifecycle);
+        ArgumentNullException.ThrowIfNull(sessionId);
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        // §1061–§1064：在途 prompt 从这一刻起认领同会话的 agent/error、取消完成与
+        // claim→turn 归属、assistant 输出投递失败；准入失败的路径没有认领者。
+        lifecycle.PromptErrors.Begin(sessionId);
+        lifecycle.CancelCompletions.Begin(sessionId);
+        lifecycle.ClaimedTurns.Begin(sessionId);
+        lifecycle.OutputFailures.Begin(sessionId);
+        var promptDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var promptToken = lifecycle.Cancellations.StartSingleFlight(
+            sessionId, cancellationToken, promptDone.Task);
+        // §1062：取消登记挂在令牌本身上——session/cancel、session/close 与整桥卸载
+        // 三条入口都靠这个令牌收口，不会有一条绕过完成门；agentIdle 取取消瞬间快照。
+        using var cancelRegistration = promptToken.Register(() =>
+            lifecycle.CancelCompletions.Cancel(sessionId, lifecycle.AgentIdle?.Invoke(sessionId) ?? true));
+        AcpModelControl? control = null;
+        int? pinnedTurn = null;
+        try
+        {
+            AcpPromptRequestGate.AdmitPrompt(parameters);
+            var executor = lifecycle.PromptExecutor;
+            if (executor is null)
+            {
+                throw AcpProtocolError.Internal("session/prompt execution is not implemented");
+            }
+
+            control = session?.ModelControl ?? lifecycle.ModelControlFactory?.Invoke(sessionId);
+            var turnSelection = control?.Selection.Current;
+            if (control is not null && turnSelection is not null)
+            {
+                var turn = lifecycle.NextTurn(sessionId);
+                control.PinTurn(turn, turnSelection);
+                pinnedTurn = turn;
+            }
+
+            AcpPromptResult result;
+            try
+            {
+                var blocks = AcpPromptWireParser.Parse(parameters["prompt"]!.AsArray());
+                var route = turnSelection is null
+                    ? null
+                    : new AcpAdmissionRoute(turnSelection.Provider, turnSelection.Model);
+                var content = lifecycle.AdmissionServices is null
+                    ? AcpPromptAdmission.Admit(blocks, lifecycle.ImagePromptEnabled)
+                    : await AcpImageAdmission.AdmitAsync(
+                        blocks, lifecycle.ImagePromptEnabled, route,
+                        lifecycle.AdmissionServices, promptToken).ConfigureAwait(false);
+                var prompt = AcpPromptWireParser.ToJsonArray(content);
+                if (lifecycle.PersonaRenderer is not null && turnSelection is not null)
+                {
+                    var persona = lifecycle.PersonaRenderer(turnSelection);
+                    if (!string.IsNullOrEmpty(persona))
+                    {
+                        prompt.Insert(0, new JsonObject { ["type"] = "text", ["text"] = persona });
+                    }
+                }
+                // 走到这里消息已过准入并排进执行器，errorChain 才允许算到这条 prompt 上。
+                lifecycle.PromptErrors.MarkQueued(sessionId);
+                lifecycle.CancelCompletions.MarkQueued(sessionId);
+                result = await executor(sessionId, prompt, promptToken).ConfigureAwait(false);
+            }
+            catch (AcpContentException error) when (error.Kind == AcpContentFailureKind.Invalid)
+            {
+                throw AcpProtocolError.InvalidParams(error.Message);
+            }
+            catch (AcpContentException error)
+            {
+                throw AcpProtocolError.Internal(error.Message);
+            }
+            catch (NotSupportedException error)
+            {
+                throw AcpProtocolError.Internal(error.Message);
+            }
+
+            if (string.IsNullOrEmpty(result.StopReason))
+            {
+                throw AcpProtocolError.Internal("prompt executor must return a stopReason");
+            }
+
+            // 上游 settleAfterQuiescence 在揭开最终结局前先 `await this.outputTail`：
+            // executor 返回时 assistant 投影可能仍在途，此时输出失败表还没 Observe，
+            // 直接 Take 会漏掉失败、误报正常 stopReason。§1065 接真排空接缝，先等在途投递
+            // 排空再 Take，让在途失败归到这条 prompt。dispose 时整桥排空用的是同一条尾。
+            if (lifecycle.SettleDrainer is not null)
+            {
+                await lifecycle.SettleDrainer(sessionId).ConfigureAwait(false);
+            }
+
+            // 上游 settleAfterQuiescence：入队后才认领的 agent 错误压过执行器的正常 stopReason；
+            // §1063：只有与 claim 同回合的 turn/end 才给出终局；取消仍优先于两者。
+            // §1064：同回合 assistant 投影失败（outputError）优先于 agent 错误与终局，
+            // 只在 cancel 之后；Decide 内部顺序是 cancel > outputError > agentError > turnEnd。
+            var agentError = lifecycle.PromptErrors.Take(sessionId);
+            var turnEnd = lifecycle.ClaimedTurns.Take(sessionId);
+            var outputError = lifecycle.OutputFailures.Take(sessionId);
+            var stopReason = result.StopReason;
+            if (outputError is not null || agentError is not null || turnEnd is not null)
+            {
+                var outcome = AcpSettlementPolicy.Decide(
+                    promptToken.IsCancellationRequested, outputError, agentError, turnEnd);
+                if (outcome.IsRejected)
+                {
+                    throw AcpProtocolError.Internal(outcome.RejectionMessage!);
+                }
+                if (turnEnd is not null && outcome.StopReason is AcpStopReason mapped)
+                {
+                    stopReason = AcpCodec.Wire(mapped);
+                }
+            }
+
+            // 上游 settleAfterQuiescence：取消一旦发生，要等 cancellationDone（代理真回 idle
+            // 或从 idle 发起取消）才 resolve cancelled，不能跟着维护任务之后的 running 提前收口。
+            // 完成门是"代理真回 idle"的门：只有宿主给了代理观察能力才可能结算，
+            // 没有代理可观察的 handler 层装配不能拿它把取消挂住。
+            if (promptToken.IsCancellationRequested && lifecycle.AgentIdle is not null)
+            {
+                await lifecycle.CancelCompletions.WaitAsync(sessionId).ConfigureAwait(false);
+            }
+
+            if (result.MessageText is not null && lifecycle.SessionUpdateSink is not null)
+            {
+                lifecycle.SessionUpdateSink(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "agent_message_chunk",
+                    ["content"] = new JsonObject
+                    {
+                        ["type"] = "text",
+                        ["text"] = result.MessageText,
+                    },
+                    ["messageId"] = Guid.NewGuid().ToString("N"),
+                });
+            }
+
+            if (result.UsedTokens is int used && result.ContextWindowSize is int size
+                && lifecycle.SessionUpdateSink is not null)
+            {
+                lifecycle.SessionUpdateSink(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "usage_update",
+                    ["used"] = used,
+                    ["size"] = size,
+                });
+            }
+
+            return stopReason;
+        }
+        finally
+        {
+            lifecycle.PromptErrors.End(sessionId);
+            lifecycle.CancelCompletions.End(sessionId);
+            lifecycle.ClaimedTurns.End(sessionId);
+            lifecycle.OutputFailures.End(sessionId);
+            if (control is not null && pinnedTurn is int turn) control.ReleaseTurn(turn);
+            promptDone.TrySetResult();
+            lifecycle.Cancellations.Finish(sessionId);
+        }
+    }
+
+    /// <summary>
+    /// 上游 <c>cancel()</c>：取消在途 prompt；没有在途 prompt 时交回宿主取消该会话的
+    /// 自主工作（等价上游 <c>agent.cancel({ kind: 'user' })</c>）。
+    /// </summary>
+    public void Cancel()
+    {
+        var lifecycle = RequireLifecycle();
+        if (!lifecycle.Cancellations.TryCancel(SessionId))
+        {
+            lifecycle.CancelAutonomousWork?.Invoke(SessionId);
+        }
+    }
+
+    /// <summary>
+    /// 上游 <c>close(detail)</c>：同一会话的 teardown 合并成一次——立即置 closing，
+    /// 先保存选择快照，再取消在途 prompt 并等它退场，随后按桥协调器 flush 耐久面、
+    /// 释放代理句柄并把会话模块移出桥表；flush 失败仍释放句柄并交桥按
+    /// <c>session close failed</c> 报告。
+    /// </summary>
+    /// <param name="detail">取消在途 prompt 的细节（与上游入参同名同位）。</param>
+    /// <returns>共享的 quiescent teardown 任务；重复调用返回同一个任务。</returns>
+    public Task CloseAsync(string detail)
+    {
+        MarkClosing();
+        var lifecycle = RequireLifecycle();
+        lock (_closeGate)
+        {
+            _closingTask ??= new Lazy<Task>(
+                () => CloseCoreAsync(lifecycle, detail), LazyThreadSafetyMode.ExecutionAndPublication);
+            return _closingTask.Value;
+        }
+    }
+
+    private async Task CloseCoreAsync(AcpSessionLifecycle lifecycle, string detail)
+    {
+        _ = detail;
+        lifecycle.SaveSelection?.Invoke(SessionId);
+        await lifecycle.Cancellations.CancelAndWaitAsync(SessionId).ConfigureAwait(false);
+        try
+        {
+            async Task FlushAndDisposeAsync(string id)
+            {
+                try
+                {
+                    if (lifecycle.CloseFlusher is not null)
+                    {
+                        await lifecycle.CloseFlusher(id).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    lifecycle.ReleaseOwned?.Invoke(id);
+                    await DisposeAsync().ConfigureAwait(false);
+                }
+            }
+
+            if (lifecycle.Closings is { } closings)
+            {
+                await closings.CloseAsync(SessionId, FlushAndDisposeAsync).ConfigureAwait(false);
+            }
+            else
+            {
+                await FlushAndDisposeAsync(SessionId).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (lifecycle.IsRegistered is { } registered && !registered(SessionId))
+            {
+                lifecycle.Cancellations.RetireSessionSlot(SessionId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 上游 <c>onSessionEvent(session, event)</c>：只认本会话代理的会话引用；把
+    /// assistant 消息与工具结果事件排到串行输出尾，并在 <c>turn/end</c> 时记下同一回合的
+    /// 终局归属、释放该回合的模型选择钉住（上游 <c>finally</c> 的
+    /// <c>modelControl.releaseTurn</c>）。
+    /// </summary>
+    /// <param name="session">事件归属的会话引用。</param>
+    /// <param name="event">已提交的 durable 事件。</param>
+    public void OnSessionEvent(Session session, SessionEvent @event)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(@event);
+        if (!OwnsSession(session))
+        {
+            return;
+        }
+
+        var lifecycle = RequireLifecycle();
+        try
+        {
+            if (@event is AssistantMessageEvent assistant)
+            {
+                var tail = _outputTail ?? lifecycle.OutputTail;
+                if (tail is not null) _ = tail.DeliverAsync(SessionId, assistant);
+            }
+            else if (@event is ToolResultEvent toolResult)
+            {
+                var tail = _outputTail ?? lifecycle.OutputTail;
+                if (tail is not null) _ = tail.DeliverToolResultAsync(SessionId, toolResult);
+            }
+        }
+        finally
+        {
+            if (@event is TurnEndEvent turnEnd)
+            {
+                lifecycle.ClaimedTurns.ObserveTurnEnd(SessionId, turnEnd.Turn, turnEnd.Reason);
+                ModelControl?.ReleaseTurn(unchecked((int)turnEnd.Turn));
+            }
+        }
+    }
+
+    /// <summary>
+    /// 上游 <c>onInboxClaimed(message, turn)</c> 的回合归属一格：把代理分配的回合绑到
+    /// 本会话在途的 prompt（同会话至多一条在途 prompt，claim 直接落到该会话的归属表）。
+    /// </summary>
+    /// <param name="turn">代理分配给被认领消息的回合号。</param>
+    public void OnInboxClaimed(long turn)
+    {
+        RequireLifecycle().ClaimedTurns.Claim(SessionId, turn);
+    }
+
+    /// <summary>
+    /// 上游 <c>onAgentError(error)</c>：把代理失败认领到本会话在途且已入队的 prompt
+    /// （入队门与错误链文本由 <see cref="AcpPromptErrorRegistry"/> 把守）。
+    /// </summary>
+    /// <param name="error">同进程的原始失败。</param>
+    public void OnAgentError(Exception error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        RequireLifecycle().PromptErrors.Observe(SessionId, AcpPromptErrorRegistry.Describe(error));
+    }
+
+    /// <summary>
+    /// 上游 <c>onAgentStatus(status)</c>：把代理状态迁移交给本会话的取消完成门
+    /// （只在已入队且已发出取消时，idle 或从 idle 发起的取消才完成）。
+    /// </summary>
+    /// <param name="status">发出的状态迁移。</param>
+    public void OnAgentStatus(AgentStatus status)
+    {
+        RequireLifecycle().CancelCompletions.ObserveAgentStatus(
+            SessionId, status == AgentStatus.Idle);
+    }
+
+    private AcpSessionLifecycle RequireLifecycle() =>
+        _lifecycle ?? throw AcpProtocolError.Internal("session lifecycle is not bound");
 
     /// <summary>
     /// 上游 <c>assertActive</c> 的 closing 置位面：桥在 <c>session/close</c> 起点调用，

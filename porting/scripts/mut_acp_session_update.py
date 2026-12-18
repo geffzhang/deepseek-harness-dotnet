@@ -14,32 +14,27 @@ import sys
 from pathlib import Path
 
 REPO = Path("E:/GitHub/deepseek-harness-dotnet")
-SOURCE = REPO / "src/Dsh.Acp/AcpBridgeHandlers.cs"
+SOURCE = REPO / "src/Dsh.Acp/AcpSession.cs"  # §1081：通知发射迁入 RunPromptAsync
 PROJECT = REPO / "test/Dsh.Acp.Tests/Dsh.Acp.Tests.csproj"
 EXE = REPO / "test/Dsh.Acp.Tests/bin/Debug/net11.0/Dsh.Acp.Tests.exe"
 LOGDIR = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 
-SINK = """            if (result.MessageText is not null && sessionUpdateSink is not null)
+SINK = """            if (result.MessageText is not null && lifecycle.SessionUpdateSink is not null)
 """
-SINK_OFF = """            if (false && result.MessageText is not null && sessionUpdateSink is not null)  // 变异 M269
+SINK_OFF = """            if (false && result.MessageText is not null && lifecycle.SessionUpdateSink is not null)  // 变异 M269
 """
 TYPE = '                    ["sessionUpdate"] = "agent_message_chunk",'
 TYPE_OFF = '                    ["sessionUpdate"] = "private_message",  // 变异 M270'
 TEXT = '                        ["text"] = result.MessageText,'
 TEXT_OFF = '                        ["text"] = "",  // 变异 M271'
-RESPONSE = '                return (JsonNode?)new JsonObject { ["stopReason"] = stopReason };'
-RESPONSE_OFF = """                return (JsonNode?)new JsonObject
-                {
-                    ["stopReason"] = stopReason,
-                    ["content"] = result.MessageText,  // 变异 M272
-                };
-"""
+RESPONSE = '            return stopReason;'
+RESPONSE_OFF = '            return result.MessageText ?? stopReason;  // 变异 M272：响应泄漏助手文本'
 
 MUTATIONS = [
-    ("M269", SINK, SINK_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.PromptExecutorReceivesRealStdioPromptAndMessageGoesToStdout", "T279", "T281", "T283", "T285" }),
-    ("M270", TYPE, TYPE_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.PromptExecutorReceivesRealStdioPromptAndMessageGoesToStdout", "T279", "T283" }),
+    ("M269", SINK, SINK_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.PromptExecutorReceivesRealStdioPromptAndMessageGoesToStdout", "Dsh.Acp.Tests.AcpSessionTests.PromptLifecycleSurfaceRunsAdmissionRejectsInFlightAndClosing", "T279", "T281", "T283", "T285" }),
+    ("M270", TYPE, TYPE_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.PromptExecutorReceivesRealStdioPromptAndMessageGoesToStdout", "Dsh.Acp.Tests.AcpSessionTests.PromptLifecycleSurfaceRunsAdmissionRejectsInFlightAndClosing", "T279", "T283" }),
     ("M271", TEXT, TEXT_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.PromptExecutorReceivesRealStdioPromptAndMessageGoesToStdout", "T279" }),
-    ("M272", RESPONSE, RESPONSE_OFF, { "T282" }),
+    ("M272", RESPONSE, RESPONSE_OFF, { "Dsh.Acp.Tests.AcpProcessHostTests.PromptExecutorReceivesRealStdioPromptAndMessageGoesToStdout", "Dsh.Acp.Tests.AcpSessionTests.PromptLifecycleSurfaceRunsAdmissionRejectsInFlightAndClosing", "T282", "T286" }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -117,7 +112,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*512\b", restore_output) is not None
+        and re.search(r"Total:\s*518\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

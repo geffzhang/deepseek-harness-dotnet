@@ -1,6 +1,6 @@
 r"""§1077 定向变异：跨进程 resume 入口门接真 SessionPersistence.StatAsync。
 
-判据：Dsh.Acp.Tests 512 条中的 2 条 §1077 判据：
+判据：Dsh.Acp.Tests 518 条中的 2 条 §1077 判据：
 
   T_COLD_OK      AcpResumeEndToEndTests.ColdContextResumeReadsTheHeaderFromTheRealPersistenceBackend
   T_COLD_REJECT  AcpResumeEndToEndTests.ColdContextResumeGateRejectsNonResumablePersistedHeaders
@@ -178,7 +178,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*512", output) is not None
+        and re.search(r"总计:\s*518", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:
