@@ -38,13 +38,18 @@ LEGACY_UNKNOWN = "AcpBridgeHandlersTests.T288CancellingAnUnknownSessionIsANoOp"
 # §1062 在 cancelAutonomousWork 之后插了 agentIdle 行，块结尾 ) 变 ,；锚点收窄到当前三行，
 # 变异语义不变（不给 runtime 自主取消回调 / 用错 cancel cause）。
 HOST_CALLBACK = (
-    "            loggedRequestHeader: id => sessions.Get(new SessionId(id))?.RequestHeader(),\n"
+    "            loggedRequestHeader: options.LoggedRequestHeader\n"
+    "                ?? (id => sessions.Get(new SessionId(id))?.RequestHeader()),\n"
     "            cancelAutonomousWork: id =>\n"
     "                agents.Get(new SessionId(id))?.Cancel(new UserAgentCancel()),"
 )
-HOST_NO_CALLBACK = "            loggedRequestHeader: id => sessions.Get(new SessionId(id))?.RequestHeader(),"
+HOST_NO_CALLBACK = (
+    "            loggedRequestHeader: options.LoggedRequestHeader\n"
+    "                ?? (id => sessions.Get(new SessionId(id))?.RequestHeader()),"
+)
 HOST_WRONG_CAUSE = (
-    "            loggedRequestHeader: id => sessions.Get(new SessionId(id))?.RequestHeader(),\n"
+    "            loggedRequestHeader: options.LoggedRequestHeader\n"
+    "                ?? (id => sessions.Get(new SessionId(id))?.RequestHeader()),\n"
     "            cancelAutonomousWork: id =>\n"
     "                agents.Get(new SessionId(id))?.Cancel(new HookAgentCancel(\"mutation\")),"
 )
@@ -195,7 +200,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*507", output) is not None
+        and re.search(r"总计:\s*508", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

@@ -170,7 +170,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
             profile.RenderPersona,
             modelControlFactory,
             configOptionsFactory,
-            loggedRequestHeader: id => sessions.Get(new SessionId(id))?.RequestHeader(),
+            loggedRequestHeader: options.LoggedRequestHeader
+                ?? (id => sessions.Get(new SessionId(id))?.RequestHeader()),
             cancelAutonomousWork: id =>
                 agents.Get(new SessionId(id))?.Cancel(new UserAgentCancel()),
             agentIdle: id => agents.Get(new SessionId(id))?.Status == AgentStatus.Idle,
@@ -183,6 +184,9 @@ public sealed class AcpProcessHost : IAsyncDisposable
             agentResumer: options.AgentResumer,
             agentOptions: profileAgentOptions,
             closeFlusher: FlushSessionAsync,
+            // §1079：上游 listSessions / resumeSession 都判 `ctx.sessions.get(id) !== undefined`；
+            // 本仓直接读上下文真 SessionStore（含别的桥/前端持有的活会话）。
+            isLiveElsewhere: id => sessions.Get(new SessionId(id)) is not null,
             persistedHeaderStat: persistedHeaderStat,
             persistedHeaderList: persistedHeaderList);
     }
@@ -268,6 +272,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="McpPlugin">§1074 组合期把声明的 MCP 服务挂到 agent 作用域的宿主端点；缺席时只做声明校验。</param>
 /// <param name="PersistedHeaderStat">§1077 resume 入口门的持久化点 stat 接缝；缺席时从上下文取 <c>sessionPersistence</c>，仍缺席则只查内存注册表。</param>
 /// <param name="PersistedHeaderList">§1078 <c>session/list</c> 的持久化全量列表接缝；缺席时从上下文取 <c>sessionPersistence</c>，仍缺席则只列内存注册表。</param>
+/// <param name="LoggedRequestHeader">§1079 <c>session/resume</c> 读已落盘请求头的接缝；缺席时读 <c>SessionStore</c> 活会话的 <c>RequestHeader()</c>。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
@@ -286,4 +291,5 @@ public sealed record AcpProcessHostOptions(
     AcpAgentResumer? AgentResumer = null,
     AcpMcpPlugin? McpPlugin = null,
     Func<string, CancellationToken, Task<AcpPersistedHeader?>>? PersistedHeaderStat = null,
-    Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? PersistedHeaderList = null);
+    Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? PersistedHeaderList = null,
+    Func<string, EpochHeader?>? LoggedRequestHeader = null);

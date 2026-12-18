@@ -1860,11 +1860,11 @@ public sealed class AcpProcessHostTests
         var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
             ModelControlFactory: _ => control,
             ProfileConfig: AcpProfileConfig.Create(provider: "profile-p", model: "profile-m"),
-            AgentResumer: resumer));
+            AgentResumer: resumer,
+            LoggedRequestHeader: _ => LoggedHeader("logged", "logged-model")));
         try
         {
             var sessionId = host.Runtime.Host.Sessions.Create(cwd);
-            _ = StoreSession(ctx, sessionId, cwd, LoggedHeader("logged", "logged-model"));
 
             input.Feed(Request("resume-ref-close", "session/close", new JsonObject { ["sessionId"] = sessionId }));
             input.Feed(Request("resume-ref", "session/resume", new JsonObject
@@ -2424,13 +2424,11 @@ public sealed class AcpProcessHostTests
             ModelControlFactory: id => controls.TryGetValue(id, out var known)
                 ? known
                 : controls[id] = NewRoutedControl(
-                    deployed, ("deployment", "default-model"), ("logged", "logged-model"))));
+                    deployed, ("deployment", "default-model"), ("logged", "logged-model")),
+            LoggedRequestHeader: _ => LoggedHeader("logged", "logged-model", "low")));
         try
         {
             var sessionId = host.Runtime.Host.Sessions.Create(cwd);
-            _ = StoreSession(
-                ctx, sessionId, cwd,
-                LoggedHeader("logged", "logged-model", "low"));
 
             input.Feed(Request("logged-close", "session/close", new JsonObject { ["sessionId"] = sessionId }));
             input.Feed(Request("logged-resume", "session/resume", new JsonObject
@@ -2479,7 +2477,6 @@ public sealed class AcpProcessHostTests
         try
         {
             var sessionId = host.Runtime.Host.Sessions.Create(cwd);
-            _ = StoreSession(ctx, sessionId, cwd);
             input.Feed(Request("no-header-set", "session/set_config_option", new JsonObject
             {
                 ["sessionId"] = sessionId,
@@ -2531,13 +2528,11 @@ public sealed class AcpProcessHostTests
             ModelControlFactory: id => controls.TryGetValue(id, out var known)
                 ? known
                 : controls[id] = NewRoutedControl(
-                    deployed, ("deployment", "default-model"), ("logged", "logged-model"))));
+                    deployed, ("deployment", "default-model"), ("logged", "logged-model")),
+            LoggedRequestHeader: _ => LoggedHeader("logged", "logged-model", "low", materialized: true)));
         try
         {
             var sessionId = host.Runtime.Host.Sessions.Create(cwd);
-            _ = StoreSession(
-                ctx, sessionId, cwd,
-                LoggedHeader("logged", "logged-model", "low", materialized: true));
 
             input.Feed(Request("materialized-close", "session/close", new JsonObject { ["sessionId"] = sessionId }));
             input.Feed(Request("materialized-resume", "session/resume", new JsonObject
@@ -2557,6 +2552,72 @@ public sealed class AcpProcessHostTests
                 options, item => item?["id"]?.GetValue<string>() == "reasoning_effort")!.AsObject();
             Assert.Equal("[\"logged\",\"logged-model\"]", model["currentValue"]!.GetValue<string>());
             Assert.Equal(string.Empty, reason["currentValue"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1079：上游 listSessions / resumeSession 都判 <c>ctx.sessions.get(id) !== undefined</c>；
+    /// 上下文里被别的桥/前端持有的活会话（SessionStore 有条目、本桥不接受它）既不出现在
+    /// session/list（即便持久化后端列了它），也不能被 session/resume 占用（already active，
+    /// 恢复工厂不被调用）；同批持久化头里的已关闭会话照常列出。
+    /// </summary>
+    [Fact]
+    public async Task LiveSessionOutsideTheBridgeIsExcludedFromListAndResume()
+    {
+        var ctx = MakeContext();
+        var cwd = Path.GetTempPath();
+        const string liveId = "other-frontend-live";
+        const string closedId = "cold-closed";
+        var resumeCalls = 0;
+        AcpAgentResumer resumer = (_, _, _, _, _) =>
+        {
+            resumeCalls++;
+            return Task.FromResult<AcpSession?>(null);
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            AgentResumer: resumer,
+            PersistedHeaderList: _ => Task.FromResult<IReadOnlyList<AcpPersistedHeader>>(
+            [
+                new AcpPersistedHeader(liveId, cwd, 20),
+                new AcpPersistedHeader(closedId, cwd, 10),
+            ]),
+            PersistedHeaderStat: (id, _) => Task.FromResult<AcpPersistedHeader?>(
+                id == closedId ? new AcpPersistedHeader(closedId, cwd, 10) : null)));
+        try
+        {
+            var live = StoreSession(ctx, liveId, cwd);
+            Assert.Same(live, ctx.Get<SessionStore>(SessionStore.ServiceName)!.Get(new SessionId(liveId)));
+
+            input.Feed(Request("live-list", "session/list", new JsonObject()));
+            input.Feed(Request("live-resume", "session/resume", new JsonObject
+            {
+                ["sessionId"] = liveId,
+                ["cwd"] = cwd,
+            }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var list = ById(Frames(output.ToArray()), "live-list");
+            Assert.NotNull(list);
+            var only = Assert.Single(list!["result"]!["sessions"]!.AsArray());
+            Assert.Equal(closedId, only!["sessionId"]!.GetValue<string>());
+
+            var resume = ById(Frames(output.ToArray()), "live-resume");
+            Assert.NotNull(resume);
+            Assert.NotNull(resume!["error"]);
+            Assert.Equal(-32602, resume["error"]!["code"]!.GetValue<int>());
+            Assert.Contains(
+                "session is already active",
+                resume["error"]!["message"]!.GetValue<string>());
+            Assert.Equal(0, resumeCalls);
         }
         finally
         {
@@ -2818,11 +2879,11 @@ public sealed class AcpProcessHostTests
         var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
             ProfileConfig: profile,
             ModelCatalog: Catalog("resume-provider", "resume-model"),
-            AgentResumer: resumer));
+            AgentResumer: resumer,
+            LoggedRequestHeader: _ => LoggedHeader("logged", "logged-model")));
         try
         {
             var sessionId = host.Runtime.Host.Sessions.Create(cwd);
-            _ = StoreSession(ctx, sessionId, cwd, LoggedHeader("logged", "logged-model"));
 
             input.Feed(Request("handoff-close", "session/close", new JsonObject { ["sessionId"] = sessionId }));
             input.Feed(Request("handoff-resume", "session/resume", new JsonObject

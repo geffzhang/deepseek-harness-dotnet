@@ -3976,3 +3976,11 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 4. **别把测试夹具缺陷当生产行为**：`AcpProcessHostTests` 有 5 条手动 `StoreSession` 后 `session/close` 的 resume 判据，但 `sessions.Get` 仍返回该会话；生产接上 `isLiveElsewhere: id => resolveOwner(new SessionId(id)) is not null` 就会把这些会话判为 `already active` 并失败。回退接线、登记边界与前置条件，不硬改判据来迁就。
 5. **门禁时间口径**：§1078 全量门禁 34m04s = cold clean+build 3:55 + UI 0:26 + Desktop.Host/Desktop ~1min + 77 工程串行约 28min；`Desktop.Tests` 本轮串行干净 41/41（未再遇 testhost 卡死）。
 6. **静态锚点检查对 43 个非活跃脚本不做批量修**：`mut_acp_*.py` 共 82 个，其中仅 39 个维护 504→507 基线；其余 43 个属历史遗留未跑脚本，锚点失效照实记录但不顺手改动，避免把无关历史脚本卷进本刀。
+
+
+### §1079 宿主真实持有状态与夹具修复（2026-12-18）
+
+1. **修夹具而不是绕开语义**：5 条 resume 判据用 `StoreSession` 造一个仍活在 `SessionStore` 的会话只为向 `loggedRequestHeader` 喂头；上游 `ctx.sessions.get(id) !== undefined` 会把这种「close 了却没摘」的会话判 `already active`。生产 close 经 `AgentHandle.Dispose` → `AgentLoop.Teardown` 调 `detachSession` 摘除会话，因此真实语义下 resume 前无活会话。把宿主读头拆成 `AcpProcessHostOptions.LoggedRequestHeader` 选项后，测试不再需要伪活会话，生产接线才能直接读真 `SessionStore.Get`。
+2. **改一处宿主调用会连带打断多处旧锚点**：`AcpProcessHost` 的 `loggedRequestHeader` 两行化与插入 `isLiveElsewhere` 行同时打中 `cancel_autonomous`（3 个锚点）、`resume_logged_header`（`HOST_HEADER`）、`agent_options_factory`（`HOST_OPTIONS`/`HOST_OPTIONS_EMPTY`，锚点吞了中间注释）。改源码前先 grep 脚本里将被覆盖的整块文本，3 个脚本迁移后实测全绿；`HOST_OPTIONS` 类跨多行长块要把注释行也纳入锚点。
+3. **新判据撞既有同因 collateral 不必改 expected**：M1079-C/D 同时红掉既有 handler 层 `T335AGloballyLivePersistedSessionIsAbsentFromList`、`T336AGloballyLiveSessionCannotResumeThroughThisBridge`，M1079-E 同时红 3 条选择恢复判据；新式子集脚本（只查 `missed` 为空）直接通过，账本如实记兼顾既有判据。
+4. **后台任务退出状态与产物分开核对**：本轮门禁背景任务被 sandbox network intercept 标 `failed`（29m57s），但 `dsh_full_1079.tsv` 77 行齐全且 `coldbuild`/`uibuild`/`desktophost`/`desktop` 日志逐项干净；以行数 + 四份日志为准，不凭任务状态猜测，也不为一次误报重跑半小时。

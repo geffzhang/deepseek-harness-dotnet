@@ -39,7 +39,8 @@ LEGACY_SAVED_350 = "AcpBridgeHandlersTests.T350SavedSelectionsArePerSession"
 # 锚点收窄到当前两行，变异语义不变（桥拿不到已落盘请求头）。
 HOST_HEADER = (
     "            configOptionsFactory,\n"
-    "            loggedRequestHeader: id => sessions.Get(new SessionId(id))?.RequestHeader(),"
+    "            loggedRequestHeader: options.LoggedRequestHeader\n"
+    "                ?? (id => sessions.Get(new SessionId(id))?.RequestHeader()),"
 )
 HOST_HEADER_OFF = (
     "            configOptionsFactory,\n"
@@ -185,7 +186,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*507", output) is not None
+        and re.search(r"总计:\s*508", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

@@ -59811,3 +59811,12 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据 +3（`Dsh.Acp.Tests` 504 → 507/507）：`AcpSessionListPersistenceTests` 冷进程列盘上会话并 resume、过滤/分页/非法 cwd 与游标、handler 注入接缝与先校验后取数。
 - 变异：新建 `mut_acp_session_list_persistence.py` 8 条 ALL DISCRIMINATING；38 个既有活跃脚本基线 504→507（总数 39）；迁移 4 个脚本并实跑全绿，其余 34 个未跑单列。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:03:55）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 41/41；逐工程全量 73 个有汇总工程 10847/14/0（总 10861），可比口径 72 工程 **10806/14/0（总 10820）**，较 §1077（10803/14/0，总 10817）净增 3。
 - 下一刀候选：`isLiveElsewhere` 接生产持有状态（先修既有手动 `StoreSession` 夹具）、`AcpSession` 其余方法面全量（`configOptions`/`setConfig`/`close` 编排/事件回调）、base bundle 90+ 插件整表、`dsh-mcp-client` 真实客户端、Native AOT 真发布（缺 `advapi32.lib`）。§1038/§1039 桌面仍 PENDING。
+
+
+## §1079 宿主持有状态接桥 isLiveElsewhere 与夹具修复（2026-12-18）
+
+- `AcpProcessHost` 将 `sessions.Get(id) is not null` 接成 `isLiveElsewhere` 传入 `AcpBridgeRuntime`（构造新增可选参数并转发 `AcpBridgeHost`）；`AcpProcessHostOptions` 增 `LoggedRequestHeader` 选项接缝替代硬读活会话请求头。
+- 修 5 条手动 `StoreSession` 造伪活会话的既有 resume 夹具（删 `StoreSession`，4 条改注入 `LoggedRequestHeader`）。
+- 判据 +1（`Dsh.Acp.Tests` 507 → 508/508）：`AcpProcessHostTests.LiveSessionOutsideTheBridgeIsExcludedFromListAndResume`（活会话被 list 过滤且 resume 拒 already active、恢复工厂未调用）。
+- 变异：新建 `mut_acp_live_elsewhere.py` 5 条 ALL DISCRIMINATING（A–E）；39 个既有活跃脚本基线 507→508（总数 40）；迁移 3 个脚本并复跑全绿；其余 36 个未跑单列。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:03:44）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 41/41；逐工程全量 73 个有汇总工程 10848/14/0（总 10862），可比口径 72 工程 **10807/14/0（总 10821）**，较 §1078（10806/14/0，总 10820）净增 1；门禁 29m57s。
+- 下一刀候选：`AcpSession` 其余方法面全量（`configOptions`/`setConfig`/`close` 编排/事件回调）、base bundle 90+ 插件整表、`dsh-mcp-client` 真实客户端、Native AOT 真发布（缺 `advapi32.lib`）。§1038/§1039 桌面仍 PENDING。
