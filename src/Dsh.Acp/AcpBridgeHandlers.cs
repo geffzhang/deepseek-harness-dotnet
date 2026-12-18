@@ -47,7 +47,8 @@ public static class AcpBridgeHandlers
         AcpAgentCreator? agentCreator = null,
         AcpAgentResumer? agentResumer = null,
         Dsh.AgentLoop.AgentOptions? agentOptions = null,
-        Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null)
+        Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null,
+        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
@@ -55,7 +56,7 @@ public static class AcpBridgeHandlers
             isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
-            persistedHeaderStat);
+            persistedHeaderStat, persistedHeaderList);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -85,7 +86,8 @@ public static class AcpBridgeHandlers
         AcpAgentCreator? agentCreator = null,
         AcpAgentResumer? agentResumer = null,
         Dsh.AgentLoop.AgentOptions? agentOptions = null,
-        Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null)
+        Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null,
+        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
@@ -94,7 +96,7 @@ public static class AcpBridgeHandlers
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
-            persistedHeaderStat);
+            persistedHeaderStat, persistedHeaderList);
     }
 
     private static Registration RegisterCore(
@@ -123,7 +125,8 @@ public static class AcpBridgeHandlers
         AcpAgentCreator? agentCreator,
         AcpAgentResumer? agentResumer,
         Dsh.AgentLoop.AgentOptions? agentOptions,
-        Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat)
+        Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat,
+        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -245,15 +248,22 @@ public static class AcpBridgeHandlers
                 ["configOptions"] = AcpConfigOptionWire.ToJsonArray(options),
             };
         });
-        table.OnRequest("session/list", (parameters, _) =>
+        table.OnRequest("session/list", async (parameters, cancellationToken) =>
         {
             var cwd = OptionalString(parameters, "cwd");
             var cursor = OptionalString(parameters, "cursor");
             try
             {
-                var (page, nextCursor) = registry.List(
-                    cwd, cursor, realPath, pageSize: sessionListPageSize,
-                    isLiveElsewhere: isLiveElsewhere);
+                // §1078：上游 listSessions 先校验 cwd 与游标，再 persistence.list（index.ts:298-307）；
+                // 无效请求不得打到持久化后端。
+                var decodedCursor = AcpSessionRegistry.ValidateListRequest(cwd, cursor);
+                IReadOnlyList<AcpPersistedHeader>? persistedHeaders = persistedHeaderList is null
+                    ? null
+                    : await persistedHeaderList(cancellationToken).ConfigureAwait(false);
+                var (page, nextCursor) = registry.ListWithCursor(
+                    cwd, decodedCursor, realPath, pageSize: sessionListPageSize,
+                    isLiveElsewhere: isLiveElsewhere,
+                    persistedHeaders: persistedHeaders);
                 var result = new JsonObject
                 {
                     ["sessions"] = new JsonArray(
@@ -264,11 +274,11 @@ public static class AcpBridgeHandlers
                         }).ToArray()),
                 };
                 if (nextCursor is not null) result["nextCursor"] = nextCursor;
-                return System.Threading.Tasks.Task.FromResult<JsonNode?>(result);
+                return (JsonNode?)result;
             }
             catch (Exception error) when (error is ArgumentException or FormatException)
             {
-                return System.Threading.Tasks.Task.FromException<JsonNode?>(AcpProtocolError.InvalidParams(error.Message));
+                throw AcpProtocolError.InvalidParams(error.Message);
             }
         });
         table.OnRequest("session/set_config_option", async (parameters, _) =>

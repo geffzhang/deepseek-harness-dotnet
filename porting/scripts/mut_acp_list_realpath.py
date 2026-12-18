@@ -19,30 +19,34 @@ PROJECT = REPO / "test/Dsh.Acp.Tests/Dsh.Acp.Tests.csproj"
 EXE = REPO / "test/Dsh.Acp.Tests/bin/Debug/net11.0/Dsh.Acp.Tests.exe"
 LOGDIR = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 
-PASS = """                var (page, nextCursor) = registry.List(
-                    cwd, cursor, realPath, pageSize: sessionListPageSize,
-                    isLiveElsewhere: isLiveElsewhere);
+PASS = """                var (page, nextCursor) = registry.ListWithCursor(
+                    cwd, decodedCursor, realPath, pageSize: sessionListPageSize,
+                    isLiveElsewhere: isLiveElsewhere,
+                    persistedHeaders: persistedHeaders);
 """
-PASS_OFF = """                var (page, nextCursor) = registry.List(  // 变异 M285
-                    cwd, cursor, pageSize: sessionListPageSize,
-                    isLiveElsewhere: isLiveElsewhere);
+PASS_OFF = """                var (page, nextCursor) = registry.ListWithCursor(  // 变异 M285
+                    cwd, decodedCursor, null, pageSize: sessionListPageSize,
+                    isLiveElsewhere: isLiveElsewhere,
+                    persistedHeaders: persistedHeaders);
 """
 CWD = '            var cwd = OptionalString(parameters, "cwd");'
 CWD_OFF = '            var cwd = OptionalString(parameters, "cursor");  // 变异 M286'
 RETURN = '                            ["cwd"] = entry.Cwd,'
 RETURN_OFF = '                            ["cwd"] = realPath is null ? entry.Cwd : realPath(entry.Cwd),  // 变异 M287'
-INJECT = """                var (page, nextCursor) = registry.List(
-                    cwd, cursor, realPath, pageSize: sessionListPageSize,
-                    isLiveElsewhere: isLiveElsewhere);
+INJECT = """                var (page, nextCursor) = registry.ListWithCursor(
+                    cwd, decodedCursor, realPath, pageSize: sessionListPageSize,
+                    isLiveElsewhere: isLiveElsewhere,
+                    persistedHeaders: persistedHeaders);
 """
-INJECT_OFF = """                var (page, nextCursor) = registry.List(  // 变异 M288
-                    cwd, cursor, Path.GetFullPath, pageSize: sessionListPageSize,
-                    isLiveElsewhere: isLiveElsewhere);
+INJECT_OFF = """                var (page, nextCursor) = registry.ListWithCursor(  // 变异 M288
+                    cwd, decodedCursor, Path.GetFullPath, pageSize: sessionListPageSize,
+                    isLiveElsewhere: isLiveElsewhere,
+                    persistedHeaders: persistedHeaders);
 """
 
 MUTATIONS = [
     ("M285", SOURCE, PASS, PASS_OFF, { "T295", "T296" }),
-    ("M286", SOURCE, CWD, CWD_OFF, { "T297", "T352", "T354" }),
+    ("M286", SOURCE, CWD, CWD_OFF, { "T297", "T352", "T354", "Dsh.Acp.Tests.AcpSessionListPersistenceTests.ColdContextListFiltersPersistedHeadersAndPaginates", "Dsh.Acp.Tests.AcpSessionListPersistenceTests.ListReadsInjectedPersistedHeadersAfterValidatingRequest" }),
     ("M287", SOURCE, RETURN, RETURN_OFF, { "T298" }),
     ("M288", SOURCE, INJECT, INJECT_OFF, { "T295", "T296" }),
 ]
@@ -122,7 +126,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*504\b", restore_output) is not None
+        and re.search(r"Total:\s*507\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

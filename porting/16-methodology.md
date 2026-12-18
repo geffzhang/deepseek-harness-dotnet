@@ -3966,3 +3966,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 4. **旧式严格脚本的 collateral 按实测补**：`bridge_handlers` M205/M206、`bridge_host` M218/M219/M220、`registration` M264、`stream_jsonrpc` M241/M242/M244 在新测试加入后都 extra 红两条新判据（严格相等），按实测把 T1/T2 名补进 expected 后复跑全判别；新式子集脚本（missed 判定）多红不失败。
 5. **测试造拒绝对照头要满足持久化头规则**：`SessionHeaderRules` 只校验 cwd 绝对/时刻安全整数；fork 头写 `IsSeeded = true` + `ParentSession` 时 `CreateAsync` 需传 `inheritedEventCount: new SessionLogOffset(0)`（`JsonlHeaderLine` 要求 seeded 必须有切点，0 合法），不能省略。
 6. **信号传进持久化 stat**：handler 第二参数是 `CancellationToken`（`OnRequest` 委托 `(parameters, cancellationToken)`），`AdmitAsync` 的 `cancellationToken` 透传给 `StatAsync`（对应上游 `persistence.stat(id, { signal })`）。
+
+
+### §1078 session/list 接真持久化与先校验后取数（2026-12-18）
+
+1. **可选形参改必选后，删参变异要换等价写法**：`List(cwd, cursor, realPath = null, …)` 改成 `ListWithCursor(cwd, decoded, realPath, …)` 后，旧式严格脚本 M285 的「省略 realPath」变异直接 CS7036 编译失败（BUILD-FAIL 不是有效红）；改成传 `null` 代替注入的 `realPath` 才保持原语义（落回 `Path.GetFullPath` 默认实现），并让 T295/T296 真红。
+2. **「先校验、后取数」要用调用次数钉住**：上游 `listSessions` 在 `persistence.list` 前校验 cwd 与游标；新判据在 handler 注入 `persistedHeaderList` 并记录调用次数，发非法 `cwd:"relative"` 与 `cursor:"not-a-cursor"` 后断言 `calls` 不变——否则「先取数再报错」也能过协议错误断言，变异 E（顺序倒置）即被这条抓住。
+3. **持久化头与内存镜像的合并方向要双向变异**：`HeadersForList` 语义是「持久化头覆盖同 id、内存镜像补持久化缺席」；G（内存优先）与 H（不合并镜像）两条变异分别钉住两个方向，避免只测单边。
+4. **别把测试夹具缺陷当生产行为**：`AcpProcessHostTests` 有 5 条手动 `StoreSession` 后 `session/close` 的 resume 判据，但 `sessions.Get` 仍返回该会话；生产接上 `isLiveElsewhere: id => resolveOwner(new SessionId(id)) is not null` 就会把这些会话判为 `already active` 并失败。回退接线、登记边界与前置条件，不硬改判据来迁就。
+5. **门禁时间口径**：§1078 全量门禁 34m04s = cold clean+build 3:55 + UI 0:26 + Desktop.Host/Desktop ~1min + 77 工程串行约 28min；`Desktop.Tests` 本轮串行干净 41/41（未再遇 testhost 卡死）。
+6. **静态锚点检查对 43 个非活跃脚本不做批量修**：`mut_acp_*.py` 共 82 个，其中仅 39 个维护 504→507 基线；其余 43 个属历史遗留未跑脚本，锚点失效照实记录但不顺手改动，避免把无关历史脚本卷进本刀。

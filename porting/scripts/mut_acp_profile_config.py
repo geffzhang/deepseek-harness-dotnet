@@ -48,8 +48,8 @@ RESOLVE_PAGE_OFF = r"            100,"
 RENDER = r'        return PersonaPrefix.Replace("{{model}}", selection.Model, StringComparison.Ordinal);'
 RENDER_OFF = r"        return PersonaPrefix;"
 
-HANDLER_PAGE = r"                    cwd, cursor, realPath, pageSize: sessionListPageSize,"
-HANDLER_PAGE_OFF = r"                    cwd, cursor, realPath, pageSize: AcpSessionList.DefaultPageSize,"
+HANDLER_PAGE = r"                    cwd, decodedCursor, realPath, pageSize: sessionListPageSize,"
+HANDLER_PAGE_OFF = r"                    cwd, decodedCursor, realPath, pageSize: AcpSessionList.DefaultPageSize,"
 
 HOST_PAGE = r"            profile.SessionListPageSize,"
 HOST_PAGE_OFF = r"            AcpSessionList.DefaultPageSize,"
@@ -76,7 +76,8 @@ MUTATIONS = [
      {"AcpProfileConfigTests.PersonaRendererSubstitutesOnlyTheModelPlaceholder",
       "AcpProcessHostTests.ProfilePersonaTemplateIsRenderedBeforeThePromptHitsTheExecutor"}),
     ("M1053-E", HANDLERS, HANDLER_PAGE, HANDLER_PAGE_OFF,
-     {"AcpProcessHostTests.ProfileConfiguredPageSizeIsUsedBySessionListOnTheWire"}),
+     {"AcpProcessHostTests.ProfileConfiguredPageSizeIsUsedBySessionListOnTheWire",
+      "AcpSessionListPersistenceTests.ListReadsInjectedPersistedHeadersAfterValidatingRequest"}),
     ("M1053-F", HOST, HOST_PAGE, HOST_PAGE_OFF,
      {"AcpProcessHostTests.ProfileConfiguredPageSizeIsUsedBySessionListOnTheWire"}),
     ("M1053-G", HOST, HOST_RENDER, HOST_RENDER_OFF,
@@ -166,7 +167,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*504", output) is not None
+        and re.search(r"总计:\s*507", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

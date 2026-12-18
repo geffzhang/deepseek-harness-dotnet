@@ -166,23 +166,63 @@ public sealed class AcpSessionRegistry
     }
 
     /// <summary>
+    /// 校验一次 list 请求的 cwd 与游标（上游 <c>listSessions</c> 在 <c>persistence.list</c>
+    /// 之前的两次校验；§1078 由 handler 先调用，避免把无效请求打到持久化后端）。
+    /// </summary>
+    /// <param name="cwd">请求的 cwd 过滤值；可空。</param>
+    /// <param name="cursor">请求的续页游标；可空。</param>
+    /// <returns>解码后的游标；没有游标时为 <see langword="null"/>。</returns>
+    /// <exception cref="ArgumentException">cwd 不是绝对路径。</exception>
+    /// <exception cref="FormatException">游标不是合法的规范编码。</exception>
+    public static AcpSessionListCursor? ValidateListRequest(string? cwd, string? cursor)
+    {
+        if (cwd is not null) AcpSessionList.ValidateWorkspace(cwd, null);
+        return AcpSessionList.DecodeCursor(cursor);
+    }
+
+    /// <summary>
     /// 列出已关闭、可恢复的会话；<paramref name="cwd"/> 非 null 时按 sameDirectory 过滤。
     /// </summary>
+    /// <param name="cwd">主工作区过滤；null 表示全部工作区。</param>
+    /// <param name="cursor">上一页返回的续页游标。</param>
+    /// <param name="realPath">真实路径解析接缝；缺席时用 <see cref="Path.GetFullPath(string)"/>。</param>
+    /// <param name="pageSize">每页条数。</param>
+    /// <param name="isLiveElsewhere">该会话是否在别的桥/前端里活着。</param>
+    /// <param name="persistedHeaders">
+    /// §1078：真持久化后端 <c>list</c> 返回的头；非 null 时以上游语义的持久化头为准
+    /// （同 id 以持久化头覆盖内存镜像），内存注册表只补后端缺席的 id。冷进程（新
+    /// <see cref="Dsh.Cordis.Context"/>）靠这一格列出盘上已关闭的会话。
+    /// </param>
     public (IReadOnlyList<AcpListedSession> Page, string? NextCursor) List(
         string? cwd = null,
         string? cursor = null,
         Func<string, string>? realPath = null,
         int pageSize = AcpSessionList.DefaultPageSize,
-        Func<string, bool>? isLiveElsewhere = null)
+        Func<string, bool>? isLiveElsewhere = null,
+        IReadOnlyList<AcpPersistedHeader>? persistedHeaders = null)
     {
-        if (cwd is not null) AcpSessionList.ValidateWorkspace(cwd, null);
-        var decoded = AcpSessionList.DecodeCursor(cursor);
+        return ListWithCursor(
+            cwd, ValidateListRequest(cwd, cursor), realPath, pageSize, isLiveElsewhere, persistedHeaders);
+    }
+
+    /// <summary>
+    /// 已经过 <see cref="ValidateListRequest"/> 的列表查询；§1078 的 async handler 先校验、
+    /// 再等持久化 <c>list</c>、再调用这里，复用的仍是同一个解码后的游标。
+    /// </summary>
+    internal (IReadOnlyList<AcpListedSession> Page, string? NextCursor) ListWithCursor(
+        string? cwd,
+        AcpSessionListCursor? decoded,
+        Func<string, string>? realPath,
+        int pageSize,
+        Func<string, bool>? isLiveElsewhere,
+        IReadOnlyList<AcpPersistedHeader>? persistedHeaders)
+    {
         realPath ??= Path.GetFullPath;
 
         IEnumerable<AcpListedSession> entries;
         lock (_gate)
         {
-            entries = _headers.Values
+            entries = HeadersForList(persistedHeaders)
                 .Where(IsListableHeader)
                 .Where(header => !_active.ContainsKey(header.SessionId))
                 .Where(header => !_resuming.Contains(header.SessionId))
@@ -193,6 +233,24 @@ public sealed class AcpSessionRegistry
                 .ToList();
         }
         return AcpSessionList.Paginate(AcpSessionList.Sort(entries), decoded, pageSize);
+    }
+
+    /// <summary>
+    /// §1078：持久化头与内存镜像按 id 合并；持久化头优先（上游只读持久化后端）。
+    /// 无持久化头时保持旧行为，只列内存镜像。
+    /// </summary>
+    private IEnumerable<AcpPersistedHeader> HeadersForList(
+        IReadOnlyList<AcpPersistedHeader>? persistedHeaders)
+    {
+        if (persistedHeaders is null)
+        {
+            return _headers.Values;
+        }
+
+        var merged = new Dictionary<string, AcpPersistedHeader>(StringComparer.Ordinal);
+        foreach (var pair in _headers) merged[pair.Key] = pair.Value;
+        foreach (var header in persistedHeaders) merged[header.SessionId] = header;
+        return merged.Values;
     }
 
     private static bool IsListableHeader(AcpPersistedHeader header) =>

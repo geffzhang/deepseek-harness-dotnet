@@ -59802,3 +59802,12 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 判据 +2（`Dsh.Acp.Tests` 502 → 504）：`AcpResumeEndToEndTests.ColdContextResumeReadsTheHeaderFromTheRealPersistenceBackend`、`ColdContextResumeGateRejectsNonResumablePersistedHeaders`。
 - 变异：新建 `mut_acp_resume_gate_persistence.py` 8 条 ALL DISCRIMINATING；37 个既有脚本基线 502→504；实跑 9 个（5 直接绿 + 4 补同因 collateral 复跑绿），其余未跑单列。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:02:08）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 41/41；逐工程全量 77 工程中 73 个有汇总工程 10844 通过 / 14 跳过 / 0 失败（总 10858，4 个 TestSupport helper 无汇总），其中 Desktop.Tests 本轮串行干净 41/41；可比口径 72 工程 **10803/14/0（总 10817）**，较 §1076 可比口径（10801/14/0，总 10815）净增 2 = 本刀两条判据。
 - 下一刀候选：`session/list` 接 `SessionPersistence.ListAsync`、`AcpSession` 其余方法面全量（`configOptions`/`setConfig`/`close` 编排/事件回调）、base bundle 90+ 插件整表、`dsh-mcp-client` 真实客户端、Native AOT 真发布（缺 `advapi32.lib`）。§1038/§1039 桌面仍 PENDING。
+
+
+## §1078 session/list 接真持久化 ListAsync（2026-12-18）
+
+- `AcpSessionRegistry` 新增 `ValidateListRequest`（cwd 绝对路径 + 游标解码，先于后端调用）、`ListWithCursor`、`HeadersForList`（持久化头优先 + 内存镜像补缺席）；`List(...)` 末参增 `persistedHeaders`。
+- `AcpBridgeHandlers`（两重载 + `RegisterCore`）增 `persistedHeaderList`，`session/list` handler 改 async 并先校验后 `await persistedHeaderList`；`AcpBridgeHost` / `AcpBridgeRuntime` 透传；`AcpProcessHost` 新增 `ListPersistedHeadersAsync`（`SessionPersistence.ListAsync` → `ToPersistedHeader`，复用 stat 映射），`AcpProcessHostOptions` 增 `PersistedHeaderList`。
+- 判据 +3（`Dsh.Acp.Tests` 504 → 507/507）：`AcpSessionListPersistenceTests` 冷进程列盘上会话并 resume、过滤/分页/非法 cwd 与游标、handler 注入接缝与先校验后取数。
+- 变异：新建 `mut_acp_session_list_persistence.py` 8 条 ALL DISCRIMINATING；38 个既有活跃脚本基线 504→507（总数 39）；迁移 4 个脚本并实跑全绿，其余 34 个未跑单列。门禁：`Dsh.slnx` clean + build **0 警告 0 错误**（00:03:55）；UI 侧 0 错误（2 条预存弃用警告）、`Dsh.Desktop.Host.Tests` 112/112、`Dsh.Desktop.Tests` 41/41；逐工程全量 73 个有汇总工程 10847/14/0（总 10861），可比口径 72 工程 **10806/14/0（总 10820）**，较 §1077（10803/14/0，总 10817）净增 3。
+- 下一刀候选：`isLiveElsewhere` 接生产持有状态（先修既有手动 `StoreSession` 夹具）、`AcpSession` 其余方法面全量（`configOptions`/`setConfig`/`close` 编排/事件回调）、base bundle 90+ 插件整表、`dsh-mcp-client` 真实客户端、Native AOT 真发布（缺 `advapi32.lib`）。§1038/§1039 桌面仍 PENDING。

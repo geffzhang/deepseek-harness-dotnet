@@ -125,6 +125,15 @@ public sealed class AcpProcessHost : IAsyncDisposable
                 StatPersistedHeaderAsync(persistence, id, cancellationToken);
         }
 
+        // §1078：上游 session/list 每次向 persistence.list 取全量头再过滤分页；本仓把同一格
+        // 接到桥的 persistedHeaderList，冷进程（新 Context、空注册表）因此能列出盘上已关闭会话。
+        var persistedHeaderList = options.PersistedHeaderList;
+        if (persistedHeaderList is null && persistence is not null)
+        {
+            persistedHeaderList = cancellationToken =>
+                ListPersistedHeadersAsync(persistence, cancellationToken);
+        }
+
         _input = new AcpStreamJsonRpcInput(input);
         var rpcOutput = new AcpStreamJsonRpcOutput(output);
         _input.End += OnInputEnd;
@@ -174,7 +183,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
             agentResumer: options.AgentResumer,
             agentOptions: profileAgentOptions,
             closeFlusher: FlushSessionAsync,
-            persistedHeaderStat: persistedHeaderStat);
+            persistedHeaderStat: persistedHeaderStat,
+            persistedHeaderList: persistedHeaderList);
     }
 
     /// <summary>这座进程桥的装配结果；宿主用它驱动 handler、观察输出尾与卸载。</summary>
@@ -195,19 +205,35 @@ public sealed class AcpProcessHost : IAsyncDisposable
     {
         var snapshot = await persistence
             .StatAsync(new SessionId(sessionId), cancellationToken).ConfigureAwait(false);
-        if (snapshot is null)
+        return snapshot is null ? null : ToPersistedHeader(snapshot.Header);
+    }
+
+    /// <summary>§1078：把持久化后端列出的每个会话头映射成桥认识的 <see cref="AcpPersistedHeader"/>。</summary>
+    /// <param name="persistence">进程上下文里的持久化服务。</param>
+    /// <param name="cancellationToken">取消（透传给 <c>list</c>）。</param>
+    /// <returns>盘上会话头；没有已存会话时为空列表。</returns>
+    private static async Task<IReadOnlyList<AcpPersistedHeader>> ListPersistedHeadersAsync(
+        SessionPersistence persistence,
+        CancellationToken cancellationToken)
+    {
+        var snapshots = await persistence.ListAsync(cancellationToken).ConfigureAwait(false);
+        var headers = new List<AcpPersistedHeader>(snapshots.Count);
+        foreach (var snapshot in snapshots)
         {
-            return null;
+            headers.Add(ToPersistedHeader(snapshot.Header));
         }
 
-        var header = snapshot.Header;
-        return new AcpPersistedHeader(
+        return headers;
+    }
+
+    /// <summary>§1077/§1078：会话头到桥侧投影（resume 点 stat 与 list 全量共用同一份映射）。</summary>
+    private static AcpPersistedHeader ToPersistedHeader(SessionHeader header) =>
+        new(
             header.Id.ToString(),
             header.Cwd,
             header.CreatedAt,
             header.IsSubagentOrigin ? "subagent" : null,
             header.ParentSession is { } parent ? parent.ToString() : null);
-    }
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
@@ -241,6 +267,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="AgentResumer">§1071 恢复会话时接收同一份 agentOptions 的宿主工厂接缝；缺席时跳过。</param>
 /// <param name="McpPlugin">§1074 组合期把声明的 MCP 服务挂到 agent 作用域的宿主端点；缺席时只做声明校验。</param>
 /// <param name="PersistedHeaderStat">§1077 resume 入口门的持久化点 stat 接缝；缺席时从上下文取 <c>sessionPersistence</c>，仍缺席则只查内存注册表。</param>
+/// <param name="PersistedHeaderList">§1078 <c>session/list</c> 的持久化全量列表接缝；缺席时从上下文取 <c>sessionPersistence</c>，仍缺席则只列内存注册表。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
@@ -258,4 +285,5 @@ public sealed record AcpProcessHostOptions(
     AcpAgentCreator? AgentCreator = null,
     AcpAgentResumer? AgentResumer = null,
     AcpMcpPlugin? McpPlugin = null,
-    Func<string, CancellationToken, Task<AcpPersistedHeader?>>? PersistedHeaderStat = null);
+    Func<string, CancellationToken, Task<AcpPersistedHeader?>>? PersistedHeaderStat = null,
+    Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? PersistedHeaderList = null);
