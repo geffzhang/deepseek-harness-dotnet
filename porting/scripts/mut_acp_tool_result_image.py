@@ -1,6 +1,6 @@
 r"""§1090 定向变异：工具结果图片投影（`toolResultUpdate` 逐块复用 `assistantBlockToAcp` + 输出尾 wire）。
 
-判据：Dsh.Acp.Tests 609 条中 2 条 §1090 判据（另有一条既有正对照）：
+判据：Dsh.Acp.Tests 612 条中 2 条 §1090 判据（另有一条既有正对照）：
 
   T_UPDATES  AcpUpdatesTests.ProjectsToolResultImageThroughAttachmentAndOmitsUnsupportedBlocks
   T_TAIL     AcpProductionBridgeTests.OutputTailProjectsToolResultImageAndContainsMissingStoreFailure
@@ -192,7 +192,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*609\b", restore_output) is not None
+        and re.search(r"Total:\s*612\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

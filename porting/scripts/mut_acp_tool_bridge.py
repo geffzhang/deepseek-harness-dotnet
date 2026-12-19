@@ -1,6 +1,6 @@
 r"""§1083 定向变异：MCP 工具桥（两阶段注册进 ToolRuntime／世代回滚／结果形状校验／输出契约／投影文案／图像拒绝）。
 
-判据：Dsh.Acp.Tests 609 条中的 20 条 §1083 判据（其余 526 条既有判据不回归）：
+判据：Dsh.Acp.Tests 612 条中的 20 条 §1083 判据（其余 526 条既有判据不回归）：
 
   T_REG      AcpMcpToolBridgeTests.SyncToolsRegistersToolsUnderServerQualifiedPublicNames
   T_TWO      AcpMcpToolBridgeTests.SyncToolsLetsTwoServersPublishSameRawNameSideBySide
@@ -461,7 +461,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*609", output) is not None
+        and re.search(r"总计:\s*612", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

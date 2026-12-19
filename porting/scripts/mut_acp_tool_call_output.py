@@ -1,6 +1,6 @@
 r"""§1089 定向变异：tool/call 输出投影接线（会话模块／薄桥分派／输出尾串行与 wire 投影）。
 
-判据：Dsh.Acp.Tests 609 条中的 5 条 §1089 判据：
+判据：Dsh.Acp.Tests 612 条中的 5 条 §1089 判据：
 
   T_ORDER    AcpProductionBridgeTests.OutputTailSerializesToolCallBetweenAssistantAndToolResult
   T_RAW      AcpProductionBridgeTests.OutputTailToolCallKeepsMalformedRawInputAndContainsFailure
@@ -208,7 +208,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*609\b", restore_output) is not None
+        and re.search(r"Total:\s*612\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:

@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dsh.AgentLoop;
 using Dsh.Cordis;
+using Dsh.Llm;
 using Dsh.Session;
 using Dsh.Session.Persistence;
 
@@ -22,7 +23,9 @@ using Dsh.Session.Persistence;
 /// </para>
 /// <para>
 /// <b>⚠️ 这里不替宿主造业务能力。</b> prompt 执行器、图片目录与用量事实都显式注入；
-/// 缺执行器时桥自身的 <c>session/prompt</c> 仍 fail loud。两个必需服务缺席时本类直接失败，
+/// 唯一从上下文服务回退的是持久化（§1077/§1078）与 <c>llm</c> 模型目录（§1091，上游
+/// <c>ctx.get('llm')</c> 的等价物）；缺执行器时桥自身的 <c>session/prompt</c> 仍 fail loud。
+/// 两个必需服务缺席时本类直接失败，
 /// 因为上游 <c>inject = ['agents', ..., 'sessions']</c> 的语义不是"没有就空转"。
 /// </para>
 /// <para>
@@ -82,11 +85,19 @@ public sealed class AcpProcessHost : IAsyncDisposable
         // 上游 AcpSession.create 同时把 config.provider/model 投影成 agentOptions 与
         // fallbackSelection；本仓宿主给了目录却没给控制器时，先走 agentOptions 这份
         // “给了才写键”的投影，再用同一对值取默认路由造控制器。宿主工厂永远优先。
+        // §1091：宿主上下文挂了真 llm 服务（上游 apply 的 ctx.get('llm')）且未显式给目录时，
+        // 回退到该服务构造目录；显式 ModelCatalog / ModelControlFactory 仍优先。
+        // 空壳 LlmRuntime（一个 provider 都没注册）按「目录不可用」处理，不回退。
+        var modelCatalog = options.ModelCatalog
+            ?? (context.Get<LlmRuntime>(LlmRuntime.ServiceName, strict: false) is { } llm
+                && llm.ListProviders().Count > 0
+                ? AcpModelCatalog.FromLlmRuntime(llm)
+                : null);
         var modelControlFactory = options.ModelControlFactory;
         Func<string, Task<IReadOnlyList<AcpConfigOption>>>? configOptionsFactory = null;
-        if (modelControlFactory is null && options.ModelCatalog is not null)
+        if (modelControlFactory is null && modelCatalog is not null)
         {
-            var catalog = options.ModelCatalog;
+            var catalog = modelCatalog;
             var initial = AcpDeploymentRouting.InitialSelection(
                 profileAgentOptions.Provider, profileAgentOptions.Model);
             // §1075：上游每个 AcpSession 持有自己的 modelControl；本仓默认工厂按 sessionId
@@ -260,7 +271,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="ProfileConfig">acp-app 补丁层的已落地配置；省略时用上游默认值。</param>
 /// <param name="ModelControlFactory">按会话取路由控制器的宿主接缝；永远优先于 profile 默认路由。</param>
 /// <param name="ImagePromptFacts">initialize 图片能力门的部署事实；缺席时不广告图片输入。</param>
-/// <param name="ModelCatalog">宿主 LLM 目录；与 ModelControlFactory 同缺席时按 sessionId 缓存默认控制器（§1075）。</param>
+/// <param name="ModelCatalog">宿主 LLM 目录；缺席时从上下文取 <c>llm</c> 服务（§1091），仍缺席且无 ModelControlFactory 时不造默认控制器（§1075）。</param>
 /// <param name="DeliveryServices">投影助手图片的附件服务；优先于 ImageStore，缺席时从 ImageStore 造。</param>
 /// <param name="SettleDrainer">结算前按 sessionId join 子代理并排空在途输出的接缝；缺席时用运行时的默认排空。</param>
 /// <param name="DrainDescendants">结算前 join 当前代理子代理森林的接缝；缺席时用 AgentRegistry 的真实现。</param>

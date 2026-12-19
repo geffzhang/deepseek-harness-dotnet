@@ -1,6 +1,6 @@
 r"""§1084 定向变异：MCP 客户端插件真挂载（作用域预约／真连接／初始工具同步／卸载释放／首连失败处置）。
 
-判据：Dsh.Acp.Tests 609 条中的 11 条 §1084 判据（其余 546 条既有判据不回归）：
+判据：Dsh.Acp.Tests 612 条中的 11 条 §1084 判据（其余 546 条既有判据不回归）：
 
   T_CONNECT        AcpMcpPluginHostTests.PluginConnectsSyncsAndRegistersToolsInAgentScope
   T_DUP            AcpMcpPluginHostTests.PluginRejectsDuplicateServerNameWithinSameScopeAndKeepsFirst
@@ -238,7 +238,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*609", output) is not None
+        and re.search(r"总计:\s*612", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

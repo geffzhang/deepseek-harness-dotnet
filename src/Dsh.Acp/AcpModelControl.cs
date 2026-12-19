@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Dsh.AgentLoop;
 using Dsh.Ai;
+using Dsh.Llm;
 
 /// <summary>ACP 配置选择器里的一个可选项（上游 <c>SessionConfigValue</c>）。</summary>
 /// <param name="Value">不透明的 wire 值。</param>
@@ -87,7 +88,30 @@ public sealed record AcpModelCatalog(
     Func<IReadOnlyList<LlmProviderInfo>> ListProviders,
     Func<string, ValueTask<IReadOnlyList<LlmModelInfo>>> ListModels,
     Func<ModelSelection, ValueTask<LlmCallConfig>> ResolveCallConfig,
-    Func<string, string, ValueTask<LlmResolvedModelInfo>> ResolveModelInfo);
+    Func<string, string, ValueTask<LlmResolvedModelInfo>> ResolveModelInfo)
+{
+    /// <summary>
+    /// 从宿主 <c>llm</c> 服务（<c>ctx.get('llm')</c>）构造目录：上游 <c>apply</c> 直接把
+    /// <c>LlmRuntime</c> 交给 <c>AcpModelControl</c>，本仓在装配处把它的四个方法映射成目录委托。
+    /// </summary>
+    /// <param name="llm">宿主上下文里的真 LLM 运行时。</param>
+    /// <returns>四个委托都转发到 <paramref name="llm"/> 的目录记录。</returns>
+    public static AcpModelCatalog FromLlmRuntime(LlmRuntime llm)
+    {
+        ArgumentNullException.ThrowIfNull(llm);
+        return new AcpModelCatalog(
+            () => llm.ListProviders(),
+            provider => new ValueTask<IReadOnlyList<LlmModelInfo>>(llm.ListModelsAsync(provider)),
+            requested => new ValueTask<LlmCallConfig>(llm.ResolveCallConfigAsync(new LlmCallConfig
+            {
+                Provider = requested.Provider,
+                Model = requested.Model,
+                ReasoningEffort = requested.ReasoningEffort,
+            })),
+            (provider, model) => new ValueTask<LlmResolvedModelInfo>(
+                llm.ResolveModelInfoAsync(provider, model)));
+    }
+}
 
 /// <summary>
 /// 把一个 Agent 的 provider/model/reasoning 选择投影成标准 ACP 配置选项

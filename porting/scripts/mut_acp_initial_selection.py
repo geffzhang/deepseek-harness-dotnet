@@ -59,9 +59,9 @@ GUARD_B_OFF = (
 SELECTION = "            : new ModelSelection { Provider = provider, Model = model };"
 SELECTION_OFF = '            : new ModelSelection { Provider = provider, Model = "wrong-model" };'
 
-DEFAULT_GUARD = "        if (modelControlFactory is null && options.ModelCatalog is not null)"
-DEFAULT_GUARD_OFF = "        if (options.ModelCatalog is null && options.ModelCatalog is not null)"
-PRIORITY_GUARD_OFF = "        if (options.ModelCatalog is not null)"
+DEFAULT_GUARD = "        if (modelControlFactory is null && modelCatalog is not null)"
+DEFAULT_GUARD_OFF = "        if (modelCatalog is null && modelCatalog is not null)"
+PRIORITY_GUARD_OFF = "        if (modelCatalog is not null)"
 
 # §1056 profile.InitialSelection 收拢为 AcpDeploymentRouting.InitialSelection(Provider, Model)，且调用折成两行。
 INITIAL = (
@@ -199,7 +199,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*609", output) is not None
+        and re.search(r"总计:\s*612", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

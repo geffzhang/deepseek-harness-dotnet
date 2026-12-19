@@ -1,6 +1,6 @@
 r"""§1087 定向变异：MCP 工具结果图片准入与投影（解码／存储／目录／路由／取消／写失败分类／原位投影）。
 
-判据：Dsh.Acp.Tests 609 条中的 6 条 §1087 判据 + 1 条 §1083 既有批诊断判据：
+判据：Dsh.Acp.Tests 612 条中的 6 条 §1087 判据 + 1 条 §1083 既有批诊断判据：
 
   T1   AcpMcpToolBridgeTests.SyncToolsProjectsAdmittedImagesInPlaceAndPreservesCanonicalValue
   T2   AcpMcpToolBridgeTests.SyncToolsRefusesImagesWithStableDiagnosticsAtEachAdmissionGate
@@ -349,7 +349,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*609", output) is not None
+        and re.search(r"总计:\s*612", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

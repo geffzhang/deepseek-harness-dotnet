@@ -2251,6 +2251,111 @@ public sealed class AcpProcessHostTests
     }
 
     [Fact]
+    public async Task ContextLlmCatalogSeedsSessionNewConfigOptionsWithoutExplicitCatalog()
+    {
+        var ctx = MakeContext();
+        var llm = new LlmRuntime(ctx);
+        // §1091：多挂一个模型使目录投影与「只补当前值」可区分（变异 M1091-D 的牙齿）。
+        _ = llm.RegisterAdapter(["mock"], new CatalogAdapter("mock", "mock-extra"));
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ProfileConfig: AcpProfileConfig.Create(provider: "mock", model: "mock")));
+        try
+        {
+            input.Feed(Request("new-llm", "session/new", new JsonObject { ["cwd"] = Path.GetTempPath() }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var response = ById(Frames(output.ToArray()), "new-llm");
+            Assert.NotNull(response);
+            var model = Assert.Single(response!["result"]!["configOptions"]!.AsArray())!.AsObject();
+            Assert.Equal("model", model["id"]!.GetValue<string>());
+            Assert.Equal("[\"mock\",\"mock\"]", model["currentValue"]!.GetValue<string>());
+            var group = Assert.Single(model["options"]!.AsArray())!.AsObject();
+            Assert.Equal("mock", group["group"]!.GetValue<string>());
+            var listed = group["options"]!.AsArray();
+            Assert.Equal(2, listed.Count);
+            var option = Assert.IsType<JsonObject>(listed[0]);
+            Assert.Equal("[\"mock\",\"mock\"]", option["value"]!.GetValue<string>());
+            Assert.Equal("mock", option["name"]!.GetValue<string>());
+            var extra = Assert.IsType<JsonObject>(listed[1]);
+            Assert.Equal("[\"mock\",\"mock-extra\"]", extra["value"]!.GetValue<string>());
+            Assert.Equal("mock-extra", extra["name"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task EmptyContextLlmCatalogDoesNotBreakSessionNewConfigOptions()
+    {
+        var ctx = MakeContext();
+        _ = new LlmRuntime(ctx);
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ProfileConfig: AcpProfileConfig.Create(provider: "mock", model: "mock")));
+        try
+        {
+            input.Feed(Request("new-empty-llm", "session/new", new JsonObject { ["cwd"] = Path.GetTempPath() }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var response = ById(Frames(output.ToArray()), "new-empty-llm");
+            Assert.NotNull(response);
+            var created = Assert.IsType<JsonObject>(response!["result"]);
+            Assert.False(string.IsNullOrEmpty(created["sessionId"]!.GetValue<string>()));
+            Assert.Empty(created["configOptions"]!.AsArray());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ExplicitModelCatalogStillWinsOverContextLlmFallback()
+    {
+        var ctx = MakeContext();
+        var llm = new LlmRuntime(ctx);
+        _ = llm.RegisterAdapter(["mock"], new CatalogAdapter("mock"));
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output, new AcpProcessHostOptions(
+            ProfileConfig: AcpProfileConfig.Create(provider: "explicit", model: "explicit-model"),
+            ModelCatalog: Catalog("explicit", "explicit-model")));
+        try
+        {
+            input.Feed(Request("new-explicit", "session/new", new JsonObject { ["cwd"] = Path.GetTempPath() }));
+            input.Finish();
+            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await host.Runtime.Host.DrainAsync();
+
+            var response = ById(Frames(output.ToArray()), "new-explicit");
+            Assert.NotNull(response);
+            var model = Assert.Single(response!["result"]!["configOptions"]!.AsArray())!.AsObject();
+            Assert.Equal(
+                "[\"explicit\",\"explicit-model\"]", model["currentValue"]!.GetValue<string>());
+            var group = Assert.Single(model["options"]!.AsArray())!.AsObject();
+            Assert.Equal("explicit", group["group"]!.GetValue<string>());
+            var option = Assert.Single(group["options"]!.AsArray())!.AsObject();
+            Assert.Equal("[\"explicit\",\"explicit-model\"]", option["value"]!.GetValue<string>());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task ExplicitEmptyRouteStillSeedsSessionNewFromAgentOptions()
     {
         var profile = new AcpProfileConfig(
