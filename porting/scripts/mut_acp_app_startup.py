@@ -55,18 +55,14 @@ BIND_STDIN_OFF = r'''            // stdin lifetime binding removed
 '''
 
 # ---- D: CLI 必须先分派帮助/错误 ----
-EARLY_DISPATCH = r'''                if (string.Equals(profile.Profile, "acp", StringComparison.Ordinal))
-                {
-                    var decision = AcpAppStartup.Decide(profile.Args);
-                    if (!decision.Accepted)
+EARLY_DISPATCH = r'''                    if (!decision.Accepted)
                     {
                         await AcpAppStartup.WriterOf(decision)
                             .WriteAsync(decision.Text).ConfigureAwait(false);
                         return decision.ExitCode;
                     }
-                }
 '''
-EARLY_DISPATCH_OFF = r'''                // early acp dispatch removed
+EARLY_DISPATCH_OFF = r'''                    // early error/help dispatch removed
 '''
 
 MUTATIONS = [

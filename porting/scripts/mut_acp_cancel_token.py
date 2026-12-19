@@ -2,7 +2,7 @@
 
 M277 不取消 / M278 取消错会话 / M279 不传令牌 / M280 不清理记录。
 
-用法：python porting/scripts/mut_acp_cancel_token.py
+用法：python porting/scripts/mut_acp_cancel_token.py [M277 ...]
 """
 
 from __future__ import annotations
@@ -16,19 +16,39 @@ from pathlib import Path
 REPO = Path("E:/GitHub/deepseek-harness-dotnet")
 HANDLERS = REPO / "src/Dsh.Acp/AcpBridgeHandlers.cs"
 CANCEL = REPO / "src/Dsh.Acp/AcpPromptCancellation.cs"
+SESSION = REPO / "src/Dsh.Acp/AcpSession.cs"
 PROJECT = REPO / "test/Dsh.Acp.Tests/Dsh.Acp.Tests.csproj"
 EXE = REPO / "test/Dsh.Acp.Tests/bin/Debug/net11.0/Dsh.Acp.Tests.exe"
 LOGDIR = Path(os.environ.get("TEMP", r"C://Windows//Temp"))
 
-NOOP = "                cancellations.Cancel(sessionNode.GetValue<string>());"
-NOOP_OFF = "                // 变异 M277：不取消"
-WRONG = "                cancellations.Cancel(sessionNode.GetValue<string>());"
-WRONG_OFF = '                cancellations.Cancel("sess_missing");  // 变异 M278'
-TOKEN = "                result = await promptExecutor(sessionId, prompt, promptToken).ConfigureAwait(false);"
-TOKEN_OFF = "                result = await promptExecutor(sessionId, prompt, CancellationToken.None).ConfigureAwait(false);  // 变异 M279"
+# §1081 后 session/cancel 薄入口在 AcpBridgeHandlers 的 TryCancel 分支；已登记会话走 AcpSession.Cancel。
+CANCEL_BLOCK = """                if (!cancellations.TryCancel(sessionId))
+                {
+                    cancelAutonomousWork?.Invoke(sessionId);
+                }
+"""
+NOOP = CANCEL_BLOCK
+NOOP_OFF = """                if (!cancellations.IsActive(sessionId))
+                {
+                    cancelAutonomousWork?.Invoke(sessionId);
+                }
+"""
+WRONG = "                if (!cancellations.TryCancel(sessionId))"
+WRONG_OFF = '                if (!cancellations.TryCancel("sess_missing"))'
+TOKEN = "                result = await executor(sessionId, prompt, promptToken).ConfigureAwait(false);"
+TOKEN_OFF = "                result = await executor(sessionId, prompt, CancellationToken.None).ConfigureAwait(false);  // 变异 M279"
 FINISH = """    public void Finish(string sessionId)
     {
-        if (_active.TryRemove(sessionId, out var source)) source.Dispose();
+        _running.TryRemove(sessionId, out _);
+        lock (_activeGate)
+        {
+            if (_active.TryRemove(sessionId, out var source)) source.Dispose();
+            if (_slotLeases.Remove(sessionId, out var lease))
+            {
+                lease.Dispose();
+                if (_retireAfterFinish.Remove(sessionId)) _slots.Remove(sessionId);
+            }
+        }
     }
 """
 FINISH_OFF = """    public void Finish(string sessionId)  // 变异 M280：不清理
@@ -36,11 +56,31 @@ FINISH_OFF = """    public void Finish(string sessionId)  // 变异 M280：不�
     }
 """
 
+CANCEL_HOST = {
+    "Dsh.Acp.Tests.AcpProcessHostTests.ARunningStatusDoesNotSettleTheCancelledPrompt",
+    "Dsh.Acp.Tests.AcpProcessHostTests.ActivePromptCancelDoesNotAlsoCancelTheRegisteredAgent",
+    "Dsh.Acp.Tests.AcpProcessHostTests.AnIdleStartedCancelNeedsNoStatusEventToSettle",
+    "Dsh.Acp.Tests.AcpProcessHostTests.AnUnownedIdleStatusDoesNotSettleTheCancelledPrompt",
+    "Dsh.Acp.Tests.AcpProcessHostTests.RunningCancelWaitsForTheRealIdleEventBeforeResponding",
+}
 MUTATIONS = [
-    ("M277", HANDLERS, NOOP, NOOP_OFF, {"T287", "T289"}),
-    ("M278", HANDLERS, WRONG, WRONG_OFF, {"T287", "T289"}),
-    ("M279", HANDLERS, TOKEN, TOKEN_OFF, {"T287", "T289"}),
-    ("M280", CANCEL, FINISH, FINISH_OFF, {"T290"}),
+    ("M277", HANDLERS, NOOP, NOOP_OFF, CANCEL_HOST | {"T2592", "T287", "T289", "T318", "T403"}),
+    ("M278", HANDLERS, WRONG, WRONG_OFF, CANCEL_HOST | {"T2592", "T287", "T289", "T318", "T403"}),
+    ("M279", SESSION, TOKEN, TOKEN_OFF, CANCEL_HOST | {
+        "T2592", "T287", "T289", "T315", "T318", "T409", "T414", "T416", "T417", "T419",
+        "Dsh.Acp.Tests.AcpSessionTests.CancelSurfaceStopsActivePromptAndDelegatesAutonomousWhenIdle",
+        "Dsh.Acp.Tests.AcpSessionTests.CloseSurfaceCancelsPromptFlushesDisposesAndSharesOneTeardown",
+        "Dsh.Acp.Tests.AcpSessionTests.PromptLifecycleSurfaceRunsAdmissionRejectsInFlightAndClosing",
+    }),
+    ("M280", CANCEL, FINISH, FINISH_OFF, {
+        "T2590", "T290", "T311", "T313", "T327", "T381", "T400", "T402", "T403", "T404",
+        "Dsh.Acp.Tests.AcpLiveSelectionTests.SetConfigOptionChangesTheNextPromptRouteOfTheSameSession",
+        "Dsh.Acp.Tests.AcpProcessHostTests.ALateClaimAndEndAfterSettlementNeverStrikeTheNextPrompt",
+        "Dsh.Acp.Tests.AcpProcessHostTests.ALateFailureAfterSettlementNeverStrikesTheNextPrompt",
+        "Dsh.Acp.Tests.AcpProcessHostTests.LateAgentErrorAfterSettlementNeverStrikesTheNextPrompt",
+        "Dsh.Acp.Tests.AcpSessionTests.CancelSurfaceStopsActivePromptAndDelegatesAutonomousWhenIdle",
+        "Dsh.Acp.Tests.AcpSessionTests.PromptLifecycleSurfaceRunsAdmissionRejectsInFlightAndClosing",
+    }),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -86,15 +126,18 @@ def write(path: Path, text: str, newline: str) -> None:
 
 
 def main() -> int:
-    originals = {path: read(path) for path in {entry[1] for entry in MUTATIONS}}
+    originals = {p: read(p) for p in {entry[1] for entry in MUTATIONS}}
     for label, src, anchor, replacement, _ in MUTATIONS:
         if originals[src][0].count(anchor) != 1 or anchor == replacement:
-            print(f"ANCHOR {label}: hits={originals[path][0].count(anchor)} noop={anchor == replacement}")
+            print(f"ANCHOR {label}: hits={originals[src][0].count(anchor)} noop={anchor == replacement}")
             return 2
 
+    only = {arg for arg in sys.argv[1:] if arg.startswith("M")}
     rows = []
     try:
         for label, path, anchor, replacement, expected in MUTATIONS:
+            if only and label not in only:
+                continue
             original, newline = originals[path]
             write(path, original.replace(anchor, replacement, 1), newline)
             try:
@@ -120,7 +163,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*225\b", restore_output) is not None
+        and re.search(r"Total:\s*602\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:
