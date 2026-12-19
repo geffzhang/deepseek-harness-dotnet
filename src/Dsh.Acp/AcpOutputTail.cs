@@ -16,7 +16,8 @@ using Dsh.Session;
 /// <see cref="AcpUpdates.AssistantUpdates"/> 的事实门决定。这正是上游
 /// <c>assistantUpdates → assistantBlockToAcp</c> 的那条生产链。工具调用与工具结果事件分别
 /// 投影成 <c>tool_call</c> 与 <c>tool_call_update</c>，同样排在这条串行尾上
-/// （<see cref="DeliverToolCallAsync"/>／<see cref="DeliverToolResultAsync"/>）。
+/// （<see cref="DeliverToolCallAsync"/>／<see cref="DeliverToolResultAsync"/>）；工具结果逐块
+/// 复用 <see cref="AcpAssistantContent.AssistantBlockToAcpAsync"/>，图片经附件服务真实读回。
 /// </para>
 /// <para>
 /// 串行边界用一条尾任务串起来：新投递排在前一条之后，前一条失败不阻断后一条
@@ -108,10 +109,10 @@ public sealed class AcpOutputTail
         {
             var previous = _tail;
             var delivery = previous.ContinueWith(
-                _ => ProjectToolResult(sessionId, @event),
+                _ => ProjectToolResultAsync(sessionId, @event),
                 CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+                TaskScheduler.Default).Unwrap();
             _tail = delivery;
             return delivery;
         }
@@ -248,11 +249,12 @@ public sealed class AcpOutputTail
         };
     }
 
-    private void ProjectToolResult(string sessionId, ToolResultEvent @event)
+    private async Task ProjectToolResultAsync(string sessionId, ToolResultEvent @event)
     {
         try
         {
-            var update = (AcpToolCallUpdate)AcpUpdates.ToolResultUpdate(@event);
+            var update = (AcpToolCallUpdate)await AcpUpdates
+                .ToolResultUpdateAsync(@event, _delivery).ConfigureAwait(false);
             var content = new JsonArray();
             foreach (var item in update.Content)
             {
@@ -260,7 +262,7 @@ public sealed class AcpOutputTail
                 content.Add((JsonNode?)new JsonObject
                 {
                     ["type"] = "content",
-                    ["content"] = new JsonObject { ["type"] = "text", ["text"] = item.Content.Text },
+                    ["content"] = ToolContentWire(item.Content),
                 });
             }
 
@@ -277,6 +279,24 @@ public sealed class AcpOutputTail
             RecordFailure(error);
         }
     }
+
+    private static JsonObject ToolContentWire(AcpPromptBlock block) => block switch
+    {
+        AcpImagePromptBlock image => new JsonObject
+        {
+            ["type"] = "image",
+            ["data"] = image.Data,
+            ["mimeType"] = image.MimeType,
+        },
+        AcpTextPromptBlock text => new JsonObject
+        {
+            ["type"] = "text",
+            ["text"] = text.Text,
+        },
+        _ => throw new AcpContentException(
+            "cannot project unsupported tool result content",
+            AcpContentFailureKind.Internal),
+    };
 
     private void RecordFailure(Exception error)
     {

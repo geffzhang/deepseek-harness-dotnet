@@ -294,6 +294,90 @@ public sealed class AcpProductionBridgeTests
         Assert.Equal(1, frames[1]["rawInput"]!["q"]!.GetValue<int>());
     }
 
+    [Fact]
+    public async Task OutputTailProjectsToolResultImageAndContainsMissingStoreFailure()
+    {
+        var png = MakePng(1, 1);
+        var (root, reference) = WriteImage(png, 1, 1);
+        try
+        {
+            var store = new AcpDirectoryImageStore(root);
+            var frames = new List<JsonObject>();
+            var tail = new AcpOutputTail(
+                (_, update) => frames.Add(update),
+                new AcpDeliveryServices(true, store.ReadImage));
+
+            await tail.DeliverToolResultAsync(
+                "s-1",
+                new ToolResultEvent(
+                    1, 1,
+                    new ToolResultMessage(
+                        new MessageId("m-result"),
+                        [new TextBlock("saved"), new ImageBlock(reference), new ReasoningBlock("hidden")],
+                        new ToolCallId("call-1"), isError: false))
+                {
+                    SurfaceOp = SurfaceOp.Append,
+                });
+            await tail.DrainAsync();
+
+            var frame = Assert.Single(frames);
+            Assert.Equal("tool_call_update", frame["sessionUpdate"]!.GetValue<string>());
+            Assert.Equal("call-1", frame["toolCallId"]!.GetValue<string>());
+            Assert.Equal("completed", frame["status"]!.GetValue<string>());
+            var content = Assert.IsType<JsonArray>(frame["content"]);
+            Assert.Equal(2, content.Count);
+            Assert.Equal("content", content[0]!["type"]!.GetValue<string>());
+            var text = Assert.IsType<JsonObject>(content[0]!["content"]);
+            Assert.Equal("text", text["type"]!.GetValue<string>());
+            Assert.Equal("saved", text["text"]!.GetValue<string>());
+            Assert.Equal("content", content[1]!["type"]!.GetValue<string>());
+            var picture = Assert.IsType<JsonObject>(content[1]!["content"]);
+            Assert.Equal("image", picture["type"]!.GetValue<string>());
+            Assert.Equal(Convert.ToBase64String(png), picture["data"]!.GetValue<string>());
+            Assert.Equal("image/png", picture["mimeType"]!.GetValue<string>());
+            Assert.Null(tail.FirstError);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+
+        // 无附件服务：整条结果投影失败留在 FirstError（上游 .catch(warn)），不阻断后续投递。
+        var contained = new List<JsonObject>();
+        var failing = new AcpOutputTail((_, update) => contained.Add(update));
+        await failing.DeliverToolResultAsync(
+            "s-1",
+            new ToolResultEvent(
+                1, 1,
+                new ToolResultMessage(
+                    new MessageId("m-image"),
+                    [new ImageBlock(reference)],
+                    new ToolCallId("call-img"), isError: false))
+            {
+                SurfaceOp = SurfaceOp.Append,
+            });
+        await failing.DeliverToolResultAsync(
+            "s-1",
+            new ToolResultEvent(
+                1, 1,
+                new ToolResultMessage(
+                    new MessageId("m-after"),
+                    [new TextBlock("after")],
+                    new ToolCallId("call-ok"), isError: false))
+            {
+                SurfaceOp = SurfaceOp.Append,
+            });
+        await failing.DrainAsync();
+
+        Assert.Equal(
+            "cannot deliver assistant image: no attachment store is mounted",
+            failing.FirstError);
+        var after = Assert.Single(contained);
+        Assert.Equal("tool_call_update", after["sessionUpdate"]!.GetValue<string>());
+        Assert.Equal("call-ok", after["toolCallId"]!.GetValue<string>());
+        Assert.Equal("after", after["content"]![0]!["content"]!["text"]!.GetValue<string>());
+    }
+
     // ---- 装配：所有权门挡同 id 不同引用；drain 排空真实 agent ----
 
     [Fact]

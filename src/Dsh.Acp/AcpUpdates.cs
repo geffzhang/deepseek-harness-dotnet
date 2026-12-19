@@ -60,8 +60,8 @@ public sealed record AcpToolCall(
 }
 
 /// <summary>工具调用更新里的一条内容包装（<c>type: 'content'</c>）。</summary>
-/// <param name="Content">文本内容块。</param>
-public sealed record AcpToolCallContent(AcpTextContent Content)
+/// <param name="Content">文本或图片内容块。</param>
+public sealed record AcpToolCallContent(AcpPromptBlock Content)
 {
     /// <summary>上游判别字面量 <c>content</c>。</summary>
     public string Type => "content";
@@ -108,11 +108,12 @@ public sealed record AcpUsageFacts(long? ContextWindow, Func<long>? Measure);
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>本片只收不碰附件服务的那一格。</b> 上游 <c>assistantBlockToAcp</c> 对
-/// <c>image</c> 块会读 <c>ctx.get('attachments')</c>，那一支属于后续的
-/// <c>content.ts</c>／附件片；<c>updates.spec.ts</c> 覆盖的输入全是
-/// reasoning／text／其它块，<c>ctx.get</c> 返回 <c>undefined</c> 即可。
-/// 因此本仓把上游的 <c>async</c> 收成同步纯投影，并如实写明这一未落分支。
+/// 上游 <c>toolResultUpdate</c> 逐块 <c>await assistantBlockToAcp(ctx, block)</c>，
+/// 本仓 <see cref="ToolResultUpdateAsync"/> 走同一 <see cref="AcpAssistantContent.AssistantBlockToAcpAsync"/>
+/// （含图片经附件服务真实读回）；<c>updates.spec.ts</c> 的夹具上下文
+/// <c>get: () =&gt; undefined</c> 只覆盖 reasoning／text 块，图片分支由生产装配判据钉住。
+/// <see cref="AssistantUpdates"/> 仍是纯同步投影（thought／text／usage），输出尾的图片投递
+/// 另走 <see cref="AcpAssistantContent.AssistantBlockToAcpAsync"/>（<c>AcpOutputTail</c>）。
 /// </para>
 /// <para>
 /// ⚠️ <b>形状差与本仓等价物：</b> 上游 <c>JSON.parse</c> 的失败兜底把畸形模型输出
@@ -194,18 +195,26 @@ public static class AcpUpdates
 
     /// <summary>从模型侧的工具结果结束一次通用 ACP 工具生命周期。</summary>
     /// <param name="event">已提交的工具结果事件。</param>
+    /// <param name="delivery">图片投递的附件读取服务；<see langword="null"/> 表示服务不在场。</param>
     /// <returns><c>completed</c> 或 <c>failed</c> 的 <c>tool_call_update</c>。</returns>
-    public static AcpSessionUpdate ToolResultUpdate(ToolResultEvent @event)
+    /// <exception cref="AcpContentException">
+    /// 工具结果含图片且附件存储缺席或读回失败（与助手图片同一 internal 口径）。
+    /// </exception>
+    public static async ValueTask<AcpSessionUpdate> ToolResultUpdateAsync(
+        ToolResultEvent @event,
+        AcpDeliveryServices? delivery)
     {
         ArgumentNullException.ThrowIfNull(@event);
 
         var content = new List<AcpToolCallContent>();
         foreach (var block in @event.Message.Content)
         {
-            // 上游 assistantBlockToAcp 对 reasoning 等非 text 块返回 undefined。
-            if (block is TextBlock text && text.Text.Length > 0)
+            // 上游 toolResultUpdate 逐块 await assistantBlockToAcp：text／image 才进 content，其余省略。
+            var converted = await AcpAssistantContent
+                .AssistantBlockToAcpAsync(block, delivery).ConfigureAwait(false);
+            if (converted is not null)
             {
-                content.Add(new AcpToolCallContent(new AcpTextContent(text.Text)));
+                content.Add(new AcpToolCallContent(converted));
             }
         }
 

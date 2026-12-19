@@ -132,7 +132,7 @@ public sealed class AcpUpdatesTests
     /// 补 completed + 可见 text 的正对照。
     /// </summary>
     [Fact]
-    public void ProjectsFailedResultWithoutHiddenReasoningContent()
+    public async Task ProjectsFailedResultWithoutHiddenReasoningContent()
     {
         var failed = new ToolResultEvent(
             1, 1,
@@ -142,7 +142,8 @@ public sealed class AcpUpdatesTests
         {
             SurfaceOp = SurfaceOp.Append,
         };
-        var update = Assert.IsType<AcpToolCallUpdate>(AcpUpdates.ToolResultUpdate(failed));
+        var update = Assert.IsType<AcpToolCallUpdate>(
+            await AcpUpdates.ToolResultUpdateAsync(failed, null));
         Assert.Equal("tool_call_update", update.SessionUpdate);
         Assert.Equal(new ToolCallId("call-bad"), update.ToolCallId);
         Assert.Equal("failed", update.Status);
@@ -157,12 +158,72 @@ public sealed class AcpUpdatesTests
         {
             SurfaceOp = SurfaceOp.Append,
         };
-        var ok = Assert.IsType<AcpToolCallUpdate>(AcpUpdates.ToolResultUpdate(completed));
+        var ok = Assert.IsType<AcpToolCallUpdate>(
+            await AcpUpdates.ToolResultUpdateAsync(completed, null));
         Assert.Equal("completed", ok.Status);
         var content = Assert.Single(ok.Content);
         Assert.Equal("content", content.Type);
-        Assert.Equal("text", content.Content.Type);
-        Assert.Equal("visible", content.Content.Text);
+        var text = Assert.IsType<AcpTextPromptBlock>(content.Content);
+        Assert.Equal("visible", text.Text);
+    }
+
+    /// <summary>
+    /// 上游 <c>toolResultUpdate</c> 逐块 <c>await assistantBlockToAcp</c>：空 text／reasoning
+    /// 省略，非空 text 与 image 按块序投影；图片经附件服务真实读回，服务缺席或读回失败按
+    /// internal 抛（与助手图片同一口径，不静默丢图片）。
+    /// </summary>
+    [Fact]
+    public async Task ProjectsToolResultImageThroughAttachmentAndOmitsUnsupportedBlocks()
+    {
+        byte[] png = [137, 80, 78, 71];
+        var reference = new ImageAttachmentRef(
+            new AttachmentId("sha256:" + new string('a', 64)), ImageMediaType.Png, png.LongLength, 1, 1);
+        var reads = new List<ImageAttachmentRef>();
+        var delivery = new AcpDeliveryServices(true, ref_ =>
+        {
+            reads.Add(ref_);
+            return ValueTask.FromResult(new AcpStoredImage(ref_, png));
+        });
+        var result = new ToolResultEvent(
+            1, 1,
+            new ToolResultMessage(
+                new MessageId("tool-message"),
+                [
+                    new TextBlock(""),
+                    new ReasoningBlock("hidden"),
+                    new TextBlock("ok"),
+                    new ImageBlock(reference),
+                ],
+                new ToolCallId("call-img"), isError: false))
+        {
+            SurfaceOp = SurfaceOp.Append,
+        };
+
+        var update = Assert.IsType<AcpToolCallUpdate>(
+            await AcpUpdates.ToolResultUpdateAsync(result, delivery));
+
+        Assert.Equal("completed", update.Status);
+        Assert.Equal(2, update.Content.Count);
+        Assert.Equal("content", update.Content[0].Type);
+        Assert.Equal("ok", Assert.IsType<AcpTextPromptBlock>(update.Content[0].Content).Text);
+        Assert.Equal("content", update.Content[1].Type);
+        var image = Assert.IsType<AcpImagePromptBlock>(update.Content[1].Content);
+        Assert.Equal(Convert.ToBase64String(png), image.Data);
+        Assert.Equal("image/png", image.MimeType);
+        Assert.Equal(new[] { reference }, reads);
+
+        // 服务缺席：与助手图片同一 internal 口径，不静默丢图片。
+        var missing = await Assert.ThrowsAsync<AcpContentException>(
+            () => AcpUpdates.ToolResultUpdateAsync(result, null).AsTask());
+        Assert.Equal(AcpContentFailureKind.Internal, missing.Kind);
+        Assert.Equal("cannot deliver assistant image: no attachment store is mounted", missing.Message);
+
+        // 服务声明未挂载：同样拒绝，且不触碰读回委托。
+        var unmounted = await Assert.ThrowsAsync<AcpContentException>(
+            () => AcpUpdates.ToolResultUpdateAsync(
+                result, new AcpDeliveryServices(false, delivery.ReadImage)).AsTask());
+        Assert.Equal(AcpContentFailureKind.Internal, unmounted.Kind);
+        Assert.Equal(new[] { reference }, reads);
     }
 
     /// <summary>
