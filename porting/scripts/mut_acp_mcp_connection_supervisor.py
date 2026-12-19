@@ -1,6 +1,6 @@
 r"""§1085 定向变异：MCP 客户端连接监督器（重连退避／世代保护／预算耗尽／关闭屏障）。
 
-判据：Dsh.Acp.Tests 596 条中的 14 条 §1085 判据 + 11 条 §1084 挂载判据（其余不回归）：
+判据：Dsh.Acp.Tests 602 条中的 14 条 §1085 判据 + 11 条 §1084 挂载判据（其余不回归）：
 
   T1  AcpMcpConnectionSupervisorTests.ReconnectAfterDropResyncsToolsRecomputesDelayAndIgnoresLateClose
   T2  AcpMcpConnectionSupervisorTests.GivesUpAtCapUnregistersToolsAndStopsRetrying
@@ -389,7 +389,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*596", output) is not None
+        and re.search(r"总计:\s*602", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

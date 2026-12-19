@@ -1,6 +1,6 @@
 r"""§1083 定向变异：MCP 工具桥（两阶段注册进 ToolRuntime／世代回滚／结果形状校验／输出契约／投影文案／图像拒绝）。
 
-判据：Dsh.Acp.Tests 596 条中的 20 条 §1083 判据（其余 526 条既有判据不回归）：
+判据：Dsh.Acp.Tests 602 条中的 20 条 §1083 判据（其余 526 条既有判据不回归）：
 
   T_REG      AcpMcpToolBridgeTests.SyncToolsRegistersToolsUnderServerQualifiedPublicNames
   T_TWO      AcpMcpToolBridgeTests.SyncToolsLetsTwoServersPublishSameRawNameSideBySide
@@ -234,8 +234,8 @@ CANONICAL_FORMAT_OFF = """        catch (FormatException) when (DateTime.UtcNow.
 MEDIA_TYPE_GUARD = '        if (mediaType is not ("image/png" or "image/jpeg" or "image/webp" or "image/gif"))'
 MEDIA_TYPE_GUARD_OFF = '        if (mediaType is not ("image/png" or "image/jpeg" or "image/webp" or "image/gif") && DateTime.UtcNow.Ticks < 0)  // 变异 M1083-U'
 
-NO_STORE_REASON = '            (block, _) => new TextBlock(ImageDiagnostic(block, "no attachment store is mounted")));'
-NO_STORE_REASON_OFF = '            (block, _) => new TextBlock(ImageDiagnostic(block, "attachments are not mounted")));  // 变异 M1083-V'
+NO_STORE_REASON = '            throw new InvalidOperationException("no attachment store is mounted");'
+NO_STORE_REASON_OFF = '            throw new InvalidOperationException("attachments are not mounted");  // 变异 M1083-V'
 
 DEFAULT_IMAGE_REASON = '                            block, "this result was not admitted to durable model context")));'
 DEFAULT_IMAGE_REASON_OFF = '                            block, "this result was not admitted")));  // 变异 M1083-W'
@@ -461,7 +461,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*596", output) is not None
+        and re.search(r"总计:\s*602", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

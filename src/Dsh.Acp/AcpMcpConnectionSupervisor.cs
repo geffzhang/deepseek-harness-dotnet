@@ -94,6 +94,7 @@ internal sealed class AcpMcpConnectionSupervisor
         {
             ServerName = config.ServerName,
             ToolCallTimeoutMs = config.ToolCallTimeoutMs,
+            ImageAdmission = options.ImageAdmission,
             RegistrationFailure = AcpMcpRegistrationFailure.Contain,
         };
         // 初始同步在 failOnStartupError 时按 throw 处置注册冲突，让冲突进启动失败路径；

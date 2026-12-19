@@ -1,5 +1,6 @@
 namespace Dsh.Acp.Tests;
 
+using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Dsh.Ai;
@@ -44,6 +45,69 @@ public sealed class AcpMcpPluginHostTests
         Assert.NotNull(runtime.Get("mcp__srv__greet"));
         var result = await ExecuteAsync(runtime, "mcp__srv__greet");
         Assert.Equal("hello greet", AssertSuccess(result));
+    }
+
+    [Fact]
+    public async Task PluginPropagatesImageAdmissionToSyncedTools()
+    {
+        await using var server = new BridgeServer
+        {
+            Tools = [Tool("shot")],
+            CallHandler = (_, _) => ValueTask.FromResult(new CallToolResult
+            {
+                Content =
+                [
+                    new ImageContentBlock { Data = Encoding.UTF8.GetBytes("AQ=="), MimeType = "image/png" },
+                ],
+            }),
+        };
+        var (ctx, runtime) = CreateRuntime();
+        var agentCtx = ctx.Extend();
+        var savedRef = new ImageAttachmentRef(
+            new AttachmentId("sha256:" + new string('c', 64)),
+            ImageMediaType.Png,
+            1,
+            1,
+            1,
+            "c.png");
+        List<IReadOnlyList<AcpSavedImage>> saves = [];
+
+        await AcpMcpPluginHost.MountAsync(
+            agentCtx,
+            StdioConfig("srv"),
+            new AcpMcpPluginOptions
+            {
+                TransportFactory = _ => new MemoryClientTransport(server.Transport),
+                ImageAdmission = new AcpMcpImageAdmissionServices(
+                    StoreMounted: true,
+                    SaveImages: images =>
+                    {
+                        saves.Add(images);
+                        return ValueTask.FromResult<IReadOnlyList<ImageAttachmentRef>>([savedRef]);
+                    },
+                    LlmMounted: true,
+                    ResolveRoute: _ => new AcpAdmissionRoute("prov", "model-x"),
+                    ResolveModelInfo: (_, _, _) => ValueTask.FromResult<LlmModelInfo?>(new LlmModelInfo
+                    {
+                        Provider = "prov",
+                        Id = "model-x",
+                        Name = "Model X",
+                        InputModalities = [ModelModality.Text, ModelModality.Image],
+                    })),
+            });
+
+        var result = await ExecuteAsync(runtime, "mcp__srv__shot");
+        if (result is not ToolExecutionResult.Success success)
+        {
+            Assert.Fail("expected success from image tool");
+            return;
+        }
+
+        var image = Assert.IsType<ImageBlock>(Assert.Single(success.Content));
+        Assert.Equal(savedRef, image.Attachment);
+        Assert.False(image.Offloaded);
+        var saved = Assert.Single(saves);
+        Assert.Equal("image/png", Assert.Single(saved).MediaType);
     }
 
     [Fact]

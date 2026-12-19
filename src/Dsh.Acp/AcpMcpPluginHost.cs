@@ -26,6 +26,12 @@ public sealed record AcpMcpPluginOptions
     /// 单次关闭屏障的上限毫秒（上游 <c>GENERATION_CLOSE_TIMEOUT_MS = 5_000</c>）。
     /// </summary>
     public int GenerationCloseTimeoutMs { get; init; } = 5_000;
+
+    /// <summary>
+    /// 工具结果图片准入的宿主服务（上游插件上下文上的 <c>attachments</c>／<c>llm</c>
+    /// 与执行身份路由）；缺席时工具图片按「无附件存储」降级为诊断文本。
+    /// </summary>
+    public AcpMcpImageAdmissionServices? ImageAdmission { get; init; }
 }
 
 /// <summary>

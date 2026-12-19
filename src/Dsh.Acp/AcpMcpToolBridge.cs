@@ -33,6 +33,12 @@ public sealed record AcpMcpToolBridgeOptions
 
     /// <summary>单次工具调用超时（毫秒；上游 <c>toolCallTimeoutMs</c>，默认 60_000）。</summary>
     public int ToolCallTimeoutMs { get; init; } = 60_000;
+
+    /// <summary>
+    /// 工具结果图片准入的宿主服务（上游工具执行上下文上的 <c>attachments</c>／<c>llm</c>）；
+    /// 缺席时图片一律投影为「无附件存储」诊断文本。
+    /// </summary>
+    public AcpMcpImageAdmissionServices? ImageAdmission { get; init; }
 }
 
 /// <summary>一条上游 MCP 工具适配成 <see cref="ToolDefinition"/> 所需的字段与取数回调。</summary>
@@ -57,6 +63,11 @@ public sealed record AcpMcpToolDefinitionOptions
     public bool TaskRequired { get; init; }
 
     /// <summary>
+    /// 工具结果图片准入的宿主服务；缺席时图片投影为「无附件存储」诊断文本。
+    /// </summary>
+    public AcpMcpImageAdmissionServices? ImageAdmission { get; init; }
+
+    /// <summary>
     /// 取得一次上游 MCP 原始结果。
     /// </summary>
     /// <param name="args">模型参数（非对象值退化为空对象）。</param>
@@ -72,12 +83,14 @@ public sealed record AcpMcpToolDefinitionOptions
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>§1083：本片只收"工具定义适配 ＋ 两阶段注册进 ToolRuntime"。</b> 上游
-/// <c>tools.ts</c> 里的公开名派生已在 §1082 落地；本片补上 <see cref="SyncToolsAsync"/> 的
+/// <b>§1083 收"工具定义适配 ＋ 两阶段注册进 ToolRuntime"，§1087 收图像准入与投影。</b> 上游
+/// <c>tools.ts</c> 里的公开名派生已在 §1082 落地；§1083 补上 <see cref="SyncToolsAsync"/> 的
 /// 抓取／换代替换、冲突回滚与 <see cref="CreateMcpToolDefinition"/> 的输出契约、结果校验、
-/// 文本投影与图像拒绝路径。附件存储（<c>dsh-attachment</c>）在本仓尚未移植，因此图像准入
-/// 恒走"未挂载附件存储"的拒绝分支；<c>AcpMcpPlugin</c> 真挂载、重连监督与
-/// <c>mcpResources</c>／<c>systemPrompt</c> 上下文留后续刀。
+/// 文本投影与图像拒绝路径；§1087 把 <c>prepareImageProjection</c>／<c>resolveImageAdmission</c>
+/// 全链接入 <see cref="AcpMcpImageAdmissionServices"/>（附件存储、模型目录与执行身份路由），
+/// 准入成功时把图片块按原位置投影成 <see cref="ImageBlock"/> 并持久化，拒绝时仍整批降级为诊断文本
+/// 而保留程序化规范值。真实附件存储后端（<c>dsh-attachment</c>／<c>attachment-local</c>）在本仓
+/// 尚未移植，因此宿主未注入接缝时仍走"未挂载附件存储"的拒绝分支。
 /// </para>
 /// <para>
 /// <b>形状差（不新增差异号）：</b>官方 C# SDK 2.5.0 的 <c>Tool</c> 类型不暴露
@@ -145,6 +158,7 @@ public static class AcpMcpToolBridge
                 InputSchema = (IReadOnlyDictionary<string, object?>)FromJsonElement(tool.InputSchema)!,
                 OutputSchema = tool.OutputSchema is { } outputSchema ? FromJsonElement(outputSchema) : null,
                 TaskRequired = tool.TaskRequired,
+                ImageAdmission = options.ImageAdmission,
                 Call = CreateCall(connection, options, tool.RawName),
             });
         }
@@ -335,7 +349,8 @@ public static class AcpMcpToolBridge
             if (ContainsImage(content))
             {
                 var fallback = new List<AiContentBlock> { new TextBlock(ExtractText(content, rawName)) };
-                var projected = PrepareImageProjection(content, rawName);
+                var projected = await PrepareImageProjectionAsync(
+                    content, rawName, options.ImageAdmission, run.Execution).ConfigureAwait(false);
                 projections.AddOrUpdate(run.Execution, new PreparedProjection(value, fallback, projected));
             }
 
@@ -607,14 +622,19 @@ public static class AcpMcpToolBridge
     }
 
     /// <summary>
-    /// 拒绝整批图像并保留原始规范值：解码校验失败与"没有附件存储"都投影成诊断文本
-    /// （上游 <c>prepareImageProjection</c>；本仓无 attachments 服务，准入恒拒绝）。
+    /// 解码、预检并持久化一批有序图像，再按原位置投影成模型内容（上游
+    /// <c>prepareImageProjection</c>）。任一环节拒绝时整批图像都投影为诊断文本，
+    /// 同时程序化规范值保持原样。
     /// </summary>
-    private static IReadOnlyList<AiContentBlock> PrepareImageProjection(
+    private static async Task<IReadOnlyList<AiContentBlock>> PrepareImageProjectionAsync(
         IReadOnlyList<object?> content,
-        string toolName)
+        string toolName,
+        AcpMcpImageAdmissionServices? services,
+        ToolExecution execution)
     {
+        var decoded = new List<AcpSavedImage>();
         var validationErrors = new Dictionary<int, string>();
+        var imageIndexes = new List<int>();
         for (var index = 0; index < content.Count; index++)
         {
             if (content[index] is not IReadOnlyDictionary<string, object?> block
@@ -625,9 +645,10 @@ public static class AcpMcpToolBridge
                 continue;
             }
 
+            imageIndexes.Add(index);
             try
             {
-                DecodeImage(block);
+                decoded.Add(DecodeImage(block));
             }
             catch (InvalidOperationException error)
             {
@@ -647,14 +668,92 @@ public static class AcpMcpToolBridge
                         : "another image in the same result was invalid")));
         }
 
+        AcpMcpImageAdmissionServices attachments;
+        try
+        {
+            attachments = await ResolveImageAdmissionAsync(services, execution).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            return ProjectContent(
+                content,
+                toolName,
+                (block, _) => new TextBlock(ImageDiagnostic(block, error.Message)));
+        }
+
+        IReadOnlyList<ImageAttachmentRef> refs;
+        try
+        {
+            refs = await attachments.SaveImages(decoded).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            var reason = AcpAttachmentCodes.IsImageAdmissionError(error)
+                ? $"image admission rejected the result: {error.Message}"
+                : "durable image storage rejected the result";
+            return ProjectContent(
+                content,
+                toolName,
+                (block, _) => new TextBlock(ImageDiagnostic(block, reason)));
+        }
+
+        var byIndex = new Dictionary<int, ImageAttachmentRef>(imageIndexes.Count);
+        for (var offset = 0; offset < imageIndexes.Count; offset++)
+        {
+            byIndex[imageIndexes[offset]] = refs[offset];
+        }
+
         return ProjectContent(
             content,
             toolName,
-            (block, _) => new TextBlock(ImageDiagnostic(block, "no attachment store is mounted")));
+            (_, index) => new ImageBlock(byIndex[index]));
     }
 
-    /// <summary>校验一张声明图像的可接受媒体类型与规范 base64（上游 <c>decodeImage</c> 的校验半）。</summary>
-    private static void DecodeImage(IReadOnlyDictionary<string, object?> block)
+    /// <summary>
+    /// 解析当前模型路由并确认它声明了图片输入（上游 <c>resolveImageAdmission</c>）。
+    /// 失败原因以稳定诊断文本随图片块投影，不向上抛成工具失败。
+    /// </summary>
+    private static async ValueTask<AcpMcpImageAdmissionServices> ResolveImageAdmissionAsync(
+        AcpMcpImageAdmissionServices? services,
+        ToolExecution execution)
+    {
+        if (services is null || !services.StoreMounted)
+        {
+            throw new InvalidOperationException("no attachment store is mounted");
+        }
+
+        var route = services.ResolveRoute(execution);
+        if (route is null || !services.LlmMounted)
+        {
+            throw new InvalidOperationException("the current model route could not be resolved");
+        }
+
+        LlmModelInfo? info;
+        try
+        {
+            info = await services.ResolveModelInfo(route.Provider, route.Model, execution.Signal.Token)
+                .ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            throw new InvalidOperationException("the current model route could not be verified");
+        }
+
+        if (!ModelModalities.Contains(info?.InputModalities, ModelModality.Image))
+        {
+            throw new InvalidOperationException($"model \"{route.Model}\" does not declare image input");
+        }
+
+        if (execution.Signal.IsAborted)
+        {
+            throw new InvalidOperationException("the tool call was canceled before image storage");
+        }
+
+        return services;
+    }
+
+    /// <summary>校验一张声明图像的可接受媒体类型与规范 base64 并解码（上游 <c>decodeImage</c>）。</summary>
+    private static AcpSavedImage DecodeImage(IReadOnlyDictionary<string, object?> block)
     {
         var mediaType = block.TryGetValue("mimeType", out var mimeValue) ? mimeValue as string : null;
         if (mediaType is not ("image/png" or "image/jpeg" or "image/webp" or "image/gif"))
@@ -667,6 +766,8 @@ public static class AcpMcpToolBridge
         {
             throw new InvalidOperationException("the image data is not canonical base64");
         }
+
+        return new AcpSavedImage(Convert.FromBase64String(data), mediaType);
     }
 
     /// <summary>只有规范 RFC 4648 base64（无空白、无 URL 安全别名、可往返）才被接受。</summary>

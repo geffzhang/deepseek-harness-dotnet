@@ -30,8 +30,9 @@ using SystemPromptConfig = Dsh.SystemPrompt.SystemPromptConfig;
 /// tool execution 段与 <c>tool-definition.spec.ts</c> 的<b>等价后果</b>在本文件逐条落地。
 /// 官方 C# SDK 2.5.0 不暴露 <c>Tool.execution.taskSupport</c>（反序列化丢弃），所以
 /// "任务式执行必须被拒"改由直接调用 <see cref="AcpMcpToolBridge.CreateMcpToolDefinition"/>
-/// 的判据钉住；图像准入恒走"未挂载附件存储"的拒绝分支（本仓无 attachments 工程），
-/// 放行后的图片块投影留给附件工程落地的后续刀。
+/// 的判据钉住。§1087 之前图像准入恒走"未挂载附件存储"的拒绝分支；§1087 起经
+/// <see cref="AcpMcpImageAdmissionServices"/> 接缝覆盖存储／路由／模型能力／取消／写失败全链，
+/// 未注入接缝时仍走"未挂载附件存储"的降级文本（真实附件后端 <c>C068</c> 仍是 gap）。
 /// </para>
 /// </remarks>
 public sealed class AcpMcpToolBridgeTests
@@ -830,7 +831,371 @@ public sealed class AcpMcpToolBridgeTests
         }
     }
 
+    // ── 图像准入与投影（§1087） ─────────────────────────────────────────────
+
+    /// <summary>
+    /// 经 <c>SyncToolsAsync</c> 注入宿主服务后，一批已准入图像按原位置投影成 <see cref="ImageBlock"/>
+    /// 且规范值保留原样；保存入参保持解码字节与媒体类型，路由查询用的是执行身份上的精确路由。
+    /// </summary>
+    [Fact]
+    public async Task SyncToolsProjectsAdmittedImagesInPlaceAndPreservesCanonicalValue()
+    {
+        await using var server = new BridgeServer
+        {
+            Tools = [MakeTool("shot")],
+            CallHandler = (_, _) => ValueTask.FromResult(MixedImageResult()),
+        };
+        await using var connection = await ConnectAsync(server);
+        var (ctx, runtime) = CreateRuntime();
+        ToolExecution? observed = null;
+        _ = ctx.On(ToolEvents.Execute, args =>
+        {
+            observed = (ToolExecution)args[0]!;
+            return ((Func<object?>)args[^1]!)();
+        });
+
+        var firstRef = new ImageAttachmentRef(
+            new AttachmentId("sha256:" + new string('a', 64)),
+            ImageMediaType.Png,
+            1,
+            1,
+            1,
+            "a.png");
+        var secondRef = new ImageAttachmentRef(
+            new AttachmentId("sha256:" + new string('b', 64)),
+            ImageMediaType.Jpeg,
+            1,
+            2,
+            2,
+            "b.jpg");
+        List<IReadOnlyList<AcpSavedImage>> saveCalls = [];
+        (string Provider, string Model)? query = null;
+        CancellationToken? queryToken = null;
+        ToolExecution? routedExecution = null;
+        var services = new AcpMcpImageAdmissionServices(
+            StoreMounted: true,
+            SaveImages: images =>
+            {
+                saveCalls.Add(images);
+                return ValueTask.FromResult<IReadOnlyList<ImageAttachmentRef>>([firstRef, secondRef]);
+            },
+            LlmMounted: true,
+            ResolveRoute: execution =>
+            {
+                routedExecution = execution;
+                return new AcpAdmissionRoute("prov", "model-x");
+            },
+            ResolveModelInfo: (provider, model, cancellationToken) =>
+            {
+                query = (provider, model);
+                queryToken = cancellationToken;
+                return ValueTask.FromResult<LlmModelInfo?>(ImageCapableModel());
+            });
+
+        _ = await AcpMcpToolBridge.SyncToolsAsync(
+            connection, runtime, ctx, Options("srv") with { ImageAdmission = services });
+        var result = await ExecuteAsync(runtime, "mcp__srv__shot");
+
+        var success = SuccessOf(result);
+        Assert.NotNull(observed);
+        Assert.Same(observed, routedExecution);
+        Assert.Equal(("prov", "model-x"), query);
+        Assert.Equal(observed!.Signal.Token, queryToken);
+        Assert.True(success.Content.Count == 5, $"expected 5 content blocks, got {success.Content.Count}");
+        Assert.Equal("before", Assert.IsType<TextBlock>(success.Content[0]).Text);
+        var firstImage = Assert.IsType<ImageBlock>(success.Content[1]);
+        Assert.Equal(firstRef, firstImage.Attachment);
+        Assert.False(firstImage.Offloaded);
+        Assert.Equal("middle", Assert.IsType<TextBlock>(success.Content[2]).Text);
+        var secondImage = Assert.IsType<ImageBlock>(success.Content[3]);
+        Assert.Equal(secondRef, secondImage.Attachment);
+        Assert.False(secondImage.Offloaded);
+        Assert.Equal("after", Assert.IsType<TextBlock>(success.Content[4]).Text);
+
+        var saved = Assert.Single(saveCalls);
+        Assert.True(saved.Count == 2, $"expected 2 saved images, got {saved.Count}");
+        Assert.Equal("image/png", saved[0].MediaType);
+        Assert.Equal(new byte[] { 0x01 }, saved[0].Data);
+        Assert.Equal("image/jpeg", saved[1].MediaType);
+        Assert.Equal(new byte[] { 0x02 }, saved[1].Data);
+
+        AssertJsonValue(
+            success.Value,
+            "{\"content\":["
+            + "{\"type\":\"text\",\"text\":\"before\"},"
+            + "{\"type\":\"image\",\"data\":\"AQ==\",\"mimeType\":\"image/png\"},"
+            + "{\"type\":\"text\",\"text\":\"middle\"},"
+            + "{\"type\":\"image\",\"data\":\"Ag==\",\"mimeType\":\"image/jpeg\"},"
+            + "{\"type\":\"text\",\"text\":\"after\"}]}");
+    }
+
+    /// <summary>
+    /// 准入链每一道拒绝门都投影对应稳定诊断文本、保留规范值，并且拒绝发生在写存储之前。
+    /// </summary>
+    [Fact]
+    public async Task SyncToolsRefusesImagesWithStableDiagnosticsAtEachAdmissionGate()
+    {
+        var saves = 0;
+        AcpMcpImageAdmissionServices Services(
+            bool storeMounted = true,
+            bool llmMounted = true,
+            Func<ToolExecution, AcpAdmissionRoute?>? resolveRoute = null,
+            Func<string, string, CancellationToken, ValueTask<LlmModelInfo?>>? resolveModelInfo = null) =>
+            new(
+                StoreMounted: storeMounted,
+                SaveImages: _ =>
+                {
+                    saves++;
+                    return ValueTask.FromResult<IReadOnlyList<ImageAttachmentRef>>([PngRef()]);
+                },
+                LlmMounted: llmMounted,
+                ResolveRoute: resolveRoute ?? (_ => new AcpAdmissionRoute("prov", "model-x")),
+                ResolveModelInfo: resolveModelInfo ?? ((_, _, _) => ValueTask.FromResult<LlmModelInfo?>(ImageCapableModel())));
+
+        // 无服务对象（未注入接缝）与显式未挂载存储共用同一诊断。
+        await AssertImageDiagnosticAsync(null, "no attachment store is mounted");
+        await AssertImageDiagnosticAsync(
+            Services(storeMounted: false), "no attachment store is mounted");
+        Assert.Equal(0, saves);
+
+        // 路由无法解析：执行身份给不出路由，或模型目录服务缺席。
+        await AssertImageDiagnosticAsync(
+            Services(resolveRoute: _ => null), "the current model route could not be resolved");
+        await AssertImageDiagnosticAsync(
+            Services(llmMounted: false), "the current model route could not be resolved");
+        Assert.Equal(0, saves);
+
+        // 目录查询抛错与「查不到声明」不同：前者不可验证，后者明确不含图片输入。
+        await AssertImageDiagnosticAsync(
+            Services(resolveModelInfo: (_, _, _) => throw new IOException("catalog offline")),
+            "the current model route could not be verified");
+        await AssertImageDiagnosticAsync(
+            Services(resolveModelInfo: (_, _, _) => ValueTask.FromResult<LlmModelInfo?>(null)),
+            "model \"model-x\" does not declare image input");
+        await AssertImageDiagnosticAsync(
+            Services(resolveModelInfo: (_, _, _) => ValueTask.FromResult<LlmModelInfo?>(TextOnlyModel())),
+            "model \"model-x\" does not declare image input");
+        await AssertImageDiagnosticAsync(
+            Services(resolveModelInfo: (_, _, _) => ValueTask.FromResult<LlmModelInfo?>(UnknownModalityModel())),
+            "model \"model-x\" does not declare image input");
+        Assert.Equal(0, saves);
+    }
+
+    /// <summary>模型路由查询期间到来取消：写存储前检查到已中止，整批图投影成取消诊断。</summary>
+    [Fact]
+    public async Task SyncToolsReportsCancellationBeforeImageStorage()
+    {
+        var controller = new AbortController();
+        var saves = 0;
+        var services = new AcpMcpImageAdmissionServices(
+            StoreMounted: true,
+            SaveImages: _ =>
+            {
+                saves++;
+                return ValueTask.FromResult<IReadOnlyList<ImageAttachmentRef>>([PngRef()]);
+            },
+            LlmMounted: true,
+            ResolveRoute: _ => new AcpAdmissionRoute("prov", "model-x"),
+            ResolveModelInfo: (_, _, _) =>
+            {
+                controller.Abort(new OperationCanceledException("canceled while verifying route"));
+                return ValueTask.FromResult<LlmModelInfo?>(ImageCapableModel());
+            });
+        var definition = ImageDefinition(services);
+        var execution = new ToolExecution(
+            new ToolCallId("call-1"),
+            new ToolCallId("call-1"),
+            "img",
+            new Dictionary<string, object?>(StringComparer.Ordinal),
+            controller.Signal);
+
+        // 直接走工具定义（不经 ToolRuntime 取消结局改写）才能看见投影层对已中止信号的诊断。
+        var value = await definition.Execute(null, new ToolRunContext(execution));
+
+        Assert.Equal(0, saves);
+        ToolExecutionResult result = new ToolExecutionResult.Success(
+            value,
+            [new TextBlock(
+                "lead\n[image unavailable: image/png; this result was not admitted to durable model context; raw image data remains available to programmatic callers]")]);
+        var projected = definition.ProjectContent!(execution, result);
+
+        Assert.NotNull(projected);
+        Assert.True(projected!.Count == 2, $"expected 2 content blocks, got {projected.Count}");
+        Assert.Equal("lead", Assert.IsType<TextBlock>(projected[0]).Text);
+        Assert.Equal(
+            "[image unavailable: image/png; the tool call was canceled before image storage; raw image data remains available to programmatic callers]",
+            Assert.IsType<TextBlock>(projected[1]).Text);
+        AssertJsonValue(
+            value,
+            "{\"content\":[{\"type\":\"text\",\"text\":\"lead\"},"
+            + "{\"type\":\"image\",\"data\":\"AQ==\",\"mimeType\":\"image/png\"}]}");
+    }
+
+    /// <summary>
+    /// 写存储失败按结构化 code 分流：九个 image-admission code 报「image admission rejected」，
+    /// 存储耐久故障（含非准入附件码与普通异常）报固定「durable image storage rejected」。
+    /// </summary>
+    [Fact]
+    public async Task SyncToolsClassifiesImageStorageFailures()
+    {
+        AcpMcpImageAdmissionServices Services(Func<IReadOnlyList<AcpSavedImage>, ValueTask<IReadOnlyList<ImageAttachmentRef>>> saveImages) =>
+            new(
+                StoreMounted: true,
+                SaveImages: saveImages,
+                LlmMounted: true,
+                ResolveRoute: _ => new AcpAdmissionRoute("prov", "model-x"),
+                ResolveModelInfo: (_, _, _) => ValueTask.FromResult<LlmModelInfo?>(ImageCapableModel()));
+
+        await AssertImageDiagnosticAsync(
+            Services(_ => throw new AcpAttachmentException("image is too large", "IMAGE_TOO_LARGE")),
+            "image admission rejected the result: image is too large");
+        await AssertImageDiagnosticAsync(
+            Services(_ => throw new AcpAttachmentException("write failed", "ATTACHMENT_WRITE_FAILED")),
+            "durable image storage rejected the result");
+        await AssertImageDiagnosticAsync(
+            Services(_ => throw new IOException("disk full")),
+            "durable image storage rejected the result");
+    }
+
+    /// <summary>存储拒绝整批时，批次内每张图都得到同一条诊断而不是只处理第一张。</summary>
+    [Fact]
+    public async Task SyncToolsProjectsDiagnosticForEveryImageWhenStorageRejectsBatch()
+    {
+        var services = new AcpMcpImageAdmissionServices(
+            StoreMounted: true,
+            SaveImages: _ => throw new AcpAttachmentException("too many images", "TOO_MANY_IMAGES"),
+            LlmMounted: true,
+            ResolveRoute: _ => new AcpAdmissionRoute("prov", "model-x"),
+            ResolveModelInfo: (_, _, _) => ValueTask.FromResult<LlmModelInfo?>(ImageCapableModel()));
+        var (ctx, runtime) = CreateRuntime();
+        var definition = AcpMcpToolBridge.CreateMcpToolDefinition(new AcpMcpToolDefinitionOptions
+        {
+            Name = "pair",
+            RawName = "pair",
+            Description = "Two-image fixture.",
+            InputSchema = Schema("{\"type\":\"object\"}"),
+            ImageAdmission = services,
+            Call = (_, _) => Task.FromResult<object?>(new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["content"] = new List<object?>
+                {
+                    new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["type"] = "image",
+                        ["data"] = "AQ==",
+                        ["mimeType"] = "image/png",
+                    },
+                    new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["type"] = "image",
+                        ["data"] = "Ag==",
+                        ["mimeType"] = "image/png",
+                    },
+                },
+            }),
+        });
+        _ = runtime.Register(definition, ctx);
+
+        var result = await ExecuteAsync(runtime, "pair");
+
+        var success = SuccessOf(result);
+        Assert.True(success.Content.Count == 2, $"expected 2 content blocks, got {success.Content.Count}");
+        foreach (var block in success.Content)
+        {
+            Assert.Equal(
+                "[image unavailable: image/png; image admission rejected the result: too many images; raw image data remains available to programmatic callers]",
+                Assert.IsType<TextBlock>(block).Text);
+        }
+    }
+
     // ── 夹具 ──────────────────────────────────────────────────────────────────
+
+    private static ToolDefinition ImageDefinition(AcpMcpImageAdmissionServices? admission) =>
+        AcpMcpToolBridge.CreateMcpToolDefinition(new AcpMcpToolDefinitionOptions
+        {
+            Name = "img",
+            RawName = "img",
+            Description = "Image fixture.",
+            InputSchema = Schema("{\"type\":\"object\"}"),
+            ImageAdmission = admission,
+            Call = (_, _) => Task.FromResult<object?>(new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["content"] = new List<object?>
+                {
+                    new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["type"] = "text",
+                        ["text"] = "lead",
+                    },
+                    new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["type"] = "image",
+                        ["data"] = "AQ==",
+                        ["mimeType"] = "image/png",
+                    },
+                },
+            }),
+        });
+
+    private static async Task AssertImageDiagnosticAsync(
+        AcpMcpImageAdmissionServices? admission,
+        string reason)
+    {
+        var (ctx, runtime) = CreateRuntime();
+        _ = runtime.Register(ImageDefinition(admission), ctx);
+
+        var result = await ExecuteAsync(runtime, "img");
+
+        var success = SuccessOf(result);
+        Assert.True(success.Content.Count == 2, $"expected 2 content blocks, got {success.Content.Count}");
+        Assert.Equal("lead", Assert.IsType<TextBlock>(success.Content[0]).Text);
+        Assert.Equal(
+            $"[image unavailable: image/png; {reason}; raw image data remains available to programmatic callers]",
+            Assert.IsType<TextBlock>(success.Content[1]).Text);
+        AssertJsonValue(
+            success.Value,
+            "{\"content\":[{\"type\":\"text\",\"text\":\"lead\"},"
+            + "{\"type\":\"image\",\"data\":\"AQ==\",\"mimeType\":\"image/png\"}]}");
+    }
+
+    private static ImageAttachmentRef PngRef() =>
+        new(new AttachmentId("sha256:" + new string('a', 64)), ImageMediaType.Png, 1, 1, 1, "a.png");
+
+    private static LlmModelInfo ImageCapableModel() => new()
+    {
+        Provider = "prov",
+        Id = "model-x",
+        Name = "Model X",
+        InputModalities = [ModelModality.Text, ModelModality.Image],
+    };
+
+    private static LlmModelInfo TextOnlyModel() => new()
+    {
+        Provider = "prov",
+        Id = "model-x",
+        Name = "Model X",
+        InputModalities = [ModelModality.Text],
+    };
+
+    private static LlmModelInfo UnknownModalityModel() => new()
+    {
+        Provider = "prov",
+        Id = "model-x",
+        Name = "Model X",
+        InputModalities = null,
+    };
+
+    private static CallToolResult MixedImageResult() => new()
+    {
+        Content =
+        [
+            new TextContentBlock { Text = "before" },
+            new ImageContentBlock { Data = Encoding.UTF8.GetBytes("AQ=="), MimeType = "image/png" },
+            new TextContentBlock { Text = "middle" },
+            new ImageContentBlock { Data = Encoding.UTF8.GetBytes("Ag=="), MimeType = "image/jpeg" },
+            new TextContentBlock { Text = "after" },
+        ],
+    };
 
     private static AcpMcpToolBridgeOptions Options(string serverName, int toolCallTimeoutMs = 60_000) =>
         new() { ServerName = serverName, ToolCallTimeoutMs = toolCallTimeoutMs };

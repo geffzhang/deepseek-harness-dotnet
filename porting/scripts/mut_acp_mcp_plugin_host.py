@@ -1,6 +1,6 @@
 r"""§1084 定向变异：MCP 客户端插件真挂载（作用域预约／真连接／初始工具同步／卸载释放／首连失败处置）。
 
-判据：Dsh.Acp.Tests 596 条中的 11 条 §1084 判据（其余 546 条既有判据不回归）：
+判据：Dsh.Acp.Tests 602 条中的 11 条 §1084 判据（其余 546 条既有判据不回归）：
 
   T_CONNECT        AcpMcpPluginHostTests.PluginConnectsSyncsAndRegistersToolsInAgentScope
   T_DUP            AcpMcpPluginHostTests.PluginRejectsDuplicateServerNameWithinSameScopeAndKeepsFirst
@@ -45,6 +45,7 @@ from pathlib import Path
 
 REPO = Path("E:/GitHub/deepseek-harness-dotnet")
 HOST = REPO / "src/Dsh.Acp/AcpMcpPluginHost.cs"
+SUPERVISOR = REPO / "src/Dsh.Acp/AcpMcpConnectionSupervisor.cs"
 CLI = REPO / "src/Dsh.Acp/AcpCliHost.cs"
 PROJECT = REPO / "test/Dsh.Acp.Tests/Dsh.Acp.Tests.csproj"
 
@@ -60,14 +61,15 @@ T_STRICT_CONFLICT = "AcpMcpPluginHostTests.StrictStartupUsesThrowForRegistration
 T_COMPOSE = "AcpMcpPluginHostTests.ComposeSetupCanMountTheRealPluginFromAcpServerDeclarations"
 T_WIRE = "AcpMcpPluginHostTests.WireFactoryDefaultsToTheRealPluginAndPreservesExplicitEndpoints"
 
-POLICY_FIRST = """        _ = AcpMcpClient.ResolveReconnectPolicy(
+POLICY_FIRST = """        // 上游在预约之前解析重连策略：程序化构造的错配置先让本实例失败，不动已有实例。
+        var policy = AcpMcpClient.ResolveReconnectPolicy(
             config.Reconnect, $"mcp-client({config.ServerName}): reconnect");
 
         var owner = ScopeGraph.Of(agentCtx) ?? agentCtx.Root;
         Reserve(owner, config.ServerName);"""
 POLICY_LAST = """        var owner = ScopeGraph.Of(agentCtx) ?? agentCtx.Root;
         Reserve(owner, config.ServerName);
-        _ = AcpMcpClient.ResolveReconnectPolicy(
+        var policy = AcpMcpClient.ResolveReconnectPolicy(
             config.Reconnect, $"mcp-client({config.ServerName}): reconnect");  // 变异 M1084-A"""
 
 SCOPED_OWNER = "        var owner = ScopeGraph.Of(agentCtx) ?? agentCtx.Root;"
@@ -94,28 +96,27 @@ CONTAIN_LOG = """            agentCtx.Logger.Log(
                 $"mcp-client({config.ServerName}): initial connection or tool synchronization failed: {error.Message}");"""
 CONTAIN_LOG_OFF = """            _ = error.Message;  // 变异 M1084-G：容纳分支不记日志"""
 
-REGISTRATION_POLICY = """                    RegistrationFailure = config.FailOnStartupError
-                        ? AcpMcpRegistrationFailure.Throw
-                        : AcpMcpRegistrationFailure.Contain,"""
-REGISTRATION_POLICY_OFF = """                    RegistrationFailure = AcpMcpRegistrationFailure.Contain,  // 变异 M1084-H"""
+REGISTRATION_POLICY = """        _startupBridgeOptions = config.FailOnStartupError
+            ? _bridgeOptions with { RegistrationFailure = AcpMcpRegistrationFailure.Throw }
+            : _bridgeOptions;"""
+REGISTRATION_POLICY_OFF = """        _startupBridgeOptions = _bridgeOptions;  // 变异 M1084-H"""
 
 EFFECT_STOP = "                () => new Effect.Disposer(() => new ValueTask(stop.Value)),"
 EFFECT_STOP_OFF = "                () => new Effect.Disposer(() => default),  // 变异 M1084-J"
 
-STOP_CONNECTION = """        if (connection is not null)
-        {
-            await connection.DisposeAsync().ConfigureAwait(false);
+STOP_CONNECTION = """            if (supervisor is not null)
+            {
+                await supervisor.DisposeAsync().ConfigureAwait(false);
+            }
         }
-
-        Release(owner, serverName);
-    }
-
-    private static async Task RollbackAsync("""
-STOP_CONNECTION_OFF = """        // 变异 M1084-L：停止时不释放连接。
-        Release(owner, serverName);
-    }
-
-    private static async Task RollbackAsync("""
+        finally
+        {
+            Release(owner, serverName);"""
+STOP_CONNECTION_OFF = """            _ = supervisor;  // 变异 M1084-L：停止时不释放连接
+        }
+        finally
+        {
+            Release(owner, serverName);"""
 
 WIRE_DEFAULT = "        var mcpPlugin = options.McpPlugin ?? AcpMcpPluginHost.Create();"
 WIRE_DEFAULT_OFF = "        var mcpPlugin = options.McpPlugin;  // 变异 M1084-N"
@@ -123,8 +124,12 @@ WIRE_DEFAULT_OFF = "        var mcpPlugin = options.McpPlugin;  // 变异 M1084-
 WIRE_EXPLICIT = "            McpPlugin = mcpPlugin,"
 WIRE_EXPLICIT_OFF = "            McpPlugin = AcpMcpPluginHost.Create(),  // 变异 M1084-O"
 
-FATAL_MESSAGE = '                    $"mcp-client({config.ServerName}): initial connection or tool synchronization failed",'
-FATAL_MESSAGE_OFF = '                    $"mcp-client({config.ServerName}): initial connection or tool sync failed",  // 变异 M1084-P'
+FATAL_MESSAGE = """                throw new InvalidOperationException(
+                    $"mcp-client({config.ServerName}): initial connection or tool synchronization failed",
+                    outcome.Error);"""
+FATAL_MESSAGE_OFF = """                throw new InvalidOperationException(
+                    $"mcp-client({config.ServerName}): initial connection or tool sync failed",
+                    outcome.Error);  // 变异 M1084-P"""
 
 MUTATIONS = [
     ("M1084-A", HOST, POLICY_FIRST, POLICY_LAST, {T_RECONNECT}),
@@ -134,7 +139,7 @@ MUTATIONS = [
     ("M1084-E", HOST, ROLLBACK_RELEASE, ROLLBACK_RELEASE_OFF, {T_STRICT_CONNECT, T_CONTAIN}),
     ("M1084-F", HOST, FATAL, FATAL_OFF, {T_STRICT_CONNECT, T_STRICT_SYNC, T_STRICT_CONFLICT}),
     ("M1084-G", HOST, CONTAIN_LOG, CONTAIN_LOG_OFF, {T_CONTAIN}),
-    ("M1084-H", HOST, REGISTRATION_POLICY, REGISTRATION_POLICY_OFF, {T_STRICT_CONFLICT}),
+    ("M1084-H", SUPERVISOR, REGISTRATION_POLICY, REGISTRATION_POLICY_OFF, {T_STRICT_CONFLICT}),
     ("M1084-J", HOST, EFFECT_STOP, EFFECT_STOP_OFF, {T_FIBER}),
     ("M1084-L", HOST, STOP_CONNECTION, STOP_CONNECTION_OFF, {T_FIBER}),
     ("M1084-N", CLI, WIRE_DEFAULT, WIRE_DEFAULT_OFF, {T_WIRE}),
@@ -233,7 +238,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*596", output) is not None
+        and re.search(r"总计:\s*602", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:
