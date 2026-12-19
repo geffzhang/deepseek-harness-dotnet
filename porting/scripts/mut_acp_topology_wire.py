@@ -196,7 +196,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"通过:\s*557", restore_output) is not None
+        and re.search(r"通过:\s*571", restore_output) is not None
     )
     if not baseline_ok:
         print(f"RESTORE build={restore_code} run={restore_run}\n{build_out[-800:]}\n{restore_output[-2000:]}")

@@ -293,22 +293,42 @@ public static class AcpMcpClient
     /// <param name="transportFactory">测试／宿主接缝：替代真实传输工厂；缺席走
     /// <see cref="CreateTransport"/>。</param>
     /// <param name="cancellationToken">本次连接的取消。</param>
+    /// <param name="onToolsListChanged">
+    /// 收到 <c>notifications/tools/list_changed</c> 时的回调（§1085 监督器按世代过滤后入队重同步）。
+    /// </param>
     /// <returns>已连接、可列工具与释放的连接句柄。</returns>
     public static async Task<AcpMcpConnection> ConnectAsync(
         AcpMcpClientConfig config,
         Func<AcpMcpClientConfig, IClientTransport>? transportFactory = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action? onToolsListChanged = null)
     {
         ArgumentNullException.ThrowIfNull(config);
 
         _ = ResolveReconnectPolicy(config.Reconnect, $"mcp-client({config.ServerName}): reconnect");
         var transport = (transportFactory ?? CreateTransport)(config);
+        var handlers = onToolsListChanged is null
+            ? null
+            : new McpClientHandlers
+            {
+                NotificationHandlers =
+                [
+                    new KeyValuePair<string, Func<JsonRpcNotification, CancellationToken, ValueTask>>(
+                        NotificationMethods.ToolListChangedNotification,
+                        (_, _) =>
+                        {
+                            onToolsListChanged();
+                            return default;
+                        }),
+                ],
+            };
         var client = await McpClient.CreateAsync(
             transport,
             new McpClientOptions
             {
                 ClientInfo = new Implementation { Name = "dsh-mcp-client", Version = "0.0.1" },
                 Capabilities = new ClientCapabilities(),
+                Handlers = handlers ?? new McpClientHandlers(),
             },
             loggerFactory: null,
             cancellationToken).ConfigureAwait(false);

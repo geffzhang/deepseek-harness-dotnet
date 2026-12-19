@@ -33,6 +33,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!--
+      §1085：连接监督器与上游 startConnection 同形，白盒判据（世代门、预算重置、
+      关闭屏障、Instructions 撤下）直接构造 AcpMcpConnectionSupervisor 判其状态。
+    -->
+    <InternalsVisibleTo Include="Dsh.Acp.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
     <!--
       §437：上游 `@deepseek-ai/dsh-acp/src/model-control.ts` 明确 import

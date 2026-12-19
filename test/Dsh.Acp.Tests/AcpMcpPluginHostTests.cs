@@ -161,23 +161,48 @@ public sealed class AcpMcpPluginHostTests
     {
         await using var server = new BridgeServer { Tools = [Tool("stable")] };
         var (ctx, runtime) = CreateRuntime();
-        var agentCtx = ctx.Extend();
+        var scope = Scope.Mint(ctx, new object());
+        var delay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await AcpMcpPluginHost.MountAsync(
-            agentCtx,
+            scope.Ctx,
             StdioConfig("srv"),
-            new AcpMcpPluginOptions { TransportFactory = _ => throw new InvalidOperationException("network down") });
+            new AcpMcpPluginOptions
+            {
+                TransportFactory = _ => throw new InvalidOperationException("network down"),
+                // 监督器进入重连循环；用挂起的等待把重试留在待定以观察预约仍被持有。
+                ReconnectDelay = (_, _) => delay.Task,
+            });
 
         Assert.Contains(ctx.Logger.Errors, entry =>
             entry.Message.Contains("initial connection or tool synchronization failed", StringComparison.Ordinal));
-        Assert.Null(runtime.Get("mcp__srv__stable", agentCtx));
+        Assert.Null(runtime.Get("mcp__srv__stable", scope.Key));
 
-        // 没留下预约：同名服务可以再挂。
+        // §1085：非致命首连失败后监督器继续存活并持有预约，同作用域重复挂载被拒。
+        var duplicateAttempts = 0;
+        var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await AcpMcpPluginHost.MountAsync(
+                scope.Ctx,
+                StdioConfig("srv"),
+                new AcpMcpPluginOptions
+                {
+                    TransportFactory = _ =>
+                    {
+                        duplicateAttempts++;
+                        return new MemoryClientTransport(server.Transport);
+                    },
+                }));
+        Assert.Contains("already in use", duplicate.Message, StringComparison.Ordinal);
+        Assert.Equal(0, duplicateAttempts);
+
+        // 卸载停掉监督器并释放预约：同作用域键可以重新挂上同名服务。
+        await scope.DisposeAsync();
+        var fresh = Scope.Mint(ctx, new object());
         await AcpMcpPluginHost.MountAsync(
-            agentCtx,
+            fresh.Ctx,
             StdioConfig("srv"),
             new AcpMcpPluginOptions { TransportFactory = _ => new MemoryClientTransport(server.Transport) });
-        Assert.NotNull(runtime.Get("mcp__srv__stable", agentCtx));
+        Assert.NotNull(runtime.Get("mcp__srv__stable", fresh.Key));
     }
 
     [Fact]

@@ -1,6 +1,6 @@
 r"""§1078 定向变异：session/list 接真 SessionPersistence.ListAsync。
 
-判据：Dsh.Acp.Tests 557 条中的 3 条 §1078 判据：
+判据：Dsh.Acp.Tests 571 条中的 3 条 §1078 判据：
 
   T_LIST_COLD      AcpSessionListPersistenceTests.ColdContextListsPersistedSessionsFromTheRealBackend
   T_LIST_FILTER    AcpSessionListPersistenceTests.ColdContextListFiltersPersistedHeadersAndPaginates
@@ -208,7 +208,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*557", output) is not None
+        and re.search(r"总计:\s*571", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

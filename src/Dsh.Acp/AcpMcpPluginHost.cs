@@ -12,36 +12,51 @@ public sealed record AcpMcpPluginOptions
 {
     /// <summary>替代官方 SDK 传输工厂的接缝；缺席走 stdio／HTTP 真传输。</summary>
     public Func<AcpMcpClientConfig, IClientTransport>? TransportFactory { get; init; }
+
+    /// <summary>
+    /// 替代默认 <see cref="Task.Delay(int, CancellationToken)"/> 的重连等待接缝
+    /// （毫秒、取消信号）；缺席走真实延迟。
+    /// </summary>
+    public Func<int, CancellationToken, Task>? ReconnectDelay { get; init; }
+
+    /// <summary>监督器时钟（连接稳定窗口）；缺席走 <see cref="TimeProvider.System"/>。</summary>
+    public TimeProvider? TimeProvider { get; init; }
+
+    /// <summary>
+    /// 单次关闭屏障的上限毫秒（上游 <c>GENERATION_CLOSE_TIMEOUT_MS = 5_000</c>）。
+    /// </summary>
+    public int GenerationCloseTimeoutMs { get; init; } = 5_000;
 }
 
 /// <summary>
-/// 真 MCP 客户端插件：把一条已校验的连接配置接成「连接 → 工具同步 → 作用域内注册 → 卸载释放」
-/// （上游 <c>dsh-mcp-client/src/index.ts::apply</c> 与本仓 <see cref="AcpSession.ComposeSetup"/>
-/// 的挂载端点）。
+/// 真 MCP 客户端插件：把一条已校验的连接配置接成「预约命名空间 → 监督连接与工具世代 →
+/// 响应重连／<c>list_changed</c> → 卸载释放」（上游 <c>dsh-mcp-client/src/index.ts::apply</c>
+/// 与本仓 <see cref="AcpSession.ComposeSetup"/> 的挂载端点）。
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>§1084 只收挂载这一格。</b> 上游 <c>apply</c> 还把 <c>registerServerContext</c>
-/// （<c>mcpResources</c>／<c>systemPrompt</c>）和 <c>startConnection</c> 的重连监督循环／
-/// <c>listChanged</c> 刷新装进同一个 fiber；本片只落命名空间预约、真连接、初始工具同步、
-/// 卸载释放与首连失败处置，断线重连与服务端上下文注入留后续刀。
+/// <b>§1084 收挂载骨架，§1085 收连接监督器本体。</b> 上游 <c>apply</c> 还把
+/// <c>registerServerContext</c>（<c>mcpResources</c>／<c>systemPrompt</c>）装进同一个 fiber；
+/// 命名空间预约、真连接、初始工具同步、断线重连循环、<c>listChanged</c> 刷新与卸载释放
+/// 已由 <see cref="AcpMcpConnectionSupervisor"/> 承接，服务端上下文注入留后续刀。
 /// </para>
 /// <para>
 /// <b>命名空间的归属按作用域而不是按进程。</b> 上游 <c>scopeOf(ctx) ?? ctx.root</c> 的等价物是
 /// <see cref="ScopeGraph.Of"/>（本仓作用域键沿 <see cref="Context.Parent"/> 继承）；两个 Agent
 /// 因此可以各挂同名服务，同一 Agent 内的重复声明则在第一个实例之前就被拒，先挂的那个不受影响。
+/// 预约在插件实例存续期间一直持有（**包括首连失败后由监督器继续重连的状态**），直到 fiber 卸载。
 /// </para>
 /// <para>
 /// <b>首连失败按 <c>failOnStartupError</c> 分流。</b> 为 true 时连接／工具同步的任何失败都让
 /// 挂载失败（消息对齐上游 <c>initial connection or tool synchronization failed</c>，原异常作
-/// InnerException），工具、预约与连接一并回滚；为 false 时记错误日志后返回，不留下半个连接。
-/// 初始工具同步在上游也按这一位选择 <c>throw</c>/<c>contain</c> 的注册冲突处置，这里照搬。
+/// InnerException），工具、预约与连接一并回滚；为 false 时记错误日志后返回，监督器按重连策略
+/// 继续在后台重试（工具在重连同步成功前不注册）。
 /// </para>
 /// <para>
 /// <b>卸载走 effect 与 <c>internal/plugin</c> 两条路径，共用同一个 <see cref="Lazy{T}"/>。</b>
-/// 当前管线下任意一条都足以停掉连接，另一条是上游对应的备份路径；而 <c>generation</c> 的
-/// disposer 服务的是将来的 <c>listChanged</c> 换代（fiber 卸载时作用域层自带撤销），首挂
-/// 判据无法单独分辨它。两处都保留，变异脚本不硬造重复判据。
+/// 两条路径都导向监督器的 <see cref="AcpMcpConnectionSupervisor.DisposeAsync"/>：停掉重连、
+/// 关闭当前连接、等在途尝试与同步链静默，再注销全部工具并释放命名空间预约。上游在 fiber
+/// 卸载时还会先发 <c>internal/plugin</c> 以释放仍在启动握手中的连接请求，本仓保留同一顺序。
 /// </para>
 /// </remarks>
 public static class AcpMcpPluginHost
@@ -50,15 +65,18 @@ public static class AcpMcpPluginHost
     private static readonly ConditionalWeakTable<object, HashSet<string>> Reservations = new();
 
     /// <summary>造一个可直接交给 <see cref="AcpSession.CreateAsync"/>／宿主选项的挂载端点。</summary>
-    /// <param name="options">传输工厂等可选接缝。</param>
+    /// <param name="options">传输工厂、重连等待与时钟等可选接缝。</param>
     /// <returns>每次调用挂载一条服务配置的委托。</returns>
     public static AcpMcpPlugin Create(AcpMcpPluginOptions? options = null) =>
         (agentCtx, config) => MountAsync(agentCtx, config, options);
 
-    /// <summary>挂载一条服务配置：预约命名空间 → 真连接 → 初始工具同步 → 挂卸载效果。</summary>
+    /// <summary>
+    /// 挂载一条服务配置：预约命名空间 → 启动连接监督器 → 等首连尝试落定（失败按
+    /// <c>failOnStartupError</c> 抛错或记日志）→ 挂卸载效果。
+    /// </summary>
     /// <param name="agentCtx">拥有客户端与工具的 agent 作用域。</param>
     /// <param name="config">已由 <see cref="AcpMcp"/> 校验的客户端配置。</param>
-    /// <param name="options">传输工厂等可选接缝。</param>
+    /// <param name="options">传输工厂、重连等待与时钟等可选接缝。</param>
     /// <returns>首连与初始同步结束（或按 <c>failOnStartupError</c> 记录失败）后完成。</returns>
     /// <exception cref="InvalidOperationException">
     /// 同一作用域里服务名已被占用，或首连失败且配置要求致命失败。
@@ -72,21 +90,22 @@ public static class AcpMcpPluginHost
         ArgumentNullException.ThrowIfNull(config);
 
         // 上游在预约之前解析重连策略：程序化构造的错配置先让本实例失败，不动已有实例。
-        _ = AcpMcpClient.ResolveReconnectPolicy(
+        var policy = AcpMcpClient.ResolveReconnectPolicy(
             config.Reconnect, $"mcp-client({config.ServerName}): reconnect");
 
         var owner = ScopeGraph.Of(agentCtx) ?? agentCtx.Root;
         Reserve(owner, config.ServerName);
 
-        AcpMcpConnection? connection = null;
-        IReadOnlyDictionary<string, Action>? generation = null;
+        var effectiveOptions = options ?? new AcpMcpPluginOptions();
         var state = new StopState();
         var stop = new Lazy<Task>(
-            () => StopAsync(owner, config.ServerName, connection, generation, state),
+            () => StopAsync(owner, config.ServerName, state),
             LazyThreadSafetyMode.ExecutionAndPublication);
 
         IEffectHandle? connectionEffect = null;
         IEffectHandle? unloadListener = null;
+        AcpMcpConnectionSupervisor? supervisor = null;
+        AcpMcpConnectionOutcome? outcome;
         try
         {
             // effect 与卸载监听都在等连接之前挂上：启动请求卡住时 fiber 卸载也能先关传输。
@@ -101,45 +120,28 @@ public static class AcpMcpPluginHost
                     : null,
                 global: true);
 
-            connection = await AcpMcpClient.ConnectAsync(
-                config, options?.TransportFactory).ConfigureAwait(false);
-            if (Volatile.Read(ref state.Stopped) != 0)
+            var tools = agentCtx.Get<ToolRuntime>(ToolRuntime.ServiceName, strict: false)
+                ?? throw new InvalidOperationException("mcp-client: tools service is not available");
+            supervisor = new AcpMcpConnectionSupervisor(
+                agentCtx, config, policy, effectiveOptions, tools);
+            if (!state.TryAttach(supervisor))
             {
-                await connection.DisposeAsync().ConfigureAwait(false);
+                await supervisor.DisposeAsync().ConfigureAwait(false);
                 return;
             }
 
-            var tools = agentCtx.Get<ToolRuntime>(ToolRuntime.ServiceName, strict: false)
-                ?? throw new InvalidOperationException("mcp-client: tools service is not available");
-            var registered = await AcpMcpToolBridge.SyncToolsAsync(
-                connection,
-                tools,
-                agentCtx,
-                new AcpMcpToolBridgeOptions
-                {
-                    ServerName = config.ServerName,
-                    ToolCallTimeoutMs = config.ToolCallTimeoutMs,
-                    RegistrationFailure = config.FailOnStartupError
-                        ? AcpMcpRegistrationFailure.Throw
-                        : AcpMcpRegistrationFailure.Contain,
-                }).ConfigureAwait(false);
-            if (Volatile.Read(ref state.Stopped) != 0)
+            outcome = await supervisor.Ready.ConfigureAwait(false);
+            if (state.IsStopped)
             {
-                foreach (var dispose in registered.Values)
-                {
-                    dispose();
-                }
-            }
-            else
-            {
-                generation = registered;
+                // 卸载已经接管这次挂载：等待中的首连失败属于取消，不再按启动失败报告。
+                await supervisor.DisposeAsync().ConfigureAwait(false);
+                return;
             }
         }
         catch (Exception error)
         {
-            await RollbackAsync(
-                owner, config.ServerName, connection, connectionEffect, unloadListener).ConfigureAwait(false);
-
+            await RollbackAsync(owner, config.ServerName, connectionEffect, unloadListener, supervisor)
+                .ConfigureAwait(false);
             if (config.FailOnStartupError)
             {
                 throw new InvalidOperationException(
@@ -150,6 +152,24 @@ public static class AcpMcpPluginHost
             agentCtx.Logger.Log(
                 LogLevel.Error,
                 $"mcp-client({config.ServerName}): initial connection or tool synchronization failed: {error.Message}");
+            return;
+        }
+
+        if (outcome.Error is not null)
+        {
+            if (config.FailOnStartupError)
+            {
+                await RollbackAsync(owner, config.ServerName, connectionEffect, unloadListener, supervisor)
+                    .ConfigureAwait(false);
+                throw new InvalidOperationException(
+                    $"mcp-client({config.ServerName}): initial connection or tool synchronization failed",
+                    outcome.Error);
+            }
+
+            // 非致命首连失败：监督器保留并进入重连循环；这里只留一条可检索的启动错误。
+            agentCtx.Logger.Log(
+                LogLevel.Error,
+                $"mcp-client({config.ServerName}): initial connection or tool synchronization failed: {outcome.Error.Message}");
         }
     }
 
@@ -184,43 +204,70 @@ public static class AcpMcpPluginHost
 
     private sealed class StopState
     {
-        public int Stopped;
-    }
+        private readonly object _gate = new();
+        private int _stopped;
+        private AcpMcpConnectionSupervisor? _supervisor;
 
-    private static async Task StopAsync(
-        object owner,
-        string serverName,
-        AcpMcpConnection? connection,
-        IReadOnlyDictionary<string, Action>? generation,
-        StopState state)
-    {
-        if (Interlocked.Exchange(ref state.Stopped, 1) != 0)
+        public bool IsStopped
         {
-            return;
-        }
-
-        if (generation is not null)
-        {
-            foreach (var dispose in generation.Values)
+            get
             {
-                dispose();
+                lock (_gate)
+                {
+                    return _stopped != 0;
+                }
             }
         }
 
-        if (connection is not null)
+        public bool TryAttach(AcpMcpConnectionSupervisor supervisor)
         {
-            await connection.DisposeAsync().ConfigureAwait(false);
+            ArgumentNullException.ThrowIfNull(supervisor);
+            lock (_gate)
+            {
+                if (_stopped != 0)
+                {
+                    return false;
+                }
+
+                _supervisor = supervisor;
+                return true;
+            }
         }
 
-        Release(owner, serverName);
+        public AcpMcpConnectionSupervisor? BeginStop()
+        {
+            lock (_gate)
+            {
+                _stopped = 1;
+                var supervisor = _supervisor;
+                _supervisor = null;
+                return supervisor;
+            }
+        }
+    }
+
+    private static async Task StopAsync(object owner, string serverName, StopState state)
+    {
+        var supervisor = state.BeginStop();
+        try
+        {
+            if (supervisor is not null)
+            {
+                await supervisor.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            Release(owner, serverName);
+        }
     }
 
     private static async Task RollbackAsync(
         object owner,
         string serverName,
-        AcpMcpConnection? connection,
         IEffectHandle? connectionEffect,
-        IEffectHandle? unloadListener)
+        IEffectHandle? unloadListener,
+        AcpMcpConnectionSupervisor? supervisor)
     {
         if (unloadListener is not null)
         {
@@ -229,12 +276,13 @@ public static class AcpMcpPluginHost
 
         if (connectionEffect is not null)
         {
+            // effect 的 disposer 就是 stop：它负责停监督器并释放命名空间预约。
             await connectionEffect.DisposeAsync().ConfigureAwait(false);
         }
 
-        if (connection is not null)
+        if (supervisor is not null)
         {
-            await connection.DisposeAsync().ConfigureAwait(false);
+            await supervisor.DisposeAsync().ConfigureAwait(false);
         }
 
         Release(owner, serverName);
