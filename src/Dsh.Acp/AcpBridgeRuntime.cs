@@ -317,6 +317,9 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             case AssistantMessageEvent assistant:
                 _ = _outputTail.DeliverAsync(sessionId, assistant);
                 break;
+            case ToolCallEvent toolCall:
+                _ = _outputTail.DeliverToolCallAsync(sessionId, toolCall);
+                break;
             case ToolResultEvent toolResult:
                 _ = _outputTail.DeliverToolResultAsync(sessionId, toolResult);
                 break;
@@ -325,7 +328,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
                 _claimedTurns.ObserveTurnEnd(sessionId, turnEnd.Turn, turnEnd.Reason);
                 break;
             default:
-                // tool/call 等其余事件本仓无对应 wire 投影，保持静默（与 §432 边界一致）。
+                // 其余事件本仓无对应 wire 投影，保持静默（与 §432 边界一致）。
                 break;
         }
     }

@@ -187,6 +187,113 @@ public sealed class AcpProductionBridgeTests
         await drain.WaitAsync(TimeSpan.FromSeconds(2));
     }
 
+    [Fact]
+    public async Task OutputTailSerializesToolCallBetweenAssistantAndToolResult()
+    {
+        var frames = new List<(string SessionId, JsonObject Update)>();
+        var tail = new AcpOutputTail((id, update) => frames.Add((id, update)));
+
+        await tail.DeliverAsync("s-1", AssistantEvent(new TextBlock("before")));
+        await tail.DeliverToolCallAsync(
+            "s-1", new ToolCallEvent(1, 1, new ToolCallId("call-1"), "search", "{\"query\":\"dsh\"}"));
+        await tail.DeliverToolResultAsync(
+            "s-1",
+            new ToolResultEvent(
+                1, 1,
+                new ToolResultMessage(
+                    new MessageId("m-result"), [new TextBlock("found")],
+                    new ToolCallId("call-1"), isError: false))
+            {
+                SurfaceOp = SurfaceOp.Append,
+            });
+        await tail.DrainAsync();
+
+        Assert.Equal(3, frames.Count);
+        Assert.All(frames, frame => Assert.Equal("s-1", frame.SessionId));
+        Assert.Equal("agent_message_chunk", frames[0].Update["sessionUpdate"]!.GetValue<string>());
+        Assert.Equal("tool_call", frames[1].Update["sessionUpdate"]!.GetValue<string>());
+        Assert.Equal("call-1", frames[1].Update["toolCallId"]!.GetValue<string>());
+        Assert.Equal("search", frames[1].Update["title"]!.GetValue<string>());
+        Assert.Equal("other", frames[1].Update["kind"]!.GetValue<string>());
+        Assert.Equal("in_progress", frames[1].Update["status"]!.GetValue<string>());
+        Assert.Equal("dsh", frames[1].Update["rawInput"]!["query"]!.GetValue<string>());
+        Assert.Equal("tool_call_update", frames[2].Update["sessionUpdate"]!.GetValue<string>());
+        Assert.Null(tail.FirstError);
+    }
+
+    [Fact]
+    public async Task OutputTailToolCallKeepsMalformedRawInputAndContainsFailure()
+    {
+        var frames = new List<(string SessionId, JsonObject Update)>();
+        var tail = new AcpOutputTail((id, update) => frames.Add((id, update)));
+        await tail.DeliverToolCallAsync(
+            "s-1", new ToolCallEvent(1, 1, new ToolCallId("call-bad"), "broken", "{"));
+        await tail.DrainAsync();
+
+        var call = Assert.Single(frames);
+        Assert.Equal("tool_call", call.Update["sessionUpdate"]!.GetValue<string>());
+        Assert.Equal("call-bad", call.Update["toolCallId"]!.GetValue<string>());
+        Assert.Equal("{", call.Update["rawInput"]!.GetValue<string>());
+        Assert.Null(tail.FirstError);
+
+        // 通知抛错按上游 .catch(warn) 吞掉：不阻断后续投递，失败留在 FirstError。
+        var contained = new List<JsonObject>();
+        var failing = new AcpOutputTail((_, update) =>
+        {
+            if (update["sessionUpdate"]?.GetValue<string>() == "tool_call")
+            {
+                throw new InvalidOperationException("notify boom");
+            }
+
+            contained.Add(update);
+        });
+        await failing.DeliverToolCallAsync(
+            "s-1", new ToolCallEvent(1, 1, new ToolCallId("call-fail"), "search", "{}"));
+        await failing.DeliverAsync("s-1", AssistantEvent(new TextBlock("still delivered")));
+        await failing.DrainAsync();
+
+        Assert.Equal("notify boom", failing.FirstError);
+        var after = Assert.Single(contained);
+        Assert.Equal("agent_message_chunk", after["sessionUpdate"]!.GetValue<string>());
+        Assert.Equal("still delivered", after["content"]!["text"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task OutputTailQueuesToolCallBehindPendingAssistantDelivery()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivery = new AcpDeliveryServices(true, async _ =>
+        {
+            started.TrySetResult();
+            await release.Task.ConfigureAwait(false);
+            return new AcpStoredImage(
+                new ImageAttachmentRef(
+                    new AttachmentId("sha256:" + new string('0', 64)), ImageMediaType.Png, 0, 0, 0),
+                []);
+        });
+        var frames = new List<JsonObject>();
+        var tail = new AcpOutputTail((_, update) => frames.Add(update), delivery);
+        var pngRef = new ImageAttachmentRef(
+            new AttachmentId("sha256:" + new string('0', 64)), ImageMediaType.Png, 0, 0, 0);
+
+        var assistant = tail.DeliverAsync("s-1", AssistantEvent(new ImageBlock(pngRef)));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var toolCall = tail.DeliverToolCallAsync(
+            "s-1", new ToolCallEvent(1, 1, new ToolCallId("call-1"), "search", "{\"q\":1}"));
+
+        Assert.False(toolCall.IsCompleted);
+        Assert.Empty(frames);
+
+        release.TrySetResult();
+        await Task.WhenAll(assistant, toolCall).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(2, frames.Count);
+        Assert.Equal("agent_message_chunk", frames[0]["sessionUpdate"]!.GetValue<string>());
+        Assert.Equal("image", frames[0]["content"]!["type"]!.GetValue<string>());
+        Assert.Equal("tool_call", frames[1]["sessionUpdate"]!.GetValue<string>());
+        Assert.Equal(1, frames[1]["rawInput"]!["q"]!.GetValue<int>());
+    }
+
     // ---- 装配：所有权门挡同 id 不同引用；drain 排空真实 agent ----
 
     [Fact]
@@ -238,6 +345,55 @@ public sealed class AcpProductionBridgeTests
         // 卸载时 deliveryDrainer 与 descendantDrainer 都接真服务。
         await runtime.DisposeAsync();
         Assert.Contains(rawId, drained);
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task RuntimeProjectsToolCallFromOwnedSessionAfterAssistant()
+    {
+        var input = new FakeRpcInput();
+        var output = new FakeRpcOutput();
+        var ctx = new Context();
+        var updates = new List<JsonObject>();
+
+        SessionId ownedId = default;
+        SessionEntity? ownedSession = null;
+        IAgent? ownedAgent = null;
+        using var runtime = new AcpBridgeRuntime(
+            ctx, input, output,
+            (_, update) => updates.Add(update),
+            id => ownedSession is not null && id == ownedId ? ownedSession : null,
+            id => ownedAgent is not null && id == ownedId ? ownedAgent : null);
+        var rawId = runtime.Host.Sessions.Create(Path.GetTempPath());
+        ownedId = new SessionId(rawId);
+        ownedSession = SessionEntity.Create(ownedId);
+        ownedAgent = new FakeAgent(ownedId);
+        var owned = ownedSession;
+
+        // 同 id 不同引用：所有权门挡掉，tool/call 也零投影。
+        ctx.Emit(
+            SessionStore.EventEvent,
+            SessionEntity.Create(ownedId),
+            new ToolCallEvent(1, 1, new ToolCallId("call-foreign"), "hidden", "{}"));
+        await Task.Delay(50);
+        Assert.Empty(updates);
+
+        ctx.Emit(SessionStore.EventEvent, owned, AssistantEvent(new TextBlock("before")));
+        ctx.Emit(
+            SessionStore.EventEvent,
+            owned,
+            new ToolCallEvent(1, 1, new ToolCallId("call-2"), "search", "{\"query\":\"dsh\"}"));
+        await runtime.OutputTail.DrainAsync();
+
+        Assert.Equal(2, updates.Count);
+        Assert.Equal("agent_message_chunk", updates[0]["sessionUpdate"]!.GetValue<string>());
+        Assert.Equal("tool_call", updates[1]["sessionUpdate"]!.GetValue<string>());
+        Assert.Equal("call-2", updates[1]["toolCallId"]!.GetValue<string>());
+        Assert.Equal("search", updates[1]["title"]!.GetValue<string>());
+        Assert.Equal("other", updates[1]["kind"]!.GetValue<string>());
+        Assert.Equal("in_progress", updates[1]["status"]!.GetValue<string>());
+        Assert.Equal("dsh", updates[1]["rawInput"]!["query"]!.GetValue<string>());
+        await runtime.DisposeAsync();
         await ctx.Fiber.DisposeAsync();
     }
 

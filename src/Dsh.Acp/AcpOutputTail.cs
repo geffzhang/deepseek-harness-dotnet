@@ -14,7 +14,9 @@ using Dsh.Session;
 /// reasoning → thought；text/image 走 <see cref="AcpAssistantContent.AssistantBlockToAcpAsync"/>
 /// （image 真实 <c>readImage</c>，text 复用同一入口）；usage 由
 /// <see cref="AcpUpdates.AssistantUpdates"/> 的事实门决定。这正是上游
-/// <c>assistantUpdates → assistantBlockToAcp</c> 的那条生产链。
+/// <c>assistantUpdates → assistantBlockToAcp</c> 的那条生产链。工具调用与工具结果事件分别
+/// 投影成 <c>tool_call</c> 与 <c>tool_call_update</c>，同样排在这条串行尾上
+/// （<see cref="DeliverToolCallAsync"/>／<see cref="DeliverToolResultAsync"/>）。
 /// </para>
 /// <para>
 /// 串行边界用一条尾任务串起来：新投递排在前一条之后，前一条失败不阻断后一条
@@ -75,6 +77,29 @@ public sealed class AcpOutputTail
         }
     }
 
+    /// <summary>
+    /// 排一条工具调用事件到输出尾（上游 <c>onSessionEvent</c> 的 <c>tool/call</c> 分支）：
+    /// 把 <see cref="ToolCallEvent"/> 投影成 <c>tool_call</c> 更新并按序通知。
+    /// </summary>
+    /// <param name="sessionId">通知归属的会话。</param>
+    /// <param name="event">已提交的工具调用事件。</param>
+    /// <returns>这条投递的任务；投影或通知失败按上游 <c>.catch(warn)</c> 吞掉且不阻断后续投递。</returns>
+    public Task DeliverToolCallAsync(string sessionId, ToolCallEvent @event)
+    {
+        ArgumentNullException.ThrowIfNull(@event);
+        lock (_tailGate)
+        {
+            var previous = _tail;
+            var delivery = previous.ContinueWith(
+                _ => ProjectToolCall(sessionId, @event),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            _tail = delivery;
+            return delivery;
+        }
+    }
+
     /// <summary>排一条工具结果事件到输出尾。</summary>
     public Task DeliverToolResultAsync(string sessionId, ToolResultEvent @event)
     {
@@ -94,7 +119,7 @@ public sealed class AcpOutputTail
 
     /// <summary>
     /// 排一条已构造好的标准更新到输出尾（上游 <c>outputTail.then(() =&gt; notify(...))</c>，
-    /// 用于工具调用、<c>config_option_update</c> 这类不经自建投影的事件）。
+    /// 用于 <c>config_option_update</c> 这类不经自建投影的事件）。
     /// </summary>
     /// <param name="sessionId">通知归属的会话。</param>
     /// <param name="update">完整的 <c>session/update</c> 更新体。</param>
@@ -187,6 +212,40 @@ public sealed class AcpOutputTail
             // tool result 的失败只记日志。回调带事件回合号，归属门在 runtime 侧用当时 claimed turn 做。
             _onFailure?.Invoke(sessionId, @event.Turn, Describe(error));
         }
+    }
+
+    private void ProjectToolCall(string sessionId, ToolCallEvent @event)
+    {
+        try
+        {
+            var update = (AcpToolCall)AcpUpdates.ToolCallUpdate(@event);
+            _notify(sessionId, ToolCallWire(update));
+        }
+        catch (Exception error)
+        {
+            // 上游 tool/call 投递失败只记 warn、不归给 inflight prompt；本仓以 FirstError 留痕。
+            RecordFailure(error);
+        }
+    }
+
+    private static JsonObject ToolCallWire(AcpToolCall update)
+    {
+        // rawInput 是已解析 JSON（JsonNode）或畸形输入的原始字符串；两者都原样进 wire。
+        JsonNode? rawInput = update.RawInput switch
+        {
+            JsonNode node => node,
+            string text => JsonValue.Create(text),
+            _ => null,
+        };
+        return new JsonObject
+        {
+            ["sessionUpdate"] = "tool_call",
+            ["toolCallId"] = update.ToolCallId.ToString(),
+            ["title"] = update.Title,
+            ["kind"] = update.Kind,
+            ["status"] = update.Status,
+            ["rawInput"] = rawInput,
+        };
     }
 
     private void ProjectToolResult(string sessionId, ToolResultEvent @event)

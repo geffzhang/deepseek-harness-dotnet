@@ -1,6 +1,6 @@
 r"""§1086 定向变异：MCP 资源运行时／三个共享资源工具／服务端上下文注入／监督器资源请求。
 
-判据：Dsh.Acp.Tests 602 条中的 19 条 §1086 资源判据 + 4 条监督器资源判据 + 2 条插件挂载判据：
+判据：Dsh.Acp.Tests 607 条中的 19 条 §1086 资源判据 + 4 条监督器资源判据 + 2 条插件挂载判据：
 
   R1  AcpMcpResourcesTests.OmitsEveryResourceContributionWithoutServers
   R2  AcpMcpResourcesTests.KeepsSharedToolsUntilLastProviderUnloadsAndAcceptsReplacement
@@ -805,7 +805,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*602", output) is not None
+        and re.search(r"总计:\s*607", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

@@ -887,4 +887,55 @@ public sealed class AcpSessionTests
             await ctx.Fiber.DisposeAsync();
         }
     }
+
+    /// <summary>
+    /// §1089：会话模块的 <see cref="AcpSession.OnSessionEvent"/> 把 <see cref="ToolCallEvent"/>
+    /// 排到绑定的输出尾投影成 <c>tool_call</c>；别会话的会话引用被所有权门挡掉。
+    /// </summary>
+    [Fact]
+    public async Task SessionEventToolCallRoutesThroughBoundOutputTail()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var control = new AcpModelControl(
+                SingleRouteCatalog(), new ModelSelection { Provider = "mock", Model = "mock" });
+            var frames = new List<(string SessionId, JsonObject Update)>();
+            var tail = new AcpOutputTail((id, update) => frames.Add((id, update)));
+            var session = await AcpSession.CreateAsync(
+                ctx, agents, "session-tool-call", cwd,
+                new AgentOptions { Provider = "mock", Model = "mock" }, []);
+            var other = await AcpSession.CreateAsync(
+                ctx, agents, "session-tool-call-other", cwd, null, []);
+            session.BindModelControl(control, tail);
+            session.BindLifecycle(NewLifecycle());
+
+            session.OnSessionEvent(
+                other.Agent.Session,
+                new ToolCallEvent(1, 1, new ToolCallId("call-foreign"), "hidden", "{}"));
+            await session.DrainUpdatesAsync();
+            Assert.Empty(frames);
+
+            session.OnSessionEvent(
+                session.Agent.Session,
+                new ToolCallEvent(1, 1, new ToolCallId("call-1"), "search", "{\"query\":\"dsh\"}"));
+            await session.DrainUpdatesAsync();
+
+            var frame = Assert.Single(frames);
+            Assert.Equal("session-tool-call", frame.SessionId);
+            Assert.Equal("tool_call", frame.Update["sessionUpdate"]!.GetValue<string>());
+            Assert.Equal("call-1", frame.Update["toolCallId"]!.GetValue<string>());
+            Assert.Equal("search", frame.Update["title"]!.GetValue<string>());
+            Assert.Equal("other", frame.Update["kind"]!.GetValue<string>());
+            Assert.Equal("in_progress", frame.Update["status"]!.GetValue<string>());
+            Assert.Equal("dsh", frame.Update["rawInput"]!["query"]!.GetValue<string>());
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
 }

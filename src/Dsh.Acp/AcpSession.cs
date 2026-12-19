@@ -409,7 +409,7 @@ public sealed class AcpSession
 
     /// <summary>
     /// 上游 <c>onSessionEvent(session, event)</c>：只认本会话代理的会话引用；把
-    /// assistant 消息与工具结果事件排到串行输出尾，并在 <c>turn/end</c> 时记下同一回合的
+    /// assistant 消息、工具调用与工具结果事件排到串行输出尾，并在 <c>turn/end</c> 时记下同一回合的
     /// 终局归属、释放该回合的模型选择钉住（上游 <c>finally</c> 的
     /// <c>modelControl.releaseTurn</c>）。
     /// </summary>
@@ -431,6 +431,11 @@ public sealed class AcpSession
             {
                 var tail = _outputTail ?? lifecycle.OutputTail;
                 if (tail is not null) _ = tail.DeliverAsync(SessionId, assistant);
+            }
+            else if (@event is ToolCallEvent toolCall)
+            {
+                var tail = _outputTail ?? lifecycle.OutputTail;
+                if (tail is not null) _ = tail.DeliverToolCallAsync(SessionId, toolCall);
             }
             else if (@event is ToolResultEvent toolResult)
             {
