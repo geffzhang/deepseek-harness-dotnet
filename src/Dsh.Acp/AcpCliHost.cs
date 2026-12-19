@@ -101,9 +101,12 @@ public static class AcpCliHost
         AgentRegistry agents)
     {
         options ??= new AcpProcessHostOptions();
-        var mcpPlugin = options.McpPlugin;
+        // §1084：宿主默认挂真 MCP 客户端插件（连接 + 工具同步 + 卸载释放）；显式给的端点优先。
+        var mcpPlugin = options.McpPlugin ?? AcpMcpPluginHost.Create();
         return options with
         {
+            // 把实际生效的插件回填到选项里：宿主与各调用点看到的是同一份接线结果。
+            McpPlugin = mcpPlugin,
             AgentCreator = options.AgentCreator ?? (async (sessionId, cwd, agentOptions, mcpServers, selection) =>
                 await AcpSession.CreateAsync(
                     ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin, selection)

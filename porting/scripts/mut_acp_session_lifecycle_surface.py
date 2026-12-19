@@ -1,6 +1,6 @@
 r"""§1081 定向变异：AcpSession 生命周期方法面（prompt / cancel / close 编排 / 四个事件回调）。
 
-判据：Dsh.Acp.Tests 546 条中的 6 条 §1081 判据（其余 512 条既有判据不回归）：
+判据：Dsh.Acp.Tests 557 条中的 6 条 §1081 判据（其余 512 条既有判据不回归）：
 
   T_PROMPT    AcpSessionTests.PromptLifecycleSurfaceRunsAdmissionRejectsInFlightAndClosing
   T_CANCEL    AcpSessionTests.CancelSurfaceStopsActivePromptAndDelegatesAutonomousWhenIdle
@@ -328,7 +328,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*546", output) is not None
+        and re.search(r"总计:\s*557", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:
