@@ -1,6 +1,6 @@
 r"""§1075 定向变异：会话级可变选择合一（控制器 SelectionRef 与 agent 作用域同一份 ref）。
 
-判据：Dsh.Acp.Tests 571 条中的 7 条 §1075 判据（另含受同一因影响的既有判据）：
+判据：Dsh.Acp.Tests 596 条中的 7 条 §1075 判据（另含受同一因影响的既有判据）：
 
   T_LIVE_CHANGE   AcpLiveSelectionTests.SetConfigOptionChangesTheNextPromptRouteOfTheSameSession
   T_LIVE_ISO      AcpLiveSelectionTests.SwitchingOneSessionDoesNotMoveAnotherSessionsRoute
@@ -260,7 +260,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*571", output) is not None
+        and re.search(r"总计:\s*596", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

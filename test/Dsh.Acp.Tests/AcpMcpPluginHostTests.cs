@@ -6,6 +6,7 @@ using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Infra;
 using Dsh.Scope;
+using Dsh.SystemPrompt;
 using Dsh.Tools;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
@@ -330,7 +331,87 @@ public sealed class AcpMcpPluginHostTests
         Assert.Same(explicitPlugin, explicitOptions.McpPlugin);
     }
 
+    [Fact]
+    public async Task PluginMountPublishesResourcesAndInstructionsAndWithdrawsThemOnUnload()
+    {
+        await using var server = new BridgeServer("server guidance {{literal}}", enableResources: true)
+        {
+            Tools = [Tool("greet")],
+        };
+        var (ctx, runtime, prompts) = CreateResourceRuntime();
+        var agentCtx = ctx.Extend();
+
+        await AcpMcpPluginHost.MountAsync(
+            agentCtx,
+            StdioConfig("srv"),
+            new AcpMcpPluginOptions { TransportFactory = _ => new MemoryClientTransport(server.Transport) });
+
+        Assert.NotNull(runtime.Get("list_mcp_resources"));
+        Assert.NotNull(runtime.Get("list_mcp_resource_templates"));
+        Assert.NotNull(runtime.Get("read_mcp_resource"));
+        var prompt = PromptRender.RenderPrompt(prompts.Assemble());
+        Assert.Contains("server guidance {{literal}}", prompt, StringComparison.Ordinal);
+        Assert.Contains("MCP resource servers", prompt, StringComparison.Ordinal);
+        Assert.Contains("[\"srv\"]", prompt, StringComparison.Ordinal);
+
+        var result = await runtime.ExecuteAsync(new ToolExecutionInput(
+            new ToolCallId("res-1"),
+            "read_mcp_resource",
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["server"] = "srv",
+                ["uri"] = "memo://readme",
+            },
+            new AbortController().Signal));
+        var text = AssertSuccess(result);
+        Assert.StartsWith("MCP server: srv\n", text, StringComparison.Ordinal);
+        Assert.Contains("\"text\":\"memo\"", text, StringComparison.Ordinal);
+
+        await agentCtx.Fiber.DisposeAsync();
+
+        Assert.Null(runtime.Get("list_mcp_resources"));
+        Assert.Null(runtime.Get("list_mcp_resource_templates"));
+        Assert.Null(runtime.Get("read_mcp_resource"));
+        var after = PromptRender.RenderPrompt(prompts.Assemble());
+        Assert.DoesNotContain("server guidance", after, StringComparison.Ordinal);
+        Assert.DoesNotContain("MCP resource servers", after, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task StartupFailureRollsBackServerContextContributions()
+    {
+        await using var server = new BridgeServer("never published", enableResources: true)
+        {
+            ListFailure = "boom",
+        };
+        var (ctx, runtime, prompts) = CreateResourceRuntime();
+        var agentCtx = ctx.Extend();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await AcpMcpPluginHost.MountAsync(
+            agentCtx,
+            StdioConfig("srv", failOnStartupError: true),
+            new AcpMcpPluginOptions { TransportFactory = _ => new MemoryClientTransport(server.Transport) }));
+
+        Assert.Null(runtime.Get("list_mcp_resources"));
+        Assert.Null(runtime.Get("list_mcp_resource_templates"));
+        Assert.Null(runtime.Get("read_mcp_resource"));
+        var assembled = prompts.Assemble();
+        Assert.DoesNotContain("mcp:srv", assembled.Sections.Select(section => section.Name));
+        var prompt = PromptRender.RenderPrompt(assembled);
+        Assert.DoesNotContain("never published", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("MCP resource servers", prompt, StringComparison.Ordinal);
+    }
+
     // ── 夹具 ──────────────────────────────────────────────────────────────────
+
+    private static (Context Ctx, ToolRuntime Runtime, PromptService Prompts) CreateResourceRuntime()
+    {
+        var ctx = new Context();
+        var prompts = new PromptService(ctx, new SystemPromptConfig());
+        var runtime = new ToolRuntime(ctx, new ToolRuntimeConfig());
+        _ = new AcpMcpResourceRuntime(ctx);
+        return (ctx, runtime, prompts);
+    }
 
     private static AcpMcpStdioConfig StdioConfig(string serverName, bool failOnStartupError = false) =>
         new(
@@ -396,7 +477,7 @@ public sealed class AcpMcpPluginHostTests
         private readonly Task _running;
         private readonly object _gate = new();
 
-        public BridgeServer()
+        public BridgeServer(string? instructions = null, bool enableResources = false)
         {
             Transport = MemoryTransport.CreatePair(out var serverTransport);
             var handlers = new McpServerHandlers
@@ -404,10 +485,43 @@ public sealed class AcpMcpPluginHostTests
                 ListToolsHandler = (_, _) => ValueTask.FromResult(List()),
                 CallToolHandler = (context, _) => Call(context.Params),
             };
+            if (enableResources)
+            {
+                handlers.ListResourcesHandler = (_, _) => ValueTask.FromResult(new ListResourcesResult
+                {
+                    Resources =
+                    [
+                        new Resource
+                        {
+                            Name = "readme",
+                            Uri = "memo://readme",
+                            MimeType = "text/plain",
+                        },
+                    ],
+                });
+                handlers.ReadResourceHandler = (context, _) => ValueTask.FromResult(new ReadResourceResult
+                {
+                    Contents =
+                    [
+                        new TextResourceContents
+                        {
+                            Uri = context.Params!.Uri,
+                            MimeType = "text/plain",
+                            Text = "memo",
+                        },
+                    ],
+                });
+            }
+
             _running = McpServer.Create(serverTransport, new McpServerOptions
             {
                 ServerInfo = new Implementation { Name = "fixture", Version = "1.0.0" },
-                Capabilities = new ServerCapabilities { Tools = new ToolsCapability() },
+                ServerInstructions = instructions,
+                Capabilities = new ServerCapabilities
+                {
+                    Tools = new ToolsCapability(),
+                    Resources = enableResources ? new ResourcesCapability() : null,
+                },
                 Handlers = handlers,
             }).RunAsync(_cts.Token);
         }

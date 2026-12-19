@@ -1,6 +1,7 @@
 namespace Dsh.Acp.Tests;
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Dsh.Cordis;
 using Dsh.Infra;
@@ -665,6 +666,243 @@ public sealed class AcpMcpConnectionSupervisorTests
         }
     }
 
+    [Fact]
+    public async Task ResourceOnlyServerSkipsToolDiscoveryAndRoutesAllResourceOperations()
+    {
+        var (ctx, tools) = CreateRuntime();
+        var resources = new AcpMcpResourceRuntime(ctx);
+        await using var server = new TestServer { ToolsCapability = false, ResourcesEnabled = true };
+        var supervisor = new AcpMcpConnectionSupervisor(
+            ctx,
+            Config(),
+            Policy(),
+            new AcpMcpPluginOptions { TransportFactory = server.CreateTransport },
+            tools);
+        try
+        {
+            var outcome = await supervisor.Ready;
+            Assert.Null(outcome.Error);
+            // 资源专用服务端没有 tools 能力：客户端不发 tools/list，也不注册任何工具。
+            Assert.Equal(0, server.ListCalls);
+
+            _ = resources.Register("srv", supervisor.Resources);
+
+            var listed = SuccessOf(await ExecuteAsync(
+                tools, "list_mcp_resources", Args(("server", "srv"))));
+            var listedText = Assert.IsType<Dsh.Ai.TextBlock>(Assert.Single(listed.Content)).Text;
+            Assert.StartsWith("MCP server: srv\n", listedText, StringComparison.Ordinal);
+            var listedJson = JsonNode.Parse(listedText["MCP server: srv\n".Length..])!.AsObject();
+            var resource = listedJson["resources"]!.AsArray()[0]!.AsObject();
+            Assert.Equal("readme", (string?)resource["name"]);
+            Assert.Equal("Readme", (string?)resource["title"]);
+            Assert.Equal("memo://readme", (string?)resource["uri"]);
+            Assert.Equal("Readme doc", (string?)resource["description"]);
+            Assert.Equal("text/plain", (string?)resource["mimeType"]);
+            Assert.Equal(4, (long?)resource["size"]);
+            Assert.Equal(["user"], resource["annotations"]!["audience"]!.AsArray().Select(item => (string?)item));
+            Assert.Equal(0.5f, (float?)resource["annotations"]!["priority"]);
+            Assert.Equal("2026-01-02T03:04:05+00:00", (string?)resource["annotations"]!["lastModified"]);
+            Assert.Equal("https://example.test/icon.png", (string?)resource["icons"]![0]!["src"]);
+            Assert.Equal("image/png", (string?)resource["icons"]![0]!["mimeType"]);
+            Assert.Equal(["16x16"], resource["icons"]![0]!["sizes"]!.AsArray().Select(item => (string?)item));
+            Assert.Equal("light", (string?)resource["icons"]![0]!["theme"]);
+            Assert.Equal("list", (string?)resource["_meta"]!["origin"]);
+            Assert.Equal(1500, (long?)listedJson["ttlMs"]);
+            Assert.Equal("public", (string?)listedJson["cacheScope"]);
+            Assert.Equal("opaque-page", (string?)listedJson["nextCursor"]);
+            Assert.Equal("t1", (string?)listedJson["_meta"]!["trace"]);
+            Assert.Equal("result", (string?)listedJson["resultType"]);
+
+            var listedAgain = SuccessOf(await ExecuteAsync(
+                tools, "list_mcp_resources", Args(("server", "srv"), ("cursor", "opaque-page"))));
+            Assert.DoesNotContain("nextCursor", Assert.IsType<Dsh.Ai.TextBlock>(Assert.Single(listedAgain.Content)).Text, StringComparison.Ordinal);
+
+            _ = SuccessOf(await ExecuteAsync(
+                tools, "list_mcp_resource_templates", Args(("server", "srv"))));
+            var templatesPage = SuccessOf(await ExecuteAsync(
+                tools, "list_mcp_resource_templates", Args(("server", "srv"), ("cursor", "opaque-page"))));
+            var templatesText = Assert.IsType<Dsh.Ai.TextBlock>(Assert.Single(templatesPage.Content)).Text;
+            var templatesJson = JsonNode.Parse(templatesText["MCP server: srv\n".Length..])!.AsObject();
+            var template = templatesJson["resourceTemplates"]!.AsArray()[0]!.AsObject();
+            Assert.Equal("memo", (string?)template["name"]);
+            Assert.Equal("Memo", (string?)template["title"]);
+            Assert.Equal("memo://{id}", (string?)template["uriTemplate"]);
+            Assert.Equal("Memo template", (string?)template["description"]);
+            Assert.Equal("text/plain", (string?)template["mimeType"]);
+            Assert.Equal(["assistant"], template["annotations"]!["audience"]!.AsArray().Select(item => (string?)item));
+            Assert.Equal(1.5f, (float?)template["annotations"]!["priority"]);
+            Assert.Equal("https://example.test/template.png", (string?)template["icons"]![0]!["src"]);
+            Assert.Equal("template", (string?)template["_meta"]!["origin"]);
+            Assert.Equal("private", (string?)templatesJson["cacheScope"]);
+
+            var read = SuccessOf(await ExecuteAsync(
+                tools, "read_mcp_resource", Args(("server", "srv"), ("uri", "memo://readme"))));
+            var readText = Assert.IsType<Dsh.Ai.TextBlock>(Assert.Single(read.Content)).Text;
+            Assert.StartsWith(
+                "MCP server: srv\n{\"contents\":[{\"uri\":\"memo://readme\",\"mimeType\":\"text/plain\",\"text\":\"memo\",\"_meta\":{\"origin\":\"read\"",
+                readText,
+                StringComparison.Ordinal);
+
+            Assert.Equal<string?>([null, "opaque-page"], server.ResourceCursors);
+            Assert.Equal<string?>([null, "opaque-page"], server.TemplateCursors);
+            Assert.Equal(["memo://readme"], server.ReadUris);
+        }
+        finally
+        {
+            await supervisor.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ResourceRequestFailsOnTimeoutAndWhenDisconnected()
+    {
+        var (ctx, tools) = CreateRuntime();
+        var resources = new AcpMcpResourceRuntime(ctx);
+        var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new TestServer
+        {
+            ToolsCapability = false,
+            ResourcesEnabled = true,
+            ReadResourceHandler = async (parameters, ct) =>
+            {
+                if (parameters!.Uri == "memo://readme")
+                {
+                    return new ReadResourceResult
+                    {
+                        Contents =
+                        [
+                            new TextResourceContents
+                            {
+                                Uri = "memo://readme",
+                                MimeType = "text/plain",
+                                Text = "memo",
+                            },
+                        ],
+                    };
+                }
+
+                await readStarted.Task.WaitAsync(ct).ConfigureAwait(false);
+                await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
+                throw new InvalidOperationException("unreachable");
+            },
+        };
+        var supervisor = new AcpMcpConnectionSupervisor(
+            ctx,
+            Config() with { ToolCallTimeoutMs = 100 },
+            Policy(),
+            new AcpMcpPluginOptions
+            {
+                TransportFactory = server.CreateTransport,
+                // 超时后的重连停在等待里：本判据只看请求失败与断线拒绝。
+                ReconnectDelay = (_, ct) => Task.Delay(Timeout.Infinite, ct),
+            },
+            tools);
+        try
+        {
+            Assert.Null((await supervisor.Ready).Error);
+            _ = resources.Register("srv", supervisor.Resources);
+
+            var read = SuccessOf(await ExecuteAsync(
+                tools, "read_mcp_resource", Args(("server", "srv"), ("uri", "memo://readme"))));
+            var readText = Assert.IsType<Dsh.Ai.TextBlock>(Assert.Single(read.Content)).Text;
+            Assert.StartsWith(
+                "MCP server: srv\n{\"contents\":[{\"uri\":\"memo://readme\",\"mimeType\":\"text/plain\",\"text\":\"memo\"}],\"ttlMs\":0,\"cacheScope\":\"private\"",
+                readText,
+                StringComparison.Ordinal);
+
+            readStarted.TrySetResult();
+            var timedOut = await ExecuteAsync(
+                tools, "read_mcp_resource", Args(("server", "srv"), ("uri", "memo://slow")));
+            var timeoutFailure = FailureOf(timedOut);
+            Assert.Contains(
+                "mcp-client(srv): resource request timed out after 100ms",
+                timeoutFailure.Error.Message,
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            await supervisor.DisposeAsync();
+        }
+
+        var disconnected = await ExecuteAsync(tools, "list_mcp_resources", Args(("server", "srv")));
+        Assert.Contains(
+            "mcp-client(srv): server is disconnected",
+            FailureOf(disconnected).Error.Message,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ResourceRequestDuringHandshakeIsRejectedAsDisconnected()
+    {
+        var (ctx, tools) = CreateRuntime();
+        var resources = new AcpMcpResourceRuntime(ctx);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new TestServer
+        {
+            ToolsCapability = true,
+            ResourcesEnabled = true,
+            ListGate = _ => gate.Task,
+        };
+        var supervisor = new AcpMcpConnectionSupervisor(
+            ctx,
+            Config(),
+            Policy(),
+            new AcpMcpPluginOptions
+            {
+                TransportFactory = server.CreateTransport,
+                ReconnectDelay = (_, ct) => Task.Delay(Timeout.Infinite, ct),
+            },
+            tools);
+        try
+        {
+            _ = resources.Register("srv", supervisor.Resources);
+            // 连接已经建立但初始工具同步卡在 ListGate：世代尚未发布，资源请求必须前置拒绝。
+            await server.ListStarted.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            var result = await ExecuteAsync(tools, "list_mcp_resources", Args(("server", "srv")));
+            Assert.Contains(
+                "mcp-client(srv): server is disconnected",
+                FailureOf(result).Error.Message,
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            await supervisor.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ResourceRequestPreservesCallerCancellation()
+    {
+        var (ctx, tools) = CreateRuntime();
+        await using var server = new TestServer { ToolsCapability = false, ResourcesEnabled = true };
+        var supervisor = new AcpMcpConnectionSupervisor(
+            ctx,
+            Config(),
+            Policy(),
+            new AcpMcpPluginOptions { TransportFactory = server.CreateTransport },
+            tools);
+        try
+        {
+            Assert.Null((await supervisor.Ready).Error);
+            var controller = new AbortController();
+            _ = controller.Abort("cancelled");
+            var exec = new ToolExecution(
+                new ToolCallId("cancel-1"),
+                new ToolCallId("cancel-1"),
+                "list_mcp_resources",
+                new Dictionary<string, object?>(StringComparer.Ordinal),
+                controller.Signal);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+                await supervisor.Resources.RequestAsync(new AcpMcpResourceRequest.ListResources(), exec));
+            Assert.Empty(server.ResourceCursors);
+        }
+        finally
+        {
+            await supervisor.DisposeAsync();
+        }
+    }
+
     // ── 夹具 ──────────────────────────────────────────────────────────────────
 
     private static AcpMcpStdioConfig Config(bool failOnStartupError = false) =>
@@ -722,12 +960,49 @@ public sealed class AcpMcpConnectionSupervisorTests
                 (_, value) => [new TextBlock((string)value!)]),
             (_, _) => Task.FromResult<object?>(text));
 
-    private static Task<ToolExecutionResult> ExecuteAsync(ToolRuntime runtime, string name) =>
+    private static Task<ToolExecutionResult> ExecuteAsync(
+        ToolRuntime runtime,
+        string name,
+        object? arguments = null) =>
         runtime.ExecuteAsync(new ToolExecutionInput(
             new ToolCallId("call-1"),
             name,
-            new Dictionary<string, object?>(StringComparer.Ordinal),
+            arguments ?? new Dictionary<string, object?>(StringComparer.Ordinal),
             new AbortController().Signal));
+
+    private static Dictionary<string, object?> Args(params (string Key, object? Value)[] pairs)
+    {
+        var args = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (key, value) in pairs)
+        {
+            args[key] = value;
+        }
+
+        return args;
+    }
+
+    private static ToolExecutionResult.Success SuccessOf(ToolExecutionResult result)
+    {
+        if (result is ToolExecutionResult.Success success)
+        {
+            return success;
+        }
+
+        var detail = result is ToolExecutionResult.Failure failure ? failure.Error.Message : "unknown result";
+        Assert.Fail($"expected success, got failure: {detail}");
+        throw new InvalidOperationException();
+    }
+
+    private static ToolExecutionResult.Failure FailureOf(ToolExecutionResult result)
+    {
+        if (result is ToolExecutionResult.Failure failure)
+        {
+            return failure;
+        }
+
+        Assert.Fail("expected failure, got success");
+        throw new InvalidOperationException();
+    }
 
     private static string AssertSuccess(ToolExecutionResult result)
     {
@@ -753,6 +1028,18 @@ public sealed class AcpMcpConnectionSupervisorTests
         public int ListCalls;
 
         public IReadOnlyList<string> Tools { get; set; } = ["remote"];
+
+        public bool ToolsCapability { get; init; } = true;
+
+        public bool ResourcesEnabled { get; init; }
+
+        public List<string?> ResourceCursors { get; } = [];
+
+        public List<string?> TemplateCursors { get; } = [];
+
+        public List<string> ReadUris { get; } = [];
+
+        public Func<ReadResourceRequestParams, CancellationToken, ValueTask<ReadResourceResult>>? ReadResourceHandler { get; init; }
 
         public string? ListFailure { get; set; }
 
@@ -789,7 +1076,115 @@ public sealed class AcpMcpConnectionSupervisorTests
 
             var handlers = new McpServerHandlers
             {
-                ListToolsHandler = async (_, ct) =>
+                ListResourcesHandler = (context, _) =>
+                {
+                    var cursor = context.Params?.Cursor;
+                    lock (ResourceCursors)
+                    {
+                        ResourceCursors.Add(cursor);
+                    }
+
+                    return ValueTask.FromResult(new ListResourcesResult
+                    {
+                        Resources =
+                        [
+                            new Resource
+                            {
+                                Name = "readme",
+                                Title = "Readme",
+                                Uri = "memo://readme",
+                                Description = "Readme doc",
+                                MimeType = "text/plain",
+                                Size = 4,
+                                Annotations = new Annotations
+                                {
+                                    Audience = [Role.User],
+                                    Priority = 0.5f,
+                                    LastModified = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero),
+                                },
+                                Icons =
+                                [
+                                    new Icon
+                                    {
+                                        Source = "https://example.test/icon.png",
+                                        MimeType = "image/png",
+                                        Sizes = ["16x16"],
+                                        Theme = "light",
+                                    },
+                                ],
+                                Meta = new JsonObject { ["origin"] = "list" },
+                            },
+                        ],
+                        NextCursor = cursor is null ? "opaque-page" : null,
+                        TimeToLive = TimeSpan.FromMilliseconds(1500),
+                        CacheScope = CacheScope.Public,
+                        ResultType = "result",
+                        Meta = new JsonObject { ["trace"] = "t1" },
+                    });
+                },
+                ListResourceTemplatesHandler = (context, _) =>
+                {
+                    var cursor = context.Params?.Cursor;
+                    lock (TemplateCursors)
+                    {
+                        TemplateCursors.Add(cursor);
+                    }
+
+                    return ValueTask.FromResult(new ListResourceTemplatesResult
+                    {
+                        ResourceTemplates =
+                        [
+                            new ResourceTemplate
+                            {
+                                Name = "memo",
+                                Title = "Memo",
+                                UriTemplate = "memo://{id}",
+                                Description = "Memo template",
+                                MimeType = "text/plain",
+                                Annotations = new Annotations
+                                {
+                                    Audience = [Role.Assistant],
+                                    Priority = 1.5f,
+                                },
+                                Icons = [new Icon { Source = "https://example.test/template.png" }],
+                                Meta = new JsonObject { ["origin"] = "template" },
+                            },
+                        ],
+                        NextCursor = cursor is null ? "opaque-page" : null,
+                        CacheScope = CacheScope.Private,
+                    });
+                },
+                ReadResourceHandler = (context, ct) =>
+                {
+                    var uri = context.Params!.Uri;
+                    lock (ReadUris)
+                    {
+                        ReadUris.Add(uri);
+                    }
+
+                    if (ReadResourceHandler is { } handler)
+                    {
+                        return handler(context.Params!, ct);
+                    }
+
+                    return ValueTask.FromResult(new ReadResourceResult
+                    {
+                        Contents =
+                        [
+                            new TextResourceContents
+                            {
+                                Uri = uri,
+                                MimeType = "text/plain",
+                                Text = "memo",
+                                Meta = new JsonObject { ["origin"] = "read" },
+                            },
+                        ],
+                    });
+                },
+            };
+            if (ToolsCapability)
+            {
+                handlers.ListToolsHandler = async (_, ct) =>
                 {
                     Interlocked.Increment(ref ListCalls);
                     ListStarted.TrySetResult();
@@ -815,17 +1210,21 @@ public sealed class AcpMcpConnectionSupervisorTests
                             }),
                         ],
                     };
-                },
-                CallToolHandler = (context, _) => ValueTask.FromResult(new CallToolResult
+                };
+                handlers.CallToolHandler = (context, _) => ValueTask.FromResult(new CallToolResult
                 {
                     Content = [new TextContentBlock { Text = $"{context.Params?.Name} ok" }],
-                }),
-            };
+                });
+            }
             var serverOptions = new McpServerOptions
             {
                 ServerInfo = new Implementation { Name = "fixture", Version = "1.0.0" },
                 ServerInstructions = Instructions,
-                Capabilities = new ServerCapabilities { Tools = new ToolsCapability() },
+                Capabilities = new ServerCapabilities
+                {
+                    Tools = ToolsCapability ? new ToolsCapability() : null,
+                    Resources = ResourcesEnabled ? new ResourcesCapability() : null,
+                },
                 Handlers = handlers,
             };
             var cts = new CancellationTokenSource();

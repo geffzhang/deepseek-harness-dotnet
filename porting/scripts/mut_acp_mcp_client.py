@@ -1,6 +1,6 @@
 r"""§1082 定向变异：真 MCP 客户端（传输选项映射／环境脱敏叠放／公开名派生／重连策略／连接与工具发现）。
 
-判据：Dsh.Acp.Tests 571 条中的 8 条 §1082 判据（其余 518 条既有判据不回归）：
+判据：Dsh.Acp.Tests 596 条中的 8 条 §1082 判据（其余 518 条既有判据不回归）：
 
   T_NAME   AcpMcpClientTests.PublicToolNameKeepsCleanNamesAndHashesNormalizedIdentities
   T_POLICY AcpMcpClientTests.ResolveReconnectPolicyAppliesDefaultsAndRejectsInvalidBounds
@@ -387,7 +387,7 @@ def main() -> int:
         code == 0 and run_code == 0
         and "已通过!" in output
         and "失败:     0" in output
-        and re.search(r"总计:\s*571", output) is not None
+        and re.search(r"总计:\s*596", output) is not None
     )
     print(f"RESTORE build={code} run={run_code} baseline_ok={baseline_ok}")
     if not baseline_ok:

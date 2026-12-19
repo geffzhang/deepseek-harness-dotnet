@@ -35,10 +35,10 @@ public sealed record AcpMcpPluginOptions
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>§1084 收挂载骨架，§1085 收连接监督器本体。</b> 上游 <c>apply</c> 还把
-/// <c>registerServerContext</c>（<c>mcpResources</c>／<c>systemPrompt</c>）装进同一个 fiber；
-/// 命名空间预约、真连接、初始工具同步、断线重连循环、<c>listChanged</c> 刷新与卸载释放
-/// 已由 <see cref="AcpMcpConnectionSupervisor"/> 承接，服务端上下文注入留后续刀。
+/// <b>§1084 收挂载骨架，§1085 收连接监督器本体，§1086 收服务端上下文注入。</b> 上游
+/// <c>apply</c> 把 <c>registerServerContext</c>（<c>mcpResources</c>／<c>systemPrompt</c>）
+/// 装进同一个 fiber：命名空间预约、真连接、初始工具同步、断线重连循环、<c>listChanged</c>
+/// 刷新、资源与归属指令发布以及卸载释放现在都已落在同一条挂载路径上。
 /// </para>
 /// <para>
 /// <b>命名空间的归属按作用域而不是按进程。</b> 上游 <c>scopeOf(ctx) ?? ctx.root</c> 的等价物是
@@ -105,6 +105,7 @@ public static class AcpMcpPluginHost
         IEffectHandle? connectionEffect = null;
         IEffectHandle? unloadListener = null;
         AcpMcpConnectionSupervisor? supervisor = null;
+        AcpMcpServerContextHandles? contextHandles = null;
         AcpMcpConnectionOutcome? outcome;
         try
         {
@@ -130,18 +131,39 @@ public static class AcpMcpPluginHost
                 return;
             }
 
+            // 上游在 `startConnection` 之后立刻 `registerServerContext`：资源提供者与字面
+            // 归属指令随插件 fiber 存在；服务缺席时注入等待，不报错。两条注入在启动失败
+            // 回滚时随监督器一起撤下。
+            var connection = supervisor;
+            contextHandles = AcpMcpServerContext.Register(
+                agentCtx,
+                config.ServerName,
+                connection.Resources,
+                () => connection.Instructions);
+
             outcome = await supervisor.Ready.ConfigureAwait(false);
             if (state.IsStopped)
             {
                 // 卸载已经接管这次挂载：等待中的首连失败属于取消，不再按启动失败报告。
-                await supervisor.DisposeAsync().ConfigureAwait(false);
+                await RollbackAsync(
+                    owner,
+                    config.ServerName,
+                    connectionEffect,
+                    unloadListener,
+                    contextHandles,
+                    supervisor).ConfigureAwait(false);
                 return;
             }
         }
         catch (Exception error)
         {
-            await RollbackAsync(owner, config.ServerName, connectionEffect, unloadListener, supervisor)
-                .ConfigureAwait(false);
+            await RollbackAsync(
+                owner,
+                config.ServerName,
+                connectionEffect,
+                unloadListener,
+                contextHandles,
+                supervisor).ConfigureAwait(false);
             if (config.FailOnStartupError)
             {
                 throw new InvalidOperationException(
@@ -159,8 +181,13 @@ public static class AcpMcpPluginHost
         {
             if (config.FailOnStartupError)
             {
-                await RollbackAsync(owner, config.ServerName, connectionEffect, unloadListener, supervisor)
-                    .ConfigureAwait(false);
+                await RollbackAsync(
+                    owner,
+                    config.ServerName,
+                    connectionEffect,
+                    unloadListener,
+                    contextHandles,
+                    supervisor).ConfigureAwait(false);
                 throw new InvalidOperationException(
                     $"mcp-client({config.ServerName}): initial connection or tool synchronization failed",
                     outcome.Error);
@@ -267,8 +294,14 @@ public static class AcpMcpPluginHost
         string serverName,
         IEffectHandle? connectionEffect,
         IEffectHandle? unloadListener,
+        AcpMcpServerContextHandles? contextHandles,
         AcpMcpConnectionSupervisor? supervisor)
     {
+        if (contextHandles is not null)
+        {
+            await contextHandles.DisposeAsync().ConfigureAwait(false);
+        }
+
         if (unloadListener is not null)
         {
             await unloadListener.DisposeAsync().ConfigureAwait(false);
