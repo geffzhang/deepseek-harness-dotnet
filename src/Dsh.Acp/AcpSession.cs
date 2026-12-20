@@ -191,11 +191,29 @@ public sealed class AcpSession
         // 三条入口都靠这个令牌收口，不会有一条绕过完成门；agentIdle 取取消瞬间快照。
         using var cancelRegistration = promptToken.Register(() =>
             lifecycle.CancelCompletions.Cancel(sessionId, lifecycle.AgentIdle?.Invoke(sessionId) ?? true));
+
+        // §1103：上游 prompt 在准入前与准入后入队前各查一次 `ctx.agents.get(agent.id) === agent`。
+        // 本仓以会话 id 取代理的接缝 + 既有引用相等门等价这两次查询；薄入口没有会话模块可比对，跳过。
+        void AssertAgentOwned()
+        {
+            if (session is null || lifecycle.AgentOf is not { } agentOf)
+            {
+                return;
+            }
+
+            if (!AcpOwnershipGate.Owns(agentOf(sessionId), session.Agent))
+            {
+                throw AcpProtocolError.Internal(
+                    "prompt was not queued: the agent was disposed outside the bridge");
+            }
+        }
+
         AcpModelControl? control = null;
         int? pinnedTurn = null;
         try
         {
             AcpPromptRequestGate.AdmitPrompt(parameters);
+            AssertAgentOwned();
             var executor = lifecycle.PromptExecutor;
             if (executor is null)
             {
@@ -232,6 +250,10 @@ public sealed class AcpSession
                         prompt.Insert(0, new JsonObject { ["type"] = "text", ["text"] = persona });
                     }
                 }
+                // §1103：准入期间代理可能被宿主回收；上游在写 messageId/messageQueued 之前再查一次，
+                // 避免把已保存的内容排进一个不再由本会话拥有的代理。
+                AssertAgentOwned();
+
                 // 走到这里消息已过准入并排进执行器，errorChain 才允许算到这条 prompt 上。
                 lifecycle.PromptErrors.MarkQueued(sessionId);
                 lifecycle.CancelCompletions.MarkQueued(sessionId);

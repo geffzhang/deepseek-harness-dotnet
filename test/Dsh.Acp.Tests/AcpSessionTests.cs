@@ -668,7 +668,8 @@ public sealed class AcpSessionTests
         Func<string, Task>? closeSubagentDrainer = null,
         bool imagePromptEnabled = false,
         AcpAdmissionServices? admissionServices = null,
-        AcpClaimedTurnRegistry? claimedTurns = null) => new()
+        AcpClaimedTurnRegistry? claimedTurns = null,
+        Func<string, IAgent?>? agentOf = null) => new()
     {
         ImagePromptEnabled = imagePromptEnabled,
         AdmissionServices = admissionServices,
@@ -682,6 +683,7 @@ public sealed class AcpSessionTests
         CancelAutonomousWork = cancelAutonomous,
         CloseFlusher = closeFlusher,
         AgentIdle = agentIdle,
+        AgentOf = agentOf,
         AgentWhenIdle = agentWhenIdle,
         CloseSubagentDrainer = closeSubagentDrainer,
         Closings = closings,
@@ -1181,6 +1183,185 @@ public sealed class AcpSessionTests
             session.OnSessionEvent(other, new TurnStartEvent(9));
             Assert.Equal(7, claimedTurns.Turn(sessionId));
             Assert.Null(claimedTurns.EndReason(sessionId));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1103：上游 <c>prompt</c> 在准入前先查 <c>ctx.agents.get(agent.id) === agent</c>；
+    /// 已回收的代理连准入都不该进，更不能触达执行器。
+    /// </summary>
+    [Fact]
+    public async Task PromptBeforeAdmissionRejectsRetiredAgent()
+    {
+        var ctx = new Context();
+        try
+        {
+            var agents = new AgentRegistry(ctx);
+            var saved = 0;
+            var resolved = 0;
+            var calls = 0;
+            var services = new AcpAdmissionServices(
+                true,
+                (images, _) =>
+                {
+                    saved += images.Count;
+                    var refs = new List<ImageAttachmentRef>(images.Count);
+                    for (var i = 0; i < images.Count; i++)
+                    {
+                        refs.Add(new ImageAttachmentRef(
+                            new AttachmentId("sha256:before-" + i),
+                            ImageMediaType.Png, images[i].Data.LongLength, 1, 1));
+                    }
+                    return new ValueTask<IReadOnlyList<ImageAttachmentRef>>(refs);
+                },
+                true,
+                (provider, model, _) =>
+                {
+                    resolved++;
+                    return new ValueTask<LlmModelInfo?>(new LlmModelInfo
+                    {
+                        Provider = provider,
+                        Id = model,
+                        Name = model,
+                        InputModalities = [ModelModality.Text, ModelModality.Image],
+                    });
+                });
+            var (session, _, _, _) = await CreateClosableSessionAsync(ctx, agents);
+            session.BindModelControl(
+                new AcpModelControl(
+                    SingleRouteCatalog(),
+                    new ModelSelection { Provider = "mock", Model = "mock" }));
+            session.BindLifecycle(NewLifecycle(
+                promptExecutor: (_, _, _) =>
+                {
+                    calls++;
+                    return Task.FromResult(new AcpPromptResult("end_turn"));
+                },
+                agentOf: _ => null,
+                imagePromptEnabled: true,
+                admissionServices: services));
+
+            var error = await Assert.ThrowsAsync<AcpRequestException>(
+                () => session.PromptAsync(ImagePromptParams(session.SessionId), CancellationToken.None));
+            Assert.Equal(AcpProtocolError.InternalErrorCode, error.Code);
+            Assert.Equal("prompt was not queued: the agent was disposed outside the bridge", error.Message);
+            Assert.Equal(0, saved);
+            Assert.Equal(0, resolved);
+            Assert.Equal(0, calls);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1103：上游 <c>turns.spec.ts:448-471</c>——图片内容已准入保存、但代理在存储期间被回收时，
+    /// 入队前的第二道门必须拒掉这条 prompt，附件已保存而执行器零调用。
+    /// </summary>
+    [Fact]
+    public async Task PromptAfterAdmissionRejectsAgentRetiredDuringStorage()
+    {
+        var ctx = new Context();
+        try
+        {
+            var agents = new AgentRegistry(ctx);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var saved = 0;
+            var calls = 0;
+            IAgent? registered = null;
+            var services = new AcpAdmissionServices(
+                true,
+                (images, _) =>
+                {
+                    saved += images.Count;
+                    var refs = new List<ImageAttachmentRef>(images.Count);
+                    for (var i = 0; i < images.Count; i++)
+                    {
+                        refs.Add(new ImageAttachmentRef(
+                            new AttachmentId("sha256:" + i),
+                            ImageMediaType.Png, images[i].Data.LongLength, 1, 1));
+                    }
+                    return new ValueTask<IReadOnlyList<ImageAttachmentRef>>(refs);
+                },
+                true,
+                async (provider, model, _) =>
+                {
+                    started.TrySetResult();
+                    await release.Task.ConfigureAwait(false);
+                    return new LlmModelInfo
+                    {
+                        Provider = provider,
+                        Id = model,
+                        Name = model,
+                        InputModalities = [ModelModality.Text, ModelModality.Image],
+                    };
+                });
+            var (session, _, _, _) = await CreateClosableSessionAsync(ctx, agents);
+            registered = session.Agent;
+            session.BindModelControl(
+                new AcpModelControl(
+                    SingleRouteCatalog(),
+                    new ModelSelection { Provider = "mock", Model = "mock" }));
+            session.BindLifecycle(NewLifecycle(
+                promptExecutor: (_, _, _) =>
+                {
+                    calls++;
+                    return Task.FromResult(new AcpPromptResult("end_turn"));
+                },
+                agentOf: _ => registered,
+                imagePromptEnabled: true,
+                admissionServices: services));
+
+            var prompt = session.PromptAsync(ImagePromptParams(session.SessionId), CancellationToken.None);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            registered = null;
+            release.TrySetResult();
+
+            var error = await Assert.ThrowsAsync<AcpRequestException>(
+                () => prompt.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(AcpProtocolError.InternalErrorCode, error.Code);
+            Assert.Equal("prompt was not queued: the agent was disposed outside the bridge", error.Message);
+            Assert.Equal(1, saved);
+            Assert.Equal(0, calls);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1103：上游比的是代理引用，不是 id——同 id 的另一个代理也不能接住本会话的 prompt。
+    /// </summary>
+    [Fact]
+    public async Task PromptRejectsSameIdDifferentAgentInstance()
+    {
+        var ctx = new Context();
+        try
+        {
+            var agents = new AgentRegistry(ctx);
+            var (session, _, _, _) = await CreateClosableSessionAsync(ctx, agents);
+            var impostor = new MinimalAgent(session.Agent.Id);
+            Assert.Equal(session.Agent.Id, impostor.Id);
+            var calls = 0;
+            session.BindLifecycle(NewLifecycle(
+                promptExecutor: (_, _, _) =>
+                {
+                    calls++;
+                    return Task.FromResult(new AcpPromptResult("end_turn"));
+                },
+                agentOf: _ => impostor));
+
+            var error = await Assert.ThrowsAsync<AcpRequestException>(
+                () => session.PromptAsync(PromptParams(session.SessionId, "go"), CancellationToken.None));
+            Assert.Equal("prompt was not queued: the agent was disposed outside the bridge", error.Message);
+            Assert.Equal(0, calls);
         }
         finally
         {

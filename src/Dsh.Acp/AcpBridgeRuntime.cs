@@ -216,7 +216,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             outputTail: _outputTail,
             // §1101：close 活动排空的 whenIdle 从 owned 会话的活代理取；
             // 未登记/无代理时按已完成处理（薄入口没有可等待的代理）。
-            agentWhenIdle: id => _agentOf(new SessionId(id))?.WhenIdleAsync() ?? Task.CompletedTask);
+            agentWhenIdle: id => _agentOf(new SessionId(id))?.WhenIdleAsync() ?? Task.CompletedTask,
+            agentOf: id => _agentOf(new SessionId(id)));
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(

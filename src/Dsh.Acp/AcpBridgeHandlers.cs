@@ -55,7 +55,8 @@ public static class AcpBridgeHandlers
         AcpOutputTail? outputTail = null,
         Func<bool>? isBridgeDisposed = null,
         Func<string, Task>? agentWhenIdle = null,
-        Func<string, Task>? closeSubagentDrainer = null)
+        Func<string, Task>? closeSubagentDrainer = null,
+        Func<string, IAgent?>? agentOf = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
@@ -64,7 +65,7 @@ public static class AcpBridgeHandlers
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
             persistedHeaderStat, persistedHeaderList, outputTail, isBridgeDisposed,
-            agentWhenIdle, closeSubagentDrainer);
+            agentWhenIdle, closeSubagentDrainer, agentOf);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -99,7 +100,8 @@ public static class AcpBridgeHandlers
         AcpOutputTail? outputTail = null,
         Func<bool>? isBridgeDisposed = null,
         Func<string, Task>? agentWhenIdle = null,
-        Func<string, Task>? closeSubagentDrainer = null)
+        Func<string, Task>? closeSubagentDrainer = null,
+        Func<string, IAgent?>? agentOf = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
@@ -109,7 +111,7 @@ public static class AcpBridgeHandlers
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
             persistedHeaderStat, persistedHeaderList, outputTail, isBridgeDisposed,
-            agentWhenIdle, closeSubagentDrainer);
+            agentWhenIdle, closeSubagentDrainer, agentOf);
     }
 
     private static Registration RegisterCore(
@@ -143,7 +145,8 @@ public static class AcpBridgeHandlers
         AcpOutputTail? outputTail,
         Func<bool>? isBridgeDisposed,
         Func<string, Task>? agentWhenIdle,
-        Func<string, Task>? closeSubagentDrainer)
+        Func<string, Task>? closeSubagentDrainer,
+        Func<string, IAgent?>? agentOf)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -183,6 +186,7 @@ public static class AcpBridgeHandlers
             PersonaRenderer = personaRenderer,
             SessionUpdateSink = sessionUpdateSink,
             AgentIdle = agentIdle,
+            AgentOf = agentOf,
             AgentWhenIdle = agentWhenIdle,
             CloseSubagentDrainer = closeSubagentDrainer,
             SettleDrainer = settleDrainer,

@@ -543,6 +543,65 @@ public sealed class AcpProductionBridgeTests
         await ownerCtx.Fiber.DisposeAsync();
     }
 
+    /// <summary>
+    /// §1103：真装配把按会话取代理的接缝接到 prompt——会话建好后代理被回收，
+    /// session/prompt 必须以 disposed outside the bridge 拒绝，且不触达执行器。
+    /// </summary>
+    [Fact]
+    public async Task RuntimePromptRejectsAgentRetiredOutsideBridge()
+    {
+        var input = new FakeRpcInput();
+        var output = new FakeRpcOutput();
+        var ctx = new Context();
+        var ownerCtx = new Context();
+        var agents = new AgentRegistry(ownerCtx);
+        var created = new Dictionary<string, IAgent>(StringComparer.Ordinal);
+        var executed = 0;
+        _ = agents.SetFactory(new InlineAgentFactory(options =>
+        {
+            var agent = new MinimalAgent(options.SessionId);
+            created[options.SessionId.ToString()] = agent;
+            return new AgentHandle(agent, () => Task.CompletedTask);
+        }));
+        using var runtime = new AcpBridgeRuntime(
+            ctx,
+            input,
+            output,
+            (_, _) => { },
+            _ => null,
+            id => created.TryGetValue(id.ToString(), out var agent) ? agent : null,
+            promptExecutor: (_, _, _) =>
+            {
+                executed++;
+                return Task.FromResult(new AcpPromptResult("end_turn"));
+            },
+            agentCreator: async (sessionId, cwd, options, servers, selection, cancellationToken) =>
+                await AcpSession.CreateAsync(
+                    ownerCtx, agents, sessionId, cwd, options, servers,
+                    selection: selection, cancellationToken: cancellationToken).ConfigureAwait(false));
+
+        input.Feed("""
+            {"jsonrpc":"2.0","id":"n1","method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}
+            """);
+        await runtime.Host.DrainAsync();
+        var sessionId = Assert.Single(runtime.Host.Sessions.ActiveSessionIds());
+
+        // 代理在桥外被回收：agentOf 不再交回本会话的代理。
+        created.Clear();
+        input.Feed("""
+            {"jsonrpc":"2.0","id":"p1","method":"session/prompt","params":{"sessionId":"PLACEHOLDER","prompt":[{"type":"text","text":"go"}]}}
+            """.Replace("PLACEHOLDER", sessionId));
+        await runtime.Host.DrainAsync();
+
+        var wire = string.Concat(output.Chunks);
+        Assert.Contains("-32603", wire);
+        Assert.Contains("prompt was not queued: the agent was disposed outside the bridge", wire);
+        Assert.Equal(0, executed);
+        await runtime.DisposeAsync();
+        await ctx.Fiber.DisposeAsync();
+        await ownerCtx.Fiber.DisposeAsync();
+    }
+
     private sealed class FakeRpcInput : IJsonRpcInput
     {
         // 事件声明由桥订阅；本判据只经 Context 投递 session/event，不写 stdio 字节。
@@ -558,7 +617,9 @@ public sealed class AcpProductionBridgeTests
 
     private sealed class FakeRpcOutput : IJsonRpcOutput
     {
-        public void Write(string chunk, Action<Exception?>? callback = null) { }
+        public List<string> Chunks { get; } = [];
+
+        public void Write(string chunk, Action<Exception?>? callback = null) => Chunks.Add(chunk);
     }
 
     private sealed class FakeAgent : IAgent

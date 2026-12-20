@@ -60,6 +60,12 @@ public sealed class AcpSessionLifecycle
     public Func<string, bool>? AgentIdle { get; init; }
 
     /// <summary>
+    /// §1103：按会话 id 取回当前登记的代理（上游 <c>ctx.agents.get(this.agent.id)</c>）。
+    /// 返回 <see langword="null"/> 或不同引用时 prompt 拒绝入队；缺席时薄入口跳过这道门。
+    /// </summary>
+    public Func<string, IAgent?>? AgentOf { get; init; }
+
+    /// <summary>
     /// §1101：close 活动排空阶段等待代理回到 idle（上游 <c>close</c> 的 <c>this.agent.whenIdle()</c>）；
     /// 缺席时跳过（薄入口无代理可观察）。
     /// </summary>
