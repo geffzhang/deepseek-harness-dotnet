@@ -236,7 +236,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
                 personaRenderer, sessionListPageSize, loggedRequestHeader, promptErrors,
                 cancelCompletions, agentIdle, claimedTurns, outputFailures, settleDrainer,
                 agentCreator, agentResumer, agentOptions, persistedHeaderStat, persistedHeaderList,
-                outputTail);
+                outputTail, () => _lifecycle.IsDisposed);
         }
         else
         {
@@ -257,7 +257,7 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
                 personaRenderer, sessionListPageSize, loggedRequestHeader, promptErrors,
                 cancelCompletions, agentIdle, claimedTurns, outputFailures, settleDrainer,
                 agentCreator, agentResumer, agentOptions, persistedHeaderStat, persistedHeaderList,
-                outputTail);
+                outputTail, () => _lifecycle.IsDisposed);
         }
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output, _lifecycle, clientRequests);
         InputBridge = new AcpStdioBridge(input, Dispatcher, OnTransportDisconnected);

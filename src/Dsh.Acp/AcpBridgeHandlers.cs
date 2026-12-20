@@ -51,7 +51,8 @@ public static class AcpBridgeHandlers
         Dsh.AgentLoop.AgentOptions? agentOptions = null,
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null,
         Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null,
-        AcpOutputTail? outputTail = null)
+        AcpOutputTail? outputTail = null,
+        Func<bool>? isBridgeDisposed = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
@@ -59,7 +60,7 @@ public static class AcpBridgeHandlers
             isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
-            persistedHeaderStat, persistedHeaderList, outputTail);
+            persistedHeaderStat, persistedHeaderList, outputTail, isBridgeDisposed);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -91,7 +92,8 @@ public static class AcpBridgeHandlers
         Dsh.AgentLoop.AgentOptions? agentOptions = null,
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null,
         Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null,
-        AcpOutputTail? outputTail = null)
+        AcpOutputTail? outputTail = null,
+        Func<bool>? isBridgeDisposed = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
@@ -100,7 +102,7 @@ public static class AcpBridgeHandlers
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
-            persistedHeaderStat, persistedHeaderList, outputTail);
+            persistedHeaderStat, persistedHeaderList, outputTail, isBridgeDisposed);
     }
 
     private static Registration RegisterCore(
@@ -131,10 +133,21 @@ public static class AcpBridgeHandlers
         Dsh.AgentLoop.AgentOptions? agentOptions,
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat,
         Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList,
-        AcpOutputTail? outputTail)
+        AcpOutputTail? outputTail,
+        Func<bool>? isBridgeDisposed)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
+
+        // §1100：上游 index.ts:114-116 的 assertOpen()——桥进入卸载态后，在途 handler 在
+        // 关键节点复核关闭，不得把创建/恢复出的会话当成功结果交出。
+        void AssertBridgeOpen()
+        {
+            if (isBridgeDisposed?.Invoke() == true)
+            {
+                throw AcpProtocolError.Internal(AcpBridgeLifecycle.DisposedMessage);
+            }
+        }
         var promptErrorRegistry = promptErrors ?? new AcpPromptErrorRegistry();
         var cancelCompletionRegistry = cancelCompletions ?? new AcpCancelCompletionRegistry();
         var claimedTurnRegistry = claimedTurns ?? new AcpClaimedTurnRegistry();
@@ -268,6 +281,29 @@ public static class AcpBridgeHandlers
                 }
             }
 
+            // §1100：上游 index.ts:224-227 在 AcpSession.create 返回后复核 closed：
+            // 建会话途中桥已卸载时先 `record.close('connection closed during session/new')`
+            // （取消在途/等退场/flush/释放句柄），再报同文 internalError，不写入桥表。
+            if (isBridgeDisposed?.Invoke() == true)
+            {
+                try
+                {
+                    if (owned is not null && owned.IsLifecycleBound)
+                    {
+                        await owned.CloseAsync("connection closed during session/new")
+                            .ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    registry.RollbackNew(sessionId);
+                    cancellations.RetireSessionSlot(sessionId);
+                    await DisposeOwnedAsync(ownedSessions, sessionId).ConfigureAwait(false);
+                }
+
+                throw AcpProtocolError.Internal("connection closed during session/new");
+            }
+
             IEnumerable<AcpConfigOption> options;
             try
             {
@@ -276,6 +312,9 @@ public static class AcpBridgeHandlers
                     : configOptionsFactory is null
                         ? []
                         : await configOptionsFactory(sessionId).ConfigureAwait(false);
+                // §1100：上游在选项发现后 assertOpen()，卸载竞态走下方 catch 的
+                // `session/new activation failed` close 编排，不把已卸载的桥当成功激活。
+                AssertBridgeOpen();
                 // §1097：上游 session/new 返回前 `ctx.sessions.flush(record.agent.session)` 把空会话
                 // 物化落盘（注释：attached log writer's flush materializes an empty session durably）；
                 // 没有真会话模块的薄入口没有可 flush 的会话。
@@ -283,6 +322,8 @@ public static class AcpBridgeHandlers
                 {
                     await lifecycle.CloseFlusher(sessionId).ConfigureAwait(false);
                 }
+
+                AssertBridgeOpen();
             }
             catch
             {
@@ -477,6 +518,28 @@ public static class AcpBridgeHandlers
                     }
 
                     throw AcpProtocolError.InvalidParams($"session cwd does not match: {resumeCwd}");
+                }
+
+                // §1100：上游 index.ts:281-284 在 AcpSession.resume（与 cwd 复核）之后复核 closed：
+                // 恢复途中桥已卸载时先 `record.close('connection closed during session/resume')`
+                // 再报同文 internalError（resume 成功路径上游不另做 assertOpen 后置检查）。
+                if (isBridgeDisposed?.Invoke() == true)
+                {
+                    try
+                    {
+                        if (ownedResume is not null && ownedResume.IsLifecycleBound)
+                        {
+                            await ownedResume.CloseAsync("connection closed during session/resume")
+                                .ConfigureAwait(false);
+                        }
+                    }
+                    finally
+                    {
+                        registry.EndResume(sessionId, activated: false);
+                        await DisposeOwnedAsync(ownedSessions, sessionId).ConfigureAwait(false);
+                    }
+
+                    throw AcpProtocolError.Internal("connection closed during session/resume");
                 }
 
                 options = ownedResume is not null && ownedResume.ModelControl is not null
