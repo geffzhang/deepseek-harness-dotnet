@@ -2747,8 +2747,15 @@ public sealed class AcpProcessHostTests
         var control = NewControl(new ModelSelection { Provider = "mock", Model = "mock" });
         var flushStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFlush = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockFlush = false;
         _ = ctx.On(SessionStore.FlushEvent, _ =>
         {
+            if (!blockFlush)
+            {
+                // §1097：session/new 成功返回前也走持久化 flush；这一档只拦 close 的 flush。
+                return Task.CompletedTask;
+            }
+
             flushStarted.TrySetResult();
             return releaseFlush.Task;
         });
@@ -2784,6 +2791,7 @@ public sealed class AcpProcessHostTests
             Assert.Null(set["error"]);
             Assert.Equal("low", control.Snapshot()!.ReasoningEffort!.Value.Value);
 
+            blockFlush = true;
             input.Feed(Request("cfg-close", "session/close", new JsonObject { ["sessionId"] = sessionId }));
             await flushStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 

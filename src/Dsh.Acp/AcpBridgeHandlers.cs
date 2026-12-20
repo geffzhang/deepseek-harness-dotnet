@@ -276,12 +276,32 @@ public static class AcpBridgeHandlers
                     : configOptionsFactory is null
                         ? []
                         : await configOptionsFactory(sessionId).ConfigureAwait(false);
+                // §1097：上游 session/new 返回前 `ctx.sessions.flush(record.agent.session)` 把空会话
+                // 物化落盘（注释：attached log writer's flush materializes an empty session durably）；
+                // 没有真会话模块的薄入口没有可 flush 的会话。
+                if (owned is not null && owned.IsLifecycleBound && lifecycle.CloseFlusher is not null)
+                {
+                    await lifecycle.CloseFlusher(sessionId).ConfigureAwait(false);
+                }
             }
             catch
             {
-                registry.RollbackNew(sessionId);
-                cancellations.RetireSessionSlot(sessionId);
-                await DisposeOwnedAsync(ownedSessions, sessionId).ConfigureAwait(false);
+                // §1097：上游 catch 先删桥记录再 `await record.close('session/new activation failed')`
+                // （取消在途/等退场/flush 物化/释放句柄）；flush 失败也走同一 close 编排。
+                try
+                {
+                    if (owned is not null && owned.IsLifecycleBound)
+                    {
+                        await owned.CloseAsync("session/new activation failed").ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    registry.RollbackNew(sessionId);
+                    cancellations.RetireSessionSlot(sessionId);
+                    await DisposeOwnedAsync(ownedSessions, sessionId).ConfigureAwait(false);
+                }
+
                 throw;
             }
             return (JsonNode?)new JsonObject
