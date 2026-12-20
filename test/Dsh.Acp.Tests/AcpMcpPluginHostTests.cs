@@ -3,10 +3,14 @@ namespace Dsh.Acp.Tests;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Dsh.AgentLoop;
 using Dsh.Ai;
+using Dsh.Attachment.Local;
 using Dsh.Cordis;
 using Dsh.Infra;
+using Dsh.Llm;
 using Dsh.Scope;
+using Dsh.Session;
 using Dsh.SystemPrompt;
 using Dsh.Tools;
 using ModelContextProtocol;
@@ -466,6 +470,221 @@ public sealed class AcpMcpPluginHostTests
         Assert.DoesNotContain("MCP resource servers", prompt, StringComparison.Ordinal);
     }
 
+    // ── §1094：宿主服务派生的 MCP 图片准入与路由解析 ─────────────────────────
+
+    private const string PixelPngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNgZGIGAAAOAAeCcsnOAAAAAElFTkSuQmCC";
+
+    [Fact]
+    public async Task HostWiredPluginAdmitsImageThroughMountedStoreAndSessionRequestHeaderRoute()
+    {
+        await using var server = ImageServer();
+        var temp = NewTempRoot();
+        var ctx = new Context();
+        try
+        {
+            var (runtime, store, adapter) = CreateHostRuntime(ctx, temp);
+            var agent = new RouteAgent(
+                new AgentOptions { Provider = "opt-prov", Model = "opt-model" },
+                headerProvider: "prov",
+                headerModel: "vision");
+
+            await MountHostWiredPluginAsync(ctx, server, ctx.Extend());
+
+            var result = await ExecuteAsync(runtime, "mcp__srv__shot", agent);
+            var image = AssertImage(result);
+            var stored = await store.ReadImageAsync(image.Attachment);
+            Assert.Equal(Convert.FromBase64String(PixelPngBase64), stored.Data);
+            Assert.Equal(("prov", "vision"), Assert.Single(adapter.Resolved));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+            ForceDelete(temp);
+        }
+    }
+
+    [Fact]
+    public async Task HostWiredPluginFallsBackToAgentOptionsRouteWhenNoRequestHeaderIsLogged()
+    {
+        await using var server = ImageServer();
+        var temp = NewTempRoot();
+        var ctx = new Context();
+        try
+        {
+            var (runtime, store, adapter) = CreateHostRuntime(ctx, temp);
+            var agent = new RouteAgent(new AgentOptions { Provider = "prov", Model = "vision" });
+
+            await MountHostWiredPluginAsync(ctx, server, ctx.Extend());
+
+            var result = await ExecuteAsync(runtime, "mcp__srv__shot", agent);
+            var image = AssertImage(result);
+            Assert.Equal(Convert.FromBase64String(PixelPngBase64), (await store.ReadImageAsync(image.Attachment)).Data);
+            Assert.Equal(("prov", "vision"), Assert.Single(adapter.Resolved));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+            ForceDelete(temp);
+        }
+    }
+
+    [Fact]
+    public async Task HostWiredPluginTreatsPlaceholderAttachmentStoreAsNotMounted()
+    {
+        await using var server = ImageServer();
+        var ctx = new Context();
+        try
+        {
+            _ = new PromptService(ctx, new SystemPromptConfig());
+            var runtime = new ToolRuntime(ctx, new ToolRuntimeConfig());
+            var llm = new LlmRuntime(ctx);
+            _ = llm.RegisterAdapter(["prov"], new RoutedAdapter(imageModel: true));
+            var agent = new RouteAgent(new AgentOptions(), headerProvider: "prov", headerModel: "vision");
+
+            await MountHostWiredPluginAsync(ctx, server, ctx.Extend());
+
+            var result = await ExecuteAsync(runtime, "mcp__srv__shot", agent);
+            Assert.Equal(
+                "[image unavailable: image/png; no attachment store is mounted; raw image data remains available to programmatic callers]",
+                AssertSuccess(result));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task HostWiredPluginDiagnosesImageWhenLlmServiceIsAbsent()
+    {
+        await using var server = ImageServer();
+        var temp = NewTempRoot();
+        var ctx = new Context();
+        try
+        {
+            _ = new PromptService(ctx, new SystemPromptConfig());
+            var runtime = new ToolRuntime(ctx, new ToolRuntimeConfig());
+            _ = LocalAttachmentStore.Install(ctx, new AttachmentLocalConfig { DshHome = temp });
+            var agent = new RouteAgent(new AgentOptions(), headerProvider: "prov", headerModel: "vision");
+
+            await MountHostWiredPluginAsync(ctx, server, ctx.Extend());
+
+            var result = await ExecuteAsync(runtime, "mcp__srv__shot", agent);
+            Assert.Equal(
+                "[image unavailable: image/png; the current model route could not be resolved; raw image data remains available to programmatic callers]",
+                AssertSuccess(result));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+            ForceDelete(temp);
+        }
+    }
+
+    [Fact]
+    public async Task HostWiredPluginReportsModelWithoutImageInputAndDoesNotPersist()
+    {
+        await using var server = ImageServer();
+        var temp = NewTempRoot();
+        var ctx = new Context();
+        try
+        {
+            var (runtime, store, _) = CreateHostRuntime(ctx, temp, imageModel: false);
+            var agent = new RouteAgent(new AgentOptions(), headerProvider: "prov", headerModel: "vision");
+
+            await MountHostWiredPluginAsync(ctx, server, ctx.Extend());
+
+            var result = await ExecuteAsync(runtime, "mcp__srv__shot", agent);
+            Assert.Equal(
+                "[image unavailable: image/png; model \"vision\" does not declare image input; raw image data remains available to programmatic callers]",
+                AssertSuccess(result));
+            Assert.False(Directory.Exists(Path.Join(temp, "attachments", "v1", "objects")));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+            ForceDelete(temp);
+        }
+    }
+
+    [Fact]
+    public async Task ExplicitImageAdmissionWinsOverHostDerivedServices()
+    {
+        await using var server = ImageServer();
+        var temp = NewTempRoot();
+        var ctx = new Context();
+        try
+        {
+            var (runtime, _, _) = CreateHostRuntime(ctx, temp);
+            var savedRef = new ImageAttachmentRef(
+                new AttachmentId("sha256:" + new string('c', 64)),
+                ImageMediaType.Png,
+                1,
+                1,
+                1,
+                "c.png");
+            var saves = 0;
+            var options = new AcpMcpPluginOptions
+            {
+                TransportFactory = _ => new MemoryClientTransport(server.Transport),
+                ImageAdmission = new AcpMcpImageAdmissionServices(
+                    StoreMounted: true,
+                    SaveImages: images =>
+                    {
+                        saves++;
+                        return ValueTask.FromResult<IReadOnlyList<ImageAttachmentRef>>([savedRef]);
+                    },
+                    LlmMounted: true,
+                    ResolveRoute: _ => new AcpAdmissionRoute("prov", "vision"),
+                    ResolveModelInfo: (_, _, _) => ValueTask.FromResult<LlmModelInfo?>(new LlmModelInfo
+                    {
+                        Provider = "prov",
+                        Id = "vision",
+                        Name = "vision",
+                        InputModalities = [ModelModality.Text, ModelModality.Image],
+                    })),
+            };
+            var agent = new RouteAgent(new AgentOptions());
+
+            await MountHostWiredPluginAsync(ctx, server, ctx.Extend(), options);
+
+            var result = await ExecuteAsync(runtime, "mcp__srv__shot", agent);
+            var image = AssertImage(result);
+            Assert.Equal(savedRef, image.Attachment);
+            Assert.Equal(1, saves);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+            ForceDelete(temp);
+        }
+    }
+
+    [Fact]
+    public async Task HostWiredPluginDiagnosesNonAgentExecutionRoute()
+    {
+        await using var server = ImageServer();
+        var temp = NewTempRoot();
+        var ctx = new Context();
+        try
+        {
+            var (runtime, _, _) = CreateHostRuntime(ctx, temp);
+
+            await MountHostWiredPluginAsync(ctx, server, ctx.Extend());
+
+            var result = await ExecuteAsync(runtime, "mcp__srv__shot", new object());
+            Assert.Equal(
+                "[image unavailable: image/png; the current model route could not be resolved; raw image data remains available to programmatic callers]",
+                AssertSuccess(result));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+            ForceDelete(temp);
+        }
+    }
+
     // ── 夹具 ──────────────────────────────────────────────────────────────────
 
     private static (Context Ctx, ToolRuntime Runtime, PromptService Prompts) CreateResourceRuntime()
@@ -516,11 +735,15 @@ public sealed class AcpMcpPluginHostTests
         new() { Content = [new TextContentBlock { Text = text }] };
 
     private static Task<ToolExecutionResult> ExecuteAsync(ToolRuntime runtime, string name) =>
+        ExecuteAsync(runtime, name, null);
+
+    private static Task<ToolExecutionResult> ExecuteAsync(ToolRuntime runtime, string name, object? agent) =>
         runtime.ExecuteAsync(new ToolExecutionInput(
             new ToolCallId("call-1"),
             name,
             new Dictionary<string, object?>(StringComparer.Ordinal),
-            new AbortController().Signal));
+            new AbortController().Signal,
+            Agent: agent));
 
     private static string AssertSuccess(ToolExecutionResult result)
     {
@@ -531,8 +754,205 @@ public sealed class AcpMcpPluginHostTests
             return text.Text;
         }
 
-        Assert.Fail($"expected one text block, got {result.GetType().Name}");
+        Assert.Fail($"expected one text block, got {result}");
         return string.Empty;
+    }
+
+    private static ImageBlock AssertImage(ToolExecutionResult result)
+    {
+        if (result is ToolExecutionResult.Success success)
+        {
+            return Assert.IsType<ImageBlock>(Assert.Single(success.Content));
+        }
+
+        if (result is ToolExecutionResult.Failure failure)
+        {
+            Assert.Fail($"expected image success, tool failed: {failure.Error.Message}");
+        }
+
+        Assert.Fail($"expected success with one image block, got {result}");
+        return null!;
+    }
+
+    private static BridgeServer ImageServer() => new()
+    {
+        Tools = [Tool("shot")],
+        CallHandler = (_, _) => ValueTask.FromResult(new CallToolResult
+        {
+            Content =
+            [
+                new ImageContentBlock
+                {
+                    // SDK 2.5.0 的 Data 是 base64 文本的 UTF-8 字节（不是原始图片字节）。
+                    Data = Encoding.UTF8.GetBytes(PixelPngBase64),
+                    MimeType = "image/png",
+                },
+            ],
+        }),
+    };
+
+    private static string NewTempRoot()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "dsh-acp-mcp-image-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    private static void ForceDelete(string root)
+    {
+        if (!Directory.Exists(root))
+        {
+            return;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        {
+            try
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+            catch (IOException)
+            {
+            }
+        }
+
+        try
+        {
+            Directory.Delete(root, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private static (ToolRuntime Runtime, LocalAttachmentStore Store, RoutedAdapter Adapter) CreateHostRuntime(
+        Context ctx,
+        string tempRoot,
+        bool imageModel = true)
+    {
+        _ = new PromptService(ctx, new SystemPromptConfig());
+        var runtime = new ToolRuntime(ctx, new ToolRuntimeConfig());
+        var store = Assert.IsType<LocalAttachmentStore>(
+            LocalAttachmentStore.Install(ctx, new AttachmentLocalConfig { DshHome = tempRoot }));
+        var llm = new LlmRuntime(ctx);
+        var adapter = new RoutedAdapter(imageModel);
+        _ = llm.RegisterAdapter(["prov"], adapter);
+        return (runtime, store, adapter);
+    }
+
+    private static async Task MountHostWiredPluginAsync(
+        Context ctx,
+        BridgeServer server,
+        Context agentCtx,
+        AcpMcpPluginOptions? options = null)
+    {
+        var wired = AcpCliHost.WireFactory(
+            new AcpProcessHostOptions(
+                McpPluginOptions: options ?? new AcpMcpPluginOptions
+                {
+                    TransportFactory = _ => new MemoryClientTransport(server.Transport),
+                }),
+            ctx,
+            null!);
+        await wired.McpPlugin!(agentCtx, StdioConfig("srv"));
+    }
+
+    private sealed class RoutedAdapter(bool imageModel) : LlmAdapter
+    {
+        public List<(string Provider, string Model)> Resolved { get; } = [];
+
+        public override Task<IReadOnlyList<LlmModelInfo>> ListModelsAsync(string provider) =>
+            Task.FromResult<IReadOnlyList<LlmModelInfo>>(
+            [
+                new LlmModelInfo
+                {
+                    Provider = provider,
+                    Id = "vision",
+                    Name = "vision",
+                    InputModalities = Modalities(),
+                },
+            ]);
+
+        public override Task<LlmResolvedModelInfo> ResolveModelAsync(
+            string provider,
+            string model,
+            CancellationToken signal = default)
+        {
+            Resolved.Add((provider, model));
+            return Task.FromResult(new LlmResolvedModelInfo
+            {
+                Provider = provider,
+                Id = model,
+                Name = model,
+                InputModalities = Modalities(),
+            });
+        }
+
+        public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)
+        {
+            await Task.Yield();
+            yield break;
+        }
+
+        private IReadOnlyList<ModelModality> Modalities() =>
+            imageModel ? [ModelModality.Text, ModelModality.Image] : [ModelModality.Text];
+    }
+
+    private sealed class RouteAgent : IAgent
+    {
+        public RouteAgent(AgentOptions options, string? headerProvider = null, string? headerModel = null)
+        {
+            Id = new SessionId("route-agent");
+            Options = options;
+            Session = Session.Create(Id);
+            if (headerProvider is not null || headerModel is not null)
+            {
+                Session.Append(new RequestHeaderEvent(
+                    new EpochHeader
+                    {
+                        Config = new LlmCallConfig
+                        {
+                            Provider = headerProvider ?? string.Empty,
+                            Model = headerModel ?? string.Empty,
+                        },
+                    },
+                    RequestHeaderReason.Initial));
+            }
+
+            Ctx = new Context();
+        }
+
+        public SessionId Id { get; }
+
+        public AgentOptions Options { get; }
+
+        public Session Session { get; }
+
+        public IInbox Inbox => throw new NotSupportedException("this agent double holds no pending input");
+
+        public AgentStatus Status => AgentStatus.Idle;
+
+        public Context Ctx { get; }
+
+        public void Cancel(AgentCancelCause cause, CancelOptions? options = null) =>
+            throw new NotSupportedException("this agent double never cancels");
+
+        public Task WhenIdleAsync() => Task.CompletedTask;
+
+        public Task<T> RunMaintenanceAsync<T>(Func<CancellationToken, Task<T>> task) =>
+            throw new NotSupportedException("this agent double runs no maintenance task");
+
+        public void Send(UserMessage message, InboxTarget target, bool wakeup) =>
+            throw new NotSupportedException("this agent double sends no message");
+
+        public void Followup(UserMessage message) =>
+            throw new NotSupportedException("this agent double schedules no followup");
+
+        public void Steer(UserMessage message) =>
+            throw new NotSupportedException("this agent double steers no turn");
+
+        public void Inject(UserMessage message) =>
+            throw new NotSupportedException("this agent double injects no context");
     }
 
     private sealed class BridgeServer : IAsyncDisposable

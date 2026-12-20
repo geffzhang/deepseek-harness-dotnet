@@ -274,41 +274,11 @@ public sealed class AcpProcessHost : IAsyncDisposable
 
         return new AcpAdmissionServices(
             true,
-            (images, cancellationToken) => SaveAdmissionImagesAsync(store, images, cancellationToken),
+            (images, cancellationToken) => AcpHostImageAdmission.SaveImagesAsync(store, images, cancellationToken),
             true,
             async (provider, model, cancellationToken) =>
                 await llm.ResolveModelInfoAsync(provider, model, cancellationToken).ConfigureAwait(false));
     }
-
-    /// <summary>把 ACP 已解码图片映射成附件存储入参并提交有序批次。</summary>
-    private static async ValueTask<IReadOnlyList<ImageAttachmentRef>> SaveAdmissionImagesAsync(
-        AttachmentStore store,
-        IReadOnlyList<AcpSavedImage> images,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var inputs = new SaveImageAttachment[images.Count];
-        for (var index = 0; index < images.Count; index += 1)
-        {
-            inputs[index] = new SaveImageAttachment(
-                images[index].Data,
-                ParseMediaType(images[index].MediaType));
-        }
-
-        return await store.SaveImagesAsync(inputs).ConfigureAwait(false);
-    }
-
-    /// <summary>wire <c>mimeType</c> 映射到存储词汇；未知类型按上游错误码拒绝。</summary>
-    private static ImageMediaType ParseMediaType(string wire) => wire switch
-    {
-        "image/png" => ImageMediaType.Png,
-        "image/jpeg" => ImageMediaType.Jpeg,
-        "image/webp" => ImageMediaType.Webp,
-        "image/gif" => ImageMediaType.Gif,
-        _ => throw new AttachmentException(
-            $"Image type {wire} is not accepted by this deployment.",
-            AttachmentErrorCodes.UnsupportedImageType),
-    };
 
     /// <summary>§1077：把持久化后端的点 stat 映射成桥认识的 <see cref="AcpPersistedHeader"/>。</summary>
     /// <param name="persistence">进程上下文里的持久化服务。</param>
@@ -387,6 +357,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="PersistedHeaderList">§1078 <c>session/list</c> 的持久化全量列表接缝；缺席时从上下文取 <c>sessionPersistence</c>，仍缺席则只列内存注册表。</param>
 /// <param name="LoggedRequestHeader">§1079 <c>session/resume</c> 读已落盘请求头的接缝；缺席时读 <c>SessionStore</c> 活会话的 <c>RequestHeader()</c>。</param>
 /// <param name="AdmissionServices">§1093 prompt 图片持久化的附件与模型目录服务；缺席时从上下文取真 <see cref="AttachmentStore"/> 与 <c>llm</c> 服务，仍缺任一则为 <see langword="null"/>。</param>
+/// <param name="McpPluginOptions">§1094 默认 MCP 客户端插件的可选接缝（传输工厂、重连等待、时钟与图片准入）；仅在 <see cref="McpPlugin"/> 缺席、由宿主默认装配真实插件时生效。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
@@ -407,4 +378,5 @@ public sealed record AcpProcessHostOptions(
     Func<string, CancellationToken, Task<AcpPersistedHeader?>>? PersistedHeaderStat = null,
     Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? PersistedHeaderList = null,
     Func<string, EpochHeader?>? LoggedRequestHeader = null,
-    AcpAdmissionServices? AdmissionServices = null);
+    AcpAdmissionServices? AdmissionServices = null,
+    AcpMcpPluginOptions? McpPluginOptions = null);

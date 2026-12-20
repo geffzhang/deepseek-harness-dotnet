@@ -1,7 +1,9 @@
 namespace Dsh.Acp;
 
 using System.Runtime.CompilerServices;
+using Dsh.Ai;
 using Dsh.Cordis;
+using Dsh.Llm;
 using Dsh.Scope;
 using Dsh.Tools;
 using ModelContextProtocol.Client;
@@ -29,7 +31,8 @@ public sealed record AcpMcpPluginOptions
 
     /// <summary>
     /// 工具结果图片准入的宿主服务（上游插件上下文上的 <c>attachments</c>／<c>llm</c>
-    /// 与执行身份路由）；缺席时工具图片按「无附件存储」降级为诊断文本。
+    /// 与执行身份路由）；§1094 起缺席时由挂载端点从 agent 作用域的 <c>attachments</c>／<c>llm</c>
+    /// 服务自动派生，显式给的值优先。
     /// </summary>
     public AcpMcpImageAdmissionServices? ImageAdmission { get; init; }
 }
@@ -103,6 +106,18 @@ public static class AcpMcpPluginHost
         Reserve(owner, config.ServerName);
 
         var effectiveOptions = options ?? new AcpMcpPluginOptions();
+        if (effectiveOptions.ImageAdmission is null)
+        {
+            // §1094：上游 resolveImageAdmission 在工具执行时读 ctx.get('attachments')／ctx.get('llm')；
+            // 本仓在挂载端点从 agent 作用域解析一次真服务快照（作用域继承宿主服务），显式选项优先。
+            effectiveOptions = effectiveOptions with
+            {
+                ImageAdmission = AcpHostImageAdmission.FromServices(
+                    agentCtx.Get<AttachmentStore>(AttachmentStore.ServiceName, strict: false),
+                    agentCtx.Get<LlmRuntime>(LlmRuntime.ServiceName, strict: false)),
+            };
+        }
+
         var state = new StopState();
         var stop = new Lazy<Task>(
             () => StopAsync(owner, config.ServerName, state),
