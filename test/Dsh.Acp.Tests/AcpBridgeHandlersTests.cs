@@ -2171,7 +2171,9 @@ public sealed class AcpBridgeHandlersTests
         var response = await SendAsync(dispatcher, output, "session/close",
             new JsonObject { ["sessionId"] = "sess_missing" });
 
-        Assert.Empty(response["result"]!.AsObject());
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("unknown session: sess_missing",
+            response["error"]!["message"]!.GetValue<string>());
         Assert.Equal(0, flushes);
     }
 
@@ -4070,14 +4072,14 @@ public sealed class AcpBridgeHandlersTests
     }
 
     [Fact]
-    public async Task T224ClosingAnUnknownSessionIsStillAnEmptySuccess()
+    public async Task T224ClosingWithoutSessionIdIsInvalidParams()
     {
         var (dispatcher, output, _) = Make();
 
-        var response = await SendAsync(dispatcher, output, "session/close",
-            new JsonObject { ["sessionId"] = "missing" });
+        var response = await SendAsync(dispatcher, output, "session/close", new JsonObject());
 
-        Assert.Empty(response["result"]!.AsObject());
-        Assert.Null(response["error"]);
+        Assert.Equal(-32602, response["error"]!["code"]!.GetValue<int>());
+        Assert.Equal("sessionId requires a string",
+            response["error"]!["message"]!.GetValue<string>());
     }
 }

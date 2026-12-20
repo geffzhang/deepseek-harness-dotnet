@@ -3,6 +3,7 @@ namespace Dsh.Acp;
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Dsh.AgentLoop;
+using Dsh.Ai;
 using Dsh.Session;
 
 /// <summary>
@@ -52,7 +53,9 @@ public static class AcpBridgeHandlers
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null,
         Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null,
         AcpOutputTail? outputTail = null,
-        Func<bool>? isBridgeDisposed = null)
+        Func<bool>? isBridgeDisposed = null,
+        Func<string, Task>? agentWhenIdle = null,
+        Func<string, Task>? closeSubagentDrainer = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
@@ -60,7 +63,8 @@ public static class AcpBridgeHandlers
             isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
-            persistedHeaderStat, persistedHeaderList, outputTail, isBridgeDisposed);
+            persistedHeaderStat, persistedHeaderList, outputTail, isBridgeDisposed,
+            agentWhenIdle, closeSubagentDrainer);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -93,7 +97,9 @@ public static class AcpBridgeHandlers
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null,
         Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null,
         AcpOutputTail? outputTail = null,
-        Func<bool>? isBridgeDisposed = null)
+        Func<bool>? isBridgeDisposed = null,
+        Func<string, Task>? agentWhenIdle = null,
+        Func<string, Task>? closeSubagentDrainer = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
@@ -102,7 +108,8 @@ public static class AcpBridgeHandlers
             admissionServices, isLiveElsewhere, mcpMounter, personaRenderer, sessionListPageSize,
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
-            persistedHeaderStat, persistedHeaderList, outputTail, isBridgeDisposed);
+            persistedHeaderStat, persistedHeaderList, outputTail, isBridgeDisposed,
+            agentWhenIdle, closeSubagentDrainer);
     }
 
     private static Registration RegisterCore(
@@ -134,7 +141,9 @@ public static class AcpBridgeHandlers
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat,
         Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList,
         AcpOutputTail? outputTail,
-        Func<bool>? isBridgeDisposed)
+        Func<bool>? isBridgeDisposed,
+        Func<string, Task>? agentWhenIdle,
+        Func<string, Task>? closeSubagentDrainer)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -174,6 +183,8 @@ public static class AcpBridgeHandlers
             PersonaRenderer = personaRenderer,
             SessionUpdateSink = sessionUpdateSink,
             AgentIdle = agentIdle,
+            AgentWhenIdle = agentWhenIdle,
+            CloseSubagentDrainer = closeSubagentDrainer,
             SettleDrainer = settleDrainer,
             ModelControlFactory = modelControlFactory,
             CancelAutonomousWork = cancelAutonomousWork,
@@ -579,25 +590,33 @@ public static class AcpBridgeHandlers
         table.OnRequest("session/close", async (parameters, _) =>
         {
             var sessionId = RequireString(parameters, "sessionId");
+            // §1101：上游 closeSession 先 requireSession(sessionId)：只认桥表里的活跃记录，
+            // 未知/已关闭的会话按 invalidParams 拒绝，不去碰 flush。
+            if (!registry.Contains(sessionId))
+            {
+                throw AcpProtocolError.InvalidParams($"unknown session: {sessionId}");
+            }
+
             var closingOwned = ownedSessions.TryGetValue(sessionId, out var registered)
                 ? registered
                 : null;
-            // §1081：已绑接缝的会话模块走上游 close 编排（closing 置位、保存选择、取消并等退场、
-            // 协调器 flush 后释放句柄与桥表记录）；薄入口仍走桥的旧编排。
-            if (closingOwned is not null && closingOwned.IsLifecycleBound)
-            {
-                await closingOwned.CloseAsync("session close").ConfigureAwait(false);
-                return (JsonNode?)new JsonObject();
-            }
-
-            // §1080：上游 close() 一进入就同步置 closing；本仓 close 编排仍在桥里，
-            // 起点先让会话模块的 assertActive 生效（配置读写据此按 session is closing 拒绝）。
-            closingOwned?.MarkClosing();
-            var control = modelControlFactory?.Invoke(sessionId);
-            if (control is not null) selections.Save(sessionId, control.Snapshot());
-            await cancellations.CancelAndWaitAsync(sessionId).ConfigureAwait(false);
             try
             {
+                // §1081：已绑接缝的会话模块走上游 close 编排（closing 置位、保存选择、取消并等退场、
+                // 四段 teardown 失败聚合，再由协调器 flush 后释放句柄与桥表记录）；薄入口仍走桥的旧编排。
+                if (closingOwned is not null && closingOwned.IsLifecycleBound)
+                {
+                    await closingOwned.CloseAsync("session close").ConfigureAwait(false);
+                    return (JsonNode?)new JsonObject();
+                }
+
+                // §1080：上游 close() 一进入就同步置 closing；本仓 close 编排仍在桥里，
+                // 起点先让会话模块的 assertActive 生效（配置读写据此按 session is closing 拒绝）。
+                closingOwned?.MarkClosing();
+                var control = modelControlFactory?.Invoke(sessionId);
+                if (control is not null) selections.Save(sessionId, control.Snapshot());
+                await cancellations.CancelAndWaitAsync(sessionId).ConfigureAwait(false);
+
                 // §1074：上游 AcpSession.close 在 flush 之后 disposeAgent()；本仓把会话模块的
                 // 代理句柄释放挂在同一段 close 编排里（flush 失败也照样释放，与上游同因）。
                 await closings.CloseAsync(sessionId, async id =>
@@ -611,6 +630,16 @@ public static class AcpBridgeHandlers
                         await DisposeOwnedAsync(ownedSessions, id).ConfigureAwait(false);
                     }
                 }).ConfigureAwait(false);
+            }
+            catch (AcpRequestException)
+            {
+                // 协调器已按 `session close failed: <errorChain>` 包好；不重复包装。
+                throw;
+            }
+            catch (Exception error)
+            {
+                throw AcpProtocolError.Internal(
+                    $"session close failed: {HarnessErrors.RenderChain(error)}");
             }
             finally
             {

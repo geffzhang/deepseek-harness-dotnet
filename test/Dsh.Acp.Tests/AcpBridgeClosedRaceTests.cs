@@ -174,7 +174,7 @@ public sealed class AcpBridgeClosedRaceTests
                 }));
 
             Assert.Equal(AcpProtocolError.InternalErrorCode, error.Code);
-            Assert.Equal("session close failed: closed race flush failed", error.Message);
+            Assert.Equal("session close failed: ACP session persistence flush failed: closed race flush failed", error.Message);
             Assert.Equal(1, Volatile.Read(ref flushes));
             Assert.Null(agents.Get(new SessionId("sess_000001")));
             Assert.Empty(registry.ActiveSessionIds());

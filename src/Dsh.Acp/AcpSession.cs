@@ -349,9 +349,9 @@ public sealed class AcpSession
 
     /// <summary>
     /// 上游 <c>close(detail)</c>：同一会话的 teardown 合并成一次——立即置 closing，
-    /// 先保存选择快照，再取消在途 prompt 并等它退场，随后按桥协调器 flush 耐久面、
-    /// 释放代理句柄并把会话模块移出桥表；flush 失败仍释放句柄并交桥按
-    /// <c>session close failed</c> 报告。
+    /// 先保存选择快照并取消在途 prompt／自主工作，再按上游四段依次排空活动
+    /// （在途退场＋代理 whenIdle＋输出尾）、排空子代理、flush 耐久面、释放代理句柄；
+    /// 任一段失败都不短路后续段，最后按「1 条原样抛、多条聚合」上报并移出桥表。
     /// </summary>
     /// <param name="detail">取消在途 prompt 的细节（与上游入参同名同位）。</param>
     /// <returns>共享的 quiescent teardown 任务；重复调用返回同一个任务。</returns>
@@ -371,23 +371,79 @@ public sealed class AcpSession
     {
         _ = detail;
         lifecycle.SaveSelection?.Invoke(SessionId);
-        await lifecycle.Cancellations.CancelAndWaitAsync(SessionId).ConfigureAwait(false);
+        // §1101：上游 close 先在同步段 cancelPrompt(detail)（本仓为取消令牌），
+        // 没有在途 prompt 或消息还没过准入入队时还要 agent.cancel({ kind: 'user' })。
+        var queued = lifecycle.CancelCompletions.IsMessageQueued(SessionId);
+        var cancelledActive = lifecycle.Cancellations.TryCancel(SessionId);
+        if (!cancelledActive || !queued)
+        {
+            lifecycle.CancelAutonomousWork?.Invoke(SessionId);
+        }
         try
         {
             async Task FlushAndDisposeAsync(string id)
             {
+                var failures = new List<Exception>();
+                // ① 活动排空：等在途 prompt 退场、代理 whenIdle、输出尾排空；失败只记账。
                 try
                 {
-                    if (lifecycle.CloseFlusher is not null)
+                    await lifecycle.Cancellations.CancelAndWaitAsync(id).ConfigureAwait(false);
+                    if (lifecycle.AgentWhenIdle is not null)
+                    {
+                        await lifecycle.AgentWhenIdle(id).ConfigureAwait(false);
+                    }
+                    await DrainUpdatesAsync().ConfigureAwait(false);
+                }
+                catch (Exception error)
+                {
+                    failures.Add(AcpTeardownFailures.StageFailure(
+                        AcpTeardownFailures.ActivityDrainFailurePrefix, error));
+                }
+
+                // ② 子代理森林排空；失败记 `subagent teardown failed`，不阻断后面两段。
+                if (lifecycle.CloseSubagentDrainer is not null)
+                {
+                    try
+                    {
+                        await lifecycle.CloseSubagentDrainer(id).ConfigureAwait(false);
+                    }
+                    catch (Exception error)
+                    {
+                        failures.Add(AcpTeardownFailures.StageFailure(
+                            AcpTeardownFailures.SubagentDrainFailurePrefix, error));
+                    }
+                }
+
+                // ③ 持久化 flush；失败记 `ACP session persistence flush failed`。
+                if (lifecycle.CloseFlusher is not null)
+                {
+                    try
                     {
                         await lifecycle.CloseFlusher(id).ConfigureAwait(false);
                     }
+                    catch (Exception error)
+                    {
+                        failures.Add(AcpTeardownFailures.StageFailure(
+                            AcpTeardownFailures.PersistenceFlushFailurePrefix, error));
+                    }
+                }
+
+                // ④ 释放代理句柄；失败保留原始异常（上游 failures.push(error)）。
+                try
+                {
+                    await DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception error)
+                {
+                    failures.Add(error);
                 }
                 finally
                 {
                     lifecycle.ReleaseOwned?.Invoke(id);
-                    await DisposeAsync().ConfigureAwait(false);
                 }
+
+                var combined = AcpTeardownFailures.CombineFailures(failures);
+                if (combined is not null) throw combined;
             }
 
             if (lifecycle.Closings is { } closings)

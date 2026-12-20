@@ -135,7 +135,7 @@ public sealed class AcpResumeCwdVerificationTests
                 }));
 
             Assert.Equal(AcpProtocolError.InternalErrorCode, error.Code);
-            Assert.Equal("session close failed: mismatch flush failed", error.Message);
+            Assert.Equal("session close failed: ACP session persistence flush failed: mismatch flush failed", error.Message);
             Assert.Null(agents.Get(new SessionId(sessionId)));
             Assert.False(registry.Contains(sessionId));
             Assert.True(registry.IsPersisted(sessionId));

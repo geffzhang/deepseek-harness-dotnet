@@ -1,6 +1,7 @@
 namespace Dsh.Acp;
 
 using System.Collections.Concurrent;
+using Dsh.Ai;
 
 /// <summary>
 /// 同一会话的 close 操作合并成一次 drain；drain 期间会话仍可见但视为 closing。
@@ -40,7 +41,11 @@ public sealed class AcpCloseCoordinator(AcpSessionRegistry registry)
         _closing.TryRemove(sessionId, out _);
         if (failure is not null)
         {
-            throw AcpProtocolError.Internal($"session close failed: {failure.Message}");
+            // §1101：上游 closeSession 对 record.close 的失败包成
+            // `session close failed: ${errorChain(error)}`；用完整因果链渲染，
+            // 阶段包装的 cause 与聚合成员都保留（单条原始消息仍原样呈现）。
+            throw AcpProtocolError.Internal(
+                $"session close failed: {HarnessErrors.RenderChain(failure)}");
         }
     }
 }

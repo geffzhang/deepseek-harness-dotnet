@@ -56,8 +56,20 @@ public sealed class AcpSessionLifecycle
     /// <summary>prompt 响应之外的 <c>session/update</c> 帧出口（助手文本与用量）。</summary>
     public Action<string, JsonObject>? SessionUpdateSink { get; init; }
 
-    /// <summary>取消瞬间代理是否已 idle（上游 <c>cancelStartedIdle</c>）。</summary>
+    /// <summary>cancel 瞬间代理是否已 idle（上游 <c>cancelStartedIdle</c>）。</summary>
     public Func<string, bool>? AgentIdle { get; init; }
+
+    /// <summary>
+    /// §1101：close 活动排空阶段等待代理回到 idle（上游 <c>close</c> 的 <c>this.agent.whenIdle()</c>）；
+    /// 缺席时跳过（薄入口无代理可观察）。
+    /// </summary>
+    public Func<string, Task>? AgentWhenIdle { get; init; }
+
+    /// <summary>
+    /// §1101：close 子代理排空阶段（上游 <c>subagents?.drainDescendants([this.agent])</c>）；
+    /// 缺席时跳过（未装 subagents 服务）。
+    /// </summary>
+    public Func<string, Task>? CloseSubagentDrainer { get; init; }
 
     /// <summary>结算前 join 子代理并排空输出尾的接缝；缺席时跳过。</summary>
     public Func<string, Task>? SettleDrainer { get; init; }

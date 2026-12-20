@@ -524,7 +524,7 @@ public sealed class AcpConfigDiscoveryRollbackTests
                     });
                 Assert.Equal(-32603, failed["error"]!["code"]!.GetValue<int>());
                 Assert.Equal(
-                    "session close failed: resume flush failed",
+                    "session close failed: ACP session persistence flush failed: resume flush failed",
                     failed["error"]!["message"]!.GetValue<string>());
                 var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
                 Assert.Null(agents.Get(new SessionId("sess_000001")));

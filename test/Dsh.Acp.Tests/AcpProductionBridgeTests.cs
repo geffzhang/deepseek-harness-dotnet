@@ -483,14 +483,77 @@ public sealed class AcpProductionBridgeTests
 
     // ---- 夹具 ----
 
+    /// <summary>
+    /// §1101：生产装配把 <c>agent.whenIdle()</c> 与 <c>subagents.drainDescendants([agent])</c>
+    /// 接进会话 close——关闭已登记会话先等待代理空闲、再按单会话排空后代、最后释放句柄，
+    /// 三段顺序与上游四段 teardown 的 ①→②→④ 一致（③持久化 flush 未注入时跳过）。
+    /// </summary>
+    [Fact]
+    public async Task RuntimeCloseWaitsAgentIdleThenDrainsDescendantsBeforeDispose()
+    {
+        var input = new FakeRpcInput();
+        var output = new FakeRpcOutput();
+        var ctx = new Context();
+        var ownerCtx = new Context();
+        var agents = new AgentRegistry(ownerCtx);
+        var order = new List<string>();
+        var created = new Dictionary<string, IAgent>(StringComparer.Ordinal);
+        _ = agents.SetFactory(new InlineAgentFactory(options =>
+        {
+            var agent = new MinimalAgent(options.SessionId, () => order.Add("idle"));
+            created[options.SessionId.ToString()] = agent;
+            return new AgentHandle(agent, () =>
+            {
+                order.Add("dispose");
+                return Task.CompletedTask;
+            });
+        }));
+        using var runtime = new AcpBridgeRuntime(
+            ctx,
+            input,
+            output,
+            (_, _) => { },
+            _ => null,
+            id => created.TryGetValue(id.ToString(), out var agent) ? agent : null,
+            drainDescendants: parents =>
+            {
+                order.Add("drain:" + string.Join(",", parents.Select(parent => parent.Id)));
+                return Task.CompletedTask;
+            },
+            agentCreator: async (sessionId, cwd, options, servers, selection, cancellationToken) =>
+                await AcpSession.CreateAsync(
+                    ownerCtx, agents, sessionId, cwd, options, servers,
+                    selection: selection, cancellationToken: cancellationToken).ConfigureAwait(false));
+
+        input.Feed("""
+            {"jsonrpc":"2.0","id":"n1","method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}
+            """);
+        await runtime.Host.DrainAsync();
+        var sessionId = Assert.Single(runtime.Host.Sessions.ActiveSessionIds());
+
+        input.Feed("""
+            {"jsonrpc":"2.0","id":"c1","method":"session/close","params":{"sessionId":"PLACEHOLDER"}}
+            """.Replace("PLACEHOLDER", sessionId));
+        await runtime.Host.DrainAsync();
+
+        Assert.Equal(["idle", "drain:" + sessionId, "dispose"], order);
+        Assert.False(runtime.Host.Sessions.Contains(sessionId));
+        await runtime.DisposeAsync();
+        await ctx.Fiber.DisposeAsync();
+        await ownerCtx.Fiber.DisposeAsync();
+    }
+
     private sealed class FakeRpcInput : IJsonRpcInput
     {
         // 事件声明由桥订阅；本判据只经 Context 投递 session/event，不写 stdio 字节。
-#pragma warning disable CS0067 // 事件从不在本类内触发（契约要求声明，桥接管订阅）
         public event Action<ReadOnlyMemory<byte>>? Data;
+#pragma warning disable CS0067 // 事件由桥订阅；本夹具只经 Feed 注入字节
         public event Action<Exception>? Error;
         public event Action? End;
 #pragma warning restore CS0067
+
+        /// <summary>§1101：向桥喂一条入站 JSON-RPC 行。</summary>
+        public void Feed(string line) => Data?.Invoke(Encoding.UTF8.GetBytes(line + "\n"));
     }
 
     private sealed class FakeRpcOutput : IJsonRpcOutput

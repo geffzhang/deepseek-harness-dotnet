@@ -622,6 +622,38 @@ public sealed class AcpSessionTests
         ["prompt"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }),
     };
 
+    private static JsonObject ImagePromptParams(string sessionId) => new()
+    {
+        ["sessionId"] = sessionId,
+        ["prompt"] = new JsonArray(new JsonObject
+        {
+            ["type"] = "image",
+            ["data"] = "AQ==",
+            ["mimeType"] = "image/png",
+        }),
+    };
+
+    private static async Task<(AcpSession Session, AcpSessionRegistry Registry, List<string> Order, List<string> Released)>
+        CreateClosableSessionAsync(
+            Context ctx,
+            AgentRegistry agents,
+            Func<CreateAgentOptions, AgentHandle>? handleFactory = null)
+    {
+        var cwd = Path.GetTempPath();
+        var registry = new AcpSessionRegistry();
+        var sessionId = registry.Create(cwd);
+        var order = new List<string>();
+        var released = new List<string>();
+        _ = agents.SetFactory(new InlineAgentFactory(handleFactory ?? (options =>
+            new AgentHandle(new MinimalAgent(options.SessionId), () =>
+            {
+                order.Add("dispose");
+                return Task.CompletedTask;
+            }))));
+        var session = await AcpSession.CreateAsync(ctx, agents, sessionId, cwd, null, []);
+        return (session, registry, order, released);
+    }
+
     private static AcpSessionLifecycle NewLifecycle(
         AcpPromptExecutor? promptExecutor = null,
         Action<string, JsonObject>? sink = null,
@@ -631,8 +663,14 @@ public sealed class AcpSessionTests
         AcpCloseCoordinator? closings = null,
         Func<string, bool>? isRegistered = null,
         Action<string>? saveSelection = null,
-        Action<string>? releaseOwned = null) => new()
+        Action<string>? releaseOwned = null,
+        Func<string, Task>? agentWhenIdle = null,
+        Func<string, Task>? closeSubagentDrainer = null,
+        bool imagePromptEnabled = false,
+        AcpAdmissionServices? admissionServices = null) => new()
     {
+        ImagePromptEnabled = imagePromptEnabled,
+        AdmissionServices = admissionServices,
         Cancellations = new AcpPromptCancellation(),
         PromptErrors = new AcpPromptErrorRegistry(),
         CancelCompletions = new AcpCancelCompletionRegistry(),
@@ -643,6 +681,8 @@ public sealed class AcpSessionTests
         CancelAutonomousWork = cancelAutonomous,
         CloseFlusher = closeFlusher,
         AgentIdle = agentIdle,
+        AgentWhenIdle = agentWhenIdle,
+        CloseSubagentDrainer = closeSubagentDrainer,
         Closings = closings,
         IsRegistered = isRegistered,
         SaveSelection = saveSelection,
@@ -949,7 +989,7 @@ public sealed class AcpSessionTests
             var error = await Assert.ThrowsAsync<AcpRequestException>(
                 () => session.CloseAsync("session close"));
             Assert.Equal(AcpProtocolError.InternalErrorCode, error.Code);
-            Assert.Equal("session close failed: boom", error.Message);
+            Assert.Equal("session close failed: ACP session persistence flush failed: boom", error.Message);
             Assert.Equal(new[] { sessionId }, released);
             Assert.Null(agents.Get(new SessionId(sessionId)));
             Assert.False(registry.Contains(sessionId));
@@ -1271,5 +1311,338 @@ public sealed class AcpSessionTests
 
         Assert.NotNull(result);
         Assert.Equal(new[] { cts.Token }, resumerTokens);
+    }
+
+    /// <summary>
+    /// §1101：上游 <c>AcpSession.close</c> 的四段 teardown 逐段收集失败、不短路——
+    /// 活动排空（cancelPrompt/whenIdle/输出尾）、子代理排空、持久化 flush、释放句柄；
+    /// 全部失败时按阶段顺序聚合成一条 <c>ACP session teardown failed: …</c>，每段带自己的
+    /// 前缀（句柄释放保留原始错误、不加前缀），句柄仍被释放、桥表记录仍被移出。
+    /// </summary>
+    [Fact]
+    public async Task CloseAggregatesAllFourTeardownStageFailuresInOrder()
+    {
+        var ctx = new Context();
+        try
+        {
+            var agents = new AgentRegistry(ctx);
+            var disposeError = new IOException("dispose boom");
+            var disposed = 0;
+            var order = new List<string>();
+            var released = new List<string>();
+            _ = agents.SetFactory(new InlineAgentFactory(options => new AgentHandle(
+                new MinimalAgent(options.SessionId),
+                () =>
+                {
+                    order.Add("dispose");
+                    disposed++;
+                    return Task.FromException(disposeError);
+                })));
+            var cwd = Path.GetTempPath();
+            var registry = new AcpSessionRegistry();
+            var sessionId = registry.Create(cwd);
+            var session = await AcpSession.CreateAsync(ctx, agents, sessionId, cwd, null, []);
+            session.BindLifecycle(NewLifecycle(
+                cancelAutonomous: _ => order.Add("autonomous"),
+                agentWhenIdle: _ =>
+                {
+                    order.Add("activity");
+                    return Task.FromException(new InvalidOperationException("idle boom"));
+                },
+                closeSubagentDrainer: _ =>
+                {
+                    order.Add("subagent");
+                    return Task.FromException(new InvalidOperationException("sub boom"));
+                },
+                closeFlusher: _ =>
+                {
+                    order.Add("flush");
+                    return Task.FromException(new InvalidOperationException("flush boom"));
+                },
+                isRegistered: registry.Contains,
+                releaseOwned: id =>
+                {
+                    order.Add("release");
+                    released.Add(id);
+                }));
+
+            var error = await Assert.ThrowsAsync<AggregateException>(
+                () => session.CloseAsync("session close"));
+
+            Assert.Equal(4, error.InnerExceptions.Count);
+            var activity = Assert.IsType<InvalidOperationException>(error.InnerExceptions[0]);
+            Assert.Equal(AcpTeardownFailures.ActivityDrainFailurePrefix, activity.Message);
+            Assert.Equal("idle boom", activity.InnerException!.Message);
+            var subagent = Assert.IsType<InvalidOperationException>(error.InnerExceptions[1]);
+            Assert.Equal(AcpTeardownFailures.SubagentDrainFailurePrefix, subagent.Message);
+            Assert.Equal("sub boom", subagent.InnerException!.Message);
+            var flush = Assert.IsType<InvalidOperationException>(error.InnerExceptions[2]);
+            Assert.Equal(AcpTeardownFailures.PersistenceFlushFailurePrefix, flush.Message);
+            Assert.Equal("flush boom", flush.InnerException!.Message);
+            Assert.Same(disposeError, error.InnerExceptions[3]);
+            Assert.StartsWith(
+                "ACP session teardown failed: "
+                + "ACP session activity drain failed: idle boom; "
+                + "subagent teardown failed: sub boom; "
+                + "ACP session persistence flush failed: flush boom; "
+                + "dispose boom",
+                error.Message);
+            Assert.Equal(
+                ["autonomous", "activity", "subagent", "flush", "dispose", "release"],
+                order);
+            Assert.Equal([session.SessionId], released);
+            Assert.Equal(1, disposed);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1101：只有一段失败时不聚合——上游 <c>throw failures[0]</c> 原样抛出，
+    /// 本仓保留该阶段的 <see cref="InvalidOperationException"/>（消息为前缀、cause 在 inner）。
+    /// </summary>
+    [Fact]
+    public async Task CloseSingleTeardownFailureIsRethrownVerbatim()
+    {
+        var ctx = new Context();
+        try
+        {
+            var agents = new AgentRegistry(ctx);
+            var (session, _, order, released) = await CreateClosableSessionAsync(ctx, agents);
+            session.BindLifecycle(NewLifecycle(
+                closeFlusher: _ => Task.FromException(new IOException("flush boom")),
+                releaseOwned: id =>
+                {
+                    order.Add("release");
+                    released.Add(id);
+                }));
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => session.CloseAsync("session close"));
+
+            Assert.Equal(AcpTeardownFailures.PersistenceFlushFailurePrefix, error.Message);
+            var cause = Assert.IsType<IOException>(error.InnerException);
+            Assert.Equal("flush boom", cause.Message);
+            Assert.Equal(["dispose", "release"], order);
+            Assert.Equal([session.SessionId], released);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1101：没有在途 prompt 时 <c>close</c> 除取消信号外还触发自主工作取消
+    /// （上游 <c>inflight === undefined || !inflight.messageQueued → agent.cancel({ kind: 'user' })</c>）。
+    /// </summary>
+    [Fact]
+    public async Task CloseWithoutPromptTriggersAutonomousWorkCancellation()
+    {
+        var ctx = new Context();
+        try
+        {
+            var agents = new AgentRegistry(ctx);
+            var (session, _, order, released) = await CreateClosableSessionAsync(ctx, agents);
+            session.BindLifecycle(NewLifecycle(
+                cancelAutonomous: _ => order.Add("autonomous"),
+                releaseOwned: id =>
+                {
+                    order.Add("release");
+                    released.Add(id);
+                }));
+
+            await session.CloseAsync("session close");
+
+            Assert.Equal(["autonomous", "dispose", "release"], order);
+            Assert.Equal([session.SessionId], released);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1101：在途 prompt 的消息已经过准入入队时，关闭只取消信号、不再调用自主工作取消
+    /// （上游 <c>inflight.messageQueued</c> 为真时该分支被跳过）。
+    /// </summary>
+    [Fact]
+    public async Task CloseWithQueuedInFlightPromptSkipsAutonomousWorkCancellation()
+    {
+        var ctx = new Context();
+        try
+        {
+            var agents = new AgentRegistry(ctx);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var (session, _, order, _) = await CreateClosableSessionAsync(ctx, agents);
+            var autonomous = new List<string>();
+            session.BindLifecycle(NewLifecycle(
+                promptExecutor: async (_, _, token) =>
+                {
+                    started.TrySetResult();
+                    try
+                    {
+                        await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return new AcpPromptResult("cancelled");
+                    }
+                    return new AcpPromptResult("end_turn");
+                },
+                cancelAutonomous: autonomous.Add));
+
+            var prompt = session.PromptAsync(PromptParams(session.SessionId, "hang"), CancellationToken.None);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await session.CloseAsync("session close");
+
+            Assert.Equal("cancelled", await prompt.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Empty(autonomous);
+            Assert.Equal(["dispose"], order);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1101：在途 prompt 尚停在准入、消息还没入队时，关闭仍要触发自主工作取消
+    /// （上游 <c>inflight !== undefined</c> 但 <c>!inflight.messageQueued</c> 仍走
+    /// <c>agent.cancel({ kind: 'user' })</c>）；取消信号让准入中的等待按取消退场。
+    /// </summary>
+    [Fact]
+    public async Task CloseWithPromptBeforeMessageQueuedTriggersAutonomousWorkCancellation()
+    {
+        var ctx = new Context();
+        try
+        {
+            var agents = new AgentRegistry(ctx);
+            var admissionStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var services = new AcpAdmissionServices(
+                true,
+                (_, _) => throw new NotSupportedException("this fixture never reaches image persistence"),
+                true,
+                async (_, _, token) =>
+                {
+                    admissionStarted.TrySetResult();
+                    await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+                    return (LlmModelInfo?)null;
+                });
+            var (session, _, order, _) = await CreateClosableSessionAsync(ctx, agents);
+            session.BindModelControl(
+                new AcpModelControl(
+                    SingleRouteCatalog(),
+                    new ModelSelection { Provider = "mock", Model = "mock" }));
+            var autonomous = new List<string>();
+            session.BindLifecycle(NewLifecycle(
+                promptExecutor: (_, _, _) => Task.FromResult(new AcpPromptResult("end_turn")),
+                cancelAutonomous: autonomous.Add,
+                imagePromptEnabled: true,
+                admissionServices: services));
+
+            var prompt = session.PromptAsync(ImagePromptParams(session.SessionId), CancellationToken.None);
+            await admissionStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await session.CloseAsync("session close");
+
+            await Assert.ThrowsAsync<AcpRequestException>(
+                () => prompt.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal([session.SessionId], autonomous);
+            Assert.Equal(["dispose"], order);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1101：<c>session/close</c> handler 把已绑接缝会话的四段 teardown 聚合失败原样交回
+    /// （协调器只加一次 <c>session close failed: </c>，handler 不重复包），且桥表记录在
+    /// <c>finally</c> 收口、阶段顺序与原始 dispose 错误保留。
+    /// </summary>
+    [Fact]
+    public async Task CloseHandlerWrapsTeardownAggregateOnceAndReleasesSession()
+    {
+        var ownerCtx = new Context();
+        try
+        {
+            var agents = new AgentRegistry(ownerCtx);
+            var disposeError = new IOException("dispose boom");
+            var order = new List<string>();
+            var closing = false;
+            var flushes = 0;
+            string? createdId = null;
+            _ = agents.SetFactory(new InlineAgentFactory(options => new AgentHandle(
+                new MinimalAgent(options.SessionId),
+                () =>
+                {
+                    order.Add("dispose");
+                    return Task.FromException(disposeError);
+                })));
+            var table = new AcpHandlerTable();
+            var registry = new AcpSessionRegistry();
+            AcpBridgeHandlers.Register(
+                table,
+                registry,
+                closeFlusher: _ =>
+                {
+                    if (!closing) return Task.CompletedTask;
+                    flushes++;
+                    order.Add("flush");
+                    return Task.FromException(new InvalidOperationException("flush boom"));
+                },
+                agentCreator: async (sessionId, cwd, options, servers, selection, cancellationToken) =>
+                {
+                    createdId = sessionId;
+                    return await AcpSession.CreateAsync(
+                        ownerCtx, agents, sessionId, cwd, options, servers,
+                        selection: selection, cancellationToken: cancellationToken).ConfigureAwait(false);
+                },
+                agentWhenIdle: _ =>
+                {
+                    order.Add("activity");
+                    return Task.FromException(new InvalidOperationException("idle boom"));
+                },
+                closeSubagentDrainer: _ =>
+                {
+                    order.Add("subagent");
+                    return Task.FromException(new InvalidOperationException("sub boom"));
+                });
+
+            _ = await table.DispatchAsync("session/new", new JsonObject
+            {
+                ["cwd"] = Path.GetTempPath(),
+                ["mcpServers"] = new JsonArray(),
+            }, CancellationToken.None);
+            Assert.NotNull(createdId);
+            closing = true;
+
+            var error = await Assert.ThrowsAsync<AcpRequestException>(
+                () => table.DispatchAsync("session/close", new JsonObject
+                {
+                    ["sessionId"] = createdId,
+                }, CancellationToken.None));
+
+            Assert.Equal(AcpProtocolError.InternalErrorCode, error.Code);
+            Assert.StartsWith(
+                "session close failed: ACP session teardown failed: "
+                + "ACP session activity drain failed: idle boom; "
+                + "subagent teardown failed: sub boom; "
+                + "ACP session persistence flush failed: flush boom; "
+                + "dispose boom",
+                error.Message);
+            Assert.Equal(1, error.Message.Split("session close failed:").Length - 1);
+            Assert.Equal(["activity", "subagent", "flush", "dispose"], order);
+            Assert.Equal(1, flushes);
+            Assert.False(registry.Contains(createdId!));
+        }
+        finally
+        {
+            await ownerCtx.Fiber.DisposeAsync();
+        }
     }
 }

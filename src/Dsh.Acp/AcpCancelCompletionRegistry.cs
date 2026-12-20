@@ -155,6 +155,21 @@ public sealed class AcpCancelCompletionRegistry
     }
 
     /// <summary>
+    /// §1101：当前在途消息是否已经过准入并入队（上游 <c>inflight.messageQueued</c>）。
+    /// close 据此决定是否还要 <c>agent.cancel({ kind: 'user' })</c>。
+    /// </summary>
+    public bool IsMessageQueued(string sessionId)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        if (!_entries.TryGetValue(sessionId, out var entry))
+        {
+            return false;
+        }
+
+        lock (entry.Gate) return entry.MessageQueued;
+    }
+
+    /// <summary>
     /// 上游 <c>isCancelled()</c>：准入令牌是否已经 abort（取消已发出，但代理未必已回 idle）。
     /// 与 <see cref="IsCompleted"/> 分开——取消发出不等于 cancellationDone 完成。
     /// </summary>
