@@ -59,13 +59,13 @@ public sealed class AcpTurnOverrideTests
                         Name = "Mock",
                     },
                 }),
-            selection => new ValueTask<LlmCallConfig>(new LlmCallConfig
+            (selection, _) => new ValueTask<LlmCallConfig>(new LlmCallConfig
             {
                 Provider = selection.Provider,
                 Model = selection.Model,
                 ReasoningEffort = selection.ReasoningEffort,
             }),
-            (provider, model) => new ValueTask<LlmResolvedModelInfo>(
+            (provider, model, _) => new ValueTask<LlmResolvedModelInfo>(
                 new LlmResolvedModelInfo
                 {
                     Provider = provider,

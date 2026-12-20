@@ -497,12 +497,14 @@ public sealed class AcpSession
     /// <summary>
     /// 上游 <c>configOptions(signal)</c>：先过 closing 门，再投影当前全部标准配置选项。
     /// </summary>
+    /// <param name="cancellationToken">可选请求取消（透传给控制器的目录与精确模型查询）。</param>
     /// <returns>model 选项，以及精确路由声明了推理强度时的 reasoning 选项。</returns>
     /// <exception cref="AcpRequestException">会话已进入关闭（<c>-32602</c> <c>session is closing</c>）。</exception>
-    public ValueTask<IReadOnlyList<AcpConfigOption>> ConfigOptionsAsync()
+    public ValueTask<IReadOnlyList<AcpConfigOption>> ConfigOptionsAsync(
+        CancellationToken cancellationToken = default)
     {
         AssertActive();
-        return RequireModelControl().OptionsAsync();
+        return RequireModelControl().OptionsAsync(cancellationToken);
     }
 
     /// <summary>
@@ -511,14 +513,16 @@ public sealed class AcpSession
     /// </summary>
     /// <param name="configId">已广告的标准选项 id。</param>
     /// <param name="value">不透明选择值。</param>
+    /// <param name="cancellationToken">可选请求取消（透传给控制器的目录与精确模型查询）。</param>
     /// <returns>变更后的全部标准选项。</returns>
     /// <exception cref="AcpRequestException">会话已进入关闭（<c>-32602</c> <c>session is closing</c>）。</exception>
     /// <exception cref="AcpModelConfigException">值类型、路由、选项 id 或 effort 不合法。</exception>
-    public ValueTask<IReadOnlyList<AcpConfigOption>> SetConfigAsync(string configId, object? value)
+    public ValueTask<IReadOnlyList<AcpConfigOption>> SetConfigAsync(
+        string configId, object? value, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(configId);
         AssertActive();
-        return RequireModelControl().SetAsync(configId, value);
+        return RequireModelControl().SetAsync(configId, value, cancellationToken);
     }
 
     /// <summary>

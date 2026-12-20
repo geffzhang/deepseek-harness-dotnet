@@ -2,6 +2,8 @@ namespace Dsh.Acp.Tests;
 
 using Dsh.AgentLoop;
 using Dsh.Ai;
+using Dsh.Cordis;
+using Dsh.Llm;
 
 /// <summary>
 /// ACP 标准配置选项的静态投影（上游
@@ -22,8 +24,9 @@ using Dsh.Ai;
 /// <para>
 /// <b>⚠️ 形状差按 §198 改钉等价后果、不新增号：</b> 本仓 <c>LlmRuntime</c> 是
 /// <c>sealed</c>、上游 spec 用 <c>Partial&lt;LlmRuntime&gt;</c> 替身 ⇒ 本片收成
-/// 委托记录，返回值仍是 <c>Dsh.Ai</c> 真类型；上游 <c>Promise.all</c> 并发与
-/// <c>signal</c> 未落，判据只钉「每个 provider 都被精确查询、组顺序按目录顺序」。
+/// 委托记录，返回值仍是 <c>Dsh.Ai</c> 真类型；§1095 起委托把可选 <c>signal</c>
+/// 透传到 <c>resolveCallConfig</c>／<c>resolveModelInfo</c>，且 <c>state()</c>
+/// 并发启动各 provider 的 <c>listModels</c>（组顺序仍按目录顺序）。
 /// <c>JSON.stringify([p,m])</c> 在本仓是 <c>JsonEncodedText.Encode</c> ＋
 /// <c>UnsafeRelaxedJsonEscaping</c>（<c>JsonSerializer.Serialize</c> 在
 /// <c>IsAotCompatible=true</c> 下会打红 IL2026／IL3050）。
@@ -72,6 +75,8 @@ public sealed class AcpModelControlTests
         public List<string> InfoQueries = [];
         public int CallCalls;
         public ModelSelection? LastCallInput;
+        public List<CancellationToken> CallTokens = [];
+        public List<CancellationToken> InfoTokens = [];
 
         public Func<string, ValueTask<IReadOnlyList<LlmModelInfo>>>? ModelsOverride;
         public Func<ModelSelection, ValueTask<LlmCallConfig>>? CallOverride;
@@ -94,10 +99,12 @@ public sealed class AcpModelControlTests
                     });
         }
 
-        public ValueTask<LlmCallConfig> ResolveCallConfig(ModelSelection selection)
+        public ValueTask<LlmCallConfig> ResolveCallConfig(
+            ModelSelection selection, CancellationToken cancellationToken)
         {
             CallCalls++;
             LastCallInput = selection;
+            CallTokens.Add(cancellationToken);
             return CallOverride is not null
                 ? CallOverride(selection)
                 : new ValueTask<LlmCallConfig>(new LlmCallConfig
@@ -109,9 +116,10 @@ public sealed class AcpModelControlTests
         }
 
         public ValueTask<LlmResolvedModelInfo> ResolveModelInfo(
-            string provider, string model)
+            string provider, string model, CancellationToken cancellationToken)
         {
             InfoQueries.Add(provider + "/" + model);
+            InfoTokens.Add(cancellationToken);
             return InfoOverride is not null
                 ? InfoOverride(provider, model)
                 : new ValueTask<LlmResolvedModelInfo>(
@@ -521,5 +529,159 @@ public sealed class AcpModelControlTests
         await control.SetAsync("reasoning_effort", "low");
 
         Assert.Equal("low", control.Selection.Current!.ReasoningEffort!.Value.Value);
+    }
+
+    /// <summary>
+    /// §1095：<c>options(signal)</c> 把请求取消分别透传给 <c>resolveCallConfig</c> 与
+    /// <c>resolveModelInfo</c>（上游 <c>state(signal)</c> 两处用同一 token）。
+    /// </summary>
+    [Fact]
+    public async Task OptionsForwardsTheRequestTokenToCatalogQueries()
+    {
+        var rig = new Rig();
+        var control = rig.Control(Route());
+        using var cts = new CancellationTokenSource();
+
+        _ = await control.OptionsAsync(cts.Token).AsTask();
+
+        Assert.NotEmpty(rig.CallTokens);
+        Assert.All(rig.CallTokens, token => Assert.Equal(cts.Token, token));
+        Assert.NotEmpty(rig.InfoTokens);
+        Assert.All(rig.InfoTokens, token => Assert.Equal(cts.Token, token));
+    }
+
+    /// <summary>
+    /// §1095：<c>set(configId, value, signal)</c> 把请求取消透传给全部目录查询——
+    /// model 分支（先 state 再校验选择再收尾 state）与 reasoning 分支（先查 info 再解析选择）。
+    /// </summary>
+    [Fact]
+    public async Task SetForwardsTheRequestTokenToCatalogQueries()
+    {
+        var rig = new Rig();
+        var control = rig.Control(Route());
+        using var cts = new CancellationTokenSource();
+
+        _ = await control.SetAsync("reasoning_effort", "low", cts.Token).AsTask();
+        Assert.NotEmpty(rig.CallTokens);
+        Assert.All(rig.CallTokens, token => Assert.Equal(cts.Token, token));
+        Assert.NotEmpty(rig.InfoTokens);
+        Assert.All(rig.InfoTokens, token => Assert.Equal(cts.Token, token));
+
+        rig.CallTokens.Clear();
+        rig.InfoTokens.Clear();
+        _ = await control.SetAsync("model", "[\"mock\",\"mock\"]", cts.Token).AsTask();
+        Assert.NotEmpty(rig.CallTokens);
+        Assert.All(rig.CallTokens, token => Assert.Equal(cts.Token, token));
+        Assert.NotEmpty(rig.InfoTokens);
+        Assert.All(rig.InfoTokens, token => Assert.Equal(cts.Token, token));
+    }
+
+    /// <summary>
+    /// §1095：<c>state()</c> 像上游 <c>Promise.all(listProviders().map(...))</c> 一样
+    /// 先并发启动每个 provider 的 <c>listModels</c> 再收齐（串行实现会卡在第一个查询），
+    /// 收齐后的分组顺序仍按 <c>listProviders</c> 目录顺序。
+    /// </summary>
+    [Fact]
+    public async Task OptionsStartsProviderCatalogListingsConcurrentlyAndKeepsProviderOrder()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var arrived = 0;
+        var rig = new Rig
+        {
+            Providers =
+            [
+                new LlmProviderInfo("alpha", "Alpha"),
+                new LlmProviderInfo("beta", "Beta"),
+            ],
+            ModelsOverride = provider =>
+            {
+                if (Interlocked.Increment(ref arrived) == 2)
+                {
+                    started.TrySetResult();
+                }
+
+                return AwaitModelsAsync(provider);
+            },
+        };
+
+        async ValueTask<IReadOnlyList<LlmModelInfo>> AwaitModelsAsync(string provider)
+        {
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            return [new LlmModelInfo { Provider = provider, Id = "m", Name = "M-" + provider }];
+        }
+
+        var control = rig.Control(Route("alpha", "m"));
+        var pending = control.OptionsAsync().AsTask();
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            release.TrySetResult();
+            var options = await pending;
+
+            var model = Assert.Single(options.OfType<AcpModelConfigOption>());
+            Assert.Equal(["alpha", "beta"], model.Groups.Select(group => group.Group).ToArray());
+            Assert.Equal("M-alpha", Assert.Single(model.Groups[0].Options).Name);
+            Assert.Equal("M-beta", Assert.Single(model.Groups[1].Options).Name);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    /// <summary>
+    /// §1095：<see cref="AcpModelCatalog.FromLlmRuntime"/> 把目录委托收到的 token
+    /// 转发给宿主 <c>LlmRuntime</c> 的精确模型解析／调用配置解析（经适配器 signal 可观察）。
+    /// </summary>
+    [Fact]
+    public async Task FromLlmRuntimeForwardsTheRequestTokenToRuntimeQueries()
+    {
+        var ctx = new Context();
+        var adapter = new RecordingAdapter();
+        try
+        {
+            var llm = new LlmRuntime(ctx);
+            _ = llm.RegisterAdapter(["mock"], adapter);
+            var control = new AcpModelControl(AcpModelCatalog.FromLlmRuntime(llm), Route());
+            using var cts = new CancellationTokenSource();
+
+            _ = await control.OptionsAsync(cts.Token).AsTask();
+
+            Assert.NotEmpty(adapter.Signals);
+            Assert.All(adapter.Signals, signal => Assert.Equal(cts.Token, signal));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    private sealed class RecordingAdapter : LlmAdapter
+    {
+        public List<CancellationToken> Signals { get; } = [];
+
+        public override Task<IReadOnlyList<LlmModelInfo>> ListModelsAsync(string provider) =>
+            Task.FromResult<IReadOnlyList<LlmModelInfo>>(
+            [
+                new LlmModelInfo { Provider = provider, Id = "mock", Name = "Mock" },
+            ]);
+
+        public override Task<LlmResolvedModelInfo> ResolveModelAsync(
+            string provider, string model, CancellationToken signal = default)
+        {
+            Signals.Add(signal);
+            return Task.FromResult(new LlmResolvedModelInfo
+            {
+                Provider = provider,
+                Id = model,
+                Name = model,
+                Reasoning = new LlmModelReasoningInfo(
+                    [new LlmReasoningEffortInfo(new ReasoningEffortId("high"), "High")], null),
+            });
+        }
+
+        public override IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options) =>
+            throw new NotSupportedException("catalog-only adapter");
     }
 }

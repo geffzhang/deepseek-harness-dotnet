@@ -1470,7 +1470,7 @@ public sealed class AcpBridgeHandlersTests
                     : [
                         new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" },
                     ]),
-                async selection =>
+                async (selection, _) =>
                 {
                     var call = ++calls;
                     if (failResolve || call == failOnResolveCall)
@@ -1488,7 +1488,7 @@ public sealed class AcpBridgeHandlersTests
                         ReasoningEffort = selection.ReasoningEffort,
                     };
                 },
-                (provider, model) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
+                (provider, model, _) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
                 {
                     Provider = provider,
                     Id = model,
@@ -3790,6 +3790,146 @@ public sealed class AcpBridgeHandlersTests
             lock (_gate) _frames.Add(chunk);
         }
     }
+
+    /// <summary>
+    /// §1095：<c>session/set_config_option</c> 请求的取消原样交给控制器的
+    /// <c>set(configId, value, signal)</c>（上游 <c>setSessionConfigOption</c> 的
+    /// <c>record.setConfig(params.configId, params.value, signal)</c>）。
+    /// </summary>
+    [Fact]
+    public async Task SessionSetConfigOptionForwardsTheRequestTokenToTheControl()
+    {
+        var callTokens = new List<CancellationToken>();
+        var infoTokens = new List<CancellationToken>();
+        var control = new AcpModelControl(
+            new AcpModelCatalog(
+                () => [new LlmProviderInfo("mock", "Mock")],
+                _ => new ValueTask<IReadOnlyList<LlmModelInfo>>(
+                    [new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" }]),
+                (selection, cancellationToken) =>
+                {
+                    callTokens.Add(cancellationToken);
+                    return new ValueTask<LlmCallConfig>(new LlmCallConfig
+                    {
+                        Provider = selection.Provider,
+                        Model = selection.Model,
+                        ReasoningEffort = selection.ReasoningEffort,
+                    });
+                },
+                (provider, model, cancellationToken) =>
+                {
+                    infoTokens.Add(cancellationToken);
+                    return new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
+                    {
+                        Provider = provider,
+                        Id = model,
+                        Name = model,
+                        Reasoning = new LlmModelReasoningInfo(
+                            [
+                                new LlmReasoningEffortInfo(new ReasoningEffortId("low"), "Low"),
+                                new LlmReasoningEffortInfo(new ReasoningEffortId("high"), "High"),
+                            ], null),
+                    });
+                }),
+            Route("high"));
+        var (dispatcher, output, _) = Make(
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            modelControlFactory: _ => control);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        using var cts = new CancellationTokenSource();
+
+        await dispatcher.HandleLineAsync(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = "token-set-config",
+            ["method"] = "session/set_config_option",
+            ["params"] = new JsonObject
+            {
+                ["sessionId"] = "sess_000001",
+                ["configId"] = "reasoning_effort",
+                ["value"] = "low",
+            },
+        }.ToJsonString(), cts.Token);
+
+        Assert.NotEmpty(callTokens);
+        Assert.All(callTokens, token => Assert.Equal(cts.Token, token));
+        Assert.NotEmpty(infoTokens);
+        Assert.All(infoTokens, token => Assert.Equal(cts.Token, token));
+        Assert.Equal("low", control.Snapshot()!.ReasoningEffort!.Value.Value);
+    }
+
+    /// <summary>
+    /// §1095：未提供 agent 恢复工厂的薄入口 <c>session/resume</c> 走
+    /// <c>control.OptionsAsync(signal)</c> 分支时，请求取消同样原样透传。
+    /// </summary>
+    [Fact]
+    public async Task SessionResumeFallbackForwardsTheRequestTokenToControlOptions()
+    {
+        var callTokens = new List<CancellationToken>();
+        var infoTokens = new List<CancellationToken>();
+        var control = TokenCatalogControl(Route("high"), callTokens, infoTokens);
+        var (dispatcher, output, _) = Make(modelControlFactory: _ => control);
+        await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        await SendAsync(dispatcher, output, "session/close",
+            new JsonObject { ["sessionId"] = "sess_000001" });
+        using var cts = new CancellationTokenSource();
+
+        await dispatcher.HandleLineAsync(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = "token-resume",
+            ["method"] = "session/resume",
+            ["params"] = new JsonObject
+            {
+                ["sessionId"] = "sess_000001",
+                ["cwd"] = Path.GetTempPath(),
+                ["mcpServers"] = new JsonArray(),
+            },
+        }.ToJsonString(), cts.Token);
+
+        Assert.NotEmpty(callTokens);
+        Assert.All(callTokens, token => Assert.Equal(cts.Token, token));
+        Assert.NotEmpty(infoTokens);
+        Assert.All(infoTokens, token => Assert.Equal(cts.Token, token));
+    }
+
+    private static AcpModelControl TokenCatalogControl(
+        ModelSelection selection,
+        List<CancellationToken> callTokens,
+        List<CancellationToken> infoTokens) =>
+        new(
+            new AcpModelCatalog(
+                () => [new LlmProviderInfo("mock", "Mock")],
+                _ => new ValueTask<IReadOnlyList<LlmModelInfo>>(
+                    [new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" }]),
+                (chosen, cancellationToken) =>
+                {
+                    callTokens.Add(cancellationToken);
+                    return new ValueTask<LlmCallConfig>(new LlmCallConfig
+                    {
+                        Provider = chosen.Provider,
+                        Model = chosen.Model,
+                        ReasoningEffort = chosen.ReasoningEffort,
+                    });
+                },
+                (provider, model, cancellationToken) =>
+                {
+                    infoTokens.Add(cancellationToken);
+                    return new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
+                    {
+                        Provider = provider,
+                        Id = model,
+                        Name = model,
+                        Reasoning = new LlmModelReasoningInfo(
+                            [
+                                new LlmReasoningEffortInfo(new ReasoningEffortId("low"), "Low"),
+                                new LlmReasoningEffortInfo(new ReasoningEffortId("high"), "High"),
+                            ], null),
+                    });
+                }),
+            selection);
 
     private static (AcpJsonRpcDispatcher Dispatcher, RecordingOutput Output, AcpSessionRegistry Registry) Make(
         bool imagePromptEnabled = false,

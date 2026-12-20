@@ -1948,14 +1948,15 @@ public sealed class AcpProcessHostTests
         new(
             () => llm.ListProviders(),
             id => new ValueTask<IReadOnlyList<LlmModelInfo>>(llm.ListModelsAsync(id)),
-            requested => new ValueTask<LlmCallConfig>(llm.ResolveCallConfigAsync(new LlmCallConfig
-            {
-                Provider = requested.Provider,
-                Model = requested.Model,
-                ReasoningEffort = requested.ReasoningEffort,
-            })),
-            (provider, model) => new ValueTask<LlmResolvedModelInfo>(
-                llm.ResolveModelInfoAsync(provider, model)));
+            (requested, cancellationToken) => new ValueTask<LlmCallConfig>(
+                llm.ResolveCallConfigAsync(new LlmCallConfig
+                {
+                    Provider = requested.Provider,
+                    Model = requested.Model,
+                    ReasoningEffort = requested.ReasoningEffort,
+                }, cancellationToken)),
+            (provider, model, cancellationToken) => new ValueTask<LlmResolvedModelInfo>(
+                llm.ResolveModelInfoAsync(provider, model, cancellationToken)));
 
     private static AcpModelCatalog Catalog(string provider, string model) =>
         Catalog([provider], _ => [new LlmModelInfo { Provider = provider, Id = model, Name = model }]);
@@ -1966,13 +1967,13 @@ public sealed class AcpProcessHostTests
         new(
             () => providers.Select(provider => new LlmProviderInfo(provider, provider)).ToArray(),
             id => new ValueTask<IReadOnlyList<LlmModelInfo>>(models(id)),
-            requested => new ValueTask<LlmCallConfig>(new LlmCallConfig
+            (requested, _) => new ValueTask<LlmCallConfig>(new LlmCallConfig
             {
                 Provider = requested.Provider,
                 Model = requested.Model,
                 ReasoningEffort = requested.ReasoningEffort,
             }),
-            (listedProvider, listedModel) => new ValueTask<LlmResolvedModelInfo>(
+            (listedProvider, listedModel, _) => new ValueTask<LlmResolvedModelInfo>(
                 new LlmResolvedModelInfo
                 {
                     Provider = listedProvider,
@@ -1986,13 +1987,13 @@ public sealed class AcpProcessHostTests
                 () => [new LlmProviderInfo("mock", "Mock")],
                 _ => new ValueTask<IReadOnlyList<LlmModelInfo>>(
                     [new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" }]),
-                requested => new ValueTask<LlmCallConfig>(new LlmCallConfig
+                (requested, _) => new ValueTask<LlmCallConfig>(new LlmCallConfig
                 {
                     Provider = requested.Provider,
                     Model = requested.Model,
                     ReasoningEffort = requested.ReasoningEffort,
                 }),
-                (provider, model) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
+                (provider, model, _) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
                 {
                     Provider = provider,
                     Id = model,
@@ -2039,13 +2040,13 @@ public sealed class AcpProcessHostTests
                             Name = route.Model,
                         })
                         .ToArray()),
-                requested => new ValueTask<LlmCallConfig>(new LlmCallConfig
+                (requested, _) => new ValueTask<LlmCallConfig>(new LlmCallConfig
                 {
                     Provider = requested.Provider,
                     Model = requested.Model,
                     ReasoningEffort = requested.ReasoningEffort,
                 }),
-                (provider, model) => new ValueTask<LlmResolvedModelInfo>(
+                (provider, model, _) => new ValueTask<LlmResolvedModelInfo>(
                     new LlmResolvedModelInfo
                     {
                         Provider = provider,

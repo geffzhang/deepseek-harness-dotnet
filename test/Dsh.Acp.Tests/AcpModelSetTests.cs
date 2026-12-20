@@ -21,8 +21,8 @@ using Dsh.Ai;
 /// 的 <c>value: unknown</c> 在本仓是 <c>object?</c>（否则造不出 <c>false</c> 档）；
 /// 上游 <c>serialize</c> 的 <c>tail.then(...)</c> 链在本仓是
 /// <c>ContinueWith</c>＋<c>Unwrap</c> 的 <c>Task</c> 链（临时探针实测按接收顺序、
-/// 拒绝后队列仍恢复）；可选 <c>signal</c> 与 <c>pinTurn</c>／<c>releaseTurn</c>／
-/// <c>install()</c> 仍留后。
+/// 拒绝后队列仍恢复）；可选 <c>signal</c> 已在 §1095 透传，<c>pinTurn</c>／
+/// <c>releaseTurn</c> 已在 §1076、<c>install()</c> 已在 §1075 落地。
 /// </para>
 /// <para>
 /// <b>⚠️ 否定断言必配成功路径正对照：</b> 每个拒绝档都在同一夹具上再发一次
@@ -75,13 +75,14 @@ public sealed class AcpModelSetTests
                 });
         }
 
-        public ValueTask<LlmCallConfig> ResolveCallConfig(ModelSelection selection) =>
+        public ValueTask<LlmCallConfig> ResolveCallConfig(
+            ModelSelection selection, CancellationToken cancellationToken) =>
             CallOverride is not null
                 ? CallOverride(selection)
                 : new ValueTask<LlmCallConfig>(Echo(selection));
 
         public ValueTask<LlmResolvedModelInfo> ResolveModelInfo(
-            string provider, string model)
+            string provider, string model, CancellationToken cancellationToken)
         {
             if (InfoOverride is not null)
             {

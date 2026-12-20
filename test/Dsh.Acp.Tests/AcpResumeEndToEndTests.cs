@@ -139,13 +139,13 @@ public sealed class AcpResumeEndToEndTests
             id == provider
                 ? [new LlmModelInfo { Provider = provider, Id = model, Name = model }]
                 : []),
-        selection => new ValueTask<LlmCallConfig>(new LlmCallConfig
+        (selection, _) => new ValueTask<LlmCallConfig>(new LlmCallConfig
         {
             Provider = selection.Provider,
             Model = selection.Model,
             ReasoningEffort = selection.ReasoningEffort,
         }),
-        (p, m) => new ValueTask<LlmResolvedModelInfo>(
+        (p, m, _) => new ValueTask<LlmResolvedModelInfo>(
             new LlmResolvedModelInfo { Provider = p, Id = m, Name = m }));
 
     private static async Task<LlmCallConfig> RoutedRequestAsync(IAgent agent, LlmCallConfig seed)

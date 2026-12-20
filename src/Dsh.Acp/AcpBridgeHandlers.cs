@@ -186,7 +186,7 @@ public static class AcpBridgeHandlers
                 AcpInitializeWire.ToJsonObject(requested, imagePromptEnabled));
         });
         table.OnRequest("authenticate", AcpSimpleHandlers.Authenticate);
-        table.OnRequest("session/new", async (parameters, _) =>
+        table.OnRequest("session/new", async (parameters, cancellationToken) =>
         {
             var cwd = RequireString(parameters, "cwd");
             var additionalDirectories = parameters["additionalDirectories"] is JsonArray array
@@ -272,7 +272,7 @@ public static class AcpBridgeHandlers
             try
             {
                 options = owned is not null && owned.ModelControl is not null
-                    ? await owned.ConfigOptionsAsync().ConfigureAwait(false)
+                    ? await owned.ConfigOptionsAsync(cancellationToken).ConfigureAwait(false)
                     : configOptionsFactory is null
                         ? []
                         : await configOptionsFactory(sessionId).ConfigureAwait(false);
@@ -323,7 +323,7 @@ public static class AcpBridgeHandlers
                 throw AcpProtocolError.InvalidParams(error.Message);
             }
         });
-        table.OnRequest("session/set_config_option", async (parameters, _) =>
+        table.OnRequest("session/set_config_option", async (parameters, cancellationToken) =>
         {
             var (configId, value) = AcpConfigOptionRequestGate.Admit(registry, parameters);
             if (modelControlFactory is null)
@@ -341,11 +341,11 @@ public static class AcpBridgeHandlers
                     // 薄入口未登记时退回工厂控制器（与旧路一致）。
                     if (owned is not null && owned.ModelControl is not null)
                     {
-                        return await owned.SetConfigAsync(configId, value).ConfigureAwait(false);
+                        return await owned.SetConfigAsync(configId, value, cancellationToken).ConfigureAwait(false);
                     }
 
                     var control = modelControlFactory(sessionId);
-                    return await control.SetAsync(configId, value).ConfigureAwait(false);
+                    return await control.SetAsync(configId, value, cancellationToken).ConfigureAwait(false);
                 }
                 catch (AcpModelConfigException error)
                 {
@@ -434,9 +434,9 @@ public static class AcpBridgeHandlers
                 }
 
                 options = ownedResume is not null && ownedResume.ModelControl is not null
-                    ? await ownedResume.ConfigOptionsAsync().ConfigureAwait(false)
+                    ? await ownedResume.ConfigOptionsAsync(cancellationToken).ConfigureAwait(false)
                     : control is not null
-                        ? await control.OptionsAsync().ConfigureAwait(false)
+                        ? await control.OptionsAsync(cancellationToken).ConfigureAwait(false)
                         : await configOptionsFactory!(sessionId).ConfigureAwait(false);
             }
             catch

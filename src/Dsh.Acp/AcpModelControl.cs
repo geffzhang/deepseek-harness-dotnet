@@ -79,16 +79,24 @@ public sealed class AcpModelConfigException : Exception
 /// <b>委托记录</b>，四个方法的返回值仍全部是本仓真类型
 /// （<see cref="LlmProviderInfo"/>／<see cref="LlmModelInfo"/>／
 /// <see cref="LlmCallConfig"/>／<see cref="LlmResolvedModelInfo"/>），
-/// 不另造目录 DTO；上游的 <c>signal</c> 与 <c>Promise.all</c> 并发
-/// 在本片只钉「每个 provider 都被精确查询、组顺序按目录顺序」，
-/// 如实写明未落、不冒充等价。
+/// 不另造目录 DTO。
+/// </para>
+/// <para>
+/// <b>⚠️【§1095 时效标注】</b> 上面 §436 写的「上游 <c>signal</c> 与
+/// <c>Promise.all</c> 并发在本片未落」已过期：§1095 把上游
+/// <c>llm.resolveCallConfig(selection, signal)</c>／
+/// <c>llm.resolveModelInfo(provider, model, signal)</c> 的可选取消接到
+/// <c>ResolveCallConfig</c>／<c>ResolveModelInfo</c> 两个委托，且
+/// <c>state()</c> 对每个 provider 的 <c>listModels</c> 改为先全部并发启动再收齐
+/// （见 <see cref="AcpModelControl"/>）。上游 <c>llm.listModels(provider)</c>
+/// 本身不带 signal，<c>ListModels</c> 委托因此仍不接收 token。
 /// </para>
 /// </remarks>
 public sealed record AcpModelCatalog(
     Func<IReadOnlyList<LlmProviderInfo>> ListProviders,
     Func<string, ValueTask<IReadOnlyList<LlmModelInfo>>> ListModels,
-    Func<ModelSelection, ValueTask<LlmCallConfig>> ResolveCallConfig,
-    Func<string, string, ValueTask<LlmResolvedModelInfo>> ResolveModelInfo)
+    Func<ModelSelection, CancellationToken, ValueTask<LlmCallConfig>> ResolveCallConfig,
+    Func<string, string, CancellationToken, ValueTask<LlmResolvedModelInfo>> ResolveModelInfo)
 {
     /// <summary>
     /// 从宿主 <c>llm</c> 服务（<c>ctx.get('llm')</c>）构造目录：上游 <c>apply</c> 直接把
@@ -102,14 +110,15 @@ public sealed record AcpModelCatalog(
         return new AcpModelCatalog(
             () => llm.ListProviders(),
             provider => new ValueTask<IReadOnlyList<LlmModelInfo>>(llm.ListModelsAsync(provider)),
-            requested => new ValueTask<LlmCallConfig>(llm.ResolveCallConfigAsync(new LlmCallConfig
-            {
-                Provider = requested.Provider,
-                Model = requested.Model,
-                ReasoningEffort = requested.ReasoningEffort,
-            })),
-            (provider, model) => new ValueTask<LlmResolvedModelInfo>(
-                llm.ResolveModelInfoAsync(provider, model)));
+            (requested, cancellationToken) => new ValueTask<LlmCallConfig>(
+                llm.ResolveCallConfigAsync(new LlmCallConfig
+                {
+                    Provider = requested.Provider,
+                    Model = requested.Model,
+                    ReasoningEffort = requested.ReasoningEffort,
+                }, cancellationToken)),
+            (provider, model, cancellationToken) => new ValueTask<LlmResolvedModelInfo>(
+                llm.ResolveModelInfoAsync(provider, model, cancellationToken)));
     }
 }
 
@@ -137,6 +146,14 @@ public sealed record AcpModelCatalog(
 /// 全部不变。仍<b>未提供</b>的是 <c>pinTurn</c>／<c>releaseTurn</c> 与
 /// <c>install()</c>（<c>ModelSelectionInstaller.Install</c> 已在场），
 /// 以及上游的可选 <c>signal</c>；余账如实写进 <c>N008</c>。
+/// </para>
+/// <para>
+/// <b>⚠️【§1095 时效标注】</b> 上面的「可选 <c>signal</c> 未提供」已过期：
+/// <c>options(signal)</c>／<c>set(..., signal)</c> 现把 token 透传到
+/// <c>state</c>／<c>resolveSelection</c>／<c>resolveModelInfo</c>，且
+/// <c>state</c> 对每个 provider 的 <c>listModels</c> 先并发启动再收齐
+/// （对齐上游 <c>Promise.all</c>）；<c>pinTurn</c>／<c>releaseTurn</c> 已在
+/// §1076 落定。
 /// </para>
 /// <para>
 /// <b>⚠️ 真类型在场就不造 DTO：</b> <see cref="ModelSelection"/>／
@@ -289,24 +306,28 @@ public sealed class AcpModelControl
     public ModelSelection? Snapshot() => Selected is { } selected ? selected with { } : null;
 
     /// <summary>投影当前全部标准配置选项。</summary>
+    /// <param name="cancellationToken">可选的目录与精确模型查询取消（上游 <c>options(signal)</c>）。</param>
     /// <returns>model 选项，以及精确路由声明了推理强度时的 reasoning 选项。</returns>
-    public ValueTask<IReadOnlyList<AcpConfigOption>> OptionsAsync() =>
-        new(Serialize(async () => (await StateAsync()).Options));
+    public ValueTask<IReadOnlyList<AcpConfigOption>> OptionsAsync(
+        CancellationToken cancellationToken = default) =>
+        new(Serialize(async () => (await StateAsync(cancellationToken)).Options));
 
     /// <summary>设置一个已广告的选项，返回串行化变更后的完整选项状态。</summary>
     /// <param name="configId">标准选项 id。</param>
     /// <param name="value">不透明的选择值；非字符串一律按调用方错误拒绝。</param>
+    /// <param name="cancellationToken">可选的目录与精确模型查询取消（上游 <c>set(configId, value, signal)</c>）。</param>
     /// <returns>变更后的全部标准选项。</returns>
     /// <exception cref="AcpModelConfigException">值类型、路由、选项 id 或 effort 不合法。</exception>
-    public ValueTask<IReadOnlyList<AcpConfigOption>> SetAsync(string configId, object? value) =>
-        new(Serialize(() => SetCoreAsync(configId, value)));
+    public ValueTask<IReadOnlyList<AcpConfigOption>> SetAsync(
+        string configId, object? value, CancellationToken cancellationToken = default) =>
+        new(Serialize(() => SetCoreAsync(configId, value, cancellationToken)));
 
     private sealed record AcpConfigState(
         Dictionary<string, ModelSelection> Choices,
         IReadOnlyList<AcpConfigOption> Options);
 
     private async Task<IReadOnlyList<AcpConfigOption>> SetCoreAsync(
-        string configId, object? value)
+        string configId, object? value, CancellationToken cancellationToken)
     {
         if (value is not string text)
         {
@@ -321,18 +342,19 @@ public sealed class AcpModelControl
 
         if (configId == ModelConfigId)
         {
-            var state = await StateAsync();
+            var state = await StateAsync(cancellationToken);
             if (!state.Choices.TryGetValue(text, out var selected))
             {
                 throw new AcpModelConfigException($"unknown model option: {text}");
             }
 
-            await ResolveSelectionAsync(selected);
+            await ResolveSelectionAsync(selected, cancellationToken);
             SetSelected(selected);
         }
         else if (configId == ReasoningConfigId)
         {
-            var info = await _catalog.ResolveModelInfo(current.Provider, current.Model);
+            var info = await _catalog.ResolveModelInfo(
+                current.Provider, current.Model, cancellationToken);
             var reasoning = info.Reasoning;
             var providerDefault = text.Length == 0 && reasoning?.DefaultEffort is null;
             if (reasoning is null
@@ -348,14 +370,14 @@ public sealed class AcpModelControl
                 Provider = current.Provider,
                 Model = current.Model,
                 ReasoningEffort = providerDefault ? null : new ReasoningEffortId(text),
-            }));
+            }, cancellationToken));
         }
         else
         {
             throw new AcpModelConfigException($"unknown session config option: {configId}");
         }
 
-        return (await StateAsync()).Options;
+        return (await StateAsync(cancellationToken)).Options;
     }
 
     /// <summary>上游 <c>serialize</c>：按接收顺序串行化，拒绝后不楔住队列。</summary>
@@ -374,7 +396,7 @@ public sealed class AcpModelControl
         return result;
     }
 
-    private async Task<AcpConfigState> StateAsync()
+    private async Task<AcpConfigState> StateAsync(CancellationToken cancellationToken = default)
     {
         var selected = Selected;
         if (selected is null)
@@ -386,7 +408,7 @@ public sealed class AcpModelControl
         var routeAvailable = true;
         try
         {
-            resolved = await ResolveSelectionAsync(selected);
+            resolved = await ResolveSelectionAsync(selected, cancellationToken);
             _hasResolvedState = true;
         }
         catch (Exception)
@@ -401,24 +423,27 @@ public sealed class AcpModelControl
             routeAvailable = false;
         }
 
+        // ⚠️ §1095：上游 state() 用 Promise.all 对每个 provider 并发 listModels，
+        // 再按目录顺序收成 groups（choices 键含 provider 身份、互不重叠）。
+        // 这里先并发启动全部查询、再按 provider 顺序建表，结果等价且不并发写字典。
+        var providers = _catalog.ListProviders();
+        var listings = new Task<IReadOnlyList<LlmModelInfo>>[providers.Count];
+        for (var i = 0; i < providers.Count; i++)
+        {
+            listings[i] = ListModelsAsync(providers[i]);
+        }
+
+        var catalog = await Task.WhenAll(listings);
+
         // ⚠️ §438 起 set(configId='model', value) 真的要按 value 查回整条选择，
         // 所以 §437 那个「只留键集合」的判断到此过期，改回上游的
         // Map<value, ModelSelection>（旧理由过时 ⇒ 结论要重判，见 §198）。
         var choices = new Dictionary<string, ModelSelection>(StringComparer.Ordinal);
-        var groups = new List<AcpConfigOptionGroup>();
-        foreach (var provider in _catalog.ListProviders())
+        var groups = new List<AcpConfigOptionGroup>(providers.Count);
+        for (var index = 0; index < providers.Count; index++)
         {
-            IReadOnlyList<LlmModelInfo> models;
-            try
-            {
-                models = await _catalog.ListModels(provider.Id);
-            }
-            catch (Exception)
-            {
-                // 上游 catch (_providerCatalogUnavailable) 返回空组。
-                models = [];
-            }
-
+            var provider = providers[index];
+            var models = catalog[index];
             var entries = new List<AcpConfigOptionValue>(models.Count);
             foreach (var model in models)
             {
@@ -466,7 +491,8 @@ public sealed class AcpModelControl
 
         if (routeAvailable)
         {
-            var info = await _catalog.ResolveModelInfo(resolved.Provider, resolved.Model);
+            var info = await _catalog.ResolveModelInfo(
+                resolved.Provider, resolved.Model, cancellationToken);
             if (info.Reasoning is { } reasoning)
             {
                 var values = new List<AcpConfigOptionValue>();
@@ -491,10 +517,25 @@ public sealed class AcpModelControl
         return new AcpConfigState(choices, options);
     }
 
-    /// <summary>验证精确路由，并只保留 Agent 自有的三个选择字段。</summary>
-    private async ValueTask<ModelSelection> ResolveSelectionAsync(ModelSelection selection)
+    /// <summary>列出一个 provider 的模型目录；不可用时按上游返回空组而不是让整次投影失败。</summary>
+    private async Task<IReadOnlyList<LlmModelInfo>> ListModelsAsync(LlmProviderInfo provider)
     {
-        var call = await _catalog.ResolveCallConfig(selection);
+        try
+        {
+            return await _catalog.ListModels(provider.Id);
+        }
+        catch (Exception)
+        {
+            // 上游 catch (_providerCatalogUnavailable) 返回空组。
+            return [];
+        }
+    }
+
+    /// <summary>验证精确路由，并只保留 Agent 自有的三个选择字段。</summary>
+    private async ValueTask<ModelSelection> ResolveSelectionAsync(
+        ModelSelection selection, CancellationToken cancellationToken)
+    {
+        var call = await _catalog.ResolveCallConfig(selection, cancellationToken);
         return new ModelSelection
         {
             Provider = call.Provider,

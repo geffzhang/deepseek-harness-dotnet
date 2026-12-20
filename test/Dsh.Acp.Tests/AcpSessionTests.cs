@@ -216,13 +216,13 @@ public sealed class AcpSessionTests
         () => [new LlmProviderInfo("mock", "Mock")],
         _ => new ValueTask<IReadOnlyList<LlmModelInfo>>(
             [new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" }]),
-        selection => new ValueTask<LlmCallConfig>(new LlmCallConfig
+        (selection, _) => new ValueTask<LlmCallConfig>(new LlmCallConfig
         {
             Provider = selection.Provider,
             Model = selection.Model,
             ReasoningEffort = selection.ReasoningEffort,
         }),
-        (provider, model) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
+        (provider, model, _) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
         {
             Provider = provider,
             Id = model,
@@ -245,13 +245,13 @@ public sealed class AcpSessionTests
         return new AcpModelCatalog(
             () => [new LlmProviderInfo("mock", "Mock")],
             _ => new ValueTask<IReadOnlyList<LlmModelInfo>>(HangingModelsAsync()),
-            selection => new ValueTask<LlmCallConfig>(new LlmCallConfig
+            (selection, _) => new ValueTask<LlmCallConfig>(new LlmCallConfig
             {
                 Provider = selection.Provider,
                 Model = selection.Model,
                 ReasoningEffort = selection.ReasoningEffort,
             }),
-            (provider, model) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
+            (provider, model, _) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
             {
                 Provider = provider,
                 Id = model,
@@ -259,6 +259,191 @@ public sealed class AcpSessionTests
                 Reasoning = new LlmModelReasoningInfo(
                     [new LlmReasoningEffortInfo(new ReasoningEffortId("low"), "Low")], null),
             }));
+    }
+
+    /// <summary>带 token 记录的目录控制器，用来观察配置面把请求取消透传到哪。</summary>
+    private static AcpModelControl TokenCatalogControl(
+        List<CancellationToken> callTokens, List<CancellationToken> infoTokens) =>
+        new(
+            new AcpModelCatalog(
+                () => [new LlmProviderInfo("mock", "Mock")],
+                _ => new ValueTask<IReadOnlyList<LlmModelInfo>>(
+                    [new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" }]),
+                (selection, cancellationToken) =>
+                {
+                    callTokens.Add(cancellationToken);
+                    return new ValueTask<LlmCallConfig>(new LlmCallConfig
+                    {
+                        Provider = selection.Provider,
+                        Model = selection.Model,
+                        ReasoningEffort = selection.ReasoningEffort,
+                    });
+                },
+                (provider, model, cancellationToken) =>
+                {
+                    infoTokens.Add(cancellationToken);
+                    return new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
+                    {
+                        Provider = provider,
+                        Id = model,
+                        Name = model,
+                        Reasoning = new LlmModelReasoningInfo(
+                            [
+                                new LlmReasoningEffortInfo(new ReasoningEffortId("low"), "Low"),
+                                new LlmReasoningEffortInfo(new ReasoningEffortId("high"), "High"),
+                            ], null),
+                    });
+                }),
+            new ModelSelection { Provider = "mock", Model = "mock" });
+
+    private static void AssertAllTokensEqual(CancellationToken expected, List<CancellationToken> actual)
+    {
+        Assert.NotEmpty(actual);
+        Assert.All(actual, token => Assert.Equal(expected, token));
+    }
+
+    /// <summary>
+    /// §1095：<c>AcpSession.ConfigOptionsAsync(signal)</c>／<c>SetConfigAsync(..., signal)</c>
+    /// 把请求取消原样交给绑定控制器的目录查询（上游 <c>configOptions(signal)</c>／
+    /// <c>setConfig(..., signal)</c> 的透传）。
+    /// </summary>
+    [Fact]
+    public async Task ConfigSurfacesForwardTheRequestTokenToTheBoundControl()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var callTokens = new List<CancellationToken>();
+            var infoTokens = new List<CancellationToken>();
+            var control = TokenCatalogControl(callTokens, infoTokens);
+            var session = await AcpSession.CreateAsync(
+                ctx, agents, "session-config-token", cwd,
+                new AgentOptions { Provider = "mock", Model = "mock" }, []);
+            session.BindModelControl(control, new AcpOutputTail((_, _) => { }));
+            using var cts = new CancellationTokenSource();
+
+            _ = await session.ConfigOptionsAsync(cts.Token);
+            AssertAllTokensEqual(cts.Token, callTokens);
+            AssertAllTokensEqual(cts.Token, infoTokens);
+
+            callTokens.Clear();
+            infoTokens.Clear();
+            _ = await session.SetConfigAsync("reasoning_effort", "low", cts.Token);
+            AssertAllTokensEqual(cts.Token, callTokens);
+            AssertAllTokensEqual(cts.Token, infoTokens);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1095：<c>session/new</c> 请求的取消原样交给已登记会话的
+    /// <c>ConfigOptionsAsync(signal)</c>（上游 <c>newSession(params, signal)</c> →
+    /// <c>record.configOptions(signal)</c>）。
+    /// </summary>
+    [Fact]
+    public async Task NewForwardsTheRequestTokenToSessionConfigOptions()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var callTokens = new List<CancellationToken>();
+            var infoTokens = new List<CancellationToken>();
+            var control = TokenCatalogControl(callTokens, infoTokens);
+            var table = new AcpHandlerTable();
+            var registry = new AcpSessionRegistry();
+            AcpBridgeHandlers.Register(
+                table,
+                registry,
+                modelControlFactory: _ => control,
+                agentCreator: async (sessionId, realCwd, agentOptions, mcpServers, selection) =>
+                    await AcpSession.CreateAsync(
+                        ctx, agents, sessionId, realCwd, agentOptions, mcpServers,
+                        selection: selection).ConfigureAwait(false));
+            using var cts = new CancellationTokenSource();
+
+            var result = await table.DispatchAsync("session/new", new JsonObject
+            {
+                ["cwd"] = cwd,
+                ["mcpServers"] = new JsonArray(),
+            }, cts.Token);
+
+            Assert.NotNull(result);
+            AssertAllTokensEqual(cts.Token, callTokens);
+            AssertAllTokensEqual(cts.Token, infoTokens);
+
+            // 同一桥登记的会话才走 owned.SetConfigAsync；请求取消同样必须原样到达控制器。
+            callTokens.Clear();
+            infoTokens.Clear();
+            _ = await table.DispatchAsync("session/set_config_option", new JsonObject
+            {
+                ["sessionId"] = "sess_000001",
+                ["configId"] = "reasoning_effort",
+                ["value"] = "low",
+            }, cts.Token);
+            AssertAllTokensEqual(cts.Token, callTokens);
+            AssertAllTokensEqual(cts.Token, infoTokens);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1095：<c>session/resume</c> 请求的取消原样交给恢复会话的
+    /// <c>ConfigOptionsAsync(signal)</c>（上游 <c>resumeSession(params, signal)</c> →
+    /// <c>record.configOptions(signal)</c>）。
+    /// </summary>
+    [Fact]
+    public async Task ResumeForwardsTheRequestTokenToSessionConfigOptions()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var registry = new AcpSessionRegistry();
+            var sessionId = registry.Create(cwd);
+            Assert.True(registry.Close(sessionId));
+            var callTokens = new List<CancellationToken>();
+            var infoTokens = new List<CancellationToken>();
+            var control = TokenCatalogControl(callTokens, infoTokens);
+            var table = new AcpHandlerTable();
+            AcpBridgeHandlers.Register(
+                table,
+                registry,
+                modelControlFactory: _ => control,
+                agentResumer: async (resumedId, realCwd, agentOptions, mcpServers, selection) =>
+                    await AcpSession.CreateAsync(
+                        ctx, agents, resumedId, realCwd, agentOptions, mcpServers,
+                        selection: selection).ConfigureAwait(false));
+            using var cts = new CancellationTokenSource();
+
+            var result = await table.DispatchAsync("session/resume", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["cwd"] = cwd,
+                ["mcpServers"] = new JsonArray(),
+            }, cts.Token);
+
+            Assert.NotNull(result);
+            AssertAllTokensEqual(cts.Token, callTokens);
+            AssertAllTokensEqual(cts.Token, infoTokens);
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
     }
 
     /// <summary>
