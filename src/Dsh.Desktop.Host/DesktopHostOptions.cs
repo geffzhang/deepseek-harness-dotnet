@@ -1,6 +1,7 @@
 namespace Dsh.Desktop.Host;
 
 using Dsh.Ai;
+using Dsh.Attachment.Local;
 using Dsh.RemoteAccess;
 
 /// <summary>一个可注入的模型路由（`C399` / P2.2）。</summary>
@@ -40,4 +41,10 @@ public sealed record DesktopHostOptions
     /// 落盘根**不是工作区**：日志是应用的私有数据，不该混进用户的项目文件里。
     /// </remarks>
     public string? PersistenceRoot { get; init; }
+
+    /// <summary>
+    /// §1093：本地附件存储配置（上游 base bundle 的 <c>attachment-local</c> 一行）；
+    /// <see langword="null"/> 时走默认（<c>DSH_HOME/attachments/v1</c>）。
+    /// </summary>
+    public AttachmentLocalConfig? Attachments { get; init; }
 }

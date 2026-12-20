@@ -94,9 +94,11 @@ public sealed class LlmRuntime : ILlmCallSource
 
         // 上游的 attachments 服务基类默认什么都不映射；本仓同形给一份空表，
         // 让宿主/测试能在装配前 Register，而不是让每个调用点判空。
+        // §1093：抽象基类不能实例化，这里用占位具体类；真实宿主在构造本类之前
+        // 挂 LocalAttachmentStore，届时这条分支不执行（同作用域不能重复 Provide）。
         if (ctx.Get<AttachmentStore>(AttachmentStore.ServiceName, strict: false) is null)
         {
-            ctx.Provide(AttachmentStore.ServiceName, new AttachmentStore());
+            ctx.Provide(AttachmentStore.ServiceName, new HostPathAttachmentStore());
         }
     }
 

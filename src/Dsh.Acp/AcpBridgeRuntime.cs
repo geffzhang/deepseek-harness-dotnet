@@ -108,6 +108,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     /// <param name="isLiveElsewhere">§1079：该会话是否正被别处（含全局 <c>ctx.sessions</c>）持有；上游 list 过滤与 resume 入口门同查（<c>ctx.sessions.get(id) !== undefined</c>）；缺席时不判。</param>
     /// <param name="persistedHeaderStat">§1077：内存注册表缺席时向持久化后端点 stat 会话头的接缝（上游 <c>persistence.stat</c>）；缺席时只查内存注册表。</param>
     /// <param name="persistedHeaderList">§1078：<c>session/list</c> 向持久化后端列全量会话头的接缝（上游 <c>persistence.list</c>）；缺席时只列内存注册表。</param>
+    /// <param name="admissionServices">§1093：prompt 图片持久化的附件与模型目录服务；缺席时图片入场按「无附件存储」拒绝。</param>
     public AcpBridgeRuntime(
         Context context,
         IJsonRpcInput input,
@@ -138,7 +139,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         Func<string, Task>? closeFlusher = null,
         Func<string, bool>? isLiveElsewhere = null,
         Func<string, CancellationToken, Task<AcpPersistedHeader?>>? persistedHeaderStat = null,
-        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null)
+        Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null,
+        AcpAdmissionServices? admissionServices = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(input);
@@ -184,6 +186,7 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             configOptionsFactory: configOptionsFactory,
             promptExecutor: promptExecutor,
             deliveryDrainer: _outputTail.DrainAsync,
+            admissionServices: admissionServices,
             descendantDrainer: drainDescendants is null
                 ? null
                 : owned => DrainOwnedAgents(owned, agentOf, drainDescendants),

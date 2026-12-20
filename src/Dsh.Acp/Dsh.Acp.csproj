@@ -77,6 +77,12 @@
       零引用 Dsh.Acp ⇒ 无循环；不带 MAF、不引参考项目，护栏不受影响。
     -->
     <ProjectReference Include="..\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
+    <!--
+      §1093：ACP 宿主装配要挂上游 base bundle 的 attachment-local 一行（真附件存储服务）。
+      核过方向：Dsh.Attachment.Local 只引 Dsh.Ai/Dsh.Cordis/Dsh.HomePaths/Dsh.Infra，
+      零引用 Dsh.Acp ⇒ 无循环。
+    -->
+    <ProjectReference Include="..\Dsh.Attachment.Local\Dsh.Attachment.Local.csproj" />
   </ItemGroup>
 
   <!--

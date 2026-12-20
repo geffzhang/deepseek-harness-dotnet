@@ -5,6 +5,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dsh.AgentLoop;
+using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Llm;
 using Dsh.Session;
@@ -71,13 +72,22 @@ public sealed class AcpProcessHost : IAsyncDisposable
                 "acp process host requires the agents service; upstream inject declares it");
 
         options ??= new AcpProcessHostOptions();
+        var llmService = context.Get<LlmRuntime>(LlmRuntime.ServiceName, strict: false);
+        // §1093：只有真后端算「attachments 在场」；LlmRuntime 放的 HostPathAttachmentStore
+        // 占位不算（上游服务缺席时 ctx.get('attachments') 是 undefined）。
+        var attachmentStore = context.Get<AttachmentStore>(AttachmentStore.ServiceName, strict: false)
+            is { IsMounted: true } mounted
+            ? mounted
+            : null;
         var profile = options.ProfileConfig ?? AcpProfileConfig.UpstreamAcpApp;
         // 上游 AcpSession.create 的 setup 从 agent.session.requestHeader() 恢复已选路由；
         // 这份头只能由 sessions 服务给出真会话，进程宿主直接把它接到 resume 的控制器选择。
         // 上游 initialize 用 config.provider/model + 两个注入服务算图片能力位；
         // 本仓把两个服务的事实收成一份显式夹具，缺夹具时一律不广告（不靠配置造假）。
+        var imagePromptFacts = options.ImagePromptFacts
+            ?? CreateImagePromptFacts(attachmentStore, llmService);
         var imagePromptEnabled = AcpContent.SupportsAcpImagePrompts(
-            options.ImagePromptFacts, profile.Provider, profile.Model);
+            imagePromptFacts, profile.Provider, profile.Model);
         // §1071：上游 agentOptions(config) 的同一份投影，既喂 modelControl 初始路由，
         // 也在 session/new·resume 交给宿主 agent 工厂调用点。
         var profileAgentOptions = profile.AgentOptions;
@@ -89,8 +99,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
         // 回退到该服务构造目录；显式 ModelCatalog / ModelControlFactory 仍优先。
         // 空壳 LlmRuntime（一个 provider 都没注册）按「目录不可用」处理，不回退。
         var modelCatalog = options.ModelCatalog
-            ?? (context.Get<LlmRuntime>(LlmRuntime.ServiceName, strict: false) is { } llm
-                && llm.ListProviders().Count > 0
+            ?? (llmService is { } llm && llm.ListProviders().Count > 0
                 ? AcpModelCatalog.FromLlmRuntime(llm)
                 : null);
         var modelControlFactory = options.ModelControlFactory;
@@ -145,6 +154,15 @@ public sealed class AcpProcessHost : IAsyncDisposable
                 ListPersistedHeadersAsync(persistence, cancellationToken);
         }
 
+        // §1093：宿主上下文挂了真附件存储后，投影助手图片、准入保存与持久化读回默认接它；
+        // 显式选项（DeliveryServices／ImageStore／AdmissionServices）仍优先。
+        var deliveryServices = options.DeliveryServices
+            ?? (options.ImageStore is { } imageStore
+                ? new AcpDeliveryServices(true, imageStore.ReadImage)
+                : CreateDeliveryServices(attachmentStore));
+        var admissionServices = options.AdmissionServices
+            ?? CreateAdmissionServices(attachmentStore, llmService);
+
         _input = new AcpStreamJsonRpcInput(input);
         var rpcOutput = new AcpStreamJsonRpcOutput(output);
         _input.End += OnInputEnd;
@@ -186,7 +204,8 @@ public sealed class AcpProcessHost : IAsyncDisposable
             cancelAutonomousWork: id =>
                 agents.Get(new SessionId(id))?.Cancel(new UserAgentCancel()),
             agentIdle: id => agents.Get(new SessionId(id))?.Status == AgentStatus.Idle,
-            deliveryServices: options.DeliveryServices,
+            deliveryServices: deliveryServices,
+            admissionServices: admissionServices,
             settleDrainer: options.SettleDrainer,
             waitForChildren: options.WaitForChildren,
             isCancelled: options.IsCancelled,
@@ -207,6 +226,89 @@ public sealed class AcpProcessHost : IAsyncDisposable
 
     /// <summary>等输入 EOF；读失败时把原异常交给等待方。</summary>
     public Task WaitForExitAsync() => _exit.Task;
+
+    /// <summary>§1093：从真附件存储与 <c>llm</c> 目录装配 initialize 图片能力事实；缺一即缺席。</summary>
+    private static AcpImagePromptFacts? CreateImagePromptFacts(AttachmentStore? store, LlmRuntime? llm)
+    {
+        if (store is null || llm is null)
+        {
+            return null;
+        }
+
+        var mediaTypes = store.ImageLimits.MediaTypes
+            .Select(static mediaType => mediaType.ToWire())
+            .ToArray();
+        return new AcpImagePromptFacts(
+            true,
+            mediaTypes,
+            true,
+            (provider, model) => provider is null || model is null
+                ? null
+                : llm.ResolveModelInfoAsync(provider, model).GetAwaiter().GetResult());
+    }
+
+    /// <summary>§1093：投影助手图片的附件服务默认接真存储的 <c>readImage</c>。</summary>
+    private static AcpDeliveryServices? CreateDeliveryServices(AttachmentStore? store)
+    {
+        if (store is null)
+        {
+            return null;
+        }
+
+        return new AcpDeliveryServices(
+            true,
+            async reference =>
+            {
+                var stored = await store.ReadImageAsync(reference).ConfigureAwait(false);
+                return new AcpStoredImage(stored.Ref, stored.Data);
+            });
+    }
+
+    /// <summary>§1093：prompt 图片准入的保存与路由查询默认接真存储与 <c>llm</c> 目录。</summary>
+    private static AcpAdmissionServices? CreateAdmissionServices(AttachmentStore? store, LlmRuntime? llm)
+    {
+        if (store is null || llm is null)
+        {
+            return null;
+        }
+
+        return new AcpAdmissionServices(
+            true,
+            (images, cancellationToken) => SaveAdmissionImagesAsync(store, images, cancellationToken),
+            true,
+            async (provider, model, cancellationToken) =>
+                await llm.ResolveModelInfoAsync(provider, model, cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <summary>把 ACP 已解码图片映射成附件存储入参并提交有序批次。</summary>
+    private static async ValueTask<IReadOnlyList<ImageAttachmentRef>> SaveAdmissionImagesAsync(
+        AttachmentStore store,
+        IReadOnlyList<AcpSavedImage> images,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var inputs = new SaveImageAttachment[images.Count];
+        for (var index = 0; index < images.Count; index += 1)
+        {
+            inputs[index] = new SaveImageAttachment(
+                images[index].Data,
+                ParseMediaType(images[index].MediaType));
+        }
+
+        return await store.SaveImagesAsync(inputs).ConfigureAwait(false);
+    }
+
+    /// <summary>wire <c>mimeType</c> 映射到存储词汇；未知类型按上游错误码拒绝。</summary>
+    private static ImageMediaType ParseMediaType(string wire) => wire switch
+    {
+        "image/png" => ImageMediaType.Png,
+        "image/jpeg" => ImageMediaType.Jpeg,
+        "image/webp" => ImageMediaType.Webp,
+        "image/gif" => ImageMediaType.Gif,
+        _ => throw new AttachmentException(
+            $"Image type {wire} is not accepted by this deployment.",
+            AttachmentErrorCodes.UnsupportedImageType),
+    };
 
     /// <summary>§1077：把持久化后端的点 stat 映射成桥认识的 <see cref="AcpPersistedHeader"/>。</summary>
     /// <param name="persistence">进程上下文里的持久化服务。</param>
@@ -284,6 +386,7 @@ public sealed class AcpProcessHost : IAsyncDisposable
 /// <param name="PersistedHeaderStat">§1077 resume 入口门的持久化点 stat 接缝；缺席时从上下文取 <c>sessionPersistence</c>，仍缺席则只查内存注册表。</param>
 /// <param name="PersistedHeaderList">§1078 <c>session/list</c> 的持久化全量列表接缝；缺席时从上下文取 <c>sessionPersistence</c>，仍缺席则只列内存注册表。</param>
 /// <param name="LoggedRequestHeader">§1079 <c>session/resume</c> 读已落盘请求头的接缝；缺席时读 <c>SessionStore</c> 活会话的 <c>RequestHeader()</c>。</param>
+/// <param name="AdmissionServices">§1093 prompt 图片持久化的附件与模型目录服务；缺席时从上下文取真 <see cref="AttachmentStore"/> 与 <c>llm</c> 服务，仍缺任一则为 <see langword="null"/>。</param>
 public sealed record AcpProcessHostOptions(
     AcpPromptExecutor? PromptExecutor = null,
     AcpDirectoryImageStore? ImageStore = null,
@@ -303,4 +406,5 @@ public sealed record AcpProcessHostOptions(
     AcpMcpPlugin? McpPlugin = null,
     Func<string, CancellationToken, Task<AcpPersistedHeader?>>? PersistedHeaderStat = null,
     Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? PersistedHeaderList = null,
-    Func<string, EpochHeader?>? LoggedRequestHeader = null);
+    Func<string, EpochHeader?>? LoggedRequestHeader = null,
+    AcpAdmissionServices? AdmissionServices = null);

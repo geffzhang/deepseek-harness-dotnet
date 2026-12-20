@@ -28,6 +28,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <!--
+      §1093：宿主服务装配需要 `Plugin` 声明（装载即 Provide `attachments` 服务）。
+      核过方向：Dsh.Cordis 只引 Dsh.Infra/Dsh.Schema，零引用本工程 ⇒ 无循环。
+    -->
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
     <ProjectReference Include="..\Dsh.HomePaths\Dsh.HomePaths.csproj" />
     <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
   </ItemGroup>

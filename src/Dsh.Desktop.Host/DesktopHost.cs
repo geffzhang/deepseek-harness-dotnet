@@ -2,6 +2,7 @@ namespace Dsh.Desktop.Host;
 
 using Dsh.AgentLoop;
 using Dsh.Ai;
+using Dsh.Attachment.Local;
 using Dsh.Boot.Host;
 using Dsh.Cordis;
 using Dsh.Fs;
@@ -198,6 +199,12 @@ public static class DesktopHost
         //    适配器注册进 **`LlmRuntime` 而不是直接塞给代理**，否则会绕过 `llm/stream` 瀑布。
         //    缺省空表 ⇒ 桌面在没有配提供方时也能起来（只是发一句会失败）——
         //    把"没配模型"做成启动失败会让用户连窗口都看不到。
+        // §1093：上游 base bundle 的 `attachment-local` 一行——真附件存储服务必须在
+        // `LlmRuntime` 之前挂载（后者在 `attachments` 缺席时会放占位实现，同作用域不能再 Provide）。
+        _ = await ctx.Plugin(
+            LocalAttachmentStore.Plugin,
+            options.Attachments ?? new AttachmentLocalConfig()).AwaitAsync().ConfigureAwait(false);
+
         var llm = new LlmRuntime(ctx);
         foreach (var registration in options.LlmAdapters)
         {

@@ -1,6 +1,8 @@
 namespace Dsh.Acp;
 
 using Dsh.AgentLoop;
+using Dsh.Ai;
+using Dsh.Attachment.Local;
 using Dsh.Cordis;
 using Dsh.Session;
 
@@ -43,20 +45,25 @@ public static class AcpCliHost
     /// <c>root: dshHomePath('sessions')</c>）；随 <paramref name="installAgentFactory"/> 一起
     /// 装进最小链。省略时不装持久化后端（resume 仍明确报未配置）。
     /// </param>
+    /// <param name="attachmentConfig">
+    /// §1093：本地附件存储配置（上游 base bundle 的 <c>attachment-local</c> 一行）；省略走默认
+    /// （<c>DSH_HOME/attachments/v1</c>）。它必须在 <c>LlmRuntime</c> 之前挂载。
+    /// </param>
     public static async Task<int> RunAsync(
         Context? context = null,
         Stream? input = null,
         Stream? output = null,
         AcpProcessHostOptions? options = null,
         bool installAgentFactory = false,
-        string? sessionsRoot = null)
+        string? sessionsRoot = null,
+        AttachmentLocalConfig? attachmentConfig = null)
     {
         var ownsContext = context is null;
         var ctx = context ?? new Context();
         Fiber? factoryFiber = null;
         try
         {
-            await InstallRequiredServicesAsync(ctx).ConfigureAwait(false);
+            await InstallRequiredServicesAsync(ctx, attachmentConfig).ConfigureAwait(false);
 
             if (installAgentFactory)
             {
@@ -118,9 +125,12 @@ public static class AcpCliHost
         };
     }
 
-    /// <summary>装 ACP 插件声明必需的两个核心服务；顺序固定，缺一个就 fail loud。</summary>
-    private static async Task InstallRequiredServicesAsync(Context ctx)
+    /// <summary>装 ACP 插件声明必需的两个核心服务与本地附件存储；顺序固定，缺一个就 fail loud。</summary>
+    private static async Task InstallRequiredServicesAsync(Context ctx, AttachmentLocalConfig? attachmentConfig)
     {
+        // §1093：上游 acp profile = base bundle + acp-app；base bundle 的 attachment-local 一行
+        // 必须在 LlmRuntime 之前挂（后者缺席时会放占位服务，同作用域不能再 Provide）。
+        _ = LocalAttachmentStore.Install(ctx, attachmentConfig);
         await ctx.Plugin(SessionStore.Plugin).AwaitAsync().ConfigureAwait(false);
         await ctx.Plugin(AgentRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
     }

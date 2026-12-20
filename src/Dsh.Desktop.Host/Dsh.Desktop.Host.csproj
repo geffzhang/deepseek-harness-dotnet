@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
+    <!-- §1093：桌面宿主装配上游 base bundle 的 attachment-local 一行（真附件存储服务）。 -->
+    <ProjectReference Include="..\Dsh.Attachment.Local\Dsh.Attachment.Local.csproj" />
     <ProjectReference Include="..\Dsh.Boot.Host\Dsh.Boot.Host.csproj" />
     <ProjectReference Include="..\Dsh.Fs.Local\Dsh.Fs.Local.csproj" />
     <ProjectReference Include="..\Dsh.Fs.ObservationPolicy\Dsh.Fs.ObservationPolicy.csproj" />

@@ -60,8 +60,10 @@ public static class AcpAttachmentCodes
     /// <param name="error">写图片时抛出的异常。</param>
     /// <returns>调用方是否可以通过修改图片内容或批次来纠正。</returns>
     public static bool IsImageAdmissionError(Exception error) =>
-        error is IAcpCodedAttachmentError { Code: string code }
-        && ImageAdmissionCodes.Contains(code);
+        (error is IAcpCodedAttachmentError { Code: string code }
+            && ImageAdmissionCodes.Contains(code))
+        || (error is IAttachmentCodedError { Code: string attachmentCode }
+            && ImageAdmissionCodes.Contains(attachmentCode));
 }
 
 /// <summary>
