@@ -454,6 +454,31 @@ public static class AcpBridgeHandlers
                         .ConfigureAwait(false);
                 }
 
+                // §1099：上游 index.ts:274-279 在恢复出的代理上复核 session.header.cwd 与请求 cwd
+                // 同一目录（入口门只校验持久化头，工厂正常恢复同一头时不触发——上游标 v8 ignore）。
+                if (ownedResume is not null
+                    && !AcpWorkspaceIdentity.SameDirectory(
+                        ownedResume.Agent.Session.Header.Cwd,
+                        resumeCwd,
+                        realPath ?? Path.GetFullPath))
+                {
+                    try
+                    {
+                        if (ownedResume.IsLifecycleBound)
+                        {
+                            await ownedResume.CloseAsync("session/resume cwd mismatch")
+                                .ConfigureAwait(false);
+                        }
+                    }
+                    finally
+                    {
+                        registry.EndResume(sessionId, activated: false);
+                        await DisposeOwnedAsync(ownedSessions, sessionId).ConfigureAwait(false);
+                    }
+
+                    throw AcpProtocolError.InvalidParams($"session cwd does not match: {resumeCwd}");
+                }
+
                 options = ownedResume is not null && ownedResume.ModelControl is not null
                     ? await ownedResume.ConfigOptionsAsync(cancellationToken).ConfigureAwait(false)
                     : control is not null
