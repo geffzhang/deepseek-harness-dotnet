@@ -462,8 +462,23 @@ public static class AcpBridgeHandlers
             }
             catch
             {
-                registry.EndResume(sessionId, activated: false);
-                await DisposeOwnedAsync(ownedSessions, sessionId).ConfigureAwait(false);
+                // §1098：上游 catch 先删桥记录再 `await record.close('session/resume option discovery failed')`
+                // （取消在途/等退场/flush 物化/释放句柄）；本仓 close 协调器以 registry.Contains 为门，
+                // resuming 仍在时 CloseAsync 才真正跑 flush+dispose，所以 close 先于 EndResume(false)。
+                try
+                {
+                    if (ownedResume is not null && ownedResume.IsLifecycleBound)
+                    {
+                        await ownedResume.CloseAsync("session/resume option discovery failed")
+                            .ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    registry.EndResume(sessionId, activated: false);
+                    await DisposeOwnedAsync(ownedSessions, sessionId).ConfigureAwait(false);
+                }
+
                 throw;
             }
 

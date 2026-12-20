@@ -156,6 +156,41 @@ public sealed class AcpConfigDiscoveryRollbackTests
     private static AcpModelControl ControlFor(AcpModelCatalog catalog) =>
         new(catalog, new ModelSelection { Provider = "profile-provider", Model = "profile-model" });
 
+    /// <summary>用独立宿主生命期建一条会话并正常关闭，留下可恢复的耐久日志。</summary>
+    private static async Task SeedClosedSessionAsync(string root, string cwd, AcpProfileConfig profile)
+    {
+        var ctx = new Context();
+        var input = new StagedInputStream();
+        var output = new MemoryStream();
+        var run = AcpCliHost.RunAsync(
+            ctx,
+            input,
+            output,
+            new AcpProcessHostOptions(
+                ProfileConfig: profile,
+                ModelControlFactory: _ => ControlFor(FlakyCatalog(static () => false))),
+            installAgentFactory: true,
+            sessionsRoot: root);
+        try
+        {
+            var created = await SendAsync(
+                input, output, "new", "session/new", new JsonObject { ["cwd"] = cwd });
+            Assert.True(created["error"] is null, created["error"]?.ToJsonString());
+            Assert.Equal("sess_000001", created["result"]!["sessionId"]!.GetValue<string>());
+            var closed = await SendAsync(
+                input, output, "close", "session/close",
+                new JsonObject { ["sessionId"] = "sess_000001" });
+            Assert.True(closed["error"] is null, closed["error"]?.ToJsonString());
+            input.Finish();
+            Assert.Equal(0, await run.WaitAsync(TimeSpan.FromSeconds(20)));
+        }
+        finally
+        {
+            input.Finish();
+            await DisposeContextAsync(ctx);
+        }
+    }
+
     /// <summary>
     /// 新建成功返回前先过持久化 flush 屏障：上游 <c>index.ts:232-233</c>「The attached log
     /// writer's flush materializes an empty session durably」——不发送 <c>session/close</c>
@@ -369,6 +404,138 @@ public sealed class AcpConfigDiscoveryRollbackTests
             {
                 input2.Finish();
                 await DisposeContextAsync(ctx2);
+            }
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    /// <summary>
+    /// 恢复的配置发现失败也必须走 close 编排（上游 <c>index.ts:288-291</c> 的
+    /// <c>sessions.delete</c> + <c>record.close('session/resume option discovery failed')</c>）：
+    /// 关闭路径对活会话执行持久化 flush，而不是只释放代理句柄。
+    /// </summary>
+    [Fact]
+    public async Task FailedResumeConfigDiscoveryRunsCloseFlushBeforeReturning()
+    {
+        var root = CreateTempDirectory();
+        var cwd = Path.GetTempPath();
+        var profile = AcpProfileConfig.Create(provider: "profile-provider", model: "profile-model");
+        try
+        {
+            await SeedClosedSessionAsync(root, cwd, profile);
+
+            var failing = true;
+            var catalog = FlakyCatalog(() => failing);
+            var ctx = new Context();
+            var input = new StagedInputStream();
+            var output = new MemoryStream();
+            var flushes = 0;
+            _ = ctx.On(SessionStore.FlushEvent, _ =>
+            {
+                Interlocked.Increment(ref flushes);
+                return Task.CompletedTask;
+            });
+            var run = AcpCliHost.RunAsync(
+                ctx,
+                input,
+                output,
+                new AcpProcessHostOptions(
+                    ProfileConfig: profile,
+                    ModelControlFactory: _ => ControlFor(catalog)),
+                installAgentFactory: true,
+                sessionsRoot: root);
+            try
+            {
+                var before = Volatile.Read(ref flushes);
+                var failed = await SendAsync(
+                    input, output, "resume-fail", "session/resume",
+                    new JsonObject
+                    {
+                        ["sessionId"] = "sess_000001",
+                        ["cwd"] = cwd,
+                        ["mcpServers"] = new JsonArray(),
+                    });
+                Assert.Equal(-32603, failed["error"]!["code"]!.GetValue<int>());
+                Assert.Equal("catalog resolution failed", failed["error"]!["message"]!.GetValue<string>());
+
+                // close 编排已跑：失败返回前对恢复出的活会话做过持久化 flush。
+                Assert.True(
+                    Volatile.Read(ref flushes) > before,
+                    "failed session/resume must run the close flush before returning its error");
+                var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+                Assert.Null(agents.Get(new SessionId("sess_000001")));
+
+                input.Finish();
+                Assert.Equal(0, await run.WaitAsync(TimeSpan.FromSeconds(20)));
+            }
+            finally
+            {
+                input.Finish();
+                await DisposeContextAsync(ctx);
+            }
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    /// <summary>
+    /// 恢复的配置发现失败后 close 自身失败（flush 抛错）：上游 <c>await record.close(...)</c>
+    /// 紧随 catch 之后，close 的失败替代原配置错误上报（本仓协调器包成
+    /// <c>session close failed: …</c>），且恢复占用仍被回滚、句柄仍被释放。
+    /// </summary>
+    [Fact]
+    public async Task FailedResumeConfigDiscoveryReportsCloseFlushFailureOverDiscoveryError()
+    {
+        var root = CreateTempDirectory();
+        var cwd = Path.GetTempPath();
+        var profile = AcpProfileConfig.Create(provider: "profile-provider", model: "profile-model");
+        try
+        {
+            await SeedClosedSessionAsync(root, cwd, profile);
+
+            var catalog = FlakyCatalog(static () => true);
+            var ctx = new Context();
+            _ = ctx.On(SessionStore.FlushEvent, _ => Task.FromException(new IOException("resume flush failed")));
+            var input = new StagedInputStream();
+            var output = new MemoryStream();
+            var run = AcpCliHost.RunAsync(
+                ctx,
+                input,
+                output,
+                new AcpProcessHostOptions(
+                    ProfileConfig: profile,
+                    ModelControlFactory: _ => ControlFor(catalog)),
+                installAgentFactory: true,
+                sessionsRoot: root);
+            try
+            {
+                var failed = await SendAsync(
+                    input, output, "resume-fail", "session/resume",
+                    new JsonObject
+                    {
+                        ["sessionId"] = "sess_000001",
+                        ["cwd"] = cwd,
+                        ["mcpServers"] = new JsonArray(),
+                    });
+                Assert.Equal(-32603, failed["error"]!["code"]!.GetValue<int>());
+                Assert.Equal(
+                    "session close failed: resume flush failed",
+                    failed["error"]!["message"]!.GetValue<string>());
+                var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+                Assert.Null(agents.Get(new SessionId("sess_000001")));
+
+                input.Finish();
+                Assert.Equal(0, await run.WaitAsync(TimeSpan.FromSeconds(20)));
+            }
+            finally
+            {
+                input.Finish();
+                await DisposeContextAsync(ctx);
             }
         }
         finally
