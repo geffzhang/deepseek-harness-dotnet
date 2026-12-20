@@ -115,13 +115,14 @@ public static class AcpCliHost
         {
             // 把实际生效的插件回填到选项里：宿主与各调用点看到的是同一份接线结果。
             McpPlugin = mcpPlugin,
-            AgentCreator = options.AgentCreator ?? (async (sessionId, cwd, agentOptions, mcpServers, selection) =>
+            // §1096：请求取消随会话创建/恢复原样传给真工厂（桥成 agents.create/resume 的 signal）。
+            AgentCreator = options.AgentCreator ?? (async (sessionId, cwd, agentOptions, mcpServers, selection, cancellationToken) =>
                 await AcpSession.CreateAsync(
-                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin, selection)
+                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin, selection, cancellationToken)
                     .ConfigureAwait(false)),
-            AgentResumer = options.AgentResumer ?? (async (sessionId, cwd, agentOptions, mcpServers, selection) =>
+            AgentResumer = options.AgentResumer ?? (async (sessionId, cwd, agentOptions, mcpServers, selection, cancellationToken) =>
                 await AcpSession.ResumeAsync(
-                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin, selection)
+                    ctx, agents, sessionId, cwd, agentOptions, mcpServers, mcpPlugin, selection, cancellationToken)
                     .ConfigureAwait(false)),
         };
     }

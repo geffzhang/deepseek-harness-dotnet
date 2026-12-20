@@ -6,6 +6,7 @@ using Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Session;
+using Dsh.Session.Persistence;
 using Dsh.SystemPrompt;
 
 /// <summary>
@@ -407,6 +408,90 @@ public sealed class AcpCliHostTests
         finally
         {
             await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1096：<see cref="AcpCliHost.WireFactory"/> 的默认创建工厂把请求取消令牌交给
+    /// <see cref="AcpSession.CreateAsync"/>（桥成 <c>CreateAgentOptions.Signal</c>）：
+    /// 已取消的请求不发布代理。
+    /// </summary>
+    [Fact]
+    public async Task WireFactoryCreatorForwardsRequestTokenToRealAgentCreation()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var wired = AcpCliHost.WireFactory(new AcpProcessHostOptions(), ctx, agents);
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => wired.AgentCreator!(
+                    "wire-cancel-create", cwd, new Dsh.AgentLoop.AgentOptions(), [], null, cts.Token));
+
+            Assert.Equal(cts.Token, error.CancellationToken);
+            Assert.Null(agents.Get(new SessionId("wire-cancel-create")));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1096：<see cref="AcpCliHost.WireFactory"/> 的默认恢复工厂把请求取消令牌交给
+    /// <see cref="AcpSession.ResumeAsync"/>（桥成 <c>ResumeAgentOptions.Signal</c>）：
+    /// 已取消的请求在装载持久化前中止、不发布代理。
+    /// </summary>
+    [Fact]
+    public async Task WireFactoryResumerForwardsRequestTokenToRealAgentResume()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "dsh-wire-resume-" + Guid.NewGuid().ToString("N"));
+        var cwd = Path.GetTempPath();
+        var ctx = new Context();
+        try
+        {
+            _ = await AgentFactoryBootstrap.InstallAsync(ctx, root);
+            var persistence = ctx.Get<SessionPersistence>(SessionPersistence.ServiceName)!;
+            var handle = await persistence.CreateAsync(new SessionHeader
+            {
+                Id = new SessionId("wire-cancel-resume"),
+                CreatedAt = 10,
+                Cwd = cwd,
+                IsSeeded = false,
+            }, null);
+            await handle.FlushAsync();
+            await handle.CloseAsync();
+
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var wired = AcpCliHost.WireFactory(new AcpProcessHostOptions(), ctx, agents);
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => wired.AgentResumer!(
+                    "wire-cancel-resume", cwd, new Dsh.AgentLoop.AgentOptions(), [], null, cts.Token));
+
+            Assert.Equal(cts.Token, error.CancellationToken);
+            Assert.Null(agents.Get(new SessionId("wire-cancel-resume")));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
     }
 }

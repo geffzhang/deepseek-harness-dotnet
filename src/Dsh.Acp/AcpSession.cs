@@ -3,6 +3,7 @@ namespace Dsh.Acp;
 using System.Text.Json.Nodes;
 using Dsh.AgentLoop;
 using Dsh.Cordis;
+using Dsh.Infra;
 using Dsh.Session;
 
 /// <summary>
@@ -549,6 +550,43 @@ public sealed class AcpSession
     /// <summary>上游 <c>disposeAgent()</c>：释放本会话持有的代理句柄。</summary>
     public Task DisposeAsync() => _disposeAgent();
 
+    /// <summary>
+    /// §1096：把请求的 <see cref="CancellationToken"/> 桥成上游 <c>AbortSignal</c>
+    /// （<c>AcpSession.create/resume</c> 把 <c>options.signal</c> 交给 <c>ctx.agents.create/resume</c>）。
+    /// </summary>
+    /// <remarks>
+    /// <b>取消原因只能是 <see cref="OperationCanceledException"/>。</b> .NET 的令牌没有上游
+    /// <c>AbortController.abort(reason)</c> 的自定义 reason（C# 与上游的一处形状差，同 §292 的
+    /// <c>C284</c>）：取消时以 <see cref="OperationCanceledException"/> 作为中止原因，AgentLoop
+    /// 的 <c>raceAbort</c> 会把它原样抛出。未取消的请求也产出非空中止信号（与上游始终传
+    /// signal 同形）；创建/恢复一结束就摘掉令牌上的注册，不在请求令牌上留长寿回调。
+    /// </remarks>
+    private sealed class RequestSignal : IDisposable
+    {
+        private readonly AbortController _controller = new();
+        private readonly CancellationTokenRegistration _registration;
+
+        public RequestSignal(CancellationToken cancellationToken)
+        {
+            Signal = _controller.Signal;
+            _registration = cancellationToken.CanBeCanceled
+                ? cancellationToken.Register(
+                    static state =>
+                    {
+                        var (controller, token) = ((AbortController Controller, CancellationToken Token))state!;
+                        controller.Abort(new OperationCanceledException(token));
+                    },
+                    (_controller, cancellationToken))
+                : default;
+        }
+
+        /// <summary>交给 <c>CreateAgentOptions.Signal</c>／<c>ResumeAgentOptions.Signal</c> 的中止信号。</summary>
+        public AbortSignal Signal { get; }
+
+        /// <summary>摘掉挂在请求令牌上的注册。</summary>
+        public void Dispose() => _registration.Dispose();
+    }
+
     private void AssertActive()
     {
         if (_closing)
@@ -592,6 +630,7 @@ public sealed class AcpSession
     /// <param name="mcpServers">本次 <c>session/new</c> 声明的 MCP 服务。</param>
     /// <param name="mcpPlugin">宿主 MCP 客户端挂载端点；缺席时只校验声明。</param>
     /// <param name="selection">§1075 会话级可变选择；提供时 install 的就是这一份 ref。</param>
+    /// <param name="cancellationToken">§1096 请求取消；桥成 <c>CreateAgentOptions.Signal</c> 交给真工厂。</param>
     /// <returns>持有句柄的会话模块。</returns>
     public static async Task<AcpSession> CreateAsync(
         Context ownerCtx,
@@ -601,7 +640,8 @@ public sealed class AcpSession
         AgentOptions? agentOptions,
         IReadOnlyList<AcpMcpServer> mcpServers,
         AcpMcpPlugin? mcpPlugin = null,
-        ModelSelectionRef? selection = null)
+        ModelSelectionRef? selection = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(ownerCtx);
         ArgumentNullException.ThrowIfNull(agents);
@@ -609,6 +649,7 @@ public sealed class AcpSession
         ArgumentNullException.ThrowIfNull(cwd);
         ArgumentNullException.ThrowIfNull(mcpServers);
 
+        using var requestSignal = new RequestSignal(cancellationToken);
         var handle = await agents.CreateAsync(
             ownerCtx,
             new CreateAgentOptions
@@ -616,6 +657,7 @@ public sealed class AcpSession
                 SessionId = new SessionId(sessionId),
                 Meta = new SessionCreationMeta { Cwd = cwd },
                 AgentOptions = agentOptions,
+                Signal = requestSignal.Signal,
                 Setup = ComposeSetup(agentOptions, mcpServers, cwd, mcpPlugin, selection),
             }).ConfigureAwait(false);
         return new AcpSession(sessionId, handle);
@@ -632,6 +674,7 @@ public sealed class AcpSession
     /// <param name="mcpServers">本次 <c>session/resume</c> 声明的 MCP 服务。</param>
     /// <param name="mcpPlugin">宿主 MCP 客户端挂载端点；缺席时只校验声明。</param>
     /// <param name="selection">§1075 会话级可变选择；提供时 install 的就是这一份 ref。</param>
+    /// <param name="cancellationToken">§1096 请求取消；桥成 <c>ResumeAgentOptions.Signal</c> 交给真工厂。</param>
     /// <returns>持有句柄的会话模块。</returns>
     /// <remarks>
     /// §1076：上游 <c>AcpSession.resume</c> 在组合期用 <c>agent.session.requestHeader()</c>
@@ -647,7 +690,8 @@ public sealed class AcpSession
         AgentOptions? agentOptions,
         IReadOnlyList<AcpMcpServer> mcpServers,
         AcpMcpPlugin? mcpPlugin = null,
-        ModelSelectionRef? selection = null)
+        ModelSelectionRef? selection = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(ownerCtx);
         ArgumentNullException.ThrowIfNull(agents);
@@ -655,12 +699,14 @@ public sealed class AcpSession
         ArgumentNullException.ThrowIfNull(cwd);
         ArgumentNullException.ThrowIfNull(mcpServers);
 
+        using var requestSignal = new RequestSignal(cancellationToken);
         var handle = await agents.ResumeAsync(
             ownerCtx,
             new ResumeAgentOptions
             {
                 ResumeSessionId = new SessionId(sessionId),
                 AgentOptions = agentOptions,
+                Signal = requestSignal.Signal,
                 Setup = ComposeSetup(
                     agentOptions, mcpServers, cwd, mcpPlugin, selection, restoreSelectionFromSession: true),
             }).ConfigureAwait(false);

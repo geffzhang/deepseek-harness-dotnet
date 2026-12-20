@@ -631,6 +631,54 @@ public sealed class AcpResumeEndToEndTests
         }
     }
 
+    /// <summary>
+    /// §1096：<c>AcpSession.ResumeAsync(..., signal)</c> 把请求取消桥成
+    /// <c>ResumeAgentOptions.Signal</c>：已取消的请求在装载持久化前就中止恢复、不发布代理
+    /// （上游 <c>AcpSession.resume</c> → <c>ctx.agents.resume({ signal })</c>）。
+    /// </summary>
+    [Fact]
+    public async Task ResumeForwardsPreCancelledRequestTokenToAgentResumeSignal()
+    {
+        var root = CreateTempDirectory();
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var ctx = new Context();
+            try
+            {
+                _ = await AgentFactoryBootstrap.InstallAsync(ctx, root);
+                var persistence = ctx.Get<SessionPersistence>(SessionPersistence.ServiceName)!;
+                await WritePersistedHeaderAsync(persistence, new SessionHeader
+                {
+                    Id = new SessionId("resume-cancel-signal"),
+                    CreatedAt = 10,
+                    Cwd = cwd,
+                    IsSeeded = false,
+                });
+                var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+                using var cts = new CancellationTokenSource();
+                cts.Cancel();
+
+                var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                    () => AcpSession.ResumeAsync(
+                        ctx, agents, "resume-cancel-signal", cwd,
+                        new AgentOptions { Provider = "p", Model = "m" }, [],
+                        cancellationToken: cts.Token));
+
+                Assert.Equal(cts.Token, error.CancellationToken);
+                Assert.Null(agents.Get(new SessionId("resume-cancel-signal")));
+            }
+            finally
+            {
+                await ctx.Fiber.DisposeAsync();
+            }
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
     private static async Task WritePersistedHeaderAsync(
         SessionPersistence persistence,
         SessionHeader header,

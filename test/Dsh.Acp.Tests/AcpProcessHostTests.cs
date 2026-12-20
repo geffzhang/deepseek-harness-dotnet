@@ -1810,7 +1810,7 @@ public sealed class AcpProcessHostTests
         var cwd = Path.GetTempPath();
         var control = NewControl(new ModelSelection { Provider = "mock", Model = "mock" });
         ModelSelectionRef? seen = null;
-        AcpAgentCreator creator = (_, _, _, _, selection) =>
+        AcpAgentCreator creator = (_, _, _, _, selection, _) =>
         {
             seen = selection;
             return Task.FromResult<AcpSession?>(null);
@@ -1850,7 +1850,7 @@ public sealed class AcpProcessHostTests
         var cwd = Path.GetTempPath();
         var control = NewControl(new ModelSelection { Provider = "mock", Model = "mock" });
         ModelSelectionRef? seen = null;
-        AcpAgentResumer resumer = (_, _, _, _, selection) =>
+        AcpAgentResumer resumer = (_, _, _, _, selection, _) =>
         {
             seen = selection;
             return Task.FromResult<AcpSession?>(null);
@@ -2680,7 +2680,7 @@ public sealed class AcpProcessHostTests
         const string liveId = "other-frontend-live";
         const string closedId = "cold-closed";
         var resumeCalls = 0;
-        AcpAgentResumer resumer = (_, _, _, _, _) =>
+        AcpAgentResumer resumer = (_, _, _, _, _, _) =>
         {
             resumeCalls++;
             return Task.FromResult<AcpSession?>(null);
@@ -3059,7 +3059,7 @@ public sealed class AcpProcessHostTests
         var cwd = Path.GetTempPath();
         var profile = AcpProfileConfig.Create(provider: "handoff-provider", model: "handoff-model");
         (string SessionId, string Cwd, Dsh.AgentLoop.AgentOptions? Options)? seen = null;
-        AcpAgentCreator creator = (sid, realCwd, options, _, _) =>
+        AcpAgentCreator creator = (sid, realCwd, options, _, _, _) =>
         {
             seen = (sid, realCwd, options);
             return Task.FromResult<AcpSession?>(null);
@@ -3103,7 +3103,7 @@ public sealed class AcpProcessHostTests
         var ctx = MakeContext();
         var cwd = Path.GetTempPath();
         IReadOnlyList<AcpMcpServer>? seen = null;
-        AcpAgentCreator creator = (_, _, _, mcpServers, _) =>
+        AcpAgentCreator creator = (_, _, _, mcpServers, _, _) =>
         {
             seen = mcpServers;
             return Task.FromResult<AcpSession?>(null);
@@ -3153,7 +3153,7 @@ public sealed class AcpProcessHostTests
         var cwd = Path.GetTempPath();
         var profile = AcpProfileConfig.Create(provider: "resume-provider", model: "resume-model");
         (string SessionId, string Cwd, Dsh.AgentLoop.AgentOptions? Options)? seen = null;
-        AcpAgentResumer resumer = (sid, realCwd, options, _, _) =>
+        AcpAgentResumer resumer = (sid, realCwd, options, _, _, _) =>
         {
             seen = (sid, realCwd, options);
             return Task.FromResult<AcpSession?>(null);
@@ -3205,7 +3205,7 @@ public sealed class AcpProcessHostTests
         var ctx = MakeContext();
         var noRoute = new AcpProfileConfig(100, AcpProfileConfig.UpstreamPersonaPrefix, null, null);
         Dsh.AgentLoop.AgentOptions? seen = null;
-        AcpAgentCreator creator = (_, _, options, _, _) =>
+        AcpAgentCreator creator = (_, _, options, _, _, _) =>
         {
             seen = options;
             return Task.FromResult<AcpSession?>(null);
@@ -3244,7 +3244,7 @@ public sealed class AcpProcessHostTests
         var emptyRoute = new AcpProfileConfig(
             100, AcpProfileConfig.UpstreamPersonaPrefix, string.Empty, string.Empty);
         Dsh.AgentLoop.AgentOptions? seen = null;
-        AcpAgentCreator creator = (_, _, options, _, _) =>
+        AcpAgentCreator creator = (_, _, options, _, _, _) =>
         {
             seen = options;
             return Task.FromResult<AcpSession?>(null);

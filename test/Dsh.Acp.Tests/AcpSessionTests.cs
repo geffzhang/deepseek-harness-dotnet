@@ -364,10 +364,10 @@ public sealed class AcpSessionTests
                 table,
                 registry,
                 modelControlFactory: _ => control,
-                agentCreator: async (sessionId, realCwd, agentOptions, mcpServers, selection) =>
+                agentCreator: async (sessionId, realCwd, agentOptions, mcpServers, selection, cancellationToken) =>
                     await AcpSession.CreateAsync(
                         ctx, agents, sessionId, realCwd, agentOptions, mcpServers,
-                        selection: selection).ConfigureAwait(false));
+                        selection: selection, cancellationToken: cancellationToken).ConfigureAwait(false));
             using var cts = new CancellationTokenSource();
 
             var result = await table.DispatchAsync("session/new", new JsonObject
@@ -423,10 +423,10 @@ public sealed class AcpSessionTests
                 table,
                 registry,
                 modelControlFactory: _ => control,
-                agentResumer: async (resumedId, realCwd, agentOptions, mcpServers, selection) =>
+                agentResumer: async (resumedId, realCwd, agentOptions, mcpServers, selection, cancellationToken) =>
                     await AcpSession.CreateAsync(
                         ctx, agents, resumedId, realCwd, agentOptions, mcpServers,
-                        selection: selection).ConfigureAwait(false));
+                        selection: selection, cancellationToken: cancellationToken).ConfigureAwait(false));
             using var cts = new CancellationTokenSource();
 
             var result = await table.DispatchAsync("session/resume", new JsonObject
@@ -1122,5 +1122,154 @@ public sealed class AcpSessionTests
         {
             await ctx.Fiber.DisposeAsync();
         }
+    }
+
+    /// <summary>
+    /// §1096：<c>AcpSession.CreateAsync(..., signal)</c> 把请求取消桥成
+    /// <c>CreateAgentOptions.Signal</c>：已取消的请求在创建前就中止创建、不发布代理
+    /// （上游 <c>AcpSession.create</c> → <c>ctx.agents.create({ signal })</c>）。
+    /// </summary>
+    [Fact]
+    public async Task CreateForwardsPreCancelledRequestTokenToAgentCreationSignal()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => AcpSession.CreateAsync(
+                    ctx, agents, "session-cancel-create", cwd,
+                    new AgentOptions { Provider = "p", Model = "m" }, [],
+                    cancellationToken: cts.Token));
+
+            Assert.Equal(cts.Token, error.CancellationToken);
+            Assert.Null(agents.Get(new SessionId("session-cancel-create")));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1096：请求在创建途中取消（组合期 setup 还没落定）时，<c>CreateAgentOptions.Signal</c>
+    /// 让真工厂中止这次创建并抛取消，代理不发布（上游 <c>raceAbort</c> 在 setup 上的同一后果）。
+    /// </summary>
+    [Fact]
+    public async Task CreateAbortsInFlightSetupWhenRequestTokenCancels()
+    {
+        var ctx = new Context();
+        await InstallMinimalChainAsync(ctx);
+        var cwd = Path.GetTempPath();
+        var setupReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var setupFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task WaitForReleaseAsync()
+        {
+            await release.Task.ConfigureAwait(false);
+            setupFinished.TrySetResult();
+        }
+
+        try
+        {
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var servers = new AcpMcpServer[]
+            {
+                new AcpMcpStdioServer("signal-fixture", Environment.ProcessPath!, Array.Empty<string>(), []),
+            };
+            using var cts = new CancellationTokenSource();
+            var creation = AcpSession.CreateAsync(
+                ctx, agents, "session-inflight-cancel", cwd,
+                new AgentOptions { Provider = "p", Model = "m" }, servers,
+                mcpPlugin: (_, _) =>
+                {
+                    setupReached.TrySetResult();
+                    return new ValueTask(WaitForReleaseAsync());
+                },
+                cancellationToken: cts.Token);
+
+            await setupReached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cts.Cancel();
+
+            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => creation.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(cts.Token, error.CancellationToken);
+            Assert.Null(agents.Get(new SessionId("session-inflight-cancel")));
+            release.TrySetResult();
+            await setupFinished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1096：<c>session/new</c> 请求的取消原样交给 agent 创建工厂（上游
+    /// <c>newSession(params, signal)</c> → <c>AcpSession.create({ signal })</c>）。
+    /// </summary>
+    [Fact]
+    public async Task NewForwardsTheRequestTokenToAgentCreator()
+    {
+        var table = new AcpHandlerTable();
+        var registry = new AcpSessionRegistry();
+        var creatorTokens = new List<CancellationToken>();
+        AcpBridgeHandlers.Register(
+            table, registry,
+            agentCreator: (sessionId, cwd, agentOptions, mcpServers, selection, cancellationToken) =>
+            {
+                creatorTokens.Add(cancellationToken);
+                return Task.FromResult<AcpSession?>(null);
+            });
+        using var cts = new CancellationTokenSource();
+
+        var result = await table.DispatchAsync("session/new", new JsonObject
+        {
+            ["cwd"] = Path.GetTempPath(),
+            ["mcpServers"] = new JsonArray(),
+        }, cts.Token);
+
+        Assert.NotNull(result);
+        Assert.Equal(new[] { cts.Token }, creatorTokens);
+    }
+
+    /// <summary>
+    /// §1096：<c>session/resume</c> 请求的取消原样交给 agent 恢复工厂（上游
+    /// <c>resumeSession(params, signal)</c> → <c>AcpSession.resume({ signal })</c>）。
+    /// </summary>
+    [Fact]
+    public async Task ResumeForwardsTheRequestTokenToAgentResumer()
+    {
+        var cwd = Path.GetTempPath();
+        var registry = new AcpSessionRegistry();
+        var sessionId = registry.Create(cwd);
+        Assert.True(registry.Close(sessionId));
+        var resumerTokens = new List<CancellationToken>();
+        var table = new AcpHandlerTable();
+        AcpBridgeHandlers.Register(
+            table, registry,
+            configOptionsFactory: _ => Task.FromResult<IReadOnlyList<AcpConfigOption>>([]),
+            agentResumer: (resumedId, resumeCwd, agentOptions, mcpServers, selection, cancellationToken) =>
+            {
+                resumerTokens.Add(cancellationToken);
+                return Task.FromResult<AcpSession?>(null);
+            });
+        using var cts = new CancellationTokenSource();
+
+        var result = await table.DispatchAsync("session/resume", new JsonObject
+        {
+            ["sessionId"] = sessionId,
+            ["cwd"] = cwd,
+            ["mcpServers"] = new JsonArray(),
+        }, cts.Token);
+
+        Assert.NotNull(result);
+        Assert.Equal(new[] { cts.Token }, resumerTokens);
     }
 }

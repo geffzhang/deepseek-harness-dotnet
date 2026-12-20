@@ -19,21 +19,34 @@ namespace Dsh.Acp;
 /// 一并交给工厂，组合期 setup 把它装进 agent 作用域——之后 <c>set_config_option</c> 改选，
 /// 同会话下一次装配/请求读到的就是新路由。缺席（<c>null</c>）时工厂按 agentOptions 自造一份。
 /// </para>
+/// <para>
+/// <b>§1096 起带上请求取消：</b> 桥把 <c>session/new</c> 请求的取消令牌交给工厂，真工厂
+/// （<c>AcpSession.CreateAsync</c>）把它桥成 <c>CreateAgentOptions.Signal</c> 交给
+/// <c>ctx.agents.create</c>（上游 <c>AcpSession.create</c> → <c>ctx.agents.create({ signal })</c>）。
+/// 替身可只记录收到的令牌；省略时等价于永不取消的请求。
+/// </para>
 /// </remarks>
 public delegate Task<AcpSession?> AcpAgentCreator(
     string sessionId,
     string cwd,
     Dsh.AgentLoop.AgentOptions? agentOptions,
     IReadOnlyList<AcpMcpServer> mcpServers,
-    Dsh.AgentLoop.ModelSelectionRef? selection = null);
+    Dsh.AgentLoop.ModelSelectionRef? selection = null,
+    CancellationToken cancellationToken = default);
 
 /// <summary>
 /// 上游 <c>AcpSession.resume</c> 里 <c>ctx.agents.resume({ resumeSessionId, agentOptions })</c>
 /// 的桥层接缝：恢复会话时把同一份 agentOptions 与本次声明的 MCP 服务交给宿主工厂调用点。
 /// </summary>
+/// <remarks>
+/// <b>§1096 起带上请求取消：</b> <c>session/resume</c> 请求的取消令牌随同一份选择 ref 传给工厂，
+/// 真工厂把它桥成 <c>ResumeAgentOptions.Signal</c> 交给 <c>ctx.agents.resume</c>（上游
+/// <c>AcpSession.resume</c> → <c>ctx.agents.resume({ signal })</c>）。
+/// </remarks>
 public delegate Task<AcpSession?> AcpAgentResumer(
     string sessionId,
     string cwd,
     Dsh.AgentLoop.AgentOptions? agentOptions,
     IReadOnlyList<AcpMcpServer> mcpServers,
-    Dsh.AgentLoop.ModelSelectionRef? selection = null);
+    Dsh.AgentLoop.ModelSelectionRef? selection = null,
+    CancellationToken cancellationToken = default);

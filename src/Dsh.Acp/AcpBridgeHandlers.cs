@@ -230,7 +230,7 @@ public static class AcpBridgeHandlers
                 try
                 {
                     owned = await agentCreator(
-                        sessionId, cwd, agentOptions, mcpServers, control?.SelectionRef)
+                        sessionId, cwd, agentOptions, mcpServers, control?.SelectionRef, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 catch (AcpMcpConfigException error)
@@ -411,7 +411,8 @@ public static class AcpBridgeHandlers
                     try
                     {
                         ownedResume = await agentResumer(
-                            sessionId, resumeCwd, agentOptions, mcpServers, control?.SelectionRef)
+                            sessionId, resumeCwd, agentOptions, mcpServers, control?.SelectionRef,
+                            cancellationToken)
                             .ConfigureAwait(false);
                     }
                     catch (AcpMcpConfigException error)
