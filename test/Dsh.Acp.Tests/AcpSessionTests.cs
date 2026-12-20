@@ -667,14 +667,15 @@ public sealed class AcpSessionTests
         Func<string, Task>? agentWhenIdle = null,
         Func<string, Task>? closeSubagentDrainer = null,
         bool imagePromptEnabled = false,
-        AcpAdmissionServices? admissionServices = null) => new()
+        AcpAdmissionServices? admissionServices = null,
+        AcpClaimedTurnRegistry? claimedTurns = null) => new()
     {
         ImagePromptEnabled = imagePromptEnabled,
         AdmissionServices = admissionServices,
         Cancellations = new AcpPromptCancellation(),
         PromptErrors = new AcpPromptErrorRegistry(),
         CancelCompletions = new AcpCancelCompletionRegistry(),
-        ClaimedTurns = new AcpClaimedTurnRegistry(),
+        ClaimedTurns = claimedTurns ?? new AcpClaimedTurnRegistry(),
         OutputFailures = new AcpOutputFailureRegistry(),
         PromptExecutor = promptExecutor,
         SessionUpdateSink = sink,
@@ -1106,6 +1107,80 @@ public sealed class AcpSessionTests
             Assert.False(cancelCompletions.IsCompleted("session-events"));
             session.OnAgentStatus(AgentStatus.Idle);
             Assert.True(cancelCompletions.IsCompleted("session-events"));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1102：上游 <c>onSessionEvent</c> 的 <c>turn/start</c> 在投影之前换掉已认领回合并清掉
+    /// 旧终局——重试回合的 end 能结算本条 prompt，旧回合的迟到 end 不能；结算摘表后
+    /// 的 start 也不能给下一条 prompt 预占回合。
+    /// </summary>
+    [Fact]
+    public async Task RetryTurnStartAdoptsTheClaimAndDropsTheOldEndReason()
+    {
+        var ctx = new Context();
+        try
+        {
+            var agents = new AgentRegistry(ctx);
+            var claimedTurns = new AcpClaimedTurnRegistry();
+            var (session, _, _, _) = await CreateClosableSessionAsync(ctx, agents);
+            var sessionId = session.SessionId;
+            session.BindLifecycle(NewLifecycle(claimedTurns: claimedTurns));
+
+            claimedTurns.Begin(sessionId);
+            session.OnInboxClaimed(7);
+            session.OnSessionEvent(session.Agent.Session, new TurnEndEvent(7, new MaxTokensTurnEnd()));
+            Assert.IsType<MaxTokensTurnEnd>(claimedTurns.EndReason(sessionId));
+
+            session.OnSessionEvent(session.Agent.Session, new TurnStartEvent(9));
+            Assert.Equal(9, claimedTurns.Turn(sessionId));
+            Assert.Null(claimedTurns.EndReason(sessionId));
+
+            session.OnSessionEvent(session.Agent.Session, new TurnEndEvent(7, new CompletedTurnEnd()));
+            Assert.Null(claimedTurns.EndReason(sessionId));
+            var recovered = new CompletedTurnEnd();
+            session.OnSessionEvent(session.Agent.Session, new TurnEndEvent(9, recovered));
+            Assert.Same(recovered, claimedTurns.EndReason(sessionId));
+            Assert.Same(recovered, claimedTurns.Take(sessionId));
+
+            session.OnSessionEvent(session.Agent.Session, new TurnStartEvent(10));
+            Assert.Null(claimedTurns.Turn(sessionId));
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// §1102：claim 之前的 <c>turn/start</c> 与别会话引用的 start 都不能改本会话的回合归属
+    /// （上游 <c>inflight?.turn</c> 门 + 本仓 <c>ownsSession</c> 引用相等门）。
+    /// </summary>
+    [Fact]
+    public async Task TurnStartBeforeClaimOrFromForeignSessionIsIgnored()
+    {
+        var ctx = new Context();
+        try
+        {
+            var agents = new AgentRegistry(ctx);
+            var claimedTurns = new AcpClaimedTurnRegistry();
+            var (session, _, _, _) = await CreateClosableSessionAsync(ctx, agents);
+            var sessionId = session.SessionId;
+            var other = Session.Create(new SessionId("session-turn-start-other"));
+            session.BindLifecycle(NewLifecycle(claimedTurns: claimedTurns));
+
+            claimedTurns.Begin(sessionId);
+            session.OnSessionEvent(session.Agent.Session, new TurnStartEvent(4));
+            Assert.Null(claimedTurns.Turn(sessionId));
+
+            session.OnInboxClaimed(7);
+            session.OnSessionEvent(other, new TurnStartEvent(9));
+            Assert.Equal(7, claimedTurns.Turn(sessionId));
+            Assert.Null(claimedTurns.EndReason(sessionId));
         }
         finally
         {

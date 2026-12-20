@@ -58,6 +58,33 @@ public sealed class AcpClaimedTurnRegistry
         }
     }
 
+    /// <summary>
+    /// §1102：上游 <c>onSessionEvent</c> 的 <c>turn/start</c> 分支——已有 claim 时把回合号换成
+    /// 重试 turn 并清掉旧终局（上游 <c>inflight.turn = event.data.turn; inflight.endReason = undefined</c>）；
+    /// claim 之前或结算摘表之后没有可换的回合，按上游 <c>this.inflight?.turn !== undefined</c> 门 no-op。
+    /// </summary>
+    /// <returns>这个 start 是否换掉了这条 prompt 的回合。</returns>
+    public bool ObserveTurnStart(string sessionId, long turn)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        if (!_entries.TryGetValue(sessionId, out var entry))
+        {
+            return false;
+        }
+
+        lock (entry.Gate)
+        {
+            if (!entry.Claimed)
+            {
+                return false;
+            }
+
+            entry.Turn = turn;
+            entry.EndReason = null;
+            return true;
+        }
+    }
+
     /// <summary>观察一次回合终点；只有回合号与 claim 相同才记下终局。</summary>
     /// <returns>这个 end 是否被这条 prompt 认领。</returns>
     public bool ObserveTurnEnd(string sessionId, long turn, TurnEndReason reason)

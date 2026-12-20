@@ -466,7 +466,8 @@ public sealed class AcpSession
 
     /// <summary>
     /// 上游 <c>onSessionEvent(session, event)</c>：只认本会话代理的会话引用；把
-    /// assistant 消息、工具调用与工具结果事件排到串行输出尾，并在 <c>turn/end</c> 时记下同一回合的
+    /// assistant 消息、工具调用与工具结果事件排到串行输出尾；<c>turn/start</c> 在投影之前把
+    /// 已有 claim 的回合换成重试 turn 并清掉旧终局（§1102）；<c>turn/end</c> 记下同一回合的
     /// 终局归属、释放该回合的模型选择钉住（上游 <c>finally</c> 的
     /// <c>modelControl.releaseTurn</c>）。
     /// </summary>
@@ -482,6 +483,13 @@ public sealed class AcpSession
         }
 
         var lifecycle = RequireLifecycle();
+        // §1102：上游 turn/start 分支在 try 之前——重试回合换掉 claim 的回合号并清掉旧终局，
+        // 未认领/已结算的回合按 ObserveTurnStart 的 claim 门 no-op。
+        if (@event is TurnStartEvent turnStart)
+        {
+            lifecycle.ClaimedTurns.ObserveTurnStart(SessionId, turnStart.Turn);
+        }
+
         try
         {
             if (@event is AssistantMessageEvent assistant)
