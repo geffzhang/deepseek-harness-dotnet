@@ -9,6 +9,7 @@
     <Project Path="src/Dsh.Loader/Dsh.Loader.csproj" />
     <Project Path="src/Dsh.Config/Dsh.Config.csproj" />
     <Project Path="src/Dsh.Ai/Dsh.Ai.csproj" />
+    <Project Path="src/Dsh.Attachment.Local/Dsh.Attachment.Local.csproj" />
     <Project Path="src/Dsh.Approval/Dsh.Approval.csproj" />
     <Project Path="src/Dsh.Llm/Dsh.Llm.csproj" />
     <Project Path="src/Dsh.Ai.ChatClient/Dsh.Ai.ChatClient.csproj" />
@@ -88,6 +89,7 @@
     <Project Path="test/Dsh.Loader.Tests/Dsh.Loader.Tests.csproj" />
     <Project Path="test/Dsh.Config.Tests/Dsh.Config.Tests.csproj" />
     <Project Path="test/Dsh.Ai.Tests/Dsh.Ai.Tests.csproj" />
+    <Project Path="test/Dsh.Attachment.Local.Tests/Dsh.Attachment.Local.Tests.csproj" />
     <Project Path="test/Dsh.Llm.Tests/Dsh.Llm.Tests.csproj" />
     <Project Path="test/Dsh.Ai.ChatClient.Tests/Dsh.Ai.ChatClient.Tests.csproj" />
     <Project Path="test/Dsh.Ai.DeepSeek.Tests/Dsh.Ai.DeepSeek.Tests.csproj" />

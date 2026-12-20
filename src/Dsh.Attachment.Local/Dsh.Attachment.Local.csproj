@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    本地附件存储后端（上游 `packages/attachment/attachment-local/src` 1552 行）。
+
+    L3 的持久化实现：内容寻址不可变对象、逐字节文件存储、规范化对象引用与请求版本缓存。
+    引用形状与错误码在 `Dsh.Ai`（C068 的归属决定）；本工程只依赖 `Dsh.Ai`、`Dsh.HomePaths`、
+    `Dsh.Infra` 三个更底层项目，不反向依赖 ACP／Llm。
+
+    **与上游的已登记边界（C160 / C385 与 §1092 复核）：**
+      - .NET 无硬链接公开 API：对象发布降级为独占 `File.Move`，别名降级为暂存副本＋独占移动；
+        不共享 inode，删除暂存名后只留目标名（C160）。
+      - 无目录 fsync；只读模式用 `FileAttributes.ReadOnly` 近似 chmod 0400（C160）。
+      - 不引原生图像库（sharp / SkiaSharp）：图像头探测为纯托管实现（PNG/JPEG/WebP/GIF），
+        完整光栅解码与重编码（规范化缩放、质量阶梯、请求图片缩放）不可用；非直通输入按
+        上游失败形状抛 `ATTACHMENT_WRITE_FAILED`，不伪装转换成功。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Attachment.Local</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Attachment.Local.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.HomePaths\Dsh.HomePaths.csproj" />
+    <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+  </ItemGroup>
+
+</Project>
