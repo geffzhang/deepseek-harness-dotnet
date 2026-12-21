@@ -237,4 +237,36 @@ public sealed class SdkInitializeRouteTests
         Assert.Equal("mock", handler.Route.Provider);
         pair.Close();
     }
+
+    /// <summary>
+    /// §1113：上游 <c>server.spec.ts:1114</c>「rejects prompts while exact-route
+    /// initialization is pending」——精确路由校验挂住期间，初始化尚未落地，
+    /// 任何 <c>session/prompt</c> 都必须被初始化闸门挡下，不能借空档放行。
+    /// 本文件头注释把 :1083/:1152/:1172 列为等价物，这一条此前漏记。
+    /// </summary>
+    [Fact]
+    public async Task APromptDuringPendingExactRouteInitializationIsRejected()
+    {
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var validator = new RecordingRouteValidator { Gate = gate };
+        var pair = Pair.Create();
+        var handler = new SdkInitializeHandler(validator, new SdkSessionDirectoryStub("r"), new NoopWorkingDirectoryReader());
+        Wire(pair, handler);
+
+        // 推模式夹具同步推进到校验器的第一个 await：已进入、闸门未放行、Initialized 仍未置位。
+        var pending = pair.B.RequestAsync("initialize", InitializeParams());
+        Assert.Single(validator.Calls);
+        Assert.False(handler.Initialized);
+
+        // 校验挂住期间：prompt 必须被逐字拒绝；不能因为它先于快照就放行。
+        Assert.Equal(NotInitializedMessage, await FailureAsync(pair, "session/prompt", EmptyPrompt()));
+        Assert.False(handler.Initialized);
+
+        // 放行后初始化落地，同一条 prompt 方向反转到通过闸门并真的投递。
+        gate.SetResult(true);
+        Assert.Equal(ServerInfoJson, (await pending)?.ToJsonString());
+        var delivered = (await pair.B.RequestAsync("session/prompt", EmptyPrompt()))?.ToJsonString();
+        Assert.Contains("messageId", delivered ?? "", StringComparison.Ordinal);
+        pair.Close();
+    }
 }
