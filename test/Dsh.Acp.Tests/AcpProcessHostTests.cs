@@ -1551,6 +1551,92 @@ public sealed class AcpProcessHostTests
     }
 
     /// <summary>
+    /// §1110 上游 <c>settleAfterQuiescence</c> 第三格：<c>await this.outputTail</c> 之后还要
+    /// <c>idleAt(idleSeq)</c> 复检（<c>session.ts:529-530</c>）——drain 期间代理离开 idle，
+    /// 这轮不能收口，必须回到循环顶（<c>turns.spec.ts:888-946</c> 的 root work 不早退）。
+    /// 本判据让 image 投递挂在第三格 drain 上，drain 期间把代理转成 Running，
+    /// 于是第三格复检失败必须重来一轮（join 第二次）；没有这一步复检的实现会在 drain 后直接
+    /// break，join 只走一次、把 drain 期间启动的 root work 落在结算之后。
+    /// </summary>
+    [Fact]
+    public async Task ASettleRejoinsWhenAgentLeavesIdleDuringOutputDrain()
+    {
+        var ctx = MakeContext();
+        IdleLoopAgent? agent = null;
+        object? session = null;
+        var joined = 0;
+        var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivery = new AcpDeliveryServices(true, async _ =>
+        {
+            readStarted.TrySetResult();
+            await releaseRead.Task.ConfigureAwait(false);
+            return new AcpStoredImage(
+                new ImageAttachmentRef(
+                    new AttachmentId("sha256:" + new string('b', 64)), ImageMediaType.Png, 1, 1, 1),
+                [1, 2, 3]);
+        });
+        AcpPromptExecutor executor = (_, _, _) =>
+        {
+            EmitClaim(ctx, agent!, 42);
+            return Task.FromResult(new AcpPromptResult("end_turn"));
+        };
+        Func<IReadOnlyList<IAgent>, Task> drainDescendants = _ =>
+        {
+            var n = Interlocked.Increment(ref joined);
+            if (n == 1)
+            {
+                // 排一条 image 到输出尾：第三格 drain 会挂在它的 readImage 上。
+                ctx.Emit(SessionStore.EventEvent, session!, AssistantImageEvent(42));
+            }
+            else
+            {
+                // 回到循环顶后代理已回 idle，第二轮正常收口。
+                agent!.Transition(AgentStatus.Idle);
+            }
+
+            return Task.CompletedTask;
+        };
+        using var input = new ChunkedInputStream();
+        using var output = new MemoryStream();
+        var host = new AcpProcessHost(ctx, input, output,
+            new AcpProcessHostOptions(
+                PromptExecutor: executor,
+                DeliveryServices: delivery,
+                DrainDescendants: drainDescendants));
+        Action? detach = null;
+        try
+        {
+            var sessionId = host.Runtime.Host.Sessions.Create(Path.GetTempPath());
+            var id = new SessionId(sessionId);
+            var cancelled = new TaskCompletionSource<AgentCancelCause>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            agent = new IdleLoopAgent(id, ctx, cancelled, AgentStatus.Idle);
+            agent.ReleaseIdle();
+            detach = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!.Enter(agent, owner: null);
+            session = ctx.Get<SessionStore>(SessionStore.ServiceName)!.Create(id: id);
+
+            input.Feed(Request("drain-recheck", "session/prompt", PromptParams(sessionId)));
+            await readStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // drain 正挂在 image read 上：此刻把代理转成 Running，drain 后的 idleAt 复检必须失败。
+            agent.Transition(AgentStatus.Running);
+            releaseRead.TrySetResult();
+
+            var response = await WaitForResponseAsync(output, "drain-recheck").WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(Volatile.Read(ref joined) >= 2, "第三格 drain 期间离开 idle 必须重来一轮");
+            Assert.Null(response["error"]);
+            Assert.Equal("end_turn", response["result"]!["stopReason"]!.GetValue<string>());
+        }
+        finally
+        {
+            releaseRead.TrySetResult();
+            detach?.Invoke();
+            await host.DisposeAsync();
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    /// <summary>
     /// §1069 默认装配真 wire：宿主未注入 WaitForChildren 时，runtime 必须从上下文取
     /// subagents 服务（strict:false）并消费它的 children 布尔；没挂该服务的栈退化成 false，
     /// 对齐上游 subagents?.waitForChildren 的可选语义。

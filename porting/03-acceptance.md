@@ -12807,3 +12807,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_acp_cancelled_output_drain_1109.py`（4 条）；首轮 B 修 helper 假绿、collateral 单跑复核后 4/4 `ALL DISCRIMINATING restore_ok=True`，基线 `Total: 702,`；其余 102 个既有 ACP 脚本未实跑单列。
 - **门禁**：`脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:57.37）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:27.35）；`Dsh.Desktop.Host.Tests` 专用步骤 112/113（`T2396ASessionWithAPersistenceRootLandsItsLogOnDisk` 偶发失败，`--no-build` 单跑与全量重跑均 113/113，按 113/113 替换串行行）；`Dsh.Desktop.Tests` 专用 41/41（2s）且串行行 41/41（19s，无替换差异）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11117/14/0（总 11131，较 §1108 同口径 11113/14/0 总 11127 +4 无回归，等于本刀新判据 4 条）；关键工程 `Dsh.Acp.Tests` 702/702（7s/串行 31s）、`Dsh.AgentLoop.Tests` 803/803（9s）、`Dsh.Ai.Tests` 277/277（230ms）、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 32m（13:01→13:33，本轮仅 Desktop.Host 一条偶发失败、已重跑替换，无串行超时）。`
 - **边界**：只等调用时快照、cancel 后新工作不跟随；薄入口与已绑会话共用 `RunPromptAsync`；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
+
+## §1110 quiescence 第三格 drain 后 idleAt 复检（2026-12-21）
+
+把上游 `settleAfterQuiescence` 第三格「`await outputTail` 后还要 `idleAt(idleSeq)` 复检」的语义补上判据牙齿：drain 期间代理离开 idle（新 root work）时不能早退，必须回到循环顶，输出排空期间启动的 root work 不被漏掉。
+
+- **生产落点**：`AcpBridgeRuntime.SettleDrainAsync` 第三格已与上游等价，本刀不改生产，补判据。
+- **判据 +1**：`Dsh.Acp.Tests` 702→703（`AcpProcessHostTests.ASettleRejoinsWhenAgentLeavesIdleDuringOutputDrain`，image 投递挂第三格 drain、drain 期间转 Running、钉住重入与正常收口）。
+- **变异**：新增 `mut_acp_quiescence_drain_recheck_1110.py`；首轮两条死循环变异改为精确变异后按实测定稿；其余 102 个既有 ACP 脚本未实跑单列。
+- **门禁**：`脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:14.31）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.53）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）且串行行 41/41（无替换差异）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11118/14/0（总 11132，较 §1109 同口径 11117/14/0 总 11131 +1 无回归，等于本刀新判据 1 条）；关键工程 `Dsh.Acp.Tests` 703/703（5s/串行 16s）、`Dsh.AgentLoop.Tests` 串行行曾 301s 偶发挂住截断为 774 条，`--no-build` 独立重跑 803/803（8s）后替换、`Dsh.Ai.Tests` 277/277、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 28m（14:15→14:42，本轮 AgentLoop 串行偶发超时已重跑替换）。`
+- **边界**：判据补强刀无生产改动；第三格 drain 不参与取消竞速（同 §1107）；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
