@@ -436,9 +436,22 @@ public sealed class AcpSession
             // 或从 idle 发起取消）才 resolve cancelled，不能跟着维护任务之后的 running 提前收口。
             // 完成门是"代理真回 idle"的门：只有宿主给了代理观察能力才可能结算，
             // 没有代理可观察的 handler 层装配不能拿它把取消挂住。
-            if (promptToken.IsCancellationRequested && lifecycle.AgentIdle is not null)
+            if (promptToken.IsCancellationRequested)
             {
-                await lifecycle.CancelCompletions.WaitAsync(sessionId).ConfigureAwait(false);
+                if (lifecycle.AgentIdle is not null)
+                {
+                    await lifecycle.CancelCompletions.WaitAsync(sessionId).ConfigureAwait(false);
+                }
+
+                // §1109：上游 cancelPrompt 的 `done.resolve(this.outputTail)` 把输出尾当作
+                // cancellationDone 的兑现值——Promise resolve 一个 thenable 会 adoption，
+                // 所以 `await cancelled` 还要等这条 tail 排空。本仓完成门只等 idle，§1107
+                // 的取消竞速又把整个 SettleDrainer 跳过，这里补回这一步：只等调用那一刻的
+                // 快照尾，取消后新排入的 summary 既不等待，也不能改写已经决定的 cancelled。
+                if (lifecycle.OutputTail is not null)
+                {
+                    await lifecycle.OutputTail.DrainAsync().ConfigureAwait(false);
+                }
             }
 
             if (result?.MessageText is not null && lifecycle.SessionUpdateSink is not null)

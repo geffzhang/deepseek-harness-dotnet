@@ -12797,3 +12797,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_acp_agent_error_settlement_1108.py`（3 条）；3/3 `ALL DISCRIMINATING restore_ok=True`，基线 `Total: 698,`；其余 102 个既有 ACP 脚本未实跑单列。
 - **门禁**：`脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:20.04）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.90）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）且串行行 41/41（19s，无替换差异）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11113/14/0（总 11127，较 §1107 同口径 11110/14/0 总 11124 +3 无回归，等于本刀新判据 3 条）；关键工程 `Dsh.Acp.Tests` 698/698（18s/串行 18s）、`Dsh.AgentLoop.Tests` 803/803（21s）、`Dsh.Ai.Tests` 277/277（6s）、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 21m（16:43→17:03，本轮偶发失败与串行超时均未出现）。`
 - **边界**：同步 `followup` 与异步 executor 的形状差由信号接缝承接；同回合 end 清错后由 turnEnd 结算；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
+
+## §1109 取消结算等输出尾快照（2026-12-21）
+
+把上游 `cancelPrompt` 的 `done.resolve(this.outputTail)` 语义搬进取消结算：`await cancelled` 还要等输出尾 adoption，所以取消响应要扣住到已排队输出投递完，但取消后新排入的 summary 既不等待也不改写。
+
+- **生产落点**：`AcpSession.RunPromptAsync` 取消路径在 idle 完成门后补 `OutputTail.DrainAsync()`（只等调用时快照）；无 AgentIdle 的薄入口仍等尾。
+- **判据 +4**：`Dsh.Acp.Tests` 698→702（新建 `AcpCancelledOutputDrainTests` 4 条：等尾、迟到输出不改写、无 idle 仍等尾、未取消不 drain）。
+- **变异**：新增 `mut_acp_cancelled_output_drain_1109.py`（4 条）；首轮 B 修 helper 假绿、collateral 单跑复核后 4/4 `ALL DISCRIMINATING restore_ok=True`，基线 `Total: 702,`；其余 102 个既有 ACP 脚本未实跑单列。
+- **门禁**：`脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:57.37）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:27.35）；`Dsh.Desktop.Host.Tests` 专用步骤 112/113（`T2396ASessionWithAPersistenceRootLandsItsLogOnDisk` 偶发失败，`--no-build` 单跑与全量重跑均 113/113，按 113/113 替换串行行）；`Dsh.Desktop.Tests` 专用 41/41（2s）且串行行 41/41（19s，无替换差异）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11117/14/0（总 11131，较 §1108 同口径 11113/14/0 总 11127 +4 无回归，等于本刀新判据 4 条）；关键工程 `Dsh.Acp.Tests` 702/702（7s/串行 31s）、`Dsh.AgentLoop.Tests` 803/803（9s）、`Dsh.Ai.Tests` 277/277（230ms）、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 32m（13:01→13:33，本轮仅 Desktop.Host 一条偶发失败、已重跑替换，无串行超时）。`
+- **边界**：只等调用时快照、cancel 后新工作不跟随；薄入口与已绑会话共用 `RunPromptAsync`；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
