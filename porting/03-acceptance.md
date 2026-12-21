@@ -12827,3 +12827,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_acp_multi_session_isolation_1111.py`；A/B 多红的 T289/T318 是同因 collateral，C 首轮只清槽不命中改为清 active+槽；3/3 `ALL DISCRIMINATING restore_ok=True`；其余 102 个既有 ACP 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1111.sh`（并行版首次实战，`GATE_PARALLELISM=4`）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:07.57）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.19）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11120/14/0（总 11134，较 §1110 同口径 11118/14/0 总 11132 +2，等于本刀新判据 2 条，无回归）；关键工程 `Dsh.Acp.Tests` 705/705（11s）、`Dsh.AgentLoop.Tests` 并行行 301s 偶发超时截断为 775/775，`--no-build` 独立重跑 803/803（8s）后替换、`Dsh.Tools.Tests` 1230/1231（1 skipped）、`Dsh.Ai.Tests` 277/277、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41；门禁总耗时约 15m33s（并行版；AgentLoop 偶发超时已重跑替换）。`
 - **边界**：判据补强刀无生产改动；本仓异步执行器 vs 上游同步入队的形状差由既有链吸收；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
+
+## §1112 并发答案按会话 id 解复用（2026-12-22）
+
+把上游 `multi-session.spec.ts:25` 的「并发两会话答案按会话解复用、不串台」补上端到端判据：各自的 `agent_message_chunk` 文本与 usage 都归属本次会话。
+
+- **生产落点**：`AcpSession.RunPromptAsync` 已按本次 prompt 的 `sessionId` 派发，本刀不改生产，补判据。
+- **判据 +1**：`Dsh.Acp.Tests` 705→706（`AcpBridgeHandlersTests.T407ConcurrentAnswersAreDemultiplexedBySessionId`）。
+- **变异**：新增 `mut_acp_concurrent_answer_demux_1112.py`（M1112-A/B 2 条），2/2 `ALL DISCRIMINATING restore_ok=True`；其余 102 个既有 ACP 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1112.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:11.42）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.96）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（8s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11121/14/0（总 11135，较 §1111 同口径 11120/14/0 总 11134 +1，等于本刀新判据 1 条，无回归）；关键工程 `Dsh.Acp.Tests` 706/706（16s）、`Dsh.AgentLoop.Tests` 803/803（20s，本轮并行无偶发超时）、`Dsh.Tools.Tests` 1230/1231（1 skipped）、`Dsh.Ai.Tests` 277/277、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41；门禁总耗时约 14m（并行版，本轮无偶发失败与超时）。`
+- **边界**：判据补强刀无生产改动；`multi-session.spec.ts` 四条判据至此全部有本仓判据；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。

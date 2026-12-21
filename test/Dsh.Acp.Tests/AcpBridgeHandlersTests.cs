@@ -3829,6 +3829,62 @@ public sealed class AcpBridgeHandlersTests
             ["result"]!["stopReason"]!.GetValue<string>());
     }
 
+    /// <summary>
+    /// §1112：上游 <c>multi-session.spec.ts:25</c>「demultiplexes concurrent answers by session id」。
+    /// 两个会话并发 prompt，各自的 assistant 文本与 usage 必须按本次会话 id 派发到
+    /// session/update sink，不能串台。T279/T401 只覆盖单会话文本与并发在跑，未交叉验证归属。
+    /// </summary>
+    [Fact]
+    public async Task T407ConcurrentAnswersAreDemultiplexedBySessionId()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var updates = new List<(string SessionId, string Kind, string? Text)>();
+        var gate = new object();
+        var (dispatcher, output, _) = Make(
+            promptExecutor: async (sessionId, _, _) =>
+            {
+                var isFirst = sessionId.EndsWith("000001", StringComparison.Ordinal);
+                if (isFirst) firstStarted.TrySetResult();
+                else secondStarted.TrySetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                return isFirst
+                    ? new AcpPromptResult("end_turn", "answer-A", 10, 100)
+                    : new AcpPromptResult("end_turn", "answer-B", 20, 200);
+            },
+            sessionUpdateSink: (sessionId, update) =>
+            {
+                var kind = update["sessionUpdate"]!.GetValue<string>();
+                var text = kind == "agent_message_chunk"
+                    ? update["content"]!["text"]!.GetValue<string>()
+                    : null;
+                lock (gate) updates.Add((sessionId, kind, text));
+            });
+        var created1 = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var created2 = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var firstId = created1["result"]!["sessionId"]!.GetValue<string>();
+        var secondId = created2["result"]!["sessionId"]!.GetValue<string>();
+        var firstPrompt = SendAsync(dispatcher, output, "session/prompt", PromptFor(firstId));
+        var secondPrompt = SendAsync(dispatcher, output, "session/prompt", PromptFor(secondId));
+        await Task.WhenAll(firstStarted.Task, secondStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
+        release.TrySetResult();
+
+        Assert.Equal("end_turn", (await firstPrompt.WaitAsync(TimeSpan.FromSeconds(5)))["result"]!["stopReason"]!.GetValue<string>());
+        Assert.Equal("end_turn", (await secondPrompt.WaitAsync(TimeSpan.FromSeconds(5)))["result"]!["stopReason"]!.GetValue<string>());
+
+        var firstMessage = Assert.Single(updates, u => u.SessionId == firstId && u.Kind == "agent_message_chunk");
+        var secondMessage = Assert.Single(updates, u => u.SessionId == secondId && u.Kind == "agent_message_chunk");
+        Assert.Equal("answer-A", firstMessage.Text);
+        Assert.Equal("answer-B", secondMessage.Text);
+        Assert.DoesNotContain(updates, u => u.SessionId == firstId && u.Text == "answer-B");
+        Assert.DoesNotContain(updates, u => u.SessionId == secondId && u.Text == "answer-A");
+        Assert.Single(updates, u => u.SessionId == firstId && u.Kind == "usage_update");
+        Assert.Single(updates, u => u.SessionId == secondId && u.Kind == "usage_update");
+    }
+
     private static AcpAdmissionServices ImageServices(
         bool vision,
         List<string> resolved,
