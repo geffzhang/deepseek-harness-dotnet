@@ -12757,3 +12757,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_acp_pending_selection_1104.py`（M1104-A…J 10 条）；首轮 8/10 精确命中，B/C 预期多列 runtime 判据后收窄，单跑 `ALL DISCRIMINATING restore_ok=True`，基线 `Total: 678,`；其余 102 个既有 ACP 脚本未实跑单列。
 - **门禁**：`run_gates_1104.sh` 通过——脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:01.33）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.42）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）且串行行 41/41（2s，无替换差异）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11093/14/0（总 11107，较 §1103 同口径 11083/14/0 总 11097 +10 无回归，等于本刀新判据 10 条）；关键工程 `Dsh.Acp.Tests` 678/678（5s/串行 16s）、`Dsh.AgentLoop.Tests` 803/803（8s/19s）、`Dsh.Ai.Tests` 277/277、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41；门禁总耗时约 18m（08:13→08:31）。
 - **边界**：按 sessionId 归属近似上游 message.id；准入期额外本地回合 pin 保住既有 mid-turn config 判据；`followup` 失败的单点 delete 未单列（由下次 Set/close Clear 兜底）；薄入口无控制器时只取走不钉；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
+
+## §1105 prompt 失败路径的统一包装与 prompt 槽释放（2026-12-21）
+
+把上游 `session.ts` 的 `admissionFailure` 兜底（`prompt was not queued: <errorChain>`）、`RequestError` 原样透传与 `followup` 失败丢 pending 迁进 `RunPromptAsync` 的内层 catch 链；失败出口清准入快照、单飞槽由外层 finally 释放。
+
+- **生产落点**：`AcpSession.RunPromptAsync` 三条既有 catch 各先 `PendingSelections.Clear`；新增 `catch (AcpRequestException) { Clear; throw; }` 与 `catch (Exception) { Clear; throw Internal(\"prompt was not queued: \" + RenderChain(error)) }`。`AssertAgentOwned`（§1103）协议错误原样透传，不被二次包装。
+- **判据 +6**：`Dsh.Acp.Tests` 678→684（新建 `AcpPromptFailureTests` 6 条：通用异常文案与码、槽释放、协议错误原样、内容异常映射、失败清 pending、失败后 claim 不重钉）。
+- **变异**：新增 `mut_acp_prompt_failure_1105.py`（M1105-A…E 5 条）；首轮全有效红，B 收窄、C/D/E 补同因 collateral 后全量重跑 `ALL DISCRIMINATING restore_ok=True`，基线 `Total: 684,`；其余 102 个既有 ACP 脚本未实跑单列。
+- **门禁**：`run_gates_1105.sh` 通过——脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:19.17）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:14.77）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）且串行行 41/41（2s，无替换差异）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11099/14/0（总 11113，较 §1104 同口径 11093/14/0 总 11107 +6 无回归，等于本刀新判据 6 条）；关键工程 `Dsh.Acp.Tests` 684/684（6s/串行 18s）、`Dsh.AgentLoop.Tests` 803/803（8s/19s）、`Dsh.Ai.Tests` 277/277、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41；门禁总耗时约 20m（12:25→12:44）。
+- **边界**：`errorChain` 用 `HarnessErrors.RenderChain`；`executor` 异步执行 vs 上游同步 `followup` 同归兜底；取消仍由结算优先级把持；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。

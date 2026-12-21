@@ -267,15 +267,35 @@ public sealed class AcpSession
             }
             catch (AcpContentException error) when (error.Kind == AcpContentFailureKind.Invalid)
             {
+                // §1105：上游 admissionFailure 的 AcpContentError 映射之前先丢未认领快照。
+                lifecycle.PendingSelections.Clear(sessionId);
                 throw AcpProtocolError.InvalidParams(error.Message);
             }
             catch (AcpContentException error)
             {
+                lifecycle.PendingSelections.Clear(sessionId);
                 throw AcpProtocolError.Internal(error.Message);
             }
             catch (NotSupportedException error)
             {
+                lifecycle.PendingSelections.Clear(sessionId);
                 throw AcpProtocolError.Internal(error.Message);
+            }
+            catch (AcpRequestException)
+            {
+                // §1105：上游 `if (admissionFailure instanceof RequestError) throw admissionFailure`——
+                // 已经是协议面的错误（含 §1103 的 agent 身份门）原样透传，不二次包装。
+                lifecycle.PendingSelections.Clear(sessionId);
+                throw;
+            }
+            catch (Exception error)
+            {
+                // §1105：上游 admissionFailure 兜底 `internalError('prompt was not queued: ' +
+                // errorChain(error))`；followup 同步失败同因。清掉本 prompt 准入期暂存的快照，
+                // 免得下一次 claim 把旧选择重钉到新回合（上游 followup catch 的 pendingSelections.delete）。
+                lifecycle.PendingSelections.Clear(sessionId);
+                throw AcpProtocolError.Internal(
+                    $"prompt was not queued: {Dsh.Ai.HarnessErrors.RenderChain(error)}");
             }
 
             if (string.IsNullOrEmpty(result.StopReason))
