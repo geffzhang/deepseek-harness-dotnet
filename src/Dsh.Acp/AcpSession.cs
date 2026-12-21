@@ -214,6 +214,17 @@ public sealed class AcpSession
         try
         {
             AcpPromptRequestGate.AdmitPrompt(parameters);
+
+            // §1106：上游 prompt 在挂上 abort 监听后立刻复查 `requestSignal?.aborted === true`，
+            // 准入完成又走 `if (inflight.admissionController.signal.aborted) { settle; return cancelled }`。
+            // 请求令牌在准入前已取消时不再准入内容、不调执行器（上游 adapter 零请求），
+            // 单飞槽与回合钉住仍由本方法 finally 释放。
+            if (cancellationToken.IsCancellationRequested || promptToken.IsCancellationRequested)
+            {
+                lifecycle.PendingSelections.Clear(sessionId);
+                return AcpCodec.Wire(AcpStopReason.Cancelled);
+            }
+
             AssertAgentOwned();
             var executor = lifecycle.PromptExecutor;
             if (executor is null)
@@ -248,6 +259,15 @@ public sealed class AcpSession
                         blocks, lifecycle.ImagePromptEnabled, route,
                         lifecycle.AdmissionServices, promptToken).ConfigureAwait(false);
                 var prompt = AcpPromptWireParser.ToJsonArray(content);
+
+                // §1106：上游 `admissionController.signal.throwIfAborted()` 在内容准入之后、
+                // 写 messageId／入队之前；取消落在这个交接缝时不准入快照、不晚到执行器。
+                if (promptToken.IsCancellationRequested)
+                {
+                    lifecycle.PendingSelections.Clear(sessionId);
+                    return AcpCodec.Wire(AcpStopReason.Cancelled);
+                }
+
                 if (lifecycle.PersonaRenderer is not null && turnSelection is not null)
                 {
                     var persona = lifecycle.PersonaRenderer(turnSelection);
@@ -288,6 +308,17 @@ public sealed class AcpSession
                 lifecycle.PendingSelections.Clear(sessionId);
                 throw;
             }
+            catch (OperationCanceledException) when (promptToken.IsCancellationRequested)
+            {
+                // §1106：上游取消走 `aborted` 分支，把 abort reason 吞掉后 resolve cancelled；
+                // 不能让准入写前/写后检查或执行器抛出的 OCE 掉进 §1105 的通用兜底。
+                lifecycle.PendingSelections.Clear(sessionId);
+                if (lifecycle.AgentIdle is not null)
+                {
+                    await lifecycle.CancelCompletions.WaitAsync(sessionId).ConfigureAwait(false);
+                }
+                return AcpCodec.Wire(AcpStopReason.Cancelled);
+            }
             catch (Exception error)
             {
                 // §1105：上游 admissionFailure 兜底 `internalError('prompt was not queued: ' +
@@ -322,15 +353,20 @@ public sealed class AcpSession
             var turnEnd = lifecycle.ClaimedTurns.Take(sessionId);
             var outputError = lifecycle.OutputFailures.Take(sessionId);
             var stopReason = result.StopReason;
-            if (outputError is not null || agentError is not null || turnEnd is not null)
+            if (promptToken.IsCancellationRequested
+                || outputError is not null || agentError is not null || turnEnd is not null)
             {
+                // §1106：上游的 `isCancelled()` 在结算优先级里排第一——即使执行器已经
+                // 交回正常 stopReason，只要令牌已取消就必须是 cancelled。
                 var outcome = AcpSettlementPolicy.Decide(
                     promptToken.IsCancellationRequested, outputError, agentError, turnEnd);
                 if (outcome.IsRejected)
                 {
                     throw AcpProtocolError.Internal(outcome.RejectionMessage!);
                 }
-                if (turnEnd is not null && outcome.StopReason is AcpStopReason mapped)
+                // §1106：结算给出的 stopReason 就是最终答案——取消时没有 turnEnd 也要
+                // 覆盖执行器的正常值（上游 `inflight.resolve('cancelled')` 不看 result）。
+                if (outcome.StopReason is AcpStopReason mapped)
                 {
                     stopReason = AcpCodec.Wire(mapped);
                 }

@@ -12767,3 +12767,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_acp_prompt_failure_1105.py`（M1105-A…E 5 条）；首轮全有效红，B 收窄、C/D/E 补同因 collateral 后全量重跑 `ALL DISCRIMINATING restore_ok=True`，基线 `Total: 684,`；其余 102 个既有 ACP 脚本未实跑单列。
 - **门禁**：`run_gates_1105.sh` 通过——脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:19.17）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:14.77）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）且串行行 41/41（2s，无替换差异）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11099/14/0（总 11113，较 §1104 同口径 11093/14/0 总 11107 +6 无回归，等于本刀新判据 6 条）；关键工程 `Dsh.Acp.Tests` 684/684（6s/串行 18s）、`Dsh.AgentLoop.Tests` 803/803（8s/19s）、`Dsh.Ai.Tests` 277/277、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41；门禁总耗时约 20m（12:25→12:44）。
 - **边界**：`errorChain` 用 `HarnessErrors.RenderChain`；`executor` 异步执行 vs 上游同步 `followup` 同归兜底；取消仍由结算优先级把持；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
+
+## §1106 prompt 准入取消门（2026-12-21）
+
+把上游 `session.ts` 的「请求信号已中止」复查、准入→followup 交接缝的 `throwIfAborted()` 与取消优先结算迁进 `RunPromptAsync`：已取消请求不触达图片服务／执行器，取消导致的 OCE 收敛为 `stopReason: cancelled`，结算值不被执行器正常值盖掉。
+
+- **生产落点**：`AcpSession.RunPromptAsync` 增两道取消门（准入前、准入后）与 `OperationCanceledException` catch，均清 pending；结算条件纳入 `promptToken.IsCancellationRequested`，`Decide` 的结果无条件覆盖 `result.StopReason`。
+- **判据 +7**：`Dsh.Acp.Tests` 684→691（新建 `AcpPromptAdmissionCancellationTests` 7 条：预取消、写前取消、写后取消、claim 不重钉、执行器 OCE、预取消图片零服务、取消压过正常 stopReason）。
+- **变异**：新增 `mut_acp_admission_cancel_1106.py`（6 条）；首轮 3 条死变异经补判据后定稿 6/6 `ALL DISCRIMINATING restore_ok=True`，基线 `Total: 691,`；其余 102 个既有 ACP 脚本未实跑单列。
+- **门禁**：`run_gates_1106.sh` 通过——脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:16.35）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.22）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11106/14/0（总 11120，较 §1105 同口径 11099/14/0 总 11113 +7 无回归，等于本刀新判据 7 条）；`Dsh.Tools.Tests` 串行行曾 1 条偶发失败，独立重跑 1230/1231 后替换；`Dsh.Desktop.Tests` 串行行 300s 超时仅 9 条，按专用 41/41 替换；关键工程 `Dsh.Acp.Tests` 691/691（5s/串行 17s）、`Dsh.AgentLoop.Tests` 803/803、`Dsh.Ai.Tests` 277/277、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41；门禁分段执行约 19m（中途续跑，脚本最终输出 `full_done`）。
+- **边界**：中止 reason 固定 `OperationCanceledException`（形状差）；`executor` 异步等价上游同步 `followup`；结构门先于取消门；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
