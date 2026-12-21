@@ -210,6 +210,7 @@ public sealed class AcpSession
 
         AcpModelControl? control = null;
         int? pinnedTurn = null;
+        long? claimedTurnForRelease = null;
         try
         {
             AcpPromptRequestGate.AdmitPrompt(parameters);
@@ -224,6 +225,11 @@ public sealed class AcpSession
             var turnSelection = control?.Selection.Current;
             if (control is not null && turnSelection is not null)
             {
+                // §1104：上游 prompt 准入期只 snapshot 并放进 pendingSelections，真正 pinTurn
+                // 在 claim 时用代理分配的回合号（见 OnInboxClaimed）。本仓形状差：薄入口没有
+                // claim 事件，故先用本地回合钉住保住 mid-turn config 隔离；claim 到达时取走
+                // 这份快照改用代理真回合重钉（见 OnInboxClaimed），两处钉住都在 finally 释放。
+                lifecycle.PendingSelections.Set(sessionId, turnSelection);
                 var turn = lifecycle.NextTurn(sessionId);
                 control.PinTurn(turn, turnSelection);
                 pinnedTurn = turn;
@@ -291,6 +297,8 @@ public sealed class AcpSession
             // §1064：同回合 assistant 投影失败（outputError）优先于 agent 错误与终局，
             // 只在 cancel 之后；Decide 内部顺序是 cancel > outputError > agentError > turnEnd。
             var agentError = lifecycle.PromptErrors.Take(sessionId);
+            // §1104：claim 时若把准入快照重钉到代理真回合，记录那个回合号，finally 一并释放。
+            claimedTurnForRelease = lifecycle.ClaimedTurns.Turn(sessionId);
             var turnEnd = lifecycle.ClaimedTurns.Take(sessionId);
             var outputError = lifecycle.OutputFailures.Take(sessionId);
             var stopReason = result.StopReason;
@@ -350,7 +358,12 @@ public sealed class AcpSession
             lifecycle.CancelCompletions.End(sessionId);
             lifecycle.ClaimedTurns.End(sessionId);
             lifecycle.OutputFailures.End(sessionId);
-            if (control is not null && pinnedTurn is int turn) control.ReleaseTurn(turn);
+            // §1104：claim 重钉用过代理真回合时，本地回合与代理回合都释放（只匹配的那格生效）。
+            if (control is not null)
+            {
+                if (pinnedTurn is int turn) control.ReleaseTurn(turn);
+                if (claimedTurnForRelease is long claimed) control.ReleaseTurn(unchecked((int)claimed));
+            }
             promptDone.TrySetResult();
             lifecycle.Cancellations.Finish(sessionId);
         }
@@ -461,6 +474,9 @@ public sealed class AcpSession
                 }
                 finally
                 {
+                    // §1104：上游 close 在 disposeAgent 之后 pendingSelections.clear()——未认领的
+                    // 准入快照不能跨会话存活。
+                    lifecycle.PendingSelections.Clear(id);
                     lifecycle.ReleaseOwned?.Invoke(id);
                 }
 
@@ -534,6 +550,10 @@ public sealed class AcpSession
         {
             if (@event is TurnEndEvent turnEnd)
             {
+                // §1104：上游 finally 里同回合的 turn/end 清掉即时 agent 错误（
+                // `inflight.agentError = undefined`），再记终局；不同回合的迟到 end 不改错误。
+                lifecycle.PromptErrors.ObserveTurnEnd(
+                    SessionId, turnEnd.Turn, lifecycle.ClaimedTurns.Turn(SessionId));
                 lifecycle.ClaimedTurns.ObserveTurnEnd(SessionId, turnEnd.Turn, turnEnd.Reason);
                 ModelControl?.ReleaseTurn(unchecked((int)turnEnd.Turn));
             }
@@ -541,13 +561,23 @@ public sealed class AcpSession
     }
 
     /// <summary>
-    /// 上游 <c>onInboxClaimed(message, turn)</c> 的回合归属一格：把代理分配的回合绑到
-    /// 本会话在途的 prompt（同会话至多一条在途 prompt，claim 直接落到该会话的归属表）。
+    /// 上游 <c>onInboxClaimed(message, turn)</c>：把代理分配的回合绑到本会话在途的 prompt，
+    /// 并把准入期暂存的 <c>pendingSelections</c> 取出（取一即删）钉到这个真回合上。
     /// </summary>
     /// <param name="turn">代理分配给被认领消息的回合号。</param>
+    /// <remarks>
+    /// 上游按 <c>message.id</c> 匹配 claimed 与 pending；本仓单飞按 sessionId 归属
+    /// （见 <see cref="AcpPendingSelectionRegistry"/>）。取不到 pending（未准入或无路由）
+    /// 时只做回合归属。模型控制未绑定（薄入口）时不钉住，但 pending 仍被取走，避免残留。
+    /// </remarks>
     public void OnInboxClaimed(long turn)
     {
-        RequireLifecycle().ClaimedTurns.Claim(SessionId, turn);
+        var lifecycle = RequireLifecycle();
+        lifecycle.ClaimedTurns.Claim(SessionId, turn);
+        if (lifecycle.PendingSelections.Take(SessionId) is { } selection)
+        {
+            ModelControl?.PinTurn(unchecked((int)turn), selection);
+        }
     }
 
     /// <summary>

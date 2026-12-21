@@ -66,9 +66,11 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     private readonly AcpPromptErrorRegistry _promptErrors;
     private readonly AcpCancelCompletionRegistry _cancelCompletions;
     private readonly AcpClaimedTurnRegistry _claimedTurns;
+    private readonly AcpPendingSelectionRegistry _pendingSelections;
     private readonly AcpOutputFailureRegistry _outputFailures;
     private readonly AcpClientRequestChannel _clientRequests;
     private readonly AcpOutputTail _outputTail;
+    private readonly Func<string, AcpModelControl>? _modelControlFactory;
     private readonly Func<SessionId, IAgent?> _agentOf;
     private readonly Func<IReadOnlyList<IAgent>, Task>? _drainDescendants;
     private readonly Func<IAgent, Task<bool>> _waitForChildren;
@@ -152,6 +154,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         // §1059：桥向客户端发 request 的关联通道与 session/update 共用同一个输出字节流；
         // 两种帧的区别只在 method 与有没有 id，不另开 writer。
         _agentOf = agentOf;
+        // §1104：薄入口 claim 时把准入快照钉到代理真回合要用同一份控制器工厂。
+        _modelControlFactory = modelControlFactory;
         _drainDescendants = drainDescendants;
         // §1069：上游 subagents?.waitForChildren 是可选服务——CLI ACP 栈只装 sessions/agents，
         // 没挂 subagents，缺席时退化成"没有 join 过孩子"，与 ?. 的 undefined 语义一致。
@@ -167,6 +171,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
         _isCancelled = isCancelled ?? _cancelCompletions.IsAborted;
         _cancellationDone = cancellationDone ?? _cancelCompletions.CancellationTask;
         _claimedTurns = new AcpClaimedTurnRegistry();
+        // §1104：准入快照与 claim 重钉共用同一份待钉表（薄入口与会话模块路径都读它）。
+        _pendingSelections = new AcpPendingSelectionRegistry();
         _outputFailures = new AcpOutputFailureRegistry();
         // 上游 onSessionEvent 的 assistant 输出失败按"当时 inflight.turn"归当前 prompt；
         // claimed turn 由 ⑧ 那条订阅写入，失败回调在这里取当前值做回合号门。
@@ -217,7 +223,8 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             // §1101：close 活动排空的 whenIdle 从 owned 会话的活代理取；
             // 未登记/无代理时按已完成处理（薄入口没有可等待的代理）。
             agentWhenIdle: id => _agentOf(new SessionId(id))?.WhenIdleAsync() ?? Task.CompletedTask,
-            agentOf: id => _agentOf(new SessionId(id)));
+            agentOf: id => _agentOf(new SessionId(id)),
+            pendingSelections: _pendingSelections);
 
         // ① c.on('session/event') → 所有权门 → 输出尾（上游 index.ts:135-138）。
         _eventSubscription = context.On(
@@ -276,6 +283,11 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
     public AcpClaimedTurnRegistry ClaimedTurns => _claimedTurns;
 
     /// <summary>
+    /// §1104：待钉住选择表（宿主与判据可观察准入快照是否被 claim 取走）。
+    /// </summary>
+    public AcpPendingSelectionRegistry PendingSelections => _pendingSelections;
+
+    /// <summary>
     /// 输出失败归属表（宿主与判据可观察 assistant 投影失败是否归到同回合的在途 prompt）。
     /// </summary>
     public AcpOutputFailureRegistry OutputFailures => _outputFailures;
@@ -331,8 +343,11 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
                 _ = _outputTail.DeliverToolResultAsync(sessionId, toolResult);
                 break;
             case TurnEndEvent turnEnd:
-                // 上游 onSessionEvent 的 inflight.turn 门：同回合的 end 才归这条 prompt。
+                // 上游 onSessionEvent 的 inflight.turn 门：同回合的 end 才归这条 prompt，
+                // 并清掉即时 agent 错误（§1104）。
+                _promptErrors.ObserveTurnEnd(sessionId, turnEnd.Turn, _claimedTurns.Turn(sessionId));
                 _claimedTurns.ObserveTurnEnd(sessionId, turnEnd.Turn, turnEnd.Reason);
+                _modelControlFactory?.Invoke(sessionId)?.ReleaseTurn(unchecked((int)turnEnd.Turn));
                 break;
             default:
                 // 其余事件本仓无对应 wire 投影，保持静默（与 §432 边界一致）。
@@ -478,7 +493,13 @@ public sealed class AcpBridgeRuntime : IDisposable, IAsyncDisposable
             return null;
         }
 
-        _claimedTurns.Claim(payload.Agent.Id.ToString(), payload.Turn);
+        var sessionId = payload.Agent.Id.ToString();
+        _claimedTurns.Claim(sessionId, payload.Turn);
+        // §1104：薄入口 claim 同样把准入快照取走并钉到代理真回合（上游 onInboxClaimed）。
+        if (_pendingSelections.Take(sessionId) is { } selection)
+        {
+            _modelControlFactory?.Invoke(sessionId)?.PinTurn(unchecked((int)payload.Turn), selection);
+        }
         return null;
     }
 

@@ -669,7 +669,8 @@ public sealed class AcpSessionTests
         bool imagePromptEnabled = false,
         AcpAdmissionServices? admissionServices = null,
         AcpClaimedTurnRegistry? claimedTurns = null,
-        Func<string, IAgent?>? agentOf = null) => new()
+        Func<string, IAgent?>? agentOf = null,
+        AcpPendingSelectionRegistry? pendingSelections = null) => new()
     {
         ImagePromptEnabled = imagePromptEnabled,
         AdmissionServices = admissionServices,
@@ -677,6 +678,7 @@ public sealed class AcpSessionTests
         PromptErrors = new AcpPromptErrorRegistry(),
         CancelCompletions = new AcpCancelCompletionRegistry(),
         ClaimedTurns = claimedTurns ?? new AcpClaimedTurnRegistry(),
+        PendingSelections = pendingSelections ?? new AcpPendingSelectionRegistry(),
         OutputFailures = new AcpOutputFailureRegistry(),
         PromptExecutor = promptExecutor,
         SessionUpdateSink = sink,
@@ -1038,6 +1040,7 @@ public sealed class AcpSessionTests
                 PromptErrors = promptErrors,
                 CancelCompletions = cancelCompletions,
                 ClaimedTurns = claimedTurns,
+                PendingSelections = new AcpPendingSelectionRegistry(),
                 OutputFailures = outputFailures,
             });
 

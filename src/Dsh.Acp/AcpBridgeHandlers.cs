@@ -56,7 +56,8 @@ public static class AcpBridgeHandlers
         Func<bool>? isBridgeDisposed = null,
         Func<string, Task>? agentWhenIdle = null,
         Func<string, Task>? closeSubagentDrainer = null,
-        Func<string, IAgent?>? agentOf = null)
+        Func<string, IAgent?>? agentOf = null,
+        AcpPendingSelectionRegistry? pendingSelections = null)
     {
         return RegisterCore(
             table, registry, null, imagePromptEnabled, configOptionsFactory, modelControlFactory,
@@ -65,7 +66,7 @@ public static class AcpBridgeHandlers
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
             persistedHeaderStat, persistedHeaderList, outputTail, isBridgeDisposed,
-            agentWhenIdle, closeSubagentDrainer, agentOf);
+            agentWhenIdle, closeSubagentDrainer, agentOf, pendingSelections);
     }
 
     /// <summary>注册四格 handler，并接入会话级自主工作取消。</summary>
@@ -101,7 +102,8 @@ public static class AcpBridgeHandlers
         Func<bool>? isBridgeDisposed = null,
         Func<string, Task>? agentWhenIdle = null,
         Func<string, Task>? closeSubagentDrainer = null,
-        Func<string, IAgent?>? agentOf = null)
+        Func<string, IAgent?>? agentOf = null,
+        AcpPendingSelectionRegistry? pendingSelections = null)
     {
         ArgumentNullException.ThrowIfNull(cancelAutonomousWork);
         return RegisterCore(
@@ -111,7 +113,7 @@ public static class AcpBridgeHandlers
             loggedRequestHeader, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
             persistedHeaderStat, persistedHeaderList, outputTail, isBridgeDisposed,
-            agentWhenIdle, closeSubagentDrainer, agentOf);
+            agentWhenIdle, closeSubagentDrainer, agentOf, pendingSelections);
     }
 
     private static Registration RegisterCore(
@@ -146,7 +148,8 @@ public static class AcpBridgeHandlers
         Func<bool>? isBridgeDisposed,
         Func<string, Task>? agentWhenIdle,
         Func<string, Task>? closeSubagentDrainer,
-        Func<string, IAgent?>? agentOf)
+        Func<string, IAgent?>? agentOf,
+        AcpPendingSelectionRegistry? pendingSelections)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(registry);
@@ -163,6 +166,7 @@ public static class AcpBridgeHandlers
         var promptErrorRegistry = promptErrors ?? new AcpPromptErrorRegistry();
         var cancelCompletionRegistry = cancelCompletions ?? new AcpCancelCompletionRegistry();
         var claimedTurnRegistry = claimedTurns ?? new AcpClaimedTurnRegistry();
+        var pendingSelectionRegistry = pendingSelections ?? new AcpPendingSelectionRegistry();
         var outputFailureRegistry = outputFailures ?? new AcpOutputFailureRegistry();
         var cancellations = new AcpPromptCancellation();
         var closings = new AcpCloseCoordinator(registry);
@@ -179,6 +183,7 @@ public static class AcpBridgeHandlers
             PromptErrors = promptErrorRegistry,
             CancelCompletions = cancelCompletionRegistry,
             ClaimedTurns = claimedTurnRegistry,
+            PendingSelections = pendingSelectionRegistry,
             OutputFailures = outputFailureRegistry,
             PromptExecutor = promptExecutor,
             AdmissionServices = admissionServices,
@@ -631,6 +636,8 @@ public static class AcpBridgeHandlers
                     }
                     finally
                     {
+                        // §1104：薄入口 close 同样丢弃未认领的准入快照（上游 pendingSelections.clear()）。
+                        pendingSelectionRegistry.Clear(id);
                         await DisposeOwnedAsync(ownedSessions, id).ConfigureAwait(false);
                     }
                 }).ConfigureAwait(false);

@@ -103,7 +103,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null,
         AcpOutputTail? outputTail = null,
         Func<string, Task>? agentWhenIdle = null,
-        Func<string, IAgent?>? agentOf = null)
+        Func<string, IAgent?>? agentOf = null,
+        AcpPendingSelectionRegistry? pendingSelections = null)
         : this(
             input, output, new AutonomousCancellation(idleCancellation), imagePromptEnabled,
             configOptionsFactory, modelControlFactory, promptExecutor, closeFlusher, realPath,
@@ -111,7 +112,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
             descendantDrainer, deliveryDrainer, sessionListPageSize, loggedRequestHeader,
             clientRequests, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
-            persistedHeaderStat, persistedHeaderList, outputTail, agentWhenIdle, agentOf)
+            persistedHeaderStat, persistedHeaderList, outputTail, agentWhenIdle, agentOf,
+            pendingSelections)
     {
     }
 
@@ -149,7 +151,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList = null,
         AcpOutputTail? outputTail = null,
         Func<string, Task>? agentWhenIdle = null,
-        Func<string, IAgent?>? agentOf = null)
+        Func<string, IAgent?>? agentOf = null,
+        AcpPendingSelectionRegistry? pendingSelections = null)
         : this(
             input, output,
             new AutonomousCancellation(cancelAutonomousWork
@@ -159,7 +162,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
             sessionDisposer, descendantDrainer, deliveryDrainer, sessionListPageSize, loggedRequestHeader,
             clientRequests, promptErrors, cancelCompletions, agentIdle, claimedTurns,
             outputFailures, settleDrainer, agentCreator, agentResumer, agentOptions,
-            persistedHeaderStat, persistedHeaderList, outputTail, agentWhenIdle, agentOf)
+            persistedHeaderStat, persistedHeaderList, outputTail, agentWhenIdle, agentOf,
+            pendingSelections)
     {
     }
 
@@ -196,7 +200,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
         Func<CancellationToken, Task<IReadOnlyList<AcpPersistedHeader>>>? persistedHeaderList,
         AcpOutputTail? outputTail,
         Func<string, Task>? agentWhenIdle,
-        Func<string, IAgent?>? agentOf)
+        Func<string, IAgent?>? agentOf,
+        AcpPendingSelectionRegistry? pendingSelections)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -247,7 +252,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
                 personaRenderer, sessionListPageSize, loggedRequestHeader, promptErrors,
                 cancelCompletions, agentIdle, claimedTurns, outputFailures, settleDrainer,
                 agentCreator, agentResumer, agentOptions, persistedHeaderStat, persistedHeaderList,
-                outputTail, () => _lifecycle.IsDisposed, agentWhenIdle, closeSubagentDrainer, agentOf);
+                outputTail, () => _lifecycle.IsDisposed, agentWhenIdle, closeSubagentDrainer, agentOf,
+                pendingSelections);
         }
         else
         {
@@ -268,7 +274,8 @@ public sealed class AcpBridgeHost : IDisposable, IAsyncDisposable
                 personaRenderer, sessionListPageSize, loggedRequestHeader, promptErrors,
                 cancelCompletions, agentIdle, claimedTurns, outputFailures, settleDrainer,
                 agentCreator, agentResumer, agentOptions, persistedHeaderStat, persistedHeaderList,
-                outputTail, () => _lifecycle.IsDisposed, agentWhenIdle, closeSubagentDrainer, agentOf);
+                outputTail, () => _lifecycle.IsDisposed, agentWhenIdle, closeSubagentDrainer, agentOf,
+                pendingSelections);
         }
         Dispatcher = new AcpJsonRpcDispatcher(Handlers, output, _lifecycle, clientRequests);
         InputBridge = new AcpStdioBridge(input, Dispatcher, OnTransportDisconnected);

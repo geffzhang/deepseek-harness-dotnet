@@ -64,6 +64,33 @@ public sealed class AcpPromptErrorRegistry
         }
     }
 
+    /// <summary>
+    /// §1104：观察一个已提交的 <c>turn/end</c>——只有回合号与 claim 相同才清掉即时错误
+    /// （上游 <c>onSessionEvent</c> 的 <c>inflight.agentError = undefined</c>）。
+    /// </summary>
+    /// <param name="sessionId">会话身份。</param>
+    /// <param name="eventTurn">终局事件携带的回合号。</param>
+    /// <param name="activeTurn">本条 prompt 当前认领的回合号；未认领时传 <see langword="null"/>。</param>
+    /// <returns>这个 end 是否属于当前回合。</returns>
+    public bool ObserveTurnEnd(string sessionId, long eventTurn, long? activeTurn)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        if (activeTurn is null)
+        {
+            return false;
+        }
+
+        if (!_entries.TryGetValue(sessionId, out var entry))
+        {
+            return false;
+        }
+
+        lock (entry.Gate)
+        {
+            return entry.Errors.ObserveTurnEnd(unchecked((int)eventTurn), unchecked((int)activeTurn.Value));
+        }
+    }
+
     /// <summary>取出并摘掉当前 prompt 的错误；没有错误返回 <see langword="null"/>。</summary>
     public string? Take(string sessionId)
     {

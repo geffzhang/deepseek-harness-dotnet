@@ -8,6 +8,7 @@ using Dsh.AgentLoop;
 using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Sdk.Protocol;
+using Dsh.SystemPrompt;
 using Dsh.Session;
 
 // 命名空间与类名冲突消歧。
@@ -600,6 +601,120 @@ public sealed class AcpProductionBridgeTests
         await runtime.DisposeAsync();
         await ctx.Fiber.DisposeAsync();
         await ownerCtx.Fiber.DisposeAsync();
+    }
+
+    // ---- §1104：pendingSelections 的 claim 重钉与 turn/end 清 agentError 的真装配接线 ----
+
+    private static UserMessage ClaimMessage() =>
+        new(new MessageId("m-claim-1104"), [new TextBlock("go")], UserMessageSource.Instance);
+
+    private static AcpModelCatalog RouteCatalog() => new(
+        () => [new LlmProviderInfo("mock", "Mock")],
+        _ => new ValueTask<IReadOnlyList<LlmModelInfo>>(
+            [new LlmModelInfo { Provider = "mock", Id = "mock", Name = "Mock" }]),
+        (selection, _) => new ValueTask<LlmCallConfig>(new LlmCallConfig
+        {
+            Provider = selection.Provider,
+            Model = selection.Model,
+            ReasoningEffort = selection.ReasoningEffort,
+        }),
+        (provider, model, _) => new ValueTask<LlmResolvedModelInfo>(new LlmResolvedModelInfo
+        {
+            Provider = provider,
+            Id = model,
+            Name = model,
+            Reasoning = new LlmModelReasoningInfo(
+                [new LlmReasoningEffortInfo(new ReasoningEffortId("low"), "Low")], null),
+        }));
+
+    /// <summary>§1104：薄入口 claim 把准入快照取走并钉到代理真回合（上游 <c>onInboxClaimed</c>）。</summary>
+    [Fact]
+    public async Task RuntimeClaimPinsPendingSelectionForThinEntry()
+    {
+        var input = new FakeRpcInput();
+        var output = new FakeRpcOutput();
+        var ctx = new Context();
+        var id = new SessionId("s-pending-thin");
+        var agent = new FakeAgent(id);
+        var control = new AcpModelControl(
+            RouteCatalog(), new ModelSelection { Provider = "base", Model = "base" });
+        using var runtime = new AcpBridgeRuntime(
+            ctx, input, output,
+            (_, _) => { },
+            _ => null,
+            sid => sid == id ? agent : null,
+            modelControlFactory: _ => control);
+        runtime.PendingSelections.Set(
+            id.ToString(), new ModelSelection { Provider = "admitted", Model = "pinned" });
+
+        AgentEvents.For(ctx, agent).EmitNamed(
+            AgentInboxEvents.Claimed,
+            new AgentInboxClaimedPayload { Agent = agent, Message = ClaimMessage(), Turn = 7 });
+
+        Assert.Equal("admitted", control.Selection.Current?.Provider);
+        Assert.Equal("pinned", control.Selection.Current?.Model);
+        Assert.False(runtime.PendingSelections.HasPending(id.ToString()));
+        await runtime.DisposeAsync();
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    /// <summary>§1104：薄入口 turn/end 只在同回合清掉即时 agent 错误。</summary>
+    [Fact]
+    public async Task RuntimeTurnEndClearsAgentErrorForThinEntry()
+    {
+        var input = new FakeRpcInput();
+        var output = new FakeRpcOutput();
+        var ctx = new Context();
+        var id = new SessionId("s-turnend-thin");
+        var agent = new FakeAgent(id);
+        using var runtime = new AcpBridgeRuntime(
+            ctx, input, output,
+            (_, _) => { },
+            sid => sid == id ? agent.Session : null,
+            sid => sid == id ? agent : null);
+        var sid = id.ToString();
+        runtime.ClaimedTurns.Begin(sid);
+        AgentEvents.For(ctx, agent).EmitNamed(
+            AgentInboxEvents.Claimed,
+            new AgentInboxClaimedPayload { Agent = agent, Message = ClaimMessage(), Turn = 7 });
+
+        runtime.PromptErrors.Begin(sid);
+        runtime.PromptErrors.MarkQueued(sid);
+        runtime.PromptErrors.Observe(sid, "live boom");
+        ctx.Emit(SessionStore.EventEvent, agent.Session, new TurnEndEvent(6, new CompletedTurnEnd()));
+        Assert.Equal("live boom", runtime.PromptErrors.Take(sid));
+
+        runtime.PromptErrors.Begin(sid);
+        runtime.PromptErrors.MarkQueued(sid);
+        runtime.PromptErrors.Observe(sid, "live boom 2");
+        ctx.Emit(SessionStore.EventEvent, agent.Session, new TurnEndEvent(7, new CompletedTurnEnd()));
+        Assert.Null(runtime.PromptErrors.Take(sid));
+        await runtime.DisposeAsync();
+        await ctx.Fiber.DisposeAsync();
+    }
+
+    /// <summary>§1104：薄入口 session/close 丢弃未认领的准入快照（上游 <c>pendingSelections.clear()</c>）。</summary>
+    [Fact]
+    public async Task RuntimeCloseClearsPendingSelectionForThinEntry()
+    {
+        var input = new FakeRpcInput();
+        var output = new FakeRpcOutput();
+        var ctx = new Context();
+        using var runtime = new AcpBridgeRuntime(
+            ctx, input, output, (_, _) => { }, _ => null, _ => null);
+        var sessionId = runtime.Host.Sessions.Create(Path.GetTempPath());
+        runtime.PendingSelections.Set(
+            sessionId, new ModelSelection { Provider = "admitted", Model = "unclaimed" });
+
+        input.Feed("""
+            {"jsonrpc":"2.0","id":"c1","method":"session/close","params":{"sessionId":"PLACEHOLDER"}}
+            """.Replace("PLACEHOLDER", sessionId));
+        await runtime.Host.DrainAsync();
+
+        Assert.False(runtime.Host.Sessions.Contains(sessionId));
+        Assert.False(runtime.PendingSelections.HasPending(sessionId));
+        await runtime.DisposeAsync();
+        await ctx.Fiber.DisposeAsync();
     }
 
     private sealed class FakeRpcInput : IJsonRpcInput

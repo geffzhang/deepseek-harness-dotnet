@@ -38,6 +38,12 @@ public sealed class AcpSessionLifecycle
     /// <summary>在途 prompt 的 claim→turn 归属表。</summary>
     public required AcpClaimedTurnRegistry ClaimedTurns { get; init; }
 
+    /// <summary>
+    /// §1104：在途 prompt 的待钉住选择表（上游 <c>pendingSelections</c>）。
+    /// 准入期存快照、claim 时取出钉到代理真回合、close 时清空。
+    /// </summary>
+    public required AcpPendingSelectionRegistry PendingSelections { get; init; }
+
     /// <summary>assistant 输出投递失败归属表。</summary>
     public required AcpOutputFailureRegistry OutputFailures { get; init; }
 
