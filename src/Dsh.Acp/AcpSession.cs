@@ -340,7 +340,33 @@ public sealed class AcpSession
             // 排空再 Take，让在途失败归到这条 prompt。dispose 时整桥排空用的是同一条尾。
             if (lifecycle.SettleDrainer is not null)
             {
-                await lifecycle.SettleDrainer(sessionId).ConfigureAwait(false);
+                // §1107：上游 settleAfterQuiescence 的每一格等待都与 `cancelled` 竞速，
+                // 取消一发出就 break，不让挂住的 child wait 把会话单飞槽焊死
+                // （turns.spec.ts:613-632）。运行时的默认排空器内部已经逐格竞速，
+                // 但 SettleDrainer 是宿主接缝，注入的排空器未必；这一层再兜一次。
+                // 未取消的 prompt 拿到的是永不完成的 CancellationTask，行为不变。
+                var drain = lifecycle.SettleDrainer(sessionId);
+                var cancelled = lifecycle.CancelCompletions.CancellationTask(sessionId);
+                if (!cancelled.IsCompleted)
+                {
+                    var winner = await Task.WhenAny(drain, cancelled).ConfigureAwait(false);
+                    // 取消优先于排空失败（§1106 的结算优先级）；排空赢下竞速才传播它的失败，
+                    // 取消赢下时上游 break 后直接结算，挂住/迟到的排空不得改写 stop reason。
+                    if (winner == drain && !promptToken.IsCancellationRequested)
+                    {
+                        await drain.ConfigureAwait(false);
+                    }
+                    else if (winner == cancelled)
+                    {
+                        // 被放弃的排空器迟到的失败仍要观察，避免 UnobservedTaskException；
+                        // 但不许它改写已经按 cancelled 结算的结果。
+                        _ = drain.ContinueWith(
+                            static task => _ = task.Exception,
+                            CancellationToken.None,
+                            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                            TaskScheduler.Default);
+                    }
+                }
             }
 
             // 上游 settleAfterQuiescence：入队后才认领的 agent 错误压过执行器的正常 stopReason；

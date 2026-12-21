@@ -12777,3 +12777,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_acp_admission_cancel_1106.py`（6 条）；首轮 3 条死变异经补判据后定稿 6/6 `ALL DISCRIMINATING restore_ok=True`，基线 `Total: 691,`；其余 102 个既有 ACP 脚本未实跑单列。
 - **门禁**：`run_gates_1106.sh` 通过——脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:16.35）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.22）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11106/14/0（总 11120，较 §1105 同口径 11099/14/0 总 11113 +7 无回归，等于本刀新判据 7 条）；`Dsh.Tools.Tests` 串行行曾 1 条偶发失败，独立重跑 1230/1231 后替换；`Dsh.Desktop.Tests` 串行行 300s 超时仅 9 条，按专用 41/41 替换；关键工程 `Dsh.Acp.Tests` 691/691（5s/串行 17s）、`Dsh.AgentLoop.Tests` 803/803、`Dsh.Ai.Tests` 277/277、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41；门禁分段执行约 19m（中途续跑，脚本最终输出 `full_done`）。
 - **边界**：中止 reason 固定 `OperationCanceledException`（形状差）；`executor` 异步等价上游同步 `followup`；结构门先于取消门；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
+
+## §1107 结算排空与取消竞速（2026-12-21）
+
+把上游 `settleAfterQuiescence` 的 `Promise.race([wait, cancelled])` 与 `if (isCancelled()) break` 兜到会话模块的 `SettleDrainer` 接缝：取消胜出时不等挂住的排空，迟到失败不改写结果；未取消时排空照常阻断结算并传播失败。
+
+- **生产落点**：`AcpSession.RunPromptAsync` 用 `Task.WhenAny(drain, CancellationTask)` 竞速，取消优先；放弃的排空以 `ContinueWith` 观察迟到失败。
+- **判据 +4**：`Dsh.Acp.Tests` 691→695（新建 `AcpSettleDrainRaceTests` 4 条：打断挂住排空、未取消仍阻断、迟到失败不改结果、未取消失败照常拒绝）。
+- **变异**：新增 `mut_acp_settle_drain_race_1107.py`（3 条）；首轮按实测收窄/补 collateral 后 3/3 `ALL DISCRIMINATING restore_ok=True`，基线 `Total: 695,`；其余 102 个既有 ACP 脚本未实跑单列。
+- **门禁**：`run_gates_1107.sh` 通过——脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:41.88）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.27）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（8s）；`Dsh.Desktop.Tests` 专用 41/41（4s）且串行行 41/41（4s，无替换差异）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11110/14/0（总 11124，较 §1106 同口径 11106/14/0 总 11120 +4 无回归，等于本刀新判据 4 条）；关键工程 `Dsh.Acp.Tests` 695/695（6s/串行 31s）、`Dsh.AgentLoop.Tests` 803/803、`Dsh.Ai.Tests` 277/277、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41、`Dsh.Tools.Tests` 1230/1231；门禁总耗时约 40m（07:03→07:43，本轮偶发失败与串行超时均未出现）。
+- **边界**：`cancelled` 完成门形状差同 §1067-1070；整个注入排空器当一格竞速；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
