@@ -3705,6 +3705,130 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal("end_turn", retry["result"]!["stopReason"]!.GetValue<string>());
     }
 
+    /// <summary>
+    /// §1111：上游 <c>multi-session.spec.ts:43</c>「cancels one session without affecting another」。
+    /// T289 只证明已发起的 B 在 A 取消后仍未被主动取消，但它最后也取消 B，
+    /// 掩盖了「A 的取消把 B 的在途 prompt 一并取消」这一串扰；这里把 B 的取消
+    /// 令牌与 end_turn 结果都钉住。
+    /// </summary>
+    [Fact]
+    public async Task T405CancellingOneSessionLeavesTheOtherInFlightPromptUntouched()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = new AcpPromptExecutor(async (sessionId, _, token) =>
+        {
+            var isFirst = sessionId.EndsWith("000001", StringComparison.Ordinal);
+            using var registration = token.Register(() =>
+            {
+                if (isFirst) firstCancelled.TrySetResult();
+                else secondCancelled.TrySetResult();
+            });
+            if (isFirst) firstStarted.TrySetResult();
+            else secondStarted.TrySetResult();
+
+            if (isFirst)
+            {
+                await firstCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                return new AcpPromptResult("cancelled");
+            }
+
+            // B 只有在显式放行时才 end_turn；若 A 的取消串扰到 B 的令牌则报 cancelled。
+            var winner = await Task.WhenAny(releaseSecond.Task, secondCancelled.Task)
+                .WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            return new AcpPromptResult(winner == secondCancelled.Task ? "cancelled" : "end_turn");
+        });
+        var (dispatcher, output, _) = Make(promptExecutor: executor);
+        var created1 = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var created2 = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var firstId = created1["result"]!["sessionId"]!.GetValue<string>();
+        var secondId = created2["result"]!["sessionId"]!.GetValue<string>();
+        var firstPrompt = SendAsync(dispatcher, output, "session/prompt", PromptFor(firstId));
+        var secondPrompt = SendAsync(dispatcher, output, "session/prompt", PromptFor(secondId));
+
+        try
+        {
+            await Task.WhenAll(firstStarted.Task, secondStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
+            await SendNotificationAsync(dispatcher, "session/cancel", new JsonObject { ["sessionId"] = firstId });
+
+            var first = await firstPrompt.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("cancelled", first["result"]!["stopReason"]!.GetValue<string>());
+            Assert.False(secondPrompt.IsCompleted, "A 的取消不得结算 B 的在途 prompt");
+            Assert.False(secondCancelled.Task.IsCompleted, "A 的取消不得传播到 B 的取消令牌");
+        }
+        finally
+        {
+            releaseSecond.TrySetResult();
+        }
+
+        var second = await secondPrompt.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("end_turn", second["result"]!["stopReason"]!.GetValue<string>());
+    }
+
+    /// <summary>
+    /// §1111：上游 <c>multi-session.spec.ts:58</c>「enforces one in-flight prompt independently
+    /// for each session」。T400 只钉单会话门、T401 只钉跨会话并发；这里交叉验证
+    /// A 的取消不会释放 B 的单飞槽，且两个会话取消后都能重新发起 prompt。
+    /// </summary>
+    [Fact]
+    public async Task T406EachSessionOwnsItsSingleFlightGateUnderCrossSessionCancellation()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var (dispatcher, output, _) = Make(promptExecutor: async (sessionId, _, token) =>
+        {
+            var isFirst = sessionId.EndsWith("000001", StringComparison.Ordinal);
+            if (Interlocked.Increment(ref calls) <= 2)
+            {
+                if (isFirst) firstStarted.TrySetResult();
+                else secondStarted.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token).ConfigureAwait(false);
+            }
+            return new AcpPromptResult("end_turn");
+        });
+        var created1 = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var created2 = await SendAsync(dispatcher, output, "session/new",
+            new JsonObject { ["cwd"] = Path.GetTempPath(), ["mcpServers"] = new JsonArray() });
+        var firstId = created1["result"]!["sessionId"]!.GetValue<string>();
+        var secondId = created2["result"]!["sessionId"]!.GetValue<string>();
+        var firstPrompt = SendAsync(dispatcher, output, "session/prompt", PromptFor(firstId));
+        var secondPrompt = SendAsync(dispatcher, output, "session/prompt", PromptFor(secondId));
+        await Task.WhenAll(firstStarted.Task, secondStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
+
+        foreach (var id in new[] { firstId, secondId })
+        {
+            var rejected = await SendAsync(dispatcher, output, "session/prompt", PromptFor(id));
+            Assert.Equal(-32602, rejected["error"]?["code"]?.GetValue<int>());
+            Assert.Equal("a prompt is already in flight for this session",
+                rejected["error"]?["message"]?.GetValue<string>());
+        }
+
+        await SendNotificationAsync(dispatcher, "session/cancel", new JsonObject { ["sessionId"] = firstId });
+        var first = await firstPrompt.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("cancelled", first["result"]!["stopReason"]!.GetValue<string>());
+        Assert.False(secondPrompt.IsCompleted, "A 取消不得结算 B");
+
+        // B 的槽仍被占用：A 的取消不能顺手释放 B 的单飞门。
+        var stillRejected = await SendAsync(dispatcher, output, "session/prompt", PromptFor(secondId));
+        Assert.Equal(-32602, stillRejected["error"]?["code"]?.GetValue<int>());
+
+        await SendNotificationAsync(dispatcher, "session/cancel", new JsonObject { ["sessionId"] = secondId });
+        var second = await secondPrompt.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("cancelled", second["result"]!["stopReason"]!.GetValue<string>());
+
+        Assert.Equal("end_turn", (await SendAsync(dispatcher, output, "session/prompt", PromptFor(firstId)))
+            ["result"]!["stopReason"]!.GetValue<string>());
+        Assert.Equal("end_turn", (await SendAsync(dispatcher, output, "session/prompt", PromptFor(secondId)))
+            ["result"]!["stopReason"]!.GetValue<string>());
+    }
+
     private static AcpAdmissionServices ImageServices(
         bool vision,
         List<string> resolved,
@@ -4082,4 +4206,6 @@ public sealed class AcpBridgeHandlersTests
         Assert.Equal("sessionId requires a string",
             response["error"]!["message"]!.GetValue<string>());
     }
+
+
 }

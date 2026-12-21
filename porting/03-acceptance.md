@@ -12817,3 +12817,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_acp_quiescence_drain_recheck_1110.py`；首轮两条死循环变异改为精确变异后按实测定稿；其余 102 个既有 ACP 脚本未实跑单列。
 - **门禁**：`脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:14.31）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.53）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）且串行行 41/41（无替换差异）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11118/14/0（总 11132，较 §1109 同口径 11117/14/0 总 11131 +1 无回归，等于本刀新判据 1 条）；关键工程 `Dsh.Acp.Tests` 703/703（5s/串行 16s）、`Dsh.AgentLoop.Tests` 串行行曾 301s 偶发挂住截断为 774 条，`--no-build` 独立重跑 803/803（8s）后替换、`Dsh.Ai.Tests` 277/277、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 28m（14:15→14:42，本轮 AgentLoop 串行偶发超时已重跑替换）。`
 - **边界**：判据补强刀无生产改动；第三格 drain 不参与取消竞速（同 §1107）；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
+
+## §1111 跨会话取消隔离与单飞槽独立性（2026-12-21）
+
+把上游 `multi-session.spec.ts:43/:58` 的跨会话隔离语义补上端到端判据：取消 A 不传播到 B 的取消令牌、不结算 B 的在途 prompt；A/B 各自持有单飞槽，A 取消不得释放 B 的槽。
+
+- **生产落点**：`AcpPromptCancellation` 的 `_active` / `_slotLeases` 已按 `sessionId` 隔离，本刀不改生产，补判据。
+- **判据 +2**：`Dsh.Acp.Tests` 703→705（`AcpBridgeHandlersTests.T405CancellingOneSessionLeavesTheOtherInFlightPromptUntouched`、`T406EachSessionOwnsItsSingleFlightGateUnderCrossSessionCancellation`）。
+- **变异**：新增 `mut_acp_multi_session_isolation_1111.py`；A/B 多红的 T289/T318 是同因 collateral，C 首轮只清槽不命中改为清 active+槽；3/3 `ALL DISCRIMINATING restore_ok=True`；其余 102 个既有 ACP 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1111.sh`（并行版首次实战，`GATE_PARALLELISM=4`）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:07.57）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.19）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11120/14/0（总 11134，较 §1110 同口径 11118/14/0 总 11132 +2，等于本刀新判据 2 条，无回归）；关键工程 `Dsh.Acp.Tests` 705/705（11s）、`Dsh.AgentLoop.Tests` 并行行 301s 偶发超时截断为 775/775，`--no-build` 独立重跑 803/803（8s）后替换、`Dsh.Tools.Tests` 1230/1231（1 skipped）、`Dsh.Ai.Tests` 277/277、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41；门禁总耗时约 15m33s（并行版；AgentLoop 偶发超时已重跑替换）。`
+- **边界**：判据补强刀无生产改动；本仓异步执行器 vs 上游同步入队的形状差由既有链吸收；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
