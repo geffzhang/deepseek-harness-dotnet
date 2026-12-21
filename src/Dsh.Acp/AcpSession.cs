@@ -208,6 +208,23 @@ public sealed class AcpSession
             }
         }
 
+        // §1108：错误信号先到时被放弃的 executor 仍要观察迟到异常，避免 UnobservedTaskException；
+        // 它的返回值与异常都不许改写已经由 agentError 触发的结算。
+        static void ObserveAbandonedExecutor(Task executorTask)
+        {
+            if (executorTask.IsCompleted)
+            {
+                _ = executorTask.Exception;
+                return;
+            }
+
+            _ = executorTask.ContinueWith(
+                static task => _ = task.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
         AcpModelControl? control = null;
         int? pinnedTurn = null;
         long? claimedTurnForRelease = null;
@@ -246,7 +263,7 @@ public sealed class AcpSession
                 pinnedTurn = turn;
             }
 
-            AcpPromptResult result;
+            AcpPromptResult? result = null;
             try
             {
                 var blocks = AcpPromptWireParser.Parse(parameters["prompt"]!.AsArray());
@@ -283,7 +300,21 @@ public sealed class AcpSession
                 // 走到这里消息已过准入并排进执行器，errorChain 才允许算到这条 prompt 上。
                 lifecycle.PromptErrors.MarkQueued(sessionId);
                 lifecycle.CancelCompletions.MarkQueued(sessionId);
-                result = await executor(sessionId, prompt, promptToken).ConfigureAwait(false);
+
+                // §1108：上游 onAgentError 记下 agentError 后会主动 settleAfterQuiescence，
+                // 不等 followup 之后的工作自己结束。本仓 executor 承担在途业务，若它挂住而
+                // agent/error 已到达，就和这条错误信号竞速，直接进结算排空；放弃的 executor
+                // 只观察迟到异常，不让它的返回值改写 turn failed。
+                var agentErrorSignal = lifecycle.PromptErrors.ErrorSignal(sessionId);
+                var executorTask = executor(sessionId, prompt, promptToken);
+                if (await Task.WhenAny(executorTask, agentErrorSignal).ConfigureAwait(false) == executorTask)
+                {
+                    result = await executorTask.ConfigureAwait(false);
+                }
+                else
+                {
+                    ObserveAbandonedExecutor(executorTask);
+                }
             }
             catch (AcpContentException error) when (error.Kind == AcpContentFailureKind.Invalid)
             {
@@ -329,7 +360,9 @@ public sealed class AcpSession
                     $"prompt was not queued: {Dsh.Ai.HarnessErrors.RenderChain(error)}");
             }
 
-            if (string.IsNullOrEmpty(result.StopReason))
+            // §1108：错误信号先到时 executor 没有交回结果，agentError／turnEnd 会在下面的
+            // 结算链里给出最终答案；没有结算事实时仍保持旧 fail-loud 语义。
+            if (result is not null && string.IsNullOrEmpty(result.StopReason))
             {
                 throw AcpProtocolError.Internal("prompt executor must return a stopReason");
             }
@@ -378,7 +411,8 @@ public sealed class AcpSession
             claimedTurnForRelease = lifecycle.ClaimedTurns.Turn(sessionId);
             var turnEnd = lifecycle.ClaimedTurns.Take(sessionId);
             var outputError = lifecycle.OutputFailures.Take(sessionId);
-            var stopReason = result.StopReason;
+            // 被错误信号抢先结算时没有 executor 结果；结算事实缺失等价上游缺终局 → cancelled。
+            var stopReason = result?.StopReason ?? AcpCodec.Wire(AcpStopReason.Cancelled);
             if (promptToken.IsCancellationRequested
                 || outputError is not null || agentError is not null || turnEnd is not null)
             {
@@ -407,7 +441,7 @@ public sealed class AcpSession
                 await lifecycle.CancelCompletions.WaitAsync(sessionId).ConfigureAwait(false);
             }
 
-            if (result.MessageText is not null && lifecycle.SessionUpdateSink is not null)
+            if (result?.MessageText is not null && lifecycle.SessionUpdateSink is not null)
             {
                 lifecycle.SessionUpdateSink(sessionId, new JsonObject
                 {
@@ -421,7 +455,7 @@ public sealed class AcpSession
                 });
             }
 
-            if (result.UsedTokens is int used && result.ContextWindowSize is int size
+            if (result?.UsedTokens is int used && result?.ContextWindowSize is int size
                 && lifecycle.SessionUpdateSink is not null)
             {
                 lifecycle.SessionUpdateSink(sessionId, new JsonObject

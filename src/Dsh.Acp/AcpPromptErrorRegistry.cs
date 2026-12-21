@@ -2,6 +2,7 @@ namespace Dsh.Acp;
 
 using System.Collections.Concurrent;
 using System.Linq;
+using System.Threading.Tasks;
 
 /// <summary>
 /// 在途 ACP prompt 的 agent 错误归属表（上游 <c>AcpSession.inflight</c> 的错误半边）。
@@ -19,11 +20,20 @@ using System.Linq;
 /// </remarks>
 public sealed class AcpPromptErrorRegistry
 {
+    // 没有在途条目时给调用者一个永不完成的等待对象：错误没有被认领就不能唤醒结算。
+    private static readonly Task NeverCompletes =
+        new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+
     private sealed class Entry
     {
         public readonly object Gate = new();
         public AcpAgentErrorState Errors { get; } = new();
         public bool MessageQueued { get; set; }
+
+        // §1108：上游 onAgentError 在记录 agentError 后立即 settleAfterQuiescence；
+        // 本仓 executor 承担在途业务，这条信号让结算不必等一个挂住的 executor。
+        public TaskCompletionSource ErrorSignal { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
@@ -60,8 +70,26 @@ public sealed class AcpPromptErrorRegistry
 
         lock (entry.Gate)
         {
-            return entry.Errors.ObserveAgentError(true, entry.MessageQueued, errorChain);
+            var claimed = entry.Errors.ObserveAgentError(true, entry.MessageQueued, errorChain);
+            if (claimed)
+            {
+                // 只唤醒真正认领这条错误的 prompt；准入期或别的会话的错误不驱动结算。
+                entry.ErrorSignal.TrySetResult();
+            }
+
+            return claimed;
         }
+    }
+
+    /// <summary>
+    /// §1108：取当前 prompt 的 agent 错误完成信号；没有在途条目时返回永不完成的任务。
+    /// </summary>
+    /// <param name="sessionId">会话身份。</param>
+    /// <returns>错误被当前 prompt 认领时完成的任务。</returns>
+    public Task ErrorSignal(string sessionId)
+    {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        return _entries.TryGetValue(sessionId, out var entry) ? entry.ErrorSignal.Task : NeverCompletes;
     }
 
     /// <summary>

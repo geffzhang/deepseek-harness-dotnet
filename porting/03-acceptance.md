@@ -12787,3 +12787,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_acp_settle_drain_race_1107.py`（3 条）；首轮按实测收窄/补 collateral 后 3/3 `ALL DISCRIMINATING restore_ok=True`，基线 `Total: 695,`；其余 102 个既有 ACP 脚本未实跑单列。
 - **门禁**：`run_gates_1107.sh` 通过——脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:41.88）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.27）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（8s）；`Dsh.Desktop.Tests` 专用 41/41（4s）且串行行 41/41（4s，无替换差异）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11110/14/0（总 11124，较 §1106 同口径 11106/14/0 总 11120 +4 无回归，等于本刀新判据 4 条）；关键工程 `Dsh.Acp.Tests` 695/695（6s/串行 31s）、`Dsh.AgentLoop.Tests` 803/803、`Dsh.Ai.Tests` 277/277、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41、`Dsh.Tools.Tests` 1230/1231；门禁总耗时约 40m（07:03→07:43，本轮偶发失败与串行超时均未出现）。
 - **边界**：`cancelled` 完成门形状差同 §1067-1070；整个注入排空器当一格竞速；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
+
+## §1108 agent/error 主动结算（2026-12-21）
+
+把上游 `onAgentError` 的「记错即触发结算」搬进 prompt 编排：已入队错误点亮完成信号，即使业务 executor 仍在途也能进入既有结算链，以 `turn failed: ...` 经 prompt 边界拒绝；未入队/异会话错误不触发，迟到 executor 异常不改写结果。
+
+- **生产落点**：`AcpPromptErrorRegistry` 增 `ErrorSignal`；`AcpSession.RunPromptAsync` 用 `Task.WhenAny(executor, errorSignal)` 竞速，放弃的 executor 只观察迟到异常。
+- **判据 +3**：`Dsh.Acp.Tests` 695→698（新建 `AcpAgentErrorSettlementTests` 3 条：挂住 executor 仍结算、异会话错误不触发、未入队/未知会话不点亮信号）。
+- **变异**：新增 `mut_acp_agent_error_settlement_1108.py`（3 条）；3/3 `ALL DISCRIMINATING restore_ok=True`，基线 `Total: 698,`；其余 102 个既有 ACP 脚本未实跑单列。
+- **门禁**：`脚本输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:20.04）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.90）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）且串行行 41/41（19s，无替换差异）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11113/14/0（总 11127，较 §1107 同口径 11110/14/0 总 11124 +3 无回归，等于本刀新判据 3 条）；关键工程 `Dsh.Acp.Tests` 698/698（18s/串行 18s）、`Dsh.AgentLoop.Tests` 803/803（21s）、`Dsh.Ai.Tests` 277/277（6s）、`Dsh.Architecture.Tests` 39/39、`Dsh.Cli.Tests` 225/225、`Dsh.Desktop.Host.Tests` 113/113、`Dsh.Desktop.Tests` 41/41、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 21m（16:43→17:03，本轮偶发失败与串行超时均未出现）。`
+- **边界**：同步 `followup` 与异步 executor 的形状差由信号接缝承接；同回合 end 清错后由 turnEnd 结算；N008 复核更新（477 条 0 硬错误、accepted 规划测试路径 45），不新增差异号。
