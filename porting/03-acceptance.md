@@ -12867,3 +12867,12 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_sdk_session_creation_wiring_1115.py`（M1115-A/B/C/D），4/4 `ALL DISCRIMINATING restore_ok=True`；其余既有 SDK 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1115.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:56.17）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.31）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（6s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11131/14/0（总 11145，较 §1114 同口径 11127/14/0 总 11141 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.Sdk.Tests` 149/149（9s）、`Dsh.Acp.Tests` 706/706（16s）、`Dsh.AgentLoop.Tests` 803/803（19s，本轮无偶发超时）、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 17m（并行版，无偶发失败与串行超时）。`
 - **边界**：只 dispose 本层创建的句柄、不碰宿主注册的代理；llmFiber 与宿主 AgentRegistry 视图刻意不落。复核更新 N016 行，不新增差异号。
+
+## §1116 N016 状态收口：gap → accepted（2026-12-22）
+
+把 N016 从待办缺口转为已接受形状差，修正滞后标题。
+
+- **状态**：`differences.jsonl` N016 `gap` → `accepted`，标题改为「SDK 服务层七个业务 handler 与会话表已落地；剩余为宿主所有权的形状差」。
+- **依据**：七个 handler + 5 条订阅 + 会话表本体 + `sessionCreations` + 完整编排均已落地（§1113/§1114/§1115）；`Dsh.Sdk.Tests` 139→149，三刀变异全判别，门禁无回归。
+- **剩余形状差**：`llmFiber`（llm 归宿主）、宿主 `AgentRegistry` 视图清表（本层表已清、不替宿主做主），记 N027，不再作为待办。
+- **边界**：纯账本刀，无代码/判据/变异/门禁改动；不新增差异号；`diff_register.py check` 477 条 0 硬错误、规划路径 45 不变。

@@ -4340,3 +4340,10 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **变异锚点两处修正**：A 漏 `.ConfigureAwait(false)`、C 漏 `DrainAsync` 的分行写法，首轮 `hits=0`，按生产实际文本修正后 4/4 `ALL DISCRIMINATING restore_ok=True`。
 6. **门禁**：脚本 `E:/workspace/run_gates_1115.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:56.17）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.31）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（6s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11131/14/0（总 11145，较 §1114 同口径 11127/14/0 总 11141 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.Sdk.Tests` 149/149（9s）、`Dsh.Acp.Tests` 706/706（16s）、`Dsh.AgentLoop.Tests` 803/803（19s，本轮无偶发超时）、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 17m（并行版，无偶发失败与串行超时）。
 7. **仍留边界**：N016 未落 ⑥ `llmFiber`（llm 归宿主）与宿主 `AgentRegistry` 视图的清表（刻意不清）；后续候选：`C309` 宿主路由真接线、base bundle 90+ 插件整表、Native AOT 真发布（缺 `advapi32.lib`）、选配辅助面 / `install()` 收口、`AcpSession` 其余方法面。
+
+### §1116 N016 状态收口：gap → accepted（2026-12-22）
+
+1. **片选来源**：全线盘点发现 N016 标题「七个业务 handler 尚未落地」是时点快照；§1113–§1115 三刀已把 handler、会话表、并发合并、完整编排全部落地，标题与状态双滞后，按优先级第一项做状态收口。
+2. **先模拟再落盘**：状态字段从 gap 改 accepted 会影响 `diff_register.py` 的「accepted 无可达落点」硬错误与「规划路径」计数。先用字节级最小改动在临时文件模拟，跑 check 确认 477 条 / 0 硬错误 / 规划 45 全部不变，再正式落盘；落盘脚本内加 `json.loads` 校验，主仓差异账先行备份。
+3. **转 accepted 的判据**：上游 shutdown 六件事里①等待在建、②清本层表、③排空 disposers、④drainDescendants、⑤dispose 本层句柄均已落；仅 ⑥ `llmFiber` 与宿主 `AgentRegistry` 视图清表不落，而这两项是部署形态的形状差（llm 归宿主、本层表已清不替宿主做主），不是待办缺口——符合 §198「旧理由过时 ≠ 旧结论错」与既有 C315/C119 转 accepted 先例。
+4. **边界**：纯账本刀，无代码改动、无新判据、无变异、无门禁（沿用 §724/§725 先例）；不新增差异号，剩余形状差记 N027；全局处置率 97.5%→97.7%。

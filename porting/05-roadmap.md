@@ -60175,3 +60175,11 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 变异：新增 `porting/scripts/mut_sdk_session_creation_wiring_1115.py`（M1115-A/B/C/D）：A 去 prompt 创建分支、B 去等待在建、C 对调 drain/dispose 顺序、D 改 fail-fast；A 首轮锚点漏 `.ConfigureAwait(false)`、C 漏分行写法，修正后 4/4 `ALL DISCRIMINATING restore_ok=True`（基线 `Total: 149,`）；其余既有 SDK 脚本按「只跑必要」未实跑单列。
 - 门禁：`脚本 `E:/workspace/run_gates_1115.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:56.17）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.31）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（6s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11131/14/0（总 11145，较 §1114 同口径 11127/14/0 总 11141 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.Sdk.Tests` 149/149（9s）、`Dsh.Acp.Tests` 706/706（16s）、`Dsh.AgentLoop.Tests` 803/803（19s，本轮无偶发超时）、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 17m（并行版，无偶发失败与串行超时）。`
 - 边界：N016 六个 handler 与两条会话表均已接线；未落的是 ⑥ `llmFiber`（本仓 `llm` 归宿主，不属本层）与 ② 清会话表（本层表 TakeRecords 已清、宿主 `AgentRegistry` 视图刻意不清）。复核更新 N016 行，不新增差异号。
+
+## §1116 N016 状态收口：gap → accepted（2026-12-22）
+
+- 触发：全线盘点 477 条差异账，12 条 gap 中 N016 的标题「七个业务 handler 尚未落地」已是时点快照，被逐刀证伪。按优先级第一项做状态收口。
+- 依据链：`initialize` 七个 handler 与 5 条生命周期订阅早已落地；§1113 补 initialize 挂起闸门判据；§1114 落地会话表本体与 `sessionCreations` 并发合并；§1115 接进生产——prompt 走 `getOrCreateSession`、shutdown 接①等待在建③订阅排空④后代先排空⑤逐个 dispose 本层句柄、失败按个数聚合。`Dsh.Sdk.Tests` 139→149，三刀变异 1/1+3/3+4/4 全判别，门禁 74 工程无回归。
+- 状态：`differences.jsonl` 的 N016 由 `gap` 转 `accepted`，标题改为「SDK 服务层七个业务 handler 与会话表已落地；剩余为宿主所有权的形状差」，decision 尾部追加收口说明。`status` 分布 accepted 404→405、gap 12→11、resolved 61 不变；总数 477 不变。`diff_register.py check` 仍 477 条、0 硬错误、accepted 规划路径 45（转换前已用字节级模拟验证读数不变）。
+- 剩余形状差（不再作为待办 gap）：`llmFiber` 不落——本仓 `llm` 归宿主装配、生命周期归宿主，本层从未拥有；宿主 `AgentRegistry` 视图不清——本层表 `TakeRecords` 已清空，清宿主视图等于替宿主做主。逐条记在 N027。
+- 边界：纯账本状态刀，无代码改动、无新判据、无变异、无门禁（沿用 §724/§725 纯账本刀先例）；不新增差异号。全局处置率 97.5%→97.7%。
