@@ -12946,3 +12946,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_sdk_subagent_provider_1123.py` 5/5 全判别，无 collateral；其余既有 AgentLoop/SDK 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1123.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:57.12）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:14.01）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11173/14/0（总 11187，较 §1122 同口径 11164/14/0 总 11178 +9，等于本刀新判据 9 条，无回归）；关键工程 `Dsh.AgentLoop.Tests` 821/821、`Dsh.Tools.Tests` 1241/1242（1 skipped）、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 21m。`
 - **边界**：真子进程驱动、握手与三级拆卸仍未落；N037 维持 `gap`，复核追加 N037 行，不新增差异号。
+
+## §1124 C313 PTC 子进程侧控制握手与收口（2026-12-22）
+
+闭合子进程侧控制通道编排：环境清理、ready/boot 握手、绑定回复派发闸门、终端帧与宿主关闭收口、失败分类与退出码。
+
+- **生产落点**：`src/Dsh.Tools/PtcChildProcess.cs` 新增 `IProgramOutputStream` / `IProgramPort` / `IProgramEvaluator` / `ProgramProcessState` / `PtcChildProcess`。
+- **判据 +9**：`Dsh.Tools.Tests` 1242→1251（`PtcChildProcessTests` T2634–T2642）。
+- **变异**：新增 `mut_ptc_child_process_1124.py` 5/5 全判别，无 collateral；其余既有 PTC/Tools 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1124.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:21.57）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:13.11）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11182/14/0（总 11196，较 §1123 同口径 11173/14/0 总 11187 +9，等于本刀新判据 9 条，无回归）；关键工程 `Dsh.Tools.Tests` 1250/1251（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 13m。`
+- **边界**：真 node/python provider 执行体、进程启动与传输接线仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。

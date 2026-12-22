@@ -4413,3 +4413,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **判据夹具复用**：`SubagentWaiterTests.CreateRegistry()` 只挂 `AgentRegistry`，故 T2627 显式 `new SubagentRuntime(ctx)` 挂载 provider 服务，T2633 额外挂 `SessionProjectionRegistry` 以构造带 `Header.Cwd` 的父会话；不另造第二套 `IAgent` 替身。
 6. **门禁**：脚本 `E:/workspace/run_gates_1123.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:57.12）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:14.01）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11173/14/0（总 11187，较 §1122 同口径 11164/14/0 总 11178 +9，等于本刀新判据 9 条，无回归）；关键工程 `Dsh.AgentLoop.Tests` 821/821、`Dsh.Tools.Tests` 1241/1242（1 skipped）、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 21m。
 7. **边界与后续**：provider 装配层已闭合，真 `DeepSeekHarness` 子进程握手、会话运行与三级拆卸仍未落；N037 维持 `gap`。
+
+### §1124 C313 PTC 子进程侧控制握手与收口（2026-12-22）
+
+1. **片选来源**：§1122 落了 `JsonChannel` 之后，`process.ts` / `environment.ts` 的 86+15 行子进程编排是可独立闭合的一格，上游 9 条判据逐个映射；真 JS/Python 执行体仍由 `IProgramEvaluator` 接缝推迟。
+2. **在途写失败必须吞掉异常再进 pending 集合**：上游 `send` 把 `channel.send(...).catch(...)` 的结果入 `pending`；本仓初版先加原始 `SendAsync` 任务再另外 `ObserveAsync`，导致 `Task.WhenAll(snapshot)` 把预算拒绝直接抛出（T2639 报 `control channel is closed`）。改成 `TaskCompletionSource` 承载 `settled` 任务，失败先落地副作用再 `TrySetResult()`，与上游语义对齐。
+3. **FakeTransport 的写回执门控时序**：T2639 要在途写累积超过 `queuedBytes` 预算，需让替身在 `ready` 帧送达后才关闭写回执；又因为 `WriteAsync` 先投递对端再返回回执，必须在投递前快照 `AutoCompleteWrites`，否则 `ready` 自身回执会被挂起而死锁。
+4. **变异避免挂死与 `finally` 补写**：M1124-E 首轮去掉 `ObserveAsync` 的失败处理令 pending 永不收敛而超时；次轮只删 `SettleFailure` 的 `state.ExitCode=1` 但保留 `failed=true`，被 `finally` 补回退出码（GREEN）。最终同时删 `failed` 与 `ExitCode` 才精确命中 T2641；T2638 的退出码来自外层 `SendAsync(ready)` 抛错，不在 expected 内。
+5. **门禁**：脚本 `E:/workspace/run_gates_1124.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:21.57）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:13.11）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11182/14/0（总 11196，较 §1123 同口径 11173/14/0 总 11187 +9，等于本刀新判据 9 条，无回归）；关键工程 `Dsh.Tools.Tests` 1250/1251（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 13m。
+6. **边界与后续**：子进程侧控制握手已闭合，真 node/python provider 执行体、进程启动/握手/三级拆卸与传输接线仍未落；C313 维持 `gap`。
