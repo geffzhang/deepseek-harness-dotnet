@@ -67,6 +67,12 @@
     <!-- C119：sessionId → Session 的 lookup provider 要实现 RPC 层的 ILookupProvider；
          依赖方向是 L5 → RPC Host（它只依赖 Cordis 与零依赖契约层），不产生横向边。 -->
     <ProjectReference Include="..\Dsh.Rpc.Host\Dsh.Rpc.Host.csproj" />
+    <!--
+      §1120：SDK 子代理安全诊断按异常类型分类，需复用 client 的
+      SdkTransportClosedException / SdkProtocolException 与协议层的 JsonRpcResponseError；
+      方向与上游 subagent-dsh-sdk → dsh-sdk-client 一致（L5 → L4，不成环）。
+    -->
+    <ProjectReference Include="..\Dsh.Sdk.Client\Dsh.Sdk.Client.csproj" />
     <ProjectReference Include="..\Dsh.WorkingDirectory\Dsh.WorkingDirectory.csproj" />
   </ItemGroup>
 

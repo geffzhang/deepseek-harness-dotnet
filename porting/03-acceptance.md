@@ -12906,3 +12906,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_policy_processes_1119.py`（M1119-A/B/C/D/E），5/5 `ALL DISCRIMINATING restore_ok=True`；其余既有 Sandbox 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1119.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:01.03）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:13.80）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（3s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11144/14/0（总 11158，较 §1118 同口径 11139/14/0 总 11153 +5，等于本刀新判据 5 条，无回归）；关键工程 `Dsh.Sandbox.Policy.Tests` 25/25、`Dsh.Ptc.Runtime.Tests` 29/29、`Dsh.Rpc.Host.Tests` 112/112、`Dsh.Acp.Tests` 706/706、`Dsh.AgentLoop.Tests` 803/803、`Dsh.Sdk.Tests` 149/149、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 19m（并行版，无偶发失败与串行超时）。`
 - **边界**：仅落进程失效门，provider 执行体与执行隔离仍未迁移；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1120 N037 SDK 子代理安全诊断与终局映射（2026-12-22）
+
+落 N037 外部 provider 执行后端中可独立验证的安全诊断与终局映射纯事实层。
+
+- **生产落点**：`src/Dsh.AgentLoop/SdkSubagentOutcome.cs`（`SdkFailureStage` / `SdkFailureCategory` / `SdkSubagentFailure` / `SdkChildOutcome` / `SdkSubagentOutcome.ChildOutcome`）；`Dsh.AgentLoop.csproj` 增 `Dsh.Sdk.Client` 向下引用。
+- **判据 +5**：`Dsh.AgentLoop.Tests` 803→808（`SdkSubagentOutcomeTests` T2605–T2609）。
+- **变异**：新增 `mut_sdk_subagent_outcome_1120.py` 5/5 全判别，无 collateral；其余既有 AgentLoop/SDK 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1120.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:47.07）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:30.44）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（8s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11149/14/0（总 11163，较 §1119 同口径 11144/14/0 总 11158 +5，等于本刀新判据 5 条，无回归）；关键工程 `Dsh.AgentLoop.Tests` 808/808、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706、`Dsh.Tools.Tests` 1230/1231（1 skipped）、`Dsh.Sandbox.Policy.Tests` 25/25；门禁总耗时约 25m（并行版，无偶发失败与串行超时）。`
+- **边界**：真子进程驱动、握手、三级拆卸与发布准入仍未落；N037 维持 `gap`，复核追加 N037 行，不新增差异号。
