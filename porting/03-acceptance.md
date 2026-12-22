@@ -12936,3 +12936,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_json_channel_1122.py` 5/5 全判别，无 collateral；其余既有 PTC/Tools 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1122.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:31.54）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:30.64）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（9s）；`Dsh.Desktop.Tests` 专用步骤出现偶发 `Xunit.Sdk.TestPipelineException` 只收 28 条（240s 超时，单跑复核亦复现），并行全量行 41/41（4s）通过；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11164/14/0（总 11178，较 §1121 同口径 11153/14/0 总 11167 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1241/1242（1 skipped）、`Dsh.AgentLoop.Tests` 812/812、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706、`Dsh.Sandbox.Policy.Tests` 25/25、`Dsh.Ptc.Runtime.Tests` 29/29；门禁总耗时约 23m。`
 - **边界**：真 node/python provider 进程与传输仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1123 N037 SDK 子代理 provider 配置准入与路由解析（2026-12-22）
+
+闭合真子进程驱动之前的 provider 装配格：加载期配置校验、能力广告、按名注册与卸载、并发路由覆盖隔离、环境脱敏与启动前门。
+
+- **生产落点**：`src/Dsh.AgentLoop/SdkSubagentProvider.cs` 新增 `SdkSubagentConfig` / `SdkSubagentRoute` / `SdkRunSpec` / `SdkSubagentProvider`。
+- **判据 +9**：`Dsh.AgentLoop.Tests` 812→821（`SdkSubagentProviderTests` T2625–T2633）。
+- **变异**：新增 `mut_sdk_subagent_provider_1123.py` 5/5 全判别，无 collateral；其余既有 AgentLoop/SDK 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1123.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:57.12）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:14.01）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11173/14/0（总 11187，较 §1122 同口径 11164/14/0 总 11178 +9，等于本刀新判据 9 条，无回归）；关键工程 `Dsh.AgentLoop.Tests` 821/821、`Dsh.Tools.Tests` 1241/1242（1 skipped）、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 21m。`
+- **边界**：真子进程驱动、握手与三级拆卸仍未落；N037 维持 `gap`，复核追加 N037 行，不新增差异号。

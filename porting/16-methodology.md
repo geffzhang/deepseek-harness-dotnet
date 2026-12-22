@@ -4403,3 +4403,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **变异 expected 按实测收窄**：B 只红 T2622（单帧超长仍由 `size is null` 拦住，T2618 不变色）；C 只红 T2621（T2620 没有在途写）；另修 Python 字符串里 `\\u` 的转义，避免生成 C# 非法转义序列。5/5 全判别，无 collateral。
 6. **门禁**：脚本 `E:/workspace/run_gates_1122.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:31.54）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:30.64）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（9s）；`Dsh.Desktop.Tests` 专用步骤出现偶发 `Xunit.Sdk.TestPipelineException` 只收 28 条（240s 超时，单跑复核亦复现），并行全量行 41/41（4s）通过；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11164/14/0（总 11178，较 §1121 同口径 11153/14/0 总 11167 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1241/1242（1 skipped）、`Dsh.AgentLoop.Tests` 812/812、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706、`Dsh.Sandbox.Policy.Tests` 25/25、`Dsh.Ptc.Runtime.Tests` 29/29；门禁总耗时约 23m。
 7. **边界与后续**：纯逻辑帧通道已闭合，真 node/python provider 进程、握手与传输接线仍未落；C313 维持 `gap`。
+
+### §1123 N037 SDK 子代理 provider 配置准入与路由解析（2026-12-22）
+
+1. **片选来源**：§1120/§1121 落了安全事实与启动回滚聚合后，`index.ts` 的加载期校验、能力广告、路由解析与启动前门是仅剩的不依赖真子进程的完整格；上游 991 行判据中有 15 条直接落在这几项上，本仓 `ISubagentProvider` / `ScrubbedEnvironment` / `ChildEnvironmentMerge` / `SdkSubagentFailure` 已备齐接缝。
+2. **两道启动前门与零 spawn**：预取消必须先于 `assertUsableCwd` 与启动接缝（判据 689 的父对象甚至没有 cwd），失效 cwd 则折成 `initialize/configuration` 固定安全诊断，原始路径只进宿主警告槽——不能让 `ArgumentException` 带着真实路径直接冒泡到父会话。
+3. **显式 env 的合入顺序就是安全边界**：M1123-C 首轮只把显式 `config.Env` 提前合进父环境，后置 `ChildEnvironmentMerge.Merge` 仍把显式 key 放回，判据不变色（死变异）。改成「先合入再脱敏、且不后置合入」才真实破坏「脱敏之后才叠显式条目」这条不变量，精确命中 T2630。
+4. **并发路由隔离用不可变 record**：`SdkSubagentRoute.Resolve` 返回新 record，配置实例只读；T2629 同时捕获两个并发 `SdkRunSpec` 并逐字段核对，避免只在单跑下验证覆盖。
+5. **判据夹具复用**：`SubagentWaiterTests.CreateRegistry()` 只挂 `AgentRegistry`，故 T2627 显式 `new SubagentRuntime(ctx)` 挂载 provider 服务，T2633 额外挂 `SessionProjectionRegistry` 以构造带 `Header.Cwd` 的父会话；不另造第二套 `IAgent` 替身。
+6. **门禁**：脚本 `E:/workspace/run_gates_1123.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:57.12）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:14.01）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11173/14/0（总 11187，较 §1122 同口径 11164/14/0 总 11178 +9，等于本刀新判据 9 条，无回归）；关键工程 `Dsh.AgentLoop.Tests` 821/821、`Dsh.Tools.Tests` 1241/1242（1 skipped）、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 21m。
+7. **边界与后续**：provider 装配层已闭合，真 `DeepSeekHarness` 子进程握手、会话运行与三级拆卸仍未落；N037 维持 `gap`。
