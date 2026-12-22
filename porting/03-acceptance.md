@@ -12896,3 +12896,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_remote_byte_scope_lookup_1118.py` 4/4 全判别；`mut_remote_byte_source_1117.py` 补 2 条同因 collateral 后 4/4 全判别；其余既有 RPC/Fs 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1118.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:40.26）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:13.93）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（5s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11139/14/0（总 11153，较 §1117 同口径 11135/14/0 总 11149 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.Rpc.Host.Tests` 112/112、`Dsh.Acp.Tests` 706/706、`Dsh.AgentLoop.Tests` 803/803、`Dsh.Sdk.Tests` 149/149、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 15m（并行版，无偶发失败与串行超时）。`
 - **状态收口**：N029 由 `gap` 转 `accepted`，标题改为「`strict` codec 二进制附件通道已按 wire 语义落地；剩余为生成器与作用域形状差」，不新增差异号。
+
+## §1119 C313 PTC 策略失效门 PolicyProcesses（2026-12-22）
+
+落地 C313 中第一个真消费 `SandboxExecutionPolicy.SessionId` / `Mode` 的生产组件。
+
+- **生产落点**：`src/Dsh.Sandbox.Policy/PolicyProcesses.cs`——全局会话事件订阅 + fiber 卸载收口 + `Register` / `WaitAsync` + 失败可重试的清理槽。
+- **判据 +5**：`Dsh.Sandbox.Policy.Tests` 20→25（`PolicyProcessesTests` T2600–T2604，逐条对应上游 `policy-processes.spec.ts` 的 5 条 `it`）。
+- **变异**：新增 `mut_policy_processes_1119.py`（M1119-A/B/C/D/E），5/5 `ALL DISCRIMINATING restore_ok=True`；其余既有 Sandbox 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1119.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:01.03）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:13.80）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（3s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11144/14/0（总 11158，较 §1118 同口径 11139/14/0 总 11153 +5，等于本刀新判据 5 条，无回归）；关键工程 `Dsh.Sandbox.Policy.Tests` 25/25、`Dsh.Ptc.Runtime.Tests` 29/29、`Dsh.Rpc.Host.Tests` 112/112、`Dsh.Acp.Tests` 706/706、`Dsh.AgentLoop.Tests` 803/803、`Dsh.Sdk.Tests` 149/149、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 19m（并行版，无偶发失败与串行超时）。`
+- **边界**：仅落进程失效门，provider 执行体与执行隔离仍未迁移；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
