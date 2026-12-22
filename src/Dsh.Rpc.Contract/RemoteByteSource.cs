@@ -3,8 +3,12 @@ namespace Dsh.Rpc;
 /// <summary>一个字节窗口（上游 <c>WorkspaceByteRange</c>）。</summary>
 public sealed record RemoteByteRange(long Offset, long Length);
 
+/// <summary>一次 lookup 解析出来的工作区字节作用域（上游 Gateway Session lookup 的结果）。</summary>
+/// <param name="Root">该作用域的文件解析根；相对路径按它解析。</param>
+public sealed record RemoteByteScope(string Root);
+
 /// <summary>一次远端字节读取的选项（上游 <c>WorkspaceByteReadOptions</c> 的 wire 投影）。</summary>
-public sealed record RemoteByteReadOptions(RemoteByteRange? Range = null);
+public sealed record RemoteByteReadOptions(RemoteByteRange? Range = null, string? Cwd = null);
 
 /// <summary>一段来自真字节源的字节窗口（上游 <c>WorkspaceFileBytes</c> 的 wire 投影）。</summary>
 /// <param name="Offset">窗口第一个字节的下标，0 起。</param>

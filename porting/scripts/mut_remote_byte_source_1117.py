@@ -37,6 +37,10 @@ RANGE = f"{SUITE}.T2529AByteRangeReadsOnlyTheWindowWithoutReadingTheWholeOversiz
 LIMIT = f"{SUITE}.T2530FullFileSizeFailureSurfacesTheWorkspaceTooLargeCodeAndDetails"
 CANCEL = f"{SUITE}.T2531CancellationReachesTheByteSourceWhileAReadIsInFlight"
 
+SCOPE_SUITE = "RemoteByteScopeLookupTests"
+SCOPE_A = f"{SCOPE_SUITE}.T2532AScopeLookupSuppliesTheWorkspaceRootAndItsBytesTravelThroughTheAttachmentChannel"
+SCOPE_B = f"{SCOPE_SUITE}.T2533DifferentScopeLookupsReadDifferentFilesAtTheSameRelativePath"
+
 ADAPTER = REPO / "src/Dsh.Rpc.Host/RemoteByteSourceAdapter.cs"
 SOURCE = REPO / "src/Dsh.Fs.Local/LocalFsByteSource.cs"
 
@@ -84,7 +88,7 @@ SIGNAL_DROPPED = """            var window = await _source.ReadBytesAsync(path, 
 """
 
 MUTATIONS = [
-    ("M1117-A", ADAPTER, DATA_CALL, DATA_BASE64, {WHOLE, RANGE}),
+    ("M1117-A", ADAPTER, DATA_CALL, DATA_BASE64, {WHOLE, RANGE, SCOPE_A, SCOPE_B}),
     ("M1117-B", SOURCE, RANGE_BRANCH, RANGE_IGNORED, {RANGE}),
     ("M1117-C", SOURCE, LIMIT_CATCH, LIMIT_UNMAPPED, {LIMIT}),
     ("M1117-D", ADAPTER, SIGNAL_CALL, SIGNAL_DROPPED, {CANCEL}),

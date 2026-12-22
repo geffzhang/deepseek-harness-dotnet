@@ -38,7 +38,14 @@ public sealed class RemoteByteSourceAdapter : IRemoteBoundService, IRemoteMethod
             ExportName = ReadBytesMethod,
             Parameters =
             [
-                new RemoteParameterDescriptor { Name = "workspaceFileScopeId" },
+                // 上游经 Gateway Session lookup 解析作用域；本仓走既有
+                // RemoteInvocationGate 第 ⑥⑨ 步 + ILookupRegistry，不把 id 当裸字符串。
+                new RemoteParameterDescriptor
+                {
+                    Name = "workspaceFileScopeId",
+                    Source = RemoteParameterSource.Lookup,
+                    LookupKey = "workspaceFiles.scope",
+                },
                 new RemoteParameterDescriptor { Name = "path" },
                 new RemoteParameterDescriptor { Name = "options" },
             ],
@@ -82,8 +89,9 @@ public sealed class RemoteByteSourceAdapter : IRemoteBoundService, IRemoteMethod
                 $"workspaceFiles remote service has no method \"{descriptor.ExportName}\"");
         }
 
+        var scope = ScopeOf(arguments);
         var path = StringOf(arguments, "path");
-        var options = OptionsOf(arguments);
+        var options = OptionsOf(arguments) with { Cwd = scope.Root };
         try
         {
             var window = await _source.ReadBytesAsync(path, options, signal).ConfigureAwait(false);
@@ -111,6 +119,22 @@ public sealed class RemoteByteSourceAdapter : IRemoteBoundService, IRemoteMethod
                 },
             };
         }
+    }
+
+    private static RemoteByteScope ScopeOf(IReadOnlyDictionary<string, object?> arguments)
+    {
+        // 经过 RemoteInvocationGate 的 lookup 参数一定是解析后的 Host 对象；
+        // 没有"退回裸字符串"的分支——那会让未解析的 id 悄悄变成工作区根。
+        if (arguments.TryGetValue("workspaceFileScopeId", out var raw)
+            && raw is RemoteByteScope scope)
+        {
+            return scope;
+        }
+
+        throw new RemoteInvocationException(
+            $"{ServiceName}/{ReadBytesMethod}",
+            "gateway/input-invalid",
+            "lookup field \"workspaceFileScopeId\" did not resolve to a workspace byte scope");
     }
 
     private static string StringOf(IReadOnlyDictionary<string, object?> arguments, string name)

@@ -28,7 +28,7 @@ public sealed class RemoteByteSourceTests
         var ctx = Mount(dir.Root, maxBytes: 8, maxFileBytes: 4);
 
         var frame = RemoteMultipartCodec.Frame(
-            await RemoteInvocationExecutor.InvokeEncodedAsync(ctx, Prepare("bytes.bin")), "rpc-1");
+            await RemoteInvocationExecutor.InvokeEncodedAsync(ctx, Prepare(dir.Root, "bytes.bin")), "rpc-1");
 
         using var metadata = JsonDocument.Parse(frame.MetadataJson);
         var root = metadata.RootElement;
@@ -60,13 +60,13 @@ public sealed class RemoteByteSourceTests
         // maxFileBytes=4 小于文件长度：一旦误走整文件读就会 workspace-file/too-large。
         var ctx = Mount(dir.Root, maxBytes: 8, maxFileBytes: 4);
 
-        var window = await ReadAsync(ctx, Prepare("large.bin", "{\"offset\":7,\"length\":8}"), "rpc-2");
+        var window = await ReadAsync(ctx, Prepare(dir.Root, "large.bin", "{\"offset\":7,\"length\":8}"), "rpc-2");
         Assert.Equal(7, Convert.ToInt64(window["offset"]));
         Assert.Equal(10, Convert.ToInt64(window["bytes"]));
         Assert.True((bool)window["eof"]!);
         Assert.Equal(new byte[] { 7, 8, 9 }, Assert.IsType<byte[]>(window["data"]));
 
-        var pastEnd = await ReadAsync(ctx, Prepare("large.bin", "{\"offset\":10}"), "rpc-3");
+        var pastEnd = await ReadAsync(ctx, Prepare(dir.Root, "large.bin", "{\"offset\":10}"), "rpc-3");
         Assert.Equal(10, Convert.ToInt64(pastEnd["offset"]));
         Assert.True((bool)pastEnd["eof"]!);
         Assert.Empty(Assert.IsType<byte[]>(pastEnd["data"]));
@@ -80,7 +80,7 @@ public sealed class RemoteByteSourceTests
         var ctx = Mount(dir.Root, maxBytes: 8, maxFileBytes: 4);
 
         var failure = await Assert.ThrowsAsync<RemoteInvocationException>(
-            () => RemoteInvocationExecutor.InvokeEncodedAsync(ctx, Prepare("large")));
+            () => RemoteInvocationExecutor.InvokeEncodedAsync(ctx, Prepare(dir.Root, "large")));
 
         Assert.Equal("workspace-file/too-large", failure.Code);
         Assert.NotNull(failure.Details);
@@ -100,7 +100,7 @@ public sealed class RemoteByteSourceTests
 
         using var cts = new CancellationTokenSource();
         var pending = RemoteInvocationExecutor.InvokeEncodedAsync(
-            ctx, Prepare("bytes.bin"), cts.Token);
+            ctx, Prepare(dir.Root, "bytes.bin"), cts.Token);
         await observer.Entered.Task;
         cts.Cancel();
 
@@ -117,13 +117,13 @@ public sealed class RemoteByteSourceTests
         return ctx;
     }
 
-    private static RemotePreparedInvocation Prepare(string path, string? rangeJson = null)
+    private static RemotePreparedInvocation Prepare(string root, string path, string? rangeJson = null)
     {
         var options = rangeJson is null ? "{}" : $"{{\"range\":{rangeJson}}}";
         using var document = JsonDocument.Parse(options);
         var args = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["workspaceFileScopeId"] = JsonSerializer.SerializeToElement("s-1"),
+            ["workspaceFileScopeId"] = new RemoteByteScope(root),
             ["path"] = JsonSerializer.SerializeToElement(path),
             ["options"] = document.RootElement.Clone(),
         };

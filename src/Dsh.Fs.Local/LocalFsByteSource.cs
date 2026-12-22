@@ -52,7 +52,10 @@ public sealed class LocalFsByteSource : IRemoteByteSource
         using var registration = signal.Register(() => controller.Abort(new OperationCanceledException(signal)));
         var fsSignal = controller.Signal;
 
-        var target = await _fs.ResolveAsync(path, new FsResolveOptions(Signal: fsSignal))
+        // 工作区根来自 lookup 解析出的作用域，而不是后端构造时的固定 cwd：
+        // 一个进程内多个作用域必须各读各的文件。
+        var target = await _fs.ResolveAsync(
+            path, new FsResolveOptions(Cwd: options.Cwd, Signal: fsSignal))
             .ConfigureAwait(false);
         var info = await _fs.StatAsync(target, fsSignal).ConfigureAwait(false);
         var size = info?.Size ?? 0;

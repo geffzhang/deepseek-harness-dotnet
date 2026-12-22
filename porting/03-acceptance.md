@@ -12886,3 +12886,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_remote_byte_source_1117.py`（M1117-A/B/C/D），4/4 `ALL DISCRIMINATING restore_ok=True`；其余既有 RPC/Fs 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1117.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:48.95）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:29.55）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（8s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11135/14/0（总 11149，较 §1115 同口径 11131/14/0 总 11145 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.Rpc.Host.Tests` 108/108、`Dsh.Acp.Tests` 706/706、`Dsh.AgentLoop.Tests` 803/803、`Dsh.Sdk.Tests` 149/149、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 24m（并行版，无偶发失败与串行超时）。`
 - **边界**：Fs 只引零依赖契约层，Host 不反依赖 Fs；`workspaceFileScopeId` 作用域解析仍归 `ILookupRegistry`。复核更新 N029 行，不新增差异号。
+
+## §1118 N029 workspaceFileScopeId 接入 lookup 准入流水（2026-12-22）
+
+闭合 N029 最后一个功能格：作用域 lookup 决定真字节源读哪个工作区。
+
+- **生产落点**：契约层 `RemoteByteScope` + `RemoteByteReadOptions.Cwd`；`RemoteByteSourceAdapter` 把 `workspaceFileScopeId` 标为 Lookup 参数并严格消费解析结果；`LocalFsByteSource` 按作用域根解析路径；复用既有 `RemoteInvocationGate` / `ILookupRegistry`。
+- **判据 +4**：`Dsh.Rpc.Host.Tests` 108→112（`RemoteByteScopeLookupTests` T2532–T2535）。
+- **变异**：新增 `mut_remote_byte_scope_lookup_1118.py` 4/4 全判别；`mut_remote_byte_source_1117.py` 补 2 条同因 collateral 后 4/4 全判别；其余既有 RPC/Fs 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1118.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:40.26）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:13.93）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（5s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11139/14/0（总 11153，较 §1117 同口径 11135/14/0 总 11149 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.Rpc.Host.Tests` 112/112、`Dsh.Acp.Tests` 706/706、`Dsh.AgentLoop.Tests` 803/803、`Dsh.Sdk.Tests` 149/149、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 15m（并行版，无偶发失败与串行超时）。`
+- **状态收口**：N029 由 `gap` 转 `accepted`，标题改为「`strict` codec 二进制附件通道已按 wire 语义落地；剩余为生成器与作用域形状差」，不新增差异号。
