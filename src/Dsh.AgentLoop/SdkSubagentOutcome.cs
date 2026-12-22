@@ -48,7 +48,7 @@ public enum SdkFailureCategory
 /// </remarks>
 public sealed class SdkSubagentFailure : Exception
 {
-    private SdkSubagentFailure(SdkFailureStage stage, SdkFailureCategory category, Exception cause)
+    internal SdkSubagentFailure(SdkFailureStage stage, SdkFailureCategory category, Exception cause)
         : base("subagent-dsh-sdk: " + FailureDiagnostic(stage, category), cause)
     {
         Stage = stage;
@@ -104,6 +104,29 @@ public sealed class SdkSubagentFailure : Exception
     };
 }
 
+/// <summary>
+/// 多条安全事实的聚合失败（上游 <c>AggregateError</c>）。
+/// </summary>
+/// <remarks>
+/// <b>⚠️ 为什么必须 override <see cref="Exception.Message"/>：</b>
+/// .NET 的 <see cref="AggregateException.Message"/> 即使构造时传了消息，也会把每条内层异常的
+/// <c>Message</c> 追加到后面（"... (inner1) (inner2)"），从而把回滚 stderr 里的路径与凭据
+/// 泄漏出去。这里保留 <see cref="AggregateException"/> 身份与 <c>InnerExceptions</c>，
+/// 但把 <see cref="Message"/> 钉死在各条安全事实的 <c>"; "</c> 拼接上。
+/// </remarks>
+public sealed class SdkSubagentAggregateFailure : AggregateException
+{
+    private readonly string _safeMessage;
+
+    internal SdkSubagentAggregateFailure(IReadOnlyList<SdkSubagentFailure> failures)
+        : base(string.Join("; ", failures.Select(failure => failure.Message)), failures)
+    {
+        _safeMessage = string.Join("; ", failures.Select(failure => failure.Message));
+    }
+
+    public override string Message => _safeMessage;
+}
+
 /// <summary>一次 SDK 子代理回合终局映射出的停止原因与可选安全诊断。</summary>
 public sealed record SdkChildOutcome(SubagentStopReason StopReason, string? Diagnostic);
 
@@ -144,4 +167,62 @@ public static class SdkSubagentOutcome
             SdkSubagentFailure.FailureDiagnostic(
                 SdkFailureStage.SessionRun, SdkFailureCategory.ChildUnknown)),
     };
+
+    /// <summary>把一次 SDK 启动回滚聚合折叠成固定安全事实（上游 <c>sdkStartupFailure</c>）。</summary>
+    /// <param name="error">启动期原始异常；带两条以上内层异常时视为「initialize 失败 + 回滚失败」。</param>
+    /// <param name="onError">宿主诊断槽；原始异常只经此出口，槽自身抛错被吞掉。</param>
+    /// <remarks>
+    /// <b>⚠️ 不能直接构造 <see cref="AggregateException"/>。</b> 它的 <c>Message</c>
+    /// 会把每条内层异常的 <c>Message</c> 追加到后面，回滚 stderr 里的路径与凭据因此泄漏；
+    /// <see cref="SdkSubagentAggregateFailure"/> 保留聚合身份但把消息钉死在安全事实上，
+    /// 与上游 <c>new AggregateError([initializeFailure, cleanupFailure], ...)</c> 逐字一致。
+    /// </remarks>
+    public static Exception StartupFailure(Exception error, Action<Exception>? onError = null)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+
+        if (error is not AggregateException aggregate || aggregate.InnerExceptions.Count < 2)
+        {
+            Report(onError, error);
+            return SdkSubagentFailure.Classify(error, SdkFailureStage.Initialize);
+        }
+
+        var initializeError = aggregate.InnerExceptions[0];
+        var cleanupError = aggregate.InnerExceptions[1];
+        Report(onError, initializeError);
+        Report(onError, cleanupError);
+        var initializeFailure = SdkSubagentFailure.Classify(initializeError, SdkFailureStage.Initialize);
+        var cleanupFailure = new SdkSubagentFailure(
+            SdkFailureStage.Shutdown, SdkFailureCategory.Unknown, cleanupError);
+        return SafeAggregate([initializeFailure, cleanupFailure]);
+    }
+
+    /// <summary>
+    /// 取消启动后的回滚失败：只保留一条 <c>shutdown/unknown</c> 安全事实
+    /// （上游 <c>startSdkRun</c> 取消臂的 <c>AggregateError([cleanupFailure])</c>）。
+    /// </summary>
+    public static Exception CancelledStartupRollbackFailure(
+        Exception cleanupError, Action<Exception>? onError = null)
+    {
+        ArgumentNullException.ThrowIfNull(cleanupError);
+        Report(onError, cleanupError);
+        return SafeAggregate([
+            new SdkSubagentFailure(SdkFailureStage.Shutdown, SdkFailureCategory.Unknown, cleanupError),
+        ]);
+    }
+
+    private static SdkSubagentAggregateFailure SafeAggregate(IReadOnlyList<SdkSubagentFailure> failures) =>
+        new(failures);
+
+    private static void Report(Action<Exception>? sink, Exception error)
+    {
+        try
+        {
+            sink?.Invoke(error);
+        }
+        catch
+        {
+            // 宿主诊断日志不能替代子代理失败（同上游 reportFailure）。
+        }
+    }
 }

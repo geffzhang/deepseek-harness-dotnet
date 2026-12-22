@@ -12916,3 +12916,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_sdk_subagent_outcome_1120.py` 5/5 全判别，无 collateral；其余既有 AgentLoop/SDK 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1120.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:47.07）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:30.44）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（8s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11149/14/0（总 11163，较 §1119 同口径 11144/14/0 总 11158 +5，等于本刀新判据 5 条，无回归）；关键工程 `Dsh.AgentLoop.Tests` 808/808、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706、`Dsh.Tools.Tests` 1230/1231（1 skipped）、`Dsh.Sandbox.Policy.Tests` 25/25；门禁总耗时约 25m（并行版，无偶发失败与串行超时）。`
 - **边界**：真子进程驱动、握手、三级拆卸与发布准入仍未落；N037 维持 `gap`，复核追加 N037 行，不新增差异号。
+
+## §1121 N037 SDK 子代理启动回滚安全事实聚合（2026-12-22）
+
+闭合 §1120 安全诊断层的启动回滚聚合出口，并钉住 .NET `AggregateException.Message` 的消息泄漏陷阱。
+
+- **生产落点**：`src/Dsh.AgentLoop/SdkSubagentOutcome.cs` 新增 `SdkSubagentAggregateFailure`、`SdkSubagentOutcome.StartupFailure`、`CancelledStartupRollbackFailure`。
+- **判据 +4**：`Dsh.AgentLoop.Tests` 808→812（`SdkSubagentStartupFailureTests` T2610–T2613）。
+- **变异**：新增 `mut_sdk_subagent_startup_failure_1121.py` 5/5 全判别，无 collateral；其余既有 AgentLoop/SDK 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1121.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:42.96）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.42）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（9s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11153/14/0（总 11167，较 §1120 同口径 11149/14/0 总 11163 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.AgentLoop.Tests` 812/812、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706、`Dsh.Tools.Tests` 1230/1231（1 skipped）、`Dsh.Sandbox.Policy.Tests` 25/25；门禁总耗时约 20m（并行版；`Dsh.Sdk.Client.Tests` 的 `TierThreeSigtermTrappingChildIsSigkilledAndQuiesced` 在并行负载下 20ms 时序偶发，单跑 `--no-build` 77/78 复核通过后替换该行）。`
+- **边界**：真子进程驱动、握手与三级拆卸仍未落；N037 维持 `gap`，复核追加 N037 行，不新增差异号。

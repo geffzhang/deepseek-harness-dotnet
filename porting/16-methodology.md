@@ -4384,3 +4384,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 4. **变异按安全属性切五格**：cause 消息泄漏、transport/protocol 分类漏枝、child-error 与 child-disposed 诊断丢失，5/5 精确命中且无 collateral；判据里的 `SECRET_TOKEN` 与 `/private/path` 直接钉住「原始消息不进模型可见诊断」。
 5. **门禁**：脚本 `E:/workspace/run_gates_1120.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:47.07）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:30.44）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（8s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11149/14/0（总 11163，较 §1119 同口径 11144/14/0 总 11158 +5，等于本刀新判据 5 条，无回归）；关键工程 `Dsh.AgentLoop.Tests` 808/808、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706、`Dsh.Tools.Tests` 1230/1231（1 skipped）、`Dsh.Sandbox.Policy.Tests` 25/25；门禁总耗时约 25m（并行版，无偶发失败与串行超时）。
 6. **边界与后续**：真子进程驱动、握手、三级拆卸、发布准入与设置 UI 仍未落；N037 维持 `gap`。候选下一刀：`N037` 的 Host 设置装配或 `C313` 的 provider 执行体，二者均需先定外部进程接缝。
+
+### §1121 N037 SDK 子代理启动回滚安全事实聚合（2026-12-22）
+
+1. **片选来源**：§1120 落了 `failureDiagnostic` / `sdkChildOutcome` 后，同文件 `sdkStartupFailure` 与取消臂的回滚聚合是仅剩的不依赖真子进程的纯逻辑格，3 条上游判据的核心全在聚合本身。
+2. **.NET `AggregateException.Message` 的隐藏泄漏**：初版照上游 `new AggregateError([init, cleanup], safeMessage)` 直接构造 `new AggregateException(safeMessage, failures)`，实测 `Message` 后仍拼接了每条内层异常的原始消息（"... (shutdown leaked /private/path/SECRET_TOKEN)"），三条聚合判据当场红。新增 `SdkSubagentAggregateFailure` 继承 `AggregateException` 并 override `Message` 返回精确安全文案，既保住聚合身份又堵住泄漏；M1121-A 把这一格直接钉成变异。
+3. **宿主诊断槽的隔离**：`onError` 收到原始异常以便宿主记日志，但槽自身抛错不能替代子代理失败（`try/catch` 吞掉）；M1121-E 与 T2613 分别钉正反两面。
+4. **判据计数按实测修**：T2613 里单个启动失败（1 次）+ 双异常聚合（2 次）+ 取消回滚（1 次）= 4 次槽调用，首次写 2 与 3 均按实测改为 3 与 4，不把宿主的调用次数当生产语义猜。
+5. **门禁**：脚本 `E:/workspace/run_gates_1121.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:42.96）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.42）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（9s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11153/14/0（总 11167，较 §1120 同口径 11149/14/0 总 11163 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.AgentLoop.Tests` 812/812、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706、`Dsh.Tools.Tests` 1230/1231（1 skipped）、`Dsh.Sandbox.Policy.Tests` 25/25；门禁总耗时约 20m（并行版；`Dsh.Sdk.Client.Tests` 的 `TierThreeSigtermTrappingChildIsSigkilledAndQuiesced` 在并行负载下 20ms 时序偶发，单跑 `--no-build` 77/78 复核通过后替换该行）。
+6. **边界与后续**：启动回滚聚合已闭合，真子进程驱动、握手、三级拆卸、发布准入与设置 UI 仍未落；N037 维持 `gap`。
