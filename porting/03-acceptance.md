@@ -12926,3 +12926,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_sdk_subagent_startup_failure_1121.py` 5/5 全判别，无 collateral；其余既有 AgentLoop/SDK 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1121.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:42.96）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.42）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（9s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11153/14/0（总 11167，较 §1120 同口径 11149/14/0 总 11163 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.AgentLoop.Tests` 812/812、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706、`Dsh.Tools.Tests` 1230/1231（1 skipped）、`Dsh.Sandbox.Policy.Tests` 25/25；门禁总耗时约 20m（并行版；`Dsh.Sdk.Client.Tests` 的 `TierThreeSigtermTrappingChildIsSigkilledAndQuiesced` 在并行负载下 20ms 时序偶发，单跑 `--no-build` 77/78 复核通过后替换该行）。`
 - **边界**：真子进程驱动、握手与三级拆卸仍未落；N037 维持 `gap`，复核追加 N037 行，不新增差异号。
+
+## §1122 C313 PTC 有界 JSON 帧通道 JsonChannel（2026-12-22）
+
+闭合上游 `channel.ts` 的有界长度前缀帧协议，钉住序列化字节口径与 close 时写回执竞态。
+
+- **生产落点**：`src/Dsh.Tools/JsonChannel.cs` 新增 `IJsonChannelTransport` / `IJsonChannelSink` / `JsonChannel` / `PtcJsonValueBytes`。
+- **判据 +11**：`Dsh.Tools.Tests` 1231→1242（`JsonChannelTests` T2614–T2624）。
+- **变异**：新增 `mut_json_channel_1122.py` 5/5 全判别，无 collateral；其余既有 PTC/Tools 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1122.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:31.54）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:30.64）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（9s）；`Dsh.Desktop.Tests` 专用步骤出现偶发 `Xunit.Sdk.TestPipelineException` 只收 28 条（240s 超时，单跑复核亦复现），并行全量行 41/41（4s）通过；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11164/14/0（总 11178，较 §1121 同口径 11153/14/0 总 11167 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1241/1242（1 skipped）、`Dsh.AgentLoop.Tests` 812/812、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706、`Dsh.Sandbox.Policy.Tests` 25/25、`Dsh.Ptc.Runtime.Tests` 29/29；门禁总耗时约 23m。`
+- **边界**：真 node/python provider 进程与传输仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
