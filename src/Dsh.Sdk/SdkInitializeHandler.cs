@@ -164,6 +164,17 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
     private readonly ISubagentWaiter? _subagentWaiter;
 
     /// <summary>
+    /// 本层创建的会话表（<c>server.ts:90</c> 的 <c>sessions</c>）；<see langword="null"/> 表示这个部署不创建会话。
+    /// </summary>
+    private readonly SdkSessionCoordinator? _coordinator;
+
+    /// <summary>造代理的接缝；<see langword="null"/> 表示这条部署没有工厂。</summary>
+    private readonly ISdkSessionCreator? _creator;
+
+    /// <summary>shutdown 时排空后代的接缝；<see langword="null"/> 表示空集。</summary>
+    private readonly ISdkSubagentDrainer? _drainer;
+
+    /// <summary>
     /// 首次 <c>shutdown</c> 的结论；之后每次调用都返回同一个（上游 <c>shutdownTask ??=</c>）。
     /// </summary>
     /// <remarks>
@@ -193,7 +204,10 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         ISdkImageStore? imageStore = null,
         ISdkWorkingDirectoryWriter? directoryWriter = null,
         ISdkSessionOpener? sessionOpener = null,
-        ISubagentWaiter? subagentWaiter = null)
+        ISubagentWaiter? subagentWaiter = null,
+        SdkSessionCoordinator? coordinator = null,
+        ISdkSessionCreator? creator = null,
+        ISdkSubagentDrainer? drainer = null)
     {
         ArgumentNullException.ThrowIfNull(routeValidator);
         ArgumentNullException.ThrowIfNull(sessions);
@@ -205,6 +219,9 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         _directoryWriter = directoryWriter;
         _sessionOpener = sessionOpener;
         _subagentWaiter = subagentWaiter;
+        _coordinator = coordinator;
+        _creator = creator;
+        _drainer = drainer;
     }
 
     private string _cwd = string.Empty;
@@ -340,6 +357,18 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         RequireInitialized();
         RequireNotShuttingDown();
         var sessionId = RequiredPromptSessionId(parameters);
+
+        // ⚠️ 上游 `server.ts:198` 的 `getOrCreateSession`：空表就创建，不是直接拒。
+        //    本仓只在「会话表 + 工厂都接了」的部署里走这一支；两者缺席时保持
+        //    既有 `RequireLiveAgent` 的空表拒绝语义（52 处构造点不变）。
+        //    工厂缺席时 creator 抛回同一句 disposed，空表判据逐字不变。
+        //    注意先查权威在场目录：宿主自己注册进 AgentRegistry 的代理不在本层表里，
+        //    不能因为「本表没有」就把一条在场会话重复创建（上游也是先查 sessions 再建）。
+        if (_coordinator is not null && _creator is not null && !_sessions.Has(sessionId))
+        {
+            await _coordinator.GetOrCreateAsync(sessionId, Route, _creator).ConfigureAwait(false);
+        }
+
         RequireLiveAgent(sessionId);
         var blocks = parameters["contentBlocks"] as JsonArray
             ?? throw new ArgumentException("session/prompt requires a contentBlocks array");
@@ -656,7 +685,46 @@ public sealed class SdkInitializeHandler : ISdkRequestHandlers
         // ⚠️ 先置位：`resume`／`prompt`／working-directory 的门读的就是它，且清理失败不回滚。
         _shuttingDown = true;
 
-        var failures = await _sessions.ReleaseAsync().ConfigureAwait(false);
+        var failures = new List<Exception>();
+
+        // 上游 `:305-307`：先等所有在建会话落定（allSettled），再取出建成表。
+        //    不等就会在 handle 还没交回来时漏 dispose，那正是并发创建那格的后果。
+        IReadOnlyList<SdkSessionRecord> records = [];
+        if (_coordinator is not null)
+        {
+            await _coordinator.WaitForCreationsAsync().ConfigureAwait(false);
+            records = _coordinator.TakeRecords();
+        }
+
+        // ③ 排空本层订阅（既有口径：倒序、逐条收集、一条失败不中断其余）。
+        failures.AddRange(await _sessions.ReleaseAsync().ConfigureAwait(false));
+
+        // ④ 上游 `:319`：后代排空必须先于根句柄释放。
+        if (_drainer is not null && records.Count > 0)
+        {
+            try
+            {
+                await _drainer.DrainAsync([.. records.Select(record => record.Handle.Agent)])
+                    .ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                failures.Add(error);
+            }
+        }
+
+        // ⑤ 逐个 dispose 本层创建的句柄；一条失败不挡住其余。
+        foreach (var record in records)
+        {
+            try
+            {
+                await record.Handle.Dispose().ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                failures.Add(error);
+            }
+        }
 
         // 上游 `:330-332`：恰好一个就抛它本身（保留原始类型与栈），多个才聚合。
         if (failures.Count == 1)

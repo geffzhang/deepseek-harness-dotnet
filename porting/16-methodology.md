@@ -4330,3 +4330,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 4. **同因 collateral 按实测修**：M1114-B 不清在建表，红集除目标重试判据外还含两条断言 `PendingCount==0` 的判据，而 SETTLE 因自己调 `WaitForCreationsAsync` 会清表所以不红——都是同一因，按实测定稿收窄 expected，3/3 `ALL DISCRIMINATING restore_ok=True`。
 5. **门禁**：脚本 `E:/workspace/run_gates_1114.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:04.39）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.66）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11127/14/0（总 11141，较 §1113 同口径 11122/14/0 总 11136 +5，等于本刀新判据 5 条，无回归）；关键工程 `Dsh.Sdk.Tests` 145/145（5s）、`Dsh.Acp.Tests` 706/706（11s）、`Dsh.AgentLoop.Tests` 803/803（14s，本轮无偶发超时）、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 10m（并行版，无偶发失败与串行超时）。
 6. **仍留边界**：N016 维持 gap——组件尚未接线到 handler，`prompt` 仍走 `RequireLiveAgent` 的「空表拒绝」（与上游自动创建是形状差，记 N027）；`shutdown` 的 pending creations 等待 / `drainDescendants` / `handle.dispose` 三段下一刀接；后续候选：`C309` 宿主路由真接线、base bundle 90+ 插件整表、Native AOT 真发布（缺 `advapi32.lib`）、选配辅助面 / `install()` 收口、`AcpSession` 其余方法面。
+
+### §1115 SDK N016 第二刀：会话表接线 prompt 与 shutdown 完整编排（2026-12-22）
+
+1. **片选来源**：N016 三个硬骨头中会话表本体/`sessionCreations` 已由 §1114 落地组件，本刀接最后一格——`server.ts:305-335` 的完整编排。
+2. **先查权威目录再建**：`prompt` 的 `getOrCreateSession` 只在本层表 + 工厂都接了、且权威目录 `Has` 为假时才创建。曾直接无条件创建，撞 `SdkRegistryBackedDirectoryTests`——那条判据手动 `registry.Register` 了一个代理（不在本层表但确实在场），被误判为「缺席」重复创建。按上游「先查 sessions 再建」修正后 145/145 无回归。
+3. **工厂缺席的形状差**：上游 Context 必带 `agents.create`；本仓 `AgentRegistry` 可能没装工厂。creator 把 `NoFactoryMessage` 折成与 `RequireLiveAgent` 逐字相同的 disposed 消息，既保住既有空表判据逐字不变，又让「这条部署不创建会话」有明确后果。
+4. **只拆本层创建的句柄**：shutdown 的 `records` 来自 `SdkSessionCoordinator.TakeRecords()`，只含本层经 creator 创建的代理；宿主自己注册的代理不进表、不被拆——守住「SDK server 不该拥有拆掉宿主代理的权力」。后代排空先于根句柄，一条失败不挡其余，失败与订阅失败一起按个数聚合。
+5. **变异锚点两处修正**：A 漏 `.ConfigureAwait(false)`、C 漏 `DrainAsync` 的分行写法，首轮 `hits=0`，按生产实际文本修正后 4/4 `ALL DISCRIMINATING restore_ok=True`。
+6. **门禁**：脚本 `E:/workspace/run_gates_1115.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:56.17）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.31）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（6s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11131/14/0（总 11145，较 §1114 同口径 11127/14/0 总 11141 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.Sdk.Tests` 149/149（9s）、`Dsh.Acp.Tests` 706/706（16s）、`Dsh.AgentLoop.Tests` 803/803（19s，本轮无偶发超时）、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 17m（并行版，无偶发失败与串行超时）。
+7. **仍留边界**：N016 未落 ⑥ `llmFiber`（llm 归宿主）与宿主 `AgentRegistry` 视图的清表（刻意不清）；后续候选：`C309` 宿主路由真接线、base bundle 90+ 插件整表、Native AOT 真发布（缺 `advapi32.lib`）、选配辅助面 / `install()` 收口、`AcpSession` 其余方法面。

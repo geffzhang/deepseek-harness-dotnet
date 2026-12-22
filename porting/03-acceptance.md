@@ -12857,3 +12857,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_sdk_session_creation_coalescing_1114.py`（M1114-A/B/C），3/3 `ALL DISCRIMINATING restore_ok=True`；其余既有 SDK 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1114.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:04.39）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.66）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11127/14/0（总 11141，较 §1113 同口径 11122/14/0 总 11136 +5，等于本刀新判据 5 条，无回归）；关键工程 `Dsh.Sdk.Tests` 145/145（5s）、`Dsh.Acp.Tests` 706/706（11s）、`Dsh.AgentLoop.Tests` 803/803（14s，本轮无偶发超时）、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 10m（并行版，无偶发失败与串行超时）。`
 - **边界**：N016 维持 gap；组件尚未接线到 handler，`prompt` 的 `getOrCreateSession` 语义与 shutdown 完整编排留下一刀；复核更新 N016 行，不新增差异号。
+
+## §1115 SDK N016 第二刀：会话表接线 prompt 与 shutdown 完整编排（2026-12-22）
+
+把 §1114 的会话表组件接进生产路径，闭合 N016 三个硬骨头的最后一格（完整编排）。
+
+- **生产落点**：新增 `AgentRegistrySessionCreator` / `ISdkSubagentDrainer` / `AgentRegistrySubagentDrainer`；`SdkInitializeHandler` 增三个可选接缝并在 prompt/shutdown 接线；`SdkServer.CreateHandlers` 注入真实现。
+- **判据 +4**：`Dsh.Sdk.Tests` 145→149（`SdkSessionCreationWiringTests`）。
+- **变异**：新增 `mut_sdk_session_creation_wiring_1115.py`（M1115-A/B/C/D），4/4 `ALL DISCRIMINATING restore_ok=True`；其余既有 SDK 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1115.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:56.17）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.31）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（6s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11131/14/0（总 11145，较 §1114 同口径 11127/14/0 总 11141 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.Sdk.Tests` 149/149（9s）、`Dsh.Acp.Tests` 706/706（16s）、`Dsh.AgentLoop.Tests` 803/803（19s，本轮无偶发超时）、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 17m（并行版，无偶发失败与串行超时）。`
+- **边界**：只 dispose 本层创建的句柄、不碰宿主注册的代理；llmFiber 与宿主 AgentRegistry 视图刻意不落。复核更新 N016 行，不新增差异号。

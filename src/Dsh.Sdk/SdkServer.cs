@@ -53,7 +53,10 @@ public static class SdkServer
             ResolveImageStore(ctx, imageStore),
             new AgentRegistryWorkingDirectoryWriter(ctx),
             new AgentRegistrySessionOpener(ctx),
-            ctx.Get<ISubagentWaiter>(SubagentWaiter.ServiceName, strict: false));
+            ctx.Get<ISubagentWaiter>(SubagentWaiter.ServiceName, strict: false),
+            SdkSessionCoordinator.Attach(ctx),
+            new AgentRegistrySessionCreator(ctx),
+            new AgentRegistrySubagentDrainer(ctx));
 
     /// <summary>显式 store 优先；没有则读 Context 服务，都没有才让内联图片按上游 `:364` 拒绝。</summary>
     public static ISdkImageStore? ResolveImageStore(
