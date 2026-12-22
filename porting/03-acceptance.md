@@ -12847,3 +12847,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_sdk_pending_initialization_gate_1113.py`（M1113-A），提前置位红新判据 + 9 条同因 collateral，1/1 `ALL DISCRIMINATING restore_ok=True`；其余既有 SDK 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1113.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误；UI 构建 0 错误 2 条预存 `AVLN5001` 警告；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11122/14/0（总 11136，较 §1112 同口径 11121/14/0 总 11135 +1，等于本刀新判据 1 条，无回归）；关键工程 `Dsh.Sdk.Tests` 140/140（5s）、`Dsh.Acp.Tests` 706/706（11s）、`Dsh.AgentLoop.Tests` 并行行 301s 偶发超时截断为 774/774，`--no-build` 独立重跑 803/803（8s）后替换、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 15m（并行版，AgentLoop 偶发超时已重跑替换）。`
 - **边界**：判据补强刀无生产改动；N016 维持 gap（会话表本体、`sessionCreations`、完整编排未闭合）；N016 复核更新，不新增差异号。
+
+## §1114 SDK N016 第一刀：会话表本体与 sessionCreations 并发合并（2026-12-22）
+
+把上游 `server.ts:90-91` 的两张表和 `server.spec.ts:1204` 的「并发合并 + 失败重试」落成本仓可判的组件，是 N016 三个硬骨头的基础一格。
+
+- **生产落点**：新增 `SdkSessionCoordinator.cs`（`ISdkSessionCreator` / `SdkSessionRecord` / `SdkSessionCoordinator`），Context 单例 `Attach(ctx)`；未改既有 handler。
+- **判据 +5**：`Dsh.Sdk.Tests` 140→145（`SdkSessionCoordinatorTests`）。
+- **变异**：新增 `mut_sdk_session_creation_coalescing_1114.py`（M1114-A/B/C），3/3 `ALL DISCRIMINATING restore_ok=True`；其余既有 SDK 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1114.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:04.39）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.66）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11127/14/0（总 11141，较 §1113 同口径 11122/14/0 总 11136 +5，等于本刀新判据 5 条，无回归）；关键工程 `Dsh.Sdk.Tests` 145/145（5s）、`Dsh.Acp.Tests` 706/706（11s）、`Dsh.AgentLoop.Tests` 803/803（14s，本轮无偶发超时）、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 10m（并行版，无偶发失败与串行超时）。`
+- **边界**：N016 维持 gap；组件尚未接线到 handler，`prompt` 的 `getOrCreateSession` 语义与 shutdown 完整编排留下一刀；复核更新 N016 行，不新增差异号。
