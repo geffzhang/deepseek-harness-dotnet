@@ -23,6 +23,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dsh.Rpc.Host\Dsh.Rpc.Host.csproj" />
+    <!-- §1117：N029 真字节源端到端判据——真本地文件系统经 RPC 附件出口往返。 -->
+    <ProjectReference Include="..\..\src\Dsh.Fs.Local\Dsh.Fs.Local.csproj" />
   </ItemGroup>
 
 </Project>

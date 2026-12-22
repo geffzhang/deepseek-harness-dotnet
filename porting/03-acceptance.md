@@ -12876,3 +12876,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **依据**：七个 handler + 5 条订阅 + 会话表本体 + `sessionCreations` + 完整编排均已落地（§1113/§1114/§1115）；`Dsh.Sdk.Tests` 139→149，三刀变异全判别，门禁无回归。
 - **剩余形状差**：`llmFiber`（llm 归宿主）、宿主 `AgentRegistry` 视图清表（本层表已清、不替宿主做主），记 N027，不再作为待办。
 - **边界**：纯账本刀，无代码/判据/变异/门禁改动；不新增差异号；`diff_register.py check` 477 条 0 硬错误、规划路径 45 不变。
+
+## §1117 N029 真 Fs 字节源接入远端调用面（2026-12-22）
+
+闭合 N029 §738–§742 之后唯一剩余的真字节源 RPC 面缺口。
+
+- **生产落点**：契约层 `RemoteByteSource.cs`（`IRemoteByteSource` 接缝）；`Dsh.Fs.Local/LocalFsByteSource.cs`（真字节源）；`Dsh.Rpc.Host/RemoteByteSourceAdapter.cs`（`workspaceFiles/readBytes` 远端出口）。
+- **判据 +4**：`Dsh.Rpc.Host.Tests` 104→108（`RemoteByteSourceTests`）。
+- **变异**：新增 `mut_remote_byte_source_1117.py`（M1117-A/B/C/D），4/4 `ALL DISCRIMINATING restore_ok=True`；其余既有 RPC/Fs 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1117.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:48.95）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:29.55）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（8s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11135/14/0（总 11149，较 §1115 同口径 11131/14/0 总 11145 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.Rpc.Host.Tests` 108/108、`Dsh.Acp.Tests` 706/706、`Dsh.AgentLoop.Tests` 803/803、`Dsh.Sdk.Tests` 149/149、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 24m（并行版，无偶发失败与串行超时）。`
+- **边界**：Fs 只引零依赖契约层，Host 不反依赖 Fs；`workspaceFileScopeId` 作用域解析仍归 `ILookupRegistry`。复核更新 N029 行，不新增差异号。

@@ -4347,3 +4347,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 2. **先模拟再落盘**：状态字段从 gap 改 accepted 会影响 `diff_register.py` 的「accepted 无可达落点」硬错误与「规划路径」计数。先用字节级最小改动在临时文件模拟，跑 check 确认 477 条 / 0 硬错误 / 规划 45 全部不变，再正式落盘；落盘脚本内加 `json.loads` 校验，主仓差异账先行备份。
 3. **转 accepted 的判据**：上游 shutdown 六件事里①等待在建、②清本层表、③排空 disposers、④drainDescendants、⑤dispose 本层句柄均已落；仅 ⑥ `llmFiber` 与宿主 `AgentRegistry` 视图清表不落，而这两项是部署形态的形状差（llm 归宿主、本层表已清不替宿主做主），不是待办缺口——符合 §198「旧理由过时 ≠ 旧结论错」与既有 C315/C119 转 accepted 先例。
 4. **边界**：纯账本刀，无代码改动、无新判据、无变异、无门禁（沿用 §724/§725 先例）；不新增差异号，剩余形状差记 N027；全局处置率 97.5%→97.7%。
+
+### §1117 N029 真 Fs 字节源接入远端调用面（2026-12-22）
+
+1. **片选来源**：N029 §738–§742 已把 codec、一元出口、multipart 帧化与客户端解析全部落地，账本只剩「真字节源（Fs/Acp）无 RPC 面可挂」。上游对口判据定位到 `packages/api/workspace-files/tests/binary-rpc.spec.ts`。
+2. **依赖方向决定接缝位置**：`Dsh.Rpc.Host` 不能反向依赖 `Dsh.Fs.Local`，而 `Dsh.Fs.Local` 的 csproj 注释明确只引词表/错误/取消三层。把 `IRemoteByteSource` 放在零依赖契约层，Fs 侧实现它、Host 侧适配它，两边各加一条向下的边，避免把 RPC Host 拖进 Fs 后端。
+3. **Result 形状与 path 层**：上游 `readBytes` 返回的是 `Result<WorkspaceFileBytes>`（`{ ok, value }`），不是裸字节窗口。adapter 按这个形状返回 `{ ok: true, value: { offset, eof, bytes, data } }`，于是 metadata 里 `attachments[0].path` 是 `["value","data"]`、JSON 占位在 `metadata.value.value.data`。曾把 path 误写成 `["value","value","data"]`，实测后按 codec 的「从业务返回值起算路径」修正。
+4. **两道帽不能混**：整文件读的 `maxFileBytes` 超限是失败（映射 `workspace-file/too-large` + `Details{path,limit}`），窗口读的 `maxBytes` 只钳窗口长度；窗口判据把 `maxFileBytes` 设成小于文件大小，使「误读整文件」当场变红，而不需要额外包一层计数 FileSystem。
+5. **取消桥接**：`FileSystem` 用带 reason 的 `AbortSignal`、RPC 用 `CancellationToken`，桥接时 `signal.Register` 的句柄必须 `using` 撤销；判据用 `CancellationObservingSource` 观察 adapter 传下去的令牌，并有界等待以免变异下挂死测试类。
+6. **门禁**：脚本 `E:/workspace/run_gates_1117.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:48.95）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:29.55）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（8s）；`Dsh.Desktop.Tests` 专用 41/41（4s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11135/14/0（总 11149，较 §1115 同口径 11131/14/0 总 11145 +4，等于本刀新判据 4 条，无回归）；关键工程 `Dsh.Rpc.Host.Tests` 108/108、`Dsh.Acp.Tests` 706/706、`Dsh.AgentLoop.Tests` 803/803、`Dsh.Sdk.Tests` 149/149、`Dsh.Tools.Tests` 1230/1231（1 skipped）；门禁总耗时约 24m（并行版，无偶发失败与串行超时）。
+7. **仍留边界**：ACP 侧图片块按协议走 base64 + `LocalAttachmentStore`，无 binary RPC result；gateway scope lookup 仍归 `ILookupRegistry`。后续候选：N029 状态收口、`C313` Ptc 真 node/python provider、`C324` flight 异常进程级报告面、`N037` 外部 provider 执行后端。

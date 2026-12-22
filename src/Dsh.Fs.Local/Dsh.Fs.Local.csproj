@@ -9,8 +9,10 @@
     都声明 `ServiceName = "fs"`，同一个上下文里只能活一个。§663 清掉重复：词表只剩 `Dsh.Fs`，
     后端搬到这里。
 
-    **依赖面三条**：`Dsh.Fs` 给词表、`Dsh.Ai` 给 `HarnessError`（`FsIoException` 的基类）、
-    `Dsh.Infra` 给取消语义。**不引 `Dsh.Tools`**：工具层消费后端，反过来不行。
+    **依赖面四条**：`Dsh.Fs` 给词表、`Dsh.Ai` 给 `HarnessError`（`FsIoException` 的基类）、
+    `Dsh.Infra` 给取消语义；§1117 为 N029 的 `LocalFsByteSource` 加零依赖的
+    `Dsh.Rpc.Contract`（真字节源挂上 RPC 出口的接缝，**不引 `Dsh.Rpc.Host`**）。
+    **不引 `Dsh.Tools`**：工具层消费后端，反过来不行。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.Fs.Local</RootNamespace>
@@ -23,6 +25,7 @@
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
     <ProjectReference Include="..\Dsh.Fs\Dsh.Fs.csproj" />
     <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
+    <ProjectReference Include="..\Dsh.Rpc.Contract\Dsh.Rpc.Contract.csproj" />
   </ItemGroup>
 
 </Project>
