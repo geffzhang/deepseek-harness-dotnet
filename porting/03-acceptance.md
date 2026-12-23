@@ -13066,3 +13066,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_ptc_native_output_1135.py` 5/5 全判别，无 collateral；其余既有 PTC/Tools 脚本未实跑单列。
 - **门禁**：脚本 `E:/workspace/run_gates_1135.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:31.81）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.17）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11295/14/0（总 11309，较 §1134 同口径 11298/14/0 总 11298 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1363/1364（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 23m08s（无偶发失败与串行超时）。
 - **边界**：真 OS 进程启动入口、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1136 C313 宿主侧启动装配、环境清洗与 runner 失败归因（2026-12-23）
+
+闭合上游 `index.ts:211-235` 与 `host-failures.spec.ts` 启动期的可执行解析、argv、环境清洗、沙箱 confine 与 runner 失败归因判据面。
+
+- **生产落点**：新增 `src/Dsh.Tools/PtcHostLaunch.cs`；`src/Dsh.Tools/PtcHostExecution.cs` 增 `PtcRunnerSpawnException` 与 runner 失败归因接线。
+- **判据 +11**：`Dsh.Tools.Tests` 1364→1375（`PtcHostLaunchTests` T2768–T2778）。
+- **变异**：新增 `mut_ptc_host_launch_1136.py` 5/5 全判别，无 collateral；其余既有 PTC/Tools 脚本未实跑单列。
+- **门禁**：脚本 `E:/workspace/run_gates_1136.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:28.30）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.52）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41（并行行只收 5 条，按同口径用专用步骤汇总替换该工程部分汇总）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11306/14/0（总 11320，较 §1135 同口径 11295/14/0 总 11309 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1374/1375（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 25m14s（非阻断网络探针拦截提示，无失败判据）。
+- **边界**：真 OS 进程句柄与控制通道、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。

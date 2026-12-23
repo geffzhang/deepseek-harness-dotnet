@@ -25,6 +25,12 @@ public interface IPtcHostProcess : IManagedProcessHandle
     event Action<byte[]>? StderrData;
 }
 
+/// <summary>带沙箱 runner spawn 拒绝证据的执行期异常（上游 <c>Object.assign(new Error(...), {code, syscall, path})</c>）。</summary>
+public sealed class PtcRunnerSpawnException(string message, RunnerSpawnError evidence) : Exception(message)
+{
+    public RunnerSpawnError Evidence { get; } = evidence;
+}
+
 /// <summary>一次宿主侧 PTC 程序执行的静态输入（上游 <c>NodePtcRuntime.execute</c> 的闭包输入）。</summary>
 /// <param name="Config">已校验的节点配置（含输出、消息、在途调用与 grace 预算）。</param>
 /// <param name="BootData">引导给子程序的 <c>{code, namespaces, maxOutputBytes}</c>。</param>
@@ -42,7 +48,9 @@ public sealed record PtcHostExecutionOptions(
     string Cwd,
     double? TimeoutMs,
     AbortSignal? Signal,
-    IReadOnlyList<string>? DenialSignatures = null);
+    IReadOnlyList<string>? DenialSignatures = null,
+    IReadOnlyList<RunnerFailureRule>? RunnerFailureRules = null,
+    string? ConfinementRunner = null);
 
 /// <summary>
 /// 宿主侧一次 PTC 程序运行的完整编排（上游 <c>ptc-runtime-node/src/index.ts</c> 的
@@ -103,7 +111,6 @@ public static class PtcHostExecution
 
         var timedOut = false;
         var settled = false;
-        var parsing = true;
         IPtcHostProcess? handle = null;
         JsonChannel? channel = null;
         PtcHostControl? control = null;
@@ -132,8 +139,15 @@ public static class PtcHostExecution
         void ProcessFinished(int? exitCode = null)
         {
             if (settled) return;
-            var code = exitCode is { } value ? $" ({value})" : string.Empty;
             var tail = StderrTail();
+            if (options.RunnerFailureRules is { Count: > 0 } rules &&
+                SandboxDiagnostics.ClassifyRunnerFailure(exitCode, tail, rules) is { } fatal)
+            {
+                Finish(new PtcRunFailure(PtcFailureKind.SandboxUnavailable, fatal.Detail));
+                return;
+            }
+
+            var code = exitCode is { } value ? $" ({value})" : string.Empty;
             var suffix = tail.Length > 0 ? $": {tail}" : string.Empty;
             Finish(new PtcRunFailure(PtcFailureKind.WorkerExit,
                 $"Node process exited before completing{code}{suffix}"));
@@ -255,7 +269,6 @@ public static class PtcHostExecution
 
             var launched = await spawn(options, signal.Token).ConfigureAwait(false);
             handle = launched;
-            parsing = false;
             if (settled) return await completion.Task.ConfigureAwait(false);
 
             var controllerForChannel = CreateControl(message => channel!.SendAsync(message));
@@ -325,9 +338,13 @@ public static class PtcHostExecution
         }
         catch (Exception error)
         {
+            object spawnError = error is PtcRunnerSpawnException bridge ? bridge.Evidence : error;
+            var runnerFailure = options.ConfinementRunner is { Length: > 0 } runner &&
+                SandboxDiagnostics.IsRunnerSpawnFailure(spawnError, runner, options.Cwd);
             Finish(new PtcRunFailure(
-                error is SandboxUnavailableError ? PtcFailureKind.SandboxUnavailable
-                    : parsing ? PtcFailureKind.Exception : PtcFailureKind.WorkerExit,
+                error is SandboxUnavailableError || runnerFailure
+                    ? PtcFailureKind.SandboxUnavailable
+                    : PtcFailureKind.WorkerExit,
                 MessageOf(error)));
         }
 

@@ -4528,3 +4528,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **变异 expected 校准**：A 的 T2759 在 `End` 前已完整解出两枚 `€`，故 End 不 flush 不红该条，expected 收窄为三条；B 的每块 flush 让 T2758 在数据块到达时就产出 U+FFFD，命中 `Assert.Empty`（同因 collateral），按实测定稿；E 的首轮 `BrowserTerminalTests` 为偶发时序抖动，不写入 expected，并把锚点改成数据事件反订阅以精确命中 T2763。
 6. **门禁**：脚本 `E:/workspace/run_gates_1135.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:31.81）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.17）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11295/14/0（总 11309，较 §1134 同口径 11298/14/0 总 11298 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1363/1364（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 23m08s（无偶发失败与串行超时）。
 7. **边界与后续**：真 OS 进程启动入口与 Node/Python 执行体、宿主服务装配仍未落；C313 维持 `gap`。
+
+### §1136 C313 宿主侧启动装配、环境清洗与 runner 失败归因（2026-12-23）
+
+1. **片选来源**：§1129 的 `PtcHostExecution` 消费的是已解析的静态输入，上游把 `resolveExecutable`／`bootstrapArgs`／`confine`／环境清洗放在 `index.ts:211-231`；`host-failures.spec.ts` 的启动期判据（bootstrap 映射失败、沙箱缺失、executable 缺失、环境清洗、runner 拒绝归因）此前无落点，适合做独立装配片。
+2. **环境清洗的键在场语义**：上游 `Object.fromEntries(Object.keys(process.env).filter(...).map(key => [key, undefined]))` 把原生启动路径与 `ELECTRON_RUN_AS_NODE` 整个键删掉，其余键保留但值为 `undefined`；本仓用 `Dictionary` 中键存在而值为 `null` 表达后者，不能把两类都统一删掉或都置 null（T2770/T2771 分别钉住）。
+3. **异常与归因证据的桥接**：`SandboxDiagnostics.IsRunnerSpawnFailure` 消费 `RunnerSpawnError` 记录，而执行期只有 `Exception`；新增 `PtcRunnerSpawnException` 携带证据，避免给 `RunnerSpawnError` 继承 `Exception` 而改变既有值相等语义。
+4. **启动期分类收敛**：上游 `resolveExecutable` 完成后才进入 `spawn`，故启动期失败归 `worker-exit`／`sandbox-unavailable`；本仓 `PtcHostExecution` 不做源码解析，移除 `parsing` 分支后 spawn 抛错统一归 `WorkerExit`，与上游逐格一致。
+5. **变异校准**：A 去掉 heapFlag 同时命中 T2769（同因 collateral）；D 首轮 `!double.IsNaN(0)` 是恒真死变异，改为 `double.IsNaN(0)` 后精确命中 T2772/T2774；C/A 偶发 `BrowserTerminalTests` 时序抖动不写入 expected。
+6. **门禁**：脚本 `E:/workspace/run_gates_1136.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:28.30）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.52）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41（并行行只收 5 条，按同口径用专用步骤汇总替换该工程部分汇总）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11306/14/0（总 11320，较 §1135 同口径 11295/14/0 总 11309 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1374/1375（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 25m14s（非阻断网络探针拦截提示，无失败判据）。
+7. **边界与后续**：真 OS 进程句柄与控制通道、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`。
