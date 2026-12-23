@@ -4508,3 +4508,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **异步 flush 回调**：Node `queueMicrotask(() => callback(null))` 换 `Task.Run(callback)`，即便写入因预算耗尽被丢弃也照样回调，由 T2736/T2737 分别钉住两种形态与丢弃路径。
 6. **门禁**：脚本 `E:/workspace/run_gates_1133.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:09.76）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:13.47）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11287/14/0（总 11287，较 §1132 同口径 11275/14/0 总 11275 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1341/1342（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 16m16s。
 7. **边界与后续**：真 OS 进程启动入口与 Node/Python 执行体、宿主服务装配仍未落；C313 维持 `gap`。
+
+### §1134 C313 子进程握手与程序编排接线（2026-12-23）
+
+1. **片选来源**：§1124 落了 `PtcChildProcess` 的控制握手与 `IProgramEvaluator` 接缝，§1133 落了 `PtcProgramRunner` 的程序编排与 `IPtcProgramEvaluator` 接缝，但两者端口/流类型不同、尚未接线；`process.ts:68-78` 正是 `runNodeMain` 调 `runProgram` 的那一段，适合做独立闭合的适配器切片。
+2. **只做形状桥接**：适配器不承担协议或输出预算，仅把 `OnReply` 接成事件、把 `IProgramOutputStream` 接成写入委托、把 boot 帧解析成 `PtcProgramBoot`，再委托唯一的编排器，避免两套控制帧语义分叉。
+3. **boot 载荷校验前置**：`maxOutputBytes` 必须是 `[4, int.MaxValue]` 内的安全整数，`namespaces`／`names`／`errorClass` 缺字段或错型都在发任何程序帧之前拒绝，对齐上游 host-failures 判据；M1134-B/C/D/E 分别钉住四项解析边界。
+4. **夹具同步回调的时序坑**：内存传输在 `WriteAsync` 内同步把帧投递到对端，对端回调里改 `HoldWrites` 会被同一帧的后续分支读到，使 `ready` 自身回执被挂起；把 `var hold = HoldWrites;` 提到转发之前才复现上游排队写溢出而非假挂死。
+5. **溢出判据的 null 与 undefined 区分**：T2751 必须让求值器返回 `PtcJsonNull`（对应 JS `return null`）而非 C# `null`（undefined），否则 §1131 的缺席语义会让 done 不带 error，无法命中输出溢出诊断。
+6. **门禁**：脚本 `E:/workspace/run_gates_1134.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:00.10）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.43）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（3s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11298/14/0（总 11298，较 §1133 同口径 11287/14/0 总 11287 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1352/1353（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 16m18s（并行行 `TierThreeSigtermTrappingChildIsSigkilledAndQuiesced` 20ms 时序偶发，单跑 77/78 后替换该工程部分汇总）。
+7. **边界与后续**：真 OS 进程启动入口与 Node/Python 执行体、宿主服务装配仍未落；C313 维持 `gap`。

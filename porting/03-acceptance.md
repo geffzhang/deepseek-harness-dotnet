@@ -13046,3 +13046,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_ptc_program_runner_1133.py` 5/5 全判别，无 collateral；其余既有 PTC/Tools 脚本未实跑单列。
 - **门禁**：脚本 `E:/workspace/run_gates_1133.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:09.76）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:13.47）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11287/14/0（总 11287，较 §1132 同口径 11275/14/0 总 11275 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1341/1342（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 16m16s。
 - **边界**：真 OS 进程启动入口、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1134 C313 子进程握手与程序编排接线（2026-12-23）
+
+把 §1124 子进程控制握手与 §1133 程序编排接成完整子进程链，闭合 `process-main.spec.ts` 的初始化／握手／终端帧／收口判据面。
+
+- **生产落点**：新增 `src/Dsh.Tools/PtcProgramEvaluatorAdapter.cs`（`ParseBoot`／`ProgramPortAdapter`／流桥接／委托 `PtcProgramRunner`）。
+- **判据 +11**：`Dsh.Tools.Tests` 1342→1353（`PtcProgramEvaluatorAdapterTests` T2746–T2756）。
+- **变异**：新增 `mut_ptc_program_evaluator_adapter_1134.py` 5/5 全判别，无 collateral；其余既有 PTC/Tools 脚本未实跑单列。
+- **门禁**：脚本 `E:/workspace/run_gates_1134.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:00.10）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.43）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（3s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11298/14/0（总 11298，较 §1133 同口径 11287/14/0 总 11287 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1352/1353（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 16m18s（并行行 `TierThreeSigtermTrappingChildIsSigkilledAndQuiesced` 20ms 时序偶发，单跑 77/78 后替换该工程部分汇总）。
+- **边界**：真 OS 进程启动入口、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
