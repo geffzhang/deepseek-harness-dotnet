@@ -4518,3 +4518,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **溢出判据的 null 与 undefined 区分**：T2751 必须让求值器返回 `PtcJsonNull`（对应 JS `return null`）而非 C# `null`（undefined），否则 §1131 的缺席语义会让 done 不带 error，无法命中输出溢出诊断。
 6. **门禁**：脚本 `E:/workspace/run_gates_1134.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:00.10）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.43）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（3s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11298/14/0（总 11298，较 §1133 同口径 11287/14/0 总 11287 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1352/1353（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 16m18s（并行行 `TierThreeSigtermTrappingChildIsSigkilledAndQuiesced` 20ms 时序偶发，单跑 77/78 后替换该工程部分汇总）。
 7. **边界与后续**：真 OS 进程启动入口与 Node/Python 执行体、宿主服务装配仍未落；C313 维持 `gap`。
+
+### §1135 C313 原生输出流增量解码、end flush 与输出流错误收敛（2026-12-23）
+
+1. **片选来源**：§1129 的 `PtcHostExecution` 只接了 stdout/stderr 的增量 `Data`，漏了上游 `index.ts:250-264` 的 `end` flush、`:254/:264` 的 `error` 收敛与 `:274` 的退出码/stderr；`host-failures.spec.ts:428-473` 的三组判据因此无落点，适合独立闭合。
+2. **.NET `Decoder` 状态坑**：`Decoder.GetCharCount(..., flush)` 会推进解码器状态，随后再调 `GetChars` 会吞掉跨分片 UTF-8 序列并使 `end` flush 产出空串。UTF-8 每字节最多产出一个 UTF-16 代码单元、flush 最多补一个 U+FFFD，因此单次 `GetChars` 写入 `chunk.Length + 1` 缓冲即可，不能两步调用。
+3. **`ignoreBOM: true` 与 `UTF8Encoding` 对齐**：`new UTF8Encoding(false, false).GetDecoder()` 保留 `EF BB BF` 为可见 `U+FEFF`，与上游 `TextDecoder('utf-8', {ignoreBOM:true})` 同形，不能换成会剥 BOM 的 `StreamReader`。
+4. **监听生命周期**：`PtcNativeOutput.Dispose()` 在 `PtcHostExecution.Finish` 内同步摘除数据与 End/Error 监听，避免定稿后 `StopAsync` 的 `Destroy()` 触发 `End` flush 污染已定稿输出；`FakeRawOutputStream` 的 `Destroy` 同样会触发 `End`，这条纪律对判据稳定性是必需的。
+5. **变异 expected 校准**：A 的 T2759 在 `End` 前已完整解出两枚 `€`，故 End 不 flush 不红该条，expected 收窄为三条；B 的每块 flush 让 T2758 在数据块到达时就产出 U+FFFD，命中 `Assert.Empty`（同因 collateral），按实测定稿；E 的首轮 `BrowserTerminalTests` 为偶发时序抖动，不写入 expected，并把锚点改成数据事件反订阅以精确命中 T2763。
+6. **门禁**：脚本 `E:/workspace/run_gates_1135.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:31.81）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.17）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11295/14/0（总 11309，较 §1134 同口径 11298/14/0 总 11298 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1363/1364（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 23m08s（无偶发失败与串行超时）。
+7. **边界与后续**：真 OS 进程启动入口与 Node/Python 执行体、宿主服务装配仍未落；C313 维持 `gap`。

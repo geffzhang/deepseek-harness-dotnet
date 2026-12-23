@@ -13056,3 +13056,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_ptc_program_evaluator_adapter_1134.py` 5/5 全判别，无 collateral；其余既有 PTC/Tools 脚本未实跑单列。
 - **门禁**：脚本 `E:/workspace/run_gates_1134.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:00.10）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.43）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（3s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11298/14/0（总 11298，较 §1133 同口径 11287/14/0 总 11287 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1352/1353（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 16m18s（并行行 `TierThreeSigtermTrappingChildIsSigkilledAndQuiesced` 20ms 时序偶发，单跑 77/78 后替换该工程部分汇总）。
 - **边界**：真 OS 进程启动入口、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1135 C313 原生输出流增量解码、end flush 与输出流错误收敛（2026-12-23）
+
+闭合上游 `host-failures.spec.ts` 的原生输出解码、溢出、断管与退出 stderr 判据面，把 stdout/stderr 从「只增量解码」补齐为「增量解码 + End flush + 错误收敛 + 退出码/stderr 诊断」。
+
+- **生产落点**：新增 `src/Dsh.Tools/PtcNativeOutput.cs`；`src/Dsh.Tools/PtcHostExecution.cs` 接线并扩展 `IPtcHostProcess.ExitCode`。
+- **判据 +11**：`Dsh.Tools.Tests` 1353→1364（`PtcNativeOutputTests` T2757–T2767）。
+- **变异**：新增 `mut_ptc_native_output_1135.py` 5/5 全判别，无 collateral；其余既有 PTC/Tools 脚本未实跑单列。
+- **门禁**：脚本 `E:/workspace/run_gates_1135.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:31.81）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.17）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11295/14/0（总 11309，较 §1134 同口径 11298/14/0 总 11298 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1363/1364（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 23m08s（无偶发失败与串行超时）。
+- **边界**：真 OS 进程启动入口、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。

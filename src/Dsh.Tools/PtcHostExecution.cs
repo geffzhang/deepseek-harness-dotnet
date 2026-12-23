@@ -1,6 +1,5 @@
 namespace Dsh.Tools;
 
-using System.Text;
 using System.Text.Json.Nodes;
 
 using Dsh.Infra;
@@ -17,6 +16,9 @@ using Dsh.Sandbox;
 public interface IPtcHostProcess : IManagedProcessHandle
 {
     IJsonChannelTransport Control { get; }
+
+    /// <summary>进程直接退出时的退出码；缺席时退出诊断不带 <c>(code)</c> 后缀。</summary>
+    int? ExitCode => null;
 
     event Action<byte[]>? StdoutData;
 
@@ -72,10 +74,6 @@ public sealed record PtcHostExecutionOptions(
 /// </remarks>
 public static class PtcHostExecution
 {
-    private static readonly Encoding StreamingUtf8 = new UTF8Encoding(
-        encoderShouldEmitUTF8Identifier: false,
-        throwOnInvalidBytes: false);
-
     /// <summary>驱动一次运行并返回结论；程序失败与底座失败都在 <see cref="PtcRunResult.Error"/> 里。</summary>
     /// <param name="options">静态输入。</param>
     /// <param name="spawn">启动受管子进程；其取消令牌随本次运行的中止信号联动。</param>
@@ -106,10 +104,11 @@ public static class PtcHostExecution
         var timedOut = false;
         var settled = false;
         var parsing = true;
-        var stderr = string.Empty;
         IPtcHostProcess? handle = null;
         JsonChannel? channel = null;
         PtcHostControl? control = null;
+        PtcNativeOutput? nativeOutput = null;
+        string StderrTail() => nativeOutput?.Stderr ?? string.Empty;
         Task<bool>? stopping = null;
 
         PtcHostControl CreateControl(Func<PtcJsonValue, Task> send)
@@ -130,12 +129,14 @@ public static class PtcHostExecution
         void ProtocolFailure(string message) =>
             Finish(new PtcRunFailure(PtcFailureKind.Protocol, message));
 
-        void ProcessFinished()
+        void ProcessFinished(int? exitCode = null)
         {
             if (settled) return;
-            var suffix = stderr.Length > 0 ? $": {stderr}" : string.Empty;
+            var code = exitCode is { } value ? $" ({value})" : string.Empty;
+            var tail = StderrTail();
+            var suffix = tail.Length > 0 ? $": {tail}" : string.Empty;
             Finish(new PtcRunFailure(PtcFailureKind.WorkerExit,
-                $"Node process exited before completing{suffix}"));
+                $"Node process exited before completing{code}{suffix}"));
         }
 
         Task<bool> StopAsync()
@@ -166,6 +167,8 @@ public static class PtcHostExecution
         {
             if (settled) return;
             settled = true;
+            nativeOutput?.Dispose();
+            nativeOutput = null;
             channel?.Close();
             _ = CompleteAsync(failure);
         }
@@ -280,7 +283,7 @@ public static class PtcHostExecution
                         try
                         {
                             await done.ConfigureAwait(false);
-                            ProcessFinished();
+                            ProcessFinished(launched.ExitCode);
                         }
                         catch (Exception error)
                         {
@@ -290,23 +293,10 @@ public static class PtcHostExecution
                 });
             launched.Control.Attach(channel);
 
-            var stdoutDecoder = StreamingUtf8.GetDecoder();
-            var stderrDecoder = StreamingUtf8.GetDecoder();
-            launched.StdoutData += chunk =>
-            {
-                var text = Decode(stdoutDecoder, chunk);
-                if (text.Length > 0) controllerForChannel.Admit(text);
-            };
-            launched.StderrData += chunk =>
-            {
-                var text = Decode(stderrDecoder, chunk);
-                if (text.Length > 0)
-                {
-                    var combined = stderr + text;
-                    stderr = combined.Length > maxOutputBytes ? combined[^maxOutputBytes..] : combined;
-                    controllerForChannel.Admit(text);
-                }
-            };
+            nativeOutput = new PtcNativeOutput(launched, new PtcNativeOutputOptions(
+                maxOutputBytes,
+                controllerForChannel.Admit,
+                error => Finish(new PtcRunFailure(PtcFailureKind.WorkerExit, MessageOf(error)))));
 
             _ = ObserveExitAsync(launched);
             async Task ObserveExitAsync(IPtcHostProcess process)
@@ -330,7 +320,7 @@ public static class PtcHostExecution
                     // 让路失败不改变退出分类。
                 }
 
-                ProcessFinished();
+                ProcessFinished(process.ExitCode);
             }
         }
         catch (Exception error)
@@ -392,15 +382,6 @@ public static class PtcHostExecution
 
     private static JsonNode? ReportValue(PtcHostControlResult report) =>
         report.Value is { } value ? JsonNode.Parse(PtcJsonValueBytes.Serialize(value)) : null;
-
-    private static string Decode(Decoder decoder, byte[] chunk)
-    {
-        var count = decoder.GetCharCount(chunk, flush: false);
-        if (count == 0) return string.Empty;
-        var chars = new char[count];
-        var written = decoder.GetChars(chunk, 0, chunk.Length, chars, 0, flush: false);
-        return new string(chars, 0, written);
-    }
 
     private static string MessageOf(object? error) => error switch
     {
