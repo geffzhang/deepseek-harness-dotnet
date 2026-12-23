@@ -4422,3 +4422,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 4. **变异避免挂死与 `finally` 补写**：M1124-E 首轮去掉 `ObserveAsync` 的失败处理令 pending 永不收敛而超时；次轮只删 `SettleFailure` 的 `state.ExitCode=1` 但保留 `failed=true`，被 `finally` 补回退出码（GREEN）。最终同时删 `failed` 与 `ExitCode` 才精确命中 T2641；T2638 的退出码来自外层 `SendAsync(ready)` 抛错，不在 expected 内。
 5. **门禁**：脚本 `E:/workspace/run_gates_1124.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:21.57）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:13.11）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11182/14/0（总 11196，较 §1123 同口径 11173/14/0 总 11187 +9，等于本刀新判据 9 条，无回归）；关键工程 `Dsh.Tools.Tests` 1250/1251（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 13m。
 6. **边界与后续**：子进程侧控制握手已闭合，真 node/python provider 执行体、进程启动/握手/三级拆卸与传输接线仍未落；C313 维持 `gap`。
+
+### §1125 C313 PTC 启动配置校验与执行世界引导参数解析（2026-12-23）
+
+1. **片选来源**：§1124 闭合子进程侧控制握手后，宿主侧 `launch.ts`（75 行）与 `config.ts`（61 行）是传输接线之前可独立闭合的一格；`index.ts:56-57` 给出了 `resolveLaunch` 先于 `validateConfig` 的构造顺序，5 条上游判据直接对应参数解析。
+2. **显式远端路径必须零映射**：`launch.spec.ts` 的 `noMapping` 替身在被调用时直接抛错，钉住「远端预装 bootstrap 不能被当成宿主路径去映射」。M1125-C 把显式路径也送进映射槽后 T2643/T2646/T2647 同时判红，三条同因 collateral 按实测定稿进 expected。
+3. **JS number 校验面用 `double` 表达**：上游 `z.number()` 与 `Number.isSafeInteger` 允许小数、NaN、Infinity 进入 `validateConfig`，因此 `PtcNodeConfig` 七个数值字段用 `double` 而非 `int`，并在校验中逐项检查正有限、安全整数、32 位帧长与 `MAX_TIMER_DELAY_MS`；`double` 只在 `BootstrapArgs` 输出前以 `InvariantCulture` 格式化已校验整数。
+4. **形状差边界**：C# 侧不生成 Node 源码模式 `--eval` 引导字符串，执行体由宿主服务装配；`IProcessPathMapper` 只保留「宿主资产 → 子进程可见路径」这一决定性语义，映射不到即报固定短语错误。
+5. **门禁**：脚本 `E:/workspace/run_gates_1125.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:14.50）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.04）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11192/14/0（总 11206，较 §1124 同口径 11182/14/0 总 11196 +10，等于本刀新判据 10 条，无回归）；并行行 `Dsh.Session.Persistence.Jsonl.Tests` 偶发 `IOException` 读 `holder.beat` 被另一进程占用（377/378），单跑复核 378/378 后替换；关键工程 `Dsh.Tools.Tests` 1260/1261（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 12m。
+6. **边界与后续**：启动配置已闭合，真 node/python provider 执行体、进程启动/握手/三级拆卸与传输接线仍未落；C313 维持 `gap`。
