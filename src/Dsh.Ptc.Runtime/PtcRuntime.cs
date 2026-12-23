@@ -213,7 +213,7 @@ public abstract partial class PtcRuntime
     /// 校验宿主绑定表：全局名与错误类名必须是可移植标识符，后端自用槽与保留字不能占用，
     /// 同一个全局不能被声明两次，错误对象的成员名也不能撞协议保留名或 dunder 形式。
     /// </summary>
-    private IReadOnlyDictionary<string, PtcBindingNamespace> ValidateBindings(PtcRunRequest request)
+    protected IReadOnlyDictionary<string, PtcBindingNamespace> ValidateBindings(PtcRunRequest request)
     {
         var bindings = new Dictionary<string, PtcBindingNamespace>(StringComparer.Ordinal);
         foreach (var ns in request.Bindings)

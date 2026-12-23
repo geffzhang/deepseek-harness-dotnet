@@ -4468,3 +4468,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **变异 collateral 的判读**：M1129-B 去掉 `OnSettled` 后多红 4 条，全部是「等状态机定稿才结算」的同因 collateral（挂等 5 秒超时），按实测定稿进 expected；M1129-D 首轮把 `timedOut ?` 换成 `false ?` 导致 `timedOut` 未读而 CS0219 编译失败，改为「超时不置位」保持读取后精确命中 T2682。
 6. **门禁**：脚本 `E:/workspace/run_gates_1129.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:09.92）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.71）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11228/14/0（总 11242，较 §1128 同口径 11217/14/0 总 11231 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1296/1297（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 10m32s。
 7. **边界与后续**：真 OS 进程启动入口与 Node/Python 执行体仍未落；C313 维持 `gap`。
+
+### §1130 C313 Node PTC 运行时前门与生命周期门（2026-12-23）
+
+1. **片选来源**：§1129 已把宿主侧一次运行的编排闭合，但还没有任何 `PtcRuntime` 子类消费它；上游 `index.ts:37-130` 的 provider 前门正好把配置、策略失效门、deadline、live 集合与 `execute` 接成服务，且全部可经接缝用可控替身驱动。
+2. **同层分层不复制逻辑**：本仓 `PolicyProcesses` 在 L5 的 `Dsh.Sandbox.Policy`，工具层同为 L5 不能横向引用；在工具层定义签名逐字一致的 `IPtcPolicyProcesses` 接缝，由上层装配注入真实现，既保住分层又不在工具层重写一份策略失效门。
+3. **契约校验只留一份**：`PtcRuntime.ValidateBindings` 原本 `private`，provider 子类若自己重写一份可移植标识符/保留字/错误成员校验，就会有两份真相；放宽为 `protected` 后直接复用，同时 `RunAsync` 仍坚持「解析出的 spec 必须带 policy、绝对 cwd 与合法 timeout」，不让绕过 `Resolve` 的调用静默放行。
+4. **disposal 与策略 release 共用 live 完成信号**：两者都经 `controller.Abort(reason)` 通知在飞执行，再 `await completion.Task` 等 `finally` 收口；`finally` 里先 `unregister`、再从 live 集合摘除、最后 `completion.TrySetResult()`，避免挂在 release 上的等待者提前返回。
+5. **Windows 绝对路径与绑定 null 的两处坑**：`Path.IsPathFullyQualified("/workspace")` 在 Windows 为假，测试夹具改用 `Path.GetFullPath`；绑定函数返回 `JsonNode?` 的 null 表示 JSON null，桥接必须转成 `PtcJsonNull` 而非 C# null（M1130-E 正是钉住这一点）。
+6. **门禁**：脚本 `E:/workspace/run_gates_1130.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:06.91）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.44）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11239/14/0（总 11253，较 §1129 同口径 11228/14/0 总 11242 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1307/1308（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 10m07s。
+7. **边界与后续**：真 OS 进程启动入口与 Node/Python 执行体、宿主装配仍未落；C313 维持 `gap`。
