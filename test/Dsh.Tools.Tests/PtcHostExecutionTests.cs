@@ -1,0 +1,415 @@
+namespace Dsh.Tools.Tests;
+
+using System.Buffers.Binary;
+using System.Text;
+using System.Text.Json.Nodes;
+
+using Dsh.Infra;
+using Dsh.Ptc.Runtime;
+using Dsh.Sandbox;
+using Dsh.Session;
+
+/// <summary>
+/// 宿主侧一次 PTC 程序运行的完整编排（上游
+/// <c>ptc-runtime-node/tests/runtime.spec.ts</c> / <c>host-failures.spec.ts</c> 的宿主编排面）。
+/// </summary>
+public sealed class PtcHostExecutionTests
+{
+    private static readonly PtcJsonObject Boot =
+        Obj(("code", Str("return 42")), ("namespaces", Arr()), ("maxOutputBytes", Num(1024)));
+
+    [Fact]
+    public async Task T2678SendsBootAfterReadyAndReturnsDecodedCompletionWithLogs()
+    {
+        var process = new FakeHostProcess();
+        var options = Options();
+
+        var run = PtcHostExecution.RunAsync(options, (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+
+        var boot = process.Transport.DecodedWritten()[0];
+        Assert.Equal("boot", StrOf(boot, "type"));
+        Assert.Equal("return 42", StrOf(Assert.IsType<PtcJsonObject>(boot.Entries["data"]), "code"));
+
+        process.Transport.Push(Obj(("type", Str("log")), ("text", Str("hello"))));
+        process.EmitStdout(Encoding.UTF8.GetBytes("native-out"));
+        process.EmitStderr(Encoding.UTF8.GetBytes("native-err"));
+        process.Transport.Push(Obj(("type", Str("done")), ("value", Wire(Num(42)))));
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(result.Error);
+        Assert.Equal(42, result.Value!.GetValue<int>());
+        Assert.True(result.HasValue);
+        Assert.Equal(["hello", "native-out", "native-err"], result.Logs);
+        Assert.Equal(new PtcRunSandbox(SandboxMode.DangerFullAccess, false), result.Sandbox);
+        Assert.True(process.Terminated);
+    }
+
+    [Fact]
+    public async Task T2679RoutesBindingCallThroughDeclaredFunctionAndReply()
+    {
+        var process = new FakeHostProcess();
+        PtcJsonValue? seenArgs = null;
+        var bindings = new Dictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>>(StringComparer.Ordinal)
+        {
+            ["tools"] = new Dictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>(StringComparer.Ordinal)
+            {
+                ["echo"] = args =>
+                {
+                    seenArgs = args;
+                    return Task.FromResult<PtcJsonValue?>(Obj(("n", Num(7))));
+                },
+            },
+        };
+        var options = Options(bindings: bindings);
+
+        var run = PtcHostExecution.RunAsync(options, (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("call")), ("id", Num(1)), ("global", Str("tools")),
+            ("name", Str("echo")), ("args", Wire(Obj(("n", Num(7)))))));
+
+        await WaitForAsync(() => process.Transport.Written.Count >= 2);
+        var reply = process.Transport.DecodedWritten()[1];
+        Assert.Equal("reply", StrOf(reply, "type"));
+        Assert.Equal(1, NumOf(reply, "id"));
+        Assert.True(Assert.IsType<PtcJsonBool>(reply.Entries["ok"]).Value);
+        Assert.True(SameJson(Obj(("n", Num(7))),
+            PtcJsonWireCodec.DecodeTokens(Assert.IsType<PtcJsonArray>(reply.Entries["value"]).Items)));
+        Assert.True(SameJson(Obj(("n", Num(7))), seenArgs));
+
+        process.Transport.Push(Obj(("type", Str("done"))));
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(result.Error);
+        Assert.False(result.HasValue);
+    }
+
+    [Fact]
+    public async Task T2680PropagatesProgramReportedInvalidOutputAndStillTerminatesProcess()
+    {
+        var process = new FakeHostProcess();
+        var run = PtcHostExecution.RunAsync(Options(), (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("done")), ("error",
+            Obj(("kind", Str("invalid-output")), ("message", Str("lossy completion"))))));
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.InvalidOutput, result.Error?.Kind);
+        Assert.Equal("lossy completion", result.Error?.Message);
+        Assert.True(process.Terminated);
+    }
+
+    [Fact]
+    public async Task T2681TurnsOuterOutputOverflowIntoBoundedOutputLimit()
+    {
+        var process = new FakeHostProcess();
+        var options = Options(maxOutputBytes: 80);
+
+        var run = PtcHostExecution.RunAsync(options, (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.EmitStdout(Encoding.UTF8.GetBytes("HEAD-" + new string('x', 10_000)));
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+        Assert.Contains("HEAD-", string.Concat(result.Logs));
+        var bytes = JsonByteMeter.StringBytesUpTo(string.Join(",", result.Logs), 10_000)
+            + JsonByteMeter.StringBytesUpTo(result.Error!.Message, 10_000);
+        Assert.True(bytes <= 80, $"expected bounded output, got {bytes} bytes");
+        Assert.True(process.Terminated);
+    }
+
+    [Fact]
+    public async Task T2682EndsAtDeadlineWithTimeoutAndTerminatesProcess()
+    {
+        var process = new FakeHostProcess();
+        var deadline = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var options = Options(timeoutMs: 50);
+
+        var run = PtcHostExecution.RunAsync(options, (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            delay: _ => deadline.Task, afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        deadline.SetResult();
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.Timeout, result.Error?.Kind);
+        Assert.Equal("execution deadline reached (50ms)", result.Error?.Message);
+        Assert.True(process.Terminated);
+    }
+
+    [Fact]
+    public async Task T2683MapsCallerAbortToAbortFailureWithReason()
+    {
+        var process = new FakeHostProcess();
+        var controller = new AbortController();
+        var run = PtcHostExecution.RunAsync(Options(signal: controller.Signal),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process), afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+
+        Assert.True(controller.Abort("stop"));
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.Abort, result.Error?.Kind);
+        Assert.Equal("stop", result.Error?.Message);
+        Assert.True(process.Terminated);
+    }
+
+    [Fact]
+    public async Task T2684TurnsProtocolFailureIntoProtocolOutcomeAndStopsProcess()
+    {
+        var process = new FakeHostProcess();
+        var run = PtcHostExecution.RunAsync(Options(), (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("done"))));
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.Protocol, result.Error?.Kind);
+        Assert.Equal("program frame arrived before bootstrap readiness", result.Error?.Message);
+        Assert.True(process.Terminated);
+        Assert.Empty(process.Transport.DecodedWritten());
+    }
+
+    [Fact]
+    public async Task T2685TurnsEarlyProcessExitIntoWorkerExitWithStderr()
+    {
+        var process = new FakeHostProcess();
+        var run = PtcHostExecution.RunAsync(Options(), (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.EmitStderr(Encoding.UTF8.GetBytes("fatal crash"));
+        process.CompleteDone();
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Contains("Node process exited before completing", result.Error!.Message);
+        Assert.Contains("fatal crash", result.Error.Message);
+    }
+
+    [Fact]
+    public async Task T2686AllowsQueuedControlFramesBeforeClassifyingExit()
+    {
+        var process = new FakeHostProcess();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = PtcHostExecution.RunAsync(Options(), (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => gate.Task);
+
+        process.CompleteDone();
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("done")), ("value", Wire(Num(42)))));
+        gate.SetResult();
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(result.Error);
+        Assert.Equal(42, result.Value!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T2687AddsWorkerExitWhenOutputDoesNotDrainCleanly()
+    {
+        var process = new FakeHostProcess(cleanDrain: false);
+        var clock = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = PtcHostExecution.RunAsync(Options(), (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            delay: _ => clock.Task, afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("done")), ("value", Wire(Num(42)))));
+        await WaitForAsync(() => process.Terminated);
+        clock.SetResult();
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Equal("Node process output did not close cleanly", result.Error?.Message);
+    }
+
+    [Fact]
+    public async Task T2688MarksSandboxDeniedWhenFailureMatchesSignature()
+    {
+        var process = new FakeHostProcess();
+        var run = PtcHostExecution.RunAsync(Options(denialSignatures: ["EPERM"]),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process), afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("done")), ("error",
+            Obj(("kind", Str("exception")), ("message", Str("EPERM: access denied"))))));
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.Exception, result.Error?.Kind);
+        Assert.Equal(new PtcRunSandbox(SandboxMode.DangerFullAccess, true), result.Sandbox);
+    }
+
+    private static PtcHostExecutionOptions Options(
+        AbortSignal? signal = null,
+        double? timeoutMs = null,
+        int maxOutputBytes = 1024,
+        IReadOnlyList<string>? denialSignatures = null,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>>? bindings = null) =>
+        new(
+            PtcLaunch.ValidateConfig(new PtcNodeConfig
+            {
+                MaxOutputBytes = maxOutputBytes,
+                MaxMessageBytes = 1024 * 1024,
+                GraceMs = 50,
+            }),
+            Boot,
+            bindings ?? PtcHostControlOptions.EmptyBindings,
+            new SandboxExecutionPolicy(SandboxMode.DangerFullAccess, "/workspace"),
+            "/workspace",
+            timeoutMs,
+            signal,
+            denialSignatures);
+
+    private static async Task WaitForAsync(Func<bool> predicate)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!predicate())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "timed out waiting for control frame");
+            await Task.Delay(5);
+        }
+    }
+
+    private static PtcJsonObject Obj(params (string Key, PtcJsonValue Value)[] entries) =>
+        new(entries.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal));
+
+    private static PtcJsonArray Arr(params PtcJsonValue[] items) => new(items);
+
+    private static PtcJsonArray Wire(PtcJsonValue value) => new(PtcJsonWireCodec.Encode(value).ToArray());
+
+    private static PtcJsonNumber Num(double value) => new(value);
+
+    private static PtcJsonString Str(string value) => new(value);
+
+    private static string? StrOf(PtcJsonObject obj, string key) =>
+        obj.Entries.TryGetValue(key, out var found) && found is PtcJsonString text ? text.Value : null;
+
+    private static double NumOf(PtcJsonObject obj, string key) =>
+        obj.Entries.TryGetValue(key, out var found) && found is PtcJsonNumber number ? number.Value : double.NaN;
+
+    private static bool SameJson(PtcJsonValue left, PtcJsonValue? right) =>
+        right is not null && JsonNode.DeepEquals(
+            JsonNode.Parse(PtcJsonValueBytes.Serialize(left)),
+            JsonNode.Parse(PtcJsonValueBytes.Serialize(right)));
+
+    private sealed class FakeTransport : IJsonChannelTransport
+    {
+        public IJsonChannelSink? Sink { get; private set; }
+
+        public List<byte[]> Written { get; } = [];
+
+        public void Attach(IJsonChannelSink sink) => Sink = sink;
+
+        public void Detach() => Sink = null;
+
+        public Task WriteAsync(ReadOnlyMemory<byte> frame)
+        {
+            Written.Add(frame.ToArray());
+            return Task.CompletedTask;
+        }
+
+        public void Destroy() { }
+
+        public void Push(PtcJsonValue value)
+        {
+            var body = PtcJsonValueBytes.Serialize(value);
+            var frame = new byte[4 + body.Length];
+            BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(0, 4), (uint)body.Length);
+            body.CopyTo(frame, 4);
+            Sink!.OnData(frame);
+        }
+
+        public List<PtcJsonObject> DecodedWritten() => Written.Select(frame =>
+            Assert.IsType<PtcJsonObject>(
+                OutputLedger.FromJsonNode(JsonNode.Parse(Encoding.UTF8.GetString(frame, 4, frame.Length - 4))))).ToList();
+    }
+
+    private sealed class FakeRawOutputStream(bool cleanDrain = true) : IManagedRawOutputStream
+    {
+        public bool ReadableEnded { get; private set; }
+
+        public bool Destroyed { get; private set; }
+
+        private readonly bool _cleanDrain = cleanDrain;
+
+        public void Resume() { }
+
+        public void Dispose() => Destroy();
+
+        public void Destroy()
+        {
+            if (Destroyed) return;
+            Destroyed = true;
+            if (_cleanDrain) FinishEnd();
+            else Close?.Invoke();
+        }
+
+        public void FinishEnd()
+        {
+            ReadableEnded = true;
+            End?.Invoke();
+        }
+
+        public event Action? End;
+
+        public event Action? Close;
+
+        public event Action<Exception>? Error
+        {
+            add { }
+            remove { }
+        }
+    }
+
+    private sealed class FakeHostProcess(bool cleanDrain = true) : IPtcHostProcess
+    {
+        private readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly bool _cleanDrain = cleanDrain;
+
+        public FakeTransport Transport { get; } = new();
+
+        public IJsonChannelTransport Control => Transport;
+
+        public FakeRawOutputStream Out { get; } = new(cleanDrain);
+
+        public FakeRawOutputStream Err { get; } = new(cleanDrain);
+
+        public IManagedRawOutputStream? Stdout => Out;
+
+        public IManagedRawOutputStream? Stderr => Err;
+
+        public bool Terminated { get; private set; }
+
+        public Task Done => _done.Task;
+
+        public event Action<byte[]>? StdoutData;
+
+        public event Action<byte[]>? StderrData;
+
+        public void Terminate()
+        {
+            Terminated = true;
+            if (_cleanDrain)
+            {
+                Out.FinishEnd();
+                Err.FinishEnd();
+            }
+            _done.TrySetResult();
+        }
+
+        public Task WaitForExitAsync() => Task.CompletedTask;
+
+        public void CompleteDone() => _done.TrySetResult();
+
+        public void EmitStdout(byte[] chunk) => StdoutData?.Invoke(chunk);
+
+        public void EmitStderr(byte[] chunk) => StderrData?.Invoke(chunk);
+    }
+}

@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 using Dsh.Ptc.Runtime;
 
 namespace Dsh.Tools;
@@ -16,7 +18,8 @@ public sealed record PtcHostControlOptions(
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>> Bindings,
     int MaxPendingCalls,
     int MaxMessageBytes,
-    int MaxOutputBytes)
+    int MaxOutputBytes,
+    Action? OnSettled = null)
 {
     public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>> EmptyBindings { get; } =
         new Dictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>>(StringComparer.Ordinal);
@@ -310,26 +313,47 @@ public sealed class PtcHostControl
         }
     }
 
-    private void Admit(string text)
+    /// <summary>把一条文本纳入与 <c>log</c> 控制帧同一份外层输出账本（stdout/stderr 解码后走这里）。</summary>
+    public void Admit(string text)
     {
         if (_outputOverflow) return;
         if (!_ledger.Admit(text, _logs))
         {
             _outputOverflow = true;
             Finish(new PtcRunFailure(PtcFailureKind.OutputLimit,
-                $"outer output exceeded {_options.MaxOutputBytes} bytes"), null, false);
+                $"outer output exceeded {_options.MaxOutputBytes} bytes"), null, false, overflowText: text);
         }
     }
 
     private void ProtocolFailure(string message) =>
         Finish(new PtcRunFailure(PtcFailureKind.Protocol, message), null, false);
 
-    private void Finish(PtcRunFailure? failure, PtcJsonValue? value, bool valuePresent)
+    private void Finish(PtcRunFailure? failure, PtcJsonValue? value, bool valuePresent, string? overflowText = null)
     {
         if (Settled) return;
         Settled = true;
-        Result = new PtcHostControlResult(failure, value, valuePresent, _logs.ToArray(), _outputOverflow);
+
+        // 定稿统一走 OutputLedger：完成值塞不进剩余预算时降级成 output-limit，
+        // 与上游 output.success / output.failure / output.limit 三支逐字同形。
+        // 外层溢出时把触发溢出的那条文本一并送进 Limit，保留尽量多的前缀（上游 [...logs, text]）。
+        var limitLogs = overflowText is null ? _logs : [.. _logs, overflowText];
+        var finalized = _outputOverflow
+            ? _ledger.Limit(limitLogs)
+            : failure is null
+                ? _ledger.Success(_logs, valuePresent && value is not null ? ToJsonNode(value) : null)
+                : _ledger.Failure(_logs, failure);
+        var keepValue = finalized.Error is null && finalized.HasValue && value is not null;
+        Result = new PtcHostControlResult(
+            finalized.Error,
+            keepValue ? value : null,
+            keepValue,
+            finalized.Logs,
+            _outputOverflow || finalized.Error?.Kind == PtcFailureKind.OutputLimit);
+        _options.OnSettled?.Invoke();
     }
+
+    private static JsonNode? ToJsonNode(PtcJsonValue value) =>
+        JsonNode.Parse(PtcJsonValueBytes.Serialize(value));
 
     private static PtcJsonObject Object(params (string Key, PtcJsonValue Value)[] entries) =>
         new(entries.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal));
