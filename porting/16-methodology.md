@@ -4498,3 +4498,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **同因 collateral 按实测定稿**：M1132-B 删除回复侧 `pending.Remove` 后所有断言 `pending` 清空的判据同时变红（8 条），M1132-E 不推进 id 后依赖多调用不同 id 的判据变红（3 条）；均为单一原因的传播，按实测写入 expected，不把偶发的 `DetachedRunsTests` 时序抖动写入 expected。
 6. **门禁**：脚本 `E:/workspace/run_gates_1132.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:32.10）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.74）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11275/14/0（总 11275，较 §1131 同口径 11264/14/0 总 11264 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1329/1330（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 24m23s。
 7. **边界与后续**：console shim／流捕获／`runProgram` 完整求值、真 node/python provider 执行体与宿主装配仍未落；C313 维持 `gap`。
+
+### §1133 C313 子进程侧运行编排：console/流捕获与求值接缝（2026-12-23）
+
+1. **片选来源**：§1129–§1132 已分别落宿主执行编排、宿主控制帧、子进程输出缓冲与绑定代理，上游 `bootstrap.ts` 剩余的 `makeConsoleShim`／`captureStreamWrites`／`runProgram` 正好把这三者接成一次子进程运行，且可经求值接缝脱离 JS 解释器独立闭合。
+2. **求值接缝是形状差而非缺项**：上游通过 `AsyncFunction` 构造 strict-mode 函数体，C# 不内嵌 JS/Python 解释器；`IPtcProgramEvaluator` 接收启动载荷、console、命名空间与两条流，编排层负责所有可移植的输出预算与协议语义，求值体由宿主注入。
+3. **流捕获不自动恢复**：上游 `runProgram` 安装 patch 后在整个 worker 生命周期内不恢复，判据 `captures raw stream writes through the patched process streams` 专门钉住运行后写入仍进缓冲；C# 侧 `CaptureStreamWrites` 返回 `IDisposable` 供单测显式恢复，但 `RunAsync` 按上游语义不释放该句柄。
+4. **预算口径贯穿三段**：`PtcProgramConsole`／流捕获都进同一个 `PtcLogBuffer`，`PrepareCompletion`／`PrepareException` 必须用 `logs.RemainingOutputBytes()`；M1133-E 把剩余预算换成配置上限后，溢出判据立刻变红，证明日志预算与终局预算没有被割裂。
+5. **异步 flush 回调**：Node `queueMicrotask(() => callback(null))` 换 `Task.Run(callback)`，即便写入因预算耗尽被丢弃也照样回调，由 T2736/T2737 分别钉住两种形态与丢弃路径。
+6. **门禁**：脚本 `E:/workspace/run_gates_1133.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:09.76）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:13.47）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11287/14/0（总 11287，较 §1132 同口径 11275/14/0 总 11275 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1341/1342（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 16m16s。
+7. **边界与后续**：真 OS 进程启动入口与 Node/Python 执行体、宿主服务装配仍未落；C313 维持 `gap`。
