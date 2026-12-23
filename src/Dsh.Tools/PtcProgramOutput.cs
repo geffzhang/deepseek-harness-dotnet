@@ -138,7 +138,7 @@ public static class PtcProgramOutput
         PrepareFailure(PtcFailureKind.Exception, message, remainingOutputBytes, maxOutputBytes);
 
     /// <summary>无损输出形态：与线格式解码器一致，拒绝 <c>undefined</c>、非有限数与 <c>-0</c>。</summary>
-    private static bool IsLosslessOutput(PtcJsonValue value) => value switch
+    public static bool IsLosslessOutput(PtcJsonValue value) => value switch
     {
         PtcJsonNumber number => double.IsFinite(number.Value)
             && !(number.Value == 0d && double.IsNegative(number.Value)),

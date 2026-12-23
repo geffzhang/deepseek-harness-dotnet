@@ -4488,3 +4488,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **变异锚点避免编译期常量折叠**：在 `TreatWarningsAsErrors` 下 `if (false)` 触发 `CS0162` 不可达代码错误；改用运行时恒假的 `double.IsNaN(0)` 组合条件，既保持锚点唯一又不产生编译告警。
 6. **门禁**：脚本 `E:/workspace/run_gates_1131.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:08.74）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.68）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11264/14/0（总 11264，较 §1130 同口径 11253/14/0 总 11253 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1318/1319（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 14m20s（并行行 `AcpResumeEndToEndTests.CliHostCloseThenResumeRestoresFromTheRealBackend` 在 `Fiber.DisposeAsync` 触发一次偶发 `NullReferenceException`，单跑 706/706 后替换该工程部分汇总）。
 7. **边界与后续**：console shim／流写入捕获、`makeNamespaces` 绑定代理与 `runProgram`、真 node/python provider 执行体与宿主装配仍未落；C313 维持 `gap`。
+
+### §1132 C313 子进程侧绑定命名空间与回复路由（2026-12-23）
+
+1. **片选来源**：§1129 落宿主侧控制帧状态机，§1131 落子进程侧输出缓冲与完成报文；两者之间缺的正是子进程侧绑定命名空间代理，上游 `bootstrap.spec.ts:206-311` 的判据可以脱离 JS 求值器、用端口接缝独立闭合。
+2. **同层共享裁定规则**：有损 JSON 判定复用 §1131 的 `PtcProgramOutput.IsLosslessOutput`（拒绝 `undefined`／非有限数／`-0`），安全整数判定复用 `PtcHostControl.IsSafeInteger`，不复制第二份口径；两处可见性放宽仅限同层，不扩大对外 API 语义。
+3. **结算守卫按三处落点分别钉死**：有损参数要在分配 id 前拒绝（M1132-A），发帧失败要摘 pending 且不推进 id（M1132-C），宿主回复要先摘 pending 再结算（M1132-B）；三条变异分别命中不同判据，证明守卫不是冗余。
+4. **避免编译期常量折叠与空值流分析告警**：变异锚点若用 `if (false)` 会触发 `CS0162`，用 `double.IsNaN(0)` 组合条件保持运行时恒假；A 首轮把 `args is null` 条件一并去掉触发 `CS8604`，收窄为仅让有损分支恒假、保留 null 检查后精确命中。
+5. **同因 collateral 按实测定稿**：M1132-B 删除回复侧 `pending.Remove` 后所有断言 `pending` 清空的判据同时变红（8 条），M1132-E 不推进 id 后依赖多调用不同 id 的判据变红（3 条）；均为单一原因的传播，按实测写入 expected，不把偶发的 `DetachedRunsTests` 时序抖动写入 expected。
+6. **门禁**：脚本 `E:/workspace/run_gates_1132.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:32.10）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.74）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11275/14/0（总 11275，较 §1131 同口径 11264/14/0 总 11264 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1329/1330（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 24m23s。
+7. **边界与后续**：console shim／流捕获／`runProgram` 完整求值、真 node/python provider 执行体与宿主装配仍未落；C313 维持 `gap`。

@@ -358,6 +358,6 @@ public sealed class PtcHostControl
     private static PtcJsonObject Object(params (string Key, PtcJsonValue Value)[] entries) =>
         new(entries.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal));
 
-    private static bool IsSafeInteger(double value) =>
+    internal static bool IsSafeInteger(double value) =>
         double.IsFinite(value) && value == Math.Floor(value) && Math.Abs(value) <= 9_007_199_254_740_991d;
 }
