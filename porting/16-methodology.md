@@ -4431,3 +4431,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 4. **形状差边界**：C# 侧不生成 Node 源码模式 `--eval` 引导字符串，执行体由宿主服务装配；`IProcessPathMapper` 只保留「宿主资产 → 子进程可见路径」这一决定性语义，映射不到即报固定短语错误。
 5. **门禁**：脚本 `E:/workspace/run_gates_1125.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:14.50）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.04）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11192/14/0（总 11206，较 §1124 同口径 11182/14/0 总 11196 +10，等于本刀新判据 10 条，无回归）；并行行 `Dsh.Session.Persistence.Jsonl.Tests` 偶发 `IOException` 读 `holder.beat` 被另一进程占用（377/378），单跑复核 378/378 后替换；关键工程 `Dsh.Tools.Tests` 1260/1261（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 12m。
 6. **边界与后续**：启动配置已闭合，真 node/python provider 执行体、进程启动/握手/三级拆卸与传输接线仍未落；C313 维持 `gap`。
+
+### §1126 C313 PTC 宿主侧控制帧协议状态机（2026-12-23）
+
+1. **片选来源**：§1122/§1124/§1125 已落帧通道、子进程握手与启动配置，宿主侧 `index.ts` 的 `JsonChannel` 接收回调是传输接线的核心可独立切片，上游 `host-failures.spec.ts` 的协议帧族给出逐条可判据。
+2. **复用既有失败类型避免同层重复定义**：`Dsh.Tools` 已通过 `Dsh.Ptc.Runtime` 引用引入 `PtcFailureKind`／`PtcRunFailure`，首次在 `Dsh.Tools` 内另定义同名 record 直接造成 `OutputLedger`／`PtcRunBridge` 四处 CS1503；改为复用契约层既有类型后无重复概念。
+3. **发送失败也归协议失败**：`boot` 与绑定 `reply` 经同一个 `send` 接缝发出，其异常（如 `control output exceeds 256 queued bytes`）折成 `protocol` 失败，与上游 `transport.send(...).catch(protocolFailure)` 一致。
+4. **同因 collateral 的判定**：M1126-B 去掉 `_nextId += 1` 后，T2656 重复 id 与 T2657/T2658 的连续两次调用（id 1、2）全部因第二次调用身份校验失败而变色，属同一不变量破坏，按实测定稿进 expected；M1126-C 只去调用数上限仍保留字节上限，精确命中 T2657。
+5. **门禁**：脚本 `E:/workspace/run_gates_1126.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:52.33）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:24.45）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（8s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11204/14/0（总 11218，较 §1125 同口径 11192/14/0 总 11206 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1272/1273（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 13m。
+6. **边界与后续**：控制帧协议已闭合，真 node/python provider 执行体、进程启动/握手/三级拆卸与 stdout/stderr 编排仍未落；C313 维持 `gap`。

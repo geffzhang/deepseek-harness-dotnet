@@ -12966,3 +12966,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_ptc_launch_1125.py` 5/5 全判别（C 三条同因 collateral）；其余既有 PTC/Tools 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1125.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:14.50）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.04）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11192/14/0（总 11206，较 §1124 同口径 11182/14/0 总 11196 +10，等于本刀新判据 10 条，无回归）；并行行 `Dsh.Session.Persistence.Jsonl.Tests` 偶发 `IOException` 读 `holder.beat` 被另一进程占用（377/378），单跑复核 378/378 后替换；关键工程 `Dsh.Tools.Tests` 1260/1261（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 12m。`
 - **边界**：真 node/python provider 执行体、进程启动与传输接线仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1126 C313 PTC 宿主侧控制帧协议状态机（2026-12-23）
+
+闭合宿主侧控制帧的 readiness 闸门、畸形帧分类、绑定调用准入与预算、无损完成值/绑定回复与迟到回复收口。
+
+- **生产落点**：`src/Dsh.Tools/PtcHostControl.cs` 新增 `PtcHostControlOptions` / `PtcHostControlResult` / `PtcHostControl`，复用 `Dsh.Ptc.Runtime` 的 `PtcFailureKind` / `PtcRunFailure`。
+- **判据 +12**：`Dsh.Tools.Tests` 1261→1273（`PtcHostControlTests` T2653–T2664）。
+- **变异**：新增 `mut_ptc_host_control_1126.py` 5/5 全判别（B 三条同因 collateral）；其余既有 PTC/Tools 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1126.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:52.33）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:24.45）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（8s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11204/14/0（总 11218，较 §1125 同口径 11192/14/0 总 11206 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1272/1273（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 13m。`
+- **边界**：真 node/python provider 执行体、进程启动与传输接线仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
