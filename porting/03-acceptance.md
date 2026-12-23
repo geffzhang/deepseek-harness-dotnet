@@ -12986,3 +12986,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_ptc_process_termination_1127.py` 5/5 全判别（B/E 同因 collateral）；其余既有 PTC/Tools 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1127.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:03.30）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.71）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（7s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11212/14/0（总 11226，较 §1126 同口径 11204/14/0 总 11218 +8，等于本刀新判据 8 条，无回归）；并行行 `Dsh.AgentLoop.Tests` 遇 VSTest `Xunit.Sdk.TestPipelineException` 截断（793/793），xUnit 直跑器单跑 821/821（9s）后替换；关键工程 `Dsh.Tools.Tests` 1280/1281（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 15m。`
 - **边界**：真 node/python provider 执行体、进程启动握手与传输接线仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1128 C313 PTC 扁平前序 JSON 线格式编解码（2026-12-23）
+
+闭合控制通道 `call.args`／`done.value`／`reply.value` 的扁平前序 token 编解码与敌意 wire 校验。
+
+- **生产落点**：`src/Dsh.Tools/PtcJsonWireCodec.cs` 新增 `Encode` / `Decode` / `DecodeTokens`。
+- **判据 +5**：`Dsh.Tools.Tests` 1281→1286（`PtcJsonWireCodecTests` T2673–T2677）。
+- **变异**：新增 `mut_ptc_json_wire_codec_1128.py` 5/5 全判别，无 collateral；其余既有 PTC/Tools 脚本未实跑单列。
+- **门禁**：`脚本 `E:/workspace/run_gates_1128.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:03.58）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.56）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11217/14/0（总 11231，较 §1127 同口径 11212/14/0 总 11226 +5，等于本刀新判据 5 条，无回归）；关键工程 `Dsh.Tools.Tests` 1285/1286（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 10m。`
+- **边界**：真 node/python provider 执行体、进程启动握手与传输接线仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。

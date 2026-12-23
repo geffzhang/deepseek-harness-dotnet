@@ -4449,3 +4449,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 4. **首轮偶发串扰须复核而非直接入 expected**：M1127-D 首轮多红 `BrowserTerminalTests.KeepsExitFactsAndScreenUntilExplicitCleanupAndNeverStartsAReplacementProcess`（进程退出时序 "running" vs "exited"），该判据与 `PtcProcessTermination` 无代码路径关联，复跑 M1127-D 精确命中 T2669 后不写入 expected。
 5. **门禁**：脚本 `E:/workspace/run_gates_1127.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:03.30）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.71）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（7s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11212/14/0（总 11226，较 §1126 同口径 11204/14/0 总 11218 +8，等于本刀新判据 8 条，无回归）；并行行 `Dsh.AgentLoop.Tests` 遇 VSTest `Xunit.Sdk.TestPipelineException` 截断（793/793），xUnit 直跑器单跑 821/821（9s）后替换；关键工程 `Dsh.Tools.Tests` 1280/1281（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 15m。
 6. **边界与后续**：受管进程终止与输出排空已闭合，真 node/python provider 执行体、进程启动握手与传输接线仍未落；C313 维持 `gap`。
+
+### §1128 C313 PTC 扁平前序 JSON 线格式编解码（2026-12-23）
+
+1. **片选来源**：§1122/§1124/§1125/§1126/§1127 已落帧通道、子进程握手、启动配置、宿主控制帧状态机与终止排空，上游 `json-wire.ts` 的 "flat worker JSON wire" 4 条判据正好闭合 `call.args`／`done.value`／`reply.value` 的线格式，且完全不依赖 JS intrinsics 捕获。
+2. **迭代替代递归**：上游 `encodePtcJsonWire` 与 `decodePtcJsonWire` 都用显式栈/帧避免 JS 调用栈深度限制；C# 侧同样用 `Stack<PtcJsonValue>` 与 `Stack<DecodeFrame>`，T2674 以 5000 层嵌套、5001 token 直接钉住。
+3. **宿主校验的关键不变量**：单看 `length > remaining` 不足够——缺少帧完成检查时根仍会被错误返回；M1128-C 直接去掉结尾 `frames.Count == 0` 才精确命中「不完整 wire 必须拒绝」，说明「声明子项数 ≤ 剩余 token」与「结尾无未完成帧」两道闸门缺一不可。
+4. **敌意流量只返回 null 不抛异常**：`Decode` 对任何畸形 token 返回 `null`（对应上游 `undefined`），而 `Encode` 对非法的 `PtcJsonUndefined` 项抛特定短语异常，与上游 `encodePtcJsonWire` 的断言语义一致。
+5. **门禁**：脚本 `E:/workspace/run_gates_1128.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:03.58）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.56）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11217/14/0（总 11231，较 §1127 同口径 11212/14/0 总 11226 +5，等于本刀新判据 5 条，无回归）；关键工程 `Dsh.Tools.Tests` 1285/1286（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 10m。
+6. **边界与后续**：扁平线格式已闭合，真 node/python provider 执行体、进程启动握手与传输接线仍未落；C313 维持 `gap`。
