@@ -4440,3 +4440,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 4. **同因 collateral 的判定**：M1126-B 去掉 `_nextId += 1` 后，T2656 重复 id 与 T2657/T2658 的连续两次调用（id 1、2）全部因第二次调用身份校验失败而变色，属同一不变量破坏，按实测定稿进 expected；M1126-C 只去调用数上限仍保留字节上限，精确命中 T2657。
 5. **门禁**：脚本 `E:/workspace/run_gates_1126.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:52.33）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:24.45）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（8s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11204/14/0（总 11218，较 §1125 同口径 11192/14/0 总 11206 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1272/1273（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 13m。
 6. **边界与后续**：控制帧协议已闭合，真 node/python provider 执行体、进程启动/握手/三级拆卸与 stdout/stderr 编排仍未落；C313 维持 `gap`。
+
+### §1127 C313 PTC 受管进程终止与有界输出排空（2026-12-23）
+
+1. **片选来源**：§1122/§1124/§1125/§1126 已落帧通道、子进程握手、启动配置与宿主控制帧状态机，上游 `output-stream.ts` 仅 50 行却是三级拆卸的关键收口，4 条直接判据加 `host-failures.spec.ts` 的受管清理判据可独立闭合。
+2. **先同步建计时器、再等待**：Node 的 `setTimeout` 在订阅监听时同步建立；C# 侧把 `clock(grace)` 从 `Task.Run` 里提到同步路径，让判据注入的计时任务在 `DrainOutputAsync` 返回前就已创建，避免「已销毁快判」与「grace 到期」的时序歧义。
+3. **判据要能区分立即返回与到期返回**：T2666 对已销毁流注入永不完成的计时器并断言 `IsCompleted` 为 `true`，这样 M1127-A 去掉销毁快判后会直接判红而不是等到超时；所有「预期拒绝/不完整」判据统一加 `WaitAsync(5s)` 防挂死。
+4. **首轮偶发串扰须复核而非直接入 expected**：M1127-D 首轮多红 `BrowserTerminalTests.KeepsExitFactsAndScreenUntilExplicitCleanupAndNeverStartsAReplacementProcess`（进程退出时序 "running" vs "exited"），该判据与 `PtcProcessTermination` 无代码路径关联，复跑 M1127-D 精确命中 T2669 后不写入 expected。
+5. **门禁**：脚本 `E:/workspace/run_gates_1127.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:03.30）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.71）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（7s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11212/14/0（总 11226，较 §1126 同口径 11204/14/0 总 11218 +8，等于本刀新判据 8 条，无回归）；并行行 `Dsh.AgentLoop.Tests` 遇 VSTest `Xunit.Sdk.TestPipelineException` 截断（793/793），xUnit 直跑器单跑 821/821（9s）后替换；关键工程 `Dsh.Tools.Tests` 1280/1281（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 15m。
+6. **边界与后续**：受管进程终止与输出排空已闭合，真 node/python provider 执行体、进程启动握手与传输接线仍未落；C313 维持 `gap`。
