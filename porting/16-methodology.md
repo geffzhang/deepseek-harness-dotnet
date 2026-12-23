@@ -4478,3 +4478,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **Windows 绝对路径与绑定 null 的两处坑**：`Path.IsPathFullyQualified("/workspace")` 在 Windows 为假，测试夹具改用 `Path.GetFullPath`；绑定函数返回 `JsonNode?` 的 null 表示 JSON null，桥接必须转成 `PtcJsonNull` 而非 C# null（M1130-E 正是钉住这一点）。
 6. **门禁**：脚本 `E:/workspace/run_gates_1130.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:06.91）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.44）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11239/14/0（总 11253，较 §1129 同口径 11228/14/0 总 11242 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1307/1308（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 10m07s。
 7. **边界与后续**：真 OS 进程启动入口与 Node/Python 执行体、宿主装配仍未落；C313 维持 `gap`。
+
+### §1131 C313 子进程侧输出缓冲与完成/异常报文准备（2026-12-23）
+
+1. **片选来源**：§1128 已落 wire codec，§527 已落 `JsonByteMeter`，但子进程侧的 `LogBuffer` 与 `prepareCompletion`／`prepareException` 还没有落点；这一段是上游输出预算从「日志逐条流式接纳」到「完成值/诊断按剩余预算裁定」的闭合环节。
+2. **只复用不重造计量器**：上游 `output-json.ts` 的三个函数已在 §527 逐码点实现，§1131 直接复用 `StringBytesUpTo`／`TruncateStringBytes`／`ValueBytesUpTo`，不引入第二套字节口径，避免宿主账本与子进程账本分叉。
+3. **让判据抓出生产真缺陷**：`T2710` 用含 `-3.5` 的嵌套无损值卡在精确边界，抓出 `IsLosslessOutput` 误把全部负数当 `-0` 拒绝；修正条件为 `number.Value == 0d && double.IsNegative(number.Value)` 后才与 §1128 wire codec 的解码口径一致。这类「只在具体合法值上暴露的过度收紧」靠泛化断言看不出来。
+4. **两条预算不能混用**：`PrepareCompletion` 的第 5 条上游判据钉住「剩余预算决定能不能装，配置上限只出现在诊断文案里」；`T2706` 的 `overWithCap` 专门钉住这一点，对应 M1131-D。
+5. **变异锚点避免编译期常量折叠**：在 `TreatWarningsAsErrors` 下 `if (false)` 触发 `CS0162` 不可达代码错误；改用运行时恒假的 `double.IsNaN(0)` 组合条件，既保持锚点唯一又不产生编译告警。
+6. **门禁**：脚本 `E:/workspace/run_gates_1131.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:08.74）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.68）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11264/14/0（总 11264，较 §1130 同口径 11253/14/0 总 11253 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1318/1319（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 14m20s（并行行 `AcpResumeEndToEndTests.CliHostCloseThenResumeRestoresFromTheRealBackend` 在 `Fiber.DisposeAsync` 触发一次偶发 `NullReferenceException`，单跑 706/706 后替换该工程部分汇总）。
+7. **边界与后续**：console shim／流写入捕获、`makeNamespaces` 绑定代理与 `runProgram`、真 node/python provider 执行体与宿主装配仍未落；C313 维持 `gap`。

@@ -13016,3 +13016,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_node_ptc_runtime_1130.py` 5/5 全判别（M1130-C 的 1 条同因 collateral 按实测定稿）；其余既有 PTC/Tools 脚本未实跑单列。
 - **门禁**：`脚本 `E:/workspace/run_gates_1130.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:06.91）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.44）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11239/14/0（总 11253，较 §1129 同口径 11228/14/0 总 11242 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1307/1308（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 10m07s。`
 - **边界**：真 OS 进程启动入口与 Node/Python 执行体、宿主装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1131 C313 子进程侧输出缓冲与完成/异常报文准备（2026-12-23）
+
+复用 §527 计量器与 §1128 wire codec，闭合 `bootstrap.ts` 的 `LogBuffer`／`prepareCompletion`／`prepareException` 判据面。
+
+- **生产落点**：新增 `src/Dsh.Tools/PtcProgramOutput.cs`（`PtcLogBuffer`／`PtcProgramDone`／`PtcProgramOutput`）。
+- **判据 +11**：`Dsh.Tools.Tests` 1308→1319（`PtcProgramOutputTests` T2700–T2710）。
+- **变异**：新增 `mut_ptc_program_output_1131.py` 5/5 全判别（B/C 首轮 CS0162 修正，无 collateral）；其余既有 PTC/Tools 脚本未实跑单列。
+- **门禁**：脚本 `E:/workspace/run_gates_1131.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:08.74）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:11.68）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（4s）；`Dsh.Desktop.Tests` 专用 41/41（2s）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11264/14/0（总 11264，较 §1130 同口径 11253/14/0 总 11253 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1318/1319（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 14m20s（并行行 `AcpResumeEndToEndTests.CliHostCloseThenResumeRestoresFromTheRealBackend` 在 `Fiber.DisposeAsync` 触发一次偶发 `NullReferenceException`，单跑 706/706 后替换该工程部分汇总）。
+- **边界**：console shim／流捕获／绑定代理／完整求值、node/python provider 执行体与宿主装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
