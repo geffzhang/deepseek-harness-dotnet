@@ -13076,3 +13076,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_ptc_host_launch_1136.py` 5/5 全判别，无 collateral；其余既有 PTC/Tools 脚本未实跑单列。
 - **门禁**：脚本 `E:/workspace/run_gates_1136.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:28.30）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.52）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41（并行行只收 5 条，按同口径用专用步骤汇总替换该工程部分汇总）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11306/14/0（总 11320，较 §1135 同口径 11295/14/0 总 11309 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1374/1375（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 25m14s（非阻断网络探针拦截提示，无失败判据）。
 - **边界**：真 OS 进程句柄与控制通道、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1137 C313 宿主侧沙箱结论透传与控制通道/协议失败判据面（2026-12-24）
+
+闭合上游 `host-failures.spec.ts:267-409` 的控制 EOF／传输丢失／协议失败／帧预算／输出溢出判据，以及 `PtcRunSandbox` 的 `Enforcement`／`Denied` 透传面。
+
+- **生产落点**：`src/Dsh.Tools/PtcHostExecution.cs` 增 `PtcHostExecutionOptions.Enforcement`、`CompleteAsync` 统一 `reported` denial 归因、新增 `FailFromProcessError(Exception)` 统一进程观察与 spawn 失败归因。
+- **判据 +12**：`Dsh.Tools.Tests` 1375→1387（`PtcHostFailureTests` T2779–T2789，12 test case）。
+- **变异**：新增 `mut_ptc_host_failure_1137.py` 5/5 全判别，E 的同因 collateral T2681/T2767 按实测定稿；其余既有 PTC/Tools 脚本未实跑单列。
+- **门禁**：脚本 `E:/workspace/run_gates_1137.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:12.84）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.75）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11318/14/0（总 11332，较 §1136 同口径 11306/14/0 总 11320 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1386/1387（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 11m04s（非阻断网络探针拦截提示，无失败判据）。
+- **边界**：真 OS 进程句柄与控制通道、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。

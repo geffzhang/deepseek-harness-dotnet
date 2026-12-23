@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Dsh.Infra;
 using Dsh.Ptc.Runtime;
 using Dsh.Sandbox;
+using Dsh.Session;
 
 /// <summary>宿主侧拿到的一次真实受管子进程的接口（上游 <c>SubprocessHandle</c> 的编排面）。</summary>
 /// <remarks>
@@ -50,7 +51,8 @@ public sealed record PtcHostExecutionOptions(
     AbortSignal? Signal,
     IReadOnlyList<string>? DenialSignatures = null,
     IReadOnlyList<RunnerFailureRule>? RunnerFailureRules = null,
-    string? ConfinementRunner = null);
+    string? ConfinementRunner = null,
+    SandboxEnforcement? Enforcement = null);
 
 /// <summary>
 /// 宿主侧一次 PTC 程序运行的完整编排（上游 <c>ptc-runtime-node/src/index.ts</c> 的
@@ -103,7 +105,7 @@ public static class PtcHostExecution
         var signal = options.Signal is null ? controller.Signal : linked.Signal;
 
         var completion = new TaskCompletionSource<PtcRunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var sandbox = new PtcRunSandbox(options.Policy.Mode, false);
+        var sandbox = new PtcRunSandbox(options.Policy.Mode, false, options.Enforcement);
         var clock = delay ?? (span => Task.Delay(span));
         var yieldFrames = afterExitFrames ?? (() => Task.Run(() => { }));
         var maxMessageBytes = checked((int)options.Config.MaxMessageBytes);
@@ -135,6 +137,18 @@ public static class PtcHostExecution
 
         void ProtocolFailure(string message) =>
             Finish(new PtcRunFailure(PtcFailureKind.Protocol, message));
+
+        void FailFromProcessError(Exception error)
+        {
+            object spawnError = error is PtcRunnerSpawnException bridge ? bridge.Evidence : error;
+            var runnerFailure = options.ConfinementRunner is { Length: > 0 } runner &&
+                SandboxDiagnostics.IsRunnerSpawnFailure(spawnError, runner, options.Cwd);
+            Finish(new PtcRunFailure(
+                error is SandboxUnavailableError || runnerFailure
+                    ? PtcFailureKind.SandboxUnavailable
+                    : PtcFailureKind.WorkerExit,
+                MessageOf(error)));
+        }
 
         void ProcessFinished(int? exitCode = null)
         {
@@ -205,6 +219,14 @@ public static class PtcHostExecution
             }
 
             var report = control?.Result;
+            var reported = report?.OutputOverflow == true ? report.Failure : failure ?? report?.Failure;
+            if (options.DenialSignatures is { Count: > 0 } signatures &&
+                reported?.Message is { Length: > 0 } text &&
+                signatures.Any(signature => text.Contains(signature, StringComparison.OrdinalIgnoreCase)))
+            {
+                sandbox = sandbox with { Denied = true };
+            }
+
             PtcRunResult outcome;
             if (report?.OutputOverflow == true)
             {
@@ -212,13 +234,6 @@ public static class PtcHostExecution
             }
             else if (failure is not null)
             {
-                if (options.DenialSignatures is { Count: > 0 } signatures &&
-                    failure.Message is { Length: > 0 } text &&
-                    signatures.Any(signature => text.Contains(signature, StringComparison.OrdinalIgnoreCase)))
-                {
-                    sandbox = sandbox with { Denied = true };
-                }
-
                 outcome = new PtcRunResult(report?.Logs ?? [], Error: failure);
             }
             else if (report is not null)
@@ -318,9 +333,9 @@ public static class PtcHostExecution
                 {
                     await process.Done.ConfigureAwait(false);
                 }
-                catch
+                catch (Exception error)
                 {
-                    Finish(new PtcRunFailure(PtcFailureKind.WorkerExit, "managed process observation failed"));
+                    FailFromProcessError(error);
                     return;
                 }
 
@@ -338,14 +353,7 @@ public static class PtcHostExecution
         }
         catch (Exception error)
         {
-            object spawnError = error is PtcRunnerSpawnException bridge ? bridge.Evidence : error;
-            var runnerFailure = options.ConfinementRunner is { Length: > 0 } runner &&
-                SandboxDiagnostics.IsRunnerSpawnFailure(spawnError, runner, options.Cwd);
-            Finish(new PtcRunFailure(
-                error is SandboxUnavailableError || runnerFailure
-                    ? PtcFailureKind.SandboxUnavailable
-                    : PtcFailureKind.WorkerExit,
-                MessageOf(error)));
+            FailFromProcessError(error);
         }
 
         return await completion.Task.ConfigureAwait(false);

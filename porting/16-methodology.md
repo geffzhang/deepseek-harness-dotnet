@@ -4538,3 +4538,12 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **变异校准**：A 去掉 heapFlag 同时命中 T2769（同因 collateral）；D 首轮 `!double.IsNaN(0)` 是恒真死变异，改为 `double.IsNaN(0)` 后精确命中 T2772/T2774；C/A 偶发 `BrowserTerminalTests` 时序抖动不写入 expected。
 6. **门禁**：脚本 `E:/workspace/run_gates_1136.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:28.30）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.52）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41（并行行只收 5 条，按同口径用专用步骤汇总替换该工程部分汇总）；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11306/14/0（总 11320，较 §1135 同口径 11295/14/0 总 11309 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1374/1375（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 25m14s（非阻断网络探针拦截提示，无失败判据）。
 7. **边界与后续**：真 OS 进程句柄与控制通道、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`。
+
+### §1137 C313 宿主侧沙箱结论透传与控制通道/协议失败判据面（2026-12-24）
+
+1. **片选来源**：§1129–§1136 已闭合编排、通道、子进程握手、程序侧运行与启动装配，但 `host-failures.spec.ts:267-409` 的控制传输边界与 `PtcRunSandbox.Enforcement`／`Denied` 透传尚无判据，适合以 `PtcHostExecution` 单一编排片收口。
+2. **真实竞态驱动生产修复**：M1137-B 首轮暴露 `ObserveExitAsync` 的 `catch` 吞掉原始 `"runner connection broken"`、只留 `"managed process observation failed"`，与上游 `done.then(..., messageOf(error))` 不一致；抽出 `FailFromProcessError(Exception)` 让进程观察失败与 spawn 失败共用归因后，T2782 稳定命中。
+3. **判据失效与锚点重定位**：修复后 `OnSettled` 会把控制帧定稿失败回传给外层 `failure`，因此「去掉 `?? report?.Failure`」变成死变异；B 改为松化 `DenialSignatures` dialect 精确匹配（`|| !double.IsNaN(0)`），T2780 的 `EPERM: unrelated dialect` 反例精确变红。注意 `double.IsNaN(0)` 是恒假条件，恒真需取反。
+4. **同因 collateral 口径**：M1137-E 清空 output-limit 分支 `report.Logs` 时，额外命中 T2681 与 T2767（同因丢弃已接纳日志），按实测定稿进 expected；偶发串扰不写入 expected。
+5. **门禁**：脚本 `E:/workspace/run_gates_1137.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:12.84）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.75）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11318/14/0（总 11332，较 §1136 同口径 11306/14/0 总 11320 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1386/1387（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 11m04s（非阻断网络探针拦截提示，无失败判据）。
+6. **边界与后续**：真 OS 进程句柄与控制通道、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`。
