@@ -4577,3 +4577,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **变异校准**：M1140-A/B/C/D/E 分别命中临时内核摘除、策略变更、AssertIdle、release 弱键摘除、已关闭内核替换五个独立逻辑格，5/5 精确判别。
 6. **门禁**：脚本 `E:/workspace/run_gates_1140.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:40.84）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.31）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11353/14/0（总 11367，较 §1139 同口径 11341/14/0 总 11355 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1421/1422（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 21m25s（非阻断网络探针拦截提示，无失败判据）。
 7. **边界与后续**：持久内核进程内协议机与真 node/python provider 执行体仍未落；C313 维持 `gap`。
+
+### §1141 C313 持久内核控制帧状态机（2026-12-24）
+
+1. **片选来源**：§1140 已落 `InMemoryExecution` 外层归属者门与 `IPtcPersistentKernel` 接缝，但宿主侧持久内核的 `Kernel.receive`／`dispatch`／`evaluate`／`finish` 控制帧协议仍未落；本刀先钉住协议状态机，进程与求值器由接缝注入。
+2. **与 per-call 的两处形状差**：`ready` 握手在整个进程生命周期只做一次，之后每次求值由宿主发 `{type:'run', id, cwd, data}`，子程序以 `{id, payload}` 信封回帧；绑定调用 id 跨求值单调递增，普通完成保留进程与变量，只有终止/丢弃/无归属者才停机。
+3. **幂等停机缓存**：上游 `stop()` 用 `this.stopped` 保证空闲期重复 `fail()` 只触发一次真实停机；本仓以 `_stopTask` 缓存 `StopAsync` 接缝，失败时清槽允许重试。判据 T2825 与 `StopAsync` 接缝的调用次数对齐。
+4. **判据校准**：T2825 越序帧须在 `BeginAsync` 之后发出（上游先置 active 再等 ready）；T2828 的 `output-limit` 终端错误按上游 `output.limit(logs)` 改用统一溢出文案；T2830 的单调调用 id 判据须用错位 id；T2832 的 stderr 尾窗按上游 `start()` 语义无条件更新，空闲期只忽略 `active.admit()`。
+5. **变异校准**：M1141-A/B/C/D/E 分别命中 readiness 门、信封 id、绑定单调 id、在途调用预算、无归属者停机五个独立逻辑格；A 的 4 条红同因（readiness 门失效使 `Ready()` 帧被后续信封校验误拒），按实测定稿，5/5 精确判别。
+6. **门禁**：脚本 `E:/workspace/run_gates_1141.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:46.34）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.28）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11365/14/0（总 11379，较 §1140 同口径 11353/14/0 总 11367 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1433/1434（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 33m58s（并行行 ACP 1 条时序抖动、Desktop.Tests 与 AgentLoop.Tests 汇总不齐，均已单跑替换；非阻断网络探针拦截提示，无失败判据）。
+7. **边界与后续**：持久内核进程启动与 REPL 求值体、真 node/python provider 执行体与工厂装配仍未落；C313 维持 `gap`。

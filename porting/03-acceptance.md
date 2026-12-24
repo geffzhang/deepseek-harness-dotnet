@@ -13116,3 +13116,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_ptc_persistent_runtime_1140.py` 5/5 全判别；其余既有 PTC/Tools 脚本未实跑单列。
 - **门禁**：脚本 `E:/workspace/run_gates_1140.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:40.84）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.31）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11353/14/0（总 11367，较 §1139 同口径 11341/14/0 总 11355 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1421/1422（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 21m25s（非阻断网络探针拦截提示，无失败判据）。
 - **边界**：持久内核进程内协议机与真 provider 执行体仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1141 C313 持久内核控制帧状态机（2026-12-24）
+
+闭合上游 `persistent.ts` 中 `Kernel` 的宿主侧控制帧协议、求值结算与停机清理判据面。
+
+- **生产落点**：新增 `src/Dsh.Tools/PtcPersistentKernelControl.cs`；`PtcHostExecution.DecodeWireFrame`／`EncodeWireFrame` 改 `internal` 同层复用。
+- **判据 +12**：`Dsh.Tools.Tests` 1422→1434（`PtcPersistentKernelControlTests` T2824–T2835）。
+- **变异**：新增 `mut_ptc_persistent_kernel_control_1141.py` 5/5 全判别；其余既有 ACP/SDK/RPC/Fs/Sandbox/Tools 脚本未实跑单列。
+- **门禁**：脚本 `E:/workspace/run_gates_1141.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:46.34）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.28）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11365/14/0（总 11379，较 §1140 同口径 11353/14/0 总 11367 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1433/1434（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 33m58s（并行行 ACP 1 条时序抖动、Desktop.Tests 与 AgentLoop.Tests 汇总不齐，均已单跑替换；非阻断网络探针拦截提示，无失败判据）。
+- **边界**：持久内核进程启动与 REPL 求值体、真 provider 执行体与工厂装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。

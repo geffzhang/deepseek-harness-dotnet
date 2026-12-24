@@ -362,7 +362,7 @@ public static class PtcHostExecution
     }
 
     /// <summary>把程序侧扁平前序 wire 的 <c>done.value</c> / <c>call.args</c> 解码为宿主侧无损 JSON。</summary>
-    private static PtcJsonValue DecodeWireFrame(PtcJsonValue raw)
+    internal static PtcJsonValue DecodeWireFrame(PtcJsonValue raw)
     {
         if (raw is not PtcJsonObject obj ||
             !obj.Entries.TryGetValue("type", out var kind) ||
@@ -390,7 +390,7 @@ public static class PtcHostExecution
     }
 
     /// <summary>宿主回复里的绑定值按 wire 协议编成扁平前序 token 数组。</summary>
-    private static PtcJsonValue EncodeWireFrame(PtcJsonValue message)
+    internal static PtcJsonValue EncodeWireFrame(PtcJsonValue message)
     {
         if (message is not PtcJsonObject obj ||
             !obj.Entries.TryGetValue("type", out var kind) ||
