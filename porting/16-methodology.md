@@ -4567,3 +4567,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **变异校准**：M1139-A 首轮混入已知 `DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling` 偶发时序抖动，按纪律不写入 expected；M1139-E 初版 `var finalArgv = argv` 使 `.Count` 解析成 LINQ 方法组触发 `CS0019`，锚点改为显式 `IReadOnlyList<string>` 后精确命中 5 条 confine-argv 判据。
 6. **门禁**：脚本 `E:/workspace/run_gates_1139.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:42.42）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:16.55）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11341/14/0（总 11355，较 §1138 同口径 11330/14/0 总 11344 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1409/1410（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 11m35s（首轮因 E 盘瞬时占满中断，恢复 19G 可用后重跑 full_done，无失败判据）。
 7. **边界与后续**：真 Node/Python provider 执行体与 persistent REPL retained 状态仍未落；C313 维持 `gap`。
+
+### §1140 C313 持久内存 REPL 外层生命周期与归属者门（2026-12-24）
+
+1. **片选来源**：§1139 已闭合 per-call 真进程全链，但 `persistent-in-memory` 的 `InMemoryExecution` 外层生命周期（弱键归属者、并发/清理门、策略变更、释放、卸载）仍未落；先落外层门并留 `IPtcPersistentKernel` 接缝，再在后续刀次接进程内协议机。
+2. **弱键与跟踪集合**：`ConditionalWeakTable<object, KernelEntry>` 对应上游 `WeakMap<object, Kernel>`，避免归属者泄漏；`HashSet<KernelEntry>` 只跟踪活跃内核供卸载处置，无归属者临时内核在 `RunAsync` 的 `finally` 里摘除（与上游 `run()` 的 `kernels.delete` 同形，T2821 钉住卸载只释放保留内核）。
+3. **四道硬门**：已解析输入（策略/绝对目录/死线上限）、`AssertIdle`（并发与清理未收口）、策略三元组一致、`Closed` 替换；都不启动内核，故契约误用抛给调用方而不是变成 `PtcRunResult.Error`。
+4. **判据校准**：T2817 假内核 `OnRun` 初版对所有内核生效，导致其他归属者的运行一起阻塞挂死，改为只阻塞首个内核；T2821 初版误以为卸载会处置临时内核，核对上游 `finally` 后修正。
+5. **变异校准**：M1140-A/B/C/D/E 分别命中临时内核摘除、策略变更、AssertIdle、release 弱键摘除、已关闭内核替换五个独立逻辑格，5/5 精确判别。
+6. **门禁**：脚本 `E:/workspace/run_gates_1140.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:40.84）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.31）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11353/14/0（总 11367，较 §1139 同口径 11341/14/0 总 11355 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1421/1422（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 21m25s（非阻断网络探针拦截提示，无失败判据）。
+7. **边界与后续**：持久内核进程内协议机与真 node/python provider 执行体仍未落；C313 维持 `gap`。

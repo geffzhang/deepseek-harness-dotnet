@@ -13106,3 +13106,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_ptc_host_process_launcher_1139.py` 5/5 全判别；其余既有 PTC/Tools 脚本未实跑单列。
 - **门禁**：脚本 `E:/workspace/run_gates_1139.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:42.42）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:16.55）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11341/14/0（总 11355，较 §1138 同口径 11330/14/0 总 11344 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1409/1410（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 11m35s（首轮因 E 盘瞬时占满中断，恢复 19G 可用后重跑 full_done，无失败判据）。
 - **边界**：真 Node/Python provider 执行体与 persistent REPL retained 状态仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1140 C313 持久内存 REPL 外层生命周期与归属者门（2026-12-24）
+
+闭合上游 `persistent.ts` 的 `InMemoryExecution` 外层生命周期、状态归属者门与 `release(owner)` 判据面。
+
+- **生产落点**：新增 `src/Dsh.Tools/PtcPersistentRuntime.cs`（`IPtcPersistentKernel`／`IPtcPersistentKernelFactory`／`PtcPersistentRuntimeOptions`／`PtcPersistentRuntime`）。
+- **判据 +12**：`Dsh.Tools.Tests` 1410→1422（`PtcPersistentRuntimeTests` T2812–T2823）。
+- **变异**：新增 `mut_ptc_persistent_runtime_1140.py` 5/5 全判别；其余既有 PTC/Tools 脚本未实跑单列。
+- **门禁**：脚本 `E:/workspace/run_gates_1140.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:40.84）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.31）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11353/14/0（总 11367，较 §1139 同口径 11341/14/0 总 11355 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1421/1422（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 21m25s（非阻断网络探针拦截提示，无失败判据）。
+- **边界**：持久内核进程内协议机与真 provider 执行体仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
