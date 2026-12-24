@@ -6,10 +6,12 @@ using System.Text;
 /// <param name="MaxStderrChars">stderr 尾窗保留的字符数（上游 <c>stderr = (stderr + text).slice(-maxOutputBytes)</c>）。</param>
 /// <param name="Admit">把解码后的文本纳入外层输出账本（与 <c>log</c> 控制帧共用）。</param>
 /// <param name="OnError">原始输出流报错时的收敛回调（上游 <c>finish({kind:'worker-exit', message})</c>）。</param>
+/// <param name="AdmitStderr">stderr 解码文本的独立接纳回调；缺省与 <paramref name="Admit"/> 相同（持久内核据此让 stderr 同时更新尾窗）。</param>
 public sealed record PtcNativeOutputOptions(
     int MaxStderrChars,
     Action<string> Admit,
-    Action<Exception> OnError);
+    Action<Exception> OnError,
+    Action<string>? AdmitStderr = null);
 
 /// <summary>
 /// 宿主侧两条原生输出流的增量 UTF-8 解码、<c>end</c> flush 与错误收敛（上游
@@ -123,6 +125,8 @@ public sealed class PtcNativeOutput : IDisposable
             _stderr = combined.Length > _options.MaxStderrChars
                 ? combined[^_options.MaxStderrChars..]
                 : combined;
+            (_options.AdmitStderr ?? _options.Admit)(text);
+            return;
         }
         _options.Admit(text);
     }

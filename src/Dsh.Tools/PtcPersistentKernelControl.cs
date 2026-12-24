@@ -105,6 +105,8 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
             throw new InvalidOperationException("persistent PTC does not accept concurrent runs for one state owner");
         }
 
+        // 上游 evaluate() 每次求值开始时清空 stderr 尾窗；空闲期字节只更新尾窗不进账本。
+        _stderr = string.Empty;
         var maxOutputBytes = checked((int)_options.Config.MaxOutputBytes);
         var evaluation = new Evaluation(
             spec,
@@ -251,6 +253,20 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
         var tail = _stderr.Length > 0 ? $": {_stderr}" : string.Empty;
         Fail(new PtcRunFailure(PtcFailureKind.WorkerExit,
             $"Node process exited ({code}, signal {signal ?? "null"}){tail}; retained variables were cleared"));
+    }
+
+    /// <summary>启动、原生流或 runner 失败：按上游 <c>fail(kind, message)</c> 语义补清理声明并收口。</summary>
+    public void WorkerFailure(PtcFailureKind kind, string message) =>
+        Fail(new PtcRunFailure(kind, $"{message}; retained variables were cleared"));
+
+    /// <summary>卸载时中止在飞求值（上游 <c>dispose()</c> 的 <c>active?.finish(abort)</c>）。</summary>
+    public void DisposeActive()
+    {
+        if (_active is { } evaluation)
+        {
+            Finish(evaluation, new PtcRunFailure(PtcFailureKind.Abort,
+                "PTC environment disposed; retained variables were cleared"), null, discard: true);
+        }
     }
 
     private void Dispatch(Evaluation evaluation)

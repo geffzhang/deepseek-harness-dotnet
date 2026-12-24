@@ -106,6 +106,35 @@ public sealed class PtcPersistentRuntime : PtcRuntime
             "Persistent PTC environments");
     }
 
+    /// <summary>上层宿主装配入口：把默认真进程内核工厂接到持久运行时前门。</summary>
+    public static PtcPersistentRuntime CreateHosted(
+        Context ctx,
+        PtcHostRuntimeOptions host,
+        IPtcPolicyProcesses processes,
+        string defaultWorkspaceRoot,
+        PtcNodeConfig? config = null,
+        Dsh.Session.SandboxMode defaultSandboxMode = Dsh.Session.SandboxMode.DangerFullAccess,
+        Func<string, string>? stripProgram = null,
+        Func<PtcOsProcessOptions, IPtcHostProcess>? spawn = null)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(processes);
+        ArgumentException.ThrowIfNullOrEmpty(defaultWorkspaceRoot);
+        var resolved = PtcLaunch.ResolveLaunch(host.Launch, host.IsPackaged, host.HostExecutable);
+        var validated = PtcLaunch.ValidateConfig((config ?? new PtcNodeConfig()) with
+        {
+            ExecutionMode = PtcExecutionMode.PersistentInMemory,
+            Launch = resolved,
+        });
+        return new PtcPersistentRuntime(ctx, new PtcPersistentRuntimeOptions(
+            validated,
+            defaultSandboxMode,
+            defaultWorkspaceRoot,
+            processes,
+            new PtcPersistentKernelFactory(new PtcPersistentKernelHostOptions(host, validated, spawn)),
+            stripProgram));
+    }
+
     public override string Language => "typescript";
 
     public override string Isolation => "process";

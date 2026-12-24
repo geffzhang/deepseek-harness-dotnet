@@ -36,6 +36,7 @@ public sealed record PtcHostLaunchSpec(
 /// <param name="ResolveExecutable">在执行世界解析可执行名的接缝（上游 <c>ctx.subprocess.resolveExecutable</c>）。</param>
 /// <param name="Confine">受限模式所需的沙箱 wrap 接缝（上游 <c>ctx.sandbox.confine</c>）。</param>
 /// <param name="AmbientEnvironment">宿主环境；缺席时视为空表。</param>
+/// <param name="Persistent">选择内存 REPL 引导而非一次性求值引导。</param>
 public sealed record PtcHostLaunchOptions(
     PtcLaunchConfig? Launch,
     bool IsPackaged,
@@ -45,7 +46,8 @@ public sealed record PtcHostLaunchOptions(
     string Cwd,
     Func<string, CancellationToken, Task<string>> ResolveExecutable,
     Func<IReadOnlyList<string>, SandboxExecutionPolicy, CancellationToken, Task<PtcConfinedArgv>>? Confine = null,
-    IReadOnlyDictionary<string, string?>? AmbientEnvironment = null);
+    IReadOnlyDictionary<string, string?>? AmbientEnvironment = null,
+    bool Persistent = false);
 
 /// <summary>
 /// 宿主侧 PTC 程序的启动装配：可执行解析、参数序列、沙箱 confine 与环境清洗
@@ -137,7 +139,7 @@ public static class PtcHostLaunch
         var heapFlag = $"--max-old-space-size={config.MaxOldGenerationSizeMb}";
         var arguments = new List<string>();
         if (!packaged) arguments.Add(heapFlag);
-        arguments.AddRange(PtcLaunch.BootstrapArgs(options.Fs, launch, checked((int)config.MaxMessageBytes)));
+        arguments.AddRange(PtcLaunch.BootstrapArgs(options.Fs, launch, checked((int)config.MaxMessageBytes), options.Persistent));
         var argv = new[] { executable }.Concat(arguments).ToArray();
 
         PtcConfinedArgv? confined = null;

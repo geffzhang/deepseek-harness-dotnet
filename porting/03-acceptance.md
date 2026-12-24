@@ -13126,3 +13126,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_ptc_persistent_kernel_control_1141.py` 5/5 全判别；其余既有 ACP/SDK/RPC/Fs/Sandbox/Tools 脚本未实跑单列。
 - **门禁**：脚本 `E:/workspace/run_gates_1141.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:46.34）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.28）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11365/14/0（总 11379，较 §1140 同口径 11353/14/0 总 11367 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1433/1434（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 33m58s（并行行 ACP 1 条时序抖动、Desktop.Tests 与 AgentLoop.Tests 汇总不齐，均已单跑替换；非阻断网络探针拦截提示，无失败判据）。
 - **边界**：持久内核进程启动与 REPL 求值体、真 provider 执行体与工厂装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1142 C313 持久内核真进程装配（2026-12-24）
+
+闭合上游 `persistent.ts` 中 `Kernel` 从启动真子进程、跨求值保留状态到停机清理的宿主侧判据面。
+
+- **生产落点**：新增 `src/Dsh.Tools/PtcPersistentKernelHost.cs`（`PtcPersistentKernelHostOptions`／`PtcPersistentKernelFactory`／`PtcPersistentKernelHost`）与 `PtcPersistentRuntime.CreateHosted(...)`；`PtcHostLaunchOptions.Persistent`、`PtcNativeOutputOptions.AdmitStderr`、`PtcPersistentKernelControl.WorkerFailure`／`DisposeActive` 配套接线。
+- **判据 +13**：`Dsh.Tools.Tests` 1434→1447（`PtcPersistentKernelHostTests` T2836–T2848）。
+- **变异**：新增 `mut_ptc_persistent_kernel_host_1142.py` 5/5 全判别；其余既有 ACP/SDK/RPC/Fs/Sandbox/Tools 脚本未实跑单列。
+- **门禁**：脚本 `E:/workspace/run_gates_1142.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:27.47）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.98）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11378/14/0（总 11392，较 §1141 同口径 11365/14/0 总 11379 +13，等于本刀新判据 13 条，无回归）；关键工程 `Dsh.Tools.Tests` 1446/1447（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 15m57s（并行行 `Dsh.Infra.Tests` 1 条 `T502AcceptAllSettlesEveryCallbackAndRethrowsSingleFailure` 时序抖动，单跑 1239/1239 替换；非阻断网络探针拦截提示，无失败判据）。
+- **边界**：持久 REPL 的真实 Node 求值体、真 node/python provider 执行体仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。

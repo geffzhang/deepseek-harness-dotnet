@@ -106,6 +106,168 @@ string FrameType(JsonNode? node) =>
         ? kind
         : string.Empty;
 
+if (Get("persistent") == "1")
+{
+    // 持久 REPL 夹具（§1142）：发一次 ready，循环收 {type:'run', id, cwd, data} 并以
+    // {id, payload} 信封回帧；state 跨求值保留，验证同一内核进程的持久性。
+    var state = new Dictionary<string, string>(StringComparer.Ordinal);
+    long nextCall = 1;
+    var lastReply = "no-reply";
+    var idleWritten = false;
+
+    void SendEnvelope(long id, string payloadJson)
+    {
+        SendJson($"{{\"id\":{id},\"payload\":{payloadJson}}}");
+    }
+
+    if (Get("no-ready") != "1")
+    {
+        SendJson("{\"type\":\"ready\"}");
+    }
+
+    while (ReadFrame() is { } frame)
+    {
+        if (FrameType(frame) != "run")
+        {
+            continue;
+        }
+
+        var runId = frame["id"]!.GetValue<long>();
+        var program = frame["data"]!["code"]!.GetValue<string>();
+        var doneSent = false;
+        var result = "ok";
+        string? errorKind = null;
+        string? errorMessage = null;
+        int? lateExit = null;
+        var lateExitMs = 0;
+
+        foreach (var part in program.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var colon = part.IndexOf(':');
+            var verb = colon < 0 ? part : part[..colon];
+            var arg = colon < 0 ? string.Empty : part[(colon + 1)..];
+            switch (verb)
+            {
+                case "log":
+                    SendEnvelope(runId, $"{{\"type\":\"log\",\"text\":{JsonValue(arg)}}}");
+                    break;
+                case "set":
+                {
+                    var eq = arg.IndexOf('=');
+                    state[arg[..eq]] = arg[(eq + 1)..];
+                    break;
+                }
+                case "get":
+                    result = state.TryGetValue(arg, out var found) ? found : "absent";
+                    break;
+                case "value":
+                    result = arg;
+                    break;
+                case "error":
+                {
+                    var second = arg.IndexOf(':');
+                    errorKind = second < 0 ? arg : arg[..second];
+                    errorMessage = second < 0 ? arg : arg[(second + 1)..];
+                    break;
+                }
+                case "call":
+                {
+                    var pieces = arg.Split(':', 3);
+                    var global = pieces[0];
+                    var name = pieces[1];
+                    var callArg = pieces.Length > 2 ? pieces[2] : string.Empty;
+                    SendEnvelope(runId,
+                        $"{{\"type\":\"call\",\"id\":{nextCall},\"global\":{JsonValue(global)},\"name\":{JsonValue(name)},\"args\":{Wire(new PtcJsonString(callArg))}}}");
+                    nextCall++;
+                    while (ReadFrame() is { } replyFrame)
+                    {
+                        if (FrameType(replyFrame) != "reply")
+                        {
+                            continue;
+                        }
+
+                        lastReply = replyFrame.ToJsonString();
+                        break;
+                    }
+
+                    result = lastReply;
+                    break;
+                }
+                case "raw":
+                    Console.Out.Write(arg);
+                    Console.Out.Flush();
+                    break;
+                case "rawe":
+                    Console.Error.Write(arg);
+                    Console.Error.Flush();
+                    break;
+                case "sleep":
+                    Thread.Sleep(int.Parse(arg));
+                    break;
+                case "late-exit":
+                {
+                    var pieces = arg.Split(':', 2);
+                    lateExit = int.Parse(pieces[0]);
+                    lateExitMs = pieces.Length > 1 ? int.Parse(pieces[1]) : 0;
+                    break;
+                }
+                case "exit":
+                    Console.Out.Flush();
+                    return int.Parse(arg);
+                case "overflow":
+                    SendEnvelope(runId, "{\"type\":\"output-limit\"}");
+                    doneSent = true;
+                    break;
+                case "badframe":
+                    SendEnvelope(runId + 99, "{\"type\":\"log\",\"text\":\"stray\"}");
+                    break;
+                case "nodone":
+                    doneSent = true;
+                    break;
+            }
+
+            if (doneSent)
+            {
+                break;
+            }
+        }
+
+        if (!doneSent)
+        {
+            if (errorKind is not null)
+            {
+                SendEnvelope(runId,
+                    $"{{\"type\":\"done\",\"error\":{{\"kind\":{JsonValue(errorKind)},\"message\":{JsonValue(errorMessage ?? errorKind)}}}}}");
+            }
+            else
+            {
+                SendEnvelope(runId, $"{{\"type\":\"done\",\"value\":{Wire(new PtcJsonString(result))}}}");
+            }
+
+            if (!idleWritten && Get("idle-write") is { Length: > 0 } idle)
+            {
+                idleWritten = true;
+                Thread.Sleep(int.Parse(Get("idle-delay") ?? "180"));
+                Console.Out.Write(idle);
+                Console.Out.Flush();
+            }
+        }
+
+        if (lateExit is { } exitWith)
+        {
+            if (lateExitMs > 0)
+            {
+                Thread.Sleep(lateExitMs);
+            }
+
+            Console.Out.Flush();
+            return exitWith;
+        }
+    }
+
+    return exitCode;
+}
+
 if (Get("exit-before-ready") == "1")
 {
     if (int.TryParse(Get("hold-ms"), out var holdEarly) && holdEarly > 0)

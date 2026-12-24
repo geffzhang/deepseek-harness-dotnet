@@ -4587,3 +4587,14 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **变异校准**：M1141-A/B/C/D/E 分别命中 readiness 门、信封 id、绑定单调 id、在途调用预算、无归属者停机五个独立逻辑格；A 的 4 条红同因（readiness 门失效使 `Ready()` 帧被后续信封校验误拒），按实测定稿，5/5 精确判别。
 6. **门禁**：脚本 `E:/workspace/run_gates_1141.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:46.34）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:26.28）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11365/14/0（总 11379，较 §1140 同口径 11353/14/0 总 11367 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1433/1434（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 33m58s（并行行 ACP 1 条时序抖动、Desktop.Tests 与 AgentLoop.Tests 汇总不齐，均已单跑替换；非阻断网络探针拦截提示，无失败判据）。
 7. **边界与后续**：持久内核进程启动与 REPL 求值体、真 node/python provider 执行体与工厂装配仍未落；C313 维持 `gap`。
+
+### §1142 C313 持久内核真进程装配（2026-12-24）
+
+1. **片选来源**：§1141 已落宿主侧持久控制帧状态机，但真正启动子进程、挂接双路管道、观察退出与上层宿主装配入口仍是空白；上游 `persistent.ts` 的 `Kernel.start`／`stop`／`dispose` 正是把控制机接到真进程的最后一段宿主侧接线，适合独立成片。
+2. **强制持久引导**：`CreateHosted` 把配置的 `ExecutionMode` 强制为 `PersistentInMemory` 后再校验，`PtcHostLaunchOptions.Persistent` 透传到 `PtcLaunch.BootstrapArgs` 选择持久引导；embedded 配置在 `PtcLaunch.ResolveLaunch` 处即被拒绝，不会退化为一次性进程（T2846）。
+3. **stderr 双职责拆分**：上游对 stderr 同时做 `this.stderr` 尾窗更新与 `this.active?.admit(text)`；本仓给 `PtcNativeOutput` 增 `AdmitStderr` 独立回调接到 `control.Admit(text, trackStderr: true)`，空闲期只刷尾窗不进账本（T2840）。
+4. **让路接缝**：上游 `setImmediate` 用于原生输出与终帧、退出通知的先后对齐；本仓以 `AfterExitFrames`／`Delay` 可注入接缝表达，判据可给确定窗口而不依赖真实事件循环时序。
+5. **停机收口语义**：`StopAsync` 缓存停机任务、`StopCoreAsync` 失败时清槽允许重试，成功后注销策略登记并清 `cleanupPending`；`DisposeActive` 对在飞求值发 `abort` 并标记丢弃（T2845）。
+6. **变异校准**：M1142-A/B/C/D/E 分别命中沙箱证据透传、原生输出入账、退出码诊断、策略注销、启动期沙箱归因五个独立逻辑格；A 首轮全量运行夹带一条 `BrowserTerminalTests` 偶发抖动（同因 collateral 未写入 expected），单跑与二次全量均精确命中 T2836。
+7. **门禁**：脚本 `E:/workspace/run_gates_1142.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:27.47）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.98）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11378/14/0（总 11392，较 §1141 同口径 11365/14/0 总 11379 +13，等于本刀新判据 13 条，无回归）；关键工程 `Dsh.Tools.Tests` 1446/1447（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 15m57s（并行行 `Dsh.Infra.Tests` 1 条 `T502AcceptAllSettlesEveryCallbackAndRethrowsSingleFailure` 时序抖动，单跑 1239/1239 替换；非阻断网络探针拦截提示，无失败判据）。
+8. **边界与后续**：持久 REPL 的真实 Node 求值体（`persistent-process.ts`／`persistent-process-entry.ts`）与真 node/python provider 执行体仍未落；C313 维持 `gap`。
