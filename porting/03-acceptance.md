@@ -13136,3 +13136,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_ptc_persistent_kernel_host_1142.py` 5/5 全判别；其余既有 ACP/SDK/RPC/Fs/Sandbox/Tools 脚本未实跑单列。
 - **门禁**：脚本 `E:/workspace/run_gates_1142.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:27.47）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.98）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11378/14/0（总 11392，较 §1141 同口径 11365/14/0 总 11379 +13，等于本刀新判据 13 条，无回归）；关键工程 `Dsh.Tools.Tests` 1446/1447（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 15m57s（并行行 `Dsh.Infra.Tests` 1 条 `T502AcceptAllSettlesEveryCallbackAndRethrowsSingleFailure` 时序抖动，单跑 1239/1239 替换；非阻断网络探针拦截提示，无失败判据）。
 - **边界**：持久 REPL 的真实 Node 求值体、真 node/python provider 执行体仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1143 C313 持久 REPL 子进程服务（2026-12-24）
+
+闭合上游 `persistent-process.ts` 中 `runPersistentMain` 的子进程侧持久 REPL 控制、输出归属与收口判据面，并修正持久引导资产映射遗漏。
+
+- **生产落点**：新增 `src/Dsh.Tools/PtcPersistentProcess.cs`（`PtcPersistentProcessState`／`PtcPersistentEvaluationContext`／`IPtcPersistentReplEvaluator`／`PtcPersistentProcess.RunPersistentMainAsync`）；`PtcProgramConsole`／`PtcProgramCapture` 增 `Action<string>` 汇入口重载；`PtcLaunch` 的 `ScriptBootstrapArgs` 在未指定 `bootstrapPath` 的持久模式下改映射 `ptc-runtime-node/persistent-process.js`。
+- **判据 +16**：`Dsh.Tools.Tests` 1447→1463（`PtcPersistentProcessTests` T2849–T2861 15 case + `PtcLaunchTests` T2862）。
+- **变异**：新增 `mut_ptc_persistent_process_1143.py` 6/6 全判别；其余既有 ACP/SDK/RPC/Fs/Sandbox/Tools 脚本未实跑单列。
+- **门禁**：脚本 `E:/workspace/run_gates_1143.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:04:13.73）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:25.14）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11394/14/0（总 11408，较 §1142 同口径 11378/14/0 总 11392 +16，等于本刀新判据 16 个 test case，无回归，并行行 0 失败无需替换）；关键工程 `Dsh.Tools.Tests` 1462/1463（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 19m39s（非阻断网络探针拦截提示，无失败判据）。
+- **边界**：真实 Node `repl` 求值体与 TS 剥离、已构建 `persistent-process.js` 真执行体与真 provider 装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。

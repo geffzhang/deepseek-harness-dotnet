@@ -41,12 +41,19 @@ public sealed class PtcProgramConsole
     private const int MaxStringLength = 10_000;
     private const int MaxArrayLength = 100;
     private const int MaxDepth = 4;
-    private readonly PtcLogBuffer _logs;
+    private readonly Action<string> _push;
 
     public PtcProgramConsole(PtcLogBuffer logs)
     {
         ArgumentNullException.ThrowIfNull(logs);
-        _logs = logs;
+        _push = logs.Push;
+    }
+
+    /// <summary>按自定义文本汇入口构造 console（持久 REPL 据此把输出路由到当前活跃求值）。</summary>
+    public PtcProgramConsole(Action<string> push)
+    {
+        ArgumentNullException.ThrowIfNull(push);
+        _push = push;
     }
 
     public void Log(params object?[] args) => Write(args);
@@ -55,7 +62,7 @@ public sealed class PtcProgramConsole
     public void Error(params object?[] args) => Write(args);
     public void Debug(params object?[] args) => Write(args);
 
-    private void Write(object?[] args) => _logs.Push(string.Join(' ', args.Select(RenderArg)));
+    private void Write(object?[] args) => _push(string.Join(' ', args.Select(RenderArg)));
 
     private static string RenderArg(object? value, int depth = 0) => value switch
     {
@@ -87,11 +94,18 @@ public static class PtcProgramCapture
     public static IDisposable CaptureStreamWrites(PtcLogBuffer logs, PtcProgramStream stream)
     {
         ArgumentNullException.ThrowIfNull(logs);
+        return CaptureStreamWrites(logs.Push, stream);
+    }
+
+    /// <summary>把流写入交给自定义文本汇入口（持久 REPL 的汇入口只把文本推给当前活跃求值）。</summary>
+    public static IDisposable CaptureStreamWrites(Action<string> sink, PtcProgramStream stream)
+    {
+        ArgumentNullException.ThrowIfNull(sink);
         ArgumentNullException.ThrowIfNull(stream);
         var original = stream.CurrentWriter;
         stream.Patch((text, callback) =>
         {
-            logs.Push(text);
+            sink(text);
             if (callback is not null) _ = Task.Run(callback);
             return true;
         });

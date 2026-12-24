@@ -126,7 +126,7 @@ public static class PtcLaunch
             PtcLaunchConfig.Embedded => persistent
                 ? throw new InvalidOperationException("Persistent PTC requires a node-script launch")
                 : [limit],
-            PtcLaunchConfig.NodeScript nodeScript => ScriptBootstrapArgs(fs, nodeScript.BootstrapPath, limit),
+            PtcLaunchConfig.NodeScript nodeScript => ScriptBootstrapArgs(fs, nodeScript.BootstrapPath, limit, persistent),
             _ => throw new ArgumentOutOfRangeException(nameof(config)),
         };
     }
@@ -134,10 +134,11 @@ public static class PtcLaunch
     private static IReadOnlyList<string> ScriptBootstrapArgs(
         IProcessPathMapper fs,
         string? bootstrapPath,
-        string limit)
+        string limit,
+        bool persistent)
     {
         if (bootstrapPath is not null) return [bootstrapPath, limit];
-        const string hostBootstrap = "ptc-runtime-node/process.js";
+        var hostBootstrap = persistent ? "ptc-runtime-node/persistent-process.js" : "ptc-runtime-node/process.js";
         var mapped = fs.ProcessPathFromHostPath(hostBootstrap)
             ?? throw new InvalidOperationException(
                 $"PTC runtime bootstrap is unavailable in the subprocess execution world: {hostBootstrap}");

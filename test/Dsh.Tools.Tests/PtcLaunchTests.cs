@@ -71,6 +71,28 @@ public sealed class PtcLaunchTests
     }
 
     [Fact]
+    public void T2862MapsPersistentProcessBootstrapWhenBootstrapPathOmitted()
+    {
+        var mappedPaths = new List<string>();
+        var mapper = new DelegateMapper(host =>
+        {
+            mappedPaths.Add(host);
+            return "/exec-world/" + host;
+        });
+        var launch = new PtcLaunchConfig.NodeScript("/remote/node", null);
+
+        Assert.Equal(
+            ["/exec-world/ptc-runtime-node/persistent-process.js", "2048"],
+            PtcLaunch.BootstrapArgs(mapper, launch, 2048, persistent: true));
+        Assert.Equal(
+            ["/exec-world/ptc-runtime-node/process.js", "2048"],
+            PtcLaunch.BootstrapArgs(mapper, launch, 2048));
+        Assert.Equal(
+            ["ptc-runtime-node/persistent-process.js", "ptc-runtime-node/process.js"],
+            mappedPaths);
+    }
+
+    [Fact]
     public void T2648RejectsEmptyExecutableForBothLaunchKinds()
     {
         var node = Assert.Throws<ArgumentException>(() =>
