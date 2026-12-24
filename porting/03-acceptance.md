@@ -13086,3 +13086,13 @@ B 等前置载体 7 条（wire 类型／包加载器／SDK 服务层／provider 
 - **变异**：新增 `mut_ptc_host_failure_1137.py` 5/5 全判别，E 的同因 collateral T2681/T2767 按实测定稿；其余既有 PTC/Tools 脚本未实跑单列。
 - **门禁**：脚本 `E:/workspace/run_gates_1137.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:12.84）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.75）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11318/14/0（总 11332，较 §1136 同口径 11306/14/0 总 11320 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1386/1387（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 11m04s（非阻断网络探针拦截提示，无失败判据）。
 - **边界**：真 OS 进程句柄与控制通道、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。
+
+## §1138 C313 真 OS 进程句柄与继承控制通道（2026-12-24）
+
+闭合上游 `subprocess-local` 的 `control: 'pipe'`／`SubprocessHandle` 与 `ptc-runtime-node` 的真进程握手/拆卸判据面。
+
+- **生产落点**：新增 `src/Dsh.Tools/PtcOsControlChannel.cs`、`src/Dsh.Tools/PtcOsProcess.cs`；`src/Dsh.Tools/PtcHostExecution.cs` 控制失败先经 `PtcHostControl.ChannelFailure` 定稿保留日志。新增 `test/Dsh.TestSupport.PtcChild/` 辅助子进程工程（`Dsh.slnx` 中 `IsTestProject=false`，无汇总行）。
+- **判据 +12**：`Dsh.Tools.Tests` 1387→1399（`PtcOsProcessTests` T2790–T2800，T2795 两例 Theory）。
+- **变异**：新增 `mut_ptc_os_process_1138.py` 5/5 全判别，C 的同因 collateral 按实测定稿；其余既有 PTC/Tools 脚本未实跑单列。
+- **门禁**：脚本 `E:/workspace/run_gates_1138.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:30.73）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.65）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（并行行 T2398 时序抖动，按同口径用专用步骤汇总替换该工程部分汇总）；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11330/14/0（总 11344，较 §1137 同口径 11318/14/0 总 11332 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1398/1399（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 21m32s（非阻断网络探针拦截提示，无失败判据）。
+- **边界**：真 Node/Python provider 执行体与上层宿主装配仍未落；C313 维持 `gap`，复核追加 C313 行，不新增差异号。

@@ -293,6 +293,8 @@ public static class PtcHostExecution
                 (raw, bytes) => controllerForChannel.HandleFrame(DecodeWireFrame(raw), bytes),
                 (error, kind) =>
                 {
+                    // 先让状态机定稿并保留已接纳日志（上游 finish() 独立持有 logs）。
+                    controllerForChannel.ChannelFailure(error, kind);
                     if (kind == JsonChannelFailureKind.Protocol)
                     {
                         ProtocolFailure(error.Message);

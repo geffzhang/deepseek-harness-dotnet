@@ -4547,3 +4547,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 4. **同因 collateral 口径**：M1137-E 清空 output-limit 分支 `report.Logs` 时，额外命中 T2681 与 T2767（同因丢弃已接纳日志），按实测定稿进 expected；偶发串扰不写入 expected。
 5. **门禁**：脚本 `E:/workspace/run_gates_1137.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:12.84）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.75）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 78 行中 74 行有汇总（4 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11318/14/0（总 11332，较 §1136 同口径 11306/14/0 总 11320 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1386/1387（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 11m04s（非阻断网络探针拦截提示，无失败判据）。
 6. **边界与后续**：真 OS 进程句柄与控制通道、Node/Python 执行体与宿主装配仍未落；C313 维持 `gap`。
+
+### §1138 C313 真 OS 进程句柄与继承控制通道（2026-12-24）
+
+1. **片选来源**：§1129–§1137 的 `IPtcHostProcess` 全由测试替身驱动；上游 `subprocess-local` 的 `control: 'pipe'` 与 `SubprocessHandle` 是真进程接线最后一块底座，适合作为独立片闭合。
+2. **形状差与双管道**：上游用单个 fd 7 `overlapped` 管做全双工控制；.NET `AnonymousPipeServerStream` 单向，故用两条 `HandleInheritability.Inheritable` 匿名管道经私有 env 传句柄（子进程 `PtcOsControlChannel.OpenInherited` 消费标记并打开）。stdout/stderr 走独立重定向管，原生输出不污染帧流。测试夹具直接跑产品通道与 `PtcJsonWireCodec`，不另造一套私有协议。
+3. **三个真进程竞态（均判据驱动）**：① 父进程若紧跟 `Process.Start` 就 `DisposeLocalCopyOfClientHandle`，子进程尚未打开句柄时 `ReadAsync` 立即 EOF——改为首帧到达或 `OnExited` 时才释放副本；② 泵在构造函数启动会在 `JsonChannel` 挂监听前丢帧——改为 `Attach`／`StdoutData` 订阅或 `Resume()` 时启动（对齐 Node paused 流）；③ `Done` 先于控制帧泵结算会把正常 `done` 误判为 `worker-exit (0)`——改为等待控制/输出泵收敛后再发布退出通知（2s 有界防孙进程挂管）。
+4. **日志保留**：`PtcHostExecution` 控制失败回调此前绕过 `PtcHostControl.ChannelFailure`，导致控制 EOF 时 `Result == null` 丢掉已接纳日志；改为先让状态机定稿，再走编排结算（上游 `finish()` 独立持有 `logs`）。
+5. **变异校准**：C 写错私有标记命中 8 条真进程判据（同因 collateral）；D 初版彻底禁用 `Terminate` 导致测试挂死，改为原生输出不上抛后精确命中 T2793/T2794/T2798。
+6. **门禁**：脚本 `E:/workspace/run_gates_1138.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:30.73）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.65）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（并行行 T2398 时序抖动，按同口径用专用步骤汇总替换该工程部分汇总）；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11330/14/0（总 11344，较 §1137 同口径 11318/14/0 总 11332 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1398/1399（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 21m32s（非阻断网络探针拦截提示，无失败判据）。
+7. **边界与后续**：真 Node/Python provider 执行体与上层装配仍未落；C313 维持 `gap`。

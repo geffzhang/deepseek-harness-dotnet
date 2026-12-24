@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    真 OS 进程 PTC 子进程夹具（§1138）。跑产品自己的 PtcOsControlChannel /
+    PtcJsonWireCodec / PtcJsonValueBytes，经继承控制管道与宿主完成 ready→boot→
+    log/call→done 握手；与 LeaseHolder 一样只被测试按路径拉起，不是测试工程、无汇总行。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>false</IsTestProject>
+    <RootNamespace>Dsh.TestSupport.PtcChild</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Tools\Dsh.Tools.csproj" />
+  </ItemGroup>
+
+</Project>
