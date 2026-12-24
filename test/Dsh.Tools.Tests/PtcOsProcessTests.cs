@@ -190,7 +190,7 @@ public sealed class PtcOsProcessTests
         Assert.Equal("from-launch-spec", result.Value?.GetValue<string>());
     }
 
-    private static string ChildExecutable
+    internal static string ChildExecutable
     {
         get
         {

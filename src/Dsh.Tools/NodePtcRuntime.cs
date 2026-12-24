@@ -108,6 +108,30 @@ public sealed class NodePtcRuntime : PtcRuntime
             "Node ptc-runtime cleanup");
     }
 
+    /// <summary>上层宿主装配入口：把 <see cref="PtcHostProcessLauncher"/> 接到本运行时前门。</summary>
+    public static NodePtcRuntime CreateHosted(
+        Context ctx,
+        PtcHostRuntimeOptions host,
+        IPtcPolicyProcesses processes,
+        string defaultWorkspaceRoot,
+        PtcNodeConfig? config = null,
+        Dsh.Session.SandboxMode defaultSandboxMode = Dsh.Session.SandboxMode.DangerFullAccess,
+        Func<string, string>? stripProgram = null)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(processes);
+        ArgumentException.ThrowIfNullOrEmpty(defaultWorkspaceRoot);
+        var resolved = PtcLaunch.ResolveLaunch(host.Launch, host.IsPackaged, host.HostExecutable);
+        return new NodePtcRuntime(ctx, new NodePtcRuntimeOptions(
+            PtcLaunch.ValidateConfig(config ?? new PtcNodeConfig()),
+            resolved,
+            defaultSandboxMode,
+            defaultWorkspaceRoot,
+            processes,
+            new PtcHostProcessLauncher(host),
+            stripProgram));
+    }
+
     public override string Language => "typescript";
 
     public override string Isolation => "process";

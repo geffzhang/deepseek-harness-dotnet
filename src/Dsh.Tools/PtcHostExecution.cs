@@ -410,7 +410,7 @@ public static class PtcHostExecution
     private static JsonNode? ReportValue(PtcHostControlResult report) =>
         report.Value is { } value ? JsonNode.Parse(PtcJsonValueBytes.Serialize(value)) : null;
 
-    private static string MessageOf(object? error) => error switch
+    internal static string MessageOf(object? error) => error switch
     {
         null => "unknown error",
         Exception exception => exception.Message,

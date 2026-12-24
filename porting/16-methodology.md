@@ -4557,3 +4557,13 @@ AOT 兼容工程里生成 wire 描述字符串别用 `JsonSerializer.Serialize<T
 5. **变异校准**：C 写错私有标记命中 8 条真进程判据（同因 collateral）；D 初版彻底禁用 `Terminate` 导致测试挂死，改为原生输出不上抛后精确命中 T2793/T2794/T2798。
 6. **门禁**：脚本 `E:/workspace/run_gates_1138.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:30.73）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:12.65）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113（并行行 T2398 时序抖动，按同口径用专用步骤汇总替换该工程部分汇总）；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11330/14/0（总 11344，较 §1137 同口径 11318/14/0 总 11332 +12，等于本刀新判据 12 条，无回归）；关键工程 `Dsh.Tools.Tests` 1398/1399（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 21m32s（非阻断网络探针拦截提示，无失败判据）。
 7. **边界与后续**：真 Node/Python provider 执行体与上层装配仍未落；C313 维持 `gap`。
+
+### §1139 C313 上层宿主装配（2026-12-24）
+
+1. **片选来源**：§1129–§1138 已分别闭合宿主编排、前门、子进程输出与真 OS 进程，但 `NodePtcRuntime` 的执行接缝此前仍是注入式替身；本刀把 `PtcHostLaunch → PtcOsProcess → PtcHostExecution` 装成 `IPtcProgramExecutor`，落上游 `NodePtcRuntime.execute` 的完整前门。
+2. **confined argv 替换（判据抓出）**：§1136 只把 `confined.Argv[0]` 当 `ConfinementRunner` 归因证据，`spec.Argv` 仍用未 confine 的 argv；真子进程判据 T2802/T2806–T2809 立即暴露。修正为 `IReadOnlyList<string> finalArgv = confined?.Argv ?? argv`，与实际启动 argv 逐格同形。
+3. **启动期取消结算**：`PtcHostLaunch.ResolveAsync` 在预中止信号下抛 `OperationCanceledException`，此前 `try` 只覆盖 `PtcHostExecution.RunAsync`；把 `ResolveAsync` 一并纳入 `try`，并在 `catch (OperationCanceledException) when (token.IsCancellationRequested)` 中返回 `Abort` 结果，避免取消异常穿透 `NodePtcRuntime.RunAsync`。
+4. **测试夹具口径**：`DangerFullAccess` 不调 confine，连续运行判据须两次都走受限模式才能经 confine 注入不同子进程参数；辅助子进程夹具的 `--env-keys` 直接读真实环境变量，钉住清洗后的 `null`（不继承）语义。
+5. **变异校准**：M1139-A 首轮混入已知 `DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling` 偶发时序抖动，按纪律不写入 expected；M1139-E 初版 `var finalArgv = argv` 使 `.Count` 解析成 LINQ 方法组触发 `CS0019`，锚点改为显式 `IReadOnlyList<string>` 后精确命中 5 条 confine-argv 判据。
+6. **门禁**：脚本 `E:/workspace/run_gates_1139.sh`（并行版）输出 `full_done`——restore 三处 exit 0；`Dsh.slnx` clean+build 0 警告 0 错误（00:03:42.42）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（00:00:16.55）；`Dsh.Desktop.Host.Tests` 专用步骤 113/113；`Dsh.Desktop.Tests` 专用 41/41；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11341/14/0（总 11355，较 §1138 同口径 11330/14/0 总 11344 +11，等于本刀新判据 11 条，无回归）；关键工程 `Dsh.Tools.Tests` 1409/1410（1 skipped）、`Dsh.AgentLoop.Tests` 821/821、`Dsh.Sdk.Client.Tests` 77/78（1 skipped）、`Dsh.Sdk.Tests` 149/149、`Dsh.Acp.Tests` 706/706；门禁总耗时约 11m35s（首轮因 E 盘瞬时占满中断，恢复 19G 可用后重跑 full_done，无失败判据）。
+7. **边界与后续**：真 Node/Python provider 执行体与 persistent REPL retained 状态仍未落；C313 维持 `gap`。

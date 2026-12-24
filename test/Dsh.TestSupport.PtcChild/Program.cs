@@ -134,6 +134,19 @@ while (ReadFrame() is { } frame)
     if (FrameType(frame) == "boot") break;
 }
 
+if (Get("env-keys") is { Length: > 0 } envKeys)
+{
+    foreach (var key in envKeys.Split(',', StringSplitOptions.RemoveEmptyEntries))
+    {
+        var value = Environment.GetEnvironmentVariable(key) ?? "absent";
+        SendObject(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["type"] = JsonValue("log"),
+            ["text"] = JsonValue($"env:{key}={value}"),
+        });
+    }
+}
+
 foreach (var log in options.Where(pair => pair.Key.StartsWith("log", StringComparison.Ordinal))
              .OrderBy(pair => pair.Key, StringComparer.Ordinal))
 {

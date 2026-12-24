@@ -148,10 +148,12 @@ public static class PtcHostLaunch
             cancellationToken.ThrowIfCancellationRequested();
         }
 
+        // 上游 argv: confined?.argv ?? argv：受限模式以沙箱 runner 的 argv 整体替换启动序列。
+        IReadOnlyList<string> finalArgv = confined?.Argv ?? argv;
         var environment = BuildChildEnvironment(launch, heapFlag, options.AmbientEnvironment);
         return new PtcHostLaunchSpec(
-            executable,
-            arguments,
+            finalArgv.Count > 0 ? finalArgv[0] : executable,
+            finalArgv.Skip(1).ToArray(),
             options.Cwd,
             environment,
             confined?.Argv.FirstOrDefault(),
