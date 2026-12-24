@@ -3,6 +3,7 @@ namespace Dsh.Tools;
 using System.Runtime.CompilerServices;
 
 using Dsh.Cordis;
+using Dsh.Infra;
 using Dsh.Ptc.Runtime;
 using Dsh.Sandbox;
 using Dsh.Session;
@@ -193,7 +194,7 @@ public sealed class PtcPersistentRuntime : PtcRuntime
     {
         ArgumentNullException.ThrowIfNull(spec);
         if (_disposed) throw new InvalidOperationException("persistent PTC: run after disposal");
-        if (spec.Request.SandboxPolicy is null || !Path.IsPathFullyQualified(spec.Cwd) ||
+        if (spec.Request.SandboxPolicy is not { } policy || !Path.IsPathFullyQualified(spec.Cwd) ||
             spec.TimeoutMs is { } timeout &&
             (!double.IsFinite(timeout) || timeout <= 0 || timeout > _config.MaxTimeoutMs))
         {
@@ -201,6 +202,37 @@ public sealed class PtcPersistentRuntime : PtcRuntime
                 "persistent PTC: run requires resolved inputs with a sandbox policy");
         }
 
+        // 上游 index.ts 的持久/单次共用准入门：先登记本次运行，再等旧策略进程收口；
+        // 等待期间策略再次切换会中止本次运行，且不启动进程。
+        var controller = new AbortController();
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unregister = _options.Processes.Register(policy, async () =>
+        {
+            controller.Abort(new InvalidOperationException("sandbox mode changed"));
+            await completion.Task.ConfigureAwait(false);
+        });
+
+        using var linked = spec.Request.Signal is null
+            ? default
+            : AbortSignal.Any(controller.Signal, spec.Request.Signal);
+        var signal = spec.Request.Signal is null ? controller.Signal : linked.Signal;
+        var admitted = spec with { Request = spec.Request with { Signal = signal } };
+
+        try
+        {
+            await _options.Processes.WaitAsync(policy.SessionId).ConfigureAwait(false);
+            if (_disposed) throw new InvalidOperationException("persistent PTC: run after disposal");
+            return await RunAdmittedAsync(admitted, policy).ConfigureAwait(false);
+        }
+        finally
+        {
+            unregister.Invoke();
+            completion.TrySetResult();
+        }
+    }
+
+    private async Task<PtcRunResult> RunAdmittedAsync(PtcRunSpec spec, SandboxExecutionPolicy policy)
+    {
         var bindings = ValidateBindings(spec.Request);
         KernelEntry? entry = null;
         if (spec.Request.StateOwner is { } owner)
@@ -212,7 +244,7 @@ public sealed class PtcPersistentRuntime : PtcRuntime
 
             entry?.Kernel.AssertIdle();
             if (entry is not null && !entry.Kernel.Closed &&
-                !SamePolicy(entry.Kernel.Policy, spec.Request.SandboxPolicy))
+                !SamePolicy(entry.Kernel.Policy, policy))
             {
                 throw new InvalidOperationException(
                     "persistent PTC: release the retained environment before changing its sandbox policy");
@@ -241,7 +273,7 @@ public sealed class PtcPersistentRuntime : PtcRuntime
                 }
             }
 
-            var kernel = _options.KernelFactory.Create(spec, spec.Request.SandboxPolicy, _options.Processes);
+            var kernel = _options.KernelFactory.Create(spec, policy, _options.Processes);
             entry = new KernelEntry(kernel);
             lock (_gate)
             {

@@ -216,7 +216,8 @@ public sealed class PtcPersistentKernelHostTests
         var result = await run.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(PtcFailureKind.Abort, result.Error?.Kind);
         Assert.Equal("PTC environment disposed; retained variables were cleared", result.Error?.Message);
-        Assert.Equal(1, processes.Unregistered);
+        // §1144 后运行前门（index.ts 的 live 登记）与内核（persistent.ts 的 Kernel 登记）各注销一次。
+        Assert.Equal(2, processes.Unregistered);
     }
 
     [Fact]

@@ -413,6 +413,10 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
     private static IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>> ToFunctionBindings(
         IReadOnlyDictionary<string, PtcBindingNamespace> bindings)
     {
+        // 上游 persistent-sandbox.spec.ts 的 binding-context 判据：同一个 REPL 跨求值调用绑定时，
+        // 绑定函数必须看到发起本次求值时调用方的 AsyncLocalStorage 上下文。
+        // call 帧由控制机在另一个 ExecutionContext 里派发，故在请求侧捕获，回调里恢复。
+        var caller = ExecutionContext.Capture();
         var result = new Dictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>>(StringComparer.Ordinal);
         foreach (var (global, ns) in bindings)
         {
@@ -420,13 +424,15 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
             foreach (var (name, fn) in ns.Functions)
             {
                 var captured = fn;
-                members[name] = async args =>
+                members[name] = args =>
                 {
                     var node = args is PtcJsonUndefined
                         ? null
                         : JsonNode.Parse(PtcJsonValueBytes.Serialize(args));
-                    var resolved = await captured(node).ConfigureAwait(false);
-                    return resolved is null ? null : OutputLedger.FromJsonNode(resolved);
+                    if (caller is null) return InvokeBindingAsync(captured, node);
+                    var pending = default(Task<PtcJsonValue?>);
+                    ExecutionContext.Run(caller, _ => pending = InvokeBindingAsync(captured, node), null);
+                    return pending!;
                 };
             }
 
@@ -434,6 +440,14 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
         }
 
         return result;
+    }
+
+    private static async Task<PtcJsonValue?> InvokeBindingAsync(
+        PtcBindingFunction captured,
+        JsonNode? node)
+    {
+        var resolved = await captured(node).ConfigureAwait(false);
+        return resolved is null ? null : OutputLedger.FromJsonNode(resolved);
     }
 
     private static string PersistentLimitMessage(int maxOutputBytes) =>
