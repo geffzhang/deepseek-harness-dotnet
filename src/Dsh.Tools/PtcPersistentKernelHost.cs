@@ -78,7 +78,6 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
     private bool _closed;
     private bool _cleanupPending;
     private bool _running;
-    private int _disposed;
     private SandboxEnforcement? _enforcement;
     private IReadOnlyList<RunnerFailureRule> _runnerRules = [];
     private IReadOnlyList<string> _denialSignatures = [];
@@ -153,7 +152,8 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
 
     public async Task DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        // 上游 dispose()：每次都走 stop()，由 stop() 的停机槽保证幂等；
+        // 清理失败时停机槽清空，允许 release() 重试进程观察后再释放归属者。
         _control?.DisposeActive();
         await StopAsync().ConfigureAwait(false);
     }
@@ -202,7 +202,8 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
             SendAsync,
             _ => StopAsync(),
             _host.AfterExitFrames ?? (static () => Task.Run(static () => { })),
-            _host.Delay));
+            _host.Delay,
+            Warn: _host.Warn));
 
     private Task SendAsync(PtcJsonValue frame)
     {
@@ -322,69 +323,82 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
 
     private Task<bool> StopAsync()
     {
+        TaskCompletionSource<bool> slot;
         lock (_gate)
         {
             if (_stopTask is { } cached) return cached;
+            _closed = true;
+            _cleanupPending = true;
+            // 先占停机槽再启动收口：上游 stopped 先赋值，失败后才在 .then 的 rejection 分支清空，
+            // 保证同步失败的清槽不会早于占槽，也不会把失败任务永久留在槽里。
+            slot = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _stopTask = slot.Task;
         }
 
-        _closed = true;
-        _cleanupPending = true;
         _controller.Abort("persistent PTC environment stopped");
         _channel?.Close();
-        var task = StopCoreAsync();
-        lock (_gate)
-        {
-            _stopTask = task;
-        }
+        _ = StopCoreAsync().ContinueWith(
+            task =>
+            {
+                if (task.IsFaulted || task.IsCanceled)
+                {
+                    lock (_gate)
+                    {
+                        if (ReferenceEquals(_stopTask, slot.Task)) _stopTask = null;
+                    }
 
-        return task;
+                    if (task.IsCanceled) slot.TrySetCanceled();
+                    else slot.TrySetException(task.Exception!.InnerExceptions);
+                }
+                else
+                {
+                    slot.TrySetResult(task.Result);
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return slot.Task;
     }
 
     private async Task<bool> StopCoreAsync()
     {
-        try
+        if (_starting is { } starting)
         {
-            if (_starting is { } starting)
+            try
             {
-                try
-                {
-                    await starting.ConfigureAwait(false);
-                }
-                catch
-                {
-                    // 上游 await this.starting?.catch(() => {})。
-                }
+                await starting.ConfigureAwait(false);
             }
-
-            var process = _process;
-            var drained = true;
-            if (process is not null)
+            catch
             {
-                drained = await PtcProcessTermination.TerminateProcessAsync(
-                    process,
-                    TimeSpan.FromMilliseconds(_config.GraceMs),
-                    _host.Delay).ConfigureAwait(false);
-                _nativeOutput?.Dispose();
-                _nativeOutput = null;
-                _process = null;
+                // 上游 await this.starting?.catch(() => {})。
             }
-
-            _cleanupPending = false;
-            var unregister = _unregister;
-            _unregister = null;
-            unregister?.Invoke();
-            return drained;
         }
-        catch
+
+        var process = _process;
+        var drained = true;
+        if (process is not null)
         {
-            // 上游 stop() 在失败时清掉 stopped 槽以允许重试。
-            lock (_gate)
-            {
-                _stopTask = null;
-            }
-
-            throw;
+            drained = await PtcProcessTermination.TerminateProcessAsync(
+                process,
+                TimeSpan.FromMilliseconds(_config.GraceMs),
+                _host.Delay).ConfigureAwait(false);
+            _nativeOutput?.Dispose();
+            _nativeOutput = null;
+            _process = null;
         }
+
+        _cleanupPending = false;
+        var unregister = _unregister;
+        _unregister = null;
+        unregister?.Invoke();
+        // 上游 stop() 的排空告警：进程已退出但原始输出流未干净结束时仍完成清理，仅告警。
+        if (!drained)
+        {
+            _host.Warn?.Invoke("persistent Node process exited but its output did not drain cleanly");
+        }
+
+        return drained;
     }
 
     private Task YieldFramesAsync()

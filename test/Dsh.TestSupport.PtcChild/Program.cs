@@ -261,6 +261,7 @@ if (Get("persistent") == "1")
             }
 
             Console.Out.Flush();
+            WriteStderr();
             return exitWith;
         }
     }

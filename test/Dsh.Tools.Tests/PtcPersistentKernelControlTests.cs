@@ -295,6 +295,70 @@ public sealed class PtcPersistentKernelControlTests
         Assert.Single(f.Stops);
     }
 
+    [Fact]
+    public async Task T2870IdleFailureWarnsBoundedStderrTailAndStopFailure()
+    {
+        var warnings = new List<string>();
+        var f = new Fixture(
+            maxOutputBytes: 100,
+            warn: warnings.Add,
+            stop: _ => Task.FromException<bool>(new IOException("release cleanup failed")));
+        f.Ready();
+        f.Control.Admit(new string('x', 200) + "idle fatal diagnostic", trackStderr: true);
+        f.Control.Exit(9, "SIGKILL");
+
+        await WaitUntilAsync(() => warnings.Count >= 2);
+        Assert.Equal($"Node process exited (9, signal SIGKILL): {new string('x', 79)}idle fatal diagnostic",
+            warnings[0]);
+        Assert.DoesNotContain("retained variables were cleared", warnings[0]);
+        Assert.Equal("release cleanup failed", warnings[1]);
+        Assert.Single(f.Stops);
+    }
+
+    [Fact]
+    public async Task T2871IdleProtocolFailureWarnsRawMessageAndClosesOnce()
+    {
+        var warnings = new List<string>();
+        var f = new Fixture(warn: warnings.Add);
+        f.Ready();
+        f.Control.HandleFrame(f.Frame(1, f.Obj(("type", f.Str("log")), ("text", f.Str("late")))), 32);
+
+        await WaitUntilAsync(() => warnings.Count >= 1);
+        Assert.Equal("frame arrived without an active PTC evaluation", Assert.Single(warnings));
+        Assert.Single(f.Stops);
+
+        f.Control.Exit(9);
+        Assert.Single(warnings);
+        Assert.Single(f.Stops);
+    }
+
+    [Fact]
+    public async Task T2872ActiveFailureKeepsCleanupDeclarationAndDoesNotWarnIdle()
+    {
+        var warnings = new List<string>();
+        var f = new Fixture(warn: warnings.Add);
+        f.Ready();
+        var run = f.Control.BeginAsync(f.Spec("1"), "1", f.BindingMap());
+        f.Control.Admit("fatal output", trackStderr: true);
+        f.Control.Exit(7, "SIGKILL");
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Contains("fatal output", result.Error?.Message);
+        Assert.Contains("retained variables were cleared", result.Error?.Message);
+        Assert.Empty(warnings);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.True(condition());
+    }
+
     private static PtcJsonValue PtcJsonStringOf(string value) => new PtcJsonString(value);
 
     private static string? Str(PtcJsonValue obj, string key) =>
@@ -318,7 +382,8 @@ public sealed class PtcPersistentKernelControlTests
             int maxPendingCalls = 8,
             Func<PtcRunFailure?, Task<bool>>? stop = null,
             Func<TimeSpan, Task>? delay = null,
-            Func<Task>? yieldFrames = null)
+            Func<Task>? yieldFrames = null,
+            Action<string>? warn = null)
         {
             Control = new PtcPersistentKernelControl(new PtcPersistentKernelControlOptions(
                 new PtcNodeConfig
@@ -339,7 +404,8 @@ public sealed class PtcPersistentKernelControlTests
                     return stop is null ? Task.FromResult(true) : stop(failure);
                 },
                 YieldFrames: yieldFrames ?? (() => Task.CompletedTask),
-                Delay: delay));
+                Delay: delay,
+                Warn: warn));
         }
 
         public IReadOnlyList<PtcBindingNamespace> Bindings =>

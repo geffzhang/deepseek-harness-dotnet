@@ -13,13 +13,15 @@ using Dsh.Session;
 /// <param name="YieldFrames">终端控制帧与进程退出通知之间的让路接缝（上游 <c>setImmediate</c>）。</param>
 /// <param name="Delay">wall timer 接缝（上游 <c>setTimeout</c>）。</param>
 /// <param name="OnSettled">一次求值定稿后的通知。</param>
+/// <param name="Warn">空闲失败与停机失败告警接缝（上游 <c>ctx.logger.warn</c>）。</param>
 public sealed record PtcPersistentKernelControlOptions(
     PtcNodeConfig Config,
     Func<PtcJsonValue, Task> Send,
     Func<PtcRunFailure?, Task<bool>> StopAsync,
     Func<Task>? YieldFrames = null,
     Func<TimeSpan, Task>? Delay = null,
-    Action<PtcRunResult>? OnSettled = null);
+    Action<PtcRunResult>? OnSettled = null,
+    Action<string>? Warn = null);
 
 /// <summary>
 /// 持久内存 REPL 的宿主侧控制帧状态机（上游 <c>ptc-runtime-node/src/persistent.ts</c> 的
@@ -81,6 +83,7 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
     private string _stderr = string.Empty;
     private Evaluation? _active;
     private Task<bool>? _stopTask;
+    private bool _closed;
 
     public bool Ready { get; private set; }
 
@@ -242,7 +245,7 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
         else if (Ready && _active is not null)
         {
             Fail(new PtcRunFailure(PtcFailureKind.WorkerExit,
-                $"Node process exited; retained variables were cleared"));
+                $"Node process exited; retained variables were cleared"), "Node process exited");
         }
     }
 
@@ -251,13 +254,14 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
     {
         var code = exitCode is { } value ? value.ToString() : "null";
         var tail = _stderr.Length > 0 ? $": {_stderr}" : string.Empty;
+        var message = $"Node process exited ({code}, signal {signal ?? "null"}){tail}";
         Fail(new PtcRunFailure(PtcFailureKind.WorkerExit,
-            $"Node process exited ({code}, signal {signal ?? "null"}){tail}; retained variables were cleared"));
+            $"{message}; retained variables were cleared"), message);
     }
 
     /// <summary>启动、原生流或 runner 失败：按上游 <c>fail(kind, message)</c> 语义补清理声明并收口。</summary>
     public void WorkerFailure(PtcFailureKind kind, string message) =>
-        Fail(new PtcRunFailure(kind, $"{message}; retained variables were cleared"));
+        Fail(new PtcRunFailure(kind, $"{message}; retained variables were cleared"), message);
 
     /// <summary>卸载时中止在飞求值（上游 <c>dispose()</c> 的 <c>active?.finish(abort)</c>）。</summary>
     public void DisposeActive()
@@ -414,9 +418,9 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
     }
 
     private void ProtocolFailure(string message) =>
-        Fail(new PtcRunFailure(PtcFailureKind.Protocol, $"{message}; retained variables were cleared"));
+        Fail(new PtcRunFailure(PtcFailureKind.Protocol, $"{message}; retained variables were cleared"), message);
 
-    private void Fail(PtcRunFailure failure)
+    private void Fail(PtcRunFailure failure, string? rawMessage = null)
     {
         if (_active is { } evaluation)
         {
@@ -424,8 +428,19 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
         }
         else
         {
-            // 上游 fail() 在无在飞求值时也会停机收口。
-            _ = StopAsync(failure);
+            // 上游 fail()：空闲期告警原始诊断（不带清理声明），再停机收口并告警停机失败。
+            if (!_closed) _options.Warn?.Invoke(rawMessage ?? failure.Message);
+            _ = StopAsync(failure).ContinueWith(
+                task =>
+                {
+                    if (task.IsFaulted)
+                    {
+                        _options.Warn?.Invoke(PtcHostExecution.MessageOf(task.Exception!.GetBaseException()));
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         }
     }
 
@@ -433,6 +448,7 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
     private async Task<bool> StopAsync(PtcRunFailure? failure)
     {
         if (_stopTask is { } cached) return await cached.ConfigureAwait(false);
+        _closed = true;
         var task = _options.StopAsync(failure);
         _stopTask = task;
         try

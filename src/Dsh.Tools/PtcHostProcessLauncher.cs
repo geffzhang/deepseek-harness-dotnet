@@ -22,7 +22,8 @@ public sealed record PtcHostRuntimeOptions(
     Func<IReadOnlyList<string>, SandboxExecutionPolicy, CancellationToken, Task<PtcConfinedArgv>>? Confine = null,
     IReadOnlyDictionary<string, string?>? AmbientEnvironment = null,
     Func<TimeSpan, Task>? Delay = null,
-    Func<Task>? AfterExitFrames = null);
+    Func<Task>? AfterExitFrames = null,
+    Action<string>? Warn = null);
 
 /// <summary>
 /// 上层宿主装配：把 <see cref="PtcHostLaunch"/> 的启动解析、§1138 的

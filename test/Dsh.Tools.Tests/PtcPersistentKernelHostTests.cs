@@ -1,5 +1,6 @@
 namespace Dsh.Tools.Tests;
 
+using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 
 using Dsh.Cordis;
@@ -275,6 +276,120 @@ public sealed class PtcPersistentKernelHostTests
         Assert.Equal("absent", next.Value?.GetValue<string>());
     }
 
+    [Fact]
+    public async Task T2873IdleCrashWarnsBoundedStderrTailAndReleasesOwner()
+    {
+        var warnings = new ConcurrentQueue<string>();
+        var runtime = Host(
+            childArgs: ["--stderr", new string('x', 200) + "idle fatal diagnostic"],
+            warn: warnings.Enqueue,
+            maxOutputBytes: 100);
+        await using var _ = runtime;
+        var owner = new object();
+
+        // 首次求值结算后，子进程在空闲期延迟退出并写出超长 stderr，告警只保留有界尾窗。
+        var first = await runtime.RunAsync(runtime.Resolve(Request("value:ok;late-exit:9:200", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Null(first.Error);
+
+        await WaitUntilAsync(() => warnings.Count >= 1);
+        Assert.Equal($"Node process exited (9, signal null): {new string('x', 79)}idle fatal diagnostic",
+            Assert.Single(warnings));
+        await runtime.ReleaseAsync(owner).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Single(warnings);
+
+        var next = await runtime.RunAsync(runtime.Resolve(Request("get:a", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Null(next.Error);
+        Assert.Equal("absent", next.Value?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T2874ReleaseWarnsWhenOutputPipeDidNotDrainAndIsIdempotent()
+    {
+        var warnings = new ConcurrentQueue<string>();
+        var runtime = Host(warn: warnings.Enqueue, spawn: options =>
+        {
+            var real = PtcOsProcess.Start(options);
+            return new DrainFaultProcess(real, new DestroyedStream(real.Stdout!));
+        });
+        await using var _ = runtime;
+        var owner = new object();
+
+        var first = await runtime.RunAsync(runtime.Resolve(Request("log:captured;value:42", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Null(first.Error);
+        Assert.Contains("captured", first.Logs);
+
+        await runtime.ReleaseAsync(owner).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("persistent Node process exited but its output did not drain cleanly",
+            Assert.Single(warnings));
+        await runtime.ReleaseAsync(owner).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Single(warnings);
+    }
+
+    [Fact]
+    public async Task T2875TemporaryProcessPipeDrainFailurePreservesLogs()
+    {
+        var runtime = Host(spawn: options =>
+        {
+            var real = PtcOsProcess.Start(options);
+            return new DrainFaultProcess(real, new DestroyedStream(real.Stdout!));
+        });
+        await using var _ = runtime;
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("log:captured before cleanup;value:42")))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(["captured before cleanup"], result.Logs);
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Equal("managed process exited but its output did not drain cleanly", result.Error?.Message);
+    }
+
+    [Fact]
+    public async Task T2876RetriesProcessObservationBeforeReleasingOwnerAfterCleanupFailure()
+    {
+        var attempts = 0;
+        var warnings = new ConcurrentQueue<string>();
+        var runtime = Host(warn: warnings.Enqueue, spawn: options =>
+        {
+            var real = PtcOsProcess.Start(options);
+            return new FailingExitProcess(real, () => ++attempts == 1
+                ? Task.FromException(new IOException("release cleanup failed"))
+                : real.WaitForExitAsync());
+        });
+        await using var _ = runtime;
+        var owner = new object();
+
+        var first = await runtime.RunAsync(runtime.Resolve(Request("value:ok", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Null(first.Error);
+
+        var failure = await Assert.ThrowsAsync<IOException>(async () =>
+            await runtime.ReleaseAsync(owner).WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal("release cleanup failed", failure.Message);
+        Assert.Equal(1, attempts);
+
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await runtime.RunAsync(runtime.Resolve(Request("value:again", owner)))
+                .WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Contains("cleanup is incomplete", rejected.Message);
+
+        await runtime.ReleaseAsync(owner).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(2, attempts);
+        Assert.DoesNotContain("release cleanup failed", warnings);
+        await runtime.DisposeAsync();
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.True(condition());
+    }
+
     private static PtcPersistentRuntime Host(
         string[]? childArgs = null,
         IPtcPolicyProcesses? processes = null,
@@ -282,7 +397,10 @@ public sealed class PtcPersistentKernelHostTests
         PtcNodeConfig? config = null,
         Func<IReadOnlyList<string>, SandboxExecutionPolicy, CancellationToken, Task<PtcConfinedArgv>>? confine = null,
         bool noConfine = false,
-        Func<Task>? afterExitFrames = null)
+        Func<Task>? afterExitFrames = null,
+        Action<string>? warn = null,
+        Func<PtcOsProcessOptions, IPtcHostProcess>? spawn = null,
+        int maxOutputBytes = 4096)
     {
         var args = new List<string> { Child, "--persistent" };
         if (childArgs is not null) args.AddRange(childArgs);
@@ -297,20 +415,22 @@ public sealed class PtcPersistentKernelHostTests
                 noConfine ? null : confine ?? ((_, _, _) =>
                     Task.FromResult(new PtcConfinedArgv(args, SandboxEnforcement.Partial, [], []))),
                 ambient ?? new Dictionary<string, string?>(StringComparer.Ordinal),
-                AfterExitFrames: afterExitFrames),
+                AfterExitFrames: afterExitFrames,
+                Warn: warn),
             processes ?? new NoWaitProcesses(),
             Cwd,
             config ?? new PtcNodeConfig
             {
                 ExecutionMode = PtcExecutionMode.PersistentInMemory,
-                MaxOutputBytes = 4096,
+                MaxOutputBytes = maxOutputBytes,
                 MaxMessageBytes = 1024 * 1024,
                 MaxPendingCalls = 8,
                 GraceMs = 200,
                 TimeoutMs = 5_000,
                 MaxTimeoutMs = 60_000,
             },
-            SandboxMode.ReadOnly);
+            SandboxMode.ReadOnly,
+            spawn: spawn);
     }
 
     private static PtcRunRequest Request(
@@ -358,5 +478,101 @@ public sealed class PtcPersistentKernelHostTests
 
         public Task<Func<Task>> WaitForRegistrationAsync() =>
             _registered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    private sealed class DestroyedStream(IManagedRawOutputStream inner) : IManagedRawOutputStream
+    {
+        // 对应上游 h.stdout.destroy()：流在未读到 end 时被销毁，排空必须判 false。
+        public bool ReadableEnded => false;
+
+        public bool Destroyed => true;
+
+        public event Action? End
+        {
+            add => inner.End += value;
+            remove => inner.End -= value;
+        }
+
+        public event Action? Close
+        {
+            add => inner.Close += value;
+            remove => inner.Close -= value;
+        }
+
+        public event Action<Exception>? Error
+        {
+            add => inner.Error += value;
+            remove => inner.Error -= value;
+        }
+
+        public void Resume() => inner.Resume();
+
+        public void Destroy() => inner.Destroy();
+
+        public void Dispose() => inner.Dispose();
+    }
+
+    private sealed class DrainFaultProcess(IPtcHostProcess inner, IManagedRawOutputStream stdout)
+        : IPtcHostProcess, IDisposable
+    {
+        public IJsonChannelTransport Control => inner.Control;
+
+        public IManagedRawOutputStream? Stdout => stdout;
+
+        public IManagedRawOutputStream? Stderr => inner.Stderr;
+
+        public int? ExitCode => inner.ExitCode;
+
+        public Task Done => inner.Done;
+
+        public event Action<byte[]>? StdoutData
+        {
+            add => inner.StdoutData += value;
+            remove => inner.StdoutData -= value;
+        }
+
+        public event Action<byte[]>? StderrData
+        {
+            add => inner.StderrData += value;
+            remove => inner.StderrData -= value;
+        }
+
+        public void Terminate() => inner.Terminate();
+
+        public Task WaitForExitAsync() => inner.WaitForExitAsync();
+
+        public void Dispose() => (inner as IDisposable)?.Dispose();
+    }
+
+    private sealed class FailingExitProcess(IPtcHostProcess inner, Func<Task> waitForExit)
+        : IPtcHostProcess, IDisposable
+    {
+        public IJsonChannelTransport Control => inner.Control;
+
+        public IManagedRawOutputStream? Stdout => inner.Stdout;
+
+        public IManagedRawOutputStream? Stderr => inner.Stderr;
+
+        public int? ExitCode => inner.ExitCode;
+
+        public Task Done => inner.Done;
+
+        public event Action<byte[]>? StdoutData
+        {
+            add => inner.StdoutData += value;
+            remove => inner.StdoutData -= value;
+        }
+
+        public event Action<byte[]>? StderrData
+        {
+            add => inner.StderrData += value;
+            remove => inner.StderrData -= value;
+        }
+
+        public void Terminate() => inner.Terminate();
+
+        public Task WaitForExitAsync() => waitForExit();
+
+        public void Dispose() => (inner as IDisposable)?.Dispose();
     }
 }
