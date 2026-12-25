@@ -461,6 +461,75 @@ public sealed class PtcPersistentKernelHostTests
         Assert.Contains("control output exceeds", result.Error?.Message);
     }
 
+    [Theory]
+    [InlineData("exit")]
+    [InlineData("abort")]
+    [InlineData("cleanup")]
+    public async Task T2886DoesNotDispatchToExitedIdleProcessDuringHandling(string outcome)
+    {
+        var spawns = 0;
+        var terminates = 0;
+        var waits = 0;
+        var runFrames = 0;
+        var idleExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // 对应上游 setImmediate：退出结论已写、空闲自动停机尚未启动时发起下一次求值。
+        var exitGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateExitFrames = false;
+        var controller = new AbortController();
+        var runtime = Host(
+            childArgs: ["--stderr", "idle fatal diagnostic"],
+            afterExitFrames: () => Volatile.Read(ref gateExitFrames) ? exitGate.Task : Task.CompletedTask,
+            spawn: options =>
+            {
+                Interlocked.Increment(ref spawns);
+                var real = PtcOsProcess.Start(options);
+                var exitObservation = real.Done.ContinueWith(
+                    _ => idleExited.TrySetResult(),
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                return new IdleExitProbeProcess(
+                    real,
+                    () => Interlocked.Increment(ref terminates),
+                    () =>
+                    {
+                        var count = Interlocked.Increment(ref waits);
+                        return outcome == "cleanup" && count == 1
+                            ? Task.FromException(new IOException("exit cleanup failed"))
+                            : real.WaitForExitAsync();
+                    },
+                    () => Interlocked.Increment(ref runFrames));
+            });
+        await using var _ = runtime;
+        var owner = new object();
+
+        try
+        {
+            var first = await runtime.RunAsync(runtime.Resolve(Request("value:ok;late-exit:9:50", owner)))
+                .WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Null(first.Error);
+            Volatile.Write(ref gateExitFrames, true);
+            await idleExited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            if (outcome == "abort") controller.Abort("caller canceled");
+
+            var result = await runtime.RunAsync(runtime.Resolve(Request("2", owner, signal: controller.Signal)))
+                .WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(outcome == "abort" ? PtcFailureKind.Abort : PtcFailureKind.WorkerExit, result.Error?.Kind);
+            Assert.Contains(
+                outcome == "abort" ? "execution canceled" :
+                outcome == "cleanup" ? "exit cleanup failed" : "exited (9, signal null)",
+                result.Error?.Message);
+            Assert.Equal(1, spawns);
+            Assert.Equal(1, runFrames);
+            Assert.Equal(1, terminates);
+            Assert.Equal(1, waits);
+        }
+        finally
+        {
+            exitGate.TrySetResult();
+        }
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (var i = 0; i < 200 && !condition(); i++)
@@ -656,5 +725,60 @@ public sealed class PtcPersistentKernelHostTests
         public Task WaitForExitAsync() => waitForExit();
 
         public void Dispose() => (inner as IDisposable)?.Dispose();
+    }
+
+    private sealed class IdleExitProbeProcess(
+        IPtcHostProcess inner,
+        Action onTerminate,
+        Func<Task> waitForExit,
+        Action onRunFrame) : IPtcHostProcess, IDisposable
+    {
+        public IJsonChannelTransport Control { get; } = new CountingTransport(inner.Control, onRunFrame);
+
+        public IManagedRawOutputStream? Stdout => inner.Stdout;
+
+        public IManagedRawOutputStream? Stderr => inner.Stderr;
+
+        public int? ExitCode => inner.ExitCode;
+
+        public Task Done => inner.Done;
+
+        public event Action<byte[]>? StdoutData
+        {
+            add => inner.StdoutData += value;
+            remove => inner.StdoutData -= value;
+        }
+
+        public event Action<byte[]>? StderrData
+        {
+            add => inner.StderrData += value;
+            remove => inner.StderrData -= value;
+        }
+
+        public void Terminate()
+        {
+            onTerminate();
+            inner.Terminate();
+        }
+
+        public Task WaitForExitAsync() => waitForExit();
+
+        public void Dispose() => (inner as IDisposable)?.Dispose();
+    }
+
+    private sealed class CountingTransport(IJsonChannelTransport inner, Action onRunFrame) : IJsonChannelTransport
+    {
+        public void Attach(IJsonChannelSink sink) => inner.Attach(sink);
+
+        public void Detach() => inner.Detach();
+
+        public Task WriteAsync(ReadOnlyMemory<byte> frame)
+        {
+            var body = frame.Span.Length >= 4 ? frame.Span[4..] : ReadOnlySpan<byte>.Empty;
+            if (body.IndexOf("\"type\":\"run\""u8) >= 0) onRunFrame();
+            return inner.WriteAsync(frame);
+        }
+
+        public void Destroy() => inner.Destroy();
     }
 }
