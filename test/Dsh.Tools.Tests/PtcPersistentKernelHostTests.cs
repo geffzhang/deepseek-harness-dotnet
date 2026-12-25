@@ -441,6 +441,26 @@ public sealed class PtcPersistentKernelHostTests
         Assert.Equal(new PtcRunSandbox(SandboxMode.ReadOnly, true, SandboxEnforcement.Full), result.Sandbox);
     }
 
+    [Fact]
+    public async Task T2885TerminatesWhenBindingResultExceedsControlWriteBudget()
+    {
+        var runtime = Host(maxMessageBytes: 1024);
+        await using var scope = runtime;
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["test"] = _ => Task.FromResult<JsonNode?>(JsonValue.Create(new string('x', 2000))),
+            }),
+        };
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("call:tools:test:ping", bindings: bindings)))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(PtcFailureKind.Protocol, result.Error?.Kind);
+        Assert.Contains("control output exceeds", result.Error?.Message);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (var i = 0; i < 200 && !condition(); i++)
@@ -461,7 +481,8 @@ public sealed class PtcPersistentKernelHostTests
         Func<Task>? afterExitFrames = null,
         Action<string>? warn = null,
         Func<PtcOsProcessOptions, IPtcHostProcess>? spawn = null,
-        int maxOutputBytes = 4096)
+        int maxOutputBytes = 4096,
+        int maxMessageBytes = 1024 * 1024)
     {
         var args = new List<string> { Child, "--persistent" };
         if (childArgs is not null) args.AddRange(childArgs);
@@ -484,7 +505,7 @@ public sealed class PtcPersistentKernelHostTests
             {
                 ExecutionMode = PtcExecutionMode.PersistentInMemory,
                 MaxOutputBytes = maxOutputBytes,
-                MaxMessageBytes = 1024 * 1024,
+                MaxMessageBytes = maxMessageBytes,
                 MaxPendingCalls = 8,
                 GraceMs = 200,
                 TimeoutMs = 5_000,

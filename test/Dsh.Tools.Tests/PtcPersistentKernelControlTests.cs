@@ -93,6 +93,58 @@ public sealed class PtcPersistentKernelControlTests
     }
 
     [Fact]
+    public async Task T2883FinalDiagnosticOverflowClearsRetainedOwnerAndReportsLimit()
+    {
+        var f = new Fixture(maxOutputBytes: 100);
+        f.Ready();
+        var run = f.Control.BeginAsync(f.Spec("1", owner: new object()), "1", f.BindingMap());
+        f.Control.HandleFrame(f.Frame(1, f.Obj(("type", f.Str("done")),
+            ("error", f.Obj(("kind", f.Str("exception")), ("message", f.Str(new string('x', 1000))))))), 1024);
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+        Assert.Contains("retained variables were cleared", result.Error?.Message);
+        Assert.Single(f.Stops);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T2884KeepsFirstOutcomeWhenRawOutputOverflowsBesideTerminalFrame(bool terminalFirst)
+    {
+        var f = new Fixture(maxOutputBytes: 100);
+        f.Ready();
+        var run = f.Control.BeginAsync(f.Spec("1", owner: new object()), "1", f.BindingMap());
+        if (terminalFirst)
+        {
+            f.Control.HandleFrame(f.Frame(1, f.Obj(("type", f.Str("done")),
+                ("value", f.Wire(f.Num(42))))), 64);
+            f.Control.Admit(new string('x', 1000));
+        }
+        else
+        {
+            f.Control.Admit(new string('x', 1000));
+            f.Control.HandleFrame(f.Frame(1, f.Obj(("type", f.Str("done")),
+                ("value", f.Wire(f.Num(42))))), 64);
+        }
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        if (terminalFirst)
+        {
+            // 终帧先结算后，空闲期原始输出按 T2832 语义忽略，不再触发第二次结算或停机。
+            Assert.Null(result.Error);
+            Assert.Equal(42, result.Value?.GetValue<int>());
+            Assert.Empty(f.Stops);
+        }
+        else
+        {
+            // 上游 :320 的实际时序：microtask 溢出先于控制帧抵达，首结果是 output-limit 并停机一次。
+            Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+            Assert.Single(f.Stops);
+        }
+    }
+
+    [Fact]
     public async Task T2827AdmitsLogsAndBoundsOuterOutputWithRetainedClearMessage()
     {
         var f = new Fixture(maxOutputBytes: 40);
