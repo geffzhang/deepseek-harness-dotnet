@@ -90,4 +90,17 @@
     <InternalsVisibleTo Include="Dsh.Tools.Tests" />
   </ItemGroup>
 
+  <!--
+    §1152 C313：上游已构建的真实 Node 持久 REPL 执行体（只适配控制通道传输入口）。
+    以 Content 而非 None 携带，使引用 Dsh.Tools 的测试与宿主工程一并得到该资产。
+  -->
+  <ItemGroup>
+    <Content Include="Assets/ptc-runtime-node/persistent-process.js"
+             Link="ptc-runtime-node/persistent-process.js"
+             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets/ptc-runtime-node/process.js"
+             Link="ptc-runtime-node/process.js"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

@@ -73,8 +73,9 @@ public sealed record PtcPersistentRuntimeOptions(
 /// 与本次请求不一致时要求先 <see cref="ReleaseAsync"/>。这些拒绝是契约误用，按上游抛给调用方。
 /// </para>
 /// <para>
-/// <b>形状差：</b> 不内嵌 TypeScript 剥离器（<see cref="PtcPersistentRuntimeOptions.StripProgram"/>
-/// 缺省原样透传）；内核的进程内协议机与真 node/python provider 执行体由后续刀次接入。
+/// <b>形状差：</b> C# 不内嵌 TypeScript 剥离器（<see cref="PtcPersistentRuntimeOptions.StripProgram"/>
+/// 缺省原样透传；真 Node provider 在 Node 求值前调用 <c>node:module.stripTypeScriptTypes</c>）；
+/// 真 Node provider 由 <see cref="PtcRealNodeProvider"/> 装配并验证，python provider 属独立范围。
 /// </para>
 /// </remarks>
 public sealed class PtcPersistentRuntime : PtcRuntime

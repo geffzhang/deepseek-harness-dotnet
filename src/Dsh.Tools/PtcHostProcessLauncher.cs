@@ -23,7 +23,8 @@ public sealed record PtcHostRuntimeOptions(
     IReadOnlyDictionary<string, string?>? AmbientEnvironment = null,
     Func<TimeSpan, Task>? Delay = null,
     Func<Task>? AfterExitFrames = null,
-    Action<string>? Warn = null);
+    Action<string>? Warn = null,
+    bool UseNamedPipeControl = false);
 
 /// <summary>
 /// 上层宿主装配：把 <see cref="PtcHostLaunch"/> 的启动解析、§1138 的
@@ -78,7 +79,7 @@ public sealed class PtcHostProcessLauncher(PtcHostRuntimeOptions host) : IPtcPro
             {
                 cancellation.ThrowIfCancellationRequested();
                 launched = PtcOsProcess.Start(new PtcOsProcessOptions(
-                    spec.Argv, spec.Cwd, spec.Environment));
+                    spec.Argv, spec.Cwd, spec.Environment, UseNamedPipeControl: host.UseNamedPipeControl));
                 return Task.FromResult<IPtcHostProcess>(launched);
             }, host.Delay, host.AfterExitFrames).ConfigureAwait(false);
         }

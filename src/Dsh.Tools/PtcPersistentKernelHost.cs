@@ -51,8 +51,10 @@ public sealed class PtcPersistentKernelFactory(PtcPersistentKernelHostOptions op
 /// 本类先行拒绝或结算，与 <see cref="PtcPersistentRuntime"/> 的外层归属者门配合。
 /// </para>
 /// <para>
-/// <b>形状差：不内嵌 TypeScript 剥离器与 JS/Python 求值体。</b> 子进程的执行体由宿主载体
-/// （测试用可脚本化辅助进程）提供；控制通道仍走继承的匿名管道与 4 字节长度前缀帧，原生
+/// <b>形状差：C# 不内嵌 TypeScript 剥离器与 JS/Python 求值体。</b> 真 Node 执行体由
+/// <see cref="PtcRealNodeProvider"/> 提供上游已构建 bundle（求值前在 Node 内调
+/// <c>node:module.stripTypeScriptTypes</c>），测试载体仍可注入辅助子进程；控制通道走
+/// .NET 命名管道（真 Node）或可继承匿名管道对（辅助子进程）与 4 字节长度前缀帧，原生
 /// stdout/stderr 走两条独立管道，与上游逐格同形。
 /// </para>
 /// </remarks>
@@ -243,7 +245,11 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
             _denialSignatures = spec.DenialSignatures;
 
             var process = (_options.Spawn ?? (static options => PtcOsProcess.Start(options)))(
-                new PtcOsProcessOptions(spec.Argv, spec.Cwd, spec.Environment));
+                new PtcOsProcessOptions(
+                    spec.Argv,
+                    spec.Cwd,
+                    spec.Environment,
+                    UseNamedPipeControl: _host.UseNamedPipeControl));
             _process = process;
             if (process.Stdout is null || process.Stderr is null)
             {

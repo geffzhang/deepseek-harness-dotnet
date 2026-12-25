@@ -1,6 +1,7 @@
 namespace Dsh.Tools;
 
 using System.IO.Pipes;
+using System.Threading.Tasks;
 
 /// <summary>子进程侧继承到的双向控制通道（上游 <c>openInheritedControlChannel</c> 的 .NET 等价物）。</summary>
 /// <remarks>
@@ -21,39 +22,52 @@ public sealed record PtcOsInheritedControl(Stream ToParent, Stream FromParent) :
 /// <summary>宿主侧为一次启动创建的可继承控制管道与子环境（上游 <c>controlEnvironment</c>／<c>controlPipe</c>）。</summary>
 public sealed class PtcOsControlHandles : IDisposable
 {
-    private readonly AnonymousPipeServerStream _toChild;
-    private readonly AnonymousPipeServerStream _fromChild;
+    private readonly Stream _toChild;
+    private readonly Stream _fromChild;
     private bool _localClientHandlesReleased;
 
     public PtcOsControlHandles(
         AnonymousPipeServerStream toChild,
         AnonymousPipeServerStream fromChild,
         IReadOnlyDictionary<string, string?> childEnvironment)
+        : this(toChild, fromChild, childEnvironment, Task.CompletedTask)
+    {
+    }
+
+    internal PtcOsControlHandles(
+        Stream toChild,
+        Stream fromChild,
+        IReadOnlyDictionary<string, string?> childEnvironment,
+        Task connected)
     {
         _toChild = toChild;
         _fromChild = fromChild;
         ChildEnvironment = childEnvironment;
+        Connected = connected;
     }
 
     public IReadOnlyDictionary<string, string?> ChildEnvironment { get; }
 
-    public AnonymousPipeServerStream ToChild => _toChild;
+    /// <summary>双向通道就绪信号；匿名管道在启动时已就绪，命名管道在子进程接入后就绪。</summary>
+    public Task Connected { get; }
 
-    public AnonymousPipeServerStream FromChild => _fromChild;
+    public Stream ToChild => _toChild;
 
-    /// <summary>子进程起来后释放父进程持有的客户端句柄副本，避免 EOF 永不到达。</summary>
+    public Stream FromChild => _fromChild;
+
+    /// <summary>子进程起来后释放父进程持有的客户端句柄副本，避免 EOF 永不到达；命名管道无副本。</summary>
     public void ReleaseLocalClientHandles()
     {
         if (_localClientHandlesReleased) return;
         _localClientHandlesReleased = true;
-        _toChild.DisposeLocalCopyOfClientHandle();
-        _fromChild.DisposeLocalCopyOfClientHandle();
+        if (_toChild is AnonymousPipeServerStream toChild) toChild.DisposeLocalCopyOfClientHandle();
+        if (_fromChild is AnonymousPipeServerStream fromChild) fromChild.DisposeLocalCopyOfClientHandle();
     }
 
     public void Dispose()
     {
         _toChild.Dispose();
-        _fromChild.Dispose();
+        if (!ReferenceEquals(_fromChild, _toChild)) _fromChild.Dispose();
     }
 }
 
@@ -65,13 +79,14 @@ public static class PtcOsControlChannel
     public const string ToChildEnv = "DSH_PTC_CONTROL_TO_CHILD";
     public const string ToParentEnv = "DSH_PTC_CONTROL_TO_PARENT";
 
-    private static readonly string[] Reserved = [MarkerEnv, ToChildEnv, ToParentEnv];
+    /// <summary>真 Node 持久 REPL 的双向命名管道环境变量（上游 fd 7 单管的 .NET 载体）。</summary>
+    public const string NamedPipeEnv = "DSH_PTC_CONTROL_NAMED_PIPE";
 
-    /// <summary>创建一对可继承控制管道，并把私有标记与两个句柄写进一张新的子环境表。</summary>
-    /// <exception cref="InvalidOperationException">调用方试图覆盖保留的私有控制变量。</exception>
-    public static PtcOsControlHandles Create(IReadOnlyDictionary<string, string?> environment)
+    private static readonly string[] Reserved = [MarkerEnv, ToChildEnv, ToParentEnv, NamedPipeEnv];
+
+    /// <summary>校验调用方没有试图覆盖任何私有控制变量。</summary>
+    private static void CheckReserved(IReadOnlyDictionary<string, string?> environment)
     {
-        ArgumentNullException.ThrowIfNull(environment);
         foreach (var key in Reserved)
         {
             foreach (var entry in environment)
@@ -82,6 +97,14 @@ public static class PtcOsControlChannel
                 }
             }
         }
+    }
+
+    /// <summary>创建一对可继承控制管道，并把私有标记与两个句柄写进一张新的子环境表。</summary>
+    /// <exception cref="InvalidOperationException">调用方试图覆盖保留的私有控制变量。</exception>
+    public static PtcOsControlHandles Create(IReadOnlyDictionary<string, string?> environment)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        CheckReserved(environment);
 
         var toChild = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
         AnonymousPipeServerStream fromChild;
@@ -102,6 +125,40 @@ public static class PtcOsControlChannel
             [ToParentEnv] = fromChild.GetClientHandleAsString(),
         };
         return new PtcOsControlHandles(toChild, fromChild, childEnv);
+    }
+
+    /// <summary>
+    /// 创建一条全双工命名管道控制通道：真 Node 持久 REPL 用 <c>net.Socket(pipeName)</c> 接入，
+    /// 与上游 fd 7 单条 <c>overlapped</c> 管逐格同形（长度前缀帧、原生输出分离）。
+    /// </summary>
+    /// <exception cref="InvalidOperationException">调用方试图覆盖保留的私有控制变量。</exception>
+    public static PtcOsControlHandles CreateNamedPipe(IReadOnlyDictionary<string, string?> environment)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        CheckReserved(environment);
+
+        var shortName = $"dsh-ptc-{Guid.NewGuid():N}";
+        var windows = OperatingSystem.IsWindows();
+        var name = windows ? $@"\\.\pipe\{shortName}" : Path.Combine(Path.GetTempPath(), $"{shortName}.sock");
+        var server = new NamedPipeServerStream(
+            windows ? shortName : name,
+            PipeDirection.InOut,
+            1,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous);
+        var connected = server.WaitForConnectionAsync();
+        // 启动失败或宿主先拆卸时等待任务会失败，主动观察以免留下未观察异常。
+        _ = connected.ContinueWith(
+            task => _ = task.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted,
+            TaskScheduler.Default);
+        var childEnv = new Dictionary<string, string?>(environment, StringComparer.Ordinal)
+        {
+            [MarkerEnv] = MarkerValue,
+            [NamedPipeEnv] = name,
+        };
+        return new PtcOsControlHandles(server, server, childEnv, connected);
     }
 
     /// <summary>子进程消费私有启动标记并打开继承到的控制通道；标记只消费一次。</summary>
@@ -147,8 +204,8 @@ public static class PtcOsControlChannel
 public sealed class PtcOsControlTransport : IJsonChannelTransport
 {
     private readonly PtcOsControlHandles _handles;
-    private readonly AnonymousPipeServerStream _toChild;
-    private readonly AnonymousPipeServerStream _fromChild;
+    private readonly Stream _toChild;
+    private readonly Stream _fromChild;
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private Task? _readPump;
     private IJsonChannelSink? _sink;
@@ -179,6 +236,7 @@ public sealed class PtcOsControlTransport : IJsonChannelTransport
     public async Task WriteAsync(ReadOnlyMemory<byte> frame)
     {
         if (_destroyed) throw new ObjectDisposedException(nameof(PtcOsControlTransport));
+        await _handles.Connected.ConfigureAwait(false);
         await _writeGate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -209,6 +267,8 @@ public sealed class PtcOsControlTransport : IJsonChannelTransport
         var buffer = new byte[64 * 1024];
         try
         {
+            await _handles.Connected.ConfigureAwait(false);
+            _handles.ReleaseLocalClientHandles();
             while (true)
             {
                 var read = await _fromChild.ReadAsync(buffer).ConfigureAwait(false);

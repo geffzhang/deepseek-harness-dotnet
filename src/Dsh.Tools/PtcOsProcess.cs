@@ -8,11 +8,16 @@ using System.Diagnostics;
 /// <param name="Cwd">执行世界里的绝对工作目录。</param>
 /// <param name="Environment">继承环境表；值为 <see langword="null"/> 的键不写进子进程环境。</param>
 /// <param name="KillEntireProcessTree"><see cref="Terminate"/> 是否连同后代一起终止。</param>
+/// <param name="UseNamedPipeControl">
+/// 使用全双工命名管道控制通道（真 Node <c>persistent-process.js</c> 的 fd 7 单管等价物）；
+/// 缺省为 .NET 子进程用的可继承匿名管道对。
+/// </param>
 public sealed record PtcOsProcessOptions(
     IReadOnlyList<string> Argv,
     string Cwd,
     IReadOnlyDictionary<string, string?> Environment,
-    bool KillEntireProcessTree = true);
+    bool KillEntireProcessTree = true,
+    bool UseNamedPipeControl = false);
 
 /// <summary>
 /// <see cref="System.Diagnostics.Process"/> 支撑的真 <see cref="IPtcHostProcess"/>
@@ -127,7 +132,9 @@ public sealed class PtcOsProcess : IPtcHostProcess, IDisposable
             throw new InvalidOperationException("subprocess cwd must be absolute");
         }
 
-        var handles = PtcOsControlChannel.Create(options.Environment);
+        var handles = options.UseNamedPipeControl
+            ? PtcOsControlChannel.CreateNamedPipe(options.Environment)
+            : PtcOsControlChannel.Create(options.Environment);
         var startInfo = new ProcessStartInfo
         {
             FileName = options.Argv[0],
@@ -143,7 +150,23 @@ public sealed class PtcOsProcess : IPtcHostProcess, IDisposable
             startInfo.ArgumentList.Add(options.Argv[i]);
         }
         startInfo.Environment.Clear();
-        foreach (var entry in handles.ChildEnvironment)
+        var childEnvironment = new Dictionary<string, string?>(handles.ChildEnvironment, StringComparer.Ordinal);
+        if (options.UseNamedPipeControl)
+        {
+            // 真 node 原生启动需要系统路径变量；与上游 STARTUP_ENVIRONMENT_NAMES 一致，
+            // 且只补启动路径名，不继承任何宿主凭据。程序侧 env 随后由 Node bundle 清空。
+            foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+            {
+                if (entry.Key is string key && entry.Value is string value &&
+                    PtcChildProcess.StartupEnvironmentNames.Contains(key.ToUpperInvariant(), StringComparer.Ordinal) &&
+                    !childEnvironment.ContainsKey(key))
+                {
+                    childEnvironment[key] = value;
+                }
+            }
+        }
+
+        foreach (var entry in childEnvironment)
         {
             if (entry.Value is not null) startInfo.Environment[entry.Key] = entry.Value;
         }

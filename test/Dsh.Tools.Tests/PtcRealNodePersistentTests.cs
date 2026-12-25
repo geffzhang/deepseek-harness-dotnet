@@ -1,0 +1,351 @@
+namespace Dsh.Tools.Tests;
+
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+
+using Dsh.Cordis;
+using Dsh.Infra;
+using Dsh.Ptc.Runtime;
+using Dsh.Sandbox;
+using Dsh.Session;
+
+/// <summary>
+/// §1152 C313 真实 Node provider 判据：直接以真 <c>node</c> 启动上游已构建的
+/// <c>persistent-process.js</c>／<c>process.js</c>（仅控制通道入口与 TS 剥离落点适配），
+/// 验证跨求值保留变量、绑定调用、原生输出归因、输出预算、策略消费与停机释放。
+/// </summary>
+public sealed class PtcRealNodePersistentTests
+{
+    private static readonly string Cwd = Path.GetFullPath(".");
+
+    [Fact]
+    public async Task T2890RealNodeRetainsVariablesAndCapturesConsoleLogsAcrossEvaluations()
+    {
+        var processes = new FakeProcesses();
+        var runtime = RealRuntime(processes);
+        await using var _ = runtime;
+        var owner = new object();
+
+        var first = await runtime.RunAsync(runtime.Resolve(
+            Request("const answer: number = 21; console.log('seeded');", owner))).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(first.Error);
+        Assert.Contains("seeded", first.Logs);
+
+        var second = await runtime.RunAsync(runtime.Resolve(
+            Request("answer * 2", owner))).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(second.Error);
+        Assert.Equal(42, second.Value?.GetValue<int>());
+
+        var third = await runtime.RunAsync(runtime.Resolve(
+            Request("Object.keys(process.env).length + ':' + process.version.startsWith('v')", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(third.Error);
+        Assert.Equal("0:true", third.Value?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T2891RealNodeCallsBindingsAndKeepsCallerAsyncLocalAcrossEvaluations()
+    {
+        var local = new AsyncLocal<string>();
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["add"] = args => Task.FromResult<JsonNode?>(
+                    JsonValue.Create(args!["a"]!.GetValue<int>() + args["b"]!.GetValue<int>())),
+                ["current"] = _ => Task.FromResult<JsonNode?>(JsonValue.Create(local.Value ?? "none")),
+                ["__proto__"] = _ => Task.FromResult<JsonNode?>(JsonValue.Create("own-proto")),
+                ["toString"] = _ => Task.FromResult<JsonNode?>(JsonValue.Create("own-toString")),
+            }),
+        };
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        local.Value = "first";
+        var first = await runtime.RunAsync(runtime.Resolve(Request(
+            "const sum = (await tools.add({ a: 20, b: 22 })) + ':' + (await tools.current({})); sum",
+            owner, bindings))).WaitAsync(TimeSpan.FromSeconds(30));
+        local.Value = "second";
+        var second = await runtime.RunAsync(runtime.Resolve(Request(
+            "[sum, await tools.current({}), await tools['__proto__']({}), await tools.toString({})]",
+            owner, bindings))).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Null(first.Error);
+        Assert.Null(second.Error);
+        Assert.Equal("42:first", first.Value?.GetValue<string>());
+        Assert.Equal("42:first", second.Value?[0]?.GetValue<string>());
+        Assert.Equal("second", second.Value?[1]?.GetValue<string>());
+        Assert.Equal("own-proto", second.Value?[2]?.GetValue<string>());
+        Assert.Equal("own-toString", second.Value?[3]?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T2892RealNodeAttributesRawStreamsToActiveEvaluationOnly()
+    {
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var first = await runtime.RunAsync(runtime.Resolve(Request(
+            "process.stdout.write('out-1\\n'); process.stderr.write('err-1\\n'); console.error('log-1'); 1",
+            owner))).WaitAsync(TimeSpan.FromSeconds(30));
+        await Task.Delay(100);
+        var second = await runtime.RunAsync(runtime.Resolve(Request("2", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Null(first.Error);
+        Assert.Null(second.Error);
+        Assert.Equal(1, first.Value?.GetValue<int>());
+        Assert.Contains("out-1\n", first.Logs);
+        Assert.Contains("err-1\n", first.Logs);
+        Assert.Contains("log-1", first.Logs);
+        Assert.Empty(second.Logs);
+    }
+
+    [Fact]
+    public async Task T2893RealNodeExceptionKeepsEarlierMutationsAndNextRunAlive()
+    {
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var first = await runtime.RunAsync(runtime.Resolve(Request(
+            "globalThis.counter = 5; throw new Error('boom')", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.Exception, first.Error?.Kind);
+        Assert.Contains("boom", first.Error?.Message);
+
+        var second = await runtime.RunAsync(runtime.Resolve(Request("globalThis.counter + 1", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(second.Error);
+        Assert.Equal(6, second.Value?.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T2894RealNodeOutputBudgetOverflowClearsRetainedVariables()
+    {
+        var runtime = RealRuntime(
+            new FakeProcesses(),
+            new PtcNodeConfig
+            {
+                ExecutionMode = PtcExecutionMode.PersistentInMemory,
+                MaxOutputBytes = 512,
+                MaxMessageBytes = 1024 * 1024,
+                MaxPendingCalls = 8,
+                GraceMs = 500,
+                TimeoutMs = 15_000,
+                MaxTimeoutMs = 60_000,
+            });
+        await using var _ = runtime;
+        var owner = new object();
+
+        var seed = await runtime.RunAsync(runtime.Resolve(Request("const kept = 99;", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(seed.Error);
+
+        var overflow = await runtime.RunAsync(runtime.Resolve(Request(
+            "console.log('x'.repeat(4096)); kept", owner))).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.OutputLimit, overflow.Error?.Kind);
+        Assert.Contains("retained variables were cleared", overflow.Error?.Message);
+
+        var fresh = await runtime.RunAsync(runtime.Resolve(Request("typeof kept", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(fresh.Error);
+        Assert.Equal("undefined", fresh.Value?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T2895ReleasingRealNodeOwnerTerminatesProcessAndDiscardsState()
+    {
+        var processes = new FakeProcesses();
+        var runtime = RealRuntime(processes);
+        await using var _ = runtime;
+        var owner = new object();
+
+        var first = await runtime.RunAsync(runtime.Resolve(Request(
+            "globalThis.tag = 'alive'; process.pid", owner))).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(first.Error);
+        var pid = first.Value!.GetValue<int>();
+        Assert.True(HasProcess(pid));
+
+        await runtime.ReleaseAsync(owner).WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(WaitUntilGone(pid, TimeSpan.FromSeconds(5)));
+
+        var second = await runtime.RunAsync(runtime.Resolve(Request("typeof globalThis.tag", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(second.Error);
+        Assert.Equal("undefined", second.Value?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T2896RealNodeProviderConsumesSandboxPolicyAndRejectsUnconfinedRestrictedMode()
+    {
+        var spawns = 0;
+        var processes = new FakeProcesses();
+        var runtime = PtcPersistentRuntime.CreateHosted(
+            new Context(),
+            PtcRealNodeProvider.CreateHostRuntime(),
+            processes,
+            Cwd,
+            new PtcNodeConfig
+            {
+                ExecutionMode = PtcExecutionMode.PersistentInMemory,
+                MaxOutputBytes = 16 * 1024,
+                MaxMessageBytes = 1024 * 1024,
+                MaxPendingCalls = 8,
+                GraceMs = 500,
+                TimeoutMs = 15_000,
+                MaxTimeoutMs = 60_000,
+            },
+            Dsh.Session.SandboxMode.DangerFullAccess,
+            spawn: options =>
+            {
+                Interlocked.Increment(ref spawns);
+                return PtcOsProcess.Start(options);
+            });
+        await using var _ = runtime;
+        var owner = new object();
+
+        var denied = await runtime.RunAsync(runtime.Resolve(Request("1", owner,
+            policy: new SandboxExecutionPolicy(Dsh.Session.SandboxMode.ReadOnly, Cwd))))
+            .WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.Equal(PtcFailureKind.SandboxUnavailable, denied.Error?.Kind);
+        Assert.Equal(0, spawns);
+
+        var allowed = await runtime.RunAsync(runtime.Resolve(Request("2", owner,
+            policy: new SandboxExecutionPolicy(Dsh.Session.SandboxMode.DangerFullAccess, Cwd))))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(allowed.Error);
+        Assert.Equal(2, allowed.Value?.GetValue<int>());
+        Assert.Equal(1, spawns);
+    }
+
+    [Fact]
+    public async Task T2897RealNodePerCallProviderRunsProcessBundleWithBindings()
+    {
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["double"] = args => Task.FromResult<JsonNode?>(JsonValue.Create(args!["n"]!.GetValue<int>() * 2)),
+            }),
+        };
+        var runtime = NodePtcRuntime.CreateHosted(
+            new Context(),
+            PtcRealNodeProvider.CreateHostRuntime(persistent: false),
+            new FakeProcesses(),
+            Cwd,
+            new PtcNodeConfig
+            {
+                MaxOutputBytes = 16 * 1024,
+                MaxMessageBytes = 1024 * 1024,
+                GraceMs = 500,
+            });
+        await using var _ = runtime;
+
+        var result = await runtime.RunAsync(runtime.Resolve(new PtcRunRequest(
+            "const n: number = await tools.double({ n: 21 }); console.log('per-call'); return n;",
+            bindings, null, null, default,
+            new SandboxExecutionPolicy(Dsh.Session.SandboxMode.DangerFullAccess, Cwd))))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Null(result.Error);
+        Assert.Equal(42, result.Value?.GetValue<int>());
+        Assert.Contains("per-call", result.Logs);
+    }
+
+    [Fact]
+    public async Task T2898RealNodeAssetsAndBootstrapArgsResolveVerbatimUpstreamExecutionBody()
+    {
+        var host = PtcRealNodeProvider.CreateHostRuntime();
+        var nodeScript = Assert.IsType<PtcLaunchConfig.NodeScript>(host.Launch);
+        Assert.Equal("node", Path.GetFileNameWithoutExtension(nodeScript.ExecutablePath));
+        Assert.EndsWith("ptc-runtime-node/persistent-process.js", nodeScript.BootstrapPath?.Replace('\\', '/'));
+        Assert.True(File.Exists(PtcRealNodeProvider.ResolveBootstrapPath(persistent: true)));
+        Assert.True(File.Exists(PtcRealNodeProvider.ResolveBootstrapPath(persistent: false)));
+        Assert.True(host.UseNamedPipeControl);
+
+        var persistentBody = await File.ReadAllTextAsync(PtcRealNodeProvider.ResolveBootstrapPath());
+        Assert.Contains("start({", persistentBody, StringComparison.Ordinal);
+        Assert.Contains("new AsyncLocalStorage()", persistentBody, StringComparison.Ordinal);
+        Assert.Contains("openControlChannel()", persistentBody, StringComparison.Ordinal);
+        Assert.Contains("stripTypeScriptTypes(data.code)", persistentBody, StringComparison.Ordinal);
+
+        var spec = await PtcHostLaunch.ResolveAsync(
+            new PtcHostLaunchOptions(
+                nodeScript, false, nodeScript.ExecutablePath, host.Fs,
+                new PtcNodeConfig { MaxMessageBytes = 1024 * 1024, MaxOldGenerationSizeMb = 256 },
+                Cwd, (name, _) => Task.FromResult(name), Persistent: true),
+            new SandboxExecutionPolicy(Dsh.Session.SandboxMode.DangerFullAccess, Cwd));
+        Assert.Equal("--max-old-space-size=256", spec.Arguments[0]);
+        Assert.Equal(nodeScript.BootstrapPath, spec.Arguments[1]);
+        Assert.Equal("1048576", spec.Arguments[2]);
+    }
+
+    private static PtcPersistentRuntime RealRuntime(
+        IPtcPolicyProcesses processes,
+        PtcNodeConfig? config = null) =>
+        PtcPersistentRuntime.CreateHosted(
+            new Context(),
+            PtcRealNodeProvider.CreateHostRuntime(),
+            processes,
+            Cwd,
+            config ?? new PtcNodeConfig
+            {
+                ExecutionMode = PtcExecutionMode.PersistentInMemory,
+                MaxOutputBytes = 64 * 1024,
+                MaxMessageBytes = 1024 * 1024,
+                MaxPendingCalls = 8,
+                GraceMs = 500,
+                TimeoutMs = 15_000,
+                MaxTimeoutMs = 60_000,
+            },
+            Dsh.Session.SandboxMode.DangerFullAccess);
+
+    private static PtcRunRequest Request(
+        string program,
+        object? owner = null,
+        IReadOnlyList<PtcBindingNamespace>? bindings = null,
+        SandboxExecutionPolicy? policy = null) =>
+        new(program, bindings ?? [], owner, null, default,
+            policy ?? new SandboxExecutionPolicy(Dsh.Session.SandboxMode.DangerFullAccess, Cwd));
+
+    private static bool HasProcess(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static bool WaitUntilGone(int pid, TimeSpan budget)
+    {
+        var deadline = DateTime.UtcNow + budget;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (!HasProcess(pid)) return true;
+            Thread.Sleep(50);
+        }
+
+        return !HasProcess(pid);
+    }
+
+    private sealed class FakeProcesses : IPtcPolicyProcesses
+    {
+        public List<(SandboxExecutionPolicy Policy, Func<Task> Release)> Registrations { get; } = [];
+
+        public Action Register(SandboxExecutionPolicy policy, Func<Task> release)
+        {
+            Registrations.Add((policy, release));
+            return () => { };
+        }
+
+        public Task WaitAsync(SessionId? sessionId) => Task.CompletedTask;
+    }
+}
