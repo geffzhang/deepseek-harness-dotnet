@@ -380,6 +380,67 @@ public sealed class PtcPersistentKernelHostTests
         await runtime.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T2880ClassifiesConfinedSpawnFailureWithRunnerEvidence(bool runnerFailure)
+    {
+        const string runner = "/missing-ptc-sandbox-runner";
+        var runtime = Host(
+            confine: (_, _, _) => Task.FromResult(new PtcConfinedArgv(
+                [runner], SandboxEnforcement.Partial, [], [])),
+            spawn: options => throw new PtcRunnerSpawnException("spawn failed",
+                new RunnerSpawnError("ENOENT", runnerFailure ? runner : "/other",
+                    runnerFailure ? $"spawn {runner}" : "spawn")));
+        await using var scope = runtime;
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("value:hi")))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(
+            runnerFailure ? PtcFailureKind.SandboxUnavailable : PtcFailureKind.WorkerExit,
+            result.Error?.Kind);
+        Assert.Equal(SandboxMode.ReadOnly, result.Sandbox?.Mode);
+        Assert.Equal(SandboxEnforcement.Partial, result.Sandbox?.Enforcement);
+        Assert.False(result.Sandbox?.Denied);
+    }
+
+    [Fact]
+    public async Task T2881ReportsSandboxRunnerRefusalBeforeReplReady()
+    {
+        var runtime = Host(
+            confine: (_, _, _) => Task.FromResult(new PtcConfinedArgv(
+                [Child, "--persistent", "--skip-open", "1", "--stderr-now", "1", "--exit", "127", "--stderr", "sandbox runner rejected the file policy"],
+                SandboxEnforcement.Full,
+                [new RunnerFailureRule([127], ["sandbox runner rejected"])], [])));
+        await using var scope = runtime;
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("value:hi")))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(PtcFailureKind.SandboxUnavailable, result.Error?.Kind);
+        Assert.Contains("127", result.Error?.Message);
+        Assert.Contains("sandbox runner rejected the file policy", result.Error?.Message);
+        Assert.Equal(new PtcRunSandbox(SandboxMode.ReadOnly, false, SandboxEnforcement.Full), result.Sandbox);
+    }
+
+    [Fact]
+    public async Task T2882MarksDeniedWhenDenialSignatureMatchesNonSandboxUnavailableFailure()
+    {
+        var runtime = Host(
+            confine: (_, _, _) => Task.FromResult(new PtcConfinedArgv(
+                [Child, "--persistent", "--skip-open", "1", "--stderr-now", "1", "--exit", "127", "--stderr", "sandbox runner rejected the file policy"],
+                SandboxEnforcement.Full, [], ["sandbox runner rejected"])));
+        await using var scope = runtime;
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("value:hi")))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Contains("sandbox runner rejected the file policy", result.Error?.Message);
+        Assert.Equal(new PtcRunSandbox(SandboxMode.ReadOnly, true, SandboxEnforcement.Full), result.Sandbox);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (var i = 0; i < 200 && !condition(); i++)

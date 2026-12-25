@@ -279,9 +279,12 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
         }
         catch (Exception error)
         {
+            // 与 PtcHostExecution.FailFromProcessError 同口径：spawn 证据可能由桥接异常携带，
+            // 否则带 runner 专属 ENOENT/path/syscall 的拒绝会被误判为普通 worker-exit。
+            object spawnError = error is PtcRunnerSpawnException bridge ? bridge.Evidence : error;
             var kind = error is SandboxUnavailableError ||
                        spec?.ConfinementRunner is { Length: > 0 } runner &&
-                       SandboxDiagnostics.IsRunnerSpawnFailure(error, runner, cwd)
+                       SandboxDiagnostics.IsRunnerSpawnFailure(spawnError, runner, cwd)
                 ? PtcFailureKind.SandboxUnavailable
                 : PtcFailureKind.WorkerExit;
             control.WorkerFailure(kind, PtcHostExecution.MessageOf(error));
