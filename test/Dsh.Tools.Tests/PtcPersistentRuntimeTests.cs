@@ -276,14 +276,119 @@ public sealed class PtcPersistentRuntimeTests
         Assert.Empty(factory.Kernels);
     }
 
+    [Fact]
+    public async Task T2877ParseOutputOverflowReservesOwnerUntilReleaseCompletes()
+    {
+        var disposeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (runtime, factory) = Host(
+            config: new PtcNodeConfig
+            {
+                ExecutionMode = PtcExecutionMode.PersistentInMemory,
+                MaxOutputBytes = 32,
+            },
+            stripProgram: program => program.Contains("trigger", StringComparison.Ordinal)
+                ? throw new InvalidOperationException(new string('e', 100))
+                : program);
+        await using var scope = runtime;
+        var owner = new object();
+
+        var first = await runtime.RunAsync(runtime.Resolve(Request("ok", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(first.Error);
+        Assert.Single(factory.Kernels);
+
+        factory.Kernels[0].OnDispose = async () =>
+        {
+            disposeEntered.TrySetResult();
+            await release.Task.ConfigureAwait(false);
+        };
+
+        try
+        {
+            var pending = runtime.RunAsync(runtime.Resolve(Request("trigger:return 1", owner)));
+            await disposeEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var rejected = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await runtime.RunAsync(runtime.Resolve(Request("1", owner))).WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Contains("cleanup is incomplete", rejected.Message);
+            Assert.Single(factory.Kernels);
+
+            release.TrySetResult();
+            var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+            Assert.Equal(1, factory.Kernels[0].DisposeCount);
+        }
+        finally
+        {
+            // 失败提前退出时仍需放行 OnDispose，避免 await using 卸载等待未兑现的清理闸门。
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task T2878ParseOutputOverflowReportsCleanupFailureWhenReleaseThrows()
+    {
+        var (runtime, factory) = Host(
+            config: new PtcNodeConfig
+            {
+                ExecutionMode = PtcExecutionMode.PersistentInMemory,
+                MaxOutputBytes = 256,
+            },
+            stripProgram: program => program.Contains("trigger", StringComparison.Ordinal)
+                ? throw new InvalidOperationException(new string('e', 400))
+                : program);
+        await using var scope = runtime;
+        var owner = new object();
+        await runtime.RunAsync(runtime.Resolve(Request("ok", owner))).WaitAsync(TimeSpan.FromSeconds(5));
+        var failures = 0;
+        factory.Kernels[0].OnDispose = () => Interlocked.Increment(ref failures) == 1
+            ? Task.FromException(new IOException("release cleanup failed"))
+            : Task.CompletedTask;
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("trigger:return 1", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Equal("managed process cleanup failed: release cleanup failed", result.Error?.Message);
+        Assert.Equal(1, failures);
+    }
+
+    [Fact]
+    public async Task T2879ParseExceptionWithinBudgetLeavesOwnerRetained()
+    {
+        var (runtime, factory) = Host(
+            config: new PtcNodeConfig
+            {
+                ExecutionMode = PtcExecutionMode.PersistentInMemory,
+                MaxOutputBytes = 1024,
+            },
+            stripProgram: program => program.Contains("const =", StringComparison.Ordinal)
+                ? throw new InvalidOperationException("bad syntax")
+                : program);
+        await using var scope = runtime;
+        var owner = new object();
+        await runtime.RunAsync(runtime.Resolve(Request("ok", owner))).WaitAsync(TimeSpan.FromSeconds(5));
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("const =", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.Exception, result.Error?.Kind);
+        Assert.Equal("bad syntax", result.Error?.Message);
+        Assert.Equal(0, factory.Kernels[0].DisposeCount);
+
+        var next = await runtime.RunAsync(runtime.Resolve(Request("1", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(next.Error);
+        Assert.Single(factory.Kernels);
+    }
+
     private static (PtcPersistentRuntime Runtime, FakeKernelFactory Factory) Host(
-        Func<string, string>? stripProgram = null)
+        Func<string, string>? stripProgram = null,
+        PtcNodeConfig? config = null)
     {
         var factory = new FakeKernelFactory();
         var runtime = new PtcPersistentRuntime(
             new Context(),
             new PtcPersistentRuntimeOptions(
-                new PtcNodeConfig { ExecutionMode = PtcExecutionMode.PersistentInMemory },
+                config ?? new PtcNodeConfig { ExecutionMode = PtcExecutionMode.PersistentInMemory },
                 SandboxMode.DangerFullAccess,
                 Cwd,
                 new NoWaitProcesses(),
@@ -339,6 +444,8 @@ public sealed class PtcPersistentRuntimeTests
 
         public int DisposeCount { get; private set; }
 
+        public Func<Task>? OnDispose { get; set; }
+
         public void MarkClosed() => Closed = true;
 
         public void AssertIdle()
@@ -364,11 +471,19 @@ public sealed class PtcPersistentRuntimeTests
             }
         }
 
-        public Task DisposeAsync()
+        public async Task DisposeAsync()
         {
+            CleanupPending = true;
             Closed = true;
             DisposeCount++;
-            return Task.CompletedTask;
+            try
+            {
+                if (OnDispose is not null) await OnDispose().ConfigureAwait(false);
+            }
+            finally
+            {
+                CleanupPending = false;
+            }
         }
     }
 

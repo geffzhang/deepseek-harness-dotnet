@@ -258,9 +258,28 @@ public sealed class PtcPersistentRuntime : PtcRuntime
         }
         catch (Exception error)
         {
-            return new PtcRunResult(
-                [],
-                Error: new PtcRunFailure(PtcFailureKind.Exception, PtcHostExecution.MessageOf(error)));
+            // 上游 InMemoryExecution.run 的解析期溢出清理：异常诊断本身超过外层输出预算时
+            // 折成 output-limit，并在返回前先释放归属者的保留环境，期间归属者仍被清理门占用。
+            var maxOutputBytes = checked((int)_config.MaxOutputBytes);
+            var ledger = new OutputLedger(maxOutputBytes,
+                $"retained variables were cleared; outer output exceeded {maxOutputBytes} bytes");
+            var outcome = ledger.Failure([], new PtcRunFailure(
+                PtcFailureKind.Exception, PtcHostExecution.MessageOf(error)));
+            if (outcome.Error?.Kind == PtcFailureKind.OutputLimit &&
+                spec.Request.StateOwner is { } parseOwner)
+            {
+                try
+                {
+                    await ReleaseAsync(parseOwner).ConfigureAwait(false);
+                }
+                catch (Exception failure)
+                {
+                    return ledger.Failure([], new PtcRunFailure(PtcFailureKind.WorkerExit,
+                        $"managed process cleanup failed: {PtcHostExecution.MessageOf(failure)}"));
+                }
+            }
+
+            return outcome;
         }
 
         if (entry is null || entry.Kernel.Closed)
