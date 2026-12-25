@@ -597,6 +597,56 @@ public sealed class PtcPersistentKernelHostTests
         Assert.Equal(1, waits);
     }
 
+    [Theory]
+    [InlineData("stream")]
+    [InlineData("exit")]
+    [InlineData("rejection")]
+    public async Task T2888ReportsStreamErrorsAndProcessFailuresWithoutRetainingState(string action)
+    {
+        var spawns = 0;
+        var runtime = Host(
+            spawn: options =>
+            {
+                var count = Interlocked.Increment(ref spawns);
+                var real = PtcOsProcess.Start(options);
+                if (count != 1) return real;
+                return action switch
+                {
+                    "stream" => new FaultInjectProcess(
+                        real,
+                        stderr: new FaultingStream(real.Stderr!, "pipe failed")),
+                    "rejection" => new FaultInjectProcess(real, done: FaultAfterDelayAsync),
+                    _ => real,
+                };
+            });
+        await using var _ = runtime;
+        var owner = new object();
+
+        var program = action == "exit" ? "set:a=1;sleep:30;exit:7" : "set:a=1;log:first;value:42";
+        var result = await runtime.RunAsync(runtime.Resolve(Request(program, owner)))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Empty(result.Logs);
+        Assert.Contains(
+            action == "stream" ? "pipe failed" :
+            action == "exit" ? "exited (7, signal null)" : "process failed",
+            result.Error?.Message);
+        Assert.Contains("retained variables were cleared", result.Error?.Message);
+        Assert.Equal(1, spawns);
+
+        var next = await runtime.RunAsync(runtime.Resolve(Request("get:a", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Null(next.Error);
+        Assert.Equal("absent", next.Value?.GetValue<string>());
+        Assert.Equal(2, spawns);
+    }
+
+    private static async Task FaultAfterDelayAsync()
+    {
+        await Task.Delay(150).ConfigureAwait(false);
+        throw new IOException("process failed");
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (var i = 0; i < 200 && !condition(); i++)
@@ -879,5 +929,83 @@ public sealed class PtcPersistentKernelHostTests
         public Task WaitForExitAsync() => waitForExit();
 
         public void Dispose() => (inner as IDisposable)?.Dispose();
+    }
+
+    private sealed class FaultInjectProcess(
+        IPtcHostProcess inner,
+        IManagedRawOutputStream? stderr = null,
+        Func<Task>? done = null) : IPtcHostProcess, IDisposable
+    {
+        public IJsonChannelTransport Control => inner.Control;
+
+        public IManagedRawOutputStream? Stdout => inner.Stdout;
+
+        public IManagedRawOutputStream? Stderr => stderr ?? inner.Stderr;
+
+        public int? ExitCode => inner.ExitCode;
+
+        public Task Done => done is null ? inner.Done : done();
+
+        public event Action<byte[]>? StdoutData
+        {
+            add => inner.StdoutData += value;
+            remove => inner.StdoutData -= value;
+        }
+
+        public event Action<byte[]>? StderrData
+        {
+            add => inner.StderrData += value;
+            remove => inner.StderrData -= value;
+        }
+
+        public void Terminate() => inner.Terminate();
+
+        public Task WaitForExitAsync() => inner.WaitForExitAsync();
+
+        public void Dispose() => (inner as IDisposable)?.Dispose();
+    }
+
+    private sealed class FaultingStream : IManagedRawOutputStream
+    {
+        private readonly IManagedRawOutputStream _inner;
+        private event Action<Exception>? _error;
+
+        public FaultingStream(IManagedRawOutputStream inner, string message)
+        {
+            _inner = inner;
+            _ = Task.Delay(150).ContinueWith(
+                _ => _error?.Invoke(new IOException(message)),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
+        public bool ReadableEnded => _inner.ReadableEnded;
+
+        public bool Destroyed => _inner.Destroyed;
+
+        public event Action? End
+        {
+            add => _inner.End += value;
+            remove => _inner.End -= value;
+        }
+
+        public event Action? Close
+        {
+            add => _inner.Close += value;
+            remove => _inner.Close -= value;
+        }
+
+        public event Action<Exception>? Error
+        {
+            add => _error += value;
+            remove => _error -= value;
+        }
+
+        public void Resume() => _inner.Resume();
+
+        public void Destroy() => _inner.Destroy();
+
+        public void Dispose() => _inner.Dispose();
     }
 }
