@@ -471,23 +471,26 @@ public sealed class PtcPersistentKernelHostTests
         var terminates = 0;
         var waits = 0;
         var runFrames = 0;
-        var idleExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // 对应上游 setImmediate：退出结论已写、空闲自动停机尚未启动时发起下一次求值。
+        var exitObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var exitGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gateExitFrames = false;
+        var gatedYields = 0;
         var controller = new AbortController();
         var runtime = Host(
             childArgs: ["--stderr", "idle fatal diagnostic"],
-            afterExitFrames: () => Volatile.Read(ref gateExitFrames) ? exitGate.Task : Task.CompletedTask,
+            afterExitFrames: () =>
+            {
+                if (!Volatile.Read(ref gateExitFrames)) return Task.CompletedTask;
+                // 第一次门控让路来自控制通道 IO 失败的 YieldThenAsync，第二次才是
+                // ObserveExitAsync 写完 _exitOutcome 后的 YieldFramesAsync。
+                if (Interlocked.Increment(ref gatedYields) >= 2) exitObserved.TrySetResult();
+                return exitGate.Task;
+            },
             spawn: options =>
             {
                 Interlocked.Increment(ref spawns);
                 var real = PtcOsProcess.Start(options);
-                var exitObservation = real.Done.ContinueWith(
-                    _ => idleExited.TrySetResult(),
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
                 return new IdleExitProbeProcess(
                     real,
                     () => Interlocked.Increment(ref terminates),
@@ -509,12 +512,14 @@ public sealed class PtcPersistentKernelHostTests
                 .WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Null(first.Error);
             Volatile.Write(ref gateExitFrames, true);
-            await idleExited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await exitObserved.Task.WaitAsync(TimeSpan.FromSeconds(10));
             if (outcome == "abort") controller.Abort("caller canceled");
 
             var result = await runtime.RunAsync(runtime.Resolve(Request("2", owner, signal: controller.Signal)))
                 .WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.Equal(outcome == "abort" ? PtcFailureKind.Abort : PtcFailureKind.WorkerExit, result.Error?.Kind);
+            Assert.True(
+                result.Error?.Kind == (outcome == "abort" ? PtcFailureKind.Abort : PtcFailureKind.WorkerExit),
+                $"outcome={outcome}, kind={result.Error?.Kind}, message={result.Error?.Message}");
             Assert.Contains(
                 outcome == "abort" ? "execution canceled" :
                 outcome == "cleanup" ? "exit cleanup failed" : "exited (9, signal null)",
@@ -528,6 +533,68 @@ public sealed class PtcPersistentKernelHostTests
         {
             exitGate.TrySetResult();
         }
+    }
+
+    [Theory]
+    [InlineData("owner release")]
+    [InlineData("provider unload")]
+    public async Task T2887KeepsIdleCrashCleanupTrackedThrough(string action)
+    {
+        var spawns = 0;
+        var waits = 0;
+        var cleanupStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var owner = new object();
+        var runtime = Host(
+            childArgs: ["--stderr", "idle fatal diagnostic"],
+            spawn: options =>
+            {
+                Interlocked.Increment(ref spawns);
+                var real = PtcOsProcess.Start(options);
+                return new GatedExitProcess(real, () =>
+                {
+                    var count = Interlocked.Increment(ref waits);
+                    if (count == 1) cleanupStarted.TrySetResult();
+                    return stopped.Task;
+                });
+            });
+        await using var _ = runtime;
+
+        var first = await runtime.RunAsync(runtime.Resolve(Request("value:ok;late-exit:9:50", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Null(first.Error);
+        await cleanupStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var disposed = false;
+        Task? closing = null;
+        try
+        {
+            // 空闲崩溃清理未收口时，新求值被拒绝且不重开进程。
+            var rejected = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await runtime.RunAsync(runtime.Resolve(Request("2", owner))).WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Contains("cleanup is incomplete", rejected.Message);
+            Assert.Equal(1, spawns);
+
+            closing = (action == "owner release"
+                ? Task.WhenAll(runtime.ReleaseAsync(owner), runtime.ReleaseAsync(owner))
+                : runtime.DisposeAsync()).ContinueWith(task => disposed = true, TaskScheduler.Default);
+            await Task.Delay(50);
+            Assert.False(disposed);
+            if (action == "owner release")
+            {
+                var rejectedAgain = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                    await runtime.RunAsync(runtime.Resolve(Request("3", owner))).WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.Contains("cleanup is incomplete", rejectedAgain.Message);
+            }
+        }
+        finally
+        {
+            stopped.TrySetResult();
+        }
+
+        if (closing is not null) await closing.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(disposed);
+        Assert.Equal(1, waits);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
@@ -780,5 +847,37 @@ public sealed class PtcPersistentKernelHostTests
         }
 
         public void Destroy() => inner.Destroy();
+    }
+
+    private sealed class GatedExitProcess(IPtcHostProcess inner, Func<Task> waitForExit)
+        : IPtcHostProcess, IDisposable
+    {
+        public IJsonChannelTransport Control => inner.Control;
+
+        public IManagedRawOutputStream? Stdout => inner.Stdout;
+
+        public IManagedRawOutputStream? Stderr => inner.Stderr;
+
+        public int? ExitCode => inner.ExitCode;
+
+        public Task Done => inner.Done;
+
+        public event Action<byte[]>? StdoutData
+        {
+            add => inner.StdoutData += value;
+            remove => inner.StdoutData -= value;
+        }
+
+        public event Action<byte[]>? StderrData
+        {
+            add => inner.StderrData += value;
+            remove => inner.StderrData -= value;
+        }
+
+        public void Terminate() => inner.Terminate();
+
+        public Task WaitForExitAsync() => waitForExit();
+
+        public void Dispose() => (inner as IDisposable)?.Dispose();
     }
 }
