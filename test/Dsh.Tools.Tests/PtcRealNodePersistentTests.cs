@@ -283,6 +283,124 @@ public sealed class PtcRealNodePersistentTests
         Assert.Equal("1048576", spec.Arguments[2]);
     }
 
+    [Fact]
+    public async Task T2903RealNodeRetainsDeclarationsClosuresObjectIdentityAndImports()
+    {
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var first = await runtime.RunAsync(runtime.Resolve(Request(
+            "const box: { count: number } = { count: 1 }; let alias = box; " +
+            "function increment() { return ++box.count }; const path = await import(\"node:path\");", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(first.Error);
+        // 真 Node 首次调用 node:module.stripTypeScriptTypes 会在 stderr 发一次实验特性警告；
+        // 断言程序自身日志时排除该运行时诊断。
+        static string[] ProgramLogs(IReadOnlyList<string> logs) =>
+            [.. logs.Where(log => !log.Contains("ExperimentalWarning", StringComparison.Ordinal))];
+        Assert.Empty(ProgramLogs(first.Logs));
+
+        var second = await runtime.RunAsync(runtime.Resolve(Request(
+            "console.log(\"second call\"); ({ count: increment(), same: box === alias, " +
+            "dir: path.basename(process.cwd()), env: Object.keys(process.env) })", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(second.Error);
+        Assert.Equal(["second call"], ProgramLogs(second.Logs));
+        Assert.Equal(2, second.Value?["count"]?.GetValue<int>());
+        Assert.True(second.Value?["same"]?.GetValue<bool>());
+        Assert.Equal(Path.GetFileName(Cwd.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+            second.Value?["dir"]?.GetValue<string>());
+        Assert.Equal(0, second.Value?["env"]?.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task T2904RealNodeRetainsImplicitGlobalsAndIsolatesLateCallbackException()
+    {
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var seeded = await runtime.RunAsync(runtime.Resolve(Request("implicitValue = 7", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(seeded.Error);
+        Assert.Equal(7, seeded.Value?.GetValue<int>());
+
+        var armed = await runtime.RunAsync(runtime.Resolve(Request(
+            "let fireLate; let acknowledge;\n" +
+            "const fired = new Promise(resolve => { fireLate = resolve });\n" +
+            "const acknowledged = new Promise(resolve => { acknowledge = resolve });\n" +
+            "void fired.then(() => setImmediate(() => { acknowledge(); throw new Error('completed callback failure') }));",
+            owner))).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(armed.Error);
+
+        var firing = await runtime.RunAsync(runtime.Resolve(Request(
+            "fireLate(); await acknowledged; implicitValue", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(firing.Error);
+        Assert.Empty(firing.Logs);
+        Assert.Equal(7, firing.Value?.GetValue<int>());
+
+        // 让域捕获的迟到异常有时间落到已结算求值上，再确认后续求值不受污染。
+        await Task.Delay(150);
+        var after = await runtime.RunAsync(runtime.Resolve(Request("implicitValue", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(after.Error);
+        Assert.Empty(after.Logs);
+        Assert.Equal(7, after.Value?.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T2905RealNodeUsesCurrentHostBindingsThroughSavedFunctionReferences()
+    {
+        var calls = 0;
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["value"] = _ =>
+                {
+                    Interlocked.Increment(ref calls);
+                    return Task.FromResult<JsonNode?>(JsonValue.Create("old"));
+                },
+            }),
+        };
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var first = await runtime.RunAsync(runtime.Resolve(Request(
+            "const saved = tools.value; async function query() { return await saved({}) }; await query()",
+            owner, bindings))).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(first.Error);
+        Assert.Equal("old", first.Value?.GetValue<string>());
+        Assert.Equal(1, calls);
+
+        var updated = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["value"] = _ =>
+                {
+                    Interlocked.Increment(ref calls);
+                    return Task.FromResult<JsonNode?>(JsonValue.Create("new"));
+                },
+            }),
+        };
+        var second = await runtime.RunAsync(runtime.Resolve(Request("await query()", owner, updated)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(second.Error);
+        Assert.Equal("new", second.Value?.GetValue<string>());
+        Assert.Equal(2, calls);
+
+        var removed = await runtime.RunAsync(runtime.Resolve(Request(
+            "let outcome; try { await query() } catch (error) { outcome = 'unavailable' }; outcome",
+            owner, []))).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(removed.Error);
+        Assert.Equal("unavailable", removed.Value?.GetValue<string>());
+        Assert.Equal(2, calls);
+    }
+
     private static PtcPersistentRuntime RealRuntime(
         IPtcPolicyProcesses processes,
         PtcNodeConfig? config = null) =>
