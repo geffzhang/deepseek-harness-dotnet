@@ -647,12 +647,118 @@ public sealed class PtcRealNodePersistentTests
         Assert.Equal(1, calls);
     }
 
+    [Fact]
+    public async Task T2912RealNodeCapturesInheritedChildStreamsWithoutLosingRetainedVariables()
+    {
+        var runtime = RealRuntime(new FakeProcesses(), bootstrapPath: SandboxPreservingBootstrap());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request(
+            "let retained = 17; const child = await import(\"node:child_process\"); " +
+            "child.execFileSync(process.execPath, [\"-e\", " +
+            "\"process.stdout.write('stdout marker'); process.stderr.write('stderr marker')\"], " +
+            "{ stdio: \"inherit\" }); retained", owner))).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Null(result.Error);
+        Assert.Equal(17, result.Value?.GetValue<int>());
+        var logs = string.Concat(result.Logs);
+        Assert.Contains("stdout marker", logs);
+        Assert.Contains("stderr marker", logs);
+
+        var retained = await runtime.RunAsync(runtime.Resolve(Request("retained", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(retained.Error);
+        Assert.Equal(17, retained.Value?.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T2913RealNodeReportsDirectExitStatusAndStderrAfterDrainingRawOutput()
+    {
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var exited = await runtime.RunAsync(runtime.Resolve(Request(
+            "const nativeFs = await import(\"node:fs\"); nativeFs.writeSync(2, \"fatal fixture\"); process.exit(7)",
+            owner))).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(PtcFailureKind.WorkerExit, exited.Error?.Kind);
+        Assert.Contains("7", exited.Error?.Message);
+        Assert.Contains("fatal fixture", exited.Error?.Message);
+        Assert.Contains("fatal fixture", string.Concat(exited.Logs));
+
+        // 已退出的进程不复用：下一次求值换新进程并正常返回。
+        var fresh = await runtime.RunAsync(runtime.Resolve(Request("42", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(fresh.Error);
+        Assert.Equal(42, fresh.Value?.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T2914RealNodeIsolatesOwnersAndUsesFreshStateWithoutOwner()
+    {
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var seeded = await runtime.RunAsync(runtime.Resolve(Request("let privateValue = 7;", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(seeded.Error);
+
+        var other = await runtime.RunAsync(runtime.Resolve(Request("typeof privateValue", new object())))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(other.Error);
+        Assert.Equal("undefined", other.Value?.GetValue<string>());
+
+        // 不提供归属者：每次都要一份全新环境，不共享任何状态。
+        var temporary = await runtime.RunAsync(runtime.Resolve(Request("let temporary = 8;")))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(temporary.Error);
+
+        var temporaryAgain = await runtime.RunAsync(runtime.Resolve(Request("typeof temporary")))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(temporaryAgain.Error);
+        Assert.Equal("undefined", temporaryAgain.Value?.GetValue<string>());
+
+        var original = await runtime.RunAsync(runtime.Resolve(Request("privateValue", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(original.Error);
+        Assert.Equal(7, original.Value?.GetValue<int>());
+    }
+
+    /// <summary>
+    /// 仅测试用的引导包装器：上游 bundle 启动时按契约清空进程环境（程序可见 process.env 为空）。
+    /// 本仓测试运行在带 LSBOX/SANDBOX 握手变量的沙箱里，清掉这些标记后真 Node 派生出的真子进程
+    /// 会被沙箱拒绝（退出码 5）；包装器在 bundle 启动前捕获这些标记、启动后恢复进原环境代理对象，
+    /// 不改变程序可见环境为空与上游清理语义。生产引导仍直接使用上游 bundle。
+    /// </summary>
+    private static string SandboxPreservingBootstrap()
+    {
+        var bundle = PtcRealNodeProvider.ResolveBootstrapPath();
+        var wrapper = Path.Combine(Path.GetTempPath(), "dsh-ptc-sandbox-bootstrap.mjs");
+        var quoted = System.Text.Json.JsonSerializer.Serialize(bundle);
+        var script = $$"""
+            import { pathToFileURL } from "node:url";
+            const realEnv = process.env;
+            const keep = {};
+            for (const key of Object.keys(realEnv)) {
+              if (key.startsWith("LSBOX_") || key.startsWith("SANDBOX_")) keep[key] = realEnv[key];
+            }
+            await import(pathToFileURL({{quoted}}).href);
+            for (const [key, value] of Object.entries(keep)) realEnv[key] = value;
+            """;
+        File.WriteAllText(wrapper, script);
+        return wrapper;
+    }
+
     private static PtcPersistentRuntime RealRuntime(
         IPtcPolicyProcesses processes,
-        PtcNodeConfig? config = null) =>
+        PtcNodeConfig? config = null,
+        string? bootstrapPath = null) =>
         PtcPersistentRuntime.CreateHosted(
             new Context(),
-            PtcRealNodeProvider.CreateHostRuntime(),
+            PtcRealNodeProvider.CreateHostRuntime(bootstrapPath: bootstrapPath),
             processes,
             Cwd,
             config ?? new PtcNodeConfig
