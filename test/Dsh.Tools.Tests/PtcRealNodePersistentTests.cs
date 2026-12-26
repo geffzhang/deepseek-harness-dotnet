@@ -401,6 +401,124 @@ public sealed class PtcRealNodePersistentTests
         Assert.Equal(2, calls);
     }
 
+    [Fact]
+    public async Task T2906RealNodeRunsTopLevelAwaitBlocksWithReusableLocalsAndKeepsOuterState()
+    {
+        var calls = 0;
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["value"] = _ => Task.FromResult<JsonNode?>(JsonValue.Create(++calls == 1 ? 2 : 3)),
+            }),
+        };
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var seeded = await runtime.RunAsync(runtime.Resolve(Request("let total = 0;", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(seeded.Error);
+
+        const string block = "{ const amount = await tools.value({}); total += amount; console.log(amount); }";
+        var first = await runtime.RunAsync(runtime.Resolve(Request(block, owner, bindings)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        var second = await runtime.RunAsync(runtime.Resolve(Request(block, owner, bindings)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(first.Error);
+        Assert.Null(second.Error);
+        Assert.Equal(["2"], first.Logs.Where(log => !log.Contains("ExperimentalWarning", StringComparison.Ordinal)));
+        Assert.Equal(["3"], second.Logs.Where(log => !log.Contains("ExperimentalWarning", StringComparison.Ordinal)));
+
+        var outer = await runtime.RunAsync(runtime.Resolve(Request("({ total, local: typeof amount })", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(outer.Error);
+        Assert.Equal(5, outer.Value?["total"]?.GetValue<int>());
+        Assert.Equal("undefined", outer.Value?["local"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T2907RealNodeKeepsMutationsBeforeExceptionAndRecoversAfterSyntaxAndOutputErrors()
+    {
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        Assert.Null((await runtime.RunAsync(runtime.Resolve(Request("let count = 0;", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30))).Error);
+
+        var thrown = await runtime.RunAsync(runtime.Resolve(Request(
+            "count++; throw new Error(\"expected failure\")", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.Exception, thrown.Error?.Kind);
+        Assert.Contains("expected failure", thrown.Error?.Message);
+
+        var afterThrow = await runtime.RunAsync(runtime.Resolve(Request("count", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(afterThrow.Error);
+        Assert.Equal(1, afterThrow.Value?.GetValue<int>());
+
+        var syntax = await runtime.RunAsync(runtime.Resolve(Request("const =", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.Exception, syntax.Error?.Kind);
+
+        var lossy = await runtime.RunAsync(runtime.Resolve(Request("() => count", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.InvalidOutput, lossy.Error?.Kind);
+
+        var recovered = await runtime.RunAsync(runtime.Resolve(Request("count", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(recovered.Error);
+        Assert.Equal(1, recovered.Value?.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T2908RealNodeRejectsOverlappingOwnerRunsAndPermitsOtherOwners()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var proceed = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["value"] = _ =>
+                {
+                    entered.TrySetResult();
+                    return proceed.Task;
+                },
+            }),
+        };
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var pending = runtime.RunAsync(runtime.Resolve(Request("await tools.value({})", owner, bindings)));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            var concurrent = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                runtime.RunAsync(runtime.Resolve(Request("1", owner))).WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Contains("concurrent runs", concurrent.Message);
+
+            var concurrentSyntax = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                runtime.RunAsync(runtime.Resolve(Request("const =", owner))).WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Contains("concurrent runs", concurrentSyntax.Message);
+
+            var other = await runtime.RunAsync(runtime.Resolve(Request("2", new object())))
+                .WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Null(other.Error);
+            Assert.Equal(2, other.Value?.GetValue<int>());
+        }
+        finally
+        {
+            proceed.TrySetResult(JsonValue.Create("done"));
+        }
+
+        var finished = await pending.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(finished.Error);
+        Assert.Equal("done", finished.Value?.GetValue<string>());
+    }
+
     private static PtcPersistentRuntime RealRuntime(
         IPtcPolicyProcesses processes,
         PtcNodeConfig? config = null) =>
