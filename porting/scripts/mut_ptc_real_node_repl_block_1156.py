@@ -94,8 +94,17 @@ COLLATERAL_E = {
     "PtcRealNodePersistentTests.T2907RealNodeKeepsMutationsBeforeExceptionAndRecoversAfterSyntaxAndOutputErrors",
 }
 
+# 首轮未写入 expected、按用户要求补登的既有偶发串扰；作为可缺席项，
+# 不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY_A = {
+    "BrowserTerminalTests.KeepsExitFactsAndScreenUntilExplicitCleanupAndNeverStartsAReplacementProcess",
+}
+FLAKY_E = {
+    "PtcPersistentKernelHostTests.T2840AttributesNativeOutputOnlyWhileEvaluationIsActive",
+}
+
 MUTATIONS = [
-    ("M1156-A", [(BUNDLE, BLOCK_PREFIX, BLOCK_PREFIX_NOOP)], {NAMES[2906]}),
+    ("M1156-A", [(BUNDLE, BLOCK_PREFIX, BLOCK_PREFIX_NOOP)], {NAMES[2906]} | FLAKY_A),
     ("M1156-B", [(BUNDLE, LOSSLESS, LOSSLESS_NOOP)], {NAMES[2907]}),
     ("M1156-C", [(BUNDLE, OUTPUT_ERROR, OUTPUT_ERROR_NOOP)],
      {NAMES[2907], "PtcRealNodePersistentTests.T2893RealNodeExceptionKeepsEarlierMutationsAndNextRunAlive"}),
@@ -103,7 +112,7 @@ MUTATIONS = [
                  (CONTROL, CONTROL_ACTIVE, CONTROL_ACTIVE_NOOP)],
      {NAMES[2908], "PtcPersistentKernelHostTests.T2844RejectsConcurrentRunsForOneOwner"}),
     ("M1156-E", [(RUNTIME, OWNER_LOOKUP, OWNER_LOOKUP_NOOP)],
-     {NAMES[2908]} | COLLATERAL_E),
+     {NAMES[2908]} | COLLATERAL_E | FLAKY_E),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -225,11 +234,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY_A - FLAKY_E
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1
