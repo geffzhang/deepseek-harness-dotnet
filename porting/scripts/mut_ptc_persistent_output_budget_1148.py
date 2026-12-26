@@ -69,12 +69,22 @@ CHANNEL_CAP = """                process.Control,
 CHANNEL_CAP_NOOP = """                process.Control,
                 int.MaxValue,"""
 
+# 账本记载的历史偶发抖动（非本脚本同因项）：按用户要求补登进 expected，
+# 并作为可缺席项不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY_B = {
+    "JsonChannelTests.T2615ConsecutiveFramesKeepOrderAndDrainAwaitsReceipts",
+}
+FLAKY_E = {
+    "BrowserTerminalTests.SharesConcurrentCloseAttemptsAndPermitsRetryAfterTerminationFails",
+}
+FLAKY = FLAKY_B | FLAKY_E
+
 MUTATIONS = [
     ("M1148-A", PROD_CONTROL, LEDGER_FAIL, LEDGER_FAIL_NOOP, {T2883}),
-    ("M1148-B", PROD_CONTROL, SHOULD_STOP, SHOULD_STOP_NOOP, {T2883}),
+    ("M1148-B", PROD_CONTROL, SHOULD_STOP, SHOULD_STOP_NOOP, {T2883} | FLAKY_B),
     ("M1148-C", PROD_CONTROL, ADMIT_IDLE, ADMIT_IDLE_NOOP, {T2884, T2870, T2873}),
     ("M1148-D", PROD_CONTROL, SEND_FAIL, SEND_FAIL_NOOP, {T2885}),
-    ("M1148-E", PROD_HOST, CHANNEL_CAP, CHANNEL_CAP_NOOP, {T2885}),
+    ("M1148-E", PROD_HOST, CHANNEL_CAP, CHANNEL_CAP_NOOP, {T2885} | FLAKY_E),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -187,11 +197,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

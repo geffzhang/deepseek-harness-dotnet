@@ -60578,3 +60578,13 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - 变异：新增 `mut_ptc_real_node_repl_block_1156.py`（M1156-A/B/C/D/E：顶层花括号语句块不加分号前缀 / 无损失 JSON 完成值检查放弃 / REPL 输出写入的异常文本不再结算求值 / 同时拆掉宿主与状态机两层同归属者并发门 / 外层归属者映射不再复用已有内核），5/5 精确判别（RESTORE tools build=0 run=0 baseline_ok=True，基线 `Total: 1516,`；C 同因 collateral T2893，D 同因 T2844，E 同因 22 条归属者保持判据均按实测定稿；A 首轮夹带既有 `BrowserTerminalTests`、E 首轮夹带既有 T2840 抖动，均已按用户要求补登进 A/E 的 expected（作为可缺席项不参与必中判定；单跑 A/E 复核 missed=[] extra=[] OK，RESTORE baseline_ok=True total=1516））；其余既有 ACP/SDK/RPC/Fs/Sandbox/Tools 脚本按「只跑必要」未实跑单列。
 - 门禁：脚本 `E:/workspace/run_gates_1156.sh`（并行版，`_rc=` 标签）输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:27.13）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   113，已跳过:     0，总计:   113，持续时间: 9 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    41，已跳过:     0，总计:    41，持续时间: 4 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11447/14/0（总 11461，较 §1155 同口径 11444/14/0 总 11458 +3，等于本刀新判据 3 个 test case；首轮并行全绿，无抖动行需替换）；关键工程 `Dsh.Tools.Tests` 已通过! - 失败:     0，通过:  1515，已跳过:     1，总计:  1516，持续时间: 35 s - Dsh.Tools.Tests.dll (net11.0)、`Dsh.AgentLoop.Tests` 已通过! - 失败:     0，通过:   821，已跳过:     0，总计:   821，持续时间: 8 s - Dsh.AgentLoop.Tests.dll (net11.0)、`Dsh.Sdk.Client.Tests` 已通过! - 失败:     0，通过:    77，已跳过:     1，总计:    78，持续时间: 7 s - Dsh.Sdk.Client.Tests.dll (net11.0)、`Dsh.Sdk.Tests` 已通过! - 失败:     0，通过:   149，已跳过:     0，总计:   149，持续时间: 470 ms - Dsh.Sdk.Tests.dll (net11.0)、`Dsh.Acp.Tests` 已通过! - 失败:     0，通过:   706，已跳过:     0，总计:   706，持续时间: 6 s - Dsh.Acp.Tests.dll (net11.0)；门禁总耗时约 21m57s（非阻断网络探针拦截提示，无失败判据）。
 - 边界：纯判据补齐，无新增生产改动；C313 已于 §1152 收窄为 `accepted`，状态维持不变，复核追加 C313 行，不新增差异号。
+
+## §1156 后续：历史变异脚本偶发项补登（批一，2026-12-26）
+
+按用户要求，把账本记载「偶发未写入 expected」且已有完整测试全名的 12 个脚本统一补登：各脚本新增 `FLAKY` 集合并入对应 label 的 `expected`，判定改为 `required = expected - FLAKY`、`extra = actual - expected`（已登记偶发项可缺席、偶发复现不计 extra）。单跑受影响 label + RESTORE 基线复核全部 `missed=[] extra=[] OK`、`baseline_ok=True`（Tools 1516 / Acp 706）：
+- §1091 M1091-D（T414）OK；同步 stale 锚点：`FALLBACK` 族改为现码 `llmService` 写法，基线总数断言 612→706。
+- §1127 M1127-D（B1）OK；同因 collateral 补 T2782、T2888（§1137/§1151 后新增判据），本轮复现的 T2840 偶发并入 FLAKY。
+- §1139 M1139-A（D1）OK；同步 stale 锚点 M1139-C（§1152 起启动行带 `UseNamedPipeControl`）并补跑 M1139-C OK。
+- §1143 M1143-E（B1）OK；§1144 M1144-A（D1、B1）OK；§1145 M1145-F（T2840）OK（前两轮 RESTORE 分别夹带 B1、D1 基线抖动，第三轮基线全绿）；§1146 M1146-E（D1）OK；§1147 M1147-D（T2840）OK（首轮 RESTORE 夹带 B1）。
+- §1148 M1148-B（T2615）、M1148-E（B2）OK；§1150 M1150-D（T2797；同因 collateral 补 T2895）与 M1150-E（T2791；同因 collateral 补 T2902）OK；§1154 M1154-D（T2888）OK；§1155 M1155-A（T2840）OK。
+- 未改生产代码与判据；`diff_register.py check` 仍 477/0/45。

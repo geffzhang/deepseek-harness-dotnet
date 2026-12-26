@@ -75,11 +75,17 @@ DENIED_NOOP = """                    sandbox = sandbox with { Denied = false };"
 STDERR = """                AdmitStderr: text => control.Admit(text, trackStderr: true)));"""
 STDERR_NOOP = """                AdmitStderr: null));"""
 
+# 账本记载的历史偶发抖动（非本脚本同因项）：按用户要求补登进 expected，
+# 并作为可缺席项不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY = {
+    "PtcPersistentKernelHostTests.T2840AttributesNativeOutputOnlyWhileEvaluationIsActive",
+}
+
 MUTATIONS = [
     ("M1147-A", PROD, UNWRAP, UNWRAP_NOOP, {T2880}),
     ("M1147-B", PROD, REFUSAL, REFUSAL_NOOP, {T2881}),
     ("M1147-C", PROD, ENFORCEMENT, ENFORCEMENT_NOOP, {T2836, T2880, T2881, T2882}),
-    ("M1147-D", PROD, DENIED, DENIED_NOOP, {T2882}),
+    ("M1147-D", PROD, DENIED, DENIED_NOOP, {T2882} | FLAKY),
     ("M1147-E", PROD, STDERR, STDERR_NOOP, {T2873, T2881, T2882}),
 ]
 
@@ -193,11 +199,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

@@ -72,11 +72,23 @@ DESTROY_NOOP = """        finally
         {
         }"""
 
+# 账本记载的历史偶发抖动（非本脚本同因项）：按用户要求补登进 expected，
+# 并作为可缺席项不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY = {
+    "BrowserTerminalTests.KeepsExitFactsAndScreenUntilExplicitCleanupAndNeverStartsAReplacementProcess",
+    "PtcPersistentKernelHostTests.T2840AttributesNativeOutputOnlyWhileEvaluationIsActive",
+}
+
 MUTATIONS = [
     ("M1127-A", PROD, DESTROYED_CHECK, DESTROYED_NO_CHECK, {T2666}),
     ("M1127-B", PROD, CLOSE_INCOMPLETE, CLOSE_COMPLETE, {T2667, T2671}),
     ("M1127-C", PROD, RESUME_STREAMS, RESUME_NOOP, {T2669}),
-    ("M1127-D", PROD, DONE_SWALLOW, DONE_RAW, {T2669}),
+    # D 的同因 collateral（§1137/§1151 后新增）：done 错误不再吞掉会波及宿主失败归因与
+    # Dispose 期流错误判据；T2840 为单跑中复现的既有 idle-bytes 偶发，一并登记进 FLAKY。
+    ("M1127-D", PROD, DONE_SWALLOW, DONE_RAW,
+     {T2669,
+      "PtcHostFailureTests.T2782ReportsStartupTransportLossWhenDirectOutcomeRejects",
+      "PtcPersistentKernelHostTests.T2888ReportsStreamErrorsAndProcessFailuresWithoutRetainingState"} | FLAKY),
     ("M1127-E", PROD, DESTROY_FINALLY, DESTROY_NOOP, {T2669, T2670, T2671}),
 ]
 
@@ -179,11 +191,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

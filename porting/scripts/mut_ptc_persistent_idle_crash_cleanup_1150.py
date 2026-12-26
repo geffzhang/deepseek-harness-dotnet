@@ -80,7 +80,7 @@ AB_COLLATERAL = ALL | {
     "PtcPersistentKernelHostTests.T2876RetriesProcessObservationBeforeReleasingOwnerAfterCleanupFailure",
 }
 # D/E 的同因 collateral：release/DisposeAsync 不再等待内核停机，直接波及所有依赖
-# 释放收口语义的既有判据，按实测定稿（T2797/T2791 真子进程抖动属偶发串扰，不写入 expected）。
+# 释放收口语义的既有判据，按实测定稿（T2797/T2791 真子进程抖动按用户要求补登进 expected，见 FLAKY_D/FLAKY_E）。
 D_COLLATERAL = ALL | {
     "PtcPersistentKernelHostTests.T2874ReleaseWarnsWhenOutputPipeDidNotDrainAndIsIdempotent",
     "PtcPersistentKernelHostTests.T2876RetriesProcessObservationBeforeReleasingOwnerAfterCleanupFailure",
@@ -89,18 +89,32 @@ D_COLLATERAL = ALL | {
     "PtcPersistentRuntimeTests.T2820ReplacesClosedKernelOnNextRun",
     "PtcPersistentRuntimeTests.T2877ParseOutputOverflowReservesOwnerUntilReleaseCompletes",
     "PtcPersistentRuntimeTests.T2878ParseOutputOverflowReportsCleanupFailureWhenReleaseThrows",
+    # §1152 后新增真 Node 归属者释放判据，同样覆盖 release 等待停机语义。
+    "PtcRealNodePersistentTests.T2895ReleasingRealNodeOwnerTerminatesProcessAndDiscardsState",
 }
 E_COLLATERAL = ALL | {
     "PtcPersistentKernelHostTests.T2845DisposalAbortsInFlightRunAndUnregistersPolicy",
     "PtcPersistentRuntimeTests.T2821DisposalDisposesAllKernelsAndClosesService",
+    # §1154 后新增卸载顺序判据，同样覆盖 Disposal 等待各内核停机语义。
+    "PtcPersistentDisposeOrderTests.T2902WaitsForAnotherEnvironmentToStopBeforeReportingFailedCleanup",
 }
+
+# 账本记载的历史偶发抖动（非本脚本同因项）：按用户要求补登进 expected，
+# 并作为可缺席项不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY_D = {
+    "PtcOsProcessTests.T2797DeliversControlFramesAndEofThenClosesOnce",
+}
+FLAKY_E = {
+    "PtcOsProcessTests.T2791RetainsRealChildLogsAndNativeStderrTailOnFailure",
+}
+FLAKY = FLAKY_D | FLAKY_E
 
 MUTATIONS = [
     ("M1150-A", PROD_HOST, ASSERT_CLEANUP, ASSERT_CLEANUP_NOOP, AB_COLLATERAL),
     ("M1150-B", PROD_HOST, PENDING_ON, PENDING_ON_NOOP, AB_COLLATERAL),
     ("M1150-C", PROD_HOST, CACHE_STOP, CACHE_STOP_NOOP, ALL),
-    ("M1150-D", PROD_RUNTIME, RELEASE_AWAIT, RELEASE_AWAIT_NOOP, D_COLLATERAL),
-    ("M1150-E", PROD_RUNTIME, DISPOSE_AWAIT, DISPOSE_AWAIT_NOOP, E_COLLATERAL),
+    ("M1150-D", PROD_RUNTIME, RELEASE_AWAIT, RELEASE_AWAIT_NOOP, D_COLLATERAL | FLAKY_D),
+    ("M1150-E", PROD_RUNTIME, DISPOSE_AWAIT, DISPOSE_AWAIT_NOOP, E_COLLATERAL | FLAKY_E),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -213,11 +227,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

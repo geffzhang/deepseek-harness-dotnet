@@ -73,13 +73,19 @@ RAW_EXIT = """        Fail(new PtcRunFailure(PtcFailureKind.WorkerExit,
 RAW_EXIT_NOOP = """        Fail(new PtcRunFailure(PtcFailureKind.WorkerExit,
             $"{message}; retained variables were cleared"));"""
 
+# 账本记载的历史偶发抖动（非本脚本同因项）：按用户要求补登进 expected，
+# 并作为可缺席项不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY = {
+    "PtcPersistentKernelHostTests.T2840AttributesNativeOutputOnlyWhileEvaluationIsActive",
+}
+
 MUTATIONS = [
     ("M1145-A", PROD_CONTROL, WARN_IDLE, WARN_IDLE_NOOP, {T2870, T2871, T2873}),
     ("M1145-B", PROD_HOST, WARN_WIRE, WARN_WIRE_NOOP, {T2873}),
     ("M1145-C", PROD_HOST, WARN_DRAIN, WARN_DRAIN_NOOP, {T2874}),
     ("M1145-D", PROD_HOST, RETRY_SLOT, RETRY_SLOT_NOOP, {T2876}),
     ("M1145-E", PROD_CONTROL, WARN_STOP, WARN_STOP_NOOP, {T2870}),
-    ("M1145-F", PROD_CONTROL, RAW_EXIT, RAW_EXIT_NOOP, {T2870, T2873}),
+    ("M1145-F", PROD_CONTROL, RAW_EXIT, RAW_EXIT_NOOP, {T2870, T2873} | FLAKY),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -181,11 +187,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

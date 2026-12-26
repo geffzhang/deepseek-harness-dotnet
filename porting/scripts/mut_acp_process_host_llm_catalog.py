@@ -44,23 +44,28 @@ CLI_MCP = "AcpCliHostTests.CliHostSessionNewMountsDeclaredMcpServerInsideAgentSe
 CLI_NEW = "AcpCliHostTests.CliHostSessionNewCreatesAgentThroughTheRealFactory"
 
 FALLBACK = """        var modelCatalog = options.ModelCatalog
-            ?? (context.Get<LlmRuntime>(LlmRuntime.ServiceName, strict: false) is { } llm
-                && llm.ListProviders().Count > 0
+            ?? (llmService is { } llm && llm.ListProviders().Count > 0
                 ? AcpModelCatalog.FromLlmRuntime(llm)
                 : null);
 """
 FALLBACK_OFF = """        var modelCatalog = options.ModelCatalog;  // 变异 M1091-A
 """
 FALLBACK_ANY_PROVIDER = """        var modelCatalog = options.ModelCatalog
-            ?? (context.Get<LlmRuntime>(LlmRuntime.ServiceName, strict: false) is { } llm
+            ?? (llmService is { } llm
                 ? AcpModelCatalog.FromLlmRuntime(llm)
                 : null);  // 变异 M1091-B
 """
-FALLBACK_OVER_EXPLICIT = """        var modelCatalog = context.Get<LlmRuntime>(LlmRuntime.ServiceName, strict: false) is { } llm
+FALLBACK_OVER_EXPLICIT = """        var modelCatalog = llmService is { } llm
             && llm.ListProviders().Count > 0
             ? AcpModelCatalog.FromLlmRuntime(llm)
             : options.ModelCatalog;  // 变异 M1091-C
 """
+
+# 账本记载的历史偶发抖动（非本脚本同因项）：按用户要求补登进 expected，
+# 并作为可缺席项不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY = {
+    "AcpBridgeHostTests.T414DisposalCancelsOwnPromptBeforeAwaitingDescendantDrain",
+}
 
 MUTATIONS = [
     ("M1091-A", HOST, FALLBACK, FALLBACK_OFF, {T_FALLBACK}),
@@ -71,7 +76,7 @@ MUTATIONS = [
         CONTROL,
         "            provider => new ValueTask<IReadOnlyList<LlmModelInfo>>(llm.ListModelsAsync(provider)),\n",
         '            provider => new ValueTask<IReadOnlyList<LlmModelInfo>>(llm.ListModelsAsync("missing")),  // 变异 M1091-D\n',
-        {T_FALLBACK},
+        {T_FALLBACK} | FLAKY,
     ),
     (
         "M1091-E",
@@ -169,7 +174,7 @@ def main() -> int:
         restore_code == 0
         and restore_run == 0
         and not reds(restore_output)
-        and re.search(r"Total:\s*612\b", restore_output) is not None
+        and re.search(r"Total:\s*706\b", restore_output) is not None
     )
     print(f"RESTORE build={restore_code} run={restore_run} baseline_ok={baseline_ok}")
     if not baseline_ok:
@@ -178,9 +183,12 @@ def main() -> int:
 
     ok = baseline_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
-        print(f"{label}: {verdict} missed={sorted(expected-actual)} extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}")
+        print(f"{label}: {verdict} missed={sorted(missed)} extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}")
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={baseline_ok}")
     return 0 if ok else 1
 

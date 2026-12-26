@@ -67,11 +67,17 @@ RUNTIME_RETHROW_NOOP = """        // cleanup failure is swallowed"""
 HOST_DISPOSE_ACTIVE = """        _control?.DisposeActive();"""
 HOST_DISPOSE_ACTIVE_NOOP = """        // active evaluation is not aborted on disposal"""
 
+# 账本记载的历史偶发抖动（非本脚本同因项）：按用户要求补登进 expected，
+# 并作为可缺席项不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY = {
+    "PtcPersistentKernelHostTests.T2888ReportsStreamErrorsAndProcessFailuresWithoutRetainingState",
+}
+
 MUTATIONS = [
     ("M1154-A", PROD_RUNTIME, RUNTIME_THROW, RUNTIME_THROW_NOOP, {T2902}),
     ("M1154-B", PROD_HOST, HOST_AWAIT_START, HOST_AWAIT_START_NOOP, {T2902}),
     ("M1154-C", PROD_RUNTIME, RUNTIME_BREAK, RUNTIME_BREAK_NOOP, {T2902}),
-    ("M1154-D", PROD_RUNTIME, RUNTIME_RETHROW, RUNTIME_RETHROW_NOOP, {T2902}),
+    ("M1154-D", PROD_RUNTIME, RUNTIME_RETHROW, RUNTIME_RETHROW_NOOP, {T2902} | FLAKY),
     ("M1154-E", PROD_HOST, HOST_DISPOSE_ACTIVE, HOST_DISPOSE_ACTIVE_NOOP,
      {T2902, "PtcPersistentKernelHostTests.T2845DisposalAbortsInFlightRunAndUnregistersPolicy"}),
 ]
@@ -191,11 +197,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

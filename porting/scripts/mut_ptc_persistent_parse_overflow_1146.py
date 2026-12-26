@@ -70,12 +70,18 @@ CLEANUP_MESSAGE = """                    return ledger.Failure([], new PtcRunFai
 CLEANUP_MESSAGE_NOOP = """                    return ledger.Failure([], new PtcRunFailure(PtcFailureKind.WorkerExit,
                         PtcHostExecution.MessageOf(failure)));"""
 
+# 账本记载的历史偶发抖动（非本脚本同因项）：按用户要求补登进 expected，
+# 并作为可缺席项不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY = {
+    "DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling",
+}
+
 MUTATIONS = [
     ("M1146-A", PROD, OUTCOME, OUTCOME_NOOP, {T2877, T2878}),
     ("M1146-B", PROD, RELEASE, RELEASE_NOOP, {T2877, T2878}),
     ("M1146-C", PROD, CLEANUP_FAIL, CLEANUP_FAIL_NOOP, {T2878}),
     ("M1146-D", PROD, OVERFLOW_GATE, OVERFLOW_GATE_NOOP, {T2879}),
-    ("M1146-E", PROD, CLEANUP_MESSAGE, CLEANUP_MESSAGE_NOOP, {T2878}),
+    ("M1146-E", PROD, CLEANUP_MESSAGE, CLEANUP_MESSAGE_NOOP, {T2878} | FLAKY),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -180,11 +186,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

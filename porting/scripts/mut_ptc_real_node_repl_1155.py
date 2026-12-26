@@ -64,9 +64,15 @@ NAMESPACE_DEFINE_NOOP = """\t\t\t\t\tvoid namespaces[index];"""
 CONSOLE_SHIM = """\trepl.context.console = makeConsoleShim(logSink);"""
 CONSOLE_SHIM_NOOP = """\t// console shim detached"""
 
+# 账本记载的历史偶发抖动（非本脚本同因项）：按用户要求补登进 expected，
+# 并作为可缺席项不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY = {
+    "PtcPersistentKernelHostTests.T2840AttributesNativeOutputOnlyWhileEvaluationIsActive",
+}
+
 MUTATIONS = [
     ("M1155-A", BUNDLE, [(STRIP, STRIP_NOOP)],
-     {NAMES[2903], NAMES_2890, NAMES_2898}),
+     {NAMES[2903], NAMES_2890, NAMES_2898} | FLAKY),
     ("M1155-B", BUNDLE, [(FINISH_ACTIVE, FINISH_ACTIVE_NOOP), (OUTPUT_ACTIVE, OUTPUT_ACTIVE_NOOP)],
      {NAMES[2904]}),
     ("M1155-C", BUNDLE, [(CLEAR_ENV, CLEAR_ENV_NOOP)],
@@ -196,11 +202,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

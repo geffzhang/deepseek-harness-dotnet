@@ -72,8 +72,16 @@ DISPOSED_NOOP = """            await _options.Processes.WaitAsync(policy.Session
 CAPTURE = """        var caller = ExecutionContext.Capture();"""
 CAPTURE_NOOP = """        ExecutionContext? caller = null;"""
 
+# 账本记载的历史偶发抖动（非本脚本同因项）：按用户要求补登进 expected，
+# 并作为可缺席项不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY = {
+    "DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling",
+    "BrowserTerminalTests.KeepsExitFactsAndScreenUntilExplicitCleanupAndNeverStartsAReplacementProcess",
+}
+
 MUTATIONS = [
-    ("M1144-A", PROD_RUNTIME, REGISTER, REGISTER_NOOP, {T2863, T2864, T2865, T2866, T2867, T2845}),
+    ("M1144-A", PROD_RUNTIME, REGISTER, REGISTER_NOOP,
+     {T2863, T2864, T2865, T2866, T2867, T2845} | FLAKY),
     ("M1144-B", PROD_RUNTIME, WAIT, WAIT_NOOP, {T2864, T2865, T2866}),
     ("M1144-C", PROD_RUNTIME, ABORT, ABORT_NOOP, {T2863, T2865}),
     ("M1144-D", PROD_RUNTIME, DISPOSED, DISPOSED_NOOP, {T2866}),
@@ -179,11 +187,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

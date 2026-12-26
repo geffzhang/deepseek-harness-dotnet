@@ -55,9 +55,9 @@ ENFORCEMENT_NOOP = """            Enforcement = null,"""
 DENIAL = """            DenialSignatures = spec.DenialSignatures,"""
 DENIAL_NOOP = """            DenialSignatures = null,"""
 
-# C：真进程不再接收清洗后的子进程环境，而是原样继承宿主环境。
-ENVIRONMENT = """                    spec.Argv, spec.Cwd, spec.Environment));"""
-ENVIRONMENT_NOOP = """                    spec.Argv, spec.Cwd, host.AmbientEnvironment ?? spec.Environment));"""
+# C：真进程不再接收清洗后的子进程环境，而是原样继承宿主环境（§1152 起启动参数多带 UseNamedPipeControl）。
+ENVIRONMENT = """                    spec.Argv, spec.Cwd, spec.Environment, UseNamedPipeControl: host.UseNamedPipeControl));"""
+ENVIRONMENT_NOOP = """                    spec.Argv, spec.Cwd, host.AmbientEnvironment ?? spec.Environment, UseNamedPipeControl: host.UseNamedPipeControl));"""
 
 # D：启动解析期取消不再结算为 abort。
 ABORT = """        catch (OperationCanceledException) when (token.IsCancellationRequested)"""
@@ -67,8 +67,14 @@ ABORT_NOOP = """        catch (OperationCanceledException) when (double.IsNaN(0)
 CONFINED_ARGV = """        IReadOnlyList<string> finalArgv = confined?.Argv ?? argv;"""
 CONFINED_ARGV_NOOP = """        IReadOnlyList<string> finalArgv = argv; _ = confined;"""
 
+# 账本记载的历史偶发抖动（非本脚本同因项）：按用户要求补登进 expected，
+# 并作为可缺席项不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY = {
+    "DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling",
+}
+
 MUTATIONS = [
-    ("M1139-A", PROD, ENFORCEMENT, ENFORCEMENT_NOOP, {T2802}),
+    ("M1139-A", PROD, ENFORCEMENT, ENFORCEMENT_NOOP, {T2802} | FLAKY),
     ("M1139-B", PROD, DENIAL, DENIAL_NOOP, {T2802}),
     ("M1139-C", PROD, ENVIRONMENT, ENVIRONMENT_NOOP, {T2806}),
     ("M1139-D", PROD, ABORT, ABORT_NOOP, {T2805}),
@@ -175,11 +181,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

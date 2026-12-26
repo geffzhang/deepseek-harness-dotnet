@@ -70,12 +70,18 @@ RESTORE_STREAMS_NOOP = """            foreach (var patch in _patches) _ = patch;
 FINISH_GUARD = """            if (!evaluation.TryFinish()) return;"""
 FINISH_GUARD_NOOP = """            _ = evaluation.TryFinish();"""
 
+# 账本记载的历史偶发抖动（非本脚本同因项）：按用户要求补登进 expected，
+# 并作为可缺席项不参与“必中”判定，避免无抖动轮因 missed 误判。
+FLAKY = {
+    "BrowserTerminalTests.KeepsExitFactsAndScreenUntilExplicitCleanupAndNeverStartsAReplacementProcess",
+}
+
 MUTATIONS = [
     ("M1143-A", PROD, POST_ACTIVE, POST_ACTIVE_NOOP, {T2857}),
     ("M1143-B", PROD, REJECT_PENDING, REJECT_PENDING_NOOP, {T2858}),
     ("M1143-C", PROD, LEADING_BRACE, LEADING_BRACE_NOOP, {T2853}),
     ("M1143-D", PROD, RESTORE_STREAMS, RESTORE_STREAMS_NOOP, {T2850}),
-    ("M1143-E", PROD, FINISH_GUARD, FINISH_GUARD_NOOP, {T2852}),
+    ("M1143-E", PROD, FINISH_GUARD, FINISH_GUARD_NOOP, {T2852} | FLAKY),
     ("M1143-F", PROD_LAUNCH, PERSISTENT_ASSET, PERSISTENT_ASSET_NOOP, {T2862}),
 ]
 
@@ -178,11 +184,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1
