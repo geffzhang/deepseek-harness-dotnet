@@ -519,6 +519,134 @@ public sealed class PtcRealNodePersistentTests
         Assert.Equal("done", finished.Value?.GetValue<string>());
     }
 
+    [Fact]
+    public async Task T2909RealNodeUsesCurrentErrorDescriptorThroughSavedBindingAndKeepsConstructorIdentity()
+    {
+        static PtcBindingNamespace Tools(PtcBindingFunction fail, string? errorName, string? memberProperty) =>
+            new("tools",
+                new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal) { ["value"] = fail },
+                errorName is null ? null : new PtcBindingErrorClass(errorName, memberProperty!));
+
+        PtcBindingFunction fail = _ => Task.FromException<JsonNode?>(new InvalidOperationException("rejected"));
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var firstBindings = new[] { Tools(fail, "FirstError", "firstMember") };
+        var seeded = await runtime.RunAsync(runtime.Resolve(Request(
+            "const saved = tools.value; const initialClass = FirstError;", owner, firstBindings)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(seeded.Error);
+
+        var sameClass = await runtime.RunAsync(runtime.Resolve(Request(
+            "FirstError === initialClass", owner, firstBindings)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(sameClass.Error);
+        Assert.True(sameClass.Value?.GetValue<bool>());
+
+        var secondBindings = new[] { Tools(fail, "SecondError", "secondMember") };
+        var observed = await runtime.RunAsync(runtime.Resolve(Request(
+            "let observed;\n" +
+            "try { await saved({}) } catch (error) {\n" +
+            "  observed = { name: error.name, member: error.secondMember, first: 'firstMember' in error,\n" +
+            "    current: error instanceof SecondError, previous: error instanceof initialClass };\n" +
+            "}\n" +
+            "observed", owner, secondBindings)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(observed.Error);
+        Assert.Equal("SecondError", observed.Value?["name"]?.GetValue<string>());
+        Assert.Equal("value", observed.Value?["member"]?.GetValue<string>());
+        Assert.False(observed.Value?["first"]?.GetValue<bool>());
+        Assert.True(observed.Value?["current"]?.GetValue<bool>());
+        Assert.False(observed.Value?["previous"]?.GetValue<bool>());
+
+        var plainBindings = new[] { Tools(fail, null, null) };
+        var plain = await runtime.RunAsync(runtime.Resolve(Request(
+            "let plain;\n" +
+            "try { await saved({}) } catch (error) { plain = { name: error.name, member: 'secondMember' in error }; }\n" +
+            "plain", owner, plainBindings)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(plain.Error);
+        Assert.Equal("Error", plain.Value?["name"]?.GetValue<string>());
+        Assert.False(plain.Value?["member"]?.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task T2910RealNodeSettlesAsynchronousExceptionOnceWhileLaterEvaluationAwaitsTool()
+    {
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["value"] = _ => Task.FromResult<JsonNode?>(JsonValue.Create(42)),
+            }),
+        };
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var failed = await runtime.RunAsync(runtime.Resolve(Request(
+            "let retained = 17; let resume; const paused = new Promise(resolve => { resume = resolve });\n" +
+            "setImmediate(() => { throw new Error(\"async failure\") }); await paused; retained", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.NotNull(failed.Error);
+        Assert.Contains("async failure", failed.Error?.Message);
+
+        var next = await runtime.RunAsync(runtime.Resolve(Request(
+            "resume(); await tools.value({})", owner, bindings)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(next.Error);
+        Assert.Empty(next.Logs);
+        Assert.Equal(42, next.Value?.GetValue<int>());
+
+        var retained = await runtime.RunAsync(runtime.Resolve(Request("retained", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(retained.Error);
+        Assert.Equal(17, retained.Value?.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T2911RealNodeRejectsCompletedEvaluationCallbackWithoutConsumingNextBindingIdentity()
+    {
+        var calls = 0;
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["value"] = _ =>
+                {
+                    Interlocked.Increment(ref calls);
+                    return Task.FromResult<JsonNode?>(JsonValue.Create(42));
+                },
+            }),
+        };
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var armed = await runtime.RunAsync(runtime.Resolve(Request(
+            "let retained = 17; let trigger; let rejection;\n" +
+            "const expired = new Promise(resolve => { trigger = resolve });\n" +
+            "void expired.then(async () => { try { await tools.value({}) } catch (error) { rejection = error.message } });",
+            owner, bindings))).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(armed.Error);
+
+        var expired = await runtime.RunAsync(runtime.Resolve(Request(
+            "trigger(); await new Promise(resolve => setImmediate(resolve)); rejection", owner, bindings)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(expired.Error);
+        Assert.Contains("evaluation has ended", expired.Value?.GetValue<string>());
+        Assert.Equal(0, calls);
+
+        var next = await runtime.RunAsync(runtime.Resolve(Request(
+            "({ retained, answer: await tools.value({}) })", owner, bindings)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(next.Error);
+        Assert.Equal(17, next.Value?["retained"]?.GetValue<int>());
+        Assert.Equal(42, next.Value?["answer"]?.GetValue<int>());
+        Assert.Equal(1, calls);
+    }
+
     private static PtcPersistentRuntime RealRuntime(
         IPtcPolicyProcesses processes,
         PtcNodeConfig? config = null) =>

@@ -50,6 +50,7 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
         string code,
         int id,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>> bindings,
+        IReadOnlyDictionary<string, PtcBindingErrorClass> errorClasses,
         OutputLedger ledger)
     {
         public PtcRunSpec Spec { get; } = spec;
@@ -59,6 +60,8 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
         public int Id { get; } = id;
 
         public IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>> Bindings { get; } = bindings;
+
+        public IReadOnlyDictionary<string, PtcBindingErrorClass> ErrorClasses { get; } = errorClasses;
 
         public OutputLedger Ledger { get; } = ledger;
 
@@ -99,7 +102,8 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
     public async Task<PtcRunResult> BeginAsync(
         PtcRunSpec spec,
         string code,
-        IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>> bindings)
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>> bindings,
+        IReadOnlyDictionary<string, PtcBindingErrorClass>? errorClasses = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(bindings);
@@ -116,6 +120,7 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
             code,
             _nextEvaluation++,
             bindings,
+            errorClasses ?? new Dictionary<string, PtcBindingErrorClass>(StringComparer.Ordinal),
             new OutputLedger(maxOutputBytes, $"retained variables were cleared; outer output exceeded {maxOutputBytes} bytes"));
         _active = evaluation;
 
@@ -275,12 +280,26 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
 
     private void Dispatch(Evaluation evaluation)
     {
-        var namespaces = evaluation.Bindings.Select(binding => new PtcJsonObject(
-            new Dictionary<string, PtcJsonValue>(StringComparer.Ordinal)
+        // 上游 persistent.ts:109：每次 run 帧都随命名空间声明带上 errorClass 描述符，
+        // 子程序据此在 REPL 上下文里安装当前拒绝类（保存的绑定引用按当前求值解析到它）。
+        var namespaces = evaluation.Bindings.Select(binding =>
+        {
+            var descriptor = new Dictionary<string, PtcJsonValue>(StringComparer.Ordinal)
             {
                 ["global"] = new PtcJsonString(binding.Key),
                 ["names"] = new PtcJsonArray(binding.Value.Keys.Select(name => (PtcJsonValue)new PtcJsonString(name)).ToArray()),
-            })).ToArray();
+            };
+            if (evaluation.ErrorClasses.TryGetValue(binding.Key, out var errorClass))
+            {
+                descriptor["errorClass"] = new PtcJsonObject(new Dictionary<string, PtcJsonValue>(StringComparer.Ordinal)
+                {
+                    ["name"] = new PtcJsonString(errorClass.Name),
+                    ["memberNameProperty"] = new PtcJsonString(errorClass.MemberNameProperty),
+                });
+            }
+
+            return new PtcJsonObject(descriptor);
+        }).ToArray();
         var data = new PtcJsonObject(new Dictionary<string, PtcJsonValue>(StringComparer.Ordinal)
         {
             ["code"] = new PtcJsonString(evaluation.Code),

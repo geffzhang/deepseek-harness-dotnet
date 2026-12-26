@@ -60588,3 +60588,13 @@ B5 转 N037 侦察，逐条比对上游 subagent provider lifecycle spec 与本�
 - §1143 M1143-E（B1）OK；§1144 M1144-A（D1、B1）OK；§1145 M1145-F（T2840）OK（前两轮 RESTORE 分别夹带 B1、D1 基线抖动，第三轮基线全绿）；§1146 M1146-E（D1）OK；§1147 M1147-D（T2840）OK（首轮 RESTORE 夹带 B1）。
 - §1148 M1148-B（T2615）、M1148-E（B2）OK；§1150 M1150-D（T2797；同因 collateral 补 T2895）与 M1150-E（T2791；同因 collateral 补 T2902）OK；§1154 M1154-D（T2888）OK；§1155 M1155-A（T2840）OK。
 - 未改生产代码与判据；`diff_register.py check` 仍 477/0/45。
+
+## §1157 C313 真 Node REPL 错误类描述符、异步异常结算与过期回调拒绝判据（2026-12-26）
+
+- 上游依据：`packages/ptc-runtime/ptc-runtime-node/tests/persistent.spec.ts:81`（uses the current error descriptor through a saved binding and retains matching constructor identity）、`:107`（settles an asynchronous exception once while a later evaluation awaits a tool）、`:116`（rejects a completed evaluation callback without consuming the next real binding identity）。
+- 本刀判据：在 `PtcRealNodePersistentTests` 上以真 `node` 验证保存绑定引用的错误类构造器身份与当前错误描述符、活动求值异步异常一次性结算后状态可用、过期求值回调被拒且不消耗下一次绑定调用。
+- 生产修复：persistent 路径补齐绑定命名空间 errorClass 描述符透传（`PtcPersistentKernelControl.BeginAsync`/`Dispatch` + `PtcPersistentKernelHost.ErrorClassesOf`）。
+- 判据 +3 test case：`Dsh.Tools.Tests` 1516→1519（T2909–T2911）。
+- 变异：新增 `mut_ptc_real_node_binding_error_1157.py`（M1157-A/B/C/D/E：宿主剥离命名空间 errorClass / 控制机派发 run 帧永不命中 errorClass / REPL 上下文不复用同名错误类 / 求值结算失去一次性门 / 绑定端口活跃判定改用全局当前求值），5/5 精确判别（RESTORE tools build=0 run=0 baseline_ok=True，基线 `Total: 1519,`；首轮即 5/5 精确命中，无 collateral、无抖动）；其余既有 ACP/SDK/RPC/Fs/Sandbox/Tools 脚本按「只跑必要」未实跑单列。
+- 门禁：脚本 `E:/workspace/run_gates_1157.sh`（并行版，`_rc=` 标签）输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` clean+build 0 警告 0 错误（00:05:27.84）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   113，已跳过:     0，总计:   113，持续时间: 8 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    41，已跳过:     0，总计:    41，持续时间: 3 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），74 个有汇总工程 11450/14/0（总 11464，较 §1156 同口径 11447/14/0 总 11461 +3，等于本刀新判据 3 个 test case；首轮并行全绿，无抖动行需替换）；关键工程 `Dsh.Tools.Tests` 已通过! - 失败:     0，通过:  1518，已跳过:     1，总计:  1519，持续时间: 37 s - Dsh.Tools.Tests.dll (net11.0)、`Dsh.AgentLoop.Tests` 已通过! - 失败:     0，通过:   821，已跳过:     0，总计:   821，持续时间: 9 s - Dsh.AgentLoop.Tests.dll (net11.0)、`Dsh.Sdk.Client.Tests` 已通过! - 失败:     0，通过:    77，已跳过:     1，总计:    78，持续时间: 7 s - Dsh.Sdk.Client.Tests.dll (net11.0)、`Dsh.Sdk.Tests` 已通过! - 失败:     0，通过:   149，已跳过:     0，总计:   149，持续时间: 463 ms - Dsh.Sdk.Tests.dll (net11.0)、`Dsh.Acp.Tests` 已通过! - 失败:     0，通过:   706，已跳过:     0，总计:   706，持续时间: 7 s - Dsh.Acp.Tests.dll (net11.0)；门禁总耗时约 29m40s（非阻断网络探针拦截提示，无失败判据）。
+- 边界：本刀含生产修复（persistent 路径 errorClass 描述符透传）；C313 已于 §1152 收窄为 `accepted`，状态维持不变，复核追加 C313 行，不新增差异号。

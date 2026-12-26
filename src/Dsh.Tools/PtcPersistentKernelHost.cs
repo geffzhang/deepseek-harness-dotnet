@@ -188,7 +188,7 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
         }
 
         var control = EnsureControl();
-        var run = control.BeginAsync(spec, code, ToFunctionBindings(bindings));
+        var run = control.BeginAsync(spec, code, ToFunctionBindings(bindings), ErrorClassesOf(bindings));
         if (!_started)
         {
             _started = true;
@@ -460,6 +460,18 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
             }
 
             result[global] = members;
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyDictionary<string, PtcBindingErrorClass> ErrorClassesOf(
+        IReadOnlyDictionary<string, PtcBindingNamespace> bindings)
+    {
+        var result = new Dictionary<string, PtcBindingErrorClass>(StringComparer.Ordinal);
+        foreach (var (global, ns) in bindings)
+        {
+            if (ns.ErrorClass is { } errorClass) result[global] = errorClass;
         }
 
         return result;
