@@ -1,6 +1,8 @@
 namespace Dsh.Tools.Tests;
 
 using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Dsh.Cordis;
@@ -822,6 +824,271 @@ public sealed class PtcRealNodePersistentTests
         Assert.Equal(42, fresh.Value?.GetValue<int>());
     }
 
+    [Fact]
+    public async Task T2918RealNodeDisposesInFlightExecutionAndRemovesServiceOnUnload()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["check"] = _ => Task.FromResult<JsonNode?>(null),
+                ["value"] = _ =>
+                {
+                    entered.TrySetResult();
+                    return Task.FromResult<JsonNode?>(null);
+                },
+            }),
+        };
+        var ctx = new Context();
+        var runtime = PtcPersistentRuntime.CreateHosted(
+            ctx,
+            PtcRealNodeProvider.CreateHostRuntime(),
+            new FakeProcesses(),
+            Cwd,
+            new PtcNodeConfig
+            {
+                ExecutionMode = PtcExecutionMode.PersistentInMemory,
+                MaxOutputBytes = 64 * 1024,
+                MaxMessageBytes = 1024 * 1024,
+                MaxPendingCalls = 8,
+                GraceMs = 500,
+                TimeoutMs = 15_000,
+                MaxTimeoutMs = 60_000,
+            });
+        var owner = new object();
+        var resolved = runtime.Resolve(Request("1", owner));
+
+        // 绑定以 JSON null 结算必须无损过线（与上游 `bindings(async () => null)` 同义）。
+        var nullBinding = await runtime.RunAsync(runtime.Resolve(Request(
+            "(await tools.check({})) === null", owner, bindings))).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(nullBinding.Error);
+        Assert.True(nullBinding.Value?.GetValue<bool>());
+
+        var pending = runtime.RunAsync(runtime.Resolve(Request(
+            "await tools.value({}); await new Promise(() => {})", owner, bindings)));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await ctx.Fiber.DisposeAsync();
+
+        var disposed = await pending.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.Abort, disposed.Error?.Kind);
+        Assert.True(runtime.Disposed);
+        Assert.Null(ctx.GetService(PtcRuntime.ServiceName, strict: false));
+        Assert.Contains("after disposal", Assert.Throws<InvalidOperationException>(
+            () => runtime.Resolve(Request("1", owner))).Message);
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => runtime.RunAsync(resolved).WaitAsync(TimeSpan.FromSeconds(10)));
+        await runtime.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task T2919RealNodeResolvesConfinementAndValidatesOptionsBeforeStartingProcess()
+    {
+        var spawns = 0;
+        var runtime = PtcPersistentRuntime.CreateHosted(
+            new Context(),
+            PtcRealNodeProvider.CreateHostRuntime(),
+            new FakeProcesses(),
+            Cwd,
+            config: null,
+            spawn: options =>
+            {
+                Interlocked.Increment(ref spawns);
+                return PtcOsProcess.Start(options);
+            });
+        await using var _ = runtime;
+        var owner = new object();
+
+        Assert.Equal(Dsh.Session.SandboxMode.DangerFullAccess, runtime.SandboxMode);
+        Assert.Equal(PtcRuntime.ReplProgramFormat, runtime.ProgramFormat);
+        Assert.Equal(new PtcRuntimeTimeout(120_000, 600_000), runtime.Timeout);
+
+        var readOnly = runtime.Resolve(Request(
+            "1", owner, policy: new SandboxExecutionPolicy(Dsh.Session.SandboxMode.ReadOnly, Cwd)));
+        Assert.Equal(Dsh.Session.SandboxMode.ReadOnly, readOnly.Request.SandboxPolicy?.Mode);
+        Assert.Contains("absolute", Assert.Throws<InvalidOperationException>(
+            () => runtime.Resolve(Request("1", owner, cwd: "relative"))).Message);
+        Assert.Throws<InvalidOperationException>(
+            () => runtime.Resolve(Request("1", owner, timeoutMs: Optional<double?>.Of(0d))));
+
+        var reserved = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runtime.RunAsync(runtime.Resolve(Request("1", owner, bindings:
+                [new PtcBindingNamespace("console", new Dictionary<string, PtcBindingFunction>())])))
+                .WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Contains("reserved", reserved.Message);
+        Assert.Equal(0, spawns);
+
+        var abortedController = new AbortController();
+        abortedController.Abort("caller canceled");
+        var aborted = await runtime.RunAsync(runtime.Resolve(Request("1", owner, signal: abortedController.Signal)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.Abort, aborted.Error?.Kind);
+
+        var unlimited = await runtime.RunAsync(runtime.Resolve(Request("42", owner, timeoutMs: Optional<double?>.Of(null))))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(unlimited.Error);
+        Assert.Equal(42, unlimited.Value?.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T2920RealNodeBoundsParseDiagnosticsAndClearsOwnerAfterParseOutputOverflow()
+    {
+        var runtime = RealRuntime(new FakeProcesses(), new PtcNodeConfig
+        {
+            ExecutionMode = PtcExecutionMode.PersistentInMemory,
+            MaxOutputBytes = 32,
+            MaxMessageBytes = 1024 * 1024,
+            MaxPendingCalls = 8,
+            GraceMs = 500,
+            TimeoutMs = 15_000,
+            MaxTimeoutMs = 60_000,
+        });
+        await using var _ = runtime;
+        var owner = new object();
+
+        var seeded = await runtime.RunAsync(runtime.Resolve(Request("let retained = true;", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(seeded.Error);
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("const =", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+        var outputBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result.Logs))
+            + Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result.Error?.Message));
+        Assert.True(outputBytes <= 32, $"output bytes {outputBytes} exceed 32");
+
+        var cleared = await runtime.RunAsync(runtime.Resolve(Request("typeof retained", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(cleared.Error);
+        Assert.Equal("undefined", cleared.Value?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T2921RealNodeRejectsPackagedHostWithoutPersistentBootstrapAndAcceptsNodeScript()
+    {
+        var node = PtcRealNodeProvider.ResolveNodeExecutable();
+
+        // 不提供显式 launch：IsPackaged 使其解析成内嵌 worker，持久 REPL 必须当场拒绝。
+        var packaged = new PtcHostRuntimeOptions(
+            null!, true, node, new PtcRealNodeProvider.IdentityProcessPathMapper(),
+            static (name, _) => Task.FromResult(name), UseNamedPipeControl: true);
+        var rejected = Assert.Throws<InvalidOperationException>(() =>
+            PtcPersistentRuntime.CreateHosted(new Context(), packaged, new FakeProcesses(), Cwd));
+        Assert.Contains("requires a node-script launch", rejected.Message);
+
+        // 显式提供 node-script 启动（即使载体是打包态）即可正常加载并求值。
+        var bootstrap = PtcRealNodeProvider.ResolveBootstrapPath(persistent: true);
+        var explicitLaunch = new PtcHostRuntimeOptions(
+            new PtcLaunchConfig.NodeScript(node, bootstrap), true, node,
+            new PtcRealNodeProvider.IdentityProcessPathMapper(),
+            static (name, _) => Task.FromResult(name), UseNamedPipeControl: true);
+        var runtime = PtcPersistentRuntime.CreateHosted(new Context(), explicitLaunch, new FakeProcesses(), Cwd);
+        await using var _ = runtime;
+        Assert.Equal(PtcRuntime.ReplProgramFormat, runtime.ProgramFormat);
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("42")))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(result.Error);
+        Assert.Equal(42, result.Value?.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task T2922RealNodeBoundsOutputAndClearsStateAfterOverflow()
+    {
+        var runtime = RealRuntime(new FakeProcesses(), new PtcNodeConfig
+        {
+            ExecutionMode = PtcExecutionMode.PersistentInMemory,
+            MaxOutputBytes = 100,
+            MaxMessageBytes = 1024 * 1024,
+            MaxPendingCalls = 8,
+            GraceMs = 500,
+            TimeoutMs = 15_000,
+            MaxTimeoutMs = 60_000,
+        });
+        await using var _ = runtime;
+        var owner = new object();
+
+        var overflow = await runtime.RunAsync(runtime.Resolve(Request(
+            "let retained = true; console.log(\"x\".repeat(1000))", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.OutputLimit, overflow.Error?.Kind);
+
+        var cleared = await runtime.RunAsync(runtime.Resolve(Request("typeof retained", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(cleared.Error);
+        Assert.Equal("undefined", cleared.Value?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T2923RealNodeRejectsNewRunUntilCancellationCleanupCompletes()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["value"] = _ =>
+                {
+                    entered.TrySetResult();
+                    return Task.FromResult<JsonNode?>(null);
+                },
+            }),
+        };
+        var spawns = 0;
+        var runtime = PtcPersistentRuntime.CreateHosted(
+            new Context(),
+            PtcRealNodeProvider.CreateHostRuntime(),
+            new FakeProcesses(),
+            Cwd,
+            new PtcNodeConfig
+            {
+                ExecutionMode = PtcExecutionMode.PersistentInMemory,
+                MaxOutputBytes = 64 * 1024,
+                MaxMessageBytes = 1024 * 1024,
+                MaxPendingCalls = 8,
+                GraceMs = 500,
+                TimeoutMs = 15_000,
+                MaxTimeoutMs = 60_000,
+            },
+            spawn: options =>
+            {
+                Interlocked.Increment(ref spawns);
+                return new GatedExitProcess(PtcOsProcess.Start(options), cleanup, released.Task);
+            });
+        await using var _ = runtime;
+        var owner = new object();
+        var controller = new AbortController();
+        try
+        {
+            var pending = runtime.RunAsync(runtime.Resolve(Request(
+                "await tools.value({}); await new Promise(() => {})", owner, bindings, signal: controller.Signal)));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            controller.Abort("caller canceled");
+            await cleanup.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+            var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                runtime.RunAsync(runtime.Resolve(Request("42", owner))).WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Contains("concurrent runs", rejected.Message);
+            Assert.Equal(1, spawns);
+
+            released.TrySetResult();
+            var aborted = await pending.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(PtcFailureKind.Abort, aborted.Error?.Kind);
+        }
+        finally
+        {
+            released.TrySetResult();
+        }
+
+        var after = await runtime.RunAsync(runtime.Resolve(Request("42", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(after.Error);
+        Assert.Equal(42, after.Value?.GetValue<int>());
+        Assert.Equal(2, spawns);
+    }
+
     /// <summary>
     /// 仅测试用的引导包装器：上游 bundle 启动时按契约清空进程环境（程序可见 process.env 为空）。
     /// 本仓测试运行在带 LSBOX/SANDBOX 握手变量的沙箱里，清掉这些标记后真 Node 派生出的真子进程
@@ -874,8 +1141,9 @@ public sealed class PtcRealNodePersistentTests
         IReadOnlyList<PtcBindingNamespace>? bindings = null,
         SandboxExecutionPolicy? policy = null,
         Optional<double?> timeoutMs = default,
-        AbortSignal? signal = null) =>
-        new(program, bindings ?? [], owner, null, timeoutMs,
+        AbortSignal? signal = null,
+        string? cwd = null) =>
+        new(program, bindings ?? [], owner, cwd, timeoutMs,
             policy ?? new SandboxExecutionPolicy(Dsh.Session.SandboxMode.DangerFullAccess, Cwd), signal);
 
     private static bool HasProcess(int pid)
@@ -901,6 +1169,40 @@ public sealed class PtcRealNodePersistentTests
         }
 
         return !HasProcess(pid);
+    }
+
+    private sealed class GatedExitProcess(IPtcHostProcess inner, TaskCompletionSource cleanup, Task release) : IPtcHostProcess
+    {
+        public IJsonChannelTransport Control => inner.Control;
+
+        public int? ExitCode => inner.ExitCode;
+
+        public IManagedRawOutputStream? Stdout => inner.Stdout;
+
+        public IManagedRawOutputStream? Stderr => inner.Stderr;
+
+        public event Action<byte[]>? StdoutData
+        {
+            add => inner.StdoutData += value;
+            remove => inner.StdoutData -= value;
+        }
+
+        public event Action<byte[]>? StderrData
+        {
+            add => inner.StderrData += value;
+            remove => inner.StderrData -= value;
+        }
+
+        public Task Done => inner.Done;
+
+        public void Terminate() => inner.Terminate();
+
+        public async Task WaitForExitAsync()
+        {
+            await inner.WaitForExitAsync().ConfigureAwait(false);
+            cleanup.TrySetResult();
+            await release.ConfigureAwait(false);
+        }
     }
 
     private sealed class FakeProcesses : IPtcPolicyProcesses

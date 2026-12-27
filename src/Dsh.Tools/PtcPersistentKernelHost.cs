@@ -481,8 +481,10 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
         PtcBindingFunction captured,
         JsonNode? node)
     {
+        // 上游 `await binding(args)` 返回 undefined 与 null 是两种结果：null 是合法的 JSON null
+        // （lossless），只有抛出才算失败；C# 以 null 引用表示 JSON null，须经 FromJsonNode 落成 PtcJsonNull。
         var resolved = await captured(node).ConfigureAwait(false);
-        return resolved is null ? null : OutputLedger.FromJsonNode(resolved);
+        return OutputLedger.FromJsonNode(resolved);
     }
 
     private static string PersistentLimitMessage(int maxOutputBytes) =>
