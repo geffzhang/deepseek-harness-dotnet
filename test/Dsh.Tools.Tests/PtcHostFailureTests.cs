@@ -215,6 +215,38 @@ public sealed class PtcHostFailureTests
         Assert.Equal(["retained"], result.Logs);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task T2942RefusesHostileProgramControlTraffic(int hostileFrame)
+    {
+        // 对应上游 runtime.spec.ts:237 两段 hostile fd 7 流量：
+        // 0 = 4 字节长度前缀 0xFFFFFFFF；1 = 越序声明的 undeclared 绑定调用。
+        // 本仓真 Node 传输为 DSH_PTC_CONTROL_NAMED_PIPE（不暴露 fd 7），故在宿主控制入口逐字钉住这两帧。
+        var process = new FakeProcess();
+        var run = PtcHostExecution.RunAsync(Options(), (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        if (hostileFrame == 0)
+        {
+            process.Transport.PushRaw([0xff, 0xff, 0xff, 0xff]);
+        }
+        else
+        {
+            process.Transport.Push(Obj(("type", Str("ready"))));
+            await WaitForAsync(() => process.Transport.Written.Count >= 1);
+            var body = PtcJsonValueBytes.Serialize(Obj(
+                ("type", Str("call")), ("id", Num(1)), ("global", Str("tools")),
+                ("name", Str("undeclared")), ("args", new PtcJsonArray([]))));
+            var frame = new byte[4 + body.Length];
+            BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(0, 4), (uint)body.Length);
+            body.CopyTo(frame, 4);
+            process.Transport.PushRaw(frame);
+        }
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.Protocol, result.Error?.Kind);
+    }
+
     private static void QueueEarly(Action action) => _ = Task.Run(action);
 
     private static IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>> Bindings(

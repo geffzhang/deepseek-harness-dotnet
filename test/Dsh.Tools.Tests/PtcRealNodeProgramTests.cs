@@ -237,6 +237,66 @@ public sealed class PtcRealNodeProgramTests
         Assert.Equal(PtcFailureKind.Timeout, result.Error?.Kind);
     }
 
+    [Fact]
+    public async Task T2940RealNodeProgramAppliesConfiguredV8OldGenerationCeiling()
+    {
+        var limits = new List<double>();
+        foreach (var mb in new[] { 32, 64 })
+        {
+            await using var runtime = Runtime(new PtcNodeConfig
+            {
+                MaxOldGenerationSizeMb = mb,
+                MaxOutputBytes = 64 * 1024,
+                MaxMessageBytes = 1024 * 1024,
+                MaxPendingCalls = 8,
+                GraceMs = 500,
+                TimeoutMs = 15_000,
+                MaxTimeoutMs = 60_000,
+            });
+            var result = await RunAsync(runtime, Cwd,
+                "return (await import(\"node:v8\")).getHeapStatistics().heap_size_limit;")
+                .WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.Null(result.Error);
+            limits.Add(Assert.IsAssignableFrom<JsonValue>(result.Value).GetValue<double>());
+        }
+
+        Assert.Equal(32 * 1024 * 1024, limits[1] - limits[0]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task T2941RealNodeProgramDisposesActiveProgramAndRejectsLaterExecution(bool explicitNullTimeout)
+    {
+        var ctx = new Context();
+        await using var runtime = CreateRuntime(ctx);
+        var timeout = explicitNullTimeout ? Optional<double?>.Of(null) : default;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["enter"] = _ =>
+                {
+                    entered.TrySetResult();
+                    return Task.FromResult<JsonNode?>(null);
+                },
+            }),
+        };
+        var spec = runtime.Resolve(ProgramRequest("", timeoutMs: timeout));
+        var active = runtime.RunAsync(runtime.Resolve(ProgramRequest(
+            "await tools.enter({}); await new Promise(() => {})", bindings, timeoutMs: timeout)));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+        await ctx.Fiber.DisposeAsync();
+        var disposed = await active.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.Abort, disposed.Error?.Kind);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.RunAsync(spec));
+        Assert.Throws<InvalidOperationException>(() => runtime.Resolve(ProgramRequest("")));
+        Assert.Equal("process", runtime.Isolation);
+    }
+
     private static PtcRunRequest ProgramRequest(
         string program,
         IReadOnlyList<PtcBindingNamespace>? bindings = null,
@@ -247,8 +307,11 @@ public sealed class PtcRealNodeProgramTests
             policy ?? new SandboxExecutionPolicy(Dsh.Session.SandboxMode.DangerFullAccess, root ?? Cwd));
 
     private static NodePtcRuntime Runtime(PtcNodeConfig? config = null, string? root = null) =>
+        CreateRuntime(new Context(), config, root);
+
+    private static NodePtcRuntime CreateRuntime(Context ctx, PtcNodeConfig? config = null, string? root = null) =>
         NodePtcRuntime.CreateHosted(
-            new Context(),
+            ctx,
             PtcRealNodeProvider.CreateHostRuntime(persistent: false),
             new FakeProcesses(),
             root ?? Cwd,

@@ -246,6 +246,30 @@ public sealed class PtcHostExecutionTests
         Assert.Equal(new PtcRunSandbox(SandboxMode.DangerFullAccess, true), result.Sandbox);
     }
 
+    [Fact]
+    public async Task T2939TerminatesProcessTreeBeforePublishingProgramResult()
+    {
+        // 对应上游 runtime.spec.ts:178（closes a still-running descendant before returning the program result）：
+        // 宿主先终止整棵进程树并等 Done 收口，再发布程序结论；cleanDrain=false 让 Done 只在显式放行后完成。
+        var process = new FakeHostProcess(cleanDrain: false);
+        var run = PtcHostExecution.RunAsync(Options(),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process), afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("done")), ("value", Wire(Num(42)))));
+
+        var pending = run.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitForAsync(() => process.TerminationStarted);
+        process.Out.FinishEnd();
+        process.Err.FinishEnd();
+        Assert.False(pending.IsCompleted);
+        process.CompleteDone();
+
+        var result = await pending;
+        Assert.Null(result.Error);
+        Assert.Equal(42, result.Value!.GetValue<int>());
+    }
+
     private static PtcHostExecutionOptions Options(
         AbortSignal? signal = null,
         double? timeoutMs = null,
@@ -387,6 +411,8 @@ public sealed class PtcHostExecutionTests
 
         public bool Terminated { get; private set; }
 
+        public bool TerminationStarted { get; private set; }
+
         public Task Done => _done.Task;
 
         public event Action<byte[]>? StdoutData;
@@ -396,6 +422,7 @@ public sealed class PtcHostExecutionTests
         public void Terminate()
         {
             Terminated = true;
+            TerminationStarted = true;
             if (_cleanDrain)
             {
                 Out.FinishEnd();
