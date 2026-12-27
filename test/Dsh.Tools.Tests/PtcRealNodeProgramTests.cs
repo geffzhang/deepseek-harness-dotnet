@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Dsh.Cordis;
+using Dsh.Cosmokit;
 using Dsh.Infra;
 using Dsh.Ptc.Runtime;
 using Dsh.Sandbox;
@@ -133,6 +134,117 @@ public sealed class PtcRealNodeProgramTests
                     Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result.Error!.Message));
         Assert.True(bytes <= 80, $"expected bounded diagnostics <= 80 bytes, got {bytes}");
     }
+
+    [Fact]
+    public async Task T2933RealNodeProgramUsesDefaultDeadlineAndCapsExplicitRequests()
+    {
+        await using var runtime = Runtime(new PtcNodeConfig());
+        Assert.Equal(120_000, runtime.Timeout.DefaultMs);
+        Assert.Equal(600_000, runtime.Timeout.MaxMs);
+        Assert.Contains("body of an async TypeScript function", runtime.ExecutionInstructions);
+        Assert.Equal(120_000, runtime.Resolve(ProgramRequest("")).TimeoutMs);
+        Assert.Equal(600_000, runtime.Resolve(ProgramRequest("", timeoutMs: Optional<double?>.Of(900_000d))).TimeoutMs);
+        Assert.Null(runtime.Resolve(ProgramRequest("", timeoutMs: Optional<double?>.Of(null))).TimeoutMs);
+        foreach (var bad in new[] { 0d, -1d, double.NaN, double.PositiveInfinity })
+        {
+            Assert.Throws<InvalidOperationException>(() =>
+                runtime.Resolve(ProgramRequest("", timeoutMs: Optional<double?>.Of(bad))));
+        }
+
+        var unresolved = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runtime.RunAsync(new PtcRunSpec(
+                new PtcRunRequest("42", [], null, null, default, null), Cwd, null)));
+        Assert.Contains("sandbox policy", unresolved.Message);
+    }
+
+    [Fact]
+    public async Task T2934RealNodeProgramAdvertisesCappedDefaultWhenDeploymentMaximumIsLower()
+    {
+        await using var runtime = Runtime(new PtcNodeConfig
+        {
+            TimeoutMs = 2000,
+            MaxTimeoutMs = 1000,
+            MaxOutputBytes = 64 * 1024,
+            MaxMessageBytes = 1024 * 1024,
+            MaxPendingCalls = 8,
+            GraceMs = 500,
+        });
+        Assert.Equal(1000, runtime.Timeout.DefaultMs);
+        Assert.Equal(1000, runtime.Timeout.MaxMs);
+        Assert.Equal(1000, runtime.Resolve(ProgramRequest("")).TimeoutMs);
+    }
+
+    [Theory]
+    [InlineData("for (;;) {}")]
+    [InlineData("await new Promise(() => {})")]
+    public async Task T2935RealNodeProgramEndsUnfinishedProgramAtElapsedDeadline(string program)
+    {
+        await using var runtime = Runtime(new PtcNodeConfig
+        {
+            TimeoutMs = 600,
+            GraceMs = 50,
+            MaxOutputBytes = 64 * 1024,
+            MaxMessageBytes = 1024 * 1024,
+            MaxPendingCalls = 8,
+            MaxTimeoutMs = 60_000,
+        });
+        var result = await RunAsync(runtime, Cwd, program).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(PtcFailureKind.Timeout, result.Error?.Kind);
+    }
+
+    [Fact]
+    public async Task T2936RealNodeProgramRetainsConsoleOutputBeforeNonYieldingProgram()
+    {
+        await using var runtime = Runtime(new PtcNodeConfig
+        {
+            TimeoutMs = 1000,
+            GraceMs = 50,
+            MaxOutputBytes = 64 * 1024,
+            MaxMessageBytes = 1024 * 1024,
+            MaxPendingCalls = 8,
+            MaxTimeoutMs = 60_000,
+        });
+        var result = await RunAsync(runtime, Cwd, "console.log(\"before hot loop\"); for (;;) {}")
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(PtcFailureKind.Timeout, result.Error?.Kind);
+        Assert.Equal(["before hot loop"], result.Logs);
+    }
+
+    [Fact]
+    public async Task T2937RealNodeProgramDoesNotPauseDeadlineWhileBindingIsPending()
+    {
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["wait"] = _ => new TaskCompletionSource<JsonNode?>().Task,
+            }),
+        };
+        await using var runtime = Runtime(new PtcNodeConfig
+        {
+            TimeoutMs = 1000,
+            GraceMs = 50,
+            MaxOutputBytes = 64 * 1024,
+            MaxMessageBytes = 1024 * 1024,
+            MaxPendingCalls = 8,
+            MaxTimeoutMs = 60_000,
+        });
+        var result = await RunAsync(runtime, Cwd, "void tools.wait({}); for (;;) {}", bindings)
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(PtcFailureKind.Timeout, result.Error?.Kind);
+    }
+
+    private static PtcRunRequest ProgramRequest(
+        string program,
+        IReadOnlyList<PtcBindingNamespace>? bindings = null,
+        Optional<double?> timeoutMs = default,
+        SandboxExecutionPolicy? policy = null,
+        string? root = null) =>
+        new(program, bindings ?? [], null, null, timeoutMs,
+            policy ?? new SandboxExecutionPolicy(Dsh.Session.SandboxMode.DangerFullAccess, root ?? Cwd));
 
     private static NodePtcRuntime Runtime(PtcNodeConfig? config = null, string? root = null) =>
         NodePtcRuntime.CreateHosted(

@@ -218,7 +218,7 @@ public static class PtcHostExecution
                     $"managed process cleanup failed: {MessageOf(error)}");
             }
 
-            control?.RecalculateResult();
+            control?.RecalculateResult(failure);
             var report = control?.Result;
             var reported = report?.OutputOverflow == true ? report.Failure : failure ?? report?.Failure;
             if (options.DenialSignatures is { Count: > 0 } signatures &&

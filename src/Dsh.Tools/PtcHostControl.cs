@@ -342,12 +342,22 @@ public sealed class PtcHostControl
     /// 排空完成后的重定稿（上游 <c>index.ts:171-181</c>：<c>finish</c> 先 <c>await stop()</c> 再按最终
     /// <c>logs</c> 与 <c>outputOverflow</c> 构造结论）。原始 stdout/stderr 在终止排空期间到达并进入
     /// 输出账本后，由宿主在排空收口后调用本方法刷新 <see cref="Result"/>，不再次触发 <c>OnSettled</c>。
+    /// <paramref name="hostFailure"/> 用于宿主侧超时／取消／清理失败且程序从未发过终帧的情形：
+    /// 上游同样以已接纳的 <c>logs</c> 加失败诊断结算，不能因为 <c>Result</c> 尚为空就把先前日志丢掉。
     /// </summary>
-    public void RecalculateResult()
+    public void RecalculateResult(PtcRunFailure? hostFailure = null)
     {
         lock (_gate)
         {
-            if (!Settled) return;
+            if (!Settled)
+            {
+                if (hostFailure is null) return;
+                Settled = true;
+                _terminalFailure = hostFailure;
+                _terminalValue = null;
+                _terminalValuePresent = false;
+                _overflowText = null;
+            }
             var limitLogs = _overflowText is null ? _logs : [.. _logs, _overflowText];
             var finalized = _outputOverflow
                 ? _ledger.Limit(limitLogs)

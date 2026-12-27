@@ -261,7 +261,29 @@ public sealed class PtcNativeOutputTests
         Assert.True(bytes <= 64, $"expected bounded diagnostics <= 64 bytes, got {bytes}");
     }
 
-    private static PtcHostExecutionOptions Options(int maxOutputBytes = 1024) =>
+    [Fact]
+    public async Task T2938HostFailureBoundsConsolePrefixWithFailureMessage()
+    {
+        var deadline = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var process = new FakeProcess();
+        var run = PtcHostExecution.RunAsync(Options(maxOutputBytes: 48, timeoutMs: 120_000),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            delay: _ => deadline.Task,
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("log")), ("text", Str(new string('x', 20)))));
+
+        deadline.TrySetResult();
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+        Assert.Contains("x", string.Concat(result.Logs));
+        var bytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result.Logs)) +
+                    Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result.Error!.Message));
+        Assert.True(bytes <= 48, $"expected bounded diagnostics <= 48 bytes, got {bytes}");
+    }
+
+    private static PtcHostExecutionOptions Options(int maxOutputBytes = 1024, double? timeoutMs = null) =>
         new(
             PtcLaunch.ValidateConfig(new PtcNodeConfig
             {
@@ -278,7 +300,7 @@ public sealed class PtcNativeOutputTests
             PtcHostControlOptions.EmptyBindings,
             new SandboxExecutionPolicy(SandboxMode.DangerFullAccess, "/workspace"),
             "/workspace",
-            null,
+            timeoutMs,
             null);
 
     private static async Task WaitForAsync(Func<bool> predicate)
