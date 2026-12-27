@@ -380,13 +380,80 @@ public sealed class PtcPersistentRuntimeTests
         Assert.Single(factory.Kernels);
     }
 
+    [Fact]
+    public async Task T2953ProviderReloadWithAnotherExecutionModeClearsRetainedOwnerState()
+    {
+        // 上游 execution-mode.spec.ts:24：同一 Context 上重载 provider 切换执行模式后，
+        // 同一归属者不再看到旧 provider 的 retained 状态。
+        var ctx = new Context();
+        var owner = new object();
+        var firstFiber = ctx.Plugin(new Plugin((_, _) => Effect.None.Instance, name: "ptc-provider-reload"));
+        var (memory, firstFactory) = Host(firstFiber.Ctx);
+        try
+        {
+            var first = await memory.RunAsync(memory.Resolve(Request("let retained = 17;", owner)));
+            Assert.Null(first.Error);
+            Assert.Equal("repl", memory.ProgramFormat);
+            Assert.Equal(SandboxMode.DangerFullAccess, memory.SandboxMode);
+            Assert.Equal(["let retained = 17;"], Assert.Single(firstFactory.Kernels).Codes);
+            await memory.DisposeAsync();
+            Assert.Equal(1, firstFactory.Kernels[0].DisposeCount);
+            Assert.Throws<InvalidOperationException>(() => memory.Resolve(Request("typeof retained", owner)));
+        }
+        finally
+        {
+            await memory.DisposeAsync();
+            await firstFiber.DisposeAsync();
+        }
+
+        var secondFiber = ctx.Plugin(new Plugin((_, _) => Effect.None.Instance, name: "ptc-provider-reload"));
+        var executor = new RecordingExecutor();
+        var perCall = new NodePtcRuntime(secondFiber.Ctx, new NodePtcRuntimeOptions(
+            new PtcNodeConfig { ExecutionMode = PtcExecutionMode.PerCall },
+            new PtcLaunchConfig.Embedded("ptc-fake-host"),
+            SandboxMode.DangerFullAccess,
+            Cwd,
+            new NoWaitProcesses(),
+            executor));
+        try
+        {
+            var result = await perCall.RunAsync(perCall.Resolve(Request("return typeof retained;", owner)));
+            Assert.Null(result.Error);
+            Assert.Equal("function-body", perCall.ProgramFormat);
+            Assert.Equal(SandboxMode.DangerFullAccess, perCall.SandboxMode);
+            Assert.Equal(["return typeof retained;"], executor.Codes);
+        }
+        finally
+        {
+            await perCall.DisposeAsync();
+            await secondFiber.DisposeAsync();
+        }
+
+        var thirdFiber = ctx.Plugin(new Plugin((_, _) => Effect.None.Instance, name: "ptc-provider-reload"));
+        var (resumed, secondFactory) = Host(thirdFiber.Ctx);
+        try
+        {
+            var renewed = await resumed.RunAsync(resumed.Resolve(Request("typeof retained", owner)));
+            Assert.Null(renewed.Error);
+            Assert.Equal("repl", resumed.ProgramFormat);
+            Assert.Equal(["typeof retained"], Assert.Single(secondFactory.Kernels).Codes);
+            Assert.NotSame(firstFactory.Kernels[0], secondFactory.Kernels[0]);
+        }
+        finally
+        {
+            await resumed.DisposeAsync();
+            await thirdFiber.DisposeAsync();
+        }
+    }
+
     private static (PtcPersistentRuntime Runtime, FakeKernelFactory Factory) Host(
+        Context? ctx = null,
         Func<string, string>? stripProgram = null,
         PtcNodeConfig? config = null)
     {
         var factory = new FakeKernelFactory();
         var runtime = new PtcPersistentRuntime(
-            new Context(),
+            ctx ?? new Context(),
             new PtcPersistentRuntimeOptions(
                 config ?? new PtcNodeConfig { ExecutionMode = PtcExecutionMode.PersistentInMemory },
                 SandboxMode.DangerFullAccess,
@@ -492,5 +559,16 @@ public sealed class PtcPersistentRuntimeTests
         public Action Register(SandboxExecutionPolicy policy, Func<Task> release) => () => { };
 
         public Task WaitAsync(SessionId? sessionId) => Task.CompletedTask;
+    }
+
+    private sealed class RecordingExecutor : IPtcProgramExecutor
+    {
+        public List<string> Codes { get; } = [];
+
+        public Task<PtcRunResult> ExecuteAsync(PtcHostExecutionOptions options)
+        {
+            Codes.Add(((PtcJsonString)options.BootData.Entries["code"]).Value);
+            return Task.FromResult(new PtcRunResult([], JsonValue.Create("undefined")));
+        }
     }
 }

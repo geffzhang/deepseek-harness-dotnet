@@ -430,6 +430,46 @@ public sealed class PtcRealNodeProgramTests
         await runtime.ReleaseAsync(stateOwner);
     }
 
+    [Theory]
+    [InlineData(PtcExecutionMode.PerCall)]
+    [InlineData(PtcExecutionMode.PersistentInMemory)]
+    public async Task T2952RuntimeResolvesOmittedCwdFromConfiguredWorkspace(PtcExecutionMode mode)
+    {
+        // 上游 execution-mode.spec.ts:42：省略 cwd 时从配置的 workspace 解析，显式 cwd 优先。
+        var root = Path.Combine(Path.GetTempPath(), "dsh-ptc-workspace-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var ctx = new Context();
+            var persistent = mode == PtcExecutionMode.PersistentInMemory;
+            var host = PtcRealNodeProvider.CreateHostRuntime(persistent: persistent);
+            var config = new PtcNodeConfig { ExecutionMode = mode };
+            PtcRuntime runtime = persistent
+                ? PtcPersistentRuntime.CreateHosted(ctx, host, new FakeProcesses(), root, config)
+                : NodePtcRuntime.CreateHosted(ctx, host, new FakeProcesses(), root, config);
+            try
+            {
+                var request = new PtcRunRequest("", [], null, null, default, null);
+                var resolved = runtime.Resolve(request);
+                Assert.Equal(root, resolved.Cwd);
+                Assert.Equal(root, resolved.Request.SandboxPolicy!.WorkspaceRoot);
+                Assert.Equal(120_000, resolved.TimeoutMs);
+
+                var explicitCwd = runtime.Resolve(request with { Cwd = Cwd });
+                Assert.Equal(Cwd, explicitCwd.Cwd);
+            }
+            finally
+            {
+                if (runtime is NodePtcRuntime perCall) await perCall.DisposeAsync();
+                else await ((PtcPersistentRuntime)runtime).DisposeAsync();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static PtcRunRequest ProgramRequest(
         string program,
         IReadOnlyList<PtcBindingNamespace>? bindings = null,
