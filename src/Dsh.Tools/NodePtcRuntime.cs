@@ -212,6 +212,12 @@ public sealed class NodePtcRuntime : PtcRuntime
         try
         {
             await _options.Processes.WaitAsync(spec.Request.SandboxPolicy?.SessionId).ConfigureAwait(false);
+            // 等候旧策略清理期间 provider 可能被卸载；与持久前门同序，不把已处置运行交给执行体。
+            if (_disposed)
+            {
+                throw new InvalidOperationException("ptc-runtime-node: run after disposal");
+            }
+
             if (spec.Request.SandboxPolicy is null)
             {
                 throw new InvalidOperationException("ptc-runtime-node: run requires a resolved sandbox policy");

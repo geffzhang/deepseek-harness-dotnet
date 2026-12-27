@@ -239,6 +239,130 @@ public sealed class PtcPersistentPolicyAdmissionTests
         }
     }
 
+    [Theory]
+    [InlineData(PtcExecutionMode.PerCall)]
+    [InlineData(PtcExecutionMode.PersistentInMemory)]
+    public async Task T2955CanceledCallStaysAbortedWhenPolicyChangesBackDuringEarlierCleanup(PtcExecutionMode mode)
+    {
+        // 上游 persistent-host.spec.ts:145：旧策略清理未收口期间策略切回再切，两个调用都 abort 且不额外启动进程。
+        var (ctx, _, session, _) = await AdmissionContextAsync(new SessionId("s-cleanup-back-" + mode));
+        try
+        {
+            var gate = new AdmissionGate();
+            var processes = new GatedProcesses(new PolicyProcesses(ctx), gate);
+            var runtime = GatedRuntime(ctx, mode, processes, gate);
+            try
+            {
+                var first = runtime.RunAsync(runtime.Resolve(Request(
+                    "await tools.ready({})", new object(), Policy(SandboxMode.WorkspaceWrite, session.Id))));
+                await gate.Spawned.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                SandboxPolicyService.SetSandboxMode(session, SandboxMode.ReadOnly);
+                await gate.ReleaseEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                var waiting = runtime.RunAsync(runtime.Resolve(Request(
+                    "42", new object(), Policy(SandboxMode.ReadOnly, session.Id))));
+                SandboxPolicyService.SetSandboxMode(session, SandboxMode.DangerFullAccess);
+                SandboxPolicyService.SetSandboxMode(session, SandboxMode.ReadOnly);
+                Assert.Equal(1, gate.Executions);
+
+                gate.CleanupGate.SetResult();
+                Assert.Equal(PtcFailureKind.Abort, (await first.WaitAsync(TimeSpan.FromSeconds(5))).Error?.Kind);
+                Assert.Equal(PtcFailureKind.Abort, (await waiting.WaitAsync(TimeSpan.FromSeconds(5))).Error?.Kind);
+                Assert.Equal(1, gate.Executions);
+            }
+            finally
+            {
+                gate.CleanupGate.TrySetResult();
+                await DisposeRuntimeAsync(runtime);
+            }
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData(PtcExecutionMode.PerCall)]
+    [InlineData(PtcExecutionMode.PersistentInMemory)]
+    public async Task T2956ProviderUnloadDuringEarlierCleanupRejectsRetainedCall(PtcExecutionMode mode)
+    {
+        // 上游 persistent-host.spec.ts:177：provider 在旧策略清理期间卸载，等候准入的归属者调用被拒绝且不额外启动进程。
+        var (ctx, _, session, _) = await AdmissionContextAsync(new SessionId("s-unload-cleanup-" + mode));
+        try
+        {
+            var gate = new AdmissionGate();
+            var processes = new GatedProcesses(new PolicyProcesses(ctx), gate);
+            var runtime = GatedRuntime(ctx, mode, processes, gate);
+            try
+            {
+                var first = runtime.RunAsync(runtime.Resolve(Request(
+                    "await tools.ready({})", new object(), Policy(SandboxMode.WorkspaceWrite, session.Id))));
+                await gate.Spawned.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                SandboxPolicyService.SetSandboxMode(session, SandboxMode.ReadOnly);
+                await gate.ReleaseEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                var pending = runtime.RunAsync(runtime.Resolve(Request(
+                    "42", new object(), Policy(SandboxMode.ReadOnly, session.Id))));
+                var closing = DisposeRuntimeAsync(runtime);
+
+                gate.CleanupGate.SetResult();
+                Assert.Equal(PtcFailureKind.Abort, (await first.WaitAsync(TimeSpan.FromSeconds(5))).Error?.Kind);
+                var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.Contains("run after disposal", thrown.Message);
+                await closing.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(1, gate.Executions);
+            }
+            finally
+            {
+                gate.CleanupGate.TrySetResult();
+                await DisposeRuntimeAsync(runtime);
+            }
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    private static async Task<(Context Ctx, SessionStore Store, Session Session, SandboxPolicyService Resolver)> AdmissionContextAsync(SessionId id)
+    {
+        var ctx = new Context();
+        await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync();
+        await ctx.Plugin(SandboxPolicyService.Plugin, new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["mode"] = SandboxModes.ToWire(SandboxMode.WorkspaceWrite),
+            ["workspaceRoot"] = Cwd,
+        }).AwaitAsync();
+        await ctx.Plugin(SessionStore.Plugin).AwaitAsync();
+        var store = ctx.Get<SessionStore>(SessionStore.ServiceName);
+        var resolver = ctx.Get<SandboxPolicyService>(SandboxPolicyService.ServiceName);
+        Assert.NotNull(store);
+        Assert.NotNull(resolver);
+        return (ctx, store, store.Create(id: id), resolver);
+    }
+
+    private static PtcRuntime GatedRuntime(Context ctx, PtcExecutionMode mode, IPtcPolicyProcesses processes, AdmissionGate gate) =>
+        mode == PtcExecutionMode.PerCall
+            ? new NodePtcRuntime(ctx, new NodePtcRuntimeOptions(
+                new PtcNodeConfig { ExecutionMode = PtcExecutionMode.PerCall },
+                new PtcLaunchConfig.Embedded("ptc-gated-host"),
+                SandboxMode.DangerFullAccess,
+                Cwd,
+                processes,
+                new GatedExecutor(gate)))
+            : new PtcPersistentRuntime(ctx, new PtcPersistentRuntimeOptions(
+                new PtcNodeConfig { ExecutionMode = PtcExecutionMode.PersistentInMemory },
+                SandboxMode.DangerFullAccess,
+                Cwd,
+                processes,
+                new GatedKernelFactory(gate)));
+
+    private static Task DisposeRuntimeAsync(PtcRuntime runtime) =>
+        runtime is NodePtcRuntime perCall ? perCall.DisposeAsync() : ((PtcPersistentRuntime)runtime).DisposeAsync();
+
     private static PtcPersistentRuntime Host(IPtcPolicyProcesses processes, FakeKernelFactory factory) =>
         new(new Context(), new PtcPersistentRuntimeOptions(
             new PtcNodeConfig { ExecutionMode = PtcExecutionMode.PersistentInMemory },
@@ -386,6 +510,87 @@ public sealed class PtcPersistentPolicyAdmissionTests
             LastWaited = sessionId;
             WaitEntered.TrySetResult();
             if (WaitGate is { } gate) await gate.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class AdmissionGate
+    {
+        private int _executions;
+
+        public TaskCompletionSource Spawned { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource CleanupGate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Executions => Volatile.Read(ref _executions);
+
+        public async Task<PtcRunResult> EnterAsync(AbortSignal? signal)
+        {
+            if (signal?.Token.IsCancellationRequested == true)
+            {
+                return new PtcRunResult([], Error: new PtcRunFailure(PtcFailureKind.Abort, "execution canceled"));
+            }
+
+            if (Interlocked.Increment(ref _executions) != 1)
+            {
+                return new PtcRunResult([], JsonValue.Create(42));
+            }
+
+            Spawned.TrySetResult();
+            try
+            {
+                await CleanupGate.Task.ConfigureAwait(false);
+            }
+            catch (TaskCanceledException)
+            {
+                // 卸载时清理门可能被测试收口逻辑取消。
+            }
+
+            return new PtcRunResult([], Error: new PtcRunFailure(PtcFailureKind.Abort, "execution canceled"));
+        }
+    }
+
+    private sealed class GatedProcesses(PolicyProcesses inner, AdmissionGate gate) : IPtcPolicyProcesses
+    {
+        public Action Register(SandboxExecutionPolicy policy, Func<Task> release) =>
+            inner.Register(policy, async () =>
+            {
+                gate.ReleaseEntered.TrySetResult();
+                await release().ConfigureAwait(false);
+            });
+
+        public Task WaitAsync(SessionId? sessionId) => inner.WaitAsync(sessionId);
+    }
+
+    private sealed class GatedExecutor(AdmissionGate gate) : IPtcProgramExecutor
+    {
+        public Task<PtcRunResult> ExecuteAsync(PtcHostExecutionOptions options) => gate.EnterAsync(options.Signal);
+    }
+
+    private sealed class GatedKernelFactory(AdmissionGate gate) : IPtcPersistentKernelFactory
+    {
+        public IPtcPersistentKernel Create(PtcRunSpec spec, SandboxExecutionPolicy policy, IPtcPolicyProcesses processes) =>
+            new GatedKernel(gate, policy);
+    }
+
+    private sealed class GatedKernel(AdmissionGate gate, SandboxExecutionPolicy policy) : IPtcPersistentKernel
+    {
+        public SandboxExecutionPolicy Policy { get; } = policy;
+
+        public bool Closed { get; private set; }
+
+        public void AssertIdle() { }
+
+        public Task<PtcRunResult> RunAsync(
+            PtcRunSpec spec,
+            IReadOnlyDictionary<string, PtcBindingNamespace> bindings,
+            string code) => gate.EnterAsync(spec.Request.Signal);
+
+        public Task DisposeAsync()
+        {
+            Closed = true;
+            return Task.CompletedTask;
         }
     }
 }

@@ -1135,6 +1135,42 @@ public sealed class PtcRealNodePersistentTests
             },
             Dsh.Session.SandboxMode.DangerFullAccess);
 
+    [Theory]
+    [InlineData("_")]
+    [InlineData("_error")]
+    public async Task T2954RealNodeKeepsUnderscoreAssignmentsAndSubsequentToolsInActiveEvaluation(string name)
+    {
+        // 上游 persistent.spec.ts:283：_ / _error 赋值与后续绑定调用留在同一次求值中，且跨求值保留。
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _runtime = runtime;
+        var owner = new object();
+        var calls = 0;
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["value"] = _ =>
+                {
+                    Interlocked.Increment(ref calls);
+                    return Task.FromResult<JsonNode?>(JsonValue.Create(7));
+                },
+            }),
+        };
+
+        var first = await runtime.RunAsync(runtime.Resolve(Request(
+            $"{name} = 42; await tools.value({{}}); {name}", owner, bindings)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(first.Error);
+        Assert.Equal(42, first.Value?.GetValue<int>());
+        Assert.Equal(1, calls);
+
+        var second = await runtime.RunAsync(runtime.Resolve(Request(name, owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(second.Error);
+        Assert.Equal(42, second.Value?.GetValue<int>());
+        Assert.Equal(1, calls);
+    }
+
     private static PtcRunRequest Request(
         string program,
         object? owner = null,
