@@ -104,6 +104,9 @@ public static class PtcHostExecution
             : AbortSignal.Any(controller.Signal, options.Signal);
         var signal = options.Signal is null ? controller.Signal : linked.Signal;
 
+        // 上游 AsyncLocalStorage 语义：控制帧可能由外部控制流在别的上下文送达，
+        // 绑定函数仍须看到发起本次运行时的调用方上下文（host-failures.spec.ts:539）。
+        var caller = ExecutionContext.Capture();
         var completion = new TaskCompletionSource<PtcRunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var sandbox = new PtcRunSandbox(options.Policy.Mode, false, options.Enforcement);
         var clock = delay ?? (span => Task.Delay(span));
@@ -293,7 +296,18 @@ public static class PtcHostExecution
             channel = new JsonChannel(
                 launched.Control,
                 maxMessageBytes,
-                (raw, bytes) => controllerForChannel.HandleFrame(DecodeWireFrame(raw), bytes),
+                (raw, bytes) =>
+                {
+                    var frame = DecodeWireFrame(raw);
+                    if (caller is null)
+                    {
+                        controllerForChannel.HandleFrame(frame, bytes);
+                        return;
+                    }
+
+                    // 在发起运行时的调用方上下文里派发，绑定回调继承调用方 AsyncLocal。
+                    ExecutionContext.Run(caller, _ => controllerForChannel.HandleFrame(frame, bytes), null);
+                },
                 (error, kind) =>
                 {
                     // 先让状态机定稿并保留已接纳日志（上游 finish() 独立持有 logs）。

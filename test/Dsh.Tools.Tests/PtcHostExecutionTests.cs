@@ -270,6 +270,68 @@ public sealed class PtcHostExecutionTests
         Assert.Equal(42, result.Value!.GetValue<int>());
     }
 
+    [Fact]
+    public async Task T2946ReportsFailedManagedCleanupEvenWhenProgramReturnsSuccessfully()
+    {
+        // 对应上游 host-failures.spec.ts:381：程序正常返回值后，受管进程清理失败仍须报为 worker-exit。
+        var process = new FakeHostProcess(
+            waitForExit: () => Task.FromException(new InvalidOperationException("range cannot be observed")));
+        var run = PtcHostExecution.RunAsync(Options(),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process), afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("done")), ("value", Wire(Num(42)))));
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Equal("managed process cleanup failed: range cannot be observed", result.Error?.Message);
+        Assert.Null(result.Value);
+        Assert.False(result.HasValue);
+    }
+
+    [Fact]
+    public async Task T2947PreservesExecutionContextForBindingsDeliveredByExternalControlStream()
+    {
+        // 对应上游 host-failures.spec.ts:539：绑定调用由外部控制流送达时，
+        // 回调仍须看到发起本次运行时的调用方 AsyncLocal 上下文。
+        var local = new AsyncLocal<string>();
+        var bindings = new Dictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>>(StringComparer.Ordinal)
+        {
+            ["tools"] = new Dictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>(StringComparer.Ordinal)
+            {
+                ["current"] = _ => Task.FromResult<PtcJsonValue?>(Str(local.Value ?? "outside")),
+            },
+        };
+        var process = new FakeHostProcess();
+        local.Value = "binding context";
+        Task<PtcRunResult> run;
+        try
+        {
+            run = PtcHostExecution.RunAsync(Options(bindings: bindings),
+                (_, _) => Task.FromResult<IPtcHostProcess>(process), afterExitFrames: () => Task.CompletedTask);
+        }
+        finally
+        {
+            local.Value = "outside";
+        }
+
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("call")), ("id", Num(1)), ("global", Str("tools")),
+            ("name", Str("current")), ("args", Wire(Str("probe")))));
+
+        await WaitForAsync(() => process.Transport.Written.Count >= 2);
+        var reply = process.Transport.DecodedWritten()[1];
+        Assert.True(Assert.IsType<PtcJsonBool>(reply.Entries["ok"]).Value);
+        var value = PtcJsonWireCodec.DecodeTokens(Assert.IsType<PtcJsonArray>(reply.Entries["value"]).Items);
+        Assert.Equal("binding context", Assert.IsType<PtcJsonString>(value).Value);
+
+        process.Transport.Push(Obj(("type", Str("done")), ("value", Wire(Num(42)))));
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(result.Error);
+        Assert.Equal(42, result.Value!.GetValue<int>());
+    }
+
     private static PtcHostExecutionOptions Options(
         AbortSignal? signal = null,
         double? timeoutMs = null,
@@ -392,7 +454,7 @@ public sealed class PtcHostExecutionTests
         }
     }
 
-    private sealed class FakeHostProcess(bool cleanDrain = true) : IPtcHostProcess
+    private sealed class FakeHostProcess(bool cleanDrain = true, Func<Task>? waitForExit = null) : IPtcHostProcess
     {
         private readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly bool _cleanDrain = cleanDrain;
@@ -431,7 +493,7 @@ public sealed class PtcHostExecutionTests
             _done.TrySetResult();
         }
 
-        public Task WaitForExitAsync() => Task.CompletedTask;
+        public Task WaitForExitAsync() => waitForExit?.Invoke() ?? Task.CompletedTask;
 
         public void CompleteDone() => _done.TrySetResult();
 

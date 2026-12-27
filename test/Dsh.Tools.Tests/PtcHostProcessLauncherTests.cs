@@ -195,6 +195,24 @@ public sealed class PtcHostProcessLauncherTests
         Assert.Equal(PtcFailureKind.Abort, result.Error?.Kind);
     }
 
+    [Fact]
+    public async Task T2948UnregistersSessionResourceWhenProcessSpawnFails()
+    {
+        // 对应上游 host-failures.spec.ts:530：进程启动失败仍注销本次运行的会话资源，不留悬挂登记。
+        var processes = new RecordingProcesses();
+        var runtime = Host(processes: processes,
+            resolveExecutable: (_, _) => Task.FromResult(Path.Combine(Cwd, "missing-ptc-child.exe")));
+        await using var _ = runtime;
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("return 1")))
+            .WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Contains("missing-ptc-child.exe", result.Error?.Message);
+        Assert.Equal(1, processes.Registrations);
+        Assert.Equal(1, processes.Unregistered);
+    }
+
     private static NodePtcRuntime Host(
         IPtcPolicyProcesses? processes = null,
         Func<string, CancellationToken, Task<string>>? resolveExecutable = null,
@@ -232,6 +250,24 @@ public sealed class PtcHostProcessLauncherTests
     private sealed class NoWaitProcesses : IPtcPolicyProcesses
     {
         public Action Register(SandboxExecutionPolicy policy, Func<Task> release) => () => { };
+
+        public Task WaitAsync(SessionId? sessionId) => Task.CompletedTask;
+    }
+
+    private sealed class RecordingProcesses : IPtcPolicyProcesses
+    {
+        private int _registrations;
+        private int _unregistered;
+
+        public int Registrations => Volatile.Read(ref _registrations);
+
+        public int Unregistered => Volatile.Read(ref _unregistered);
+
+        public Action Register(SandboxExecutionPolicy policy, Func<Task> release)
+        {
+            Interlocked.Increment(ref _registrations);
+            return () => Interlocked.Increment(ref _unregistered);
+        }
 
         public Task WaitAsync(SessionId? sessionId) => Task.CompletedTask;
     }
