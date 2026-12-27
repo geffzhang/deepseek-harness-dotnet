@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Text.Json.Nodes;
 
 using Dsh.Cordis;
+using Dsh.Cosmokit;
 using Dsh.Infra;
 using Dsh.Ptc.Runtime;
 using Dsh.Sandbox;
@@ -727,6 +728,100 @@ public sealed class PtcRealNodePersistentTests
         Assert.Equal(7, original.Value?.GetValue<int>());
     }
 
+    [Fact]
+    public async Task T2915RealNodeReleasesOwnerAndReportsMissingVariablesUntilRecreated()
+    {
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var seeded = await runtime.RunAsync(runtime.Resolve(Request("let app = { ready: true };", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(seeded.Error);
+
+        await runtime.ReleaseAsync(owner).WaitAsync(TimeSpan.FromSeconds(15));
+
+        var missing = await runtime.RunAsync(runtime.Resolve(Request("app.ready", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.Exception, missing.Error?.Kind);
+        Assert.Contains("app is not defined", missing.Error?.Message);
+
+        var recreated = await runtime.RunAsync(runtime.Resolve(Request(
+            "let app = { ready: true }; app.ready", owner))).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(recreated.Error);
+        Assert.True(recreated.Value?.GetValue<bool>());
+
+        // 重复释放同一归属者必须幂等无害。
+        await runtime.ReleaseAsync(owner).WaitAsync(TimeSpan.FromSeconds(15));
+        await runtime.ReleaseAsync(owner).WaitAsync(TimeSpan.FromSeconds(15));
+    }
+
+    [Fact]
+    public async Task T2916RealNodeCancelsActiveExecutionAwaitsExitAndClearsVariables()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bindings = new[]
+        {
+            new PtcBindingNamespace("tools", new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+            {
+                ["value"] = _ =>
+                {
+                    entered.TrySetResult();
+                    return Task.FromResult<JsonNode?>(JsonValue.Create("released"));
+                },
+            }),
+        };
+        var controller = new AbortController();
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var pending = runtime.RunAsync(runtime.Resolve(Request(
+            "let app = {}; await tools.value({}); while (true) {}",
+            owner, bindings, signal: controller.Signal)));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        controller.Abort("caller canceled");
+
+        var aborted = await pending.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.Abort, aborted.Error?.Kind);
+
+        var cleared = await runtime.RunAsync(runtime.Resolve(Request("typeof app", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(cleared.Error);
+        Assert.Equal("undefined", cleared.Value?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task T2917RealNodeResetsTimedOutEnvironmentAndDoesNotReuseExitedProcess()
+    {
+        var runtime = RealRuntime(new FakeProcesses());
+        await using var _ = runtime;
+        var owner = new object();
+
+        var seeded = await runtime.RunAsync(runtime.Resolve(Request("let retained = 1;", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(seeded.Error);
+
+        var timedOut = await runtime.RunAsync(runtime.Resolve(Request(
+            "while (true) {}", owner, timeoutMs: Optional<double?>.Of(50d))))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.Timeout, timedOut.Error?.Kind);
+
+        var cleared = await runtime.RunAsync(runtime.Resolve(Request("typeof retained", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(cleared.Error);
+        Assert.Equal("undefined", cleared.Value?.GetValue<string>());
+
+        var exited = await runtime.RunAsync(runtime.Resolve(Request("process.exit(7)", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.WorkerExit, exited.Error?.Kind);
+
+        var fresh = await runtime.RunAsync(runtime.Resolve(Request("40 + 2", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(fresh.Error);
+        Assert.Equal(42, fresh.Value?.GetValue<int>());
+    }
+
     /// <summary>
     /// 仅测试用的引导包装器：上游 bundle 启动时按契约清空进程环境（程序可见 process.env 为空）。
     /// 本仓测试运行在带 LSBOX/SANDBOX 握手变量的沙箱里，清掉这些标记后真 Node 派生出的真子进程
@@ -777,9 +872,11 @@ public sealed class PtcRealNodePersistentTests
         string program,
         object? owner = null,
         IReadOnlyList<PtcBindingNamespace>? bindings = null,
-        SandboxExecutionPolicy? policy = null) =>
-        new(program, bindings ?? [], owner, null, default,
-            policy ?? new SandboxExecutionPolicy(Dsh.Session.SandboxMode.DangerFullAccess, Cwd));
+        SandboxExecutionPolicy? policy = null,
+        Optional<double?> timeoutMs = default,
+        AbortSignal? signal = null) =>
+        new(program, bindings ?? [], owner, null, timeoutMs,
+            policy ?? new SandboxExecutionPolicy(Dsh.Session.SandboxMode.DangerFullAccess, Cwd), signal);
 
     private static bool HasProcess(int pid)
     {
