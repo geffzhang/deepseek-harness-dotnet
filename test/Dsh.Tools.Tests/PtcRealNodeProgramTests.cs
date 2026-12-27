@@ -351,6 +351,85 @@ public sealed class PtcRealNodeProgramTests
             await RunAsync(runtime, Cwd, "return 1", policy: new SandboxExecutionPolicy(mode, Cwd)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task T2949RealNodeProgramCancelEndsActiveProgramAndClosesManagedProcess(bool explicitNullTimeout)
+    {
+        // 上游 runtime.spec.ts:168：取消在跑程序（默认死线或显式 null 死线）报 abort 并关闭受管进程。
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bindings = new[]
+        {
+            new PtcBindingNamespace(
+                "tools",
+                new Dictionary<string, PtcBindingFunction>(StringComparer.Ordinal)
+                {
+                    ["enter"] = _ => { entered.TrySetResult(); return Task.FromResult<JsonNode?>(null); },
+                }),
+        };
+        await using var runtime = Runtime();
+        var controller = new AbortController();
+        var request = new PtcRunRequest(
+            "void tools.enter({}); for (;;) {}",
+            bindings,
+            null,
+            null,
+            explicitNullTimeout ? Optional<double?>.Of(null) : default,
+            new SandboxExecutionPolicy(Dsh.Session.SandboxMode.DangerFullAccess, Cwd),
+            controller.Signal);
+        var active = runtime.RunAsync(runtime.Resolve(request));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.True(controller.Abort("stop"));
+
+        var result = await active.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(PtcFailureKind.Abort, result.Error?.Kind);
+        Assert.Equal("stop", result.Error?.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task T2950RealNodeProgramStartsFreshStateForEachCallInPerCallMode(bool explicitPerCall)
+    {
+        // 上游 execution-mode.spec.ts:5：默认或显式 per-call 配置下每次调用全新状态，
+        // 元数据为 function-body / danger-full-access，保留变量不跨调用。
+        var config = explicitPerCall
+            ? new PtcNodeConfig
+            {
+                ExecutionMode = PtcExecutionMode.PerCall,
+                MaxOutputBytes = 64 * 1024,
+                MaxMessageBytes = 1024 * 1024,
+                MaxPendingCalls = 8,
+                GraceMs = 500,
+                TimeoutMs = 15_000,
+                MaxTimeoutMs = 60_000,
+            }
+            : new PtcNodeConfig
+            {
+                MaxOutputBytes = 64 * 1024,
+                MaxMessageBytes = 1024 * 1024,
+                MaxPendingCalls = 8,
+                GraceMs = 500,
+                TimeoutMs = 15_000,
+                MaxTimeoutMs = 60_000,
+            };
+        await using var runtime = Runtime(config);
+        var stateOwner = new object();
+        var first = await runtime.RunAsync(runtime.Resolve(
+                ProgramRequest("globalThis.retained = 17; return retained;") with { StateOwner = stateOwner }))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(first.Error);
+        Assert.Equal(17, first.Value!.GetValue<int>());
+        var second = await runtime.RunAsync(runtime.Resolve(
+                ProgramRequest("return typeof retained;") with { StateOwner = stateOwner }))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Null(second.Error);
+        Assert.Equal("undefined", second.Value!.GetValue<string>());
+        Assert.Equal("function-body", runtime.ProgramFormat);
+        Assert.Equal(Dsh.Session.SandboxMode.DangerFullAccess, runtime.SandboxMode);
+        await runtime.ReleaseAsync(stateOwner);
+    }
+
     private static PtcRunRequest ProgramRequest(
         string program,
         IReadOnlyList<PtcBindingNamespace>? bindings = null,
