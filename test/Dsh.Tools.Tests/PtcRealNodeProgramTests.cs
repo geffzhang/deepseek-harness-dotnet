@@ -297,6 +297,60 @@ public sealed class PtcRealNodeProgramTests
         Assert.Equal("process", runtime.Isolation);
     }
 
+    [Fact]
+    public async Task T2943RealNodeProgramPreservesEmptyConsoleEntries()
+    {
+        await using var runtime = Runtime(new PtcNodeConfig
+        {
+            MaxOutputBytes = 100,
+            MaxMessageBytes = 1024 * 1024,
+            MaxPendingCalls = 8,
+            GraceMs = 500,
+            TimeoutMs = 15_000,
+            MaxTimeoutMs = 60_000,
+        });
+        var result = await RunAsync(runtime, Cwd,
+            "console.log(\"a\"); console.log(\"\"); console.log(\"b\")").WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Null(result.Error);
+        Assert.Equal(["a", "", "b"], result.Logs);
+    }
+
+    [Fact]
+    public async Task T2944RealNodeProgramBoundsNativeOutputOverflow()
+    {
+        await using var runtime = Runtime(new PtcNodeConfig
+        {
+            MaxOutputBytes = 100,
+            MaxMessageBytes = 1024 * 1024,
+            MaxPendingCalls = 8,
+            GraceMs = 500,
+            TimeoutMs = 15_000,
+            MaxTimeoutMs = 60_000,
+        });
+        var result = await RunAsync(runtime, Cwd,
+            "const fs=await import(\"node:fs\"); fs.writeSync(1,\"HEAD-\"+\"x\".repeat(100000));")
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+        Assert.Contains("HEAD-", string.Concat(result.Logs), StringComparison.Ordinal);
+        var bytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result.Logs)) +
+                    Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result.Error!.Message));
+        Assert.True(bytes <= 100, $"expected bounded diagnostics <= 100 bytes, got {bytes}");
+    }
+
+    [Theory]
+    [InlineData(SandboxMode.ReadOnly)]
+    [InlineData(SandboxMode.WorkspaceWrite)]
+    public async Task T2945RealNodeProgramRequiresOsConfinementBackendForRestrictedModes(SandboxMode mode)
+    {
+        // 上游 runtime.spec.ts:245/:260/:270 为 skipIf(!sandboxUsable)（:260 另跳过 win32）；
+        // 本仓未接 OS 沙箱后端时受限模式必须 fail-closed，不能静默以 danger-full-access 执行。
+        await using var runtime = Runtime();
+        await Assert.ThrowsAsync<SandboxUnavailableError>(async () =>
+            await RunAsync(runtime, Cwd, "return 1", policy: new SandboxExecutionPolicy(mode, Cwd)));
+    }
+
     private static PtcRunRequest ProgramRequest(
         string program,
         IReadOnlyList<PtcBindingNamespace>? bindings = null,
@@ -330,14 +384,15 @@ public sealed class PtcRealNodeProgramTests
         NodePtcRuntime runtime,
         string root,
         string program,
-        IReadOnlyList<PtcBindingNamespace>? bindings = null) =>
+        IReadOnlyList<PtcBindingNamespace>? bindings = null,
+        SandboxExecutionPolicy? policy = null) =>
         runtime.RunAsync(runtime.Resolve(new PtcRunRequest(
             program,
             bindings ?? [],
             null,
             null,
             default,
-            new SandboxExecutionPolicy(Dsh.Session.SandboxMode.DangerFullAccess, root))));
+            policy ?? new SandboxExecutionPolicy(Dsh.Session.SandboxMode.DangerFullAccess, root))));
 
     private sealed class FakeProcesses : IPtcPolicyProcesses
     {
