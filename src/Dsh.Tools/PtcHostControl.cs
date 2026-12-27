@@ -55,11 +55,16 @@ public sealed class PtcHostControl
     private readonly Func<PtcJsonValue, Task> _send;
     private readonly OutputLedger _ledger;
     private readonly List<string> _logs = [];
+    private readonly Lock _gate = new();
     private readonly List<PtcJsonValue> _sent = [];
     private long _nextId = 1;
     private int _pending;
     private int _pendingBytes;
     private bool _outputOverflow;
+    private PtcRunFailure? _terminalFailure;
+    private PtcJsonValue? _terminalValue;
+    private bool _terminalValuePresent;
+    private string? _overflowText;
 
     public PtcHostControl(PtcHostControlOptions options, Func<PtcJsonValue, Task> send)
     {
@@ -316,39 +321,68 @@ public sealed class PtcHostControl
     /// <summary>把一条文本纳入与 <c>log</c> 控制帧同一份外层输出账本（stdout/stderr 解码后走这里）。</summary>
     public void Admit(string text)
     {
-        if (_outputOverflow) return;
-        if (!_ledger.Admit(text, _logs))
+        // 原始 stdout/stderr 各自在独立泵线程上到达，log 帧在控制读线程上到达；
+        // 上游 JS 单线程事件循环天然串行，本仓必须用锁串行化同一份账本与日志表。
+        lock (_gate)
         {
-            _outputOverflow = true;
-            Finish(new PtcRunFailure(PtcFailureKind.OutputLimit,
-                $"outer output exceeded {_options.MaxOutputBytes} bytes"), null, false, overflowText: text);
+            if (_outputOverflow) return;
+            if (!_ledger.Admit(text, _logs))
+            {
+                _outputOverflow = true;
+                Finish(new PtcRunFailure(PtcFailureKind.OutputLimit,
+                    $"outer output exceeded {_options.MaxOutputBytes} bytes"), null, false, overflowText: text);
+            }
         }
     }
 
     private void ProtocolFailure(string message) =>
         Finish(new PtcRunFailure(PtcFailureKind.Protocol, message), null, false);
 
+    /// <summary>
+    /// 排空完成后的重定稿（上游 <c>index.ts:171-181</c>：<c>finish</c> 先 <c>await stop()</c> 再按最终
+    /// <c>logs</c> 与 <c>outputOverflow</c> 构造结论）。原始 stdout/stderr 在终止排空期间到达并进入
+    /// 输出账本后，由宿主在排空收口后调用本方法刷新 <see cref="Result"/>，不再次触发 <c>OnSettled</c>。
+    /// </summary>
+    public void RecalculateResult()
+    {
+        lock (_gate)
+        {
+            if (!Settled) return;
+            var limitLogs = _overflowText is null ? _logs : [.. _logs, _overflowText];
+            var finalized = _outputOverflow
+                ? _ledger.Limit(limitLogs)
+                : _terminalFailure is not null
+                    ? _ledger.Failure(_logs, _terminalFailure)
+                    : _ledger.Success(_logs, _terminalValuePresent && _terminalValue is not null ? ToJsonNode(_terminalValue) : null);
+            var keepValue = finalized.Error is null && finalized.HasValue && _terminalValue is not null;
+            Result = new PtcHostControlResult(
+                finalized.Error,
+                keepValue ? _terminalValue : null,
+                keepValue,
+                finalized.Logs,
+                _outputOverflow || finalized.Error?.Kind == PtcFailureKind.OutputLimit);
+        }
+    }
+
     private void Finish(PtcRunFailure? failure, PtcJsonValue? value, bool valuePresent, string? overflowText = null)
     {
-        if (Settled) return;
+        if (Settled)
+        {
+            // 排空期间到达的原始输出触发外层溢出：记下触发文本，由 RecalculateResult 重定为 output-limit。
+            if (overflowText is not null) _overflowText = overflowText;
+            return;
+        }
+
         Settled = true;
+        _terminalFailure = failure;
+        _terminalValue = value;
+        _terminalValuePresent = valuePresent;
+        _overflowText = overflowText;
 
         // 定稿统一走 OutputLedger：完成值塞不进剩余预算时降级成 output-limit，
         // 与上游 output.success / output.failure / output.limit 三支逐字同形。
         // 外层溢出时把触发溢出的那条文本一并送进 Limit，保留尽量多的前缀（上游 [...logs, text]）。
-        var limitLogs = overflowText is null ? _logs : [.. _logs, overflowText];
-        var finalized = _outputOverflow
-            ? _ledger.Limit(limitLogs)
-            : failure is null
-                ? _ledger.Success(_logs, valuePresent && value is not null ? ToJsonNode(value) : null)
-                : _ledger.Failure(_logs, failure);
-        var keepValue = finalized.Error is null && finalized.HasValue && value is not null;
-        Result = new PtcHostControlResult(
-            finalized.Error,
-            keepValue ? value : null,
-            keepValue,
-            finalized.Logs,
-            _outputOverflow || finalized.Error?.Kind == PtcFailureKind.OutputLimit);
+        RecalculateResult();
         _options.OnSettled?.Invoke();
     }
 

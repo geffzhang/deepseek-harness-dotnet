@@ -220,6 +220,31 @@ public sealed class PtcHostControlTests
         Assert.Equal(new PtcJsonNumber(42), ok.Entries["value"]);
     }
 
+    [Fact]
+    public void T2932SerializesConcurrentRawAdmissionsWithoutLosingLogs()
+    {
+        var control = NewControl(maxOutputBytes: 1_000_000);
+        using var barrier = new Barrier(2);
+        var threads = new Thread[2];
+        for (var t = 0; t < 2; t++)
+        {
+            var index = t;
+            threads[t] = new Thread(() =>
+            {
+                for (var i = 0; i < 2000; i++)
+                {
+                    barrier.SignalAndWait();
+                    control.Admit($"t{index}-{i}");
+                }
+            });
+            threads[t].Start();
+        }
+
+        foreach (var thread in threads) thread.Join();
+        Assert.Equal(4000, control.Logs.Count);
+        Assert.Equal(4000, control.Logs.Distinct(StringComparer.Ordinal).Count());
+    }
+
     private static PtcJsonObject Ready() => Obj(("type", new PtcJsonString("ready")));
 
     private static PtcJsonObject Call(long id, string arg = "arg") => Obj(

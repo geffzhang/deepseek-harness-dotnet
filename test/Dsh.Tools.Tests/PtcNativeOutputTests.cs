@@ -213,6 +213,54 @@ public sealed class PtcNativeOutputTests
         Assert.True(Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result.Logs)) <= 256);
     }
 
+    [Fact]
+    public async Task T2930HostExecutionRetainsNativeOutputArrivingDuringTerminationDrain()
+    {
+        var process = new DrainingProcess();
+        var run = PtcHostExecution.RunAsync(Options(), (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+
+        process.Transport.Push(Obj(("type", Str("done"))));
+        await WaitForAsync(() => process.Terminated);
+
+        process.EmitStdout(Encoding.UTF8.GetBytes("late-raw"));
+        process.Out.FinishEnd();
+        process.Err.FinishEnd();
+        process.CompleteDone();
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(result.Error);
+        Assert.Contains("late-raw", string.Concat(result.Logs));
+    }
+
+    [Fact]
+    public async Task T2931HostExecutionTurnsOverflowDuringTerminationDrainIntoOutputLimit()
+    {
+        var process = new DrainingProcess();
+        var run = PtcHostExecution.RunAsync(Options(maxOutputBytes: 64),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+
+        process.Transport.Push(Obj(("type", Str("done"))));
+        await WaitForAsync(() => process.Terminated);
+
+        process.EmitStdout(Encoding.UTF8.GetBytes("HEAD-" + new string('x', 200)));
+        process.Out.FinishEnd();
+        process.Err.FinishEnd();
+        process.CompleteDone();
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+        Assert.Contains("HEAD-", string.Concat(result.Logs));
+        var bytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result.Logs)) +
+                    Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result.Error!.Message));
+        Assert.True(bytes <= 64, $"expected bounded diagnostics <= 64 bytes, got {bytes}");
+    }
+
     private static PtcHostExecutionOptions Options(int maxOutputBytes = 1024) =>
         new(
             PtcLaunch.ValidateConfig(new PtcNodeConfig
@@ -285,6 +333,44 @@ public sealed class PtcNativeOutputTests
         public event Action? Close;
 
         public event Action<Exception>? Error;
+    }
+
+    /// <summary>终止时只置标记，等待测试在 done 定稿之后、排空窗口内再送原始输出与结束信号。</summary>
+    private sealed class DrainingProcess : IPtcHostProcess
+    {
+        private readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public FakeTransport Transport { get; } = new();
+
+        public IJsonChannelTransport Control => Transport;
+
+        public int? ExitCode => null;
+
+        public FakeRawOutputStream Out { get; } = new();
+
+        public FakeRawOutputStream Err { get; } = new();
+
+        public IManagedRawOutputStream? Stdout => Out;
+
+        public IManagedRawOutputStream? Stderr => Err;
+
+        public bool Terminated { get; private set; }
+
+        public Task Done => _done.Task;
+
+        public event Action<byte[]>? StdoutData;
+
+        public event Action<byte[]>? StderrData;
+
+        public void Terminate() => Terminated = true;
+
+        public Task WaitForExitAsync() => Task.CompletedTask;
+
+        public void CompleteDone() => _done.TrySetResult();
+
+        public void EmitStdout(byte[] chunk) => StdoutData?.Invoke(chunk);
+
+        public void EmitStderr(byte[] chunk) => StderrData?.Invoke(chunk);
     }
 
     private sealed class FakeTransport : IJsonChannelTransport

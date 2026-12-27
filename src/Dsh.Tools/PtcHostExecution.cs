@@ -195,8 +195,8 @@ public static class PtcHostExecution
         {
             if (settled) return;
             settled = true;
-            nativeOutput?.Dispose();
-            nativeOutput = null;
+            // 原始 stdout/stderr 监听保留到终止排空收口后再摘除：排空期间到达的字节仍进入输出账本，
+            // 由 CompleteAsync 的 RecalculateResult 纳入最终结果（上游 finish 先 await stop() 再定稿）。
             channel?.Close();
             _ = CompleteAsync(failure);
         }
@@ -218,6 +218,7 @@ public static class PtcHostExecution
                     $"managed process cleanup failed: {MessageOf(error)}");
             }
 
+            control?.RecalculateResult();
             var report = control?.Result;
             var reported = report?.OutputOverflow == true ? report.Failure : failure ?? report?.Failure;
             if (options.DenialSignatures is { Count: > 0 } signatures &&
@@ -245,6 +246,8 @@ public static class PtcHostExecution
                 outcome = new PtcRunResult([], Error: null);
             }
 
+            nativeOutput?.Dispose();
+            nativeOutput = null;
             completion.TrySetResult(outcome with { Sandbox = sandbox });
         }
 
