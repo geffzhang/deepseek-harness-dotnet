@@ -327,6 +327,118 @@ public sealed class PtcPersistentPolicyAdmissionTests
         }
     }
 
+    [Theory]
+    [InlineData(PtcExecutionMode.PerCall)]
+    [InlineData(PtcExecutionMode.PersistentInMemory)]
+    public async Task T2957RealPolicyChangeCancelsActiveExecutionInBothModes(PtcExecutionMode mode)
+    {
+        // 上游 persistent-sandbox.spec.ts:141：同步策略切换后取消在飞执行（per-call 与 persistent-in-memory）。
+        var (ctx, _, session, resolver) = await AdmissionContextAsync(new SessionId("s-active-" + mode));
+        try
+        {
+            var gate = new AdmissionGate { HonorAbortDuringCleanup = true };
+            var processes = new GatedProcesses(new PolicyProcesses(ctx), gate);
+            var runtime = GatedRuntime(ctx, mode, processes, gate);
+            try
+            {
+                var standing = new SandboxExecutionPolicy(SandboxMode.WorkspaceWrite, Cwd, session.Id);
+                var pending = runtime.RunAsync(runtime.Resolve(Request("await tools.ready({})", new object(), standing)));
+                await gate.Spawned.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                SandboxPolicyService.SetSandboxMode(session, SandboxMode.ReadOnly);
+                Assert.Equal(SandboxMode.ReadOnly, resolver.Resolve(new SandboxPolicyRequest(session)).Mode);
+                Assert.Equal(PtcFailureKind.Abort, (await pending.WaitAsync(TimeSpan.FromSeconds(5))).Error?.Kind);
+                Assert.Equal(1, gate.Executions);
+            }
+            finally
+            {
+                gate.CleanupGate.TrySetResult();
+                await DisposeRuntimeAsync(runtime);
+            }
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData(PtcExecutionMode.PerCall)]
+    [InlineData(PtcExecutionMode.PersistentInMemory)]
+    public async Task T2958RealPolicyChangeBeforeLaunchAbortsWithoutSpawning(PtcExecutionMode mode)
+    {
+        // 上游 persistent-host.spec.ts:97：进程启动前会话策略变更取消调用且不启动进程。
+        var (ctx, _, session, resolver) = await AdmissionContextAsync(new SessionId("s-before-launch-" + mode));
+        try
+        {
+            var gate = new AdmissionGate { WaitForBeforeSpawn = true };
+            var processes = new GatedProcesses(new PolicyProcesses(ctx), gate);
+            var runtime = GatedRuntime(ctx, mode, processes, gate);
+            try
+            {
+                var pending = runtime.RunAsync(runtime.Resolve(Request(
+                    "return 1", new object(), Policy(SandboxMode.DangerFullAccess, session.Id))));
+                SandboxPolicyService.SetSandboxMode(session, SandboxMode.ReadOnly);
+                gate.BeforeSpawn.SetResult();
+
+                Assert.Equal(SandboxMode.ReadOnly, resolver.Resolve(new SandboxPolicyRequest(session)).Mode);
+                Assert.Equal(PtcFailureKind.Abort, (await pending.WaitAsync(TimeSpan.FromSeconds(5))).Error?.Kind);
+                Assert.Equal(0, gate.Executions);
+            }
+            finally
+            {
+                gate.BeforeSpawn.TrySetResult();
+                gate.CleanupGate.TrySetResult();
+                await DisposeRuntimeAsync(runtime);
+            }
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData(PtcExecutionMode.PerCall)]
+    [InlineData(PtcExecutionMode.PersistentInMemory)]
+    public async Task T2959ApprovedWiderPolicySurvivesUnchangedStandingMode(PtcExecutionMode mode)
+    {
+        // 上游 persistent-host.spec.ts:123：常设模式不变时保留已批准的临时扩权调用。
+        var (ctx, _, session, resolver) = await AdmissionContextAsync(new SessionId("s-wider-" + mode));
+        try
+        {
+            SandboxPolicyService.SetSandboxMode(session, SandboxMode.ReadOnly);
+            var gate = new AdmissionGate { CompleteImmediately = true };
+            var processes = new GatedProcesses(new PolicyProcesses(ctx), gate);
+            var runtime = GatedRuntime(ctx, mode, processes, gate);
+            try
+            {
+                var pending = runtime.RunAsync(runtime.Resolve(Request(
+                    "return 1", new object(), Policy(SandboxMode.DangerFullAccess, session.Id))));
+                await gate.Spawned.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                SandboxPolicyService.SetSandboxMode(session, SandboxMode.ReadOnly);
+                gate.Proceed.SetResult();
+
+                var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Null(result.Error);
+                Assert.Equal(1, result.Value?.GetValue<int>());
+                Assert.Equal(1, gate.Executions);
+                Assert.False(gate.ReleaseEntered.Task.IsCompleted);
+                Assert.Equal(SandboxMode.ReadOnly, resolver.Resolve(new SandboxPolicyRequest(session)).Mode);
+            }
+            finally
+            {
+                gate.Proceed.TrySetResult();
+                await DisposeRuntimeAsync(runtime);
+            }
+        }
+        finally
+        {
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     private static async Task<(Context Ctx, SessionStore Store, Session Session, SandboxPolicyService Resolver)> AdmissionContextAsync(SessionId id)
     {
         var ctx = new Context();
@@ -523,10 +635,21 @@ public sealed class PtcPersistentPolicyAdmissionTests
 
         public TaskCompletionSource CleanupGate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        public TaskCompletionSource Proceed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool CompleteImmediately { get; init; }
+
+        public bool HonorAbortDuringCleanup { get; init; }
+
+        public bool WaitForBeforeSpawn { get; init; }
+
+        public TaskCompletionSource BeforeSpawn { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public int Executions => Volatile.Read(ref _executions);
 
         public async Task<PtcRunResult> EnterAsync(AbortSignal? signal)
         {
+            if (WaitForBeforeSpawn) await BeforeSpawn.Task.ConfigureAwait(false);
             if (signal?.Token.IsCancellationRequested == true)
             {
                 return new PtcRunResult([], Error: new PtcRunFailure(PtcFailureKind.Abort, "execution canceled"));
@@ -538,9 +661,26 @@ public sealed class PtcPersistentPolicyAdmissionTests
             }
 
             Spawned.TrySetResult();
+            if (CompleteImmediately)
+            {
+                await Proceed.Task.ConfigureAwait(false);
+                return signal?.Token.IsCancellationRequested == true
+                    ? new PtcRunResult([], Error: new PtcRunFailure(PtcFailureKind.Abort, "execution canceled"))
+                    : new PtcRunResult([], JsonValue.Create(1));
+            }
+
             try
             {
-                await CleanupGate.Task.ConfigureAwait(false);
+                if (HonorAbortDuringCleanup && signal is { } active)
+                {
+                    var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using var _ = active.Token.Register(() => canceled.TrySetResult());
+                    await Task.WhenAny(CleanupGate.Task, canceled.Task).ConfigureAwait(false);
+                }
+                else
+                {
+                    await CleanupGate.Task.ConfigureAwait(false);
+                }
             }
             catch (TaskCanceledException)
             {
