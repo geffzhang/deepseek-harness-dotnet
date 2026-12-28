@@ -66,13 +66,20 @@ RUNTIME_TIMEOUT_NOOP = """            (timeout <= 0))"""
 LAUNCH_BOUND = """        if (!IsSafeInteger(config.MaxOutputBytes) || config.MaxOutputBytes < 4)"""
 LAUNCH_BOUND_NOOP = """        if (!IsSafeInteger(config.MaxOutputBytes) || config.MaxOutputBytes < 0)"""
 
+# 按用户要求补登的历史偶发全名（非本变异同因项）：并入 expected 后作为可缺席项，
+# 不参与“必中”判定，避免无抖动轮因 missed 误判、有抖动轮因 extra 误判。
+FLAKY_C = {
+    "DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling",
+}
+FLAKY = FLAKY_C
+
 MUTATIONS = [
     ("M1153-A", PROD_CONTROL, IDLE_FRAME, IDLE_FRAME_NOOP,
      {NAMES[2900], "PtcPersistentKernelControlTests.T2825RejectsNonReadyFirstFrameAndIdleFrames",
       "PtcPersistentKernelControlTests.T2871IdleProtocolFailureWarnsRawMessageAndClosesOnce"}),
     ("M1153-B", PROD_HOST, HOST_PROTOCOL, HOST_PROTOCOL_NOOP, {NAMES[2899]}),
     ("M1153-C", PROD_CONTROL, CONTROL_PROTOCOL, CONTROL_PROTOCOL_NOOP,
-     {NAMES[2899], "PtcPersistentKernelControlTests.T2833ExitAndChannelFailureSettleActiveAndPreserveCleanupFailure"}),
+     {NAMES[2899], "PtcPersistentKernelControlTests.T2833ExitAndChannelFailureSettleActiveAndPreserveCleanupFailure"} | FLAKY_C),
     ("M1153-D", PROD_RUNTIME, RUNTIME_TIMEOUT, RUNTIME_TIMEOUT_NOOP,
      {NAMES[2901], "PtcPersistentRuntimeTests.T2823RunRequiresResolvedInputsAndRejectsInvalidTimeout"}),
     ("M1153-E", PROD_LAUNCH, LAUNCH_BOUND, LAUNCH_BOUND_NOOP,
@@ -189,11 +196,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

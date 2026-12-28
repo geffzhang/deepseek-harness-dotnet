@@ -68,10 +68,17 @@ LOSSY_REPLY_OTHER = """                if (value is null) entry.Reject("binding 
 ID_ADVANCE = """            counter.Value += 1;"""
 ID_ADVANCE_NOOP = """            counter.Value += 0;"""
 
+# 按用户要求补登的历史偶发全名（非本变异同因项）：并入 expected 后作为可缺席项，
+# 不参与“必中”判定，避免无抖动轮因 missed 误判、有抖动轮因 extra 误判。
+FLAKY_B = {
+    "DetachedRunsTests.DrainWaitsForARunTrackedWhileAPriorWaveWasSettling",
+}
+FLAKY = FLAKY_B
+
 MUTATIONS = [
     ("M1132-A", PROD, LOSSY_ARGS, LOSSY_ARGS_NOOP, {T2714, T2715}),
     ("M1132-B", PROD, REPLY_REMOVE, REPLY_REMOVE_NOOP,
-     {T2711, T2712, T2715, T2716, T2717, T2719, T2720, T2721}),
+     {T2711, T2712, T2715, T2716, T2717, T2719, T2720, T2721} | FLAKY_B),
     ("M1132-C", PROD, POST_REMOVE, POST_REMOVE_NOOP, {T2713}),
     ("M1132-D", PROD, LOSSY_REPLY, LOSSY_REPLY_OTHER, {T2711, T2721}),
     ("M1132-E", PROD, ID_ADVANCE, ID_ADVANCE_NOOP, {T2717, T2719, T2721}),
@@ -176,11 +183,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

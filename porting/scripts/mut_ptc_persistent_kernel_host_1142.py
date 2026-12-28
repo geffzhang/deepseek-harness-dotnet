@@ -65,30 +65,56 @@ EXIT_CODE = """            control.Exit(process.ExitCode);"""
 EXIT_CODE_NOOP = """            control.Exit(null);"""
 
 # D：停机收口不再注销策略失效登记。
-UNREGISTER = """            _cleanupPending = false;
-            var unregister = _unregister;
-            _unregister = null;
-            unregister?.Invoke();
-            return drained;"""
-UNREGISTER_NOOP = """            _cleanupPending = false;
-            _ = _unregister;
-            _unregister = null;
-            return drained;"""
+UNREGISTER = """        _cleanupPending = false;
+        var unregister = _unregister;
+        _unregister = null;
+        unregister?.Invoke();
+        // 上游 stop() 的排空告警：进程已退出但原始输出流未干净结束时仍完成清理，仅告警。"""
+UNREGISTER_NOOP = """        _cleanupPending = false;
+        _ = _unregister;
+        _unregister = null;
+        // 上游 stop() 的排空告警：进程已退出但原始输出流未干净结束时仍完成清理，仅告警。"""
 
 # E：启动期沙箱不可用退化为普通 worker-exit。
 START_KIND = """            var kind = error is SandboxUnavailableError ||
                        spec?.ConfinementRunner is { Length: > 0 } runner &&
-                       SandboxDiagnostics.IsRunnerSpawnFailure(error, runner, cwd)
+                       SandboxDiagnostics.IsRunnerSpawnFailure(spawnError, runner, cwd)
                 ? PtcFailureKind.SandboxUnavailable
                 : PtcFailureKind.WorkerExit;"""
 START_KIND_NOOP = """            var kind = PtcFailureKind.WorkerExit;"""
 
+# 按用户要求补登的历史偶发全名（非本变异同因项）：并入 expected 后作为可缺席项，
+# 不参与“必中”判定，避免无抖动轮因 missed 误判、有抖动轮因 extra 误判。
+FLAKY_A = {
+    "BrowserTerminalTests.KeepsExitFactsAndScreenUntilExplicitCleanupAndNeverStartsAReplacementProcess",
+}
+FLAKY = FLAKY_A
+
+# §1147/§1152 后新增判据对同因逻辑格的同因 collateral，按现码实测定稿。
+A_COLLATERAL = {
+    "PtcPersistentKernelHostTests.T2880ClassifiesConfinedSpawnFailureWithRunnerEvidence",
+    "PtcPersistentKernelHostTests.T2881ReportsSandboxRunnerRefusalBeforeReplReady",
+    "PtcPersistentKernelHostTests.T2882MarksDeniedWhenDenialSignatureMatchesNonSandboxUnavailableFailure",
+}
+B_COLLATERAL = {
+    "PtcRealNodePersistentTests.T2912RealNodeCapturesInheritedChildStreamsWithoutLosingRetainedVariables",
+}
+C_COLLATERAL = {
+    "PtcPersistentKernelHostTests.T2873IdleCrashWarnsBoundedStderrTailAndReleasesOwner",
+    "PtcPersistentKernelHostTests.T2888ReportsStreamErrorsAndProcessFailuresWithoutRetainingState",
+    "PtcRealNodePersistentTests.T2913RealNodeReportsDirectExitStatusAndStderrAfterDrainingRawOutput",
+}
+E_COLLATERAL = {
+    "PtcPersistentKernelHostTests.T2880ClassifiesConfinedSpawnFailureWithRunnerEvidence",
+    "PtcRealNodePersistentTests.T2896RealNodeProviderConsumesSandboxPolicyAndRejectsUnconfinedRestrictedMode",
+}
+
 MUTATIONS = [
-    ("M1142-A", PROD, ENFORCEMENT, ENFORCEMENT_NOOP, {T2836}),
-    ("M1142-B", PROD, NATIVE_ADMIT, NATIVE_ADMIT_NOOP, {T2840}),
-    ("M1142-C", PROD, EXIT_CODE, EXIT_CODE_NOOP, {T2839}),
+    ("M1142-A", PROD, ENFORCEMENT, ENFORCEMENT_NOOP, {T2836} | A_COLLATERAL | FLAKY_A),
+    ("M1142-B", PROD, NATIVE_ADMIT, NATIVE_ADMIT_NOOP, {T2840} | B_COLLATERAL),
+    ("M1142-C", PROD, EXIT_CODE, EXIT_CODE_NOOP, {T2839} | C_COLLATERAL),
     ("M1142-D", PROD, UNREGISTER, UNREGISTER_NOOP, {T2845}),
-    ("M1142-E", PROD, START_KIND, START_KIND_NOOP, {T2846}),
+    ("M1142-E", PROD, START_KIND, START_KIND_NOOP, {T2846} | E_COLLATERAL),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -190,11 +216,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

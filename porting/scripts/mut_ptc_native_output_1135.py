@@ -74,12 +74,19 @@ DETACH_DATA = """        _process.StdoutData -= _onStdoutData;
 DETACH_DATA_NOOP = """        _ = _onStdoutData;
         _ = _onStderrData;"""
 
+# 按用户要求补登的历史偶发全名（非本变异同因项）：并入 expected 后作为可缺席项，
+# 不参与“必中”判定，避免无抖动轮因 missed 误判、有抖动轮因 extra 误判。
+FLAKY_E = {
+    "BrowserTerminalTests.KeepsExitFactsAndScreenUntilExplicitCleanupAndNeverStartsAReplacementProcess",
+}
+FLAKY = FLAKY_E
+
 MUTATIONS = [
     ("M1135-A", PROD, END_FLUSH, END_FLUSH_NOOP, {T2757, T2758, T2764}),
     ("M1135-B", PROD, STREAM_FALSE, STREAM_TRUE, {T2757, T2758, T2759}),
     ("M1135-C", PROD, STDERR_TAIL, STDERR_TAIL_FULL, {T2760}),
     ("M1135-D", PROD, STDOUT_ERROR, STDOUT_ERROR_NOOP, {T2761, T2765}),
-    ("M1135-E", PROD, DETACH_DATA, DETACH_DATA_NOOP, {T2763}),
+    ("M1135-E", PROD, DETACH_DATA, DETACH_DATA_NOOP, {T2763} | FLAKY_E),
 ]
 
 FAIL_RE = re.compile(r"^\s+([Dsh][A-Za-z0-9_.]+)(?:\([^)]*\))? \[FAIL\]", re.M)
@@ -181,11 +188,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1

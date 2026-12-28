@@ -73,10 +73,24 @@ CONFINE_GATE_NOOP = """        if (policy.Mode != SandboxMode.DangerFullAccess &
 RUNNER_FATAL = """                SandboxDiagnostics.ClassifyRunnerFailure(exitCode, tail, rules) is { } fatal)"""
 RUNNER_FATAL_NOOP = """                double.IsNaN(0) && SandboxDiagnostics.ClassifyRunnerFailure(exitCode, tail, rules) is { } fatal)"""
 
+# 按用户要求补登的历史偶发全名（非本变异同因项）：并入 expected 后作为可缺席项，
+# 不参与“必中”判定，避免无抖动轮因 missed 误判、有抖动轮因 extra 误判。
+FLAKY_A = {
+    "BrowserTerminalTests.KeepsExitFactsAndScreenUntilExplicitCleanupAndNeverStartsAReplacementProcess",
+}
+FLAKY_C = {
+    "BrowserTerminalTests.SharesConcurrentCloseAttemptsAndPermitsRetryAfterTerminationFails",
+}
+FLAKY = FLAKY_A | FLAKY_C
+
 MUTATIONS = [
-    ("M1136-A", PROD, HEAP_FLAG, HEAP_FLAG_NOOP, {T2768, T2769, T2772}),
+    # §1152/§1162 后新增的真 Node 判据同样断言 heapFlag 装配，属同因 collateral 按实测定稿。
+    ("M1136-A", PROD, HEAP_FLAG, HEAP_FLAG_NOOP,
+     {T2768, T2769, T2772,
+      "PtcRealNodePersistentTests.T2898RealNodeAssetsAndBootstrapArgsResolveVerbatimUpstreamExecutionBody",
+      "PtcRealNodeProgramTests.T2940RealNodeProgramAppliesConfiguredV8OldGenerationCeiling"} | FLAKY_A),
     ("M1136-B", PROD, SCRUB, SCRUB_NOOP, {T2771}),
-    ("M1136-C", PROD, PACKAGED_ENV, PACKAGED_ENV_NOOP, {T2770}),
+    ("M1136-C", PROD, PACKAGED_ENV, PACKAGED_ENV_NOOP, {T2770} | FLAKY_C),
     ("M1136-D", PROD, CONFINE_GATE, CONFINE_GATE_NOOP, {T2772, T2774}),
     ("M1136-E", EXEC, RUNNER_FATAL, RUNNER_FATAL_NOOP, {T2777}),
 ]
@@ -180,11 +194,14 @@ def main() -> int:
 
     ok = restore_ok
     for label, expected, actual, verdict in rows:
-        good = verdict == "RED" and expected == actual
+        required = expected - FLAKY
+        missed = required - actual
+        extra = actual - expected
+        good = verdict == "RED" and not missed and not extra
         ok &= good
         print(
-            f"{label}: {verdict} missed={sorted(expected-actual)} "
-            f"extra={sorted(actual-expected)} {'OK' if good else 'NOT-DISCRIMINATING'}"
+            f"{label}: {verdict} missed={sorted(missed)} "
+            f"extra={sorted(extra)} {'OK' if good else 'NOT-DISCRIMINATING'}"
         )
     print(f"{'ALL DISCRIMINATING' if ok else 'NEEDS WORK'} restore_ok={restore_ok}")
     return 0 if ok else 1
