@@ -135,6 +135,119 @@ public sealed class PtcProcessTerminationTests
         Assert.Equal(1, handle.TerminateCount);
     }
 
+    [Theory]
+    [InlineData("end", true)]
+    [InlineData("close", false)]
+    [InlineData("error", false)]
+    [InlineData("grace", false)]
+    public async Task T2985CancelsGraceTimerOnDrainSettlement(string outcome, bool expected)
+    {
+        // 上游 output-stream.ts:24 drainOutput 的 clearTimeout(timer)：每条流的结算都取消 grace 计时器。
+        var stream = new FakeStream();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken? seenToken = null;
+        TimeSpan observed = default;
+        var pending = PtcProcessTermination.DrainOutputAsync(stream, TimeSpan.FromMilliseconds(123),
+            cancelableDelay: (span, token) =>
+            {
+                seenToken = token;
+                observed = span;
+                return gate.Task;
+            });
+        Assert.False(pending.IsCompleted);
+        Assert.NotNull(seenToken);
+        Assert.False(seenToken!.Value.IsCancellationRequested);
+
+        switch (outcome)
+        {
+            case "end": stream.EmitEnd(); break;
+            case "close": stream.EmitClose(); break;
+            case "error": stream.EmitError(new IOException("pipe failed")); break;
+            case "grace": gate.SetResult(); break;
+        }
+
+        Assert.Equal(expected, await pending.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(seenToken.Value.IsCancellationRequested);
+        Assert.Equal(TimeSpan.FromMilliseconds(123), observed);
+        Assert.Equal(0, stream.ListenerCount);
+    }
+
+    [Fact]
+    public async Task T2986GivesEachOutputStreamAnIndependentCancelableGraceTimer()
+    {
+        var stdout = new FakeStream();
+        var stderr = new FakeStream();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tokens = new List<CancellationToken>();
+        var gates = new List<TaskCompletionSource>();
+        var handle = new FakeHandle(stdout, stderr, done.Task, exit.Task);
+
+        var pending = PtcProcessTermination.TerminateProcessAsync(handle, TimeSpan.FromSeconds(5),
+            cancelableDelay: (_, token) =>
+            {
+                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                tokens.Add(token);
+                gates.Add(gate);
+                return gate.Task;
+            });
+        Assert.Equal(1, handle.TerminateCount);
+        done.SetResult();
+        exit.SetResult();
+        for (var i = 0; i < 100 && tokens.Count < 2; i++) await Task.Delay(5);
+        Assert.Equal(2, tokens.Count);
+        Assert.NotEqual(tokens[0], tokens[1]);
+        Assert.False(tokens[0].IsCancellationRequested);
+        Assert.False(tokens[1].IsCancellationRequested);
+
+        stdout.EmitEnd();
+        stderr.EmitClose();
+        Assert.False(await pending.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(tokens[0].IsCancellationRequested);
+        Assert.True(tokens[1].IsCancellationRequested);
+        Assert.Equal(0, stdout.ListenerCount);
+        Assert.Equal(0, stderr.ListenerCount);
+        foreach (var gate in gates) gate.SetResult();
+    }
+
+    [Fact]
+    public async Task T2987DoesNotCreateGraceTimerForAbsentEndedOrDestroyedStreams()
+    {
+        var calls = 0;
+        Func<TimeSpan, CancellationToken, Task> clock = (_, _) =>
+        {
+            calls++;
+            return Task.CompletedTask;
+        };
+        Assert.True(await PtcProcessTermination.DrainOutputAsync(null, TimeSpan.FromSeconds(5), cancelableDelay: clock));
+        var ended = new FakeStream();
+        ended.EmitEnd();
+        Assert.True(await PtcProcessTermination.DrainOutputAsync(ended, TimeSpan.FromSeconds(5), cancelableDelay: clock));
+        var destroyed = new FakeStream();
+        destroyed.Destroy();
+        Assert.False(await PtcProcessTermination.DrainOutputAsync(destroyed, TimeSpan.FromSeconds(5), cancelableDelay: clock));
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task T2988IgnoresLateTimerCompletionAfterDrainSettled()
+    {
+        var stream = new FakeStream();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken? seenToken = null;
+        var pending = PtcProcessTermination.DrainOutputAsync(stream, TimeSpan.FromSeconds(5),
+            cancelableDelay: (_, token) =>
+            {
+                seenToken = token;
+                return gate.Task;
+            });
+        stream.EmitEnd();
+        Assert.True(await pending.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(seenToken!.Value.IsCancellationRequested);
+        gate.SetResult();
+        Assert.True(await pending);
+    }
+
     private sealed class FakeHandle(
         IManagedRawOutputStream? stdout,
         IManagedRawOutputStream? stderr,
@@ -163,6 +276,10 @@ public sealed class PtcProcessTerminationTests
         public int ResumeCount { get; private set; }
 
         public int DestroyCount { get; private set; }
+
+        public int ListenerCount => (End?.GetInvocationList().Length ?? 0)
+            + (Close?.GetInvocationList().Length ?? 0)
+            + (Error?.GetInvocationList().Length ?? 0);
 
         public event Action? End;
 
