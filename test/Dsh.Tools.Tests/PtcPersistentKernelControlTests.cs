@@ -401,6 +401,60 @@ public sealed class PtcPersistentKernelControlTests
         Assert.Empty(warnings);
     }
 
+    [Theory]
+    [InlineData("success", true, null)]
+    [InlineData("exception", false, "denied")]
+    [InlineData("non-error", false, "denied")]
+    [InlineData("unavailable", false, "unavailable")]
+    [InlineData("lossy", false, "lossless")]
+    public async Task T2979ReturnsCurrentBindingSuccessesExceptionsAndUnavailableBindings(
+        string kind, bool expectedOk, string? expectedMessage)
+    {
+        // 上游 persistent-host.spec.ts:249：回执 ok 与程序可见完成值一致，异常/不可用/有损解析不返回替代值。
+        var f = new Fixture();
+        f.Ready();
+        Func<PtcJsonValue, Task<PtcJsonValue?>> fn = kind switch
+        {
+            "success" => _ => Task.FromResult<PtcJsonValue?>(new PtcJsonNumber(42)),
+            "exception" => _ => throw new InvalidOperationException("denied"),
+            "non-error" => _ => Task.FromException<PtcJsonValue?>(new Exception("denied")),
+            "lossy" => _ => Task.FromResult<PtcJsonValue?>(new PtcJsonUndefined()),
+            _ => _ => Task.FromResult<PtcJsonValue?>(new PtcJsonNull()),
+        };
+        var map = new Dictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>>(StringComparer.Ordinal)
+        {
+            ["tools"] = new Dictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>(StringComparer.Ordinal)
+            {
+                ["test"] = fn,
+            },
+        };
+        var run = f.Control.BeginAsync(f.Spec("1", owner: new object(), bindings: f.Bindings), "1", map);
+        f.Control.HandleFrame(kind == "unavailable"
+            ? f.Call(1, "ping", global: "missing", name: "test")
+            : f.Call(1, "ping"), 128);
+
+        var reply = Assert.IsType<PtcJsonObject>(
+            f.Sent.Skip(1).First(frame => Str(frame, "type") == "reply" && Num(frame, "id") == 1));
+        Assert.Equal(expectedOk, ((PtcJsonBool)reply.Entries["ok"]).Value);
+        if (expectedMessage is not null)
+        {
+            Assert.Contains(expectedMessage, Str(reply, "message"));
+        }
+
+        if (kind == "success")
+        {
+            var wire = Assert.IsType<PtcJsonArray>(reply.Entries["value"]);
+            Assert.Equal(42, Assert.IsType<PtcJsonNumber>(PtcJsonWireCodec.DecodeTokens(wire.Items)).Value);
+        }
+
+        f.Control.HandleFrame(f.Frame(1, f.Obj(
+            ("type", f.Str("done")),
+            ("value", f.Wire(new PtcJsonBool(expectedOk))))), 32);
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(result.Error);
+        Assert.Equal(expectedOk, result.Value?.GetValue<bool>());
+    }
+
     [Fact]
     public async Task T2976ReportsFailedManagedCleanupWithinOutputBudget()
     {
