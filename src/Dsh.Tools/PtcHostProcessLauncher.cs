@@ -50,6 +50,13 @@ public sealed class PtcHostProcessLauncher(PtcHostRuntimeOptions host) : IPtcPro
     {
         ArgumentNullException.ThrowIfNull(options);
         var token = options.Signal?.Token ?? CancellationToken.None;
+        // 上游 index.ts:195 的 abort 前门：已中止的运行不得开始可执行解析或沙箱 wrap。
+        if (token.IsCancellationRequested)
+        {
+            return new PtcRunResult([], Error: new PtcRunFailure(
+                PtcFailureKind.Abort, PtcHostExecution.MessageOf(options.Signal?.Reason)));
+        }
+
         PtcOsProcess? launched = null;
         try
         {

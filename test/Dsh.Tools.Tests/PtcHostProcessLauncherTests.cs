@@ -213,6 +213,77 @@ public sealed class PtcHostProcessLauncherTests
         Assert.Equal(1, processes.Unregistered);
     }
 
+    [Fact]
+    public async Task T2960AlreadyAbortedRunSkipsExecutableLookupAndSpawn()
+    {
+        // 上游 host-failures.spec.ts:199：已中止调用不开始可执行解析，也不派生进程。
+        var controller = new AbortController();
+        controller.Abort("already stopped");
+        var lookups = 0;
+        var processes = new RecordingProcesses();
+        var runtime = Host(processes: processes, resolveExecutable: (_, _) =>
+        {
+            Interlocked.Increment(ref lookups);
+            return Task.FromResult(Child);
+        });
+        await using var _ = runtime;
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("return 1", signal: controller.Signal)))
+            .WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(PtcFailureKind.Abort, result.Error?.Kind);
+        Assert.Equal("already stopped", result.Error?.Message);
+        Assert.Equal(0, lookups);
+        Assert.Equal(1, processes.Registrations);
+        Assert.Equal(1, processes.Unregistered);
+    }
+
+    [Fact]
+    public async Task T2962CancellationRacingExecutableLookupCompletionDoesNotSpawn()
+    {
+        // 上游 host-failures.spec.ts:232：解析完成与取消竞态时不得启动子进程。
+        var controller = new AbortController();
+        var lookups = 0;
+        var runtime = Host(resolveExecutable: async (_, _) =>
+        {
+            Interlocked.Increment(ref lookups);
+            await Task.Yield();
+            controller.Abort("lookup canceled");
+            return Child;
+        });
+        await using var _ = runtime;
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("return 1", signal: controller.Signal)))
+            .WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(PtcFailureKind.Abort, result.Error?.Kind);
+        Assert.Equal("lookup canceled", result.Error?.Message);
+        Assert.Equal(1, lookups);
+    }
+
+    [Fact]
+    public async Task T2963CancellationDuringConfinementResolvesWithoutSpawning()
+    {
+        // 上游 host-failures.spec.ts:243：沙箱 wrap 在取消后才返回，同样不启动子进程。
+        var controller = new AbortController();
+        var confines = 0;
+        var runtime = Host(confine: (argv, _, _) =>
+        {
+            Interlocked.Increment(ref confines);
+            controller.Abort("confinement cancelled");
+            return Task.FromResult(new PtcConfinedArgv(argv, SandboxEnforcement.Partial, [], []));
+        });
+        await using var _ = runtime;
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request(
+            "return 1", policy: Policy(SandboxMode.ReadOnly), signal: controller.Signal)))
+            .WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(PtcFailureKind.Abort, result.Error?.Kind);
+        Assert.Equal("confinement cancelled", result.Error?.Message);
+        Assert.Equal(1, confines);
+    }
+
     private static NodePtcRuntime Host(
         IPtcPolicyProcesses? processes = null,
         Func<string, CancellationToken, Task<string>>? resolveExecutable = null,

@@ -332,15 +332,58 @@ public sealed class PtcHostExecutionTests
         Assert.Equal(42, result.Value!.GetValue<int>());
     }
 
+    [Fact]
+    public async Task T2961NullDeadlineOutlivesNumericCeilingUntilCallerAborts()
+    {
+        var controller = new AbortController();
+        var delays = 0;
+        var waitExits = 0;
+        var process = new FakeHostProcess(waitForExit: () =>
+        {
+            Interlocked.Increment(ref waitExits);
+            return Task.CompletedTask;
+        });
+
+        // 上游 host-failures.spec.ts:206：部署上限 20/40ms，显式 null 死线不注册 wall timer。
+        var run = PtcHostExecution.RunAsync(
+            Options(signal: controller.Signal, timeoutMs: null, deploymentTimeoutMs: 20, deploymentMaxTimeoutMs: 40),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            delay: span =>
+            {
+                Interlocked.Increment(ref delays);
+                // 死线计时永不到点；grace 排空仍按真实时间，避免挂住清理。
+                return span.TotalMilliseconds < 25 ? new TaskCompletionSource().Task : Task.Delay(span);
+            },
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        await Task.Delay(60);
+
+        Assert.False(run.IsCompleted);
+        Assert.Equal(0, delays);
+        Assert.False(process.TerminationStarted);
+
+        Assert.True(controller.Abort("stop unlimited run"));
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.Abort, result.Error?.Kind);
+        Assert.Equal("stop unlimited run", result.Error?.Message);
+        Assert.Equal(1, process.TerminateCalls);
+        Assert.Equal(1, waitExits);
+    }
+
     private static PtcHostExecutionOptions Options(
         AbortSignal? signal = null,
         double? timeoutMs = null,
         int maxOutputBytes = 1024,
         IReadOnlyList<string>? denialSignatures = null,
-        IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>>? bindings = null) =>
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>>? bindings = null,
+        double deploymentTimeoutMs = 120_000,
+        double deploymentMaxTimeoutMs = 600_000) =>
         new(
             PtcLaunch.ValidateConfig(new PtcNodeConfig
             {
+                TimeoutMs = deploymentTimeoutMs,
+                MaxTimeoutMs = deploymentMaxTimeoutMs,
                 MaxOutputBytes = maxOutputBytes,
                 MaxMessageBytes = 1024 * 1024,
                 GraceMs = 50,
@@ -475,6 +518,8 @@ public sealed class PtcHostExecutionTests
 
         public bool TerminationStarted { get; private set; }
 
+        public int TerminateCalls { get; private set; }
+
         public Task Done => _done.Task;
 
         public event Action<byte[]>? StdoutData;
@@ -483,6 +528,7 @@ public sealed class PtcHostExecutionTests
 
         public void Terminate()
         {
+            TerminateCalls++;
             Terminated = true;
             TerminationStarted = true;
             if (_cleanDrain)
