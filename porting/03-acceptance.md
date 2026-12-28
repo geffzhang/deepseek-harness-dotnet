@@ -13594,3 +13594,43 @@ C313 原 `gap` 的判据是「`PtcRunRequest.SandboxPolicy` 没有真实的 prov
 - **变异**：新增 `mut_ptc_percall_denial_guard_1180.py`（M1180-A 去掉 SandboxUnavailable 守卫 / M1180-B Denied 固定 true / M1180-C Denied 固定 false / M1180-D runner fatal 误分类为 WorkerExit / M1180-E sandbox 结论丢失 Enforcement），5/5 精确判别（RESTORE tools build=0 run=0 baseline_ok=True，`Total: 1632,`；B/C/D/E 同因 collateral 按实测定稿，真子进程抖动入 FLAKY）。
 - **门禁**：脚本 `E:/workspace/run_gates_1180.sh`（并行版）输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` clean+build 0 警告 0 错误（00:02:15.36）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，00:00:12.22）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   113，已跳过:     0，总计:   113，持续时间: 4 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    41，已跳过:     0，总计:    41，持续时间: 2 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总），首轮并行全绿，定稿 74 个有汇总工程通过 11576／跳过 14／失败 1（总 11591，较 §1179 同口径定稿通过 11573／跳过 14／失败 1 总 11588 +3，等于本刀新判据 3 个 test case；无抖动行需替换）；唯一失败仍为 `Dsh.Fs.Sandbox.Tests` 的 `ContainmentTests.T2313WritableRootsExistOnlyInWorkspaceWriteMode`（本机 Windows/Git Bash 下 `/tmp` 作为可写根存在，属预存环境项）；关键工程 `Dsh.Tools.Tests` 已通过! - 失败:     0，通过:  1631，已跳过:     1，总计:  1632，持续时间: 28 s - Dsh.Tools.Tests.dll (net11.0)、`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   113，已跳过:     0，总计:   113，持续时间: 4 s - Dsh.Desktop.Host.Tests.dll (net11.0)、`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    41，已跳过:     0，总计:    41，持续时间: 2 s - Dsh.Desktop.Tests.dll (net11.0)；门禁总耗时约 11m38s（非阻断网络探针拦截提示，无失败判据）。
 - **边界**：本刀按上游 `index.ts:276-280` 与 `persistent.ts:76` 修复 per-call `SandboxUnavailable` 与程序拒绝混淆，统一两执行模式的 `Denied` 归因守卫，并验证 5 处守卫/分类/字段透传的必要性。`runtime.spec.ts:51`/`:68` 及三项 `skipIf(!sandboxUsable)` 沙箱实机判据仍受当前 Windows 宿主形态差或未接 OS 沙箱后端限制；C313 维持 `accepted`，复核追加 C313 行，不新增差异号。
+
+## §1181 产品面完成度修订估算（N037 与 9 个 gap 补一版）（2026-12-29）
+
+在 §1102 产品面估算与后续 U／其余产品能力重算基础上，按同一口径（`porting/scripts/count-scale.py` 生产源码：`.ts`/`.tsx`，排除 `*.test/spec/e2e.ts` 与 `node_modules`、`dist`、`build`、`target`、`.git`、`obj`、`bin`、`snapshots`、`website`、`.pnpm`；上游锁定 `687f282e8625c6b8d11ff58211a90524be2e4317`）对 `differences.jsonl` 中全部 9 个 `gap` 条目（C020、C047、C059、C067、C198、C224、C324、C357、N037）补一版覆盖估算。分母为上游整子模块等价行数，分子为按范围／行为等价折算的上游行数估值，不是已验收 C# 代码行数，也不是按测试条数折算；§1102 历史表保持原样不覆盖。
+
+### 9 个 gap 逐条覆盖估算
+
+| gap | 性质 | 上游对应范围（分母） | 等价已覆盖 | 覆盖 | 依据与未闭合点 |
+|---|---|---:|---:|---:|---|
+| C020 HMR | 真实不可移植 | `vendor/hmr` 463 + `packages/boot/hmr` 1,735 + `packages/client/hmr` 348 = **2,546** | 127–255 | **5–10%** | 仅配置热重载（`watch-config.ts` 109 行）与插件重建；模块级 HMR 因 CLR 默认 ALC 不可卸载而 0% |
+| C047 `!!js` 求值 | 真实不可移植 | `vendor/loader/src/config/utils.ts` **32** | 0 | **0%** | `JsExpression` 只作惰性标量载体，不求值；AOT 禁运行期编译 |
+| C059 插值钩子 | 真实不可移植（依赖 C047） | `vendor/include/src` 343 + `config/utils.ts` 32 = **375**（与上条/下条分母重叠，不累加） | 0 | **0%** | 求值与「树载体保持字面」分支绑定消失；`LoaderTests` 只覆盖后半边 |
+| C067 `.js/.mjs` 配置 | 真实不可移植 | `vendor/include/src` **343** | 257–292 | **75–85%**（能力本身 0%） | `.json/.yaml/.yml` 三格已收口；动态 `import()` 配置与 AOT 冲突 |
+| C198 `#` 包内导入 | 判据已收口、形状差仍在 | `vendor/loader` **1,083**（B0） | 975–1,029 | **90–95%** | 3 条真入口判据＋8 条变异；`#alias` 不解析为路径，只「没有意见」以避免误杀 |
+| C224 `SchemaMeta` | 判据已收口、形状差仍在 | `config-schema/projector.ts` **455**（B4） | 341–387 | **75–85%** | `DefaultPresent` 已补；本地化 description／badges／role 第二参数三处退化 |
+| C324 flight 异常 | 判据已收口、形状差仍在 | `packages/core/tools/src/ptc.ts` **792**（B3） | 752–774 | **95–98%** | §313 三条日志判据＋8 变异；差在「谁报告」（注册表日志 vs unhandledRejection） |
+| C357 aborted 到达路径 | 判据已收口、形状差仍在 | `packages/llm/llm/src` 4,088 + `core/agent-loop/src` 2,478 = **6,566**（B1/B3） | 6,238–6,435 | **95–98%** | §316 三条真入口判据＋8 变异；适配器边界「抛 vs 收敛成 chunk」 |
+| N037 外部 provider lifecycle | 部分实现、契约未闭合 | `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-settings-subagent` 1,250 = **16,304**（另 `packages/host` 4,488 的装配面未计） | 5,860–7,830 | **36–48%** | 见下方拆分；98 条判据已落，外部执行后端／设置 UI／Host 设置装配未闭合 |
+
+### N037 拆分（本仓 subagent 源码 6,489 行 / 31 文件、判据 98 条）
+
+- `packages/subagent/subagent` 5,392：catalog、activation、lifecycle、messaging、projection、结构化输出、§1044 发布瞬间重检 → **75–85%**（4,044–4,583）。
+- `tool-subagent` 1,323 + `tool-subagent-control` 326：委派工具、路由合并、模型／推理强度、显式安装与热插拔 → **70–85%**（1,154–1,402）。
+- 四个外部后端 `subagent-acp` 1,114 + `subagent-claude-code` 1,208 + `subagent-codex` 1,931 + `subagent-dsh-sdk` 811 = 5,064：本仓只承载生命周期契约，不提供执行后端 → **10–25%**（506–1,266）。
+- `subagent-fork-in-process` 83 + `subagent-spawn-in-process` 112 = 195 → **80–90%**（156–176）。
+- 核心小计 **5,860–7,430 / 12,300 = 48–60%**；UI 侧 4,004 行在 Avalonia 等价口径下未提供 preset 创建／热切换与设置 UI → **0–10%**（0–400）；`packages/host` 的 Host 设置装配明确未移植 → **0%**。
+
+### 对总区间的影响
+
+9 个 gap 中只有 C020 与 N037 落在「其余产品能力 + U」分母内，合计其余产品能力 +5,987–7,685 行、U +20–460 行；其余 7 个（C047、C059、C067、C198、C224、C324、C357）落在已标 100% 的 B0–B4 内，本版沿用 §1102 行为判据口径未扣减历史值。
+
+| 模块 | 补 gap 前 | 补 gap 后 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径） | 100%（不变，见下注） |
+| B5 SDK / ACP | 87–91% | 87–91% |
+| U 全量 UI | 2–4%（5,408–10,816 / 270,412） | **2.0–4.2%**（5,428–11,276），仍报 2–4% |
+| 其余产品能力 | 3.7–5.7%（9,710–15,027 / 265,831） | **5.9–8.5%**（15,697–22,712） |
+| 全项目（分母 594,648） | 12.3–13.7%（中值 13.0%） | **13.3–15.5%（中值 14.4%）** |
+
+口径提示：若将落在 B0–B4 内的 7 个 gap 按缺口严格折算，B0 约下修 2.0–3.2%、B1+B3 约 0.7–1.8%、B4 约 0.7–1.1%，B0–B4 整体约 96–98%，全项目低档相应回到约 13.0%。C020 与 C059 的 `vendor/include`、C047 的 `config/utils.ts` 分母存在重叠，表中已标注不重复累加。本段是范围／行为覆盖估值修订，不改变 C313 与各差异条目的 `status`，也不新增差异号；取证脚本见 `E:/workspace/gap_scale_1181.py`。
