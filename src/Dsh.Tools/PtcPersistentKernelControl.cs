@@ -12,6 +12,7 @@ using Dsh.Session;
 /// <param name="StopAsync">终止保留进程并排空输出；返回是否干净收口。</param>
 /// <param name="YieldFrames">终端控制帧与进程退出通知之间的让路接缝（上游 <c>setImmediate</c>）。</param>
 /// <param name="Delay">wall timer 接缝（上游 <c>setTimeout</c>）。</param>
+/// <param name="DeadlineDelay">可观察求值结算取消的 wall timer 接缝；缺省退回带令牌的 <see cref="Task.Delay(TimeSpan, CancellationToken)"/>。</param>
 /// <param name="OnSettled">一次求值定稿后的通知。</param>
 /// <param name="Warn">空闲失败与停机失败告警接缝（上游 <c>ctx.logger.warn</c>）。</param>
 public sealed record PtcPersistentKernelControlOptions(
@@ -20,6 +21,7 @@ public sealed record PtcPersistentKernelControlOptions(
     Func<PtcRunFailure?, Task<bool>> StopAsync,
     Func<Task>? YieldFrames = null,
     Func<TimeSpan, Task>? Delay = null,
+    Func<TimeSpan, CancellationToken, Task>? DeadlineDelay = null,
     Action<PtcRunResult>? OnSettled = null,
     Action<string>? Warn = null);
 
@@ -77,6 +79,8 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public CancellationTokenRegistration AbortRegistration { get; set; }
+
+        public CancellationTokenSource DeadlineCts { get; } = new();
     }
 
     private readonly PtcPersistentKernelControlOptions _options = options ?? throw new ArgumentNullException(nameof(options));
@@ -140,10 +144,19 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
 
         if (spec.TimeoutMs is { } deadlineMs)
         {
-            var timer = (_options.Delay ?? (span => Task.Delay(span)))(TimeSpan.FromMilliseconds(deadlineMs));
+            var span = TimeSpan.FromMilliseconds(deadlineMs);
+            var timer = _options.DeadlineDelay is not null
+                ? _options.DeadlineDelay(span, evaluation.DeadlineCts.Token)
+                : _options.Delay is not null
+                    ? _options.Delay(span)
+                    : Task.Delay(span, evaluation.DeadlineCts.Token);
             _ = timer.ContinueWith(
-                _ => Finish(evaluation, new PtcRunFailure(PtcFailureKind.Timeout,
-                    $"execution deadline reached ({deadlineMs}ms); retained variables were cleared"), null, discard: true),
+                task =>
+                {
+                    if (task.IsCanceled || !ReferenceEquals(_active, evaluation)) return;
+                    Finish(evaluation, new PtcRunFailure(PtcFailureKind.Timeout,
+                        $"execution deadline reached ({deadlineMs}ms); retained variables were cleared"), null, discard: true);
+                },
                 CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
@@ -490,6 +503,8 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
     {
         if (!ReferenceEquals(_active, evaluation)) return;
         _active = null;
+        // 上游 persistent.ts:130 的 clearTimeout(timer)：结算即取消本次求值的死线计时器。
+        evaluation.DeadlineCts.Cancel();
         evaluation.AbortRegistration.Dispose();
 
         var outcome = evaluation.OutputOverflow || failure?.Kind == PtcFailureKind.OutputLimit
@@ -533,6 +548,7 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
         }
 
         evaluation.Completion.TrySetResult(outcome);
+        evaluation.DeadlineCts.Dispose();
         _options.OnSettled?.Invoke(outcome);
     }
 

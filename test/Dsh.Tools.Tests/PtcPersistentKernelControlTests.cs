@@ -520,6 +520,107 @@ public sealed class PtcPersistentKernelControlTests
         Assert.True(condition());
     }
 
+    [Theory]
+    [InlineData("success")]
+    [InlineData("output-limit")]
+    [InlineData("abort")]
+    [InlineData("protocol")]
+    public async Task T2982CancelsEvaluationDeadlineTimerOnSettlement(string outcome)
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken? seenToken = null;
+        var f = new Fixture(deadlineDelay: (_, token) =>
+        {
+            seenToken = token;
+            return gate.Task;
+        });
+        f.Ready();
+        var controller = new AbortController();
+        var run = f.Control.BeginAsync(f.Spec("1", signal: controller.Signal, timeoutMs: 60_000), "1", f.BindingMap());
+
+        switch (outcome)
+        {
+            case "success":
+                f.Control.HandleFrame(f.Frame(1, f.Obj(("type", f.Str("done")))), 32);
+                break;
+            case "output-limit":
+                f.Control.HandleFrame(f.Frame(1, f.Obj(("type", f.Str("output-limit")))), 32);
+                break;
+            case "abort":
+                controller.Abort("halt");
+                break;
+            case "protocol":
+                f.Control.HandleFrame(f.Frame(1, f.Obj(("type", f.Str("log")), ("text", f.Num(1)))), 32);
+                break;
+        }
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.NotNull(seenToken);
+        Assert.True(seenToken!.Value.IsCancellationRequested);
+        gate.SetResult();
+
+        switch (outcome)
+        {
+            case "success":
+                Assert.Null(result.Error);
+                break;
+            case "output-limit":
+                Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+                break;
+            case "abort":
+                Assert.Equal(PtcFailureKind.Abort, result.Error?.Kind);
+                Assert.Equal("execution canceled; retained variables were cleared", result.Error?.Message);
+                break;
+            case "protocol":
+                Assert.Equal(PtcFailureKind.Protocol, result.Error?.Kind);
+                break;
+        }
+    }
+
+    [Fact]
+    public async Task T2983GivesEachEvaluationAnIndependentDeadlineTimer()
+    {
+        var tokens = new List<CancellationToken>();
+        var gates = new List<TaskCompletionSource>();
+        var f = new Fixture(deadlineDelay: (_, token) =>
+        {
+            tokens.Add(token);
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            gates.Add(gate);
+            return gate.Task;
+        });
+        f.Ready();
+
+        var first = f.Control.BeginAsync(f.Spec("1", timeoutMs: 60_000), "1", f.BindingMap());
+        f.Control.HandleFrame(f.Frame(1, f.Obj(("type", f.Str("done")))), 32);
+        await first.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Single(tokens);
+        Assert.True(tokens[0].IsCancellationRequested);
+
+        var second = f.Control.BeginAsync(f.Spec("2", timeoutMs: 60_000), "2", f.BindingMap());
+        Assert.Equal(2, tokens.Count);
+        Assert.NotEqual(tokens[0], tokens[1]);
+        Assert.False(tokens[1].IsCancellationRequested);
+        f.Control.HandleFrame(f.Frame(2, f.Obj(("type", f.Str("done")))), 32);
+        await second.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(tokens[1].IsCancellationRequested);
+        foreach (var gate in gates) gate.SetResult();
+    }
+
+    [Fact]
+    public async Task T2984IgnoresAlreadyCancelledDeadlineTimerWhileEvaluationIsActive()
+    {
+        using var external = new CancellationTokenSource();
+        external.Cancel();
+        var f = new Fixture(deadlineDelay: (_, _) => Task.FromCanceled(external.Token));
+        f.Ready();
+        var run = f.Control.BeginAsync(f.Spec("1", timeoutMs: 60_000), "1", f.BindingMap());
+        f.Control.HandleFrame(f.Frame(1, f.Obj(("type", f.Str("done")))), 32);
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(result.Error);
+    }
+
     private static PtcJsonValue PtcJsonStringOf(string value) => new PtcJsonString(value);
 
     private static string? Str(PtcJsonValue obj, string key) =>
@@ -543,6 +644,7 @@ public sealed class PtcPersistentKernelControlTests
             int maxPendingCalls = 8,
             Func<PtcRunFailure?, Task<bool>>? stop = null,
             Func<TimeSpan, Task>? delay = null,
+            Func<TimeSpan, CancellationToken, Task>? deadlineDelay = null,
             Func<Task>? yieldFrames = null,
             Action<string>? warn = null)
         {
@@ -566,6 +668,7 @@ public sealed class PtcPersistentKernelControlTests
                 },
                 YieldFrames: yieldFrames ?? (() => Task.CompletedTask),
                 Delay: delay,
+                DeadlineDelay: deadlineDelay,
                 Warn: warn));
         }
 

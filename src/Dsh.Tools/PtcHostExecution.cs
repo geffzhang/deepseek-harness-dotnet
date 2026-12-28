@@ -88,17 +88,20 @@ public static class PtcHostExecution
     /// <summary>驱动一次运行并返回结论；程序失败与底座失败都在 <see cref="PtcRunResult.Error"/> 里。</summary>
     /// <param name="options">静态输入。</param>
     /// <param name="spawn">启动受管子进程；其取消令牌随本次运行的中止信号联动。</param>
-    /// <param name="delay">wall timer 计时接缝；缺省 <see cref="Task.Delay(TimeSpan)"/>。</param>
+    /// <param name="delay">wall timer 计时接缝；缺省带可取消令牌的 <see cref="Task.Delay(TimeSpan, CancellationToken)"/>。</param>
     /// <param name="afterExitFrames">进程退出通知与控制帧续体之间的让路接缝（上游 <c>setImmediate</c>）。</param>
+    /// <param name="deadlineDelay">可观察结算取消的 wall timer 接缝；缺省退回 <paramref name="delay"/> 或 <see cref="Task.Delay(TimeSpan, CancellationToken)"/>。</param>
     public static async Task<PtcRunResult> RunAsync(
         PtcHostExecutionOptions options,
         Func<PtcHostExecutionOptions, CancellationToken, Task<IPtcHostProcess>> spawn,
         Func<TimeSpan, Task>? delay = null,
-        Func<Task>? afterExitFrames = null)
+        Func<Task>? afterExitFrames = null,
+        Func<TimeSpan, CancellationToken, Task>? deadlineDelay = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(spawn);
 
+        using var deadlineCts = new CancellationTokenSource();
         var controller = new AbortController();
         using var linked = options.Signal is null
             ? default
@@ -199,6 +202,8 @@ public static class PtcHostExecution
         {
             if (settled) return;
             settled = true;
+            // 上游 index.ts:165 的 clearTimeout(wallTimer)：结算即取消死线计时器，不再挂起计时任务。
+            deadlineCts.Cancel();
             // 原始 stdout/stderr 监听保留到终止排空收口后再摘除：排空期间到达的字节仍进入输出账本，
             // 由 CompleteAsync 的 RecalculateResult 纳入最终结果（上游 finish 先 await stop() 再定稿）。
             channel?.Close();
@@ -265,7 +270,12 @@ public static class PtcHostExecution
 
         if (options.TimeoutMs is { } deadlineMs)
         {
-            var wallTimer = clock(TimeSpan.FromMilliseconds(deadlineMs));
+            var span = TimeSpan.FromMilliseconds(deadlineMs);
+            var wallTimer = deadlineDelay is not null
+                ? deadlineDelay(span, deadlineCts.Token)
+                : delay is null
+                    ? Task.Delay(span, deadlineCts.Token)
+                    : clock(span);
             _ = WatchDeadlineAsync(wallTimer);
         }
 
@@ -276,6 +286,7 @@ public static class PtcHostExecution
             try
             {
                 await timer.ConfigureAwait(false);
+                if (settled) return;
                 timedOut = true;
                 controller.Abort("execution deadline reached");
             }

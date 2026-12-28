@@ -507,6 +507,105 @@ public sealed class PtcHostExecutionTests
         Assert.Equal(1, process.TerminateCalls);
     }
 
+    [Theory]
+    [InlineData("done")]
+    [InlineData("invalid-output")]
+    [InlineData("abort")]
+    [InlineData("protocol")]
+    [InlineData("cleanup-failure")]
+    public async Task T2980CancelsDeadlineTimerOnSettlement(string outcome)
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken? seenToken = null;
+        var process = new FakeHostProcess(waitForExit: outcome == "cleanup-failure"
+            ? () => Task.FromException(new IOException("cleanup boom"))
+            : null);
+        var controller = new AbortController();
+        var run = PtcHostExecution.RunAsync(Options(signal: controller.Signal, timeoutMs: 60_000),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask,
+            deadlineDelay: (_, token) =>
+            {
+                seenToken = token;
+                return gate.Task;
+            });
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+
+        switch (outcome)
+        {
+            case "done":
+                process.Transport.Push(Obj(("type", Str("done")), ("value", Wire(Num(42)))));
+                break;
+            case "invalid-output":
+                process.Transport.Push(Obj(("type", Str("done")), ("error",
+                    Obj(("kind", Str("invalid-output")), ("message", Str("lossy completion"))))));
+                break;
+            case "abort":
+                controller.Abort("halt");
+                break;
+            case "protocol":
+                process.Transport.Push(Obj(("type", Str("log")), ("text", Num(1))));
+                break;
+            case "cleanup-failure":
+                process.Transport.Push(Obj(("type", Str("done"))));
+                break;
+        }
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.NotNull(seenToken);
+        Assert.True(seenToken!.Value.IsCancellationRequested);
+        gate.SetResult();
+
+        switch (outcome)
+        {
+            case "done":
+                Assert.Null(result.Error);
+                Assert.Equal(42, result.Value!.GetValue<int>());
+                break;
+            case "invalid-output":
+                Assert.Equal(PtcFailureKind.InvalidOutput, result.Error?.Kind);
+                break;
+            case "abort":
+                Assert.Equal(PtcFailureKind.Abort, result.Error?.Kind);
+                Assert.Equal("halt", result.Error?.Message);
+                break;
+            case "protocol":
+                Assert.Equal(PtcFailureKind.Protocol, result.Error?.Kind);
+                break;
+            case "cleanup-failure":
+                Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+                Assert.Contains("cleanup boom", result.Error?.Message);
+                break;
+        }
+    }
+
+    [Fact]
+    public async Task T2981ReportsTimeoutWhenDeadlineExpiresBeforeSettlement()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken? seenToken = null;
+        var process = new FakeHostProcess();
+        var run = PtcHostExecution.RunAsync(Options(timeoutMs: 60_000),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask,
+            deadlineDelay: (_, token) =>
+            {
+                seenToken = token;
+                return gate.Task;
+            });
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        Assert.NotNull(seenToken);
+        Assert.False(seenToken!.Value.IsCancellationRequested);
+
+        gate.SetResult();
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.Timeout, result.Error?.Kind);
+        Assert.Equal("execution deadline reached (60000ms)", result.Error?.Message);
+        Assert.True(seenToken.Value.IsCancellationRequested);
+    }
+
     private static PtcHostExecutionOptions Options(
         AbortSignal? signal = null,
         double? timeoutMs = null,
