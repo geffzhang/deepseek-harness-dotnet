@@ -401,6 +401,61 @@ public sealed class PtcPersistentKernelControlTests
         Assert.Empty(warnings);
     }
 
+    [Fact]
+    public async Task T2976ReportsFailedManagedCleanupWithinOutputBudget()
+    {
+        // 上游 persistent-host.spec.ts:387：清理失败诊断仍须经外层输出账本定稿。
+        var f = new Fixture(
+            maxOutputBytes: 1024,
+            stop: _ => Task.FromException<bool>(new IOException("cleanup failed")));
+        f.Ready();
+        var run = f.Control.BeginAsync(f.Spec("1", owner: new object()), "1", f.BindingMap());
+        f.Control.HandleFrame(f.Frame(1, f.Obj(("type", f.Str("output-limit")))), 32);
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Contains("cleanup failed", result.Error?.Message);
+        Assert.Single(f.Stops);
+        Assert.True(CombinedBytes(result) <= 1024);
+    }
+
+    [Theory]
+    [InlineData(38, true, PtcFailureKind.WorkerExit)]
+    [InlineData(4, true, PtcFailureKind.OutputLimit)]
+    [InlineData(64, false, PtcFailureKind.WorkerExit)]
+    [InlineData(4, false, PtcFailureKind.OutputLimit)]
+    public async Task T2978BoundsCleanupAndDrainFailureDiagnostics(int maxOutputBytes, bool throws, PtcFailureKind expectedKind)
+    {
+        // 上游 persistent.ts:126-130 的 output.failure(logs, ...) 语义：清理与排空失败诊断同受外层预算封顶。
+        var f = new Fixture(
+            maxOutputBytes: maxOutputBytes,
+            stop: _ => throws
+                ? Task.FromException<bool>(new IOException("x"))
+                : Task.FromResult(false));
+        f.Ready();
+        var run = f.Control.BeginAsync(f.Spec("1", owner: new object()), "1", f.BindingMap());
+        f.Control.HandleFrame(f.Frame(1, f.Obj(("type", f.Str("output-limit")))), 32);
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(expectedKind, result.Error?.Kind);
+        if (expectedKind == PtcFailureKind.WorkerExit)
+        {
+            Assert.Contains(throws ? "cleanup failed: x" : "did not drain cleanly", result.Error?.Message);
+        }
+
+        Assert.True(CombinedBytes(result) <= maxOutputBytes,
+            $"budget {maxOutputBytes}: {CombinedBytes(result)}");
+        Assert.Single(f.Stops);
+    }
+
+    internal static int CombinedBytes(PtcRunResult result)
+    {
+        var logsJson = new PtcJsonArray(result.Logs.Select(text => (PtcJsonValue)new PtcJsonString(text)).ToArray());
+        var logsBytes = JsonByteMeter.ValueBytesUpTo(logsJson, int.MaxValue) ?? int.MaxValue;
+        var messageBytes = result.Error is null ? 0 : JsonByteMeter.StringBytesUpTo(result.Error.Message, int.MaxValue) ?? int.MaxValue;
+        return logsBytes + messageBytes;
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (var i = 0; i < 200 && !condition(); i++)

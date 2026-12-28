@@ -352,6 +352,46 @@ public sealed class PtcPersistentRuntimeTests
         Assert.Equal(1, failures);
     }
 
+    [Theory]
+    [InlineData(38, PtcFailureKind.WorkerExit)]
+    [InlineData(4, PtcFailureKind.OutputLimit)]
+    public async Task T2977BoundsCleanupFailureDiagnosticAfterParseOutputOverflow(int maxOutputBytes, PtcFailureKind expectedKind)
+    {
+        // 上游 persistent-host.spec.ts:394：解析期溢出触发 release，清理失败诊断须按同一外层预算封顶。
+        var (runtime, factory) = Host(
+            config: new PtcNodeConfig
+            {
+                ExecutionMode = PtcExecutionMode.PersistentInMemory,
+                MaxOutputBytes = maxOutputBytes,
+            },
+            stripProgram: program => program.Contains("return 1", StringComparison.Ordinal)
+                ? throw new InvalidOperationException(new string('e', 100))
+                : program);
+        await using var scope = runtime;
+        var owner = new object();
+        var first = await runtime.RunAsync(runtime.Resolve(Request("ok", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(first.Error);
+        Assert.Single(factory.Kernels);
+
+        factory.Kernels[0].OnDispose = () => Task.FromException(new IOException("x"));
+
+        var result = await runtime.RunAsync(runtime.Resolve(Request("return 1", owner)))
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(expectedKind, result.Error?.Kind);
+        if (expectedKind == PtcFailureKind.WorkerExit)
+            Assert.Contains("cleanup failed: x", result.Error?.Message);
+        Assert.True(PtcPersistentKernelControlTests.CombinedBytes(result) <= maxOutputBytes,
+            $"budget {maxOutputBytes}: {PtcPersistentKernelControlTests.CombinedBytes(result)}");
+        Assert.Equal(1, factory.Kernels[0].DisposeCount);
+
+        var release = await Assert.ThrowsAsync<IOException>(() => runtime.ReleaseAsync(owner));
+        Assert.Equal("x", release.Message);
+        Assert.Equal(2, factory.Kernels[0].DisposeCount);
+        // 放行测试收尾的 DisposeAsync，避免残留的失败钩子污染卸载。
+        factory.Kernels[0].OnDispose = null;
+    }
+
     [Fact]
     public async Task T2879ParseExceptionWithinBudgetLeavesOwnerRetained()
     {

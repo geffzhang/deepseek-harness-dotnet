@@ -518,20 +518,18 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
         try
         {
             var drained = await cleanup.ConfigureAwait(false);
-            if (!drained && outcome.Error is null)
+            if (!drained)
             {
-                outcome = new PtcRunResult(outcome.Logs, outcome.Value, outcome.Sandbox,
+                outcome = evaluation.Ledger.Failure(evaluation.Logs,
                     new PtcRunFailure(PtcFailureKind.WorkerExit,
-                        "managed process exited but its output did not drain cleanly"),
-                    outcome.ValuePresent);
+                        "managed process exited but its output did not drain cleanly"));
             }
         }
         catch (Exception error)
         {
-            outcome = new PtcRunResult(outcome.Logs, outcome.Value, outcome.Sandbox,
+            outcome = evaluation.Ledger.Failure(evaluation.Logs,
                 new PtcRunFailure(PtcFailureKind.WorkerExit,
-                    $"managed process cleanup failed: {PtcHostExecution.MessageOf(error)}"),
-                outcome.ValuePresent);
+                    $"managed process cleanup failed: {PtcHostExecution.MessageOf(error)}"));
         }
 
         evaluation.Completion.TrySetResult(outcome);
