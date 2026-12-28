@@ -251,7 +251,7 @@ public sealed class PtcPersistentKernelHost : IPtcPersistentKernel
                     spec.Environment,
                     UseNamedPipeControl: _host.UseNamedPipeControl));
             _process = process;
-            if (process.Stdout is null || process.Stderr is null)
+            if (process.Control is null || process.Stdout is null || process.Stderr is null)
             {
                 throw new InvalidOperationException("subprocess provider did not supply persistent PTC pipes");
             }

@@ -371,6 +371,56 @@ public sealed class PtcHostExecutionTests
         Assert.Equal(1, waitExits);
     }
 
+    [Fact]
+    public async Task T2964RefusesAndCleansUpProcessWithoutRequestedControlPipe()
+    {
+        var waitExits = 0;
+        var process = new FakeHostProcess(waitForExit: () =>
+        {
+            Interlocked.Increment(ref waitExits);
+            return Task.CompletedTask;
+        })
+        {
+            SuppressControl = true,
+        };
+
+        // 上游 host-failures.spec.ts:184 / index.ts:233：缺控制管道须报错并清理已分配进程。
+        var result = await PtcHostExecution.RunAsync(Options(),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Contains("did not supply the requested control", result.Error?.Message);
+        Assert.Equal(1, process.TerminateCalls);
+        Assert.Equal(1, waitExits);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task T2965RefusesAndCleansUpProcessWithoutRawOutputPipe(bool suppressStdout, bool suppressStderr)
+    {
+        var waitExits = 0;
+        var process = new FakeHostProcess(waitForExit: () =>
+        {
+            Interlocked.Increment(ref waitExits);
+            return Task.CompletedTask;
+        })
+        {
+            SuppressStdout = suppressStdout,
+            SuppressStderr = suppressStderr,
+        };
+
+        var result = await PtcHostExecution.RunAsync(Options(),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Contains("did not supply the requested control", result.Error?.Message);
+        Assert.Equal(1, process.TerminateCalls);
+        Assert.Equal(1, waitExits);
+    }
+
     private static PtcHostExecutionOptions Options(
         AbortSignal? signal = null,
         double? timeoutMs = null,
@@ -504,15 +554,21 @@ public sealed class PtcHostExecutionTests
 
         public FakeTransport Transport { get; } = new();
 
-        public IJsonChannelTransport Control => Transport;
+        public bool SuppressControl { get; init; }
+
+        public IJsonChannelTransport? Control => SuppressControl ? null : Transport;
 
         public FakeRawOutputStream Out { get; } = new(cleanDrain);
 
         public FakeRawOutputStream Err { get; } = new(cleanDrain);
 
-        public IManagedRawOutputStream? Stdout => Out;
+        public bool SuppressStdout { get; init; }
 
-        public IManagedRawOutputStream? Stderr => Err;
+        public bool SuppressStderr { get; init; }
+
+        public IManagedRawOutputStream? Stdout => SuppressStdout ? null : Out;
+
+        public IManagedRawOutputStream? Stderr => SuppressStderr ? null : Err;
 
         public bool Terminated { get; private set; }
 

@@ -1209,7 +1209,7 @@ public sealed class PtcRealNodePersistentTests
 
     private sealed class GatedExitProcess(IPtcHostProcess inner, TaskCompletionSource cleanup, Task release) : IPtcHostProcess
     {
-        public IJsonChannelTransport Control => inner.Control;
+        public IJsonChannelTransport Control => inner.Control!;
 
         public int? ExitCode => inner.ExitCode;
 

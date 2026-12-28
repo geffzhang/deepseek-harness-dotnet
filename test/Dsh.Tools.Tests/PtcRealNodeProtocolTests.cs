@@ -201,7 +201,7 @@ public sealed class PtcRealNodeProtocolTests
         public void Attach(IJsonChannelSink sink)
         {
             _sink = sink;
-            inner.Control.Attach(sink);
+            inner.Control!.Attach(sink);
             if (CorruptFrame is { } corrupt)
             {
                 _ = Task.Run(async () =>
@@ -215,14 +215,14 @@ public sealed class PtcRealNodeProtocolTests
         public void Detach()
         {
             _sink = null;
-            inner.Control.Detach();
+            inner.Control!.Detach();
         }
 
         public void EmitRaw(byte[] frame) => _sink?.OnData(frame);
 
-        public Task WriteAsync(ReadOnlyMemory<byte> frame) => inner.Control.WriteAsync(frame);
+        public Task WriteAsync(ReadOnlyMemory<byte> frame) => inner.Control!.WriteAsync(frame);
 
-        public void Destroy() => inner.Control.Destroy();
+        public void Destroy() => inner.Control!.Destroy();
 
         public void Terminate() => inner.Terminate();
 

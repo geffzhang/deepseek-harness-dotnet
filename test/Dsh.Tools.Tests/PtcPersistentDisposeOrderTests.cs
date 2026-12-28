@@ -123,7 +123,7 @@ public sealed class PtcPersistentDisposeOrderTests
     private sealed class FailingExitProcess(IPtcHostProcess inner, Func<Task> waitForExit)
         : IPtcHostProcess, IDisposable
     {
-        public IJsonChannelTransport Control => inner.Control;
+        public IJsonChannelTransport? Control => inner.Control;
 
         public IManagedRawOutputStream? Stdout => inner.Stdout;
 

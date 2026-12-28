@@ -16,7 +16,8 @@ using Dsh.Session;
 /// </remarks>
 public interface IPtcHostProcess : IManagedProcessHandle
 {
-    IJsonChannelTransport Control { get; }
+    /// <summary>控制帧传输；可缺席，由宿主执行门负责拒绝并清理进程（上游 <c>SubprocessHandle.control</c>）。</summary>
+    IJsonChannelTransport? Control { get; }
 
     /// <summary>进程直接退出时的退出码；缺席时退出诊断不带 <c>(code)</c> 后缀。</summary>
     int? ExitCode => null;
@@ -292,9 +293,19 @@ public static class PtcHostExecution
             handle = launched;
             if (settled) return await completion.Task.ConfigureAwait(false);
 
+            // 上游 index.ts:233：provider 必须交付所请求的控制与输出管道；
+            // 缺失时仍须走 Finish 清理已分配的进程（terminate + waitForExit）。
+            var controlTransport = launched.Control;
+            if (controlTransport is null || launched.Stdout is null || launched.Stderr is null)
+            {
+                Finish(new PtcRunFailure(PtcFailureKind.WorkerExit,
+                    "subprocess provider did not supply the requested control and output pipes"));
+                return await completion.Task.ConfigureAwait(false);
+            }
+
             var controllerForChannel = CreateControl(message => channel!.SendAsync(message));
             channel = new JsonChannel(
-                launched.Control,
+                controlTransport,
                 maxMessageBytes,
                 (raw, bytes) =>
                 {
@@ -338,7 +349,7 @@ public static class PtcHostExecution
                         }
                     }
                 });
-            launched.Control.Attach(channel);
+            controlTransport.Attach(channel);
 
             nativeOutput = new PtcNativeOutput(launched, new PtcNativeOutputOptions(
                 maxOutputBytes,

@@ -783,7 +783,7 @@ public sealed class PtcPersistentKernelHostTests
     private sealed class DrainFaultProcess(IPtcHostProcess inner, IManagedRawOutputStream stdout)
         : IPtcHostProcess, IDisposable
     {
-        public IJsonChannelTransport Control => inner.Control;
+        public IJsonChannelTransport Control => inner.Control!;
 
         public IManagedRawOutputStream? Stdout => stdout;
 
@@ -815,7 +815,7 @@ public sealed class PtcPersistentKernelHostTests
     private sealed class FailingExitProcess(IPtcHostProcess inner, Func<Task> waitForExit)
         : IPtcHostProcess, IDisposable
     {
-        public IJsonChannelTransport Control => inner.Control;
+        public IJsonChannelTransport Control => inner.Control!;
 
         public IManagedRawOutputStream? Stdout => inner.Stdout;
 
@@ -850,7 +850,7 @@ public sealed class PtcPersistentKernelHostTests
         Func<Task> waitForExit,
         Action onRunFrame) : IPtcHostProcess, IDisposable
     {
-        public IJsonChannelTransport Control { get; } = new CountingTransport(inner.Control, onRunFrame);
+        public IJsonChannelTransport Control { get; } = new CountingTransport(inner.Control!, onRunFrame);
 
         public IManagedRawOutputStream? Stdout => inner.Stdout;
 
@@ -902,7 +902,7 @@ public sealed class PtcPersistentKernelHostTests
     private sealed class GatedExitProcess(IPtcHostProcess inner, Func<Task> waitForExit)
         : IPtcHostProcess, IDisposable
     {
-        public IJsonChannelTransport Control => inner.Control;
+        public IJsonChannelTransport Control => inner.Control!;
 
         public IManagedRawOutputStream? Stdout => inner.Stdout;
 
@@ -936,7 +936,7 @@ public sealed class PtcPersistentKernelHostTests
         IManagedRawOutputStream? stderr = null,
         Func<Task>? done = null) : IPtcHostProcess, IDisposable
     {
-        public IJsonChannelTransport Control => inner.Control;
+        public IJsonChannelTransport Control => inner.Control!;
 
         public IManagedRawOutputStream? Stdout => inner.Stdout;
 
