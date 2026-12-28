@@ -230,7 +230,10 @@ public static class PtcHostExecution
             control?.RecalculateResult(failure);
             var report = control?.Result;
             var reported = report?.OutputOverflow == true ? report.Failure : failure ?? report?.Failure;
-            if (options.DenialSignatures is { Count: > 0 } signatures &&
+            // 与上游 index.ts:276-280 及持久侧 Kernel.run 一致：沙箱不可用是底座结论，
+            // 不是程序被文件策略拒绝，不能由 denialSignatures 反推 Denied=true。
+            if (reported?.Kind != PtcFailureKind.SandboxUnavailable &&
+                options.DenialSignatures is { Count: > 0 } signatures &&
                 reported?.Message is { Length: > 0 } text &&
                 signatures.Any(signature => text.Contains(signature, StringComparison.OrdinalIgnoreCase)))
             {

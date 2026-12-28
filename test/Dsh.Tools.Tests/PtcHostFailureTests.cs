@@ -1,6 +1,7 @@
 namespace Dsh.Tools.Tests;
 
 using System.Buffers.Binary;
+using System.Text;
 using System.Text.Json.Nodes;
 
 using Dsh.Infra;
@@ -51,6 +52,54 @@ public sealed class PtcHostFailureTests
         Assert.Equal(PtcFailureKind.Exception, result.Error?.Kind);
         Assert.Equal(message, result.Error?.Message);
         Assert.Equal(new PtcRunSandbox(SandboxMode.ReadOnly, denied, SandboxEnforcement.Partial), result.Sandbox);
+    }
+
+    [Theory]
+    [InlineData("runner-fatal")]
+    [InlineData("spawn-error")]
+    public async Task T2989KeepsSandboxUnavailableSeparateFromProgramDenial(string kind)
+    {
+        // 上游 index.ts:276-280 与 persistent.ts:76：沙箱不可用是底座结论，不能由 denialSignatures 反推 Denied。
+        var process = new FakeProcess { ExitCode = 127 };
+        var options = Options(
+            denialSignatures: ["EACCES"],
+            enforcement: SandboxEnforcement.Partial,
+            runnerFailureRules: [new RunnerFailureRule([127], ["sandbox runner rejected"])],
+            confinementRunner: "/sandbox-runner");
+
+        var run = PtcHostExecution.RunAsync(options, (_, _) => kind == "spawn-error"
+            ? Task.FromException<IPtcHostProcess>(
+                new SandboxUnavailableError(SandboxMode.ReadOnly, "EACCES: runner unavailable"))
+            : Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        if (kind == "runner-fatal")
+        {
+            process.EmitStderr("EACCES: sandbox runner rejected the file policy");
+            process.CompleteDone();
+        }
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.SandboxUnavailable, result.Error?.Kind);
+        Assert.Contains("EACCES", result.Error?.Message);
+        Assert.Equal(new PtcRunSandbox(SandboxMode.ReadOnly, false, SandboxEnforcement.Partial), result.Sandbox);
+    }
+
+    [Fact]
+    public async Task T2990StillMarksDeniedOnWorkerExitWithDenialSignature()
+    {
+        // 守卫只排除 SandboxUnavailable，不削弱普通程序/进程失败的拒绝归因。
+        var process = new FakeProcess { ExitCode = 1 };
+        var options = Options(denialSignatures: ["EACCES"], enforcement: SandboxEnforcement.Partial);
+
+        var run = PtcHostExecution.RunAsync(options, (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.EmitStderr("EACCES: policy denied");
+        process.CompleteDone();
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.WorkerExit, result.Error?.Kind);
+        Assert.Contains("EACCES", result.Error?.Message);
+        Assert.Equal(new PtcRunSandbox(SandboxMode.ReadOnly, true, SandboxEnforcement.Partial), result.Sandbox);
     }
 
     [Fact]
@@ -263,6 +312,8 @@ public sealed class PtcHostFailureTests
         int maxMessageBytes = 1024 * 1024,
         IReadOnlyList<string>? denialSignatures = null,
         SandboxEnforcement? enforcement = null,
+        IReadOnlyList<RunnerFailureRule>? runnerFailureRules = null,
+        string? confinementRunner = null,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>>? bindings = null) =>
         new(
             PtcLaunch.ValidateConfig(new PtcNodeConfig
@@ -283,8 +334,8 @@ public sealed class PtcHostFailureTests
             null,
             null,
             denialSignatures,
-            null,
-            null,
+            runnerFailureRules,
+            confinementRunner,
             enforcement);
 
     private static PtcJsonObject Obj(params (string Key, PtcJsonValue Value)[] entries) =>
@@ -398,6 +449,9 @@ public sealed class PtcHostFailureTests
 
         public Task Done => _done.Task;
 
+        private Action<byte[]>? _stderrData;
+        private string? _pendingStderr;
+
         public event Action<byte[]>? StdoutData
         {
             add { }
@@ -406,8 +460,21 @@ public sealed class PtcHostFailureTests
 
         public event Action<byte[]>? StderrData
         {
-            add { }
-            remove { }
+            add
+            {
+                _stderrData += value;
+                if (_pendingStderr is not null && value is not null)
+                {
+                    value(Encoding.UTF8.GetBytes(_pendingStderr));
+                }
+            }
+            remove => _stderrData -= value;
+        }
+
+        public void EmitStderr(string text)
+        {
+            if (_stderrData is null) _pendingStderr = (_pendingStderr ?? string.Empty) + text;
+            else _stderrData(Encoding.UTF8.GetBytes(text));
         }
 
         public void Terminate()
