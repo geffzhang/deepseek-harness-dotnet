@@ -27,6 +27,59 @@ public static class PtcRealNodeProvider
     /// <summary>随 <c>Dsh.Tools</c> 输出的真实 Node 一次性求值 bundle 相对路径。</summary>
     public const string PerCallBootstrapAsset = "ptc-runtime-node/process.js";
 
+    /// <summary>两份 vendored 资产共同保留的宿主 seam 与上游逐字执行体标志。</summary>
+    private static readonly string[] CommonSeams =
+    [
+        "Vendored from upstream",
+        "function openControlChannel()",
+        "DSH_PTC_CONTROL_NAMED_PIPE",
+        "Reflect.deleteProperty(process.env, \"DSH_PTC_CONTROL_NAMED_PIPE\")",
+        "return openInheritedControlChannel();",
+        "prepareCompletion",
+        "prepareException",
+        "captureStreamWrites",
+    ];
+
+    /// <summary>一次性求值 bundle 的 TS 剥离与入口 seam。</summary>
+    private static readonly string[] PerCallSeams =
+    [
+        "runNodeMain(openControlChannel(), Number(process.argv[2]), process);",
+        "const STRIP_PREFIX = \"async function __dsh_program__() {\\n\";",
+        "const STRIP_SUFFIX = \"\\n}\";",
+        "stripProgram(data.code)",
+    ];
+
+    /// <summary>持久 REPL bundle 的 TS 剥离、异步上下文与入口 seam。</summary>
+    private static readonly string[] PersistentSeams =
+    [
+        "runPersistentMain(openControlChannel(), Number(process.argv[2]), process);",
+        "stripTypeScriptTypes(data.code);",
+        "evaluation.finish(prepareException(error, logs.remainingOutputBytes(), data.maxOutputBytes));",
+        "new AsyncLocalStorage()",
+    ];
+
+    /// <summary>
+    /// 校验 vendored 资产的关键 seam 与上游逐字执行体标志；漂移时当场拒绝（fail-closed）。
+    /// 显式路径用于判据构造漂移副本；缺省校验随包两份资产。
+    /// </summary>
+    public static void VerifyVendoredAssets(string? perCallPath = null, string? persistentPath = null)
+    {
+        VerifyAsset(perCallPath ?? ResolveBootstrapPath(persistent: false), [.. CommonSeams, .. PerCallSeams], PerCallBootstrapAsset);
+        VerifyAsset(persistentPath ?? ResolveBootstrapPath(persistent: true), [.. CommonSeams, .. PersistentSeams], PersistentBootstrapAsset);
+    }
+
+    private static void VerifyAsset(string path, IReadOnlyList<string> seams, string asset)
+    {
+        var text = File.ReadAllText(path);
+        foreach (var seam in seams)
+        {
+            if (!text.Contains(seam, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"PTC Node bootstrap asset drifted: {asset} is missing {seam}");
+            }
+        }
+    }
+
     /// <summary>解析真 Node 引导脚本的绝对路径；资产缺失当场报错，不退回宿主路径。</summary>
     public static string ResolveBootstrapPath(bool persistent = true)
     {
@@ -89,6 +142,7 @@ public static class PtcRealNodeProvider
                 ? Path.GetFullPath(bootstrapPath)
                 : throw new ArgumentException("PTC Node bootstrapPath must be absolute", nameof(bootstrapPath)));
         if (!File.Exists(bootstrap)) throw new FileNotFoundException("PTC Node bootstrap is missing", bootstrap);
+        VerifyVendoredAssets();
 
         return new PtcHostRuntimeOptions(
             new PtcLaunchConfig.NodeScript(node, bootstrap),
