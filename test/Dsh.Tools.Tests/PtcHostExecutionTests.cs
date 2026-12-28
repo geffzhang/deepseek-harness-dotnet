@@ -421,6 +421,92 @@ public sealed class PtcHostExecutionTests
         Assert.Equal(1, waitExits);
     }
 
+    [Fact]
+    public async Task T2972KeepsSuccessfulOutcomeWhenCallerAbortsAfterTerminalFrame()
+    {
+        var process = new FakeHostProcess();
+        var controller = new AbortController();
+        var run = PtcHostExecution.RunAsync(Options(signal: controller.Signal),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("done")), ("value", Wire(Num(42)))));
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(result.Error);
+        Assert.Equal(42, result.Value!.GetValue<int>());
+        controller.Abort("late abort");
+        Assert.Null(result.Error);
+        Assert.Equal(42, result.Value!.GetValue<int>());
+        Assert.Equal(1, process.TerminateCalls);
+    }
+
+    [Fact]
+    public async Task T2973KeepsProgramFailureWhenCallerAbortsAfterTerminalFrame()
+    {
+        var process = new FakeHostProcess();
+        var controller = new AbortController();
+        var run = PtcHostExecution.RunAsync(Options(signal: controller.Signal),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("done")), ("error",
+            Obj(("kind", Str("invalid-output")), ("message", Str("lossy completion"))))));
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.InvalidOutput, result.Error?.Kind);
+        controller.Abort("late abort");
+        Assert.Equal("lossy completion", result.Error?.Message);
+        Assert.Equal(1, process.TerminateCalls);
+    }
+
+    [Fact]
+    public async Task T2974DeduplicatesTerminationAcrossRepeatedAbortsDuringCleanup()
+    {
+        var exitGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var process = new FakeHostProcess(waitForExit: () => exitGate.Task);
+        var controller = new AbortController();
+        var run = PtcHostExecution.RunAsync(Options(signal: controller.Signal),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+
+        controller.Abort("first abort");
+        await WaitForAsync(() => process.TerminateCalls == 1);
+        controller.Abort("second abort");
+        exitGate.SetResult();
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.Abort, result.Error?.Kind);
+        Assert.Equal("first abort", result.Error?.Message);
+        Assert.Equal(1, process.TerminateCalls);
+    }
+
+    [Fact]
+    public async Task T2975KeepsFirstProtocolOutcomeWhenAbortArrivesDuringCleanup()
+    {
+        var exitGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var process = new FakeHostProcess(waitForExit: () => exitGate.Task);
+        var controller = new AbortController();
+        var run = PtcHostExecution.RunAsync(Options(signal: controller.Signal),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("log")), ("text", Num(1))));
+        await WaitForAsync(() => process.TerminateCalls == 1);
+        controller.Abort("late abort");
+        exitGate.SetResult();
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.Protocol, result.Error?.Kind);
+        Assert.Contains("invalid log frame", result.Error?.Message);
+        Assert.Equal(1, process.TerminateCalls);
+    }
+
     private static PtcHostExecutionOptions Options(
         AbortSignal? signal = null,
         double? timeoutMs = null,
