@@ -245,6 +245,63 @@ public sealed class PtcHostControlTests
         Assert.Equal(4000, control.Logs.Distinct(StringComparer.Ordinal).Count());
     }
 
+    [Theory]
+    [InlineData("diagnostic-overflow")]
+    [InlineData("late-native-overflow")]
+    public void T2993KeepsTerminalFailureWhenOuterOutputOverflows(string trigger)
+    {
+        // 上游 index.ts:294-297 的 denied 归因先于 output.limit 定稿；排空期原生输出溢出只改结果，不改写终帧失败。
+        var control = NewControl(maxOutputBytes: 128);
+        control.HandleFrame(Ready(), 9);
+        var message = "EACCES: policy denied" +
+            (trigger == "diagnostic-overflow" ? "; " + new string('x', 200) : string.Empty);
+        control.HandleFrame(Obj(("type", new PtcJsonString("done")), ("error",
+            Obj(("kind", new PtcJsonString("exception")), ("message", new PtcJsonString(message))))), 64);
+        if (trigger == "late-native-overflow")
+        {
+            control.Admit(new string('y', 200));
+            control.RecalculateResult();
+        }
+
+        var result = Assert.IsType<PtcHostControlResult>(control.Result);
+        Assert.Equal(PtcFailureKind.OutputLimit, result.Failure?.Kind);
+        Assert.NotNull(control.TerminalFailure);
+        Assert.Equal(PtcFailureKind.Exception, control.TerminalFailure.Kind);
+        Assert.Equal(message, control.TerminalFailure.Message);
+    }
+
+    [Theory]
+    [InlineData("before-ready", false)]
+    [InlineData("after-success", false)]
+    [InlineData("after-protocol", true)]
+    public void T2994RecordsTerminalFailureOnlyOnSettledFailures(string outcome, bool expectFailure)
+    {
+        var control = NewControl();
+        if (outcome == "after-success" || outcome == "after-protocol")
+        {
+            control.HandleFrame(Ready(), 9);
+            if (outcome == "after-success")
+            {
+                control.HandleFrame(Obj(("type", new PtcJsonString("done")), ("value", new PtcJsonNumber(42))), 20);
+            }
+            else
+            {
+                control.HandleFrame(Obj(("type", new PtcJsonString("bogus"))), 9);
+            }
+        }
+
+        if (expectFailure)
+        {
+            Assert.NotNull(control.TerminalFailure);
+            Assert.Equal(PtcFailureKind.Protocol, control.TerminalFailure.Kind);
+            Assert.Contains("unknown control message", control.TerminalFailure.Message);
+        }
+        else
+        {
+            Assert.Null(control.TerminalFailure);
+        }
+    }
+
     private static PtcJsonObject Ready() => Obj(("type", new PtcJsonString("ready")));
 
     private static PtcJsonObject Call(long id, string arg = "arg") => Obj(
