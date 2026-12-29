@@ -118,6 +118,47 @@ public sealed class PtcLaunchTests
         Assert.Equal("/remote/process.js", Assert.IsType<PtcLaunchConfig.NodeScript>(accepted).BootstrapPath);
     }
 
+    [Theory]
+    [InlineData("C:process.js")]
+    [InlineData("c:dir\\process.js")]
+    [InlineData("C:")]
+    public void T3007RejectsDriveRelativeBootstrapPaths(string path)
+    {
+        // 上游 launch.ts:26 用 node:path isAbsolute：win32 与 posix 都拒绝盘符相对路径。
+        var error = Assert.Throws<ArgumentException>(() =>
+            PtcLaunch.ResolveLaunch(new PtcLaunchConfig.NodeScript("/remote/node", path),
+                isPackaged: false, "/host/node"));
+        Assert.Contains("launch.bootstrapPath must be absolute", error.Message);
+    }
+
+    [Theory]
+    [InlineData("/remote/process.js")]
+    [InlineData("C:\\remote\\process.js")]
+    [InlineData("C:/remote/process.js")]
+    [InlineData("\\remote\\process.js")]
+    [InlineData("\\\\server\\share\\process.js")]
+    public void T3008AcceptsAbsoluteBootstrapPathsIncludingRootRelative(string path)
+    {
+        if (!OperatingSystem.IsWindows() && !path.StartsWith('/')) return;
+
+        var accepted = PtcLaunch.ResolveLaunch(
+            new PtcLaunchConfig.NodeScript("/remote/node", path),
+            isPackaged: false,
+            "/host/node");
+        Assert.Equal(path, Assert.IsType<PtcLaunchConfig.NodeScript>(accepted).BootstrapPath);
+    }
+
+    [Fact]
+    public void T3009ValidateConfigRejectsDriveRelativeLaunch()
+    {
+        var config = new PtcNodeConfig
+        {
+            Launch = new PtcLaunchConfig.NodeScript("/remote/node", "C:process.js"),
+        };
+        var error = Assert.Throws<ArgumentException>(() => PtcLaunch.ValidateConfig(config));
+        Assert.Contains("launch.bootstrapPath must be absolute", error.Message);
+    }
+
     [Fact]
     public void T2650RejectsNonPositiveAndNonFiniteNumericLimits()
     {

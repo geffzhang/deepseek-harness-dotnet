@@ -98,12 +98,27 @@ public static class PtcLaunch
             throw new ArgumentException("ptc-runtime-node: launch.executable must be non-empty", nameof(config));
         }
 
-        if (launch is PtcLaunchConfig.NodeScript { BootstrapPath: { } path } && !Path.IsPathRooted(path))
+        if (launch is PtcLaunchConfig.NodeScript { BootstrapPath: { } path } && !IsAbsoluteRemotePath(path))
         {
             throw new ArgumentException("ptc-runtime-node: launch.bootstrapPath must be absolute", nameof(config));
         }
 
         return launch;
+    }
+
+    /// <summary>对齐上游 <c>node:path</c> 的 <c>isAbsolute</c> 语义（上游 <c>launch.ts:26</c>）。</summary>
+    /// <remarks>
+    /// <b>为什么不是裸 <see cref="Path.IsPathRooted"/>：</b> 在 Windows 上
+    /// <c>Path.IsPathRooted("C:process.js")</c> 为真（drive-relative，相对于 C: 盘当前目录），
+    /// 而上游 Node 的 <c>path.isAbsolute("C:process.js")</c> 在 win32 与 posix 下都为假；
+    /// 这类路径不是执行世界里的绝对路径，不能在未映射的情况下直接交给 worker。
+    /// 反过来 <c>\remote\process.js</c> 这类 root-relative 路径在 win32 下为真，必须保留。
+    /// </remarks>
+    internal static bool IsAbsoluteRemotePath(string path)
+    {
+        if (!Path.IsPathRooted(path)) return false;
+        return !(path.Length >= 2 && path[1] == ':' &&
+                 (path.Length == 2 || path[2] is not ('\\' or '/')));
     }
 
     /// <summary>解析可执行之后传给 worker 的引导参数；绝不继承宿主 loader 或 inspector 标志。</summary>
