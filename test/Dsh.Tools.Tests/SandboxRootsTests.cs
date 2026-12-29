@@ -114,6 +114,52 @@ public sealed class SandboxRootsTests
     }
 
     /// <summary>
+    /// §1185：链接解析失败时仍保留词法归一的绝对路径，不退回原始 "/tmp" 拼写。
+    /// </summary>
+    [Fact]
+    public void T2999KeepsFullyQualifiedRootWhenLinkResolutionFails()
+    {
+        // Windows 上 /tmp 词法归一成当前盘符根 \tmp；该目录不存在时 ResolveLinkTarget 抛 IOException。
+        // 退回原始 "/tmp" 会让允许名单混进非绝对串，导致包含判定出现假否定（T2313）。
+        var canonical = SandboxRoots.CanonicalPath("/tmp");
+        Assert.True(Path.IsPathFullyQualified(canonical), canonical);
+        Assert.Equal(Path.GetFullPath("/tmp"), canonical);
+        Assert.Equal(canonical, SandboxRoots.CanonicalPath(canonical));
+    }
+
+    /// <summary>§1185：<c>workspace-write</c> 允许名单的每条根都是绝对且去重的。</summary>
+    [Fact]
+    public void T3000WritableRootsStayAbsoluteAndDeduplicatedWhenHostTmpIsAbsent()
+    {
+        var workspace = NewTempDir("dsh-ws-abs-");
+        try
+        {
+            var writable = SandboxRoots.WritableRoots(
+                new SandboxExecutionPolicy(SandboxMode.WorkspaceWrite, workspace));
+
+            Assert.Contains(Path.GetFullPath(workspace), writable);
+            Assert.Contains(SandboxRoots.CanonicalPath("/tmp"), writable);
+            Assert.All(writable, root => Assert.True(Path.IsPathFullyQualified(root), root));
+            Assert.Equal(writable.Count, writable.Distinct(StringComparer.Ordinal).Count());
+        }
+        finally
+        {
+            Cleanup();
+        }
+    }
+
+    /// <summary>§1185：任何链接解析失败的候选根都不把未归一的拼写泄漏进允许名单。</summary>
+    [Theory]
+    [InlineData("/tmp")]
+    [InlineData("relative/../missing-root")]
+    public void T3001LexicallyNormalizesRootsThatCannotBeResolved(string candidate)
+    {
+        var canonical = SandboxRoots.CanonicalPath(candidate);
+        Assert.True(Path.IsPathFullyQualified(canonical), canonical);
+        Assert.Equal(Path.GetFullPath(candidate), canonical);
+    }
+
+    /// <summary>
     /// 一比一 <c>:36</c>：<c>workspace-write</c> 授予工作区根＋平台临时区，规范化且去重。
     /// </summary>
     [Fact]

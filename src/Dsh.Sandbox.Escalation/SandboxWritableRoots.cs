@@ -21,8 +21,8 @@ public static class SandboxWritableRoots
     /// <summary>把一条被授予的根解析成执行层真正比较的路径。</summary>
     /// <param name="path">配置里或平台报出来的根。</param>
     /// <returns>
-    /// 规范化后的路径；解析失败时**原样返回拼写**（一个不存在的根在它存在之前匹配不了任何东西，
-    /// 这是保守的结果——凭空造一个后备值等于授予一条调用方从未指名的路径）。
+    /// 规范化后的路径；解析失败时退回已词法归一的绝对路径（一个不存在的根在它存在之前
+    /// 匹配不了任何东西，这是保守的结果——凭空造一个后备值等于授予一条调用方从未指名的路径）。
     /// </returns>
     /// <remarks>
     /// <para>
@@ -41,10 +41,19 @@ public static class SandboxWritableRoots
     {
         ArgumentNullException.ThrowIfNull(path);
 
+        string full;
         try
         {
-            var full = Path.GetFullPath(path);
+            full = Path.GetFullPath(path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // 连词法归一都做不到（如非法字符）：原样返回拼写，不编后备值。
+            return path;
+        }
 
+        try
+        {
             // 逐层解开符号链接（ResolveLinkTarget 只解一层，所以要循环）。
             for (var depth = 0; depth < 32; depth++)
             {
@@ -66,8 +75,10 @@ public static class SandboxWritableRoots
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            // ⚠️ 解析失败：**原样返回拼写**，不编后备值。
-            return path;
+            // ⚠️ 链接解析失败（Windows 上 /tmp 解析成盘符根 \tmp 且尚不存在时常见）：
+            // 退回词法归一的绝对路径而不是原始 "/tmp" 拼写——允许名单的每条根都必须是绝对路径，
+            // 否则包含判定会出现「看起来相同但串不同」的假否定；不存在的根仍匹配不了任何东西。
+            return full;
         }
     }
 
