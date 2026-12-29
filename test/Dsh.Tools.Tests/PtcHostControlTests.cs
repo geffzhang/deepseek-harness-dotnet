@@ -329,6 +329,75 @@ public sealed class PtcHostControlTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void T3010IsLosslessRejectsNegativeZeroAtEveryDepth(bool nested)
+    {
+        Assert.False(PtcHostControl.IsLossless(new PtcJsonNumber(-0.0)));
+        Assert.True(PtcHostControl.IsLossless(new PtcJsonNumber(0.0)));
+        PtcJsonValue candidate = nested
+            ? Obj(("n", new PtcJsonArray([new PtcJsonNumber(-0.0)])))
+            : new PtcJsonArray([new PtcJsonNumber(-0.0)]);
+        Assert.False(PtcHostControl.IsLossless(candidate));
+    }
+
+    [Theory]
+    [InlineData("root")]
+    [InlineData("array")]
+    [InlineData("object")]
+    public void T3011DoneFrameRejectsNegativeZeroCompletion(string shape)
+    {
+        var control = NewControl();
+        control.HandleFrame(Ready(), 9);
+        PtcJsonValue value = shape switch
+        {
+            "root" => new PtcJsonNumber(-0.0),
+            "array" => new PtcJsonArray([new PtcJsonNumber(-0.0)]),
+            _ => Obj(("n", new PtcJsonNumber(-0.0))),
+        };
+        control.HandleFrame(Obj(("type", new PtcJsonString("done")), ("value", value)), 40);
+        Assert.Equal(PtcFailureKind.InvalidOutput, control.Result?.Failure?.Kind);
+        Assert.Contains("lossless JSON", control.Result!.Failure!.Message);
+
+        var zero = NewControl();
+        zero.HandleFrame(Ready(), 9);
+        zero.HandleFrame(Obj(("type", new PtcJsonString("done")), ("value", new PtcJsonNumber(0.0))), 40);
+        Assert.Null(zero.Result?.Failure);
+        Assert.Equal(new PtcJsonNumber(0.0), zero.Result?.Value);
+    }
+
+    [Fact]
+    public async Task T3012BindingResolutionRejectsNegativeZero()
+    {
+        var reply = await PtcHostControl.ReplyToBindingAsync(
+            1, _ => Task.FromResult<PtcJsonValue?>(new PtcJsonNumber(-0.0)), new PtcJsonNull());
+        Assert.False(Assert.IsType<PtcJsonBool>(reply.Entries["ok"]).Value);
+        Assert.Contains("lossless JSON", Assert.IsType<PtcJsonString>(reply.Entries["message"]).Value);
+
+        var ok = await PtcHostControl.ReplyToBindingAsync(
+            2, _ => Task.FromResult<PtcJsonValue?>(new PtcJsonNumber(0.0)), new PtcJsonNull());
+        Assert.True(Assert.IsType<PtcJsonBool>(ok.Entries["ok"]).Value);
+    }
+
+    [Fact]
+    public void T3013BindingCallArgumentsRejectNegativeZero()
+    {
+        var calls = 0;
+        var control = NewControl(bindings: Bindings(async _ => { calls++; return new PtcJsonNull(); }));
+        control.HandleFrame(Ready(), 9);
+        var call = Obj(
+            ("type", new PtcJsonString("call")),
+            ("id", new PtcJsonNumber(1)),
+            ("global", new PtcJsonString("tools")),
+            ("name", new PtcJsonString("test")),
+            ("args", new PtcJsonArray([new PtcJsonNumber(-0.0)])));
+        control.HandleFrame(call, 80);
+        Assert.Equal(PtcFailureKind.Protocol, control.Result?.Failure?.Kind);
+        Assert.Contains("binding arguments must be lossless JSON", control.Result!.Failure!.Message);
+        Assert.Equal(0, calls);
+    }
+
     private static PtcJsonObject Ready() => Obj(("type", new PtcJsonString("ready")));
 
     private static PtcJsonObject Call(long id, string arg = "arg") => Obj(

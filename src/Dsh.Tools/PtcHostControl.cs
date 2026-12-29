@@ -196,11 +196,11 @@ public sealed class PtcHostControl
         }
     }
 
-    /// <summary>值与全部嵌套成员是否为无损 JSON（上游 <c>snapshotJsonValue</c> 的可观察面）。</summary>
+    /// <summary>值与全部嵌套成员是否为无损 JSON（上游 <c>snapshotJsonValue</c>／<c>decodePtcJsonWire</c> 的可观察面）。</summary>
     public static bool IsLossless(PtcJsonValue? value) => value switch
     {
         null or PtcJsonUndefined => false,
-        PtcJsonNumber number => double.IsFinite(number.Value),
+        PtcJsonNumber number => LosslessJsonNumber.IsValid(number.Value),
         PtcJsonArray array => array.Items.All(IsLossless),
         PtcJsonObject obj => obj.Entries.Values.All(IsLossless),
         PtcJsonBool or PtcJsonString or PtcJsonNull => true,
