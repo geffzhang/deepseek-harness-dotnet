@@ -49,8 +49,58 @@ internal static class LosslessJsonNumber
         double.IsFinite(value) && !(value == 0 && double.IsNegative(value));
 
     /// <summary>JS <c>String(number)</c>／<c>JSON.stringify(number)</c> 的数字文本口径。</summary>
-    public static string Text(double value) =>
-        value == 0 ? "0" : value.ToString("R", CultureInfo.InvariantCulture);
+    /// <remarks>
+    /// <c>"R"</c> 给出最短往返 digits，但定点/指数阈值与指数写法不同于 ECMAScript：
+    /// <c>1E+20</c> vs <c>100000000000000000000</c>、<c>1E-06</c> vs <c>0.000001</c>、
+    /// <c>1E-07</c> vs <c>1e-7</c>。把 digits 归一成 <c>digits × 10^(n-k)</c> 后，
+    /// <c>-6 &lt; n ≤ 21</c> 写定点，否则写小写 <c>e±</c> 且指数无前导零。
+    /// </remarks>
+    public static string Text(double value)
+    {
+        if (value == 0) return "0";
+        var raw = value.ToString("R", CultureInfo.InvariantCulture);
+        var negative = raw[0] == '-';
+        if (negative) raw = raw[1..];
+
+        var exponentIndex = raw.IndexOfAny(['E', 'e']);
+        var mantissa = exponentIndex < 0 ? raw : raw[..exponentIndex];
+        var exponent = exponentIndex < 0
+            ? 0
+            : int.Parse(raw[(exponentIndex + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+
+        var dot = mantissa.IndexOf('.');
+        var digits = dot < 0 ? mantissa : mantissa[..dot] + mantissa[(dot + 1)..];
+        var position = (dot < 0 ? digits.Length : dot) + exponent;
+
+        var leadingZeros = 0;
+        while (leadingZeros < digits.Length && digits[leadingZeros] == '0') leadingZeros += 1;
+        digits = digits[leadingZeros..];
+        position -= leadingZeros;
+
+        var count = digits.Length;
+        string text;
+        if (count <= position && position <= 21)
+        {
+            text = digits + new string('0', position - count);
+        }
+        else if (0 < position && position <= 21)
+        {
+            text = digits[..position] + "." + digits[position..];
+        }
+        else if (-6 < position && position <= 0)
+        {
+            text = "0." + new string('0', -position) + digits;
+        }
+        else
+        {
+            var shortMantissa = count == 1 ? digits : digits[..1] + "." + digits[1..];
+            var e = position - 1;
+            text = shortMantissa + "e" + (e >= 0 ? "+" : "-")
+                + Math.Abs(e).ToString(CultureInfo.InvariantCulture);
+        }
+
+        return negative ? "-" + text : text;
+    }
 }
 
 /// <summary>
