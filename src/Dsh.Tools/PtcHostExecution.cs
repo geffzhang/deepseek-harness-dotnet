@@ -232,9 +232,13 @@ public static class PtcHostExecution
             var reported = report?.OutputOverflow == true ? report.Failure : failure ?? report?.Failure;
             // 与上游 index.ts:276-280 及持久侧 Kernel.run 一致：沙箱不可用是底座结论，
             // 不是程序被文件策略拒绝，不能由 denialSignatures 反推 Denied=true。
+            // 上游 index.ts:294-297 在 done.error 到达时即按程序失败消息写定 sandbox.denied；
+            // outputOverflow 只改写最终结果，因此优先按程序终帧的原始失败归因，避免溢出折叠丢失 Denied。
+            var attribution = control?.TerminalFailure ?? reported;
             if (reported?.Kind != PtcFailureKind.SandboxUnavailable &&
+                attribution?.Kind != PtcFailureKind.SandboxUnavailable &&
                 options.DenialSignatures is { Count: > 0 } signatures &&
-                reported?.Message is { Length: > 0 } text &&
+                attribution?.Message is { Length: > 0 } text &&
                 signatures.Any(signature => text.Contains(signature, StringComparison.OrdinalIgnoreCase)))
             {
                 sandbox = sandbox with { Denied = true };

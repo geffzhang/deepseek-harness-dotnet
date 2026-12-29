@@ -85,6 +85,51 @@ public sealed class PtcHostFailureTests
     }
 
     [Fact]
+    public async Task T2991RetainsProgramDenialAttributionAcrossOuterOutputOverflow()
+    {
+        // 上游 index.ts:294-297：sandbox.denied 在 done.error 到达时即按 denial 签名写定，
+        // outputOverflow 只把最终结果折成 output-limit，不回退已算出的拒绝归因。
+        var process = new FakeProcess();
+        var options = Options(
+            maxOutputBytes: 128,
+            denialSignatures: ["EACCES"],
+            enforcement: SandboxEnforcement.Partial);
+
+        var run = PtcHostExecution.RunAsync(options, (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("done")), ("error",
+            Obj(("kind", Str("exception")), ("message", Str("EACCES: policy denied; " + new string('x', 200)))))));
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+        Assert.Equal(new PtcRunSandbox(SandboxMode.ReadOnly, true, SandboxEnforcement.Partial), result.Sandbox);
+    }
+
+    [Fact]
+    public async Task T2992DoesNotInferDenialFromOverflowDiagnosticAlone()
+    {
+        // 溢出诊断自身不含拒绝签名时不得误标 Denied；正对照防止把外层账本结论当程序拒绝。
+        var process = new FakeProcess();
+        var options = Options(
+            maxOutputBytes: 128,
+            denialSignatures: ["EACCES"],
+            enforcement: SandboxEnforcement.Partial);
+
+        var run = PtcHostExecution.RunAsync(options, (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("done")), ("error",
+            Obj(("kind", Str("exception")), ("message", Str("plain failure; " + new string('x', 200)))))));
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+        Assert.Equal(new PtcRunSandbox(SandboxMode.ReadOnly, false, SandboxEnforcement.Partial), result.Sandbox);
+    }
+
+    [Fact]
     public async Task T2990StillMarksDeniedOnWorkerExitWithDenialSignature()
     {
         // 守卫只排除 SandboxUnavailable，不削弱普通程序/进程失败的拒绝归因。
@@ -314,11 +359,12 @@ public sealed class PtcHostFailureTests
         SandboxEnforcement? enforcement = null,
         IReadOnlyList<RunnerFailureRule>? runnerFailureRules = null,
         string? confinementRunner = null,
+        int maxOutputBytes = 1024,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<PtcJsonValue, Task<PtcJsonValue?>>>>? bindings = null) =>
         new(
             PtcLaunch.ValidateConfig(new PtcNodeConfig
             {
-                MaxOutputBytes = 1024,
+                MaxOutputBytes = maxOutputBytes,
                 MaxMessageBytes = maxMessageBytes,
                 GraceMs = 50,
             }),
@@ -326,7 +372,7 @@ public sealed class PtcHostFailureTests
             {
                 ["code"] = new PtcJsonString("return 1"),
                 ["namespaces"] = new PtcJsonArray([]),
-                ["maxOutputBytes"] = new PtcJsonNumber(1024),
+                ["maxOutputBytes"] = new PtcJsonNumber(maxOutputBytes),
             }),
             bindings ?? PtcHostControlOptions.EmptyBindings,
             new SandboxExecutionPolicy(SandboxMode.ReadOnly, "/workspace"),

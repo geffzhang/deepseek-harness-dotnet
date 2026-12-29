@@ -81,6 +81,12 @@ public sealed class PtcHostControl
 
     public PtcHostControlResult? Result { get; private set; }
 
+    /// <summary>程序终帧携带的原始失败；外层输出溢出只改写 <see cref="Result"/>，不改写这里的归因文本。</summary>
+    public PtcRunFailure? TerminalFailure
+    {
+        get { lock (_gate) return _terminalFailure; }
+    }
+
     public IReadOnlyList<string> Logs => _logs;
 
     public IReadOnlyList<PtcJsonValue> Sent => _sent;
