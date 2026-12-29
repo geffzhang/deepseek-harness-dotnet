@@ -486,6 +486,66 @@ public sealed class PtcPersistentRuntimeTests
         }
     }
 
+    [Theory]
+    [InlineData(@"C:\work", true)]
+    [InlineData(@"\\server\share\work", true)]
+    [InlineData(@"\remote\work", true)]
+    [InlineData("/unix/work", true)]
+    [InlineData("work", false)]
+    [InlineData("C:work", false)]
+    public void T3019PersistentResolveValidatesCwdWithNodeIsAbsoluteSemantics(string cwd, bool accepted)
+    {
+        if (!OperatingSystem.IsWindows() && (cwd.StartsWith("C:", StringComparison.Ordinal) || cwd.StartsWith('\\')))
+        {
+            return;
+        }
+
+        var (runtime, _) = Host();
+        if (accepted)
+        {
+            Assert.Equal(cwd, runtime.Resolve(Request("1", cwd: cwd)).Cwd);
+        }
+        else
+        {
+            Assert.Contains("cwd must be absolute",
+                Assert.Throws<InvalidOperationException>(() => runtime.Resolve(Request("1", cwd: cwd))).Message!);
+        }
+    }
+
+    [Theory]
+    [InlineData("C:work", true)]
+    [InlineData(@"\remote\work", false)]
+    public async Task T3021PersistentRunRejectsDriveRelativeCwdAndAcceptsRootRelative(string cwd, bool rejected)
+    {
+        if (!OperatingSystem.IsWindows() && cwd.StartsWith('\\'))
+        {
+            return;
+        }
+
+        var (runtime, factory) = Host();
+        await using var _ = runtime;
+        string? seenCwd = null;
+        factory.OnRun = (_, spec) =>
+        {
+            seenCwd = spec.Cwd;
+            return Task.FromResult(Ok(1));
+        };
+        var spec = new PtcRunSpec(
+            Request("1", policy: new SandboxExecutionPolicy(SandboxMode.DangerFullAccess, cwd), cwd: cwd),
+            cwd, 1_000);
+        if (rejected)
+        {
+            Assert.Contains("run requires resolved inputs",
+                (await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.RunAsync(spec))).Message);
+            Assert.Empty(factory.Kernels);
+        }
+        else
+        {
+            await runtime.RunAsync(spec);
+            Assert.Equal(cwd, seenCwd);
+        }
+    }
+
     private static (PtcPersistentRuntime Runtime, FakeKernelFactory Factory) Host(
         Context? ctx = null,
         Func<string, string>? stripProgram = null,

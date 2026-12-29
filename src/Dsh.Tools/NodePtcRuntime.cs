@@ -156,7 +156,7 @@ public sealed class NodePtcRuntime : PtcRuntime
 
         var policy = request.SandboxPolicy ?? DefaultPolicy();
         var cwd = request.Cwd ?? policy.WorkspaceRoot;
-        if (!Path.IsPathFullyQualified(cwd))
+        if (!PtcLaunch.IsAbsoluteRemotePath(cwd))
         {
             throw new InvalidOperationException("ptc-runtime-node: cwd must be absolute");
         }
@@ -223,7 +223,7 @@ public sealed class NodePtcRuntime : PtcRuntime
                 throw new InvalidOperationException("ptc-runtime-node: run requires a resolved sandbox policy");
             }
 
-            if (!Path.IsPathFullyQualified(spec.Cwd) ||
+            if (!PtcLaunch.IsAbsoluteRemotePath(spec.Cwd) ||
                 spec.TimeoutMs is { } timeout &&
                 (!double.IsFinite(timeout) || timeout <= 0 || timeout > _config.MaxTimeoutMs))
             {

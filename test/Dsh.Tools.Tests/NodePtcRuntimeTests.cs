@@ -258,6 +258,65 @@ public sealed class NodePtcRuntimeTests
         Assert.True(process.Terminated);
     }
 
+    /// <summary>
+    /// cwd 绝对性对齐上游 <c>node:path</c> 的 <c>isAbsolute</c>（§1187 的
+    /// <see cref="PtcLaunch.IsAbsoluteRemotePath"/>）：接受 root-relative 与 UNC，
+    /// 拒绝 Windows drive-relative <c>C:work</c> 与裸相对路径。
+    /// </summary>
+    [Theory]
+    [InlineData(@"C:\work", true)]
+    [InlineData(@"\\server\share\work", true)]
+    [InlineData(@"\remote\work", true)]
+    [InlineData("/unix/work", true)]
+    [InlineData("work", false)]
+    [InlineData("C:work", false)]
+    public void T3018ResolveValidatesCwdWithNodeIsAbsoluteSemantics(string cwd, bool accepted)
+    {
+        if (!OperatingSystem.IsWindows() && (cwd.StartsWith("C:", StringComparison.Ordinal) || cwd.StartsWith('\\')))
+        {
+            return;
+        }
+
+        var runtime = Build();
+        if (accepted)
+        {
+            Assert.Equal(cwd, runtime.Resolve(Request(cwd: cwd)).Cwd);
+        }
+        else
+        {
+            Assert.Contains("cwd must be absolute",
+                Assert.Throws<InvalidOperationException>(() => runtime.Resolve(Request(cwd: cwd))).Message!);
+        }
+    }
+
+    [Theory]
+    [InlineData("C:work", true)]
+    [InlineData(@"\remote\work", false)]
+    public async Task T3020RunRejectsDriveRelativeCwdAndAcceptsRootRelative(string cwd, bool rejected)
+    {
+        if (!OperatingSystem.IsWindows() && cwd.StartsWith('\\'))
+        {
+            return;
+        }
+
+        var executor = new FakeExecutor();
+        var runtime = Build(executor: executor);
+        await using var _ = runtime;
+        var spec = new PtcRunSpec(Request(policy: Policy(SandboxMode.DangerFullAccess, cwd), cwd: cwd), cwd, 1_000);
+        if (rejected)
+        {
+            Assert.Contains("run requires resolved cwd and timeout",
+                (await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.RunAsync(spec))).Message);
+            Assert.Null(executor.LastOptions);
+        }
+        else
+        {
+            var result = await runtime.RunAsync(spec);
+            Assert.Null(result.Error);
+            Assert.Equal(cwd, executor.LastOptions!.Cwd);
+        }
+    }
+
     private static NodePtcRuntime Build(
         PtcNodeConfig? config = null,
         PtcLaunchConfig? launch = null,

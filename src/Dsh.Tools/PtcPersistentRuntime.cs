@@ -162,7 +162,7 @@ public sealed class PtcPersistentRuntime : PtcRuntime
 
         var policy = request.SandboxPolicy ?? DefaultPolicy();
         var cwd = request.Cwd ?? policy.WorkspaceRoot;
-        if (!Path.IsPathFullyQualified(cwd))
+        if (!PtcLaunch.IsAbsoluteRemotePath(cwd))
         {
             throw new InvalidOperationException("persistent PTC: cwd must be absolute");
         }
@@ -195,7 +195,7 @@ public sealed class PtcPersistentRuntime : PtcRuntime
     {
         ArgumentNullException.ThrowIfNull(spec);
         if (_disposed) throw new InvalidOperationException("persistent PTC: run after disposal");
-        if (spec.Request.SandboxPolicy is not { } policy || !Path.IsPathFullyQualified(spec.Cwd) ||
+        if (spec.Request.SandboxPolicy is not { } policy || !PtcLaunch.IsAbsoluteRemotePath(spec.Cwd) ||
             spec.TimeoutMs is { } timeout &&
             (!double.IsFinite(timeout) || timeout <= 0 || timeout > _config.MaxTimeoutMs))
         {
