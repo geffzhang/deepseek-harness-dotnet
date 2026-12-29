@@ -64,6 +64,12 @@
     </PackageReference>
   </ItemGroup>
 
+  <!-- §1191：上游 packages/sdk/client/tests/fake-runtime.ts 的脚本化真子进程，
+       Node 22 原生类型剥离直跑，判据经真 stdio JSON-RPC 驱动 SdkSubagentRunDriver。 -->
+  <ItemGroup>
+    <None Update="Fixtures\fake-runtime.ts" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />

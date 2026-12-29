@@ -501,6 +501,9 @@ public sealed class SystemSdkRuntimeProcessFactory : ISdkRuntimeProcessFactory
             };
             foreach (var arg in launch.Args) start.ArgumentList.Add(arg);
             if (launch.WorkingDirectory is not null) start.WorkingDirectory = launch.WorkingDirectory;
+            // ⚠️ ProcessStartInfo.Environment 默认继承父进程环境；不先清空，launch 里
+            // 「脱敏后删掉」的变量仍会从父进程漏进孩子（上游 Node spawn(env) 是替换语义）。
+            start.Environment.Clear();
             foreach (var pair in launch.Environment())
             {
                 if (pair.Value is null) start.Environment.Remove(pair.Key);

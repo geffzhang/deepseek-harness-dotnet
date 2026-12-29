@@ -1,5 +1,6 @@
 namespace Dsh.AgentLoop;
 
+using System.Text.Json.Nodes;
 using Dsh.Sdk.Client;
 using Dsh.Sdk.Protocol;
 using Dsh.Session;
@@ -167,6 +168,51 @@ public static class SdkSubagentOutcome
             SdkSubagentFailure.FailureDiagnostic(
                 SdkFailureStage.SessionRun, SdkFailureCategory.ChildUnknown)),
     };
+
+    /// <summary>
+    /// 从 <c>turn/end</c> 通知里的 wire reason 信封映射停止原因与安全诊断
+    /// （上游 <c>sdkChildOutcome(event.data.reason)</c> 接收的正是 wire 对象）。
+    /// </summary>
+    /// <remarks>
+    /// <b>为什么与强类型重载并列。</b> 子进程经 stdio 送来的事件是原始 JSON；上游把它直接
+    /// 交给 <c>sdkChildOutcome</c>。本仓两端共用同一张安全事实表，避免 wire 路径另造一套
+    /// 诊断文案而与 <see cref="ChildOutcome(TurnEndReason?)"/> 分岔。
+    /// </remarks>
+    public static SdkChildOutcome WireChildOutcome(JsonObject? reason)
+    {
+        if (reason is null)
+        {
+            return ChildOutcome((TurnEndReason?)null);
+        }
+
+        var kind = reason["kind"] is JsonValue value && value.TryGetValue<string>(out var text)
+            ? text
+            : "unknown";
+        return kind switch
+        {
+            "completed" => new(SubagentStopReason.Completed, null),
+            "max-tokens" => new(SubagentStopReason.MaxTokens, null),
+            "aborted" => reason["reason"] is JsonObject cause
+                && cause["kind"] is JsonValue causeValue
+                && causeValue.TryGetValue<string>(out var causeKind)
+                && causeKind == "disposed"
+                    ? new(
+                        SubagentStopReason.Aborted,
+                        SdkSubagentFailure.FailureDiagnostic(
+                            SdkFailureStage.SessionRun, SdkFailureCategory.ChildDisposed))
+                    : new(SubagentStopReason.Aborted, null),
+            "blocked" => new(SubagentStopReason.Refusal, null),
+            "error" => new(
+                SubagentStopReason.Error,
+                SdkSubagentFailure.FailureDiagnostic(
+                    SdkFailureStage.SessionRun, SdkFailureCategory.ChildError)),
+            "interrupted" => new(SubagentStopReason.Error, null),
+            _ => new(
+                SubagentStopReason.Error,
+                SdkSubagentFailure.FailureDiagnostic(
+                    SdkFailureStage.SessionRun, SdkFailureCategory.ChildUnknown)),
+        };
+    }
 
     /// <summary>把一次 SDK 启动回滚聚合折叠成固定安全事实（上游 <c>sdkStartupFailure</c>）。</summary>
     /// <param name="error">启动期原始异常；带两条以上内层异常时视为「initialize 失败 + 回滚失败」。</param>

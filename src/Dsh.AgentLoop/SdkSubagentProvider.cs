@@ -112,11 +112,14 @@ public sealed record SdkSubagentRoute(
 
 /// <summary>
 /// 交给 SDK 子进程驱动的一次完整启动规格（上游 <c>subagent-dsh-sdk/src/run.ts</c> 的
-/// <c>SdkRunSpec</c>）。
+/// <c>SdkRunSpec</c> 加上本仓所需的请求载体）。
 /// </summary>
 /// <remarks>
-/// <b>当前是 provider 装配层的出口，不是真进程驱动。</b> 真 <c>DeepSeekHarness</c> 子进程
-/// 握手、会话运行与三级拆卸尚未接线，由 <see cref="SdkSubagentProvider"/> 的启动接缝承接。
+/// <b>形状差：上游 <c>startSdkRun(request, spec)</c> 单独收 request，本仓把它作为规格的末字段。</b>
+/// 上游 <c>SdkRunSpec</c> 只描述子进程启动参数，<c>request</c> 提供 <c>prompt</c> 与 <c>signal</c>；
+/// 本仓的启动接缝是 <c>Func&lt;SdkRunSpec, Task&lt;SubagentRun&gt;&gt;</c>，把 request 放进规格可让
+/// 判据继续直接构造规格而不必改所有既有接缝。真进程驱动见
+/// <see cref="SdkSubagentRunDriver.StartAsync"/>。
 /// </remarks>
 public sealed record SdkRunSpec(
     string? DshBin,
@@ -130,7 +133,8 @@ public sealed record SdkRunSpec(
     double ShutdownTimeoutMs,
     double DisposeEofGraceMs,
     double DisposeGraceMs,
-    Action<Exception, SubagentStopReason>? OnError = null);
+    Action<Exception, SubagentStopReason>? OnError = null,
+    ResolvedSubagentStartRequest? Request = null);
 
 /// <summary>
 /// 进程外 SDK 子代理 provider 的装配、能力广告、配置准入与路由解析
@@ -171,8 +175,7 @@ public sealed class SdkSubagentProvider : ISubagentProvider
         Func<IReadOnlyDictionary<string, string?>>? parentEnvironment = null)
     {
         _config = config.Validate();
-        _start = start ?? (_ => throw new NotSupportedException(
-            "SDK child runtime driver is not wired into the subagent provider yet"));
+        _start = start is null ? SdkSubagentRunDriver.StartAsync : start;
         _logWarn = logWarn;
         _parentEnvironment = parentEnvironment ?? ReadCurrentEnvironment;
     }
@@ -199,10 +202,10 @@ public sealed class SdkSubagentProvider : ISubagentProvider
             ?? throw new InvalidOperationException("subagents runtime is not mounted on this context");
         var provider = new SdkSubagentProvider(
             resolved,
-            start,
+            start is null ? SdkSubagentRunDriver.StartAsync : start,
             logWarn ?? new Action<Exception>(error => ctx.Logger.Log(
                 LogLevel.Warning,
-                $"subagent-dsh-sdk \"{resolved.ProviderName}\": child start failed: {error.Message}")));
+                $"subagent-dsh-sdk \"{resolved.ProviderName}\": child run failed: {error.Message}")));
         return runtime.RegisterProvider(provider);
     }
 
@@ -286,7 +289,8 @@ public sealed class SdkSubagentProvider : ISubagentProvider
             (error, stopReason) =>
             {
                 try { _logWarn?.Invoke(error); } catch { /* 宿主诊断槽不能替代子代理失败 */ }
-            });
+            },
+            request);
     }
 
     private static IReadOnlyDictionary<string, string?> ReadCurrentEnvironment()
