@@ -176,7 +176,7 @@ public sealed class OutputLedger
                 System.Text.Json.JsonValueKind.True => new PtcJsonBool(true),
                 System.Text.Json.JsonValueKind.False => new PtcJsonBool(false),
                 System.Text.Json.JsonValueKind.String => new PtcJsonString(element.GetString()!),
-                System.Text.Json.JsonValueKind.Number => new PtcJsonNumber(element.GetDouble()),
+                System.Text.Json.JsonValueKind.Number => LosslessNumber(element.GetDouble()),
                 System.Text.Json.JsonValueKind.Null => new PtcJsonNull(),
                 _ => throw new InvalidOperationException($"unsupported JSON element: {element.ValueKind}"),
             };
@@ -184,9 +184,15 @@ public sealed class OutputLedger
 
         if (value.TryGetValue<bool>(out var boolean)) return new PtcJsonBool(boolean);
         if (value.TryGetValue<string>(out var text)) return new PtcJsonString(text);
-        if (value.TryGetValue<double>(out var number)) return new PtcJsonNumber(number);
+        if (value.TryGetValue<double>(out var number)) return LosslessNumber(number);
         if (value.TryGetValue<int>(out var integer)) return new PtcJsonNumber(integer);
         if (value.TryGetValue<long>(out var longInteger)) return new PtcJsonNumber(longInteger);
         throw new InvalidOperationException("unsupported JSON scalar");
     }
+
+    /// <summary>把 JSON 数字落成无损 <see cref="PtcJsonNumber"/>；<c>-0</c> 与非有限数不合法。</summary>
+    private static PtcJsonNumber LosslessNumber(double value) =>
+        LosslessJsonNumber.IsValid(value)
+            ? new PtcJsonNumber(value)
+            : throw new ArgumentException("not a lossless JSON number", nameof(value));
 }

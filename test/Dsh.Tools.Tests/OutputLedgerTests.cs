@@ -116,6 +116,19 @@ public sealed class OutputLedgerTests
         }
     }
 
+    [Fact]
+    public void T3006FromJsonNodeRejectsNegativeZero()
+    {
+        // 上游 snapshotJsonValue(-0) 与 decodePtcJsonWire([-0]) 都拒绝负零。
+        var root = Assert.Throws<ArgumentException>(() => OutputLedger.FromJsonNode(JsonNode.Parse("-0")));
+        Assert.Contains("lossless", root.Message);
+        Assert.Throws<ArgumentException>(() => OutputLedger.FromJsonNode(JsonNode.Parse("{\"n\":-0}")));
+        Assert.Throws<ArgumentException>(() =>
+            new OutputLedger(32).Success([], JsonNode.Parse("-0")));
+
+        Assert.Equal(new PtcJsonNumber(0.0), OutputLedger.FromJsonNode(JsonNode.Parse("0")));
+    }
+
     private static string Repeat(string unit, int count)
     {
         var builder = new System.Text.StringBuilder(unit.Length * count);

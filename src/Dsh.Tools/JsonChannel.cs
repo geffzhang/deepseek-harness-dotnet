@@ -326,7 +326,7 @@ public static class PtcJsonValueBytes
                 text.Append(boolean.Value ? "true" : "false");
                 break;
             case PtcJsonNumber number:
-                text.Append(number.Value.ToString("R", CultureInfo.InvariantCulture));
+                text.Append(LosslessJsonNumber.Text(number.Value));
                 break;
             case PtcJsonString str:
                 AppendString(text, str.Value);

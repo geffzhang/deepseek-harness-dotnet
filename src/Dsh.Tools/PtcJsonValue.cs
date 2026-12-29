@@ -13,7 +13,7 @@ public sealed record PtcJsonNull : PtcJsonValue;
 /// <param name="Value">真值。</param>
 public sealed record PtcJsonBool(bool Value) : PtcJsonValue;
 
-/// <summary>JSON 数字（有限值）。</summary>
+/// <summary>JSON 数字（有限且非 <c>-0</c> 的无损值）。</summary>
 /// <param name="Value">数值。</param>
 public sealed record PtcJsonNumber(double Value) : PtcJsonValue;
 
@@ -34,6 +34,24 @@ public sealed record PtcJsonObject(IReadOnlyDictionary<string, PtcJsonValue> Ent
 /// 专门钉"遇到它会失败而不是当 null 序列化"。仅用于表达那一条边界。
 /// </summary>
 public sealed record PtcJsonUndefined : PtcJsonValue;
+
+/// <summary>
+/// 无损 JSON 的数字不变量（上游 <c>snapshotJsonValue</c>／<c>snapshotPtcJsonValue</c>／
+/// <c>decodePtcJsonWire</c> 三处一致：拒绝非有限数与 <c>-0</c>）。
+/// </summary>
+/// <remarks>
+/// <b>为什么 <c>-0</c> 不无损：</b> <c>JSON.stringify(-0)</c> 会丢掉负号写成 <c>0</c>，
+/// 而 <c>Object.is(-0, 0)</c> 为假，往返会改变可观察身份。
+/// </remarks>
+internal static class LosslessJsonNumber
+{
+    public static bool IsValid(double value) =>
+        double.IsFinite(value) && !(value == 0 && double.IsNegative(value));
+
+    /// <summary>JS <c>String(number)</c>／<c>JSON.stringify(number)</c> 的数字文本口径。</summary>
+    public static string Text(double value) =>
+        value == 0 ? "0" : value.ToString("R", CultureInfo.InvariantCulture);
+}
 
 /// <summary>
 /// 不物化完整转义文本、逐码点计算 JSON 序列化字节（上游
@@ -106,7 +124,8 @@ public static class JsonByteMeter
                         break;
                     }
                     case PtcJsonNumber number:
-                        if (!Add(Encoding.UTF8.GetByteCount(NumberText(number.Value)))) return null;
+                        if (!LosslessJsonNumber.IsValid(number.Value)) return null;
+                        if (!Add(Encoding.UTF8.GetByteCount(LosslessJsonNumber.Text(number.Value)))) return null;
                         break;
                     case PtcJsonBool boolean:
                         if (!Add(boolean.Value ? 4 : 5)) return null;
@@ -208,11 +227,8 @@ public static class JsonByteMeter
         return Encoding.UTF8.GetByteCount(character);
     }
 
-    /// <summary>
-    /// 数字的 JS <c>String(number)</c> 等价（lossless JSON 只含有限数，判据覆盖常见形态）。
-    /// 大数的指数大小写/加号约定与 ECMAScript 有细微分叉，本仓 lossless 输入不含该形态。
-    /// </summary>
-    private static string NumberText(double value) => value.ToString("R", CultureInfo.InvariantCulture);
+    /// <summary>数字的 JS <c>String(number)</c> 等价；负零按 <c>"0"</c> 计，与序列化器同一张表。</summary>
+    private static string NumberText(double value) => LosslessJsonNumber.Text(value);
 
     private enum WorkKind
     {

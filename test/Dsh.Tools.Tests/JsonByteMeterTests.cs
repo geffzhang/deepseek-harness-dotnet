@@ -40,6 +40,16 @@ public sealed class JsonByteMeterTests
         Assert.Equal(new string('"', 15), JsonByteMeter.TruncateStringBytes(quotes, 32));
     }
 
+    [Fact]
+    public void T3004RejectsNegativeZeroAndSerializesZeroAsJsDoes()
+    {
+        // 上游 output-json.ts 以 String(number) 计字节，且 lossless JSON 不接受 -0。
+        Assert.Null(JsonByteMeter.ValueBytesUpTo(new PtcJsonNumber(-0.0), 16));
+        Assert.Equal(1, JsonByteMeter.ValueBytesUpTo(new PtcJsonNumber(0.0), 1));
+        Assert.Equal("0", System.Text.Encoding.UTF8.GetString(PtcJsonValueBytes.Serialize(new PtcJsonNumber(-0.0))));
+        Assert.Equal("0", System.Text.Encoding.UTF8.GetString(PtcJsonValueBytes.Serialize(new PtcJsonNumber(0.0))));
+    }
+
     private static PtcJsonValue Sample() => new PtcJsonObject(new Dictionary<string, PtcJsonValue>
     {
         ["empty"] = new PtcJsonObject(new Dictionary<string, PtcJsonValue>()),

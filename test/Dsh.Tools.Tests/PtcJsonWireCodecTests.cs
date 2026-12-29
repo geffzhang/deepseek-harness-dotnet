@@ -115,6 +115,38 @@ public sealed class PtcJsonWireCodecTests
         Assert.Contains("undefined JSON object property", undefinedProperty.Message);
     }
 
+    [Fact]
+    public void T3002EncodeRejectsNegativeZeroAtEveryPosition()
+    {
+        // 上游 json-wire.spec.ts:9 的 snapshotPtcJsonValue(-0) 拒绝：编码后的 wire 必须能往返解码。
+        var candidates = new PtcJsonValue[]
+        {
+            new PtcJsonNumber(-0.0),
+            new PtcJsonArray([new PtcJsonNumber(-0.0)]),
+            Obj(("n", new PtcJsonNumber(-0.0))),
+        };
+        foreach (var candidate in candidates)
+        {
+            var error = Assert.Throws<ArgumentException>(() => PtcJsonWireCodec.Encode(candidate));
+            Assert.Contains("negative-zero", error.Message);
+        }
+
+        // 正零仍然是无损 JSON，且编码后能原样往返。
+        var zeroWire = PtcJsonWireCodec.Encode(new PtcJsonNumber(0.0));
+        Assert.Equal(new PtcJsonNumber(0.0), PtcJsonWireCodec.DecodeTokens(zeroWire));
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void T3003EncodeRejectsNonFiniteNumbers(double number)
+    {
+        var error = Assert.Throws<ArgumentException>(() =>
+            PtcJsonWireCodec.Encode(new PtcJsonArray([new PtcJsonNumber(number)])));
+        Assert.Contains("non-finite", error.Message);
+    }
+
     private static bool SameJson(PtcJsonValue? left, PtcJsonValue? right) => (left, right) switch
     {
         (null, null) => true,

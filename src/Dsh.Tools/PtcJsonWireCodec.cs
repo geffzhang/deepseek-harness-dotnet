@@ -47,6 +47,10 @@ public static class PtcJsonWireCodec
                     {
                         throw new ArgumentException("cannot encode a non-finite JSON number", nameof(value));
                     }
+                    if (number.Value == 0 && double.IsNegative(number.Value))
+                    {
+                        throw new ArgumentException("cannot encode a negative-zero JSON number", nameof(value));
+                    }
                     wire.Add(current);
                     break;
                 case PtcJsonArray array:
@@ -133,7 +137,7 @@ public static class PtcJsonWireCodec
                     value = token;
                     break;
                 case PtcJsonNumber number:
-                    if (!double.IsFinite(number.Value) || (number.Value == 0 && double.IsNegative(number.Value))) return null;
+                    if (!LosslessJsonNumber.IsValid(number.Value)) return null;
                     value = token;
                     break;
                 case PtcJsonObject marker:

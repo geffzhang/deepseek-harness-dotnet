@@ -228,6 +228,27 @@ public sealed class JsonChannelTests
         Assert.Equal(Text(PtcJsonValueBytes.Serialize(value)), Text(frame.AsSpan(4)));
     }
 
+    [Fact]
+    public async Task T3005SendRejectsNegativeZeroWithoutQueueingAFrame()
+    {
+        var transport = new FakeTransport();
+        using var channel = new JsonChannel(transport, 1024, Ignore, Ignore);
+        var negativeZero = new PtcJsonObject(new Dictionary<string, PtcJsonValue>
+        {
+            ["n"] = new PtcJsonNumber(-0.0),
+        });
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() => channel.SendAsync(negativeZero));
+        Assert.Contains("exceeds", rejected.Message);
+        Assert.Empty(transport.Frames);
+
+        var positiveZero = new PtcJsonObject(new Dictionary<string, PtcJsonValue>
+        {
+            ["n"] = new PtcJsonNumber(0.0),
+        });
+        await channel.SendAsync(positiveZero);
+        Assert.Equal("{\"n\":0}", Text(Assert.Single(transport.Frames).AsSpan(4)));
+    }
+
     private static void Ignore(PtcJsonValue _, int __) { }
 
     private static void Ignore(Exception _, JsonChannelFailureKind __) { }
