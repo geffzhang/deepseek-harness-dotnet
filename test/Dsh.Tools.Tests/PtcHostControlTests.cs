@@ -302,6 +302,33 @@ public sealed class PtcHostControlTests
         }
     }
 
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
+    public void T2996FoldsJsonNullCompletionWhenBudgetCannotCarryIt(int maxOutputBytes, bool expectLimit)
+    {
+        // 上游 output-ledger.ts:23-26：done.value = null 计入 4 字节完成值预算，不得被当作无值绕过。
+        var control = NewControl(maxOutputBytes: maxOutputBytes);
+        control.HandleFrame(Ready(), 9);
+        control.HandleFrame(Obj(
+            ("type", new PtcJsonString("done")),
+            ("value", new PtcJsonNull())), 20);
+
+        var result = Assert.IsType<PtcHostControlResult>(control.Result);
+        if (expectLimit)
+        {
+            Assert.Equal(PtcFailureKind.OutputLimit, result.Failure?.Kind);
+            Assert.False(result.ValuePresent);
+            Assert.Null(result.Value);
+        }
+        else
+        {
+            Assert.Null(result.Failure);
+            Assert.True(result.ValuePresent);
+            Assert.Equal(new PtcJsonNull(), result.Value);
+        }
+    }
+
     private static PtcJsonObject Ready() => Obj(("type", new PtcJsonString("ready")));
 
     private static PtcJsonObject Call(long id, string arg = "arg") => Obj(

@@ -72,6 +72,25 @@ public sealed class OutputLedger
             ValuePresent: value is null ? null : true);
     }
 
+    /// <summary>
+    /// 把带显式「有值」标记的完成值定稿到合并上限下（上游 <c>output.success(logs, value)</c> 的
+    /// <c>value !== undefined</c> 语义）。JSON <c>null</c> 也是一个完成值，按 4 字节计入预算，
+    /// 不能再被 <see cref="JsonNode"/> 的「JSON null ↔ 无值」二义吞掉。
+    /// </summary>
+    public PtcRunResult Success(IReadOnlyList<string> logs, PtcJsonValue? value, bool valuePresent)
+    {
+        if (valuePresent && value is not null &&
+            JsonByteMeter.ValueBytesUpTo(value, _maxBytes - _bytes) is null)
+        {
+            return Limit(logs);
+        }
+
+        return new PtcRunResult(
+            logs,
+            value is null ? null : ToJsonNode(value),
+            ValuePresent: valuePresent && value is not null ? true : null);
+    }
+
     /// <summary>把失败诊断定稿；合并字节超上限时 output-limit 优先。</summary>
     public PtcRunResult Failure(IReadOnlyList<string> logs, PtcRunFailure error)
     {
@@ -124,6 +143,9 @@ public sealed class OutputLedger
         var message = JsonByteMeter.TruncateStringBytes(fullMessage, availableMessageBytes);
         return new PtcRunResult(retained, Error: new PtcRunFailure(PtcFailureKind.OutputLimit, message));
     }
+
+    private static JsonNode? ToJsonNode(PtcJsonValue value) =>
+        JsonNode.Parse(PtcJsonValueBytes.Serialize(value));
 
     /// <summary>
     /// 把 <see cref="JsonNode"/> 无损转成 <see cref="PtcJsonValue"/>（供调用方在边界使用）。

@@ -94,6 +94,28 @@ public sealed class OutputLedgerTests
         Assert.True(exact.Logs[0].Length < 50 * 3, "必须被截断而不是整条放进去");
     }
 
+    [Theory]
+    [InlineData(5, true, true)]
+    [InlineData(6, true, false)]
+    [InlineData(5, false, false)]
+    public void T2995CountsJsonNullCompletionAgainstTheOuterBudget(int maxBytes, bool valuePresent, bool expectLimit)
+    {
+        // 上游 output-ledger.ts:23-26 的 value !== undefined：JSON null 也是一个完成值，占 4 字节。
+        // [] 已占 2 字节 ⇒ 6 字节刚好装下 null，5 字节必须折成 output-limit；无值则只需 2 字节。
+        var result = new OutputLedger(maxBytes).Success([], new PtcJsonNull(), valuePresent);
+        if (expectLimit)
+        {
+            Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+            Assert.False(result.HasValue);
+        }
+        else
+        {
+            Assert.Null(result.Error);
+            Assert.Equal(valuePresent, result.HasValue);
+            Assert.Null(result.Value);
+        }
+    }
+
     private static string Repeat(string unit, int count)
     {
         var builder = new System.Text.StringBuilder(unit.Length * count);

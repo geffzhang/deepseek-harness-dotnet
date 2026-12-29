@@ -621,6 +621,37 @@ public sealed class PtcPersistentKernelControlTests
         Assert.Null(result.Error);
     }
 
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
+    public async Task T2998PersistentJsonNullCompletionRespectsOuterBudget(int maxOutputBytes, bool expectLimit)
+    {
+        // 上游 persistent.ts:138 的 output.success / output.limit：持久求值同样按 4 字节
+        // 计入 JSON null 完成值，超预算即折叠为 output-limit 并停机清状态。
+        var f = new Fixture(maxOutputBytes: maxOutputBytes);
+        f.Ready();
+        var run = f.Control.BeginAsync(f.Spec("null", owner: new object()), "null", f.BindingMap());
+        f.Control.HandleFrame(f.Frame(1, f.Obj(
+            ("type", f.Str("done")),
+            ("value", f.Wire(new PtcJsonNull())))), 32);
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        if (expectLimit)
+        {
+            Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+            Assert.False(result.HasValue);
+            Assert.Single(f.Stops);
+        }
+        else
+        {
+            Assert.Null(result.Error);
+            Assert.True(result.HasValue);
+            Assert.True(result.ValuePresent);
+            Assert.Null(result.Value);
+            Assert.Empty(f.Stops);
+        }
+    }
+
     private static PtcJsonValue PtcJsonStringOf(string value) => new PtcJsonString(value);
 
     private static string? Str(PtcJsonValue obj, string key) =>

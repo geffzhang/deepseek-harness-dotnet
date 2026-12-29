@@ -513,9 +513,7 @@ public sealed class PtcPersistentKernelControl(PtcPersistentKernelControlOptions
                 : evaluation.Logs)
             : failure is not null
                 ? evaluation.Ledger.Failure(evaluation.Logs, failure)
-                : evaluation.Ledger.Success(
-                    evaluation.Logs,
-                    value is not null ? JsonNode.Parse(PtcJsonValueBytes.Serialize(value)) : null);
+                : evaluation.Ledger.Success(evaluation.Logs, value, value is not null);
         var keepValue = outcome.Error is null && outcome.HasValue && value is not null;
         var result = new PtcRunResult(
             outcome.Logs,

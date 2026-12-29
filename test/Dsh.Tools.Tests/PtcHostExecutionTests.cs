@@ -606,6 +606,38 @@ public sealed class PtcHostExecutionTests
         Assert.True(seenToken.Value.IsCancellationRequested);
     }
 
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
+    public async Task T2997PerCallJsonNullCompletionRespectsOuterBudget(int maxOutputBytes, bool expectLimit)
+    {
+        // 上游 host-failures.spec.ts:352 与 output-ledger.ts:23-26：无损 JSON null 完成值
+        // 既不能被当作无值，也不能在紧预算下绕过 output-limit 折叠。
+        var process = new FakeHostProcess();
+        var run = PtcHostExecution.RunAsync(Options(maxOutputBytes: maxOutputBytes),
+            (_, _) => Task.FromResult<IPtcHostProcess>(process),
+            afterExitFrames: () => Task.CompletedTask);
+        process.Transport.Push(Obj(("type", Str("ready"))));
+        await WaitForAsync(() => process.Transport.Written.Count >= 1);
+        process.Transport.Push(Obj(("type", Str("done")), ("value", Wire(new PtcJsonNull()))));
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        if (expectLimit)
+        {
+            Assert.Equal(PtcFailureKind.OutputLimit, result.Error?.Kind);
+            Assert.False(result.HasValue);
+        }
+        else
+        {
+            Assert.Null(result.Error);
+            Assert.True(result.HasValue);
+            Assert.True(result.ValuePresent);
+            Assert.Null(result.Value);
+        }
+
+        Assert.True(process.Terminated);
+    }
+
     private static PtcHostExecutionOptions Options(
         AbortSignal? signal = null,
         double? timeoutMs = null,

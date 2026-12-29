@@ -369,7 +369,7 @@ public sealed class PtcHostControl
                 ? _ledger.Limit(limitLogs)
                 : _terminalFailure is not null
                     ? _ledger.Failure(_logs, _terminalFailure)
-                    : _ledger.Success(_logs, _terminalValuePresent && _terminalValue is not null ? ToJsonNode(_terminalValue) : null);
+                    : _ledger.Success(_logs, _terminalValue, _terminalValuePresent);
             var keepValue = finalized.Error is null && finalized.HasValue && _terminalValue is not null;
             Result = new PtcHostControlResult(
                 finalized.Error,
@@ -401,9 +401,6 @@ public sealed class PtcHostControl
         RecalculateResult();
         _options.OnSettled?.Invoke();
     }
-
-    private static JsonNode? ToJsonNode(PtcJsonValue value) =>
-        JsonNode.Parse(PtcJsonValueBytes.Serialize(value));
 
     private static PtcJsonObject Object(params (string Key, PtcJsonValue Value)[] entries) =>
         new(entries.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal));
