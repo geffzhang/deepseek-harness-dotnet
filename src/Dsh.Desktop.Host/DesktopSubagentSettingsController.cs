@@ -18,7 +18,7 @@ using Dsh.Cordis;
 /// 不让运行时停在半切换状态；原始异常照常抛出给 UI 显示。
 /// </para>
 /// </remarks>
-public sealed class DesktopSubagentSettingsController : IDesktopSubagentSettings
+public sealed class DesktopSubagentSettingsController : IDesktopSubagentSettingsCard
 {
     /// <summary>挂进宿主上下文的服务名。</summary>
     public const string ServiceName = "desktop-subagent-settings";
@@ -28,6 +28,7 @@ public sealed class DesktopSubagentSettingsController : IDesktopSubagentSettings
     private readonly object _gate = new();
     private IEffectHandle? _installed;
     private byte[]? _lastAppliedBytes;
+    private DesktopSubagentCard? _card;
 
     /// <summary>按当前宿主上下文与配置文件建立控制器。</summary>
     /// <param name="ctx">宿主上下文。</param>
@@ -45,6 +46,9 @@ public sealed class DesktopSubagentSettingsController : IDesktopSubagentSettings
         _installed = initialHandle;
         _lastAppliedBytes = File.Exists(configPath) ? File.ReadAllBytes(configPath) : null;
     }
+
+    /// <summary>分段 limits／model-selection 组合卡片（按控制器缓存）。</summary>
+    public DesktopSubagentCard Card => _card ??= new DesktopSubagentCard(_configPath);
 
     /// <summary>读取当前 preset 文档。</summary>
     public DesktopSubagentPresetDocument Snapshot() => DesktopSubagentPresetSettings.Read(_configPath);
@@ -70,6 +74,7 @@ public sealed class DesktopSubagentSettingsController : IDesktopSubagentSettings
                 _installed = null;
                 _installed = DesktopSubagentProviderSettings.Install(_ctx, _configPath);
                 _lastAppliedBytes = File.Exists(_configPath) ? File.ReadAllBytes(_configPath) : null;
+                _card?.Models.RefreshCatalog();
             }
             catch
             {

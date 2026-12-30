@@ -84,6 +84,22 @@
             <TextBox x:Name="SettingsPresetModelInput" PlaceholderText="模型（可选）" />
             <TextBox x:Name="SettingsPresetDescriptionInput" PlaceholderText="说明（可选）" />
             <arc:Button x:Name="SettingsSavePresetButton" Content="保存 preset" HorizontalAlignment="Left" />
+            <TextBlock Text="委派上限与模型授权" Opacity="0.7" Margin="0,12,0,0" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Text="maxDepth" VerticalAlignment="Center" />
+              <TextBox x:Name="SettingsMaxDepthInput" Width="90" PlaceholderText="≥0" />
+              <TextBlock Text="maxActive" VerticalAlignment="Center" />
+              <TextBox x:Name="SettingsMaxActiveInput" Width="90" PlaceholderText="≥1" />
+              <arc:Button x:Name="SettingsResetLimitsButton" Content="重置上限" />
+            </StackPanel>
+            <CheckBox x:Name="SettingsModelSelectionToggle" Content="启用模型选择" />
+            <TextBlock x:Name="SettingsCatalogStatusText" Opacity="0.7" TextWrapping="Wrap" />
+            <StackPanel x:Name="SettingsModelCandidates" Spacing="4" />
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <arc:Button x:Name="SettingsRetryCatalogButton" Content="重试目录" />
+              <arc:Button x:Name="SettingsSaveCardButton" Content="保存卡片" />
+              <arc:Button x:Name="SettingsDiscardCardButton" Content="放弃草稿" />
+            </StackPanel>
             <TextBlock x:Name="SettingsStatusText" TextWrapping="Wrap" />
             <TextBlock x:Name="SettingsErrorText" IsVisible="False" TextWrapping="Wrap" Foreground="OrangeRed" />
           </StackPanel>

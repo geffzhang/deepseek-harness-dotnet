@@ -26,6 +26,8 @@ public sealed partial class MainWindow : Window
     private readonly DesktopSession? _session;
     private readonly DesktopProjects? _projects;
     private readonly IDesktopSubagentSettings? _settings;
+    private readonly IDesktopSubagentSettingsCard? _settingsCard;
+    private bool _refreshingSettings;
     private DesktopWorkspace? _workspace;
     private DesktopSession? _current;
     private bool _switching;
@@ -79,14 +81,16 @@ public sealed partial class MainWindow : Window
         DesktopProjects? projects,
         IDesktopClipboard? clipboard = null,
         ICodeHighlightTokenizer? tokenizer = null,
-        IDesktopSubagentSettings? settings = null)
+        IDesktopSubagentSettings? settings = null,
+        IDesktopSubagentSettingsCard? settingsCard = null)
     {
         ArgumentNullException.ThrowIfNull(status);
         _session = session;
         _projects = projects;
         _workspace = projects?.Current.Workspace ?? workspace;
         _current = _workspace?.Current ?? session;
-        _settings = settings ?? projects?.Settings;
+        _settings = settings ?? settingsCard ?? projects?.Settings;
+        _settingsCard = settingsCard ?? settings as IDesktopSubagentSettingsCard ?? projects?.Settings;
 
         InitializeComponent();
         _clipboard = clipboard ?? new AvaloniaDesktopClipboard(this);
@@ -107,6 +111,23 @@ public sealed partial class MainWindow : Window
         SettingsSavePresetButton.Click += OnSavePreset;
         SettingsActivateButton.Click += OnActivatePreset;
         SettingsDeleteButton.Click += OnDeletePreset;
+        // TextChanged 在 Avalonia 里是异步渲染后事件；用同步的 TextProperty 变更
+        // 保证"改完立刻点保存"读到的是最新草稿。
+        SettingsMaxDepthInput.PropertyChanged += OnEditLimitProperty;
+        SettingsMaxActiveInput.PropertyChanged += OnEditLimitProperty;
+        SettingsResetLimitsButton.Click += OnResetLimits;
+        SettingsModelSelectionToggle.Click += OnToggleModelSelection;
+        SettingsRetryCatalogButton.Click += OnRetryCatalog;
+        SettingsSaveCardButton.Click += OnSaveCard;
+        SettingsDiscardCardButton.Click += OnDiscardCard;
+        var limitsVisible = _settingsCard is not null;
+        SettingsMaxDepthInput.IsVisible = limitsVisible;
+        SettingsMaxActiveInput.IsVisible = limitsVisible;
+        SettingsResetLimitsButton.IsVisible = limitsVisible;
+        SettingsModelSelectionToggle.IsVisible = limitsVisible;
+        SettingsRetryCatalogButton.IsVisible = limitsVisible;
+        SettingsSaveCardButton.IsVisible = limitsVisible;
+        SettingsDiscardCardButton.IsVisible = limitsVisible;
         SettingsToggleButton.IsVisible = _settings is not null;
         BindSession();
     }
@@ -122,25 +143,149 @@ public sealed partial class MainWindow : Window
     private void RefreshSettings()
     {
         if (_settings is null) return;
-        var document = _settings.Snapshot();
-        var providers = _settings.ProviderNames();
-        var active = document.ActivePresetId;
-        SettingsProvidersText.Text = providers.Count == 0
-            ? "外部 provider：无（在 config.json 的 desktop-subagent-providers 中声明）"
-            : "外部 provider：" + string.Join("、", providers);
-        SettingsProviderPicker.ItemsSource = providers;
-        if (providers.Count > 0 && SettingsProviderPicker.SelectedItem is not string)
-            SettingsProviderPicker.SelectedItem = active is not null
-                && document.Presets.FirstOrDefault(item => item.Id == active) is { } chosen
-                && providers.Contains(chosen.ProviderName)
-                    ? chosen.ProviderName
-                    : providers[0];
-        SettingsPresetPicker.ItemsSource = document.Presets.Select(item => item.Id).ToArray();
-        SettingsPresetPicker.SelectedItem = active;
-        SettingsStatusText.Text = active is null
-            ? $"已保存 {document.Presets.Count} 个 preset；未选中"
-            : $"已保存 {document.Presets.Count} 个 preset；当前：{active}";
-        SettingsErrorText.IsVisible = false;
+        _refreshingSettings = true;
+        try
+        {
+            var document = _settings.Snapshot();
+            var providers = _settings.ProviderNames();
+            var active = document.ActivePresetId;
+            SettingsProvidersText.Text = providers.Count == 0
+                ? "外部 provider：无（在 config.json 的 desktop-subagent-providers 中声明）"
+                : "外部 provider：" + string.Join("、", providers);
+            SettingsProviderPicker.ItemsSource = providers;
+            if (providers.Count > 0 && SettingsProviderPicker.SelectedItem is not string)
+                SettingsProviderPicker.SelectedItem = active is not null
+                    && document.Presets.FirstOrDefault(item => item.Id == active) is { } chosen
+                    && providers.Contains(chosen.ProviderName)
+                        ? chosen.ProviderName
+                        : providers[0];
+            SettingsPresetPicker.ItemsSource = document.Presets.Select(item => item.Id).ToArray();
+            SettingsPresetPicker.SelectedItem = active;
+            var status = active is null
+                ? $"已保存 {document.Presets.Count} 个 preset；未选中"
+                : $"已保存 {document.Presets.Count} 个 preset；当前：{active}";
+            if (_settingsCard is not null) status += RefreshCardSettings(_settingsCard.Card);
+            SettingsStatusText.Text = status;
+            SettingsErrorText.IsVisible = false;
+        }
+        finally
+        {
+            _refreshingSettings = false;
+        }
+    }
+
+    private string RefreshCardSettings(DesktopSubagentCard card)
+    {
+        var state = card.State();
+        SettingsMaxDepthInput.Text = state.Limits.MaxDepth.Text;
+        SettingsMaxActiveInput.Text = state.Limits.MaxActiveSubagents.Text;
+        SettingsModelSelectionToggle.IsChecked = state.Models.Enabled;
+        SettingsCatalogStatusText.Text = state.Models.Conflicted
+            ? $"目录：{state.Models.CatalogStatus}（候选 {state.Models.Candidates.Count}）；配置已被外部改写，请放弃或重试"
+            : $"目录：{state.Models.CatalogStatus}（候选 {state.Models.Candidates.Count}）";
+
+        SettingsModelCandidates.Children.Clear();
+        foreach (var candidate in state.Models.Candidates)
+        {
+            var box = new CheckBox
+            {
+                Content = candidate.Available
+                    ? $"{candidate.ProviderName} / {candidate.ModelName}"
+                    : $"{candidate.ProviderName} / {candidate.ModelName}（已下架）",
+                IsChecked = candidate.Selected,
+                Tag = candidate.Key,
+            };
+            box.Click += (_, _) =>
+            {
+                if (_settingsCard is null || _refreshingSettings) return;
+                try
+                {
+                    _settingsCard.Card.Models.ToggleModel(candidate.Key);
+                    RefreshSettings();
+                }
+                catch (Exception error)
+                {
+                    SettingError(error);
+                }
+            };
+            SettingsModelCandidates.Children.Add(box);
+        }
+
+        var notes = new List<string>();
+        if (state.Limits.MaxDepth.Invalid || state.Limits.MaxActiveSubagents.Invalid) notes.Add("上限格式非法");
+        if (state.Models.Shell.Invalid) notes.Add("启用模型选择需至少一条授权路由");
+        if (state.Models.Conflicted) notes.Add("草稿冲突");
+        if (state.Shell.Saving) notes.Add("保存中");
+        if (state.Shell.Failed) notes.Add("上次保存未落地");
+        if (notes.Count == 0) return state.Shell.Dirty ? "；卡片有未保存草稿" : string.Empty;
+        return "；" + string.Join("、", notes);
+    }
+
+    private void OnEditLimitProperty(object? sender, Avalonia.AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == TextBox.TextProperty) OnEditLimit(sender);
+    }
+
+    private void OnEditLimit(object? sender)
+    {
+        if (_settingsCard is null || _refreshingSettings) return;
+        var field = ReferenceEquals(sender, SettingsMaxDepthInput) ? "maxDepth" : "maxActiveSubagents";
+        _settingsCard.Card.Limits.Edit(field, (sender as TextBox)?.Text ?? string.Empty);
+        var state = _settingsCard.Card.State();
+        if (state.Limits.MaxDepth.Invalid)
+        {
+            SettingsErrorText.Text = "maxDepth 需为非负安全整数";
+            SettingsErrorText.IsVisible = true;
+        }
+        else if (state.Limits.MaxActiveSubagents.Invalid)
+        {
+            SettingsErrorText.Text = "maxActiveSubagents 需为正安全整数";
+            SettingsErrorText.IsVisible = true;
+        }
+        else SettingsErrorText.IsVisible = false;
+    }
+
+    private void OnResetLimits(object? sender, RoutedEventArgs e)
+    {
+        if (_settingsCard is null) return;
+        _settingsCard.Card.Limits.ResetField("maxDepth");
+        _settingsCard.Card.Limits.ResetField("maxActiveSubagents");
+        RefreshSettings();
+    }
+
+    private void OnToggleModelSelection(object? sender, RoutedEventArgs e)
+    {
+        if (_settingsCard is null) return;
+        _settingsCard.Card.Models.ToggleEnabled();
+        RefreshSettings();
+    }
+
+    private void OnRetryCatalog(object? sender, RoutedEventArgs e)
+    {
+        if (_settingsCard is null) return;
+        _settingsCard.Card.Models.RetryCatalog();
+        RefreshSettings();
+    }
+
+    private void OnSaveCard(object? sender, RoutedEventArgs e)
+    {
+        if (_settingsCard is null) return;
+        try
+        {
+            _settingsCard.Card.Save();
+            RefreshSettings();
+        }
+        catch (Exception error)
+        {
+            SettingError(error);
+        }
+    }
+
+    private void OnDiscardCard(object? sender, RoutedEventArgs e)
+    {
+        if (_settingsCard is null) return;
+        _settingsCard.Card.Discard();
+        RefreshSettings();
     }
 
     private void SettingError(Exception error)
