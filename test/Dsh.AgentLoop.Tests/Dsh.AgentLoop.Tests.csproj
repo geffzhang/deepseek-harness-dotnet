@@ -64,12 +64,14 @@
     </PackageReference>
   </ItemGroup>
 
-  <!-- §1191／§1192：上游 packages/sdk/client/tests/fake-runtime.ts 与
-       packages/subagent/subagent-acp/tests/mock-acp-server.ts 的脚本化真子进程，
-       Node 22 原生类型剥离直跑，判据经真 stdio JSON-RPC 驱动真执行体。 -->
+  <!-- §1191／§1192／§1193：上游 packages/sdk/client/tests/fake-runtime.ts、
+       packages/subagent/subagent-acp/tests/mock-acp-server.ts 与 subagent-codex
+       真 app-server 的脚本化真子进程，Node 22 原生类型剥离直跑，判据经真 stdio
+       JSON-RPC 驱动真执行体。 -->
   <ItemGroup>
     <None Update="Fixtures\fake-runtime.ts" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\mock-acp-server.ts" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\mock-codex-app-server.ts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
