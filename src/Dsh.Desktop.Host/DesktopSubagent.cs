@@ -20,8 +20,16 @@ internal static class DesktopSubagent
             if (args is [AgentCreatedPayload created])
             {
                 var scope = created.Agent.Ctx;
+                // N037 设置 UI 热切换：当前选中的 preset 决定新建 agent 的委派 provider／model，
+                // 没有选中 preset 时沿用 desktop-subagent 的静态配置，既有行为不变。
+                var active = ctx.Get<DesktopSubagentSettingsController>(
+                    DesktopSubagentSettingsController.ServiceName, strict: false)?.Snapshot().ActivePreset;
+                var effectiveProvider = active?.ProviderName ?? provider;
+                var effectiveRoutes = active?.Model is { } model
+                    ? [new SubagentRouteDefaults(effectiveProvider, model)]
+                    : routes;
                 scope.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!
-                    .FollowSessionDelegationProvider(scope, provider, routes);
+                    .FollowSessionDelegationProvider(scope, effectiveProvider, effectiveRoutes);
             }
             return null;
         }, prepend: true);

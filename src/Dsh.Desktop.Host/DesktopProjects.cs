@@ -51,6 +51,7 @@ public sealed class DesktopProjects
     private readonly string _model;
     private readonly object _gate = new();
     private readonly Dictionary<string, DesktopProject> _projects = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DesktopSubagentSettingsController> _settings = new(StringComparer.Ordinal);
     private readonly List<string> _order = [];
     // 含墓碑：id 计数不能回收，否则删除 project-2 再新建会继承它的旧文件。
     private readonly List<string> _all = [];
@@ -185,6 +186,28 @@ public sealed class DesktopProjects
     public DesktopProject Current
     {
         get { lock (_gate) { return _projects[_currentId]; } }
+    }
+
+    /// <summary>桌面配置文件路径（设置 UI 的读写目标）。</summary>
+    public string ConfigPath => _configPath;
+
+    /// <summary>面向当前项目上下文的子代理设置控制器（preset 编辑与 provider 热切换）。</summary>
+    public DesktopSubagentSettingsController Settings
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var current = _projects[_currentId];
+                if (!_settings.TryGetValue(current.Id, out var controller))
+                {
+                    controller = new DesktopSubagentSettingsController(
+                        current.Boot.Context, _configPath, current.Boot.SubagentProviders);
+                    _settings[current.Id] = controller;
+                }
+                return controller;
+            }
+        }
     }
 
     /// <summary>按创建顺序列出项目身份。</summary>

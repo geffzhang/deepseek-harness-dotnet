@@ -25,6 +25,9 @@ public sealed partial class App : Application
     /// <summary>这一次启动的项目集合；给了它窗口就显示项目切换。</summary>
     public DesktopProjects? Projects { get; init; }
 
+    /// <summary>这一次启动使用的桌面配置文件路径（设置 UI 的读写目标）。</summary>
+    public string ConfigPath { get; init; } = DesktopBoot.DefaultConfigPath();
+
     /// <inheritdoc />
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 

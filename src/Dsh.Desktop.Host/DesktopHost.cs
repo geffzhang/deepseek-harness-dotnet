@@ -33,7 +33,11 @@ using PromptService = Dsh.SystemPrompt.SystemPrompt;
 /// <b>交出去的是名字而不是数目。</b> 视图层要显示"有哪几个工具"，而数目对、名字错
 /// （三个别名或三条重复）同样能让 `Count == 3` 成立——那种表模型用不了。
 /// </remarks>
-public sealed record DesktopBootResult(Context Context, string Workspace, IReadOnlyList<string> Tools)
+public sealed record DesktopBootResult(
+    Context Context,
+    string Workspace,
+    IReadOnlyList<string> Tools,
+    IEffectHandle? SubagentProviders = null)
 {
     /// <summary>工具数（上游没有这一格，为判据与显示方便而留）。</summary>
     public int ToolCount => Tools.Count;
@@ -244,7 +248,10 @@ public static class DesktopHost
         _ = await ctx.Plugin(SubagentWaiter.Plugin).AwaitAsync().ConfigureAwait(false);
         // N037 Host 设置装配：从桌面 config.json 读取已配置的外部 provider 并注册进
         // SubagentRuntime；没有该条目时是空表，不改变既有启动行为。
-        _ = DesktopSubagentProviderSettings.Install(ctx, configPath);
+        // 句柄交给 DesktopBootResult，设置 UI 热切换时由控制器负责卸载旧注册。
+        var subagentProviders = DesktopSubagentProviderSettings.Install(ctx, configPath);
+        var settings = new DesktopSubagentSettingsController(ctx, configPath, subagentProviders);
+        _ = ctx.Provide(DesktopSubagentSettingsController.ServiceName, settings);
         _ = ctx.Provide(SubagentPromptRemote.ServiceName, new SubagentPromptRemote(ctx, options.RemoteAccess));
 
         // ⚠️ 工具层的 `IWorkingDirectorySeam` 现在有真提供者（`C315` 的 ensure 一格）：
@@ -292,6 +299,6 @@ public static class DesktopHost
             ?? throw new InvalidOperationException(
                 "the desktop host booted without the agent-loop factory; check the six inject dependencies");
 
-        return new DesktopBootResult(ctx, workspace, names);
+        return new DesktopBootResult(ctx, workspace, names, subagentProviders);
     }
 }

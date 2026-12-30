@@ -43,6 +43,7 @@
           <TextBlock Text="会话" Opacity="0.7" Margin="0,8,0,0" />
           <ComboBox x:Name="SessionPicker" HorizontalAlignment="Stretch" />
           <arc:Button x:Name="NewSessionButton" Content="新会话" HorizontalAlignment="Left" />
+          <arc:Button x:Name="SettingsToggleButton" Content="子代理设置" HorizontalAlignment="Stretch" />
         </StackPanel>
       </DockPanel>
     </Border>
@@ -61,6 +62,33 @@
       </DockPanel>
       <TextBlock x:Name="SendError" Grid.Row="2" IsVisible="False" Foreground="OrangeRed"
                  VerticalAlignment="Bottom" Margin="0,0,0,-14" />
+
+      <!-- N037 设置 UI 与 preset 操作面：覆盖右栏，热切换运行中的 provider 与当前 preset。 -->
+      <Border x:Name="SettingsPanel" Grid.Row="0" Grid.RowSpan="3" IsVisible="False"
+              Background="{arc:ArcDesignTokenResource SurfaceMuted}" Padding="20">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="10">
+            <TextBlock Text="子代理设置" FontSize="18" FontWeight="SemiBold" />
+            <TextBlock x:Name="SettingsProvidersText" TextWrapping="Wrap" />
+            <TextBlock Text="已保存的 preset" Opacity="0.7" Margin="0,8,0,0" />
+            <ComboBox x:Name="SettingsPresetPicker" HorizontalAlignment="Stretch" />
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <arc:Button x:Name="SettingsActivateButton" Content="切换" />
+              <arc:Button x:Name="SettingsDeleteButton" Content="删除" />
+              <arc:Button x:Name="SettingsCloseButton" Content="返回" />
+            </StackPanel>
+            <TextBlock Text="新建 / 更新 preset" Opacity="0.7" Margin="0,8,0,0" />
+            <TextBox x:Name="SettingsPresetIdInput" PlaceholderText="id（无空格）" />
+            <TextBox x:Name="SettingsPresetNameInput" PlaceholderText="名称" />
+            <ComboBox x:Name="SettingsProviderPicker" HorizontalAlignment="Stretch" />
+            <TextBox x:Name="SettingsPresetModelInput" PlaceholderText="模型（可选）" />
+            <TextBox x:Name="SettingsPresetDescriptionInput" PlaceholderText="说明（可选）" />
+            <arc:Button x:Name="SettingsSavePresetButton" Content="保存 preset" HorizontalAlignment="Left" />
+            <TextBlock x:Name="SettingsStatusText" TextWrapping="Wrap" />
+            <TextBlock x:Name="SettingsErrorText" IsVisible="False" TextWrapping="Wrap" Foreground="OrangeRed" />
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
     </Grid>
   </Grid>
 </Window>

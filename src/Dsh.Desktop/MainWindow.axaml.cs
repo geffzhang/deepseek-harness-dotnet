@@ -25,6 +25,7 @@ public sealed partial class MainWindow : Window
 {
     private readonly DesktopSession? _session;
     private readonly DesktopProjects? _projects;
+    private readonly IDesktopSubagentSettings? _settings;
     private DesktopWorkspace? _workspace;
     private DesktopSession? _current;
     private bool _switching;
@@ -77,13 +78,15 @@ public sealed partial class MainWindow : Window
         DesktopWorkspace? workspace,
         DesktopProjects? projects,
         IDesktopClipboard? clipboard = null,
-        ICodeHighlightTokenizer? tokenizer = null)
+        ICodeHighlightTokenizer? tokenizer = null,
+        IDesktopSubagentSettings? settings = null)
     {
         ArgumentNullException.ThrowIfNull(status);
         _session = session;
         _projects = projects;
         _workspace = projects?.Current.Workspace ?? workspace;
         _current = _workspace?.Current ?? session;
+        _settings = settings ?? projects?.Settings;
 
         InitializeComponent();
         _clipboard = clipboard ?? new AvaloniaDesktopClipboard(this);
@@ -99,7 +102,103 @@ public sealed partial class MainWindow : Window
         RenameProjectButton.Click += OnRenameProject;
         DeleteProjectButton.Click += OnDeleteProject;
         ProjectPicker.SelectionChanged += OnProjectChanged;
+        SettingsToggleButton.Click += OnToggleSettings;
+        SettingsCloseButton.Click += OnCloseSettings;
+        SettingsSavePresetButton.Click += OnSavePreset;
+        SettingsActivateButton.Click += OnActivatePreset;
+        SettingsDeleteButton.Click += OnDeletePreset;
+        SettingsToggleButton.IsVisible = _settings is not null;
         BindSession();
+    }
+
+    private void OnToggleSettings(object? sender, RoutedEventArgs e)
+    {
+        SettingsPanel.IsVisible = true;
+        RefreshSettings();
+    }
+
+    private void OnCloseSettings(object? sender, RoutedEventArgs e) => SettingsPanel.IsVisible = false;
+
+    private void RefreshSettings()
+    {
+        if (_settings is null) return;
+        var document = _settings.Snapshot();
+        var providers = _settings.ProviderNames();
+        var active = document.ActivePresetId;
+        SettingsProvidersText.Text = providers.Count == 0
+            ? "外部 provider：无（在 config.json 的 desktop-subagent-providers 中声明）"
+            : "外部 provider：" + string.Join("、", providers);
+        SettingsProviderPicker.ItemsSource = providers;
+        if (providers.Count > 0 && SettingsProviderPicker.SelectedItem is not string)
+            SettingsProviderPicker.SelectedItem = active is not null
+                && document.Presets.FirstOrDefault(item => item.Id == active) is { } chosen
+                && providers.Contains(chosen.ProviderName)
+                    ? chosen.ProviderName
+                    : providers[0];
+        SettingsPresetPicker.ItemsSource = document.Presets.Select(item => item.Id).ToArray();
+        SettingsPresetPicker.SelectedItem = active;
+        SettingsStatusText.Text = active is null
+            ? $"已保存 {document.Presets.Count} 个 preset；未选中"
+            : $"已保存 {document.Presets.Count} 个 preset；当前：{active}";
+        SettingsErrorText.IsVisible = false;
+    }
+
+    private void SettingError(Exception error)
+    {
+        SettingsErrorText.Text = error.Message;
+        SettingsErrorText.IsVisible = true;
+    }
+
+    private void OnSavePreset(object? sender, RoutedEventArgs e)
+    {
+        if (_settings is null) return;
+        try
+        {
+            var id = SettingsPresetIdInput.Text?.Trim() ?? string.Empty;
+            var name = SettingsPresetNameInput.Text?.Trim() ?? string.Empty;
+            var provider = SettingsProviderPicker.SelectedItem as string ?? string.Empty;
+            var model = string.IsNullOrWhiteSpace(SettingsPresetModelInput.Text)
+                ? null : SettingsPresetModelInput.Text.Trim();
+            var description = SettingsPresetDescriptionInput.Text?.Trim() ?? string.Empty;
+            _settings.SavePreset(SubagentPreset.Create(id, name, provider, model, description));
+            SettingsPresetIdInput.Text = string.Empty;
+            SettingsPresetNameInput.Text = string.Empty;
+            SettingsPresetModelInput.Text = string.Empty;
+            SettingsPresetDescriptionInput.Text = string.Empty;
+            RefreshSettings();
+        }
+        catch (Exception error)
+        {
+            SettingError(error);
+        }
+    }
+
+    private void OnActivatePreset(object? sender, RoutedEventArgs e)
+    {
+        if (_settings is null || SettingsPresetPicker.SelectedItem is not string id) return;
+        try
+        {
+            _settings.SelectPreset(id);
+            RefreshSettings();
+        }
+        catch (Exception error)
+        {
+            SettingError(error);
+        }
+    }
+
+    private void OnDeletePreset(object? sender, RoutedEventArgs e)
+    {
+        if (_settings is null || SettingsPresetPicker.SelectedItem is not string id) return;
+        try
+        {
+            _settings.DeletePreset(id);
+            RefreshSettings();
+        }
+        catch (Exception error)
+        {
+            SettingError(error);
+        }
     }
 
     private void RefreshProjectPicker()
