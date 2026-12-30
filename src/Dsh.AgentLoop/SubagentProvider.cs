@@ -231,4 +231,12 @@ internal sealed class SubagentProviderRegistry(Context ctx)
             return _providers.GetValueOrDefault(name);
         }
     }
+
+    internal IReadOnlyList<string> Names()
+    {
+        lock (_gate)
+        {
+            return _providers.Keys.OrderBy(name => name, StringComparer.Ordinal).ToArray();
+        }
+    }
 }

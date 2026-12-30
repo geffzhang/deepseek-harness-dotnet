@@ -3180,3 +3180,21 @@
 新增加速版 `mut_claude_code_subagent_real_run_1194.py`（按 §1188 固化纪律：增量编译＋1 个受影响判据类过滤、仅 RESTORE 全量 942 条兜底；M1194-A Plan 模式移除 `ExitPlanMode` 禁用 / M1194-B `error_during_execution` 类别由 `product-error` 降为 `unknown` / M1194-C `permission_denied` 诊断请求名泄漏工具名 `Bash` / M1194-D 关闭非零退出与信号异常判据 / M1194-E 启动期取消回滚分类误报非取消），5/5 精确判别 `ALL DISCRIMINATING restore_ok=True`（RESTORE 全量 `Total: 942,` `reds=[]`；M1194-B 的 T3107／T3112 为同因 collateral 按实测定稿，定稿总耗时 416.8s／6m57s）。
 
 脚本 `E:/workspace/run_gates_1194.sh` 与 `run_gates_1194_rest.sh`（并行版，测试口径不变）输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` 出现 MSBuild `Delete` 任务约 3.3s/次且并行子节点过早退出的环境级退化，以全量重编替代 clean+build 的冷编译校验）0 警告 0 错误（已用时间 00:14:20.98）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:31.33）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   113，已跳过:     0，总计:   113，持续时间: 9 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    41，已跳过:     0，总计:    41，持续时间: 2 s - Dsh.Desktop.Tests.dll (net11.0)（首轮独立步骤遇已知 `TestPipelineException` 超时抖动，单跑 41/41 替换定稿）；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 74 个有汇总工程通过 11781／跳过 14／失败 0（总 11795，较 §1193 同口径定稿通过 11750／跳过 14／失败 0 总 11764 +31 通过/总计，等于本刀新增 31 个 test case）；关键工程 `Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(942, 0, 0, 942)、`Dsh.Sdk.Client.Tests` 通过/跳过/失败/总计=(77, 1, 0, 78)、`Dsh.Fs.Sandbox.Tests` 通过/跳过/失败/总计=(11, 0, 0, 11)。
+
+记录时间：2026-12-30（§1195 N037 Host 设置装配与外部 provider 配置面落地）。新增判据 +23 test case：`Dsh.Desktop.Host.Tests` 113→136。承接 §1191–§1194 落地的四条真外部 provider 执行体（`dsh-sdk`／`acp`／`codex`／`claude-code`），新增 `DesktopSubagentProviderSettings` 与 `ConfiguredSubagentProvider` 抽象及四个具体 record（`ConfiguredSdkProvider`／`ConfiguredAcpProvider`／`ConfiguredCodexProvider`／`ConfiguredClaudeCodeProvider`），把桌面 `config.json` 的 cordis 条目 `name == "desktop-subagent-providers"`（`config.providers` 声明数组）解析、校验并装配进 `SubagentRuntime`：支持每个条目的 `backend`、`providerName` 及对应后端配置字段（命令、参数、模型、权限策略、超时、脱敏 env 等），重复 provider 名、未知 backend、非法枚举、非法数值、缺失必填项、重复配置条目、非数组文档与非法 JSON 一律在触碰 `Context` 之前响亮失败；没有该条目或 `providers: []` 时不改变既有启动行为。`DesktopHost.StartAsync` 在挂载 `SubagentWaiter` 之后调用 `DesktopSubagentProviderSettings.Install(ctx, configPath)`，返回 `RegisteredProviders : IEffectHandle` 聚合句柄，宿主上下文销毁时按逆序卸载全部已注册 provider，中段失败时同步回滚。`SubagentRuntime.ProviderNames`／`SubagentProviderRegistry.Names()` 暴露已注册外部 provider 名称（排序）供宿主设置判据观察。
+
+- `Dsh.Desktop.Host.Tests` +23 test case（113→136，`DesktopSubagentProviderSettingsTests` T3114–T3125）：
+  - T3114：四后端配置读取与默认值／显式字段（含 ACP `allow` 权限策略、Codex 默认 `Args`）。
+  - T3115 两行 Theory：缺省条目与空 `providers` 返回空表。
+  - T3116／T3117：重复 provider 名、未知 backend 响亮拒绝。
+  - T3118 两行 Theory／T3119 多行 Theory：非法权限枚举、非法数值与缺失必填字段拒绝。
+  - T3120 五行 Theory：非数组顶层、非法 JSON、`config` 非对象、`providers` 非数组、重复配置条目拒绝。
+  - T3121：真宿主启动注册四个 provider 并在上下文销毁时逆序卸载。
+  - T3122：默认空配置不注册外部 provider。
+  - T3123：非法 provider 配置导致宿主启动响亮失败。
+  - T3124：与 `desktop-subagent` 的 `modelSelection` 共存。
+  - T3125：中段失败时回滚已注册 provider。
+
+新增加速版 `mut_desktop_subagent_provider_settings_1195.py`（按 §1188 固化纪律：增量编译＋1 个受影响判据类过滤、仅 RESTORE 全量 136 条兜底；M1195-A 禁用重复 provider 名检查 / M1195-B 放宽重复配置条目检查 / M1195-C ACP `allow` 映射为 `Reject` / M1195-D Codex 默认 `Args` 改为 `[]` / M1195-E 注释掉 `DesktopHost` 的 `DesktopSubagentProviderSettings.Install`），5/5 精确判别 `ALL DISCRIMINATING restore_ok=True`（RESTORE 全量 `Total: 136,` `reds=[]`，零 collateral，266.0s）。
+
+脚本 `E:/workspace/run_gates_1195.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:03:24.69）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:17.05）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   136，已跳过:     0，总计:   136，持续时间: 6 s - Dsh.Desktop.Host.Tests.dll (net11.0)（首轮独立步骤遇 `DesktopWorkspaceTests.T2396` 已知抖动 135/136，单跑 136/136 替换定稿）；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    41，已跳过:     0，总计:    41，持续时间: 2 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 74 个有汇总工程通过 11804／跳过 14／失败 0（总 11818，较 §1194 同口径定稿通过 11781／跳过 14／失败 0 总 11795 +23 通过/总计，等于本刀新增 23 个 test case）；关键工程 `Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(942, 0, 0, 942)、`Dsh.Sdk.Client.Tests` 通过/跳过/失败/总计=(77, 1, 0, 78)、`Dsh.Fs.Sandbox.Tests` 通过/跳过/失败/总计=(11, 0, 0, 11)。

@@ -242,6 +242,9 @@ public static class DesktopHost
         _ = await ctx.Plugin(AgentRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
             _ = await ctx.Plugin(SubagentRuntime.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SubagentWaiter.Plugin).AwaitAsync().ConfigureAwait(false);
+        // N037 Host 设置装配：从桌面 config.json 读取已配置的外部 provider 并注册进
+        // SubagentRuntime；没有该条目时是空表，不改变既有启动行为。
+        _ = DesktopSubagentProviderSettings.Install(ctx, configPath);
         _ = ctx.Provide(SubagentPromptRemote.ServiceName, new SubagentPromptRemote(ctx, options.RemoteAccess));
 
         // ⚠️ 工具层的 `IWorkingDirectorySeam` 现在有真提供者（`C315` 的 ensure 一格）：

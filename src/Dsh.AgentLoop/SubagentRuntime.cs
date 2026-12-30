@@ -439,6 +439,9 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
     public IEffectHandle RegisterProvider(ISubagentProvider provider) =>
         _providers.RegisterProvider(provider);
 
+    /// <summary>Names of all currently registered external providers (sorted, for host settings).</summary>
+    public IReadOnlyList<string> ProviderNames => _providers.Names();
+
     internal ISubagentProvider? FindProvider(string name) =>
         _providers.FindProvider(name);
 
