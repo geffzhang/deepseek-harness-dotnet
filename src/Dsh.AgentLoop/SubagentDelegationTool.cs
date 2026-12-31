@@ -11,23 +11,25 @@ public sealed partial class SubagentRuntime
     /// <summary>Mounts session delegation while the named provider is available. Discovery and
     /// the recorded route policy belong to the agent scope, not to a provider registration.</summary>
     public Action FollowSessionDelegationProvider(Context agentScope, string providerName,
-        IReadOnlyList<SubagentRouteDefaults>? freshSessionRoutes = null, AgentOptions? agentOptions = null)
+        IReadOnlyList<SubagentRouteDefaults>? freshSessionRoutes = null, AgentOptions? agentOptions = null,
+        SubagentPresetSelection? presets = null)
     {
-        var parent = DelegationParent(agentScope, providerName);
+        var parent = DelegationParent(agentScope, providerName, presets);
         if (FindProvider(providerName) is { } present)
-            ValidateToolProvider(present, agentOptions, modelSelection: true);
+            ValidateToolProvider(present, agentOptions, modelSelection: true, presets);
         return WithSessionPolicy(agentScope, parent, freshSessionRoutes,
-            routes => FollowProvider(agentScope, providerName, agentOptions, routes, parent));
+            routes => FollowProvider(agentScope, providerName, agentOptions, routes, parent, presets));
     }
 
     /// <summary>Installs delegation using the session's durable route policy. Only a fresh top-level
     /// session samples freshSessionRoutes; null disables selection and an enabled list must be nonempty.</summary>
     public Action InstallSessionDelegationTool(Context agentScope, string providerName,
-        IReadOnlyList<SubagentRouteDefaults>? freshSessionRoutes = null, AgentOptions? agentOptions = null)
+        IReadOnlyList<SubagentRouteDefaults>? freshSessionRoutes = null, AgentOptions? agentOptions = null,
+        SubagentPresetSelection? presets = null)
     {
-        var (parent, provider) = DelegationOwner(agentScope, providerName, agentOptions, modelSelection: true);
+        var (parent, provider) = DelegationOwner(agentScope, providerName, agentOptions, modelSelection: true, presets);
         return WithSessionPolicy(agentScope, parent, freshSessionRoutes,
-            routes => Install(agentScope, providerName, agentOptions, routes, parent, provider));
+            routes => Install(agentScope, providerName, agentOptions, routes, parent, provider, presets));
     }
 
     private static Action WithSessionPolicy(Context agentScope, IAgent parent,
@@ -56,30 +58,32 @@ public sealed partial class SubagentRuntime
     /// <summary>Registers the external delegation tool for one agent scope. Dispose the scope
     /// or call the returned action to remove it. No model selection is exposed without a route policy.</summary>
     public Action InstallDelegationTool(Context agentScope, string providerName, AgentOptions? agentOptions = null,
-        IReadOnlyList<SubagentRouteDefaults>? allowedRoutes = null)
+        IReadOnlyList<SubagentRouteDefaults>? allowedRoutes = null, SubagentPresetSelection? presets = null)
     {
-        var (parent, provider) = DelegationOwner(agentScope, providerName, agentOptions, allowedRoutes != null);
-        return Install(agentScope, providerName, agentOptions, allowedRoutes?.ToArray(), parent, provider);
+        var (parent, provider) = DelegationOwner(agentScope, providerName, agentOptions, allowedRoutes != null, presets);
+        return Install(agentScope, providerName, agentOptions, allowedRoutes?.ToArray(), parent, provider, presets);
     }
 
     private (IAgent, ISubagentProvider) DelegationOwner(Context agentScope, string providerName,
-        AgentOptions? agentOptions, bool modelSelection)
+        AgentOptions? agentOptions, bool modelSelection, SubagentPresetSelection? presets)
     {
-        var parent = DelegationParent(agentScope, providerName);
+        var parent = DelegationParent(agentScope, providerName, presets);
         var provider = FindProvider(providerName)
             ?? throw new InvalidOperationException($"subagent provider \"{providerName}\" is not registered");
-        ValidateToolProvider(provider, agentOptions, modelSelection);
+        ValidateToolProvider(provider, agentOptions, modelSelection, presets);
         return (parent, provider);
     }
 
-    private static IAgent DelegationParent(Context agentScope, string providerName)
+    private static IAgent DelegationParent(Context agentScope, string providerName, SubagentPresetSelection? presets)
     {
         ArgumentNullException.ThrowIfNull(agentScope);
         ArgumentException.ThrowIfNullOrWhiteSpace(providerName);
+        presets?.Validate(agentScope.Get<AgentPresetComposition>(AgentPresetComposition.ServiceName, strict: false));
         return ScopeGraph.Of(agentScope) as IAgent ?? throw new InvalidOperationException("subagent tool requires an agent scope");
     }
 
-    private static void ValidateToolProvider(ISubagentProvider provider, AgentOptions? agentOptions, bool modelSelection)
+    private static void ValidateToolProvider(ISubagentProvider provider, AgentOptions? agentOptions, bool modelSelection,
+        SubagentPresetSelection? presets)
     {
         if (!provider.Capabilities.SupportsAgentOptions)
         {
@@ -88,14 +92,15 @@ public sealed partial class SubagentRuntime
             if (modelSelection)
                 throw new InvalidOperationException($"tool-subagent: provider \"{provider.Name}\" does not support child model selection");
         }
-
+        presets?.AssertProvider(provider);
     }
 
     private Action Install(Context agentScope, string providerName, AgentOptions? agentOptions,
-        SubagentRouteDefaults[]? routes, IAgent parent, ISubagentProvider provider)
+        SubagentRouteDefaults[]? routes, IAgent parent, ISubagentProvider provider, SubagentPresetSelection? presets)
     {
         var scopedTools = agentScope.Get<ToolRuntime>(ToolRuntime.ServiceName)!.At(agentScope);
-        var removeDelegation = scopedTools.Register(DelegationDefinition(agentScope, providerName, agentOptions, routes, parent, provider));
+        var removeDelegation = scopedTools.Register(
+            DelegationDefinition(agentScope, providerName, agentOptions, routes, parent, provider, presets));
         if (routes == null) return removeDelegation;
         Action removeDiscovery;
         try
@@ -115,7 +120,7 @@ public sealed partial class SubagentRuntime
     }
 
     private ToolDefinition DelegationDefinition(Context agentScope, string providerName, AgentOptions? agentOptions,
-        SubagentRouteDefaults[]? routes, IAgent parent, ISubagentProvider provider)
+        SubagentRouteDefaults[]? routes, IAgent parent, ISubagentProvider provider, SubagentPresetSelection? presets)
     {
         var parameters = new Dictionary<string, object?>
         {
@@ -123,6 +128,15 @@ public sealed partial class SubagentRuntime
             ["prompt"] = StringField("The task for the subagent.", true),
             ["cwd"] = StringField("Initial child working directory; relative paths use the parent directory."),
         };
+        if (presets?.Choices is { } choices)
+        {
+            parameters["agent_preset"] = new Dictionary<string, object?>
+            {
+                ["type"] = "string",
+                ["enum"] = choices.ToArray(),
+                ["description"] = presets.Description,
+            };
+        }
         if (routes != null)
         {
             parameters["provider"] = StringField("Child LLM provider. Supply together with model.");
@@ -142,7 +156,8 @@ public sealed partial class SubagentRuntime
         {
             Name = "subagent",
             Description = "Delegate a task to a subagent. Returns its ID immediately; the parent is notified on completion."
-                + (routes == null ? "" : " Use list_subagent_models to inspect allowed routes and reasoning efforts."),
+                + (routes == null ? "" : " Use list_subagent_models to inspect allowed routes and reasoning efforts.")
+                + (presets is null || !presets.Configured ? "" : " " + presets.Description),
             Parameters = parameters,
             Output = new(output, (_, value) =>
                 [new TextBlock($"started subagent {((IReadOnlyDictionary<string, object?>)value!)["subagentId"]}")]),
@@ -159,6 +174,7 @@ public sealed partial class SubagentRuntime
                 {
                     Parent = parent, Label = Read("description"), Prompt = [new TextBlock(Read("prompt")!)],
                     Cwd = Read("cwd"), AgentOptions = agentOptions,
+                    AgentPreset = presets?.Resolve(fields),
                 };
                 var activation = await StartExternalWithProviderRouteAsync(agentScope, providerName, provider, request,
                     SubagentDelivery.Parent, new(Read("provider"), Read("model"), Read("reasoning_effort")),

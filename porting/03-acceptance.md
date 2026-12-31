@@ -14007,3 +14007,48 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%（6,428–12,477），仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.0–10.9% | **8.1–11.0%** |
 | 全项目（分母 594,648） | 14.4–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |
+
+## §1199 N037 tool-subagent 独立 preset 选择面落地（SubagentPresetSelection）（2026-12-31）
+
+承接 §1198，本刀补齐 `tool-subagent` 委派工具的独立 preset 选择面。
+承接 §1198 的三件全局控制工具，本刀按上游 `packages/subagent/tool-subagent/src/preset-selection.ts` 与 `src/index.ts` 补齐 `tool-subagent` 委派工具尚未接入的独立 preset 选择面。新增 `SubagentPresetSelectionConfig` 与 `SubagentPresetSelection`：部署侧校验 `allowedAgentPresets` 非空、无重名、非空 id 且默认 preset 必须在白名单内；`Validate` 读取注册表声明文档并把带描述的白名单条目拼进模型可见说明；`AssertProvider` 拒绝继承父会话或不支持独立 preset 的 provider；`Resolve` 对模型传入的 `agent_preset` 做白名单校验、禁用选择器时响亮拒绝、缺省回落到部署默认或继承父代理。`AgentPresetComposition` 新增 `AgentPresetDocument` 声明元数据（`Register` 的 description 重载、`ReadDocument`／`TryReadDocument`），沿用既有的按名注册与 fiber 卸载；委派工具安装与 provider 跟随路径统一接收 `SubagentPresetSelection`，在 schema 中广告 `agent_preset` 枚举与描述、把解析结果写入 `SubagentStartRequest.AgentPreset` 并在工具发布前完成校验。形态差异：上游 `validate(ctx)` 因远程读取 preset 文档而为异步；本仓注册表是本地同步读，故 `Validate` 同步完成。
+
+- **判据**：- `Dsh.AgentLoop.Tests` +20 test case（958→978，`SubagentPresetSelectionTests` T3188–T3198 含 Theory 展开）：
+  - T3188 六行 Theory：非法部署配置（空列表／空 id／重复 id／默认不在白名单／未知 preset／空默认）在工具发布前拒绝。
+  - T3189–T3190：无默认时继承提示、有默认时回落提示、带描述的白名单条目、无描述条目不广告；配置选择时必须存在 agent-presets 服务且未知 id 响亮失败。
+  - T3191：provider 能力矩阵拒绝缺少 `SupportsAgentPreset` 或 `InheritsParentContext` 的后端。
+  - T3192 五行 Theory：`Resolve` 应用部署默认、拒绝禁用选择器的强制参数、拒绝未列出与非字符串 id、返回合法选择。
+  - T3193–T3197：委派工具 schema 广告 `agent_preset` 枚举与描述并转发 `AgentPreset` 到 provider；仅默认时不暴露选择器且拒绝强制参数；无默认无参数保持继承；未列出 preset 不启动激活；能力不足的 provider 在安装期拒绝且不注册工具。
+  - T3198：`AgentPresetComposition` 声明文档读取、缺失报错与注销清理。
+- **变异**：新增加速版 `mut_subagent_preset_selection_1199.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests.SubagentPresetSelectionTests`，仅 RESTORE 跑目标测试 exe 全量 978 兜底；M1199-A 放宽重复 preset id / M1199-B 去掉禁用选择器拒绝 / M1199-C 不把解析出的 preset 写入启动请求 / M1199-D 不广告 `agent_preset` schema 枚举 / M1199-E 去掉 provider 独立 preset 能力校验），5/5 精确判别 `ALL DISCRIMINATING restore_ok=True`（285.1s，RESTORE 978/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1199.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:05:09.23）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:16.67）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   214，已跳过:     0，总计:   214，持续时间: 10 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 4 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 74 个有汇总工程通过 11930／跳过 14／失败 0（总 11944，较 §1198 同口径定稿通过 11910／跳过 14／失败 0 总 11924 +20 通过/总计，等于本刀新增 20 个 test case）；关键工程 `Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(978, 0, 0, 978)、`Dsh.Sdk.Client.Tests` 通过/跳过/失败/总计=(77, 1, 0, 78)、`Dsh.Fs.Sandbox.Tests` 通过/跳过/失败/总计=(11, 0, 0, 11)。
+- **边界**：N037 `tool-subagent` 委派工具的独立 preset 选择面已补齐；上游 `model-selection-settings` 的 Host 设置采样与按会话继承仍沿用 §1197 已落地的 `SubagentModelSelectionPolicy`。差异账 N037 追加 `§1199 复核`，status 维持 `gap`（按 §682 范围声明，原生设置面与上游 React/Electron 设置前端仍非逐组件等价）；不新增差异号，C313 维持 `accepted`。
+
+## §1199 独立 preset 选择面补齐后的完成度修订估算（2026-12-31）
+
+在 §1198 修订估算基础上，按 §1199 补齐的上游 `tool-subagent/src/preset-selection.ts` 95 行与 `src/index.ts` 中 preset 选择／校验接线约 45 行（合计约 140 行）折算等价覆盖增量。口径与 §1102／§1181／§1196／§1197／§1198 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，分子为按范围／行为等价折算的上游行数估值；历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1198 整体 62–76% → §1199 整体 63–77%）
+
+| N037 子项 | 上游分母 | §1198 估算 | §1199 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 52–64% | **54–66%**（+约 140 行等价） | §1199 `SubagentPresetSelection` 与委派工具／provider 跟随接线 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 55–70% | **55–70%**（不变） | 无新增 |
+| 设置 UI／preset 操作面 | 4,004 | 25–40% | **25–40%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **10,329–12,499 行 = 63–77%**（§1198 为 10,189–12,359 行 = 62–76%）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **12,797–15,641 行 = 62–75%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「其余产品能力」的增量约 **+140 行**等价覆盖。
+
+| 模块 | §1198 | §1199 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.1–11.0% | **8.2–11.0%** |
+| 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |

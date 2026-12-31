@@ -9,7 +9,12 @@ public sealed class AgentPresetComposition
 {
     public const string ServiceName = "agentPresets";
 
-    private readonly NamedEntries<Action<Context>> _definitions = new(name =>
+    /// <summary>Declared preset metadata read before composing it into an agent scope.</summary>
+    public sealed record AgentPresetDocument(string Name, string? Description);
+
+    private sealed record AgentPresetEntry(string? Description, Action<Context> Configure);
+
+    private readonly NamedEntries<AgentPresetEntry> _definitions = new(name =>
         new InvalidOperationException($"agent preset \"{name}\" is already registered"));
     private readonly ConditionalWeakTable<object, Generation> _mounted = new();
     private readonly Context _host;
@@ -20,14 +25,18 @@ public sealed class AgentPresetComposition
         host.Provide(ServiceName, this);
     }
 
-    public Action Register(string name, Action<Context> configure, Context owner)
+    public Action Register(string name, Action<Context> configure, Context owner) =>
+        Register(name, null, configure, owner);
+
+    /// <summary>Registers a preset with its declared human-readable description.</summary>
+    public Action Register(string name, string? description, Action<Context> configure, Context owner)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(configure);
         var effect = owner.Effect(() =>
         {
             Action remove;
-            lock (_definitions) remove = _definitions.Insert(name, configure);
+            lock (_definitions) remove = _definitions.Insert(name, new AgentPresetEntry(description, configure));
             return (Effect)new Effect.Disposer(() =>
             {
                 lock (_definitions) remove();
@@ -37,6 +46,28 @@ public sealed class AgentPresetComposition
         return () => effect.Dispose();
     }
 
+    /// <summary>Reads one declared preset document; throws when no such preset is registered.</summary>
+    public AgentPresetDocument ReadDocument(string name) =>
+        TryReadDocument(name, out var document)
+            ? document!
+            : throw new InvalidOperationException($"Unknown agent preset: {name}");
+
+    /// <summary>Looks up one declared preset document without failing.</summary>
+    public bool TryReadDocument(string name, out AgentPresetDocument? document)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        lock (_definitions)
+        {
+            if (_definitions.TryGet(name, out var found))
+            {
+                document = new AgentPresetDocument(name, found.Description);
+                return true;
+            }
+        }
+        document = null;
+        return false;
+    }
+
     public Task ComposeAsync(Context agentScope, string name)
     {
         Action<Context> definition;
@@ -44,7 +75,7 @@ public sealed class AgentPresetComposition
         {
             if (!_definitions.TryGet(name, out var found))
                 throw new InvalidOperationException($"agent preset \"{name}\" is unavailable");
-            definition = found;
+            definition = found.Configure;
         }
         return MountAsync(agentScope, definition);
     }

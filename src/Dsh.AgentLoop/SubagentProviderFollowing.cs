@@ -6,7 +6,7 @@ using Dsh.Tools;
 public sealed partial class SubagentRuntime
 {
     private Action FollowProvider(Context scope, string name, AgentOptions? options,
-        SubagentRouteDefaults[]? routes, IAgent parent)
+        SubagentRouteDefaults[]? routes, IAgent parent, SubagentPresetSelection? presets)
     {
         var tools = scope.Get<ToolRuntime>(ToolRuntime.ServiceName)!.At(scope);
         var gate = new object();
@@ -27,7 +27,7 @@ public sealed partial class SubagentRuntime
             {
                 if (args[0] is ISubagentProvider provider && provider.Name == name && ReferenceEquals(provider, FindProvider(name)))
                 {
-                    ValidateToolProvider(provider, options, modelSelection: true);
+                    ValidateToolProvider(provider, options, modelSelection: true, presets);
                     Refresh();
                 }
                 return null;
@@ -73,8 +73,8 @@ public sealed partial class SubagentRuntime
                     unmount = null;
                     mounted = null;
                     if (current == null) continue;
-                    ValidateToolProvider(current, options, modelSelection: true);
-                    unmount = tools.Register(DelegationDefinition(scope, name, options, routes, parent, current));
+                    ValidateToolProvider(current, options, modelSelection: true, presets);
+                    unmount = tools.Register(DelegationDefinition(scope, name, options, routes, parent, current, presets));
                     mounted = current;
                 }
             }
