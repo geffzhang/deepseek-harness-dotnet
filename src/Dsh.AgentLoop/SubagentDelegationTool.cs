@@ -4,7 +4,10 @@ using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Scope;
 using Dsh.Session.Projection;
+using Dsh.SystemPrompt;
 using Dsh.Tools;
+
+using PromptService = Dsh.SystemPrompt.SystemPrompt;
 
 public sealed partial class SubagentRuntime
 {
@@ -12,35 +15,60 @@ public sealed partial class SubagentRuntime
     /// the recorded route policy belong to the agent scope, not to a provider registration.</summary>
     public Action FollowSessionDelegationProvider(Context agentScope, string providerName,
         IReadOnlyList<SubagentRouteDefaults>? freshSessionRoutes = null, AgentOptions? agentOptions = null,
-        SubagentPresetSelection? presets = null)
+        SubagentPresetSelection? presets = null, bool modelSelectionSettings = false,
+        Func<int?>? resolveMaxDepth = null)
     {
         var parent = DelegationParent(agentScope, providerName, presets);
+        var settings = HostSelectionSettings(agentScope, modelSelectionSettings);
         if (FindProvider(providerName) is { } present)
             ValidateToolProvider(present, agentOptions, modelSelection: true, presets);
-        return WithSessionPolicy(agentScope, parent, freshSessionRoutes,
-            routes => FollowProvider(agentScope, providerName, agentOptions, routes, parent, presets));
+        return WithSessionPolicy(agentScope, parent, settings, freshSessionRoutes,
+            routes => FollowProvider(agentScope, providerName, agentOptions, routes, parent, presets, resolveMaxDepth));
     }
 
     /// <summary>Installs delegation using the session's durable route policy. Only a fresh top-level
-    /// session samples freshSessionRoutes; null disables selection and an enabled list must be nonempty.</summary>
+    /// session samples freshSessionRoutes (or the Host settings when modelSelectionSettings is true);
+    /// null disables selection and an enabled list must be nonempty.</summary>
     public Action InstallSessionDelegationTool(Context agentScope, string providerName,
         IReadOnlyList<SubagentRouteDefaults>? freshSessionRoutes = null, AgentOptions? agentOptions = null,
-        SubagentPresetSelection? presets = null)
+        SubagentPresetSelection? presets = null, bool modelSelectionSettings = false,
+        Func<int?>? resolveMaxDepth = null)
     {
         var (parent, provider) = DelegationOwner(agentScope, providerName, agentOptions, modelSelection: true, presets);
-        return WithSessionPolicy(agentScope, parent, freshSessionRoutes,
-            routes => Install(agentScope, providerName, agentOptions, routes, parent, provider, presets));
+        var settings = HostSelectionSettings(agentScope, modelSelectionSettings);
+        return WithSessionPolicy(agentScope, parent, settings, freshSessionRoutes,
+            routes => Install(agentScope, providerName, agentOptions, routes, parent, provider, presets, resolveMaxDepth));
+    }
+
+    private static SubagentModelSelectionConfig? HostSelectionSettings(Context agentScope, bool required)
+    {
+        var settings = agentScope.Get<SubagentModelSelectionConfig>(
+            SubagentModelSelectionConfig.ServiceName, strict: false);
+        if (required && settings is null)
+        {
+            throw new InvalidOperationException(
+                "tool-subagent: `modelSelectionSettings` requires "
+                + "@deepseek-ai/dsh-tool-subagent/model-selection-settings in the Host scope");
+        }
+        return settings;
     }
 
     private static Action WithSessionPolicy(Context agentScope, IAgent parent,
-        IReadOnlyList<SubagentRouteDefaults>? freshSessionRoutes, Func<SubagentRouteDefaults[]?, Action> install)
+        SubagentModelSelectionConfig? settings, IReadOnlyList<SubagentRouteDefaults>? freshSessionRoutes,
+        Func<SubagentRouteDefaults[]?, Action> install)
     {
         var projections = agentScope.Get<SessionProjectionRegistry>(SessionProjectionRegistry.ServiceName)!;
         var policy = SubagentModelSelectionPolicy.Instance;
         var unregister = projections.Register(policy, agentScope);
         try
         {
-            var routes = policy.Select(agentScope, projections, parent.Session, freshSessionRoutes);
+            IReadOnlyList<SubagentRouteDefaults>? Sample()
+            {
+                if (settings is null) return freshSessionRoutes;
+                var current = settings.Current();
+                return current.Enabled ? current.AllowedModels : null;
+            }
+            var routes = policy.Select(agentScope, projections, parent.Session, Sample);
             var uninstall = install(routes);
             return () =>
             {
@@ -58,10 +86,11 @@ public sealed partial class SubagentRuntime
     /// <summary>Registers the external delegation tool for one agent scope. Dispose the scope
     /// or call the returned action to remove it. No model selection is exposed without a route policy.</summary>
     public Action InstallDelegationTool(Context agentScope, string providerName, AgentOptions? agentOptions = null,
-        IReadOnlyList<SubagentRouteDefaults>? allowedRoutes = null, SubagentPresetSelection? presets = null)
+        IReadOnlyList<SubagentRouteDefaults>? allowedRoutes = null, SubagentPresetSelection? presets = null,
+        Func<int?>? resolveMaxDepth = null)
     {
         var (parent, provider) = DelegationOwner(agentScope, providerName, agentOptions, allowedRoutes != null, presets);
-        return Install(agentScope, providerName, agentOptions, allowedRoutes?.ToArray(), parent, provider, presets);
+        return Install(agentScope, providerName, agentOptions, allowedRoutes?.ToArray(), parent, provider, presets, resolveMaxDepth);
     }
 
     private (IAgent, ISubagentProvider) DelegationOwner(Context agentScope, string providerName,
@@ -96,12 +125,20 @@ public sealed partial class SubagentRuntime
     }
 
     private Action Install(Context agentScope, string providerName, AgentOptions? agentOptions,
-        SubagentRouteDefaults[]? routes, IAgent parent, ISubagentProvider provider, SubagentPresetSelection? presets)
+        SubagentRouteDefaults[]? routes, IAgent parent, ISubagentProvider provider, SubagentPresetSelection? presets,
+        Func<int?>? resolveMaxDepth)
     {
         var scopedTools = agentScope.Get<ToolRuntime>(ToolRuntime.ServiceName)!.At(agentScope);
-        var removeDelegation = scopedTools.Register(
-            DelegationDefinition(agentScope, providerName, agentOptions, routes, parent, provider, presets));
-        if (routes == null) return removeDelegation;
+        var depthSource = DepthSource(providerName, resolveMaxDepth);
+        var definition = DelegationDefinition(agentScope, providerName, agentOptions, routes, parent, provider,
+            presets, depthSource);
+        var removeDelegation = scopedTools.Register(definition);
+        var removeDepth = RegisterDepthContext(agentScope, definition.Name, definition, depthSource);
+        if (routes == null) return () =>
+        {
+            try { removeDepth?.Dispose(); }
+            finally { removeDelegation(); }
+        };
         Action removeDiscovery;
         try
         {
@@ -109,18 +146,57 @@ public sealed partial class SubagentRuntime
         }
         catch
         {
+            removeDepth?.Dispose();
             removeDelegation();
             throw;
         }
         return () =>
         {
             try { removeDiscovery(); }
-            finally { removeDelegation(); }
+            finally
+            {
+                try { removeDepth?.Dispose(); }
+                finally { removeDelegation(); }
+            }
         };
     }
 
+    /// <summary>只有支持 <c>depthLimit</c> 能力的 provider 才消费 Host 深度预算。</summary>
+    private Func<int?>? DepthSource(string providerName, Func<int?>? resolveMaxDepth) =>
+        resolveMaxDepth is null ? null : () =>
+            FindProvider(providerName)?.Capabilities.SupportsDepthLimit == true ? resolveMaxDepth() : null;
+
+    /// <summary>注册 <c>tool:&lt;toolName&gt;:depth</c> 运行时上下文（对齐上游
+    /// <c>packages/subagent/tool-subagent/src/index.ts</c> 的
+    /// <c>systemPrompt.context</c>）。仅在工具定义对当前装配可见且深度已达上限时给出正文。</summary>
+    private static IEffectHandle? RegisterDepthContext(Context agentScope, string toolName, ToolDefinition definition,
+        Func<int?>? resolveMaxDepth)
+    {
+        if (resolveMaxDepth is null) return null;
+        var prompt = agentScope.Get<PromptService>(PromptService.ServiceName, strict: false);
+        var tools = agentScope.Get<ToolRuntime>(ToolRuntime.ServiceName, strict: false);
+        if (prompt is null || tools is null) return null;
+        return prompt.Context(new PromptContext
+        {
+            Name = $"tool:{toolName}:depth",
+            Order = prompt.GetContextOrder("SUBAGENT_DELEGATION"),
+            Text = PromptText.Dynamic(assemble =>
+            {
+                if (assemble.Agent is not IAgent agent
+                    || !ReferenceEquals(tools.Get(toolName, assemble.Scope), definition))
+                    return string.Empty;
+                if (resolveMaxDepth() is not { } maxDepth) return string.Empty;
+                var depth = SubagentDepth.DelegationDepthOf(agent);
+                if (depth < maxDepth) return string.Empty;
+                return $"Delegation depth for `{toolName}`: current {depth}, maximum {maxDepth}, remaining levels 0."
+                    + $" Do not call `{toolName}` at this depth; carry out the work directly.";
+            }),
+        }, agentScope);
+    }
+
     private ToolDefinition DelegationDefinition(Context agentScope, string providerName, AgentOptions? agentOptions,
-        SubagentRouteDefaults[]? routes, IAgent parent, ISubagentProvider provider, SubagentPresetSelection? presets)
+        SubagentRouteDefaults[]? routes, IAgent parent, ISubagentProvider provider, SubagentPresetSelection? presets,
+        Func<int?>? resolveMaxDepth)
     {
         var parameters = new Dictionary<string, object?>
         {
@@ -175,6 +251,7 @@ public sealed partial class SubagentRuntime
                     Parent = parent, Label = Read("description"), Prompt = [new TextBlock(Read("prompt")!)],
                     Cwd = Read("cwd"), AgentOptions = agentOptions,
                     AgentPreset = presets?.Resolve(fields),
+                    MaxDepth = resolveMaxDepth?.Invoke(),
                 };
                 var activation = await StartExternalWithProviderRouteAsync(agentScope, providerName, provider, request,
                     SubagentDelivery.Parent, new(Read("provider"), Read("model"), Read("reasoning_effort")),

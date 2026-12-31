@@ -39,7 +39,12 @@ internal sealed class SubagentModelSelectionPolicy : ProjectionUnit, IConfigSche
     }
 
     internal SubagentRouteDefaults[]? Select(Context ctx, SessionProjectionRegistry projections, Session session,
-        IReadOnlyList<SubagentRouteDefaults>? freshRoutes)
+        IReadOnlyList<SubagentRouteDefaults>? freshRoutes) =>
+        Select(ctx, projections, session, () => freshRoutes);
+
+    /// <summary>在真正需要为全新顶层会话采样时才调用 <paramref name="sampleFresh"/>。</summary>
+    internal SubagentRouteDefaults[]? Select(Context ctx, SessionProjectionRegistry projections, Session session,
+        Func<IReadOnlyList<SubagentRouteDefaults>?> sampleFresh)
     {
         SubagentRouteDefaults[]? Read(Session target)
         {
@@ -59,9 +64,10 @@ internal sealed class SubagentModelSelectionPolicy : ProjectionUnit, IConfigSche
         }
         else if (session.FirstLiveSeq.Value == 0 && session.EventAt(new(0)) is not SessionEndSeedEvent)
         {
-            if (freshRoutes is { Count: 0 })
+            var fresh = sampleFresh();
+            if (fresh is { Count: 0 })
                 throw new InvalidOperationException("enabled subagent model selection requires at least one allowed model");
-            selected = freshRoutes;
+            selected = fresh;
         }
         if (selected == null) return null;
         var models = new JsonArray();
@@ -72,7 +78,7 @@ internal sealed class SubagentModelSelectionPolicy : ProjectionUnit, IConfigSche
         return routes;
     }
 
-    private static SubagentRouteDefaults[] Decode(JsonNode? node)
+    internal static SubagentRouteDefaults[] Decode(JsonNode? node)
     {
         if (node is not JsonArray models || models.Count == 0)
             throw new InvalidOperationException($"{EventType} requires at least one route");

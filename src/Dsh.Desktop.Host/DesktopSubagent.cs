@@ -22,14 +22,25 @@ internal static class DesktopSubagent
                 var scope = created.Agent.Ctx;
                 // N037 设置 UI 热切换：当前选中的 preset 决定新建 agent 的委派 provider／model，
                 // 没有选中 preset 时沿用 desktop-subagent 的静态配置，既有行为不变。
-                var active = ctx.Get<DesktopSubagentSettingsController>(
-                    DesktopSubagentSettingsController.ServiceName, strict: false)?.Snapshot().ActivePreset;
+                var controller = ctx.Get<DesktopSubagentSettingsController>(
+                    DesktopSubagentSettingsController.ServiceName, strict: false);
+                var active = controller?.Snapshot().ActivePreset;
                 var effectiveProvider = active?.ProviderName ?? provider;
                 var effectiveRoutes = active?.Model is { } model
                     ? [new SubagentRouteDefaults(effectiveProvider, model)]
                     : routes;
+                var hasSettings = ctx.Get<SubagentModelSelectionConfig>(
+                    SubagentModelSelectionConfig.ServiceName, strict: false) is not null;
+                // 选中 preset 的显式 model 覆盖优先于 Host 模型选择白名单；
+                // 其余情形统一从 Host 设置服务实时采样，避免设置热切换后仍用启动时的静态路线。
+                var useHostSettings = hasSettings && active?.Model is null;
                 scope.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!
-                    .FollowSessionDelegationProvider(scope, effectiveProvider, effectiveRoutes);
+                    .FollowSessionDelegationProvider(scope, effectiveProvider,
+                        useHostSettings ? null : effectiveRoutes,
+                        modelSelectionSettings: useHostSettings,
+                        resolveMaxDepth: () => controller is null
+                            ? null
+                            : DesktopSubagentLimitsCard.Read(controller.ConfigPath).MaxDepth);
             }
             return null;
         }, prepend: true);

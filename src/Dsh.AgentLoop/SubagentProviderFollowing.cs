@@ -6,7 +6,8 @@ using Dsh.Tools;
 public sealed partial class SubagentRuntime
 {
     private Action FollowProvider(Context scope, string name, AgentOptions? options,
-        SubagentRouteDefaults[]? routes, IAgent parent, SubagentPresetSelection? presets)
+        SubagentRouteDefaults[]? routes, IAgent parent, SubagentPresetSelection? presets,
+        Func<int?>? resolveMaxDepth)
     {
         var tools = scope.Get<ToolRuntime>(ToolRuntime.ServiceName)!.At(scope);
         var gate = new object();
@@ -74,7 +75,15 @@ public sealed partial class SubagentRuntime
                     mounted = null;
                     if (current == null) continue;
                     ValidateToolProvider(current, options, modelSelection: true, presets);
-                    unmount = tools.Register(DelegationDefinition(scope, name, options, routes, parent, current, presets));
+                    var depthSource = DepthSource(name, resolveMaxDepth);
+                    var definition = DelegationDefinition(scope, name, options, routes, parent, current, presets, depthSource);
+                    var removeTool = tools.Register(definition);
+                    var removeDepth = RegisterDepthContext(scope, definition.Name, definition, depthSource);
+                    unmount = () =>
+                    {
+                        try { removeDepth?.Dispose(); }
+                        finally { removeTool(); }
+                    };
                     mounted = current;
                 }
             }

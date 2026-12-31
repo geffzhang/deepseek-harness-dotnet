@@ -47,6 +47,9 @@ public sealed class DesktopSubagentSettingsController : IDesktopSubagentSettings
         _lastAppliedBytes = File.Exists(configPath) ? File.ReadAllBytes(configPath) : null;
     }
 
+    /// <summary>控制器读写的桌面配置文件路径。</summary>
+    public string ConfigPath => _configPath;
+
     /// <summary>分段 limits／model-selection 组合卡片（按控制器缓存）。</summary>
     public DesktopSubagentCard Card => _card ??= new DesktopSubagentCard(_configPath);
 

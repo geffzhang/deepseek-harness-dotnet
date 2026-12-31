@@ -2,8 +2,10 @@ namespace Dsh.Desktop.Host.Tests;
 
 using Dsh.AgentLoop;
 using Dsh.Ai;
+using Dsh.Infra;
 using Dsh.Session;
 using Dsh.Session.Projection;
+using Dsh.SystemPrompt;
 using Dsh.TestSupport.Fixtures;
 using Dsh.Tools;
 
@@ -372,6 +374,91 @@ public sealed class DesktopDelegationTests
         finally { await next.Context.Fiber.DisposeAsync(); }
     }
 
+    [Fact]
+    public async Task T3212HostModelSelectionSettingsChangeAppliesToNewSessionsWithoutRestart()
+    {
+        using var files = FileSystemFixture.Create("desktop-delegation-live-settings");
+        var path = files.PathOf("config.json");
+        await File.WriteAllTextAsync(path, Config(false));
+        var boot = await DesktopHost.StartAsync(files.Root, path,
+            new() { LlmAdapters = [new("p", new RouteOnlyAdapter())] });
+        var ctx = boot.Context;
+        try
+        {
+            await using var provider = ctx.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!
+                .RegisterProvider(new Backend());
+            var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+            var tools = ctx.Get<ToolRuntime>(ToolRuntime.ServiceName)!;
+            var first = await agents.CreateAsync(ctx, new() { SessionId = new("first") });
+            Assert.DoesNotContain(tools.Schemas(first.Agent), s => s.Name == "list_subagent_models");
+
+            await File.WriteAllTextAsync(path, Config(true, "fast"));
+            var second = await agents.CreateAsync(ctx, new() { SessionId = new("second") });
+            Assert.Contains(tools.Schemas(second.Agent), s => s.Name == "list_subagent_models");
+            Assert.DoesNotContain(tools.Schemas(first.Agent), s => s.Name == "list_subagent_models");
+            var listed = await tools.ExecuteAsync(new(new ToolCallId("models"), "list_subagent_models",
+                new Dictionary<string, object?> { ["provider"] = "p", ["model"] = "fast" },
+                new AbortController().Signal, Agent: second.Agent));
+            Assert.Contains("p/fast — fast",
+                Assert.IsType<string>(Assert.IsType<ToolExecutionResult.Success>(listed.Value).Value),
+                StringComparison.Ordinal);
+            await first.Dispose();
+            await second.Dispose();
+        }
+        finally { await ctx.Fiber.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task T3213HostLimitsMaxDepthDrivesDepthContextAndRequestMaxDepth()
+    {
+        using var files = FileSystemFixture.Create("desktop-delegation-live-depth");
+        var path = files.PathOf("config.json");
+        await File.WriteAllTextAsync(path, ConfigWithLimits(0));
+        var boot = await DesktopHost.StartAsync(files.Root, path);
+        var ctx = boot.Context;
+        try
+        {
+            ResolvedSubagentStartRequest? request = null;
+            await using var provider = ctx.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!
+                .RegisterProvider(new Backend(r =>
+                {
+                    request = r;
+                    return Task.FromResult(new SubagentRun(new("child"),
+                        Task.FromResult(new SubagentResult([], SubagentStopReason.Completed)),
+                        () => ValueTask.CompletedTask));
+                }, new(SupportsAgentOptions: true, SupportsDepthLimit: true)));
+            var agent = (await ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!
+                .CreateAsync(ctx, new() { SessionId = new("depth-owner") })).Agent;
+            var prompts = ctx.Get<Dsh.SystemPrompt.SystemPrompt>(Dsh.SystemPrompt.SystemPrompt.ServiceName)!;
+            string DepthText() => prompts.Assemble(new() { Scope = agent, Agent = agent }).Contexts
+                .FirstOrDefault(c => c.Name == "tool:subagent:depth")?.Text ?? string.Empty;
+            Assert.Equal(
+                "Delegation depth for `subagent`: current 0, maximum 0, remaining levels 0."
+                + " Do not call `subagent` at this depth; carry out the work directly.",
+                DepthText());
+            var tools = ctx.Get<ToolRuntime>(ToolRuntime.ServiceName)!;
+            var outcome = await tools.ExecuteAsync(new(new ToolCallId("delegate"), "subagent",
+                new Dictionary<string, object?> { ["description"] = "work", ["prompt"] = "do it" },
+                new AbortController().Signal, Agent: agent));
+            Assert.IsType<ToolExecutionResult.Success>(outcome.Value);
+            Assert.Equal(0, request?.MaxDepth);
+
+            await File.WriteAllTextAsync(path, ConfigWithLimits(3));
+            Assert.Equal(string.Empty, DepthText());
+            outcome = await tools.ExecuteAsync(new(new ToolCallId("delegate2"), "subagent",
+                new Dictionary<string, object?> { ["description"] = "work", ["prompt"] = "do it" },
+                new AbortController().Signal, Agent: agent));
+            Assert.IsType<ToolExecutionResult.Success>(outcome.Value);
+            Assert.Equal(3, request?.MaxDepth);
+        }
+        finally { await ctx.Fiber.DisposeAsync(); }
+    }
+
+    private static string ConfigWithLimits(int maxDepth) =>
+        "[{\"id\":\"delegation\",\"name\":\"desktop-subagent\",\"config\":{\"provider\":\"backend\"}},"
+        + "{\"name\":\"desktop-subagent-limits\",\"config\":{\"maxDepth\":" + maxDepth
+        + ",\"maxActiveSubagents\":4}}]";
+
     private static string Config(bool? enabled, params string[] models)
     {
         var config = new Dictionary<string, object> { ["provider"] = "backend" };
@@ -380,11 +467,22 @@ public sealed class DesktopDelegationTests
         return System.Text.Json.JsonSerializer.Serialize(new[] { new { id = "delegation", name = "desktop-subagent", config } });
     }
 
-    private sealed class Backend(Func<ResolvedSubagentStartRequest, Task<SubagentRun>>? start = null) : ISubagentProvider
+    private sealed class RouteOnlyAdapter : LlmAdapter
+    {
+        public override Task<IReadOnlyList<LlmModelInfo>> ListModelsAsync(string provider) =>
+            Task.FromResult<IReadOnlyList<LlmModelInfo>>([
+                new() { Provider = provider, Id = "fast", Name = "Fast" },
+            ]);
+
+        public override IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options) => throw new NotSupportedException();
+    }
+
+    private sealed class Backend(Func<ResolvedSubagentStartRequest, Task<SubagentRun>>? start = null,
+        SubagentCapabilities? capabilities = null) : ISubagentProvider
     {
         public string Name => "backend";
         public bool InheritsParentContext => false;
-        public SubagentCapabilities Capabilities => new(SupportsAgentOptions: true);
+        public SubagentCapabilities Capabilities => capabilities ?? new(SupportsAgentOptions: true);
         public Task<SubagentRun> StartAsync(ResolvedSubagentStartRequest request) =>
             start?.Invoke(request) ?? throw new NotSupportedException();
     }

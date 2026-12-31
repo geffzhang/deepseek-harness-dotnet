@@ -254,6 +254,14 @@ public static class DesktopHost
         var subagentProviders = DesktopSubagentProviderSettings.Install(ctx, configPath);
         var settings = new DesktopSubagentSettingsController(ctx, configPath, subagentProviders);
         _ = ctx.Provide(DesktopSubagentSettingsController.ServiceName, settings);
+        // N037 Host 模型选择设置服务：每次新顶层会话组合时实时读取 config.json，
+        // 使设置 UI 保存 modelSelection 后无需重启宿主即可影响后续会话。
+        _ = new SubagentModelSelectionConfig(ctx, () =>
+        {
+            var accepted = DesktopSubagentModelSelectionCard.Read(configPath);
+            return new Dsh.AgentLoop.SubagentModelSelectionSettings(accepted.Enabled,
+                accepted.AllowedModels.Select(item => new SubagentRouteDefaults(item.Provider, item.Model)).ToArray());
+        });
         _ = ctx.Provide(SubagentPromptRemote.ServiceName, new SubagentPromptRemote(ctx, options.RemoteAccess));
 
         // ⚠️ 工具层的 `IWorkingDirectorySeam` 现在有真提供者（`C315` 的 ensure 一格）：

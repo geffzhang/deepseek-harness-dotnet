@@ -14052,3 +14052,49 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.1–11.0% | **8.2–11.0%** |
 | 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |
+
+## §1200 N037 Host 模型选择设置采样与运行时深度上下文落地（2026-12-31）
+
+承接 §1199，本刀补齐 `tool-subagent` 的 Host 模型选择设置采样与委派深度运行时上下文。
+承接 §1199 的独立 preset 选择面，本刀按上游 `packages/subagent/tool-subagent/src/model-selection-settings.ts`、`src/index.ts` 及 `tests/model-selection-settings.spec.ts`、`tests/depth-context.spec.ts` 补齐 Host 设置采样与委派深度运行时提示。新增 `SubagentModelSelectionConfig`／`SubagentModelSelectionSettings` 单例设置服务，`Current()` 校验重复路线、空 provider/model 与「启用但零路线」，返回与存储脱离的路线快照；`SubagentModelSelectionPolicy.Select` 拆出延迟采样委托，仅在全新顶层会话需要时才读取 Host 设置，已记录策略与子会话继承路径不变。`FollowSessionDelegationProvider`／`InstallSessionDelegationTool` 新增 `modelSelectionSettings` 开关，开启时要求 Host 已注册该服务并逐会话采样；委派工具安装与 provider 跟随路径新增 `resolveMaxDepth`，只有支持 `SupportsDepthLimit` 能力的 provider 才消费深度预算，并把 `MaxDepth` 写入 `SubagentStartRequest`；同时注册 `tool:<toolName>:depth` 运行时上下文，仅当工具定义对当前装配可见且 `DelegationDepthOf(agent) >= maxDepth` 时输出逐字对齐上游的提示正文，随工具／provider 卸载一并移除。桌面宿主：`DesktopHost` 注册实时读取 `config.json` 的 `SubagentModelSelectionConfig`；`DesktopSubagent` 去掉启动时的静态路线快照，改为按新会话实时采样 Host 设置，选中 preset 的显式 model 覆盖仍优先；`resolveMaxDepth` 实时读取 `desktop-subagent-limits` 的 `maxDepth`。形态差异：上游 Cordis `Volatile` 配置层与本仓文件即真相的桌面配置不同，本仓以 `Func<...>` 动态来源对接。
+
+- **判据**：- `Dsh.AgentLoop.Tests` +21 test case（978→999，`SubagentModelSelectionSettingsTests` T3199–T3214 含 Theory 展开）：
+  - T3199–T3200：设置服务返回脱离快照、默认关闭；启用零路线／重复路线／空 provider／空 model 响亮拒绝。
+  - T3201：开启 `modelSelectionSettings` 但 Host 未注册服务时，两条前门都报上游要求的缺失服务错误。
+  - T3202–T3203：Host 设置只在全新顶层会话采样，已重启／非空历史／子会话保持不变；开关切换只影响新建会话，既有工具定义不被改写。
+  - T3204 五行 Theory：深度提示正文逐字对齐上游，`sections` 与工具列表不随提示变化；T3205 运行时深度比头部更深时取两者较大值；T3206 `SuppressRuntimeContext` 抑制并恢复。
+  - T3207–T3208：provider 增删、工具卸载时深度上下文随之移除与恢复；T3214 同层遮蔽工具定义时提示消失、恢复遮蔽后回来。
+  - T3209–T3211：每次委派实时读取 `maxDepth` 并转发到 `SubagentStartRequest.MaxDepth`；无 `SupportsDepthLimit` 能力时不消费预算、不产生提示；不同 `toolName` 的上下文名互不干扰。
+- `Dsh.Desktop.Host.Tests` +2（214→216，T3212–T3213）：桌面配置热改 `modelSelection` 后新建会话立即使用新路线，无需重启；`desktop-subagent-limits.maxDepth` 实时驱动深度提示与委派请求深度。
+- **变异**：新增加速版 `mut_subagent_model_selection_settings_1200.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests.SubagentModelSelectionSettingsTests`，仅 RESTORE 跑目标测试 exe 全量 999 兜底；M1200-A 去掉启用零路线拒绝 / M1200-B 忽略 Host 设置采样 / M1200-C 去掉 Host 服务必需校验 / M1200-D 去掉工具定义可见性校验 / M1200-E 去掉 provider `depthLimit` 能力校验），5/5 精确判别 `ALL DISCRIMINATING restore_ok=True`（706.5s，RESTORE 999/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1200.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:07:20.49）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:33.69）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   216，已跳过:     0，总计:   216，持续时间: 11 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 6 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 74 个有汇总工程通过 11953／跳过 14／失败 0（总 11967，较 §1199 同口径定稿通过 11930／跳过 14／失败 0 总 11944 +23 通过/总计，等于本刀新增 23 个 test case）；关键工程 `Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(999, 0, 0, 999)、`Dsh.Sdk.Client.Tests` 通过/跳过/失败/总计=(77, 1, 0, 78)、`Dsh.Fs.Sandbox.Tests` 通过/跳过/失败/总计=(11, 0, 0, 11)。
+- **边界**：N037 `tool-subagent` 的 Host 设置采样与运行时深度提示已补齐；上游 `ui-subagent`／`ui-agent-preset`／`ui-settings-agent-loop` 属 §682 范围声明外的浏览器 React/Electron 前端，不逐组件移植，原生 Avalonia 设置卡片已在 §1197 落地等价功能面。差异账 N037 追加 `§1200 复核`，status 维持 `gap`（原生设置面与上游 React/Electron 设置 UI 非逐组件等价）；不新增差异号，C313 维持 `accepted`。
+
+## §1200 Host 设置采样与深度上下文补齐后的完成度修订估算（2026-12-31）
+
+在 §1199 修订估算基础上，按 §1200 补齐的上游 `model-selection-settings.ts` 63 行与 `src/index.ts` 中 `modelSelectionSettings` 采样／`tool:*:depth` 深度上下文接线约 90 行（合计约 150 行等价）折算覆盖增量。口径与 §1102／§1181／§1196–§1199 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1199 整体 63–77% → §1200 整体 64–78%）
+
+| N037 子项 | 上游分母 | §1199 估算 | §1200 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 54–66% | **56–68%**（+约 150 行等价） | §1200 `SubagentModelSelectionConfig`、延迟采样与深度上下文 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 55–70% | **57–72%**（+约 90 行等价） | §1200 实时设置服务与 limits→runtime 接线 |
+| 设置 UI／preset 操作面 | 4,004 | 25–40% | **25–40%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **10,479–12,649 行 = 64–78%**（§1199 为 10,329–12,499 行 = 63–77%）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **12,947–15,791 行 = 62–76%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「其余产品能力」的增量约 **+150 行**等价覆盖。
+
+| 模块 | §1199 | §1200 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.2–11.0% | **8.3–11.1%** |
+| 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |
