@@ -14246,3 +14246,49 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.3–11.1% | **8.3–11.1%**（不变） |
 | 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |
+
+## §1204 N037 归档准入 subagent 一族（session-activity／session-stop）落地（2026-12-31）
+
+承接 §1203，本刀补齐 N037 归档准入的 subagent 一族。
+承接 §1203 的委派策略覆盖，本刀按上游 `packages/subagent/subagent/src/archive-admission.ts` 的 `installSubagentArchiveAdmission`（90 行整文件）补齐归档准入的 `subagent` 一族。新增 `ArchiveAdmission.InstallSubagentArchiveAdmission(ctx, list)`：`workspace/session-activity` 按耐久血缘（头写 `parentSession` 且 `origin: subagent`，任意深度，fork 因 origin 缺席永远不进）收集 `AgentStatus.Running` 的子代理后代，状态快照照 `turn` 族纪律排在 `await next()` 之前，把自己的条目（`kind: subagent`，逐条 id＋描述符耐久创建标签）前置到内层提供方之前，没有在跑的后代时只放行内层；`workspace/session-stop` 把每个在跑后代按父代理的方式取消（`ParentAgentCancel`、不带取消选项），一个孩子拒绝取消不拦住其余的，并留一条 `subagent: cancelling "<id>" for an archived Session failed` 警告；血缘按数据读、损坏头链成环只访问一次。标签直接读活会话 `OwnEvents` 的描述符折叠（上游经 `sessionQuery.observeSession` 观察切片，等价后果相同、形态差记边界），描述符缺席或损坏时只按 id 点名。`SubagentRuntime` 构造即挂这一族（上游 `ctx.inject(['agents'], agentsCtx => install(agentsCtx))`），监听器寿命跟着装配 fiber、注册表在监听器里惰性解析。`Dsh.Session.SessionActivityKinds` 按提供方落地的同一纪律新增 `Subagent = "subagent"` 常量。
+
+- **判据**：- `Dsh.AgentLoop.Tests` +7 test case（1033→1040，新增 `SubagentArchiveAdmissionTests` T3246–T3252）：
+  - T3246：按耐久血缘报任意深度的在跑后代、带描述符标签——子辈空闲时只报孙辈，子辈翻 Running 后带 `reviewer` 标签且排在孙辈前；fork 在跑不进这一族；冷会话静默放行；内层探针族始终接在后面。
+  - T3247：当前版本载荷但 label 不是字符串的损坏描述符，活动条目退回 id-only（缺席描述符的 id-only由 T3246 的孙辈覆盖）。
+  - T3248：互相把对方当父的损坏头链只访问一次，报告终止不挂死。
+  - T3249：停止时按 `ParentAgentCancel` 且不带取消选项取消在跑后代；空闲孩子与 fork 一次都不碰；无主会话是空操作。
+  - T3250：一个孩子拒绝取消（抛出），其余孩子仍被取消并留下含 `cancelling "stubborn-child"` 的警告。
+  - T3251：注册 fiber 拆除后两条事件都不再有人应、不再取消任何代理。
+  - T3252：生产装配直呼——`new SubagentRuntime(ctx)` 即把这一族挂上，经真实 `AgentRegistry` 报在跑后代。
+- **变异**：新增加速版 `mut_subagent_archive_admission_1204.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests.SubagentArchiveAdmissionTests`，仅 RESTORE 跑目标测试 exe 全量 1040 兜底；M1204-A fork 也进报告 / M1204-B 只报在跑翻转 / M1204-C 取消原因换 UserAgentCancel / M1204-D 一个孩子拒绝取消时异常冲出监听器 / M1204-E 描述符标签不再读取 / M1204-F SubagentRuntime 构造不再挂这一族），6/6 精确判别 `ALL DISCRIMINATING restore_ok=True`（389.9s，RESTORE 1040/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1204.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:11:54.71）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:23.59）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   216，已跳过:     0，总计:   216，持续时间: 6 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 3 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 74 个有汇总工程通过 11994／跳过 14／失败 0（总 12008，较 §1203 同口径定稿通过 11987／跳过 14／失败 0 总 12001 +7 通过/总计，等于本刀新增 7 个 test case）；关键工程 `Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1040, 0, 0, 1040)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(216, 0, 0, 216)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(53, 0, 0, 53)。
+- **边界**：N037 归档准入的 `subagent` 一族已闭合（与既有 `turn` 一族、§478 的 `job` 一族并立）。标签读取与上游的 `sessionQuery.observeSession` 观察切片为形态差（等价后果，按 §198 不新增号）；`workspace` 注册表本体的发布侧（归档确认对话框等 UI 面）不在本刀范围。差异账 N037 追加 `§1204 复核`，status 维持 `gap`（按 §682 范围声明，原生设置面与上游 React/Electron 设置 UI 非逐组件等价），不新增差异号，C313 维持 `accepted`。
+
+## §1204 归档准入 subagent 一族补齐后的完成度修订估算（2026-12-31）
+
+在 §1203 修订估算基础上，按 §1204 补齐的上游 `archive-admission.ts` 的 `installSubagentArchiveAdmission`／`runningDescendants`／`describe`（约 75 行等价）折算覆盖增量。口径与 §1102／§1181／§1196–§1203 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1203 整体 67–81% → §1204 整体 67–81%）
+
+| N037 子项 | 上游分母 | §1203 估算 | §1204 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（+约 75 行等价，区间取整后不变） | §1204 归档准入 subagent 一族 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 58–73% | **58–73%**（不变） | 无新增 |
+| 设置 UI／preset 操作面 | 4,004 | 25–40% | **25–40%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **11,059–13,229 行 = 67–81%**（§1203 为 10,984–13,154 行 = 67–81%），整体报 **67–81%**。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **13,497–16,341 行 = 64–78%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「其余产品能力」的增量约 **+75 行**等价覆盖，区间取整后不变。
+
+| 模块 | §1203 | §1204 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.3–11.1% | **8.3–11.1%**（不变） |
+| 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |

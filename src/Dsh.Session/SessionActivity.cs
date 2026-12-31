@@ -51,8 +51,9 @@ public sealed record SessionActivityRequest(SessionId SessionId);
 /// <summary>本仓今天真的会报的活动族。</summary>
 /// <remarks>
 /// <b>只写有提供方的那一个。</b> 上游的基包一个都不声明；本仓把 <c>turn</c> 写成常量是因为
-/// 代理注册表这一片就报它。把 <c>job</c> / <c>subagent</c> / <c>schedule</c> 也先写出来，
-/// 等于给三个还没有提供方、也没有订阅方的事件值留一个"已经接好了"的假象。
+/// 代理注册表这一片就报它。<c>job</c> 在 §478 落了提供方、<c>subagent</c> 在 §1204 落了提供方；
+/// <c>schedule</c> 仍不写——给还没有提供方、也没有订阅方的事件值留一个"已经接好了"的假象，
+/// 与留一个空常量不是一件事。
 /// </remarks>
 public static class SessionActivityKinds
 {
@@ -75,6 +76,17 @@ public static class SessionActivityKinds
     /// </para>
     /// </remarks>
     public const string Job = "job";
+
+    /// <summary>
+    /// 会话的子代理后代还在跑（§1204 加，上游 <c>@deepseek-ai/dsh-subagent</c> 的提供方声明）。
+    /// </summary>
+    /// <remarks>
+    /// <b>与 <see cref="Job"/> 同型：逐条有身份。</b> 归档确认要把还在跑的子代理连同
+    /// 它们的耐久创建标签列给用户看；fork 不算（它是独立会话，自己的 <see cref="Turn"/>
+    /// 由代理注册表那一族报）。这一族到 §1204 落 <c>installSubagentArchiveAdmission</c>
+    /// 的等价提供方时才有真实含义。
+    /// </remarks>
+    public const string Subagent = "subagent";
 }
 
 /// <summary>Workspace 注册表与各提供方之间的两条事件名。</summary>

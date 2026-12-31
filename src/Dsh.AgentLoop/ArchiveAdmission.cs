@@ -2,7 +2,6 @@ namespace Dsh.AgentLoop;
 
 using Dsh.Cordis;
 using Dsh.Session;
-
 /// <summary>归档准入的 <c>turn</c> 一族（上游 <c>src/archive-admission.ts</c>，38 行）。</summary>
 /// <remarks>
 /// <para>
@@ -119,5 +118,161 @@ public static class ArchiveAdmission
         };
         composed.AddRange(rest);
         return composed;
+    }
+
+    /// <summary>
+    /// 归档准入的 <c>subagent</c> 一族（上游 <c>archive-admission.ts</c> 的
+    /// <c>installSubagentArchiveAdmission</c>）：回答 <c>workspace/session-activity</c> 时报出
+    /// 这个会话还在跑的子代理后代，回答 <c>workspace/session-stop</c> 时把它们像父代理那样逐个取消。
+    /// </summary>
+    /// <param name="ctx">注册上下文；两个监听器活得和它的 fiber 一样久。</param>
+    /// <param name="list">枚举全部活代理的查询（上游读 <c>ctx.agents.list()</c>）。</param>
+    /// <exception cref="ArgumentNullException">任一参数为 <see langword="null"/>。</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>收一个枚举委托，而不是一个注册表</b>——与 <see cref="InstallTurnArchiveAdmission"/>
+    /// 收查询委托是同一个理由：这一片判的每一件事只跟"给一列代理、给一个根"有关，
+    /// 注册表只是它的装配者。生产装配在 <see cref="SubagentRuntime"/> 的构造里
+    /// （上游是 <c>ctx.inject(['agents'], agentsCtx => install(agentsCtx))</c>），运行时惰性解析注册表。
+    /// </para>
+    /// <para>
+    /// <b>血缘按耐久头字段走，深度不限。</b> 子会话的头写着父会话并带 <c>origin: subagent</c>；
+    /// fork 共享血缘字段而不带 origin，是独立会话，永远不拖住它的来源。血缘按数据读，
+    /// 损坏的头链成环也只访问一次——报告要终止，不能挂死。
+    /// </para>
+    /// </remarks>
+    public static void InstallSubagentArchiveAdmission(Context ctx, Func<IReadOnlyList<IAgent>> list)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        ArgumentNullException.ThrowIfNull(list);
+
+        ctx.On(WorkspaceEventNames.SessionActivity, args => AnswerSubagentsAsync(list, args));
+        ctx.On(
+            WorkspaceEventNames.SessionStop,
+            args =>
+            {
+                var request = (SessionActivityRequest)args[0]!;
+                foreach (var child in RunningDescendants(list(), request.SessionId))
+                {
+                    try
+                    {
+                        child.Cancel(new ParentAgentCancel());
+                    }
+                    catch (Exception error)
+                    {
+                        // 一个孩子拒绝取消，不能让它的兄弟替一个已归档的父继续跑。
+                        ctx.Logger.Log(
+                            LogLevel.Warning,
+                            $"subagent: cancelling \"{child.Id}\" for an archived Session failed: {error}");
+                    }
+                }
+
+                return null;
+            });
+    }
+
+    /// <summary>答一次"还有什么子代理在跑"，把自己的条目前置到后面那些条目之前。</summary>
+    /// <remarks>
+    /// <b>状态快照同样在读 <c>next()</c> 之前。</b> 与 <c>turn</c> 族同一条纪律：这次答复讲的是
+    /// "问到这一刻"还有什么在跑。没有在跑的后代时只放行内层，不报一条空族。
+    /// </remarks>
+    private static async Task<object?> AnswerSubagentsAsync(Func<IReadOnlyList<IAgent>> list, object?[] args)
+    {
+        var request = (SessionActivityRequest)args[0]!;
+        var next = (Func<object?>)args[^1]!;
+
+        var running = RunningDescendants(list(), request.SessionId);
+
+        var rest = await AgentEvents
+            .SettleAsync<IReadOnlyList<SessionActivity>>(next())
+            .ConfigureAwait(false);
+        if (running.Count == 0)
+        {
+            return rest;
+        }
+
+        var composed = new List<SessionActivity>(rest.Count + 1)
+        {
+            new()
+            {
+                Kind = SessionActivityKinds.Subagent,
+                Items = running.Select(Describe).ToList(),
+            },
+        };
+        composed.AddRange(rest);
+        return composed;
+    }
+
+    /// <summary>
+    /// 按耐久血缘找还在回合里的子代理后代：头写着父会话并带 subagent origin 的活代理，
+    /// 任意深度；只有 <see cref="AgentStatus.Running"/> 的进报告。
+    /// </summary>
+    private static IReadOnlyList<IAgent> RunningDescendants(IReadOnlyList<IAgent> agents, SessionId rootId)
+    {
+        var childrenOf = new Dictionary<SessionId, List<IAgent>>();
+        foreach (var agent in agents)
+        {
+            var header = agent.Session.Header;
+            if (header.ParentSession is not { } parent || !header.IsSubagentOrigin)
+            {
+                continue;
+            }
+
+            if (!childrenOf.TryGetValue(parent, out var siblings))
+            {
+                childrenOf[parent] = siblings = [];
+            }
+
+            siblings.Add(agent);
+        }
+
+        var running = new List<IAgent>();
+        var pending = new Queue<SessionId>();
+        var visited = new HashSet<SessionId>();
+        pending.Enqueue(rootId);
+        while (pending.Count > 0)
+        {
+            var parentId = pending.Dequeue();
+            if (!visited.Add(parentId) || !childrenOf.TryGetValue(parentId, out var children))
+            {
+                continue;
+            }
+
+            foreach (var child in children)
+            {
+                if (child.Status == AgentStatus.Running)
+                {
+                    running.Add(child);
+                }
+
+                pending.Enqueue(child.Id);
+            }
+        }
+
+        return running;
+    }
+
+    /// <summary>
+    /// 活动条目：子代理的 id，加上它描述符里的耐久创建标签。描述符缺席或损坏时只报 id——
+    /// 损坏的描述符是子会话的数据损伤，报告仍然要能点名这个孩子。
+    /// </summary>
+    /// <remarks>
+    /// <b>标签直接读活会话自己的事件。</b> 上游经 <c>sessionQuery.observeSession(...)</c> 取一份
+    /// 观察再按继承切点切片；本仓手里已经是活代理，<see cref="Session.OwnEvents"/> 就是
+    /// "切掉继承前缀之后的自己"，等价后果相同（形态差，不新增号）。
+    /// </remarks>
+    private static SessionActivityItem Describe(IAgent child)
+    {
+        try
+        {
+            var label = SubagentDescriptors.Fold(child.Session.OwnEvents())?.Label;
+            return label is { } name
+                ? new SessionActivityItem(child.Id.Value) { Label = name }
+                : new SessionActivityItem(child.Id.Value);
+        }
+        catch (Exception)
+        {
+            return new SessionActivityItem(child.Id.Value);
+        }
     }
 }

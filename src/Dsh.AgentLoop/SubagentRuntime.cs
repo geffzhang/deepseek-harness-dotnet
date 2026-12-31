@@ -432,7 +432,14 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         _providers = new SubagentProviderRegistry(ctx);
         _ = ctx.Provide(ServiceName, this);
         _ = ctx.Provide(MessagingServiceName, this);
+        // 上游把 subagent 一族的归档准入经 ctx.inject(['agents'], agentsCtx => install(agentsCtx))
+        // 挂到 agents 上下文；本仓在构造时即挂（监听器寿命跟着这个 fiber），注册表在监听器里惰性解析，
+        // 于是"装 subagents 时 agents 还没就绪"不需要单独的装配顺序约束。
+        ArchiveAdmission.InstallSubagentArchiveAdmission(ctx, ListLiveAgents);
     }
+
+    private IReadOnlyList<IAgent> ListLiveAgents() =>
+        _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName, strict: false)?.List() ?? Array.Empty<IAgent>();
 
     /// <summary>Mounts the runtime as a context service.</summary>
     public static readonly Plugin Plugin = new(static (context, _) =>

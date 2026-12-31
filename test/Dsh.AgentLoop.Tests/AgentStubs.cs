@@ -20,21 +20,26 @@ using Dsh.Session;
 internal sealed class TestAgent : IAgent
 {
     private readonly List<(AgentCancelCause Cause, CancelOptions? Options)> _cancels = [];
+    private readonly bool _throwsOnCancel;
 
     /// <summary>造一个空闲的代理替身。</summary>
     /// <param name="rawId">代理 id 的原始字符串。</param>
     /// <param name="ctx">代理级上下文；省略时新建一个。</param>
     /// <param name="sessionId">会话 id 的原始字符串；省略时与 <paramref name="rawId"/> 同值。</param>
+    /// <param name="session">显式给的会话；省略时按 id 新建（归档准入判据用它铺带血缘的头）。</param>
+    /// <param name="throwsOnCancel">为真时 <see cref="Cancel"/> 抛出（判"一个孩子拒绝取消"）。</param>
     /// <remarks>
     /// <b>两个 id 之所以能分开给，是因为注册表有一条判据专门判它们不一致。</b>
     /// 只给一个参数的话，那条"身份对不上就拒收"的用例只能自己再写一个替身——
     /// 而那份替身会把这个替身里"id 与 session 同源"这个唯一重要的关系漏掉。
     /// </remarks>
-    public TestAgent(string rawId, Context? ctx = null, string? sessionId = null)
+    public TestAgent(string rawId, Context? ctx = null, string? sessionId = null, Session? session = null,
+        bool throwsOnCancel = false)
     {
         Id = new SessionId(rawId);
-        Session = Session.Create(new SessionId(sessionId ?? rawId));
+        Session = session ?? Session.Create(new SessionId(sessionId ?? rawId));
         Ctx = ctx ?? new Context();
+        _throwsOnCancel = throwsOnCancel;
     }
 
     /// <inheritdoc />
@@ -65,8 +70,15 @@ internal sealed class TestAgent : IAgent
     public void SetStatus(AgentStatus status) => Status = status;
 
     /// <inheritdoc />
-    public void Cancel(AgentCancelCause cause, CancelOptions? options = null) =>
+    public void Cancel(AgentCancelCause cause, CancelOptions? options = null)
+    {
+        if (_throwsOnCancel)
+        {
+            throw new InvalidOperationException("child refuses cancel");
+        }
+
         _cancels.Add((cause, options));
+    }
 
     /// <inheritdoc />
     public Task WhenIdleAsync() => Task.CompletedTask;
