@@ -87,10 +87,11 @@ public sealed partial class SubagentRuntime
     /// or call the returned action to remove it. No model selection is exposed without a route policy.</summary>
     public Action InstallDelegationTool(Context agentScope, string providerName, AgentOptions? agentOptions = null,
         IReadOnlyList<SubagentRouteDefaults>? allowedRoutes = null, SubagentPresetSelection? presets = null,
-        Func<int?>? resolveMaxDepth = null)
+        Func<int?>? resolveMaxDepth = null, string toolName = "subagent")
     {
         var (parent, provider) = DelegationOwner(agentScope, providerName, agentOptions, allowedRoutes != null, presets);
-        return Install(agentScope, providerName, agentOptions, allowedRoutes?.ToArray(), parent, provider, presets, resolveMaxDepth);
+        return Install(agentScope, providerName, agentOptions, allowedRoutes?.ToArray(), parent, provider, presets,
+            resolveMaxDepth, toolName);
     }
 
     private (IAgent, ISubagentProvider) DelegationOwner(Context agentScope, string providerName,
@@ -126,19 +127,27 @@ public sealed partial class SubagentRuntime
 
     private Action Install(Context agentScope, string providerName, AgentOptions? agentOptions,
         SubagentRouteDefaults[]? routes, IAgent parent, ISubagentProvider provider, SubagentPresetSelection? presets,
-        Func<int?>? resolveMaxDepth)
+        Func<int?>? resolveMaxDepth, string toolName = "subagent")
     {
         var scopedTools = agentScope.Get<ToolRuntime>(ToolRuntime.ServiceName)!.At(agentScope);
         var depthSource = DepthSource(providerName, resolveMaxDepth);
         var definition = DelegationDefinition(agentScope, providerName, agentOptions, routes, parent, provider,
-            presets, depthSource);
+            presets, depthSource, toolName);
         var removeDelegation = scopedTools.Register(definition);
+        TrackDefinition(definition);
+        var removeGuidance = RegisterGuidanceSection(agentScope, definition.Name);
         var removeDepth = RegisterDepthContext(agentScope, definition.Name, definition, depthSource);
-        if (routes == null) return () =>
+        void Unmount()
         {
+            UntrackDefinition(definition);
             try { removeDepth?.Dispose(); }
-            finally { removeDelegation(); }
-        };
+            finally
+            {
+                try { removeGuidance?.Dispose(); }
+                finally { removeDelegation(); }
+            }
+        }
+        if (routes == null) return Unmount;
         Action removeDiscovery;
         try
         {
@@ -146,19 +155,53 @@ public sealed partial class SubagentRuntime
         }
         catch
         {
-            removeDepth?.Dispose();
-            removeDelegation();
+            Unmount();
             throw;
         }
         return () =>
         {
             try { removeDiscovery(); }
-            finally
-            {
-                try { removeDepth?.Dispose(); }
-                finally { removeDelegation(); }
-            }
+            finally { Unmount(); }
         };
+    }
+
+    private void TrackDefinition(ToolDefinition definition)
+    {
+        lock (_delegationGate) _ = _delegationDefinitions.Add(definition);
+    }
+
+    private void UntrackDefinition(ToolDefinition definition)
+    {
+        lock (_delegationGate) _ = _delegationDefinitions.Remove(definition);
+    }
+
+    /// <summary>注册 <c>tool:&lt;toolName&gt;</c> 引导分区（对齐上游
+    /// <c>systemPrompt.section</c>），按当前装配中可见的委派工具名集合生成正文。</summary>
+    private IEffectHandle? RegisterGuidanceSection(Context agentScope, string toolName)
+    {
+        var prompt = agentScope.Get<PromptService>(PromptService.ServiceName, strict: false);
+        var tools = agentScope.Get<ToolRuntime>(ToolRuntime.ServiceName, strict: false);
+        if (prompt is null || tools is null) return null;
+        return prompt.Section(new PromptSection
+        {
+            Name = $"tool:{toolName}",
+            Order = prompt.GetSectionOrder("TOOL_SUBAGENT"),
+            Text = PromptText.Dynamic(assemble =>
+            {
+                string[] visible;
+                lock (_delegationGate)
+                {
+                    visible = _delegationDefinitions
+                        .Where(candidate => ReferenceEquals(tools.Get(candidate.Name, assemble.Scope), candidate))
+                        .Select(candidate => candidate.Name)
+                        .OrderBy(name => name, StringComparer.Ordinal)
+                        .ToArray();
+                }
+                return visible.Length > 0 && visible[0] == toolName
+                    ? SubagentProviderWording.Guidance(visible)
+                    : string.Empty;
+            }),
+        }, agentScope);
     }
 
     /// <summary>只有支持 <c>depthLimit</c> 能力的 provider 才消费 Host 深度预算。</summary>
@@ -196,13 +239,15 @@ public sealed partial class SubagentRuntime
 
     private ToolDefinition DelegationDefinition(Context agentScope, string providerName, AgentOptions? agentOptions,
         SubagentRouteDefaults[]? routes, IAgent parent, ISubagentProvider provider, SubagentPresetSelection? presets,
-        Func<int?>? resolveMaxDepth)
+        Func<int?>? resolveMaxDepth, string toolName = "subagent")
     {
+        var wording = SubagentProviderWording.For(provider.InheritsParentContext);
+        var hasRouteDefaults = provider.AgentRouteDefaults is not null;
         var parameters = new Dictionary<string, object?>
         {
-            ["description"] = StringField("A short description of the delegated task.", true),
-            ["prompt"] = StringField("The task for the subagent.", true),
-            ["cwd"] = StringField("Initial child working directory; relative paths use the parent directory."),
+            ["description"] = StringField("A short (3-5 word) description of the delegated task, for display.", true),
+            ["prompt"] = StringField(wording.PromptDescription, true),
+            ["cwd"] = StringField("Initial child working directory. Relative paths use your current directory; omitted inherits it. Later directory changes in either agent are independent."),
         };
         if (presets?.Choices is { } choices)
         {
@@ -215,9 +260,15 @@ public sealed partial class SubagentRuntime
         }
         if (routes != null)
         {
-            parameters["provider"] = StringField("Child LLM provider. Supply together with model.");
-            parameters["model"] = StringField("Child model ID. Supply together with provider.");
-            parameters["reasoning_effort"] = StringField("Optional reasoning effort for the selected child model.");
+            parameters["provider"] = StringField(hasRouteDefaults
+                ? "LLM provider route for the child. Supply together with model; omit both to use configured child defaults or this provider's route defaults."
+                : "LLM provider route for the child. Supply together with model; omit both to use configured child defaults or inherit the parent route.");
+            parameters["model"] = StringField(hasRouteDefaults
+                ? "Model id interpreted by provider. Supply together with provider; omit both to use configured child defaults or this provider's route defaults."
+                : "Model id interpreted by provider. Supply together with provider; omit both to use configured child defaults or inherit the parent route.");
+            parameters["reasoning_effort"] = StringField(hasRouteDefaults
+                ? "Adapter-owned reasoning effort for the effective child route. Omit to use a compatible configured effort or the selected model's default."
+                : "Adapter-owned reasoning effort for the effective child route. Omit to inherit a compatible configured/parent effort or use a newly selected model's default.");
         }
         var output = new Dictionary<string, object?>
         {
@@ -230,9 +281,11 @@ public sealed partial class SubagentRuntime
         };
         return DefineTool.Create(new()
         {
-            Name = "subagent",
-            Description = "Delegate a task to a subagent. Returns its ID immediately; the parent is notified on completion."
-                + (routes == null ? "" : " Use list_subagent_models to inspect allowed routes and reasoning efforts.")
+            Name = toolName,
+            Description = wording.Description
+                + " This tool starts an independently managed subagent and immediately returns its id. The runtime notifies you when it finishes."
+                + SubagentProviderWording.ContinuableSentence
+                + (routes == null ? "" : SubagentProviderWording.SelectionDescription(hasRouteDefaults, provider.InheritsParentContext))
                 + (presets is null || !presets.Configured ? "" : " " + presets.Description),
             Parameters = parameters,
             Output = new(output, (_, value) =>

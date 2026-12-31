@@ -78,11 +78,18 @@ public sealed partial class SubagentRuntime
                     var depthSource = DepthSource(name, resolveMaxDepth);
                     var definition = DelegationDefinition(scope, name, options, routes, parent, current, presets, depthSource);
                     var removeTool = tools.Register(definition);
+                    TrackDefinition(definition);
+                    var removeGuidance = RegisterGuidanceSection(scope, definition.Name);
                     var removeDepth = RegisterDepthContext(scope, definition.Name, definition, depthSource);
                     unmount = () =>
                     {
+                        UntrackDefinition(definition);
                         try { removeDepth?.Dispose(); }
-                        finally { removeTool(); }
+                        finally
+                        {
+                            try { removeGuidance?.Dispose(); }
+                            finally { removeTool(); }
+                        }
                     };
                     mounted = current;
                 }

@@ -417,6 +417,8 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
 
     private readonly Context _ctx;
     private readonly SubagentProviderRegistry _providers;
+    private readonly object _delegationGate = new();
+    private readonly HashSet<Dsh.Tools.ToolDefinition> _delegationDefinitions = [];
 
     /// <summary>Registers this runtime in its bound context.</summary>
     public SubagentRuntime(Context ctx)

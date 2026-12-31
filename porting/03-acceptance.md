@@ -14098,3 +14098,50 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.2–11.0% | **8.3–11.1%** |
 | 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |
+
+## §1201 N037 tool-subagent 模型侧措辞与委派引导分区落地（2026-12-31）
+
+承接 §1200，本刀补齐 `tool-subagent` 的模型侧措辞与委派引导分区。
+承接 §1200 的 Host 设置采样与深度上下文，本刀按上游 `packages/subagent/tool-subagent/src/index.ts` 的 `providerWording`、`selectionDescription` 与 `tool:<toolName>` 引导分区补齐模型侧措辞面。新增 `SubagentProviderWording`：`For(inheritsParentContext)` 逐字对齐 fork（继承已完成回合、不含当前进行中回合、只陈述新增内容）与 spawn（独立上下文、prompt 必须自包含）的工具描述与 `prompt` 参数描述；`SelectionDescription(hasProviderRouteDefaults, inheritsParentContext)` 覆盖 provider 默认路线与继承父路线的两档说明，并对 fork 追加「改路线可能破坏继承前缀复用」提示；`Guidance` 按可见委派工具名字典序生成并行委派引导正文。`DelegationDefinition` 改用上述措辞并支持 `toolName` 自定义；`Install` 与 `FollowProvider` 在跟踪已安装委派定义的同时，注册 `tool:<toolName>` 引导分区（仅当该定义对当前装配可见且按字典序排在最前时输出正文），与工具／provider 卸载一并移除。形态差异：本仓 `ISubagentProvider` 没有上游 `prepareContinuable` 可选字段，所有外部激活均为可续跑子代理，统一广告 `send_message` 用法。
+
+- **判据**：- `Dsh.AgentLoop.Tests` +13 test case（999→1012，`SubagentProviderWordingTests` T3215–T3224 含 Theory 展开）：
+  - T3215：fork／spawn 工具描述与 `prompt` 参数描述逐字对齐上游。
+  - T3216 四行 Theory：模型选择描述覆盖 provider 默认路线／继承父路线 × fork／spawn，fork 才带前缀复用警告。
+  - T3217：`Guidance` 空表、字典序与反引号 or 连接。
+  - T3218–T3219：spawn 与 fork provider 的 schema 描述与 `prompt` 参数描述分别派生自 `InheritsParentContext`。
+  - T3220：模型选择开启时 fork 带前缀复用警告、spawn 不带，并包含路线选择说明。
+  - T3221–T3222：引导分区随工具定义可见性变化，多工具按字典序汇总、非首名分区为空，卸载首名后次名接管。
+  - T3223：引导分区随 provider 卸载移除、重注册恢复、插件卸载移除。
+  - T3224：provider 以不同 `InheritsParentContext` 重注册时重新派生措辞，不沿用旧描述。
+- **变异**：新增加速版 `mut_subagent_provider_wording_1201.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests.SubagentProviderWordingTests`，仅 RESTORE 跑目标测试 exe 全量 1012 兜底；M1201-A fork 措辞退化为 spawn / M1201-B 去掉 fork 前缀复用警告 / M1201-C `prompt` 参数退回静态描述 / M1201-D 引导分区去掉首名门控 / M1201-E 引导工具名不排序），5/5 精确判别 `ALL DISCRIMINATING restore_ok=True`（615.2s，RESTORE 1012/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1201.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:04:46.74）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:15.61）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   216，已跳过:     0，总计:   216，持续时间: 7 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 3 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 74 个有汇总工程通过 11966／跳过 14／失败 0（总 11980，较 §1200 同口径定稿通过 11953／跳过 14／失败 0 总 11967 +13 通过/总计，等于本刀新增 13 个 test case）；关键工程 `Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1012, 0, 0, 1012)、`Dsh.Sdk.Client.Tests` 通过/跳过/失败/总计=(77, 1, 0, 78)、`Dsh.Fs.Sandbox.Tests` 通过/跳过/失败/总计=(11, 0, 0, 11)。
+- **边界**：N037 `tool-subagent` 的生产侧模型措辞与引导分区已闭合；上游 `ui-subagent`／`ui-agent-preset`／`ui-settings-agent-loop` 属 §682 范围声明外的浏览器 React/Electron 前端，不逐组件移植，原生 Avalonia 设置卡片已在 §1197 落地等价功能面。差异账 N037 追加 `§1201 复核`，status 维持 `gap`（原生设置面与上游 React/Electron 设置 UI 非逐组件等价）；不新增差异号，C313 维持 `accepted`。
+
+## §1201 模型侧措辞与引导分区补齐后的完成度修订估算（2026-12-31）
+
+在 §1200 修订估算基础上，按 §1201 补齐的上游 `providerWording` 约 30 行、`selectionDescription` 约 13 行、工具与参数措辞约 35 行及 `tool:<toolName>` 引导分区约 15 行（合计约 95 行等价）折算覆盖增量。口径与 §1102／§1181／§1196–§1200 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1200 整体 64–78% → §1201 整体 65–79%）
+
+| N037 子项 | 上游分母 | §1200 估算 | §1201 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 56–68% | **57–69%**（+约 95 行等价） | §1201 `SubagentProviderWording` 与引导分区 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 57–72% | **57–72%**（不变） | 无新增 |
+| 设置 UI／preset 操作面 | 4,004 | 25–40% | **25–40%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **10,574–12,744 行 = 65–78%**（§1200 为 10,479–12,649 行 = 64–78%）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **13,042–15,886 行 = 63–76%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「其余产品能力」的增量约 **+95 行**等价覆盖，区间取整后不变。
+
+| 模块 | §1200 | §1201 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.3–11.1% | **8.3–11.1%**（不变） |
+| 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |
