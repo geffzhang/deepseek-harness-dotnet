@@ -452,6 +452,18 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
         return () => DrainCoreAsync(roots, pending, localTargets, externalTargets, settlements);
     }
 
+    /// <summary>按运行时谱系判断 <paramref name="ancestor"/> 是否为 <paramref name="descendant"/> 的严格祖先。</summary>
+    internal bool IsAncestorOf(IAgent ancestor, IAgent descendant)
+    {
+        ArgumentNullException.ThrowIfNull(ancestor);
+        ArgumentNullException.ThrowIfNull(descendant);
+        lock (_gate)
+        {
+            ThrowIfClosed();
+            return _ancestry.TryGetValue(descendant, out var lineage) && lineage.Contains(ancestor);
+        }
+    }
+
     internal Snapshot CaptureDescendants(IAgent parent)
     {
         while (true)

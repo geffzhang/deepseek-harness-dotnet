@@ -445,13 +445,28 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
     internal ISubagentProvider? FindProvider(string name) =>
         _providers.FindProvider(name);
 
-    /// <summary>Requests cancellation of one external run when the supplied authority matches it.</summary>
+    /// <summary>Requests cancellation of one external run or live local descendant when the supplied authority matches it.</summary>
     public void Interrupt(SessionId childId, SubagentInterruptAuthority authority)
     {
         ArgumentNullException.ThrowIfNull(authority);
         var registry = _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName, strict: false)
             ?? throw new InvalidOperationException("subagents.interrupt requires an agent registry");
+        if (authority is SubagentInterruptAuthority.Ancestor caller)
+        {
+            if (!ReferenceEquals(registry.Get(caller.Agent.Id), caller.Agent))
+                throw new UnauthorizedAccessException("interrupting requires the exact live ancestor agent");
+            if (caller.Agent.Id == childId)
+                throw new UnauthorizedAccessException($"agent \"{caller.Agent.Id}\" cannot interrupt itself");
+        }
         registry.InterruptExternal(childId, authority);
+        if (authority is not SubagentInterruptAuthority.Ancestor ancestor) return;
+        // 本地后代按同一套祖先谱系授权，不触碰外部 run 的发布/清理语义。
+        var target = registry.Get(childId);
+        if (target is null) return;
+        if (!registry.SubagentLifecycle.IsAncestorOf(ancestor.Agent, target))
+            throw new UnauthorizedAccessException(
+                $"subagent \"{childId}\" is not a live descendant of agent \"{ancestor.Agent.Id}\"");
+        target.Cancel(new ParentAgentCancel());
     }
 
     /// <inheritdoc />

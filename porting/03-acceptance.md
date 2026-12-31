@@ -13963,3 +13963,47 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.2–4.3%（5,828–11,677），仍报 2–4% | **2.4–4.6%**（6,428–12,477），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.0–10.9% | **8.0–10.9%**（不变） |
 | 全项目（分母 594,648） | 14.3–16.6%（中值 15.4%） | **14.4–16.7%（中值 15.6%）** |
+
+## §1198 N037 其余组件：全局控制工具 send_message / interrupt_agent / list_agents 落地（2026-12-31）
+
+承接 §1191–§1197，本刀补齐 N037 剩余核心组件：模型侧全局控制工具。
+承接 §1191–§1197 的四条真外部后端、Host 设置装配与原生设置面，本刀按上游 `packages/subagent/tool-subagent-control/src/index.ts` 与 `src/list-agents.ts` 补齐 N037 剩余核心组件：模型侧全局控制工具。新增 `SubagentControlTools`（`tool-subagent-control`：注册 `send_message` 与 `interrupt_agent`，只做 schema／调用代理身份检查／结果文本投影，随 fiber 卸载，不自带权限判定）与 `SubagentListAgents`（`tool-subagent-list-agents`：独立于消息投递插件，注册 `list_agents`，对 `ISubagentCatalogQuery` 做 continuable 投影，支持 `children`／`descendants` 两档 scope、保留诊断条目与 parent/depth 位置并过滤 one-shot 条目），两者按上游插件边界分开注册并在 `DesktopHost` 装配。`SubagentLifecycle` 新增 `IsAncestorOf`，`SubagentRuntime.Interrupt` 扩展为同时覆盖外部 run 与本地后代取消，并对齐上游 `manager.ts` 的精确活体祖先校验与自中断拒绝（`caller.id === targetSessionId` 抛 UNAUTHORIZED）；本地后代按 `SubagentLifecycle.IsAncestorOf` + `ParentAgentCancel` 授权，不触碰外部 run 的发布／清理语义。
+
+- **判据**：- `Dsh.AgentLoop.Tests` +16 test case（942→958，`SubagentControlToolsTests` T3174–T3187 含 Theory 展开）：
+  - T3174–T3175：三工具 schema 与上游描述／必填字段／scope 枚举一致；两个独立插件卸载后只移除各自工具，fiber 安全。
+  - T3176：无调用代理时三工具分别响亮失败。
+  - T3177–T3178：真 `StartLocalAsync` continuable 激活下 `send_message` 投递并回报 messageId（AgentMessageSource 中继）；无授权目标拒绝且不投递。
+  - T3179–T3181：本地后代按祖先授权取消；self／sibling／unrelated 调用者一律拒绝；缺失目标为 no-op、自中断拒绝。
+  - T3182–T3187：`list_agents` 空态渲染 `(no subagents)`、scope 枚举拒绝、children 按目录顺序与注册表状态投影并过滤 one-shot/external、descendants 带 parent/depth 与诊断条目、取消信号转发到目录、输出渲染文本来自 Output 定义。
+- **变异**：新增加速版 `mut_subagent_control_tools_1198.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests.SubagentControlToolsTests`，仅 RESTORE 跑目标测试 exe 全量 958 兜底；M1198-A 去掉调用代理缺失检查 / M1198-B 去掉自中断拒绝 / M1198-C 去掉本地后代祖先谱系校验 / M1198-D 不过滤 one-shot 子代理 / M1198-E 丢弃诊断条目），5/5 精确判别 `ALL DISCRIMINATING restore_ok=True`（约 4m40s，RESTORE 958/0 零红；首轮 RESTORE 夹带 `ReactLoopAgentTests.CancelWithoutKeepInboxClearsTheQueueAndDropsTheLatch` 已知抖动，单跑复测全绿）。
+- **门禁**：脚本 `E:/workspace/run_gates_1198.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:04:06.97）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:28.39）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   214，已跳过:     0，总计:   214，持续时间: 8 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 直跑 exe 53/53（首轮 `dotnet test` 进程挂起并报 `Xunit.Sdk.TestPipelineException`，按 §1197 口径单跑替换 TSV）；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 74 个有汇总工程通过 11910／跳过 14／失败 0（总 11924，较 §1197 同口径定稿通过 11894／跳过 14／失败 0 总 11908 +16 通过/总计，等于本刀新增 16 个 test case；首轮并行 `Dsh.Tools.Tests` T2797 真子进程抖动、单跑复现中 T2902 同类抖动，第三次单跑 1714/1/0 替换 TSV 定稿）；关键工程 `Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(958, 0, 0, 958)、`Dsh.Sdk.Client.Tests` 通过/跳过/失败/总计=(77, 1, 0, 78)、`Dsh.Fs.Sandbox.Tests` 通过/跳过/失败/总计=(11, 0, 0, 11)。
+- **边界**：三件模型侧全局控制工具已按上游独立插件边界落地，补齐 N037 剩余核心组件；差异账 N037 追加 `§1198 复核`，status 维持 `gap`（按 §682 范围声明，原生设置面与上游 React/Electron 设置前端仍非逐组件等价）；不新增差异号，C313 维持 `accepted`。
+
+## §1198 全局控制工具补齐后的完成度修订估算（2026-12-31）
+
+在 §1197 修订估算基础上，按 §1198 补齐的上游 `tool-subagent-control`（`src/index.ts` 112 行 + `src/list-agents.ts` 178 行 = 290 行）折算等价覆盖增量。口径与 §1102／§1181／§1196／§1197 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，分子为按范围／行为等价折算的上游行数估值；§1102／§1181／§1196／§1197 历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1197 整体 61–74% → §1198 整体 62–76%）
+
+| N037 子项 | 上游分母 | §1197 估算 | §1198 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 48–60% | **52–64%**（+290 行等价） | §1198 全局控制工具 `send_message`／`interrupt_agent`／`list_agents` 两个独立插件 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 55–70% | **55–70%**（不变） | 无新增 |
+| 设置 UI／preset 操作面 | 4,004 | 25–40% | **25–40%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **10,189–12,359 行 = 62–76%**（§1197 为 9,899–12,069 行 = 61–74%）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **12,657–15,501 行 = 61–75%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「其余产品能力」的增量约 **+290 行**等价覆盖。
+
+| 模块 | §1197 | §1198 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%（6,428–12,477），仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.0–10.9% | **8.1–11.0%** |
+| 全项目（分母 594,648） | 14.4–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |

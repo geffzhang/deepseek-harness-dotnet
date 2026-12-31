@@ -125,6 +125,8 @@ public static class DesktopHost
             .Register("working-directory", WorkingDirectoryService.Plugin)
             .Register(AgentRegistry.ServiceName, AgentRegistry.Plugin)
             .Register(SubagentRuntime.ServiceName, SubagentRuntime.Plugin)
+            .Register(SubagentControlTools.ServiceName, SubagentControlTools.Plugin)
+            .Register(SubagentListAgents.ServiceName, SubagentListAgents.Plugin)
             .Register(DesktopSubagent.Name, DesktopSubagent.Apply)
             .Register(SubagentWaiter.ServiceName, SubagentWaiter.Plugin)
             .Register(AgentLoop.ServiceName, AgentLoop.Plugin);
