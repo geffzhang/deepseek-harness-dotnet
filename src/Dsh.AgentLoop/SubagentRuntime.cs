@@ -761,8 +761,9 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         Exception? resultFailure = null;
         try
         {
-            result = await run.Result.ConfigureAwait(false);
-            ValidateProviderResult(result);
+            // 上游在 run handle 的结算处对 provider 诊断做 4096 字节截断（normalizeSubagentDiagnostic），
+            // 不让一条超长诊断把整个结果打成失败。
+            result = SubagentDiagnostics.Normalize(await run.Result.ConfigureAwait(false));
         }
         catch (Exception error)
         {
@@ -805,30 +806,6 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         if (cleanupFailure is not null)
         {
             ExceptionDispatchInfo.Capture(cleanupFailure).Throw();
-        }
-    }
-
-    private static void ValidateProviderResult(SubagentResult result)
-    {
-        ArgumentNullException.ThrowIfNull(result);
-        if (result.Diagnostic is null)
-        {
-            return;
-        }
-
-        int diagnosticLength;
-        try
-        {
-            diagnosticLength = new UTF8Encoding(false, true).GetByteCount(result.Diagnostic);
-        }
-        catch (EncoderFallbackException error)
-        {
-            throw new InvalidDataException("subagent diagnostic is not valid Unicode", error);
-        }
-
-        if (diagnosticLength > 4096)
-        {
-            throw new InvalidDataException("subagent diagnostic exceeds 4096 UTF-8 bytes");
         }
     }
 

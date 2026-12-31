@@ -1,5 +1,6 @@
 namespace Dsh.AgentLoop.Tests;
 
+using System.Text;
 using Dsh.Ai;
 using Dsh.Cordis;
 using Dsh.Infra;
@@ -872,7 +873,7 @@ public sealed class SubagentExternalActivationTests
     }
 
     [Fact]
-    public async Task OversizedDiagnosticFailsResultAfterProviderCleanup()
+    public async Task OversizedDiagnosticIsTruncatedAndResultStillSettles()
     {
         await using var fixture = await ExternalActivationFixture.CreateAsync();
         var activation = await fixture.StartAsync();
@@ -881,8 +882,15 @@ public sealed class SubagentExternalActivationTests
             SubagentStopReason.Error,
             Diagnostic: new string('x', 4097)));
 
-        await Assert.ThrowsAsync<InvalidDataException>(
-            () => activation.Result.WaitAsync(TimeSpan.FromSeconds(2)));
+        var result = await activation.Result.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // 截断，不拒绝（§1205 改判，对齐上游 limitSubagentDiagnostic）：超长诊断不再把
+        // 整个 run 打成失败，结果照常结算、provider 照常清理。
+        Assert.Equal(SubagentStopReason.Error, result.StopReason);
+        Assert.Equal(
+            new string('x', SubagentDiagnostics.MaxBytes - Encoding.UTF8.GetByteCount(SubagentDiagnostics.TruncationSuffix))
+                + SubagentDiagnostics.TruncationSuffix,
+            result.Diagnostic);
         Assert.Equal(1, fixture.Provider.DisposeCount);
     }
 

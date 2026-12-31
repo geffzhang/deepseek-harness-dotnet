@@ -14292,3 +14292,47 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.3–11.1% | **8.3–11.1%**（不变） |
 | 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |
+
+## §1205 N037 外部 run 诊断 4096 字节截断（替代拒绝）改判落地（2026-12-31）
+
+承接 §1204，本刀把外部 run 诊断从「超长拒绝」改判为「上限内截断」。
+承接 §1204，本刀对齐上游 `packages/subagent/subagent/src/out-of-process.ts` 的 `limitSubagentDiagnostic`／`normalizeSubagentDiagnostic`：provider 返回的诊断超长时按 4096 UTF-8 字节**截断并加可见后缀 `\n[diagnostic truncated]`**，不再把整个 run 的结果打成失败。新增 `SubagentDiagnostics`（`MaxBytes = 4096`、`TruncationSuffix`、`Limit`：先留出后缀字节数，再从边界回退过全部 continuation 字节（`0b10xxxxxx`）保证前缀以完整码位结尾、解码干净；`Normalize`：诊断缺席时原样返回同一结果对象）；`SubagentRuntime.CompleteExternalActivationAsync` 的结果入口从 `ValidateProviderResult`（原实现按 `UTF8Encoding(false, true)` 计字节、超限抛 `InvalidDataException`）改为 `SubagentDiagnostics.Normalize`，原校验方法删除。原判据 `OversizedDiagnosticFailsResultAfterProviderCleanup` 为误钉（上游语义是截断而非拒绝），改判为 `OversizedDiagnosticIsTruncatedAndResultStillSettles`：结果照常结算（stopReason 不变）、诊断恰为上限内截断值、provider 照常清理。
+
+- **判据**：- `Dsh.AgentLoop.Tests` +4 test case（1040→1044，新增 `SubagentDiagnosticsTests` T3253–T3256）：
+  - T3253：超长 ASCII 诊断截到恰好 4096 字节（4073 个 `x` ＋ 后缀），后缀完整可见。
+  - T3254：多字节字符（`中` 为 3 字节）在边界整字回退——前缀落在 4073 字节的 continuation 上时退回整字（1357 个 `中` ＋ 后缀，共 4094 字节 ≤ 上限），解码不劈码位。
+  - T3255：不超限的诊断（恰好 4096 字节与更短）原样返回同一引用，不加后缀。
+  - T3256：`Normalize` 只动带诊断的结果并截断到上限内；诊断缺席时返回同一结果对象。
+- `SubagentExternalActivationTests.OversizedDiagnosticIsTruncatedAndResultStillSettles`（原 `OversizedDiagnosticFailsResultAfterProviderCleanup` 改判）：provider 返回 4097 字节诊断时结果照常结算、诊断为上限内截断值、provider 照常清理（既有判据条数不变）。
+- **变异**：新增加速版 `mut_subagent_diagnostics_1205.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests.SubagentDiagnosticsTests`／`SubagentExternalActivationTests`，仅 RESTORE 跑目标测试 exe 全量 1044 兜底；M1205-A Limit 永不截断 / M1205-B 整字回退条件改永假（劈 UTF-8 序列） / M1205-C 截断结果不再附后缀 / M1205-D 运行时入口不再 Normalize / M1205-E 前缀不再预留后缀字节（截断结果超上限）），5/5 精确判别 `ALL DISCRIMINATING restore_ok=True`（377.5s，RESTORE 1044/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1205.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:10:13.11）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:55.96）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   216，已跳过:     0，总计:   216，持续时间: 36 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 3 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 74 个有汇总工程通过 11998／跳过 14／失败 0（总 12012，较 §1204 同口径定稿通过 11994／跳过 14／失败 0 总 12008 +4 通过/总计，等于本刀新增 4 个 test case）；关键工程 `Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1044, 0, 0, 1044)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(216, 0, 0, 216)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(53, 0, 0, 53)。
+- **边界**：上游 `out-of-process.ts` 的 `NO_START_CAPABILITIES`（外部后端不广告 start 特性、请求带特性在 start 前拒绝）在本仓由 `ValidateExternalRequest` 的能力校验与各 provider 能力表承载，§1174–§1197 已覆盖，本刀不重复。诊断在 aborted 分支被丢弃（上游 `parts.collectDiagnostic()` 只在 error 臂收集）属 run driver 结算层形状差，按 §198 记边界不新增号。差异账 N037 追加 `§1205 复核`，status 维持 `gap`（按 §682 范围声明，原生设置面与上游 React/Electron 设置 UI 非逐组件等价），不新增差异号，C313 维持 `accepted`。
+
+## §1205 诊断截断改判后的完成度修订估算（2026-12-31）
+
+在 §1204 修订估算基础上，按 §1205 补齐的上游 `limitSubagentDiagnostic`／`normalizeSubagentDiagnostic`（约 24 行等价）折算覆盖增量。口径与 §1102／§1181／§1196–§1204 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1204 整体 67–81% → §1205 整体 67–81%）
+
+| N037 子项 | 上游分母 | §1204 估算 | §1205 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（+约 24 行等价，区间取整后不变） | §1205 诊断截断 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 58–73% | **58–73%**（不变） | 无新增 |
+| 设置 UI／preset 操作面 | 4,004 | 25–40% | **25–40%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **11,083–13,253 行 = 67–81%**（§1204 为 11,059–13,229 行 = 67–81%），整体报 **67–81%**。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **13,521–16,365 行 = 65–78%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「其余产品能力」的增量约 **+24 行**等价覆盖，区间取整后不变。
+
+| 模块 | §1204 | §1205 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.3–11.1% | **8.3–11.1%**（不变） |
+| 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |
