@@ -14201,3 +14201,48 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.3–11.1% | **8.3–11.1%**（不变） |
 | 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |
+
+## §1203 N037 委派策略覆盖与父活组合 preset 继承落地（2026-12-31）
+
+承接 §1202，本刀补齐 N037 委派策略覆盖与父活组合 preset 继承。
+承接 §1202 本地激活链路，本刀按上游 `packages/subagent/subagent/src/child-agent.ts` 的 `captureDelegatedPolicyOverrides`／`appendDelegatedPolicyOverrides`、`childSessionMeta` 与 `activation-policy.spec.ts`、`continuation-inheritance.spec.ts` 补齐委派策略覆盖与父活组合继承。新增 `SubagentDelegatedPolicyOverrides`：`Capture(parent)` 在创建子会话任何 `await` 之前同步捕获——父权限身份仅 `auto`／`danger-full-access` 可继承（经可选窄口 `IPermissionPresetCurrent` 读 `permissionPresets` 服务），`sandboxPolicy` 服务在场时读父会话日志最后一条 `sandbox/mode` 覆盖、不叠部署默认，`approval` 服务在场即把子审批策略钉 `never`；`AppendTo(childSession)` 按上游顺序在 `subagent/descriptor` 之后、`workingDirectory.set` 之前写 `sandbox/mode`（`source: delegation`）→ `approval/policy: never`（`source: delegation`）→ `permission/preset`，仅首次创建写一次（冷恢复重放持久事件）。`StartLocalProviderCoreAsync` 子会话头 `agentPreset` 改取 `request.AgentPreset ?? AgentPresetComposition.ComposedPreset(parent)`（父活组合而非会话头旧名）；`AgentPresetComposition` 记录挂载 generation 的 preset 名并新增 `ComposedPreset`；`SubagentMessaging.Resume` 的冷恢复 setup 恒返回（不再在无 persona/toolFilter 时早退），按上游 `applyChildOverrides` 同样重放 `subagent:delegation` 运行时上下文。由于 `Dsh.AgentLoop` 不引用 `Dsh.Approval`／`Dsh.Sandbox.Policy`（反向依赖成环），策略读口采用可选服务探测与窄接口；本仓尚无 `permissionPresets` 服务本体与 Host 侧审批／沙箱装配，策略事件按上游语义仅在对应服务在场时写入。
+
+- **判据**：- `Dsh.AgentLoop.Tests` +5 test case（1028→1033，新增 `SubagentDelegationPolicyTests` T3241–T3245）：
+  - T3241：`sandboxPolicy`／`approval`／`permissionPresets` 服务在场时，spawn 子会话在 `subagent/descriptor` 之后依次写 `SandboxModeEvent(ReadOnly, IsDelegation: true)`、`ApprovalPolicyEvent(Never, IsDelegation: true)` 与 `permission/preset`（`preset: auto`）。
+  - T3242：无 `sandboxPolicy` 服务时不写 `sandbox/mode`；不可继承身份（`custom`）不写 `permission/preset`；三类服务都缺席时不写任何委派策略事件。
+  - T3243：`PrepareContinuableAsync` 异步等待期间父切到 `danger-full-access`，子仍只记启动前捕获的 `read-only`（捕获早于第一个 `await`）。
+  - T3244：fork 种子自带父的 `workspace-write`（非 delegation），子仍追加 `read-only`（`IsDelegation: true`）委派覆盖且 `seq` 在继承前缀之后。
+  - T3245：父会话头为旧名 `stale-header` 而活组合为 `live-preset` 时，spawn 子头取活组合 `live-preset`；服务在场但父无活组合时子头为空（不回退头部旧名）。
+- `Dsh.AgentLoop.Tests.SubagentMessagingResumeTests.RestoresPersistedSettingsAndAppliesOverridesOnlyToTheChildScope` 增强断言：冷恢复后子作用域出现逐字 `subagent:delegation` 上下文，根作用域不泄漏（既有判据条数不变）。
+- **变异**：新增加速版 `mut_subagent_delegation_policy_1203.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests.SubagentDelegationPolicyTests`／`SubagentMessagingResumeTests`，仅 RESTORE 跑目标测试 exe 全量 1033 兜底；M1203-A 任意非空预设都继承 / M1203-B 审批不再钉 never / M1203-C 不读父沙箱覆盖 / M1203-D 委派策略事件写入顺序 sandbox 与 approval 对调 / M1203-E 活组合身份恒 null / M1203-F 冷恢复不重放 subagent:delegation 上下文），6/6 精确判别 `ALL DISCRIMINATING restore_ok=True`（552.6s，RESTORE 1033/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1203.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:06:59.62）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:35.67）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   216，已跳过:     0，总计:   216，持续时间: 8 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 6 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 74 个有汇总工程通过 11987／跳过 14／失败 0（总 12001，较 §1202 同口径定稿通过 11982／跳过 14／失败 0 总 11996 +5 通过/总计，等于本刀新增 5 个 test case）；关键工程 `Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1033, 0, 0, 1033)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(216, 0, 0, 216)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(53, 0, 0, 53)。
+- **边界**：N037 委派策略覆盖与父活组合继承已闭合；上游 `permissionPresets` 服务本体（`packages/interaction/permission-presets`）与 Host 审批／沙箱／权限预设装配仍为后续项。差异账 N037 追加 `§1203 复核`，status 维持 `gap`（按 §682 范围声明，原生设置面与上游 React/Electron 设置 UI 非逐组件等价），不新增差异号，C313 维持 `accepted`。
+
+## §1203 委派策略覆盖与活组合继承补齐后的完成度修订估算（2026-12-31）
+
+在 §1202 修订估算基础上，按 §1203 补齐的上游 `captureDelegatedPolicyOverrides`／`appendDelegatedPolicyOverrides`（约 35 行）、`childSessionMeta` 活组合取口与 `composedPreset`（约 15 行）及冷恢复委派上下文重放（约 10 行，合计约 60 行等价）折算覆盖增量。口径与 §1102／§1181／§1196–§1202 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1202 整体 67–81% → §1203 整体 67–81%）
+
+| N037 子项 | 上游分母 | §1202 估算 | §1203 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 62–74% | **63–75%**（+约 60 行等价） | §1203 委派策略覆盖与活组合继承 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 58–73% | **58–73%**（不变） | 无新增 |
+| 设置 UI／preset 操作面 | 4,004 | 25–40% | **25–40%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **10,984–13,154 行 = 67–81%**（§1202 为 10,924–13,094 行 = 67–80%），取整后整体报 **67–81%**。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **13,422–16,266 行 = 64–78%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「其余产品能力」的增量约 **+60 行**等价覆盖，区间取整后不变。
+
+| 模块 | §1202 | §1203 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.3–11.1% | **8.3–11.1%**（不变） |
+| 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |

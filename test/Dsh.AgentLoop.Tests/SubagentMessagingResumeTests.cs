@@ -431,6 +431,11 @@ public sealed class SubagentMessagingResumeTests
                 s => s.Name == PromptOrders.PersonaPrefixSection).Text);
             Assert.Equal("deployment persona", Assert.Single(prompt.Assemble().Sections,
                 s => s.Name == PromptOrders.PersonaPrefixSection).Text);
+            Assert.Equal(
+                SubagentRuntime.SubagentDelegationContext,
+                Assert.Single(prompt.Assemble(new() { Scope = child }).Contexts,
+                    c => c.Name == "subagent:delegation").Text);
+            Assert.DoesNotContain(prompt.Assemble().Contexts, c => c.Name == "subagent:delegation");
             Assert.NotNull(tools.Get("probe"));
             Assert.Null(tools.Get("probe", child));
             child.CompleteWork();

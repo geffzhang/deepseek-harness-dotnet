@@ -95,7 +95,11 @@ public sealed partial class SubagentRuntime
             AgentModel = agentOptions.Model,
             AgentReasoningEffort = agentOptions.ReasoningEffort,
         });
-        var selectedPreset = request.AgentPreset ?? parent.Session.Header.AgentPreset;
+        var delegatedPolicies = SubagentDelegatedPolicyOverrides.Capture(parent);
+        var metaPreset = request.AgentPreset ?? parent.Ctx
+            .Get<AgentPresetComposition>(AgentPresetComposition.ServiceName, strict: false)
+            ?.ComposedPreset(parent);
+        var selectedPreset = request.AgentPreset;
         // 校验输出 schema 早于任何子会话创建（对齐上游 startActivation 的 assertObjectJsonSchema）。
         if (request.OutputSchema is not null)
         {
@@ -142,12 +146,12 @@ public sealed partial class SubagentRuntime
                     IsSeeded = isSeeded,
                     IsSubagentOrigin = true,
                     DelegationDepth = childDepth,
-                    AgentPreset = selectedPreset,
+                    AgentPreset = metaPreset,
                 },
                 Seed = seed,
                 InheritedEventCount = isSeeded ? new SessionLogOffset((long)seed!.Count) : null,
                 AgentOptions = agentOptions,
-                Setup = BuildLocalProviderSetup(parent, descriptor, selectedPreset, cwd),
+                Setup = BuildLocalProviderSetup(parent, descriptor, selectedPreset, cwd, delegatedPolicies),
             };
             if (request.OutputSchema is not null)
             {
@@ -247,7 +251,8 @@ public sealed partial class SubagentRuntime
         IAgent parent,
         SubagentDescriptor descriptor,
         string? selectedPreset,
-        string cwd)
+        string cwd,
+        SubagentDelegatedPolicyOverrides delegatedPolicies)
     {
         return async (childCtx, child) =>
         {
@@ -269,6 +274,9 @@ public sealed partial class SubagentRuntime
             child.Session.Append(new UnknownSessionEvent(
                 SubagentDescriptors.EventType,
                 JsonNodes.From(SubagentDescriptors.ToPayload(descriptor))));
+            // 委派策略排在种子与描述符之后，新鲜策略覆盖腐旧种子状态（对齐上游
+            // appendDelegatedPolicyOverrides 在 setup 中、workingDirectory 之前的顺序）。
+            delegatedPolicies.AppendTo(child.Session);
 
             var directories = childCtx.Get<WorkingDirectoryService>(
                 WorkingDirectoryService.ServiceName,

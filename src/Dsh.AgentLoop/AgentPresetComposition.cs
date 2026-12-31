@@ -77,7 +77,7 @@ public sealed class AgentPresetComposition
                 throw new InvalidOperationException($"agent preset \"{name}\" is unavailable");
             definition = found.Configure;
         }
-        return MountAsync(agentScope, definition);
+        return MountAsync(agentScope, definition, name);
     }
 
     internal void ComposeFrom(Context agentScope, IAgent parent)
@@ -86,14 +86,30 @@ public sealed class AgentPresetComposition
             generation.Attach(agentScope);
     }
 
-    private async Task MountAsync(Context agentScope, Action<Context> definition)
+    /// <summary>
+    /// 读一个活代理当前挂载的组合预设身份（上游 <c>agentPresets.composedPreset(parent.ctx)</c>）；
+    /// 没有挂载组合时为 <see langword="null"/>。
+    /// </summary>
+    /// <remarks>
+    /// <b>它读的是活组合，不是会话头。</b> 子代理默认继承父「此刻」的组合，包括父在空白阶段
+    /// 切换过的预设；只抄头部记录会把"头部写着旧名字、活组合已换"的情形带错。
+    /// </remarks>
+    internal string? ComposedPreset(IAgent parent)
+    {
+        ArgumentNullException.ThrowIfNull(parent);
+        return ScopeGraph.ParentOf(parent) is { } key && _mounted.TryGetValue(key, out var generation)
+            ? generation.PresetName
+            : null;
+    }
+
+    private async Task MountAsync(Context agentScope, Action<Context> definition, string name)
     {
         // Keep preset contributions one layer below the agent's own persona and restrictions.
         var mount = Scope.Mint(_host, new object());
         try
         {
             definition(mount.Ctx);
-            var generation = new Generation(mount);
+            var generation = new Generation(mount, name);
             _mounted.Add(mount.Key, generation);
             generation.Attach(agentScope);
         }
@@ -105,10 +121,12 @@ public sealed class AgentPresetComposition
         }
     }
 
-    private sealed class Generation(Scope mount)
+    private sealed class Generation(Scope mount, string presetName)
     {
         private int _consumers;
         private bool _retired;
+
+        public string PresetName => presetName;
 
         public void Attach(Context agentScope)
         {

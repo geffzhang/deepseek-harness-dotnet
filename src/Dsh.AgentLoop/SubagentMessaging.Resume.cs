@@ -167,9 +167,9 @@ public sealed partial class SubagentRuntime
         }
     }
 
-    private static AgentSetup? RestoreMessageScope(SubagentDescriptor descriptor, AgentPresetComposition? presets, string? preset, IAgent parent)
+    private static AgentSetup RestoreMessageScope(SubagentDescriptor descriptor, AgentPresetComposition? presets,
+        string? preset, IAgent parent)
     {
-        if (presets is null && descriptor.Persona is null && descriptor.ToolFilter is null) return null;
         return async (ctx, _) =>
         {
             if (presets is not null)
@@ -177,10 +177,21 @@ public sealed partial class SubagentRuntime
                 if (preset is not null) await presets.ComposeAsync(ctx, preset).ConfigureAwait(false);
                 else presets.ComposeFrom(ctx, parent);
             }
+            // 冷恢复同样重放 applyChildOverrides：委派作用域声明是每个进程内子代理的固定组合项，
+            // 与历史描述符里的 persona／toolFilter 一起并按同一顺序挂进子作用域。
+            var prompt = ctx.Get<SystemPrompt>(SystemPrompt.ServiceName, strict: false);
+            if (prompt is not null)
+            {
+                prompt.Context(new PromptContext
+                {
+                    Name = "subagent:delegation",
+                    Order = prompt.GetContextOrder("SUBAGENT_DELEGATION"),
+                    Text = SubagentDelegationContext,
+                }, ctx);
+            }
             if (descriptor.Persona is { } persona)
             {
-                var prompt = ctx.Get<SystemPrompt>(SystemPrompt.ServiceName)
-                    ?? throw new InvalidOperationException("cannot restore subagent persona without systemPrompt");
+                if (prompt is null) throw new InvalidOperationException("cannot restore subagent persona without systemPrompt");
                 prompt.Section(new PromptSection
                 {
                     Name = PromptOrders.PersonaPrefixSection,
