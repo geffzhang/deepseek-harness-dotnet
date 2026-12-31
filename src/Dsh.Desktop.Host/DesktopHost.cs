@@ -248,6 +248,12 @@ public static class DesktopHost
         _ = await ctx.Plugin(AgentRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
             _ = await ctx.Plugin(SubagentRuntime.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SubagentWaiter.Plugin).AwaitAsync().ConfigureAwait(false);
+        // N037 进程内 provider：对齐上游 base bundle 默认装配的 spawn／fork 两件。
+        // 注册挂在宿主根作用域，随宿主卸载；与下面外部 provider 配置彼此独立，外部名称不冲突。
+        var subagentRuntime = ctx.Get<SubagentRuntime>(SubagentRuntime.ServiceName)
+            ?? throw new InvalidOperationException("the desktop host booted without the subagent runtime");
+        _ = ForkInProcessProvider.Install(subagentRuntime);
+        _ = SpawnInProcessProvider.Install(subagentRuntime);
         // N037 Host 设置装配：从桌面 config.json 读取已配置的外部 provider 并注册进
         // SubagentRuntime；没有该条目时是空表，不改变既有启动行为。
         // 句柄交给 DesktopBootResult，设置 UI 热切换时由控制器负责卸载旧注册。

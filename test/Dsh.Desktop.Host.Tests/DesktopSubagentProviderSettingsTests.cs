@@ -162,7 +162,7 @@ public sealed class DesktopSubagentProviderSettingsTests
         try
         {
             var runtime = boot.Context.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!;
-            Assert.Equal(["acp-child", "claude-child", "codex-child", "sdk-child"], runtime.ProviderNames);
+            Assert.Equal(["acp-child", "claude-child", "codex-child", "fork", "sdk-child", "spawn"], runtime.ProviderNames);
         }
         finally
         {
@@ -181,7 +181,8 @@ public sealed class DesktopSubagentProviderSettingsTests
         try
         {
             var runtime = boot.Context.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!;
-            Assert.Empty(runtime.ProviderNames);
+            // 默认配置没有外部 provider；进程内 spawn/fork 由宿主默认装配（对齐上游 base bundle）。
+            Assert.Equal(["fork", "spawn"], runtime.ProviderNames);
         }
         finally
         {
@@ -223,7 +224,7 @@ public sealed class DesktopSubagentProviderSettingsTests
         try
         {
             var runtime = boot.Context.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!;
-            Assert.Equal(["codex-child"], runtime.ProviderNames);
+            Assert.Equal(["codex-child", "fork", "spawn"], runtime.ProviderNames);
         }
         finally
         {
@@ -248,7 +249,7 @@ public sealed class DesktopSubagentProviderSettingsTests
             var runtime = boot.Context.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!;
             Assert.Throws<InvalidOperationException>(
                 () => DesktopSubagentProviderSettings.Install(boot.Context, badPath));
-            Assert.Empty(runtime.ProviderNames);
+            Assert.Equal(["fork", "spawn"], runtime.ProviderNames);
         }
         finally
         {

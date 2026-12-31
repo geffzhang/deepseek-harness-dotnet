@@ -162,18 +162,18 @@ public sealed class DesktopSubagentPresetSettingsTests
             var controller = ctx.Get<DesktopSubagentSettingsController>(
                 DesktopSubagentSettingsController.ServiceName)!;
             var runtime = ctx.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!;
-            Assert.Equal(["codex-child", "sdk-child"], runtime.ProviderNames);
+            Assert.Equal(["codex-child", "fork", "sdk-child", "spawn"], runtime.ProviderNames);
 
             controller.SavePreset(SubagentPreset.Create("fast", "快速", "sdk-child"));
             Assert.Equal("fast", controller.Snapshot().ActivePresetId);
-            Assert.Equal(["codex-child", "sdk-child"], runtime.ProviderNames);
+            Assert.Equal(["codex-child", "fork", "sdk-child", "spawn"], runtime.ProviderNames);
             Assert.Equal("fast", DesktopSubagentPresetSettings.Read(path).ActivePresetId);
 
             // 从配置里移除一个 provider 并 Apply：运行中宿主立即反映新的 provider 集合，且无重复注册。
             File.WriteAllText(path, ConfigWithProviders(
                 """{"backend":"dsh-sdk","providerName":"sdk-child","dshHome":"C:/dsh-home"}"""));
             controller.Apply();
-            Assert.Equal(["sdk-child"], runtime.ProviderNames);
+            Assert.Equal(["fork", "sdk-child", "spawn"], runtime.ProviderNames);
         }
         finally
         {
@@ -231,7 +231,7 @@ public sealed class DesktopSubagentPresetSettingsTests
             Assert.Throws<InvalidOperationException>(() => controller.Apply());
 
             Assert.Equal(valid, File.ReadAllText(path));
-            Assert.Equal(["sdk-child"], runtime.ProviderNames);
+            Assert.Equal(["fork", "sdk-child", "spawn"], runtime.ProviderNames);
         }
         finally
         {
@@ -272,7 +272,7 @@ public sealed class DesktopSubagentPresetSettingsTests
         {
             var controller = boot.Context.Get<DesktopSubagentSettingsController>(
                 DesktopSubagentSettingsController.ServiceName)!;
-            Assert.Equal(["acp-child", "claude-child"], controller.ProviderNames());
+            Assert.Equal(["acp-child", "claude-child", "fork", "spawn"], controller.ProviderNames());
 
             var bad = Assert.Throws<InvalidOperationException>(
                 () => controller.SavePreset(SubagentPreset.Create("x", "X", "missing-child")));

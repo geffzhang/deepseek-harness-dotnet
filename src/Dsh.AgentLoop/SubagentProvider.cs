@@ -18,6 +18,36 @@ public sealed record SubagentCapabilities(
 /// <summary>Provider-owned child model route, for consumers to merge before start.</summary>
 public sealed record SubagentRouteDefaults(string Provider, string Model);
 
+/// <summary>
+/// 进程内 provider 在续跑子代理首次创建时收到的请求（上游 <c>ContinuableCreateRequest</c>）。
+/// </summary>
+/// <remarks>
+/// <b>只带"新鲜子代理 vs 带父历史种子"需要的那几格。</b> 身份预留、组合、代理创建、提示投递、
+/// 冷恢复与销毁都归运行时；provider 只在首次创建时贡献一份脱钩的种子。
+/// </remarks>
+public sealed record SubagentContinuableCreateRequest
+{
+    /// <summary>解析后的绝对初始工作目录。</summary>
+    public required string Cwd { get; init; }
+
+    /// <summary>预留的耐久子会话身份（供 provider 诊断）。</summary>
+    public required SessionId SessionId { get; init; }
+
+    /// <summary>正在委派的活父代理。</summary>
+    public required IAgent Parent { get; init; }
+
+    /// <summary>调用方中止信号，只拥有首次创建期。</summary>
+    public CancellationToken CancellationToken { get; init; }
+}
+
+/// <summary>
+/// 进程内 provider 对子代理创建的一份脱钩贡献（上游 <c>ContinuableCreateSpec</c>）。
+/// </summary>
+/// <param name="Seed">
+/// 父会话日志的已完成回合前缀；缺席（<see langword="null"/>）表示子会话从空日志开始。
+/// </param>
+public sealed record SubagentContinuableSpec(IReadOnlyList<SessionEvent>? Seed = null);
+
 /// <summary>Input shared by all external subagent providers.</summary>
 public sealed record SubagentStartRequest
 {
@@ -160,8 +190,31 @@ public interface ISubagentProvider
     /// <summary>Static route metadata for providers supporting agent options; absence leaves selection to the consumer.</summary>
     SubagentRouteDefaults? AgentRouteDefaults => null;
 
+    /// <summary>
+    /// Whether this provider runs children as local in-process agents（上游以
+    /// <c>prepareContinuable</c> 方法存在与否选择本地执行；本仓用显式标志表达同一分流）。
+    /// </summary>
+    bool IsInProcess => false;
+
+    /// <summary>
+    /// Whether this provider implements external run startup. External providers keep the
+    /// default；进程内 provider 声明为 <see langword="false"/> 并实现
+    /// <see cref="PrepareContinuableAsync"/>。注册要求二者至少其一（对齐上游
+    /// <c>must implement start or prepareContinuable</c>）。
+    /// </summary>
+    bool StartsExternalRuns => true;
+
     /// <summary>Starts one external run and transfers ownership to the runtime on success.</summary>
-    Task<SubagentRun> StartAsync(ResolvedSubagentStartRequest request);
+    /// <remarks>进程内 provider 不实现外部启动，继承默认拒绝（上游无 <c>start</c> 方法）。</remarks>
+    Task<SubagentRun> StartAsync(ResolvedSubagentStartRequest request) =>
+        throw new NotSupportedException($"subagent provider \"{Name}\" does not start external runs");
+
+    /// <summary>
+    /// 贡献本地子代理首次创建的脱钩输入（上游 <c>prepareContinuable</c>）。
+    /// </summary>
+    /// <remarks>只有 <see cref="IsInProcess"/> 为真的 provider 才实现这一格。</remarks>
+    ValueTask<SubagentContinuableSpec> PrepareContinuableAsync(SubagentContinuableCreateRequest request) =>
+        throw new NotSupportedException($"subagent provider \"{Name}\" does not prepare local children");
 }
 
 /// <summary>Provider registration and external activation operations.</summary>
@@ -193,6 +246,13 @@ internal sealed class SubagentProviderRegistry(Context ctx)
         }
 
         ArgumentNullException.ThrowIfNull(provider.Capabilities);
+
+        if (!provider.IsInProcess && !provider.StartsExternalRuns)
+        {
+            throw new SubagentError(
+                $"subagent provider \"{provider.Name}\" must implement start or prepareContinuable",
+                "UNSUPPORTED_CAPABILITY");
+        }
 
         var name = provider.Name;
         return ctx.Effect(() => new Effect.Disposers(Register()), "subagents.registerProvider()");

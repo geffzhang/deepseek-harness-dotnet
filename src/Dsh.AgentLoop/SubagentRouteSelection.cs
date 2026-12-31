@@ -32,7 +32,7 @@ public sealed partial class SubagentRuntime
         if (installedProvider != null && !ReferenceEquals(provider, installedProvider))
             throw new InvalidOperationException($"subagent provider \"{providerName}\" changed; reinstall the delegation tool");
         if (!preflight)
-            return await StartExternalCoreAsync(ownerCtx, provider, request, delivery, cancellationToken).ConfigureAwait(false);
+            return await StartProviderCoreAsync(ownerCtx, provider, request, delivery, cancellationToken).ConfigureAwait(false);
 
         var defaults = provider.AgentRouteDefaults;
         var parent = request.Parent.Options;
@@ -86,9 +86,16 @@ public sealed partial class SubagentRuntime
         if (!ReferenceEquals(FindProvider(providerName), provider))
             throw new InvalidOperationException($"subagent provider \"{providerName}\" changed while resolving the child LLM route; retry the delegation");
         cancellationToken.ThrowIfCancellationRequested();
-        return await StartExternalCoreAsync(ownerCtx, provider, request with { AgentOptions = options }, delivery, cancellationToken)
+        return await StartProviderCoreAsync(ownerCtx, provider, request with { AgentOptions = options }, delivery, cancellationToken)
             .ConfigureAwait(false);
     }
+
+    private Task<SubagentActivation> StartProviderCoreAsync(
+        Context ownerCtx, ISubagentProvider provider, SubagentStartRequest request,
+        SubagentDelivery delivery, CancellationToken cancellationToken) =>
+        provider.IsInProcess
+            ? StartLocalProviderCoreAsync(ownerCtx, provider, request, delivery, cancellationToken)
+            : StartExternalCoreAsync(ownerCtx, provider, request, delivery, cancellationToken);
 
     private static void CheckNonEmpty(string? value, string field)
     {

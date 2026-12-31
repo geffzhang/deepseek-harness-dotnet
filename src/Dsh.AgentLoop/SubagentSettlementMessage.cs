@@ -1,6 +1,7 @@
 namespace Dsh.AgentLoop;
 
 using Dsh.Ai;
+using Dsh.Session;
 
 /// <summary>
 /// 一个子代理运行如何结束（上游 <c>SubagentStopReasonMap</c> 的五个取值）。
@@ -171,5 +172,60 @@ public static class SubagentSettlementMessage
         return Messages.CreateUserMessage(
             content,
             new SubagentSettledMessageSource(ContextSummaries.Bound(summary), childId));
+    }
+
+    /// <summary>
+    /// 给可续跑子代理的初始任务追加返回引导（上游 <c>withContinuableReturnGuidance</c>）。
+    /// </summary>
+    /// <param name="parentId">引导里点名的父会话 id。</param>
+    /// <param name="prompt">初始模型可见任务块。</param>
+    /// <returns>任务块后追加一条返回引导文本块。</returns>
+    /// <remarks>父 id 按 <c>JSON.stringify</c> 形状加引号转义后嵌入正文。</remarks>
+    public static IReadOnlyList<ContentBlock> WithContinuableReturnGuidance(
+        SessionId parentId,
+        IReadOnlyList<ContentBlock> prompt)
+    {
+        ArgumentNullException.ThrowIfNull(prompt);
+        var encodedParentId = QuoteJsonString(parentId.Value);
+        var guidance =
+            $"Your parent agent id is {encodedParentId}. Before you finish, send your result to that agent with "
+            + $"send_message({{ agent_id: {encodedParentId}, message: \"<self-contained result>\" }}). The parent shares "
+            + "your workspace but does not automatically receive your transcript, tool output, or reasoning. Send "
+            + "earlier messages as well when a finding changes what the parent should do next; sending a message "
+            + "does not end your turn.";
+        return [.. prompt, new TextBlock(guidance)];
+    }
+
+    private static string QuoteJsonString(string value)
+    {
+        var builder = new System.Text.StringBuilder(value.Length + 2);
+        builder.Append('"');
+        foreach (var ch in value)
+        {
+            switch (ch)
+            {
+                case '"': builder.Append("\\\""); break;
+                case '\\': builder.Append("\\\\"); break;
+                case '\b': builder.Append("\\b"); break;
+                case '\f': builder.Append("\\f"); break;
+                case '\n': builder.Append("\\n"); break;
+                case '\r': builder.Append("\\r"); break;
+                case '\t': builder.Append("\\t"); break;
+                default:
+                    if (ch < 0x20)
+                    {
+                        builder.Append("\\u").Append(((int)ch).ToString("x4"));
+                    }
+                    else
+                    {
+                        builder.Append(ch);
+                    }
+
+                    break;
+            }
+        }
+
+        builder.Append('"');
+        return builder.ToString();
     }
 }

@@ -14145,3 +14145,59 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.3–11.1% | **8.3–11.1%**（不变） |
 | 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |
+
+## §1202 N037 进程内 provider fork／spawn 与本地激活链路落地（2026-12-31）
+
+承接 §1201，本刀补齐 N037 进程内子代理 provider 与本地激活链路。
+承接 §1201 的模型侧措辞，本刀按上游 `subagent-fork-in-process`／`subagent-spawn-in-process` 两个插件与 `subagent/src/manager.ts` 的 `startLocal` 补齐进程内子代理执行链。provider 契约新增 `IsInProcess`／`StartsExternalRuns`／`PrepareContinuableAsync` 与 `SubagentContinuableCreateRequest`／`SubagentContinuableSpec`，注册表对齐上游 `must implement start or prepareContinuable` 校验；外部启动拒绝进程内 provider，本地启动拒绝外部 provider。新增 `ForkInProcessProvider`（`subagent-fork-in-process`，默认名 `fork`，以 `CompletedTurnPrefix` 已完成回合前缀作唯一一次种子，能力不含独立 preset、继承父上下文）与 `SpawnInProcessProvider`（`subagent-spawn-in-process`，默认名 `spawn`，恒空种子，声明全部启动能力、不继承父上下文）。`SubagentRuntime.StartLocalProviderCoreAsync` 对齐 `manager.startLocal` 顺序：精确活父与能力校验 → `ResolveChildDepth` → `ResolveChildAgentOptions`（父请求头优先、保留 maxTokens、改路线且未显式指定 effort 时清除父 effort）→ descriptor 快照 → 输出 schema 预校验 → 预留槽位与创建期取消 → 继承父 cwd／相对解析 → `PrepareContinuableAsync` → 子会话头（`parentSession`／`isSeeded`／`origin: subagent`／`delegationDepth`／`agentPreset`、`InheritedEventCount`）→ setup 组合显式 preset 并写 `agent-preset/selected`、落 `subagent/descriptor`、设工作目录、无显式 preset 时 `ComposeFrom` 父、注入逐字 `subagent:delegation` 运行时上下文 → 可选结构化输出 → `subagent/start`（`Local: true`）→ 投递初始提示（非 Caller 且相邻 `send_message` 可见时经 `WithContinuableReturnGuidance` 追加返回引导）→ 写 `SubagentCatalog.EstablishChild`（v0、continuable、label）→ 观察自然结算；失败回滚且发布前不留任何事件／目录／子会话，发布后失败补发 `subagent/end`。`CloseActivationAsync` 补发本地 `subagent/end` 并按 continuable 发送结算消息；`SubagentRouteSelection` 按 provider `IsInProcess` 在委派工具路径分流本地／外部。Host 侧对齐上游 base bundle 默认装配：`DesktopHost.StartAsync` 默认注册 `fork`／`spawn`，与 `desktop-subagent-providers` 外部配置并存、互不覆盖。
+
+- **判据**：- `Dsh.AgentLoop.Tests` +16 test case（1012→1028，新增 `InProcessSubagentProvidersTests` T3225–T3240）：
+  - T3225：fork／spawn provider 能力表、默认名／自定义名、模块名、进程内标志与 `StartAsync` 默认拒绝。
+  - T3226：注册校验拒绝既无 start 又无 prepareContinuable 的 provider（`UNSUPPORTED_CAPABILITY`）且不登记；正常安装可查。
+  - T3227：fork `PrepareContinuableAsync` 无回合时不带种子，有回合时返回 `seq` 连续且以 `turn/end` 结尾的已完成回合前缀。
+  - T3228：spawn `PrepareContinuableAsync` 在父已有回合后仍不带种子。
+  - T3229：fork 本地激活端到端——start 在发布后可查、子头血缘／`IsSeeded`／深度／cwd／`InheritedEventCount`、种子与父前缀逐事件类型一致且仅 2 个 `turn/end`、`subagent/descriptor`、v0 continuable 目录条目、本地 `subagent/start`／`subagent/end` 同 runId／provider／子 id 且携带最终输出。
+  - T3230：spawn 本地激活端到端子会话从空开始、父子血缘、深度 1、cwd 继承、无父对话泄漏、描述符与目录条目。
+  - T3231：`maxDepth: 0` 在创建子代理前拒绝（`subagent depth 1 exceeds maxDepth 0`），无 start／无 created／无目录残留。
+  - T3232：fork 拒绝独立 preset（`UNSUPPORTED_CAPABILITY`）；spawn 无 preset 服务时响亮失败（`PRESET_UNAVAILABLE`）且无目录残留；注册 preset 后子会话组合并写 `agent-preset/selected`。
+  - T3233：`ResolveChildAgentOptions` 沿父路线／maxTokens／深度继承，改路线且未显式指定时清父 effort，显式 effort 与同路线保留。
+  - T3234：spawn 经 provider 捕获结构化输出（结果与子代理 attachment 均为 `{answer:9}`）。
+  - T3235：fork 子代理自身不产出时不借用种子里的父输出（`Output` 为空、`Completed`）。
+  - T3236：provider 卸载后新起失败，已接受 run 不受影响并正常完成。
+  - T3237：已取消启动与已释放父代理均不创建子代理、不发 start、不写目录。
+  - T3238：返回引导仅在非 Caller 投递且 `send_message` 相邻可见时追加，含父 id／`send_message` 用法／不结束回合；无该工具时不追加。
+  - T3239：本地激活注入逐字 `subagent:delegation` 运行时上下文，且无 `structured_output` 工具泄漏。
+  - T3240：进程内 provider 走外部启动被拒（`does not start external runs`），外部 provider 走本地启动被拒（`does not run local children`）。
+- `Dsh.Desktop.Host.Tests` 既有 5 处 provider 列表断言随默认装配更新为含 `fork`／`spawn`（216 条总数不变）。
+- **变异**：新增加速版 `mut_subagent_in_process_1202.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests.InProcessSubagentProvidersTests`，仅 RESTORE 跑目标测试 exe 全量 1028 兜底；M1202-A fork 种子恒空 / M1202-B 本地目录 mode 写成 external / M1202-C 改路线不清父 effort / M1202-D 返回引导仅对 Caller 生效 / M1202-E 外部启动不再拒绝进程内 provider），5/5 精确判别 `ALL DISCRIMINATING restore_ok=True`（524.5s，RESTORE 1028/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1202.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:06:50.46）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:30.74）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   216，已跳过:     0，总计:   216，持续时间: 10 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 6 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 74 个有汇总工程通过 11982／跳过 14／失败 0（总 11996，较 §1201 同口径定稿通过 11966／跳过 14／失败 0 总 11980 +16 通过/总计，等于本刀新增 16 个 test case）；关键工程 `Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1028, 0, 0, 1028)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(216, 0, 0, 216)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(53, 0, 0, 53)。
+- **边界**：N037 进程内 provider 与本地激活链路已闭合；上游 base bundle 的默认 `fork`／`spawn` 装配已进入桌面宿主。差异账 N037 追加 `§1202 复核`，status 维持 `gap`（按 §682 范围声明，原生设置面与上游 React/Electron 设置 UI 非逐组件等价；子代理核心包冷恢复的 persona/toolFilter 历史覆盖与 `agentPresets` 服务判定等仍为 minor 差距），不新增差异号，C313 维持 `accepted`。
+
+## §1202 进程内 provider 与本地激活链路补齐后的完成度修订估算（2026-12-31）
+
+在 §1201 修订估算基础上，按 §1202 补齐的上游 `subagent-fork-in-process`（约 55 行）、`subagent-spawn-in-process`（约 30 行）、`manager.startLocal`／子代理组装归并（约 150 行）、`child-agent.ts` 子选项／会话头解析（约 80 行）与 `catalog.establishCatalogChild`／`withContinuableReturnGuidance` 以及桌面默认装配（合计约 340 行等价）折算覆盖增量。口径与 §1102／§1181／§1196–§1201 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1201 整体 65–79% → §1202 整体 67–81%）
+
+| N037 子项 | 上游分母 | §1201 估算 | §1202 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 57–69% | **62–74%**（+约 340 行等价） | §1202 进程内 provider 与 startLocal 链路 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 57–72% | **58–73%**（+约 30 行等价） | §1202 默认装配 fork／spawn |
+| 设置 UI／preset 操作面 | 4,004 | 25–40% | **25–40%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **10,924–13,094 行 = 67–80%**（§1201 为 10,574–12,744 行 = 65–78%），取整后整体报 **67–81%**。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **13,362–16,206 行 = 64–78%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「其余产品能力」的增量约 **+340 行**等价覆盖，区间取整后不变。
+
+| 模块 | §1201 | §1202 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.3–11.1% | **8.3–11.1%**（不变） |
+| 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |

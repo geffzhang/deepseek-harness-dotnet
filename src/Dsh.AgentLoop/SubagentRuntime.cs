@@ -18,6 +18,9 @@ public interface ISubagentRuntime
         UserMessage initialMessage);
 }
 
+/// <summary>生命周期边信息：本地激活与外部运行共用同一对 <c>subagent/start</c>／<c>subagent/end</c>。</summary>
+internal sealed record SubagentLifecycleEdge(Guid RunId, string Provider);
+
 /// <summary>A receipt for one exact local activation.</summary>
 public sealed class SubagentActivation
 {
@@ -77,6 +80,7 @@ public sealed class SubagentActivation
 
     internal IAgent? Parent { get; }
     internal bool Continuable { get; }
+    internal SubagentLifecycleEdge? Lifecycle { get; init; }
     internal SubagentLifecycle.ActivationPool? Pool { get; set; }
 
     internal bool HasPendingAdmissions
@@ -482,6 +486,13 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         ValidateExternalArguments(ownerCtx, providerName, request, delivery);
         var provider = _providers.FindProvider(providerName)
             ?? throw new InvalidOperationException($"subagent provider \"{providerName}\" is not registered");
+        if (provider.IsInProcess)
+        {
+            throw new SubagentError(
+                $"subagent provider \"{providerName}\" does not start external runs",
+                "UNSUPPORTED_CAPABILITY");
+        }
+
         return await StartExternalCoreAsync(ownerCtx, provider, request, delivery, cancellationToken).ConfigureAwait(false);
     }
 
@@ -1081,7 +1092,22 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         if (activation.Parent is { } parent)
         {
             NotifySettlement(parent, handle.Agent.Id.Value,
-                result ?? new SubagentResult([], SubagentStopReason.Error));
+                result ?? new SubagentResult([], SubagentStopReason.Error), activation.Continuable);
+        }
+
+        // 上游 `finishDisposal`：先发父结算通知、再发 `subagent/end`（本地运行 `local: true`）。
+        if (activation.Lifecycle is { } edge && activation.Parent is { } lifecycleParent)
+        {
+            EmitExternalLifecycleEvent(
+                lifecycleParent,
+                SubagentLifecycleEventNames.End,
+                new SubagentRunEndInfo(
+                    edge.RunId,
+                    edge.Provider,
+                    handle.Agent.Id,
+                    Local: true,
+                    result?.StopReason ?? SubagentStopReason.Error,
+                    result?.Output));
         }
 
         var lateInputFailure = settlement?.InputInsertedAfterBegin == true
@@ -1116,14 +1142,14 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         }
     }
 
-    private void NotifySettlement(IAgent parent, string childId, SubagentResult result)
+    private void NotifySettlement(IAgent parent, string childId, SubagentResult result, bool continuable = false)
     {
         var registry = _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName, strict: false);
         if (registry is null || !ReferenceEquals(registry.Get(parent.Id), parent)) return;
 
         try
         {
-            var message = SubagentSettlementMessage.CreateSettlementMessage(childId, result, continuable: false);
+            var message = SubagentSettlementMessage.CreateSettlementMessage(childId, result, continuable);
             if (registry.SubagentLifecycle.IsSettlementTeardown(parent))
             {
                 parent.Inject(message);
