@@ -2,8 +2,10 @@ namespace Dsh.Desktop.Host;
 
 using Dsh.AgentLoop;
 using Dsh.Ai;
+using Dsh.Approval;
 using Dsh.Attachment.Local;
 using Dsh.Boot.Host;
+using Dsh.Commands;
 using Dsh.Cordis;
 using Dsh.Fs;
 using Dsh.Fs.Local;
@@ -12,8 +14,10 @@ using Dsh.Infra;
 using Dsh.Infra.Host;
 using Dsh.Llm;
 using Dsh.Loader;
+using Dsh.PermissionPresets;
 using Dsh.Rpc.Host;
 using Dsh.Sandbox;
+using Dsh.Sandbox.Policy;
 using Dsh.Sdk;
 using Dsh.Session;
 using Dsh.Session.Projection;
@@ -37,7 +41,8 @@ public sealed record DesktopBootResult(
     Context Context,
     string Workspace,
     IReadOnlyList<string> Tools,
-    IEffectHandle? SubagentProviders = null)
+    IEffectHandle? SubagentProviders = null,
+    CommandRegistry? Commands = null)
 {
     /// <summary>工具数（上游没有这一格，为判据与显示方便而留）。</summary>
     public int ToolCount => Tools.Count;
@@ -225,6 +230,29 @@ public static class DesktopHost
         _ = await ctx.Plugin(SessionProjectionRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = new AgentPresetComposition(ctx);
         ctx.Get<SessionProjectionRegistry>(SessionProjectionRegistry.ServiceName)!.Register(AgentPresetProjectionUnit.Instance, ctx);
+
+        // ⚠️ **§1211 出货组合三服务**（上游 shipped composition：`approval` 缺省 `ask`、
+        //    `sandboxPolicy` 缺省 `workspace-write`、`permissionPresets` 默认预设表）。
+        //    顺序有讲究：`sandboxPolicy` 构造时要投影注册表，`permissionPresets` 构造时要
+        //    `sandboxPolicy`＋`approval`＋会话存储＋投影注册表——三件都得在 SessionStore/
+        //    SessionProjectionRegistry 之后。`approval` 是真审批缝（`IToolApprovalSeam`）：
+        //    装上后工具层的"要问人"通道从缺席变在场，桌面 UI 没接应答者之前按上游语义
+        //    失败关闭（`Unavailable`），不沉默放行。
+        _ = await ctx.Plugin(ApprovalService.Plugin, new Dictionary<string, object?>(StringComparer.Ordinal))
+            .AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(
+            SandboxPolicyService.Plugin,
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["mode"] = SandboxModes.ToWire(SandboxMode.WorkspaceWrite),
+                ["workspaceRoot"] = workspace,
+            }).AwaitAsync().ConfigureAwait(false);
+        _ = await ctx.Plugin(
+            PermissionPresetService.Plugin,
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["defaultPreset"] = "workspace-write",
+            }).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionObservationReader.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionHistoryReader.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SubagentCatalogQuery.Plugin).AwaitAsync().ConfigureAwait(false);
@@ -246,6 +274,17 @@ public static class DesktopHost
                 [WorkingDirectoryService.DefaultDirectoryKey] = workspace,
             }).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(AgentRegistry.Plugin).AwaitAsync().ConfigureAwait(false);
+
+        // ⚠️ **§1211 命令注册表与 `/permission` 命令**（§1208 的注册件在此接线；上游 shipped
+        //    composition 的 `commands` 面含 `/permission`，经 `commands/execute` 执行 `/permission
+        //    <preset>` 切换活代理的权限预设）。本仓 `CommandRegistry` 不是 ctx 服务（沿用
+        //    `/goal`／`/compact` 静态 `Register` 先例），实例随宿主作用域存活。
+        var commands = new CommandRegistry();
+        var agents = ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)
+            ?? throw new InvalidOperationException("the desktop host booted without the agent registry");
+        var permissionPresets = ctx.Get<PermissionPresetService>(PermissionPresetService.ServiceName)
+            ?? throw new InvalidOperationException("the desktop host booted without the permission presets service");
+        _ = PermissionPresetCommand.Register(commands, ctx, permissionPresets, agents);
             _ = await ctx.Plugin(SubagentRuntime.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SubagentWaiter.Plugin).AwaitAsync().ConfigureAwait(false);
         // N037 进程内 provider：对齐上游 base bundle 默认装配的 spawn／fork 两件。
@@ -315,6 +354,6 @@ public static class DesktopHost
             ?? throw new InvalidOperationException(
                 "the desktop host booted without the agent-loop factory; check the six inject dependencies");
 
-        return new DesktopBootResult(ctx, workspace, names, subagentProviders);
+        return new DesktopBootResult(ctx, workspace, names, subagentProviders, commands);
     }
 }

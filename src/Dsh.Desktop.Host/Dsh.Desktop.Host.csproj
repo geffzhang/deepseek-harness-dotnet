@@ -21,11 +21,16 @@
     <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
     <!-- §1093：桌面宿主装配上游 base bundle 的 attachment-local 一行（真附件存储服务）。 -->
     <ProjectReference Include="..\Dsh.Attachment.Local\Dsh.Attachment.Local.csproj" />
+    <!-- §1211：出货组合三服务（approval／sandbox-policy／permission-presets）与命令注册表。 -->
+    <ProjectReference Include="..\Dsh.Approval\Dsh.Approval.csproj" />
     <ProjectReference Include="..\Dsh.Boot.Host\Dsh.Boot.Host.csproj" />
+    <ProjectReference Include="..\Dsh.Commands\Dsh.Commands.csproj" />
     <ProjectReference Include="..\Dsh.Fs.Local\Dsh.Fs.Local.csproj" />
     <ProjectReference Include="..\Dsh.Fs.ObservationPolicy\Dsh.Fs.ObservationPolicy.csproj" />
     <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
     <ProjectReference Include="..\Dsh.Loader\Dsh.Loader.csproj" />
+    <ProjectReference Include="..\Dsh.PermissionPresets\Dsh.PermissionPresets.csproj" />
+    <ProjectReference Include="..\Dsh.Sandbox.Policy\Dsh.Sandbox.Policy.csproj" />
     <ProjectReference Include="..\Dsh.Session.Format.Catalog\Dsh.Session.Format.Catalog.csproj" />
     <ProjectReference Include="..\Dsh.Session.Persistence.Jsonl\Dsh.Session.Persistence.Jsonl.csproj" />
     <ProjectReference Include="..\Dsh.Sdk\Dsh.Sdk.csproj" />

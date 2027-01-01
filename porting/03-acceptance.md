@@ -14565,3 +14565,48 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
 | 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
+
+## §1211 N037 Host 出货组合装配（approval/sandbox-policy/permission-presets＋/permission）落地（2027-01-01）
+
+承接 §1210，本刀按上游 shipped composition 落地桌面宿主侧的三服务装配与命令面接线。
+对齐上游 shipped composition（`apps/web/tests/shipped-composition.e2e.ts` 的装配断言：`sandboxPolicy.defaultMode === 'workspace-write'`、`approval.config.policy === 'ask'`、`permissionPresets.defaultPreset === 'workspace-write'`、`commands` 含 `/permission`），`DesktopHost` 补上宿主侧装配：
+- **三服务按依赖序挂载**（在 `SessionStore`／`SessionProjectionRegistry` 之后、`permissionPresets` 构造强依赖三者的语义下）：`approval`（缺省 `ask` 的真审批缝 `IToolApprovalSeam`——装上后工具层的「要问人」通道从缺席变在场，没人应答时按上游语义失败关闭 `Unavailable`）、`sandbox-policy`（`workspace-write` ＋ 工作区根＝宿主工作区）、`permission-presets`（默认预设表＋`defaultPreset` `workspace-write`）。
+- **命令注册表与 `/permission` 命令接线**：`new CommandRegistry()` ＋ §1208 的 `PermissionPresetCommand.Register(commands, ctx, permissionPresets, agents)`（在 `AgentRegistry` 挂载之后）；`DesktopBootResult` 增 `Commands`（UI/判据读命令面的接缝；本仓 `CommandRegistry` 不是 ctx 服务，沿用 `/goal`／`/compact` 静态 `Register` 先例）。
+- `Dsh.Desktop.Host.csproj` 增 `Dsh.Approval`／`Dsh.Commands`／`Dsh.PermissionPresets`／`Dsh.Sandbox.Policy` 四个引用（无环）。
+
+- **判据**：- 在 `Dsh.Desktop.Host.Tests` 新增 `DesktopShippedCompositionTests` 3 test case（T3319–T3321，工程 217→220）：
+  - T3319 `BootsWithTheShippedApprovalSandboxAndPresetDefaults`：三服务在场且出货值逐格断言——`approval.DefaultPolicy == ask`、`sandboxPolicy.DefaultMode == workspace-write` 且根＝宿主工作区、`permissionPresets.DefaultPreset == workspace-write`、`Names == [workspace-write, danger-full-access]`（桌面没挂 Auto 审查集成，`auto` 不在名单）、两预设的 sandbox/approval 旋钮逐个对；
+  - T3320 `BootExposesTheCommandRegistryWithThePermissionCommand`：`boot.Commands` 在场，`List()` 恰好一条 `/permission`（Description 逐字、`RecordInput: true`；本仓 `CommandDefinition` 无 input.hint 格，`InputHint` 是命令类上给人看的常量）；
+  - T3321 `PermissionCommandSwitchesALiveDesktopAgent`：真宿主里经 `commands.ExecuteAsync` 执行 `/permission danger-full-access` → `preset danger-full-access` 成功，`permissionPresets.Current` 与 `approval.OverrideOf` 都翻到 `danger-full-access`／`never`（§1208 的 `Set(session, name, agent)` 路径在真装配下走通）。
+- **变异**：新增加速版 `mut_host_shipped_1211.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.Desktop.Host.Tests.DesktopShippedCompositionTests`，仅 RESTORE 跑目标测试 exe 全量 220 兜底；M1211-A 沙箱装配 mode 换 `ReadOnly` / M1211-B approval 不再挂载（permissionPresets 构造强依赖落空启动失败） / M1211-C `defaultPreset` 换 `danger-full-access` / M1211-D `workspaceRoot` 换相对路径（构造拒绝启动失败） / M1211-E permission-presets 不再挂载（宿主装配自检拒绝启动） / M1211-F `/permission` 不再注册 / M1211-G 启动结果暴露空注册表 / M1211-H `/permission` 的 Description 文案改变），8/8 精确判别 `ALL DISCRIMINATING restore_ok=True`（264.3s，RESTORE 220/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1211.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:04:47.08）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:14.30）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   220，已跳过:     0，总计:   220，持续时间: 7 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 3 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；并行轮两处抖动按单跑/专用轮替换 TSV 定稿：`Dsh.Acp.Tests` teardown fiber 并发处置竞态（`ReflectService.Notify` NRE，单跑直跑 exe 706/0/0 替换）、`Dsh.Desktop.Tests` 并行轮截断（4 条误报已通过，专用轮 53/53 替换）；定稿 75 个有汇总工程通过 12063／跳过 14／失败 0（总 12077，较 §1210 同口径定稿通过 12060／跳过 14／失败 0 总 12074 +3 通过/总计，等于本刀新增 3 个 test case）；关键工程 `Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1061, 0, 0, 1061)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.PermissionPresets.Tests` 通过/跳过/失败/总计=(44, 0, 0, 44)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(220, 0, 0, 220)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(53, 0, 0, 53)。
+- **边界**：桌面 UI 的审批应答者不在：`approval` 装上后「要问人」的会话事件已落账（`approval/asked`／`approval/decided`），但 Avalonia 界面还没接 `approval/request` 应答链，按上游失败关闭语义当下拿 `Unavailable`（与上游无人值守同判，UI 应答面留 P2.x 边界）。`commands` 不是 ctx 服务、无 RPC 投影（`commands/execute`／`commands/change` 广播不在，§1208 边界沿袭）；上游 Auto 审查集成不在（`auto` 不在 `Names`）；`/goal`／`/compact` 不在桌面装配（对应插件本仓未挂）；`permissionPresets` 的 TypertRemote `catalog` RPC 投影与设置页（`omitsGeneratedPage`）留边界。差异账 N037 追加 `§1211 复核`，status 维持 `gap`（按 §682 范围声明），不新增差异号，C313 维持 `accepted`。
+
+## §1211 Host 出货组合装配落地后的完成度修订估算（2027-01-01）
+
+在 §1210 修订估算基础上，按 §1211 补齐上游 shipped composition 的宿主侧装配——`approval`／`sandbox-policy`／`permission-presets` 三服务挂载＋`commands` 面 `/permission` 接线（约 120 行等价），折算覆盖增量约 +120 行等价（取 +120）。口径与 §1102／§1181／§1196–§1210 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1210 整体 73–87% → §1211 整体 74–88%）
+
+| N037 子项 | 上游分母 | §1210 估算 | §1211 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 63–78% | **66–81%**（+约 120 行等价，2,963–3,636 行） | §1211 三服务＋/permission 装配 |
+| 设置 UI／preset 操作面 | 4,004 | 40–55% | **40–55%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **12,093–14,263 行 = 74–88%**（§1210 为 11,973–14,143 行 = 73–87%），整体报 **74–88%**。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **14,536–17,380 行 = 70–84%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「Host 设置装配」约 +120 行等价（+3pp）；「其余产品能力」与全项目区间不变。
+
+| 模块 | §1210 | §1211 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
