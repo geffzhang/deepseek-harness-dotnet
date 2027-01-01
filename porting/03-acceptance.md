@@ -14466,3 +14466,53 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
 | 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
+
+## §1209 N037 agentPresets 生命周期与 select 切换落地（2027-01-01）
+
+承接 §1208，本刀按上游 `packages/preset/agent-preset-registry/src/index.ts` 落地 agentPresets 的定义级组合生命周期与 `select` 切换语义。
+对齐上游 `packages/preset/agent-preset-registry/src/index.ts` 的 `register`／`activate`／`retain`／`bind`／`collect`／`composeFrom`／`recompose`／`select`，重写 `AgentPresetComposition` 的生命周期并补上切换语义：
+- **一个定义只有一份活组合（generation），被绑定它的所有代理共享**：`ComposeAsync` 改走 retain → bind → 归还借用（同一代理重复组合同一组合是空操作）；组合惰性激活于第一次组合（同步 `Register` 没有 ready promise 可等，激活时机为形态差），`configure` 失败记 `broken` 并在后续组合以 `agent preset "{name}": {reason}` 拒绝；未知预设统一 `Unknown agent preset: {name}`。
+- **`unregister` 删除定义并把活组合标记 `retired`——已绑定的代理不受影响**（"撤销定义不撤回活绑定"），最后一个消费者离开才 `collect` 处置挂载作用域。
+- **换绑走 `IScopeParentBinding.Rebind`**（`ScopeGraph.Bind` 不允许对同一键二次绑定）：旧 generation 少一个消费者、若已撤销就地收走；清理 effect 只在首次绑定时安装，消费计数看绑定表「此刻」的那一份；`ComposeFrom` 增 `Child already joined a preset` 拒绝。
+- **新增 `SelectAsync(IAgent, string)`（上游 `select`＋`recompose` 合体）**：逐代理串行（`switches` 表链式，前驱失败吞掉只当栅栏）；`turnBoundary` 投影有开着的回合或非零回合号即抛 `This session has already started`（`agent-preset/locked` 的本仓对应物）；空操作须同时满足活组合==定义当前组合、耐久选择==目标、定义还在；否则换绑＋广播 `tools/change`（观察者失败仅 warn `Preset tools observer: …`，不丢耐久选择）＋追加 `agent-preset/selected` 载荷 `{agentPreset}`。
+
+- **判据**：- 在 `Dsh.AgentLoop.Tests` 新增 `AgentPresetSelectTests` 7 test case（T3306–T3312，工程 1048→1055）：
+  - T3306 `LogsSelectionAndRejectsPresetChangesAfterTheFirstTurn`：首选择落账（投影 `agentPreset`＝minimal），追加 `turn/start` 后再切换抛 `This session has already started`；
+  - T3307 `SerializesCompetingSelectionsAndRecoversAfterAFailedSelection`：并发三选（absent/minimal/standard）按提交顺序结算——absent 抛 `Unknown agent preset: absent` 不阻塞后继，最终投影 `standard`、事件 2 条；
+  - T3308 `KeepsASessionAlreadyRunningTheCurrentRevisionWithoutLogging`：已跑当前组合的重复选择不追加事件、不广播 `tools/change`；
+  - T3309 `LogsTheDefaultPresetAComposingSessionRunsWithoutARecordedPreset`：从未组合的会话首次选择即换绑并落账；
+  - T3310 `RecomposesAndLogsARepeatedSelectionOnceTheDefinitionWasReplaced`：撤销＋重登记同名定义后重复选择重新组合——事件 2 条且 `tools/change` 有广播；
+  - T3311 `DoesNotLoseTheDurableSelectionWhenAToolsObserverRejectsNotification`：`tools/change` 观察者抛错只被包含为警告，耐久选择照常落账；
+  - T3312 `RebindsABlankScopeAndPreservesAChildInheritingItsFormerRevision`：重复组合后子代理继承旧组合，父换绑到新组合后子仍读旧组合（换绑不惊扰子代理）。判据夹具 `PresetSelectFixture`＋`PresetSelectAgent`（存储创建的会话＋以代理自身为键的作用域）。
+- **变异**：新增加速版 `mut_agent_preset_select_1209.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests.AgentPresetSelectTests`，仅 RESTORE 跑目标测试 exe 全量 1055 兜底；M1209-A `turnBoundary` 已开始判定恒假（锁检查失效） / M1209-B no-op 判据里的引用相等换成永假条件（重复选择不再空操作） / M1209-C guard 不再吞掉前驱失败（后继选择被失败前驱顶掉） / M1209-D `recompose` 不再广播 `tools/change` / M1209-E tools 观察者失败改为原样外抛（耐久选择被通知失败顶掉） / M1209-F `agent-preset/selected` 载荷键名写错（投影折叠抛错） / M1209-G 锁检查读错投影键（`turnBoundary` 永远读不到） / M1209-H `unregister` 不再撤销活组合（被替换的重复选择被误判为空操作）），8/8 精确判别 `ALL DISCRIMINATING restore_ok=True`（498.2s，RESTORE 1055/0 零红）；首跑 M1209-C 原锚点（并发选择不链上前驱）在 T3307 时序下结果恰好不变 NOT-DISCRIMINATING，改锚 guard 吞异常块（catch 内 `throw;`）后精确判别。
+- **门禁**：脚本 `E:/workspace/run_gates_1209.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:53:02.00）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:35.86）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   217，已跳过:     0，总计:   217，持续时间: 5 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 3 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；首轮 `Dsh.AgentLoop.Tests` 并行轮 xUnit 管线 `TestPipelineException` 中途截断（1026 通过且误报已通过），单跑直跑 exe 1055/0/0 替换 TSV 定稿；定稿 75 个有汇总工程通过 12054／跳过 14／失败 0（总 12068，较 §1208 同口径定稿通过 12047／跳过 14／失败 0 总 12061 +7 通过/总计，等于本刀新增 7 个 test case）；关键工程 `Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1055, 0, 0, 1055)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.PermissionPresets.Tests` 通过/跳过/失败/总计=(44, 0, 0, 44)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(217, 0, 0, 217)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(53, 0, 0, 53)。
+- **边界**：上游的 eager 激活（`register` 即激活、`ready` promise、挂载诊断 `auditRows`／`leakedServices` 与 Host Loader 树等待）、TypertRemote `list`／`read`／`select` RPC 投影、`compositionInventory`／`inspectCompositions` 清单审计、entryList YAML 文档面（`readDocument` 的 YAML dump）、`display` 字典与 `omitsGeneratedPage`、`defaultId`（`selectedDefault` volatile 设置覆盖）不在本刀：本仓 `ReadDocument` 仍是 name/description 元数据面（§1198 形态），清单与挂载树审计依赖上游 Loader 树结构（本仓 scope 无插件树，§682 范围声明）。激活时机为形态差：上游 eager、本仓惰性（同步 `Register` 无 ready promise），记 §1209；`serviceForMount`（组合内隔离服务读取）不在——本仓无 typert 键型服务读取面。差异账 N037 追加 `§1209 复核`，status 维持 `gap`（按 §682 范围声明），不新增差异号，C313 维持 `accepted`。
+
+## §1209 agentPresets 生命周期与 select 切换落地后的完成度修订估算（2027-01-01）
+
+在 §1208 修订估算基础上，按 §1209 补齐上游 `packages/preset/agent-preset-registry/src/index.ts` 的 `register`／`activate`／`retain`／`bind`／`collect`／`composeFrom`／`recompose`／`select` 生命周期与切换（约 130 行等价），折算覆盖增量约 +130 行等价（取 +130）。口径与 §1102／§1181／§1196–§1208 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1208 整体 72–85% → §1209 整体 73–86%）
+
+| N037 子项 | 上游分母 | §1208 估算 | §1209 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 58–73% | **61–76%**（+约 130 行等价，2,733–3,406 行） | §1209 agentPresets 生命周期＋select 切换 |
+| 设置 UI／preset 操作面 | 4,004 | 40–55% | **40–55%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **11,863–14,033 行 = 73–86%**（§1208 为 11,733–13,903 行 = 72–85%），整体报 **73–86%**。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **14,306–17,150 行 = 69–82%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「Host 设置装配」约 +130 行等价（+3pp）；「其余产品能力」与全项目区间不变。
+
+| 模块 | §1208 | §1209 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
