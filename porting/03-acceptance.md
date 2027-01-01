@@ -14610,3 +14610,48 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
 | 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
+
+## §1212 N037 SubagentOutProcess cwd/时限校验收敛与判据补齐（2027-01-01）
+
+承接 §1211，本刀收敛四个外部 provider 的 cwd 校验到共享 helper 并补齐零判据缺口。
+对齐上游 `packages/subagent/subagent/src/out-of-process.ts` 的 `assertUsableCwd`＋`isEnterableDirectory`，把四个外部 provider 里逐字重复的 cwd 校验收敛到共享 `SubagentOutProcess.AssertUsableCwd`（`Dsh.Tools`），并补齐此前完全无判据的缺口：
+- **共享 `AssertUsableCwd(prefix, label, cwd)`**：绝对（`IsPathFullyQualified`，cwd 兼作孩子的工作区身份）→ 可进入的现存目录（`IsEnterableDirectory`）→ 原样返回；两支诊断逐字对齐上游——`{prefix}: {label} must be an absolute path: {cwd}`／`{prefix}: {label} is not an accessible directory: {cwd}`。形状差：上游 `accessSync(X_OK)` 搜索权限探测在 Windows 无对应物，`Directory.Exists` 是本仓形态（记 §1212）。
+- **四个 provider 删各自副本**（acp／claude-code／codex／dsh-sdk 各 12 行逐字重复），调用点改 `SubagentOutProcess.AssertUsableCwd("<prefix>", "child cwd", request.Cwd)`，前缀逐字不变。
+- 三家插件私有 `AssertPositiveFinite`（带 `MaxTimerDelayMs` 上限的 timer 语义）是上游 subagent-acp/claude-code/codex 各自的插件自有校验，保留不收敛。
+
+- **判据**：- 在 `Dsh.AgentLoop.Tests` 新增 `SubagentOutProcessTests` 3 test case（T3322–T3324，工程 1061→1064）：
+  - T3322 `RejectsRelativeCwdsWithTheConsumerDiagnosticAndReturnsValidatedCwd`：相对路径抛 `subagent-acp: child cwd must be an absolute path: relative`（prefix／label 逐字），合法目录原样返回（cwd 是工作区身份，不能被悄悄改写）；
+  - T3323 `RejectsNonEnterableDirectoriesBeforeTheProcessBoundary`：不存在的路径与文件路径都在 spawn 之前响亮失败（`is not an accessible directory` 逐字带路径本体）——此前这一分支零判据；
+  - T3324 `AssertsPositiveFiniteBoundsWithTheConsumerDiagnostic`：0／负数／NaN／∞ 四支都被拒（零会跳过等待、负数与 NaN 会卡住），文案带消费方前缀与字段名，正有限值通过。
+- **变异**：新增加速版 `mut_out_process_1212.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests.SubagentOutProcessTests`，仅 RESTORE 跑目标测试 exe 全量 1064 兜底；M1212-A 绝对路径校验被拆掉 / M1212-B 绝对路径文案丢 label / M1212-C 可进入目录校验恒真（放行到 spawn） / M1212-D 不可进入文案丢路径本体 / M1212-E 校验通过不再原样返回 cwd / M1212-F 正有限校验放行 0 / M1212-G 正有限文案丢字段名 / M1212-H NaN 防护被拆掉），8/8 精确判别 `ALL DISCRIMINATING restore_ok=True`（547.3s，RESTORE 1064/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1212.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:05:51.22）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:29.99）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   220，已跳过:     0，总计:   220，持续时间: 11 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 5 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 75 个有汇总工程通过 12066／跳过 14／失败 0（总 12080，较 §1211 同口径定稿通过 12063／跳过 14／失败 0 总 12077 +3 通过/总计，等于本刀新增 3 个 test case）；关键工程 `Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1064, 0, 0, 1064)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.Acp.Tests` 通过/跳过/失败/总计=(706, 0, 0, 706)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(220, 0, 0, 220)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(53, 0, 0, 53)。
+- **边界**：上游的 `accessSync(X_OK)` 搜索权限探测在 Windows 无对应物（`Directory.Exists` 只回答「存在且是目录」，进入权限由 spawn 自己去撞），记 §1212 形态差；三家插件的 timer 上限校验（`MaxTimerDelayMs`）是上游各插件自有语义，保留在各自 provider 内不收敛；上游 `toError`/`settleRunResult` 的结算面不在本刀（本仓各 provider 已有对应物）。差异账 N037 追加 `§1212 复核`，status 维持 `gap`（按 §682 范围声明），不新增差异号，C313 维持 `accepted`。
+
+## §1212 SubagentOutProcess 校验收敛后的完成度修订估算（2027-01-01）
+
+本刀是收敛去重＋判据补齐：共享 `AssertUsableCwd`＋`IsEnterableDirectory` 约 +60 行，四家副本 -约 60 行，净行等价约 0（取 0）；新增的覆盖价值在三支此前零判据的校验分支被钉住。口径与 §1102／§1181／§1196–§1211 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1211 整体 74–88% → §1212 整体 74–88% 不变）
+
+| N037 子项 | 上游分母 | §1211 估算 | §1212 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 净行等价 0 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 净行等价 0 |
+| Host 设置装配 | 4,488 | 66–81% | **66–81%**（不变） | 净行等价 0 |
+| 设置 UI／preset 操作面 | 4,004 | 40–55% | **40–55%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **12,093–14,263 行 = 74–88%**（不变）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **14,536–17,380 行 = 70–84%**（不变）。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+净行等价 0，各模块与全项目区间不变。
+
+| 模块 | §1211 | §1212 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |

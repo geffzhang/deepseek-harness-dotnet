@@ -222,7 +222,7 @@ public sealed class SdkSubagentProvider : ISubagentProvider
         string cwd;
         try
         {
-            cwd = AssertUsableCwd("subagent-dsh-sdk", "child cwd", request.Cwd);
+            cwd = SubagentOutProcess.AssertUsableCwd("subagent-dsh-sdk", "child cwd", request.Cwd);
         }
         catch (Exception error)
         {
@@ -231,22 +231,6 @@ public sealed class SdkSubagentProvider : ISubagentProvider
         }
 
         return _start(BuildSpec(request, cwd));
-    }
-
-    /// <summary>断言子目录是绝对路径且可进入的现存目录（上游 <c>assertUsableCwd</c>）。</summary>
-    public static string AssertUsableCwd(string prefix, string label, string cwd)
-    {
-        if (!Path.IsPathFullyQualified(cwd))
-        {
-            throw new ArgumentException($"{prefix}: {label} must be an absolute path: {cwd}");
-        }
-
-        if (!Directory.Exists(cwd))
-        {
-            throw new ArgumentException($"{prefix}: {label} is not an accessible directory: {cwd}");
-        }
-
-        return cwd;
     }
 
     /// <summary>构造子进程 handshake 规格；路由按请求独立计算，环境先脱敏再叠显式条目。</summary>
