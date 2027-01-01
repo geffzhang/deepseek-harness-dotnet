@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    权限预设服务的行为测试。上游对应 `packages/interaction/permission-presets`
+    （`src/index.ts` 481 ＋ `src/types.ts` 63 行；`tests/permission-presets.spec.ts` 460 行
+    / 32 个 `it`，`tests/projection.spec.ts` 209 行 / 11 个 `it`）。
+
+    为什么单独开一个工程：`permissionPresets` 服务把四个独立契约（会话存储、会话投影、
+    沙箱策略、审批策略）装在一起，还要在装载时与新建会话时各做一次写日志的副作用。
+    判据覆盖服务本体与 `permissions` 投影单元；上游 `/permission` 命令的五条与设置页一条
+    不在本刀范围（本仓命令注册表不是 ctx 服务，见 §1207 边界）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.PermissionPresets.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.PermissionPresets\Dsh.PermissionPresets.csproj" />
+  </ItemGroup>
+
+</Project>

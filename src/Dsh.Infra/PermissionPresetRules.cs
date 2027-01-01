@@ -47,11 +47,18 @@ public static class PermissionPresetRules
     /// 按有效旋钮推导当前预设：仍然匹配的上次选择优先，Auto 额外匹配 never，
     /// 否则取第一项匹配，都不匹配则 custom。
     /// </summary>
+    /// <param name="state">折叠后的旋钮状态。</param>
+    /// <param name="defaultSandbox">没有覆盖时的沙箱默认拼法。</param>
+    /// <param name="defaultApproval">没有覆盖时的审批默认拼法。</param>
+    /// <param name="presets">预设表（名 → 组合）。</param>
+    /// <param name="autoAvailable">Auto 集成是否活着；不活时上一句写的 <c>auto</c> 不解析成任何组合
+    /// （上游 <c>specOf('auto')</c> 只在 <c>autoAdmit !== undefined</c> 时给固定组合）。</param>
     public static string Derive(
         PermissionKnobState state,
         string defaultSandbox,
         string defaultApproval,
-        IReadOnlyDictionary<string, PermissionPresetSpec> presets)
+        IReadOnlyDictionary<string, PermissionPresetSpec> presets,
+        bool autoAvailable = true)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(presets);
@@ -61,7 +68,8 @@ public static class PermissionPresetRules
 
         if (state.Preset is not null)
         {
-            var spec = state.Preset == Auto ? AutoSpec
+            var spec = state.Preset == Auto
+                ? (autoAvailable ? AutoSpec : null)
                 : presets.TryGetValue(state.Preset, out var configured) ? configured : null;
             if (spec is not null && Matches(spec)) return state.Preset;
             if (state.Preset == Auto && spec?.Sandbox == sandbox && approval == "never") return Auto;

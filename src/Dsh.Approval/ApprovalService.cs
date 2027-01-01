@@ -201,6 +201,9 @@ public sealed class ApprovalService : IToolApprovalSeam
         return outcome;
     }
 
+    /// <summary>部署级默认策略（上游 <c>ctx.approval.config.policy ?? 'ask'</c> 里那一格）。</summary>
+    public ApprovalPolicy DefaultPolicy => _config.Policy;
+
     /// <summary>这个会话自己的策略覆盖，不叠部署默认值。</summary>
     /// <param name="session">供应覆盖的会话。</param>
     /// <returns>最后一条落盘的策略；没有覆盖时为 <see langword="null"/>。</returns>

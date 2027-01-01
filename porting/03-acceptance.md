@@ -14380,3 +14380,44 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.3–11.1% | **8.3–11.1%**（不变） |
 | 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |
+
+## §1207 N037 permissionPresets 服务本体落地（2027-01-01）
+
+承接 §1206，本刀按上游 `packages/interaction/permission-presets` 落地面向用户的权限预设服务本体与 `permissions` 会话投影单元。
+按上游 `packages/interaction/permission-presets/src/index.ts`（481 行）＋`src/types.ts`（63 行）新增 `Dsh.PermissionPresets` 工程：`PermissionPresetService`（`names`／`catalog`／`registerAuto`／`defaultPreset`／`current`／`resolve`／`optionOf`／`set`／内部 `apply` 与 `pinInitialPermission`／`emitCatalogChanged`／`specOf`）、`PermissionPresetTypes`（`PresetOption`／`PermissionCatalog`／`PermissionSelection`／`PermissionSettings`／`PermissionPresetSpec`／`PermissionPresetPayloads`）、`PermissionPresetConfig`＋`PermissionPresetConfigSchema`（默认 `workspace-write`（workspace-write＋ask）与 `danger-full-access`（danger-full-access＋never）表、保留名 `custom`/`auto` 拒绝、显式/推断默认值校验）、`PermissionsProjectionUnit`（`permissions` 投影单元：stateVersion 2，状态四键 `{preset,sandbox,approval,seeded}`，客户端视图只含 `{currentValue}`，折叠 `permission/preset`／`sandbox/mode`／`approval/policy`／`session/end-seed`，无关事件返回同引用）。切换先记 `permission/preset` 耐久用户意图再只经规范 setter 写**变了**的旋钮（sandbox 走 `SandboxPolicyService.SetSandboxMode`、approval 走 `ApprovalService.SetApprovalPolicy`）；`pinInitialPermission` 覆盖新建公告、既有会话重挂扫描与播种/部分初始化恢复（新会话钉默认三事件，其余保留有效旋钮只补缺失事实；写过 `auto` 需活集成并通过准入闸）；Auto 预设经 `RegisterAuto(Action)` 的 effect 作用域发布并广播无载荷非否决的 `permission-presets/catalog-changed`（同步/异步监听失败记 warning 不外溢）。配套 `Dsh.Infra/PermissionPresetRules.Derive` 增 `autoAvailable` 参数（Auto 集成缺席时已写 `auto` 身份失去匹配），`Dsh.Approval/ApprovalService` 暴露 `DefaultPolicy`；`Dsh.slnx` 纳编新生产工程与判据工程。
+
+- **判据**：- 新增 `Dsh.PermissionPresets.Tests` 38 test case（T3262–T3299，新工程 0→38）：
+  - `PermissionPresetServiceTests` 32（T3262–T3293）：预设折 1（T3262 最新选择折叠与无关事件跳过、播种 seeded）；服务本体 21（T3263 缺投影注册表不激活；T3264 投影键缺席抛错；T3265 预设表声明序与 Resolve／未知报错；T3266 Auto effect 作用域发布与卸载移除；T3267 重复 Auto 拒绝；T3268 Auto 准入先于任何写入且 no-op 选择也准入；T3269 动态准入拒绝零写入；T3270 Auto 与 danger 经身份＋审批策略切换且 never 仍匹配 Auto；T3271 effective knob 推导；T3272 custom 是派生状态；T3273 组合默认出表＋显式默认仍派生 custom；T3274 同名组合按上次选择破平局、陈旧折回表序；T3275 set 写透三事件；T3276 重复选中当前预设 no-op；T3277 漂移后重选重记意图且只补变化旋钮；T3278 非收口执行器装载拒绝；T3279 optionOf 标签／描述、裸键回退与 custom 固定文案；T3280 保留名 custom 拒绝；T3281 保留名 auto 拒绝；T3282 无匹配须显式 defaultPreset；T3283 无 schema 审批替身读作 ask 默认）；新会话默认 10（T3284 无集成持久 Auto 在发布前拒绝且源会话不变；T3285 活集成准入且不改写持久 Auto；T3286 逐新会话钉当前默认、旧会话不受影响；T3287 播种 legacy 保留旧旋钮而不用最新默认；T3288 空种子恢复保留组合默认且带 end-seed；T3289 重挂补钉既有会话；T3290 重挂保留既有旋钮覆盖（custom）；T3291 只补缺失 legacy 事实并保留未匹配播种组合；T3292 legacy 缺策略物化 ask；T3293 默认值出表读取抛错直至修复）。
+  - `PermissionsProjectionTests` 6（T3294–T3299）：视图只含 `currentValue`（T3294）；旋钮事件折叠且每次旋钮追加各通知一次、无关事件不通知（T3295）；旋钮不匹配投影 custom（T3296）；Auto 只经进程目录发布且不改 Session seq 与投影、目录变化 4 次通知计数（T3297）；同步/异步目录监听失败全部包含并记 warning（T3298）；无服务无键、卸载丢键且重挂即恢复（T3299）。
+- **变异**：新增加速版 `mut_permission_presets_1207.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.PermissionPresets.Tests` 的 `PermissionPresetServiceTests`／`PermissionsProjectionTests`，仅 RESTORE 跑目标测试 exe 全量 38 兜底；M1207-A `apply` 永不再判 `current != name`（每次重选都追加意图） / M1207-B 全新会话钉初始权限少写 `approval/policy` / M1207-C `apply` 不再先跑 Auto 准入闸 / M1207-D `registerAuto` 注册后不再广播目录变化 / M1207-E `derive` 恒按 Auto 集成缺席处理 / M1207-F 钉初始权限时 Auto 缺集成不拒绝且不跑准入闸 / M1207-G 投影单元对无关事件返回新引用），7/7 精确判别 `ALL DISCRIMINATING restore_ok=True`（258.8s，RESTORE 38/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1207.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:02:10.81）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:12.14）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   217，已跳过:     0，总计:   217，持续时间: 4 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 15 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 75 个有汇总工程通过 12041／跳过 14／失败 0（总 12055，较 §1206 同口径定稿通过 12003／跳过 14／失败 0 总 12017 +38 通过/总计，等于本刀新增 38 个 test case）；关键工程 `Dsh.PermissionPresets.Tests` 通过/跳过/失败/总计=(38, 0, 0, 38)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1048, 0, 0, 1048)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(217, 0, 0, 217)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(53, 0, 0, 53)。
+- **边界**：上游 `ctx.inject(['commands'], …)` 注册 `/permission` 命令（`projection.spec.ts` 的 5 条命令判据：列表切换、经 `permission.set` 切换并记生命周期、裸调用报告、未知预设拒绝、agent 作用域注入）与设置页 `omitsGeneratedPage` 一条不在本刀：本仓命令注册表不是 ctx 服务、设置页生成机制与上游不同（沿用 §682 范围声明）；`client.ts` 是 `types.ts` 的纯再导出无独立逻辑。形态差：`RegisterAuto(Action)` 以返回的 `IEffectHandle` 表达 effect 作用域（本仓 cordis 服务无按访问上下文重绑）；上游 `approvalDefault: undefined` 的无 schema 替身由本仓 `ApprovalService` 的 ask 缺省承载（T3283／T3292 观察后果等价）；上游 `permission/preset` 事件 data 为 `{preset}` 经 `PermissionPresetPayloads.TryReadPreset` 读取（坏载荷抛错），投影状态由 `JsonNode` 四键承载。差异账 N037 追加 `§1207 复核`，status 维持 `gap`（按 §682 范围声明，原生设置面与上游 React/Electron 设置 UI 非逐组件等价），不新增差异号，C313 维持 `accepted`。
+
+## §1207 permissionPresets 服务本体落地后的完成度修订估算（2027-01-01）
+
+在 §1206 修订估算基础上，按 §1207 补齐的上游 `packages/interaction/permission-presets` 服务本体、配置 schema、预设表与 `permissions` 投影单元（554 行上游源码等价，另含本仓规则 `autoAvailable` 与审批默认读口约 30 行）折算覆盖增量（约 +560–580 行等价，取 +580）。口径与 §1102／§1181／§1196–§1206 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1206 整体 67–81% → §1207 整体 71–85%）
+
+| N037 子项 | 上游分母 | §1206 估算 | §1207 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 58–73% | **58–73%**（不变） | 无新增 |
+| 设置 UI／preset 操作面 | 4,004 | 25–40% | **39–54%**（+约 580 行等价，1,581–2,182 行） | §1207 permissionPresets 服务本体＋投影单元 |
+
+- 按 16,304 分母：等价覆盖 **11,703–13,873 行 = 71–85%**（§1206 为 11,123–13,293 行 = 67–81%），整体报 **71–85%**。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **14,146–16,990 行 = 68–81%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「设置 UI／preset 操作面」约 +580 行等价（+14pp）；「其余产品能力」与全项目区间随之微升。
+
+| 模块 | §1206 | §1207 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.3–11.1% | **8.5–11.3%**（+0.2pp） |
+| 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.6–16.8%（中值 15.7%）** |
