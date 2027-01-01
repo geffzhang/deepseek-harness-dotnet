@@ -34,7 +34,13 @@ internal static class DesktopSubagent
                 // 选中 preset 的显式 model 覆盖优先于 Host 模型选择白名单；
                 // 其余情形统一从 Host 设置服务实时采样，避免设置热切换后仍用启动时的静态路线。
                 var useHostSettings = hasSettings && active?.Model is null;
-                scope.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!
+                var runtime = scope.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!;
+                // 对齐上游：config 的 maxActiveSubagents（volatile）经 manager 注入池容量，
+                // 与 resolveMaxDepth 同缝实时读 limits 配置；controller 缺席时恢复默认容量 8。
+                runtime.SetMaxActiveSubagentsResolver(controller is null
+                    ? null
+                    : () => DesktopSubagentLimitsCard.Read(controller.ConfigPath).MaxActiveSubagents);
+                runtime
                     .FollowSessionDelegationProvider(scope, effectiveProvider,
                         useHostSettings ? null : effectiveRoutes,
                         modelSelectionSettings: useHostSettings,

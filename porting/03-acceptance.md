@@ -14336,3 +14336,47 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.3–11.1% | **8.3–11.1%**（不变） |
 | 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |
+
+## §1206 N037 maxActiveSubagents 实时容量注入落地（2027-01-01）
+
+承接 §1205，本刀把子代理池容量从编译期常量 8 改为上游同型的实时配置采样。
+承接 §1205，本刀对齐上游 `packages/subagent/subagent/src/index.ts` 的 `Config.maxActiveSubagents`（volatile，默认 8）与 `manager.ts` 物化路径的 `pool.reserve(this.maxActiveSubagents())`：池容量从编译期常量改为**每次物化实时采样**的配置容量。`SubagentLifecycle.ActivationPool.Reserve` 改收容量参数（异常消息插值当前容量，`ACTIVATION_LIMIT_REACHED` 语义不变），`ReserveSlot` 两个重载随行传参，`DefaultMaxActiveSubagents = 8` 常量承载上游配置默认值；`SubagentRuntime` 新增 `SetMaxActiveSubagentsResolver(Func<int>?)` 注入缝（对齐上游 manager 装配处的 `() => config.maxActiveSubagents.get()`，传 null 恢复默认 8），本地启动／冷恢复／外部激活三处 partial 共四个物化调用点实时采样；`DesktopSubagent` 装配缝与 `resolveMaxDepth` 同型：实时读 `desktop-subagent-limits` 配置的 `maxActiveSubagents`（`DesktopSubagentLimitsCard.Read`，缺省给默认、非法抛错），controller 缺席时恢复默认容量。
+
+- **判据**：- `Dsh.AgentLoop.Tests` +4 test case（1044→1048，新增 `SubagentCapacityTests` T3257–T3260）：
+  - T3257：配置容量替换默认池上限（resolver=1 → 第二个并发物化抛 `ACTIVATION_LIMIT_REACHED` 且消息含 `active child limit: 1`），释放后同容量回填。
+  - T3258：容量在**每次物化时**采样——占 2 槽后改 resolver=1，释放 1 槽即拒；改回 2 放行。
+  - T3259：`SetMaxActiveSubagentsResolver(null)` 恢复默认容量 8。
+  - T3260：容量 1 时同根占满拒绝第二物化，异根独立池不受影响（root pool per parent 语义）。
+- `Dsh.Desktop.Host.Tests` +1 test case（216→217，`DesktopDelegationTests.T3261`）：config `maxActiveSubagents=1` → 经 `subagent` 工具第二个并发委派被拒（端到端钉 DesktopSubagent 注入缝）；实时改写 config 为 2 后占 1 槽放行、占满 2 才拒（钉实时采样）。
+- **变异**：新增加速版 `mut_subagent_capacity_1206.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests` 的 `SubagentCapacityTests`／`SubagentMessagingResumeTests`／`SubagentExternalActivationTests` 与 `Dsh.Desktop.Host.Tests` 的 `DesktopDelegationTests`，仅 RESTORE 跑两测试 exe 全量兜底；M1206-A 超容不拒（`>=` 改 `>`） / M1206-B 池 Reserve 忽略传入容量（恒默认 8） / M1206-C null resolver 不恢复默认（保留旧值） / M1206-D Desktop 注入缝恒 null（端到端断链） / M1206-E 槽位释放 no-op（不回填）），5/5 精确判别 `ALL DISCRIMINATING restore_ok=True`（664.6s，RESTORE 双 exe 全量 异常）。
+- **门禁**：脚本 `E:/workspace/run_gates_1206.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:03:39.71）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:14.90）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   217，已跳过:     0，总计:   217，持续时间: 5 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    42，已跳过:     0，总计:    42，持续时间: 2 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 79 行中 74 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 74 个有汇总工程通过 12003／跳过 14／失败 0（总 12017，较 §1205 同口径定稿通过 11998／跳过 14／失败 0 总 12012 +5 通过/总计，等于本刀新增 5 个 test case）；关键工程 `Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1048, 0, 0, 1048)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(217, 0, 0, 217)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(53, 0, 0, 53)。
+- **边界**：上游 config 校验（`maxActiveSubagents` ≥1 的 schema 约束）在本仓由 `DesktopSubagentLimitsCard.Read`/`Write` 的范围校验承载（非法抛错），不重复；上游 `rootPools` WeakMap 与 `closingScopes` 语义由本仓`ConditionalWeakTable`／`_closingScopes` 等价承载（§1177 前后既有），本刀不触碰。差异账 N037 追加 `§1206 复核`，status 维持 `gap`（按 §682 范围声明，原生设置面与上游 React/Electron 设置 UI 非逐组件等价），不新增差异号，C313 维持 `accepted`。
+
+## §1206 实时容量注入后的完成度修订估算（2027-01-01）
+
+在 §1205 修订估算基础上，按 §1206 补齐的上游 `Config.maxActiveSubagents` volatile 采样与 manager 容量注入（约 40 行等价）折算覆盖增量。口径与 §1102／§1181／§1196–§1205 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1205 整体 67–81% → §1206 整体 67–81%）
+
+| N037 子项 | 上游分母 | §1205 估算 | §1206 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（+约 40 行等价，区间取整后不变） | §1206 实时容量注入 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 58–73% | **58–73%**（+约 5 行等价，区间取整后不变） | DesktopSubagent 注入缝 |
+| 设置 UI／preset 操作面 | 4,004 | 25–40% | **25–40%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **11,123–13,293 行 = 68–81%**（§1205 为 11,083–13,253 行 = 67–81%），整体报 **67–81%**（区间取整不变）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **13,566–16,410 行 = 65–79%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「核心生命周期／委派」约 +40 行、「Host 设置装配」约 +5 行的等价覆盖，区间取整后均不变。
+
+| 模块 | §1205 | §1206 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.3–11.1% | **8.3–11.1%**（不变） |
+| 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.5–16.7%（中值 15.6%）** |

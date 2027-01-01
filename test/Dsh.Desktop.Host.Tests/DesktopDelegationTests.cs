@@ -454,10 +454,66 @@ public sealed class DesktopDelegationTests
         finally { await ctx.Fiber.DisposeAsync(); }
     }
 
+    [Fact]
+    public async Task T3261HostLimitsMaxActiveSubagentsDrivesPoolCapacityLive()
+    {
+        using var files = FileSystemFixture.Create("desktop-delegation-live-capacity");
+        var path = files.PathOf("config.json");
+        await File.WriteAllTextAsync(path, ConfigWithCapacity(1));
+        var boot = await DesktopHost.StartAsync(files.Root, path);
+        var ctx = boot.Context;
+        var runs = new List<TaskCompletionSource<SubagentResult>>();
+        try
+        {
+            await using var provider = ctx.Get<SubagentRuntime>(SubagentRuntime.ServiceName)!
+                .RegisterProvider(new Backend(r =>
+                {
+                    var result = new TaskCompletionSource<SubagentResult>(
+                        TaskCreationOptions.RunContinuationsAsynchronously);
+                    runs.Add(result);
+                    return Task.FromResult(new SubagentRun(
+                        new($"child-{runs.Count}"), result.Task, () => ValueTask.CompletedTask));
+                }, new(SupportsAgentOptions: true)));
+            var agent = (await ctx.Get<AgentRegistry>(AgentRegistry.ServiceName)!
+                .CreateAsync(ctx, new() { SessionId = new("capacity-owner") })).Agent;
+            var tools = ctx.Get<ToolRuntime>(ToolRuntime.ServiceName)!;
+            async Task<ToolExecutionResult> Delegate(string id) => await tools.ExecuteAsync(new(
+                new ToolCallId(id), "subagent",
+                new Dictionary<string, object?> { ["description"] = "work", ["prompt"] = "do it" },
+                new AbortController().Signal, Agent: agent));
+
+            // 容量 1：第一个物化成功并占住槽位（挂起 run）。
+            var first = await Delegate("delegate1");
+            Assert.IsType<ToolExecutionResult.Success>(first.Value);
+            // 第二个并发物化被配置容量拒绝（非默认 8）。
+            var second = await Delegate("delegate2");
+            Assert.Contains("active child limit: 1",
+                Assert.IsType<ToolExecutionResult.Failure>(second.Value).Error.Message);
+
+            // 实时改配置：容量采样随之变为 2 —— 占 1 槽仍可物化，占满 2 才拒绝。
+            await File.WriteAllTextAsync(path, ConfigWithCapacity(2));
+            var third = await Delegate("delegate3");
+            Assert.IsType<ToolExecutionResult.Success>(third.Value);
+            var fourth = await Delegate("delegate4");
+            Assert.Contains("active child limit: 2",
+                Assert.IsType<ToolExecutionResult.Failure>(fourth.Value).Error.Message);
+        }
+        finally
+        {
+            foreach (var run in runs) run.TrySetResult(new([], SubagentStopReason.Aborted));
+            await ctx.Fiber.DisposeAsync();
+        }
+    }
+
     private static string ConfigWithLimits(int maxDepth) =>
         "[{\"id\":\"delegation\",\"name\":\"desktop-subagent\",\"config\":{\"provider\":\"backend\"}},"
         + "{\"name\":\"desktop-subagent-limits\",\"config\":{\"maxDepth\":" + maxDepth
         + ",\"maxActiveSubagents\":4}}]";
+
+    private static string ConfigWithCapacity(int maxActiveSubagents) =>
+        "[{\"id\":\"delegation\",\"name\":\"desktop-subagent\",\"config\":{\"provider\":\"backend\"}},"
+        + "{\"name\":\"desktop-subagent-limits\",\"config\":{\"maxDepth\":3"
+        + ",\"maxActiveSubagents\":" + maxActiveSubagents + "}}]";
 
     private static string Config(bool? enabled, params string[] models)
     {

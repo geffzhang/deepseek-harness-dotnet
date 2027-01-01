@@ -110,7 +110,7 @@ public sealed partial class SubagentRuntime
             using var registration = admission.Register(() =>
                 controller.Abort(new OperationCanceledException(token.IsCancellationRequested ? token : admission)));
             admission.ThrowIfCancellationRequested();
-            lifecycle.ReserveSlot(materialization);
+            lifecycle.ReserveSlot(materialization, _resolveMaxActiveSubagents());
             handle = await registry.ResumeAsync(_ctx, new ResumeAgentOptions
             {
                 ParentAgent = sender,

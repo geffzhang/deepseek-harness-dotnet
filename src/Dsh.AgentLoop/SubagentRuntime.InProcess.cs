@@ -108,7 +108,7 @@ public sealed partial class SubagentRuntime
 
         var lifecycle = registry.SubagentLifecycle;
         using var materialization = lifecycle.BeginMaterialization(parent);
-        lifecycle.ReserveSlot(materialization);
+        lifecycle.ReserveSlot(materialization, _resolveMaxActiveSubagents());
         using var startCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             lifecycle.ShutdownToken,

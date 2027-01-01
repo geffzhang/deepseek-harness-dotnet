@@ -36,33 +36,35 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
 
     internal CancellationToken ShutdownToken => _shutdown.Token;
 
+    /// <summary>上游 SubagentRuntime 配置的 <c>maxActiveSubagents</c> 默认值（volatile，每次物化实时采样）。</summary>
+    internal const int DefaultMaxActiveSubagents = 8;
+
     // Only managed starts reserve capacity (the nested AgentRegistry factory call also
     // tracks materialization for drain, but is not a second activation).
-    internal void ReserveSlot(Materialization materialization)
+    internal void ReserveSlot(Materialization materialization, int capacity)
     {
         lock (_gate)
         {
-            materialization.Pool = ReserveSlot(materialization.Parent!);
+            materialization.Pool = ReserveSlot(materialization.Parent!, capacity);
         }
     }
 
-    private ActivationPool ReserveSlot(IAgent parent)
+    private ActivationPool ReserveSlot(IAgent parent, int capacity)
     {
         var pool = _localActivations.GetValueOrDefault(parent)?.Pool
             ?? _rootPools.GetValue(parent, static _ => new());
-        pool.Reserve();
+        pool.Reserve(capacity);
         return pool;
     }
 
     internal sealed class ActivationPool
     {
-        private const int Capacity = 8;
         private int _occupied;
 
-        internal void Reserve()
+        internal void Reserve(int capacity)
         {
-            if (_occupied >= Capacity)
-                throw new SubagentError($"subagent limit reached (active child limit: {Capacity}); wait for an existing child to finish or complete this work with the current agents",
+            if (_occupied >= capacity)
+                throw new SubagentError($"subagent limit reached (active child limit: {capacity}); wait for an existing child to finish or complete this work with the current agents",
                     "ACTIVATION_LIMIT_REACHED");
             _occupied++;
         }
@@ -304,7 +306,8 @@ internal sealed class SubagentLifecycle(AgentRegistry registry)
                 throw new InvalidOperationException("cannot publish an external child while an ancestor is settling");
             }
 
-            var pool = materialization?.TakePool() ?? ReserveSlot(parent);
+            // 无受管物化的直接外部发布（测试便利路径） ride 默认容量；生产路径的容量已在 ReserveSlot 消费。
+            var pool = materialization?.TakePool() ?? ReserveSlot(parent, DefaultMaxActiveSubagents);
             if (_externalResidents.Count == 0)
             {
                 _externalResidentsDrained = NewSignal();

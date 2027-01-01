@@ -423,6 +423,9 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
     private readonly SubagentProviderRegistry _providers;
     private readonly object _delegationGate = new();
     private readonly HashSet<Dsh.Tools.ToolDefinition> _delegationDefinitions = [];
+    // 上游把 maxActiveSubagents 作为 SubagentRuntime 配置（volatile）注入 manager，
+    // 每次物化 pool.reserve(capacity) 时实时采样；本仓经此委托承接（默认 8），Host 可替换为实时读配置的实现。
+    private Func<int> _resolveMaxActiveSubagents = static () => SubagentLifecycle.DefaultMaxActiveSubagents;
 
     /// <summary>Registers this runtime in its bound context.</summary>
     public SubagentRuntime(Context ctx)
@@ -440,6 +443,13 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
 
     private IReadOnlyList<IAgent> ListLiveAgents() =>
         _ctx.Get<AgentRegistry>(AgentRegistry.ServiceName, strict: false)?.List() ?? Array.Empty<IAgent>();
+
+    /// <summary>
+    /// 注入 <c>maxActiveSubagents</c> 的实时采样委托（对齐上游 manager 的 <c>() =&gt; config.maxActiveSubagents.get()</c>）；
+    /// 传 <see langword="null"/> 恢复默认容量 8。每次物化前采样一次，池容量随之变化。
+    /// </summary>
+    public void SetMaxActiveSubagentsResolver(Func<int>? resolver) =>
+        _resolveMaxActiveSubagents = resolver ?? new Func<int>(static () => SubagentLifecycle.DefaultMaxActiveSubagents);
 
     /// <summary>Mounts the runtime as a context service.</summary>
     public static readonly Plugin Plugin = new(static (context, _) =>
@@ -527,7 +537,7 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
         ValidateExternalRequest(provider, request);
         var lifecycle = registry.SubagentLifecycle;
         using var materialization = lifecycle.BeginMaterialization(request.Parent);
-        lifecycle.ReserveSlot(materialization);
+        lifecycle.ReserveSlot(materialization, _resolveMaxActiveSubagents());
         using var startCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             lifecycle.ShutdownToken,
@@ -830,7 +840,7 @@ public sealed partial class SubagentRuntime : ISubagentRuntime, ISubagentProvide
 
         var lifecycle = registry.SubagentLifecycle;
         using var materialization = lifecycle.BeginMaterialization(parent);
-        lifecycle.ReserveSlot(materialization);
+        lifecycle.ReserveSlot(materialization, _resolveMaxActiveSubagents());
         if (options.ContinuationDescriptor is not null)
         {
             var meta = options.Meta ?? new SessionCreationMeta();
