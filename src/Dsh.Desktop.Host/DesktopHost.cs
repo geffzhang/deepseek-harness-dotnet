@@ -253,6 +253,11 @@ public static class DesktopHost
             {
                 ["defaultPreset"] = "workspace-write",
             }).AwaitAsync().ConfigureAwait(false);
+
+        // ⚠️ **§1213 审批应答者**：`ask` 的提问不再无人应答——它经 `desktopApprovalFeed` 发
+        //    待决卡片并挂起等答案；桌面 UI（或判据）经 `Answer(id, approved)` 应答。没人应答
+        //    时票据一直挂着（上游失败关闭语义由取消信号与宿主卸载收口）。
+        _ = new DesktopApprovalAnswerer(ctx, approvalFeed);
         _ = await ctx.Plugin(SessionObservationReader.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SessionHistoryReader.Plugin).AwaitAsync().ConfigureAwait(false);
         _ = await ctx.Plugin(SubagentCatalogQuery.Plugin).AwaitAsync().ConfigureAwait(false);

@@ -14655,3 +14655,47 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
 | 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
+
+## §1213 N037 桌面 UI 审批应答链（DesktopApprovalAnswerer）（2027-01-01）
+
+承接 §1211 的出货组合（`approval` 缺省 `ask`），本刀补上"提问无人应答"的缺口。
+补上 §1211 装上 `approval`（缺省 `ask`）之后留下的缺口："要问人"的提问原本无人应答（失败关闭），新增宿主侧 `DesktopApprovalAnswerer`（`Dsh.Desktop.Host`）把 `approval/request` 的提问转成待决票据：
+- **挂起等答案的应答形态**：监听器返回 `Task<ApprovalOutcome>`（瀑布链 `SettleAsync` 的合法形态）——提问立刻挂起，UI 想好多久就等多久，不再因"没人应答"而立刻失败关闭。
+- **待决卡片走既有小扇出**（`C402` 的 `desktopApprovalFeed`）：审批发生在工具执行之前，视图先看到 `ApprovalPending`（工具名＋人读理由，理由缺席归一成空串），再看到 `ApprovalResolved`。
+- **票据生命周期三条出口同收一次结算**：答案 `Answer(id, approved)` → `AllowedOnce`/`Rejected`；取消信号 → 票据撤下按 `Cancelled` 结算（与审批服务自己的信号竞速互为冗余）；宿主卸载 `Dispose` → 悬空票据按 `Cancelled` 收口。第二次应答与未知身份都返回 `false`——答案只能给一次。
+- `Pending` 快照属性把票据身份对回待决卡片；装配在 `DesktopHost` 的 permission-presets 之后（`_ = new DesktopApprovalAnswerer(ctx, approvalFeed);`）。
+
+- **判据**：- 在 `Dsh.Desktop.Host.Tests` 新增 `DesktopApprovalAnswererTests` 3 test case（T3325–T3327，工程 220→223），全部走真宿主＋真代理＋真审批缝（`IToolApprovalSeam`，与工具层同一条入口），回合门要求先开回合（`session.Append(new TurnStartEvent(1))`）：
+  - T3325 `AnswerTurnsAPendingApprovalIntoAllowedOnce`：提问后 Feed 先收待决卡片（工具名＋理由逐字）、票据在册、`Answer(id, true)` → seam 返回 `AllowedOnce`、票据清空、卡片对（Pending → Resolved）恰一发且结局落在卡上；
+  - T3326 `RejectedAnswerSettlesOnceAndUnknownTicketsFallThrough`：`Answer(id, false)` → `Rejected`；已结算票据再答与未知身份都返回 `false`；无理由提问的待决卡片理由归一成空串；
+  - T3327 `CancellingTheRequestRetiresTheTicketAsCancelled`：带取消信号的提问在 `Abort` 后返回 `Cancelled`、票据撤下（晚到的答案落空返回 `false`）、结论卡片 `Cancelled`。
+- **变异**：新增加速版 `mut_approval_answerer_1213.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.Desktop.Host.Tests.DesktopApprovalAnswererTests`，仅 RESTORE 跑目标测试 exe 全量 223 兜底；M1213-A 提问不再登记票据 / M1213-B 待决卡片工具名写死错值 / M1213-C 批准应答映射成 Rejected / M1213-D 结论卡片一律发 Unavailable / M1213-E 取消信号不再撤票据 / M1213-F Pending 快照永远空表 / M1213-G 拒绝应答映射成 Cancelled / M1213-H 已结算未知票据重复应答返回 true），8/8 精确判别 `ALL DISCRIMINATING restore_ok=True`（518.5s，RESTORE 223/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1213.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:07:41.49）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:28.40）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   223，已跳过:     0，总计:   223，持续时间: 8 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 3 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 75 个有汇总工程通过 12069／跳过 14／失败 0（总 12083，较 §1212 同口径定稿通过 12066／跳过 14／失败 0 总 12080 +3 通过/总计，等于本刀新增 3 个 test case）；关键工程 `Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1064, 0, 0, 1064)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.Acp.Tests` 通过/跳过/失败/总计=(706, 0, 0, 706)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(223, 0, 0, 223)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(53, 0, 0, 53)。
+- **边界**：本刀只收口宿主侧的应答接缝：桌面 Avalonia UI 的审批卡片与按钮（消费 `Pending`/`Answer`）不在本刀；上游失败关闭语义由取消信号与宿主卸载两条出口收口，不新增超时语义（上游也无）。差异账 N037 追加 `§1213 复核`，status 维持 `gap`（按 §682 范围声明），不新增差异号，C313 维持 `accepted`。
+
+## §1213 桌面审批应答链落地后的完成度修订估算（2027-01-01）
+
+本刀新增 `DesktopApprovalAnswerer` 约 115 行（应答者本体＋宿主装配一行）＋判据 3 条，归入 Host 装配分母（4,488）：+115 行 ≈ +2.6%，按取整惯例 Host 装配上修 1 个百分点。口径与 §1102／§1181／§1196–§1212 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1212 整体 74–88% → §1213 整体 74–88% 不变）
+
+| N037 子项 | 上游分母 | §1212 估算 | §1213 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 66–81% | **67–82%**（+1pt） | 应答者 +115 行 ≈ +2.6% |
+| 设置 UI／preset 操作面 | 4,004 | 40–55% | **40–55%**（不变） | UI 卡片不在本刀 |
+
+- 按 16,304 分母：等价覆盖 **12,093–14,263 行 = 74–88%**（不变）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **14,651–17,495 行 = 70–84%**（不变）。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+| 模块 | §1212 | §1213 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
