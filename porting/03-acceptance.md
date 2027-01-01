@@ -14516,3 +14516,52 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
 | 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
+
+## §1210 N037 agentPresets 声明面（list/roster/defaultId/inventory/resolve）落地（2027-01-01）
+
+承接 §1209，本刀按上游 `packages/preset/agent-preset-registry/src/index.ts` 落地 agentPresets 的声明面读取与默认预设三面。
+对齐上游 `packages/preset/agent-preset-registry/src/index.ts` 的 `list`／`remoteExportList`／`compositionInventory`／`resolve`／`defaultId`（＝`selectedDefault` volatile 覆盖 ?? `config.default` 部署默认），在 `AgentPresetComposition` 补上声明面读取与默认预设三面：
+- **`List()`（上游 `list`）**：读每一份声明的预设（身份、描述、`order`、`broken` 诊断），按 `order ?? ∞` 升序、同序按身份（`localeCompare` 的 CurrentCulture 对应物）排序、未声明 order 排最后；`Register` 增 `int? order` 重载（上游 `PresetDefinition.order`）。
+- **`Roster()`（上游 `remoteExportList` 的 `list`）**：list 行逐行标记 `IsDefault`（身份==`DefaultId`）；**`DefaultId` 三面**＝`SelectedDefault`（volatile 覆盖，置空即撤销）?? `Default`（部署默认），两者都缺席为 null。
+- **`CompositionInventory()`（上游 `compositionInventory` 声明面）**：身份 beside 发布元数据与激活诊断，保持登记序（上游清单不排序、不含 order）；本仓无 Loader 行树，组合行（rows）留 §682 边界。
+- **`Resolve(string?)`（上游 `resolve`）**：显式身份或当前默认，返回只含 id 与 `broken` 的行；未知身份抛 `Unknown agent preset: {wanted}`。激活诊断惰性可见（broken 只对已尝试过组合的定义可见）沿 §1209 形态差。
+
+- **判据**：- 在 `Dsh.AgentLoop.Tests` 新增 `AgentPresetRosterTests` 6 test case（T3313–T3318，工程 1055→1061，复用 `PresetSelectFixture`）：
+  - T3313 `OrdersListByDeclaredOrderThenIdentityAndMarksTheRosterDefault`：list 按 order（beta=1、alpha=2）再按身份排序、无 order 的 minimal/standard 按身份殿后；roster 只标记 `Default`＝standard；清单保持登记序；
+  - T3314 `ResolvesTheSavedDefaultOverTheDeploymentDefaultAndDropsARemovedOverride`：`SelectedDefault`＝minimal 盖过部署默认 standard，撤销覆盖后回落部署默认（上游「resolves the saved default over the deployment default, and drops a removed override」）；
+  - T3315 `ResolveReportsActivationDiagnosticsAndRejectsUnknownIdentities`：broken 定义组合失败后 `Resolve`／`List`／`CompositionInventory` 三处都可见 `boom` 诊断，`Resolve("absent")` 抛 `Unknown agent preset: absent`；
+  - T3316 `RosterFollowsTheSavedDefaultOverTheDeploymentDefault`：roster 的 isDefault 随覆盖设置与撤销而切换；
+  - T3317 `InventoryKeepsInsertionOrderAndCarriesDescriptions`：order 与登记序相反时清单不被重排，描述随行；
+  - T3318 `ResolveWithoutAnyDefaultRejectsAndExplicitIdentitiesStillWork`：既无覆盖也无部署默认时 `Resolve(null)` 抛 `no agent preset default is configured`，显式身份不受影响。
+- **变异**：新增加速版 `mut_preset_roster_1210.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests.AgentPresetRosterTests`，仅 RESTORE 跑目标测试 exe 全量 1061 兜底；M1210-A `order ?? ∞` 换 `?? 0`（未声明 order 的行排最前） / M1210-B list 的同序身份并列排序被拆掉（插入序顶替） / M1210-C roster 的 isDefault 标记恒假 / M1210-D `DefaultId` 忽略保存的覆盖只读部署默认 / M1210-E `Resolve` 的未知身份校验被拆掉 / M1210-F list 的 broken 诊断被抹掉 / M1210-G inventory 的 broken 诊断被抹掉 / M1210-H inventory 的 isDefault 标记恒假），8/8 精确判别 `ALL DISCRIMINATING restore_ok=True`（593.0s，RESTORE 1061/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1210.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:08:20.96）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:14.62）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   217，已跳过:     0，总计:   217，持续时间: 5 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 3 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 75 个有汇总工程通过 12060／跳过 14／失败 0（总 12074，较 §1209 同口径定稿通过 12054／跳过 14／失败 0 总 12068 +6 通过/总计，等于本刀新增 6 个 test case）；关键工程 `Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1061, 0, 0, 1061)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.PermissionPresets.Tests` 通过/跳过/失败/总计=(44, 0, 0, 44)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(217, 0, 0, 217)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(53, 0, 0, 53)。
+- **边界**：组合行（rows）与挂载审计仍不在：上游 `compositionInventory` 的 `mountedCompositionRows`／`definitionComposition`（`!!js` disabled 条件的 enabled/conditional 语义）与 `inspectCompositions` 的 `activeCompositionModules`／`leakedServices` 依赖上游 cordis 插件 Loader 行树（本仓 scope 无插件树，§682 范围声明）；entryList YAML 文档面（`readDocument` 的 YAML dump）、`display` 字典、`omitsGeneratedPage` 设置页判据与 TypertRemote `list`／`read`／`select` RPC 投影仍留边界。形态差：`Resolve` 既无显式身份也无任何默认时本仓抛 `no agent preset default is configured`（上游 `wanted=undefined` 落 `agent-preset/not-found`）；broken 诊断惰性可见沿 §1209；上游展示名（`name`）在本仓无独立字段（注册名即身份，`ReadDocument` 的 Name 亦随 id）。差异账 N037 追加 `§1210 复核`，status 维持 `gap`（按 §682 范围声明），不新增差异号，C313 维持 `accepted`。
+
+## §1210 agentPresets 声明面落地后的完成度修订估算（2027-01-01）
+
+在 §1209 修订估算基础上，按 §1210 补齐上游 `packages/preset/agent-preset-registry/src/index.ts` 的 `list`／`remoteExportList`／`compositionInventory` 声明面／`resolve`／`defaultId` 三面与 `Register` 的 order 权重（约 110 行等价），折算覆盖增量约 +110 行等价（取 +110）。口径与 §1102／§1181／§1196–§1209 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1209 整体 73–86% → §1210 整体 73–87%）
+
+| N037 子项 | 上游分母 | §1209 估算 | §1210 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 61–76% | **63–78%**（+约 110 行等价，2,843–3,516 行） | §1210 list/roster/defaultId/inventory/resolve |
+| 设置 UI／preset 操作面 | 4,004 | 40–55% | **40–55%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **11,973–14,143 行 = 73–87%**（§1209 为 11,863–14,033 行 = 73–86%），整体报 **73–87%**。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **14,416–17,260 行 = 69–83%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「Host 设置装配」约 +110 行等价（+2pp 上界）；「其余产品能力」与全项目区间不变。
+
+| 模块 | §1209 | §1210 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |

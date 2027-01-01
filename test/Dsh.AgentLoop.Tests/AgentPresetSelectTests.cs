@@ -150,7 +150,8 @@ internal sealed class PresetSelectFixture : IAsyncDisposable
 /// <summary>
 /// 预设选择（<c>select</c>／<c>recompose</c>）判据。上游对应
 /// <c>packages/preset/agent-preset-registry/tests/registry.spec.ts</c> 的切换六条与
-/// 「换绑保子」一条；组合清单、挂载审计与 YAML 文档面留作边界。
+/// 「换绑保子」一条；声明面清单与默认预设见 <see cref="AgentPresetRosterTests"/>，
+/// Loader 行树、挂载审计与 YAML 文档面留作边界。
 /// </summary>
 public sealed class AgentPresetSelectTests
 {

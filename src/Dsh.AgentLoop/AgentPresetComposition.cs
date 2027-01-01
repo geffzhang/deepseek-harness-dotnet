@@ -11,6 +11,10 @@ using Dsh.Tools;
 /// <summary>
 /// Host 注册的预设定义与其在代理作用域上的绑定（上游 <c>packages/preset/agent-preset-registry</c> 的
 /// <c>AgentPresetRegistry</c>，去掉 TypertRemote 投影、Loader 树审计与 YAML 文档面之后的部分）。
+/// 声明面读取（<see cref="List"/>／<see cref="Roster"/>／<see cref="CompositionInventory"/>／
+/// <see cref="Resolve"/>）与默认预设三面（<see cref="Default"/>／<see cref="SelectedDefault"/>／
+/// <see cref="DefaultId"/>）对齐上游 <c>list</c>／<c>remoteExportList</c>／
+/// <c>compositionInventory</c>／<c>resolve</c>／<c>defaultId</c>。
 /// </summary>
 /// <remarks>
 /// <para>
@@ -40,7 +44,16 @@ public sealed class AgentPresetComposition
     /// <summary>Declared preset metadata read before composing it into an agent scope.</summary>
     public sealed record AgentPresetDocument(string Name, string? Description);
 
-    private sealed record AgentPresetEntry(string? Description, Action<Context> Configure);
+    /// <summary>一行声明的预设元数据（上游 <c>AgentPreset</c>；本仓注册名即身份，无独立展示名）。</summary>
+    public sealed record AgentPresetRow(string Id, string? Description, int? Order, string? Broken);
+
+    /// <summary>选择清单（roster）的一行：声明的预设并在它是默认项时标记（上游 <c>AgentPresetRoster</c>）。</summary>
+    public sealed record AgentPresetRosterRow(string Id, string? Description, int? Order, string? Broken, bool IsDefault);
+
+    /// <summary>组合清单的一行（上游 <c>AgentPresetComposition</c>；本仓无 Loader 行树，组合行留 §682 边界）。</summary>
+    public sealed record AgentPresetInventoryRow(string Id, string? Description, bool IsDefault, string? Broken);
+
+    private sealed record AgentPresetEntry(string? Description, int? Order, Action<Context> Configure);
 
     private readonly NamedEntries<AgentPresetEntry> _definitions = new(name =>
         new InvalidOperationException($"agent preset \"{name}\" is already registered"));
@@ -52,11 +65,36 @@ public sealed class AgentPresetComposition
     private readonly Lock _switchesGate = new();
     private readonly Dictionary<string, Task> _switches = new(StringComparer.Ordinal);
     private readonly Context _host;
+    private string? _default;
+    private string? _selectedDefault;
 
     public AgentPresetComposition(Context host)
     {
         _host = host;
         host.Provide(ServiceName, this);
+    }
+
+    /// <summary>部署默认预设（上游 <c>config.default</c>）；缺席时不把任何预设当默认。</summary>
+    public string? Default
+    {
+        get { lock (_gate) { return _default; } }
+        set { lock (_gate) { _default = value; } }
+    }
+
+    /// <summary>保存的默认覆盖（上游 <c>selectedDefault</c> volatile 设置）；置空即撤销覆盖。</summary>
+    public string? SelectedDefault
+    {
+        get { lock (_gate) { return _selectedDefault; } }
+        set { lock (_gate) { _selectedDefault = value; } }
+    }
+
+    /// <summary>
+    /// 后续会话的默认预设（上游 <c>defaultId</c>）＝保存的覆盖，缺省回落部署默认；
+    /// 两者都缺席时为 <see langword="null"/>。
+    /// </summary>
+    public string? DefaultId
+    {
+        get { lock (_gate) { return _selectedDefault ?? _default; } }
     }
 
     public Action Register(string name, Action<Context> configure, Context owner) =>
@@ -65,7 +103,13 @@ public sealed class AgentPresetComposition
     /// <summary>Registers a preset with its declared human-readable description.</summary>
     /// <returns>撤销注册的委托：删除定义并把活组合标记为 <c>retired</c>——已绑定的代理不受影响，
     /// 最后一个消费者离开时才处置挂载作用域（上游 <c>unregister</c>）。</returns>
-    public Action Register(string name, string? description, Action<Context> configure, Context owner)
+    public Action Register(string name, string? description, Action<Context> configure, Context owner) =>
+        Register(name, description, null, configure, owner);
+
+    /// <summary>Registers a preset with description and roster ordering weight（上游 <c>order</c>）.</summary>
+    /// <returns>撤销注册的委托：删除定义并把活组合标记为 <c>retired</c>——已绑定的代理不受影响，
+    /// 最后一个消费者离开时才处置挂载作用域（上游 <c>unregister</c>）。</returns>
+    public Action Register(string name, string? description, int? order, Action<Context> configure, Context owner)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(configure);
@@ -75,7 +119,7 @@ public sealed class AgentPresetComposition
         {
             lock (_gate)
             {
-                remove = _definitions.Insert(name, new AgentPresetEntry(description, configure));
+                remove = _definitions.Insert(name, new AgentPresetEntry(description, order, configure));
                 // 重新登记替代旧记录：broken 诊断随旧记录一起消失（上游新 record 无 broken）。
                 _broken.Remove(name);
             }
@@ -119,6 +163,88 @@ public sealed class AgentPresetComposition
         }
         document = null;
         return false;
+    }
+
+    /// <summary>
+    /// 读每一份声明的预设（含激活失败的诊断；上游 <c>list</c>）。
+    /// </summary>
+    /// <remarks>
+    /// 行按 <c>order ?? ∞</c> 升序、同序按身份（<c>localeCompare</c> 的 CurrentCulture 对应物）排序；
+    /// 未声明 order 的行排最后。<b>激活诊断是惰性的</b>：本仓激活推迟到第一次组合（形态差记 §1209），
+    /// 所以 broken 只对<b>已经尝试过组合</b>的定义可见——上游 eager 激活在 roster 里立即可见失败。
+    /// </remarks>
+    public IReadOnlyList<AgentPresetRow> List()
+    {
+        lock (_gate)
+        {
+            return _definitions.Entries()
+                .Select(pair => new AgentPresetRow(
+                    pair.Key,
+                    pair.Value.Description,
+                    pair.Value.Order,
+                    _broken.TryGetValue(pair.Key, out var broken) ? broken : null))
+                .OrderBy(row => row.Order ?? int.MaxValue)
+                .ThenBy(row => row.Id, Comparer<string>.Create((a, b) => string.Compare(a, b, StringComparison.CurrentCulture)))
+                .ToArray();
+        }
+    }
+
+    /// <summary>读选择清单（上游 <c>remoteExportList</c> 的 <c>list</c>）：每一行在它是默认项时标记。</summary>
+    public IReadOnlyList<AgentPresetRosterRow> Roster()
+    {
+        var defaultId = DefaultId;
+        return List()
+            .Select(row => new AgentPresetRosterRow(
+                row.Id,
+                row.Description,
+                row.Order,
+                row.Broken,
+                string.Equals(row.Id, defaultId, StringComparison.Ordinal)))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// 读组合清单（上游 <c>compositionInventory</c> 的声明面）：身份 beside 发布的元数据与激活诊断，
+    /// 保持登记序（上游清单不排序，也不含 order）。本仓没有 Loader 行树，组合行（rows）留 §682 边界。
+    /// </summary>
+    public IReadOnlyList<AgentPresetInventoryRow> CompositionInventory()
+    {
+        lock (_gate)
+        {
+            var defaultId = _selectedDefault ?? _default;
+            return _definitions.Entries()
+                .Select(pair => new AgentPresetInventoryRow(
+                    pair.Key,
+                    pair.Value.Description,
+                    string.Equals(pair.Key, defaultId, StringComparison.Ordinal),
+                    _broken.TryGetValue(pair.Key, out var broken) ? broken : null))
+                .ToArray();
+        }
+    }
+
+    /// <summary>
+    /// 不启动代理就解析一个预设身份（上游 <c>resolve</c>）：显式身份或当前默认，
+    /// 返回身位与激活诊断（只含 id 与 broken，不含展示元数据）。
+    /// </summary>
+    /// <exception cref="InvalidOperationException">身份未知；或既无显式身份也没有配置任何默认。</exception>
+    public AgentPresetRow Resolve(string? id)
+    {
+        lock (_gate)
+        {
+            var wanted = id ?? _selectedDefault ?? _default;
+            if (wanted is null)
+            {
+                throw new InvalidOperationException("no agent preset default is configured");
+            }
+
+            if (!_definitions.TryGet(wanted, out _))
+            {
+                throw new InvalidOperationException($"Unknown agent preset: {wanted}");
+            }
+
+            _broken.TryGetValue(wanted, out var broken);
+            return new AgentPresetRow(wanted, null, null, broken);
+        }
     }
 
     /// <summary>
