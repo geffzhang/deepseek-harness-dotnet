@@ -7,8 +7,9 @@
     它是"面向用户的预设"这一层：在相互独立的 sandbox-mode 与 approval-policy 两个旋钮之上包一张
     预设表。切换先记 `permission/preset` 耐久用户意图，再把**变了**的旋钮经各自的规范 setter 写下去；
     执行、提示叙述与重放仍读各自的旋钮折叠。读侧暴露进程级 catalog ＋ 只含当前值的 `permissions`
-    会话投影，写侧的方法供宿主命令面调用（上游的 `/permission` 命令注册留作后续刀：本仓命令注册表
-    不是 ctx 服务，见 §1207 边界）。
+    会话投影，写侧的方法供宿主命令面调用（§1208 落了上游在构造函数里 `ctx.inject(['commands'], …)`
+    的 `/permission` 命令注册：`PermissionPresetCommand.Register`；本仓命令注册表不是 ctx 服务，
+    于是和 `/compact`、`/goal` 一样由宿主显式调用注册函数——宿主装配与设置页生成仍留边界）。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.PermissionPresets</RootNamespace>
@@ -21,6 +22,7 @@
     <ProjectReference Include="..\Dsh.AgentLoop\Dsh.AgentLoop.csproj" />
     <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
     <ProjectReference Include="..\Dsh.Approval\Dsh.Approval.csproj" />
+    <ProjectReference Include="..\Dsh.Commands\Dsh.Commands.csproj" />
     <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
     <ProjectReference Include="..\Dsh.Infra\Dsh.Infra.csproj" />
     <ProjectReference Include="..\Dsh.Sandbox.Policy\Dsh.Sandbox.Policy.csproj" />

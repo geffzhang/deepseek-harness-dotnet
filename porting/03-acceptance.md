@@ -14421,3 +14421,48 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.3–11.1% | **8.5–11.3%**（+0.2pp） |
 | 全项目（分母 594,648） | 14.5–16.7%（中值 15.6%） | **14.6–16.8%（中值 15.7%）** |
+
+## §1208 N037 /permission 命令注册落地（2027-01-01）
+
+承接 §1207，本刀按上游 `packages/interaction/permission-presets/src/index.ts` 落地面向用户的 `/permission` 命令注册与处理器。
+按上游 `packages/interaction/permission-presets/src/index.ts` 构造函数里 `ctx.inject(['commands'], …)` 的 `/permission` 命令注册落地面向用户的命令入口：新增 `PermissionPresetCommand`（`Name = "permission"`、`Description = "Switch the permission preset (sandbox mode + approval policy)"`、`InputHint = "<preset>"`、`Register(CommandRegistry, Context, PermissionPresetService, AgentRegistry)`；处理器按上游逐字：`RawInput.Trim()` 为空 → `current preset {Current(session)} (available: {Names})` 成功；名字不在 `Names`（已配置项＋活的 `auto`）→ `unknown preset "{name}" (available: {Names})` 错误且不写任何非命令日志；否则按 `AgentRegistry.Get(session.Id)` 解析活代理（找不到抛 `no live agent for session "{id}"; the /permission command must be invoked for a live agent's session`），经 `Set(session, name, agent)` 切换并返回 `preset {name}`；`RecordInput: true`）。`PermissionPresetService` 新增 `Set(Session, string, IAgent)` 重载：与单参重载只差审批旋钮的 setter，经 `ApprovalService.SetPolicy(agent, policy)` 应用——策略真的变了才追加 `approval/policy` 并向代理 `Inject` 一条 `The approval policy changed from "ask" to "never" (changed by the user).`（预设只动沙箱或有效策略未变时无通知）。`Dsh.PermissionPresets.csproj` 增 `Dsh.Commands` 引用（依赖方向 Commands → Session/Scope/Cordis，无环）。
+
+- **判据**：- 在 `Dsh.PermissionPresets.Tests` 新增 `PermissionPresetCommandTests` 6 test case（T3300–T3305，工程 38→44）：
+  - T3300 `ListsAndSwitchesAContributedCurrentSessionPreset`：注册活的 Auto 后裸调用报 `current preset workspace-write (available: workspace-write, danger-full-access, auto)`，`/permission auto` 返回 `preset auto`、`Current` 变为 `auto`、Auto 准入闸被调用 1 次；
+  - T3301 `SwitchesThroughPermissionSetAndLogsTheLifecyclePair`：`/permission danger-full-access` 返回 `preset danger-full-access`、`Current` 变为 `danger-full-access`、代理收到整句 `The approval policy changed from "ask" to "never" (changed by the user).`、`command/run` 载荷为 `{name: "permission", args: " danger-full-access"}`；
+  - T3302 `ReportsTheCurrentPresetAndTheTableOnBareInvocation`：裸调用报 `current preset workspace-write (available: workspace-write, danger-full-access)`，`permission/preset` 仍为 1 条；
+  - T3303 `RejectsAnUnknownPresetWithoutTouchingTheLog`：`/permission yolo` 返回错误 `unknown preset "yolo" (available: workspace-write, danger-full-access)`，去掉 `command/run`／`command/done` 后的日志事件（类型＋序号）与调用前完全一致；
+  - T3304 `SwitchNeedsALiveAgentWhileReportAndRejectDoNot`（形态差判据）：无活代理的存储会话上裸调用与未知拒绝照常返回，合法切换抛 `no live agent for session "permission-no-live-agent"; the /permission command must be invoked for a live agent's session`；
+  - T3305 `RegistersOneGlobalCommandWithItsDeclaredMetadataAndDisposesIt`：注册项的 `Name`／`Description`／`RecordInput == true`／`AcceptsAttachments == false`，句柄 `Dispose()` 后 `Find` 返回 `null`。
+- **变异**：新增加速版 `mut_permission_command_1208.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.PermissionPresets.Tests.PermissionPresetCommandTests`，仅 RESTORE 跑目标测试 exe 全量 44 兜底；M1208-A `Set(session, name, agent)` 仍走会话级静态 setter（不发注入通知） / M1208-B 命令不再前置拒绝未知预设（直接落进 `Set`→`Resolve` 抛错） / M1208-C 命令参数不 `Trim`（带前导空白的预设名认不出来） / M1208-D 未知预设错误文案自报家门（`unknown permission preset`） / M1208-E 可选表改用 `Catalog().DefaultOptions`（漏掉活的 Auto） / M1208-F 切换路径不再校验活代理（`agents.Get(...)!`） / M1208-G 注册说明被改短 / M1208-H 命令声明 `RecordInput: false`），8/8 精确判别 `ALL DISCRIMINATING restore_ok=True`（389.4s，RESTORE 44/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1208.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:03:05.81）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:20.10）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   217，已跳过:     0，总计:   217，持续时间: 6 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    53，已跳过:     0，总计:    53，持续时间: 3 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 75 个有汇总工程通过 12047／跳过 14／失败 0（总 12061，较 §1207 同口径定稿通过 12041／跳过 14／失败 0 总 12055 +6 通过/总计，等于本刀新增 6 个 test case；并行轮 `Dsh.Desktop.Host.Tests` 1 条 `InlinedZoneAliasesResolveThroughRealRpc` 报 `sessionQuery.observationReader` 重复注册属并发抖动，同门禁专用轮 217/217 与单跑复验 217/217 全绿，按单跑替换 TSV 定稿）；关键工程 `Dsh.PermissionPresets.Tests` 通过/跳过/失败/总计=(44, 0, 0, 44)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1048, 0, 0, 1048)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(217, 0, 0, 217)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(53, 0, 0, 53)。
+- **边界**：宿主装配仍留边界：本仓 `CommandRegistry` 不是 ctx 服务（由宿主 new 出来再传进来），`DesktopHost` 当前未实例化命令注册表——`/compact`、`/goal` 与 `/permission` 三者的注册函数均无宿主调用点，属跨系统的宿主装配缺口（§682 范围声明），不在本刀；上游 `ctx.inject(['commands'], …)` 的装载语义改由静态 `Register` 显式调用。`CommandDefinition` 无 `definitionId`（上游 `@deepseek-ai/dsh-permission-presets`）与 `input: { hint }` 格（`InputHint` 仅常量）、无 `TypertRemoteService` 投影与 `commands/change` 广播（沿用 §608/§1207 既有差异）。`CommandInvocation` 只带 `Session`，切换路径按 `AgentRegistry.Get(session.Id)` 解析活代理（上游直接带 `agent`），无活代理且是合法切换时抛 `InvalidOperationException`（注册表写 error `command/done` 后原样重抛）；裸调用与未知拒绝不解析代理。设置页 `omitsGeneratedPage` 一条仍留边界（本仓没有上游的生成式设置页）。差异账 N037 追加 `§1208 复核`，status 维持 `gap`（按 §682 范围声明），不新增差异号，C313 维持 `accepted`。
+
+## §1208 /permission 命令注册落地后的完成度修订估算（2027-01-01）
+
+在 §1207 修订估算基础上，按 §1208 补齐上游 `packages/interaction/permission-presets/src/index.ts` 中 `/permission` 命令注册与处理器（约 25 行等价）及本仓 `Set(Session, string, IAgent)` 重载（约 5 行等价），折算覆盖增量约 +30 行等价（取 +30）。口径与 §1102／§1181／§1196–§1207 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1207 整体 71–85% → §1208 整体 72–85%）
+
+| N037 子项 | 上游分母 | §1207 估算 | §1208 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 58–73% | **58–73%**（不变） | 无新增 |
+| 设置 UI／preset 操作面 | 4,004 | 39–54% | **40–55%**（+约 30 行等价，1,611–2,212 行） | §1208 `/permission` 命令注册与代理审批 setter 重载 |
+
+- 按 16,304 分母：等价覆盖 **11,733–13,903 行 = 72–85%**（§1207 为 11,703–13,873 行 = 71–85%），整体报 **72–85%**。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **14,176–17,020 行 = 68–82%**。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+落在「设置 UI／preset 操作面」约 +30 行等价（+1pp）；「其余产品能力」与全项目区间不变。
+
+| 模块 | §1207 | §1208 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |

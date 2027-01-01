@@ -7,8 +7,9 @@
 
     为什么单独开一个工程：`permissionPresets` 服务把四个独立契约（会话存储、会话投影、
     沙箱策略、审批策略）装在一起，还要在装载时与新建会话时各做一次写日志的副作用。
-    判据覆盖服务本体与 `permissions` 投影单元；上游 `/permission` 命令的五条与设置页一条
-    不在本刀范围（本仓命令注册表不是 ctx 服务，见 §1207 边界）。
+    判据覆盖服务本体、`permissions` 投影单元与 §1208 的 `/permission` 命令（含一条
+    无活代理的形态差判据）；上游设置页一条（`omitsGeneratedPage`）不在范围（本仓没有
+    上游的生成式设置页，见 §1207 边界）。
   -->
   <PropertyGroup>
     <RootNamespace>Dsh.PermissionPresets.Tests</RootNamespace>

@@ -246,6 +246,24 @@ public sealed class PermissionPresetService : IPermissionPresetCurrent
         Apply(session, name, policy => ApprovalService.SetApprovalPolicy(session, policy));
     }
 
+    /// <summary>
+    /// 同 <see cref="Set(Session, string)"/>，但把审批旋钮的变化经活代理的策略 setter 应用
+    /// （上游 `/permission` 命令的 <c>apply(agent.session, name, policy =&gt; approval.setPolicy(agent, policy))</c>）。
+    /// </summary>
+    /// <param name="session">切换归属的会话。</param>
+    /// <param name="name">要切换到的预设；未知名字抛。</param>
+    /// <param name="agent">审批策略变化要排给它的活代理。</param>
+    /// <remarks>
+    /// <b>与单参数重载只差审批旋钮的那一位 setter。</b> 经 <see cref="ApprovalService.SetPolicy(IAgent, ApprovalPolicy)"/>
+    /// 写时，策略真的变了才会追加 <c>approval/policy</c> 并给代理排一条「策略已变更（用户操作）」的注入通知；
+    /// 预设只动了沙箱或有效策略没变时，通知不会发——与上游 <c>setPolicy</c> 的"先比再写"一致。
+    /// </remarks>
+    public void Set(Session session, string name, IAgent agent)
+    {
+        ArgumentNullException.ThrowIfNull(agent);
+        Apply(session, name, policy => _approval.SetPolicy(agent, policy));
+    }
+
     /// <inheritdoc />
     string? IPermissionPresetCurrent.Current(Session session) => Current(session);
 
