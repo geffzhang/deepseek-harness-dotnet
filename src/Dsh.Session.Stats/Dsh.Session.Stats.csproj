@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    会话统计投影单元（上游 `packages/session/session-stats`，`src/index.ts` 29 行、
+    `src/types.ts` 46 行、`src/projection.ts` 212 行；判据 `tests/projection.spec.ts` 362 行 / 16 个 `it`）。
+
+    **为什么它是独立工程。** 上游它是一个真包 `@deepseek-ai/dsh-session-stats`：
+    插件只做两件事——把 `sessionStats` 单元注册进 `sessionProjections`，然后由接缝负责投递。
+    它依赖 `session-projection`（注册表与 `ProjectionUnit`）、`dsh-llm`（首 token 判据与
+    `TokenUsage`）与 `dsh-session`（事件词表）；`Dsh.Session.Projection` 是内核，不应反过来
+    依赖 `Dsh.Ai` 的流记录谓词，所以这一片住在下游工程里（`Dsh.WorkingDirectory` 的
+    `workingDirectory` 单元是同款先例）。
+
+    **本刀只落包本体**：状态/视图 schema、纯折叠单元、cordis 插件（`inject: ['sessionProjections']`，
+    注册挂在插件自己的 fiber 上，卸载即丢键——HMR 安全）。客户端消费（桌面统计胶囊／
+    用量面板／`stat-dialog`）与桌面事件流携带 timing/usage 不在本刀。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.Stats</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Session.Stats.Tests" />
+  </ItemGroup>
+
+</Project>

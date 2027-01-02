@@ -66,6 +66,8 @@
     <ProjectReference Include="..\..\src\Dsh.Session.Persistence.Jsonl\Dsh.Session.Persistence.Jsonl.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Persistence\Dsh.Session.Persistence.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
+    <!-- §1220：session-stats 投影单元工程也要被护栏看得见（新工程必须显式登记）。 -->
+    <ProjectReference Include="..\..\src\Dsh.Session.Stats\Dsh.Session.Stats.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
     <ProjectReference Include="..\..\src\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Tools\Dsh.Tools.csproj" />
