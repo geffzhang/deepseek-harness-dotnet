@@ -3,6 +3,7 @@ namespace Dsh.Desktop;
 using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -28,6 +29,12 @@ public sealed partial class MainWindow : Window
     private readonly IDesktopSubagentSettings? _settings;
     private readonly IDesktopSubagentSettingsCard? _settingsCard;
     private bool _refreshingSettings;
+    // §1214 审批接管：显式传进来的接缝优先（判据用它塞假接缝），否则跟着当前项目走。
+    private readonly IDesktopApprovalAnswers? _answersOverride;
+    private IDesktopApprovalAnswers? _answers;
+    private string? _pendingApprovalTicket;
+    private bool _approvalAnswered;
+    private bool _composerVisible;
     private DesktopWorkspace? _workspace;
     private DesktopSession? _current;
     private bool _switching;
@@ -82,7 +89,8 @@ public sealed partial class MainWindow : Window
         IDesktopClipboard? clipboard = null,
         ICodeHighlightTokenizer? tokenizer = null,
         IDesktopSubagentSettings? settings = null,
-        IDesktopSubagentSettingsCard? settingsCard = null)
+        IDesktopSubagentSettingsCard? settingsCard = null,
+        IDesktopApprovalAnswers? answers = null)
     {
         ArgumentNullException.ThrowIfNull(status);
         _session = session;
@@ -91,6 +99,8 @@ public sealed partial class MainWindow : Window
         _current = _workspace?.Current ?? session;
         _settings = settings ?? settingsCard ?? projects?.Settings;
         _settingsCard = settingsCard ?? settings as IDesktopSubagentSettingsCard ?? projects?.Settings;
+        _answersOverride = answers;
+        _answers = answers ?? projects?.Answers;
 
         InitializeComponent();
         _clipboard = clipboard ?? new AvaloniaDesktopClipboard(this);
@@ -120,6 +130,11 @@ public sealed partial class MainWindow : Window
         SettingsRetryCatalogButton.Click += OnRetryCatalog;
         SettingsSaveCardButton.Click += OnSaveCard;
         SettingsDiscardCardButton.Click += OnDiscardCard;
+        // §1214 审批接管：按钮给出答案，键盘快捷键与上游 fixed shortcuts 同型
+        // （approval.allow＝Enter，approval.reject＝Esc）。
+        ApprovalAllowButton.Click += OnApprovalAllow;
+        ApprovalRejectButton.Click += OnApprovalReject;
+        KeyDown += OnApprovalKey;
         var limitsVisible = _settingsCard is not null;
         SettingsMaxDepthInput.IsVisible = limitsVisible;
         SettingsMaxActiveInput.IsVisible = limitsVisible;
@@ -430,6 +445,8 @@ public sealed partial class MainWindow : Window
         //    那会让"项目 A 的 session-1"和"项目 B 的 session-1"两个同名身份同时出现在界面上。
         _workspace = project.Workspace;
         _current = _workspace.Current;
+        // 审批答案接缝跟着当前项目走：每个项目有自己的核心上下文与自己的应答者。
+        _answers = _answersOverride ?? _projects?.Answers;
         _switching = true;
         try
         {
@@ -514,6 +531,8 @@ public sealed partial class MainWindow : Window
         _streamSessions.Clear();
         _visualRows.Clear();
         Timeline.Children.Clear();
+        // 换会话就是换一批待决：旧会话的接管卡片不留残影，重放历史会把还活着的待决再摆出来。
+        HideApprovalTakeover();
 
         if (_current is null) return;
         _sessionSubscription = _current.Subscribe(
@@ -527,7 +546,11 @@ public sealed partial class MainWindow : Window
     {
         void Apply()
         {
-            if (generation == _bindingGeneration) ApplyMutations(_timeline.Apply(envelope));
+            if (generation == _bindingGeneration)
+            {
+                ObserveApproval(envelope.Event);
+                ApplyMutations(_timeline.Apply(envelope));
+            }
         }
 
         if (Dispatcher.UIThread.CheckAccess()) Apply();
@@ -545,6 +568,81 @@ public sealed partial class MainWindow : Window
 
         if (Dispatcher.UIThread.CheckAccess()) Apply();
         else Dispatcher.UIThread.Post(Apply);
+    }
+
+    /// <summary>把一支事件交给审批接管：待决把输入区换成可答的卡片，结论把卡片收回去。</summary>
+    /// <remarks>
+    /// <b>接管的前提是接缝在场且票据真的在册。</b> 没装应答者（老装配）时审批行仍走时间线里
+    /// 的普通一行；重放历史里早已结算的待决（票据已不在册）也不会摆出一张答不了的卡。
+    /// </remarks>
+    private void ObserveApproval(DesktopTurnEvent evt)
+    {
+        switch (evt)
+        {
+            case DesktopTurnEvent.ApprovalPending pending:
+                ShowApprovalTakeover(pending);
+                break;
+            case DesktopTurnEvent.ApprovalResolved:
+                HideApprovalTakeover();
+                break;
+        }
+    }
+
+    /// <summary>把输入区换成一张待决卡片（上游 ui-approval 的 composer takeover）。</summary>
+    private void ShowApprovalTakeover(DesktopTurnEvent.ApprovalPending pending)
+    {
+        var ticket = _answers?.Pending.FirstOrDefault(item => item.ToolName == pending.ToolName);
+        if (ticket is null) return;
+        _pendingApprovalTicket = ticket.Id;
+        _approvalAnswered = false;
+        ApprovalAllowButton.IsEnabled = true;
+        ApprovalRejectButton.IsEnabled = true;
+        // 上游 ApprovalFlow：headline 用理由，没有理由时才是 escalation 文案（zh 词典逐字）。
+        ApprovalReason.Text = string.IsNullOrEmpty(pending.Reason)
+            ? $"工具 {pending.ToolName} 请求越权执行"
+            : pending.Reason;
+        ApprovalPanel.IsVisible = true;
+        Input.IsVisible = false;
+        SendButton.IsVisible = false;
+    }
+
+    /// <summary>把卡片收回去、输入区按启动口径复原（启动失败或没有会话时输入区仍该藏着）。</summary>
+    private void HideApprovalTakeover()
+    {
+        _pendingApprovalTicket = null;
+        _approvalAnswered = false;
+        ApprovalPanel.IsVisible = false;
+        ApprovalAllowButton.IsEnabled = true;
+        ApprovalRejectButton.IsEnabled = true;
+        Input.IsVisible = _composerVisible;
+        SendButton.IsVisible = _composerVisible;
+    }
+
+    private void OnApprovalAllow(object? sender, RoutedEventArgs args) => AnswerApprovalTicket(true);
+
+    private void OnApprovalReject(object? sender, RoutedEventArgs args) => AnswerApprovalTicket(false);
+
+    /// <summary>把人对回票据：成功后卡片进入"已应答"态（上游 aria-busy），等结论事件收卡。</summary>
+    private void AnswerApprovalTicket(bool approved)
+    {
+        if (_approvalAnswered || _pendingApprovalTicket is not { } id) return;
+        if (_answers?.Answer(id, approved) is not true) return;
+        _approvalAnswered = true;
+        ApprovalAllowButton.IsEnabled = false;
+        ApprovalRejectButton.IsEnabled = false;
+    }
+
+    /// <summary>
+    /// 键盘快捷键：Enter＝允许一次，Esc＝拒绝（上游 fixed shortcuts
+    /// <c>approval.allow</c>／<c>approval.reject</c> 的键位；不带修饰键、被路由事件处理过的不再接）。
+    /// </summary>
+    private void OnApprovalKey(object? sender, KeyEventArgs args)
+    {
+        if (!ApprovalPanel.IsVisible || args.Handled) return;
+        if (args.Key is not (Key.Enter or Key.Escape)) return;
+        if (args.KeyModifiers != KeyModifiers.None) return;
+        args.Handled = true;
+        AnswerApprovalTicket(args.Key == Key.Enter);
     }
 
     /// <summary>把一份启动状态渲染到界面上。</summary>
@@ -572,6 +670,7 @@ public sealed partial class MainWindow : Window
         // 启动失败时连输入框一起藏：一个显示着错误却还能发消息的界面，
         // 只会让用户对着一个永远不会回应的按钮反复点。
         var canSend = !status.HasError && _current is not null;
+        _composerVisible = canSend;
         Input.IsVisible = canSend;
         SendButton.IsVisible = canSend;
         Timeline.IsVisible = !status.HasError;
@@ -592,7 +691,11 @@ public sealed partial class MainWindow : Window
         _visualRows.Clear();
         Timeline.Children.Clear();
 
-        foreach (var evt in events) ApplyMutations(_timeline.Apply(evt));
+        foreach (var evt in events)
+        {
+            ObserveApproval(evt);
+            ApplyMutations(_timeline.Apply(evt));
+        }
     }
 
     /// <summary>把投影器给出的增量落到视图：Append 加行，UpdateText 只改同一时间线行。</summary>

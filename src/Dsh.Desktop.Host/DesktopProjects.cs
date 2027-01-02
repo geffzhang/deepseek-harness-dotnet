@@ -52,6 +52,7 @@ public sealed class DesktopProjects
     private readonly object _gate = new();
     private readonly Dictionary<string, DesktopProject> _projects = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DesktopSubagentSettingsController> _settings = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IDesktopApprovalAnswers?> _answers = new(StringComparer.Ordinal);
     private readonly List<string> _order = [];
     // 含墓碑：id 计数不能回收，否则删除 project-2 再新建会继承它的旧文件。
     private readonly List<string> _all = [];
@@ -206,6 +207,33 @@ public sealed class DesktopProjects
                     _settings[current.Id] = controller;
                 }
                 return controller;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 面向当前项目上下文的审批答案接缝（§1214）：视图层按它把"允许/拒绝"对回待决票据。
+    /// </summary>
+    /// <remarks>
+    /// <b>接缝跟着当前项目走。</b> 每个项目有自己的核心上下文与自己的应答者；
+    /// 没装应答者（老装配）时返回 <see langword="null"/>——视图此时不接管输入区，
+    /// 审批行仍走时间线里的普通一行。
+    /// </remarks>
+    public IDesktopApprovalAnswers? Answers
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var current = _projects[_currentId];
+                if (!_answers.TryGetValue(current.Id, out var answers))
+                {
+                    answers = current.Boot.Context.Get<DesktopApprovalAnswerer>(
+                        DesktopApprovalAnswerer.ServiceName);
+                    _answers[current.Id] = answers;
+                }
+
+                return answers;
             }
         }
     }

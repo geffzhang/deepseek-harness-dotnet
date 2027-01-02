@@ -6,6 +6,22 @@ using Dsh.Infra;
 using Dsh.Session;
 
 /// <summary>
+/// 审批答案接缝（§1214）：视图层不认识 <c>Context</c>，只按这一个面把人对回待决票据。
+/// </summary>
+/// <remarks>
+/// <b>接缝刻意只有两个成员。</b> 视图要的是"现在有哪些待决"与"给出答案"两件事——
+/// 票据的登记、信号竞速、结算扇出都是宿主侧的事，不进接缝（`C399` 的"UI 只认识值"同一条纪律）。
+/// </remarks>
+public interface IDesktopApprovalAnswers
+{
+    /// <summary>此刻还没结算的票据（快照）。</summary>
+    IReadOnlyList<DesktopApprovalAnswerer.PendingApproval> Pending { get; }
+
+    /// <summary>给出一条票据的答案；票据不存在或已结算时返回 <see langword="false"/>。</summary>
+    bool Answer(string id, bool approved);
+}
+
+/// <summary>
 /// 桌面宿主的审批应答者（§1213）：把 <c>approval/request</c> 的提问转成待决票据，
 /// 等桌面 UI（或判据）经 <see cref="Answer"/> 给出答案。
 /// </summary>
@@ -23,7 +39,7 @@ using Dsh.Session;
 /// 第二次应答与未知票据都返回 <see langword="false"/>——答案只能给一次。
 /// </para>
 /// </remarks>
-public sealed class DesktopApprovalAnswerer : IDisposable
+public sealed class DesktopApprovalAnswerer : IDisposable, IDesktopApprovalAnswers
 {
     /// <summary>应答者的服务名（视图层按它取答案接缝）。</summary>
     public const string ServiceName = "desktopApprovalAnswerer";

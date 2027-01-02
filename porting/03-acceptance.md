@@ -14699,3 +14699,49 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
 | 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
+
+## §1214 N037 桌面 Avalonia UI 审批接管卡片（消费 Pending/Answer 接缝）（2027-01-01）
+
+承接 §1213（宿主侧应答者），本刀把接缝接到桌面视图上。
+把 §1213 的宿主侧应答接缝接到桌面上（上游对应 `packages/client/ui-approval` 的 composer 接管）：
+- **接缝面 `IDesktopApprovalAnswers`**（`Dsh.Desktop.Host`）：视图层不认识 `Context`，只按 `Pending`（待决票据快照）＋`Answer(id, approved)` 两个成员把人对回票据——`DesktopApprovalAnswerer` 直接实现；`DesktopProjects.Answers` 按当前项目从各自 boot 取接缝（没装应答者的老装配返回 null）。
+- **composer 接管卡片**（`MainWindow.axaml` 的 `ApprovalPanel`）：`ApprovalPending` 到达且票据在册时输入区让位——waiting 条（`等待审批`）、正文（有理由放理由，无理由放 escalation 文案 `工具 {toolName} 请求越权执行`，长文 MaxHeight 封顶滚动）、动作行（拒绝／允许一次）；文案逐字抄上游 zh 词典（`ui-approval/src/client/locales.ts`）。
+- **答案通道**：按钮点击与键盘快捷键（`Enter`＝允许一次、`Esc`＝拒绝，与上游 fixed shortcuts `approval.allow`／`approval.reject` 同键位）都走 `AnswerApprovalTicket`——成功后卡片进入"已应答"态（按钮禁用，上游 aria-busy 同型），等 `ApprovalResolved` 事件把卡片收回去、输入区按启动口径复原。
+- **两条防呆**：票据不在册（重放历史里早已结算/撤回的待决）不摆一张答不了的卡；接缝拒答（票据刚被取消）不进已应答态，卡片由结论事件收走。切会话/项目时接管卡片不留残影，接缝跟着当前项目走。
+
+- **判据**：- 在 `Dsh.Desktop.Tests` 新增 `MainWindowApprovalTakeoverTests` 5 test case（T3328–T3332，工程 53→58；Avalonia headless，接缝用假实现、事件经 `RenderEvents` 喂——"提问怎么来、答案怎么结算"已由 T3325–T3327 判过）：
+  - T3328 `ThePendingApprovalTakesOverTheComposerWithReasonAndBothActions`：卡片可见、理由逐字、`等待审批` 条、`允许一次`／`拒绝` 两键、输入区让位；
+  - T3329 `TheEscalationHeadlineTakesOverWhenTheReasonIsMissing`：无理由提问的 escalation 文案 `工具 write 请求越权执行` 逐字；
+  - T3330 `AllowingOnceAnswersTheTicketAndTheResolvedCardReinstatesTheComposer`：答案按票据身份对回、按钮进已应答态、结论卡把卡片收走且输入区复原；
+  - T3331 `TheRejectButtonAndTheApprovalShortcutsAnswerThroughTheSeam`：拒绝按钮与键盘快捷键（Enter／Esc）都经接缝答题；
+  - T3332 `ApprovalEventsLeaveTheComposerAloneWithoutALiveTicket`：无接缝／票据不在册／接缝拒答三支都不接管或不动已应答态。
+- **变异**：新增加速版 `mut_approval_takeover_1214.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.Desktop.Tests.MainWindowApprovalTakeoverTests`，仅 RESTORE 跑目标测试 exe 全量 58 兜底；M1214-A 票据查找被拆掉接管永远不亮 / M1214-B escalation 文案不逐字 / M1214-C 理由文案被换掉 / M1214-D 允许按钮映射成拒绝 / M1214-E 已应答态失效按钮答完仍可点 / M1214-F 结论卡不收卡片 / M1214-G 键盘快捷键失灵 / M1214-H 待决不藏输入区），8/8 精确判别 `ALL DISCRIMINATING restore_ok=True`（672.6s，RESTORE 58/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1214.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 01:06:30.53）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:23.86）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   223，已跳过:     0，总计:   223，持续时间: 8 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    11，已跳过:     0，总计:    11，持续时间: 2 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 75 个有汇总工程通过 12074／跳过 14／失败 0（总 12088，较 §1213 同口径定稿通过 12069／跳过 14／失败 0 总 12083 +5 通过/总计，等于本刀新增 5 个 test case）；关键工程 `Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1064, 0, 0, 1064)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.Acp.Tests` 通过/跳过/失败/总计=(706, 0, 0, 706)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(223, 0, 0, 223)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(58, 0, 0, 58)。
+- **边界**：本刀只接管视图层：上游 `ui-approval` 的 detail slot（工具自有 detail 渲染）与多张待决排队（slot 选择器）不在本仓形态，本地一次只显示一张待决卡；上游 e2e 的浏览器几何断言（长命令封顶与视口、passive websocket 拒答通道）不在本刀。差异账 N037 追加 `§1214 复核`，status 维持 `gap`（按 §682 范围声明），不新增差异号，C313 维持 `accepted`。
+
+## §1214 桌面审批接管卡片落地后的完成度修订估算（2027-01-01）
+
+本刀新增接缝＋接管卡片约 150 行（宿主接缝面与 `DesktopProjects.Answers` 约 60 行、`MainWindow` 接管逻辑约 90 行、XAML 卡片约 30 行）＋判据 5 条，归入设置 UI 分母（4,004）：+150 行 ≈ +3.7%，按取整惯例上修 1 个百分点。口径与 §1102／§1181／§1196–§1213 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1213 整体 74–88% → §1214 整体 74–88% 不变）
+
+| N037 子项 | 上游分母 | §1213 估算 | §1214 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **70–85%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 67–82% | **67–82%**（不变） | 接缝面归 UI 侧 |
+| 设置 UI／preset 操作面 | 4,004 | 40–55% | **41–56%**（+1pt） | 接管卡片 +150 行 ≈ +3.7% |
+
+- 按 16,304 分母：等价覆盖 **12,093–14,263 行 = 74–88%**（+150 行不足 1%，区间不变）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **14,801–17,645 行 = 71–85%**（+1pt 取整）。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+| 模块 | §1213 | §1214 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（+150 行不足一跳），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
