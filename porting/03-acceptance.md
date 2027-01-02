@@ -14798,3 +14798,50 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
 | 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
+
+## §1216 N037 多张待决排队与工具 detail slot（§1214 留边界）（2027-01-02）
+
+承接 §1214 边界留的两块（上游 `ui-approval` 的 detail slot 与多张待决排队），本刀补上视图与宿主两侧。
+补上 §1214 留的边界两块（上游对应 `packages/client/ui-session` 的待决排队与 `conversation.approval.detail` 子槽）：
+- **待决票据身份进事件**（`DesktopTurnEvent`）：`ApprovalPending(Id, ToolName, Reason, CallId)` 与 `ApprovalResolved(Id, ToolName, Outcome)`——`Id` 是视图把答案与结论对回某一张卡的路由键（上游 slot 选择器的 owner 键），`CallId` 是工具明细的关联键；没有应答缝的桥接行 `Id` 为空串（时间线普通一行，不接管输入区）。
+- **宿主侧捕获关联键**（`DesktopApprovalAnswerer`／`DesktopApprovalBridge`）：应答者登记票据时连同 `Reason` 与 `ToolCallId`（缺席/空 id 归一成 null）一起入册，`Pending` 快照返回四元组且保持登记序；发卡事件带票据身份与关联键，结算/卸载收束也带同一身份。桥接行只发空身份事件。
+- **多张待决排队**（`MainWindow`）：`_liveTickets` 按登记序在册，胜者＝最后一支（上游 `PendingInteractionDomain` 按 precedence 取胜者、同优先级后注册者胜 `>=` 覆盖的等价物）；在册校验仍按票据身份（历史待决/桥接行不接管）。胜者结算 ⇒ 亮下一张并复位应答态（上游 key 重挂轴），队列空了才收卡复原输入区；非胜者结算 ⇒ 卡片与已应答态都不动（上游快照重算仍选中原胜者）。
+- **工具 detail slot**（`IDesktopApprovalDetails` 新接缝，`ServiceName="desktopApprovalDetails"`，`string? DetailFor(string callId)`；`DesktopProjects.Details` 按当前项目缓存取）：`MainWindow` 构造器末位加 `details` 参数（显式优先、否则跟当前项目、切换项目重取），`ApprovalPanel` 里 headline（`ApprovalReason`）之下加 `ApprovalDetail` 行——有关联调用且接缝登记了明细才显示，切到无关联/无明细的胜者时收回。
+
+- **判据**：- 在 `Dsh.Desktop.Tests` 扩 `MainWindowApprovalTakeoverTests` 4 新 test case（T3340–T3343，工程 58→62）并更新既有 5 条（T3328–T3332）构造为带票据身份/关联键的四元组事件（T3328 补断言无关联调用时明细区不显示）：
+  - T3340 `TwoPendingTicketsShowTheLatestAndAdvanceWhenTheWinnerResolves`：两支待决先后到场后到者胜；胜者结算亮下一张（登记序最后一支）并复位应答态；最后一支结算收卡复原输入区；
+  - T3341 `ResolvingANonWinnerLeavesTheWinnerAndItsAnsweredStateUntouched`：非胜者结算不动胜者卡片，也不动它的已应答态；
+  - T3342 `ToolOwnedDetailRendersFromTheSeamAndHidesWithoutCorrelation`：有关联且有明细 ⇒ `ApprovalDetail` 可见且文案逐字；胜者切到无关联调用的一支 ⇒ 收回；没装明细接缝 ⇒ 不显示但卡片照常接管；
+  - T3343 `BridgeRowsWithoutTicketIdentityLeaveTheComposerAlone`：桥接行（Id 空串）与空身份结论都不接管/不动卡片。
+- 在 `Dsh.Desktop.Host.Tests` 扩 `DesktopApprovalAnswererTests` 1 新 test case（T3344，工程 223→224）：T3344 `TwoLiveTicketsKeepTheirOrderAndCarryCorrelationIntoTheCards`——两支带 `ToolCallId` 的提问并存：`Pending` 四元组保持登记序且捕获 CallId，待决卡片带票据身份与关联键，只答后到支其余保留。
+- 既有构造更新：`DesktopTimelineProjectionTests`（T2582/T2583）与 `MainWindowTimelineTests`（T2391）改用带 Id/CallId 的新事件构造，文案断言不动。
+- **变异**：新增加速版 `mut_approval_queue_1216.py`（按 §1188 固化纪律：增量编译＋按变异所属工程只重编该测试工程并只跑受影响判据类（`view`＝`Dsh.Desktop.Tests.MainWindowApprovalTakeoverTests`／`host`＝`Dsh.Desktop.Host.Tests.DesktopApprovalAnswererTests`），仅 RESTORE 跑两个目标测试 exe 全量 62/224 兜底；M1216-A 视图胜者由后到改先到 / M1216-B 非胜者结算早退守卫被拆 / M1216-C 在册票据校验被拆 / M1216-D detail 取明细忽略关联键 / M1216-E 明细区无条件可见 / M1216-F 胜者结算不亮下一张直接收卡 / M1216-G 应答者登记票据丢 CallId / M1216-H 待决卡片事件丢票据身份），8/8 精确判别 `ALL DISCRIMINATING restore_ok=True`（8/8 `ALL DISCRIMINATING`，首跑 7/8——M1216-D 用 `callId ?? string.Empty` 属语义空操作（非空 callId 仍走原查表），改锚为 `DetailFor(string.Empty)` 后重跑全 8 路；累计 1058.3s，RESTORE 双 exe 62/224 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1216.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:06:15.93）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:30.37）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   224，已跳过:     0，总计:   224，持续时间: 11 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    62，已跳过:     0，总计:    62，持续时间: 8 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 75 个有汇总工程通过 12086／跳过 14／失败 0（总 12100，较 §1215 同口径定稿通过 12081／跳过 14／失败 0 总 12095 +5 通过/总计，等于本刀新增 5 个 test case）；关键工程 `Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1071, 0, 0, 1071)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.Acp.Tests` 通过/跳过/失败/总计=(706, 0, 0, 706)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(224, 0, 0, 224)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(62, 0, 0, 62)。
+- **边界**：本刀不动：上游 e2e 的浏览器几何断言与 `css.command` 样式细节（本仓 Avalonia 以普通 TextBlock 行呈现）；上游 `PendingInteractionDomain` 的多域 precedence 分级（本仓只有审批一域，顺序即登记序）；工具侧写明细的生产者（接缝已留，具体工具明细登记随对应工具刀跟进）。M1216 只在两目标 exe（Desktop.Tests 62／Desktop.Host.Tests 224）钉住视图与宿主；差异账 N037 追加 `§1216 复核`，status 维持 `gap`（按 §682 范围声明），不新增差异号，C313 维持 `accepted`。
+
+## §1216 多张待决排队与工具 detail slot 后的完成度修订估算（2027-01-02）
+
+本刀净增生产代码约 126 行（宿主事件/应答者/桥接捕获约 50 行、`IDesktopApprovalDetails` 接缝与 `DesktopProjects.Details` 约 55 行、`MainWindow` 队列与明细渲染约 50 行，扣删改后净 +126），归入设置 UI 分母（4,004）：+126 行 ≈ +3.1%，按取整惯例上修 1 个百分点。口径与 §1102／§1181／§1196–§1215 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1215 整体 74–88% → §1216 整体 75–88%）
+
+| N037 子项 | 上游分母 | §1215 估算 | §1216 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 71–86% | **71–86%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 67–82% | **67–82%**（不变） | 接缝面归 UI 侧 |
+| 设置 UI／preset 操作面 | 4,004 | 41–56% | **42–57%**（+1pt） | 排队＋detail slot 净 +126 行 ≈ +3.1% |
+
+- 按 16,304 分母：等价覆盖 **12,309–14,479 行 = 75–88%**（+126 行下沿越跳 1pt）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **15,017–17,861 行 = 72–85%**（+1pt）。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+| 模块 | §1215 | §1216 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（+126 行不足一跳），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |

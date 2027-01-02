@@ -41,11 +41,11 @@ public sealed class DesktopTimelineProjectionTests
     {
         Assert.Equal(
             "待决：shell — need write（允许 / 拒绝）",
-            DesktopTimelineProjector.Describe(new DesktopTurnEvent.ApprovalPending("shell", "need write")));
+            DesktopTimelineProjector.Describe(new DesktopTurnEvent.ApprovalPending("", "shell", "need write", null)));
         Assert.Equal(
             "审批：shell → AllowedOnce",
             DesktopTimelineProjector.Describe(
-                new DesktopTurnEvent.ApprovalResolved("shell", ApprovalOutcome.AllowedOnce)));
+                new DesktopTurnEvent.ApprovalResolved("", "shell", ApprovalOutcome.AllowedOnce)));
         Assert.Equal("完成", DesktopTimelineProjector.Describe(new DesktopTurnEvent.Completed()));
         Assert.Equal("已取消", DesktopTimelineProjector.Describe(new DesktopTurnEvent.Canceled()));
         Assert.Equal(
@@ -61,8 +61,8 @@ public sealed class DesktopTimelineProjectionTests
         Assert.Equal(DesktopTimelineRowKind.Stream, DesktopTimelineProjector.KindOf(new DesktopTurnEvent.TextDelta("x")));
         Assert.Equal(DesktopTimelineRowKind.Call, DesktopTimelineProjector.KindOf(new DesktopTurnEvent.ToolCall("x", "")));
         Assert.Equal(DesktopTimelineRowKind.Result, DesktopTimelineProjector.KindOf(new DesktopTurnEvent.ToolResult("x", null)));
-        Assert.Equal(DesktopTimelineRowKind.Approval, DesktopTimelineProjector.KindOf(new DesktopTurnEvent.ApprovalPending("x", "y")));
-        Assert.Equal(DesktopTimelineRowKind.ApprovalResult, DesktopTimelineProjector.KindOf(new DesktopTurnEvent.ApprovalResolved("x", ApprovalOutcome.AllowedOnce)));
+        Assert.Equal(DesktopTimelineRowKind.Approval, DesktopTimelineProjector.KindOf(new DesktopTurnEvent.ApprovalPending("", "x", "y", null)));
+        Assert.Equal(DesktopTimelineRowKind.ApprovalResult, DesktopTimelineProjector.KindOf(new DesktopTurnEvent.ApprovalResolved("", "x", ApprovalOutcome.AllowedOnce)));
         Assert.Equal(DesktopTimelineRowKind.Done, DesktopTimelineProjector.KindOf(new DesktopTurnEvent.Completed()));
         Assert.Equal(DesktopTimelineRowKind.Canceled, DesktopTimelineProjector.KindOf(new DesktopTurnEvent.Canceled()));
         Assert.Equal(DesktopTimelineRowKind.Failed, DesktopTimelineProjector.KindOf(new DesktopTurnEvent.Failed("x", "y")));

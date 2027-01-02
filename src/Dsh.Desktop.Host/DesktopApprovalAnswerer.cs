@@ -1,5 +1,6 @@
 namespace Dsh.Desktop.Host;
 
+using Dsh.Ai;
 using Dsh.Approval;
 using Dsh.Cordis;
 using Dsh.Infra;
@@ -44,13 +45,13 @@ public sealed class DesktopApprovalAnswerer : IDisposable, IDesktopApprovalAnswe
     /// <summary>应答者的服务名（视图层按它取答案接缝）。</summary>
     public const string ServiceName = "desktopApprovalAnswerer";
 
-    /// <summary>一条待决票据：身份、被提问的工具与人读原因。</summary>
-    public sealed record PendingApproval(string Id, string ToolName, string? Reason);
+    /// <summary>一条待决票据：身份、被提问的工具、人读原因与关联的工具调用（上游 detail slot 的关联键）。</summary>
+    public sealed record PendingApproval(string Id, string ToolName, string? Reason, string? CallId);
 
     private readonly DesktopApprovalFeed _feed;
     private readonly IEffectHandle _handle;
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, (string ToolName, TaskCompletionSource<ApprovalOutcome> Settled)> _pending =
+    private readonly Dictionary<string, (string ToolName, string? Reason, string? CallId, TaskCompletionSource<ApprovalOutcome> Settled)> _pending =
         new(StringComparer.Ordinal);
 
     /// <summary>装载应答者：挂 <c>approval/request</c> 监听器并把自己 Provide 成服务。</summary>
@@ -67,11 +68,13 @@ public sealed class DesktopApprovalAnswerer : IDisposable, IDesktopApprovalAnswe
                 TaskCreationOptions.RunContinuationsAsynchronously);
             lock (_gate)
             {
-                _pending[id] = (request.ToolName, settled);
+                _pending[id] = (request.ToolName, request.Reason, CallIdText(request.CallId), settled);
             }
 
             // 待决卡片走既有小扇出：审批发生在工具执行之前，视图要先看得到"问过人"。
-            _feed.Emit(new DesktopTurnEvent.ApprovalPending(request.ToolName, request.Reason ?? ""));
+            // 票据身份进事件（§1216）：多张待决并存时，视图按它把答案与结论对回某一张。
+            _feed.Emit(new DesktopTurnEvent.ApprovalPending(
+                id, request.ToolName, request.Reason ?? "", CallIdText(request.CallId)));
             if (request.Signal is { } signal)
             {
                 // 取消等于撤回提问：票据撤下并按 Cancelled 结算，晚到的答案落空。
@@ -83,14 +86,19 @@ public sealed class DesktopApprovalAnswerer : IDisposable, IDesktopApprovalAnswe
         _ = ctx.Provide(ServiceName, this);
     }
 
-    /// <summary>此刻还没结算的票据（快照；视图层用它把答案对回某一张待决卡片）。</summary>
+    /// <summary>工具调用标识进视图事件的形状（缺席或空 id 都归一成 <see langword="null"/>）。</summary>
+    private static string? CallIdText(ToolCallId? callId) =>
+        callId is { } call && !call.IsEmpty ? call.Value : null;
+
+    /// <summary>此刻还没结算的票据（快照；登记序，视图层用它把答案对回某一张待决卡片）。</summary>
     public IReadOnlyList<PendingApproval> Pending
     {
         get
         {
             lock (_gate)
             {
-                return [.. _pending.Select(pair => new PendingApproval(pair.Key, pair.Value.ToolName, null))];
+                return [.. _pending.Select(pair =>
+                    new PendingApproval(pair.Key, pair.Value.ToolName, pair.Value.Reason, pair.Value.CallId))];
             }
         }
     }
@@ -117,7 +125,7 @@ public sealed class DesktopApprovalAnswerer : IDisposable, IDesktopApprovalAnswe
             _ = found.Settled.TrySetResult(outcome);
         }
 
-        _feed.Emit(new DesktopTurnEvent.ApprovalResolved(toolName, outcome));
+        _feed.Emit(new DesktopTurnEvent.ApprovalResolved(id, toolName, outcome));
         return true;
     }
 
@@ -135,7 +143,7 @@ public sealed class DesktopApprovalAnswerer : IDisposable, IDesktopApprovalAnswe
         // 宿主卸载时还挂着的提问按取消收口，不留没人答的悬空任务。
         foreach (var (id, toolName) in dangling)
         {
-            _feed.Emit(new DesktopTurnEvent.ApprovalResolved(toolName, ApprovalOutcome.Cancelled));
+            _feed.Emit(new DesktopTurnEvent.ApprovalResolved(id, toolName, ApprovalOutcome.Cancelled));
         }
     }
 }

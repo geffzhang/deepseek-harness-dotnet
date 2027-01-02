@@ -53,6 +53,7 @@ public sealed class DesktopProjects
     private readonly Dictionary<string, DesktopProject> _projects = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DesktopSubagentSettingsController> _settings = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IDesktopApprovalAnswers?> _answers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IDesktopApprovalDetails?> _details = new(StringComparer.Ordinal);
     private readonly List<string> _order = [];
     // 含墓碑：id 计数不能回收，否则删除 project-2 再新建会继承它的旧文件。
     private readonly List<string> _all = [];
@@ -234,6 +235,33 @@ public sealed class DesktopProjects
                 }
 
                 return answers;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 面向当前项目上下文的工具自有明细接缝（§1216，上游 conversation.approval.detail 子槽的对应物）：
+    /// 视图层按 callId 取工具写的待决明细。
+    /// </summary>
+    /// <remarks>
+    /// <b>接缝跟着当前项目走。</b> 没有工具登记明细（缺省装配）时返回
+    /// <see langword="null"/>——视图的明细区不显示，卡片只有 headline 与动作行。
+    /// </remarks>
+    public IDesktopApprovalDetails? Details
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var current = _projects[_currentId];
+                if (!_details.TryGetValue(current.Id, out var details))
+                {
+                    details = current.Boot.Context.Get<IDesktopApprovalDetails>(
+                        IDesktopApprovalDetails.ServiceName);
+                    _details[current.Id] = details;
+                }
+
+                return details;
             }
         }
     }

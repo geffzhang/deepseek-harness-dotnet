@@ -1,5 +1,6 @@
 namespace Dsh.Desktop.Host.Tests;
 
+using Dsh.Ai;
 using Dsh.AgentLoop;
 using Dsh.Approval;
 using Dsh.Cordis;
@@ -200,5 +201,66 @@ public sealed class DesktopApprovalAnswererTests
 
         Assert.Equal(ApprovalOutcome.Cancelled, resolved.Outcome);
         Assert.Equal("write", resolved.ToolName);
+    }
+
+    [Fact]
+    public async Task T3344TwoLiveTicketsKeepTheirOrderAndCarryCorrelationIntoTheCards()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-desktop");
+        var (boot, subject) = await BootWithOpenTurnAsync(fixture);
+        var (answerer, seam) = AnswererAndSeam(boot.Context);
+        var feed = boot.Context.Get<DesktopApprovalFeed>(DesktopApprovalFeed.ApprovalFeedServiceName)
+            ?? throw new InvalidOperationException("the approval feed is not mounted");
+        var (events, shown, subscription) = Watch(feed);
+        using var watch = subscription;
+
+        // 两支带关联调用与理由的提问并存：票据按登记序入册（§1216 多张待决的排序键）。
+        var first = AwaitAsync(seam.RequestToolApprovalAsync(
+            subject, "write", new ToolCallId("call-1"), "first ask", null));
+        var firstPending = await AwaitAsync(shown.Task);
+        var second = AwaitAsync(seam.RequestToolApprovalAsync(
+            subject, "bash", new ToolCallId("call-2"), "second ask", null));
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (answerer.Pending.Count < 2)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the second pending never registered");
+            await Task.Delay(50);
+        }
+
+        var snapshotTickets = answerer.Pending;
+        Assert.Equal(2, snapshotTickets.Count);
+        Assert.Equal(firstPending.Id, snapshotTickets[0].Id);
+        Assert.Equal("write", snapshotTickets[0].ToolName);
+        Assert.Equal("first ask", snapshotTickets[0].Reason);
+        Assert.Equal("call-1", snapshotTickets[0].CallId);
+        Assert.Equal("bash", snapshotTickets[1].ToolName);
+        Assert.Equal("second ask", snapshotTickets[1].Reason);
+        Assert.Equal("call-2", snapshotTickets[1].CallId);
+
+        // 待决卡片带票据身份与关联键：多张并存时视图按它把答案与结论对回某一张。
+        var pendingCards = new List<DesktopTurnEvent.ApprovalPending>();
+        foreach (var entry in Snapshot(events))
+        {
+            if (entry is DesktopTurnEvent.ApprovalPending card)
+            {
+                pendingCards.Add(card);
+            }
+        }
+        Assert.Equal(2, pendingCards.Count);
+        Assert.Equal(snapshotTickets[0].Id, pendingCards[0].Id);
+        Assert.Equal("call-1", pendingCards[0].CallId);
+        Assert.Equal(snapshotTickets[1].Id, pendingCards[1].Id);
+        Assert.Equal("call-2", pendingCards[1].CallId);
+
+        // 只答后到的一支：只有它结算，先到的票据原样保留（多张待决互不牵连）。
+        Assert.True(answerer.Answer(snapshotTickets[1].Id, approved: true));
+        Assert.Equal(ApprovalOutcome.AllowedOnce, await second);
+        var remaining = answerer.Pending;
+        _ = Assert.Single(remaining);
+        Assert.Equal(snapshotTickets[0].Id, remaining[0].Id);
+
+        Assert.True(answerer.Answer(snapshotTickets[0].Id, approved: false));
+        Assert.Equal(ApprovalOutcome.Rejected, await first);
+        Assert.Empty(answerer.Pending);
     }
 }

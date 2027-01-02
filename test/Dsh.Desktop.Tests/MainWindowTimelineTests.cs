@@ -58,9 +58,9 @@ public sealed class MainWindowTimelineTests
 
         window.RenderEvents([
             new DesktopTurnEvent.ApprovalPending(
-                "write", "escalate sandbox to danger-full-access: need it"),
+                "ticket-1", "write", "escalate sandbox to danger-full-access: need it", null),
             new DesktopTurnEvent.ApprovalResolved(
-                "write", ApprovalOutcome.AllowedOnce),
+                "ticket-1", "write", ApprovalOutcome.AllowedOnce),
         ]);
 
         var rows = Text(window).ToArray();

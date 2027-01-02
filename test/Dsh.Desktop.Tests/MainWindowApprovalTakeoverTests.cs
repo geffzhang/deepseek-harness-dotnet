@@ -23,6 +23,10 @@ using Dsh.TestSupport.Fixtures;
 /// <b>文案逐字抄上游 zh 词典</b>（<c>packages/client/ui-approval/src/client/locales.ts</c>）：
 /// 等待审批／工具 {toolName} 请求越权执行／拒绝／允许一次。
 /// </para>
+/// <para>
+/// <b>§1216 扩面：</b> 多张待决并存（上游 slot 选择器同优先级后到者胜）与工具自有明细
+/// （上游 conversation.approval.detail 子槽，按 callId 关联）。
+/// </para>
 /// </remarks>
 public sealed class MainWindowApprovalTakeoverTests
 {
@@ -43,16 +47,26 @@ public sealed class MainWindowApprovalTakeoverTests
         }
     }
 
+    /// <summary>假明细接缝：只有登记过的 callId 给得出文案。</summary>
+    private sealed class FakeDetails : IDesktopApprovalDetails
+    {
+        public Dictionary<string, string> Details { get; init; } = [];
+
+        public string? DetailFor(string callId) => Details.TryGetValue(callId, out var text) ? text : null;
+    }
+
     /// <summary>
     /// 造一支"输入区可见"的窗口：真宿主＋真 <see cref="DesktopSession"/>（构造是纯壳，不建代理），
     /// 接缝仍用假实现——事件由判据喂，不跑任何模型。
     /// </summary>
-    private static async Task<MainWindow> WindowWithAsync(FakeAnswers? answers, FileSystemFixture fixture)
+    private static async Task<MainWindow> WindowWithAsync(
+        FakeAnswers? answers, FileSystemFixture fixture, FakeDetails? details = null)
     {
         var boot = await DesktopHost.StartAsync(fixture.Root, fixture.PathOf("config.json"));
         var session = new DesktopSession(boot);
         return new MainWindow(
-            new DesktopStatus(fixture.Root, ["write"], Error: null), session, null, null, answers: answers);
+            new DesktopStatus(fixture.Root, ["write"], Error: null), session, null, null,
+            answers: answers, details: details);
     }
 
     [AvaloniaFact]
@@ -60,13 +74,13 @@ public sealed class MainWindowApprovalTakeoverTests
     {
         var answers = new FakeAnswers
         {
-            Tickets = [new("ticket-1", "write", "escalate sandbox to danger-full-access: need it")],
+            Tickets = [new("ticket-1", "write", "escalate sandbox to danger-full-access: need it", null)],
         };
         using var fixture = FileSystemFixture.Create("dsh-ui-approval");
         var window = await WindowWithAsync(answers, fixture);
 
         window.RenderEvents([
-            new DesktopTurnEvent.ApprovalPending("write", "escalate sandbox to danger-full-access: need it"),
+            new DesktopTurnEvent.ApprovalPending("ticket-1", "write", "escalate sandbox to danger-full-access: need it", null),
         ]);
 
         var panel = window.FindControl<Border>("ApprovalPanel")!;
@@ -76,6 +90,7 @@ public sealed class MainWindowApprovalTakeoverTests
         var reject = window.FindControl<Button>("ApprovalRejectButton")!;
         var input = window.FindControl<TextBox>("Input")!;
         var send = window.FindControl<Button>("SendButton")!;
+        var detail = window.FindControl<TextBlock>("ApprovalDetail")!;
 
         Assert.True(panel.IsVisible);
         // 文案逐字：理由进卡片正文，waiting 条与两个动作都按上游 zh 词典。
@@ -83,6 +98,8 @@ public sealed class MainWindowApprovalTakeoverTests
         Assert.Equal("等待审批", waiting.Text);
         Assert.Equal("允许一次", allow.Content);
         Assert.Equal("拒绝", reject.Content);
+        // 没有关联调用（callId 缺席）：工具自有明细区不显示（上游 detail !== null 才渲染）。
+        Assert.False(detail.IsVisible);
         // 接管＝输入区让位：一个还没答的审批不能跟一个可以乱发的输入框同屏。
         Assert.False(input.IsVisible);
         Assert.False(send.IsVisible);
@@ -93,13 +110,13 @@ public sealed class MainWindowApprovalTakeoverTests
     {
         var answers = new FakeAnswers
         {
-            Tickets = [new("ticket-1", "write", null)],
+            Tickets = [new("ticket-1", "write", null, null)],
         };
         using var fixture = FileSystemFixture.Create("dsh-ui-approval");
         var window = await WindowWithAsync(answers, fixture);
 
         window.RenderEvents([
-            new DesktopTurnEvent.ApprovalPending("write", ""),
+            new DesktopTurnEvent.ApprovalPending("ticket-1", "write", "", null),
         ]);
 
         var reason = window.FindControl<TextBlock>("ApprovalReason")!;
@@ -111,11 +128,11 @@ public sealed class MainWindowApprovalTakeoverTests
     {
         var answers = new FakeAnswers
         {
-            Tickets = [new("ticket-1", "write", "needs it")],
+            Tickets = [new("ticket-1", "write", "needs it", null)],
         };
         using var fixture = FileSystemFixture.Create("dsh-ui-approval");
         var window = await WindowWithAsync(answers, fixture);
-        window.RenderEvents([new DesktopTurnEvent.ApprovalPending("write", "needs it")]);
+        window.RenderEvents([new DesktopTurnEvent.ApprovalPending("ticket-1", "write", "needs it", null)]);
         var allow = window.FindControl<Button>("ApprovalAllowButton")!;
         var reject = window.FindControl<Button>("ApprovalRejectButton")!;
         var panel = window.FindControl<Border>("ApprovalPanel")!;
@@ -132,7 +149,7 @@ public sealed class MainWindowApprovalTakeoverTests
         Assert.True(panel.IsVisible);
 
         // 结论事件把卡片收回去：输入区按启动口径复原，按钮态也复位（下一张卡还能用）。
-        window.RenderEvents([new DesktopTurnEvent.ApprovalResolved("write", ApprovalOutcome.AllowedOnce)]);
+        window.RenderEvents([new DesktopTurnEvent.ApprovalResolved("ticket-1", "write", ApprovalOutcome.AllowedOnce)]);
         Assert.False(panel.IsVisible);
         Assert.True(input.IsVisible);
         Assert.True(allow.IsEnabled);
@@ -144,11 +161,11 @@ public sealed class MainWindowApprovalTakeoverTests
     {
         var rejected = new FakeAnswers
         {
-            Tickets = [new("ticket-1", "write", "needs it")],
+            Tickets = [new("ticket-1", "write", "needs it", null)],
         };
         using var fixture = FileSystemFixture.Create("dsh-ui-approval");
         var rejectWindow = await WindowWithAsync(rejected, fixture);
-        rejectWindow.RenderEvents([new DesktopTurnEvent.ApprovalPending("write", "needs it")]);
+        rejectWindow.RenderEvents([new DesktopTurnEvent.ApprovalPending("ticket-1", "write", "needs it", null)]);
         rejectWindow.FindControl<Button>("ApprovalRejectButton")!
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var (id, approved) = Assert.Single(rejected.Given);
@@ -158,19 +175,19 @@ public sealed class MainWindowApprovalTakeoverTests
         // 键盘快捷键与上游 fixed shortcuts 同键位：Enter＝允许一次，Esc＝拒绝。
         var allowed = new FakeAnswers
         {
-            Tickets = [new("ticket-2", "bash", "needs it")],
+            Tickets = [new("ticket-2", "bash", "needs it", null)],
         };
         var allowByKeyboard = await WindowWithAsync(allowed, fixture);
-        allowByKeyboard.RenderEvents([new DesktopTurnEvent.ApprovalPending("bash", "needs it")]);
+        allowByKeyboard.RenderEvents([new DesktopTurnEvent.ApprovalPending("ticket-2", "bash", "needs it", null)]);
         allowByKeyboard.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "");
         Assert.Equal([("ticket-2", true)], allowed.Given);
 
         var denied = new FakeAnswers
         {
-            Tickets = [new("ticket-3", "bash", "needs it")],
+            Tickets = [new("ticket-3", "bash", "needs it", null)],
         };
         var denyByKeyboard = await WindowWithAsync(denied, fixture);
-        denyByKeyboard.RenderEvents([new DesktopTurnEvent.ApprovalPending("bash", "needs it")]);
+        denyByKeyboard.RenderEvents([new DesktopTurnEvent.ApprovalPending("ticket-3", "bash", "needs it", null)]);
         denyByKeyboard.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
         Assert.Equal([("ticket-3", false)], denied.Given);
     }
@@ -181,24 +198,138 @@ public sealed class MainWindowApprovalTakeoverTests
         // 没装应答者（老装配）：审批行只走时间线，输入区不被接管。
         using var fixture = FileSystemFixture.Create("dsh-ui-approval");
         var window = await WindowWithAsync(null, fixture);
-        window.RenderEvents([new DesktopTurnEvent.ApprovalPending("write", "needs it")]);
+        window.RenderEvents([new DesktopTurnEvent.ApprovalPending("ticket-x", "write", "needs it", null)]);
         Assert.False(window.FindControl<Border>("ApprovalPanel")!.IsVisible);
         Assert.True(window.FindControl<TextBox>("Input")!.IsVisible);
 
         // 票据不在册（早已结算/撤回的历史待决）：不摆一张答不了的卡。
         var stale = await WindowWithAsync(new FakeAnswers(), fixture);
-        stale.RenderEvents([new DesktopTurnEvent.ApprovalPending("write", "needs it")]);
+        stale.RenderEvents([new DesktopTurnEvent.ApprovalPending("ticket-x", "write", "needs it", null)]);
         Assert.False(stale.FindControl<Border>("ApprovalPanel")!.IsVisible);
         Assert.True(stale.FindControl<TextBox>("Input")!.IsVisible);
 
         // 接缝拒答（票据刚被取消）：不进"已应答"态，卡片由结论事件收走。
-        var refusing = new FakeAnswers { Accepts = false, Tickets = [new("ticket-4", "write", "needs it")] };
+        var refusing = new FakeAnswers { Accepts = false, Tickets = [new("ticket-4", "write", "needs it", null)] };
         var refusingWindow = await WindowWithAsync(refusing, fixture);
-        refusingWindow.RenderEvents([new DesktopTurnEvent.ApprovalPending("write", "needs it")]);
+        refusingWindow.RenderEvents([new DesktopTurnEvent.ApprovalPending("ticket-4", "write", "needs it", null)]);
         refusingWindow.FindControl<Button>("ApprovalAllowButton")!
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.True(refusingWindow.FindControl<Border>("ApprovalPanel")!.IsVisible);
         Assert.True(refusingWindow.FindControl<Button>("ApprovalAllowButton")!.IsEnabled);
         Assert.Empty(refusing.Given);
+    }
+
+    [AvaloniaFact]
+    public async Task T3340TwoPendingTicketsShowTheLatestAndAdvanceWhenTheWinnerResolves()
+    {
+        var answers = new FakeAnswers
+        {
+            Tickets =
+            [
+                new("ticket-1", "write", "first ask", null),
+                new("ticket-2", "bash", "second ask", "call-2"),
+            ],
+        };
+        using var fixture = FileSystemFixture.Create("dsh-ui-approval");
+        var window = await WindowWithAsync(answers, fixture);
+
+        // 两支待决先后到场：上游 slot 选择器同优先级后到者胜——胜者是最后登记的那支。
+        window.RenderEvents([
+            new DesktopTurnEvent.ApprovalPending("ticket-1", "write", "first ask", null),
+            new DesktopTurnEvent.ApprovalPending("ticket-2", "bash", "second ask", "call-2"),
+        ]);
+        Assert.True(window.FindControl<Border>("ApprovalPanel")!.IsVisible);
+        Assert.Equal("second ask", window.FindControl<TextBlock>("ApprovalReason")!.Text);
+
+        // 胜者结算 ⇒ 亮下一张（登记序最后一支）；应答态复位（上游 key 重挂轴）。
+        window.RenderEvents([new DesktopTurnEvent.ApprovalResolved("ticket-2", "bash", ApprovalOutcome.AllowedOnce)]);
+        Assert.True(window.FindControl<Border>("ApprovalPanel")!.IsVisible);
+        Assert.Equal("first ask", window.FindControl<TextBlock>("ApprovalReason")!.Text);
+        Assert.True(window.FindControl<Button>("ApprovalAllowButton")!.IsEnabled);
+
+        // 最后一支也结算 ⇒ 收卡、输入区复原。
+        window.RenderEvents([new DesktopTurnEvent.ApprovalResolved("ticket-1", "write", ApprovalOutcome.Rejected)]);
+        Assert.False(window.FindControl<Border>("ApprovalPanel")!.IsVisible);
+        Assert.True(window.FindControl<TextBox>("Input")!.IsVisible);
+    }
+
+    [AvaloniaFact]
+    public async Task T3341ResolvingANonWinnerLeavesTheWinnerAndItsAnsweredStateUntouched()
+    {
+        var answers = new FakeAnswers
+        {
+            Tickets =
+            [
+                new("ticket-1", "write", "first ask", null),
+                new("ticket-2", "bash", "second ask", null),
+            ],
+        };
+        using var fixture = FileSystemFixture.Create("dsh-ui-approval");
+        var window = await WindowWithAsync(answers, fixture);
+        window.RenderEvents([
+            new DesktopTurnEvent.ApprovalPending("ticket-1", "write", "first ask", null),
+            new DesktopTurnEvent.ApprovalPending("ticket-2", "bash", "second ask", null),
+        ]);
+        window.FindControl<Button>("ApprovalAllowButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.False(window.FindControl<Button>("ApprovalAllowButton")!.IsEnabled);
+
+        // 非胜者（先到的那支）结算：上游快照重算仍选中后到者——卡片与"已应答"态都不动。
+        window.RenderEvents([new DesktopTurnEvent.ApprovalResolved("ticket-1", "write", ApprovalOutcome.Cancelled)]);
+        Assert.True(window.FindControl<Border>("ApprovalPanel")!.IsVisible);
+        Assert.Equal("second ask", window.FindControl<TextBlock>("ApprovalReason")!.Text);
+        Assert.False(window.FindControl<Button>("ApprovalAllowButton")!.IsEnabled);
+    }
+
+    [AvaloniaFact]
+    public async Task T3342ToolOwnedDetailRendersFromTheSeamAndHidesWithoutCorrelation()
+    {
+        var answers = new FakeAnswers
+        {
+            Tickets =
+            [
+                new("ticket-1", "write", "needs it", "call-9"),
+                new("ticket-2", "bash", "no call", null),
+            ],
+        };
+        var details = new FakeDetails { Details = { ["call-9"] = "rm -rf ./build 请求工作区外写入" } };
+        using var fixture = FileSystemFixture.Create("dsh-ui-approval");
+        var window = await WindowWithAsync(answers, fixture, details);
+
+        // 有关联调用且登记了明细：上游 detail !== null ⇒ 正文里的工具自有明细可见。
+        window.RenderEvents([new DesktopTurnEvent.ApprovalPending("ticket-1", "write", "needs it", "call-9")]);
+        var detail = window.FindControl<TextBlock>("ApprovalDetail")!;
+        Assert.True(detail.IsVisible);
+        Assert.Equal("rm -rf ./build 请求工作区外写入", detail.Text);
+
+        // 胜者切到没有关联调用的一支：明细区收回（上游 detail === null）。
+        window.RenderEvents([new DesktopTurnEvent.ApprovalPending("ticket-2", "bash", "no call", null)]);
+        Assert.False(detail.IsVisible);
+
+        // 没装明细接缝（缺省装配）：明细区不显示，卡片照常接管。
+        var bare = await WindowWithAsync(answers, fixture);
+        bare.RenderEvents([new DesktopTurnEvent.ApprovalPending("ticket-1", "write", "needs it", "call-9")]);
+        Assert.True(bare.FindControl<Border>("ApprovalPanel")!.IsVisible);
+        Assert.False(bare.FindControl<TextBlock>("ApprovalDetail")!.IsVisible);
+    }
+
+    [AvaloniaFact]
+    public async Task T3343BridgeRowsWithoutTicketIdentityLeaveTheComposerAlone()
+    {
+        var answers = new FakeAnswers
+        {
+            Tickets = [new("ticket-1", "write", "needs it", null)],
+        };
+        using var fixture = FileSystemFixture.Create("dsh-ui-approval");
+        var window = await WindowWithAsync(answers, fixture);
+
+        // 桥接行（票据身份空串）即使工具名与在册票据相同也不接管——路由键是票据身份。
+        window.RenderEvents([new DesktopTurnEvent.ApprovalPending("", "write", "needs it", null)]);
+        Assert.False(window.FindControl<Border>("ApprovalPanel")!.IsVisible);
+        Assert.True(window.FindControl<TextBox>("Input")!.IsVisible);
+
+        // 无身份的结论事件同样不动卡片。
+        window.RenderEvents([new DesktopTurnEvent.ApprovalResolved("", "write", ApprovalOutcome.AllowedOnce)]);
+        Assert.False(window.FindControl<Border>("ApprovalPanel")!.IsVisible);
+        Assert.Empty(answers.Given);
     }
 }

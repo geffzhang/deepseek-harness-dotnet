@@ -1,5 +1,6 @@
 namespace Dsh.Desktop.Host;
 
+using Dsh.Ai;
 using Dsh.Sandbox;
 using Dsh.Session;
 
@@ -77,11 +78,14 @@ public sealed class DesktopApprovalBridge(
     {
         // ⚠️ `ask` 由 L4 编排构造，类型非可空；这里不再写 ThrowIfNull（CA2264 会判成空操作）。
 
-        feed.Emit(new DesktopTurnEvent.ApprovalPending(ask.ToolName, ask.Reason));
+        // 桥接行不带票据身份（Id 空串，§1216）：它没有应答缝，视图不接管输入区，
+        // 时间线里的普通一行照旧；CallId 只进时间线呈现（detail slot 是应答卡片的事）。
+        feed.Emit(new DesktopTurnEvent.ApprovalPending(
+            "", ask.ToolName, ask.Reason, ask.CallId is { } call && !call.IsEmpty ? call.Value : null));
         var outcome = inner is null
             ? ApprovalOutcome.Unavailable
             : await inner.AskAsync(ask).ConfigureAwait(false);
-        feed.Emit(new DesktopTurnEvent.ApprovalResolved(ask.ToolName, outcome));
+        feed.Emit(new DesktopTurnEvent.ApprovalResolved("", ask.ToolName, outcome));
         return outcome;
     }
 }

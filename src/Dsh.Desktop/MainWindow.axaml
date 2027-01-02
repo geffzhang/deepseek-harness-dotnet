@@ -74,7 +74,12 @@
             <TextBlock x:Name="ApprovalWaitingText" Text="等待审批" Opacity="0.8" />
           </StackPanel>
           <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto">
-            <TextBlock x:Name="ApprovalReason" TextWrapping="Wrap" />
+            <StackPanel Spacing="6">
+              <TextBlock x:Name="ApprovalReason" TextWrapping="Wrap" />
+              <!-- §1216 工具自有明细（上游 conversation.approval.detail 子槽）：headline 之下按 callId 渲染，
+                   没有关联调用或没登记明细时不显示。 -->
+              <TextBlock x:Name="ApprovalDetail" TextWrapping="Wrap" Opacity="0.8" IsVisible="False" />
+            </StackPanel>
           </ScrollViewer>
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
             <arc:Button x:Name="ApprovalRejectButton" Content="拒绝" />

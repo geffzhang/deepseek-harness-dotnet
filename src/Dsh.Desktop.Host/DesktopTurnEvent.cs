@@ -57,14 +57,18 @@ public union DesktopTurnEvent(
     /// 一次正在等人的审批（`C402`）。**待决对象是值，不是一个"稍后再说"的回调**——
     /// 界面拿得到工具名与理由，才知道该把哪张卡片摆到人面前。
     /// </summary>
+    /// <param name="Id">待决票据身份；视图用它把结论与答案对回某一张卡片（§1216 多张待决并存的路由键）。
+    /// 空串＝没有应答缝的桥接行（时间线普通一行，不接管输入区）。</param>
     /// <param name="ToolName">请求升级的工具。</param>
     /// <param name="Reason">审计理由（含目标模式）。</param>
-    public sealed record ApprovalPending(string ToolName, string Reason);
+    /// <param name="CallId">关联的工具调用标识（上游 detail slot 的关联键）；没有时为 <see langword="null"/>。</param>
+    public sealed record ApprovalPending(string Id, string ToolName, string Reason, string? CallId);
 
-    /// <summary>同一次审批的收束；结局与待决对象一一对上。</summary>
+    /// <summary>同一次审批的收束；结论按票据身份与待决对象一一对上。</summary>
+    /// <param name="Id">待决票据身份（与 <see cref="ApprovalPending"/> 同值）；桥接行是空串。</param>
     /// <param name="ToolName">请求升级的工具。</param>
     /// <param name="Outcome">人的决定。</param>
-    public sealed record ApprovalResolved(string ToolName, ApprovalOutcome Outcome);
+    public sealed record ApprovalResolved(string Id, string ToolName, ApprovalOutcome Outcome);
 
     /// <summary>这一轮结束（回合的终态事件已经落盘）。</summary>
     public sealed record Completed();

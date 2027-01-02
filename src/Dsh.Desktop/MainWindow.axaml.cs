@@ -32,8 +32,13 @@ public sealed partial class MainWindow : Window
     // §1214 审批接管：显式传进来的接缝优先（判据用它塞假接缝），否则跟着当前项目走。
     private readonly IDesktopApprovalAnswers? _answersOverride;
     private IDesktopApprovalAnswers? _answers;
+    // §1216 工具自有明细接缝（上游 conversation.approval.detail 子槽）：显式传入优先，否则跟当前项目。
+    private readonly IDesktopApprovalDetails? _detailsOverride;
+    private IDesktopApprovalDetails? _details;
     private string? _pendingApprovalTicket;
     private bool _approvalAnswered;
+    // §1216 多张待决并存：登记序（上游 slot 选择器同优先级后到者胜），胜者是最后一支在册票据。
+    private readonly List<(string Id, string ToolName, string Reason, string? CallId)> _liveTickets = [];
     private bool _composerVisible;
     private DesktopWorkspace? _workspace;
     private DesktopSession? _current;
@@ -90,7 +95,8 @@ public sealed partial class MainWindow : Window
         ICodeHighlightTokenizer? tokenizer = null,
         IDesktopSubagentSettings? settings = null,
         IDesktopSubagentSettingsCard? settingsCard = null,
-        IDesktopApprovalAnswers? answers = null)
+        IDesktopApprovalAnswers? answers = null,
+        IDesktopApprovalDetails? details = null)
     {
         ArgumentNullException.ThrowIfNull(status);
         _session = session;
@@ -101,6 +107,8 @@ public sealed partial class MainWindow : Window
         _settingsCard = settingsCard ?? settings as IDesktopSubagentSettingsCard ?? projects?.Settings;
         _answersOverride = answers;
         _answers = answers ?? projects?.Answers;
+        _detailsOverride = details;
+        _details = details ?? projects?.Details;
 
         InitializeComponent();
         _clipboard = clipboard ?? new AvaloniaDesktopClipboard(this);
@@ -447,6 +455,7 @@ public sealed partial class MainWindow : Window
         _current = _workspace.Current;
         // 审批答案接缝跟着当前项目走：每个项目有自己的核心上下文与自己的应答者。
         _answers = _answersOverride ?? _projects?.Answers;
+        _details = _detailsOverride ?? _projects?.Details;
         _switching = true;
         try
         {
@@ -574,33 +583,71 @@ public sealed partial class MainWindow : Window
     /// <remarks>
     /// <b>接管的前提是接缝在场且票据真的在册。</b> 没装应答者（老装配）时审批行仍走时间线里
     /// 的普通一行；重放历史里早已结算的待决（票据已不在册）也不会摆出一张答不了的卡。
+    /// 桥接行（票据身份空串，§1216）没有应答缝，同样只走时间线。
     /// </remarks>
     private void ObserveApproval(DesktopTurnEvent evt)
     {
         switch (evt)
         {
             case DesktopTurnEvent.ApprovalPending pending:
-                ShowApprovalTakeover(pending);
+                ObserveApprovalPending(pending);
                 break;
-            case DesktopTurnEvent.ApprovalResolved:
-                HideApprovalTakeover();
+            case DesktopTurnEvent.ApprovalResolved resolved:
+                ObserveApprovalResolved(resolved);
                 break;
         }
     }
 
-    /// <summary>把输入区换成一张待决卡片（上游 ui-approval 的 composer takeover）。</summary>
-    private void ShowApprovalTakeover(DesktopTurnEvent.ApprovalPending pending)
+    /// <summary>
+    /// 多张待决并存（上游 slot 选择器）：在册票据按登记序入队，胜者是最后一支；
+    /// 胜者换了（同优先级后到者胜）卡片就地换脸，应答态按上游 key 重挂轴复位。
+    /// </summary>
+    private void ObserveApprovalPending(DesktopTurnEvent.ApprovalPending pending)
     {
-        var ticket = _answers?.Pending.FirstOrDefault(item => item.ToolName == pending.ToolName);
-        if (ticket is null) return;
-        _pendingApprovalTicket = ticket.Id;
+        if (pending.Id.Length == 0) return;
+        if (_answers?.Pending.Any(item => item.Id == pending.Id) is not true) return;
+        _liveTickets.RemoveAll(item => item.Id == pending.Id);
+        _liveTickets.Add((pending.Id, pending.ToolName, pending.Reason, pending.CallId));
+        ShowApprovalTakeover();
+    }
+
+    /// <summary>
+    /// 一支待决结算：胜者结算 ⇒ 亮下一张（登记序最后一支），队列空了才收卡；
+    /// 非胜者结算 ⇒ 卡片与应答态都不动（上游快照重算仍选中原胜者）。
+    /// </summary>
+    private void ObserveApprovalResolved(DesktopTurnEvent.ApprovalResolved resolved)
+    {
+        if (resolved.Id.Length == 0) return;
+        var wasWinner = resolved.Id == _pendingApprovalTicket;
+        _ = _liveTickets.RemoveAll(item => item.Id == resolved.Id);
+        if (!wasWinner) return;
+        if (_liveTickets.Count > 0)
+        {
+            ShowApprovalTakeover();
+        }
+        else
+        {
+            HideApprovalTakeover();
+        }
+    }
+
+    /// <summary>把输入区换成一张待决卡片（上游 ui-approval 的 composer takeover）。</summary>
+    private void ShowApprovalTakeover()
+    {
+        // 登记序最后一支是胜者（上游 slot 选择器同优先级 >= 覆盖的等价物）。
+        var (id, toolName, reason, callId) = _liveTickets[^1];
+        _pendingApprovalTicket = id;
         _approvalAnswered = false;
         ApprovalAllowButton.IsEnabled = true;
         ApprovalRejectButton.IsEnabled = true;
         // 上游 ApprovalFlow：headline 用理由，没有理由时才是 escalation 文案（zh 词典逐字）。
-        ApprovalReason.Text = string.IsNullOrEmpty(pending.Reason)
-            ? $"工具 {pending.ToolName} 请求越权执行"
-            : pending.Reason;
+        ApprovalReason.Text = string.IsNullOrEmpty(reason)
+            ? $"工具 {toolName} 请求越权执行"
+            : reason;
+        // 上游 conversation.approval.detail 子槽：有关联调用且登记了工具自有明细才显示。
+        var detail = callId is not null ? _details?.DetailFor(callId) : null;
+        ApprovalDetail.Text = detail ?? string.Empty;
+        ApprovalDetail.IsVisible = detail is not null;
         ApprovalPanel.IsVisible = true;
         Input.IsVisible = false;
         SendButton.IsVisible = false;
@@ -611,9 +658,11 @@ public sealed partial class MainWindow : Window
     {
         _pendingApprovalTicket = null;
         _approvalAnswered = false;
+        _liveTickets.Clear();
         ApprovalPanel.IsVisible = false;
         ApprovalAllowButton.IsEnabled = true;
         ApprovalRejectButton.IsEnabled = true;
+        ApprovalDetail.IsVisible = false;
         Input.IsVisible = _composerVisible;
         SendButton.IsVisible = _composerVisible;
     }
