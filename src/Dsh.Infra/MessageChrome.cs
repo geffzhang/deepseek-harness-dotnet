@@ -24,6 +24,8 @@ using System.Globalization;
 /// <param name="GroupSeparator">精确数字的千位分组符。</param>
 /// <param name="MonthDayTemplate">同月日模板（中文 `{m}月{d}日`／英文 `{m}/{d}`）。</param>
 /// <param name="YearMonthDayTemplate">跨年模板（中文 `{y}年{m}月{d}日`／英文 `{y}-{m}-{d}`）。</param>
+/// <param name="CompactSecondsTemplate">一分钟内的紧凑时长模板（中文 `{seconds}秒`／英文 `{seconds}s`）。</param>
+/// <param name="CompactMinutesTemplate">一分钟以上的紧凑时长模板（中文 `{minutes}分{seconds}秒`／英文 `{minutes}m{seconds}s`）。</param>
 public sealed record ChatChromeLocale(
     string SecondUnit,
     string MinuteUnit,
@@ -32,15 +34,19 @@ public sealed record ChatChromeLocale(
     string MillionTemplate,
     string GroupSeparator,
     string MonthDayTemplate,
-    string YearMonthDayTemplate)
+    string YearMonthDayTemplate,
+    string CompactSecondsTemplate,
+    string CompactMinutesTemplate)
 {
     /// <summary>中文词表（上游 `zh`）。</summary>
     public static ChatChromeLocale Chinese { get; } = new(
-        "秒", "分", "小时", "{value}K", "{value}M", ",", "{m}月{d}日", "{y}年{m}月{d}日");
+        "秒", "分", "小时", "{value}K", "{value}M", ",", "{m}月{d}日", "{y}年{m}月{d}日",
+        "{seconds}秒", "{minutes}分{seconds}秒");
 
     /// <summary>英文词表（上游 `en`）。</summary>
     public static ChatChromeLocale English { get; } = new(
-        "s", "m ", "h ", "{value}K", "{value}M", ",", "{m}/{d}", "{y}-{m}-{d}");
+        "s", "m ", "h ", "{value}K", "{value}M", ",", "{m}/{d}", "{y}-{m}-{d}",
+        "{seconds}s", "{minutes}m{seconds}s");
 }
 
 /// <summary>一段运行时长文本：数字或单位，按显示顺序排列（上游 <c>RunDurationPart</c>）。</summary>

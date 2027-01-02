@@ -14945,3 +14945,56 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.5–4.7%**（+383 行 ≈ +0.14%，仍报 **2–4%**） |
 | 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
 | 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.7–16.9%（中值 15.8%）**（+383 行 ≈ +0.06%） |
+
+## §1219 N037 聊天统计纯规则（turn-metrics／StatsPills 对应物）（2027-01-02）
+
+承接 §1218 之后按 N037 的 UI 规则面推进：本刀落聊天统计的窗口折叠、步骤读数、紧凑时长与计费输入/缓存命中纯规则（上游 `contract/turn-metrics.ts` 与 `chat/StatsPills.tsx` 的纯函数），为统计面板与用量弹窗提供确定性基础。
+
+接着 §1218 边界留的统计候选，按上游 `packages/client/ui-chat/src/client/contract/turn-metrics.ts` 与 `chat/StatsPills.tsx` 的纯函数面补齐窗口统计与用量展示规则（均落 `Dsh.Infra`，沿用 §1218 的纯规则先例）：
+- **assistant 步骤读数**（新文件 `TurnMetrics`，含 `StepReading`／`AssistantTiming`）：`AssistantStepReading(timing, outputTokens)` 复刻 `assistantStepReading`——TTFT 要 `StepStartTime` 与 `FirstTokenTime` 都在（`max(0, first − start)`），decode 只要 `FirstTokenTime`（`max(0, completed − first)`），跨度倒挂夹 0；输出 token 走 `usageOutputTokens` 守卫（只接受非负有限数，null／NaN／±∞／负值按未记录）。
+- **窗口统计折叠与时长/用量文案**（新文件 `ChatStats`，含 `ChatStatsNode.Assistant`／`ToolResult`、`WindowStats`、`ChatTokenUsage`）：`DeriveStats(nodes)` 复刻 `deriveStats`——tool-result 只在有 `CallTime` 时把 `max(0, time − callTime)` 计入工具墙钟；assistant 计回合集合（不同 turn）、步数、`stepStartTime → completedTime` 的 LLM 墙钟、TTFT 合计与步数、以及同时有 decode 时长与输出 token 的步骤的 decode 时长/token 合计；结果只暴露八个字段（无计费桶，计费只走 `tokenUsage` 投影）；`FormatDuration(ms, locale)` 复刻 `formatDuration`——`s < 60` 用紧凑秒模板（`round(s×10)/10`，.5 朝正无穷），否则整秒 `round` 后拆 `floor/minute` 与 `% 60` 秒余数（恰好 60 秒是 `1m0s`，59.96 秒显示 `60s`）；`BilledInputTokens(usage)` 复刻三桶相加（未缓存输入＋缓存读＋缓存写，输出不进分母）；`CacheHitPercent(usage)` 复刻 `cacheHitPercent` 委托 `TokenFormat.FormatCacheHitPercent`（部分命中不得圆成 100%）。`ChatChromeLocale` 另补两个 compact 时长模板（zh `{seconds}秒`／`{minutes}分{seconds}秒`，en `{seconds}s`／`{minutes}m{seconds}s`）。
+
+- **判据**：- 在 `Dsh.Infra.Tests` 新增两个判据类共 11 个 test case（T3360–T3370，工程 1248→1259），全部直呼纯规则：
+  - `TurnMetricsTests`（4 条）：
+    - T3360 `AssistantStepReadingDerivesTtftDecodeTimeAndOutputTokens`：全记录步骤得 `(800, 5000, 200)`，用量缺席只丢 outputTokens 两个时长照算；
+    - T3361 `AssistantStepReadingReturnsNullsWhenTimingIsAbsent`：timing 缺席时 TTFT／decode 均为 null、outputTokens 保留；
+    - T3362 `AssistantStepReadingNeedsBothBoundariesAndClampsNegativeSpansToZero`：缺 stepStart 只丢 TTFT 保 decode；缺 firstToken 两者皆 null；倒挂跨度夹 0；
+    - T3363 `AssistantStepReadingRejectsNonFiniteOrNegativeOutputTokens`：null／NaN／±∞／−3 皆按未记录，0 与 200 保留（0 是有效计数）；
+  - `ChatStatsTests`（7 条）：
+    - T3364 `DeriveStatsCountsTurnsAndStepsWithoutFoldingUsageIntoAccounting`：2 回合/3 步、`WindowStats` 八个属性名钉死、无计时步骤不产生任何合计、节点 usage 不折进账目；
+    - T3365 `DeriveStatsIgnoresToolResultsWithNoCallTime`：无 callTime 回执不计工具墙钟也不改步数；
+    - T3366 `DeriveStatsSumsLlmWallTimeAndToolWallTimeFromPairs`：LLM 墙钟 2500、工具墙钟 3000（倒挂配对夹 0）、回合 2／步 2；
+    - T3367 `DeriveStatsSumsTtftPerRecordedStepAndDecodeInputsPerUsageCarryingStep`：TTFT 1200/两步、decode 只累计带 usage 的步骤（3000/40），无 usage 或无计时的步骤都不贡献份额；
+    - T3368 `FormatDurationRoundsToTenthsUnderAMinuteAndSwitchesToMinutesAtSixty`：45.2s／2m42s（en）、3.8秒／1分40秒（zh）、59.96 秒→60s 不换模板、恰好 60 秒→1m0s／1分0秒、0 秒／0.6 秒／1 秒与 null 词表；
+    - T3369 `BilledInputTokensSumsTheThreePromptSideBuckets`：10+90=100、10+90+100=200、全零、输出不进分母、null 抛；
+    - T3370 `CacheHitPercentDelegatesToTheHonestTokenFormatRules`：90／45／null、999/1000→99.9（部分命中不得圆成 100）、满命中 100、零命中 0。
+- **变异**：新增加速版 `mut_chat_stats_1219.py`（按 §1188 固化纪律：增量编译＋只重编 `Dsh.Infra.Tests` 工程并只跑受影响判据类 `Dsh.Infra.Tests.TurnMetricsTests`／`ChatStatsTests`，仅 RESTORE 跑 `Dsh.Infra.Tests` 全量 1259 兜底；M1219-A TTFT 负跨度不夹 0 / M1219-B 输出 token 守卫漏负数 / M1219-C decode 边界错绑 stepStartTime（含 T3367 collateral）/ M1219-D decode 累计去掉 usage 守卫 / M1219-E 回合集合改收步序号 / M1219-F 工具回执只在无 callTime 时累计 / M1219-G LLM 墙钟被减反 / M1219-H 紧凑时长 60 阈值改 `<=` / M1219-I 秒余数 `% 60` 改 `% 59` / M1219-J 计费输入漏缓存写桶 / M1219-K 命中率分母错用 CacheReadTokens），11/11 精确判别 `ALL DISCRIMINATING restore_ok=True`（11/11 `ALL DISCRIMINATING`，累计 196.5s，RESTORE 全量 1259 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1219.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:04:27.97）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:30.28）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   230，已跳过:     0，总计:   230，持续时间: 11 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    62，已跳过:     0，总计:    62，持续时间: 8 s - Dsh.Desktop.Tests.dll (net11.0)；并行轮 `Dsh.Acp.Tests` 遇已登记 teardown fiber 竞态（`失败 Dsh.Acp.Tests.AcpSessionTests.SharedSelectionRefIsInstalledAndDrivesTheNextRequest`，ReflectService.Notify NRE），单跑 exe 复验 `Dsh.Acp.Tests  Total: 706, Errors: 0, Failed: 0, Skipped: 0` 并替换 TSV；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 75 个有汇总工程通过 12112／跳过 14／失败 0（总 12126，较 §1218 同口径定稿通过 12101／跳过 14／失败 0 总 12115 +11 通过/总计，等于本刀新增 11 个 test case）；关键工程 `Dsh.Infra.Tests` 通过/跳过/失败/总计=(1259, 0, 0, 1259)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1071, 0, 0, 1071)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.Acp.Tests` 通过/跳过/失败/总计=(706, 0, 0, 706)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(230, 0, 0, 230)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(62, 0, 0, 62)。
+- **边界**：本刀只落纯规则：上游 `ActivityPill`／`UsagePill` 组件（折叠／点击弹窗）、`TurnUsagePanel` 的面板与弹窗、`stat-dialog` 的锚定定位与关闭手势、`RunningStatus`／`RunningWhaleTail`、`MessageIconActions` 的复制/分支/时钟行都不在本刀；本仓桌面时间线（事件流 `DesktopTurnEvent`）尚未携带 step timing 与 usage 字段，把 `AssistantTiming`／`ChatTokenUsage` 接到真实会话数据随桌面用量刀落地。形状差：上游节点 `usage` 是 `unknown`，非对象/缺字段/非数字在运行时返回 null；本仓以 `double?` 与强类型记录作座位在编译期拒绝，运行时守卫保留 null／NaN／±∞／负值，语义等价。上游 `deriveStats` 是 `sessionStats` 投影缺席时的兜底（窗口分页/压缩会改写窗口），本仓无 `sessionStats` 投影，`DeriveStats` 按同一规则只作窗口折叠纯函数，投影接线留边界。差异账 N037 追加 `§1219 复核`，status 维持 `gap`（按 §682 范围声明），不新增差异号，C313 维持 `accepted`。
+
+## §1219 聊天统计纯规则后的完成度修订估算（2027-01-02）
+
+本刀净增生产代码约 243 行（`TurnMetrics` 51 行：步骤读数；`ChatStats` 186 行：窗口统计折叠/紧凑时长/计费输入/命中率；`ChatChromeLocale` 补两个 compact 时长模板净 +6 行），归入设置 UI 分母（4,004）：+243 行 ≈ +6.1%，按取整惯例上修 1 个百分点。口径与 §1102／§1181／§1196–§1218 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1218 整体 78–91% → §1219 整体 79–92%）
+
+| N037 子项 | 上游分母 | §1218 估算 | §1219 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 71–86% | **71–86%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 67–82% | **67–82%**（不变） | 规则面归 UI 侧 |
+| 设置 UI／preset 操作面 | 4,004 | 45–60% | **46–61%**（+1pt） | 聊天统计纯规则净 +243 行 ≈ +6.1% |
+
+- 按 16,304 分母：等价覆盖 **12,798–14,968 行 = 79–92%**（+243 行上下沿各越跳 1pt）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **15,506–18,350 行 = 75–89%**（+243 行各越跳 1pt）。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+| 模块 | §1218 | §1219 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.5–4.7%，仍报 2–4% | **2.6–4.8%**（+243 行 ≈ +0.09%，仍报 **2–4%**） |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.7–16.9%（中值 15.8%） | **14.7–16.9%（中值 15.8%）**（+243 行 ≈ +0.04%，一位小数下不变） |
