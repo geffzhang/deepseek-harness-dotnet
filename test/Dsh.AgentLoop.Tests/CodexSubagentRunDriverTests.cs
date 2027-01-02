@@ -358,8 +358,11 @@ public sealed class CodexSubagentRunDriverTests
         await run.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
         var result = await settled;
 
-        Assert.Equal(SubagentStopReason.Error, result.StopReason);
-        Assert.NotNull(result.Diagnostic);
+        // §1215 改判：上游 subprocessRunHandle 的 dispose 先 requestCancel 结算本地取消
+        // （不假设孩子配合），仍在飞的结算由共享 fold 折叠为 aborted——与 ACP 侧
+        // T3058 同一口径；不再等 wire 断开后的错误分类（Error）。
+        Assert.Equal(SubagentStopReason.Aborted, result.StopReason);
+        Assert.Null(result.Diagnostic);
     }
 
     [Fact]

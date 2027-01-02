@@ -298,8 +298,22 @@ public sealed class ClaudeCodeSubagentRunDriverTests
         await run.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
         var result = await settled;
 
-        Assert.Equal(SubagentStopReason.Completed, result.StopReason);
-        Assert.Equal("flushed on stdin eof", TextOf(result.Output));
+        // §1215 改判：上游 subprocessRunHandle 的 dispose 先 requestCancel 结算本地取消，
+        // 仍在飞的结算不再折叠为 Error。一次性任务在启动时即收到 stdin EOF，mock 的 flush
+        // 与 dispose 的本地取消存在固有竞态（上游同样存在且不钉死）：flush 先落地 ⇒
+        // Completed＋答案；本地取消先结算 ⇒ Aborted。不变量是**永不 Error**——拆卸阶梯
+        // 不许早关 wire 把 flush 变成传输错误。
+        Assert.True(
+            result.StopReason is SubagentStopReason.Aborted or SubagentStopReason.Completed,
+            $"expected aborted or completed, got {result.StopReason}");
+        if (result.StopReason == SubagentStopReason.Completed)
+        {
+            Assert.Equal("flushed on stdin eof", TextOf(result.Output));
+        }
+        else
+        {
+            Assert.Null(result.Diagnostic);
+        }
     }
 
     [Fact]

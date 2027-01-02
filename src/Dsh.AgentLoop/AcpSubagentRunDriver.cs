@@ -209,7 +209,7 @@ public static class AcpSubagentRunDriver
             var startup = StartupAsync();
             // ⚠️ 取消不能在 race 里静默胜出：上游 cancelSettled 分支会 throw，
             // 否则未完成握手的私有进程会被当成已发布 run 返回。
-            if (!await WaitOrCancelAsync(startup, cancelSource.Task).ConfigureAwait(false))
+            if (!await SubagentRunSettlement.WaitOrCancel(startup, cancelSource.Task).ConfigureAwait(false))
             {
                 throw new InvalidOperationException(AbortBeforeSession);
             }
@@ -253,10 +253,11 @@ public static class AcpSubagentRunDriver
 
         var sessionIdForRun = remoteSessionId!;
         var runId = new SessionId(Guid.NewGuid().ToString());
+        string? diagnostic = null;
 
-        return new SubagentRun(runId, SettleAsync(), async () =>
+        // 上游 subprocessRunHandle：dispose 幂等＝移除 abort 监听→requestCancel→拆卸阶梯。
+        return SubagentRunSettlement.RunHandle(runId, SettleAsync(), () => registration.Dispose(), RequestCancel, async () =>
         {
-            MarkCancelled();
             try
             {
                 await DisposeProcessAsync().ConfigureAwait(false);
@@ -270,18 +271,23 @@ public static class AcpSubagentRunDriver
                         ? AcpFailureCategory.Unknown : AcpFailureCategory.ProcessExit,
                     exitCode: lastExitCode, signal: lastSignal, cause: error);
             }
-            finally
-            {
-                registration.Dispose();
-            }
         });
 
-        async Task<SubagentResult> SettleAsync()
+        async Task<SubagentResult> SettleAsync() =>
+            await SubagentRunSettlement.SettleAsync(
+                SettleAttemptAsync,
+                CollectOutput,
+                () => diagnostic,
+                () => cancelled,
+                spec.OnError,
+                () => registration.Dispose()).ConfigureAwait(false);
+
+        // 上游 acp attempt 闭包：与本地取消赛跑；取消胜出或传输失败都抛给共享 fold 分类。
+        async Task<SubagentResult> SettleAttemptAsync()
         {
-            string? diagnostic = null;
             try
             {
-                JsonNode? response = null;
+                JsonNode? response;
                 try
                 {
                     var prompt = transport.RequestAsync("session/prompt", new JsonObject
@@ -289,16 +295,17 @@ public static class AcpSubagentRunDriver
                         ["sessionId"] = sessionIdForRun,
                         ["prompt"] = ToAcpPrompt(spec.Request?.Prompt ?? []),
                     });
-                    if (await WaitOrCancelAsync(prompt, cancelSource.Task).ConfigureAwait(false))
+                    if (await SubagentRunSettlement.WaitOrCancel(prompt, cancelSource.Task).ConfigureAwait(false))
                     {
                         response = await prompt.ConfigureAwait(false);
                     }
                     else
                     {
-                        Observe(prompt);
+                        SubagentRunSettlement.Observe(prompt);
+                        throw new InvalidOperationException("subagent cancelled while the ACP prompt was running");
                     }
                 }
-                catch (Exception error)
+                catch (Exception)
                 {
                     if (!cancelled)
                     {
@@ -309,14 +316,8 @@ public static class AcpSubagentRunDriver
                             exitCode is null && signal is null
                                 ? AcpFailureCategory.Transport : AcpFailureCategory.ProcessExit,
                             exitCode: exitCode, signal: signal, permission: latestPermission);
-                        Report(spec, error);
                     }
-                    return new SubagentResult(CollectOutput(), SubagentStopReason.Error, null, diagnostic);
-                }
-
-                if (cancelled)
-                {
-                    return new SubagentResult(CollectOutput(), SubagentStopReason.Aborted);
+                    throw;
                 }
 
                 var reason = response is JsonObject envelope
@@ -327,12 +328,13 @@ public static class AcpSubagentRunDriver
                 diagnostic = AcpSubagentOutcome.TerminalFailure(reason, latestPermission);
                 return new SubagentResult(CollectOutput(), AcpSubagentOutcome.StopReason(reason), null, diagnostic);
             }
-            catch (Exception error)
+            catch (Exception) when (diagnostic is null)
             {
+                // fold 之外的意外失败（终局映射、输出收集、退出观察本身）：仍按上游 outer
+                // catch 的口径给出安全诊断，再交给共享 fold 折叠。
                 diagnostic = AcpSubagentOutcome.DiagnosticText(
                     AcpFailureStage.Prompt, AcpFailureCategory.Unknown, permission: latestPermission);
-                Report(spec, error);
-                return new SubagentResult(CollectOutput(), SubagentStopReason.Error, null, diagnostic);
+                throw;
             }
         }
 
@@ -414,27 +416,4 @@ public static class AcpSubagentRunDriver
         try { spec.OnError?.Invoke(error, SubagentStopReason.Error); }
         catch { /* 宿主诊断槽不能替代子代理失败 */ }
     }
-
-    private static async Task<bool> WaitOrCancelAsync(Task work, Task cancel)
-    {
-        if (work.IsCompleted)
-        {
-            await work.ConfigureAwait(false);
-            return true;
-        }
-        if (cancel.IsCompleted) return false;
-
-        var winner = await Task.WhenAny(work, cancel).ConfigureAwait(false);
-        if (winner == work)
-        {
-            await work.ConfigureAwait(false);
-            return true;
-        }
-        Observe(work);
-        return false;
-    }
-
-    private static void Observe(Task task) =>
-        _ = task.ContinueWith(static finished => _ = finished.Exception,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
 }

@@ -156,10 +156,10 @@ public static class SdkSubagentRunDriver
         var abortedDuringHandshake = false;
         try
         {
-            if (!await WaitOrCancelAsync(handshake, cancelSource.Task).ConfigureAwait(false))
+            if (!await SubagentRunSettlement.WaitOrCancel(handshake, cancelSource.Task).ConfigureAwait(false))
             {
                 abortedDuringHandshake = true;
-                Observe(handshake);
+                SubagentRunSettlement.Observe(handshake);
                 throw new OperationCanceledException(AbortBeforeInitialize);
             }
         }
@@ -178,7 +178,7 @@ public static class SdkSubagentRunDriver
         catch (Exception error)
         {
             registration.Dispose();
-            Observe(handshake);
+            SubagentRunSettlement.Observe(handshake);
             Exception? cleanupError = null;
             try { await client.CloseAsync().ConfigureAwait(false); }
             catch (Exception closeError) { cleanupError = closeError; }
@@ -222,17 +222,28 @@ public static class SdkSubagentRunDriver
                 "session/wait", new JsonObject { ["sessionId"] = childSessionId }).ConfigureAwait(false);
         }
 
-        async Task<SubagentResult> SettleAsync()
+        string? diagnostic = null;
+
+        async Task<SubagentResult> SettleAsync() =>
+            await SubagentRunSettlement.SettleAsync(
+                SettleAttemptAsync,
+                () => fold.Collect() ?? [],
+                () => diagnostic,
+                () => cancelled,
+                spec.OnError,
+                () => registration.Dispose()).ConfigureAwait(false);
+
+        // 上游 sdk attempt 闭包：与本地取消赛跑；取消胜出或传输失败都抛给共享 fold 折叠。
+        async Task<SubagentResult> SettleAttemptAsync()
         {
-            string? diagnostic = null;
             try
             {
                 try
                 {
                     var turn = RunTurnAsync();
-                    if (!await WaitOrCancelAsync(turn, cancelSource.Task).ConfigureAwait(false))
+                    if (!await SubagentRunSettlement.WaitOrCancel(turn, cancelSource.Task).ConfigureAwait(false))
                     {
-                        Observe(turn);
+                        SubagentRunSettlement.Observe(turn);
                     }
                 }
                 finally
@@ -243,7 +254,7 @@ public static class SdkSubagentRunDriver
 
                 if (cancelled)
                 {
-                    return new SubagentResult(fold.Collect() ?? [], SubagentStopReason.Aborted);
+                    throw new InvalidOperationException("subagent cancelled while the SDK turn was running");
                 }
 
                 var outcome = SdkSubagentOutcome.WireChildOutcome(fold.LastReason);
@@ -254,8 +265,7 @@ public static class SdkSubagentRunDriver
             {
                 var classified = SdkSubagentFailure.Classify(error, SdkFailureStage.SessionRun);
                 diagnostic = SdkSubagentFailure.FailureDiagnostic(classified.Stage, classified.Category);
-                Report(error);
-                return new SubagentResult(fold.Collect() ?? [], SubagentStopReason.Error, null, diagnostic);
+                throw;
             }
             finally
             {
@@ -263,10 +273,9 @@ public static class SdkSubagentRunDriver
             }
         }
 
-        // 上游没有 wire 级 prompt cancel：先在局部结算结果，再走有界 shutdown + dispose 阶梯。
-        return new SubagentRun(new SessionId(runId.Value), SettleAsync(), async () =>
+        // 上游没有 wire 级 prompt cancel：dispose 先结算本地取消，再走有界 shutdown + dispose 阶梯。
+        return SubagentRunSettlement.RunHandle(runId, SettleAsync(), () => registration.Dispose(), MarkCancelled, async () =>
         {
-            MarkCancelled();
             try
             {
                 await client.CloseAsync().ConfigureAwait(false);
@@ -275,10 +284,6 @@ public static class SdkSubagentRunDriver
             {
                 Report(error);
                 throw new SdkSubagentFailure(SdkFailureStage.Shutdown, SdkFailureCategory.Unknown, error);
-            }
-            finally
-            {
-                registration.Dispose();
             }
         });
     }
@@ -310,30 +315,6 @@ public static class SdkSubagentRunDriver
         }
         return array;
     }
-
-    /// <summary>等待任务或取消先到；取消胜出时为失败任务挂异常观察器。</summary>
-    private static async Task<bool> WaitOrCancelAsync(Task work, Task cancel)
-    {
-        if (work.IsCompleted)
-        {
-            await work.ConfigureAwait(false);
-            return true;
-        }
-        if (cancel.IsCompleted) return false;
-
-        var winner = await Task.WhenAny(work, cancel).ConfigureAwait(false);
-        if (winner == work)
-        {
-            await work.ConfigureAwait(false);
-            return true;
-        }
-        Observe(work);
-        return false;
-    }
-
-    private static void Observe(Task task) =>
-        _ = task.ContinueWith(static finished => _ = finished.Exception,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
 }
 
 /// <summary>

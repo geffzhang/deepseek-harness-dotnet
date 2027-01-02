@@ -14745,3 +14745,56 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（+150 行不足一跳），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
 | 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
+
+## §1215 N037 跨进程子代理共享结算面收敛（settleRunResult＋subprocessRunHandle 对应物）（2027-01-02）
+
+承接 §1212 留下的候选刀（上游 `toError`/`settleRunResult` 结算面核对），本刀把结算面收敛成共享件并修正 dispose 语义的真实偏差。
+把上游 `out-of-process.ts` 最后两件共享词表落成对应物，四家 run driver 改为消费（上游四家 provider 的发布点本就走同一对共享件，本仓曾把 fold 各自内联）：
+- **共享结算件 `SubagentRunSettlement`**（`Dsh.AgentLoop`，上游 `settleRunResult`＋`subprocessRunHandle`）：
+  - `SettleAsync`——「永不 reject」fold：尝试完成但取消已本地结算 ⇒ `Aborted`＋输出快照（provider 终局被丢弃，取消拥有结算权）；失败先问取消（竞态下取消仍赢，覆盖取消到达时已排队的拒绝），再把异常原样交给受纳的宿主诊断槽（槽内抛出被吞），最后取 provider 诊断并施加与成功路径相同的 4096 字节上限（复用 §1205 的 `SubagentDiagnostics`）；结算的每条路径都移除 abort 监听（`finally`）。
+  - `RunHandle`——发布契约：dispose 幂等（由既有 `SubagentRun.DisposeAsync` 记忆化承担）＝先移除监听、再 `requestCancel` 结算本地取消（**不假设孩子会配合**）、最后等待后端自有拆卸阶梯。
+  - `WaitOrCancel`／`Observe`——四家 driver 逐字重复的取消赛跑与败者异常观察器收敛成单份（上游 `Promise.race` 天然丢弃败者；C# 侧的等价安全网）。
+- **四家 driver 改形消费**（`AcpSubagentRunDriver`／`CodexSubagentRunDriver`／`ClaudeCodeSubagentRunDriver`／`SdkSubagentRunDriver`）：各家的 attempt 闭包保留 wire 三方赛跑与诊断分类，取消胜出改抛给共享 fold 分类；发布点统一走 `RunHandle`。各家启动 catch 脚手架与进程拆卸阶梯不动（上游同样留在各 `run.ts` 内）。
+- **dispose 语义对齐上游（真实偏差修正）**：Codex／ClaudeCode 的 dispose 原先不结算本地取消——Codex 文件里「上游 teardown 不触发取消」的注释是对上游的误读（上游只是不移除 request.signal 监听，本地旗标仍由 `requestCancel` 结算）。同一场景（dispose 时仍在飞的回合）在本仓三家三样：Acp T3058 钉 `Aborted`（＝上游口径）、Codex T3085 钉 `Error`、ClaudeCode T3106 钉 `Completed`；收敛后统一折叠为 `Aborted`（孩子的 stdin EOF flush 仍在进程层经拆卸阶梯落地，只是不再以 completed 结算——上游同口径）。
+
+- **判据**：- 在 `Dsh.AgentLoop.Tests` 新增 `SubagentRunSettlementTests` 7 test case（T3333–T3339，工程 1064→1071；直呼共享件的词表判据，先例同 `SubagentDiagnosticsTests`／`SubagentOutProcessTests`；四家 driver 的真链路回归由各自 DriverTests 承担）：
+  - T3333 `SuccessfulAttemptAppliesTheSameDiagnosticLimitWhenCancellationHasNotSettled`：未取消时 provider 产出按原样通过，且成功路径与失败路径共用同一诊断字节上限（上游 run-settlement.spec 的 「provider-returned 结果同样适用诊断规则」支）；
+  - T3334 `CancelledAfterAttemptSettlesAbortedWithCollectedOutput`：尝试完成但取消已本地结算 ⇒ `Aborted`＋输出快照，provider 终局被丢弃；
+  - T3335 `FailureFlattensToErrorThroughContainedSinkWithLimitedDiagnostic`：失败折叠为 error，异常原样进诊断槽，诊断截到 4096 UTF-8 字节；
+  - T3336 `SinkThrowCannotRejectTheRunResult`：宿主诊断槽抛出被容纳——槽不能把 run 结果变成拒绝；
+  - T3337 `FailureAfterCancellationSettlesAbortedWithoutTouchingTheSink`：取消到达时排队中的拒绝同样折叠为 `Aborted`，不碰槽、不用诊断；
+  - T3338 `SettlementRemovesTheAbortListenerOnEveryPath`：abort 监听在成功、取消获胜、失败折叠三条路径上都被移除；
+  - T3339 `RunHandleDisposeRemovesListenerThenCancelsThenTearsDownExactlyOnce`：dispose 的顺序契约（移除监听→结算本地取消→拆卸）且拆卸只执行一次。
+- **改判两条**（保留 T 号，断言与注释对齐上游 `subprocessRunHandle` 契约，先例同 §1205 改判）：
+  - T3085 `DisposeClosesWireAndReapsEofCooperativeChild`（Codex）：dispose 在飞回合 Error→**Aborted**（MOCK_HANG 孩子无 flush，取消恒赢，确定性）；
+  - T3106 `EofFlushDuringDisposeStillSettlesResultWithoutEarlyClose`（ClaudeCode）：钉**永不 Error**不变量——一次性任务在启动时即收到 stdin EOF，mock 的 flush 与 dispose 的本地取消存在固有竞态（上游同样存在且不钉死）：flush 先落地 ⇒ Completed＋答案，本地取消先结算 ⇒ Aborted；旧口径（wire 早关折叠成 Error）被dispose 先 requestCancel 修正后不再可达。全量并行轮首跑即暴露了原改判（单边钉 Aborted）过窄，按竞态事实改为双支断言。
+- **变异**：新增加速版 `mut_subagent_settlement_1215.py`（按 §1188 固化纪律：增量编译＋受影响判据类过滤 `Dsh.AgentLoop.Tests.SubagentRunSettlementTests`，仅 RESTORE 跑目标测试 exe 全量 1071 兜底；M1215-A 成功后取消分支被拆掉 / M1215-B 失败路径取消守卫失守 / M1215-C 诊断槽容纳被拆掉 / M1215-D 失败诊断字节上限被拆掉 / M1215-E 结算 finally 的监听移除被拆掉 / M1215-F dispose 顺序被换 / M1215-G dispose 不再结算本地取消 / M1215-H 成功路径字节上限被拆掉），8/8 精确判别 `ALL DISCRIMINATING restore_ok=True`（首跑 7/8——M1215-B `throw error;` 触发 CA2200 WarnAsError BUILD-FAIL 换锚，重跑单路判别后 8/8；累计 705.4s，RESTORE 1071/0 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1215.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:14:45.39）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:39.50）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   223，已跳过:     0，总计:   223，持续时间: 9 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    58，已跳过:     0，总计:    58，持续时间: 3 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 75 个有汇总工程通过 12081／跳过 14／失败 0（总 12095，较 §1214 同口径定稿通过 12074／跳过 14／失败 0 总 12088 +7 通过/总计，等于本刀新增 7 个 test case）；关键工程 `Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1071, 0, 0, 1071)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.Acp.Tests` 通过/跳过/失败/总计=(706, 0, 0, 706)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(223, 0, 0, 223)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(58, 0, 0, 58)。
+- **边界**：本刀不动的部分：各家启动 catch 脚手架与进程拆卸阶梯（上游同样留在各 `run.ts` 内，属 `dsh-subprocess` 接缝的消费者自有语义）；上游 `toError` 在 C# 无对应物（catch 绑定已是 `Exception`，`String(value)` 防御臂不存在，fold 直接透传原异常）；dispose 幂等由既有 `SubagentRun.DisposeAsync` 记忆化承担，共享件不再重复记忆化。M1215-G 的真链路 collateral（Acp T3058／Codex T3085／ClaudeCode T3106）属全量面，判别由 T3339 在词表层承担。差异账 N037 追加 `§1215 复核`，status 维持 `gap`（按 §682 范围声明），不新增差异号，C313 维持 `accepted`。
+
+## §1215 跨进程子代理共享结算面收敛后的完成度修订估算（2027-01-02）
+
+本刀新增共享结算件约 210 行（含注释与形状差说明），删去四家 driver 逐字重复的取消赛跑/观察器/内联 fold 约 120 行，净 +90 行，归入四个外部后端真执行体分母（5,064）：+90 行 ≈ +1.8%，按取整惯例上修 1 个百分点。口径与 §1102／§1181／§1196–§1214 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1214 整体 74–88% → §1215 整体 74–88% 不变）
+
+| N037 子项 | 上游分母 | §1214 估算 | §1215 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 70–85% | **71–86%**（+1pt） | 共享结算件净 +90 行 ≈ +1.8% |
+| Host 设置装配 | 4,488 | 67–82% | **67–82%**（不变） | 无新增 |
+| 设置 UI／preset 操作面 | 4,004 | 41–56% | **41–56%**（不变） | 无新增 |
+
+- 按 16,304 分母：等价覆盖 **12,183–14,353 行 = 74–88%**（净 +90 行不足 1%，区间不变）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **14,891–17,735 行 = 71–85%**（区间不变）。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+| 模块 | §1214 | §1215 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（不变），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |

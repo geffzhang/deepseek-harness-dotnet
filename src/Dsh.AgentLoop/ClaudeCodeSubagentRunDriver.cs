@@ -293,7 +293,7 @@ public static class ClaudeCodeSubagentRunDriver
             }
 
             var startup = Task.WhenAny(initSeen.Task, processFailure.Task, Task.Delay((int)StartupTimeoutMs));
-            var winner = await WaitOrCancelAsync(startup, cancelSource.Task).ConfigureAwait(false);
+            var winner = await SubagentRunSettlement.WaitOrCancel(startup, cancelSource.Task).ConfigureAwait(false);
             if (!winner)
             {
                 throw new InvalidOperationException(AbortBeforeStart);
@@ -351,9 +351,12 @@ public static class ClaudeCodeSubagentRunDriver
         }
 
         var runId = new SessionId(Guid.NewGuid().ToString());
+        string? diagnostic = null;
 
-        // 上游 teardown 只做 query.close() + 进程拆卸，不触发 request.signal 取消。
-        return new SubagentRun(runId, SettleAsync(), async () =>
+        // 上游 subprocessRunHandle：dispose 先移除 abort 监听，再 requestCancel 结算本地取消
+        // （不假设孩子配合），最后走 query.close()＋进程拆卸阶梯。stdin EOF 宽限窗内孩子仍可
+        // flush（进程层照旧）；仍在飞的结算由共享 fold 折叠为 aborted。
+        return SubagentRunSettlement.RunHandle(runId, SettleAsync(), () => registration.Dispose(), MarkCancelled, async () =>
         {
             try
             {
@@ -369,13 +372,20 @@ public static class ClaudeCodeSubagentRunDriver
                         lastExitCode, lastSignal),
                     error);
             }
-            finally
-            {
-                registration.Dispose();
-            }
         });
 
-        async Task<SubagentResult> SettleAsync()
+        async Task<SubagentResult> SettleAsync() =>
+            await SubagentRunSettlement.SettleAsync(
+                SettleAttemptAsync,
+                () => [],
+                () => diagnostic,
+                () => cancelled,
+                spec.OnError,
+                () => registration.Dispose()).ConfigureAwait(false);
+
+        // 上游 claude-code attempt 闭包：与进程失败、本地取消三方赛跑；成功严格映射
+        // successfulResult，失败按已知/未知两路分类后抛给共享 fold 折叠。
+        async Task<SubagentResult> SettleAttemptAsync()
         {
             try
             {
@@ -383,12 +393,12 @@ public static class ClaudeCodeSubagentRunDriver
                     .ConfigureAwait(false);
                 if (winner == cancelSource.Task)
                 {
-                    Observe(resultSeen.Task);
-                    return new SubagentResult([], SubagentStopReason.Aborted);
+                    SubagentRunSettlement.Observe(resultSeen.Task);
+                    throw new InvalidOperationException("subagent-claude-code: run cancelled locally while the query was running");
                 }
                 if (winner == processFailure.Task)
                 {
-                    Observe(resultSeen.Task);
+                    SubagentRunSettlement.Observe(resultSeen.Task);
                     await processFailure.Task.ConfigureAwait(false);
                 }
                 var resultFrame = await resultSeen.Task.ConfigureAwait(false);
@@ -397,11 +407,6 @@ public static class ClaudeCodeSubagentRunDriver
             }
             catch (Exception error)
             {
-                string? diagnostic;
-                if (cancelled)
-                {
-                    return new SubagentResult([], SubagentStopReason.Aborted);
-                }
                 if (error is ClaudeCodeRunFailure known)
                 {
                     var facts = known.Facts;
@@ -412,16 +417,14 @@ public static class ClaudeCodeSubagentRunDriver
                         facts = processFailureFacts;
                     }
                     diagnostic = ClaudeCodeSubagentOutcome.DiagnosticText(facts, permissionDiagnostic);
-                    Report(spec, error.InnerException ?? error);
                 }
                 else
                 {
                     var (exitCode, signal) = await ObserveProcessOutcomeAsync().ConfigureAwait(false);
                     var facts = ClaudeCodeSubagentOutcome.ProcessFacts(exitCode, signal);
                     diagnostic = ClaudeCodeSubagentOutcome.DiagnosticText(facts, permissionDiagnostic);
-                    Report(spec, error);
                 }
-                return new SubagentResult([], SubagentStopReason.Error, null, diagnostic);
+                throw;
             }
         }
     }
@@ -431,27 +434,4 @@ public static class ClaudeCodeSubagentRunDriver
         try { spec.OnError?.Invoke(error, SubagentStopReason.Error); }
         catch { /* 宿主诊断槽不能替代子代理失败 */ }
     }
-
-    private static async Task<bool> WaitOrCancelAsync(Task work, Task cancel)
-    {
-        if (work.IsCompleted)
-        {
-            await work.ConfigureAwait(false);
-            return true;
-        }
-        if (cancel.IsCompleted) return false;
-
-        var winner = await Task.WhenAny(work, cancel).ConfigureAwait(false);
-        if (winner == work)
-        {
-            await work.ConfigureAwait(false);
-            return true;
-        }
-        Observe(work);
-        return false;
-    }
-
-    private static void Observe(Task task) =>
-        _ = task.ContinueWith(static finished => _ = finished.Exception,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
 }

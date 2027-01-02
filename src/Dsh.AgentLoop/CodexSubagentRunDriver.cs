@@ -174,7 +174,7 @@ public static class CodexSubagentRunDriver
         try
         {
             var startup = StartupAsync();
-            if (!await WaitOrCancelAsync(startup, cancelSource.Task).ConfigureAwait(false))
+            if (!await SubagentRunSettlement.WaitOrCancel(startup, cancelSource.Task).ConfigureAwait(false))
             {
                 throw new InvalidOperationException(AbortBeforePublication);
             }
@@ -217,10 +217,13 @@ public static class CodexSubagentRunDriver
         }
 
         var runId = new SessionId(Guid.NewGuid().ToString());
+        string? diagnostic = null;
 
-        // 上游 teardown 只做「关 wire + 进程拆卸」，不触发 request.signal 取消：
-        // stdin EOF 宽限窗内仍允许孩子 flush 出终局答案（MOCK_FLUSH_ON_EOF）。
-        return new SubagentRun(runId, SettleAsync(), async () =>
+        // 上游 subprocessRunHandle：dispose 先移除 abort 监听，再 requestCancel 结算本地取消
+        // （MarkCancelled＋远端 turn/interrupt——不假设孩子配合），最后走拆卸阶梯。stdin EOF
+        // 宽限窗内孩子仍可 flush（进程层照旧）；仍在飞的结算由共享 fold 按「取消已本地结算」
+        // 折叠为 aborted，而不是等 wire 断开后的错误分类。
+        return SubagentRunSettlement.RunHandle(runId, SettleAsync(), () => registration.Dispose(), RequestCancel, async () =>
         {
             try
             {
@@ -235,13 +238,20 @@ public static class CodexSubagentRunDriver
                         ? CodexFailureCategory.Unknown : CodexFailureCategory.ProcessExit,
                     exitCode: lastExitCode, signal: lastSignal, cause: error);
             }
-            finally
-            {
-                registration.Dispose();
-            }
         });
 
-        async Task<SubagentResult> SettleAsync()
+        async Task<SubagentResult> SettleAsync() =>
+            await SubagentRunSettlement.SettleAsync(
+                SettleAttemptAsync,
+                () => wire.CollectOutput(),
+                () => diagnostic,
+                () => cancelled,
+                spec.OnError,
+                () => registration.Dispose()).ConfigureAwait(false);
+
+        // 上游 codex attempt 闭包：与进程失败、本地取消三方赛跑；非 completed 终局就地补
+        // 诊断，传输/进程失败分类后抛给共享 fold 折叠。
+        async Task<SubagentResult> SettleAttemptAsync()
         {
             try
             {
@@ -249,12 +259,12 @@ public static class CodexSubagentRunDriver
                 var winner = await Task.WhenAny(turn, processFailure.Task, cancelSource.Task).ConfigureAwait(false);
                 if (winner == cancelSource.Task)
                 {
-                    Observe(turn);
-                    return new SubagentResult(wire.CollectOutput(), SubagentStopReason.Aborted);
+                    SubagentRunSettlement.Observe(turn);
+                    throw new InvalidOperationException("subagent-codex: run cancelled locally while the turn was running");
                 }
                 if (winner == processFailure.Task)
                 {
-                    Observe(turn);
+                    SubagentRunSettlement.Observe(turn);
                     await processFailure.Task.ConfigureAwait(false);
                 }
                 var terminal = await turn.ConfigureAwait(false);
@@ -269,12 +279,8 @@ public static class CodexSubagentRunDriver
                         lastExitCode ?? facts.ExitCode, lastSignal ?? facts.Signal,
                         wire.CollectDiagnostic()));
             }
-            catch (Exception error)
+            catch (Exception)
             {
-                if (cancelled)
-                {
-                    return new SubagentResult(wire.CollectOutput(), SubagentStopReason.Aborted);
-                }
                 if (wire.EndedBeforeTerminal()
                     && processFailureFacts is null
                     && !cancelled)
@@ -299,12 +305,11 @@ public static class CodexSubagentRunDriver
                         processFailureFacts.Stage, processFailureFacts.Category,
                         ExitCode: processFailureFacts.ExitCode, Signal: processFailureFacts.Signal)
                     : WithProcessOutcome(wire.CollectFailure());
-                var diagnostic = CodexSubagentOutcome.DiagnosticText(
+                diagnostic = CodexSubagentOutcome.DiagnosticText(
                     facts.Stage, facts.Category, facts.HttpStatus,
                     facts.ExitCode ?? lastExitCode, facts.Signal ?? lastSignal,
                     wire.CollectDiagnostic());
-                Report(spec, error is CodexRunFailure ? error.InnerException ?? error : error);
-                return new SubagentResult(wire.CollectOutput(), SubagentStopReason.Error, null, diagnostic);
+                throw;
             }
         }
 
@@ -352,29 +357,6 @@ public static class CodexSubagentRunDriver
         try { spec.OnError?.Invoke(error, SubagentStopReason.Error); }
         catch { /* 宿主诊断槽不能替代子代理失败 */ }
     }
-
-    private static async Task<bool> WaitOrCancelAsync(Task work, Task cancel)
-    {
-        if (work.IsCompleted)
-        {
-            await work.ConfigureAwait(false);
-            return true;
-        }
-        if (cancel.IsCompleted) return false;
-
-        var winner = await Task.WhenAny(work, cancel).ConfigureAwait(false);
-        if (winner == work)
-        {
-            await work.ConfigureAwait(false);
-            return true;
-        }
-        Observe(work);
-        return false;
-    }
-
-    private static void Observe(Task task) =>
-        _ = task.ContinueWith(static finished => _ = finished.Exception,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
 
     private sealed record CodexFailureFacts(
         CodexFailureStage Stage,
