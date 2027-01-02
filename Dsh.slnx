@@ -27,6 +27,7 @@
     <Project Path="src/Dsh.Session.Json/Dsh.Session.Json.csproj" />
     <Project Path="src/Dsh.Session.Projection/Dsh.Session.Projection.csproj" />
     <Project Path="src/Dsh.Session.Stats/Dsh.Session.Stats.csproj" />
+    <Project Path="src/Dsh.Session.TurnOutline/Dsh.Session.TurnOutline.csproj" />
     <Project Path="src/Dsh.Cmdline/Dsh.Cmdline.csproj" />
     <Project Path="src/Dsh.HomePaths/Dsh.HomePaths.csproj" />
     <Project Path="src/Dsh.Rpc.Contract/Dsh.Rpc.Contract.csproj" />
@@ -110,6 +111,7 @@
     <Project Path="test/Dsh.Llm.Replay.Tests/Dsh.Llm.Replay.Tests.csproj" />
     <Project Path="test/Dsh.Session.Projection.Tests/Dsh.Session.Projection.Tests.csproj" />
     <Project Path="test/Dsh.Session.Stats.Tests/Dsh.Session.Stats.Tests.csproj" />
+    <Project Path="test/Dsh.Session.TurnOutline.Tests/Dsh.Session.TurnOutline.Tests.csproj" />
     <Project Path="test/Dsh.Sandbox.Policy.Tests/Dsh.Sandbox.Policy.Tests.csproj" />
     <Project Path="test/Dsh.PermissionPresets.Tests/Dsh.PermissionPresets.Tests.csproj" />
     <Project Path="test/Dsh.Sandbox.WindowsAcl.Tests/Dsh.Sandbox.WindowsAcl.Tests.csproj" />

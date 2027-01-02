@@ -15063,3 +15063,71 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.6–4.8%，仍报 2–4% | **2.9–5.1%**（+875 行 ≈ +0.32%，仍报 **2–4%**） |
 | 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
 | 全项目（分母 594,648） | 14.7–16.9%（中值 15.8%） | **14.8–17.0%（中值 15.9%）**（+875 行 ≈ +0.15%） |
+
+## §1221 N037 turnOutline 投影单元（session-turn-outline／projection 对应物）（2027-01-02）
+
+承接 §1220（sessionStats 投影单元已落、客户端纲目消费与桌面装配留边界）按 N037 推进：本刀落上游 `session-turn-outline` 包的整份折叠本体（`turnOutline` 投影单元＋预览纯函数＋状态/视图 schema＋cordis 插件），为聊天 rail 提供与客户端分页窗口无关的回合纲要（回合号、`turn/start` 序号、有界首提示与最终回复）。
+
+按用户「继续N037 下一刀」，补上游 `packages/session/session-turn-outline` 整包的纲目本体（`src/projection.ts` 137 行＋`types.ts` 49 行＋`index.ts` 29 行＋`client.ts` 10 行，对应新工程 `src/Dsh.Session.TurnOutline`，6 个 C# 文件 782 行＋csproj，参照 §1220 的 `Dsh.Session.Stats` 下游工程先例，并登记进 `Dsh.slnx` 与架构护栏 `Dsh.Architecture.Tests.csproj` 引用清单）：
+- **类型面**（`TurnOutlineTypes.cs`）：`TurnOutlineEntry(Turn, SessionSeq Seq, Prompt, Response)` 与 `TurnOutlineState(Turns, Draft)`（`Empty` 静态），条目序号用强类型 `SessionSeq` 承载上游 branded seq。
+- **预览纯函数**（`TurnOutlinePreview.cs`）：`PromptPreviewLimit = 50`／`ResponsePreviewLimit = 120`；`Preview(content, limit)` 复刻上游 `preview`——逐块跳过非 `TextBlock`、循环顶端 `text.length >= limit * 2` 置 `unread` 并停、单块 `> limit * 2` 截前缀并停、块间以空格连接、空白折叠与首尾去空白按 `JsText.IsWhitespace` 的 JS 空白集合（BOM/NBSP 算空白、NEL 不算）、`normalized.length > limit - 1` 时 `slice(0, limit - 1).trimEnd() + '…'`，否则 `unread ? normalized + '…' : normalized`。
+- **折叠与编解码**（`TurnOutlineFold.cs`，含 `TurnOutlineStateCodec`）：`Apply` 复刻 `turnOutlineProjectionDefinition.apply` 四支＋default——`turn/start` 在 `last.turn` 不前进（`turn <= last.turn`）时返回同引用，否则追加 `{turn, seq: event.seq, prompt: '', response: ''}` 并清草稿；`user/message` 只认 `source.kind == 'user'`、只填最新回合且仅当 `last.prompt == ''`、空预览不落（steering 不覆盖首发提示）；`assistant/message` 折出草稿，空或与 `state.draft` 相同返回同引用，只改草稿时复用 `Turns` 列表引用；`turn/end` 空草稿同引用，无条目或回复已相同则清草稿并保持条目引用，否则把草稿提交进末条 `response`；其余事件同引用。状态编解码按上游键序输出 `{turns:[{turn,seq,prompt,response}], draft}`。
+- **状态与视图 schema**（`TurnOutlineSchemas.cs`，含 `TurnOutlineJson`）：`TurnOutlineEntriesSchema` 校验条目严格四键、`turn`/`seq` 非负整数（含整数小数写法）、`prompt <= 50`、`response <= 120`、回合号严格递增（错误文案含 `strictly increasing`）；`TurnOutlineStateSchema` 严格两键 `{turns, draft}`，`turns` 复用条目校验、`draft` 为 `<= 120` 字符串；两者归一化出声明序的新树。
+- **投影单元与插件**（`TurnOutlineProjectionUnit.cs`／`TurnOutlinePlugin.cs`）：`key: "turnOutline"`、`stateVersion: 2`、`Init` 为 `{turns:[],draft:""}`、`Wire` 视图只交 `turns` 数组；为在 JSON 树重建下保住「只改草稿时视图引用不变」（上游 `view: state => state.turns` 的引用闸门、每回合至多三次推送），单元用 `ConditionalWeakTable<JsonNode, JsonNode>` 把旧视图节点挂到只改草稿的新状态根上；cordis 插件 `name: "session-turn-outline"`、注入 `sessionProjections`、注册挂 `caller: ctx`（卸载即丢键，HMR 安全）。
+
+- **判据**：- 新建 `test/Dsh.Session.TurnOutline.Tests`（49 个 test case：23 个测试方法 T3391–T3413，其中两条理论共 28 条 InlineData）：
+  - 注册表驱动 12 条（走真 `SessionStore`＋`SessionProjectionRegistry`＋插件）：
+    - T3391 `ServesAnEmptyOutlineAndItsCheckpointRowBeforeAnyTurnStarts`：空纲目 `[]` 与检查点行 `{ver:2, seq:-1, val:{turns:[],draft:''}}`；
+    - T3392 `ExposesTheTurnBoundarySeqAsTheStronglyTypedSessionSeq`：条目 `Seq` 是 `SessionSeq` 强类型（branded seq 对应物）；
+    - T3393 `FoldsEachTurnWithItsBoundarySeqFirstPromptAndTurnEndResponse`：两回合折叠、边界 seq、首发提示、steering 不覆盖、回合结束提交最终回复；
+    - T3394 `KeepsTheResponseEmptyWhileItsTurnIsStillOpenWithDraftOnlyCommittingAtTurnEnd`：开放回合中视图 response 空、宿主状态 draft 可见、结束后提交；
+    - T3395 `ReadsABoundedSliceOfOneOversizedTextBlockInsteadOfTheWholePayload`：50 万字符块只读有界切片，提示 50／回复 120；
+    - T3396 `CollapsesWhitespaceAndCapsPreviewsAtTheirCardBudgetsWithAnEllipsis`：空白折叠＋预算截断＋省略号（50／120）；
+    - T3397 `IgnoresNonHumanUserMessageSourcesAndPreTurnPrompts`：非人类来源与回合前提示都不计，条目保持空提示；
+    - T3398 `PushesAtMostThreeTimesPerTurnBoundaryPromptAndSettledResponse`：变更流 seq 恰为 `[边界, 提示, 回合结束]`，末条 response 为 `draft two`；
+    - T3399 `KeepsQuietOnADraftlessTurnEndAndAnEmptyInTurnPrompt`：纯空白提示归一为空、无草稿回合结束安静；
+    - T3402 `FoldsTurnsAlreadyInTheLogWhenThePluginMountsLate`：插件晚挂惰性折已有回合；
+    - T3403 `HasNoTurnOutlineKeyWithoutThePluginAndDropsItWhenThePluginUnloads`：无插件无键、卸载丢键（HMR 安全）；
+    - T3404 `RejectsAPersistedCheckpointWhoseTurnsAreNotStrictlyIncreasing`：检查点回合号不严格递增时 `restore` 抛含 `strictly increasing`，递增时通过；
+  - 直接折单元／预览／schema 11 条：
+    - T3400 `BoundsPreviewReadingAndKeepsRepeatedOrEmptyDraftsQuiet`：空白重短块预读越过上界仍标未读完、重复草稿与纯空白消息同引用、孤儿草稿边界清空、已结算同回复保持视图引用；
+    - T3401 `SkipsABoundaryThatDoesNotAdvanceTheTurnNumber`：回合号相等边界返回同引用；
+    - T3405 `DeclaresItsSharedKeyVersionInitShapeAndTurnsOnlyWireView`：key／stateVersion=2／Init 文本／视图只交 turns 且只改草稿复用视图引用；
+    - T3406 `StateSchemaAcceptsCanonicalAndParsedStates`：接规范初始态与文本解析态（含 2.0 整数小数、乱序键）并归一化；
+    - T3407 `StateSchemaRejectsIncompleteExtraOrImpossibleRows`（17 条 InlineData）：状态缺键/多键/坏 turns/坏 draft/超预算/坏条目/回合号不严格递增全拒；
+    - T3408 `ViewSchemaRejectsMalformedOutOfBudgetOrUnsortedEntries`（11 条 InlineData）：视图非数组/坏条目/负值/小数/非字符串/越界/不严格递增全拒；
+    - T3409 `ViewSchemaAcceptsCanonicalAndParsedEntriesAndNormalizesThem`：规范条目归一成声明序与整数值，`null` 拒；
+    - T3410 `PreviewJoinsTextBlocksSkipsNonTextAndCollapsesJsWhitespace`：跳非文本块、空格连接、JS 空白集合（U+00A0/U+FEFF 算空白、U+0085 保留）；
+    - T3411 `PreviewCapsAtItsBudgetSliceTrimEndAndMarksUnreadRemainder`：极限边界 49 不截、50 截、切片去尾空白、单块越界停、原始越界折叠后短仍带省略号；
+    - T3412 `StartsANewTurnResettingDraftAndRejectsNonAdvancingBoundaries`：新回合清旧草稿、相等/回退边界同引用；
+    - T3413 `LeavesIgnoredPromptsAndDraftlessTurnEndsUntouched`：回合前/非人类/空白/已标提示与无草稿回合结束都返回同引用。
+- **变异**：新增加速版 `mut_turn_outline_1221.py`（按 §1188 固化纪律：增量编译＋只重编 `Dsh.Session.TurnOutline.Tests` 工程并只跑受影响判据类 `Dsh.Session.TurnOutline.Tests.TurnOutlineProjectionTests`，仅 RESTORE 跑 `Dsh.Session.TurnOutline.Tests` 全量 49 兜底；19 路：M1221-A turn/start 顺序守卫 `<=`→`<` / M1221-B assistant 同草稿静默守卫去掉 / M1221-C user 来源守卫去掉 / M1221-D steering 提示守卫去掉 / M1221-E turn/end 同回复静默守卫去掉 / M1221-F turn/end 无草稿早退守卫去掉 / M1221-G turn/start 不清草稿 / M1221-H preview 循环顶端预算闸门失效 / M1221-I preview 块间不加空格 / M1221-J preview 空白折叠整体跳过 / M1221-K 空白集合换 .NET `char.IsWhiteSpace` / M1221-L 截断切片 `limit-1`→`limit` / M1221-M 未读完分支省略号错成叹号 / M1221-N 条目 schema 精确键集退化成数数量 / M1221-O 严格递增 `<=`→`<` / M1221-P 提示预算 50→51 / M1221-R 单元只改草稿不再复用视图引用 / M1221-S 状态版本 2→1 / M1221-T 插件注册漏传 caller），19/19 精确判别 `ALL DISCRIMINATING restore_ok=True`（19/19 `ALL DISCRIMINATING`，累计 244.7s，RESTORE 全量 49 零红）；首跑 M1221-M 因替换留下未用变量触发 CS0219（WarnAsError）编译失败、M1221-J 期望集漏了 T3399/T3413（空白折叠同时管纯空白提示归一），修替换与期望集后全量重跑 19/19 精确判别。
+- **门禁**：脚本 `E:/workspace/run_gates_1221.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:03:23.58）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:18.34）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   230，已跳过:     0，总计:   230，持续时间: 7 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    62，已跳过:     0，总计:    62，持续时间: 5 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 82 行中 77 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 77 个有汇总工程通过 12200／跳过 14／失败 0（总 12214，较 §1220 同口径定稿通过 12151／跳过 14／失败 0 总 12165 +49，等于新建 `Dsh.Session.TurnOutline.Tests` 的 49 个 test case）；关键工程 `Dsh.Session.TurnOutline.Tests` 通过/跳过/失败/总计=(49, 0, 0, 49)、`Dsh.Architecture.Tests` 通过/跳过/失败/总计=(39, 0, 0, 39)、`Dsh.Session.Stats.Tests` 通过/跳过/失败/总计=(39, 0, 0, 39)、`Dsh.Session.Projection.Tests` 通过/跳过/失败/总计=(44, 0, 0, 44)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(230, 0, 0, 230)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(62, 0, 0, 62)。
+- **边界**：本刀只落 `session-turn-outline` 包本体（类型＋预览纯函数＋状态/视图 schema＋纯折叠单元＋插件）。形状差：上游 `./client` 是纯类型再导出（`export type * from './types.ts'`），本仓类型随程序集导出、无独立客户端门面；上游 `type` 级 branded seq 断言在本仓由 `SessionSeq` 强类型本身承担（T3392 用反射钉属性类型）；上游 `loader-composition.spec.ts` 的「函数插件无默认导出」是 TS 模块系统判据，本仓无对应导出面（真 `Context` 装载/卸载已由 T3402/T3403 覆盖）；上游 `preview` 用正则 `\s+`／`trim`／`trimEnd`，本仓用 `JsText.IsWhitespace` 逐字符实现以保持 JS 空白集合（`char.IsWhiteSpace` 与正则 `\s` 在 BOM/NEL 上分歧）；上游只改草稿的 `state` 直接复用 `turns` 数组引用，本仓状态是 `JsonNode` 树且一个节点只能有一个父节点，改用 `ConditionalWeakTable` 把旧视图节点挂到新状态根上以得到同一可观测引用语义（视图 schema 校验仍返回新建的规范树）。不在本刀：客户端纲目消费（`useProjection('turnOutline')`／rail 卡片渲染／跳转分页接线）、桌面时间线或会话视图携带纲目、桌面 Host 默认装配 `session-turn-outline`／`session-stats` 插件的接线。差异账 N037 追加 `§1221 复核`，status 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+## §1221 turnOutline 投影单元后的完成度修订估算（2027-01-02）
+
+本刀净增生产代码 782 行（`TurnOutlineSchemas` 277 行：状态与视图严格 schema；`TurnOutlineFold` 215 行：纯折叠与编解码；`TurnOutlinePreview` 112 行：预览纯函数与 JS 空白折叠；`TurnOutlineProjectionUnit` 102 行：投影单元与视图引用保持；`TurnOutlinePlugin` 49 行：cordis 插件；`TurnOutlineTypes` 27 行：条目与状态类型），归入设置 UI 分母（4,004）：+782 行 ≈ +19.5%，按取整惯例上修 3 个百分点。口径与 §1102／§1181／§1196–§1220 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1220 整体 83–96% → §1221 整体 86–99%）
+
+| N037 子项 | 上游分母 | §1220 估算 | §1221 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 71–86% | **71–86%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 67–82% | **67–82%**（不变） | 规则面归 UI 侧 |
+| 设置 UI／preset 操作面 | 4,004 | 50–65% | **53–68%**（+3pt） | turnOutline 投影单元净 +782 行 ≈ +19.5% |
+
+- 按 16,304 分母：区间上修至 **86–99%**（+782 行 ≈ +4.8% 分母；上沿已接近分母顶，保守留 1pt 余量）。
+- 按含 Host 装配的 20,792 分母：**81–95%**（+782 行 ≈ +3.8% 分母）。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+| 模块 | §1220 | §1221 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.9–5.1%，仍报 2–4% | **3.2–5.4%**（+782 行 ≈ +0.29%，仍报 **3–5%**） |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.8–17.0%（中值 15.9%） | **14.9–17.1%（中值 16.0%）**（+782 行 ≈ +0.13%） |

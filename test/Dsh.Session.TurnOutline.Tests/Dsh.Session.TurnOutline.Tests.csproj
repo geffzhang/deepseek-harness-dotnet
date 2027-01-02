@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    `session-turn-outline` 投影单元的行为判据（上游
+    `packages/session/session-turn-outline/tests/projection.spec.ts` 277 行 / 14 个 `it`；
+    `tests/loader-composition.spec.ts` 的装载面在本仓以真 `Context` 装载插件覆盖）。
+
+    **为什么单独开一个工程。** 与 §1220 的 `Dsh.Session.Stats.Tests` 同型：这个包同时压在
+    `SessionStore`（真事件驱动与发布观察者）、`SessionProjectionRegistry`（活驱动、快照、
+    变更通知、惰性建 cell、effect 卸载）与 cordis `Plugin`（装载与卸载）三份底层契约上。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.TurnOutline.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Schema\Dsh.Schema.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
+    <ProjectReference Include="..\..\src\Dsh.Session.TurnOutline\Dsh.Session.TurnOutline.csproj" />
+  </ItemGroup>
+
+</Project>

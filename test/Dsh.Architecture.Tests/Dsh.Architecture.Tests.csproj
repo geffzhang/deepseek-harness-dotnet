@@ -68,6 +68,8 @@
     <ProjectReference Include="..\..\src\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
     <!-- §1220：session-stats 投影单元工程也要被护栏看得见（新工程必须显式登记）。 -->
     <ProjectReference Include="..\..\src\Dsh.Session.Stats\Dsh.Session.Stats.csproj" />
+    <!-- §1221：session-turn-outline 投影单元工程也要被护栏看得见（新工程必须显式登记）。 -->
+    <ProjectReference Include="..\..\src\Dsh.Session.TurnOutline\Dsh.Session.TurnOutline.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Session\Dsh.Session.csproj" />
     <ProjectReference Include="..\..\src\Dsh.SystemPrompt\Dsh.SystemPrompt.csproj" />
     <ProjectReference Include="..\..\src\Dsh.Tools\Dsh.Tools.csproj" />

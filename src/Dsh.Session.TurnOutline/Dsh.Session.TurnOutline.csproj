@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    回合纲目投影单元（上游 `packages/session/session-turn-outline`，`src/index.ts` 29 行、
+    `src/types.ts` 49 行、`src/projection.ts` 137 行、`src/client.ts` 10 行；判据
+    `tests/projection.spec.ts` 277 行 / 14 个 `it` 与 `tests/loader-composition.spec.ts`
+    98 行 / 2 个 `it`）。
+
+    **为什么它是独立工程。** 上游它是一个真包 `@deepseek-ai/dsh-session-turn-outline`：
+    插件只做一件事——把 `turnOutline` 单元注册进 `sessionProjections`，然后由接缝负责投递。
+    它依赖 `session-projection`（注册表与 `ProjectionUnit`）、`dsh-llm`（消息内容块与
+    `JsText` 空白语义）与 `dsh-session`（回合/消息事件词表）；与 §1220 的 `Dsh.Session.Stats`
+    同型，住在投影内核的下游。
+
+    **本刀只落包本体**：条目/状态类型、预览纯函数、状态/视图 schema、纯折叠单元与 cordis
+    插件（`inject: ['sessionProjections']`，注册挂在插件自己的 fiber 上，卸载即丢键——HMR 安全）。
+    客户端再导出（`./client` 纯类型再导出，本仓类型系统无对应物）、桌面时间线/大纲消费与
+    桌面 Host 默认装配不在本刀。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Dsh.Session.TurnOutline</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dsh.Ai\Dsh.Ai.csproj" />
+    <ProjectReference Include="..\Dsh.Cordis\Dsh.Cordis.csproj" />
+    <ProjectReference Include="..\Dsh.Schema\Dsh.Schema.csproj" />
+    <ProjectReference Include="..\Dsh.Session\Dsh.Session.csproj" />
+    <ProjectReference Include="..\Dsh.Session.Projection\Dsh.Session.Projection.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dsh.Session.TurnOutline.Tests" />
+  </ItemGroup>
+
+</Project>
