@@ -14894,3 +14894,54 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（+106 行不足一跳），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
 | 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
+
+## §1218 N037 聊天 chrome 计时与用量文案规则（message-chrome／token-format 对应物）（2027-01-02）
+
+承接 §1217 之后按 N037 的 UI 规则面推进：本刀落聊天 chrome 的时长/时钟/吞吐与 token 用量文案纯规则（上游 `ui-chat` 的 `message-chrome.ts` 与 `token-format.ts`），为运行状态与用量面板提供确定性基础。
+
+按上游 `packages/client/ui-chat/src/client/chat` 的两个纯规则文件补齐聊天 chrome 文案面（`message-chrome.ts`＋`token-format.ts`，均落 `Dsh.Infra`，沿用 UI 纯规则先例 §936–§940）：
+- **运行时长与消息时钟**（新文件 `MessageChrome`，另 `ChatChromeLocale` 词表与 `RunDurationPart` 片段）：`FormatRunDuration` 复刻 `formatRunDuration`——整秒向下取整、负数夹 0、小时自 3600 秒起跳（不是显示到 60 分进位）、分钟仅在 ≥60 秒出现；返回数字/单位片段（`Numeric` 标记），`FormatRunDurationText` 给整句；`FormatTokensPerSecond` 复刻 `formatTokensPerSecond`——`>=10` 取整（正中间向上）、十以下保留一位并去掉多余 `.0`；`FormatMessageClock` 复刻 `formatMessageClock`——同日 `HH:mm`、同年跨日套 `clock.md`、跨年套 `clock.ymd`，两份模板与尾随单位空格由 `ChatChromeLocale.Chinese`／`English` 传入；`StartOfLocalDay`／`MsUntilNextLocalMidnight` 复刻 `startOfLocalDay`／`msUntilNextLocalMidnight`（本地午夜，下一午夜延迟至少 1ms）；常量 `LiveRunClockIntervalMs = 1000`。
+- **Token 用量文案**（新文件 `TokenFormat`）：`FormatTokens` 复刻 `formatTokens`——千位/百万位缩写，数值 <100 保留一位（`12.2K`）、≥100 取整（`517K`），`999,999` 仍按千位得 `1000K`；`FormatExactTokens` 复刻 `formatExactTokens`——每三位切组用本地分组符连接（负号随最高位组保留）；`FormatCacheHitPercent` 复刻 `formatCacheHitPercent`——无 prompt 输入返回 null、满命中 `100`、常规精度用精确整数阈值二分（不是浮点除法）计算百分单位，常规精度会圆成满格的部分命中改按 `99.9…` 逐位展开（区分位数按 `scaledDoubleGap` 十倍推进、损失位在 1–4 里取首个阈值不超者），一位小数展示去掉尾随 `.0`（`50` 而非 `50.0`）；`decimalPlaces` 只接受 0/1。
+
+- **判据**：- 在 `Dsh.Infra.Tests` 新增两个判据类共 9 个 test case（T3351–T3359，工程 1239→1248），全部直呼纯规则：
+  - `MessageChromeTests`（4 条）：
+    - T3351 `FormatRunDurationLocalizesUnitsAndFloorsPartialSeconds`：上游 `formatRunDuration` 全部边界（0／负值夹 0／15999→15秒／125000→2分5秒／3599999→59分59秒／3600000→1小时0分0秒／3903000／7261000）＋英文 `1h 5m 3s`＋片段数字/单位标记＋null 词表；
+    - T3352 `FormatMessageClockKeepsSameDayAndWidensAcrossDaysAndYears`：同日 `14:24`、同日单位数补零 `09:05`、同年跨日 `1月1日 14:24`、跨年 `2025年12月31日 09:05` 与英文模板 `1/1`／`2025-12-31`；
+    - T3353 `LocalDayBoundaryHelpersArmNextLocalMidnightFromAnInDayInstant`：正午零点=本地午夜、延迟 12h、恰好午夜仍指向下一午夜、当天最后一毫秒=1ms 延迟且零点不变；
+    - T3354 `FormatTokensPerSecondRoundsWholeFromTenUpAndOneDecimalBelow`：34.4→34／34.9→35／10.5→11／9.96→10／3.14→3.1／0 与负数夹 0；
+  - `TokenFormatTests`（5 条）：
+    - T3355 `FormatTokensCompactsAtThousandAndMillionBoundaries`：0/517/999/1K/12.2K/1.2K/1.3K/517K/1000K/1M/1.2M，中英词表同值；
+    - T3356 `FormatExactTokensGroupsEveryThreeDigitsWithLocaleSeparator`：0/5/999/1,000/12,345/1,234,567、安全整数上限 `9,007,199,254,740,991`、负数 `-1,234`、自定义空格分组符；
+    - T3357 `FormatCacheHitPercentReturnsNullForNoPromptAndHundredForAFullHit`：无 prompt=null、满命中=100、零命中=0（0/1 位）＋非法精度抛；
+    - T3358 `FormatCacheHitPercentRoundsOrdinaryHitsAtRequestedPrecision`：1/2=50（1 位去 `.0`）、1/3=33、2/3=67／66.7、1/8=13／12.5、1/7=14.3、2/7=28.6；
+    - T3359 `FormatCacheHitPercentNeverRoundsAPartialHitToOneHundred`：999/1000→99.9、998/1000→99.8、9999/10000→99.99、9995/10000→99.95、99995/100000→99.995、99950/100000→99.95（加位边界等值）、1 位精度 9999/10000→99.99、9994/10000→99.9。
+- **变异**：新增加速版 `mut_chat_chrome_1218.py`（按 §1188 固化纪律：增量编译＋只重编 `Dsh.Infra.Tests` 工程并只跑受影响判据类 `Dsh.Infra.Tests.MessageChromeTests`／`TokenFormatTests`，仅 RESTORE 跑 `Dsh.Infra.Tests` 全量 1248 兜底；M1218-A 运行时长小时段不输出分钟 / M1218-B 运行时长负数不夹 0 / M1218-C 消息时钟同年跨年模板判断取反 / M1218-D 本地零点后退一天 / M1218-E 吞吐十以上舍入改截断 / M1218-F 紧凑 token 十以下分支去掉 /10 / M1218-G 精确 token 每三位改每两位 / M1218-H 满命中哨兵 100 改 99 / M1218-I 一位小数展示保留 `.0` / M1218-J 部分命中加位循环 `<=` 改 `<`），10/10 精确判别 `ALL DISCRIMINATING restore_ok=True`（10/10 `ALL DISCRIMINATING`，累计 208.9s，RESTORE 全量 1248 零红）。
+- **门禁**：脚本 `E:/workspace/run_gates_1218.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:03:25.51）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:29.67）；`Dsh.Desktop.Host.Tests` 门禁轮遇已登记抖动（专用轮首个失败 `失败 Dsh.Desktop.Host.Tests.DesktopWorkspaceTests.T2396ASessionWithAPersistenceRootLandsItsLogOnDisk`，并行轮再中 T3261 Cordis Notify NullReference，两例不一），按惯例单跑 exe 复验 `Dsh.Desktop.Host.Tests  Total: 230, Errors: 0, Failed: 0, Skipped: 0`（TSV 记复验值）；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    62，已跳过:     0，总计:    62，持续时间: 7 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 75 个有汇总工程通过 12101／跳过 14／失败 0（总 12115，较 §1217 同口径定稿通过 12092／跳过 14／失败 0 总 12106 +9 通过/总计，等于本刀新增 9 个 test case）；关键工程 `Dsh.Infra.Tests` 通过/跳过/失败/总计=(1248, 0, 0, 1248)、`Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1071, 0, 0, 1071)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.Acp.Tests` 通过/跳过/失败/总计=(706, 0, 0, 706)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(230, 0, 0, 230)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(62, 0, 0, 62)。
+- **边界**：本刀只落纯规则：上游 `useCalendarDay` 的午夜定时器、`RunningStatus`／`RunningWhaleTail` 组件、`MessageIconActions` 的复制/分支/时钟行、`TurnUsagePanel` 与 `StatsPills` 的折叠（`deriveStats`／`formatDuration`）与弹窗都不在本刀——它们消费本文件的规则，留待对应 UI 刀接线；`turn-metrics.ts` 的 `assistantStepReading` 依赖 assistant 节点形状，随统计面板刀再落。词表两套（zh/en）随 `ChatChromeLocale` 传入，桌面 UI 尚未切换到本地化座位（当前硬编码中文界面的下一轮统一收口）；上游 `message-chrome` 的 `formatTokensPerSecond` 对 NaN/Infinity 走 JS 字符串，本仓按 .NET 数字格式输出同形文本，极端输入（NaN/Infinity）仅作形状差记录，不单列判据。差异账 N037 追加 `§1218 复核`，status 维持 `gap`（按 §682 范围声明），不新增差异号，C313 维持 `accepted`。
+
+## §1218 聊天 chrome 计时与用量文案规则后的完成度修订估算（2027-01-02）
+
+本刀净增生产代码约 383 行（`MessageChrome` 197 行：词表/片段/运行时长/吞吐/时钟/本地日边界；`TokenFormat` 186 行：紧凑缩写/精确分组/缓存命中率），归入设置 UI 分母（4,004）：+383 行 ≈ +9.6%，按取整惯例上修 2 个百分点。口径与 §1102／§1181／§1196–§1217 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1217 整体 76–89% → §1218 整体 78–91%）
+
+| N037 子项 | 上游分母 | §1217 估算 | §1218 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 71–86% | **71–86%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 67–82% | **67–82%**（不变） | 规则面归 UI 侧 |
+| 设置 UI／preset 操作面 | 4,004 | 43–58% | **45–60%**（+2pt） | 聊天 chrome 文案规则净 +383 行 ≈ +9.6% |
+
+- 按 16,304 分母：等价覆盖 **12,798–14,968 行 = 78–91%**（+383 行上下沿各越跳 2pt）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **15,506–18,350 行 = 74–88%**（+383 行各越跳 2pt）。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+| 模块 | §1217 | §1218 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.5–4.7%**（+383 行 ≈ +0.14%，仍报 **2–4%**） |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.7–16.9%（中值 15.8%）**（+383 行 ≈ +0.06%） |
