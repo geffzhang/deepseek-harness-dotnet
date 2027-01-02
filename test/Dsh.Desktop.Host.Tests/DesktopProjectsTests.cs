@@ -53,6 +53,50 @@ public sealed class DesktopProjectsTests
         await projects.DisposeAsync();
     }
 
+    [Fact]
+    public async Task T3348ApprovalDetailsFollowTheCurrentProjectAndSession()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-project-details");
+        var persistenceRoot = Path.Combine(
+            Path.GetDirectoryName(fixture.Root)!, $"dsh-catalog-{Guid.NewGuid():N}");
+        var adapter = new TurnAdapter();
+
+        var state = DesktopBoot.RunProjects(
+            [DesktopBoot.WorkspaceArgument, fixture.Root,
+             DesktopBoot.ConfigArgument, fixture.PathOf("config.json")],
+            new DesktopHostOptions
+            {
+                LlmAdapters = [new DesktopLlmAdapter("mock", adapter)],
+                PersistenceRoot = persistenceRoot,
+            },
+            provider: "mock",
+            model: "mock");
+        Assert.False(state.Status.HasError, state.Status.Error);
+
+        var projects = state.Projects!;
+        var firstSession = projects.Current.Workspace.Current;
+
+        // 接缝由聊天侧拥有：当前会话自己实现明细面（§1217 上游 ui-chat ApprovalCommand 的会话作用域）。
+        var details = Assert.IsAssignableFrom<IDesktopApprovalDetails>(projects.Details);
+        Assert.Same(firstSession, details);
+        // 空会话没有聊天快照里的工具调用 ⇒ 没有明细（卡片只显示 headline 与动作行）。
+        Assert.Null(details.DetailFor("call-1"));
+
+        // 同一项目里切会话：接缝跟着当前会话换，旧会话的明细不留在窗口上。
+        var created = projects.Current.Workspace.Create();
+        Assert.Same(created, projects.Details);
+        Assert.Same(firstSession, projects.Current.Workspace.Switch(firstSession.Id));
+        Assert.Same(firstSession, projects.Details);
+
+        // 切项目：接缝跟着新项目的当前会话走。
+        var secondProject = await projects.CreateAsync();
+        Assert.Same(secondProject.Workspace.Current, projects.Details);
+        Assert.Same(secondProject, projects.Switch(secondProject.Id));
+        Assert.Same(secondProject.Workspace.Current, projects.Details);
+
+        await projects.DisposeAsync();
+    }
+
     private sealed class TurnAdapter : LlmAdapter
     {
         public override async IAsyncEnumerable<StreamChunk> StreamAsync(GenerateOptions options)

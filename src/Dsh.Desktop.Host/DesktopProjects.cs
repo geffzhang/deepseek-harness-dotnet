@@ -53,7 +53,6 @@ public sealed class DesktopProjects
     private readonly Dictionary<string, DesktopProject> _projects = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DesktopSubagentSettingsController> _settings = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IDesktopApprovalAnswers?> _answers = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, IDesktopApprovalDetails?> _details = new(StringComparer.Ordinal);
     private readonly List<string> _order = [];
     // 含墓碑：id 计数不能回收，否则删除 project-2 再新建会继承它的旧文件。
     private readonly List<string> _all = [];
@@ -240,12 +239,13 @@ public sealed class DesktopProjects
     }
 
     /// <summary>
-    /// 面向当前项目上下文的工具自有明细接缝（§1216，上游 conversation.approval.detail 子槽的对应物）：
-    /// 视图层按 callId 取工具写的待决明细。
+    /// 当前项目当前会话的审批明细接缝（§1216 收口、§1217 归属聊天侧：上游 <c>ui-chat</c> 的
+    /// <c>ApprovalCommand</c> 注册在 <c>conversation.approval.detail</c> 子槽，按当前聊天快照解析明细）。
     /// </summary>
     /// <remarks>
-    /// <b>接缝跟着当前项目走。</b> 没有工具登记明细（缺省装配）时返回
-    /// <see langword="null"/>——视图的明细区不显示，卡片只有 headline 与动作行。
+    /// <b>接缝跟着当前项目、当前会话走。</b> <see cref="DesktopSession"/> 自己就是聊天侧明细的
+    /// 所有者（`DetailFor` 扫当前会话聊天快照里运行中的关联工具调用），所以这里每次现取工作区的
+    /// 当前会话，不缓存——切会话后旧会话的明细不能跟着留下。
     /// </remarks>
     public IDesktopApprovalDetails? Details
     {
@@ -253,15 +253,7 @@ public sealed class DesktopProjects
         {
             lock (_gate)
             {
-                var current = _projects[_currentId];
-                if (!_details.TryGetValue(current.Id, out var details))
-                {
-                    details = current.Boot.Context.Get<IDesktopApprovalDetails>(
-                        IDesktopApprovalDetails.ServiceName);
-                    _details[current.Id] = details;
-                }
-
-                return details;
+                return _projects[_currentId].Workspace.Current;
             }
         }
     }

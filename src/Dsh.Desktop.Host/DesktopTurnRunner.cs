@@ -102,12 +102,12 @@ public sealed class DesktopTurnRunner
                     break;
                 case ToolCallEvent call:
                     _callsById[call.CallId.Value] = (call.Name, call.Arguments);
-                    Append(new DesktopTurnEvent.ToolCall(call.Name, call.Arguments));
+                    Append(new DesktopTurnEvent.ToolCall(call.Name, call.Arguments, CallIdText(call.CallId)));
                     break;
                 case ToolResultEvent result:
                     var callRecord = CallOf(result);
                     Append(new DesktopTurnEvent.ToolResult(
-                        callRecord.Name, CardOf(result, callRecord, agent)));
+                        callRecord.Name, CardOf(result, callRecord, agent), CallIdText(result.Message.ToolCallId)));
                     break;
                 case TurnEndEvent:
                     Append(new DesktopTurnEvent.Completed());
@@ -140,12 +140,12 @@ public sealed class DesktopTurnRunner
                     break;
                 case ToolCallEvent call:
                     _callsById[call.CallId.Value] = (call.Name, call.Arguments);
-                    Append(new DesktopTurnEvent.ToolCall(call.Name, call.Arguments));
+                    Append(new DesktopTurnEvent.ToolCall(call.Name, call.Arguments, CallIdText(call.CallId)));
                     break;
                 case ToolResultEvent result:
                     var callRecord = CallOf(result);
                     Append(new DesktopTurnEvent.ToolResult(
-                        callRecord.Name, CardOf(result, callRecord, _agent)));
+                        callRecord.Name, CardOf(result, callRecord, _agent), CallIdText(result.Message.ToolCallId)));
                     break;
                 case AssistantMessageEvent assistant:
                     foreach (var block in assistant.Message.Content)
@@ -209,6 +209,9 @@ public sealed class DesktopTurnRunner
             args,
             new ToolResult([], result.Error is not null, result.Meta));
     }
+
+    /// <summary>工具调用标识进事件（§1217）：缺席或空 id 归一成 <see langword="null"/>。</summary>
+    private static string? CallIdText(ToolCallId callId) => callId.IsEmpty ? null : callId.Value;
 
     /// <summary>按回执里的 call id 找回那次调用。</summary>
     /// <param name="result">回执事件。</param>

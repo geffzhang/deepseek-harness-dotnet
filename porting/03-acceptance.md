@@ -14845,3 +14845,52 @@ N037 分母沿用 `packages/subagent` 12,300 + `ui-subagent` 2,754 + `ui-setting
 | U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（+126 行不足一跳），仍报 **2–4%** |
 | 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
 | 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |
+
+## §1217 N037 聊天侧审批明细（ApprovalCommand 对应物）（2027-01-02）
+
+承接 §1216 边界留的「工具侧明细生产者」候选（侦察确认上游对应物在聊天侧），按上游 `ui-chat` 的 `ApprovalCommand` 补上聊天侧明细规则。
+
+补上 §1216 留的「工具侧明细生产者」在聊天侧的一半（上游对应 `packages/client/ui-chat` 的 `ApprovalCommand`＋`apply.ts` 注册 `conversation.approval.detail` 子槽）：
+- **明细规则本体**（新文件 `DesktopApprovalCommand`）：`CommandOf(argsRaw)` 复刻上游 `commandOf`——空/非 JSON/非对象/`command` 不是字符串都返回 null（`catch (JsonException)`），只有合法 JSON 对象里的字符串 `command` 才返回（空串仍算字符串）；`DetailFor(events, callId)` 扫会话事件流，按 `CallId` 对上最后一个 `ToolCall` 记运行中并取其原始参数，后续同 `CallId` 的 `ToolResult` 撤下（上游结果到达后节点根变成 `tool-result` 不再 `phase === 'start'`），缺席/空 `callId` 直接 null。
+- **事件带关联键**（`DesktopTurnEvent`）：`ToolCall(Name, Arguments, CallId)` 与 `ToolResult(Name, Card, CallId)` 加带默认值的可选 `CallId`；`DesktopTurnRunner` 实时与回放两分支都补 `CallIdText(call.CallId)`／`CallIdText(result.Message.ToolCallId)`（`ToolCallId.IsEmpty` 归一成 null，沿用 §1216 `CallIdText` 口径）。
+- **会话拥有明细面**（`DesktopSession` 实现 `IDesktopApprovalDetails`）：`DetailFor(callId)` 直接委派`DesktopApprovalCommand.DetailFor(Events(), callId)`——聊天快照就是明细源（上游会话作用域 slot）。
+- **接缝跟当前会话换**（`DesktopProjects`／`MainWindow`）：`DesktopProjects.Details` 去掉按项目缓存字典，改为每次取当前项目当前会话（`_projects[_currentId].Workspace.Current`）；`MainWindow` 构造器与 `BindSession` 都按 `显式注入 ?? 当前会话 ?? 当前项目.Details` 解析（`SwitchProject` 不再单独重取），于是切会话/切项目后 `ApprovalDetail` 跟着新会话的聊天快照走。
+
+- **判据**：- 在 `Dsh.Desktop.Host.Tests` 新增 `DesktopApprovalCommandTests` 4 个 test case（T3345–T3347、T3350）并扩既有 2 个（T3348、T3349；工程 224→230）：
+  - T3345 `CommandOfAcceptsOnlyAStringCommandFromValidJson`：上游 `commandOf` 边界 12 个 null 案（null/空串/坏 JSON/非对象/缺字段/数值/数组/对象/null 值）＋三个正案（普通命令、空串命令、带其他参数）；
+  - T3346 `DetailForResolvesTheCommandOfTheRunningCorrelatedCall`：只认 `callId` 对上的运行中调用（两支运行中各给各的命令不串台；参数无命令/对不上/缺席身份/空串均 null）；
+  - T3347 `SettledOrUncorrelatedCallsYieldNoDetail`：结果到场撤下明细；缺席或空 id 对不上；同身份再次派发取后一支；
+  - T3350 `DesktopSessionDetailFollowsTheLiveChatSnapshot`：实时回合中会话订阅收到 `ToolCall` 时解析出命令，回合结束后回执落进快照 ⇒ 同一 callId 不再运行中；
+  - T3348 `ApprovalDetailsFollowTheCurrentProjectAndSession`（`DesktopProjectsTests`）：`projects.Details` 即当前会话（`Assert.Same`），同项目新建/切回会话与切项目后均跟当前会话换；
+  - T3349 `RealTurnCarriesToolCallIdsAndSettlesTheRunningCommandDetail`（`DesktopTurnRunnerTests`）：真实回合里 `ToolCall`/`ToolResult` 事件带同一 `call-1`，调用运行中可取 `pnpm test`，回合后撤下。
+- 视图侧零新增：既有 T3342 经 `BindSession` 重新解析 `_details`（显式注入优先）仍绿。
+- **变异**：新增加速版 `mut_approval_command_1217.py`（按 §1188 固化纪律：增量编译＋按变异所属工程只重编该测试工程并只跑受影响判据类（`host`＝`Dsh.Desktop.Host.Tests.DesktopApprovalCommandTests`／`DesktopProjectsTests`／`DesktopTurnRunnerTests`，`view`＝`Dsh.Desktop.Tests.MainWindowApprovalTakeoverTests`），仅 RESTORE 跑两个目标测试 exe 全量 230/62 兜底；M1217-A `CommandOf` 不要求字符串 / M1217-B `ToolResult` 不撤下运行中调用 / M1217-C `ToolCall` 去 callId 过滤 / M1217-D 实时分支丢 `CallId` / M1217-E `DesktopSession.DetailFor` 恒 null / M1217-F `DesktopProjects.Details` 恒 null / M1217-G `MainWindow` 忽略显式注入 / M1217-H 缺席身份守卫取反），8/8 精确判别 `ALL DISCRIMINATING restore_ok=True`（8/8 `ALL DISCRIMINATING`，累计 894.2s，RESTORE 双 exe 230/62 零红；RESTORE view 全量首跑遇 Avalonia headless 挂起，脚本内 420s 超时重试后总耗时 430.9s 通过）。
+- **门禁**：脚本 `E:/workspace/run_gates_1217.sh` 输出 `full_done`——restore 三处 rc 0（0/0/0）；`Dsh.slnx` 全量非增量编译（`--no-incremental`；本机 `dotnet clean` MSBuild `Delete` 任务环境级退化，沿用 §1194 冷编译口径）0 警告 0 错误（已用时间 00:04:52.74）；UI 构建 0 错误 2 条预存 `AVLN5001` 警告（按去重口径，已用时间 00:00:32.70）；`Dsh.Desktop.Host.Tests` 已通过! - 失败:     0，通过:   230，已跳过:     0，总计:   230，持续时间: 11 s - Dsh.Desktop.Host.Tests.dll (net11.0)；`Dsh.Desktop.Tests` 已通过! - 失败:     0，通过:    62，已跳过:     0，总计:    62，持续时间: 7 s - Dsh.Desktop.Tests.dll (net11.0)；逐工程全量 80 行中 75 行有汇总（5 个 `Dsh.TestSupport*` helper 无汇总）；定稿 75 个有汇总工程通过 12092／跳过 14／失败 0（总 12106，较 §1216 同口径定稿通过 12086／跳过 14／失败 0 总 12100 +6 通过/总计，等于本刀新增 6 个 test case；首轮并行 `Dsh.Tools.Tests` 1 条计时类抖动（`BrowserTerminalTests.KeepsExitFactsAndScreenUntilExplicitCleanupAndNeverStartsAReplacementProcess` 期望 exited 实得 running），单跑复验又遇同工程 `PtcPersistentKernelHostTests.T2840` 计时抖动，第三次单跑 1714/1/0 替换 TSV 定稿）；关键工程 `Dsh.AgentLoop.Tests` 通过/跳过/失败/总计=(1071, 0, 0, 1071)、`Dsh.Tools.Tests` 通过/跳过/失败/总计=(1714, 1, 0, 1715)、`Dsh.Acp.Tests` 通过/跳过/失败/总计=(706, 0, 0, 706)、`Dsh.Desktop.Host.Tests` 通过/跳过/失败/总计=(230, 0, 0, 230)、`Dsh.Desktop.Tests` 通过/跳过/失败/总计=(62, 0, 0, 62)。
+- **边界**：本刀不动：上游 `ToolCallBlock` 节点树的完整形状（本仓以事件流重放 `ToolCall`/`ToolResult` 等价求值）；上游 `ApprovalCommand` 依赖 `useChat` snapshot 的响应式重渲染（本仓由 `BindSession` 与事件订阅驱动）；bash 之外工具的专门明细渲染与 `css.command` 样式细节（本仓 Avalonia 以 `ApprovalDetail` 普通文本行呈现）；工具执行器自身写明细的生产者（侦察确认上游明细由聊天侧 `ApprovalCommand` 现算、非工具写注册表，聊天侧已补齐）。M1217 只在两目标 exe（Desktop.Host.Tests 230／Desktop.Tests 62）钉住宿主与会话；差异账 N037 追加 `§1217 复核`，status 维持 `gap`（按 §682 范围声明），不新增差异号，C313 维持 `accepted`。
+
+## §1217 聊天侧审批明细后的完成度修订估算（2027-01-02）
+
+本刀净增生产代码约 106 行（新增 `DesktopApprovalCommand` 约 93 行，`DesktopTurnEvent` 补可选关联键、`DesktopTurnRunner` 两分支补 CallId、`DesktopSession` 实现明细面、`DesktopProjects.Details` 去缓存、`MainWindow` 两处重解析合计净 +13），归入设置 UI 分母（4,004）：+106 行 ≈ +2.6%，按取整惯例上修 1 个百分点。口径与 §1102／§1181／§1196–§1216 一致：分母为上游锁定 `687f282e` 的生产源码行等价量，历史表与 9 个 gap 条目的 `status` 均不改写。
+
+### N037 拆分修订（§1216 整体 75–88% → §1217 整体 76–89%）
+
+| N037 子项 | 上游分母 | §1216 估算 | §1217 估算 | 依据 |
+|---|---:|---:|---:|---|
+| 核心生命周期／委派 | 7,236 | 63–75% | **63–75%**（不变） | 无新增 |
+| 四个外部后端真执行体 | 5,064 | 71–86% | **71–86%**（不变） | 无新增 |
+| Host 设置装配 | 4,488 | 67–82% | **67–82%**（不变） | 接缝面归 UI 侧 |
+| 设置 UI／preset 操作面 | 4,004 | 42–57% | **43–58%**（+1pt） | 聊天侧明细净 +106 行 ≈ +2.6% |
+
+- 按 16,304 分母：等价覆盖 **12,415–14,585 行 = 76–89%**（+106 行下沿越跳 1pt）。
+- 按含 Host 装配的 20,792 分母：等价覆盖 **15,123–17,967 行 = 72–86%**（+1pt）。
+- 其余 8 个 gap 沿用 §1181 不变；差异账 N037 维持 `gap`，不新增差异号，C313 维持 `accepted`。
+
+### 对模块与全项目区间的影响
+
+| 模块 | §1216 | §1217 修订 |
+|---|---:|---:|
+| B0–B4 | 100%（历史口径；严格扣 7 个 gap 约 96–98%） | **100%**（不变） |
+| B5 SDK / ACP | 87–91% | **87–91%**（不变） |
+| U 全量 UI（Avalonia，分母 270,412） | 2.4–4.6%，仍报 2–4% | **2.4–4.6%**（+106 行不足一跳），仍报 **2–4%** |
+| 其余产品能力（分母 265,831） | 8.5–11.3% | **8.5–11.3%**（不变） |
+| 全项目（分母 594,648） | 14.6–16.8%（中值 15.7%） | **14.6–16.8%（中值 15.7%）**（不变） |

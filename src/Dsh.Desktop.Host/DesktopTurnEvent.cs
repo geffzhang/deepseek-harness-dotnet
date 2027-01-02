@@ -46,12 +46,16 @@ public union DesktopTurnEvent(
     /// <summary>模型请求调用一个工具。</summary>
     /// <param name="Name">工具名。</param>
     /// <param name="Arguments">参数的原始 JSON 文本（与落盘的那一格**逐字一致**）。</param>
-    public sealed record ToolCall(string Name, string Arguments);
+    /// <param name="CallId">工具调用标识（上游 tool-call 节点的 <c>root.callId</c>，§1217）：
+    /// 视图按它把审批明细对回运行中的调用；缺席或空 id 为 <see langword="null"/>。</param>
+    public sealed record ToolCall(string Name, string Arguments, string? CallId = null);
 
     /// <summary>一次工具调用的回执。</summary>
     /// <param name="Name">工具名。</param>
     /// <param name="Card">收窄后的卡片；工具没有呈现回调时为 <see langword="null"/>。</param>
-    public sealed record ToolResult(string Name, ToolResultView? Card);
+    /// <param name="CallId">被回执结算的工具调用标识（与 <see cref="ToolCall"/> 同值，§1217）；
+    /// 回执到达即该调用不再处于「运行中」（上游节点根转成 <c>tool-result</c>）。</param>
+    public sealed record ToolResult(string Name, ToolResultView? Card, string? CallId = null);
 
     /// <summary>
     /// 一次正在等人的审批（`C402`）。**待决对象是值，不是一个"稍后再说"的回调**——

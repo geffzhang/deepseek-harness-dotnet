@@ -148,6 +148,71 @@ public sealed class DesktopTurnRunnerTests
         Assert.Equal("hello there\n", await File.ReadAllTextAsync(Path.Combine(fixture.Root, "a.txt")));
     }
 
+    [Fact]
+    public async Task T3349RealTurnCarriesToolCallIdsAndSettlesTheRunningCommandDetail()
+    {
+        using var fixture = FileSystemFixture.Create("dsh-approval-detail");
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, "a.txt"), "hello\n");
+        // 关联调用的规则只看参数里的 command 字段（上游 bash 形状）；别的字段照常交给工具。
+        var arguments = JsonSerializer.Serialize(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["file_path"] = "a.txt",
+            ["command"] = "pnpm test",
+        });
+        var adapter = new TwoTurnAdapter([
+            ToolCallScript("call-1", "read", arguments),
+            _ => Yield(
+                new BlockStartChunk(0, "text"),
+                new TextDeltaChunk(0, "done"),
+                new BlockEndChunk(0, new TextBlock("done")),
+                new FinishChunk(StopFinish.Instance)),
+        ]);
+        var boot = await DesktopHost.StartAsync(
+            fixture.Root,
+            fixture.PathOf("config.json"),
+            new DesktopHostOptions { LlmAdapters = [new DesktopLlmAdapter("mock", adapter)] });
+        var agents = boot.Context.Get<AgentRegistry>(AgentRegistry.ServiceName)!;
+        var handle = await agents.CreateAsync(boot.Context, new CreateAgentOptions
+        {
+            SessionId = new SessionId("desk-approval-detail"),
+            AgentOptions = new AgentOptions { Provider = "mock", Model = "mock" },
+            Meta = new SessionCreationMeta { Cwd = fixture.Root },
+        });
+        try
+        {
+            var runner = new DesktopTurnRunner(boot.Context, handle.Agent);
+            string? callId = null;
+            string? resultCallId = null;
+            string? detailWhileRunning = null;
+            runner.Published += evt =>
+            {
+                switch (evt)
+                {
+                    case DesktopTurnEvent.ToolCall call:
+                        callId = call.CallId;
+                        // 调用已派发、回执未到：上游 chat 里根是 phase 'start'，ApprovalCommand 解析 command。
+                        detailWhileRunning = DesktopApprovalCommand.DetailFor(runner.Events(), call.CallId);
+                        break;
+                    case DesktopTurnEvent.ToolResult result:
+                        resultCallId = result.CallId;
+                        break;
+                }
+            };
+
+            await runner.SendAsync("读一下 a.txt");
+
+            Assert.Equal("call-1", callId);
+            Assert.Equal("call-1", resultCallId);
+            Assert.Equal("pnpm test", detailWhileRunning);
+            // 回执到场后该调用不再运行中 ⇒ 明细撤下（上游节点根转成 tool-result）。
+            Assert.Null(DesktopApprovalCommand.DetailFor(runner.Events(), "call-1"));
+        }
+        finally
+        {
+            await handle.Dispose();
+        }
+    }
+
     /// <summary>跑一趟"调工具再收尾"的真回合，回传事件里的卡片。</summary>
     private static async Task<(IReadOnlyList<DesktopTurnEvent> Events, IReadOnlyList<ToolResultView> Cards)>
         RunOneToolTurnAsync(

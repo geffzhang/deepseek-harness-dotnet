@@ -32,7 +32,8 @@ public sealed partial class MainWindow : Window
     // §1214 审批接管：显式传进来的接缝优先（判据用它塞假接缝），否则跟着当前项目走。
     private readonly IDesktopApprovalAnswers? _answersOverride;
     private IDesktopApprovalAnswers? _answers;
-    // §1216 工具自有明细接缝（上游 conversation.approval.detail 子槽）：显式传入优先，否则跟当前项目。
+    // §1216/§1217 审批明细接缝（上游 conversation.approval.detail 子槽，由聊天侧按当前会话快照解析）：
+    // 显式传入优先，否则跟当前会话（再退到项目当前会话）。
     private readonly IDesktopApprovalDetails? _detailsOverride;
     private IDesktopApprovalDetails? _details;
     private string? _pendingApprovalTicket;
@@ -108,7 +109,7 @@ public sealed partial class MainWindow : Window
         _answersOverride = answers;
         _answers = answers ?? projects?.Answers;
         _detailsOverride = details;
-        _details = details ?? projects?.Details;
+        _details = details ?? (IDesktopApprovalDetails?)_current ?? projects?.Details;
 
         InitializeComponent();
         _clipboard = clipboard ?? new AvaloniaDesktopClipboard(this);
@@ -455,7 +456,6 @@ public sealed partial class MainWindow : Window
         _current = _workspace.Current;
         // 审批答案接缝跟着当前项目走：每个项目有自己的核心上下文与自己的应答者。
         _answers = _answersOverride ?? _projects?.Answers;
-        _details = _detailsOverride ?? _projects?.Details;
         _switching = true;
         try
         {
@@ -542,6 +542,9 @@ public sealed partial class MainWindow : Window
         Timeline.Children.Clear();
         // 换会话就是换一批待决：旧会话的接管卡片不留残影，重放历史会把还活着的待决再摆出来。
         HideApprovalTakeover();
+        // 审批明细跟着当前会话的聊天快照走（§1217 上游 ui-chat ApprovalCommand）：显式接缝优先，
+        // 否则取当前会话（会话自己就是聊天侧明细所有者）；重放历史里的待决会用到它，所以先换再订阅。
+        _details = _detailsOverride ?? (IDesktopApprovalDetails?)_current ?? _projects?.Details;
 
         if (_current is null) return;
         _sessionSubscription = _current.Subscribe(

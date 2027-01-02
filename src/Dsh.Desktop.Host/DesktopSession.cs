@@ -24,7 +24,7 @@ using Dsh.Session;
 /// 会话统一编号、保留快照、再扇出给订阅者。
 /// </para>
 /// </remarks>
-public sealed class DesktopSession
+public sealed class DesktopSession : IDesktopApprovalDetails
 {
     private readonly Context _ctx;
     private readonly string _workspace;
@@ -103,6 +103,16 @@ public sealed class DesktopSession
 
     /// <summary>带序号的历史快照；序号连续即表示没有丢事件或重事件。</summary>
     public IReadOnlyList<DesktopStreamEvent> Timeline() => _stream.Snapshot();
+
+    /// <summary>
+    /// 聊天侧拥有的审批明细（§1217，上游 <c>ui-chat</c> 的 <c>ApprovalCommand</c>）：
+    /// 在当前会话的聊天快照（事件流）里找与 <paramref name="callId"/> 关联、仍在运行的
+    /// 工具调用并解析其参数里的 <c>command</c>；实时与回放走同一条流。
+    /// </summary>
+    /// <param name="callId">待决票据关联的工具调用标识。</param>
+    /// <returns>命令文本；没有关联运行中调用或参数没有命令时为 <see langword="null"/>。</returns>
+    public string? DetailFor(string callId) =>
+        DesktopApprovalCommand.DetailFor(Events(), callId);
 
     /// <summary>订阅实时事件；默认先把历史快照按序投递给这个订阅者。</summary>
     /// <param name="onNext">每条事件的回调。</param>
